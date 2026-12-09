@@ -1,0 +1,31 @@
+name: CodeRabbit 리뷰 요청
+
+on:
+  pull_request_target:
+    types: [opened, ready_for_review]
+    branches: [develop, main]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: coderabbit-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  request-review:
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: 리뷰 요청 댓글 등록
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          endpoint="repos/$REPOSITORY/issues/$PR_NUMBER/comments"
+          existing_comments=$(gh api --paginate "$endpoint" --jq '.[] | select(.body == "@coderabbitai review") | .id')
+
+          if [[ -z "$existing_comments" ]]; then
+            gh api --method POST "$endpoint" --raw-field 'body=@coderabbitai review' >/dev/null
+          fi
