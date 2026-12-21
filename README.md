@@ -2,6 +2,8 @@
 
 모두타 공공자전거 서비스 API
 
+기능명세서, ERD, API 명세서, 디렉터리 설계는 [docs](docs/README.md)에 있습니다. AI 에이전트는 [AGENTS.md](AGENTS.md)를 먼저 읽습니다.
+
 공통 이슈·브랜치·커밋·PR 규칙은 [협업 가이드](https://github.com/MoDuTa/.github/blob/0f73a1af1716771f4b8ea62055ce777ae361db1b/CONTRIBUTING.md)를 참고하세요.
 
 ## 협업과 검증
