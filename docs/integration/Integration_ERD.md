@@ -292,7 +292,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **전환 조회**: F-ITG-08은 승인된 목록과 각 기관의 최신 승인 판을 같은 시점에 읽는다. 유효한 NONE만 대상 없음이다. 지역·근거가 모순되거나 대상 자체를 확인할 수 없으면 확인 불가다. 목록에 있는 기관의 설정·자료가 없다고 그 기관을 집계에서 빼지 않는다(D-ITG-34).
 - **마감 명단·확정본 검증 조건** · `guard_final_scope`는 `ROSTER`·`FINAL` 판의 검증 시작(`CONVERTING`)과 검증 완료(`VERIFIED`)를 전환 대상이 `REQUIRED`이고 승인 목록에 있는 기관에만 허용한다. 준비본·마감 명단·종료 확정본은 같은 이관 번호에서 서로 바꾸지 않는다. 전환 대상이 없는 신규 지역은 마감 명단과 확정본을 받지 않는다.
 - **서비스 개시 시각** · F-ITG-05가 EV-TNT-02의 활성 적용 확정을 처음 반영할 때 그 실제 적용 시각을 `service_opened_at`에 한 번 기록한다. `ck_tenant_opened`는 활성·운영 중지·운영 종료에서만 값을 허용하고, `guard_service_opened`는 기록한 값을 바꾸거나 비우지 못하게 한다. 운영 중지 뒤 재개로 다시 활성이 돼도 바꾸지 않는다. 보관 기한은 저장하지 않고 이 값에 3년을 더해 판정한다. Account도 같은 기준으로 계정을 파기하며 기한을 서로 주고받지 않는다(D-ITG-49·51, D-ACC-67).
-- **조건부 갱신**: 더 큰 변경 번호의 예정 등록·교체·취소는 예약 네 값을 통지의 예정으로 통째로 바꾸고 예정이 없으면 함께 비운다(D-ITG-44). 최신 변경 번호와 직전 적용 번호를 확인하고, 적용 확정과 해당 후속 처리 예약을 한 트랜잭션으로 저장한다. 누락·역전은 F-TNT-14로 대조한다. 이 사본만으로 등록을 허가하지 않는다(D-ITG-02·14·35).
+- **조건부 갱신**: 더 큰 변경 번호의 예정 등록·교체·취소는 예약 네 값을 통지의 예정으로 통째로 바꾸고 예정이 없으면 함께 비운다(D-ITG-44). 현재 상태는 최신 변경 번호와 별도로 현재 적용 번호가 더 클 때만 바꾸고 직전 적용 번호를 확인한다. 적용 확정과 해당 후속 처리 예약을 한 트랜잭션으로 저장한다. 누락·역전은 F-TNT-14로 대조한다. 이 사본만으로 등록을 허가하지 않는다(D-ITG-02·14·35).
 - **등록 대기 코드**: Tenant의 ‘등록 대기’는 이 테이블과 Bike·Station의 `tenant_snapshot` 모두 tenant 원본 코드 `REGISTERED`로 저장한다.
 
 **값 목록**
@@ -1173,7 +1173,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **유일 제약**: `uq_exception_open (target_kind, target_ref, stage_code, occurrence_key) WHERE resolved_at IS NULL`. 같은 진행 중 예외에 새 번호를 발급하지 않는다. 형식 오류로 접수 번호가 없어도 묶음의 통지 근거를 보존한다(D-ITG-14·23·40). 회원 파일 오류의 비교값에는 파일 번호를 포함해 다른 파일의 동일 행 오류가 합쳐지지 않게 한다.
 - **원본 위치**: `(file_id, file_kind) → migration_file(file_id, kind)`. 파일 단위 회원 이관 예외는 이관 판과 관할을 확인한 뒤 두 값을 함께 저장한다. 해당 파일의 `config_id`가 가리키는 승인 설정에서 `source_system_id`를 읽어 두 번호를 함께 표시한다. 파일을 특정하지 못하면 파일 번호와 원천 코드 모두 NULL로 표시한다. 오류 행 번호는 양수이며 파일 종류를 함께 기록한다. 원본 파일마다 첫 논리 레코드는 1번이다. 헤더가 있으면 포함하고 인용된 줄바꿈은 같은 레코드로 센다. 분할·재처리 시 다시 매기지 않는다. 회원 이관 파일의 오류 행에는 파일 번호도 필수다. 원문과 저장 위치를 복사하지 않는다.
 - **색인**: ix_exception_work (target_kind, opened_at DESC) WHERE resolved_at IS NULL. 관할 MASTER의 미처리 예외 목록에 쓴다(D-ITG-23).
-- **값 목록**: `file_kind`는 회원 MEMBER·ACCOUNT·PASS·RENTAL·WALLET 또는 자산 STATION·BIKE·BEACON·MAPPING·PUBLIC이다. `action_status`는 NEEDED(근거 필요) → RECEIVED(접수) → CHECKING(확인 중) → RESOLVED(해결)·CLOSED(종료)다. 새 근거가 필요하면 NEEDED로 돌아간다. 자동 확인은 CHECKING에서 시작할 수 있다. NEEDED일 때만 `required_evidence`를 두며 3.27의 세 종류 중 하나를 쓴다. 해결·종료 시에만 `resolved_at`을 기록한다. BALANCE_CHANGE는 `ITG_WALLET_HELD`에만 쓴다(D-ITG-41).
+- **값 목록**: `file_kind`는 회원 MEMBER·ACCOUNT·PASS·RENTAL·WALLET·DROPPED(빠진 회원 사유 목록) 또는 자산 STATION·BIKE·BEACON·MAPPING·PUBLIC이다. `action_status`는 NEEDED(근거 필요) → RECEIVED(접수) → CHECKING(확인 중) → RESOLVED(해결)·CLOSED(종료)다. 새 근거가 필요하면 NEEDED로 돌아간다. 자동 확인은 CHECKING에서 시작할 수 있다. NEEDED일 때만 `required_evidence`를 두며 3.27의 세 종류 중 하나를 쓴다. 해결·종료 시에만 `resolved_at`을 기록한다. BALANCE_CHANGE는 `ITG_WALLET_HELD`에만 쓴다(D-ITG-41).
 - **검사 제약**: 대상이 여러 유형이라 실제 업무와 함께 논리 참조를 검사한다. 접수 전 자료의 묶음·버전·내용 확인값·최종 통지 시각은 NOTICE에서 필요하다. 화면에는 개인 식별값과 원본을 싣지 않는다. 비회원 자료의 검증 오류도 한 행에 여러 건 기록할 수 있다.
 
 **값 목록**

@@ -1,7 +1,7 @@
 # 예측(prediction) 서비스 ERD
 
 - 서비스와 담당 · prediction(예측) / 규성
-- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) `fd5501d`에 D-PRD-18 변경과 12/19 AI팀 답변 반영(D-PRD-19~25)을 더한 것 · F-PRD-01~08, D-PRD-01~25
+- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) `fd5501d`에 D-PRD-18 변경과 D-PRD-19~31을 더한 것 · F-PRD-01~08, D-PRD-01~31
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_prediction`, 예시 `r001_prediction` / DB 계정 `r001_prediction_app`
 - 실행용 정의 · [Prediction_ERD.sql](./Prediction_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다. 지자체 001용 예시이고, 다른 지역에는 스키마 이름의 세 자리 번호만 바꿔 똑같이 적용합니다
 
@@ -246,7 +246,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 구조는 billing·bike의 `tenant_snapshot`과 같고 판정값만 `is_refresh_target` 하나입니다. tenant가 주는 판정값 7개(Tenant R-TNT-01)에는 예측용이 없어 prediction이 현재 상태에서 계산해 넣습니다. 예정은 저장만 하고 판정에 쓰지 않으므로 예정 쪽 판정값은 두지 않습니다(F-PRD-04 2단계).
 
-현재 상태는 `UPDATE … WHERE applied_no < :받은 현재 적용 번호`로, 예정은 `UPDATE … WHERE latest_change_no < :받은 변경 번호`로 따로 바꿉니다. 같은 번호나 작은 번호는 바뀐 행이 0입니다(F-PRD-04 E2). 하루 한 번 대조(F-PRD-07 4단계)도 같은 조건을 써서 늦게 온 응답이 앞선 값을 덮지 못합니다. 행이 없을 때 대여소 변경을 받으면 Tenant F-TNT-14로 한 번 물어 `INSERT … ON CONFLICT DO NOTHING`으로 만듭니다(D-PRD-13).
+현재 상태는 `UPDATE … WHERE applied_no < :받은 현재 적용 번호`로, 예정은 `UPDATE … WHERE latest_change_no < :받은 변경 번호`로 따로 바꿉니다. 적용 확정 이벤트 하나에 두 번호가 함께 오면 한 트랜잭션에서 예정과 `latest_change_no`를 먼저, 현재 상태와 `applied_no`를 나중에 바꿉니다. 순서를 바꾸면 `ck_tenant_status`의 `applied_no <= latest_change_no`에 걸립니다. 같은 번호나 작은 번호는 바뀐 행이 0입니다(F-PRD-04 E2). 하루 한 번 대조(F-PRD-07 4단계)도 같은 조건을 써서 늦게 온 응답이 앞선 값을 덮지 못합니다. 행이 없을 때 대여소 변경을 받으면 Tenant F-TNT-14로 한 번 물어 `INSERT … ON CONFLICT DO NOTHING`으로 만듭니다(D-PRD-13).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -398,7 +398,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 **정책 순번.** `UPDATE prediction_state SET last_policy_seq = last_policy_seq + 1 RETURNING last_policy_seq`를 회차 행에 순번을 적는 트랜잭션에서 실행합니다. 시퀀스와 달리 빈 번호가 생기지 않고, 회차를 잡은 pod만 실행하므로 경합이 없습니다(R-PRD-05).
 
-**상태 전환.** 성공은 `UPDATE … SET refresh_status = 'FRESH', last_success_base_at = :기준 시각 WHERE last_success_base_at IS NULL OR last_success_base_at < :기준 시각`. 실패는 `… SET refresh_status = 'DELAYED' WHERE refresh_status = 'FRESH' AND last_success_base_at < :기준 시각`, 이어서 `… SET refresh_status = 'STOPPED' WHERE refresh_status = 'DELAYED' AND last_success_base_at <= :기준 시각 - 갱신 중단 기준`. 중단으로 바꾼 갱신과 중단에서 최신으로 돌린 갱신이 바뀐 행 1일 때만 같은 트랜잭션에서 운영 경보 요청(EV-COM-01)을 `outbox_event`에 넣으므로 경보는 한 번만 나갑니다(F-PRD-05 E2). 첫 성공 전의 실패는 상태를 만들지 않습니다(0.3).
+**상태 전환.** 성공은 한 트랜잭션에서 두 문장입니다. ① `UPDATE … SET refresh_status = 'FRESH', status_changed_at = now() WHERE refresh_status = 'STOPPED' AND last_success_base_at < :기준 시각`이 1행이면 중단에서 돌아온 것입니다. ② `UPDATE … SET refresh_status = 'FRESH', last_success_base_at = :기준 시각, status_changed_at = CASE WHEN refresh_status = 'FRESH' THEN status_changed_at ELSE now() END WHERE last_success_base_at IS NULL OR last_success_base_at < :기준 시각`. 실패는 `… SET refresh_status = 'DELAYED', status_changed_at = now() WHERE refresh_status = 'FRESH' AND last_success_base_at < :기준 시각`, 이어서 `… SET refresh_status = 'STOPPED', status_changed_at = now() WHERE refresh_status = 'DELAYED' AND last_success_base_at <= :기준 시각 - 갱신 중단 기준`. 중단으로 바꾼 갱신과 성공의 ①이 바뀐 행 1일 때만 같은 트랜잭션에서 운영 경보 요청(EV-COM-01)을 `outbox_event`에 넣으므로 경보는 한 번만 나갑니다(F-PRD-05 E2). 첫 성공 전의 실패는 상태를 만들지 않습니다(0.3).
 
 갱신 중단 기준 30분(안) 같은 기준값은 이 표에 두지 않습니다(3장 머리의 '기준값을 두는 곳').
 

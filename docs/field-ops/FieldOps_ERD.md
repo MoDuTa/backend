@@ -1,7 +1,7 @@
 # 현장 작업(field-ops) 서비스 ERD
 
 - 서비스와 담당 · field-ops(현장 작업) / 규성(원 담당 예림)
-- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) `fd5501d`에 D-FOP-23~27을 더한 것 · F-FOP-01~13, D-FOP-01~27
+- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) `fd5501d`에 D-FOP-23~36을 더한 것 · F-FOP-01~13, D-FOP-01~36
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_field_ops` · 예시 `r001_field_ops` / DB 계정 `r001_field_ops_app`
 - 실행용 정의 · [FieldOps_ERD.sql](./FieldOps_ERD.sql). 지자체 001의 예시이고, 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -544,7 +544,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 기�
 | FK | `fk_center_state_ai_plan` | `(center_id, current_ai_plan_id) → ai_plan(center_id, ai_plan_id)` | 유효한 계획 | F-FOP-09 1단계 |
 | CHECK | `ck_cstate_range` | `last_policy_seq >= 0 AND plan_version >= 0 AND recalc_done_seq >= 0 AND recalc_done_seq <= recalc_requested_seq` | 순번과 버전의 범위 | NF-FOP-06 |
 
-**AI 이벤트의 순서.** `UPDATE center_state SET last_policy_seq = :받은 순번 … WHERE center_id = ? AND last_policy_seq < :받은 순번`이 1행일 때만 같은 트랜잭션에서 `ai_plan`·`station_stock_basis`·`truck_target`을 바꿉니다. EV-PRD-02는 `current_ai_plan_id`도 함께 바꾸고, EV-PRD-03은 조건에 `current_ai_plan_id = :받은 계획 번호`를 더합니다. 같거나 오래된 순번, 다른 계획의 목표는 0행이라 버립니다(F-FOP-09 E1).
+**AI 이벤트의 순서.** `UPDATE center_state SET last_policy_seq = :받은 순번 … WHERE center_id = ? AND last_policy_seq < :받은 순번`으로 순번을 먼저 잡고, 1행일 때만 같은 트랜잭션에서 나머지를 바꿉니다. EV-PRD-02는 `ai_plan`을 넣은 뒤 `center_state.current_ai_plan_id`를 그 계획으로 바꾸고 `station_stock_basis`·`truck_target`을 바꿉니다. 계획을 넣기 전에 `current_ai_plan_id`를 바꾸면 외래 키에 걸립니다. EV-PRD-03은 순번을 잡는 조건에 `current_ai_plan_id = :받은 계획 번호`를 더하고 `truck_target`만 바꿉니다. 같거나 오래된 순번, 다른 계획의 목표는 0행이라 버립니다(F-FOP-09 E1).
 
 **계획 버전.** 방문과 작업의 편성(생성·순서·수량·취소·재배정)을 바꾸는 트랜잭션은 `UPDATE center_state SET plan_version = plan_version + 1, plan_confirmed_at = now() WHERE center_id = ? AND plan_version = :읽은 값`으로 시작합니다. 0행이면 편성을 저장하지 않고 기존 계획을 둡니다(F-FOP-09 E3). 자동 판단, 수동 재배정, 건너뛰기가 같은 센터에 동시에 와도 한 번에 하나만 편성을 바꿉니다. 스캔은 편성을 바꾸지 않으므로 버전을 올리지 않고 방문·작업 행의 조건을 건 갱신으로 반영합니다.
 
@@ -800,7 +800,9 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 기�
 | INDEX | `ix_visit_driver_closed` | `(driver_id, closed_at)` | 기사별 이력과 업무 통계 | F-FOP-04·06 |
 
 **상태 전이는 조건을 건 갱신으로만 합니다.**
-- 첫 스캔 확정: `UPDATE visit SET status = 'WORKING', started_at = ? WHERE visit_id = ? AND status = 'PLANNED'`. 자동 판단의 취소(`… SET status = 'CANCELED' … WHERE visit_id = ? AND status = 'PLANNED'`)와 동시에 와도 한쪽만 성공합니다. 취소가 이겼으면 스캔을 거절합니다(S1 E2). 스캔 선저장 때도 방문이 `PLANNED`·`WORKING`인지 봅니다.
+- 첫 스캔 확정: `UPDATE visit SET status = 'WORKING', started_at = ? WHERE visit_id = ? AND status = 'PLANNED'`. rental이 이미 자전거를 옮긴 뒤 방문이 취소돼 있지 않도록, 선저장과 취소는 방문 행 잠금으로 줄을 세웁니다(D-FOP-35).
+  - 스캔 선저장: `SELECT status FROM visit WHERE visit_id = ? FOR UPDATE`로 `PLANNED`·`WORKING`인지 보고 같은 트랜잭션에서 `scan`을 `PROCESSING`으로 넣습니다. 취소가 먼저였으면 스캔을 거절합니다(S1 E2).
+  - 취소: 먼저 방문 행을 `FOR UPDATE`로 잡고, 이어지는 별도 문장에서 `UPDATE visit SET status = 'CANCELED' … WHERE visit_id = ? AND status = 'PLANNED' AND NOT EXISTS (SELECT 1 FROM scan WHERE scan.visit_id = visit.visit_id AND scan.status = 'PROCESSING')`를 실행합니다. 한 문장으로 합치면 잠금을 기다리는 동안 들어온 스캔을 보지 못합니다. 0행이면 이번에는 취소하지 않고 다음 판단에서 다시 봅니다. 건너뛰기와 수동 재배정도 같은 조건이고, 0행이면 `FOP_SCAN_PENDING`으로 거절합니다
 - 대여소 작업 완료: `… SET status = 'DONE', closed_at = ?, is_relocation_counted = (collected_qty + deployed_qty >= 1 AND place_type = 'STATION') WHERE visit_id = ? AND status = 'WORKING'`이 1행일 때만 같은 트랜잭션에서 EV-FOP-01을 아웃박스에 넣습니다. 완료 버튼이 두 번 눌려도 한 건입니다. 그 방문의 `처리 중` 스캔이 남아 있으면 완료하지 않습니다(F-FOP-07 E3).
 - 건너뛰기: `… SET status = 'SKIPPED' … WHERE visit_id = ? AND driver_id = :본인 AND status = 'PLANNED'`(F-FOP-06 E1).
 
@@ -998,7 +1000,7 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | CHECK | `ck_intake_pickup` | `pickup_step IN ('NONE','PENDING','CONFIRMED') AND (pickup_step = 'NONE') = (pickup_request_id IS NULL) AND (pickup_step = 'NONE' OR source = 'OFFLINE') AND (source <> 'OFFLINE' OR request_key IS NOT NULL) AND (status <> 'CONFIRMED' OR pickup_step <> 'PENDING')` | 앞 단계는 오프라인 입고에만 있고, 앞 단계가 끝나야 입고를 확정 | F-FOP-03 A2 |
 | INDEX | `ix_intake_bike` | `(bike_no, completed_at)` | 자전거의 입고 이력과 증빙 찾기 | D-FOP-20 |
 
-입고 번호를 넣는 트랜잭션을 먼저 커밋한 뒤 rental을 부릅니다. 확정은 `UPDATE intake SET status = 'CONFIRMED', completed_at = ? WHERE intake_id = ? AND status = 'PROCESSING'`이 1행일 때만 같은 트랜잭션에서 적재량(-1), `carried_bike` 삭제, EV-FOP-02 아웃박스를 함께 합니다. 즉시 응답, 재확인, 30초 자동 확인이 같은 입고를 함께 끝내려 해도 EV-FOP-02는 한 건입니다.
+입고 번호를 넣는 트랜잭션을 먼저 커밋한 뒤 rental을 부릅니다. 확정은 `UPDATE intake SET status = 'CONFIRMED', completed_at = ? WHERE intake_id = ? AND status = 'PROCESSING'`이 1행일 때만 같은 트랜잭션에서 EV-FOP-02 아웃박스와 아래의 적재 반영을 함께 합니다. `DRIVER_UNLOAD`는 적재량을 1 줄이고 `carried_bike`를 지웁니다. `DIRECT`는 트럭에 실은 적이 없어 바꾸지 않습니다. `OFFLINE`은 `carried_bike`에 행이 있을 때만(이미 `운송 중`이던 자전거) 그 기사의 적재량을 1 줄이고 행을 지웁니다. `CLOSURE`는 여기서 바꾸지 않고 `closure_handover`의 완료 갱신에서 한 번만 뺍니다(3.26). 즉시 응답, 재확인, 30초 자동 확인이 같은 입고를 함께 끝내려 해도 EV-FOP-02는 한 건입니다.
 
 오프라인 입고의 두 단계는 요청 키가 다릅니다. 앞 단계는 `pickup_request_id`, 입고는 `intake_id`입니다. 응답이 없으면 끝나지 않은 단계만 같은 키로 다시 부릅니다(F-FOP-03 E3). 인계·오프라인 입고의 증빙 원본은 이 행의 `evidence_memo`와 `operator_id`이고, 기사 하차의 증빙은 `scan`의 해당 행입니다(D-FOP-20).
 
@@ -1062,7 +1064,7 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | INDEX | `ix_scan_visit` | `(visit_id)` | 방문의 스캔과 남은 미확정 스캔 확인 | F-FOP-07 E3 |
 | INDEX | `ix_scan_bike` | `(bike_no, scanned_at)` | 자전거의 스캔 이력 | F-FOP-03 |
 
-**2단계 스캔.** ① 선저장 트랜잭션: `INSERT … ON CONFLICT (scan_id) DO NOTHING`(0행이면 저장된 결과를 답함), 수거·회수·센터 상차면 `driver.pending_load + 1`, 센터 입고면 `intake`도 함께 넣습니다. 커밋합니다. ② rental을 스캔 고유값으로 부릅니다. ③ 정리 트랜잭션: `UPDATE scan SET status = 'CONFIRMED'(또는 'FAILED'), settled_at = ? … WHERE scan_id = ? AND status = 'PROCESSING'`이 **1행일 때만** 적재량, `carried_bike`, 방문 상태와 수량, 작업의 `done_qty`, 대상 자전거 상태, 입고 확정과 이벤트를 함께 반영합니다.
+**2단계 스캔.** ① 선저장 트랜잭션: `INSERT … ON CONFLICT (scan_id) DO NOTHING`(0행이면 저장된 결과를 답함), 수거·회수·센터 상차면 `driver.pending_load + 1`, 센터 입고면 `intake`도 함께 넣습니다. 커밋합니다. ② rental을 스캔 고유값으로 부릅니다. ③ 정리 트랜잭션: `UPDATE scan SET status = 'CONFIRMED'(또는 'FAILED'), settled_at = ? … WHERE scan_id = ? AND status = 'PROCESSING'`이 **1행일 때만** 적재량, `carried_bike`, 방문 상태와 수량, 작업의 `done_qty`, 대상 자전거 상태, 입고 확정과 이벤트를 함께 반영합니다. 운영 종료를 반영한 뒤 확정된 수거·회수·센터 상차면 같은 트랜잭션에서 `closure_handover`에도 넣습니다(3.26, D-FOP-29).
 
 **30초 자동 확인의 복수 pod 처리(D-FOP-14).** 두 pod가 같은 `처리 중` 스캔을 함께 다시 불러도 rental은 같은 스캔 고유값에 처음 결과를 답하고, ③의 조건을 건 갱신은 한 pod만 1행입니다. 0행인 pod는 아무것도 하지 않습니다. 30초 스케줄은 ShedLock으로 한 pod만 실행하고(D-FOP-14), 선점 컬럼은 두지 않습니다. `check_count`는 참고값이라 두 pod가 함께 올려도 됩니다.
 
@@ -1156,7 +1158,7 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 
 지역 서비스라 `tenant_id` 컬럼이 없습니다. 예정은 `UPDATE … WHERE latest_change_no < :받은 번호`로, 적용 확정은 `UPDATE … WHERE applied_no < :받은 현재 적용 번호`로 따로 비교합니다. 최신 예정 뒤에 도착한 적용 확정도 빠지지 않고, `latest_change_no`는 `GREATEST`로만 올립니다(F-FOP-11 2단계). 판정값 컬럼은 두지 않습니다. field-ops에는 '적용 시각이 지난 예정'으로 막는 기능이 없고(공통 설계 8장), 업무 시작은 `current_status`가 `ACTIVE`일 때만 받습니다(F-FOP-05 E3, D-FOP-28).
 
-**운영 종료 반영.** 적용 확정이고 상태가 운영 종료인 갱신이 1행일 때 세션 종료, 미완료 `예정 작업` 방문 취소, `작업 중` 방문의 완료 마감, `closure_handover` 생성을 하고 `closure_applied_no`를 씁니다. `작업 중` 방문은 취소하지 않습니다. 그 방문의 `처리 중` 스캔이 없으면 같은 트랜잭션에서, 있으면 F-FOP-11의 30초 자동 확인이 마지막 스캔을 정리할 때 `UPDATE visit SET status = 'DONE', closed_at = now(), close_reason = 'TENANT_ENDED', is_relocation_counted = (collected_qty + deployed_qty >= 1 AND place_type = 'STATION') WHERE visit_id = ? AND status = 'WORKING'`이 1행일 때만 EV-FOP-01을 아웃박스에 넣습니다. 닫기 전까지는 정리 확인의 잔여 방문으로 셉니다(D-FOP-29). 같은 이벤트가 다시 와도 0행입니다(F-FOP-10 E2). 정리 확인 응답의 '반영 완료'는 `closure_applied_no >= :받은 실제 종료 확정 번호`입니다.
+**운영 종료 반영.** 적용 확정이고 상태가 운영 종료인 갱신이 1행일 때 세션 종료, 미완료 `예정 작업` 방문 취소, `작업 중` 방문의 완료 마감, `closure_handover` 생성을 하고 `closure_applied_no`를 씁니다. `처리 중` 스캔이 있는 `예정 작업` 방문은 바로 취소하지 않습니다. F-FOP-11이 그 스캔을 정리할 때, 확정이면 `WORKING`으로 바뀌어 아래와 같이 완료로 닫고 실패면 `CANCELED`로 바꿉니다(D-FOP-35). `작업 중` 방문은 취소하지 않습니다. 그 방문의 `처리 중` 스캔이 없으면 같은 트랜잭션에서, 있으면 F-FOP-11의 30초 자동 확인이 마지막 스캔을 정리할 때 `UPDATE visit SET status = 'DONE', closed_at = now(), close_reason = 'TENANT_ENDED', is_relocation_counted = (collected_qty + deployed_qty >= 1 AND place_type = 'STATION') WHERE visit_id = ? AND status = 'WORKING'`이 1행일 때만 EV-FOP-01을 아웃박스에 넣습니다. 닫기 전까지는 정리 확인의 잔여 방문으로 셉니다(D-FOP-29). 같은 이벤트가 다시 와도 0행입니다(F-FOP-10 E2). 정리 확인 응답의 '반영 완료'는 `closure_applied_no >= :받은 실제 종료 확정 번호`입니다.
 
 **대조 마감.** 정리 확인이나 인계 완료 때 잔여가 0이면 `UPDATE … SET cleanup_done_at = now(), reconcile_closed_on = :오늘(KST) WHERE cleanup_done_at IS NULL AND closure_applied_no IS NOT NULL`을 합니다. 처음 충족한 시각만 남습니다. F-FOP-12는 이 값이 있으면 대조 마감 표시와 날짜를 답합니다(D-FOP-15).
 
@@ -1221,11 +1223,13 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | CHECK | `ck_hand_action` | `action IS NULL OR (action = 'UNLOAD' AND unload_request_id IS NOT NULL AND intake_id IS NULL AND load_type = 'NORMAL') OR (action = 'INTAKE' AND intake_id IS NOT NULL)` | 정상 하차에는 작업 번호가, 고장 입고에는 입고 번호가 있음. 고장 적재는 입고만 | F-FOP-10 3단계 |
 | INDEX | `ix_hand_open` | `(closure_applied_no) WHERE status <> 'DONE'` | 인계 미확인 또는 미반영 자전거 수 | F-FOP-10 정리 확인 |
 
-운영 종료를 반영하는 트랜잭션에서 `carried_bike`의 행마다 `INSERT … ON CONFLICT DO NOTHING`으로 만듭니다. 완료는 `UPDATE closure_handover SET status = 'DONE', done_at = ? WHERE closure_applied_no = ? AND bike_no = ? AND status = 'PROCESSING'`이 1행일 때만 `carried_bike` 삭제와 적재량 감소를 합니다. 같은 확인이 두 번 와도 한 번만 뺍니다(F-FOP-10 4단계). 거절은 행을 `WAITING`이나 `PROCESSING`으로 둔 채 `last_reject_code`만 남겨 잔여로 셉니다(E5). 응답이 불명확하면 같은 작업 번호나 입고 번호로 다시 확인합니다.
+운영 종료를 반영하는 트랜잭션에서 `carried_bike`의 행마다 `INSERT … ON CONFLICT DO NOTHING`으로 만듭니다. 그때 `처리 중`이던 수거 스캔이 종료 반영 뒤 확정되면, 스캔을 정리하는 트랜잭션이 `tenant_snapshot` 행을 `FOR SHARE`로 읽어 `closure_applied_no`가 있으면 그 자전거의 행을 같은 방식으로 넣습니다. 종료 반영은 이 행을 갱신하므로 둘 중 늦은 쪽이 반드시 만듭니다. 완료는 `UPDATE closure_handover SET status = 'DONE', done_at = ? WHERE closure_applied_no = ? AND bike_no = ? AND status = 'PROCESSING'`이 1행일 때만 `carried_bike` 삭제와 적재량 감소를 합니다. 같은 확인이 두 번 와도 한 번만 뺍니다(F-FOP-10 4단계).
+
+**거절과 다시 시도(E5, D-FOP-36).** 응답이 불명확하면 `PROCESSING`으로 두고 같은 작업 번호나 입고 번호로 다시 확인합니다. rental이 최종 거절하면 `UPDATE … SET status = 'WAITING', last_reject_code = ? WHERE … AND status = 'PROCESSING'`으로 돌리고 잔여로 셉니다. 고장 입고였으면 그 `intake`를 같은 트랜잭션에서 `FAILED`로 바꿉니다. 중앙 MASTER가 다시 확인하면 새 `unload_request_id`나 새 `intake` 행의 번호로 바꿔 요청합니다. rental은 같은 번호에 처음 결과(거절)를 답하므로 이전 번호를 다시 쓰지 않습니다. 새 번호는 `status = 'WAITING'` 조건을 건 갱신이 1행일 때만 저장해, 같은 확인이 겹쳐도 요청은 하나입니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
-| `status` | WAITING | 인계 미확인 | F-FOP-10 2단계 |
+| `status` | WAITING | 인계 미확인, 또는 rental이 최종 거절해 다시 확인해야 함(`last_reject_code`가 있음) | F-FOP-10 2단계, E5 |
 | `status` | PROCESSING | 증빙 확인됨. rental 반영 중이거나 결과 미확정 | F-FOP-10 3단계 |
 | `status` | DONE | 반영 확인. 적재 목록에서 뺌 | F-FOP-10 4단계 |
 | `action` | UNLOAD | 정상 자전거 센터 하차(`운송 중 → 미배치`) | F-FOP-10 3단계 |

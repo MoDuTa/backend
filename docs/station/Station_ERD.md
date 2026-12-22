@@ -459,9 +459,7 @@ FK는 기본적으로 부모 삭제를 제한한다. 물리 정리 시점은 이
 
 ## 7. 미정
 
-| 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
-| --- | --- | --- | --- |
-| [중앙 Rental의 이용 내역](../rental/Rent_ERD.md#L1662)은 `rent_station_name`·`return_station_name`을 각각 `varchar(100)`으로 보관한다. 100자 초과 이름을 그대로 보존하려면 [철거 전 전송 한도](../rental/Rent_API명세서.md#L3025)와 두 컬럼의 길이를 어떻게 맞출까? | `station.station_name` · `ride_history` · API-RNT-52 | Rental | 철거 전 보존 연동 시험 전 |
+남은 미정은 없다. [중앙 이용 내역](../rental/Rent_ERD.md#340-ride_history)의 `rent_station_name`·`return_station_name`은 길이 제한이 없는 `text`이고 [API-RNT-52](../rental/Rent_API명세서.md#api-rnt-52)도 이름을 자르지 않는다(Rent D-RNT-167).
 
 ## 부록. 후속 작업과 검증
 
@@ -473,7 +471,7 @@ FK는 기본적으로 부모 삭제를 제한한다. 물리 정리 시점은 이
 **상대 담당자의 후속 작업**
 
 - 관할 기준표를 적재하기 전 해당 지자체와 원본·승인 절차를 확인한다(D-STN-28). Field Ops가 권역 조회·저장 전 각각 API-STN-18을 끝까지 호출하고 페이지 사이에 기준표가 변경되면 저장을 중단하는지 확인한다.
-- [Prediction ERD 7장](../prediction/Prediction_ERD.md#L908)은 Station의 `station.station_name` 원문 길이에 맞추기로 했다. [현재 사본](../prediction/Prediction_ERD.md#L201)의 `station_copy.station_name`은 아직 `varchar(100)`이다. 변경 뒤 일반·대량 이벤트와 API-STN-16으로 100자·101자 이름을 받아 사본과 기준정보 파일에서 원문이 유지되는지 확인한다. Tenant의 정정본 발행과 재발 경보, 앱의 철거 지역 안내와 적용 시점, Prediction·AI팀의 기초 자료 갱신은 기능명세서 5.3을 따른다.
+- [Prediction 사본](../prediction/Prediction_ERD.md#31-station_copy)의 `station_copy.station_name`은 Station의 `station.station_name`과 같은 `text`다. 일반·대량 이벤트와 API-STN-16으로 100자·101자 이름을 받아 사본과 기준정보 파일에서 원문이 유지되는지 확인한다. Tenant의 정정본 발행과 재발 경보, 앱의 철거 지역 안내와 적용 시점, Prediction·AI팀의 기초 자료 갱신은 기능명세서 5.3을 따른다.
 
 **실측과 운영 검증**
 

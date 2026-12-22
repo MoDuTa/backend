@@ -164,7 +164,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | CHECK | `ck_tenant_confirmed` | `history_confirmed_no >= 0 AND (history_confirmed_no = 0 OR (applied_no IS NOT NULL AND history_confirmed_no <= applied_no))` | 이력 확인 번호는 현재 적용 번호를 넘지 않음 | D-STT-13 |
 | CHECK | `ck_tenant_listed` | `(first_active_date IS NULL OR is_listed) AND (current_status IS DISTINCT FROM 'ACTIVE' OR is_listed)` | 첫 활성일이 있거나 지금 활성이면 목록에 있음 | R-STT-05 |
 
-번호 세 가지를 따로 비교합니다(D-STT-13). 예정 등록·교체·취소와 적용 확정은 `UPDATE … WHERE tenant_id = ? AND (latest_change_no IS NULL OR latest_change_no < :받은 변경 번호)`로, 이름은 `info_change_no` 조건으로 바꿉니다. 같은 번호나 작은 번호는 바뀐 행이 0입니다. 하루 한 번 대조로 적용 누락을 채울 때는 변경 번호가 같아도 `applied_no`가 더 크면 현재 상태를 바꿉니다.
+번호 세 가지를 따로 비교합니다(D-STT-13). 한 트랜잭션에서 먼저 예정과 최신 변경 번호를 `UPDATE … WHERE tenant_id = ? AND (latest_change_no IS NULL OR latest_change_no < :받은 변경 번호)`로, 다음에 적용 확정이면 현재 상태를 `… AND (applied_no IS NULL OR applied_no < :받은 현재 적용 번호)`로 바꿉니다. 처음 받아 상태 칸이 모두 비어 있으면 한 문장으로 함께 채웁니다. 이름은 `info_change_no` 조건으로 바꿉니다. 같은 번호나 작은 번호는 바뀐 행이 0입니다. 다음 예정보다 늦게 온 적용 확정과 하루 한 번 대조로 찾은 적용 누락도 같은 문장으로 반영됩니다.
 
 이력은 `UPDATE … SET history_confirmed_no = :적용 번호 WHERE tenant_id = ? AND history_confirmed_no = :직전 적용 번호`(등록은 0)가 1행을 바꿨을 때만 같은 트랜잭션에서 `tenant_active_period`를 엽니다·닫습니다. 두 pod가 같은 적용 확정을 동시에 처리해도 한쪽만 성공합니다. 0행이면 직전이 비어 있다는 뜻이라 현재 상태만 바꾸고 Tenant F-TNT-18로 빠진 구간을 받아 순서대로 같은 갱신을 합니다(F-STT-03 3단계).
 
@@ -437,7 +437,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 
 **수치가 같은 날짜**는 `DONE` 행을 바로 넣습니다. **차이가 있거나 정정 목록에서 찾은 날짜**는 `REBUILDING` 행을 넣어 커밋한 뒤 담당 서비스에서 목록을 끝까지 받고, 한 트랜잭션에서 ① 그날 집계 행(`usage_daily` 또는 `relocation_daily`)을 잡고 ② `UPDATE recon_run SET status = 'DONE', … WHERE recon_id = ? AND status = 'REBUILDING'`이 1행을 바꿨을 때만 ③ 재구성하고 ④ `recon_pending`의 그 대상을 지웁니다. 목록을 받는 동안에는 DB 잠금을 잡지 않습니다.
 
-**보류.** 이벤트 처리는 그날 집계 행을 잡은 뒤 `uq_recon_hold`로 표시를 찾습니다. 만료 전이면 반영하지 않고 실패로 돌려 공통 재시도(공통 API·DB 규격 4.3의 6번)로 다시 받습니다. 보류한 이벤트를 따로 저장하지 않습니다. 재구성이 끝나면 다시 온 이벤트가 `pk_reflected_rental`·`pk_reflected_visit`로 걸러져 새로 생긴 건만 반영됩니다(F-STT-04 4단계). 만료가 지났으면 `UPDATE … SET status = 'FAILED', fail_reason = 'HOLD_EXPIRED' WHERE recon_id = ? AND status = 'REBUILDING' AND hold_expires_at < now()`로 풀고 `recon_pending`에 넣은 뒤 반영합니다. 멈춘 pod가 뒤늦게 재구성하려 해도 ②에서 0행이라 덮어쓰지 못합니다(D-STT-16).
+**보류.** 이벤트 처리는 그날 집계 행을 잡은 뒤 `uq_recon_hold`로 표시를 찾습니다. 만료 전이면 반영하지 않고 실패로 돌려 공통 재시도(공통 API·DB 규격 4.3의 6번)로 다시 받습니다. 보류한 이벤트를 따로 저장하지 않습니다. 재구성이 끝나면 다시 온 이벤트가 `pk_reflected_rental`·`pk_reflected_visit`로 걸러져 새로 생긴 건만 반영됩니다(F-STT-04 4단계). 만료가 지났으면 `UPDATE … SET status = 'FAILED', fail_reason = 'HOLD_EXPIRED', hold_expires_at = NULL, finished_at = now() WHERE recon_id = ? AND status = 'REBUILDING' AND hold_expires_at < now()`로 풀고 `recon_pending`에 넣은 뒤 반영합니다. 멈춘 pod가 뒤늦게 재구성하려 해도 ②에서 0행이라 덮어쓰지 못합니다(D-STT-16).
 
 실패(`NO_RESPONSE`, `PARTIAL_LIST`, `COUNT_MISMATCH`)는 `FAILED`로 닫고 같은 트랜잭션에서 `recon_pending`에 넣습니다. 집계와 익명 키 집합은 건드리지 않습니다(F-STT-04 E2).
 
@@ -556,7 +556,7 @@ EV-RNT-03에서 쓰는 항목은 대여 번호, 지자체 번호, 이용자 번�
 | EV-FOP-01 재배치 작업 완료 | `pk_reflected_visit`(지자체 번호, 방문 번호) | 순서와 무관. 방문 완료는 한 번 |
 | EV-FOP-04 재배치 운영 기준 변경 | `pk_relocation_standard`(지자체 번호, 기준 버전) | 이력으로 쌓으므로 역전이 없음. 어느 버전을 쓸지는 조회할 때 적용 시작일과 버전으로 고름 |
 | EV-TNT-01 지자체 생성 | `pk_tenant_snapshot`, `uq_thist_first` | 먼저 온 상태·이름을 덮지 않음(`ON CONFLICT DO NOTHING`) |
-| EV-TNT-02 지자체 상태 변경 | `latest_change_no` 조건, `pk_tenant_status_history` | 현재 상태는 `latest_change_no`·`applied_no`가 더 클 때만. 활성 기간은 `history_confirmed_no`가 직전 적용 번호와 같을 때만 |
+| EV-TNT-02 지자체 상태 변경 | `latest_change_no` 조건, `pk_tenant_status_history` | 예정은 `latest_change_no`, 현재 상태는 `applied_no`가 각각 더 클 때만. 활성 기간은 `history_confirmed_no`가 직전 적용 번호와 같을 때만 |
 | EV-TNT-03 지자체 정보 변경 | `info_change_no` 조건 | `info_change_no`가 더 클 때만 |
 
 일일 대조가 재구성 중인 지자체·날짜의 EV-RNT-03과 EV-FOP-01은 반영하지 않고 공통 재시도로 다시 받습니다(3.10, D-STT-16).

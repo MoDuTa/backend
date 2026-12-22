@@ -2364,7 +2364,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632604
 | account | F-ACC-18 지자체 MASTER 발급 | [API-ACC-55](../account/Account_API명세서.md#api-acc-55) | API-TNT-18. `POST /internal/account/tenant-masters`에 `tenantId`, `managerName`, `requesterId`(`X-User-ID`)를 보냄. `Idempotency-Key` 없음. 지자체 번호마다 한 계정 | 생성 여부를 모르면 발급 결과 미확인(`UNKNOWN`)으로 두고 중앙 MASTER가 같은 API로 다시 요청(F-TNT-16 E3). 자동으로 다시 부르지 않음 |
 | 지역 rental | F-RNT-29 정리 전 남은 대여 수 조회 | [API-RNT-43](../rental/Rent_API명세서.md#api-rnt-43) | F-TNT-12 정리 확인. `endAppliedNo`에 종료 적용 번호. `isEndReflected`가 참이고 `remainingCount`가 0이어야 통과 | 3초 안에 답이 없거나 값이 빠지면 그 번호만 보류(E3). 다음 날 다시 |
 | 지역 field-ops | F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 | [API-FOP-36](../field-ops/FieldOps_API명세서.md#api-fop-36) | F-TNT-12 정리 확인. `endAppliedNo`에 종료 적용 번호. `isEndReflected`가 참이고 `remainingTotal`이 0이어야 통과 | 위와 같음 |
-| 지역 report | F-RPT-08 지자체 운영 종료 반영 및 정리 확인 조회 | [API-RPT-15](../report/Report_API명세서.md#api-rpt-15) | F-TNT-12 정리 확인. `endAppliedNo`에 종료 적용 번호. `isEndReflected`가 참이고 `openReportCount`가 0이어야 통과 | 위와 같음 |
+| 지역 report | F-RPT-08 지자체 운영 종료 반영 및 정리 확인 조회 | [API-RPT-15](../report/Report_API명세서.md#api-rpt-15) | F-TNT-12 정리 확인. `endAppliedNo`에 종료 적용 번호. `isEndReflected`가 참이고 `openReportCount`와 `pendingIntakeCount`가 모두 0이어야 통과(Report D-RPT-24) | 위와 같음 |
 | statistics | F-STT-04 일 1회 실제 기록 대조 · 보정 | [API-STT-03](../statistics/Statistics_API명세서.md#api-stt-03) | F-TNT-12 정리 확인의 철거 전 마감 대조 증빙(D-TNT-51). `GET /internal/statistics/recon-scopes/{tenantId}`에 이전 지자체 번호. 대여 통계와 재배치·운영 기준의 '마감 날짜까지 대조 완료'. `isAllCompleted`가 참일 때만 `decommission_check_history`에 `PASS`. `NO_RESPONSE`는 완료가 아님 | 증빙을 남기지 않고 철거를 보류. 다음 날 다시. 정리 완료와 새 등록은 기다리지 않음 |
 | mileage | F-MIL-12 적립 대조 | [API-MIL-15](../mileage/Mileage_API명세서.md#api-mil-15) | F-TNT-12 정리 확인의 철거 전 마감 대조 증빙(D-TNT-51). `GET /internal/mileage/recon-scopes/{tenantId}`에 이전 지자체 번호. 마일리지 적립의 '마감 날짜까지 대조 완료'. `isCompleted`가 참일 때만 `PASS`. `scopeStatus`가 `NO_RESPONSE`면 완료가 아님(API-STT-03과 같은 값) | 위와 같음 |
 | integration | F-ITG-11 철거 전 결과 확인 | [지역 인수 증빙 조회 제안](../integration/Integration_API명세서.md#itg-proof-api) | 원래 지자체·실제 종료 적용 번호로 미인수·검증 대기까지 포함한 계정 대상 전체와 최신 명단 검증 결과 조회. 번호·경로는 제공자와 협의 | 불완전하면 경로 전환·철거 보류 |
@@ -2530,7 +2530,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 
 **받는 쪽의 기준**(공통 설계 8장, R-TNT-08)
 
-- `changeNo`가 사본의 최신 변경 번호보다 클 때만 반영한다. 같거나 작으면 버린다. `eventId`가 달라도 같다.
+- 예정과 현재 상태를 따로 비교한다. 예정은 `changeNo`가 사본의 최신 변경 번호보다 클 때만, 현재 상태는 `APPLY`의 `appliedNo`가 사본의 현재 적용 번호보다 클 때만 바꾼다. 둘 다 아니면 버린다. `eventId`가 달라도 같다. 재시도로 `APPLY`가 다음 예정보다 늦게 와도 현재 상태와 후속 처리는 반영하고, 더 최신인 예정과 최신 변경 번호는 그대로 둔다.
 - 현재 상태, 판정값, 후속 처리(알림, 적립 제외, 세션 종료, 종료 반영, 활성 기간)는 `APPLY`일 때만 바꾼다. 나머지는 예정만 고친다.
 - 예정은 `reservation`으로 통째로 바꾼다. null이면 예정을 지운다. `closedReservationNo`는 반영 조건이 아니다. 자기가 가진 예정과 같은 번호인지 확인해 기록하는 데만 쓰고, 달라도 `reservation`대로 바꾼다. 이벤트마다 남은 예정 전체가 담겨 중간 이벤트를 놓쳐도 결과가 같다.
 - `APPLY`의 `previousAppliedNo`가 사본의 현재 적용 번호와 다르면 실제 전이를 놓친 것이다. 현재 상태는 이 이벤트로 맞추고, 적용 이력이 필요한 서비스(statistics, mileage, field-ops)는 API-TNT-31로 빠진 구간을 채운다.

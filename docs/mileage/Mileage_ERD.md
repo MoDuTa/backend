@@ -191,7 +191,7 @@ mileage가 발급하는 번호(기준 번호, 내역 번호, 이관 내역 번�
 
 1. 유일 제약. 같은 대여의 같은 쪽, 같은 결제, 같은 환불, 같은 기존 지갑, 같은 달·지자체가 두 번 들어가지 않게 합니다. 원장(`mileage_ledger`)의 구분별 유일 제약이 마지막 방어선입니다.
 2. 조건을 건 갱신. `UPDATE … WHERE … AND status = 이전 상태`, `… AND paid_total + :지급액 <= allocated`, `… AND last_policy_seq < :받은 순번`처럼 읽은 값을 조건에 넣고, 바뀐 행이 1일 때만 다음 일(원장 기록, 이벤트 기록)을 합니다. 이벤트와 스케줄, 두 pod의 같은 스케줄이 같은 건을 함께 끝내려 해도 한쪽만 성공합니다. 스케줄은 ShedLock으로 한 pod만 실행하지만 이 조건은 그대로 둡니다(공통 규격 10장 `shedlock`).
-3. 행 잠금. 한 회원의 잔액·한도·탈퇴는 `mileage_account` 행을, 한 대여의 최초 종료·정정·대조는 `rental_earn` 행을, 회계연도의 총예산·조정·배정 계획은 `annual_budget` 행을 `SELECT … FOR UPDATE`로 잡고 확인합니다. 잡는 순서는 대여 행 또는 이관 내역 행, 회원 계정 행, 지자체 월 예산 행입니다. 바깥을 부르는 동안에는 잠금을 잡지 않습니다.
+3. 행 잠금. 한 회원의 잔액·한도·탈퇴는 `mileage_account` 행을, 한 대여의 최초 종료·정정·대조는 `rental_earn` 행을, 회계연도의 총예산·조정·배정 계획은 `annual_budget` 행을 `SELECT … FOR UPDATE`로 잡고 확인합니다. 잡는 순서는 대여 행, 회원 계정 행, 이관 내역 행, 지자체 월 예산 행입니다. 탈퇴 확정도 회원 계정 행을 먼저 잡으므로 이관 정정과 서로 기다리지 않습니다. 바깥을 부르는 동안에는 잠금을 잡지 않습니다.
 
 스케줄(F-MIL-08·10·11·12)은 모두 '할 일이 남은 행'을 색인으로 찾아 위 2번으로 끝내므로 두 pod가 함께 돌아도 결과가 같습니다. 새 주기 스케줄, 새 동기 호출, Redis는 없습니다(부록 B.3).
 
@@ -498,7 +498,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | CHECK | `ck_tenant_status` | `(current_status IS NULL AND is_earn_allowed IS NULL AND applied_no IS NULL AND applied_at IS NULL AND verified_applied_no IS NULL) OR (current_status IS NOT NULL AND current_status IN ('REGISTERED','READY','ACTIVE','PAUSED','ENDED') AND is_earn_allowed IS NOT NULL AND applied_no IS NOT NULL AND applied_at IS NOT NULL AND latest_change_no IS NOT NULL AND latest_change_no >= applied_no AND (verified_applied_no IS NULL OR verified_applied_no <= applied_no))` | 상태를 받기 전에는 상태 칸이 모두 비고, 받은 뒤에는 모두 참. 확인 번호는 현재 적용 번호를 넘지 않음 | F-MIL-05 5단계 |
 | CHECK | `ck_tenant_schedule` | `(reservation_no IS NULL AND scheduled_status IS NULL AND is_scheduled_earn_allowed IS NULL AND scheduled_at IS NULL) OR (latest_change_no IS NOT NULL AND reservation_no IS NOT NULL AND scheduled_status IS NOT NULL AND scheduled_status IN ('REGISTERED','READY','ACTIVE','PAUSED','ENDED') AND is_scheduled_earn_allowed IS NOT NULL AND scheduled_at IS NOT NULL)` | 예정 칸은 함께 있거나 함께 빔 | 공통 설계 8장 |
 
-예정은 `UPDATE … WHERE tenant_id = ? AND (latest_change_no IS NULL OR latest_change_no < :받은 번호)`로, 현재 상태는 `… AND (applied_no IS NULL OR applied_no < :받은 현재 적용 번호)`로 바꿉니다. 같은 번호나 작은 번호는 바뀐 행이 0이라 대상 일괄 변경도 하지 않습니다. 늦게 온 적용 확정은 현재 상태를 되돌리지 않고 `tenant_status_history`에만 넣습니다(Tenant D-TNT-30).
+예정은 `UPDATE … WHERE tenant_id = ? AND (latest_change_no IS NULL OR latest_change_no < :받은 번호)`로, 현재 상태는 `… AND (applied_no IS NULL OR applied_no < :받은 현재 적용 번호)`로 바꿉니다. 한 트랜잭션에서 예정을 먼저, 현재 상태를 나중에 바꿉니다. 같은 번호나 작은 번호는 바뀐 행이 0이라 대상 일괄 변경도 하지 않습니다. 현재 적용 번호가 더 크지 않은 늦은 적용 확정은 현재 상태를 되돌리지 않고 `tenant_status_history`에만 넣습니다(Tenant D-TNT-30).
 
 **미확인 구간.** 적용 확정의 직전 적용 번호가 `verified_applied_no`와 다르면 `is_history_gap`을 참으로 둡니다. 그동안 `verified_applied_no` 행의 실제 적용 시각 뒤는 미확인 구간이고, 대여 시작이나 반납 확정이 그 구간에 든 대여 종료는 `rental_earn`에 이력 확인 대기로 둡니다(F-MIL-06 E4). 사본을 처음 만들 때는 `verified_applied_no`가 NULL이라 전체가 미확인입니다. Tenant F-TNT-18로 받은 전이를 넣고 이어진 데까지 `UPDATE … SET verified_applied_no = :새 번호 WHERE tenant_id = ? AND verified_applied_no IS NOT DISTINCT FROM :읽은 값`으로 올립니다. 현재 적용 번호까지 이어지면 `is_history_gap`을 내립니다.
 
@@ -1082,7 +1082,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | INDEX | `ix_madj_held` | `(user_id) WHERE outcome = 'HELD'` | 탈퇴 확정 때 그 회원의 잔액 부족 보류를 거절로 끝내기 | D-MIL-40 |
 | INDEX | `ix_madj_migration` | `(migration_id, version_no)` | 이관 내역의 정정 이력 | D-MIL-30 |
 
-이관 내역 번호별로 `migration` 행을 `SELECT … FOR UPDATE`로 잡고, 이어서 회원 계정 행을 잡습니다(F-MIL-13 3단계). 보류의 재심사와 확정은 `UPDATE … WHERE request_id = ? AND outcome = 'HELD'`로 합니다. 탈퇴 확정은 `ix_madj_held`로 그 회원의 보류를 찾아 같은 트랜잭션에서 `REJECTED`·`WITHDRAWN`으로 바꿉니다(F-MIL-09 3단계). 주기 작업은 없습니다.
+이관 내역 번호로 `migration.user_id`를 잠금 없이 읽고, 그 회원 계정 행을 `SELECT … FOR UPDATE`로 잡은 뒤 `migration` 행을 `SELECT … FOR UPDATE`로 잡아 소유자, 반영 버전, 환산 P를 다시 읽습니다(F-MIL-13 3단계). 소유자는 저장한 뒤 바뀌지 않습니다. 이관 내역이 없으면 잠그지 않고 E2로 거절합니다. 보류의 재심사와 확정은 `UPDATE … WHERE request_id = ? AND outcome = 'HELD'`로 합니다. 탈퇴 확정은 `ix_madj_held`로 그 회원의 보류를 찾아 같은 트랜잭션에서 `REJECTED`·`WITHDRAWN`으로 바꿉니다(F-MIL-09 3단계). 주기 작업은 없습니다.
 
 더 큰 버전이 접수된 뒤 오래된 보류를 같은 번호로 다시 요청하면 `STALE_VERSION`으로 끝냅니다. 같은 번호에 다른 내용이 오면 행을 바꾸지 않고 거절만 합니다.
 

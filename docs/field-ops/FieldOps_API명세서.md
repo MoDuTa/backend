@@ -64,7 +64,7 @@
 | F-FOP-09 2시간 정기 작업 업데이트 · 10분 실시간 재고·점검 자전거·신고 비교 · OR-Tools 최적화 | EV-PRD-02 수신(2시간 경계(안)), EV-PRD-03 수신(10분(안)) | `center_state.last_policy_seq`가 받은 정책 순번보다 작을 때만 반영. 판단은 `judgment_round`의 (센터 번호, 회차)를 먼저 넣은 쪽만 진행(D-FOP-13) | E1 같거나 오래된 순번·다른 계획의 목표·끝난 유효 구간은 버림. E6 다른 pod가 잡은 회차는 끝냄. E7 `정책 미적용` 대여소는 재고 기준만 저장 |
 | F-FOP-09 (같은 기능) · 수신 마감 | 스케줄. 10분 경계 + 2분(안). prediction이 경계 시각에 입력을 모아 AI를 부르므로 목표는 경계 뒤 수십 초~1분 남짓에 온다(Prediction D-PRD-19) | 같은 `judgment_round` 유일 제약. 이번 회차의 이벤트가 온 센터와 모두 `정책 미적용`인 센터는 건너뜀 | E4 기존 규칙으로 판단하고 `LEGACY_RULE`·`TARGET_LATE`로 기록. E5 재고 기준이 없으면 Prediction F-PRD-06 계획 최신 상태 제공을 한 번 묻고, 없으면 `HOLD`·`BASIS_MISSING` |
 | F-FOP-09 (같은 기능) · 계기별 재계산 | API-FOP-20·21·24·29의 성공, 스캔의 거치 거절 취소(API-FOP-27) | `center_state.recalc_requested_seq`만 올리고, 편성 저장은 `plan_version` 조건을 건 갱신이 1행일 때만 | E2 업무 중 기사가 없으면 미배정(`NO_DRIVER`). E3 조회·계산 실패나 계획 버전 충돌이면 기존 계획 유지. 놓친 요청은 다음 10분 판단이 반영 |
-| F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 · 운영 종료 반영 | EV-TNT-02 수신(`changeType`이 `APPLY`이고 `operationStatus`가 `ENDED`) | `tenant_snapshot.applied_no`가 받은 현재 적용 번호보다 작을 때만 세션 종료·`예정 작업` 방문 취소·`closure_handover` 생성. `작업 중` 방문은 취소하지 않고, 미확정 스캔이 없으면 같은 트랜잭션에서, 있으면 30초 자동 확인이 마지막 스캔을 정리할 때 `status = 'WORKING'` 조건을 건 갱신으로 완료로 닫고 EV-FOP-01을 넣음(D-FOP-29) | E2 이미 처리한 이벤트는 0행. E3 예정 등록·교체·취소는 사본의 예정과 하차 안내만 바꿈. E4 정리 확인에서 놓친 것을 알면 Tenant F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))으로 채움 |
+| F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 · 운영 종료 반영 | EV-TNT-02 수신(`changeType`이 `APPLY`이고 `operationStatus`가 `ENDED`) | `tenant_snapshot.applied_no`가 받은 현재 적용 번호보다 작을 때만 세션 종료·`예정 작업` 방문 취소·`closure_handover` 생성. `처리 중` 스캔이 있는 `예정 작업` 방문은 그 스캔을 정리할 때 닫음(D-FOP-35). 종료 반영 뒤 확정된 수거도 `closure_handover`에 넣음. `작업 중` 방문은 취소하지 않고, 미확정 스캔이 없으면 같은 트랜잭션에서, 있으면 30초 자동 확인이 마지막 스캔을 정리할 때 `status = 'WORKING'` 조건을 건 갱신으로 완료로 닫고 EV-FOP-01을 넣음(D-FOP-29) | E2 이미 처리한 이벤트는 0행. E3 예정 등록·교체·취소는 사본의 예정과 하차 안내만 바꿈. E4 정리 확인에서 놓친 것을 알면 Tenant F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))으로 채움 |
 | F-FOP-10 (같은 기능) · 기사 재개 반영 | EV-ACC-05 수신 | `driver.account_version`이 받은 버전보다 작고, 받은 `lastResumedStopRequestId`(마지막으로 재개한 중지 요청 번호)가 `stop_request_id`와 같을 때만 잠금 해제 | E2 버전이 오래됐거나 번호가 다르면 잠금을 그대로 둠 |
 | F-FOP-11 미확정 QR 스캔 자동 확인 및 기준 사본 동기화 · 30초 자동 확인 | 스케줄. 30초 주기, 생성 뒤 15초(안)가 지난 `처리 중` 스캔 최대 100건(안) | `scan.status = 'PROCESSING'` 조건을 건 갱신이 1행인 pod만 적재량·방문·이벤트를 반영(D-FOP-14). rental은 같은 스캔 고유값에 처음 결과를 답함 | E1 rental 장애면 그 건만 `처리 중`으로 두고 다음 주기에 다시 |
 | F-FOP-11 (같은 기능) · 사본 반영 | EV-STN-01, EV-BIK-02, EV-ACC-05, EV-TNT-02 수신 | 사본마다 버전이 더 큰 것만 반영(5장) | E2 같거나 오래된 버전은 덮어쓰지 않음 |
@@ -732,6 +732,7 @@ X-Tenant-ID: 001
 | 409 | FOP_DRIVER_NOT_WORKING | 대상 기사가 다른 센터이거나 `비활성` | F-FOP-03 E1 |
 | 409 | FOP_LOAD_LIMIT_EXCEEDED | 대상 기사의 적재 한도(15대)를 넘음 | F-FOP-03 E1 |
 | 409 | FOP_VISIT_WORKING_PROTECTED | 이미 `작업 중`인 방문의 작업을 바꾸려 함 | F-FOP-03 E1 |
+| 409 | FOP_SCAN_PENDING | 그 방문에 `처리 중` 스캔이 남음 | F-FOP-03 E1, D-FOP-35 |
 | 409 | FOP_REPORT_NOT_ASSIGNABLE | report가 `isEligible` false로 답함(신고 없음, 처리 중 아님, 회수 필요 결정 아님) 또는 신고의 자전거가 요청과 다름 | F-FOP-03 E2 |
 | 503 | FOP_REPORT_UNAVAILABLE | report 응답 없음. 배정하지 않음 | F-FOP-03 E2 |
 | 409 | FOP_TASK_CHANGED | 읽은 순서 뒤에 배정이 바뀌었거나 계획 버전이 겹침. 다시 조회 후 시도 | F-FOP-09 E3, NF-FOP-06 |
@@ -1453,6 +1454,7 @@ Content-Type: application/json
 | 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음 | F-FOP-06 사전 조건 |
 | 404 | FOP_VISIT_NOT_FOUND | 없거나 본인 배정이 아닌 방문 | F-FOP-06 E1 |
 | 409 | FOP_VISIT_NOT_PLANNED | 이미 `작업 중`·`완료`·`취소`된 방문. 방문 순서를 새로 고침 | F-FOP-06 E1 |
+| 409 | FOP_SCAN_PENDING | 이 방문에 `처리 중` 스캔이 남음 | F-FOP-06 E1, D-FOP-35 |
 
 ```http
 POST /driver/field-ops/visits/0193d4e7-1da0-7fa4-a501-f4c7b1632071/skip HTTP/1.1
@@ -1982,7 +1984,7 @@ Content-Type: application/json
 ### 2.33 API-FOP-33 종료 후 잔여 자전거 목록
 
 - GET `/central/field-ops/handovers` · F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리(흐름 2·4) · D-FOP-09
-- 운영 종료 적용 확정 때 기사 트럭에 남아 있던 자전거다. 대상 지자체는 `X-Tenant-ID`다. 중앙 MASTER만 조회한다. 중앙 MASTER의 요청을 이 지역 field-ops로 보내는 Gateway 경로는 아직 없다(7장).
+- 운영 종료 적용 확정 때 기사 트럭에 남아 있던 자전거다. 대상 지자체는 `X-Tenant-ID`다. 중앙 MASTER만 조회한다. 중앙 MASTER의 요청을 이 지역 field-ops로 보내는 Gateway 경로는 [RT-GWY-47](../gateway/Gateway_API명세서.md#rt-gwy-47)이다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -2047,7 +2049,7 @@ X-Tenant-ID: 001
 
 - POST `/central/field-ops/handovers` · F-FOP-10 (같은 기능, 제공 범위 '종료 후 인계 확인', 흐름 2~4) · D-FOP-09·17·20
 - 중앙 MASTER가 남은 자전거 한 대의 센터 인계 증빙을 확인한다. field-ops는 확인자와 시각을 기록한 뒤 Rent F-RNT-24 현장 작업 반영으로 정상 자전거는 센터 하차, 고장 자전거는 먼저 발급한 입고 번호로 정비센터 입고를 요청한다. 정상 자전거의 하차가 점검으로 거절되면 고장 입고로 바꾼다. 입고가 확정되면 같은 입고 번호로 EV-FOP-02를 한 번 기록한다. 증빙과 rental 반영이 모두 확인된 자전거만 적재 목록에서 뺀다.
-- 멱등 기준은 종료 확정 번호와 자전거 식별번호다. `DONE`인 건은 저장된 결과를 답한다. `WAITING`·`PROCESSING`인 건은 같은 작업 번호·입고 번호로 다시 확인하고, 증빙을 보완해 다시 보낼 수 있다(E5).
+- 멱등 기준은 종료 확정 번호와 자전거 식별번호다. `DONE`인 건은 저장된 결과를 답한다. `PROCESSING`(응답 유실)인 건은 같은 작업 번호·입고 번호로 다시 확인한다. `WAITING`이고 rental이 최종 거절한 건은 원인을 바로잡은 뒤 다시 보내면 새 작업 번호·입고 번호로 요청한다(E5, D-FOP-36).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -2187,7 +2189,7 @@ Content-Type: application/json
 | 200 | data.isEndReflected | boolean | N | 운영 종료 반영 완료 여부 |
 | 200 | data.remainingTotal | integer | N | 잔여 현장 작업 수 합계. 아래 네 값의 합 |
 | 200 | data.activeSessionCount | integer | N | `업무 중` 세션 수 |
-| 200 | data.openVisitCount | integer | N | `작업 중`·`예정 작업` 방문 수. 종료를 반영하면 `예정 작업`은 취소되고, 미확정 스캔이 남아 아직 완료로 닫지 못한 `작업 중` 방문만 센다(D-FOP-29) |
+| 200 | data.openVisitCount | integer | N | `작업 중`·`예정 작업` 방문 수. 종료를 반영하면 `예정 작업`은 취소되고, 미확정 스캔이 남아 아직 닫지 못한 방문만 센다(D-FOP-29·35) |
 | 200 | data.pendingScanCount | integer | N | `처리 중` 스캔 수 |
 | 200 | data.pendingHandoverBikeCount | integer | N | 인계 미확인 또는 하차·입고 미반영 자전거 대수(자전거별 한 번) |
 | 200 | data.isCleanupReady | boolean | N | 반영 완료이고 잔여 합계가 0이면 true |
@@ -2368,7 +2370,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632905
 - GET `/internal/field-ops/operation-status` · F-FOP-13 운행 현황 제공 · D-FOP-13, D-FOP-26, D-FOP-27
 - 호출 서비스 · prediction(F-PRD-05 예측 갱신 2단계, 10분(안)마다 한 번)
 - 저장해 둔 직전 확정 계획의 상태만 답한다. 이 조회로 배차나 재계산을 일으키지 않는다. 개별 작업 번호, 완료·취소 이력, 기사 GPS 원본, 점검·신고 회수 목록은 주지 않는다. 운영 중인 담당 대여소는 작업이 없어도 잔량 0으로 모두 넣는다. 업무를 종료한 차량은 뺀다.
-- 그 센터에 확정된 계획이 없으면(업무 중 기사 0명 포함, E2) 차량 수·적재량·잔량을 0으로, 현황 시각은 그대로 답한다. 오류가 아니다. prediction은 이것을 '운행 중인 차량 0대'로 AI에 보낸다.
+- 그 센터에 확정된 계획이 없으면(E2) 대여소별 잔량은 0, `nextEtaAt`은 null로 답한다. 오류가 아니다. 차량 수, 적재량, 남은 적재 공간은 계획과 관계없이 `업무 중` 세션과 적재량의 실제 값이다. 업무 중 기사가 0명이면 이 값도 0이고, prediction은 `workingTruckCount`가 0인 것을 '운행 중인 차량 0대'로 AI에 보낸다.
 - 대여소 밖 미회수 수동 배정(API-FOP-12)으로 바뀐 트럭은 `manualRecoveryTruckCount`와 `freeCapacity`에 반영한다. 수동 회수 방문의 위치와 자전거 목록은 주지 않는다(D-FOP-26).
 - 무응답 처리 · prediction이 그 회차의 운행 현황을 '현황 없음'으로 두고 AI 요청을 진행한다. AI는 그 센터의 마일리지 정책과 트럭 정책을 보류하고, field-ops는 EV-PRD-03이 오지 않아 수신 마감에서 기존 규칙으로 판단한다(F-FOP-09 E4, Prediction D-PRD-21).
 
@@ -2398,7 +2400,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632905
 |---|---|---|---|
 | 404 | FOP_CENTER_NOT_FOUND | 이 지자체의 센터가 아님 | F-FOP-13 E1 |
 | 403 | FOP_TENANT_MISMATCH | 이 배포의 지자체가 아님 | F-FOP-13 E1 |
-| 200 | (응답 값) 차량 수·적재량·잔량 0 | 확정된 계획이 없음 | F-FOP-13 E2 |
+| 200 | (응답 값) 잔량 0, `nextEtaAt` null | 확정된 계획이 없음. 차량 수·적재량은 실제 값 | F-FOP-13 E2 |
 
 ```http
 GET /internal/field-ops/operation-status HTTP/1.1
@@ -2480,7 +2482,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | rental의 응답 | field-ops의 저장·응답 |
 |---|---|
 | `result` APPLIED, INSPECTION_REQUESTED | 스캔·입고 `CONFIRMED`, 미발견 `REFLECTED`, 종료 인계 `DONE` |
-| `result` REJECTED와 `rejectCode` | 스캔·입고·미발견 `FAILED`와 같은 값의 `failCode`. 종료 인계는 `WAITING`과 `lastRejectCode`. `isFinal`이 참이라 같은 키로 다시 보내지 않는다 |
+| `result` REJECTED와 `rejectCode` | 스캔·입고·미발견 `FAILED`와 같은 값의 `failCode`. 종료 인계는 `WAITING`과 `lastRejectCode`(입고였으면 그 `intake`는 `FAILED`). `isFinal`이 참이라 같은 키로 다시 보내지 않는다. 종료 인계를 다시 확인하면 새 번호로 보낸다(D-FOP-36) |
 | `isInspection` 참(수거·회수) | 고장 적재로 싣고 `isInspection` 참 |
 | `rejectCode` INSPECTION(거치·센터 하차) | 트럭에 실려 있으면 정상 적재를 고장으로 한 번 바꿈(`isReclassified`). 종료 인계의 정상 하차면 고장 입고로 바꿔 API-RNT-35를 부름 |
 | `rejectCode` STATION_NOT_OPERATING과 `stationStatus` | `rentalStationStatus`에 담고 그 방문을 취소 |
@@ -2699,7 +2701,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-PRD-02 재배치 전체 계획](../prediction/Prediction_API명세서.md) · `{tenantId}.prediction.relocation-plan` | 지역 prediction | `centerId`, `planId`, `policySeq`, `policyId`, `policyModelVersion`, `validFrom`, `validUntil`, `initialTargetUntil`, `stations[].stationId`, `stations[].applyType`, `stations[].minStock`, `stations[].optimalStock`, `stations[].maxStock`, `stations[].direction`, `stations[].truckTargetStock`, `stations[].recommendedQty` | 센터마다 저장한 `policySeq`보다 큰 것만 반영. 같거나 작으면 버림(F-FOP-09 E1). 메시지 키가 `centerId`라 같은 센터의 계획과 목표가 순서대로 옴 | F-FOP-09 2시간 정기 작업 업데이트 · 10분 실시간 재고·점검 자전거·신고 비교 · OR-Tools 최적화. `applyType`이 FORECAST_ONLY면 `정책 미적용`으로 재고 기준만 저장한다(E7). `direction`이 null이면 그 대여소의 초기 목표가 없는 것으로 보고 NONE으로 바꾸지 않는다. `minStock`·`optimalStock`·`maxStock`·`truckTargetStock`은 ERD의 `min_qty`·`target_qty`·`max_qty`·`target_stock`에 저장한다. 놓친 계획은 다시 받지 않고, 10분 판단에서 재고 기준이 없을 때 API-PRD-07을 한 번 묻는다 |
+| [EV-PRD-02 재배치 전체 계획](../prediction/Prediction_API명세서.md) · `{tenantId}.prediction.relocation-plan` | 지역 prediction | `centerId`, `planId`, `policySeq`, `policyId`, `policyModelVersion`, `validFrom`, `validUntil`, `initialTargetUntil`, `stations[].stationId`, `stations[].applyType`, `stations[].minStock`, `stations[].optimalStock`, `stations[].maxStock`, `stations[].direction`, `stations[].truckTargetStock`, `stations[].recommendedQty` | 센터마다 저장한 `policySeq`보다 큰 것만 반영. 같거나 작으면 버림(F-FOP-09 E1). 계획과 목표는 토픽이 달라 도착 순서를 믿지 않고 `policySeq`와 `planId`로 판정 | F-FOP-09 2시간 정기 작업 업데이트 · 10분 실시간 재고·점검 자전거·신고 비교 · OR-Tools 최적화. `applyType`이 FORECAST_ONLY면 `정책 미적용`으로 재고 기준만 저장한다(E7). `direction`이 null이면 그 대여소의 초기 목표가 없는 것으로 보고 NONE으로 바꾸지 않는다. `minStock`·`optimalStock`·`maxStock`·`truckTargetStock`은 ERD의 `min_qty`·`target_qty`·`max_qty`·`target_stock`에 저장한다. 놓친 계획은 다시 받지 않고, 10분 판단에서 재고 기준이 없을 때 API-PRD-07을 한 번 묻는다 |
 | [EV-PRD-03 재배치 전체 목표](../prediction/Prediction_API명세서.md) · `{tenantId}.prediction.truck-targets` | 지역 prediction | `centerId`, `planId`, `policySeq`, `policyId`, `validFrom`, `validUntil`, `stations[].stationId`, `stations[].direction`, `stations[].truckTargetStock` | `policySeq`가 더 큰 것만. `planId`가 지금 계획과 다르거나 `validUntil`이 지났으면 버림(F-FOP-09 E1) | F-FOP-09 (같은 기능). `validFrom`은 prediction이 결과를 저장한 시각, `validUntil`은 다음 10분 경계다. 수신 마감(10분 경계 + 2분(안))까지 오지 않으면 그 회차는 기존 규칙으로 판단한다(E4). 운행 현황이 없어 AI가 트럭 정책을 보류한 센터도 오지 않는다. 새 주기 스케줄을 두지 않는다 |
 | [EV-STN-01 대여소 변경](../station/Station_API명세서.md) · `{tenantId}.station.station-changed`, `{tenantId}.station.station-changed-bulk` | 지역 station | `stationId`, `stationVersion`, `districtCode`, `adminDongCode`, `latitude`, `longitude`, `rackCount`, `status` | `stationVersion`이 사본보다 큰 것만. 일반·대량 모두 같은 기준(F-FOP-11 E2) | F-FOP-11 미확정 QR 스캔 자동 확인 및 기준 사본 동기화. 운영 대여소만 station이 준 자치구·행정동 코드로 담당 센터에 편입한다. 누락은 하루 한 번 API-STN-15·16으로 대조 |
 | [EV-BIK-02 정비센터 변경](../bike/Bike_API명세서.md) · `{tenantId}.bike.maintenance-center-changed` | 지역 bike | `centerId`, `centerName`, `address`, `latitude`, `longitude`, `useStatus`, `centerVersion` | `centerVersion`이 사본보다 큰 것만(F-FOP-11 E2) | F-FOP-11 (같은 기능). 사용 중지 센터는 새 권역·기사 배정에서 뺀다. 누락은 같은 하루 한 번 대조에서 API-BIK-18·19로 채운다(D-FOP-17) |
@@ -2745,7 +2747,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | FOP_DRIVER_LOCKED | 409 | 계정 중지 처리 중이라 업무를 시작할 수 없습니다. | API-FOP-20 F-FOP-05 E1 | 재개 뒤 |
 | FOP_TENANT_NOT_OPERATING | 409 | 운영 중인 지자체가 아닙니다. | API-FOP-20 F-FOP-05 E3 | 안 함 |
 | FOP_VISIT_NOT_COMPLETED | 409 | 작업 중인 대여소가 있습니다. 대여소 작업 완료를 먼저 눌러 주세요. | API-FOP-21 F-FOP-05 E2 | 완료 뒤 |
-| FOP_SCAN_PENDING | 409 | 확인 중인 스캔이 있습니다. 잠시 뒤 다시 시도해 주세요. | API-FOP-21 F-FOP-05 E2 · API-FOP-29 F-FOP-07 E3 | 스캔 확정 뒤 |
+| FOP_SCAN_PENDING | 409 | 확인 중인 스캔이 있습니다. 잠시 뒤 다시 시도해 주세요. | API-FOP-11 F-FOP-03 E1 · API-FOP-21 F-FOP-05 E2 · API-FOP-24 F-FOP-06 E1 · API-FOP-29 F-FOP-07 E3 | 스캔 확정 뒤 |
 | FOP_SESSION_NOT_ACTIVE | 409 | 업무 시작 뒤에 할 수 있습니다. | API-FOP-24 · API-FOP-26·27·28·30·31 S1 E2 · API-FOP-32 | 업무 시작 뒤 |
 | FOP_VISIT_NOT_PLANNED | 409 | 건너뛸 수 없는 방문입니다. 방문 순서를 새로 고쳐 주세요. | API-FOP-24 F-FOP-06 E1 | 새로 고침 뒤 |
 | FOP_VISIT_CANCELED | 409 | 취소된 대여소입니다. 다음 목적지로 이동해 주세요. | API-FOP-26·27 S1 E2·F-FOP-07 E1 · API-FOP-30 F-FOP-08 E1 | 안 함 |
@@ -2781,7 +2783,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | F-FOP-10 E4 종료 적용 확정 누락 | 200. `isEndReflected` false(API-FOP-36) |
 | F-FOP-10 E5 상태 불일치·응답 유실 | 200. `status` WAITING·PROCESSING과 `lastRejectCode`(API-FOP-34). 증빙 누락은 `FOP_EVIDENCE_REQUIRED` |
 | F-FOP-11 E1~E3 | HTTP 요청이 없다(1.1, 5장) |
-| F-FOP-13 E2 확정된 계획 없음 | 200. 차량 수·적재량·잔량 0(API-FOP-40) |
+| F-FOP-13 E2 확정된 계획 없음 | 200. 잔량 0, 다음 도착 예정 시각 null. 차량 수·적재량·남은 공간은 실제 값(API-FOP-40) |
 
 ## 7. 미정
 

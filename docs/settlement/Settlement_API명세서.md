@@ -548,7 +548,7 @@ settlement가 만든 업무 이벤트(EV-SET-번호)는 없습니다. 팀 공통
 - 공통 봉투는 공통 규격 4.2를 따릅니다. 봉투의 `tenantId`는 그 월 정산이나 이상 건의 지자체 번호이고, 이상 건에서 지자체 번호를 쓸 수 없으면 `null`입니다.
 - `SET_UNCLOSED_OVERDUE`는 지자체와 정산월마다 한 번만 보냅니다. `monthly_settlement.ops_alerted_at`이 비어 있을 때만 갱신하고, 바뀐 행이 1일 때 같은 트랜잭션에서 아웃박스에 넣습니다. 보류 7일과 집계 중 7일 중 먼저 충족한 쪽으로 한 번이고, 그 뒤 상태가 바뀌어도 다시 보내지 않습니다. 재확인은 계속합니다(D-SET-05).
 - `SET_ANOMALY_ISOLATED`는 대상 종류·대상 번호·사유마다 한 번만 보냅니다. `anomaly_case`의 유일 제약(`uq_anom_target`)으로 새로 넣은 행일 때만 아웃박스에 넣고, 같은 건을 다시 받으면 횟수만 올립니다(D-SET-15).
-- 순서를 따질 값이 없습니다. 받은 값의 원문(`anomaly_case.received`)과 보류 내용(`holdDetail`)은 경보에 담지 않습니다. ROOT는 이상 건이면 경보의 `businessId`를 [API-SET-04](#api-set-04)의 `targetId`에 넣어, 월 정산이면 API-SET-02에서 확인합니다.
+- 순서를 따질 값이 없습니다. 받은 값의 원문(`anomaly_case.received`)과 보류 내용(`holdDetail`)은 경보에 담지 않습니다. 이상 건이면 ROOT가 경보의 `businessId`를 [API-SET-04](#api-set-04)의 `targetId`에 넣어 확인합니다. 월 정산(`SET_UNCLOSED_OVERDUE`)이면 ROOT는 정산 화면을 볼 수 없으므로 경보의 지자체 번호와 정산월을 중앙 MASTER에게 전달하고, 중앙 MASTER가 API-SET-02에서 보류 사유와 내용을 확인합니다(D-SET-21).
 - 경보 발행은 정산 처리와 별개입니다. notification이 멈춰도 반영, 확정, 조회는 계속합니다.
 
 ```json

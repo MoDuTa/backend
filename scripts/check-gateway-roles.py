@@ -71,38 +71,38 @@ def read_gateway():
     return rules, links
 
 
+# 호출자 표현 → 역할 코드. 위에서부터 찾아 지우므로 긴 표현을 먼저 둔다. 새 표현이 생기면 여기에 더한다.
+PHRASES = [
+    (r'모든 역할', {'ALL'}),
+    (r'자전거 단말', {'DEVICE'}),
+    (r'공개', {'PUBLIC'}),
+    (r'청구 운영 담당자', {'BILLING_OPERATOR'}),
+    (r'account 운영 담당자', {'ACCOUNT_OPERATOR'}),
+    (r'관할 F-STN-04 권한자', TENANT),  # Station F-STN-04 대여소 비콘 관리 = 지자체 MASTER·GENERAL
+    (r'지자체 MASTER·GENERAL', TENANT),
+    (r'지자체 MASTER', {'TENANT_MASTER'}),
+    (r'지자체 GENERAL', {'TENANT_GENERAL'}),
+    (r'중앙 MASTER(·|, 중앙 )GENERAL', CENTRAL),
+    (r'중앙 MASTER', {'CENTRAL_MASTER'}),
+    (r'중앙 GENERAL', {'CENTRAL_GENERAL'}),
+    (r'ROOT', {'ROOT'}),
+    (r'배송기사', {'DRIVER'}),
+    (r'시민', {'CITIZEN'}),
+    (r'관리자', TENANT | CENTRAL),  # notification의 '관리자'는 ROOT를 뺀 지자체·중앙 관리자
+]
+ROLE_WORD = re.compile(r'MASTER|GENERAL|ROOT|시민|기사|관리자|담당자|권한자|단말|역할')
+
+
 def to_roles(text):
-    """호출자 문장을 역할 코드로 바꾼다. 새 표현이 생기면 여기에 더한다."""
-    roles = set()
-    if re.search(r'비로그인|공개', text):
-        roles.add('PUBLIC')
-    if '단말' in text:
-        roles.add('DEVICE')
-    if '모든 역할' in text:
-        roles.add('ALL')
-    if '시민' in text:
-        roles.add('CITIZEN')
-    if '배송기사' in text:
-        roles.add('DRIVER')
-    if '지자체 MASTER·GENERAL' in text:
-        roles |= TENANT
-    elif '지자체 MASTER' in text:
-        roles.add('TENANT_MASTER')
-    if re.search(r'중앙 MASTER(·|, 중앙 )GENERAL', text):
-        roles |= CENTRAL
-    elif '중앙 MASTER' in text:
-        roles.add('CENTRAL_MASTER')
-    if 'ROOT' in text:
-        roles.add('ROOT')
-    if '청구 운영 담당자' in text:
-        roles.add('BILLING_OPERATOR')
-    if 'account 운영 담당자' in text:
-        roles.add('ACCOUNT_OPERATOR')
-    if '관리자' in text:  # notification의 '관리자'는 ROOT를 뺀 지자체·중앙 관리자
-        roles |= TENANT | CENTRAL
-    if '관할 F-STN-04' in text:  # Station F-STN-04 대여소 비콘 관리 = 지자체 MASTER·GENERAL
-        roles |= TENANT
-    return roles
+    """호출자 문장을 (역할 코드, 알아보지 못하고 남은 문장)으로 바꾼다."""
+    roles = {'PUBLIC'} if '비로그인' in text else set()
+    # 괄호 안은 조건 설명이라 역할로 읽지 않는다. 비로그인만 위에서 전체 문장으로 본다.
+    rest = re.sub(r'\([^)]*\)', ' ', text)
+    for pattern, found in PHRASES:
+        rest, count = re.subn(pattern, ' ', rest)
+        if count:
+            roles |= found
+    return roles, rest.strip() if ROLE_WORD.search(rest) else ''
 
 
 def main():
@@ -112,8 +112,8 @@ def main():
     for api in apis:
         caller = previous if api['caller'] == '같음' else api['caller']
         previous = caller
-        wanted = to_roles(caller)
-        if not wanted:
+        wanted, leftover = to_roles(caller)
+        if not wanted or leftover:
             problems.append(f"{api['id']} | 알아보지 못한 호출자 | {caller}")
             counts['unknown'] += 1
             continue
@@ -121,6 +121,9 @@ def main():
             problems.append(f"{api['id']} | 부록 A에 연결 없음 | {caller}")
             counts['unlinked'] += 1
             continue
+        # 한 API가 /admin과 /central 두 경로를 가질 때만 지자체와 중앙 역할을 경로별로 나눈다.
+        paths = [path for _, path, _ in links[api['id']]]
+        is_split = any(p.startswith('/admin') for p in paths) and any(p.startswith('/central') for p in paths)
         for method, path, rule_id in links[api['id']]:
             allowed = rules.get(rule_id)
             if allowed is None:
@@ -128,10 +131,10 @@ def main():
                 counts['no_rule'] += 1
                 continue
             want = set(wanted)
-            if path.startswith('/admin'):
-                want &= TENANT | SKIP
-            elif path.startswith('/central'):
-                want &= CENTRAL | SKIP
+            if is_split and path.startswith('/admin'):
+                want -= CENTRAL
+            elif is_split and path.startswith('/central'):
+                want -= TENANT
             if want & SKIP:
                 counts['skip'] += 1
                 continue

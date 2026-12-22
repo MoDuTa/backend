@@ -414,6 +414,7 @@ CREATE TABLE driver_stop_request (
   status varchar(32) NOT NULL,
   reason text NOT NULL,
   result_reason varchar(32),
+  load_count integer,
   sent_at timestamptz,
   resumed_at timestamptz,
   resume_version bigint,
@@ -430,6 +431,7 @@ CREATE TABLE driver_stop_request (
   CONSTRAINT ck_driver_stop_request_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
   CONSTRAINT ck_driver_stop_request_status CHECK (status IN ('PENDING', 'CONFIRMED', 'RESTORED')),
   CONSTRAINT ck_driver_stop_request_reason CHECK ((status='RESTORED')=(result_reason IS NOT NULL) AND result_reason IN ('ON_DUTY','LOADED','OTHER_LOCK')),
+  CONSTRAINT ck_driver_stop_request_load CHECK ((result_reason IS NOT DISTINCT FROM 'LOADED')=(load_count IS NOT NULL) AND (load_count IS NULL OR load_count >= 1)),
   CONSTRAINT ck_driver_stop_request_resume_version_range CHECK (resume_version BETWEEN 0 AND 9007199254740991),
   CONSTRAINT ck_driver_stop_request_check_count_range CHECK (check_count >= 0),
   CONSTRAINT ck_driver_stop_request_claim CHECK ((claim_id IS NULL)=(claim_until IS NULL) AND check_count<=10),
@@ -626,7 +628,7 @@ CREATE TABLE migration_request (
   CONSTRAINT ck_migration_request_first CHECK (first_result NOT IN ('LINKED','CREATED') OR final_result IS NOT DISTINCT FROM first_result),
   CONSTRAINT uq_migration_request_confirmed UNIQUE (tenant_id,request_id,source_id,account_id,final_result),
   CONSTRAINT ck_migration_request_confirmed_origin CHECK (final_result IS NULL OR source_id IS NOT NULL),
-  CONSTRAINT ck_migration_request_hold CHECK (hold_reason IN ('PHONE_INVALID') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result='CREATED'))),
+  CONSTRAINT ck_migration_request_hold CHECK (hold_reason IN ('PHONE_INVALID') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result IN ('CREATED','LINKED')))),
   CONSTRAINT ck_migration_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED')),
   CONSTRAINT ck_migration_request_first_login CHECK (first_login_event_id IS NULL OR final_result IS NOT NULL)
 );

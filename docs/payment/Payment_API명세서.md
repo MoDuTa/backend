@@ -175,7 +175,7 @@ Authorization: Bearer <access-token>
 
 - GET `/me/payment/payments` · F-PAY-03 내 결제·환불 내역 조회 · D-PAY-08
 - 시민 본인의 결제를 생성 시각의 최신순으로 돌려주고, 결제마다 그 결제의 환불을 함께 담습니다. 환불은 접수 시각과 관계없이 원 결제에 붙습니다.
-- 이용권 이름과 미납 내용은 응답에 없습니다. 앱이 `sourceId`(원 업무 번호)나 `paymentId`로 Billing API-BIL-10(F-BIL-08 결제별 청구 반영 결과 조회)을 불러 받은 `passId`로 Billing API-BIL-03(F-BIL-03 내 이용권 목록 및 선택 지자체 상태 조회)의 상품 이름을 찾고, 미납 납부 항목은 `sourceItemId`(미납 번호)로 Billing API-BIL-06(F-BIL-05 내 미납 내역 조회)을 불러 조합합니다([Billing API 명세서](../billing/Billing_API명세서.md) 2.10·2.3·2.6). payment는 billing을 부르지 않습니다(D-PAY-23). 지자체 이름은 앱이 가진 지자체 목록에서 `tenantId`로 찾습니다.
+- 이용권 이름과 미납 내용은 응답에 없습니다. 앱이 `sourceId`(원 업무 번호)나 `paymentId`로 Billing API-BIL-10(F-BIL-08 결제별 청구 반영 결과 조회)을 불러 `productName`을 받고(발급 전이거나 실패한 구매도 답함), 미납 납부 항목은 `sourceItemId`(미납 번호)로 Billing API-BIL-06(F-BIL-05 내 미납 내역 조회)을 불러 조합합니다([Billing API 명세서](../billing/Billing_API명세서.md) 2.10·2.6). payment는 billing을 부르지 않습니다(D-PAY-23). 지자체 이름은 앱이 가진 지자체 목록에서 `tenantId`로 찾습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|

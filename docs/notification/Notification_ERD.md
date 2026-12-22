@@ -250,6 +250,8 @@ D-NTF-04 · D-NTF-35 · D-NTF-42
 |---|---|---|---|---|
 | PK | `pk_session_block` | `PRIMARY KEY (account_id,session_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 
+**표식 먼저, 등록 삭제는 나중**(F-NTF-04 E2, D-NTF-53) · 세션 종료나 탈퇴 확정을 받으면 ① `session_block`이나 `account_block`에 `INSERT … ON CONFLICT DO NOTHING`을 하고 커밋한다. ② 다음 트랜잭션에서 해당 `push_registration`을 지운다. ②가 실패하면 이벤트를 다시 처리하며 ①은 0행이고 ②만 다시 한다. 푸시 대상을 고를 때와 발송·재시도 직전에 `NOT EXISTS`로 두 표식을 확인하므로, 등록이 아직 남아 있어도 종료된 세션과 탈퇴 계정에는 보내지 않는다.
+
 ### 3.4 web_preference
 
 웹 팝업 설정<br>
@@ -737,7 +739,7 @@ D-NTF-04 · D-NTF-35 · D-NTF-42
 
 ### 3.19 account_block
 
-탈퇴 확정 계정의 지연 등록 방지. EV-ACC-04에는 세션 번호가 없어 `session_block`으로는 막지 못하는, 탈퇴 뒤 도착한 옛 세션의 등록 요청을 `guard_device()`가 이 표식으로 거절한다<br>
+탈퇴 확정 계정의 지연 등록 방지. EV-ACC-04에는 세션 번호가 없어 `session_block`으로는 막지 못하는, 탈퇴 뒤 도착한 옛 세션의 등록 요청을 `guard_device()`가 이 표식으로 거절한다. 등록 삭제보다 먼저 커밋하고 발송 직전에도 확인한다(3.3)<br>
 F-NTF-03 · F-NTF-04<br>
 R-NTF-04
 
@@ -821,7 +823,7 @@ R-NTF-04
 | 공지·대상·회신 · notice, audience_source, audience_batch, audience_member, policy_receipt | 게시 종료 후 이력 기한 미정 | 게시 종료 시 이후 발송 중단, 이미 저장한 읽음 유지 | D-NTF-19·21·41 |
 | 전달·시도·배정 사본 · delivery, delivery_attempt, send_request, field_assignment, billing_assignment, billing_operator | 유형별 유효 기한과 보관 기간 구분 | 도래 즉시 전송 중단. 처리 근거와 최소 식별값 별도 정리 | D-NTF-09·36·43 |
 | web_connection | 만료 또는 종료까지 사용 | 대기 팝업을 중단하고 참조하는 전달 기록 정리 후 삭제한다. 접속을 세션 간 이관하지 않는다 | D-NTF-49 |
-| session_block / push_registration | 절대 만료 및 늦은 등록 차단 기간 | 종료 표식과 일치 등록 제거를 함께 커밋. 늦은 등록 거절, 새 세션은 유지. 만료·재처리 경계 재검사 뒤 표식 파기 | D-NTF-35·42 |
+| session_block / push_registration | 절대 만료 및 늦은 등록 차단 기간 | 종료 표식을 먼저 커밋하고 일치하는 등록은 다음 트랜잭션에서 제거(D-NTF-53). 늦은 등록 거절, 새 세션은 유지. 만료·재처리 경계 재검사 뒤 표식 파기 | D-NTF-35·42 |
 | account_block | 탈퇴 확정 뒤 지연 등록·재처리 가능 기간 | 이전 세션에서 온 기기 등록을 차단한다. 재사용 불가 확인 및 개인정보 보존 기준 승인 후 정리한다 | R-NTF-04 |
 | read_receipt / inbox_item | 조회 가능 14일과 물리 보관 기한 구분 | 계정별 읽음과 정정 참조를 먼저 정리한 후 원래 알림 파기. 공유 역할 알림의 다른 계정 읽음 유지 | D-NTF-05·07 |
 | delivery_attempt → delivery → send_request | 종료·만료 뒤 재처리 창 협의 | 만료 작업을 잠그고 대기 취소. 시도와 전달, 연결 알림함 정리 뒤 요청 파기. 원인 키 파기 후 오래된 재전송은 유효성부터 확인 | D-NTF-09·36 |

@@ -864,8 +864,8 @@ CREATE TRIGGER trg_receipt BEFORE INSERT OR UPDATE ON policy_receipt FOR EACH RO
 CREATE FUNCTION guard_device() RETURNS trigger LANGUAGE plpgsql SET search_path=central_notification,pg_catalog AS $$
 BEGIN
  IF TG_TABLE_NAME='session_block' THEN
+   -- 표식만 먼저 커밋한다. 등록 삭제는 다음 트랜잭션에서 하고, 실패해도 표식이 발송을 막는다(D-NTF-53).
    PERFORM pg_advisory_xact_lock(hashtextextended(NEW.session_id,4002));
-   DELETE FROM push_registration WHERE account_id=NEW.account_id AND session_id=NEW.session_id;
  ELSIF TG_TABLE_NAME='app_preference' THEN
    IF NEW.revision<=OLD.revision THEN RAISE EXCEPTION 'stale preference' USING ERRCODE='23514'; END IF;
    IF NEW.choice<>'ON' OR NEW.os_permission<>'GRANTED' THEN

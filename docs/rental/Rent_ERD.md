@@ -563,7 +563,7 @@ erDiagram
 | INDEX | `ix_fee_resend` | `(next_send_at) WHERE billing_result IS NULL` | 1분 주기로 다시 보낼 차수 찾기(한 번에 500건(안)) | D-RNT-113 |
 | INDEX | `ix_fee_unsettled` | `(rental_id) WHERE billing_result IS NULL` | 정리 전 남은 대여 수와 반영 지연 확인 | F-RNT-29, D-RNT-57 |
 
-요금 처리 결과(EV-BIL-01)는 `UPDATE rental_fee SET billing_result = ?, … WHERE rental_id = ? AND revision = ? AND billing_result IS NULL`로 반영합니다. 반영 완료면 같은 트랜잭션에서 `revision < ?`이고 결과가 없는 차수를 `SUPERSEDED`로 닫습니다. 최종 거절은 그 차수만 닫고, 바뀐 행이 1일 때만 '요금 정정 최종 거절' 이상 건을 넣어 대여·차수당 한 번이 됩니다.
+요금 처리 결과(EV-BIL-01)는 `UPDATE rental_fee SET billing_result = ?, … WHERE rental_id = ? AND revision = ? AND billing_result IS NULL`로 반영합니다. 반영 완료면 같은 트랜잭션에서 `revision < ?`이고 결과가 없는 차수를 `SUPERSEDED`로 닫습니다. 최종 거절은 그 차수만 닫습니다. '요금 정정 최종 거절' 이상 건은 이 갱신의 결과와 관계없이 `dedupe_key = '{대여 번호}:{차수}'`로 `INSERT … ON CONFLICT DO NOTHING`을 합니다. 더 큰 차수가 먼저 반영돼 이미 `SUPERSEDED`인 차수의 거절도 기록되고, 대여·차수당 한 번입니다.
 
 종료 사유와 정정 원인은 요금 확정·정정(EV-RNT-02)에 이 코드 그대로 담습니다. billing은 `end_reason`의 `THEFT_CONVERTED`와 `THEFT_REPORTED`를 구분해 씁니다(Billing F-BIL-12). 정정 원인 코드는 제안값입니다.
 
@@ -888,7 +888,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `set_seq` | bigint | N | 없음 | 지정을 보낸 지정 순번 | F-RNT-20 |
 | `occurred_at` | timestamptz | N | 없음 | 지정 사유가 생긴 시각 | F-RNT-20·25 |
 | `requested_at` | timestamptz | N | 없음 | 지정을 요청한 시각 | F-RNT-20 |
-| `clear_seq` | bigint | Y | 없음 | rental이 해제를 보냈으면 그 지정 순번. bike의 정비 완료로 풀린 것은 NULL | F-RNT-03·20·24 |
+| `clear_seq` | bigint | Y | 없음 | rental이 해제를 보냈으면 그 해제에 담은 새 순번(지정 때의 순번보다 큼). bike의 정비 완료로 풀린 것은 NULL | F-RNT-03·20·24 |
 | `cleared_at` | timestamptz | Y | 없음 | 풀린 시각 | F-RNT-03·20·24 |
 | `applied_seq` | bigint | N | 0 | bike가 이 사유(미회수 전환은 이 근거)에 반영했다고 알린 마지막 순번(EV-BIK-01) | F-RNT-20·26 |
 | `next_send_at` | timestamptz | Y | 없음 | 반영되지 않아 다음에 다시 보낼 시각. 10분마다(안) | F-RNT-20 |
@@ -1086,7 +1086,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | UNIQUE | `uq_report_decision` | `(decision_id) WHERE decision_id IS NOT NULL` | 같은 결정은 한 번만 반영 | D-RNT-119 |
 | CHECK | `ck_report_type` | `report_type IN ('UNLOCK_FAIL','RETURN_FAIL') AND target_type IN ('RENT_REQUEST','RENTAL') AND (report_type <> 'RETURN_FAIL' OR target_type = 'RENTAL')` | 허용된 종류. 반납 확인 실패의 대상은 대여 | D-RNT-22 |
 | CHECK | `ck_report_status` | `status IN ('RECEIVED','FIXED','CLOSED') AND (status = 'RECEIVED') = (resolved_at IS NULL) AND (status = 'RECEIVED') = (resolution IS NULL) AND (resolution IS NULL OR resolution IN ('RETURN_FIX','NO_CHARGE_END','END_AND_CHECK','NO_FIX','SYSTEM_CLOSED'))` | 처리된 신고에만 처리 방식과 시각이 있음 | D-RNT-31 |
-| CHECK | `ck_report_position` | `(latitude IS NULL) = (longitude IS NULL) AND (report_type <> 'RETURN_FAIL' OR latitude IS NOT NULL)` | 위치는 한 쌍이고 반납 확인 실패는 필수 | 결정 기록 2장 묶음 3 |
+| CHECK | `ck_report_position` | `(latitude IS NULL) = (longitude IS NULL) AND (latitude IS NULL OR (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)) AND (report_type <> 'RETURN_FAIL' OR latitude IS NOT NULL)` | 위치는 한 쌍이고 범위 안. 반납 확인 실패는 필수 | 결정 기록 2장 묶음 3 |
 | INDEX | `ix_report_open` | `(reported_at) WHERE status = 'RECEIVED'` | 처리 전 신고 목록과 정리 전 남은 수 | F-RNT-15·29 |
 | INDEX | `ix_report_user_release` | `(user_id, reported_at) WHERE is_slot_released` | 24시간 3회 제한 집계 | D-RNT-78 |
 
@@ -1381,7 +1381,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | CHECK | `ck_tenant_schedule` | `num_nonnulls(reservation_no, scheduled_status, is_scheduled_rental_allowed, scheduled_at) IN (0, 4) AND (scheduled_status IS NULL OR scheduled_status IN ('REGISTERED','READY','ACTIVE','PAUSED','ENDED')) AND (schedule_asked_at IS NULL OR scheduled_at IS NOT NULL)` | 예정의 네 값은 함께 있음 | D-RNT-137 |
 | CHECK | `ck_tenant_cleanup` | `cleanup_completed_at IS NULL OR current_status = 'ENDED'` | 정리 완료는 운영 종료 뒤에만 | D-RNT-144 |
 
-`UPDATE tenant_snapshot SET … WHERE latest_change_no < :받은 번호`로만 바꿉니다. 현재 상태는 적용 확정을 받았을 때만 바꾸고, 적용 시각이 지났다고 예정을 스스로 옮기지 않습니다(D-RNT-137). 저장 회신(EV-RNT-13)은 같은 트랜잭션에서 아웃박스에 넣습니다.
+예정과 현재 상태를 한 트랜잭션의 두 갱신으로 따로 바꿉니다. 먼저 예정과 최신 변경 번호를 `UPDATE tenant_snapshot SET latest_change_no = :받은 번호, (예정 네 값) … WHERE latest_change_no < :받은 번호`로, 다음에 적용 확정이면 현재 상태를 `… SET applied_no = :현재 적용 번호, … WHERE applied_no < :현재 적용 번호`로 바꿉니다. 이 순서여야 `ck_tenant_single`의 `latest_change_no >= applied_no`를 어기지 않습니다. 다음 예정보다 늦게 온 적용 확정은 앞의 갱신이 0건이어도 뒤의 갱신으로 반영됩니다. 현재 상태는 적용 확정을 받았을 때만 바꾸고, 적용 시각이 지났다고 예정을 스스로 옮기지 않습니다(D-RNT-137). 저장 회신(EV-RNT-13)은 같은 트랜잭션에서 아웃박스에 넣습니다.
 
 운영 중지·종료 알림은 `UPDATE … SET notified_applied_no = applied_no WHERE notified_applied_no IS DISTINCT FROM applied_no AND current_status IN ('PAUSED','ENDED')`가 1건인 pod만 대여 중 시민의 알림을 만듭니다.
 
@@ -1549,7 +1549,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 
 자리 잡기: 행이 없으면 먼저 `INSERT … ON CONFLICT DO NOTHING`으로 빈 자리를 만든 뒤 `UPDATE user_slot SET slot_status = 'OCCUPIED', tenant_id = ?, rent_request_id = ?, … WHERE user_id = ? AND slot_status = 'EMPTY' AND NOT EXISTS (그 회원의 막는 요금) AND NOT EXISTS (그 번호의 해제 기록)`. 0건이면 자리에 든 값을 읽어 같은 번호면 처음 결과를, 아니면 거절 사유를 돌려줍니다. 자리 다시 잡기는 요금과 해제 기록 조건 없이 `is_reoccupied = true`로 채웁니다.
 
-자리 해제: `UPDATE … SET slot_status = 'EMPTY', … WHERE user_id = ? AND rent_request_id = :번호 AND is_reoccupied = :재선점 여부`. 0건이어도 `slot_release`에는 남깁니다. 탈퇴 잠금: `WHERE slot_status = 'EMPTY' OR (slot_status = 'WITHDRAW_LOCKED' AND withdrawal_accepted_at > :접수 시각)`.
+자리 해제: `UPDATE … SET slot_status = 'EMPTY', … WHERE user_id = ? AND rent_request_id = :번호 AND is_reoccupied = :재선점 여부`. 0건이어도 `slot_release`에는 남깁니다. 탈퇴 잠금: `WHERE user_id = ? AND (slot_status = 'EMPTY' OR (slot_status = 'WITHDRAW_LOCKED' AND withdrawal_accepted_at < :접수 시각)) AND NOT EXISTS (그 회원의 막는 요금)`. 행이 없으면 자리 잡기처럼 빈 자리를 먼저 만듭니다.
 
 막는 요금 확인과 자리 갱신이 한 문장이지만, 요금 등록이 그 사이에 커밋될 수 있습니다. 그래서 자리 해제와 요금 등록을 한 트랜잭션(EV-RNT-11 하나)으로 처리해, 자리가 비는 순간에는 요금이 이미 걸려 있게 합니다(D-RNT-125).
 
@@ -1656,6 +1656,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | `user_id` | varchar(40) | Y | 없음 | 회원 번호. 요금만 먼저 받은 행과 탈퇴로 연결을 끊은 행은 NULL | F-RNT-11·34 |
 | `bike_no` | varchar(10) | Y | 없음 | 자전거 식별번호 | F-RNT-11·34 |
 | `started_at` | timestamptz | Y | 없음 | 시작 시각 | F-RNT-11·34 |
+| `due_at` | timestamptz | Y | 없음 | 반납 예정 시각. 대여 종료(EV-RNT-03)나 철거 전 보존으로 받음. 이관 대여와 요금만 먼저 받은 행은 NULL(D-RNT-169) | F-RNT-12·34 |
 | `ended_at` | timestamptz | Y | 없음 | 종료 시각. 최신 차수의 값 | F-RNT-11·34 |
 | `rent_station_id` | varchar(40) | Y | 없음 | 대여 대여소 | F-RNT-11·34 |
 | `return_station_id` | varchar(40) | Y | 없음 | 반납 대여소 | F-RNT-11·34 |
@@ -1676,6 +1677,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 |---|---|---|---|---|
 | PK | `pk_ride_history` | `ride_id` | 같은 번호의 대여 종료·이관 대여·철거 전 재전송을 한 건으로 합침 | F-RNT-34 E1 |
 | CHECK | `ck_ride_end` | `NOT is_end_received OR (started_at IS NOT NULL AND ended_at IS NOT NULL AND end_reason IS NOT NULL AND bike_no IS NOT NULL AND ended_at >= started_at)` | 종료를 받은 행에는 내역 값이 있음 | F-RNT-34 |
+| CHECK | `ck_ride_due` | `due_at IS NULL OR (started_at IS NOT NULL AND due_at > started_at)` | 반납 예정 시각은 시작 시각 뒤 | D-RNT-169 |
 | CHECK | `ck_ride_fee` | `(fee_revision IS NULL OR fee_revision >= 1) AND (fee_amount IS NULL OR fee_amount >= 0) AND (legacy_fee_unit IS NULL OR (fee_amount IS NOT NULL AND fee_revision IS NULL)) AND (fee_revision IS NULL OR fee_amount IS NOT NULL)` | 차수가 있으면 요금이 있고, 이관 대여의 요금에는 차수가 없음 | D-RNT-129 |
 | CHECK | `ck_ride_id` | `left(ride_id, 3) = tenant_id` | 번호 앞자리와 지자체 번호가 같음 | D-RNT-68 |
 | CHECK | `ck_ride_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
@@ -1687,7 +1689,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 
 요금 확정·정정(EV-RNT-02): `INSERT … ON CONFLICT DO UPDATE SET fee_revision = …, fee_amount = …, end_reason = …, ended_at = …, return_station_id = … WHERE ride_history.fee_revision IS NULL OR ride_history.fee_revision < EXCLUDED.fee_revision`. 대여 종료보다 먼저 오면 요금만 든 행이 생깁니다(E2).
 
-철거 전 보존도 같은 키로 합칩니다. 최신 차수를 유지하고 `is_detail_preserved`와 대여소 이름, 보존 만료 시각을 채웁니다. 이벤트는 다시 보내지 않습니다.
+철거 전 보존도 같은 키로 합칩니다. 최신 차수를 유지하고 `is_detail_preserved`와 대여소 이름, 비어 있던 반납 예정 시각, 보존 만료 시각을 채웁니다. 이벤트는 다시 보내지 않습니다.
 
 탈퇴 확정(EV-ACC-04)은 그 회원의 행에서 `user_id`를 NULL로 바꾸고 `unlinked_at`을 채웁니다. 행은 보존 만료까지 남습니다.
 

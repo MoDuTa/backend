@@ -313,7 +313,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_order_tenant_user` | `(tenant_id, user_id)` | 그 지자체에서 이용권을 산 적이 있는 회원 찾기 | D-BIL-08 |
 | INDEX | `ix_order_check` | `(next_check_at) WHERE status = 'PENDING'` | 미결 결제 확인 대상 | D-BIL-04·24 |
 
-**상태를 바꾸는 방법.** `UPDATE … WHERE order_id = ? AND status = 'PENDING'`. 결제 종료 이벤트(F-BIL-18)와 1분 주기 확인(F-BIL-21)이 같은 주문을 동시에 끝내려 해도 바뀐 행이 1인 쪽만 이용권을 발급합니다. 바뀐 행이 0인데 성공 결과였다면 종료된 시도의 늦은 성공이므로 `ops_case`에 남깁니다(F-BIL-18 E1).
+**상태를 바꾸는 방법.** `UPDATE … WHERE order_id = ? AND status = 'PENDING'`. 결제 종료 이벤트(F-BIL-18)와 1분 주기 확인(F-BIL-21)이 같은 주문을 동시에 끝내려 해도 바뀐 행이 1인 쪽만 이용권을 발급합니다. 바뀐 행이 0이면 저장된 상태와 결제 번호를 봅니다. 이미 같은 결제 번호의 성공으로 `COMPLETED`이면 같은 결과가 두 경로로 온 것이라 아무것도 하지 않습니다. 취소된 주문에 성공이 왔거나 결제 번호·금액이 다르면 `ops_case`에 남깁니다(F-BIL-18 E1).
 
 무료 이용권은 같은 트랜잭션에서 주문을 `COMPLETED`로 넣고 이용권을 발급합니다. `payment_id`와 `paid_at`은 NULL입니다(D-BIL-03).
 
@@ -979,7 +979,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_tenant_schedule` | `(reservation_no IS NULL AND scheduled_status IS NULL AND is_scheduled_purchase_allowed IS NULL AND scheduled_at IS NULL) OR (current_status IS NOT NULL AND reservation_no IS NOT NULL AND scheduled_status IS NOT NULL AND scheduled_status IN ('REGISTERED','READY','ACTIVE','PAUSED','ENDED') AND is_scheduled_purchase_allowed IS NOT NULL AND scheduled_at IS NOT NULL)` | 예정 칸은 함께 있거나 함께 빔 | 공통 설계 8장 |
 | CHECK | `ck_tenant_name` | `(tenant_name IS NULL) = (info_change_no IS NULL)` | 이름과 정보 변경 번호는 함께 있음 | F-BIL-22 |
 
-상태는 `UPDATE … WHERE tenant_id = ? AND (latest_change_no IS NULL OR latest_change_no < :받은 번호)`로, 이름은 `info_change_no` 조건으로 바꿉니다. 같은 번호나 작은 번호는 바뀐 행이 0이라 알림 작업도 만들지 않습니다(F-BIL-22 E1). 하루 한 번 대조로 적용 누락을 채울 때는 변경 번호가 같아도 `applied_no`가 더 크면 현재 상태를 바꿉니다.
+한 트랜잭션에서 먼저 예정과 최신 변경 번호를 `UPDATE … WHERE tenant_id = ? AND (latest_change_no IS NULL OR latest_change_no < :받은 번호)`로, 다음에 적용 확정이면 현재 상태를 `… AND (applied_no IS NULL OR applied_no < :받은 현재 적용 번호)`로 바꿉니다. 처음 받아 상태 칸이 모두 비어 있으면 한 문장으로 함께 채웁니다. 이름은 `info_change_no` 조건으로 바꿉니다. 현재 상태의 바뀐 행이 0이면 알림 작업도 만들지 않습니다(F-BIL-22 E1). 다음 예정보다 늦게 온 적용 확정과 하루 한 번 대조로 찾은 적용 누락도 같은 문장으로 반영됩니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

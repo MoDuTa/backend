@@ -1750,7 +1750,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632118
 
 대여소마다 최초 버전은 1이다. 접수만 한 일괄 작업, 정보·상태 동일, 기존 설치 재요청, 비콘 목록 등록 및 점검 종료만으로는 발행하지 않는다. 한 지점의 교체는 최종 목록과 상태를 한 번만 보낸다. 소속은 봉투의 tenantId와 일치시킨다. 같은 지점의 미전송 선행 변경부터 발행한다. 변경 원인에 따라 두 토픽 중 하나만 사용한다.
 
-**변경 시각을 읽는 기준** · 일반·대량 토픽 모두 해당 버전이 적용된 시각을 `payload.changedAt`과 봉투의 `occurredAt`에 동일하게 기록한다. 이벤트를 다시 보낼 때도 최초 값과 이름을 유지한다. 예를 들어 10시에 이름을 바꾸고 11시에 대조하더라도 그 사이 다른 변경이 없으면 10시를 준다. 순서는 `stationVersion`으로만 판단한다. API-STN-16·17도 같은 원본을 사용한다. Station은 `stationName`이 100자를 넘어도 자르지 않는다(D-STN-34). Prediction은 EV-STN-01과 누락 복구용 API-STN-16에서 [기준정보 파일](../prediction/Prediction_API명세서.md#L757)에 쓸 이름과 변경 적용 시각을 받는다. Rental의 철거 전 보존 한도는 [7장](#7-미정)에서 별도로 다룬다.
+**변경 시각을 읽는 기준** · 일반·대량 토픽 모두 해당 버전이 적용된 시각을 `payload.changedAt`과 봉투의 `occurredAt`에 동일하게 기록한다. 이벤트를 다시 보낼 때도 최초 값과 이름을 유지한다. 예를 들어 10시에 이름을 바꾸고 11시에 대조하더라도 그 사이 다른 변경이 없으면 10시를 준다. 순서는 `stationVersion`으로만 판단한다. API-STN-16·17도 같은 원본을 사용한다. Station은 `stationName`이 100자를 넘어도 자르지 않는다(D-STN-34). Prediction은 EV-STN-01과 누락 복구용 API-STN-16에서 [기준정보 파일](../prediction/Prediction_API명세서.md#34-외부-연동-ai팀에-내보내는-파일)에 쓸 이름과 변경 적용 시각을 받는다. Rental도 철거 전 보존에서 이름을 자르지 않는다(Rent D-RNT-167).
 
 수신 측은 두 토픽을 모두 구독하고 `tenantId + stationId`별 더 큰 버전만 적용한다. 수신한 비콘 목록으로 기존 목록 전체를 교체한다. 빈 배열이면 현재 설치 목록을 비운다. 폐쇄 사본을 이전 상태로 되돌리지 않는다. 누락은 API-STN-15~17로 보정한다. [Rental F-RNT-26](../rental/Rent_API명세서.md#5-받는-이벤트), [Field Ops F-FOP-11](../field-ops/FieldOps_API명세서.md#5-받는-이벤트), [Prediction F-PRD-04·07](../prediction/Prediction_API명세서.md#5-받는-이벤트), [Simulator F-SIM-11](../simulator/Simulator_API명세서.md#5-받는-이벤트)의 사본에 같은 원본을 제공한다. 권역 편입에는 두 코드만 쓴다. 한글 명칭과 활성 여부는 대여소 버전과 별개인 API-STN-18에서 제공한다.
 
@@ -1874,7 +1874,7 @@ Station은 운영 종료 후에도 철거 전까지 자기 지역의 지자체 �
 | --- | --- | --- | --- | --- |
 | [EV-RNT-05 대여소별 재고 변경](../rental/Rent_API명세서.md#ev-rnt-05) · 토픽 `{tenantId}.rental.station-stock-changed`, 키 `stationId` | 지역 Rental | `stationId`, `availableCount`, `stockSeq`, `changedAt`, `isResend` | 지점별 높은 `stockSeq`의 총량으로 교체. 지점·`stockSeq`·`isResend`를 함께 비교. 새 `eventId`로 온 같은 차수의 `isResend = true`도 받은 수량으로 맞춤(D-RNT-155) | F-STN-06 대여소별 재고 반영. 등록 확인·저장 복구 뒤 원문 재처리, F-RNT-30 재계산 수신 |
 | [EV-RNT-09 비콘 점검 필요](../rental/Rent_API명세서.md#ev-rnt-09) · 토픽 `{tenantId}.rental.beacon-check-needed`, 키 `stationId` | 지역 Rental | `stationId`, `checkDate`, `faultKind`, `caseCount`, `evidence` | 지역·지점·`checkDate`별 한 건. 지연 수신일을 기준일로 쓰지 않음 | F-STN-08 비콘 점검 필요 접수. `faultKind`의 `NO_BEACON`은 그대로, `BEACON_UNKNOWN`은 `UNVERIFIED`로 옮겨 `issue_type`(API의 `issueType`)에 저장한다. 등록 확인·장애 복구 후 같은 기준일로 다시 처리. 원문 누락은 보완 재발행 없이 반영 불가로 마감(D-RNT-156) |
-| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · 토픽 `central.tenant.status-changed`, 키 `tenantId` | 중앙 Tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `previousAppliedNo`, `operationStatus`, `flags`, `appliedAt`, `endedAt`, `closedReservationNo`, `reservation.reservationNo`·`targetStatus`·`effectiveAt`·`flags` | 더 큰 `changeNo`만 반영. `SCHEDULE`·`REPLACE`·`CANCEL`은 예정을 `reservation`으로 통째로 바꿈(null이면 비움). `closedReservationNo`가 사본의 예약 번호와 같은지는 반영 조건이 아니며 불일치는 기록만 함(D-STN-33) | F-STN-12 지자체 상태·정보 변경 반영. `APPLY`에서 현재 값·적용 번호 및 남은 예정 갱신. 예정 변경의 `appliedNo` 또는 `APPLY`의 `previousAppliedNo`가 갱신 전 사본의 현재 적용 번호와 다르면 API-TNT-29로 누락을 대조한다. 새 통지의 반영이나 종료 차단은 늦추지 않는다. |
+| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · 토픽 `central.tenant.status-changed`, 키 `tenantId` | 중앙 Tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `previousAppliedNo`, `operationStatus`, `flags`, `appliedAt`, `endedAt`, `closedReservationNo`, `reservation.reservationNo`·`targetStatus`·`effectiveAt`·`flags` | 예정은 더 큰 `changeNo`만, 현재 상태는 `APPLY`의 더 큰 `appliedNo`만 따로 반영. 다음 예정보다 늦게 온 `APPLY`도 현재 상태에는 반영. `SCHEDULE`·`REPLACE`·`CANCEL`은 예정을 `reservation`으로 통째로 바꿈(null이면 비움). `closedReservationNo`가 사본의 예약 번호와 같은지는 반영 조건이 아니며 불일치는 기록만 함(D-STN-33) | F-STN-12 지자체 상태·정보 변경 반영. `APPLY`에서 현재 값·적용 번호 및 남은 예정 갱신. 예정 변경의 `appliedNo` 또는 `APPLY`의 `previousAppliedNo`가 갱신 전 사본의 현재 적용 번호와 다르면 API-TNT-29로 누락을 대조한다. 새 통지의 반영이나 종료 차단은 늦추지 않는다. |
 | [EV-TNT-03 지자체 이름 등 기본 정보 변경](../tenant/Tenant_API명세서.md#ev-tnt-03) · 토픽 `central.tenant.info-changed`, 키 `tenantId` | 중앙 Tenant | `tenantId`, `tenantName`, `infoChangeNo`. `changedFields`와 `isCorrection`은 반영 조건으로 쓰지 않음 | 사본이 없으면 채운다. 일반 변경과 정정본 모두 더 큰 `infoChangeNo`만 반영하고 충돌 표시를 지운다. | F-STN-12 지자체 상태·정보 변경 반영. API-TNT-30으로 자기 지역만 대조. 이름만으로 종료 차단·상태를 변경하지 않음 |
 
 - Rental은 폐쇄를 제외하고 1시간마다(안) 재계산한다. 수량 변경 이력이 없고 다시 센 값도 0이면 재전송을 생략한다. 같은 차수·같은 수량이면 두 시각을 유지한다. 재계산으로 수량이 달라졌다면 새 수량과 원본 변경·실제 반영 시각을 기록한다. 차수 충돌과 저장 실패로 남은 최고 차수를 따로 추적한다. 재계산을 반영한 차수에는 늦은 일반 통지로 충돌을 다시 만들지 않는다. 새 차수마다 재계산 확인 여부를 새로 기록한다.
@@ -1960,9 +1960,7 @@ Station이 반환하는 오류는 아래 형식이다. 400에서는 문제가 �
 
 ## 7. 미정
 
-| 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
-| --- | --- | --- | --- |
-| 지역 Rental이 [API-RNT-52](../rental/Rent_API명세서.md#L3025)로 중앙에 보내는 `rentStationName`·`returnStationName`은 각각 최대 100자다. 100자를 넘는 대여소 이름도 그대로 보존하려면 두 필드와 [중앙 저장 컬럼](../rental/Rent_ERD.md#L1662)의 한도를 어떻게 맞출까? | API-RNT-52 철거 전 상세 보존 · EV-STN-01 · API-STN-16·17 | Rental | 철거 전 보존 연동 시험 전 |
+남은 미정은 없다. 철거 전 상세 보존([API-RNT-52](../rental/Rent_API명세서.md#api-rnt-52))의 대여소 이름은 Rental이 길이 제한 없이 원문 그대로 받고 [중앙 이용 내역](../rental/Rent_ERD.md#340-ride_history)도 원문을 보존한다(Rent D-RNT-167, D-STN-34).
 
 ## 부록. 후속 작업과 검증
 
@@ -1973,7 +1971,7 @@ Station이 반환하는 오류는 아래 형식이다. 400에서는 문제가 �
 | F-STN-12 E4 · EV-STN-03·EV-TNT-03 · API-STN-01~03 | 지도·검색의 개별 지점과 상세 응답에서 `tenantName`은 사본을 처음 받기 전까지 null이다. 충돌 시 더 큰 번호를 반영할 때까지 기존 이름을 유지한다. | 9번 충돌은 10번 정정본 한 건, 10번 적용 뒤 9번 지연 통지는 경보 0건, 10번에서 재발하면 추가 정정 0건·ROOT 경보 1건인지 확인한다. 운영 종료 후 정정으로 지도 노출이나 등록이 재개되지 않아야 한다. | 충돌 복구 연동 시험 때 |
 | F-STN-11 · API-STN-18 | 관할표의 자치구·행정동 코드와 한글 명칭, 활성 여부를 제공한다. | 해당 지자체와 승인 원본·공급 절차를 확인한다. 권역 저장 직전 재조회 및 페이지 간 기준표 변경 시의 저장 차단을 시험한다. | 실제 자료 적재 및 호출 연동 전 |
 | F-STN-01 E6 · API-STN-01~03 | [API-TNT-01](../tenant/Tenant_API명세서.md#api-tnt-01)의 D-TNT-50(안)에 따라 철거 번호를 즉시 숨긴 뒤 목록을 자동 갱신하는 순서를 연동 기준으로 채택했다. | 앱 담당자가 Tenant·Gateway와 410 처리 순서의 적용과 안내 문구를 확인한다. | 지도 연동 시험 전 |
-| EV-STN-01 · API-STN-15·16 | Prediction은 API-STN-15로 번호와 버전을 비교하고 API-STN-16으로 누락된 이름과 적용 시각을 복구한다. 신규·폐쇄 지점도 포함한다. Station은 AI를 직접 호출하지 않는다. | [Prediction의 원본 길이 적용 방침](../prediction/Prediction_ERD.md#L908)에 따라 현재 100자 제한을 변경한 뒤 100자·101자 이름으로 일반·대량 이벤트 및 상세 조회 결과를 비교한다. 기준정보 파일의 이름과 적용 시각도 확인한다. Prediction·AI팀은 좌표·고도·인접 관계·평소 이용량 등 기초 자료의 갱신 주체와 시점을 정한다. | 예측 대상 갱신 연동 전 |
+| EV-STN-01 · API-STN-15·16 | Prediction은 API-STN-15로 번호와 버전을 비교하고 API-STN-16으로 누락된 이름과 적용 시각을 복구한다. 신규·폐쇄 지점도 포함한다. Station은 AI를 직접 호출하지 않는다. | [Prediction 사본](../prediction/Prediction_ERD.md#31-station_copy)은 길이 제한 없는 `text`로 바뀌었다. 100자·101자 이름으로 일반·대량 이벤트 및 상세 조회 결과를 비교한다. 기준정보 파일의 이름과 적용 시각도 확인한다. Prediction·AI팀은 좌표·고도·인접 관계·평소 이용량 등 기초 자료의 갱신 주체와 시점을 정한다. | 예측 대상 갱신 연동 전 |
 
 **실측과 운영 검증**
 

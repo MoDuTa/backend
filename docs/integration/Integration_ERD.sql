@@ -1811,10 +1811,10 @@ ALTER TABLE exception_case
         (file_id IS NULL OR (file_kind IS NOT NULL AND nullif(btrim(file_id), '') IS NOT NULL))
         AND (line_no IS NULL OR (line_no > 0 AND file_kind IS NOT NULL))
         AND (line_no IS NULL
-             OR file_kind NOT IN ('MEMBER','ACCOUNT','PASS','RENTAL','WALLET') OR file_id IS NOT NULL)
+             OR file_kind NOT IN ('MEMBER','ACCOUNT','PASS','RENTAL','WALLET','DROPPED') OR file_id IS NOT NULL)
     ),
     ADD CONSTRAINT ck_exception_file CHECK (file_kind IN (
-        'MEMBER','ACCOUNT','PASS','RENTAL','WALLET','STATION','BIKE','BEACON','MAPPING','PUBLIC'
+        'MEMBER','ACCOUNT','PASS','RENTAL','WALLET','DROPPED','STATION','BIKE','BEACON','MAPPING','PUBLIC'
     )),
     ADD CONSTRAINT ck_exception_action CHECK (
         action_status IN ('NEEDED','RECEIVED','CHECKING','RESOLVED','CLOSED')

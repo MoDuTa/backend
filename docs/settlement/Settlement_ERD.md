@@ -1,7 +1,7 @@
 # 정산(settlement) 서비스 ERD
 
 - 서비스와 담당 · settlement(정산) / 규성
-- 기준 · [정산 기능명세서](./Settlement_기능명세서.md) `fd5501d`에 D-SET-16~20과 F-SET-06을 더한 것 · F-SET-01~06, D-SET-01~20
+- 기준 · [정산 기능명세서](./Settlement_기능명세서.md) `fd5501d`에 D-SET-16~21과 F-SET-06을 더한 것 · F-SET-01~06, D-SET-01~21
 - 배포와 소유 범위 · 중앙 / 스키마 `central_settlement` / DB 계정 `central_settlement_app`
 - 실행용 정의 · [Settlement_ERD.sql](./Settlement_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -196,7 +196,7 @@ payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 
 
 수납·환불을 반영하는 트랜잭션이 `monthly_settlement`를 바꾼 뒤 `INSERT … ON CONFLICT (tenant_id, settlement_month, item_type) DO UPDATE SET collect_count = monthly_item_total.collect_count + 1, …`로 함께 올립니다. 두 종류의 합이 `monthly_settlement`의 합계와 같습니다. 이용권·미납 납부별 수납 합계와 환불 합계(F-SET-01)를 원장을 다시 세지 않고 보여 주려고 둡니다.
 
-트리거 `trg_closed_month`가 확정한 달의 행 추가와 변경을 거절합니다.
+트리거 `trg_closed_month`가 확정한 달의 행 추가와 변경을 거절합니다. 트리거는 월 정산 행을 `FOR NO KEY UPDATE`로 잡습니다. `FOR SHARE`로 잡으면 같은 달의 두 반영이 함께 잡은 뒤 서로 그 행을 갱신하려다 교착이 납니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -239,7 +239,7 @@ payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 
 
 **중복 제거 키.** 기능명세서의 키는 결제 번호·항목 번호입니다. payment의 항목 번호는 그것만으로 유일하므로([Payment ERD](../payment/Payment_ERD.md) `pk_payment_item`) PK는 항목 번호 하나로 둡니다. 같은 항목 번호에 다른 결제 번호가 오면 새 행이 되지 않고 '같은 번호인데 값이 다름'으로 걸립니다(F-SET-04 E1).
 
-**반영 순서(F-SET-04 3·4단계, 항목마다 한 트랜잭션).** ① 항목 번호로 트랜잭션 잠금을 잡습니다(아래 직렬화). ② `INSERT … ON CONFLICT (payment_item_id) DO NOTHING`. 넣은 행이 0이면 기존 행과 값을 비교해 같으면 끝내고, 다르면 `anomaly_case`에 남깁니다. ③ `monthly_settlement`를 조건을 건 갱신으로 올리고(3.1), 바뀐 행이 0이면 전체를 되돌립니다. ④ `monthly_item_total`을 올립니다. ⑤ 이 항목을 기다리는 `pending_refund`를 환불 반영 규칙으로 이어서 처리합니다(3.5).
+**반영 순서(F-SET-04 3·4단계, 항목마다 한 트랜잭션).** ① 항목 번호로 트랜잭션 잠금을 잡습니다(아래 직렬화). ② 항목 번호로 `collection_item`을 먼저 읽습니다. 있으면 값을 비교해 같으면 끝내고, 다르면 `anomaly_case`에 남깁니다. 없을 때만 `INSERT`합니다. 확정한 달의 트리거(`trg_closed_month`)는 `ON CONFLICT`보다 먼저 돌아서, 확정 뒤 다시 온 같은 수납을 바로 넣으려 하면 중복이 아니라 오류가 되기 때문입니다. ③ `monthly_settlement`를 조건을 건 갱신으로 올리고(3.1), 바뀐 행이 0이면 전체를 되돌립니다. ④ `monthly_item_total`을 올립니다. ⑤ 이 항목을 기다리는 `pending_refund`를 환불 반영 규칙으로 이어서 처리합니다(3.5).
 
 **원 결제 항목 단위 직렬화(부록 B.1, D-SET-16).** 수납 반영과 환불 반영은 `pg_advisory_xact_lock(hashtextextended(:payment_item_id, 0))`로 같은 원 항목끼리 줄을 세웁니다. 아직 없는 수납 행은 잠글 수 없는데, 이 잠금이 없으면 '환불이 원 수납을 못 찾아 대기로 넣는 일'과 '수납이 들어오며 대기 환불을 찾는 일'이 서로를 보지 못해 대기 환불이 남습니다. 잠금은 그 트랜잭션이 끝나면 풀리고, 테이블이나 Redis를 쓰지 않습니다. 이벤트 소비, 재시도 토픽, F-SET-03의 채우기가 pod 2개에서 겹쳐도 한 항목은 한 줄로 처리됩니다.
 

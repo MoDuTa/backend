@@ -123,6 +123,7 @@ CREATE TABLE ride_history (
     user_id                             varchar(40),
     bike_no                             varchar(10),
     started_at                          timestamptz,
+    due_at                              timestamptz,
     ended_at                            timestamptz,
     rent_station_id                     varchar(40),
     return_station_id                   varchar(40),
@@ -146,6 +147,7 @@ COMMENT ON COLUMN ride_history.tenant_id IS '지자체 번호. 철거 뒤에는 
 COMMENT ON COLUMN ride_history.user_id IS '회원 번호. 요금만 먼저 받은 행과 탈퇴로 연결을 끊은 행은 NULL [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.bike_no IS '자전거 식별번호 [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.started_at IS '시작 시각 [F-RNT-11·34]';
+COMMENT ON COLUMN ride_history.due_at IS '반납 예정 시각. 대여 종료(EV-RNT-03)나 철거 전 보존으로 받음. 이관 대여와 요금만 먼저 받은 행은 NULL(D-RNT-169) [F-RNT-12·34]';
 COMMENT ON COLUMN ride_history.ended_at IS '종료 시각. 최신 차수의 값 [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.rent_station_id IS '대여 대여소 [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.return_station_id IS '반납 대여소 [F-RNT-11·34]';
@@ -313,6 +315,10 @@ ALTER TABLE ride_history
     ADD CONSTRAINT ck_ride_end CHECK (
         NOT is_end_received OR (started_at IS NOT NULL AND ended_at IS NOT NULL AND end_reason IS NOT NULL AND bike_no IS NOT NULL AND ended_at >= started_at)
     );  -- 종료를 받은 행에는 내역 값이 있음
+ALTER TABLE ride_history
+    ADD CONSTRAINT ck_ride_due CHECK (
+        due_at IS NULL OR (started_at IS NOT NULL AND due_at > started_at)
+    );  -- 반납 예정 시각은 시작 시각 뒤
 ALTER TABLE ride_history
     ADD CONSTRAINT ck_ride_fee CHECK (
         (fee_revision IS NULL OR fee_revision >= 1) AND (fee_amount IS NULL OR fee_amount >= 0) AND (legacy_fee_unit IS NULL OR (fee_amount IS NOT NULL AND fee_revision IS NULL)) AND (fee_revision IS NULL OR fee_amount IS NOT NULL)

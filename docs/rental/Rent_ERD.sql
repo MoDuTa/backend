@@ -501,7 +501,7 @@ COMMENT ON COLUMN usage_restriction.status IS '상태 [F-RNT-01·24]';
 COMMENT ON COLUMN usage_restriction.set_seq IS '지정을 보낸 지정 순번 [F-RNT-20]';
 COMMENT ON COLUMN usage_restriction.occurred_at IS '지정 사유가 생긴 시각 [F-RNT-20·25]';
 COMMENT ON COLUMN usage_restriction.requested_at IS '지정을 요청한 시각 [F-RNT-20]';
-COMMENT ON COLUMN usage_restriction.clear_seq IS 'rental이 해제를 보냈으면 그 지정 순번. bike의 정비 완료로 풀린 것은 NULL [F-RNT-03·20·24]';
+COMMENT ON COLUMN usage_restriction.clear_seq IS 'rental이 해제를 보냈으면 그 해제에 담은 새 순번(지정 때의 순번보다 큼). bike의 정비 완료로 풀린 것은 NULL [F-RNT-03·20·24]';
 COMMENT ON COLUMN usage_restriction.cleared_at IS '풀린 시각 [F-RNT-03·20·24]';
 COMMENT ON COLUMN usage_restriction.applied_seq IS 'bike가 이 사유(미회수 전환은 이 근거)에 반영했다고 알린 마지막 순번(EV-BIK-01) [F-RNT-20·26]';
 COMMENT ON COLUMN usage_restriction.next_send_at IS '반영되지 않아 다음에 다시 보낼 시각. 10분마다(안) [F-RNT-20]';
@@ -1272,8 +1272,8 @@ ALTER TABLE user_report
     );  -- 처리된 신고에만 처리 방식과 시각이 있음
 ALTER TABLE user_report
     ADD CONSTRAINT ck_report_position CHECK (
-        (latitude IS NULL) = (longitude IS NULL) AND (report_type <> 'RETURN_FAIL' OR latitude IS NOT NULL)
-    );  -- 위치는 한 쌍이고 반납 확인 실패는 필수
+        (latitude IS NULL) = (longitude IS NULL) AND (latitude IS NULL OR (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)) AND (report_type <> 'RETURN_FAIL' OR latitude IS NOT NULL)
+    );  -- 위치는 한 쌍이고 범위 안. 반납 확인 실패는 필수
 
 -- external_request
 ALTER TABLE external_request

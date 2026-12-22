@@ -105,7 +105,7 @@
 | F-RNT-22 요금 처리 결과 반영 | 지역 | EV-BIL-01 수신. E3 다시 보내기는 스케줄 1분 | `rental_fee`의 처리 결과 조건부 갱신, 다시 보내기는 `next_send_at`을 조건에 넣은 갱신, 이상 건은 `dedupe_key` |
 | F-RNT-26 사본 갱신·대조 | 지역 | EV-BIK-01·EV-STN-01·EV-POL-01·EV-POL-03 수신. 대조는 하루 1회(운영 정책은 1시간마다(안)) | 버전·변경 순서가 클 때만 반영, 대조 실행은 `uq_recon_slot`(대상 + 기준일 + 회차) |
 | F-RNT-27 탈퇴 잠금(해제·확정) | 중앙·지역 | EV-ACC-03·EV-ACC-04 수신 | 중앙은 `withdrawal_lock` 상태 조건, 지역은 `pk_withdrawal_done` |
-| F-RNT-28 지자체 상태 변경 반영 | 지역 | EV-TNT-02 수신. 적용 확정 지연 확인은 스케줄 1분(안) | 최신 변경 번호가 클 때만 반영, 지연 확인은 `schedule_asked_at`이 비어 있을 때만 갱신, 알림은 `notified_applied_no` |
+| F-RNT-28 지자체 상태 변경 반영 | 지역 | EV-TNT-02 수신. 적용 확정 지연 확인은 스케줄 1분(안) | 예정은 최신 변경 번호, 현재 상태는 현재 적용 번호가 클 때만 각각 반영, 지연 확인은 `schedule_asked_at`이 비어 있을 때만 갱신, 알림은 `notified_applied_no` |
 | F-RNT-30 대여소별 재고 다시 보내기 | 지역 | 스케줄 1시간마다(안) | `station_stock` 행 잠금, `recounted_at`을 조건에 넣은 갱신. 두 번 보내져도 받는 쪽 결과가 같음(D-RNT-155) |
 | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(자리 해제·요금 정정·요금 처리 결과) | 중앙 | EV-RNT-11·EV-RNT-02·EV-BIL-01 수신. 다른 지역 건 복구의 재전송 요청은 접수 응답 뒤 별도 실행 | `pk_slot_release`, `user_slot` 조건부 갱신, 반영 차수 비교 |
 | F-RNT-34 중앙 이용 내역 반영(중앙) | 중앙 | EV-RNT-03·EV-RNT-02·EV-RNT-12·EV-ACC-04 수신 | `pk_ride_history`, 차수가 클 때만 갱신 |
@@ -1555,7 +1555,7 @@ X-Tenant-ID: 001
 
 - GET `/admin/rental-history/rentals` · `/central/rental-history/rentals` · F-RNT-12 대여·반납 내역 조회 · F-RNT-34, D-RNT-59·153
 - 조회를 전환한 이전 지자체 번호의 대여를 보존본으로 답합니다. 지역 rental과 같은 권한(R-RNT-13)과 가림 기준을 적용합니다. 운영 종료한 지자체의 관리자는 로그인할 수 없으므로 실제로는 중앙 관리자가 씁니다.
-- 요청과 응답은 API-RNT-13과 같습니다. 보존본은 모두 종료된 대여라 `status`는 `ENDED`, `usageStatus`는 null이고 `usageStatus` 조건은 받지 않습니다.
+- 요청과 응답은 API-RNT-13과 같습니다. 보존본은 모두 종료된 대여라 `status`는 `ENDED`, `usageStatus`는 null이고 `usageStatus` 조건은 받지 않습니다. 이관 대여는 반납 예정 시각이 없어 `dueAt`이 null입니다(D-RNT-169).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3024,6 +3024,7 @@ Content-Type: application/json
 | body | rides[].userId | string | N | 회원 번호. 탈퇴 확정으로 끊었으면 없음 | |
 | body | rides[].bikeNo | string | Y | 자전거 식별번호 | |
 | body | rides[].startedAt, endedAt | string | Y | 시작·종료 시각 | |
+| body | rides[].dueAt | string | N | 반납 예정 시각. 이관 대여는 원본에 없어 보내지 않음(D-RNT-169) | `startedAt`보다 뒤 |
 | body | rides[].rentStationId | string | Y | 대여 대여소 | |
 | body | rides[].returnStationId | string | N | 반납 대여소 | |
 | body | rides[].rentStationName, returnStationName | string | N | 대여소 이름. 철거 뒤 station에 물을 수 없어 함께 보존(D-RNT-162). station 원본(`text`)의 이름을 자르지 않고 그대로 보냄(D-RNT-167) | 길이 제한 없음 |
@@ -3056,7 +3057,7 @@ X-Tenant-ID: 001
 X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632924
 Content-Type: application/json
 
-{"endAppliedNo":42,"rides":[{"rideId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632001","userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632040","bikeNo":"001-000123","startedAt":"2026-12-19T14:00:12+09:00","endedAt":"2026-12-19T15:20:40+09:00","rentStationId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632101","returnStationId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632102","rentStationName":"시청역 1번 출구","returnStationName":"광화문 광장","endReason":"RETURNED","feeRevision":1,"feeAmount":1000,"legacyFeeUnit":null,"fees":[{"revision":1,"amount":1000,"endReason":"RETURNED","endedAt":"2026-12-19T15:20:40+09:00","correctionCause":null,"confirmedAt":"2026-12-19T15:20:45+09:00","billingResult":"APPLIED"}],"reports":[],"retainUntil":"2031-12-19T15:20:40+09:00"}]}
+{"endAppliedNo":42,"rides":[{"rideId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632001","userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632040","bikeNo":"001-000123","startedAt":"2026-12-19T14:00:12+09:00","dueAt":"2026-12-19T15:00:12+09:00","endedAt":"2026-12-19T15:20:40+09:00","rentStationId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632101","returnStationId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632102","rentStationName":"시청역 1번 출구","returnStationName":"광화문 광장","endReason":"RETURNED","feeRevision":1,"feeAmount":1000,"legacyFeeUnit":null,"fees":[{"revision":1,"amount":1000,"endReason":"RETURNED","endedAt":"2026-12-19T15:20:40+09:00","correctionCause":null,"confirmedAt":"2026-12-19T15:20:45+09:00","billingResult":"APPLIED"}],"reports":[],"retainUntil":"2031-12-19T15:20:40+09:00"}]}
 ```
 
 ```json
@@ -3585,7 +3586,7 @@ EV-RNT-06은 없는 번호입니다.
 | bikeNo | string | Y | 자전거 식별번호 |
 | reasonType | string | Y | 사유. `BREAKDOWN_REPORT`, `FIELD_FAULT`, `BAD_SIGNATURE`, `COMM_FAULT`, `POST_RIDE_CHECK`, `UNRECOVERED`, `LTE_FAULT`(이것만 단말 확인 필요, 나머지는 점검) |
 | action | string | Y | `SET` 지정, `CLEAR` 해제 |
-| setSeq | integer | Y | 지정 순번. 자전거·사유(미회수 전환은 근거 번호)마다 1부터. 해제는 풀려는 지정의 순번 |
+| setSeq | integer | Y | 지정 순번. 자전거·사유마다 1부터 시작해 지정과 해제를 보낼 때마다 1씩 올림(D-RNT-104). 해제도 풀려는 지정보다 큰 새 순번을 담음. 재전송은 같은 순번. 미회수 전환 정정의 해제는 `basisId`를 원래 지정과 같게 둠 |
 | basisId | string | N | 근거 번호. `UNRECOVERED`일 때만 있음(40자 이하). 도난 전환·대여자 도난 신고는 대여 번호, 미발견은 결정 이력 번호, 회수 실패 신고는 보고 번호(D-RNT-154) |
 | occurredAt | string | Y | 업무 발생 시각. 신고·발견 시각, 그 밖에는 요청한 시각 |
 
@@ -3783,7 +3784,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | EV-STN-01 대여소 변경 · [Station API 명세서](../station/Station_API명세서.md) `{tenantId}.station.station-changed`, `-bulk` | 같은 지역 station | `stationId`, `tenantId`, `stationVersion`, `latitude`, `longitude`, `status`, `beaconIds[]` | `stationVersion`이 사본보다 클 때만 반영. 같은 버전의 좌표와 비콘 목록을 함께 바꿈 | F-RNT-26 사본 갱신·대조. 누락: 하루 1회 대조(API-STN-15·16), 거치를 거절했거나 반납이 막힌 대여소 하나는 바로 |
 | [EV-POL-01 지자체 운영 정책 버전 전달](../policy/Policy_API명세서.md#ev-pol-01) · `central.policy.local-policy-changed` | policy(중앙) | `tenantId`, `changeNo`, `changeAction`(`REGISTER`, `RECALCULATE`, `REPLACE`), `versionId`, `effectiveAt`, `chargeUnitMinutes`·`unitFee`·`graceMinutes`(함께 null일 수 있음), `feeCap`, `theftHours`, `lossHours`. 봉투의 `tenantId`가 자기 지자체인 것만 | `changeNo`가 `policy_sync.last_change_seq` + 1일 때 반영. 같거나 작으면 버림. 건너뛰었으면 API-POL-19로 통째로 바꿈. 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 그 버전의 행을 받은 값으로 바꿈 | F-RNT-26 사본 갱신·대조. 시행 예정 버전도 미리 저장. 누락: 1시간마다(안) [API-POL-18](../policy/Policy_API명세서.md#api-pol-18)로 대조하고 [API-POL-19](../policy/Policy_API명세서.md#api-pol-19)로 복구, 현재 버전이 없어 대여를 거절했으면 바로 |
 | [EV-POL-03 지자체 정책 예약 취소](../policy/Policy_API명세서.md#ev-pol-03) · `central.policy.local-policy-changed` | policy(중앙) | `tenantId`, `changeNo`, `changeAction`(`CANCEL`, `REPLACE`, `TERMINATE`), `versionId`. 봉투의 `tenantId`가 자기 지자체인 것만 | 위와 같음 | F-RNT-26 사본 갱신·대조. `versionId`의 버전만 사본에서 뺌. `TERMINATE`(운영 종료)는 시행 시각이 이미 지난 버전이어도 시행 여부와 무관하게 뺌. 이미 확정한 요금은 다시 계산하지 않음. 진행 중인 대여의 요금 확정에도 지장이 없음(요금 항목은 대여 시작 때 `rental` 행에 복사해 고정하고 확정 때 사본을 다시 읽지 않음. R-RNT-10, D-RNT-93, Rent ERD 3.28·6장). 누락 복구도 같음 |
-| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · `central.tenant.status-changed` | tenant(중앙) | `tenantId`, `changeType`(`SCHEDULE`, `REPLACE`, `CANCEL`, `APPLY`), `changeNo`, `appliedNo`, `appliedAt`, `operationStatus`(`REGISTERED`, `READY`, `ACTIVE`, `PAUSED`, `ENDED`), `flags.isRentalAllowed`, `reservation`(`reservationNo`, `targetStatus`, `effectiveAt`, `flags.isRentalAllowed`. 없으면 null), `closedReservationNo`(확인·기록용. 반영 조건이 아님). 봉투의 `tenantId`가 자기 지자체인 것만 | `changeNo`가 사본의 `latest_change_no`보다 클 때만 반영. 같거나 작으면 사본을 두고 저장 회신만 다시 보냄(E1). `APPLY`가 예정보다 먼저 와도 그대로 반영(E4) | F-RNT-28 지자체 상태 변경 반영. 저장한 트랜잭션에서 EV-RNT-13. 현재 상태와 판정값은 `APPLY`일 때만 바꾸고 나머지는 예정만 `reservation`으로 통째로 바꿈(null이면 지움). `APPLY`로 운영 중지·종료가 되면 EV-RNT-07 `TENANT_STOPPED`. 누락: tenant가 회신이 없는 번호를 다시 보냄, 하루 1회 [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)로 대조, 적용 시각 5분(안) 뒤 한 번 물음 |
+| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · `central.tenant.status-changed` | tenant(중앙) | `tenantId`, `changeType`(`SCHEDULE`, `REPLACE`, `CANCEL`, `APPLY`), `changeNo`, `appliedNo`, `appliedAt`, `operationStatus`(`REGISTERED`, `READY`, `ACTIVE`, `PAUSED`, `ENDED`), `flags.isRentalAllowed`, `reservation`(`reservationNo`, `targetStatus`, `effectiveAt`, `flags.isRentalAllowed`. 없으면 null), `closedReservationNo`(확인·기록용. 반영 조건이 아님). 봉투의 `tenantId`가 자기 지자체인 것만 | 예정은 `changeNo`가 사본의 `latest_change_no`보다 클 때만, 현재 상태는 `APPLY`의 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 반영. 다음 예정보다 늦게 온 `APPLY`는 현재 상태만 바꾸고 예정은 둠(E6). 둘 다 아니면 사본을 두고 저장 회신만 다시 보냄(E1). `APPLY`가 예정보다 먼저 와도 그대로 반영(E4) | F-RNT-28 지자체 상태 변경 반영. 저장한 트랜잭션에서 EV-RNT-13. 현재 상태와 판정값은 `APPLY`일 때만 바꾸고 나머지는 예정만 `reservation`으로 통째로 바꿈(null이면 지움). `APPLY`로 운영 중지·종료가 되면 EV-RNT-07 `TENANT_STOPPED`. 누락: tenant가 회신이 없는 번호를 다시 보냄, 하루 1회 [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)로 대조, 적용 시각 5분(안) 뒤 한 번 물음 |
 | [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account(중앙) | `userId`, `withdrawalRequestId`, `confirmedAt` | 회원 번호 + 탈퇴 요청 번호(`pk_withdrawal_done`). 다시 와도 한 번 | F-RNT-27 탈퇴 잠금(탈퇴 확정 반영 2단계). 그 회원의 대여 요청·대여·이관 대여·신고 자료에서 본인 조회 연결을 끊고 불필요한 개인정보를 지움. 그 뒤의 이관 대여 저장은 `WITHDRAWN`으로 거절. 누락: 공통 재시도와 DLQ 재처리 |
 
 ### 중앙 rental(소비자 그룹 `rental-central`)

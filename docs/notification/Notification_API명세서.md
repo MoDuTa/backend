@@ -14,13 +14,13 @@
 
 | 항목 | 기준 |
 |---|---|
-| 외부 경로 | 수신 설정·알림함·팝업·공지 열람은 역할과 관계없이 `/me/notification/...`([RT-GWY-80](../gateway/Gateway_API명세서.md#rt-gwy-80)). 공지 게시·삭제는 중앙 MASTER만 `/central/notification/notices`(안, [RT-GWY-81](../gateway/Gateway_API명세서.md#rt-gwy-81)) |
+| 외부 경로 | 수신 설정·알림함·팝업·공지 열람은 역할과 관계없이 `/me/notification/...`(앱 설정 [RT-GWY-80](../gateway/Gateway_API명세서.md#rt-gwy-80), 웹 팝업 [RT-GWY-86](../gateway/Gateway_API명세서.md#rt-gwy-86), 알림함 [RT-GWY-87](../gateway/Gateway_API명세서.md#rt-gwy-87), 공지 열람 [RT-GWY-88](../gateway/Gateway_API명세서.md#rt-gwy-88)). 공지 게시·삭제는 중앙 MASTER만 `/central/notification/notices`(안, [RT-GWY-81](../gateway/Gateway_API명세서.md#rt-gwy-81)) |
 | 앱·웹 구분 | 경로가 아니라 `X-User-Role`로 가른다. 앱 설정·기기 등록은 `CITIZEN`·`DRIVER`, 웹 팝업 설정·웹 접속은 관리자 역할과 `BILLING_OPERATOR`만 쓴다 |
 | 기기 변경 순서 | 앱이 기기마다 1씩 올려 보내는 `revision`(안). 서버는 `device_cursor.revision`보다 큰 요청만 반영하고, 아니면 반영하지 않은 채 현재 상태를 답한다 |
 | F-NTF-01 알림 수신 설정의 예외 | E1~E4는 HTTP 오류가 아니라 정상 응답의 `isRegistered`·`unregisteredReason`·`isApplied`로 답한다. 종료가 확인된 세션의 요청만 409로 거절한다 |
 | 개별 열기 | `POST .../reads`. 읽음 기록의 PK(알림 번호, 계정)로 중복을 막으므로 `Idempotency-Key`를 받지 않고, 다시 열면 처음 읽은 시각을 그대로 답한다 |
 | 연결 화면 | 알림에 화면 경로를 담지 않는다. 발신 서비스(`sourceService`), 알림 종류(`kind`), 업무 번호(`businessId`), 지자체 번호를 주고 앱·웹이 화면을 고른다 |
-| 웹 팝업 전달 | Gateway RT-GWY-80을 통해 웹이 접속을 등록하고(API-NTF-09) 짧은 주기로 팝업을 받아 간다(API-NTF-10, 5초 주기·30초 무응답이면 접속 종료, 안). Gateway의 응답 대기 10초 안에서 동작한다 |
+| 웹 팝업 전달 | Gateway RT-GWY-86을 통해 웹이 접속을 등록하고(API-NTF-09) 짧은 주기로 팝업을 받아 간다(API-NTF-10, 5초 주기·30초 무응답이면 접속 종료, 안). Gateway의 응답 대기 10초 안에서 동작한다 |
 | 공지 열람 범위 | 공지의 대상 역할·지자체(`audience`)와 요청자의 역할·소속으로 가른다(안). 대상이 비어 있으면 로그인한 모든 역할이 본다 |
 | 공지 게시의 멱등 키 | `Idempotency-Key` 헤더. 공지 번호는 서버가 발급한다 |
 | 발신 서비스 코드 | 토픽의 서비스 이름을 대문자로 바꾸고 `-`를 `_`로 바꾼 값(`RENTAL`, `FIELD_OPS`). `send_request.source_service`에 쓴다 |
@@ -53,9 +53,9 @@
 | [API-NTF-14](#api-ntf-14) | DELETE | `/central/notification/notices/{noticeId}` | 중앙 MASTER | F-NTF-05 공지 게시·열람·삭제 · 삭제 | 없음(게시 상태 조건) |
 
 - 14개 모두 일반 세션만 받는다(R-NTF-01). 최초 변경 제한, 준비 확인 대기, 처리 중 제한 세션은 Gateway가 막는다([Gateway API 명세서](../gateway/Gateway_API명세서.md) 1.6, NF-NTF-18). 로그인하지 않은 요청과 끝난 세션도 Gateway가 401로 막는다.
-- notification은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Absolute-Expires-At`, `X-Account-Status-Version`만 믿는다(Gateway API 명세서 1.2). 청구 운영 담당자의 알림함·팝업도 `/me/notification`을 쓰고, Gateway가 RT-GWY-80에서 `BILLING_OPERATOR`의 요청에 계정 상태 버전을 붙인다. 본인 것인지, 역할·지자체 범위가 맞는지는 notification이 다시 확인한다.
+- notification은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Absolute-Expires-At`, `X-Account-Status-Version`만 믿는다(Gateway API 명세서 1.2). 청구 운영 담당자의 알림함·팝업도 `/me/notification`을 쓰고, Gateway가 RT-GWY-86·87에서 `BILLING_OPERATOR`의 요청에 계정 상태 버전을 붙인다. 본인 것인지, 역할·지자체 범위가 맞는지는 notification이 다시 확인한다.
 - 역할 코드는 account의 값이다: `CITIZEN`, `DRIVER`, `TENANT_MASTER`, `TENANT_GENERAL`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `BILLING_OPERATOR`, `ROOT`. ROOT는 개인 알림함과 팝업이 없어 API-NTF-01~10을 쓰지 못하고(403) 공지 열람(API-NTF-11·12)만 쓴다.
-- 청구 운영 담당자(`BILLING_OPERATOR`)의 `/me/notification` 요청에는 Gateway가 `X-Account-Status-Version`을 붙이고 값이 없으면 Gateway가 먼저 거절한다(RT-GWY-80). notification은 API-NTF-04~10에서 이 값이 없으면 403 `NTF_ACCOUNT_STATUS_VERSION_REQUIRED`로 답한다(기능명세서 0.6 "누락 시 관련 요청을 거절").
+- 청구 운영 담당자(`BILLING_OPERATOR`)의 알림함·팝업 요청에는 Gateway가 `X-Account-Status-Version`을 붙이고 값이 없으면 Gateway가 먼저 거절한다(RT-GWY-86·87). notification은 API-NTF-04~10에서 이 값이 없으면 403 `NTF_ACCOUNT_STATUS_VERSION_REQUIRED`로 답한다(기능명세서 0.6 "누락 시 관련 요청을 거절").
 
 ### 1.1 HTTP 요청이 없는 기능
 
@@ -65,7 +65,7 @@
 | F-NTF-03 알림 저장 및 전송 · 전달과 재시도 | `delivery`의 `PENDING`·`TEMP_FAILED` 중 `next_attempt_at`이 지난 줄 | 계속 실행(재시도 간격은 상세 설계) | `ix_delivery_retry`를 `FOR UPDATE SKIP LOCKED`로 집고, `uq_delivery_channel`(요청·수단·수신지)로 같은 전달을 한 줄로 둠 |
 | F-NTF-03 알림 저장 및 전송 · 청구 담당자 상태·배정 반영 | EV-ACC-08 청구 운영 담당자 계정 상태 변경, EV-BIL-03의 배정·재배정·해제 | 없음(이벤트) | `billing_operator.state_version`과 `billing_assignment.assignment_no`를 더 큰 값으로만 바꾸는 조건부 갱신 |
 | F-NTF-03 시민 보안 변경 | EV-ACC-11 시민 계정 보안 변경 | 없음(이벤트) | 원인 번호·본인·종류·발행자로 중복 제거 |
-| F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 | EV-ACC-02, EV-ACC-04 | 없음(이벤트) | `session_block`·`account_block`의 PK와 등록 삭제를 한 트랜잭션에. 두 번 받아도 결과가 같음 |
+| F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 | EV-ACC-02, EV-ACC-04 | 없음(이벤트) | `session_block`·`account_block`을 먼저 저장해 커밋하고(PK), 등록 삭제는 다음 트랜잭션에서 함. 삭제가 실패하면 이벤트를 다시 처리하며 표식은 그대로 둠. 두 번 받아도 결과가 같음 |
 | F-NTF-05 공지 게시·열람·삭제 · P1 중요 공지 알림 | API-NTF-13의 중요 공지 게시, 대상 묶음 수신(안) | 없음(이벤트) | `audience_batch`의 PK(공지·제공 서비스·범위·묶음 번호), `audience_member`의 PK(공지·계정), `uq_send_request_notice` |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 | EV-POL-04 | 없음(이벤트) | `policy_receipt`의 PK와 `uq_policy_receipt_step`으로 `PENDING` 줄을 먼저 잡고 게시·내림 뒤 `DONE`. `uq_notice_active`로 예약마다 게시 중인 글 하나 |
 | 만료 정리(ERD 6장) | 절대 만료가 지난 기기 등록, 14일이 지난 알림의 물리 파기 등 | 미정(확인 필요). 조회와 발송 판정은 정리 여부와 무관하게 시각으로 함 | 조건을 건 삭제. 두 번 돌아도 결과가 같음 |
@@ -786,7 +786,7 @@ Content-Type: application/json
 ### 2.14 API-NTF-14 공지 삭제
 
 - DELETE `/central/notification/notices/{noticeId}` · F-NTF-05 공지 게시·열람·삭제(A2) · R-NTF-06
-- 게시 중인 공지의 게시를 끝낸다. 행은 지우지 않고 `REMOVED`로 바꾼다. 중요 운영 공지면 남은 개인 알림의 저장·전송·재시도를 멈추고 이미 저장한 알림은 둔다(F-NTF-03 E5). 약관·정책 공지를 내려도 policy의 예약·시행·동의 이력은 바뀌지 않고, 같은 게시 요청이 다시 와도 다시 올리지 않는다(F-NTF-06 E2).
+- 게시 중인 공지의 게시를 끝낸다. 행은 지우지 않고 `REMOVED`로 바꾼다. 중요 운영 공지면 남은 개인 알림의 저장·전송·재시도를 멈추고 이미 저장한 알림은 둔다(F-NTF-03 E5). 삭제할 수 있는 것은 일반·중요 운영 공지뿐이다. 약관·정책 공지는 policy의 EV-POL-04로만 내리고(F-NTF-06), 이 API로 요청하면 거절한다(D-NTF-50).
 - 이미 게시가 끝난 공지에 다시 오면 처음 종료한 시각을 그대로 답한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -804,6 +804,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 403 | NTF_ROLE_NOT_ALLOWED | 삭제 권한이 없는 역할 | F-NTF-05 사전 조건 |
+| 409 | NTF_NOTICE_NOT_DELETABLE | 약관·정책 공지(`TERMS`·`POLICY`) | F-NTF-05 사전 조건, D-NTF-50 |
 | 404 | NTF_NOTICE_NOT_FOUND | 없는 공지 | — |
 
 ```http
@@ -1132,7 +1133,7 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | `tenantId` | `policy_receipt.tenant_id`, `notice.tenant_id` | 약관이면 null |
 | `tenantName`, `summary`, `changeKind` | `notice.title`, `notice.body` | 제목과 본문은 notification이 이 값으로 만듦. `tenantName`이 null이면 이름 없이 만듦. `changeKind` `ADVERSE`는 본문에 불리한 변경임을 적음(안) |
 | `effectiveAt`, `documentRef` | `notice.effective_at`, `notice.document_ref` | 그대로. `documentRef`는 API-POL-02의 경로이고 API-NTF-12가 그대로 돌려줌 |
-| `previousVersionId` | 컬럼 없음 | `REPLACE`일 때 같은 `reservationId`의 게시 중인 글(`uq_notice_active`)을 내리는 데 대조용으로만 씀. 다르면 보류(F-NTF-06 E1) |
+| `previousVersionId` | 컬럼 없음 | 기록용으로만 씀. `REPLACE`는 이 값과 관계없이 같은 `reservationId`에서 더 작은 `changeNo`로 게시 중인 글(`uq_notice_active`)을 내리고 새 글을 게시함. 교체가 두 번 이어질 때 뒤의 요청이 먼저 오면 게시 중인 글은 이 값보다 앞선 버전이고, 늦게 온 앞의 요청은 `IGNORED`로 끝나므로 값이 다르다고 보류하면 새 글이 올라가지 않음(D-NTF-52) |
 | `removeReason` | 컬럼 없음 | 저장하지 않음. `CANCELLED`·`TENANT_ENDED` 모두 같은 내림 |
 
 - `PUBLISH`·`REPLACE`에 `effectiveAt`·`changeKind`·`summary`·`documentRef` 가운데 하나라도 없으면 정보 부족으로 보류한다(F-NTF-06 E1).
@@ -1153,7 +1154,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | F-NTF-03 알림 저장 및 전송 E6(등록 정보 누락·만료·종료·교체) | 알림함은 두고 그 기기의 푸시만 `SKIPPED`(`SESSION_INFO_MISSING`, `SESSION_EXPIRED`, `SESSION_ENDED`, `REGISTRATION_REPLACED`, `WITHDRAWN`). 나중에 등록을 고쳐도 이전 푸시를 보내지 않음 |
 | 그 밖의 생략 | 수신 선택 꺼짐 `CHOICE_OFF`, OS 권한 차단 `OS_PERMISSION_DENIED`, 등록 없음 `NOT_REGISTERED`, 웹 미접속 `NOT_CONNECTED`, 청구 버전 불일치 `VERSION_MISMATCH`, 배정 변경 `ASSIGNMENT_CHANGED` |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E1(계정 또는 종료된 세션을 알 수 없음) | 해제하지 않고 이벤트 처리를 실패로 둠(재시도 뒤 실패 토픽). 탈퇴 확정은 세션 정보 없이 처리 |
-| F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E2(해제 일시 실패) | 차단 표식(`session_block`·`account_block`)과 등록 삭제가 한 트랜잭션이라 함께 실패함. 이벤트를 다시 처리해 같은 범위만 정리 |
+| F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E2(해제 일시 실패) | 차단 표식(`session_block`·`account_block`)은 이미 커밋돼 있어 그 세션·계정의 새 발송과 재시도를 시작하지 않음. 등록 삭제만 이벤트를 다시 처리해 같은 범위에 다시 함(D-NTF-53) |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 E1(정보 부족·순서 불명·게시 실패) | 기존 게시 상태를 두고 `policy_receipt`를 `PENDING`으로 남김. 회신하지 않음. policy가 같은 업무 키로 다시 보내면 남은 작업만 함 |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 E2(처리 완료·과거 요청) | 기존 결과를 두고 EV-NTF-01만 다시 보냄. 취소됐거나 운영자가 삭제한 글은 다시 올리지 않음 |
 
@@ -1170,6 +1171,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | NTF_CONNECTION_NOT_FOUND | 404 | (화면 안내 없음. 웹이 새 접속을 등록) | API-NTF-10 · F-NTF-03 E3 | API-NTF-09 뒤 |
 | NTF_NOTICE_NOT_FOUND | 404 | 볼 수 없는 공지입니다. | API-NTF-12·14 · F-NTF-05 E3 | 안 함 |
 | NTF_NOTICE_REMOVED | 404 | 게시가 종료된 공지입니다. | API-NTF-12 · F-NTF-05 E1 | 안 함 |
+| NTF_NOTICE_NOT_DELETABLE | 409 | 약관·정책 공지는 여기서 내릴 수 없습니다. | API-NTF-14 · F-NTF-05 | 안 함 |
 | NTF_SESSION_ENDED | 409 | 다시 로그인해 주세요. | API-NTF-02·03 · F-NTF-01 E2 | 다시 로그인 뒤 |
 | NTF_IDEMPOTENCY_KEY_CONFLICT | 409 | 이전 요청과 내용이 다릅니다. | API-NTF-13 | 기존 내용 확인 |
 

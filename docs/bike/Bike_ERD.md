@@ -211,7 +211,7 @@ erDiagram
 | `assigned_at` | timestamptz | Y | — | 현재 사유를 처음 지정한 시각. 사유가 없으면 비움 | 02·04·06 |
 
 - **PK** `reason_id`
-- **FK** `bike_id → bike.bike_id`. **검사** `last_seq > 0`. `UNRECOVERED`는 `basis_id`가 필수다. 빈 문자열과 공백만 있는 값은 허용하지 않고, 다른 사유는 NULL로 둔다. EV-RNT-10에서 받은 40자 이하의 원본 번호를 그대로 보존한다([Rent D-RNT-154](../rental/Rent_기능명세서.md#L2730)). 활성일 때만 `assigned_at`이 있다.
+- **FK** `bike_id → bike.bike_id`. **검사** `last_seq > 0`. `UNRECOVERED`는 `basis_id`가 필수다. 빈 문자열과 공백만 있는 값은 허용하지 않고, 다른 사유는 NULL로 둔다. EV-RNT-10에서 받은 40자 이하의 원본 번호를 그대로 보존한다([Rent D-RNT-154](../rental/Rent_기능명세서.md#51-결정-목록)). 활성일 때만 `assigned_at`이 있다.
 - **유일 제약** `uq_reason_single (bike_id, reason_type) WHERE basis_id IS NULL`과 `uq_reason_basis (bike_id, reason_type, basis_id) WHERE basis_id IS NOT NULL`로 NULL 중복과 서로 다른 근거의 순번 간섭을 막는다. 해제 후에도 행을 남긴다(D-BIK-16·26).
 - **색인** `ix_reason_open (reason_type, bike_id) WHERE reason_state = 'ACTIVE'`로 현재 남은 사유를 찾는다. 같은 자전거에 미회수 근거가 여러 개여도 목록과 대수는 자전거 기준으로 한 번만 센다(D-BIK-32).
 - **값 목록** `reason_type`은 `BREAKDOWN_REPORT` 고장 신고, `FIELD_FAULT` 현장 고장, `BAD_SIGNATURE` 서명 불일치, `COMM_FAULT` 통신 이상, `POST_RIDE_CHECK` 종료 후 점검, `UNRECOVERED` 미회수 전환, `LTE_FAULT` LTE 이상이다. 마지막 값만 단말 확인 사유다(R-BIK-03, D-BIK-18).
@@ -297,7 +297,7 @@ erDiagram
 - **PK** `intake_id`
 - **FK** `bike_id → bike.bike_id`, `center_id → maintenance_center.center_id`. **유일성** EV-FOP-02의 입고 번호가 PK다. 같은 자전거와 센터라도 다른 입고라면 새 작업이다. 동일 번호에 자전거·센터·입고 시각·지역이 다르면 기존 작업을 보존하고 경보를 보낸다(D-BIK-29).
 - **검사·값 목록** `READY` 정비 대기, `PROCESSING` 처리 중, `VERIFYING` 확인 대기, `COMPLETED` 완료다. 완료일 때만 `completed_at`이 있다. 증빙 마감은 `READY`에서만 가능하다. `ck_task_evidence`는 마감 전 두 값이 모두 NULL이고, 마감 시 `evidence_closed_at`과 같은 행의 `intake_id`를 담은 `handover_ref`가 모두 있어야 통과한다. 마감된 건은 대기 목록에서 제외한다. 완료와 마감은 동시에 성립하지 않는다(D-BIK-38).
-- **증빙 원본** EV-FOP-02로 받은 입고 번호로 Field Ops가 기사 하차 스캔·관리자 오프라인 입고 증빙·종료 인계 기록을 보관하고 찾는다. Bike는 별도 증빙 필드를 받지 않는다. 같은 입고를 다시 받아도 기존 마감 기록을 유지한다([Field Ops D-FOP-20](../field-ops/FieldOps_기능명세서.md#L1170)).
+- **증빙 원본** EV-FOP-02로 받은 입고 번호로 Field Ops가 기사 하차 스캔·관리자 오프라인 입고 증빙·종료 인계 기록을 보관하고 찾는다. Bike는 별도 증빙 필드를 받지 않는다. 같은 입고를 다시 받아도 기존 마감 기록을 유지한다([Field Ops D-FOP-20](../field-ops/FieldOps_기능명세서.md#51-결정-목록)).
 - **색인** `ix_task_queue (center_id, received_at) WHERE task_status = 'READY' AND evidence_closed_at IS NULL`로 센터별 대기를 찾는다(D-BIK-33). `ix_task_last (bike_id, completed_at DESC) WHERE task_status = 'COMPLETED'`로 마지막 완료 작업을 찾는다. 고장 발생 시각은 그 작업의 입고 시각 `received_at`과 비교한다(D-BIK-28).
 - **입고별 상태 조회** 입고 번호로 작업과 가장 최근의 유효 제출을 동일한 읽기 시점에서 조회한다. `evidence_closed_at`이 있으면 증빙 마감, 그 외는 `task_status`다. 마감 전 READY 작업 중 직전 거절이 E7인 건은 일반 제출을 막고 조치 확인이 필요한 상태로 표시한다. 나머지 마감 전 READY는 일반 제출을 허용한다. 마감·진행·완료 작업은 둘 다 허용하지 않는다. 최초 검증 단계에서 거절한 E1·E5·E6은 작업 진행을 바꾸지 않는다. 접수 후 미확정 제출이 있으면 이를 우선하고, 없으면 실제 처리한 제출 중 확정 시각·제출 번호 역순 첫 건을 표시한다. 선택된 제출의 번호와 결과를 반환하고 거절이면 `result_snapshot`에서 `rejectionReason`을 읽는다. 이전 제출의 정비 메모나 제출자 정보는 반환하지 않는다(D-BIK-40).
 
@@ -503,7 +503,7 @@ erDiagram
 
 - **Bike 발신 기준(파트 확정)** · EV-COM-01의 `priority`는 `URGENT`, `validUntil`은 최초 경보 요청 시각에서 24시간 뒤다. 재발행해도 기한을 연장하지 않는다. 경보 종류와 ROOT 전용 전달은 [Notification 0.6](../notification/Notification_기능명세서.md#ntf-ops)과 일치한다.
 - **Notification·운영 후속 확인** · 경보 연동 검증 전에 ROOT 운영 채널이 위 긴급도와 전달 기한을 그대로 적용하는지 확인한다. 기본 채널 장애 시 보조 채널로 전환하는 기준은 Notification의 제안(D-NTF-44)이다.
-- **Rental 실측** · [Rental F-RNT-03](../rental/Rent_기능명세서.md#L1051)에서 약 5m에 해당하는 비콘 수신 세기와 GPS 수평 오차·대여소 기준 거리(각각 50m·100m 제안)를 실측 후 조정한다. 단말 전송 항목과 반납 계산 방식은 R-BIK-04를 따른다. Bike 서버는 이 값을 받거나 반납을 판정하지 않는다.
+- **Rental 실측** · [Rental F-RNT-03](../rental/Rent_기능명세서.md#f-rnt-03--자전거-반납)에서 약 5m에 해당하는 비콘 수신 세기와 GPS 수평 오차·대여소 기준 거리(각각 50m·100m 제안)를 실측 후 조정한다. 단말 전송 항목과 반납 계산 방식은 R-BIK-04를 따른다. Bike 서버는 이 값을 받거나 반납을 판정하지 않는다.
 - **지역별 검사** · 지역 스키마의 유일 색인으로는 다른 지자체의 단말 번호·공개키와 사고 키 지문을 대조할 수 없다. 같은 지자체에서 직접 연결·교체와 일괄 등록·재개에 같은 차단 기준을 적용하는지 검증한다.
 - **이력** · 철거 전 조회 검증 후 인수 위치와 보존 기간을 확인한다. 직접 등록 성공 건의 중복 방지 근거는 3.1의 자전거와 함께 보존한다. 단말 서명 검증에 제공하는 키는 3.3의 유효 키로 한정한다.
 - **검증** · 실제 운영 대수·누적 기간·조회 빈도를 측정한다. 두 Pod의 동시 등록·교체·정비 재시도, 종료 차단과 저장 경합, 부분 문자열 검색과 상태별 집계의 실행 계획은 실DB에서 검증해야 한다. 이 문서는 설계안이며 실행 결과를 나타내지 않는다.

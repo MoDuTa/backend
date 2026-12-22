@@ -57,7 +57,7 @@
 |---|---|---|
 | `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID` | 지움. 로그인을 확인한 요청에만 검증한 값으로 다시 붙임 | R-GWY-02, D-GWY-04 |
 | `X-Session-ID`, `X-Session-Absolute-Expires-At`, `X-Session-Version`, `X-Session-Type` | 지움. 검증한 세션의 값으로만 다시 붙임 | D-GWY-04·12·18 |
-| `X-Account-Status-Version` | 지움. 역할이 `BILLING_OPERATOR`인 요청의 RT-GWY-21·80에만 세션에 묶인 로그인 당시 값으로 붙임 | F-GWY-01 7단계, D-GWY-07 |
+| `X-Account-Status-Version` | 지움. 역할이 `BILLING_OPERATOR`인 요청의 RT-GWY-21·86·87에만 세션에 묶인 로그인 당시 값으로 붙임 | F-GWY-01 7단계, D-GWY-07 |
 | `X-Internal-Service`, `X-Internal-Token` | 지움. Gateway 자기 값으로 붙임 | R-GWY-02, D-GWY-16 |
 | `X-Tenant-ID` | 요청 대상 후보로 먼저 따로 읽고 지움. 검증한 번호로 다시 붙임 | D-GWY-11 |
 | `X-Request-ID` | 외부 값을 지우고 Gateway가 발급한 추적 번호를 이후 호출에 유지 | 공통 규격 2.2 |
@@ -77,7 +77,7 @@
 | `X-Session-Absolute-Expires-At` | 로그인한 모든 요청(푸시 기기 등록 필수) | 세션의 절대 만료 시각. 시간대 포함. 앱이 보낸 값이나 Access 토큰 만료 시각으로 대신하지 않음 | D-GWY-12 |
 | `X-Session-Version` | 로그인한 모든 요청 | 확인한 세션 버전 | D-GWY-04 |
 | `X-Session-Type` | 신고 요청(RT-GWY-34~38) | 확인한 세션 종류 코드. 이 규칙들을 통과하는 값은 `NORMAL` 또는 `PROCESSING_RESTRICTED` | D-GWY-18 |
-| `X-Account-Status-Version` | 역할이 `BILLING_OPERATOR`인 요청 가운데 수동 확인 업무(RT-GWY-21)와 알림 요청(RT-GWY-80) 전부. 다른 역할과 다른 규칙에는 붙이지 않음 | 세션에 묶인 로그인 당시 계정 상태 버전. 값이 없으면 403 `GWY_ACCOUNT_STATUS_VERSION_MISSING` | F-GWY-01 7단계 |
+| `X-Account-Status-Version` | 역할이 `BILLING_OPERATOR`인 요청 가운데 수동 확인 업무(RT-GWY-21)와 알림 요청(웹 팝업 RT-GWY-86, 알림함 RT-GWY-87) 전부. 다른 역할과 다른 규칙에는 붙이지 않음 | 세션에 묶인 로그인 당시 계정 상태 버전. 값이 없으면 403 `GWY_ACCOUNT_STATUS_VERSION_MISSING` | F-GWY-01 7단계 |
 
 - 공개와 `/device` 요청에는 사용자 항목(`X-User-*`, `X-Session-*`)을 붙이지 않습니다(R-GWY-02).
 - 이용자 IP는 CloudFront가 붙이는 `CloudFront-Viewer-Address`에서만 읽습니다(D-GWY-16). 요청 한도의 IP가 이 값입니다. 서비스로는 넘기지 않습니다.
@@ -365,7 +365,6 @@ X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632006
 X-Session-Absolute-Expires-At: 2026-12-26T09:00:00+09:00
 X-Session-Version: 3
 X-Session-Type: PROCESSING_RESTRICTED
-Authorization: Bearer <access-token>
 Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632007
 Content-Type: application/json
 ```

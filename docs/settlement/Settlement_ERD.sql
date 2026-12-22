@@ -553,7 +553,7 @@ BEGIN
     SELECT status INTO v_status
       FROM central_settlement.monthly_settlement
      WHERE tenant_id = NEW.tenant_id AND settlement_month = NEW.settlement_month
-       FOR SHARE;
+       FOR NO KEY UPDATE;  -- FOR SHARE면 같은 달의 두 반영이 이어지는 갱신에서 교착
     IF v_status = 'CLOSED' THEN
         RAISE EXCEPTION '확정한 달에는 반영할 수 없다: % %', NEW.tenant_id, NEW.settlement_month
             USING ERRCODE = 'check_violation';

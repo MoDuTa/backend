@@ -2044,7 +2044,7 @@ Content-Type: application/json
 | versionId | string | Y | 게시하거나 내릴 대상 버전 |
 | changeNo | integer | Y | 변경 순서. notification은 예약마다 더 큰 순서만 처리한다 |
 | noticeAction | string | Y | `PUBLISH` 게시, `REPLACE` 이전 글을 내리고 새 글 게시, `REMOVE` 내림 |
-| previousVersionId | string | N | `REPLACE`일 때 이전 글의 버전 |
+| previousVersionId | string | N | `REPLACE`일 때 이전 글의 버전. 기록용이고 notification은 예약 번호와 변경 순서로 내릴 글을 정한다(Notification D-NTF-52) |
 | effectiveAt | string | N | 시행 시각. `PUBLISH`·`REPLACE`에 필수 |
 | changeKind | string | N | `GENERAL`, `ADVERSE`. `PUBLISH`·`REPLACE`에 필수 |
 | summary | string | N | 변경 요약. `PUBLISH`·`REPLACE`에 필수 |

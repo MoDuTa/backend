@@ -1,7 +1,7 @@
 # 시뮬레이터(simulator) 서비스 ERD
 
 - 서비스와 담당 · simulator(시뮬레이터) / 규성
-- 기준 · [시뮬레이터 기능명세서](./Simulator_기능명세서.md) `fd5501d`에 D-SIM-10 변경(12/19)과 D-SIM-23~26을 더한 것 · S1·S2, F-SIM-01~13, D-SIM-01~26
+- 기준 · [시뮬레이터 기능명세서](./Simulator_기능명세서.md) `fd5501d`에 D-SIM-10 변경(12/19)과 D-SIM-23~28을 더한 것 · S1·S2, F-SIM-01~13, D-SIM-01~28
 - 배포와 소유 범위 · 중앙 / 스키마 `central_simulator` / DB 계정 `central_simulator_app`
 - 실행용 정의 · [Simulator_ERD.sql](./Simulator_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -783,7 +783,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | `mock_payment.payment_id`·`amount`·`mock_card`, `mock_cancel.refund_id`·`cancel_amount` | payment · 결제 번호, 환불 번호 | payment의 승인·취소 호출(F-SIM-12) |
 | `console_action.operator_id`, `server_key.registered_by`, `anomaly_setting.turned_on_by` | account · 계정 번호 | Gateway가 넘긴 헤더 |
 
-simulator가 다른 서비스에 주는 값은 가상 단말이 서명한 단말 응답·사건 기록·상태 보고와 결제 응답뿐입니다. rental은 사건을 (단말 공개키, 순번)으로, payment는 결제 번호·환불 번호로 가립니다. `mock_card`에 들어오는 값 목록은 3.14의 여섯 가지이고 payment가 같은 값을 40자 안에서 저장합니다([Payment ERD](../payment/Payment_ERD.md) 3.1, D-SIM-21).
+simulator가 다른 서비스에 주는 값은 가상 단말이 서명한 단말 응답·사건 기록·상태 보고와 결제 응답뿐입니다. rental은 사건을 (단말 공개키, 순번)으로, payment는 결제 번호·환불 번호로 가립니다. `mock_card`에 들어오는 값 목록은 3.15의 여섯 가지이고 payment가 같은 값을 40자 안에서 저장합니다([Payment ERD](../payment/Payment_ERD.md) 3.1, D-SIM-21).
 
 ## 5. 공통 테이블
 

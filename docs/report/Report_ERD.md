@@ -1,7 +1,7 @@
 # 신고(report) 서비스 ERD
 
 - 서비스와 담당 · report(신고) / 규성
-- 기준 · [신고 기능명세서](./Report_기능명세서.md) `ac66d04`에 D-RPT-18을 더한 것 · F-RPT-01~09, D-RPT-01~18
+- 기준 · [신고 기능명세서](./Report_기능명세서.md) `ac66d04`에 D-RPT-18~24를 더한 것 · F-RPT-01~09, D-RPT-01~24
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_report` · 예시 `r001_report` / DB 계정 `r001_report_app`
 - 실행용 정의 · [Report_ERD.sql](./Report_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다. 지자체 001용 예시이고, 다른 지역에는 스키마 이름의 세 자리만 바꿔 같은 내용을 적용합니다
 
@@ -166,7 +166,7 @@ report가 발급하는 번호(신고 번호, 결정 이력 번호)는 UUIDv7 36�
 | INDEX | `ix_report_hold` | `(received_at) WHERE is_theft_hold AND hold_released_at IS NULL AND status IN ('RECEIVED','IN_PROGRESS')` | 도난 보류 재알림 대상 찾기 | D-RPT-17 |
 | INDEX | `ix_report_intake_pending` | `(received_at) WHERE intake_status = 'PENDING'` | 10분 확인에서 접수 반영이 확인 중인 신고 찾기 | D-RPT-20 |
 
-**접수(F-RPT-01).** 검증과 중복 확인을 통과하면 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 같은 요청 고유값이면 `uq_report_request`에 걸려 기존 행을 읽고 그 `intake_status`대로 이어갑니다. rental을 부르는 유형은 `PENDING`으로 먼저 커밋한 뒤 부르고, 답을 받으면 `UPDATE … SET intake_status = 'CONFIRMED' WHERE report_id = ? AND intake_status = 'PENDING'`을 합니다. 바뀐 행이 1일 때만 같은 트랜잭션에서 `report_notice`의 `NEW_REPORT`와 EV-RPT-01을 넣습니다. 응답이 끊기면 `PENDING`으로 두고 같은 신고 번호로 다시 확인합니다. 시민이 같은 요청 고유값으로 다시 보낼 때와, 다시 보내지 않아도 재알림(F-RPT-09)의 10분 확인에서 `ix_report_intake_pending`으로 접수 후 10분이 지난 `PENDING` 건을 읽어 확인합니다(D-RPT-20). 두 pod가 함께 불러도 rental이 같은 신고 번호에 처음 결과를 답하고, 위 조건을 건 갱신에 성공한 쪽만 이벤트를 넣습니다. 이용 중 분실에서 rental의 도난 처리만 끝난 경우도 이 행이 남아 있어 재시도가 비이용 중 제보로 새로 만들어지지 않습니다(R-RPT-02).
+**접수(F-RPT-01).** 검증과 중복 확인을 통과하면 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 같은 요청 고유값이면 `uq_report_request`에 걸려 기존 행을 읽고 그 `intake_status`대로 이어갑니다. rental을 부르는 유형은 `PENDING`으로 먼저 커밋한 뒤 부르고, 답을 받으면 `UPDATE … SET intake_status = 'CONFIRMED' WHERE report_id = ? AND intake_status = 'PENDING'`을 합니다. 이 트랜잭션은 먼저 `pg_advisory_xact_lock(hashtext(bike_no))`로 자전거별 잠금을 잡습니다(자전거 번호가 있는 신고만. 아래 3.6의 종결 사건과 줄을 세움). 바뀐 행이 1일 때만 같은 트랜잭션에서 `report_notice`의 `NEW_REPORT`와 EV-RPT-01을 넣습니다. 응답이 끊기면 `PENDING`으로 두고 같은 신고 번호로 다시 확인합니다. 시민이 같은 요청 고유값으로 다시 보낼 때와, 다시 보내지 않아도 재알림(F-RPT-09)의 10분 확인에서 `ix_report_intake_pending`으로 접수 후 10분이 지난 `PENDING` 건을 읽어 확인합니다(D-RPT-20). 두 pod가 함께 불러도 rental이 같은 신고 번호에 처음 결과를 답하고, 위 조건을 건 갱신에 성공한 쪽만 이벤트를 넣습니다. 이용 중 분실에서 rental의 도난 처리만 끝난 경우도 이 행이 남아 있어 재시도가 비이용 중 제보로 새로 만들어지지 않습니다(R-RPT-02).
 
 rental이 거절하면 `UPDATE … SET intake_status = 'REJECTED', status = 'CLOSED', close_reason = … WHERE report_id = ? AND intake_status = 'PENDING'`으로 닫습니다. 미등록 고장 거절이고 `is_pending_guided`가 참이면 같은 트랜잭션에서 `report_notice`의 `CLOSE_NOTICE`와 EV-RPT-04를 넣습니다(D-RPT-15). 거절된 행은 유일 색인에서 빠지므로 시민이 번호를 고쳐 새 요청으로 다시 신고할 수 있습니다.
 
@@ -174,7 +174,7 @@ rental이 거절하면 `UPDATE … SET intake_status = 'REJECTED', status = 'CLO
 
 **일괄 종료(F-RPT-07).** `UPDATE report SET status = 'CLOSED', close_reason = …, closed_at = :기준 시각, closure_event_id = …, version = version + 1 WHERE bike_no = ? AND report_type IN (…) AND status IN ('RECEIVED','IN_PROGRESS') AND intake_status = 'CONFIRMED' AND received_at < :기준 시각 RETURNING report_id`. 입고 완료는 `<=`입니다. 돌아온 신고마다 `report_notice`의 `CLOSE_NOTICE`와 EV-RPT-04를 넣습니다. 이미 닫힌 신고와 기준 시각 뒤의 신고는 조건에 걸리지 않습니다.
 
-경과 시간, 장기 미처리 여부, 회수 배정 가능 여부는 저장하지 않고 `received_at`, `status`, `final_decision`으로 계산합니다(0.2). 운영 종료 반영 뒤의 잔여 미종결 신고 수는 `ix_report_open`의 건수입니다.
+경과 시간, 장기 미처리 여부, 회수 배정 가능 여부는 저장하지 않고 `received_at`, `status`, `final_decision`으로 계산합니다(0.2). 운영 종료 반영 뒤의 잔여 미종결 신고 수는 `ix_report_open`의 건수이고, 접수 확인 중 신고 수는 `ix_report_intake_pending`의 건수입니다(D-RPT-24).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -386,9 +386,9 @@ rental을 부르지 않는 결정(회수 필요, 답변 완료, rental 대상이
 | CHECK | `ck_closure_cause` | `cause IN ('INTAKE_DONE','LONG_UNRECOVERED','BREAKDOWN_CLEARED') AND (cause = 'INTAKE_DONE') = (intake_id IS NOT NULL) AND (cause = 'INTAKE_DONE') = (center_id IS NOT NULL) AND (cause = 'LONG_UNRECOVERED') = (change_seq IS NOT NULL) AND bike_no ~ '^[0-9]{3}-[0-9]{6}$' AND closed_count >= 0` | 사유별로 필요한 근거만 있음 | D-RPT-04 |
 | INDEX | `ix_closure_bike` | `(bike_no, basis_at)` | 뒤늦게 접수가 확정된 신고가 이미 지난 종결 사건에 해당하는지 확인 | D-RPT-18 |
 
-이벤트를 받으면 한 트랜잭션에서 이 행을 `INSERT … ON CONFLICT DO NOTHING`으로 넣고, 들어갔을 때만 신고를 닫고 EV-RPT-04를 넣습니다(3.1의 일괄 종료). 같은 이벤트가 다시 오거나 두 pod가 함께 받아도 유일 색인에 걸린 쪽은 아무것도 하지 않습니다. 장기 미회수는 `unrecovered_change`를 먼저 넣고, Y일 때만 이 행을 넣습니다.
+이벤트를 받으면 한 트랜잭션에서 `pg_advisory_xact_lock(hashtext(bike_no))`를 먼저 잡고, 이어지는 문장에서 이 행을 `INSERT … ON CONFLICT DO NOTHING`으로 넣고, 들어갔을 때만 신고를 닫고 EV-RPT-04를 넣습니다(3.1의 일괄 종료). 같은 이벤트가 다시 오거나 두 pod가 함께 받아도 유일 색인에 걸린 쪽은 아무것도 하지 않습니다. 장기 미회수는 `unrecovered_change`를 먼저 넣고, Y일 때만 이 행을 넣습니다.
 
-접수 반영이 `PENDING`이던 신고가 나중에 확정되면, 확정하는 트랜잭션에서 `ix_closure_bike`로 그 신고의 접수 시각 뒤 종결 사건이 있는지 보고 있으면 바로 닫습니다.
+접수 반영이 `PENDING`이던 신고가 나중에 확정되면, 확정하는 트랜잭션에서 `ix_closure_bike`로 그 신고의 접수 시각 뒤 종결 사건이 있는지 보고 있으면 바로 닫습니다. 확정과 종결 사건이 동시에 오면 서로의 저장하지 않은 행을 보지 못해 신고가 열린 채 남을 수 있으므로, 두 트랜잭션은 같은 자전거별 잠금을 첫 문장으로 잡습니다. 뒤에 잡은 쪽이 앞의 결과를 읽고 닫습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

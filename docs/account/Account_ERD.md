@@ -731,6 +731,7 @@ D-ACC-08 · D-ACC-16 · D-ACC-29 · D-ACC-37 · D-ACC-48
 | `status` | varchar(32) | N | 없음 | 처리 상태 | 15·16·17·23·25·28 |
 | `reason` | text | N | 없음 | 관리자 중지 사유 | 15·17·25 |
 | `result_reason` | varchar(32) | Y | 없음 | 중지 거절로 원복 시 API-FOP-35의 rejectCode | 15·17·25 |
+| `load_count` | integer | Y | 없음 | `LOADED`로 거절됐을 때 API-FOP-35가 답한 적재 대수. 재조회와 뒤늦은 거절 통지(EV-ACC-09)에 같은 값을 답함 | 15·17·25 |
 | `sent_at` | timestamptz | Y | 없음 | FieldOps 최초 전달 | 17·25 |
 | `resumed_at` | timestamptz | Y | 없음 | 재개된 요청 | 16·23·28 |
 | `resume_version` | bigint | Y | 없음 | 재개 당시 계정 버전 | 16·23·28 |
@@ -750,6 +751,7 @@ D-ACC-08 · D-ACC-16 · D-ACC-29 · D-ACC-37 · D-ACC-48
 | CHECK | `ck_driver_stop_request_tenant_id` | `CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')` | 지자체 001~999 | 공통 규격 1·7.1 |
 | CHECK | `ck_driver_stop_request_status` | `CHECK (status IN ('PENDING', 'CONFIRMED', 'RESTORED'))` | 허용된 코드만 사용 | D 08 · 구현 제안 |
 | CHECK | `ck_driver_stop_request_reason` | `CHECK ((status='RESTORED')=(result_reason IS NOT NULL) AND result_reason IN ('ON_DUTY','LOADED','OTHER_LOCK'))` | 원복 시에만 사유 필수 | D-ACC-55 |
+| CHECK | `ck_driver_stop_request_load` | `CHECK ((result_reason IS NOT DISTINCT FROM 'LOADED')=(load_count IS NOT NULL) AND (load_count IS NULL OR load_count >= 1))` | 적재로 거절됐을 때만 적재 대수가 있음 | D-ACC-55 |
 | CHECK | `ck_driver_stop_request_resume_version_range` | `CHECK (resume_version BETWEEN 0 AND 9007199254740991)` | 음수 차단 및 JSON 안전 범위 | 공통 규격 1·7.1 |
 | CHECK | `ck_driver_stop_request_check_count_range` | `CHECK (check_count >= 0)` | 음수 차단 | D 08 · 구현 제안 |
 | CHECK | `ck_driver_stop_request_claim` | `CHECK ((claim_id IS NULL)=(claim_until IS NULL) AND check_count<=10)` | 같은 행의 값·상태 일관성 | D 29 · 검사식 제안 |
@@ -958,7 +960,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | FK | `fk_migration_request_original` | `FOREIGN KEY (tenant_id,original_request_id,source_id,account_id,final_result) REFERENCES migration_request (tenant_id,request_id,source_id,account_id,final_result) ON DELETE RESTRICT` | 최초결과 · 삭제 제한 | D 41 · 관계 제안 |
 | UNIQUE INDEX | `uq_migration_request_primary_result` | `(tenant_id,source_id) WHERE final_result IS NOT NULL AND original_request_id IS NULL` | 원천 회원별 최초 결과 한 건, 종료 이후도 유지 | D 39·41·43 · NF-ACC-06 |
 | CHECK | `ck_migration_request_confirmed_origin` | `CHECK (final_result IS NULL OR source_id IS NOT NULL)` | 같은 행의 값·상태 일관성 | D 39 · 구현 제안 |
-| CHECK | `ck_migration_request_hold` | `CHECK (hold_reason IN ('PHONE_INVALID') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result='CREATED')))` | 등록 뒤 보류는 그 건으로 만든 첫 로그인 전 계정에만 | D-ACC-63 |
+| CHECK | `ck_migration_request_hold` | `CHECK (hold_reason IN ('PHONE_INVALID') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result IN ('CREATED','LINKED'))))` | 등록 뒤 보류는 등록된 건에만. 다른 기관의 등록으로 먼저 생긴 첫 로그인 전 계정에 연결된 건(`LINKED`)도 번호가 떼이면 함께 보류 | D-ACC-63 |
 | CHECK | `ck_migration_request_close_reason` | `CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED'))` | 종료 요청 사유 3종과 운영 종료 표시 | D-ACC-70·73 |
 | CHECK | `ck_migration_request_first_login` | `CHECK (first_login_event_id IS NULL OR final_result IS NOT NULL)` | 첫 로그인 통지는 등록한 건만 | D-ACC-66 |
 
@@ -996,7 +998,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 
 **이관 건 넘겨받기**(F-ACC-32 시민 전화번호 변경 A3, D-ACC-72) · 확정한 건의 회원 번호와 원천의 소유 회원은 바꿀 수 없지만 `guard_migration()`이 한 경우만 연다. 옛 소유자가 첫 로그인 전(`FIRST_LOGIN`) 계정이고, 새 소유자가 정상(`ACTIVE`) 시민이며, 새 소유자의 `citizen_profile` 전화번호 키와 본인 대조값이 그 원천의 `migration_match`와 같을 때다. 보류(`hold_reason`)가 걸린 건과 종료한 원천은 옮기지 못한다. 순서는 한 트랜잭션에서 ① 첫 로그인 전 계정의 번호를 비우고 ② 넘겨받는 계정에 새 번호와 본인 대조값을 저장한 뒤 ③ `migration_source.account_id`를 옮기고 ④ 그 계정의 `REGISTERED` 건 전부의 `account_id`를 한 문장으로 옮기며(처음 건과 그것을 가리키는 건이 함께 바뀌어야 `fk_migration_request_original`을 지킴) ⑤ 종료 건은 파기 때처럼 회원 번호를 비우고 ⑥ 첫 로그인 전 계정의 `first_login_application`·`signup_proof`·`citizen_profile`·`account` 행을 지운다. 계정 요청은 원천이 이미 새 소유자로 옮겨졌을 때만 따라 옮길 수 있다. `first_result`·`final_result`와 대조값은 바꾸지 않는다. 닫는 계정을 나타내는 상태 값은 두지 않는다(첫 로그인 전 계정의 파기와 같게 행을 지움). EV-ACC-12는 옮긴 건이 있는 지자체마다 한 건을 넣고 `first_login_event_id`를 채우며, 닫은 회원 번호는 이벤트의 `previousUserId`와 감사 기록에만 남긴다.
 
-**운영 종료 때의 종료**(F-ACC-23 P1 5단계, D-ACC-73) · 지자체 운영 종료 뒤 그 범위의 안내 명단 검증(`accept_guidance()`의 `VERIFIED`)을 마치면 첫 로그인 전(`FIRST_LOGIN`) 계정이 가진 열린 건을 `CLOSED`·`close_reason = 'TENANT_ENDED'`로 닫는다. 다른 지자체의 열린 건이 없는 계정은 보관 만료 파기와 같은 방식으로 종료 건의 검사 번호·대조값·회원 번호를 비우고 계정을 지운다. `accept_guidance()`는 이 표시로 닫힌 건을 계정을 지운 뒤에도 연결이 확인된 번호로 세어, 이후 명단 버전의 검증이 막히지 않는다. 사유 없이 닫힌 건(탈퇴 확정·보관 만료)은 세지 않는다. `visible_migration_notice`는 계정이 남은 회원의 이 건만 안내에 보여 준다.
+**운영 종료 때의 종료**(F-ACC-23 P1 5단계, D-ACC-73) · 지자체 운영 종료 뒤 그 범위의 안내 명단 검증(`accept_guidance()`의 `VERIFIED`)을 마치면 첫 로그인 전(`FIRST_LOGIN`) 계정이 가진 열린 건을 `CLOSED`·`close_reason = 'TENANT_ENDED'`로 닫는다. 기관·지자체를 가리지 않고 다른 열린 이관 건이 없는 계정은 보관 만료 파기와 같은 방식으로 종료 건의 검사 번호·대조값·회원 번호를 비우고 계정을 지운다. `accept_guidance()`는 이 표시로 닫힌 건을 계정을 지운 뒤에도 연결이 확인된 번호로 세어, 이후 명단 버전의 검증이 막히지 않는다. 사유 없이 닫힌 건(탈퇴 확정·보관 만료)은 세지 않는다. `visible_migration_notice`는 계정이 남은 회원의 이 건만 안내에 보여 준다.
 
 ### 3.17 migration_guidance
 
@@ -1506,7 +1508,7 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 | [제안] 원천 대조값 규격·증빙 조회·명단 전송의 대량 처리와 파기 기한·안내 종료 및 미활성 계정 파기 | migration_* | Integration·개인정보 담당 | 이관 전 |
 | [안] 시민 아이디 형식(`ck_account_citizen_login`의 5~20자)과 탈퇴 계정의 아이디를 비워 다시 쓸 수 있게 두는 것 | account | 규성, 앱 | 앱 연동 전 |
 | PASS(CI) 도입 때 `identity_key`의 유일 제약과 기존 `PHONE_NAME` 값의 전환 방법 | citizen_profile, migration_match | 규성 | PASS 도입 결정 때 |
-| 서비스 개시 시각을 놓친 지자체를 하루 한 번 대조(F-TNT-14)로 채울 수 있는지. 지금 응답에는 최초 활성 시각이 없음 | tenant_followup, migration_agency | 한일 님(tenant) | 이관 연동 시험 전 |
+| 서비스 개시 시각을 놓친 지자체는 하루 한 번 대조(API-TNT-29)의 `firstActivatedAt`으로 채움(Tenant D-TNT-55, 확정). 남은 것은 사본에 반영하는 시험 | tenant_followup, migration_agency | 한일 님(tenant) | 이관 연동 시험 전 |
 | [제안] 감사 수집 연결·직원 파기 | audit_receipt·staff_contact | 인프라 | 권한 및 보존 검토 전 |
 | [제안] 서명키 저장소와 긴급 폐기 운영 절차. Gateway의 5분 갱신과 장애 시 24시간 미만 사용은 확정 | F-ACC-19, D-ACC-19 | 인프라 | 키 배포 전 |
 | [제안] 공통 설계 10.4로 확정된 타 지역 탈퇴 정보 접근 차단을 위한 지역별 토픽 권한 설정과 검증 방법 | F-ACC-29·EV-ACC-04 | 인프라팀 | 연동 시험 전 |

@@ -854,7 +854,7 @@ tenantId,stationId,baseTime,horizonMinutes,forecastVersion,predictedRental,actua
 - 재고 기준이 범위를 벗어난 대여소, 미지원 대여소, 응답에 없는 대여소는 `stations`에 넣지 않습니다(누락). 재고 기준은 맞고 초기 목표만 범위를 벗어난 대여소는 `direction`을 null로 담습니다. 누락과 null을 `NONE`으로 바꿔 보내지 않습니다(D-PRD-17). field-ops는 누락·null을 작업 취소의 근거로 쓰지 않고 기존 규칙으로 판단합니다
 - AI 적용 범위가 예측만인 센터는 모든 대여소가 `FORECAST_ONLY`이고 방향·목표가 없습니다
 - 전체 계획 회차에 '현황 없음'이던 센터도 AI가 트럭 정책을 보류해 모든 대여소가 `FORECAST_ONLY`로 갑니다. 이 센터는 현황을 다시 받은 첫 회차에 전체 계획을 다시 요청해 EV-PRD-02를 한 번 더 보냅니다(F-PRD-05 E8, D-PRD-21)
-- 순서: 메시지 키가 센터 번호라 같은 센터의 계획과 목표가 한 파티션에 모이지만, 회차마다 따로 저장하므로 도착 순서는 보장하지 않습니다(공통 규격 4.3의 7번). field-ops는 센터마다 더 큰 `policySeq`만 반영하고, 지금 유효한 계획 번호와 다른 목표는 반영하지 않습니다(FieldOps F-FOP-09 E1). 놓친 계획은 prediction이 다시 보내지 않고 field-ops가 API-PRD-07로 한 번 받아 갑니다(D-PRD-14)
+- 순서: 메시지 키는 센터 번호이지만 계획과 목표는 토픽이 다르고 회차마다 따로 저장하므로 도착 순서는 보장하지 않습니다(공통 규격 4.3의 7번). field-ops는 센터마다 더 큰 `policySeq`만 반영하고, 지금 유효한 계획 번호와 다른 목표는 반영하지 않습니다(FieldOps F-FOP-09 E1). 놓친 계획은 prediction이 다시 보내지 않고 field-ops가 API-PRD-07로 한 번 받아 갑니다(D-PRD-14)
 
 ```json
 {

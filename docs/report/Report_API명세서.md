@@ -1180,9 +1180,9 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632201
 
 ### 3.3 API-RPT-15 운영 종료 정리 확인
 
-- GET `/internal/report/cleanup-checks` · F-RPT-08 지자체 운영 종료 반영 및 정리 확인 조회 · D-RPT-09·18
+- GET `/internal/report/cleanup-checks` · F-RPT-08 지자체 운영 종료 반영 및 정리 확인 조회 · D-RPT-09·18·24
 - 부르는 서비스: tenant(Tenant F-TNT-12 정리 확인). 지자체 번호와 실제 종료 확정 번호를 보낸다.
-- 운영 종료 반영 완료는 사본의 현재 상태가 운영 종료이고 반영한 현재 적용 번호가 받은 번호 이상일 때만 참이다. 종료 예정만 받았거나 최신 변경 번호만 큰 것은 거짓이다. 잔여 미종결 신고 수는 접수 반영이 확정된 접수 + 처리 중 건수다. tenant는 반영 완료가 참이고 잔여가 0건일 때 정리 조건을 충족한 것으로 본다.
+- 운영 종료 반영 완료는 사본의 현재 상태가 운영 종료이고 반영한 현재 적용 번호가 받은 번호 이상일 때만 참이다. 종료 예정만 받았거나 최신 변경 번호만 큰 것은 거짓이다. 잔여 미종결 신고 수는 접수 반영이 확정된 접수 + 처리 중 건수이고, 접수 반영이 확인 중인 신고 수는 따로 답한다. tenant는 반영 완료가 참이고 두 수가 모두 0건일 때 정리 조건을 충족한 것으로 본다(D-RPT-24).
 - 받은 번호가 반영한 번호보다 크면 거짓으로 답하고(F-RPT-08 E2), 응답과 따로 Tenant F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 불러 사본을 맞춘다. 이 응답 안에서는 tenant를 부르지 않는다.
 - 무응답일 때: tenant는 그 지자체의 정리를 보류하고 다음 날 다시 확인한다.
 
@@ -1201,6 +1201,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632201
 | | data.appliedNo | integer | Y | report가 반영한 현재 적용 번호. 사본이 아직 없으면 null |
 | | data.isEndReflected | boolean | N | 운영 종료 반영 완료 여부 |
 | | data.openReportCount | integer | N | 잔여 미종결 신고 수(접수 + 처리 중) |
+| | data.pendingIntakeCount | integer | N | 접수 반영이 확인 중인 신고 수 |
 
 **오류**
 
@@ -1230,7 +1231,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632202
     "tenantId": "001",
     "appliedNo": 42,
     "isEndReflected": true,
-    "openReportCount": 2
+    "openReportCount": 2,
+    "pendingIntakeCount": 0
   }
 }
 ```
