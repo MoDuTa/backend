@@ -493,7 +493,7 @@ Authorization: Bearer <access-token>
 
 ### 2.7 API-BIL-07 미납 요금 납부 요청
 
-- POST `/me/billing/arrears-payments` · F-BIL-06 미납 요금 납부 · D-BIL-03·04·24
+- POST `/me/billing/arrears-payments` · F-BIL-06 미납 요금 납부 · D-BIL-03·04·24·57
 - 시민 본인. 일반 세션과 처리 중 제한 세션에서 씁니다. 지자체 상태를 보지 않으므로 운영 중지·종료·정리 완료 뒤에도 받습니다. 대상과 건별 금액을 확정해 미납 결제 요청을 먼저 저장하고, 그 번호를 원 업무 번호로, 미납 번호를 원 업무 항목 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다.
 - 같은 `Idempotency-Key`와 같은 입력이거나, 진행 중 시도의 전체 대상과 일치하면 기존 시도를 200으로 답합니다(F-BIL-06 A1). 결제 번호를 아직 받지 못한 시도면 같은 번호로 결제 생성을 다시 부릅니다.
 - 겹친 항목(F-BIL-06 E2)은 오류 응답에 담지 않습니다. 앱이 API-BIL-06을 다시 조회해 `activeArrearsPaymentId`가 있는 건으로 보여 줍니다.
@@ -514,7 +514,7 @@ Authorization: Bearer <access-token>
 | 201·200 | data.items[].amount | integer | N | 건별 결제 금액(원) |
 | 201·200 | data.paymentId | string | Y | 결제 번호. 결제 생성 응답을 받지 못했으면 null |
 | 201·200 | data.isDelayGuided | boolean | N | 확인 중으로 안내하는지. true면 앱은 API-BIL-10으로 결제 번호를 다시 확인 |
-| 201·200 | data.endReason | string | Y | 결제 종료 사유. `PAYMENT_CREATE_REJECTED` 결제 생성 거절, `PAYMENT_NOT_COMPLETED` 결제 실패·취소·만료 |
+| 201·200 | data.endReason | string | Y | 결제 종료 사유. `PAYMENT_CREATE_REJECTED` 결제 생성 거절, `PAYMENT_NOT_COMPLETED` 결제 실패·취소·만료. `ENDED`만(`arrears_payment.end_reason`, D-BIL-57) |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|

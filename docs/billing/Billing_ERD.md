@@ -692,6 +692,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `is_delay_guided` | boolean | N | false | 시민에게 '확인 중'으로 안내했는지(D-BIL-47) | F-BIL-06·18·21 |
 | `requested_at` | timestamptz | N | 없음 | 요청 시각 | F-BIL-06·21 |
 | `closed_at` | timestamptz | Y | 없음 | 반영 완료 또는 결제 종료로 끝난 시각 | F-BIL-18·21 |
+| `end_reason` | varchar(30) | Y | 없음 | 결제 종료 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 결제 종료로 끝난 요청만 있음 | F-BIL-06·18·21 |
 | `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
 | `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
@@ -706,6 +707,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_apay_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_apay_status` | `total_amount > 0 AND status IN ('CHECKING','APPLIED','ENDED')` | 허용된 상태만 저장 | 0.3 |
 | CHECK | `ck_apay_closed` | `(status = 'CHECKING') = (closed_at IS NULL)` | 확인 중일 때만 종료 시각이 빔 | 0.3 |
+| CHECK | `ck_apay_end` | `(status = 'ENDED') = (end_reason IS NOT NULL) AND (end_reason IS NULL OR end_reason IN ('PAYMENT_CREATE_REJECTED','PAYMENT_NOT_COMPLETED'))` | 결제 종료로 끝난 요청에만 정해진 사유가 있음 | D-BIL-57 |
 | INDEX | `ix_apay_user` | `(user_id, requested_at DESC)` | 회원의 납부 시도 조회 | F-BIL-08 |
 | INDEX | `ix_apay_check` | `(next_check_at) WHERE status = 'CHECKING'` | 미결 결제 확인 대상 | D-BIL-04·24 |
 
@@ -716,6 +718,8 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `status` | CHECKING | 결제 확인 중 | 0.3 |
 | `status` | APPLIED | 반영 완료 | 0.3 |
 | `status` | ENDED | 결제 종료 | 0.3 |
+| `end_reason` | PAYMENT_CREATE_REJECTED | 결제 생성이 명시적으로 거절됨 | D-BIL-57 |
+| `end_reason` | PAYMENT_NOT_COMPLETED | 결제 실패·취소·만료 | D-BIL-57 |
 
 ### 3.13 arrears_payment_item
 
@@ -1122,7 +1126,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 
 정책 버전 번호는 policy `document_version.version_id`(40자), 상품 번호는 policy `pass_product.product_code`(40자), 상품 이름은 100자입니다. 부분환불 코드는 policy의 `NONE`·`PRORATED`를 그대로 씁니다. 청구 담당자 상태는 account의 `ACTIVE`·`STOPPED`입니다.
 
-`end_reason`과 `correction_cause`의 코드 목록은 [Rent ERD](../rental/Rent_ERD.md)의 `rental_fee`가 원본입니다. 종료 사유는 `RETURNED`, `ADMIN_RETURN`, `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_CLOSED` 다섯 값이고 billing은 뒤의 도난 두 값을 구분해 씁니다(F-BIL-12). 정정 원인 코드는 제안값이라 CHECK로 묶지 않고 30자로 받습니다.
+`rental_charge`·`charge_revision`의 `end_reason`과 `correction_cause`의 코드 목록은 [Rent ERD](../rental/Rent_ERD.md)의 `rental_fee`가 원본입니다. 종료 사유는 `RETURNED`, `ADMIN_RETURN`, `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_CLOSED` 다섯 값이고 billing은 뒤의 도난 두 값을 구분해 씁니다(F-BIL-12). 정정 원인 코드는 제안값이라 CHECK로 묶지 않고 30자로 받습니다.
 
 billing이 다른 서비스에 주는 번호는 받는 쪽 ERD가 같은 길이로 저장합니다. payment의 `source_id`에는 구매 주문 번호 또는 미납 결제 요청 번호, `source_item_id`에는 구매 주문 번호 또는 미납 번호, `refund_reason_id`에는 환불 시도 번호 또는 차액 환불의 환불 사유 번호가 들어갑니다(D-BIL-49, [Payment ERD](../payment/Payment_ERD.md) 4장).
 

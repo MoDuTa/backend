@@ -426,6 +426,7 @@ CREATE TABLE arrears_payment (
     is_delay_guided                     boolean DEFAULT false NOT NULL,
     requested_at                        timestamptz NOT NULL,
     closed_at                           timestamptz,
+    end_reason                          varchar(30),
     check_count                         integer DEFAULT 0 NOT NULL,
     next_check_at                       timestamptz,
     ops_alerted_at                      timestamptz,
@@ -444,6 +445,7 @@ COMMENT ON COLUMN arrears_payment.payment_id IS '결제 번호. 결제 생성 �
 COMMENT ON COLUMN arrears_payment.is_delay_guided IS '시민에게 ''확인 중''으로 안내했는지(D-BIL-47) [F-BIL-06·18·21]';
 COMMENT ON COLUMN arrears_payment.requested_at IS '요청 시각 [F-BIL-06·21]';
 COMMENT ON COLUMN arrears_payment.closed_at IS '반영 완료 또는 결제 종료로 끝난 시각 [F-BIL-18·21]';
+COMMENT ON COLUMN arrears_payment.end_reason IS '결제 종료 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 결제 종료로 끝난 요청만 있음 [F-BIL-06·18·21]';
 COMMENT ON COLUMN arrears_payment.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
 COMMENT ON COLUMN arrears_payment.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
 COMMENT ON COLUMN arrears_payment.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
@@ -1037,6 +1039,10 @@ ALTER TABLE arrears_payment
     ADD CONSTRAINT ck_apay_closed CHECK (
         (status = 'CHECKING') = (closed_at IS NULL)
     );  -- 확인 중일 때만 종료 시각이 빔
+ALTER TABLE arrears_payment
+    ADD CONSTRAINT ck_apay_end CHECK (
+        (status = 'ENDED') = (end_reason IS NOT NULL) AND (end_reason IS NULL OR end_reason IN ('PAYMENT_CREATE_REJECTED','PAYMENT_NOT_COMPLETED'))
+    );  -- 결제 종료로 끝난 요청에만 정해진 사유가 있음 (D-BIL-57)
 
 -- arrears_payment_item
 ALTER TABLE arrears_payment_item
