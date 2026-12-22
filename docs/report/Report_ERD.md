@@ -174,7 +174,7 @@ rental이 거절하면 `UPDATE … SET intake_status = 'REJECTED', status = 'CLO
 
 **일괄 종료(F-RPT-07).** `UPDATE report SET status = 'CLOSED', close_reason = …, closed_at = :기준 시각, closure_event_id = …, version = version + 1 WHERE bike_no = ? AND report_type IN (…) AND status IN ('RECEIVED','IN_PROGRESS') AND intake_status = 'CONFIRMED' AND received_at < :기준 시각 RETURNING report_id`. 입고 완료는 `<=`입니다. 돌아온 신고마다 `report_notice`의 `CLOSE_NOTICE`와 EV-RPT-04를 넣습니다. 이미 닫힌 신고와 기준 시각 뒤의 신고는 조건에 걸리지 않습니다.
 
-경과 시간, 장기 미처리 여부, 회수 배정 가능 여부는 저장하지 않고 `received_at`, `status`, `final_decision`으로 계산합니다(0.2). 운영 종료 반영 뒤의 잔여 미종결 신고 수는 `ix_report_open`의 건수이고, 접수 확인 중 신고 수는 `ix_report_intake_pending`의 건수입니다(D-RPT-24).
+경과 시간, 장기 미처리 여부, 회수 배정 가능 여부는 저장하지 않고 `received_at`, `status`, `final_decision`으로 계산합니다(0.2). 운영 종료 반영 뒤의 잔여 미종결 신고 수는 `ix_report_open`의 건수이고, 접수 확인 중 신고 수는 `ix_report_intake_pending`의 건수입니다(D-RPT-24). 두 건수는 SQL 한 문장으로 함께 셉니다. 따로 세면 그 사이 `PENDING`에서 `CONFIRMED`로 바뀐 신고가 양쪽에서 빠져 둘 다 0건으로 보일 수 있습니다. `SELECT (SELECT count(*) FROM report WHERE status IN ('RECEIVED','IN_PROGRESS') AND intake_status = 'CONFIRMED'), (SELECT count(*) FROM report WHERE intake_status = 'PENDING')`.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

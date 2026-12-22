@@ -250,7 +250,7 @@ D-NTF-04 · D-NTF-35 · D-NTF-42
 |---|---|---|---|---|
 | PK | `pk_session_block` | `PRIMARY KEY (account_id,session_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 
-**표식 먼저, 등록 삭제는 나중**(F-NTF-04 E2, D-NTF-53) · 세션 종료나 탈퇴 확정을 받으면 ① `session_block`이나 `account_block`에 `INSERT … ON CONFLICT DO NOTHING`을 하고 커밋한다. ② 다음 트랜잭션에서 해당 `push_registration`을 지운다. ②가 실패하면 이벤트를 다시 처리하며 ①은 0행이고 ②만 다시 한다. 푸시 대상을 고를 때와 발송·재시도 직전에 `NOT EXISTS`로 두 표식을 확인하므로, 등록이 아직 남아 있어도 종료된 세션과 탈퇴 계정에는 보내지 않는다.
+**표식 먼저, 등록 삭제는 나중**(F-NTF-04 E2, D-NTF-53) · 세션 종료나 탈퇴 확정을 받으면 ① `session_block`이나 `account_block`에 `INSERT … ON CONFLICT DO NOTHING`을 하고 커밋한다. ② 다음 트랜잭션에서 해당 `push_registration`을 지우고 `processed_event`를 함께 기록한다. ①에서 기록하면 ②가 실패했을 때 재수신이 중복으로 걸러져 등록이 남는다. ②가 실패하면 이벤트를 다시 처리하며 ①은 0행이고 ②만 다시 한다. 푸시 대상을 고를 때와 발송·재시도 직전에 `NOT EXISTS`로 두 표식을 확인하므로, 등록이 아직 남아 있어도 종료된 세션과 탈퇴 계정에는 보내지 않는다. 표식 커밋 전에 이 확인을 통과해 이미 발송을 시작한 푸시는 되돌리지 못하며, NF-NTF-41이 허용하는 한 번에 든다. 그 푸시의 재시도는 표식을 다시 확인하므로 하지 않는다.
 
 ### 3.4 web_preference
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Gateway 라우트 규칙의 허용 역할과 API 명세서의 호출자를 대조한다.
+"""Gateway 라우트 규칙의 경로·허용 역할과 API 명세서를 대조한다.
 
-역할은 Gateway만 확인하고 서비스는 다시 확인하지 않는다(Gateway D-GWY-26).
+경로는 메서드까지 부록 A와 양쪽으로 맞는지 본다. 역할은 Gateway만 확인하고 서비스는 다시 확인하지 않는다(Gateway D-GWY-26).
 그래서 두 문서가 어긋나면 막아 줄 곳이 없다. Gateway 명세나 API 명세서의
 호출자를 고칠 때마다 저장소 맨 위에서 돌린다.
 
@@ -21,8 +21,8 @@ SKIP = {'PUBLIC', 'DEVICE', 'ALL'}
 
 
 def read_apis():
-    """API 명세서 1장 표에서 바깥 API(경로가 모두 /internal인 것 제외)를 읽는다."""
-    apis = []
+    """API 명세서 1장 표에서 바깥 API(경로가 모두 /internal인 것 제외)를 읽는다. 칸 수가 틀린 줄도 돌려준다."""
+    apis, broken = [], []
     for path in sorted(glob.glob('docs/*/*_API명세서.md')):
         if path == GATEWAY:
             continue
@@ -34,6 +34,9 @@ def read_apis():
                 continue
             if inside and line.startswith('## '):
                 break
+            if not line.startswith('|'):
+                header = None  # 표가 끝났으니 다음 표의 머리글을 기다린다
+                continue
             if inside and line.startswith('| 번호'):
                 header = [c.strip() for c in line.strip('|').split('|')]
                 continue
@@ -41,6 +44,7 @@ def read_apis():
                 continue
             cells = [c.strip() for c in line.strip().strip('|').split('|')]
             if len(cells) != len(header):
+                broken.append(f"{path} | 표의 칸 수가 머리글과 다름 | {line[:80]}")
                 continue
             row = dict(zip(header, cells))
             paths = re.findall(r'(/[^\s<`,]+)', row['경로'])
@@ -49,8 +53,15 @@ def read_apis():
             apis.append({
                 'id': re.search(r'API-[A-Z]+-\d+', row['번호']).group(0),
                 'caller': row['호출자'],
+                'routes': {(m, normalize(p)) for m in re.findall(r'[A-Z]{3,}', row['메서드'])
+                           for p in paths if not p.startswith('/internal')},
             })
-    return apis
+    return apis, broken
+
+
+def normalize(path):
+    """경로 변수 이름과 쿼리는 비교하지 않는다."""
+    return re.sub(r'\{[^}]*\}', '{}', path.split('?')[0])
 
 
 def read_gateway():
@@ -106,9 +117,13 @@ def to_roles(text):
 
 
 def main():
-    apis = read_apis()
+    apis, broken = read_apis()
     rules, links = read_gateway()
-    counts, problems, previous = Counter(), [], None
+    counts, problems, previous = Counter(), list(broken), None
+    known = {api['id'] for api in apis}
+    for api_id in sorted(set(links) - known):
+        problems.append(f"{api_id} | 부록 A에만 있음")
+        counts['path'] += 1
     for api in apis:
         caller = previous if api['caller'] == '같음' else api['caller']
         previous = caller
@@ -121,6 +136,11 @@ def main():
             problems.append(f"{api['id']} | 부록 A에 연결 없음 | {caller}")
             counts['unlinked'] += 1
             continue
+        linked = {(method, normalize(path)) for method, path, _ in links[api['id']]}
+        for kind, routes in (('부록 A에 경로 없음', api['routes'] - linked), ('명세에 없는 경로', linked - api['routes'])):
+            for method, path in sorted(routes):
+                problems.append(f"{api['id']} | {kind} | {method} {path}")
+                counts['path'] += 1
         # 한 API가 /admin과 /central 두 경로를 가질 때만 지자체와 중앙 역할을 경로별로 나눈다.
         paths = [path for _, path, _ in links[api['id']]]
         is_split = any(p.startswith('/admin') for p in paths) and any(p.startswith('/central') for p in paths)
@@ -145,7 +165,8 @@ def main():
             counts['mismatch'] += 1
             problems.append(f"{api['id']} | {method} {path} | {rule_id} | {kind} | 호출자: {caller} | 허용 역할: {' '.join(sorted(allowed))}")
     print(f"바깥 API {len(apis)}개, 같음 {counts['same']}, 비교 제외 {counts['skip']}, "
-          f"어긋남 {counts['mismatch']}, 알아보지 못함 {counts['unknown']}, 연결 없음 {counts['unlinked']}, 규칙 없음 {counts['no_rule']}")
+          f"어긋남 {counts['mismatch']}, 알아보지 못함 {counts['unknown']}, 연결 없음 {counts['unlinked']}, 규칙 없음 {counts['no_rule']}, "
+          f"경로 다름 {counts['path']}, 깨진 줄 {len(broken)}")
     for p in problems:
         print(p)
     return 1 if problems else 0

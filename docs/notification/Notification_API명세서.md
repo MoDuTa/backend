@@ -65,7 +65,7 @@
 | F-NTF-03 알림 저장 및 전송 · 전달과 재시도 | `delivery`의 `PENDING`·`TEMP_FAILED` 중 `next_attempt_at`이 지난 줄 | 계속 실행(재시도 간격은 상세 설계) | `ix_delivery_retry`를 `FOR UPDATE SKIP LOCKED`로 집고, `uq_delivery_channel`(요청·수단·수신지)로 같은 전달을 한 줄로 둠 |
 | F-NTF-03 알림 저장 및 전송 · 청구 담당자 상태·배정 반영 | EV-ACC-08 청구 운영 담당자 계정 상태 변경, EV-BIL-03의 배정·재배정·해제 | 없음(이벤트) | `billing_operator.state_version`과 `billing_assignment.assignment_no`를 더 큰 값으로만 바꾸는 조건부 갱신 |
 | F-NTF-03 시민 보안 변경 | EV-ACC-11 시민 계정 보안 변경 | 없음(이벤트) | 원인 번호·본인·종류·발행자로 중복 제거 |
-| F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 | EV-ACC-02, EV-ACC-04 | 없음(이벤트) | `session_block`·`account_block`을 먼저 저장해 커밋하고(PK), 등록 삭제는 다음 트랜잭션에서 함. 삭제가 실패하면 이벤트를 다시 처리하며 표식은 그대로 둠. 두 번 받아도 결과가 같음 |
+| F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 | EV-ACC-02, EV-ACC-04 | 없음(이벤트) | `session_block`·`account_block`을 먼저 저장해 커밋하고(PK), 등록 삭제는 다음 트랜잭션에서 함. `processed_event`는 표식이 아니라 등록 삭제와 같은 트랜잭션에 기록함. 삭제가 실패하면 이벤트를 다시 처리하며 표식은 그대로 둠. 두 번 받아도 결과가 같음 |
 | F-NTF-05 공지 게시·열람·삭제 · P1 중요 공지 알림 | API-NTF-13의 중요 공지 게시, 대상 묶음 수신(안) | 없음(이벤트) | `audience_batch`의 PK(공지·제공 서비스·범위·묶음 번호), `audience_member`의 PK(공지·계정), `uq_send_request_notice` |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 | EV-POL-04 | 없음(이벤트) | `policy_receipt`의 PK와 `uq_policy_receipt_step`으로 `PENDING` 줄을 먼저 잡고 게시·내림 뒤 `DONE`. `uq_notice_active`로 예약마다 게시 중인 글 하나 |
 | 만료 정리(ERD 6장) | 절대 만료가 지난 기기 등록, 14일이 지난 알림의 물리 파기 등 | 미정(확인 필요). 조회와 발송 판정은 정리 여부와 무관하게 시각으로 함 | 조건을 건 삭제. 두 번 돌아도 결과가 같음 |
