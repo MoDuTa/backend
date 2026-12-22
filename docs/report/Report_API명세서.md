@@ -58,7 +58,7 @@
 | 필드 | 값 |
 |---|---|
 | reportType | USAGE_RETURN 이용·반납 문제, BREAKDOWN 고장, LOSS 분실(도난 포함), INQUIRY 기타 문의 |
-| subType | RETURN_ISSUE 반납 문제 발생(반납 확인 실패), UNLOCK_FAIL 잠금 해제 실패 / BRAKE 브레이크, PEDAL 페달, LOCK 잠금장치 |
+| subType | RETURN_ISSUE 반납 문제 발생(반납 확인 실패), UNLOCK_FAIL 잠금 해제 실패 / BRAKE 브레이크, PEDAL 페달, LOCK 잠금장치, OTHER 기타 |
 | unlockTarget | RENT_REQUEST 대여 시작 때의 해제 실패, TEMP_LOCK 임시잠금 해제 실패 |
 | status | RECEIVED 접수, IN_PROGRESS 처리 중, CLOSED 종료 |
 | intakeStatus | PENDING 확인 중, CONFIRMED 확정, REJECTED 거절 |
@@ -1278,7 +1278,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632202
 | `handlingMethod = END_AND_INSPECT` | `resolution = END_AND_CHECK` | API-RNT-30 |
 | `handlingMethod = CLOSE_ONLY` | `resolution = NO_FIX` | API-RNT-30 |
 | `siteResult = NOT_FOUND` · `RELOCATED` | `siteResult` 같은 값. `NO_CHANGE`는 보내지 않음 | API-RNT-33 |
-| `subType`(BRAKE · PEDAL · LOCK) | `faultType` 같은 값 | API-RNT-32 |
+| `subType`(BRAKE · PEDAL · LOCK · OTHER) | `faultType` 같은 값 | API-RNT-32 |
 | `receivedAt` | `reportedAt` | API-RNT-28·29·31·32 |
 | `X-User-ID`(신고자) | `reporterId` | API-RNT-28·29·31 |
 | `locationLat`, `locationLng` | `latitude`, `longitude` | API-RNT-28·29 |
