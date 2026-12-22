@@ -67,6 +67,10 @@ spring:
     url: jdbc:postgresql://localhost:5432/moduta
     # local/init-schemas.sql이 만드는 로컬 전용 값
     password: local
+  # 배포에서는 Flyway 전용 Job이 한다. 로컬은 서비스가 뜰 때 테이블을 만든다
+  flyway:
+    enabled: true
+    password: local
   kafka:
     bootstrap-servers: localhost:9092
 

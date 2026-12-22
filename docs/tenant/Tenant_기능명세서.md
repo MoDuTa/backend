@@ -315,6 +315,7 @@ station은 비콘이 설치된 운영 대여소 수와 그중 [대여 가능 자
 | EV-TNT-03 | [지자체 이름](#tnt-tenant) 등 기본 정보 변경 | F-TNT-07 변경 저장 후. 이름 충돌 복구 시 원본을 유지한 정정본 발행(D-TNT-48) | policy·station·statistics·billing → [지자체 번호](#tnt-tenant-number)별 이름과 [정보 변경 번호](#tnt-info-change-number) 반영 | 변경 ☑ · 정정 ☑ |
 | EV-TNT-04 | 관리자 [알림](#tnt-events-notifications) 요청 | F-TNT-03 제출, F-TNT-04 수락·반려 | notification → 제출은 [중앙 MASTER](#tnt-central-roles), 처리 결과는 해당 [지자체 MASTER](#tnt-tenant-master)의 관리자 [알림](#tnt-events-notifications)함에 전달 | ☑ |
 | EV-TNT-05(공통 설계 제안) | 지자체 MASTER 발급 가능 | F-TNT-17 현재 배포의 최초 성공 확인과 보류 건 재검사 후 등록 대기·미발급 | notification → 중앙 MASTER 웹 알림함만. 지자체·배포 작업별 한 번, 최초 요청 후 24시간 | ☑ |
+| EV-TNT-06(안) | 지역 서비스 배포·철거 요청 | F-TNT-01 등록에서 배포 작업 저장 시. 철거 요청 시점은 미정 | 인프라 → 지역 서비스 배포 또는 철거. 같은 작업 번호는 한 번만 | ☐ |
 | EV-COM-01 | 운영 경보 요청 | F-TNT-11 미등록 번호, F-TNT-01 번호 부족·F-TNT-20 저장 미확인·자동 복구 불가·정정본 반영 후 이름 충돌 재발 | notification → 원인당 한 번 ROOT 기본 운영 채널. 기본 채널 장애 시 긴급 건만 보조 채널로 전환(안) | 이름 재발 경보 ☑ · 보조 채널 ☐ |
 
 **EV-TNT-02 지자체 상태 변경 전달 기준(공통 설계 8장)**
@@ -352,7 +353,7 @@ station은 비콘이 설치된 운영 대여소 수와 그중 [대여 가능 자
 | [이벤트](#tnt-events-notifications) | 보내는 서비스 | 처리하는 기능 | 상대 확인 |
 |---|---|---|---|
 | EV-ACC-07 [지자체 MASTER](#tnt-tenant-master) [최초 비밀번호 변경](#tnt-first-password-change) | account | F-TNT-11 [지자체 번호](#tnt-tenant-number)로 준비 전환. 같은 번호의 중복 전환은 생략 | ☑ |
-| 지역 [배포 작업](#tnt-deployment-job) 결과·철거 완료 회신(안, [이벤트](#tnt-events-notifications) ID 확인 필요) | 인프라 | F-TNT-17 [배포 작업](#tnt-deployment-job) 대조와 결과 반영, F-TNT-12 철거 완료 확인 | ☐ |
+| EV-INF-01 지역 [배포 작업](#tnt-deployment-job)·철거 결과(12/22 인프라팀과 정함) | 인프라 | F-TNT-17 [배포 작업](#tnt-deployment-job) 대조와 결과 반영, F-TNT-12 철거 완료 확인 | ☑ |
 | EV-RNT-13 지자체 상태 저장 회신 | 지역 rental | F-TNT-20 지역 대여 사본 저장 확인. 지자체 번호와 저장한 상태 변경 번호가 일치한 건만 재전송 종료 | ☑ |
 | EV-STN-03 이름 사본 충돌 통지 | 지역 station F-STN-12 E4 | F-TNT-15 대조에서 같은 정보 변경 번호의 이름 불일치를 확인하면 해당 번호로 정정 필요 여부를 확인(D-TNT-48) | ☑ |
 
@@ -411,8 +412,8 @@ station은 비콘이 설치된 운영 대여소 수와 그중 [대여 가능 자
 
 | 시점 | 주고받는 내용 | 실패하거나 결과를 모를 때 | 상대 확인 |
 |---|---|---|---|
-| F-TNT-01 → 인프라 | 새 [지자체 번호](#tnt-tenant-number)의 지역 서비스 배포 요청 | 등록 유지, 발급 보류 | ☐ |
-| 인프라 → F-TNT-17 | [Kafka](#tnt-kafka)로 [배포 작업](#tnt-deployment-job)별 결과 전달 | 배포 실패는 새 작업으로 재배포, 통지 실패는 같은 작업 결과만 재전송 | ☐ |
+| F-TNT-01 → 인프라 | 새 [지자체 번호](#tnt-tenant-number)의 지역 서비스 배포 요청(EV-TNT-06, 안) | 등록 유지, 발급 보류 | ☐ |
+| 인프라 → F-TNT-17 | [Kafka](#tnt-kafka)로 [배포 작업](#tnt-deployment-job)별 결과 전달(EV-INF-01) | 배포 실패는 새 작업으로 재배포, 통지 실패는 같은 작업 결과만 재전송 | ☑ |
 | F-TNT-17 → notification | [중앙 MASTER](#tnt-central-roles)에게 발급 가능 [알림](#tnt-events-notifications) 요청(EV-TNT-05) | 배포 결과 유지, 상세에서 발급 가능 | ☑ |
 | F-TNT-19·12 → 인프라 | 진행 중인 배포 중단, 인계·보존 및 두 Gateway 경로 검증 후 최종 확인 요청. 철거 후 인프라가 지자체 번호·철거 작업 번호·완료 시각을 비동기로 회신(안) | 대상 번호로 작업 추적, 철거 완료로 간주하지 않음 | ☐ |
 
@@ -605,7 +606,7 @@ sequenceDiagram
 1. [중앙 MASTER](#tnt-central-roles)가 [지자체](#tnt-tenant) 정보와 [공문](#tnt-official-records)을 입력한다. 담당자 이름은 F-TNT-16에서 입력한다.
 2. 시스템이 이름과 [공식 지자체 코드](#tnt-official-code)로 일치 기록을 찾는다.
 3. 저장 직전에 중복을 다시 검사하고 다음 번호를 부여한다. [지자체](#tnt-tenant)·등록 [공문](#tnt-official-records)·[작업 이력](#tnt-official-records)을 저장한다.
-4. 시스템이 EV-TNT-01을 발행하고 F-TNT-13으로 초기 상태를 반영한다. 인프라에 새 번호의 배포를 요청한다(안).
+4. 시스템이 EV-TNT-01을 발행하고 F-TNT-13으로 초기 상태를 반영한다. 인프라에 EV-TNT-06(안)으로 새 번호의 배포를 요청한다.
 5. [중앙 MASTER](#tnt-central-roles)에게 [지자체 번호](#tnt-tenant-number)와 등록 완료, [배포 상태](#tnt-deployment)를 안내한다.
 
 **대안 흐름**
@@ -683,7 +684,7 @@ flowchart TD
 
 **업무 규칙**: R-TNT-03, R-TNT-04, R-TNT-05, R-TNT-07
 
-**연동**: EV-TNT-01, EV-COM-01(안), 인프라 배포 요청(안)
+**연동**: EV-TNT-01, EV-COM-01(안), EV-TNT-06(안)
 
 **결정**: D-TNT-02, D-TNT-03, D-TNT-18, D-TNT-33, D-TNT-34
 
@@ -1773,7 +1774,7 @@ flowchart TD
 
 **요구사항**: (확인 필요)
 
-**연동**: 인프라 배포 결과 수신([Kafka](#tnt-kafka), 안), F-TNT-11, EV-TNT-05(D-TNT-52)
+**연동**: 인프라 배포 결과 수신(EV-INF-01), F-TNT-11, EV-TNT-05(D-TNT-52)
 
 **결정**: D-TNT-33, D-TNT-40
 
@@ -1957,14 +1958,14 @@ flowchart TD
 | D-TNT-29 | 지도 영역 | 전국에서는 목록만 제공하고 선택한 지자체 한 곳의 지도 이동·대여소 조회에 사용(F-STN-01) | 확정 |
 | D-TNT-30 | 변경 순서 | 등록 시 상태·정보 번호를 각각 1로 시작. R-TNT-08에 따라 최신 변경과 현재 적용을 구분. 기본 정보 수정 시 정보 변경 번호만 증가. 원본 유지 정정은 D-TNT-48 참조 | 확정 |
 | D-TNT-31 | [운영 중지](#tnt-tenant-status) [공문](#tnt-official-records) | [중앙 MASTER](#tnt-central-roles)가 [운영 중지](#tnt-tenant-status)할 때 [공문](#tnt-official-records) 필수. [지자체 MASTER](#tnt-tenant-master)가 스스로 중지할 때는 사유만 | 확정 |
-| D-TNT-33 | 지역 배포 | 등록 직후 배포를 요청하고 7개 지역 서비스의 정상 실행·연결을 인프라에서 확인 | 확인 필요 |
+| D-TNT-33 | 지역 배포 | 등록 직후 EV-TNT-06(안)으로 배포를 요청하고 7개 지역 서비스의 정상 실행·DB 연결과 Gateway 두 인스턴스의 경로 전달을 인프라에서 확인한 뒤 EV-INF-01로 받음(12/22 변경) | 방식 확정 · 요청 이벤트 번호 확인 필요 |
 | D-TNT-34 | 번호 부족 | 잔여 100개 최초 도달 시 EV-COM-01로 [ROOT](#tnt-root)에게 한 번 알리고 소진 시 추가 등록 거절 | 안 |
 | D-TNT-35 | 보존과 철거 | 업무 [정리 완료](#tnt-cleanup) 후 필요한 이력의 조회를 검증한 뒤 해당 번호의 지역 서비스·전용 [스키마](#tnt-schema)만 철거 | 마감 대조·경로 검증 순서 확정, 증빙 조회 규격 제안 |
 | D-TNT-36 | 직접 발급 | [중앙 MASTER](#tnt-central-roles)가 [등록 대기](#tnt-tenant-status)·배포 완료 상태에서 직접 발급. 결과가 불확실하면 같은 번호로 재요청 | 확정 |
 | D-TNT-37 | [Redis](#tnt-redis) 갱신 | 변경 직후 갱신, 제한된 재시도, 1분 주기 전체 갱신. 정상 반영 목표 [p99](#tnt-p99) 5초 | 안 |
 | D-TNT-38 | 최신 상태 확인 | 현재 상태와 판정값 7개, 유효한 예정, 현재 적용 번호와 최신 변경 번호 제공. 정책·상품 저장과 계정 변경 직전 확인, 직접 중지 제외. 유효한 종료 예정 시각부터 자산 등록 제한. 직접 등록은 bike·station, 일괄은 integration만 작업별 1회 | 확정 |
 | D-TNT-39 | 기본 정보 대조 | 하루 한 번 허용 범위 전체의 번호·이름·[정보 변경 번호](#tnt-info-change-number)를 제공 | 확정 |
-| D-TNT-40 | 배포 결과 | [Kafka](#tnt-kafka)로 받은 현재 작업 결과만 반영하고 발급 조건이 맞을 때 EV-TNT-05로 한 번만 [알림](#tnt-events-notifications) 요청 | 발급 안내 내부 확정 · 인프라 연동 제안 |
+| D-TNT-40 | 배포 결과 | [Kafka](#tnt-kafka)로 받은 현재 작업 결과만 반영하고 발급 조건이 맞을 때 EV-TNT-05로 한 번만 [알림](#tnt-events-notifications) 요청 | 발급 안내 내부 확정 · 결과 수신은 EV-INF-01로 확정(12/22 변경) |
 | D-TNT-41 | tenant 가용성 | 복제본 2개 이상을 서로 다른 워커에 배치하고 한 대 중단 시 F-TNT-14 응답을 검증 | 확인 필요 |
 | D-TNT-42 | 최초 활성화의 전환 준비 | 제출·수락 직전에 tenant가 지역 integration의 F-ITG-08을 각각 직접 조회한다. ‘대상 없음’이면 공통 5개, 전환 지역은 [이관 준비 완료](#tnt-migration-ready)(계정 등록, 종료 요청 결과 수신, 권리 자료 검증과 보관)까지 6개 필수. 이관 준비가 끝나야 최초 활성 전환을 수락한다(D-ITG-49). 시점별 요구 수준은 D-TNT-54. 무응답·대상 불명은 미통과. 재개는 조회 생략 (12/21 변경) | 확정(공통 설계 10.1) |
 | D-TNT-43 | 가입 동의 대상 | F-TNT-10에서 policy에 활성 전체 번호·이름과 전체 건수 제공. 정상 0건과 불완전 응답 구분 | 확정(공통 설계 10.1) |
@@ -2004,7 +2005,7 @@ flowchart TD
 
 | 협의 대상과 기능 | 추천 방안(안) | 추천 이유 | 확인할 내용 |
 |---|---|---|---|
-| 인프라 · F-TNT-01·06·17 | 배포 결과를 [Kafka](#tnt-kafka)로 전달한다. 통지만 실패하면 같은 작업 결과를 재전송하고 재배포는 새 작업으로 구분한다. | 통지 유실 때문에 정상 서비스를 다시 배포하지 않아도 된다. | 중단·재[배포 작업](#tnt-deployment-job) 식별 기준, 결과 [이벤트](#tnt-events-notifications) ID와 재전송 담당 |
+| 인프라 · F-TNT-01·06·17 | 배포 결과를 [Kafka](#tnt-kafka)로 전달한다. 통지만 실패하면 같은 작업 결과를 재전송하고 재배포는 새 작업으로 구분한다. | 통지 유실 때문에 정상 서비스를 다시 배포하지 않아도 된다. | 결과는 EV-INF-01, 재전송은 인프라가 담당(12/22 정함). 요청 이벤트 번호, 중단·재[배포 작업](#tnt-deployment-job)을 만드는 쪽, 철거 요청 시점 |
 | 인프라 · F-TNT-17 | 지역 서비스 7개 모두 해당 [지자체](#tnt-tenant)에서 정상 실행되고 필요한 [DB](#tnt-db)와 요청 경로가 연결되면 완료로 본다. | 다른 지역 연결이나 초기 설정 불가를 발급 전에 발견한다. | 초기 데이터가 없는 상태에서 서비스별로 확인할 항목 |
 | 인프라 · F-TNT-14 | tenant 복제본을 2개 이상 서로 다른 워커에 배치한다. | 워커 한 대가 멈춰도 필수 상태 확인을 계속할 수 있다. | 워커 한 대 중단 시 F-TNT-14 응답 성공과 남은 처리 용량 |
 | 인프라·수신 서비스 · NF-TNT-01·02 | 평상시와 예상 최대 부하를 나눠 [Redis](#tnt-redis) 갱신 [p99](#tnt-p99) 5초 목표와 1분 전체 갱신 주기를 검증한다. [Kafka](#tnt-kafka) 후속 업무는 각 수신 팀이 별도로 측정한다. | 상태 반영 지연과 계정·세션 중지 등 후속 처리 지연을 구별한다. | 측정 기간·표본 수·부하와 업무별 완료 시점 및 목표 |
@@ -2156,7 +2157,7 @@ flowchart TD
 | F-TNT-14 | [지자체](#tnt-tenant) 최신 상태 확인 |
 | F-TNT-15 | 기본 정보 대조용 목록 조회 |
 | F-TNT-16 | [지자체 MASTER](#tnt-tenant-master) 발급·재요청 |
-| F-TNT-17 | 인프라 배포 결과 수신(전달 방식 확인 필요) |
+| F-TNT-17 | 인프라 배포 결과 수신(EV-INF-01) |
 | F-TNT-18 | 실제 상태 변경 이력 제공 |
 | F-TNT-19 | 예약 시각 도래 시 내부 처리 |
 | F-TNT-20 | 지역 대여 사본 저장 확인(EV-RNT-13) |

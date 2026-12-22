@@ -12,7 +12,7 @@ import org.testcontainers.utility.MountableFile;
 /**
  * JVM 하나에 하나만 띄우는 PostgreSQL.
  *
- * <p>주소와 로컬 비밀번호만 넣는다. 계정은 배포와 같은 규칙({@code {스키마}_app})으로 정해지므로, 계정 기본 스키마와 다른 스키마를 읽지 못하는
+ * <p>주소와 로컬 비밀번호만 넣는다. 계정은 배포와 같은 규칙({@code {스키마}_app}, {@code {스키마}_flyway})으로 정해지므로, 계정 기본 스키마와 다른 스키마를 읽지 못하는
  * 것까지 시험에서 함께 확인된다.
  */
 public final class PostgresTestContainer {
@@ -23,6 +23,7 @@ public final class PostgresTestContainer {
     static void datasource(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> Holder.POSTGRES.getJdbcUrl());
         registry.add("spring.datasource.password", () -> "local");
+        registry.add("spring.flyway.password", () -> "local");
     }
 
     private static final class Holder {

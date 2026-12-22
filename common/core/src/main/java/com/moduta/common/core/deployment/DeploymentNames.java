@@ -65,9 +65,14 @@ public final class DeploymentNames {
         return (tenantId == null ? "central_" : "r" + tenantId + "_") + serviceName.replace('-', '_');
     }
 
-    /** 스키마 전용 DB 계정. {@code r001_rental_app} */
+    /** 서비스가 떠 있는 동안 쓰는 DB 계정. 행만 다룬다. {@code r001_rental_app} */
     public String databaseUser() {
         return schema() + "_app";
+    }
+
+    /** 테이블 구조를 바꿀 때만 쓰는 DB 계정. 스키마를 소유한다. {@code r001_rental_flyway} */
+    public String migrationUser() {
+        return schema() + "_flyway";
     }
 
     /** {@code central.billing.charge-processed}, {@code 001.rental.ride-ended} */

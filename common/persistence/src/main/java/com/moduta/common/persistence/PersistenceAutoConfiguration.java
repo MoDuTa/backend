@@ -3,18 +3,40 @@ package com.moduta.common.persistence;
 import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
 import com.moduta.common.core.deployment.DeploymentNames;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.jpa.autoconfigure.EntityManagerFactoryDependsOnPostProcessor;
 import org.springframework.context.annotation.Bean;
 
-@AutoConfiguration(after = DeploymentAutoConfiguration.class, before = FlywayAutoConfiguration.class)
+@AutoConfiguration(
+        after = {DeploymentAutoConfiguration.class, DataSourceAutoConfiguration.class},
+        before = FlywayAutoConfiguration.class)
 @ConditionalOnBean(DeploymentNames.class)
 public class PersistenceAutoConfiguration {
 
+    /** 구조 변경 계정을 확인한 뒤 마이그레이션을 적용한다. */
     @Bean
-    FlywayMigrationStrategy schemaCheckingMigrationStrategy(DataSource dataSource, DeploymentNames names) {
-        return new SchemaCheckingMigrationStrategy(dataSource, names);
+    FlywayMigrationStrategy schemaCheckingMigrationStrategy(DeploymentNames names) {
+        return flyway -> {
+            SchemaCheck.verify(flyway.getConfiguration().getDataSource(), names.schema());
+            flyway.migrate();
+        };
+    }
+
+    /** 실행 계정은 Flyway를 돌리지 않는 업무 Pod에서도 확인한다. */
+    @Bean
+    @ConditionalOnBean(DataSource.class)
+    InitializingBean serviceAccountSchemaCheck(DataSource dataSource, DeploymentNames names) {
+        return () -> SchemaCheck.verify(dataSource, names.schema());
+    }
+
+    @Bean
+    @ConditionalOnBean(DataSource.class)
+    static EntityManagerFactoryDependsOnPostProcessor checkSchemaBeforeJpa() {
+        return new EntityManagerFactoryDependsOnPostProcessor("serviceAccountSchemaCheck");
     }
 }

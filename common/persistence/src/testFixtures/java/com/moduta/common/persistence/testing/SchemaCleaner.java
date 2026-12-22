@@ -2,6 +2,7 @@ package com.moduta.common.persistence.testing;
 
 import java.util.List;
 import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.Ordered;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -26,7 +27,9 @@ public final class SchemaCleaner extends AbstractTestExecutionListener {
             return;
         }
         ApplicationContext context = testContext.getApplicationContext();
-        context.getBeanProvider(DataSource.class).ifUnique(SchemaCleaner::clean);
+        // 번호 되돌리기는 소유자만 할 수 있어 구조 변경 계정으로 비운다
+        context.getBeanProvider(Flyway.class)
+                .ifUnique(flyway -> clean(flyway.getConfiguration().getDataSource()));
     }
 
     private static void clean(DataSource dataSource) {

@@ -17,6 +17,7 @@ class DeploymentNamesTest {
         assertThat(names.address()).isEqualTo("billing.central");
         assertThat(names.schema()).isEqualTo("central_billing");
         assertThat(names.databaseUser()).isEqualTo("central_billing_app");
+        assertThat(names.migrationUser()).isEqualTo("central_billing_flyway");
         assertThat(names.topic("charge-processed")).isEqualTo("central.billing.charge-processed");
         assertThat(names.consumerGroup()).isEqualTo("billing-central");
     }

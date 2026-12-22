@@ -17,6 +17,7 @@ import org.springframework.test.context.TestPropertySource;
 @Tag("integration")
 @ActiveProfiles("test")
 // @DataJpaTest가 내장 DB로 바꿔치지 않게 한다. @ImportTestcontainers로 넣은 주소는 시험 DB로 알아보지 못한다
-@TestPropertySource(properties = "spring.test.database.replace=none")
+// 시험은 서비스가 뜰 때 Flyway로 테이블을 만든다. 배포에서는 전용 Job이 한다
+@TestPropertySource(properties = {"spring.test.database.replace=none", "spring.flyway.enabled=true"})
 @ImportTestcontainers(PostgresTestContainer.class)
 public @interface IntegrationTest {}

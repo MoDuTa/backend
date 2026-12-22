@@ -20,6 +20,7 @@ docker compose -f local/compose.yaml up -d
 - 필요한 서비스만 띄우면 됩니다. 테이블은 서비스가 뜰 때 자기 스키마에 만들어집니다.
 - 서비스를 바로 부르려면 내부 토큰을 함께 보냅니다. 없으면 401입니다. 로컬 토큰은 [local/local.yaml](local/local.yaml)에 있습니다.
   `curl localhost:8205/me/... -H 'X-Internal-Service: gateway' -H 'X-Internal-Token: local-gateway-central' -H 'X-User-ID: ...' -H 'X-User-Role: CITIZEN'`
+- 배포에서는 테이블을 Flyway 전용 Job이 만듭니다([디렉터리 설계](docs/백엔드_디렉터리_설계.md) 4.4). `local/init-schemas.sql`이 바뀌면 로컬 DB를 비우고 다시 띄워야 계정이 새로 만들어집니다.
 - 로컬 DB를 비우려면 `docker compose -f local/compose.yaml down -v`를 돌립니다.
 
 | 하려는 일 | 명령 |

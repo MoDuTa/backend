@@ -8,7 +8,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
-import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,13 +24,9 @@ class RepositorySliceTest {
     @Autowired
     DeploymentNames names;
 
-    @Autowired
-    FlywayMigrationStrategy migrationStrategy;
-
     @RepeatedTest(2)
     @DisplayName("설계 4.7 저장소 시험도 자기 스키마에서 돌고, 커밋한 줄은 시험이 끝나면 비워진다")
     void cleansCommittedRows() {
-        assertThat(migrationStrategy).isInstanceOf(SchemaCheckingMigrationStrategy.class);
         assertThat(jdbc.sql("SELECT current_schema()").query(String.class).single())
                 .isEqualTo(names.schema());
         assertThat(jdbc.sql("SELECT count(*) FROM probe").query(Integer.class).single())
