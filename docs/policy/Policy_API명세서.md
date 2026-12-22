@@ -477,7 +477,12 @@ Authorization: Bearer <access-token>
 | 200 | page.nextCursor | string | Y | 마지막이면 null |
 | 200 | page.size | integer | N | 적용한 크기 |
 
-오류는 공통 오류뿐이다(조건에 맞는 버전이 없으면 빈 목록).
+조건에 맞는 버전이 없으면 빈 목록을 반환한다.
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | POL_INVALID_INPUT | 상태·페이지 크기·커서가 유효하지 않음 | F-POL-06 E2. 조건을 고쳐 다시 조회 |
+| 403 | POL_FORBIDDEN | 중앙 약관 이력 조회 권한이 없음 | F-POL-06 E1, R-POL-01 |
 
 ```http
 GET /central/policy/terms-versions?status=PLANNED HTTP/1.1
@@ -797,7 +802,12 @@ Content-Type: application/json
 | 200 | page.nextCursor | string | Y | 마지막이면 null |
 | 200 | page.size | integer | N | 적용한 크기 |
 
-오류는 공통 오류뿐이다.
+조건에 맞는 버전이 없으면 빈 목록을 반환한다.
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | POL_INVALID_INPUT | 상태·페이지 크기·커서가 유효하지 않음 | F-POL-06 E2. 조건을 고쳐 다시 조회 |
+| 403 | POL_FORBIDDEN | 소속 지자체의 정책 조회 범위를 벗어남 | F-POL-06 E1, R-POL-01 |
 
 ```http
 GET /admin/policy/policy-versions?size=20 HTTP/1.1
@@ -2144,8 +2154,8 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| POL_INVALID_INPUT | 400 | 입력값을 확인해 주세요. | 전체. API-POL-20 F-POL-18 E1, API-POL-12·13 F-POL-07 E3(분실 기준 범위) | 고쳐서 다시 |
-| POL_FORBIDDEN | 403 | 권한이 없습니다. | API-POL-05~15·20~22. F-POL-17·18 E1, R-POL-01, 접근 거부는 EV-POL-02 | 안 됨 |
+| POL_INVALID_INPUT | 400 | 입력값을 확인해 주세요. | 전체. API-POL-06·10 F-POL-06 E2, API-POL-20 F-POL-18 E1, API-POL-12·13 F-POL-07 E3(분실 기준 범위) | 고쳐서 다시 |
+| POL_FORBIDDEN | 403 | 권한이 없습니다. | API-POL-05~15·20~22. F-POL-06·17·18 E1, R-POL-01, 접근 거부는 EV-POL-02 | 안 됨 |
 | POL_TENANT_MISMATCH | 403 | 대상 지자체가 호출 지역과 다릅니다. | API-POL-18·19 F-POL-14 제공 범위, API-POL-20 F-POL-18 E1 | 안 됨 |
 | POL_IMPORT_NOT_FOUND | 404 | 검토할 이관 자료가 없습니다. | API-POL-21·22 F-POL-17 E1 | 수신 확인 뒤 |
 | POL_IMPORT_CONFLICT | 409 | 최신 원본 차수와 확정 여부를 확인해 주세요. | API-POL-20 F-POL-18 E2, API-POL-22 F-POL-17 E3 | 최신본 조회 |

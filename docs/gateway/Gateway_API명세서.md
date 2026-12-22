@@ -77,7 +77,7 @@
 | `X-Session-Absolute-Expires-At` | 로그인한 모든 요청(푸시 기기 등록 필수) | 세션의 절대 만료 시각. 시간대 포함. 앱이 보낸 값이나 Access 토큰 만료 시각으로 대신하지 않음 | D-GWY-12 |
 | `X-Session-Version` | 로그인한 모든 요청 | 확인한 세션 버전 | D-GWY-04 |
 | `X-Session-Type` | 신고 요청(RT-GWY-34~38) | 확인한 세션 종류 코드. 이 규칙들을 통과하는 값은 `NORMAL` 또는 `PROCESSING_RESTRICTED` | D-GWY-18 |
-| `X-Account-Status-Version` | 역할이 `BILLING_OPERATOR`인 요청 가운데 수동 확인 업무(RT-GWY-21)와 알림 요청(웹 팝업 RT-GWY-86, 알림함 RT-GWY-87) 전부. 다른 역할과 다른 규칙에는 붙이지 않음 | 세션에 묶인 로그인 당시 계정 상태 버전. 값이 없으면 403 `GWY_ACCOUNT_STATUS_VERSION_MISSING` | F-GWY-01 7단계 |
+| `X-Account-Status-Version` | 역할이 `BILLING_OPERATOR`인 요청 가운데 수동 확인 업무(RT-GWY-21)와 웹 설정·접속·팝업 및 알림함 요청(RT-GWY-86·87). 다른 역할과 다른 규칙에는 붙이지 않음 | 세션에 묶인 로그인 당시 계정 상태 버전. 값이 없으면 403 `GWY_ACCOUNT_STATUS_VERSION_MISSING` | F-GWY-01 7단계 |
 
 - 공개와 `/device` 요청에는 사용자 항목(`X-User-*`, `X-Session-*`)을 붙이지 않습니다(R-GWY-02).
 - 이용자 IP는 CloudFront가 붙이는 `CloudFront-Viewer-Address`에서만 읽습니다(D-GWY-16). 요청 한도의 IP가 이 값입니다. 서비스로는 넘기지 않습니다.

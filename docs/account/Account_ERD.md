@@ -1,7 +1,7 @@
 # Account ERD
 
 - 담당 · 한일 / 중앙 `central_account` / 전용 계정 `central_account_app` (인프라에서 권한 구성)
-- 기준 · [Account 기능명세서](./Account_기능명세서.md) · `861705c` 및 이번 연동 합의, 12/21 시민 아이디·본인 대조값·회원 이관 방식 변경(D-ACC-61~71, 규성 수정), 12/22 번호 변경 때 이관 건 넘겨받기(D-ACC-72) / [공통 규격](../공통_API·DB규격.md) / [공통 설계](../공통_설계문서.md)
+- 기준 · [Account 기능명세서](./Account_기능명세서.md) · `87bd811` 및 D-ACC-75~77, 12/21 시민 아이디·본인 대조값·회원 이관 방식 변경(D-ACC-61~71, 규성 수정), 12/22 번호 변경 때 이관 건 넘겨받기(D-ACC-72) / [공통 규격](../공통_API·DB규격.md) / [공통 설계](../공통_설계문서.md)
 - [실행 SQL](Account_ERD.sql) · 원문 미정 사항과 물리 구현 선택은 검토안이다.
 
 ## 1. 전체 그림
@@ -16,8 +16,13 @@ erDiagram
     citizen_profile {
         varchar account_id PK, FK
         varchar role_code FK
+        bigint phone_key_version FK
     }
     account ||--o| citizen_profile : "시민"
+    phone_key_epoch {
+        bigint key_version PK
+    }
+    phone_key_epoch |o..o{ citizen_profile : "검색버전"
     staff_contact {
         bigint contact_id PK
         varchar account_id FK
@@ -156,6 +161,7 @@ erDiagram
     withdrawal_attempt {
         varchar attempt_id PK
         varchar withdrawal_id FK
+        varchar assignment_ref FK
     }
     withdrawal_request ||..o{ withdrawal_attempt : "잠금시도"
     migration_agency {
@@ -173,10 +179,10 @@ erDiagram
         varchar stop_id FK
         varchar assignee_id FK
     }
-    withdrawal_request ||..o{ manual_check : "수동확인"
-    driver_stop_request ||..o{ manual_check : "수동확인"
-    account ||..o{ manual_check : "배정"
-    manual_check ||..o{ withdrawal_attempt : "수동시도"
+    withdrawal_request |o..o{ manual_check : "수동확인"
+    driver_stop_request |o..o{ manual_check : "수동확인"
+    account |o..o{ manual_check : "배정"
+    manual_check |o..o{ withdrawal_attempt : "수동시도"
 ```
 
 ### 관계와 선택성
@@ -185,6 +191,7 @@ erDiagram
 
 | 부모 | 자식 | 정방향 | 역방향 | 형태 | 자식 → 부모 | 목적 |
 |---|---|---|---|---|---|---|
+| phone_key_epoch | citizen_profile | 0..N | 0..1 | 비식별 | `phone_key_version` → `key_version` | 전국 번호 검색 버전 통일 |
 | account | citizen_profile | 0..1 | 1 | 식별 | `account_id,role_code` → `account_id,role_code` | 시민 |
 | account | staff_contact | 0..N | 1 | 비식별 | `account_id,role_code` → `account_id,role_code` | 담당자 |
 | account | staff_contact | 0..N | 0..1 | 비식별 | `tenant_id,account_id` → `tenant_id,account_id` | 관할 |
@@ -225,6 +232,7 @@ erDiagram
 | 테이블 | 한 행의 뜻 | 명세 0.2 또는 보조 업무 | 스키마 | 예상 건수 산정 근거 |
 |---|---|---|---|---|
 | `account` | 로그인 주체 한 명 | 시민계정·관리자계정·배송기사계정 | central_account | 계정 누계와 미완료 가입 |
+| `phone_key_epoch` | 전화번호 검색 키의 현재 버전 | 개인정보 보호 정보 | central_account | 전국 1건 |
 | `citizen_profile` | 파기할 시민 식별 정보 | 시민계정 | central_account | 탈퇴 전 회원 수 |
 | `staff_contact` | 현직 및 교체된 담당자 한 명 | 관리자계정·배송기사계정 | central_account | 교체 수와 현직 수 |
 | `social_link` | 제공자별 로그인 수단 | 시민계정 | central_account | 실제 연결 건수 |
@@ -258,12 +266,12 @@ erDiagram
 
 | 기능 | 이름 | 데이터 연결 |
 |---|---|---|
-| [F-ACC-01](Account_기능명세서.md#f-acc-01--시민-전화번호-회원가입) | 시민 전화번호 회원가입 | account, citizen_profile, phone_challenge, recovery_code, signup_proof, session_sync |
-| [F-ACC-02](Account_기능명세서.md#f-acc-02--시민-소셜-로그인가입) | 시민 소셜 로그인·가입 | account, citizen_profile, social_link, recovery_code, phone_challenge, signup_proof, session_sync |
+| [F-ACC-01](Account_기능명세서.md#f-acc-01--시민-전화번호-회원가입) | 시민 전화번호 회원가입 | account, citizen_profile, phone_challenge, recovery_code, signup_proof, session_sync, phone_key_epoch, migration_source, migration_request |
+| [F-ACC-02](Account_기능명세서.md#f-acc-02--시민-소셜-로그인가입) | 시민 소셜 로그인·가입 | account, citizen_profile, social_link, recovery_code, phone_challenge, signup_proof, session_sync, phone_key_epoch, migration_source, migration_request |
 | [F-ACC-03](Account_기능명세서.md#f-acc-03--로그인) | 로그인 | account, staff_contact, login_session, session_sync |
 | [F-ACC-04](Account_기능명세서.md#f-acc-04--토큰-재발급) | 토큰 재발급 | account, login_session, session_sync, used_refresh |
 | [F-ACC-05](Account_기능명세서.md#f-acc-05--로그아웃) | 로그아웃 | account, login_session, session_sync, used_refresh |
-| [F-ACC-06](Account_기능명세서.md#f-acc-06--시민-비밀번호-재설정) | 시민 비밀번호 재설정 | account, citizen_profile, phone_challenge, recovery_code, session_sync |
+| [F-ACC-06](Account_기능명세서.md#f-acc-06--시민-비밀번호-재설정) | 시민 비밀번호 재설정 | account, citizen_profile, phone_challenge, recovery_code, session_sync, phone_key_epoch |
 | [F-ACC-07](Account_기능명세서.md#f-acc-07--비밀번호-변경) | 비밀번호 변경 | account, login_session, tenant_followup, session_sync |
 | [F-ACC-08](Account_기능명세서.md#f-acc-08--시민-내-정보-조회) | 시민 내 정보 조회 | account, citizen_profile, social_link, migration_source, migration_request, migration_guidance, migration_scope, guidance_member |
 | [F-ACC-09](Account_기능명세서.md#f-acc-09--시민-회원-탈퇴) | 시민 회원 탈퇴 | account, citizen_profile, social_link, login_session, withdrawal_request, migration_source, migration_request, session_sync, withdrawal_attempt |
@@ -286,19 +294,44 @@ erDiagram
 | [F-ACC-26](Account_기능명세서.md#f-acc-26--시민-탈퇴-결과-재확인) | 시민 탈퇴 결과 재확인 | account, citizen_profile, social_link, withdrawal_request, withdrawal_replay, migration_source, migration_request, cleanup_run, audit_receipt, session_sync, withdrawal_attempt, manual_check |
 | [F-ACC-27](Account_기능명세서.md#f-acc-27--시민-소셜-계정-연결) | 시민 소셜 계정 연결 | account, social_link, signup_proof, login_session, audit_receipt |
 | [F-ACC-28](Account_기능명세서.md#f-acc-28--배송기사-사본-대조용-조회) | 배송기사 사본 대조용 조회 | account, staff_contact, driver_stop_request, session_sync |
-| [F-ACC-29](Account_기능명세서.md#f-acc-29--이관-회원-일괄-등록) | 이관 회원 일괄 등록 | account, citizen_profile, migration_check, migration_source, migration_match, migration_request, migration_guidance, migration_agency, migration_scope, guidance_member |
-| [F-ACC-30](Account_기능명세서.md#f-acc-30--이관-회원-첫-로그인) | 이관 회원 첫 로그인 | account, citizen_profile, phone_challenge, recovery_code, signup_proof, migration_check, migration_source, migration_request, audit_receipt, session_sync, first_login_application |
+| [F-ACC-29](Account_기능명세서.md#f-acc-29--이관-회원-일괄-등록) | 이관 회원 일괄 등록 | account, citizen_profile, migration_check, migration_source, migration_match, migration_request, migration_guidance, migration_agency, migration_scope, guidance_member, phone_key_epoch |
+| [F-ACC-30](Account_기능명세서.md#f-acc-30--이관-회원-첫-로그인) | 이관 회원 첫 로그인 | account, citizen_profile, phone_challenge, recovery_code, signup_proof, migration_check, migration_source, migration_request, audit_receipt, session_sync, first_login_application, phone_key_epoch, migration_match |
 | [F-ACC-31](Account_기능명세서.md#f-acc-31--수동-확인-건-조회배정) | 수동 확인 건 조회·배정 | account, withdrawal_request, driver_stop_request, manual_check, audit_receipt |
-| F-ACC-32 | 전화번호 변경 | citizen_profile, phone_challenge, signup_proof, login_session, migration_request, audit_receipt |
-| F-ACC-33 | 계정 복구 | citizen_profile, recovery_code, phone_challenge, social_link, login_session, audit_receipt |
+| F-ACC-32 | 전화번호 변경 | citizen_profile, phone_challenge, signup_proof, login_session, migration_request, audit_receipt, phone_key_epoch, account, migration_source, migration_match, first_login_application, session_sync |
+| F-ACC-33 | 계정 복구 | citizen_profile, recovery_code, phone_challenge, social_link, login_session, audit_receipt, phone_key_epoch, account, migration_source, migration_request, migration_match, first_login_application, session_sync |
 | F-ACC-34 | 복구 코드 재발급 | recovery_code, audit_receipt |
-| F-ACC-36 | 시민 아이디 찾기 | account, citizen_profile, social_link, phone_challenge, audit_receipt |
+| F-ACC-36 | 시민 아이디 찾기 | account, citizen_profile, social_link, phone_challenge, audit_receipt, phone_key_epoch |
 | F-ACC-37 | 소셜 전용 회원의 아이디·비밀번호 추가 | account, social_link, login_session, audit_receipt, outbox_event |
 
 ## 3. 테이블 정의
 
 ¹ 숫자는 F-ACC- 접미사로 해당 데이터의 생성·조회·검증 범위다. ² D는 D-ACC- 접미사다. 결정은 업무 근거이며 물리 제약과 인덱스는 설계안이다. 생성·갱신 시각은 공통 규격 5장, 타입은 7.1을 따른다. 내부 이력 순번은 IDENTITY가 발급한다. 업데이트 시 공통 트리거가 updated_at을 기록한다.
 F-ACC-30은 이전 확인값을 INVALID로 바꾼 뒤 같은 신청을 재사용한다. F-ACC-29는 원천 행을 잠그고 최초 소유자와 결과를 고정한다. F-ACC-26은 10번째 미확정 시 handoff_withdrawal로 활성 자동 시도를 닫고 경보, 수동 확인 건(`manual_check`)과 함께 이관한다. 이후에는 그 건을 배정받은 담당자의 수동 시도만 허용한다(`guard_attempt()`). F-ACC-25는 handoff_driver_stop으로 같은 트랜잭션에서 ROOT 경보와 건을 함께 만든다. 원 요청이 확정·거절로 끝나면 어느 경로든 같은 트랜잭션에서 열린 건을 닫는다(`close_manual_check()`). [공통 API·DB 규격 5장](../공통_API·DB규격.md#5-db와-redis)에 따라 RLS는 사용하지 않는다. 지자체 관리자의 관할 데이터 조회 시 account 애플리케이션이 Gateway가 검증해 전달한 `X-User-Tenant-ID`를 `tenant_id` 조회 조건에 넣는다.
+
+<a id="acc-storage-format"></a>
+
+**저장 형식과 버전 전환** · [Account D-ACC-75~77](Account_기능명세서.md#acc-key-rotation)
+
+| 구분 | 물리 형식과 검증 |
+|---|---|
+| `*_cipher` | AES-256-GCM. 형식 0x01(1바이트), 키 버전(8바이트 양수, 큰 바이트부터), 키마다 중복 없이 생성한 nonce(12바이트), 암호문(1바이트 이상), 인증 태그(16바이트) 순서다. AAD는 형식·버전과 길이로 구분한 스키마·테이블·PK·컬럼이다. DB는 최소 길이와 형식만 검사하고 Account가 키 버전·태그·AAD를 검증한다. |
+| `phone_key`·`identity_key`·`code_hash` | 각각 다른 Vault 키로 계산한 HMAC-SHA256 전체 32바이트를 소문자 16진수 64자로 저장한다. 각 값과 `*_version`을 함께 쓰고 함께 비운다. 본인 대조의 각 UTF-8 요소 길이는 4바이트 큰 바이트 순서로 붙인다. 복구 코드는 같은 방식으로 계정 번호·발급 번호·코드 원문을 결합한다. 키 원문과 복구 원문은 저장하지 않는다. |
+| `password_hash` | Argon2id PHC 문자열에 버전, 비용, 비밀번호별 무작위 salt와 검증값을 함께 둔다. 검증된 라이브러리를 사용하고 초기 하한은 메모리 19 MiB·반복 2·병렬도 1로 둔다. 부하 시험 후 조정하며 로그인 성공 시 기존 검증값과 자격 증명 버전이 그대로일 때만 비용을 올린다. 로그인 식별자·회원 번호, JWT 서명 키, 멱등·원본 대조값은 해당 교체 대상에서 제외한다. |
+
+**전화번호 검색 키 교체** · 최초 검색 키는 버전 1이다. 번호 점유를 변경하거나 문자 요청을 만들 때 현재 버전 행을 `FOR SHARE`로 먼저 잠근다. 주입된 키 버전과 일치하지 않으면 쓰지 않는다. 운영 중 버전 행을 삭제하거나 버전 번호를 재사용하지 않는다.
+
+1. 두 Pod의 관련 작업을 멈추고 한 트랜잭션에서 `phone_key_epoch` 한 행을 `FOR UPDATE`로 잠근다. `SET CONSTRAINTS fk_citizen_profile_phone_key_epoch DEFERRED`로 이 FK만 지연한다. 기존 번호 유일 인덱스는 계속 적용한다.
+2. 모든 번호 보유 프로필을 잠그고 등록 후보까지 포함해 이전 검색값을 검증한다. 버전 행과 프로필의 검색값·버전을 새 버전으로 갱신한다. 누락 수 0건과 점유 건수를 확인한 뒤 `SET CONSTRAINTS fk_citizen_profile_phone_key_epoch IMMEDIATE`로 검증하고 커밋한다. 실패하면 전부 롤백한다. 이전 키만 주입된 Pod는 재시작 전까지 쓰기를 차단한다. 전환 후 문제가 발생해도 버전 번호를 되돌리지 않고 쓰기를 멈춘 뒤 검증된 상위 버전으로 재전환한다.
+3. `phone_challenge`는 발급 당시 키 버전과 검색값을 변경할 수 없다. 제한 시간에 포함되는 각 버전의 번호 검색값으로 합산한다. `migration_match`는 검사 당시 버전을 보존할 수 있어 두 테이블은 현재 버전에 FK를 걸지 않는다. 검사 중에는 버전을 고정하고 완료된 검사에서만 검증을 거쳐 전환한다. 재처리 시 원본 증빙을 확인하고 이전 값과 버전을 조건으로 필요한 대조값을 갱신한다. 같은 프로필로 이관할 원천이 여럿이면 각 검사 행을 검증하고 같은 거래에서 버전을 맞춘다. 하나라도 확인하지 못하면 이전 전체를 취소한다. 기존 검사 판정과 `input_hash`는 유지한다. `guard_migration()`은 등록과 소유 이전 모두 버전·값·출처가 맞아야 허용한다.
+4. 이름이 비어 있는 첫 로그인 전 계정이나 기관 행은 검증 가능한 원문이 들어올 때까지 기존 본인 대조 키를 검증 전용으로 유지한다. 전환 중 번호만 일치하는 행에 새 이름을 덮어쓰지 않는다. 확인이 불가능한 경우는 F-ACC-29 E6을 따른다. 재암호화는 PK와 이전 암호문이 일치하는 행에만 적용하며 이미 만료되거나 파기된 값을 되살리지 않는다.
+
+**키별 교체와 장애 처리** · Account 내부 기준이다. 키 배포·복원 시험·폐기 승인 절차는 인프라 협의 제안이다.
+
+- 키는 용도별로 분리하고 서명 키와 공유하지 않는다. 배포 전 Vault에서 두 Pod에 이전·신규 버전을 주입해 시험값으로 확인한다. 준비되지 않은 Pod에서는 해당 업무를 열지 않는다.
+- 암호문은 최신 키로 쓰고 이전 키는 읽기에만 사용한다. 수정할 수 없는 인증 문자는 확인·무효·만료 시 삭제한다.
+- 전국 전화번호 검색에는 지자체를 섞지 않고 국내 010 숫자 11자리를 사용한다. 본인 대조는 출처(`PHONE_NAME`), 정규화 번호, 공백을 뺀 이름 순이다. `CI`는 향후 출처로만 구분한다. 이전 대조값을 다시 해시하지 않는다.
+- 이전 복구 키는 남은 코드 검증에만 쓴다. 즉시 폐기가 필요하면 코드를 무효화하고 F-ACC-34로 재발급한다. 유출 의심 키는 차단한다.
+- 버전별 잔여 행·인증 한도·이관 증빙·복구 코드·복원용 백업의 의존성을 확인한 뒤 폐기한다. 기록은 용도·버전·건수·결과만 남긴다.
 
 ### 3.1 account
 
@@ -313,7 +346,7 @@ D-ACC-01 · D-ACC-02 · D-ACC-03 · D-ACC-05 · D-ACC-15 · D-ACC-26 · D-ACC-27
 | `tenant_id` | varchar(3) | Y | 없음 | Tenant 소속, 중앙·시민은 없음 | 01·02·03·04·05·06·07·08·09·11·12·13·14·15·16·17·18·20·21·22·23·24·25·26·27·28·29·30 |
 | `login_id` | text | Y | 없음 | 직원 고정 로그인 ID. 운영 담당자는 account_op_ 또는 billing_op_와 역할별 순번(0001부터). 시민은 시민 아이디(영문 소문자로 시작하는 영문 소문자·숫자 5~20자(안), 소문자로 저장). 소셜 전용·첫 로그인 전·탈퇴 계정은 NULL | 01·03·07·11·12·13·14·15·16·18·30·36·37 |
 | `status` | varchar(32) | N | 없음 | 계정 상태 | 01·02·03·04·05·06·07·08·09·11·12·13·14·15·16·17·18·20·21·22·23·24·25·26·27·28·29·30 |
-| `password_hash` | text | Y | 없음 | 단방향 검증값, 소셜 전용·파기 시 없음 | 01·03·06·07·11·13·14·16·18·30 |
+| `password_hash` | text | Y | 없음 | Argon2id PHC 문자열, 소셜 전용·파기 시 없음 | 01·03·06·07·11·13·14·16·18·30 |
 | `credential_version` | bigint | N | 1 | 비밀번호 등 자격 변경 순번 | 01·03·06·07·11·13·14·16·18·30 |
 | `state_version` | bigint | N | 1 | 계정 전파 버전, 기사 정보 변경 포함 | 03·11·13·14·16·17·20·23·25·28 |
 | `session_version` | bigint | N | 0 | 계정별 로그인 세대 | 02·03·04·05·06·07·09·13·16·17·20·23·25·26 |
@@ -328,6 +361,7 @@ D-ACC-01 · D-ACC-02 · D-ACC-03 · D-ACC-05 · D-ACC-15 · D-ACC-26 · D-ACC-27
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
+| CHECK | `ck_account_password_phc` | `CHECK (password_hash IS NULL OR password_hash LIKE '$argon2id$v=19$%')` | Argon2id 형식 접두부. 비용과 salt 검증은 Account 담당 | D-ACC-75~77 |
 | PK | `pk_account` | `PRIMARY KEY (account_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 | CHECK | `ck_account_role_code` | `CHECK (role_code IN ('CITIZEN', 'ROOT', 'CENTRAL_MASTER', 'CENTRAL_GENERAL', 'TENANT_MASTER', 'TENANT_GENERAL', 'DRIVER', 'BILLING_OPERATOR', 'ACCOUNT_OPERATOR'))` | 허용된 코드만 사용 | D 15 · 구현 제안 |
 | CHECK | `ck_account_tenant_id` | `CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')` | 지자체 001~999 | 공통 규격 1·7.1 |
@@ -382,10 +416,12 @@ D-ACC-12 · D-ACC-21 · D-ACC-27 · D-ACC-39 · D-ACC-40 · D-ACC-57 · D-ACC-62
 |---|---|---|---|---|---|
 | `account_id` PK·FK | varchar(40) | N | 없음 | 회원 | 01·02·06·08·09·21·24·26·29·30 |
 | `role_code` FK | varchar(32) | N | 없음 | 하위 유형 검증 | 01·02·06·08·09·21·24·26·29·30 |
-| `phone_key` | varchar(64) | Y | 없음 | 정규화 전화번호(010)의 키 기반 검색값. 다른 사람의 인증으로 번호가 떼이면 NULL | 01·02·06·08·09·21·24·26·29·30·32·36 |
+| `phone_key` | varchar(64) | Y | 없음 | 정규화 전화번호(010)의 HMAC-SHA256 검색값. 다른 사람의 인증으로 번호가 떼이면 NULL | 01·02·06·08·09·21·24·26·29·30·32·36 |
+| `phone_key_version` FK | bigint | Y | 없음 | 전국 전화번호 검색 키 버전. 번호가 떼이면 NULL | 01·02·06·08·09·21·24·26·29·30·32·36 |
 | `phone_cipher` | bytea | Y | 없음 | 전화번호 암호문. 번호가 떼이면 NULL | 01·02·06·08·09·21·24·26·29·30·32 |
 | `verified_at` | timestamptz | Y | 없음 | 현재 번호 확인 시각. 후보는 미점유 | 01·02·29·30·32·33 |
-| `identity_key` | varchar(64) | Y | 없음 | 본인 대조값. `PHONE_NAME`이면 정규화 전화번호와 공백을 지운 이름의 키 기반 해시. 번호가 떼이면 NULL | 01·02·06·29·30·32·36 |
+| `identity_key` | varchar(64) | Y | 없음 | 본인 대조값. `PHONE_NAME`이면 정규화 전화번호와 공백을 지운 이름의 HMAC-SHA256 대조값. 번호가 떼이면 NULL | 01·02·06·29·30·32·36 |
+| `identity_key_version` | bigint | Y | 없음 | 본인 대조용 HMAC 키 버전. 대조값이 없으면 NULL | 01·02·06·29·30·32·36 |
 | `identity_key_source` | varchar(16) | Y | 없음 | 본인 대조값의 출처. 지금은 `PHONE_NAME`만 만들고 PASS 도입 뒤 `CI` | 01·02·29·30·32 |
 | `phone_detached_at` | timestamptz | Y | 없음 | 전화번호가 떼인 시각(R-ACC-15). 새 번호를 등록하면 NULL. 떼인 계정은 자동 파기하지 않음 | 01·02·03·24·32 |
 | `name_cipher` | bytea | Y | 없음 | 이름 암호문, 이관 첫 로그인 전 비움(첫 로그인 때 대조한 이름을 저장) | 01·02·08·09·21·24·26·30 |
@@ -394,6 +430,10 @@ D-ACC-12 · D-ACC-21 · D-ACC-27 · D-ACC-39 · D-ACC-40 · D-ACC-57 · D-ACC-62
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
+| CHECK | `ck_citizen_profile_cipher` | `CHECK ((phone_cipher IS NULL OR (octet_length(phone_cipher) > 37 AND substring(phone_cipher from 1 for 1)=decode('01','hex'))) AND (name_cipher IS NULL OR (octet_length(name_cipher) > 37 AND substring(name_cipher from 1 for 1)=decode('01','hex'))))` | AES-256-GCM 봉투의 형식 번호와 최소 길이 | D-ACC-75~77 |
+| CHECK | `ck_citizen_profile_phone_key_version` | `CHECK ((phone_key IS NULL)=(phone_key_version IS NULL) AND phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991)` | HMAC-SHA256 소문자 16진수와 키 버전 동시 관리 | D-ACC-75~77 |
+| CHECK | `ck_citizen_profile_identity_key_version` | `CHECK ((identity_key IS NULL)=(identity_key_version IS NULL) AND identity_key ~ '^[0-9a-f]{64}$' AND identity_key_version BETWEEN 1 AND 9007199254740991)` | HMAC-SHA256 소문자 16진수와 키 버전 동시 관리 | D-ACC-75~77 |
+| FK | `fk_citizen_profile_phone_key_epoch` | `FOREIGN KEY (phone_key_version) REFERENCES phone_key_epoch (key_version) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE` | 전환 거래에서만 커밋 시점까지 검증 지연 | D-ACC-77 |
 | PK | `pk_citizen_profile` | `PRIMARY KEY (account_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 | CHECK | `ck_citizen_profile_role_code` | `CHECK (role_code IN ('CITIZEN'))` | 허용된 코드만 사용 | D 12 · 구현 제안 |
 | FK | `fk_citizen_profile_account` | `FOREIGN KEY (account_id,role_code) REFERENCES account (account_id,role_code) ON DELETE RESTRICT` | 시민 · 삭제 제한 | D 12 · 관계 제안 |
@@ -429,6 +469,7 @@ D-ACC-04 · D-ACC-11 · D-ACC-15
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
+| CHECK | `ck_staff_contact_cipher` | `CHECK ((name_cipher IS NULL OR (octet_length(name_cipher) > 37 AND substring(name_cipher from 1 for 1)=decode('01','hex'))) AND (phone_cipher IS NULL OR (octet_length(phone_cipher) > 37 AND substring(phone_cipher from 1 for 1)=decode('01','hex'))))` | AES-256-GCM 봉투의 형식 번호와 최소 길이 | D-ACC-75~77 |
 | PK | `pk_staff_contact` | `PRIMARY KEY (contact_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 | CHECK | `ck_staff_contact_tenant_id` | `CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')` | 지자체 001~999 | 공통 규격 1·7.1 |
 | CHECK | `ck_staff_contact_role_code` | `CHECK (role_code IN ('ROOT', 'CENTRAL_MASTER', 'CENTRAL_GENERAL', 'TENANT_MASTER', 'TENANT_GENERAL', 'DRIVER', 'BILLING_OPERATOR', 'ACCOUNT_OPERATOR'))` | 허용된 코드만 사용 | D 04 · 구현 제안 |
@@ -529,6 +570,7 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·02·06·24·30·32·33·3
 |---|---|---|---|---|---|
 | `challenge_id` PK | varchar(40) | N | 없음 | 인증 요청 번호 verificationId | 01·02·06·24·30·32·33·36 |
 | `phone_key` | varchar(64) | N | 없음 | 정규화 전화번호 검색값 | 01·02·06·24·30·32·33·36 |
+| `phone_key_version` | bigint | N | 없음 | 발급 당시 검색 키 버전. 유효 기간과 한도 대조에 사용 | 01·02·06·24·30·32·33·36 |
 | `purpose` | varchar(32) | N | 없음 | 인증 목적 | 01·02·06·24·30·32·33·36 |
 | `account_id` FK | varchar(40) | Y | 없음 | 기존 계정 | 01·02·06·24·30·32·33·36 |
 | `credential_version` | bigint | Y | 없음 | 해당 계정의 자격 버전 | 01·02·06·24·30·32·33·36 |
@@ -544,14 +586,16 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·02·06·24·30·32·33·3
 
 | 구분 | 이름 | 정의 | 목적 | 근거 |
 |---|---|---|---|---|
+| CHECK | `ck_phone_challenge_cipher` | `CHECK ((message_cipher IS NULL OR (octet_length(message_cipher) > 37 AND substring(message_cipher from 1 for 1)=decode('01','hex'))))` | AES-256-GCM 봉투의 형식 번호와 최소 길이 | D-ACC-75~77 |
+| CHECK | `ck_phone_challenge_phone_key_version` | `CHECK (phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991)` | HMAC-SHA256 소문자 16진수와 키 버전 동시 관리 | D-ACC-75~77 |
 | PK | `pk_phone_challenge` | `PRIMARY KEY (challenge_id)` | 행 식별 | F-ACC-01·02·06·24·30·32·33·36 |
 | FK | `fk_phone_challenge_account` | `FOREIGN KEY (account_id) REFERENCES account (account_id) ON DELETE RESTRICT` | Octomo 인증 요청 및 일회용 확인 | F-ACC-01·02·06·24·30·32·33·36 |
 | CHECK | `ck_phone_challenge_purpose` | `CHECK (purpose IN ('SIGNUP','SOCIAL','RESET','FIRST_LOGIN','CHANGE','RECOVERY','FIND_ID'))` | Octomo 인증 요청 및 일회용 확인 | F-ACC-01·02·06·24·30·32·33·36 |
 | CHECK | `ck_phone_challenge_subject` | `CHECK ((account_id IS NULL)=(credential_version IS NULL) AND (credential_version IS NULL OR credential_version BETWEEN 0 AND 9007199254740991))` | Octomo 인증 요청 및 일회용 확인 | F-ACC-01·02·06·24·30·32·33·36 |
 | CHECK | `ck_phone_challenge_lifetime` | `CHECK (expires_at=created_at+interval '5 minutes' AND attempt_count BETWEEN 0 AND 5 AND (verified_at IS NULL OR (verified_at>=created_at AND verified_at<expires_at AND attempt_count<5)) AND (used_at IS NULL OR (verified_at IS NOT NULL AND used_at>=verified_at AND used_at<expires_at AND invalidated_at IS NULL)) AND (message_cipher IS NOT NULL OR num_nonnulls(verified_at,invalidated_at)>0))` | Octomo 인증 요청 및 일회용 확인 | F-ACC-01·02·06·24·30·32·33·36 |
-| INDEX | `ix_phone_challenge_quota` | `(phone_key,purpose,created_at)` | 시도 제한 | F-ACC-01·02·06·24·30·32·33·36 |
+| INDEX | `ix_phone_challenge_quota` | `(phone_key_version,phone_key,purpose,created_at)` | 시도 제한 | F-ACC-01·02·06·24·30·32·33·36 |
 
-인증 목적·기한·대상·결합값은 발급 후 고정한다. trg_phone_secret은 실패 5회와 만료 뒤 소비, 사용·무효화 후 재사용을 차단하며 확인·무효화 때 본문을 비운다.
+trg_challenge_epoch는 발급 시 현재 검색 버전만 허용한다. 인증 목적·기한·대상·검색값과 버전·결합값은 발급 후 고정한다. trg_phone_secret은 실패 5회와 만료 뒤 소비, 사용·무효화 후 재사용을 차단하며 확인·무효화 때 본문을 비운다.
 
 ### 3.7 signup_proof
 
@@ -579,6 +623,7 @@ D-ACC-12 · D-ACC-20 · D-ACC-28 · D-ACC-40
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
+| CHECK | `ck_signup_proof_cipher` | `CHECK ((identity_cipher IS NULL OR (octet_length(identity_cipher) > 37 AND substring(identity_cipher from 1 for 1)=decode('01','hex'))) AND (pending_cipher IS NULL OR (octet_length(pending_cipher) > 37 AND substring(pending_cipher from 1 for 1)=decode('01','hex'))))` | AES-256-GCM 봉투의 형식 번호와 최소 길이 | D-ACC-75~77 |
 | PK | `pk_signup_proof` | `PRIMARY KEY (proof_hash)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 | CHECK | `ck_signup_proof_proof_type` | `CHECK (proof_type IN ('PHONE', 'SOCIAL', 'FIRST_LOGIN', 'REPHONE'))` | 허용된 코드만 사용 | D 12 · 구현 제안 |
 | CHECK | `ck_signup_proof_status` | `CHECK (status IN ('ISSUED', 'IN_USE', 'USED', 'INVALID'))` | 허용된 코드만 사용 | D 12 · 구현 제안 |
@@ -781,7 +826,7 @@ D-ACC-03 · D-ACC-05 · D-ACC-07 · D-ACC-36 · D-ACC-66 · D-ACC-67
 | `latest_no` | bigint | N | 없음 | 예약 포함 최신 번호 | 07·18·20·23 |
 | `is_ready_confirmed` | boolean | N | 없음 | 준비 전환 확인 | 07·18·20·23 |
 | `ended_at` | timestamptz | Y | 없음 | 실제 종료 시각 | 07·18·20·23 |
-| `service_opened_at` | timestamptz | Y | 없음 | 서비스 개시 시각. 첫 활성 적용 확정(EV-TNT-02)의 적용 시각을 한 번만 기록. 이관 첫 로그인 허용과 보관 만료(개시 + 3년)의 기준 | 23·24·29·30 |
+| `service_opened_at` | timestamptz | Y | 없음 | 서비스 개시 시각. 첫 활성 적용 확정(EV-TNT-02)의 적용 시각을 한 번만 기록. 누락 시 하루 한 번 API-TNT-29의 `firstActivatedAt`으로만 복구. 이관 첫 로그인 허용과 보관 만료(개시 + 3년)의 기준 | 23·24·29·30 |
 | `pending_work` | jsonb | Y | 없음 | 미처리 후속 업무 참조 | 07·18·20·23 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
@@ -850,6 +895,7 @@ D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
+| CHECK | `ck_migration_source_cipher` | `CHECK ((legacy_member_cipher IS NULL OR (octet_length(legacy_member_cipher) > 37 AND substring(legacy_member_cipher from 1 for 1)=decode('01','hex'))))` | AES-256-GCM 봉투의 형식 번호와 최소 길이 | D-ACC-75~77 |
 | PK | `pk_migration_source` | `PRIMARY KEY (source_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 | CHECK | `ck_migration_source_tenant_id` | `CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')` | 지자체 001~999 | 공통 규격 1·7.1 |
 | FK | `fk_migration_source_account` | `FOREIGN KEY (account_id) REFERENCES account (account_id) ON DELETE RESTRICT` | 연결 · 삭제 제한 | D 39 · 관계 제안 |
@@ -871,7 +917,9 @@ D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-62
 | `source_id` PK·FK | varchar(40) | N | 없음 | 원천 회원 | 24·29 |
 | `tenant_id` FK | varchar(3) | N | 없음 | 대상 지역 | 24·29 |
 | `phone_key` | varchar(64) | Y | 없음 | 기관 전체 정규화 전화번호 비교 | 24·29 |
+| `phone_key_version` | bigint | Y | 없음 | 사전 검사 시 적용한 전화번호 검색 키 버전 | 24·29 |
 | `identity_key` | varchar(64) | Y | 없음 | 기관 자료의 전화번호와 이름으로 만든 본인 대조값(`PHONE_NAME`). 번호 누락·형식 오류면 NULL | 24·29 |
+| `identity_key_version` | bigint | Y | 없음 | 기관 자료의 본인 대조용 HMAC 키 버전 | 24·29 |
 | `result` | varchar(32) | N | 없음 | 판정 | 24·29 |
 | `input_hash` | varchar(64) | N | 없음 | 사전 검사 시 Account가 계산한 회원별 원본 대조값 | 24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
@@ -879,6 +927,9 @@ D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-62
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
+| CHECK | `ck_migration_match_phone_key_version` | `CHECK ((phone_key IS NULL)=(phone_key_version IS NULL) AND phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991)` | HMAC-SHA256 소문자 16진수와 키 버전 동시 관리 | D-ACC-75~77 |
+| CHECK | `ck_migration_match_identity_key_version` | `CHECK ((identity_key IS NULL)=(identity_key_version IS NULL) AND identity_key ~ '^[0-9a-f]{64}$' AND identity_key_version BETWEEN 1 AND 9007199254740991)` | HMAC-SHA256 소문자 16진수와 키 버전 동시 관리 | D-ACC-75~77 |
+| CHECK | `ck_migration_match_clear_keys` | `CHECK (result<>'CLEAR' OR (phone_key IS NOT NULL AND identity_key IS NOT NULL))` | 등록 전에 두 대조값 모두 필수 | D-ACC-75~77 |
 | PK | `pk_migration_match` | `PRIMARY KEY (check_id,source_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 | CHECK | `ck_migration_match_tenant_id` | `CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')` | 지자체 001~999 | 공통 규격 1·7.1 |
 | CHECK | `ck_migration_match_result` | `CHECK (result IN ('CLEAR', 'DUPLICATE', 'INVALID', 'CONFLICT'))` | 허용된 코드만 사용 | D 39 · 구현 제안 |
@@ -960,7 +1011,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | FK | `fk_migration_request_original` | `FOREIGN KEY (tenant_id,original_request_id,source_id,account_id,final_result) REFERENCES migration_request (tenant_id,request_id,source_id,account_id,final_result) ON DELETE RESTRICT` | 최초결과 · 삭제 제한 | D 41 · 관계 제안 |
 | UNIQUE INDEX | `uq_migration_request_primary_result` | `(tenant_id,source_id) WHERE final_result IS NOT NULL AND original_request_id IS NULL` | 원천 회원별 최초 결과 한 건, 종료 이후도 유지 | D 39·41·43 · NF-ACC-06 |
 | CHECK | `ck_migration_request_confirmed_origin` | `CHECK (final_result IS NULL OR source_id IS NOT NULL)` | 같은 행의 값·상태 일관성 | D 39 · 구현 제안 |
-| CHECK | `ck_migration_request_hold` | `CHECK (hold_reason IN ('PHONE_INVALID') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result IN ('CREATED','LINKED'))))` | 등록 뒤 보류는 등록된 건에만. 다른 기관의 등록으로 먼저 생긴 첫 로그인 전 계정에 연결된 건(`LINKED`)도 번호가 떼이면 함께 보류 | D-ACC-63 |
+| CHECK | `ck_migration_request_hold` | `CHECK (hold_reason IN ('PHONE_INVALID') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result IN ('CREATED','LINKED'))))` | 등록 뒤 보류는 첫 로그인 전 계정의 생성·연결 건에만 허용. 다른 기관의 등록으로 먼저 생긴 계정에 연결된 건(`LINKED`)도 번호가 떼이면 함께 보류(`guard_migration()`) | D-ACC-63 |
 | CHECK | `ck_migration_request_close_reason` | `CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED'))` | 종료 요청 사유 3종과 운영 종료 표시 | D-ACC-70·73 |
 | CHECK | `ck_migration_request_first_login` | `CHECK (first_login_event_id IS NULL OR final_result IS NOT NULL)` | 첫 로그인 통지는 등록한 건만 | D-ACC-66 |
 
@@ -994,11 +1045,13 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 
 `withdrawal_region_refs` 뷰는 `withdrawal_id`·`tenant_id`별 `account_request_ids` 배열을 만든다. 파기 전에 지자체마다 지역 통지 한 건을 저장하고 공통 통지에는 목록을 넣지 않는다(D-ACC-51).
 
-`guard_migration()`은 새 연결·생성(`REGISTERED`)을 기관 자료의 전화번호 키와 본인 대조값(`migration_match`)이 그 계정의 `citizen_profile`과 같을 때만 받는다. 연결(`LINKED`)은 정상 계정이나 다른 기관의 등록으로 먼저 생긴 첫 로그인 전 계정, 생성(`CREATED`)은 첫 로그인 전 계정이어야 한다. 등록 뒤 보류(`hold_reason`)를 푸는 정정 요청은 `previous_request_id`와 `original_request_id`로 처음 건을 가리키며 대조값이 달라도 같은 계정에 연결한다. EV-ACC-12는 정상 전환과 같은 트랜잭션에서 지자체마다 한 건을 `outbox_event`에 넣고 담은 건의 `first_login_event_id`를 채운다.
+`guard_migration()`은 새 연결·생성(`REGISTERED`)을 기관 자료의 전화번호·본인 대조값과 각각의 키 버전(`migration_match`)이 그 계정의 `citizen_profile`과 같을 때만 받는다. 연결(`LINKED`)은 정상 계정이나 다른 기관의 등록으로 먼저 생긴 첫 로그인 전 계정, 생성(`CREATED`)은 첫 로그인 전 계정이어야 한다. 등록 뒤 보류(`hold_reason`)를 푸는 정정 요청은 `previous_request_id`와 `original_request_id`로 처음 건을 가리키며 대조값이 달라도 같은 계정에 연결한다. EV-ACC-12는 정상 전환과 같은 트랜잭션에서 지자체마다 한 건을 `outbox_event`에 넣고 담은 건의 `first_login_event_id`를 채운다.
 
-**이관 건 넘겨받기**(F-ACC-32 시민 전화번호 변경 A3, D-ACC-72) · 확정한 건의 회원 번호와 원천의 소유 회원은 바꿀 수 없지만 `guard_migration()`이 한 경우만 연다. 옛 소유자가 첫 로그인 전(`FIRST_LOGIN`) 계정이고, 새 소유자가 정상(`ACTIVE`) 시민이며, 새 소유자의 `citizen_profile` 전화번호 키와 본인 대조값이 그 원천의 `migration_match`와 같을 때다. 보류(`hold_reason`)가 걸린 건과 종료한 원천은 옮기지 못한다. 순서는 한 트랜잭션에서 ① 첫 로그인 전 계정의 번호를 비우고 ② 넘겨받는 계정에 새 번호와 본인 대조값을 저장한 뒤 ③ `migration_source.account_id`를 옮기고 ④ 그 계정의 `REGISTERED` 건 전부의 `account_id`를 한 문장으로 옮기며(처음 건과 그것을 가리키는 건이 함께 바뀌어야 `fk_migration_request_original`을 지킴) ⑤ 종료 건은 파기 때처럼 회원 번호를 비우고 ⑥ 첫 로그인 전 계정의 `first_login_application`·`signup_proof`·`citizen_profile`·`account` 행을 지운다. 계정 요청은 원천이 이미 새 소유자로 옮겨졌을 때만 따라 옮길 수 있다. `first_result`·`final_result`와 대조값은 바꾸지 않는다. 닫는 계정을 나타내는 상태 값은 두지 않는다(첫 로그인 전 계정의 파기와 같게 행을 지움). EV-ACC-12는 옮긴 건이 있는 지자체마다 한 건을 넣고 `first_login_event_id`를 채우며, 닫은 회원 번호는 이벤트의 `previousUserId`와 감사 기록에만 남긴다.
+**번호 분리와 계정 보호** · `guard_migration()`은 첫 로그인 전 계정을 잠가 등록 결과가 `CREATED` 또는 `LINKED`인 건의 `PHONE_INVALID` 보류를 허용한다. 번호 분리 시 모든 등록 건을 한 트랜잭션에서 보류하고 해제·종료 때 보류 사유와 시각을 함께 비운다. `guard_first_login_exit()`은 보류 중 정상 전환과 열린 이관 건이 남은 첫 로그인 전 계정 삭제를 막는다.
 
-**운영 종료 때의 종료**(F-ACC-23 P1 5단계, D-ACC-73) · 지자체 운영 종료 뒤 그 범위의 안내 명단 검증(`accept_guidance()`의 `VERIFIED`)을 마치면 첫 로그인 전(`FIRST_LOGIN`) 계정이 가진 열린 건을 `CLOSED`·`close_reason = 'TENANT_ENDED'`로 닫는다. 기관·지자체를 가리지 않고 다른 열린 이관 건이 없는 계정은 보관 만료 파기와 같은 방식으로 종료 건의 검사 번호·대조값·회원 번호를 비우고 계정을 지운다. `accept_guidance()`는 이 표시로 닫힌 건을 계정을 지운 뒤에도 연결이 확인된 번호로 세어, 이후 명단 버전의 검증이 막히지 않는다. 사유 없이 닫힌 건(탈퇴 확정·보관 만료)은 세지 않는다. `visible_migration_notice`는 계정이 남은 회원의 이 건만 안내에 보여 준다.
+**이관 건 넘겨받기**(F-ACC-32 시민 전화번호 변경 A3, D-ACC-72) · 확정한 건의 회원 번호와 원천의 소유 회원은 바꿀 수 없지만 `guard_migration()`이 한 경우만 연다. 옛 소유자가 첫 로그인 전(`FIRST_LOGIN`) 계정이고, 새 소유자가 정상(`ACTIVE`) 시민이며, 새 소유자의 `citizen_profile` 전화번호·본인 대조값과 각각의 키 버전이 그 원천의 `migration_match`와 같을 때다. 보류(`hold_reason`)가 걸린 건과 종료한 원천은 옮기지 못한다. 순서는 한 트랜잭션에서 ① 첫 로그인 전 계정의 번호를 비우고 ② 넘겨받는 계정에 새 번호와 본인 대조값을 저장한 뒤 ③ `migration_source.account_id`를 옮기고 ④ 그 계정의 `REGISTERED` 건 전부의 `account_id`를 한 문장으로 옮기며(처음 건과 그것을 가리키는 건이 함께 바뀌어야 `fk_migration_request_original`을 지킴) ⑤ 종료 건은 파기 때처럼 회원 번호를 비우고 ⑥ 첫 로그인 전 계정의 `first_login_application`·`signup_proof`·`citizen_profile`·`account` 행을 지운다. 계정 요청은 원천이 이미 새 소유자로 옮겨졌을 때만 따라 옮길 수 있다. `first_result`·`final_result`와 대조값은 바꾸지 않는다. 닫는 계정을 나타내는 상태 값은 두지 않는다(첫 로그인 전 계정의 파기와 같게 행을 지움). EV-ACC-12는 옮긴 건이 있는 지자체마다 한 건을 넣고 `first_login_event_id`를 채우며, 닫은 회원 번호는 이벤트의 `previousUserId`와 감사 기록에만 남긴다.
+
+**운영 종료 때의 종료**(F-ACC-23 P1 5단계, D-ACC-73) · 지자체 운영 종료 뒤 그 범위의 안내 명단 검증(`accept_guidance()`의 `VERIFIED`)을 마치면 첫 로그인 전(`FIRST_LOGIN`) 계정이 가진 열린 건을 `CLOSED`·`close_reason = 'TENANT_ENDED'`로 닫는다. `guard_migration()`은 등록된 건의 종료 시 해당 지자체·이관의 기관별 검증과 실제 종료 확정 번호를 대조한다. 계정을 잠근 상태에서 같은 지역의 다른 기관·이관까지 포함해 열린 건이 전혀 없는 첫 로그인 전 계정만 보관 만료 파기와 같은 방식으로 종료 건의 검사 번호·대조값·회원 번호를 비우고 계정을 지운다. `accept_guidance()`는 이 표시로 닫힌 건을 계정을 지운 뒤에도 연결이 확인된 번호로 세어, 이후 명단 버전의 검증이 막히지 않는다. 사유 없이 닫힌 건(탈퇴 확정·보관 만료)은 세지 않는다. `visible_migration_notice`는 계정이 남은 회원의 이 건만 안내에 보여 준다.
 
 ### 3.17 migration_guidance
 
@@ -1090,7 +1143,8 @@ D-ACC-24 · D-ACC-47
 |---|---|---|---|---|---|
 | `code_id` PK | varchar(40) | N | 없음 | 발급 번호 | 01·02·06·24·30·32·33·34 |
 | `account_id` FK | varchar(40) | N | 없음 | 시민 계정 | 01·02·06·24·30·32·33·34 |
-| `code_hash` | varchar(64) | Y | 없음 | 고엔트로피 코드 검증값 | 01·02·06·24·30·32·33·34 |
+| `code_hash` | varchar(64) | Y | 없음 | 128비트 이상 난수 코드의 전용 HMAC-SHA256 검증값 | 01·02·06·24·30·32·33·34 |
+| `code_hash_version` | bigint | Y | 없음 | 복구 전용 HMAC 키 버전. 사용·교체 시 검증값과 함께 파기 | 01·02·06·24·30·32·33·34 |
 | `used_at` | timestamptz | Y | 없음 | 사용 즉시 폐기 | 01·02·06·24·30·32·33·34 |
 | `revoked_at` | timestamptz | Y | 없음 | 교체·탈퇴 폐기 | 01·02·06·24·30·32·33·34 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 01·02·06·24·30·32·33·34 |
@@ -1098,6 +1152,7 @@ D-ACC-24 · D-ACC-47
 
 | 구분 | 이름 | 정의 | 목적 | 근거 |
 |---|---|---|---|---|
+| CHECK | `ck_recovery_code_code_hash_version` | `CHECK ((code_hash IS NULL)=(code_hash_version IS NULL) AND code_hash ~ '^[0-9a-f]{64}$' AND code_hash_version BETWEEN 1 AND 9007199254740991)` | HMAC-SHA256 소문자 16진수와 키 버전 동시 관리 | D-ACC-75~77 |
 | PK | `pk_recovery_code` | `PRIMARY KEY (code_id)` | 행 식별 | F-ACC-01·02·06·24·30·32·33·34 |
 | FK | `fk_recovery_code_citizen_profile` | `FOREIGN KEY (account_id) REFERENCES citizen_profile (account_id) ON DELETE RESTRICT` | 시민 계정별 일회용 복구 코드 | F-ACC-01·02·06·24·30·32·33·34 |
 | CHECK | `ck_recovery_code_state` | `CHECK (num_nonnulls(used_at,revoked_at)<=1 AND (code_hash IS NOT NULL)=(used_at IS NULL AND revoked_at IS NULL))` | 시민 계정별 일회용 복구 코드 | F-ACC-01·02·06·24·30·32·33·34 |
@@ -1440,16 +1495,34 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 - API-ACC-78은 `accept_guidance`로 범위를 잠그고 최신 명단을 전량 교체한다. 연결 미확인은 PENDING, 같은 버전 충돌은 CONFLICT로 커밋한 뒤 응답한다. 이전 버전으로 되돌리지 않는다. 파기 때 대상 행과 대조값을 지우고 PURGED를 남긴다.
 - API-ACC-21은 `visible_migration_notice`에서 로그인한 본인의 안내만 읽는다. 최신 검증 완료·실제 종료·본인 연결·미탈퇴·기관 승인 기한을 모두 확인한다. 승인 철회 시 안내 행을 즉시 삭제한다.
 
+### 3.31 phone_key_epoch
+
+전국 회원 공통 검색 버전 · D-ACC-77. 초기화할 때 버전 1을 넣는다. 키 원문은 보관하지 않는다. trg_phone_epoch는 행 삭제와 동일·하위 버전으로의 갱신을 거절한다.
+
+| 컬럼 | 형식 | NULL | 기본값 | 의미 | 관련 기능 |
+|---|---|---|---|---|---|
+| `key_version` PK | bigint | N | 없음 | 현재 번호 검색 키 버전 | 01·02·06·29·30·32·33·36 |
+| `purpose` | varchar(16) | N | 'PHONE' | 전국 공통 검색 | 01·02·06·29·30·32·33·36 |
+| `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
+| `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
+
+| 구분 | 이름 | 정의 | 목적 | 근거 |
+|---|---|---|---|---|
+| PK | `pk_phone_key_epoch` | `PRIMARY KEY (key_version)` | 프로필이 참조하는 버전 | D-ACC-77 |
+| CHECK | `ck_phone_key_epoch_version` | `CHECK (key_version BETWEEN 1 AND 9007199254740991)` | 양수 버전 | D-ACC-77 |
+| CHECK | `ck_phone_key_epoch_purpose` | `CHECK (purpose='PHONE')` | 검색 용도 고정 | D-ACC-77 |
+| UNIQUE | `uq_phone_key_epoch_single` | `UNIQUE (purpose)` | 두 Pod가 동시에 다른 버전으로 쓰지 못하도록 한 행만 허용 | D-ACC-77 |
+
 ## 4. 다른 서비스의 사본
 
 | 저장 위치 | 원본·ID | 수신·초기 조회 | 비교 기준 | 복구 |
 |---|---|---|---|---|
-| tenant_followup | Tenant 번호 | EV-TNT-02 적용 확정 및 F-TNT-14 | 최신·현재 적용 번호 분리. 첫 활성 적용 확정의 적용 시각은 서비스 개시 시각으로 한 번만 기록 | 하루 한 번 및 이상 시 재조회 |
+| tenant_followup | Tenant 번호 | EV-TNT-02 적용 확정 및 F-TNT-14 | 최신·현재 적용 번호 분리. 첫 활성 적용 확정의 적용 시각은 서비스 개시 시각으로 한 번만 기록. 하루 한 번 API-TNT-29의 `firstActivatedAt`으로 누락값만 복구(D-TNT-55) | 하루 한 번 및 이상 시 재조회 |
 | migration_check / migration_source | 지역 Integration 원천 | F-ACC-29 기관 전체 확정본 | 원래 지역·시스템·회원 대조값·발급 차수 | 기존 요청 번호 재조회 또는 중앙 인수 |
 | migration_request | Integration → Account → Tenant 증빙 | API-ACC-63 입력 1~100건 | `request_id`별 인수 여부는 `handover_ref` 유무로 판단. 인수 시 참조 번호·시각·사유·마지막 확인 시각·저장 결과 고정 | `guard_migration`은 최초 결과를 사용하고 종료면 CLOSED, 기록 없으면 UNKNOWN을 NONE으로 반환. NONE은 인수 후에도 미확정으로 추적 |
 | migration_scope, guidance_member | 지역 integration → account → tenant | API-ACC-78 명단과 API-ACC-77 증빙 | 안내 버전·건수·검증 여부만 증빙과 별도 회신 | 인수와 명단은 서로 독립. 요청 번호를 시민에게 공개하지 않음 |
 | signup_proof | Policy 제시 목록 | F-POL-04·09 | 절차·목록·버전별 입력 | 동일 요청 결과 대조 |
-| migration_agency / migration_match | Integration 기관과 원천 회원 | F-ACC-29 사전 검사의 회원 자료 참조 | 기관·검사·원천과 입력 해시, 전화번호 키와 본인 대조값 | 보관 만료는 account가 개시 + 3년으로 한 번만 정함. 미확정 인수 후 중앙 대조 |
+| migration_agency / migration_match | Integration 기관과 원천 회원 | F-ACC-29 사전 검사의 회원 자료 참조 | 기관·검사·원천과 입력 해시, 전화번호·본인 대조값 및 각각의 키 버전 | 보관 만료는 account가 개시 + 3년으로 한 번만 정함. 미확정 인수 후 중앙 대조 |
 | first_login_application | Policy 동의 결과 | F-POL-04·09 | 회원·절차·신청·제시 목록 | 증표 만료 후에도 최초 신청으로 대조 |
 | driver_stop_submission | FieldOps 처리 결과 | 기사 중지 요청 번호 | 기사와 최초 제출·관할 | 같은 번호 재확인. 재개는 중지 번호와 버전 모두 대조 |
 | audit_receipt | 인프라 감사 수집처 | EV-ACC-06 | 이벤트 ID와 확인 시각 | 미확인 재시도와 일일 대조, 보관·연결 제안 |
@@ -1483,8 +1556,9 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 
 | 대상 | 보존 기준 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
+| `phone_key_epoch` 및 대조값 버전 | 전국 현재 버전 한 행, 개별 버전은 대상 값과 같은 기한 | 활성 버전은 거래로 교체한다. 이전 키 폐기는 잔여 참조와 복원 대상 검증 후 진행한다. | D-ACC-77 |
 | 시민 프로필·소셜·세션·가입 자료 · citizen_profile, social_link, login_session, phone_challenge, signup_proof | 탈퇴 확정 즉시, 미완료 일반 가입 24시간 정리 | 로그인 자료, 인증·세션과 임시 자격 삭제 후 탈퇴 표식 유지. 첫 로그인 전 계정은 보관 만료(지자체 서비스 개시 + 3년) 대조. 전화번호가 떼인 정상 계정은 정리 대상이 아니고 탈퇴 절차로만 닫음(D-ACC-69) | D-ACC-20·27·42·67·69 |
-| 회원 이관·안내·중복 근거 · migration_source, migration_agency, migration_guidance, migration_request, migration_match, migration_check | 지자체 서비스 개시 + 3년(`migration_agency.retention_until`). 개시 전에는 만료 없음 | 종료 요청(API-ACC-93)이면 그 건으로 만든 첫 로그인 전 계정과 이관 기록을 파기하고 비식별 종료 기록만 남김. 탈퇴 때 지역별 요청 번호 확정 후 개인정보·대조 근거 제거. 안내 만료 후 일반 공지로 전환 | D-ACC-42~45·49·67·70 |
+| 회원 이관·안내·중복 근거 · migration_source, migration_agency, migration_guidance, migration_request, migration_match, migration_check | 지자체 서비스 개시 + 3년(`migration_agency.retention_until`). 개시 전에는 만료 없음 | API-ACC-93은 요청 건만, 운영 종료 시에는 명단 검증을 마친 해당 범위의 첫 로그인 전 등록 건만 닫음. 전체 열린 건이 0건인 첫 로그인 전 계정만 파기하고 비식별 종료 기록 유지. 탈퇴 때 지역별 요청 번호 확정 후 개인정보·대조 근거 제거. 안내 만료 후 기관 공고와 로그인 후 일반 공지로 보완(협의 제안) | D-ACC-42~45·49·67·70·73 |
 | 직원·복구·감사 · staff_contact, staff_request, cleanup_run, audit_receipt | 현재 담당자는 유지, 그 외 기간 미정 | 종료·교체 연락처만 승인 후 파기. ROOT 복구는 별도 운영 절차 | D-ACC-15·18·24 |
 | 탈퇴·기사 요청과 결과 증표 · withdrawal_request, driver_stop_request | 증표 24시간은 제안, 기록 기한 미정 | 증표 조회 차단과 업무 증빙 보존을 분리 | D-ACC-17·29·47 |
 | session_sync / used_refresh | 반영 재확인 완료와 토큰 검증 만료를 각각 적용 | 원래 세션 제거 후에도 재처리 근거 유지. 만료 해시와 검증 완료 작업만 잠금 후 삭제 | D-ACC-34·36 |
@@ -1505,10 +1579,10 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 
 | 검토 사항 | 영향 범위 | 협의 대상 | 시점 |
 |---|---|---|---|
-| [제안] 원천 대조값 규격·증빙 조회·명단 전송의 대량 처리와 파기 기한·안내 종료 및 미활성 계정 파기 | migration_* | Integration·개인정보 담당 | 이관 전 |
+| [제안] 서비스별 Vault 접근 권한·배포 순서·비상 중지와 백업 복원 시험, 공통 규격의 저장 형식과 마스킹 범위 | D-ACC-75~77 · 개인정보와 키 버전 | 인프라·공통 설계 담당 | 최초 배포·교체 전 |
+| [제안] 원천 대조값 규격·증빙 조회·명단 전송의 대량 처리와 기관별 안내 기한·종료 증빙 보관 기간(첫 로그인 전 계정 파기 조건은 D-ACC-67·73 확정) | migration_* | Integration·개인정보 담당 | 이관 전 |
 | [안] 시민 아이디 형식(`ck_account_citizen_login`의 5~20자)과 탈퇴 계정의 아이디를 비워 다시 쓸 수 있게 두는 것 | account | 규성, 앱 | 앱 연동 전 |
 | PASS(CI) 도입 때 `identity_key`의 유일 제약과 기존 `PHONE_NAME` 값의 전환 방법 | citizen_profile, migration_match | 규성 | PASS 도입 결정 때 |
-| 서비스 개시 시각을 놓친 지자체는 하루 한 번 대조(API-TNT-29)의 `firstActivatedAt`으로 채움(Tenant D-TNT-55, 확정). 남은 것은 사본에 반영하는 시험 | tenant_followup, migration_agency | 한일 님(tenant) | 이관 연동 시험 전 |
 | [제안] 감사 수집 연결·직원 파기 | audit_receipt·staff_contact | 인프라 | 권한 및 보존 검토 전 |
 | [제안] 서명키 저장소와 긴급 폐기 운영 절차. Gateway의 5분 갱신과 장애 시 24시간 미만 사용은 확정 | F-ACC-19, D-ACC-19 | 인프라 | 키 배포 전 |
 | [제안] 공통 설계 10.4로 확정된 타 지역 탈퇴 정보 접근 차단을 위한 지역별 토픽 권한 설정과 검증 방법 | F-ACC-29·EV-ACC-04 | 인프라팀 | 연동 시험 전 |

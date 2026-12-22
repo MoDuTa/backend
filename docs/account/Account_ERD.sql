@@ -1,4 +1,5 @@
 -- Account / 861705c + 연동 합의 + 12/21 시민 아이디·본인 대조값·이관 방식 변경(D-ACC-61~71) + 12/22 번호 변경 때 이관 건 넘겨받기(D-ACC-72) / PostgreSQL
+-- 87bd811 기준 D-ACC-75~77. Account에서 암호화·검증하고 DB에는 키 자료를 넣지 않는다.
 -- 빈 전용 스키마에서 1회 실행. Flyway 적용 시 자체 트랜잭션 사용.
 CREATE SCHEMA IF NOT EXISTS central_account;
 SET search_path = central_account, pg_catalog;
@@ -28,6 +29,7 @@ CREATE TABLE account (
   withdrawn_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_account_password_phc CHECK (password_hash IS NULL OR password_hash LIKE '$argon2id$v=19$%'),
   CONSTRAINT pk_account PRIMARY KEY (account_id),
   CONSTRAINT ck_account_role_code CHECK (role_code IN ('CITIZEN', 'ROOT', 'CENTRAL_MASTER', 'CENTRAL_GENERAL', 'TENANT_MASTER', 'TENANT_GENERAL', 'DRIVER', 'BILLING_OPERATOR', 'ACCOUNT_OPERATOR')),
   CONSTRAINT ck_account_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
@@ -54,7 +56,7 @@ COMMENT ON COLUMN account.role_code IS '고정 유형';
 COMMENT ON COLUMN account.tenant_id IS 'Tenant 소속, 중앙·시민은 없음';
 COMMENT ON COLUMN account.login_id IS '직원 고정 로그인 ID 또는 시민 아이디(소문자로 저장. 소셜 전용·첫 로그인 전·탈퇴는 NULL)';
 COMMENT ON COLUMN account.status IS '계정 상태';
-COMMENT ON COLUMN account.password_hash IS '단방향 검증값, 소셜 전용·파기 시 없음';
+COMMENT ON COLUMN account.password_hash IS 'Argon2id PHC 문자열, 소셜 전용·파기 시 없음';
 COMMENT ON COLUMN account.credential_version IS '비밀번호 등 자격 변경 순번';
 COMMENT ON COLUMN account.state_version IS '계정 전파 버전, 기사 정보 변경 포함';
 COMMENT ON COLUMN account.session_version IS '계정별 로그인 세대';
@@ -69,18 +71,53 @@ COMMENT ON COLUMN account.updated_at IS '최종 변경 시각';
 COMMENT ON CONSTRAINT uq_account_area ON account IS 'D 02 · 구현 제안 · 기사 요청 관할 대조';
 COMMENT ON CONSTRAINT uq_account_role ON account IS 'D 15 · 구현 제안 · 역할별 하위 데이터 연결';
 
+-- 전국 번호 검색 버전 한 건. 두 Pod가 같은 버전의 키를 준비한 뒤에만 쓰기를 연다.
+CREATE TABLE phone_key_epoch (
+  key_version bigint NOT NULL,
+  purpose varchar(16) NOT NULL DEFAULT 'PHONE',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pk_phone_key_epoch PRIMARY KEY (key_version),
+  CONSTRAINT ck_phone_key_epoch_version CHECK (key_version BETWEEN 1 AND 9007199254740991),
+  CONSTRAINT ck_phone_key_epoch_purpose CHECK (purpose='PHONE'),
+  CONSTRAINT uq_phone_key_epoch_single UNIQUE (purpose)
+);
+CREATE TRIGGER trg_stamp BEFORE UPDATE ON phone_key_epoch FOR EACH ROW EXECUTE FUNCTION stamp_update();
+COMMENT ON TABLE phone_key_epoch IS '전국 전화번호 검색 키의 현재 버전 한 건. 비밀키 제외 · D-ACC-77';
+COMMENT ON COLUMN phone_key_epoch.key_version IS '검색 키 버전. 최초 1, 전환 시 미사용 상위 버전';
+COMMENT ON COLUMN phone_key_epoch.purpose IS '전국 공통 PHONE 하나만 허용';
+COMMENT ON COLUMN phone_key_epoch.created_at IS '생성 시각';
+COMMENT ON COLUMN phone_key_epoch.updated_at IS '최종 변경 시각';
+COMMENT ON CONSTRAINT uq_phone_key_epoch_single ON phone_key_epoch IS 'D-ACC-77 · 서로 다른 버전의 프로필 동시 점유 차단';
+INSERT INTO phone_key_epoch(key_version) VALUES (1);
+CREATE FUNCTION guard_phone_epoch() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP='DELETE' OR NEW.key_version <= OLD.key_version THEN
+    RAISE EXCEPTION 'phone search version must advance' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_phone_epoch BEFORE UPDATE OR DELETE ON phone_key_epoch FOR EACH ROW EXECUTE FUNCTION guard_phone_epoch();
+
 CREATE TABLE citizen_profile (
   account_id varchar(40) NOT NULL,
   role_code varchar(32) NOT NULL,
   phone_key varchar(64),
+  phone_key_version bigint,
   phone_cipher bytea,
   verified_at timestamptz,
   identity_key varchar(64),
+  identity_key_version bigint,
   identity_key_source varchar(16),
   phone_detached_at timestamptz,
   name_cipher bytea,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_citizen_profile_cipher CHECK ((phone_cipher IS NULL OR (octet_length(phone_cipher) > 37 AND substring(phone_cipher from 1 for 1)=decode('01','hex'))) AND (name_cipher IS NULL OR (octet_length(name_cipher) > 37 AND substring(name_cipher from 1 for 1)=decode('01','hex')))),
+  CONSTRAINT ck_citizen_profile_phone_key_version CHECK ((phone_key IS NULL)=(phone_key_version IS NULL) AND phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991),
+  CONSTRAINT ck_citizen_profile_identity_key_version CHECK ((identity_key IS NULL)=(identity_key_version IS NULL) AND identity_key ~ '^[0-9a-f]{64}$' AND identity_key_version BETWEEN 1 AND 9007199254740991),
+  CONSTRAINT fk_citizen_profile_phone_key_epoch FOREIGN KEY (phone_key_version) REFERENCES phone_key_epoch (key_version) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE,
   CONSTRAINT pk_citizen_profile PRIMARY KEY (account_id),
   CONSTRAINT ck_citizen_profile_role_code CHECK (role_code IN ('CITIZEN')),
   CONSTRAINT ck_citizen_profile_identity_source CHECK (identity_key_source IN ('CI', 'PHONE_NAME')),
@@ -91,13 +128,15 @@ CREATE TRIGGER trg_stamp BEFORE UPDATE ON citizen_profile FOR EACH ROW EXECUTE F
 COMMENT ON TABLE citizen_profile IS '파기할 시민 식별 정보 · F-ACC-01, F-ACC-02, F-ACC-06, F-ACC-08, F-ACC-09, F-ACC-21, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-12 · D-ACC-21 · D-ACC-27 · D-ACC-39 · D-ACC-40';
 COMMENT ON COLUMN citizen_profile.account_id IS '회원';
 COMMENT ON COLUMN citizen_profile.role_code IS '하위 유형 검증';
-COMMENT ON COLUMN citizen_profile.phone_key IS '정규화 전화번호(010)의 키 기반 검색값. 다른 사람의 인증으로 번호가 떼이면 NULL';
+COMMENT ON COLUMN citizen_profile.phone_key IS '정규화 전화번호(010)의 HMAC-SHA256 검색값. 다른 사람의 인증으로 번호가 떼이면 NULL';
+COMMENT ON COLUMN citizen_profile.phone_key_version IS '전국 전화번호 검색 키 버전. 번호가 떼이면 NULL';
 COMMENT ON COLUMN citizen_profile.phone_cipher IS '전화번호 암호문. 번호가 떼이면 NULL';
 COMMENT ON COLUMN citizen_profile.name_cipher IS '이름 암호문, 이관 첫 로그인 전 비움(첫 로그인 때 대조한 이름을 저장)';
 COMMENT ON COLUMN citizen_profile.created_at IS '생성 시각';
 COMMENT ON COLUMN citizen_profile.updated_at IS '최종 변경 시각';
 COMMENT ON COLUMN citizen_profile.verified_at IS '현재 번호 소지 확인 시각. 미완료 후보는 NULL';
-COMMENT ON COLUMN citizen_profile.identity_key IS '본인 대조값. PHONE_NAME이면 정규화 전화번호와 공백을 지운 이름의 키 기반 해시. 번호가 떼이면 NULL';
+COMMENT ON COLUMN citizen_profile.identity_key IS '본인 대조값. PHONE_NAME이면 정규화 전화번호와 공백을 지운 이름의 HMAC-SHA256 대조값. 번호가 떼이면 NULL';
+COMMENT ON COLUMN citizen_profile.identity_key_version IS '본인 대조용 HMAC 키 버전. 대조값이 없으면 NULL';
 COMMENT ON COLUMN citizen_profile.identity_key_source IS '본인 대조값의 출처. 지금은 PHONE_NAME만 만들고 PASS 도입 뒤 CI';
 COMMENT ON COLUMN citizen_profile.phone_detached_at IS '전화번호가 떼인 시각(R-ACC-15). 새 번호를 등록하면 NULL';
 CREATE UNIQUE INDEX uq_citizen_profile_phone ON citizen_profile (phone_key) WHERE verified_at IS NOT NULL;
@@ -114,6 +153,7 @@ CREATE TABLE staff_contact (
   purge_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_staff_contact_cipher CHECK ((name_cipher IS NULL OR (octet_length(name_cipher) > 37 AND substring(name_cipher from 1 for 1)=decode('01','hex'))) AND (phone_cipher IS NULL OR (octet_length(phone_cipher) > 37 AND substring(phone_cipher from 1 for 1)=decode('01','hex')))),
   CONSTRAINT pk_staff_contact PRIMARY KEY (contact_id),
   CONSTRAINT ck_staff_contact_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
   CONSTRAINT ck_staff_contact_role_code CHECK (role_code IN ('ROOT', 'CENTRAL_MASTER', 'CENTRAL_GENERAL', 'TENANT_MASTER', 'TENANT_GENERAL', 'DRIVER', 'BILLING_OPERATOR', 'ACCOUNT_OPERATOR')),
@@ -190,6 +230,7 @@ COMMENT ON COLUMN staff_request.updated_at IS '최종 변경 시각';
 CREATE TABLE phone_challenge (
   challenge_id varchar(40) NOT NULL,
   phone_key varchar(64) NOT NULL,
+  phone_key_version bigint NOT NULL,
   purpose varchar(32) NOT NULL,
   account_id varchar(40),
   credential_version bigint,
@@ -202,6 +243,8 @@ CREATE TABLE phone_challenge (
   invalidated_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_phone_challenge_cipher CHECK ((message_cipher IS NULL OR (octet_length(message_cipher) > 37 AND substring(message_cipher from 1 for 1)=decode('01','hex')))),
+  CONSTRAINT ck_phone_challenge_phone_key_version CHECK (phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991),
   CONSTRAINT pk_phone_challenge PRIMARY KEY (challenge_id),
   CONSTRAINT fk_phone_challenge_account FOREIGN KEY (account_id) REFERENCES account (account_id) ON DELETE RESTRICT,
   CONSTRAINT ck_phone_challenge_purpose CHECK (purpose IN ('SIGNUP','SOCIAL','RESET','FIRST_LOGIN','CHANGE','RECOVERY','FIND_ID')),
@@ -212,6 +255,7 @@ CREATE TRIGGER trg_stamp BEFORE UPDATE ON phone_challenge FOR EACH ROW EXECUTE F
 COMMENT ON TABLE phone_challenge IS 'Octomo 인증 요청 및 일회용 확인 · F-ACC-01·02·06·24·30·32·33·36';
 COMMENT ON COLUMN phone_challenge.challenge_id IS '인증 요청 번호 verificationId';
 COMMENT ON COLUMN phone_challenge.phone_key IS '정규화 전화번호 검색값';
+COMMENT ON COLUMN phone_challenge.phone_key_version IS '발급 당시 검색 키 버전. 유효 기간과 한도 대조에 사용';
 COMMENT ON COLUMN phone_challenge.purpose IS '인증 목적';
 COMMENT ON COLUMN phone_challenge.account_id IS '기존 계정';
 COMMENT ON COLUMN phone_challenge.credential_version IS '해당 계정의 자격 버전';
@@ -224,7 +268,7 @@ COMMENT ON COLUMN phone_challenge.used_at IS '개별 업무에서 소비';
 COMMENT ON COLUMN phone_challenge.invalidated_at IS '교체 또는 취소';
 COMMENT ON COLUMN phone_challenge.created_at IS '생성 시각';
 COMMENT ON COLUMN phone_challenge.updated_at IS '최종 변경 시각';
-CREATE INDEX ix_phone_challenge_quota ON phone_challenge (phone_key,purpose,created_at);
+CREATE INDEX ix_phone_challenge_quota ON phone_challenge (phone_key_version,phone_key,purpose,created_at);
 COMMENT ON INDEX ix_phone_challenge_quota IS '시도 제한';
 
 -- 확정한 인증 근거는 재사용할 수 없다. 앱의 조건부 갱신과 함께 사용한다.
@@ -234,8 +278,8 @@ BEGIN
     IF OLD.code_hash IS NULL OR NEW.code_hash IS NOT NULL OR (NEW.account_id,NEW.code_id) IS DISTINCT FROM (OLD.account_id,OLD.code_id)
     THEN RAISE EXCEPTION 'recovery code is single-use' USING ERRCODE='23514'; END IF;
   ELSE
-    IF (NEW.challenge_id,NEW.phone_key,NEW.purpose,NEW.account_id,NEW.credential_version,NEW.binding_hash,NEW.expires_at)
-       IS DISTINCT FROM (OLD.challenge_id,OLD.phone_key,OLD.purpose,OLD.account_id,OLD.credential_version,OLD.binding_hash,OLD.expires_at)
+    IF (NEW.challenge_id,NEW.phone_key,NEW.phone_key_version,NEW.purpose,NEW.account_id,NEW.credential_version,NEW.binding_hash,NEW.expires_at)
+       IS DISTINCT FROM (OLD.challenge_id,OLD.phone_key,OLD.phone_key_version,OLD.purpose,OLD.account_id,OLD.credential_version,OLD.binding_hash,OLD.expires_at)
        OR OLD.invalidated_at IS NOT NULL OR OLD.used_at IS NOT NULL OR NEW.attempt_count<OLD.attempt_count
        OR (OLD.verified_at IS NOT NULL AND NEW.verified_at IS DISTINCT FROM OLD.verified_at)
        OR (NEW.message_cipher IS NOT NULL AND NEW.message_cipher IS DISTINCT FROM OLD.message_cipher)
@@ -247,6 +291,15 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+-- 과거 인증은 원래 버전으로 한도를 계산한다. 새 인증만 현행 버전을 강제한다.
+CREATE FUNCTION check_challenge_epoch() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM phone_key_epoch WHERE key_version=NEW.phone_key_version FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'stale phone challenge version' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_challenge_epoch BEFORE INSERT ON phone_challenge FOR EACH ROW EXECUTE FUNCTION check_challenge_epoch();
 CREATE TRIGGER trg_phone_secret BEFORE UPDATE ON phone_challenge FOR EACH ROW EXECUTE FUNCTION guard_phone_secret();
 
 CREATE TABLE signup_proof (
@@ -265,6 +318,7 @@ CREATE TABLE signup_proof (
   expires_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_signup_proof_cipher CHECK ((identity_cipher IS NULL OR (octet_length(identity_cipher) > 37 AND substring(identity_cipher from 1 for 1)=decode('01','hex'))) AND (pending_cipher IS NULL OR (octet_length(pending_cipher) > 37 AND substring(pending_cipher from 1 for 1)=decode('01','hex')))),
   CONSTRAINT pk_signup_proof PRIMARY KEY (proof_hash),
   CONSTRAINT ck_signup_proof_proof_type CHECK (proof_type IN ('PHONE', 'SOCIAL', 'FIRST_LOGIN', 'REPHONE')),
   CONSTRAINT ck_signup_proof_status CHECK (status IN ('ISSUED', 'IN_USE', 'USED', 'INVALID')),
@@ -533,6 +587,7 @@ CREATE TABLE migration_source (
   is_closed boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_migration_source_cipher CHECK ((legacy_member_cipher IS NULL OR (octet_length(legacy_member_cipher) > 37 AND substring(legacy_member_cipher from 1 for 1)=decode('01','hex')))),
   CONSTRAINT pk_migration_source PRIMARY KEY (source_id),
   CONSTRAINT ck_migration_source_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
   CONSTRAINT uq_migration_source_scope UNIQUE (tenant_id,source_id),
@@ -558,11 +613,16 @@ CREATE TABLE migration_match (
   source_id varchar(40) NOT NULL,
   tenant_id varchar(3) NOT NULL,
   phone_key varchar(64),
+  phone_key_version bigint,
   identity_key varchar(64),
+  identity_key_version bigint,
   result varchar(32) NOT NULL,
   input_hash varchar(64) NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_migration_match_phone_key_version CHECK ((phone_key IS NULL)=(phone_key_version IS NULL) AND phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991),
+  CONSTRAINT ck_migration_match_identity_key_version CHECK ((identity_key IS NULL)=(identity_key_version IS NULL) AND identity_key ~ '^[0-9a-f]{64}$' AND identity_key_version BETWEEN 1 AND 9007199254740991),
+  CONSTRAINT ck_migration_match_clear_keys CHECK (result<>'CLEAR' OR (phone_key IS NOT NULL AND identity_key IS NOT NULL)),
   CONSTRAINT pk_migration_match PRIMARY KEY (check_id,source_id),
   CONSTRAINT ck_migration_match_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
   CONSTRAINT ck_migration_match_result CHECK (result IN ('CLEAR', 'DUPLICATE', 'INVALID', 'CONFLICT')),
@@ -575,7 +635,9 @@ COMMENT ON COLUMN migration_match.check_id IS '전체 검사';
 COMMENT ON COLUMN migration_match.source_id IS '원천 회원';
 COMMENT ON COLUMN migration_match.tenant_id IS '대상 지역';
 COMMENT ON COLUMN migration_match.phone_key IS '기관 전체 정규화 전화번호 비교';
+COMMENT ON COLUMN migration_match.phone_key_version IS '사전 검사 시 적용한 전화번호 검색 키 버전';
 COMMENT ON COLUMN migration_match.identity_key IS '기관 자료의 전화번호와 이름으로 만든 본인 대조값(PHONE_NAME). 번호 누락·형식 오류면 NULL';
+COMMENT ON COLUMN migration_match.identity_key_version IS '기관 자료의 본인 대조용 HMAC 키 버전';
 COMMENT ON COLUMN migration_match.result IS 'API-ACC-61 사전 검사. DUPLICATE → PHONE_DUPLICATE, INVALID → PHONE_INVALID, CONFLICT → OWNER_CONFLICT. CLEAR만 등록 요청';
 COMMENT ON COLUMN migration_match.input_hash IS '사전 검사 시 Account가 계산한 회원별 원본 대조값';
 COMMENT ON COLUMN migration_match.created_at IS '생성 시각';
@@ -750,10 +812,12 @@ CREATE TABLE recovery_code (
   code_id varchar(40) NOT NULL,
   account_id varchar(40) NOT NULL,
   code_hash varchar(64),
+  code_hash_version bigint,
   used_at timestamptz,
   revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_recovery_code_code_hash_version CHECK ((code_hash IS NULL)=(code_hash_version IS NULL) AND code_hash ~ '^[0-9a-f]{64}$' AND code_hash_version BETWEEN 1 AND 9007199254740991),
   CONSTRAINT pk_recovery_code PRIMARY KEY (code_id),
   CONSTRAINT fk_recovery_code_citizen_profile FOREIGN KEY (account_id) REFERENCES citizen_profile (account_id) ON DELETE RESTRICT,
   CONSTRAINT ck_recovery_code_state CHECK (num_nonnulls(used_at,revoked_at)<=1 AND (code_hash IS NOT NULL)=(used_at IS NULL AND revoked_at IS NULL))
@@ -762,7 +826,8 @@ CREATE TRIGGER trg_stamp BEFORE UPDATE ON recovery_code FOR EACH ROW EXECUTE FUN
 COMMENT ON TABLE recovery_code IS '시민 계정별 일회용 복구 코드 · F-ACC-01·02·06·24·30·32·33·34';
 COMMENT ON COLUMN recovery_code.code_id IS '발급 번호';
 COMMENT ON COLUMN recovery_code.account_id IS '시민 계정';
-COMMENT ON COLUMN recovery_code.code_hash IS '고엔트로피 코드 검증값';
+COMMENT ON COLUMN recovery_code.code_hash IS '128비트 이상 난수 코드의 전용 HMAC-SHA256 검증값';
+COMMENT ON COLUMN recovery_code.code_hash_version IS '복구 전용 HMAC 키 버전. 사용·교체 시 검증값과 함께 파기';
 COMMENT ON COLUMN recovery_code.used_at IS '사용 즉시 폐기';
 COMMENT ON COLUMN recovery_code.revoked_at IS '교체·탈퇴 폐기';
 COMMENT ON COLUMN recovery_code.created_at IS '생성 시각';
@@ -1266,7 +1331,8 @@ BEGIN
       AND NOT OLD.is_closed AND NOT NEW.is_closed THEN
      PERFORM 1 FROM migration_request r
        JOIN migration_match m ON (m.tenant_id,m.check_id,m.source_id)=(r.tenant_id,r.check_id,r.source_id)
-       JOIN citizen_profile p ON p.account_id=NEW.account_id AND p.phone_key=m.phone_key AND p.identity_key=m.identity_key
+       JOIN citizen_profile p ON p.account_id=NEW.account_id AND p.phone_key_version=m.phone_key_version AND p.phone_key=m.phone_key
+         AND p.identity_key_source='PHONE_NAME' AND p.identity_key_version=m.identity_key_version AND p.identity_key=m.identity_key
        JOIN account n ON n.account_id=p.account_id
        JOIN account o ON o.account_id=OLD.account_id
        WHERE r.tenant_id=OLD.tenant_id AND r.source_id=OLD.source_id AND r.account_id=OLD.account_id
@@ -1301,7 +1367,7 @@ BEGIN
  END IF;
  -- 종료 건의 파기 갱신: 검사 번호·대조값·회원 번호를 비우는 것만 허용하고 원천·소유자 대조는 다시 하지 않는다.
  IF TG_OP='UPDATE' AND OLD.status='CLOSED' THEN
-   IF NEW.status<>'CLOSED'
+   IF NEW.status<>'CLOSED' OR NEW.close_reason IS DISTINCT FROM OLD.close_reason
       OR (NEW.source_id,NEW.original_request_id,NEW.tenant_id,NEW.final_result) IS DISTINCT FROM
          (OLD.source_id,OLD.original_request_id,OLD.tenant_id,OLD.final_result)
       OR (NEW.check_id IS NOT NULL AND NEW.check_id IS DISTINCT FROM OLD.check_id)
@@ -1325,6 +1391,24 @@ BEGIN
    IF NOT moved THEN RAISE EXCEPTION 'closed or confirmed mapping' USING ERRCODE='23514'; END IF;
    prev_owner := OLD.account_id;
  END IF;
+ -- D-ACC-74: 최초 결과와 무관하게 첫 로그인 전 계정의 등록 건만 보류한다.
+ IF NEW.hold_reason IS NOT NULL THEN
+   PERFORM 1 FROM account WHERE account_id=NEW.account_id AND role_code='CITIZEN' AND status='FIRST_LOGIN' FOR UPDATE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'hold requires first login pending' USING ERRCODE='23514'; END IF;
+ END IF;
+ -- D-ACC-73: 지자체·이관 번호가 정한 기관 범위에 대해 최신 종료 차수와 검증을 확인한다.
+ IF NEW.close_reason='TENANT_ENDED' THEN
+   IF TG_OP<>'UPDATE' OR OLD.status<>'REGISTERED' THEN
+     RAISE EXCEPTION 'expected open registration' USING ERRCODE='23514';
+   END IF;
+   PERFORM 1 FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN' FOR UPDATE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'not pending first login' USING ERRCODE='23514'; END IF;
+   PERFORM 1 FROM migration_scope s JOIN tenant_followup f USING(tenant_id)
+     WHERE s.tenant_id=NEW.tenant_id AND s.migration_id=NEW.migration_id
+       AND s.list_status='VERIFIED' AND s.end_applied_no=f.applied_no AND f.ended_at IS NOT NULL
+     FOR SHARE OF s,f;
+   IF NOT FOUND THEN RAISE EXCEPTION 'unverified termination scope' USING ERRCODE='23514'; END IF;
+ END IF;
  IF NEW.source_id IS NULL THEN RETURN NEW; END IF;
  SELECT * INTO src FROM migration_source WHERE source_id=NEW.source_id AND tenant_id=NEW.tenant_id FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'unknown source' USING ERRCODE='23503'; END IF;
@@ -1337,7 +1421,8 @@ BEGIN
    IF NEW.status='REGISTERED' AND NEW.original_request_id IS NULL
       AND (TG_OP='INSERT' OR OLD.final_result IS NULL) THEN
      PERFORM 1 FROM migration_match m
-       JOIN citizen_profile p ON p.account_id=NEW.account_id AND p.phone_key=m.phone_key AND p.identity_key=m.identity_key
+       JOIN citizen_profile p ON p.account_id=NEW.account_id AND p.phone_key_version=m.phone_key_version AND p.phone_key=m.phone_key
+         AND p.identity_key_source='PHONE_NAME' AND p.identity_key_version=m.identity_key_version AND p.identity_key=m.identity_key
        JOIN account a ON a.account_id=p.account_id
        JOIN migration_check c ON c.check_id=m.check_id AND c.tenant_id=m.tenant_id
        JOIN migration_agency g ON (g.tenant_id,g.legacy_org_id)=(c.tenant_id,c.legacy_org_id)
@@ -1368,6 +1453,22 @@ END;
 $$;
 CREATE TRIGGER trg_source_owner BEFORE UPDATE ON migration_source FOR EACH ROW EXECUTE FUNCTION guard_migration();
 CREATE TRIGGER trg_request_owner BEFORE INSERT OR UPDATE ON migration_request FOR EACH ROW EXECUTE FUNCTION guard_migration();
+
+CREATE FUNCTION guard_first_login_exit() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+ IF TG_OP='DELETE' THEN
+   IF EXISTS (SELECT FROM migration_request WHERE account_id=OLD.account_id AND status<>'CLOSED') THEN
+     RAISE EXCEPTION 'open migration remains' USING ERRCODE='23514';
+   END IF;
+   RETURN OLD;
+ END IF;
+ IF NEW.status='ACTIVE' AND EXISTS (SELECT FROM migration_request WHERE account_id=OLD.account_id AND hold_reason IS NOT NULL) THEN
+   RAISE EXCEPTION 'pending phone correction' USING ERRCODE='23514';
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER trg_first_login_exit BEFORE DELETE OR UPDATE OF status ON account FOR EACH ROW
+ WHEN (OLD.status='FIRST_LOGIN') EXECUTE FUNCTION guard_first_login_exit();
 
 -- 수동 시도는 그 탈퇴 요청의 열린 수동 확인 건(manual_check)을 배정받은 담당자만 넣을 수 있다.
 CREATE FUNCTION guard_attempt() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$

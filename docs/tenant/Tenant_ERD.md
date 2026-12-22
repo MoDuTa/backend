@@ -281,7 +281,7 @@ D-TNT-08 · D-TNT-09 · D-TNT-10 · D-TNT-19 · D-TNT-26 · D-TNT-42 · D-TNT-54
 | `return_station_count` | integer | N | 없음 | 고정 비콘 운영 대여소 수 | 03·04·08·09 |
 | `rentable_station_count` | integer | N | 없음 | 실제 대여 가능 지점 수 | 03·04·08·09 |
 | `driver_count` | integer | N | 없음 | 사용 중 기사 계정 수 | 03·04·08·09 |
-| `migration_check` | varchar(32) | N | 없음 | Integration 제출 직전 결과. 전환 지역의 PASS는 제출 수준(계정 사전 등록 완료, 안) 통과 | 03·04·08·09 |
+| `migration_check` | varchar(32) | N | 없음 | Integration 제출 직전 결과. 전환 지역의 PASS는 제출 수준(계정 사전 등록 완료, D-TNT-54) 통과 | 03·04·08·09 |
 | `migration_reason` | text | Y | 없음 | 검증 근거. API-ITG-08 사유(남은 단계) | 03·04·08·09 |
 | `policy_source_revision` | bigint | Y | 없음 | 제출 당시 최신 확정 원본 차수 | 03·04·08·09 |
 | `import_version_id` | varchar(40) | Y | 없음 | 제출 당시 Policy 이관 확정 버전 | 03·04·08·09 |

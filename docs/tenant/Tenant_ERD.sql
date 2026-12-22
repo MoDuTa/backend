@@ -176,7 +176,7 @@ COMMENT ON COLUMN activation_request.pass_count IS '판매 상품 수';
 COMMENT ON COLUMN activation_request.return_station_count IS '고정 비콘 운영 대여소 수';
 COMMENT ON COLUMN activation_request.rentable_station_count IS '실제 대여 가능 지점 수';
 COMMENT ON COLUMN activation_request.driver_count IS '사용 중 기사 계정 수';
-COMMENT ON COLUMN activation_request.migration_check IS 'Integration 제출 직전 결과. 전환 지역의 PASS는 제출 수준(계정 사전 등록 완료, 안) 통과';
+COMMENT ON COLUMN activation_request.migration_check IS 'Integration 제출 직전 결과. 전환 지역의 PASS는 제출 수준(계정 사전 등록 완료, D-TNT-54) 통과';
 COMMENT ON COLUMN activation_request.migration_reason IS '검증 근거. API-ITG-08 사유(남은 단계)';
 COMMENT ON COLUMN activation_request.policy_source_revision IS '제출 당시 최신 확정 원본 차수';
 COMMENT ON COLUMN activation_request.import_version_id IS '제출 당시 Policy 이관 확정 버전';

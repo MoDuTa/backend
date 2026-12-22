@@ -14,7 +14,7 @@
 
 | 항목 | 기준 |
 |---|---|
-| 외부 경로 | 수신 설정·알림함·팝업·공지 열람은 역할과 관계없이 `/me/notification/...`(앱 설정 [RT-GWY-80](../gateway/Gateway_API명세서.md#rt-gwy-80), 웹 팝업 [RT-GWY-86](../gateway/Gateway_API명세서.md#rt-gwy-86), 알림함 [RT-GWY-87](../gateway/Gateway_API명세서.md#rt-gwy-87), 공지 열람 [RT-GWY-88](../gateway/Gateway_API명세서.md#rt-gwy-88)). 공지 게시·삭제는 중앙 MASTER만 `/central/notification/notices`(안, [RT-GWY-81](../gateway/Gateway_API명세서.md#rt-gwy-81)) |
+| 외부 경로 | `/me/notification/...`의 앱 설정·기기 등록은 [RT-GWY-80](../gateway/Gateway_API명세서.md#rt-gwy-80), 관리자 웹 설정·접속·팝업은 [RT-GWY-86](../gateway/Gateway_API명세서.md#rt-gwy-86), 개인 알림함은 [RT-GWY-87](../gateway/Gateway_API명세서.md#rt-gwy-87), 공지 열람은 [RT-GWY-88](../gateway/Gateway_API명세서.md#rt-gwy-88)을 거친다. 공지 게시·삭제는 중앙 MASTER만 `/central/notification/notices`([RT-GWY-81](../gateway/Gateway_API명세서.md#rt-gwy-81)) |
 | 앱·웹 구분 | 경로가 아니라 `X-User-Role`로 가른다. 앱 설정·기기 등록은 `CITIZEN`·`DRIVER`, 웹 팝업 설정·웹 접속은 관리자 역할과 `BILLING_OPERATOR`만 쓴다 |
 | 기기 변경 순서 | 앱이 기기마다 1씩 올려 보내는 `revision`(안). 서버는 `device_cursor.revision`보다 큰 요청만 반영하고, 아니면 반영하지 않은 채 현재 상태를 답한다 |
 | F-NTF-01 알림 수신 설정의 예외 | E1~E4는 HTTP 오류가 아니라 정상 응답의 `isRegistered`·`unregisteredReason`·`isApplied`로 답한다. 종료가 확인된 세션의 요청만 409로 거절한다 |
@@ -55,7 +55,7 @@
 - 14개 모두 일반 세션만 받는다(R-NTF-01). 최초 변경 제한, 준비 확인 대기, 처리 중 제한 세션은 Gateway가 막는다([Gateway API 명세서](../gateway/Gateway_API명세서.md) 1.6, NF-NTF-18). 로그인하지 않은 요청과 끝난 세션도 Gateway가 401로 막는다.
 - notification은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Absolute-Expires-At`, `X-Account-Status-Version`만 믿는다(Gateway API 명세서 1.2). 청구 운영 담당자의 알림함·팝업도 `/me/notification`을 쓰고, Gateway가 RT-GWY-86·87에서 `BILLING_OPERATOR`의 요청에 계정 상태 버전을 붙인다. 본인 것인지, 역할·지자체 범위가 맞는지는 notification이 다시 확인한다.
 - 역할 코드는 account의 값이다: `CITIZEN`, `DRIVER`, `TENANT_MASTER`, `TENANT_GENERAL`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `BILLING_OPERATOR`, `ROOT`. ROOT는 개인 알림함과 팝업이 없어 API-NTF-01~10을 쓰지 못하고(403) 공지 열람(API-NTF-11·12)만 쓴다.
-- 청구 운영 담당자(`BILLING_OPERATOR`)의 알림함·팝업 요청에는 Gateway가 `X-Account-Status-Version`을 붙이고 값이 없으면 Gateway가 먼저 거절한다(RT-GWY-86·87). notification은 API-NTF-04~10에서 이 값이 없으면 403 `NTF_ACCOUNT_STATUS_VERSION_REQUIRED`로 답한다(기능명세서 0.6 "누락 시 관련 요청을 거절").
+- 청구 운영 담당자(`BILLING_OPERATOR`)의 웹 설정·접속·팝업 및 알림함 요청에는 Gateway가 `X-Account-Status-Version`을 붙이고 값이 없으면 Gateway가 먼저 거절한다(RT-GWY-86·87). notification은 API-NTF-04~10에서 이 값이 없으면 403 `NTF_ACCOUNT_STATUS_VERSION_REQUIRED`로 답한다(기능명세서 0.6 "누락 시 관련 요청을 거절").
 
 ### 1.1 HTTP 요청이 없는 기능
 
@@ -1184,6 +1184,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
+| [협의 제안] 첫 로그인 전 계정 파기 등으로 개인 안내를 볼 수 없을 때 기존 기관 공고를 기본으로 하고 로그인 뒤 일반 공지로 기관명·종료 안내·문의처만 보완할지. 익명 열람은 제공하지 않는다 | API-NTF-11·12 | 기존 기관·account·integration | 종료 안내 전 |
 | 지자체 MASTER나 ROOT까지 일반·중요 공지 작성 권한을 확대할지 검토한다. 현재 RT-GWY-81은 중앙 MASTER만 허용 | API-NTF-13·14 | 기획·운영 | 권한 확대 검토 시 |
 | [제안] 웹 접속 등록 후 5초 폴링과 30초 무응답 종료 기준을 부하 시험으로 검토한다 | API-NTF-09·10 | 프론트 | 웹 구현 전 |
 | 기기 변경 순서 `revision`을 앱이 올려 보내는 방식(ERD 7장 제안)과 `deviceId`의 형식 | API-NTF-01~03 | 한일, 앱 | 앱 구현 전 |

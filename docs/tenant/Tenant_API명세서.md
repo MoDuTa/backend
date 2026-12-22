@@ -496,7 +496,7 @@ Authorization: Bearer <access-token>
 
 - POST `/admin/tenant/tenants/{tenantId}/readiness-checks` · F-TNT-03 활성화·재개 요청 A1 · S1 점검 · D-TNT-08·42
 - 지자체 MASTER만. 준비 또는 운영 중지이고 대기 요청이 없을 때만 실행한다. 요청을 만들지 않고 지자체와 요청 상태를 바꾸지 않는다. 제출할 때는 S1을 다시 실행한다.
-- 상대 서비스를 부르는 조회라 POST로 받는다. 항목마다 5초, 전체 6초 안에 답한다(NF-TNT-08). 최초 활성화의 이관 준비 결과는 참고용이고 제출 수준(계정 사전 등록 완료, 안)으로 판정한다.
+- 상대 서비스를 부르는 조회라 POST로 받는다. 항목마다 5초, 전체 6초 안에 답한다(NF-TNT-08). 최초 활성화의 이관 준비 결과는 참고용이고 제출 수준(계정 사전 등록 완료, D-TNT-54)으로 판정한다.
 - 미통과는 오류가 아니다. 200의 `isPassed = false`와 항목별 결과로 답한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -2865,7 +2865,7 @@ F-TNT-10 E2(policy의 처리)·E3(앱의 처리), F-TNT-11 E1~E3, F-TNT-12 E1~E3
 | [제안] 지역 증빙 조회 번호·경로, API-ACC-77과 공통 응답 형식·대량 분할, 최종 확인 기록, 중앙 rental 이전 번호 상세 조회 검증(D-RNT-153) | 3.5, `decommission_check_history` | integration·account·인프라팀·중앙 rental | 철거 절차 확정 때 |
 | [제안] 업무별 미확정 목록 전달 경로·버전·건수, ‘미전송 종료’ 건수를 받는 항목(D-TNT-56), 조회당 최대 100건, 증빙 보존 기한과 접근 권한 | [3.5 직접 조회](#tnt-migration-readback), API-BIL-25·MIL-14·RNT-45 | integration·billing·mileage·지역 rental·인프라팀 | 철거 시험 전 |
 | [integration과 맞출 것] 계정 사전 등록 결과를 모두 받기 전에는 `ROSTER_ONLY`가 아니라 `REGISTERING`을 답하는지와 두 사유 값 이름(안)의 확정. 요구 수준(제출 직전 `READY` 또는 `CHECKING`·`ROSTER_ONLY`, 수락 직전 `READY`), 중앙 MASTER의 수락으로만 개시하고 자동 개시를 두지 않는 것은 확정이다(D-TNT-54). 22:00·04:00 수치는 안 | API-TNT-04·05·08·20·21, API-ITG-08 | integration | 전환 연동 시험 전 |
-| [account·integration과 맞출 것] `firstActivatedAt`으로 빠진 서비스 개시 시각을 하루 한 번 대조에서 채우는 것(D-TNT-55) | API-TNT-29, EV-TNT-02 | account, integration | 두 서비스의 사본 반영 때 |
+| [연동 시험] 하루 한 번 `firstActivatedAt`으로 빈 개시 시각만 복구하고 재개 시각으로 대체하지 않는지 검증(제공·복구 기준은 D-TNT-55 확정) | API-TNT-29, EV-TNT-02 | account, integration | 두 서비스의 사본 반영 때 |
 | [제안] 정책 정정본이 policy에 도달하기 전 준비 완료 보류, 동시 변경 시 원본 차수 대조 필요 여부. API-ITG-08의 기존 응답은 유지 | API-TNT-04·05·08·20·21, API-POL-17 | integration·공통 설계 | 전환 연동 시험 전 |
 | [인프라팀 협의 제안] ROOT 긴급 경보의 기본 채널 장애 판정·보조 채널 전환·중복 방지 | EV-COM-01 | notification·인프라팀 | 운영 전 |
 | 인프라 연동: 배포 요청·중단 요청의 방식, 배포 결과·재배포·철거 완료 회신의 이벤트 번호·토픽·항목(안) | API-TNT-13, F-TNT-12·17·19, 5장 | 인프라팀 | 인프라 연동 설계 때 |
