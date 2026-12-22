@@ -99,6 +99,12 @@ class ProbeApplication {
                     .address();
         }
 
+        @AllowedCallers(ServiceModule.GATEWAY)
+        @GetMapping("/internal/station/for-gateway")
+        ApiResponse<String> forGateway() {
+            return ApiResponse.of("ok");
+        }
+
         @GetMapping("/internal/station/forgotten")
         ApiResponse<String> forgotten() {
             return ApiResponse.of("열리면 안 됨");

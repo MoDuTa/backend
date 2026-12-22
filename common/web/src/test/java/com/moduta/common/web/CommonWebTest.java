@@ -191,7 +191,7 @@ class CommonWebTest {
         }
 
         @Test
-        @DisplayName("설계 4.10 내부 API는 적어 둔 호출자만 받고, Gateway를 거친 요청과 호출자를 적지 않은 API는 거절한다")
+        @DisplayName("설계 4.10 내부 API는 적어 둔 호출자만 받는다. Gateway도 적어 둔 API만 부르고, 호출자를 적지 않은 API는 모두 거절한다")
         void allowsOnlyListedCallers() throws Exception {
             mvc.perform(item("{\"name\":\"a\"}")
                             .with(TrustedRequests.fromService(ServiceModule.TENANT)
@@ -203,6 +203,10 @@ class CommonWebTest {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code").value("STN_CALLER_NOT_ALLOWED"));
             mvc.perform(item("{\"name\":\"a\"}").with(gateway())).andExpect(status().isForbidden());
+            mvc.perform(get("/internal/station/for-gateway").with(gateway())).andExpect(status().isOk());
+            mvc.perform(get("/internal/station/for-gateway").with(integration()))
+                    .andExpect(status().isForbidden());
+            mvc.perform(get("/internal/station/forgotten").with(gateway())).andExpect(status().isForbidden());
             mvc.perform(get("/internal/station/forgotten").with(integration())).andExpect(status().isForbidden());
         }
 

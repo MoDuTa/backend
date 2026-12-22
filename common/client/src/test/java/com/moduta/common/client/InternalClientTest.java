@@ -24,6 +24,7 @@ import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.log.LogContext;
 import com.moduta.common.core.response.ApiResponse;
+import java.util.List;
 import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -72,6 +73,11 @@ class InternalClientTest {
         ApiResponse<Item> create(@RequestHeader("Idempotency-Key") String key, @RequestBody Item item);
     }
 
+    interface SlowPaymentClient {
+        @PostExchange("/internal/payment/items")
+        ApiResponse<Item> create(@RequestHeader("Idempotency-Key") String key, @RequestBody Item item);
+    }
+
     interface BikeClient {
         @GetExchange("/internal/bike/items")
         ApiResponse<Item> get(@RequestHeader(name = "X-Tenant-ID", required = false) @Nullable String tenantId);
@@ -84,6 +90,7 @@ class InternalClientTest {
 
     @Configuration
     @ImportHttpServices(group = "payment", types = PaymentClient.class)
+    @ImportHttpServices(group = "payment--slow", types = SlowPaymentClient.class)
     @ImportHttpServices(group = "bike", types = BikeClient.class)
     @ImportHttpServices(group = "prediction-ai", types = OutsideClient.class)
     static class ClientConfig {}
@@ -116,9 +123,10 @@ class InternalClientTest {
                         "spring.http.serviceclient.prediction-ai.base-url=" + CENTRAL.baseUrl());
     }
 
-    private static void asCentral(Consumer<ApplicationContext> test) {
+    private static void asCentral(Consumer<ApplicationContext> test, String... properties) {
         runner().withUserConfiguration(ClientConfig.class)
                 .withPropertyValues("moduta.service-name=billing", "moduta.scope=CENTRAL")
+                .withPropertyValues(properties)
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     test.accept(context);
@@ -227,7 +235,7 @@ class InternalClientTest {
     }
 
     @Test
-    @DisplayName("규격 3.2 멱등 키가 있으면 응답이 없거나 본문이 끊겼을 때 같은 키로 한 번 더 부른다")
+    @DisplayName("규격 3.2 재시도를 켠 상대는 응답이 없거나 본문이 끊겼을 때 같은 멱등 키로 다시 부른다")
     void retriesWithIdempotencyKey() {
         CENTRAL.stubFor(post("/internal/payment/items")
                 .inScenario("retry")
@@ -239,17 +247,68 @@ class InternalClientTest {
                 .whenScenarioStateIs("up")
                 .willReturn(okJson("{\"data\":{\"name\":\"a\"}}")));
 
-        asCentral(context -> assertThat(context.getBean(PaymentClient.class)
-                        .create("key-1", new Item("a"))
-                        .data()
-                        .name())
-                .isEqualTo("a"));
+        asCentral(
+                context -> assertThat(context.getBean(PaymentClient.class)
+                                .create("key-1", new Item("a"))
+                                .data()
+                                .name())
+                        .isEqualTo("a"),
+                "moduta.client.groups.payment.retries=1");
 
         CENTRAL.verify(
                 2,
                 postRequestedFor(urlEqualTo("/internal/payment/items"))
                         .withHeader("Idempotency-Key", equalTo("key-1"))
                         .withRequestBody(equalTo("{\"name\":\"a\"}")));
+    }
+
+    @Test
+    @DisplayName("규격 3.2 멱등 키가 있어도 재시도를 켜지 않은 상대는 한 번만 부른다")
+    void doesNotRetryByDefault() {
+        CENTRAL.stubFor(post("/internal/payment/items")
+                .willReturn(aResponse().withStatus(200).withFault(Fault.RANDOM_DATA_THEN_CLOSE)));
+
+        asCentral(context -> assertThatExceptionOfType(RemoteCallException.class)
+                .isThrownBy(() -> context.getBean(PaymentClient.class).create("key-1", new Item("a")))
+                .satisfies(e -> assertThat(e.isNoResponse()).isTrue()));
+
+        CENTRAL.verify(1, postRequestedFor(urlEqualTo("/internal/payment/items")));
+    }
+
+    @Test
+    @DisplayName("규격 3.2 같은 상대라도 그룹을 나누면 제한 시간을 다르게 둔다")
+    void separatesTimeoutByGroup() {
+        CENTRAL.stubFor(post("/internal/payment/items")
+                .willReturn(okJson("{\"data\":{\"name\":\"a\"}}").withFixedDelay(1_000)));
+
+        asCentral(
+                context -> {
+                    assertThatExceptionOfType(RemoteCallException.class)
+                            .isThrownBy(
+                                    () -> context.getBean(PaymentClient.class).create("k", new Item("a")));
+                    assertThat(context.getBean(SlowPaymentClient.class)
+                                    .create("k", new Item("a"))
+                                    .data()
+                                    .name())
+                            .isEqualTo("a");
+                },
+                "moduta.client.groups.payment--slow.timeout=5s");
+
+        CENTRAL.verify(
+                2,
+                postRequestedFor(urlEqualTo("/internal/payment/items"))
+                        .withHeader("X-Internal-Token", equalTo("my-token")));
+    }
+
+    @Test
+    @DisplayName("규격 3.2 없는 그룹의 설정이나 잘못된 값을 적으면 뜨지 않는다")
+    void rejectsWrongGroupSettings() {
+        for (String wrong : List.of("paymnet.timeout=5s", "payment.timeout=0s", "payment.retries=-1")) {
+            runner().withUserConfiguration(ClientConfig.class)
+                    .withPropertyValues(
+                            "moduta.service-name=billing", "moduta.scope=CENTRAL", "moduta.client.groups." + wrong)
+                    .run(context -> assertThat(context).as(wrong).hasFailed());
+        }
     }
 
     @Test

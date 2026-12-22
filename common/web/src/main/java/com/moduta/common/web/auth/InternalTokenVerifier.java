@@ -35,9 +35,6 @@ final class InternalTokenVerifier implements DisposableBean {
         Map<String, String> fixed = properties.tokenHashes();
         if (dir != null && fixed == null) {
             hashes = read(dir, Map.of());
-            long interval = properties.refreshInterval().toMillis();
-            var unused =
-                    refresher.scheduleWithFixedDelay(() -> refresh(dir), interval, interval, TimeUnit.MILLISECONDS);
         } else if (dir == null && fixed != null) {
             hashes = parse(fixed);
         } else {
@@ -48,6 +45,12 @@ final class InternalTokenVerifier implements DisposableBean {
             throw new IllegalStateException("내부 토큰 해시 목록이 비어 있습니다");
         }
         log.info("내부 토큰 해시 목록을 읽었습니다: {}", summary(hashes));
+        if (dir != null) {
+            // 위에서 실패하면 destroy()를 부를 곳이 없으므로 확인을 모두 마친 뒤 예약한다
+            long interval = properties.refreshInterval().toMillis();
+            var unused =
+                    refresher.scheduleWithFixedDelay(() -> refresh(dir), interval, interval, TimeUnit.MILLISECONDS);
+        }
     }
 
     boolean matches(DeploymentNames caller, String token) {

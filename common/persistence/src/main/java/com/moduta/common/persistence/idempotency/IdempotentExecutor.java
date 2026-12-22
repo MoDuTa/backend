@@ -87,18 +87,17 @@ public class IdempotentExecutor {
         } catch (ReplayedRejection e) {
             throw e;
         } catch (BusinessException e) {
-            if (e.getErrorCode().isFinal()) {
-                Optional<IdempotentResponse> earlier = transaction.execute(status -> {
-                    IdempotentResponse stored = claimOrReplay(apiId, key, hash);
-                    if (stored == null) {
-                        store.complete(apiId, key, e.getErrorCode().getStatus(), rejection(e));
-                    }
-                    return Optional.ofNullable(stored);
-                });
-                if (earlier.isPresent()) {
-                    // 되돌린 사이에 같은 키의 다른 요청이 먼저 확정했다
-                    return earlier.get();
+            // 업무와 함께 키도 되돌렸으므로 다시 남긴다. 최종 거절이 아니면 결과를 비워 두어 다시 판정하게 한다
+            Optional<IdempotentResponse> earlier = transaction.execute(status -> {
+                IdempotentResponse stored = claimOrReplay(apiId, key, hash);
+                if (stored == null && e.getErrorCode().isFinal()) {
+                    store.complete(apiId, key, e.getErrorCode().getStatus(), rejection(e));
                 }
+                return Optional.ofNullable(stored);
+            });
+            if (earlier.isPresent()) {
+                // 되돌린 사이에 같은 키의 다른 요청이 먼저 확정했다
+                return earlier.get();
             }
             throw e;
         }
@@ -112,7 +111,7 @@ public class IdempotentExecutor {
         });
     }
 
-    /** 키를 차지했으면 null을, 이미 확정된 결과가 있으면 그것을 돌려준다. */
+    /** 키를 차지했거나 아직 확정된 결과가 없으면 null을, 이미 확정된 결과가 있으면 그것을 돌려준다. */
     private @Nullable IdempotentResponse claimOrReplay(String apiId, IdempotencyKey key, String hash) {
         Instant now = clock.instant();
         if (store.claim(apiId, key, hash, now, now.plus(retention))) {
@@ -129,9 +128,8 @@ public class IdempotentExecutor {
         if (response.isConfirmed()) {
             Object body = response.body();
             store.complete(apiId, key, response.status(), body == null ? null : json.writeValueAsString(body));
-        } else {
-            store.release(apiId, key);
         }
+        // 확정되지 않은 결과는 저장하지 않는다. 키와 요청 해시는 남아 같은 키의 다른 요청을 가려낸다
         return response;
     }
 

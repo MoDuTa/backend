@@ -110,10 +110,6 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
                     "다른 지자체의 요청을 거절했습니다: caller={}, tenantId={}", caller.names().address(), tenantId);
             return CommonError.TENANT_MISMATCH;
         }
-        if (caller.module() == ServiceModule.GATEWAY && InternalPaths.isInternal(path(request))) {
-            log.warn("Gateway를 거쳐 온 내부 API 요청을 거절했습니다");
-            return CommonError.CALLER_NOT_ALLOWED;
-        }
         CurrentUser user;
         try {
             // 사용자 헤더는 Gateway가 넣은 것만 믿는다

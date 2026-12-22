@@ -13,6 +13,8 @@ import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -122,6 +124,23 @@ class InternalTokenVerifierTest {
         assertThatIllegalStateException()
                 .isThrownBy(() -> new InternalTokenVerifier(
                         new InternalAuthProperties(null, Map.of("billing.central", "plain"), Duration.ofMinutes(1))));
+    }
+
+    @Test
+    @DisplayName("설계 7.5 띄우지 못했으면 다시 읽는 작업도 남기지 않는다")
+    void leavesNoRefresherWhenStartFails() throws Exception {
+        write("billing.central", "해시가 아님");
+        Set<Thread> before = refreshers();
+
+        assertThatIllegalStateException().isThrownBy(() -> verifier(Duration.ofMillis(10)));
+
+        assertThat(before).containsAll(refreshers());
+    }
+
+    private static Set<Thread> refreshers() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(thread -> thread.getName().equals("internal-token-hashes"))
+                .collect(Collectors.toSet());
     }
 
     private InternalTokenVerifier verifier(Duration interval) {
