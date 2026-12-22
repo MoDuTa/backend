@@ -2,6 +2,7 @@ package com.moduta.station.application.copy;
 
 import static com.moduta.station.domain.StationErrorCode.STN_TENANT_UNAVAILABLE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.messaging.converter.MessageConversionException;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-STN-12 지자체 상태·정보 변경 반영. 사본과 발행 기록을 PostgreSQL에서 함께 검증한다. */
@@ -107,10 +109,37 @@ class TenantSnapshotIntegrationTest {
                 .thenReturn(json.readTree(PAUSED))
                 .thenThrow(new BusinessException(STN_TENANT_UNAVAILABLE));
         when(tenant.information()).thenReturn(json.readTree(list(NAME)));
-        events.onStatus(envelope("EV-TNT-02", "{\"tenantId\":\"001\"}"));
+        assertThatThrownBy(() -> events.onStatus(envelope("EV-TNT-02", "{\"tenantId\":\"001\"}")))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("EV-TNT-02");
         assertSnapshot("current_status='PAUSED' AND applied_no=4 AND region_name IS NULL");
         reconcile.execute(true);
         assertSnapshot("current_status='PAUSED' AND region_name='가람시' AND info_change_no=3");
+    }
+
+    @Test
+    @DisplayName("F-STN-12 E1·E4 관할 이름 통지 오류는 실패로 넘기고 다른 지역은 무시하며 사본을 유지한다")
+    void rejectsMalformedLocalNotifications() {
+        events.onName(envelope("EV-TNT-03", NAME));
+        events.onName(envelope("EV-TNT-03", NAME).replace("001", "002"));
+        assertThatThrownBy(() -> events.onName(envelope("EV-TNT-03", NAME.replace("가람시", ""))))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("EV-TNT-03");
+        assertThatThrownBy(() -> events.onName(envelope("EV-TNT-03", NAME.replace("001", "002"))))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("지자체 번호");
+        assertThatThrownBy(() -> events.onName(envelope("EV-TNT-03", NAME).replace("Version\":1", "Version\":2")))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("schemaVersion");
+        assertThatThrownBy(() -> events.onName("{"))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("JSON");
+        assertSnapshot("region_name='가람시' AND info_change_no=3 AND NOT is_name_conflict");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM outbox_event WHERE event_type='EV-STN-03'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        verifyNoInteractions(tenant);
     }
 
     @Test

@@ -6,61 +6,89 @@ import com.moduta.station.application.copy.ApplyTenantName;
 import com.moduta.station.application.copy.ApplyTenantSnapshot;
 import com.moduta.station.application.copy.ReconcileTenantSnapshot;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.annotation.Profile;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.messaging.converter.MessageConversionException;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-STN-12 지자체 상태·정보 변경 반영. 관할 지역의 변경만 처리한다. */
-@Slf4j
 @Component
 @Profile("!test")
 @RequiredArgsConstructor
 public class TenantChangeHandler {
+    public static final String STATUS_TOPIC = "central.tenant.status-changed";
+    public static final String NAME_TOPIC = "central.tenant.info-changed";
+
     private final JsonMapper json;
     private final DeploymentNames names;
     private final ApplyTenantSnapshot status;
     private final ApplyTenantName name;
     private final ReconcileTenantSnapshot reconcile;
 
-    @KafkaListener(topics = "central.tenant.status-changed", groupId = "#{@deploymentNames.consumerGroup()}")
+    @KafkaListener(
+            topics = STATUS_TOPIC,
+            groupId = "#{@deploymentNames.consumerGroup()}",
+            containerFactory = "tenantEventListenerFactory")
     public void onStatus(String message) {
-        JsonNode event = json.readTree(message);
-        if (!accepts(event, "EV-TNT-02")) {
-            return;
-        }
+        JsonNode payload = localPayload(message, "EV-TNT-02");
+        if (payload == null) return;
         try {
-            if (!status.execute(event.path("payload"), false)) {
+            if (!status.execute(payload, false).needsReconciliation()) {
                 return;
             }
         } catch (BusinessException e) {
-            log.warn("불완전한 지자체 상태 통지. 원본으로 대조합니다.");
+            // 사본을 복구했더라도 잘못된 통지 자체는 실패 토픽에 보존한다.
+            reconcile.execute(false);
+            throw new MessageConversionException("EV-TNT-02 지자체 상태 통지 필수값 누락 또는 모순", e);
         }
         // 적용 확정·등록 차단을 먼저 커밋한다. 원본을 기다리는 동안 등록을 다시 허용하지 않는다.
         reconcile.execute(false);
     }
 
-    @KafkaListener(topics = "central.tenant.info-changed", groupId = "#{@deploymentNames.consumerGroup()}")
+    @KafkaListener(
+            topics = NAME_TOPIC,
+            groupId = "#{@deploymentNames.consumerGroup()}",
+            containerFactory = "tenantEventListenerFactory")
     public void onName(String message) {
-        JsonNode event = json.readTree(message);
-        if (!accepts(event, "EV-TNT-03")) {
-            return;
-        }
+        JsonNode payload = localPayload(message, "EV-TNT-03");
+        if (payload == null) return;
         try {
-            name.execute(event.path("payload"), false);
+            name.execute(payload, false);
         } catch (BusinessException e) {
-            log.warn("불완전한 지자체 이름 통지. 일일 대조에서 원본을 확인합니다.");
+            throw new MessageConversionException("EV-TNT-03 지자체 이름 또는 정보 변경 번호 오류", e);
         }
     }
 
-    private boolean accepts(JsonNode event, String expectedType) {
+    /** 다른 지자체의 정상적인 봉투만 건너뛴다. 형식 오류는 재시도 없이 실패 토픽으로 보낸다. */
+    private @Nullable JsonNode localPayload(String message, String expectedType) {
+        JsonNode event;
+        try {
+            event = json.readTree(message);
+        } catch (JacksonException e) {
+            throw new MessageConversionException(expectedType + " 통지 JSON 형식 오류");
+        }
+        JsonNode region = event.path("tenantId");
+        if (!region.isString() || !region.asString().matches("[0-9]{3}")) {
+            throw new MessageConversionException(expectedType + " 봉투의 지자체 번호 오류");
+        }
         String tenantId = names.tenantId().orElseThrow().value();
-        JsonNode payloadTenant = event.path("payload").path("tenantId");
-        return event.path("schemaVersion").asInt(0) == 1
-                && expectedType.equals(event.path("eventType").asString(""))
-                && tenantId.equals(event.path("tenantId").asString(""))
-                && (payloadTenant.isMissingNode() || tenantId.equals(payloadTenant.asString("")));
+        if (!tenantId.equals(region.asString())) return null;
+        JsonNode version = event.path("schemaVersion");
+        if (!version.isIntegralNumber() || !version.canConvertToInt() || version.asInt() != 1) {
+            throw new MessageConversionException(expectedType + " 지원하지 않는 schemaVersion");
+        }
+        if (!expectedType.equals(event.path("eventType").asString(""))) {
+            throw new MessageConversionException(expectedType + " 토픽과 이벤트 종류 불일치");
+        }
+        JsonNode payload = event.path("payload");
+        JsonNode payloadTenant = payload.path("tenantId");
+        if (!payloadTenant.isString() || !tenantId.equals(payloadTenant.asString())) {
+            throw new MessageConversionException(expectedType + " 본문의 지자체 번호 누락 또는 불일치");
+        }
+        return payload;
     }
 }

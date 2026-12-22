@@ -4,6 +4,7 @@ import static com.moduta.common.core.testing.TestNumbers.SEOUL;
 import static com.moduta.common.core.user.UserRole.TENANT_GENERAL;
 import static com.moduta.common.core.user.UserRole.TENANT_MASTER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -20,6 +21,9 @@ import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.station.application.copy.ApplyTenantSnapshot;
 import com.moduta.station.application.port.TenantQuery;
 import com.moduta.station.domain.StationErrorCode;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -30,12 +34,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -45,6 +53,15 @@ import tools.jackson.databind.node.ObjectNode;
 @SpringBootTest
 @AutoConfigureMockMvc
 class AdminStationWriteIntegrationTest {
+    @TestConfiguration(proxyBeanMethods = false)
+    static class SaveTime {
+        @Bean
+        @Primary
+        Clock stationSaveClock() {
+            return Clock.fixed(Instant.parse("2026-12-19T11:29:59.500+09:00"), ZoneOffset.ofHours(9));
+        }
+    }
+
     private static final String BASE = "/admin/station/stations";
     private static final String ADMIN = "0193d4e7-1da0-7fa4-a501-f4c7b1632010";
     private static final String KEY = "0193d4e7-1da0-7fa4-a501-f4c7b1632005";
@@ -236,10 +253,34 @@ class AdminStationWriteIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-STN-03 원본 확인 후 잠금 획득 시 종료 시각에 도달하면 등록을 차단한다")
+    void refusesApprovalExpiredWhileWaitingForLock() throws Exception {
+        var source = endingTenant(true).put("checkedAt", "2026-12-19T11:29:59+09:00");
+        ((ObjectNode) source.path("reservation")).put("effectiveAt", "2026-12-19T11:29:59.500+09:00");
+        when(tenant.status(null)).thenReturn(source);
+        register(REGISTRATION)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STN_REGISTRATION_BLOCKED"));
+        assertNoRegistration();
+    }
+
+    @Test
     @DisplayName("F-STN-03 종료 예정 시각 직전까지는 원본의 등록 허용을 따른다")
     void acceptsBeforeScheduledEnd() throws Exception {
         var source = endingTenant(true).put("checkedAt", "2026-12-19T11:29:59+09:00");
         when(tenant.status(null)).thenReturn(source);
+        assertSingleChange(registeredId(), 1, "WAIT_INSTALL");
+    }
+
+    @Test
+    @DisplayName("F-STN-03·12 같은 종료 예약의 시각 표현과 저장 정밀도만 다르면 정상 등록한다")
+    void acceptsSameReservationAfterSnapshotRoundTrip() throws Exception {
+        var scheduled = endingTenant(true).put("checkedAt", "2026-12-19T11:29:59+09:00");
+        var reservation = (ObjectNode) scheduled.path("reservation");
+        reservation.put("effectiveAt", "2026-12-19T11:30:00.123456789+09:00");
+        snapshots.execute(scheduled, true);
+        reservation.put("effectiveAt", "2026-12-19T02:30:00.123456789Z");
+        when(tenant.status(null)).thenReturn(scheduled);
         assertSingleChange(registeredId(), 1, "WAIT_INSTALL");
     }
 
@@ -298,19 +339,61 @@ class AdminStationWriteIntegrationTest {
     }
 
     @Test
-    @DisplayName("F-STN-03 E3 지자체 미응답은 등록하지 않고 같은 키로 다시 요청하면 등록 가능 여부를 재확인한다")
+    @DisplayName("F-STN-03 E1·E3 지자체 조회 실패 후 같은 키로 본문을 바꾸면 거절하고 최초 본문만 재시도한다")
     void retriesAfterTenantFailure() throws Exception {
         when(tenant.status(null))
-                .thenThrow(new BusinessException(StationErrorCode.STN_TENANT_UNAVAILABLE))
+                .thenAnswer(call -> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                            .isFalse();
+                    throw new BusinessException(StationErrorCode.STN_TENANT_UNAVAILABLE);
+                })
                 .thenReturn(tenantStatus("ACTIVE", 3));
         register(REGISTRATION)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("STN_TENANT_UNAVAILABLE"));
-        assertThat(jdbc.sql("SELECT COUNT(*) FROM station").query(Integer.class).single())
-                .isZero();
-        assertNoChanges();
+        assertNoRegistration();
+        register(REGISTRATION.replace("가람로 12", "가람로 15"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STN_KEY_CONFLICT"));
+        verify(tenant).status(null);
+        assertNoRegistration();
         String id = registeredId();
+        assertThat(registeredId()).isEqualTo(id);
+        verify(tenant, times(2)).status(null);
         assertSingleChange(id, 1, "WAIT_INSTALL");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "reservationNo", "targetStatus", "effectiveAt", "flags"})
+    @DisplayName("F-STN-03·12 같은 최신 변경 번호의 종료 예정이 다르면 사본을 유지하고 등록을 보류한다")
+    void refusesConflictingReservation(String field) throws Exception {
+        var scheduled = endingTenant(true).put("checkedAt", "2026-12-19T11:29:59+09:00");
+        snapshots.execute(scheduled, true);
+        var before = jdbc.sql("SELECT to_jsonb(t)::text FROM tenant_snapshot t")
+                .query(String.class)
+                .single();
+        var source = scheduled.deepCopy();
+        var reservation = (ObjectNode) source.path("reservation");
+        switch (field) {
+            case "missing" -> source.putNull("reservation");
+            case "reservationNo" -> reservation.put("reservationNo", 3);
+            case "targetStatus" -> reservation.put("targetStatus", "PAUSED");
+            case "effectiveAt" -> reservation.put("effectiveAt", "2026-12-19T11:31:00+09:00");
+            case "flags" -> ((ObjectNode) reservation.path("flags")).put("isMapVisible", true);
+            default -> throw new AssertionError(field);
+        }
+        var cancelled = scheduled.deepCopy().put("latestChangeNo", 5).putNull("reservation");
+        when(tenant.status(null)).thenReturn(source).thenReturn(cancelled);
+
+        register(REGISTRATION)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("STN_TENANT_UNAVAILABLE"));
+        assertNoRegistration();
+        assertThat(jdbc.sql("SELECT to_jsonb(t)::text FROM tenant_snapshot t")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(before);
+        assertSingleChange(registeredId(), 1, "WAIT_INSTALL");
     }
 
     @Test
@@ -391,11 +474,13 @@ class AdminStationWriteIntegrationTest {
         assertNoChanges();
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(ints = {4, 6})
     @DisplayName("F-STN-02 E4 관할 MASTER는 운영 중지 적용 번호가 일치할 때 마지막 반납처를 긴급 중지할 수 있다")
-    void pausesLastReturnStationInEmergency() throws Exception {
+    void pausesLastReturnStationInEmergency(int latest) throws Exception {
         operatingStation();
-        JsonNode paused = tenantStatus("PAUSED", 4);
+        var paused = (ObjectNode) tenantStatus("PAUSED", 4);
+        paused.put("latestChangeNo", latest);
         snapshots.execute(paused, true);
         when(tenant.status(null)).thenReturn(paused);
         change(STATION, TENANT_MASTER, EMERGENCY)
@@ -416,6 +501,91 @@ class AdminStationWriteIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("STN_EMERGENCY_NOT_ALLOWED"));
         assertNoChanges();
+    }
+
+    @Test
+    @DisplayName("F-STN-02·12 재개 적용 5번보다 예약 6번이 먼저 오면 이전 중지 승인으로 마지막 반납처를 닫지 않는다")
+    void rejectsEmergencyDuringMissedResume() throws Exception {
+        operatingStation();
+        JsonNode paused = tenantStatus("PAUSED", 4);
+        snapshots.execute(paused, true);
+        var next = (ObjectNode) tenantStatus("ACTIVE", 5);
+        next.put("changeType", "SCHEDULE").put("changeNo", 6);
+        var reservation = (ObjectNode) endingTenant(false).path("reservation");
+        next.set("reservation", reservation.put("reservationNo", 6).put("effectiveAt", "2026-12-20T11:30:00+09:00"));
+        when(tenant.status(null)).thenAnswer(call -> {
+            assertThat(snapshots.execute(next, false).needsReconciliation()).isTrue();
+            return paused;
+        });
+
+        change(STATION, TENANT_MASTER, EMERGENCY)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STN_EMERGENCY_NOT_ALLOWED"));
+        assertThat(jdbc.sql("""
+                SELECT current_status='PAUSED' AND applied_no=4 AND latest_change_no=6 AND reservation_no=6
+                FROM tenant_snapshot
+                """).query(Boolean.class).single()).isTrue();
+        assertOperatingUnchanged();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"stationName\":\"동문\"", "\"status\":\"CLOSED\""})
+    @DisplayName("F-STN-02·12 사본이 없고 원본 조회가 실패하면 정보 변경과 폐쇄 모두 보류한다")
+    void blocksChangeWhenSnapshotCannotBeRestored(String field) throws Exception {
+        operatingStation();
+        jdbc.sql("DELETE FROM tenant_snapshot").update();
+        when(tenant.status(null)).thenThrow(new BusinessException(StationErrorCode.STN_TENANT_UNAVAILABLE));
+        change(STATION, TENANT_MASTER, """
+                {"expectedStationVersion":1,"reason":"현장 공사",%s}
+                """.formatted(field))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("STN_TENANT_UNAVAILABLE"));
+        verify(tenant).status(null);
+        assertOperatingUnchanged();
+    }
+
+    @Test
+    @DisplayName("F-STN-02·12 이름만 있는 사본은 잠금 전에 현재 상태를 복구하고 이후 일반 변경은 사본을 사용한다")
+    void restoresMissingStatusBeforeChange() throws Exception {
+        operatingStation();
+        jdbc.sql("DELETE FROM tenant_snapshot").update();
+        jdbc.sql("INSERT INTO tenant_snapshot(singleton_key, region_name, info_change_no) VALUES (1,'가람시',1)")
+                .update();
+        when(tenant.status(null)).thenAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                    .isFalse();
+            return tenantStatus("ACTIVE", 5);
+        });
+        change(STATION, TENANT_GENERAL, """
+                {"expectedStationVersion":1,"reason":"거치대 추가","rackCount":15}
+                """).andExpect(status().isOk());
+        change(STATION, TENANT_GENERAL, """
+                {"expectedStationVersion":2,"reason":"거치대 확인","rackCount":15}
+                """).andExpect(status().isOk());
+        verify(tenant).status(null);
+        assertThat(jdbc.sql(
+                                "SELECT region_name='가람시' AND current_status='ACTIVE' AND applied_no=5 FROM tenant_snapshot")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+        assertSingleChange(STATION, 2, "OPERATING");
+    }
+
+    @Test
+    @DisplayName("F-STN-02·12 사본을 복구하며 지자체 종료가 확인되면 기존 대여소를 수정할 수 없다")
+    void rejectsChangeAfterRestoringEndedStatus() throws Exception {
+        operatingStation();
+        jdbc.sql("DELETE FROM tenant_snapshot").update();
+        var ended = (ObjectNode) tenantStatus("ENDED", 6);
+        ended.put("endedAt", "2026-12-19T11:00:04+09:00");
+        ((ObjectNode) ended.path("flags")).put("isAssetRegistrationAllowed", false);
+        when(tenant.status(null)).thenReturn(ended);
+        change(STATION, TENANT_GENERAL, """
+                {"expectedStationVersion":1,"reason":"안내판 정정","stationName":"동문"}
+                """)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STN_CHANGE_NOT_ALLOWED"));
+        assertOperatingUnchanged();
     }
 
     @Test
@@ -619,6 +789,25 @@ class AdminStationWriteIntegrationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo(state);
+    }
+
+    private void assertOperatingUnchanged() {
+        assertThat(jdbc.sql("""
+                SELECT status='OPERATING' AND station_version=1 AND station_name='가람역'
+                FROM station WHERE station_id=:id
+                """).param("id", STATION).query(Boolean.class).single())
+                .isTrue();
+        assertNoChanges();
+    }
+
+    private void assertNoRegistration() {
+        assertThat(jdbc.sql("SELECT count(*) FROM station").query(Integer.class).single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM station_inventory")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertNoChanges();
     }
 
     private void assertNoChanges() {

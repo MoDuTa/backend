@@ -61,6 +61,14 @@ class TenantSnapshotTest {
     }
 
     @Test
+    @DisplayName("F-STN-12 같은 최신 변경 번호와 예정으로 누락된 현재 상태만 원본에서 복구한다")
+    void sourceRestoresMissedApplyWithoutReplacingReservation() {
+        var missed = new TenantSnapshot(ACTIVE, 6, NEXT);
+        var source = new Change(PAUSED, 6, NEXT, Kind.SOURCE, null, null);
+        assertThat(missed.apply(source)).isEqualTo(new Decision(new TenantSnapshot(PAUSED, 6, NEXT), true, false));
+    }
+
+    @Test
     @DisplayName("F-STN-12 E2 최초 예정은 원본을 먼저 대조하고, 적용 누락이 있어도 종료는 즉시 확정한다")
     void endIsIrreversible() {
         var empty = new TenantSnapshot(null, 0, null);

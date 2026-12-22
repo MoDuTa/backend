@@ -22,6 +22,13 @@ public class TenantSnapshotRepository {
                 .update();
     }
 
+    public boolean hasCurrentStatus() {
+        return jdbc.sql(
+                        "SELECT EXISTS (SELECT 1 FROM tenant_snapshot WHERE singleton_key = 1 AND current_status IS NOT NULL)")
+                .query(Boolean.class)
+                .single();
+    }
+
     public TenantSnapshot lockStatus() {
         ensureRow();
         return jdbc.sql("""

@@ -7,6 +7,7 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.station.application.station.dto.ChangeStationCommand;
 import com.moduta.station.application.station.dto.GetAdminStationResult;
+import com.moduta.station.domain.copy.TenantSnapshot.Change;
 import com.moduta.station.domain.station.Station;
 import com.moduta.station.domain.station.StationIds;
 import com.moduta.station.domain.station.StationInfo;
@@ -35,25 +36,27 @@ public class ChangeStation {
         if (!StationIds.isLocal(id, names.tenantId().orElseThrow().value()))
             throw new BusinessException(STN_STATION_NOT_FOUND);
         validate(change);
-        Long pausedNo = null;
+        Change emergency;
         if (Boolean.TRUE.equals(change.getEmergencyPause())) {
             if (role != UserRole.TENANT_MASTER) throw new BusinessException(STN_FORBIDDEN);
-            pausedNo = guard.emergency();
+            emergency = guard.emergency();
+        } else {
+            guard.restoreMissingStatus();
+            emergency = null;
         }
-        Long checked = pausedNo;
-        return Objects.requireNonNull(transaction.execute(tx -> save(id, change, actor, checked)));
+        return Objects.requireNonNull(transaction.execute(tx -> save(id, change, actor, emergency)));
     }
 
-    private GetAdminStationResult save(String id, ChangeStationCommand c, String actor, @Nullable Long pausedNo) {
+    private GetAdminStationResult save(String id, ChangeStationCommand c, String actor, @Nullable Change emergency) {
         // 같은 지역에서 두 관리자가 각각 다른 마지막 지점을 닫는 경우도 한 건씩 판정한다.
-        guard.lockForChange(pausedNo);
+        guard.lockForChange(emergency);
         Station station = stations.lock(id).orElseThrow(() -> new BusinessException(STN_STATION_NOT_FOUND));
         long version = Objects.requireNonNull(c.getExpectedStationVersion());
         station.checkVersion(version);
         var before = StationChangeLog.State.of(station);
         String status = c.getStatus();
         if (status != null) {
-            station.transition(status, writes.otherReturnStation(id), pausedNo != null);
+            station.transition(status, writes.otherReturnStation(id), emergency != null);
         } else {
             StationInfo info = merge(c, station.getInfo());
             station.correct(info);
@@ -67,7 +70,7 @@ public class ChangeStation {
                     actor,
                     Objects.requireNonNull(c.getReason()),
                     Boolean.TRUE.equals(c.getConfirmedSameSite()),
-                    pausedNo);
+                    emergency == null ? null : emergency.current().appliedNo());
         }
         return detail.execute(id);
     }

@@ -13,6 +13,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.JsonNode;
 
 /** F-STN-12 지자체 상태·정보 변경 반영. 변경이 확정되면 대조 요청에 앞서 등록을 차단한다. */
@@ -22,10 +24,18 @@ import tools.jackson.databind.JsonNode;
 public class ApplyTenantSnapshot {
     private final TenantSnapshotRepository snapshots;
     private final DeploymentNames names;
+    private volatile boolean reconciledStatus;
+
+    public record Result(Change change, boolean needsReconciliation) {}
+
+    /** 이전 실행에서 남은 사본만으로는 이 인스턴스의 시작 대조를 대신할 수 없다. */
+    public boolean hasReconciledStatus() {
+        return reconciledStatus;
+    }
 
     /** API-TNT-29 원본 또는 EV-TNT-02를 반영하고 누락이 의심되면 커밋 뒤 원본을 확인하도록 알린다. */
     @Transactional
-    public boolean execute(JsonNode data, boolean fromSource) {
+    public Result execute(JsonNode data, boolean fromSource) {
         if (!names.tenantId().orElseThrow().value().equals(data.path("tenantId").asString(""))) {
             throw new BusinessException(STN_TENANT_UNAVAILABLE);
         }
@@ -40,6 +50,14 @@ public class ApplyTenantSnapshot {
             }
             snapshots.saveStatus(decision.snapshot());
         }
-        return decision.needsReconciliation();
+        if (fromSource && !reconciledStatus && decision.snapshot().matchesSource(change)) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    reconciledStatus = true;
+                }
+            });
+        }
+        return new Result(change, decision.needsReconciliation());
     }
 }
