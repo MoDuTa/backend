@@ -11,6 +11,8 @@ dependencies {
 }
 
 tasks.withType<Test>().configureEach {
+    // 개발자 컴퓨터의 접속 주소나 지자체 번호를 받지 않는다. 시험이 다른 DB에 붙거나 컴퓨터마다 결과가 달라지지 않게 한다
+    environment = environment.filterKeys { !it.startsWith("SPRING_") && !it.startsWith("MODUTA_") }
     testLogging {
         events("failed")
         exceptionFormat = TestExceptionFormat.FULL

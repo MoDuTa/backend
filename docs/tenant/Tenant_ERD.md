@@ -564,7 +564,7 @@ D-TNT-35 · D-TNT-49
 |---|---|---|---|---|---|
 | `check_id` PK | bigint | N | IDENTITY | 검증 착수 시 발급한 내부 순번 | 12·15 |
 | `tenant_id` FK | varchar(3) | N | 없음 | 원래 지역 | 12·15 |
-| `job_id` FK | varchar(40) | Y | 없음 | 철거 작업 생성 후 연결 | 12·15 |
+| `job_id` FK | varchar(40) | Y | 없음 | 철거 작업 생성 후 같은 트랜잭션에서 연결 | 12·15 |
 | `check_type` | varchar(32) | N | 없음 | 검증 영역 | 12·15 |
 | `target_key` | text | N | 없음 | 마감 업무 MILEAGE·RENTAL·FIELD_OPS, 이관 결과는 종료 건·기관·이관·서비스·업무별 키, 그 외 서비스 또는 인스턴스 | 12·15 |
 | `end_applied_no` FK | bigint | Y | 없음 | 실제 종료 적용 번호 | 12 |

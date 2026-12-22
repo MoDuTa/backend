@@ -115,7 +115,7 @@ class DatabaseAccountTest {
     @Test
     @DisplayName("설계 4.4 Flyway 전용 실행에 접속 주소가 없으면 예외로 끝난다")
     void migrationOnlyRunWithoutUrl() {
-        // 개발자 환경에 SPRING_FLYWAY_URL이 있어도 그 DB를 바꾸지 않게 틀린 비밀번호를 넣는다
+        // 빌드가 SPRING_FLYWAY_URL을 지우지만, IDE에서 바로 돌려도 그 DB를 바꾸지 않게 틀린 비밀번호를 넣는다
         assertThatThrownBy(() -> MigrationApplication.main(new String[] {
                     "--moduta.service-name=station",
                     "--moduta.scope=REGION",
