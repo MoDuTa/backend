@@ -73,6 +73,7 @@ CREATE TABLE purchase_order (
     requested_at                        timestamptz NOT NULL,
     paid_at                             timestamptz,
     closed_at                           timestamptz,
+    cancel_reason                       varchar(30),
     check_count                         integer DEFAULT 0 NOT NULL,
     next_check_at                       timestamptz,
     ops_alerted_at                      timestamptz,
@@ -100,6 +101,7 @@ COMMENT ON COLUMN purchase_order.is_delay_guided IS '시민에게 ''확인 중''
 COMMENT ON COLUMN purchase_order.requested_at IS '요청 시각. 확인을 시작하는 5분의 기준 [F-BIL-02·21]';
 COMMENT ON COLUMN purchase_order.paid_at IS '결제 성공 시각(payment의 결제 종료 시각). 환불 신청 기한의 기준 [F-BIL-18]';
 COMMENT ON COLUMN purchase_order.closed_at IS '완료 또는 취소로 끝난 시각 [F-BIL-02·18·21]';
+COMMENT ON COLUMN purchase_order.cancel_reason IS '취소 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 취소된 주문만 있음 [F-BIL-02·18·21]';
 COMMENT ON COLUMN purchase_order.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
 COMMENT ON COLUMN purchase_order.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
 COMMENT ON COLUMN purchase_order.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
@@ -735,7 +737,7 @@ CREATE TABLE policy_copy (
 COMMENT ON TABLE policy_copy IS '지자체 정책 버전 하나의 환불 기준과 시행 시각';
 COMMENT ON COLUMN policy_copy.tenant_id IS '지자체 번호 [F-BIL-01·02·14]';
 COMMENT ON COLUMN policy_copy.policy_version IS '지자체 정책 버전. policy의 값 [F-BIL-01·02·14]';
-COMMENT ON COLUMN policy_copy.change_seq IS '이 버전을 받은 변경 순서 [F-BIL-01·02·14]';
+COMMENT ON COLUMN policy_copy.change_seq IS '이 버전을 마지막으로 받은 변경 순서. 시행 중인 버전의 값을 F-BIL-01이 돌려주고 F-BIL-02가 비교함(D-BIL-19) [F-BIL-01·02·14]';
 COMMENT ON COLUMN policy_copy.effective_at IS '시행 시각. 지난 것 가운데 가장 늦은 버전이 현재 버전(같으면 변경 순서가 큰 것) [F-BIL-01·02·14]';
 COMMENT ON COLUMN policy_copy.refund_window_days IS '미사용 환불 신청 기한(일). 지자체의 첫 기본 정책은 환불 기준이 비어 옴(Policy F-POL-11). 비어 있는 버전에는 판매 상품이 없음 [F-BIL-01·02·04·14]';
 COMMENT ON COLUMN policy_copy.partial_refund IS '사용 후 부분환불 방식. 환불 신청 기한과 함께 비어 옴 [F-BIL-01·02·04·14]';
@@ -780,7 +782,7 @@ CREATE TABLE policy_sync (
 );
 COMMENT ON TABLE policy_sync IS '지자체별로 마지막에 반영한 정책 변경 순서';
 COMMENT ON COLUMN policy_sync.tenant_id IS '지자체 번호 [F-BIL-01·02·14]';
-COMMENT ON COLUMN policy_sync.last_change_seq IS '마지막으로 반영한 변경 순서. 등록과 예약 취소 모두 이 값보다 클 때만 반영. F-BIL-01이 돌려주는 값 [F-BIL-01·02·14]';
+COMMENT ON COLUMN policy_sync.last_change_seq IS '마지막으로 반영한 변경 순서. 등록과 예약 취소 모두 이 값보다 클 때만 반영 [F-BIL-14]';
 COMMENT ON COLUMN policy_sync.synced_at IS '이벤트나 대조로 마지막에 맞춘 시각 [F-BIL-14]';
 COMMENT ON COLUMN policy_sync.retry_at IS 'policy가 응답하지 않아 복구를 다시 시도할 시각 [F-BIL-14]';
 COMMENT ON COLUMN policy_sync.created_at IS '생성 시각';
@@ -833,6 +835,10 @@ ALTER TABLE purchase_order
     ADD CONSTRAINT ck_order_closed CHECK (
         (status = 'PENDING') = (closed_at IS NULL)
     );  -- 결제 대기일 때만 종료 시각이 빔
+ALTER TABLE purchase_order
+    ADD CONSTRAINT ck_order_cancel CHECK (
+        (status = 'CANCELED') = (cancel_reason IS NOT NULL) AND (cancel_reason IS NULL OR cancel_reason IN ('PAYMENT_CREATE_REJECTED','PAYMENT_NOT_COMPLETED'))
+    );  -- 취소된 주문에만 정해진 사유가 있음 (D-BIL-57)
 ALTER TABLE purchase_order
     ADD CONSTRAINT ck_order_paid CHECK (
         paid_at IS NULL OR status = 'COMPLETED'

@@ -1,7 +1,7 @@
 # 청구(billing) 서비스 ERD
 
 - 서비스와 담당 · billing(청구) / 규성
-- 기준 · [청구 기능명세서](./Billing_기능명세서.md) `50c4f14`에 D-BIL-49~55를 더한 것 · F-BIL-01~23, D-BIL-01~55
+- 기준 · [청구 기능명세서](./Billing_기능명세서.md) `50c4f14`에 D-BIL-49~55·57을 더한 것 · F-BIL-01~23, D-BIL-01~55·57
 - 배포와 소유 범위 · 중앙 / 스키마 `central_billing` / DB 계정 `central_billing_app`
 - 실행용 정의 · [Billing_ERD.sql](./Billing_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -290,6 +290,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `requested_at` | timestamptz | N | 없음 | 요청 시각. 확인을 시작하는 5분의 기준 | F-BIL-02·21 |
 | `paid_at` | timestamptz | Y | 없음 | 결제 성공 시각(payment의 결제 종료 시각). 환불 신청 기한의 기준 | F-BIL-18 |
 | `closed_at` | timestamptz | Y | 없음 | 완료 또는 취소로 끝난 시각 | F-BIL-02·18·21 |
+| `cancel_reason` | varchar(30) | Y | 없음 | 취소 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 취소된 주문만 있음 | F-BIL-02·18·21 |
 | `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
 | `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
@@ -306,6 +307,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_order_terms` | `price >= 0 AND ride_minutes > 0 AND valid_days > 0 AND refund_window_days >= 0 AND partial_refund IN ('NONE','PRORATED')` | 상품 조건과 환불 기준의 범위 | R-BIL-04 |
 | CHECK | `ck_order_status` | `status IN ('PENDING','COMPLETED','CANCELED')` | 허용된 상태만 저장 | 0.3 |
 | CHECK | `ck_order_closed` | `(status = 'PENDING') = (closed_at IS NULL)` | 결제 대기일 때만 종료 시각이 빔 | 0.3 |
+| CHECK | `ck_order_cancel` | `(status = 'CANCELED') = (cancel_reason IS NOT NULL) AND (cancel_reason IS NULL OR cancel_reason IN ('PAYMENT_CREATE_REJECTED','PAYMENT_NOT_COMPLETED'))` | 취소된 주문에만 정해진 사유가 있음 | D-BIL-57 |
 | CHECK | `ck_order_paid` | `paid_at IS NULL OR status = 'COMPLETED'` | 결제 성공 시각은 완료 주문에만 있음 | D-BIL-09 |
 | INDEX | `ix_order_user` | `(user_id, requested_at DESC)` | 회원의 주문 조회 | F-BIL-08 |
 | INDEX | `ix_order_tenant_user` | `(tenant_id, user_id)` | 그 지자체에서 이용권을 산 적이 있는 회원 찾기 | D-BIL-08 |
@@ -320,6 +322,8 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `status` | PENDING | 결제 대기 | 0.3 |
 | `status` | COMPLETED | 완료 | 0.3 |
 | `status` | CANCELED | 취소 | 0.3 |
+| `cancel_reason` | PAYMENT_CREATE_REJECTED | 결제 생성이 명시적으로 거절됨 | D-BIL-57 |
+| `cancel_reason` | PAYMENT_NOT_COMPLETED | 결제 실패·취소·만료 | D-BIL-57 |
 | `partial_refund` | NONE | 사용 후 부분환불 안 함 | R-BIL-04 |
 | `partial_refund` | PRORATED | 남은 일수 비례 | R-BIL-04 |
 
@@ -1042,7 +1046,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 |---|---|---|---|---|---|
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-BIL-01·02·14 |
 | `policy_version` | varchar(40) | N | 없음 | 지자체 정책 버전. policy의 값 | F-BIL-01·02·14 |
-| `change_seq` | bigint | N | 없음 | 이 버전을 받은 변경 순서 | F-BIL-01·02·14 |
+| `change_seq` | bigint | N | 없음 | 이 버전을 마지막으로 받은 변경 순서. 시행 중인 버전의 값을 F-BIL-01이 돌려주고 F-BIL-02가 비교함(D-BIL-19) | F-BIL-01·02·14 |
 | `effective_at` | timestamptz | N | 없음 | 시행 시각. 지난 것 가운데 가장 늦은 버전이 현재 버전(같으면 변경 순서가 큰 것) | F-BIL-01·02·14 |
 | `refund_window_days` | integer | Y | 없음 | 미사용 환불 신청 기한(일). 지자체의 첫 기본 정책은 환불 기준이 비어 옴(Policy F-POL-11). 비어 있는 버전에는 판매 상품이 없음 | F-BIL-01·02·04·14 |
 | `partial_refund` | varchar(20) | Y | 없음 | 사용 후 부분환불 방식. 환불 신청 기한과 함께 비어 옴 | F-BIL-01·02·04·14 |
@@ -1084,7 +1088,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-BIL-01·02·14 |
-| `last_change_seq` | bigint | N | 없음 | 마지막으로 반영한 변경 순서. 등록과 예약 취소 모두 이 값보다 클 때만 반영. F-BIL-01이 돌려주는 값 | F-BIL-01·02·14 |
+| `last_change_seq` | bigint | N | 없음 | 마지막으로 반영한 변경 순서. 등록과 예약 취소 모두 이 값보다 클 때만 반영 | F-BIL-14 |
 | `synced_at` | timestamptz | N | 없음 | 이벤트나 대조로 마지막에 맞춘 시각 | F-BIL-14 |
 | `retry_at` | timestamptz | Y | 없음 | policy가 응답하지 않아 복구를 다시 시도할 시각 | F-BIL-14 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |

@@ -121,7 +121,7 @@
 | 200 | data.productId | string | N | 상품 번호 |
 | 200 | data.isPurchasable | boolean | N | 지금 구매할 수 있는지 |
 | 200 | data.blockReasons | string[] | N | 불가 사유 코드(1.2). 구매 가능이면 빈 배열 |
-| 200 | data.lastChangeSeq | integer | N | 그 지자체 상품 사본의 변경 순서. API-BIL-02의 `confirmedChangeSeq`에 그대로 넣음 |
+| 200 | data.changeSeq | integer | Y | 그 지자체에서 지금 시행 중인 정책 버전의 변경 순서(`policy_copy.change_seq`). API-BIL-02의 `confirmedChangeSeq`에 그대로 넣음. 시행 중인 버전이 없으면 null |
 | 200 | data.productName | string | Y | 상품 이름. 사본에 없는 상품이면 null |
 | 200 | data.price | integer | Y | 현재 가격(원). 0이면 무료 이용권 |
 | 200 | data.rideMinutes | integer | Y | 1회 이용 시간(분) |
@@ -147,7 +147,7 @@ Authorization: Bearer <access-token>
     "productId": "PASS_30D",
     "isPurchasable": true,
     "blockReasons": [],
-    "lastChangeSeq": 12,
+    "changeSeq": 12,
     "productName": "30일권",
     "price": 30000,
     "rideMinutes": 60,
@@ -163,10 +163,11 @@ Authorization: Bearer <access-token>
 
 ### 2.2 API-BIL-02 이용권 구매 요청
 
-- POST `/me/billing/orders` · F-BIL-02 이용권 구매 및 발급 · D-BIL-01·03·04·19·22·24·38
+- POST `/me/billing/orders` · F-BIL-02 이용권 구매 및 발급 · D-BIL-01·03·04·19·22·24·38·57
 - 시민 본인, 일반 세션. 회원 행을 잡고 자격을 다시 확인한 뒤 구매 주문을 결제 대기로 먼저 저장하고, 구매 주문 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다. 앱은 받은 `paymentId`로 payment에 승인을 요청합니다. 최종 결과는 EV-PAY-01로 반영되고 API-BIL-10에서 확인합니다.
 - 같은 `Idempotency-Key`와 같은 입력이면 원 주문의 지금 상태를 200으로 답합니다(F-BIL-02 A1). 결제 번호를 아직 받지 못한 주문이면 같은 주문 번호로 결제 생성을 다시 부릅니다. 취소된 주문 뒤에 다시 사려면 새 키를 씁니다.
-- 조건 변경(F-BIL-02 E1의 뒷부분)은 새 조건을 돌려줘야 하므로 오류가 아니라 200 응답의 `result = TERMS_CHANGED`로 답합니다. 결제 생성 거절(E2)과 응답 미확인(E3)도 주문이 남으므로 응답의 상태값으로 답합니다.
+- 조건 변경(F-BIL-02 E1의 뒷부분)은 새 조건을 돌려줘야 하므로 오류가 아니라 200 응답의 `result = TERMS_CHANGED`로 답합니다. `confirmedChangeSeq`가 지금 시행 중인 정책 버전의 `changeSeq`와 다르면 그 상품의 조건이 그대로여도 이렇게 답합니다. 앱은 `currentTerms`를 보여 주고 확인받은 뒤 새 `changeSeq`로 다시 요청합니다(D-BIL-19). 주문이 남지 않으므로 같은 `Idempotency-Key`를 써도 됩니다.
+- 상품 확인 순서: 시행 중인 버전이 없거나 그 버전에 상품이 없으면 409 `BIL_PRODUCT_NOT_AVAILABLE` → 변경 순서가 다르면 `TERMS_CHANGED`(판매 중지된 상품이면 `currentTerms.isOnSale = false`) → 변경 순서가 같고 판매 중지면 409 `BIL_PRODUCT_NOT_AVAILABLE`. 결제 생성 거절(E2)과 응답 미확인(E3)도 주문이 남으므로 응답의 상태값으로 답합니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -184,13 +185,13 @@ Authorization: Bearer <access-token>
 | 201·200 | data.paymentId | string | Y | 결제 번호. 무료 이용권과 결제 생성 응답을 받지 못한 주문은 null |
 | 201·200 | data.isDelayGuided | boolean | Y | 결제 생성 응답을 확인하지 못해 확인 중으로 안내하는지. true면 앱은 API-BIL-10으로 결제 번호를 다시 확인 |
 | 201·200 | data.passId | string | Y | 발급된 이용권 번호. 완료된 주문만 |
-| 201·200 | data.cancelReason | string | Y | 취소 사유. `PAYMENT_CREATE_REJECTED` 결제 생성 거절, `PAYMENT_NOT_COMPLETED` 결제 실패·취소·만료 |
-| 200 | data.lastChangeSeq | integer | Y | `TERMS_CHANGED`일 때 새 변경 순서 |
+| 201·200 | data.cancelReason | string | Y | 취소 사유. `PAYMENT_CREATE_REJECTED` 결제 생성 거절, `PAYMENT_NOT_COMPLETED` 결제 실패·취소·만료. 취소된 주문만(`purchase_order.cancel_reason`, D-BIL-57) |
+| 200 | data.changeSeq | integer | Y | `TERMS_CHANGED`일 때 지금 시행 중인 정책 버전의 변경 순서 |
 | 200 | data.currentTerms | object | Y | `TERMS_CHANGED`일 때 지금 조건. `price`, `rideMinutes`, `validDays`, `refundWindowDays`, `partialRefund`, `isOnSale` |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 200 | — | 시민이 확인한 뒤 그 상품의 상품 조건·환불 기준이 바뀜. `result = TERMS_CHANGED` | F-BIL-02 E1 |
+| 200 | — | 시민이 확인한 뒤 시행 중인 정책 버전의 변경 순서가 달라짐. `result = TERMS_CHANGED` | F-BIL-02 E1 |
 | 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 | F-BIL-02 E1 |
 | 409 | BIL_ARREARS_RESTRICTED | 전국 미납으로 제한 중 | F-BIL-02 E1 |
 | 409 | BIL_PASS_ALREADY_OWNED | 같은 지자체에 만료 전 발급 이용권이나 환불 중 이용권이 있음 | F-BIL-02 E1 |
@@ -222,7 +223,7 @@ Content-Type: application/json
     "isDelayGuided": false,
     "passId": null,
     "cancelReason": null,
-    "lastChangeSeq": null,
+    "changeSeq": null,
     "currentTerms": null
   }
 }
@@ -1858,7 +1859,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 | 예외 흐름 | API | 응답 값 |
 |---|---|---|
 | F-BIL-01 E1 | API-BIL-01 | `isPurchasable = false`, `blockReasons` |
-| F-BIL-02 E1(조건 변경) | API-BIL-02 | `result = TERMS_CHANGED`, `currentTerms`, `lastChangeSeq` |
+| F-BIL-02 E1(조건 변경) | API-BIL-02 | `result = TERMS_CHANGED`, `currentTerms`, `changeSeq` |
 | F-BIL-02 E2 · E3 | API-BIL-02 | `status = CANCELED` + `cancelReason` · `status = PENDING` + `isDelayGuided = true` |
 | F-BIL-04 E2 · E3 | API-BIL-05 | `status = REJECTED` · `status = CHECKING` |
 | F-BIL-06 E3 · E4 | API-BIL-07 | `status = ENDED` + `endReason` · `status = CHECKING` + `isDelayGuided = true` |
