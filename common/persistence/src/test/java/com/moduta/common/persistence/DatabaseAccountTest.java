@@ -6,11 +6,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.moduta.common.testsupport.IntegrationTest;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -150,20 +150,27 @@ class DatabaseAccountTest {
     }
 
     @Test
-    @DisabledIfEnvironmentVariable(
-            named = "SPRING_FLYWAY_URL",
-            matches = ".+",
-            disabledReason = "Gradle은 이 변수를 지운다. IDE에서 바로 돌리면 주소가 없는 경우를 만들 수 없다")
-    @DisplayName("설계 4.4 Flyway 전용 실행에 접속 주소가 없으면 예외로 끝난다")
-    void migrationOnlyRunWithoutUrl() {
-        assertThatThrownBy(() -> MigrationApplication.main(new String[] {
-                    "--moduta.service-name=station",
-                    "--moduta.scope=REGION",
-                    "--moduta.tenant-id=002",
-                    "--spring.flyway.password=local"
-                }))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("SPRING_FLYWAY_URL");
+    @DisplayName("설계 4.4 Flyway 전용 실행에 접속 주소가 없으면 종료 코드가 0이 아니다")
+    void migrationOnlyRunWithoutUrl() throws IOException, InterruptedException {
+        // 개발자 컴퓨터에 SPRING_FLYWAY_URL이 있어도 주소가 없는 경우를 시험하도록 환경 변수를 지운 프로세스에서 돌린다.
+        // 그래도 다른 DB에 붙는 일이 없게 틀린 비밀번호를 넣는다
+        ProcessBuilder job = new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp",
+                        System.getProperty("java.class.path"),
+                        MigrationApplication.class.getName(),
+                        "--moduta.service-name=station",
+                        "--moduta.scope=REGION",
+                        "--moduta.tenant-id=002",
+                        "--spring.flyway.password=wrong-password")
+                .redirectErrorStream(true);
+        job.environment().keySet().removeIf(name -> name.startsWith("SPRING_") || name.startsWith("MODUTA_"));
+
+        Process process = job.start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        assertThat(process.waitFor()).as(output).isNotZero();
+        assertThat(output).contains("IllegalStateException", "SPRING_FLYWAY_URL");
     }
 
     @Test
