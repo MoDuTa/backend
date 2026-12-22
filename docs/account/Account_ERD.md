@@ -358,7 +358,7 @@ D-ACC-01 · D-ACC-02 · D-ACC-03 · D-ACC-05 · D-ACC-15 · D-ACC-26 · D-ACC-27
 | `is_change_required` | boolean | N | false | 최초 변경 필요 | 03·07·11·12·13·14·15·16·18 |
 | `temporary_expires_at` | timestamptz | Y | 없음 | 임시 비밀번호 만료 | 03·07·11·12·13·14·15·16·18 |
 | `stop_reason` | varchar(32) | Y | 없음 | 중지 구분 | 12·13·15·16·17·23·25·28 |
-| `joined_at` | timestamptz | Y | 없음 | 정상 가입 시각 | 01·02·08·09·24·26·29·30 |
+| `joined_at` | timestamptz | Y | 없음 | 정상 가입 시각. 첫 로그인으로 정상 전환할 때 계정 잠금 뒤 정한 확정 시각을 저장(D-ACC-80) | 01·02·08·09·24·26·29·30 |
 | `withdrawn_at` | timestamptz | Y | 없음 | 탈퇴 확정 시각 | 01·02·08·09·24·26·29·30 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
@@ -1060,7 +1060,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 
 **최초 완료 시각과 재확인**(D-ACC-78) · F-ACC-30 이관 회원 첫 로그인은 계정을 정상으로 바꾼 뒤, F-ACC-32 시민 전화번호 변경 A3은 소유자를 옮긴 뒤 같은 트랜잭션에서 해당 등록 건만 완료 처리한다. `guard_migration_login()`은 열린 등록 건의 소유자가 정상이고 보류가 없을 때만 최초 완료 기록을 받는다. 새 통지에는 번호와 시각이 모두 필요하다. 이전 버전에서 통지 번호만 남은 건은 완료 시각을 추정하지 않는다. 기록한 두 값은 재전송·재확인으로 바꾸지 않는다. 종료 후 파기할 때는 함께 비울 수 있다. API-ACC-62 이관 회원 등록 재확인은 해당 원천의 최초 요청(`original_request_id`가 없으면 자기 자신)에서 완료 시각을 읽는다. 아웃박스 보존 기간이나 동의 승인 시각에 의존하지 않는다.
 
-**건별 완료 기한**(D-ACC-80) · 계정 잠금 뒤 한 번 정한 확정 시각을 쓴다. 정상 전환과 넘겨받기 모두 `migration_scope`의 지자체·이관 번호로 기관을 찾아 `migration_agency.retention_until`과 비교한다. 확정 시각이 만료 시각과 같거나 늦은 미완료 건은 소유자 이전과 완료 처리 전에 만료로 닫는다. `guard_migration_login()`은 운영이 종료된 지역이나 기한에 도달한 건의 새 완료 기록을 거절한다. 만료 시각이 NULL이면 개시 전인 건만 허용한다. 계정 활성화에는 개시된 지역의 유효한 등록이 별도로 필요하다. 실제 완료 처리에 성공한 요청 번호만 해당 지역 아웃박스에 담는다.
+**건별 완료 기한**(D-ACC-80) · F-ACC-30 이관 회원 첫 로그인은 계정 잠금 뒤 `clock_timestamp()`를 한 번 읽어 정상 전환과 함께 `account.joined_at`에 저장한다. `guard_first_login_exit()`은 이 값이 없으면 거절하고, 이 시각까지 개시된 지역에 기한 내 등록 건이 하나 이상 있는지 확인한다. `guard_migration_login()`은 정상 전환 시 `first_login_completed_at`이 해당 가입 시각과 다르면 거절한다. 두 판정 모두 저장 시각을 다시 읽지 않는다. 정상 전환과 넘겨받기 모두 `migration_scope`의 지자체·이관 번호로 기관을 찾아 `migration_agency.retention_until`과 비교한다. 확정 시각이 만료 시각과 같거나 늦은 미완료 건은 소유자 이전과 완료 처리 전에 만료로 닫는다. `guard_migration_login()`은 운영이 종료된 지역이나 기한에 도달한 건의 새 완료 기록을 거절한다. 만료 시각이 NULL이면 개시 전인 건만 허용한다. 계정 활성화에는 개시된 지역의 유효한 등록이 별도로 필요하다. 실제 완료 처리에 성공한 요청 번호만 해당 지역 아웃박스에 담는다.
 
 **최초 종료 결과**(D-ACC-81) · API-ACC-93으로 함께 닫는 요청마다 `close_type`과 `closed_at`을 저장한다. `guard_migration_login()`은 새 종료에서 유형 누락을 막고 종료 뒤 두 값의 변경을 막는다. 계정 파기 시 회원 번호와 대조값을 비워도 재요청에는 이 두 값을 그대로 돌려준다. 기존에 유형 없이 종료한 건은 현재 계정 상태로 추정하지 않는다.
 
@@ -1068,7 +1068,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 
 **번호 분리와 계정 보호** · `guard_migration()`은 첫 로그인 전 계정을 잠가 등록 결과가 `CREATED` 또는 `LINKED`인 건의 `PHONE_INVALID` 보류를 허용한다. 번호 분리 시 모든 등록 건을 한 트랜잭션에서 보류하고 해제·종료 때 보류 사유와 시각을 함께 비운다. `guard_first_login_exit()`은 보류 중 정상 전환과 열린 이관 건이 남은 첫 로그인 전 계정 삭제를 막는다.
 
-**이관 건 넘겨받기**(F-ACC-32 시민 전화번호 변경 A3, D-ACC-72) · 확정한 건의 회원 번호와 원천의 소유 회원은 바꿀 수 없지만 `guard_migration()`이 한 경우만 연다. 옛 소유자가 첫 로그인 전(`FIRST_LOGIN`) 계정이고, 새 소유자가 정상(`ACTIVE`) 시민이며, 새 소유자의 `citizen_profile` 전화번호·본인 대조값과 각각의 키 버전이 그 원천의 `migration_match`와 같을 때다. 보류(`hold_reason`)가 걸린 건과 종료한 원천은 옮기지 못한다. 순서는 한 트랜잭션에서 ① 첫 로그인 전 계정의 번호를 비우고 ② 넘겨받는 계정에 새 번호와 본인 대조값을 저장한 뒤 ③ 만료된 건을 먼저 닫고 남은 원천의 `migration_source.account_id`를 옮기고 ④ 남은 `REGISTERED` 건의 `account_id`를 한 문장으로 옮기며(처음 건과 그것을 가리키는 건이 함께 바뀌어야 `fk_migration_request_original`을 지킴) ⑤ 종료 건은 파기 때처럼 회원 번호를 비우고 ⑥ 첫 로그인 전 계정의 `first_login_application`·`signup_proof`·`citizen_profile`·`account` 행을 지운다. 계정 요청은 원천이 이미 새 소유자로 옮겨졌을 때만 따라 옮길 수 있다. `first_result`·`final_result`와 대조값은 바꾸지 않는다. 닫는 계정을 나타내는 상태 값은 두지 않는다(첫 로그인 전 계정의 파기와 같게 행을 지움). EV-ACC-12는 옮긴 건이 있는 지자체마다 한 건을 넣고 `first_login_event_id`와 `first_login_completed_at`을 함께 채우며, 닫은 회원 번호는 이벤트의 `previousUserId`와 감사 기록에만 남긴다.
+**이관 건 넘겨받기**(F-ACC-32 시민 전화번호 변경 A3, D-ACC-72) · 확정한 건의 회원 번호와 원천의 소유 회원은 바꿀 수 없지만 `guard_migration()`이 한 경우만 연다. 옛 소유자가 첫 로그인 전(`FIRST_LOGIN`) 계정이고, 새 소유자가 정상(`ACTIVE`) 시민이며, 새 소유자의 `citizen_profile` 전화번호·본인 대조값과 각각의 키 버전이 그 원천의 `migration_match`와 같을 때다. 보류(`hold_reason`)가 걸린 건과 종료한 원천은 옮기지 못한다. 순서는 한 트랜잭션에서 ① 첫 로그인 전 계정의 번호를 비우고 ② 넘겨받는 계정에 새 번호와 본인 대조값을 저장한 뒤 ③ 만료된 건을 먼저 닫고 남은 원천의 `migration_source.account_id`를 옮기고 ④ 남은 `REGISTERED` 건의 `account_id`와 `first_login_event_id`·`first_login_completed_at`을 한 문장으로 갱신하며(처음 건과 그것을 가리키는 건이 함께 바뀌어야 `fk_migration_request_original`을 지킴) ⑤ 종료 건은 파기 때처럼 회원 번호를 비우고 ⑥ 첫 로그인 전 계정의 `first_login_application`·`signup_proof`·`citizen_profile`·`account` 행을 지운다. 계정 요청은 원천이 이미 새 소유자로 옮겨졌을 때만 따라 옮길 수 있다. `first_result`·`final_result`와 대조값은 바꾸지 않는다. 닫는 계정을 나타내는 상태 값은 두지 않는다(첫 로그인 전 계정의 파기와 같게 행을 지움). 소유자가 바뀌는 건은 정상 회원의 기존 가입 시각을 유지하고 넘겨받기 확정 시각으로 판정한다. F-ACC-33 시민 계정 복구도 같다. EV-ACC-12는 실제로 옮긴 건이 있는 지자체에만 ④의 번호와 시각으로 한 건씩 남긴다. 닫은 회원 번호는 이벤트의 `previousUserId`와 감사 기록에만 남긴다.
 
 **운영 종료 때의 종료**(F-ACC-23 P1 5단계, D-ACC-73) · 지자체 운영 종료 뒤 그 범위의 안내 명단 검증(`accept_guidance()`의 `VERIFIED`)을 마치면 첫 로그인 전(`FIRST_LOGIN`) 계정이 가진 열린 건을 `CLOSED`·`close_reason = 'TENANT_ENDED'`로 닫는다. `guard_migration()`은 등록된 건의 종료 시 해당 지자체·이관의 기관별 검증과 실제 종료 확정 번호를 대조한다. 계정을 잠근 상태에서 같은 지역의 다른 기관·이관까지 포함해 열린 건이 전혀 없는 첫 로그인 전 계정만 보관 만료 파기와 같은 방식으로 종료 건의 검사 번호·대조값·회원 번호를 비우고 계정을 지운다. `accept_guidance()`는 이 표시로 닫힌 건을 계정을 지운 뒤에도 연결이 확인된 번호로 세어, 이후 명단 버전의 검증이 막히지 않는다. 사유 없이 닫힌 건(탈퇴 확정·보관 만료)은 세지 않는다. `visible_migration_notice`는 계정이 남은 회원의 이 건만 안내에 보여 준다.
 

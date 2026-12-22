@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.moduta.common.testsupport.IntegrationTest;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -13,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @IntegrationTest
 @SpringBootTest
@@ -21,6 +23,9 @@ class MigrationRequestTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    TransactionTemplate transaction;
 
     @AfterEach
     void clearRegistrations() {
@@ -32,7 +37,7 @@ class MigrationRequestTest {
     @DisplayName("F-ACC-30 이관 회원 첫 로그인에서 대전의 유효한 등록이 서울의 만료 기한을 연장하지 않는다")
     void activationDoesNotCompleteExpiredRequests() {
         openRegions(true);
-        jdbc.sql("UPDATE account SET status = 'ACTIVE' WHERE account_id = 'pending'")
+        jdbc.sql("UPDATE account SET status = 'ACTIVE', joined_at = clock_timestamp() WHERE account_id = 'pending'")
                 .update();
 
         assertThat(complete("002")).isOne();
@@ -46,22 +51,92 @@ class MigrationRequestTest {
     }
 
     @Test
+    @DisplayName("F-ACC-30 이관 회원 첫 로그인 확정 직후 마지막 기한이 지나도 같은 시각으로 정상 전환과 완료를 판정한다")
+    void deadlinePassesAfterLockBeforeActivation() {
+        transaction.executeWithoutResult(status -> {
+            jdbc.sql("SELECT account_id FROM account WHERE account_id = 'pending' FOR UPDATE")
+                    .query(String.class)
+                    .single();
+            OffsetDateTime confirmed = jdbc.sql("SELECT clock_timestamp()")
+                    .query(OffsetDateTime.class)
+                    .single();
+            // 대전 한 건만 확정 시각에 유효하도록 기한을 고정한다. 대기나 시스템 시계 변경이 필요 없다.
+            setDeadline(confirmed.plusNanos(1_000));
+            assertThat(jdbc.sql(
+                                    "SELECT clock_timestamp() >= retention_until FROM migration_agency WHERE tenant_id = '002'")
+                            .query(Boolean.class)
+                            .single())
+                    .isTrue();
+
+            assertThat(activate(confirmed)).isOne();
+            assertThat(complete("002")).isOne();
+            assertThat(jdbc.sql("SELECT first_login_completed_at FROM migration_request WHERE tenant_id = '002'")
+                            .query(OffsetDateTime.class)
+                            .single())
+                    .isEqualTo(confirmed);
+        });
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 이관 회원 첫 로그인 확정 시각을 생략하면 정상 전환을 거절한다")
+    void activationRequiresDecisionTime() {
+        openRegions(false);
+        assertThatThrownBy(() -> jdbc.sql("UPDATE account SET status = 'ACTIVE' WHERE account_id = 'pending'")
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("missing first login decision time");
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 이관 회원 첫 로그인 확정 시각이 마지막 만료 시각과 같으면 정상 전환을 거절한다")
+    void cannotActivateAtDeadline() {
+        OffsetDateTime confirmed =
+                jdbc.sql("SELECT clock_timestamp()").query(OffsetDateTime.class).single();
+        setDeadline(confirmed);
+        assertThatThrownBy(() -> activate(confirmed))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("no eligible first login registration");
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 이관 회원 첫 로그인에서 정상 전환과 다른 완료 시각을 거절한다")
+    void cannotChangeDecisionTimeForCompletion() {
+        openRegions(false);
+        OffsetDateTime confirmed =
+                jdbc.sql("SELECT clock_timestamp()").query(OffsetDateTime.class).single();
+        assertThat(activate(confirmed)).isOne();
+        assertThatThrownBy(() ->
+                        jdbc.sql("""
+                        UPDATE migration_request SET first_login_event_id = gen_random_uuid(),
+                            first_login_completed_at = :other WHERE tenant_id = '002'
+                        """).param("other", confirmed.plusSeconds(1)).update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("first login time mismatch");
+    }
+
+    @Test
     @DisplayName("F-ACC-32 시민 전화번호 변경으로 넘겨받아도 만료 시각과 같은 시각에는 완료할 수 없다")
     void handoffChecksTheExactDeadline() {
         openRegions(true);
-        jdbc.sql("INSERT INTO account (account_id, role_code, status) VALUES ('member', 'CITIZEN', 'ACTIVE')")
-                .update();
+        jdbc.sql("""
+                        INSERT INTO account (account_id, role_code, status, joined_at)
+                        VALUES ('member', 'CITIZEN', 'ACTIVE', now() - interval '2 years')
+                        """).update();
         jdbc.sql("UPDATE citizen_profile SET account_id = 'member' WHERE account_id = 'pending'")
                 .update();
         jdbc.sql("UPDATE migration_source SET account_id = 'member' WHERE account_id = 'pending'")
                 .update();
-        jdbc.sql("UPDATE migration_request SET account_id = 'member' WHERE account_id = 'pending'")
-                .update();
-
-        assertThat(complete("002")).isOne();
+        assertThatThrownBy(() -> jdbc.sql("UPDATE migration_request SET account_id = 'member' WHERE tenant_id = '002'")
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("missing handoff completion");
+        assertThat(jdbc.sql("""
+                        UPDATE migration_request SET account_id = 'member', first_login_event_id = gen_random_uuid(),
+                            first_login_completed_at = clock_timestamp() WHERE tenant_id = '002'
+                        """).update()).isOne();
         assertThatThrownBy(() -> jdbc.sql("""
                         UPDATE migration_request
-                        SET first_login_event_id = gen_random_uuid(),
+                        SET account_id = 'member', first_login_event_id = gen_random_uuid(),
                             first_login_completed_at = (SELECT retention_until FROM migration_agency WHERE tenant_id = '001')
                         WHERE tenant_id = '001'
                         """).update())
@@ -118,16 +193,34 @@ class MigrationRequestTest {
                         UPDATE tenant_followup SET service_opened_at = now() -
                             CASE WHEN tenant_id = '001' AND :expired THEN interval '4 years' ELSE interval '1 year' END
                         """).param("expired", seoulExpired).update();
+        updateRetention();
+    }
+
+    private void updateRetention() {
         jdbc.sql("""
                         UPDATE migration_agency g SET retention_until = f.service_opened_at + interval '3 years'
                         FROM tenant_followup f WHERE f.tenant_id = g.tenant_id
                         """).update();
     }
 
+    private void setDeadline(OffsetDateTime deadline) {
+        jdbc.sql("""
+                        UPDATE tenant_followup SET service_opened_at = CAST(:deadline AS timestamptz) -
+                            CASE WHEN tenant_id = '001' THEN interval '4 years' ELSE interval '3 years' END
+                        """).param("deadline", deadline).update();
+        updateRetention();
+    }
+
+    private int activate(OffsetDateTime confirmed) {
+        return jdbc.sql("UPDATE account SET status = 'ACTIVE', joined_at = :confirmed WHERE account_id = 'pending'")
+                .param("confirmed", confirmed)
+                .update();
+    }
+
     private int complete(String tenantId) {
         return jdbc.sql("""
-                        UPDATE migration_request SET first_login_event_id = gen_random_uuid(), first_login_completed_at = now()
-                        WHERE tenant_id = :tenant
+                        UPDATE migration_request r SET first_login_event_id = gen_random_uuid(), first_login_completed_at = a.joined_at
+                        FROM account a WHERE r.account_id = a.account_id AND r.tenant_id = :tenant
                         """).param("tenant", tenantId).update();
     }
 

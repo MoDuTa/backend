@@ -66,7 +66,7 @@ COMMENT ON COLUMN account.record_no IS 'Redis 반영 순서, 로그아웃 뒤에
 COMMENT ON COLUMN account.is_change_required IS '최초 변경 필요';
 COMMENT ON COLUMN account.temporary_expires_at IS '임시 비밀번호 만료';
 COMMENT ON COLUMN account.stop_reason IS '중지 구분';
-COMMENT ON COLUMN account.joined_at IS '정상 가입 시각';
+COMMENT ON COLUMN account.joined_at IS '정상 가입 시각. 이관 첫 로그인은 계정 잠금 뒤 한 번 정한 확정 시각으로 허용 여부와 건별 완료를 판정한다(D-ACC-80)';
 COMMENT ON COLUMN account.withdrawn_at IS '탈퇴 확정 시각';
 COMMENT ON COLUMN account.created_at IS '생성 시각';
 COMMENT ON COLUMN account.updated_at IS '최종 변경 시각';
@@ -1465,6 +1465,10 @@ CREATE TRIGGER trg_request_owner BEFORE INSERT OR UPDATE ON migration_request FO
 
 -- D-ACC-78~81. 호출부도 계정 → 원천 → 요청 순으로 잠가 첫 로그인과 철회를 직렬화한다.
 CREATE FUNCTION guard_migration_login() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+DECLARE
+ owner_joined_at timestamptz;
+ handoff boolean := TG_OP='UPDATE' AND OLD.status='REGISTERED' AND NEW.status='REGISTERED'
+                    AND OLD.account_id IS DISTINCT FROM NEW.account_id;
 BEGIN
  IF TG_OP='UPDATE' AND OLD.status='CLOSED' THEN
    IF (NEW.close_type,NEW.closed_at) IS DISTINCT FROM (OLD.close_type,OLD.closed_at)
@@ -1485,14 +1489,21 @@ BEGIN
     (NEW.first_login_event_id,NEW.first_login_completed_at) IS DISTINCT FROM
     (OLD.first_login_event_id,OLD.first_login_completed_at)
  THEN RAISE EXCEPTION 'immutable first login' USING ERRCODE='23514'; END IF;
+ -- 넘겨받기는 기존 정상 계정의 가입 시각을 쓰지 않는다. 소유자와 완료 기록을 함께 바꾼다.
+ IF handoff AND NEW.first_login_event_id IS NULL THEN
+   RAISE EXCEPTION 'missing handoff completion' USING ERRCODE='23514';
+ END IF;
  IF NEW.first_login_event_id IS NOT NULL AND (TG_OP='INSERT' OR OLD.first_login_event_id IS NULL) THEN
    -- 기존 통지의 시각을 추정하지 않는다. 새 통지에는 두 값을 함께 기록한다.
    IF NEW.first_login_completed_at IS NULL THEN
      RAISE EXCEPTION 'missing first login completion time' USING ERRCODE='23514';
    END IF;
-   IF NEW.status<>'REGISTERED' OR NEW.hold_reason IS NOT NULL OR NOT EXISTS (
-      SELECT FROM account WHERE account_id=NEW.account_id AND status='ACTIVE' AND role_code='CITIZEN')
+   SELECT joined_at INTO owner_joined_at FROM account
+     WHERE account_id=NEW.account_id AND status='ACTIVE' AND role_code='CITIZEN';
+   IF NOT FOUND OR NEW.status<>'REGISTERED' OR NEW.hold_reason IS NOT NULL
    THEN RAISE EXCEPTION 'expected active migration owner' USING ERRCODE='23514'; END IF;
+   IF NOT handoff AND NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
+   THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
    -- 계정 활성화와 별개로 이 요청의 기관 기한을 확인한다. 개시 전에는 기한이 없다.
    PERFORM 1 FROM migration_scope s
      JOIN migration_agency g USING(tenant_id,legacy_org_id)
@@ -1530,14 +1541,17 @@ BEGIN
  IF NEW.status='ACTIVE' AND EXISTS (SELECT FROM migration_request WHERE account_id=OLD.account_id AND hold_reason IS NOT NULL) THEN
    RAISE EXCEPTION 'pending phone correction' USING ERRCODE='23514';
  END IF;
- -- D-ACC-79. 다른 지역에 개시 전인 건만 남았다면 해당 지역의 개시까지 기다린다.
+ -- D-ACC-80. 잠금 뒤 정한 가입 시각으로만 판정한다. 저장 시점에 기한을 다시 계산하지 않는다.
+ IF NEW.status='ACTIVE' AND NEW.joined_at IS NULL THEN
+   RAISE EXCEPTION 'missing first login decision time' USING ERRCODE='23514';
+ END IF;
  IF NEW.status='ACTIVE' AND NOT EXISTS (
    SELECT FROM migration_request r JOIN tenant_followup f USING(tenant_id)
    JOIN migration_scope s USING(tenant_id,migration_id)
    JOIN migration_agency g USING(tenant_id,legacy_org_id)
    WHERE r.account_id=OLD.account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
-     AND f.service_opened_at IS NOT NULL AND f.ended_at IS NULL
-     AND g.retention_until>clock_timestamp())
+     AND f.service_opened_at<=NEW.joined_at AND f.ended_at IS NULL
+     AND NEW.joined_at<g.retention_until)
  THEN RAISE EXCEPTION 'no eligible first login registration' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $$;
