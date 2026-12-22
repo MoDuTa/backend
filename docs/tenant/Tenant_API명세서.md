@@ -2432,7 +2432,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 | [EV-TNT-03](#ev-tnt-03) | 지자체 이름 등 기본 정보 변경 | `central.tenant.info-changed` | tenantId | policy, 지역 station, statistics, billing |
 | [EV-TNT-04](#ev-tnt-04) | 관리자 알림 요청 | `central.tenant.alert-requested` | causeId | notification |
 | [EV-TNT-05](#ev-tnt-05) | 지자체 MASTER 발급 가능(내부 채택 · 공통 설계 제안) | `central.tenant.master-issuable` | causeId | notification |
-| [EV-TNT-06](#ev-tnt-06)(안) | 지역 서비스 배포·철거 요청 | `central.tenant.deployment-requested` | tenantId | 인프라 |
+| [EV-TNT-06](#ev-tnt-06) | 지역 서비스 배포·철거 요청 | `central.tenant.deployment-requested` | tenantId | 인프라 |
 | [EV-COM-01](#ev-com-01) | 운영 경보 요청 | `central.tenant.ops-alert-requested` | causeId | notification(ROOT 운영 채널) |
 
 <a id="ev-tnt-01" name="ev-tnt-01"></a>
@@ -2801,7 +2801,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 
 <a id="ev-tnt-06" name="ev-tnt-06"></a>
 
-### 4.7 EV-TNT-06 지역 서비스 배포·철거 요청(번호는 안)
+### 4.7 EV-TNT-06 지역 서비스 배포·철거 요청
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
@@ -2898,7 +2898,7 @@ F-TNT-10 E2(policy의 처리)·E3(앱의 처리), F-TNT-11 E1~E3, F-TNT-12 E1~E3
 | [연동 시험] 하루 한 번 `firstActivatedAt`으로 빈 개시 시각만 복구하고 재개 시각으로 대체하지 않는지 검증(제공·복구 기준은 D-TNT-55 확정) | API-TNT-29, EV-TNT-02 | account, integration | 두 서비스의 사본 반영 때 |
 | [제안] 정책 정정본이 policy에 도달하기 전 준비 완료 보류, 동시 변경 시 원본 차수 대조 필요 여부. API-ITG-08의 기존 응답은 유지 | API-TNT-04·05·08·20·21, API-POL-17 | integration·공통 설계 | 전환 연동 시험 전 |
 | [인프라팀 협의 제안] ROOT 긴급 경보의 기본 채널 장애 판정·보조 채널 전환·중복 방지 | EV-COM-01 | notification·인프라팀 | 운영 전 |
-| 인프라 연동: EV-TNT-06의 번호 확정, 철거 요청의 발행 시점, 배포 중단 요청의 방식, 재배포 작업을 만드는 쪽. 요청을 아웃박스로 보내므로 `isDeploymentRequested`와 F-TNT-01 E2를 없앨지 | API-TNT-13, F-TNT-12·17·19, 4.7, 5장 | 한일, 인프라팀 | 인프라 연동 설계 때 |
+| 인프라 연동: 철거 요청의 발행 시점, 배포 중단 요청의 방식, 재배포 작업을 만드는 쪽. 요청을 아웃박스로 보내므로 `isDeploymentRequested`와 F-TNT-01 E2를 없앨지 | API-TNT-13, F-TNT-12·17·19, 4.7, 5장 | 한일, 인프라팀 | 인프라 연동 설계 때 |
 | 최소 대기 미달의 '가능한 첫 시각'을 `details.earliestEffectiveAt`으로 주는 것. 공통 규격 6장의 실패 응답에 없는 항목이다 | API-TNT-09·10·23·24·26·27 | 규성 | 이 문서 검토 때 |
 | [제안] 중앙 MASTER는 공문 근거를 남겨 양쪽 중지 예정을 교체·취소하고 지자체 MASTER는 소속 지역의 지자체 등록 건에 한정한다. 예약 번호와 기준 버전을 대조한다 | API-TNT-10·11·24·25 | 기획·운영 | 권한 확정 전 |
 | API-TNT-30이 중앙 호출자에게 종료 지역을 어디까지 담는지(안), station의 철거 번호를 가리는 기준(인프라 철거 완료 회신, 안) | API-TNT-30 | 한일, 인프라팀 | 기능명세서 5.2 확정 때 |
