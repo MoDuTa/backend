@@ -139,6 +139,39 @@ class CommonWebTest {
         }
 
         @Test
+        @DisplayName("설계 7.5 이름이 같은 중앙 rental과 지역 rental을 토큰으로 가린다")
+        void distinguishesRentalByToken() throws Exception {
+            mvc.perform(get("/internal/station/caller")
+                            .with(TrustedRequests.fromService(ServiceModule.RENTAL_CENTRAL)
+                                    .tenant(TestNumbers.SEOUL)))
+                    .andExpect(content().string("rental.central"));
+            mvc.perform(get("/internal/station/caller")
+                            .with(TrustedRequests.fromService(ServiceModule.RENTAL_REGIONAL, TestNumbers.SEOUL)))
+                    .andExpect(content().string("rental.region-001"));
+        }
+
+        @Test
+        @DisplayName("설계 4.10 토큰을 먼저 보고, 맞는 요청의 헤더 형식이 틀렸을 때만 400이다")
+        void checksTokenBeforeHeaderFormat() throws Exception {
+            mvc.perform(get("/station/log")
+                            .with(gateway()
+                                    .header(ModutaHeaders.INTERNAL_TOKEN, "wrong")
+                                    .header(ModutaHeaders.TENANT_ID, "1")))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(get("/station/log")
+                            .with(gateway()
+                                    .header(ModutaHeaders.INTERNAL_TOKEN, "wrong")
+                                    .header(ModutaHeaders.USER_ID, USER_ID)))
+                    .andExpect(status().isUnauthorized());
+            mvc.perform(get("/station/log").with(gateway().header(ModutaHeaders.TENANT_ID, "1")))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(get("/station/log").with(gateway().header(ModutaHeaders.USER_ID, USER_ID)))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(item("{\"name\":\"a\"}").with(integration().header(ModutaHeaders.TENANT_ID, "1")))
+                    .andExpect(status().isUnauthorized());
+        }
+
+        @Test
         @DisplayName("규격 3.2 지역 서비스는 다른 지자체로 온 요청과 지자체 번호가 없는 요청을 거절한다")
         void rejectsOtherTenant() throws Exception {
             mvc.perform(get("/station/log").with(TrustedRequests.fromGateway().tenant(TestNumbers.DAEJEON)))

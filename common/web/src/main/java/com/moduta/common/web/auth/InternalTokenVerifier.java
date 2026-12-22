@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +34,7 @@ final class InternalTokenVerifier implements DisposableBean {
         Path dir = properties.tokenHashesDir();
         Map<String, String> fixed = properties.tokenHashes();
         if (dir != null && fixed == null) {
-            hashes = read(dir);
+            hashes = read(dir, Map.of());
             long interval = properties.refreshInterval().toMillis();
             var unused =
                     refresher.scheduleWithFixedDelay(() -> refresh(dir), interval, interval, TimeUnit.MILLISECONDS);
@@ -48,7 +47,7 @@ final class InternalTokenVerifier implements DisposableBean {
         if (hashes.isEmpty()) {
             throw new IllegalStateException("내부 토큰 해시 목록이 비어 있습니다");
         }
-        log.info("내부 토큰 해시 목록을 읽었습니다: {}", hashes.keySet());
+        log.info("내부 토큰 해시 목록을 읽었습니다: {}", summary(hashes));
     }
 
     boolean matches(DeploymentNames caller, String token) {
@@ -62,12 +61,12 @@ final class InternalTokenVerifier implements DisposableBean {
 
     void refresh(Path dir) {
         try {
-            Map<String, List<String>> latest = read(dir);
+            Map<String, List<String>> latest = read(dir, hashes);
             if (latest.isEmpty()) {
                 log.warn("내부 토큰 해시 폴더가 비어 있어 앞서 읽은 목록을 계속 씁니다");
             } else if (!latest.equals(hashes)) {
                 hashes = latest;
-                // 토큰을 바꿀 때 모든 pod가 새 목록을 읽었는지 이 줄로 확인한다. 해시의 앞 8자리만 남긴다
+                // 토큰을 바꿀 때 모든 pod가 새 목록을 읽었는지, 옛 해시를 버렸는지 이 줄로 확인한다. 해시의 앞 8자리만 남긴다
                 log.info("내부 토큰 해시 목록이 바뀌어 다시 읽었습니다: {}", summary(latest));
             }
         } catch (RuntimeException e) {
@@ -80,34 +79,48 @@ final class InternalTokenVerifier implements DisposableBean {
         refresher.shutdownNow();
     }
 
-    private static Map<String, List<String>> read(Path dir) {
-        Map<String, String> values = new TreeMap<>();
+    /** 잘못된 파일 하나가 다른 서비스의 토큰 교체와 폐기를 막지 않게, 그 파일만 앞서 읽은 값을 쓴다. */
+    private static Map<String, List<String>> read(Path dir, Map<String, List<String>> previous) {
+        Map<String, List<String>> values = new TreeMap<>();
         try (Stream<Path> files = Files.list(dir)) {
             // Kubernetes가 만드는 ..data, ..2026_… 항목은 건너뛴다
             for (Path file : files.filter(f -> !f.getFileName().toString().startsWith("."))
                     .toList()) {
-                values.put(file.getFileName().toString(), Files.readString(file));
+                String address = file.getFileName().toString();
+                try {
+                    values.put(address, parse(address, Files.readString(file)));
+                } catch (IOException | IllegalStateException e) {
+                    List<String> last = previous.get(address);
+                    if (last != null) {
+                        values.put(address, last);
+                    }
+                    log.error(
+                            "내부 토큰 해시 파일을 읽지 못했습니다: {}. {}",
+                            address,
+                            last == null ? "이 서비스의 호출을 거절합니다" : "앞서 읽은 해시를 계속 씁니다",
+                            e);
+                }
             }
         } catch (IOException e) {
             throw new UncheckedIOException("내부 토큰 해시 폴더를 읽지 못했습니다: " + dir, e);
         }
-        return parse(values);
+        return values;
     }
 
     private static Map<String, List<String>> parse(Map<String, String> values) {
         Map<String, List<String>> parsed = new TreeMap<>();
-        values.forEach((address, value) -> {
-            List<String> list = Arrays.stream(value.strip().split("[\\s,]+"))
-                    .filter(hash -> !hash.isEmpty())
-                    .toList();
-            for (String hash : list) {
-                if (!hash.matches("[0-9a-f]{64}")) {
-                    throw new IllegalStateException(address + "의 내부 토큰 해시가 소문자 SHA-256 형식이 아닙니다");
-                }
-            }
-            parsed.put(address, list);
-        });
+        values.forEach((address, value) -> parsed.put(address, parse(address, value)));
         return parsed;
+    }
+
+    private static List<String> parse(String address, String value) {
+        List<String> list = List.of(value.strip().split("[\\s,]+"));
+        for (String hash : list) {
+            if (!hash.matches("[0-9a-f]{64}")) {
+                throw new IllegalStateException(address + "의 내부 토큰 해시가 비었거나 소문자 SHA-256 형식이 아닙니다");
+            }
+        }
+        return list;
     }
 
     private static Map<String, List<String>> summary(Map<String, List<String>> hashes) {

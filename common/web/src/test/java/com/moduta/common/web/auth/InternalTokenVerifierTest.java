@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 class InternalTokenVerifierTest {
 
     private static final DeploymentNames BILLING = DeploymentNames.central("billing");
+    private static final DeploymentNames TENANT = DeploymentNames.central("tenant");
 
     @TempDir
     Path dir;
@@ -71,6 +73,42 @@ class InternalTokenVerifierTest {
         Files.delete(dir.resolve("billing.central"));
         verifier.refresh(dir);
         assertThat(verifier.matches(BILLING, "old")).isTrue();
+        verifier.destroy();
+    }
+
+    @Test
+    @DisplayName("설계 7.5 파일 하나가 잘못되거나 비어도 나머지 서비스의 옛 해시는 버린다")
+    void refreshesOthersWhenOneFileIsBroken() throws Exception {
+        write("billing.central", hash("old"));
+        write("tenant.central", hash("t"));
+        InternalTokenVerifier verifier = verifier(Duration.ofHours(1));
+
+        for (String broken : List.of("해시가 아님", "\n")) {
+            write("tenant.central", broken);
+            write("billing.central", hash("new " + broken));
+            verifier.refresh(dir);
+
+            assertThat(verifier.matches(BILLING, "old")).isFalse();
+            assertThat(verifier.matches(BILLING, "new " + broken)).isTrue();
+            assertThat(verifier.matches(TENANT, "t")).isTrue();
+        }
+
+        Files.delete(dir.resolve("tenant.central"));
+        verifier.refresh(dir);
+        assertThat(verifier.matches(TENANT, "t")).isFalse();
+        verifier.destroy();
+    }
+
+    @Test
+    @DisplayName("설계 7.5 잘못된 파일이 있어도 그 서비스만 거절하고 뜬다")
+    void startsWithoutBrokenFile() throws Exception {
+        write("billing.central", hash("b"));
+        write("tenant.central", "해시가 아님");
+
+        InternalTokenVerifier verifier = verifier(Duration.ofHours(1));
+
+        assertThat(verifier.matches(BILLING, "b")).isTrue();
+        assertThat(verifier.matches(TENANT, "해시가 아님")).isFalse();
         verifier.destroy();
     }
 

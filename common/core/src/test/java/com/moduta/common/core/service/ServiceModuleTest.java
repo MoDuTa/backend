@@ -12,14 +12,12 @@ import org.junit.jupiter.api.Test;
 class ServiceModuleTest {
 
     @Test
-    @DisplayName("rental을 받는 쪽으로 가린다: 지역 rental이 받으면 중앙, 그 밖에는 지역이 부른 것이다")
-    void resolvesRentalByReceiver() {
-        assertThat(ServiceModule.ofCaller("rental", ServiceModule.RENTAL_REGIONAL))
-                .contains(ServiceModule.RENTAL_CENTRAL);
-        assertThat(ServiceModule.ofCaller("rental", ServiceModule.RENTAL_CENTRAL))
-                .contains(ServiceModule.RENTAL_REGIONAL);
-        assertThat(ServiceModule.ofCaller("rental", ServiceModule.BIKE)).contains(ServiceModule.RENTAL_REGIONAL);
-        assertThat(ServiceModule.ofCaller("unknown", ServiceModule.BIKE)).isEmpty();
+    @DisplayName("설계 7.5 rental이라는 이름은 중앙과 지역 두 모듈이 함께 쓴다")
+    void findsModulesByServiceName() {
+        assertThat(ServiceModule.named("rental"))
+                .containsExactly(ServiceModule.RENTAL_CENTRAL, ServiceModule.RENTAL_REGIONAL);
+        assertThat(ServiceModule.named("bike")).containsExactly(ServiceModule.BIKE);
+        assertThat(ServiceModule.named("unknown")).isEmpty();
     }
 
     @Test
