@@ -1086,7 +1086,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | UNIQUE | `uq_report_decision` | `(decision_id) WHERE decision_id IS NOT NULL` | 같은 결정은 한 번만 반영 | D-RNT-119 |
 | CHECK | `ck_report_type` | `report_type IN ('UNLOCK_FAIL','RETURN_FAIL') AND target_type IN ('RENT_REQUEST','RENTAL') AND (report_type <> 'RETURN_FAIL' OR target_type = 'RENTAL')` | 허용된 종류. 반납 확인 실패의 대상은 대여 | D-RNT-22 |
 | CHECK | `ck_report_status` | `status IN ('RECEIVED','FIXED','CLOSED') AND (status = 'RECEIVED') = (resolved_at IS NULL) AND (status = 'RECEIVED') = (resolution IS NULL) AND (resolution IS NULL OR resolution IN ('RETURN_FIX','NO_CHARGE_END','END_AND_CHECK','NO_FIX','SYSTEM_CLOSED'))` | 처리된 신고에만 처리 방식과 시각이 있음 | D-RNT-31 |
-| CHECK | `ck_report_position` | `(latitude IS NULL) = (longitude IS NULL) AND (report_type <> 'RETURN_FAIL' OR latitude IS NOT NULL)` | 위치는 한 쌍이고 반납 확인 실패는 필수 | AGENTS 묶음 3 |
+| CHECK | `ck_report_position` | `(latitude IS NULL) = (longitude IS NULL) AND (report_type <> 'RETURN_FAIL' OR latitude IS NOT NULL)` | 위치는 한 쌍이고 반납 확인 실패는 필수 | 결정 기록 2장 묶음 3 |
 | INDEX | `ix_report_open` | `(reported_at) WHERE status = 'RECEIVED'` | 처리 전 신고 목록과 정리 전 남은 수 | F-RNT-15·29 |
 | INDEX | `ix_report_user_release` | `(user_id, reported_at) WHERE is_slot_released` | 24시간 3회 제한 집계 | D-RNT-78 |
 
