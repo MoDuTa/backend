@@ -1,1 +1,2 @@
 com.moduta.common.persistence.PersistenceAutoConfiguration
+com.moduta.common.persistence.idempotency.IdempotencyAutoConfiguration

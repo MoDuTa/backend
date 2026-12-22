@@ -1,0 +1,84 @@
+package com.moduta.common.persistence.testing;
+
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Consumer;
+import javax.sql.DataSource;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.TestContext;
+import org.springframework.test.context.jdbc.SqlScriptsTestExecutionListener;
+import org.springframework.test.context.support.AbstractTestExecutionListener;
+
+/**
+ * DB를 쓰는 시험이 하나 끝날 때마다 자기 스키마의 테이블을 모두 비우고, Flyway가 넣은 기본 행만 되돌린다. Flyway 이력은 남긴다(디렉터리 설계 4.7).
+ *
+ * <p>이 픽스처가 있으면 저절로 돈다. 시험 메서드에 {@code @Transactional}을 붙이지 않는다. {@code @BeforeAll}이나 클래스 단위 {@code @Sql}로 넣은 행은 기본 행으로 잘못
+ * 기억하므로 자료는 {@code @BeforeEach}나 시험 안에서 넣는다.
+ */
+public final class SchemaCleaner extends AbstractTestExecutionListener {
+
+    private static final String SEEDS = SchemaCleaner.class.getName() + ".seeds";
+
+    /** 메서드의 {@code @Sql}보다 먼저 기본 행을 읽고, 그 정리 스크립트보다 나중에 비운다. */
+    @Override
+    public int getOrder() {
+        return SqlScriptsTestExecutionListener.ORDER - 1;
+    }
+
+    @Override
+    public void beforeTestMethod(TestContext testContext) {
+        if (!testContext.hasAttribute(SEEDS)) {
+            withDatabase(testContext, jdbc -> testContext.setAttribute(SEEDS, readSeeds(jdbc)));
+        }
+    }
+
+    @Override
+    public void afterTestMethod(TestContext testContext) {
+        withDatabase(testContext, jdbc -> {
+            List<String> tables = tables(jdbc);
+            if (!tables.isEmpty()) {
+                jdbc.sql("TRUNCATE " + String.join(", ", tables) + " RESTART IDENTITY CASCADE")
+                        .update();
+            }
+            if (testContext.getAttribute(SEEDS) instanceof Map<?, ?> seeds) {
+                seeds.forEach((table, rows) -> jdbc.sql(
+                                "INSERT INTO %1$s SELECT * FROM json_populate_recordset(NULL::%1$s, ?::json)"
+                                        .formatted(table))
+                        .param(rows)
+                        .update());
+            }
+        });
+    }
+
+    private static void withDatabase(TestContext testContext, Consumer<JdbcClient> work) {
+        if (testContext.hasApplicationContext()) {
+            testContext
+                    .getApplicationContext()
+                    .getBeanProvider(DataSource.class)
+                    .ifUnique(dataSource -> work.accept(JdbcClient.create(dataSource)));
+        }
+    }
+
+    /** 행이 있는 테이블과 그 행들의 JSON */
+    private static Map<String, String> readSeeds(JdbcClient jdbc) {
+        Map<String, String> seeds = new TreeMap<>();
+        for (String table : tables(jdbc)) {
+            // 잠금 행은 되돌리면 다음 시험의 주기 작업을 막을 수 있다
+            if (!table.equals("shedlock")) {
+                jdbc.sql("SELECT json_agg(t)::text FROM " + table + " t HAVING count(*) > 0")
+                        .query(String.class)
+                        .optional()
+                        .ifPresent(rows -> seeds.put(table, rows));
+            }
+        }
+        return seeds;
+    }
+
+    private static List<String> tables(JdbcClient jdbc) {
+        return jdbc.sql("""
+                        SELECT quote_ident(tablename) FROM pg_tables
+                        WHERE schemaname = current_schema() AND tablename <> 'flyway_schema_history'
+                        """).query(String.class).list();
+    }
+}

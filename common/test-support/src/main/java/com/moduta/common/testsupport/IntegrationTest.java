@@ -8,6 +8,7 @@ import java.lang.annotation.Target;
 import org.junit.jupiter.api.Tag;
 import org.springframework.boot.testcontainers.context.ImportTestcontainers;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 
 /** 컨테이너를 쓰는 시험에 붙인다. {@code integrationTest} 태스크가 이 시험만 돌린다. */
 @Documented
@@ -15,5 +16,7 @@ import org.springframework.test.context.ActiveProfiles;
 @Retention(RetentionPolicy.RUNTIME)
 @Tag("integration")
 @ActiveProfiles("test")
+// @DataJpaTest가 내장 DB로 바꿔치지 않게 한다. @ImportTestcontainers로 넣은 주소는 시험 DB로 알아보지 못한다
+@TestPropertySource(properties = "spring.test.database.replace=none")
 @ImportTestcontainers(PostgresTestContainer.class)
 public @interface IntegrationTest {}

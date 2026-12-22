@@ -6,9 +6,13 @@ plugins {
 dependencies {
     implementation(lib("spring-boot-starter-actuator"))
     runtimeOnly(lib("micrometer-registry-prometheus"))
-    // gateway는 WebFlux라 넣지 않는다
+    // gateway는 WebFlux이고 DB가 없어 넣지 않는다
     if (project.path != ":gateway") {
         implementation(lib("springdoc-webmvc-ui"))
+
+        // 시험 도우미. 신뢰 헤더, 스키마 비우기, 동시 실행(디렉터리 설계 4.7)
+        testImplementation(testFixtures(project(":common:web")))
+        testImplementation(testFixtures(project(":common:persistence")))
     }
 }
 
