@@ -2,6 +2,7 @@ package com.moduta.common.persistence.idempotency;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import com.moduta.common.core.error.BusinessException;
@@ -28,6 +29,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
 @SpringBootTest(
@@ -46,6 +48,9 @@ class IdempotentExecutorTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    JsonMapper json;
 
     @Autowired
     MovableClock clock;
@@ -104,9 +109,11 @@ class IdempotentExecutorTest {
                 .satisfies(e -> assertThat(e.getErrorCode().name()).isEqualTo("STN_KEY_CONFLICT"));
         assertThatExceptionOfType(BusinessException.class)
                 .isThrownBy(() -> idempotent.execute(
-                        API, key(RequestActor.user("u1"), Map.of("stationId", "9")), body, save("b")));
+                        API, key(RequestActor.user("u1"), Map.of("stationId", "9")), body, save("b")))
+                .satisfies(e -> assertThat(e.getErrorCode().name()).isEqualTo("STN_KEY_CONFLICT"));
         assertThatExceptionOfType(BusinessException.class)
-                .isThrownBy(() -> idempotent.find(API, key(), new Body("b", null)));
+                .isThrownBy(() -> idempotent.find(API, key(), new Body("b", null)))
+                .satisfies(e -> assertThat(e.getErrorCode().name()).isEqualTo("STN_KEY_CONFLICT"));
 
         assertThat(idempotent.execute(API, key(), body, save("b")).status()).isEqualTo(201);
         assertThat(count("probe")).isEqualTo(1);
@@ -192,6 +199,13 @@ class IdempotentExecutorTest {
     }
 
     @Test
+    @DisplayName("규격 3.2 거절은 확정 결과로 담지 못하고 예외로만 고정한다")
+    void refusesRejectionAsConfirmed() {
+        assertThatIllegalArgumentException().isThrownBy(() -> IdempotentResponse.confirmed(409, Map.of("data", "x")));
+        assertThat(IdempotentResponse.temporary(409, null).isConfirmed()).isFalse();
+    }
+
+    @Test
     @DisplayName("본문이 없는 확정 결과도 그대로 돌려준다")
     void replaysEmptyBody() {
         idempotent.execute(API, key(), null, () -> IdempotentResponse.confirmed(204, null));
@@ -216,6 +230,11 @@ class IdempotentExecutorTest {
                 assertThat(outcome.error()).isNull();
                 assertThat(outcome.value().status()).isEqualTo(201);
             });
+            // 처음 응답은 객체이고 다시 준 응답은 JSON 트리라 같은 모양으로 바꿔 비교한다
+            assertThat(outcomes)
+                    .extracting(outcome ->
+                            json.<JsonNode>valueToTree(outcome.value().body()))
+                    .containsOnly(json.valueToTree(Map.of("name", name, "count", round + 1)));
             assertThat(count("probe")).isEqualTo(round + 1);
         }
     }

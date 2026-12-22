@@ -9,13 +9,16 @@ import com.moduta.common.core.response.PageResponse;
 import com.moduta.common.core.service.ServiceModule;
 import com.moduta.common.web.auth.AllowedCallers;
 import com.moduta.common.web.auth.TenantScopedRequest;
+import com.moduta.common.web.auth.TrustedRequest;
 import com.moduta.common.web.user.CurrentUser;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -86,6 +89,14 @@ class ProbeApplication {
         @PostMapping("/admin/station/keys")
         ApiResponse<IdempotencyKey> userKey(IdempotencyKey key) {
             return ApiResponse.of(key);
+        }
+
+        @AllowedCallers({ServiceModule.RENTAL_CENTRAL, ServiceModule.RENTAL_REGIONAL})
+        @GetMapping("/internal/station/caller")
+        String caller(HttpServletRequest request) {
+            return Objects.requireNonNull(TrustedRequest.find(request))
+                    .callerNames()
+                    .address();
         }
 
         @GetMapping("/internal/station/forgotten")

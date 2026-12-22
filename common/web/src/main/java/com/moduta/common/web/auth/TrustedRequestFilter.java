@@ -33,7 +33,6 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
     private static final Pattern REQUEST_ID = Pattern.compile("[A-Za-z0-9._:-]{1,80}");
 
     private final DeploymentNames self;
-    private final ServiceModule module;
     private final InternalTokenVerifier tokens;
     private final BusinessNumbers numbers;
     private final ErrorResponseWriter errors;
@@ -41,13 +40,11 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
 
     TrustedRequestFilter(
             DeploymentNames self,
-            ServiceModule module,
             InternalTokenVerifier tokens,
             BusinessNumbers numbers,
             ErrorResponseWriter errors,
             boolean local) {
         this.self = self;
-        this.module = module;
         this.tokens = tokens;
         this.numbers = numbers;
         this.errors = errors;
@@ -90,30 +87,40 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
             log.warn("내부 인증 헤더가 없는 요청을 거절했습니다");
             return CommonError.INTERNAL_AUTH_REQUIRED;
         }
-        ServiceModule caller = ServiceModule.ofCaller(serviceName, module).orElse(null);
-        TenantId tenantId;
-        CurrentUser user;
+        TenantId tenantId = null;
+        boolean isTenantIdMalformed = false;
         try {
             tenantId = tenantId(request);
-            // 토큰을 확인하기 전에는 쓰지 않는다
-            user = caller == ServiceModule.GATEWAY ? CurrentUser.from(request) : null;
         } catch (IllegalArgumentException e) {
-            log.warn("신뢰 헤더의 형식이 틀린 요청을 거절했습니다");
-            return CommonError.INVALID_REQUEST;
+            isTenantIdMalformed = true;
         }
 
-        DeploymentNames callerNames = callerNames(caller, tenantId);
-        if (caller == null || callerNames == null || !tokens.matches(callerNames, token)) {
-            log.warn("내부 토큰이 맞지 않는 요청을 거절했습니다");
+        Caller caller = caller(serviceName, token, tenantId);
+        if (caller == null) {
+            // 지역 서비스는 지자체 번호로 토큰을 찾으므로, 번호의 형식이 틀리면 여기서 걸린다
+            log.warn("내부 토큰이 맞지 않는 요청을 거절했습니다: 지자체 번호 형식 {}", isTenantIdMalformed ? "틀림" : "정상");
             return CommonError.INTERNAL_AUTH_REQUIRED;
         }
+        if (isTenantIdMalformed) {
+            log.warn("지자체 번호의 형식이 틀린 요청을 거절했습니다: caller={}", caller.names().address());
+            return CommonError.INVALID_REQUEST;
+        }
         if (self.tenantId().isPresent() && !self.tenantId().get().equals(tenantId)) {
-            log.warn("다른 지자체의 요청을 거절했습니다: caller={}, tenantId={}", callerNames.address(), tenantId);
+            log.warn(
+                    "다른 지자체의 요청을 거절했습니다: caller={}, tenantId={}", caller.names().address(), tenantId);
             return CommonError.TENANT_MISMATCH;
         }
-        if (caller == ServiceModule.GATEWAY && InternalPaths.isInternal(path(request))) {
+        if (caller.module() == ServiceModule.GATEWAY && InternalPaths.isInternal(path(request))) {
             log.warn("Gateway를 거쳐 온 내부 API 요청을 거절했습니다");
             return CommonError.CALLER_NOT_ALLOWED;
+        }
+        CurrentUser user;
+        try {
+            // 사용자 헤더는 Gateway가 넣은 것만 믿는다
+            user = caller.module() == ServiceModule.GATEWAY ? CurrentUser.from(request) : null;
+        } catch (IllegalArgumentException e) {
+            log.warn("사용자 헤더의 형식이 틀린 요청을 거절했습니다");
+            return CommonError.INVALID_REQUEST;
         }
 
         if (tenantId != null) {
@@ -122,19 +129,26 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
         if (user != null) {
             LogContext.put(LogContext.USER_ID, user.userId());
         }
-        new TrustedRequest(caller, callerNames, tenantId, user).bindTo(request);
+        new TrustedRequest(caller.module(), caller.names(), tenantId, user).bindTo(request);
         return null;
     }
 
-    /** 지역 서비스는 자기 지자체 번호를 적었을 때만 자기 토큰과 맞는다. */
-    private static @Nullable DeploymentNames callerNames(@Nullable ServiceModule caller, @Nullable TenantId tenantId) {
-        if (caller == null) {
-            return null;
+    /** 토큰으로 확인한 부른 쪽 */
+    private record Caller(ServiceModule module, DeploymentNames names) {}
+
+    /** 같은 이름을 쓰는 중앙과 지역 가운데 토큰이 맞는 쪽을 찾는다. 지역은 자기 지자체 번호를 적었을 때만 맞는다. */
+    private @Nullable Caller caller(String serviceName, String token, @Nullable TenantId tenantId) {
+        for (ServiceModule module : ServiceModule.named(serviceName)) {
+            if (module.isRegional() && tenantId == null) {
+                continue;
+            }
+            DeploymentNames names =
+                    module.isRegional() && tenantId != null ? module.region(tenantId) : module.central();
+            if (tokens.matches(names, token)) {
+                return new Caller(module, names);
+            }
         }
-        if (!caller.isRegional()) {
-            return caller.central();
-        }
-        return tenantId == null ? null : caller.region(tenantId);
+        return null;
     }
 
     private static @Nullable TenantId tenantId(HttpServletRequest request) {

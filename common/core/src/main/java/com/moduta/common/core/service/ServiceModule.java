@@ -4,6 +4,7 @@ import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.core.deployment.DeploymentScope;
 import com.moduta.common.core.deployment.TenantId;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -56,17 +57,14 @@ public enum ServiceModule {
     }
 
     /**
-     * 받은 {@code X-Internal-Service} 값이 가리키는 모듈.
+     * 받은 {@code X-Internal-Service} 이름을 쓰는 모듈. 없는 이름이면 비어 있다.
      *
-     * <p>rental은 두 모듈이 이름을 함께 쓴다. 받는 쪽이 지역 rental이면 부른 쪽은 중앙 rental이고, 그 밖에는 지역 rental이다(디렉터리 설계 7.1).
+     * <p>rental은 중앙과 지역 두 모듈이 나온다. 어느 쪽이 불렀는지는 토큰으로 가린다(디렉터리 설계 7.5).
      */
-    public static Optional<ServiceModule> ofCaller(String serviceName, ServiceModule receiver) {
-        if (RENTAL_CENTRAL.serviceName.equals(serviceName)) {
-            return Optional.of(receiver == RENTAL_REGIONAL ? RENTAL_CENTRAL : RENTAL_REGIONAL);
-        }
+    public static List<ServiceModule> named(String serviceName) {
         return Arrays.stream(values())
                 .filter(module -> module.serviceName.equals(serviceName))
-                .findFirst();
+                .toList();
     }
 
     /** {@code X-Internal-Service}, 주소, 토픽에 쓰는 이름 */

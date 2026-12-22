@@ -34,4 +34,15 @@ class RepositorySliceTest {
 
         jdbc.sql("INSERT INTO probe VALUES ('남으면 안 됨')").update();
     }
+
+    @RepeatedTest(2)
+    @DisplayName("설계 4.7 Flyway가 넣은 기본 행은 시험이 바꿔도 처음 값으로 돌아온다")
+    void restoresSeedRows() {
+        assertThat(jdbc.sql("SELECT last_issued FROM probe_counter")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+
+        jdbc.sql("UPDATE probe_counter SET last_issued = 1").update();
+    }
 }

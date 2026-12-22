@@ -11,7 +11,13 @@ import org.jspecify.annotations.Nullable;
  */
 public record IdempotentResponse(int status, @Nullable Object body, boolean isConfirmed) {
 
-    /** 확정된 결과. 같은 키로 다시 오면 이 응답을 그대로 준다. */
+    public IdempotentResponse {
+        if (isConfirmed && (status < 200 || status >= 300)) {
+            throw new IllegalArgumentException("확정된 결과는 2xx만 됩니다. 거절은 BusinessException으로 던지세요: " + status);
+        }
+    }
+
+    /** 확정된 결과. 같은 키로 다시 오면 이 응답을 그대로 준다. 최종 거절은 여기에 담지 않고 예외로 던진다. */
     public static IdempotentResponse confirmed(int status, @Nullable Object body) {
         return new IdempotentResponse(status, body, true);
     }

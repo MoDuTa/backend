@@ -22,3 +22,7 @@ ALTER TABLE idempotency_key
 CREATE TABLE probe (
     name varchar(40) NOT NULL
 );
+
+-- Flyway가 넣는 기본 행
+CREATE TABLE probe_counter (counter_id integer PRIMARY KEY, last_issued integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO probe_counter (counter_id, last_issued) VALUES (1, 0);
