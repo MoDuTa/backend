@@ -1,0 +1,45 @@
+# 로컬에서 모든 모듈이 함께 읽는 설정. bootRun이 가져온다(디렉터리 설계 7.2).
+moduta:
+  local:
+    # 서비스 주소별 포트. 포트를 적는 곳은 여기 하나다
+    ports:
+      gateway.central: 8080
+      account.central: 8201
+      tenant.central: 8202
+      policy.central: 8203
+      notification.central: 8204
+      billing.central: 8205
+      payment.central: 8206
+      settlement.central: 8207
+      mileage.central: 8208
+      statistics.central: 8209
+      simulator.central: 8210
+      rental.central: 8211
+      rental.region-001: 8301
+      station.region-001: 8311
+      bike.region-001: 8321
+      integration.region-001: 8331
+      field-ops.region-001: 8341
+      report.region-001: 8351
+      prediction.region-001: 8361
+      rental.region-002: 8302
+      station.region-002: 8312
+      bike.region-002: 8322
+      integration.region-002: 8332
+      field-ops.region-002: 8342
+      report.region-002: 8352
+      prediction.region-002: 8362
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/moduta
+    # local/init-schemas.sql이 만드는 로컬 전용 값
+    password: local
+  kafka:
+    bootstrap-servers: localhost:9092
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

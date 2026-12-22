@@ -6,6 +6,27 @@
 
 공통 이슈·브랜치·커밋·PR 규칙은 [협업 가이드](https://github.com/MoDuTa/.github/blob/main/CONTRIBUTING.md)를 참고하세요.
 
+## 로컬 실행
+
+JDK 21과 Docker가 필요합니다. Gradle은 저장소의 `./gradlew`를 씁니다.
+
+```bash
+docker compose -f local/compose.yaml up -d
+./gradlew :services:billing:bootRun
+./gradlew :services:rental-regional:bootRun --args='--moduta.tenant-id=002'
+```
+
+- 서비스마다 포트는 [local/local.yaml](local/local.yaml)에 있습니다. 지역 서비스는 지자체 번호를 주지 않으면 `001`로 뜹니다.
+- 필요한 서비스만 띄우면 됩니다. 테이블은 서비스가 뜰 때 자기 스키마에 만들어집니다.
+- 로컬 DB를 비우려면 `docker compose -f local/compose.yaml down -v`를 돌립니다.
+
+| 하려는 일 | 명령 |
+|---|---|
+| 서식 맞추기 | `./gradlew spotlessApply` |
+| 빠른 시험(Docker 없이) | `./gradlew :services:billing:test` |
+| PR 전 전체 확인(Docker 필요) | `./gradlew check` |
+| Flyway 파일 이름과 순서 | `python3 scripts/check-flyway-files.py` |
+
 ## 협업과 검증
 
 - 작업 브랜치 예시: `feat/rental`, `fix/12-return-status`. WBS 번호는 필수가 아닙니다
