@@ -25,7 +25,9 @@ public final class DeploymentEnvironmentPostProcessor implements EnvironmentPost
         defaults.put("management.endpoints.web.exposure.include", "health,prometheus");
         defaults.put("management.endpoint.health.probes.enabled", "true");
         ModutaProperties.Local local = properties.local();
-        defaults.put("server.port", local == null ? 8080 : ServiceAddresses.localPort(local.ports(), names.address()));
+        defaults.put(
+                "server.port",
+                local == null ? properties.servicePort() : ServiceAddresses.localPort(local.ports(), names.address()));
         environment.getPropertySources().addLast(new MapPropertySource("modutaDeploymentDefaults", defaults));
     }
 

@@ -35,11 +35,11 @@ class DeploymentNamesTest {
     @Test
     @DisplayName("지역 서비스에 지자체 번호가 없거나 중앙 서비스에 있으면 만들지 않는다")
     void rejectsWrongTenantId() {
-        assertThatThrownBy(
-                        () -> DeploymentNames.from(new ModutaProperties("rental", DeploymentScope.REGION, null, null)))
-                .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() ->
-                        DeploymentNames.from(new ModutaProperties("billing", DeploymentScope.CENTRAL, "001", null)))
+                        DeploymentNames.from(new ModutaProperties("rental", DeploymentScope.REGION, null, 8080, null)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> DeploymentNames.from(
+                        new ModutaProperties("billing", DeploymentScope.CENTRAL, "001", 8080, null)))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> new TenantId("1")).isInstanceOf(IllegalArgumentException.class);
     }
@@ -49,7 +49,7 @@ class DeploymentNamesTest {
     void baseUrl() {
         DeploymentNames rental = DeploymentNames.region("rental", new TenantId("001"));
 
-        assertThat(ServiceAddresses.cluster().baseUrl(rental)).isEqualTo("http://rental.region-001");
+        assertThat(ServiceAddresses.cluster(8080).baseUrl(rental)).isEqualTo("http://rental.region-001:8080");
         assertThat(ServiceAddresses.local(Map.of("rental.region-001", 8301)).baseUrl(rental))
                 .isEqualTo("http://localhost:8301");
         assertThatThrownBy(() -> ServiceAddresses.local(Map.of()).baseUrl(rental))

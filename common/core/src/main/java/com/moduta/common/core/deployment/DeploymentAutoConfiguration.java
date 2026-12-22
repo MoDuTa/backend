@@ -21,7 +21,9 @@ public class DeploymentAutoConfiguration {
     @Bean
     ServiceAddresses serviceAddresses(ModutaProperties properties) {
         ModutaProperties.Local local = properties.local();
-        return local == null ? ServiceAddresses.cluster() : ServiceAddresses.local(local.ports());
+        return local == null
+                ? ServiceAddresses.cluster(properties.servicePort())
+                : ServiceAddresses.local(local.ports());
     }
 
     /** 판정 시각은 모두 이 시계에서 받는다. 시험은 움직일 수 있는 시계로 바꾼다. */

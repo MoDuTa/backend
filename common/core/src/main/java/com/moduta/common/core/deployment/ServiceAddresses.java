@@ -8,21 +8,26 @@ public final class ServiceAddresses {
 
     private final @Nullable Map<String, Integer> localPorts;
 
-    private ServiceAddresses(@Nullable Map<String, Integer> localPorts) {
+    private final int servicePort;
+
+    private ServiceAddresses(@Nullable Map<String, Integer> localPorts, int servicePort) {
+        this.servicePort = servicePort;
         this.localPorts = localPorts;
     }
 
-    public static ServiceAddresses cluster() {
-        return new ServiceAddresses(null);
+    public static ServiceAddresses cluster(int servicePort) {
+        return new ServiceAddresses(null, servicePort);
     }
 
     public static ServiceAddresses local(Map<String, Integer> ports) {
-        return new ServiceAddresses(Map.copyOf(ports));
+        return new ServiceAddresses(Map.copyOf(ports), 0);
     }
 
     public String baseUrl(DeploymentNames target) {
         String address = target.address();
-        return localPorts == null ? "http://" + address : "http://localhost:" + localPort(localPorts, address);
+        return localPorts == null
+                ? "http://" + address + ":" + servicePort
+                : "http://localhost:" + localPort(localPorts, address);
     }
 
     static int localPort(Map<String, Integer> ports, String address) {
