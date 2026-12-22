@@ -26,8 +26,8 @@
 
 | 담당 | 서비스와 문서 |
 |---|---|
-| 규성(파트장) | rental, billing, payment, settlement, simulator, prediction, gateway, mileage, statistics, report, field-ops, 공통 문서 |
-| 한일 | tenant, account, notification, policy |
+| 규성(파트장) | rental, billing, payment, settlement, simulator, prediction, mileage, statistics, report, field-ops, 공통 문서 |
+| 한일 | tenant, account, notification, policy, gateway |
 | 환우 | bike, station, integration |
 
 - 담당자의 서비스만 고칩니다. 다른 사람의 서비스에 바꿀 것이 있으면 고치지 않고 보고에 "알릴 것"으로 적습니다. 파트장이 범위를 정해 지시하면 그 범위만 고칩니다.
@@ -55,13 +55,16 @@
 자세한 규칙과 이유는 [디렉터리 설계](docs/백엔드_디렉터리_설계.md)에 있습니다. 괄호는 그 문서의 장 번호입니다. 자주 틀리는 것만 적습니다.
 
 - Java 21, Spring Boot 4.2.x, PostgreSQL 16, Gradle Kotlin DSL 멀티 모듈입니다(0장).
-- 서비스의 최상위 패키지는 `api`, `application`, `domain`, `infra`, `config`뿐입니다(4.1).
+- Gateway를 제외한 서비스의 최상위 패키지는 `api`, `application`, `domain`, `infra`, `config`뿐입니다(4.1). Gateway는 디렉터리 설계 6장의 패키지 구조를 따릅니다.
 - 기능 하나가 클래스 하나이고 공개 메서드는 `execute` 하나입니다. `XxxService`에 기능을 모으지 않습니다(4.9).
 - 영어 이름은 ERD의 테이블·컬럼 이름을 따릅니다. 클래스 주석 첫 줄에 기능 번호와 이름을 적습니다(4.6, 4.9).
 - 엔티티를 `application` 밖으로 내보내지 않습니다. 변환은 MapStruct로 합니다. `@Setter`와 `@Data`를 쓰지 않습니다(4.8).
-- `@Transactional`은 기능 클래스의 `execute`에만 붙이고, 트랜잭션 안에서 다른 서비스나 바깥 시스템을 부르지 않습니다. 다른 서비스를 부르는 기능에는 `@Transactional`을 붙이지 않고 `TransactionTemplate`으로 둘로 나눕니다: 의도를 기록하고 커밋 → 호출 → 결과를 기록하고 커밋(4.11). 예외는 아웃박스 발송기가 트랜잭션 안에서 Kafka로 보내는 것 하나입니다.
+- `@Transactional`은 기능 클래스의 `execute`에만 붙입니다. 다른 서비스나 바깥 시스템은 트랜잭션 밖에서 부릅니다. 아웃박스 발송기의 Kafka 전송만 예외입니다(4.11).
+- 다른 서비스를 부르는 기능에는 `@Transactional`을 붙이지 않고 `TransactionTemplate`을 씁니다(4.11).
+  - 단순 조회는 트랜잭션 밖에서 먼저 실행하고, 조회 결과를 반영하는 저장 작업은 한 트랜잭션에서 처리합니다.
+  - 그 밖의 호출은 두 트랜잭션으로 나눕니다. 첫 번째 트랜잭션에서 의도를 기록하고 커밋한 뒤 상대 서비스를 부릅니다. 두 번째 트랜잭션에서 결과를 저장합니다.
 - 이벤트는 업무 변경과 같은 트랜잭션에서 아웃박스에 넣습니다(4.12).
-- 서비스에 Spring Security와 역할 애너테이션을 넣지 않습니다. 중앙 서비스는 지자체별 자료의 조회·갱신 조건에 `tenantId`를 반드시 넣습니다. 지역 서비스는 스키마가 지자체마다 따로라 `tenant_id` 컬럼이 없습니다(4.10).
+- 서비스에 Spring Security와 역할 애너테이션을 넣지 않습니다. 중앙 서비스는 지자체별 자료의 조회·갱신 조건에 `tenantId`를 반드시 넣습니다. 지역 서비스는 지자체마다 스키마가 달라 업무 테이블에 `tenant_id`를 두지 않습니다. 공통 테이블 `outbox_event`에는 `tenant_id`를 둡니다(4.10).
 - 이미 병합된 Flyway 파일은 고치지 않고 새 파일을 더합니다(4.4).
 - 기능 카드의 기본·대안·예외 흐름마다 테스트를 하나씩 두고 `@DisplayName`에 명세 번호를 적습니다(4.7). 테스트를 통과시키려고 테스트를 지우거나 건너뛰거나 기대값을 바꾸지 않습니다. 명세가 틀렸으면 명세부터 고칩니다.
 

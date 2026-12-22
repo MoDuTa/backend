@@ -30,7 +30,7 @@
 | report | 규성 | [작성됨](report/Report_기능명세서.md) | [검토 중](report/Report_ERD.md) · [SQL](report/Report_ERD.sql) | [초안](report/Report_API명세서.md) |
 | field-ops | 규성 | [작성됨](field-ops/FieldOps_기능명세서.md) | [검토 중](field-ops/FieldOps_ERD.md) · [SQL](field-ops/FieldOps_ERD.sql) | [초안](field-ops/FieldOps_API명세서.md) |
 | statistics | 규성 | [작성됨](statistics/Statistics_기능명세서.md) | [검토 중](statistics/Statistics_ERD.md) · [SQL](statistics/Statistics_ERD.sql) | [초안](statistics/Statistics_API명세서.md) |
-| gateway | 규성 | [작성됨](gateway/Gateway_기능명세서.md) | 해당 없음(DB 없음) | [초안](gateway/Gateway_API명세서.md) |
+| gateway | 한일 | [작성됨](gateway/Gateway_기능명세서.md) | 해당 없음(DB 없음) | [초안](gateway/Gateway_API명세서.md) |
 | simulator | 규성 | [작성됨](simulator/Simulator_기능명세서.md) | [검토 중](simulator/Simulator_ERD.md) · [SQL](simulator/Simulator_ERD.sql) | [초안](simulator/Simulator_API명세서.md) |
 | prediction | 규성 | [작성됨](prediction/Prediction_기능명세서.md) | [검토 중](prediction/Prediction_ERD.md) · [SQL](prediction/Prediction_ERD.sql) | [초안](prediction/Prediction_API명세서.md) |
 | account | 한일 | [작성됨](account/Account_기능명세서.md) | [작성됨](account/Account_ERD.md) · [SQL](account/Account_ERD.sql) | [초안](account/Account_API명세서.md) |
