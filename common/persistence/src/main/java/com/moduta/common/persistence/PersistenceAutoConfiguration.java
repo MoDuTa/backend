@@ -26,11 +26,20 @@ public class PersistenceAutoConfiguration {
             DataSource dataSource = flyway.getConfiguration().getDataSource();
             SchemaCheck.verify(dataSource, names.schema());
             flyway.migrate();
-            // 이력 테이블도 계정 기본 권한을 받아 만들어지므로 쓰기 권한만 거둔다. 다시 돌려도 결과가 같다
-            new JdbcTemplate(dataSource)
-                    .execute("REVOKE INSERT, UPDATE, DELETE ON %s FROM %s"
-                            .formatted(flyway.getConfiguration().getTable(), names.databaseUser()));
+            protectHistory(dataSource, flyway.getConfiguration().getTable(), names.databaseUser());
         };
+    }
+
+    /**
+     * 이력 테이블도 계정 기본 권한을 받아 만들어지므로 쓰기 권한만 거둔다. Flyway의 잠금은 이미 풀렸으므로, 둘이 함께 돌아도 한쪽씩 하도록 따로 잠근다.
+     */
+    private static void protectHistory(DataSource dataSource, String table, String serviceAccount) {
+        new JdbcTemplate(dataSource).execute("""
+                DO $$ BEGIN
+                    PERFORM pg_advisory_xact_lock(hashtext('%1$s'));
+                    REVOKE INSERT, UPDATE, DELETE ON %2$s FROM %1$s;
+                END $$
+                """.formatted(serviceAccount, table));
     }
 
     /** 실행 계정은 Flyway를 돌리지 않는 업무 Pod에서도 확인한다. */
