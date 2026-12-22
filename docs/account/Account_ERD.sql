@@ -1,5 +1,6 @@
 -- Account / 861705c + 연동 합의 + 12/21 시민 아이디·본인 대조값·이관 방식 변경(D-ACC-61~71) + 12/22 번호 변경 때 이관 건 넘겨받기(D-ACC-72) / PostgreSQL
 -- 87bd811 기준 D-ACC-75~77. Account에서 암호화·검증하고 DB에는 키 자료를 넣지 않는다.
+-- 837c59e 기준 D-ACC-78·79. 최초 완료 시각과 개시 뒤 철회는 등록 건별로 관리한다.
 -- 빈 전용 스키마에서 1회 실행. Flyway 적용 시 자체 트랜잭션 사용.
 CREATE SCHEMA IF NOT EXISTS central_account;
 SET search_path = central_account, pg_catalog;
@@ -670,6 +671,7 @@ CREATE TABLE migration_request (
   held_at timestamptz,
   close_reason varchar(24),
   first_login_event_id uuid,
+  first_login_completed_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pk_migration_request PRIMARY KEY (request_id),
@@ -691,8 +693,8 @@ CREATE TABLE migration_request (
   CONSTRAINT uq_migration_request_confirmed UNIQUE (tenant_id,request_id,source_id,account_id,final_result),
   CONSTRAINT ck_migration_request_confirmed_origin CHECK (final_result IS NULL OR source_id IS NOT NULL),
   CONSTRAINT ck_migration_request_hold CHECK (hold_reason IN ('PHONE_INVALID') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result IN ('CREATED','LINKED')))),
-  CONSTRAINT ck_migration_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED')),
-  CONSTRAINT ck_migration_request_first_login CHECK (first_login_event_id IS NULL OR final_result IS NOT NULL)
+  CONSTRAINT ck_migration_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'POST_OPEN_REVOKED', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED')),
+  CONSTRAINT ck_migration_request_first_login CHECK ((first_login_event_id IS NULL OR final_result IS NOT NULL) AND (first_login_completed_at IS NULL OR first_login_event_id IS NOT NULL))
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON migration_request FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE migration_request IS '회원별 반영·인수 기록 · F-ACC-08, F-ACC-09, F-ACC-23, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49';
@@ -718,8 +720,9 @@ COMMENT ON COLUMN migration_request.final_result IS '보류 해제 후에도 돌
 COMMENT ON COLUMN migration_request.original_request_id IS '다른 요청에서 이미 확정된 최초 결과 참조, 정정 전 번호와 구분';
 COMMENT ON COLUMN migration_request.hold_reason IS '등록 뒤 보류 사유. 첫 로그인 전 계정의 번호가 다른 사람의 인증으로 떼이면 PHONE_INVALID. 정정 요청이 등록되면 NULL';
 COMMENT ON COLUMN migration_request.held_at IS '등록 뒤 보류로 바뀐 시각';
-COMMENT ON COLUMN migration_request.close_reason IS 'API-ACC-93 종료 요청의 사유(REFUSED·REVOKED·LEGACY_LEFT), 또는 지자체 운영 종료 때 첫 로그인 전 계정의 건을 닫은 표시(TENANT_ENDED, D-ACC-73). 그 밖의 종료(탈퇴 확정·보관 만료)는 NULL';
+COMMENT ON COLUMN migration_request.close_reason IS 'API-ACC-93 종료 요청의 사유(REFUSED·REVOKED·LEGACY_LEFT·POST_OPEN_REVOKED), 또는 지자체 운영 종료 때 첫 로그인 전 계정의 건을 닫은 표시(TENANT_ENDED, D-ACC-73). 그 밖의 종료(탈퇴 확정·보관 만료)는 NULL';
 COMMENT ON COLUMN migration_request.first_login_event_id IS '이 건을 담아 보낸 EV-ACC-12의 이벤트 ID. 첫 로그인 전이거나 정상 계정에 연결한 건은 NULL. 번호 변경으로 정상 계정에 옮긴 건(F-ACC-32 A3)은 그때 보낸 이벤트';
+COMMENT ON COLUMN migration_request.first_login_completed_at IS 'EV-ACC-12의 최초 completedAt. 정상 전환 또는 이관 건 넘겨받기 확정 시각. 대기 중이거나 처음부터 정상 계정에 연결한 건은 NULL(D-ACC-78)';
 COMMENT ON COLUMN migration_request.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_request.updated_at IS '최종 변경 시각';
 COMMENT ON CONSTRAINT uq_migration_request_area ON migration_request IS 'D 39 · 구현 제안 · 정정·안내 지역 일치';
@@ -1454,6 +1457,44 @@ $$;
 CREATE TRIGGER trg_source_owner BEFORE UPDATE ON migration_source FOR EACH ROW EXECUTE FUNCTION guard_migration();
 CREATE TRIGGER trg_request_owner BEFORE INSERT OR UPDATE ON migration_request FOR EACH ROW EXECUTE FUNCTION guard_migration();
 
+-- D-ACC-78·79. 호출부도 계정 → 원천 → 요청 순으로 잠가 첫 로그인과 철회를 직렬화한다.
+CREATE FUNCTION guard_migration_login() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND OLD.status='CLOSED' THEN
+   IF NEW.first_login_event_id IS NOT NULL AND
+      (NEW.first_login_event_id,NEW.first_login_completed_at) IS DISTINCT FROM
+      (OLD.first_login_event_id,OLD.first_login_completed_at)
+   THEN RAISE EXCEPTION 'closed migration' USING ERRCODE='23514'; END IF;
+   RETURN NEW;
+ END IF;
+ IF TG_OP='UPDATE' AND OLD.first_login_event_id IS NOT NULL AND
+    (NEW.first_login_event_id,NEW.first_login_completed_at) IS DISTINCT FROM
+    (OLD.first_login_event_id,OLD.first_login_completed_at)
+ THEN RAISE EXCEPTION 'immutable first login' USING ERRCODE='23514'; END IF;
+ IF NEW.first_login_event_id IS NOT NULL AND (TG_OP='INSERT' OR OLD.first_login_event_id IS NULL) THEN
+   -- 기존 통지의 시각을 추정하지 않는다. 새 통지에는 두 값을 함께 기록한다.
+   IF NEW.first_login_completed_at IS NULL THEN
+     RAISE EXCEPTION 'missing first login completion time' USING ERRCODE='23514';
+   END IF;
+   IF NEW.status<>'REGISTERED' OR NEW.hold_reason IS NOT NULL OR NOT EXISTS (
+      SELECT FROM account WHERE account_id=NEW.account_id AND status='ACTIVE' AND role_code='CITIZEN')
+   THEN RAISE EXCEPTION 'expected active migration owner' USING ERRCODE='23514'; END IF;
+ END IF;
+ IF NEW.close_reason='POST_OPEN_REVOKED' THEN
+   IF TG_OP<>'UPDATE' OR OLD.status<>'REGISTERED' OR NEW.status<>'CLOSED'
+      OR OLD.first_login_event_id IS NOT NULL OR NEW.first_login_event_id IS NOT NULL
+   THEN RAISE EXCEPTION 'expected pending registration' USING ERRCODE='23514'; END IF;
+   PERFORM 1 FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN' FOR UPDATE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'not pending first login' USING ERRCODE='23514'; END IF;
+   PERFORM 1 FROM tenant_followup WHERE tenant_id=OLD.tenant_id
+     AND service_opened_at IS NOT NULL AND ended_at IS NULL FOR SHARE;
+   IF NOT FOUND THEN RAISE EXCEPTION 'expected opened tenant' USING ERRCODE='23514'; END IF;
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER trg_migration_login BEFORE INSERT OR UPDATE ON migration_request
+ FOR EACH ROW EXECUTE FUNCTION guard_migration_login();
+
 CREATE FUNCTION guard_first_login_exit() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 BEGIN
  IF TG_OP='DELETE' THEN
@@ -1465,6 +1506,15 @@ BEGIN
  IF NEW.status='ACTIVE' AND EXISTS (SELECT FROM migration_request WHERE account_id=OLD.account_id AND hold_reason IS NOT NULL) THEN
    RAISE EXCEPTION 'pending phone correction' USING ERRCODE='23514';
  END IF;
+ -- D-ACC-79. 다른 지역에 개시 전인 건만 남았다면 해당 지역의 개시까지 기다린다.
+ IF NEW.status='ACTIVE' AND NOT EXISTS (
+   SELECT FROM migration_request r JOIN tenant_followup f USING(tenant_id)
+   JOIN migration_scope s USING(tenant_id,migration_id)
+   JOIN migration_agency g USING(tenant_id,legacy_org_id)
+   WHERE r.account_id=OLD.account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
+     AND f.service_opened_at IS NOT NULL AND f.ended_at IS NULL
+     AND g.retention_until>clock_timestamp())
+ THEN RAISE EXCEPTION 'no eligible first login registration' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $$;
 CREATE TRIGGER trg_first_login_exit BEFORE DELETE OR UPDATE OF status ON account FOR EACH ROW

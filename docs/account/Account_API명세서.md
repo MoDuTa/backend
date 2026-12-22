@@ -4,8 +4,8 @@
 >
 > 외부 API 78개 · 내부 API 13개(철거 제안 포함) · 보내는 이벤트 12개 · 받는 이벤트 1개
 
-- 담당 · 한일 / 중앙 `central_account` · 작성일 2026-12-19 · 수정일 2026-12-22 · 시민 아이디·이관 D-ACC-61~74, 저장 보호 D-ACC-75~77
-- 기준 · [Account 기능명세서](Account_기능명세서.md) 0.6·부록 B.4 / 기준 커밋 `87bd811` 및 저장 보호 결정 / [Account ERD](Account_ERD.md) · [SQL](Account_ERD.sql)
+- 담당 · 한일 / 중앙 `central_account` · 작성일 2026-12-19 · 수정일 2026-12-22 · 시민 아이디·이관 D-ACC-61~74, 저장 보호 D-ACC-75~77, 이관 재확인·철회 D-ACC-78·79
+- 기준 · [Account 기능명세서](Account_기능명세서.md) 0.6·부록 B.4 / 기준 커밋 `837c59e` 및 12/22 이관 합의 / [Account ERD](Account_ERD.md) · [SQL](Account_ERD.sql)
 - 경로 · Gateway가 외부 요청에서 `/api`를 뗀 뒤의 서비스 경로다. account는 중앙 서비스 하나(`http://account.central`)이고 지역 서비스(field-ops, integration)는 이 주소로 직접 부른다.
 - 이 문서에서 정한 구현 기준 · 경로와 필드 이름, 목적별 소셜 경로(D-ACC-13), 토큰 재발급을 역할 구분 없이 한 경로로 받는 것, 증표·인증 요청·토큰을 URL이 아니라 본문으로 받는 것, 세션 종류 코드(`NORMAL`·`FIRST_CHANGE_RESTRICTED`·`READY_CHECK_PENDING`·`PROCESSING_RESTRICTED`), 탈퇴 거절 사유 범주 코드, 문자 확인 대기·가입 진행·탈퇴·중지·발급 결과를 200 응답의 상태값으로 답하는 것, 다시 요청할 수 있는 시각을 `Retry-After` 헤더로 주는 것, 발급·변경 결과 확인을 구역별 `staff-requests` 한 경로로 모은 것, 이용자 확인값의 형식(안), 탈퇴 확정의 지역별 계정 요청 번호를 별도 토픽으로 나눠 보내는 것(D-ACC-51), 가입·첫 로그인 절차 번호(`flowId`)를 account가 증표와 함께 발급하는 것, ERD의 `legacy_member_key`·`issue_round`를 API에서는 integration과 같은 `legacyMemberId`·`issueSeq`로 내보내는 것, 청구 운영 담당자와 account 운영 담당자의 고정 로그인 ID `billing_op_{순번}`·`account_op_{순번}`(D-ACC-55), 수동 확인 건을 `/ops/account/manual-checks` 한 자원으로 두고 재확인 실행을 탈퇴와 기사 중지 공통 경로 하나로 받는 것(D-ACC-52·53), 담당자에게 배정되지 않은 건을 404로 숨기는 것. 계약에 영향이 있는 것은 7장에 다시 적었다.
 
@@ -108,7 +108,7 @@
 | [API-ACC-91](#api-acc-91) | POST | /account/phone-registrations | 비로그인 시민(번호가 떼인 계정) | F-ACC-32 시민 전화번호 변경 A1 · 번호가 떼인 계정의 새 번호 등록 | 번호 재인증 확인값(한 번 사용) |
 | [API-ACC-92](#api-acc-92) | POST | /me/account/login-credentials | 일반 세션의 시민 본인(소셜 전용 계정) | F-ACC-37 소셜 전용 회원의 아이디·비밀번호 추가 | 아이디가 없는 계정일 때만 저장(조건부 갱신) |
 | [API-ACC-93](#api-acc-93) | POST | /internal/account/migrations/member-closures | 지역 integration | F-ACC-29 이관 회원 일괄 등록 A1 · 등록 뒤 종료 요청 | 계정 요청 번호(종료 기록) |
-| [API-ACC-94](#api-acc-94) | GET | /internal/account/migrations/member-requests | 지역 integration | F-ACC-29 이관 회원 일괄 등록 P4 · 회원의 계정 요청 번호 조회(안) | 없음(조회) |
+| [API-ACC-94](#api-acc-94) | GET | /internal/account/migrations/member-requests | 지역 integration | F-ACC-29 이관 회원 일괄 등록 P4 · 회원의 계정 요청 번호 조회 | 없음(조회) |
 
 ### 1.1 HTTP 요청이 없는 기능
 
@@ -1014,8 +1014,9 @@ Content-Type: application/json
 
 ### 2.19 API-ACC-19 첫 로그인 아이디·비밀번호 설정
 
-- POST `/account/first-logins/completions` · F-ACC-30 이관 회원 첫 로그인(5~6단계, A2, P1) · R-ACC-13·14 · D-ACC-61·66
-- 인증·승인과 현재 상태, 아이디가 이미 쓰이는지를 다시 확인하고 API-ACC-17에서 대조한 이름과 아이디·비밀번호를 저장해 같은 회원 번호를 정상으로 바꾼다. 정상 전환일이 가입일이다. 같은 트랜잭션에서 [EV-ACC-12](#ev-acc-12)(안)를 그 회원의 이관 기록이 있는 지자체마다 한 건씩 남긴다. 토큰과 이관 자료는 주지 않는다. 로그인은 API-ACC-08로 한다.
+- POST `/account/first-logins/completions` · F-ACC-30 이관 회원 첫 로그인(5~6단계, A2, P1) · R-ACC-13·14 · D-ACC-61·66·78·79
+- 인증·승인과 현재 상태, 아이디가 이미 쓰이는지를 다시 확인하고 API-ACC-17에서 대조한 이름과 아이디·비밀번호를 저장해 같은 회원 번호를 정상으로 바꾼다. 정상 전환일이 가입일이다. 같은 트랜잭션에서 이번에 완료한 열린 등록 건만 [EV-ACC-12](#ev-acc-12)(안)에 담아 지역별로 한 건씩 남기고 해당 건의 `firstLoginCompletedAt`에 같은 완료 시각을 저장한다. 토큰과 이관 자료는 주지 않는다. 로그인은 API-ACC-08로 한다.
+- [API-ACC-93](#api-acc-93) 개시 뒤 철회와 같은 계정 행을 잠근 뒤 유효한 대상과 승인 상태를 다시 확인한다. 철회가 먼저 커밋됐으면 해당 건을 제외하고, 개시한 지역에 로그인 가능한 건이 하나도 없으면 409 `ACC_FIRST_LOGIN_UNAVAILABLE`로 끝낸다. 이전 동의 승인만으로 계정이나 연결을 복구하지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1031,7 +1032,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 409 | ACC_FIRST_LOGIN_PROOF_INVALID | 확인값 만료·유실·대상 불일치 | F-ACC-30 E3 |
-| 409 | ACC_FIRST_LOGIN_UNAVAILABLE | 대상이 정리·탈퇴로 진행 불가 | F-ACC-30 E1 |
+| 409 | ACC_FIRST_LOGIN_UNAVAILABLE | 대상이 철회·정리·탈퇴로 진행 불가 | F-ACC-30 E1 |
 | 409 | ACC_CONSENT_NOT_APPROVED | 승인된 동의가 없음. API-ACC-18부터 | F-ACC-30 E5 |
 | 409 | ACC_LOGIN_ID_TAKEN | 이미 쓰이는 아이디. 정상 전환하지 않고 승인 기록을 유지. 다른 아이디로 다시 제출 | F-ACC-30 E9 |
 | 400 | ACC_INVALID_REQUEST | 아이디·비밀번호 누락·형식 오류. 승인 기록은 유지하고 다시 제출 | F-ACC-30 E7 |
@@ -3743,7 +3744,7 @@ Content-Type: application/json
 - 요청 본문은 newPhone, verificationId, reauthProof 항목을 사용한다.
 - 성공 시 result(CHANGED·UNCHANGED), isMigrationLinked(안) 항목을 반환한다.
 - 일반 세션과 최근 로그인 10분 이내. 기존 비밀번호 또는 소셜을 다시 확인한다. 새 번호를 가진 계정은 R-ACC-15로 판정한다. 이름이 다른 정상 계정의 번호나 본인 대조값이 다른 첫 로그인 전 계정의 번호면 그 계정에서 번호를 떼고 등록한다(F-ACC-32 A2. 떼인 정상 계정의 세션마다 EV-ACC-02와 보안 알림 EV-ACC-11, 첫 로그인 전 계정은 이관 건을 `PHONE_INVALID` 보류로). 새 번호와 새 본인 대조값을 한 트랜잭션에서 저장한다. 번호가 떼인 계정은 세션이 없으므로 이 API가 아니라 [API-ACC-91](#api-acc-91)을 쓴다.
-- 새 번호가 첫 로그인 전 계정에 있고 본인 이름으로 만든 본인 대조값이 그 계정과 같으면 같은 사람으로 보고 바로 연결한다(F-ACC-32 A3, D-ACC-72). 한 트랜잭션에서 두 계정과 관련 건을 잠그고 재검증한다. 첫 로그인 전 계정의 번호·본인 대조값을 비우고 본인 계정에 새 값을 저장한다. 모든 지역의 원천 소유 회원을 먼저 옮긴 뒤 등록된 원요청과 참조 요청을 함께 옮기고 첫 로그인 전 계정을 닫는다. 실패 시 전부 되돌린다. 옮긴 건이 있는 지자체마다 [EV-ACC-12](#ev-acc-12)(안)를 `previousUserId`와 함께 남기고, 본인에게 보안 알림 EV-ACC-11 `MIGRATION_LINKED`와 감사 기록(EV-ACC-06)을 남긴다. 닫는 계정에 진행 중이던 첫 로그인 동의가 있으면 EV-ACC-01로 정리한다. 응답은 `result = CHANGED`, `isMigrationLinked = true`다. 그 계정이 그 사이 정상으로 바뀌었으면 같은 이름의 정상 계정이므로 409 `ACC_PHONE_UNAVAILABLE`이다.
+- 새 번호가 첫 로그인 전 계정에 있고 본인 이름으로 만든 본인 대조값이 그 계정과 같으면 같은 사람으로 보고 바로 연결한다(F-ACC-32 A3, D-ACC-72). 한 트랜잭션에서 두 계정과 관련 건을 잠그고 재검증한다. 첫 로그인 전 계정의 번호·본인 대조값을 비우고 본인 계정에 새 값을 저장한다. 모든 지역의 원천 소유 회원을 먼저 옮긴 뒤 등록된 원요청과 참조 요청을 함께 옮기고 첫 로그인 전 계정을 닫는다. 실패 시 전부 되돌린다. 옮긴 건마다 넘겨받기 확정 시각을 기록하고 해당 지자체마다 [EV-ACC-12](#ev-acc-12)(안)를 `previousUserId`와 함께 남기고, 본인에게 보안 알림 EV-ACC-11 `MIGRATION_LINKED`와 감사 기록(EV-ACC-06)을 남긴다. 닫는 계정에 진행 중이던 첫 로그인 동의가 있으면 EV-ACC-01로 정리한다. 응답은 `result = CHANGED`, `isMigrationLinked = true`다. 그 계정이 그 사이 정상으로 바뀌었으면 같은 이름의 정상 계정이므로 409 `ACC_PHONE_UNAVAILABLE`이다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -4520,13 +4521,15 @@ Content-Type: application/json
 
 - 대조 키 버전이 다르면 [버전 전환](Account_기능명세서.md#acc-key-rotation) 후 비교한다. 키·원문 확인 불가는 이름 불일치나 정정 요청 사유가 아니다. 해당 회원은 `HELD / SOURCE_UNAVAILABLE`, 묶음 전체 불가는 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 답한다. 이전에 확정한 회원 결과를 덮어쓰지 않는다.
 
-- POST `/internal/account/migrations/members` · F-ACC-29 이관 회원 일괄 등록(회원별 판정 1~6, P1, E8·E9) · R-ACC-13·14·15 · D-ACC-45·49·51·62·63·66, 공통 설계 10.4
+- POST `/internal/account/migrations/members` · F-ACC-29 이관 회원 일괄 등록(회원별 판정 1~6, P1, E8·E9) · R-ACC-13·14·15 · D-ACC-45·49·51·62·63·66·78, 공통 설계 10.4
 - 호출: 지역 integration(F-ITG-09, 재시도는 F-ITG-15 미처리 작업 점검과 자동 복구). 한 번에 최대 500명. 무응답: integration은 응답이나 회원 번호가 빠진 회원만 같은 계정 요청 번호·같은 내용으로 다시 보낸다(F-ACC-29 E5). 운영 종료가 확정되면 다시 보내지 않고 API-ACC-63으로 넘긴다.
-- `Idempotency-Key`는 고정한 전송 묶음의 키다. 묶음을 다시 짜면 새 키를 쓰되 회원별 계정 요청 번호는 그대로다. 묶음 키는 확정된 응답만 고정하고(공통 규격 3장), 보류(`HELD`)가 든 묶음은 다시 판정한다. 고정하는 것은 회원별 최초 결과(`result`)이다. 회원 번호(`userId`), 첫 로그인 대기(`isFirstLoginPending`), 등록 뒤 보류(`HELD / PHONE_INVALID`)처럼 지금 상태를 답하는 값은 같은 묶음 키로 다시 와도 저장한 응답을 돌려주지 않고 현재 기록에서 다시 계산한다. 회원 단위 중복은 계정 요청 번호와 원천 회원 참조로 막는다.
+- `Idempotency-Key`는 전송 묶음에 붙인다. 통신 실패로 **같은 전송**을 다시 시도하면 키와 본문을 유지하고, 확정 응답은 그대로 반환한다. `HELD` 등 미확정 결과는 고정하지 않는다. 같은 키로 본문을 바꾸면 409 `ACC_KEY_CONFLICT`다.
+- **최신 상태 재확인**(통지 누락, 본인 조회, 미로그인 자료 파기 직전)과 일부 회원만 다시 묶는 전송에는 매번 새 키를 쓴다. 회원별 `accountRequestId`·원천 회원 참조·등록 내용은 유지한다. 최초 생성·연결 구분은 보존하고 현재 소유자·대기 여부·완료 시각·보류·종료를 저장 기록에서 확인한다. 같은 등록을 다시 만들거나 완료 통지를 재발행하지 않는다. 이미 확정된 건의 대조에 원문을 다시 요구하지 않는다.
 - 회원마다 따로 판정하고, 모든 결과에 이번 계정 요청 번호와 요청에 담긴 원천 회원 참조를 그대로 돌려준다(발급 차수의 생략 여부도 유지). integration은 순서가 아니라 이 둘이 모두 맞는지로 대조한다. account가 기관 자료의 전화번호와 이름으로 본인 대조값을 만들어 판정한다. 같은 번호·같은 이름의 정상 계정이면 연결하고(`LINKED`, 그 회원에게 EV-ACC-11 `MIGRATION_LINKED`로 알리며 승인은 받지 않음), 다른 기관의 등록으로 먼저 생긴 같은 번호·같은 이름의 첫 로그인 전 계정이면 그 회원 번호로 연결하며, 같은 번호의 계정이 없으면 첫 로그인 전 계정을 만든다(`CREATED`). 같은 번호인데 이름이 다르면 연결하지 않고 `HELD / NAME_MISMATCH`로 보류하며 기존 계정의 번호를 떼지 않는다. 이름을 복사하지 않고 기존 비밀번호를 받지 않는다. 다른 계정 요청 번호라도 같은 원천 회원·소유자·내용이면 처음 결과에 연결해 같은 결과를 답한다.
 - 아래 예시의 중복은 등록 단계에서 확인된 경우다. `CHECK_MISMATCH`는 integration이 원본 정정이 필요하다고 확인할 때까지 EV-ITG-01 발송에서 제외한다.
 - 권리 자료(이용권·완료 대여 이력·마일리지)는 첫 로그인 뒤에 반영한다(D-ACC-66). `isFirstLoginPending = false`인 건은 지자체 서비스 개시 뒤 바로 보내고, `true`인 건은 [EV-ACC-12](#ev-acc-12)(안)를 받은 뒤에 보낸다. 통지를 놓친 건은 같은 요청 번호·내용으로 이 API를 다시 불러 지금의 `isFirstLoginPending` 값으로 이어 간다. 탈퇴·종료·지자체 운영 상태는 보낼 때 다시 확인한다.
-- 로그인한 회원이 번호 변경으로 첫 로그인 전 계정의 이관 건을 넘겨받으면(F-ACC-32 A3, D-ACC-72, API-ACC-82·91) 같은 요청의 재확인에 `result`는 처음 값 그대로(`CREATED` 또는 `LINKED`), `userId`는 넘겨받은 회원 번호, `isFirstLoginPending = false`로 답한다. integration은 그 건이 아직 첫 로그인 대기이면 저장한 회원 번호를 응답의 `userId`로 바꾸고 이어 간다. 닫은 계정의 회원 번호는 응답에 담지 않는다.
+- integration은 지자체 개시 뒤 3년 만료로 **첫 로그인 대기 자료를 파기하기 직전**에 새 키로 재확인한다. account는 계정 잠금 뒤 소유자와 등록 상태를 다시 읽는다. 대기했던 건의 `firstLoginCompletedAt`이 만료 시각보다 이르면 기한 내 완료다. 두 시각이 같거나 완료가 더 늦으면 기한 내 완료가 아니다. 통지 수신·재확인 시각을 쓰지 않는다. 이전 버전의 통지 번호만 있고 완료 시각이 없으면 null로 답하고 기한 판정을 보류한다. 종료 건은 종료 사유를 따르고, 무응답·보류·참조 불일치나 완료 근거 누락을 미로그인으로 간주하지 않는다. 처음부터 정상 계정에 직접 연결돼 대기한 적 없는 건은 이 파기 대상에서 제외한다. 이 확인으로 기한을 연장하거나 권리 전송을 자동 승인하지 않는다.
+- 로그인한 회원이 번호 변경으로 첫 로그인 전 계정의 이관 건을 넘겨받으면(F-ACC-32 A3, D-ACC-72, API-ACC-82·91) 같은 요청의 재확인에 `result`는 처음 값 그대로(`CREATED` 또는 `LINKED`), `userId`는 넘겨받은 회원 번호, `isFirstLoginPending = false`와 넘겨받기 확정 시각으로 답한다. integration은 그 건이 아직 첫 로그인 대기이면 저장한 회원 번호를 응답의 `userId`로 바꾸고 이어 간다. 닫은 계정의 회원 번호는 응답에 담지 않는다.
 - 등록한 첫 로그인 전 계정의 번호가 다른 사람의 인증으로 떼이면(F-ACC-29 E9) 같은 요청의 재확인에 `HELD / PHONE_INVALID`로 답한다. 원본 정정 뒤의 요청(`previousRequestId`)은 새 계정을 만들지 않고 같은 계정에 새 번호와 본인 대조값을 등록한 뒤 처음 요청 번호(`firstRequestId`)와 함께 처음 결과(`CREATED` 또는 `LINKED`)를 그대로 답한다.
 - 생성·연결과 함께 원천 지역과 계정 요청 번호를 저장해 둔다. 탈퇴가 확정되면 이 기록으로 [EV-ACC-04](#ev-acc-04)의 지역별 통지를 만든다.
 
@@ -4535,7 +4538,7 @@ Content-Type: application/json
 | header | X-Internal-Service | string | Y | 호출자 | `integration` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | header | X-Tenant-ID | string | Y | 원래 지자체 번호 | 3자리 |
-| header | Idempotency-Key | string | Y | 전송 묶음 키 | 80자 이하 |
+| header | Idempotency-Key | string | Y | 전송 묶음 키 | 80자 이하. 전송 재시도는 기존 키, 최신 상태 재확인은 새 키 |
 | body | legacyOrgId | string | Y | 기존 기관 식별값 | 사전 검사와 같아야 함 |
 | body | serviceName | string | Y | 기존 서비스명 | 100자 이하 |
 | body | closureRef | string | Y | 확정 명단 참조 번호 | 사전 검사와 같아야 함 |
@@ -4558,7 +4561,8 @@ Content-Type: application/json
 | 200 | data.members[].issueSeq | string | Y | 요청의 값 그대로. 생략했으면 null |
 | 200 | data.members[].result | string | N | `CREATED` 생성, `LINKED` 연결, `HELD` 보류, `REJECTED` 거절, `CLOSED` 종료(탈퇴 확정·종료 요청·보관 만료로 닫힌 건) |
 | 200 | data.members[].userId | string | Y | 모두타 회원 번호. `CREATED`, `LINKED`일 때만. 번호 변경으로 소유 회원을 옮긴 건은 지금의 소유 회원(처음 응답과 다를 수 있음, D-ACC-72) |
-| 200 | data.members[].isFirstLoginPending | boolean | Y | 첫 로그인 대기 여부(안). `CREATED`, `LINKED`일 때만. 연결한 계정이 아직 첫 로그인 전이면 true, 정상 계정이면 false. 다시 물으면 지금 값 |
+| 200 | data.members[].isFirstLoginPending | boolean | Y | 첫 로그인 대기 여부. `CREATED`, `LINKED`일 때만. 연결한 계정이 아직 첫 로그인 전이면 true, 정상 계정이면 false. 새 묶음 키로 재확인하면 지금 값 |
+| 200 | data.members[].firstLoginCompletedAt | string | Y | ISO 8601. 첫 로그인 대기를 마친 건의 최초 EV-ACC-12 `completedAt`. 정상 전환 또는 번호 변경으로 넘겨받기를 확정한 시각이다. 대기 중, 처음부터 정상 계정에 직접 연결된 건(대기 false), 보류·거절·종료, 과거 완료 시각 미상은 null |
 | 200 | data.members[].reason | string | Y | 보류·거절·종료 사유(아래 표) |
 | 200 | data.members[].firstRequestId | string | Y | 같은 원천 회원의 처음 결과를 만든 계정 요청 번호. 이번 번호와 다를 때만 |
 
@@ -4577,7 +4581,7 @@ Content-Type: application/json
 | HELD | WITHDRAWING | 탈퇴 처리 중. 원복되면 재개, 확정되면 `CLOSED` | F-ACC-29 E4 |
 | HELD | SOURCE_UNAVAILABLE | 자료를 읽거나 해당 회원의 대조 키를 검증할 수 없음 | F-ACC-29 E6 |
 | CLOSED | WITHDRAWN | 탈퇴 확정으로 닫힘. 늦게 온 요청에도 새로 만들거나 연결하지 않음 | F-ACC-29 E4 |
-| CLOSED | ORG_EXCLUDED | 등록한 뒤 기존 서비스 종료 전에 거부·철회·탈퇴해 종료 요청(API-ACC-93)으로 닫힘 | F-ACC-29 A1 |
+| CLOSED | ORG_EXCLUDED | 등록한 뒤 기존 서비스 종료 전에 거부·철회·탈퇴하거나 모두타 개시 뒤 첫 로그인 전에 철회해 종료 요청(API-ACC-93)으로 닫힘 | F-ACC-29 A1 |
 | CLOSED | MIGRATION_CLOSED | 보관 만료(지자체 서비스 개시 뒤 3년)나 지자체 운영 종료(D-ACC-73) 등으로 이관을 닫음 | F-ACC-29 E6 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -4634,6 +4638,7 @@ Content-Type: application/json
         "result": "CREATED",
         "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
         "isFirstLoginPending": true,
+        "firstLoginCompletedAt": null,
         "reason": null,
         "firstRequestId": null
       },
@@ -4645,7 +4650,31 @@ Content-Type: application/json
         "result": "HELD",
         "userId": null,
         "isFirstLoginPending": null,
+        "firstLoginCompletedAt": null,
         "reason": "PHONE_DUPLICATE",
+        "firstRequestId": null
+      }
+    ]
+  }
+}
+```
+
+같은 회원의 첫 로그인 완료 뒤 새 묶음 키로 재확인한 응답 예시
+
+```json
+{
+  "data": {
+    "members": [
+      {
+        "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632601",
+        "sourceSystemId": "SYS_A",
+        "legacyMemberId": "000124",
+        "issueSeq": null,
+        "result": "CREATED",
+        "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
+        "isFirstLoginPending": false,
+        "firstLoginCompletedAt": "2027-01-02T09:10:00+09:00",
+        "reason": null,
         "firstRequestId": null
       }
     ]
@@ -4888,9 +4917,11 @@ Content-Type: application/json
 
 ### 3.13 API-ACC-93 이관 회원 종료 요청
 
-- POST `/internal/account/migrations/member-closures` · F-ACC-29 이관 회원 일괄 등록(A1) · R-ACC-13·14 · D-ACC-70
-- 호출: 지역 integration. 미리 등록한 회원이 기존 서비스 종료 전에 이전을 거부·철회했거나 기존 서비스를 탈퇴하면, 종료 시점 최종 자료와 등록한 명단의 차이를 등록 때와 같은 계정 요청 번호로 보낸다. 한 번에 1~100건. 무응답: 같은 본문으로 다시 보낸다. 이미 종료한 건은 같은 결과를 답한다.
-- 회원마다 따로 판정한다. 첫 로그인 전 계정이고 전체 지자체·기관·이관 범위에 다른 열린 이관 건이 없으면 계정과 그 건의 이관 기록·미완료 신청을 파기하고 비식별 종료 기록만 남긴다(`ACCOUNT_PURGED`). 정상 계정에 연결된 건, 이미 첫 로그인을 마친 계정의 건, 다른 열린 건이 남은 첫 로그인 전 계정의 건은 연결 기록만 종료하고 계정은 그대로 둔다(`LINK_CLOSED`). 보류·거절로 계정이 없는 건은 그 건만 종료한다(`REQUEST_CLOSED`).
+- POST `/internal/account/migrations/member-closures` · F-ACC-29 이관 회원 일괄 등록(A1) · R-ACC-13·14 · D-ACC-70·79
+- 호출: 지역 integration. 등록 때의 지자체·기관·이관 번호와 회원별 계정 요청 번호·원천 회원 참조를 대조한다. 한 번에 1~100건. 무응답이면 같은 본문으로 재시도한다. 이미 같은 요청으로 닫은 건은 계정 파기 후에도 저장한 종료 결과를 먼저 답한다.
+- **기존 서비스 종료 전 제외** · 거부·철회·기존 서비스 탈퇴로 종료 확정본에서 빠진 회원을 보낸다. 개시 뒤 늦게 도착한 동일 요청에도 이 기준을 적용한다. 첫 로그인 전 계정이고 전체 지자체·기관·이관 범위에 다른 열린 이관 건이 없으면 계정과 그 건의 이관 기록·미완료 신청을 파기하고 비식별 종료 기록만 남긴다(`ACCOUNT_PURGED`). 정상 계정에 연결된 건, 이미 첫 로그인을 마친 계정의 건, 다른 열린 건이 남은 첫 로그인 전 계정의 건은 연결 기록만 종료하고 계정은 그대로 둔다(`LINK_CLOSED`). 보류·거절로 계정이 없는 건은 그 건만 종료한다(`REQUEST_CLOSED`).
+- **개시 뒤 철회** · `POST_OPEN_REVOKED`는 지자체의 최초 개시 적용이 확인되고 해당 등록 건이 열려 있으며 현재 소유 계정이 첫 로그인 전일 때만 처리한다. 계정과 원천·등록 건을 순서대로 잠근 뒤 다시 판정한다. 같은 원천의 최초 요청과 그에 연결된 중복 요청을 함께 종료한다. 전 지자체·기관·이관에 다른 열린 건(보류 포함)이 남으면 `LINK_CLOSED`, 없으면 계정과 미완료 신청까지 파기하고 `ACCOUNT_PURGED`다. 탈퇴 처리 중이면 기존 `HELD / WITHDRAWING`을 따른다.
+- **동시 처리** · [API-ACC-19](#api-acc-19) 정상 전환이나 번호 변경에 따른 넘겨받기가 먼저 커밋되면 개시 뒤 철회에 회원별 `REJECTED / NOT_FIRST_LOGIN_PENDING`을 반환한다. 계정과 연결은 유지하며 `closeType`·`closedAt`은 null이다. 철회가 먼저 커밋되면 완료 통지에 그 건을 담지 않는다.
 - 종료한 원천 회원은 다시 등록하지 않는다(API-ACC-62는 `CLOSED / ORG_EXCLUDED`). 이 API는 EV-ACC-12를 보내지 않는다. 업무 번호(계정 요청 번호)로 중복을 막으므로 `Idempotency-Key`는 받지 않는다(공통 규격 3장).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -4905,7 +4936,7 @@ Content-Type: application/json
 | body | members[].sourceSystemId | string | Y | 원천 시스템 식별값 | 저장한 등록 건과 같아야 함 |
 | body | members[].legacyMemberId | string | Y | 기존 회원번호 | 저장한 등록 건과 같아야 함 |
 | body | members[].issueSeq | string | N | 발급 차수 | 등록 때 생략했으면 생략 |
-| body | members[].closeReason | string | Y | 종료 사유 | `REFUSED` 이전 거부, `REVOKED` 철회, `LEGACY_LEFT` 기존 서비스 탈퇴 |
+| body | members[].closeReason | string | Y | 종료 사유 | `REFUSED` 이전 거부, `REVOKED` 기존 서비스 종료 전 철회, `LEGACY_LEFT` 기존 서비스 탈퇴, `POST_OPEN_REVOKED` 모두타 개시 뒤 첫 로그인 전 철회 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -4915,7 +4946,7 @@ Content-Type: application/json
 | 200 | data.members[].issueSeq | string | Y | 요청의 값 그대로. 생략했으면 null |
 | 200 | data.members[].result | string | N | `CLOSED` 종료함(이미 종료한 건 포함), `HELD` 보류, `REJECTED` 거절 |
 | 200 | data.members[].closeType | string | Y | `ACCOUNT_PURGED` 첫 로그인 전 계정까지 파기, `LINK_CLOSED` 연결 기록만 종료, `REQUEST_CLOSED` 계정 없이 건만 종료. `CLOSED`일 때만 |
-| 200 | data.members[].reason | string | Y | `HELD`면 `WITHDRAWING`(탈퇴 처리 중. 결과가 난 뒤 같은 요청으로 다시), `REJECTED`면 `REF_MISMATCH`(요청 번호와 원천 회원 참조가 저장한 건과 다름) 또는 `NOT_FOUND`(그 요청 번호의 등록 건이 없음) |
+| 200 | data.members[].reason | string | Y | `HELD`면 `WITHDRAWING`(탈퇴 처리 중. 결과가 난 뒤 같은 요청으로 다시), `REJECTED`면 `REF_MISMATCH`(원천 참조 불일치)·`NOT_FOUND`(등록 건 없음) 또는 개시 뒤 철회의 `SERVICE_NOT_STARTED`(개시 미확인)·`NOT_FIRST_LOGIN_PENDING`(첫 로그인 완료·정상 계정 연결 등 대기 대상 아님) |
 | 200 | data.members[].closedAt | string | Y | 종료 시각. `CLOSED`일 때만 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -4965,15 +4996,36 @@ Content-Type: application/json
 }
 ```
 
+개시 뒤 철회와 첫 로그인이 겹쳐 정상 전환이 먼저 확정된 경우의 회원별 응답 예시(HTTP 200)
+
+```json
+{
+  "data": {
+    "members": [
+      {
+        "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632601",
+        "sourceSystemId": "SYS_A",
+        "legacyMemberId": "000124",
+        "issueSeq": null,
+        "result": "REJECTED",
+        "closeType": null,
+        "reason": "NOT_FIRST_LOGIN_PENDING",
+        "closedAt": null
+      }
+    ]
+  }
+}
+```
+
 <a id="api-acc-94" name="api-acc-94"></a>
 
-### 3.14 API-ACC-94 회원의 계정 요청 번호 조회 (안)
+### 3.14 API-ACC-94 회원의 계정 요청 번호 조회
 
 - GET `/internal/account/migrations/member-requests` · F-ACC-29 이관 회원 일괄 등록(P4) · R-ACC-13·14 · D-ACC-72, Integration D-ITG-54
 - 호출: 지역 integration. [API-ITG-07](../integration/Integration_API명세서.md#api-itg-07) 본인 이관 진행 조회마다 한 번 부른다. 다른 기관에서 받은 본인 연결이 이미 있는 회원도 놓친 건이 있을 수 있어 본인 연결의 유무로 가르지 않는다. 로그인한 회원이 번호 변경으로 첫 로그인 전 계정의 이관 건을 넘겨받았는데(F-ACC-32 A3) integration이 [EV-ACC-12](#ev-acc-12)를 놓쳐 등록 건에 닫힌 회원 번호가 남은 경우를 찾기 위한 조회다. 무응답: integration은 본인 조회를 실패시키지 않고 저장된 상태로 답한 뒤 다음 조회 때 다시 부른다. 주기 작업으로 부르지 않는다.
 - 그 회원이 `X-Tenant-ID` 지자체에서 지금 소유한 열린 이관 건(등록 상태)의 계정 요청 번호만 답한다. 다른 지자체의 요청 번호, 이름·전화번호, 원천 회원 참조, 닫은 계정의 회원 번호는 담지 않는다. 없는 회원, 탈퇴한 회원, 시민이 아닌 계정, 건이 없는 회원은 구분하지 않고 빈 목록(200)이다. 종료한 건과 보류 건은 담지 않는다.
-- 읽기 전용이다. 등록·연결·이벤트 발행을 하지 않고 감사 기록도 남기지 않는다. integration은 받은 번호가 자기 등록 기록에 있고 그 건이 첫 로그인 대기일 때만 같은 계정 요청 번호·내용으로 [API-ACC-62](#api-acc-62)를 다시 확인한다. 경로와 필드 이름은 integration과 맞춘다(7장).
-- API-ITG-07을 열 때 지역 내 기존 연결이 일부 있어도 본인 기준으로 한 번 대조한다(D-ACC-72, Integration D-ITG-54). 현재 회원에 빠진 번호 중 해당 지역에 첫 로그인 대기로 저장된 건만 API-ACC-62로 재확인한다. 회원 번호·원천 참조와 현재 결과가 확인된 건만 반영한다. 목록만으로 소유자를 변경하지 않는다. 무응답 시 기존 조회 결과를 유지한다.
+- 읽기 전용이다. 등록·연결·이벤트 발행을 하지 않고 감사 기록도 남기지 않는다. 목록만으로 소유자를 바꾸지 않는다. 지역에 첫 로그인 대기로 저장된 요청 중 본인 연결에서 빠진 건만 같은 계정 요청 번호·내용과 새 묶음 키로 [API-ACC-62](#api-acc-62)를 재확인한다. 회원 번호·원천 참조·현재 결과가 일치한 건만 반영한다(D-ACC-78).
+
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -5467,7 +5519,7 @@ ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배
 
 ### 4.12 EV-ACC-12 이관 회원 첫 로그인 완료 (안)
 
-첫 로그인 전 계정이 F-ACC-30 이관 회원 첫 로그인으로 정상 전환될 때 보낸다(D-ACC-66). 로그인한 회원이 F-ACC-32 시민 전화번호 변경 A3으로 첫 로그인 전 계정의 이관 건을 넘겨받을 때도 보낸다(D-ACC-72). 이때 `userId`는 넘겨받은 회원, `previousUserId`(안)는 닫은 첫 로그인 전 계정이고 옮긴 건이 있는 지자체에만 보낸다. 그 회원의 이관 기록이 있는 지자체마다 한 건씩 따로 보내고, 한 건에는 그 지자체의 계정 요청 번호만 담아 다른 지역의 번호가 보이지 않게 한다(EV-ACC-04의 지역 통지와 같은 방식). 받은 지역 integration은 그 회원의 이용권·완료 대여 이력·마일리지를 담당 서비스에 보내기 시작한다(F-ACC-29 P1). 서비스 개시 전인 지자체의 자료는 개시 뒤에 보낸다. 정상 계정에 연결된 건(`isFirstLoginPending = false`)에는 보내지 않는다. 토픽 이름과 필드, 지역 격리 방식은 integration·인프라팀과 맞춘다(7장).
+첫 로그인 전 계정이 F-ACC-30 이관 회원 첫 로그인으로 정상 전환될 때 보낸다(D-ACC-66). 로그인한 회원이 F-ACC-32 시민 전화번호 변경 A3으로 첫 로그인 전 계정의 이관 건을 넘겨받을 때도 보낸다(D-ACC-72). 이때 `userId`는 넘겨받은 회원, `previousUserId`(안)는 닫은 첫 로그인 전 계정이고 옮긴 건이 있는 지자체에만 보낸다. 이번에 완료한 열린 등록 건이 있는 지자체마다 한 건씩 따로 보내고, 한 건에는 그 지자체에서 이번에 완료한 계정 요청 번호만 담아 다른 지역의 번호가 보이지 않게 한다(EV-ACC-04의 지역 통지와 같은 방식). 받은 지역 integration은 그 회원의 이용권·완료 대여 이력·마일리지를 담당 서비스에 보내기 시작한다(F-ACC-29 P1). 서비스 개시 전인 지자체의 자료는 개시 뒤에 보낸다. 처음부터 정상 계정에 직접 연결된 건과 철회로 닫힌 건에는 보내지 않는다. 토픽 이름과 필드, 지역 격리 방식은 integration·인프라팀과 맞춘다(7장).
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
@@ -5476,13 +5528,13 @@ ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
 | userId | string | Y | 모두타 회원 번호 |
-| completedAt | string | Y | 정상 전환 시각. 넘겨받은 경우는 번호 변경을 확정한 시각. 재전송해도 처음 값 |
+| completedAt | string | Y | 정상 전환 시각. 넘겨받은 경우는 번호 변경을 확정한 시각. API-ACC-62의 `firstLoginCompletedAt`과 같은 값. 재전송해도 처음 값 |
 | accountRequestIds[] | array | Y | 봉투 `tenantId` 지역의 계정 요청 번호 목록. 1개 이상. 넘겨받은 경우는 그 지역에서 옮긴 건만 |
 | previousUserId | string | N | 닫은 첫 로그인 전 계정의 회원 번호(안). 넘겨받은 경우에만 담고 그 밖에는 null(F-ACC-32 A3, D-ACC-72) |
 
 - 중복은 `eventId`, 또는 회원 번호와 계정 요청 번호로 거른다. 순서 비교가 필요한 값은 없다(한 계정 요청에 한 번. 이미 정상인 회원이 다른 건을 넘겨받으면 그 회원 번호로 한 번 더 나가지만 계정 요청 번호가 다르다).
 - `previousUserId`가 있으면 integration은 `accountRequestIds[]`의 등록 건 가운데 저장한 회원 번호가 `previousUserId`와 같고 첫 로그인 대기인 건만 회원 번호를 `userId`로 바꾸고 대기를 푼다. 이미 `userId`로 바뀐 건은 다시 바꾸지 않는다.
-- 통지를 놓친 건은 그 회원이 이관 진행 조회를 열 때 integration이 같은 요청 번호·내용으로 API-ACC-62를 다시 불러 `isFirstLoginPending`으로 확인한다. 주기 작업은 두지 않는다. 넘겨받은 건은 재확인 응답의 `userId`가 넘겨받은 회원이므로 integration이 대기 중인 건의 회원 번호를 그 값으로 바꾼다. 다만 integration의 등록 건에는 닫은 회원 번호가 남아 있어 넘겨받은 회원의 조회로는 재확인할 건을 찾지 못한다. 그래서 integration은 본인 건이 이미 있어도 이관 진행 조회마다 [API-ACC-94](#api-acc-94)(안)로 그 회원의 계정 요청 번호를 받아 재확인한다.
+- 통지를 놓친 건은 그 회원이 이관 진행 조회를 열 때 integration이 같은 요청 번호·내용과 새 묶음 키로 API-ACC-62를 다시 불러 `isFirstLoginPending`과 `firstLoginCompletedAt`으로 확인한다. 주기 작업은 두지 않는다. 넘겨받은 건은 재확인 응답의 `userId`가 넘겨받은 회원이므로 integration이 대기 중인 건의 회원 번호를 그 값으로 바꾼다. 다만 integration의 등록 건에는 닫은 회원 번호가 남아 있어 넘겨받은 회원의 조회로는 재확인할 건을 찾지 못한다. 그래서 integration은 본인 건이 이미 있어도 이관 진행 조회마다 [API-ACC-94](#api-acc-94)로 그 회원의 계정 요청 번호를 받아 재확인한다.
 
 ```json
 {
@@ -5519,7 +5571,7 @@ ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배
 | changedAt | string | Y | 보류로 바꾸거나 푼 시각. 재전송해도 처음 값 |
 
 - 중복은 `eventId`로 거른다. 받는 쪽은 `changedAt`이 그 건에 마지막으로 반영한 값보다 늦을 때만 반영해, 같은 통지와 늦게 온 이전 통지를 버린다.
-- 통지를 놓친 건은 integration이 같은 계정 요청 번호·내용으로 API-ACC-62를 다시 확인할 때 `HELD / PHONE_INVALID`로 알게 된다. 주기 작업은 두지 않는다. 첫 로그인 전인 동안에는 integration이 권리 자료를 보내지 않으므로 통지가 늦어도 잘못 전송되지 않는다.
+- 통지를 놓친 건은 integration이 같은 계정 요청 번호·내용과 새 묶음 키로 API-ACC-62를 다시 확인할 때 `HELD / PHONE_INVALID`로 알게 된다. 주기 작업은 두지 않는다. 첫 로그인 전인 동안에는 integration이 권리 자료를 보내지 않으므로 통지가 늦어도 잘못 전송되지 않는다.
 - 지자체 관리자에게는 account가 직접 알리지 않는다. 관리자는 integration F-ITG-12에서 원천 회원 참조(원본 위치)·보류 사유·시각만 본다.
 
 ```json
@@ -5686,9 +5738,10 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
 | [제안] 개인정보·인증 요청 본문을 로그와 추적 자료에서 제외하고 버전별 키 배포·차단·복원 절차를 공통 규격 5·7·9장에 명시 | D-ACC-75~77 · 외부 필드 추가 없음 | 공통 설계 담당·인프라 | 배포 전 |
-| [안] EV-ACC-12·EV-ACC-13의 토픽 이름·필드·지역 격리, 등록 응답의 `isFirstLoginPending`, 종료 요청(API-ACC-93)의 시점과 종료 사유 코드, `closureRef`·`closureConfirmedAt`의 이름 | API-ACC-61·62·93, EV-ACC-12·13 | 환우 님(integration), 인프라팀 | 이관 연동 시험 전 |
+| [안] EV-ACC-12·EV-ACC-13의 토픽 이름·필드·지역 격리, `closureRef`·`closureConfirmedAt`의 이름 | API-ACC-61·62·93, EV-ACC-12·13 | 환우 님(integration), 인프라팀 | 이관 연동 시험 전 |
+| [연동 시험] 기존 본인 건이 있어도 조회당 한 번 대조, 키별 재시도·재확인, 파기 직전 완료 시각과 3년 경계, 개시 뒤 철회와 첫 로그인 양쪽 커밋 순서 및 다른 열린 건 보존 | API-ACC-19·62·93·94, EV-ACC-12 | integration | 이관 연동 시험 전 |
 | [안] 시민 아이디 형식(영문 소문자로 시작하는 영문 소문자·숫자 5~20자)과 번호 재인증 확인값 유효 10분 | API-ACC-04·06·08·19·91·92 | 규성, 앱 | 앱 연동 전 |
-| [안] 번호 변경으로 이관 건을 넘겨받을 때(F-ACC-32 A3, D-ACC-72)의 EV-ACC-12 `previousUserId`와 API-ACC-82·83·91 응답의 `isMigrationLinked` 이름. 이 통지를 놓친 건을 찾는 API-ACC-94의 경로와 필드 이름 | API-ACC-62·82·83·91·94, EV-ACC-12 | 환우 님(integration), 앱 | 이관 연동 시험 전 |
+| [안] 번호 변경으로 이관 건을 넘겨받을 때(F-ACC-32 A3, D-ACC-72)의 EV-ACC-12 `previousUserId`와 API-ACC-82·83·91 응답의 `isMigrationLinked` 이름. | API-ACC-62·82·83·91, EV-ACC-12 | 환우 님(integration), 앱 | 이관 연동 시험 전 |
 | [협의 제안] 개인 안내를 볼 수 없는 시민의 문의처는 기존 기관이 공고하고 로그인 후 일반 공지로 보완할지 | API-ACC-78, API-NTF-11·12 | 기존 기관·integration·notification | 종료 안내 전 |
 | EV-ACC-11에 더한 `PHONE_DETACHED`·`MIGRATION_LINKED`의 문구와 알림함 전용 채널 제안(D-NTF-51) | EV-ACC-11 | 한일 님(notification) | 알림 문구 확정 때 |
 | [제안] 지역별 통지를 읽기 전에 분리하는 접근 제어 방식. 타 지역 정보 차단은 확정(D-ACC-51) | EV-ACC-04, Integration F-ITG-09·15 | 환우 님(integration), 한일 님, 인프라팀 | 토픽 권한 설정 전 |
