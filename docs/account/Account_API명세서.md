@@ -1,0 +1,5702 @@
+# 계정(account) 서비스 API 명세서
+
+> [공통 규격](../공통_API·DB규격.md) 1~6장과 8장을 적용한다.
+>
+> 외부 API 78개 · 내부 API 13개(철거 제안 포함) · 보내는 이벤트 12개 · 받는 이벤트 1개
+
+- 담당 · 한일 / 중앙 `central_account` · 작성일 2026-12-19 · 수정일 2026-12-22 · 시민 아이디·이관 D-ACC-61~74, 저장 보호 D-ACC-75~77
+- 기준 · [Account 기능명세서](Account_기능명세서.md) 0.6·부록 B.4 / 기준 커밋 `87bd811` 및 저장 보호 결정 / [Account ERD](Account_ERD.md) · [SQL](Account_ERD.sql)
+- 경로 · Gateway가 외부 요청에서 `/api`를 뗀 뒤의 서비스 경로다. account는 중앙 서비스 하나(`http://account.central`)이고 지역 서비스(field-ops, integration)는 이 주소로 직접 부른다.
+- 이 문서에서 정한 구현 기준 · 경로와 필드 이름, 목적별 소셜 경로(D-ACC-13), 토큰 재발급을 역할 구분 없이 한 경로로 받는 것, 증표·인증 요청·토큰을 URL이 아니라 본문으로 받는 것, 세션 종류 코드(`NORMAL`·`FIRST_CHANGE_RESTRICTED`·`READY_CHECK_PENDING`·`PROCESSING_RESTRICTED`), 탈퇴 거절 사유 범주 코드, 문자 확인 대기·가입 진행·탈퇴·중지·발급 결과를 200 응답의 상태값으로 답하는 것, 다시 요청할 수 있는 시각을 `Retry-After` 헤더로 주는 것, 발급·변경 결과 확인을 구역별 `staff-requests` 한 경로로 모은 것, 이용자 확인값의 형식(안), 탈퇴 확정의 지역별 계정 요청 번호를 별도 토픽으로 나눠 보내는 것(D-ACC-51), 가입·첫 로그인 절차 번호(`flowId`)를 account가 증표와 함께 발급하는 것, ERD의 `legacy_member_key`·`issue_round`를 API에서는 integration과 같은 `legacyMemberId`·`issueSeq`로 내보내는 것, 청구 운영 담당자와 account 운영 담당자의 고정 로그인 ID `billing_op_{순번}`·`account_op_{순번}`(D-ACC-55), 수동 확인 건을 `/ops/account/manual-checks` 한 자원으로 두고 재확인 실행을 탈퇴와 기사 중지 공통 경로 하나로 받는 것(D-ACC-52·53), 담당자에게 배정되지 않은 건을 404로 숨기는 것. 계약에 영향이 있는 것은 7장에 다시 적었다.
+
+[API 목록](#1-api-목록) · [외부 API](#2-외부-api) · [내부 API](#3-내부-api) · [보내는 이벤트](#4-보내는-이벤트) · [받는 이벤트](#5-받는-이벤트) · [오류 코드 전체](#6-오류-코드-전체) · [미정](#7-미정)
+
+## 1. API 목록
+
+기능명세서 부록 B.4와 0.6(다른 서비스에 답하는 것)을 대조했다. 한 기능에 요청이 여럿이면 번호를 따로 붙였다. HTTP 요청이 없는 기능은 1.1에 적는다.
+
+| 번호 | 메서드 | 경로 | 호출자 | 기능 | 멱등 키 |
+|---|---|---|---|---|---|
+| [API-ACC-01](#api-acc-01) | POST | /account/signups/phone-checks | 비로그인 시민 | F-ACC-01 시민 전화번호 회원가입 · 전화번호 가입 가능 확인 | 없음(조회) |
+| [API-ACC-02](#api-acc-02) | POST | /account/signups/phone-challenges | 비로그인 시민 | F-ACC-01 시민 전화번호 회원가입 · 가입 문자 확인 시작 | 없음(재요청 대기 60초로 막음) |
+| [API-ACC-03](#api-acc-03) | POST | /account/signups/phone-verifications | 비로그인 시민 | F-ACC-01 시민 전화번호 회원가입 · 가입 문자 확인 | 없음(번호당 한 번 사용) |
+| [API-ACC-04](#api-acc-04) | POST | /account/signups/phone | 비로그인 시민 | F-ACC-01 시민 전화번호 회원가입 · 전화번호 회원가입(아이디 포함. 제출·재제출·완료 결과 조회) | 가입 증표 |
+| [API-ACC-05](#api-acc-05) | POST | /account/social/login-authorizations | 비로그인 시민 | F-ACC-02 시민 소셜 로그인·가입 · 소셜 인가 시작(로그인) | 없음 |
+| [API-ACC-06](#api-acc-06) | POST | /account/social/login-callbacks | 비로그인 시민 | F-ACC-02 시민 소셜 로그인·가입 · 소셜 콜백 완료(로그인) | 소셜 인가 요청(한 번 사용) |
+| [API-ACC-07](#api-acc-07) | POST | /account/signups/social | 비로그인 시민 | F-ACC-02 시민 소셜 로그인·가입 · 소셜 가입 완료(같은 번호·같은 이름의 기존 계정 연결 포함) | 소셜 가입 증표 |
+| [API-ACC-08](#api-acc-08) | POST | /account/logins/citizen | 비로그인 시민 | F-ACC-03 로그인 · 시민 로그인(아이디·비밀번호) | 없음 |
+| [API-ACC-09](#api-acc-09) | POST | /account/logins/admin | 비로그인 관리자 | F-ACC-03 로그인 · 관리자 로그인 | 없음 |
+| [API-ACC-10](#api-acc-10) | POST | /account/logins/driver | 비로그인 배송기사 | F-ACC-03 로그인 · 배송기사 로그인 | 없음 |
+| [API-ACC-11](#api-acc-11) | POST | /account/token-refreshes | 세션이 있는 모든 역할 | F-ACC-04 토큰 재발급 | 리프레시 토큰(한 번 교체) |
+| [API-ACC-12](#api-acc-12) | POST | /account/logouts | 세션이 있는 모든 역할 | F-ACC-05 로그아웃 · 현재 세션 직접 종료 | 세션 번호·버전 |
+| [API-ACC-13](#api-acc-13) | POST | /account/password-resets/challenges | 비로그인 시민 | F-ACC-06 시민 비밀번호 재설정 · 재설정 문자 확인 시작 | 없음(재요청 대기 60초로 막음) |
+| [API-ACC-14](#api-acc-14) | POST | /account/password-resets | 비로그인 시민 | F-ACC-06 시민 비밀번호 재설정 · 문자·이름 확인 후 비밀번호 재설정 | 인증 요청(한 번 사용) |
+| [API-ACC-15](#api-acc-15) | POST | /account/withdrawal-results | 시민 앱(비로그인) | F-ACC-10 탈퇴 결과 조회 | 없음(조회) |
+| [API-ACC-16](#api-acc-16) | POST | /account/first-logins/challenges | 비로그인 시민 | F-ACC-30 이관 회원 첫 로그인 · 첫 로그인 문자 확인 시작 | 없음(재요청 대기 60초로 막음) |
+| [API-ACC-17](#api-acc-17) | POST | /account/first-logins/verifications | 비로그인 시민 | F-ACC-30 이관 회원 첫 로그인 · 첫 로그인용 번호 인증·이름 대조 | 없음(번호당 한 번 사용) |
+| [API-ACC-18](#api-acc-18) | POST | /account/first-logins/consents | 비로그인 시민 | F-ACC-30 이관 회원 첫 로그인 · 동의 제출·재개 | 가입 요청 번호(account 발급) |
+| [API-ACC-19](#api-acc-19) | POST | /account/first-logins/completions | 비로그인 시민 | F-ACC-30 이관 회원 첫 로그인 · 아이디·비밀번호 설정 | 첫 로그인 확인값 |
+| [API-ACC-20](#api-acc-20) | PUT | /me/account/password | 로그인한 모든 역할 | F-ACC-07 비밀번호 변경 | 자격 증명 버전 대조 |
+| [API-ACC-21](#api-acc-21) | GET | /me/account | 시민 본인 | F-ACC-08 시민 내 정보 조회 | 없음 |
+| [API-ACC-22](#api-acc-22) | POST | /me/account/social-links/authorizations | 시민 본인 | F-ACC-27 시민 소셜 계정 연결 · 소셜 연결 시작 | 없음 |
+| [API-ACC-23](#api-acc-23) | POST | /me/account/social-links/callbacks | 시민 본인 | F-ACC-27 시민 소셜 계정 연결 · 소셜 콜백 완료(연결) | 제공자·소셜 식별자 유일 제약 |
+| [API-ACC-24](#api-acc-24) | POST | /me/account/withdrawal-reauths/authorizations | 시민 본인 | F-ACC-02 시민 소셜 로그인·가입 · 소셜 인가 시작(탈퇴 재인증) | 없음 |
+| [API-ACC-25](#api-acc-25) | POST | /me/account/withdrawal-reauths/callbacks | 시민 본인 | F-ACC-02 시민 소셜 로그인·가입 · 소셜 콜백 완료(탈퇴 재인증) | 소셜 인가 요청(한 번 사용) |
+| [API-ACC-26](#api-acc-26) | POST | /me/account/withdrawals | 시민 본인 | F-ACC-09 시민 회원 탈퇴 · 탈퇴 신청 | 탈퇴 결과 확인 증표 |
+| [API-ACC-27](#api-acc-27) | POST | /admin/account/admins | 지자체 MASTER | F-ACC-11 관리자 계정 발급 · 지자체 GENERAL 발급 | 발급 요청 번호 |
+| [API-ACC-28](#api-acc-28) | GET | /admin/account/admins | 지자체 MASTER·GENERAL | F-ACC-12 관리자 계정 조회 · 관리자 목록 | 없음 |
+| [API-ACC-29](#api-acc-29) | GET | /admin/account/admins/{accountId} | 지자체 MASTER·GENERAL | F-ACC-12 관리자 계정 조회 · 관리자 상세 | 없음 |
+| [API-ACC-30](#api-acc-30) | POST | /admin/account/admins/{accountId}/stops | 지자체 MASTER | F-ACC-13 관리자 계정 변경 · 중지 | 조회한 계정 상태 버전 |
+| [API-ACC-31](#api-acc-31) | POST | /admin/account/admins/{accountId}/resumes | 지자체 MASTER | F-ACC-13 관리자 계정 변경 · 재개 | 조회한 계정 상태 버전 |
+| [API-ACC-32](#api-acc-32) | POST | /admin/account/admins/{accountId}/reissues | 지자체 MASTER | F-ACC-13 관리자 계정 변경 · 교체·재발급 | 변경 요청 번호 |
+| [API-ACC-33](#api-acc-33) | POST | /admin/account/drivers | 지자체 MASTER | F-ACC-14 배송기사 계정 발급 | 발급 요청 번호 |
+| [API-ACC-34](#api-acc-34) | GET | /admin/account/drivers | 지자체 MASTER | F-ACC-15 배송기사 계정 조회 · 목록 | 없음 |
+| [API-ACC-35](#api-acc-35) | GET | /admin/account/drivers/{driverId} | 지자체 MASTER | F-ACC-15 배송기사 계정 조회 · 상세 | 없음 |
+| [API-ACC-36](#api-acc-36) | GET | /admin/account/drivers/{driverId}/stop-result | 지자체 MASTER | F-ACC-15 배송기사 계정 조회 · 중지 요청 결과 | 없음 |
+| [API-ACC-37](#api-acc-37) | PATCH | /admin/account/drivers/{driverId} | 지자체 MASTER | F-ACC-16 배송기사 정보 수정·재개·재발급 · 정보 수정 | 없음(같은 값은 그대로 성공) |
+| [API-ACC-38](#api-acc-38) | POST | /admin/account/drivers/{driverId}/resumes | 지자체 MASTER | F-ACC-16 배송기사 정보 수정·재개·재발급 · 재개 | 해제할 중지 요청 번호 |
+| [API-ACC-39](#api-acc-39) | POST | /admin/account/drivers/{driverId}/reissues | 지자체 MASTER | F-ACC-16 배송기사 정보 수정·재개·재발급 · 재발급 | 변경 요청 번호 |
+| [API-ACC-40](#api-acc-40) | POST | /admin/account/drivers/{driverId}/stops | 지자체 MASTER | F-ACC-17 배송기사 계정 사용 중지 | 제출 식별값 |
+| [API-ACC-41](#api-acc-41) | GET | /admin/account/staff-requests/{requestId} | 지자체 MASTER | F-ACC-11 관리자 계정 발급 · F-ACC-13 관리자 계정 변경 · F-ACC-14 배송기사 계정 발급 · F-ACC-16 배송기사 정보 수정·재개·재발급 · 발급·변경 결과 확인 | 없음(조회) |
+| [API-ACC-42](#api-acc-42) | POST | /admin/account/user-lookups | 지자체 MASTER·GENERAL | F-ACC-21 지자체 이용자 최소 정보 제공 | 없음(조회) |
+| [API-ACC-43](#api-acc-43) | POST | /central/account/admins | 중앙 MASTER | F-ACC-11 관리자 계정 발급 · 중앙 GENERAL·청구 운영 담당자 발급 | 발급 요청 번호 |
+| [API-ACC-44](#api-acc-44) | GET | /central/account/admins | 중앙 MASTER·GENERAL | F-ACC-12 관리자 계정 조회 · 관리자 목록 | 없음 |
+| [API-ACC-45](#api-acc-45) | GET | /central/account/admins/{accountId} | 중앙 MASTER·GENERAL | F-ACC-12 관리자 계정 조회 · 관리자 상세 | 없음 |
+| [API-ACC-46](#api-acc-46) | GET | /central/account/tenant-masters/{tenantId} | 중앙 MASTER·GENERAL | F-ACC-12 관리자 계정 조회 · 지자체 상세용 지자체 MASTER 조회 | 없음 |
+| [API-ACC-47](#api-acc-47) | POST | /central/account/admins/{accountId}/stops | 중앙 MASTER | F-ACC-13 관리자 계정 변경 · 중지 | 조회한 계정 상태 버전 |
+| [API-ACC-48](#api-acc-48) | POST | /central/account/admins/{accountId}/resumes | 중앙 MASTER | F-ACC-13 관리자 계정 변경 · 재개 | 조회한 계정 상태 버전 |
+| [API-ACC-49](#api-acc-49) | POST | /central/account/admins/{accountId}/reissues | 중앙 MASTER | F-ACC-13 관리자 계정 변경 · 교체·재발급 | 변경 요청 번호 |
+| [API-ACC-50](#api-acc-50) | GET | /central/account/staff-requests/{requestId} | 중앙 MASTER | F-ACC-11 관리자 계정 발급 · F-ACC-13 관리자 계정 변경 · 발급·변경 결과 확인 | 없음(조회) |
+| [API-ACC-51](#api-acc-51) | POST | /ops/account/central-masters | ROOT | F-ACC-11 관리자 계정 발급 · 중앙 MASTER 발급 | 중앙 MASTER 한 계정 유일 제약 |
+| [API-ACC-52](#api-acc-52) | POST | /ops/account/central-masters/reissues | ROOT | F-ACC-13 관리자 계정 변경 · 중앙 MASTER 교체·재발급 | 변경 요청 번호 |
+| [API-ACC-53](#api-acc-53) | GET | /ops/account/staff-requests/{requestId} | ROOT | F-ACC-11 관리자 계정 발급 · F-ACC-13 관리자 계정 변경 · 발급·변경 결과 확인 | 없음(조회) |
+| [API-ACC-54](#api-acc-54) | POST | /ops/account/withdrawals/{withdrawalRequestId}/confirm-replays | account 운영 담당자(`ACCOUNT_OPERATOR`, 그 충돌 건의 담당자) | F-ACC-26 시민 탈퇴 결과 재확인 · 확정 통지 재전송(A1) | 탈퇴 요청 번호·같은 확정 값 |
+| [API-ACC-65](#api-acc-65) | POST | /ops/account/operators | ROOT | F-ACC-11 관리자 계정 발급 · account 운영 담당자 발급 | 발급 요청 번호 |
+| [API-ACC-66](#api-acc-66) | GET | /ops/account/operators | ROOT | F-ACC-12 관리자 계정 조회 · account 운영 담당자 목록 | 없음 |
+| [API-ACC-67](#api-acc-67) | GET | /ops/account/operators/{accountId} | ROOT | F-ACC-12 관리자 계정 조회 · account 운영 담당자 상세 | 없음 |
+| [API-ACC-68](#api-acc-68) | POST | /ops/account/operators/{accountId}/stops | ROOT | F-ACC-13 관리자 계정 변경 · account 운영 담당자 중지 | 조회한 계정 상태 버전 |
+| [API-ACC-69](#api-acc-69) | POST | /ops/account/operators/{accountId}/resumes | ROOT | F-ACC-13 관리자 계정 변경 · account 운영 담당자 재개 | 조회한 계정 상태 버전 |
+| [API-ACC-70](#api-acc-70) | POST | /ops/account/operators/{accountId}/reissues | ROOT | F-ACC-13 관리자 계정 변경 · account 운영 담당자 임시 비밀번호 재발급 | 변경 요청 번호 |
+| [API-ACC-71](#api-acc-71) | GET | /ops/account/manual-checks | ROOT·account 운영 담당자(본인 배정 건만) | F-ACC-31 수동 확인 건 조회·배정 · 목록 | 없음 |
+| [API-ACC-72](#api-acc-72) | GET | /ops/account/manual-checks/{manualCheckId} | ROOT·account 운영 담당자(본인 배정 건만) | F-ACC-31 수동 확인 건 조회·배정 · 상세 | 없음 |
+| [API-ACC-73](#api-acc-73) | POST | /ops/account/manual-checks | ROOT | F-ACC-31 수동 확인 건 조회·배정 · 확정 통지 충돌 건 등록(A1) | 종류·원 요청마다 열린 건 하나(유일 제약) |
+| [API-ACC-74](#api-acc-74) | PUT | /ops/account/manual-checks/{manualCheckId}/assignment | ROOT | F-ACC-31 수동 확인 건 조회·배정 · 배정·재배정·해제 | 기대 배정 변경 순서 |
+| [API-ACC-75](#api-acc-75) | POST | /ops/account/manual-checks/{manualCheckId}/rechecks | account 운영 담당자(그 건의 담당자) | F-ACC-26 시민 탈퇴 결과 재확인(A2) · F-ACC-25 배송기사 계정 중지 결과 재확인(A1) · 담당자의 재확인 실행 | Idempotency-Key(확정 결과만 고정) |
+| [API-ACC-76](#api-acc-76) | POST | /me/account/withdrawal-receipts | 일반 세션의 시민 본인 | F-ACC-09 시민 회원 탈퇴 · 결과 확인 증표 사전 발급 | 접수 전 재발급 가능. 탈퇴 접수 없음 |
+| [API-ACC-55](#api-acc-55) | POST | /internal/account/tenant-masters | tenant | F-ACC-18 지자체 MASTER 발급 | 지자체 번호(유일 제약) |
+| [API-ACC-56](#api-acc-56) | GET | /internal/account/signing-keys | gateway | F-ACC-19 서명 공개키 제공 | 없음 |
+| [API-ACC-57](#api-acc-57) | POST | /internal/account/session-checks | gateway | F-ACC-20 세션·계정 상태 확인 | 없음(조회) |
+| [API-ACC-58](#api-acc-58) | GET | /internal/account/tenants/{tenantId}/active-driver-count | tenant | F-ACC-22 사용 중인 배송기사 수 제공 | 없음 |
+| [API-ACC-59](#api-acc-59) | GET | /internal/account/driver-versions | 지역 field-ops | F-ACC-28 배송기사 사본 대조용 조회 · 번호·버전 목록 | 없음 |
+| [API-ACC-60](#api-acc-60) | GET | /internal/account/drivers/{driverId} | 지역 field-ops | F-ACC-28 배송기사 사본 대조용 조회 · 누락·불일치 단건 조회 | 없음 |
+| [API-ACC-61](#api-acc-61) | POST | /internal/account/migrations/prechecks | 지역 integration | F-ACC-29 이관 회원 일괄 등록 · 분할 전 사전 검사 | 기관·확정본 버전(유일 제약) |
+| [API-ACC-62](#api-acc-62) | POST | /internal/account/migrations/members | 지역 integration | F-ACC-29 이관 회원 일괄 등록 · 회원 등록 | Idempotency-Key(전송 묶음) + 회원별 계정 요청 번호 |
+| [API-ACC-63](#api-acc-63) | POST | /internal/account/migrations/handovers | 지역 integration | F-ACC-29 이관 회원 일괄 등록 · 운영 종료 후 중앙 인수(P2) | 계정 요청 번호(유일 제약) |
+| [API-ACC-64](#api-acc-64) | GET | /internal/account/billing-operators | billing | 청구 담당자 상태 목록 제공(기능명세서 0.6 '다른 서비스에 답하는 것', F-ACC-11·13의 대조용) | 없음 |
+| [API-ACC-77](#api-acc-77) | GET | /internal/account/migrations/handover-proofs | tenant | F-ACC-29 P3 철거 전 증빙 조회(제안) | 없음 |
+| [API-ACC-78](#api-acc-78) | POST | /internal/account/migrations/guidance-lists | integration | F-ACC-23 P1 미완료 회원 안내 명단 접수(제안) | Idempotency-Key 필수 |
+| API-ACC-80 | POST | /account/phone-verifications | 공개 | F-ACC-01·02·32·33 인증 시작 | 흐름·요청 대조 |
+| API-ACC-81 | POST | /account/phone-verifications/checks | 공개 | F-ACC-02·06·30·32·33·36 문자 확인 | 흐름·요청 대조 |
+| API-ACC-82 | POST | /me/account/phone-changes | 시민 본인 | F-ACC-32 번호 변경 | Idempotency-Key 필수 |
+| API-ACC-83 | POST | /account/recoveries | 공개 | F-ACC-33 계정 복구 | Idempotency-Key 필수 |
+| API-ACC-84 | POST | /me/account/recovery-codes | 시민 본인 | F-ACC-34 복구 코드 교체 | Idempotency-Key 필수 |
+| API-ACC-86 | POST | /me/account/security-reauths | 시민 본인 | F-ACC-32·34·37 기존 수단 재인증 | 흐름·요청 대조 |
+| API-ACC-87 | POST | /account/security-social-authorizations | 공개 | F-ACC-32~34·37 소셜 재인증 시작 | 흐름·요청 대조 |
+| API-ACC-88 | POST | /account/security-social-callbacks | 공개 | F-ACC-32~34·37 소셜 재인증 완료 | 흐름·요청 대조 |
+| [API-ACC-89](#api-acc-89) | POST | /account/login-id-lookups/challenges | 비로그인 시민 | F-ACC-36 시민 아이디 찾기 · 아이디 찾기 문자 확인 시작 | 없음(재요청 대기 60초로 막음) |
+| [API-ACC-90](#api-acc-90) | POST | /account/login-id-lookups | 비로그인 시민 | F-ACC-36 시민 아이디 찾기 · 문자·이름 확인 후 아이디 안내 | 인증 요청(한 번 사용) |
+| [API-ACC-91](#api-acc-91) | POST | /account/phone-registrations | 비로그인 시민(번호가 떼인 계정) | F-ACC-32 시민 전화번호 변경 A1 · 번호가 떼인 계정의 새 번호 등록 | 번호 재인증 확인값(한 번 사용) |
+| [API-ACC-92](#api-acc-92) | POST | /me/account/login-credentials | 일반 세션의 시민 본인(소셜 전용 계정) | F-ACC-37 소셜 전용 회원의 아이디·비밀번호 추가 | 아이디가 없는 계정일 때만 저장(조건부 갱신) |
+| [API-ACC-93](#api-acc-93) | POST | /internal/account/migrations/member-closures | 지역 integration | F-ACC-29 이관 회원 일괄 등록 A1 · 등록 뒤 종료 요청 | 계정 요청 번호(종료 기록) |
+| [API-ACC-94](#api-acc-94) | GET | /internal/account/migrations/member-requests | 지역 integration | F-ACC-29 이관 회원 일괄 등록 P4 · 회원의 계정 요청 번호 조회(안) | 없음(조회) |
+
+### 1.1 HTTP 요청이 없는 기능
+
+account pod는 2개다. 스케줄은 실행 잠금 없이 행 단위 조건 갱신과 유일 제약으로 한 번만 반영한다. 두 pod가 같은 행을 집으면 조건 갱신에 성공한 쪽만 진행한다.
+
+| 기능 | 시작 | 주기·간격 | 한 번만 반영하는 방법 | 예외 흐름 |
+|---|---|---|---|---|
+| F-ACC-23 지자체 상태 변경 반영 | [EV-TNT-02](#5-받는-이벤트) 수신, 준비 확인 대기·종료 처리 미완료 건의 복구, 하루 한 번 사본 대조(Tenant F-TNT-14 지자체 최신 상태 확인) | 이벤트마다. 대조는 하루 한 번 | `processed_event`의 이벤트 번호, `tenant_followup.applied_no`보다 큰 변경 번호만 반영, 계정별 `status` 조건 갱신 | F-ACC-23 E1 과거·중복 변경은 건너뛰고 `pending_work`의 미완료 작업만 이어 감. F-ACC-23 E2 일부 계정 실패는 같은 종료로 나머지만 다시 처리하고, 자동 처리를 끝내지 못하면 EV-COM-01 `ACC_TENANT_FOLLOWUP_FAILED`. F-ACC-23 E3 원본·준비 전환 미확인은 제한과 미완료 기록 유지 |
+| F-ACC-24 미완료 가입·만료 자료 정리 | 스케줄 | 매시간 정각 | `cleanup_run`의 회차(정각 시각) 유일 제약으로 회차를 한 번만 열고, 대상 행은 상태 조건을 걸어 지움 | F-ACC-24 E1 그사이 정상이 된 계정은 조건 불일치로 건너뜀. F-ACC-24 E2 실패 건은 회차의 재처리 대상으로 남기고 다음 실행이 미완료 회차를 다시 대조. F-ACC-24 E3 기한·근거·동의 결과가 불분명한 건은 파기를 보류하고 Policy F-POL-09 가입 필수 동의 기록의 저장 결과를 같은 가입 요청 번호로 확인 |
+| F-ACC-25 배송기사 계정 중지 결과 재확인 | 요청별 재확인 시각 도래, 재시작 뒤 기한이 지난 작업 회수 | 5초 → 1분 → 5분 → 15분 간격, 요청당 10회 | `driver_stop_request`의 `status = 'PENDING'`과 재확인 시각 조건 갱신으로 한 pod만 집음. [API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35)는 같은 중지 요청 번호라 다시 불러도 같은 결과 | F-ACC-25 E1 10회 뒤에도 미확정이면 처리 중 유지, 같은 트랜잭션에서 수동 확인 건(`manual_check`, 기사 중지 미확정) 생성, EV-COM-01 `ACC_DRIVER_STOP_UNRESOLVED` 한 번. 그 뒤의 확인은 담당자의 재확인 실행([API-ACC-75](#api-acc-75))뿐. F-ACC-25 E2 운영 종료로 이미 닫힌 요청은 부르지 않거나 늦은 응답을 버림. 뒤늦은 거절은 EV-ACC-09 한 번 |
+| F-ACC-26 시민 탈퇴 결과 재확인 | 1분 주기 점검에서 다음 확인 시각이 된 요청, 재시작 뒤 미완료 요청 회수 | 2분 → 5분 → 15분 간격, 요청당 자동 확인 10회 | `withdrawal_request`의 `status = 'PENDING'`과 `next_check_at` 조건 갱신, `withdrawal_attempt`의 시도 기록. 두 잠금 API는 같은 탈퇴 요청 번호라 다시 불러도 같은 결과 | F-ACC-26 E1 자동 확인을 마쳐도 미확정이면 처리 중 유지, 같은 트랜잭션에서 수동 확인 건(`manual_check`, 탈퇴 미확정) 생성, EV-COM-01 `ACC_WITHDRAWAL_UNRESOLVED` 한 번. 그 뒤의 확인은 담당자의 재확인 실행([API-ACC-75](#api-acc-75))뿐. F-ACC-26 A1·E2는 [API-ACC-54](#api-acc-54) |
+| 세션 기록(Redis) 쓰기 | 로그인, 토큰 재발급, 로그아웃, 제한 적용·해제, F-ACC-20 확인 | 변경마다 | `session_sync`에 작업(`UPSERT`·`END`·`RESTRICT`·`RESTORE`)을 남기고 `record_no`가 더 클 때만 덮어씀. 세션을 바꾸기 전에 '원본 확인' 표시를 먼저 남김(D-ACC-36) | S2 E3 변경 준비에 실패하면 세션을 바꾸지 않음 |
+| 전화번호 소지 확인 | 앱 복귀·확인 요청 | 기한 내 제한 재조회 | phone_challenge의 목적·흐름·자격 버전과 소비 여부 확인 | R-ACC-04 |
+
+### 1.2 요청과 응답의 공통 기준
+
+- 응답 형식은 공통 규격 3장을 따른다. 성공은 `{"data": {...}}`, 목록은 `{"data": [], "page": {"nextCursor": null, "size": 20}}`, 실패는 `{"code", "message", "requestId"}`다.
+- 번호는 문자열(UUIDv7, 36자), 버전·순번·건수는 정수, 시각은 `+09:00`을 붙인 ISO 8601이다. 지자체 번호는 3자리 문자열이다.
+- 로그인이 필요한 구역(`/me`, `/admin`, `/central`, `/ops`)은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Version`, `X-Request-ID`만 믿는다. 본문에 다른 계정·지자체를 넣어도 쓰지 않는다. 세션 종류별 통과 여부는 Gateway가 판정하고([Gateway API 명세서](../gateway/Gateway_API명세서.md) 1.5·1.6), account는 대상의 관할과 상태를 다시 확인한다.
+- 공개 경로는 Gateway가 세션을 검사하지 않는다. 로그인·소셜 인가(RT-GWY-63·64)는 IP마다 1분 30회, 비밀번호 로그인은 IP와 로그인 식별자(시민은 아이디) 조합마다 1분 5회도 적용한다. API-ACC-11·12의 본문 토큰은 account가 직접 검증한다.
+- [Gateway 1.4](../gateway/Gateway_API명세서.md#14-요청-한도-응답-대기-본문-크기)에 따라 문자 확인 시작(02·13·16·80)은 IP마다 10분 30회, IP와 정규화 번호 조합마다 10분 5회로 제한한다. 문자 결과 확인(03·17·81)은 별도로 IP마다 10분 30회다. 01·14·83은 업무별로 IP마다 10분 30회, IP와 대상 조합마다 10분 5회다. account는 확인 시작 시 번호·목적별 60초 간격과 한국 날짜 기준 하루 10회, 확인 시 실제 불일치 5회 제한을 적용한다.
+- 한도 초과는 429와 `Retry-After`, 한도 카운터 장애는 503으로 전달 전에 차단한다. RT-GWY-68의 76·82·84·86은 일반 세션의 시민 본인만 호출한다. 89는 RT-GWY-65, 90·91은 RT-GWY-85, 92는 RT-GWY-68을 적용한다. 로그인 한도는 RT-GWY-63의 아이디 기준이다.
+- 역할 코드는 ERD의 `CITIZEN`, `ROOT`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL`, `DRIVER`, `BILLING_OPERATOR`, `ACCOUNT_OPERATOR`(account 운영 담당자, D-ACC-50)다. 계정 상태 코드는 `FIRST_LOGIN`(첫 로그인 전), `JOINING`(가입 처리 중), `ACTIVE`(정상·사용), `WITHDRAWING`(탈퇴 처리 중), `WITHDRAWN`(탈퇴), `STOPPING`(중지 처리 중), `STOPPED`(사용 중지)이고 중지 사유는 `ADMIN`(관리자 중지), `TERMINATED`(운영 종료)다.
+- 입력 형식(안, 기능명세서 부록)은 시민 아이디 5~20자(영문 소문자로 시작, 영문 소문자·숫자만. 받은 값을 소문자로 바꿔 저장·비교하므로 대소문자 구분 없이 유일하다. 직원 고정 로그인 ID와 같은 유일 색인으로 중복을 막아 서로 겹치지 않는다. D-ACC-61), 국내 휴대전화(공백·하이픈 제거, +82 10을 010으로 정규화한 숫자 11자리), 비밀번호 8~64자(영문 대·소문자·숫자·특수문자 포함, 공백·한글 불가, 로그인 ID·전화번호와 다름), 이름 2~30자, 연락처 숫자 10~11자, 로그인 ID 4~40자, 사유 5~200자, 목록 기본 20개·최대 100개다. 어긋나면 400 `ACC_INVALID_REQUEST`다. 아래 각 API의 오류 표에서는 이 공통 오류와 Gateway가 답하는 401·403·429를 다시 적지 않는다.
+- 모든 변경 API는 감사 기록([EV-ACC-06](#ev-acc-06))을 같은 트랜잭션의 outbox로 남긴다.
+- 로그인 응답(세션 발급, S2)의 공통 필드는 아래와 같다. API-ACC-06·07·08·09·10·20이 쓴다.
+
+| 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|
+| accessToken | string | N | Access 토큰. 유효 30분 |
+| refreshToken | string | N | 리프레시 토큰. 같은 세션 안에서 한 번씩 교체 |
+| accessExpiresAt | string | N | Access 토큰 만료 시각 |
+| sessionAbsoluteExpiresAt | string | N | 세션 절대 만료 시각. 시민 자동 로그인 14일, 그 밖은 24시간. 재발급으로 늘지 않음 |
+| sessionType | string | N | `NORMAL` 일반, `FIRST_CHANGE_RESTRICTED` 최초 변경 제한, `READY_CHECK_PENDING` 준비 확인 대기. 로그인으로는 `PROCESSING_RESTRICTED`를 만들지 않음 |
+| roleCode | string | N | 역할 코드 |
+| tenantId | string | Y | 소속 지자체 번호. 지자체 관리자·배송기사만 |
+| isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부. 시민은 항상 false |
+| isReadyPending | boolean | N | 준비 확인 대기 여부. 지자체 MASTER만 true가 될 수 있음 |
+
+### 1.3 개인정보 저장과 키 교체
+
+[Account 저장 기준](Account_기능명세서.md#acc-key-rotation) D-ACC-75~77과 [ERD](Account_ERD.md#acc-storage-format)를 적용한다. 저장 형식은 Account 내부에서만 사용한다.
+
+- 허용된 요청 필드는 보호된 통신 구간에서 기존 형식으로 받는다. 저장 보호와 키 교체는 [Account ERD](Account_ERD.md#acc-storage-format)를 따른다. 입력·응답 원문은 로그, 추적 정보, 오류 메시지, Redis 세션에 남기지 않는다. 내부 암호문·검색값·검증값·저장 키 버전은 클라이언트나 이벤트 수신자에게 전달하지 않는다.
+- 시민 로그인(API-ACC-08)은 `loginId`와 `password`를 받는다. 복구 코드는 128비트 이상의 난수로 생성하고 발급 시에만 한 번 반환한다. API-ACC-83·84의 성공 응답을 다시 만들기 위해 코드를 보관하지 않는다.
+- 저장 키 미주입·버전 불명·인증 태그 오류로 처리할 수 없으면 해당 변경을 취소하고 R-ACC-16 E1의 공통 503 `ACC_TEMPORARY_UNAVAILABLE`로 답한다. 실패한 거래의 세션·인증 증표를 새로 발급하거나 소비하지 않는다. 검증 장애는 입력 실패 횟수에 넣지 않는다. 오류 원인은 내부에서만 점검하고 복구 후 같은 요청을 재확인한다. 이관은 API-ACC-61·62의 전용 오류를 우선한다.
+- 키 교체로 최초 입력, 멱등 키, `accountRequestId`, 원본 대조값, 요청 결과를 변경하지 않는다. 완료된 요청의 재조회에는 파기된 원문이나 키를 다시 요구하지 않는다.
+
+## 2. 외부 API
+
+### 2.A 공개 구역(`/account`)
+
+<a id="api-acc-01" name="api-acc-01"></a>
+
+### 2.1 API-ACC-01 전화번호 가입 가능 확인
+
+- POST `/account/signups/phone-checks` · F-ACC-01 시민 전화번호 회원가입(1단계) · R-ACC-03·15
+- 비로그인 시민. 조회만 하고 기존 가입 처리 중 계정을 정리하지 않는다(F-ACC-01 A1의 정리는 API-ACC-04에서 한다). 전화번호를 URL에 남기지 않으려고 POST로 받는다. 정상 계정이 가진 번호는 여기서 막지 않고 `AVAILABLE`로 답한다. 이름을 받는 API-ACC-04에서 R-ACC-15로 판정한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 가입할 전화번호 | 국내 휴대전화 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `AVAILABLE` 가입 진행 가능(10분 넘은 가입 처리 중과 정상 계정이 가진 번호 포함, F-ACC-01 A1·A5·A6), `FIRST_LOGIN_SUGGESTED` 첫 로그인 전 이관 회원의 번호. 기존 서비스 회원이면 F-ACC-30 이관 회원 첫 로그인으로 가도록 안내하되 가입을 계속할 수 있음(F-ACC-01 1단계, A4·A7) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_PHONE_UNAVAILABLE | 탈퇴 처리 중 계정과 겹침 | F-ACC-01 E1 |
+| 409 | ACC_SIGNUP_IN_PROGRESS | 같은 전화번호에 만든 지 10분 이하인 가입 처리 중 계정이 있음 | F-ACC-01 E1 |
+
+```http
+POST /account/signups/phone-checks HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000000"}
+```
+
+```json
+{
+  "data": { "result": "AVAILABLE" }
+}
+```
+
+<a id="api-acc-02" name="api-acc-02"></a>
+
+### 2.2 API-ACC-02 가입 문자 확인 시작
+
+- POST `/account/signups/phone-challenges` · F-ACC-01 시민 전화번호 회원가입(2단계) · R-ACC-04·12
+- Account 내부에서 SIGNUP 인증 요청을 발급한다. 시민은 안내받은 수신 번호로 임의 본문을 그대로 보낸다. 앱이 문자를 대신 읽거나 인증 비밀을 보관하지 않는다.
+- 인증 요청은 목적·번호·기기·흐름에 묶이며 발급부터 5분 미만에 한 번만 소비한다. 같은 흐름의 새 요청은 이전 요청을 대체한다. API-ACC-13·16·80·89도 같은 형식이다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 가입할 전화번호 | API-ACC-01과 같은 기준 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.verificationId | string | N | 인증 요청 번호 |
+| 200 | data.receiver | string | N | 문자 수신 번호 |
+| 200 | data.message | string | N | 그대로 보낼 일회용 본문 |
+| 200 | data.expiresAt | string | N | 생성 5분 후 |
+| 200 | data.resendAvailableAt | string | N | 다시 요청할 수 있는 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_PHONE_UNAVAILABLE | 탈퇴 처리 중 계정과 겹침 | F-ACC-01 E1 |
+| 409 | ACC_SIGNUP_IN_PROGRESS | 10분 이하 가입 처리 중 | F-ACC-01 E1 |
+| 429 | ACC_CODE_RESEND_LIMITED | 재요청 대기 중이거나 하루 한도 초과. `Retry-After` 헤더에 남은 초 | F-ACC-01 E2 |
+
+```http
+POST /account/signups/phone-challenges HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000000"}
+```
+
+```json
+{
+  "data": {
+    "verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","receiver":"1666-3538","message":"MODUTA-sample-only",
+    "expiresAt": "2026-12-19T10:05:00+09:00",
+    "resendAvailableAt": "2026-12-19T10:01:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-03" name="api-acc-03"></a>
+
+### 2.3 API-ACC-03 가입 문자 확인
+
+- POST `/account/signups/phone-verifications` · F-ACC-01 시민 전화번호 회원가입(3단계) · R-ACC-04
+- 문자 일치와 목적을 확인하고 한 번만 가입 증표(30분)를 준다. 같은 번호의 이전 미사용 증표를 무효로 한다.
+- 틀림·만료는 남은 횟수를 알려야 해서 200의 `result`로 답한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 인증할 전화번호 | API-ACC-01과 같은 기준 |
+| body | verificationId | string | Y | 같은 목적의 인증 요청 번호 | 발급받은 UUID |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | VERIFIED, PENDING(미도착), CODE_UNUSABLE(만료·무효) |
+| 200 | data.signupProof | string | Y | 가입 증표. `VERIFIED`일 때만 |
+| 200 | data.signupProofExpiresAt | string | Y | 증표로 첫 가입 제출을 할 수 있는 기한(발급 뒤 30분) |
+| 200 | data.flowId | string | Y | 가입 절차 식별값. account가 증표마다 하나 발급. `VERIFIED`일 때만 |
+| 200 | data.remainingAttempts | integer | Y | 공개 흐름에서는 null |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식 오류 | 입력 검증 |
+
+```http
+POST /account/signups/phone-verifications HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000000","verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321"}
+```
+
+```json
+{
+  "data": {
+    "result": "VERIFIED",
+    "signupProof": "sp_9f2c1a7e5b3d4c6e8a0b1c2d3e4f5a6b",
+    "signupProofExpiresAt": "2026-12-19T10:33:00+09:00",
+    "flowId": "0193d4e7-1da0-7fa4-a501-f4c7b1632101",
+    "remainingAttempts": null
+  }
+}
+```
+
+<a id="api-acc-04" name="api-acc-04"></a>
+
+### 2.4 API-ACC-04 전화번호 회원가입
+
+- POST `/account/signups/phone` · F-ACC-01 시민 전화번호 회원가입(4~6단계, A1~A7) · S1 가입 확정 · R-ACC-03·05·15 · D-ACC-61·62·63
+- 증표 상태로 갈린다. 발급됨이면 새 가입(10분 넘은 가입 처리 중 계정은 정리하고 EV-ACC-01), 사용 중이면 처음 입력과 같을 때 기존 가입 요청 번호로 동의 확인을 이어 가고(F-ACC-01 A2), 사용 완료면 완료 뒤 24시간 안에 회원 번호만 다시 준다(F-ACC-01 A3).
+- 발급됨 증표의 새 가입은 인증한 전화번호를 가진 계정을 R-ACC-15로 판정한다. 정상 계정의 번호이고 이름이 다르면 그 계정에서 번호를 떼고 가입을 접수한다(F-ACC-01 A5, 그 계정의 세션마다 EV-ACC-02, 보안 알림 EV-ACC-11). 이름이 같으면 가입하지 않는다(F-ACC-01 A6). 첫 로그인 전 계정의 번호이고 본인 대조값이 다르면 번호를 떼고 그 계정의 이관 건을 `PHONE_INVALID` 보류로 바꾼 뒤 접수하며(F-ACC-01 A7), 같으면 첫 로그인으로 안내한다(F-ACC-01 A4). 이름은 공백을 모두 지운 뒤 완전히 같을 때만 같다고 본다.
+- 아이디는 이 제출에서만 확인한다. 가입 화면용 아이디 중복 확인 API는 두지 않는다(D-ACC-61).
+- 동의 기록은 Policy F-POL-09 가입 필수 동의 기록([API-POL-16](../policy/Policy_API명세서.md#api-pol-16))을 3초 안에 부른다. 결과를 모르면 `PENDING`으로 답하고 앱은 같은 증표·같은 입력으로 다시 제출한다.
+- 이 API는 세션을 만들지 않는다. 가입 뒤 API-ACC-08로 로그인한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | signupProof | string | Y | 가입 증표 | API-ACC-03에서 받은 값 |
+| body | phone | string | Y | 전화번호 | 증표의 전화번호와 같아야 함 |
+| body | loginId | string | Y | 시민 아이디 | 1.2의 형식. 소문자로 바꿔 저장 |
+| body | password | string | Y | 비밀번호 | 1.2의 형식 |
+| body | name | string | Y | 이름 | 2~30자. 본인 대조값(`PHONE_NAME`)을 만드는 데 씀 |
+| body | consent.flowType | string | Y | 절차 유형 | `PHONE` |
+| body | consent.flowId | string | Y | 가입 절차 식별값 | 증표와 함께 받은 값. 앱이 [API-POL-04](../policy/Policy_API명세서.md#api-pol-04)로 목록을 받을 때도 이 값을 씀 |
+| body | consent.presentationId | string | Y | 제시 목록 번호 | API-POL-04가 준 값 |
+| body | consent.choices[] | array | Y | 제시된 문서 항목별 선택. `versionId`(문서 버전), `itemCode`(항목 코드), `isAgreed`. [API-POL-16](../policy/Policy_API명세서.md#api-pol-16)의 `choices`와 같은 구조로 그대로 넘김 | 제시 목록의 모든 항목을 한 번씩 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `COMPLETED` 가입 완료(F-ACC-01 A3의 재조회 포함), `PENDING` 동의 기록 미확정이라 가입 처리 중 유지(F-ACC-01 E6, S1 E1) |
+| 200 | data.userId | string | Y | 회원 번호. `COMPLETED`일 때만 |
+| 200 | data.recoveryCode | string | Y | 초기 발급 또는 사용 후 교체에 한해 최초 성공 응답에서만 표시. 중복 시 null |
+| 200 | data.signupRequestId | string | N | 가입 요청 번호 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_PHONE_UNAVAILABLE | 탈퇴 처리 중 계정과 겹침, 또는 같은 번호·같은 이름의 정상 계정이 있음. 뒤의 경우는 F-ACC-36 시민 아이디 찾기(API-ACC-89·90)로 안내하고 기존 계정은 바꾸지 않음 | F-ACC-01 E1, A6 |
+| 409 | ACC_SIGNUP_IN_PROGRESS | 다른 신청이 10분 이하 가입 처리 중 | F-ACC-01 E1 |
+| 409 | ACC_FIRST_LOGIN_REQUIRED | 인증한 번호가 첫 로그인 전 계정에 있고 본인 대조값이 같음. 제출한 증표로 첫 로그인 인증을 대신하지 않음 | F-ACC-01 A4 |
+| 409 | ACC_LOGIN_ID_TAKEN | 이미 쓰이는 아이디. 가입을 접수하지 않고 증표는 발급됨으로 둠. 다른 아이디로 다시 제출 | F-ACC-01 E7 |
+| 409 | ACC_SIGNUP_PROOF_INVALID | 전화번호 불일치, 발급됨 증표 만료·무효, 사용 중 증표의 입력 불일치, 완료 결과 조회 조건 미충족 | F-ACC-01 E4 |
+| 409 | ACC_CONSENT_REJECTED | policy가 미저장 요청을 최종 거절(목록 만료, 필수 동의 누락, 대상·버전 불일치). 가입 처리 중 계정을 지우고 증표를 무효로 하며 EV-ACC-01을 남김. 새 증표와 새 제시 목록으로 다시 제출 | F-ACC-01 E6, S1 E2 |
+
+```http
+POST /account/signups/phone HTTP/1.1
+Content-Type: application/json
+
+{
+  "signupProof": "sp_9f2c1a7e5b3d4c6e8a0b1c2d3e4f5a6b",
+  "phone": "01000000000",
+  "loginId": "modu2026",
+  "password": "Ride!2026go",
+  "name": "김모두",
+  "consent": {
+    "flowType": "PHONE",
+    "flowId": "0193d4e7-1da0-7fa4-a501-f4c7b1632101",
+    "presentationId": "0193d4e7-1da0-7fa4-a501-f4c7b1632102",
+    "choices": [
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632151", "itemCode": "TERMS_REQUIRED", "isAgreed": true },
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632152", "itemCode": "PRIVACY_REQUIRED", "isAgreed": true }
+    ]
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "result": "COMPLETED",
+    "recoveryCode": "example-only",
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+    "signupRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632103"
+  }
+}
+```
+
+<a id="api-acc-05" name="api-acc-05"></a>
+
+### 2.5 API-ACC-05 소셜 인가 시작(로그인)
+
+- POST `/account/social/login-authorizations` · F-ACC-02 시민 소셜 로그인·가입(1단계) · D-ACC-13
+- 소셜 인가 요청(5분)을 만들고 제공자 인증 화면 주소를 준다. Gateway가 IP 기준 한도만 센다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | provider | string | Y | 제공자 | `KAKAO`, `NAVER` |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.authorizationId | string | N | 소셜 인가 요청 번호(state로도 씀) |
+| 200 | data.authorizeUrl | string | N | 제공자 인증 화면 주소 |
+| 200 | data.expiresAt | string | N | 인가 요청 만료 시각(5분) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 503 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 제공자 설정을 읽지 못함 | F-ACC-02 E1 |
+
+```http
+POST /account/social/login-authorizations HTTP/1.1
+Content-Type: application/json
+
+{"provider":"KAKAO"}
+```
+
+```json
+{
+  "data": {
+    "authorizationId": "0193d4e7-1da0-7fa4-a501-f4c7b1632110",
+    "authorizeUrl": "https://kauth.kakao.com/oauth/authorize?client_id=moduta&state=0193d4e7-1da0-7fa4-a501-f4c7b1632110",
+    "expiresAt": "2026-12-19T10:05:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-06" name="api-acc-06"></a>
+
+### 2.6 API-ACC-06 소셜 콜백 완료(로그인)
+
+- POST `/account/social/login-callbacks` · F-ACC-02 시민 소셜 로그인·가입(2~5단계, A1-1, A8) · S2 세션 발급 · R-ACC-03·06
+- 앱은 인가 코드만 넘긴다. account가 제공자에서 제공자 식별자만 받는다. 연결된 정상 회원이면 로그인하고, 미연결이고 가입할 수 있으면 소셜 가입 증표(10분)를 준다. 연결된 계정의 전화번호가 떼인 상태면 세션 대신 `PHONE_REQUIRED`와 번호 재인증 확인값을 준다(F-ACC-02 A8, API-ACC-91). 제공자에게서 이메일과 이름은 받지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | authorizationId | string | Y | 소셜 인가 요청 번호 | API-ACC-05에서 받은 값. 한 번만 사용 |
+| body | code | string | Y | 제공자 인가 코드 | — |
+| body | isAutoLogin | boolean | Y | 자동 로그인 선택 | — |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `LOGGED_IN`, `SIGNUP_REQUIRED`, `PHONE_REQUIRED`. 미연결이면 API-ACC-80·81로 별도 전화번호 확인 후 API-ACC-07에서 판정 |
+| 200 | data.session | object | Y | 1.2의 로그인 응답. `LOGGED_IN`일 때만 |
+| 200 | data.signupProof | string | Y | 소셜 가입 증표. `SIGNUP_REQUIRED`일 때만 |
+| 200 | data.signupProofExpiresAt | string | Y | 증표 만료 시각(10분) |
+| 200 | data.flowId | string | Y | 가입 절차 식별값. `SIGNUP_REQUIRED`일 때만 |
+| 200 | data.rephoneProof | string | Y | 번호 재인증 확인값. `PHONE_REQUIRED`일 때만. 10분(안), 1회 |
+| 200 | data.rephoneProofExpiresAt | string | Y | 확인값 만료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_SOCIAL_AUTH_INVALID | 인가 요청과 맞지 않음·만료·이미 사용 | F-ACC-02 E1 |
+| 503 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 제공자 응답 없음 | F-ACC-02 E1 |
+| 409 | ACC_WITHDRAWAL_IN_PROGRESS | 연결 계정이 탈퇴 처리 중 | F-ACC-02 E2 |
+| 409 | ACC_SIGNUP_IN_PROGRESS | 소셜 식별자가 10분 이하 가입 처리 중 | F-ACC-02 E3 |
+| 409 | ACC_SESSION_NOT_ISSUED | 세션 발급 실패. 같은 제공자로 처음부터 다시 로그인 | F-ACC-02 E6, S2 E1 |
+| 503 | ACC_SESSION_SYNC_FAILED | 이전 세션의 변경 준비 실패. 기존 세션은 그대로 | F-ACC-02 E6, S2 E3 |
+
+```http
+POST /account/social/login-callbacks HTTP/1.1
+Content-Type: application/json
+
+{"authorizationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632110","code":"q1w2e3r4t5","isAutoLogin":true}
+```
+
+```json
+{
+  "data": {
+    "result": "SIGNUP_REQUIRED",
+    "session": null,
+    "signupProof": "ss_1b2c3d4e5f60718293a4b5c6d7e8f901",
+    "signupProofExpiresAt": "2026-12-19T10:12:00+09:00",
+    "flowId": "0193d4e7-1da0-7fa4-a501-f4c7b1632111",
+    "rephoneProof": null,
+    "rephoneProofExpiresAt": null
+  }
+}
+```
+
+<a id="api-acc-07" name="api-acc-07"></a>
+
+### 2.7 API-ACC-07 소셜 가입 완료
+
+- POST `/account/signups/social` · F-ACC-02 시민 소셜 로그인·가입(A1-2~A1-4, A3~A7, A9) · S1 가입 확정 · S2 세션 발급 · R-ACC-15 · D-ACC-62·63
+- 증표 상태로 갈린다. 발급됨이면 두 식별 기준(소셜 식별자, 전화번호)을 다시 대조해 새 가입, 사용 중이면 처음 입력과 자동 로그인 선택이 같을 때 동의 확인을 재개(F-ACC-02 A3), 사용 완료면 완료 뒤 24시간 안에 완료 안내만 준다(F-ACC-02 A4, 세션 없음).
+- 발급됨 증표의 판정은 R-ACC-15를 따른다. 인증한 번호의 정상 계정과 이름이 같으면 가입하지 않고 소셜 식별자를 그 계정의 로그인 수단으로 더한 뒤 로그인한다(`LINKED`, F-ACC-02 A6. 보안 알림 EV-ACC-11, 제출한 `consent`는 쓰지 않고 동의를 다시 받지 않음). 이름이 다르면 그 계정에서 번호를 떼고 새 소셜 전용 계정으로 접수한다(F-ACC-02 A7). 첫 로그인 전 계정의 번호는 본인 대조값이 같으면 첫 로그인으로 안내하고(F-ACC-02 A5), 다르면 번호를 떼고 그 이관 건을 `PHONE_INVALID` 보류로 바꾼 뒤 접수한다(F-ACC-02 A9).
+- 새로 만든 계정은 아이디와 비밀번호가 없는 소셜 전용 계정이다. 아이디와 비밀번호는 로그인한 뒤 API-ACC-92로 더한다.
+- 이번 요청에서 가입을 확정했을 때만 첫 로그인을 한다. 로그인만 실패해도 가입은 유지한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | signupProof | string | Y | 소셜 가입 증표 | API-ACC-06에서 받은 값 |
+| body | phone | string | Y | 직접 인증한 번호 | 국내 휴대전화 |
+| body | verificationId | string | Y | SOCIAL 인증 | 절차와 소셜 식별자 일치 |
+| body | name | string | Y | 이름 | 직접 입력, 2~30자. 제공자에게서 받지 않음. 본인 대조값(`PHONE_NAME`)을 만드는 데 씀 |
+| body | isAutoLogin | boolean | Y | 자동 로그인 선택 | — |
+| body | consent | object | Y | API-ACC-04의 `consent`와 같음 | `flowType`은 `SOCIAL` |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `COMPLETED` 가입 완료와 로그인, `COMPLETED_LOGIN_REQUIRED` 가입은 끝났고 로그인만 다시 필요(F-ACC-02 A4, F-ACC-02 E6), `PENDING` 동의 기록 미확정(F-ACC-02 E5, S1 E1), `LINKED` 같은 번호·같은 이름의 정상 계정에 연결하고 로그인(F-ACC-02 A6), `LINKED_LOGIN_REQUIRED` 연결은 끝났고 로그인만 다시 필요(F-ACC-02 A6-2의 E6) |
+| 200 | data.userId | string | Y | 회원 번호. `PENDING`이면 null. `LINKED`면 연결한 기존 회원 번호 |
+| 200 | data.session | object | Y | 1.2의 로그인 응답. `COMPLETED`·`LINKED`일 때만 |
+| 200 | data.recoveryCode | string | Y | 초기 발급 또는 사용 후 교체에 한해 최초 성공 응답에서만 표시. 중복 시 null |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_WITHDRAWAL_IN_PROGRESS | 새 가입 전화번호가 탈퇴 처리 중 | F-ACC-02 E2 |
+| 409 | ACC_SIGNUP_IN_PROGRESS | 소셜 식별자나 전화번호가 10분 이하 가입 처리 중 | F-ACC-02 E3 |
+| 409 | ACC_SIGNUP_PROOF_INVALID | 발급됨 증표 만료·무효, 사용 중 증표의 입력 불일치, 완료 결과 조회 조건 미충족 | F-ACC-02 E4 |
+| 400 | ACC_NAME_REQUIRED | 필수 이름 누락 | F-ACC-02 E4 |
+| 409 | ACC_CONSENT_REJECTED | policy의 최종 거절. 처리는 API-ACC-04와 같음 | F-ACC-02 E5, S1 E2 |
+| 409 | ACC_FIRST_LOGIN_REQUIRED | 인증한 번호가 첫 로그인 전 계정에 있고 본인 대조값이 같음 | F-ACC-02 A5 |
+| 400 | ACC_CODE_NOT_VERIFIED | 전화번호 인증이 없거나 만료됐거나 이 절차·소셜 식별자의 것이 아님 | F-ACC-02 E8 |
+| 409 | ACC_SOCIAL_LINK_EXISTS | 연결할 계정의 같은 제공자에 다른 식별자가 이미 연결됨. 기존 수단으로 로그인하도록 안내하고 기존 연결을 덮어쓰지 않음 | F-ACC-02 E8 |
+| 409 | ACC_SOCIAL_ALREADY_JOINED | 같은 소셜 식별자가 다른 요청에서 먼저 가입됨. 소셜 로그인으로 안내 | F-ACC-02 E8 |
+
+```http
+POST /account/signups/social HTTP/1.1
+Content-Type: application/json
+
+{
+  "signupProof": "ss_1b2c3d4e5f60718293a4b5c6d7e8f901",
+  "phone":"01000000000", "verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321",
+  "name": "김모두",
+  "isAutoLogin": true,
+  "consent": {
+    "flowType": "SOCIAL",
+    "flowId": "0193d4e7-1da0-7fa4-a501-f4c7b1632111",
+    "presentationId": "0193d4e7-1da0-7fa4-a501-f4c7b1632112",
+    "choices": [
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632151", "itemCode": "TERMS_REQUIRED", "isAgreed": true },
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632152", "itemCode": "PRIVACY_REQUIRED", "isAgreed": true }
+    ]
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "result": "COMPLETED",
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632002",
+    "recoveryCode": "example-only",
+    "session": {
+      "accessToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln",
+      "refreshToken": "rt_5c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f",
+      "accessExpiresAt": "2026-12-19T10:40:00+09:00",
+      "sessionAbsoluteExpiresAt": "2027-01-02T10:10:00+09:00",
+      "sessionType": "NORMAL",
+      "roleCode": "CITIZEN",
+      "tenantId": null,
+      "isChangeRequired": false,
+      "isReadyPending": false
+    }
+  }
+}
+```
+
+<a id="api-acc-08" name="api-acc-08"></a>
+
+### 2.8 API-ACC-08 시민 로그인
+
+- 저장 보호와 키 오류는 1.3을 따른다. 아이디와 비밀번호 검증에 성공해도 번호 재등록이 필요한 경우 기존 PHONE_REQUIRED 절차를 유지한다.
+
+- POST `/account/logins/citizen` · F-ACC-03 로그인(A2 포함) · S2 세션 발급 · R-ACC-06·12·15 · D-ACC-61·63·69
+- 아이디와 비밀번호로 로그인한다. 받은 아이디는 소문자로 바꿔 비교한다. 새 로그인은 이전 세션을 끝낸다(끝낸 세션마다 EV-ACC-02). Gateway가 IP, IP+아이디 기준 한도를 먼저 센다.
+- 계정 없음, 비밀번호 틀림, 소셜 전용 계정, 첫 로그인 전, 가입 처리 중, 탈퇴는 구분 없이 같은 오류로 답한다. 아이디 등록 여부를 드러내지 않는다.
+- 전화번호가 떼인 계정(R-ACC-15)은 아이디·비밀번호 확인까지만 하고 세션 대신 `PHONE_REQUIRED`와 번호 재인증 확인값을 준다(F-ACC-03 A2). 앱은 API-ACC-80(`purpose = CHANGE`)·81로 새 번호를 인증하고 [API-ACC-91](#api-acc-91)로 등록한 뒤 다시 로그인한다. 확인값은 로그인 토큰으로 쓸 수 없다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | loginId | string | Y | 시민 아이디 | 1.2의 형식 |
+| body | password | string | Y | 비밀번호 | 64자 이하 |
+| body | isAutoLogin | boolean | Y | 자동 로그인 선택 | true면 세션 절대 수명 14일, false면 24시간 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `LOGGED_IN` 로그인, `PHONE_REQUIRED` 전화번호가 떼여 새 번호 인증이 필요(F-ACC-03 A2) |
+| 200 | data.session | object | Y | 1.2의 로그인 응답. `LOGGED_IN`일 때만 |
+| 200 | data.rephoneProof | string | Y | 번호 재인증 확인값. `PHONE_REQUIRED`일 때만. 10분(안), 1회 |
+| 200 | data.rephoneProofExpiresAt | string | Y | 확인값 만료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 401 | ACC_LOGIN_FAILED | 계정 없음, 비밀번호 틀림, 소셜 전용 계정, 첫 로그인 전·가입 처리 중·탈퇴 | F-ACC-03 E1 |
+| 409 | ACC_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중. 새 로그인 거절, 기존 세션은 처리 중 제한 세션으로 유지 | F-ACC-03 E2 |
+| 409 | ACC_CREDENTIAL_CHANGED | 검증한 자격이 바뀌었거나 확인 불가. 최신 비밀번호로 다시 로그인 | F-ACC-03 E5, S2 E2 |
+| 409 | ACC_SESSION_NOT_ISSUED | 계정 상태상 발급 불가이거나 발급한 세션이 반환 전에 교체·종료됨 | F-ACC-03 E5, S2 E1 |
+| 503 | ACC_SESSION_SYNC_FAILED | 이전 세션의 변경 준비 실패. 기존 세션은 그대로 | S2 E3 |
+
+```http
+POST /account/logins/citizen HTTP/1.1
+Content-Type: application/json
+
+{"loginId":"modu2026","password":"Ride!2026go","isAutoLogin":false}
+```
+
+```json
+{
+  "data": {
+    "result": "LOGGED_IN",
+    "session": {
+      "accessToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln",
+      "refreshToken": "rt_5c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f",
+      "accessExpiresAt": "2026-12-19T10:30:00+09:00",
+      "sessionAbsoluteExpiresAt": "2026-12-20T10:00:00+09:00",
+      "sessionType": "NORMAL",
+      "roleCode": "CITIZEN",
+      "tenantId": null,
+      "isChangeRequired": false,
+      "isReadyPending": false
+    },
+    "rephoneProof": null,
+    "rephoneProofExpiresAt": null
+  }
+}
+```
+
+<a id="api-acc-09" name="api-acc-09"></a>
+
+### 2.9 API-ACC-09 관리자 로그인
+
+- POST `/account/logins/admin` · F-ACC-03 로그인(A1 포함) · S2 세션 발급 · R-ACC-06
+- ROOT, 중앙·지자체 관리자, 청구 운영 담당자가 고정 로그인 ID로 로그인한다. 임시 비밀번호면 최초 변경 제한 세션, 지자체 MASTER가 최초 변경을 마쳤지만 준비 전환이 미확인이면 준비 확인 대기 세션을 준다. 청구 운영 담당자는 이때의 계정 상태 버전을 세션에 고정한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | loginId | string | Y | 고정 로그인 ID | 4~40자 |
+| body | password | string | Y | 비밀번호 | 64자 이하 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data | object | N | 1.2의 로그인 응답 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 401 | ACC_LOGIN_FAILED | 계정 없음, 비밀번호 틀림 | F-ACC-03 E1 |
+| 403 | ACC_ACCOUNT_STOPPED | 사용 중지(관리자 중지). 상위 관리자 문의 안내 | F-ACC-03 E3 |
+| 403 | ACC_TENANT_TERMINATED | 사용 중지(운영 종료) | F-ACC-03 E3 |
+| 403 | ACC_TEMP_PASSWORD_EXPIRED | 임시 비밀번호 만료(7일). 상위 관리자에게 재발급 요청 | F-ACC-03 E4 |
+| 409 | ACC_CREDENTIAL_CHANGED | 검증한 자격이 바뀌었거나 확인 불가 | F-ACC-03 E5, S2 E2 |
+| 409 | ACC_SESSION_NOT_ISSUED | 발급 불가이거나 반환 전에 교체·종료됨 | F-ACC-03 E5, S2 E1 |
+| 503 | ACC_SESSION_SYNC_FAILED | 이전 세션의 변경 준비 실패 | S2 E3 |
+
+```http
+POST /account/logins/admin HTTP/1.1
+Content-Type: application/json
+
+{"loginId":"tnt_001_master","password":"Tmp#84kd92Lq"}
+```
+
+```json
+{
+  "data": {
+    "accessToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln",
+    "refreshToken": "rt_7a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f",
+    "accessExpiresAt": "2026-12-19T10:30:00+09:00",
+    "sessionAbsoluteExpiresAt": "2026-12-20T10:00:00+09:00",
+    "sessionType": "FIRST_CHANGE_RESTRICTED",
+    "roleCode": "TENANT_MASTER",
+    "tenantId": "001",
+    "isChangeRequired": true,
+    "isReadyPending": false
+  }
+}
+```
+
+<a id="api-acc-10" name="api-acc-10"></a>
+
+### 2.10 API-ACC-10 배송기사 로그인
+
+- POST `/account/logins/driver` · F-ACC-03 로그인(A1 포함) · S2 세션 발급 · R-ACC-06
+- 배송기사가 고정 로그인 ID(`drv_{지자체 번호}_{순번}`)로 로그인한다. 요청·응답은 API-ACC-09와 같고 중지 처리 중 거절이 더 있다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | loginId | string | Y | 고정 로그인 ID | 4~40자 |
+| body | password | string | Y | 비밀번호 | 64자 이하 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data | object | N | 1.2의 로그인 응답 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 401 | ACC_LOGIN_FAILED | 계정 없음, 비밀번호 틀림 | F-ACC-03 E1 |
+| 409 | ACC_DRIVER_STOP_IN_PROGRESS | 중지 처리 중. 새 로그인 거절, 기존 세션은 처리 중 제한 세션으로 유지 | F-ACC-03 E2 |
+| 403 | ACC_ACCOUNT_STOPPED | 사용 중지(관리자 중지) | F-ACC-03 E3 |
+| 403 | ACC_TENANT_TERMINATED | 사용 중지(운영 종료) | F-ACC-03 E3 |
+| 403 | ACC_TEMP_PASSWORD_EXPIRED | 임시 비밀번호 만료 | F-ACC-03 E4 |
+| 409 | ACC_CREDENTIAL_CHANGED | 검증한 자격이 바뀌었거나 확인 불가 | F-ACC-03 E5, S2 E2 |
+| 409 | ACC_SESSION_NOT_ISSUED | 발급 불가이거나 반환 전에 교체·종료됨 | F-ACC-03 E5, S2 E1 |
+| 503 | ACC_SESSION_SYNC_FAILED | 이전 세션의 변경 준비 실패 | S2 E3 |
+
+```http
+POST /account/logins/driver HTTP/1.1
+Content-Type: application/json
+
+{"loginId":"drv_001_0007","password":"Road!77pass"}
+```
+
+```json
+{
+  "data": {
+    "accessToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln",
+    "refreshToken": "rt_8b1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f",
+    "accessExpiresAt": "2026-12-19T10:30:00+09:00",
+    "sessionAbsoluteExpiresAt": "2026-12-20T10:00:00+09:00",
+    "sessionType": "NORMAL",
+    "roleCode": "DRIVER",
+    "tenantId": "001",
+    "isChangeRequired": false,
+    "isReadyPending": false
+  }
+}
+```
+
+<a id="api-acc-11" name="api-acc-11"></a>
+
+### 2.11 API-ACC-11 토큰 재발급
+
+- POST `/account/token-refreshes` · F-ACC-04 토큰 재발급 · R-ACC-06
+- 공개 구역이라 Gateway가 세션을 보지 않는다. account가 리프레시 토큰이 현재 세션의 최신 토큰인지, 절대 만료 전인지 확인하고 같은 세션 안에서 한 번만 바꾼다. 절대 만료는 그대로다. 재발급으로 제한이 풀리지 않는다. 역할은 토큰에서 읽으므로 경로를 역할별로 나누지 않는다.
+- 응답을 받지 못한 기기는 이전 리프레시 토큰을 다시 보내지 않는다(F-ACC-04 E4). 다시 보내면 재사용 탐지로 세션이 끝난다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | refreshToken | string | Y | 리프레시 토큰 | 현재 세션의 최신 토큰 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accessToken | string | N | 새 Access 토큰 |
+| 200 | data.refreshToken | string | N | 새 리프레시 토큰 |
+| 200 | data.accessExpiresAt | string | N | Access 토큰 만료 시각 |
+| 200 | data.sessionAbsoluteExpiresAt | string | N | 세션 절대 만료 시각(바뀌지 않음) |
+| 200 | data.sessionType | string | N | 지금 세션 종류. `PROCESSING_RESTRICTED` 포함 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 401 | ACC_TOKEN_INVALID | 다른 세션의 토큰, 절대 만료 지남, 계정을 쓸 수 없음. 다시 로그인 | F-ACC-04 E1 |
+| 403 | ACC_LOGOUT_ONLY | 최초 변경 전이면서 중지 처리 중인 배송기사. 교체 없이 현재 세션 유지, 로그아웃만 가능 | F-ACC-04 E1 |
+| 401 | ACC_TOKEN_REUSED | 이미 교체된 토큰이 다시 옴. 그 세션을 끝내고(시민·배송기사는 EV-ACC-02) 감사 기록 | F-ACC-04 E2 |
+| 409 | ACC_SESSION_NOT_ISSUED | 바꾼 뒤 최종 확인 실패. 새 토큰을 주지 않고 이전 토큰도 못 씀 | F-ACC-04 E3 |
+| — | (응답 없음) | 기기가 응답을 받지 못함. 서버 오류 코드 없음. 기기는 다시 로그인 | F-ACC-04 E4 |
+
+```http
+POST /account/token-refreshes HTTP/1.1
+Content-Type: application/json
+
+{"refreshToken":"rt_5c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f"}
+```
+
+```json
+{
+  "data": {
+    "accessToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.bmV3",
+    "refreshToken": "rt_6d2e3f4a5b6c7d8e9f0a1b2c3d4e5f60",
+    "accessExpiresAt": "2026-12-19T11:00:00+09:00",
+    "sessionAbsoluteExpiresAt": "2026-12-20T10:00:00+09:00",
+    "sessionType": "NORMAL"
+  }
+}
+```
+
+<a id="api-acc-12" name="api-acc-12"></a>
+
+### 2.12 API-ACC-12 현재 세션 직접 종료
+
+- POST `/account/logouts` · F-ACC-05 로그아웃(A1, A2 포함) · R-ACC-06
+- 공개 구역이다. account가 제출된 토큰의 진위·용도·역할과 세션 번호·버전을 검증하고, 원래 세션이 현재 세션과 같을 때만 끝낸다. 제한 세션도 이 경로로 로그아웃한다. 토큰을 새로 주지 않는다.
+- Access 토큰이 유효하면 `accessToken`, 만료됐으면 같은 세션의 현재 `refreshToken` 하나를 보낸다(F-ACC-05 A1). 시민·배송기사면 EV-ACC-02를 한 번 남긴다.
+- 이미 끝난 세션(F-ACC-05 A2), 검증할 수 없는 자격, 이미 교체된 리프레시 토큰은 세션을 건드리지 않고 `NOT_CURRENT`로 답한다. 기기는 어느 결과든 로그인 정보를 지운다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | accessToken | string | N | 종료할 세션의 Access 토큰 | 둘 중 하나는 필수 |
+| body | refreshToken | string | N | Access 만료 때 같은 세션의 현재 리프레시 토큰 | 둘 중 하나는 필수 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `ENDED` 종료함(같은 세션의 재요청 포함), `NOT_CURRENT` 현재 세션이 아니거나 자격을 검증할 수 없어 건드리지 않음(F-ACC-05 A2, F-ACC-05 E1) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 503 | ACC_TEMPORARY_UNAVAILABLE | 종료를 기록하지 못함. 기기는 같은 자격으로 종료만 다시 요청하고, 끝내 확인하지 못하면 기기 정보만 지우고 '서버 종료 미확인'을 안내 | F-ACC-05 E1 |
+
+```http
+POST /account/logouts HTTP/1.1
+Content-Type: application/json
+
+{"accessToken":"eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln"}
+```
+
+```json
+{
+  "data": { "result": "ENDED" }
+}
+```
+
+<a id="api-acc-13" name="api-acc-13"></a>
+
+### 2.13 API-ACC-13 재설정 문자 확인 시작
+
+- POST `/account/password-resets/challenges` · F-ACC-06 시민 비밀번호 재설정(1~3단계, A1) · R-ACC-04·12
+- RESET 문자 확인을 시작한다. 미가입·소셜 전용·상태 제한 여부와 관계없이 같은 형식으로 응답한다. 문자 확인은 API-ACC-81, 이름 대조와 재설정은 API-ACC-14에서 한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 전화번호 | 국내 휴대전화 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.verificationId | string | N | 인증 요청 번호 |
+| 200 | data.receiver | string | N | 문자 수신 번호 |
+| 200 | data.message | string | N | 그대로 보낼 일회용 본문 |
+| 200 | data.expiresAt | string | N | 생성 5분 후 |
+| 200 | data.resendAvailableAt | string | N | 다시 요청할 수 있는 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 429 | ACC_CODE_RESEND_LIMITED | 재요청 대기 중이거나 하루 한도 초과. 가입 여부와 관계없이 같은 기준. `Retry-After` 헤더에 남은 초 | F-ACC-06 E1 |
+
+```http
+POST /account/password-resets/challenges HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000000"}
+```
+
+```json
+{
+  "data": { "verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","receiver":"1666-3538","message":"MODUTA-sample-only","expiresAt":"2026-12-19T10:05:00+09:00", "resendAvailableAt": "2026-12-19T10:01:00+09:00" }
+}
+```
+
+<a id="api-acc-14" name="api-acc-14"></a>
+
+### 2.14 API-ACC-14 비밀번호 재설정
+
+- POST `/account/password-resets` · F-ACC-06 시민 비밀번호 재설정(2~5단계, A2) · R-ACC-04·15 · D-ACC-58·62
+- 등록 번호의 문자 확인과 이름 일치로 본인을 확인한다. 소셜 재인증이나 복구 코드는 받지 않는다. 문자 확인이 끝나지 않았으면 API-ACC-81에서 먼저 확인한다. 아이디와 비밀번호가 있는 정상 계정만 자격을 바꾸고 세션·갱신 수단을 폐기한다(세션마다 EV-ACC-02, 보안 알림 EV-ACC-11).
+- 이름은 공백을 모두 지운 뒤 그 계정의 본인 대조값과 대조한다. 이름이 달라도 번호를 떼지 않고 거절만 한다. 문자와 이름이 맞은 계정이 소셜 전용이면 비밀번호를 만들지 않고 연결된 제공자를 알려 준다(F-ACC-06 A2).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 전화번호 | 국내 휴대전화 |
+| body | verificationId | string | Y | 같은 목적의 인증 요청 번호 | 발급받은 UUID |
+| body | name | string | Y | 이름 | 2~30자 |
+| body | newPassword | string | Y | 새 비밀번호 | 1.2의 형식 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `RESET` 재설정함, `SOCIAL_ONLY` 소셜 전용 계정이라 바꾸지 않음(F-ACC-06 A2) |
+| 200 | data.providers[] | array | N | 연결된 제공자(`KAKAO`·`NAVER`). `SOCIAL_ONLY`일 때만 채우고 그 밖에는 빈 배열 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_CODE_NOT_VERIFIED | 번호 미확인·만료, 이름 불일치, 대상 아님. 구분 없이 같은 안내 | F-ACC-06 E2 |
+| 409 | ACC_PASSWORD_SAME | 새 비밀번호가 지금 비밀번호와 같음. 인증 요청을 소비하지 않음 | F-ACC-06 E3 |
+| 409 | ACC_RESET_FAILED | 번호를 받은 뒤 계정 상태나 비밀번호가 바뀌었거나 확인하지 못함. 번호·비밀번호·세션은 그대로 | F-ACC-06 E5 |
+
+```http
+POST /account/password-resets HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000000","verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","name":"김모두","newPassword":"New!2026ride"}
+```
+
+```json
+{
+  "data": { "result": "RESET", "providers": [] }
+}
+```
+
+<a id="api-acc-15" name="api-acc-15"></a>
+
+### 2.15 API-ACC-15 탈퇴 결과 조회
+
+- POST `/account/withdrawal-results` · F-ACC-10 탈퇴 결과 조회 · R-ACC-07·09
+- [API-ACC-76](#api-acc-76)으로 미리 받은 탈퇴 결과 확인 증표로 그 한 건의 결과만 본다. 로그인이 필요 없다. 접수 뒤 24시간(안) 동안 볼 수 있고, 그 뒤의 기록은 없는 것으로 본다. 개인정보·금액·거래 내용을 주지 않는다.
+- 증표는 URL에 남기지 않으려고 본문으로 받는다. account는 증표의 해시(`receipt_hash`)만 저장한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | receipt | string | Y | 탈퇴 결과 확인 증표 | 서버 발급값. 검증 실패 시 400 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.status | string | N | `PENDING` 처리 중, `CONFIRMED` 확정, `RESTORED` 거절 원복, `NOT_RECEIVED` 접수되지 않음(증표 발급 뒤 24시간 미만, F-ACC-10 E1), `EXPIRED` 확인 기간 경과(F-ACC-10 E3) |
+| 200 | data.rejectCategory | string | Y | 거절 사유 범주. `RESTORED`일 때만. API-ACC-26의 표 |
+| 200 | data.canResubmit | boolean | N | 같은 증표로 다시 신청할 수 있는지. `NOT_RECEIVED`일 때만 true |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 증표 형식·무결성 오류 | F-ACC-10 E4(안) |
+| 503 | ACC_RESULT_UNCONFIRMED | 원본 조회 실패·시간 초과. 다시 신청하지 않고 결과 조회만 다시 | F-ACC-10 E2 |
+
+```http
+POST /account/withdrawal-results HTTP/1.1
+Content-Type: application/json
+
+{"receipt":"wr_3Zk9q1mT7vXc2LpR8sYd4HfN6bGa0JeUwQi5oKtB"}
+```
+
+```json
+{
+  "data": { "status": "RESTORED", "rejectCategory": "RENTAL_IN_PROGRESS", "canResubmit": false }
+}
+```
+
+<a id="api-acc-16" name="api-acc-16"></a>
+
+### 2.16 API-ACC-16 첫 로그인 문자 확인 시작
+
+- POST `/account/first-logins/challenges` · F-ACC-30 이관 회원 첫 로그인(1단계, A2) · R-ACC-04·12
+- FIRST_LOGIN 문자 확인을 시작한다. 대상 유무와 관계없이 같은 응답으로 기관과 회원 정보를 보호한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 이관에 쓴 전화번호 | 국내 휴대전화 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.verificationId | string | N | 인증 요청 번호 |
+| 200 | data.receiver | string | N | 문자 수신 번호 |
+| 200 | data.message | string | N | 그대로 보낼 일회용 본문 |
+| 200 | data.expiresAt | string | N | 생성 5분 후 |
+| 200 | data.resendAvailableAt | string | N | 다시 요청할 수 있는 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 429 | ACC_CODE_RESEND_LIMITED | 재요청 대기 중이거나 하루 한도 초과. `Retry-After` 헤더에 남은 초 | F-ACC-30 E2 |
+
+```http
+POST /account/first-logins/challenges HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000001"}
+```
+
+```json
+{
+  "data": { "verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","receiver":"1666-3538","message":"MODUTA-sample-only","expiresAt":"2026-12-19T10:05:00+09:00", "resendAvailableAt": "2026-12-19T10:01:00+09:00" }
+}
+```
+
+<a id="api-acc-17" name="api-acc-17"></a>
+
+### 2.17 API-ACC-17 첫 로그인용 번호 인증·이름 대조
+
+- POST `/account/first-logins/verifications` · F-ACC-30 이관 회원 첫 로그인(2단계, A1) · R-ACC-04·15 · D-ACC-62·65
+- 첫 로그인 목적의 문자 일치를 확인하고, 인증한 전화번호와 입력한 이름이 기관 자료로 만든 그 계정의 본인 대조값과 맞는지 대조한다. 맞으면 그 회원의 첫 로그인 확인값(발급 후 30분 미만)을 준다. 기관 증빙이나 원천 소유 확인은 받지 않는다. 이미 접수된 신청은 같은 결과를 이어 간다.
+- 그 회원의 이관 기록이 있는 지자체 가운데 서비스 개시(활성 전환 적용)가 기록된 곳이 하나도 없으면 확인값을 주지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 전화번호 | 국내 휴대전화 |
+| body | verificationId | string | Y | 같은 목적의 인증 요청 번호 | 발급받은 UUID |
+| body | name | string | Y | 이름 | 2~30자. 공백을 모두 지운 뒤 대조. 정상 전환 때 이 이름을 저장 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | VERIFIED, PENDING(미도착), CODE_UNUSABLE(만료·무효) |
+| 200 | data.firstLoginProof | string | Y | 첫 로그인 확인값. `VERIFIED`일 때만 |
+| 200 | data.firstLoginProofExpiresAt | string | Y | 확인값 만료 시각 |
+| 200 | data.flowId | string | Y | 가입 절차 식별값. 기존 신청이 있으면 그 신청의 값 |
+| 200 | data.remainingAttempts | integer | Y | 공개 흐름에서는 null |
+| 200 | data.nextStep | string | Y | `CONSENT` 동의 제출(API-ACC-18), `CONSENT_RETRY` 결과 미확정인 기존 신청을 같은 입력으로 재개(F-ACC-30 A1), `COMPLETION` 승인된 신청이 있어 아이디·비밀번호 설정(API-ACC-19, F-ACC-30 A1), `LOGIN` 이미 정상 계정(F-ACC-30 A2) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_FIRST_LOGIN_UNAVAILABLE | 인증 뒤 확인해 보니 대상이 없거나 정리·탈퇴로 진행할 수 없음. 로그인 또는 기관 문의 안내 | F-ACC-30 E1 |
+| 409 | ACC_FIRST_LOGIN_NAME_MISMATCH | 입력한 이름이 기관 자료의 이름과 맞지 않음. 확인값을 주지 않고 계정과 이관 건은 그대로 둠 | F-ACC-30 E8 |
+| 409 | ACC_SERVICE_NOT_OPENED | 그 회원의 이관 기록이 있는 지자체가 모두 서비스 개시 전 | F-ACC-30 E10 |
+
+```http
+POST /account/first-logins/verifications HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000001","verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","name":"박이관"}
+```
+
+```json
+{
+  "data": {
+    "result": "VERIFIED",
+    "firstLoginProof": "fl_2a3b4c5d6e7f8091a2b3c4d5e6f70819",
+    "firstLoginProofExpiresAt": "2026-12-19T10:33:00+09:00",
+    "flowId": "0193d4e7-1da0-7fa4-a501-f4c7b1632121",
+    "remainingAttempts": null,
+    "nextStep": "CONSENT"
+  }
+}
+```
+
+<a id="api-acc-18" name="api-acc-18"></a>
+
+### 2.18 API-ACC-18 첫 로그인 동의 제출·재개
+
+- POST `/account/first-logins/consents` · F-ACC-30 이관 회원 첫 로그인(3~4단계, A1) · R-ACC-05
+- 앱이 Policy F-POL-04 가입 필수 동의 대상 확인([API-POL-04](../policy/Policy_API명세서.md#api-pol-04))에서 이관 회원 첫 로그인용 제시 목록을 받아 보여 준 뒤 선택을 제출한다. account가 신청과 선택을 기록하고 Policy F-POL-09 가입 필수 동의 기록([API-POL-16](../policy/Policy_API명세서.md#api-pol-16))에 회원 번호·가입 요청 번호와 함께 요청한다. 기존 신청이 있으면 저장한 요청 번호와 처음 입력으로 이어 가고 다른 입력으로 덮어쓰지 않는다.
+- 제시 목록 조회 실패(F-ACC-30 E4)는 앱이 이 API를 부르기 전의 일이라 서버 응답이 없다. 앱은 목록부터 다시 조회한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | firstLoginProof | string | Y | 첫 로그인 확인값 | API-ACC-17에서 받은 값 |
+| body | consent | object | Y | API-ACC-04의 `consent`와 같음 | `flowType`은 `FIRST_LOGIN` |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `APPROVED` 동의 승인(목록 기한이 지난 뒤 확인된 기존 승인 포함), `PENDING` 결과 미확정이라 정상 전환 보류(F-ACC-30 E5) |
+| 200 | data.signupRequestId | string | N | 가입 요청 번호 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_FIRST_LOGIN_PROOF_INVALID | 확인값 만료·유실·대상 불일치. 1단계부터 다시 인증 | F-ACC-30 E3 |
+| 409 | ACC_FIRST_LOGIN_UNAVAILABLE | 대상이 정리·탈퇴로 진행 불가 | F-ACC-30 E1 |
+| 409 | ACC_CONSENT_REJECTED | 미저장 신청이 목록 만료·동의 누락·내용 불일치로 최종 거절됨. 그 신청만 끝내고 EV-ACC-01을 남김. 회원 번호는 유지하고 새 목록·새 요청으로 다시 제출(계정은 지우지 않음) | F-ACC-30 E6 |
+| 409 | ACC_CONSENT_INPUT_CONFLICT | 미확정인 기존 신청과 다른 입력 | F-ACC-30 A1 |
+
+```http
+POST /account/first-logins/consents HTTP/1.1
+Content-Type: application/json
+
+{
+  "firstLoginProof": "fl_2a3b4c5d6e7f8091a2b3c4d5e6f70819",
+  "consent": {
+    "flowType": "FIRST_LOGIN",
+    "flowId": "0193d4e7-1da0-7fa4-a501-f4c7b1632121",
+    "presentationId": "0193d4e7-1da0-7fa4-a501-f4c7b1632122",
+    "choices": [
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632151", "itemCode": "TERMS_REQUIRED", "isAgreed": true },
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632152", "itemCode": "PRIVACY_REQUIRED", "isAgreed": true }
+    ]
+  }
+}
+```
+
+```json
+{
+  "data": { "result": "APPROVED", "signupRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632123" }
+}
+```
+
+<a id="api-acc-19" name="api-acc-19"></a>
+
+### 2.19 API-ACC-19 첫 로그인 아이디·비밀번호 설정
+
+- POST `/account/first-logins/completions` · F-ACC-30 이관 회원 첫 로그인(5~6단계, A2, P1) · R-ACC-13·14 · D-ACC-61·66
+- 인증·승인과 현재 상태, 아이디가 이미 쓰이는지를 다시 확인하고 API-ACC-17에서 대조한 이름과 아이디·비밀번호를 저장해 같은 회원 번호를 정상으로 바꾼다. 정상 전환일이 가입일이다. 같은 트랜잭션에서 [EV-ACC-12](#ev-acc-12)(안)를 그 회원의 이관 기록이 있는 지자체마다 한 건씩 남긴다. 토큰과 이관 자료는 주지 않는다. 로그인은 API-ACC-08로 한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | firstLoginProof | string | Y | 첫 로그인 확인값 | API-ACC-17에서 받은 값 |
+| body | loginId | string | Y | 시민 아이디 | 1.2의 형식. 소문자로 바꿔 저장 |
+| body | newPassword | string | Y | 새 비밀번호 | 1.2의 형식 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `COMPLETED` 정상 전환, `ALREADY_ACTIVE` 이미 정상 계정이라 바꾸지 않음. 기존 로그인 안내(F-ACC-30 A2) |
+| 200 | data.recoveryCode | string | Y | 초기 발급 또는 사용 후 교체에 한해 최초 성공 응답에서만 표시. 중복 시 null |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_FIRST_LOGIN_PROOF_INVALID | 확인값 만료·유실·대상 불일치 | F-ACC-30 E3 |
+| 409 | ACC_FIRST_LOGIN_UNAVAILABLE | 대상이 정리·탈퇴로 진행 불가 | F-ACC-30 E1 |
+| 409 | ACC_CONSENT_NOT_APPROVED | 승인된 동의가 없음. API-ACC-18부터 | F-ACC-30 E5 |
+| 409 | ACC_LOGIN_ID_TAKEN | 이미 쓰이는 아이디. 정상 전환하지 않고 승인 기록을 유지. 다른 아이디로 다시 제출 | F-ACC-30 E9 |
+| 400 | ACC_INVALID_REQUEST | 아이디·비밀번호 누락·형식 오류. 승인 기록은 유지하고 다시 제출 | F-ACC-30 E7 |
+| 503 | ACC_TEMPORARY_UNAVAILABLE | 저장 실패. 결과를 모르면 다시 제출해 전환 여부를 먼저 확인(`ALREADY_ACTIVE`) | F-ACC-30 E7 |
+
+```http
+POST /account/first-logins/completions HTTP/1.1
+Content-Type: application/json
+
+{"firstLoginProof":"fl_2a3b4c5d6e7f8091a2b3c4d5e6f70819","loginId":"movein01","newPassword":"Move!2026in"}
+```
+
+```json
+{
+  "data": { "result": "COMPLETED", "recoveryCode":"example-only" }
+}
+```
+
+### 2.B 본인 구역(`/me/account`)
+
+<a id="api-acc-20" name="api-acc-20"></a>
+
+### 2.20 API-ACC-20 비밀번호 변경
+
+- PUT `/me/account/password` · F-ACC-07 비밀번호 변경(A1 포함) · S2 세션 발급 · R-ACC-06
+- 모든 역할이 쓴다. 이 경로만 최초 변경 제한 세션이 통과한다(Gateway가 판정). 일반 변경은 현재 세션을 유지하고, 시민이면 쓰지 않은 재설정 인증 요청을 무효로 한다.
+- 최초 변경(F-ACC-07 A1)은 임시 비밀번호가 유효할 때만 적용하고 원래 제한 세션을 끝낸 뒤 새 세션을 준다. 지자체 MASTER의 최초 변경이면 [EV-ACC-07](#ev-acc-07)과 준비 확인 작업을 같은 트랜잭션에 남기고, 준비 전환을 확인하기 전까지 새 세션은 준비 확인 대기다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 계정 번호 | Gateway가 붙임 |
+| header | X-Session-ID | string | Y | 세션 번호 | Gateway가 붙임. 현재 세션과 대조 |
+| body | currentPassword | string | Y | 현재 비밀번호. 최초 변경이면 임시 비밀번호 | 64자 이하 |
+| body | newPassword | string | Y | 새 비밀번호 | 1.2의 형식 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `CHANGED` 변경함, `CHANGED_LOGIN_REQUIRED` 최초 변경은 확정했으나 새 세션 발급 실패. 새 비밀번호로 다시 로그인(F-ACC-07 E4) |
+| 200 | data.session | object | Y | 1.2의 로그인 응답. 최초 변경에 성공했을 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_PASSWORD_MISMATCH | 현재 비밀번호 틀림 | F-ACC-07 E1 |
+| 409 | ACC_PASSWORD_NOT_SET | 시민 소셜 전용 계정. 연결된 로그인 수단 안내 | F-ACC-07 E1 |
+| 409 | ACC_PASSWORD_SAME | 새 비밀번호가 현재 비밀번호·로그인 ID와 같음 | F-ACC-07 E2 |
+| 403 | ACC_TEMP_PASSWORD_EXPIRED | 임시 비밀번호 만료 | F-ACC-07 E3 |
+| 403 | ACC_LOGOUT_ONLY | 최초 변경 전 기사가 중지 처리 중이 됨. 로그아웃만 가능 | F-ACC-07 E3 |
+| 409 | ACC_CREDENTIAL_CHANGED | 확정 전에 세션·자격 증명이 교체·종료됐거나 변경 권한을 잃음. 기존 비밀번호와 세션은 그대로 | F-ACC-07 E5 |
+
+```http
+PUT /me/account/password HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632201
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632901
+Content-Type: application/json
+
+{"currentPassword":"Tmp#84kd92Lq","newPassword":"Seoul!2026adm"}
+```
+
+```json
+{
+  "data": {
+    "result": "CHANGED",
+    "session": {
+      "accessToken": "eyJhbGciOiJSUzI1NiIsImtpZCI6ImsxIn0.e30.c2ln",
+      "refreshToken": "rt_9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f",
+      "accessExpiresAt": "2026-12-19T10:35:00+09:00",
+      "sessionAbsoluteExpiresAt": "2026-12-20T10:05:00+09:00",
+      "sessionType": "READY_CHECK_PENDING",
+      "roleCode": "TENANT_MASTER",
+      "tenantId": "001",
+      "isChangeRequired": false,
+      "isReadyPending": true
+    }
+  }
+}
+```
+
+<a id="api-acc-21" name="api-acc-21"></a>
+
+### 2.21 API-ACC-21 내 정보 조회
+
+- GET `/me/account` · F-ACC-08 시민 내 정보 조회 · R-ACC-01·10·14
+- 정상 계정의 시민 본인. 이관 회원에게는 본인과 연결한 기존 기관·서비스명과 지자체 번호만 더 준다(안). 앱은 이 지자체 번호로 지역 integration의 [API-ITG-07](../integration/Integration_API명세서.md) 본인 이관 진행 조회를 부른다. 가입 동의 이력은 앱이 policy에서 따로 받는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 회원 번호 | Gateway가 붙임 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.userId | string | N | 회원 번호 |
+| 200 | data.loginId | string | Y | 시민 아이디. 소셜 전용 계정은 null(API-ACC-92로 더할 수 있음) |
+| 200 | data.phone | string | N | 전화번호 |
+| 200 | data.name | string | N | 이름 |
+| 200 | data.joinedAt | string | N | 가입일. 이관 회원은 정상 전환일 |
+| 200 | data.loginMethods.hasPassword | boolean | N | 비밀번호 보유 여부 |
+| 200 | data.loginMethods.isKakaoLinked | boolean | N | 카카오 연결 여부 |
+| 200 | data.loginMethods.isNaverLinked | boolean | N | 네이버 연결 여부 |
+| 200 | data.migrationSources[] | array | N | 진행 조회 대상. `tenantId`, `orgName`, `serviceName`. 종료가 확정된 지자체와 기한이 끝난 기관은 뺌. 없으면 빈 배열 |
+| 200 | data.migrationNotices[] | array | N | 이관 종료 안내(제안). `orgName`, `reason`, `endedAt`, `contact`, `expiresAt`. 최신 검증 명단에서 승인 범위 안의 본인만 제공. 없으면 빈 배열 |
+| 200 | data.isMigrationInfoAvailable | boolean | N | 기관별 안내를 읽었는지. false면 앱이 그 영역만 다시 조회(F-ACC-08 E1) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 503 | ACC_TEMPORARY_UNAVAILABLE | 계정 원본을 확인할 수 없음. 이전 결과를 대신 주지 않음 | F-ACC-08 E1 |
+
+```http
+GET /me/account HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
+X-User-Role: CITIZEN
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632202
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632902
+```
+
+```json
+{
+  "data": {
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+    "loginId": "modu2026",
+    "phone": "01000000000",
+    "name": "김모두",
+    "joinedAt": "2026-12-19T10:03:00+09:00",
+    "loginMethods": { "hasPassword": true, "isKakaoLinked": false, "isNaverLinked": false },
+    "migrationSources": [
+      { "tenantId": "001", "orgName": "서울시설공단", "serviceName": "따릉이" }
+    ],
+    "migrationNotices": [],
+    "isMigrationInfoAvailable": true
+  }
+}
+```
+
+<a id="api-acc-22" name="api-acc-22"></a>
+
+### 2.22 API-ACC-22 소셜 연결 시작
+
+- POST `/me/account/social-links/authorizations` · F-ACC-27 시민 소셜 계정 연결(1단계) · D-ACC-13
+- 정상 계정이고 현재 세션을 로그인으로 만든 지 10분 이내여야 한다. 토큰 재발급은 로그인 시각을 바꾸지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 회원 번호 | Gateway가 붙임 |
+| header | X-Session-ID | string | Y | 세션 번호 | 로그인 시각 확인에 씀 |
+| body | provider | string | Y | 제공자 | `KAKAO`, `NAVER` |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.authorizationId | string | N | 소셜 인가 요청 번호 |
+| 200 | data.authorizeUrl | string | N | 제공자 인증 화면 주소 |
+| 200 | data.expiresAt | string | N | 만료 시각(5분) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 403 | ACC_RECENT_LOGIN_REQUIRED | 로그인한 지 10분이 지남. 다시 로그인한 뒤 연결 | F-ACC-27 E2 |
+| 409 | ACC_ACCOUNT_NOT_ACTIVE | 계정이 정상이 아님(탈퇴 처리 중 등) | F-ACC-27 E2 |
+| 409 | ACC_SOCIAL_LINK_EXISTS | 본인 계정의 같은 제공자에 이미 연결이 있음 | F-ACC-27 E3 |
+
+```http
+POST /me/account/social-links/authorizations HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
+X-User-Role: CITIZEN
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632202
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632903
+Content-Type: application/json
+
+{"provider":"KAKAO"}
+```
+
+```json
+{
+  "data": {
+    "authorizationId": "0193d4e7-1da0-7fa4-a501-f4c7b1632130",
+    "authorizeUrl": "https://kauth.kakao.com/oauth/authorize?client_id=moduta&state=0193d4e7-1da0-7fa4-a501-f4c7b1632130",
+    "expiresAt": "2026-12-19T10:10:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-23" name="api-acc-23"></a>
+
+### 2.23 API-ACC-23 소셜 콜백 완료(연결)
+
+- POST `/me/account/social-links/callbacks` · F-ACC-27 시민 소셜 계정 연결(2~5단계, A1) · R-ACC-03
+- 제공자와 식별자를 연결하고 같은 트랜잭션에 EV-ACC-11 발행 대기를 기록한다. 전송 오류 시 같은 원인 번호로 재시도한다.
+- 앱이 응답을 받지 못하면 API-ACC-21로 로그인 수단을 확인하고, 다시 연결하면 `ALREADY_LINKED`다(F-ACC-27 E6).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 회원 번호 | Gateway가 붙임 |
+| body | authorizationId | string | Y | 소셜 인가 요청 번호 | API-ACC-22에서 받은 값. 한 번만 사용 |
+| body | code | string | Y | 제공자 인가 코드 | — |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `LINKED` 연결함(F-ACC-27 E5 포함), `ALREADY_LINKED` 같은 제공자·식별자가 이미 본인 계정에 연결됨(F-ACC-27 A1, F-ACC-27 E6) |
+| 200 | data.provider | string | N | 제공자 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_SOCIAL_AUTH_INVALID | 인증 취소, 인가 요청과 맞지 않음·만료·이미 사용 | F-ACC-27 E1 |
+| 503 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 제공자 응답 없음 | F-ACC-27 E1 |
+| 403 | ACC_RECENT_LOGIN_REQUIRED | 로그인한 지 10분이 지남 | F-ACC-27 E2 |
+| 409 | ACC_ACCOUNT_NOT_ACTIVE | 세션이 끝났거나 바뀜, 계정이 정상이 아님 | F-ACC-27 E2 |
+| 409 | ACC_SOCIAL_LINK_EXISTS | 본인 계정의 같은 제공자에 다른 식별자가 이미 연결됨. 덮어쓰지 않음 | F-ACC-27 E3 |
+| 409 | ACC_SOCIAL_LINKED_TO_OTHER | 그 제공자·식별자가 다른 회원 계정에 쓰이고 있음. 계정을 합치지 않음 | F-ACC-27 E4 |
+
+```http
+POST /me/account/social-links/callbacks HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
+X-User-Role: CITIZEN
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632202
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632904
+Content-Type: application/json
+
+{"authorizationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632130","code":"a9s8d7f6g5"}
+```
+
+```json
+{
+  "data": { "result": "LINKED", "provider": "KAKAO" }
+}
+```
+
+<a id="api-acc-24" name="api-acc-24"></a>
+
+### 2.24 API-ACC-24 소셜 인가 시작(탈퇴 재인증)
+
+- POST `/me/account/withdrawal-reauths/authorizations` · F-ACC-02 시민 소셜 로그인·가입(1단계, 목적이 탈퇴 재인증) · D-ACC-13
+- 비밀번호가 없는 소셜 회원이 탈퇴 전에 본인 확인을 할 때 쓴다. 로그인한 본인만 부른다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 회원 번호 | Gateway가 붙임 |
+| body | provider | string | Y | 제공자 | 본인 계정에 연결된 `KAKAO`, `NAVER` |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.authorizationId | string | N | 소셜 인가 요청 번호 |
+| 200 | data.authorizeUrl | string | N | 제공자 인증 화면 주소 |
+| 200 | data.expiresAt | string | N | 만료 시각(5분) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 403 | ACC_SOCIAL_IDENTITY_MISMATCH | 그 제공자가 본인 계정에 연결돼 있지 않음 | F-ACC-02 E7 |
+| 503 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 제공자 설정을 읽지 못함 | F-ACC-02 E1 |
+
+```http
+POST /me/account/withdrawal-reauths/authorizations HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632002
+X-User-Role: CITIZEN
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632203
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632905
+Content-Type: application/json
+
+{"provider":"KAKAO"}
+```
+
+```json
+{
+  "data": {
+    "authorizationId": "0193d4e7-1da0-7fa4-a501-f4c7b1632140",
+    "authorizeUrl": "https://kauth.kakao.com/oauth/authorize?client_id=moduta&state=0193d4e7-1da0-7fa4-a501-f4c7b1632140",
+    "expiresAt": "2026-12-19T17:55:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-25" name="api-acc-25"></a>
+
+### 2.25 API-ACC-25 소셜 콜백 완료(탈퇴 재인증)
+
+- POST `/me/account/withdrawal-reauths/callbacks` · F-ACC-02 시민 소셜 로그인·가입(A2) · R-ACC-07
+- 제공자가 준 식별자가 로그인한 본인 것이면 소셜 탈퇴 재인증 증표(5분, 1회)를 준다. API-ACC-26에서 쓴다. 세션은 바꾸지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 회원 번호 | Gateway가 붙임 |
+| body | authorizationId | string | Y | 소셜 인가 요청 번호 | API-ACC-24에서 받은 값. 한 번만 사용 |
+| body | code | string | Y | 제공자 인가 코드 | — |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.reauthProof | string | N | 소셜 탈퇴 재인증 증표 |
+| 200 | data.expiresAt | string | N | 증표 만료 시각(5분) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_SOCIAL_AUTH_INVALID | 인가 요청과 맞지 않음·만료·이미 사용 | F-ACC-02 E1 |
+| 503 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 제공자 응답 없음 | F-ACC-02 E1 |
+| 403 | ACC_SOCIAL_IDENTITY_MISMATCH | 소셜 식별자가 로그인한 본인 것이 아님 | F-ACC-02 E7 |
+
+```http
+POST /me/account/withdrawal-reauths/callbacks HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632002
+X-User-Role: CITIZEN
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632203
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
+Content-Type: application/json
+
+{"authorizationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632140","code":"z1x2c3v4b5"}
+```
+
+```json
+{
+  "data": { "reauthProof": "ra_4d5e6f708192a3b4c5d6e7f8091a2b3c", "expiresAt": "2026-12-19T17:56:00+09:00" }
+}
+```
+
+<a id="api-acc-26" name="api-acc-26"></a>
+
+### 2.26 API-ACC-26 탈퇴 신청
+
+- POST `/me/account/withdrawals` · F-ACC-09 시민 회원 탈퇴 · S3 탈퇴 잠금 확인 · R-ACC-06·07·13 · D-ACC-33·45
+- 앱이 신청 전에 [API-ACC-76](#api-acc-76)으로 탈퇴 결과 확인 증표를 받아 저장하고 billing·mileage에서 잔여 자산을 직접 조회해 보여 준다. 자산을 조회하지 못하면 앱이 제출을 보류한다(F-ACC-09 E3, 서버 응답 없음).
+- account는 증표의 무결성과 본인 귀속을 확인한 후 같은 증표의 기존 접수를 먼저 대조한다. 있으면 본인 확인·동의를 다시 보지 않고 그 요청의 상태만 답한다(F-ACC-09 A1). 없을 때만 증표당 한 건을 접수해 탈퇴 요청 번호를 한 번 발급하고 계정을 `WITHDRAWING`으로 바꾼다. 기존 세션은 처리 중 제한 세션이 된다.
+- 잠금은 [API-RNT-51](../rental/Rent_API명세서.md#api-rnt-51)(중앙 rental) 다음에 [API-BIL-23](../billing/Billing_API명세서.md#api-bil-23)(billing) 순서로 확인한다. mileage는 잠그지 않는다. 둘 다 잠기면 확정하고 지역별 이관 요청 번호를 정리한 뒤(안) 개인정보를 파기하고 [EV-ACC-02](#ev-acc-02)·[EV-ACC-04](#ev-acc-04)를 남긴다. 한 곳이라도 거절하면 남은 곳을 부르지 않고 정상으로 되돌리며 [EV-ACC-03](#ev-acc-03)을 보낸다(F-ACC-09 A2, S3 E1). 접수 뒤 8초 안에 결론이 나지 않으면 `PENDING`으로 답하고 F-ACC-26 시민 탈퇴 결과 재확인이 이어 간다(F-ACC-09 P1, S3 E2).
+- 응답을 받지 못한 앱은 다시 제출하지 않고 API-ACC-15부터 조회한다(F-ACC-09 E2). 접수되지 않았다고 확인됐고 증표 발급 뒤 24시간 안일 때만 같은 증표로 다시 신청한다.
+- 탈퇴 처리 중(처리 중 제한 세션)인 시민의 재제출은 Gateway에서 막힌 채로 둔다. 이 API까지 오지 않으므로 앱은 공개 경로의 [API-ACC-15](#api-acc-15) 탈퇴 결과 조회로 결과를 본다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 회원 번호 | Gateway가 붙임 |
+| body | receipt | string | Y | 탈퇴 결과 확인 증표 | 서버 발급값. 본인 귀속 확인 후 해시만 저장 |
+| body | verification.type | string | Y | 본인 확인 수단 | `PASSWORD`, `SOCIAL_REAUTH` |
+| body | verification.password | string | N | 현재 비밀번호 | `PASSWORD`일 때 필수 |
+| body | verification.reauthProof | string | N | 소셜 탈퇴 재인증 증표 | `SOCIAL_REAUTH`일 때 필수. 한 번만 사용 |
+| body | isWithdrawalAgreed | boolean | Y | 탈퇴 동의 | true여야 함 |
+| body | isForfeitAgreed | boolean | Y | 소멸 동의. 잔여 이용권, 현재 마일리지, 늦게 반영되는 적립·환불 복구분, 미완료 마일리지 이관분 포함 | true여야 함. 0P여도 필수 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.withdrawalRequestId | string | N | 탈퇴 요청 번호 |
+| 200 | data.status | string | N | `CONFIRMED` 탈퇴 완료, `PENDING` 처리 중(F-ACC-09 P1, S3 E2), `RESTORED` 거절 원복(F-ACC-09 A2, S3 E1) |
+| 200 | data.rejectCategory | string | Y | 거절 사유 범주. `RESTORED`일 때만. 여러 개면 아래 표의 위쪽 하나 |
+| 200 | data.acceptedAt | string | N | 접수 시각 |
+
+| `rejectCategory` | 뜻 | 근거 | 시민 안내 |
+|---|---|---|---|
+| REQUEST_IN_PROGRESS | 대여 요청 진행 중 | API-RNT-51 `rejectCode` `REQUEST_IN_PROGRESS` | 대여 요청 결과를 확인한 뒤 다시 신청 |
+| RENTAL_IN_PROGRESS | 대여 중 | API-RNT-51 `RENTAL_IN_PROGRESS` | 반납을 완료한 뒤 다시 신청 |
+| FEE_PENDING | 요금 반영 대기 | API-RNT-51 `FEE_PENDING` | 요금 처리가 끝난 뒤 다시 신청 |
+| PAYMENT_ARREARS | 결제·미납 정리 필요 | API-BIL-23 `blocks[].reason` `ARREARS`, `ORDER_PENDING`, `ARREARS_PAYMENT_CHECKING` | 결제 결과 확인·미납 납부 뒤 다시 신청 |
+| REFUND_IN_PROGRESS | 환불 처리 중 | API-BIL-23 `PASS_REFUND_CHECKING`, `DIFF_REFUND_OPEN` | 환불이 끝난 뒤 다시 신청 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 증표 형식·무결성 또는 신청 계정 불일치 | F-ACC-09 E4(안) |
+| 400 | ACC_PASSWORD_MISMATCH | 비밀번호 틀림 | F-ACC-09 E1 |
+| 409 | ACC_REAUTH_PROOF_INVALID | 탈퇴 재인증 증표 만료·사용됨 | F-ACC-09 E1 |
+| 400 | ACC_CONSENT_REQUIRED | 탈퇴 동의나 소멸 동의 누락 | F-ACC-09 E1 |
+| 409 | ACC_ACCOUNT_NOT_ACTIVE | 새 접수인데 계정이 정상이 아님 | 사전 조건 |
+| 409 | ACC_WITHDRAWAL_RECEIPT_EXPIRED | 접수 기록이 없는 증표인데 발급 뒤 24시간이 지남. 새 증표로 신청 | F-ACC-09 E2 |
+
+```http
+POST /me/account/withdrawals HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
+X-User-Role: CITIZEN
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632202
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632907
+Content-Type: application/json
+
+{
+  "receipt": "wr_3Zk9q1mT7vXc2LpR8sYd4HfN6bGa0JeUwQi5oKtB",
+  "verification": { "type": "PASSWORD", "password": "Ride!2026go" },
+  "isWithdrawalAgreed": true,
+  "isForfeitAgreed": true
+}
+```
+
+```json
+{
+  "data": {
+    "withdrawalRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+    "status": "PENDING",
+    "rejectCategory": null,
+    "acceptedAt": "2026-12-19T18:00:00+09:00"
+  }
+}
+```
+
+### 2.C 지자체 관리자 구역(`/admin/account`)
+
+지자체 관리자의 대상은 `X-User-Tenant-ID`의 소속 지자체뿐이다. 변경 API는 최초 변경을 마치고 준비 전환이 확인된 일반 세션의 지자체 MASTER만 부른다. 다른 지자체의 계정은 404 `ACC_ACCOUNT_NOT_FOUND`로 답하고 정보를 주지 않는다.
+
+<a id="api-acc-27" name="api-acc-27"></a>
+
+### 2.27 API-ACC-27 지자체 GENERAL 발급
+
+- POST `/admin/account/admins` · F-ACC-11 관리자 계정 발급 · S4 관리자·배송기사 신규 발급 · R-ACC-02·08
+- 고정 로그인 ID(`tnt_{지자체 번호}_gen_{순번}`)와 임시 비밀번호(7일)를 만든다. 임시 비밀번호는 새로 만든 응답에서 한 번만 준다. 같은 발급 요청 번호·같은 입력이 다시 오면 기존 계정 정보만 준다(F-ACC-11 A1). 화면은 발급 요청을 자동으로 다시 보내지 않고, 응답을 잃으면 [API-ACC-41](#api-acc-41)로 결과부터 확인한다.
+- 새로 만들 때만 저장 직전에 Tenant F-TNT-14 지자체 최신 상태 확인으로 '계정 관리 가능'을 한 번 본다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 발급자 계정 번호 | Gateway가 붙임 |
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| body | issueRequestId | string | Y | 발급 요청 번호 | 화면이 만든 UUIDv7. 36자 |
+| body | name | string | Y | 담당자 이름 | 2~30자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `ISSUED` 새로 발급, `ALREADY_ISSUED` 같은 요청으로 이미 발급됨(F-ACC-11 A1) |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. `ISSUED`일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각. `ISSUED`일 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_TENANT_NOT_MANAGEABLE | '계정 관리 가능'이 아니오(등록 대기·운영 종료) | F-ACC-11 E2 |
+| 503 | ACC_TENANT_CHECK_UNAVAILABLE | F-TNT-14 무응답·판정값 누락·모순. 잠시 후 다시 | F-ACC-11 E3 |
+| 409 | ACC_REQUEST_CONFLICT | 같은 발급 요청 번호에 다른 입력. 계정을 만들지 않음 | F-ACC-11 E4, S4 E1 |
+
+```http
+POST /admin/account/admins HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632908
+Content-Type: application/json
+
+{"issueRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632301","name":"이일반"}
+```
+
+```json
+{
+  "data": {
+    "result": "ISSUED",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632011",
+    "loginId": "tnt_001_gen_0001",
+    "name": "이일반",
+    "temporaryPassword": "Tmp#3kQ9vL2x",
+    "temporaryExpiresAt": "2026-12-26T10:20:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-28" name="api-acc-28"></a>
+
+### 2.28 API-ACC-28 관리자 목록(지자체)
+
+- GET `/admin/account/admins` · F-ACC-12 관리자 계정 조회 · R-ACC-01
+- 지자체 MASTER는 자기 지자체의 MASTER와 GENERAL, 지자체 GENERAL은 자기 지자체의 MASTER만 본다. 최신 발급순이다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| query | status | string | N | 계정 상태 | `ACTIVE`, `STOPPED` |
+| query | name | string | N | 담당자 이름(부분 일치) | 30자 이하 |
+| query | loginId | string | N | 고정 로그인 ID(앞부분 일치) | 40자 이하 |
+| query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
+| query | size | integer | N | 쪽 크기 | 기본 20, 최대 100 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data[].accountId | string | N | 계정 번호 |
+| 200 | data[].loginId | string | N | 고정 로그인 ID |
+| 200 | data[].name | string | N | 담당자 이름 |
+| 200 | data[].roleCode | string | N | 역할 코드 |
+| 200 | data[].status | string | N | 계정 상태 |
+| 200 | data[].isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부 |
+| 200 | data[].issuedAt | string | N | 발급일 |
+| 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
+| 200 | page.size | integer | N | 쪽 크기 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 검색 조건 형식 오류 | 입력 검증 |
+
+```http
+GET /admin/account/admins?status=ACTIVE&size=20 HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632909
+```
+
+```json
+{
+  "data": [
+    {
+      "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632011",
+      "loginId": "tnt_001_gen_0001",
+      "name": "이일반",
+      "roleCode": "TENANT_GENERAL",
+      "status": "ACTIVE",
+      "isChangeRequired": true,
+      "issuedAt": "2026-12-19T10:20:00+09:00"
+    }
+  ],
+  "page": { "nextCursor": null, "size": 20 }
+}
+```
+
+<a id="api-acc-29" name="api-acc-29"></a>
+
+### 2.29 API-ACC-29 관리자 상세(지자체)
+
+- GET `/admin/account/admins/{accountId}` · F-ACC-12 관리자 계정 조회 · R-ACC-01·02
+- 중지·재개 권한이 있는 지자체 MASTER가 GENERAL을 보면 계정 상태 버전을 함께 받는다. 웹이 이 값을 중지·재개 요청에 그대로 넣는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 조회할 계정 번호 | 36자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.roleCode | string | N | 역할 코드 |
+| 200 | data.tenantId | string | Y | 소속 지자체 번호 |
+| 200 | data.status | string | N | 계정 상태 |
+| 200 | data.stopReason | string | Y | 중지 사유. `ADMIN`, `TERMINATED` |
+| 200 | data.isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각. 최초 변경 전에만 |
+| 200 | data.issuedAt | string | N | 발급일 |
+| 200 | data.updatedAt | string | N | 최종 변경일 |
+| 200 | data.stateVersion | integer | Y | 계정 상태 버전. 요청자에게 중지·재개 권한이 있고 대상이 사용 또는 관리자 중지 상태일 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 조회 범위 밖이거나 없는 계정 | F-ACC-12 E1 |
+
+```http
+GET /admin/account/admins/0193d4e7-1da0-7fa4-a501-f4c7b1632011 HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632910
+```
+
+```json
+{
+  "data": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632011",
+    "loginId": "tnt_001_gen_0001",
+    "name": "이일반",
+    "roleCode": "TENANT_GENERAL",
+    "tenantId": "001",
+    "status": "ACTIVE",
+    "stopReason": null,
+    "isChangeRequired": false,
+    "temporaryExpiresAt": null,
+    "issuedAt": "2026-12-19T10:20:00+09:00",
+    "updatedAt": "2026-12-19T11:00:00+09:00",
+    "stateVersion": 2
+  }
+}
+```
+
+<a id="api-acc-30" name="api-acc-30"></a>
+
+### 2.30 API-ACC-30 관리자 중지(지자체)
+
+- POST `/admin/account/admins/{accountId}/stops` · F-ACC-13 관리자 계정 변경(중지) · R-ACC-01·02
+- 지자체 MASTER가 자기 지자체의 GENERAL을 중지한다. 대상이 여전히 사용 상태이고 조회 당시 계정 상태 버전이 같을 때만 관리자 중지로 바꾸고 세션을 끝낸다. 직접 중지는 Tenant F-TNT-14를 부르지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | expectedStateVersion | integer | Y | 상세에서 받은 계정 상태 버전 | 0 이상. 같은 조작을 다시 보낼 때도 처음 값 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.status | string | N | `STOPPED` |
+| 200 | data.stopReason | string | N | `ADMIN` |
+| 200 | data.stateVersion | integer | N | 바뀐 계정 상태 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 범위 밖이거나 없는 계정 | F-ACC-12 E1 |
+| 409 | ACC_CHANGE_NOT_ALLOWED | 중지·재개를 허용하지 않는 대상(지자체 MASTER). 교체·재발급만 가능 | F-ACC-13 E1 |
+| 409 | ACC_ACCOUNT_TERMINATED | 운영 종료가 반영된 계정. 상태와 사유 유지 | F-ACC-13 E3 |
+| 409 | ACC_STATE_NOT_ALLOWED | 이미 중지된 계정 | F-ACC-13 E4 |
+| 409 | ACC_STATE_VERSION_MISMATCH | 조회 당시 계정 상태 버전과 다르거나 일치를 확인할 수 없음. 상세를 다시 조회 | F-ACC-13 E7 |
+
+```http
+POST /admin/account/admins/0193d4e7-1da0-7fa4-a501-f4c7b1632011/stops HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632911
+Content-Type: application/json
+
+{"expectedStateVersion":2}
+```
+
+```json
+{
+  "data": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632011",
+    "status": "STOPPED",
+    "stopReason": "ADMIN",
+    "stateVersion": 3
+  }
+}
+```
+
+<a id="api-acc-31" name="api-acc-31"></a>
+
+### 2.31 API-ACC-31 관리자 재개(지자체)
+
+- POST `/admin/account/admins/{accountId}/resumes` · F-ACC-13 관리자 계정 변경(A1 재개) · R-ACC-02
+- 대상이 관리자 중지 상태이고 계정 상태 버전이 같을 때만 사용으로 바꾼다. 저장 직전에 Tenant F-TNT-14로 '계정 관리 가능'을 한 번 본다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | expectedStateVersion | integer | Y | 상세에서 받은 계정 상태 버전 | 0 이상 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.status | string | N | `ACTIVE` |
+| 200 | data.stateVersion | integer | N | 바뀐 계정 상태 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 범위 밖이거나 없는 계정 | F-ACC-12 E1 |
+| 409 | ACC_CHANGE_NOT_ALLOWED | 중지·재개를 허용하지 않는 대상 | F-ACC-13 E1 |
+| 409 | ACC_TENANT_NOT_MANAGEABLE | 지자체 GENERAL의 재개가 허용되지 않는 지자체 상태 | F-ACC-13 E2 |
+| 503 | ACC_TENANT_CHECK_UNAVAILABLE | F-TNT-14 무응답·판정값 누락·모순. 변경 없이 재시도 안내 | F-ACC-13 E2 |
+| 409 | ACC_ACCOUNT_TERMINATED | 운영 종료로 중지된 계정. 새 지자체 번호로 새로 발급 | F-ACC-13 E3 |
+| 409 | ACC_STATE_NOT_ALLOWED | 이미 사용 상태 | F-ACC-13 E4 |
+| 409 | ACC_STATE_VERSION_MISMATCH | 계정 상태 버전이 다르거나 확인 불가 | F-ACC-13 E7 |
+
+```http
+POST /admin/account/admins/0193d4e7-1da0-7fa4-a501-f4c7b1632011/resumes HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632912
+Content-Type: application/json
+
+{"expectedStateVersion":3}
+```
+
+```json
+{
+  "data": { "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632011", "status": "ACTIVE", "stateVersion": 4 }
+}
+```
+
+<a id="api-acc-32" name="api-acc-32"></a>
+
+### 2.32 API-ACC-32 관리자 교체·재발급(지자체)
+
+- POST `/admin/account/admins/{accountId}/reissues` · F-ACC-13 관리자 계정 변경(A2 교체·재발급, A3) · S6 교체·재발급 결과 확인 · R-ACC-08
+- 지자체 MASTER가 자기 지자체의 GENERAL을 대상으로 한다. 교체(`REPLACE`)는 담당자 이름을 바꾸고 임시 비밀번호를 다시 만든다. 재발급(`REISSUE`)은 임시 비밀번호만 다시 만든다. 둘 다 고정 로그인 ID를 유지하고 기존 세션을 모두 끝낸다.
+- 임시 비밀번호는 새 요청을 확정한 응답에서 한 번만 준다. 같은 변경 요청 번호·대상·종류·처음 입력이 다시 오면 처리 상태만 답하고 비밀번호를 다시 만들지 않는다(F-ACC-13 A3). 응답을 잃으면 [API-ACC-41](#api-acc-41)로 확인한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | changeRequestId | string | Y | 변경 요청 번호 | 화면이 만든 UUIDv7. 36자 |
+| body | action | string | Y | 변경 종류 | `REPLACE`, `REISSUE` |
+| body | newName | string | N | 새 담당자 이름 | `REPLACE`일 때 필수. 2~30자 |
+| body | reason | string | Y | 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `DONE` 완료, `PROCESSING` 같은 번호의 변경을 실행 중(F-ACC-13 A3) |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. 이번 응답이 새 요청을 확정했고 가장 최근 재발급일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+| 200 | data.isPasswordWithheld | boolean | N | 세션 종료 실패나 더 최근 재발급 때문에 비밀번호를 보여 주지 않았는지(F-ACC-13 E5). 변경은 유지하고 필요하면 새 번호로 재발급 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 범위 밖이거나 없는 계정 | F-ACC-12 E1 |
+| 409 | ACC_TENANT_NOT_MANAGEABLE | 지자체 GENERAL의 교체·재발급이 허용되지 않는 지자체 상태 | F-ACC-13 E2 |
+| 503 | ACC_TENANT_CHECK_UNAVAILABLE | F-TNT-14 무응답·판정값 누락·모순 | F-ACC-13 E2 |
+| 409 | ACC_STATE_NOT_ALLOWED | 사용 중지 계정의 교체·재발급 | F-ACC-13 E4 |
+| 409 | ACC_REQUEST_CONFLICT | 기존 변경 요청 번호의 대상·종류·처음 입력 불일치 | F-ACC-13 E6, S6 E1 |
+| 409 | ACC_REISSUE_IN_PROGRESS | 같은 대상의 다른 교체·재발급이 처리 중 | F-ACC-13 E8 |
+
+```http
+POST /admin/account/admins/0193d4e7-1da0-7fa4-a501-f4c7b1632011/reissues HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632913
+Content-Type: application/json
+
+{"changeRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632302","action":"REPLACE","newName":"박후임","reason":"담당자 인사 이동"}
+```
+
+```json
+{
+  "data": {
+    "result": "DONE",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632011",
+    "loginId": "tnt_001_gen_0001",
+    "name": "박후임",
+    "temporaryPassword": "Tmp#7pW2mN8z",
+    "temporaryExpiresAt": "2026-12-26T11:30:00+09:00",
+    "isPasswordWithheld": false
+  }
+}
+```
+
+<a id="api-acc-33" name="api-acc-33"></a>
+
+### 2.33 API-ACC-33 배송기사 발급
+
+- POST `/admin/account/drivers` · F-ACC-14 배송기사 계정 발급 · S4 관리자·배송기사 신규 발급 · R-ACC-02·08
+- 고정 로그인 ID(`drv_{지자체 번호}_{순번}`)와 임시 비밀번호를 만들고 [EV-ACC-05](#ev-acc-05)(발급)를 보낸다. 재전송·결과 확인 기준은 API-ACC-27과 같다(F-ACC-14 A1).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| body | issueRequestId | string | Y | 발급 요청 번호 | 화면이 만든 UUIDv7. 36자 |
+| body | name | string | Y | 기사 이름 | 2~30자 |
+| body | phone | string | Y | 연락처 | 숫자 10~11자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `ISSUED` 새로 발급, `ALREADY_ISSUED` 같은 요청으로 이미 발급됨(F-ACC-14 A1) |
+| 200 | data.driverId | string | N | 기사 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 기사 이름 |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. `ISSUED`일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_TENANT_NOT_MANAGEABLE | '계정 관리 가능'이 아니오 | F-ACC-14 E1 |
+| 503 | ACC_TENANT_CHECK_UNAVAILABLE | F-TNT-14 무응답·판정값 누락·모순 | F-ACC-14 E2 |
+| 409 | ACC_REQUEST_CONFLICT | 같은 발급 요청 번호에 다른 입력 | F-ACC-14 E3, S4 E1 |
+
+```http
+POST /admin/account/drivers HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632914
+Content-Type: application/json
+
+{"issueRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632303","name":"최기사","phone":"01012345678"}
+```
+
+```json
+{
+  "data": {
+    "result": "ISSUED",
+    "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "loginId": "drv_001_0007",
+    "name": "최기사",
+    "temporaryPassword": "Tmp#5hR8tY1c",
+    "temporaryExpiresAt": "2026-12-26T11:40:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-34" name="api-acc-34"></a>
+
+### 2.34 API-ACC-34 배송기사 목록
+
+- GET `/admin/account/drivers` · F-ACC-15 배송기사 계정 조회 · R-ACC-01·11
+- 자기 지자체의 기사만 최신 발급순으로 준다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| query | status | string | N | 계정 상태 | `ACTIVE`, `STOPPING`, `STOPPED` |
+| query | name | string | N | 이름(부분 일치) | 30자 이하 |
+| query | loginId | string | N | 고정 로그인 ID(앞부분 일치) | 40자 이하 |
+| query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
+| query | size | integer | N | 쪽 크기 | 기본 20, 최대 100 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data[].driverId | string | N | 기사 계정 번호 |
+| 200 | data[].loginId | string | N | 고정 로그인 ID |
+| 200 | data[].name | string | N | 이름 |
+| 200 | data[].phone | string | N | 연락처 |
+| 200 | data[].status | string | N | `ACTIVE` 사용, `STOPPING` 중지 처리 중, `STOPPED` 사용 중지 |
+| 200 | data[].isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부 |
+| 200 | data[].issuedAt | string | N | 발급일 |
+| 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
+| 200 | page.size | integer | N | 쪽 크기 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 검색 조건 형식 오류 | 입력 검증 |
+
+```http
+GET /admin/account/drivers?status=ACTIVE HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632915
+```
+
+```json
+{
+  "data": [
+    {
+      "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+      "loginId": "drv_001_0007",
+      "name": "최기사",
+      "phone": "01012345678",
+      "status": "ACTIVE",
+      "isChangeRequired": false,
+      "issuedAt": "2026-12-19T11:40:00+09:00"
+    }
+  ],
+  "page": { "nextCursor": null, "size": 20 }
+}
+```
+
+<a id="api-acc-35" name="api-acc-35"></a>
+
+### 2.35 API-ACC-35 배송기사 상세
+
+- GET `/admin/account/drivers/{driverId}` · F-ACC-15 배송기사 계정 조회 · R-ACC-11
+- 관리자 중지 상태이면 그 상태를 만든 중지 요청 번호를 같은 시점의 값으로 준다. 웹이 이 값을 재개 요청(API-ACC-38)에 그대로 넣는다. 마지막 중지 요청 결과도 함께 준다. 이 조회는 현장 재확인을 실행하지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | driverId | string | Y | 기사 계정 번호 | 36자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.driverId | string | N | 기사 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 이름 |
+| 200 | data.phone | string | N | 연락처 |
+| 200 | data.status | string | N | 계정 상태 |
+| 200 | data.stopReason | string | Y | 중지 사유. `ADMIN`, `TERMINATED` |
+| 200 | data.isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각. 최초 변경 전에만 |
+| 200 | data.issuedAt | string | N | 발급일 |
+| 200 | data.updatedAt | string | N | 최종 변경일 |
+| 200 | data.currentStopRequestId | string | Y | 현재 관리자 중지를 확정한 중지 요청 번호. 관리자 중지 상태일 때만 |
+| 200 | data.lastStopRequest | object | Y | 마지막 중지 요청 결과. API-ACC-36의 `data`와 같음. 중지한 적이 없으면 null |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 다른 지자체 소속이거나 없는 기사 | F-ACC-15 E1 |
+
+```http
+GET /admin/account/drivers/0193d4e7-1da0-7fa4-a501-f4c7b1632020 HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632916
+```
+
+```json
+{
+  "data": {
+    "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "loginId": "drv_001_0007",
+    "name": "최기사",
+    "phone": "01012345678",
+    "status": "STOPPED",
+    "stopReason": "ADMIN",
+    "isChangeRequired": false,
+    "temporaryExpiresAt": null,
+    "issuedAt": "2026-12-19T11:40:00+09:00",
+    "updatedAt": "2026-12-19T15:00:05+09:00",
+    "currentStopRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632401",
+    "lastStopRequest": {
+      "stopRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632401",
+      "status": "CONFIRMED",
+      "requestedAt": "2026-12-19T15:00:00+09:00",
+      "stopReason": "ADMIN",
+      "rejectReason": null,
+      "loadCount": null
+    }
+  }
+}
+```
+
+<a id="api-acc-36" name="api-acc-36"></a>
+
+### 2.36 API-ACC-36 배송기사 중지 요청 결과
+
+- GET `/admin/account/drivers/{driverId}/stop-result` · F-ACC-15 배송기사 계정 조회(마지막 중지 요청 결과) · R-ACC-11
+- 그 기사의 마지막 중지 요청 한 건의 결과를 준다. 자동 확인 횟수를 쓰지 않는다. 처리 중이면 화면이 이 API로 다시 확인한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | driverId | string | Y | 기사 계정 번호 | 36자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data | object | Y | 중지한 적이 없으면 null(이전 요청 없음) |
+| 200 | data.stopRequestId | string | N | 중지 요청 번호 |
+| 200 | data.status | string | N | `PENDING` 처리 중, `CONFIRMED` 확정, `RESTORED` 거절 원복 |
+| 200 | data.requestedAt | string | N | 요청 시각 |
+| 200 | data.stopReason | string | Y | 확정일 때 `ADMIN`(현장 승인) 또는 `TERMINATED`(운영 종료로 먼저 닫힘) |
+| 200 | data.rejectReason | string | Y | 거절일 때 `ON_DUTY` 업무 중, `LOADED` 실린 자전거 있음, `OTHER_LOCK` 다른 중지 요청의 잠금이 있음. API-FOP-35의 `rejectCode`를 그대로 옮긴 값 |
+| 200 | data.loadCount | integer | Y | 실린 대수. `LOADED`일 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 다른 지자체 소속이거나 없는 기사 | F-ACC-15 E1 |
+
+```http
+GET /admin/account/drivers/0193d4e7-1da0-7fa4-a501-f4c7b1632020/stop-result HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632917
+```
+
+```json
+{
+  "data": {
+    "stopRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632402",
+    "status": "RESTORED",
+    "requestedAt": "2026-12-19T16:10:00+09:00",
+    "stopReason": null,
+    "rejectReason": "LOADED",
+    "loadCount": 3
+  }
+}
+```
+
+<a id="api-acc-37" name="api-acc-37"></a>
+
+### 2.37 API-ACC-37 배송기사 정보 수정
+
+- PATCH `/admin/account/drivers/{driverId}` · F-ACC-16 배송기사 정보 수정·재개·재발급(정보 수정) · R-ACC-02
+- 이름·연락처를 바꾸고 [EV-ACC-05](#ev-acc-05)(수정)를 보낸다. 계정 상태(사용, 관리자 중지)는 그대로다. 저장 직전에 Tenant F-TNT-14로 '계정 관리 가능'을 한 번 본다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | driverId | string | Y | 기사 계정 번호 | 36자 |
+| body | name | string | N | 이름 | 2~30자. `name`, `phone` 중 하나 이상 |
+| body | phone | string | N | 연락처 | 숫자 10~11자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.driverId | string | N | 기사 계정 번호 |
+| 200 | data.name | string | N | 이름 |
+| 200 | data.phone | string | N | 연락처 |
+| 200 | data.status | string | N | 계정 상태 |
+| 200 | data.accountVersion | integer | N | 계정 변경 버전. EV-ACC-05에 담는 값 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 다른 지자체 소속이거나 없는 기사 | F-ACC-15 E1 |
+| 409 | ACC_DRIVER_STOP_IN_PROGRESS | 기사가 중지 처리 중. 중지 결과를 먼저 확인 | F-ACC-16 E1 |
+| 409 | ACC_TENANT_NOT_MANAGEABLE | '계정 관리 가능'이 아니오 | F-ACC-16 E2 |
+| 503 | ACC_TENANT_CHECK_UNAVAILABLE | F-TNT-14 무응답·판정값 누락·모순 | F-ACC-16 E2 |
+| 409 | ACC_ACCOUNT_TERMINATED | 운영 종료로 중지된 기사 | F-ACC-16 E3 |
+
+```http
+PATCH /admin/account/drivers/0193d4e7-1da0-7fa4-a501-f4c7b1632020 HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632918
+Content-Type: application/json
+
+{"phone":"01087654321"}
+```
+
+```json
+{
+  "data": {
+    "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "name": "최기사",
+    "phone": "01087654321",
+    "status": "ACTIVE",
+    "accountVersion": 4
+  }
+}
+```
+
+<a id="api-acc-38" name="api-acc-38"></a>
+
+### 2.38 API-ACC-38 배송기사 재개
+
+- POST `/admin/account/drivers/{driverId}/resumes` · F-ACC-16 배송기사 정보 수정·재개·재발급(A1 재개) · R-ACC-11
+- 현재 관리자 중지 요청 번호가 제출한 번호와 같을 때만 사용으로 바꾸고 [EV-ACC-05](#ev-acc-05)(재개)에 그 번호와 계정 변경 버전을 담는다. field-ops는 이 이벤트로만 배정 제한을 푼다. 따로 부르는 해제 API는 없다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | driverId | string | Y | 기사 계정 번호 | 36자 |
+| body | stopRequestId | string | Y | 해제할 중지 요청 번호 | 상세의 `currentStopRequestId`. 36자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.driverId | string | N | 기사 계정 번호 |
+| 200 | data.status | string | N | `ACTIVE` |
+| 200 | data.resumedStopRequestId | string | N | 재개한 중지 요청 번호 |
+| 200 | data.accountVersion | integer | N | 계정 변경 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 다른 지자체 소속이거나 없는 기사 | F-ACC-15 E1 |
+| 409 | ACC_DRIVER_STOP_IN_PROGRESS | 기사가 중지 처리 중 | F-ACC-16 E1 |
+| 409 | ACC_TENANT_NOT_MANAGEABLE | '계정 관리 가능'이 아니오 | F-ACC-16 E2 |
+| 503 | ACC_TENANT_CHECK_UNAVAILABLE | F-TNT-14 무응답·판정값 누락·모순 | F-ACC-16 E2 |
+| 409 | ACC_ACCOUNT_TERMINATED | 운영 종료로 중지된 기사 | F-ACC-16 E3 |
+| 409 | ACC_STATE_NOT_ALLOWED | 사용 중인 기사에게 재개를 요청함. 이벤트를 보내지 않음 | F-ACC-16 E6 |
+| 409 | ACC_STOP_REQUEST_MISMATCH | 제출한 중지 요청 번호와 현재 중지 건이 다르거나 확인 불가. 계정과 배정 제한 유지 | F-ACC-16 E7 |
+
+```http
+POST /admin/account/drivers/0193d4e7-1da0-7fa4-a501-f4c7b1632020/resumes HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632919
+Content-Type: application/json
+
+{"stopRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632401"}
+```
+
+```json
+{
+  "data": {
+    "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "status": "ACTIVE",
+    "resumedStopRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632401",
+    "accountVersion": 6
+  }
+}
+```
+
+<a id="api-acc-39" name="api-acc-39"></a>
+
+### 2.39 API-ACC-39 배송기사 임시 비밀번호 재발급
+
+- POST `/admin/account/drivers/{driverId}/reissues` · F-ACC-16 배송기사 정보 수정·재개·재발급(A2 재발급, A3) · S6 교체·재발급 결과 확인 · R-ACC-08
+- 사용 상태인 기사의 임시 비밀번호를 다시 만들고 세션을 모두 끝낸다(EV-ACC-02). 재전송·결과 확인 기준은 API-ACC-32와 같다(F-ACC-16 A3).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | driverId | string | Y | 기사 계정 번호 | 36자 |
+| body | changeRequestId | string | Y | 변경 요청 번호 | 화면이 만든 UUIDv7. 36자 |
+| body | reason | string | Y | 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `DONE` 완료, `PROCESSING` 같은 번호의 변경을 실행 중(F-ACC-16 A3) |
+| 200 | data.driverId | string | N | 기사 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. 새 요청을 확정했고 가장 최근 재발급일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+| 200 | data.isPasswordWithheld | boolean | N | 세션 종료 실패나 더 최근 재발급 때문에 보여 주지 않았는지(F-ACC-16 E4) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 다른 지자체 소속이거나 없는 기사 | F-ACC-15 E1 |
+| 409 | ACC_DRIVER_STOP_IN_PROGRESS | 기사가 중지 처리 중 | F-ACC-16 E1 |
+| 409 | ACC_TENANT_NOT_MANAGEABLE | '계정 관리 가능'이 아니오 | F-ACC-16 E2 |
+| 503 | ACC_TENANT_CHECK_UNAVAILABLE | F-TNT-14 무응답·판정값 누락·모순 | F-ACC-16 E2 |
+| 409 | ACC_ACCOUNT_TERMINATED | 운영 종료로 중지된 기사 | F-ACC-16 E3 |
+| 409 | ACC_REQUEST_CONFLICT | 기존 변경 요청 번호의 대상·종류·처음 입력 불일치 | F-ACC-16 E5, S6 E1 |
+| 409 | ACC_STATE_NOT_ALLOWED | 관리자 중지 상태인 기사에게 재발급을 요청함 | F-ACC-16 E6 |
+| 409 | ACC_REISSUE_IN_PROGRESS | 같은 기사의 다른 재발급이 처리 중 | F-ACC-16 E8 |
+
+```http
+POST /admin/account/drivers/0193d4e7-1da0-7fa4-a501-f4c7b1632020/reissues HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632920
+Content-Type: application/json
+
+{"changeRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632304","reason":"기사가 임시 비밀번호 분실"}
+```
+
+```json
+{
+  "data": {
+    "result": "DONE",
+    "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "loginId": "drv_001_0007",
+    "temporaryPassword": "Tmp#2bV6nM4q",
+    "temporaryExpiresAt": "2026-12-26T16:30:00+09:00",
+    "isPasswordWithheld": false
+  }
+}
+```
+
+<a id="api-acc-40" name="api-acc-40"></a>
+
+### 2.40 API-ACC-40 배송기사 사용 중지
+
+- POST `/admin/account/drivers/{driverId}/stops` · F-ACC-17 배송기사 계정 사용 중지 · S5 계정 중지 전, 기사에게 남은 작업 확인 · R-ACC-11
+- 화면이 조작을 시작할 때 제출 식별값을 하나 만들어 결과를 확인할 때까지 보관한다. 같은 식별값·같은 입력이 다시 오거나 그 기사에 진행 중인 중지가 있으면 원래 요청의 결과만 답하고 다시 실행하지 않는다(F-ACC-17 A1).
+- 새 접수면 사용 → `STOPPING`으로 바꾸고 중지 요청 번호를 붙인 뒤 기존 세션을 처리 중 제한 세션으로 만들고 [API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35)를 그 번호로 부른다. field-ops가 `LOCKED`면 관리자 중지로 확정해 세션을 끝내고(EV-ACC-02) [EV-ACC-05](#ev-acc-05)를 보낸다. `REJECTED`면 별도 해제 호출 없이 사용으로 되돌린다. 3초 안에 답이 없으면 `PENDING`으로 답하고 F-ACC-25 배송기사 계정 중지 결과 재확인이 같은 번호로 이어 간다(F-ACC-17 P1, S5 E1). 직접 중지는 Tenant F-TNT-14를 부르지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 요청한 지자체 MASTER | Gateway가 붙임 |
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | driverId | string | Y | 기사 계정 번호 | 36자 |
+| body | submissionId | string | Y | 제출 식별값 | 화면이 만든 UUIDv7. 36자. `(요청자, 지자체, 제출 식별값)` 유일 |
+| body | reason | string | Y | 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.stopRequestId | string | N | 제출 식별값에 연결된 중지 요청 번호 |
+| 200 | data.status | string | N | `CONFIRMED` 확정, `RESTORED` 거절 원복(F-ACC-17 E3), `PENDING` 처리 중(F-ACC-17 P1, S5 E1) |
+| 200 | data.stopReason | string | Y | 확정일 때 `ADMIN` 또는 `TERMINATED`(운영 종료로 먼저 닫힘) |
+| 200 | data.rejectReason | string | Y | `ON_DUTY`, `LOADED`, `OTHER_LOCK`. API-FOP-35의 `rejectCode`를 그대로 옮긴 값 |
+| 200 | data.loadCount | integer | Y | 실린 대수 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 다른 지자체 소속이거나 없는 기사 | F-ACC-15 E1 |
+| 409 | ACC_STATE_NOT_ALLOWED | 새 접수인데 기사가 이미 사용 중지 | F-ACC-17 E1 |
+| 409 | ACC_ACCOUNT_TERMINATED | 그 지자체의 운영 종료가 반영됨. 새 중지를 받지 않음 | F-ACC-17 E2 |
+| 409 | ACC_REQUEST_CONFLICT | 같은 제출 식별값에 대상 기사나 처음 사유가 다름. 기존 결과와 현장 잠금은 그대로 | F-ACC-17 E4 |
+
+```http
+POST /admin/account/drivers/0193d4e7-1da0-7fa4-a501-f4c7b1632020/stops HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632921
+Content-Type: application/json
+
+{"submissionId":"0193d4e7-1da0-7fa4-a501-f4c7b1632305","reason":"계약 종료에 따른 계정 중지"}
+```
+
+```json
+{
+  "data": {
+    "stopRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632401",
+    "status": "CONFIRMED",
+    "stopReason": "ADMIN",
+    "rejectReason": null,
+    "loadCount": null
+  }
+}
+```
+
+<a id="api-acc-41" name="api-acc-41"></a>
+
+### 2.41 API-ACC-41 발급·변경 결과 확인(지자체)
+
+- GET `/admin/account/staff-requests/{requestId}` · F-ACC-11 관리자 계정 발급(A1) · F-ACC-13 관리자 계정 변경(A3) · F-ACC-14 배송기사 계정 발급(A1) · F-ACC-16 배송기사 정보 수정·재개·재발급(A3) · S4·S6 · R-ACC-08
+- 응답을 받지 못한 지자체 MASTER가 자기가 보낸 원래 요청 번호로 결과만 확인한다. 계정·비밀번호를 만들지 않고 임시 비밀번호를 다시 주지 않으며 세션 종료와 감사 기록을 반복하지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 원래 요청을 보낸 관리자 | Gateway가 붙임 |
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | Gateway가 붙임 |
+| path | requestId | string | Y | 원래 발급·변경 요청 번호 | 36자 |
+| query | action | string | Y | 요청 종류 | `ISSUE_ADMIN`, `ISSUE_DRIVER`, `REPLACE`, `REISSUE` |
+| query | targetAccountId | string | N | 대상 계정 번호 | `REPLACE`, `REISSUE`일 때 필수 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `DONE` 이미 발급됨·변경 완료(임시 비밀번호를 받지 못한 경우 포함), `PROCESSING` 같은 번호의 변경을 실행 중, `NOT_RECEIVED` 원본 조회에 성공했고 그 번호의 접수 기록이 없음(같은 번호·처음 입력으로 직접 다시 요청 가능) |
+| 200 | data.accountId | string | Y | 계정 번호. `DONE`일 때만 |
+| 200 | data.loginId | string | Y | 고정 로그인 ID. `DONE`일 때만 |
+| 200 | data.name | string | Y | 담당자·기사 이름. `DONE`일 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_REQUEST_CONFLICT | 요청 번호와 대상·종류가 맞지 않음. 결과를 공개하지 않음 | S6 E1 |
+| 503 | ACC_RESULT_UNCONFIRMED | 접수 대조 실패·조회 실패·시간 초과. 새 번호를 만들지 않고 같은 번호로 조회만 다시 | S6 E2 |
+
+```http
+GET /admin/account/staff-requests/0193d4e7-1da0-7fa4-a501-f4c7b1632303?action=ISSUE_DRIVER HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632010
+X-User-Role: TENANT_MASTER
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632204
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632922
+```
+
+```json
+{
+  "data": {
+    "result": "DONE",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "loginId": "drv_001_0007",
+    "name": "최기사"
+  }
+}
+```
+
+<a id="api-acc-42" name="api-acc-42"></a>
+
+### 2.42 API-ACC-42 지자체 이용자 최소 정보 조회
+
+- POST `/admin/account/user-lookups` · F-ACC-21 지자체 이용자 최소 정보 제공 · R-ACC-01
+- 지자체 관리자가 billing의 이용자·미납 현황 화면([API-BIL-11·12](../billing/Billing_API명세서.md))에서 받은 이용자 확인값을 그대로 넘긴다. account는 서명·만료(발급 뒤 5분)·지자체·회원 목록을 검증하고, 확인값에 든 회원만 회원 번호·가린 이름·계정 상태를 준다. 프론트가 보낸 회원 목록만으로는 관할을 인정하지 않는다. 조회마다 감사 기록을 남긴다.
+- 이용자 확인값의 형식(안): `base64url(payload).base64url(HMAC-SHA256 서명)`. payload는 `tenantId`, `userIds`, `expiresAt`이다. 서명 키는 billing과 account만 읽는 비밀 값으로 둔다(7장).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Role | string | Y | 역할 | `TENANT_MASTER`, `TENANT_GENERAL` |
+| header | X-User-Tenant-ID | string | Y | 소속 지자체 번호 | 확인값의 지자체와 같아야 함 |
+| body | userVerifyToken | string | Y | 이용자 확인값 | billing이 준 값 그대로 |
+| body | userIds[] | array | Y | 조회할 회원 번호 | 1~100개(안). 모두 확인값에 들어 있어야 함 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.users[].userId | string | N | 회원 번호 |
+| 200 | data.users[].maskedName | string | Y | 가린 이름(첫 글자만). 첫 로그인 전과 탈퇴는 null |
+| 200 | data.users[].status | string | N | 계정 상태. 탈퇴는 `WITHDRAWN`만 주고 다른 값은 주지 않음 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 403 | ACC_USER_LOOKUP_DENIED | 중앙 역할, 다른 지자체, 확인값 누락·서명 검증 실패·만료, 확인값에 없는 회원 포함. 개인정보를 주지 않음 | F-ACC-21 E1 |
+| 400 | ACC_LOOKUP_LIMIT_EXCEEDED | 요청당 조회 한도 초과 | F-ACC-21 E1 |
+
+```http
+POST /admin/account/user-lookups HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632011
+X-User-Role: TENANT_GENERAL
+X-User-Tenant-ID: 001
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632205
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632923
+Content-Type: application/json
+
+{"userVerifyToken":"eyJ0ZW5hbnRJZCI6IjAwMSJ9.c2lnbmF0dXJl","userIds":["0193d4e7-1da0-7fa4-a501-f4c7b1632001"]}
+```
+
+```json
+{
+  "data": {
+    "users": [
+      { "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632001", "maskedName": "김**", "status": "ACTIVE" }
+    ]
+  }
+}
+```
+
+### 2.D 중앙 관리자 구역(`/central/account`)
+
+중앙 MASTER는 중앙 GENERAL, 모든 지자체의 지자체 MASTER, 청구 운영 담당자를 보고, 중앙 GENERAL은 모든 지자체의 지자체 MASTER만 본다. 변경은 중앙 MASTER만 한다. 대상의 준비 확인 대기는 요청자 제한으로 보지 않는다.
+
+<a id="api-acc-43" name="api-acc-43"></a>
+
+### 2.43 API-ACC-43 중앙 GENERAL·청구 운영 담당자 발급
+
+- POST `/central/account/admins` · F-ACC-11 관리자 계정 발급 · S4 관리자·배송기사 신규 발급 · R-ACC-08
+- 중앙 MASTER가 중앙 GENERAL(`central_gen_{순번}`)이나 청구 운영 담당자(고정 지자체 없이 `billing_op_{순번}`. 역할별 0001부터 증가, 재사용 금지)를 발급한다. 재전송·결과 확인 기준은 API-ACC-27과 같고 결과 확인은 [API-ACC-50](#api-acc-50)이다. Tenant F-TNT-14는 부르지 않는다.
+- 청구 운영 담당자를 새로 발급했을 때만 [EV-ACC-08](#ev-acc-08)로 계정 번호·`ACTIVE`·최초 계정 상태 버전을 알린다. 기존 결과를 다시 줄 때는 발행하지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 발급자 계정 번호 | Gateway가 붙임 |
+| body | issueRequestId | string | Y | 발급 요청 번호 | 화면이 만든 UUIDv7. 36자 |
+| body | roleCode | string | Y | 발급할 역할 | `CENTRAL_GENERAL`, `BILLING_OPERATOR` |
+| body | name | string | Y | 담당자 이름 | 2~30자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `ISSUED`, `ALREADY_ISSUED`(F-ACC-11 A1) |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.roleCode | string | N | 역할 코드 |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. `ISSUED`일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 403 | ACC_ROLE_NOT_ISSUABLE | 발급자 범위 밖의 역할 | 공통 예외 |
+| 409 | ACC_REQUEST_CONFLICT | 같은 발급 요청 번호에 다른 입력 | F-ACC-11 E4, S4 E1 |
+
+```http
+POST /central/account/admins HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+X-User-Role: CENTRAL_MASTER
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632206
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632924
+Content-Type: application/json
+
+{"issueRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632306","roleCode":"BILLING_OPERATOR","name":"정청구"}
+```
+
+```json
+{
+  "data": {
+    "result": "ISSUED",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632031",
+    "loginId": "billing_op_0001",
+    "roleCode": "BILLING_OPERATOR",
+    "name": "정청구",
+    "temporaryPassword": "Tmp#9xC4kD7s",
+    "temporaryExpiresAt": "2026-12-26T13:00:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-44" name="api-acc-44"></a>
+
+### 2.44 API-ACC-44 관리자 목록(중앙)
+
+- GET `/central/account/admins` · F-ACC-12 관리자 계정 조회 · R-ACC-01
+- 요청자 역할의 조회 범위만 준다. 청구 운영 담당자는 중앙 MASTER에게만 보이고 배정 거래·금액은 주지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Role | string | Y | 역할 | `CENTRAL_MASTER`, `CENTRAL_GENERAL` |
+| query | roleCode | string | N | 역할 | `CENTRAL_GENERAL`, `TENANT_MASTER`, `BILLING_OPERATOR` |
+| query | tenantId | string | N | 지자체 번호(지자체 MASTER만 거름) | 3자리 |
+| query | status | string | N | 계정 상태 | `ACTIVE`, `STOPPED` |
+| query | name | string | N | 담당자 이름(부분 일치) | 30자 이하 |
+| query | loginId | string | N | 고정 로그인 ID(앞부분 일치) | 40자 이하 |
+| query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
+| query | size | integer | N | 쪽 크기 | 기본 20, 최대 100 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data[].accountId | string | N | 계정 번호 |
+| 200 | data[].loginId | string | N | 고정 로그인 ID |
+| 200 | data[].name | string | N | 담당자 이름 |
+| 200 | data[].roleCode | string | N | 역할 코드 |
+| 200 | data[].tenantId | string | Y | 소속 지자체 번호. 지자체 MASTER만 |
+| 200 | data[].status | string | N | 계정 상태 |
+| 200 | data[].isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부 |
+| 200 | data[].issuedAt | string | N | 발급일 |
+| 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
+| 200 | page.size | integer | N | 쪽 크기 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 검색 조건 형식 오류 | 입력 검증 |
+
+```http
+GET /central/account/admins?roleCode=BILLING_OPERATOR HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+X-User-Role: CENTRAL_MASTER
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632206
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632925
+```
+
+```json
+{
+  "data": [
+    {
+      "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632031",
+      "loginId": "billing_op_0001",
+      "name": "정청구",
+      "roleCode": "BILLING_OPERATOR",
+      "tenantId": null,
+      "status": "ACTIVE",
+      "isChangeRequired": true,
+      "issuedAt": "2026-12-19T13:00:00+09:00"
+    }
+  ],
+  "page": { "nextCursor": null, "size": 20 }
+}
+```
+
+<a id="api-acc-45" name="api-acc-45"></a>
+
+### 2.45 API-ACC-45 관리자 상세(중앙)
+
+- GET `/central/account/admins/{accountId}` · F-ACC-12 관리자 계정 조회 · R-ACC-01
+- 응답 항목은 API-ACC-29와 같다. 중앙 MASTER가 중앙 GENERAL이나 청구 운영 담당자를 보면 계정 상태 버전을 함께 받는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Role | string | Y | 역할 | `CENTRAL_MASTER`, `CENTRAL_GENERAL` |
+| path | accountId | string | Y | 조회할 계정 번호 | 36자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.roleCode | string | N | 역할 코드 |
+| 200 | data.tenantId | string | Y | 소속 지자체 번호. 지자체 MASTER만 |
+| 200 | data.status | string | N | 계정 상태 |
+| 200 | data.stopReason | string | Y | 중지 사유 |
+| 200 | data.isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각. 최초 변경 전에만 |
+| 200 | data.issuedAt | string | N | 발급일 |
+| 200 | data.updatedAt | string | N | 최종 변경일 |
+| 200 | data.stateVersion | integer | Y | 계정 상태 버전. 요청자가 중앙 MASTER이고 대상이 사용 또는 관리자 중지 상태의 중앙 GENERAL·청구 운영 담당자일 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 조회 범위 밖이거나 없는 계정 | F-ACC-12 E1 |
+
+```http
+GET /central/account/admins/0193d4e7-1da0-7fa4-a501-f4c7b1632031 HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+X-User-Role: CENTRAL_MASTER
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632206
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632926
+```
+
+```json
+{
+  "data": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632031",
+    "loginId": "billing_op_0001",
+    "name": "정청구",
+    "roleCode": "BILLING_OPERATOR",
+    "tenantId": null,
+    "status": "ACTIVE",
+    "stopReason": null,
+    "isChangeRequired": false,
+    "temporaryExpiresAt": null,
+    "issuedAt": "2026-12-19T13:00:00+09:00",
+    "updatedAt": "2026-12-19T13:20:00+09:00",
+    "stateVersion": 1
+  }
+}
+```
+
+<a id="api-acc-46" name="api-acc-46"></a>
+
+### 2.46 API-ACC-46 지자체 상세용 지자체 MASTER 조회
+
+- GET `/central/account/tenant-masters/{tenantId}` · F-ACC-12 관리자 계정 조회(지자체 상세용) · R-ACC-01
+- 관리자 웹이 tenant의 지자체 상세 응답에서 받은 지자체 번호로 따로 부른다. tenant는 account를 부르지 않는다. 그 번호에 발급한 MASTER의 고정 로그인 ID와 담당자 이름만 준다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Role | string | Y | 역할 | `CENTRAL_MASTER`, `CENTRAL_GENERAL` |
+| path | tenantId | string | Y | 지자체 번호 | 3자리 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.tenantId | string | N | 지자체 번호 |
+| 200 | data.isIssued | boolean | N | 발급 여부. 미발급·파기 완료면 false(표시할 정보 없음) |
+| 200 | data.accountId | string | Y | 계정 번호. 상세(API-ACC-45)와 교체·재발급(API-ACC-49)에 씀 |
+| 200 | data.loginId | string | Y | 고정 로그인 ID |
+| 200 | data.name | string | Y | 담당자 이름 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 지자체 번호 형식 오류 | 입력 검증 |
+
+```http
+GET /central/account/tenant-masters/001 HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+X-User-Role: CENTRAL_MASTER
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632206
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632927
+```
+
+```json
+{
+  "data": {
+    "tenantId": "001",
+    "isIssued": true,
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+    "loginId": "tnt_001_master",
+    "name": "한관리"
+  }
+}
+```
+
+<a id="api-acc-47" name="api-acc-47"></a>
+
+### 2.47 API-ACC-47 관리자 중지(중앙)
+
+- POST `/central/account/admins/{accountId}/stops` · F-ACC-13 관리자 계정 변경(중지) · R-ACC-01
+- 중앙 MASTER가 중앙 GENERAL이나 청구 운영 담당자를 중지한다. 판정은 API-ACC-30과 같다. 청구 운영 담당자의 중지가 확정되면 [EV-ACC-08](#ev-acc-08)로 계정 번호·`STOPPED`·새 계정 상태 버전을 알린다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 변경자 계정 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | expectedStateVersion | integer | Y | 상세에서 받은 계정 상태 버전 | 0 이상 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.status | string | N | `STOPPED` |
+| 200 | data.stopReason | string | N | `ADMIN` |
+| 200 | data.stateVersion | integer | N | 바뀐 계정 상태 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 범위 밖이거나 없는 계정 | F-ACC-12 E1 |
+| 409 | ACC_CHANGE_NOT_ALLOWED | 중지·재개를 허용하지 않는 대상(중앙 MASTER, 지자체 MASTER) | F-ACC-13 E1 |
+| 409 | ACC_STATE_NOT_ALLOWED | 이미 중지된 계정 | F-ACC-13 E4 |
+| 409 | ACC_STATE_VERSION_MISMATCH | 계정 상태 버전이 다르거나 확인 불가 | F-ACC-13 E7 |
+
+```http
+POST /central/account/admins/0193d4e7-1da0-7fa4-a501-f4c7b1632031/stops HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+X-User-Role: CENTRAL_MASTER
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632206
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632928
+Content-Type: application/json
+
+{"expectedStateVersion":1}
+```
+
+```json
+{
+  "data": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632031",
+    "status": "STOPPED",
+    "stopReason": "ADMIN",
+    "stateVersion": 2
+  }
+}
+```
+
+<a id="api-acc-48" name="api-acc-48"></a>
+
+### 2.48 API-ACC-48 관리자 재개(중앙)
+
+- POST `/central/account/admins/{accountId}/resumes` · F-ACC-13 관리자 계정 변경(A1 재개) · R-ACC-01
+- 판정은 API-ACC-31과 같고 Tenant F-TNT-14는 부르지 않는다. 청구 운영 담당자를 재개하면 [EV-ACC-08](#ev-acc-08)로 `ACTIVE`와 새 버전을 알린다. 재개 전 세션에는 새 버전을 덧씌우지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 변경자 계정 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | expectedStateVersion | integer | Y | 상세에서 받은 계정 상태 버전 | 0 이상 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.status | string | N | `ACTIVE` |
+| 200 | data.stateVersion | integer | N | 바뀐 계정 상태 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 범위 밖이거나 없는 계정 | F-ACC-12 E1 |
+| 409 | ACC_CHANGE_NOT_ALLOWED | 중지·재개를 허용하지 않는 대상 | F-ACC-13 E1 |
+| 409 | ACC_STATE_NOT_ALLOWED | 이미 사용 상태 | F-ACC-13 E4 |
+| 409 | ACC_STATE_VERSION_MISMATCH | 계정 상태 버전이 다르거나 확인 불가 | F-ACC-13 E7 |
+
+```http
+POST /central/account/admins/0193d4e7-1da0-7fa4-a501-f4c7b1632031/resumes HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+X-User-Role: CENTRAL_MASTER
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632206
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632929
+Content-Type: application/json
+
+{"expectedStateVersion":2}
+```
+
+```json
+{
+  "data": { "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632031", "status": "ACTIVE", "stateVersion": 3 }
+}
+```
+
+<a id="api-acc-49" name="api-acc-49"></a>
+
+### 2.49 API-ACC-49 관리자 교체·재발급(중앙)
+
+- POST `/central/account/admins/{accountId}/reissues` · F-ACC-13 관리자 계정 변경(A2 교체·재발급, A3) · S6 교체·재발급 결과 확인 · R-ACC-08
+- 중앙 MASTER가 중앙 GENERAL, 지자체 MASTER, 청구 운영 담당자를 대상으로 한다. 요청·응답과 재전송 기준은 API-ACC-32와 같다. 지자체 MASTER는 등록 대기 중에도 교체·재발급할 수 있다. 청구 운영 담당자는 임시 비밀번호 재발급(`REISSUE`)만 된다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 변경자 계정 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | changeRequestId | string | Y | 변경 요청 번호 | 화면이 만든 UUIDv7. 36자 |
+| body | action | string | Y | 변경 종류 | `REPLACE`, `REISSUE` |
+| body | newName | string | N | 새 담당자 이름 | `REPLACE`일 때 필수. 2~30자 |
+| body | reason | string | Y | 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `DONE`, `PROCESSING`(F-ACC-13 A3) |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. 새 요청을 확정했고 가장 최근 재발급일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+| 200 | data.isPasswordWithheld | boolean | N | 비밀번호를 보여 주지 않았는지(F-ACC-13 E5) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 범위 밖이거나 없는 계정 | F-ACC-12 E1 |
+| 409 | ACC_STATE_NOT_ALLOWED | 사용 중지 계정의 교체·재발급 | F-ACC-13 E4 |
+| 409 | ACC_ACCOUNT_TERMINATED | 운영 종료가 반영된 지자체의 MASTER | F-ACC-13 E3 |
+| 409 | ACC_REQUEST_CONFLICT | 기존 변경 요청 번호의 대상·종류·처음 입력 불일치 | F-ACC-13 E6, S6 E1 |
+| 409 | ACC_REISSUE_IN_PROGRESS | 같은 대상의 다른 교체·재발급이 처리 중 | F-ACC-13 E8 |
+| 409 | ACC_BILLING_OPERATOR_REPLACE_DENIED | 청구 운영 담당자의 담당자 교체. 후임자 계정을 새로 발급하고 billing에서 미처리 건을 재배정 | F-ACC-13 E9 |
+
+```http
+POST /central/account/admins/0193d4e7-1da0-7fa4-a501-f4c7b1632010/reissues HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+X-User-Role: CENTRAL_MASTER
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632206
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632930
+Content-Type: application/json
+
+{"changeRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632307","action":"REISSUE","reason":"임시 비밀번호 만료로 재발급"}
+```
+
+```json
+{
+  "data": {
+    "result": "DONE",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+    "loginId": "tnt_001_master",
+    "name": "한관리",
+    "temporaryPassword": "Tmp#6gF1jH8w",
+    "temporaryExpiresAt": "2026-12-26T14:00:00+09:00",
+    "isPasswordWithheld": false
+  }
+}
+```
+
+<a id="api-acc-50" name="api-acc-50"></a>
+
+### 2.50 API-ACC-50 발급·변경 결과 확인(중앙)
+
+- GET `/central/account/staff-requests/{requestId}` · F-ACC-11 관리자 계정 발급(A1) · F-ACC-13 관리자 계정 변경(A3) · S4·S6
+- 중앙 MASTER가 자기가 보낸 요청의 결과만 확인한다. 기준은 API-ACC-41과 같다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 원래 요청을 보낸 관리자 | Gateway가 붙임 |
+| path | requestId | string | Y | 원래 발급·변경 요청 번호 | 36자 |
+| query | action | string | Y | 요청 종류 | `ISSUE_ADMIN`, `REPLACE`, `REISSUE` |
+| query | targetAccountId | string | N | 대상 계정 번호 | `REPLACE`, `REISSUE`일 때 필수 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `DONE`, `PROCESSING`, `NOT_RECEIVED` |
+| 200 | data.accountId | string | Y | 계정 번호. `DONE`일 때만 |
+| 200 | data.loginId | string | Y | 고정 로그인 ID. `DONE`일 때만 |
+| 200 | data.name | string | Y | 담당자 이름. `DONE`일 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_REQUEST_CONFLICT | 요청 번호와 대상·종류가 맞지 않음 | S6 E1 |
+| 503 | ACC_RESULT_UNCONFIRMED | 접수 대조 실패·조회 실패·시간 초과 | S6 E2 |
+
+```http
+GET /central/account/staff-requests/0193d4e7-1da0-7fa4-a501-f4c7b1632306?action=ISSUE_ADMIN HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+X-User-Role: CENTRAL_MASTER
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632206
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632931
+```
+
+```json
+{
+  "data": {
+    "result": "NOT_RECEIVED",
+    "accountId": null,
+    "loginId": null,
+    "name": null
+  }
+}
+```
+
+### 2.E 운영 구역(`/ops/account`)
+
+허용 IP로 막지 않고 Gateway가 로그인과 역할을 확인한 요청만 들어온다(Gateway D-GWY-07, 12/19 변경). ROOT의 계정 업무(중앙 MASTER 발급·교체·재발급, account 운영 담당자 발급·조회·중지·재개·임시 비밀번호 재발급), ROOT의 수동 확인 건 조회·충돌 건 등록·배정([API-ACC-71](#api-acc-71)~[74](#api-acc-74)), account 운영 담당자의 본인 배정 건 조회와 수동 확인 업무([API-ACC-71](#api-acc-71)·[72](#api-acc-72)·[75](#api-acc-75)·[54](#api-acc-54))만 둔다. 수동 확인 건의 뜻과 흐름은 F-ACC-31 수동 확인 건 조회·배정에 있다.
+
+<a id="api-acc-51" name="api-acc-51"></a>
+
+### 2.51 API-ACC-51 중앙 MASTER 발급
+
+- POST `/ops/account/central-masters` · F-ACC-11 관리자 계정 발급 · S4 관리자·배송기사 신규 발급 · R-ACC-08
+- ROOT가 플랫폼에 하나뿐인 중앙 MASTER(`central_master`)를 발급한다. 발급 요청 번호를 쓰지 않고 한 계정 유일 제약으로 막는다. 응답을 잃은 뒤 다시 보내면 `ACC_CENTRAL_MASTER_EXISTS`를 받고, 임시 비밀번호가 필요하면 API-ACC-52로 재발급한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| body | name | string | Y | 담당자 이름 | 2~30자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID. `central_master` |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.temporaryPassword | string | N | 임시 비밀번호. 한 번만 |
+| 200 | data.temporaryExpiresAt | string | N | 임시 비밀번호 만료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_CENTRAL_MASTER_EXISTS | 중앙 MASTER가 이미 있음. 교체·재발급으로 안내 | F-ACC-11 E1 |
+
+```http
+POST /ops/account/central-masters HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632932
+Content-Type: application/json
+
+{"name":"강중앙"}
+```
+
+```json
+{
+  "data": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+    "loginId": "central_master",
+    "name": "강중앙",
+    "temporaryPassword": "Tmp#1aS5dF9g",
+    "temporaryExpiresAt": "2026-12-26T09:00:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-52" name="api-acc-52"></a>
+
+### 2.52 API-ACC-52 중앙 MASTER 교체·재발급
+
+- POST `/ops/account/central-masters/reissues` · F-ACC-13 관리자 계정 변경(A2 교체·재발급, A3) · S6 교체·재발급 결과 확인 · R-ACC-08
+- ROOT가 중앙 MASTER의 담당자를 바꾸거나 임시 비밀번호를 다시 만든다. 대상이 하나뿐이라 계정 번호를 받지 않는다. 재전송 기준은 API-ACC-32와 같고 결과 확인은 [API-ACC-53](#api-acc-53)이다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| body | changeRequestId | string | Y | 변경 요청 번호 | UUIDv7. 36자 |
+| body | action | string | Y | 변경 종류 | `REPLACE`, `REISSUE` |
+| body | newName | string | N | 새 담당자 이름 | `REPLACE`일 때 필수 |
+| body | reason | string | Y | 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `DONE`, `PROCESSING`(F-ACC-13 A3) |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. 새 요청을 확정했고 가장 최근 재발급일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+| 200 | data.isPasswordWithheld | boolean | N | 비밀번호를 보여 주지 않았는지(F-ACC-13 E5) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 중앙 MASTER가 아직 없음 | 공통 예외 |
+| 409 | ACC_REQUEST_CONFLICT | 기존 변경 요청 번호의 종류·처음 입력 불일치 | F-ACC-13 E6, S6 E1 |
+| 409 | ACC_REISSUE_IN_PROGRESS | 다른 교체·재발급이 처리 중 | F-ACC-13 E8 |
+
+```http
+POST /ops/account/central-masters/reissues HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632933
+Content-Type: application/json
+
+{"changeRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632308","action":"REPLACE","newName":"윤중앙","reason":"중앙 책임자 변경"}
+```
+
+```json
+{
+  "data": {
+    "result": "DONE",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+    "loginId": "central_master",
+    "name": "윤중앙",
+    "temporaryPassword": "Tmp#8kL3zX6v",
+    "temporaryExpiresAt": "2026-12-26T15:00:00+09:00",
+    "isPasswordWithheld": false
+  }
+}
+```
+
+<a id="api-acc-53" name="api-acc-53"></a>
+
+### 2.53 API-ACC-53 발급·변경 결과 확인(운영)
+
+- GET `/ops/account/staff-requests/{requestId}` · F-ACC-11 관리자 계정 발급(A1) · F-ACC-13 관리자 계정 변경(A3) · S4·S6
+- ROOT가 자기가 보낸 중앙 MASTER 교체·재발급 요청과 account 운영 담당자 발급([API-ACC-65](#api-acc-65))·임시 비밀번호 재발급([API-ACC-70](#api-acc-70)) 요청의 결과만 확인한다. 기준은 API-ACC-41과 같다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| path | requestId | string | Y | 원래 발급·변경 요청 번호 | 36자 |
+| query | action | string | Y | 요청 종류 | `ISSUE_ADMIN`(account 운영 담당자 발급), `REPLACE`, `REISSUE` |
+| query | targetAccountId | string | N | 대상 계정 번호 | account 운영 담당자의 `REISSUE`일 때 필수. 없으면 중앙 MASTER의 요청으로 봄 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `DONE`, `PROCESSING`, `NOT_RECEIVED` |
+| 200 | data.accountId | string | Y | 계정 번호. `DONE`일 때만 |
+| 200 | data.loginId | string | Y | 고정 로그인 ID. `DONE`일 때만 |
+| 200 | data.name | string | Y | 담당자 이름. `DONE`일 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_REQUEST_CONFLICT | 요청 번호와 대상·종류가 맞지 않음 | S6 E1 |
+| 503 | ACC_RESULT_UNCONFIRMED | 접수 대조 실패·조회 실패·시간 초과 | S6 E2 |
+
+```http
+GET /ops/account/staff-requests/0193d4e7-1da0-7fa4-a501-f4c7b1632308?action=REPLACE HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632934
+```
+
+```json
+{
+  "data": {
+    "result": "DONE",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+    "loginId": "central_master",
+    "name": "윤중앙"
+  }
+}
+```
+
+<a id="api-acc-54" name="api-acc-54"></a>
+
+### 2.54 API-ACC-54 탈퇴 확정 통지 재전송
+
+- POST `/ops/account/withdrawals/{withdrawalRequestId}/confirm-replays` · F-ACC-26 시민 탈퇴 결과 재확인(A1 확정 통지 충돌 복구) · R-ACC-09 · D-ACC-47
+- billing이 받은 확정 통지와 billing의 잠금이 다를 때(Billing F-BIL-20 E1) ROOT가 등록한 확정 통지 충돌 건([API-ACC-73](#api-acc-73))을 배정받은 account 운영 담당자가 account의 확정 원본([API-ACC-72](#api-acc-72))과 billing의 잠금 근거를 대조한 뒤 부른다. 회원과 요청이 맞으면 원본의 회원 번호·탈퇴 요청 번호·최초 확정 시각 그대로 [EV-ACC-04](#ev-acc-04)만 다시 보낸다. 잠금 확인(S3)은 다시 실행하지 않고 탈퇴 확정 자체도 바꾸지 않는다. 수행자·사유·결과를 감사 기록으로 남긴다.
+- 이 역할의 코드는 `ACCOUNT_OPERATOR`다(D-ACC-50). 계정은 ROOT가 [API-ACC-65](#api-acc-65)로 발급하고 [API-ACC-66](#api-acc-66)~[70](#api-acc-70)으로 관리한다. Gateway RT-GWY-74가 이 역할을 확인하고, account는 그 탈퇴 요청의 열린 확정 통지 충돌 건(`manual_check`)이 있고 `X-User-ID`가 그 건의 현재 담당자인지 확인한다. 열린 건이 없거나 다른 담당자의 건이면 탈퇴 요청이 있는지도 알리지 않고 404로 답한다.
+- `REPLAYED`면 재전송 기록(`withdrawal_replay`)과 같은 트랜잭션에서 건을 닫는다(닫힌 사유 `REPLAYED`). `HELD`면 건을 열어 둔 채 마지막 확인 결과만 `HELD`로 남기고, 양쪽 기록을 복구한 뒤 같은 건으로 다시 부른다. 같은 확정 값을 다시 보내는 것이라 여러 번 불러도 받는 쪽 결과는 같다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 운영 담당자 계정 번호 | Gateway가 붙임. 그 탈퇴 요청의 열린 확정 통지 충돌 건의 현재 담당자여야 함 |
+| path | withdrawalRequestId | string | Y | 확정 원본의 탈퇴 요청 번호 | 36자 |
+| body | userId | string | Y | 대조한 회원 번호 | 원본과 같아야 함 |
+| body | evidenceRef | string | Y | billing 잠금 근거 참조 | 80자 이하 |
+| body | reason | string | Y | 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `REPLAYED` 다시 보냄, `HELD` 근거 불명·불일치로 재전송과 이용권 소멸을 보류하고 사유를 기록(F-ACC-26 E2) |
+| 200 | data.withdrawalRequestId | string | N | 탈퇴 요청 번호 |
+| 200 | data.confirmedAt | string | Y | 원본의 최초 확정 시각. `REPLAYED`일 때만 |
+| 200 | data.eventId | string | Y | 다시 보낸 이벤트 번호 |
+| 200 | data.manualCheckId | string | N | 처리한 수동 확인 건 번호 |
+| 200 | data.manualCheckStatus | string | N | `CLOSED`(`REPLAYED`), `OPEN`(`HELD`) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_MANUAL_CHECK_NOT_FOUND | 그 탈퇴 요청의 열린 확정 통지 충돌 건이 없거나 요청한 담당자에게 배정되지 않음. 없는 탈퇴 요청과 확정되지 않은 탈퇴 요청도 건이 없으므로 여기에 해당 | F-ACC-26 E3 |
+
+```http
+POST /ops/account/withdrawals/0193d4e7-1da0-7fa4-a501-f4c7b1632701/confirm-replays HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632041
+X-User-Role: ACCOUNT_OPERATOR
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632208
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632935
+Content-Type: application/json
+
+{"userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632001","evidenceRef":"BIL-CASE-0193d4e7","reason":"billing 잠금과 확정 원본 일치 확인"}
+```
+
+```json
+{
+  "data": {
+    "result": "REPLAYED",
+    "withdrawalRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+    "confirmedAt": "2026-12-19T18:00:04+09:00",
+    "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632801",
+    "manualCheckId": "0193d4e7-1da0-7fa4-a501-f4c7b1632752",
+    "manualCheckStatus": "CLOSED"
+  }
+}
+```
+
+<a id="api-acc-65" name="api-acc-65"></a>
+
+### 2.55 API-ACC-65 account 운영 담당자 발급
+
+- POST `/ops/account/operators` · F-ACC-11 관리자 계정 발급 · S4 관리자·배송기사 신규 발급 · R-ACC-08·09 · D-ACC-50
+- ROOT가 탈퇴·기사 중지의 수동 확인을 맡을 account 운영 담당자(`ACCOUNT_OPERATOR`, 고정 지자체 없이 개인별 순번형 `account_op_{순번}`, 역할별 0001부터 증가, 재사용 금지)를 발급한다. 모양과 재전송 기준은 [API-ACC-43](#api-acc-43)의 청구 운영 담당자 발급과 같고 결과 확인은 [API-ACC-53](#api-acc-53)이다. Tenant F-TNT-14는 부르지 않는다.
+- 발급 이벤트는 보내지 않는다(받는 서비스가 없음). 감사 기록([EV-ACC-06](#ev-acc-06))만 남긴다. 조회·중지·재개·임시 비밀번호 재발급은 [API-ACC-66](#api-acc-66)~[70](#api-acc-70)이다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| body | issueRequestId | string | Y | 발급 요청 번호 | 화면이 만든 UUIDv7. 36자 |
+| body | name | string | Y | 담당자 이름 | 2~30자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `ISSUED`, `ALREADY_ISSUED`(F-ACC-11 A1) |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.roleCode | string | N | 역할 코드. `ACCOUNT_OPERATOR` |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. `ISSUED`일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_REQUEST_CONFLICT | 같은 발급 요청 번호에 다른 입력 | F-ACC-11 E4, S4 E1 |
+
+```http
+POST /ops/account/operators HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632936
+Content-Type: application/json
+
+{"issueRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632309","name":"문운영"}
+```
+
+```json
+{
+  "data": {
+    "result": "ISSUED",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632041",
+    "loginId": "account_op_0001",
+    "roleCode": "ACCOUNT_OPERATOR",
+    "name": "문운영",
+    "temporaryPassword": "Tmp#4hQ8mN2w",
+    "temporaryExpiresAt": "2026-12-26T16:00:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-66" name="api-acc-66"></a>
+
+### 2.56 API-ACC-66 account 운영 담당자 목록
+
+- GET `/ops/account/operators` · F-ACC-12 관리자 계정 조회 · R-ACC-01 · D-ACC-50
+- ROOT가 account 운영 담당자 계정만 본다. 모양은 [API-ACC-44](#api-acc-44)와 같다. 배정받은 수동 확인 건은 여기서 주지 않고 [API-ACC-71](#api-acc-71)의 `assigneeAccountId`로 본다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Role | string | Y | 역할 | `ROOT` |
+| query | status | string | N | 계정 상태 | `ACTIVE`, `STOPPED` |
+| query | name | string | N | 담당자 이름(부분 일치) | 30자 이하 |
+| query | loginId | string | N | 고정 로그인 ID(앞부분 일치) | 40자 이하 |
+| query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
+| query | size | integer | N | 쪽 크기 | 기본 20, 최대 100 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data[].accountId | string | N | 계정 번호 |
+| 200 | data[].loginId | string | N | 고정 로그인 ID |
+| 200 | data[].name | string | N | 담당자 이름 |
+| 200 | data[].roleCode | string | N | 역할 코드. `ACCOUNT_OPERATOR` |
+| 200 | data[].status | string | N | 계정 상태 |
+| 200 | data[].isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부 |
+| 200 | data[].issuedAt | string | N | 발급일 |
+| 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
+| 200 | page.size | integer | N | 쪽 크기 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 검색 조건 형식 오류 | 입력 검증 |
+
+```http
+GET /ops/account/operators?status=ACTIVE HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632961
+```
+
+```json
+{
+  "data": [
+    {
+      "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632041",
+      "loginId": "account_op_0001",
+      "name": "문운영",
+      "roleCode": "ACCOUNT_OPERATOR",
+      "status": "ACTIVE",
+      "isChangeRequired": true,
+      "issuedAt": "2026-12-19T16:00:00+09:00"
+    }
+  ],
+  "page": { "nextCursor": null, "size": 20 }
+}
+```
+
+<a id="api-acc-67" name="api-acc-67"></a>
+
+### 2.57 API-ACC-67 account 운영 담당자 상세
+
+- GET `/ops/account/operators/{accountId}` · F-ACC-12 관리자 계정 조회 · R-ACC-01 · D-ACC-50
+- 응답 항목은 [API-ACC-45](#api-acc-45)와 같고 소속 지자체 번호는 없다. 계정 상태 버전을 항상 함께 주고, 화면은 이 값을 중지·재개 요청에 그대로 보낸다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-Role | string | Y | 역할 | `ROOT` |
+| path | accountId | string | Y | 조회할 계정 번호 | 36자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.roleCode | string | N | 역할 코드. `ACCOUNT_OPERATOR` |
+| 200 | data.status | string | N | 계정 상태 |
+| 200 | data.stopReason | string | Y | 중지 사유. 중지일 때 `ADMIN` |
+| 200 | data.isChangeRequired | boolean | N | 최초 비밀번호 변경 필요 여부 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각. 최초 변경 전에만 |
+| 200 | data.issuedAt | string | N | 발급일 |
+| 200 | data.updatedAt | string | N | 최종 변경일 |
+| 200 | data.stateVersion | integer | N | 계정 상태 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 없는 계정이거나 account 운영 담당자가 아닌 계정 | F-ACC-12 E1 |
+
+```http
+GET /ops/account/operators/0193d4e7-1da0-7fa4-a501-f4c7b1632041 HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632962
+```
+
+```json
+{
+  "data": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632041",
+    "loginId": "account_op_0001",
+    "name": "문운영",
+    "roleCode": "ACCOUNT_OPERATOR",
+    "status": "ACTIVE",
+    "stopReason": null,
+    "isChangeRequired": false,
+    "temporaryExpiresAt": null,
+    "issuedAt": "2026-12-19T16:00:00+09:00",
+    "updatedAt": "2026-12-19T16:20:00+09:00",
+    "stateVersion": 1
+  }
+}
+```
+
+<a id="api-acc-68" name="api-acc-68"></a>
+
+### 2.58 API-ACC-68 account 운영 담당자 중지
+
+- POST `/ops/account/operators/{accountId}/stops` · F-ACC-13 관리자 계정 변경(중지) · R-ACC-01·06 · D-ACC-50
+- ROOT가 account 운영 담당자를 중지한다. 판정은 [API-ACC-47](#api-acc-47)과 같다. 중지가 확정되면 그 계정의 세션을 끝내(Redis 세션 기록, 1.1) 다음 요청부터 수동 확인 경로([API-ACC-54](#api-acc-54)·[71](#api-acc-71)·[72](#api-acc-72)·[75](#api-acc-75))를 쓰지 못하게 한다.
+- 상태 변경 이벤트는 보내지 않는다(청구 운영 담당자의 [EV-ACC-08](#ev-acc-08)에 해당하는 것이 없음. 받는 서비스가 없음). 감사 기록([EV-ACC-06](#ev-acc-06))만 남긴다. 끝나지 않은 수동 확인 건, 곧 그 계정에 배정된 열린 건(`manual_check`의 `status = OPEN`)이 하나라도 있으면 중지를 거절한다(409 `ACC_OPERATOR_ASSIGNMENT_REMAINS`). 배정 건은 자동으로 옮기지 않고, ROOT가 남은 건을 [API-ACC-74](#api-acc-74)로 다른 담당자에게 다시 배정하거나 해제한 뒤 중지한다(D-ACC-50·52). 중지와 새 배정이 동시에 오면 계정 행 잠금으로 한쪽만 성공한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | expectedStateVersion | integer | Y | 상세에서 받은 계정 상태 버전 | 0 이상 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.status | string | N | `STOPPED` |
+| 200 | data.stopReason | string | N | `ADMIN` |
+| 200 | data.stateVersion | integer | N | 바뀐 계정 상태 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 없는 계정이거나 account 운영 담당자가 아닌 계정 | F-ACC-12 E1 |
+| 409 | ACC_STATE_NOT_ALLOWED | 이미 중지된 계정 | F-ACC-13 E4 |
+| 409 | ACC_STATE_VERSION_MISMATCH | 계정 상태 버전이 다르거나 확인 불가 | F-ACC-13 E7 |
+| 409 | ACC_OPERATOR_ASSIGNMENT_REMAINS | 이 계정에 배정된 열린 수동 확인 건이 있음. `details.remainingCount`에 남은 건수. 목록은 [API-ACC-71](#api-acc-71)의 `assigneeAccountId` | F-ACC-13 E10 |
+
+```http
+POST /ops/account/operators/0193d4e7-1da0-7fa4-a501-f4c7b1632041/stops HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632963
+Content-Type: application/json
+
+{"expectedStateVersion":1}
+```
+
+```json
+{
+  "data": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632041",
+    "status": "STOPPED",
+    "stopReason": "ADMIN",
+    "stateVersion": 2
+  }
+}
+```
+
+<a id="api-acc-69" name="api-acc-69"></a>
+
+### 2.59 API-ACC-69 account 운영 담당자 재개
+
+- POST `/ops/account/operators/{accountId}/resumes` · F-ACC-13 관리자 계정 변경(A1 재개) · R-ACC-01 · D-ACC-50
+- 판정은 [API-ACC-48](#api-acc-48)과 같고 Tenant F-TNT-14는 부르지 않는다. 상태 변경 이벤트는 보내지 않고 감사 기록만 남긴다. 재개해도 중지 전의 세션은 되살리지 않는다. 중지 전에 배정을 모두 넘겼으므로 재개한 계정에 남아 있는 옛 배정은 없고, 새로 배정받아야 건을 연다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | expectedStateVersion | integer | Y | 상세에서 받은 계정 상태 버전 | 0 이상 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.status | string | N | `ACTIVE` |
+| 200 | data.stateVersion | integer | N | 바뀐 계정 상태 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 없는 계정이거나 account 운영 담당자가 아닌 계정 | F-ACC-12 E1 |
+| 409 | ACC_STATE_NOT_ALLOWED | 이미 사용 상태 | F-ACC-13 E4 |
+| 409 | ACC_STATE_VERSION_MISMATCH | 계정 상태 버전이 다르거나 확인 불가 | F-ACC-13 E7 |
+
+```http
+POST /ops/account/operators/0193d4e7-1da0-7fa4-a501-f4c7b1632041/resumes HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632964
+Content-Type: application/json
+
+{"expectedStateVersion":2}
+```
+
+```json
+{
+  "data": { "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632041", "status": "ACTIVE", "stateVersion": 3 }
+}
+```
+
+<a id="api-acc-70" name="api-acc-70"></a>
+
+### 2.60 API-ACC-70 account 운영 담당자 임시 비밀번호 재발급
+
+- POST `/ops/account/operators/{accountId}/reissues` · F-ACC-13 관리자 계정 변경(A2 교체·재발급, A3) · S6 교체·재발급 결과 확인 · R-ACC-08 · D-ACC-50
+- ROOT가 account 운영 담당자의 임시 비밀번호를 다시 만든다. 청구 운영 담당자와 같이 재발급만 되고 담당자 교체는 받지 않아 `action`을 받지 않는다. 담당자가 바뀌면 [API-ACC-65](#api-acc-65)로 새 계정을 발급한다(F-ACC-13 E9). 재전송 기준은 API-ACC-32와 같고 결과 확인은 [API-ACC-53](#api-acc-53)이다.
+- 재발급이 확정되면 그 계정의 기존 세션을 모두 끝내고 최초 비밀번호 변경을 다시 요구한다. 이벤트는 보내지 않고 감사 기록만 남긴다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| path | accountId | string | Y | 대상 계정 번호 | 36자 |
+| body | changeRequestId | string | Y | 변경 요청 번호 | 화면이 만든 UUIDv7. 36자 |
+| body | reason | string | Y | 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `DONE`, `PROCESSING`(F-ACC-13 A3) |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.name | string | N | 담당자 이름 |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. 새 요청을 확정했고 가장 최근 재발급일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+| 200 | data.isPasswordWithheld | boolean | N | 비밀번호를 보여 주지 않았는지(F-ACC-13 E5) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_ACCOUNT_NOT_FOUND | 없는 계정이거나 account 운영 담당자가 아닌 계정 | F-ACC-12 E1 |
+| 409 | ACC_STATE_NOT_ALLOWED | 사용 중지 계정의 재발급 | F-ACC-13 E4 |
+| 409 | ACC_REQUEST_CONFLICT | 기존 변경 요청 번호의 대상·처음 입력 불일치 | F-ACC-13 E6, S6 E1 |
+| 409 | ACC_REISSUE_IN_PROGRESS | 같은 대상의 다른 재발급이 처리 중 | F-ACC-13 E8 |
+
+```http
+POST /ops/account/operators/0193d4e7-1da0-7fa4-a501-f4c7b1632041/reissues HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632965
+Content-Type: application/json
+
+{"changeRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632310","reason":"임시 비밀번호 만료로 재발급"}
+```
+
+```json
+{
+  "data": {
+    "result": "DONE",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632041",
+    "loginId": "account_op_0001",
+    "name": "문운영",
+    "temporaryPassword": "Tmp#3rT7yU5p",
+    "temporaryExpiresAt": "2026-12-26T17:00:00+09:00",
+    "isPasswordWithheld": false
+  }
+}
+```
+
+<a id="api-acc-71" name="api-acc-71"></a>
+
+### 2.61 API-ACC-71 수동 확인 건 목록
+
+- GET `/ops/account/manual-checks` · F-ACC-31 수동 확인 건 조회·배정 · R-ACC-01·09 · D-ACC-52
+- 수동 확인 건은 자동 처리로 결론을 내지 못한 요청이다. 종류는 탈퇴 미확정(`WITHDRAWAL_UNRESOLVED`, F-ACC-26 E1), 탈퇴 확정 통지 충돌(`WITHDRAWAL_CONFLICT`, F-ACC-26 A1), 기사 중지 미확정(`DRIVER_STOP_UNRESOLVED`, F-ACC-25 E1)이다.
+- ROOT는 전체 건을 보고 배정 여부와 담당자로 거른다. account 운영 담당자는 `X-User-ID`에 배정된 건만 받는다. 담당자가 보낸 `isAssigned`·`assigneeAccountId`는 쓰지 않는다. 연 시각이 오래된 순서로 준다.
+- 목록에는 회원·기사의 개인정보를 담지 않는다. 새 건을 알리는 이벤트는 없고 담당자는 이 목록으로 확인한다(D-ACC-52).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 요청한 계정 번호 | Gateway가 붙임 |
+| header | X-User-Role | string | Y | 역할 | `ROOT`, `ACCOUNT_OPERATOR` |
+| query | kind | string | N | 건 종류 | `WITHDRAWAL_UNRESOLVED`, `WITHDRAWAL_CONFLICT`, `DRIVER_STOP_UNRESOLVED` |
+| query | status | string | N | 건 상태 | `OPEN`, `CLOSED`. 없으면 `OPEN` |
+| query | isAssigned | boolean | N | 배정 여부. `false`면 배정 대기 건 | ROOT만 |
+| query | assigneeAccountId | string | N | 담당자 계정 번호 | ROOT만. 36자 |
+| query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
+| query | size | integer | N | 쪽 크기 | 기본 20, 최대 100 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data[].manualCheckId | string | N | 수동 확인 건 번호 |
+| 200 | data[].kind | string | N | 건 종류 |
+| 200 | data[].status | string | N | `OPEN` 열림, `CLOSED` 닫힘 |
+| 200 | data[].closeReason | string | Y | 닫힌 사유. `CONFIRMED` 원 요청 확정, `RESTORED` 원 요청 거절 원복, `REPLAYED` 같은 확정 통지 재전송 |
+| 200 | data[].originRequestId | string | N | 원 요청 번호. 탈퇴 요청 번호 또는 중지 요청 번호 |
+| 200 | data[].tenantId | string | Y | 지자체 번호. 기사 중지 미확정 건만 |
+| 200 | data[].assigneeAccountId | string | Y | 담당자 계정 번호. 미배정이면 null |
+| 200 | data[].assigneeLoginId | string | Y | 담당자의 고정 로그인 ID |
+| 200 | data[].assignSeq | integer | N | 배정 변경 순서. 한 번도 배정하지 않았으면 0 |
+| 200 | data[].lastResult | string | Y | 마지막 확인 결과. `UNKNOWN`, `HELD`, `CONFIRMED`, `RESTORED`, `REPLAYED` |
+| 200 | data[].lastCheckedAt | string | Y | 마지막 확인 시각 |
+| 200 | data[].recheckCount | integer | N | 담당자의 재확인 실행·재전송 시도 횟수 |
+| 200 | data[].openedAt | string | N | 건을 연 시각 |
+| 200 | data[].closedAt | string | Y | 건을 닫은 시각 |
+| 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
+| 200 | page.size | integer | N | 쪽 크기 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 검색 조건 형식 오류 | 입력 검증 |
+
+```http
+GET /ops/account/manual-checks?status=OPEN&isAssigned=false HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632971
+```
+
+```json
+{
+  "data": [
+    {
+      "manualCheckId": "0193d4e7-1da0-7fa4-a501-f4c7b1632751",
+      "kind": "WITHDRAWAL_UNRESOLVED",
+      "status": "OPEN",
+      "closeReason": null,
+      "originRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632702",
+      "tenantId": null,
+      "assigneeAccountId": null,
+      "assigneeLoginId": null,
+      "assignSeq": 0,
+      "lastResult": null,
+      "lastCheckedAt": null,
+      "recheckCount": 0,
+      "openedAt": "2026-12-19T20:31:00+09:00",
+      "closedAt": null
+    }
+  ],
+  "page": { "nextCursor": null, "size": 20 }
+}
+```
+
+<a id="api-acc-72" name="api-acc-72"></a>
+
+### 2.62 API-ACC-72 수동 확인 건 상세
+
+- GET `/ops/account/manual-checks/{manualCheckId}` · F-ACC-31 수동 확인 건 조회·배정 · R-ACC-01·09 · D-ACC-52
+- ROOT는 모든 건, account 운영 담당자는 `X-User-ID`에 배정된 건만 연다. 다른 담당자의 건과 미배정 건은 담당자에게 없는 건으로 답한다(404).
+- 처리에 필요한 최소 항목만 준다. 대상의 계정 번호와 원 요청의 상태·시각까지이고 이름·전화번호·연락처, 탈퇴 동의 내용, 중지 사유 글은 주지 않는다. 확정 통지 충돌 건의 `subjectAccountId`와 `originConfirmedAt`은 담당자가 billing의 잠금 근거와 대조해 [API-ACC-54](#api-acc-54)에 보낼 확정 원본이다.
+- 화면은 `assignSeq`를 받아 두었다가 배정 요청([API-ACC-74](#api-acc-74))에 그대로 보낸다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 요청한 계정 번호 | Gateway가 붙임 |
+| header | X-User-Role | string | Y | 역할 | `ROOT`, `ACCOUNT_OPERATOR` |
+| path | manualCheckId | string | Y | 수동 확인 건 번호 | 36자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.manualCheckId | string | N | 수동 확인 건 번호 |
+| 200 | data.kind | string | N | 건 종류 |
+| 200 | data.status | string | N | `OPEN`, `CLOSED` |
+| 200 | data.closeReason | string | Y | 닫힌 사유 |
+| 200 | data.originRequestId | string | N | 원 요청 번호. 탈퇴 요청 번호 또는 중지 요청 번호 |
+| 200 | data.tenantId | string | Y | 지자체 번호. 기사 중지 미확정 건만 |
+| 200 | data.subjectAccountId | string | N | 대상 계정 번호. 탈퇴 건은 회원 번호, 기사 중지 건은 기사 계정 번호 |
+| 200 | data.originStatus | string | N | 원 요청 상태. `PENDING` 처리 중, `CONFIRMED` 확정, `RESTORED` 거절 원복 |
+| 200 | data.originAcceptedAt | string | N | 원 요청 접수 시각 |
+| 200 | data.originConfirmedAt | string | Y | 탈퇴 확정 원본의 최초 확정 시각. 확정된 탈퇴 요청만 |
+| 200 | data.rentalLock | string | Y | 중앙 rental 잠금의 마지막 판정. `WAITING`, `APPROVED`, `REJECTED`, `UNKNOWN`. 탈퇴 건만 |
+| 200 | data.billingLock | string | Y | billing 잠금의 마지막 판정. 값은 위와 같음. 탈퇴 건만 |
+| 200 | data.autoCheckCount | integer | N | 자동 확인 횟수. 미확정 건은 10, 충돌 건은 0 |
+| 200 | data.recheckCount | integer | N | 담당자의 재확인 실행·재전송 시도 횟수 |
+| 200 | data.lastResult | string | Y | 마지막 확인 결과 |
+| 200 | data.lastCheckedAt | string | Y | 마지막 확인 시각 |
+| 200 | data.note | string | Y | 충돌 건을 등록한 ROOT가 적은 경보 참조·사유. 충돌 건만 |
+| 200 | data.assigneeAccountId | string | Y | 담당자 계정 번호 |
+| 200 | data.assigneeLoginId | string | Y | 담당자의 고정 로그인 ID |
+| 200 | data.assignSeq | integer | N | 배정 변경 순서 |
+| 200 | data.assignedAt | string | Y | 마지막 배정 변경 시각 |
+| 200 | data.openedAt | string | N | 건을 연 시각 |
+| 200 | data.closedAt | string | Y | 건을 닫은 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_MANUAL_CHECK_NOT_FOUND | 없는 건이거나 담당자 본인에게 배정되지 않은 건 | F-ACC-31 E1 |
+
+```http
+GET /ops/account/manual-checks/0193d4e7-1da0-7fa4-a501-f4c7b1632751 HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632041
+X-User-Role: ACCOUNT_OPERATOR
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632208
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632972
+```
+
+```json
+{
+  "data": {
+    "manualCheckId": "0193d4e7-1da0-7fa4-a501-f4c7b1632751",
+    "kind": "WITHDRAWAL_UNRESOLVED",
+    "status": "OPEN",
+    "closeReason": null,
+    "originRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632702",
+    "tenantId": null,
+    "subjectAccountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632002",
+    "originStatus": "PENDING",
+    "originAcceptedAt": "2026-12-19T18:10:00+09:00",
+    "originConfirmedAt": null,
+    "rentalLock": "APPROVED",
+    "billingLock": "UNKNOWN",
+    "autoCheckCount": 10,
+    "recheckCount": 0,
+    "lastResult": null,
+    "lastCheckedAt": null,
+    "note": null,
+    "assigneeAccountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632041",
+    "assigneeLoginId": "account_op_0001",
+    "assignSeq": 1,
+    "assignedAt": "2026-12-19T20:40:00+09:00",
+    "openedAt": "2026-12-19T20:31:00+09:00",
+    "closedAt": null
+  }
+}
+```
+
+<a id="api-acc-73" name="api-acc-73"></a>
+
+### 2.63 API-ACC-73 확정 통지 충돌 건 등록
+
+- POST `/ops/account/manual-checks` · F-ACC-31 수동 확인 건 조회·배정(A1 확정 통지 충돌 건 등록) · R-ACC-09 · D-ACC-47·54
+- billing이 받은 확정 통지와 billing의 잠금이 다르면(Billing F-BIL-20 E1) billing은 ROOT에게 운영 경보만 보낸다. account는 이 충돌을 이벤트나 호출로 받지 않으므로, 경보를 받은 ROOT가 탈퇴 요청 번호로 충돌 건을 등록한다. 등록한 건은 미배정으로 열리고 ROOT가 [API-ACC-74](#api-acc-74)로 배정한다.
+- 탈퇴 미확정과 기사 중지 미확정 건은 F-ACC-26·F-ACC-25가 수동 대상으로 넘기는 트랜잭션에서 시스템이 만든다. 이 API로는 만들지 않는다.
+- `Idempotency-Key`를 받지 않는다. 같은 탈퇴 요청의 열린 충돌 건은 하나뿐이라(유일 제약) 다시 보내면 그 건을 `ALREADY_OPEN`으로 답하고 `note`는 바꾸지 않는다. 앞선 건이 닫힌 뒤에 다시 등록하면 새 건이다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| body | withdrawalRequestId | string | Y | 충돌이 난 탈퇴 요청 번호 | 36자. 확정된 탈퇴 요청 |
+| body | note | string | Y | 경보 참조·등록 사유 | 5~200자. 개인정보를 넣지 않음 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `CREATED` 새로 엶, `ALREADY_OPEN` 이미 열린 건이 있음 |
+| 200 | data.manualCheckId | string | N | 수동 확인 건 번호 |
+| 200 | data.kind | string | N | `WITHDRAWAL_CONFLICT` |
+| 200 | data.status | string | N | `OPEN` |
+| 200 | data.originRequestId | string | N | 탈퇴 요청 번호 |
+| 200 | data.assigneeAccountId | string | Y | 담당자 계정 번호. 새 건은 null |
+| 200 | data.assignSeq | integer | N | 배정 변경 순서. 새 건은 0 |
+| 200 | data.openedAt | string | N | 건을 연 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_WITHDRAWAL_NOT_FOUND | 그 번호의 탈퇴 요청이 없음 | F-ACC-31 E5 |
+| 409 | ACC_WITHDRAWAL_NOT_CONFIRMED | 확정되지 않은 탈퇴 요청. 처리 중 요청은 F-ACC-26의 자동 확인과 탈퇴 미확정 건으로 처리 | F-ACC-31 E5 |
+
+```http
+POST /ops/account/manual-checks HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632973
+Content-Type: application/json
+
+{"withdrawalRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632701","note":"billing의 탈퇴 확정 충돌 운영 경보 수신"}
+```
+
+```json
+{
+  "data": {
+    "result": "CREATED",
+    "manualCheckId": "0193d4e7-1da0-7fa4-a501-f4c7b1632752",
+    "kind": "WITHDRAWAL_CONFLICT",
+    "status": "OPEN",
+    "originRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+    "assigneeAccountId": null,
+    "assignSeq": 0,
+    "openedAt": "2026-12-19T21:00:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-74" name="api-acc-74"></a>
+
+### 2.64 API-ACC-74 수동 확인 건 배정·재배정·해제
+
+- PUT `/ops/account/manual-checks/{manualCheckId}/assignment` · F-ACC-31 수동 확인 건 조회·배정 · R-ACC-01·09 · D-ACC-50·52
+- ROOT가 열린 건의 담당자를 정한다. `assigneeAccountId`에 계정 번호를 보내면 배정(미배정 건)이나 재배정(다른 담당자의 건), `null`을 보내면 해제다. 건 하나에 담당자는 한 명이다.
+- `Idempotency-Key`를 받지 않고 `expectedAssignSeq`로 막는다. 건이 열려 있고 배정 변경 순서가 이 값과 같을 때만 조건부 갱신으로 바꾸고 순서를 1 올린다. pod 2개에 동시에 온 두 배정은 한쪽만 성공하고 다른 쪽은 409 `ACC_ASSIGN_SEQ_MISMATCH`다.
+- 응답을 잃고 같은 요청을 다시 보내면(현재 순서가 `expectedAssignSeq` + 1이고 현재 담당자가 요청과 같음) 바꾸지 않고 현재 배정을 `UNCHANGED`로 답한다. 순서가 맞고 담당자가 이미 같을 때도 순서를 올리지 않고 `UNCHANGED`다.
+- 중지된 담당자에게는 배정하지 못한다. 배정과 그 담당자의 중지([API-ACC-68](#api-acc-68))가 동시에 오면 계정 행 잠금으로 한쪽만 성공한다. 진행 중인 재확인 실행이 있어도 배정은 바꿀 수 있고, 그 실행의 결과는 원 요청에 그대로 반영된다.
+- 수행자·사유·결과를 감사 기록([EV-ACC-06](#ev-acc-06))으로 남긴다. 담당자에게 알리는 이벤트는 없다(D-ACC-52).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | ROOT 계정 번호 | Gateway가 붙임 |
+| path | manualCheckId | string | Y | 수동 확인 건 번호 | 36자 |
+| body | assigneeAccountId | string | Y | 맡길 account 운영 담당자의 계정 번호. 해제면 `null` | 키는 꼭 보냄. 값은 36자 또는 `null` |
+| body | expectedAssignSeq | integer | Y | 상세에서 받은 배정 변경 순서 | 0 이상 |
+| body | reason | string | Y | 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `ASSIGNED` 배정·재배정, `UNASSIGNED` 해제, `UNCHANGED` 이미 반영된 같은 요청 |
+| 200 | data.manualCheckId | string | N | 수동 확인 건 번호 |
+| 200 | data.assigneeAccountId | string | Y | 현재 담당자 계정 번호 |
+| 200 | data.assigneeLoginId | string | Y | 현재 담당자의 고정 로그인 ID |
+| 200 | data.assignSeq | integer | N | 현재 배정 변경 순서 |
+| 200 | data.assignedAt | string | Y | 마지막 배정 변경 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_MANUAL_CHECK_NOT_FOUND | 없는 건 | F-ACC-31 E1 |
+| 404 | ACC_ACCOUNT_NOT_FOUND | 지정한 계정이 없거나 account 운영 담당자가 아님 | F-ACC-31 E4 |
+| 409 | ACC_MANUAL_CHECK_CLOSED | 이미 닫힌 건 | F-ACC-31 E2 |
+| 409 | ACC_ASSIGN_SEQ_MISMATCH | 배정 변경 순서가 다름. 다른 배정이 먼저 반영됨 | F-ACC-31 E3 |
+| 409 | ACC_OPERATOR_NOT_ACTIVE | 지정한 담당자가 사용 중지 상태 | F-ACC-31 E4 |
+
+```http
+PUT /ops/account/manual-checks/0193d4e7-1da0-7fa4-a501-f4c7b1632751/assignment HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632040
+X-User-Role: ROOT
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632207
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632974
+Content-Type: application/json
+
+{"assigneeAccountId":"0193d4e7-1da0-7fa4-a501-f4c7b1632041","expectedAssignSeq":0,"reason":"탈퇴 미확정 건 최초 배정"}
+```
+
+```json
+{
+  "data": {
+    "result": "ASSIGNED",
+    "manualCheckId": "0193d4e7-1da0-7fa4-a501-f4c7b1632751",
+    "assigneeAccountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632041",
+    "assigneeLoginId": "account_op_0001",
+    "assignSeq": 1,
+    "assignedAt": "2026-12-19T20:40:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-75" name="api-acc-75"></a>
+
+### 2.65 API-ACC-75 수동 확인 건 재확인 실행
+
+- POST `/ops/account/manual-checks/{manualCheckId}/rechecks` · F-ACC-26 시민 탈퇴 결과 재확인(A2 담당자의 재확인 실행) · F-ACC-25 배송기사 계정 중지 결과 재확인(A1 담당자의 재확인 실행) · R-ACC-09 · D-ACC-53
+- 배정받은 account 운영 담당자가 미확정 건의 확인을 한 번 더 돌린다. 담당자는 결과를 정하지 않는다. account가 처음 요청 번호와 처음 입력으로 자동 확인과 같은 상대 API를 다시 부를 뿐이다. 탈퇴 미확정 건은 S3 순서로 중앙 rental 잠금([API-RNT-51](../rental/Rent_API명세서.md#api-rnt-51))과 billing 잠금([API-BIL-23](../billing/Billing_API명세서.md#api-bil-23))을, 기사 중지 미확정 건은 지역 field-ops의 기사 잠금([API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35))을 부른다. 보내는 값과 응답 해석은 [3.14](#315-호출하는-상대-api)과 같다. 수동으로 강제 확정·강제 거절하는 API는 없다.
+- 응답은 동기로 준다. 상대 호출은 탈퇴가 두 번, 기사 중지가 한 번이고 각 3초라 최대 6초이며 Gateway의 기본 응답 대기 10초 안이다(D-ACC-53).
+- 결과가 확정이나 최종 거절이면 자동 흐름과 똑같이 반영한다(탈퇴는 F-ACC-26 3·4단계와 [EV-ACC-04](#ev-acc-04) 또는 [EV-ACC-03](#ev-acc-03), 기사 중지는 S5 2·3단계와 [EV-ACC-05](#ev-acc-05), 뒤늦은 거절이면 [EV-ACC-09](#ev-acc-09) 한 번). 건은 같은 트랜잭션에서 닫는다. 상대가 응답하지 않거나 결과가 여전히 미확정이면 200의 `result = UNKNOWN`으로 답하고 원 요청은 처리 중, 건은 열린 채로 둔다. 횟수 제한은 없고 자동 확인 횟수는 올리지 않는다.
+- 한 건의 실행은 한 번에 하나다. 원 요청의 선점(탈퇴는 `withdrawal_attempt`의 선점 유일 제약, 기사 중지는 `driver_stop_request`의 조건부 갱신)으로 pod 2개에서도 하나만 상대를 부르고 다른 요청은 409 `ACC_MANUAL_CHECK_IN_PROGRESS`다.
+- `Idempotency-Key`는 확정된 결과(`CONFIRMED`, `RESTORED`)만 고정한다(공통 규격 3장). 같은 키로 다시 오면 처음 응답을 그대로 주고, `UNKNOWN`은 저장하지 않아 같은 키로도 다시 실행한다. 상대 API가 같은 요청 번호의 저장된 결과를 돌려주므로 여러 번 불러도 결과는 같다.
+- 확정 통지 충돌 건에는 쓰지 못한다. 그 건은 [API-ACC-54](#api-acc-54)로 처리한다. 수행자·사유·결과를 감사 기록([EV-ACC-06](#ev-acc-06))으로 남긴다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 운영 담당자 계정 번호 | Gateway가 붙임. 그 건의 현재 담당자여야 함 |
+| header | Idempotency-Key | string | Y | 실행 요청의 멱등 키 | 80자 이하 |
+| path | manualCheckId | string | Y | 수동 확인 건 번호 | 36자 |
+| body | reason | string | Y | 실행 사유 | 5~200자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `CONFIRMED` 원 요청 확정, `RESTORED` 최종 거절로 원복, `UNKNOWN` 여전히 미확정 |
+| 200 | data.manualCheckId | string | N | 수동 확인 건 번호 |
+| 200 | data.manualCheckStatus | string | N | `CLOSED`(확정·거절), `OPEN`(미확정) |
+| 200 | data.kind | string | N | 건 종류 |
+| 200 | data.originRequestId | string | N | 원 요청 번호 |
+| 200 | data.originStatus | string | N | 원 요청 상태. `PENDING`, `CONFIRMED`, `RESTORED` |
+| 200 | data.rejectCode | string | Y | 거절 사유 코드. `RESTORED`일 때만. 탈퇴는 [API-ACC-15](#api-acc-15)의 `rejectCategory`, 기사 중지는 [API-ACC-36](#api-acc-36)의 `rejectReason`과 같은 값 |
+| 200 | data.recheckCount | integer | N | 이 건의 재확인 실행 횟수 |
+| 200 | data.checkedAt | string | N | 이번 확인을 마친 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_MANUAL_CHECK_NOT_FOUND | 없는 건이거나 요청한 담당자에게 배정되지 않은 건 | F-ACC-25 E3, F-ACC-26 E3 |
+| 409 | ACC_MANUAL_CHECK_CLOSED | 이미 닫힌 건. 원 요청이 다른 경로로 먼저 끝난 경우 포함 | F-ACC-25 E3, F-ACC-26 E3 |
+| 409 | ACC_MANUAL_CHECK_KIND_NOT_ALLOWED | 확정 통지 충돌 건. API-ACC-54로 처리 | F-ACC-26 E3 |
+| 409 | ACC_MANUAL_CHECK_IN_PROGRESS | 같은 건의 다른 재확인이 실행 중 | F-ACC-25 E3, F-ACC-26 E3 |
+| 409 | ACC_REQUEST_CONFLICT | 같은 `Idempotency-Key`에 다른 건이나 다른 본문 | 공통 예외 |
+
+```http
+POST /ops/account/manual-checks/0193d4e7-1da0-7fa4-a501-f4c7b1632751/rechecks HTTP/1.1
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632041
+X-User-Role: ACCOUNT_OPERATOR
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632208
+X-Session-Version: 1
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632975
+Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632761
+Content-Type: application/json
+
+{"reason":"billing 장애 복구 뒤 탈퇴 잠금 재확인"}
+```
+
+```json
+{
+  "data": {
+    "result": "CONFIRMED",
+    "manualCheckId": "0193d4e7-1da0-7fa4-a501-f4c7b1632751",
+    "manualCheckStatus": "CLOSED",
+    "kind": "WITHDRAWAL_UNRESOLVED",
+    "originRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632702",
+    "originStatus": "CONFIRMED",
+    "rejectCode": null,
+    "recheckCount": 1,
+    "checkedAt": "2026-12-19T21:10:03+09:00"
+  }
+}
+```
+
+<a id="api-acc-76"></a>
+### 2.66 API-ACC-76 탈퇴 결과 확인 증표 사전 발급
+
+- POST `/me/account/withdrawal-receipts` · F-ACC-09 시민 회원 탈퇴. 일반 세션의 시민 본인만 호출한다. 공통 인증 헤더 외에 본문은 없다. Gateway RT-GWY-68에서 검증한다.
+- Account가 발급 시각과 본인 귀속을 검증할 수 있는 불투명한 증표를 발급한다. 새 증표 발급만으로 탈퇴가 접수되지 않는다. 앱은 탈퇴 제출 전에 이를 보관하고 제출 결과가 불명확하면 기존 증표로 API-ACC-15부터 조회한다.
+- 기존 접수가 있으면 발급 기한을 다시 적용하지 않고 접수부터 24시간 미만(안)에만 결과를 제공한다. 미접수는 검증한 발급부터 24시간 미만에만 같은 증표로 신청할 수 있다. 경계부터 EXPIRED다. 원본 조회 실패는 미접수로 처리하지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 증표를 신청한 시민 | Gateway가 검증한 본인 계정 |
+| header | X-User-Role | string | Y | 역할 | CITIZEN |
+| header | X-Session-ID | string | Y | 현재 세션 | 일반 세션만 허용 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.receipt | string | N | API-ACC-15·26에 그대로 제출할 증표. URL과 로그에 남기지 않는다 |
+| 200 | data.expiresAt | string | N | 미접수 신청 기한. ISO 8601 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 503 | ACC_TEMPORARY_UNAVAILABLE | 증표 발급 실패 | F-ACC-09 E4 · 제출 전 재시도 |
+
+```http
+POST /me/account/withdrawal-receipts
+X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632603
+X-User-Role: CITIZEN
+X-Session-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632209
+```
+
+```json
+{"data":{"receipt":"wr_3Zk9q1mT7vXc2LpR8sYd4HfN6bGa0JeUwQi5oKtB","expiresAt":"2026-12-20T17:58:00+09:00"}}
+```
+
+
+### 2.67 전화번호와 기존 인증 수단
+
+Gateway 경로는 확정했다. 공개 경로와 본인 경로는 1.2의 구분을 따른다. 공개로 시작하는 CHANGE도 대상 계정에 필요한 본인 재인증을 생략하지 않는다. API-ACC-80은 증표를 흐름에 묶고 최종 업무에서 한 번만 소비한다. 모든 값은 JSON 본문으로 전송한다. 인증 시작·확인과 종결 요청에 같은 흐름을 사용한다. 공개 API는 로그인 토큰을 신뢰하지 않는다. 본인 경로는 Gateway가 확인한 정상 시민 세션만 허용한다. 성공 응답은 HTTP 200의 data다. 계정 변경·복구·코드 교체·소유 확인은 Idempotency-Key가 필수다. 재요청 시 성공 여부만 반환하고 코드 원문은 다시 주지 않는다.
+
+<a id="api-acc-80" name="api-acc-80"></a>
+
+#### API-ACC-80 인증 시작
+
+- POST `/account/phone-verifications` · 공개 · F-ACC-01·02·32·33
+- 요청 본문은 phone, purpose(SOCIAL·CHANGE·RECOVERY), flowId, 목적별 bindingProof 항목을 사용한다.
+- 성공 시 verificationId, receiver, message, expiresAt, resendAvailableAt 항목을 반환한다.
+- SOCIAL은 API-ACC-06의 증표, CHANGE는 로그인 본인의 재인증 증표(API-ACC-86) 또는 번호가 떼인 계정의 번호 재인증 확인값(API-ACC-06·08의 `rephoneProof`), RECOVERY는 복구 절차 식별값에 묶는다. 가입·재설정·첫 로그인·아이디 찾기는 각각 02·13·16·89에서 시작한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 소지 확인할 국내 번호 | 공통 형식·목적 및 귀속 확인 |
+| body | purpose | string | Y | 허용한 업무 목적 | SOCIAL·CHANGE·RECOVERY |
+| body | flowId | string | Y | 절차 식별값 | 클라이언트 UUID 또는 가입 절차 식별값 |
+| body | bindingProof | string | Y | 대상 흐름의 사전 증표 또는 참조 | 공통 형식·목적 및 귀속 확인 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.verificationId | string | N | 목적별 문자 확인 요청 |
+| 200 | data.receiver | string | N | 문자 수신 번호 |
+| 200 | data.message | string | N | 변경 없이 전송할 본문 |
+| 200 | data.expiresAt | string | N | 사용 종료 시각 |
+| 200 | data.resendAvailableAt | string | N | 다음 요청 가능 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
+| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-01·02·32·33 재확인 |
+| 429 | ACC_CODE_RESEND_LIMITED | 횟수 제한 | R-ACC-12 |
+
+```http
+POST /account/phone-verifications HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000000","purpose":"SOCIAL","flowId":"0193d4e7-1da0-7fa4-a501-f4c7b1632322","bindingProof":"social-signup-example"}
+```
+
+```json
+{"data":{"verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","receiver":"1666-3538","message":"MODUTA-sample-only","expiresAt":"2026-12-19T10:05:00+09:00","resendAvailableAt":"2026-12-19T10:01:00+09:00"}}
+```
+
+<a id="api-acc-81" name="api-acc-81"></a>
+
+#### API-ACC-81 문자 확인
+
+- POST `/account/phone-verifications/checks` · 공개 · F-ACC-02·06·30·32·33·36
+- 요청 본문은 verificationId, flowId 항목을 사용한다.
+- 성공 시 result(PENDING·VERIFIED·CODE_UNUSABLE), expiresAt 항목을 반환한다.
+- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | verificationId | string | Y | 목적별 문자 확인 요청 | 동일 요청 UUID |
+| body | flowId | string | N | 절차 식별값 | API-ACC-80에서 시작했다면 필수. 그 외는 인증 요청 자체에 결합 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | PENDING·VERIFIED·CODE_UNUSABLE. Octomo 제한·장애 시 PENDING으로 유지하고 남은 기한 안에서 간격을 두고 재확인(F-ACC-36 E3, R-ACC-04) |
+| 200 | data.expiresAt | string | N | 사용 종료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
+| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-02·06·30·32·33·36 재확인 |
+
+```http
+POST /account/phone-verifications/checks HTTP/1.1
+Content-Type: application/json
+
+{"verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","flowId":"0193d4e7-1da0-7fa4-a501-f4c7b1632322"}
+```
+
+```json
+{"data":{"result":"PENDING","expiresAt":"2026-12-19T10:05:00+09:00"}}
+```
+
+<a id="api-acc-82" name="api-acc-82"></a>
+
+#### API-ACC-82 번호 변경
+
+- POST `/me/account/phone-changes` · 시민 본인 · F-ACC-32
+- 요청 본문은 newPhone, verificationId, reauthProof 항목을 사용한다.
+- 성공 시 result(CHANGED·UNCHANGED), isMigrationLinked(안) 항목을 반환한다.
+- 일반 세션과 최근 로그인 10분 이내. 기존 비밀번호 또는 소셜을 다시 확인한다. 새 번호를 가진 계정은 R-ACC-15로 판정한다. 이름이 다른 정상 계정의 번호나 본인 대조값이 다른 첫 로그인 전 계정의 번호면 그 계정에서 번호를 떼고 등록한다(F-ACC-32 A2. 떼인 정상 계정의 세션마다 EV-ACC-02와 보안 알림 EV-ACC-11, 첫 로그인 전 계정은 이관 건을 `PHONE_INVALID` 보류로). 새 번호와 새 본인 대조값을 한 트랜잭션에서 저장한다. 번호가 떼인 계정은 세션이 없으므로 이 API가 아니라 [API-ACC-91](#api-acc-91)을 쓴다.
+- 새 번호가 첫 로그인 전 계정에 있고 본인 이름으로 만든 본인 대조값이 그 계정과 같으면 같은 사람으로 보고 바로 연결한다(F-ACC-32 A3, D-ACC-72). 한 트랜잭션에서 두 계정과 관련 건을 잠그고 재검증한다. 첫 로그인 전 계정의 번호·본인 대조값을 비우고 본인 계정에 새 값을 저장한다. 모든 지역의 원천 소유 회원을 먼저 옮긴 뒤 등록된 원요청과 참조 요청을 함께 옮기고 첫 로그인 전 계정을 닫는다. 실패 시 전부 되돌린다. 옮긴 건이 있는 지자체마다 [EV-ACC-12](#ev-acc-12)(안)를 `previousUserId`와 함께 남기고, 본인에게 보안 알림 EV-ACC-11 `MIGRATION_LINKED`와 감사 기록(EV-ACC-06)을 남긴다. 닫는 계정에 진행 중이던 첫 로그인 동의가 있으면 EV-ACC-01로 정리한다. 응답은 `result = CHANGED`, `isMigrationLinked = true`다. 그 계정이 그 사이 정상으로 바뀌었으면 같은 이름의 정상 계정이므로 409 `ACC_PHONE_UNAVAILABLE`이다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | Idempotency-Key | string | Y | 재전송 대조 | 최초 입력과 일치 |
+| body | newPhone | string | Y | 새 휴대전화 | 공통 형식·목적 및 귀속 확인 |
+| body | verificationId | string | Y | 목적별 문자 확인 요청 | 동일 요청 UUID |
+| body | reauthProof | string | Y | 본인 재인증 증표 | 공통 형식·목적 및 귀속 확인 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | 업무 처리 결과 |
+| 200 | data.isMigrationLinked | boolean | N | 이번 변경으로 첫 로그인 전 계정의 이관 건을 본인 계정에 연결했는지(안). 연결했으면 true, 그 밖에는 false(F-ACC-32 A3) |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
+| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-32 재확인 |
+| 409 | ACC_PHONE_UNAVAILABLE | 새 번호가 같은 이름의 정상 계정에 있음(F-ACC-36 시민 아이디 찾기 안내), 가입 처리 중·탈퇴 처리 중 계정의 번호이거나 동시 변경 | F-ACC-32 |
+
+```http
+POST /me/account/phone-changes HTTP/1.1
+Content-Type: application/json
+Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632322
+Authorization: Bearer <access-token>
+
+{"newPhone":"01000000001","verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","reauthProof":"reauth-example"}
+```
+
+```json
+{"data":{"result":"CHANGED","isMigrationLinked":false}}
+```
+
+<a id="api-acc-83" name="api-acc-83"></a>
+
+#### API-ACC-83 계정 복구
+
+- 기존 복구 코드는 해당 발급 키 버전의 검증값과 대조한다. 키를 확인할 수 없으면 1.3을 따르고 기존 코드를 소모하지 않는다.
+
+- POST `/account/recoveries` · 공개 · F-ACC-33
+- 요청 본문은 previousPhone, newPhone, verificationId, 기존 socialProof 또는 recoveryCode, 선택 currentPassword·newPassword 항목을 사용한다.
+- 성공 시 result(RECOVERED), recoveryCode(최초 응답만), isMigrationLinked(안) 항목을 반환한다.
+- 새 번호를 가진 계정의 판정은 API-ACC-82와 같다. 본인 대조값이 같은 첫 로그인 전 계정에 있으면 그 이관 건을 대상 계정에 바로 연결하고 EV-ACC-12(안)와 EV-ACC-11 `MIGRATION_LINKED`를 남긴다(F-ACC-32 A3, D-ACC-72).
+- 기존 번호는 대상 검색에만 쓴다. 기존 비밀번호를 잃은 일반 회원은 새 비밀번호가 필수다. 소셜 전용은 비밀번호를 만들지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | Idempotency-Key | string | Y | 재전송 대조 | 최초 입력과 일치 |
+| body | previousPhone | string | Y | 기존 등록 번호 | 공통 형식·목적 및 귀속 확인 |
+| body | newPhone | string | Y | 새 휴대전화 | 공통 형식·목적 및 귀속 확인 |
+| body | verificationId | string | Y | 목적별 문자 확인 요청 | 동일 요청 UUID |
+| body | socialProof | string | N | 이미 연결된 소셜 재인증 증표 | 다른 기존 수단과 택일 |
+| body | newPassword | string | N | 새 비밀번호 | 일반 회원 비밀번호 분실 시 필수 |
+| body | recoveryCode | string | N | 일회용 복구 코드 | 소셜 증표와 택일 |
+| body | currentPassword | string | N | 기존 비밀번호 | 보유 시 제출 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | 업무 처리 결과 |
+| 200 | data.recoveryCode | string | Y | 일회용 복구 코드 |
+| 200 | data.isMigrationLinked | boolean | N | 이번 복구로 첫 로그인 전 계정의 이관 건을 이 계정에 연결했는지(안). API-ACC-82와 같음 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
+| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-33 재확인 |
+
+```http
+POST /account/recoveries HTTP/1.1
+Content-Type: application/json
+Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632322
+
+{"previousPhone":"01000000000","newPhone":"01000000001","verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","socialProof":"existing-social-example","newPassword":"New!Ride12345"}
+```
+
+```json
+{"data":{"result":"RECOVERED","recoveryCode":"shown-once-example","isMigrationLinked":false}}
+```
+
+<a id="api-acc-84" name="api-acc-84"></a>
+
+#### API-ACC-84 복구 코드 교체
+
+- 1.3의 복구 코드 검증값과 버전을 저장하는 거래에서 이전 쌍을 함께 폐기한다. 키 교체 자체는 이 API의 자동 호출 사유가 아니다.
+
+- POST `/me/account/recovery-codes` · 시민 본인 · F-ACC-34
+- 요청 본문은 reauthProof 항목을 사용한다.
+- 성공 시 result(REISSUED), recoveryCode(최초 응답만) 항목을 반환한다.
+- 일반 세션·최근 로그인 10분 이내. 이전 검증값을 폐기한다. 중복 응답에는 원문을 넣지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | Idempotency-Key | string | Y | 재전송 대조 | 최초 입력과 일치 |
+| body | reauthProof | string | Y | 본인 재인증 증표 | 공통 형식·목적 및 귀속 확인 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | 업무 처리 결과 |
+| 200 | data.recoveryCode | string | Y | 일회용 복구 코드 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
+| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-34 재확인 |
+
+```http
+POST /me/account/recovery-codes HTTP/1.1
+Content-Type: application/json
+Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632322
+Authorization: Bearer <access-token>
+
+{"reauthProof":"reauth-example"}
+```
+
+```json
+{"data":{"result":"REISSUED","recoveryCode":"shown-once-example"}}
+```
+
+<a id="api-acc-86" name="api-acc-86"></a>
+
+#### API-ACC-86 기존 수단 재인증
+
+- POST `/me/account/security-reauths` · 시민 본인 · F-ACC-32·34·37
+- 요청 본문은 purpose, currentPassword 또는 socialProof 항목을 사용한다.
+- 성공 시 reauthProof, expiresAt 항목을 반환한다.
+- 현재 계정과 목적·세션·자격 버전에 묶어 최대 10분 내 한 번만 사용한다. `ADD_LOGIN`(F-ACC-37)은 비밀번호가 없는 소셜 전용 계정이 쓰므로 `socialProof`만 받는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | purpose | string | Y | 허용한 업무 목적 | CHANGE·REISSUE·ADD_LOGIN |
+| body | currentPassword | string | N | 기존 비밀번호 | 소셜 재인증과 택일 |
+| body | socialProof | string | N | 이미 연결된 소셜 재인증 증표 | 다른 기존 수단과 택일 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.reauthProof | string | N | 본인 재인증 증표 |
+| 200 | data.expiresAt | string | N | 사용 종료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
+| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-32·34·37 재확인 |
+
+```http
+POST /me/account/security-reauths HTTP/1.1
+Content-Type: application/json
+Authorization: Bearer <access-token>
+
+{"purpose":"CHANGE","currentPassword":"Current!Ride123"}
+```
+
+```json
+{"data":{"reauthProof":"reauth-example","expiresAt":"2026-12-19T10:05:00+09:00"}}
+```
+
+<a id="api-acc-87" name="api-acc-87"></a>
+
+#### API-ACC-87 소셜 재인증 시작
+
+- POST `/account/security-social-authorizations` · 공개 · F-ACC-32~34·37
+- 요청 본문은 provider, purpose, flowId 항목을 사용한다.
+- 성공 시 authorizationId, authorizationUrl 항목을 반환한다.
+- 로그인·탈퇴와 별개의 인가 요청이다. 허용한 복귀 주소와 임의 상태값에 묶는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | provider | string | Y | 기존 연결 제공자 | KAKAO·NAVER |
+| body | purpose | string | Y | 허용한 업무 목적 | CHANGE·RECOVERY·REISSUE·ADD_LOGIN. 비밀번호 재설정(F-ACC-06)은 소셜 재인증을 쓰지 않음(D-ACC-58) |
+| body | flowId | string | Y | 절차 식별값 | 클라이언트 UUID 또는 가입 절차 식별값 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.authorizationId | string | N | 인가 요청 번호 |
+| 200 | data.authorizationUrl | string | N | 제공자 인가 화면 주소 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
+| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-32~34·37 재확인 |
+
+```http
+POST /account/security-social-authorizations HTTP/1.1
+Content-Type: application/json
+
+{"provider":"KAKAO","purpose":"RECOVERY","flowId":"0193d4e7-1da0-7fa4-a501-f4c7b1632322"}
+```
+
+```json
+{"data":{"authorizationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","authorizationUrl":"https://example.org/authorize"}}
+```
+
+<a id="api-acc-88" name="api-acc-88"></a>
+
+#### API-ACC-88 소셜 재인증 완료
+
+- POST `/account/security-social-callbacks` · 공개 · F-ACC-32~34·37
+- 요청 본문은 authorizationId, state, code 항목을 사용한다.
+- 성공 시 socialProof, expiresAt 항목을 반환한다.
+- 요청을 한 번 소비하고 이미 연결된 제공자·식별자만 검증한다. 목적·흐름·계정 기준 최대 10분이다. 로그인 세션이나 신규 연결을 생성하지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | authorizationId | string | Y | 인가 요청 번호 | 동일 요청 UUID |
+| body | state | string | Y | 인가 요청 대조값 | 공통 형식·목적 및 귀속 확인 |
+| body | code | string | Y | 제공자 인가 코드 | 공통 형식·목적 및 귀속 확인 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.socialProof | string | N | 이미 연결된 소셜 재인증 증표 |
+| 200 | data.expiresAt | string | N | 사용 종료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
+| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-32~34·37 재확인 |
+
+```http
+POST /account/security-social-callbacks HTTP/1.1
+Content-Type: application/json
+
+{"authorizationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632321","state":"random-state","code":"temporary-code"}
+```
+
+```json
+{"data":{"socialProof":"social-example","expiresAt":"2026-12-19T10:05:00+09:00"}}
+```
+
+식별값은 공통 UUID 문자열, 형식과 목적·결과는 문자열, 시각은 ISO 8601, 변경 순번은 양의 정수다. 선택·조건부 표시 외에는 필수다. 형식 오류는 400 ACC_INVALID_REQUEST, 자격·근거 오류는 400 ACC_CODE_NOT_VERIFIED, 로그인한 회원의 번호 점유는 409 ACC_PHONE_UNAVAILABLE, 한도 초과는 429 ACC_CODE_RESEND_LIMITED와 Retry-After를 준다. 공개 복구는 대상 유무를 구분하지 않는다. 외부 확인 장애는 PENDING으로 유지한다. 미도착과 장애는 실제 실패 횟수에 포함하지 않는다.
+
+### 2.68 아이디 찾기, 번호가 떼인 계정의 번호 등록, 아이디·비밀번호 추가
+
+12/21에 더한 API다(D-ACC-61·63·64·68·69). 89~91은 공개 경로, 92는 일반 세션의 시민 본인 경로다. Gateway 경로와 한도는 1.2를 따른다.
+
+<a id="api-acc-89" name="api-acc-89"></a>
+
+#### API-ACC-89 아이디 찾기 문자 확인 시작
+
+- POST `/account/login-id-lookups/challenges` · 공개 · F-ACC-36 시민 아이디 찾기(1단계) · R-ACC-04·12 · D-ACC-64
+- FIND_ID 문자 확인을 시작한다. 계정 유무와 관계없이 같은 형식으로 응답한다. 문자 확인은 API-ACC-81에서 한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 전화번호 | 국내 휴대전화 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.verificationId | string | N | 인증 요청 번호 |
+| 200 | data.receiver | string | N | 문자 수신 번호 |
+| 200 | data.message | string | N | 그대로 보낼 일회용 본문 |
+| 200 | data.expiresAt | string | N | 생성 5분 후 |
+| 200 | data.resendAvailableAt | string | N | 다시 요청할 수 있는 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 429 | ACC_CODE_RESEND_LIMITED | 재요청 대기 중이거나 하루 한도 초과. 계정 유무와 관계없이 같은 기준. `Retry-After` 헤더에 남은 초 | F-ACC-36 E1 |
+
+```http
+POST /account/login-id-lookups/challenges HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000000"}
+```
+
+```json
+{"data":{"verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632331","receiver":"1666-3538","message":"MODUTA-sample-only","expiresAt":"2026-12-21T10:05:00+09:00","resendAvailableAt":"2026-12-21T10:01:00+09:00"}}
+```
+
+<a id="api-acc-90" name="api-acc-90"></a>
+
+#### API-ACC-90 아이디 찾기
+
+- POST `/account/login-id-lookups` · 공개 · F-ACC-36 시민 아이디 찾기(2~4단계, A1·A2) · R-ACC-15 · D-ACC-62·64
+- 문자 확인을 마친 번호의 계정과 입력한 이름으로 만든 본인 대조값이 맞으면 아이디를 가리지 않고 전체를 알려 준다. 인증 요청을 한 번 소비하고 감사 기록(EV-ACC-06)을 남긴다. 계정·자격·세션은 바꾸지 않고 이름이 달라도 번호를 떼지 않는다.
+- 소셜 전용 계정이면 아이디 대신 연결된 제공자를 알려 준다. 첫 로그인 전 계정이면 아이디가 없으므로 첫 로그인을 안내한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | phone | string | Y | 전화번호 | 국내 휴대전화 |
+| body | verificationId | string | Y | 같은 목적의 인증 요청 번호 | API-ACC-89에서 받은 UUID |
+| body | name | string | Y | 이름 | 2~30자. 공백을 모두 지운 뒤 대조 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `FOUND` 아이디 안내, `SOCIAL_ONLY` 소셜 전용 계정(F-ACC-36 A1), `FIRST_LOGIN_REQUIRED` 첫 로그인 전 계정(F-ACC-36 A2) |
+| 200 | data.loginId | string | Y | 시민 아이디 전체. `FOUND`일 때만 |
+| 200 | data.providers[] | array | N | 연결된 제공자(`KAKAO`·`NAVER`). `SOCIAL_ONLY`일 때만 채우고 그 밖에는 빈 배열 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_CODE_NOT_VERIFIED | 문자 미확인·만료, 이름 불일치, 계정 없음. 구분 없이 '일치하는 계정 없음'으로 안내 | F-ACC-36 E2 |
+
+```http
+POST /account/login-id-lookups HTTP/1.1
+Content-Type: application/json
+
+{"phone":"01000000000","verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632331","name":"김모두"}
+```
+
+```json
+{"data":{"result":"FOUND","loginId":"modu2026","providers":[]}}
+```
+
+<a id="api-acc-91" name="api-acc-91"></a>
+
+#### API-ACC-91 번호가 떼인 계정의 새 번호 등록
+
+- POST `/account/phone-registrations` · 공개 · F-ACC-32 시민 전화번호 변경(A1·A2·A3) · R-ACC-15 · D-ACC-63·69·72
+- 번호가 떼인 계정은 세션을 받지 못하므로 로그인 확인 뒤 받은 번호 재인증 확인값(API-ACC-06·08의 `rephoneProof`)으로 새 번호를 등록한다. 새 번호의 문자 확인은 API-ACC-80(`purpose = CHANGE`, `bindingProof`에 이 확인값)·81로 한다.
+- 새 번호와 새 본인 대조값(그 계정의 이름으로 만듦)을 한 트랜잭션에서 저장하고 확인값 사용을 마친다. 새 번호를 가진 계정의 판정은 API-ACC-82와 같다. 본인 대조값이 같은 첫 로그인 전 계정의 번호면 API-ACC-82처럼 그 이관 건을 이 계정에 연결하고 `isMigrationLinked = true`로 답한다(F-ACC-32 A3, D-ACC-72). 등록 응답에는 세션을 담지 않는다. 등록한 뒤 다시 로그인한다(D-ACC-69). 응답을 잃었으면 다시 로그인해 결과를 확인한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| body | rephoneProof | string | Y | 번호 재인증 확인값 | 발급 후 10분 미만(안), 1회. 그 계정의 번호가 아직 비어 있어야 함 |
+| body | newPhone | string | Y | 새 휴대전화 | 국내 휴대전화(010) |
+| body | verificationId | string | Y | CHANGE 목적의 인증 요청 번호 | 이 확인값에 묶인 요청 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `REGISTERED` 등록함. 세션은 주지 않음 |
+| 200 | data.isMigrationLinked | boolean | N | 이번 등록으로 첫 로그인 전 계정의 이관 건을 이 계정에 연결했는지(안). API-ACC-82와 같음 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_REPHONE_PROOF_INVALID | 확인값 만료·이미 사용·대상 불일치, 또는 그 계정에 이미 번호가 있음. 로그인부터 다시 | F-ACC-32 A1 |
+| 400 | ACC_CODE_NOT_VERIFIED | 새 번호의 문자 확인이 없거나 만료 | F-ACC-32 2단계 |
+| 409 | ACC_PHONE_UNAVAILABLE | API-ACC-82와 같은 조건 | F-ACC-32 |
+
+```http
+POST /account/phone-registrations HTTP/1.1
+Content-Type: application/json
+
+{"rephoneProof":"rp_7d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a","newPhone":"01000000002","verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632332"}
+```
+
+```json
+{"data":{"result":"REGISTERED","isMigrationLinked":false}}
+```
+
+<a id="api-acc-92" name="api-acc-92"></a>
+
+#### API-ACC-92 소셜 전용 회원의 아이디·비밀번호 추가
+
+- POST `/me/account/login-credentials` · 시민 본인 · F-ACC-37 소셜 전용 회원의 아이디·비밀번호 추가 · R-ACC-03·06 · D-ACC-61·68
+- 일반 세션의 정상 소셜 전용 계정만 부른다. 현재 세션의 로그인이 10분 이내여야 하고, 연결된 소셜 계정으로 다시 인증해(API-ACC-87·88 `purpose = ADD_LOGIN`) API-ACC-86에서 받은 재인증 증표(`purpose = ADD_LOGIN`)를 함께 낸다.
+- 아이디와 비밀번호를 저장하고 자격 증명 버전을 올린다. 소셜 연결·전화번호·회원 번호와 현재 세션은 그대로 둔다. 감사 기록(EV-ACC-06)과 보안 알림(EV-ACC-11, `LOGIN_ID_ADDED`)을 남긴다. 아이디가 없는 계정일 때만 저장하므로 두 요청이 함께 와도 한 건만 성공한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-User-ID | string | Y | 회원 번호 | Gateway가 붙임 |
+| body | reauthProof | string | Y | 본인 재인증 증표 | API-ACC-86의 `ADD_LOGIN` 증표. 한 번 사용 |
+| body | loginId | string | Y | 시민 아이디 | 1.2의 형식. 소문자로 바꿔 저장 |
+| body | password | string | Y | 비밀번호 | 1.2의 형식 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `ADDED` 저장함 |
+| 200 | data.loginId | string | N | 저장한 아이디 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 403 | ACC_RECENT_LOGIN_REQUIRED | 현재 세션의 로그인이 10분을 넘김. 다시 로그인 | F-ACC-37 E1 |
+| 400 | ACC_CODE_NOT_VERIFIED | 재인증 증표 없음·만료·본인 것이 아님 | F-ACC-37 E1 |
+| 409 | ACC_LOGIN_ID_TAKEN | 이미 쓰이는 아이디. 재인증 증표는 그대로 두고 다른 아이디로 다시 제출 | F-ACC-37 E2 |
+| 409 | ACC_LOGIN_ID_EXISTS | 이미 아이디가 있는 계정. 바꾸지 않음 | F-ACC-37 E3·E5 |
+| 400 | ACC_INVALID_REQUEST | 아이디·비밀번호 형식 오류 | F-ACC-37 E4 |
+
+```http
+POST /me/account/login-credentials HTTP/1.1
+Content-Type: application/json
+Authorization: Bearer <access-token>
+
+{"reauthProof":"reauth-example","loginId":"modu2026","password":"Ride!2026go"}
+```
+
+```json
+{"data":{"result":"ADDED","loginId":"modu2026"}}
+```
+
+## 3. 내부 API
+
+모든 내부 호출은 `X-Internal-Service`(서비스 이름만), `X-Internal-Token`, `X-Request-ID`를 보낸다. 지역 서비스는 `X-Tenant-ID`도 보낸다. account는 호출자가 그 API에 허용된 서비스인지 확인하고, 아니면 403 `ACC_CALLER_NOT_ALLOWED`로 답한다. 본문의 업무 번호에 유일 제약이 있는 API는 `Idempotency-Key`를 받지 않고 다시 오면 지금 상태를 답한다(공통 규격 3장).
+
+<a id="api-acc-55" name="api-acc-55"></a>
+
+### 3.1 API-ACC-55 지자체 MASTER 발급
+
+- POST `/internal/account/tenant-masters` · F-ACC-18 지자체 MASTER 발급 · S4 관리자·배송기사 신규 발급 · R-ACC-02·08
+- 호출: tenant(Tenant F-TNT-16의 최초 발급 또는 결과 미확인 건의 재요청). 무응답: tenant는 발급 결과 미확인으로 두고 자동으로 다시 부르지 않는다. 중앙 MASTER가 다시 요청하면 같은 지자체 번호로 다시 부른다.
+- 지자체 번호마다 한 계정만 만든다(`tnt_{지자체 번호}_master`). 이미 있으면 이름을 바꾸지 않고 고정 로그인 ID만 준다. 임시 비밀번호는 새로 만든 응답에만 한 번 담기므로 `Idempotency-Key`를 받지 않는다(응답을 저장하지 않으려는 것). 이름 교체·비밀번호 재발급은 API-ACC-49다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `tenant` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| body | tenantId | string | Y | 지자체 번호 | 3자리. 유일 제약 |
+| body | managerName | string | Y | 담당자 이름 | 2~30자. 신규 발급일 때만 검증 |
+| body | requesterId | string | Y | 요청한 중앙 MASTER의 계정 번호 | 사용 상태의 `CENTRAL_MASTER` |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `ISSUED` 새로 발급, `ALREADY_EXISTS` 이미 있음 |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.loginId | string | N | 고정 로그인 ID |
+| 200 | data.temporaryPassword | string | Y | 임시 비밀번호. `ISSUED`일 때만 |
+| 200 | data.temporaryExpiresAt | string | Y | 임시 비밀번호 만료 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_MANAGER_NAME_INVALID | 신규 발급의 담당자 이름이 잘못됨 | F-ACC-18 E1 |
+| 403 | ACC_REQUESTER_INVALID | 요청 주체가 사용 상태의 중앙 MASTER가 아님 | F-ACC-18 E1 |
+| 400 | ACC_INVALID_REQUEST | 지자체 번호 형식 오류 | F-ACC-18 E1 |
+| 409 | ACC_TENANT_ENDED | 그 번호의 운영 종료를 이미 반영함. 발급도 기존 ID 반환도 하지 않음 | F-ACC-18 E2 |
+
+```http
+POST /internal/account/tenant-masters HTTP/1.1
+X-Internal-Service: tenant
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632940
+Content-Type: application/json
+
+{"tenantId":"001","managerName":"한관리","requesterId":"0193d4e7-1da0-7fa4-a501-f4c7b1632030"}
+```
+
+```json
+{
+  "data": {
+    "result": "ISSUED",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+    "loginId": "tnt_001_master",
+    "temporaryPassword": "Tmp#84kd92Lq",
+    "temporaryExpiresAt": "2026-12-26T09:30:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-56" name="api-acc-56"></a>
+
+### 3.2 API-ACC-56 서명 공개키 제공
+
+- GET `/internal/account/signing-keys` · F-ACC-19 서명 공개키 제공
+- 호출: gateway(시작할 때, 5분마다, 모르는 키를 만났을 때. Gateway F-GWY-04). 무응답: gateway는 마지막으로 받은 키를 정상 갱신 후 24시간 미만 사용하고 모르는 키로 서명된 토큰은 막는다(F-ACC-19 E1).
+- 지금 쓰는 키, 다음 키, 교체 유예 중인 이전 키만 준다. 긴급 폐기한 키는 뺀다. 폐기한 키로 서명된 토큰의 세션은 모두 끝나 세션 확인에서 막힌다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `gateway` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.keys[].keyId | string | N | 키 식별값. 토큰 헤더의 `kid` |
+| 200 | data.keys[].algorithm | string | N | 서명 방식. `RS256`(안) |
+| 200 | data.keys[].publicKey | string | N | 공개키(PEM) |
+| 200 | data.keys[].use | string | N | `CURRENT` 지금 서명에 쓰는 키, `NEXT` 다음 키, `PREVIOUS` 교체 유예 중인 이전 키 |
+| 200 | data.keys[].validFrom | string | N | 이 키로 서명한 토큰을 받기 시작하는 시각 |
+| 200 | data.keys[].validUntil | string | Y | 이 키로 서명한 토큰을 받는 마지막 시각. 정해지지 않았으면 null |
+| 200 | data.issuedAt | string | N | 이 목록을 만든 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 503 | ACC_TEMPORARY_UNAVAILABLE | 키 목록을 읽지 못함 | F-ACC-19 E1 |
+
+```http
+GET /internal/account/signing-keys HTTP/1.1
+X-Internal-Service: gateway
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632941
+```
+
+```json
+{
+  "data": {
+    "keys": [
+      {
+        "keyId": "k1",
+        "algorithm": "RS256",
+        "publicKey": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA\n-----END PUBLIC KEY-----",
+        "use": "CURRENT",
+        "validFrom": "2026-12-01T00:00:00+09:00",
+        "validUntil": null
+      }
+    ],
+    "issuedAt": "2026-12-19T10:00:00+09:00"
+  }
+}
+```
+
+<a id="api-acc-57" name="api-acc-57"></a>
+
+### 3.3 API-ACC-57 세션·계정 상태 확인
+
+- POST `/internal/account/session-checks` · F-ACC-20 세션·계정 상태 확인 · R-ACC-06 · D-ACC-34·36, Gateway D-GWY-03·09
+- 호출: gateway. 보호 요청에서 Redis 세션 기록이 없거나 '원본 확인' 표시가 있거나 Redis가 답하지 않을 때 요청마다 부른다(Gateway F-GWY-01 A1). 응답 대기 1초. 무응답: gateway는 503 `GWY_SESSION_CHECK_UNAVAILABLE`로 막고 이전 승인 결과를 다시 쓰지 않는다(F-ACC-20 E1).
+- account는 토큰에서 읽은 계정 번호·세션 번호·세션 버전을 원본과 대조하고 계정 상태, 최초 변경 필요 여부, 지자체 MASTER의 준비 전환 확인 여부로 세션 종류를 정해 답한다. 허용 업무와 역할·관할 판정은 gateway가 한다(Gateway R-GWY-03). 확인하면서 Redis 세션 기록을 다시 쓴다.
+- 통과할 수 없는 세션은 오류가 아니라 200의 `result = BLOCKED`로 답한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `gateway` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| body | accountId | string | Y | 토큰의 계정 번호 | 36자 |
+| body | sessionId | string | Y | 토큰의 세션 번호 | 36자 |
+| body | sessionVersion | integer | Y | 토큰의 세션 버전 | 0 이상 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.result | string | N | `VALID` 현재 세션, `BLOCKED` 통과 불가 |
+| 200 | data.blockReason | string | Y | `BLOCKED`일 때. `ACCOUNT_NOT_FOUND` 계정 없음, `ACCOUNT_NOT_USABLE` 첫 로그인 전·가입 처리 중·탈퇴·사용 중지, `SESSION_MISMATCH` 현재 세션이 아니거나 끝남, `SESSION_VERSION_OLD` 이전 세션 버전, `SESSION_EXPIRED` 절대 만료 지남 |
+| 200 | data.accountId | string | N | 계정 번호 |
+| 200 | data.roleCode | string | Y | 역할 코드. `VALID`일 때만 |
+| 200 | data.tenantId | string | Y | 소속 지자체 번호. 지자체 관리자·배송기사만 |
+| 200 | data.accountStatus | string | Y | 계정 상태. `VALID`면 `ACTIVE`, `WITHDRAWING`, `STOPPING` 중 하나 |
+| 200 | data.sessionId | string | Y | 현재 세션 번호 |
+| 200 | data.sessionVersion | integer | Y | 현재 세션 버전 |
+| 200 | data.sessionType | string | Y | `NORMAL` 일반, `FIRST_CHANGE_RESTRICTED` 최초 변경 제한, `READY_CHECK_PENDING` 준비 확인 대기, `PROCESSING_RESTRICTED` 처리 중 제한 |
+| 200 | data.isLogoutOnly | boolean | Y | 최초 변경이 필요한 배송기사가 중지 처리 중이라 로그아웃만 되는지. 이때 `sessionType`은 `PROCESSING_RESTRICTED` |
+| 200 | data.sessionAbsoluteExpiresAt | string | Y | 세션 절대 만료 시각. gateway가 `X-Session-Absolute-Expires-At`에 넣음 |
+| 200 | data.loginStateVersion | integer | Y | 청구 운영 담당자의 로그인 당시 계정 상태 버전. 다른 역할은 null. gateway가 `X-Account-Status-Version`에 넣음. Redis 기록과 같은 값 |
+| 200 | data.recordNo | integer | Y | 세션 기록 순번. Redis 기록보다 클 때만 덮어씀 |
+
+Redis 세션 기록(`account:session:{accountId}`)의 공통 필드는 다음과 같다. `sessionId`, `sessionVersion`, `sessionType`, `isLogoutOnly`, `roleCode`, `tenantId`, `accountStatus`, `sessionAbsoluteExpiresAt`, `loginStateVersion`, `recordNo`를 사용한다. `needsSourceCheck`는 Redis 전용 원본 확인 표시다. account만 쓰고 gateway만 읽는다.
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 503 | ACC_SESSION_CHECK_UNAVAILABLE | 현재 세션이나 계정 상태를 원본에서 확인할 수 없음. gateway는 요청을 막음 | F-ACC-20 E1 |
+
+```http
+POST /internal/account/session-checks HTTP/1.1
+X-Internal-Service: gateway
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632942
+Content-Type: application/json
+
+{"accountId":"0193d4e7-1da0-7fa4-a501-f4c7b1632031","sessionId":"0193d4e7-1da0-7fa4-a501-f4c7b1632209","sessionVersion":1}
+```
+
+```json
+{
+  "data": {
+    "result": "VALID",
+    "blockReason": null,
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632031",
+    "roleCode": "BILLING_OPERATOR",
+    "tenantId": null,
+    "accountStatus": "ACTIVE",
+    "sessionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632209",
+    "sessionVersion": 1,
+    "sessionType": "NORMAL",
+    "isLogoutOnly": false,
+    "sessionAbsoluteExpiresAt": "2026-12-20T13:30:00+09:00",
+    "loginStateVersion": 1,
+    "recordNo": 12
+  }
+}
+```
+
+<a id="api-acc-58" name="api-acc-58"></a>
+
+### 3.4 API-ACC-58 사용 중인 배송기사 수 제공
+
+- GET `/internal/account/tenants/{tenantId}/active-driver-count` · F-ACC-22 사용 중인 배송기사 수 제공
+- 호출: tenant(활성화·재개 점검, Tenant S1). 무응답: tenant는 5초 안에 답이 없으면 그 항목을 확인 불가로 둔다.
+- 계정 발급 이력으로 지자체 번호를 확인하고 tenant를 다시 부르지 않는다. 사용 상태의 배송기사만 세고 중지 처리 중·사용 중지는 세지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `tenant` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| path | tenantId | string | Y | 지자체 번호 | 3자리 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.tenantId | string | N | 지자체 번호 |
+| 200 | data.activeDriverCount | integer | N | 사용 상태의 배송기사 수. 등록된 지자체에 기사가 없으면 0 |
+| 200 | data.countedAt | string | N | 센 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 404 | ACC_TENANT_NOT_FOUND | 계정 발급 이력이 없는 지자체 번호. 0명으로 답하지 않음 | F-ACC-22 E1 |
+
+```http
+GET /internal/account/tenants/001/active-driver-count HTTP/1.1
+X-Internal-Service: tenant
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632943
+```
+
+```json
+{
+  "data": { "tenantId": "001", "activeDriverCount": 2, "countedAt": "2026-12-19T09:50:00+09:00" }
+}
+```
+
+<a id="api-acc-59" name="api-acc-59"></a>
+
+### 3.5 API-ACC-59 배송기사 번호·버전 목록
+
+- GET `/internal/account/driver-versions` · F-ACC-28 배송기사 사본 대조용 조회(번호·버전 목록) · 공통 설계 10.1, FieldOps D-FOP-07
+- 호출: 지역 field-ops(하루 한 번 대조, FieldOps F-FOP-11). 무응답: field-ops는 지금 사본을 그대로 쓰고 다음 대조에서 다시 부른다(F-ACC-28 E3).
+- `X-Tenant-ID`의 지자체에 속한 모든 배송기사의 계정 번호와 변경 버전을 준다. 사용 중지된 기사도 넣는다. 계정 번호 오름차순 커서로 나눈다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `field-ops` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Tenant-ID | string | Y | 부른 지역의 지자체 번호 | 3자리 |
+| query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
+| query | size | integer | N | 쪽 크기 | 기본·최대 1,000(안) |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data[].driverId | string | N | 기사 계정 번호 |
+| 200 | data[].accountVersion | integer | N | 계정 변경 버전 |
+| 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
+| 200 | page.size | integer | N | 쪽 크기 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 403 | ACC_CALLER_NOT_ALLOWED | field-ops가 아닌 서비스의 호출 | F-ACC-28 E1 |
+| — | (응답 없음) | account가 답하지 못함. field-ops가 사본을 두고 다음에 다시 부름 | F-ACC-28 E3 |
+
+```http
+GET /internal/account/driver-versions?size=1000 HTTP/1.1
+X-Internal-Service: field-ops
+X-Internal-Token: <token>
+X-Tenant-ID: 001
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632944
+```
+
+```json
+{
+  "data": [
+    { "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020", "accountVersion": 6 }
+  ],
+  "page": { "nextCursor": null, "size": 1000 }
+}
+```
+
+<a id="api-acc-60" name="api-acc-60"></a>
+
+### 3.6 API-ACC-60 배송기사 단건 조회
+
+- GET `/internal/account/drivers/{driverId}` · F-ACC-28 배송기사 사본 대조용 조회(누락·불일치 단건 조회) · R-ACC-11
+- 호출: 지역 field-ops. 목록과 사본의 버전이 다른 기사만 한 명씩 부른다. 중지 요청 처리 중에는 부르지 않는다. 무응답: API-ACC-59와 같다(F-ACC-28 E3).
+- [EV-ACC-05](#ev-acc-05)와 같은 항목을 준다. field-ops는 더 큰 변경 버전만 반영하고, 마지막으로 재개한 중지 요청 번호가 저장한 잠금 번호와 같을 때만 잠금을 푼다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `field-ops` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Tenant-ID | string | Y | 부른 지역의 지자체 번호 | 3자리 |
+| path | driverId | string | Y | 기사 계정 번호 | 36자 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.driverId | string | N | 기사 계정 번호 |
+| 200 | data.tenantId | string | N | 소속 지자체 번호 |
+| 200 | data.name | string | N | 이름 |
+| 200 | data.phone | string | N | 연락처 |
+| 200 | data.accountStatus | string | N | `ACTIVE`, `STOPPING`, `STOPPED` |
+| 200 | data.stopRequestId | string | Y | 지금 걸린 중지 요청 번호. 중지 처리 중이거나 관리자 중지일 때 |
+| 200 | data.lastResumedStopRequestId | string | Y | 마지막으로 재개한 중지 요청 번호 |
+| 200 | data.accountVersion | integer | N | 계정 변경 버전 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 403 | ACC_CALLER_NOT_ALLOWED | field-ops가 아닌 서비스의 호출 | F-ACC-28 E1 |
+| 404 | ACC_DRIVER_NOT_FOUND | 요청한 지자체의 기사가 아닌 계정 번호. 그 번호만 '없음' | F-ACC-28 E2 |
+
+```http
+GET /internal/account/drivers/0193d4e7-1da0-7fa4-a501-f4c7b1632020 HTTP/1.1
+X-Internal-Service: field-ops
+X-Internal-Token: <token>
+X-Tenant-ID: 001
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
+```
+
+```json
+{
+  "data": {
+    "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "tenantId": "001",
+    "name": "최기사",
+    "phone": "01087654321",
+    "accountStatus": "ACTIVE",
+    "stopRequestId": null,
+    "lastResumedStopRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632401",
+    "accountVersion": 6
+  }
+}
+```
+
+<a id="api-acc-61" name="api-acc-61"></a>
+
+### 3.7 API-ACC-61 이관 회원 사전 검사
+
+- 한 검사 안에서 동일 버전으로 전화번호 중복을 대조한다. 검사 도중 키가 바뀌어도 일부만 새 버전으로 비교하지 않는다. 검사 전체를 확인할 수 없으면 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 보류하고 같은 판을 다시 확인한다.
+
+- POST `/internal/account/migrations/prechecks` · F-ACC-29 이관 회원 일괄 등록(0. 사전 검사) · R-ACC-13·14·15 · D-ACC-41(확정)·62·65·67
+- 호출: 지역 integration(Integration F-ITG-09 이관 대상 회원 계정 등록·연결). 기존 기관이 거부 마감일(기존 서비스 종료 7일 전(안))에 확정한 명단을 지자체가 준비 상태일 때 미리 받고, 거부 마감 뒤 새로 가입한 회원은 종료 시점 최종 자료를 새 확정본 버전으로 받는다. 무응답: integration은 그 기관의 분할 전송을 멈추고, 최초 요청의 응답만 잃었으면 같은 본문으로 다시 보낸다.
+- 같은 기관의 모든 원천 시스템을 포함한 종료 확정본을 account가 읽어, 서로 다른 원천 회원이 같은 전화번호를 쓰는지 확인한다. 전화번호와 이름 원문은 account만 읽고, 010 휴대전화로 정규화한 번호와 공백을 모두 지운 이름으로 회원별 본인 대조값(`PHONE_NAME`)을 만든다. 응답은 검사 완료 여부와 문제가 있는 원천 회원 참조·사유뿐이다. 회원별 원본 대조값은 account가 만들어 기관·확정본 버전·회원 참조에 연결하고 응답으로 주고받지 않는다.
+- 확정 명단은 기존 기관이 이전을 거부한 회원만 뺀 전원이다(Integration D-ITG-47). 지자체별 자동·동의 선택과 `migrationMode`는 없앴다. 0명이면 호출하지 않는다. 정정본은 재검사하고 이미 등록한 건은 유지한다.
+- integration은 검사 결과에 포함된 회원을 등록 전에 보류한다. 사유 대응은 `DUPLICATE` → `PHONE_DUPLICATE`, `INVALID` → `PHONE_INVALID`, `CONFLICT` → `OWNER_CONFLICT`다. 이 회원은 API-ACC-62 묶음에서 빼며 등록 결과를 임의로 기록하지 않는다.
+- 최초 검사에서 기관과 이관 번호를 해당 지역에 연결한다. 인수 0건인 범위도 API-ACC-77에서 식별한다.
+- 보관 만료 시각은 받지 않는다. account가 그 지자체의 서비스 개시 시각(EV-TNT-02 활성 적용 확정의 `appliedAt`)에 3년을 더해 정한다(D-ACC-67). 최초 요청의 응답 유실·검사 중에는 같은 본문으로 다시 요청한다. 같은 기관·확정본 버전의 재요청에는 지금 상태를 답한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `integration` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Tenant-ID | string | Y | 원래 지자체 번호 | 3자리. 본문의 범위와 대조 |
+| body | legacyOrgId | string | Y | 기존 기관 식별값 | 40자 이하 |
+| body | serviceName | string | Y | 기존 서비스명 | 100자 이하 |
+| body | closureRef | string | Y | 확정 명단 참조 번호(거부 마감일의 확정 명단 또는 종료 시점 최종 자료) | 40자 이하 |
+| body | closureConfirmedAt | string | Y | 그 명단을 확정한 시각 | ISO 8601 |
+| body | sourceVersion | string | Y | 확정본 버전 | 40자 이하 |
+| body | migrationRef | string | Y | 이관 번호 | 40자 이하 |
+| body | sourceSystemIds[] | array | Y | 이 기관의 모든 원천 시스템 식별값 | 각 40자 이하. 1개 이상 |
+| body | memberDataRef | string | Y | account만 읽는 회원 자료 참조(확정본 전체) | 200자 이하 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.checkId | string | N | 검사 번호 |
+| 200 | data.status | string | N | `DONE` 검사 완료, `CHECKING` 검사 중(같은 본문으로 다시 물음), `FAILED` 검사 실패 |
+| 200 | data.sourceVersion | string | N | 검사한 확정본 버전 |
+| 200 | data.duplicates[] | array | N | 중복·보류 대상 원천 회원. 없으면 빈 배열 |
+| 200 | data.duplicates[].sourceSystemId | string | N | 원천 시스템 식별값 |
+| 200 | data.duplicates[].legacyMemberId | string | N | 기존 회원번호 |
+| 200 | data.duplicates[].issueSeq | string | Y | 발급 차수. 요청에서 생략했으면 null |
+| 200 | data.duplicates[].reason | string | N | `DUPLICATE` 기관 안 전화번호 중복, `INVALID` 전화번호 누락·형식 오류(010이 아닌 번호 포함), `CONFLICT` 원본 소유자 충돌 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_MIGRATION_SCOPE_MISMATCH | 요청 지역·기관과 확정본의 공통 범위가 다름. 묶음 전체 거절 | F-ACC-29 E2 |
+| 409 | ACC_TENANT_ENDED | 그 지자체의 운영 종료를 반영함. 새 검사·등록을 받지 않음 | F-ACC-29 P2 |
+| 503 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 자료를 잠시 읽을 수 없거나 이관 조건을 확인할 수 없음 | F-ACC-29 E6 |
+
+```http
+POST /internal/account/migrations/prechecks HTTP/1.1
+X-Internal-Service: integration
+X-Internal-Token: <token>
+X-Tenant-ID: 001
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632946
+Content-Type: application/json
+
+{
+  "legacyOrgId": "ORG_SEOUL_01",
+  "serviceName": "따릉이",
+  "closureRef": "CLS-2026-0001",
+  "closureConfirmedAt": "2026-12-18T00:00:00+09:00",
+  "sourceVersion": "v3",
+  "migrationRef": "MIG-001-0001",
+  "sourceSystemIds": ["SYS_A", "SYS_B"],
+  "memberDataRef": "s3://moduta-001-migration/members/v3/"
+}
+```
+
+```json
+{
+  "data": {
+    "checkId": "0193d4e7-1da0-7fa4-a501-f4c7b1632501",
+    "status": "DONE",
+    "sourceVersion": "v3",
+    "duplicates": [
+      { "sourceSystemId": "SYS_A", "legacyMemberId": "000123", "issueSeq": null, "reason": "DUPLICATE" },
+      { "sourceSystemId": "SYS_B", "legacyMemberId": "778001", "issueSeq": "2", "reason": "DUPLICATE" }
+    ]
+  }
+}
+```
+
+<a id="api-acc-62" name="api-acc-62"></a>
+
+### 3.8 API-ACC-62 이관 회원 등록
+
+- 대조 키 버전이 다르면 [버전 전환](Account_기능명세서.md#acc-key-rotation) 후 비교한다. 키·원문 확인 불가는 이름 불일치나 정정 요청 사유가 아니다. 해당 회원은 `HELD / SOURCE_UNAVAILABLE`, 묶음 전체 불가는 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 답한다. 이전에 확정한 회원 결과를 덮어쓰지 않는다.
+
+- POST `/internal/account/migrations/members` · F-ACC-29 이관 회원 일괄 등록(회원별 판정 1~6, P1, E8·E9) · R-ACC-13·14·15 · D-ACC-45·49·51·62·63·66, 공통 설계 10.4
+- 호출: 지역 integration(F-ITG-09, 재시도는 F-ITG-15 미처리 작업 점검과 자동 복구). 한 번에 최대 500명. 무응답: integration은 응답이나 회원 번호가 빠진 회원만 같은 계정 요청 번호·같은 내용으로 다시 보낸다(F-ACC-29 E5). 운영 종료가 확정되면 다시 보내지 않고 API-ACC-63으로 넘긴다.
+- `Idempotency-Key`는 고정한 전송 묶음의 키다. 묶음을 다시 짜면 새 키를 쓰되 회원별 계정 요청 번호는 그대로다. 묶음 키는 확정된 응답만 고정하고(공통 규격 3장), 보류(`HELD`)가 든 묶음은 다시 판정한다. 고정하는 것은 회원별 최초 결과(`result`)이다. 회원 번호(`userId`), 첫 로그인 대기(`isFirstLoginPending`), 등록 뒤 보류(`HELD / PHONE_INVALID`)처럼 지금 상태를 답하는 값은 같은 묶음 키로 다시 와도 저장한 응답을 돌려주지 않고 현재 기록에서 다시 계산한다. 회원 단위 중복은 계정 요청 번호와 원천 회원 참조로 막는다.
+- 회원마다 따로 판정하고, 모든 결과에 이번 계정 요청 번호와 요청에 담긴 원천 회원 참조를 그대로 돌려준다(발급 차수의 생략 여부도 유지). integration은 순서가 아니라 이 둘이 모두 맞는지로 대조한다. account가 기관 자료의 전화번호와 이름으로 본인 대조값을 만들어 판정한다. 같은 번호·같은 이름의 정상 계정이면 연결하고(`LINKED`, 그 회원에게 EV-ACC-11 `MIGRATION_LINKED`로 알리며 승인은 받지 않음), 다른 기관의 등록으로 먼저 생긴 같은 번호·같은 이름의 첫 로그인 전 계정이면 그 회원 번호로 연결하며, 같은 번호의 계정이 없으면 첫 로그인 전 계정을 만든다(`CREATED`). 같은 번호인데 이름이 다르면 연결하지 않고 `HELD / NAME_MISMATCH`로 보류하며 기존 계정의 번호를 떼지 않는다. 이름을 복사하지 않고 기존 비밀번호를 받지 않는다. 다른 계정 요청 번호라도 같은 원천 회원·소유자·내용이면 처음 결과에 연결해 같은 결과를 답한다.
+- 아래 예시의 중복은 등록 단계에서 확인된 경우다. `CHECK_MISMATCH`는 integration이 원본 정정이 필요하다고 확인할 때까지 EV-ITG-01 발송에서 제외한다.
+- 권리 자료(이용권·완료 대여 이력·마일리지)는 첫 로그인 뒤에 반영한다(D-ACC-66). `isFirstLoginPending = false`인 건은 지자체 서비스 개시 뒤 바로 보내고, `true`인 건은 [EV-ACC-12](#ev-acc-12)(안)를 받은 뒤에 보낸다. 통지를 놓친 건은 같은 요청 번호·내용으로 이 API를 다시 불러 지금의 `isFirstLoginPending` 값으로 이어 간다. 탈퇴·종료·지자체 운영 상태는 보낼 때 다시 확인한다.
+- 로그인한 회원이 번호 변경으로 첫 로그인 전 계정의 이관 건을 넘겨받으면(F-ACC-32 A3, D-ACC-72, API-ACC-82·91) 같은 요청의 재확인에 `result`는 처음 값 그대로(`CREATED` 또는 `LINKED`), `userId`는 넘겨받은 회원 번호, `isFirstLoginPending = false`로 답한다. integration은 그 건이 아직 첫 로그인 대기이면 저장한 회원 번호를 응답의 `userId`로 바꾸고 이어 간다. 닫은 계정의 회원 번호는 응답에 담지 않는다.
+- 등록한 첫 로그인 전 계정의 번호가 다른 사람의 인증으로 떼이면(F-ACC-29 E9) 같은 요청의 재확인에 `HELD / PHONE_INVALID`로 답한다. 원본 정정 뒤의 요청(`previousRequestId`)은 새 계정을 만들지 않고 같은 계정에 새 번호와 본인 대조값을 등록한 뒤 처음 요청 번호(`firstRequestId`)와 함께 처음 결과(`CREATED` 또는 `LINKED`)를 그대로 답한다.
+- 생성·연결과 함께 원천 지역과 계정 요청 번호를 저장해 둔다. 탈퇴가 확정되면 이 기록으로 [EV-ACC-04](#ev-acc-04)의 지역별 통지를 만든다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `integration` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Tenant-ID | string | Y | 원래 지자체 번호 | 3자리 |
+| header | Idempotency-Key | string | Y | 전송 묶음 키 | 80자 이하 |
+| body | legacyOrgId | string | Y | 기존 기관 식별값 | 사전 검사와 같아야 함 |
+| body | serviceName | string | Y | 기존 서비스명 | 100자 이하 |
+| body | closureRef | string | Y | 확정 명단 참조 번호 | 사전 검사와 같아야 함 |
+| body | closureConfirmedAt | string | Y | 그 명단을 확정한 시각 | ISO 8601 |
+| body | sourceVersion | string | Y | 검사한 확정본 버전 | 검사 완료한 버전 |
+| body | migrationRef | string | Y | 이관 번호 | 40자 이하 |
+| body | members[] | array | Y | 등록할 회원 | 1~500명 |
+| body | members[].accountRequestId | string | Y | 계정 요청 번호 | 40자 이하. integration 발급 |
+| body | members[].previousRequestId | string | N | 원본 정정 뒤 재개할 때 참조하는 기존 계정 요청 번호 | 기존 요청이 있고 미등록이 확인된 건, 또는 등록 뒤 `PHONE_INVALID`로 보류된 건(E9). 사전 검사에서만 보류된 회원은 생략 |
+| body | members[].sourceSystemId | string | Y | 원천 시스템 식별값 | 40자 이하 |
+| body | members[].legacyMemberId | string | Y | 기존 회원번호 | 앞자리 0 보존 |
+| body | members[].issueSeq | string | N | 발급 차수 | 원천이 회원번호를 재사용하지 않는다고 보장할 때만 생략 |
+| body | members[].memberDataRef | string | Y | account만 읽는 그 회원의 자료 참조 | 같은 지역·기관·확정본 버전의 그 회원이어야 함 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.members[].accountRequestId | string | N | 요청의 계정 요청 번호 그대로 |
+| 200 | data.members[].sourceSystemId | string | N | 요청의 값 그대로 |
+| 200 | data.members[].legacyMemberId | string | N | 요청의 값 그대로 |
+| 200 | data.members[].issueSeq | string | Y | 요청의 값 그대로. 생략했으면 null |
+| 200 | data.members[].result | string | N | `CREATED` 생성, `LINKED` 연결, `HELD` 보류, `REJECTED` 거절, `CLOSED` 종료(탈퇴 확정·종료 요청·보관 만료로 닫힌 건) |
+| 200 | data.members[].userId | string | Y | 모두타 회원 번호. `CREATED`, `LINKED`일 때만. 번호 변경으로 소유 회원을 옮긴 건은 지금의 소유 회원(처음 응답과 다를 수 있음, D-ACC-72) |
+| 200 | data.members[].isFirstLoginPending | boolean | Y | 첫 로그인 대기 여부(안). `CREATED`, `LINKED`일 때만. 연결한 계정이 아직 첫 로그인 전이면 true, 정상 계정이면 false. 다시 물으면 지금 값 |
+| 200 | data.members[].reason | string | Y | 보류·거절·종료 사유(아래 표) |
+| 200 | data.members[].firstRequestId | string | Y | 같은 원천 회원의 처음 결과를 만든 계정 요청 번호. 이번 번호와 다를 때만 |
+
+| `result` | `reason` | 뜻 | 예외 흐름 |
+|---|---|---|---|
+| REJECTED | PHONE_INVALID | 전화번호 누락·형식 오류·길이 초과. 정정 근거 확인 뒤 새 계정 요청 번호로 재개 | F-ACC-29 E1 |
+| HELD | SOURCE_UNCLEAR | 원천 시스템 식별값이나 필수 발급 차수가 불명확 | F-ACC-29 E2 |
+| HELD | DATA_REF_MISMATCH | 회원 자료 참조의 범위가 다름 | F-ACC-29 E2 |
+| HELD | CHECK_MISMATCH | 사전 검사 때의 대조값과 다름. 정정 필요 여부 확인 전 알림 제외 | F-ACC-29 E2 |
+| HELD | REQUEST_CHANGED | 같은 계정 요청 번호의 내용이 바뀜. 이미 등록한 계정은 바꾸지 않음 | F-ACC-29 E2 |
+| HELD | OWNER_CONFLICT | 원본 소유자 충돌 | F-ACC-29 E2 |
+| HELD | NAME_MISMATCH | 같은 전화번호의 계정이 있는데 이름이 다름. 계정을 만들지 않고 기존 계정의 번호도 떼지 않음. 지자체 관리자가 기존 기관에 확인 | F-ACC-29 E8 |
+| HELD | PHONE_INVALID | 등록한 첫 로그인 전 계정의 번호가 다른 사람의 인증으로 떼임. 같은 계정의 모든 REGISTERED 건(CREATED·LINKED)을 함께 보류하고 회원 번호와 최초 결과는 유지. 보류로 바뀔 때 EV-ACC-13(안)으로도 알림. 원본 정정 뒤 새 계정 요청 번호로 재개 | F-ACC-29 E9 |
+| HELD | PHONE_DUPLICATE | 기관 안 전화번호 중복 | F-ACC-29 E2 |
+| HELD | JOINING | 같은 전화번호가 가입 처리 중. 가입이 끝나면 같은 번호·내용의 재요청에서 다시 판정 | F-ACC-29 E3 |
+| HELD | WITHDRAWING | 탈퇴 처리 중. 원복되면 재개, 확정되면 `CLOSED` | F-ACC-29 E4 |
+| HELD | SOURCE_UNAVAILABLE | 자료를 읽거나 해당 회원의 대조 키를 검증할 수 없음 | F-ACC-29 E6 |
+| CLOSED | WITHDRAWN | 탈퇴 확정으로 닫힘. 늦게 온 요청에도 새로 만들거나 연결하지 않음 | F-ACC-29 E4 |
+| CLOSED | ORG_EXCLUDED | 등록한 뒤 기존 서비스 종료 전에 거부·철회·탈퇴해 종료 요청(API-ACC-93)으로 닫힘 | F-ACC-29 A1 |
+| CLOSED | MIGRATION_CLOSED | 보관 만료(지자체 서비스 개시 뒤 3년)나 지자체 운영 종료(D-ACC-73) 등으로 이관을 닫음 | F-ACC-29 E6 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_PRECHECK_REQUIRED | 그 기관·확정본 버전의 사전 검사가 끝나지 않았거나 버전이 다름 | F-ACC-29 0. 사전 검사 |
+| 409 | ACC_MIGRATION_SCOPE_MISMATCH | 요청 지역·기관과 확정본의 공통 범위가 다름. 묶음 전체 거절 | F-ACC-29 E2 |
+| 400 | ACC_BATCH_LIMIT_EXCEEDED | 한 번에 500명 초과 | 입력 검증 |
+| 409 | ACC_KEY_CONFLICT | 같은 묶음 키에 다른 본문 | 공통 규격 3장 |
+| 409 | ACC_TENANT_ENDED | 그 지자체의 운영 종료를 반영함. 등록을 실행하지 않음 | F-ACC-29 P2 |
+| 503 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 묶음 전체의 자료 또는 대조 키를 확인할 수 없음 | F-ACC-29 E6 |
+
+```http
+POST /internal/account/migrations/members HTTP/1.1
+X-Internal-Service: integration
+X-Internal-Token: <token>
+X-Tenant-ID: 001
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632947
+Idempotency-Key: MIG-001-0001:batch-0001
+Content-Type: application/json
+
+{
+  "legacyOrgId": "ORG_SEOUL_01",
+  "serviceName": "따릉이",
+  "closureRef": "CLS-2026-0001",
+  "closureConfirmedAt": "2026-12-18T00:00:00+09:00",
+  "sourceVersion": "v3",
+  "migrationRef": "MIG-001-0001",
+  "members": [
+    {
+      "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632601",
+      "sourceSystemId": "SYS_A",
+      "legacyMemberId": "000124",
+      "memberDataRef": "s3://moduta-001-migration/members/v3/SYS_A/000124"
+    },
+    {
+      "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632602",
+      "sourceSystemId": "SYS_A",
+      "legacyMemberId": "000123",
+      "memberDataRef": "s3://moduta-001-migration/members/v3/SYS_A/000123"
+    }
+  ]
+}
+```
+
+```json
+{
+  "data": {
+    "members": [
+      {
+        "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632601",
+        "sourceSystemId": "SYS_A",
+        "legacyMemberId": "000124",
+        "issueSeq": null,
+        "result": "CREATED",
+        "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
+        "isFirstLoginPending": true,
+        "reason": null,
+        "firstRequestId": null
+      },
+      {
+        "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632602",
+        "sourceSystemId": "SYS_A",
+        "legacyMemberId": "000123",
+        "issueSeq": null,
+        "result": "HELD",
+        "userId": null,
+        "isFirstLoginPending": null,
+        "reason": "PHONE_DUPLICATE",
+        "firstRequestId": null
+      }
+    ]
+  }
+}
+```
+
+<a id="api-acc-63" name="api-acc-63"></a>
+
+### 3.9 API-ACC-63 미확정 계정 등록 인수
+
+- POST `/internal/account/migrations/handovers` · F-ACC-29 이관 회원 일괄 등록(P2 운영 종료 후 중앙 인수) · D-ACC-49, 공통 설계 10.4
+- 호출: 지역 integration(Integration F-ITG-11 철거 전 결과 확인). 운영 종료가 확정된 뒤, 이미 보냈지만 결과를 확인하지 못한 계정 등록 건의 근거만 넘긴다. 전화번호·원문·상세 응답은 받지 않는다. 무응답·증빙 누락·충돌·알 수 없는 결과는 인수 미확인으로 남기고 integration이 같은 본문으로 다시 보낸다. 계정 요청 번호 유일 제약이라 다시 받아도 같은 답이다.
+- account는 원래 지자체·기관의 이관 기록에서 계정 요청 번호에 연결해 둔 원천 회원 참조를 대조해 저장된 처음 결과와 종료 여부만 답한다. 새 계정 생성·연결·후속 전송을 하지 않는다. 기록이 없거나 불명·처리 중·참조 불일치면 미확정으로 받아 중앙에서 추적한다. 이용권·대여·마일리지의 저장 결과 조회와는 별개다.
+- 요청당 1~100건, 미확정 사유 3종과 저장 결과 6종을 사용한다(D-ACC-49). 요청 번호별로 `isTakenOver=true`와 `handoverRef`·`receivedAt`을 함께 확인한다. `storedResult=NONE`이어도 인수는 완료될 수 있다. 계정 등록 성공이나 이관 완료를 뜻하지 않는다. 동일 요청 재전송에는 최초 인수 증빙과 당시 저장 결과를 반환한다.
+- tenant의 검증은 [API-ACC-77](#api-acc-77), 미완료 회원 안내는 [API-ACC-78](#api-acc-78)로 분리한다. API-ACC-21의 개인 안내는 최신 명단 미검증·기한 도달·철회·탈퇴 확정 시 앱에 남은 안내까지 숨긴다. 철거·재전송으로 연장하지 않는다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `integration` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Tenant-ID | string | Y | 원래 지자체 번호 | 3자리 |
+| body | legacyOrgId | string | Y | 기존 기관 식별값 | 40자 이하 |
+| body | migrationRef | string | Y | 이관 번호 | 40자 이하 |
+| body | items[] | array | Y | 인계할 미확정 건 | 1~100개 |
+| body | items[].accountRequestId | string | Y | 계정 요청 번호 | 40자 이하 |
+| body | items[].lastCheckedAt | string | Y | 마지막 확인 시각 | ISO 8601 |
+| body | items[].unresolvedReason | string | Y | 미확정 사유 | `NO_RESPONSE` 응답 유실, `HELD` 보류 중 종료, `REF_MISMATCH` 참조 불일치 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.items[].accountRequestId | string | N | 계정 요청 번호 |
+| 200 | data.items[].isTakenOver | boolean | N | 중앙이 인수했는지 |
+| 200 | data.items[].storedResult | string | N | 저장된 처음 결과. `CREATED`, `LINKED`, `HELD`, `REJECTED`, `CLOSED`, `NONE`(기록 없음. 미확정으로 인수) |
+| 200 | data.items[].handoverRef | string | Y | 인수 기록 번호(40자 이하). 인수 시 필수, 미인수 시 null |
+| 200 | data.items[].receivedAt | string | Y | 인수 시각. 인수 시 필수, 미인수 시 null |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_BATCH_LIMIT_EXCEEDED | 인계 대상 100건 초과 | F-ACC-29 P2 |
+| 409 | ACC_TENANT_NOT_ENDED | 그 지자체의 운영 종료가 반영되지 않음. 운영 중에는 API-ACC-62의 재요청을 씀 | F-ACC-29 P2 |
+| 409 | ACC_MIGRATION_SCOPE_MISMATCH | 지자체·기관·이관 번호가 이관 기록과 다름 | F-ACC-29 P2 |
+
+```http
+POST /internal/account/migrations/handovers HTTP/1.1
+X-Internal-Service: integration
+X-Internal-Token: <token>
+X-Tenant-ID: 001
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632948
+Content-Type: application/json
+
+{
+  "legacyOrgId": "ORG_SEOUL_01",
+  "migrationRef": "MIG-001-0001",
+  "items": [
+    { "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632603", "lastCheckedAt": "2027-03-01T09:00:00+09:00", "unresolvedReason": "NO_RESPONSE" }
+  ]
+}
+```
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632603",
+        "isTakenOver": true,
+        "storedResult": "NONE",
+        "handoverRef": "0193d4e7-1da0-7fa4-a501-f4c7b1632611",
+        "receivedAt": "2027-03-01T09:00:02+09:00"
+      }
+    ]
+  }
+}
+```
+
+<a id="api-acc-64" name="api-acc-64"></a>
+
+### 3.10 API-ACC-64 청구 담당자 상태 목록
+
+- GET `/internal/account/billing-operators` · 기능명세서 0.6 '청구 담당자 상태 목록 제공'(F-ACC-11 관리자 계정 발급·F-ACC-13 관리자 계정 변경의 상태 대조용. 기능 번호 없음) · 공통 설계 10.1
+- 호출: billing(Billing F-BIL-21 미결 결제·환불 상태 확인의 하루 한 번 대조). 무응답: billing은 사본을 지우지 않고, 확인하지 못한 계정의 수동 처리를 막은 채 다음 대조에서 다시 부른다.
+- 모든 청구 운영 담당자 계정의 번호·상태·계정 상태 버전을 준다. [EV-ACC-08](#ev-acc-08)을 놓친 경우의 복구용이다. 받는 쪽은 계정마다 더 큰 버전만 반영한다. 중지 처리 중이 없는 역할이라 상태는 두 값뿐이다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `billing` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
+| query | size | integer | N | 쪽 크기 | 기본 100, 최대 1,000(안) |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data[].accountId | string | N | 청구 담당 계정 번호 |
+| 200 | data[].status | string | N | `ACTIVE` 사용, `STOPPED` 중지 |
+| 200 | data[].stateVersion | integer | N | 계정 상태 버전 |
+| 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
+| 200 | page.size | integer | N | 쪽 크기 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 403 | ACC_CALLER_NOT_ALLOWED | 허용되지 않은 서비스의 호출 | 공통 예외 |
+
+```http
+GET /internal/account/billing-operators?size=100 HTTP/1.1
+X-Internal-Service: billing
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632949
+```
+
+```json
+{
+  "data": [
+    { "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632031", "status": "ACTIVE", "stateVersion": 3 }
+  ],
+  "page": { "nextCursor": null, "size": 100 }
+}
+```
+
+<a id="api-acc-77" name="api-acc-77"></a>
+
+### 3.11 API-ACC-77 철거 전 계정 인수 증빙 조회
+
+- GET `/internal/account/migrations/handover-proofs` · F-ACC-29 P3 · D-ACC-49·56 · tenant의 F-TNT-12 전용. [Integration 7.1](../integration/Integration_API명세서.md#itg-proof-api)의 연동 제안이다.
+- 종료 확정 번호와 원래 지자체를 확인한다. 한 시점의 자체 기록만 읽는다. 이관 범위마다 인수한 건과 최신 안내 명단 요약을 분리한다. 등록·인수나 다른 서비스 호출을 하지 않는다.
+- 인수 0건도 해당 범위에 `"0"`과 빈 배열을 준다. 이관 자체가 없는 것으로 확인된 경우에만 `scopes=[]`를 준다. 전체 범위 확인 불가·불완전한 조회·무응답은 0건으로 간주하지 않고 tenant가 경로 전환과 철거를 보류한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `tenant` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Request-ID | string | Y | 추적 번호 | UUIDv7 |
+| header | X-Tenant-ID | string | Y | 원래 지자체 | 001~999 |
+| query | endAppliedNo | integer | Y | 실제 종료 적용 번호 | 1~9007199254740991. 예정·최신 변경 번호 사용 금지 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.tenantId | string | N | 원래 지자체 |
+| 200 | data.endAppliedNo | integer | N | 실제 종료 적용 번호 |
+| 200 | data.scopes[] | array | N | 기관·이관별 한 건 |
+| 200 | data.scopes[].legacyOrgId | string | N | 기존 기관 |
+| 200 | data.scopes[].migrationRef | string | N | 이관 번호 |
+| 200 | data.scopes[].totalCount | string | N | 인수한 고유 번호 수(10진 문자열) |
+| 200 | data.scopes[].items[] | array | N | 인수 증빙 전체 |
+| 200 | data.scopes[].items[].accountRequestId | string | N | 계정 요청 번호 |
+| 200 | data.scopes[].items[].isTakenOver | boolean | N | 인수 확인. 통과 조건은 true |
+| 200 | data.scopes[].items[].handoverRef | string | N | 인수 참조 번호 |
+| 200 | data.scopes[].items[].receivedAt | string | N | 인수 시각(ISO 8601) |
+| 200 | data.scopes[].items[].storedResult | string | N | API-ACC-63 인수 당시 고정한 CREATED·LINKED·HELD·REJECTED·CLOSED·NONE 중 하나. NONE도 인수 가능하며 등록 성공 집계에서 제외 |
+| 200 | data.scopes[].guidance | object | Y | 최신 명단 요약. 미수신은 null로 검증 보류 |
+| 200 | data.scopes[].guidance.listVersion | integer | N | 최신 명단 버전 |
+| 200 | data.scopes[].guidance.totalCount | string | N | 안내 명단의 전체 고유 건수(10진 문자열) |
+| 200 | data.scopes[].guidance.isVerified | boolean | N | 최신 버전 전체 검증 완료 여부. 충돌·검증 대기 시 false |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_TENANT_NOT_ENDED | 운영 종료 미반영 | F-ACC-29 E7 |
+| 409 | ACC_MIGRATION_SCOPE_MISMATCH | 종료 번호·지역·이관 범위 불명 또는 불일치 | F-ACC-29 E7 |
+
+```http
+GET /internal/account/migrations/handover-proofs?endAppliedNo=17 HTTP/1.1
+X-Internal-Service: tenant
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632976
+X-Tenant-ID: 001
+```
+
+```json
+{
+  "data": {
+    "tenantId": "001", "endAppliedNo": 17,
+    "scopes": [{
+      "legacyOrgId": "ORG1", "migrationRef": "M1", "totalCount": "1",
+      "items": [{"accountRequestId": "A", "isTakenOver": true, "handoverRef": "H1", "receivedAt": "2027-03-01T09:00:00+09:00", "storedResult": "NONE"}],
+      "guidance": {"listVersion": 2, "totalCount": "1", "isVerified": true}
+    }]
+  }
+}
+```
+
+<a id="api-acc-78" name="api-acc-78"></a>
+
+### 3.12 API-ACC-78 미완료 회원 안내 명단 접수
+
+- POST `/internal/account/migrations/guidance-lists` · F-ACC-23 P1·E4 · D-ACC-56 · [Integration 7.1](../integration/Integration_API명세서.md#itg-notice-api) 연동 제안. 지역 integration이 자기 지역의 종료 확정 후 기관·이관별 전체 명단을 보낸다. API-ACC-63의 100건 제한은 적용하지 않는다.
+- 계정 연결이 확인됐고 이용권·대여·마일리지 중 미전송·정정 보류 등 미완료 작업이 남은 회원만 포함한다. 사전 제외까지 대조해 완료된 회원, 미연결·탈퇴 확정 회원은 제외한다. 이름·전화번호·원문을 받지 않는다. 등록·인수 결과를 변경하지 않는다.
+- 그 범위의 최신 명단 검증을 마치면 같은 범위의 이관 건 가운데 첫 로그인 전 계정이 가진 열린 건을 닫고, 계정을 잠가 같은 지자체의 다른 기관·이관을 포함한 모든 범위에 열린 건(보류 포함)이 없고 첫 로그인 전임을 다시 확인한 경우에만 파기한다(F-ACC-23 P1 5단계, D-ACC-73). 닫은 건의 계정 요청 번호는 이후 버전에서도 연결이 확인된 번호로 회신한다. 요청·응답 형식은 바뀌지 않는다.
+- 범위별로 직렬화한다. 전체 건수와 배열 길이·고유 번호 수가 일치해야 한다. 순서는 무시한다. 같은 키·버전·내용은 최초 확정 응답을 재사용한다. 3초 무응답·일시 보류는 같은 키로 다시 확인한다. 내용 변경은 더 큰 버전과 새 키로 전체 교체한다. 낮은 버전은 최신 결과에 영향을 주지 않는다. 같은 최신 버전의 다른 내용은 충돌로 남기고 더 높은 버전 검증까지 안내를 보류한다.
+- 같은 키로 다른 요청을 보내면 공통 규격에 따라 거절한다. 같은 버전의 다른 명단은 별도 키여도 충돌이다. 철거 시점에는 최신 검증 상태를 API-ACC-77에서 다시 읽는다.
+- 연결 확인이 덜 된 경우에도 받은 건수와 확인된 번호만 회신하고 `isVerified=false`로 둔다. integration은 응답 범위·버전·건수와 고유 수·번호 집합까지 원본과 비교한다. [A,B]에 [A,A]나 [A,C]는 실패다. 두 서비스가 각각 검증을 마쳐야 tenant가 통과시킨다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `integration` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Request-ID | string | Y | 추적 번호 | UUIDv7 |
+| header | X-Tenant-ID | string | Y | 원래 지자체 | 호출 지역과 일치 |
+| header | Idempotency-Key | string | Y | 명단 재시도 키 | 최대 80자. 지역별 호출자와 API 번호로 구분. 같은 범위·버전·내용으로 재사용 |
+| body | endAppliedNo | integer | Y | 실제 종료 적용 번호 | 1~9007199254740991 |
+| body | legacyOrgId | string | Y | 기존 기관 | 1~40자 |
+| body | migrationRef | string | Y | 이관 번호 | 1~40자 |
+| body | listVersion | integer | Y | 범위별 명단 버전 | 1~9007199254740991 |
+| body | totalCount | string | Y | 전체 고유 번호 수 | 음수 없는 10진 문자열 |
+| body | accountRequestIds[] | array | Y | 계정 요청 번호 | 각각 1~40자 문자열. 중복 금지. 0건도 빈 배열 필수 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.tenantId | string | N | 원래 지자체 |
+| 200 | data.endAppliedNo | integer | N | 실제 종료 적용 번호 |
+| 200 | data.legacyOrgId | string | N | 기존 기관 |
+| 200 | data.migrationRef | string | N | 이관 번호 |
+| 200 | data.listVersion | integer | N | 접수 버전 |
+| 200 | data.receivedCount | string | N | 받은 번호 수(10진 문자열) |
+| 200 | data.accountRequestIds[] | array | N | 같은 범위에서 연결 확인된 고유 번호 목록 |
+| 200 | data.isVerified | boolean | N | 명시적인 0건을 포함해 전체 일치 시에만 true |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_TENANT_NOT_ENDED | 운영 종료 미반영 | F-ACC-23 E4 |
+| 409 | ACC_MIGRATION_SCOPE_MISMATCH | 지역·종료 번호·기관·이관 불일치 | F-ACC-23 E4 |
+| 409 | ACC_GUIDANCE_CONFLICT | 중복·건수 불일치·버전 역행·동일 버전 내용 충돌 | F-ACC-23 E4 |
+
+```http
+POST /internal/account/migrations/guidance-lists HTTP/1.1
+X-Internal-Service: integration
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632977
+X-Tenant-ID: 001
+Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632978
+Content-Type: application/json
+
+{"endAppliedNo":17,"legacyOrgId":"ORG1","migrationRef":"M1","listVersion":2,"totalCount":"1","accountRequestIds":["B"]}
+```
+
+```json
+{"data":{"tenantId":"001","endAppliedNo":17,"legacyOrgId":"ORG1","migrationRef":"M1","listVersion":2,"receivedCount":"1","accountRequestIds":["B"],"isVerified":true}}
+```
+
+<a id="api-acc-93" name="api-acc-93"></a>
+
+### 3.13 API-ACC-93 이관 회원 종료 요청
+
+- POST `/internal/account/migrations/member-closures` · F-ACC-29 이관 회원 일괄 등록(A1) · R-ACC-13·14 · D-ACC-70
+- 호출: 지역 integration. 미리 등록한 회원이 기존 서비스 종료 전에 이전을 거부·철회했거나 기존 서비스를 탈퇴하면, 종료 시점 최종 자료와 등록한 명단의 차이를 등록 때와 같은 계정 요청 번호로 보낸다. 한 번에 1~100건. 무응답: 같은 본문으로 다시 보낸다. 이미 종료한 건은 같은 결과를 답한다.
+- 회원마다 따로 판정한다. 첫 로그인 전 계정이고 전체 지자체·기관·이관 범위에 다른 열린 이관 건이 없으면 계정과 그 건의 이관 기록·미완료 신청을 파기하고 비식별 종료 기록만 남긴다(`ACCOUNT_PURGED`). 정상 계정에 연결된 건, 이미 첫 로그인을 마친 계정의 건, 다른 열린 건이 남은 첫 로그인 전 계정의 건은 연결 기록만 종료하고 계정은 그대로 둔다(`LINK_CLOSED`). 보류·거절로 계정이 없는 건은 그 건만 종료한다(`REQUEST_CLOSED`).
+- 종료한 원천 회원은 다시 등록하지 않는다(API-ACC-62는 `CLOSED / ORG_EXCLUDED`). 이 API는 EV-ACC-12를 보내지 않는다. 업무 번호(계정 요청 번호)로 중복을 막으므로 `Idempotency-Key`는 받지 않는다(공통 규격 3장).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `integration` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Tenant-ID | string | Y | 원래 지자체 번호 | 3자리. 본문의 범위와 대조 |
+| body | legacyOrgId | string | Y | 기존 기관 식별값 | 등록 때와 같아야 함 |
+| body | migrationRef | string | Y | 이관 번호 | 등록 때와 같아야 함 |
+| body | members[] | array | Y | 종료할 회원 | 1~100건 |
+| body | members[].accountRequestId | string | Y | 등록 때의 계정 요청 번호 | 40자 이하. 새 번호를 만들지 않음 |
+| body | members[].sourceSystemId | string | Y | 원천 시스템 식별값 | 저장한 등록 건과 같아야 함 |
+| body | members[].legacyMemberId | string | Y | 기존 회원번호 | 저장한 등록 건과 같아야 함 |
+| body | members[].issueSeq | string | N | 발급 차수 | 등록 때 생략했으면 생략 |
+| body | members[].closeReason | string | Y | 종료 사유 | `REFUSED` 이전 거부, `REVOKED` 철회, `LEGACY_LEFT` 기존 서비스 탈퇴 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.members[].accountRequestId | string | N | 요청의 계정 요청 번호 그대로 |
+| 200 | data.members[].sourceSystemId | string | N | 요청의 값 그대로 |
+| 200 | data.members[].legacyMemberId | string | N | 요청의 값 그대로 |
+| 200 | data.members[].issueSeq | string | Y | 요청의 값 그대로. 생략했으면 null |
+| 200 | data.members[].result | string | N | `CLOSED` 종료함(이미 종료한 건 포함), `HELD` 보류, `REJECTED` 거절 |
+| 200 | data.members[].closeType | string | Y | `ACCOUNT_PURGED` 첫 로그인 전 계정까지 파기, `LINK_CLOSED` 연결 기록만 종료, `REQUEST_CLOSED` 계정 없이 건만 종료. `CLOSED`일 때만 |
+| 200 | data.members[].reason | string | Y | `HELD`면 `WITHDRAWING`(탈퇴 처리 중. 결과가 난 뒤 같은 요청으로 다시), `REJECTED`면 `REF_MISMATCH`(요청 번호와 원천 회원 참조가 저장한 건과 다름) 또는 `NOT_FOUND`(그 요청 번호의 등록 건이 없음) |
+| 200 | data.members[].closedAt | string | Y | 종료 시각. `CLOSED`일 때만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 409 | ACC_MIGRATION_SCOPE_MISMATCH | 요청 지역·기관·이관 번호가 등록한 범위와 다름. 묶음 전체 거절 | F-ACC-29 E2 |
+| 400 | ACC_BATCH_LIMIT_EXCEEDED | 한 번에 100건 초과 | 입력 검증 |
+| 409 | ACC_TENANT_ENDED | 그 지자체의 운영 종료를 반영함. 종료 요청을 실행하지 않음 | F-ACC-29 P2 |
+
+```http
+POST /internal/account/migrations/member-closures HTTP/1.1
+X-Internal-Service: integration
+X-Internal-Token: <token>
+X-Tenant-ID: 001
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632948
+Content-Type: application/json
+
+{
+  "legacyOrgId": "ORG_SEOUL_01",
+  "migrationRef": "MIG-001-0001",
+  "members": [
+    {
+      "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632601",
+      "sourceSystemId": "SYS_A",
+      "legacyMemberId": "000124",
+      "closeReason": "REVOKED"
+    }
+  ]
+}
+```
+
+```json
+{
+  "data": {
+    "members": [
+      {
+        "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632601",
+        "sourceSystemId": "SYS_A",
+        "legacyMemberId": "000124",
+        "issueSeq": null,
+        "result": "CLOSED",
+        "closeType": "ACCOUNT_PURGED",
+        "reason": null,
+        "closedAt": "2026-12-28T09:00:00+09:00"
+      }
+    ]
+  }
+}
+```
+
+<a id="api-acc-94" name="api-acc-94"></a>
+
+### 3.14 API-ACC-94 회원의 계정 요청 번호 조회 (안)
+
+- GET `/internal/account/migrations/member-requests` · F-ACC-29 이관 회원 일괄 등록(P4) · R-ACC-13·14 · D-ACC-72, Integration D-ITG-54
+- 호출: 지역 integration. [API-ITG-07](../integration/Integration_API명세서.md#api-itg-07) 본인 이관 진행 조회마다 한 번 부른다. 다른 기관에서 받은 본인 연결이 이미 있는 회원도 놓친 건이 있을 수 있어 본인 연결의 유무로 가르지 않는다. 로그인한 회원이 번호 변경으로 첫 로그인 전 계정의 이관 건을 넘겨받았는데(F-ACC-32 A3) integration이 [EV-ACC-12](#ev-acc-12)를 놓쳐 등록 건에 닫힌 회원 번호가 남은 경우를 찾기 위한 조회다. 무응답: integration은 본인 조회를 실패시키지 않고 저장된 상태로 답한 뒤 다음 조회 때 다시 부른다. 주기 작업으로 부르지 않는다.
+- 그 회원이 `X-Tenant-ID` 지자체에서 지금 소유한 열린 이관 건(등록 상태)의 계정 요청 번호만 답한다. 다른 지자체의 요청 번호, 이름·전화번호, 원천 회원 참조, 닫은 계정의 회원 번호는 담지 않는다. 없는 회원, 탈퇴한 회원, 시민이 아닌 계정, 건이 없는 회원은 구분하지 않고 빈 목록(200)이다. 종료한 건과 보류 건은 담지 않는다.
+- 읽기 전용이다. 등록·연결·이벤트 발행을 하지 않고 감사 기록도 남기지 않는다. integration은 받은 번호가 자기 등록 기록에 있고 그 건이 첫 로그인 대기일 때만 같은 계정 요청 번호·내용으로 [API-ACC-62](#api-acc-62)를 다시 확인한다. 경로와 필드 이름은 integration과 맞춘다(7장).
+- API-ITG-07을 열 때 지역 내 기존 연결이 일부 있어도 본인 기준으로 한 번 대조한다(D-ACC-72, Integration D-ITG-54). 현재 회원에 빠진 번호 중 해당 지역에 첫 로그인 대기로 저장된 건만 API-ACC-62로 재확인한다. 회원 번호·원천 참조와 현재 결과가 확인된 건만 반영한다. 목록만으로 소유자를 변경하지 않는다. 무응답 시 기존 조회 결과를 유지한다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `integration` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Request-ID | string | Y | 추적 번호 | UUIDv7 |
+| header | X-Tenant-ID | string | Y | 조회할 지자체 번호 | 3자리. 호출한 지역과 같아야 함 |
+| query | userId | string | Y | 모두타 회원 번호 | UUIDv7 36자. Gateway가 붙인 `X-User-ID` 값 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.userId | string | N | 요청의 회원 번호 그대로 |
+| 200 | data.tenantId | string | N | 요청의 지자체 번호 그대로 |
+| 200 | data.accountRequestIds[] | array | N | 그 회원이 그 지자체에서 소유한 열린 이관 건의 계정 요청 번호. 없으면 빈 배열 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | `userId` 누락·형식 오류 | 입력 수정 |
+| 403 | ACC_CALLER_NOT_ALLOWED | 호출자가 integration이 아님 | 3장 공통 |
+
+```http
+GET /internal/account/migrations/member-requests?userId=0193d4e7-1da0-7fa4-a501-f4c7b1632003 HTTP/1.1
+X-Internal-Service: integration
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632977
+X-Tenant-ID: 001
+```
+
+```json
+{
+  "data": {
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
+    "tenantId": "001",
+    "accountRequestIds": ["0193d4e7-1da0-7fa4-a501-f4c7b1632601"]
+  }
+}
+```
+
+### 3.15 호출하는 상대 API
+
+account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 재확인 스케줄(1.1)이 맡는다. 자동 확인을 마친 뒤에는 담당자의 재확인 실행([API-ACC-75](#api-acc-75))이 같은 요청 번호와 같은 값으로 같은 API를 부른다. 필드 정의는 상대 문서가 원본이다.
+
+| 제공 서비스 | 기능 번호와 이름 | 상대 문서 링크 | 쓰는 목적 | 무응답 처리 |
+|---|---|---|---|---|
+| 중앙 rental | F-RNT-27 탈퇴 잠금 | [API-RNT-51](../rental/Rent_API명세서.md#api-rnt-51) | 탈퇴 접수 때 첫 번째 잠금 확인(API-ACC-26, F-ACC-26). `userId`, `withdrawalRequestId`, 접수 시각을 `requestedAt`으로 보냄. `Idempotency-Key`는 billing과 같은 `{회원 번호}:{탈퇴 요청 번호}`. `result = REJECTED`면 `isFinal` 값과 관계없이 이 탈퇴 요청을 거절로 끝내고 `rejectCode`를 사유 범주로 옮김. `ALREADY_RELEASED`는 이미 원복한 요청의 늦은 호출이라 시민에게 보이지 않음 | 탈퇴 처리 중 유지(S3 E2). F-ACC-26이 같은 탈퇴 요청 번호로 다시 확인 |
+| billing | F-BIL-13 회원 탈퇴 전 청구 확인 | [API-BIL-23](../billing/Billing_API명세서.md#api-bil-23) | rental이 잠근 뒤 두 번째 잠금 확인. `userId`, `withdrawalRequestId`, 접수 시각을 `acceptedAt`으로 보냄. `Idempotency-Key`는 `{회원 번호}:{탈퇴 요청 번호}`. `LOCKED`면 확정, `BLOCKED`면 `blocks[].reason`을 사유 범주로 옮겨 원복. `NOT_LOCKED`(취소·확정·교체된 요청)는 account 원본과 다르면 미확정으로 두고 수동 확인 대상(안) | billing이 잠갔을 수 있으므로 같은 번호로 다시 확인. 원복하면 EV-ACC-03으로 해제 |
+| 지역 field-ops | F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 | [API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35) | 기사 중지 전 잠금 확인(API-ACC-40, F-ACC-25). 경로의 `driverId`, `X-Tenant-ID`, `stopRequestId`, `requestType = LOCK_CHECK`. `LOCKED`면 확정, `REJECTED`면 원복하고 응답의 `rejectCode`(`ON_DUTY`·`LOADED`·`OTHER_LOCK`)를 그대로 `rejectReason`에 옮김(`loadCount`는 `LOADED`일 때만 함께 저장하고 `activeSessionCount`로 사유를 유도하지 않음), `RELEASED`는 이미 재개로 풀린 요청이라 결과를 바꾸지 않음. 404 `FOP_DRIVER_NOT_FOUND`·409 `FOP_STOP_REQUEST_CONFLICT`는 미확정으로 두고 수동 확인 대상 | 중지 처리 중 유지, 승인된 잠금을 풀지 않음(S5 E1). F-ACC-25가 같은 중지 요청 번호로 다시 확인 |
+| policy | F-POL-09 가입 필수 동의 기록 | [API-POL-16](../policy/Policy_API명세서.md#api-pol-16) `POST /internal/policy/signup-consents` | 가입 확정(API-ACC-04·07), 이관 첫 로그인 동의(API-ACC-18), F-ACC-24의 미확정 결과 재확인. 본문은 policy의 이름으로 보냄: `flowType`, `flowId`, `presentationId`, `signupRequestId`, `accountId`(account의 회원 번호 `userId`), `choices[]{versionId,itemCode,isAgreed}`. `Idempotency-Key` 없음(`signupRequestId` 유일). 200 `status = RECORDED`면 승인. 409 `POL_PRESENTATION_EXPIRED`·`POL_PRESENTATION_MISMATCH`·`POL_REQUIRED_NOT_AGREED`는 최종 거절(`ACC_CONSENT_REJECTED`, EV-ACC-01 발행), `POL_CONSENT_INPUT_CONFLICT`는 `ACC_CONSENT_INPUT_CONFLICT`. `POL_CONSENT_CLEARED`(이미 정리한 신청)와 `POL_MEMBER_WITHDRAWN`(탈퇴 확정 회원)은 그 신청을 끝내고 `ACC_CONSENT_REJECTED`로 답하며 EV-ACC-01은 다시 보내지 않음 | 3초. 무응답과 503 `POL_CONSENT_UNCONFIRMED`는 승인·거절을 추정하지 않고 가입 처리 중 유지. 같은 본문으로 다시 확인(S1 E1) |
+| tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` | 지자체 GENERAL·배송기사의 새 발급·재개·교체·재발급·정보 수정 저장 직전에 `flags.isAccountManageAllowed`를 한 번 확인(API-ACC-27·31·32·33·37·38·39). 거짓이면 `ACC_TENANT_NOT_MANAGEABLE`. F-ACC-23의 준비 확인 대기(`operationStatus`가 `REGISTERED`가 아니면 준비 전환 확인)·종료 처리 복구(`operationStatus = ENDED`, `endedAt`)와 하루 한 번 사본 대조(`latestChangeNo`, `appliedNo`를 `tenant_followup`의 값과 각각 비교해 더 클 때만 반영). 번호 증가와 무관하게 개시 시각이 비어 있을 때만 `firstActivatedAt`으로 채운다(D-TNT-55). `reservationNo` 조회 인자는 쓰지 않음. 404 `TNT_TENANT_NOT_FOUND`는 `ACC_TENANT_NOT_MANAGEABLE`로 거절 | 무응답·503 `TNT_SOURCE_UNAVAILABLE`이면 변경 API는 저장하지 않고 503 `ACC_TENANT_CHECK_UNAVAILABLE`. F-ACC-23은 기존 제한과 미완료 기록 유지 |
+| 카카오·네이버(외부) | 인가 코드 교환, 식별자 조회 | 각 제공자 문서 | API-ACC-06·23·25·88 | 503 `ACC_SOCIAL_PROVIDER_UNAVAILABLE`. 처음부터 다시 |
+| Octomo(외부) | 발신 번호·문자 확인 | POST /public/message/exists | 03·17·81. 번호와 임의 본문을 서버에서만 대조 | exists=false는 대기. 429·장애면 간격을 두고 기한 내 재확인, 인증 성공 처리 금지 |
+
+가입 화면과 이관 첫 로그인 화면은 account가 준 `flowId`로 Policy F-POL-04 가입 필수 동의 대상 확인([API-POL-04](../policy/Policy_API명세서.md#api-pol-04) `POST /policy/signup-presentations`, `flowType`·`flowId`)을 직접 부른다. account는 이 API를 부르지 않는다. Tenant F-TNT-15 지자체 기본 정보 목록 조회([API-TNT-30](../tenant/Tenant_API명세서.md#api-tnt-30))도 부르지 않는다. 대조할 지자체는 계정 발급 이력의 번호로 찾는다.
+
+탈퇴 시 mileage는 부르지 않는다(D-ACC-33). mileage는 EV-ACC-04를 받을 때 그때까지 저장한 이관분까지 함께 소멸시키고, 확정을 반영한 뒤의 이관은 거절한다(Mileage D-MIL-36). 앱이 탈퇴 전에 보여 주는 잔여 자산은 앱이 billing·mileage에 직접 묻는다.
+
+## 4. 보내는 이벤트
+
+토픽은 공통 규격 4.1의 `central.account.{이벤트}`다. 봉투는 `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `tenantId`, `payload`이고 업무 변경과 같은 트랜잭션의 `outbox_event`로 남긴다. 지역 서비스(지역 rental, field-ops, integration)는 자기 지역으로 제한된 메시지만 처리한다. EV-ACC-04와 EV-ACC-12·13은 자기 지역 외 구독·재처리 권한을 차단한다(인프라 설정 제안). 같은 결과를 다시 보낼 때는 처음의 값 그대로 보낸다.
+
+<a id="ev-acc-01" name="ev-acc-01"></a>
+
+### 4.1 EV-ACC-01 가입 동의 정리 요청
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.signup-consent-cleanup-requested` | signupRequestId | 1 | 가입 신청이 최종 거절됐을 때(S1 E2, F-ACC-30 E6), 10분 넘은 가입 처리 중 계정을 정리할 때(F-ACC-01 A1, F-ACC-02 A1-2), F-ACC-24 미완료 가입·만료 자료 정리. 신청마다 한 번 | policy(F-POL-12 미완료 가입 동의 정리) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| userId | string | Y | 회원 번호. policy의 API-POL-16에서는 `accountId`로 보낸 값 |
+| signupRequestId | string | Y | 가입 요청 번호 |
+| flowType | string | Y | 절차 유형. `PHONE`, `SOCIAL`, `FIRST_LOGIN` |
+| reason | string | Y | `REJECTED` 최종 거절, `STALE` 10분 넘은 미완료 신청 정리, `CLEANUP` 정각 정리 |
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632811",
+  "eventType": "EV-ACC-01",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T11:00:00+09:00",
+  "tenantId": null,
+  "payload": {
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632004",
+    "signupRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632104",
+    "flowType": "PHONE",
+    "reason": "CLEANUP"
+  }
+}
+```
+
+<a id="ev-acc-02" name="ev-acc-02"></a>
+
+### 4.2 EV-ACC-02 세션 종료
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.session-ended` | accountId | 1 | 시민·배송기사의 세션을 실제로 끝냈을 때. 끝낸 세션마다 한 번. 자연 만료에는 보내지 않음(받는 쪽이 절대 만료 시각으로 판단) | notification(F-NTF-04 계정 이벤트에 따른 푸시 등록 정리) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| accountId | string | Y | 계정 번호 |
+| roleCode | string | Y | `CITIZEN`, `DRIVER`. 관리자 세션은 보내지 않음 |
+| sessionId | string | Y | 종료된 세션 번호 |
+| endedAt | string | Y | 종료 시각 |
+| reason | string | Y | `NEW_LOGIN` 새 로그인(F-ACC-02·03), `LOGOUT`(F-ACC-05), `TOKEN_REUSED` 재사용 탐지(F-ACC-04 E2), `PASSWORD_RESET`(F-ACC-06), `FIRST_CHANGE` 최초 변경 뒤 제한 세션 종료(F-ACC-07 A1), `REISSUE` 임시 비밀번호 재발급(F-ACC-16), `STOP_CONFIRMED` 기사 중지 확정(F-ACC-17·25), `WITHDRAWAL_CONFIRMED` 탈퇴 확정(F-ACC-09·26), `TENANT_ENDED` 운영 종료(F-ACC-23) |
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632812",
+  "eventType": "EV-ACC-02",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T12:00:00+09:00",
+  "tenantId": null,
+  "payload": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+    "roleCode": "CITIZEN",
+    "sessionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632202",
+    "endedAt": "2026-12-19T12:00:00+09:00",
+    "reason": "LOGOUT"
+  }
+}
+```
+
+<a id="ev-acc-03" name="ev-acc-03"></a>
+
+### 4.3 EV-ACC-03 탈퇴 취소
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.withdrawal-canceled` | userId | 1 | 탈퇴가 최종 거절돼 정상으로 되돌렸을 때(F-ACC-09 A2, F-ACC-26 3단계). F-ACC-26 4단계가 누락 복구로 같은 값을 다시 보냄 | 중앙 rental(F-RNT-27 탈퇴 잠금 해제), billing(F-BIL-20 회원 탈퇴 취소와 확정), 지역 integration(탈퇴 처리 중으로 거절됐던 미저장 이용권만 다시 요청) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| userId | string | Y | 회원 번호 |
+| withdrawalRequestId | string | Y | 탈퇴 요청 번호. 받는 쪽은 자기가 기록한 번호와 같을 때만 해제 |
+
+취소 시각은 봉투의 `occurredAt`이다. 다시 보낼 때는 새 `eventId`에 같은 payload를 쓰고, 받는 쪽은 회원 번호와 탈퇴 요청 번호로 한 번만 처리한다(D-ACC-38).
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632813",
+  "eventType": "EV-ACC-03",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T18:00:03+09:00",
+  "tenantId": null,
+  "payload": {
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+    "withdrawalRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701"
+  }
+}
+```
+
+<a id="ev-acc-04" name="ev-acc-04"></a>
+
+### 4.4 EV-ACC-04 탈퇴 확정
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.withdrawal-confirmed` | userId | 1 | 두 잠금이 승인돼 계정을 `WITHDRAWN`으로 바꿨을 때(F-ACC-09 5단계, F-ACC-26 3단계). F-ACC-26 4단계와 API-ACC-54가 같은 값으로 다시 보냄 | 중앙 rental·지역 rental(F-RNT-27 탈퇴 잠금, F-RNT-34), billing(F-BIL-20), mileage(F-MIL-09 회원 탈퇴 마일리지 소멸), notification(F-NTF-04), policy(F-POL-15 탈퇴 회원 이력 정리와 만료 파기) |
+| `central.account.withdrawal-confirmed-region` | userId | 1 | 위와 같은 때. 그 회원의 이관 기록이 있는 지자체마다 한 건. 봉투의 `tenantId`가 그 지자체 | 그 지자체의 지역 integration(미처리 이관 건 종료와 임시 자료 파기) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| userId | string | Y | 회원 번호 |
+| withdrawalRequestId | string | Y | 탈퇴 요청 번호 |
+| confirmedAt | string | Y | 탈퇴 확정 시각. 계정이 `WITHDRAWN`이 된 시각이고 다시 보내도 처음 값 |
+| accountRequestIds[] | array | N | 지역 토픽에서는 필수. 공통 토픽에서는 제외. 그 지자체의 계정 요청 번호 목록. 등록 응답을 받지 못한 건도 포함. 다른 지자체의 번호는 넣지 않음 |
+
+- 공통 토픽에는 이관 정보를 넣지 않는다. 지역 integration은 지역 토픽만 읽고, 회원 번호를 받기 전이어도 계정 요청 번호로 미처리 건을 닫는다. 중복 통지는 같은 탈퇴 요청으로 한 번만 처리하고, 늦게 온 등록 응답으로 닫힌 건을 다시 열지 않는다(D-ACC-51, 공통 설계 10.4). 지역 integration은 자기 지자체의 통지만 읽을 수 있다. 접근 제어 구현 방식은 인프라팀과 협의한다(7장).
+- account는 개인정보를 파기하기 전에 지역별 계정 요청 번호를 탈퇴 요청에 묶어 둔다. 이관 기록이 없는 회원은 지역 토픽에 보내지 않는다.
+- mileage는 이 이벤트를 반영할 때 그때까지 저장한 이관분까지 소멸시킨다. account는 이관 보류를 묻지 않는다(D-ACC-45, Mileage D-MIL-36).
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632801",
+  "eventType": "EV-ACC-04",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T18:00:04+09:00",
+  "tenantId": null,
+  "payload": {
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+    "withdrawalRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+    "confirmedAt": "2026-12-19T18:00:04+09:00"
+  }
+}
+```
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632802",
+  "eventType": "EV-ACC-04",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T18:00:04+09:00",
+  "tenantId": "001",
+  "payload": {
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+    "withdrawalRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+    "confirmedAt": "2026-12-19T18:00:04+09:00",
+    "accountRequestIds": ["0193d4e7-1da0-7fa4-a501-f4c7b1632601"]
+  }
+}
+```
+
+<a id="ev-acc-05" name="ev-acc-05"></a>
+
+### 4.5 EV-ACC-05 배송기사 계정 상태 변경
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.driver-status-changed` | driverId | 1 | 계정 변경 버전이 오를 때마다. 발급(F-ACC-14), 정보 수정·재개(F-ACC-16), 중지 접수·확정·거절 원복(F-ACC-17·25), 운영 종료 중지(F-ACC-23). 봉투의 `tenantId`는 소속 지자체 | 그 지자체의 지역 field-ops(F-FOP-11 사본 반영, F-FOP-10 기사 재개 반영) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| driverId | string | Y | 기사 계정 번호 |
+| tenantId | string | Y | 소속 지자체 번호 |
+| name | string | Y | 이름 |
+| phone | string | Y | 연락처. field-ops는 저장하지 않음 |
+| accountStatus | string | Y | `ACTIVE`, `STOPPING`, `STOPPED` |
+| stopRequestId | string | N | 지금 걸린 중지 요청 번호. `STOPPING`이거나 관리자 중지일 때. 그 밖은 null |
+| lastResumedStopRequestId | string | N | 마지막으로 재개한 중지 요청 번호. 재개한 적이 없으면 null |
+| accountVersion | integer | Y | 계정 변경 버전. 받는 쪽은 사본보다 큰 것만 반영 |
+
+field-ops는 `lastResumedStopRequestId`가 저장한 잠금 번호와 같을 때만 업무 시작·배정 제한을 푼다. `accountStatus`가 `ACTIVE`라는 것만으로는 풀지 않는다. 놓친 이벤트는 API-ACC-59·60의 하루 한 번 대조로 채운다.
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632814",
+  "eventType": "EV-ACC-05",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T16:40:00+09:00",
+  "tenantId": "001",
+  "payload": {
+    "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "tenantId": "001",
+    "name": "최기사",
+    "phone": "01087654321",
+    "accountStatus": "ACTIVE",
+    "stopRequestId": null,
+    "lastResumedStopRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632401",
+    "accountVersion": 6
+  }
+}
+```
+
+<a id="ev-acc-06" name="ev-acc-06"></a>
+
+### 4.6 EV-ACC-06 감사 기록
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.audit-recorded` | auditId | 1 | 로그인·로그아웃·재사용 탐지, 번호 변경·계정 복구·복구 코드 재발급, 비밀번호 변경·재설정, 가입·첫 로그인 전환, 탈퇴 접수·확정·원복, 계정 발급·중지·재개·교체·재발급, 이용자 최소 정보 조회, 수동 운영, 이관 등록. 변경마다 한 번 | 인프라 통합 수집처 |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| auditId | string | Y | 감사 기록 번호. `audit_receipt`로 발행과 저장 결과를 하루 한 번 대조(제안) |
+| action | string | Y | 행위 코드. `LOGIN`, `LOGOUT`, `TOKEN_REUSE_DETECTED`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `SIGNUP_COMPLETED`, `FIRST_LOGIN_COMPLETED`, `SOCIAL_LINKED`, `WITHDRAWAL_ACCEPTED`, `WITHDRAWAL_CONFIRMED`, `WITHDRAWAL_RESTORED`, `WITHDRAWAL_CONFIRM_REPLAYED`, `MANUAL_CHECK_OPENED`(확정 통지 충돌 건 등록), `MANUAL_CHECK_ASSIGNED`(배정·재배정·해제), `MANUAL_CHECK_RECHECKED`(담당자의 재확인 실행), `ACCOUNT_ISSUED`, `ACCOUNT_STOPPED`, `ACCOUNT_RESUMED`, `ACCOUNT_REPLACED`, `PASSWORD_REISSUED`, `DRIVER_UPDATED`, `USER_LOOKUP`, `MIGRATION_REGISTERED`, `TENANT_END_APPLIED` |
+| actorType | string | Y | `USER`, `SERVICE`, `SYSTEM` |
+| actorId | string | Y | 수행한 계정 번호나 서비스 식별자(`central.tenant`, `001.integration`) |
+| actorRole | string | N | 수행자의 역할 코드 |
+| targetAccountId | string | N | 대상 계정 번호 |
+| tenantId | string | N | 대상 지자체 번호 |
+| result | string | Y | `SUCCESS`, `REJECTED`, `HELD`. 재확인 실행이 미확정으로 끝나면 `HELD` |
+| manualCheckId | string | N | 수동 확인 건 번호. 수동 확인 건의 등록·배정·재확인 실행·확정 통지 재전송일 때 |
+| reason | string | N | 사유. 개인정보·비밀번호·토큰·증표는 넣지 않음 |
+| requestId | string | N | 요청 추적 번호 |
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632815",
+  "eventType": "EV-ACC-06",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T15:00:05+09:00",
+  "tenantId": "001",
+  "payload": {
+    "auditId": "0193d4e7-1da0-7fa4-a501-f4c7b1632821",
+    "action": "ACCOUNT_STOPPED",
+    "actorType": "USER",
+    "actorId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+    "actorRole": "TENANT_MASTER",
+    "targetAccountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020",
+    "tenantId": "001",
+    "result": "SUCCESS",
+    "reason": "계약 종료에 따른 계정 중지",
+    "requestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632921"
+  }
+}
+```
+
+<a id="ev-acc-07" name="ev-acc-07"></a>
+
+### 4.7 EV-ACC-07 지자체 MASTER 최초 비밀번호 변경
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.tenant-master-password-changed` | tenantId | 1 | 지자체 MASTER가 최초 비밀번호 변경을 마쳤을 때(F-ACC-07 A1-2). F-ACC-23이 준비 확인 대기 건을 다시 확인했는데 tenant가 아직 등록 대기면 같은 `eventId`와 payload로 다시 보냄 | tenant(F-TNT-11 준비 전환) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| tenantId | string | Y | 지자체 번호 |
+| accountId | string | Y | 지자체 MASTER 계정 번호 |
+| changedAt | string | Y | 최초 변경 완료 시각 |
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632816",
+  "eventType": "EV-ACC-07",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T10:05:00+09:00",
+  "tenantId": "001",
+  "payload": {
+    "tenantId": "001",
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+    "changedAt": "2026-12-19T10:05:00+09:00"
+  }
+}
+```
+
+<a id="ev-acc-08" name="ev-acc-08"></a>
+
+### 4.8 EV-ACC-08 청구 운영 담당자 계정 상태 변경
+
+기능명세서 0.6의 EV-ACC-08이다(12/19 번호 확정).
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.billing-operator-status-changed` | accountId | 1 | 청구 운영 담당자를 새로 발급(API-ACC-43), 중지(API-ACC-47), 재개(API-ACC-48)했을 때 각 한 번. 같은 요청의 재시도와 기존 결과 반환에는 보내지 않음 | billing(F-BIL-21 미결 결제·환불 상태 확인의 담당자 상태 반영), notification(F-NTF-03 알림 저장 및 전송) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| accountId | string | Y | 청구 담당 계정 번호 |
+| status | string | Y | `ACTIVE` 사용, `STOPPED` 중지 |
+| stateVersion | integer | Y | 계정 상태 버전. 계정마다 커지고 받는 쪽은 더 큰 버전만 반영 |
+| changedAt | string | Y | 상태가 바뀐 시각 |
+
+발급·중지·재개를 한 번씩 하면 버전은 세 개다. 재개 전 세션에는 새 버전을 덧씌우지 않으므로, 그 세션의 `X-Account-Status-Version`은 옛 값으로 남아 billing과 notification이 거절한다. 놓친 이벤트는 billing이 API-ACC-64로 하루 한 번 대조한다.
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632817",
+  "eventType": "EV-ACC-08",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T14:10:00+09:00",
+  "tenantId": null,
+  "payload": {
+    "accountId": "0193d4e7-1da0-7fa4-a501-f4c7b1632031",
+    "status": "STOPPED",
+    "stateVersion": 2,
+    "changedAt": "2026-12-19T14:10:00+09:00"
+  }
+}
+```
+
+<a id="ev-acc-09" name="ev-acc-09"></a>
+
+### 4.9 EV-ACC-09 기사 계정 중지의 뒤늦은 거절
+
+기능명세서 0.6의 EV-ACC-09다(12/19 번호 확정). 공통 설계 10.3의 여덟 항목을 담는다.
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.alert-requested` | causeId | 1 | API-ACC-40이 `PENDING`으로 답한 중지 요청이 F-ACC-25 배송기사 계정 중지 결과 재확인에서 현장의 최종 거절로 원복됐을 때. 중지 요청마다 한 번 | notification(요청한 지자체 MASTER 한 명의 웹 알림함과 조건부 팝업) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| alertType | string | Y | `ACC_DRIVER_STOP_REJECTED_LATE` |
+| targetRoles | string[] | Y | `["TENANT_MASTER"]` |
+| targetTenantId | string | Y | 지자체 번호 |
+| requesterId | string | Y | 중지를 요청한 지자체 MASTER의 계정 번호. billing EV-BIL-03의 `assigneeId`(배정받은 담당자)와 뜻이 달라 이름을 나눴다. 지자체 MASTER는 지자체마다 한 계정(`tnt_{지자체 번호}_master`)이라 `targetRoles` + `targetTenantId`로 전달해도 같은 계정에 간다. notification이 한 계정 대상을 따로 두지 않아도 됨 |
+| occurredAt | string | Y | 거절 확정 시각 |
+| validUntil | string | Y | 발송 유효 시각. 거절 확정 시각 + 24시간(안) |
+| priority | string | Y | `NORMAL` |
+| causeId | string | Y | 중지 요청 번호 |
+| businessId | string | Y | 중지 요청 번호 |
+| params | object | Y | `driverId`, `rejectReason`(`ON_DUTY`, `LOADED`, `OTHER_LOCK`), `loadCount`(`LOADED`일 때만 값, 아니면 null) |
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632818",
+  "eventType": "EV-ACC-09",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T16:15:00+09:00",
+  "tenantId": "001",
+  "payload": {
+    "alertType": "ACC_DRIVER_STOP_REJECTED_LATE",
+    "targetRoles": ["TENANT_MASTER"],
+    "targetTenantId": "001",
+    "requesterId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+    "occurredAt": "2026-12-19T16:15:00+09:00",
+    "validUntil": "2026-12-20T16:15:00+09:00",
+    "priority": "NORMAL",
+    "causeId": "0193d4e7-1da0-7fa4-a501-f4c7b1632402",
+    "businessId": "0193d4e7-1da0-7fa4-a501-f4c7b1632402",
+    "params": { "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632020", "rejectReason": "LOADED", "loadCount": 3 }
+  }
+}
+```
+
+<a id="ev-com-01" name="ev-com-01"></a>
+
+### 4.10 EV-COM-01 운영 경보 요청
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.ops-alert-requested` | causeId | 1 | 아래 종류 표. 원인마다 한 번 | notification(ROOT 운영 채널) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| alertType | string | Y | 경보 종류. 아래 표 |
+| target | string | Y | `ROOT` 고정 |
+| occurredAt | string | Y | 경보 조건을 처음 충족한 시각 |
+| validUntil | string | Y | 최초 요청 시각 + 24시간(안). 다시 보내도 늘리지 않음 |
+| priority | string | Y | `URGENT` |
+| causeId | string | Y | 원인 번호 |
+| businessId | string | Y | 업무 번호 |
+| params | object | Y | 문구에 필요한 값. 전화번호·이름은 넣지 않음 |
+
+| alertType | 발행 시점·기능 | causeId | params |
+|---|---|---|---|
+| ACC_DRIVER_STOP_UNRESOLVED | F-ACC-25 배송기사 계정 중지 결과 재확인 E1(자동 확인 10회 뒤에도 미확정) | 중지 요청 번호 | `tenantId`, `driverId`, `checkCount` |
+| ACC_WITHDRAWAL_UNRESOLVED | F-ACC-26 시민 탈퇴 결과 재확인 E1(자동 확인을 마쳐도 미확정) | 탈퇴 요청 번호 | `rentalLock`, `billingLock`, `checkCount` |
+| ACC_TENANT_FOLLOWUP_FAILED | F-ACC-23 지자체 상태 변경 반영 E2(운영 종료의 계정 처리를 자동으로 끝내지 못함) | `{지자체 번호}:{상태 변경 번호}` | `tenantId`, `changeNo`, `pendingCount` |
+
+ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배정받은 account 운영 담당자가 한다(R-ACC-09).
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632819",
+  "eventType": "EV-COM-01",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T19:40:00+09:00",
+  "tenantId": null,
+  "payload": {
+    "alertType": "ACC_WITHDRAWAL_UNRESOLVED",
+    "target": "ROOT",
+    "occurredAt": "2026-12-19T19:40:00+09:00",
+    "validUntil": "2026-12-20T19:40:00+09:00",
+    "priority": "URGENT",
+    "causeId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+    "businessId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+    "params": { "rentalLock": "APPROVED", "billingLock": "UNKNOWN", "checkCount": 10 }
+  }
+}
+```
+
+
+<a id="ev-acc-11" name="ev-acc-11"></a>
+
+### 4.11 EV-ACC-11 시민 계정 보안 변경
+
+`central.account.account-security-changed` · notification F-NTF-03. 대상은 본인 한 명이다. 원인 번호·대상·종류·발행자로 중복 제거한다. 최초 요청부터 24시간 미만에만 알림함과 유효 기기 푸시를 허용한다. params.action은 SOCIAL_LINKED(F-ACC-27, 처음 보는 소셜 계정의 기존 계정 연결 F-ACC-02 A6 포함), PHONE_CHANGED, PASSWORD_RESET, ACCOUNT_RECOVERED, RECOVERY_CODE_REISSUED, PHONE_DETACHED(다른 사람의 인증으로 전화번호가 떼임, R-ACC-15), MIGRATION_LINKED(이관 회원의 기존 계정 연결, F-ACC-29. 번호 변경으로 이관 건을 넘겨받은 경우 포함, F-ACC-32 A3), LOGIN_ID_ADDED(F-ACC-37) 중 하나다. PHONE_DETACHED와 MIGRATION_LINKED는 알림함에만 남기는 안이다(번호가 떼인 계정은 세션이 끝나 유효 기기가 없음). 첫 로그인 전 계정의 번호가 떼일 때는 알림함이 없어 보내지 않는다. 코드·번호·증빙은 전달하지 않는다.
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.account-security-changed` | causeId | 1 | 보안 변경 확정 F-ACC-06·27·32~34·37, F-ACC-02 A6, 번호 떼기(F-ACC-01 A5, F-ACC-02 A7, F-ACC-32 A2), F-ACC-29 연결, F-ACC-32 A3 연결 | notification |
+
+| 필드 | 타입 | 필수 | 뜻 |
+|---|---|---|---|
+| alertType | string | Y | 변경 유형 ACCOUNT_SECURITY |
+| targetUserId | string | Y | 본인 계정 |
+| occurredAt | string | Y | 업무 시각 |
+| validUntil | string | Y | 최초 요청 후 24시간 |
+| priority | string | Y | NORMAL |
+| causeId | string | Y | 최초 변경 번호 |
+| businessId | string | Y | 같은 변경 번호 |
+| params.action | string | Y | 허용된 변경 사유 한 가지 |
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632411",
+  "eventType": "EV-ACC-11",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-19T16:15:00+09:00",
+  "tenantId": null,
+  "payload": {
+    "alertType": "ACCOUNT_SECURITY",
+    "targetUserId": "0193d4e7-1da0-7fa4-a501-f4c7b1632403",
+    "occurredAt": "2026-12-19T16:15:00+09:00",
+    "validUntil": "2026-12-20T16:15:00+09:00",
+    "priority": "NORMAL",
+    "causeId": "0193d4e7-1da0-7fa4-a501-f4c7b1632402",
+    "businessId": "0193d4e7-1da0-7fa4-a501-f4c7b1632402",
+    "params": {
+      "action": "PHONE_CHANGED"
+    }
+  }
+}
+```
+
+<a id="ev-acc-12" name="ev-acc-12"></a>
+
+### 4.12 EV-ACC-12 이관 회원 첫 로그인 완료 (안)
+
+첫 로그인 전 계정이 F-ACC-30 이관 회원 첫 로그인으로 정상 전환될 때 보낸다(D-ACC-66). 로그인한 회원이 F-ACC-32 시민 전화번호 변경 A3으로 첫 로그인 전 계정의 이관 건을 넘겨받을 때도 보낸다(D-ACC-72). 이때 `userId`는 넘겨받은 회원, `previousUserId`(안)는 닫은 첫 로그인 전 계정이고 옮긴 건이 있는 지자체에만 보낸다. 그 회원의 이관 기록이 있는 지자체마다 한 건씩 따로 보내고, 한 건에는 그 지자체의 계정 요청 번호만 담아 다른 지역의 번호가 보이지 않게 한다(EV-ACC-04의 지역 통지와 같은 방식). 받은 지역 integration은 그 회원의 이용권·완료 대여 이력·마일리지를 담당 서비스에 보내기 시작한다(F-ACC-29 P1). 서비스 개시 전인 지자체의 자료는 개시 뒤에 보낸다. 정상 계정에 연결된 건(`isFirstLoginPending = false`)에는 보내지 않는다. 토픽 이름과 필드, 지역 격리 방식은 integration·인프라팀과 맞춘다(7장).
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.first-login-completed-region` | tenantId + userId | 1 | API-ACC-19의 정상 전환과 같은 트랜잭션(F-ACC-30 5단계). API-ACC-82·91의 이관 건 넘겨받기와 같은 트랜잭션(F-ACC-32 A3) | 해당 지역 integration(F-ITG-09·15, 안) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| userId | string | Y | 모두타 회원 번호 |
+| completedAt | string | Y | 정상 전환 시각. 넘겨받은 경우는 번호 변경을 확정한 시각. 재전송해도 처음 값 |
+| accountRequestIds[] | array | Y | 봉투 `tenantId` 지역의 계정 요청 번호 목록. 1개 이상. 넘겨받은 경우는 그 지역에서 옮긴 건만 |
+| previousUserId | string | N | 닫은 첫 로그인 전 계정의 회원 번호(안). 넘겨받은 경우에만 담고 그 밖에는 null(F-ACC-32 A3, D-ACC-72) |
+
+- 중복은 `eventId`, 또는 회원 번호와 계정 요청 번호로 거른다. 순서 비교가 필요한 값은 없다(한 계정 요청에 한 번. 이미 정상인 회원이 다른 건을 넘겨받으면 그 회원 번호로 한 번 더 나가지만 계정 요청 번호가 다르다).
+- `previousUserId`가 있으면 integration은 `accountRequestIds[]`의 등록 건 가운데 저장한 회원 번호가 `previousUserId`와 같고 첫 로그인 대기인 건만 회원 번호를 `userId`로 바꾸고 대기를 푼다. 이미 `userId`로 바뀐 건은 다시 바꾸지 않는다.
+- 통지를 놓친 건은 그 회원이 이관 진행 조회를 열 때 integration이 같은 요청 번호·내용으로 API-ACC-62를 다시 불러 `isFirstLoginPending`으로 확인한다. 주기 작업은 두지 않는다. 넘겨받은 건은 재확인 응답의 `userId`가 넘겨받은 회원이므로 integration이 대기 중인 건의 회원 번호를 그 값으로 바꾼다. 다만 integration의 등록 건에는 닫은 회원 번호가 남아 있어 넘겨받은 회원의 조회로는 재확인할 건을 찾지 못한다. 그래서 integration은 본인 건이 이미 있어도 이관 진행 조회마다 [API-ACC-94](#api-acc-94)(안)로 그 회원의 계정 요청 번호를 받아 재확인한다.
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632412",
+  "eventType": "EV-ACC-12",
+  "schemaVersion": 1,
+  "occurredAt": "2027-01-04T09:12:00+09:00",
+  "tenantId": "001",
+  "payload": {
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
+    "completedAt": "2027-01-04T09:12:00+09:00",
+    "accountRequestIds": ["0193d4e7-1da0-7fa4-a501-f4c7b1632601"],
+    "previousUserId": null
+  }
+}
+```
+
+<a id="ev-acc-13" name="ev-acc-13"></a>
+
+### 4.13 EV-ACC-13 이관 건 보류 변경 (안)
+
+등록한 이관 건이 나중에 보류로 바뀔 때와 그 보류가 풀릴 때 보낸다(D-ACC-74). 지금 보류 전환은 등록한 첫 로그인 전 계정의 번호를 이름이 다른 사람이 인증해 번호가 떼인 경우(`PHONE_INVALID`, F-ACC-29 E9) 하나이고, 해제는 원본이 정정돼 같은 계정에 새 번호를 등록한 때다. 등록 응답으로 이미 알린 보류(`NAME_MISMATCH` 등)와 거절에는 보내지 않는다. 첫 로그인 완료(EV-ACC-12)와 뜻이 달라 이벤트 번호를 나누고, 같은 회원의 통지가 한 파티션에 모이도록 토픽과 메시지 키는 EV-ACC-12와 같이 쓴다. 받는 쪽은 봉투의 `eventType`으로 구분한다. 그 건의 지자체에만 보내고 이름·전화번호는 담지 않는다. 받은 지역 integration은 그 회원을 자기 보류 사유로 보류하고 권리 자료를 보내지 않는다(Integration D-ITG-57). 운영 종료로 닫은 건(F-ACC-23 P1 5단계)에는 보내지 않는다. 이벤트 번호와 필드 이름은 integration과 맞춘다(7장).
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.account.first-login-completed-region` | tenantId + userId | 1 | 번호를 떼어 이관 건을 보류로 바꾸는 트랜잭션(F-ACC-01·02·32의 번호 떼기를 확정하는 API-ACC-04·07·82·91, F-ACC-29 E9). 정정 요청으로 보류를 푸는 API-ACC-62와 같은 트랜잭션 | 해당 지역 integration(F-ITG-09·12·15, 안) |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| userId | string | Y | 그 이관 건을 가진 첫 로그인 전 계정의 회원 번호 |
+| accountRequestIds[] | array | Y | 봉투 `tenantId` 지역에서 보류가 바뀐 계정 요청 번호 목록. 1개 이상 |
+| changeType | string | Y | `HELD` 보류 전환, `RELEASED` 보류 해제 |
+| holdReason | string | Y | 보류 사유. `PHONE_INVALID`. `RELEASED`면 풀린 보류의 사유 |
+| changedAt | string | Y | 보류로 바꾸거나 푼 시각. 재전송해도 처음 값 |
+
+- 중복은 `eventId`로 거른다. 받는 쪽은 `changedAt`이 그 건에 마지막으로 반영한 값보다 늦을 때만 반영해, 같은 통지와 늦게 온 이전 통지를 버린다.
+- 통지를 놓친 건은 integration이 같은 계정 요청 번호·내용으로 API-ACC-62를 다시 확인할 때 `HELD / PHONE_INVALID`로 알게 된다. 주기 작업은 두지 않는다. 첫 로그인 전인 동안에는 integration이 권리 자료를 보내지 않으므로 통지가 늦어도 잘못 전송되지 않는다.
+- 지자체 관리자에게는 account가 직접 알리지 않는다. 관리자는 integration F-ITG-12에서 원천 회원 참조(원본 위치)·보류 사유·시각만 본다.
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632413",
+  "eventType": "EV-ACC-13",
+  "schemaVersion": 1,
+  "occurredAt": "2027-01-05T10:30:00+09:00",
+  "tenantId": "001",
+  "payload": {
+    "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632004",
+    "accountRequestIds": ["0193d4e7-1da0-7fa4-a501-f4c7b1632602"],
+    "changeType": "HELD",
+    "holdReason": "PHONE_INVALID",
+    "changedAt": "2027-01-05T10:30:00+09:00"
+  }
+}
+```
+
+## 5. 받는 이벤트
+
+payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그룹은 `account-central`이다.
+
+| 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
+|---|---|---|---|---|
+| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) | tenant | `tenantId`, `changeType`, `changeNo`, `appliedNo`, `operationStatus`, `flags.isAccountManageAllowed`, `appliedAt`, `endedAt`. `reservation.*`, `closedReservationNo`, `previousAppliedNo`, `terminationType`은 쓰지 않음(account는 예정으로 막는 업무가 없고 적용 이력을 두지 않음) | `processed_event`의 `eventId`. 두 번호를 따로 비교함. `latest_no`는 더 큰 `changeNo`일 때만 올리고, 현재 상태와 후속 처리는 `changeType = APPLY`이고 `appliedNo`가 `tenant_followup.applied_no`보다 클 때 바꿈. 그래서 `changeNo`가 `latest_no`보다 작은 늦은 `APPLY`도 반영함. `SCHEDULE`·`REPLACE`·`CANCEL`은 최신 번호만 기록 | F-ACC-23 지자체 상태 변경 반영. `operationStatus`가 `READY`·`ACTIVE`·`PAUSED`로 확정되면 준비 전환을 확인해(`is_ready_confirmed`) 그 지자체 MASTER의 준비 확인 대기를 다음 요청부터 푼다. `operationStatus = ENDED`가 확정되면 그 지자체의 관리자·배송기사 계정을 운영 종료 사유로 중지하고 세션을 끝내며(기사는 EV-ACC-02·EV-ACC-05), 처리 중이던 기사 중지 요청을 확정으로 닫고, 이관 종료 안내 대상을 정리한다. 첫 로그인 전 등록 건은 안내 명단(API-ACC-78) 검증을 마친 기관·이관 범위만 닫는다(D-ACC-73). 누락 복구: 하루 한 번 [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)로 번호를 대조하고, 준비 확인 대기·종료 처리 미완료 건은 따로 다시 확인. tenant가 아직 등록 대기면 EV-ACC-07을 다시 보냄. 지자체의 첫 활성 적용 확정(`changeType = APPLY`, `operationStatus = ACTIVE`)이면 `appliedAt`을 서비스 개시 시각(`tenant_followup.service_opened_at`)으로 한 번만 기록하고 그 지자체 기관들의 보관 만료 시각(개시 + 3년)을 정함(F-ACC-23, D-ACC-67). 하루 한 번 API-TNT-29의 `firstActivatedAt`이 있으면 누락된 개시 시각만 복구한다. 재개 시각으로 덮어쓰지 않는다 |
+
+## 6. 오류 코드 전체
+
+코드는 `ACC_{사유}`다. 공통 오류 두 가지(`ACC_INVALID_REQUEST`, `ACC_TEMPORARY_UNAVAILABLE`)는 모든 API가 쓰고, 표에는 본문에 적은 API만 넣었다. 로그인하지 않음(401), 역할·구역·제한 세션 거절(403), 요청 수 제한(429)은 Gateway가 `GWY_` 코드로 답한다([Gateway API 명세서](../gateway/Gateway_API명세서.md) 6장).
+
+| 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
+|---|---|---|---|---|
+| ACC_BATCH_LIMIT_EXCEEDED | 400 | 한 번에 보낼 수 있는 수를 넘었습니다. | API-ACC-62·63 · 입력 검증 | 나눠서 |
+| ACC_CODE_NOT_VERIFIED | 400 | 인증 근거를 확인할 수 없습니다. | API-ACC-07·14·80~84·86~88·90~92 · 아이디 찾기 API-ACC-90은 F-ACC-36 E2 | 다시 확인 |
+| ACC_CONSENT_REQUIRED | 400 | 탈퇴 동의와 소멸 동의가 필요합니다. | API-ACC-26 · F-ACC-09 E1 | 고친 뒤 |
+| ACC_INVALID_REQUEST | 400 | 입력값을 확인해 주세요. | API-ACC-03·15·19·26·28·34·44·46·55·66·71·80~84·86~88·92·94 · 입력 검증, F-ACC-09·10 E4(안), F-ACC-30 E7, F-ACC-18 E1 | 고친 뒤 |
+| ACC_LOOKUP_LIMIT_EXCEEDED | 400 | 한 번에 조회할 수 있는 수를 넘었습니다. | API-ACC-42 · F-ACC-21 E1 | 나눠서 |
+| ACC_MANAGER_NAME_INVALID | 400 | 담당자 이름을 확인해 주세요. | API-ACC-55 · F-ACC-18 E1 | 고친 뒤 |
+| ACC_NAME_REQUIRED | 400 | 이름을 입력해 주세요. | API-ACC-07 · F-ACC-02 E4 | 고친 뒤 |
+| ACC_PASSWORD_MISMATCH | 400 | 현재 비밀번호가 맞지 않습니다. | API-ACC-20·26 · F-ACC-07 E1, F-ACC-09 E1 | 가능 |
+| ACC_SOCIAL_AUTH_INVALID | 400 | 소셜 인증을 처음부터 다시 진행해 주세요. | API-ACC-06·23·25 · F-ACC-02 E1, F-ACC-27 E1 | 처음부터 |
+| ACC_LOGIN_FAILED | 401 | 아이디 또는 비밀번호를 확인해 주세요. | API-ACC-08~10 · F-ACC-03 E1 | 가능 |
+| ACC_TOKEN_INVALID | 401 | 다시 로그인해 주세요. | API-ACC-11 · F-ACC-04 E1 | 다시 로그인 |
+| ACC_TOKEN_REUSED | 401 | 보안을 위해 로그아웃됐습니다. 다시 로그인해 주세요. | API-ACC-11 · F-ACC-04 E2 | 다시 로그인 |
+| ACC_ACCOUNT_STOPPED | 403 | 사용이 중지된 계정입니다. 상위 관리자에게 문의해 주세요. | API-ACC-09·10 · F-ACC-03 E3 | 불가 |
+| ACC_CALLER_NOT_ALLOWED | 403 | 이 API를 부를 수 없는 서비스입니다. | API-ACC-59·60·64·94 · F-ACC-28 E1, 공통 예외 | 불가 |
+| ACC_LOGOUT_ONLY | 403 | 지금은 로그아웃만 할 수 있습니다. | API-ACC-11·20 · F-ACC-04 E1, F-ACC-07 E3 | 불가 |
+| ACC_RECENT_LOGIN_REQUIRED | 403 | 보안을 위해 다시 로그인한 뒤 연결해 주세요. | API-ACC-22·23·92 · F-ACC-27 E2, F-ACC-37 E1 | 다시 로그인 뒤 |
+| ACC_REQUESTER_INVALID | 403 | 요청한 계정을 확인할 수 없습니다. | API-ACC-55 · F-ACC-18 E1 | 불가 |
+| ACC_ROLE_NOT_ISSUABLE | 403 | 발급할 수 없는 역할입니다. | API-ACC-43 · 공통 예외 | 불가 |
+| ACC_SOCIAL_IDENTITY_MISMATCH | 403 | 로그인한 계정에 연결된 소셜 계정이 아닙니다. | API-ACC-24·25 · F-ACC-02 E7 | 불가 |
+| ACC_TEMP_PASSWORD_EXPIRED | 403 | 임시 비밀번호가 만료됐습니다. 상위 관리자에게 재발급을 요청해 주세요. | API-ACC-09·10·20 · F-ACC-03 E4, F-ACC-07 E3 | 재발급 뒤 |
+| ACC_TENANT_TERMINATED | 403 | 운영이 종료된 지자체의 계정입니다. | API-ACC-09·10 · F-ACC-03 E3 | 불가 |
+| ACC_USER_LOOKUP_DENIED | 403 | 이용자 정보를 볼 수 없습니다. | API-ACC-42 · F-ACC-21 E1 | 화면을 다시 연 뒤 |
+| ACC_ACCOUNT_NOT_FOUND | 404 | 대상을 찾을 수 없습니다. | API-ACC-29~32·35~40·45·47~49·52·67~70·74 · F-ACC-12 E1, F-ACC-15 E1, F-ACC-31 E4, 공통 예외 | 불가 |
+| ACC_DRIVER_NOT_FOUND | 404 | 그 지자체의 배송기사가 아닙니다. | API-ACC-60 · F-ACC-28 E2 | 불가 |
+| ACC_TENANT_NOT_FOUND | 404 | 지자체를 찾을 수 없습니다. | API-ACC-58 · F-ACC-22 E1 | 불가 |
+| ACC_WITHDRAWAL_NOT_FOUND | 404 | 탈퇴 요청을 찾을 수 없습니다. | API-ACC-73 · F-ACC-31 E5 | 불가 |
+| ACC_MANUAL_CHECK_NOT_FOUND | 404 | 수동 확인 건을 찾을 수 없습니다. | API-ACC-54·72·74·75 · F-ACC-31 E1, F-ACC-25 E3, F-ACC-26 E3 | 불가 |
+| ACC_ACCOUNT_NOT_ACTIVE | 409 | 지금 계정 상태에서는 할 수 없습니다. | API-ACC-22·23·26 · F-ACC-27 E2, 사전 조건 | 불가 |
+| ACC_ACCOUNT_TERMINATED | 409 | 운영 종료로 중지된 계정입니다. | API-ACC-30·31·37~40·49 · F-ACC-13 E3, F-ACC-16 E3, F-ACC-17 E2 | 불가 |
+| ACC_BILLING_OPERATOR_REPLACE_DENIED | 409 | 청구 운영 담당자는 교체할 수 없습니다. 새 계정을 발급해 주세요. | API-ACC-49 · F-ACC-13 E9 | 불가 |
+| ACC_CENTRAL_MASTER_EXISTS | 409 | 중앙 MASTER가 이미 있습니다. 교체·재발급을 이용해 주세요. | API-ACC-51 · F-ACC-11 E1 | 불가 |
+| ACC_CHANGE_NOT_ALLOWED | 409 | 이 계정은 중지·재개할 수 없습니다. 교체·재발급을 이용해 주세요. | API-ACC-30·31·47·48 · F-ACC-13 E1 | 불가 |
+| ACC_CONSENT_INPUT_CONFLICT | 409 | 처음 제출한 동의 내용과 다릅니다. | API-ACC-18 · F-ACC-30 A1 | 처음 입력으로 |
+| ACC_CONSENT_NOT_APPROVED | 409 | 동의가 아직 확인되지 않았습니다. | API-ACC-19 · F-ACC-30 E5 | 동의 확인 뒤 |
+| ACC_CONSENT_REJECTED | 409 | 동의 내용을 확인할 수 없습니다. 약관을 다시 확인하고 제출해 주세요. | API-ACC-04·07·18 · F-ACC-01 E6, S1 E2, F-ACC-02 E5, F-ACC-30 E6 | 새 목록으로 |
+| ACC_CREDENTIAL_CHANGED | 409 | 비밀번호나 세션이 바뀌었습니다. 다시 로그인해 주세요. | API-ACC-08~10·20 · F-ACC-03 E5, S2 E2, F-ACC-07 E5 | 다시 로그인 뒤 |
+| ACC_DRIVER_STOP_IN_PROGRESS | 409 | 계정 중지를 처리하고 있습니다. 결과를 먼저 확인해 주세요. | API-ACC-10·37~39 · F-ACC-03 E2, F-ACC-16 E1 | 결과 확인 뒤 |
+| ACC_PHONE_UNAVAILABLE | 409 | 이 전화번호로는 진행할 수 없습니다. 이미 가입했다면 아이디 찾기를 이용해 주세요. | API-ACC-01·02·04·82·91 · F-ACC-01 E1·A6, F-ACC-32 | 불가 |
+| ACC_FIRST_LOGIN_PROOF_INVALID | 409 | 인증이 만료됐습니다. 전화번호 인증부터 다시 해 주세요. | API-ACC-18·19 · F-ACC-30 E3 | 인증부터 |
+| ACC_FIRST_LOGIN_REQUIRED | 409 | 기존 서비스에서 옮겨 온 계정입니다. 첫 로그인을 진행해 주세요. | API-ACC-04·07 · F-ACC-01 A4, F-ACC-02 A5 | 불가(첫 로그인으로) |
+| ACC_FIRST_LOGIN_NAME_MISMATCH | 409 | 입력한 이름이 기존 서비스에 등록된 이름과 다릅니다. 기존 기관에 등록된 이름을 확인해 주세요. | API-ACC-17 · F-ACC-30 E8 | 이름 확인 뒤 |
+| ACC_LOGIN_ID_TAKEN | 409 | 이미 쓰이는 아이디입니다. 다른 아이디를 입력해 주세요. | API-ACC-04·19·92 · F-ACC-01 E7, F-ACC-30 E9, F-ACC-37 E2 | 다른 아이디로 |
+| ACC_LOGIN_ID_EXISTS | 409 | 이미 아이디가 있는 계정입니다. | API-ACC-92 · F-ACC-37 E3·E5 | 불가 |
+| ACC_REPHONE_PROOF_INVALID | 409 | 인증이 만료됐습니다. 다시 로그인해 주세요. | API-ACC-91 · F-ACC-32 A1 | 로그인부터 |
+| ACC_SERVICE_NOT_OPENED | 409 | 아직 서비스 개시 전입니다. 개시 뒤에 이용해 주세요. | API-ACC-17 · F-ACC-30 E10 | 개시 뒤 |
+| ACC_FIRST_LOGIN_UNAVAILABLE | 409 | 첫 로그인을 진행할 수 없습니다. 로그인하거나 기존 기관에 문의해 주세요. | API-ACC-17~19 · F-ACC-30 E1 | 불가 |
+| ACC_KEY_CONFLICT | 409 | 같은 키에 다른 내용이 들어왔습니다. | API-ACC-62 · 공통 규격 3장 | 불가 |
+| ACC_MIGRATION_SCOPE_MISMATCH | 409 | 지역·기관·이관 범위 또는 종료 적용 번호가 확정본과 다릅니다. | API-ACC-61~63·77·78·93 · F-ACC-29 E2, F-ACC-29 P2·E7, F-ACC-23 E4 | 불가 |
+| ACC_GUIDANCE_CONFLICT | 409 | 안내 명단 건수·번호·버전을 확인해 주세요. | API-ACC-78 · F-ACC-23 E4 | 최신 명단 확인 뒤 새 버전 |
+| ACC_PASSWORD_NOT_SET | 409 | 비밀번호가 없는 계정입니다. 연결된 소셜 로그인을 이용해 주세요. | API-ACC-20 · F-ACC-07 E1 | 불가 |
+| ACC_PASSWORD_SAME | 409 | 지금 비밀번호나 로그인 ID와 다른 비밀번호를 입력해 주세요. | API-ACC-14·20 · F-ACC-06 E3, F-ACC-07 E2 | 고친 뒤 |
+| ACC_PRECHECK_REQUIRED | 409 | 사전 검사를 먼저 끝내야 합니다. | API-ACC-62 · F-ACC-29 0. 사전 검사 | 검사 완료 뒤 |
+| ACC_REAUTH_PROOF_INVALID | 409 | 본인 확인이 만료됐습니다. 다시 인증해 주세요. | API-ACC-26 · F-ACC-09 E1 | 다시 인증 뒤 |
+| ACC_REISSUE_IN_PROGRESS | 409 | 다른 재발급을 처리하고 있습니다. 원래 요청의 결과를 확인해 주세요. | API-ACC-32·39·49·52·70 · F-ACC-13 E8, F-ACC-16 E8 | 결과 확인 뒤 |
+| ACC_REQUEST_CONFLICT | 409 | 같은 요청 번호에 다른 내용이 들어왔습니다. | API-ACC-27·32·33·39~41·43·49·50·52·53·65·70·75 · F-ACC-11 E4, S4 E1, F-ACC-13 E6, S6 E1, F-ACC-14 E3, F-ACC-16 E5, F-ACC-17 E4 | 불가 |
+| ACC_RESET_FAILED | 409 | 비밀번호를 재설정하지 못했습니다. 처음부터 다시 진행해 주세요. | API-ACC-14 · F-ACC-06 E5 | 처음부터 |
+| ACC_SESSION_NOT_ISSUED | 409 | 로그인을 완료하지 못했습니다. 다시 로그인해 주세요. | API-ACC-06·08~11 · F-ACC-02 E6, S2 E1, F-ACC-03 E5, F-ACC-04 E3 | 다시 로그인 |
+| ACC_SIGNUP_IN_PROGRESS | 409 | 가입이 진행 중입니다. 잠시 후 다시 시도해 주세요. | API-ACC-01·02·04·06·07 · F-ACC-01 E1, F-ACC-02 E3 | 10분 뒤 |
+| ACC_SIGNUP_PROOF_INVALID | 409 | 가입 인증이 만료됐거나 입력이 처음과 다릅니다. 인증부터 다시 해 주세요. | API-ACC-04·07 · F-ACC-01 E4, F-ACC-02 E4 | 새 증표로 |
+| ACC_SOCIAL_ALREADY_JOINED | 409 | 이미 가입한 소셜 계정입니다. 소셜 로그인을 이용해 주세요. | API-ACC-07 · F-ACC-02 E8 | 불가 |
+| ACC_SOCIAL_LINKED_TO_OTHER | 409 | 이미 다른 모두타 계정에 연결된 소셜 계정입니다. | API-ACC-23 · F-ACC-27 E4 | 불가 |
+| ACC_SOCIAL_LINK_EXISTS | 409 | 이미 연결된 소셜 계정이 있습니다. | API-ACC-07·22·23 · F-ACC-27 E3, F-ACC-02 E8 | 불가 |
+| ACC_STATE_NOT_ALLOWED | 409 | 지금 계정 상태에서는 할 수 없는 작업입니다. | API-ACC-30~32·38~40·47~49·68~70 · F-ACC-13 E4, F-ACC-16 E6, F-ACC-17 E1 | 불가 |
+| ACC_STATE_VERSION_MISMATCH | 409 | 계정 상태가 바뀌었습니다. 다시 조회해 주세요. | API-ACC-30·31·47·48·68·69 · F-ACC-13 E7 | 다시 조회 뒤 |
+| ACC_OPERATOR_ASSIGNMENT_REMAINS | 409 | 배정된 수동 확인 건이 남아 있습니다. 다른 담당자에게 넘긴 뒤 다시 시도해 주세요. | API-ACC-68 · F-ACC-13 E10 | 재배정 뒤 |
+| ACC_OPERATOR_NOT_ACTIVE | 409 | 사용 중지된 담당자에게는 배정할 수 없습니다. | API-ACC-74 · F-ACC-31 E4 | 다른 담당자로 |
+| ACC_ASSIGN_SEQ_MISMATCH | 409 | 배정이 바뀌었습니다. 다시 조회해 주세요. | API-ACC-74 · F-ACC-31 E3 | 다시 조회 뒤 |
+| ACC_MANUAL_CHECK_CLOSED | 409 | 이미 닫힌 수동 확인 건입니다. | API-ACC-74·75 · F-ACC-31 E2, F-ACC-25 E3, F-ACC-26 E3 | 불가 |
+| ACC_MANUAL_CHECK_KIND_NOT_ALLOWED | 409 | 이 건에는 쓸 수 없는 처리입니다. | API-ACC-75 · F-ACC-26 E3 | 불가 |
+| ACC_MANUAL_CHECK_IN_PROGRESS | 409 | 다른 재확인이 실행 중입니다. 잠시 후 다시 시도해 주세요. | API-ACC-75 · F-ACC-25 E3, F-ACC-26 E3 | 실행이 끝난 뒤 |
+| ACC_STOP_REQUEST_MISMATCH | 409 | 중지 내역이 바뀌었습니다. 다시 조회해 주세요. | API-ACC-38 · F-ACC-16 E7 | 다시 조회 뒤 |
+| ACC_TENANT_ENDED | 409 | 운영이 종료된 지자체입니다. | API-ACC-55·61·62·93 · F-ACC-18 E2, F-ACC-29 P2 | 불가 |
+| ACC_TENANT_NOT_ENDED | 409 | 운영 종료가 반영되지 않은 지자체입니다. | API-ACC-63·77·78 · F-ACC-29 P2·E7, F-ACC-23 E4 | 종료 반영 뒤 |
+| ACC_TENANT_NOT_MANAGEABLE | 409 | 지금 지자체 상태에서는 계정을 관리할 수 없습니다. | API-ACC-27·31~33·37~39 · F-ACC-11 E2, F-ACC-13 E2, F-ACC-14 E1, F-ACC-16 E2 | 상태가 바뀐 뒤 |
+| ACC_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴를 처리하고 있습니다. 결과를 확인해 주세요. | API-ACC-06~08 · F-ACC-02 E2, F-ACC-03 E2 | 원복 뒤 |
+| ACC_WITHDRAWAL_NOT_CONFIRMED | 409 | 확정되지 않은 탈퇴 요청입니다. | API-ACC-73 · F-ACC-31 E5 | 불가 |
+| ACC_WITHDRAWAL_RECEIPT_EXPIRED | 409 | 확인 기간이 지났습니다. 탈퇴를 새로 신청해 주세요. | API-ACC-26 · F-ACC-09 E2 | 새 증표로 |
+| ACC_CODE_RESEND_LIMITED | 429 | 아직 다시 인증을 요청할 수 없습니다. | API-ACC-02·13·16·80·89 · F-ACC-01 E2, F-ACC-06 E1, F-ACC-30 E2, R-ACC-12, F-ACC-36 E1 | Retry-After 뒤 |
+| ACC_MIGRATION_SOURCE_UNAVAILABLE | 503 | 이관 자료를 읽을 수 없습니다. | API-ACC-61·62 · F-ACC-29 E6 | 같은 요청으로 |
+| ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
+| ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
+| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10 · F-ACC-02 E6, S2 E3 | 가능 |
+| ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·23~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
+| ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
+| ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
+
+예외를 오류가 아니라 200 응답의 상태값으로 답하는 것은 아래와 같다.
+
+| 예외 흐름 | API | 응답 값 |
+|---|---|---|
+| F-ACC-01 1단계(첫 로그인 전 계정의 번호) | API-ACC-01 | `result = FIRST_LOGIN_SUGGESTED` |
+| F-ACC-01 E5 | API-ACC-02 | `delivery = FAILED`·`UNKNOWN` |
+| F-ACC-01 E3 | API-ACC-03 | `result = MISMATCH`·`CODE_UNUSABLE` |
+| F-ACC-01 E6(S1 E1), F-ACC-02 E5(S1 E1) | API-ACC-04·07 | `result = PENDING` |
+| F-ACC-02 A1·A8, F-ACC-03 A2 | API-ACC-06·08 | `result = SIGNUP_REQUIRED`·`PHONE_REQUIRED` |
+| F-ACC-02 A6 | API-ACC-07 | `result = LINKED`·`LINKED_LOGIN_REQUIRED` |
+| F-ACC-02 A4·E6 | API-ACC-07 | `result = COMPLETED_LOGIN_REQUIRED` |
+| F-ACC-05 A2·E1 | API-ACC-12 | `result = NOT_CURRENT` |
+| F-ACC-06 A1·E4 | API-ACC-13 | `accepted = true`(같은 안내) |
+| F-ACC-06 A2 | API-ACC-14 | `result = SOCIAL_ONLY` |
+| F-ACC-36 A1·A2 | API-ACC-90 | `result = SOCIAL_ONLY`·`FIRST_LOGIN_REQUIRED` |
+| F-ACC-10 E1·E3 | API-ACC-15 | `status = NOT_RECEIVED`·`EXPIRED` |
+| F-ACC-30 E1·E2·A2 | API-ACC-16 | `accepted = true`(같은 안내) |
+| F-ACC-30 E3·A1·A2 | API-ACC-17·19 | `result = MISMATCH`·`CODE_UNUSABLE`, `nextStep`, `result = ALREADY_ACTIVE` |
+| F-ACC-30 E5 | API-ACC-18 | `result = PENDING` |
+| F-ACC-07 E4 | API-ACC-20 | `result = CHANGED_LOGIN_REQUIRED` |
+| F-ACC-08 E1(기관별 안내) | API-ACC-21 | `isMigrationInfoAvailable = false` |
+| F-ACC-27 A1·E5·E6 | API-ACC-23 | `result = ALREADY_LINKED`·`LINKED` |
+| F-ACC-09 A1·A2·P1, S3 E1·E2 | API-ACC-26 | `status = RESTORED` + `rejectCategory`, `status = PENDING` |
+| F-ACC-11 A1, F-ACC-14 A1 | API-ACC-27·33·43·65 | `result = ALREADY_ISSUED` |
+| F-ACC-13 A3·E5, F-ACC-16 A3·E4 | API-ACC-32·39·49·52·70 | `result = PROCESSING`, `isPasswordWithheld = true` |
+| F-ACC-17 A1·E3·P1, S5 E1 | API-ACC-40 | `status = RESTORED`·`PENDING` |
+| S4 결과 조회 표, S6 결과 표 | API-ACC-41·50·53 | `result = DONE`·`PROCESSING`·`NOT_RECEIVED` |
+| F-ACC-26 E2 | API-ACC-54 | `result = HELD` |
+| F-ACC-31 A1(이미 열린 충돌 건) | API-ACC-73 | `result = ALREADY_OPEN` |
+| F-ACC-31 A2(같은 배정 요청) | API-ACC-74 | `result = UNCHANGED` |
+| F-ACC-25 A1·F-ACC-26 A2(재확인해도 미확정), S3 E2, S5 E1 | API-ACC-75 | `result = UNKNOWN` |
+| F-ACC-20 판정 표 | API-ACC-57 | `result = BLOCKED` + `blockReason` |
+| F-ACC-29 E1~E6·E8·E9 | API-ACC-61·62 | `duplicates[].reason`, `members[].result` + `reason` |
+| F-ACC-29 A1 | API-ACC-93 | `members[].result` + `closeType`·`reason` |
+
+서버 응답이 없는 예외(기기·호출자가 스스로 처리): F-ACC-04 E4(API-ACC-11), F-ACC-09 E2·E3(API-ACC-26), F-ACC-30 E4(API-ACC-18), F-ACC-19 E1(API-ACC-56), F-ACC-28 E3(API-ACC-59·60). 스케줄과 이벤트의 예외(F-ACC-23 E1~E3, F-ACC-24 E1~E3, F-ACC-25 E1·E2, F-ACC-26 E1)는 1.1에 적었다.
+
+## 7. 미정
+이 절의 외부 협의 항목은 제안이다. 이미 확정한 경로·이벤트 번호와 내부 처리 기준은 유지하고, 상대 서비스의 변경이나 운영 승인이 필요한 범위만 협의한다.
+
+- 앱 제안. 신규 인증·복구 화면의 일회용 코드 표시, 아이디 입력과 아이디 찾기 화면, `PHONE_REQUIRED` 응답 뒤의 번호 등록 화면, `FIRST_LOGIN_SUGGESTED` 안내 뒤에도 가입을 계속할 수 있는 화면을 맞춘다.
+- 12/21에 원천 소유 확인(공개 API 하나, 내부 대조 API 하나, 완료 이벤트 하나)을 없앴다(D-ACC-65). 없앤 번호는 다시 쓰지 않는다.
+
+
+| 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
+|---|---|---|---|
+| [제안] 개인정보·인증 요청 본문을 로그와 추적 자료에서 제외하고 버전별 키 배포·차단·복원 절차를 공통 규격 5·7·9장에 명시 | D-ACC-75~77 · 외부 필드 추가 없음 | 공통 설계 담당·인프라 | 배포 전 |
+| [안] EV-ACC-12·EV-ACC-13의 토픽 이름·필드·지역 격리, 등록 응답의 `isFirstLoginPending`, 종료 요청(API-ACC-93)의 시점과 종료 사유 코드, `closureRef`·`closureConfirmedAt`의 이름 | API-ACC-61·62·93, EV-ACC-12·13 | 환우 님(integration), 인프라팀 | 이관 연동 시험 전 |
+| [안] 시민 아이디 형식(영문 소문자로 시작하는 영문 소문자·숫자 5~20자)과 번호 재인증 확인값 유효 10분 | API-ACC-04·06·08·19·91·92 | 규성, 앱 | 앱 연동 전 |
+| [안] 번호 변경으로 이관 건을 넘겨받을 때(F-ACC-32 A3, D-ACC-72)의 EV-ACC-12 `previousUserId`와 API-ACC-82·83·91 응답의 `isMigrationLinked` 이름. 이 통지를 놓친 건을 찾는 API-ACC-94의 경로와 필드 이름 | API-ACC-62·82·83·91·94, EV-ACC-12 | 환우 님(integration), 앱 | 이관 연동 시험 전 |
+| [협의 제안] 개인 안내를 볼 수 없는 시민의 문의처는 기존 기관이 공고하고 로그인 후 일반 공지로 보완할지 | API-ACC-78, API-NTF-11·12 | 기존 기관·integration·notification | 종료 안내 전 |
+| EV-ACC-11에 더한 `PHONE_DETACHED`·`MIGRATION_LINKED`의 문구와 알림함 전용 채널 제안(D-NTF-51) | EV-ACC-11 | 한일 님(notification) | 알림 문구 확정 때 |
+| [제안] 지역별 통지를 읽기 전에 분리하는 접근 제어 방식. 타 지역 정보 차단은 확정(D-ACC-51) | EV-ACC-04, Integration F-ITG-09·15 | 환우 님(integration), 한일 님, 인프라팀 | 토픽 권한 설정 전 |
+| [제안] 기관별 전량 조회·명단 전달 경로, 대량 분할 시 전체 묶음 수·순번·묶음별 멱등 키와 전량 검증, 인프라 최종 확인 기록 | API-ACC-77·78, F-TNT-12 | tenant·integration·인프라팀 | 철거 전 인계 시험 전 |
+| [인프라팀 협의 제안] 지역별 탈퇴 통지 구독·재처리 권한 분리와 ROOT 긴급 경보 보조 채널 전환 조건 | EV-ACC-04, EV-COM-01 | integration·notification·인프라팀 | 운영 전 |
+| 이용자 확인값의 형식(HMAC-SHA256 서명 안)과 서명 키를 두는 곳, 확인값에 요청한 관리자 계정까지 담을지 | API-ACC-42, Billing API-BIL-11·12 | 규성(billing), 인프라팀 | 운영 화면 연동 전 |
+| 웹에서 쿠키 도입을 검토할 경우 별도로 논의한다. 현행은 역할 공통 API-ACC-11의 본문 전달로 확정 | API-ACC-11 | 프론트 | 쿠키 도입 전 |
+| [제안] 사전 발급한 탈퇴 증표의 앱 보관 방식과 별도 입력 시각 필드 제거 시점을 정한다 | API-ACC-15·26·76 | 앱 | 앱 연동 전 |
+| Rental의 isFinal은 재판정 가능 여부다. Account는 REJECTED로 해당 신청을 끝낸다. Billing NOT_LOCKED가 원본과 다르면 미확정·수동 확인으로 두는 안을 확인한다 | 3.14, API-ACC-26, API-RNT-51, API-BIL-23 | 규성(rental, billing) | 탈퇴 연동 시험 전 |
+| 감사 기록 payload의 항목과 행위 코드, 인프라 통합 수집처의 보관 책임과 연결 방식 | EV-ACC-06 | 인프라팀, 한일 님 | 수집처 연결 전 |
+| 기능명세서 5.2에 남은 값: 탈퇴 결과 조회 기간 24시간(안), 요청당 이용자 조회 100명(안), 기사 번호·버전 목록 1,000건(안), 이관 종료 안내의 범위와 보존 기간(제안) | API-ACC-15·21·42·59 | 한일 님, 환우 님 | 기능명세서 5.2 확정 때 |

@@ -1,0 +1,21 @@
+# 인증 정보는 올리지 않는다
+.mcp.json
+.env
+.env.*
+*.pem
+*.key
+credentials*
+.claude/settings.local.json
+
+# 컴퓨터마다 생기는 파일
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 개인 백업은 올리지 않는다
+bak/
+
+# Gradle이 만드는 파일
+.gradle/
+build/
