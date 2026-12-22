@@ -291,7 +291,7 @@ CREATE UNIQUE INDEX uq_report_bike_open ON report (bike_no, report_type)
     WHERE report_type IN ('BREAKDOWN','LOSS') AND rental_id IS NULL AND status IN ('RECEIVED','IN_PROGRESS');  -- 같은 자전거·같은 유형의 미종결 고장·비이용 중 분실은 한 건. 기타 문의는 막지 않음
 ALTER TABLE report
     ADD CONSTRAINT ck_report_type CHECK (
-        report_type IN ('USAGE_RETURN','BREAKDOWN','LOSS','INQUIRY') AND ((report_type = 'USAGE_RETURN' AND sub_type IS NOT NULL AND sub_type IN ('RETURN_ISSUE','UNLOCK_FAIL')) OR (report_type = 'BREAKDOWN' AND sub_type IS NOT NULL AND sub_type IN ('BRAKE','PEDAL','LOCK')) OR (report_type IN ('LOSS','INQUIRY') AND sub_type IS NULL))
+        report_type IN ('USAGE_RETURN','BREAKDOWN','LOSS','INQUIRY') AND ((report_type = 'USAGE_RETURN' AND sub_type IS NOT NULL AND sub_type IN ('RETURN_ISSUE','UNLOCK_FAIL')) OR (report_type = 'BREAKDOWN' AND sub_type IS NOT NULL AND sub_type IN ('BRAKE','PEDAL','LOCK','OTHER')) OR (report_type IN ('LOSS','INQUIRY') AND sub_type IS NULL))
     );  -- 유형 4종과 유형별 세부 구분. 세부 구분이 필수인 유형은 비울 수 없음
 ALTER TABLE report
     ADD CONSTRAINT ck_report_target CHECK (

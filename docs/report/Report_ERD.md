@@ -145,7 +145,7 @@ report가 발급하는 번호(신고 번호, 결정 이력 번호)는 UUIDv7 36�
 | UNIQUE | `uq_report_rental` | `(reporter_id, rental_id, report_type) WHERE rental_id IS NOT NULL AND intake_status <> 'REJECTED'` | 같은 시민·같은 대여 번호·같은 유형은 한 건. 접수 반영 확인 중인 건도 자리를 차지함 | R-RPT-04 ①, D-RPT-07 |
 | UNIQUE | `uq_report_rent_request` | `(reporter_id, rent_request_id, report_type) WHERE rent_request_id IS NOT NULL AND intake_status <> 'REJECTED'` | 같은 시민·같은 대여 요청 번호의 잠금 해제 실패는 한 건 | R-RPT-04 ①, D-RPT-07 |
 | UNIQUE | `uq_report_bike_open` | `(bike_no, report_type) WHERE report_type IN ('BREAKDOWN','LOSS') AND rental_id IS NULL AND status IN ('RECEIVED','IN_PROGRESS')` | 같은 자전거·같은 유형의 미종결 고장·비이용 중 분실은 한 건. 기타 문의는 막지 않음 | R-RPT-04 ②·③ |
-| CHECK | `ck_report_type` | `report_type IN ('USAGE_RETURN','BREAKDOWN','LOSS','INQUIRY') AND ((report_type = 'USAGE_RETURN' AND sub_type IS NOT NULL AND sub_type IN ('RETURN_ISSUE','UNLOCK_FAIL')) OR (report_type = 'BREAKDOWN' AND sub_type IS NOT NULL AND sub_type IN ('BRAKE','PEDAL','LOCK')) OR (report_type IN ('LOSS','INQUIRY') AND sub_type IS NULL))` | 유형 4종과 유형별 세부 구분. 세부 구분이 필수인 유형은 비울 수 없음 | R-RPT-02, D-RPT-07 |
+| CHECK | `ck_report_type` | `report_type IN ('USAGE_RETURN','BREAKDOWN','LOSS','INQUIRY') AND ((report_type = 'USAGE_RETURN' AND sub_type IS NOT NULL AND sub_type IN ('RETURN_ISSUE','UNLOCK_FAIL')) OR (report_type = 'BREAKDOWN' AND sub_type IS NOT NULL AND sub_type IN ('BRAKE','PEDAL','LOCK','OTHER')) OR (report_type IN ('LOSS','INQUIRY') AND sub_type IS NULL))` | 유형 4종과 유형별 세부 구분. 세부 구분이 필수인 유형은 비울 수 없음 | R-RPT-02, D-RPT-07 |
 | CHECK | `ck_report_target` | `(report_type = 'USAGE_RETURN' AND sub_type IS NOT NULL AND sub_type = 'RETURN_ISSUE' AND rental_id IS NOT NULL AND rent_request_id IS NULL AND unlock_target IS NULL) OR (report_type = 'USAGE_RETURN' AND sub_type IS NOT NULL AND sub_type = 'UNLOCK_FAIL' AND unlock_target IS NOT NULL AND ((unlock_target = 'RENT_REQUEST' AND rent_request_id IS NOT NULL AND rental_id IS NULL) OR (unlock_target = 'TEMP_LOCK' AND rental_id IS NOT NULL AND rent_request_id IS NULL))) OR (report_type = 'BREAKDOWN' AND bike_no IS NOT NULL AND rental_id IS NULL AND rent_request_id IS NULL AND unlock_target IS NULL) OR (report_type = 'LOSS' AND rent_request_id IS NULL AND unlock_target IS NULL AND (rental_id IS NOT NULL OR bike_no IS NOT NULL)) OR (report_type = 'INQUIRY' AND bike_no IS NULL AND rental_id IS NULL AND rent_request_id IS NULL AND unlock_target IS NULL)` | 유형별 대상. 반납 확인 실패·임시잠금 해제 실패·이용 중 분실은 대여 번호, 대여 시작 해제 실패는 대여 요청 번호, 고장·비이용 중 분실은 자전거, 기타 문의는 대상 없음 | R-RPT-02, F-RPT-01 입력 |
 | CHECK | `ck_report_riding` | `is_loss_in_use = (report_type = 'LOSS' AND rental_id IS NOT NULL) AND (NOT is_loss_in_use OR is_riding_at_report)` | 이용 중 분실 표시는 대여에 연결된 분실에만 있고, 그때는 대여 진행 중 | D-RPT-13 |
 | CHECK | `ck_report_bike_no` | `bike_no IS NULL OR bike_no ~ '^[0-9]{3}-[0-9]{6}$'` | 자전거 식별번호 형식 | 규격 1장 |
@@ -184,7 +184,7 @@ rental이 거절하면 `UPDATE … SET intake_status = 'REJECTED', status = 'CLO
 | `report_type` | INQUIRY | 기타 문의 | R-RPT-02 |
 | `sub_type` | RETURN_ISSUE | 반납 문제 발생(반납 확인 실패) | 부록 B.4 |
 | `sub_type` | UNLOCK_FAIL | 잠금 해제 실패 | 부록 B.4 |
-| `sub_type` | BRAKE / PEDAL / LOCK | 브레이크 / 페달 / 잠금장치 | 부록 B.4 |
+| `sub_type` | BRAKE / PEDAL / LOCK / OTHER | 브레이크 / 페달 / 잠금장치 / 기타 | 부록 B.4 |
 | `unlock_target` | RENT_REQUEST | 대여 시작 때의 해제 실패. 대여 요청 번호로 연결 | Rent F-RNT-05 |
 | `unlock_target` | TEMP_LOCK | 임시잠금 해제 실패. 대여 번호로 연결 | Rent F-RNT-05 |
 | `status` | RECEIVED | 접수 | 0.3 |
