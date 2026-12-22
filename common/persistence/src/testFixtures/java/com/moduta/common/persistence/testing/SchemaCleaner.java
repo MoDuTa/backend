@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Consumer;
-import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestContext;
 import org.springframework.test.context.jdbc.SqlScriptsTestExecutionListener;
@@ -13,7 +13,7 @@ import org.springframework.test.context.support.AbstractTestExecutionListener;
 /**
  * DB를 쓰는 시험이 하나 끝날 때마다 자기 스키마의 테이블을 모두 비우고, Flyway가 넣은 기본 행만 되돌린다. Flyway 이력은 남긴다(디렉터리 설계 4.7).
  *
- * <p>이 픽스처가 있으면 저절로 돈다. 시험 메서드에 {@code @Transactional}을 붙이지 않는다. {@code @BeforeAll}이나 클래스 단위 {@code @Sql}로 넣은 행은 기본 행으로 잘못
+ * <p>이 픽스처가 있으면 저절로 돈다. 시험 메서드에 {@code @Transactional}을 붙이지 않는다. {@code @BeforeAll}이나 {@code BEFORE_TEST_CLASS} 단계의 {@code @Sql}로 넣은 행은 기본 행으로 잘못
  * 기억하므로 자료는 {@code @BeforeEach}나 시험 안에서 넣는다.
  */
 public final class SchemaCleaner extends AbstractTestExecutionListener {
@@ -55,8 +55,10 @@ public final class SchemaCleaner extends AbstractTestExecutionListener {
         if (testContext.hasApplicationContext()) {
             testContext
                     .getApplicationContext()
-                    .getBeanProvider(DataSource.class)
-                    .ifUnique(dataSource -> work.accept(JdbcClient.create(dataSource)));
+                    // 번호 되돌리기는 소유자만 할 수 있어 구조 변경 계정으로 비운다
+                    .getBeanProvider(Flyway.class)
+                    .ifUnique(flyway -> work.accept(
+                            JdbcClient.create(flyway.getConfiguration().getDataSource())));
         }
     }
 

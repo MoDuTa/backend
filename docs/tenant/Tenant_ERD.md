@@ -564,7 +564,7 @@ D-TNT-35 · D-TNT-49
 |---|---|---|---|---|---|
 | `check_id` PK | bigint | N | IDENTITY | 검증 착수 시 발급한 내부 순번 | 12·15 |
 | `tenant_id` FK | varchar(3) | N | 없음 | 원래 지역 | 12·15 |
-| `job_id` FK | varchar(40) | Y | 없음 | 철거 작업 생성 후 연결 | 12·15 |
+| `job_id` FK | varchar(40) | Y | 없음 | 철거 작업 생성 후 같은 트랜잭션에서 연결 | 12·15 |
 | `check_type` | varchar(32) | N | 없음 | 검증 영역 | 12·15 |
 | `target_key` | text | N | 없음 | 마감 업무 MILEAGE·RENTAL·FIELD_OPS, 이관 결과는 종료 건·기관·이관·서비스·업무별 키, 그 외 서비스 또는 인스턴스 | 12·15 |
 | `end_applied_no` FK | bigint | Y | 없음 | 실제 종료 적용 번호 | 12 |
@@ -671,7 +671,7 @@ D-TNT-02 · D-TNT-34
 
 | 테이블 | 사용 | 적용 업무 |
 |---|---|---|
-| outbox_event | 사용 | EV-TNT-01~04, 발급 가능 EV-TNT-05(내부 채택, 공통 표기는 안) 및 경보. 상태는 DB 확정 후 Redis에 반영 |
+| outbox_event | 사용 | EV-TNT-01~04, 발급 가능 EV-TNT-05(내부 채택, 공통 표기는 안), 지역 서비스 배포·철거 요청 EV-TNT-06 및 경보. 상태는 DB 확정 후 Redis에 반영 |
 | processed_event | 사용 | 동일 이벤트 ID 차단. 다른 봉투로 재전송된 건은 업무 키와 버전도 검사 |
 | idempotency_key | 사용 | 고유 업무 키가 없는 변경의 확정 응답만 보관. 인증 비밀과 일회 비밀번호는 저장 금지 |
 

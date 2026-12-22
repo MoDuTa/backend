@@ -29,6 +29,9 @@ public final class PersistenceEnvironmentPostProcessor implements EnvironmentPos
         defaults.put("spring.datasource.hikari.maximum-pool-size", "5");
         defaults.put("spring.jpa.open-in-view", "false");
         defaults.put("spring.jpa.hibernate.ddl-auto", "validate");
+        // 업무 Pod는 테이블을 바꾸지 않는다. 배포에서는 MigrationApplication이, 로컬과 시험에서는 이 값을 켠 서비스가 바꾼다
+        defaults.put("spring.flyway.enabled", "false");
+        defaults.put("spring.flyway.user", names.migrationUser());
         defaults.put("spring.flyway.default-schema", names.schema());
         defaults.put("spring.flyway.schemas", names.schema());
         // 스키마는 계정과 함께 미리 만든다. 없으면 만들지 않고 실패한다

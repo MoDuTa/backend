@@ -83,7 +83,7 @@
 | F-TNT-12 정리 확인 | F-TNT-19 운영 중지·종료 예정 적용의 등록 취소 확정 때 즉시, 그 밖은 매일 02:00 | `operation_status = 'ENDED'`이고 `cleanup_completed_at IS NULL`인 행만 조건부 갱신. 두 pod가 함께 물어도 세 서비스의 조회는 읽기 전용이고 완료 기록은 한 번만 됨 | E1 남은 업무가 있으면 보류하고 다음 날 다시. E2 종료 미반영(0건 포함)이면 보류. 해당 서비스가 API-TNT-29로 사본을 맞춤. E3 무응답·오류·필수 값 누락이면 그 번호만 보류 |
 | F-TNT-12 철거 검증 | 정리 완료 뒤 경로 전환 전, 증빙 변경·실패 복구 시 재검증 | 3.5에서 계정 인수·안내 명단을 각각 대조하고 미확정 이관 결과 3종을 직접 조회해 증빙 저장. 기존 정리 완료 시각 유지 | 검증이 하나라도 불완전하면 해당 지역 경로 전환·철거 보류 |
 | F-TNT-13 Redis 지자체 상태 갱신·복구 | 등록·상태 변경·지도 노출 변경 직후 그 지자체, 1분(안)마다 전체 | Redis 값에 `latestChangeNo`와 `appliedNo`를 함께 쓰고 더 큰 번호일 때만 덮음. 전체 갱신은 지우지 않고 다른 값만 고침 | E1 실패하면 제한된 횟수만 다시 하고 다음 전체 갱신에서 복구. E2 일부 지역만 실패하면 나머지는 계속. E3 오래된 변경의 재시도는 적용하지 않음. 이벤트와 알림을 다시 내지 않음 |
-| F-TNT-17 지역 서비스 배포 결과 반영 | 인프라의 배포 결과·재배포 작업 통지 수신(Kafka, 안) | `infrastructure_job`의 `status = 'WAITING'` 조건부 갱신과 `tenant.current_deployment_job_id` 대조. 발급 가능 알림은 원인 번호 `{tenantId}:{jobId}`로 한 번 | E1 없는 번호·다른 번호·과거 작업은 반영하지 않음. E2 운영 종료 뒤의 성공 통지는 발급과 알림을 막음. E3 하나라도 실패하면 실패 사유를 남기고 발급 보류. E4 알림만 실패하면 완료 기록 유지 |
+| F-TNT-17 지역 서비스 배포 결과 반영 | [EV-INF-01](#ev-inf-01)의 배포 결과(`DEPLOY`) 수신. 철거 결과(`TEARDOWN`)는 F-TNT-12 정리 확인의 철거 기록에 [EV-INF-01](#ev-inf-01)의 대조 기준으로 반영. 재배포 작업 통지는 (안) | `infrastructure_job`의 `status = 'WAITING'` 조건부 갱신과 `tenant.current_deployment_job_id` 대조. 발급 가능 알림은 원인 번호 `{tenantId}:{jobId}`로 한 번 | E1 없는 번호·다른 번호·과거 작업은 반영하지 않음. E2 운영 종료 뒤의 성공 통지는 발급과 알림을 막음. E3 하나라도 실패하면 실패 사유를 남기고 발급 보류. E4 알림만 실패하면 완료 기록 유지 |
 | F-TNT-19 운영 중지·종료 예정 적용 | 적용 시각 도래, 재시작 뒤 기한이 지난 미처리 예약 발견. 도래한 예약 확인 간격 1초(안) | `ix_status_reservation_due`에서 집은 뒤 지자체 행을 잠그고 `status = 'RESERVED'` 조건부 갱신. `uq_operation_history_once_apply`가 예약 한 건의 두 번 적용을 막음 | E1 교체·취소·이미 적용된 예약은 0행이라 통지를 반복하지 않음. E2 동시 변경이면 다시 읽고 유효한 것만. E3 발행 실패는 아웃박스가 같은 번호로 다시 발행. E4 등록 취소의 배포 중단 실패는 종료·정리 완료를 유지(안) |
 | F-TNT-20 지역 대여 사본 저장 확인 | EV-TNT-02 발행 때 추적 행 생성, EV-RNT-13 수신, 미확인 건 점검(`next_attempt_at`이 된 행) | `pk_status_delivery_ack`. 회신은 `ack_at IS NULL` 조건부 갱신. 미확인 건은 `FOR UPDATE SKIP LOCKED`로 집어 `attempt_count`를 올리고 다시 발행 | E1 다른 번호·과거 회신은 그 번호 밖의 확인 상태를 바꾸지 않음. E2 기한까지 회신이 없으면 `alerted_at IS NULL` 조건으로 EV-COM-01 `TNT_COPY_ACK_MISSING` 한 번(안) |
 | F-TNT-15 지자체 기본 정보 목록 조회 E3 이름 충돌 정정 | EV-STN-03 수신 | `info_change_no = 충돌 당시 번호` 조건부 갱신으로 한 번만 올림. 작업 이력 `CORRECT` | 다른 지역·철거한 번호·현재 번호와 다른 통지·이미 처리한 통지는 정정본을 내지 않음. 정정 뒤 재발하면 EV-COM-01 `TNT_NAME_CONFLICT_REPEATED` 한 번 |
@@ -1034,7 +1034,7 @@ Content-Type: application/json
 ### 2.13 API-TNT-13 지자체 등록
 
 - POST `/central/tenant/tenants` · F-TNT-01 지자체 등록 · R-TNT-04·07 · D-TNT-02·03·18·33·34
-- 중앙 MASTER만. 저장 직전에 중복을 다시 검사하고 다음 번호를 부여한다(`tenant_counter` 행 잠금). 지자체, 등록 공문, 작업 이력, 적용 이력(등록, 적용 번호 1), 배포 작업, EV-TNT-01을 한 트랜잭션에 저장한다. 그 뒤 Redis에 초기 상태를 반영하고(F-TNT-13 Redis 지자체 상태 갱신·복구) 인프라에 배포를 요청한다(안).
+- 중앙 MASTER만. 저장 직전에 중복을 다시 검사하고 다음 번호를 부여한다(`tenant_counter` 행 잠금). 지자체, 등록 공문, 작업 이력, 적용 이력(등록, 적용 번호 1), 배포 작업, EV-TNT-01을 한 트랜잭션에 저장한다. 그 뒤 Redis에 초기 상태를 반영하고(F-TNT-13 Redis 지자체 상태 갱신·복구) [EV-TNT-06](#ev-tnt-06)으로 인프라에 배포를 요청한다. 요청은 배포 작업과 같은 트랜잭션에서 아웃박스에 넣는다.
 - 정리 완료 기록만 겹치면 화면이 API-TNT-12의 비교표를 공문과 대조한 뒤 겹친 번호를 `confirmedPastTenantIds`에 모두 담아 보낸다(A1). 담지 않았거나 저장 직전에 비교 대상이 달라졌으면 409 `TNT_PAST_RECORD_CONFIRM_REQUIRED`다.
 - 배포 요청이 실패했거나 전달 여부를 모르면(E2) 등록은 유지하고 201의 `isDeploymentRequested = false`로 답한다. 발급은 보류된다.
 - 899번을 발급해 남은 번호가 100개가 되면 EV-COM-01 `TNT_NUMBER_SHORTAGE`를 한 번 남기고 등록은 계속한다(P2, 안).
@@ -2419,7 +2419,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 
 **인프라 연동**
 
-- 인프라의 배포 요청·중단 요청·철거 결과 재요청은 연동 방식이 (안)이라 API로 적지 않았다([7장](#7-미정)).
+- 배포·철거 요청은 [EV-TNT-06](#ev-tnt-06), 결과는 [EV-INF-01](#ev-inf-01)로 주고받는다(12/22). 배포 중단 요청과 철거 결과 재요청의 방식은 정하지 않았다([7장](#7-미정)).
 
 ## 4. 보내는 이벤트
 
@@ -2432,6 +2432,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 | [EV-TNT-03](#ev-tnt-03) | 지자체 이름 등 기본 정보 변경 | `central.tenant.info-changed` | tenantId | policy, 지역 station, statistics, billing |
 | [EV-TNT-04](#ev-tnt-04) | 관리자 알림 요청 | `central.tenant.alert-requested` | causeId | notification |
 | [EV-TNT-05](#ev-tnt-05) | 지자체 MASTER 발급 가능(내부 채택 · 공통 설계 제안) | `central.tenant.master-issuable` | causeId | notification |
+| [EV-TNT-06](#ev-tnt-06) | 지역 서비스 배포·철거 요청 | `central.tenant.deployment-requested` | tenantId | 인프라 |
 | [EV-COM-01](#ev-com-01) | 운영 경보 요청 | `central.tenant.ops-alert-requested` | causeId | notification(ROOT 운영 채널) |
 
 <a id="ev-tnt-01" name="ev-tnt-01"></a>
@@ -2798,6 +2799,37 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 }
 ```
 
+<a id="ev-tnt-06" name="ev-tnt-06"></a>
+
+### 4.7 EV-TNT-06 지역 서비스 배포·철거 요청
+
+| 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
+|---|---|---|---|---|
+| `central.tenant.deployment-requested` | tenantId | 1 | F-TNT-01 지자체 등록에서 배포 작업을 저장할 때(`DEPLOY`). 철거 요청(`TEARDOWN`)의 발행 시점은 [7장](#7-미정) | 인프라 |
+
+| payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
+|---|---|---|---|
+| tenantId | string | Y | 대상 지자체 번호 3자리 |
+| jobId | string | Y | 작업 번호. `infrastructure_job.job_id`. 인프라는 같은 번호를 한 번만 처리 |
+| jobType | string | Y | `DEPLOY` 배포, `TEARDOWN` 철거 |
+
+작업 생성(`infrastructure_job`), 작업 번호 연결(`DEPLOY`는 `tenant.current_deployment_job_id`, `TEARDOWN`은 `decommission_check_history.job_id`), 아웃박스 저장은 한 트랜잭션에서 한다. 결과(EV-INF-01)가 작업 번호 연결보다 먼저 도착해 버려지는 일을 막는다.
+
+```json
+{
+  "eventId": "0193d4e7-1da0-7fa4-a501-f4c7b1632601",
+  "eventType": "EV-TNT-06",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-22T14:00:00+09:00",
+  "tenantId": "003",
+  "payload": {
+    "tenantId": "003",
+    "jobId": "0193d4e7-1da0-7fa4-a501-f4c7b1632502",
+    "jobType": "DEPLOY"
+  }
+}
+```
+
 ## 5. 받는 이벤트
 
 payload의 원본은 발행 서비스의 문서다. 여기서는 쓰는 필드와 처리만 적는다. 컨슈머 그룹은 `tenant-central`이다. 처리와 `processed_event` 기록을 한 트랜잭션에 한다.
@@ -2805,7 +2837,7 @@ payload의 원본은 발행 서비스의 문서다. 여기서는 쓰는 필드�
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
 | [EV-ACC-07 지자체 MASTER 최초 비밀번호 변경](../account/Account_API명세서.md#ev-acc-07) · `central.account.tenant-master-password-changed` | account | `tenantId`, `changedAt`(`accountId`는 쓰지 않음) | account는 같은 `eventId`와 payload로 다시 보낸다. `processed_event`에는 전환을 마쳤거나 보류로 저장한 때만 남기므로 실패한 수신은 다시 처리된다. 지자체가 등록 대기일 때만 전환하므로 다시 받아도 한 번. 배포 미확인이면 `pending_preparation`에 지자체마다 한 건(`changed_at` = `changedAt`) | F-TNT-11 준비 전환. 준비로 바꾸고 EV-TNT-02 `APPLY`를 낸다. 놓치면 account가 F-ACC-23에서 API-TNT-29로 등록 대기를 확인하고 다시 보낸다 |
-| 인프라 배포 결과·재배포 작업·철거 완료 회신(안. 이벤트 번호와 토픽은 인프라팀과 확인 필요) | 인프라 | 지자체 번호, 작업 번호, 작업 종류(배포·철거), 결과, 실패 사유, 확인 시각 | `infrastructure_job`의 작업 번호와 `tenant.current_deployment_job_id` 대조. `WAITING`일 때만 결과 반영 | F-TNT-17 지역 서비스 배포 결과 반영, F-TNT-12 정리 확인의 철거 기록. 결과 통지만 빠졌으면 같은 작업의 결과만 다시 요청(안) |
+| <a id="ev-inf-01" name="ev-inf-01"></a>EV-INF-01 배포·철거 결과. 토픽 `central.infra.deployment-result`, 메시지 키 `tenantId`(12/22 인프라팀과 정함) | 인프라 | `tenantId`, `jobId`, `jobType`(`DEPLOY` 배포, `TEARDOWN` 철거), `result`(`COMPLETED` 완료, `FAILED` 실패), `failureReason`(완료면 null), `checkedAt`(확인 시각) | `infrastructure_job`에서 `tenantId`·`jobId`·`jobType`이 모두 맞는 작업을 찾고 `WAITING`일 때만 결과 반영. `DEPLOY`는 `tenant.current_deployment_job_id`, `TEARDOWN`은 `decommission_check_history.job_id`와도 대조하고, 다르면 반영하지 않음. 새 이벤트 번호로 다시 와도 `jobId`로 한 번만 반영 | F-TNT-17 지역 서비스 배포 결과 반영, F-TNT-12 정리 확인의 철거 기록. 결과 통지만 빠졌으면 인프라가 같은 `jobId`로 다시 보냄 |
 | [EV-RNT-13 지자체 상태 저장 회신](../rental/Rent_API명세서.md#ev-rnt-13) | 지역 rental | 봉투 `tenantId`, `savedChangeNo`, `savedAt` | `status_delivery_ack`(지자체, 상태 변경 번호). `ack_at IS NULL`일 때만 기록. 추적하지 않는 번호와 과거 회신은 그 번호 밖을 바꾸지 않음 | F-TNT-20 지역 대여 사본 저장 확인. 회신이 없으면 같은 EV-TNT-02를 다시 보내고 기한이 지나면 EV-COM-01 |
 | [EV-STN-03 지자체 이름 사본 충돌 통지](../station/Station_API명세서.md#ev-stn-03) | 지역 station | 봉투 `eventId`·`tenantId`, payload `tenantId`, `infoChangeNo`(충돌 당시 번호) | `processed_event`와 `info_change_no = 충돌 당시 번호` 조건부 갱신. 봉투와 payload의 지자체가 다르거나 철거한 번호면 버림 | F-TNT-15 지자체 기본 정보 목록 조회 E3. 최초 충돌에만 정보 변경 번호를 1 올려 EV-TNT-03 정정본을 한 번 낸다. 재발하면 EV-COM-01 |
 
@@ -2868,7 +2900,7 @@ F-TNT-10 E2(policy의 처리)·E3(앱의 처리), F-TNT-11 E1~E3, F-TNT-12 E1~E3
 | [연동 시험] 하루 한 번 `firstActivatedAt`으로 빈 개시 시각만 복구하고 재개 시각으로 대체하지 않는지 검증(제공·복구 기준은 D-TNT-55 확정) | API-TNT-29, EV-TNT-02 | account, integration | 두 서비스의 사본 반영 때 |
 | [제안] 정책 정정본이 policy에 도달하기 전 준비 완료 보류, 동시 변경 시 원본 차수 대조 필요 여부. API-ITG-08의 기존 응답은 유지 | API-TNT-04·05·08·20·21, API-POL-17 | integration·공통 설계 | 전환 연동 시험 전 |
 | [인프라팀 협의 제안] ROOT 긴급 경보의 기본 채널 장애 판정·보조 채널 전환·중복 방지 | EV-COM-01 | notification·인프라팀 | 운영 전 |
-| 인프라 연동: 배포 요청·중단 요청의 방식, 배포 결과·재배포·철거 완료 회신의 이벤트 번호·토픽·항목(안) | API-TNT-13, F-TNT-12·17·19, 5장 | 인프라팀 | 인프라 연동 설계 때 |
+| 인프라 연동: 철거 요청의 발행 시점, 같은 지자체의 배포 요청과 철거 요청이 바뀐 순서로 도착할 때의 판정 기준, 배포 중단 요청의 방식, 재배포 작업을 만드는 쪽. 요청을 아웃박스로 보내므로 `isDeploymentRequested`와 F-TNT-01 E2를 없앨지 | API-TNT-13, F-TNT-12·17·19, 4.7, 5장 | 한일, 인프라팀 | 인프라 연동 설계 때 |
 | 최소 대기 미달의 '가능한 첫 시각'을 `details.earliestEffectiveAt`으로 주는 것. 공통 규격 6장의 실패 응답에 없는 항목이다 | API-TNT-09·10·23·24·26·27 | 규성 | 이 문서 검토 때 |
 | [제안] 중앙 MASTER는 공문 근거를 남겨 양쪽 중지 예정을 교체·취소하고 지자체 MASTER는 소속 지역의 지자체 등록 건에 한정한다. 예약 번호와 기준 버전을 대조한다 | API-TNT-10·11·24·25 | 기획·운영 | 권한 확정 전 |
 | API-TNT-30이 중앙 호출자에게 종료 지역을 어디까지 담는지(안), station의 철거 번호를 가리는 기준(인프라 철거 완료 회신, 안) | API-TNT-30 | 한일, 인프라팀 | 기능명세서 5.2 확정 때 |
