@@ -1,5 +1,8 @@
 package com.moduta.common.core.deployment;
 
+import com.moduta.common.core.error.CommonErrorCodes;
+import com.moduta.common.core.number.BusinessNumbers;
+import com.moduta.common.core.service.ServiceModule;
 import java.time.Clock;
 import java.time.ZoneId;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -31,5 +34,22 @@ public class DeploymentAutoConfiguration {
     @ConditionalOnMissingBean
     Clock clock() {
         return Clock.system(ZoneId.of("Asia/Seoul"));
+    }
+
+    @Bean
+    ServiceModule serviceModule(DeploymentNames names) {
+        return ServiceModule.of(names);
+    }
+
+    @Bean
+    BusinessNumbers businessNumbers(Clock clock) {
+        return new BusinessNumbers(clock);
+    }
+
+    /** API 명세서의 공통 오류 코드가 기본 이름과 다른 서비스는 자기 빈으로 바꾼다. */
+    @Bean
+    @ConditionalOnMissingBean
+    CommonErrorCodes commonErrorCodes(ServiceModule module) {
+        return CommonErrorCodes.of(module);
     }
 }

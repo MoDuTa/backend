@@ -1,0 +1,2 @@
+com.moduta.common.core.deployment.DeploymentAutoConfiguration
+com.moduta.common.web.auth.WebAutoConfiguration

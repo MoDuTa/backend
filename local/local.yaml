@@ -30,6 +30,38 @@ moduta:
       report.region-002: 8352
       prediction.region-002: 8362
 
+  # 로컬에서만 통하는 내부 토큰(local-billing-central, local-rental-001). 배포의 토큰은 Vault에 있다
+  internal:
+    token: local-${moduta.service-name}-${moduta.tenant-id:central}
+    # 위 토큰의 SHA-256. 지자체나 서비스를 더하면 함께 더한다: printf 'local-bike-003' | sha256sum
+    token-hashes:
+      gateway.central: a9e70a3d8f2f32091aadfff69ba1ad4b55f5d3a17540be2dd7e50d0616f3f005
+      account.central: 5cb0a267cf9bdf079029795d72ff0a7b2d0f97f66aa3e5ab7ec55400afcd5987
+      tenant.central: 7721ec31064e0abb61aae15510e9528ed7ab0114a9da32e90b8e3c1ae0b7ac68
+      policy.central: 2bbb36614dc27b600fdeea746a427eb5a36dfbe01368b314d6d1533f02da367e
+      notification.central: 86583d015e1aa605ac2ccc0aa5af520bafb279975aca6bba53b546f9d80c734d
+      billing.central: ab5f053393140911bb3492838c72765fcf13e049898a0d6474f6ec5f22eedf09
+      payment.central: 4cfb8b634740acf56b528090ed7af2e70321801d692cabbfa16915e3781a65f9
+      settlement.central: c5ef9011b13eced4f32c09f7c651547a35770af7b71d718f46df56ed5205fe06
+      mileage.central: 4592ba121c791ec85f8775043c69919571b450e7c0cf6edaee2eea04d36a3ae5
+      statistics.central: 7d413afef8e46b937f568ba050f548b2699be588bb308fd0d087d45615599ab4
+      simulator.central: aad9f6f638918f6f4e0313065f5ab46e172711b63863331394e612daa87b194d
+      rental.central: 224586390791bab300b4e7d232406c04f8070142045304eb9a87309d28ee5b15
+      rental.region-001: 0e937d4a5bb0a9b141806b7b8ba22dc9481457e289fed7b96cd33a814894f3c8
+      station.region-001: c2c3230227384dfe6128c856abcac571b3e380f2bbe1b6e1b311f5c70f920c49
+      bike.region-001: a057bf9543525473922c43570e89f02ec158f2b6452e1da224d3d06e836cb822
+      integration.region-001: 5740af563975980e5133312702e49eb62dc470ace5e84e8c1b0e80648bad4536
+      field-ops.region-001: 296aaa26b2babff2a9d0d1a4e928c93a6e2f8d7b6fe08554ca51ac6987f1e152
+      report.region-001: 4a903d37ffcc0d2d53b297a33477a57a6ad6549560e823f9d4798dfd734fa9cb
+      prediction.region-001: 8df1446e49fd4d7caaaaf08487ca50e032f156011203fa9c9837ec82677bf679
+      rental.region-002: ee0d8cd66aab8059667c7082053ba569f400545be8b32063f08df0ddef14adac
+      station.region-002: afa6782f611790d06f071bca728bc5c276845256e00b5d78957f9bb4c87655f1
+      bike.region-002: 5793828acfcbe1b686115041c8b9e18ac740ba6ce94b421a3e51317f7c8b852b
+      integration.region-002: 4fad106c3c4ef79a15106c61a6a5f634e8d643d05a3f5696ad3753db212e020f
+      field-ops.region-002: 56452aa3879cc67fa10b87c976d2ae06c5174e0822b8b03c05caaa0f80e4172e
+      report.region-002: e6b901745e90f639200d653bccb702553a695466b78f1ba46ea22edcecfbf32a
+      prediction.region-002: 5d736926c6bb9d6b374380c0396bc3437f08b35f55994a7f34332396d0202ec6
+
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/moduta

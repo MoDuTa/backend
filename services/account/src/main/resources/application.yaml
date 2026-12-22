@@ -1,3 +1,5 @@
 moduta:
   service-name: account
   scope: CENTRAL
+  idempotency:
+    enabled: true

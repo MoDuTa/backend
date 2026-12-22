@@ -31,6 +31,10 @@ dependencies {
     annotationProcessor(lib("mapstruct-processor"))
     implementation(lib("mapstruct"))
 
+    testCompileOnly(lib("lombok"))
+    testAnnotationProcessor(platform(lib("spring-boot-bom")))
+    testAnnotationProcessor(lib("lombok"))
+
     errorprone(lib("error-prone-core"))
     errorprone(lib("nullaway"))
 }
@@ -42,10 +46,17 @@ tasks.withType<JavaCompile>().configureEach {
             "-parameters",
             // processing: 매퍼가 없는 모듈에서도 MapStruct 옵션을 넘기므로 뜨는 경고라 끈다
             "-Xlint:all,-processing",
-            "-Amapstruct.defaultComponentModel=spring",
-            "-Amapstruct.unmappedTargetPolicy=ERROR",
         ),
     )
+    // 매퍼는 main에만 둔다. 시험 코드에는 MapStruct 처리기가 없다
+    if (name == "compileJava") {
+        options.compilerArgs.addAll(
+            listOf(
+                "-Amapstruct.defaultComponentModel=spring",
+                "-Amapstruct.unmappedTargetPolicy=ERROR",
+            ),
+        )
+    }
     options.errorprone {
         disableWarningsInGeneratedCode = true
         // null 검사는 main 코드만 한다
