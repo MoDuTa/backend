@@ -9,7 +9,7 @@ public final class ConsumerTopicNames {
 
     private ConsumerTopicNames() {}
 
-    /** 뒤에 {@code -1000}처럼 간격(밀리초)이 붙는다. */
+    /** 뒤에 {@code -1000}처럼 간격(밀리초)이 붙는다. 간격이 하나뿐이면 붙지 않는다. */
     public static String retrySuffix(String consumerGroup) {
         return "." + consumerGroup + ".retry";
     }
@@ -19,7 +19,8 @@ public final class ConsumerTopicNames {
     }
 
     static boolean isRetryOrDeadLetter(String topic, String consumerGroup) {
-        return topic.contains(retrySuffix(consumerGroup) + "-") || isDeadLetter(topic, consumerGroup);
+        String retry = retrySuffix(consumerGroup);
+        return topic.contains(retry + "-") || topic.endsWith(retry) || isDeadLetter(topic, consumerGroup);
     }
 
     static boolean isDeadLetter(String topic, String consumerGroup) {

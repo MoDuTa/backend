@@ -1,0 +1,81 @@
+package com.moduta.common.event.outbox;
+
+import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
+import com.moduta.common.persistence.PersistenceAutoConfiguration;
+import java.time.Clock;
+import java.util.List;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.JdbcClientAutoConfiguration;
+import org.springframework.boot.jdbc.autoconfigure.JdbcTemplateAutoConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/**
+ * 아웃박스의 이벤트를 다시 보낼 줄로 바꾸고 끝나는 실행 모드. 원인을 고친 뒤 서비스와 같은 이미지로 한 번 돌린다(디렉터리 설계 4.12). 보내는 것은 떠 있는 서비스의 발송기가 한다.
+ *
+ * <pre>{@code
+ * java -cp "BOOT-INF/classes:BOOT-INF/lib/*" com.moduta.common.event.outbox.OutboxResendApplication --all-failed
+ * }</pre>
+ *
+ * <p>{@code --all-failed}는 보내지 못한 것 모두, {@code --event-id=번호}(여러 번 쓸 수 있음)는 그 이벤트만이다. 번호로 고르면 이미 보낸 것도 다시 보낸다.
+ *
+ * <p>받는 값: {@code SPRING_DATASOURCE_URL}, {@code SPRING_DATASOURCE_PASSWORD}(실행 계정), 지역 서비스는 {@code MODUTA_TENANT_ID}. Kafka에는
+ * 붙지 않는다.
+ */
+@SpringBootConfiguration(proxyBeanMethods = false)
+@ImportAutoConfiguration({
+    DeploymentAutoConfiguration.class,
+    PersistenceAutoConfiguration.class,
+    DataSourceAutoConfiguration.class,
+    JdbcTemplateAutoConfiguration.class,
+    JdbcClientAutoConfiguration.class
+})
+public class OutboxResendApplication {
+
+    private static final Logger log = LoggerFactory.getLogger(OutboxResendApplication.class);
+
+    public static void main(String[] args) {
+        new SpringApplicationBuilder(OutboxResendApplication.class)
+                .web(WebApplicationType.NONE)
+                .run(args)
+                .close();
+    }
+
+    @Bean
+    ApplicationRunner reopenEvents(JdbcClient jdbc, Clock clock) {
+        OutboxStore store = new OutboxStore(jdbc);
+        return arguments -> {
+            List<UUID> eventIds = eventIds(arguments);
+            if (arguments.containsOption("all-failed") != eventIds.isEmpty()) {
+                throw new IllegalArgumentException("--all-failed와 --event-id=이벤트 번호 가운데 하나가 필요합니다");
+            }
+            if (eventIds.isEmpty()) {
+                log.info("보내지 못한 이벤트를 다시 보냅니다: {}건", store.reopenFailed(clock.instant()));
+                return;
+            }
+            List<UUID> skipped = eventIds.stream()
+                    .filter(eventId -> !store.reopen(eventId, clock.instant()))
+                    .toList();
+            log.info("이벤트를 다시 보냅니다: {}건", eventIds.size() - skipped.size());
+            if (!skipped.isEmpty()) {
+                throw new IllegalStateException("이미 보내기를 기다리거나 아웃박스에 없는 이벤트입니다: " + skipped);
+            }
+        };
+    }
+
+    private static List<UUID> eventIds(ApplicationArguments arguments) {
+        List<String> values = arguments.getOptionValues("event-id");
+        return values == null
+                ? List.of()
+                : values.stream().map(UUID::fromString).toList();
+    }
+}

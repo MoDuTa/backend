@@ -2,6 +2,8 @@ package com.moduta.common.event.topic;
 
 import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
 import com.moduta.common.core.deployment.DeploymentNames;
+import com.moduta.common.core.deployment.ModutaProperties;
+import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.event.RetrySchedule;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.event.outbox.OutboxProperties;
@@ -29,7 +31,11 @@ import org.springframework.util.backoff.BackOff;
 import org.springframework.util.backoff.BackOffExecution;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 재시도 토픽과 토픽 만들기. 모든 {@code @KafkaListener}에 같은 재시도 규칙이 붙는다. */
+/**
+ * 재시도 토픽과 토픽 만들기. 모든 {@code @KafkaListener}에 같은 재시도 규칙이 붙는다.
+ *
+ * <p>토픽마다 재시도 토픽을 만들므로 {@code topicPattern}을 쓰면 서비스가 뜨지 않는다. 지역 토픽은 {@link RegionTopics}로 적는다.
+ */
 @AutoConfiguration(
         after = {DeploymentAutoConfiguration.class, JacksonAutoConfiguration.class},
         afterName = "org.springframework.boot.micrometer.metrics.autoconfigure.CompositeMeterRegistryAutoConfiguration",
@@ -69,6 +75,17 @@ public class TopicAutoConfiguration {
     FailedEventListener failedEventListener(
             ObjectProvider<MeterRegistry> meters, JsonMapper json, DeploymentNames names) {
         return new FailedEventListener(meters.getIfAvailable(SimpleMeterRegistry::new), json, names.consumerGroup());
+    }
+
+    @Bean
+    RegionTopics regionTopics(DeploymentNames names, ModutaProperties properties) {
+        List<TenantId> tenants = names.tenantId()
+                .map(List::of)
+                .orElseGet(() -> properties.tenants().stream()
+                        .map(TenantId::new)
+                        .distinct()
+                        .toList());
+        return new RegionTopics(tenants);
     }
 
     @Bean

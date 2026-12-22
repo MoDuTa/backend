@@ -3,6 +3,8 @@ package com.moduta.common.event.outbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -19,20 +21,24 @@ import com.moduta.common.testsupport.IntegrationTest;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -48,7 +54,7 @@ import org.springframework.transaction.support.TransactionTemplate;
             "moduta.scope=REGION",
             "moduta.tenant-id=001",
             "moduta.outbox.enabled=true",
-            "moduta.outbox.topics=probed,broken"
+            "moduta.outbox.topics=probed,broken,broken2,broken3,broken4"
         })
 class OutboxTest {
 
@@ -86,6 +92,9 @@ class OutboxTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
+    @Value("${spring.datasource.url}")
+    String databaseUrl;
+
     @MockitoBean
     KafkaTemplate<String, String> kafka;
 
@@ -109,8 +118,12 @@ class OutboxTest {
     }
 
     private UUID add(String key) {
+        return addTo("probed", key);
+    }
+
+    private UUID addTo(String topic, String key) {
         return outbox.add(
-                OutboxEvent.of(EventTestApplication.PROBED, "probed", key, new Probe("이름", new BigDecimal("1.10"))));
+                OutboxEvent.of(EventTestApplication.PROBED, topic, key, new Probe("이름", new BigDecimal("1.10"))));
     }
 
     private OutboxEvents.Saved only() {
@@ -197,6 +210,81 @@ class OutboxTest {
     }
 
     @Test
+    @DisplayName("규격 4.3 Kafka에 닿지 못하면 10번이 넘어도 포기하지 않고, 돌아오면 넣은 순서대로 보낸다")
+    void waitsOutKafkaOutage() {
+        UUID first = inTransaction(() -> add("same"));
+        UUID second = inTransaction(() -> add("same"));
+        // 토픽 정보가 없으면 보낼 때, 있으면 보낸 뒤에 실패한다. 둘 다 Spring이 원인을 감싼다
+        KafkaException unreachable = new KafkaException("보내지 못함", new TimeoutException("브로커가 없음"));
+        reply = () -> {
+            throw unreachable;
+        };
+        rounds(6);
+        reply = () -> CompletableFuture.failedFuture(unreachable);
+        rounds(14);
+        assertThat(OutboxEvents.all(jdbc))
+                .extracting(OutboxEvents.Saved::status, OutboxEvents.Saved::attemptCount)
+                .containsExactly(tuple("PENDING", 20), tuple("PENDING", 0));
+
+        sent.clear();
+        reply = () -> CompletableFuture.completedFuture(null);
+        relay.relay();
+        assertThat(sent).containsExactly("same " + first, "same " + second);
+        assertThat(statuses()).containsOnly("SENT");
+    }
+
+    private void rounds(int count) {
+        for (int round = 0; round < count; round++) {
+            relay.relay();
+            clock.advance(Duration.ofMinutes(5));
+        }
+    }
+
+    @Test
+    @DisplayName("설계 4.12 재전송 도구는 보내지 못한 이벤트를 모두, 또는 고른 이벤트만 다시 보낼 줄로 바꾼다")
+    void resendsWithTool() {
+        UUID failed = inTransaction(() -> add("k1"));
+        inTransaction(() -> add("k2"));
+        UUID alreadySent = inTransaction(() -> add("k3"));
+        jdbc.sql("UPDATE outbox_event SET status = 'FAILED', attempt_count = 11, next_attempt_at = NULL")
+                .update();
+        jdbc.sql("UPDATE outbox_event SET status = 'SENT', sent_at = now() WHERE event_id = ?")
+                .param(alreadySent)
+                .update();
+
+        resend("--event-id=" + failed);
+        assertThat(statuses()).containsExactly("PENDING", "FAILED", "SENT");
+        assertThatIllegalStateException()
+                .isThrownBy(() -> resend("--event-id=" + failed, "--event-id=" + alreadySent))
+                .withMessageContaining(failed.toString());
+        assertThat(statuses()).containsExactly("PENDING", "FAILED", "PENDING");
+
+        resend("--all-failed");
+        assertThat(jdbc.sql("""
+                                SELECT count(*) FROM outbox_event
+                                WHERE status = 'PENDING' AND attempt_count = 0 AND next_attempt_at <= now() AND sent_at IS NULL
+                                """).query(Integer.class).single()).isEqualTo(3);
+
+        assertThatIllegalArgumentException().isThrownBy(() -> resend());
+        assertThatIllegalArgumentException().isThrownBy(() -> resend("--all-failed", "--event-id=" + failed));
+    }
+
+    private List<String> statuses() {
+        return OutboxEvents.all(jdbc).stream().map(OutboxEvents.Saved::status).toList();
+    }
+
+    private void resend(String... options) {
+        List<String> arguments = new ArrayList<>(List.of(options));
+        arguments.addAll(List.of(
+                "--moduta.service-name=station",
+                "--moduta.scope=REGION",
+                "--moduta.tenant-id=001",
+                "--spring.datasource.url=" + databaseUrl,
+                "--spring.datasource.password=local"));
+        OutboxResendApplication.main(arguments.toArray(String[]::new));
+    }
+
+    @Test
     @DisplayName("규격 4.3 10번 다시 해도 안 되면 FAILED로 두고, 손으로 다시 보내면 같은 번호로 나간다")
     void givesUpAfterTenRetries() {
         UUID eventId = inTransaction(() -> add("k1"));
@@ -258,6 +346,73 @@ class OutboxTest {
     }
 
     @Test
+    @DisplayName("설계 4.12 한 토픽이 고장 나면 그 토픽의 뒤 이벤트만 기다리고, 키가 같아도 다른 토픽의 이벤트는 나간다")
+    void doesNotHoldBackSameKeyOfOtherTopic() {
+        inTransaction(() -> addTo("broken", "same"));
+        inTransaction(() -> addTo("broken", "same"));
+        UUID healthy = inTransaction(() -> add("same"));
+        doThrow(new TimeoutException("토픽이 없음")).when(kafka).send(eq("001.station.broken"), anyString(), anyString());
+
+        relay.relay();
+
+        assertThat(sent).containsExactly("same " + healthy);
+        assertThat(OutboxEvents.all(jdbc))
+                .extracting(OutboxEvents.Saved::attemptCount)
+                .containsExactly(1, 0, 1);
+    }
+
+    @Test
+    @DisplayName("설계 4.12 정상 이벤트가 끊이지 않아도 실패한 토픽을 다음 회차에 다시 해 보고, 막힌 토픽이 많아도 정상 이벤트는 나간다")
+    void retriesFailedTopicsUnderLoad() {
+        List<String> brokenTopics = List.of("broken", "broken2", "broken3", "broken4");
+        brokenTopics.forEach(topic -> inTransaction(() -> addTo(topic, topic)));
+        inTransaction(() -> add("0"));
+        int enough = 1000;
+        AtomicInteger healthy = new AtomicInteger();
+        AtomicInteger broken = new AtomicInteger();
+        when(kafka.send(anyString(), anyString(), anyString())).thenAnswer(call -> {
+            if (call.<String>getArgument(0).contains("broken")) {
+                broken.incrementAndGet();
+                clock.advance(Duration.ofSeconds(3));
+                throw new TimeoutException("토픽이 없음");
+            }
+            clock.advance(Duration.ofMillis(50));
+            // 보낼 때마다 새 이벤트가 하나 들어온다. 회차가 끝나지 않으면 enough에서 멈춘다
+            if (healthy.incrementAndGet() < enough) {
+                add("n" + healthy.get());
+            }
+            return CompletableFuture.completedFuture(null);
+        });
+
+        relay.relay();
+        assertThat(broken).hasValue(brokenTopics.size());
+        assertThat(healthy).hasValueBetween(1, enough - 1);
+
+        relay.relay();
+        assertThat(broken).hasValue(brokenTopics.size() * 2);
+    }
+
+    @Test
+    @DisplayName("규격 10장 지우는 사이에 다시 보내기로 바뀐 줄은 지우지 않는다")
+    void keepsEventReopenedDuringCleanup() {
+        UUID eventId = inTransaction(() -> add("k1"));
+        relay.relay();
+        clock.advance(Duration.ofDays(7).plusSeconds(1));
+
+        CompletableFuture<Integer> deleted = inTransaction(() -> {
+            outbox.resend(eventId);
+            CompletableFuture<Integer> cleanup =
+                    CompletableFuture.supplyAsync(() -> expiredRows.delete().applyAsInt(10));
+            // 정리가 이 줄을 골라 잠금을 기다릴 때까지 커밋하지 않는다
+            await().pollInSameThread().until(() -> isBlockingOthers());
+            return cleanup;
+        });
+
+        assertThat(deleted.join()).isZero();
+        assertThat(only().status()).isEqualTo("PENDING");
+    }
+
+    @Test
     @DisplayName("규격 10장 보낸 지 7일이 지난 줄만 지운다. 보내지 못한 줄은 오래돼도 남긴다")
     void deletesOldSentEvents() {
         inTransaction(() -> add("k1"));
@@ -270,5 +425,13 @@ class OutboxTest {
         clock.advance(Duration.ofDays(7).plusSeconds(1));
         assertThat(expiredRows.delete().applyAsInt(10)).isEqualTo(1);
         assertThat(only().eventId()).isEqualTo(unsent.toString());
+    }
+
+    /** 지금 트랜잭션이 잡은 줄을 다른 접속이 기다리는지 */
+    private boolean isBlockingOthers() {
+        return jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM pg_locks
+                                       WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid)))
+                        """).query(Boolean.class).single();
     }
 }

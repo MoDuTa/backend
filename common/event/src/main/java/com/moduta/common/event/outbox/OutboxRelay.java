@@ -6,6 +6,8 @@ import com.moduta.common.event.topic.TopicProperties;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -19,6 +21,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import org.apache.kafka.common.errors.RetriableException;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +40,9 @@ import tools.jackson.databind.util.RawValue;
 final class OutboxRelay implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
+
+    /** 토픽이 실패한 뒤 나머지를 이어 보내는 시간(안). 회차를 시작한 때부터 세면 막힌 토픽을 기다리다 다 써 정상 토픽을 보내지 못한다. */
+    private static final Duration AFTER_FAILURE = Duration.ofSeconds(10);
 
     private final OutboxStore store;
     private final KafkaTemplate<String, String> kafka;
@@ -73,17 +79,28 @@ final class OutboxRelay implements SmartLifecycle {
                 .register(meters);
     }
 
-    /** 지금 보낼 수 있는 것을 모두 보낸다. 실패한 토픽은 다음 회차로 넘겨 다른 토픽의 이벤트가 밀리지 않게 한다. */
+    /**
+     * 지금 보낼 수 있는 것을 모두 보낸다. 실패한 토픽은 다음 회차로 넘겨 다른 토픽의 이벤트가 밀리지 않게 한다.
+     *
+     * <p>실패한 토픽이 있으면 보낼 것이 남아도 회차를 끝낸다. 다른 토픽의 이벤트가 끊이지 않아도 실패한 토픽을 다시 해 보기 위해서다.
+     */
     void relay() {
         Set<String> failedTopics = new HashSet<>();
+        Instant lastFailedAt = clock.instant();
         boolean hasMore = true;
         while (hasMore && !isStopping) {
+            int failedBefore = failedTopics.size();
             hasMore = Boolean.TRUE.equals(transaction.execute(status -> relayBatch(failedTopics)));
+            if (failedTopics.size() > failedBefore) {
+                lastFailedAt = clock.instant();
+            } else if (!failedTopics.isEmpty() && !clock.instant().isBefore(lastFailedAt.plus(AFTER_FAILURE))) {
+                return;
+            }
         }
     }
 
     /**
-     * 메시지 키마다 맨 앞 한 줄씩 보낸다.
+     * 토픽과 메시지 키마다 맨 앞 한 줄씩 보낸다.
      *
      * @param failedTopics 이번 회차에 실패한 토픽. 새로 실패한 토픽을 더한다
      * @return 이어서 더 볼 것이 있는지
@@ -121,13 +138,27 @@ final class OutboxRelay implements SmartLifecycle {
         return !rows.isEmpty();
     }
 
+    /** 브로커에 닿지 못하거나 토픽이 아직 없는 것처럼 기다리면 풀리는 실패인지. 횟수를 다 써도 포기하지 않고 마지막 간격으로 계속 다시 보낸다. */
+    private static boolean isTemporary(@Nullable Throwable cause) {
+        for (Throwable e = cause; e != null; e = e.getCause()) {
+            if (e instanceof RetriableException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void retryLater(Row row, @Nullable Throwable cause) {
         int retry = row.attemptCount() + 1;
-        if (retry > RetrySchedule.MAX_RETRIES) {
+        if (retry > RetrySchedule.MAX_RETRIES && !isTemporary(cause)) {
             store.markFailed(row.eventId());
             failures.increment();
             log.error(
-                    "이벤트를 보내지 못했습니다. 다시 보내려면 손으로 해야 합니다: {} {} {}", row.eventType(), row.eventId(), row.topic(), cause);
+                    "이벤트를 보내지 못했습니다. 원인을 고친 뒤 OutboxResendApplication으로 다시 보내야 합니다: {} {} {}",
+                    row.eventType(),
+                    row.eventId(),
+                    row.topic(),
+                    cause);
             return;
         }
         store.postpone(row.eventId(), clock.instant().plus(retries.delay(retry)));

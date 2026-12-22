@@ -4,7 +4,7 @@
     python3 scripts/check-flyway-files.py [비교할 브랜치]
 
 비교할 브랜치(기본 origin/develop)에 이미 있는 파일을 고치거나 지웠는지,
-새 파일의 판이 기존 파일보다 크고 서로 겹치지 않는지도 본다. 어긋난 곳이 있으면 1로 끝난다.
+새 파일의 판이 기존 파일보다 크고 서로, 또 공통 파일과 겹치지 않는지도 본다. 어긋난 곳이 있으면 1로 끝난다.
 """
 import re
 import subprocess
@@ -46,8 +46,8 @@ def merged(folder, base):
     return files
 
 
-def check(folder, name_rule, first, is_region, old, latest, base):
-    """폴더 하나를 검사해 (파일 수, 문제 목록)을 돌려준다. 경로는 Git과 같게 '/'로 비교한다."""
+def check(folder, name_rule, first, is_region, old, latest, taken, base):
+    """폴더 하나를 검사해 (파일 수, 문제 목록)을 돌려준다. taken은 이미 쓰인 {판: 이름}이다. 경로는 Git과 같게 '/'로 비교한다."""
     problems = []
     for path, blob in old.items():
         if not Path(path).exists():
@@ -58,7 +58,7 @@ def check(folder, name_rule, first, is_region, old, latest, base):
     files = sorted(p for p in folder.rglob('*') if p.is_file() and not p.name.endswith('.sql.conf'))
     if first not in {p.name for p in files}:
         problems.append(f'{folder.as_posix()} | {first}이 없음')
-    seen = {}
+    seen = dict(taken)
     for file in files:
         path = file.as_posix()
         if file.parent != folder or not name_rule.fullmatch(file.name):
@@ -89,7 +89,12 @@ def main():
     last = [max((version(Path(path).name) for path in old), default=(0,)) for old in olds]
     # 공통 파일은 모든 서비스에 함께 적용되므로 서로의 마지막 파일보다 커야 한다
     limits = [max(last)] + [max(own, last[0]) for own in last[1:]]
-    results = [check(*target, old, limit, base) for target, old, limit in zip(targets, olds, limits)]
+    # 서비스는 공통 파일도 함께 읽으므로 판이 공통 파일과도 겹치면 안 된다. 서비스끼리는 겹쳐도 된다
+    shared = {version(file.name): f'공통 {file.name}'
+              for file in COMMON.glob('*.sql') if COMMON_NAME.fullmatch(file.name)}
+    takens = [{}] + [shared] * (len(targets) - 1)
+    results = [check(*target, old, limit, taken, base)
+               for target, old, limit, taken in zip(targets, olds, limits, takens)]
     problems = [problem for _, found in results for problem in found]
     print(f'폴더 {len(targets)}개, 파일 {sum(count for count, _ in results)}개, 문제 {len(problems)}개')
     print('\n'.join(problems))

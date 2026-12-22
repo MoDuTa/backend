@@ -269,6 +269,8 @@ class EventKafkaTest {
             "--moduta.service-name=billing",
             "--moduta.scope=CENTRAL",
             "--spring.kafka.bootstrap-servers=" + bootstrapServers,
+            // 서비스가 이렇게 정해도 쌓인 것을 건너뛰지 않는다
+            "--spring.kafka.consumer.auto-offset-reset=latest",
             "--topic=" + TOPIC
         });
     }

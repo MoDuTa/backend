@@ -3,6 +3,7 @@ package com.moduta.common.core.deployment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,11 +37,11 @@ class DeploymentNamesTest {
     @Test
     @DisplayName("지역 서비스에 지자체 번호가 없거나 중앙 서비스에 있으면 만들지 않는다")
     void rejectsWrongTenantId() {
-        assertThatThrownBy(() ->
-                        DeploymentNames.from(new ModutaProperties("rental", DeploymentScope.REGION, null, 8080, null)))
+        assertThatThrownBy(() -> DeploymentNames.from(
+                        new ModutaProperties("rental", DeploymentScope.REGION, null, List.of(), 8080, null)))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> DeploymentNames.from(
-                        new ModutaProperties("billing", DeploymentScope.CENTRAL, "001", 8080, null)))
+                        new ModutaProperties("billing", DeploymentScope.CENTRAL, "001", List.of(), 8080, null)))
                 .isInstanceOf(IllegalStateException.class);
         assertThatThrownBy(() -> new TenantId("1")).isInstanceOf(IllegalArgumentException.class);
     }

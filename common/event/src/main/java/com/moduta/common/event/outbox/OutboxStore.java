@@ -54,7 +54,7 @@ final class OutboxStore {
     }
 
     /**
-     * 보낼 때가 된 줄을 잠근다. 같은 메시지 키에 더 앞선 줄이 기다리면 집지 않고, 다른 pod가 잡은 줄은 건너뛴다.
+     * 보낼 때가 된 줄을 잠근다. 같은 토픽의 같은 메시지 키에 더 앞선 줄이 기다리면 집지 않고, 다른 pod가 잡은 줄은 건너뛴다.
      *
      * @param excludedTopics 집지 않을 토픽
      */
@@ -67,8 +67,8 @@ final class OutboxStore {
                   AND topic <> ALL (CAST(:excludedTopics AS text[]))
                   AND NOT EXISTS (
                       SELECT 1 FROM outbox_event earlier
-                      WHERE earlier.status = 'PENDING' AND earlier.message_key = o.message_key
-                        AND earlier.event_id < o.event_id)
+                      WHERE earlier.status = 'PENDING' AND earlier.topic = o.topic
+                        AND earlier.message_key = o.message_key AND earlier.event_id < o.event_id)
                 ORDER BY next_attempt_at, event_id
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED
@@ -122,6 +122,14 @@ final class OutboxStore {
                         """).param("now", utc(now)).param("eventId", eventId).update() == 1;
     }
 
+    /** 보내지 못한 줄을 모두 다시 보낼 줄로 바꾼다. */
+    int reopenFailed(Instant now) {
+        return jdbc.sql("""
+                UPDATE outbox_event SET status = 'PENDING', attempt_count = 0, next_attempt_at = :now
+                WHERE status = 'FAILED'
+                """).param("now", utc(now)).update();
+    }
+
     Backlog backlog() {
         return jdbc.sql("SELECT count(*), min(created_at) FROM outbox_event WHERE status = 'PENDING'")
                 .query((row, number) -> {
@@ -131,11 +139,13 @@ final class OutboxStore {
                 .single();
     }
 
-    /** 보낸 지 오래된 줄을 지운다. 보내지 못한 줄은 남긴다. */
+    /** 보낸 지 오래된 줄을 지운다. 보내지 못한 줄은 남긴다. 고른 뒤에 다시 보내기로 바뀐 줄을 지우지 않게 조건을 바깥에도 건다. */
     int deleteSentBefore(Instant time, int limit) {
         return jdbc.sql("""
-                DELETE FROM outbox_event WHERE event_id IN (
-                    SELECT event_id FROM outbox_event WHERE status = 'SENT' AND sent_at < :time LIMIT :limit)
+                DELETE FROM outbox_event
+                WHERE status = 'SENT' AND sent_at < :time
+                  AND event_id IN (
+                      SELECT event_id FROM outbox_event WHERE status = 'SENT' AND sent_at < :time LIMIT :limit)
                 """).param("time", utc(time)).param("limit", limit).update();
     }
 

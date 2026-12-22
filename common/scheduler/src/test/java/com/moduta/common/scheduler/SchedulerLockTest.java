@@ -90,7 +90,8 @@ class SchedulerLockTest {
         scheduler.run();
 
         assertThat(jdbc.queryForObject(
-                        "SELECT abs(extract(epoch FROM timezone('UTC', now()) - locked_at)) < 60 FROM shedlock",
+                        "SELECT abs(extract(epoch FROM timezone('UTC', now()) - locked_at)) < 60 FROM shedlock"
+                                + " WHERE name = 'F-PRB-01'",
                         Boolean.class))
                 .isTrue();
         assertThat(jdbc.queryForList(
