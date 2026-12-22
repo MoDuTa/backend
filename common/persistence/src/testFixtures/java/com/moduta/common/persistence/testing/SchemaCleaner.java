@@ -5,24 +5,25 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
-import org.springframework.core.Ordered;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestContext;
+import org.springframework.test.context.jdbc.SqlScriptsTestExecutionListener;
 import org.springframework.test.context.support.AbstractTestExecutionListener;
 
 /**
  * DB를 쓰는 시험이 하나 끝날 때마다 자기 스키마의 테이블을 모두 비우고, Flyway가 넣은 기본 행만 되돌린다. Flyway 이력은 남긴다(디렉터리 설계 4.7).
  *
- * <p>이 픽스처가 있으면 저절로 돈다. 시험 메서드에 {@code @Transactional}을 붙이지 않는다. {@code @BeforeAll}에서 넣은 행은 기본 행으로 잘못
+ * <p>이 픽스처가 있으면 저절로 돈다. 시험 메서드에 {@code @Transactional}을 붙이지 않는다. {@code @BeforeAll}이나 클래스 단위 {@code @Sql}로 넣은 행은 기본 행으로 잘못
  * 기억하므로 자료는 {@code @BeforeEach}나 시험 안에서 넣는다.
  */
 public final class SchemaCleaner extends AbstractTestExecutionListener {
 
     private static final String SEEDS = SchemaCleaner.class.getName() + ".seeds";
 
+    /** 메서드의 {@code @Sql}보다 먼저 기본 행을 읽고, 그 정리 스크립트보다 나중에 비운다. */
     @Override
     public int getOrder() {
-        return Ordered.LOWEST_PRECEDENCE;
+        return SqlScriptsTestExecutionListener.ORDER - 1;
     }
 
     @Override

@@ -72,12 +72,6 @@ final class IdempotencyKeyStore {
                 .update();
     }
 
-    void release(String apiId, IdempotencyKey key) {
-        jdbc.sql("DELETE FROM idempotency_key" + BY_KEY)
-                .params(params(apiId, key))
-                .update();
-    }
-
     private static Map<String, Object> params(String apiId, IdempotencyKey key) {
         Map<String, Object> params = new HashMap<>();
         params.put("apiId", apiId);

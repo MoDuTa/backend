@@ -138,7 +138,8 @@ class IdempotentExecutorTest {
         assertThatExceptionOfType(BusinessException.class)
                 .isThrownBy(() -> idempotent.execute(API, key(), null, temporary));
         assertThat(count("probe")).isZero();
-        assertThat(count("idempotency_key")).isZero();
+        assertThat(count("idempotency_key")).isEqualTo(1);
+        assertConflict("다른 본문");
 
         Supplier<IdempotentResponse> last = rejecting(new FixedErrorCode("STN_CLOSED", 409, "폐쇄", true));
         assertThatExceptionOfType(BusinessException.class).isThrownBy(() -> idempotent.execute(API, key(), null, last));
@@ -162,14 +163,29 @@ class IdempotentExecutorTest {
     }
 
     @Test
-    @DisplayName("규격 3.2 처리 중 같은 임시 결과는 저장하지 않아 같은 키로 다시 판정한다")
+    @DisplayName("규격 3.2 처리 중 같은 임시 결과는 키와 요청 해시만 남겨, 같은 요청은 다시 판정하고 다른 요청은 거절한다")
     void rejudgesTemporaryResult() {
         IdempotentResponse first =
                 idempotent.execute(API, key(), null, () -> IdempotentResponse.temporary(202, "처리 중"));
+        assertThat(jdbc.sql("SELECT count(*) FROM idempotency_key WHERE response_status IS NULL")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+        assertConflict("다른 본문");
+        assertThat(idempotent.find(API, key(), null)).isEmpty();
         IdempotentResponse second = idempotent.execute(API, key(), null, save("a"));
 
         assertThat(first.status()).isEqualTo(202);
         assertThat(second.status()).isEqualTo(201);
+        assertThat(idempotent.execute(API, key(), null, save("b")).status()).isEqualTo(201);
+        assertThat(count("probe")).isEqualTo(1);
+    }
+
+    private void assertConflict(Object otherRequest) {
+        assertThatExceptionOfType(BusinessException.class)
+                .isThrownBy(() -> idempotent.execute(API, key(), otherRequest, save("다른 요청")))
+                .satisfies(e -> assertThat(e.getErrorCode().name()).isEqualTo("STN_KEY_CONFLICT"));
+        assertThat(count("probe")).isZero();
     }
 
     @Test

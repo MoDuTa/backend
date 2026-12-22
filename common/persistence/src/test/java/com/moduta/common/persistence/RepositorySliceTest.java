@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,5 +50,23 @@ class RepositorySliceTest {
                 .isZero();
 
         jdbc.sql("UPDATE probe_counter SET last_issued = 1").update();
+    }
+}
+
+/** 첫 시험이 {@code @Sql}을 쓰는 경우를 보려고 클래스를 따로 둔다. */
+@IntegrationTest
+@DataJpaTest(properties = {"moduta.service-name=station", "moduta.scope=REGION", "moduta.tenant-id=001"})
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+class SqlScriptSliceTest {
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @RepeatedTest(2)
+    @Sql(statements = "INSERT INTO probe VALUES ('@Sql 자료')")
+    @DisplayName("설계 4.7 시험 메서드의 @Sql 자료는 기본 행으로 기억하지 않는다")
+    void forgetsSqlScriptRows() {
+        assertThat(jdbc.sql("SELECT count(*) FROM probe").query(Integer.class).single())
+                .isEqualTo(1);
     }
 }

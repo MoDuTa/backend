@@ -22,7 +22,7 @@ public record IdempotentResponse(int status, @Nullable Object body, boolean isCo
         return new IdempotentResponse(status, body, true);
     }
 
-    /** '처리 중'이나 '보류'처럼 바뀔 수 있는 결과. 저장하지 않고, 같은 키로 다시 오면 그때의 상태로 다시 판정한다. */
+    /** '처리 중'이나 '보류'처럼 바뀔 수 있는 결과. 키와 요청 해시만 남기고, 같은 키와 같은 요청으로 다시 오면 그때의 상태로 다시 판정한다. */
     public static IdempotentResponse temporary(int status, @Nullable Object body) {
         return new IdempotentResponse(status, body, false);
     }
