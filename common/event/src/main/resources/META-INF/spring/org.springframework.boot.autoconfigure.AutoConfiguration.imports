@@ -1,0 +1,3 @@
+com.moduta.common.event.consume.EventAutoConfiguration
+com.moduta.common.event.outbox.OutboxAutoConfiguration
+com.moduta.common.event.topic.TopicAutoConfiguration

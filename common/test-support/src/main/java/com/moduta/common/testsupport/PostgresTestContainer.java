@@ -1,9 +1,5 @@
 package com.moduta.common.testsupport;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
-import java.util.Properties;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -33,23 +29,13 @@ public final class PostgresTestContainer {
         static final PostgreSQLContainer POSTGRES = start();
 
         private static PostgreSQLContainer start() {
-            PostgreSQLContainer postgres = new PostgreSQLContainer(image())
+            PostgreSQLContainer postgres = new PostgreSQLContainer(TestImages.get("postgres"))
                     .withDatabaseName("moduta")
                     .withCopyFileToContainer(
                             MountableFile.forClasspathResource("init-schemas.sql"),
                             "/docker-entrypoint-initdb.d/init-schemas.sql");
             postgres.start();
             return postgres;
-        }
-
-        private static String image() {
-            Properties images = new Properties();
-            try (InputStream in = PostgresTestContainer.class.getResourceAsStream("/moduta-test-images.properties")) {
-                images.load(in);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-            return images.getProperty("postgres");
         }
     }
 }

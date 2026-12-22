@@ -3,3 +3,5 @@ moduta:
   scope: REGION
   idempotency:
     enabled: true
+  outbox:
+    enabled: true

@@ -84,4 +84,13 @@ final class IdempotencyKeyStore {
     private static OffsetDateTime utc(Instant instant) {
         return instant.atOffset(ZoneOffset.UTC);
     }
+
+    /** 기한이 지난 키를 지운다. 고르는 사이 새 요청이 그 키를 다시 썼으면 남긴다. */
+    int deleteExpired(Instant now, int limit) {
+        return jdbc.sql("""
+                DELETE FROM idempotency_key
+                WHERE expires_at <= :now
+                  AND ctid IN (SELECT ctid FROM idempotency_key WHERE expires_at <= :now LIMIT :limit)
+                """).param("now", utc(now)).param("limit", limit).update();
+    }
 }

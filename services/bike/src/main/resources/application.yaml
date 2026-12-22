@@ -3,3 +3,7 @@ moduta:
   scope: REGION
   idempotency:
     enabled: true
+  outbox:
+    enabled: true
+  processed-event:
+    enabled: true
