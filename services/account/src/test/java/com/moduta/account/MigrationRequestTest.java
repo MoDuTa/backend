@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.moduta.common.testsupport.IntegrationTest;
 import java.time.OffsetDateTime;
 import java.util.Map;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -26,12 +25,6 @@ class MigrationRequestTest {
 
     @Autowired
     TransactionTemplate transaction;
-
-    @AfterEach
-    void clearRegistrations() {
-        jdbc.sql("TRUNCATE account, migration_agency, migration_source, tenant_followup RESTART IDENTITY CASCADE")
-                .update();
-    }
 
     @Test
     @DisplayName("F-ACC-30 이관 회원 첫 로그인에서 대전의 유효한 등록이 서울의 만료 기한을 연장하지 않는다")

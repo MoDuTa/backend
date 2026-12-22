@@ -25,8 +25,19 @@ public class PersistenceAutoConfiguration {
         return flyway -> {
             DataSource dataSource = flyway.getConfiguration().getDataSource();
             SchemaCheck.verify(dataSource, names.schema());
-            flyway.migrate();
-            protectHistory(dataSource, flyway.getConfiguration().getTable(), names.databaseUser());
+            String table = flyway.getConfiguration().getTable();
+            try {
+                flyway.migrate();
+            } catch (RuntimeException failure) {
+                // 앞의 파일이 적용됐으면 이력 테이블이 남는다. 거두지 못해도 원래 실패를 알린다
+                try {
+                    protectHistory(dataSource, table, names.databaseUser());
+                } catch (RuntimeException e) {
+                    failure.addSuppressed(e);
+                }
+                throw failure;
+            }
+            protectHistory(dataSource, table, names.databaseUser());
         };
     }
 
@@ -37,7 +48,9 @@ public class PersistenceAutoConfiguration {
         new JdbcTemplate(dataSource).execute("""
                 DO $$ BEGIN
                     PERFORM pg_advisory_xact_lock(hashtext('%1$s'));
-                    REVOKE INSERT, UPDATE, DELETE ON %2$s FROM %1$s;
+                    IF to_regclass('%2$s') IS NOT NULL THEN
+                        REVOKE INSERT, UPDATE, DELETE ON %2$s FROM %1$s;
+                    END IF;
                 END $$
                 """.formatted(serviceAccount, table));
     }

@@ -5,8 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.moduta.common.testsupport.IntegrationTest;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -113,14 +118,49 @@ class DatabaseAccountTest {
     }
 
     @Test
+    @DisplayName("규격 5장 마이그레이션이 중간에 실패해도 실행 계정은 이력을 바꾸지 못하고, 처음 실패 원인이 남는다")
+    void historyIsProtectedAfterFailure(@TempDir Path files) throws IOException {
+        Files.writeString(files.resolve("V1__init.sql"), "CREATE TABLE applied (id int)");
+        Files.writeString(files.resolve("V202612010000__fail.sql"), "SELECT 1 / 0");
+
+        assertThatThrownBy(() -> migrate("report", "001", "local", "--spring.flyway.locations=filesystem:" + files))
+                .rootCause()
+                .hasMessageContaining("division by zero");
+
+        JdbcClient report = connect("r001_report_app");
+        assertThat(report.sql("SELECT count(*) FROM flyway_schema_history")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThatThrownBy(() -> report.sql("DELETE FROM flyway_schema_history").update())
+                .rootCause()
+                .hasMessageContaining("permission denied for table flyway_schema_history");
+    }
+
+    @Test
+    @DisplayName("규격 5장 이력 테이블이 만들어지기 전에 실패해도 처음 실패 원인이 남는다")
+    void failureBeforeHistoryIsKept(@TempDir Path files) throws IOException {
+        Files.writeString(files.resolve("V1__first.sql"), "SELECT 1");
+        Files.writeString(files.resolve("V1__second.sql"), "SELECT 1");
+
+        assertThatThrownBy(() -> migrate("report", "002", "local", "--spring.flyway.locations=filesystem:" + files))
+                .rootCause()
+                .hasMessageContaining("more than one migration with version 1")
+                .hasNoSuppressedExceptions();
+    }
+
+    @Test
+    @DisabledIfEnvironmentVariable(
+            named = "SPRING_FLYWAY_URL",
+            matches = ".+",
+            disabledReason = "Gradle은 이 변수를 지운다. IDE에서 바로 돌리면 주소가 없는 경우를 만들 수 없다")
     @DisplayName("설계 4.4 Flyway 전용 실행에 접속 주소가 없으면 예외로 끝난다")
     void migrationOnlyRunWithoutUrl() {
-        // 빌드가 SPRING_FLYWAY_URL을 지우지만, IDE에서 바로 돌려도 그 DB를 바꾸지 않게 틀린 비밀번호를 넣는다
         assertThatThrownBy(() -> MigrationApplication.main(new String[] {
                     "--moduta.service-name=station",
                     "--moduta.scope=REGION",
                     "--moduta.tenant-id=002",
-                    "--spring.flyway.password=틀린 비밀번호"
+                    "--spring.flyway.password=local"
                 }))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("SPRING_FLYWAY_URL");
@@ -144,8 +184,13 @@ class DatabaseAccountTest {
     }
 
     private void migrate(String tenantId, String password) {
+        migrate("station", tenantId, password, "--spring.flyway.locations=classpath:db/common,classpath:db/migration");
+    }
+
+    private void migrate(String serviceName, String tenantId, String password, String locations) {
         MigrationApplication.main(new String[] {
-            "--moduta.service-name=station",
+            locations,
+            "--moduta.service-name=" + serviceName,
             "--moduta.scope=REGION",
             "--moduta.tenant-id=" + tenantId,
             "--spring.flyway.url=" + url,

@@ -13,7 +13,7 @@ import org.springframework.test.context.support.AbstractTestExecutionListener;
 /**
  * DB를 쓰는 시험이 하나 끝날 때마다 자기 스키마의 테이블을 모두 비우고, Flyway가 넣은 기본 행만 되돌린다. Flyway 이력은 남긴다(디렉터리 설계 4.7).
  *
- * <p>이 픽스처가 있으면 저절로 돈다. 시험 메서드에 {@code @Transactional}을 붙이지 않는다. {@code @BeforeAll}이나 클래스 단위 {@code @Sql}로 넣은 행은 기본 행으로 잘못
+ * <p>이 픽스처가 있으면 저절로 돈다. 시험 메서드에 {@code @Transactional}을 붙이지 않는다. {@code @BeforeAll}이나 {@code BEFORE_TEST_CLASS} 단계의 {@code @Sql}로 넣은 행은 기본 행으로 잘못
  * 기억하므로 자료는 {@code @BeforeEach}나 시험 안에서 넣는다.
  */
 public final class SchemaCleaner extends AbstractTestExecutionListener {
