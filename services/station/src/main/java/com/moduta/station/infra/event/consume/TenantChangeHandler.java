@@ -42,6 +42,7 @@ public class TenantChangeHandler {
             }
         } catch (BusinessException e) {
             // 사본을 복구했더라도 잘못된 통지 자체는 실패 토픽에 보존한다.
+            status.requireReconciliation();
             reconcile.execute(false);
             throw new MessageConversionException("EV-TNT-02 지자체 상태 통지 필수값 누락 또는 모순", e);
         }
@@ -59,7 +60,7 @@ public class TenantChangeHandler {
         try {
             name.execute(payload, false);
         } catch (BusinessException e) {
-            throw new MessageConversionException("EV-TNT-03 지자체 이름 또는 정보 변경 번호 오류", e);
+            throw new MessageConversionException("EV-TNT-03 지자체 번호·이름 또는 정보 변경 번호 오류", e);
         }
     }
 
@@ -86,8 +87,11 @@ public class TenantChangeHandler {
         }
         JsonNode payload = event.path("payload");
         JsonNode payloadTenant = payload.path("tenantId");
-        if (!payloadTenant.isString() || !tenantId.equals(payloadTenant.asString())) {
-            throw new MessageConversionException(expectedType + " 본문의 지자체 번호 누락 또는 불일치");
+        // 관할이 확인된 본문의 누락은 다른 필수값과 함께 처리한다. 상태는 원본을 대조하고 이름은 일일 대조를 기다린다.
+        if (!payloadTenant.isMissingNode()
+                && !payloadTenant.isNull()
+                && (!payloadTenant.isString() || !tenantId.equals(payloadTenant.asString()))) {
+            throw new MessageConversionException(expectedType + " 본문의 지자체 번호 불일치");
         }
         return payload;
     }

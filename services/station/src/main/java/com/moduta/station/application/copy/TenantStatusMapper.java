@@ -42,6 +42,9 @@ final class TenantStatusMapper {
         Current current = new Current(
                 status, flags(data), appliedNo, time(data.path("appliedAt")), present(endedAt) ? time(endedAt) : null);
         Reservation reservation = reservation(data.path("reservation"));
+        if (kind == Kind.CANCEL && reservation != null) {
+            throw new BusinessException(STN_TENANT_UNAVAILABLE);
+        }
         // API-TNT-29만 원본 조회 시각에 이미 도달한 종료 예약을 등록 판정에 반영한다.
         boolean registrationAllowed = current.permitsAssetRegistration();
         if (fromSource) {

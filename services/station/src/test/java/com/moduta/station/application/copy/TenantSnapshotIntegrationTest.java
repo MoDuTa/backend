@@ -4,6 +4,7 @@ import static com.moduta.station.domain.StationErrorCode.STN_TENANT_UNAVAILABLE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -21,6 +22,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.messaging.converter.MessageConversionException;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /** F-STN-12 지자체 상태·정보 변경 반영. 사본과 발행 기록을 PostgreSQL에서 함께 검증한다. */
 @IntegrationTest
@@ -35,6 +37,12 @@ class TenantSnapshotIntegrationTest {
              "appliedAt":"2026-12-20T12:00:00+09:00","checkedAt":"2026-12-20T12:00:01+09:00",
              "appliedNo":4,"latestChangeNo":4,"reservation":null}
             """.formatted(FLAGS);
+    private static final String SCHEDULE = """
+            {"tenantId":"001","changeType":"SCHEDULE","operationStatus":"PAUSED","flags":%s,
+             "appliedAt":"2026-12-20T12:00:00+09:00","appliedNo":4,"changeNo":5,
+             "reservation":{"reservationNo":5,"targetStatus":"ENDED","flags":%s,
+             "effectiveAt":"2026-12-21T12:00:00+09:00"}}
+            """.formatted(FLAGS, endedFlags());
     private static final String NAME = """
             {"tenantId":"001","infoChangeNo":3,"tenantName":"가람시"}
             """;
@@ -75,31 +83,103 @@ class TenantSnapshotIntegrationTest {
     @DisplayName("F-STN-12 기본·E1 중지 중에는 등록을 유지하고 다른 지역·역순 통지는 무시한다")
     void storesReservationButOnlyEndsOnApply() {
         status.execute(json.readTree(PAUSED), true);
-        String schedule = """
-                {"tenantId":"001","changeType":"SCHEDULE","operationStatus":"PAUSED","flags":%s,
-                 "appliedAt":"2026-12-20T12:00:00+09:00","appliedNo":4,"changeNo":5,
-                 "reservation":{"reservationNo":5,"targetStatus":"ENDED","flags":%s,
-                 "effectiveAt":"2026-12-21T12:00:00+09:00"}}
-                """.formatted(FLAGS, endedFlags());
         String apply = """
                 {"tenantId":"001","changeType":"APPLY","operationStatus":"ENDED","flags":%s,
                  "appliedAt":"2026-12-21T12:00:00+09:00","appliedNo":6,"changeNo":6,"previousAppliedNo":4,
                  "endedAt":"2026-12-21T12:00:00+09:00","reservation":null,"closedReservationNo":5}
                 """.formatted(endedFlags());
-        events.onStatus(envelope("EV-TNT-02", schedule));
+        events.onStatus(envelope("EV-TNT-02", SCHEDULE));
         events.onStatus(envelope("EV-TNT-02", apply).replace("001", "002"));
         assertSnapshot("""
                 current_status='PAUSED' AND (current_flags->>'isAssetRegistrationAllowed')::boolean
                 AND reservation_no=5 AND scheduled_status='ENDED' AND blocked_at IS NULL
                 """);
         events.onStatus(envelope("EV-TNT-02", apply));
-        events.onStatus(envelope("EV-TNT-02", schedule));
+        events.onStatus(envelope("EV-TNT-02", SCHEDULE));
         status.execute(json.readTree(PAUSED), true);
         assertSnapshot("""
                 current_status='ENDED' AND applied_no=6 AND reservation_no IS NULL
                 AND ended_at='2026-12-21T03:00:00Z' AND blocked_at IS NOT NULL
                 """);
         verifyNoInteractions(tenant);
+    }
+
+    @Test
+    @DisplayName("F-STN-12 E1·E2 관할 종료 통지의 본문 지자체 번호가 빠져도 원본에서 종료를 반영하고 통지는 실패로 넘긴다")
+    void reconcilesLocalEndWithMissingPayloadTenant() {
+        var active = (ObjectNode) json.readTree(PAUSED);
+        active.put("operationStatus", "ACTIVE");
+        ((ObjectNode) active.path("flags"))
+                .put("isSelectable", true)
+                .put("isPurchaseAllowed", true)
+                .put("isRentalAllowed", true)
+                .put("isPolicySaveAllowed", true);
+        status.execute(active, true);
+        String end = """
+                {"changeType":"APPLY","operationStatus":"ENDED","flags":%s,
+                 "appliedAt":"2026-12-21T12:00:00+09:00","appliedNo":5,"changeNo":5,"previousAppliedNo":4,
+                 "endedAt":"2026-12-21T12:00:00+09:00","reservation":null}
+                """.formatted(endedFlags());
+        when(tenant.status(null)).thenReturn(json.readTree("""
+                {"tenantId":"001","operationStatus":"ENDED","flags":%s,"appliedNo":5,"latestChangeNo":5,
+                 "appliedAt":"2026-12-21T12:00:00+09:00","checkedAt":"2026-12-21T12:00:01+09:00",
+                 "endedAt":"2026-12-21T12:00:00+09:00","reservation":null}
+                """.formatted(endedFlags())));
+        String message = envelope("EV-TNT-02", end);
+        events.onStatus(message.replace("001", "002"));
+        assertThatThrownBy(() -> events.onStatus(message.replace("\"tenantId\":\"001\",", "")))
+                .isInstanceOf(MessageConversionException.class);
+        verifyNoInteractions(tenant);
+        assertSnapshot("current_status='ACTIVE' AND applied_no=4 AND blocked_at IS NULL");
+
+        assertThatThrownBy(() -> events.onStatus(message))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("EV-TNT-02");
+        verify(tenant).status(null);
+        assertThat(status.hasReconciledStatus()).isTrue();
+        assertSnapshot("current_status='ENDED' AND applied_no=5 AND latest_change_no=5 AND blocked_at IS NOT NULL");
+    }
+
+    @Test
+    @DisplayName("F-STN-12 E1·E2 모순된 취소는 사본에 쓰지 않고 원본 조회 실패 후에도 정상 취소를 반영할 수 있다")
+    void rejectsCancelWithReservationBeforeSaving() {
+        status.execute(json.readTree(PAUSED), true);
+        events.onStatus(envelope("EV-TNT-02", SCHEDULE));
+        var cancel = (ObjectNode) json.readTree(SCHEDULE);
+        cancel.put("changeType", "CANCEL").put("changeNo", 6).put("closedReservationNo", 5);
+        when(tenant.status(null)).thenThrow(new BusinessException(STN_TENANT_UNAVAILABLE));
+        assertThatThrownBy(() -> events.onStatus(envelope("EV-TNT-02", cancel.toString())))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("EV-TNT-02");
+        verify(tenant).status(null);
+        assertThat(status.hasReconciledStatus()).isFalse();
+        assertSnapshot("latest_change_no=5 AND reservation_no=5 AND scheduled_status='ENDED' AND applied_no=4");
+
+        cancel.putNull("reservation");
+        events.onStatus(envelope("EV-TNT-02", cancel.toString()));
+        assertSnapshot("latest_change_no=6 AND reservation_no IS NULL AND scheduled_at IS NULL AND applied_no=4");
+        verify(tenant).status(null);
+        status.execute(((ObjectNode) json.readTree(PAUSED)).put("latestChangeNo", 6), true);
+        assertThat(status.hasReconciledStatus()).isTrue();
+    }
+
+    @Test
+    @DisplayName("F-STN-12 E2 취소 통지에 예약이 남아도 같은 변경 번호의 정상 원본으로 예약을 해제한다")
+    void recoversCancelledReservationFromSource() {
+        status.execute(json.readTree(PAUSED), true);
+        events.onStatus(envelope("EV-TNT-02", SCHEDULE));
+        var invalid = (ObjectNode) json.readTree(SCHEDULE);
+        invalid.put("changeType", "CANCEL").put("changeNo", 6).put("closedReservationNo", 5);
+        when(tenant.status(null)).thenReturn(((ObjectNode) json.readTree(PAUSED)).put("latestChangeNo", 6));
+
+        assertThatThrownBy(() -> events.onStatus(envelope("EV-TNT-02", invalid.toString())))
+                .isInstanceOf(MessageConversionException.class);
+        verify(tenant).status(null);
+        assertSnapshot("""
+                latest_change_no=6 AND applied_no=4 AND reservation_no IS NULL
+                AND scheduled_status IS NULL AND scheduled_at IS NULL AND scheduled_flags IS NULL
+                """);
+        assertThat(status.hasReconciledStatus()).isTrue();
     }
 
     @Test

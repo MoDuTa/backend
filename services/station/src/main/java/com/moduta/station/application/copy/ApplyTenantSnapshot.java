@@ -33,6 +33,11 @@ public class ApplyTenantSnapshot {
         return reconciledStatus;
     }
 
+    /** 잘못된 상태 통지 뒤 원본 조회가 실패하면 다음 일반 변경에서도 대조를 다시 시도한다. */
+    public void requireReconciliation() {
+        reconciledStatus = false;
+    }
+
     /** API-TNT-29 원본 또는 EV-TNT-02를 반영하고 누락이 의심되면 커밋 뒤 원본을 확인하도록 알린다. */
     @Transactional
     public Result execute(JsonNode data, boolean fromSource) {
