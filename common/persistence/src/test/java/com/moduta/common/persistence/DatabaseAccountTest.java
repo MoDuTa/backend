@@ -28,6 +28,9 @@ class DatabaseAccountTest {
     @Value("${spring.datasource.url}")
     String url;
 
+    @Value("${spring.flyway.url}")
+    String flywayUrl;
+
     @ParameterizedTest
     @ValueSource(
             strings = {
@@ -52,6 +55,26 @@ class DatabaseAccountTest {
                     jdbc.sql("DELETE FROM probe").update();
                 })
                 .doesNotThrowAnyException();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "INSERT INTO flyway_schema_history SELECT * FROM flyway_schema_history",
+                "UPDATE flyway_schema_history SET success = false",
+                "DELETE FROM flyway_schema_history"
+            })
+    @DisplayName("규격 5장 실행 계정은 Flyway 이력을 바꾸지 못한다")
+    void serviceAccountCannotChangeHistory(String sql) {
+        assertThatThrownBy(() -> jdbc.sql(sql).update())
+                .rootCause()
+                .hasMessageContaining("permission denied for table flyway_schema_history");
+    }
+
+    @Test
+    @DisplayName("설계 4.7 시험의 Flyway도 시험 컨테이너에 붙는다")
+    void flywayUsesTestContainer() {
+        assertThat(flywayUrl).isEqualTo(url);
     }
 
     @Test
@@ -87,6 +110,20 @@ class DatabaseAccountTest {
     @DisplayName("설계 4.4 Flyway 전용 실행이 실패하면 예외로 끝난다")
     void migrationOnlyRunFails() {
         assertThatThrownBy(() -> migrate("002", "틀린 비밀번호")).rootCause().hasMessageContaining("password");
+    }
+
+    @Test
+    @DisplayName("설계 4.4 Flyway 전용 실행에 접속 주소가 없으면 예외로 끝난다")
+    void migrationOnlyRunWithoutUrl() {
+        // 개발자 환경에 SPRING_FLYWAY_URL이 있어도 그 DB를 바꾸지 않게 틀린 비밀번호를 넣는다
+        assertThatThrownBy(() -> MigrationApplication.main(new String[] {
+                    "--moduta.service-name=station",
+                    "--moduta.scope=REGION",
+                    "--moduta.tenant-id=002",
+                    "--spring.flyway.password=틀린 비밀번호"
+                }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("SPRING_FLYWAY_URL");
     }
 
     @Test

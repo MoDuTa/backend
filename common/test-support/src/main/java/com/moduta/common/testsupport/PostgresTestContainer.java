@@ -23,6 +23,8 @@ public final class PostgresTestContainer {
     static void datasource(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> Holder.POSTGRES.getJdbcUrl());
         registry.add("spring.datasource.password", () -> "local");
+        // 환경 변수 SPRING_FLYWAY_URL이 있어도 시험이 다른 DB를 바꾸거나 비우지 않게 한다
+        registry.add("spring.flyway.url", () -> Holder.POSTGRES.getJdbcUrl());
         registry.add("spring.flyway.password", () -> "local");
     }
 
