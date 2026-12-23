@@ -2,7 +2,8 @@ package com.moduta.gateway.limit;
 
 import com.moduta.gateway.error.GatewayFailure;
 import com.moduta.gateway.route.GatewayRules.Limit;
-import com.moduta.gateway.route.VerifiedRequest;
+import com.moduta.gateway.route.GatewayRules.Match;
+import com.moduta.gateway.session.VerifiedSession;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
@@ -38,9 +39,8 @@ public class RequestLimits {
         this.key = key;
     }
 
-    public Mono<Void> check(VerifiedRequest request, @Nullable String address, byte[] body) {
-        var limit = request.match().limit();
-        var user = request.session();
+    public Mono<Void> check(Match match, @Nullable VerifiedSession user, @Nullable String address, byte[] body) {
+        var limit = match.limit();
         if (limit == Limit.NONE) return Mono.empty();
         if (limit == Limit.REAUTH) {
             if (user == null) return Mono.error(GatewayFailure.unauthorized());
@@ -63,8 +63,8 @@ public class RequestLimits {
         };
         String group = switch (limit) {
             case LOGIN, SOCIAL -> "login";
-            case PHONE, PREVIOUS_PHONE, NEW_PHONE -> request.match().pattern().getPatternString();
-            default -> request.match().rule().id();
+            case PHONE, PREVIOUS_PHONE, NEW_PHONE -> match.pattern().getPatternString();
+            default -> match.rule().id();
         };
         int seconds = login ? 60 : 600;
         return count(group, ip, seconds, 30).then(Mono.defer(() -> {

@@ -6,7 +6,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import com.moduta.gateway.limit.RequestLimits;
 import com.moduta.gateway.route.GatewayRules;
+import com.moduta.gateway.session.VerifiedSession;
 import com.nimbusds.jose.*;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jwt.*;
@@ -22,6 +24,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.test.context.*;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @Tag("integration")
 @org.springframework.context.annotation.Import(com.moduta.common.testsupport.RedisTestConfiguration.class)
@@ -70,6 +75,9 @@ class GatewayRoutingIntegrationTest {
         props.add("moduta.gateway.regions[001]", () -> "ACTIVE");
         props.add("moduta.gateway.regions[002]", () -> "REMOVED");
         props.add("moduta.local.ports[station.region-001]", upstream::port);
+        props.add("moduta.local.ports[rental.region-001]", upstream::port);
+        props.add("moduta.gateway.regions[003]", () -> "ACTIVE");
+        props.add("moduta.local.ports[rental.region-003]", upstream::port);
         props.add("moduta.internal.token", () -> "test-gateway");
         props.add("moduta.gateway.limit-key", () -> UUID.randomUUID().toString());
     }
@@ -86,6 +94,9 @@ class GatewayRoutingIntegrationTest {
 
     @LocalServerPort
     int port;
+
+    @Autowired
+    ObjectMapper json;
 
     @Autowired
     GatewayRules rules;
@@ -201,6 +212,209 @@ class GatewayRoutingIntegrationTest {
                 .set(key, SESSION.replace(SID, UUID.randomUUID().toString()))
                 .block();
         assertThat(send(request(url).header("Authorization", access)).body()).contains("GWY_SESSION_ENDED");
+    }
+
+    private WebTestClient client(String user) throws Exception {
+        return WebTestClient.bindToServer()
+                .baseUrl("http://127.0.0.1:" + port + "/api")
+                .defaultHeader("Authorization", token(user, 300))
+                .responseTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 A1 필수값이 빠진 VALID 사본은 요청마다 세션 원본으로 확인한다")
+    void incompleteSession() throws Exception {
+        var client = client(USER);
+        int expected = 0;
+        for (var field : List.of(
+                "accountId",
+                "sessionId",
+                "sessionVersion",
+                "sessionType",
+                "isLogoutOnly",
+                "recordNo",
+                "sessionAbsoluteExpiresAt",
+                "accountStatus",
+                "roleCode")) {
+            var partial = json.readValue(SESSION, ObjectNode.class);
+            partial.remove(field);
+            redis.opsForValue()
+                    .set("account:session:" + USER, partial.toString())
+                    .block();
+            client.get()
+                    .uri("/central/tenant/tenants")
+                    .exchange()
+                    .expectStatus()
+                    .isOk();
+            assertThat(checks()).as(field).isEqualTo(++expected);
+        }
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 A1 지자체 소속이나 청구 담당자 로그인 버전이 없는 사본은 원본을 확인한다")
+    void incompleteRoleFields() throws Exception {
+        var client = client(USER);
+        for (var role : List.of("DRIVER", "TENANT_MASTER", "TENANT_GENERAL", "BILLING_OPERATOR")) {
+            redis.opsForValue()
+                    .set("account:session:" + USER, SESSION.replace("CENTRAL_MASTER", role))
+                    .block();
+            client.get()
+                    .uri("/central/tenant/tenants")
+                    .exchange()
+                    .expectStatus()
+                    .isOk();
+        }
+        assertThat(checks()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E4 사본과 원본 모두 불완전하면 요청을 전달하거나 재조회하지 않는다")
+    void incompleteSource() throws Exception {
+        var partial = json.readValue(SESSION, ObjectNode.class);
+        partial.remove("recordNo");
+        redis.opsForValue().set("account:session:" + USER, partial.toString()).block();
+        var stub = upstream.stubFor(post(urlEqualTo("/internal/account/session-checks"))
+                .atPriority(1)
+                .willReturn(okJson("{\"data\":" + partial + "}")));
+        try {
+            client(USER)
+                    .get()
+                    .uri("/central/tenant/tenants")
+                    .exchange()
+                    .expectStatus()
+                    .isEqualTo(503)
+                    .expectBody()
+                    .jsonPath("$.code")
+                    .isEqualTo("GWY_SESSION_CHECK_UNAVAILABLE");
+            assertThat(checks()).isOne();
+            upstream.verify(0, getRequestedFor(urlEqualTo("/central/tenant/tenants")));
+        } finally {
+            upstream.removeStub(stub);
+        }
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E3 차단·불일치·만료가 확실한 세션은 원본 조회 없이 거절한다")
+    void rejectedSessions() throws Exception {
+        var client = client(USER);
+        for (var value : List.of(
+                "{\"result\":\"BLOCKED\",\"accountId\":\"" + USER + "\",\"blockReason\":\"SESSION_EXPIRED\"}",
+                SESSION.replace(SID, UUID.randomUUID().toString()),
+                SESSION.replace("\"sessionVersion\":3", "\"sessionVersion\":2"),
+                SESSION.replaceFirst(
+                        "\"sessionAbsoluteExpiresAt\":\"[^\"]+\"",
+                        "\"sessionAbsoluteExpiresAt\":\"2020-01-01T00:00:00Z\""))) {
+            redis.opsForValue().set("account:session:" + USER, value).block();
+            client.get()
+                    .uri("/central/tenant/tenants")
+                    .exchange()
+                    .expectStatus()
+                    .isUnauthorized()
+                    .expectBody()
+                    .jsonPath("$.code")
+                    .isEqualTo("GWY_SESSION_ENDED");
+        }
+        assertThat(checks()).isZero();
+        upstream.verify(0, getRequestedFor(urlEqualTo("/central/tenant/tenants")));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E6·E8 대여 사전 조회는 지자체 오류도 한 번만 세고 한도 초과를 먼저 알린다")
+    void rentalLimitBeforeTenant() throws Exception {
+        var user = UUID.randomUUID().toString();
+        var client = client(user);
+        var path = "/me/rental/rent-tickets";
+        redis.opsForValue()
+                .set("account:session:" + user, SESSION.replace(USER, user).replace("CENTRAL_MASTER", "CITIZEN"))
+                .block();
+        client.post().uri(path).exchange().expectStatus().isBadRequest();
+        for (int i = 0; i < 9; i++) {
+            client.post()
+                    .uri(path)
+                    .header("X-Tenant-ID", "001")
+                    .exchange()
+                    .expectStatus()
+                    .isOk();
+        }
+        client.post()
+                .uri(path)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(429)
+                .expectHeader()
+                .value("Retry-After", v -> assertThat(Integer.parseInt(v)).isBetween(1, 60))
+                .expectBody()
+                .jsonPath("$.code")
+                .isEqualTo("GWY_RATE_LIMITED")
+                .jsonPath("$.message")
+                .isEqualTo("요청이 많습니다. 잠시 후 다시 시도해 주세요.");
+        upstream.verify(9, postRequestedFor(urlEqualTo(path)));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E8 일반·중지 처리 중 배송기사는 소속 지자체의 자전거 증거만 전달한다")
+    void driverEvidence() throws Exception {
+        String home = "/me/rental/bikes/001-000001/device-evidences";
+        String other = "/me/rental/bikes/003-000001/device-evidences";
+        var client = client(USER);
+        var driver = SESSION.replace("CENTRAL_MASTER", "DRIVER\",\"tenantId\":\"001");
+        for (var value : List.of(
+                driver, driver.replace("NORMAL", "PROCESSING_RESTRICTED").replace("ACTIVE", "STOPPING"))) {
+            redis.opsForValue().set("account:session:" + USER, value).block();
+            client.post()
+                    .uri(home)
+                    .header("X-Tenant-ID", "001")
+                    .exchange()
+                    .expectStatus()
+                    .isOk();
+            client.post()
+                    .uri(other)
+                    .header("X-Tenant-ID", "003")
+                    .exchange()
+                    .expectStatus()
+                    .isForbidden()
+                    .expectBody()
+                    .jsonPath("$.code")
+                    .isEqualTo("GWY_TENANT_MISMATCH")
+                    .jsonPath("$.message")
+                    .isEqualTo("이 지역의 업무를 할 수 없습니다.");
+            client.post()
+                    .uri(other)
+                    .header("X-Tenant-ID", "001")
+                    .exchange()
+                    .expectStatus()
+                    .isForbidden();
+        }
+        assertThat(checks()).isZero();
+        upstream.verify(2, postRequestedFor(urlEqualTo(home)).withHeader("X-User-Tenant-ID", equalTo("001")));
+        upstream.verify(0, postRequestedFor(urlEqualTo(other)));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 일반·탈퇴 처리 중 시민은 대상 지자체와 자전거 번호가 일치하면 증거를 전달한다")
+    void citizenEvidence() throws Exception {
+        var client = client(USER);
+        var path = "/me/rental/bikes/003-000001/device-evidences";
+        var citizen = SESSION.replace("CENTRAL_MASTER", "CITIZEN");
+        for (var value : List.of(
+                citizen, citizen.replace("NORMAL", "PROCESSING_RESTRICTED").replace("ACTIVE", "WITHDRAWING"))) {
+            redis.opsForValue().set("account:session:" + USER, value).block();
+            client.post()
+                    .uri(path)
+                    .header("X-Tenant-ID", "003")
+                    .exchange()
+                    .expectStatus()
+                    .isOk();
+            client.post()
+                    .uri(path)
+                    .header("X-Tenant-ID", "001")
+                    .exchange()
+                    .expectStatus()
+                    .isForbidden();
+        }
+        assertThat(checks()).isZero();
+        upstream.verify(2, postRequestedFor(urlEqualTo(path)));
     }
 
     @Test
@@ -380,24 +594,28 @@ class GatewayRoutingIntegrationTest {
         }
     }
 
-    private void assertLimitUnavailable(String path, String method) {
-        var match = GatewayRules.resolve(rules.compile(), method, "/api" + path);
-        var session = com.moduta.gateway.session.VerifiedSession.builder()
-                .accountId(USER)
-                .build();
-        var request = new com.moduta.gateway.route.VerifiedRequest(
-                "test",
-                match,
-                path,
-                new com.moduta.gateway.route.Destinations.Target("http://127.0.0.1", null),
-                session);
+    private RequestLimits unavailableLimits() {
         var unavailable = org.mockito.Mockito.mock(ReactiveStringRedisTemplate.class, invocation -> {
             throw new IllegalStateException("redis unavailable");
         });
-        var limits = new com.moduta.gateway.limit.RequestLimits(
-                unavailable, new tools.jackson.databind.ObjectMapper(), "test");
+        return new RequestLimits(unavailable, json, "test");
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 D-GWY-06 대여 사전 조회는 카운터 장애가 있어도 한도 검사에서 막지 않는다")
+    void unavailableRentalLimit() {
+        var match = GatewayRules.resolve(rules.compile(), "POST", "/api/me/rental/rent-tickets");
+        assertThat(match.limit()).isEqualTo(GatewayRules.Limit.RENTAL);
+        var session = VerifiedSession.builder().accountId(USER).build();
+        unavailableLimits().check(match, session, null, new byte[0]).block();
+    }
+
+    private void assertLimitUnavailable(String path, String method) {
+        var match = GatewayRules.resolve(rules.compile(), method, "/api" + path);
+        var session = VerifiedSession.builder().accountId(USER).build();
+        var limits = unavailableLimits();
         org.assertj.core.api.Assertions.assertThatThrownBy(
-                        () -> limits.check(request, null, new byte[0]).block())
+                        () -> limits.check(match, session, null, new byte[0]).block())
                 .isInstanceOfSatisfying(com.moduta.gateway.error.GatewayFailure.class, failure -> {
                     assertThat(failure.getStatus()).isEqualTo(503);
                     assertThat(failure.getCode()).isEqualTo("GWY_LIMIT_UNAVAILABLE");

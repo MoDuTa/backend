@@ -27,7 +27,9 @@ public class Destinations {
         if (tenant == null || !tenant.matches("[0-9]{3}") || tenant.equals("000"))
             throw new GatewayFailure(400, "TENANT_ID_INVALID");
         if (scope == Scope.PREFIX && !tenant.equals(prefix)) throw new GatewayFailure(403, "TENANT_MISMATCH");
-        if ((scope == Scope.OWN || scope == Scope.OWN_HISTORY)
+        // RT-GWY-03은 시민과 기사가 함께 쓰지만 기사만 소속 지자체까지 대조한다.
+        boolean driver = session != null && "DRIVER".equals(session.roleCode());
+        if ((scope == Scope.OWN || scope == Scope.OWN_HISTORY || (scope == Scope.PREFIX && driver))
                 && (session == null || !tenant.equals(session.tenantId())))
             throw new GatewayFailure(403, "TENANT_MISMATCH");
         Region region = rules.regions() == null ? null : rules.regions().get(tenant);

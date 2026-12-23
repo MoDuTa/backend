@@ -2,8 +2,9 @@ package com.moduta.gateway.route;
 
 import com.moduta.common.core.response.ErrorResponse;
 import com.moduta.gateway.error.GatewayFailure;
+import com.moduta.gateway.limit.RequestLimits;
 import com.moduta.gateway.route.GatewayRules.*;
-import com.moduta.gateway.session.*;
+import com.moduta.gateway.session.SessionVerifier;
 import com.moduta.gateway.session.VerifiedSession;
 import java.util.*;
 import java.util.concurrent.TimeoutException;
@@ -27,6 +28,7 @@ public class GatewayRouting {
     private final Destinations destinations;
     private final GatewayAccess access;
     private final SessionVerifier verifier;
+    private final RequestLimits limits;
     private final GatewayForwarder forwarder;
     private final ObjectMapper json;
 
@@ -35,12 +37,14 @@ public class GatewayRouting {
             Destinations destinations,
             GatewayAccess access,
             SessionVerifier verifier,
+            RequestLimits limits,
             GatewayForwarder forwarder,
             ObjectMapper json) {
         routes = rules.compile();
         this.destinations = destinations;
         this.access = access;
         this.verifier = verifier;
+        this.limits = limits;
         this.forwarder = forwarder;
         this.json = json;
     }
@@ -75,26 +79,15 @@ public class GatewayRouting {
                                     .doOnNext(rule::authorize)
                                     .map(Optional::of)
                             : Mono.just(Optional.empty());
-                    return session.flatMap(user -> {
-                        var target =
-                                destinations.resolve(rule, path, single(request, "X-Tenant-ID"), user.orElse(null));
-                        return DataBufferUtils.join(request.getBody(), maxBytes)
-                                .map(buffer -> {
-                                    try {
-                                        byte[] bytes = new byte[buffer.readableByteCount()];
-                                        buffer.read(bytes);
-                                        return bytes;
-                                    } finally {
-                                        DataBufferUtils.release(buffer);
-                                    }
-                                })
-                                .defaultIfEmpty(new byte[0])
-                                .flatMap(bytes -> forwarder.forward(
-                                        exchange,
-                                        chain,
-                                        new VerifiedRequest(requestId, match, path, target, user.orElse(null)),
-                                        bytes));
-                    });
+                    return session.flatMap(user -> readBody(request, maxBytes)
+                            .delayUntil(bytes -> limits.check(
+                                    match, user.orElse(null), single(request, "CloudFront-Viewer-Address"), bytes))
+                            .flatMap(bytes -> {
+                                var target = destinations.resolve(
+                                        rule, path, single(request, "X-Tenant-ID"), user.orElse(null));
+                                var verified = new VerifiedRequest(requestId, match, path, target, user.orElse(null));
+                                return forwarder.forward(exchange, chain, verified, bytes);
+                            }));
                 })
                 .onErrorResume(ex -> {
                     if (exchange.getResponse().isCommitted()) return Mono.error(ex);
@@ -108,6 +101,20 @@ public class GatewayRouting {
                 .doFinally(signal -> trace.finish(exchange, signal));
     }
 
+    private static Mono<byte[]> readBody(ServerHttpRequest request, int maxBytes) {
+        return DataBufferUtils.join(request.getBody(), maxBytes)
+                .map(buffer -> {
+                    try {
+                        byte[] bytes = new byte[buffer.readableByteCount()];
+                        buffer.read(bytes);
+                        return bytes;
+                    } finally {
+                        DataBufferUtils.release(buffer);
+                    }
+                })
+                .defaultIfEmpty(new byte[0]);
+    }
+
     private static String single(ServerHttpRequest request, String header) {
         var values = request.getHeaders().get(header);
         return values == null || values.size() != 1 ? "" : values.getFirst();
@@ -119,17 +126,7 @@ public class GatewayRouting {
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         if (failure.getRetryAfter() > 0)
             response.getHeaders().set(HttpHeaders.RETRY_AFTER, Long.toString(failure.getRetryAfter()));
-        String message = switch (failure.getStatus()) {
-            case 401 -> "로그인 상태를 확인해 주세요.";
-            case 403 -> "이 요청을 처리할 권한이 없습니다.";
-            case 404 -> "요청한 대상을 찾을 수 없습니다.";
-            case 410 -> "해당 지역의 운영이 종료되었습니다.";
-            case 413 -> "요청 본문이 너무 큽니다.";
-            case 429 -> "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.";
-            case 400 -> "지자체 번호를 확인해 주세요.";
-            default -> "요청을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.";
-        };
-        var bytes = json.writeValueAsBytes(new ErrorResponse(failure.getCode(), message, requestId));
+        var bytes = json.writeValueAsBytes(new ErrorResponse(failure.getCode(), failure.clientMessage(), requestId));
         return response.writeWith(Mono.just(response.bufferFactory().wrap(bytes)));
     }
 }

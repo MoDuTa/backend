@@ -2,6 +2,7 @@ package com.moduta.gateway;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.moduta.gateway.error.GatewayFailure;
 import com.moduta.gateway.route.GatewayRules;
 import com.moduta.gateway.route.GatewayRules.*;
 import java.io.IOException;
@@ -67,6 +68,21 @@ class GatewayContractTest {
             }
         }
         assertThat(documented).isNotEmpty().isEqualTo(rules.keySet()).isEqualTo(used);
+    }
+
+    @Test
+    @DisplayName("F-GWY-01·02·03 Gateway 오류 안내를 API 명세서 6장의 코드별 문구와 대조한다")
+    void errorMessages() throws IOException {
+        var spec = new ClassPathResource("Gateway_API명세서.md").getContentAsString(StandardCharsets.UTF_8);
+        var errors = spec.lines().filter(line -> line.startsWith("| GWY_")).toList();
+        assertThat(errors).isNotEmpty();
+        for (var line : errors) {
+            var cells = line.split("\\|", -1);
+            var code = cells[1].strip();
+            var failure = new GatewayFailure(Integer.parseInt(cells[2].strip()), code.substring(4));
+            if (code.equals("GWY_TOKEN_EXPIRED")) continue; // 앱에서 자동 재발급하며 화면에 표시하지 않는다.
+            assertThat(failure.clientMessage()).as(code).isEqualTo(cells[3].strip());
+        }
     }
 
     private static void verifyRule(Rule rule, String[] cells) {
