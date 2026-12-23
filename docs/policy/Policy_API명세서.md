@@ -5,7 +5,7 @@
 > 외부 API 17개 · 내부 API 5개(초안 전송 제안 포함) · 보내는 이벤트 5개 · 받는 이벤트 6개 · 오류 코드 29개
 
 - 담당 · 한일 / 중앙 `central_policy` · 작성일 2026-12-19 · 초안
-- 기준 · [Policy 기능명세서](Policy_기능명세서.md) 0.2·0.5·0.6과 기능 카드 / 커밋 `832abea` 기준 및 이번 내부 변경 / [Policy ERD](Policy_ERD.md) · [SQL](Policy_ERD.sql)
+- 기준 · [Policy 기능명세서](Policy_기능명세서.md) 0.2·0.5·0.6과 기능 카드 / 커밋 `837c59e` 및 12/23 가입 동의 절차 변경(D-POL-02) / [Policy ERD](Policy_ERD.md) · [SQL](Policy_ERD.sql)
 - 적용 · [공통 API·DB 규격](../공통_API·DB규격.md) 1~6장·8장, [공통 설계](../공통_설계문서.md) 6~8장·10장
 - 경로 · Gateway가 외부 요청에서 `/api`를 뗀 뒤의 서비스 경로다. policy는 중앙 서비스라 Gateway가 지역을 고르지 않는다. 대상 지자체는 쿼리·경로·본문이나 관리자 소속(`X-User-Tenant-ID`)으로 정한다.
 - 표기 · (안)은 기능명세서의 (안)·제안을 옮긴 값이거나 이 문서의 제안, (확인 필요)는 다른 서비스나 팀 결정에 달린 값이다. 기능명세서에 부록 B.4가 없어 0.6과 기능 카드에서 API를 도출했다.
@@ -86,8 +86,8 @@
 | 변경 구분 `changeKind` | INITIAL · GENERAL · ADVERSE | 최초(시스템이 붙임) · 일반 변경 · 이용자에게 불리한 변경 |
 | 부분환불 `refundType` | NONE · PRORATED | 사용 후 환불 안 함 · 남은 일수 비례 |
 | 판매 상태 `saleStatus` | SELLING · STOPPED | 판매 중 · 판매 중지 |
-| 절차 유형 `flowType` | PHONE · SOCIAL · FIRST_LOGIN | 전화번호 가입 · 소셜 가입 · 이관 첫 로그인 |
-| 절차 범위 | Account의 가입 증표와 같은 `flowId`·`flowType` | 번호 인증 가입, 소셜 최초 가입, 이관 신규 회원의 첫 로그인만 허용. 전화번호·인증 자료·원천 회원 참조 미전달 |
+| 절차 유형 `flowType` | PHONE · FIRST_LOGIN | 전화번호 가입 · 이관 첫 로그인 |
+| 절차 범위 | Account의 가입 증표와 같은 `flowId`·`flowType` | 번호 인증 가입, 이관 신규 회원의 첫 로그인만 허용. 전화번호·인증 자료·원천 회원 참조 미전달 |
 | 가입 동의 상태 | RECORDED · CLEARED | 기록됨 · 정리됨 |
 | 원장의 작업 `changeAction` | REGISTER · RECALCULATE · REPLACE · CANCEL · TERMINATE | 등록 · 재계산 · 교체 · 철회 · 운영 종료에 따른 취소 |
 | 공지 작업 `noticeAction` | PUBLISH · REPLACE · REMOVE | 게시 · 교체 · 내림 |
@@ -331,7 +331,7 @@ GET /policy/pass-products?tenantId=001 HTTP/1.1
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| body | flowType | string | Y | 절차 유형 | `PHONE`, `SOCIAL`, `FIRST_LOGIN` |
+| body | flowType | string | Y | 절차 유형 | `PHONE`, `FIRST_LOGIN` |
 | body | flowId | string | Y | 가입 절차 식별값(account 발급) | 40자 이하 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -1509,7 +1509,7 @@ Content-Type: application/json
 |---|---|---|---|---|---|
 | header | X-Internal-Service | string | Y | 호출자 | `account` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
-| body | flowType | string | Y | 절차 유형 | `PHONE`, `SOCIAL`, `FIRST_LOGIN` |
+| body | flowType | string | Y | 절차 유형 | `PHONE`, `FIRST_LOGIN` |
 | body | flowId | string | Y | 가입 절차 식별값 | 목록을 받을 때의 값 |
 | body | presentationId | string | Y | 목록 번호 | API-POL-04가 준 값 |
 | body | signupRequestId | string | Y | 가입 요청 번호 | account 발급, 40자 이하 |

@@ -44,7 +44,7 @@ CREATE TABLE account (
   CONSTRAINT uq_account_area UNIQUE (tenant_id,account_id),
   CONSTRAINT uq_account_role UNIQUE (account_id,role_code),
   CONSTRAINT ck_account_scope CHECK ((role_code IN ('TENANT_MASTER','TENANT_GENERAL','DRIVER'))=(tenant_id IS NOT NULL) AND (role_code='CITIZEN' OR login_id IS NOT NULL)),
-  CONSTRAINT ck_account_citizen_login CHECK (role_code<>'CITIZEN' OR ((login_id IS NULL OR login_id ~ '^[a-z][a-z0-9]{4,19}$') AND (login_id IS NULL)=(password_hash IS NULL) AND (status NOT IN ('FIRST_LOGIN','WITHDRAWN') OR login_id IS NULL))),
+  CONSTRAINT ck_account_citizen_login CHECK (role_code<>'CITIZEN' OR ((login_id IS NULL OR login_id ~ '^[a-z][a-z0-9]{4,19}$') AND (login_id IS NULL)=(password_hash IS NULL) AND ((status IN ('FIRST_LOGIN','WITHDRAWN'))=(login_id IS NULL)))),
   CONSTRAINT ck_account_life CHECK ((role_code='CITIZEN' AND status IN ('FIRST_LOGIN','JOINING','ACTIVE','WITHDRAWING','WITHDRAWN')) OR (role_code<>'CITIZEN' AND (status IN ('ACTIVE','STOPPED') OR (role_code='DRIVER' AND status='STOPPING')))),
   CONSTRAINT ck_account_stop CHECK ((status='STOPPED')=(stop_reason IS NOT NULL) AND (status='WITHDRAWN')=(withdrawn_at IS NOT NULL)),
   CONSTRAINT ck_account_credentials CHECK ((status NOT IN ('FIRST_LOGIN','WITHDRAWN') OR password_hash IS NULL) AND (role_code<>'CITIZEN' OR (NOT is_change_required AND temporary_expires_at IS NULL))),
@@ -56,9 +56,9 @@ COMMENT ON TABLE account IS '로그인 주체 한 명 · F-ACC-01, F-ACC-02, F-A
 COMMENT ON COLUMN account.account_id IS '시민이면 회원 번호, 직원이면 계정 번호';
 COMMENT ON COLUMN account.role_code IS '고정 유형';
 COMMENT ON COLUMN account.tenant_id IS 'Tenant 소속, 중앙·시민은 없음';
-COMMENT ON COLUMN account.login_id IS '직원 고정 로그인 ID 또는 시민 아이디(소문자로 저장. 소셜 전용·첫 로그인 전·탈퇴는 NULL)';
+COMMENT ON COLUMN account.login_id IS '직원 고정 로그인 ID 또는 시민 아이디(소문자로 저장. 첫 로그인 전·탈퇴는 NULL)';
 COMMENT ON COLUMN account.status IS '계정 상태';
-COMMENT ON COLUMN account.password_hash IS 'Argon2id PHC 문자열, 소셜 전용·파기 시 없음';
+COMMENT ON COLUMN account.password_hash IS 'Argon2id PHC 문자열, 시민은 첫 로그인 전·탈퇴 시 없음';
 COMMENT ON COLUMN account.credential_version IS '비밀번호 등 자격 변경 순번';
 COMMENT ON COLUMN account.state_version IS '계정 전파 버전, 기사 정보 변경 포함';
 COMMENT ON COLUMN account.session_version IS '계정별 로그인 세대';
@@ -130,19 +130,19 @@ CREATE TRIGGER trg_stamp BEFORE UPDATE ON citizen_profile FOR EACH ROW EXECUTE F
 COMMENT ON TABLE citizen_profile IS '파기할 시민 식별 정보 · F-ACC-01, F-ACC-02, F-ACC-06, F-ACC-08, F-ACC-09, F-ACC-21, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-12 · D-ACC-21 · D-ACC-27 · D-ACC-39 · D-ACC-40';
 COMMENT ON COLUMN citizen_profile.account_id IS '회원';
 COMMENT ON COLUMN citizen_profile.role_code IS '하위 유형 검증';
-COMMENT ON COLUMN citizen_profile.phone_key IS '정규화 전화번호(010)의 HMAC-SHA256 검색값. 다른 사람의 인증으로 번호가 떼이면 NULL';
+COMMENT ON COLUMN citizen_profile.phone_key IS '010 번호 검색값(HMAC). 첫 로그인 전 이관 계정까지 한 번호에 한 계정';
 COMMENT ON COLUMN citizen_profile.phone_key_version IS '전국 전화번호 검색 키 버전. 번호가 떼이면 NULL';
 COMMENT ON COLUMN citizen_profile.phone_cipher IS '전화번호 암호문. 번호가 떼이면 NULL';
 COMMENT ON COLUMN citizen_profile.name_cipher IS '이름 암호문, 이관 첫 로그인 전 비움(첫 로그인 때 대조한 이름을 저장)';
 COMMENT ON COLUMN citizen_profile.created_at IS '생성 시각';
 COMMENT ON COLUMN citizen_profile.updated_at IS '최종 변경 시각';
-COMMENT ON COLUMN citizen_profile.verified_at IS '현재 번호 소지 확인 시각. 미완료 후보는 NULL';
-COMMENT ON COLUMN citizen_profile.identity_key IS '본인 대조값. PHONE_NAME이면 정규화 전화번호와 공백을 지운 이름의 HMAC-SHA256 대조값. 번호가 떼이면 NULL';
+COMMENT ON COLUMN citizen_profile.verified_at IS '번호 확인 시각. 미확인이어도 저장된 번호는 중복 등록 불가';
+COMMENT ON COLUMN citizen_profile.identity_key IS 'PHONE_NAME은 번호와 공백을 뺀 이름의 HMAC. 불일치해도 기존 번호 유지';
 COMMENT ON COLUMN citizen_profile.identity_key_version IS '본인 대조용 HMAC 키 버전. 대조값이 없으면 NULL';
 COMMENT ON COLUMN citizen_profile.identity_key_source IS '본인 대조값의 출처. 지금은 PHONE_NAME만 만들고 PASS 도입 뒤 CI';
-COMMENT ON COLUMN citizen_profile.phone_detached_at IS '전화번호가 떼인 시각(R-ACC-15). 새 번호를 등록하면 NULL';
-CREATE UNIQUE INDEX uq_citizen_profile_phone ON citizen_profile (phone_key) WHERE verified_at IS NOT NULL;
-COMMENT ON INDEX uq_citizen_profile_phone IS 'D-ACC-57·63 · 전화번호 하나에 계정 하나. 재사용 번호는 기존 행의 번호를 비운 뒤 같은 트랜잭션에서 새 행에 저장';
+COMMENT ON COLUMN citizen_profile.phone_detached_at IS '과거 번호 분리 시각. 가입 거절 시 변경 없음, 재등록 시 NULL';
+CREATE UNIQUE INDEX uq_citizen_profile_phone ON citizen_profile (phone_key) WHERE phone_key IS NOT NULL;
+COMMENT ON INDEX uq_citizen_profile_phone IS 'D-ACC-57·63 · 첫 로그인 전·가입 처리 중·정상·탈퇴 처리 중 계정 전체에 전화번호 하나당 한 계정. 인증만으로 기존 번호를 분리하지 않음';
 
 CREATE TABLE staff_contact (
   contact_id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -188,7 +188,7 @@ CREATE TRIGGER trg_stamp BEFORE UPDATE ON social_link FOR EACH ROW EXECUTE FUNCT
 COMMENT ON TABLE social_link IS '제공자별 로그인 수단 · F-ACC-02, F-ACC-08, F-ACC-09, F-ACC-24, F-ACC-26, F-ACC-27 · D-ACC-12 · D-ACC-27 · D-ACC-35';
 COMMENT ON COLUMN social_link.provider IS '로그인 제공자';
 COMMENT ON COLUMN social_link.subject_key IS '제공자 식별자 검색값';
-COMMENT ON COLUMN social_link.account_id IS '연결된 시민';
+COMMENT ON COLUMN social_link.account_id IS '연결된 시민. 비밀번호 재확인 후 선택한 제공자 연결만 삭제';
 COMMENT ON COLUMN social_link.created_at IS '생성 시각';
 COMMENT ON COLUMN social_link.updated_at IS '최종 변경 시각';
 COMMENT ON CONSTRAINT uq_social_link_provider ON social_link IS 'D 35 · 구현 제안 · 제공자별 연결 중복 방지';
@@ -249,16 +249,16 @@ CREATE TABLE phone_challenge (
   CONSTRAINT ck_phone_challenge_phone_key_version CHECK (phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991),
   CONSTRAINT pk_phone_challenge PRIMARY KEY (challenge_id),
   CONSTRAINT fk_phone_challenge_account FOREIGN KEY (account_id) REFERENCES account (account_id) ON DELETE RESTRICT,
-  CONSTRAINT ck_phone_challenge_purpose CHECK (purpose IN ('SIGNUP','SOCIAL','RESET','FIRST_LOGIN','CHANGE','RECOVERY','FIND_ID')),
+  CONSTRAINT ck_phone_challenge_purpose CHECK (purpose IN ('SIGNUP','RESET','FIRST_LOGIN','CHANGE','RECOVERY','FIND_ID')),
   CONSTRAINT ck_phone_challenge_subject CHECK ((account_id IS NULL)=(credential_version IS NULL) AND (credential_version IS NULL OR credential_version BETWEEN 0 AND 9007199254740991)),
   CONSTRAINT ck_phone_challenge_lifetime CHECK (expires_at=created_at+interval '5 minutes' AND attempt_count BETWEEN 0 AND 5 AND (verified_at IS NULL OR (verified_at>=created_at AND verified_at<expires_at AND attempt_count<5)) AND (used_at IS NULL OR (verified_at IS NOT NULL AND used_at>=verified_at AND used_at<expires_at AND invalidated_at IS NULL)) AND (message_cipher IS NOT NULL OR num_nonnulls(verified_at,invalidated_at)>0))
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON phone_challenge FOR EACH ROW EXECUTE FUNCTION stamp_update();
-COMMENT ON TABLE phone_challenge IS 'Octomo 인증 요청 및 일회용 확인 · F-ACC-01·02·06·24·30·32·33·36';
+COMMENT ON TABLE phone_challenge IS 'Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36';
 COMMENT ON COLUMN phone_challenge.challenge_id IS '인증 요청 번호 verificationId';
 COMMENT ON COLUMN phone_challenge.phone_key IS '정규화 전화번호 검색값';
 COMMENT ON COLUMN phone_challenge.phone_key_version IS '발급 당시 검색 키 버전. 유효 기간과 한도 대조에 사용';
-COMMENT ON COLUMN phone_challenge.purpose IS '인증 목적';
+COMMENT ON COLUMN phone_challenge.purpose IS '인증 목적(SIGNUP, RESET, FIRST_LOGIN, CHANGE, RECOVERY, FIND_ID)';
 COMMENT ON COLUMN phone_challenge.account_id IS '기존 계정';
 COMMENT ON COLUMN phone_challenge.credential_version IS '해당 계정의 자격 버전';
 COMMENT ON COLUMN phone_challenge.binding_hash IS '흐름·기기·대상 또는 원천 요청 결합값';
@@ -322,17 +322,17 @@ CREATE TABLE signup_proof (
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT ck_signup_proof_cipher CHECK ((identity_cipher IS NULL OR (octet_length(identity_cipher) > 37 AND substring(identity_cipher from 1 for 1)=decode('01','hex'))) AND (pending_cipher IS NULL OR (octet_length(pending_cipher) > 37 AND substring(pending_cipher from 1 for 1)=decode('01','hex')))),
   CONSTRAINT pk_signup_proof PRIMARY KEY (proof_hash),
-  CONSTRAINT ck_signup_proof_proof_type CHECK (proof_type IN ('PHONE', 'SOCIAL', 'FIRST_LOGIN', 'REPHONE')),
+  CONSTRAINT ck_signup_proof_proof_type CHECK (proof_type IN ('PHONE', 'FIRST_LOGIN', 'REPHONE')),
   CONSTRAINT ck_signup_proof_status CHECK (status IN ('ISSUED', 'IN_USE', 'USED', 'INVALID')),
   CONSTRAINT ck_signup_proof_used CHECK (status NOT IN ('IN_USE','USED') OR (account_id IS NOT NULL AND signup_request_id IS NOT NULL AND flow_id IS NOT NULL AND presentation_id IS NOT NULL AND input_hash IS NOT NULL AND selection IS NOT NULL)),
   CONSTRAINT ck_signup_proof_owner CHECK (proof_type NOT IN ('FIRST_LOGIN','REPHONE') OR account_id IS NOT NULL)
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON signup_proof FOR EACH ROW EXECUTE FUNCTION stamp_update();
-COMMENT ON TABLE signup_proof IS '일회 확인값 한 건 · F-ACC-01, F-ACC-02, F-ACC-03, F-ACC-24, F-ACC-27, F-ACC-30, F-ACC-32 · D-ACC-12 · D-ACC-20 · D-ACC-28 · D-ACC-40';
+COMMENT ON TABLE signup_proof IS '일회 확인값 한 건 · F-ACC-01, F-ACC-02, F-ACC-03, F-ACC-24, F-ACC-30, F-ACC-32 · D-ACC-12 · D-ACC-20 · D-ACC-28 · D-ACC-40';
 COMMENT ON COLUMN signup_proof.proof_hash IS '가입 증표, 첫 로그인 확인값 또는 번호 재인증 확인값(REPHONE) 검증용';
-COMMENT ON COLUMN signup_proof.proof_type IS '발급 근거';
+COMMENT ON COLUMN signup_proof.proof_type IS '발급 근거(PHONE, FIRST_LOGIN, REPHONE)';
 COMMENT ON COLUMN signup_proof.status IS '사용 상태';
-COMMENT ON COLUMN signup_proof.subject_key IS '검증한 전화번호·소셜 대조';
+COMMENT ON COLUMN signup_proof.subject_key IS '검증한 전화번호 대조';
 COMMENT ON COLUMN signup_proof.identity_cipher IS '사용 전 필요한 인증 참조 암호문';
 COMMENT ON COLUMN signup_proof.account_id IS '가입 중 또는 이관 대상 회원';
 COMMENT ON COLUMN signup_proof.signup_request_id IS '가입 요청 번호. 첫 로그인 결과는 first_login_application에서 복구';
@@ -723,7 +723,7 @@ COMMENT ON COLUMN migration_request.unresolved_reason IS 'API-ACC-63 인수 요�
 COMMENT ON COLUMN migration_request.stored_result IS '인수 당시 저장 결과. NONE은 등록 기록 없음. 인수 여부는 인수 근거로 판단';
 COMMENT ON COLUMN migration_request.final_result IS '보류 해제 후에도 돌려줄 확정값';
 COMMENT ON COLUMN migration_request.original_request_id IS '다른 요청에서 이미 확정된 최초 결과 참조, 정정 전 번호와 구분';
-COMMENT ON COLUMN migration_request.hold_reason IS '등록 뒤 보류 사유. 첫 로그인 전 계정의 번호가 다른 사람의 인증으로 떼이면 PHONE_INVALID. 정정 요청이 등록되면 NULL';
+COMMENT ON COLUMN migration_request.hold_reason IS '기존 PHONE_INVALID 보류는 정정 시 해제. 중복 가입 거절로 새 보류 없음';
 COMMENT ON COLUMN migration_request.held_at IS '등록 뒤 보류로 바뀐 시각';
 COMMENT ON COLUMN migration_request.close_type IS 'API-ACC-93 최초 종료 유형. 계정 파기 뒤에도 closed_at과 함께 유지한다. 다른 종료와 기존 유형 미상은 NULL(D-ACC-81)';
 COMMENT ON COLUMN migration_request.close_reason IS 'API-ACC-93 종료 요청의 사유(REFUSED·REVOKED·LEGACY_LEFT·POST_OPEN_REVOKED), 또는 지자체 운영 종료 때 첫 로그인 전 계정의 건을 닫은 표시(TENANT_ENDED, D-ACC-73). 그 밖의 종료(탈퇴 확정·보관 만료)는 NULL';
@@ -832,7 +832,7 @@ CREATE TABLE recovery_code (
   CONSTRAINT ck_recovery_code_state CHECK (num_nonnulls(used_at,revoked_at)<=1 AND (code_hash IS NOT NULL)=(used_at IS NULL AND revoked_at IS NULL))
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON recovery_code FOR EACH ROW EXECUTE FUNCTION stamp_update();
-COMMENT ON TABLE recovery_code IS '시민 계정별 일회용 복구 코드 · F-ACC-01·02·06·24·30·32·33·34';
+COMMENT ON TABLE recovery_code IS '시민 계정별 일회용 복구 코드 · F-ACC-01·06·24·30·32·33·34';
 COMMENT ON COLUMN recovery_code.code_id IS '발급 번호';
 COMMENT ON COLUMN recovery_code.account_id IS '시민 계정';
 COMMENT ON COLUMN recovery_code.code_hash IS '128비트 이상 난수 코드의 전용 HMAC-SHA256 검증값';

@@ -1,7 +1,7 @@
 # Notification ERD
 
 - 담당 · 한일 / 중앙 `central_notification` / 전용 계정 `central_notification_app` (인프라에서 권한 구성)
-- 기준 · [Notification 기능명세서](./Notification_기능명세서.md) · `df53bff` 및 이번 연동 합의 / [공통 규격](../공통_API·DB규격.md) / [공통 설계](../공통_설계문서.md)
+- 기준 · [Notification 기능명세서](./Notification_기능명세서.md) · `837c59e` 및 12/23 시민 계정 보안 알림 변경(D-NTF-51) / [공통 규격](../공통_API·DB규격.md) / [공통 설계](../공통_설계문서.md)
 - [실행 SQL](Notification_ERD.sql) · 원문 미정 사항과 물리 구현 선택은 검토안이다.
 
 ## 1. 전체 그림
@@ -541,7 +541,7 @@ D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-40
 | `requested_at` | timestamptz | N | 없음 | 최초 요청, 재전송으로 갱신 금지 | 03·05 |
 | `priority` | varchar(32) | N | 없음 | 처리 우선순위 | 03·05 |
 | `expires_at` | timestamptz | Y | 없음 | 저장·발송 기한, 기한 없는 유형만 비움 | 03·05 |
-| `payload` | jsonb | N | 없음 | 최소 표시 변수와 사유 | 02·03·05 |
+| `payload` | jsonb | N | 없음 | 최소 표시 변수와 사유. 보안 알림은 소셜 연결·해제 등 변경 종류만 저장 | 02·03·05 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 
@@ -554,7 +554,7 @@ D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-40
 | CHECK | `ck_send_request_target_type` | `CHECK (target_type IN ('APP', 'WEB_ROLE', 'WEB_OPERATOR', 'OPS'))` | 허용된 코드만 사용 | D 02 · 구현 제안 |
 | CHECK | `ck_send_request_assignment_no_range` | `CHECK (assignment_no BETWEEN 0 AND 9007199254740991)` | 음수 차단 및 JSON 안전 범위 | 공통 규격 1·7.1 |
 | CHECK | `ck_send_request_priority` | `CHECK (priority IN ('URGENT', 'NORMAL', 'BULK'))` | 허용된 코드만 사용 | D 01 · 구현 제안 |
-| CHECK | `ck_send_request_security` | `kind<>'ACCOUNT_SECURITY' OR (source_service='ACCOUNT' AND target_type='APP' AND tenant_id IS NULL AND priority='NORMAL' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours' AND jsonb_typeof(payload)='object' AND payload ? 'action' AND payload-'action'='{}'::jsonb AND coalesce(payload->>'action','') IN ('SOCIAL_LINKED','PHONE_CHANGED','PASSWORD_RESET','ACCOUNT_RECOVERED','RECOVERY_CODE_REISSUED','LOGIN_ID_ADDED','PHONE_DETACHED','MIGRATION_LINKED'))` | 변경 종류만 허용 | EV-ACC-11 |
+| CHECK | `ck_send_request_security` | `kind<>'ACCOUNT_SECURITY' OR (source_service='ACCOUNT' AND target_type='APP' AND tenant_id IS NULL AND priority='NORMAL' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours' AND jsonb_typeof(payload)='object' AND payload ? 'action' AND payload-'action'='{}'::jsonb AND coalesce(payload->>'action','') IN ('SOCIAL_LINKED','SOCIAL_UNLINKED','PHONE_CHANGED','PASSWORD_RESET','ACCOUNT_RECOVERED','RECOVERY_CODE_REISSUED','PHONE_DETACHED','MIGRATION_LINKED'))` | 변경 종류만 허용 | EV-ACC-11 |
 | FK | `fk_send_request_notice` | `FOREIGN KEY (notice_id) REFERENCES notice (notice_id) ON DELETE RESTRICT` | 공지원인 · 삭제 제한 | D 18 · 관계 제안 |
 | CHECK | `ck_send_request_bike_ops` | `CHECK (source_service<>'BIKE' OR (target_type='OPS' AND tenant_id IS NOT NULL AND kind IN ('BIK_REPAIR_DELAY','BIK_INVALID_RELEASE','BIK_UNKNOWN_BIKE','BIK_BAD_INTAKE') AND priority='URGENT' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours'))` | Bike 경보 4종의 운영 채널·긴급도·최초 기한 고정 | D 44 |
 | UNIQUE INDEX | `uq_send_request_notice` | `(notice_id,target_id) WHERE notice_id IS NOT NULL AND target_type='APP'` | 중요 공지 계정별 한 건 | R-NTF-03 · D 18 |
@@ -808,7 +808,7 @@ R-NTF-04
 |---|---|---|
 | EV-RNT-07·EV-BIL-03 / EV-TNT-04·05 | send_request의 서비스·종류·원인·대상·관할 | 실제 중지·종료 안내와 심사·발급 알림을 구분한다. EV-TNT-05는 지자체·배포 작업별 한 번 |
 | EV-ACC-02·04 | processed_event와 계정·세션 및 기기 변경 순서 | 해당 등록만 해제, 이후 이전 등록 불가 |
-| EV-ACC-11 시민 계정 보안 변경 | send_request의 ACCOUNT_SECURITY와 원인 번호·본인 | 소셜 연결·전화번호 변경·비밀번호 재설정·계정 복구·복구 코드 재발급 확정 때 본인 앱 알림함과 유효 기기에 푸시. 최초 요청부터 24시간 미만, 같은 원인 한 번 |
+| EV-ACC-11 시민 계정 보안 변경 | send_request의 ACCOUNT_SECURITY와 원인 번호·본인 | 소셜 연결·해제·전화번호 변경·비밀번호 재설정·계정 복구·복구 코드 재발급 확정 때 본인 앱 알림함과 유효 기기에 푸시. 최초 요청부터 24시간 미만, 같은 원인 한 번 |
 | EV-POL-04 | policy_receipt 예약·순서와 버전·작업 | 과거 순서는 무시. 같은 순서 미완료만 이어서 처리 |
 | EV-BIL-03 / EV-ACC-08 청구 운영 담당자 계정 상태 변경 | billing_assignment.task_id·assignment_no, billing_operator.state_version | 보류 중인 같은 순서 보완 외에는 증가할 때만 반영 |
 | EV-FOP-03 | field_assignment 지역·작업·기사별 순서 | 다른 기사의 해제와 구분 |

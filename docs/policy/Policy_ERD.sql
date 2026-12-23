@@ -247,13 +247,13 @@ CREATE TABLE presentation (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pk_presentation PRIMARY KEY (presentation_id),
-  CONSTRAINT ck_presentation_flow_type CHECK (flow_type IN ('PHONE', 'SOCIAL', 'FIRST_LOGIN')),
+  CONSTRAINT ck_presentation_flow_type CHECK (flow_type IN ('PHONE', 'FIRST_LOGIN')),
   CONSTRAINT ck_presentation_expiry CHECK (expires_at=presented_at+interval '30 minutes')
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON presentation FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE presentation IS '일회 가입 화면 · F-POL-04, F-POL-09 · D-POL-02 · D-POL-03 · D-POL-07';
 COMMENT ON COLUMN presentation.presentation_id IS '목록 번호';
-COMMENT ON COLUMN presentation.flow_type IS 'PHONE 번호 가입, SOCIAL 소셜 가입, FIRST_LOGIN 이관 신규 첫 로그인. 기관 동의와 별개';
+COMMENT ON COLUMN presentation.flow_type IS 'PHONE 번호 가입, FIRST_LOGIN 이관 신규 첫 로그인. 기관 동의와 별개';
 COMMENT ON COLUMN presentation.flow_id IS 'Account 가입 절차';
 COMMENT ON COLUMN presentation.presented_at IS '서버 제시 시각';
 COMMENT ON COLUMN presentation.expires_at IS '30분 경계';

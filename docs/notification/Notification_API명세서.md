@@ -6,7 +6,7 @@
 
 - 담당 · 한일
 - 작성일 · 2026-12-19
-- 기준 · [Notification 기능명세서](Notification_기능명세서.md) / 커밋 `df53bff` 및 이번 연동 합의 / [Notification ERD](Notification_ERD.md) · [SQL](Notification_ERD.sql)
+- 기준 · [Notification 기능명세서](Notification_기능명세서.md) / 커밋 `837c59e` 및 12/23 시민 계정 보안 알림 변경(D-NTF-51) / [Notification ERD](Notification_ERD.md) · [SQL](Notification_ERD.sql)
 - 경로 · 외부 요청의 `/api` 접두어를 뗀 경로다. 중앙 서비스라 `X-Tenant-ID`로 지역을 고르지 않는다.
 - 표기 · "(안)"은 기능명세서의 (안)·(제안)을 옮긴 값이거나 이 문서의 제안값, "(확인 필요)"는 다른 서비스나 팀 결정에 달린 값이다.
 
@@ -1027,7 +1027,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | [EV-TNT-04 관리자 알림 요청](../tenant/Tenant_API명세서.md#ev-tnt-04) | tenant | `central.tenant.alert-requested` | 공통 항목, `targetRoles`, `targetTenantId`, `params.tenantId`·`tenantName`·`requestType`·`rejectReason` | `causeId`(`{requestId}:{알림 종류}`)와 역할·지자체 | 관리자 2종(제출은 중앙 MASTER, 수락·반려는 해당 지자체 MASTER). 웹 알림함만(D-NTF-12) |
 | [EV-TNT-05 지자체 MASTER 발급 가능(공통 설계 표기 제안)](../tenant/Tenant_API명세서.md#ev-tnt-05) | tenant | `central.tenant.master-issuable` | 공통 항목, `targetRoles`(`["CENTRAL_MASTER"]`), `params.tenantId`·`tenantName`·`jobId` | `causeId`(`{tenantId}:{jobId}`)와 역할. 지자체·배포 작업마다 한 번 | 중앙 MASTER 웹 알림함만. `validUntil`은 최초 요청 뒤 24시간이고 다시 받아도 늘리지 않음. 29종 집계 밖 |
 | [EV-ACC-09 기사 계정 중지의 뒤늦은 거절](../account/Account_API명세서.md#ev-acc-09) | account | `central.account.alert-requested` | 공통 항목, `targetRoles`(`["TENANT_MASTER"]`), `targetTenantId`, `params.driverId`·`rejectReason`(`ON_DUTY`·`LOADED`·`OTHER_LOCK`)·`loadCount`. `requesterId`는 쓰지 않음(5.2) | `causeId`(중지 요청 번호)와 역할·지자체. 중지 요청마다 한 번 | 그 지자체 MASTER의 웹 알림함과 조건부 팝업(안). `WEB_ROLE`로 저장하므로 ERD를 바꾸지 않음 |
-| [EV-ACC-11 시민 계정 보안 변경](../account/Account_API명세서.md#ev-acc-11) | account | `central.account.account-security-changed` | 공통 항목, alertType=ACCOUNT_SECURITY, targetUserId, priority=NORMAL, params.action만 허용(SOCIAL_LINKED, PHONE_CHANGED, PASSWORD_RESET, ACCOUNT_RECOVERED, RECOVERY_CODE_REISSUED, LOGIN_ID_ADDED, PHONE_DETACHED, MIGRATION_LINKED) | 원인 번호·본인·종류·발신 서비스 | 소셜 연결·전화번호 변경·비밀번호 재설정·계정 복구·복구 코드 재발급·아이디와 비밀번호 추가 확정 때 본인 앱 알림함과 유효 기기에 푸시. `PHONE_DETACHED`(다른 사람의 인증으로 번호가 떼임)와 `MIGRATION_LINKED`(이관 회원의 기존 계정 연결)는 알림함만(안, D-NTF-51). 이름·전화번호·아이디 원문은 받지 않음. 최초 요청부터 24시간 미만, 같은 원인 한 번 |
+| [EV-ACC-11 시민 계정 보안 변경](../account/Account_API명세서.md#ev-acc-11) | account | `central.account.account-security-changed` | 공통 항목, alertType=ACCOUNT_SECURITY, targetUserId, priority=NORMAL, params.action만 허용(SOCIAL_LINKED, SOCIAL_UNLINKED, PHONE_CHANGED, PASSWORD_RESET, ACCOUNT_RECOVERED, RECOVERY_CODE_REISSUED, PHONE_DETACHED, MIGRATION_LINKED) | 원인 번호·본인·종류·발신 서비스 | 소셜 연결·해제·전화번호 변경·비밀번호 재설정·계정 복구·복구 코드 재발급 확정 때 본인 앱 알림함과 유효 기기에 푸시. `PHONE_DETACHED`(과거 통지 재처리만 허용)와 `MIGRATION_LINKED`(이관 회원의 기존 계정 연결)는 알림함만(안, D-NTF-51). 이름·전화번호·아이디 원문은 받지 않음. 최초 요청부터 24시간 미만, 같은 원인 한 번 |
 
 **alertType별 대상과 전달 수준**(기능명세서 0.6 발송 기준의 번호와 맞춘 것. 푸시·팝업은 알림함 저장 뒤 0.5의 조건을 채울 때만 더함)
 
