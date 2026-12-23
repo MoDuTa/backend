@@ -385,7 +385,7 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | Redis(account가 씀) | 세션 기록 `account:session:{계정 번호}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 현재 세션 번호·버전·종류, 절대 만료 시각, 청구 담당자의 로그인 당시 계정 상태 버전, '원본 확인' 표시를 요청마다 읽음(F-GWY-01 4단계) | 기록이 없거나 '원본 확인' 표시가 있거나 응답이 없으면 account에 묻음. 결과를 저장하지 않음(D-GWY-09) |
 | account(중앙) | F-ACC-20 세션·계정 상태 확인 | [API-ACC-57](../account/Account_API명세서.md#api-acc-57) `POST /internal/account/session-checks` | Redis에서 확인하지 못한 세션·계정 상태(F-GWY-01 A1) | 1초. 답이 없으면 503 `GWY_SESSION_CHECK_UNAVAILABLE`로 막음. 다시 묻지 않음 |
 | account(중앙) | F-ACC-19 서명 공개키 제공 | [API-ACC-56](../account/Account_API명세서.md#api-acc-56) `GET /internal/account/signing-keys` | 지금 쓰는 키, 다음 키, 교체 유예 중인 이전 키(F-GWY-04) | 마지막 정상 갱신 후 24시간 미만에만 기존 키를 쓰고 다음 주기에 다시 받음 |
-| Redis(Gateway가 씀) | 요청 한도 카운터 `gateway:limit:{한도 이름}:{대상}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 1.4의 한도를 셈 | 대여 사전 조회는 통과, 한도가 있는 공개 요청과 재인증·연결 해제는 503 `GWY_LIMIT_UNAVAILABLE`(D-GWY-06) |
+| Redis(Gateway가 씀) | 요청 한도 카운터 `gateway:limit:{한도 이름}:{대상}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 1.4의 한도를 셈 | 대여 사전 조회는 통과, 한도가 있는 공개 요청과 비밀번호 변경·탈퇴 신청·기존 수단 재인증·소셜 계정 연결 해제는 503 `GWY_LIMIT_UNAVAILABLE`(D-GWY-06) |
 
 - Gateway가 account를 부를 때는 `X-Internal-Service: gateway`, `X-Internal-Token`, `X-Request-ID`를 넣습니다. 조회뿐이라 `Idempotency-Key`는 없습니다.
 - 정책 초안 접수 [API-POL-20](../policy/Policy_API명세서.md#api-pol-20)은 내부 전용입니다. 외부 경로에 등록하지 않으며 Gateway가 대행 호출하지 않습니다.
