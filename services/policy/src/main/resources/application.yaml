@@ -4,6 +4,7 @@ moduta:
   idempotency:
     enabled: true
   outbox:
+    topics: [notice-requested, audit-recorded]
     enabled: true
   processed-event:
     enabled: true
