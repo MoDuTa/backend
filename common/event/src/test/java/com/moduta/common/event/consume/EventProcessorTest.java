@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
-import static org.awaitility.Awaitility.await;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.error.FixedErrorCode;
@@ -18,7 +17,6 @@ import com.moduta.common.persistence.cleanup.ExpiredRows;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -33,6 +31,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @IntegrationTest
@@ -134,23 +134,20 @@ class EventProcessorTest {
     }
 
     @Test
-    @DisplayName("설계 4.11 한 pod가 거절하는 동안 다른 pod가 같은 이벤트를 받아 처리해도 업무는 한 번만 반영된다")
+    @DisplayName("설계 4.11 한 pod가 거절을 기록하기 전에 다른 pod가 같은 이벤트를 받아 처리해도 업무는 한 번만 반영된다")
     void appliesOnceWhenRejectedElsewhere() {
         EventEnvelope event = probed("001");
         AtomicInteger calls = new AtomicInteger();
-        AtomicReference<CompletableFuture<Void>> otherPod = new AtomicReference<>();
         handler.work = probe -> {
             if (calls.incrementAndGet() == 1) {
-                otherPod.set(CompletableFuture.runAsync(() -> handler.handle(event)));
-                await().atMost(Duration.ofSeconds(10)).until(() -> waitingForLock() == 1);
+                afterRollback(() -> handler.handle(event));
                 throw new BusinessException(EventTestApplication.REJECTED);
             }
         };
 
         handler.handle(event);
-        assertThat(otherPod.get()).succeedsWithin(Duration.ofSeconds(10));
 
-        // 거절한 쪽의 변경은 되돌려지고, 기다리던 쪽이 다시 판정한 것만 남는다
+        // 거절한 쪽의 변경은 되돌려지고, 다른 pod가 다시 판정한 것만 남는다
         assertThat(calls).hasValue(2);
         assertThat(count("probe")).isEqualTo(1);
         assertThat(count("processed_event")).isEqualTo(1);
@@ -159,12 +156,15 @@ class EventProcessorTest {
         assertThat(calls).hasValue(2);
     }
 
-    /** 같은 이벤트의 기록이 끝나기를 기다리는 접속 수 */
-    private int waitingForLock() {
-        return jdbc.sql("""
-                        SELECT count(*) FROM pg_stat_activity
-                        WHERE usename = current_user AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO processed_event%'
-                        """).query(Integer.class).single();
+    /** 지금 트랜잭션을 되돌린 바로 뒤, 거절을 기록하기 전에 다른 pod가 하는 일을 끼워 넣는다. */
+    private static void afterRollback(Runnable otherPod) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                // 다른 pod처럼 다른 접속을 쓰도록 스레드를 나눈다
+                CompletableFuture.runAsync(otherPod).join();
+            }
+        });
     }
 
     record Fee(int amount) {}

@@ -257,6 +257,10 @@ class OutboxTest {
         assertThatIllegalStateException()
                 .isThrownBy(() -> resend("--event-id=" + failed, "--event-id=" + alreadySent))
                 .withMessageContaining(failed.toString());
+        // 하나라도 다시 보낼 수 없으면 함께 고른 이벤트도 그대로 둔다
+        assertThat(statuses()).containsExactly("PENDING", "FAILED", "SENT");
+
+        resend("--event-id=" + alreadySent);
         assertThat(statuses()).containsExactly("PENDING", "FAILED", "PENDING");
 
         resend("--all-failed");
