@@ -81,6 +81,7 @@ erDiagram
         varchar source PK
     }
     server_key {
+        varchar tenant_id PK
         varchar key_use PK
         varchar key_id PK
     }
@@ -111,7 +112,7 @@ erDiagram
 | `virtual_device` | 자전거 한 대의 단말을 대신하는 기록. 단말 단위 처리의 잠금 대상 | 가상 단말(키, 식별번호, 잠금 상태, 부팅, 사건 순번) | `central_simulator` | 적재한 단말 키 수. 가상 도시 데이터셋의 자전거 수와 예비 단말 수의 합 |
 | `virtual_location` | 가상 단말이 지금 있는 곳과 최근 인식 비콘 | 가상 위치 | `central_simulator` | 가상 단말 수와 같음 |
 | `device_session` | 가상 단말이 지금 들고 있는 대여 세션 | 가상 단말의 세션(대여 번호, 세션 키, 세션 유효 시간, 받은 시각) | `central_simulator` | 대여 중·임시잠금인 자전거 수. 세션을 버리면 행을 지움 |
-| `unlock_attempt` | 대여 요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과 | 가상 단말의 요청별 단말 난수, 해제 실행 기록, 요청별 해제 결과 | `central_simulator` | 허가 토큰을 받은 요청 수. 하루(안) 지난 행은 지움 |
+| `unlock_attempt` | 대여 요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과 | 가상 단말의 요청별 단말 난수와 단말 임시 키, 해제 실행 기록, 요청별 해제 결과 | `central_simulator` | 허가 토큰을 받은 요청 수. 하루(안) 지난 행은 지움 |
 | `session_request` | 세션 키 요청에서 실행한 요청 증명과 그때 돌려준 증거 | 가상 단말의 세션 키 요청 기록(요청 난수, 요청 종류, 돌려준 증거) | `central_simulator` | 세션 키로 한 임시잠금 해제·세션 종료 수. 하루(안) 지난 행은 지움 |
 | `pending_event` | rental의 확인 순번을 아직 받지 못한 사건 기록 | 미전송 사건 | `central_simulator` | 단말마다 보통 0~2건. LTE 끊김 재현 중에는 그동안의 사건 수만큼 |
 | `lock_result` | 가상 단말의 마지막 잠금 결과 | 가상 단말의 마지막 잠금 결과, 마지막 잠금에 한정한 검증 자료 | `central_simulator` | 한 번이라도 잠근 가상 단말 수. 다시 잠그면 덮어씀 |
@@ -120,7 +121,7 @@ erDiagram
 | `station_copy` | station이 보낸 대여소 사본 | 대여소 사본 | `central_simulator` | 지자체들의 등록 대여소 수 |
 | `virtual_beacon` | 대여소에 설치된 비콘 하나를 대신하는 기록 | 가상 비콘 | `central_simulator` | 지자체들의 설치 비콘 수와 철거된 비콘 수 |
 | `copy_sync` | 지자체별 사본 대조의 다음 실행 시각과 결과 | 사본 대조(0.5 기준값) | `central_simulator` | 지자체 수 × 2 |
-| `server_key` | 모든 가상 단말이 쓰는 rental 서버의 공개키 | 단말 공통 설정 | `central_simulator` | 서명 공개키 1~2건(교체 중 2건)과 봉인 공개키 1건 |
+| `server_key` | 지자체마다 그 지자체의 가상 단말이 쓰는 지역 rental의 공개키 | 단말 공통 설정 | `central_simulator` | 지자체마다 서명 공개키 1~2건(교체 중 2건)과 봉인 공개키 1건 |
 | `anomaly_setting` | 가상 단말·가상 비콘·결제 시뮬레이터에 켜 둔 이상 상황 | 이상 재현 설정 | `central_simulator` | 켜 둔 재현 수. 끄면 행을 지움 |
 | `mock_payment` | 결제 시뮬레이터가 받은 승인 요청과 결과 | 모의 거래(승인) | `central_simulator` | payment가 승인을 요청한 결제 수. 도달 실패 카드와 전체 응답 없음 재현 중의 요청은 빠짐 |
 | `mock_cancel` | 결제 시뮬레이터가 받은 취소 요청과 결과 | 모의 거래(취소) | `central_simulator` | payment가 취소를 요청한 환불 수. 전체 응답 없음 재현 중의 요청은 빠짐 |
@@ -182,7 +183,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | `public_key` | bytea | N | 없음 | 단말 공개키(Ed25519, 32바이트). rental이 사건을 구별하는 값 | F-SIM-01·05·07~11 |
 | `key_fingerprint` | varchar(64) | N | 없음 | 공개키의 SHA-256 소문자 16진수. 콘솔에 보이는 지문이고 자전거 사본과 잇는 값(Bike ERD `device_binding.key_fingerprint`와 같은 계산) | F-SIM-01·05·11 |
 | `private_key_enc` | bytea | N | 없음 | 암호화한 단말 개인키. 평문은 저장하지 않고 어떤 API도 돌려주지 않음(R-SIM-02) | F-SIM-01·07~10 |
-| `enc_key_id` | varchar(20) | N | 없음 | 개인키와 세션 키를 암호화한 배포 비밀값의 이름(안). 비밀값을 바꿀 때 어느 값으로 풀지 가림 | F-SIM-01 |
+| `enc_key_id` | varchar(20) | N | 없음 | 개인키, 단말 임시 개인키, 세션 키를 암호화한 배포 비밀값의 이름(안). 비밀값을 바꿀 때 어느 값으로 풀지 가림 | F-SIM-01 |
 | `bike_no` | varchar(10) | Y | 없음 | 연결된 자전거 식별번호(`001-000123`). NULL이면 연결 대기 | F-SIM-01~11 |
 | `tenant_id` | varchar(3) | Y | 없음 | 연결된 자전거의 지자체 번호. 식별번호와 함께 넣고 함께 뗌 | F-SIM-02·05·10·11 |
 | `linked_at` | timestamptz | Y | 없음 | 식별번호를 연결한 시각 | F-SIM-01·11 |
@@ -220,7 +221,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 **식별번호 연결과 해제(F-SIM-11, D-SIM-19).** 연결은 `UPDATE … SET bike_no = ?, tenant_id = ?, linked_at = now(), next_report_at = ? WHERE device_id = ? AND bike_no IS NULL`입니다. 해제는 식별번호·지자체 번호·연결 시각·두 '다음 시각'을 비우고, 같은 트랜잭션에서 `virtual_location`을 창고로 되돌리고 `device_session`, `unlock_attempt`, `session_request`를 지웁니다(안). 남은 `pending_event`는 지우지 않고 콘솔에 보입니다(F-SIM-11 E3). 단말 교체는 이전 단말 해제와 새 단말 연결을 한 트랜잭션에서 하고, `uq_vdev_bike`가 순서가 바뀐 처리를 막습니다. 현재 공개키가 비어 온 자전거는 해제만 합니다.
 
-개인키와 세션 키는 배포 비밀값으로 암호화합니다(D-SIM-16). 비밀값 자체는 테이블에 두지 않습니다.
+개인키, 단말 임시 개인키, 세션 키는 배포 비밀값으로 암호화합니다(D-SIM-16·30). 비밀값 자체는 테이블에 두지 않습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -321,8 +322,9 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | `device_id` | varchar(40) | N | 없음 | 가상 단말 번호 | F-SIM-07·08·10 |
 | `request_id` | varchar(40) | N | 없음 | 요청 번호. 허가 토큰에 담겨 옴(rental의 대여 요청 번호) | F-SIM-07·08·10 |
 | `purpose` | varchar(16) | N | 없음 | 허가 토큰의 용도. 상태 확인 용도는 난수를 내지 않아 행을 만들지 않음 | F-SIM-07·08 |
-| `issue_no` | varchar(40) | N | 없음 | 허가 토큰의 발급 번호. 단말 응답에 그대로 담음 | F-SIM-07 |
+| `issue_no` | integer | N | 없음 | 허가 토큰의 발급 번호. 단말 응답에 그대로 담음 | F-SIM-07 |
 | `nonce` | bytea | Y | 없음 | 단말 난수. 해제를 실행하거나 재부팅으로 버리면 NULL | F-SIM-07·08 |
+| `ephemeral_private_key_enc` | bytea | Y | 없음 | 암호화한 단말 임시 개인키. 난수와 함께 만들고 함께 버림 | F-SIM-07·08 |
 | `nonce_issued_at` | timestamptz | N | 없음 | 난수를 낸 시각 | F-SIM-07·08 |
 | `nonce_expires_at` | timestamptz | N | 없음 | 난수 유효시간 끝(낸 시각 + 10초) | F-SIM-08 |
 | `boot_no` | bigint | N | 없음 | 난수를 낸 때의 부팅 번호 | F-SIM-07·08 |
@@ -341,12 +343,16 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | FK | `fk_unlock_attempt_virtual_device` | `device_id → virtual_device(device_id)` | 난수를 낸 단말 | F-SIM-07 |
 | CHECK | `ck_unlock_status` | `status IN ('ISSUED','EXECUTED','DISCARDED') AND purpose IN ('RENT','TEMP_UNLOCK')` | 허용된 상태와 용도만 저장 | F-SIM-07·08 |
 | CHECK | `ck_unlock_nonce` | `(status = 'ISSUED') = (nonce IS NOT NULL) AND nonce_expires_at > nonce_issued_at AND (nonce IS NULL OR octet_length(nonce) BETWEEN 16 AND 64)` | 쓸 수 있는 난수는 발급 상태에만 있음. 실행하거나 버린 난수는 남기지 않음 | F-SIM-08 7단계, F-SIM-04 A1 |
+| CHECK | `ck_unlock_ephemeral` | `(nonce IS NULL) = (ephemeral_private_key_enc IS NULL) AND (ephemeral_private_key_enc IS NULL OR octet_length(ephemeral_private_key_enc) > 32)` | 임시 개인키는 난수와 함께 있고 함께 지워짐. 평문 개인키(32바이트)가 그대로 들어가지 않음 | D-SIM-30 |
+| CHECK | `ck_unlock_issue_no` | `issue_no > 0` | 발급 번호는 양수(Rent ERD `permit_token`과 같음) | F-SIM-07 |
 | CHECK | `ck_unlock_exec` | `(status = 'EXECUTED') = (executed_at IS NOT NULL) AND (status = 'EXECUTED') = (rental_id IS NOT NULL) AND (status = 'EXECUTED') = (exec_event_seq IS NOT NULL)` | 해제를 실행한 행에만 실행 시각·대여 번호·사건 순번이 있음 | F-SIM-08 5단계 |
 | CHECK | `ck_unlock_result` | `(result IS NULL AND result_event_seq IS NULL) OR (result IS NOT NULL AND result_event_seq IS NOT NULL AND status = 'EXECUTED' AND result IN ('OPEN_CONFIRMED','SENSOR_ERROR'))` | 결과는 실행한 행에만 있고 두 값 중 하나 | F-SIM-08 6단계·E5 |
 | INDEX | `ix_unlock_recent` | `(device_id, executed_at DESC) WHERE status = 'EXECUTED'` | 단말 응답과 상태 보고에 담을 최근 해제 실행 기록 | D-SIM-17 |
 | INDEX | `ix_unlock_purge` | `(nonce_issued_at)` | 하루 지난 행 지우기(6장) | F-SIM-11 5단계 |
 
-**허가값은 한 번만 실행.** `UPDATE … SET status = 'EXECUTED', nonce = NULL, … WHERE device_id = ? AND request_id = ? AND status = 'ISSUED' AND nonce = ? AND nonce_expires_at > now()`가 1행일 때만 잠금을 열고 사건 두 건과 세션을 저장합니다. 같은 허가값이 두 pod에 동시에 와도 한쪽은 0행입니다.
+**세션 키를 먼저 풂(D-SIM-30).** 행을 읽어 난수가 같고 만료 전이면 임시 개인키로 세션 키를 먼저 풉니다. 풀지 못하면 아무것도 바꾸지 않고 거절합니다(F-SIM-08 E7). 만료된 행의 임시 개인키로는 풀지 않습니다.
+
+**허가값은 한 번만 실행.** `UPDATE … SET status = 'EXECUTED', nonce = NULL, ephemeral_private_key_enc = NULL, … WHERE device_id = ? AND request_id = ? AND status = 'ISSUED' AND nonce = ? AND nonce_expires_at > now()`가 1행일 때만 잠금을 열고 사건 두 건과 세션을 저장합니다. 같은 허가값이 두 pod에 동시에 와도 한쪽은 0행입니다.
 
 **0행일 때(F-SIM-08 E2).** 행을 다시 읽어 `ISSUED`이고 난수가 허가값의 것과 같으면 10초가 지난 것이므로 그 난수에 묶인 미실행 증명을 서명해 돌려줍니다. 행이 없거나 `DISCARDED`이거나 난수가 다르면 증명 없이 거절합니다. 미실행 증명의 `permitRef`에는 받은 허가값의 서명(`permit.signature`의 Base64 문자열)을 그대로 담으므로 따로 저장하는 값이 없습니다(D-SIM-28). `EXECUTED`면 이미 실행한 것이므로 증명을 만들지 않고, 결과는 단말 응답과 상태 보고의 최근 해제 실행 기록으로 전달됩니다.
 
@@ -355,8 +361,8 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `status` | ISSUED | 단말 난수를 냄. 10초가 지나도 이 값으로 두고 시각으로 만료를 가림 | F-SIM-07 |
-| `status` | EXECUTED | 해제 실행. 난수는 버림 | F-SIM-08 |
-| `status` | DISCARDED | 재부팅 재현으로 난수를 버림. 미실행 증명을 만들 수 없음 | F-SIM-04 A1, F-SIM-08 E2 |
+| `status` | EXECUTED | 해제 실행. 난수와 임시 개인키는 버림 | F-SIM-08 |
+| `status` | DISCARDED | 재부팅 재현으로 난수와 임시 개인키를 버림. 미실행 증명을 만들 수 없음 | F-SIM-04 A1, F-SIM-08 E2 |
 | `purpose` | RENT | 대여 요청 | Rent 부록 B.1 |
 | `purpose` | TEMP_UNLOCK | 임시잠금 해제(예비 경로) | Rent F-RNT-04 A1 |
 | `result` | OPEN_CONFIRMED | 열림 확인 | F-SIM-08 6단계 |
@@ -599,6 +605,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
+| `tenant_id` | varchar(3) | N | 없음 | 이 키를 쓰는 지역 rental의 지자체 번호 | F-SIM-01·05·07~09 |
 | `key_use` | varchar(10) | N | 없음 | 키의 쓰임 | F-SIM-01·07~09 |
 | `key_id` | varchar(40) | N | 없음 | 서버 키 ID. 허가 토큰과 허가값에 담겨 옴. 봉인 공개키는 `SEAL`로 고정 | F-SIM-01·07·08 |
 | `public_key` | bytea | N | 없음 | 공개키 32바이트(서명은 Ed25519, 봉인은 X25519) | F-SIM-01·07~09 |
@@ -608,10 +615,11 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
-| PK | `pk_server_key` | `key_use, key_id` | 키 ID마다 한 행. 봉인 공개키는 한 행뿐 | F-SIM-01 A1 |
-| CHECK | `ck_skey_use` | `key_use IN ('SIGN','SEAL') AND (key_use = 'SIGN' OR key_id = 'SEAL') AND octet_length(public_key) = 32` | 쓰임 두 가지. 봉인 공개키는 하나만 둠 | F-SIM-01 A1, D-BIK-23 |
+| PK | `pk_server_key` | `tenant_id, key_use, key_id` | 지자체의 키 ID마다 한 행. 봉인 공개키는 지자체마다 한 행뿐 | F-SIM-01 A1, D-SIM-29 |
+| CHECK | `ck_skey_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
+| CHECK | `ck_skey_use` | `key_use IN ('SIGN','SEAL') AND (key_use = 'SIGN' OR key_id = 'SEAL') AND octet_length(public_key) = 32` | 쓰임 두 가지. 봉인 공개키는 지자체마다 하나만 둠 | F-SIM-01 A1, D-BIK-23 |
 
-단말 공통 설정 입력은 전체 교체입니다(D-SIM-24). 한 트랜잭션에서 `LOCK TABLE server_key IN SHARE ROW EXCLUSIVE MODE`로 겹친 입력을 줄 세운 뒤, 넣은 목록에 없는 `SIGN` 행을 지우고 목록의 키는 `ON CONFLICT (key_use, key_id) DO UPDATE`로 넣거나 값을 바꿉니다. 봉인 공개키는 같은 방식으로 덮어씁니다. 옛 서명 공개키는 새 목록에 넣지 않으면 빠지므로 빼는 기능을 따로 두지 않습니다. 모르는 키 ID의 허가 토큰은 '응답 없음'입니다(F-SIM-07 E1). 잠금은 ROOT의 입력 한 건 동안만 잡는 트랜잭션 잠금이고 스케줄 실행 잠금이 아닙니다.
+단말 공통 설정 입력은 지자체 하나의 전체 교체입니다(D-SIM-24·29). 한 트랜잭션에서 `LOCK TABLE server_key IN SHARE ROW EXCLUSIVE MODE`로 겹친 입력을 줄 세운 뒤, 그 지자체의 행 가운데 넣은 목록에 없는 `SIGN` 행을 지우고 목록의 키는 `ON CONFLICT (tenant_id, key_use, key_id) DO UPDATE`로 넣거나 값을 바꿉니다. 봉인 공개키는 같은 방식으로 덮어씁니다. 옛 서명 공개키는 새 목록에 넣지 않으면 빠지므로 빼는 기능을 따로 두지 않습니다. 가상 단말은 `virtual_device.tenant_id`와 토큰의 키 ID로 행을 찾고, 없으면 '응답 없음'입니다(F-SIM-07 E1). 잠금은 ROOT의 입력 한 건 동안만 잡는 트랜잭션 잠금이고 스케줄 실행 잠금이 아닙니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -738,7 +746,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | `operator_id` | varchar(40) | N | 없음 | 조작한 ROOT의 계정 번호. Gateway가 넘긴 값 | F-SIM-01~05 |
 | `action_type` | varchar(20) | N | 없음 | 조작 종류 | F-SIM-01~05 |
 | `target_type` | varchar(10) | N | 없음 | 대상 종류 | F-SIM-01~05 |
-| `target_id` | varchar(40) | Y | 없음 | 가상 단말 번호, 고정 비콘 식별번호, 지자체 번호. 파일 적재·공통 설정·결제 시뮬레이터는 NULL | F-SIM-01~05 |
+| `target_id` | varchar(40) | Y | 없음 | 가상 단말 번호, 고정 비콘 식별번호, 지자체 번호. 파일 적재·결제 시뮬레이터는 NULL | F-SIM-01~05 |
 | `bike_no` | varchar(10) | Y | 없음 | 조작 당시 그 가상 단말에 연결돼 있던 자전거 식별번호 | F-SIM-02~05 |
 | `detail` | jsonb | Y | 없음 | 조작 내용과 결과(놓을 곳, 도착 위치, 재현 종류, 적재·연결·실패 수 등). 개인키와 세션 키는 넣지 않음 | F-SIM-01~05 |
 | `acted_at` | timestamptz | N | now() | 조작 시각 | F-SIM-01~05 |
@@ -762,7 +770,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | `action_type` | ANOMALY_ON / ANOMALY_OFF | 이상 재현 켬 / 끔 | F-SIM-04 |
 | `action_type` | FORCE_OPEN / REBOOT | 무단 열림 / 재부팅(한 번 일어나는 재현) | F-SIM-04 A1 |
 | `target_type` | DEVICE / BEACON / PG | 가상 단말 / 가상 비콘 / 결제 시뮬레이터 | R-SIM-06 |
-| `target_type` | TENANT / NONE | 지자체(일괄 놓기) / 대상 없음(파일 적재, 공통 설정) | F-SIM-01·02 |
+| `target_type` | TENANT / NONE | 지자체(일괄 놓기, 공통 설정) / 대상 없음(파일 적재) | F-SIM-01·02 |
 
 ## 4. 다른 서비스의 사본
 
@@ -770,7 +778,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 |---|---|---|---|---|
 | `bike_copy` | 지역 bike · 자전거 식별번호 | EV-BIK-01 자전거 자산 변경(보통 토픽과 대량 토픽). 식별번호, 소속, '현재' 공개키, 자전거 버전만 씀 | `bike_version`. 자전거마다 더 큰 값만 반영 | F-SIM-11 자산 사본 반영 5단계. 하루 한 번 Bike F-BIK-08 사본 대조용 조회 |
 | `station_copy`, `virtual_beacon` | 지역 station · 대여소 번호, 고정 비콘 식별번호 | EV-STN-01 대여소 변경(보통 토픽과 대량 토픽). 소속, 좌표, 운영 상태, 거치대 수, 현재 설치된 비콘 목록, 대여소 버전을 씀. 자치구·행정동 코드는 쓰지 않음 | `station_version`. 대여소마다 더 큰 값만 반영하고 비콘 목록도 그 버전으로 통째로 바꿈 | F-SIM-11 자산 사본 반영 5단계. 하루 한 번 Station F-STN-11 사본 대조용 조회 |
-| `server_key` | 지역 rental · 서버 키 ID | 이벤트 없음. ROOT가 F-SIM-01 단말 키 적재 A1로 넣음(실물 단말의 공장 설정에 해당, Bike D-BIK-23) | 없음. 키 ID마다 마지막에 넣은 값 | 없음 |
+| `server_key` | 지역 rental · 지자체 번호와 서버 키 ID | 이벤트 없음. ROOT가 F-SIM-01 단말 키 적재 A1로 넣음(실물 단말의 공장 설정에 해당, Bike D-BIK-23) | 없음. 지자체의 키 ID마다 마지막에 넣은 값 | 없음 |
 
 `copy_sync`는 사본이 아니라 사본 대조의 진행 기록입니다. simulator는 중앙 서비스라 지자체마다 그 지역의 bike·station을 부릅니다.
 
@@ -802,9 +810,9 @@ simulator에는 회원의 개인정보가 없습니다. 계정 번호는 ROOT의
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
 | `virtual_device`, `virtual_location` | 계속 둠 | 지우는 기능이 없음. 지자체가 철거돼도 가상 단말은 연결 대기로 남음 | D-SIM-16, D-SIM-19 |
-| `server_key` | 다음 단말 공통 설정 입력까지 | 전체 교체라 새 목록에 없는 서명 공개키는 그때 지움 | D-SIM-24 |
+| `server_key` | 다음 단말 공통 설정 입력까지 | 지자체 단위 전체 교체라 새 목록에 없는 서명 공개키는 그때 지움 | D-SIM-24·29 |
 | `device_session` | 세션을 버릴 때까지 | 잠금·세션 종료·세션 교체·식별번호 해제 때 지움 | D-SIM-18 |
-| `unlock_attempt` | 난수를 낸 시각부터 하루(안) | 하루 한 번 `ix_unlock_purge`로 지움. 상태 보고의 '최근 해제 실행 기록'은 그 안의 것만 담음 | D-SIM-17 |
+| `unlock_attempt` | 난수를 낸 시각부터 하루(안) | 하루 한 번 `ix_unlock_purge`로 지움. 만료된 난수와 임시 개인키도 이때 함께 지움. 상태 보고의 '최근 해제 실행 기록'은 그 안의 것만 담음 | D-SIM-17·30 |
 | `session_request` | 실행한 시각부터 하루(안) | 하루 한 번 `ix_sreq_purge`로 지움. 식별번호를 뗄 때도 지움(안). 그 뒤에 같은 요청 증명이 다시 오면 세션이 없어 실행되지 않음 | D-SIM-27 |
 | `pending_event` | 확인 순번을 받을 때까지 | 확인 순번까지 지움. 식별번호를 뗀 단말에 남은 것은 콘솔에 보이며 지우지 않음 | S1, F-SIM-11 E3 |
 | `lock_result`, `lock_gps_point` | 다음 잠금까지 | 다음 잠금 결과로 덮어씀. 식별번호를 뗄 때 지움(안) | D-SIM-12, D-SIM-15 |
@@ -817,11 +825,8 @@ simulator에는 회원의 개인정보가 없습니다. 계정 번호는 ROOT의
 
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| 지역 rental마다 서버 서명·봉인 공개키가 다른지. 지금은 '모든 가상 단말이 쓰는' 한 벌로 둠. 지역마다 다르면 `server_key`에 `tenant_id`를 더하고 PK에 넣어야 함 | `server_key`, F-SIM-01 A1 | 규성(rental ERD) | rental ERD 작성 때 |
-| 허가 토큰의 발급 번호 형식과 길이. 40자 문자열로 잡음 | `unlock_attempt.issue_no` | 규성(rental ERD) | rental ERD 작성 때 |
-| 단말 보고 서명 항목의 이름과 인코딩(기능명세서 5.2). `signed_body`는 원문 바이트로 두어 형식이 정해져도 테이블은 바뀌지 않음. 요청 증명 계산과 미실행 증명의 허가값 연결은 정함(D-SIM-27·28) | `pending_event`, `lock_result`, `unlock_attempt` | 환우(bike), 규성(rental) | API 명세서 작성 때 |
 | 단말 키 파일의 형식(기능명세서 5.2). 파일은 저장하지 않아 테이블에는 영향 없음 | F-SIM-01 요청 | 데이터셋을 만드는 쪽 | API 명세서 작성 때 |
 | 같은 공개키를 가리키는 자전거가 둘일 때(지자체 간 중복). 식별번호가 작은 쪽만 연결하는 것으로 잡음. bike는 지자체 안에서만 중복을 막음 | `bike_copy`, `virtual_device` | 환우(bike) | 여러 지자체에 단말을 배정하기 전 |
 | 식별번호를 뗄 때 세션·해제 기록·잠금 결과를 지우는 것(안)과, 10분 안에 위치가 바뀐 경우 상태 보고에 바뀐 뒤 좌표만 담는 것(안) | `device_session`, `unlock_attempt`, `session_request`, `lock_result`, F-SIM-10 | 규성 | 구현 전 |
-| 암호화 방식과 `enc_key_id`의 값, 배포 비밀값을 바꾸는 절차 | `virtual_device.private_key_enc`, `device_session.session_key_enc`, `lock_result.verify_key_enc` | 규성, 인프라팀 | 구현 전 |
+| 암호화 방식과 `enc_key_id`의 값, 배포 비밀값을 바꾸는 절차 | `virtual_device.private_key_enc`, `unlock_attempt.ephemeral_private_key_enc`, `device_session.session_key_enc`, `lock_result.verify_key_enc` | 규성, 인프라팀 | 구현 전 |
 | 보존 기간(하루, 90일, 1년)과 예상 건수의 실제 숫자 | 6장, 2장 | 규성, 기획·운영 | 가상 도시 데이터셋의 크기가 정해질 때 |

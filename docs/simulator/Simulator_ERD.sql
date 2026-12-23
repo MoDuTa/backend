@@ -43,7 +43,7 @@ COMMENT ON COLUMN virtual_device.device_id IS '가상 단말 번호. simulator�
 COMMENT ON COLUMN virtual_device.public_key IS '단말 공개키(Ed25519, 32바이트). rental이 사건을 구별하는 값 [F-SIM-01·05·07~11]';
 COMMENT ON COLUMN virtual_device.key_fingerprint IS '공개키의 SHA-256 소문자 16진수. 콘솔에 보이는 지문이고 자전거 사본과 잇는 값(Bike ERD device_binding.key_fingerprint와 같은 계산) [F-SIM-01·05·11]';
 COMMENT ON COLUMN virtual_device.private_key_enc IS '암호화한 단말 개인키. 평문은 저장하지 않고 어떤 API도 돌려주지 않음(R-SIM-02) [F-SIM-01·07~10]';
-COMMENT ON COLUMN virtual_device.enc_key_id IS '개인키와 세션 키를 암호화한 배포 비밀값의 이름(안). 비밀값을 바꿀 때 어느 값으로 풀지 가림 [F-SIM-01]';
+COMMENT ON COLUMN virtual_device.enc_key_id IS '개인키, 단말 임시 개인키, 세션 키를 암호화한 배포 비밀값의 이름(안). 비밀값을 바꿀 때 어느 값으로 풀지 가림 [F-SIM-01]';
 COMMENT ON COLUMN virtual_device.bike_no IS '연결된 자전거 식별번호(001-000123). NULL이면 연결 대기 [F-SIM-01~11]';
 COMMENT ON COLUMN virtual_device.tenant_id IS '연결된 자전거의 지자체 번호. 식별번호와 함께 넣고 함께 뗌 [F-SIM-02·05·10·11]';
 COMMENT ON COLUMN virtual_device.linked_at IS '식별번호를 연결한 시각 [F-SIM-01·11]';
@@ -137,8 +137,9 @@ CREATE TABLE unlock_attempt (
     device_id                           varchar(40) NOT NULL,
     request_id                          varchar(40) NOT NULL,
     purpose                             varchar(16) NOT NULL,
-    issue_no                            varchar(40) NOT NULL,
+    issue_no                            integer NOT NULL,
     nonce                               bytea,
+    ephemeral_private_key_enc           bytea,
     nonce_issued_at                     timestamptz NOT NULL,
     nonce_expires_at                    timestamptz NOT NULL,
     boot_no                             bigint NOT NULL,
@@ -158,6 +159,7 @@ COMMENT ON COLUMN unlock_attempt.request_id IS '요청 번호. 허가 토큰에 
 COMMENT ON COLUMN unlock_attempt.purpose IS '허가 토큰의 용도. 상태 확인 용도는 난수를 내지 않아 행을 만들지 않음 [F-SIM-07·08]';
 COMMENT ON COLUMN unlock_attempt.issue_no IS '허가 토큰의 발급 번호. 단말 응답에 그대로 담음 [F-SIM-07]';
 COMMENT ON COLUMN unlock_attempt.nonce IS '단말 난수. 해제를 실행하거나 재부팅으로 버리면 NULL [F-SIM-07·08]';
+COMMENT ON COLUMN unlock_attempt.ephemeral_private_key_enc IS '암호화한 단말 임시 개인키. 난수와 함께 만들고 함께 버림 [F-SIM-07·08]';
 COMMENT ON COLUMN unlock_attempt.nonce_issued_at IS '난수를 낸 시각 [F-SIM-07·08]';
 COMMENT ON COLUMN unlock_attempt.nonce_expires_at IS '난수 유효시간 끝(낸 시각 + 10초) [F-SIM-08]';
 COMMENT ON COLUMN unlock_attempt.boot_no IS '난수를 낸 때의 부팅 번호 [F-SIM-07·08]';
@@ -364,17 +366,19 @@ COMMENT ON COLUMN copy_sync.fail_count IS '이어진 무응답 횟수. 대조를
 COMMENT ON COLUMN copy_sync.created_at IS '생성 시각';
 COMMENT ON COLUMN copy_sync.updated_at IS '최종 변경 시각';
 
--- 3.13  모든 가상 단말이 쓰는 rental 서버의 공개키
+-- 3.13  지자체마다 그 지자체의 가상 단말이 쓰는 지역 rental의 공개키
 CREATE TABLE server_key (
+    tenant_id                           varchar(3) NOT NULL,
     key_use                             varchar(10) NOT NULL,
     key_id                              varchar(40) NOT NULL,
     public_key                          bytea NOT NULL,
     registered_by                       varchar(40) NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT pk_server_key PRIMARY KEY (key_use, key_id)
+    CONSTRAINT pk_server_key PRIMARY KEY (tenant_id, key_use, key_id)
 );
-COMMENT ON TABLE server_key IS '모든 가상 단말이 쓰는 rental 서버의 공개키';
+COMMENT ON TABLE server_key IS '지자체마다 그 지자체의 가상 단말이 쓰는 지역 rental의 공개키';
+COMMENT ON COLUMN server_key.tenant_id IS '이 키를 쓰는 지역 rental의 지자체 번호 [F-SIM-01·05·07~09]';
 COMMENT ON COLUMN server_key.key_use IS '키의 쓰임 [F-SIM-01·07~09]';
 COMMENT ON COLUMN server_key.key_id IS '서버 키 ID. 허가 토큰과 허가값에 담겨 옴. 봉인 공개키는 SEAL로 고정 [F-SIM-01·07·08]';
 COMMENT ON COLUMN server_key.public_key IS '공개키 32바이트(서명은 Ed25519, 봉인은 X25519) [F-SIM-01·07~09]';
@@ -471,7 +475,7 @@ COMMENT ON COLUMN console_action.action_id IS '기록 순번. 밖에 내보내�
 COMMENT ON COLUMN console_action.operator_id IS '조작한 ROOT의 계정 번호. Gateway가 넘긴 값 [F-SIM-01~05]';
 COMMENT ON COLUMN console_action.action_type IS '조작 종류 [F-SIM-01~05]';
 COMMENT ON COLUMN console_action.target_type IS '대상 종류 [F-SIM-01~05]';
-COMMENT ON COLUMN console_action.target_id IS '가상 단말 번호, 고정 비콘 식별번호, 지자체 번호. 파일 적재·공통 설정·결제 시뮬레이터는 NULL [F-SIM-01~05]';
+COMMENT ON COLUMN console_action.target_id IS '가상 단말 번호, 고정 비콘 식별번호, 지자체 번호. 파일 적재·결제 시뮬레이터는 NULL [F-SIM-01~05]';
 COMMENT ON COLUMN console_action.bike_no IS '조작 당시 그 가상 단말에 연결돼 있던 자전거 식별번호 [F-SIM-02~05]';
 COMMENT ON COLUMN console_action.detail IS '조작 내용과 결과(놓을 곳, 도착 위치, 재현 종류, 적재·연결·실패 수 등). 개인키와 세션 키는 넣지 않음 [F-SIM-01~05]';
 COMMENT ON COLUMN console_action.acted_at IS '조작 시각 [F-SIM-01~05]';
@@ -547,6 +551,14 @@ ALTER TABLE unlock_attempt
     ADD CONSTRAINT ck_unlock_nonce CHECK (
         (status = 'ISSUED') = (nonce IS NOT NULL) AND nonce_expires_at > nonce_issued_at AND (nonce IS NULL OR octet_length(nonce) BETWEEN 16 AND 64)
     );  -- 쓸 수 있는 난수는 발급 상태에만 있음. 실행하거나 버린 난수는 남기지 않음
+ALTER TABLE unlock_attempt
+    ADD CONSTRAINT ck_unlock_ephemeral CHECK (
+        (nonce IS NULL) = (ephemeral_private_key_enc IS NULL) AND (ephemeral_private_key_enc IS NULL OR octet_length(ephemeral_private_key_enc) > 32)
+    );  -- D-SIM-30 임시 개인키는 난수와 함께 있고 함께 지워짐. 평문 개인키는 저장하지 않음
+ALTER TABLE unlock_attempt
+    ADD CONSTRAINT ck_unlock_issue_no CHECK (
+        issue_no > 0
+    );  -- 발급 번호는 양수
 ALTER TABLE unlock_attempt
     ADD CONSTRAINT ck_unlock_exec CHECK (
         (status = 'EXECUTED') = (executed_at IS NOT NULL) AND (status = 'EXECUTED') = (rental_id IS NOT NULL) AND (status = 'EXECUTED') = (exec_event_seq IS NOT NULL)
@@ -638,9 +650,13 @@ ALTER TABLE copy_sync
 
 -- server_key
 ALTER TABLE server_key
+    ADD CONSTRAINT ck_skey_tenant CHECK (
+        tenant_id ~ '^[0-9]{3}$'
+    );  -- 지자체 번호 형식
+ALTER TABLE server_key
     ADD CONSTRAINT ck_skey_use CHECK (
         key_use IN ('SIGN','SEAL') AND (key_use = 'SIGN' OR key_id = 'SEAL') AND octet_length(public_key) = 32
-    );  -- 쓰임 두 가지. 봉인 공개키는 하나만 둠
+    );  -- 쓰임 두 가지. 봉인 공개키는 지자체마다 하나만 둠
 
 -- anomaly_setting
 ALTER TABLE anomaly_setting

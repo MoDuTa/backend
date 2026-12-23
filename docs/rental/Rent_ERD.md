@@ -280,7 +280,8 @@ erDiagram
 | 대여 시도권의 '만료' 상태 | `rent_ticket.issued_at`으로 계산 | 60초마다 상태를 바꾸는 작업을 두지 않음 |
 | 상태 보고 원문 | 저장하지 않음 | 마지막 위치와 수신 시각만 `bike_last_seen`에 둠(D-RNT-110) |
 | 사전 조회 횟수 제한 | Gateway의 요청 한도 | rental은 Redis를 쓰지 않음(부록 B.3) |
-| 서버 서명 키, 서버 개인키, 세션 키 암호화 키 | 키 관리 저장소 | 테이블에는 암호문(`session_key_enc`)과 키 ID만 둠 |
+| 서버 서명 개인키, 봉인 개인키, 세션 키 암호화 키 | 배포 비밀값(Vault). 지자체마다 따로 둠(D-RNT-172) | 테이블에는 암호문(`session_key_enc`)과 키 ID만 둠. 같은 요청으로 다시 승인하면 `session_key_enc`를 풀어 같은 세션 키를 씀(D-RNT-171). `server_key_id`는 그 지자체 안에서만 유일함 |
+| 단말 임시 공개키 | 저장하지 않음 | 승인할 때 세션 키를 암호화하는 데만 씀(D-RNT-171). 같은 단말 난수로 다시 오면 저장한 `permit_value`를 그대로 돌려줌 |
 | 다른 지역 건 복구 요청(F-RNT-33의 8) | 저장하지 않음 | 요청만으로 막기를 풀지 않고, 실패하면 다음 시도 때 다시 확인함. 1분에 한 번 제한은 원래 지역의 `release_resent_at`, `fee_resent_at` |
 | 장기 미회수 표시, 신호 끊김 표시 | `bike_usage`의 컬럼 | 이용 상태가 아니라 자전거에 붙는 표시(D-RNT-99) |
 
@@ -1838,8 +1839,6 @@ rental이 다른 서비스에 주는 값
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
 | 판정 근거·실패 사유·정정 원인·알림 종류의 코드 목록. 이 문서의 값은 제안 | `rent_request`, `rental_fee`, `notice_sent`, EV-RNT-02·07 | 규성, 한일(notification) | API 명세서 작성 때 |
-| 단말 사건 종류의 값과 사건 내용의 구조. 단말 규격의 값을 그대로 저장하도록 잡음 | `device_event.event_type`, `content` | 환우(bike), 규성(simulator) | 단말 메시지 형식을 정할 때(기능명세서 5.2) |
-| 서버 서명 키와 봉인 공개키를 전 지역이 한 벌로 쓰는지. Simulator ERD는 한 벌로 잡음. rental은 `server_key_id`만 저장 | `permit_token.server_key_id`, Simulator `server_key` | 인프라팀 | API 명세서 작성 전 |
 | 철거한 지자체의 신고 내용·답변을 어디에 보존하는지. 중앙 rental에는 판정 결과만 둠 | `ride_report_history`, Report ERD | 규성(report) | report와 함께 |
 | `rental` 등 큰 테이블의 분할. 단말 사건(`device_event`)은 90일 보존이라 일 단위 범위 분할이 맞음. 생성 도구가 분할을 표현하지 못해 DDL에는 넣지 않음 | `device_event`, `bike_usage_history` | 규성, 인프라팀 | 구현 전(튜닝 과제) |
 | 보존 기간 5년과 지우는 주기·실행 주체 | 6장 전체 | 규성, 인프라팀 | 구현 전 |
