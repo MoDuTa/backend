@@ -4,9 +4,11 @@ import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.signup.*;
 import com.moduta.common.core.response.ApiResponse;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -36,8 +38,13 @@ public class CitizenSignupController {
     }
 
     @PostMapping("/phone-challenges")
-    public ApiResponse<?> challenge(@RequestBody Request c) {
-        return ApiResponse.of(start.execute(c.phone()));
+    public ApiResponse<?> challenge(@RequestBody Request c, HttpServletResponse response) {
+        try {
+            return ApiResponse.of(start.execute(c.phone()));
+        } catch (StartPhoneChallenge.ResendLimitedException e) {
+            response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(e.retryAfterSeconds()));
+            throw e;
+        }
     }
 
     @PostMapping("/phone-verifications")

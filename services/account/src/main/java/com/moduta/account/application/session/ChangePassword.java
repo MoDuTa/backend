@@ -64,6 +64,15 @@ public class ChangePassword {
             throw ACC_PASSWORD_SAME.failure();
         AccountInputs.password(c.newPassword());
         var hash = passwords.hash(c.newPassword());
+        if (before.changeRequired()) {
+            if (user.sessionVersion() == null
+                    || user.sessionId() == null
+                    || !"VALID"
+                            .equals(before.check(user.sessionId(), user.sessionVersion(), clock.instant())
+                                    .result())) throw ACC_CREDENTIAL_CHANGED.failure();
+            if (before.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
+            if (!termination.prepare(before)) throw ACC_SESSION_SYNC_FAILED.failure();
+        }
         tx.executeWithoutResult(s -> {
             var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
             var now = clock.instant();
@@ -73,7 +82,7 @@ public class ChangePassword {
                     || !"VALID"
                             .equals(state.check(user.sessionId(), user.sessionVersion(), now)
                                     .result())) throw ACC_CREDENTIAL_CHANGED.failure();
-            if (state.status().equals("STOPPING") && state.changeRequired()) throw ACC_LOGOUT_ONLY.failure();
+            if (state.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
             // 같은 세션이라도 비밀번호 검증 중 탈퇴·중지·준비 확인 대기로 권한이 바뀔 수 있다.
             var type = state.type();
             if (!"NORMAL".equals(type) && !"FIRST_CHANGE_RESTRICTED".equals(type))
@@ -81,7 +90,11 @@ public class ChangePassword {
             if (state.changeRequired()
                     && (state.temporaryExpiresAt() == null || !now.isBefore(state.temporaryExpiresAt())))
                 throw ACC_TEMP_PASSWORD_EXPIRED.failure();
-            if (state.changeRequired()) termination.end(state, now, "FIRST_CHANGE");
+            if (state.changeRequired() != before.changeRequired()) throw ACC_CREDENTIAL_CHANGED.failure();
+            if (state.changeRequired()) {
+                if (state.recordNo() != before.recordNo()) throw ACC_CREDENTIAL_CHANGED.failure();
+                termination.endPrepared(state, now, "FIRST_CHANGE");
+            }
             jdbc.sql(
                             "UPDATE account SET password_hash=?,credential_version=credential_version+1,is_change_required=false,temporary_expires_at=NULL WHERE account_id=?")
                     .params(hash, id)

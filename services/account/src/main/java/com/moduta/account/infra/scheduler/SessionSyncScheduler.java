@@ -13,8 +13,8 @@ public class SessionSyncScheduler {
     private final SyncSessions sync;
 
     @Scheduled(fixedDelay = 10000, initialDelay = 10000)
-    @SchedulerLock(name = "F-ACC-20", lockAtMostFor = "PT1M", lockAtLeastFor = "PT5S")
-    public void synchronizeSessions() {
+    @SchedulerLock(name = "F-ACC-20", lockAtMostFor = "PT9S", lockAtLeastFor = "PT5S")
+    public void run() {
         sync.execute();
     }
 }

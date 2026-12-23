@@ -8,10 +8,13 @@ import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Set;
+import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** F-ACC-05 로그아웃과 F-ACC-01 번호 분리. 실제로 끝낸 세션만 통지한다. */
 @Component
@@ -20,6 +23,10 @@ public class SessionTermination {
     private final SessionStore store;
     private final SessionReplica replica;
     private final Outbox outbox;
+    private final SessionLookup lookup;
+    private final TransactionTemplate tx;
+    private final LoginAudit audit;
+    private final Clock clock;
 
     record End(String accountId, String roleCode, String sessionId, Instant endedAt, String reason) {}
 
@@ -40,13 +47,42 @@ public class SessionTermination {
         outbox.add(event);
     }
 
-    public void end(SessionState state, Instant now, String reason) {
-        if (state.sessionId() == null) return;
+    // B.1 원본 확인 표시를 먼저 남기고, 계정 잠금 안에서 대상과 기록 순번을 다시 확인한다.
+    boolean endCurrent(SigningKeys.Access access, String reason, String action, Predicate<SessionState> stillApplies) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            var before = lookup.current(access, false);
+            if (before.isEmpty() || !stillApplies.test(before.get())) return false;
+            if (!prepare(before.get())) continue;
+            var outcome = tx.execute(s -> {
+                var locked = lookup.current(access, true);
+                if (locked.isEmpty() || !stillApplies.test(locked.get())) return Outcome.NOT_CURRENT;
+                var state = locked.get();
+                if (state.recordNo() != before.get().recordNo()) return Outcome.RETRY;
+                var now = clock.instant();
+                endPrepared(state, now, reason);
+                audit.changed(action, state.accountId(), state.roleCode(), state.accountId(), state.tenantId(), now);
+                return Outcome.ENDED;
+            });
+            if (outcome != Outcome.RETRY) return outcome == Outcome.ENDED;
+        }
+        throw ACC_SESSION_SYNC_FAILED.failure();
+    }
+
+    private enum Outcome {
+        NOT_CURRENT,
+        RETRY,
+        ENDED
+    }
+
+    boolean prepare(SessionState state) {
         try {
-            if (!replica.prepare(state.accountId(), state.recordNo() + 1)) throw ACC_SESSION_SYNC_FAILED.failure();
+            return replica.prepare(state.accountId(), state.recordNo() + 1);
         } catch (org.springframework.dao.DataAccessException e) {
             throw ACC_SESSION_SYNC_FAILED.failure();
         }
+    }
+
+    void endPrepared(SessionState state, Instant now, String reason) {
         if (!store.revoke(state, now.plusSeconds(1), now)) throw ACC_SESSION_SYNC_FAILED.failure();
         ended(state, now, reason);
     }

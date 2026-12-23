@@ -2,7 +2,6 @@ package com.moduta.account.application.session;
 
 import static com.moduta.account.domain.AccountError.*;
 
-import com.moduta.account.application.port.LoginAudit;
 import com.moduta.account.domain.*;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -18,7 +17,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class SessionTokens {
     private final JdbcClient jdbc;
     private final SessionTermination termination;
-    private final LoginAudit audit;
     private final Clock clock;
     private final LoginTokens tokens;
     private final TransactionTemplate tx;
@@ -31,19 +29,11 @@ public class SessionTokens {
         var access = lookup.byRefreshHash(hash, true).orElseThrow(ACC_TOKEN_INVALID::failure);
         var result = tx.execute(s -> {
             var state = lookup.current(access, true).orElseThrow(ACC_TOKEN_INVALID::failure);
-            if (state.status().equals("STOPPING") && state.changeRequired()) throw ACC_LOGOUT_ONLY.failure();
+            if (state.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
             var now = clock.instant();
             if (lookup.byRefreshHash(hash, false).filter(access::equals).isEmpty()) {
                 if (lookup.byRefreshHash(hash, true).filter(access::equals).isEmpty())
                     throw ACC_TOKEN_INVALID.failure();
-                termination.end(state, now, "TOKEN_REUSED");
-                audit.changed(
-                        "TOKEN_REUSE_DETECTED",
-                        state.accountId(),
-                        state.roleCode(),
-                        state.accountId(),
-                        state.tenantId(),
-                        now);
                 return Optional.<LoginTokens.Refreshed>empty();
             }
             var issued = tokens.refresh(state);
@@ -58,7 +48,14 @@ public class SessionTokens {
                     != 1) throw ACC_TOKEN_INVALID.failure();
             return Optional.of(issued);
         });
-        var refreshed = result.orElseThrow(ACC_TOKEN_REUSED::failure);
+        if (result.isEmpty()) {
+            boolean ended = termination.endCurrent(access, "TOKEN_REUSED", "TOKEN_REUSE_DETECTED", state -> {
+                if (state.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
+                return lookup.byRefreshHash(hash, true).filter(access::equals).isPresent();
+            });
+            throw ended ? ACC_TOKEN_REUSED.failure() : ACC_TOKEN_INVALID.failure();
+        }
+        var refreshed = result.get();
         var latest = lookup.current(access, false).orElseThrow(ACC_SESSION_NOT_ISSUED::failure);
         if (!latest.type().equals(refreshed.sessionType())
                 || lookup.byRefreshHash(AccountInputs.digest(refreshed.refreshToken()), false)

@@ -55,6 +55,10 @@ public record SessionState(
             throw ACC_TEMP_PASSWORD_EXPIRED.failure();
     }
 
+    public boolean logoutOnly() {
+        return status.equals("STOPPING") && changeRequired;
+    }
+
     public String type() {
         if (status.equals("WITHDRAWING") || status.equals("STOPPING")) return "PROCESSING_RESTRICTED";
         if (changeRequired) return "FIRST_CHANGE_RESTRICTED";
@@ -81,7 +85,7 @@ public record SessionState(
                 .sessionId(sessionId)
                 .sessionVersion(sessionVersion)
                 .sessionType(type())
-                .isLogoutOnly(status.equals("STOPPING") && changeRequired)
+                .isLogoutOnly(logoutOnly())
                 .sessionAbsoluteExpiresAt(absoluteExpiresAt)
                 .loginStateVersion(login.stateVersion())
                 .recordNo(recordNo())

@@ -86,6 +86,17 @@ public class IssueTenantMaster {
                                 "name_cipher",
                                 c.managerName().strip()))
                 .update();
+        var inputHash = data.digest(
+                "identity",
+                data.version("identity"),
+                "ISSUE_MASTER",
+                tenant,
+                c.requesterId(),
+                c.managerName().strip());
+        jdbc.sql("""
+                INSERT INTO staff_request(action,actor_id,tenant_id,request_id,input_hash,target_id,status,result_code,function_code)
+                VALUES ('ISSUE_MASTER',?,?,?,?,?,'DONE','ISSUED','F-ACC-18')
+                """).params(c.requesterId(), tenant, tenant, inputHash, id).update();
         audit.changed("ACCOUNT_ISSUED", c.requesterId(), "CENTRAL_MASTER", id, tenant, now);
         return new Result("ISSUED", id, login, password, end);
     }
