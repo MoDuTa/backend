@@ -101,14 +101,15 @@ public class InspectTenant {
                                     rs.getBoolean("activated") && rs.getTimestamp("cleanup_completed_at") == null));
                     List<String> actions = new ArrayList<>();
                     boolean central = role == UserRole.CENTRAL_MASTER;
+                    boolean beforeEffectiveAt = reservation != null
+                            && OffsetDateTime.parse(
+                                            reservation.get("effectiveAt").asString())
+                                    .isAfter(OffsetDateTime.now(clock));
                     if (status.equals("ACTIVE") && (central || role == UserRole.TENANT_MASTER)) {
                         if (target.isEmpty()) actions.add("SCHEDULE_PAUSE");
-                        else if (reservation != null
-                                && target.equals("PAUSED")
-                                && (central || rs.getBoolean("local_pause"))
-                                && OffsetDateTime.parse(
-                                                reservation.get("effectiveAt").asString())
-                                        .isAfter(OffsetDateTime.now(clock)))
+                        else if (target.equals("PAUSED")
+                                && beforeEffectiveAt
+                                && (central || rs.getBoolean("local_pause")))
                             actions.addAll(List.of("REPLACE_PAUSE", "CANCEL_PAUSE"));
                     }
                     if (central && !status.equals("ENDED")) {
@@ -122,10 +123,9 @@ public class InspectTenant {
                             }
                         }
                         if (pending != null) actions.addAll(List.of("ACCEPT_REQUEST", "REJECT_REQUEST"));
-                        actions.addAll(
-                                reservation != null && target.equals("ENDED")
-                                        ? List.of("REPLACE_END", "CANCEL_END")
-                                        : List.of("SCHEDULE_END"));
+                        if (reservation == null) actions.add("SCHEDULE_END");
+                        else if (target.equals("ENDED") && beforeEffectiveAt)
+                            actions.addAll(List.of("REPLACE_END", "CANCEL_END"));
                     }
                     if (role == UserRole.TENANT_MASTER && (status.equals("READY") || status.equals("PAUSED"))) {
                         if (pending != null) actions.add("CANCEL_REQUEST");

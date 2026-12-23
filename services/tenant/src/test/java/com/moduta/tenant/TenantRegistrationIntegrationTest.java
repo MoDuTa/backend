@@ -6,11 +6,17 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.moduta.common.core.error.RemoteCallException;
+import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.tenant.infra.client.MasterClient;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -127,6 +133,66 @@ class TenantRegistrationIntegrationTest {
                 .andExpect(jsonPath("$.data.result").value("EXISTING"))
                 .andExpect(jsonPath("$.data.temporaryPassword").isEmpty());
         assertThat(issuanceResults()).containsExactly("UNKNOWN", "EXISTING");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EDIT", "UNKNOWN", "EXISTING"})
+    @DisplayName("F-TNT-16 최초 발급 거절은 정보 수정과 무관하게 미발급으로 복구하고 후속 발급 결과는 보존한다")
+    void delayedRejection(String concurrentAction) throws Exception {
+        register("one", FORM).andExpect(status().isCreated());
+        jdbc.sql("UPDATE infrastructure_job SET status='COMPLETED',checked_at=now()")
+                .update();
+        jdbc.sql("UPDATE tenant SET deployment_status='COMPLETED'").update();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(account.issue(any()))
+                .thenAnswer(call -> {
+                    started.countDown();
+                    assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+                    throw RemoteCallException.error("account", 400, "ACC_MANAGER_NAME_INVALID");
+                })
+                .thenAnswer(call -> {
+                    if ("UNKNOWN".equals(concurrentAction))
+                        throw RemoteCallException.noResponse("account", new java.io.IOException());
+                    return ApiResponse.of(
+                            new MasterClient.Result("ALREADY_EXISTS", "member", "tnt_001_master", null, null));
+                });
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var first = executor.submit(() -> issue(1));
+            try {
+                assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+                if ("EDIT".equals(concurrentAction)) {
+                    mvc.perform(patch(BASE + "/001")
+                                    .with(fromGateway().user(UserRole.CENTRAL_MASTER, "central"))
+                                    .contentType("application/json")
+                                    .content("""
+                            {"expectedVersion":2,"mapBounds":{"southLatitude":34,"northLatitude":36,"westLongitude":126,"eastLongitude":127}}
+                            """))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data.version").value(3));
+                } else {
+                    issue(2).andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data.result").value(concurrentAction));
+                }
+            } finally {
+                release.countDown();
+            }
+            first.get(10, TimeUnit.SECONDS)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("TNT_MANAGER_NAME_REJECTED"));
+        }
+        var detail = mvc.perform(get(BASE + "/001").with(fromGateway().user(UserRole.CENTRAL_MASTER, "central")))
+                .andExpect(status().isOk());
+        if ("EDIT".equals(concurrentAction)) {
+            detail.andExpect(jsonPath("$.data.masterIssuanceStatus").value("NOT_ISSUED"))
+                    .andExpect(jsonPath("$.data.mapBounds.southLatitude").value(34.0))
+                    .andExpect(jsonPath("$.data.version").value(4));
+            assertThat(issuanceResults()).containsExactly("REJECTED");
+        } else {
+            detail.andExpect(jsonPath("$.data.masterIssuanceStatus")
+                    .value("EXISTING".equals(concurrentAction) ? "ISSUED" : "UNKNOWN"));
+            assertThat(issuanceResults()).containsExactly("REJECTED", concurrentAction);
+        }
     }
 
     private List<String> issuanceResults() {

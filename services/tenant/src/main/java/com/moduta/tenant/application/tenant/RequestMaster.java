@@ -38,10 +38,17 @@ public class RequestMaster {
 
     private record Attempt(State previous, long historyId) {}
 
-    private void recordResult(long historyId, String result) {
+    private boolean hasLaterAttempt(String id, long historyId) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM operation_history
+                WHERE tenant_id=? AND operation_type='ISSUE' AND history_id>?)
+                """).params(id, historyId).query(Boolean.class).single();
+    }
+
+    private void recordResult(String id, long historyId, String result) {
         jdbc.sql(
-                        "UPDATE operation_history SET after_value=jsonb_build_object('result',?::text) WHERE history_id=? AND operation_type='ISSUE'")
-                .params(result, historyId)
+                        "UPDATE operation_history SET after_value=jsonb_build_object('result',?::text) WHERE tenant_id=? AND history_id=? AND operation_type='ISSUE'")
+                .params(result, id, historyId)
                 .update();
     }
 
@@ -93,10 +100,13 @@ public class RequestMaster {
                     || e.hasCode("ACC_REQUESTER_INVALID")) {
                 tx.executeWithoutResult(s -> {
                     var current = lock(id);
-                    recordResult(attempt.historyId(), "REJECTED");
-                    var previous = attempt.previous();
-                    if (current.version() == previous.version() + 1
-                            && previous.issuance().equals("NOT_ISSUED")) update(id, previous.issuance());
+                    recordResult(id, attempt.historyId(), "REJECTED");
+                    // 정보 수정도 버전을 올리므로 지자체 잠금 안에서 후속 발급 이력만 대조한다.
+                    if ("NOT_ISSUED".equals(attempt.previous().issuance())
+                            && "UNKNOWN".equals(current.issuance())
+                            && !hasLaterAttempt(id, attempt.historyId())) {
+                        update(id, "NOT_ISSUED");
+                    }
                 });
                 if (e.hasCode("ACC_TENANT_ENDED")) throw TNT_ISSUANCE_NOT_ALLOWED.failure();
                 if (e.hasCode("ACC_REQUESTER_INVALID")) throw TNT_FORBIDDEN.failure();
@@ -112,7 +122,7 @@ public class RequestMaster {
             long version = current.issuance().equals("ISSUED") ? current.version() : update(id, "ISSUED");
             boolean created = "ISSUED".equals(reply.result());
             String result = created ? "CREATED" : "EXISTING";
-            recordResult(attempt.historyId(), result);
+            recordResult(id, attempt.historyId(), result);
             return new Result(
                     result,
                     "ISSUED",

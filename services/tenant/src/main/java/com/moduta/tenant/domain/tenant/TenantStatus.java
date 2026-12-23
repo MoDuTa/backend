@@ -22,6 +22,16 @@ public record TenantStatus(
             @Nullable Instant cleaned) {}
 
     public record Reservation(long no, String target, Instant at) {
+        private boolean validFor(Applied applied) {
+            // 준비 전환과 활성화·재개 수락은 적용 번호를 갱신하고 기존 종료 예정은 유지한다.
+            if ("ENDED".equals(applied.status()) || no == applied.no()) return false;
+            if (no < applied.no()) {
+                return "ENDED".equals(target)
+                        && ("READY".equals(applied.status()) || "ACTIVE".equals(applied.status()));
+            }
+            return "ENDED".equals(target) || ("PAUSED".equals(target) && "ACTIVE".equals(applied.status()));
+        }
+
         public boolean endsBy(Instant checkedAt) {
             return target.equals("ENDED") && !checkedAt.isBefore(at);
         }
@@ -33,11 +43,7 @@ public record TenantStatus(
         if (applied.no() > latest
                 || (("ACTIVE".equals(applied.status()) || "PAUSED".equals(applied.status()))
                         && applied.first() == null)) throw TNT_SOURCE_UNAVAILABLE.failure();
-        if (reservation != null
-                && (reservation.no() > latest
-                        || reservation.no() <= applied.no()
-                        || "ENDED".equals(applied.status())
-                        || ("PAUSED".equals(reservation.target()) && !"ACTIVE".equals(applied.status()))))
+        if (reservation != null && (reservation.no() > latest || !reservation.validFor(applied)))
             throw TNT_SOURCE_UNAVAILABLE.failure();
         if (outcome != null
                 && (outcome.no() > latest
