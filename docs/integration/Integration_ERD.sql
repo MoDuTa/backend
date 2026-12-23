@@ -482,6 +482,11 @@ CREATE TABLE member_origin (
     is_first_login_pending              boolean,
     first_login_confirmed_at            timestamptz,
     first_login_source                  varchar(16),
+    first_login_completed_at            timestamptz,
+    was_first_login_pending             boolean DEFAULT false NOT NULL,
+    login_checked_at                    timestamptz,
+    purge_check_started_at              timestamptz,
+    purge_login_verified                boolean DEFAULT false NOT NULL,
     account_hold_changed_at             timestamptz,
     terminated_at                       timestamptz,
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -495,7 +500,12 @@ COMMENT ON COLUMN member_origin.legacy_member_id IS '앞자리 0을 보존한 �
 COMMENT ON COLUMN member_origin.issue_seq IS '회원 발급 차수. 1~40자 문자열, 앞자리 0 유지, 미재사용 보장 시 NULL [F-ITG-08·09·11·15]';
 COMMENT ON COLUMN member_origin.user_id IS 'Account가 확인한 회원번호. 동일 계정에 여러 원천 회원 연결 가능. 첫 로그인 대기인 행만 EV-ACC-12의 previousUserId 또는 등록 재확인 응답으로 다른 회원번호로 바꿈(D-ITG-54) [F-ITG-09·10·11·15]';
 COMMENT ON COLUMN member_origin.is_first_login_pending IS 'API-ACC-62가 준 첫 로그인 대기 여부(isFirstLoginPending). 계정 결과 전에는 NULL. 참이면 권리 자료를 보내지 않음 [F-ITG-09·10·11·15]';
-COMMENT ON COLUMN member_origin.first_login_confirmed_at IS '첫 로그인 완료를 확인한 시각. EV-ACC-12의 completedAt 또는 등록 재확인 응답 수신 시각 [F-ITG-09·10·12·15]';
+COMMENT ON COLUMN member_origin.first_login_confirmed_at IS '첫 로그인 완료 결과를 수신·검증한 시각. 실제 완료 시각 first_login_completed_at과 구분 [F-ITG-09·10·12·15]';
+COMMENT ON COLUMN member_origin.was_first_login_pending IS '첫 로그인 대기를 거친 적 있음. 최초 정상 계정 연결과 완료 근거 누락을 구분 [F-ITG-09·15]';
+COMMENT ON COLUMN member_origin.first_login_completed_at IS 'Account의 실제 첫 로그인 완료·인수 확정 시각. 통지 수신 시각으로 대체하지 않음 [F-ITG-09·15]';
+COMMENT ON COLUMN member_origin.login_checked_at IS '파기 직전 현재 Account 결과를 검증한 시각 [F-ITG-15]';
+COMMENT ON COLUMN member_origin.purge_check_started_at IS '파기 확인 불가 시작. 7일(안) 초과 ROOT 경보 [F-ITG-15]';
+COMMENT ON COLUMN member_origin.purge_login_verified IS '미로그인·미등록 확정 근거 확인. 무응답·보류·근거 누락은 false [F-ITG-15]';
 COMMENT ON COLUMN member_origin.first_login_source IS '첫 로그인 완료를 확인한 경로 [F-ITG-09·15]';
 COMMENT ON COLUMN member_origin.account_hold_changed_at IS 'EV-ACC-13으로 반영한 마지막 보류 변경 시각(changedAt). 이보다 늦은 통지만 반영 [F-ITG-09·12·15]';
 COMMENT ON COLUMN member_origin.terminated_at IS '탈퇴 등으로 이 원천의 처리를 끝낸 시각 [F-ITG-09·10·11·12·15]';
@@ -522,7 +532,7 @@ COMMENT ON COLUMN migration_member.member_id IS '이관 안의 회원 처리 번
 COMMENT ON COLUMN migration_member.migration_id IS '소속 판 [F-ITG-05·08~12·15]';
 COMMENT ON COLUMN migration_member.origin_id IS '원천 회원 [F-ITG-08~12·15]';
 -- 마감 명단과 종료 확정본의 회원 행은 모두 이관 대상이다. 기존 기관이 뺀 회원은 행으로 오지 않는다.
-COMMENT ON COLUMN migration_member.transfer_refused_at IS '종료 확정본 이후 이관 완료 전에 이전 거부·철회를 확인해 전송을 멈춘 시각. 이관 완료 후에는 모두타 탈퇴 절차 사용 [F-ITG-09~12·15]';
+COMMENT ON COLUMN migration_member.transfer_refused_at IS '종료 확정본 이후 REVOKED 정정본으로 철회를 확인한 시각. 미전송 파기·처리 종료, 이미 반영된 자료는 유지 [F-ITG-09~12·15]';
 COMMENT ON COLUMN migration_member.status IS '처리 상태 [F-ITG-05·08~12·15]';
 COMMENT ON COLUMN migration_member.hold_reason IS '사전 검사·등록 단계의 회원별 오류 분류. 시민 응답에는 허용한 문구만 사용 [F-ITG-08~12·15]';
 COMMENT ON COLUMN migration_member.compared_at IS '실제 원본 대조 완료 시각 [F-ITG-09·11·12·15]';
@@ -606,7 +616,7 @@ CREATE TABLE transfer_request (
     account_result                      varchar(24),
     pass_result                         varchar(24),
     original_expires_at                 timestamptz,
-    close_reason                        varchar(16),
+    close_reason                        varchar(24),
     close_type                          varchar(24),
     reason_code                         varchar(40),
     finalized_at                        timestamptz,
@@ -626,7 +636,7 @@ COMMENT ON COLUMN transfer_request.request_hash IS '변경 불가 업무 입력�
 COMMENT ON COLUMN transfer_request.status IS '요청 상태 [F-ITG-05·09·10·11·12·15]';
 COMMENT ON COLUMN transfer_request.first_sent_at IS '최초 전송 직전 기록 시각. 실제 도착 여부와 구분 [F-ITG-05·09·10·11·15]';
 COMMENT ON COLUMN transfer_request.attempt_no IS '전송 직전 저장하는 시도 순번. 재시도 때도 요청 번호는 유지 [F-ITG-09·10·15]';
-COMMENT ON COLUMN transfer_request.batch_key IS '계정 등록의 최근 전송 묶음 HTTP 키. UUIDv7 36자로 발급하고 재편성 시에만 교체 [F-ITG-09·15]';
+COMMENT ON COLUMN transfer_request.batch_key IS '계정 등록 묶음의 UUIDv7 키. 같은 전송의 통신 재시도는 유지하고 최신 상태 확인·재편성 때 교체 [F-ITG-09·15]';
 COMMENT ON COLUMN transfer_request.responded_at IS '마지막 유효 응답 수신 [F-ITG-05·09·10·11·15]';
 COMMENT ON COLUMN transfer_request.result_ref IS '저장 번호 또는 회원번호. 미저장 시 없음 [F-ITG-09·10·11·12·15]';
 COMMENT ON COLUMN transfer_request.first_request_ref IS '최초 요청 번호. 원본 중복에 대한 제공자의 연결 응답에서만 기록 [F-ITG-10·11·15]';
@@ -634,7 +644,7 @@ COMMENT ON COLUMN transfer_request.result_hash IS '최초 결과 확인값 [F-IT
 COMMENT ON COLUMN transfer_request.account_result IS '최초 계정 생성·연결 구분 [F-ITG-09·11·12]';
 COMMENT ON COLUMN transfer_request.pass_result IS 'Billing이 준 최초 발급 상태 [F-ITG-10·11·12]';
 COMMENT ON COLUMN transfer_request.original_expires_at IS '만료 미발급(EXPIRED)으로 확정된 이용권의 원래 만료 시각. 본인 이관 진행 조회의 안내에만 씀. 그 밖에는 NULL [F-ITG-09·10]';
-COMMENT ON COLUMN transfer_request.close_reason IS '종료 요청(API-ACC-93)의 closeReason. 기존 기관이 적은 사유 [F-ITG-09·15]';
+COMMENT ON COLUMN transfer_request.close_reason IS '종료 요청(API-ACC-93) 사유. 개시 뒤 첫 로그인 전 철회만 REVOKED를 POST_OPEN_REVOKED로 변환 [F-ITG-09·15]';
 COMMENT ON COLUMN transfer_request.close_type IS 'Account가 준 종료 구분(closeType). 종료 결과를 받았을 때만 [F-ITG-09·11·12]';
 COMMENT ON COLUMN transfer_request.reason_code IS '처리 결과 또는 보류 사유 [F-ITG-09·10·11·12·15]';
 COMMENT ON COLUMN transfer_request.finalized_at IS '저장·최종 거절·종료 확정 시각 [F-ITG-05·09·10·11·15]';
@@ -673,7 +683,7 @@ COMMENT ON COLUMN temporary_record.raw_balance IS '지갑 금액의 정밀도·�
 COMMENT ON COLUMN temporary_record.normalized_data IS '대조용 변환값. 비밀번호·전화번호·이름 원문 제외 [F-ITG-08·09·10·11·15]';
 COMMENT ON COLUMN temporary_record.request_data IS '해당 회원·항목의 고정 요청값. 일괄 전송 전체를 보관하지 않음 [F-ITG-09·10·11·15]';
 COMMENT ON COLUMN temporary_record.response_data IS '대조 전의 항목별 상세 응답 [F-ITG-09·10·11·12·15]';
-COMMENT ON COLUMN temporary_record.expires_at IS '보관 기한(서비스 개시 시각 + 3년). 개시 전에는 NULL이고 개시 때 한 번 채움. 재전송으로 연장하지 않음 [F-ITG-07~11·15]';
+COMMENT ON COLUMN temporary_record.expires_at IS '보관 기한(최초 개시 + 3년, 설계 가정). 개시 전 NULL. 파기 전 확인·기한 후 처리(D-ITG-51·58)에도 이 기준 시각은 유지 [F-ITG-07~11·15]';
 COMMENT ON COLUMN temporary_record.created_at IS '최초 생성 시각';
 COMMENT ON COLUMN temporary_record.updated_at IS '마지막 변경 시각';
 
@@ -1372,6 +1382,8 @@ ALTER TABLE migration
             AND closed_at IS NOT NULL
             AND verified_at IS NOT NULL
             AND closing_members IS NOT NULL
+            AND org_excluded_members IS NOT NULL
+            AND (phase <> 'FINAL' OR previous_id IS NOT NULL)
             AND ((phase = 'ROSTER' AND open_trades IS NULL)
                 OR (phase = 'FINAL' AND open_trades IS NOT DISTINCT FROM 0)))
     ),
@@ -1383,6 +1395,9 @@ ALTER TABLE migration
     ));
 CREATE INDEX ix_mig_gate ON migration (legacy_org_id, phase, verified_at DESC);
 CREATE UNIQUE INDEX uq_mig_current ON migration (legacy_org_id, phase) WHERE is_current;
+-- 검증된 종료 확정본은 같은 직전 판에서 둘로 갈라질 수 없다.
+CREATE UNIQUE INDEX uq_mig_verified_next ON migration (previous_id)
+    WHERE phase = 'FINAL' AND status = 'VERIFIED';
 CREATE INDEX ix_mig_bundle ON migration (bundle_ref, legacy_org_id, source_version);
 
 ALTER TABLE migration_file
@@ -1417,6 +1432,8 @@ CREATE UNIQUE INDEX uq_origin_seq ON member_origin (source_system_id, legacy_mem
 CREATE UNIQUE INDEX uq_origin_single ON member_origin (source_system_id, legacy_member_id)
     WHERE issue_seq IS NULL;
 ALTER TABLE member_origin
+    ADD CONSTRAINT ck_origin_completion CHECK (first_login_completed_at IS NULL OR (isfinite(first_login_completed_at) AND is_first_login_pending IS FALSE)),
+    ADD CONSTRAINT ck_origin_purge_check CHECK (NOT purge_login_verified OR login_checked_at IS NOT NULL),
     ADD CONSTRAINT ck_origin_first_login CHECK (
         (is_first_login_pending IS NULL OR user_id IS NOT NULL)
         AND ((first_login_confirmed_at IS NULL) = (first_login_source IS NULL))
@@ -1439,7 +1456,7 @@ ALTER TABLE migration_member
     ADD CONSTRAINT ck_member_stop CHECK (
         transfer_refused_at IS NULL OR (
             isfinite(transfer_refused_at)
-            AND (status = 'ENDED' OR (status = 'HELD' AND hold_reason = 'ITG_TRANSFER_BLOCKED'))
+            AND status = 'ENDED' AND end_reason = 'WITHDRAWN'
         )
     ),
     ADD CONSTRAINT ck_member_ended CHECK ((status = 'ENDED') = (ended_at IS NOT NULL)),
@@ -1547,7 +1564,7 @@ ALTER TABLE transfer_request
         (purpose = 'MEMBER_CLOSE' AND close_reason IS NOT NULL AND (close_type IS NULL OR status = 'STORED'))
         OR (purpose <> 'MEMBER_CLOSE' AND close_reason IS NULL AND close_type IS NULL)
     ),
-    ADD CONSTRAINT ck_transfer_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT')),
+    ADD CONSTRAINT ck_transfer_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'POST_OPEN_REVOKED')),
     ADD CONSTRAINT ck_transfer_request_close_type CHECK (close_type IN ('ACCOUNT_PURGED', 'LINK_CLOSED', 'REQUEST_CLOSED')),
     ADD CONSTRAINT ck_tr_previous CHECK (previous_id <> request_id),
     ADD CONSTRAINT ck_tr_account CHECK (
@@ -1611,7 +1628,7 @@ ALTER TABLE transfer_request
 CREATE UNIQUE INDEX uq_tr_account ON transfer_request (member_id)
     WHERE purpose = 'ACCOUNT';
 CREATE UNIQUE INDEX uq_tr_origin ON transfer_request (origin_id)
-    WHERE purpose = 'ACCOUNT' AND status NOT IN ('REJECTED', 'ENDED');
+    WHERE purpose = 'ACCOUNT' AND status NOT IN ('STORED', 'REJECTED', 'ENDED');
 -- 같은 원천 회원의 종료 요청은 진행 중이거나 종료된 한 건만 둔다. 재전송은 같은 요청 번호로 한다.
 CREATE UNIQUE INDEX uq_tr_close ON transfer_request (origin_id)
     WHERE purpose = 'MEMBER_CLOSE' AND status NOT IN ('REJECTED', 'ENDED');
@@ -2058,7 +2075,16 @@ BEGIN
     IF TG_OP = 'UPDATE' AND NEW.phase IS DISTINCT FROM OLD.phase THEN
         RAISE EXCEPTION '준비본·마감 명단·종료 확정본은 별도 이관 번호로 접수하세요.' USING ERRCODE = '23514';
     END IF;
+    IF TG_OP = 'UPDATE' AND OLD.phase = 'FINAL' AND OLD.status = 'VERIFIED'
+       AND NEW.previous_id IS DISTINCT FROM OLD.previous_id THEN
+        RAISE EXCEPTION '검증한 확정본의 이전 판은 변경할 수 없습니다.' USING ERRCODE = '23514';
+    END IF;
     IF NEW.phase IN ('ROSTER','FINAL') AND NEW.status IN ('CONVERTING','VERIFIED') THEN
+        IF NEW.phase = 'FINAL' AND NOT EXISTS (SELECT 1 FROM migration prior
+            WHERE prior.migration_id = NEW.previous_id AND prior.legacy_org_id = NEW.legacy_org_id
+              AND prior.phase IN ('ROSTER','FINAL') AND prior.status = 'VERIFIED') THEN
+            RAISE EXCEPTION '최초 확정본은 검증된 마감 명단, 정정본은 직전 확정본을 참조해야 합니다.' USING ERRCODE = '23514';
+        END IF;
         SELECT * INTO cfg FROM tenant_state WHERE singleton_id = 1 FOR SHARE;
         IF NOT FOUND OR cfg.migration_scope <> 'REQUIRED'
            OR NOT (cfg.scope_org_ids ? NEW.legacy_org_id) THEN
@@ -2068,7 +2094,7 @@ BEGIN
     RETURN NEW;
 END;
 $final$;
-CREATE TRIGGER trg_final_scope BEFORE INSERT OR UPDATE OF phase, status, legacy_org_id ON migration
+CREATE TRIGGER trg_final_scope BEFORE INSERT OR UPDATE OF phase, status, legacy_org_id, previous_id ON migration
     FOR EACH ROW EXECUTE FUNCTION guard_final_scope();
 
 -- 마감 명단과 확정본의 회원 행은 모두 이관 대상이다. 입력이 잘못된 행은 파일·행 번호로 보류하고 회원 기록에 넣지 않는다.
@@ -2077,29 +2103,34 @@ LANGUAGE plpgsql SET search_path = pg_catalog, r001_integration, pg_temp AS $bas
 DECLARE
     batch migration%ROWTYPE;
     cfg tenant_state%ROWTYPE;
+    owner member_origin%ROWTYPE;
+    expires_at timestamptz;
 BEGIN
-    IF NEW.transfer_refused_at IS NOT NULL AND (TG_OP = 'INSERT' OR OLD.transfer_refused_at IS NULL)
-       AND NEW.status IS DISTINCT FROM 'HELD' THEN
-        RAISE EXCEPTION '이관 완료 전 이전 거부·철회는 보류로 기록하세요.' USING ERRCODE = '23514';
+    IF NEW.transfer_refused_at IS NOT NULL
+       AND (NEW.status IS DISTINCT FROM 'ENDED' OR NEW.end_reason IS DISTINCT FROM 'WITHDRAWN') THEN
+        RAISE EXCEPTION '철회 확인은 전송 중단·파기 후 WITHDRAWN 처리 종료로 기록하세요.' USING ERRCODE = '23514';
     END IF;
-    IF TG_OP = 'UPDATE' THEN
-        IF (NEW.migration_id, NEW.origin_id) IS DISTINCT FROM (OLD.migration_id, OLD.origin_id)
-           OR (OLD.transfer_refused_at IS NOT NULL AND OLD.transfer_refused_at IS DISTINCT FROM NEW.transfer_refused_at)
-           OR (OLD.status = 'COMPLETED' AND NEW.transfer_refused_at IS NOT NULL) THEN
-            RAISE EXCEPTION '회원 정정은 새 판으로, 이관 완료 뒤 철회는 탈퇴 절차로 처리하세요.' USING ERRCODE = '23514';
-        END IF;
-        -- 보관 기한 만료 종료는 서비스 개시 뒤 3년이 지났고 첫 로그인 완료를 확인하지 못한 회원만 허용한다.
-        IF NEW.end_reason = 'RETENTION_EXPIRED' AND OLD.end_reason IS DISTINCT FROM 'RETENTION_EXPIRED' THEN
-            SELECT * INTO cfg FROM tenant_state WHERE singleton_id = 1 FOR SHARE;
-            IF NOT FOUND OR cfg.service_opened_at IS NULL
-               OR statement_timestamp() < cfg.service_opened_at + interval '3 years'
-               OR EXISTS (SELECT 1 FROM member_origin o
-                          WHERE o.origin_id = NEW.origin_id AND o.is_first_login_pending IS FALSE) THEN
-                RAISE EXCEPTION '보관 기한이 지난 미로그인 회원만 보관 기한 만료로 닫을 수 있습니다.' USING ERRCODE = '23514';
-            END IF;
-        END IF;
-        RETURN NEW;
+    IF TG_OP = 'UPDATE' AND (
+       (NEW.migration_id, NEW.origin_id) IS DISTINCT FROM (OLD.migration_id, OLD.origin_id)
+       OR (OLD.transfer_refused_at IS NOT NULL AND OLD.transfer_refused_at IS DISTINCT FROM NEW.transfer_refused_at)) THEN
+        RAISE EXCEPTION '회원의 판·원천 또는 기록한 철회 시각은 변경할 수 없습니다.' USING ERRCODE = '23514';
     END IF;
+    -- D-ITG-51. 만료 전 응답이나 전날의 미확정 결과로는 파기할 수 없다.
+    IF NEW.end_reason = 'RETENTION_EXPIRED'
+       AND (TG_OP = 'INSERT' OR OLD.end_reason IS DISTINCT FROM 'RETENTION_EXPIRED') THEN
+        SELECT service_opened_at + interval '3 years' INTO expires_at
+            FROM tenant_state WHERE singleton_id = 1 FOR SHARE;
+        SELECT * INTO owner FROM member_origin WHERE origin_id = NEW.origin_id FOR SHARE;
+        IF NOT FOUND OR expires_at IS NULL OR owner.purge_login_verified IS NOT TRUE
+           OR owner.login_checked_at IS NULL OR owner.login_checked_at < expires_at
+           OR owner.login_checked_at < statement_timestamp() - interval '1 day'
+           OR owner.login_checked_at > statement_timestamp()
+           OR (owner.is_first_login_pending IS FALSE AND
+               (owner.first_login_completed_at IS NULL OR owner.first_login_completed_at < expires_at)) THEN
+            RAISE EXCEPTION '기한이 지난 뒤 기한 내 첫 로그인이 없음을 확인해야 파기할 수 있습니다.' USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    IF TG_OP = 'UPDATE' THEN RETURN NEW; END IF;
     SELECT * INTO batch FROM migration WHERE migration_id = NEW.migration_id FOR SHARE;
     IF NOT FOUND THEN RETURN NEW; END IF; -- 외래 키에서 거절
     SELECT * INTO cfg FROM tenant_state WHERE singleton_id = 1 FOR SHARE;
@@ -2114,27 +2145,37 @@ CREATE TRIGGER trg_member_basis BEFORE INSERT OR UPDATE ON migration_member
     FOR EACH ROW EXECUTE FUNCTION guard_member_basis();
 
 -- Account의 CREATED·LINKED를 모두 인정한다. 정상적인 늦은 회신 기록과 새 전송을 구분한다.
--- 계정 등록은 검증된 마감 명단·종료 확정본에서, 종료 요청은 서비스 개시 전에만 보낸다.
--- 권리 자료와 정정은 서비스 개시 뒤 보관 기한 안에서 첫 로그인 대기가 아닌 회원의 종료 확정본 건만 보낸다.
+-- 계정 등록은 검증된 마감 명단·종료 확정본에서, 개시 후 첫 로그인 전 철회도 MEMBER_CLOSE로 보낸다.
+-- 권리 자료와 정정은 ACTIVE·기한 이내 또는 D-ITG-58의 30일(안) 후속 처리 대상만 보낸다. 저장 결과 조회는 별도 경로다.
 CREATE FUNCTION guard_transfer_target() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, r001_integration, pg_temp AS $target$
 DECLARE
     m migration_member%ROWTYPE;
     opened timestamptz;
+    operation_status varchar(24);
+    owner member_origin%ROWTYPE;
 BEGIN
     IF TG_OP = 'UPDATE' AND (NEW.member_id,NEW.origin_id) IS DISTINCT FROM (OLD.member_id,OLD.origin_id) THEN
         RAISE EXCEPTION '같은 요청의 원천 회원을 바꿀 수 없습니다.' USING ERRCODE = '23514';
     END IF;
-    IF TG_OP = 'UPDATE' AND NEW.status NOT IN ('WAITING','PROCESSING','RETRY') THEN
+    -- 기존 결과의 조회·저장은 등록 재시도가 아니다. 조회만 할 때는 묶음 키만 바꾸고 등록 시도 순번을 유지한다.
+    IF TG_OP = 'UPDATE' AND NEW.purpose = 'ACCOUNT' AND OLD.purpose = 'ACCOUNT'
+       AND NEW.status = OLD.status AND NEW.attempt_no = OLD.attempt_no
+       AND NEW.first_sent_at = OLD.first_sent_at AND NEW.request_id = OLD.request_id
+       AND NEW.previous_id IS NOT DISTINCT FROM OLD.previous_id
+       AND NEW.batch_key IS DISTINCT FROM OLD.batch_key AND NEW.request_hash = OLD.request_hash THEN
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE' AND NEW.status NOT IN ('WAITING','PROCESSING','RETRY')
+       AND (NEW.purpose <> 'ACCOUNT' OR NEW.attempt_no = OLD.attempt_no) THEN
         RETURN NEW;
     END IF;
     SELECT * INTO m FROM migration_member
         WHERE member_id = NEW.member_id AND origin_id = NEW.origin_id FOR SHARE;
     IF NOT FOUND THEN RETURN NEW; END IF; -- 복합 외래 키에서 거절
-    IF m.status = 'ENDED' OR m.transfer_refused_at IS NOT NULL
+    IF (NEW.purpose <> 'MEMBER_CLOSE' AND (m.status = 'ENDED' OR m.transfer_refused_at IS NOT NULL
        OR EXISTS (SELECT 1 FROM migration_member prior_member
-                  WHERE prior_member.origin_id = m.origin_id AND prior_member.transfer_refused_at IS NOT NULL)
-       OR EXISTS (SELECT 1 FROM member_origin o WHERE o.origin_id = m.origin_id AND o.terminated_at IS NOT NULL)
+                  WHERE prior_member.origin_id = m.origin_id AND prior_member.transfer_refused_at IS NOT NULL)))
        OR NOT EXISTS (
             SELECT 1 FROM migration b CROSS JOIN tenant_state t
             WHERE b.migration_id = m.migration_id AND b.status = 'VERIFIED'
@@ -2144,14 +2185,52 @@ BEGIN
        ) THEN
         RAISE EXCEPTION '검증된 마감 명단·확정본의 유효한 이관 대상만 전송할 수 있습니다.' USING ERRCODE = '23514';
     END IF;
-    SELECT service_opened_at INTO opened FROM tenant_state WHERE singleton_id = 1;
-    -- 종료 요청은 개시 전에 끝내는 것이 원칙이나, 탈퇴 처리 중 보류는 개시 뒤에도 같은 요청으로 다시 보낸다.
+    SELECT service_opened_at, status INTO opened, operation_status
+        FROM tenant_state WHERE singleton_id = 1 FOR SHARE;
+    IF NEW.purpose IN ('ACCOUNT', 'MEMBER_CLOSE') AND operation_status NOT IN ('READY', 'ACTIVE') THEN
+        RAISE EXCEPTION '계정 등록과 종료 요청은 준비·활성 상태에서만 보낼 수 있습니다.' USING ERRCODE = '23514';
+    END IF;
+    -- 30일(안) 후속 처리는 권리 자료에만 적용한다. 종료 요청은 별도다.
+    IF NEW.purpose = 'ACCOUNT' AND opened IS NOT NULL
+       AND statement_timestamp() >= opened + interval '3 years' THEN
+        RAISE EXCEPTION '보관 기한부터 계정 신규 등록·정정·재시도는 허용되지 않습니다.' USING ERRCODE = '23514';
+    END IF;
+    -- 원천 행 잠금으로 정정 요청과 소유자 변경을 직렬화한다.
+    SELECT * INTO owner FROM member_origin WHERE origin_id = m.origin_id FOR UPDATE;
+    IF NEW.purpose <> 'MEMBER_CLOSE' AND owner.terminated_at IS NOT NULL THEN
+        RAISE EXCEPTION '처리 종료한 원천 회원은 종료 요청만 보낼 수 있습니다.' USING ERRCODE = '23514';
+    END IF;
+    IF NEW.purpose = 'ACCOUNT' AND TG_OP = 'INSERT' THEN
+        IF EXISTS (SELECT 1 FROM transfer_request q WHERE q.origin_id = m.origin_id
+                   AND q.purpose = 'ACCOUNT' AND q.status = 'STORED') THEN
+            IF NEW.previous_id IS NULL OR NOT EXISTS (
+                SELECT 1 FROM transfer_request q JOIN migration_member old_member ON old_member.member_id = q.member_id
+                 WHERE q.request_id = NEW.previous_id AND q.origin_id = m.origin_id
+                   AND q.purpose = 'ACCOUNT' AND q.status = 'STORED'
+                   AND old_member.status = 'HELD' AND old_member.hold_reason = 'ITG_PHONE_INVALID'
+                   AND old_member.migration_id <> m.migration_id
+            ) OR EXISTS (SELECT 1 FROM transfer_request later_q
+                         WHERE later_q.origin_id = m.origin_id AND later_q.purpose = 'ACCOUNT'
+                           AND later_q.previous_id = NEW.previous_id
+                           AND later_q.status NOT IN ('REJECTED','ENDED')) THEN
+                RAISE EXCEPTION '등록 후 전화번호 정정은 PHONE_INVALID 근거·새 판·직전 성공 요청 참조가 필요합니다.' USING ERRCODE = '23514';
+            END IF;
+        END IF;
+    END IF;
+    -- 개시 후 첫 로그인 전 철회와 기존 종료 요청의 재확인은 권리 전송에 해당하지 않는다.
     IF NEW.purpose NOT IN ('ACCOUNT', 'MEMBER_CLOSE') THEN
-        IF opened IS NULL OR statement_timestamp() >= opened + interval '3 years'
-           OR NOT EXISTS (SELECT 1 FROM member_origin o
-                          WHERE o.origin_id = m.origin_id AND o.user_id IS NOT NULL
-                            AND o.is_first_login_pending IS FALSE) THEN
-            RAISE EXCEPTION '권리 자료는 서비스 개시 뒤 보관 기한 안에서 첫 로그인을 마친 회원 것만 보낼 수 있습니다.' USING ERRCODE = '23514';
+        IF operation_status IS DISTINCT FROM 'ACTIVE' OR opened IS NULL
+           OR owner.user_id IS NULL OR owner.is_first_login_pending IS DISTINCT FROM FALSE
+           OR (statement_timestamp() >= opened + interval '3 years' AND (
+               statement_timestamp() >= opened + interval '3 years 30 days'
+               OR (owner.first_login_completed_at IS NOT NULL
+                   AND owner.first_login_completed_at >= opened + interval '3 years')
+               OR (owner.first_login_completed_at IS NULL AND (owner.was_first_login_pending
+                   OR owner.first_login_source IS NOT NULL
+                   OR EXISTS (SELECT 1 FROM transfer_request q WHERE q.origin_id = m.origin_id
+                              AND q.purpose = 'ACCOUNT' AND q.account_result = 'CREATED')))
+           )) THEN
+            RAISE EXCEPTION '권리 자료는 ACTIVE·첫 로그인 완료·기한 또는 기한 후 30일(안) 조건을 충족해야 합니다.' USING ERRCODE = '23514';
         END IF;
     END IF;
     RETURN NEW;
@@ -2166,8 +2245,22 @@ CREATE TRIGGER trg_transfer_target BEFORE INSERT OR UPDATE ON transfer_request
 CREATE FUNCTION guard_origin_user() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, r001_integration, pg_temp AS $owner$
 BEGIN
-    IF OLD.user_id IS NOT NULL AND NEW.user_id IS NOT NULL AND NEW.user_id <> OLD.user_id THEN
-        IF OLD.is_first_login_pending IS NOT TRUE
+    IF TG_OP = 'INSERT' THEN
+        NEW.was_first_login_pending := NEW.was_first_login_pending OR NEW.is_first_login_pending IS TRUE;
+        RETURN NEW;
+    END IF;
+    IF OLD.terminated_at IS NOT NULL AND NEW.terminated_at IS DISTINCT FROM OLD.terminated_at THEN
+        RAISE EXCEPTION '종료한 원천의 종료 근거는 지우거나 바꿀 수 없습니다.' USING ERRCODE = '23514';
+    END IF;
+    NEW.was_first_login_pending := OLD.was_first_login_pending OR NEW.was_first_login_pending OR NEW.is_first_login_pending IS TRUE;
+    IF OLD.terminated_at IS NOT NULL AND NEW.user_id IS NOT NULL
+       AND NEW.user_id IS DISTINCT FROM OLD.user_id THEN
+        RAISE EXCEPTION '처리 종료한 원천 회원은 재연결할 수 없습니다.' USING ERRCODE = '23514';
+    END IF;
+    IF OLD.user_id IS NOT NULL AND NEW.user_id IS DISTINCT FROM OLD.user_id THEN
+        -- 처리 종료 뒤 개인정보 파기만 예외이며 재연결은 위에서 막는다.
+        IF NEW.user_id IS NULL AND NEW.terminated_at IS NOT NULL THEN RETURN NEW; END IF;
+        IF NEW.user_id IS NULL OR OLD.is_first_login_pending IS NOT TRUE
            OR EXISTS (SELECT 1 FROM transfer_request t
                       WHERE t.origin_id = OLD.origin_id
                         AND t.purpose NOT IN ('ACCOUNT', 'MEMBER_CLOSE')) THEN
@@ -2177,7 +2270,7 @@ BEGIN
     RETURN NEW;
 END;
 $owner$;
-CREATE TRIGGER trg_origin_user BEFORE UPDATE OF user_id ON member_origin
+CREATE TRIGGER trg_origin_user BEFORE INSERT OR UPDATE ON member_origin
     FOR EACH ROW EXECUTE FUNCTION guard_origin_user();
 
 -- 서비스 개시 시각은 최초 활성 전환 때 한 번만 기록하고 바꾸거나 비우지 않는다.
