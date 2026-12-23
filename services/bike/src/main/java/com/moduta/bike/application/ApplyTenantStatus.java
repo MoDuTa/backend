@@ -6,7 +6,6 @@ import static com.moduta.common.tenant.TenantStatusChange.Type.APPLY;
 import com.moduta.bike.domain.copy.TenantBikeRepository;
 import com.moduta.bike.domain.copy.TenantBikeRepository.State;
 import com.moduta.bike.domain.copy.TenantUpdate;
-import com.moduta.common.tenant.TenantStatusCopy;
 import java.time.Clock;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +32,9 @@ public class ApplyTenantStatus {
         var change = update.change();
         long applied = current == null ? 0 : current.appliedNo();
         var result = old.apply(change);
-        if (!result.isChanged() && !update.fromSource()) return;
+        boolean reservationConflict =
+                change.changeNo() == old.latestChangeNo() && !Objects.equals(old.reservation(), change.reservation());
+        if (!result.isChanged() && !update.fromSource() && !reservationConflict) return;
 
         if (change.isNewerThan(old.latestChangeNo())
                 && update.closedReservationNo() != null
@@ -55,12 +56,8 @@ public class ApplyTenantStatus {
             needsCheck = true;
         }
 
-        // 원본은 같은 변경 번호에 남은 예약 상태도 확인할 수 있다.
-        var copy = result.copy();
-        if (update.fromSource() && !needsCheck && change.changeNo() == old.latestChangeNo()) {
-            copy = new TenantStatusCopy<>(copy.latestChangeNo(), copy.current(), change.reservation());
-        }
-        var next = new State(copy, needsCheck);
+        // 같은 변경 번호에 모순이 있으면 기존 예약은 보존하고, 새 적용 번호만 독립적으로 반영한다.
+        var next = new State(result.copy(), needsCheck || reservationConflict);
         if (!next.equals(prior) || stored.isEmpty()) repository.save(next);
         if (result.isApplied() && change.applied().status() == ENDED && update.endedAt() != null) {
             repository.blockAndCloseWaitingRepairs(change.applied().appliedNo(), update.endedAt(), clock.instant());

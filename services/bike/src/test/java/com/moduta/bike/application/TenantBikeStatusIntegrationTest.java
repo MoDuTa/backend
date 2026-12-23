@@ -202,9 +202,38 @@ class TenantBikeStatusIntegrationTest {
                 .isEqualTo(true);
     }
 
+    @Test
+    @DisplayName("F-BIK-10 동일 변경 번호의 상이한 예약은 보존하고 더 큰 실제 적용 번호는 반영한다")
+    void conflictingSourceKeepsReservationAndUpdatesCurrent() {
+        apply.execute(input.source(source("ACTIVE", true, 3, 8, FUTURE), "001").update());
+        var previous = states.state().orElseThrow().copy().reservation();
+        var changed = FUTURE.replace("2100-01-01", "2100-02-01");
+        apply.execute(input.source(source("PAUSED", true, 4, 8, changed), "001").update());
+        var snapshot = states.state().orElseThrow();
+        assertThat(snapshot.recheck()).isTrue();
+        assertThat(snapshot.copy().current().appliedNo()).isEqualTo(4);
+        assertThat(snapshot.copy().reservation()).isEqualTo(previous);
+        when(tenant.status()).thenReturn(source("PAUSED", true, 4, 8, FUTURE));
+        reconcile.execute(false);
+        assertThat(states.state().orElseThrow().recheck()).isFalse();
+        assertThat(states.state().orElseThrow().copy().reservation()).isEqualTo(previous);
+    }
+
+    @Test
+    @DisplayName("F-BIK-10 같은 변경 번호의 상충 이벤트는 예약을 되살리지 않고 재대조한다")
+    void conflictingEventDoesNotReviveReservation() {
+        apply.execute(input.source(source("ACTIVE", true, 3, 8, "null"), "001").update());
+        when(tenant.status()).thenThrow(new BusinessException(BikeError.BIK_TENANT_UNAVAILABLE));
+        listener.handle(event("001", "SCHEDULE", 8, 3, "null", "ACTIVE", FUTURE, false));
+        var state = states.state().orElseThrow();
+        assertThat(state.copy().reservation()).isNull();
+        assertThat(state.recheck()).isTrue();
+        verify(tenant).status();
+    }
+
     private JsonNode source(String status, boolean allowed, int applied, int latest, String reservation) {
         return json.readTree("""
-                {"tenantId":"001","operationStatus":"%s","appliedNo":%d,"latestChangeNo":%d,"appliedAt":"%s",
+                {"tenantId":"001","operationStatus":"%s","appliedNo":%d,"latestChangeNo":%d,"appliedAt":"%s","checkedAt":"2026-12-23T12:00:00+09:00",
                  "flags":{"isAssetRegistrationAllowed":%s},"reservation":%s,"endedAt":null,"terminationType":null}
                 """.formatted(status, applied, latest, AT, allowed, reservation));
     }

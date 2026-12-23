@@ -320,6 +320,130 @@ class BikeAdminIntegrationTest {
         verifyNoInteractions(tenant);
     }
 
+    private JsonNode scheduledSource(String checkedAt, String effectiveAt, boolean allowed) {
+        return json.readTree("""
+                {"tenantId":"001","operationStatus":"ACTIVE","appliedNo":3,"latestChangeNo":8,
+                 "appliedAt":"2026-12-22T09:00:00+09:00","checkedAt":"%s",
+                 "flags":{"isAssetRegistrationAllowed":%s},
+                 "reservation":{"reservationNo":8,"targetStatus":"ENDED","effectiveAt":"%s",
+                 "flags":{"isAssetRegistrationAllowed":false}},"terminationType":null,"endedAt":null}
+                """.formatted(checkedAt, allowed, effectiveAt));
+    }
+
+    @Test
+    @DisplayName("F-BIK-01 종료 예정 직전 원본이 허용한 등록을 Bike 현재 시각으로 거절하지 않는다")
+    void trustsSourceDecisionBeforeDeadline() throws Exception {
+        when(tenant.status())
+                .thenReturn(scheduledSource("2026-12-22T09:59:59.999999999+09:00", "2026-12-22T10:00:00+09:00", true));
+        register(KEY, STANDARD).andExpect(status().isCreated());
+        assertThat(count("bike")).isOne();
+        assertThat(count("outbox_event")).isOne();
+        assertThat(count("registration_block")).isZero();
+        verify(tenant).status();
+    }
+
+    @Test
+    @DisplayName("F-BIK-01 E2 원본이 종료 예정 시각에 등록을 불허하면 종료 차단 이력 없이 거절한다")
+    void deniesOnlyAtSourceDeadline() throws Exception {
+        String deadline = "2100-01-01T09:00:00+09:00";
+        when(tenant.status()).thenReturn(scheduledSource(deadline, deadline, false));
+        register(KEY, STANDARD)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BIK_REGISTRATION_BLOCKED"));
+        assertThat(count("registration_block")).isZero();
+        assertThat(count("bike")).isZero();
+        assertThat(count("outbox_event")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-BIK-01·10 같은 변경 번호의 예약 누락은 최초 거절로 고정하지 않고 더 최신 취소 확인 후 같은 키로 등록한다")
+    void retriesConflictingReservation() throws Exception {
+        var before = scheduledSource("2026-12-22T09:59:59+09:00", "2026-12-22T10:00:00+09:00", true);
+        apply.execute(statusInput.source(before, "001").update());
+        var missing = json.readTree(
+                source("ACTIVE", true, 3).toString().replace("\"latestChangeNo\":3", "\"latestChangeNo\":8"));
+        var canceled = json.readTree(missing.toString().replace("\"latestChangeNo\":8", "\"latestChangeNo\":9"));
+        when(tenant.status()).thenReturn(missing, canceled);
+        register(KEY, STANDARD)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("BIK_TENANT_UNAVAILABLE"));
+        assertThat(count("tenant_snapshot where reservation_no=8 and is_recheck_needed"))
+                .isOne();
+        assertThat(count("bike")).isZero();
+        assertThat(count("outbox_event")).isZero();
+        register(KEY, STANDARD).andExpect(status().isCreated());
+        assertThat(
+                        count(
+                                "tenant_snapshot where latest_change_no=9 and reservation_no is null and not is_recheck_needed"))
+                .isOne();
+        assertThat(count("outbox_event")).isOne();
+        verify(tenant, times(2)).status();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"missing", "null", "malformed"})
+    @DisplayName("F-BIK-01 E3 잘못된 checkedAt은 사본과 번호·이벤트를 건드리지 않고 같은 키 재시도를 허용한다")
+    void invalidCheckedAtLeavesStateIntact(String kind) throws Exception {
+        apply.execute(statusInput.source(source("READY", true, 1), "001").update());
+        var valid = source("ACTIVE", true, 3);
+        var bad = (tools.jackson.databind.node.ObjectNode) valid.deepCopy();
+        switch (kind) {
+            case "missing" -> bad.remove("checkedAt");
+            case "null" -> bad.putNull("checkedAt");
+            default -> bad.put("checkedAt", "invalid");
+        }
+        when(tenant.status()).thenReturn(bad, valid);
+        register(KEY, STANDARD)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("BIK_TENANT_UNAVAILABLE"));
+        assertThat(
+                        count(
+                                "tenant_snapshot where applied_no=1 and latest_change_no=1 and current_status='READY' and not is_recheck_needed"))
+                .isOne();
+        assertThat(count("bike")).isZero();
+        assertThat(count("outbox_event")).isZero();
+        assertThat(count("registration_block")).isZero();
+        register(KEY, STANDARD).andExpect(status().isCreated());
+        assertThat(count("bike")).isOne();
+        assertThat(count("outbox_event")).isOne();
+        verify(tenant, times(2)).status();
+    }
+
+    @Test
+    @DisplayName("F-BIK-01·10 나노초 원본은 PostgreSQL 왕복 뒤 같은 키 재요청과 다음 등록에서도 일치한다")
+    void roundTripsSubmicrosecondSource() throws Exception {
+        String instant = "2026-12-23T03:00:00.123456789Z";
+        String later = "2026-12-23T03:00:00.123456790Z";
+        var original = scheduledSource(instant, later, true);
+        var payload = json.readTree(original.toString().replace("2026-12-22T09:00:00+09:00", instant));
+        when(tenant.status()).thenReturn(payload);
+        var first = body(register(KEY, STANDARD).andExpect(status().isCreated()));
+        assertThat(body(register(KEY, STANDARD).andExpect(status().isCreated())))
+                .isEqualTo(first);
+        register(KEY2, ELECTRIC).andExpect(status().isCreated());
+        assertThat(jdbc.sql("""
+                select applied_at = ?::timestamptz and scheduled_at = ?::timestamptz and not is_recheck_needed
+                from tenant_snapshot
+                """).params(instant, later).query(Boolean.class).single())
+                .isTrue();
+        assertThat(count("bike")).isEqualTo(2);
+        verify(tenant, times(2)).status();
+    }
+
+    @Test
+    @DisplayName("F-BIK-01 E2 미등록 지자체는 등록 불허만 확정하고 종료 이력을 만들지 않는다")
+    void replayMissingTenantRejection() throws Exception {
+        when(tenant.status()).thenThrow(new BusinessException(BikeError.BIK_REGISTRATION_BLOCKED));
+        for (int i = 0; i < 2; i++)
+            register(KEY, STANDARD)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("BIK_REGISTRATION_BLOCKED"));
+        verify(tenant).status();
+        assertThat(count("registration_block")).isZero();
+        assertThat(count("bike")).isZero();
+        assertThat(count("outbox_event")).isZero();
+    }
+
     private int count(String table) {
         return jdbc.sql("SELECT count(*) FROM " + table).query(Integer.class).single();
     }
@@ -339,7 +463,7 @@ class BikeAdminIntegrationTest {
     private JsonNode source(String status, boolean allowed, long number) {
         return json.readTree("""
                 {"tenantId":"001","operationStatus":"%s","appliedNo":%d,"latestChangeNo":%d,
-                 "appliedAt":"2026-12-22T09:00:00+09:00","reservation":null,
+                 "appliedAt":"2026-12-22T09:00:00+09:00","checkedAt":"2026-12-23T12:00:00+09:00","reservation":null,
                  "flags":{"isAssetRegistrationAllowed":%b},"terminationType":null,"endedAt":null}
                 """.formatted(status, number, number, allowed));
     }
@@ -359,7 +483,7 @@ class BikeAdminIntegrationTest {
     @DisplayName("F-BIK-01 E2 Tenant 허용 응답을 받는 동안 확정 종료가 먼저 저장되면 신규 등록을 막는다")
     void honorsTerminationThatCommitsWhileRegistrationIsCheckingSource() throws Exception {
         var ended = json.readTree("""
-                {"tenantId":"001","operationStatus":"ENDED","appliedNo":7,"latestChangeNo":7,
+                {"tenantId":"001","operationStatus":"ENDED","appliedNo":7,"latestChangeNo":7,"checkedAt":"2026-12-23T12:00:00+09:00",
                  "appliedAt":"2026-12-22T12:00:00+09:00","endedAt":"2026-12-22T12:00:00+09:00",
                  "terminationType":"NORMAL","reservation":null,"flags":{"isAssetRegistrationAllowed":false}}
                 """);

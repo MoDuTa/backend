@@ -5,9 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.moduta.bike.domain.BikeError;
 import com.moduta.common.core.error.BusinessException;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -23,8 +20,7 @@ class TenantStatusInputTest {
             """;
 
     private final JsonMapper json = JsonMapper.builder().build();
-    private final TenantStatusInput input =
-            new TenantStatusInput(Clock.fixed(Instant.parse("2026-12-23T01:00:00Z"), ZoneOffset.UTC));
+    private final TenantStatusInput input = new TenantStatusInput();
 
     @Test
     @DisplayName("F-BIK-01 E2 종료 예정 시각 전에는 활성 상태의 원본 허용 판정을 사용한다")

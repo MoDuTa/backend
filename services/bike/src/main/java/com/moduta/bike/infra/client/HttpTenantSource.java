@@ -1,5 +1,7 @@
 package com.moduta.bike.infra.client;
 
+import static com.moduta.bike.domain.BikeError.BIK_ACCESS_DENIED;
+import static com.moduta.bike.domain.BikeError.BIK_REGISTRATION_BLOCKED;
 import static com.moduta.bike.domain.BikeError.BIK_TENANT_UNAVAILABLE;
 
 import com.moduta.bike.application.port.TenantSource;
@@ -24,7 +26,13 @@ class HttpTenantSource implements TenantSource {
             String region = deployment.tenantId().orElseThrow().value();
             JsonNode response = client.status(region);
             if (response != null && response.path("data").isObject()) return response.path("data");
-        } catch (RestClientException | RemoteCallException e) {
+        } catch (RemoteCallException e) {
+            if (Integer.valueOf(404).equals(e.getStatus()) && e.hasCode("TNT_TENANT_NOT_FOUND"))
+                throw new BusinessException(BIK_REGISTRATION_BLOCKED);
+            if (Integer.valueOf(403).equals(e.getStatus()) && e.hasCode("TNT_TENANT_SCOPE_DENIED"))
+                throw new BusinessException(BIK_ACCESS_DENIED);
+            throw new BusinessException(BIK_TENANT_UNAVAILABLE);
+        } catch (RestClientException e) {
             throw new BusinessException(BIK_TENANT_UNAVAILABLE);
         }
         throw new BusinessException(BIK_TENANT_UNAVAILABLE);

@@ -11,20 +11,17 @@ import com.moduta.common.tenant.AppliedTenantStatus;
 import com.moduta.common.tenant.TenantReservation;
 import com.moduta.common.tenant.TenantStatus;
 import com.moduta.common.tenant.TenantStatusChange;
-import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.Instant;
-import lombok.RequiredArgsConstructor;
+import java.time.temporal.ChronoUnit;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
 /** F-BIK-01·10 등록 판정과 실제 적용·예약을 별도로 검증한다. */
 @Component
-@RequiredArgsConstructor
 public class TenantStatusInput {
     private static final long MAX_NUMBER = 9_007_199_254_740_991L;
-    private final Clock clock;
 
     public record Source(TenantUpdate update, boolean registrationAllowed) {}
 
@@ -36,19 +33,22 @@ public class TenantStatusInput {
             long applied = number(data.path("appliedNo"));
             long latest = number(data.path("latestChangeNo"));
             require(latest >= applied && (reservation == null || reservation.reservationNo() <= latest));
-            Instant checkedAt = optionalTime(data.get("checkedAt"));
-            boolean dueEnd = reservation != null
-                    && reservation.targetStatus() == ENDED
-                    && reservation.isDue(checkedAt == null ? clock.instant() : checkedAt);
+            Instant checkedAt = time(data.path("checkedAt"));
+            boolean dueEnd = reservation != null && reservation.targetStatus() == ENDED && reservation.isDue(checkedAt);
             boolean sourceAllowed = registrationAllowed(data.path("flags"));
             boolean statusAllowed = eligible(status);
             require(sourceAllowed == (statusAllowed && !dueEnd));
-            var actual = new AppliedTenantStatus<>(applied, status, time(data.path("appliedAt")), statusAllowed);
+            var actual =
+                    new AppliedTenantStatus<>(applied, status, storedTime(time(data.path("appliedAt"))), statusAllowed);
             Instant end = endTime(data, status);
             require(status != ENDED || reservation == null);
             return new Source(
                     new TenantUpdate(
-                            new TenantStatusChange<>(APPLY, latest, actual, reservation), null, null, end, true),
+                            new TenantStatusChange<>(APPLY, latest, actual, storedReservation(reservation)),
+                            null,
+                            null,
+                            end,
+                            true),
                     sourceAllowed);
         } catch (IllegalArgumentException | DateTimeException e) {
             throw new BusinessException(BIK_TENANT_UNAVAILABLE);
@@ -79,12 +79,23 @@ public class TenantStatusInput {
                 new TenantStatusChange<>(
                         type,
                         seq,
-                        new AppliedTenantStatus<>(applied, status, time(data.path("appliedAt")), flags),
-                        reservation),
+                        new AppliedTenantStatus<>(applied, status, storedTime(time(data.path("appliedAt"))), flags),
+                        storedReservation(reservation)),
                 previous,
                 closed,
                 endTime(data, status),
                 false);
+    }
+
+    // JDBC의 timestamptz 왕복과 같은 마이크로초 반올림. 원본의 기한 판정은 반올림 전에 끝낸다.
+    private static Instant storedTime(Instant value) {
+        return value.plusNanos(500).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static @Nullable TenantReservation<Boolean> storedReservation(@Nullable TenantReservation<Boolean> value) {
+        if (value == null) return null;
+        return new TenantReservation<>(
+                value.reservationNo(), value.targetStatus(), storedTime(value.effectiveAt()), value.flags());
     }
 
     private static @Nullable TenantReservation<Boolean> reservation(@Nullable JsonNode node) {
