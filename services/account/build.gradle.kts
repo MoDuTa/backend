@@ -3,6 +3,9 @@ plugins {
 }
 
 dependencies {
+    implementation(libs.nimbus.jwt)
+    implementation(libs.redis.sync)
+    implementation(libs.bouncycastle.provider)
     implementation(projects.common.web)
     implementation(projects.common.client)
     implementation(projects.common.event)

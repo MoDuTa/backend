@@ -1,0 +1,119 @@
+package com.moduta.account.application.session;
+
+import static com.moduta.account.domain.AccountError.*;
+
+import com.moduta.account.application.port.*;
+import com.moduta.account.application.session.dto.LoginAdminResult;
+import com.moduta.account.domain.*;
+import com.moduta.common.core.deployment.TenantId;
+import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.event.EventType;
+import com.moduta.common.event.outbox.Outbox;
+import com.moduta.common.event.outbox.OutboxEvent;
+import com.moduta.common.web.user.CurrentUser;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** F-ACC-07 비밀번호 변경. 최초 변경 확정 후 새 세션 발급이 실패해도 자격 변경은 유지한다. */
+@Service
+@RequiredArgsConstructor
+public class ChangePassword {
+    private final JdbcClient jdbc;
+    private final Passwords passwords;
+    private final Clock clock;
+    private final SessionStore store;
+    private final SessionTermination termination;
+    private final LoginAdmin issuer;
+    private final LoginAudit audit;
+    private final Outbox outbox;
+    private final TransactionTemplate tx;
+
+    public record Command(String currentPassword, String newPassword) {
+        @Override
+        public String toString() {
+            return "Change[redacted]";
+        }
+    }
+
+    public record Result(String result, @Nullable LoginAdminResult session) {}
+
+    record Changed(String tenantId, String accountId, Instant changedAt) {}
+
+    public Result execute(CurrentUser user, Command c) {
+        if (c.currentPassword() == null
+                || c.currentPassword().isBlank()
+                || c.currentPassword().length() > 64
+                || c.newPassword() == null) throw ACC_INVALID_REQUEST.failure();
+        var id = user.userId();
+        var before = store.find(id, false).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
+        var credentials = jdbc.sql(
+                        "SELECT login_id,password_hash FROM account WHERE account_id=? AND password_hash IS NOT NULL")
+                .param(id)
+                .query((r, n) -> List.of(r.getString(1), r.getString(2)))
+                .optional()
+                .orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
+        if (!passwords.matches(c.currentPassword(), credentials.get(1))) throw ACC_PASSWORD_MISMATCH.failure();
+        if (c.currentPassword().equals(c.newPassword()) || credentials.get(0).equalsIgnoreCase(c.newPassword()))
+            throw ACC_PASSWORD_SAME.failure();
+        AccountInputs.password(c.newPassword());
+        var hash = passwords.hash(c.newPassword());
+        tx.executeWithoutResult(s -> {
+            var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
+            var now = clock.instant();
+            if (state.credentialVersion() != before.credentialVersion()
+                    || user.sessionVersion() == null
+                    || user.sessionId() == null
+                    || !"VALID"
+                            .equals(state.check(user.sessionId(), user.sessionVersion(), now)
+                                    .result())) throw ACC_CREDENTIAL_CHANGED.failure();
+            if (state.status().equals("STOPPING") && state.changeRequired()) throw ACC_LOGOUT_ONLY.failure();
+            if (state.changeRequired()
+                    && (state.temporaryExpiresAt() == null || !now.isBefore(state.temporaryExpiresAt())))
+                throw ACC_TEMP_PASSWORD_EXPIRED.failure();
+            if (state.changeRequired()) termination.end(state, now, "FIRST_CHANGE");
+            jdbc.sql(
+                            "UPDATE account SET password_hash=?,credential_version=credential_version+1,is_change_required=false,temporary_expires_at=NULL WHERE account_id=?")
+                    .params(hash, id)
+                    .update();
+            if ("CITIZEN".equals(state.roleCode()))
+                jdbc.sql(
+                                "UPDATE phone_challenge SET invalidated_at=clock_timestamp(),message_cipher=NULL WHERE account_id=? AND purpose='RESET' AND used_at IS NULL AND invalidated_at IS NULL")
+                        .param(id)
+                        .update();
+            if (state.changeRequired() && "TENANT_MASTER".equals(state.roleCode())) {
+                var tenant = Objects.requireNonNull(state.tenantId());
+                var event = OutboxEvent.of(
+                                new EventType<>("EV-ACC-07", 1, Changed.class),
+                                "tenant-master-password-changed",
+                                tenant,
+                                new Changed(tenant, id, now))
+                        .withTenant(new TenantId(tenant))
+                        .withOccurredAt(now);
+                outbox.add(event);
+                jdbc.sql(
+                                "UPDATE tenant_followup SET pending_work=coalesce(pending_work,'{}'::jsonb)||jsonb_build_object('masterAccountId',?::text,'changedAt',?::timestamptz) WHERE tenant_id=? AND NOT is_ready_confirmed")
+                        .params(id, java.sql.Timestamp.from(now), tenant)
+                        .update();
+            }
+            audit.changed("PASSWORD_CHANGED", id, state.roleCode(), id, state.tenantId(), now);
+        });
+        if (!before.changeRequired()) return new Result("CHANGED", null);
+        try {
+            return new Result(
+                    "CHANGED",
+                    issuer.issue(
+                            new SessionStore.Credential(id, hash, before.credentialVersion() + 1),
+                            false,
+                            before.sessionVersion() + 1));
+        } catch (BusinessException | org.springframework.dao.DataAccessException failure) {
+            return new Result("CHANGED_LOGIN_REQUIRED", null);
+        }
+    }
+}

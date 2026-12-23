@@ -5,5 +5,12 @@ moduta:
     enabled: true
   outbox:
     enabled: true
+    topics: [audit-recorded, signup-consent-cleanup-requested, account-security-changed, session-ended, tenant-master-password-changed]
   processed-event:
     enabled: true
+spring:
+  data:
+    redis:
+      # F-ACC-20 원본 판정 결과를 Gateway의 1초 응답 기한 안에 돌려준다.
+      connect-timeout: 250ms
+      timeout: 250ms
