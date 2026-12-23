@@ -22,13 +22,14 @@ public class ApplyBikeChange {
     private final BikeCopyRepository bikes;
     private final VirtualDeviceRepository devices;
     private final CopySyncRepository syncs;
+    private final SyncSchedule schedule;
     private final Clock clock;
 
     /** 이미 반영한 버전이거나 더 낮으면 아무것도 바꾸지 않는다(E2). 맞는 가상 단말이 없으면 사본만 남긴다(E1). */
     @Transactional
     public void execute(BikeSnapshot bike) {
         OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
-        syncs.createIfAbsent(bike.tenantId(), SyncSchedule.nextAfter(now, bike.tenantId()));
+        syncs.createIfAbsent(bike.tenantId(), schedule.nextAfter(now, bike.tenantId()));
         Set<String> changedPrints = bikes.applyIfNewer(bike);
         if (changedPrints.isEmpty()) {
             return;

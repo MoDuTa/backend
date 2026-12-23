@@ -39,6 +39,7 @@ public class ReconcileCopies {
     private static final Duration RETRY_AFTER = Duration.ofHours(1);
 
     private final CopySyncRepository syncs;
+    private final SyncSchedule schedule;
     private final BikeCopyRepository bikes;
     private final StationCopyRepository stations;
     private final BikePort bikePort;
@@ -55,7 +56,7 @@ public class ReconcileCopies {
     public int execute() {
         int claimed = 0;
         for (CopySync sync : syncs.findDue(now())) {
-            if (syncs.claimIfDue(sync, SyncSchedule.nextAfter(now(), sync.tenantId())) == 0) {
+            if (syncs.claimIfDue(sync, schedule.nextAfter(now(), sync.tenantId())) == 0) {
                 continue;
             }
             claimed++;
