@@ -4,12 +4,12 @@
 >
 > 외부 API 14개 · 내부 API 7개 · 발행 이벤트 4개 · 수신 이벤트 3개
 
-- 담당 · 최환우 · 작성일 2026-12-18 · 수정일 2026-12-19 · 설계안
-- 기준 · [Bike 기능명세서](Bike_기능명세서.md) 0.6·부록 B.4 · [Bike ERD](Bike_ERD.md) · [SQL](Bike_ERD.sql) · 기준 커밋 `8adbeae` 기반 검토본
+- 담당 · 최환우 · 작성일 2026-12-18 · 수정일 2026-12-23 · 설계안
+- 기준 · [Bike 기능명세서](Bike_기능명세서.md) 0.6·부록 B.4 · [Bike ERD](Bike_ERD.md) · [SQL](Bike_ERD.sql) · 단말 메시지 기준 [Rent API 1.3](../rental/Rent_API명세서.md#13-단말이-서명한-값) · [메시지 샘플](../rental/Rent_단말메시지_샘플.json)
 - 적용 · [공통 API·DB 규격](../공통_API·DB규격.md) 1~6·8~10장, [공통 설계](../공통_설계문서.md) 6~8·10장. 경로·필드·응답 코드와 페이지 기본값은 Bike가 제공하는 API의 설계값이다.
 - 경로 · Gateway가 외부 `/api`를 제거한 뒤의 경로다. 예시의 헤더는 클라이언트가 보내는 값이고 경로는 서비스 기준이다. 예시는 각각 독립된 상황이다. `/internal`은 클러스터 안에서만 호출한다.
 
-[API 목록](#1-api-목록) · [외부 API](#2-외부-api) · [내부 API](#3-내부-api) · [보내는 이벤트](#4-보내는-이벤트) · [받는 이벤트](#5-받는-이벤트) · [오류 코드 전체](#6-오류-코드-전체) · [미정](#7-미정) · [후속 작업과 검증](#부록-후속-작업과-검증) · [단말 연동 기준](#bik-device-contract) · [증명 형식 제안](#bik-device-proposal)
+[API 목록](#1-api-목록) · [외부 API](#2-외부-api) · [내부 API](#3-내부-api) · [보내는 이벤트](#4-보내는-이벤트) · [받는 이벤트](#5-받는-이벤트) · [오류 코드 전체](#6-오류-코드-전체) · [미정](#7-미정) · [후속 작업과 검증](#부록-후속-작업과-검증) · [단말 연동 기준](#bik-device-contract) · [단말 증명 형식](#bik-device-proof)
 
 ## 1. API 목록
 
@@ -2105,7 +2105,6 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 | --- | --- | --- | --- |
 | 서로 다른 지자체에서 단말 번호나 공개키가 겹치면 어느 연결을 허용할 것인가? 중복·분실·탈취 이력은 누가 어떤 공통 원본으로 대조할 것인가? [Simulator ERD 7장](../simulator/Simulator_ERD.md#7-미정)에서 제시한 ‘자전거 식별번호가 작은 쪽만 연결’은 제안이다. | API-BIK-07·13·14·20, EV-BIK-01 | 단말 운영·Simulator·Rental | 여러 지자체에 단말을 배정하기 전 |
-| 요청 증명 `proof`의 계산·재전송 식별 방식, 미실행 증명 `permitRef`의 값, 세션 종료 사건 `content.reason`의 코드와 종료 증거의 `issueNo` 포함 여부를 어떻게 맞출 것인가? [형식 제안](#bik-device-proposal) 참조. | API-SIM-14·15, API-RNT-04·11·29 | Rental·Simulator·시민 앱 | 단말 연동 구현 전 |
 
 ## 부록. 후속 작업과 검증
 
@@ -2119,7 +2118,7 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 
 **누가 어떤 값을 전달하나**
 
-앱은 [API-SIM-13~15](../simulator/Simulator_API명세서.md#api-sim-13)를 통해 가상 단말과 통신한다. 앱이 받은 증거는 [API-RNT-04](../rental/Rent_API명세서.md#api-rnt-04)로, 단말이 직접 보내는 사건·상태 보고는 Gateway의 `/device`를 거쳐 지역 Rental로 간다. Bike는 공개키와 만료 시각을 제공한다. 단말 메시지와 앱의 세션 키를 Bike에 저장하지 않는다.
+앱은 [API-SIM-13~15](../simulator/Simulator_API명세서.md#api-sim-13)를 통해 가상 단말과 통신한다. 앱이 받은 증거는 [API-RNT-04](../rental/Rent_API명세서.md#api-rnt-04)로, 단말이 직접 보내는 사건·상태 보고는 Gateway의 `/device`를 거쳐 지역 Rental로 간다. Bike에 등록하는 단말 공개키는 서명 확인용 Ed25519 키 하나다. 난수와 함께 발급하는 X25519 임시 공개키는 단말 응답으로만 전달한다. Bike는 이 임시 키를 등록하거나 EV-BIK-01로 보내지 않으며 단말 메시지와 앱의 세션 키도 저장하지 않는다.
 
 **단말 번호와 공개키 대조 범위** · 직접 연결·교체는 단말 번호와 공개키를, 파일 최초 연결은 공개키를 해당 지역 안에서 검사한다. 사고 키는 지역 안에서 재연결할 수 없다([Bike ERD 3.3](Bike_ERD.md#33-device_binding), D-BIK-11·39). EV-BIK-01을 받는 Simulator는 현재 공개키 지문으로만 가상 단말을 연결한다(D-SIM-20). 지자체 간 중복이나 사고 이력을 대조할 공통 원본은 정해지지 않았다([7장](#7-미정)).
 
@@ -2127,17 +2126,24 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 
 - 보내는 쪽은 JSON을 UTF-8 바이트로 한 번만 만든 뒤 그 바이트에 [Ed25519](https://www.rfc-editor.org/rfc/rfc8032#section-5.1)로 서명한다. `signedPayload`에는 원문 바이트, `signature`에는 64바이트 서명을 각각 [표준 Base64](https://www.rfc-editor.org/rfc/rfc4648#section-4)로 담는다. 줄바꿈 없이 필요한 패딩을 유지한다. 단말의 32바이트 공개키도 같은 Base64 형식이다. API-RNT-11·12는 이 값을 `deviceKey`(44자)로 보낸다. Rental은 단말이 보낸 값과 Bike 사본의 현재 키 또는 만료 전 이전 키가 일치하는지 확인한다.
 - 앱은 두 문자열을 그대로 전달한다. 받는 쪽은 `signedPayload`를 풀어 얻은 바이트로 검증한다. JSON을 다시 만들거나 Base64의 글자에 서명하면 서로 다른 값을 검증하게 된다. `sealedRecords`는 예외로, 봉인한 암호문 바이트가 서명 대상이다. Rental이 검증하고 봉인을 풀면 `events[]`가 나온다.
-- `permitToken`·`permit`은 Rental이 서명하고 단말이 검증한다. 단말은 응답·사건·상태 보고에 직접 서명한다. 앱이 단말에 보내는 `proof`는 아래의 별도 요청 증명이다.
+- `permitToken`·`permit`은 Rental이 서명한다. 단말은 자기 지자체의 서버 서명 공개키로 검증하고, 미전송 사건은 같은 지자체의 서버 봉인 공개키로 암호화한다. `serverKeyId`는 서명 키만 가리킨다(D-BIK-23). 단말은 응답·사건·상태 보고에 직접 서명한다. 앱의 `proof`는 [세션 키로 만든 요청 증명](#bik-device-proof)이다.
 
 | 값 | 서명에 포함되는 항목 | 구분 기준 |
 | --- | --- | --- |
 | 허가 토큰 `permitToken` | `formatVersion`, `purpose`, `bikeNo`, `requestId`, `issueNo`, `serverKeyId` | `RENT`는 대여, `TEMP_UNLOCK`은 임시잠금 해제, `STATUS_CHECK`는 상태 확인 |
-| 단말 응답 `deviceResponse` | `purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`, `lockState`, `hasSession`, `recentEvents[]`, `bootNo`, `elapsedMs` | 상태 확인에는 `deviceNonce`가 없다. `lockState`는 `LOCKED` 또는 `OPEN`이다. |
-| 허가값 `permit` | `purpose`, `bikeNo`, `rentalId`, `requestId`, `deviceNonce`, `sessionKeyEnc`, `sessionValidSeconds`, `ackSeq`, `serverKeyId` | 단말이 실행할 허가값과 앱의 요청 번호·단말 난수를 함께 확인한다. |
+| 단말 응답 `deviceResponse` | `purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`, `ephemeralPublicKey`, `lockState`, `hasSession`, `recentEvents[]`, `bootNo`, `elapsedMs` | `deviceNonce`가 있을 때만 `ephemeralPublicKey`를 함께 서명한다. 상태 확인과 이미 해제를 실행한 요청에는 둘 다 생략한다. 이미 실행한 요청은 `recentEvents[]`에 최근 해제 기록을 담는다. 세션 종료는 `issueNo`도 생략한다. `lockState`는 `LOCKED` 또는 `OPEN`이다. |
+| 허가값 `permit` | `purpose`, `bikeNo`, `rentalId`, `requestId`, `deviceNonce`, `sessionKeyEnc`, `sessionValidSeconds`, `ackSeq`, `serverKeyId` | `sessionKeyEnc`는 단말 임시 공개키로 암호화한 세션 키다. 단말은 요청 번호와 난수를 확인하고 세션 키를 복호화한다. 해제 실행과 함께 세션을 교체한다. 복호화에 실패하면 `REJECTED`로 거절하고 잠금을 열지 않으며 이전 세션과 난수, 임시 키를 유지한다(F-SIM-08 허가값으로 잠금 풀기 E7). |
 | 개별 사건 `event` | `eventSeq`, `eventType`, `rentalId`, `requestId`, `bootNo`, `elapsedMs`, `content` | 사건별 원문과 서명을 보관해 다시 보낼 때도 동일한 쌍을 쓴다. |
 | 미실행 증명 `notExecutedProof` | `purpose`, `bikeNo`, `requestId`, `deviceNonce`, `permitRef`, `bootNo`, `elapsedMs` | 해당 허가값의 단말 난수가 만료되어 실행하지 않았다는 증거다. 사건 순번이 없으며 `kind=NOT_EXECUTED_PROOF`로 전달한다. 연결을 증명할 수 없으면 일반 거절로만 처리한다. |
 | [API-RNT-11 사건 묶음](../rental/Rent_API명세서.md#api-rnt-11) | `bikeNo`, `bootNo`, `elapsedMs`, `eventSeqs[]` | 송신 시점의 부팅 번호·경과 시간과 첨부 사건 순번 목록을 서명한다. 개별 사건의 서명도 유지한다. |
 | [API-RNT-12 상태 보고](../rental/Rent_API명세서.md#api-rnt-12) | `bikeNo`, `bootNo`, `elapsedMs`, `lockState`, `hasSession`, `batteryPercent`, `gps[]`, `unlockRecords[]`, `beacon`, `otherBeacon`, `eventSeqs[]` | 보고 시점의 부팅 번호·경과 시간을 쓴다. 아래의 요청별 해제 기록, 위치와 비콘 인식 시점도 서명 범위에 포함한다. |
+
+**단말 응답의 난수와 임시 공개키** · [API-SIM-13](../simulator/Simulator_API명세서.md#api-sim-13), Rent D-RNT-171·173
+
+- [API-SIM-13](../simulator/Simulator_API명세서.md#api-sim-13)의 `data.deviceResponse`와 `data.sealedRecords`는 별도 필드다. 해제 실행 전·실행 후 재요청·상태 확인 모두 미전송 사건이 있을 때만 봉인한 사건 묶음을 함께 준다. 앱은 봉인된 원문과 서명을 그대로 Rental에 전달한다.
+- 대여·임시잠금 해제 실행 전에는 단말이 난수를 낼 때마다 새 임시 키 쌍을 만든다. `ephemeralPublicKey`는 X25519 공개키 32바이트를 표준 Base64로 인코딩한 44자다. 같은 요청에 다시 발급하면 이전 난수와 임시 키를 버린다. 해제 실행과 재부팅 때도 임시 개인키를 지운다(D-SIM-30).
+- 해제를 실행한 요청 번호로 허가 토큰이 다시 오면 이번 토큰의 `issueNo`를 쓴다. 실행 기록은 바꾸지 않고 `recentEvents[]`에 그 요청의 해제 실행과 기록된 결과를 담는다. 이미 실행한 허가값 자체의 재전송은 [API-SIM-14](../simulator/Simulator_API명세서.md#api-sim-14)에서 `REJECTED`로 거절한다.
+- 응답에서 생략한 난수와 임시 공개키는 서명 대상에서도 빠진다. `recentEvents[]` 안의 해제 사건은 Rental이 확인해 단말이 원문을 지웠으면 `content.deviceNonce`를 `null`로 둔다. 그 뒤 단말이 재부팅했다면 해당 사건의 `elapsedMs`도 `null`이다(Simulator D-SIM-31).
 
 **사건 종류와 실제 내용** · `eventType`과 `content`
 
@@ -2147,7 +2153,7 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 | `UNLOCK_RESULT` | `purpose`, `result`, `deviceNonce` | `OPEN_CONFIRMED`는 열림 확인, `SENSOR_ERROR`는 센서 오류다. 난수 만료로 실행하지 않은 경우는 미실행 증명으로 구분한다. |
 | `TEMP_UNLOCK` | `result` | 세션 키로 임시잠금을 해제한 결과다. 두 결과 코드는 위와 같다. |
 | `LOCK_RESULT` | `isLeverLocked`, `isSessionDiscarded`, `beacon`, `otherBeacon`, `gps[]` | 레버 값이 거짓이면 잠금 미완료다. 세션 폐기 여부와 반납 판정은 구분한다. |
-| `SESSION_END` | `reason` | 단말이 보내는 세션 종료 사건이다. 종료 사유 코드는 [형식 제안](#bik-device-proposal)을 참조한다. |
+| `SESSION_END` | `reason` | 앱이 세션 종료를 요청한 사건으로 `content.reason`은 `APP_REQUEST` 하나다. [세션 종료 증거](#bik-device-proof)와 구분한다. |
 
 - **잠금 결과**에는 자기 지자체와 다른 지자체의 대표 비콘을 각각 최대 한 개(`tenantId`, `beaconId`, `rssi`)씩 담고 감지하지 못한 쪽은 `null`로 둔다. 다른 지역 비콘은 안내용이다. 정차 후 잠금 3초 뒤까지 1초마다 잰 `latitude`, `longitude`, `horizontalErrorM` 중 최근 5개까지 보내며, 하나도 없으면 빈 배열이다.
 - **10분 주기 상태 보고**의 `gps[]`는 1분 간격 위치와 측정 당시 `elapsedMs`를 담는다. 비콘에는 인식 당시 `bootNo`와 `elapsedMs`를 추가하며 이동하면 이전 인식값을 지운다. `unlockRecords[]`는 각 `requestId`에 대해 `isExecuted`와 `result`(`OPEN_CONFIRMED`·`SENSOR_ERROR`·`NONE`)를 담는다. 실행 후 결과가 아직 없을 수 있다. 센서 오류나 결과 없음만으로 대여 실패를 확정하지 않는다.
@@ -2158,21 +2164,18 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 - 임시잠금 해제에서 단말이 세션 없음(`NO_SESSION`)으로 답하거나 앱에 키가 없을 때(`KEY_LOST`)만 [API-RNT-07](../rental/Rent_API명세서.md#api-rnt-07)에 해당 사유로 예비 해제를 요청한다(F-RNT-04 A1). 단말이 `SESSION_EXPIRED`로 답하면 해제를 중단하고 현재 대여 상태를 확인하도록 안내한다. 만료를 키 분실이나 세션 없음으로 바꿔 보내지 않는다. `LOCK_RESULT`는 해당 잠금 때 쓴 키로 마지막 잠금 증거만 읽을 수 있다. 이 키로 세션을 되살리거나 다시 열 수 없다. 잠금 결과와 임시잠금 해제 증거는 앱이 `kind=EVENT`로 전달한다.
 - 단말은 종료 사건을 [API-RNT-11](../rental/Rent_API명세서.md#api-rnt-11)로 보낸다. 앱에는 서명한 종료 응답을 `evidenceKind=DEVICE_RESPONSE`로 돌려준다. 앱은 [API-RNT-04](../rental/Rent_API명세서.md#api-rnt-04)의 `evidences[].kind`에 이 값을 넣는다. 반납 확인 실패 신고 때는 Report를 거쳐 [API-RNT-29](../rental/Rent_API명세서.md#api-rnt-29)의 `sessionEndEvidence`로 같은 원문과 서명을 전달한다. Rental은 증거를 관리자 확인에만 쓰고 반납 판정·요금 계산에는 쓰지 않는다.
 
-<a id="bik-device-proposal" name="bik-device-proposal"></a>
+<a id="bik-device-proof" name="bik-device-proof"></a>
 
-### 단말 증명 형식 제안 · Rental·Simulator·시민 앱 협의 필요
+### 단말 증명 형식
 
-[Simulator API 7장](../simulator/Simulator_API명세서.md#7-미정)과 [Rental API 1.3](../rental/Rent_API명세서.md#13-단말이-서명한-값)을 기준으로 남은 형식만 정리한다. API-SIM-15의 요청 필드는 `requestType`, `rentalId`, `proof`로 유지한다. 현재 `proof`는 Base64이고 44자는 예시다. 아래 계산안을 채택하면 예시와 검증 조건을 64자에 맞춘다.
+**앱의 요청 증명** · [API-SIM-15 세션 키 요청](../simulator/Simulator_API명세서.md#api-sim-15), Simulator D-SIM-27
 
-1. **앱과 단말이 공통으로 아는 값**을 쓴다. `rentalId`는 [API-RNT-03](../rental/Rent_API명세서.md#api-rnt-03)의 대여 요청 번호다. [API-RNT-08](../rental/Rent_API명세서.md#api-rnt-08)로 다시 허가받아도 임시잠금 해제 요청 번호로 대체하지 않는다. `K`는 해당 세션에 발급한 `sessionKey`를 Base64로 푼 바이트다. 앱은 값이 없는 확정 응답으로 보관 중인 키를 덮어쓰지 않는다. 키가 없는 경우 임시잠금 해제에는 F-RNT-04 A1의 서버 승인 경로를 쓴다. 단말의 사건 순번이나 서버 시각을 알아야만 만들 수 있는 값은 사용하지 않는다.
-2. **새 요청**마다 앱이 보안 난수 `N` 16바이트를 만든다. `requestType`은 `TEMP_UNLOCK`, `SESSION_END`, `LOCK_RESULT` 중 하나다. 아래 `LF`는 한 바이트 `0x0A`이고 `||`는 바이트 연결이다. [HMAC-SHA-256](https://www.rfc-editor.org/rfc/rfc4231)은 표준 라이브러리를 사용하고, 32바이트 결과를 그대로 쓴다. 키는 요청 본문에 싣지 않는다.
+- 앱은 `requestType`, `rentalId`, `proof`를 보낸다. `rentalId`는 [API-RNT-03](../rental/Rent_API명세서.md#api-rnt-03)의 `rentRequestId`다. [API-RNT-08](../rental/Rent_API명세서.md#api-rnt-08)로 다시 허가받아도 임시잠금 해제 요청 번호로 바꾸지 않는다. 앱은 세션 키가 없는 확정 응답으로 보관 중인 키를 덮어쓰지 않는다.
+- 새 요청마다 앱이 만든 난수 16바이트와 세션 키로 계산한 HMAC-SHA-256 태그 32바이트를 이어 표준 Base64로 인코딩한다(`proof` 64자). 계산 순서와 입력 바이트는 API-SIM-15를 따른다. 세션 키는 보내지 않는다. Base64 형식이 틀리거나 디코딩한 길이가 48바이트가 아니면 `400 SIM_INVALID_REQUEST`, 태그가 맞지 않으면 `REJECTED`다.
+- 임시잠금 해제(`TEMP_UNLOCK`)와 세션 종료(`SESSION_END`)는 실행 전에 대여 번호·난수·요청 종류를 한 번만 기록한다. 응답을 놓친 앱은 같은 `proof`를 보낸다. 단말은 세션 상태를 확인하기 전에 실행 기록을 찾는다. 기록이 남아 있고 요청 종류와 태그가 같으면 세션 종료·만료 뒤에도 재실행 없이 최초 증거를 돌려준다. 같은 난수에 요청 종류나 태그가 다르면 `REJECTED`다.
+- Simulator의 [실행 기록 보존 기간](../simulator/Simulator_ERD.md#6-보존과-삭제)은 실행 시각부터 하루(안)다. 기록 삭제 뒤에는 최초 증거 반환을 보장하지 않는다. 잠금 결과 조회(`LOCK_RESULT`)는 실행 기록을 남기지 않고 다음 잠금 전까지 반복할 수 있다.
 
-```text
-M = UTF8("MODUTA-SESSION-V1" + LF + requestType + LF + rentalId + LF) || N
-tag = HMAC-SHA-256(K, M)
-proof = Base64(N || tag)
-```
+**미실행 증명과 세션 종료** · [Rent API 1.3](../rental/Rent_API명세서.md#13-단말이-서명한-값), Rent D-RNT-165, Simulator D-SIM-28
 
-3. **검증과 재요청** 시 단말은 요청 대상 대여·세션을 확인하고, `proof`를 풀어 얻은 48바이트에서 앞 16바이트를 난수로 읽는다. 같은 입력의 태그를 표준 라이브러리로 상수 시간 비교한다. 형식 오류는 `400 SIM_INVALID_REQUEST`, 검증 실패는 `REJECTED`다. 앱은 응답이 유실되면 같은 증명을 재전송한다. 단말은 세션별로 난수와 요청 종류를 실행 전에 한 번만 기록하고 같은 요청으로 잠금을 두 번 풀지 않는다. 이전 세션의 실행 요청은 거절한다. 같은 세션에서 완료된 요청이면 보관한 증거만 다시 주고, 결과를 확인할 수 없으면 다시 실행하지 않는다.
-4. **미실행 증명**의 `permitRef`는 해당 허가값과 연결하는 필드다. 발급했던 `permit.signature`의 Base64 문자열을 그대로 쓰는 방안을 제안한다. 요청 번호·허가값·해당 난수를 함께 확인해야 한다는 원칙은 R-RNT-05와 F-SIM-08 허가값으로 잠금 풀기 E2를 따른다.
-5. **세션 종료 메시지**에서 앱이 명시적으로 종료를 요청한 경우 `SESSION_END` 사건의 `content.reason`은 `APP_REQUEST`를 제안한다. Rental의 일반 단말 응답에는 허가 토큰 발급 번호(`issueNo`)가 있지만 API-SIM-15 요청에는 이 번호가 없다. 종료 증거에서 이 필드를 생략할 수 있는지 Rental·Simulator와 맞춘다.
+- **미실행 증명**의 `permitRef`는 발급한 허가값의 `permit.signature`를 그대로 쓴다(Base64 88자). Rental은 `requestId`, `deviceNonce`, `permitRef`가 모두 해당 허가값과 일치할 때만 증명으로 인정한다.
+- **세션 종료 응답**은 허가 토큰 없이 만든다. `purpose`는 `SESSION_END`, `requestId`는 세션을 만든 대여 요청 번호다. `issueNo`, `deviceNonce`, `ephemeralPublicKey`는 응답과 서명 대상에서 모두 뺀다. Rental은 `recentEvents[]`의 `SESSION_END` 사건에 담긴 `rentalId`로 어느 대여의 증거인지 확인한다.

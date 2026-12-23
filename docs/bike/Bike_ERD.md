@@ -1,10 +1,10 @@
 # 자전거(bike) 서비스 ERD
 
-- 작성일 2026-12-18 · 검토용 초안
+- 작성일 2026-12-18 · 수정일 2026-12-23 · 검토용 초안
 - 담당 최환우 · [PostgreSQL 테이블 생성 SQL](./Bike_ERD.sql)
-- 기준 [자전거 기능명세서](./Bike_기능명세서.md) 기준 커밋 `8adbeae` 기반 검토본 · F-BIK-01~10, D-BIK-01~44
+- 기준 [자전거 기능명세서](./Bike_기능명세서.md) · F-BIK-01~10, D-BIK-01~45
 - PostgreSQL 지역 스키마 `r{지자체 번호}_bike` · 예시 `r001_bike` · DB 계정 `r001_bike_app`
-- [공통 API·DB 규격](../공통_API·DB규격.md) 5·7·10장을 적용한다. 지자체 간 단말 대조와 증명 형식은 7장, 후속 작업과 검증은 부록을 참조한다. 업무상 지자체 번호는 지역 스키마에서 식별하며 다른 지역과 조인하지 않는다.
+- [공통 API·DB 규격](../공통_API·DB규격.md) 5·7·10장을 적용한다. 지자체 간 단말 대조는 7장, 후속 작업과 검증은 부록을 참조한다. 업무상 지자체 번호는 지역 스키마에서 식별하며 다른 지역과 조인하지 않는다.
 
 ## 1. 전체 그림
 
@@ -414,10 +414,10 @@ erDiagram
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `singleton_id` | smallint | N | `1` | 지역 안의 단일 사본 | 04·09·10 |
-| `current_status` | varchar(16) | N | — | 실제 적용 상태 | 04·09·10 |
-| `is_registration_allowed` | boolean | N | — | 현재 적용된 자산 등록 판정값 | 10 |
-| `applied_no` | bigint | N | — | 현재 상태가 적용된 번호 | 04·09·10 |
-| `applied_at` | timestamptz | N | — | 현재 상태가 적용된 시각 | 10 |
+| `current_status` | varchar(16) | Y | — | 실제 적용 상태 | 04·09·10 |
+| `is_registration_allowed` | boolean | Y | — | 현재 적용된 자산 등록 판정값 | 10 |
+| `applied_no` | bigint | Y | — | 현재 상태가 적용된 번호 | 04·09·10 |
+| `applied_at` | timestamptz | Y | — | 현재 상태가 적용된 시각 | 10 |
 | `latest_change_no` | bigint | N | — | 예약 조작을 포함한 최신 변경 번호 | 10 |
 | `reservation_no` | bigint | Y | — | 남은 예약 번호. EV-TNT-02의 예약 번호(예약을 등록한 변경 번호, 숫자) | 10 |
 | `scheduled_status` | varchar(16) | Y | — | 예정 상태 | 10 |
@@ -428,6 +428,7 @@ erDiagram
 - **PK** `singleton_id`
 - **검사·값 목록** `singleton_id = 1`. 유효한 예약은 한 건까지다. 예약 번호는 Tenant 원본의 범위(0~9,007,199,254,740,991)를 따른다. 현재 상태 다섯 가지 중 예약 대상은 운영 중지(`PAUSED`)와 운영 종료(`ENDED`)뿐이다. 더 큰 변경 번호의 예정 등록·교체·취소는 번호·예정 상태·판정·시각을 통지의 예정으로 통째로 바꾸고, 예정이 없으면 함께 비운다. 닫힌 예약 번호가 저장된 예약 번호와 같은지는 조건으로 쓰지 않는다(D-BIK-42). 상태는 `REGISTERED` 등록 대기, `READY` 준비, `ACTIVE` 활성, `PAUSED` 운영 중지, `ENDED` 운영 종료다. 등록 취소도 운영 종료에 속한다(R-TNT-01, D-BIK-27).
 - **대조** 더 큰 변경 번호로만 예약을 변경한다. 실제 상태는 별도 적용 번호로 검증한다. 적용 누락을 복구할 때 같은 변경 번호더라도 새 적용 번호를 반영할 수 있게 하고, 대조 중 받은 더 최신 정보는 보존한다. 사본은 신규 등록의 허가 근거가 아니다(F-BIK-10 E4, D-BIK-27).
+- **초기 사본** 첫 적용 확정이나 원본 확인 전에 예약 통지를 받으면 현재 상태·판정·적용 번호·적용 시각 네 값은 함께 비워 둔다. 최신 예약을 저장하고 원본 대조가 필요하다고 표시한다.
 
 ### 3.16 registration_block
 
@@ -465,7 +466,8 @@ erDiagram
 | `tenant_snapshot` | 중앙 Tenant | EV-TNT-02 지자체 상태 변경 | `latest_change_no`, `applied_no` | F-BIK-10 지자체 상태 변경 반영 · 기동 시 사본이 없거나 누락·불일치가 있을 때와 하루 한 번 F-TNT-14 지자체 최신 상태 확인 |
 
 - 자산 등록 직전 직접 등록은 Bike, 일괄 등록은 Integration이 허용 여부를 확인한다. 예정 통지 자체로 진행 중인 저장을 차단하지 않는다. 운영 중지와 운영 종료는 구분한다(D-BIK-27).
-- EV-RNT-10의 사유와 EV-FOP-02의 입고는 Bike가 처리할 업무 입력이다. Rental의 이용 상태·대여소 배치·GPS 판정, Field Ops의 배송 기록과 Report의 신고 원문은 복제하지 않는다. 단말 개인키와 세션 키도 저장하지 않는다.
+- EV-RNT-10의 사유와 EV-FOP-02의 입고는 Bike가 처리할 업무 입력이다. Rental의 이용 상태·대여소 배치·GPS 판정, Field Ops의 배송 기록과 Report의 신고 원문은 복제하지 않는다.
+- 단말마다 서명 확인용 공개키 하나만 등록한다. 단말 개인키, 난수와 함께 발급하는 임시 키, 세션 키, [요청 증명과 세션 종료 증거](Bike_API명세서.md#bik-device-proof)는 Bike DB에 저장하지 않는다(R-BIK-04, D-BIK-45, Rent D-RNT-171).
 - F-BIK-08 사본 대조용 조회에서 자전거와 정비센터의 번호·버전 및 상세를 제공한다. Rental과 Field Ops는 각각 자신의 사본을 대조하며 이곳에 외부 FK를 두지 않는다(D-BIK-06·30).
 
 ## 5. 공통 테이블
@@ -497,7 +499,6 @@ erDiagram
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 | --- | --- | --- | --- |
 | 서로 다른 지자체에서 단말 번호나 공개키가 겹치면 어느 연결을 허용할 것인가? 중복·분실·탈취 이력은 누가 어떤 공통 원본으로 대조할 것인가? [Simulator ERD 7장](../simulator/Simulator_ERD.md#7-미정)에서 제시한 ‘자전거 식별번호가 작은 쪽만 연결’은 제안이다. | `device_binding`·`bike_import_row`, F-BIK-03·07, EV-BIK-01 | 단말 운영·Simulator·Rental | 여러 지자체에 단말을 배정하기 전 |
-| 요청 증명 `proof`의 계산·재전송 식별 방식, 미실행 증명 `permitRef`의 값, 세션 종료 사건 `content.reason`의 코드와 종료 증거의 `issueNo` 포함 여부를 어떻게 맞출 것인가? [형식 제안](Bike_API명세서.md#bik-device-proposal) 참조. | [세션 요청·증거 전달](Bike_API명세서.md#bik-device-contract)은 D-BIK-45로 확정했다. 요청 증명과 종료 증거는 Bike DB에 저장하지 않는다. | Rental·Simulator·시민 앱 | 단말 연동 구현 전 |
 
 ## 부록. 후속 작업과 검증
 

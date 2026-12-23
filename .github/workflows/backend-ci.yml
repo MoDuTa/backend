@@ -1,0 +1,234 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+# 제목·본문 편집은 진행 중인 빌드를 취소하거나 같은 이름의 필수 검사를 남기지 않는다.
+concurrency:
+  group: backend-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'ci' }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    if: github.event.action != 'edited' || github.event.changes.base
+    name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Backend PR Metadata' || 'Backend Build and Test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      producer: ${{ steps.origin.outputs.attempt }}
+      index: ${{ steps.images.outputs.index }}
+      artifact: ${{ steps.archive.outputs.artifact-id }}
+    steps:
+      - name: PR 병합 결과와 전체 이력 가져오기
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: main Push의 첫 부모 이력으로 Flyway 기준 검증
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: python3 -B ci/main_flyway.py
+
+      - name: PR 대상 커밋과 Flyway 파일 비교
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # PR 병합 커밋의 첫 부모는 실제 빌드 대상에 들어간 기준 브랜치, 두 번째는 PR 작업 커밋이다.
+          if ! commits=$(git rev-list --parents -n 1 HEAD); then
+            echo "::error::체크아웃한 HEAD와 부모 커밋을 조회하지 못했습니다."
+            exit 1
+          fi
+          read -r checkout_sha first_parent second_parent extra <<< "$commits"
+          echo "GITHUB_SHA=$GITHUB_SHA CHECKOUT_SHA=$checkout_sha"
+          echo "EVENT_BASE_SHA=$EVENT_BASE_SHA FIRST_PARENT=$first_parent"
+          echo "PR_HEAD_SHA=$PR_HEAD_SHA SECOND_PARENT=$second_parent"
+          if [[ "$checkout_sha" != "$GITHUB_SHA" ]]; then
+            echo "::error::체크아웃한 HEAD가 이번 실행의 GITHUB_SHA와 다릅니다."
+            exit 1
+          fi
+          if [[ -z "$second_parent" || -n "$extra" ]]; then
+            echo "::error::PR 병합 커밋의 부모는 정확히 2개여야 합니다."
+            exit 1
+          fi
+          if [[ "$second_parent" != "$PR_HEAD_SHA" ]]; then
+            echo "::error::두 번째 부모가 PR 작업 커밋과 다릅니다."
+            exit 1
+          fi
+          for parent in "$first_parent" "$second_parent"; do
+            if ! git cat-file -e "${parent}^{commit}"; then
+              echo "::error::병합에 필요한 부모 커밋을 확인할 수 없습니다. ($parent)"
+              exit 1
+            fi
+          done
+
+          # 이벤트의 base.sha는 병합 결과보다 오래될 수 있으므로 진단에만 사용한다.
+          readonly BASE_SHA="$first_parent"
+          echo "BASE_SHA=$BASE_SHA"
+          if [[ "$EVENT_BASE_SHA" != "$BASE_SHA" ]]; then
+            echo "::notice::이벤트 기준과 병합 대상이 달라 첫 번째 부모를 기준으로 Flyway를 검사합니다."
+          fi
+
+          # PR에서 검사 스크립트까지 바뀌어도 기존 서비스와 SQL은 Git에서 별도로 대조한다.
+          if ! git diff --exit-code --name-status --no-renames --diff-filter=DT "$BASE_SHA" HEAD -- \
+            ':(glob)services/*/build.gradle.kts'; then
+            echo "::error::기존 서비스의 build.gradle.kts 삭제·이동·파일 유형 변경 여부를 확인하세요."
+            exit 1
+          fi
+          if ! git diff --exit-code --name-status --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- \
+            ':(glob)services/*/src/main/resources/db/migration/**' common/persistence/src/main/resources/db/common/; then
+            echo "::error::이미 병합된 Flyway 파일은 수정·삭제·이동할 수 없습니다."
+            exit 1
+          fi
+          python3 scripts/check-flyway-files.py "$BASE_SHA"
+
+      - name: Temurin 21과 Gradle 의존성 캐시 준비
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Gradle Wrapper와 Testcontainers용 Docker 확인
+        run: |
+          if [ ! -x ./gradlew ]; then
+            echo "::error::gradlew 파일과 실행 권한을 확인하세요."
+            exit 1
+          fi
+          if ! docker info > /dev/null 2>&1; then
+            echo "::error::Docker 데몬에 연결할 수 없어 Testcontainers를 실행할 수 없습니다."
+            exit 1
+          fi
+
+      # 의존성은 캐시하되 이전 빌드의 테스트 결과는 재사용하지 않는다.
+      - name: 전체 모듈 빌드, 품질 검사와 단위·통합 테스트
+        id: build
+        run: ./gradlew build --no-daemon --max-workers=3 --no-build-cache --console=plain
+
+      - name: 단위·통합 테스트 실행 건수 확인
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        shell: bash
+        run: python3 scripts/check-test-results.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 모듈별 JUnit XML과 HTML 리포트 저장
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-reports-${{ github.run_attempt }}
+          path: |
+            **/build/test-results/*/TEST-*.xml
+            **/build/reports/tests/**
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Test image policy and workflow without credentials
+        run: python3 -B ci/checks.py
+      - name: Require the original OCI producer
+        id: origin
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.ref_protected && github.event.deleted == false &&
+          github.event.repository.fork == false && vars.ECR_PUBLISH_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ci/recovery.py
+      - name: Build and verify all 19 boot images including billing
+        id: images
+        env:
+          PRODUCER_ATTEMPT: ${{ steps.origin.outputs.attempt }}
+          ECR_PUBLISH_ENABLED: ${{ vars.ECR_PUBLISH_ENABLED }}
+          ECR_ACCOUNT_ID: ${{ vars.ECR_ACCOUNT_ID }}
+          ECR_ROLE_ARN: ${{ vars.ECR_ROLE_ARN }}
+          ECR_PUBLISH_TARGETS: ${{ vars.ECR_PUBLISH_TARGETS }}
+          PREPARE_ECR: >-
+            ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+                github.ref_protected && github.event.deleted == false && github.event.after == github.sha &&
+                github.event.repository.fork == false && github.repository == 'MoDuTa/backend' &&
+                github.repository_id == '1456322366' && github.repository_owner_id == '356139991' &&
+                vars.ECR_PUBLISH_ENABLED == 'true' }}
+        run: python3 -B ci/images.py
+      - name: Save approved, verified OCI manifests and layers
+        if: steps.images.outputs.index != ''
+        id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-oci
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: ECR / Publish
+    needs: [build-test]
+    if: >-
+      success() && !cancelled() &&
+      needs.build-test.result == 'success' &&
+      needs.build-test.outputs.producer != '' &&
+      needs.build-test.outputs.index != '' && needs.build-test.outputs.artifact != '' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event.deleted == false && github.event.after == github.sha &&
+      github.event.repository.fork == false && github.repository == 'MoDuTa/backend' &&
+      github.repository_id == '1456322366' && github.repository_owner_id == '356139991' &&
+      vars.ECR_PUBLISH_ENABLED == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ECR_PUBLISH_ENABLED: ${{ vars.ECR_PUBLISH_ENABLED }}
+      ECR_ACCOUNT_ID: ${{ vars.ECR_ACCOUNT_ID }}
+      ECR_ROLE_ARN: ${{ vars.ECR_ROLE_ARN }}
+      ECR_PUBLISH_TARGETS: ${{ vars.ECR_PUBLISH_TARGETS }}
+      PRODUCER_ATTEMPT: ${{ needs.build-test.outputs.producer }}
+      INDEX_DIGEST: ${{ needs.build-test.outputs.index }}
+      AWS_EC2_METADATA_DISABLED: 'true'
+      AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: 'true'
+    steps:
+      - name: Start publication budget before fetching the bundle
+        run: echo "PUBLISH_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-test.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/verified-oci
+      - name: Verify checkout, approval, index, manifests and layers before authentication
+        id: verified
+        run: python3 -B ci/ecr.py verify
+      - name: Prepare registry client
+        run: |
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y skopeo
+          fi
+          aws --version
+          skopeo --version
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ steps.verified.outputs.role }}
+          allowed-account-ids: ${{ steps.verified.outputs.account }}
+          aws-region: ap-northeast-2
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Publish immutable commit tag and verify remote manifest
+        run: python3 -B ci/ecr.py publish

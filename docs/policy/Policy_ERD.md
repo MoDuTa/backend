@@ -1,7 +1,7 @@
 # Policy ERD
 
 - 담당 · 한일 / 중앙 `central_policy` / 전용 계정 `central_policy_app` (인프라에서 권한 구성)
-- 기준 · [Policy 기능명세서](./Policy_기능명세서.md) · `832abea` 기준 및 이번 내부 변경 / [공통 규격](../공통_API·DB규격.md) / [공통 설계](../공통_설계문서.md)
+- 기준 · [Policy 기능명세서](./Policy_기능명세서.md) · `837c59e` 및 12/23 가입 동의 절차 변경(D-POL-02) / [공통 규격](../공통_API·DB규격.md) / [공통 설계](../공통_설계문서.md)
 - [실행 SQL](Policy_ERD.sql) · 원문 미정 사항과 물리 구현 선택은 검토안이다.
 
 ## 1. 전체 그림
@@ -424,7 +424,7 @@ D-POL-02 · D-POL-03 · D-POL-07
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 뜻·단위·원본 | 사용 기능¹ |
 |---|---|---|---|---|---|
 | `presentation_id` PK | varchar(40) | N | 없음 | 목록 번호 | 04·09 |
-| `flow_type` | varchar(32) | N | 없음 | 절차 | 04·09 |
+| `flow_type` | varchar(32) | N | 없음 | PHONE 번호 가입, FIRST_LOGIN 이관 신규 첫 로그인. 기관 동의와 별개 | 04·09 |
 | `flow_id` | varchar(40) | N | 없음 | Account 가입 절차 | 04·09 |
 | `presented_at` | timestamptz | N | 없음 | 서버 제시 시각 | 04·09 |
 | `expires_at` | timestamptz | N | 없음 | 30분 경계 | 04·09 |
@@ -434,14 +434,13 @@ D-POL-02 · D-POL-03 · D-POL-07
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
 | PK | `pk_presentation` | `PRIMARY KEY (presentation_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
-| CHECK | `ck_presentation_flow_type` | `CHECK (flow_type IN ('PHONE', 'SOCIAL', 'FIRST_LOGIN'))` | 허용된 코드만 사용 | D 02 · 구현 제안 |
+| CHECK | `ck_presentation_flow_type` | `CHECK (flow_type IN ('PHONE', 'FIRST_LOGIN'))` | 허용된 코드만 사용 | D 02 · 구현 제안 |
 | CHECK | `ck_presentation_expiry` | `CHECK (expires_at=presented_at+interval '30 minutes')` | 같은 행의 값·상태 일관성 | D 02 · 검사식 제안 |
 | INDEX | `ix_presentation_expire` | `(expires_at)` | 유효 기간 경과 정리 | D 07 · 색인 제안 |
 
 | 컬럼 | 저장 코드 | 한글 의미 | 근거 |
 |---|---|---|---|
 | flow_type | PHONE | 번호 인증 가입 | F 04·09 · 저장 코드 제안 |
-| flow_type | SOCIAL | 소셜 | F 04·09 · 저장 코드 제안 |
 | flow_type | FIRST_LOGIN | 이관첫로그인 | F 04·09 · 저장 코드 제안 |
 
 ### 3.8 presentation_item

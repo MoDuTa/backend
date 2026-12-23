@@ -10,8 +10,10 @@ spotless = "8.12.0"
 palantir-java-format = "2.103.0"
 springdoc = "3.3.0"
 wiremock = "3.13.3"
+shedlock = "7.13.0"
 # 시험과 local/compose.yaml이 쓰는 이미지. compose.yaml의 판과 같게 둔다
 image-postgres = "16.16-alpine"
+image-kafka = "4.4.0"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -35,10 +37,12 @@ spring-boot-testcontainers = { module = "org.springframework.boot:spring-boot-te
 flyway-database-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
 postgresql = { module = "org.postgresql:postgresql" }
 spring-tx = { module = "org.springframework:spring-tx" }
+testcontainers-kafka = { module = "org.testcontainers:testcontainers-kafka" }
 testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 lombok = { module = "org.projectlombok:lombok" }
 jspecify = { module = "org.jspecify:jspecify" }
+micrometer-core = { module = "io.micrometer:micrometer-core" }
 micrometer-registry-prometheus = { module = "io.micrometer:micrometer-registry-prometheus" }
 
 spring-cloud-starter-gateway = { module = "org.springframework.cloud:spring-cloud-starter-gateway-server-webflux" }
@@ -48,6 +52,8 @@ mapstruct-processor = { module = "org.mapstruct:mapstruct-processor", version.re
 error-prone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "error-prone" }
 nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
 wiremock-standalone = { module = "org.wiremock:wiremock-standalone", version.ref = "wiremock" }
+shedlock-spring = { module = "net.javacrumbs.shedlock:shedlock-spring", version.ref = "shedlock" }
+shedlock-provider-jdbc-template = { module = "net.javacrumbs.shedlock:shedlock-provider-jdbc-template", version.ref = "shedlock" }
 springdoc-webmvc-ui = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui", version.ref = "springdoc" }
 
 # build-logic이 쓰는 Gradle 플러그인

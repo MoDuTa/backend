@@ -3,6 +3,7 @@ package com.moduta.common.persistence.idempotency;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
 import com.moduta.common.core.error.CommonErrorCodes;
+import com.moduta.common.persistence.cleanup.ExpiredRows;
 import java.time.Clock;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -30,8 +31,18 @@ import tools.jackson.databind.json.JsonMapper;
 public class IdempotencyAutoConfiguration {
 
     @Bean
+    IdempotencyKeyStore idempotencyKeyStore(JdbcClient jdbc) {
+        return new IdempotencyKeyStore(jdbc);
+    }
+
+    @Bean
+    ExpiredRows expiredIdempotencyKeys(IdempotencyKeyStore store, Clock clock) {
+        return new ExpiredRows("idempotency_key", limit -> store.deleteExpired(clock.instant(), limit));
+    }
+
+    @Bean
     IdempotentExecutor idempotentExecutor(
-            JdbcClient jdbc,
+            IdempotencyKeyStore store,
             PlatformTransactionManager transactionManager,
             CommonErrorCodes codes,
             Clock clock,
@@ -44,7 +55,7 @@ public class IdempotencyAutoConfiguration {
                 .changeDefaultPropertyInclusion(value -> value.withValueInclusion(JsonInclude.Include.NON_NULL))
                 .build();
         return new IdempotentExecutor(
-                new IdempotencyKeyStore(jdbc),
+                store,
                 new TransactionTemplate(transactionManager),
                 codes,
                 clock,

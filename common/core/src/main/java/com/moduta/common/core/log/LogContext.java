@@ -12,8 +12,15 @@ public final class LogContext {
     public static final String TENANT_ID = "tenantId";
     public static final String USER_ID = "userId";
     public static final String BUSINESS_ID = "businessId";
+    /** 처리 중인 이벤트의 번호 */
+    public static final String EVENT_ID = "eventId";
 
-    private static final List<String> KEYS = List.of(REQUEST_ID, SERVICE, TENANT_ID, USER_ID, BUSINESS_ID);
+    public static final String EVENT_TYPE = "eventType";
+    /** 돌고 있는 주기 작업의 잠금 이름 */
+    public static final String JOB = "job";
+
+    private static final List<String> KEYS =
+            List.of(REQUEST_ID, SERVICE, TENANT_ID, USER_ID, BUSINESS_ID, EVENT_ID, EVENT_TYPE, JOB);
 
     private LogContext() {}
 

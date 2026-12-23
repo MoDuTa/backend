@@ -8,7 +8,7 @@
 BEGIN;
 
 -- 모두타   /   Bike · 자전거   /   r001_bike
--- 기준  Bike_ERD.md · 기능명세 8adbeae 기반 검토본 · 공통 API·DB 규격 5·7·10장
+-- 기준  Bike_ERD.md · Bike_기능명세서.md · 공통 API·DB 규격 5·7·10장
 -- 업무 17개, 공통 3개. 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 지역 001의 초기 설치 예시. 같은 이름의 테이블이 이미 있으면 실패한다.
 CREATE SCHEMA IF NOT EXISTS r001_bike;
@@ -387,10 +387,10 @@ COMMENT ON COLUMN bike_import_attempt.updated_at IS '마지막 변경 시각';
 -- 3.15  이 지역의 적용 상태와 다음 예약 한 건
 CREATE TABLE tenant_snapshot (
     singleton_id                        smallint DEFAULT 1 NOT NULL,
-    current_status                      varchar(16) NOT NULL,
-    is_registration_allowed             boolean NOT NULL,
-    applied_no                          bigint NOT NULL,
-    applied_at                          timestamptz NOT NULL,
+    current_status                      varchar(16),
+    is_registration_allowed             boolean,
+    applied_no                          bigint,
+    applied_at                          timestamptz,
     latest_change_no                    bigint NOT NULL,
     reservation_no                      bigint,
     scheduled_status                    varchar(16),
@@ -941,6 +941,9 @@ CREATE INDEX ix_attempt_work ON bike_import_attempt (attempt_status, job_id, row
 -- 04·09는 사본의 실제 종료와 차단 근거를 대조해 정비 대기 건을 증빙 마감한다.
 ALTER TABLE tenant_snapshot
     ADD CONSTRAINT ck_tenant_singleton CHECK (singleton_id = 1),
+    ADD CONSTRAINT ck_bike_tenant_current_values CHECK (
+        num_nonnulls(current_status, is_registration_allowed, applied_no, applied_at) IN (0, 4)
+    ),
     ADD CONSTRAINT ck_tenant_status CHECK (
         current_status IN ('REGISTERED', 'READY', 'ACTIVE', 'PAUSED', 'ENDED')
     ),

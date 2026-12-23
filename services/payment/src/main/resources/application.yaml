@@ -1,3 +1,5 @@
 moduta:
   service-name: payment
   scope: CENTRAL
+  outbox:
+    enabled: true

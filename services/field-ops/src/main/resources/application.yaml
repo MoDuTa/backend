@@ -1,3 +1,7 @@
 moduta:
   service-name: field-ops
   scope: REGION
+  outbox:
+    enabled: true
+    topics:
+      - work-alert-requested
