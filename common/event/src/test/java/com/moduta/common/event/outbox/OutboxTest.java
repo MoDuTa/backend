@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.assertj.core.api.Assertions.within;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -21,6 +22,9 @@ import com.moduta.common.testsupport.IntegrationTest;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -252,6 +256,7 @@ class OutboxTest {
                 .param(alreadySent)
                 .update();
 
+        OffsetDateTime calledAt = OffsetDateTime.now(ZoneOffset.UTC);
         resend("--event-id=" + failed);
         assertThat(statuses()).containsExactly("PENDING", "FAILED", "SENT");
         assertThatIllegalStateException()
@@ -264,10 +269,14 @@ class OutboxTest {
         assertThat(statuses()).containsExactly("PENDING", "FAILED", "PENDING");
 
         resend("--all-failed");
+        // 시험 중에 시계를 맞춰 시각이 뒤로 가도 결과가 같도록, 앞뒤가 아니라 도구를 부른 시각과 가까운지 본다
         assertThat(jdbc.sql("""
-                                SELECT count(*) FROM outbox_event
-                                WHERE status = 'PENDING' AND attempt_count = 0 AND next_attempt_at <= now() AND sent_at IS NULL
-                                """).query(Integer.class).single()).isEqualTo(3);
+                                SELECT next_attempt_at FROM outbox_event
+                                WHERE status = 'PENDING' AND attempt_count = 0 AND sent_at IS NULL
+                                """).query(OffsetDateTime.class).list())
+                .hasSize(3)
+                .allSatisfy(
+                        nextAttemptAt -> assertThat(nextAttemptAt).isCloseTo(calledAt, within(60, ChronoUnit.SECONDS)));
 
         assertThatIllegalArgumentException().isThrownBy(() -> resend());
         assertThatIllegalArgumentException().isThrownBy(() -> resend("--all-failed", "--event-id=" + failed));
