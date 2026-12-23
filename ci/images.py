@@ -117,6 +117,10 @@ def main():
         from ecr import plan
 
         job = plan()
+        require(
+            os.environ["PRODUCER_ATTEMPT"] == os.environ["GITHUB_RUN_ATTEMPT"],
+            "producer did not validate this attempt",
+        )
         selected = job.targets
         bundle = Path(os.environ["RUNNER_TEMP"], "verified-oci")
         bundle.mkdir()

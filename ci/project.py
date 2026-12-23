@@ -1,6 +1,7 @@
 """Reviewed build inventory. These names do not authorize any ECR repository."""
 
 REPOSITORY = "MoDuTa/backend"
+PRODUCER = "Backend Build and Test"
 REPOSITORY_ID = "1456322366"
 CENTRAL = (
     "gateway",

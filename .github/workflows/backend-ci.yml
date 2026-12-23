@@ -21,7 +21,11 @@ jobs:
     name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Backend PR Metadata' || 'Backend Build and Test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      producer: ${{ steps.origin.outputs.attempt }}
       index: ${{ steps.images.outputs.index }}
       artifact: ${{ steps.archive.outputs.artifact-id }}
     steps:
@@ -31,14 +35,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: main Push의 실제 이전 커밋과 Flyway 파일 비교
+      - name: main Push의 첫 부모 이력으로 Flyway 기준 검증
         if: github.event_name == 'push'
         env:
           BEFORE: ${{ github.event.before }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git cat-file -e "$BEFORE^{commit}"
-          python3 scripts/check-flyway-files.py "$BEFORE"
+          AFTER: ${{ github.event.after }}
+        run: python3 -B ci/main_flyway.py
 
       - name: PR 대상 커밋과 Flyway 파일 비교
         if: github.event_name == 'pull_request'
@@ -136,9 +138,19 @@ jobs:
 
       - name: Test image policy and workflow without credentials
         run: python3 -B ci/checks.py
+      - name: Require the original OCI producer
+        id: origin
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.ref_protected && github.event.deleted == false &&
+          github.event.repository.fork == false && vars.ECR_PUBLISH_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ci/recovery.py
       - name: Build and verify all 19 boot images including billing
         id: images
         env:
+          PRODUCER_ATTEMPT: ${{ steps.origin.outputs.attempt }}
           ECR_PUBLISH_ENABLED: ${{ vars.ECR_PUBLISH_ENABLED }}
           ECR_ACCOUNT_ID: ${{ vars.ECR_ACCOUNT_ID }}
           ECR_ROLE_ARN: ${{ vars.ECR_ROLE_ARN }}
@@ -155,10 +167,10 @@ jobs:
         id: archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: verified-${{ github.sha }}-${{ github.run_attempt }}
+          name: verified-${{ github.sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/verified-oci
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
 
   publish:
@@ -167,6 +179,7 @@ jobs:
     if: >-
       success() && !cancelled() &&
       needs.build-test.result == 'success' &&
+      needs.build-test.outputs.producer != '' &&
       needs.build-test.outputs.index != '' && needs.build-test.outputs.artifact != '' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       github.ref_protected && github.event.deleted == false && github.event.after == github.sha &&
@@ -183,10 +196,13 @@ jobs:
       ECR_ACCOUNT_ID: ${{ vars.ECR_ACCOUNT_ID }}
       ECR_ROLE_ARN: ${{ vars.ECR_ROLE_ARN }}
       ECR_PUBLISH_TARGETS: ${{ vars.ECR_PUBLISH_TARGETS }}
+      PRODUCER_ATTEMPT: ${{ needs.build-test.outputs.producer }}
       INDEX_DIGEST: ${{ needs.build-test.outputs.index }}
       AWS_EC2_METADATA_DISABLED: 'true'
       AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: 'true'
     steps:
+      - name: Start publication budget before fetching the bundle
+        run: echo "PUBLISH_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
