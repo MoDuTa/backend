@@ -15,6 +15,7 @@ public class RevokeSigningSessions {
     private final TransactionTemplate tx;
     private final SessionReplica cache;
     private final Clock clock;
+    private final SessionTermination termination;
 
     public void execute(Instant cutoff) {
         if (cutoff.isAfter(clock.instant())) throw new IllegalArgumentException("폐기 시각은 현재보다 늦을 수 없습니다.");
@@ -28,7 +29,13 @@ public class RevokeSigningSessions {
                     if (sessions.find(id, false).orElseThrow().recordNo() != previous.recordNo()) continue;
                     throw new IllegalStateException("세션 종료 준비 실패");
                 }
-                if (Boolean.TRUE.equals(tx.execute(status -> sessions.revoke(previous, cutoff, clock.instant())))) {
+                boolean revoked = Boolean.TRUE.equals(tx.execute(status -> {
+                    var endedAt = clock.instant();
+                    if (!sessions.revoke(previous, cutoff, endedAt)) return false;
+                    termination.ended(previous, endedAt, "SIGNING_KEY_REVOKED");
+                    return true;
+                }));
+                if (revoked) {
                     var now = sessions.find(id, false).orElseThrow();
                     cache.publish(now.current(clock.instant()));
                 }

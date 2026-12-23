@@ -10,9 +10,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.moduta.account.application.session.*;
 import com.moduta.account.application.signup.*;
 import com.moduta.account.infra.client.*;
+import com.moduta.account.infra.credential.PasswordVerifier;
 import com.moduta.common.core.error.*;
 import com.moduta.common.core.response.ApiResponse;
+import com.moduta.common.core.user.UserRole;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.common.web.user.CurrentUser;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -20,6 +23,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** F-ACC-01 시민 전화번호 회원가입과 F-ACC-03·04·05 세션 */
 @IntegrationTest
@@ -291,6 +298,88 @@ class CitizenSignupIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
+    }
+
+    @MockitoSpyBean
+    PasswordVerifier verifier;
+
+    @Autowired
+    PlatformTransactionManager transactions;
+
+    @Autowired
+    ChangePassword changePassword;
+
+    @Test
+    @DisplayName("F-ACC-01 A4 이관 등록이 번호 조회 직후 먼저 커밋되면 임시 계정은 남기지 않고 가입 증표를 무효화한다")
+    void migrationWinsDuringSignup() {
+        var attempt = request();
+        var migration = new TransactionTemplate(transactions);
+        migration.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        // 번호 점유 조회가 끝나고 가입 프로필을 넣기 전에 별도 트랜잭션에서 이관을 확정한다.
+        doAnswer(invocation -> {
+                    migration.executeWithoutResult(s -> firstLoginProfile("migrated"));
+                    return invocation.callRealMethod();
+                })
+                .when(verifier)
+                .hash(password);
+
+        rejectSignup(attempt, ACC_PHONE_UNAVAILABLE);
+        assertThat(jdbc.sql("SELECT status FROM signup_proof WHERE proof_type='PHONE'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("INVALID");
+        rejectSignup(attempt, ACC_SIGNUP_PROOF_INVALID);
+        assertThat(jdbc.sql("SELECT account_id FROM account WHERE role_code='CITIZEN'")
+                        .query(String.class)
+                        .list())
+                .containsExactly("migrated");
+        assertThat(jdbc.sql("SELECT phone_key FROM citizen_profile WHERE account_id='migrated'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(data.digest("phone", 1, PHONE));
+        verifyNoInteractions(policy);
+    }
+
+    @Test
+    @DisplayName("F-ACC-07 E5 비밀번호 검증 도중 탈퇴가 접수되면 자격과 재설정 요청을 유지한다")
+    void withdrawalDuringPasswordCheck() {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        login.execute(new LoginCitizen.Command("demo001", password, false));
+        var user = jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
+                .param(id)
+                .query((r, n) ->
+                        new CurrentUser(id, UserRole.CITIZEN, null, r.getString(1), r.getLong(2), "NORMAL", null, null))
+                .single();
+        var credentials = jdbc.sql("SELECT password_hash,credential_version FROM account WHERE account_id=?")
+                .param(id);
+        var before = credentials.query().singleRow();
+        jdbc.sql("""
+                INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,account_id,
+                    credential_version,binding_hash,expires_at,verified_at)
+                SELECT 'reset',p.phone_key,p.phone_key_version,'RESET',a.account_id,a.credential_version,
+                    repeat('b',64),now()+interval '5 minutes',now()
+                FROM account a JOIN citizen_profile p USING(account_id) WHERE a.account_id=?
+                """).param(id).update();
+        doAnswer(invocation -> {
+                    var valid = invocation.callRealMethod();
+                    jdbc.sql("UPDATE account SET status='WITHDRAWING',state_version=state_version+1 WHERE account_id=?")
+                            .param(id)
+                            .update();
+                    return valid;
+                })
+                .when(verifier)
+                .matches(eq(password), anyString());
+
+        var change = new ChangePassword.Command(password, "Next!2x" + UUID.randomUUID());
+        assertThatThrownBy(() -> changePassword.execute(user, change))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_CREDENTIAL_CHANGED));
+        assertThat(credentials.query().singleRow()).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT invalidated_at IS NULL FROM phone_challenge WHERE challenge_id='reset'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
     }
 
     private void firstLoginProfile(String id) {

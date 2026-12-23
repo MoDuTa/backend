@@ -74,6 +74,10 @@ public class ChangePassword {
                             .equals(state.check(user.sessionId(), user.sessionVersion(), now)
                                     .result())) throw ACC_CREDENTIAL_CHANGED.failure();
             if (state.status().equals("STOPPING") && state.changeRequired()) throw ACC_LOGOUT_ONLY.failure();
+            // 같은 세션이라도 비밀번호 검증 중 탈퇴·중지·준비 확인 대기로 권한이 바뀔 수 있다.
+            var type = state.type();
+            if (!"NORMAL".equals(type) && !"FIRST_CHANGE_RESTRICTED".equals(type))
+                throw ACC_CREDENTIAL_CHANGED.failure();
             if (state.changeRequired()
                     && (state.temporaryExpiresAt() == null || !now.isBefore(state.temporaryExpiresAt())))
                 throw ACC_TEMP_PASSWORD_EXPIRED.failure();

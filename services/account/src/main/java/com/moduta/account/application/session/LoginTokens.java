@@ -56,7 +56,10 @@ public class LoginTokens {
     }
 
     Refreshed refresh(SessionState state) {
-        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS), expires = now.plusSeconds(1800);
+        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+        Instant absolute = Objects.requireNonNull(state.login().expiresAt());
+        Instant expires = now.plus(Duration.ofMinutes(30));
+        if (absolute.isBefore(expires)) expires = absolute.truncatedTo(ChronoUnit.SECONDS);
         return new Refreshed(
                 keys.sign(
                         state.accountId(),
@@ -66,7 +69,7 @@ public class LoginTokens {
                         expires),
                 "rt_" + randomToken(),
                 expires,
-                java.util.Objects.requireNonNull(state.login().expiresAt()),
+                absolute,
                 state.type());
     }
 

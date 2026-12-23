@@ -300,6 +300,44 @@ class AdminLoginIntegrationTest {
                 .isOne();
     }
 
+    @Test
+    @DisplayName("F-ACC-19 긴급 폐기 시 유효한 시민과 배송기사의 세션 종료만 한 번씩 알린다")
+    void revokeNotifiesOnlyLivePushSessions() throws Exception {
+        loginSession();
+        for (String account : List.of("citizen", "driver", "expired")) {
+            boolean driver = account.equals("driver");
+            jdbc.sql("""
+                    INSERT INTO account(account_id,role_code,tenant_id,login_id,status,password_hash)
+                    VALUES (?,?,?,?,'ACTIVE',?)
+                    """)
+                    .params(
+                            account,
+                            driver ? "DRIVER" : "CITIZEN",
+                            driver ? "001" : null,
+                            account,
+                            passwords.hash(password))
+                    .update();
+            jdbc.sql("""
+                    INSERT INTO login_session(account_id,tenant_id,session_id,session_version,record_no,login_at,absolute_expires_at,is_auto_login)
+                    SELECT account_id,tenant_id,account_id,session_version,record_no,now()-interval '2 hours',
+                        now() + CASE WHEN account_id='expired' THEN -interval '1 hour' ELSE interval '1 hour' END,false
+                    FROM account WHERE account_id=?
+                    """).param(account).update();
+        }
+        var cutoff = java.time.Instant.now();
+        revoke.execute(cutoff);
+        revoke.execute(cutoff);
+        assertThat(jdbc.sql("SELECT count(*) FROM login_session")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("""
+                SELECT payload->>'sessionId' || '/' || (payload->>'roleCode') || '/' || (payload->>'reason')
+                FROM outbox_event WHERE event_type='EV-ACC-02' AND payload->>'accountId'=message_key
+                """).query(String.class).list())
+                .containsExactlyInAnyOrder("citizen/CITIZEN/SIGNING_KEY_REVOKED", "driver/DRIVER/SIGNING_KEY_REVOKED");
+    }
+
     @MockitoSpyBean
     LoginAudit auditLog;
 

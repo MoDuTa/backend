@@ -59,6 +59,8 @@ class SignupAccounts {
                     new Cleanup(id, request, "PHONE", reason)));
     }
 
+    static final class PhoneConflict extends RuntimeException {}
+
     void profile(String id, SignupPhones.Phone key, String phone, String name, Instant now) {
         var v = data.version("identity");
         if (jdbc.sql(
@@ -73,7 +75,7 @@ class SignupAccounts {
                                 v,
                                 data.seal("citizen_profile", id, "name_cipher", name))
                         .update()
-                != 1) throw ACC_PHONE_UNAVAILABLE.failure();
+                != 1) throw new PhoneConflict();
     }
 
     String complete(String id, Instant now) {
