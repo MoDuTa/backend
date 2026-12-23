@@ -1,5 +1,11 @@
 # API-STN-06·07 재고 등 쓰기 불가 필드와 정수·불리언의 묵시적 변환을 거절한다.
 spring:
+  data:
+    redis:
+      repositories:
+        enabled: false
+      connect-timeout: 300ms
+      timeout: 300ms
   jackson:
     deserialization:
       fail-on-unknown-properties: true

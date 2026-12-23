@@ -410,7 +410,8 @@ X-Tenant-ID: 001
 
 - GET `/admin/station/stations` · F-STN-02 관리자 대여소 조회와 정보·운영 상태 변경 · D-STN-01·06·09·16
 - 지자체 MASTER·GENERAL · 자기 지역에서 설치 대기·폐쇄까지 번호순으로 조회한다. 지도 묶음 규칙은 적용하지 않는다. 다음 예시는 첫 두 지점 중 한 곳의 재고만 지연되고 다음 페이지가 있는 경우다.
-- [Field Ops 관리자 화면](../field-ops/FieldOps_API명세서.md)(API-FOP-07~09)은 화면에 보이는 작업 중 `stationId`가 있는 지점만 같은 지역에서 한 번씩 확인한다. 현재 목록에서 이름을 찾고, 이 페이지에 없거나 좌표가 필요하면 해당 지점의 [API-STN-05](#api-stn-05) 상세에서 이름과 좌표를 함께 받는다. 전체 목록을 끝까지 읽지 않는다. 지점 번호가 없거나 분실 전 마지막 대여소뿐인 경우 대여소 좌표를 현재 자전거 위치로 쓰지 않는다.
+- 현장 운영 지도에서 관할 전체를 표시할 때는 상태 필터를 생략하고 `page.nextCursor`가 null이 될 때까지 같은 조건으로 조회한다. 각 지점의 이름·좌표·운영 상태를 목록에서 함께 받는다.
+- [Field Ops 관리자 화면](../field-ops/FieldOps_API명세서.md)(API-FOP-07~09)에서 보이는 작업의 지점 이름을 찾을 때는 목록을 끝까지 읽지 않는다. 같은 지역의 `stationId`별로 현재 목록에서 이름과 좌표를 찾고, 없는 지점만 [API-STN-05](#api-stn-05)로 한 번씩 확인한다. 지점 번호가 없거나 분실 전 마지막 대여소뿐인 경우 대여소 좌표를 현재 자전거 위치로 쓰지 않는다.
 
 **요청**
 
@@ -429,6 +430,8 @@ X-Tenant-ID: 001
 | 200 | data | object[] | N | 소속 지점 목록, 없으면 빈 배열 |
 | 200 | data[].stationId | string | N | 대여소 번호 |
 | 200 | data[].stationName | string | N | 대여소 이름 |
+| 200 | data[].latitude | number | N | 등록 위도 |
+| 200 | data[].longitude | number | N | 등록 경도 |
 | 200 | data[].status | string | N | WAIT_INSTALL 설치 대기, OPERATING 운영, PAUSED 일시 중지, CLOSED 폐쇄 |
 | 200 | data[].inventory | object | N | 재고 표시 정보 |
 | 200 | data[].inventory.status | string | N | 재고 표시 표의 상태 |
@@ -462,6 +465,8 @@ X-Tenant-ID: 001
     {
       "stationId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
       "stationName": "가람역",
+      "latitude": 37.5665,
+      "longitude": 126.978,
       "status": "OPERATING",
       "inventory": {
         "status": "CURRENT",
@@ -473,6 +478,8 @@ X-Tenant-ID: 001
     {
       "stationId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632002",
       "stationName": "시청앞",
+      "latitude": 37.5663,
+      "longitude": 126.9779,
       "status": "OPERATING",
       "inventory": {
         "status": "DELAYED",

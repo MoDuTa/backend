@@ -132,6 +132,10 @@ class AdminStationWriteIntegrationTest {
         mvc.perform(get(BASE).param("status", "WAIT_INSTALL").with(admin(TENANT_GENERAL)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].stationId").value(id))
+                .andExpect(jsonPath("$.data[0].latitude").isNumber())
+                .andExpect(jsonPath("$.data[0].latitude").value(37.5665))
+                .andExpect(jsonPath("$.data[0].longitude").isNumber())
+                .andExpect(jsonPath("$.data[0].longitude").value(126.978))
                 .andExpect(jsonPath("$.data[0].inventory.status").value("INITIAL"))
                 .andExpect(jsonPath("$.data[0].inventory.availableCount").value(0))
                 .andExpect(jsonPath("$.page.size").value(20));

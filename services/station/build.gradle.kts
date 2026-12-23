@@ -9,6 +9,7 @@ dependencies {
     implementation(projects.common.persistence)
     implementation(projects.common.tenant)
     implementation(projects.common.scheduler)
+    implementation("org.springframework.boot:spring-boot-starter-data-redis")
 
     testImplementation(projects.common.testSupport)
 }
