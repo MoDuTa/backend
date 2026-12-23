@@ -18,7 +18,21 @@ COMMON_NAME = re.compile(r'V0_1__create_shedlock\.sql')
 
 
 def git(*args):
-    return subprocess.run(['git', '-c', 'core.quotepath=off', *args], capture_output=True, text=True)
+    result = subprocess.run(['git', '-c', 'core.quotepath=off', *args], capture_output=True, text=True)
+    if result.returncode:
+        sys.exit(f"git {' '.join(args)} 실패 (종료 코드 {result.returncode}): {result.stderr.strip()}")
+    return result
+
+
+def services(base):
+    """빌드 파일이 지워져도 기준 커밋에 있던 서비스의 마이그레이션까지 검사한다."""
+    folders = {p.parent for p in Path('services').glob('*/build.gradle.kts')}
+    paths = git('ls-tree', '-r', '-z', '--name-only', base, '--', 'services').stdout
+    for path in paths.split('\0'):
+        match = re.match(r'(services/[^/]+)/(?:build\.gradle\.kts$|src/main/resources/db/migration/)', path)
+        if match:
+            folders.add(Path(match[1]))
+    return sorted(folders)
 
 
 def version(name):
@@ -45,7 +59,7 @@ def check(folder, name_rule, first, is_region, base):
         info, path = line.split('\t')
         old[path] = info.split()[2]
     for path, blob in old.items():
-        if not Path(path).exists():
+        if not Path(path).is_file():
             problems.append(f'{path} | 병합된 파일을 지움')
         elif git('hash-object', path).stdout.strip() != blob:
             problems.append(f'{path} | 병합된 파일을 고침')
@@ -64,7 +78,9 @@ def check(folder, name_rule, first, is_region, base):
         if number in seen:
             problems.append(f'{path} | {seen[number]}과 판이 같음')
         seen.setdefault(number, file.name)
-        if path not in old and number <= latest:
+        # 새 서비스의 V1은 이미 배포된 공통 마이그레이션보다 앞설 수 있다.
+        new_service_init = not old and file.name == 'V1__init.sql'
+        if path not in old and number <= latest and not new_service_init:
             problems.append(f'{path} | 판이 {base}의 마지막 파일보다 크지 않음')
         if is_region:
             problems += [f'{path}:{n} | 지자체 번호가 남음 | {line}'
@@ -73,16 +89,26 @@ def check(folder, name_rule, first, is_region, base):
 
 
 def main():
-    base = sys.argv[1] if len(sys.argv) > 1 else 'origin/develop'
-    if git('rev-parse', '--verify', '-q', base).returncode != 0:
-        sys.exit(f'비교할 브랜치가 없습니다: {base}')
+    ref = sys.argv[1] if len(sys.argv) > 1 else 'origin/develop'
+    base = git('rev-parse', '--verify', '--end-of-options', f'{ref}^{{commit}}').stdout.strip()
+    missing = []
     targets = [(COMMON, COMMON_NAME, 'V0_1__create_shedlock.sql', False)]
-    for build in sorted(Path('services').glob('*/build.gradle.kts')):
-        resources = build.parent / 'src/main/resources'
-        is_region = 'scope: REGION' in (resources / 'application.yaml').read_text(encoding='utf-8')
+    for service in services(base):
+        resources = service / 'src/main/resources'
+        config = resources / 'application.yaml'
+        if not service.is_dir():
+            missing.append(f'{service} | 기존 서비스 폴더가 삭제되거나 이동함')
+        elif not (service / 'build.gradle.kts').is_file():
+            missing.append(f'{service}/build.gradle.kts | 기존 서비스의 빌드 파일이 없음')
+        is_region = False
+        if config.is_file():
+            is_region = 'scope: REGION' in config.read_text(encoding='utf-8')
+        else:
+            missing.append(f'{config} | 서비스 설정 파일이 없어 지역 여부를 확인할 수 없음')
         targets.append((resources / 'db/migration', NAME, 'V1__init.sql', is_region))
     results = [check(*target, base) for target in targets]
     problems = [problem for _, found in results for problem in found]
+    problems.extend(missing)
     print(f'폴더 {len(targets)}개, 파일 {sum(count for count, _ in results)}개, 문제 {len(problems)}개')
     print('\n'.join(problems))
     return 1 if problems else 0
