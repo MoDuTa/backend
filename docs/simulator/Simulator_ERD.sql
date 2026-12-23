@@ -157,7 +157,7 @@ COMMENT ON TABLE unlock_attempt IS '대여 요청 번호 하나에 낸 단말 �
 COMMENT ON COLUMN unlock_attempt.device_id IS '가상 단말 번호 [F-SIM-07·08·10]';
 COMMENT ON COLUMN unlock_attempt.request_id IS '요청 번호. 허가 토큰에 담겨 옴(rental의 대여 요청 번호) [F-SIM-07·08·10]';
 COMMENT ON COLUMN unlock_attempt.purpose IS '허가 토큰의 용도. 상태 확인 용도는 난수를 내지 않아 행을 만들지 않음 [F-SIM-07·08]';
-COMMENT ON COLUMN unlock_attempt.issue_no IS '허가 토큰의 발급 번호. 단말 응답에 그대로 담음 [F-SIM-07]';
+COMMENT ON COLUMN unlock_attempt.issue_no IS '난수를 낸 허가 토큰의 발급 번호. 단말 응답에는 이번에 받은 토큰의 값을 담음 [F-SIM-07]';
 COMMENT ON COLUMN unlock_attempt.nonce IS '단말 난수. 해제를 실행하거나 재부팅으로 버리면 NULL [F-SIM-07·08]';
 COMMENT ON COLUMN unlock_attempt.ephemeral_private_key_enc IS '암호화한 단말 임시 개인키. 난수와 함께 만들고 함께 버림 [F-SIM-07·08]';
 COMMENT ON COLUMN unlock_attempt.nonce_issued_at IS '난수를 낸 시각 [F-SIM-07·08]';

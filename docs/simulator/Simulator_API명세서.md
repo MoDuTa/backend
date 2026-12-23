@@ -146,7 +146,8 @@ publicKey,privateKey
 - PUT `/ops/simulator/server-keys` · F-SIM-01 단말 키 적재 A1 · D-SIM-16, D-SIM-24, D-SIM-29, Bike D-BIK-23
 - ROOT가 지자체 하나를 정해 그 지역 rental의 서버 서명 공개키와 키 ID의 목록, 서버 봉인 공개키를 넣습니다. 넣은 값이 그 지자체에 저장된 단말 공통 설정 전체를 바꿉니다. 다른 지자체의 키는 바꾸지 않습니다(D-SIM-29). 목록에 있는 키 ID는 넣거나 값을 바꾸고, 목록에 없는 키 ID의 서명 공개키는 지웁니다. 봉인 공개키는 지자체마다 한 건만 두고 덮어씁니다. 같은 요청을 다시 보내도 결과가 같습니다.
 - 옛 서버 서명 공개키를 빼는 API는 따로 없습니다. 서버 키 교체 중에는 옛 키와 새 키를 함께 넣고, 교체가 끝나면 새 키만 넣어 옛 키를 뺍니다(D-SIM-24). 빠진 키 ID로 서명한 허가 토큰은 '응답 없음'입니다(F-SIM-07 E1).
-- 지자체 번호는 형식만 확인합니다. 배포 설정에 지자체를 더하기 전에도 키를 먼저 넣을 수 있게 하기 위해서입니다. 번호를 잘못 넣었는지는 API-SIM-09의 `serverKeys[]`로 확인합니다.
+- 지자체 번호는 형식만 확인합니다. 배포 설정에 지자체를 더하기 전에도 키를 먼저 넣을 수 있게 하기 위해서입니다. 넣은 뒤에는 API-SIM-09의 `serverKeys[]`에서 넣으려던 지자체의 `signKeyIds`가 이번에 넣은 목록과 같은지 확인합니다.
+- 다른 기존 지자체의 번호로 잘못 넣으면 그 지자체의 키가 바뀌어 가상 단말이 모두 답하지 않게 됩니다. 이때는 두 지자체 모두 맞는 키를 다시 넣습니다. 이 잘못은 `isConfigured`로 드러나지 않습니다.
 - 지우기와 넣기는 한 트랜잭션에서 합니다. 두 요청이 겹치면 트랜잭션 동안 `server_key`를 잡아 하나씩 처리하고 나중 요청의 목록이 남습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -557,7 +558,7 @@ Authorization: Bearer <access-token>
 <a id="api-sim-09" name="api-sim-09"></a>
 
 - GET `/ops/simulator/readiness` · F-SIM-05 시뮬레이터 상태 조회 · F-SIM-01 E3
-- 시연 준비가 됐는지 봅니다. 새 지자체는 `serverKeys[]`에서 키 등록을 빠뜨렸는지 확인합니다. 배포 설정에 없는 지자체 번호가 보이면 번호를 잘못 넣은 것입니다. 결제 시뮬레이터에 켜진 이상 재현과 사본 대조의 마지막 시각도 여기서 봅니다. 요청 값이 없습니다.
+- 시연 준비가 됐는지 봅니다. 새 지자체는 `serverKeys[]`에서 키 등록을 빠뜨렸는지 확인합니다. `isConfigured`가 false인 지자체는 배포 설정에 없는 번호입니다. 배포 전에 미리 등록했는지, 철거했는지, 번호를 잘못 넣었는지는 ROOT가 확인합니다(D-SIM-29). 결제 시뮬레이터에 켜진 이상 재현과 사본 대조의 마지막 시각도 여기서 봅니다. 요청 값이 없습니다.
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -565,6 +566,7 @@ Authorization: Bearer <access-token>
 | 200 | data.linkedDeviceCount | integer | N | 식별번호가 연결된 가상 단말 수 |
 | 200 | data.serverKeys | object[] | N | 지자체별 단말 공통 설정. 배포 설정의 지자체 목록(`MODUTA_TENANTS`)과 키가 저장된 지자체를 합쳐 지자체마다 하나, 번호 순. 이벤트를 아직 받지 않았거나 키를 넣지 않은 지자체도 나옴(D-SIM-29) |
 | 200 | data.serverKeys[].tenantId | string | N | 지자체 번호 |
+| 200 | data.serverKeys[].isConfigured | boolean | N | 배포 설정의 지자체 목록에 있는지. false면 미리 등록한 것, 철거한 것, 잘못 넣은 것 중 하나 |
 | 200 | data.serverKeys[].signKeyIds | string[] | N | 저장된 서버 서명 키 ID. 비어 있으면 단말 공통 설정이 없어 그 지자체의 가상 단말이 답하지 않음 |
 | 200 | data.serverKeys[].hasSealKey | boolean | N | 서버 봉인 공개키가 있는지 |
 | 200 | data.pgAnomalies | object[] | N | 결제 시뮬레이터에 켜진 이상 재현. `anomalyType`, `turnedOnAt` |
@@ -589,7 +591,7 @@ Authorization: Bearer <access-token>
     "waitingDeviceCount": 50,
     "linkedDeviceCount": 1150,
     "serverKeys": [
-      { "tenantId": "001", "signKeyIds": ["rnt-sign-2026-12"], "hasSealKey": true }
+      { "tenantId": "001", "isConfigured": true, "signKeyIds": ["rnt-sign-2026-12"], "hasSealKey": true }
     ],
     "pgAnomalies": [],
     "copySyncs": [
@@ -762,8 +764,9 @@ Authorization: Bearer <access-token>
 ### 2.13 API-SIM-13 허가 토큰 전달
 <a id="api-sim-13" name="api-sim-13"></a>
 
-- POST `/me/simulator/candidates/{candidateId}/permit-tokens` · F-SIM-07 단말 응답 주기 · D-SIM-02, D-SIM-05, Rent D-RNT-81
-- 앱이 rental에서 받은 허가 토큰을 후보에 보내고 서명된 단말 응답을 받습니다. 시민과 배송기사가 부릅니다. 대여 요청·임시잠금 해제 용도면 단말 난수(10초)와 단말 임시 키(D-SIM-30)가 생기고, 같은 요청 번호로 다시 오면 이전 난수와 임시 키를 버립니다. 상태 확인 용도면 난수를 내지 않습니다(A1).
+- POST `/me/simulator/candidates/{candidateId}/permit-tokens` · F-SIM-07 단말 응답 주기 · D-SIM-02, D-SIM-05, D-SIM-31, Rent D-RNT-81
+- 앱이 rental에서 받은 허가 토큰을 후보에 보내고 서명된 단말 응답을 받습니다. 시민과 배송기사가 부릅니다. 대여 요청·임시잠금 해제 용도면 단말 난수(10초)와 단말 임시 키(D-SIM-30)가 생기고, 해제를 실행하지 않은 같은 요청 번호로 다시 오면 이전 난수와 임시 키를 버립니다. 상태 확인 용도면 난수를 내지 않습니다(A1).
+- 이미 해제를 실행한 요청 번호로 다시 오면 `OK`로 답하되 난수와 임시 키를 내지 않고, 그 요청의 해제 실행과 결과를 `recentEvents[]`에 담습니다(A2, D-SIM-31). `issueNo`는 이번에 받은 허가 토큰의 값입니다. 앱은 이 응답도 그대로 rental에 보냅니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -776,7 +779,7 @@ Authorization: Bearer <access-token>
 |---|---|---|---|---|
 | 200 | data.result | string | N | `OK` 단말 응답을 줌. `NO_RESPONSE` 응답 없음: 서버 서명이 틀림, 모르는 키 ID, 다른 식별번호, 모르는 용도(E1), BLE 응답 없음 재현(E2), 없는 후보나 식별번호를 뗀 가상 단말(R-SIM-01). 앱은 Rent S1 E1처럼 다음 후보로 감 |
 | 200 | data.deviceResponse | object | Y | 서명된 단말 응답. `OK`일 때만. 서명 불일치·가짜 후보 재현이면 다른 키로 서명한 값이 오고 앱이 서명을 확인해 걸러 냄(E3) |
-| 200 | data.deviceResponse.signedPayload | string | N | 서명 대상. 푼 항목은 Rent API 명세서 1.3(`purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`, `ephemeralPublicKey`, `lockState`, `hasSession`, `recentEvents[]`, `bootNo`, `elapsedMs`). 상태 확인 용도면 `deviceNonce`와 `ephemeralPublicKey`가 없음. Base64 |
+| 200 | data.deviceResponse.signedPayload | string | N | 서명 대상. 푼 항목은 Rent API 명세서 1.3(`purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`, `ephemeralPublicKey`, `lockState`, `hasSession`, `recentEvents[]`, `bootNo`, `elapsedMs`). 상태 확인 용도이거나 이미 해제를 실행한 요청이면 `deviceNonce`와 `ephemeralPublicKey`가 없음. Base64 |
 | 200 | data.deviceResponse.signature | string | N | 단말 서명. Base64 |
 | 200 | data.sealedRecords | object | Y | 봉인된 사건 기록. 미전송 사건이 있을 때만 |
 | 200 | data.sealedRecords.signedPayload | string | N | 그 지자체의 서버 봉인 공개키로 묶은 미전송 사건 묶음(암호문, Rent API 명세서 1.3의 암호화 규칙). Base64 |
@@ -911,8 +914,8 @@ Content-Type: application/json
 
 {
   "requestType": "TEMP_UNLOCK",
-  "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632401",
-  "proof": "oKGio6SlpqeoqaqrrK2ury2gzDX1ASJLYAtYs79IXWefR8esaiYQB1hkM+058iux"
+  "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+  "proof": "oKGio6SlpqeoqaqrrK2ur9tE0JNwe67P18S08/kqmVPIhsN4oqmttyxJATo/UCxs"
 }
 ```
 
@@ -1240,4 +1243,5 @@ payload는 보내는 서비스의 명세서가 원본입니다. simulator는 중
 | 단말 동작의 결과를 200의 `result`로 답하는 것과 `candidateId`를 불투명 문자열로 두는 것. 앱의 BLE 계층을 simulator API로 바꾼 빌드가 이 값들을 BLE 결과에 대응시키고, 1.2 표대로 rental에 전달해야 함(기능명세서 5.2) | API-SIM-12~15 | 프론트엔드 | 앱 BLE 대체 빌드 전 |
 | 단말 키 파일 형식(안): `publicKey,privateKey` 두 열의 CSV, Base64 표기. 자전거 CSV의 단말 공개키 열과 같은 표기여야 지문이 맞음 | API-SIM-01 | 데이터셋을 만드는 쪽, 환우(bike·integration) | 가상 도시 데이터셋을 만들기 전 |
 | 한 번에 받는 대상 수(놓기 500, 이상 재현 500), 목록 상한 200, 이동 시간 상한 하루, 서버 서명 공개키 목록 5개. 모두 (안) | API-SIM-02·03·05·06·07·08·11 | 규성 | 가상 도시 데이터셋의 크기가 정해질 때 |
+| 서명 키 ID에 지자체 번호를 넣을지. 지자체마다 키 ID가 같으면 다른 지자체의 키를 넣어도 `signKeyIds`만으로는 드러나지 않음 | API-SIM-02·09 | 인프라팀 | 지자체별 서버 키를 만들기 전 |
 | RQ-101 '모의 여부 표시'. simulator API는 모의 표시를 따로 주지 않음. 결제는 payment가 모의 거래로 표시(기능명세서 5.2) | API-SIM-16~19 | 요구사항명세서 | 요구사항명세서 갱신 때 |

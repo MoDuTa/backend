@@ -322,7 +322,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | `device_id` | varchar(40) | N | 없음 | 가상 단말 번호 | F-SIM-07·08·10 |
 | `request_id` | varchar(40) | N | 없음 | 요청 번호. 허가 토큰에 담겨 옴(rental의 대여 요청 번호) | F-SIM-07·08·10 |
 | `purpose` | varchar(16) | N | 없음 | 허가 토큰의 용도. 상태 확인 용도는 난수를 내지 않아 행을 만들지 않음 | F-SIM-07·08 |
-| `issue_no` | integer | N | 없음 | 허가 토큰의 발급 번호. 단말 응답에 그대로 담음 | F-SIM-07 |
+| `issue_no` | integer | N | 없음 | 난수를 낸 허가 토큰의 발급 번호. 단말 응답에는 이번에 받은 토큰의 값을 담음 | F-SIM-07 |
 | `nonce` | bytea | Y | 없음 | 단말 난수. 해제를 실행하거나 재부팅으로 버리면 NULL | F-SIM-07·08 |
 | `ephemeral_private_key_enc` | bytea | Y | 없음 | 암호화한 단말 임시 개인키. 난수와 함께 만들고 함께 버림 | F-SIM-07·08 |
 | `nonce_issued_at` | timestamptz | N | 없음 | 난수를 낸 시각 | F-SIM-07·08 |
@@ -339,7 +339,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
-| PK | `pk_unlock_attempt` | `device_id, request_id` | 요청 번호마다 한 행. 같은 요청 번호로 난수를 다시 요청하면 이 행의 난수를 바꿔 이전 난수를 버림 | F-SIM-07 3단계 |
+| PK | `pk_unlock_attempt` | `device_id, request_id` | 요청 번호마다 한 행. 해제를 실행하지 않은 같은 요청 번호로 난수를 다시 요청하면 이 행의 난수를 바꿔 이전 난수를 버림 | F-SIM-07 3단계 |
 | FK | `fk_unlock_attempt_virtual_device` | `device_id → virtual_device(device_id)` | 난수를 낸 단말 | F-SIM-07 |
 | CHECK | `ck_unlock_status` | `status IN ('ISSUED','EXECUTED','DISCARDED') AND purpose IN ('RENT','TEMP_UNLOCK')` | 허용된 상태와 용도만 저장 | F-SIM-07·08 |
 | CHECK | `ck_unlock_nonce` | `(status = 'ISSUED') = (nonce IS NOT NULL) AND nonce_expires_at > nonce_issued_at AND (nonce IS NULL OR octet_length(nonce) BETWEEN 16 AND 64)` | 쓸 수 있는 난수는 발급 상태에만 있음. 실행하거나 버린 난수는 남기지 않음 | F-SIM-08 7단계, F-SIM-04 A1 |
@@ -349,6 +349,10 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_unlock_result` | `(result IS NULL AND result_event_seq IS NULL) OR (result IS NOT NULL AND result_event_seq IS NOT NULL AND status = 'EXECUTED' AND result IN ('OPEN_CONFIRMED','SENSOR_ERROR'))` | 결과는 실행한 행에만 있고 두 값 중 하나 | F-SIM-08 6단계·E5 |
 | INDEX | `ix_unlock_recent` | `(device_id, executed_at DESC) WHERE status = 'EXECUTED'` | 단말 응답과 상태 보고에 담을 최근 해제 실행 기록 | D-SIM-17 |
 | INDEX | `ix_unlock_purge` | `(nonce_issued_at)` | 하루 지난 행 지우기(6장) | F-SIM-11 5단계 |
+
+**난수 다시 내기와 이미 실행한 요청(F-SIM-07 3단계·A2, D-SIM-31).** `INSERT … ON CONFLICT (device_id, request_id) DO UPDATE SET status = 'ISSUED', issue_no = …, nonce = …, … WHERE unlock_attempt.status <> 'EXECUTED'`로 난수를 냅니다. 0행이면 이미 해제를 실행한 요청이므로 행을 바꾸지 않고, 난수 없이 최근 해제 기록을 담아 답합니다. 해제 실행과 동시에 와도 행 잠금을 기다린 뒤 상태를 다시 보므로 실행 기록이 지워지지 않습니다. 최근 해제 기록은 `pending_event`에 남아 있으면 그 원문의 값을 쓰고, 확인 순번으로 지워졌으면 이 행의 순번·대여 번호·부팅 번호·결과로 만들며 난수는 null입니다. 경과 시간은 부팅 번호가 지금과 같으면 `executed_at`으로 계산하고, 다르면 null입니다.
+
+**재부팅(F-SIM-04 A1).** `status = 'ISSUED'`인 행만 `DISCARDED`로 바꿉니다. `EXECUTED` 행은 그대로 둡니다.
 
 **세션 키를 먼저 풂(D-SIM-30).** 행을 읽어 난수가 같고 만료 전이면 임시 개인키로 세션 키를 먼저 풉니다. 풀지 못하면 아무것도 바꾸지 않고 거절합니다(F-SIM-08 E7). 만료된 행의 임시 개인키로는 풀지 않습니다.
 
@@ -810,7 +814,7 @@ simulator에는 회원의 개인정보가 없습니다. 계정 번호는 ROOT의
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
 | `virtual_device`, `virtual_location` | 계속 둠 | 지우는 기능이 없음. 지자체가 철거돼도 가상 단말은 연결 대기로 남음 | D-SIM-16, D-SIM-19 |
-| `server_key` | 다음 단말 공통 설정 입력까지 | 지자체 단위 전체 교체라 새 목록에 없는 서명 공개키는 그때 지움 | D-SIM-24·29 |
+| `server_key` | 다음 단말 공통 설정 입력까지 | 지자체 단위 전체 교체라 새 목록에 없는 서명 공개키는 그때 지움. 지자체가 철거돼도 남으며 API-SIM-09에 `isConfigured = false`로 보임 | D-SIM-24·29 |
 | `device_session` | 세션을 버릴 때까지 | 잠금·세션 종료·세션 교체·식별번호 해제 때 지움 | D-SIM-18 |
 | `unlock_attempt` | 난수를 낸 시각부터 하루(안) | 하루 한 번 `ix_unlock_purge`로 지움. 만료된 난수와 임시 개인키도 이때 함께 지움. 상태 보고의 '최근 해제 실행 기록'은 그 안의 것만 담음 | D-SIM-17·30 |
 | `session_request` | 실행한 시각부터 하루(안) | 하루 한 번 `ix_sreq_purge`로 지움. 식별번호를 뗄 때도 지움(안). 그 뒤에 같은 요청 증명이 다시 오면 세션이 없어 실행되지 않음 | D-SIM-27 |

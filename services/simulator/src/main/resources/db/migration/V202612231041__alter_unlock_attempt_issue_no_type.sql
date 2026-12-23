@@ -7,3 +7,5 @@ ALTER TABLE unlock_attempt
     ADD CONSTRAINT ck_unlock_issue_no CHECK (
         issue_no > 0
     );  -- 발급 번호는 양수
+
+COMMENT ON COLUMN unlock_attempt.issue_no IS '난수를 낸 허가 토큰의 발급 번호. 단말 응답에는 이번에 받은 토큰의 값을 담음 [F-SIM-07]';
