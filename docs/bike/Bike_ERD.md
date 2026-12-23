@@ -414,10 +414,10 @@ erDiagram
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `singleton_id` | smallint | N | `1` | 지역 안의 단일 사본 | 04·09·10 |
-| `current_status` | varchar(16) | N | — | 실제 적용 상태 | 04·09·10 |
-| `is_registration_allowed` | boolean | N | — | 현재 적용된 자산 등록 판정값 | 10 |
-| `applied_no` | bigint | N | — | 현재 상태가 적용된 번호 | 04·09·10 |
-| `applied_at` | timestamptz | N | — | 현재 상태가 적용된 시각 | 10 |
+| `current_status` | varchar(16) | Y | — | 실제 적용 상태 | 04·09·10 |
+| `is_registration_allowed` | boolean | Y | — | 현재 적용된 자산 등록 판정값 | 10 |
+| `applied_no` | bigint | Y | — | 현재 상태가 적용된 번호 | 04·09·10 |
+| `applied_at` | timestamptz | Y | — | 현재 상태가 적용된 시각 | 10 |
 | `latest_change_no` | bigint | N | — | 예약 조작을 포함한 최신 변경 번호 | 10 |
 | `reservation_no` | bigint | Y | — | 남은 예약 번호. EV-TNT-02의 예약 번호(예약을 등록한 변경 번호, 숫자) | 10 |
 | `scheduled_status` | varchar(16) | Y | — | 예정 상태 | 10 |
@@ -428,6 +428,7 @@ erDiagram
 - **PK** `singleton_id`
 - **검사·값 목록** `singleton_id = 1`. 유효한 예약은 한 건까지다. 예약 번호는 Tenant 원본의 범위(0~9,007,199,254,740,991)를 따른다. 현재 상태 다섯 가지 중 예약 대상은 운영 중지(`PAUSED`)와 운영 종료(`ENDED`)뿐이다. 더 큰 변경 번호의 예정 등록·교체·취소는 번호·예정 상태·판정·시각을 통지의 예정으로 통째로 바꾸고, 예정이 없으면 함께 비운다. 닫힌 예약 번호가 저장된 예약 번호와 같은지는 조건으로 쓰지 않는다(D-BIK-42). 상태는 `REGISTERED` 등록 대기, `READY` 준비, `ACTIVE` 활성, `PAUSED` 운영 중지, `ENDED` 운영 종료다. 등록 취소도 운영 종료에 속한다(R-TNT-01, D-BIK-27).
 - **대조** 더 큰 변경 번호로만 예약을 변경한다. 실제 상태는 별도 적용 번호로 검증한다. 적용 누락을 복구할 때 같은 변경 번호더라도 새 적용 번호를 반영할 수 있게 하고, 대조 중 받은 더 최신 정보는 보존한다. 사본은 신규 등록의 허가 근거가 아니다(F-BIK-10 E4, D-BIK-27).
+- **초기 사본** 첫 적용 확정이나 원본 확인 전에 예약 통지를 받으면 현재 상태·판정·적용 번호·적용 시각 네 값은 함께 비워 둔다. 최신 예약을 저장하고 원본 대조가 필요하다고 표시한다.
 
 ### 3.16 registration_block
 

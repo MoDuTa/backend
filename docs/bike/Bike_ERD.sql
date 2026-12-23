@@ -387,10 +387,10 @@ COMMENT ON COLUMN bike_import_attempt.updated_at IS '마지막 변경 시각';
 -- 3.15  이 지역의 적용 상태와 다음 예약 한 건
 CREATE TABLE tenant_snapshot (
     singleton_id                        smallint DEFAULT 1 NOT NULL,
-    current_status                      varchar(16) NOT NULL,
-    is_registration_allowed             boolean NOT NULL,
-    applied_no                          bigint NOT NULL,
-    applied_at                          timestamptz NOT NULL,
+    current_status                      varchar(16),
+    is_registration_allowed             boolean,
+    applied_no                          bigint,
+    applied_at                          timestamptz,
     latest_change_no                    bigint NOT NULL,
     reservation_no                      bigint,
     scheduled_status                    varchar(16),
@@ -941,6 +941,9 @@ CREATE INDEX ix_attempt_work ON bike_import_attempt (attempt_status, job_id, row
 -- 04·09는 사본의 실제 종료와 차단 근거를 대조해 정비 대기 건을 증빙 마감한다.
 ALTER TABLE tenant_snapshot
     ADD CONSTRAINT ck_tenant_singleton CHECK (singleton_id = 1),
+    ADD CONSTRAINT ck_bike_tenant_current_values CHECK (
+        num_nonnulls(current_status, is_registration_allowed, applied_no, applied_at) IN (0, 4)
+    ),
     ADD CONSTRAINT ck_tenant_status CHECK (
         current_status IN ('REGISTERED', 'READY', 'ACTIVE', 'PAUSED', 'ENDED')
     ),

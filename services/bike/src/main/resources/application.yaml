@@ -5,5 +5,7 @@ moduta:
     enabled: true
   outbox:
     enabled: true
+    topics:
+      - asset-changed
   processed-event:
     enabled: true
