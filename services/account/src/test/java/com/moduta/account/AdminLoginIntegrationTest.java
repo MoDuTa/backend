@@ -9,15 +9,22 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.moduta.account.application.port.LoginAudit;
+import com.moduta.account.application.port.SessionReplica;
+import com.moduta.account.application.port.SessionReplica.Write;
 import com.moduta.account.application.session.*;
 import com.moduta.account.application.session.dto.LoginAdminCommand;
+import com.moduta.account.domain.SessionState.Snapshot;
+import com.moduta.account.domain.SessionStore;
 import com.moduta.account.infra.credential.PasswordVerifier;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jwt.SignedJWT;
 import java.security.*;
 import java.security.interfaces.RSAPublicKey;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,6 +37,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.GenericContainer;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @IntegrationTest
 @org.springframework.context.annotation.Import(com.moduta.common.testsupport.RedisTestConfiguration.class)
@@ -237,6 +245,211 @@ class AdminLoginIntegrationTest {
      """).param(id).query(String.class).list();
         assertThat(rows).hasSize(1);
         assertThat(rows.getFirst()).doesNotContain(password, loginId, sid, "refresh", "Token");
+    }
+
+    @Autowired
+    SessionReplica replica;
+
+    @Autowired
+    SessionStore sessions;
+
+    private final String key = "account:session:" + id;
+
+    private Snapshot current() {
+        return sessions.find(id, false).orElseThrow().current(Instant.now());
+    }
+
+    private void checkRepair(String sid, String damaged, String expected) throws Exception {
+        redis.opsForValue().set(key, damaged);
+        check(sid, 1)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("VALID"));
+        assertThat(redis.opsForValue().get(key)).as(damaged).isEqualTo(expected);
+        assertThat(redis.getExpire(key)).isPositive();
+    }
+
+    @Test
+    @DisplayName("F-ACC-20 세션·계정 상태 확인은 순번 누락·손상 및 읽을 수 없는 사본을 복구한다")
+    void repairRecordNumber() throws Exception {
+        String sid = loginSession();
+        String expected = json.writeValueAsString(current());
+        var copy = json.readValue(expected, ObjectNode.class);
+        copy.put("needsSourceCheck", "invalid");
+        checkRepair(sid, copy.toString(), expected);
+        copy.remove("needsSourceCheck");
+        copy.remove("recordNo");
+        checkRepair(sid, copy.toString(), expected);
+        for (String data : List.of("null", "false", "\"bad\"", "1.5", "{}", "[]")) {
+            copy.set("recordNo", json.readTree(data));
+            checkRepair(sid, copy.toString(), expected);
+        }
+        for (String data : List.of("{", "null", "[]", "true")) checkRepair(sid, data, expected);
+    }
+
+    @Test
+    @DisplayName("F-ACC-20 세션·계정 상태 확인은 API-ACC-57 조회로 같은 순번의 불완전한 VALID 사본을 복구한다")
+    void repairRequiredFields() throws Exception {
+        String sid = loginSession();
+        String expected = json.writeValueAsString(current());
+        for (String field : List.of(
+                "sessionAbsoluteExpiresAt",
+                "result",
+                "accountId",
+                "sessionId",
+                "sessionVersion",
+                "sessionType",
+                "isLogoutOnly",
+                "roleCode",
+                "accountStatus")) {
+            var copy = json.readValue(expected, ObjectNode.class);
+            copy.remove(field);
+            checkRepair(sid, copy.toString(), expected);
+            copy.putNull(field);
+            checkRepair(sid, copy.toString(), expected);
+            copy.put(field, " ");
+            checkRepair(sid, copy.toString(), expected);
+        }
+        assertThat(replica.publish(current())).isEqualTo(Write.CURRENT);
+    }
+
+    @Test
+    @DisplayName("F-ACC-20 세션·계정 상태 확인은 소속 지자체와 청구 담당자 로그인 버전을 해당 역할에서만 복구한다")
+    void repairRoleFields() {
+        for (String role : List.of("DRIVER", "TENANT_MASTER", "TENANT_GENERAL", "BILLING_OPERATOR")) {
+            boolean billing = role.equals("BILLING_OPERATOR");
+            var source = Snapshot.builder()
+                    .accountId(id)
+                    .result("VALID")
+                    .accountStatus("ACTIVE")
+                    .sessionId(UUID.randomUUID().toString())
+                    .sessionVersion(1L)
+                    .recordNo(1L)
+                    .sessionAbsoluteExpiresAt(Instant.now().plusSeconds(300))
+                    .sessionType("NORMAL")
+                    .isLogoutOnly(false)
+                    .roleCode(role)
+                    .tenantId(billing ? null : "001")
+                    .loginStateVersion(billing ? 0L : null)
+                    .build();
+            var copy = json.readValue(json.writeValueAsString(source), ObjectNode.class);
+            copy.putNull(billing ? "loginStateVersion" : "tenantId");
+            redis.opsForValue().set(key, copy.toString());
+            assertThat(replica.publish(source)).as(role).isEqualTo(Write.APPLIED);
+            assertThat(redis.opsForValue().get(key)).isEqualTo(json.writeValueAsString(source));
+            assertThat(replica.publish(source)).isEqualTo(Write.CURRENT);
+        }
+    }
+
+    @Test
+    @DisplayName("F-ACC-20 세션·계정 상태 확인은 정상 사본의 TTL과 같은 순번의 BLOCKED 판정을 유지한다")
+    void keepCompleteReplica() throws Exception {
+        loginSession();
+        var source = current();
+        var copy = json.readValue(json.writeValueAsString(source), ObjectNode.class);
+        copy.remove("tenantId");
+        copy.remove("loginStateVersion");
+        for (String value : List.of(
+                copy.toString(),
+                json.writeValueAsString(source),
+                json.writeValueAsString(Snapshot.builder()
+                        .accountId(id)
+                        .recordNo(1L)
+                        .result("BLOCKED")
+                        .blockReason("SESSION_EXPIRED")
+                        .build()))) {
+            redis.opsForValue().set(key, value, Duration.ofMinutes(2));
+            assertThat(replica.prepare(id, 1)).isFalse();
+            assertThat(replica.publish(source)).isEqualTo(Write.CURRENT);
+            assertThat(redis.opsForValue().get(key)).isEqualTo(value);
+            assertThat(redis.getExpire(key)).isBetween(1L, 120L);
+        }
+    }
+
+    @Test
+    @DisplayName("F-ACC-20 세션·계정 상태 확인은 변경 중 표시와 교체 후 새 사본을 지연된 쓰기로 덮지 않는다")
+    void delayedPublication() throws Exception {
+        String first = loginSession();
+        var previous = current();
+        String partial = "{\"recordNo\":1,\"result\":\"VALID\"}";
+        redis.opsForValue().set(key, partial);
+        assertThat(replica.prepare(id, 1)).isFalse();
+        assertThat(redis.opsForValue().get(key)).isEqualTo(partial);
+        jdbc.sql(
+                        "UPDATE session_sync SET applied_at=now()-interval '2 minutes',recheck_at=now()-interval '1 minute' WHERE account_id=?")
+                .param(id)
+                .update();
+        // 새 세션의 DB 변경이 커밋되기 전 다른 연결에서 이전 세션을 조회하고 동기화한다.
+        doAnswer(call -> {
+                    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                        executor.submit(() -> {
+                                    String marker = redis.opsForValue().get(key);
+                                    assertThat(marker).contains("needsSourceCheck");
+                                    check(first, 1)
+                                            .andExpect(jsonPath("$.data.result").value("VALID"));
+                                    assertThat(replica.publish(previous)).isEqualTo(Write.NEWER);
+                                    sync.execute();
+                                    assertThat(jdbc.sql(
+                                                            "SELECT verified_at IS NULL FROM session_sync WHERE account_id=? AND record_no=1")
+                                                    .param(id)
+                                                    .query(Boolean.class)
+                                                    .single())
+                                            .isTrue();
+                                    assertThat(redis.opsForValue().get(key)).isEqualTo(marker);
+                                    return null;
+                                })
+                                .get(10, TimeUnit.SECONDS);
+                    }
+                    return call.callRealMethod();
+                })
+                .when(auditLog)
+                .record(any(), any());
+        String second = loginSession();
+        String updated = redis.opsForValue().get(key);
+        assertThat(updated).contains(second).doesNotContain(first, "needsSourceCheck");
+        assertThat(replica.publish(previous)).isEqualTo(Write.NEWER);
+        assertThat(replica.prepare(id, 2)).isFalse();
+        check(first, 1).andExpect(jsonPath("$.data.result").value("BLOCKED"));
+        assertThat(redis.opsForValue().get(key)).isEqualTo(updated);
+        redis.opsForValue().set(key, partial);
+        assertThat(replica.publish(current())).isEqualTo(Write.APPLIED);
+        assertThat(redis.opsForValue().get(key)).isEqualTo(updated);
+    }
+
+    @Test
+    @DisplayName("F-ACC-20 세션·계정 상태 확인은 동기화 재확인 때 같은 순번의 손상도 복구한 뒤 마감한다")
+    void syncPartialReplica() throws Exception {
+        loginSession();
+        redis.opsForValue().set(key, "{\"recordNo\":1,\"result\":\"VALID\"}");
+        jdbc.sql(
+                        "UPDATE session_sync SET applied_at=now()-interval '2 minutes',recheck_at=now()-interval '1 minute' WHERE account_id=?")
+                .param(id)
+                .update();
+        sync.execute();
+        assertThat(redis.opsForValue().get(key)).isEqualTo(json.writeValueAsString(current()));
+        assertThat(jdbc.sql("SELECT verified_at IS NOT NULL FROM session_sync WHERE account_id=?")
+                        .param(id)
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("F-ACC-20 세션·계정 상태 확인은 더 높은 순번과 시각이 손상된 변경 표시를 보호한다")
+    void repairDoesNotPreemptChange() throws Exception {
+        String sid = loginSession();
+        for (String value : List.of(
+                "{\"recordNo\":2,\"result\":\"VALID\"}",
+                "{\"recordNo\":\"2\",\"result\":\"VALID\"}",
+                "{\"recordNo\":2,\"needsSourceCheck\":true,\"markedAt\":\"invalid\"}",
+                "{\"needsSourceCheck\":true}")) {
+            redis.opsForValue().set(key, value);
+            check(sid, 1)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.recordNo").value(1));
+            assertThat(redis.opsForValue().get(key)).isEqualTo(value);
+        }
+        assertThat(replica.prepare(id, 2)).isTrue();
+        assertThat(replica.publish(current())).isEqualTo(Write.NEWER);
     }
 
     @Test
