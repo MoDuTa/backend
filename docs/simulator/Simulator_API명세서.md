@@ -21,7 +21,7 @@
 | 번호 | 메서드 | 경로 | 호출자 | 기능 | 멱등 키 |
 |---|---|---|---|---|---|
 | [API-SIM-01](#api-sim-01) | POST | `/ops/simulator/device-keys` | ROOT | F-SIM-01 단말 키 적재<br>단말 키 파일 적재 | 없음 · 공개키 지문 유일 제약 |
-| [API-SIM-02](#api-sim-02) | PUT | `/ops/simulator/server-keys` | ROOT | F-SIM-01 단말 키 적재<br>단말 공통 설정 입력 | 없음 · 넣은 목록으로 전체 교체 |
+| [API-SIM-02](#api-sim-02) | PUT | `/ops/simulator/server-keys` | ROOT | F-SIM-01 단말 키 적재<br>단말 공통 설정 입력 | 없음 · 넣은 목록으로 그 지자체의 전체 교체 |
 | [API-SIM-03](#api-sim-03) | POST | `/ops/simulator/placements` | ROOT | F-SIM-02 가상 자전거 놓기<br>자전거 목록 놓기 | 없음 · 지금 상태 조건 |
 | [API-SIM-04](#api-sim-04) | POST | `/ops/simulator/bulk-placements` | ROOT | F-SIM-02 가상 자전거 놓기<br>지자체 일괄 놓기 | 없음 · 창고에 있는 것만 |
 | [API-SIM-05](#api-sim-05) | POST | `/ops/simulator/bikes/{bikeNo}/operations` | ROOT | F-SIM-03 가상 자전거 옮기기·잠그기 | 없음 · 지금 상태 조건 |
@@ -59,12 +59,12 @@
 - `/me`는 로그인한 시민과 배송기사만 부릅니다. 배송기사는 API-SIM-12·13만 쓸 수 있습니다(R-SIM-05). Gateway는 API-SIM-12·13을 탈퇴 처리 중인 시민과 중지 처리 중인 배송기사에게도, API-SIM-14·15를 탈퇴 처리 중인 시민에게도 통과시킵니다([RT-GWY-50](../gateway/Gateway_API명세서.md#rt-gwy-50)·[51](../gateway/Gateway_API명세서.md#rt-gwy-51)). 반납·임시잠금 해제·거치에 필요하기 때문이고, simulator는 세션 종류를 보지 않습니다. simulator는 앱 사용자의 위치와 대여 자격을 보지 않습니다(D-SIM-02, R-SIM-01).
 - `/internal`은 payment만 부릅니다. `X-Internal-Service`가 `payment`이고 `X-Internal-Token`이 맞는지 확인합니다.
 - **단말 동작의 결과는 200의 `result`로 답합니다.** API-SIM-13~15는 실물 단말의 BLE 응답을 대신하므로, 단말이 답하지 않거나 거절한 것은 API 실패가 아닙니다. `NO_RESPONSE`의 이유(재현, 토큰 불일치, 식별번호 미연결)는 응답으로 구분해 주지 않습니다. 앱의 BLE 계층은 `NO_RESPONSE`를 BLE 응답 없음과 같게 다룹니다. HTTP 오류는 입력 형식과 권한에만 씁니다.
-- **서명된 값은 rental과 같은 모양으로 옮깁니다.** 허가 토큰, 허가값, 단말 응답, 사건, 봉인된 사건 기록은 [Rent API 명세서 1.3](../rental/Rent_API명세서.md#13-단말이-서명한-값)이 원본입니다. 서명 대상(`signedPayload`)과 서명(`signature`, Ed25519 64바이트)을 각각 Base64 문자열로 싣는 한 쌍이고, 서명 대상은 UTF-8 JSON(안)입니다. 앱은 rental에서 받은 `permitToken`·`permit` 객체를 그대로 simulator에 보내고, simulator에서 받은 객체를 그대로 rental에 전달합니다(아래 표). simulator는 실물 단말처럼 그 안의 항목을 풀어 확인하고 서명합니다.
+- **서명된 값은 rental과 같은 모양으로 옮깁니다.** 허가 토큰, 허가값, 단말 응답, 사건, 봉인된 사건 기록은 [Rent API 명세서 1.3](../rental/Rent_API명세서.md#13-단말이-서명한-값)이 원본입니다. 서명 대상(`signedPayload`)과 서명(`signature`, Ed25519 64바이트)을 각각 Base64 문자열로 싣는 한 쌍이고, 서명 대상은 UTF-8 JSON입니다(봉인된 사건 기록만 암호문). 세션 키와 봉인된 사건 기록의 암호화도 그 절의 암호화 규칙을 따릅니다. 앱은 rental에서 받은 `permitToken`·`permit` 객체를 그대로 simulator에 보내고, simulator에서 받은 객체를 그대로 rental에 전달합니다(아래 표). simulator는 실물 단말처럼 그 안의 항목을 풀어 확인하고 서명합니다.
 
 | simulator가 주는 값 | 앱이 전달하는 rental API | rental의 필드 |
 |---|---|---|
 | API-SIM-13 `deviceResponse` | [API-RNT-03](../rental/Rent_API명세서.md#api-rnt-03) 대여 승인, [API-RNT-08](../rental/Rent_API명세서.md#api-rnt-08) 임시잠금 해제 승인, [API-RNT-05](../rental/Rent_API명세서.md#api-rnt-05) 서명 불일치 보고 | `deviceResponse`, `candidates[].lastResponse`. API-RNT-04에는 `kind = DEVICE_RESPONSE` |
-| API-SIM-13 `sealedRecords` | API-RNT-03·08, [API-RNT-04](../rental/Rent_API명세서.md#api-rnt-04) 단말 증거 전달 | API-RNT-04는 `kind = SEALED_RECORDS`의 `signedPayload`(암호문)·`signature`. API-RNT-03·08의 `sealedRecords`는 문자열이라 서명을 실을 자리가 없음(7장) |
+| API-SIM-13 `sealedRecords` | API-RNT-03·08, [API-RNT-04](../rental/Rent_API명세서.md#api-rnt-04) 단말 증거 전달 | API-RNT-03·08은 `sealedRecords`에 받은 객체 그대로. API-RNT-04는 `kind = SEALED_RECORDS`의 `signedPayload`(암호문)·`signature` |
 | API-SIM-12 `rssi` | API-RNT-05 | `candidates[].rssi` |
 | API-SIM-14 `unlockResult` | API-RNT-04 | `kind = EVENT`(`UNLOCK_RESULT`) |
 | API-SIM-14 `notExecutedProof` | API-RNT-04 | `kind = NOT_EXECUTED_PROOF`. 순번이 붙는 사건이 아니라 따로 서명한 증명. `permitRef`는 받은 `permit.signature`의 Base64 문자열 그대로(D-SIM-28) |
@@ -143,26 +143,31 @@ publicKey,privateKey
 ### 2.2 API-SIM-02 단말 공통 설정 입력
 <a id="api-sim-02" name="api-sim-02"></a>
 
-- PUT `/ops/simulator/server-keys` · F-SIM-01 단말 키 적재 A1 · D-SIM-16, D-SIM-24, Bike D-BIK-23
-- ROOT가 rental의 서버 서명 공개키와 키 ID의 목록, 서버 봉인 공개키를 넣습니다. 넣은 값이 저장된 단말 공통 설정 전체를 바꿉니다. 목록에 있는 키 ID는 넣거나 값을 바꾸고, 목록에 없는 키 ID의 서명 공개키는 지웁니다. 봉인 공개키는 한 건만 두고 덮어씁니다. 같은 요청을 다시 보내도 결과가 같습니다.
+- PUT `/ops/simulator/server-keys` · F-SIM-01 단말 키 적재 A1 · D-SIM-16, D-SIM-24, D-SIM-29, D-SIM-32, Bike D-BIK-23
+- ROOT가 지자체 하나를 정해 그 지역 rental의 서버 서명 공개키와 키 ID의 목록, 서버 봉인 공개키를 넣습니다. 넣은 값이 그 지자체에 저장된 단말 공통 설정 전체를 바꿉니다. 다른 지자체의 키는 바꾸지 않습니다(D-SIM-29). 목록에 있는 키 ID는 넣거나 값을 바꾸고, 목록에 없는 키 ID의 서명 공개키는 지웁니다. 봉인 공개키는 지자체마다 한 건만 두고 덮어씁니다. 같은 요청을 다시 보내도 결과가 같습니다.
 - 옛 서버 서명 공개키를 빼는 API는 따로 없습니다. 서버 키 교체 중에는 옛 키와 새 키를 함께 넣고, 교체가 끝나면 새 키만 넣어 옛 키를 뺍니다(D-SIM-24). 빠진 키 ID로 서명한 허가 토큰은 '응답 없음'입니다(F-SIM-07 E1).
+- 서명 키 ID는 `rnt-{지자체 번호}-sign-{yyyymm}-v{n}` 형식입니다(Rent D-RNT-174). 목록에 형식이 틀리거나 지자체 번호가 `tenantId`와 다른 키 ID가 하나라도 있으면 전체를 거절하고 저장된 키를 바꾸지 않습니다(D-SIM-32).
+- `tenantId`가 배포 설정에 있는지는 확인하지 않습니다. 배포 설정에 지자체를 더하기 전에도 키를 먼저 넣을 수 있게 하기 위해서입니다. 넣은 뒤에는 API-SIM-09의 `serverKeys[]`에서 넣으려던 지자체의 `signKeyIds`가 이번에 넣은 목록과 같은지 확인합니다.
+- `tenantId`와 키 ID의 지자체 번호를 함께 잘못 넣거나 공개키 값만 틀린 것은 막지 못합니다. 다른 기존 지자체의 키를 이렇게 바꾸면 그 지자체의 가상 단말이 모두 답하지 않게 되고 `isConfigured`로도 드러나지 않습니다. 이때는 두 지자체 모두 맞는 키를 다시 넣습니다.
 - 지우기와 넣기는 한 트랜잭션에서 합니다. 두 요청이 겹치면 트랜잭션 동안 `server_key`를 잡아 하나씩 처리하고 나중 요청의 목록이 남습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
+| body | tenantId | string | Y | 키를 쓰는 지역 rental의 지자체 번호 | 숫자 3자리 |
 | body | signKeys | object[] | Y | 서버 서명 공개키의 전체 목록 | 1~5개(안). 키 ID가 겹치면 안 됨 |
-| body | signKeys[].signKeyId | string | Y | 서버 서명 키 ID. 허가 토큰과 허가값에 담겨 오는 값 | 1~40자 |
+| body | signKeys[].signKeyId | string | Y | 서버 서명 키 ID. 허가 토큰과 허가값에 담겨 오는 값 | `rnt-{지자체 번호}-sign-{yyyymm}-v{n}`. 지자체 번호는 `tenantId`와 같아야 함. 40자 이하 |
 | body | signKeys[].signPublicKey | string | Y | 서버 서명 공개키(Ed25519) | Base64 44자, 32바이트 |
 | body | sealPublicKey | string | Y | 서버 봉인 공개키(X25519) | Base64 44자, 32바이트 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.signKeyIds | string[] | N | 지금 저장된 서명 키 ID 전체 |
+| 200 | data.tenantId | string | N | 지자체 번호 |
+| 200 | data.signKeyIds | string[] | N | 그 지자체에 지금 저장된 서명 키 ID 전체 |
 | 200 | data.hasSealKey | boolean | N | 봉인 공개키가 있는지. 항상 true |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | SIM_INVALID_REQUEST | 필수값 누락, 키 길이·형식이 틀림, 서명 공개키 목록이 비었거나 키 ID가 겹침 | F-SIM-01 입력 |
+| 400 | SIM_INVALID_REQUEST | 필수값 누락, 지자체 번호 형식이 틀림, 키 길이·형식이 틀림, 서명 공개키 목록이 비었거나 키 ID가 겹침, 서명 키 ID의 형식이 틀리거나 지자체 번호가 `tenantId`와 다름 | F-SIM-01 입력, E4 |
 | 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
@@ -171,9 +176,10 @@ Authorization: Bearer <access-token>
 Content-Type: application/json
 
 {
+  "tenantId": "001",
   "signKeys": [
     {
-      "signKeyId": "rnt-sign-2026-12",
+      "signKeyId": "rnt-001-sign-202612-v1",
       "signPublicKey": "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw="
     }
   ],
@@ -184,7 +190,8 @@ Content-Type: application/json
 ```json
 {
   "data": {
-    "signKeyIds": ["rnt-sign-2026-12"],
+    "tenantId": "001",
+    "signKeyIds": ["rnt-001-sign-202612-v1"],
     "hasSealKey": true
   }
 }
@@ -552,14 +559,17 @@ Authorization: Bearer <access-token>
 <a id="api-sim-09" name="api-sim-09"></a>
 
 - GET `/ops/simulator/readiness` · F-SIM-05 시뮬레이터 상태 조회 · F-SIM-01 E3
-- 시연 준비가 됐는지 봅니다. 결제 시뮬레이터에 켜진 이상 재현과 사본 대조의 마지막 시각도 여기서 봅니다. 요청 값이 없습니다.
+- 시연 준비가 됐는지 봅니다. 새 지자체는 `serverKeys[]`에서 키 등록을 빠뜨렸는지 확인합니다. `isConfigured`가 false인 지자체는 배포 설정에 없는 번호입니다. 배포 전에 미리 등록했는지, 철거했는지, 번호를 잘못 넣었는지는 ROOT가 확인합니다(D-SIM-29). 결제 시뮬레이터에 켜진 이상 재현과 사본 대조의 마지막 시각도 여기서 봅니다. 요청 값이 없습니다.
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.waitingDeviceCount | integer | N | 연결 대기 가상 단말 수 |
 | 200 | data.linkedDeviceCount | integer | N | 식별번호가 연결된 가상 단말 수 |
-| 200 | data.signKeyIds | string[] | N | 저장된 서버 서명 키 ID. 비어 있으면 단말 공통 설정이 없음 |
-| 200 | data.hasSealKey | boolean | N | 서버 봉인 공개키가 있는지 |
+| 200 | data.serverKeys | object[] | N | 지자체별 단말 공통 설정. 배포 설정의 지자체 목록(`MODUTA_TENANTS`)과 키가 저장된 지자체를 합쳐 지자체마다 하나, 번호 순. 이벤트를 아직 받지 않았거나 키를 넣지 않은 지자체도 나옴(D-SIM-29) |
+| 200 | data.serverKeys[].tenantId | string | N | 지자체 번호 |
+| 200 | data.serverKeys[].isConfigured | boolean | N | 배포 설정의 지자체 목록에 있는지. false면 미리 등록한 것, 철거한 것, 잘못 넣은 것 중 하나 |
+| 200 | data.serverKeys[].signKeyIds | string[] | N | 저장된 서버 서명 키 ID. 비어 있으면 단말 공통 설정이 없어 그 지자체의 가상 단말이 답하지 않음 |
+| 200 | data.serverKeys[].hasSealKey | boolean | N | 서버 봉인 공개키가 있는지 |
 | 200 | data.pgAnomalies | object[] | N | 결제 시뮬레이터에 켜진 이상 재현. `anomalyType`, `turnedOnAt` |
 | 200 | data.copySyncs | object[] | N | 지자체별 사본 대조 기록 |
 | 200 | data.copySyncs[].tenantId | string | N | 지자체 번호 |
@@ -581,8 +591,9 @@ Authorization: Bearer <access-token>
   "data": {
     "waitingDeviceCount": 50,
     "linkedDeviceCount": 1150,
-    "signKeyIds": ["rnt-sign-2026-12"],
-    "hasSealKey": true,
+    "serverKeys": [
+      { "tenantId": "001", "isConfigured": true, "signKeyIds": ["rnt-001-sign-202612-v1"], "hasSealKey": true }
+    ],
     "pgAnomalies": [],
     "copySyncs": [
       { "tenantId": "001", "source": "BIKE", "lastSyncedAt": "2026-12-19T02:00:12+09:00", "failCount": 0 },
@@ -754,8 +765,9 @@ Authorization: Bearer <access-token>
 ### 2.13 API-SIM-13 허가 토큰 전달
 <a id="api-sim-13" name="api-sim-13"></a>
 
-- POST `/me/simulator/candidates/{candidateId}/permit-tokens` · F-SIM-07 단말 응답 주기 · D-SIM-02, D-SIM-05, Rent D-RNT-81
-- 앱이 rental에서 받은 허가 토큰을 후보에 보내고 서명된 단말 응답을 받습니다. 시민과 배송기사가 부릅니다. 대여 요청·임시잠금 해제 용도면 단말 난수(10초)가 생기고, 같은 요청 번호로 다시 오면 이전 난수를 버립니다. 상태 확인 용도면 난수를 내지 않습니다(A1).
+- POST `/me/simulator/candidates/{candidateId}/permit-tokens` · F-SIM-07 단말 응답 주기 · D-SIM-02, D-SIM-05, D-SIM-31, Rent D-RNT-81
+- 앱이 rental에서 받은 허가 토큰을 후보에 보내고 서명된 단말 응답을 받습니다. 시민과 배송기사가 부릅니다. 대여 요청·임시잠금 해제 용도면 단말 난수(10초)와 단말 임시 키(D-SIM-30)가 생기고, 해제를 실행하지 않은 같은 요청 번호로 다시 오면 이전 난수와 임시 키를 버립니다. 상태 확인 용도면 난수를 내지 않습니다(A1).
+- 이미 해제를 실행한 요청 번호로 다시 오면 `OK`로 답하되 난수와 임시 키를 내지 않고, 그 요청의 해제 실행과 결과를 `recentEvents[]`에 담습니다(A2, D-SIM-31). `issueNo`는 이번에 받은 허가 토큰의 값입니다. 앱은 이 응답도 그대로 rental에 보냅니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -768,10 +780,10 @@ Authorization: Bearer <access-token>
 |---|---|---|---|---|
 | 200 | data.result | string | N | `OK` 단말 응답을 줌. `NO_RESPONSE` 응답 없음: 서버 서명이 틀림, 모르는 키 ID, 다른 식별번호, 모르는 용도(E1), BLE 응답 없음 재현(E2), 없는 후보나 식별번호를 뗀 가상 단말(R-SIM-01). 앱은 Rent S1 E1처럼 다음 후보로 감 |
 | 200 | data.deviceResponse | object | Y | 서명된 단말 응답. `OK`일 때만. 서명 불일치·가짜 후보 재현이면 다른 키로 서명한 값이 오고 앱이 서명을 확인해 걸러 냄(E3) |
-| 200 | data.deviceResponse.signedPayload | string | N | 서명 대상. 푼 항목은 Rent API 명세서 1.3(`purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`, `lockState`, `hasSession`, `recentEvents[]`, `bootNo`, `elapsedMs`). 상태 확인 용도면 `deviceNonce`가 없음. Base64 |
+| 200 | data.deviceResponse.signedPayload | string | N | 서명 대상. 푼 항목은 Rent API 명세서 1.3(`purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`, `ephemeralPublicKey`, `lockState`, `hasSession`, `recentEvents[]`, `bootNo`, `elapsedMs`). 상태 확인 용도이거나 이미 해제를 실행한 요청이면 `deviceNonce`와 `ephemeralPublicKey`가 없음. Base64 |
 | 200 | data.deviceResponse.signature | string | N | 단말 서명. Base64 |
 | 200 | data.sealedRecords | object | Y | 봉인된 사건 기록. 미전송 사건이 있을 때만 |
-| 200 | data.sealedRecords.signedPayload | string | N | 서버 봉인 공개키로 묶은 미전송 사건 묶음(암호문). Base64 |
+| 200 | data.sealedRecords.signedPayload | string | N | 그 지자체의 서버 봉인 공개키로 묶은 미전송 사건 묶음(암호문, Rent API 명세서 1.3의 암호화 규칙). Base64 |
 | 200 | data.sealedRecords.signature | string | N | 단말 서명. Base64 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -786,8 +798,8 @@ Content-Type: application/json
 
 {
   "permitToken": {
-    "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMifQ==",
-    "signature": "c2VydmVyLXNpZ25hdHVyZQ=="
+    "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwic2VydmVyS2V5SWQiOiJybnQtMDAxLXNpZ24tMjAyNjEyLXYxIn0=",
+    "signature": "KKdst06jkbWLhgrts0gPSJ8DNP2Nv/0aE+lYq2mr7AS2CRYIGP6UvHA9M+RwE1+eouBT8WIUgNZEe0VshBt9Aw=="
   }
 }
 ```
@@ -797,10 +809,13 @@ Content-Type: application/json
   "data": {
     "result": "OK",
     "deviceResponse": {
-      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJsb2NrU3RhdGUiOiJMT0NLRUQifQ==",
-      "signature": "ZGV2aWNlLXNpZ25hdHVyZQ=="
+      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJlcGhlbWVyYWxQdWJsaWNLZXkiOiIzcDdiZlh0OXdiVFRXMkhDN09RMU56K0RROGhiZUdkTnJmeCtGRytJSzA4PSIsImxvY2tTdGF0ZSI6IkxPQ0tFRCIsImhhc1Nlc3Npb24iOmZhbHNlLCJyZWNlbnRFdmVudHMiOltdLCJib290Tm8iOjMsImVsYXBzZWRNcyI6NzIwMDAwMH0=",
+      "signature": "VYMfUZFczK8LWrqty/cyPRcrwluley30WqaepngkHElxLB7S/yeyn1CnOnasQE+He6pqjNJSGfU7D0A6hhXBDQ=="
     },
-    "sealedRecords": null
+    "sealedRecords": {
+      "signedPayload": "etKh9nvUbMQdL0+ikB1oLugFgAFKRGyauneJ3iI/ijlST+mDHJYBmvE/9B/SP1iU9oEFwhHckCzyhad4C2FlcVIfotJ18/6by3x5SxkXKnFHk1Wzgv+BQj4nSh8D+E4KLJ8FsRDsqDw4ZwxG9Hcvm2wTmlBXnkjSrpmwbc7NnD4wOsqF89rmRlwGUVpXSbGXC9ttBnBFQhhQnHrWHMEgkDJyuNf9CkcrFJCfVBVV7NOWwONbniJfCBEbxMbuU6FptXknwHKAVYrMl9yA1rU0Iy3lxBHoL1pwT2qTQPCUfBPuMSYGzBIISLL2HImKhcqHfirjlQBNFrcdahSt4coY1KU+Y7OnArcAT/p24wG6lWb9J1qwkT6vrAllVlLA9iNcp4TADhQg0uTJGt50PwYhQDa5r1dS2RYWgaNgMDj3j0DSRRiUCRxxSubCkvvWFPEjECwFgpdYM05hiwaa7H7YfOu1pm1lefy5Vgy79C65h0Wmul5Cejcn/luXpoxVxBlWVH+yFhKE19E4u01V4cRmKTeDO0oJk2hsbqVQhJDpAVDJF6zX21h77geYDl9lmmLvSgMFEVE3m560Y/TXfpKWH2Dg7AXELhgtT/pVKdBgHQG18tWigouHliw0kAfJkeETNRFp/krbrvYBJHpmD8F5fQ2yqAT0fSBoKld4PrJIhGb5X2CdiXxEKT1XxY+6xG6UZD727M0RPu+INZftD7f2y1QvqzkC/Ub8tZVM/W5BALTk6JZbfVWaDDaHGM7naLGmaGmWopCu2jHNND5UpfLQS/1Yfh7NkYzGrCCBOXRATmbru/obxmF8t4IegYrED1dh9LGYeq37v+gxDRypu+QFsBV6znTUZ6ku5QHeLX7Kk98=",
+      "signature": "TDwX6J5lqLwwTAWIs+pa4ca9N7UTrPDDAv8/CerUHGBJxNkUQOroqjzSptKu+2BNk/5Ds3EdhS7YoIZ3Q6JQBg=="
+    }
   }
 }
 ```
@@ -821,7 +836,7 @@ Content-Type: application/json
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | `OK` 잠금을 풀고 해제 결과를 줌. 해제 센서 오류 재현이면 `OK`이고 해제 결과의 내용이 센서 오류임(E5). `REJECTED` 서명·식별번호·용도가 맞지 않아 풀지 않음(E1), 단말 난수를 확인할 수 없어 증명 없이 거절(E2), 또는 이미 실행한 허가값(E6). `NOT_EXECUTED` 단말 난수가 10초를 지나 풀지 않았고 미실행 증명을 줌(E2). `NO_RESPONSE` BLE 응답 없음 재현(E3), 해제 안 됨 재현으로 이전 세션을 그대로 두고 답하지 않음(E4), 없는 후보나 식별번호를 뗀 가상 단말 |
+| 200 | data.result | string | N | `OK` 잠금을 풀고 해제 결과를 줌. 해제 센서 오류 재현이면 `OK`이고 해제 결과의 내용이 센서 오류임(E5). `REJECTED` 서명·식별번호·용도가 맞지 않거나(E1) 세션 키를 풀 수 없어(E7) 잠금을 풀지 않음, 단말 난수를 확인할 수 없어 증명 없이 거절(E2), 또는 이미 실행한 허가값(E6). `NOT_EXECUTED` 단말 난수가 10초를 지나 풀지 않았고 미실행 증명을 줌(E2). `NO_RESPONSE` BLE 응답 없음 재현(E3), 해제 안 됨 재현으로 이전 세션을 그대로 두고 답하지 않음(E4), 없는 후보나 식별번호를 뗀 가상 단말 |
 | 200 | data.unlockResult | object | Y | 서명된 해제 결과 사건(`UNLOCK_RESULT`, `content.result`가 `OPEN_CONFIRMED` 열림 확인 또는 `SENSOR_ERROR` 센서 오류). `OK`일 때만. `signedPayload`, `signature` |
 | 200 | data.notExecutedProof | object | Y | 요청 번호·허가값과 그 단말 난수에 묶인 서명된 미실행 증명. `NOT_EXECUTED`일 때만. `signedPayload`, `signature`. 푼 항목은 Rent API 명세서 1.3(`purpose`, `bikeNo`, `requestId`, `deviceNonce`, `permitRef`, `bootNo`, `elapsedMs`)이고, `permitRef`는 요청으로 받은 `permit.signature`의 Base64 문자열 그대로(88자)임(D-SIM-28). 앱은 rental에 `kind = NOT_EXECUTED_PROOF`로 전달하고 Rent F-RNT-01 A1로 감 |
 
@@ -837,8 +852,8 @@ Content-Type: application/json
 
 {
   "permit": {
-    "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJhY2tTZXEiOjQyfQ==",
-    "signature": "c2VydmVyLXNpZ25hdHVyZQ=="
+    "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJzZXNzaW9uS2V5RW5jIjoiRi9IbDJ4bmVVbU43VGZPTHRORjZVMVA1c25EcS9ORC96T1MwV3pHSVBCYXhYV1BBWlFlOTJVSTBiU2JMRC9yd0RNTldvK1NVRnliWlNZZjU1K2c5ZnNZTFU2WFVtZDh4Sm9ZVk1yR3A1ajQ9Iiwic2Vzc2lvblZhbGlkU2Vjb25kcyI6MTQ0MDAsImFja1NlcSI6NDEsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+    "signature": "5xFL/l+QlW2gJQAM5Tjzi1vFKSwOU3bUHc2CDPo+h5RC5y0JMWCR5ubUy4ALndgFhV7yF5GtLnXH1bgbrn4DBA=="
   }
 }
 ```
@@ -848,8 +863,8 @@ Content-Type: application/json
   "data": {
     "result": "OK",
     "unlockResult": {
-      "signedPayload": "eyJldmVudFNlcSI6NDQsImV2ZW50VHlwZSI6IlVOTE9DS19SRVNVTFQifQ==",
-      "signature": "ZGV2aWNlLXNpZ25hdHVyZQ=="
+      "signedPayload": "eyJldmVudFNlcSI6NDMsImV2ZW50VHlwZSI6IlVOTE9DS19SRVNVTFQiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM0MDAsImNvbnRlbnQiOnsicHVycG9zZSI6IlJFTlQiLCJyZXN1bHQiOiJPUEVOX0NPTkZJUk1FRCIsImRldmljZU5vbmNlIjoib0tHaW82U2xwcWVvcWFxcnJLMnVydz09In19",
+      "signature": "9ELOxjQro6rxegs2lb1ZSGV0kZ7OhiPnt6Wo6oDD8YhMJ8FKNGVJ8uCk5fdO7qGqdgyGU0gJda+aB3smzbUwCw=="
     },
     "notExecutedProof": null
   }
@@ -900,8 +915,8 @@ Content-Type: application/json
 
 {
   "requestType": "TEMP_UNLOCK",
-  "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632401",
-  "proof": "oKGio6SlpqeoqaqrrK2ury2gzDX1ASJLYAtYs79IXWefR8esaiYQB1hkM+058iux"
+  "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+  "proof": "oKGio6SlpqeoqaqrrK2ur9tE0JNwe67P18S08/kqmVPIhsN4oqmttyxJATo/UCxs"
 }
 ```
 
@@ -912,8 +927,8 @@ Content-Type: application/json
     "evidenceType": "TEMP_UNLOCK",
     "evidenceKind": "EVENT",
     "evidence": {
-      "signedPayload": "eyJldmVudFNlcSI6NTEsImV2ZW50VHlwZSI6IlRFTVBfVU5MT0NLIn0=",
-      "signature": "ZGV2aWNlLXNpZ25hdHVyZQ=="
+      "signedPayload": "eyJldmVudFNlcSI6NDQsImV2ZW50VHlwZSI6IlRFTVBfVU5MT0NLIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjpudWxsLCJib290Tm8iOjMsImVsYXBzZWRNcyI6ODQwMDAwMCwiY29udGVudCI6eyJyZXN1bHQiOiJPUEVOX0NPTkZJUk1FRCJ9fQ==",
+      "signature": "VoN9bpRttof72y0QbnzY0eear1hp9+ug/datD/mIgOsVC8FGgmifn2uhVT+1pECdjfvKln5f0yUxIgExhRAtCQ=="
     }
   }
 }
@@ -1227,8 +1242,6 @@ payload는 보내는 서비스의 명세서가 원본입니다. simulator는 중
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
 | 단말 동작의 결과를 200의 `result`로 답하는 것과 `candidateId`를 불투명 문자열로 두는 것. 앱의 BLE 계층을 simulator API로 바꾼 빌드가 이 값들을 BLE 결과에 대응시키고, 1.2 표대로 rental에 전달해야 함(기능명세서 5.2) | API-SIM-12~15 | 프론트엔드 | 앱 BLE 대체 빌드 전 |
-| 서명 대상의 인코딩(UTF-8 JSON, 안)과 항목 이름은 Rent API 명세서 1.3을 따름. 요청 증명(`proof`)의 계산은 D-SIM-27로 정함. | API-SIM-13~15, API-RNT-11·12 | 규성(rental), 환우(bike 단말 규격), 프론트엔드 | 단말 규격 확정 때 |
 | 단말 키 파일 형식(안): `publicKey,privateKey` 두 열의 CSV, Base64 표기. 자전거 CSV의 단말 공개키 열과 같은 표기여야 지문이 맞음 | API-SIM-01 | 데이터셋을 만드는 쪽, 환우(bike·integration) | 가상 도시 데이터셋을 만들기 전 |
-| 지역 rental마다 서버 서명·봉인 공개키가 다른지. 지금은 한 벌로 받음. 지역마다 다르면 API-SIM-02에 `tenantId`를 더함(ERD 7장) | API-SIM-02, API-SIM-09 | 규성(rental) | Rent API 명세서 작성 때 |
 | 한 번에 받는 대상 수(놓기 500, 이상 재현 500), 목록 상한 200, 이동 시간 상한 하루, 서버 서명 공개키 목록 5개. 모두 (안) | API-SIM-02·03·05·06·07·08·11 | 규성 | 가상 도시 데이터셋의 크기가 정해질 때 |
 | RQ-101 '모의 여부 표시'. simulator API는 모의 표시를 따로 주지 않음. 결제는 payment가 모의 거래로 표시(기능명세서 5.2) | API-SIM-16~19 | 요구사항명세서 | 요구사항명세서 갱신 때 |

@@ -1,0 +1,513 @@
+{
+  "description": "Rent API 명세서 1.3의 단말 메시지 샘플. rental과 simulator의 시험이 같은 값을 쓴다. 키는 RFC 8032 7.1과 RFC 7748 6.1에 공개된 시험용 값이며 배포에 쓰지 않는다.",
+  "keys": {
+    "device": {
+      "algorithm": "Ed25519",
+      "source": "RFC 8032 7.1 TEST 1",
+      "privateKey": "nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=",
+      "publicKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+    },
+    "server": {
+      "algorithm": "Ed25519",
+      "source": "RFC 8032 7.1 TEST 2",
+      "serverKeyId": "rnt-001-sign-202612-v1",
+      "privateKey": "TM0Imyj/ltqdtsNG7BFOD1uKMZ81q6Yk2oz27U+4pvs=",
+      "publicKey": "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw="
+    },
+    "seal": {
+      "algorithm": "X25519",
+      "source": "RFC 7748 6.1 Alice",
+      "privateKey": "dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=",
+      "publicKey": "hSDwCYkwp1R0i33ctD73Wg2/Og0mOBr066SpjqqbTmo="
+    },
+    "ephemeral": {
+      "algorithm": "X25519",
+      "source": "RFC 7748 6.1 Bob",
+      "privateKey": "XasIfmJKikt54X+Lg4AO5m87sSkmGLb9HC+LJ/+I4Os=",
+      "publicKey": "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08="
+    }
+  },
+  "signedValues": [
+    {
+      "name": "permitToken.RENT",
+      "signer": "server",
+      "decoded": {
+        "formatVersion": 1,
+        "purpose": "RENT",
+        "bikeNo": "001-000123",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "issueNo": 1,
+        "serverKeyId": "rnt-001-sign-202612-v1"
+      },
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwic2VydmVyS2V5SWQiOiJybnQtMDAxLXNpZ24tMjAyNjEyLXYxIn0=",
+      "signature": "KKdst06jkbWLhgrts0gPSJ8DNP2Nv/0aE+lYq2mr7AS2CRYIGP6UvHA9M+RwE1+eouBT8WIUgNZEe0VshBt9Aw=="
+    },
+    {
+      "name": "permitToken.RENT.reissued",
+      "signer": "server",
+      "decoded": {
+        "formatVersion": 1,
+        "purpose": "RENT",
+        "bikeNo": "001-000123",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "issueNo": 2,
+        "serverKeyId": "rnt-001-sign-202612-v1"
+      },
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6Miwic2VydmVyS2V5SWQiOiJybnQtMDAxLXNpZ24tMjAyNjEyLXYxIn0=",
+      "signature": "BZ+goohB4rNIU6qygI47k27SCN/noVbKuPTa4sLvzo0fs5pFduFMXqCDSbi0TyEuvKtcJ+jaJQOjzOXHyeFZDg=="
+    },
+    {
+      "name": "permitToken.TEMP_UNLOCK",
+      "signer": "server",
+      "decoded": {
+        "formatVersion": 1,
+        "purpose": "TEMP_UNLOCK",
+        "bikeNo": "001-000123",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+        "issueNo": 1,
+        "serverKeyId": "rnt-001-sign-202612-v1"
+      },
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImlzc3VlTm8iOjEsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "uExFTnaSY0deoT9fn7LRCcbQU+tYdVH8i4qC87T0zb7x8gftKb6i9/pWhLV94yTBv+u7Xq8E1l0NMkdZXFeHAQ=="
+    },
+    {
+      "name": "deviceResponse.RENT",
+      "signer": "device",
+      "decoded": {
+        "purpose": "RENT",
+        "bikeNo": "001-000123",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "issueNo": 1,
+        "deviceNonce": "oKGio6SlpqeoqaqrrK2urw==",
+        "ephemeralPublicKey": "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=",
+        "lockState": "LOCKED",
+        "hasSession": false,
+        "recentEvents": [],
+        "bootNo": 3,
+        "elapsedMs": 7200000
+      },
+      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJlcGhlbWVyYWxQdWJsaWNLZXkiOiIzcDdiZlh0OXdiVFRXMkhDN09RMU56K0RROGhiZUdkTnJmeCtGRytJSzA4PSIsImxvY2tTdGF0ZSI6IkxPQ0tFRCIsImhhc1Nlc3Npb24iOmZhbHNlLCJyZWNlbnRFdmVudHMiOltdLCJib290Tm8iOjMsImVsYXBzZWRNcyI6NzIwMDAwMH0=",
+      "signature": "VYMfUZFczK8LWrqty/cyPRcrwluley30WqaepngkHElxLB7S/yeyn1CnOnasQE+He6pqjNJSGfU7D0A6hhXBDQ=="
+    },
+    {
+      "name": "deviceResponse.TEMP_UNLOCK",
+      "signer": "device",
+      "decoded": {
+        "purpose": "TEMP_UNLOCK",
+        "bikeNo": "001-000123",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+        "issueNo": 1,
+        "deviceNonce": "sLGys7S1tre4ubq7vL2+vw==",
+        "ephemeralPublicKey": "3p7bfXt9wbTTW2HC7OQ1Nz+DQ8hbeGdNrfx+FG+IK08=",
+        "lockState": "LOCKED",
+        "hasSession": false,
+        "recentEvents": [],
+        "bootNo": 4,
+        "elapsedMs": 60000
+      },
+      "signedPayload": "eyJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImlzc3VlTm8iOjEsImRldmljZU5vbmNlIjoic0xHeXM3UzF0cmU0dWJxN3ZMMit2dz09IiwiZXBoZW1lcmFsUHVibGljS2V5IjoiM3A3YmZYdDl3YlRUVzJIQzdPUTFOeitEUThoYmVHZE5yZngrRkcrSUswOD0iLCJsb2NrU3RhdGUiOiJMT0NLRUQiLCJoYXNTZXNzaW9uIjpmYWxzZSwicmVjZW50RXZlbnRzIjpbXSwiYm9vdE5vIjo0LCJlbGFwc2VkTXMiOjYwMDAwfQ==",
+      "signature": "NbI86ItRtfBCOokvD1x2DelBXdz2RsbbGa0nagPk8WZPHkS8MkTOt5zfeCmfZFoyxr+MXRg8/hvlziVhZj79AQ=="
+    },
+    {
+      "name": "deviceResponse.STATUS_CHECK",
+      "signer": "device",
+      "decoded": {
+        "purpose": "STATUS_CHECK",
+        "bikeNo": "001-000123",
+        "requestId": "001-0193d4e0-0a00-7e10-b203-5566778899aa",
+        "issueNo": 1,
+        "lockState": "LOCKED",
+        "hasSession": false,
+        "recentEvents": [],
+        "bootNo": 3,
+        "elapsedMs": 7100000
+      },
+      "signedPayload": "eyJwdXJwb3NlIjoiU1RBVFVTX0NIRUNLIiwiYmlrZU5vIjoiMDAxLTAwMDEyMyIsInJlcXVlc3RJZCI6IjAwMS0wMTkzZDRlMC0wYTAwLTdlMTAtYjIwMy01NTY2Nzc4ODk5YWEiLCJpc3N1ZU5vIjoxLCJsb2NrU3RhdGUiOiJMT0NLRUQiLCJoYXNTZXNzaW9uIjpmYWxzZSwicmVjZW50RXZlbnRzIjpbXSwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcxMDAwMDB9",
+      "signature": "5cDBkFyubPWa4iLkoRs4H8aTa0W9UOJKPrh/nI1eBNKNsTjsl0vJ2A5vUjGKopNNhQy1N0doFxj+HIN/Ya6IAg=="
+    },
+    {
+      "name": "permit.RENT",
+      "signer": "server",
+      "sessionKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+      "decoded": {
+        "purpose": "RENT",
+        "bikeNo": "001-000123",
+        "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "deviceNonce": "oKGio6SlpqeoqaqrrK2urw==",
+        "sessionKeyEnc": "F/Hl2xneUmN7TfOLtNF6U1P5snDq/ND/zOS0WzGIPBaxXWPAZQe92UI0bSbLD/rwDMNWo+SUFybZSYf55+g9fsYLU6XUmd8xJoYVMrGp5j4=",
+        "sessionValidSeconds": 14400,
+        "ackSeq": 41,
+        "serverKeyId": "rnt-001-sign-202612-v1"
+      },
+      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJzZXNzaW9uS2V5RW5jIjoiRi9IbDJ4bmVVbU43VGZPTHRORjZVMVA1c25EcS9ORC96T1MwV3pHSVBCYXhYV1BBWlFlOTJVSTBiU2JMRC9yd0RNTldvK1NVRnliWlNZZjU1K2c5ZnNZTFU2WFVtZDh4Sm9ZVk1yR3A1ajQ9Iiwic2Vzc2lvblZhbGlkU2Vjb25kcyI6MTQ0MDAsImFja1NlcSI6NDEsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "5xFL/l+QlW2gJQAM5Tjzi1vFKSwOU3bUHc2CDPo+h5RC5y0JMWCR5ubUy4ALndgFhV7yF5GtLnXH1bgbrn4DBA=="
+    },
+    {
+      "name": "permit.TEMP_UNLOCK",
+      "signer": "server",
+      "sessionKey": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
+      "decoded": {
+        "purpose": "TEMP_UNLOCK",
+        "bikeNo": "001-000123",
+        "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+        "deviceNonce": "sLGys7S1tre4ubq7vL2+vw==",
+        "sessionKeyEnc": "IzCMpCy97cItH1f5W4/afcV7JeCgx4vTI64EbNzgsidgjgTTcRJ3xc/PqNe3wGtCJprw5FvhifRA1wjZT0ZNrQu9xKrZPFGsR8owVt8LFDI=",
+        "sessionValidSeconds": 9000,
+        "ackSeq": 44,
+        "serverKeyId": "rnt-001-sign-202612-v1"
+      },
+      "signedPayload": "eyJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImRldmljZU5vbmNlIjoic0xHeXM3UzF0cmU0dWJxN3ZMMit2dz09Iiwic2Vzc2lvbktleUVuYyI6Ikl6Q01wQ3k5N2NJdEgxZjVXNC9hZmNWN0plQ2d4NHZUSTY0RWJOemdzaWRnamdUVGNSSjN4Yy9QcU5lM3dHdENKcHJ3NUZ2aGlmUkExd2paVDBaTnJRdTl4S3JaUEZHc1I4b3dWdDhMRkRJPSIsInNlc3Npb25WYWxpZFNlY29uZHMiOjkwMDAsImFja1NlcSI6NDQsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "qxouGFlYAFOVedD+/dz5H4Flj6p2uTKrXRJ+t53AcU+DnxkgTYGRDc7blxf/1gwVcThiJ/WZJ8K5A6RPPHAMCA=="
+    },
+    {
+      "name": "event.UNLOCK_EXEC",
+      "signer": "device",
+      "decoded": {
+        "eventSeq": 42,
+        "eventType": "UNLOCK_EXEC",
+        "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "bootNo": 3,
+        "elapsedMs": 7203000,
+        "content": {
+          "purpose": "RENT",
+          "deviceNonce": "oKGio6SlpqeoqaqrrK2urw=="
+        }
+      },
+      "signedPayload": "eyJldmVudFNlcSI6NDIsImV2ZW50VHlwZSI6IlVOTE9DS19FWEVDIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAwMSIsImJvb3RObyI6MywiZWxhcHNlZE1zIjo3MjAzMDAwLCJjb250ZW50Ijp7InB1cnBvc2UiOiJSRU5UIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0ifX0=",
+      "signature": "Yxknl0JKbYwyRdpII0yrOqFT8pzd1v+FrRo1rtUmepp4hiymKogdNrJWTdsc3EmXrvjHqijAJbD7Rfky78lqAw=="
+    },
+    {
+      "name": "event.UNLOCK_RESULT",
+      "signer": "device",
+      "decoded": {
+        "eventSeq": 43,
+        "eventType": "UNLOCK_RESULT",
+        "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "bootNo": 3,
+        "elapsedMs": 7203400,
+        "content": {
+          "purpose": "RENT",
+          "result": "OPEN_CONFIRMED",
+          "deviceNonce": "oKGio6SlpqeoqaqrrK2urw=="
+        }
+      },
+      "signedPayload": "eyJldmVudFNlcSI6NDMsImV2ZW50VHlwZSI6IlVOTE9DS19SRVNVTFQiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM0MDAsImNvbnRlbnQiOnsicHVycG9zZSI6IlJFTlQiLCJyZXN1bHQiOiJPUEVOX0NPTkZJUk1FRCIsImRldmljZU5vbmNlIjoib0tHaW82U2xwcWVvcWFxcnJLMnVydz09In19",
+      "signature": "9ELOxjQro6rxegs2lb1ZSGV0kZ7OhiPnt6Wo6oDD8YhMJ8FKNGVJ8uCk5fdO7qGqdgyGU0gJda+aB3smzbUwCw=="
+    },
+    {
+      "name": "event.TEMP_UNLOCK",
+      "signer": "device",
+      "decoded": {
+        "eventSeq": 44,
+        "eventType": "TEMP_UNLOCK",
+        "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "requestId": null,
+        "bootNo": 3,
+        "elapsedMs": 8400000,
+        "content": {
+          "result": "OPEN_CONFIRMED"
+        }
+      },
+      "signedPayload": "eyJldmVudFNlcSI6NDQsImV2ZW50VHlwZSI6IlRFTVBfVU5MT0NLIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjpudWxsLCJib290Tm8iOjMsImVsYXBzZWRNcyI6ODQwMDAwMCwiY29udGVudCI6eyJyZXN1bHQiOiJPUEVOX0NPTkZJUk1FRCJ9fQ==",
+      "signature": "VoN9bpRttof72y0QbnzY0eear1hp9+ug/datD/mIgOsVC8FGgmifn2uhVT+1pECdjfvKln5f0yUxIgExhRAtCQ=="
+    },
+    {
+      "name": "event.LOCK_RESULT",
+      "signer": "device",
+      "decoded": {
+        "eventSeq": 45,
+        "eventType": "LOCK_RESULT",
+        "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "requestId": null,
+        "bootNo": 3,
+        "elapsedMs": 9000000,
+        "content": {
+          "isLeverLocked": true,
+          "isSessionDiscarded": false,
+          "beacon": null,
+          "otherBeacon": null,
+          "gps": [
+            {
+              "latitude": 37.5651,
+              "longitude": 126.9895,
+              "horizontalErrorM": 6.2
+            },
+            {
+              "latitude": 37.5651,
+              "longitude": 126.9896,
+              "horizontalErrorM": 6.0
+            }
+          ]
+        }
+      },
+      "signedPayload": "eyJldmVudFNlcSI6NDUsImV2ZW50VHlwZSI6IkxPQ0tfUkVTVUxUIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjpudWxsLCJib290Tm8iOjMsImVsYXBzZWRNcyI6OTAwMDAwMCwiY29udGVudCI6eyJpc0xldmVyTG9ja2VkIjp0cnVlLCJpc1Nlc3Npb25EaXNjYXJkZWQiOmZhbHNlLCJiZWFjb24iOm51bGwsIm90aGVyQmVhY29uIjpudWxsLCJncHMiOlt7ImxhdGl0dWRlIjozNy41NjUxLCJsb25naXR1ZGUiOjEyNi45ODk1LCJob3Jpem9udGFsRXJyb3JNIjo2LjJ9LHsibGF0aXR1ZGUiOjM3LjU2NTEsImxvbmdpdHVkZSI6MTI2Ljk4OTYsImhvcml6b250YWxFcnJvck0iOjYuMH1dfX0=",
+      "signature": "JB2zCLsXwqlIBkv6cXYW2NSN5cyPvhxs3V8fjsDOUzt7k/VUV88IORnnqBcAuSlQvur65+fm1/3iwzsr88O6BQ=="
+    },
+    {
+      "name": "event.SESSION_END",
+      "signer": "device",
+      "decoded": {
+        "eventSeq": 46,
+        "eventType": "SESSION_END",
+        "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "requestId": null,
+        "bootNo": 3,
+        "elapsedMs": 9060000,
+        "content": {
+          "reason": "APP_REQUEST"
+        }
+      },
+      "signedPayload": "eyJldmVudFNlcSI6NDYsImV2ZW50VHlwZSI6IlNFU1NJT05fRU5EIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjpudWxsLCJib290Tm8iOjMsImVsYXBzZWRNcyI6OTA2MDAwMCwiY29udGVudCI6eyJyZWFzb24iOiJBUFBfUkVRVUVTVCJ9fQ==",
+      "signature": "BTT9HrJ2NpRk4FqSRzG1bI5KkCoVNZmoRotfmRWosHFLuwBLXjsLDB+LCCZnvgRbdSp5Y+HoPPbaWLYRMNOpBA=="
+    },
+    {
+      "name": "deviceResponse.SESSION_END",
+      "signer": "device",
+      "decoded": {
+        "purpose": "SESSION_END",
+        "bikeNo": "001-000123",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "lockState": "LOCKED",
+        "hasSession": false,
+        "recentEvents": [
+          {
+            "eventSeq": 46,
+            "eventType": "SESSION_END",
+            "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+            "requestId": null,
+            "bootNo": 3,
+            "elapsedMs": 9060000,
+            "content": {
+              "reason": "APP_REQUEST"
+            }
+          }
+        ],
+        "bootNo": 3,
+        "elapsedMs": 9060000
+      },
+      "signedPayload": "eyJwdXJwb3NlIjoiU0VTU0lPTl9FTkQiLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAwMSIsImxvY2tTdGF0ZSI6IkxPQ0tFRCIsImhhc1Nlc3Npb24iOmZhbHNlLCJyZWNlbnRFdmVudHMiOlt7ImV2ZW50U2VxIjo0NiwiZXZlbnRUeXBlIjoiU0VTU0lPTl9FTkQiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOm51bGwsImJvb3RObyI6MywiZWxhcHNlZE1zIjo5MDYwMDAwLCJjb250ZW50Ijp7InJlYXNvbiI6IkFQUF9SRVFVRVNUIn19XSwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjkwNjAwMDB9",
+      "signature": "63bF7s4GOlyLuKHIe0bu8hzoVSOsTZB4W4IYS6kw4zCkr92TYE5nLgdi5qIvt01VJkKaSCY+l/CTKhgQN1duBw=="
+    },
+    {
+      "name": "notExecutedProof",
+      "signer": "device",
+      "decoded": {
+        "purpose": "RENT",
+        "bikeNo": "001-000123",
+        "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "deviceNonce": "oKGio6SlpqeoqaqrrK2urw==",
+        "permitRef": "5xFL/l+QlW2gJQAM5Tjzi1vFKSwOU3bUHc2CDPo+h5RC5y0JMWCR5ubUy4ALndgFhV7yF5GtLnXH1bgbrn4DBA==",
+        "bootNo": 3,
+        "elapsedMs": 7212000
+      },
+      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJwZXJtaXRSZWYiOiI1eEZML2wrUWxXMmdKUUFNNVRqemkxdkZLU3dPVTNiVUhjMkNEUG8raDVSQzV5MEpNV0NSNXViVXk0QUxuZGdGaFY3eUY1R3RMblhIMWJnYnJuNERCQT09IiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMTIwMDB9",
+      "signature": "OGH2BwTV7LHgyxMa81K1RhrYEHsP4XDmNhd+Kao6V8/3k3VwN3lDKZZ66VYRVcq50Omp5NPKrpAw/JqYe/9xDw=="
+    },
+    {
+      "name": "sealedRecords",
+      "signer": "device",
+      "decoded": {
+        "events": [
+          {
+            "signedPayload": "eyJldmVudFNlcSI6NDEsImV2ZW50VHlwZSI6IkxPQ0tfUkVTVUxUIiwicmVudGFsSWQiOiIwMDEtMDE5M2QzYTEtMmIxMC03YzU1LThhMDEtMTBmMmMzZDRlMDAxIiwicmVxdWVzdElkIjpudWxsLCJib290Tm8iOjMsImVsYXBzZWRNcyI6NTQwMDAwMCwiY29udGVudCI6eyJpc0xldmVyTG9ja2VkIjp0cnVlLCJpc1Nlc3Npb25EaXNjYXJkZWQiOnRydWUsImJlYWNvbiI6eyJ0ZW5hbnRJZCI6IjAwMSIsImJlYWNvbklkIjoiMDAxLUIwMTciLCJyc3NpIjotNTV9LCJvdGhlckJlYWNvbiI6bnVsbCwiZ3BzIjpbeyJsYXRpdHVkZSI6MzcuNTY2NSwibG9uZ2l0dWRlIjoxMjYuOTc4LCJob3Jpem9udGFsRXJyb3JNIjo4LjV9XX19",
+            "signature": "FpquzfbOMj5IIGet/z//VBerwPIsQizUC9Fmgpf209HkIdMIp3oDA86FAXU9C2Ota7dNNh4z3lLrMB+DBUrkDg=="
+          }
+        ]
+      },
+      "signedPayload": "etKh9nvUbMQdL0+ikB1oLugFgAFKRGyauneJ3iI/ijlST+mDHJYBmvE/9B/SP1iU9oEFwhHckCzyhad4C2FlcVIfotJ18/6by3x5SxkXKnFHk1Wzgv+BQj4nSh8D+E4KLJ8FsRDsqDw4ZwxG9Hcvm2wTmlBXnkjSrpmwbc7NnD4wOsqF89rmRlwGUVpXSbGXC9ttBnBFQhhQnHrWHMEgkDJyuNf9CkcrFJCfVBVV7NOWwONbniJfCBEbxMbuU6FptXknwHKAVYrMl9yA1rU0Iy3lxBHoL1pwT2qTQPCUfBPuMSYGzBIISLL2HImKhcqHfirjlQBNFrcdahSt4coY1KU+Y7OnArcAT/p24wG6lWb9J1qwkT6vrAllVlLA9iNcp4TADhQg0uTJGt50PwYhQDa5r1dS2RYWgaNgMDj3j0DSRRiUCRxxSubCkvvWFPEjECwFgpdYM05hiwaa7H7YfOu1pm1lefy5Vgy79C65h0Wmul5Cejcn/luXpoxVxBlWVH+yFhKE19E4u01V4cRmKTeDO0oJk2hsbqVQhJDpAVDJF6zX21h77geYDl9lmmLvSgMFEVE3m560Y/TXfpKWH2Dg7AXELhgtT/pVKdBgHQG18tWigouHliw0kAfJkeETNRFp/krbrvYBJHpmD8F5fQ2yqAT0fSBoKld4PrJIhGb5X2CdiXxEKT1XxY+6xG6UZD727M0RPu+INZftD7f2y1QvqzkC/Ub8tZVM/W5BALTk6JZbfVWaDDaHGM7naLGmaGmWopCu2jHNND5UpfLQS/1Yfh7NkYzGrCCBOXRATmbru/obxmF8t4IegYrED1dh9LGYeq37v+gxDRypu+QFsBV6znTUZ6ku5QHeLX7Kk98=",
+      "signature": "TDwX6J5lqLwwTAWIs+pa4ca9N7UTrPDDAv8/CerUHGBJxNkUQOroqjzSptKu+2BNk/5Ds3EdhS7YoIZ3Q6JQBg=="
+    },
+    {
+      "name": "eventReport",
+      "signer": "device",
+      "decoded": {
+        "bikeNo": "001-000123",
+        "bootNo": 3,
+        "elapsedMs": 7203600,
+        "eventSeqs": [
+          42,
+          43
+        ]
+      },
+      "signedPayload": "eyJiaWtlTm8iOiIwMDEtMDAwMTIzIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM2MDAsImV2ZW50U2VxcyI6WzQyLDQzXX0=",
+      "signature": "icH3jOxTzFCsCwh2Ts5DDNjnPorjszIoOzzkArdan3EXAN0jHYGkc7e8hRhWk46Z3AgRcxZRhP+MR1iP2SNJAw=="
+    },
+    {
+      "name": "statusReport",
+      "signer": "device",
+      "decoded": {
+        "bikeNo": "001-000123",
+        "bootNo": 3,
+        "elapsedMs": 7800000,
+        "lockState": "OPEN",
+        "hasSession": true,
+        "batteryPercent": 100,
+        "gps": [
+          {
+            "latitude": 37.5665,
+            "longitude": 126.978,
+            "horizontalErrorM": 8.5,
+            "elapsedMs": 7740000
+          },
+          {
+            "latitude": 37.5668,
+            "longitude": 126.9785,
+            "horizontalErrorM": 7.9,
+            "elapsedMs": 7800000
+          }
+        ],
+        "unlockRecords": [
+          {
+            "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+            "isExecuted": true,
+            "result": "OPEN_CONFIRMED"
+          }
+        ],
+        "beacon": null,
+        "otherBeacon": null,
+        "eventSeqs": []
+      },
+      "signedPayload": "eyJiaWtlTm8iOiIwMDEtMDAwMTIzIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjc4MDAwMDAsImxvY2tTdGF0ZSI6Ik9QRU4iLCJoYXNTZXNzaW9uIjp0cnVlLCJiYXR0ZXJ5UGVyY2VudCI6MTAwLCJncHMiOlt7ImxhdGl0dWRlIjozNy41NjY1LCJsb25naXR1ZGUiOjEyNi45NzgsImhvcml6b250YWxFcnJvck0iOjguNSwiZWxhcHNlZE1zIjo3NzQwMDAwfSx7ImxhdGl0dWRlIjozNy41NjY4LCJsb25naXR1ZGUiOjEyNi45Nzg1LCJob3Jpem9udGFsRXJyb3JNIjo3LjksImVsYXBzZWRNcyI6NzgwMDAwMH1dLCJ1bmxvY2tSZWNvcmRzIjpbeyJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNFeGVjdXRlZCI6dHJ1ZSwicmVzdWx0IjoiT1BFTl9DT05GSVJNRUQifV0sImJlYWNvbiI6bnVsbCwib3RoZXJCZWFjb24iOm51bGwsImV2ZW50U2VxcyI6W119",
+      "signature": "FlBEkFvVAsniDqWyXoq1dsJq0TRAQhVGVJk5bEQ3IbO5+IQ7WrEx0242Q9kJk0r/BtSeciQjDyq1pYzJeBruAQ=="
+    }
+  ],
+  "messages": [
+    {
+      "name": "API-RNT-11 정상",
+      "request": {
+        "method": "POST",
+        "path": "/device/rental/bikes/001-000123/events",
+        "body": {
+          "deviceKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+          "signedPayload": "eyJiaWtlTm8iOiIwMDEtMDAwMTIzIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM2MDAsImV2ZW50U2VxcyI6WzQyLDQzXX0=",
+          "signature": "icH3jOxTzFCsCwh2Ts5DDNjnPorjszIoOzzkArdan3EXAN0jHYGkc7e8hRhWk46Z3AgRcxZRhP+MR1iP2SNJAw==",
+          "events": [
+            {
+              "signedPayload": "eyJldmVudFNlcSI6NDIsImV2ZW50VHlwZSI6IlVOTE9DS19FWEVDIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAwMSIsImJvb3RObyI6MywiZWxhcHNlZE1zIjo3MjAzMDAwLCJjb250ZW50Ijp7InB1cnBvc2UiOiJSRU5UIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0ifX0=",
+              "signature": "Yxknl0JKbYwyRdpII0yrOqFT8pzd1v+FrRo1rtUmepp4hiymKogdNrJWTdsc3EmXrvjHqijAJbD7Rfky78lqAw=="
+            },
+            {
+              "signedPayload": "eyJldmVudFNlcSI6NDMsImV2ZW50VHlwZSI6IlVOTE9DS19SRVNVTFQiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM0MDAsImNvbnRlbnQiOnsicHVycG9zZSI6IlJFTlQiLCJyZXN1bHQiOiJPUEVOX0NPTkZJUk1FRCIsImRldmljZU5vbmNlIjoib0tHaW82U2xwcWVvcWFxcnJLMnVydz09In19",
+              "signature": "9ELOxjQro6rxegs2lb1ZSGV0kZ7OhiPnt6Wo6oDD8YhMJ8FKNGVJ8uCk5fdO7qGqdgyGU0gJda+aB3smzbUwCw=="
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "ackSeq": 43,
+            "discardedSeqs": []
+          }
+        }
+      }
+    },
+    {
+      "name": "API-RNT-12 정상",
+      "request": {
+        "method": "POST",
+        "path": "/device/rental/bikes/001-000123/status-reports",
+        "body": {
+          "deviceKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+          "signedPayload": "eyJiaWtlTm8iOiIwMDEtMDAwMTIzIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjc4MDAwMDAsImxvY2tTdGF0ZSI6Ik9QRU4iLCJoYXNTZXNzaW9uIjp0cnVlLCJiYXR0ZXJ5UGVyY2VudCI6MTAwLCJncHMiOlt7ImxhdGl0dWRlIjozNy41NjY1LCJsb25naXR1ZGUiOjEyNi45NzgsImhvcml6b250YWxFcnJvck0iOjguNSwiZWxhcHNlZE1zIjo3NzQwMDAwfSx7ImxhdGl0dWRlIjozNy41NjY4LCJsb25naXR1ZGUiOjEyNi45Nzg1LCJob3Jpem9udGFsRXJyb3JNIjo3LjksImVsYXBzZWRNcyI6NzgwMDAwMH1dLCJ1bmxvY2tSZWNvcmRzIjpbeyJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNFeGVjdXRlZCI6dHJ1ZSwicmVzdWx0IjoiT1BFTl9DT05GSVJNRUQifV0sImJlYWNvbiI6bnVsbCwib3RoZXJCZWFjb24iOm51bGwsImV2ZW50U2VxcyI6W119",
+          "signature": "FlBEkFvVAsniDqWyXoq1dsJq0TRAQhVGVJk5bEQ3IbO5+IQ7WrEx0242Q9kJk0r/BtSeciQjDyq1pYzJeBruAQ==",
+          "events": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "data": {
+            "ackSeq": 43,
+            "discardedSeqs": []
+          }
+        }
+      }
+    },
+    {
+      "name": "API-RNT-11 400 사건 목록 누락",
+      "request": {
+        "method": "POST",
+        "path": "/device/rental/bikes/001-000123/events",
+        "body": {
+          "deviceKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+          "signedPayload": "eyJiaWtlTm8iOiIwMDEtMDAwMTIzIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM2MDAsImV2ZW50U2VxcyI6WzQyLDQzXX0=",
+          "signature": "icH3jOxTzFCsCwh2Ts5DDNjnPorjszIoOzzkArdan3EXAN0jHYGkc7e8hRhWk46Z3AgRcxZRhP+MR1iP2SNJAw=="
+        }
+      },
+      "response": {
+        "status": 400,
+        "body": {
+          "code": "RNT_INVALID_REQUEST",
+          "message": "입력값을 확인해 주세요",
+          "requestId": "req_01JFM7Z8Q4"
+        }
+      }
+    },
+    {
+      "name": "API-RNT-11 401 메시지 서명 틀림",
+      "request": {
+        "method": "POST",
+        "path": "/device/rental/bikes/001-000123/events",
+        "body": {
+          "deviceKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+          "signedPayload": "eyJiaWtlTm8iOiIwMDEtMDAwMTIzIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM2MDAsImV2ZW50U2VxcyI6WzQyLDQzXX0=",
+          "signature": "iMH3jOxTzFCsCwh2Ts5DDNjnPorjszIoOzzkArdan3EXAN0jHYGkc7e8hRhWk46Z3AgRcxZRhP+MR1iP2SNJAw==",
+          "events": [
+            {
+              "signedPayload": "eyJldmVudFNlcSI6NDIsImV2ZW50VHlwZSI6IlVOTE9DS19FWEVDIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAwMSIsImJvb3RObyI6MywiZWxhcHNlZE1zIjo3MjAzMDAwLCJjb250ZW50Ijp7InB1cnBvc2UiOiJSRU5UIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0ifX0=",
+              "signature": "Yxknl0JKbYwyRdpII0yrOqFT8pzd1v+FrRo1rtUmepp4hiymKogdNrJWTdsc3EmXrvjHqijAJbD7Rfky78lqAw=="
+            },
+            {
+              "signedPayload": "eyJldmVudFNlcSI6NDMsImV2ZW50VHlwZSI6IlVOTE9DS19SRVNVTFQiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM0MDAsImNvbnRlbnQiOnsicHVycG9zZSI6IlJFTlQiLCJyZXN1bHQiOiJPUEVOX0NPTkZJUk1FRCIsImRldmljZU5vbmNlIjoib0tHaW82U2xwcWVvcWFxcnJLMnVydz09In19",
+              "signature": "9ELOxjQro6rxegs2lb1ZSGV0kZ7OhiPnt6Wo6oDD8YhMJ8FKNGVJ8uCk5fdO7qGqdgyGU0gJda+aB3smzbUwCw=="
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 401,
+        "body": {
+          "code": "RNT_DEVICE_SIGNATURE_INVALID",
+          "message": "단말 서명이 맞지 않습니다",
+          "requestId": "req_01JFM7Z8Q4"
+        }
+      }
+    },
+    {
+      "name": "API-RNT-11 404 등록되지 않은 자전거",
+      "request": {
+        "method": "POST",
+        "path": "/device/rental/bikes/001-999999/events",
+        "body": {
+          "deviceKey": "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=",
+          "signedPayload": "eyJiaWtlTm8iOiIwMDEtOTk5OTk5IiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM2MDAsImV2ZW50U2VxcyI6WzQyLDQzXX0=",
+          "signature": "h9BxWAQgCWyNSVARuKdBLNNPHnCV/ICy5tiaMMJ7LHkJ1E0oQ4SNAUCA9WdvS3F20bjt8Sx4S3v+87BvIGHABg==",
+          "events": [
+            {
+              "signedPayload": "eyJldmVudFNlcSI6NDIsImV2ZW50VHlwZSI6IlVOTE9DS19FWEVDIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAwMSIsImJvb3RObyI6MywiZWxhcHNlZE1zIjo3MjAzMDAwLCJjb250ZW50Ijp7InB1cnBvc2UiOiJSRU5UIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0ifX0=",
+              "signature": "Yxknl0JKbYwyRdpII0yrOqFT8pzd1v+FrRo1rtUmepp4hiymKogdNrJWTdsc3EmXrvjHqijAJbD7Rfky78lqAw=="
+            },
+            {
+              "signedPayload": "eyJldmVudFNlcSI6NDMsImV2ZW50VHlwZSI6IlVOTE9DS19SRVNVTFQiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMDM0MDAsImNvbnRlbnQiOnsicHVycG9zZSI6IlJFTlQiLCJyZXN1bHQiOiJPUEVOX0NPTkZJUk1FRCIsImRldmljZU5vbmNlIjoib0tHaW82U2xwcWVvcWFxcnJLMnVydz09In19",
+              "signature": "9ELOxjQro6rxegs2lb1ZSGV0kZ7OhiPnt6Wo6oDD8YhMJ8FKNGVJ8uCk5fdO7qGqdgyGU0gJda+aB3smzbUwCw=="
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 404,
+        "body": {
+          "code": "RNT_BIKE_NOT_FOUND",
+          "message": "자전거 번호를 다시 확인해 주세요",
+          "requestId": "req_01JFM7Z8Q4"
+        }
+      }
+    }
+  ]
+}

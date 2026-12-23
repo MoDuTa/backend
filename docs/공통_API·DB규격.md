@@ -262,7 +262,7 @@ API 제공자가 요청·응답·오류를 정의합니다. 호출자는 제공�
 - Gateway가 `/api`를 떼고 2장의 경로로 전달합니다. 지자체 번호별 지역 서비스 주소, 이용 내역 중앙 전환 여부, 철거 여부는 Gateway의 배포 설정에 두고, 지자체 추가·전환·철거 때 설정을 바꿔 Gateway를 하나씩 다시 띄웁니다. 활성화 전 두 경로를 검증합니다. 철거 전에는 인계 검증 뒤 중앙 조회와 지역 차단을 함께 적용하고 두 인스턴스에서 확인합니다(Gateway D-GWY-16·19)
 - 지역 토픽을 받는 중앙 서비스 7개(billing, mileage, notification, simulator, statistics, tenant, 중앙 rental)의 배포 설정에는 받을 지자체의 목록(`MODUTA_TENANTS=001,002`)을 둡니다. 지자체를 추가하거나 철거할 때 Gateway와 함께 바꾸고 하나씩 다시 띄웁니다(12/22, 백엔드 디렉터리 설계 4.12. 추가 절차에 넣는 것은 인프라팀 확인 필요)
 - CloudFront와 내부 ALB의 본문 크기와 응답 대기 한도는 25MB, 60초 이상으로 맞춥니다. 큰 파일을 S3에 바로 올리는 방식은 쓰지 않습니다
-- 실제 이용자 IP는 CloudFront가 붙이는 `CloudFront-Viewer-Address`로 받습니다. 내부 토큰과 simulator의 암호화 키는 배포 비밀값으로 넣습니다(Gateway D-GWY-16, Simulator D-SIM-16). 비밀값(내부 토큰, DB 비밀번호, simulator의 암호화 키, 바깥 시스템 자격 증명)은 HashiCorp Vault에 두고 Pod 환경 변수로 넣습니다. 배포 단위마다 자기 경로와 내부 토큰 확인용 공통 해시 목록만 읽습니다(12/20 규성 결정, 백엔드 디렉터리 설계 7.5)
+- 실제 이용자 IP는 CloudFront가 붙이는 `CloudFront-Viewer-Address`로 받습니다. 내부 토큰과 simulator의 암호화 키는 배포 비밀값으로 넣습니다(Gateway D-GWY-16, Simulator D-SIM-16). 비밀값(내부 토큰, DB 비밀번호, simulator의 암호화 키, 지역 rental의 서버 키, 바깥 시스템 자격 증명)은 HashiCorp Vault에 두고 Pod 환경 변수로 넣습니다. 배포 단위마다 자기 경로와 내부 토큰 확인용 공통 해시 목록만 읽습니다(12/20 규성 결정, 백엔드 디렉터리 설계 7.5)
 - 관리자 웹과 운영진 전용 `/api/ops/*`는 고정 IP나 허용 IP 대역으로 막지 않습니다. 접근은 계정 인증, 역할 인가, 소속 지자체 검증, 대상 자료 접근 권한 검증, 운영진 전용 API의 운영진 역할과 업무 권한 검증으로 관리합니다(인프라팀 12/19, Gateway D-GWY-07·16, Account D-ACC-10)
 - AWS WAF는 CloudFront에 붙이고 규칙은 두 가지입니다. 요청 수 기반 차단과 바깥의 `/api/device/*` 차단입니다. 공개 조회의 IP 한도는 요청 수 기반 규칙 하나로 걸립니다. 차단 임계치와 세부 탐지 조건은 추후 협의합니다(인프라팀 12/19, Gateway D-GWY-13)
 - 단말 메시지는 Gateway의 /device를 거쳐 지역 rental로 갑니다. 가상 단말은 클러스터 안에서 Gateway를 바로 부르고, 실물 단말이 없는 동안 바깥의 `/api/device/*`는 WAF에서 막습니다(Gateway D-GWY-15)

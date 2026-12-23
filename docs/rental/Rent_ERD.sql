@@ -86,7 +86,7 @@ COMMENT ON COLUMN rent_request.slot_result IS '중앙 rental 자리 잡기 결�
 COMMENT ON COLUMN rent_request.pass_mark_result IS 'billing 이용권 사용 표시 결과. NULL이면 다시 받을 때 표시부터 다시 요청(D-RNT-03) [F-RNT-01]';
 COMMENT ON COLUMN rent_request.approved_at IS '첫 승인 시각 [F-RNT-01]';
 COMMENT ON COLUMN rent_request.last_permit_at IS '마지막 허가값 발급 시각. 관리자 확정이면 대여 시작 시각(D-RNT-32) [F-RNT-01·08]';
-COMMENT ON COLUMN rent_request.attempt_deadline_at IS '시도 마감. 마지막 허가값 발급 + 60초. 허가값이 없으면 승인 + 60초 [F-RNT-01·02·19]';
+COMMENT ON COLUMN rent_request.attempt_deadline_at IS '시도 마감. 대여 요청 번호 발급 + 60초. 허가값을 다시 받아도 바꾸지 않음 [F-RNT-01·02·19]';
 COMMENT ON COLUMN rent_request.escalated_at IS '관리자에게 이관한 시각 [F-RNT-08·19]';
 COMMENT ON COLUMN rent_request.decision_basis IS '확정·실패의 판정 근거 [F-RNT-02·08]';
 COMMENT ON COLUMN rent_request.fail_reason IS '실패 사유 [F-RNT-02]';
@@ -120,7 +120,7 @@ COMMENT ON COLUMN permit_token.issue_no IS '발급 번호. 같은 요청 안에�
 COMMENT ON COLUMN permit_token.purpose IS '용도 [F-RNT-01·04]';
 COMMENT ON COLUMN permit_token.bike_no IS '자전거 식별번호 [F-RNT-01·04]';
 COMMENT ON COLUMN permit_token.server_key_id IS '서명에 쓴 서버 키 ID [F-RNT-01]';
-COMMENT ON COLUMN permit_token.token_issued_at IS '토큰 발급 시각. 승인 때 60초 유효를 확인 [F-RNT-01·04]';
+COMMENT ON COLUMN permit_token.token_issued_at IS '토큰 발급 시각. 시각 기준점과 미실행 증명 판정에 씀. 대여·임시잠금 해제 토큰은 시도 마감까지, 상태 확인 토큰은 발급 + 60초까지 유효 [F-RNT-01·04]';
 COMMENT ON COLUMN permit_token.device_nonce IS '단말 응답에 담긴 단말 난수. 승인 전에는 NULL [F-RNT-01·04]';
 COMMENT ON COLUMN permit_token.permit_issued_at IS '허가값 발급 시각 [F-RNT-01·04·08]';
 COMMENT ON COLUMN permit_token.permit_value IS '발급한 허가값(서명 대상과 서명). 같은 난수로 다시 승인하면 그대로 돌려줌. 미실행 증명의 permitRef는 이 허가값 서명의 Base64 문자열과 대조(D-RNT-165) [F-RNT-01·04]';
@@ -293,7 +293,7 @@ COMMENT ON COLUMN temp_unlock_request.rental_id IS '대여 번호 [F-RNT-04]';
 COMMENT ON COLUMN temp_unlock_request.reason IS '예비 경로를 쓰는 사유 [F-RNT-04]';
 COMMENT ON COLUMN temp_unlock_request.status IS '상태 [F-RNT-04]';
 COMMENT ON COLUMN temp_unlock_request.issued_at IS '시도권 발급 시각. 60초 유효 [F-RNT-04]';
-COMMENT ON COLUMN temp_unlock_request.attempt_deadline_at IS '시도 마감. 마지막 허가값 발급 + 60초(D-RNT-25) [F-RNT-04]';
+COMMENT ON COLUMN temp_unlock_request.attempt_deadline_at IS '시도 마감. 해제 요청 번호 발급 + 60초(D-RNT-25). 허가값을 다시 받아도 바꾸지 않음 [F-RNT-04]';
 COMMENT ON COLUMN temp_unlock_request.decided_at IS '해제됨·실패·무효가 된 시각 [F-RNT-04]';
 COMMENT ON COLUMN temp_unlock_request.session_key_enc IS '암호화한 새 세션 키. 해제 대기를 벗어나면 지움 [F-RNT-04]';
 COMMENT ON COLUMN temp_unlock_request.created_at IS '생성 시각';
