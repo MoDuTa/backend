@@ -2131,8 +2131,8 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 | 값 | 서명에 포함되는 항목 | 구분 기준 |
 | --- | --- | --- |
 | 허가 토큰 `permitToken` | `formatVersion`, `purpose`, `bikeNo`, `requestId`, `issueNo`, `serverKeyId` | `RENT`는 대여, `TEMP_UNLOCK`은 임시잠금 해제, `STATUS_CHECK`는 상태 확인 |
-| 단말 응답 `deviceResponse` | `purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`, `ephemeralPublicKey`, `lockState`, `hasSession`, `recentEvents[]`, `bootNo`, `elapsedMs` | `deviceNonce`가 있을 때만 `ephemeralPublicKey`를 함께 서명한다. 상태 확인과 이미 해제를 실행한 요청에는 둘 다 생략한다. 이미 실행한 요청은 최근 해제 기록만 돌려준다. 세션 종료는 `issueNo`도 생략한다. `lockState`는 `LOCKED` 또는 `OPEN`이다. |
-| 허가값 `permit` | `purpose`, `bikeNo`, `rentalId`, `requestId`, `deviceNonce`, `sessionKeyEnc`, `sessionValidSeconds`, `ackSeq`, `serverKeyId` | `sessionKeyEnc`는 단말 임시 공개키로 암호화한 세션 키다. 단말은 요청 번호와 난수를 확인하고 세션 키를 복호화한 뒤에만 잠금을 푼다. |
+| 단말 응답 `deviceResponse` | `purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`, `ephemeralPublicKey`, `lockState`, `hasSession`, `recentEvents[]`, `bootNo`, `elapsedMs` | `deviceNonce`가 있을 때만 `ephemeralPublicKey`를 함께 서명한다. 상태 확인과 이미 해제를 실행한 요청에는 둘 다 생략한다. 이미 실행한 요청은 `recentEvents[]`에 최근 해제 기록을 담는다. 세션 종료는 `issueNo`도 생략한다. `lockState`는 `LOCKED` 또는 `OPEN`이다. |
+| 허가값 `permit` | `purpose`, `bikeNo`, `rentalId`, `requestId`, `deviceNonce`, `sessionKeyEnc`, `sessionValidSeconds`, `ackSeq`, `serverKeyId` | `sessionKeyEnc`는 단말 임시 공개키로 암호화한 세션 키다. 단말은 요청 번호와 난수를 확인하고 세션 키를 복호화한다. 해제 실행과 함께 세션을 교체한다. 복호화에 실패하면 `REJECTED`로 거절하고 잠금을 열지 않으며 이전 세션과 난수, 임시 키를 유지한다(F-SIM-08 허가값으로 잠금 풀기 E7). |
 | 개별 사건 `event` | `eventSeq`, `eventType`, `rentalId`, `requestId`, `bootNo`, `elapsedMs`, `content` | 사건별 원문과 서명을 보관해 다시 보낼 때도 동일한 쌍을 쓴다. |
 | 미실행 증명 `notExecutedProof` | `purpose`, `bikeNo`, `requestId`, `deviceNonce`, `permitRef`, `bootNo`, `elapsedMs` | 해당 허가값의 단말 난수가 만료되어 실행하지 않았다는 증거다. 사건 순번이 없으며 `kind=NOT_EXECUTED_PROOF`로 전달한다. 연결을 증명할 수 없으면 일반 거절로만 처리한다. |
 | [API-RNT-11 사건 묶음](../rental/Rent_API명세서.md#api-rnt-11) | `bikeNo`, `bootNo`, `elapsedMs`, `eventSeqs[]` | 송신 시점의 부팅 번호·경과 시간과 첨부 사건 순번 목록을 서명한다. 개별 사건의 서명도 유지한다. |
@@ -2140,8 +2140,9 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 
 **단말 응답의 난수와 임시 공개키** · [API-SIM-13](../simulator/Simulator_API명세서.md#api-sim-13), Rent D-RNT-171·173
 
-- 대여·임시잠금 해제 실행 전에는 단말이 난수를 낼 때마다 새 임시 키 쌍을 만든다. `ephemeralPublicKey`는 X25519 공개키 32바이트를 표준 Base64로 인코딩한 44자다. 같은 요청에 다시 발급하면 이전 난수와 임시 키를 버린다.
-- 해제를 실행한 요청 번호로 허가 토큰이 다시 오면 이번 토큰의 `issueNo`를 쓴다. 실행 기록은 바꾸지 않고 `recentEvents[]`에 그 요청의 해제 실행과 기록된 결과만 담는다. 이미 실행한 허가값 자체의 재전송은 [API-SIM-14](../simulator/Simulator_API명세서.md#api-sim-14)에서 `REJECTED`로 거절한다.
+- [API-SIM-13](../simulator/Simulator_API명세서.md#api-sim-13)의 `data.deviceResponse`와 `data.sealedRecords`는 별도 필드다. 해제 실행 전·실행 후 재요청·상태 확인 모두 미전송 사건이 있을 때만 봉인한 사건 묶음을 함께 준다. 앱은 봉인된 원문과 서명을 그대로 Rental에 전달한다.
+- 대여·임시잠금 해제 실행 전에는 단말이 난수를 낼 때마다 새 임시 키 쌍을 만든다. `ephemeralPublicKey`는 X25519 공개키 32바이트를 표준 Base64로 인코딩한 44자다. 같은 요청에 다시 발급하면 이전 난수와 임시 키를 버린다. 해제 실행과 재부팅 때도 임시 개인키를 지운다(D-SIM-30).
+- 해제를 실행한 요청 번호로 허가 토큰이 다시 오면 이번 토큰의 `issueNo`를 쓴다. 실행 기록은 바꾸지 않고 `recentEvents[]`에 그 요청의 해제 실행과 기록된 결과를 담는다. 이미 실행한 허가값 자체의 재전송은 [API-SIM-14](../simulator/Simulator_API명세서.md#api-sim-14)에서 `REJECTED`로 거절한다.
 - 응답에서 생략한 난수와 임시 공개키는 서명 대상에서도 빠진다. `recentEvents[]` 안의 해제 사건은 Rental이 확인해 단말이 원문을 지웠으면 `content.deviceNonce`를 `null`로 둔다. 그 뒤 단말이 재부팅했다면 해당 사건의 `elapsedMs`도 `null`이다(Simulator D-SIM-31).
 
 **사건 종류와 실제 내용** · `eventType`과 `content`
@@ -2171,7 +2172,8 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 
 - 앱은 `requestType`, `rentalId`, `proof`를 보낸다. `rentalId`는 [API-RNT-03](../rental/Rent_API명세서.md#api-rnt-03)의 `rentRequestId`다. [API-RNT-08](../rental/Rent_API명세서.md#api-rnt-08)로 다시 허가받아도 임시잠금 해제 요청 번호로 바꾸지 않는다. 앱은 세션 키가 없는 확정 응답으로 보관 중인 키를 덮어쓰지 않는다.
 - 새 요청마다 앱이 만든 난수 16바이트와 세션 키로 계산한 HMAC-SHA-256 태그 32바이트를 이어 표준 Base64로 인코딩한다(`proof` 64자). 계산 순서와 입력 바이트는 API-SIM-15를 따른다. 세션 키는 보내지 않는다. Base64 형식이 틀리거나 디코딩한 길이가 48바이트가 아니면 `400 SIM_INVALID_REQUEST`, 태그가 맞지 않으면 `REJECTED`다.
-- 임시잠금 해제(`TEMP_UNLOCK`)와 세션 종료(`SESSION_END`)는 실행 전에 대여 번호·난수·요청 종류를 한 번만 기록한다. 응답을 놓친 앱은 같은 `proof`를 보낸다. 이미 완료한 요청이면 세션 종료 뒤에도 다시 실행하지 않고 보관한 최초 증거를 돌려준다. 같은 난수에 요청 종류나 태그가 다르면 `REJECTED`다. 잠금 결과 조회(`LOCK_RESULT`)는 실행 기록을 남기지 않고 반복할 수 있다.
+- 임시잠금 해제(`TEMP_UNLOCK`)와 세션 종료(`SESSION_END`)는 실행 전에 대여 번호·난수·요청 종류를 한 번만 기록한다. 응답을 놓친 앱은 같은 `proof`를 보낸다. 단말은 세션 상태를 확인하기 전에 실행 기록을 찾는다. 기록이 남아 있고 요청 종류와 태그가 같으면 세션 종료·만료 뒤에도 재실행 없이 최초 증거를 돌려준다. 같은 난수에 요청 종류나 태그가 다르면 `REJECTED`다.
+- Simulator의 [실행 기록 보존 기간](../simulator/Simulator_ERD.md#6-보존과-삭제)은 실행 시각부터 하루(안)다. 기록 삭제 뒤에는 최초 증거 반환을 보장하지 않는다. 잠금 결과 조회(`LOCK_RESULT`)는 실행 기록을 남기지 않고 다음 잠금 전까지 반복할 수 있다.
 
 **미실행 증명과 세션 종료** · [Rent API 1.3](../rental/Rent_API명세서.md#13-단말이-서명한-값), Rent D-RNT-165, Simulator D-SIM-28
 
