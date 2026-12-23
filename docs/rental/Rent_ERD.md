@@ -280,7 +280,7 @@ erDiagram
 | 대여 시도권의 '만료' 상태 | `rent_ticket.issued_at`으로 계산 | 60초마다 상태를 바꾸는 작업을 두지 않음 |
 | 상태 보고 원문 | 저장하지 않음 | 마지막 위치와 수신 시각만 `bike_last_seen`에 둠(D-RNT-110) |
 | 사전 조회 횟수 제한 | Gateway의 요청 한도 | rental은 Redis를 쓰지 않음(부록 B.3) |
-| 서버 서명 개인키, 봉인 개인키, 세션 키 암호화 키 | 배포 비밀값(Vault). 지자체마다 따로 둠(D-RNT-172) | 테이블에는 암호문(`session_key_enc`)과 키 ID만 둠. 같은 요청으로 다시 승인하면 `session_key_enc`를 풀어 같은 세션 키를 씀(D-RNT-171). `server_key_id`는 그 지자체 안에서만 유일함 |
+| 서버 서명 개인키, 봉인 개인키, 세션 키 암호화 키 | 배포 비밀값(Vault). 지자체마다 따로 둠(D-RNT-172) | 테이블에는 암호문(`session_key_enc`)과 키 ID만 둠. 같은 요청으로 다시 승인하면 `session_key_enc`를 풀어 같은 세션 키를 씀(D-RNT-171). `server_key_id`에는 지자체 번호가 들어 있음(D-RNT-174) |
 | 단말 임시 공개키 | 저장하지 않음 | 승인할 때 세션 키를 암호화하는 데만 씀(D-RNT-171). 같은 단말 난수로 다시 오면 저장한 `permit_value`를 그대로 돌려줌 |
 | 다른 지역 건 복구 요청(F-RNT-33의 8) | 저장하지 않음 | 요청만으로 막기를 풀지 않고, 실패하면 다음 시도 때 다시 확인함. 1분에 한 번 제한은 원래 지역의 `release_resent_at`, `fee_resent_at` |
 | 장기 미회수 표시, 신호 끊김 표시 | `bike_usage`의 컬럼 | 이용 상태가 아니라 자전거에 붙는 표시(D-RNT-99) |
@@ -360,7 +360,7 @@ erDiagram
 | CHECK | `ck_ticket_minutes` | `ride_minutes > 0` | 이용 시간은 양수 | D-RNT-76 |
 | INDEX | `ix_ticket_issued` | `(issued_at) WHERE status <> 'USED'` | 하루 한 번 정리 배치 | 부록 B.3 |
 
-첫 승인은 `UPDATE rent_ticket SET status = 'USED' WHERE rent_request_id = ? AND status = 'VALID' AND issued_at > now() - interval '60 seconds'`, `rent_request` 넣기, `bike_usage` 선점을 한 트랜잭션으로 합니다. 하나라도 바뀐 행이 0이면 모두 되돌립니다(부록 B.1).
+첫 승인은 `UPDATE rent_ticket SET status = 'USED' WHERE rent_request_id = ? AND status = 'VALID' AND issued_at > :승인 요청을 받은 시각 - interval '60 seconds'`, `rent_request` 넣기, `bike_usage` 선점을 한 트랜잭션으로 합니다. 트랜잭션 시작 시각인 `now()`로 비교하면 마감 전에 받은 승인도 거절될 수 있어 쓰지 않습니다(R-RNT-03). 하나라도 바뀐 행이 0이면 모두 되돌립니다(부록 B.1).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -411,7 +411,7 @@ erDiagram
 | INDEX | `ix_request_user` | `(user_id, approved_at DESC)` | 번호 없는 대여 결과 확인과 신고 대상 찾기 | F-RNT-02·05 |
 | INDEX | `ix_request_escalated` | `(escalated_at) WHERE status = 'PENDING_UNLOCK' AND escalated_at IS NOT NULL` | 관리자의 결과 확인 중 목록 | F-RNT-08·15 |
 
-상태는 조건을 건 갱신으로만 바꿉니다. 확정은 `UPDATE rent_request SET status = 'CONFIRMED', … WHERE rent_request_id = ? AND status IN ('PENDING_UNLOCK','FAILED')`가 1건일 때만 `rental`을 넣고 대여 확정(EV-RNT-01)을 아웃박스에 넣습니다. 허가값을 발급할 때 `last_permit_at`도 `status = 'PENDING_UNLOCK'`일 때만 바꾸고, 0건이면 `permit_token`에도 허가값을 저장하지 않습니다(D-RNT-111). 실패는 `status = 'PENDING_UNLOCK'`일 때만 바꾸고 같은 트랜잭션에서 자전거 선점을 풀고 자리 해제(EV-RNT-11)와 이용권 사용 표시 해제(EV-RNT-08)를 넣습니다. 1분 스케줄 두 개가 같은 요청을 잡아도 한쪽만 1건이 됩니다(D-RNT-140).
+상태는 조건을 건 갱신으로만 바꿉니다. 확정은 `UPDATE rent_request SET status = 'CONFIRMED', … WHERE rent_request_id = ? AND status IN ('PENDING_UNLOCK','FAILED')`가 1건일 때만 `rental`을 넣고 대여 확정(EV-RNT-01)을 아웃박스에 넣습니다. 허가값을 발급할 때 `last_permit_at`도 `status = 'PENDING_UNLOCK'`일 때만 바꾸고, 0건이면 `permit_token`에도 허가값을 저장하지 않습니다(D-RNT-111). 이때 대여 요청을 다시 읽어 `CONFIRMED`면 확정으로, `FAILED`면 거절로 답합니다(D-RNT-173). 실패는 `status = 'PENDING_UNLOCK'`일 때만 바꾸고 같은 트랜잭션에서 자전거 선점을 풀고 자리 해제(EV-RNT-11)와 이용권 사용 표시 해제(EV-RNT-08)를 넣습니다. 1분 스케줄 두 개가 같은 요청을 잡아도 한쪽만 1건이 됩니다(D-RNT-140).
 
 판정 근거와 실패 사유의 코드 목록은 제안값입니다. API 명세서에서 응답 코드와 함께 확정합니다.
 
@@ -441,7 +441,7 @@ erDiagram
 | `purpose` | varchar(16) | N | 없음 | 용도 | F-RNT-01·04 |
 | `bike_no` | varchar(10) | N | 없음 | 자전거 식별번호 | F-RNT-01·04 |
 | `server_key_id` | varchar(40) | N | 없음 | 서명에 쓴 서버 키 ID | F-RNT-01 |
-| `token_issued_at` | timestamptz | N | 없음 | 토큰 발급 시각. 시각 기준점과 미실행 증명 판정에 씀. 유효시간은 시도 마감으로 확인 | F-RNT-01·04 |
+| `token_issued_at` | timestamptz | N | 없음 | 토큰 발급 시각. 시각 기준점과 미실행 증명 판정에 씀. 대여·임시잠금 해제 토큰은 시도 마감까지, 상태 확인 토큰은 발급 + 60초까지 유효 | F-RNT-01·04 |
 | `device_nonce` | bytea | Y | 없음 | 단말 응답에 담긴 단말 난수. 승인 전에는 NULL | F-RNT-01·04 |
 | `permit_issued_at` | timestamptz | Y | 없음 | 허가값 발급 시각 | F-RNT-01·04·08 |
 | `permit_value` | bytea | Y | 없음 | 발급한 허가값(서명 대상과 서명). 같은 난수로 다시 승인하면 그대로 돌려줌. 미실행 증명의 `permitRef`는 이 허가값 서명의 Base64 문자열과 대조(D-RNT-165) | F-RNT-01·04 |

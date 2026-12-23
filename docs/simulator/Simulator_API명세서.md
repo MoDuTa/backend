@@ -143,18 +143,19 @@ publicKey,privateKey
 ### 2.2 API-SIM-02 단말 공통 설정 입력
 <a id="api-sim-02" name="api-sim-02"></a>
 
-- PUT `/ops/simulator/server-keys` · F-SIM-01 단말 키 적재 A1 · D-SIM-16, D-SIM-24, D-SIM-29, Bike D-BIK-23
+- PUT `/ops/simulator/server-keys` · F-SIM-01 단말 키 적재 A1 · D-SIM-16, D-SIM-24, D-SIM-29, D-SIM-32, Bike D-BIK-23
 - ROOT가 지자체 하나를 정해 그 지역 rental의 서버 서명 공개키와 키 ID의 목록, 서버 봉인 공개키를 넣습니다. 넣은 값이 그 지자체에 저장된 단말 공통 설정 전체를 바꿉니다. 다른 지자체의 키는 바꾸지 않습니다(D-SIM-29). 목록에 있는 키 ID는 넣거나 값을 바꾸고, 목록에 없는 키 ID의 서명 공개키는 지웁니다. 봉인 공개키는 지자체마다 한 건만 두고 덮어씁니다. 같은 요청을 다시 보내도 결과가 같습니다.
 - 옛 서버 서명 공개키를 빼는 API는 따로 없습니다. 서버 키 교체 중에는 옛 키와 새 키를 함께 넣고, 교체가 끝나면 새 키만 넣어 옛 키를 뺍니다(D-SIM-24). 빠진 키 ID로 서명한 허가 토큰은 '응답 없음'입니다(F-SIM-07 E1).
-- 지자체 번호는 형식만 확인합니다. 배포 설정에 지자체를 더하기 전에도 키를 먼저 넣을 수 있게 하기 위해서입니다. 넣은 뒤에는 API-SIM-09의 `serverKeys[]`에서 넣으려던 지자체의 `signKeyIds`가 이번에 넣은 목록과 같은지 확인합니다.
-- 다른 기존 지자체의 번호로 잘못 넣으면 그 지자체의 키가 바뀌어 가상 단말이 모두 답하지 않게 됩니다. 이때는 두 지자체 모두 맞는 키를 다시 넣습니다. 이 잘못은 `isConfigured`로 드러나지 않습니다.
+- 서명 키 ID는 `rnt-{지자체 번호}-sign-{yyyymm}-v{n}` 형식입니다(Rent D-RNT-174). 목록에 형식이 틀리거나 지자체 번호가 `tenantId`와 다른 키 ID가 하나라도 있으면 전체를 거절하고 저장된 키를 바꾸지 않습니다(D-SIM-32).
+- `tenantId`가 배포 설정에 있는지는 확인하지 않습니다. 배포 설정에 지자체를 더하기 전에도 키를 먼저 넣을 수 있게 하기 위해서입니다. 넣은 뒤에는 API-SIM-09의 `serverKeys[]`에서 넣으려던 지자체의 `signKeyIds`가 이번에 넣은 목록과 같은지 확인합니다.
+- `tenantId`와 키 ID의 지자체 번호를 함께 잘못 넣거나 공개키 값만 틀린 것은 막지 못합니다. 다른 기존 지자체의 키를 이렇게 바꾸면 그 지자체의 가상 단말이 모두 답하지 않게 되고 `isConfigured`로도 드러나지 않습니다. 이때는 두 지자체 모두 맞는 키를 다시 넣습니다.
 - 지우기와 넣기는 한 트랜잭션에서 합니다. 두 요청이 겹치면 트랜잭션 동안 `server_key`를 잡아 하나씩 처리하고 나중 요청의 목록이 남습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | body | tenantId | string | Y | 키를 쓰는 지역 rental의 지자체 번호 | 숫자 3자리 |
 | body | signKeys | object[] | Y | 서버 서명 공개키의 전체 목록 | 1~5개(안). 키 ID가 겹치면 안 됨 |
-| body | signKeys[].signKeyId | string | Y | 서버 서명 키 ID. 허가 토큰과 허가값에 담겨 오는 값 | 1~40자 |
+| body | signKeys[].signKeyId | string | Y | 서버 서명 키 ID. 허가 토큰과 허가값에 담겨 오는 값 | `rnt-{지자체 번호}-sign-{yyyymm}-v{n}`. 지자체 번호는 `tenantId`와 같아야 함. 40자 이하 |
 | body | signKeys[].signPublicKey | string | Y | 서버 서명 공개키(Ed25519) | Base64 44자, 32바이트 |
 | body | sealPublicKey | string | Y | 서버 봉인 공개키(X25519) | Base64 44자, 32바이트 |
 
@@ -166,7 +167,7 @@ publicKey,privateKey
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | SIM_INVALID_REQUEST | 필수값 누락, 지자체 번호 형식이 틀림, 키 길이·형식이 틀림, 서명 공개키 목록이 비었거나 키 ID가 겹침 | F-SIM-01 입력 |
+| 400 | SIM_INVALID_REQUEST | 필수값 누락, 지자체 번호 형식이 틀림, 키 길이·형식이 틀림, 서명 공개키 목록이 비었거나 키 ID가 겹침, 서명 키 ID의 형식이 틀리거나 지자체 번호가 `tenantId`와 다름 | F-SIM-01 입력, E4 |
 | 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
@@ -178,7 +179,7 @@ Content-Type: application/json
   "tenantId": "001",
   "signKeys": [
     {
-      "signKeyId": "rnt-sign-2026-12",
+      "signKeyId": "rnt-001-sign-202612-v1",
       "signPublicKey": "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw="
     }
   ],
@@ -190,7 +191,7 @@ Content-Type: application/json
 {
   "data": {
     "tenantId": "001",
-    "signKeyIds": ["rnt-sign-2026-12"],
+    "signKeyIds": ["rnt-001-sign-202612-v1"],
     "hasSealKey": true
   }
 }
@@ -591,7 +592,7 @@ Authorization: Bearer <access-token>
     "waitingDeviceCount": 50,
     "linkedDeviceCount": 1150,
     "serverKeys": [
-      { "tenantId": "001", "isConfigured": true, "signKeyIds": ["rnt-sign-2026-12"], "hasSealKey": true }
+      { "tenantId": "001", "isConfigured": true, "signKeyIds": ["rnt-001-sign-202612-v1"], "hasSealKey": true }
     ],
     "pgAnomalies": [],
     "copySyncs": [
@@ -797,8 +798,8 @@ Content-Type: application/json
 
 {
   "permitToken": {
-    "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwic2VydmVyS2V5SWQiOiJybnQtc2lnbi0yMDI2LTEyIn0=",
-    "signature": "dsvR4QuxtAKiov1UHyah4Ks7Hq4/paMSE2yMdJssbcVhZsutGDQEfR+f0RJTEssLgu2jzQLToMHzy9iVq/OXAQ=="
+    "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwic2VydmVyS2V5SWQiOiJybnQtMDAxLXNpZ24tMjAyNjEyLXYxIn0=",
+    "signature": "KKdst06jkbWLhgrts0gPSJ8DNP2Nv/0aE+lYq2mr7AS2CRYIGP6UvHA9M+RwE1+eouBT8WIUgNZEe0VshBt9Aw=="
   }
 }
 ```
@@ -851,8 +852,8 @@ Content-Type: application/json
 
 {
   "permit": {
-    "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJzZXNzaW9uS2V5RW5jIjoiRi9IbDJ4bmVVbU43VGZPTHRORjZVMVA1c25EcS9ORC96T1MwV3pHSVBCYXhYV1BBWlFlOTJVSTBiU2JMRC9yd0RNTldvK1NVRnliWlNZZjU1K2c5ZnNZTFU2WFVtZDh4Sm9ZVk1yR3A1ajQ9Iiwic2Vzc2lvblZhbGlkU2Vjb25kcyI6MTQ0MDAsImFja1NlcSI6NDEsInNlcnZlcktleUlkIjoicm50LXNpZ24tMjAyNi0xMiJ9",
-    "signature": "Aal7S9JFh8P/n+v2x+XpEDQUnysKz3JqgSPfB8FkvkjhQFa3F4KSGLKfDhPlefoeP33+uLa5TmT38xu2Qcp3DA=="
+    "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJzZXNzaW9uS2V5RW5jIjoiRi9IbDJ4bmVVbU43VGZPTHRORjZVMVA1c25EcS9ORC96T1MwV3pHSVBCYXhYV1BBWlFlOTJVSTBiU2JMRC9yd0RNTldvK1NVRnliWlNZZjU1K2c5ZnNZTFU2WFVtZDh4Sm9ZVk1yR3A1ajQ9Iiwic2Vzc2lvblZhbGlkU2Vjb25kcyI6MTQ0MDAsImFja1NlcSI6NDEsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+    "signature": "5xFL/l+QlW2gJQAM5Tjzi1vFKSwOU3bUHc2CDPo+h5RC5y0JMWCR5ubUy4ALndgFhV7yF5GtLnXH1bgbrn4DBA=="
   }
 }
 ```
@@ -1243,5 +1244,4 @@ payload는 보내는 서비스의 명세서가 원본입니다. simulator는 중
 | 단말 동작의 결과를 200의 `result`로 답하는 것과 `candidateId`를 불투명 문자열로 두는 것. 앱의 BLE 계층을 simulator API로 바꾼 빌드가 이 값들을 BLE 결과에 대응시키고, 1.2 표대로 rental에 전달해야 함(기능명세서 5.2) | API-SIM-12~15 | 프론트엔드 | 앱 BLE 대체 빌드 전 |
 | 단말 키 파일 형식(안): `publicKey,privateKey` 두 열의 CSV, Base64 표기. 자전거 CSV의 단말 공개키 열과 같은 표기여야 지문이 맞음 | API-SIM-01 | 데이터셋을 만드는 쪽, 환우(bike·integration) | 가상 도시 데이터셋을 만들기 전 |
 | 한 번에 받는 대상 수(놓기 500, 이상 재현 500), 목록 상한 200, 이동 시간 상한 하루, 서버 서명 공개키 목록 5개. 모두 (안) | API-SIM-02·03·05·06·07·08·11 | 규성 | 가상 도시 데이터셋의 크기가 정해질 때 |
-| 서명 키 ID에 지자체 번호를 넣을지. 지자체마다 키 ID가 같으면 다른 지자체의 키를 넣어도 `signKeyIds`만으로는 드러나지 않음 | API-SIM-02·09 | 인프라팀 | 지자체별 서버 키를 만들기 전 |
 | RQ-101 '모의 여부 표시'. simulator API는 모의 표시를 따로 주지 않음. 결제는 payment가 모의 거래로 표시(기능명세서 5.2) | API-SIM-16~19 | 요구사항명세서 | 요구사항명세서 갱신 때 |

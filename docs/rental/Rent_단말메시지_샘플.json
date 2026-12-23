@@ -10,7 +10,7 @@
     "server": {
       "algorithm": "Ed25519",
       "source": "RFC 8032 7.1 TEST 2",
-      "serverKeyId": "rnt-sign-2026-12",
+      "serverKeyId": "rnt-001-sign-202612-v1",
       "privateKey": "TM0Imyj/ltqdtsNG7BFOD1uKMZ81q6Yk2oz27U+4pvs=",
       "publicKey": "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw="
     },
@@ -37,10 +37,10 @@
         "bikeNo": "001-000123",
         "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
         "issueNo": 1,
-        "serverKeyId": "rnt-sign-2026-12"
+        "serverKeyId": "rnt-001-sign-202612-v1"
       },
-      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwic2VydmVyS2V5SWQiOiJybnQtc2lnbi0yMDI2LTEyIn0=",
-      "signature": "dsvR4QuxtAKiov1UHyah4Ks7Hq4/paMSE2yMdJssbcVhZsutGDQEfR+f0RJTEssLgu2jzQLToMHzy9iVq/OXAQ=="
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwic2VydmVyS2V5SWQiOiJybnQtMDAxLXNpZ24tMjAyNjEyLXYxIn0=",
+      "signature": "KKdst06jkbWLhgrts0gPSJ8DNP2Nv/0aE+lYq2mr7AS2CRYIGP6UvHA9M+RwE1+eouBT8WIUgNZEe0VshBt9Aw=="
     },
     {
       "name": "permitToken.RENT.reissued",
@@ -51,10 +51,10 @@
         "bikeNo": "001-000123",
         "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
         "issueNo": 2,
-        "serverKeyId": "rnt-sign-2026-12"
+        "serverKeyId": "rnt-001-sign-202612-v1"
       },
-      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6Miwic2VydmVyS2V5SWQiOiJybnQtc2lnbi0yMDI2LTEyIn0=",
-      "signature": "Z31dojuq7QbTiKScsNOxvbyEmbYjps3rmra33k0V0kzYlWxAQcFbu4v/aTpjAaHrfLsJR/ryc4kTn7/mcsr/Bg=="
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6Miwic2VydmVyS2V5SWQiOiJybnQtMDAxLXNpZ24tMjAyNjEyLXYxIn0=",
+      "signature": "BZ+goohB4rNIU6qygI47k27SCN/noVbKuPTa4sLvzo0fs5pFduFMXqCDSbi0TyEuvKtcJ+jaJQOjzOXHyeFZDg=="
     },
     {
       "name": "permitToken.TEMP_UNLOCK",
@@ -65,10 +65,10 @@
         "bikeNo": "001-000123",
         "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
         "issueNo": 1,
-        "serverKeyId": "rnt-sign-2026-12"
+        "serverKeyId": "rnt-001-sign-202612-v1"
       },
-      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImlzc3VlTm8iOjEsInNlcnZlcktleUlkIjoicm50LXNpZ24tMjAyNi0xMiJ9",
-      "signature": "TwumcrjibG/m5TYZrYM1GB5Id2ds1kZGNlFNUBvo7HWebdECJpRfrL3i5J9ynDO983xFHYsHmPn+unnYtJyfAg=="
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImlzc3VlTm8iOjEsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "uExFTnaSY0deoT9fn7LRCcbQU+tYdVH8i4qC87T0zb7x8gftKb6i9/pWhLV94yTBv+u7Xq8E1l0NMkdZXFeHAQ=="
     },
     {
       "name": "deviceResponse.RENT",
@@ -138,10 +138,10 @@
         "sessionKeyEnc": "F/Hl2xneUmN7TfOLtNF6U1P5snDq/ND/zOS0WzGIPBaxXWPAZQe92UI0bSbLD/rwDMNWo+SUFybZSYf55+g9fsYLU6XUmd8xJoYVMrGp5j4=",
         "sessionValidSeconds": 14400,
         "ackSeq": 41,
-        "serverKeyId": "rnt-sign-2026-12"
+        "serverKeyId": "rnt-001-sign-202612-v1"
       },
-      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJzZXNzaW9uS2V5RW5jIjoiRi9IbDJ4bmVVbU43VGZPTHRORjZVMVA1c25EcS9ORC96T1MwV3pHSVBCYXhYV1BBWlFlOTJVSTBiU2JMRC9yd0RNTldvK1NVRnliWlNZZjU1K2c5ZnNZTFU2WFVtZDh4Sm9ZVk1yR3A1ajQ9Iiwic2Vzc2lvblZhbGlkU2Vjb25kcyI6MTQ0MDAsImFja1NlcSI6NDEsInNlcnZlcktleUlkIjoicm50LXNpZ24tMjAyNi0xMiJ9",
-      "signature": "Aal7S9JFh8P/n+v2x+XpEDQUnysKz3JqgSPfB8FkvkjhQFa3F4KSGLKfDhPlefoeP33+uLa5TmT38xu2Qcp3DA=="
+      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJzZXNzaW9uS2V5RW5jIjoiRi9IbDJ4bmVVbU43VGZPTHRORjZVMVA1c25EcS9ORC96T1MwV3pHSVBCYXhYV1BBWlFlOTJVSTBiU2JMRC9yd0RNTldvK1NVRnliWlNZZjU1K2c5ZnNZTFU2WFVtZDh4Sm9ZVk1yR3A1ajQ9Iiwic2Vzc2lvblZhbGlkU2Vjb25kcyI6MTQ0MDAsImFja1NlcSI6NDEsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "5xFL/l+QlW2gJQAM5Tjzi1vFKSwOU3bUHc2CDPo+h5RC5y0JMWCR5ubUy4ALndgFhV7yF5GtLnXH1bgbrn4DBA=="
     },
     {
       "name": "permit.TEMP_UNLOCK",
@@ -156,10 +156,10 @@
         "sessionKeyEnc": "IzCMpCy97cItH1f5W4/afcV7JeCgx4vTI64EbNzgsidgjgTTcRJ3xc/PqNe3wGtCJprw5FvhifRA1wjZT0ZNrQu9xKrZPFGsR8owVt8LFDI=",
         "sessionValidSeconds": 9000,
         "ackSeq": 44,
-        "serverKeyId": "rnt-sign-2026-12"
+        "serverKeyId": "rnt-001-sign-202612-v1"
       },
-      "signedPayload": "eyJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImRldmljZU5vbmNlIjoic0xHeXM3UzF0cmU0dWJxN3ZMMit2dz09Iiwic2Vzc2lvbktleUVuYyI6Ikl6Q01wQ3k5N2NJdEgxZjVXNC9hZmNWN0plQ2d4NHZUSTY0RWJOemdzaWRnamdUVGNSSjN4Yy9QcU5lM3dHdENKcHJ3NUZ2aGlmUkExd2paVDBaTnJRdTl4S3JaUEZHc1I4b3dWdDhMRkRJPSIsInNlc3Npb25WYWxpZFNlY29uZHMiOjkwMDAsImFja1NlcSI6NDQsInNlcnZlcktleUlkIjoicm50LXNpZ24tMjAyNi0xMiJ9",
-      "signature": "Ji+QM4Biw+KNxySwPGoD7ug9wKiuJWyvOIdnAmFE+KAyBN/X/QzwUfWklJKHKtq7DC8JKjUpQCsdQ1+cxLmKCw=="
+      "signedPayload": "eyJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImRldmljZU5vbmNlIjoic0xHeXM3UzF0cmU0dWJxN3ZMMit2dz09Iiwic2Vzc2lvbktleUVuYyI6Ikl6Q01wQ3k5N2NJdEgxZjVXNC9hZmNWN0plQ2d4NHZUSTY0RWJOemdzaWRnamdUVGNSSjN4Yy9QcU5lM3dHdENKcHJ3NUZ2aGlmUkExd2paVDBaTnJRdTl4S3JaUEZHc1I4b3dWdDhMRkRJPSIsInNlc3Npb25WYWxpZFNlY29uZHMiOjkwMDAsImFja1NlcSI6NDQsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "qxouGFlYAFOVedD+/dz5H4Flj6p2uTKrXRJ+t53AcU+DnxkgTYGRDc7blxf/1gwVcThiJ/WZJ8K5A6RPPHAMCA=="
     },
     {
       "name": "event.UNLOCK_EXEC",
@@ -300,12 +300,12 @@
         "bikeNo": "001-000123",
         "requestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
         "deviceNonce": "oKGio6SlpqeoqaqrrK2urw==",
-        "permitRef": "Aal7S9JFh8P/n+v2x+XpEDQUnysKz3JqgSPfB8FkvkjhQFa3F4KSGLKfDhPlefoeP33+uLa5TmT38xu2Qcp3DA==",
+        "permitRef": "5xFL/l+QlW2gJQAM5Tjzi1vFKSwOU3bUHc2CDPo+h5RC5y0JMWCR5ubUy4ALndgFhV7yF5GtLnXH1bgbrn4DBA==",
         "bootNo": 3,
         "elapsedMs": 7212000
       },
-      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJwZXJtaXRSZWYiOiJBYWw3UzlKRmg4UC9uK3YyeCtYcEVEUVVueXNLejNKcWdTUGZCOEZrdmtqaFFGYTNGNEtTR0xLZkRoUGxlZm9lUDMzK3VMYTVUbVQzOHh1MlFjcDNEQT09IiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMTIwMDB9",
-      "signature": "jKnHtJIWnfY0Xr2x0Tb9ZT6QjAIg9IhXz/gzJQo4HU+QPrIbcW1zHpPktrd+eH1c6TWGT7DC9VdZN/zUPMI5Dw=="
+      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJwZXJtaXRSZWYiOiI1eEZML2wrUWxXMmdKUUFNNVRqemkxdkZLU3dPVTNiVUhjMkNEUG8raDVSQzV5MEpNV0NSNXViVXk0QUxuZGdGaFY3eUY1R3RMblhIMWJnYnJuNERCQT09IiwiYm9vdE5vIjozLCJlbGFwc2VkTXMiOjcyMTIwMDB9",
+      "signature": "OGH2BwTV7LHgyxMa81K1RhrYEHsP4XDmNhd+Kao6V8/3k3VwN3lDKZZ66VYRVcq50Omp5NPKrpAw/JqYe/9xDw=="
     },
     {
       "name": "sealedRecords",

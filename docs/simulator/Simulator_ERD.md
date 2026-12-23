@@ -623,7 +623,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_skey_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_skey_use` | `key_use IN ('SIGN','SEAL') AND (key_use = 'SIGN' OR key_id = 'SEAL') AND octet_length(public_key) = 32` | 쓰임 두 가지. 봉인 공개키는 지자체마다 하나만 둠 | F-SIM-01 A1, D-BIK-23 |
 
-단말 공통 설정 입력은 지자체 하나의 전체 교체입니다(D-SIM-24·29). 한 트랜잭션에서 `LOCK TABLE server_key IN SHARE ROW EXCLUSIVE MODE`로 겹친 입력을 줄 세운 뒤, 그 지자체의 행 가운데 넣은 목록에 없는 `SIGN` 행을 지우고 목록의 키는 `ON CONFLICT (tenant_id, key_use, key_id) DO UPDATE`로 넣거나 값을 바꿉니다. 봉인 공개키는 같은 방식으로 덮어씁니다. 옛 서명 공개키는 새 목록에 넣지 않으면 빠지므로 빼는 기능을 따로 두지 않습니다. 가상 단말은 `virtual_device.tenant_id`와 토큰의 키 ID로 행을 찾고, 없으면 '응답 없음'입니다(F-SIM-07 E1). 잠금은 ROOT의 입력 한 건 동안만 잡는 트랜잭션 잠금이고 스케줄 실행 잠금이 아닙니다.
+단말 공통 설정 입력은 지자체 하나의 전체 교체입니다(D-SIM-24·29). 서명 키 ID의 형식과 지자체 번호는 저장하기 전에 확인하고, 틀리면 아무 행도 바꾸지 않습니다(D-SIM-32). 한 트랜잭션에서 `LOCK TABLE server_key IN SHARE ROW EXCLUSIVE MODE`로 겹친 입력을 줄 세운 뒤, 그 지자체의 행 가운데 넣은 목록에 없는 `SIGN` 행을 지우고 목록의 키는 `ON CONFLICT (tenant_id, key_use, key_id) DO UPDATE`로 넣거나 값을 바꿉니다. 봉인 공개키는 같은 방식으로 덮어씁니다. 옛 서명 공개키는 새 목록에 넣지 않으면 빠지므로 빼는 기능을 따로 두지 않습니다. 가상 단말은 `virtual_device.tenant_id`와 토큰의 키 ID로 행을 찾고, 없으면 '응답 없음'입니다(F-SIM-07 E1). 잠금은 ROOT의 입력 한 건 동안만 잡는 트랜잭션 잠금이고 스케줄 실행 잠금이 아닙니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

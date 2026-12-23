@@ -120,7 +120,7 @@ COMMENT ON COLUMN permit_token.issue_no IS '발급 번호. 같은 요청 안에�
 COMMENT ON COLUMN permit_token.purpose IS '용도 [F-RNT-01·04]';
 COMMENT ON COLUMN permit_token.bike_no IS '자전거 식별번호 [F-RNT-01·04]';
 COMMENT ON COLUMN permit_token.server_key_id IS '서명에 쓴 서버 키 ID [F-RNT-01]';
-COMMENT ON COLUMN permit_token.token_issued_at IS '토큰 발급 시각. 시각 기준점과 미실행 증명 판정에 씀. 유효시간은 시도 마감으로 확인 [F-RNT-01·04]';
+COMMENT ON COLUMN permit_token.token_issued_at IS '토큰 발급 시각. 시각 기준점과 미실행 증명 판정에 씀. 대여·임시잠금 해제 토큰은 시도 마감까지, 상태 확인 토큰은 발급 + 60초까지 유효 [F-RNT-01·04]';
 COMMENT ON COLUMN permit_token.device_nonce IS '단말 응답에 담긴 단말 난수. 승인 전에는 NULL [F-RNT-01·04]';
 COMMENT ON COLUMN permit_token.permit_issued_at IS '허가값 발급 시각 [F-RNT-01·04·08]';
 COMMENT ON COLUMN permit_token.permit_value IS '발급한 허가값(서명 대상과 서명). 같은 난수로 다시 승인하면 그대로 돌려줌. 미실행 증명의 permitRef는 이 허가값 서명의 Base64 문자열과 대조(D-RNT-165) [F-RNT-01·04]';

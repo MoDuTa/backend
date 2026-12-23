@@ -144,7 +144,7 @@
 
 | 값 | 푼 뒤의 항목 |
 |---|---|
-| 허가 토큰 `permitToken` | `formatVersion`, `purpose`(`RENT` 대여 요청, `TEMP_UNLOCK` 임시잠금 해제, `STATUS_CHECK` 상태 확인), `bikeNo`, `requestId`, `issueNo`(발급 번호, JSON 정수), `serverKeyId`(그 지자체의 서버 서명 키 ID). 시각과 이용자는 담지 않음 |
+| 허가 토큰 `permitToken` | `formatVersion`, `purpose`(`RENT` 대여 요청, `TEMP_UNLOCK` 임시잠금 해제, `STATUS_CHECK` 상태 확인), `bikeNo`, `requestId`, `issueNo`(발급 번호, JSON 정수), `serverKeyId`(그 지자체의 서버 서명 키 ID. `rnt-{지자체 번호}-sign-{yyyymm}-v{n}`, D-RNT-174). 시각과 이용자는 담지 않음 |
 | 단말 응답 `deviceResponse` | `purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`(단말 난수. 16~64바이트의 Base64. 상태 확인이거나 이미 해제를 실행한 요청이면 없음, D-RNT-173), `ephemeralPublicKey`(단말 임시 공개키. X25519 32바이트의 Base64 44자. `deviceNonce`가 있을 때만, D-RNT-171), `lockState`(`LOCKED`, `OPEN`), `hasSession`, `recentEvents[]`(최근 해제·잠금 기록, 아래 사건과 같은 항목. rental이 이미 확인해 단말이 원문을 지운 해제 사건은 `content.deviceNonce`가 null이고, 그 뒤 재부팅했으면 `elapsedMs`도 null), `bootNo`, `elapsedMs`. 세션 종료 증거(세션 키 요청에 답한 단말 응답, [Simulator API-SIM-15](../simulator/Simulator_API명세서.md#api-sim-15))는 허가 토큰 없이 만든 응답이라 `issueNo`, `deviceNonce`, `ephemeralPublicKey`를 생략하고 서명 대상에도 넣지 않음. 이때 `purpose`는 `SESSION_END`, `requestId`는 그 세션을 만든 요청 번호(대여 요청 번호). rental은 `recentEvents[]`의 `SESSION_END` 사건에 담긴 `rentalId`로 소속을 확인함(D-RNT-165) |
 | 허가값 `permit` | `purpose`, `bikeNo`, `rentalId`, `requestId`, `deviceNonce`, `sessionKeyEnc`(단말 임시 공개키로 암호화한 세션 키. Base64 108자, 아래 암호화 규칙), `sessionValidSeconds`(세션 유효 시간), `ackSeq`(확인 순번), `serverKeyId` |
 | 사건 `event` | `eventSeq`, `eventType`, `rentalId`, `requestId`, `bootNo`, `elapsedMs`, `content` |
@@ -246,8 +246,8 @@ Content-Type: application/json
     "rentRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
     "attemptDeadlineAt": "2026-12-19T14:01:00+09:00",
     "permitToken": {
-      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwic2VydmVyS2V5SWQiOiJybnQtc2lnbi0yMDI2LTEyIn0=",
-      "signature": "dsvR4QuxtAKiov1UHyah4Ks7Hq4/paMSE2yMdJssbcVhZsutGDQEfR+f0RJTEssLgu2jzQLToMHzy9iVq/OXAQ=="
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6MSwic2VydmVyS2V5SWQiOiJybnQtMDAxLXNpZ24tMjAyNjEyLXYxIn0=",
+      "signature": "KKdst06jkbWLhgrts0gPSJ8DNP2Nv/0aE+lYq2mr7AS2CRYIGP6UvHA9M+RwE1+eouBT8WIUgNZEe0VshBt9Aw=="
     },
     "devicePublicKeys": ["11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="],
     "passId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
@@ -292,8 +292,8 @@ X-Tenant-ID: 001
     "rentRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
     "issueNo": 2,
     "permitToken": {
-      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6Miwic2VydmVyS2V5SWQiOiJybnQtc2lnbi0yMDI2LTEyIn0=",
-      "signature": "Z31dojuq7QbTiKScsNOxvbyEmbYjps3rmra33k0V0kzYlWxAQcFbu4v/aTpjAaHrfLsJR/ryc4kTn7/mcsr/Bg=="
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiaXNzdWVObyI6Miwic2VydmVyS2V5SWQiOiJybnQtMDAxLXNpZ24tMjAyNjEyLXYxIn0=",
+      "signature": "BZ+goohB4rNIU6qygI47k27SCN/noVbKuPTa4sLvzo0fs5pFduFMXqCDSbi0TyEuvKtcJ+jaJQOjzOXHyeFZDg=="
     },
     "attemptDeadlineAt": "2026-12-19T14:01:00+09:00"
   }
@@ -306,16 +306,17 @@ X-Tenant-ID: 001
 
 - POST `/me/rental/rent-requests/{rentRequestId}/approvals` · F-RNT-01 자전거 대여(5~7단계, A1-3, A2) · R-RNT-02·03·04·08, D-RNT-03·111·124·173
 - 판정 순서는 이렇습니다(D-RNT-173). 본인 요청이 없으면 404, 단말 응답의 서명이 맞으면 응답에 실린 증거를 먼저 반영, 이 대여 요청이 열림으로 확정되면(이미 확정돼 있어도) 200 `CONFIRMED`, 시도 마감이 지났거나 더 시도할 수 없으면 409, 쓸 수 없는 단말 응답이면 400입니다. 시도 마감이 지났고 응답도 쓸 수 없으면 409입니다. 409나 400으로 답해도 반영한 증거는 되돌리지 않습니다. 시도 마감은 승인 요청을 받은 시각으로 봅니다.
-- 첫 승인은 위 순서를 통과하고(단말 임시 공개키를 쓸 수 있는지까지, 1.3) 시각 기준점을 남긴 뒤, 대여 자격 3·4·5번을 다시 본 다음 자전거를 선점해 대여 요청을 저장합니다. 이어서 중앙 rental 자리 잡기(API-RNT-48), billing 이용권 사용 표시(API-BIL-21, 멱등 키 = 대여 요청 번호) 순서로 부르고(호출마다 1초(안)), 둘 다 기록된 뒤에만 허가값을 발급합니다. 허가값은 대여 요청이 해제 대기일 때만 저장합니다. 그사이 실패로 확정됐으면 허가값을 주지 않고 409 `RNT_ATTEMPT_CLOSED`로 답합니다(D-RNT-111).
+- 첫 승인은 위 순서를 통과하고(단말 임시 공개키를 쓸 수 있는지까지, 1.3) 시각 기준점을 남긴 뒤, 대여 자격 3·4·5번을 다시 본 다음 자전거를 선점해 대여 요청을 저장합니다. 이어서 중앙 rental 자리 잡기(API-RNT-48), billing 이용권 사용 표시(API-BIL-21, 멱등 키 = 대여 요청 번호) 순서로 부르고(호출마다 1초(안)), 둘 다 기록된 뒤에만 허가값을 발급합니다. 허가값은 대여 요청이 해제 대기일 때만 저장합니다. 그사이 실패로 확정됐으면 허가값을 주지 않고 409 `RNT_ATTEMPT_CLOSED`로, 대여 확정됐으면 허가값 없이 200 `CONFIRMED`로 답합니다(D-RNT-111·173).
 - 같은 대여 요청으로 다시 승인하면(자동 재확인) 자격 확인과 billing 호출 없이 새 단말 난수의 허가값을 줍니다. 세션 키는 처음 것과 같습니다(D-RNT-171). 첫 승인의 이용권 사용 표시 결과가 남지 않았으면 그것부터 billing(API-BIL-22)에서 다시 받습니다.
 - 같은 단말 난수로 다시 오면 저장한 허가값을 그대로 돌려줍니다.
 - 단말 응답에 이 대여 요청의 열림 기록이 있으면(A2) 허가값 없이 대여를 확정하고 `result = CONFIRMED`로 답합니다. 정상 응답입니다. 이 응답에는 단말 난수와 단말 임시 공개키가 없고, 시도 마감이 지났어도 확정합니다.
-- 해제 실행 기록이 있지만 열림이 아니면(센서 오류, 또는 실행만 있고 잠김) 단말이 이 요청으로 다시 열지 않으므로 409 `RNT_ATTEMPT_CLOSED`입니다(E10). 대여 요청은 반영한 증거로 판정합니다(R-RNT-04, R-RNT-05).
+- LTE 등으로 이미 대여 확정된 요청이면 쓸 수 있는 단말 응답인지와 시도 마감에 관계없이 200 `CONFIRMED`로 답합니다(A2). 확정 뒤 대여가 끝났어도 같습니다. 대여가 아직 진행 중인지는 API-RNT-09로 확인합니다.
+- 대여 확정 전인 요청에 해제 실행 기록이 있지만 열림이 아니면(센서 오류, 또는 실행만 있고 잠김) 단말이 이 요청으로 다시 열지 않으므로 409 `RNT_ATTEMPT_CLOSED`입니다(E10). 대여 요청은 반영한 증거로 판정합니다(R-RNT-04, R-RNT-05).
 - E8로 실패 확정하면 자리 해제(EV-RNT-11)와 이용권 사용 표시 해제(EV-RNT-08)를 모두 보내고 자전거를 대기로 되돌립니다. 시민은 QR부터 다시 합니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| path | rentRequestId | string | Y | 대여 요청 번호 | 대여 시도권 또는 해제 대기 대여 요청. 본인 것 |
+| path | rentRequestId | string | Y | 대여 요청 번호 | 본인의 대여 시도권이나 대여 요청. 상태는 위 판정 순서로 봄 |
 | body | deviceResponse | object | Y | 서명이 확인된 단말 응답. `signedPayload`, `signature`(1.3) | 단말 공개키로 서명 확인. 요청 번호와 자전거가 일치 |
 | body | sealedRecords | object | N | 봉인된 사건 기록. `signedPayload`(암호문), `signature`(1.3) | 서명을 확인하고 열어 S2와 같이 처리 |
 
@@ -334,10 +335,10 @@ X-Tenant-ID: 001
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | RNT_DEVICE_RESPONSE_INVALID | 시도 마감 전인데 단말 응답의 서명이 틀리거나 요청 번호·자전거·발급 번호가 맞지 않음. 해제 실행 기록이 없는데 단말 난수나 단말 임시 공개키가 없거나, 임시 공개키가 32바이트가 아니거나 암호화에 쓸 수 없는 값임(D-RNT-171). 첫 승인이면 선점 전이라 되돌릴 것이 없고, 다시 승인한 것이면 대여 요청은 해제 대기 그대로임 | F-RNT-01 E9 |
+| 400 | RNT_DEVICE_RESPONSE_INVALID | 대여 확정 전이고 시도 마감 전인데 단말 응답의 서명이 틀리거나 요청 번호·자전거·발급 번호가 맞지 않음. 해제 실행 기록이 없는데 단말 난수나 단말 임시 공개키가 없거나, 임시 공개키가 32바이트가 아니거나 암호화에 쓸 수 없는 값임(D-RNT-171). 첫 승인이면 선점 전이라 되돌릴 것이 없고, 다시 승인한 것이면 대여 요청은 해제 대기 그대로임 | F-RNT-01 E9 |
 | 404 | RNT_RENT_REQUEST_NOT_FOUND | 본인의 대여 시도권·대여 요청이 없음 | 입력 검증(본인 확인) |
 | 409 | RNT_TICKET_EXPIRED | 첫 승인(대여 요청이 아직 없음)에서 대여 시도권 만료(시도 마감 지남)·무효, 지자체 운영 정책 버전이 바뀜 | F-RNT-01 E5 |
-| 409 | RNT_ATTEMPT_CLOSED | 대여 요청이 있는 경우. 시도 마감이 지났거나 해제 대기가 아니거나 신고로 자리를 비운 대여 요청. 해제 실행 기록이 있지만 열림이 아님 | F-RNT-01 E5·E10, P1 |
+| 409 | RNT_ATTEMPT_CLOSED | 대여 요청이 있고 대여 확정이 아닌 경우(대여 확정이면 200 `CONFIRMED`). 시도 마감이 지났거나, 실패로 끝났거나(늦게 온 열림 증거로도 확정되지 않은 것 포함), 신고로 자리를 비운 대여 요청. 해제 실행 기록이 있지만 열림이 아님 | F-RNT-01 E5·E10, P1 |
 | 409 | RNT_TENANT_NOT_RENTABLE | 사전 조회 뒤 지자체가 운영 중지·종료로 바뀜. 선점 전이라 되돌릴 것이 없음 | F-RNT-01 E5 |
 | 409 | RNT_BIKE_NOT_AVAILABLE | 사전 조회 뒤 자전거에 점검이나 사용 제한이 걸림(자격 3번 재확인) | F-RNT-01 E5 |
 | 409 | RNT_POLICY_NOT_READY | 운영 정책 현재 버전이 없어짐(자격 5번 재확인) | F-RNT-01 E5 |
@@ -362,8 +363,8 @@ Content-Type: application/json
     "result": "PERMIT_ISSUED",
     "rentRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
     "permit": {
-      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJzZXNzaW9uS2V5RW5jIjoiRi9IbDJ4bmVVbU43VGZPTHRORjZVMVA1c25EcS9ORC96T1MwV3pHSVBCYXhYV1BBWlFlOTJVSTBiU2JMRC9yd0RNTldvK1NVRnliWlNZZjU1K2c5ZnNZTFU2WFVtZDh4Sm9ZVk1yR3A1ajQ9Iiwic2Vzc2lvblZhbGlkU2Vjb25kcyI6MTQ0MDAsImFja1NlcSI6NDEsInNlcnZlcktleUlkIjoicm50LXNpZ24tMjAyNi0xMiJ9",
-      "signature": "Aal7S9JFh8P/n+v2x+XpEDQUnysKz3JqgSPfB8FkvkjhQFa3F4KSGLKfDhPlefoeP33+uLa5TmT38xu2Qcp3DA=="
+      "signedPayload": "eyJwdXJwb3NlIjoiUkVOVCIsImJpa2VObyI6IjAwMS0wMDAxMjMiLCJyZW50YWxJZCI6IjAwMS0wMTkzZDRlNy0xZGEwLTdmYTQtYTUwMS1mNGM3YjE2MzIwMDEiLCJyZXF1ZXN0SWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwiZGV2aWNlTm9uY2UiOiJvS0dpbzZTbHBxZW9xYXFycksydXJ3PT0iLCJzZXNzaW9uS2V5RW5jIjoiRi9IbDJ4bmVVbU43VGZPTHRORjZVMVA1c25EcS9ORC96T1MwV3pHSVBCYXhYV1BBWlFlOTJVSTBiU2JMRC9yd0RNTldvK1NVRnliWlNZZjU1K2c5ZnNZTFU2WFVtZDh4Sm9ZVk1yR3A1ajQ9Iiwic2Vzc2lvblZhbGlkU2Vjb25kcyI6MTQ0MDAsImFja1NlcSI6NDEsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "5xFL/l+QlW2gJQAM5Tjzi1vFKSwOU3bUHc2CDPo+h5RC5y0JMWCR5ubUy4ALndgFhV7yF5GtLnXH1bgbrn4DBA=="
     },
     "sessionKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
     "permitIssuedAt": "2026-12-19T14:00:12+09:00",
@@ -574,8 +575,8 @@ Content-Type: application/json
   "data": {
     "unlockRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
     "permitToken": {
-      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImlzc3VlTm8iOjEsInNlcnZlcktleUlkIjoicm50LXNpZ24tMjAyNi0xMiJ9",
-      "signature": "TwumcrjibG/m5TYZrYM1GB5Id2ds1kZGNlFNUBvo7HWebdECJpRfrL3i5J9ynDO983xFHYsHmPn+unnYtJyfAg=="
+      "signedPayload": "eyJmb3JtYXRWZXJzaW9uIjoxLCJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImlzc3VlTm8iOjEsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "uExFTnaSY0deoT9fn7LRCcbQU+tYdVH8i4qC87T0zb7x8gftKb6i9/pWhLV94yTBv+u7Xq8E1l0NMkdZXFeHAQ=="
     },
     "devicePublicKeys": ["11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="],
     "attemptDeadlineAt": "2026-12-19T14:41:00+09:00"
@@ -588,7 +589,7 @@ Content-Type: application/json
 ### 2.8 API-RNT-08 임시잠금 해제 승인
 
 - POST `/me/rental/temp-unlock-requests/{unlockRequestId}/approvals` · F-RNT-04 임시잠금 해제(A1-3) · R-RNT-03·04·05, D-RNT-83·173
-- 판정 순서는 API-RNT-03과 같습니다. 단말 응답에 이 해제 요청의 해제 실행 기록이 있으면 증거를 먼저 반영하고 허가값 없이 409 `RNT_ATTEMPT_CLOSED`로 답합니다(E7). 앱은 진행 중 대여 조회(API-RNT-09)의 `usageStatus`로 열렸는지 확인합니다.
+- 판정 순서와 시도 마감을 보는 기준 시각은 API-RNT-03과 같습니다. 단말 응답에 이 해제 요청의 해제 실행 기록이 있으면 증거를 먼저 반영하고 허가값 없이 409 `RNT_ATTEMPT_CLOSED`로 답합니다(E7). LTE로 먼저 해제된 요청이면 단말 응답에 그 기록이 없어도 같습니다. 앱은 진행 중 대여 조회(API-RNT-09)의 `usageStatus`로 열렸는지 확인합니다.
 - 단말 응답을 확인하고 허가값과 새 세션 키를 줍니다. 허가값의 세션 유효 시간은 도난 전환 예정 시각(반납 예정 시각 + 지자체 도난 기준)까지 남은 시간입니다. 같은 단말 난수로 다시 오면 저장한 허가값을 돌려줍니다.
 - 결과는 대여와 같이 증거로 판정합니다(API-RNT-04). 풀리지 않으면(E5) 앱이 잠금 해제 실패 신고(대상: 임시잠금)를 안내합니다.
 
@@ -611,7 +612,7 @@ Content-Type: application/json
 | 400 | RNT_DEVICE_RESPONSE_INVALID | 시도 마감 전인데 서명 불일치, 요청 번호·자전거 불일치, 또는 해제 실행 기록이 없는데 단말 난수나 쓸 수 있는 단말 임시 공개키가 없음(D-RNT-171) | F-RNT-04 E6 |
 | 404 | RNT_UNLOCK_REQUEST_NOT_FOUND | 본인의 요청이 없음 | 입력 검증 |
 | 409 | RNT_ATTEMPT_CLOSED | 시도 마감이 지났거나 요청이 무효·해제됨·실패. 이 요청의 해제 실행 기록이 이미 있음(열림으로 반영됐어도 이 코드) | F-RNT-04 E2·E7 |
-| 409 | RNT_NOT_TEMP_LOCKED | 그 사이 임시잠금이 아니게 됨(반납 확정 등) | F-RNT-04 E1 |
+| 409 | RNT_NOT_TEMP_LOCKED | 이 요청은 아직 끝나지 않았는데 그 사이 임시잠금이 아니게 됨(반납 확정 등) | F-RNT-04 E1 |
 
 ```http
 POST /me/rental/temp-unlock-requests/001-0193d4e7-1da0-7fa4-a501-f4c7b1632030/approvals HTTP/1.1
@@ -627,8 +628,8 @@ Content-Type: application/json
   "data": {
     "unlockRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
     "permit": {
-      "signedPayload": "eyJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImRldmljZU5vbmNlIjoic0xHeXM3UzF0cmU0dWJxN3ZMMit2dz09Iiwic2Vzc2lvbktleUVuYyI6Ikl6Q01wQ3k5N2NJdEgxZjVXNC9hZmNWN0plQ2d4NHZUSTY0RWJOemdzaWRnamdUVGNSSjN4Yy9QcU5lM3dHdENKcHJ3NUZ2aGlmUkExd2paVDBaTnJRdTl4S3JaUEZHc1I4b3dWdDhMRkRJPSIsInNlc3Npb25WYWxpZFNlY29uZHMiOjkwMDAsImFja1NlcSI6NDQsInNlcnZlcktleUlkIjoicm50LXNpZ24tMjAyNi0xMiJ9",
-      "signature": "Ji+QM4Biw+KNxySwPGoD7ug9wKiuJWyvOIdnAmFE+KAyBN/X/QzwUfWklJKHKtq7DC8JKjUpQCsdQ1+cxLmKCw=="
+      "signedPayload": "eyJwdXJwb3NlIjoiVEVNUF9VTkxPQ0siLCJiaWtlTm8iOiIwMDEtMDAwMTIzIiwicmVudGFsSWQiOiIwMDEtMDE5M2Q0ZTctMWRhMC03ZmE0LWE1MDEtZjRjN2IxNjMyMDAxIiwicmVxdWVzdElkIjoiMDAxLTAxOTNkNGU3LTFkYTAtN2ZhNC1hNTAxLWY0YzdiMTYzMjAzMCIsImRldmljZU5vbmNlIjoic0xHeXM3UzF0cmU0dWJxN3ZMMit2dz09Iiwic2Vzc2lvbktleUVuYyI6Ikl6Q01wQ3k5N2NJdEgxZjVXNC9hZmNWN0plQ2d4NHZUSTY0RWJOemdzaWRnamdUVGNSSjN4Yy9QcU5lM3dHdENKcHJ3NUZ2aGlmUkExd2paVDBaTnJRdTl4S3JaUEZHc1I4b3dWdDhMRkRJPSIsInNlc3Npb25WYWxpZFNlY29uZHMiOjkwMDAsImFja1NlcSI6NDQsInNlcnZlcktleUlkIjoicm50LTAwMS1zaWduLTIwMjYxMi12MSJ9",
+      "signature": "qxouGFlYAFOVedD+/dz5H4Flj6p2uTKrXRJ+t53AcU+DnxkgTYGRDc7blxf/1gwVcThiJ/WZJ8K5A6RPPHAMCA=="
     },
     "sessionKey": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=",
     "deliverBy": "2026-12-19T14:40:20+09:00",
@@ -3210,7 +3211,7 @@ rental이 부르는 다른 서비스의 API입니다. 계약은 제공자 문서
 | bike | F-BIK-08 사본 대조용 조회 | [API-BIK-17](../bike/Bike_API명세서.md#api-bik-17) `GET /internal/bike/bikes/snapshots` | 다른 행의 내용. 사전 조회에서 찾지 못했거나 공개키가 없던 자전거 하나(F-RNT-01 E2), 단말 미연결로 거치를 거절한 자전거 하나(F-RNT-24 E9) | 사본 유지. 다음 거절이나 정기 대조에서 확인 |
 | station | F-STN-11 사본 대조용 조회 | [API-STN-15](../station/Station_API명세서.md#api-stn-15) `GET /internal/station/station-versions` | 대여소 번호·버전 목록 대조(F-RNT-26, 하루 1회) | 1시간(안) 뒤 재시도 |
 | station | F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) `POST /internal/station/snapshot-queries` | 다른 행의 내용. 거치를 거절한 대여소 하나(F-RNT-24 E3), 반납이 막힌 대여소 하나(F-RNT-03 A1) | 사본 유지. 다음 거절이나 정기 대조에서 확인 |
-| station | F-STN-11 사본 대조용 조회 | [API-STN-17](../station/Station_API명세서.md#api-stn-17) `GET /internal/station/beacons/{beaconId}/stations` | 반납 판정에서 사본에 없던 비콘 하나의 대여소(F-RNT-03 A1) | 이번 판정은 바꾸지 않음. 다음 대조에서 확인 |
+| station | F-STN-11 사본 대조용 조회 | [API-STN-17](../station/Station_API명세서.md#api-stn-17) `GET /internal/station/beacons/stations?beaconId={beaconId}` | 반납 판정에서 사본에 없던 비콘 하나의 대여소(F-RNT-03 A1) | 이번 판정은 바꾸지 않음. 다음 대조에서 확인 |
 
 policy와 tenant의 응답을 사본으로 옮기는 대응입니다. 이벤트(EV-POL-01·03, EV-TNT-02)로 받을 때도 같습니다. 두 문서는 고치지 않고 rental이 받아서 옮겨 저장합니다. 부를 때 `X-Internal-Service`는 `rental`이고 `X-Tenant-ID`에 자기 지자체 번호를 넣습니다.
 
@@ -3863,7 +3864,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_PASS_REQUIRED | 409 | 이용권이 없거나 만료됐습니다. 구매 화면으로 이동합니다 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 7번) | 구매 뒤 |
 | RNT_PASS_REFUNDING | 409 | 환불 중인 이용권입니다 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 7번) | 환불이 끝난 뒤 |
 | RNT_TICKET_EXPIRED | 409 | 시간이 지났습니다. QR부터 다시 해 주세요 | API-RNT-03 · F-RNT-01 E5 | QR부터 |
-| RNT_ATTEMPT_CLOSED | 409 | 이 요청으로는 더 시도할 수 없습니다. 결과를 확인해 주세요 | API-RNT-02·03 · F-RNT-01 E5·E10·P1 / API-RNT-08 · F-RNT-04 E2·E7 | 대여는 결과 확인(API-RNT-06) 뒤 QR부터. 임시잠금 해제는 API-RNT-09로 확인 |
+| RNT_ATTEMPT_CLOSED | 409 | 이 요청으로는 더 시도할 수 없습니다. 결과를 확인해 주세요 | API-RNT-02·03 · F-RNT-01 E5·E10·P1 / API-RNT-08 · F-RNT-04 E2·E7 | 대여는 결과 확인(API-RNT-06)에서 대여 확정이 아니면 QR부터. 임시잠금 해제는 API-RNT-09로 확인 |
 | RNT_BIKE_TAKEN | 409 | 다른 이용자가 먼저 대여했습니다. 다른 자전거를 이용해 주세요 | API-RNT-03 · F-RNT-01 E6 | 다른 자전거로 |
 | RNT_UNAUTHORIZED_OPEN | 409 | 대여할 수 없는 자전거입니다. 다른 자전거를 이용해 주세요 | API-RNT-03 · F-RNT-01 E7 | 다른 자전거로 |
 | RNT_NOT_TEMP_LOCKED | 409 | 임시잠금 상태가 아닙니다. 반납 확인을 눌러 주세요 | API-RNT-07·08 · F-RNT-04 E1 | 상태 확인 뒤 |
