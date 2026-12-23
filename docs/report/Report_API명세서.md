@@ -544,7 +544,7 @@ X-Tenant-ID: 001
 - 결정 이력 번호는 report가 발급해 rental에 멱등 키로 준다. 수락된 결정은 번복하지 않는다. 거절된 뒤 다시 결정하면 새 번호를 쓴다.
 - 결정별 처리
   - `RECOVERY_NEEDED`(고장·분실): 처리 중으로 바꾸고 회수 필요 목록(API-RPT-13)에 넣는다. rental을 부르지 않는다.
-  - `CORRECTION`(이용·반납 문제): rental의 API-RNT-30(F-RNT-07 신고 처리 반영)에 결정 이력 번호(멱등 키), 처리자, 처리 방식, (반납 보정이면) 반납 대여소와 입력된 현장 확인 시각을 보낸다. 처음 보낼 때와 다시 확인할 때 모두 저장한 값(현장 확인 시각은 마이크로초까지)을 그대로 보낸다(D-RPT-25). 반납 확인 실패는 `RETURN_CORRECTION`, 대여 시작 때의 해제 실패는 `END_NO_CHARGE`, 임시잠금 해제 실패는 `END_AND_INSPECT`다. 대여 시작 때의 해제 실패도 `RETURN_CORRECTION`을 받고, 임시잠금 해제 실패는 `siteCheckedAt`을 넣으면 받는다. 지금 대여 중인지와 현장 확인 시각이 필요한지는 rental이 판정한다(D-RPT-25). rental에는 rental의 처리 방식 코드로 바꿔 보낸다(3.4).
+  - `CORRECTION`(이용·반납 문제): rental의 API-RNT-30(F-RNT-07 신고 처리 반영)에 결정 이력 번호(멱등 키), 처리자, 처리 방식, (반납 보정이면) 반납 대여소와 입력된 현장 확인 시각을 보낸다. 처음 보낼 때와 다시 확인할 때 모두 저장한 값(현장 확인 시각은 마이크로초까지)을 그대로 보낸다(D-RPT-25). 반납 확인 실패는 `RETURN_CORRECTION`, 대여 시작 때의 해제 실패는 `END_NO_CHARGE`, 임시잠금 해제 실패는 `END_AND_INSPECT`다. 대여 시작 때의 해제 실패도 `RETURN_CORRECTION`을 받고(신고 뒤에 다시 탄 대여의 `END_NO_CHARGE`는 rental이 `RESOLUTION_NOT_ALLOWED`로 거절하므로 이것으로 다시 결정), 임시잠금 해제 실패는 `siteCheckedAt`을 넣으면 받는다. 지금 대여 중인지와 현장 확인 시각이 필요한지는 rental이 판정한다(D-RPT-25). rental에는 rental의 처리 방식 코드로 바꿔 보낸다(3.4).
   - `NO_ISSUE`: 이용·반납 문제면 API-RNT-30에 `CLOSE_ONLY`(rental의 `NO_FIX`)로 보내 도난 보류를 푼다. 그 밖의 유형은 신고만 닫는다.
   - `SITE_CHECK`(분실): `NOT_FOUND`·`RELOCATED`면 rental의 API-RNT-33(F-RNT-25 고장 신고·미발견·위치 정정 반영)에 신고 번호, 결정 이력 번호(멱등 키), 현장 확인 결과, 현장 확인 시각, (위치 정정이면) 대여소를 보낸다. `NO_CHANGE`면 결과만 기록하고 닫는다.
   - `ANSWERED`(기타 문의): 답변을 저장하고 닫는다.

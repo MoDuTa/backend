@@ -1179,7 +1179,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 |---|---|---|---|---|
 | PK | `pk_anomaly` | `anomaly_id` | 이상 건 하나 | F-RNT-15 |
 | UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당 | D-RNT-74·98 |
-| CHECK | `ck_anomaly_type` | `anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')` | 0.3의 22가지 | 0.3 |
+| CHECK | `ck_anomaly_type` | `anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')` | 0.3의 23가지 | 0.3 |
 | CHECK | `ck_anomaly_status` | `status IN ('OPEN','CLOSED') AND (status = 'CLOSED') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL)` | 닫은 건에 처리자와 시각이 있음 | F-RNT-15 |
 | INDEX | `ix_anomaly_open` | `(anomaly_type, occurred_at DESC) WHERE status = 'OPEN'` | 관리자 예외 목록 | F-RNT-15 |
 | INDEX | `ix_anomaly_bike` | `(bike_no, occurred_at DESC)` | 자전거의 이상 건 | F-RNT-13·15 |
@@ -1199,6 +1199,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | `anomaly_type` | BEACON_NOT_INSTALLED | 설치되지 않은 비콘 | 0.3 |
 | `anomaly_type` | BEACON_SCAN_FAULT | 단말 비콘 인식 이상 | 0.3 |
 | `anomaly_type` | UNLOCK_AFTER_END | 종료된 대여의 임시잠금 해제 | 0.3 |
+| `anomaly_type` | LOCK_AFTER_END | 종료된 대여의 잠금 | 0.3, F-RNT-03 E4 |
 | `anomaly_type` | AUTO_FOUND | 자동 발견 | 0.3 |
 | `anomaly_type` | TIME_GAP | 시각 추정 차이 | 0.3 |
 | `anomaly_type` | FEE_DELAY | 요금 반영 지연 | 0.3 |
@@ -1834,7 +1835,8 @@ rental이 다른 서비스에 주는 값
 | `device_event` | 받은 시각부터 90일. 잠금 해제·세션 종료 기록(`UNLOCK_EXEC`, `UNLOCK_RESULT`, `TEMP_UNLOCK`, `SESSION_END`)은 이 표 아래의 조건에 들면 더 둠. `LOCK_RESULT`는 위치가 들어 있어 예외 없이 90일 | `device_cursor`와 최근 부팅의 `device_boot_anchor`는 계속 둠 | D-RNT-110 |
 | `signature_mismatch_report` | 90일 | 탈퇴 확정 때 `user_id`를 NULL로 | 부록 B.3 |
 | `anomaly` | 처리 후 1년 | — | 부록 B.3 |
-| `external_request`, `comm_outage`, `beacon_check_notice`, `copy_reconcile_log` | 처리 시각부터 1년(안). 대조 기록은 90일(안) | — | 부록 B.3 |
+| `external_request` | 처리 시각부터 1년(안). 신고 처리 결정(`REPORT_DECISION`)은 대상 신고가 `user_report`에 남아 있으면 더 둠(이 표 아래) | — | 부록 B.3, D-RNT-178 |
+| `comm_outage`, `beacon_check_notice`, `copy_reconcile_log` | 처리 시각부터 1년(안). 대조 기록은 90일(안) | — | 부록 B.3 |
 | `station_stock`, `station_copy`, `station_beacon_copy`, `policy_sync`, `tenant_snapshot` | 계속 둠 | 폐쇄된 대여소의 사본도 과거 대여의 표시에 쓰므로 지우지 않음 | D-RNT-106 |
 | `policy_copy` | 시행이 끝난 버전은 다음 버전의 시행 시각부터 1년(안) | 대여가 값을 복사해 두므로 지워도 요금에 영향 없음 | D-RNT-93 |
 | `copy_sync_request` | 물은 시각부터 1일 | — | D-RNT-135 |
@@ -1853,6 +1855,8 @@ rental이 다른 서비스에 주는 값
 - 처리 전 신고(`user_report.status = 'RECEIVED'`)가 있는 대여. 신고의 대상 번호는 대여 번호와 같음
 
 지울 기록은 `ix_event_received`로 찾고 대여는 PK, 신고는 `uq_report_target_open`으로 확인하므로 새 인덱스가 필요 없습니다.
+
+**1년이 지나도 남기는 처리 결정(D-RNT-178).** `REPORT_DECISION` 행은 저장한 응답(`result`)의 신고 번호로 `user_report`를 찾아 없을 때만 지웁니다. 신고보다 먼저 지우면 같은 결정 이력 번호가 다시 왔을 때 그때의 상태로 새로 판정해 처음 결과가 바뀝니다. 신고가 지워진 뒤에는 3.21의 1단계에서 신고를 찾지 못해 404로 끝나므로 다시 판정하지 않습니다. 신고는 PK로 찾으므로 새 인덱스가 필요 없습니다.
 
 지역 철거. 모든 서비스의 검증이 끝나면 인프라가 그 지자체의 스키마를 통째로 철거합니다(F-RNT-34 철거 전 5단계). 철거 뒤에는 중앙의 `ride_history`만 남습니다.
 

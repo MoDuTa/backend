@@ -1249,7 +1249,7 @@ X-Tenant-ID: 001
 | 200 | data[].nextAction | string | N | `DECIDE_REQUEST` API-RNT-21, `CONFIRM_FEE` API-RNT-20, `CLOSE` 확인 후 API-RNT-19, `STATION_INSPECTION` station 점검 건에서 처리, `MANUAL_RECOVERY` field-ops에서 기존 배송기사에게 수동 배정(Field-ops D-FOP-08) |
 | 200 | page | object | N | `nextCursor`, `size` |
 
-`anomalyType` 값(22가지): `UNAUTHORIZED_OPEN` 무단 열림, `BAD_SIGNATURE` 서명 불일치, `NOT_OWNED` 소속 오류, `OPEN_AFTER_FAIL` 실패 후 열림 증거, `SENSOR_ERROR` 센서 오류, `GPS_TOO_FAR` GPS 거리 초과, `GPS_SHORT` GPS 부족, `BEACON_NOT_INSTALLED` 설치되지 않은 비콘, `BEACON_SCAN_FAULT` 단말 비콘 인식 이상, `UNLOCK_AFTER_END` 종료된 대여의 임시잠금 해제, `AUTO_FOUND` 자동 발견, `TIME_GAP` 시각 추정 차이, `FEE_DELAY` 요금 반영 지연, `FEE_REJECTED` 요금 정정 최종 거절, `STOCK_MISMATCH` 재고 수량 어긋남, `SIGNATURE_REPEAT` 서명 불일치 반복 보고, `LTE_SHADOW` LTE 음영 의심, `BEACON_SUSPECT` 비콘 이상 의심, `FOUND_OTHER_TENANT` 다른 지자체 대여소에서 발견, `NO_FEE_ITEMS` 요금 항목 없음, `UNKNOWN_RENTAL` 모르는 대여 번호, `RECOVERY_FAIL` 회수 실패.
+`anomalyType` 값(23가지): `UNAUTHORIZED_OPEN` 무단 열림, `BAD_SIGNATURE` 서명 불일치, `NOT_OWNED` 소속 오류, `OPEN_AFTER_FAIL` 실패 후 열림 증거, `SENSOR_ERROR` 센서 오류, `GPS_TOO_FAR` GPS 거리 초과, `GPS_SHORT` GPS 부족, `BEACON_NOT_INSTALLED` 설치되지 않은 비콘, `BEACON_SCAN_FAULT` 단말 비콘 인식 이상, `UNLOCK_AFTER_END` 종료된 대여의 임시잠금 해제, `LOCK_AFTER_END` 종료된 대여의 잠금, `AUTO_FOUND` 자동 발견, `TIME_GAP` 시각 추정 차이, `FEE_DELAY` 요금 반영 지연, `FEE_REJECTED` 요금 정정 최종 거절, `STOCK_MISMATCH` 재고 수량 어긋남, `SIGNATURE_REPEAT` 서명 불일치 반복 보고, `LTE_SHADOW` LTE 음영 의심, `BEACON_SUSPECT` 비콘 이상 의심, `FOUND_OTHER_TENANT` 다른 지자체 대여소에서 발견, `NO_FEE_ITEMS` 요금 항목 없음, `UNKNOWN_RENTAL` 모르는 대여 번호, `RECOVERY_FAIL` 회수 실패.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -1849,7 +1849,7 @@ Content-Type: application/json
 
 - POST `/internal/rental/user-reports/{reportId}/resolutions` · F-RNT-07 신고 처리 반영 · R-RNT-11·13, D-RNT-31·58·84·91·101·119·175~178
 - 호출: 같은 지역 report(Report F-RPT-03 신고 확인 · 처리 결정 · 답변). 관리자 권한(지자체 관리자, 운영 종료 지자체는 중앙 MASTER)은 report가 확인하고 처리자를 넘깁니다. 무응답: report가 같은 결정 이력 번호로 다시 보냄.
-- 제출된 순간의 대여·자전거 상태를 rental의 DB로 확인해 거절할지 정합니다(F-RNT-07 E4~E7). 수락과 거절의 처음 응답은 `external_request`에 저장해 같은 결정 이력 번호에는 그대로 돌려줍니다(D-RNT-178, Rent ERD 3.21).
+- 제출된 순간의 대여·자전거 상태를 rental의 DB로 확인해 거절할지 정합니다(F-RNT-07 E2, E4~E7). 수락과 거절의 처음 응답은 `external_request`에 저장해 같은 결정 이력 번호에는 그대로 돌려줍니다(D-RNT-178, Rent ERD 3.21). 저장한 응답은 대상 신고가 남아 있는 동안 지우지 않으므로 결정 이력 번호에 따로 만료가 없습니다. 신고가 보존 기간이 지나 지워진 뒤에는 다시 판정하지 않고 404 `RNT_REPORT_NOT_FOUND`로 답합니다.
 - 처리 방식에 따라 대여 종료(S3)나 요금 정정(S4)을 실행하고 EV-RNT-02·03·10을 보냅니다. 시민 알림은 report가 보냅니다.
 - 요금 정정이 billing에 아직 반영되지 않았어도(E3) 기다리지 않고 `result = FIX_ACCEPTED`(정정 접수됨)와 정정한 요금을 돌려줍니다. 반영 완료는 따로 알리지 않습니다.
 
@@ -1857,7 +1857,7 @@ Content-Type: application/json
 |---|---|---|---|---|---|
 | path | reportId | string | Y | 신고 번호 | 접수 상태의 이용자 신고 |
 | body | decisionId | string | Y | 결정 이력 번호(report 발급) | 40자 이하. 멱등 키 |
-| body | resolution | string | Y | 처리 방식. report가 자기 코드(`RETURN_CORRECTION`, `END_NO_CHARGE`, `END_AND_INSPECT`, `CLOSE_ONLY`)를 아래 값으로 바꿔 보냄. `RETURN_FIX` 반납 보정(A1), `NO_CHARGE_END` 요금 없이 종료(A2), `END_AND_CHECK` 종료 후 점검(A3), `NO_FIX` 보정 없이 종료(A4) | 신고 종류와 맞아야 함(F-RNT-07의 처리 방식 표). 임시잠금 대상 `UNLOCK_FAIL`의 `RETURN_FIX`는 지금 대여 중일 때만(F-RNT-07 A1) |
+| body | resolution | string | Y | 처리 방식. report가 자기 코드(`RETURN_CORRECTION`, `END_NO_CHARGE`, `END_AND_INSPECT`, `CLOSE_ONLY`)를 아래 값으로 바꿔 보냄. `RETURN_FIX` 반납 보정(A1), `NO_CHARGE_END` 요금 없이 종료(A2), `END_AND_CHECK` 종료 후 점검(A3), `NO_FIX` 보정 없이 종료(A4) | 신고 종류와 맞아야 함(F-RNT-07의 처리 방식 표). 임시잠금 대상 `UNLOCK_FAIL`의 `RETURN_FIX`는 지금 대여 중일 때만(F-RNT-07 A1). `NO_CHARGE_END`는 신고 뒤에 임시잠금이 풀린 기록이 없을 때만(F-RNT-07 E2) |
 | body | returnStationId | string | 조건 | 반납 대여소 | `RETURN_FIX`일 때 필수 |
 | body | checkedAt | string | N | 관리자의 현장 확인 시각. 지금 대여 중이라 현장 확인 시각이 필요한 대여(F-RNT-07 E5)를 보정할 때만 종료 시각으로 씀(D-RNT-177). 반납 보정의 다른 경우에는 받아도 쓰지 않음 | `RETURN_FIX`일 때만. 필요한 대여인데 없으면 `RENTAL_IN_USE`. 지금보다 뒤가 아님 |
 | body | handlerId | string | Y | 처리자 계정 번호 | |
@@ -1880,7 +1880,7 @@ Content-Type: application/json
 | `rejectCode` | 발생 조건 | 예외 흐름 |
 |---|---|---|
 | ALREADY_RESOLVED | 다른 결정 이력 번호로 이미 처리된 신고. 받아들인 처리 결과를 함께 줌 | F-RNT-07 E1 |
-| RESOLUTION_NOT_ALLOWED | 처리 방식이 신고 종류와 맞지 않음. 임시잠금 대상 `UNLOCK_FAIL`의 `RETURN_FIX`인데 지금 대여 중이 아니거나 도난 전환된 대여인 경우도 같음(`END_AND_CHECK`로 다시 결정) | F-RNT-07 E2 |
+| RESOLUTION_NOT_ALLOWED | 처리 방식이 신고 종류와 맞지 않음. 임시잠금 대상 `UNLOCK_FAIL`의 `RETURN_FIX`인데 지금 대여 중이 아니거나 도난 전환된 대여인 경우도 같음(`END_AND_CHECK`로 다시 결정). `NO_CHARGE_END`인데 신고 뒤에 임시잠금이 풀린 기록이 있는 경우도 같음. 지금 대여 중인지, 다시 잠갔는지, 도난 전환됐는지와 상관없음(`RETURN_FIX`로 다시 결정) | F-RNT-07 E2 |
 | RENTAL_ENDED | 반납, 대여자 도난 신고, 관리자 보정으로 이미 종료된 대여의 보정. `NO_FIX`는 받음. 도난 전환으로 종료된 대여는 거절하지 않음 | F-RNT-07 E4 |
 | RENTAL_IN_USE | 지금 대여 중인 대여의 보정 가운데 F-RNT-07 E5에 드는 것. `RETURN_FIX`는 필요한 `checkedAt`이 없거나, 마지막으로 풀린 시각이나 신고 시각보다 뒤가 아닐 때. `NO_FIX`는 받음 | F-RNT-07 E5 |
 | REQUEST_PENDING | 대여 요청이 아직 해제 대기. `NO_FIX`도 거절 | F-RNT-07 E6 |
@@ -3956,7 +3956,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | NOT_OWNER | 신고자가 이용자가 아님 | API-RNT-28 · F-RNT-05 E4 / API-RNT-29 · F-RNT-06 E4 / API-RNT-31 · F-RNT-21 E3 | 예 |
 | TARGET_NOT_FOUND | 그 지자체에 없는 대여 요청·대여 | API-RNT-28·29·31 · 입력 검증 | 예 |
 | ALREADY_RESOLVED | 다른 결정 이력 번호로 이미 처리된 신고 | API-RNT-30 · F-RNT-07 E1 | 예 |
-| RESOLUTION_NOT_ALLOWED | 처리 방식이 신고 종류와 맞지 않음 | API-RNT-30 · F-RNT-07 E2 | 예 |
+| RESOLUTION_NOT_ALLOWED | 처리 방식이 신고 종류나 지금의 대여 상태와 맞지 않음(신고 뒤에 다시 탄 대여의 요금 없이 종료 포함) | API-RNT-30 · F-RNT-07 E2 | 예 |
 | STATION_NOT_FOUND | 대여소 사본에 없는 대여소 | API-RNT-30·33 · 입력 검증 | 예 |
 | BIKE_NOT_REGISTERED | 사본에 없는 자전거 | API-RNT-32 · F-RNT-25 E3 / API-RNT-33~37 · 입력 검증 / API-RNT-38 · F-RNT-24 E10 | 예 |
 | STATE_MISMATCH | 이용 상태가 조건에 맞지 않거나 기준 시각 뒤에 바뀜 | API-RNT-33 · F-RNT-25 E1 / API-RNT-34·35 · F-RNT-24 E2 / API-RNT-36 · F-RNT-24 E6 | 예 |
@@ -3991,7 +3991,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | S4 E1(정정의 처리 결과가 오지 않음) | 응답 없음. EV-RNT-02 다시 보내기(F-RNT-22 E3) |
 | F-RNT-02 E1, F-RNT-10 E1·E3 | API-RNT-06·09·23의 `data: null` |
 | F-RNT-02 E2, F-RNT-10 E2 | 앱이 앱에 남은 지자체와 번호로 API-RNT-06·09를 부름 |
-| F-RNT-03 E1(잠금 미완료), E2·E3(반납 불가 + 이상 건), E4(종료된 대여의 잠금), E5(보조 반납 확인 실패), E6(GPS 부족) | API-RNT-04의 `isLockIncomplete`·`returnDenyReason`, EV-RNT-07 `LOCK_INCOMPLETE`·`RETURN_DENIED`, 이상 건 |
+| F-RNT-03 E1(잠금 미완료), E2·E3(반납 불가 + 이상 건), E4(종료된 대여의 잠금), E5(보조 반납 확인 실패), E6(GPS 부족) | API-RNT-04의 `isLockIncomplete`·`returnDenyReason`, EV-RNT-07 `LOCK_INCOMPLETE`·`RETURN_DENIED`, 이상 건(E4는 `LOCK_AFTER_END`) |
 | F-RNT-04 E3(센서 오류), E4(종료된 대여의 세션 키로 열림), E5(예비 경로로도 풀리지 않음) | API-RNT-04의 증거 판정에서 이상 건(`SENSOR_ERROR`, `UNLOCK_AFTER_END`). E5는 앱이 잠금 해제 실패 신고를 안내 |
 | F-RNT-05 E1, F-RNT-06 E1 | API-RNT-28·29 `result = ALREADY_PENDING` |
 | F-RNT-05 A3, E3의 늦게 도착한 신고 | API-RNT-28 `result = RECEIVED_ONLY` |
