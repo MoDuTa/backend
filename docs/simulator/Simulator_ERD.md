@@ -1,7 +1,7 @@
 # 시뮬레이터(simulator) 서비스 ERD
 
 - 서비스와 담당 · simulator(시뮬레이터) / 규성
-- 기준 · [시뮬레이터 기능명세서](./Simulator_기능명세서.md) `fd5501d`에 D-SIM-10 변경(12/19)과 D-SIM-23~28을 더한 것 · S1·S2, F-SIM-01~13, D-SIM-01~28
+- 기준 · [시뮬레이터 기능명세서](./Simulator_기능명세서.md) `fd5501d`에 D-SIM-10 변경(12/19)과 D-SIM-23~36을 더한 것 · S1·S2, F-SIM-01~13, D-SIM-01~36
 - 배포와 소유 범위 · 중앙 / 스키마 `central_simulator` / DB 계정 `central_simulator_app`
 - 실행용 정의 · [Simulator_ERD.sql](./Simulator_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -732,7 +732,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 **누계 초과 막기.** 한 트랜잭션에서 `UPDATE mock_payment SET canceled_total = canceled_total + ? WHERE payment_id = ? AND result = 'APPROVED' AND visible_at <= ? AND ? <= amount - canceled_total`을 먼저 하고, 1행이면 `CANCELED`, 0행이면 `CANCEL_DECLINED`로 이 행을 넣습니다. 취소액을 누계에 더해 비교하면 큰 금액에서 integer 범위를 넘으므로 승인액에서 누계를 뺀 값과 비교합니다. 취소 거절 재현이 켜져 있으면 누계를 갱신하지 않고 `ANOMALY`로 넣습니다(D-SIM-33). 서로 다른 환불 번호의 취소가 두 pod에 동시에 와도 누계가 승인액을 넘지 않습니다. `ck_mpay_amount`가 마지막 방어선입니다.
 
-이 행은 `INSERT … ON CONFLICT (refund_id) DO NOTHING`으로 넣습니다. 같은 환불 번호가 동시에 오면 늦은 쪽은 0행이므로 트랜잭션 전체(누계 갱신 포함)를 되돌리고, 새 트랜잭션에서 처음 결과를 읽어 답합니다. 취소 누계는 이 테이블에 저장하지 않고 `mock_payment.canceled_total`의 지금 값으로 답합니다(D-SIM-34). 취소액이나 결제 번호가 처음과 다르면 거절하고 처음 기록을 그대로 둡니다(안, 승인의 F-SIM-12 E3과 같게).
+이 행은 `INSERT … ON CONFLICT (refund_id) DO NOTHING`으로 넣습니다. 같은 환불 번호가 동시에 오면 늦은 쪽은 0행이므로 트랜잭션 전체(누계 갱신 포함)를 되돌리고, 새 트랜잭션에서 처음 결과를 읽어 답합니다(`is_responded = false`면 다시 답하지 않음, D-SIM-36). 취소 누계는 이 테이블에 저장하지 않고 `mock_payment.canceled_total`의 지금 값으로 답합니다. 원 결제 행이 없거나 `visible_at`이 아직 지나지 않았으면 비웁니다(D-SIM-34). 취소액이나 결제 번호가 처음과 다르면 거절하고 처음 기록을 그대로 둡니다(안, 승인의 F-SIM-12 E3과 같게).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
