@@ -1,5 +1,17 @@
+# API-STN-06·07 재고 등 쓰기 불가 필드와 정수·불리언의 묵시적 변환을 거절한다.
+spring:
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+
 moduta:
   service-name: station
   scope: REGION
+  outbox.topics:
+    - station-changed
+    - tenant-name-conflict
   idempotency:
     enabled: true
