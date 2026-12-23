@@ -82,7 +82,7 @@ class TenantSnapshotIntegrationTest {
     @Test
     @DisplayName("F-STN-12 기본·E1 중지 중에는 등록을 유지하고 다른 지역·역순 통지는 무시한다")
     void storesReservationButOnlyEndsOnApply() {
-        status.execute(json.readTree(PAUSED), true);
+        status.execute(() -> json.readTree(PAUSED));
         String apply = """
                 {"tenantId":"001","changeType":"APPLY","operationStatus":"ENDED","flags":%s,
                  "appliedAt":"2026-12-21T12:00:00+09:00","appliedNo":6,"changeNo":6,"previousAppliedNo":4,
@@ -96,7 +96,7 @@ class TenantSnapshotIntegrationTest {
                 """);
         events.onStatus(envelope("EV-TNT-02", apply));
         events.onStatus(envelope("EV-TNT-02", SCHEDULE));
-        status.execute(json.readTree(PAUSED), true);
+        status.execute(() -> json.readTree(PAUSED));
         assertSnapshot("""
                 current_status='ENDED' AND applied_no=6 AND reservation_no IS NULL
                 AND ended_at='2026-12-21T03:00:00Z' AND blocked_at IS NOT NULL
@@ -107,14 +107,7 @@ class TenantSnapshotIntegrationTest {
     @Test
     @DisplayName("F-STN-12 E1·E2 관할 종료 통지의 본문 지자체 번호가 빠져도 원본에서 종료를 반영하고 통지는 실패로 넘긴다")
     void reconcilesLocalEndWithMissingPayloadTenant() {
-        var active = (ObjectNode) json.readTree(PAUSED);
-        active.put("operationStatus", "ACTIVE");
-        ((ObjectNode) active.path("flags"))
-                .put("isSelectable", true)
-                .put("isPurchaseAllowed", true)
-                .put("isRentalAllowed", true)
-                .put("isPolicySaveAllowed", true);
-        status.execute(active, true);
+        status.execute(() -> activeSource());
         String end = """
                 {"changeType":"APPLY","operationStatus":"ENDED","flags":%s,
                  "appliedAt":"2026-12-21T12:00:00+09:00","appliedNo":5,"changeNo":5,"previousAppliedNo":4,
@@ -141,9 +134,65 @@ class TenantSnapshotIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-STN-12 E1·E2 관할 통지 버전이 빠지면 적용 시각과 판정값까지 대조한 뒤 보류를 푼다")
+    void holdsUntilCurrentMatchesAfterMissingVersion() {
+        var active = activeSource().put("appliedAt", "2026-12-20T12:00:00.123456789+09:00");
+        status.execute(() -> active);
+        var differentTime = active.deepCopy().put("appliedAt", "2026-12-20T12:00:01+09:00");
+        var differentFlags = active.deepCopy();
+        ((ObjectNode) differentFlags.path("flags"))
+                .put("isMapVisible", !active.path("flags").path("isMapVisible").asBoolean());
+        when(tenant.status(null)).thenReturn(differentTime, differentFlags, active);
+        String missingVersion = envelope("EV-TNT-02", SCHEDULE).replace("\"schemaVersion\":1,", "");
+        assertThatThrownBy(() -> events.onStatus(missingVersion))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("schemaVersion");
+        assertThat(status.hasReconciledStatus()).isFalse();
+        reconcile.execute(false);
+        assertThat(status.hasReconciledStatus()).isFalse();
+        reconcile.execute(false);
+        assertThat(status.hasReconciledStatus()).isTrue();
+    }
+
+    @Test
+    @DisplayName("F-STN-12 E1·E2 예약 적용 후 예정이 남은 APPLY는 저장 전에 거부하고 같은 번호의 원본을 반영한다")
+    void rejectsRemainingReservationOnScheduledApply() {
+        var active = activeSource().put("latestChangeNo", 5);
+        var reservation = (ObjectNode) json.readTree(SCHEDULE).path("reservation");
+        reservation.put("targetStatus", "PAUSED").set("flags", json.readTree(FLAGS));
+        active.set("reservation", reservation);
+        status.execute(() -> active);
+
+        var paused = ((ObjectNode) json.readTree(PAUSED))
+                .put("appliedNo", 6)
+                .put("latestChangeNo", 6)
+                .put("appliedAt", "2026-12-21T12:00:00+09:00")
+                .put("checkedAt", "2026-12-21T12:00:01+09:00");
+        var invalid = paused.deepCopy()
+                .put("changeType", "APPLY")
+                .put("changeNo", 6)
+                .put("previousAppliedNo", 4)
+                .put("closedReservationNo", 5);
+        invalid.set("reservation", json.readTree(SCHEDULE).path("reservation"));
+        when(tenant.status(null)).thenAnswer(invocation -> {
+            assertSnapshot("current_status='ACTIVE' AND applied_no=4 AND latest_change_no=5 AND reservation_no=5");
+            return paused;
+        });
+
+        assertThatThrownBy(() -> events.onStatus(envelope("EV-TNT-02", invalid.toString())))
+                .isInstanceOf(MessageConversionException.class)
+                .hasMessageContaining("EV-TNT-02");
+        verify(tenant).status(null);
+        assertSnapshot("""
+                current_status='PAUSED' AND applied_no=6 AND latest_change_no=6 AND reservation_no IS NULL
+                AND scheduled_status IS NULL AND scheduled_at IS NULL AND scheduled_flags IS NULL
+                """);
+    }
+
+    @Test
     @DisplayName("F-STN-12 E1·E2 모순된 취소는 사본에 쓰지 않고 원본 조회 실패 후에도 정상 취소를 반영할 수 있다")
     void rejectsCancelWithReservationBeforeSaving() {
-        status.execute(json.readTree(PAUSED), true);
+        status.execute(() -> json.readTree(PAUSED));
         events.onStatus(envelope("EV-TNT-02", SCHEDULE));
         var cancel = (ObjectNode) json.readTree(SCHEDULE);
         cancel.put("changeType", "CANCEL").put("changeNo", 6).put("closedReservationNo", 5);
@@ -159,14 +208,14 @@ class TenantSnapshotIntegrationTest {
         events.onStatus(envelope("EV-TNT-02", cancel.toString()));
         assertSnapshot("latest_change_no=6 AND reservation_no IS NULL AND scheduled_at IS NULL AND applied_no=4");
         verify(tenant).status(null);
-        status.execute(((ObjectNode) json.readTree(PAUSED)).put("latestChangeNo", 6), true);
+        status.execute(() -> ((ObjectNode) json.readTree(PAUSED)).put("latestChangeNo", 6));
         assertThat(status.hasReconciledStatus()).isTrue();
     }
 
     @Test
     @DisplayName("F-STN-12 E2 취소 통지에 예약이 남아도 같은 변경 번호의 정상 원본으로 예약을 해제한다")
     void recoversCancelledReservationFromSource() {
-        status.execute(json.readTree(PAUSED), true);
+        status.execute(() -> json.readTree(PAUSED));
         events.onStatus(envelope("EV-TNT-02", SCHEDULE));
         var invalid = (ObjectNode) json.readTree(SCHEDULE);
         invalid.put("changeType", "CANCEL").put("changeNo", 6).put("closedReservationNo", 5);
@@ -257,6 +306,17 @@ class TenantSnapshotIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isEqualTo(2);
+    }
+
+    private ObjectNode activeSource() {
+        var active = (ObjectNode) json.readTree(PAUSED);
+        active.put("operationStatus", "ACTIVE");
+        ((ObjectNode) active.path("flags"))
+                .put("isSelectable", true)
+                .put("isPurchaseAllowed", true)
+                .put("isRentalAllowed", true)
+                .put("isPolicySaveAllowed", true);
+        return active;
     }
 
     private void assertSnapshot(String predicate) {

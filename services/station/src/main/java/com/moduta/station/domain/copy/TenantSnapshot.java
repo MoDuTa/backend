@@ -8,6 +8,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** F-STN-12 지자체 상태·정보 변경 반영. 적용과 예정은 순서가 서로 다른 두 기록이다. */
 public record TenantSnapshot(
@@ -21,6 +22,26 @@ public record TenantSnapshot(
             long appliedNo,
             Instant appliedAt,
             @Nullable Instant endedAt) {
+        public Current {
+            appliedAt = appliedAt.truncatedTo(ChronoUnit.MICROS);
+            if (endedAt != null) endedAt = endedAt.truncatedTo(ChronoUnit.MICROS);
+        }
+
+        // 종료 예정 도달에 따라 달라지는 등록 허용값은 원본 조회 시각 기준으로 별도 검증한다.
+        private boolean matches(Current other) {
+            return appliedNo == other.appliedNo
+                    && status.equals(other.status)
+                    && appliedAt.equals(other.appliedAt)
+                    && Objects.equals(endedAt, other.endedAt)
+                    && (flags.equals(other.flags) || stableFlags().equals(other.stableFlags()));
+        }
+
+        private ObjectNode stableFlags() {
+            ObjectNode values = (ObjectNode) flags.deepCopy();
+            values.remove("isAssetRegistrationAllowed");
+            return values;
+        }
+
         public boolean permitsAssetRegistration() {
             return "READY".equals(status) || "ACTIVE".equals(status) || "PAUSED".equals(status);
         }
@@ -58,8 +79,7 @@ public record TenantSnapshot(
     /** 현재 상태와 예정은 독립적으로 갱신된다. 시각에 따라 바뀌는 등록 허용값은 원본에서 따로 확인한다. */
     public boolean matchesSource(Change source) {
         return current != null
-                && current.status().equals(source.current().status())
-                && current.appliedNo() == source.current().appliedNo()
+                && current.matches(source.current())
                 && latestChangeNo == source.changeNo()
                 && Objects.equals(reservation, source.storedReservation());
     }
@@ -79,7 +99,9 @@ public record TenantSnapshot(
         // 예약 교체·취소는 새 번호를 받는다. 같은 번호의 모순된 원본으로 사본을 바꾸거나 등록하지 않는다.
         if (isSource && reservationConflict) throw new BusinessException(STN_TENANT_UNAVAILABLE);
         boolean conflict = reservationConflict
-                || (change.current().appliedNo() == applied && !change.current().equals(current));
+                || (current != null
+                        && change.current().appliedNo() == applied
+                        && !change.current().matches(current));
         if (!replaceCurrent && !replaceReservation) {
             return new Decision(this, false, !isSource && conflict);
         }

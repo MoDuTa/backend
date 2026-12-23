@@ -5,10 +5,10 @@ import static com.moduta.station.domain.StationErrorCode.*;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.station.application.copy.ApplyTenantSnapshot;
 import com.moduta.station.application.port.TenantQuery;
-import com.moduta.station.domain.copy.TenantSnapshot;
 import com.moduta.station.domain.copy.TenantSnapshot.Change;
 import com.moduta.station.domain.copy.TenantSnapshot.Current;
 import com.moduta.station.domain.copy.TenantSnapshotRepository;
+import com.moduta.station.domain.copy.TenantSnapshotRepository.LockedStatus;
 import java.time.Clock;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -40,22 +40,21 @@ class StationTenantGuard {
 
     void restoreMissingStatus() {
         try {
-            if (!apply.hasReconciledStatus() || !snapshots.hasCurrentStatus()) source();
+            if (!apply.hasReconciledStatus()) source();
         } catch (DataAccessException ex) {
             throw new BusinessException(STN_TENANT_UNAVAILABLE);
         }
     }
 
     private Change source() {
-        var data = tenant.status(null);
         try {
-            return apply.execute(data, true).change();
+            return apply.execute(() -> tenant.status(null)).change();
         } catch (DataAccessException ex) {
             throw new BusinessException(STN_TENANT_UNAVAILABLE);
         }
     }
 
-    private TenantSnapshot lock() {
+    private LockedStatus lock() {
         try {
             return snapshots.lockStatus();
         } catch (DataAccessException ex) {
@@ -64,11 +63,13 @@ class StationTenantGuard {
     }
 
     void lockForRegistration(Change approval) {
-        TenantSnapshot snapshot = lock();
+        LockedStatus locked = lock();
+        var snapshot = locked.snapshot();
         Current current = snapshot.current();
         if (current == null) throw new BusinessException(STN_TENANT_UNAVAILABLE);
         if (!current.permitsAssetRegistration()) throw new BusinessException(STN_REGISTRATION_BLOCKED);
-        if (!snapshot.matchesSource(approval)) throw new BusinessException(STN_TENANT_UNAVAILABLE);
+        if (!snapshot.matchesSource(approval) || !apply.hasReconciledStatus(locked))
+            throw new BusinessException(STN_TENANT_UNAVAILABLE);
         // 잠금을 기다리는 동안 번호가 바뀌지 않아도 종료 예정 시각이 지날 수 있다.
         var reservation = approval.reservation();
         if (reservation != null
@@ -79,13 +80,14 @@ class StationTenantGuard {
     }
 
     void lockForChange(@Nullable Change emergency) {
-        TenantSnapshot snapshot = lock();
+        LockedStatus locked = lock();
+        var snapshot = locked.snapshot();
         Current current = snapshot.current();
         if (current == null) throw new BusinessException(STN_TENANT_UNAVAILABLE);
         if ("ENDED".equals(current.status())) throw new BusinessException(STN_CHANGE_NOT_ALLOWED);
         // 재개 적용 통지보다 다음 예약이 먼저 오면 적용 번호만으로 이전 승인을 구별할 수 없다.
         if (emergency != null && !snapshot.matchesSource(emergency))
             throw new BusinessException(STN_EMERGENCY_NOT_ALLOWED);
-        if (!apply.hasReconciledStatus()) throw new BusinessException(STN_TENANT_UNAVAILABLE);
+        if (!apply.hasReconciledStatus(locked)) throw new BusinessException(STN_TENANT_UNAVAILABLE);
     }
 }

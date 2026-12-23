@@ -46,11 +46,11 @@ public class RegisterStation {
         var first = writes.registered(request);
         if (first.isPresent()) return created(first.get());
         StationInfo info = validate(command);
-        writes.checkArea(info);
 
-        // Tenant 조회 전에 키와 요청 해시만 커밋한다. 같은 요청이 먼저 확정됐다면 그 결과를 돌려준다.
+        // 행정구역이나 Tenant 조회가 실패해도 최초 본문만 재시도할 수 있도록 키와 요청 해시를 먼저 커밋한다.
         var claim = executor.execute(API, key, command, () -> IdempotentResponse.temporary(202, null));
         if (claim.isConfirmed()) return claim;
+        writes.checkArea(info);
         var approval = guard.registration();
 
         return executor.execute(API, key, command, () -> {

@@ -4,6 +4,7 @@ import static com.moduta.common.core.testing.TestNumbers.SEOUL;
 import static com.moduta.common.core.user.UserRole.TENANT_GENERAL;
 import static com.moduta.common.core.user.UserRole.TENANT_MASTER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -14,13 +15,17 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.testing.TrustedRequests;
+import com.moduta.station.application.copy.ApplyTenantName;
 import com.moduta.station.application.copy.ApplyTenantSnapshot;
+import com.moduta.station.application.copy.ReconcileTenantSnapshot;
 import com.moduta.station.application.port.TenantQuery;
 import com.moduta.station.domain.StationErrorCode;
+import com.moduta.station.infra.event.consume.TenantChangeHandler;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -33,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -40,10 +46,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.messaging.converter.MessageConversionException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -89,11 +97,27 @@ class AdminStationWriteIntegrationTest {
     @Autowired
     ApplyTenantSnapshot snapshots;
 
+    @Autowired
+    AutowireCapableBeanFactory beans;
+
+    @Autowired
+    DeploymentNames names;
+
+    @Autowired
+    ApplyTenantName name;
+
+    @Autowired
+    TransactionTemplate transaction;
+
     @MockitoBean
     TenantQuery tenant;
 
     @BeforeEach
     void setUp() {
+        insertArea();
+    }
+
+    private void insertArea() {
         jdbc.sql("""
                 INSERT INTO admin_area (district_code, admin_dong_code, district_name, admin_dong_name, is_active)
                 VALUES ('11110', '1111051500', '종로구', '청운효자동', true)
@@ -278,7 +302,7 @@ class AdminStationWriteIntegrationTest {
         var scheduled = endingTenant(true).put("checkedAt", "2026-12-19T11:29:59+09:00");
         var reservation = (ObjectNode) scheduled.path("reservation");
         reservation.put("effectiveAt", "2026-12-19T11:30:00.123456789+09:00");
-        snapshots.execute(scheduled, true);
+        snapshots.execute(() -> scheduled);
         reservation.put("effectiveAt", "2026-12-19T02:30:00.123456789Z");
         when(tenant.status(null)).thenReturn(scheduled);
         assertSingleChange(registeredId(), 1, "WAIT_INSTALL");
@@ -287,7 +311,7 @@ class AdminStationWriteIntegrationTest {
     @Test
     @DisplayName("F-STN-03·12 모순된 종료 응답이 기존 지자체 사본에 영구 차단을 남기지 않는다")
     void rejectsContradictoryEndBeforeUpdatingSnapshot() throws Exception {
-        snapshots.execute(tenantStatus("ACTIVE", 3), true);
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
         var ended = (ObjectNode) tenantStatus("ENDED", 4);
         ended.put("endedAt", "2026-12-19T11:00:04+09:00");
         when(tenant.status(null)).thenReturn(ended);
@@ -308,7 +332,7 @@ class AdminStationWriteIntegrationTest {
         var ended = (ObjectNode) tenantStatus("ENDED", 6);
         ended.put("endedAt", "2026-12-19T11:00:04+09:00");
         ((ObjectNode) ended.path("flags")).put("isAssetRegistrationAllowed", false);
-        snapshots.execute(ended, true);
+        snapshots.execute(() -> ended);
         when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 5));
         register(REGISTRATION)
                 .andExpect(status().isConflict())
@@ -319,7 +343,7 @@ class AdminStationWriteIntegrationTest {
     @Test
     @DisplayName("F-STN-03 E3 같은 적용 번호의 실제 상태가 다르면 자료를 저장하지 않는다")
     void refusesInconsistentStatus() throws Exception {
-        snapshots.execute(tenantStatus("PAUSED", 4), true);
+        snapshots.execute(() -> tenantStatus("PAUSED", 4));
         when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 4));
         register(REGISTRATION)
                 .andExpect(status().isServiceUnavailable())
@@ -328,14 +352,26 @@ class AdminStationWriteIntegrationTest {
     }
 
     @Test
-    @DisplayName("F-STN-03 E4 행정구역 기준표가 비어 있으면 입력 오류와 구분하고 등록하지 않는다")
-    void rejectsMissingAreaData() throws Exception {
+    @DisplayName("F-STN-03 E1·E4 행정구역 기준표 미적재로 503을 반환한 뒤 같은 키로 최초 본문만 재시도한다")
+    void retriesAfterMissingAreaData() throws Exception {
         jdbc.sql("DELETE FROM admin_area WHERE district_code='11110'").update();
         register(REGISTRATION)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("STN_AREA_UNAVAILABLE"));
+        assertNoRegistration();
+
+        insertArea();
+        register(REGISTRATION.replace("가람로 12", "가람로 15"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STN_KEY_CONFLICT"));
         verifyNoInteractions(tenant);
-        assertNoChanges();
+        assertNoRegistration();
+
+        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        String id = registeredId();
+        assertThat(registeredId()).isEqualTo(id);
+        verify(tenant).status(null);
+        assertSingleChange(id, 1, "WAIT_INSTALL");
     }
 
     @Test
@@ -368,7 +404,7 @@ class AdminStationWriteIntegrationTest {
     @DisplayName("F-STN-03·12 같은 최신 변경 번호의 종료 예정이 다르면 사본을 유지하고 등록을 보류한다")
     void refusesConflictingReservation(String field) throws Exception {
         var scheduled = endingTenant(true).put("checkedAt", "2026-12-19T11:29:59+09:00");
-        snapshots.execute(scheduled, true);
+        snapshots.execute(() -> scheduled);
         var before = jdbc.sql("SELECT to_jsonb(t)::text FROM tenant_snapshot t")
                 .query(String.class)
                 .single();
@@ -428,6 +464,93 @@ class AdminStationWriteIntegrationTest {
         verifyNoInteractions(tenant);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"INVALID_END", "CONFLICT", "MISSED_APPLY"})
+    @DisplayName("F-STN-02·12 E1·E2 잘못된 종료·상태 충돌·적용 누락 후 모든 인스턴스가 원본 대조 전까지 변경을 보류한다")
+    void holdsAcrossInstances(String reason) throws Exception {
+        operatingStation();
+        var other = beans.createBean(ApplyTenantSnapshot.class);
+        other.execute(() -> tenantStatus("ACTIVE", 3));
+        assertThat(other).isNotSameAs(snapshots);
+        assertThat(other.hasReconciledStatus()).isTrue();
+        assertThat(snapshots.hasReconciledStatus()).isTrue();
+        var events =
+                new TenantChangeHandler(json, names, other, name, new ReconcileTenantSnapshot(tenant, other, name));
+        var payload = switch (reason) {
+            case "INVALID_END" ->
+                ((ObjectNode) tenantStatus("ENDED", 4))
+                        .put("changeType", "APPLY")
+                        .put("changeNo", 4)
+                        .put("previousAppliedNo", 3);
+            case "CONFLICT" ->
+                ((ObjectNode) tenantStatus("PAUSED", 3))
+                        .put("changeType", "APPLY")
+                        .put("changeNo", 3)
+                        .put("previousAppliedNo", 2);
+            default ->
+                ((ObjectNode) tenantStatus("ACTIVE", 5))
+                        .put("changeType", "APPLY")
+                        .put("changeNo", 5)
+                        .put("previousAppliedNo", 4);
+        };
+        String event = """
+                {"tenantId":"001","eventType":"EV-TNT-02","schemaVersion":1,"payload":%s}
+                """.formatted(payload);
+        var restored = tenantStatus("ACTIVE", "MISSED_APPLY".equals(reason) ? 5 : 3);
+        when(tenant.status(null))
+                .thenAnswer(call -> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                            .isFalse();
+                    assertThat(snapshots.hasReconciledStatus()).isFalse();
+                    throw new BusinessException(StationErrorCode.STN_TENANT_UNAVAILABLE);
+                })
+                .thenThrow(new BusinessException(StationErrorCode.STN_TENANT_UNAVAILABLE))
+                .thenReturn(tenantStatus("ACTIVE", 2), restored);
+        if ("INVALID_END".equals(reason)) {
+            assertThatThrownBy(() -> events.onStatus(event)).isInstanceOf(MessageConversionException.class);
+        } else {
+            events.onStatus(event);
+        }
+        assertThat(other.hasReconciledStatus()).isFalse();
+        String correction = """
+                {"expectedStationVersion":1,"rackCount":15,"reason":"거치대 확인"}
+                """;
+        change(STATION, TENANT_GENERAL, correction)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("STN_TENANT_UNAVAILABLE"));
+        change(STATION, TENANT_MASTER, """
+                {"expectedStationVersion":1,"status":"CLOSED","reason":"폐쇄 요청"}
+                """)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("STN_TENANT_UNAVAILABLE"));
+        assertOperatingUnchanged();
+        assertThat(snapshots.hasReconciledStatus()).isFalse();
+        change(STATION, TENANT_GENERAL, correction).andExpect(status().isOk());
+        assertThat(other.hasReconciledStatus()).isTrue();
+        assertSingleChange(STATION, 2, "OPERATING");
+        verify(tenant, times(4)).status(null);
+    }
+
+    @Test
+    @DisplayName("F-STN-12 E2 대조 롤백과 새 보류 이전에 시작한 조회는 다른 인스턴스의 보류를 해제하지 못한다")
+    void rejectsOutdatedReconciliation() {
+        operatingStation();
+        var other = beans.createBean(ApplyTenantSnapshot.class);
+        other.requireReconciliation();
+        transaction.executeWithoutResult(tx -> {
+            snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+            tx.setRollbackOnly();
+        });
+        assertThat(snapshots.hasReconciledStatus()).isFalse();
+        snapshots.execute(() -> {
+            other.requireReconciliation();
+            return tenantStatus("ACTIVE", 3);
+        });
+        assertThat(snapshots.hasReconciledStatus()).isFalse();
+        other.execute(() -> tenantStatus("ACTIVE", 3));
+        assertThat(snapshots.hasReconciledStatus()).isTrue();
+    }
+
     @Test
     @DisplayName("F-STN-02 기본 같은 정보를 저장하면 버전을 올리거나 이력과 이벤트를 만들지 않는다")
     void skipsNoOp() throws Exception {
@@ -481,7 +604,7 @@ class AdminStationWriteIntegrationTest {
         operatingStation();
         var paused = (ObjectNode) tenantStatus("PAUSED", 4);
         paused.put("latestChangeNo", latest);
-        snapshots.execute(paused, true);
+        snapshots.execute(() -> paused);
         when(tenant.status(null)).thenReturn(paused);
         change(STATION, TENANT_MASTER, EMERGENCY)
                 .andExpect(status().isOk())
@@ -495,7 +618,7 @@ class AdminStationWriteIntegrationTest {
     @DisplayName("F-STN-02 E4 이전 운영 중지 적용 번호로는 현재의 마지막 반납처를 긴급 중지할 수 없다")
     void rejectsOutdatedEmergencyApproval() throws Exception {
         operatingStation();
-        snapshots.execute(tenantStatus("PAUSED", 6), true);
+        snapshots.execute(() -> tenantStatus("PAUSED", 6));
         when(tenant.status(null)).thenReturn(tenantStatus("PAUSED", 4));
         change(STATION, TENANT_MASTER, EMERGENCY)
                 .andExpect(status().isConflict())
@@ -508,13 +631,13 @@ class AdminStationWriteIntegrationTest {
     void rejectsEmergencyDuringMissedResume() throws Exception {
         operatingStation();
         JsonNode paused = tenantStatus("PAUSED", 4);
-        snapshots.execute(paused, true);
+        snapshots.execute(() -> paused);
         var next = (ObjectNode) tenantStatus("ACTIVE", 5);
         next.put("changeType", "SCHEDULE").put("changeNo", 6);
         var reservation = (ObjectNode) endingTenant(false).path("reservation");
         next.set("reservation", reservation.put("reservationNo", 6).put("effectiveAt", "2026-12-20T11:30:00+09:00"));
         when(tenant.status(null)).thenAnswer(call -> {
-            assertThat(snapshots.execute(next, false).needsReconciliation()).isTrue();
+            assertThat(snapshots.execute(next).needsReconciliation()).isTrue();
             return paused;
         });
 
@@ -592,7 +715,7 @@ class AdminStationWriteIntegrationTest {
     @DisplayName("F-STN-02 E4 관할 GENERAL에게는 마지막 반납처 긴급 중지 권한이 없다")
     void forbidsGeneralEmergency() throws Exception {
         operatingStation();
-        snapshots.execute(tenantStatus("PAUSED", 4), true);
+        snapshots.execute(() -> tenantStatus("PAUSED", 4));
         change(STATION, TENANT_GENERAL, EMERGENCY)
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("STN_FORBIDDEN"));
@@ -747,7 +870,7 @@ class AdminStationWriteIntegrationTest {
     }
 
     private void operatingStation() {
-        snapshots.execute(tenantStatus("ACTIVE", 3), true);
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
         jdbc.sql("""
                 INSERT INTO station (station_id, station_name, address, latitude, longitude, district_code,
                                      admin_dong_code, rack_count, status, operating_hours, closed_days)

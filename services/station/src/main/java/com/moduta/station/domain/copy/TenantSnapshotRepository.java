@@ -22,20 +22,51 @@ public class TenantSnapshotRepository {
                 .update();
     }
 
-    public boolean hasCurrentStatus() {
-        return jdbc.sql(
-                        "SELECT EXISTS (SELECT 1 FROM tenant_snapshot WHERE singleton_key = 1 AND current_status IS NOT NULL)")
-                .query(Boolean.class)
-                .single();
+    public boolean hasVerifiedStatus() {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM tenant_snapshot
+                                WHERE singleton_key = 1 AND current_status IS NOT NULL AND NOT needs_reconciliation)
+                """).query(Boolean.class).single();
     }
 
-    public TenantSnapshot lockStatus() {
+    public long reconciliationVersion() {
+        return jdbc.sql("SELECT reconciliation_version FROM tenant_snapshot WHERE singleton_key = 1")
+                .query(Long.class)
+                .optional()
+                .orElse(0L);
+    }
+
+    /** 첫 통지가 잘못된 경우에도 한 문장으로 보류를 기록한다. */
+    public void requireReconciliation() {
+        jdbc.sql("""
+                INSERT INTO tenant_snapshot (singleton_key, needs_reconciliation, reconciliation_version)
+                VALUES (1, true, 1)
+                ON CONFLICT (singleton_key) DO UPDATE
+                   SET needs_reconciliation = true,
+                       reconciliation_version = tenant_snapshot.reconciliation_version + 1
+                """).update();
+    }
+
+    public void completeReconciliation(long version) {
+        jdbc.sql("""
+                UPDATE tenant_snapshot SET needs_reconciliation = false
+                 WHERE singleton_key = 1 AND reconciliation_version = :version AND needs_reconciliation
+                """).param("version", version).update();
+    }
+
+    public record LockedStatus(TenantSnapshot snapshot, boolean needsReconciliation, long reconciliationVersion) {}
+
+    public LockedStatus lockStatus() {
         ensureRow();
         return jdbc.sql("""
                 SELECT current_status, current_flags, applied_no, applied_at, latest_change_no,
-                       reservation_no, scheduled_status, scheduled_flags, scheduled_at, ended_at
+                       reservation_no, scheduled_status, scheduled_flags, scheduled_at, ended_at,
+                       needs_reconciliation, reconciliation_version
                   FROM tenant_snapshot WHERE singleton_key = 1 FOR UPDATE
-                """).query((rs, row) -> readStatus(rs)).single();
+                """)
+                .query((rs, row) -> new LockedStatus(
+                        readStatus(rs), rs.getBoolean("needs_reconciliation"), rs.getLong("reconciliation_version")))
+                .single();
     }
 
     private TenantSnapshot readStatus(ResultSet rs) throws SQLException {

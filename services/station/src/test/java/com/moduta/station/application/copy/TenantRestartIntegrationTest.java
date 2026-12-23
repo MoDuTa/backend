@@ -72,12 +72,12 @@ class TenantRestartIntegrationTest {
                         .single())
                 .isOne();
 
-        snapshots.execute(active.deepCopy().put("latestChangeNo", 4), true);
-        snapshots.execute(active.deepCopy().put("appliedNo", 2), true);
-        snapshots.execute(active.deepCopy().put("operationStatus", "PAUSED"), true);
+        snapshots.execute(() -> active.deepCopy().put("latestChangeNo", 4));
+        snapshots.execute(() -> active.deepCopy().put("appliedNo", 2));
+        snapshots.execute(() -> active.deepCopy().put("operationStatus", "PAUSED"));
         assertThat(snapshots.hasReconciledStatus()).isFalse();
         transaction.executeWithoutResult(tx -> {
-            snapshots.execute(active, true);
+            snapshots.execute(() -> active);
             assertThat(snapshots.hasReconciledStatus()).isFalse();
             tx.setRollbackOnly();
         });
@@ -101,9 +101,9 @@ class TenantRestartIntegrationTest {
                 """).param("id", STATION).update();
         // 상태 통지로 사본을 채워도 이 인스턴스의 원본 대조는 아직 끝나지 않았다.
         snapshots.execute(
-                active.deepCopy().put("changeType", "APPLY").put("changeNo", 3).put("previousAppliedNo", 2), false);
+                active.deepCopy().put("changeType", "APPLY").put("changeNo", 3).put("previousAppliedNo", 2));
         snapshots.execute(
-                active.deepCopy().put("changeType", "CANCEL").put("changeNo", 5).put("closedReservationNo", 4), false);
+                active.deepCopy().put("changeType", "CANCEL").put("changeNo", 5).put("closedReservationNo", 4));
     }
 
     private long correct(long version) {

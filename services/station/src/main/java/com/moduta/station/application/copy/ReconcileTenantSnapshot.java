@@ -19,7 +19,7 @@ public class ReconcileTenantSnapshot {
 
     public void execute(boolean includeName) {
         try {
-            status.execute(tenant.status(null), true);
+            status.execute(() -> tenant.status(null));
         } catch (BusinessException | RemoteCallException e) {
             log.warn("지자체 상태 대조 실패. 기존 상태와 등록 차단을 유지합니다.");
         }

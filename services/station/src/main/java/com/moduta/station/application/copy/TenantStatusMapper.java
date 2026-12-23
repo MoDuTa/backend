@@ -42,7 +42,16 @@ final class TenantStatusMapper {
         Current current = new Current(
                 status, flags(data), appliedNo, time(data.path("appliedAt")), present(endedAt) ? time(endedAt) : null);
         Reservation reservation = reservation(data.path("reservation"));
+        JsonNode closed = data.path("closedReservationNo");
         if (kind == Kind.CANCEL && reservation != null) {
+            throw new BusinessException(STN_TENANT_UNAVAILABLE);
+        }
+        // 예약 적용 시 남은 예정은 없다. 수락·준비 전환에서만 기존 종료 예정이 유지될 수 있다.
+        if (kind == Kind.APPLY
+                && reservation != null
+                && (present(closed)
+                        || !("ACTIVE".equals(status) || "READY".equals(status))
+                        || !"ENDED".equals(reservation.status()))) {
             throw new BusinessException(STN_TENANT_UNAVAILABLE);
         }
         // API-TNT-29만 원본 조회 시각에 이미 도달한 종료 예약을 등록 판정에 반영한다.
@@ -63,7 +72,6 @@ final class TenantStatusMapper {
             throw new BusinessException(STN_TENANT_UNAVAILABLE);
         }
         Long previous = kind == Kind.APPLY ? sequence(data.path("previousAppliedNo")) : null;
-        JsonNode closed = data.path("closedReservationNo");
         return new Change(current, changeNo, reservation, kind, previous, present(closed) ? sequence(closed) : null);
     }
 

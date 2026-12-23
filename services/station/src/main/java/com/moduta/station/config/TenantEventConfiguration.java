@@ -7,6 +7,7 @@ import com.moduta.common.core.deployment.DeploymentNames;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.TopicPartition;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.boot.kafka.autoconfigure.ConcurrentKafkaListenerContainerFactoryConfigurer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -20,9 +21,10 @@ import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 
-/** F-STN-12 지자체 상태·정보 변경 반영. 두 Tenant 통지의 원문과 예외 헤더를 관할별로 보관한다. */
+/** F-STN-12 공통 재시도 모듈이 없는 배포에서만 두 Tenant 통지의 원문과 예외 헤더를 보관한다. */
 @Configuration(proxyBeanMethods = false)
 @Profile("!test")
+@ConditionalOnMissingClass("com.moduta.common.event.topic.TopicAutoConfiguration")
 class TenantEventConfiguration {
     @Bean
     KafkaAdmin.NewTopics tenantFailureTopics(DeploymentNames names) {
@@ -30,7 +32,7 @@ class TenantEventConfiguration {
     }
 
     @Bean
-    ConcurrentKafkaListenerContainerFactory<Object, Object> tenantEventListenerFactory(
+    ConcurrentKafkaListenerContainerFactory<Object, Object> kafkaListenerContainerFactory(
             ConcurrentKafkaListenerContainerFactoryConfigurer configurer,
             ConsumerFactory<Object, Object> consumers,
             KafkaOperations<?, ?> producer,

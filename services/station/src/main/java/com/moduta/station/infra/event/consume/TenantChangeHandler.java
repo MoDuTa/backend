@@ -29,43 +29,39 @@ public class TenantChangeHandler {
     private final ApplyTenantName name;
     private final ReconcileTenantSnapshot reconcile;
 
-    @KafkaListener(
-            topics = STATUS_TOPIC,
-            groupId = "#{@deploymentNames.consumerGroup()}",
-            containerFactory = "tenantEventListenerFactory")
+    @KafkaListener(topics = STATUS_TOPIC, groupId = "#{@deploymentNames.consumerGroup()}")
     public void onStatus(String message) {
-        JsonNode payload = localPayload(message, "EV-TNT-02");
-        if (payload == null) return;
+        JsonNode event = localEvent(message, "EV-TNT-02");
+        if (event == null) return;
         try {
-            if (!status.execute(payload, false).needsReconciliation()) {
+            JsonNode payload = payload(event, "EV-TNT-02");
+            if (!status.execute(payload).needsReconciliation()) {
                 return;
             }
-        } catch (BusinessException e) {
+        } catch (BusinessException | MessageConversionException e) {
             // 사본을 복구했더라도 잘못된 통지 자체는 실패 토픽에 보존한다.
             status.requireReconciliation();
             reconcile.execute(false);
+            if (e instanceof MessageConversionException malformed) throw malformed;
             throw new MessageConversionException("EV-TNT-02 지자체 상태 통지 필수값 누락 또는 모순", e);
         }
         // 적용 확정·등록 차단을 먼저 커밋한다. 원본을 기다리는 동안 등록을 다시 허용하지 않는다.
         reconcile.execute(false);
     }
 
-    @KafkaListener(
-            topics = NAME_TOPIC,
-            groupId = "#{@deploymentNames.consumerGroup()}",
-            containerFactory = "tenantEventListenerFactory")
+    @KafkaListener(topics = NAME_TOPIC, groupId = "#{@deploymentNames.consumerGroup()}")
     public void onName(String message) {
-        JsonNode payload = localPayload(message, "EV-TNT-03");
-        if (payload == null) return;
+        JsonNode event = localEvent(message, "EV-TNT-03");
+        if (event == null) return;
         try {
-            name.execute(payload, false);
+            name.execute(payload(event, "EV-TNT-03"), false);
         } catch (BusinessException e) {
             throw new MessageConversionException("EV-TNT-03 지자체 번호·이름 또는 정보 변경 번호 오류", e);
         }
     }
 
     /** 다른 지자체의 정상적인 봉투만 건너뛴다. 형식 오류는 재시도 없이 실패 토픽으로 보낸다. */
-    private @Nullable JsonNode localPayload(String message, String expectedType) {
+    private @Nullable JsonNode localEvent(String message, String expectedType) {
         JsonNode event;
         try {
             event = json.readTree(message);
@@ -77,7 +73,11 @@ public class TenantChangeHandler {
             throw new MessageConversionException(expectedType + " 봉투의 지자체 번호 오류");
         }
         String tenantId = names.tenantId().orElseThrow().value();
-        if (!tenantId.equals(region.asString())) return null;
+        return tenantId.equals(region.asString()) ? event : null;
+    }
+
+    private static JsonNode payload(JsonNode event, String expectedType) {
+        String tenantId = event.path("tenantId").asString();
         JsonNode version = event.path("schemaVersion");
         if (!version.isIntegralNumber() || !version.canConvertToInt() || version.asInt() != 1) {
             throw new MessageConversionException(expectedType + " 지원하지 않는 schemaVersion");
