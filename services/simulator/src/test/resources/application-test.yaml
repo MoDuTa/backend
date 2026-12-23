@@ -1,0 +1,6 @@
+# 시험에서만 쓰는 고정값이다.
+moduta:
+  simulator:
+    encryption:
+      keys:
+        v1: bW9kdXRhLXRlc3QtLXNpbXVsYXRvci1vbmx5LWtleSE=

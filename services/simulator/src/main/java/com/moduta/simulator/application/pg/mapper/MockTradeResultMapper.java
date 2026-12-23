@@ -4,6 +4,8 @@ import com.moduta.simulator.application.pg.dto.ApprovePaymentResult;
 import com.moduta.simulator.application.pg.dto.CancelPaymentResult;
 import com.moduta.simulator.application.pg.dto.GetMockCancelResult;
 import com.moduta.simulator.application.pg.dto.GetMockPaymentResult;
+import com.moduta.simulator.application.pg.dto.MockCancelRecordResult;
+import com.moduta.simulator.application.pg.dto.MockPaymentRecordResult;
 import com.moduta.simulator.domain.pg.CancelDeclineReason;
 import com.moduta.simulator.domain.pg.MockCancel;
 import com.moduta.simulator.domain.pg.MockPayment;
@@ -12,7 +14,7 @@ import org.mapstruct.Mapper;
 import org.mapstruct.NullValueCheckStrategy;
 import org.mapstruct.NullValueMappingStrategy;
 
-/** F-SIM-12·13 모의 거래 기록을 응답 값으로 바꾼다. */
+/** F-SIM-05·12·13 모의 거래 기록을 응답 값으로 바꾼다. */
 @Mapper(
         nullValueMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT,
         nullValueCheckStrategy = NullValueCheckStrategy.ALWAYS)
@@ -37,4 +39,8 @@ public interface MockTradeResultMapper {
     GetMockPaymentResult toLookup(MockPayment payment);
 
     GetMockCancelResult toLookup(MockCancel cancel);
+
+    MockPaymentRecordResult toRecord(MockPayment payment);
+
+    MockCancelRecordResult toRecord(MockCancel cancel);
 }
