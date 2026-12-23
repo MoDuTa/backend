@@ -8,7 +8,7 @@
 BEGIN;
 
 -- 모두타   /   Bike · 자전거   /   r001_bike
--- 기준  Bike_ERD.md · 기능명세 8adbeae 기반 검토본 · 공통 API·DB 규격 5·7·10장
+-- 기준  Bike_ERD.md · Bike_기능명세서.md · 공통 API·DB 규격 5·7·10장
 -- 업무 17개, 공통 3개. 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 지역 001의 초기 설치 예시. 같은 이름의 테이블이 이미 있으면 실패한다.
 CREATE SCHEMA IF NOT EXISTS r001_bike;
