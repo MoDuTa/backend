@@ -108,7 +108,7 @@ class InternalAdminAreaControllerIntegrationTest {
         mvc.perform(get(URL).with(TrustedRequests.fromGateway().tenant(SEOUL))).andExpect(status().isForbidden());
         mvc.perform(get(URL).with(fromService(FIELD_OPS, DAEJEON)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("STN_REGION_MISMATCH"));
+                .andExpect(jsonPath("$.code").value("STN_FORBIDDEN"));
         mvc.perform(get(URL).with(fromService(FIELD_OPS, DAEJEON).tenant(SEOUL)))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get(URL)).andExpect(status().isUnauthorized());

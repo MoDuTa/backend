@@ -4,7 +4,9 @@ import static com.moduta.common.core.service.ServiceModule.FIELD_OPS;
 import static com.moduta.common.core.service.ServiceModule.PREDICTION;
 import static com.moduta.common.core.service.ServiceModule.RENTAL_REGIONAL;
 import static com.moduta.common.core.service.ServiceModule.SIMULATOR;
+import static com.moduta.station.domain.StationErrorCode.STN_INVALID_INPUT;
 
+import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.response.PageResponse;
 import com.moduta.common.web.auth.AllowedCallers;
 import com.moduta.station.api.internal.dto.ListStationSnapshotsRequest;
@@ -16,8 +18,8 @@ import com.moduta.station.application.station.ListStationSnapshots;
 import com.moduta.station.application.station.ListStationVersions;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -52,8 +54,10 @@ public class InternalStationSnapshotController {
 
     /** API-STN-17 고정 비콘의 현재 설치 지점 조회. */
     @AllowedCallers(RENTAL_REGIONAL)
-    @GetMapping("/beacons/{beaconId}/stations")
-    public PageResponse<StationSnapshotResponse> find(@PathVariable String beaconId) {
-        return PageResponse.of(mapper.toSnapshots(findBeaconStation.execute(beaconId)), null, 1);
+    @GetMapping("/beacons/stations")
+    public PageResponse<StationSnapshotResponse> find(@RequestParam MultiValueMap<String, String> params) {
+        var ids = params.get("beaconId");
+        if (ids == null || ids.size() != 1) throw new BusinessException(STN_INVALID_INPUT);
+        return PageResponse.of(mapper.toSnapshots(findBeaconStation.execute(ids.getFirst())), null, 1);
     }
 }

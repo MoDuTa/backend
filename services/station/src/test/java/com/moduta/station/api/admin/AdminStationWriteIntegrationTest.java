@@ -1,5 +1,6 @@
 package com.moduta.station.api.admin;
 
+import static com.moduta.common.core.testing.TestNumbers.DAEJEON;
 import static com.moduta.common.core.testing.TestNumbers.SEOUL;
 import static com.moduta.common.core.user.UserRole.TENANT_GENERAL;
 import static com.moduta.common.core.user.UserRole.TENANT_MASTER;
@@ -122,6 +123,21 @@ class AdminStationWriteIntegrationTest {
                 INSERT INTO admin_area (district_code, admin_dong_code, district_name, admin_dong_name, is_active)
                 VALUES ('11110', '1111051500', '종로구', '청운효자동', true)
                 """).update();
+    }
+
+    @Test
+    @DisplayName("F-STN-03 E2 API-STN-07 대상 지역이 배포 지역과 다르면 기존 STN_FORBIDDEN으로 거절한다")
+    void rejectsRegistrationSentToWrongRegion() throws Exception {
+        mvc.perform(post(BASE)
+                        .with(TrustedRequests.fromGateway().tenant(DAEJEON).user(TENANT_MASTER, ADMIN))
+                        .header("Idempotency-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(REGISTRATION))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("STN_FORBIDDEN"));
+        verifyNoInteractions(tenant);
+        assertThat(jdbc.sql("SELECT count(*) FROM station").query(Integer.class).single())
+                .isZero();
     }
 
     @Test

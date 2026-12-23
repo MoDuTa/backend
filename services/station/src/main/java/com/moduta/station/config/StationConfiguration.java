@@ -36,7 +36,7 @@ public class StationConfiguration {
                 Map.of(
                         CommonError.INVALID_REQUEST, STN_INVALID_INPUT,
                         CommonError.INVALID_CURSOR, STN_INVALID_INPUT,
-                        CommonError.TENANT_MISMATCH, STN_REGION_MISMATCH,
+                        CommonError.TENANT_MISMATCH, STN_FORBIDDEN,
                         CommonError.CALLER_NOT_ALLOWED, STN_FORBIDDEN,
                         CommonError.KEY_CONFLICT, STN_KEY_CONFLICT));
     }

@@ -46,7 +46,7 @@ import tools.jackson.databind.json.JsonMapper;
 class InternalStationSnapshotIntegrationTest {
     private static final String VERSIONS = "/internal/station/station-versions";
     private static final String SNAPSHOTS = "/internal/station/snapshot-queries";
-    private static final String BEACON = "/internal/station/beacons/{id}/stations";
+    private static final String BEACON = "/internal/station/beacons/stations";
     private static final String PREFIX = "001-0193d4e7-1da0-7fa4-a501-";
     private static final String OTHER = "002-0193d4e7-1da0-7fa4-a501-000000000001";
     private static final String INSTALLED = "001-B017";
@@ -174,11 +174,41 @@ class InternalStationSnapshotIntegrationTest {
     void installedBeaconReturnsSameSnapshot() throws Exception {
         stations(1);
         historyAndBeacons();
-        JsonNode byBeacon = body(mvc.perform(get(BEACON, INSTALLED).with(rental())));
+        JsonNode byBeacon =
+                body(mvc.perform(get(BEACON).queryParam("beaconId", INSTALLED).with(rental())));
         assertThat(byBeacon.path("page").path("size").asInt()).isOne();
         assertThat(byBeacon.path("page").path("nextCursor").isNull()).isTrue();
         assertThat(byBeacon.path("data")).isEqualTo(body(query(List.of(id(1)))).path("data"));
         assertThat(byBeacon.path("data").size()).isOne();
+    }
+
+    @Test
+    @DisplayName("F-STN-11 API-STN-17 쿼리에 인코딩된 슬래시와 더하기·쉼표가 있는 비콘 번호로 설치 지점을 찾는다")
+    void looksUpBeaconWithReservedQueryCharacters() throws Exception {
+        stations(1);
+        historyAndBeacons();
+        String beacon = "001-B/017+,QR";
+        jdbc.sql("INSERT INTO beacon(beacon_id, station_id, installed_at) VALUES (:beacon, :station, now())")
+                .param("beacon", beacon)
+                .param("station", id(1))
+                .update();
+        JsonNode found = body(mvc.perform(get(java.net.URI.create(BEACON + "?beaconId=001-B%2F017%2B%2CQR"))
+                .with(rental())));
+        assertThat(found.path("data").size()).isOne();
+        assertThat(found.path("data").get(0).path("stationId").asString()).isEqualTo(id(1));
+        assertThat(found.path("data").get(0).path("beaconIds").values())
+                .anyMatch(value -> beacon.equals(value.asString()));
+    }
+
+    @Test
+    @DisplayName("F-STN-11 API-STN-17 비콘 번호 누락이나 여러 번호를 보낸 요청을 거절한다")
+    void rejectsMissingOrRepeatedBeaconNumber() throws Exception {
+        mvc.perform(get(BEACON).with(rental()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("STN_INVALID_INPUT"));
+        mvc.perform(get(BEACON).queryParam("beaconId", INSTALLED, "001-B016").with(rental()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("STN_INVALID_INPUT"));
     }
 
     @Test
@@ -187,7 +217,7 @@ class InternalStationSnapshotIntegrationTest {
         stations(1);
         historyAndBeacons();
         for (String beacon : List.of("002-B017", "001-B01", "001-B000", "001-B018")) {
-            mvc.perform(get(BEACON, beacon).with(rental()))
+            mvc.perform(get(BEACON).queryParam("beaconId", beacon).with(rental()))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data").isEmpty());
         }
@@ -205,7 +235,7 @@ class InternalStationSnapshotIntegrationTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("STN_SNAPSHOT_UNAVAILABLE"))
                 .andExpect(jsonPath("$.data").doesNotExist());
-        mvc.perform(get(BEACON, INSTALLED).with(rental()))
+        mvc.perform(get(BEACON).queryParam("beaconId", INSTALLED).with(rental()))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("STN_SNAPSHOT_UNAVAILABLE"));
     }
@@ -252,7 +282,7 @@ class InternalStationSnapshotIntegrationTest {
     @ValueSource(strings = {"B017", "001-", "000-B017", "001-B 017", "001-1234567890123456789012345678901234567"})
     @DisplayName("F-STN-11 API-STN-17 지역·공백·장치 번호 길이를 확인한다")
     void invalidBeacon(String beacon) throws Exception {
-        mvc.perform(get(BEACON, beacon).with(rental()))
+        mvc.perform(get(BEACON).queryParam("beaconId", beacon).with(rental()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("STN_INVALID_INPUT"));
     }
@@ -273,7 +303,7 @@ class InternalStationSnapshotIntegrationTest {
                         .content(json.writeValueAsBytes(Map.of("stationIds", List.of(id(1))))))
                 .andExpect(status().isOk());
         if (module != RENTAL_REGIONAL) {
-            mvc.perform(get(BEACON, INSTALLED).with(caller))
+            mvc.perform(get(BEACON).queryParam("beaconId", INSTALLED).with(caller))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code").value("STN_FORBIDDEN"));
         }
@@ -287,7 +317,7 @@ class InternalStationSnapshotIntegrationTest {
                 .andExpect(jsonPath("$.code").value("STN_INTERNAL_AUTH_REQUIRED"));
         mvc.perform(get(VERSIONS).with(fromService(RENTAL_REGIONAL, DAEJEON)))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("STN_REGION_MISMATCH"));
+                .andExpect(jsonPath("$.code").value("STN_FORBIDDEN"));
         for (var forbidden : List.of(
                 fromService(RENTAL_CENTRAL).tenant(SEOUL),
                 fromService(BIKE, SEOUL),
@@ -300,7 +330,8 @@ class InternalStationSnapshotIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{}"))
                     .andExpect(status().isForbidden());
-            mvc.perform(get(BEACON, INSTALLED).with(forbidden)).andExpect(status().isForbidden());
+            mvc.perform(get(BEACON).queryParam("beaconId", INSTALLED).with(forbidden))
+                    .andExpect(status().isForbidden());
         }
     }
 
