@@ -15,3 +15,5 @@ moduta:
     - tenant-name-conflict
   idempotency:
     enabled: true
+  outbox:
+    enabled: true

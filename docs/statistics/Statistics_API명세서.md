@@ -493,7 +493,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 
 ## 5. 받는 이벤트
 
-컨슈머 그룹은 `statistics-central`이다. EV-RNT-03과 EV-FOP-01·04는 지역 서비스의 토픽이라 모든 지자체의 토픽을 구독한다. payload는 보내는 서비스의 명세서가 정의한다. tenant의 토픽과 필드 이름은 [Tenant API 명세서](../tenant/Tenant_API명세서.md) 4장의 것이다. `processed_event`를 쓰지 않고 업무 번호와 번호 비교로 중복과 순서를 가린다(ERD 5장).
+컨슈머 그룹은 `statistics-central`이다. EV-RNT-03과 EV-FOP-01·04는 지역 서비스의 토픽이라 모든 지자체의 토픽을 구독한다. 받을 지자체는 배포 설정의 목록으로 정한다([디렉터리 설계](../백엔드_디렉터리_설계.md) 4.12, 12/22). payload는 보내는 서비스의 명세서가 정의한다. tenant의 토픽과 필드 이름은 [Tenant API 명세서](../tenant/Tenant_API명세서.md) 4장의 것이다. `processed_event`를 쓰지 않고 업무 번호와 번호 비교로 중복과 순서를 가린다(ERD 5장).
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
@@ -539,5 +539,4 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| 지역 토픽(`{tenantId}.rental.ride-ended`, `{tenantId}.field-ops.relocation-completed`, `{tenantId}.field-ops.relocation-baseline-changed`)을 중앙 statistics가 구독하는 방법. 지자체를 추가할 때 구독 대상을 늘리는 절차(패턴 구독 또는 배포 설정) | EV-RNT-03, EV-FOP-01·04 | 인프라팀, 규성 | 구현 전 |
 | 증감률 소수 첫째 자리, 기대 건수·FTE 소수 둘째 자리, 인건비 원 미만 버림, 안내·사유 코드 이름, 프리셋 기간의 시작일 계산 | API-STT-01·02 | 프론트 | 화면 설계 때 |

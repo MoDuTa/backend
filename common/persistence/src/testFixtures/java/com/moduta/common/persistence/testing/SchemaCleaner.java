@@ -41,6 +41,8 @@ public final class SchemaCleaner extends AbstractTestExecutionListener {
                 jdbc.sql("TRUNCATE " + String.join(", ", tables) + " RESTART IDENTITY CASCADE")
                         .update();
             }
+            // ShedLock은 한 번 만든 행이 있다고 기억하므로 지우지 않고 잠금만 푼다
+            jdbc.sql("UPDATE shedlock SET lock_until = locked_at").update();
             if (testContext.getAttribute(SEEDS) instanceof Map<?, ?> seeds) {
                 seeds.forEach((table, rows) -> jdbc.sql(
                                 "INSERT INTO %1$s SELECT * FROM json_populate_recordset(NULL::%1$s, ?::json)"
@@ -66,13 +68,10 @@ public final class SchemaCleaner extends AbstractTestExecutionListener {
     private static Map<String, String> readSeeds(JdbcClient jdbc) {
         Map<String, String> seeds = new TreeMap<>();
         for (String table : tables(jdbc)) {
-            // 잠금 행은 되돌리면 다음 시험의 주기 작업을 막을 수 있다
-            if (!table.equals("shedlock")) {
-                jdbc.sql("SELECT json_agg(t)::text FROM " + table + " t HAVING count(*) > 0")
-                        .query(String.class)
-                        .optional()
-                        .ifPresent(rows -> seeds.put(table, rows));
-            }
+            jdbc.sql("SELECT json_agg(t)::text FROM " + table + " t HAVING count(*) > 0")
+                    .query(String.class)
+                    .optional()
+                    .ifPresent(rows -> seeds.put(table, rows));
         }
         return seeds;
     }
@@ -80,7 +79,8 @@ public final class SchemaCleaner extends AbstractTestExecutionListener {
     private static List<String> tables(JdbcClient jdbc) {
         return jdbc.sql("""
                         SELECT quote_ident(tablename) FROM pg_tables
-                        WHERE schemaname = current_schema() AND tablename <> 'flyway_schema_history'
+                        WHERE schemaname = current_schema()
+                          AND tablename NOT IN ('flyway_schema_history', 'shedlock')
                         """).query(String.class).list();
     }
 }
