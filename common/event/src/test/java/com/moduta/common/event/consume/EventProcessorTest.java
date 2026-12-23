@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.awaitility.Awaitility.await;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.error.FixedErrorCode;
@@ -17,6 +18,7 @@ import com.moduta.common.persistence.cleanup.ExpiredRows;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -165,6 +167,36 @@ class EventProcessorTest {
                 CompletableFuture.runAsync(otherPod).join();
             }
         });
+    }
+
+    @Test
+    @DisplayName("설계 4.11 다른 pod의 거절 기록이 끝나기를 기다리던 pod는 업무를 판정하지 않고 끝낸다")
+    void skipsWhenRejectionIsRecordedFirst() {
+        EventEnvelope event = probed("001");
+        AtomicReference<CompletableFuture<Void>> waiting = new AtomicReference<>();
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            // 다른 pod가 거절을 되돌린 뒤 처리 기록만 남기는 트랜잭션
+            jdbc.sql("INSERT INTO processed_event (event_id, event_type, processed_at) VALUES (?, ?, now())")
+                    .param(event.eventId())
+                    .param(event.eventType())
+                    .update();
+            waiting.set(CompletableFuture.runAsync(() -> handler.handle(event)));
+            await().atMost(Duration.ofSeconds(10)).until(() -> waitingForRecord() == 1);
+        });
+        assertThat(waiting.get()).succeedsWithin(Duration.ofSeconds(10));
+
+        assertThat(handler.received).isEmpty();
+        assertThat(count("probe")).isZero();
+        assertThat(count("processed_event")).isEqualTo(1);
+    }
+
+    /** 같은 이벤트의 처리 기록이 끝나기를 기다리는 접속 수 */
+    private int waitingForRecord() {
+        return jdbc.sql("""
+                        SELECT count(*) FROM pg_stat_activity
+                        WHERE usename = current_user AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO processed_event%'
+                        """).query(Integer.class).single();
     }
 
     record Fee(int amount) {}

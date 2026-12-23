@@ -1,6 +1,7 @@
 package com.moduta.common.event.outbox;
 
 import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
+import com.moduta.common.event.ToolArguments;
 import com.moduta.common.persistence.PersistenceAutoConfiguration;
 import java.time.Clock;
 import java.util.List;
@@ -79,12 +80,10 @@ public class OutboxResendApplication {
 
     /** 다시 보낼 이벤트 번호. {@code --all-failed}면 비어 있다. */
     private static List<UUID> eventIds(ApplicationArguments arguments) {
-        List<String> all = arguments.getOptionValues("all-failed");
+        ToolArguments.check(arguments, "--all-failed|--event-id=.+");
         List<String> ids = arguments.getOptionValues("event-id");
-        boolean isAll = all != null && all.isEmpty() && ids == null;
-        boolean isSelected = all == null && ids != null && !ids.isEmpty();
-        if (isAll == isSelected || !arguments.getNonOptionArgs().isEmpty()) {
-            throw new IllegalArgumentException("값 없는 --all-failed나 --event-id=이벤트 번호 가운데 하나만 적어야 합니다");
+        if (arguments.containsOption("all-failed") == (ids != null)) {
+            throw new IllegalArgumentException("--all-failed와 --event-id=이벤트 번호 가운데 하나만 적어야 합니다");
         }
         return ids == null
                 ? List.of()

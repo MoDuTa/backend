@@ -291,7 +291,12 @@ class OutboxTest {
                 List.of("--event-id"),
                 List.of("--event-id="),
                 List.of(selected, "--event-id=번호 아님"),
-                List.of(selected, "남는 인자"))) {
+                List.of(selected, "남는 인자"),
+                List.of(selected, "--event-id"),
+                List.of("--event-id", selected),
+                List.of(selected, "--dry-run"),
+                List.of("--all-failed", "--dry-run"),
+                List.of("--all-failed", "--event-ids=" + failed))) {
             assertThatIllegalArgumentException()
                     .as(options.toString())
                     .isThrownBy(() -> resend(options.toArray(String[]::new)));

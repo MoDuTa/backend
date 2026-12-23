@@ -2,6 +2,7 @@ package com.moduta.common.event.replay;
 
 import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
 import com.moduta.common.core.deployment.DeploymentNames;
+import com.moduta.common.event.ToolArguments;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -52,8 +53,9 @@ public class DeadLetterReplayApplication {
     ApplicationRunner replayDeadLetters(
             ConsumerFactory<String, String> consumers, KafkaTemplate<String, String> kafka, DeploymentNames names) {
         return arguments -> {
+            ToolArguments.check(arguments, "--topic=.+");
             List<String> topics = arguments.getOptionValues("topic");
-            if (topics == null || topics.isEmpty()) {
+            if (topics == null) {
                 throw new IllegalArgumentException("--topic=원래 토픽의 전체 이름이 필요합니다");
             }
             DeadLetterReplayer replayer = new DeadLetterReplayer(consumers, kafka, names.consumerGroup());
