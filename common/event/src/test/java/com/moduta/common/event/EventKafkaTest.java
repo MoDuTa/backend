@@ -215,6 +215,19 @@ class EventKafkaTest {
     }
 
     @Test
+    @DisplayName("규격 4.2 판이 소수인 봉투는 버림해 읽지 않고 재시도 없이 바로 실패 토픽으로 보낸다")
+    void sendsFractionalVersionStraightToDeadLetters() {
+        long before = deadLetters();
+
+        kafka.send(TOPIC, "k", """
+                {"eventId":"0193d4e7-1da0-7fa4-a501-f4c7b1632004","eventType":"EV-PRB-01","schemaVersion":1.9,
+                 "occurredAt":"2026-12-16T14:00:00+09:00","tenantId":"001","payload":{"name":"소수 판","amount":1}}""");
+
+        await().atMost(Duration.ofSeconds(20)).until(() -> deadLetters() == before + 1);
+        assertThat(handler.received).isEmpty();
+    }
+
+    @Test
     @DisplayName("규격 4.3 Kafka에서 같은 이벤트를 두 번 받아도 한 번만 처리한다")
     void processesDuplicateDeliveryOnce() {
         String duplicate = """

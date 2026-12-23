@@ -14,6 +14,8 @@ import org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.LoggingProducerListener;
+import org.springframework.kafka.support.ProducerListener;
 
 /**
  * 실패 토픽의 이벤트를 원래 토픽으로 다시 보내고 끝나는 실행 모드. 원인을 고친 뒤 서비스와 같은 이미지로 한 번 돌린다(디렉터리 설계 4.12).
@@ -36,6 +38,14 @@ public class DeadLetterReplayApplication {
                 .web(WebApplicationType.NONE)
                 .run(args)
                 .close();
+    }
+
+    /** 이벤트 내용에는 개인정보가 있을 수 있어 보내기 실패 로그에 넣지 않는다. */
+    @Bean
+    ProducerListener<Object, Object> failedSendListener() {
+        LoggingProducerListener<Object, Object> listener = new LoggingProducerListener<>();
+        listener.setIncludeContents(false);
+        return listener;
     }
 
     @Bean

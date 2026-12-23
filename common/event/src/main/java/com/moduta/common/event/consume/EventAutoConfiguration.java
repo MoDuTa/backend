@@ -69,10 +69,11 @@ public class EventAutoConfiguration {
                 limit -> store.deleteProcessedBefore(clock.instant().minus(properties.retention()), limit));
     }
 
-    /** 위도·경도와 비율 같은 소수를 받은 그대로 읽는다. 이벤트에는 필드가 더해질 수 있어, 서비스 설정과 무관하게 모르는 필드를 무시한다(공통 API·DB 규격 4.3). */
+    /** 위도·경도와 비율 같은 소수를 받은 그대로 읽는다. 정수 자리에 소수가 오면 버림하지 않고 형식 오류로 본다. 이벤트에는 필드가 더해질 수 있어, 서비스 설정과 무관하게 모르는 필드를 무시한다(공통 API·DB 규격 4.3). */
     private static JsonMapper exact(JsonMapper json) {
         return json.rebuild()
                 .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
                 .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .build();
     }

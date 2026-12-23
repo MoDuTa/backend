@@ -31,6 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>중복 기록과 업무 변경을 한 트랜잭션에 넣는다. 업무 안에서 다른 서비스를 부르지 않는다.
  *   <li>지역 서비스는 다른 지자체의 이벤트를 버린다.
  *   <li>업무 거절({@link BusinessException})은 처리한 것으로 끝낸다. 5xx 거절과 그 밖의 예외는 다시 던져 재시도 토픽으로 보낸다.
+ *   <li>거절을 기록하기 전에 같은 이벤트가 다시 오면 업무 판정을 다시 한다. 그래도 업무 변경은 많아야 한 번 반영된다.
  * </ul>
  */
 public class EventProcessor {
@@ -112,8 +113,14 @@ public class EventProcessor {
             if (e.getErrorCode().getStatus() >= 500) {
                 throw e;
             }
-            transaction.executeWithoutResult(status -> record(event));
-            log.info("이벤트를 업무 거절로 끝냈습니다: {}", e.getErrorCode().name());
+            // 되돌린 뒤 기록하기 전에 다른 pod가 같은 이벤트를 처리했을 수 있다. 여기서 바꾼 것은 모두 되돌렸으므로 업무는 한 번만 반영된다
+            if (Boolean.TRUE.equals(transaction.execute(status -> record(event)))) {
+                log.info("이벤트를 업무 거절로 끝냈습니다: {}", e.getErrorCode().name());
+            } else {
+                log.info(
+                        "이 pod에서는 업무 거절했지만 다른 pod가 먼저 처리한 이벤트입니다: {}",
+                        e.getErrorCode().name());
+            }
         }
     }
 

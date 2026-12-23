@@ -269,6 +269,32 @@ class OutboxTest {
         assertThatIllegalArgumentException().isThrownBy(() -> resend("--all-failed", "--event-id=" + failed));
     }
 
+    @Test
+    @DisplayName("설계 4.12 재전송 도구는 인자를 잘못 적으면 아무것도 바꾸지 않는다")
+    void refusesWrongResendOptions() {
+        UUID failed = inTransaction(() -> add("k1"));
+        jdbc.sql("UPDATE outbox_event SET status = 'FAILED', next_attempt_at = NULL")
+                .update();
+        String selected = "--event-id=" + failed;
+
+        for (List<String> options : List.of(
+                List.of("--all-failed=false"),
+                List.of("--all-failed=true"),
+                List.of("--all-failed="),
+                List.of("--all-failed", "false"),
+                List.of("--all-failed", "--event-id"),
+                List.of("--all-failed", selected),
+                List.of("--event-id"),
+                List.of("--event-id="),
+                List.of(selected, "--event-id=번호 아님"),
+                List.of(selected, "남는 인자"))) {
+            assertThatIllegalArgumentException()
+                    .as(options.toString())
+                    .isThrownBy(() -> resend(options.toArray(String[]::new)));
+        }
+        assertThat(statuses()).containsExactly("FAILED");
+    }
+
     private List<String> statuses() {
         return OutboxEvents.all(jdbc).stream().map(OutboxEvents.Saved::status).toList();
     }

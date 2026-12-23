@@ -54,10 +54,8 @@ public class OutboxResendApplication {
     ApplicationRunner reopenEvents(JdbcClient jdbc, Clock clock) {
         OutboxStore store = new OutboxStore(jdbc);
         return arguments -> {
+            // 잘못 적은 인자로 전부 다시 보내지 않게, DB를 바꾸기 전에 모두 확인한다
             List<UUID> eventIds = eventIds(arguments);
-            if (arguments.containsOption("all-failed") != eventIds.isEmpty()) {
-                throw new IllegalArgumentException("--all-failed와 --event-id=이벤트 번호 가운데 하나가 필요합니다");
-            }
             if (eventIds.isEmpty()) {
                 log.info("보내지 못한 이벤트를 다시 보냅니다: {}건", store.reopenFailed(clock.instant()));
                 return;
@@ -72,10 +70,17 @@ public class OutboxResendApplication {
         };
     }
 
+    /** 다시 보낼 이벤트 번호. {@code --all-failed}면 비어 있다. */
     private static List<UUID> eventIds(ApplicationArguments arguments) {
-        List<String> values = arguments.getOptionValues("event-id");
-        return values == null
+        List<String> all = arguments.getOptionValues("all-failed");
+        List<String> ids = arguments.getOptionValues("event-id");
+        boolean isAll = all != null && all.isEmpty() && ids == null;
+        boolean isSelected = all == null && ids != null && !ids.isEmpty();
+        if (isAll == isSelected || !arguments.getNonOptionArgs().isEmpty()) {
+            throw new IllegalArgumentException("값 없는 --all-failed나 --event-id=이벤트 번호 가운데 하나만 적어야 합니다");
+        }
+        return ids == null
                 ? List.of()
-                : values.stream().map(UUID::fromString).toList();
+                : ids.stream().map(UUID::fromString).distinct().toList();
     }
 }

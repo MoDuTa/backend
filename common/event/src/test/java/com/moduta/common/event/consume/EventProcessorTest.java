@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.awaitility.Awaitility.await;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.error.FixedErrorCode;
 import com.moduta.common.core.log.LogContext;
 import com.moduta.common.event.EventEnvelope;
+import com.moduta.common.event.EventType;
 import com.moduta.common.event.probe.EventTestApplication;
 import com.moduta.common.event.probe.EventTestApplication.ProbeHandler;
 import com.moduta.common.event.testing.EventEnvelopes;
@@ -16,7 +18,12 @@ import com.moduta.common.persistence.cleanup.ExpiredRows;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -43,6 +50,9 @@ class EventProcessorTest {
 
     @Autowired
     ProbeHandler handler;
+
+    @Autowired
+    EventProcessor events;
 
     @Autowired
     ExpiredRows expiredRows;
@@ -121,6 +131,56 @@ class EventProcessorTest {
         assertThat(count("probe")).isZero();
         assertThat(count("processed_event")).isEqualTo(1);
         assertThat(handler.received).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("설계 4.11 한 pod가 거절하는 동안 다른 pod가 같은 이벤트를 받아 처리해도 업무는 한 번만 반영된다")
+    void appliesOnceWhenRejectedElsewhere() {
+        EventEnvelope event = probed("001");
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<CompletableFuture<Void>> otherPod = new AtomicReference<>();
+        handler.work = probe -> {
+            if (calls.incrementAndGet() == 1) {
+                otherPod.set(CompletableFuture.runAsync(() -> handler.handle(event)));
+                await().atMost(Duration.ofSeconds(10)).until(() -> waitingForLock() == 1);
+                throw new BusinessException(EventTestApplication.REJECTED);
+            }
+        };
+
+        handler.handle(event);
+        assertThat(otherPod.get()).succeedsWithin(Duration.ofSeconds(10));
+
+        // 거절한 쪽의 변경은 되돌려지고, 기다리던 쪽이 다시 판정한 것만 남는다
+        assertThat(calls).hasValue(2);
+        assertThat(count("probe")).isEqualTo(1);
+        assertThat(count("processed_event")).isEqualTo(1);
+
+        handler.handle(event);
+        assertThat(calls).hasValue(2);
+    }
+
+    /** 같은 이벤트의 기록이 끝나기를 기다리는 접속 수 */
+    private int waitingForLock() {
+        return jdbc.sql("""
+                        SELECT count(*) FROM pg_stat_activity
+                        WHERE usename = current_user AND wait_event_type = 'Lock' AND query LIKE '%INSERT INTO processed_event%'
+                        """).query(Integer.class).single();
+    }
+
+    record Fee(int amount) {}
+
+    @Test
+    @DisplayName("규격 1장 정수로 받는 금액에 소수가 오면 버림하지 않고 형식 오류로 본다")
+    void refusesFractionalInteger() {
+        EventType<Fee> feeConfirmed = new EventType<>("EV-PRB-01", 1, Fee.class);
+        List<Fee> fees = new ArrayList<>();
+
+        events.process(EventEnvelopes.of("EV-PRB-01", "001", "{\"amount\":1000}"), feeConfirmed, fees::add);
+        assertThatExceptionOfType(UnreadableEventException.class)
+                .isThrownBy(() -> events.process(
+                        EventEnvelopes.of("EV-PRB-01", "001", "{\"amount\":1000.9}"), feeConfirmed, fees::add));
+
+        assertThat(fees).containsExactly(new Fee(1000));
     }
 
     @Test
