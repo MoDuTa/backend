@@ -5,7 +5,10 @@ import com.moduta.station.domain.copy.TenantSnapshot.Reservation;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.OffsetDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
@@ -16,6 +19,23 @@ import tools.jackson.databind.json.JsonMapper;
 public class TenantSnapshotRepository {
     private final JdbcClient jdbc;
     private final JsonMapper json;
+
+    /** F-STN-01 공개 여부를 직접 결정하지 않고 뒤늦게 온 참고값을 거르는 데만 쓴다. */
+    public record StatusVersion(
+            @Nullable String currentStatus,
+            long appliedNo,
+            long latestChangeNo,
+            @Nullable OffsetDateTime scheduledAt,
+            boolean needsReconciliation) {}
+
+    public Optional<StatusVersion> statusVersion() {
+        return jdbc.sql("""
+                SELECT current_status, coalesce(applied_no, 0) AS applied_no,
+                       coalesce(latest_change_no, 0) AS latest_change_no, scheduled_at, needs_reconciliation
+                  FROM tenant_snapshot WHERE singleton_key = 1
+                   AND (current_status IS NOT NULL OR needs_reconciliation)
+                """).query(StatusVersion.class).optional();
+    }
 
     private void ensureRow() {
         jdbc.sql("INSERT INTO tenant_snapshot (singleton_key) VALUES (1) ON CONFLICT DO NOTHING")

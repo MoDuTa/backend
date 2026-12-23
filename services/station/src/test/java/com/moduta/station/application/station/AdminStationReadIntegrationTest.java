@@ -164,6 +164,29 @@ class AdminStationReadIntegrationTest {
         assertThat(get.execute(FIRST).getStationName()).isEqualTo("새 지점");
     }
 
+    @Test
+    @DisplayName("F-STN-02 현장 운영 지도에서 마지막 쪽까지 설치 대기·폐쇄를 포함하고 상세와 같은 좌표를 얻는다")
+    void readsMapCoordinatesAcrossPages() {
+        station(FIRST, "WAIT_INSTALL");
+        station(SECOND, "CLOSED");
+        jdbc.sql("UPDATE station SET latitude=37.571234, longitude=126.981234 WHERE station_id=:id")
+                .param("id", SECOND)
+                .update();
+        var first = api.toResponse(list.execute(api.toCommand(null, null, 1)));
+        assertThat(first.page().nextCursor()).isNotBlank();
+        var last = api.toResponse(list.execute(api.toCommand(null, first.page().nextCursor(), 1)));
+        assertThat(last.page().nextCursor()).isNull();
+        assertThat(first.data().getFirst().getStationId()).isEqualTo(FIRST);
+        assertThat(last.data().getFirst().getStationId()).isEqualTo(SECOND);
+        for (var station :
+                java.util.List.of(first.data().getFirst(), last.data().getFirst())) {
+            var detail = api.toResponse(get.execute(station.getStationId())).data();
+            assertThat(station.getLatitude()).isEqualByComparingTo(detail.getLatitude());
+            assertThat(station.getLongitude()).isEqualByComparingTo(detail.getLongitude());
+            assertThat(station.getStatus()).isEqualTo(detail.getStatus());
+        }
+    }
+
     private void station(String id, String status) {
         jdbc.sql("""
                 INSERT INTO station (station_id, station_name, address, latitude, longitude,

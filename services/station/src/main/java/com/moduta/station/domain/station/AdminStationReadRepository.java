@@ -25,7 +25,8 @@ public class AdminStationReadRepository {
     private final JdbcClient jdbc;
     private final JdbcTemplate template;
 
-    public record Summary(String stationId, String stationName, String status) {}
+    public record Summary(
+            String stationId, String stationName, String status, BigDecimal latitude, BigDecimal longitude) {}
 
     public record Detail(
             String stationId,
@@ -51,7 +52,7 @@ public class AdminStationReadRepository {
 
     public List<Summary> list(@Nullable String status, @Nullable String after, int limit) {
         return jdbc.sql("""
-                SELECT station_id, station_name, status
+                SELECT station_id, station_name, status, latitude, longitude
                   FROM station
                  WHERE station_id > :after
                    AND (CAST(:status AS varchar) IS NULL OR status = :status)

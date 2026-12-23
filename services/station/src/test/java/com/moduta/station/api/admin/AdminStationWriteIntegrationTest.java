@@ -1,5 +1,6 @@
 package com.moduta.station.api.admin;
 
+import static com.moduta.common.core.testing.TestNumbers.DAEJEON;
 import static com.moduta.common.core.testing.TestNumbers.SEOUL;
 import static com.moduta.common.core.user.UserRole.TENANT_GENERAL;
 import static com.moduta.common.core.user.UserRole.TENANT_MASTER;
@@ -125,6 +126,21 @@ class AdminStationWriteIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-STN-03 E2 API-STN-07 대상 지역이 배포 지역과 다르면 기존 STN_FORBIDDEN으로 거절한다")
+    void rejectsRegistrationSentToWrongRegion() throws Exception {
+        mvc.perform(post(BASE)
+                        .with(TrustedRequests.fromGateway().tenant(DAEJEON).user(TENANT_MASTER, ADMIN))
+                        .header("Idempotency-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(REGISTRATION))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("STN_FORBIDDEN"));
+        verifyNoInteractions(tenant);
+        assertThat(jdbc.sql("SELECT count(*) FROM station").query(Integer.class).single())
+                .isZero();
+    }
+
+    @Test
     @DisplayName("F-STN-02·03 신규 지점은 목록과 상세 모두 설치 대기·초기 0대로 조회한다")
     void readsNewStationFromBothEndpoints() throws Exception {
         when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
@@ -132,6 +148,10 @@ class AdminStationWriteIntegrationTest {
         mvc.perform(get(BASE).param("status", "WAIT_INSTALL").with(admin(TENANT_GENERAL)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].stationId").value(id))
+                .andExpect(jsonPath("$.data[0].latitude").isNumber())
+                .andExpect(jsonPath("$.data[0].latitude").value(37.5665))
+                .andExpect(jsonPath("$.data[0].longitude").isNumber())
+                .andExpect(jsonPath("$.data[0].longitude").value(126.978))
                 .andExpect(jsonPath("$.data[0].inventory.status").value("INITIAL"))
                 .andExpect(jsonPath("$.data[0].inventory.availableCount").value(0))
                 .andExpect(jsonPath("$.page.size").value(20));

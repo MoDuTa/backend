@@ -1,5 +1,6 @@
 package com.moduta.station.api.admin.dto;
 
+import java.math.BigDecimal;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -12,6 +13,8 @@ import lombok.Getter;
 public class ListAdminStationsResponse {
     private final String stationId;
     private final String stationName;
+    private final BigDecimal latitude;
+    private final BigDecimal longitude;
     private final String status;
     private final StationInventoryResponse inventory;
 }

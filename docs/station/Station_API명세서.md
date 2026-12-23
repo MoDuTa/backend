@@ -33,7 +33,7 @@
 | [API-STN-14](#api-stn-14) | GET | `/internal/station/readiness-checks` | tenant | F-STN-07 Tenant 활성화·재개 점검 응답<br>운영 준비 수량 확인 | 없음 |
 | [API-STN-15](#api-stn-15) | GET | `/internal/station/station-versions` | rental·field-ops·prediction·simulator | F-STN-11 사본 대조용 조회<br>대여소 번호와 버전 목록 | 없음 |
 | [API-STN-16](#api-stn-16) | POST | `/internal/station/snapshot-queries` | rental·field-ops·prediction·simulator | F-STN-11 사본 대조용 조회<br>대여소 사본 상세 일괄 조회 | 없음 · 조회 전용 |
-| [API-STN-17](#api-stn-17) | GET | `/internal/station/beacons/{beaconId}/stations` | rental | F-STN-11 사본 대조용 조회<br>고정 비콘의 현재 설치 지점 조회 | 없음 |
+| [API-STN-17](#api-stn-17) | GET | `/internal/station/beacons/stations` | rental | F-STN-11 사본 대조용 조회<br>고정 비콘의 현재 설치 지점 조회 | 없음 |
 | [API-STN-18](#api-stn-18) | GET | `/internal/station/admin-areas` | field-ops | F-STN-11 사본 대조용 조회<br>관할 행정구역 기준표 조회 | 없음 |
 
 ### 1.1 HTTP 요청이 없는 처리와 일정
@@ -410,7 +410,8 @@ X-Tenant-ID: 001
 
 - GET `/admin/station/stations` · F-STN-02 관리자 대여소 조회와 정보·운영 상태 변경 · D-STN-01·06·09·16
 - 지자체 MASTER·GENERAL · 자기 지역에서 설치 대기·폐쇄까지 번호순으로 조회한다. 지도 묶음 규칙은 적용하지 않는다. 다음 예시는 첫 두 지점 중 한 곳의 재고만 지연되고 다음 페이지가 있는 경우다.
-- [Field Ops 관리자 화면](../field-ops/FieldOps_API명세서.md)(API-FOP-07~09)은 화면에 보이는 작업 중 `stationId`가 있는 지점만 같은 지역에서 한 번씩 확인한다. 현재 목록에서 이름을 찾고, 이 페이지에 없거나 좌표가 필요하면 해당 지점의 [API-STN-05](#api-stn-05) 상세에서 이름과 좌표를 함께 받는다. 전체 목록을 끝까지 읽지 않는다. 지점 번호가 없거나 분실 전 마지막 대여소뿐인 경우 대여소 좌표를 현재 자전거 위치로 쓰지 않는다.
+- 현장 운영 지도에서 관할 전체를 표시할 때는 상태 필터를 생략하고 `page.nextCursor`가 null이 될 때까지 같은 조건으로 조회한다. 각 지점의 이름·좌표·운영 상태를 목록에서 함께 받는다.
+- [Field Ops 관리자 화면](../field-ops/FieldOps_API명세서.md)(API-FOP-07~09)에서 보이는 작업의 지점 이름을 찾을 때는 목록을 끝까지 읽지 않는다. 같은 지역의 `stationId`별로 현재 목록에서 이름과 좌표를 찾고, 없는 지점만 [API-STN-05](#api-stn-05)로 한 번씩 확인한다. 지점 번호가 없거나 분실 전 마지막 대여소뿐인 경우 대여소 좌표를 현재 자전거 위치로 쓰지 않는다.
 
 **요청**
 
@@ -429,6 +430,8 @@ X-Tenant-ID: 001
 | 200 | data | object[] | N | 소속 지점 목록, 없으면 빈 배열 |
 | 200 | data[].stationId | string | N | 대여소 번호 |
 | 200 | data[].stationName | string | N | 대여소 이름 |
+| 200 | data[].latitude | number | N | 등록 위도 |
+| 200 | data[].longitude | number | N | 등록 경도 |
 | 200 | data[].status | string | N | WAIT_INSTALL 설치 대기, OPERATING 운영, PAUSED 일시 중지, CLOSED 폐쇄 |
 | 200 | data[].inventory | object | N | 재고 표시 정보 |
 | 200 | data[].inventory.status | string | N | 재고 표시 표의 상태 |
@@ -462,6 +465,8 @@ X-Tenant-ID: 001
     {
       "stationId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
       "stationName": "가람역",
+      "latitude": 37.5665,
+      "longitude": 126.978,
       "status": "OPERATING",
       "inventory": {
         "status": "CURRENT",
@@ -473,6 +478,8 @@ X-Tenant-ID: 001
     {
       "stationId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632002",
       "stationName": "시청앞",
+      "latitude": 37.5663,
+      "longitude": 126.9779,
       "status": "OPERATING",
       "inventory": {
         "status": "DELAYED",
@@ -1560,7 +1567,7 @@ Content-Type: application/json
 
 ### 3.7 API-STN-17 고정 비콘의 현재 설치 지점 조회
 
-- GET `/internal/station/beacons/{beaconId}/stations` · F-STN-11 사본 대조용 조회 · D-STN-05·10·21·25·34
+- GET `/internal/station/beacons/stations` · F-STN-11 사본 대조용 조회 · D-STN-05·10·21·25·34
 - rental · 고정 비콘 전체 번호로 현재 설치 한 곳만 찾는다. 폐쇄 여부와 무관하게 현재 설치 정보를 제공한다. 철거 전 이력은 제외한다. 무응답·결과 없음 모두 기존 사본을 유지하고 다음 일일 대조에서 확인한다. 이미 내린 판단은 바꾸지 않는다.
 
 **요청**
@@ -1571,7 +1578,7 @@ Content-Type: application/json
 | header | X-Internal-Service | string | Y | 호출 서비스 | rental |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장, 호출자·배포 범위 확인 |
 | header | X-Request-ID | string | Y | 추적 번호 | 상위 호출에서 인계, 최초 호출은 생성 |
-| path | beaconId | string | Y | 고정 비콘 번호 | 3자리 지역과 붙임표·장치 번호, 경로 요소로 인코딩 |
+| query | beaconId | string | Y | 고정 비콘 전체 번호 한 개 | 3자리 지역과 붙임표·공백 없는 장치 번호 1~36자. 슬래시 등은 쿼리 값으로 인코딩 |
 
 **응답**
 
@@ -1598,13 +1605,15 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 | --- | --- | --- | --- |
+| 400 | STN_INVALID_INPUT | 비콘 번호 누락·중복·형식 오류 | 요청 수정 |
+| 403 | STN_FORBIDDEN | 대상 지자체 헤더 불일치 또는 호출 권한 없음 | 소속·권한 확인 |
 | 503 | STN_SNAPSHOT_UNAVAILABLE | 사본 대조용 원본 조회 실패 | F-STN-11 E1 |
 | 200 | — | 다른 지역·미등록·미설치·철거이면 빈 배열 | F-STN-11 E2 |
 
 **요청 예시**
 
 ```http
-GET /internal/station/beacons/001-B017/stations HTTP/1.1
+GET /internal/station/beacons/stations?beaconId=001-B017 HTTP/1.1
 X-Tenant-ID: 001
 X-Internal-Service: rental
 X-Internal-Token: <internal-token>
@@ -1908,8 +1917,8 @@ Station이 반환하는 오류는 아래 형식이다. 400에서는 문제가 �
 | STN_QUERY_REQUIRED | 400 | 대여소 이름을 입력해 주세요. | API-STN-02 F-STN-01 E4 | 검색어 입력 |
 | STN_SNAPSHOT_LIMIT | 400 | 대여소는 최대 500곳씩 요청해 주세요. | API-STN-16 F-STN-11 E3 | 500건 이하로 분할 |
 | STN_INTERNAL_AUTH_REQUIRED | 401 | 내부 호출 인증을 확인해 주세요. | API-STN-11~18 · 공통 규격 3장 | 내부 인증 복구 |
-| STN_FORBIDDEN | 403 | 이 지역에 대한 권한이 없습니다. | API-STN-04~18 권한 확인<br>API-STN-06 F-STN-02 E4<br>API-STN-07 F-STN-03 E2 · F-STN-03 E4 | 소속·권한 확인 |
-| STN_REGION_MISMATCH | 403 | 서비스 대상 지역이 다릅니다. | API-STN-11~18 지역 확인<br>API-STN-14 F-STN-07 E3 | 원래 지역과 대상 확인 |
+| STN_FORBIDDEN | 403 | 이 지역에 대한 권한이 없습니다. | 공통 인증의 `X-Tenant-ID`와 배포 지역 대조, API-STN-04~18 권한 확인<br>API-STN-06 F-STN-02 E4<br>API-STN-07 F-STN-03 E2 · F-STN-03 E4 | 소속·권한 확인 |
+| STN_REGION_MISMATCH | 403 | 서비스 대상 지역이 다릅니다. | API-STN-14 활성화 점검의 대상 지역 불일치 · F-STN-07 E3 | 원래 지역과 대상 확인 |
 | STN_INSPECTION_NOT_FOUND | 404 | 해당 점검 건을 찾을 수 없습니다. | API-STN-09·API-STN-10 F-STN-04 E1 | 점검 번호와 관할 확인 |
 | STN_MAP_HIDDEN | 404 | 현재 지도에서 볼 수 없는 지역입니다. | API-STN-01·API-STN-02 F-STN-01 E1 | 지도용 목록 갱신 |
 | STN_PUBLIC_STATION_NOT_FOUND | 404 | 공개된 대여소를 찾을 수 없습니다. | API-STN-03 F-STN-01 E2 | 상세 숨김 후 목록 재조회 |
