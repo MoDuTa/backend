@@ -126,6 +126,38 @@ class TenantRegistrationIntegrationTest {
         issue(2).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.result").value("EXISTING"))
                 .andExpect(jsonPath("$.data.temporaryPassword").isEmpty());
+        assertThat(issuanceResults()).containsExactly("UNKNOWN", "EXISTING");
+    }
+
+    private List<String> issuanceResults() {
+        // 작업 이력에는 계정 ID, 임시 비밀번호, 이름을 넣지 않는다.
+        return jdbc.sql("""
+                SELECT CASE WHEN after_value=jsonb_build_object('result',after_value->>'result')
+                    THEN after_value->>'result' ELSE 'INVALID' END
+                FROM operation_history WHERE operation_type='ISSUE' ORDER BY history_id
+                """).query(String.class).list();
+    }
+
+    @Test
+    @DisplayName("F-TNT-16 발급 거절과 재시도 성공을 각 작업에 기록하고 자격 정보는 제외한다")
+    void masterHistory() throws Exception {
+        register("one", FORM).andExpect(status().isCreated());
+        jdbc.sql("UPDATE infrastructure_job SET status='COMPLETED',checked_at=now()")
+                .update();
+        jdbc.sql("UPDATE tenant SET deployment_status='COMPLETED'").update();
+        when(account.issue(any()))
+                .thenThrow(com.moduta.common.core.error.RemoteCallException.error(
+                        "account", 400, "ACC_MANAGER_NAME_INVALID"))
+                .thenReturn(com.moduta.common.core.response.ApiResponse.of(
+                        new com.moduta.tenant.infra.client.MasterClient.Result(
+                                "ISSUED",
+                                "member",
+                                "tnt_001_master",
+                                UUID.randomUUID().toString(),
+                                Instant.now().plusSeconds(600))));
+        issue(1).andExpect(status().isBadRequest());
+        issue(3).andExpect(status().isOk()).andExpect(jsonPath("$.data.result").value("CREATED"));
+        assertThat(issuanceResults()).containsExactly("REJECTED", "CREATED");
     }
 
     private org.springframework.test.web.servlet.ResultActions issue(long version) throws Exception {

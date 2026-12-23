@@ -25,6 +25,54 @@ class TenantQueryIntegrationTest {
     @Autowired
     JdbcClient jdbc;
 
+    private org.springframework.test.web.servlet.ResultActions localDetail() throws Exception {
+        return mvc.perform(get("/admin/tenant/tenants/001")
+                        .with(fromGateway()
+                                .user(UserRole.TENANT_MASTER, "local")
+                                .userTenant(new TenantId("001"))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("F-TNT-08 상세에서 지자체 MASTER는 자기 지역이 등록한 중지 예정만 교체하거나 취소할 수 있다")
+    void pauseActions() throws Exception {
+        jdbc.sql("UPDATE tenant SET operation_status='ACTIVE' WHERE tenant_id='001'")
+                .update();
+        localDetail().andExpect(jsonPath("$.data.availableActions[0]").value("SCHEDULE_PAUSE"));
+        jdbc.sql("""
+                INSERT INTO status_reservation(tenant_id,reservation_no,target_status,status,effective_at,requested_by,reason)
+                VALUES ('001',3,'PAUSED','RESERVED',now()+interval '1 hour','local','test')
+                """).update();
+        jdbc.sql("""
+                INSERT INTO operation_history(tenant_id,operation_type,actor_role,actor_id,change_no,reservation_no)
+                VALUES ('001','SCHEDULE','TENANT_MASTER','local',3,3)
+                """).update();
+        localDetail()
+                .andExpect(jsonPath("$.data.availableActions[0]").value("REPLACE_PAUSE"))
+                .andExpect(jsonPath("$.data.availableActions[1]").value("CANCEL_PAUSE"));
+        jdbc.sql("""
+                UPDATE operation_history SET actor_role='CENTRAL_MASTER',actor_id='central',document_no='D1',received_on=current_date
+                WHERE tenant_id='001' AND change_no=3
+                """).update();
+        localDetail().andExpect(jsonPath("$.data.availableActions").isEmpty());
+    }
+
+    @Test
+    @DisplayName("F-TNT-08 종료 예정 등록 뒤에도 소속 지자체의 대기 요청 취소 작업은 유지한다")
+    void cancelWhileEnding() throws Exception {
+        jdbc.sql("""
+                INSERT INTO activation_request(request_id,tenant_id,request_type,status,reason,submitted_by,submitted_at,
+                    is_policy_ready,pass_count,return_station_count,rentable_station_count,driver_count,migration_check)
+                VALUES ('request','001','ACTIVATE','PENDING','test','local',now(),true,1,1,1,1,'NOT_TARGET')
+                """).update();
+        localDetail().andExpect(jsonPath("$.data.availableActions[0]").value("CANCEL_REQUEST"));
+        jdbc.sql("""
+                INSERT INTO status_reservation(tenant_id,reservation_no,target_status,status,effective_at,requested_by,reason)
+                VALUES ('001',3,'ENDED','RESERVED',now()+interval '1 hour','central','test')
+                """).update();
+        localDetail().andExpect(jsonPath("$.data.availableActions[0]").value("CANCEL_REQUEST"));
+    }
+
     @BeforeEach
     void seed() {
         jdbc.sql("""
@@ -67,6 +115,9 @@ class TenantQueryIntegrationTest {
                 INSERT INTO status_reservation(tenant_id,reservation_no,target_status,status,effective_at,requested_by,reason)
                 VALUES ('001',3,'ENDED','RESERVED',now()-interval '1 minute','admin','test')
                 """).update();
+        mvc.perform(get("/central/tenant/tenants/001").with(fromGateway().user(UserRole.CENTRAL_MASTER, "central")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.flags.isAssetRegistrationAllowed").value(true));
         mvc.perform(get(url).param("reservationNo", "3").with(fromService(POLICY)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.operationStatus").value("READY"))

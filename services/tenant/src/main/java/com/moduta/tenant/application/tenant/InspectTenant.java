@@ -23,6 +23,9 @@ public class InspectTenant {
     private final JsonMapper json;
     private static final String DETAIL = """
  SELECT t.*,j.checked_at,j.failure_reason,h.document_no,h.received_on,
+ EXISTS(SELECT 1 FROM status_reservation r JOIN operation_history o USING(tenant_id,reservation_no)
+ WHERE r.tenant_id=t.tenant_id AND r.status='RESERVED' AND r.target_status='PAUSED'
+ AND o.operation_type IN ('SCHEDULE','REPLACE') AND o.actor_role='TENANT_MASTER') local_pause,
  (SELECT jsonb_build_object('requestId',request_id,'requestType',request_type,'submittedAt',submitted_at)
  FROM activation_request WHERE tenant_id=t.tenant_id AND status='PENDING') pending,
  (SELECT jsonb_build_object('reservationNo',reservation_no,'targetStatus',target_status,'effectiveAt',effective_at,
@@ -89,21 +92,26 @@ public class InspectTenant {
                             ? ""
                             : reservation.get("targetStatus").asString();
                     if (reservation instanceof tools.jackson.databind.node.ObjectNode obj)
-                        obj.set("flags", json.valueToTree(flags(target, rs.getBoolean("activated"), false)));
+                        obj.set("flags", json.valueToTree(flags(target, rs.getBoolean("activated"))));
                     result.put("reservation", reservation);
                     result.put(
                             "flags",
                             flags(
                                     status,
-                                    rs.getBoolean("activated") && rs.getTimestamp("cleanup_completed_at") == null,
-                                    reservation != null
-                                            && target.equals("ENDED")
-                                            && !OffsetDateTime.parse(reservation
-                                                            .get("effectiveAt")
-                                                            .asString())
-                                                    .isAfter(OffsetDateTime.now(clock))));
+                                    rs.getBoolean("activated") && rs.getTimestamp("cleanup_completed_at") == null));
                     List<String> actions = new ArrayList<>();
-                    if (role == UserRole.CENTRAL_MASTER && !status.equals("ENDED")) {
+                    boolean central = role == UserRole.CENTRAL_MASTER;
+                    if (status.equals("ACTIVE") && (central || role == UserRole.TENANT_MASTER)) {
+                        if (target.isEmpty()) actions.add("SCHEDULE_PAUSE");
+                        else if (reservation != null
+                                && target.equals("PAUSED")
+                                && (central || rs.getBoolean("local_pause"))
+                                && OffsetDateTime.parse(
+                                                reservation.get("effectiveAt").asString())
+                                        .isAfter(OffsetDateTime.now(clock)))
+                            actions.addAll(List.of("REPLACE_PAUSE", "CANCEL_PAUSE"));
+                    }
+                    if (central && !status.equals("ENDED")) {
                         actions.add("EDIT_INFO");
                         if (status.equals("REGISTERED")
                                 && rs.getString("deployment_status").equals("COMPLETED")) {
@@ -114,21 +122,15 @@ public class InspectTenant {
                             }
                         }
                         if (pending != null) actions.addAll(List.of("ACCEPT_REQUEST", "REJECT_REQUEST"));
-                        if (status.equals("ACTIVE") && !target.equals("ENDED"))
-                            actions.addAll(
-                                    target.isEmpty()
-                                            ? List.of("SCHEDULE_PAUSE")
-                                            : List.of("REPLACE_PAUSE", "CANCEL_PAUSE"));
                         actions.addAll(
                                 reservation != null && target.equals("ENDED")
                                         ? List.of("REPLACE_END", "CANCEL_END")
                                         : List.of("SCHEDULE_END"));
                     }
-                    if (role == UserRole.TENANT_MASTER
-                            && (status.equals("READY") || status.equals("PAUSED"))
-                            && target.isEmpty())
-                        actions.addAll(
-                                pending == null ? List.of("PRECHECK", "SUBMIT_REQUEST") : List.of("CANCEL_REQUEST"));
+                    if (role == UserRole.TENANT_MASTER && (status.equals("READY") || status.equals("PAUSED"))) {
+                        if (pending != null) actions.add("CANCEL_REQUEST");
+                        else if (target.isEmpty()) actions.addAll(List.of("PRECHECK", "SUBMIT_REQUEST"));
+                    }
                     result.put("availableActions", actions);
                     return (Map<String, Object>) result;
                 })
@@ -136,8 +138,9 @@ public class InspectTenant {
                 .orElseThrow(TNT_TENANT_NOT_FOUND::failure);
     }
 
-    private Map<String, Boolean> flags(String status, boolean recorded, boolean ending) {
-        var v = GetTenantStatus.flags(status, recorded, ending);
+    private Map<String, Boolean> flags(String status, boolean recorded) {
+        // 종료 예정 시각에 따른 등록 차단은 API-TNT-29의 내부 조회에만 적용한다.
+        var v = GetTenantStatus.flags(status, recorded, false);
         return Map.of(
                 "isSelectable",
                 v.isSelectable(),

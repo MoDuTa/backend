@@ -36,6 +36,15 @@ public class RequestMaster {
 
     private record State(String issuance, long version) {}
 
+    private record Attempt(State previous, long historyId) {}
+
+    private void recordResult(long historyId, String result) {
+        jdbc.sql(
+                        "UPDATE operation_history SET after_value=jsonb_build_object('result',?::text) WHERE history_id=? AND operation_type='ISSUE'")
+                .params(result, historyId)
+                .update();
+    }
+
     private State lock(String id) {
         return jdbc.sql("SELECT * FROM tenant WHERE tenant_id=? FOR UPDATE")
                 .param(id)
@@ -62,16 +71,17 @@ public class RequestMaster {
         if (c.expectedVersion() < 1
                 || c.managerName() == null
                 || c.managerName().isBlank()) throw TNT_INVALID_INPUT.failure();
-        var previous = tx.execute(s -> {
+        var attempt = tx.execute(s -> {
             var state = lock(id);
             if (state.version() != c.expectedVersion()) throw TNT_VERSION_CONFLICT.failure();
             if (state.issuance().equals("ISSUED")) throw TNT_ISSUANCE_NOT_ALLOWED.failure();
             update(id, "UNKNOWN");
-            jdbc.sql(
-                            "INSERT INTO operation_history(tenant_id,operation_type,actor_role,actor_id) VALUES (?,'ISSUE','CENTRAL_MASTER',?)")
-                    .params(id, actor)
-                    .update();
-            return state;
+            // 응답 유실 또는 프로세스 종료 시에도 발급 결과는 미확인으로 남긴다.
+            long historyId = jdbc.sql("""
+                    INSERT INTO operation_history(tenant_id,operation_type,actor_role,actor_id,after_value)
+                    VALUES (?,'ISSUE','CENTRAL_MASTER',?,jsonb_build_object('result','UNKNOWN')) RETURNING history_id
+                    """).params(id, actor).query(Long.class).single();
+            return new Attempt(state, historyId);
         });
         MasterClient.Result reply;
         try {
@@ -83,6 +93,8 @@ public class RequestMaster {
                     || e.hasCode("ACC_REQUESTER_INVALID")) {
                 tx.executeWithoutResult(s -> {
                     var current = lock(id);
+                    recordResult(attempt.historyId(), "REJECTED");
+                    var previous = attempt.previous();
                     if (current.version() == previous.version() + 1
                             && previous.issuance().equals("NOT_ISSUED")) update(id, previous.issuance());
                 });
@@ -99,8 +111,10 @@ public class RequestMaster {
             var current = lock(id);
             long version = current.issuance().equals("ISSUED") ? current.version() : update(id, "ISSUED");
             boolean created = "ISSUED".equals(reply.result());
+            String result = created ? "CREATED" : "EXISTING";
+            recordResult(attempt.historyId(), result);
             return new Result(
-                    created ? "CREATED" : "EXISTING",
+                    result,
                     "ISSUED",
                     reply.loginId(),
                     created ? reply.temporaryPassword() : null,
