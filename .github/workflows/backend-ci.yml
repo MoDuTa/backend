@@ -1,0 +1,75 @@
+name: Backend CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: Backend Build and Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: PR 병합 결과와 전체 이력 가져오기
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: PR 대상 커밋과 Flyway 파일 비교
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "${BASE_SHA}^{commit}"
+          python3 scripts/check-flyway-files.py "$BASE_SHA"
+
+      - name: Temurin 21과 Gradle 의존성 캐시 준비
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Gradle Wrapper와 Testcontainers용 Docker 확인
+        run: |
+          if [ ! -x ./gradlew ]; then
+            echo "::error::gradlew 파일과 실행 권한을 확인하세요."
+            exit 1
+          fi
+          if ! docker info > /dev/null 2>&1; then
+            echo "::error::Docker 데몬에 연결할 수 없어 Testcontainers를 실행할 수 없습니다."
+            exit 1
+          fi
+
+      # 의존성은 캐시하되 이전 빌드의 테스트 결과는 재사용하지 않는다.
+      - name: 전체 모듈 빌드, 품질 검사와 단위·통합 테스트
+        id: build
+        run: ./gradlew build --no-daemon --max-workers=3 --no-build-cache --console=plain
+
+      - name: 단위·통합 테스트 실행 건수 확인
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        shell: bash
+        run: python3 scripts/check-test-results.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: 모듈별 JUnit XML과 HTML 리포트 저장
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-reports-${{ github.run_attempt }}
+          path: |
+            **/build/test-results/*/TEST-*.xml
+            **/build/reports/tests/**
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: billing 실행 JAR로 로컬 이미지 빌드 검증
+        if: success()
+        run: docker build --build-arg MODULE_DIR=services/billing .
