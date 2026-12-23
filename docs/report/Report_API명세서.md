@@ -401,7 +401,7 @@ X-Tenant-ID: 001
 ### 2.5 API-RPT-05 관리자 신고 상세
 
 - GET `/admin/report/reports/{reportId}` · F-RPT-02 신고 목록 · 상세 조회 · D-RPT-05·06·07
-- 권한은 API-RPT-04와 같다. 결정 이력, 내부 메모, 회수 종결 요약을 함께 준다. 자전거의 현재 상태는 주지 않는다. 관리자 화면이 Rent F-RNT-13 자전거 목록·상태 이력 조회로 본다(D-RPT-12).
+- 권한은 API-RPT-04와 같다. 결정 이력, 내부 메모, 회수 종결 요약을 함께 준다. 자전거의 현재 상태는 주지 않는다. 관리자 화면이 Rent F-RNT-13 자전거 목록·상태 이력 조회로 본다. 이용·반납 문제는 Rent F-RNT-12 대여·반납 내역 조회의 대여 상세에서 마지막 잠금 판정과 적용될 종료 시각을 본다(D-RPT-12).
 
 **요청**
 
@@ -539,12 +539,12 @@ X-Tenant-ID: 001
 
 ### 2.6 API-RPT-06 처리 결정
 
-- POST `/admin/report/reports/{reportId}/decisions` · F-RPT-03 신고 확인 · 처리 결정 · 답변 · D-RPT-02·06·11·12·13·20·21
+- POST `/admin/report/reports/{reportId}/decisions` · F-RPT-03 신고 확인 · 처리 결정 · 답변 · D-RPT-02·06·11·12·13·20·21·25
 - 권한은 API-RPT-04와 같다. 신고 상태가 접수이고 `version`이 저장된 값과 같을 때만 결정을 선점한다(`uq_decision_live`). report는 자전거 상태를 미리 조회하지 않는다(D-RPT-12).
 - 결정 이력 번호는 report가 발급해 rental에 멱등 키로 준다. 수락된 결정은 번복하지 않는다. 거절된 뒤 다시 결정하면 새 번호를 쓴다.
 - 결정별 처리
   - `RECOVERY_NEEDED`(고장·분실): 처리 중으로 바꾸고 회수 필요 목록(API-RPT-13)에 넣는다. rental을 부르지 않는다.
-  - `CORRECTION`(이용·반납 문제): rental의 API-RNT-30(F-RNT-07 신고 처리 반영)에 결정 이력 번호(멱등 키), 처리자, 처리 방식, (반납 보정이면) 반납 대여소를 보낸다. 반납 확인 실패는 `RETURN_CORRECTION`, 대여 시작 때의 해제 실패는 `END_NO_CHARGE`, 임시잠금 해제 실패는 `END_AND_INSPECT`다. rental에는 rental의 처리 방식 코드로 바꿔 보낸다(3.4).
+  - `CORRECTION`(이용·반납 문제): rental의 API-RNT-30(F-RNT-07 신고 처리 반영)에 결정 이력 번호(멱등 키), 처리자, 처리 방식, (반납 보정이면) 반납 대여소와 입력된 현장 확인 시각을 보낸다. 처음 보낼 때와 다시 확인할 때 모두 저장한 값(현장 확인 시각은 마이크로초까지)을 그대로 보낸다(D-RPT-25). 반납 확인 실패는 `RETURN_CORRECTION`, 대여 시작 때의 해제 실패는 `END_NO_CHARGE`, 임시잠금 해제 실패는 `END_AND_INSPECT`다. 대여 시작 때의 해제 실패도 `RETURN_CORRECTION`을 받고, 임시잠금 해제 실패는 `siteCheckedAt`을 넣으면 받는다. 지금 대여 중인지와 현장 확인 시각이 필요한지는 rental이 판정한다(D-RPT-25). rental에는 rental의 처리 방식 코드로 바꿔 보낸다(3.4).
   - `NO_ISSUE`: 이용·반납 문제면 API-RNT-30에 `CLOSE_ONLY`(rental의 `NO_FIX`)로 보내 도난 보류를 푼다. 그 밖의 유형은 신고만 닫는다.
   - `SITE_CHECK`(분실): `NOT_FOUND`·`RELOCATED`면 rental의 API-RNT-33(F-RNT-25 고장 신고·미발견·위치 정정 반영)에 신고 번호, 결정 이력 번호(멱등 키), 현장 확인 결과, 현장 확인 시각, (위치 정정이면) 대여소를 보낸다. `NO_CHANGE`면 결과만 기록하고 닫는다.
   - `ANSWERED`(기타 문의): 답변을 저장하고 닫는다.
@@ -562,7 +562,7 @@ X-Tenant-ID: 001
 | body | handlingMethod | string | 조건부 | 처리 방식 | CORRECTION에 필수(CLOSE_ONLY 제외). 다른 결정에는 보내지 않음 |
 | body | returnStationId | string | 조건부 | 반납 대여소 | RETURN_CORRECTION에 필수 |
 | body | siteResult | string | 조건부 | 현장 확인 결과 | SITE_CHECK에 필수 |
-| body | siteCheckedAt | string | 조건부 | 현장 확인 시각 | NOT_FOUND·RELOCATED에 필수 |
+| body | siteCheckedAt | string | 조건부 | 현장 확인 시각 | NOT_FOUND·RELOCATED에 필수. RETURN_CORRECTION에는 선택이고, 임시잠금 해제 실패 신고의 RETURN_CORRECTION에는 필수(없으면 409 `RPT_DECISION_NOT_ALLOWED`, D-RPT-25). 다른 처리 방식에는 보내지 않음. 지금보다 뒤가 아님 |
 | body | siteStationId | string | 조건부 | 확인한 대여소 | RELOCATED에 필수 |
 | body | memo | string | N | 내부 메모 | 최대 300자(안) |
 | body | publicReply | string | 조건부 | 시민 공개 답변 | ANSWERED·NO_ISSUE에 필수. 그 밖에는 선택. 1~500자(안) |
@@ -578,13 +578,13 @@ X-Tenant-ID: 001
 | | data.decisionId | string | N | 결정 이력 번호 |
 | | data.decisionStatus | string | N | 200은 ACCEPTED 또는 REJECTED, 202는 PENDING |
 | | data.rentalResult | string | Y | rental이 답한 `result` 그대로. API-RNT-30은 `FIXED` 보정 완료, `FIX_ACCEPTED` 정정 접수됨, `CLOSED` 보정 없이 종료. API-RNT-33은 `LOST_SET` 미회수(분실)로 바꿈, `RELOCATED` 현재 대여소를 바꿈. 거절이면 `REJECTED`. rental을 부르지 않은 결정은 null |
-| | data.rejectCode | string | Y | rental이 답한 `rejectCode` 그대로. REJECTED일 때만. API-RNT-30은 `ALREADY_RESOLVED`, `RESOLUTION_NOT_ALLOWED`, `STATION_NOT_FOUND`. API-RNT-33은 `STATE_MISMATCH`, `OTHER_TENANT`, `BIKE_NOT_REGISTERED`, `STATION_NOT_FOUND` |
-| | data.resultDetail | object | Y | rental 응답의 `rental`·`fee`·`bike` 객체를 받은 그대로 담음. REJECTED면 rental이 답한 현재 상태(`bike`) 또는 이미 받아들인 처리(`acceptedDecisionId`, `acceptedResolution`). 항목 정의는 API-RNT-30·33 |
+| | data.rejectCode | string | Y | rental이 답한 `rejectCode` 그대로. REJECTED일 때만. API-RNT-30은 `ALREADY_RESOLVED`, `RESOLUTION_NOT_ALLOWED`, `STATION_NOT_FOUND`, `RENTAL_ENDED`, `RENTAL_IN_USE`, `REQUEST_PENDING`, `REQUEST_FAILED`. API-RNT-33은 `STATE_MISMATCH`, `OTHER_TENANT`, `BIKE_NOT_REGISTERED`, `STATION_NOT_FOUND` |
+| | data.resultDetail | object | Y | rental 응답의 `rental`·`fee`·`bike` 객체를 받은 그대로 담음. REJECTED면 rental이 답한 현재 상태(`rental`, `bike`) 또는 이미 받아들인 처리(`acceptedDecisionId`, `acceptedResolution`). 항목 정의는 API-RNT-30·33 |
 | | data.publicReply | string | Y | 시민 공개 답변 |
 | | data.repliedAt | string | Y | 답변 시각 |
 | | data.decidedAt | string | N | 처리 시각 |
 
-- 200 + `REJECTED`는 F-RPT-03 E2·E3의 명시적 거절을 정상 응답으로 답하는 것이다. rental이 대기가 아님, 현장 확인 뒤 상태·대여소 변경, 타 지역, 처리 방식 불일치로 거절하면 사유와 현재 상태를 답하고 선점을 푼다. 신고는 닫지 않는다. 함께 보낸 공개 답변은 저장하지 않는다. 다시 결정하면 새 결정 이력 번호가 발급된다.
+- 200 + `REJECTED`는 F-RPT-03 E2·E3의 명시적 거절을 정상 응답으로 답하는 것이다. rental이 대기가 아님, 현장 확인 뒤 상태·대여소 변경, 타 지역, 처리 방식 불일치, 이미 종료된 대여, 신고 뒤 다시 타고 있는 대여, 해제 대기이거나 실패한 대여 요청으로 거절하면 사유와 현재 상태를 답하고 선점을 푼다. 신고는 닫지 않는다. 함께 보낸 공개 답변은 저장하지 않는다. 다시 결정하면 새 결정 이력 번호가 발급된다.
 - 202 + `PENDING`은 F-RPT-03 E3의 '답만 끊김'이다. 같은 결정 이력 번호로 한 번 더 확인한 뒤에도 결과를 모르면 선점을 유지한다. 이용·반납 보정 연계는 신고를 처리 중(보정 대기)으로 둔다. 다음 결정 요청이 오면 같은 번호로 확인부터 하고, 요청이 없어도 F-RPT-09 도난 보류 신고 재알림의 10분 확인이 같은 번호로 확인한다(D-RPT-20). 수락이 확인되면 결과를 반영해 닫고, 명시적 거절이 확인되면 선점을 풀고 처리 중(보정 대기)이던 신고를 접수(`RECEIVED`)로 되돌린다(D-RPT-21). 관리자는 상세(API-RPT-05)의 결정 이력에서 결과를 본다.
 - rental이 `FIX_ACCEPTED`(정정 접수됨)를 답하면 수락된 결과이므로 `FIXED`와 같이 신고를 닫는다(`status = CLOSED`, D-RPT-21). billing 반영을 기다리지 않고 보정을 다시 요청하지 않는다.
 
@@ -592,11 +592,11 @@ X-Tenant-ID: 001
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | RPT_INVALID_INPUT | 결정에 필요한 값 누락, 필수 답변 비움, 길이·형식 오류 | F-RPT-03 E1 |
+| 400 | RPT_INVALID_INPUT | 결정에 필요한 값 누락, 필수 답변 비움, 길이·형식 오류, 현장 확인 시각이 지금보다 뒤이거나 받지 않는 결정에 보냄 | F-RPT-03 E1 |
 | 403 | RPT_FORBIDDEN | 역할·소속이 맞지 않음 | F-RPT-03 E1 |
 | 403 | RPT_TENANT_ENDED | 운영 종료 확정 뒤 지자체 관리자의 요청 | F-RPT-03 E1(R-RPT-01) |
 | 404 | RPT_REPORT_NOT_FOUND | 없는 신고 번호이거나 접수 반영이 확정되지 않은 신고 | F-RPT-03 E1 |
-| 409 | RPT_DECISION_NOT_ALLOWED | 신고 유형에 허용되지 않는 결정이거나 처리 방식이 세부 구분과 맞지 않음. 신고 상태가 접수가 아님 | F-RPT-03 E1 |
+| 409 | RPT_DECISION_NOT_ALLOWED | 신고 유형에 허용되지 않는 결정이거나 처리 방식이 세부 구분과 맞지 않음(현장 확인 시각이 없는 임시잠금 해제 실패의 반납 보정 포함). 신고 상태가 접수가 아님 | F-RPT-03 E1 |
 | 409 | RPT_VERSION_CONFLICT | 신고 버전이 다름(다른 관리자가 먼저 바꿈) | F-RPT-03 E1 |
 | 409 | RPT_DECISION_IN_PROGRESS | 앞선 결정의 결과가 아직 확인되지 않음. 반대 결정을 막음 | F-RPT-03 E1·E3 |
 | 409 | RPT_DECISION_ALREADY_ACCEPTED | 이미 수락된 결정이 있음. 덮어쓰지 않음 | F-RPT-03 E1 |
@@ -878,11 +878,11 @@ X-Tenant-ID: 001
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | RPT_INVALID_INPUT | 결정에 필요한 값 누락, 필수 답변 비움 | F-RPT-03 E1 |
+| 400 | RPT_INVALID_INPUT | 결정에 필요한 값 누락, 필수 답변 비움, 길이·형식 오류, 현장 확인 시각이 지금보다 뒤이거나 받지 않는 결정에 보냄 | F-RPT-03 E1 |
 | 403 | RPT_FORBIDDEN | 중앙 MASTER가 아님 | F-RPT-03 E1 |
 | 403 | RPT_TENANT_NOT_ENDED | 운영 종료가 적용 확정되지 않은 지자체 | F-RPT-03 E1(R-RPT-01) |
 | 404 | RPT_REPORT_NOT_FOUND | 없는 신고 번호이거나 접수 반영이 확정되지 않은 신고 | F-RPT-03 E1 |
-| 409 | RPT_DECISION_NOT_ALLOWED | 유형에 허용되지 않는 결정, 접수가 아닌 상태 | F-RPT-03 E1 |
+| 409 | RPT_DECISION_NOT_ALLOWED | 유형에 허용되지 않는 결정이거나 처리 방식이 세부 구분과 맞지 않음(현장 확인 시각이 없는 임시잠금 해제 실패의 반납 보정 포함), 접수가 아닌 상태 | F-RPT-03 E1 |
 | 409 | RPT_VERSION_CONFLICT | 신고 버전이 다름 | F-RPT-03 E1 |
 | 409 | RPT_DECISION_IN_PROGRESS | 앞선 결정의 결과가 아직 확인되지 않음 | F-RPT-03 E1·E3 |
 | 409 | RPT_DECISION_ALREADY_ACCEPTED | 이미 수락된 결정이 있음 | F-RPT-03 E1 |
@@ -1251,7 +1251,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632202
 | 지역 rental | [API-RNT-33](../rental/Rent_API명세서.md#api-rnt-33) POST `/internal/rental/bikes/{bikeNo}/site-checks` | F-RNT-25 고장 신고·미발견·위치 정정 반영(미발견·위치 정정) | API-RPT-06·10의 현장 확인 결과 `NOT_FOUND`·`RELOCATED`. 멱등 키는 결정 이력 번호 | 위와 같음 |
 | 중앙 tenant | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) GET `/internal/tenant/tenants/{tenantId}/status` | F-TNT-14 지자체 최신 상태 확인 | F-RPT-08의 하루 한 번 사본 대조, 사본이 없을 때의 첫 조회, API-RPT-15에서 종료 미반영으로 답한 뒤의 한 번. 경로의 `tenantId`는 배포 지자체 번호(`X-Tenant-ID`와 같은 값)이고 `reservationNo`는 보내지 않는다. 멱등 키 없음 | 무응답과 503 `TNT_SOURCE_UNAVAILABLE`, 403·404 모두 사본을 그대로 두고 다음 대조에서 다시 맞춘다 |
 
-관리자 화면이 쓰는 Rent F-RNT-13 자전거 목록·상태 이력 조회는 화면이 rental을 직접 부르는 것이라 이 표에 없다(D-RPT-12).
+관리자 화면이 쓰는 Rent F-RNT-13 자전거 목록·상태 이력 조회와 F-RNT-12 대여·반납 내역 조회는 화면이 rental을 직접 부르는 것이라 이 표에 없다(D-RPT-12).
 
 **tenant의 답을 받아 옮겨 저장하는 값.** API-TNT-29의 응답과 EV-TNT-02의 payload는 같은 이름을 쓴다. report는 아래 값만 `tenant_snapshot`에 옮겨 저장한다. 상태 코드(`REGISTERED`·`READY`·`ACTIVE`·`PAUSED`·`ENDED`)는 바꾸지 않는다.
 
@@ -1286,6 +1286,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632202
 | `actorId`(처리자) | `handlerId` | API-RNT-30 |
 | `returnStationId` | 같은 이름 | API-RNT-30 |
 | `siteCheckedAt`, `siteStationId` | `checkedAt`, `stationId` | API-RNT-33 |
+| 반납 보정의 `siteCheckedAt` | `checkedAt`. 입력된 것만 | API-RNT-30 |
 
 API-RNT-28의 `unlockPath`(시도한 해제 경로)는 report가 받지 않아 보내지 않는다(D-RPT-22). `content`는 report가 5~500자로 검증한 값이고 API-RNT-28·29의 한도(500자)와 같다.
 
@@ -1299,7 +1300,7 @@ API-RNT-28의 `unlockPath`(시도한 해제 경로)는 report가 받지 않아 �
 | `REJECTED` + `TARGET_NOT_FOUND`, `RENTAL_ENDED`, `REPORT_PERIOD_EXPIRED` | 접수 반영 `REJECTED`, 신고 닫음 | 409 `RPT_NO_REPORTABLE_RENTAL` |
 | API-RNT-32 `REJECTED` + `BIKE_NOT_REGISTERED` | 접수 반영 `REJECTED`, 종료 사유 `UNREGISTERED_BIKE` | 404 `RPT_BIKE_NOT_REGISTERED`. 처리 중 안내(202) 뒤면 EV-RPT-04 |
 | API-RNT-30 `FIXED`, `FIX_ACCEPTED`, `CLOSED` / API-RNT-33 `LOST_SET`, `RELOCATED` | 결정 `ACCEPTED`, 신고 닫음(`FIX_ACCEPTED`도 닫음, D-RPT-21). `rental`·`fee`·`bike`를 `result_detail`에 저장 | API-RPT-06·10의 200 `ACCEPTED` |
-| API-RNT-30 `REJECTED` + `ALREADY_RESOLVED`, `RESOLUTION_NOT_ALLOWED`, `STATION_NOT_FOUND` / API-RNT-33 `REJECTED` + `STATE_MISMATCH`, `OTHER_TENANT`, `BIKE_NOT_REGISTERED`, `STATION_NOT_FOUND` | 결정 `REJECTED`, 선점 해제. 처리 중(보정 대기)이던 신고는 접수로 되돌림(D-RPT-21). 현재 상태나 받아들인 처리를 `result_detail`에 저장 | API-RPT-06·10의 200 `REJECTED` |
+| API-RNT-30 `REJECTED` + `ALREADY_RESOLVED`, `RESOLUTION_NOT_ALLOWED`, `STATION_NOT_FOUND`, `RENTAL_ENDED`, `RENTAL_IN_USE`, `REQUEST_PENDING`, `REQUEST_FAILED` / API-RNT-33 `REJECTED` + `STATE_MISMATCH`, `OTHER_TENANT`, `BIKE_NOT_REGISTERED`, `STATION_NOT_FOUND` | 결정 `REJECTED`, 선점 해제. 처리 중(보정 대기)이던 신고는 접수로 되돌림(D-RPT-21). 현재 상태나 받아들인 처리를 `result_detail`에 저장 | API-RPT-06·10의 200 `REJECTED` |
 | HTTP 400 `RNT_INVALID_REQUEST`, 403 `RNT_TENANT_MISMATCH`, 404 `RNT_REPORT_NOT_FOUND`, 409 `RNT_REQUEST_CONFLICT` | report가 미리 검증하므로 정상 흐름에서는 생기지 않는다. 생기면 그 코드를 거절 사유로 저장한 명시적 거절로 처리하고 오류를 기록한다 | 접수는 409 `RPT_NO_REPORTABLE_RENTAL`, 결정은 200 `REJECTED` |
 
 ## 4. 보내는 이벤트

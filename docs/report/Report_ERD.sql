@@ -127,7 +127,7 @@ COMMENT ON COLUMN report_decision.decision IS '처리 결정 [F-RPT-02·03]';
 COMMENT ON COLUMN report_decision.handling_method IS 'rental F-RNT-07에 보낼 처리 방식. 이용·반납 문제의 결정에만 있음 [F-RPT-03]';
 COMMENT ON COLUMN report_decision.return_station_id IS '반납 보정의 반납 대여소 [F-RPT-03]';
 COMMENT ON COLUMN report_decision.site_result IS '대여소 현장 확인 결과 [F-RPT-03]';
-COMMENT ON COLUMN report_decision.site_checked_at IS '현장 확인 시각 [F-RPT-03]';
+COMMENT ON COLUMN report_decision.site_checked_at IS '현장 확인 시각. 반납 보정에서는 선택(D-RPT-25) [F-RPT-03]';
 COMMENT ON COLUMN report_decision.site_station_id IS '위치 정정에서 확인한 대여소 [F-RPT-03]';
 COMMENT ON COLUMN report_decision.memo IS '내부 메모. 처리 담당자만 봄 [F-RPT-02·03]';
 COMMENT ON COLUMN report_decision.public_reply IS '이 결정과 함께 낸 시민 공개 답변. 결정이 수락될 때 report_reply로 옮김 [F-RPT-03]';
@@ -357,8 +357,8 @@ ALTER TABLE report_decision
     );  -- 보정 연계에는 처리 방식이 있고 반납 보정에는 대여소가 있음. 이상 없음은 보정 없이 종료로만 rental에 감
 ALTER TABLE report_decision
     ADD CONSTRAINT ck_decision_site CHECK (
-        (decision = 'SITE_CHECK') = (site_result IS NOT NULL) AND (site_result IS NULL OR site_result IN ('NO_CHANGE','NOT_FOUND','RELOCATED')) AND (site_result IS NULL OR site_result = 'NO_CHANGE' OR site_checked_at IS NOT NULL) AND (site_checked_at IS NULL OR site_result IS NOT NULL) AND (site_station_id IS NOT NULL) = (site_result IS NOT NULL AND site_result = 'RELOCATED')
-    );  -- 현장 확인 결정에만 결과가 있음. 미발견·위치 정정에는 확인 시각이, 위치 정정에는 대여소가 있음
+        (decision = 'SITE_CHECK') = (site_result IS NOT NULL) AND (site_result IS NULL OR site_result IN ('NO_CHANGE','NOT_FOUND','RELOCATED')) AND (site_result IS NULL OR site_result = 'NO_CHANGE' OR site_checked_at IS NOT NULL) AND (site_checked_at IS NULL OR site_result IS NOT NULL OR (handling_method IS NOT NULL AND handling_method = 'RETURN_CORRECTION')) AND (site_station_id IS NOT NULL) = (site_result IS NOT NULL AND site_result = 'RELOCATED')
+    );  -- 현장 확인 결정에만 결과가 있음. 미발견·위치 정정에는 확인 시각이, 위치 정정에는 대여소가 있음. 반납 보정에는 확인 시각만 선택으로 있음(D-RPT-25)
 ALTER TABLE report_decision
     ADD CONSTRAINT ck_decision_reply CHECK (
         (decision NOT IN ('ANSWERED','NO_ISSUE') OR public_reply IS NOT NULL) AND (public_reply IS NULL OR char_length(btrim(public_reply)) > 0)
