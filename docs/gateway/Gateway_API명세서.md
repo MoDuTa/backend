@@ -132,6 +132,7 @@
 | 항목 | 값 | 걸리는 규칙 | 근거 |
 |---|---|---|---|
 | 대여 사전 조회 한도 | 이용자마다 1분 10회. 카운터를 쓸 수 없으면 통과 | RT-GWY-01 | 0.5, D-GWY-02·06, Rent NF-RNT-06 |
+| 기존 수단 재인증·소셜 계정 연결 해제 | 회원 번호마다 두 경로 합산 1분 5회(안). 세션·권한 확인 뒤 전달 전에 성공·실패를 모두 세며 세션·IP·수단·제공자가 바뀌어도 공유 | RT-GWY-68의 API-ACC-86·95만 | D-GWY-28 |
 | 로그인·소셜 인가 | IP마다 1분 30회. 비밀번호 로그인은 IP와 로그인 식별자 조합마다 1분 5회도 적용. 로그인 식별자는 시민이면 아이디, 관리자·기사면 고정 로그인 ID이고 둘 다 본문의 `loginId`. 소셜 로그인·보안 재인증의 인가와 콜백은 IP만 검사 | RT-GWY-63·64 | D-GWY-02·06·27 |
 | 전화번호 확인 시작 | IP마다 10분 30회, IP와 `phone` 조합마다 10분 5회. account의 번호·목적별 60초 대기 및 한국 날짜 하루 10회와 별도로 검사 | RT-GWY-65 | D-GWY-23·27, D-ACC-23 |
 | 문자 확인 결과 | IP마다 10분 30회. 시작 한도와 분리하고 확인 대기 중에는 새 문자를 요구하지 않음 | RT-GWY-84 | D-GWY-23 |
@@ -146,7 +147,7 @@
 
 - 두 인스턴스가 Redis의 `gateway:limit:{한도 이름}:{대상}`을 공유합니다. 로그인의 대상은 시민이면 아이디, 관리자·기사면 고정 로그인 ID입니다(둘 다 본문의 `loginId`. D-GWY-27). 앞뒤 공백을 지우고 소문자로 바꿔 비교합니다(account가 아이디를 소문자로 바꿔 비교함, [API-ACC-08](../account/Account_API명세서.md#api-acc-08)). 전화번호는 공백·하이픈을 제거하고 국제 표기 +82 10을 010으로 바꾼 11자리로 비교합니다. 카운터에는 원문 대신 키 기반 대조값을 넣습니다. IP는 신뢰한 CloudFront 주소에서 얻습니다.
 - 본문에서 한도에 필요한 값만 읽고 원래 본문은 그대로 전달합니다. 식별값이 없거나 형식이 틀려도 IP 횟수는 셉니다. 입력 유효성·인증 증표·문자 일치·이름 일치·번호 재인증 확인값은 account가 검증합니다. Gateway는 Octomo를 호출하지 않습니다.
-- 한도 카운터를 확인하지 못하면 RT-GWY-63·64·65·84·85와 RT-GWY-75의 제시 목록 POST는 503 `GWY_LIMIT_UNAVAILABLE`로 차단합니다. 대여 사전 조회는 통과합니다. 세션 조회 장애의 요청별 원본 확인과 구분합니다.
+- 한도 카운터를 확인하지 못하면 RT-GWY-63·64·65·84·85와 RT-GWY-75의 제시 목록 POST, RT-GWY-68의 기존 수단 재인증·연결 해제는 503 `GWY_LIMIT_UNAVAILABLE`로 차단합니다. 대여 사전 조회는 통과합니다. 세션 조회 장애의 요청별 원본 확인과 구분합니다.
 - 한도를 넘으면 서비스로 보내지 않고 429와 `Retry-After`(초)로 답합니다. 가입 여부나 계정 상태는 알리지 않습니다(R-GWY-04).
 
 ### 1.5 라우트 규칙
@@ -226,7 +227,7 @@
 | <a id="rt-gwy-65" name="rt-gwy-65"></a>RT-GWY-65 | POST `/account/signups/phone-challenges`<br>POST `/account/password-resets/challenges`<br>POST `/account/first-logins/challenges`<br>POST `/account/phone-verifications`<br>POST `/account/login-id-lookups/challenges` | account(중앙) | 없음 | 공개 | 없음 | 가입·재설정·이관 첫 로그인·목적별·아이디 찾기 문자 확인 시작. 번호와 IP 한도 적용(1.4) | [API-ACC-02](../account/Account_API명세서.md#api-acc-02), [API-ACC-13](../account/Account_API명세서.md#api-acc-13), [API-ACC-16](../account/Account_API명세서.md#api-acc-16), [API-ACC-80](../account/Account_API명세서.md#api-acc-80), [API-ACC-89](../account/Account_API명세서.md#api-acc-89) |
 | <a id="rt-gwy-66" name="rt-gwy-66"></a>RT-GWY-66 | POST `/account/signups/phone`<br>POST `/account/token-refreshes`<br>POST `/account/logouts`<br>POST `/account/withdrawal-results`<br>POST `/account/first-logins/consents`<br>POST `/account/first-logins/completions` | account(중앙) | 없음 | 공개 | 없음 | 별도 Gateway 한도 없음. 가입·동의·첫 로그인 증표와 본문의 재발급·로그아웃 토큰, 탈퇴 결과 조회 증표는 account에서 확인 | [API-ACC-04](../account/Account_API명세서.md#api-acc-04), [API-ACC-11](../account/Account_API명세서.md#api-acc-11), [API-ACC-12](../account/Account_API명세서.md#api-acc-12), [API-ACC-15](../account/Account_API명세서.md#api-acc-15), [API-ACC-18](../account/Account_API명세서.md#api-acc-18), [API-ACC-19](../account/Account_API명세서.md#api-acc-19) |
 | <a id="rt-gwy-67" name="rt-gwy-67"></a>RT-GWY-67 | PUT `/me/account/password` | account(중앙) | 없음 | 세션(일반, 최초 변경 제한) | 모든 역할 | 최초 변경 제한 세션이 통과하는 유일한 규칙(R-GWY-03) | [API-ACC-20](../account/Account_API명세서.md#api-acc-20) |
-| <a id="rt-gwy-68" name="rt-gwy-68"></a>RT-GWY-68 | GET `/me/account`<br>POST `/me/account/social-links/authorizations`<br>POST `/me/account/social-links/callbacks`<br>POST `/me/account/social-links/unlinks`<br>POST `/me/account/withdrawal-reauths/authorizations`<br>POST `/me/account/withdrawal-reauths/callbacks`<br>POST `/me/account/withdrawals`<br>POST `/me/account/withdrawal-receipts`<br>POST `/me/account/phone-changes`<br>POST `/me/account/recovery-codes`<br>POST `/me/account/security-reauths` | account(중앙) | 없음 | 세션(일반) | `CITIZEN` | 내 정보·소셜 연결·해제·탈퇴 재인증·신청·결과 증표 사전 발급과 번호 변경·복구 코드 교체·보안 재인증. 처리 중 제한 세션은 차단. 소셜 연결의 최근 로그인 10분은 account가 확인 | [API-ACC-21](../account/Account_API명세서.md#api-acc-21), [API-ACC-22](../account/Account_API명세서.md#api-acc-22), [API-ACC-23](../account/Account_API명세서.md#api-acc-23), [API-ACC-24](../account/Account_API명세서.md#api-acc-24), [API-ACC-25](../account/Account_API명세서.md#api-acc-25), [API-ACC-26](../account/Account_API명세서.md#api-acc-26), [API-ACC-76](../account/Account_API명세서.md#api-acc-76), [API-ACC-82](../account/Account_API명세서.md#api-acc-82), [API-ACC-84](../account/Account_API명세서.md#api-acc-84), [API-ACC-86](../account/Account_API명세서.md#api-acc-86) |
+| <a id="rt-gwy-68" name="rt-gwy-68"></a>RT-GWY-68 | GET `/me/account`<br>POST `/me/account/social-links/authorizations`<br>POST `/me/account/social-links/callbacks`<br>POST `/me/account/social-links/unlinks`<br>POST `/me/account/withdrawal-reauths/authorizations`<br>POST `/me/account/withdrawal-reauths/callbacks`<br>POST `/me/account/withdrawals`<br>POST `/me/account/withdrawal-receipts`<br>POST `/me/account/phone-changes`<br>POST `/me/account/recovery-codes`<br>POST `/me/account/security-reauths` | account(중앙) | 없음 | 세션(일반) | `CITIZEN` | 내 정보·소셜 연결·해제·탈퇴 재인증·신청·결과 증표 사전 발급과 번호 변경·복구 코드 교체·보안 재인증. 처리 중 제한 세션은 차단. 최근 로그인 10분은 account가 확인. 재인증·해제는 회원별 합산 한도 적용(1.4) | [API-ACC-21](../account/Account_API명세서.md#api-acc-21), [API-ACC-22](../account/Account_API명세서.md#api-acc-22), [API-ACC-23](../account/Account_API명세서.md#api-acc-23), [API-ACC-24](../account/Account_API명세서.md#api-acc-24), [API-ACC-25](../account/Account_API명세서.md#api-acc-25), [API-ACC-26](../account/Account_API명세서.md#api-acc-26), [API-ACC-76](../account/Account_API명세서.md#api-acc-76), [API-ACC-82](../account/Account_API명세서.md#api-acc-82), [API-ACC-84](../account/Account_API명세서.md#api-acc-84), [API-ACC-86](../account/Account_API명세서.md#api-acc-86), [API-ACC-95](../account/Account_API명세서.md#api-acc-95) |
 | <a id="rt-gwy-69" name="rt-gwy-69"></a>RT-GWY-69 | GET `/admin/account/admins/**`<br>POST `/admin/account/user-lookups` | account(중앙) | 없음 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 이용자 최소 정보 조회(Account F-ACC-21)는 관리자 화면의 요청을 전달하는 것이고 Gateway가 따로 부르지 않음 | [API-ACC-28](../account/Account_API명세서.md#api-acc-28)·[29](../account/Account_API명세서.md#api-acc-29), [API-ACC-42](../account/Account_API명세서.md#api-acc-42) |
 | <a id="rt-gwy-70" name="rt-gwy-70"></a>RT-GWY-70 | POST `/admin/account/admins/**`<br>GET·POST·PATCH `/admin/account/drivers/**`<br>GET `/admin/account/staff-requests/*` | account(중앙) | 없음 | 세션(일반) | `TENANT_MASTER` | 관리자 발급·변경과 배송기사 계정은 MASTER만 | [API-ACC-27](../account/Account_API명세서.md#api-acc-27), [API-ACC-30](../account/Account_API명세서.md#api-acc-30)~[41](../account/Account_API명세서.md#api-acc-41) |
 | <a id="rt-gwy-71" name="rt-gwy-71"></a>RT-GWY-71 | GET `/central/account/admins/**`<br>GET `/central/account/tenant-masters/*` | account(중앙) | 없음 | 세션(일반) | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 없음 | [API-ACC-44](../account/Account_API명세서.md#api-acc-44)~[46](../account/Account_API명세서.md#api-acc-46) |
@@ -300,7 +301,7 @@ Gateway가 스스로 제공하는 업무 API는 없습니다. 바깥에서 보�
 | 413 | GWY_BODY_TOO_LARGE | 본문이 규칙의 크기(기본 1MB, RT-GWY-48은 25MB(안))를 넘음 | F-GWY-01 E9 |
 | 429 | GWY_RATE_LIMITED | 요청 한도를 넘음. `Retry-After`에 남은 초 | F-GWY-01 E6, F-GWY-02 E2 |
 | 503 | GWY_SESSION_CHECK_UNAVAILABLE | Redis로 확인하지 못했고 account도 1초 안에 답하지 않음. 쓸 공개키가 없음 | F-GWY-01 E4, F-GWY-04 E1 |
-| 503 | GWY_LIMIT_UNAVAILABLE | 1.4의 공개 요청 한도 카운터를 쓸 수 없음 | F-GWY-02 E3 |
+| 503 | GWY_LIMIT_UNAVAILABLE | 1.4의 공개 요청 또는 재인증·연결 해제 한도 카운터를 쓸 수 없음 | F-GWY-01 E10, F-GWY-02 E3 |
 | 503 | GWY_UPSTREAM_UNAVAILABLE | 서비스에 연결할 수 없음 | F-GWY-01 E7, F-GWY-02 E4, F-GWY-03 E1 |
 | 504 | GWY_UPSTREAM_TIMEOUT | 서비스가 응답 대기 안에 답하지 않음. 서비스가 처리했을 수 있어 앱이 결과를 조회하거나 같은 요청 번호로 다시 보냄 | F-GWY-01 E7, F-GWY-02 E4, F-GWY-03 E1 |
 
@@ -384,7 +385,7 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | Redis(account가 씀) | 세션 기록 `account:session:{계정 번호}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 현재 세션 번호·버전·종류, 절대 만료 시각, 청구 담당자의 로그인 당시 계정 상태 버전, '원본 확인' 표시를 요청마다 읽음(F-GWY-01 4단계) | 기록이 없거나 '원본 확인' 표시가 있거나 응답이 없으면 account에 묻음. 결과를 저장하지 않음(D-GWY-09) |
 | account(중앙) | F-ACC-20 세션·계정 상태 확인 | [API-ACC-57](../account/Account_API명세서.md#api-acc-57) `POST /internal/account/session-checks` | Redis에서 확인하지 못한 세션·계정 상태(F-GWY-01 A1) | 1초. 답이 없으면 503 `GWY_SESSION_CHECK_UNAVAILABLE`로 막음. 다시 묻지 않음 |
 | account(중앙) | F-ACC-19 서명 공개키 제공 | [API-ACC-56](../account/Account_API명세서.md#api-acc-56) `GET /internal/account/signing-keys` | 지금 쓰는 키, 다음 키, 교체 유예 중인 이전 키(F-GWY-04) | 마지막 정상 갱신 후 24시간 미만에만 기존 키를 쓰고 다음 주기에 다시 받음 |
-| Redis(Gateway가 씀) | 요청 한도 카운터 `gateway:limit:{한도 이름}:{대상}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 1.4의 한도를 셈 | 대여 사전 조회는 통과, 한도가 있는 공개 요청은 503 `GWY_LIMIT_UNAVAILABLE`(D-GWY-06) |
+| Redis(Gateway가 씀) | 요청 한도 카운터 `gateway:limit:{한도 이름}:{대상}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 1.4의 한도를 셈 | 대여 사전 조회는 통과, 한도가 있는 공개 요청과 재인증·연결 해제는 503 `GWY_LIMIT_UNAVAILABLE`(D-GWY-06) |
 
 - Gateway가 account를 부를 때는 `X-Internal-Service: gateway`, `X-Internal-Token`, `X-Request-ID`를 넣습니다. 조회뿐이라 `Idempotency-Key`는 없습니다.
 - 정책 초안 접수 [API-POL-20](../policy/Policy_API명세서.md#api-pol-20)은 내부 전용입니다. 외부 경로에 등록하지 않으며 Gateway가 대행 호출하지 않습니다.
@@ -422,7 +423,7 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | GWY_BODY_TOO_LARGE | 413 | 보낸 내용이 너무 큽니다. | F-GWY-01 E9 | 크기를 줄여 다시 |
 | GWY_RATE_LIMITED | 429 | 요청이 많습니다. 잠시 후 다시 시도해 주세요. | F-GWY-01 E6, F-GWY-02 E2 | `Retry-After` 뒤 |
 | GWY_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | F-GWY-01 E4, F-GWY-04 E1 | 잠시 뒤 |
-| GWY_LIMIT_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | F-GWY-02 E3 | 잠시 뒤 |
+| GWY_LIMIT_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | F-GWY-01 E10, F-GWY-02 E3 | 잠시 뒤 |
 | GWY_UPSTREAM_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | F-GWY-01 E7, F-GWY-02 E4, F-GWY-03 E1 | 잠시 뒤. 변경 요청은 같은 요청 번호로 |
 | GWY_UPSTREAM_TIMEOUT | 504 | 잠시 후 다시 시도해 주세요. | F-GWY-01 E7, F-GWY-02 E4, F-GWY-03 E1 | 결과를 조회하거나 같은 요청 번호로 |
 

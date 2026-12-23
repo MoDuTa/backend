@@ -129,7 +129,8 @@ account pod는 2개다. 스케줄은 실행 잠금 없이 행 단위 조건 갱�
 - 로그인이 필요한 구역(`/me`, `/admin`, `/central`, `/ops`)은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Version`, `X-Request-ID`만 믿는다. 본문에 다른 계정·지자체를 넣어도 쓰지 않는다. 세션 종류별 통과 여부는 Gateway가 판정하고([Gateway API 명세서](../gateway/Gateway_API명세서.md) 1.5·1.6), account는 대상의 관할과 상태를 다시 확인한다.
 - 공개 경로는 Gateway가 세션을 검사하지 않는다. 로그인·소셜 인가(RT-GWY-63·64)는 IP마다 1분 30회, 비밀번호 로그인은 IP와 로그인 식별자(시민은 아이디) 조합마다 1분 5회도 적용한다. API-ACC-11·12의 본문 토큰은 account가 직접 검증한다.
 - [Gateway 1.4](../gateway/Gateway_API명세서.md#14-요청-한도-응답-대기-본문-크기)에 따라 문자 확인 시작(02·13·16·80)은 IP마다 10분 30회, IP와 정규화 번호 조합마다 10분 5회로 제한한다. 문자 결과 확인(03·17·81)은 별도로 IP마다 10분 30회다. 01·14·83은 업무별로 IP마다 10분 30회, IP와 대상 조합마다 10분 5회다. account는 확인 시작 시 번호·목적별 60초 간격과 한국 날짜 기준 하루 10회, 확인 시 실제 불일치 5회 제한을 적용한다.
-- 한도 초과는 429와 `Retry-After`, 한도 카운터 장애는 503으로 전달 전에 차단한다. RT-GWY-68의 76·82·84·86은 일반 세션의 시민 본인만 호출한다. 89는 RT-GWY-65, 90·91은 RT-GWY-85를 적용한다. 로그인 한도는 RT-GWY-63의 아이디 기준이다.
+- Gateway가 일반 세션의 회원 번호로 API-ACC-86 기존 수단 재인증과 API-ACC-95 소셜 계정 연결 해제를 1분 5회(안) 합산한다. 수단·제공자·IP·세션이 바뀌어도 성공·실패를 모두 센다. 초과 시 429 `GWY_RATE_LIMITED`와 `Retry-After`(초), 카운터 장애 시 503 `GWY_LIMIT_UNAVAILABLE`을 반환하고 Account로 전달하지 않는다.
+- 한도 초과는 429와 `Retry-After`, 한도 카운터 장애는 503으로 전달 전에 차단한다. RT-GWY-68의 76·82·84·86·95는 일반 세션의 시민 본인만 호출한다. 89는 RT-GWY-65, 90·91은 RT-GWY-85를 적용한다. 로그인 한도는 RT-GWY-63의 아이디 기준이다.
 - 역할 코드는 ERD의 `CITIZEN`, `ROOT`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL`, `DRIVER`, `BILLING_OPERATOR`, `ACCOUNT_OPERATOR`(account 운영 담당자, D-ACC-50)다. 계정 상태 코드는 `FIRST_LOGIN`(첫 로그인 전), `JOINING`(가입 처리 중), `ACTIVE`(정상·사용), `WITHDRAWING`(탈퇴 처리 중), `WITHDRAWN`(탈퇴), `STOPPING`(중지 처리 중), `STOPPED`(사용 중지)이고 중지 사유는 `ADMIN`(관리자 중지), `TERMINATED`(운영 종료)다.
 - 입력 형식(안, 기능명세서 부록)은 시민 아이디 5~20자(영문 소문자로 시작, 영문 소문자·숫자만. 받은 값을 소문자로 바꿔 저장·비교하므로 대소문자 구분 없이 유일하다. 직원 고정 로그인 ID와 같은 유일 색인으로 중복을 막아 서로 겹치지 않는다. D-ACC-61), 국내 휴대전화(공백·하이픈 제거, +82 10을 010으로 정규화한 숫자 11자리), 비밀번호 8~64자(영문 대·소문자·숫자·특수문자 포함, 공백·한글 불가, 로그인 ID·전화번호와 다름), 이름 2~30자, 연락처 숫자 10~11자, 로그인 ID 4~40자, 사유 5~200자, 목록 기본 20개·최대 100개다. 어긋나면 400 `ACC_INVALID_REQUEST`다. 아래 각 API의 오류 표에서는 이 공통 오류와 Gateway가 답하는 401·403·429를 다시 적지 않는다.
 - 모든 변경 API는 감사 기록([EV-ACC-06](#ev-acc-06))을 같은 트랜잭션의 outbox로 남긴다.
@@ -286,8 +287,8 @@ Content-Type: application/json
 
 - POST `/account/signups/phone` · F-ACC-01 시민 전화번호 회원가입(4~6단계, A1~A7) · S1 가입 확정 · R-ACC-03·05·15 · D-ACC-61·62·63
 - 증표 상태로 갈린다. 발급됨이면 새 가입(10분 넘은 가입 처리 중 계정은 정리하고 EV-ACC-01), 사용 중이면 처음 입력과 같을 때 기존 가입 요청 번호로 동의 확인을 이어 가고(F-ACC-01 A2), 사용 완료면 완료 뒤 24시간 안에 회원 번호만 다시 준다(F-ACC-01 A3).
-- 이관 원본이나 사전 검사에만 있는 번호는 점유로 보지 않는다. 이관 등록과 가입이 겹치면 먼저 등록된 계정으로 재판정한다. PASS 도입 전까지 전화번호 하나당 계정 하나로 제한한다. 문자 인증이 끝나도 정상 계정의 번호는 입력한 이름과 관계없이 409 `ACC_PHONE_UNAVAILABLE`로 거절한다. 첫 로그인 전 계정은 인증 번호와 공백을 뺀 이름의 대조값이 같을 때만 409 `ACC_FIRST_LOGIN_REQUIRED`로 안내한다. 다르면 정상 계정과 같은 거절 응답이다.
-- 기존 회원 정보나 이름 일치 여부를 응답에 넣지 않는다. 기존 계정·세션·소셜 연결·이관 상태를 변경하지 않으며 동의 저장과 번호 분리 알림을 요청하지 않는다. 재할당 번호의 현재 사용자도 기존 등록이 정리되기 전까지 가입할 수 없다.
+- 이관 원본이나 사전 검사에만 있는 번호는 점유로 보지 않는다. 이관 등록과 가입이 겹치면 먼저 등록된 계정으로 재판정한다. PASS 도입 전까지 전화번호 하나당 계정 하나로 제한한다. 정상·첫 로그인 전·탈퇴 처리 중 계정이 점유한 번호는 이름을 대조하지 않고 제출한 발급됨 증표를 무효로 커밋한 뒤 같은 409 `ACC_PHONE_UNAVAILABLE`로 거절한다. 재사용은 409 `ACC_SIGNUP_PROOF_INVALID`다. 아이디 중복은 증표를 무효로 하지 않는다.
+- 기존 회원 정보나 이름 일치 여부를 응답에 넣지 않는다. 기존 계정·세션·소셜 연결·이관 상태를 변경하지 않으며 동의 저장과 번호 분리 알림을 요청하지 않는다. 재할당 번호의 현재 사용자도 기존 등록이 정리되기 전까지 가입할 수 없다. 앱은 기존 로그인·이관 첫 로그인·아이디 찾기·고객센터를 같은 화면에 안내한다.
 - 아이디는 이 제출에서만 확인한다. 가입 화면용 아이디 중복 확인 API는 두지 않는다(D-ACC-61).
 - 동의 기록은 Policy F-POL-09 가입 필수 동의 기록([API-POL-16](../policy/Policy_API명세서.md#api-pol-16))을 3초 안에 부른다. 결과를 모르면 `PENDING`으로 답하고 앱은 같은 증표·같은 입력으로 다시 제출한다.
 - 이 API는 세션을 만들지 않는다. 가입 뒤 API-ACC-08로 로그인한다.
@@ -313,9 +314,8 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 409 | ACC_PHONE_UNAVAILABLE | 정상 계정의 번호(이름 무관), 본인 대조값이 다른 첫 로그인 전 계정의 번호 또는 탈퇴 처리 중인 번호. 아이디 찾기·고객센터 안내 | F-ACC-01 E1·A5·A6·A7 |
+| 409 | ACC_PHONE_UNAVAILABLE | 정상·첫 로그인 전·탈퇴 처리 중 계정의 번호. 이름과 관계없이 같은 안내와 증표 무효 처리 | F-ACC-01 E1·A4~A7 |
 | 409 | ACC_SIGNUP_IN_PROGRESS | 다른 신청이 10분 이하 가입 처리 중 | F-ACC-01 E1 |
-| 409 | ACC_FIRST_LOGIN_REQUIRED | 인증한 번호가 첫 로그인 전 계정에 있고 본인 대조값이 같음. 제출한 증표로 첫 로그인 인증을 대신하지 않음 | F-ACC-01 A4 |
 | 409 | ACC_LOGIN_ID_TAKEN | 이미 쓰이는 아이디. 가입을 접수하지 않고 증표는 발급됨으로 둠. 다른 아이디로 다시 제출 | F-ACC-01 E7 |
 | 409 | ACC_SIGNUP_PROOF_INVALID | 전화번호 불일치, 발급됨 증표 만료·무효, 사용 중 증표의 입력 불일치, 완료 결과 조회 조건 미충족 | F-ACC-01 E4 |
 | 409 | ACC_CONSENT_REJECTED | policy가 미저장 요청을 최종 거절(목록 만료, 필수 동의 누락, 대상·버전 불일치). 가입 처리 중 계정을 지우고 증표를 무효로 하며 EV-ACC-01을 남김. 새 증표와 새 제시 목록으로 다시 제출 | F-ACC-01 E6, S1 E2 |
@@ -718,7 +718,7 @@ Content-Type: application/json
 
 ### 2.14 API-ACC-14 비밀번호 재설정
 
-- POST `/account/password-resets` · F-ACC-06 시민 비밀번호 재설정(2~5단계, A2) · R-ACC-04·15 · D-ACC-58·62
+- POST `/account/password-resets` · F-ACC-06 시민 비밀번호 재설정(2~5단계) · R-ACC-04·15 · D-ACC-58·62
 - 등록 번호의 문자 확인과 이름 일치로 본인을 확인한다. 소셜 재인증이나 복구 코드는 받지 않는다. 문자 확인이 끝나지 않았으면 API-ACC-81에서 먼저 확인한다. 아이디와 비밀번호가 있는 정상 계정만 자격을 바꾸고 세션·갱신 수단을 폐기한다(세션마다 EV-ACC-02, 보안 알림 EV-ACC-11).
 - 이름은 공백을 모두 지운 뒤 그 계정의 본인 대조값과 대조한다. 이름이 달라도 번호를 떼지 않고 거절만 한다.
 
@@ -829,7 +829,7 @@ Content-Type: application/json
 ### 2.17 API-ACC-17 첫 로그인용 번호 인증·이름 대조
 
 - POST `/account/first-logins/verifications` · F-ACC-30 이관 회원 첫 로그인(2단계, A1) · R-ACC-04·15 · D-ACC-62·65
-- 첫 로그인 목적의 문자 일치를 확인하고, 인증한 전화번호와 입력한 이름이 기관 자료로 만든 그 계정의 본인 대조값과 맞는지 대조한다. 맞으면 그 회원의 첫 로그인 확인값(발급 후 30분 미만)을 준다. 기관 증빙이나 원천 소유 확인은 받지 않는다. 이미 접수된 신청은 같은 결과를 이어 간다.
+- 첫 로그인 목적의 문자 일치를 확인하고, 인증한 전화번호와 입력한 이름이 기관 자료로 만든 그 계정의 본인 대조값과 맞는지 대조한다. 맞으면 그 회원의 첫 로그인 확인값(발급 후 30분 미만)을 준다. 기관 증빙이나 원천 소유 확인은 받지 않는다. 이미 접수된 신청은 같은 결과를 이어 간다. 문자 일치 후 이름 대조는 인증 요청마다 한 번이다. 불일치도 사용 완료로 확정한 뒤 응답한다. 다시 대조하려면 새 문자 인증이 필요하다. 미도착·통신 장애는 소비하지 않는다.
 - 그 회원의 이관 기록이 있는 지자체 가운데 서비스 개시(활성 전환 적용)가 기록된 곳이 하나도 없으면 확인값을 주지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -850,7 +850,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 409 | ACC_FIRST_LOGIN_UNAVAILABLE | 인증 뒤 확인해 보니 대상이 없거나 정리·탈퇴로 진행할 수 없음. 로그인 또는 기관 문의 안내 | F-ACC-30 E1 |
-| 409 | ACC_FIRST_LOGIN_NAME_MISMATCH | 입력한 이름이 기관 자료의 이름과 맞지 않음. 확인값을 주지 않고 계정과 이관 건은 그대로 둠 | F-ACC-30 E8 |
+| 409 | ACC_FIRST_LOGIN_NAME_MISMATCH | 입력한 이름이 기관 자료의 이름과 맞지 않음. 확인값을 주지 않고 해당 인증 요청을 소비함. 계정과 이관 건은 유지 | F-ACC-30 E8 |
 | 409 | ACC_SERVICE_NOT_OPENED | 그 회원의 이관 기록이 있는 지자체가 모두 서비스 개시 전 | F-ACC-30 E10 |
 
 ```http
@@ -3782,6 +3782,7 @@ Authorization: Bearer <access-token>
 
 - POST `/me/account/security-reauths` · 시민 본인 · F-ACC-32·34
 - 요청 본문은 purpose, currentPassword 또는 socialProof 항목을 사용한다.
+- 1.2에 따라 Gateway가 API-ACC-86·95를 회원별로 합산한다. 한도 초과(429) 또는 카운터 장애(503) 시 Account에 전달되지 않는다.
 - 성공 시 reauthProof, expiresAt 항목을 반환한다.
 - 현재 계정과 목적·세션·자격 버전에 묶어 최대 10분 내 한 번만 사용한다.
 
@@ -3889,7 +3890,7 @@ Content-Type: application/json
 
 ### 2.68 아이디 찾기, 번호가 떼인 계정의 번호 등록
 
-12/21에 더한 API다(D-ACC-61·63·64·68·69). 89~91은 공개 경로, 92는 일반 세션의 시민 본인 경로다. Gateway 경로와 한도는 1.2를 따른다.
+12/21에 더한 API다(D-ACC-61·63·64·68·69). 89~91은 공개 경로다. Gateway 경로와 한도는 1.2를 따른다.
 
 <a id="api-acc-89" name="api-acc-89"></a>
 
@@ -3929,7 +3930,7 @@ Content-Type: application/json
 
 #### API-ACC-90 아이디 찾기
 
-- POST `/account/login-id-lookups` · 공개 · F-ACC-36 시민 아이디 찾기(2~4단계, A1·A2) · R-ACC-15 · D-ACC-62·64
+- POST `/account/login-id-lookups` · 공개 · F-ACC-36 시민 아이디 찾기(2~4단계, A2) · R-ACC-15 · D-ACC-62·64
 - 문자 확인을 마친 번호의 계정과 입력한 이름으로 만든 본인 대조값이 맞으면 아이디를 가리지 않고 전체를 알려 준다. 인증 요청을 한 번 소비하고 감사 기록(EV-ACC-06)을 남긴다. 계정·자격·세션은 바꾸지 않고 이름이 달라도 번호를 떼지 않는다.
 - 첫 로그인 전 계정에는 아이디가 없으므로 이관 회원 첫 로그인을 안내한다.
 
@@ -4001,7 +4002,8 @@ Content-Type: application/json
 
 - POST `/me/account/social-links/unlinks` · 시민 본인 · F-ACC-27 시민 소셜 계정 연결 A2 · D-ACC-35
 - 최근 10분 안에 로그인한 정상 시민의 일반 세션과 현재 모두타 비밀번호가 필요하다. 회원 번호는 세션에서 얻는다. PASS·문자 인증이나 제공자 재로그인은 요구하지 않는다. 비밀번호는 로그와 이벤트에 남기지 않는다.
-- 본인 계정과 해당 제공자 연결을 잠근 뒤 상태·세션·자격 버전을 다시 확인한다. 실제 연결만 삭제하고 같은 트랜잭션에서 EV-ACC-06과 EV-ACC-11에 `SOCIAL_UNLINKED`를 기록한다. 같은 연결에 의존한 미사용 증표나 진행 중이던 콜백은 사용할 수 없다. 재연결은 새 인가로 시작한다.
+- 1.2에 따라 Gateway가 API-ACC-86·95를 회원별로 합산한다. 한도 초과(429) 또는 카운터 장애(503) 시 Account에 전달되지 않는다.
+- 본인 계정과 해당 제공자 연결을 잠근 뒤 상태·세션·자격 버전을 다시 확인한다. 실제 연결만 삭제하고 같은 트랜잭션에서 EV-ACC-06과 EV-ACC-11에 `SOCIAL_UNLINKED`를 기록한다. 같은 연결에 의존한 미사용 증표나 진행 중이던 콜백은 사용할 수 없다. 재연결은 새 인가로 시작한다. 해제와 함께 관련 증표와 미완료 인가를 무효화한다. 사용·콜백 확정 시 같은 잠금 아래 연결 식별자와 연결 시각을 발급 당시 값과 대조한다. 해제 후 같은 제공자를 다시 연결해도 이전 증표나 인가 결과를 허용하지 않는다.
 - 아이디·비밀번호, 현재 세션과 다른 제공자 연결은 유지한다. 제공자 계정을 삭제하지 않는다. 해제 후 그 소셜 계정으로 로그인하면 API-ACC-06은 `NOT_LINKED`를 반환한다. 응답을 잃으면 API-ACC-21로 현재 연결을 조회한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -4990,7 +4992,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 | billing | F-BIL-13 회원 탈퇴 전 청구 확인 | [API-BIL-23](../billing/Billing_API명세서.md#api-bil-23) | rental이 잠근 뒤 두 번째 잠금 확인. `userId`, `withdrawalRequestId`, 접수 시각을 `acceptedAt`으로 보냄. `Idempotency-Key`는 `{회원 번호}:{탈퇴 요청 번호}`. `LOCKED`면 확정, `BLOCKED`면 `blocks[].reason`을 사유 범주로 옮겨 원복. `NOT_LOCKED`(취소·확정·교체된 요청)는 account 원본과 다르면 미확정으로 두고 수동 확인 대상(안) | billing이 잠갔을 수 있으므로 같은 번호로 다시 확인. 원복하면 EV-ACC-03으로 해제 |
 | 지역 field-ops | F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 | [API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35) | 기사 중지 전 잠금 확인(API-ACC-40, F-ACC-25). 경로의 `driverId`, `X-Tenant-ID`, `stopRequestId`, `requestType = LOCK_CHECK`. `LOCKED`면 확정, `REJECTED`면 원복하고 응답의 `rejectCode`(`ON_DUTY`·`LOADED`·`OTHER_LOCK`)를 그대로 `rejectReason`에 옮김(`loadCount`는 `LOADED`일 때만 함께 저장하고 `activeSessionCount`로 사유를 유도하지 않음), `RELEASED`는 이미 재개로 풀린 요청이라 결과를 바꾸지 않음. 404 `FOP_DRIVER_NOT_FOUND`·409 `FOP_STOP_REQUEST_CONFLICT`는 미확정으로 두고 수동 확인 대상 | 중지 처리 중 유지, 승인된 잠금을 풀지 않음(S5 E1). F-ACC-25가 같은 중지 요청 번호로 다시 확인 |
 | policy | F-POL-09 가입 필수 동의 기록 | [API-POL-16](../policy/Policy_API명세서.md#api-pol-16) `POST /internal/policy/signup-consents` | 가입 확정(API-ACC-04), 이관 첫 로그인 동의(API-ACC-18), F-ACC-24의 미확정 결과 재확인. 본문은 policy의 이름으로 보냄: `flowType`, `flowId`, `presentationId`, `signupRequestId`, `accountId`(account의 회원 번호 `userId`), `choices[]{versionId,itemCode,isAgreed}`. `Idempotency-Key` 없음(`signupRequestId` 유일). 200 `status = RECORDED`면 승인. 409 `POL_PRESENTATION_EXPIRED`·`POL_PRESENTATION_MISMATCH`·`POL_REQUIRED_NOT_AGREED`는 최종 거절(`ACC_CONSENT_REJECTED`, EV-ACC-01 발행), `POL_CONSENT_INPUT_CONFLICT`는 `ACC_CONSENT_INPUT_CONFLICT`. `POL_CONSENT_CLEARED`(이미 정리한 신청)와 `POL_MEMBER_WITHDRAWN`(탈퇴 확정 회원)은 그 신청을 끝내고 `ACC_CONSENT_REJECTED`로 답하며 EV-ACC-01은 다시 보내지 않음 | 3초. 무응답과 503 `POL_CONSENT_UNCONFIRMED`는 승인·거절을 추정하지 않고 가입 처리 중 유지. 같은 본문으로 다시 확인(S1 E1) |
-| tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` | 지자체 GENERAL·배송기사의 새 발급·재개·교체·재발급·정보 수정 저장 직전에 `flags.isAccountManageAllowed`를 한 번 확인(API-ACC-27·31·32·33·38·39). 거짓이면 `ACC_TENANT_NOT_MANAGEABLE`. F-ACC-23의 준비 확인 대기(`operationStatus`가 `REGISTERED`가 아니면 준비 전환 확인)·종료 처리 복구(`operationStatus = ENDED`, `endedAt`)와 하루 한 번 사본 대조(`latestChangeNo`, `appliedNo`를 `tenant_followup`의 값과 각각 비교해 더 클 때만 반영). 번호 증가와 무관하게 개시 시각이 비어 있을 때만 `firstActivatedAt`으로 채운다(D-TNT-55). `reservationNo` 조회 인자는 쓰지 않음. 404 `TNT_TENANT_NOT_FOUND`는 `ACC_TENANT_NOT_MANAGEABLE`로 거절 | 무응답·503 `TNT_SOURCE_UNAVAILABLE`이면 변경 API는 저장하지 않고 503 `ACC_TENANT_CHECK_UNAVAILABLE`. F-ACC-23은 기존 제한과 미완료 기록 유지 |
+| tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` | 지자체 GENERAL·배송기사의 새 발급·재개·교체·재발급·정보 수정 저장 직전에 `flags.isAccountManageAllowed`를 한 번 확인(API-ACC-27·31·32·33·37·38·39). 거짓이면 `ACC_TENANT_NOT_MANAGEABLE`. F-ACC-23의 준비 확인 대기(`operationStatus`가 `REGISTERED`가 아니면 준비 전환 확인)·종료 처리 복구(`operationStatus = ENDED`, `endedAt`)와 하루 한 번 사본 대조(`latestChangeNo`, `appliedNo`를 `tenant_followup`의 값과 각각 비교해 더 클 때만 반영). 번호 증가와 무관하게 개시 시각이 비어 있을 때만 `firstActivatedAt`으로 채운다(D-TNT-55). `reservationNo` 조회 인자는 쓰지 않음. 404 `TNT_TENANT_NOT_FOUND`는 `ACC_TENANT_NOT_MANAGEABLE`로 거절 | 무응답·503 `TNT_SOURCE_UNAVAILABLE`이면 변경 API는 저장하지 않고 503 `ACC_TENANT_CHECK_UNAVAILABLE`. F-ACC-23은 기존 제한과 미완료 기록 유지 |
 | 카카오·네이버(외부) | 인가 코드 교환, 식별자 조회 | 각 제공자 문서 | API-ACC-06·23·25·88 | 503 `ACC_SOCIAL_PROVIDER_UNAVAILABLE`. 처음부터 다시 |
 | Octomo(외부) | 발신 번호·문자 확인 | POST /public/message/exists | 03·17·81. 번호와 임의 본문을 서버에서만 대조 | exists=false는 대기. 429·장애면 간격을 두고 기한 내 재확인, 인증 성공 처리 금지 |
 
@@ -5548,7 +5550,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_WITHDRAWAL_NOT_FOUND | 404 | 탈퇴 요청을 찾을 수 없습니다. | API-ACC-73 · F-ACC-31 E5 | 불가 |
 | ACC_MANUAL_CHECK_NOT_FOUND | 404 | 수동 확인 건을 찾을 수 없습니다. | API-ACC-54·72·74·75 · F-ACC-31 E1, F-ACC-25 E3, F-ACC-26 E3 | 불가 |
 | ACC_ACCOUNT_NOT_ACTIVE | 409 | 지금 계정 상태에서는 할 수 없습니다. | API-ACC-22·23·26·95 · F-ACC-27 E2·E7, 사전 조건 | 불가 |
-| ACC_ACCOUNT_TERMINATED | 409 | 운영 종료로 중지된 계정입니다. | API-ACC-30·31~40·49 · F-ACC-13 E3, F-ACC-16 E3, F-ACC-17 E2 | 불가 |
+| ACC_ACCOUNT_TERMINATED | 409 | 운영 종료로 중지된 계정입니다. | API-ACC-30·31·37~40·49 · F-ACC-13 E3, F-ACC-16 E3, F-ACC-17 E2 | 불가 |
 | ACC_BILLING_OPERATOR_REPLACE_DENIED | 409 | 청구 운영 담당자는 교체할 수 없습니다. 새 계정을 발급해 주세요. | API-ACC-49 · F-ACC-13 E9 | 불가 |
 | ACC_CENTRAL_MASTER_EXISTS | 409 | 중앙 MASTER가 이미 있습니다. 교체·재발급을 이용해 주세요. | API-ACC-51 · F-ACC-11 E1 | 불가 |
 | ACC_CHANGE_NOT_ALLOWED | 409 | 이 계정은 중지·재개할 수 없습니다. 교체·재발급을 이용해 주세요. | API-ACC-30·31·47·48 · F-ACC-13 E1 | 불가 |
@@ -5556,11 +5558,10 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_CONSENT_NOT_APPROVED | 409 | 동의가 아직 확인되지 않았습니다. | API-ACC-19 · F-ACC-30 E5 | 동의 확인 뒤 |
 | ACC_CONSENT_REJECTED | 409 | 동의 내용을 확인할 수 없습니다. 약관을 다시 확인하고 제출해 주세요. | API-ACC-04·18 · F-ACC-01 E6, S1 E2, F-ACC-30 E6 | 새 목록으로 |
 | ACC_CREDENTIAL_CHANGED | 409 | 비밀번호나 세션이 바뀌었습니다. 다시 로그인해 주세요. | API-ACC-08~10·20 · F-ACC-03 E5, S2 E2, F-ACC-07 E5 | 다시 로그인 뒤 |
-| ACC_DRIVER_STOP_IN_PROGRESS | 409 | 계정 중지를 처리하고 있습니다. 결과를 먼저 확인해 주세요. | API-ACC-10~39 · F-ACC-03 E2, F-ACC-16 E1 | 결과 확인 뒤 |
-| ACC_PHONE_UNAVAILABLE | 409 | 이 전화번호로는 진행할 수 없습니다. 이미 가입했다면 아이디 찾기를 이용하고, 번호를 새로 받았다면 고객센터에 문의해 주세요. | API-ACC-01·02·04·82·83·91 · F-ACC-01 E1·A5·A6·A7, F-ACC-32·33 | 불가 |
+| ACC_DRIVER_STOP_IN_PROGRESS | 409 | 계정 중지를 처리하고 있습니다. 결과를 먼저 확인해 주세요. | API-ACC-10·37~39 · F-ACC-03 E2, F-ACC-16 E1 | 결과 확인 뒤 |
+| ACC_PHONE_UNAVAILABLE | 409 | 이 전화번호로는 진행할 수 없습니다. 로그인, 이관 회원 첫 로그인, 아이디 찾기 또는 고객센터를 이용해 주세요. | API-ACC-01·02·04·82·83·91 · F-ACC-01 E1·A4~A7, F-ACC-32·33 | 불가 |
 | ACC_FIRST_LOGIN_PROOF_INVALID | 409 | 인증이 만료됐습니다. 전화번호 인증부터 다시 해 주세요. | API-ACC-18·19 · F-ACC-30 E3 | 인증부터 |
-| ACC_FIRST_LOGIN_REQUIRED | 409 | 기존 서비스에서 옮겨 온 계정입니다. 첫 로그인을 진행해 주세요. | API-ACC-04 · F-ACC-01 A4 | 불가(첫 로그인으로) |
-| ACC_FIRST_LOGIN_NAME_MISMATCH | 409 | 입력한 이름이 기존 서비스에 등록된 이름과 다릅니다. 기존 기관에 등록된 이름을 확인해 주세요. | API-ACC-17 · F-ACC-30 E8 | 이름 확인 뒤 |
+| ACC_FIRST_LOGIN_NAME_MISMATCH | 409 | 입력한 이름이 기존 서비스에 등록된 이름과 다릅니다. 기존 기관에 등록된 이름을 확인해 주세요. | API-ACC-17 · F-ACC-30 E8 | 이름 확인과 새 문자 인증 뒤 |
 | ACC_LOGIN_ID_TAKEN | 409 | 이미 쓰이는 아이디입니다. 다른 아이디를 입력해 주세요. | API-ACC-04·19 · F-ACC-01 E7, F-ACC-30 E9 | 다른 아이디로 |
 | ACC_REPHONE_PROOF_INVALID | 409 | 인증이 만료됐습니다. 다시 로그인해 주세요. | API-ACC-91 · F-ACC-32 A1 | 로그인부터 |
 | ACC_SERVICE_NOT_OPENED | 409 | 아직 서비스 개시 전입니다. 개시 뒤에 이용해 주세요. | API-ACC-17 · F-ACC-30 E10 | 개시 뒤 |
@@ -5590,7 +5591,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_STOP_REQUEST_MISMATCH | 409 | 중지 내역이 바뀌었습니다. 다시 조회해 주세요. | API-ACC-38 · F-ACC-16 E7 | 다시 조회 뒤 |
 | ACC_TENANT_ENDED | 409 | 운영이 종료된 지자체입니다. | API-ACC-55·61·62·93 · F-ACC-18 E2, F-ACC-29 P2 | 불가 |
 | ACC_TENANT_NOT_ENDED | 409 | 운영 종료가 반영되지 않은 지자체입니다. | API-ACC-63·77·78 · F-ACC-29 P2·E7, F-ACC-23 E4 | 종료 반영 뒤 |
-| ACC_TENANT_NOT_MANAGEABLE | 409 | 지금 지자체 상태에서는 계정을 관리할 수 없습니다. | API-ACC-27·31~33~39 · F-ACC-11 E2, F-ACC-13 E2, F-ACC-14 E1, F-ACC-16 E2 | 상태가 바뀐 뒤 |
+| ACC_TENANT_NOT_MANAGEABLE | 409 | 지금 지자체 상태에서는 계정을 관리할 수 없습니다. | API-ACC-27·31~33·37~39 · F-ACC-11 E2, F-ACC-13 E2, F-ACC-14 E1, F-ACC-16 E2 | 상태가 바뀐 뒤 |
 | ACC_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴를 처리하고 있습니다. 결과를 확인해 주세요. | API-ACC-06·08 · F-ACC-02 E2, F-ACC-03 E2 | 원복 뒤 |
 | ACC_WITHDRAWAL_NOT_CONFIRMED | 409 | 확정되지 않은 탈퇴 요청입니다. | API-ACC-73 · F-ACC-31 E5 | 불가 |
 | ACC_WITHDRAWAL_RECEIPT_EXPIRED | 409 | 확인 기간이 지났습니다. 탈퇴를 새로 신청해 주세요. | API-ACC-26 · F-ACC-09 E2 | 새 증표로 |
@@ -5601,7 +5602,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10 · F-ACC-02 E6, S2 E3 | 가능 |
 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·23~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
 | ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
-| ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
+| ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
 
 예외를 오류가 아니라 200 응답의 상태값으로 답하는 것은 아래와 같다.
 
@@ -5642,8 +5643,11 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 ## 7. 미정
 이 절의 외부 협의 항목은 제안이다. 이미 확정한 경로·이벤트 번호와 내부 처리 기준은 유지하고, 상대 서비스의 변경이나 운영 승인이 필요한 범위만 협의한다.
 
-- 앱 제안. 신규 인증·복구 화면의 일회용 코드 표시, 아이디 입력과 아이디 찾기 화면, `PHONE_REQUIRED` 응답 뒤의 번호 등록 화면, 등록된 번호의 첫 로그인·아이디 찾기·고객센터 안내 화면을 맞춘다.
+- 앱 제안. 신규 인증·복구 화면의 일회용 코드 표시, 아이디 입력과 아이디 찾기 화면, `PHONE_REQUIRED` 응답 뒤의 번호 등록 화면, 등록된 번호의 기존 로그인·이관 첫 로그인·아이디 찾기·고객센터 공통 안내 화면을 맞춘다.
 - 12/21에 원천 소유 확인(공개 API 하나, 내부 대조 API 하나, 완료 이벤트 하나)을 없앴다(D-ACC-65). 없앤 번호는 다시 쓰지 않는다.
+- 소셜 가입 API-ACC-07, 아이디·비밀번호 사후 등록 API-ACC-92와 해당 기능 F-ACC-37의 번호는 재사용하지 않는다. 배송기사 정보 수정 API-ACC-37은 유지한다.
+- 적용 전 소셜 전용 회원 수를 확인한다. 대상이 있으면 기존 회원 번호·권리·소셜 연결을 보존하며 자격 등록을 마친 뒤 새 제약을 적용한다. Notification이 SOCIAL_UNLINKED를 적재하는지 검증한 뒤 해제 기능과 EV-ACC-11 발행을 활성화한다.
+- 등록 완료 후 보류되지 않은 첫 로그인 전 회원의 원본 정정은 현재 API-ACC-62의 허용 범위 밖이다. API-ACC-93의 종료 처리를 정정으로 사용하지 않는다. 담당자 협의는 Account 기능명세서 5.2를 따른다.
 
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
