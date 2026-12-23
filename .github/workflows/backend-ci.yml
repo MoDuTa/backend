@@ -1,6 +1,8 @@
 name: Backend CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [develop, main]
     types: [opened, synchronize, reopened, ready_for_review, edited]
@@ -10,7 +12,7 @@ permissions:
 
 # 제목·본문 편집은 진행 중인 빌드를 취소하거나 같은 이름의 필수 검사를 남기지 않는다.
 concurrency:
-  group: backend-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'ci' }}-${{ github.event.pull_request.number }}
+  group: backend-${{ github.event.action == 'edited' && !github.event.changes.base && 'metadata' || 'ci' }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -18,7 +20,14 @@ jobs:
     if: github.event.action != 'edited' || github.event.changes.base
     name: ${{ github.event.action == 'edited' && !github.event.changes.base && 'Backend PR Metadata' || 'Backend Build and Test' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      producer: ${{ steps.origin.outputs.attempt }}
+      index: ${{ steps.images.outputs.index }}
+      artifact: ${{ steps.archive.outputs.artifact-id }}
     steps:
       - name: PR 병합 결과와 전체 이력 가져오기
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,7 +35,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: main Push의 첫 부모 이력으로 Flyway 기준 검증
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: python3 -B ci/main_flyway.py
+
       - name: PR 대상 커밋과 Flyway 파일 비교
+        if: github.event_name == 'pull_request'
         shell: bash
         env:
           EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -119,6 +136,99 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      - name: billing 실행 JAR로 로컬 이미지 빌드 검증
-        if: success()
-        run: docker build --build-arg MODULE_DIR=services/billing .
+      - name: Test image policy and workflow without credentials
+        run: python3 -B ci/checks.py
+      - name: Require the original OCI producer
+        id: origin
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          github.ref_protected && github.event.deleted == false &&
+          github.event.repository.fork == false && vars.ECR_PUBLISH_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ci/recovery.py
+      - name: Build and verify all 19 boot images including billing
+        id: images
+        env:
+          PRODUCER_ATTEMPT: ${{ steps.origin.outputs.attempt }}
+          ECR_PUBLISH_ENABLED: ${{ vars.ECR_PUBLISH_ENABLED }}
+          ECR_ACCOUNT_ID: ${{ vars.ECR_ACCOUNT_ID }}
+          ECR_ROLE_ARN: ${{ vars.ECR_ROLE_ARN }}
+          ECR_PUBLISH_TARGETS: ${{ vars.ECR_PUBLISH_TARGETS }}
+          PREPARE_ECR: >-
+            ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+                github.ref_protected && github.event.deleted == false && github.event.after == github.sha &&
+                github.event.repository.fork == false && github.repository == 'MoDuTa/backend' &&
+                github.repository_id == '1456322366' && github.repository_owner_id == '356139991' &&
+                vars.ECR_PUBLISH_ENABLED == 'true' }}
+        run: python3 -B ci/images.py
+      - name: Save approved, verified OCI manifests and layers
+        if: steps.images.outputs.index != ''
+        id: archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-${{ github.sha }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/verified-oci
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: ECR / Publish
+    needs: [build-test]
+    if: >-
+      success() && !cancelled() &&
+      needs.build-test.result == 'success' &&
+      needs.build-test.outputs.producer != '' &&
+      needs.build-test.outputs.index != '' && needs.build-test.outputs.artifact != '' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.event.deleted == false && github.event.after == github.sha &&
+      github.event.repository.fork == false && github.repository == 'MoDuTa/backend' &&
+      github.repository_id == '1456322366' && github.repository_owner_id == '356139991' &&
+      vars.ECR_PUBLISH_ENABLED == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ECR_PUBLISH_ENABLED: ${{ vars.ECR_PUBLISH_ENABLED }}
+      ECR_ACCOUNT_ID: ${{ vars.ECR_ACCOUNT_ID }}
+      ECR_ROLE_ARN: ${{ vars.ECR_ROLE_ARN }}
+      ECR_PUBLISH_TARGETS: ${{ vars.ECR_PUBLISH_TARGETS }}
+      PRODUCER_ATTEMPT: ${{ needs.build-test.outputs.producer }}
+      INDEX_DIGEST: ${{ needs.build-test.outputs.index }}
+      AWS_EC2_METADATA_DISABLED: 'true'
+      AWS_IGNORE_CONFIGURED_ENDPOINT_URLS: 'true'
+    steps:
+      - name: Start publication budget before fetching the bundle
+        run: echo "PUBLISH_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-test.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/verified-oci
+      - name: Verify checkout, approval, index, manifests and layers before authentication
+        id: verified
+        run: python3 -B ci/ecr.py verify
+      - name: Prepare registry client
+        run: |
+          if ! command -v skopeo >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y skopeo
+          fi
+          aws --version
+          skopeo --version
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ steps.verified.outputs.role }}
+          allowed-account-ids: ${{ steps.verified.outputs.account }}
+          aws-region: ap-northeast-2
+          audience: sts.amazonaws.com
+          unset-current-credentials: true
+      - name: Publish immutable commit tag and verify remote manifest
+        run: python3 -B ci/ecr.py publish
