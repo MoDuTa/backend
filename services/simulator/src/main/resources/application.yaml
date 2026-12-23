@@ -1,3 +1,14 @@
+# API-SIM-16·17의 금액에 소수나 문자열, 모의 카드에 순서 번호가 오면 바꿔서 받지 않고 거절한다.
+spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true
+
 moduta:
   service-name: simulator
   scope: CENTRAL

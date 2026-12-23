@@ -1,0 +1,30 @@
+package com.moduta.simulator.domain.pg;
+
+import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+@RequiredArgsConstructor
+class MockCancelRepositoryCustomImpl implements MockCancelRepositoryCustom {
+
+    private final JdbcClient jdbc;
+
+    @Override
+    public int insertIfAbsent(MockCancel cancel) {
+        @Nullable CancelDeclineReason reason = cancel.getDeclineReason();
+        return jdbc.sql("""
+                INSERT INTO mock_cancel
+                    (refund_id, payment_id, cancel_amount, result, decline_reason, is_responded, processed_at)
+                VALUES (:refundId, :paymentId, :cancelAmount, :result, :declineReason, :isResponded, :processedAt)
+                ON CONFLICT (refund_id) DO NOTHING
+                """)
+                .param("refundId", cancel.getRefundId())
+                .param("paymentId", cancel.getPaymentId())
+                .param("cancelAmount", cancel.getCancelAmount())
+                .param("result", cancel.getResult().name())
+                .param("declineReason", reason == null ? null : reason.name())
+                .param("isResponded", cancel.isResponded())
+                .param("processedAt", cancel.getProcessedAt())
+                .update();
+    }
+}
