@@ -503,9 +503,9 @@ COMMENT ON COLUMN member_origin.is_first_login_pending IS 'API-ACC-62가 준 첫
 COMMENT ON COLUMN member_origin.first_login_confirmed_at IS '첫 로그인 완료 결과를 수신·검증한 시각. 실제 완료 시각 first_login_completed_at과 구분 [F-ITG-09·10·12·15]';
 COMMENT ON COLUMN member_origin.was_first_login_pending IS '첫 로그인 대기를 거친 적 있음. 최초 정상 계정 연결과 완료 근거 누락을 구분 [F-ITG-09·15]';
 COMMENT ON COLUMN member_origin.first_login_completed_at IS 'Account의 실제 첫 로그인 완료·인수 확정 시각. 통지 수신 시각으로 대체하지 않음 [F-ITG-09·15]';
-COMMENT ON COLUMN member_origin.login_checked_at IS '파기 직전 현재 Account 결과를 검증한 시각 [F-ITG-15]';
+COMMENT ON COLUMN member_origin.login_checked_at IS '파기 직전 Account 최신 결과 또는 미등록 확정 근거를 대조한 시각 [F-ITG-15]';
 COMMENT ON COLUMN member_origin.purge_check_started_at IS '파기 확인 불가 시작. 7일(안) 초과 ROOT 경보 [F-ITG-15]';
-COMMENT ON COLUMN member_origin.purge_login_verified IS '미로그인·미등록 확정 근거 확인. 무응답·보류·근거 누락은 false [F-ITG-15]';
+COMMENT ON COLUMN member_origin.purge_login_verified IS '기한 내 미로그인 또는 미등록 확인. 응답 불명·등록 여부가 불분명한 보류·근거 누락은 false [F-ITG-15]';
 COMMENT ON COLUMN member_origin.first_login_source IS '첫 로그인 완료를 확인한 경로 [F-ITG-09·15]';
 COMMENT ON COLUMN member_origin.account_hold_changed_at IS 'EV-ACC-13으로 반영한 마지막 보류 변경 시각(changedAt). 이보다 늦은 통지만 반영 [F-ITG-09·12·15]';
 COMMENT ON COLUMN member_origin.terminated_at IS '탈퇴 등으로 이 원천의 처리를 끝낸 시각 [F-ITG-09·10·11·12·15]';
@@ -2203,12 +2203,26 @@ BEGIN
     IF NEW.purpose = 'ACCOUNT' AND TG_OP = 'INSERT' THEN
         IF EXISTS (SELECT 1 FROM transfer_request q WHERE q.origin_id = m.origin_id
                    AND q.purpose = 'ACCOUNT' AND q.status = 'STORED') THEN
-            IF NEW.previous_id IS NULL OR NOT EXISTS (
-                SELECT 1 FROM transfer_request q JOIN migration_member old_member ON old_member.member_id = q.member_id
-                 WHERE q.request_id = NEW.previous_id AND q.origin_id = m.origin_id
+            -- 계정 요청은 마감 명단에, 등록 뒤 보류 근거는 그 뒤의 확정본에 있을 수 있다.
+            -- 요청의 previous_id는 직전 등록 성공을, 새 판의 previous_id는 보류를 확인한 판을 가리킨다.
+            IF owner.is_first_login_pending IS NOT TRUE OR NEW.previous_id IS NULL OR NOT EXISTS (
+                SELECT 1
+                  FROM migration current_batch
+                  JOIN migration prior_batch ON prior_batch.migration_id = current_batch.previous_id
+                  JOIN migration_member held ON held.migration_id = prior_batch.migration_id
+                                            AND held.origin_id = m.origin_id
+                  JOIN transfer_request q ON q.request_id = NEW.previous_id AND q.origin_id = held.origin_id
+                  JOIN migration_member registered ON registered.member_id = q.member_id
+                  JOIN migration registration ON registration.migration_id = registered.migration_id
+                 WHERE current_batch.migration_id = m.migration_id
+                   AND current_batch.phase = 'FINAL' AND current_batch.is_current
+                   AND prior_batch.phase IN ('ROSTER','FINAL') AND prior_batch.status = 'VERIFIED'
+                   AND prior_batch.revoked_at IS NULL
+                   AND held.status = 'HELD' AND held.hold_reason = 'ITG_PHONE_INVALID'
                    AND q.purpose = 'ACCOUNT' AND q.status = 'STORED'
-                   AND old_member.status = 'HELD' AND old_member.hold_reason = 'ITG_PHONE_INVALID'
-                   AND old_member.migration_id <> m.migration_id
+                   AND registration.legacy_org_id = current_batch.legacy_org_id
+                   AND registration.migration_id <> current_batch.migration_id
+                 FOR SHARE OF current_batch, prior_batch, held
             ) OR EXISTS (SELECT 1 FROM transfer_request later_q
                          WHERE later_q.origin_id = m.origin_id AND later_q.purpose = 'ACCOUNT'
                            AND later_q.previous_id = NEW.previous_id

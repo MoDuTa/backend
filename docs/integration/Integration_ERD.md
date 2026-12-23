@@ -2,7 +2,7 @@
 
 - 작성: 2026-12-18 · 2026-12-19 검토용 초안 · 2026-12-20 회원 이관 방식 단일화 반영 · 2026-12-21 계정 사전 등록과 첫 로그인 뒤 권리 반영
 - 담당 최환우 · [PostgreSQL 테이블 생성 SQL](./Integration_ERD.sql)
-- 기준: [Integration 기능명세서](Integration_기능명세서.md) (2026-12-22 회원 이관 재확인·철회 기준)과 [Policy](../policy/Policy_API명세서.md)·[Tenant](../tenant/Tenant_API명세서.md) 연동 기준 · F-ITG-01~16, R-ITG-01~08, D-ITG-01~60
+- 기준: [Integration 기능명세서](Integration_기능명세서.md) (2026-12-23 등록 뒤 번호 정정·보관 기한 판정)과 [Policy](../policy/Policy_API명세서.md)·[Tenant](../tenant/Tenant_API명세서.md) 연동 기준 · F-ITG-01~16, R-ITG-01~08, D-ITG-01~60
 - 스키마: 지역별 `r{지자체 번호}_integration` · 예시 `r001_integration`, DB 계정 `r001_integration_app`. PostgreSQL 지역 스키마가 지자체 범위를 정하므로 지역 테이블에 `tenant_id`를 중복 저장하지 않는다.
 - 형식: [공통 API·DB 규격](../공통_API·DB규격.md) 5·7·10장을 적용한다. 연동 결정이 필요한 항목은 7장에, 운영 준비와 물리 설계 검증은 부록에 정리한다.
 
@@ -650,7 +650,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **PK**: `migration_id`
 - **FK**: `previous_id → migration.migration_id`
 - **이관 범위** · `transfer_scope_ref`는 공백이 없는 승인 판 참조다. 기관·원천별 자료와 회원·권리의 소유 관계를 대조할 때 사용한다. 마감 명단과 종료 확정본에 있는 회원은 모두 이관 대상이다(D-ITG-47).
-- **자료 단계** · 준비본(`PRELIMINARY`)은 형식 검사에만, 마감 명단(`ROSTER`)은 계정 사전 등록에만 쓴다. 종료 확정본(`FINAL`)은 마감 명단을 `previous_id`로 가리키는 별도 이관 번호이고 추가 등록·종료 요청 대상 확정과 권리 자료의 근거다. 마감 명단 없이 완전한 종료 확정본이 먼저 오면 그 판의 전원을 같은 절차로 등록한다(D-ITG-49).
+- **자료 단계** · 준비본(`PRELIMINARY`)은 형식 검사에만, 마감 명단(`ROSTER`)은 계정 사전 등록에만 쓴다. 최초 종료 확정본(`FINAL`)은 `previous_id`로 같은 기관의 검증된 마감 명단을 참조해야 한다. 이 명단이 없으면 종료 확정본을 검증 완료로 바꾸거나 회원을 등록할 수 없다. 정정본은 직전 검증된 종료 확정본을 참조한다. 종료 확정본은 추가 등록·종료 요청 대상과 권리 자료를 확정하는 근거다(D-ITG-49).
 - **유일 제약**: `uq_mig_source (legacy_org_id, phase, cutoff_at, source_version)`. 같은 판의 확인값이 다르면 충돌이다. 원본 정정은 이전 판을 가리키는 새 판으로 받는다. 이전 준비본에서 마감 명단으로, 마감 명단에서 최초 확정본으로 전환할 때는 사유가 없다. 같은 단계의 정정판은 접수 시 이전 이관 번호와 정정 사유 참조를 모두 검사한다(D-ITG-22·24·29).
 - **마감 집계** · `ck_mig_closing`은 검증 완료 전에는 두 수를 함께 비울 수 있지만 VERIFIED에서는 두 수가 모두 필수다. `ROSTER`·`FINAL`에서 0 이상이고 제외한 수가 마감 회원 수 이하인지 확인한다. 최초 FINAL은 검증된 ROSTER, 정정 FINAL은 직전 검증 FINAL을 참조한다. F-ITG-08은 이 판의 회원 파일 `migration_file.actual_rows` 합계가 `closing_members - org_excluded_members`와 같은지 검산하고, 다르면 `ITG_BUNDLE_MISMATCH`로 묶음을 격리한다(D-ITG-47).
 - **색인**: ix_mig_gate (legacy_org_id, phase, verified_at DESC). 최초 활성화 점검 두 시점에 현재 판의 준비 결과를 찾는다(D-ITG-34).
@@ -727,7 +727,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `first_login_completed_at` | timestamptz | Y | — | Account firstLoginCompletedAt·EV-ACC-12 completedAt. 기한 내 로그인 판정의 실제 시각. 확인 시각으로 대체하지 않음 | 09·10·15 |
 | `login_checked_at` | timestamptz | Y | — | 보관 기한 도래 후 파기 직전에 Account 결과 또는 미등록 확정 근거를 검증한 시각 | 15 |
 | `purge_check_started_at` | timestamptz | Y | — | 파기 전 첫 확인 불가 시각. 7일(안) 경보의 시작점 | 15 |
-| `purge_login_verified` | boolean | N | false | 최신 Account 결과 또는 미등록 확정 근거로 미로그인이 확인됨. 무응답·보류·완료 근거 누락은 false | 15 |
+| `purge_login_verified` | boolean | N | false | 기한 내 미로그인 또는 미등록을 확인함. 무응답·판정할 수 없는 보류·근거 누락은 false | 15 |
 | `first_login_source` | varchar(16) | Y | — | 첫 로그인 완료를 확인한 경로 | 09·15 |
 | `account_hold_changed_at` | timestamptz | Y | — | EV-ACC-13으로 반영한 마지막 보류 변경 시각(`changedAt`). 이보다 늦은 통지만 반영 | 09·12·15 |
 | `terminated_at` | timestamptz | Y | — | 탈퇴 등으로 이 원천의 처리를 끝낸 시각 | 09·10·11·12·15 |
@@ -737,7 +737,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **색인**: `ix_origin_user (user_id) WHERE user_id IS NOT NULL`. 탈퇴 확정 및 본인 조회의 지역 대조용이다(D-ITG-34·37). 전화번호와 이름은 저장하지 않는다. `ix_origin_pending (user_id) WHERE is_first_login_pending`으로 본인 조회 때 다시 확인할 건과 하루 한 번의 보관 기한 파기 대상을 찾는다.
 - **첫 로그인 완료 확인** · 등록 응답의 `isFirstLoginPending`을 `is_first_login_pending`에 둔다. 정상 계정에 연결된 건은 처음부터 거짓이고 확인 시각이 없다. EV-ACC-12를 받으면 봉투의 지자체 번호와 `accountRequestIds`의 요청이 이 원천의 계정 요청인지, `userId`가 `user_id`와 같은지 대조한 뒤 거짓으로 바꾸고 실제 완료 시각(`completedAt`), 확인 시각과 경로(`EVENT`)를 함께 기록한다. 본인 조회(API-ITG-07) 때 기존 내역이 있어도 API-ACC-94로 누락을 대조한다. 누락·대기 건은 같은 계정 요청과 새 묶음 키로 API-ACC-62를 다시 확인하고, 완료 시 `firstLoginCompletedAt`과 확인 시각·경로(`RECHECK`)를 기록한다(D-ITG-59). 참인 행만 조건을 걸어 바꾸므로 같은 통지가 다시 와도 한 번만 반영한다. 재확인 응답이 `HELD / PHONE_INVALID`로 바뀌었으면 대기 값을 그대로 두고 회원을 보류한다(D-ITG-50).
 - **회원번호 교체** · 번호 변경으로 정상 계정이 첫 로그인 전 계정의 이관 건을 넘겨받으면(Account D-ACC-72) EV-ACC-12에 `previousUserId`가 함께 온다. `user_id`가 `previousUserId`와 같고 대기 값이 참인 행만 `user_id`를 `userId`로 바꾸고 대기를 풀며 인수 확정 시각, 확인 시각과 경로(`EVENT`)를 기록한다. 통지를 놓친 건은 등록 재확인 응답의 `userId`로 같은 조건에서 바꾸고 `RECHECK`로 기록한다. `guard_origin_user`(트리거 `trg_origin_user`)는 이미 받은 회원번호를 다른 번호로 바꾸는 갱신을 대기 값이 참이고 권리 전송 요청(`transfer_request`의 `ACCOUNT`·`MEMBER_CLOSE` 밖의 목적)이 없는 원천에만 허용한다. 처음 회원번호를 저장하는 갱신은 막지 않는다. 번호를 NULL로 비웠다가 바꾸는 우회도 막고 처리 종료 뒤 파기만 허용하며 종료한 원천은 다시 연결하지 않는다(D-ITG-54).
-- **보류 변경 통지** · Account가 등록한 건을 나중에 보류로 바꾸거나 풀면 EV-ACC-13(안)이 온다(D-ITG-57). 회원번호와 계정 요청 번호가 맞고 대기 값이 참인 행만 `account_hold_changed_at IS NULL OR account_hold_changed_at < changedAt` 조건으로 갱신하고, 갱신한 때에만 같은 트랜잭션에서 그 회원 행(`migration_member`)을 `HELD`·`ITG_PHONE_INVALID`로 바꾸거나(`HELD`) 같은 사유의 보류를 푼다(`RELEASED`). 같은 통지와 늦게 온 이전 통지는 0행이다. 이름·전화번호는 받지 않고 저장하지 않는다. `ck_origin_hold_changed`는 회원번호 없이 이 시각을 둘 수 없게 한다.
+- **보류 변경 통지** · Account가 등록한 건을 나중에 보류로 바꾸거나 풀면 EV-ACC-13(안)이 온다(D-ITG-57). 회원번호와 계정 요청 번호가 맞고 대기 값이 참인 행만 `account_hold_changed_at IS NULL OR account_hold_changed_at < changedAt` 조건으로 갱신하고, 갱신한 때에만 같은 트랜잭션에서 같은 원천 회원의 현재 검증 판(종료 확정본 우선, 없으면 마감 명단)의 `migration_member`를 `HELD`·`ITG_PHONE_INVALID`로 바꾸거나(`HELD`) 같은 사유의 보류를 푼다(`RELEASED`). 같은 통지와 늦게 온 이전 통지는 0행이다. 이름·전화번호는 받지 않고 저장하지 않는다. `ck_origin_hold_changed`는 회원번호 없이 이 시각을 둘 수 없게 한다.
 - **검사 제약**: `ck_origin_first_login`은 회원번호 없이 대기 값을 둘 수 없게 하고, 확인 시각과 경로를 함께 두며, 확인 시각이 있으면 대기 값이 거짓이어야 한다.
 
 **값 목록**
@@ -773,8 +773,10 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **검사 제약**: ENDED일 때만 `ended_at`, HELD일 때만 `hold_reason`이 필수다. 보류 사유는 API 6.2의 `ITG_`를 붙여 SCHEMA_INVALID, CLOSE_CHECK_FAILED, ACCOUNT_DEFERRED, PHONE_INVALID, NAME_MISMATCH, MEMBER_CONFLICT, ACCOUNT_REPLY_MISSING, MEMBER_CLOSE_REJECTED, FIRST_LOGIN_MISMATCH, PRECHECK_INCOMPLETE, TRANSFER_BLOCKED, TRANSFER_CONFLICT, TRANSFER_TIMEOUT, TRANSFER_RESULT_INVALID, COUNT_MISMATCH, RESULT_MISMATCH, COMPARISON_PENDING, REQUEST_UNRECOVERABLE, RECOVERY_STOPPED, RETRY_EXHAUSTED 중 하나를 쓴다. 항목별 오류는 `migration_item`에 남긴다. 화면에는 승인한 사유만 표시한다(D-ITG-24·34). `end_reason`은 ENDED일 때만 둔다(`ck_member_end_reason`).
 - **권리 보관** · 회원번호를 받은 회원은 `KEEPING`으로 두고 종료 확정본의 이용권·완료 대여·지갑 자료를 `temporary_record`에 보관한다. 서비스 개시 뒤 `member_origin.is_first_login_pending`이 거짓인 회원만 `APPLYING`으로 넘긴다(D-ITG-50).
 - **종료 요청으로 닫기** · 마감 명단으로 등록한 뒤 종료 확정본에서 빠진 회원은 등록한 판의 회원 행에서 `MEMBER_CLOSE` 요청(3.18)을 보내고, `CLOSED`를 받으면 `ENDED`·`MEMBER_CLOSED`로 닫으며 같은 트랜잭션에서 임시 자료를 지우고 복구 예약을 취소한다. 사전 검사에서만 보류돼 계정 요청이 없는 회원은 요청 없이 같은 사유로 닫는다(D-ITG-49).
-- **기한 후 처리와 파기 확인(D-ITG-58·51)** · 보관 기한 전에 첫 로그인을 마친 회원은 보관 기한부터 30일(안)이 지나기 전까지 처리를 이어 간다. Account의 firstLoginCompletedAt(번호 변경 인수 시 확정 시각)을 기준으로 하고 통지 수신 시각으로 대신하지 않는다. 완료 시각이 보관 만료와 같거나 더 늦으면 기한 내 완료가 아니다. 처음부터 정상 계정에 연결돼 대기한 적 없는 회원도 기존 처리 자격을 유지한다. 운영 중지로 첫 전송을 못 한 회원을 포함한다. 요청을 만들 때와 실제 전송 직전에 지자체 상태가 ACTIVE인지 확인한다. 먼저 기존 요청 번호로 저장 결과를 조회하고, 제공자 계약에 따라 미저장이 확인된 항목만 같은 번호·내용으로 보낸다. 한 번도 보내지 않은 항목은 번호를 한 번 발급해 최초 전송하며 미전송을 조회 결과 없음과 구분한다. 운영 종료 뒤에는 결과 조회·인계만 하며 전송하지 않는다. 30일(안)이 지나면 ROOT에 원인별 한 번 알리고 전송을 멈춘다. 미확정 결과의 조회는 계속하되 자동으로 완료·파기하지 않는다. 기존 하루 한 번 파기 작업에서 계정 등록 결과가 미확정인 건과 첫 로그인 대기 건을 API-ACC-62의 새 묶음 키로 마지막 확인한다. 첫 로그인 완료 시각·현재 소유자·대기·종료 결과와 원천 참조를 검증한다. 기한 내 완료이면 파기하지 않고 30일(안) 후속 처리로 연결한다. 무응답·보류·참조 불일치·완료 시각 누락을 미로그인으로 보지 않고 파기를 유예해 다음 날 다시 확인한다. 최초 확인 불가부터 7일(안)을 넘기면 ROOT에 한 번 알리고 확인과 파기 유예를 유지한다. 등록 전 보류로 미등록이 확정된 건도 기한 점검에 포함한다. 이 확인은 보관 기한 뒤 신규 전송·재시도 금지의 명시적 예외인 결과 조회이며 새 주기 작업을 만들지 않는다.
-- **보관 기한 만료** · F-ITG-15의 하루 한 번 대조가 `service_opened_at + 3년`이 지난 지역에서 첫 로그인 대기(`ix_origin_pending`), 등록 결과 미확정, 미등록 확정 보류 회원을 점검한다. 기한 도래 후 파기 직전에 미로그인 또는 미등록을 확인한 건(`purge_login_verified`·`login_checked_at`)만 임시 자료를 지우고 `ENDED`·`RETENTION_EXPIRED`로 닫는다. `guard_member_basis`는 개시 전, 3년 전, 기한 내 로그인 완료 회원과 최신 파기 확인 근거가 없는 회원에 이 사유를 쓰지 못하게 한다. 종료되지 않은 행만 조건을 걸어 닫으므로 두 Pod가 함께 돌아도 결과가 같다(D-ITG-51).
+- **기한 후 처리(D-ITG-58)** · 보관 기한 전에 첫 로그인을 마친 회원은 보관 기한부터 30일(안)이 지나기 전까지 처리를 이어 간다. Account의 firstLoginCompletedAt(번호 변경 인수 시 확정 시각)을 기준으로 하고 통지 수신 시각으로 대신하지 않는다. 완료 시각이 보관 만료와 같거나 더 늦으면 기한 내 완료가 아니다. 처음부터 정상 계정에 연결돼 대기한 적 없는 회원도 기존 처리 자격을 유지한다. 운영 중지로 첫 전송을 못 한 회원을 포함한다. 요청을 만들 때와 실제 전송 직전에 지자체 상태가 ACTIVE인지 확인한다. 먼저 기존 요청 번호로 저장 결과를 조회하고, 제공자 계약에 따라 미저장이 확인된 항목만 같은 번호·내용으로 보낸다. 한 번도 보내지 않은 항목은 번호를 한 번 발급해 최초 전송하며 미전송을 조회 결과 없음과 구분한다. 운영 종료 뒤에는 결과 조회·인계만 하며 전송하지 않는다. 30일(안)에 도달하면 미완료 건의 전송을 멈추고 ROOT에 원인별 한 번 알린다. 전송 결과가 불분명한 건만 기존 요청 번호로 조회한다. 미전송·미저장 확정 건은 조회하지 않는다. 경보만으로 완료·파기하거나 `RETENTION_EXPIRED`로 닫지 않는다. 최종 판정·종료 사유·파기 기한은 [기능명세서 5.2](Integration_기능명세서.md#52-미정)에서 협의한다.
+- **미등록 근거(D-ITG-51)** · 같은 `origin_id`의 모든 판에서 사전 검사만 하고 `ACCOUNT` 요청을 만들지 않았거나, 요청 뒤 마지막으로 확인한 Account 응답이 `HELD / NAME_MISMATCH` 또는 `REJECTED / PHONE_INVALID`인 경우를 대조한다. 응답은 원천 회원 참조와 계정 요청 번호가 일치해야 하며 `transfer_request.responded_at`이 필요하다. 등록 성공·인수·종료 이력이나 후속 정정·결과 미확정 등 상충하는 근거가 없어야 한다. `user_id IS NULL`이나 `hold_reason`만으로 판단하지 않는다. 등록 뒤 `HELD / PHONE_INVALID`는 미등록 근거에서 제외한다.
+- **파기 전 재확인(D-ITG-51)** · 기존 하루 한 번 작업에서 등록 결과 미확정·첫 로그인 대기 건은 API-ACC-62의 새 묶음 키로 재확인한다. 원천 회원 참조·계정 요청 번호·현재 소유자·대기·종료 여부와 첫 로그인 완료 시각을 검증한다. 기한 내 완료는 D-ITG-58로 넘기고 종료 건은 해당 사유를 따른다. 무응답·판정할 수 없는 보류·참조 불일치·완료 근거 누락은 파기를 유예해 다음 날 다시 확인한다. 최초 확인 불가부터 7일(안)을 넘기면 ROOT에 한 번 알리고 계속 확인한다. 기한 뒤 계정 재시도 금지의 예외이며 운영 종료 뒤에는 재호출하지 않는다.
+- **보관 기한 만료** · F-ITG-15의 하루 한 번 대조가 `service_opened_at + 3년`이 지난 지역에서 첫 로그인 대기(`ix_origin_pending`), 등록 결과 미확정, 미등록 확정 보류 회원을 점검한다. 기한 도래 후 파기 직전에 `member_origin`을 잠그고 근거를 다시 대조한다. 기한 내 미로그인 또는 미등록을 확인하면 `purge_login_verified`를 참으로 두고 `login_checked_at`에 이번 대조 시각을 기록한다. 같은 트랜잭션에서 임시 자료를 지우고 `hold_reason`을 비운 뒤 `ENDED`·`RETENTION_EXPIRED`로 닫는다. `guard_member_basis`는 개시 전, 3년 전, 기한 내 로그인 완료 회원과 최신 파기 확인 근거가 없는 회원에 이 사유를 쓰지 못하게 한다. 종료되지 않은 행만 조건을 걸어 닫으므로 두 Pod가 함께 돌아도 결과가 같다(D-ITG-51).
 - **운영 종료 때의 미전송 종료** · 운영 종료가 적용 확정되면 3년을 기다리지 않는다(D-ITG-55). 첫 로그인 대기(`member_origin.is_first_login_pending`이 참)인 회원을 골라 먼저 안내 명단(`guidance_list`·`guidance_member`)에 계정 요청 번호를 남기고, 그 뒤 임시 자료를 지우며 `ENDED`·`TENANT_ENDED`로 닫는다. 권리 저장 요청(`transfer_request`의 `PASS`·`RENTAL`·`WALLET`)을 만든 적이 없으므로 `pending_list`에 넣지 않는다. 미전송 종료 수는 `end_reason = TENANT_ENDED`이고 그 원천의 대기 값이 참인 회원 수로 센다. 새 컬럼은 없고, 종료되지 않은 행만 조건을 걸어 닫으므로 다시 실행해도 결과가 같다.
 
 **값 목록**
@@ -890,8 +892,9 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **PK**: `request_id`
 - **FK**: `(member_id, origin_id) → migration_member`, `(item_id, origin_id) → item_origin`, `(previous_id, origin_id)`와 `(account_request_id, origin_id) → transfer_request(request_id, origin_id)`. FK 대상 키는 `uq_member_ref`·`uq_item_owner`·`uq_tr_origin_ref`다. 이전 요청은 같은 업무의 이전 판 또는 원 지갑 요청이어야 하며 계정 근거는 같은 원천 회원의 ACCOUNT 저장 건인지 전송 전 검사한다.
 - **유일 제약**: `uq_tr_account (member_id) WHERE purpose = 'ACCOUNT'`. 한 판의 한 회원에게 등록 번호 하나만 만든다. 이전 판의 성공 이력은 원천 회원으로 찾는다. 미등록 확정 또는 등록 후 전화번호 오류가 확인되면 새 판에서만 새 번호를 부여한다(D-ITG-27·34).
-- **보류 사유**: `reason_code`의 HELD 값과 조치는 3.25를 따른다. REJECTED의 최종 거절 사유는 원본 서비스의 결과로 보존한다.
-- **전화번호 정정과 최초 이력 보존** · PHONE_INVALID는 CREATED·LINKED 모두에 적용한다. 최초 STORED는 보존하며 정정은 새 판·새 요청 번호와 previous_id로 직전 ACCOUNT 요청을 참조한다. uq_tr_origin은 미확정 요청 한 건만 제한하고 guard_transfer_target이 등록 후 정정을 PHONE_INVALID 근거가 있는 경우로 한정한다.
+- **보류 사유**: `reason_code`의 HELD 값과 조치는 3.25를 따른다. `HELD / NAME_MISMATCH`는 `ITG_NAME_MISMATCH`로 기록한다. REJECTED의 최종 거절 사유는 원본 서비스의 결과로 보존한다.
+- **전화번호 정정과 최초 이력 보존** · 생성·연결 모두 직전 등록 성공 요청(`ACCOUNT`·`STORED`)을 보존하고 새 정정 요청의 `transfer_request.previous_id`로 참조한다. `guard_transfer_target`은 첫 로그인 대기 중에 새 종료 확정본의 `migration.previous_id`가 가리키는 검증 판에서 같은 원천 회원의 `HELD`·`ITG_PHONE_INVALID`를 확인한다. 마감 명단에서 등록하고 종료 확정본에서 보류됐다면 두 참조가 가리키는 판은 서로 다르다.
+- **판 교체와 보류 반영 순서** · `member_origin`을 잠가 보류 변경과 판 교체 순서를 정한다. 정정 요청은 새 판을 현재 판으로 바꾼 뒤, 직전 판의 회원 행을 `SUPERSEDED`로 닫기 전에 같은 트랜잭션에서 기록한다. 정정 없이 판만 바뀌면 유효한 보류를 새 판에 이어받는다. 해제된 보류와 더 오래된 판의 보류는 근거로 쓸 수 없다. `uq_tr_origin`은 같은 원천 회원의 미확정 요청을 한 건으로 제한한다.
 - **유일 제약**: `uq_tr_origin (origin_id) WHERE purpose = 'ACCOUNT' AND status NOT IN ('STORED','REJECTED','ENDED')`. 다른 판의 미확정·보류 요청이 있으면 같은 원천 회원에게 두 번째 번호를 발급하지 않는다. 원본 정정은 미등록 확인 또는 등록 후 PHONE_INVALID 근거 확인 후 새 판에 연결한다. 최초 성공 요청은 종료하거나 삭제하지 않는다. 탈퇴 확정·종료 요청·보관 기한 만료 건은 다시 열지 않는다(D-ITG-27·42).
 - **유일 제약**: `uq_tr_open (item_id) WHERE purpose IN ('PASS','RENTAL','WALLET') AND status NOT IN ('REJECTED','ENDED')`. 최초 저장 또는 진행 중 요청을 한 건만 허용한다. 거절된 원본은 근거와 변경 입력을 확인할 때만 새 요청을 연결한다. 정정은 별도 버전 제약을 둔다(D-ITG-27·29).
 - **색인**: `ix_tr_member (member_id, purpose)`. 회원별 대조·전송 차단에 쓴다(D-ITG-34·39).
@@ -1403,6 +1406,7 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 | 종료 확정본의 빠진 회원 사유 목록(`DROPPED`)을 어떤 형식으로 받을까? 등록 응답을 잃은 회원이 빠졌을 때 종료 요청의 `NOT_FOUND`는 어떻게 닫을까? | `migration_file`, `transfer_request` · API-ACC-93 | 기존 기관·Account | 회원 자료 수집 전 |
 | Account 최신 EV-ACC-12·13 및 API-ACC-62·93·94의 지역 구독 권한과 통합 시험은? 필드·경로는 제공자 원본을 따른다. | `member_origin` · EV-ACC-12·13, API-ACC-62 | Account·인프라 | 실자료 연동 전 |
 | 운영 종료 미전송 종료(D-ITG-55) 및 30일(안) 후속 처리(D-ITG-58)의 서비스 간 통합 시험과 안내 증빙은? | `temporary_record`, `pending_list` · D-ITG-51 | Account·Tenant | 지역 철거 절차 확정 전 |
+| 기한 뒤 30일(안)에 남은 권리의 최종 판정 주체·종료 사유, 원본과 대조 근거의 파기 기산점·최장 기한은? | `migration_member`, `temporary_record`, `transfer_request` · D-ITG-58 · 기능명세서 5.2 | 기존 기관·지자체·개인정보 담당·Billing·Rental·Mileage | 실제 회원 자료 수령 전 |
 | 기관별 형식·단위와 미제공 증빙은 어떤 대응표로 검증할까? | `source_config`·`policy_delivery` · API-POL-20 | 기존 기관·Policy | 정책 초안 통합 시험 전 |
 | 최초 활성화 점검 두 조회 사이에 정책 정정이 들어온 경우 차수 비교가 필요한가? | `policy_delivery` · API-ITG-08, API-POL-17 | Tenant·Policy·공통 설계 | 최초 활성화 통합 시험 전 |
 | 대량 분할이 필요할 때 전량 검증과 인프라 최종 확인을 어떻게 기록할까? | `closure_review`, `guidance_list` · API-ITG-10, API-ACC-77·78 | Tenant·Account·인프라 | 철거 전 부하 시험 전 |
