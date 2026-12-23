@@ -86,6 +86,7 @@ public class SessionStore {
     }
 
     public void replace(SessionState old, Replacement value, boolean autoLogin) {
+        checkRevocation(value.now());
         var sessionId = value.sessionId();
         var now = value.now();
         long version = old.sessionVersion() + 1;
@@ -142,6 +143,45 @@ public class SessionStore {
                 .params(Timestamp.from(now.plusSeconds(10)), expected.accountId())
                 .update();
         return true;
+    }
+
+    // F-ACC-19 두 pod가 같은 폐기 기준을 사용한다. 로그인끼리는 공유 잠금이라 서로 기다리지 않는다.
+    private static final String SIGNING_REVOCATION = "signing-key-revocation";
+
+    private void checkRevocation(Instant started) {
+        jdbc.sql("SELECT pg_advisory_xact_lock_shared(1901, 1)").query().singleRow();
+        var cutoff = jdbc.sql("SELECT cutoff_at FROM cleanup_run WHERE scope_code='SESSION' AND run_id=?")
+                .param(SIGNING_REVOCATION)
+                .query((r, n) -> r.getTimestamp(1).toInstant())
+                .optional();
+        if (cutoff.isPresent() && started.isBefore(cutoff.get())) throw AccountError.ACC_SESSION_NOT_ISSUED.failure();
+    }
+
+    public Instant beginRevocation(Instant cutoff) {
+        // 저장 중인 로그인이 커밋한 다음 기준을 올린다. 이후 들어오는 로그인은 기준을 읽고 저장한다.
+        jdbc.sql("SELECT pg_advisory_xact_lock(1901, 1)").query().singleRow();
+        return jdbc.sql("""
+                INSERT INTO cleanup_run(run_id, scope_code, cutoff_at, remaining_count)
+                VALUES (?, 'SESSION', ?, (SELECT count(*) FROM login_session WHERE login_at < ?))
+                ON CONFLICT (run_id) DO UPDATE SET cutoff_at=excluded.cutoff_at,
+                    remaining_count=excluded.remaining_count, completed_at=NULL
+                WHERE cleanup_run.cutoff_at < excluded.cutoff_at
+                RETURNING cutoff_at
+                """)
+                .params(SIGNING_REVOCATION, Timestamp.from(cutoff), Timestamp.from(cutoff))
+                .query((r, n) -> r.getTimestamp(1).toInstant())
+                .optional()
+                .orElseGet(() -> jdbc.sql("SELECT cutoff_at FROM cleanup_run WHERE run_id=?")
+                        .param(SIGNING_REVOCATION)
+                        .query((r, n) -> r.getTimestamp(1).toInstant())
+                        .single());
+    }
+
+    public void completeRevocation(Instant cutoff) {
+        jdbc.sql("""
+                UPDATE cleanup_run SET completed_at=clock_timestamp(),remaining_count=0
+                WHERE run_id=? AND cutoff_at=? AND completed_at IS NULL
+                """).params(SIGNING_REVOCATION, Timestamp.from(cutoff)).update();
     }
 
     public java.util.List<String> before(Instant cutoff) {

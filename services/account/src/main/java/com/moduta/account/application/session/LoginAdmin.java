@@ -41,6 +41,7 @@ public class LoginAdmin {
             if (!"VALID".equals(checked.getResult())) throw ACC_SESSION_NOT_ISSUED.failure();
             var result = sessions.confirm(verified, sid, version);
             String type = Objects.requireNonNull(result.sessionType());
+            tokens.checkBeforeReturn();
             return LoginAdminResult.builder()
                     .accessToken(issued.access())
                     .refreshToken(issued.refresh())

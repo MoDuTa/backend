@@ -73,6 +73,10 @@ public class LoginTokens {
                 state.type());
     }
 
+    void checkBeforeReturn() {
+        if (!keys.currentValid()) throw com.moduta.account.domain.AccountError.ACC_SESSION_NOT_ISSUED.failure();
+    }
+
     private String randomToken() {
         byte[] token = new byte[32];
         random.nextBytes(token);

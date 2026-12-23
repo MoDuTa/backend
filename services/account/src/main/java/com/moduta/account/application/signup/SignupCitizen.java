@@ -159,10 +159,18 @@ public class SignupCitizen {
         var phone = phones.lock(i.phone());
         var now = clock.instant();
         var existing = jdbc.sql(
-                        "SELECT * FROM signup_proof WHERE proof_hash=? AND subject_key=? AND proof_type='PHONE' AND flow_id=? FOR UPDATE")
-                .params(i.proof(), phone.key(), i.consent().flowId())
+                        "SELECT * FROM signup_proof WHERE proof_hash=? AND proof_type='PHONE' AND flow_id=? FOR UPDATE")
+                .params(i.proof(), i.consent().flowId())
                 .query((r, n) -> {
                     var state = r.getString("status");
+                    if (state.equals("INVALID")
+                            || !phones.matchesProof(
+                                    i.phone(),
+                                    phone,
+                                    i.proof(),
+                                    r.getString("subject_key"),
+                                    r.getBytes("identity_cipher"),
+                                    r.getTimestamp("created_at").toInstant())) throw ACC_SIGNUP_PROOF_INVALID.failure();
                     if (state.equals("ISSUED")
                             && now.isBefore(r.getTimestamp("expires_at").toInstant())) return Optional.<Pending>empty();
                     if (!i.hash().equals(r.getString("input_hash"))

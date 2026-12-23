@@ -49,23 +49,6 @@ public class StartPhoneChallenge {
 
     private record Window(int today, Instant next) {}
 
-    // 교체 전 발급한 요청도 발급 당시 검색 키로 대조한다(D-ACC-77).
-    private java.util.List<String> quotaKeys(String number, SignupPhones.Phone current, Instant since) {
-        var keys = new java.util.ArrayList<String>();
-        keys.add(current.key());
-        if (current.version() > 1) {
-            var previous = jdbc.sql("""
-                    SELECT DISTINCT phone_key_version FROM phone_challenge
-                    WHERE purpose='SIGNUP' AND created_at>=? AND phone_key_version<?
-                    """)
-                    .params(Timestamp.from(since), current.version())
-                    .query(Long.class)
-                    .list();
-            for (long version : previous) keys.add(data.digest("phone", version, number));
-        }
-        return keys;
-    }
-
     public Challenge execute(String value) {
         var normal = AccountInputs.phone(value);
         return tx.execute(s -> {
@@ -79,7 +62,7 @@ public class StartPhoneChallenge {
             // 자정 직전 발급 건도 60초가 지나기 전까지는 재요청을 막는다.
             var minuteAgo = now.minusSeconds(60);
             var since = minuteAgo.isBefore(start) ? minuteAgo : start;
-            var keys = quotaKeys(normal, phone, since);
+            var keys = phones.keysSince(normal, phone, since);
             var window = jdbc.sql("""
                     SELECT count(*) FILTER (WHERE created_at >= :start),
                            coalesce(max(created_at) + interval '60 seconds', cast(:now as timestamptz))

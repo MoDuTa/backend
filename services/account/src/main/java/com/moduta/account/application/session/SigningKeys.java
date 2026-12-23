@@ -84,6 +84,16 @@ public final class SigningKeys {
                         .replaceAll("\\s", ""));
     }
 
+    // 한 배포 안의 CURRENT 키는 생성 시 검증한 하나뿐이다. 서명 뒤 DB 작업 중에도 만료될 수 있다.
+    boolean currentValid() {
+        var now = clock.instant();
+        return signingKey != null
+                && keys.stream()
+                        .anyMatch(k -> k.use() == Use.CURRENT
+                                && !now.isBefore(k.validFrom())
+                                && (k.validUntil() == null || now.isBefore(k.validUntil())));
+    }
+
     public SigningKeysResult execute() {
         Instant now = clock.instant();
         List<Key> visible = keys.stream()
@@ -135,7 +145,7 @@ public final class SigningKeys {
     }
 
     String sign(String accountId, String sessionId, long version, Instant now, Instant expiry) {
-        execute();
+        if (!currentValid()) throw ACC_TEMPORARY_UNAVAILABLE.failure();
         Key current =
                 keys.stream().filter(k -> k.use() == Use.CURRENT).findFirst().orElseThrow();
         if (signingKey == null || now.isBefore(current.validFrom())) throw ACC_TEMPORARY_UNAVAILABLE.failure();

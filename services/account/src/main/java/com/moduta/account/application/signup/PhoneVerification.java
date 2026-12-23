@@ -38,48 +38,76 @@ public class PhoneVerification {
         }
     }
 
+    private record Challenge(long version, String key, String binding, byte[] cipher) {
+        @Override
+        public String toString() {
+            return "Challenge[redacted]";
+        }
+    }
+
+    private record VerifiedRequest(SignupPhones.Phone issued, String message) {
+        @Override
+        public String toString() {
+            return "VerifiedRequest[redacted]";
+        }
+    }
+
     public Result execute(String value, String id) {
         String normal = AccountInputs.phone(value);
         if (id == null || !id.matches("[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"))
             throw ACC_INVALID_REQUEST.failure();
-        var message = tx.execute(s -> {
-            var phone = phones.lock(normal);
-            // 제출 번호·가입 흐름이 다를 때만 실패 횟수를 올린다. 문자 미도착은 소진하지 않는다.
-            int mismatched = jdbc.sql("""
-                    UPDATE phone_challenge SET attempt_count=attempt_count+1,
-                        invalidated_at=CASE WHEN attempt_count=4 THEN clock_timestamp() ELSE invalidated_at END,
-                        message_cipher=CASE WHEN attempt_count=4 THEN NULL ELSE message_cipher END
-                    WHERE challenge_id=? AND purpose='SIGNUP' AND (phone_key<>? OR binding_hash<>?)
-                        AND used_at IS NULL AND invalidated_at IS NULL AND attempt_count<5 AND expires_at>clock_timestamp()
+        var request = tx.execute(s -> {
+            phones.lock(normal);
+            var challenge = jdbc.sql("""
+                    SELECT phone_key_version,phone_key,binding_hash,message_cipher FROM phone_challenge
+                    WHERE challenge_id=? AND purpose='SIGNUP' AND used_at IS NULL AND invalidated_at IS NULL
+                    AND attempt_count<5 AND expires_at>clock_timestamp() FOR UPDATE
                     """)
-                    .params(id, phone.key(), SignupPhones.binding(id, phone))
-                    .update();
-            if (mismatched > 0) return java.util.Optional.<String>empty();
-            return jdbc.sql(
-                            "SELECT message_cipher FROM phone_challenge WHERE challenge_id=? AND phone_key=? AND purpose='SIGNUP' AND binding_hash=? AND used_at IS NULL AND invalidated_at IS NULL AND attempt_count<5 AND expires_at>clock_timestamp()")
-                    .params(id, phone.key(), SignupPhones.binding(id, phone))
-                    .query((r, n) -> data.open("phone_challenge", id, "message_cipher", r.getBytes(1)))
-                    .optional();
+                    .param(id)
+                    .query((r, n) -> new Challenge(r.getLong(1), r.getString(2), r.getString(3), r.getBytes(4)))
+                    .optional()
+                    .orElse(null);
+            if (challenge == null) return java.util.Optional.<VerifiedRequest>empty();
+            var issued = phones.atVersion(normal, challenge.version());
+            // 발급 당시의 번호·흐름이 다를 때만 횟수를 올린다. 5회째에는 DB 트리거가 무효화한다.
+            if (!issued.key().equals(challenge.key())
+                    || !SignupPhones.binding(id, issued).equals(challenge.binding())) {
+                jdbc.sql("UPDATE phone_challenge SET attempt_count=attempt_count+1 WHERE challenge_id=?")
+                        .param(id)
+                        .update();
+                return java.util.Optional.<VerifiedRequest>empty();
+            }
+            return java.util.Optional.of(new VerifiedRequest(
+                    issued, data.open("phone_challenge", id, "message_cipher", challenge.cipher())));
         });
-        if (message.isEmpty()) return new Result("CODE_UNUSABLE", null, null, null, null);
-        if (!octomo.arrived(normal, message.get())) return new Result("PENDING", null, null, null, null);
+        if (request.isEmpty()) return new Result("CODE_UNUSABLE", null, null, null, null);
+        var issued = request.get().issued();
+        if (!octomo.arrived(normal, request.get().message())) return new Result("PENDING", null, null, null, null);
         return tx.execute(s -> {
             var phone = phones.lock(normal);
             var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
             int count = jdbc.sql(
-                            "UPDATE phone_challenge SET used_at=?,verified_at=?,message_cipher=NULL WHERE challenge_id=? AND phone_key=? AND purpose='SIGNUP' AND binding_hash=? AND used_at IS NULL AND invalidated_at IS NULL AND attempt_count<5 AND expires_at>clock_timestamp()")
-                    .params(Timestamp.from(now), Timestamp.from(now), id, phone.key(), SignupPhones.binding(id, phone))
+                            "UPDATE phone_challenge SET used_at=?,verified_at=?,message_cipher=NULL WHERE challenge_id=? AND phone_key_version=? AND phone_key=? AND purpose='SIGNUP' AND binding_hash=? AND used_at IS NULL AND invalidated_at IS NULL AND attempt_count<5 AND expires_at>clock_timestamp()")
+                    .params(
+                            Timestamp.from(now),
+                            Timestamp.from(now),
+                            id,
+                            issued.version(),
+                            issued.key(),
+                            SignupPhones.binding(id, issued))
                     .update();
             if (count == 0) return new Result("CODE_UNUSABLE", null, null, null, null);
             jdbc.sql(
-                            "UPDATE signup_proof SET status='INVALID' WHERE subject_key=? AND proof_type='PHONE' AND status='ISSUED'")
-                    .param(phone.key())
+                            "UPDATE signup_proof SET status='INVALID' WHERE subject_key IN (:keys) AND proof_type='PHONE' AND status='ISSUED'")
+                    .param("keys", phones.keysSince(normal, phone, now.minusSeconds(1800 + 300)))
                     .update();
             String token = data.randomToken(32), flow = numbers.next();
             var end = now.plusSeconds(1800);
+            var hash = AccountInputs.digest(token);
+            var reference = data.seal("signup_proof", hash, "identity_cipher", Long.toString(phone.version()));
             jdbc.sql(
-                            "INSERT INTO signup_proof(proof_hash,proof_type,status,subject_key,flow_id,expires_at) VALUES (?,'PHONE','ISSUED',?,?,?)")
-                    .params(AccountInputs.digest(token), phone.key(), flow, Timestamp.from(end))
+                            "INSERT INTO signup_proof(proof_hash,proof_type,status,subject_key,identity_cipher,flow_id,expires_at) VALUES (?,'PHONE','ISSUED',?,?,?,?)")
+                    .params(hash, phone.key(), reference, flow, Timestamp.from(end))
                     .update();
             return new Result("VERIFIED", token, end, flow, null);
         });

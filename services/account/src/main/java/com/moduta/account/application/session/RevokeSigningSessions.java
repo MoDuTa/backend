@@ -17,11 +17,15 @@ public class RevokeSigningSessions {
     private final Clock clock;
     private final SessionTermination termination;
 
-    public void execute(Instant cutoff) {
-        if (cutoff.isAfter(clock.instant())) throw new IllegalArgumentException("폐기 시각은 현재보다 늦을 수 없습니다.");
+    public void execute(Instant requested) {
+        if (requested.isAfter(clock.instant())) throw new IllegalArgumentException("폐기 시각은 현재보다 늦을 수 없습니다.");
+        var cutoff = tx.execute(status -> sessions.beginRevocation(requested));
         while (true) {
             var ids = sessions.before(cutoff);
-            if (ids.isEmpty()) return;
+            if (ids.isEmpty()) {
+                sessions.completeRevocation(cutoff);
+                return;
+            }
             for (var id : ids) {
                 var previous = sessions.find(id, false).orElseThrow();
                 // 다른 pod가 이미 처리했거나 같은 계정에 새 로그인이 들어오면 순번을 다시 대조한다.

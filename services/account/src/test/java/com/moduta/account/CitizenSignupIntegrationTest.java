@@ -79,6 +79,7 @@ class CitizenSignupIntegrationTest {
     @org.springframework.test.context.DynamicPropertySource
     static void keys(org.springframework.test.context.DynamicPropertyRegistry registry) {
         AdminLoginIntegrationTest.config(registry);
+        registry.add("moduta.account.signing.keys[0].valid-until", SIGNING_END::toString);
         byte[] nextKey = new byte[32];
         new java.security.SecureRandom().nextBytes(nextKey);
         registry.add(
@@ -120,6 +121,274 @@ class CitizenSignupIntegrationTest {
                         Objects.requireNonNull(proof.flowId()),
                         "show",
                         List.of(new PolicyClient.Choice("version", "TERMS_OF_SERVICE", true))));
+    }
+
+    private static final Instant SIGNING_END = Instant.parse("2035-01-01T00:00:00Z");
+
+    @MockitoSpyBean
+    com.moduta.account.domain.SessionStore sessionStore;
+
+    @Test
+    @DisplayName("F-ACC-03 로그인 반환 전 서명키가 만료되면 토큰을 반환하지 않는다")
+    void signingExpiresDuringLogin() {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        doReturn(SIGNING_END.minusSeconds(10)).when(clock).instant();
+        doAnswer(call -> {
+                    var value = call.callRealMethod();
+                    doReturn(SIGNING_END).when(clock).instant();
+                    return value;
+                })
+                .when(audit)
+                .record(any(), any());
+        assertThatThrownBy(() -> login.execute(new LoginCitizen.Command("demo001", password, false)))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_SESSION_NOT_ISSUED));
+        verify(sessionStore, atLeastOnce()).find(id, false);
+    }
+
+    @Test
+    @DisplayName("F-ACC-04 토큰 재발급 반환 직전 서명키가 만료되면 갱신 결과를 거절한다")
+    void signingExpiresDuringRefresh() {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        doReturn(SIGNING_END.minusSeconds(10)).when(clock).instant();
+        var original = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, false))
+                .session());
+        doCallRealMethod()
+                .doAnswer(call -> {
+                    var value = call.callRealMethod();
+                    doReturn(SIGNING_END).when(clock).instant();
+                    return value;
+                })
+                .when(sessionStore)
+                .find(id, false);
+        assertThatThrownBy(() -> tokens.execute(original.getRefreshToken()))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_SESSION_NOT_ISSUED));
+    }
+
+    @Test
+    @DisplayName("F-ACC-19 서명 공개키 제공 긴급 폐기 직전 시작된 로그인이 마지막 조회 뒤 저장되지 않는다")
+    void lateLoginAfterRevocation(@Autowired RevokeSigningSessions revoke) {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var cutoff = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        doReturn(cutoff.minusSeconds(1)).when(clock).instant();
+        doAnswer(call -> {
+                    doReturn(cutoff).when(clock).instant();
+                    revoke.execute(cutoff);
+                    revoke.execute(cutoff.minusSeconds(2));
+                    return call.callRealMethod();
+                })
+                .doCallRealMethod()
+                .when(replica)
+                .prepare(eq(id), anyLong());
+        var command = new LoginCitizen.Command("demo001", password, false);
+        assertThatThrownBy(() -> login.execute(command))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_SESSION_NOT_ISSUED));
+        assertThat(jdbc.sql("SELECT count(*) FROM login_session")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM session_sync")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-02'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(login.execute(command).result()).isEqualTo("LOGGED_IN");
+    }
+
+    @Test
+    @DisplayName("F-ACC-19 서명 공개키 제공 긴급 폐기는 저장 중인 로그인 커밋을 기다린 뒤 그 세션도 종료한다")
+    void revokeWaitsForLoginCommit(@Autowired RevokeSigningSessions revoke) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var cutoff = Instant.now();
+        var started = cutoff.minusSeconds(10);
+        var session = new com.moduta.account.domain.SessionStore.Replacement(
+                UUID.randomUUID().toString(), "a".repeat(64), started, started.plusSeconds(3600));
+        try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var pending = new TransactionTemplate(transactions).execute(status -> {
+                var current = sessionStore.find(id, true).orElseThrow();
+                sessionStore.replace(current, session);
+                var run = worker.submit(() -> revoke.execute(cutoff));
+                org.awaitility.Awaitility.await()
+                        .atMost(Duration.ofSeconds(10))
+                        .until(() -> jdbc.sql("""
+                                SELECT EXISTS (SELECT FROM pg_locks
+                                    WHERE locktype='advisory' AND classid=1901 AND objid=1
+                                    AND mode='ExclusiveLock' AND NOT granted)
+                                """).query(Boolean.class).single());
+                return run;
+            });
+            Objects.requireNonNull(pending).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM login_session WHERE account_id=?")
+                        .param(id)
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql(
+                                "SELECT payload->>'sessionId' FROM outbox_event WHERE event_type='EV-ACC-02' AND message_key=?")
+                        .param(id)
+                        .query(String.class)
+                        .list())
+                .containsExactly(session.sessionId());
+    }
+
+    private void rotatePhoneKey() {
+        jdbc.sql("SET CONSTRAINTS fk_citizen_profile_phone_key_epoch DEFERRED").update();
+        jdbc.sql("UPDATE phone_key_epoch SET key_version=2").update();
+        doReturn(2L).when(data).version("phone");
+        jdbc.sql("UPDATE citizen_profile SET phone_key=?,phone_key_version=2 WHERE phone_key=?")
+                .params(data.digest("phone", 2, PHONE), data.digest("phone", 1, PHONE))
+                .update();
+        jdbc.sql("SET CONSTRAINTS fk_citizen_profile_phone_key_epoch IMMEDIATE").update();
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @DisplayName("F-ACC-01 시민 전화번호 회원가입 문자 조회 전이나 도중에 검색 키가 교체돼도 발급 기준으로 한 번만 인증한다")
+    void phoneVerificationAcrossRotation(boolean duringLookup) {
+        var challenge = start.execute(PHONE);
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            if (duringLookup) {
+                when(octomo.arrived(eq(PHONE), anyString())).thenAnswer(call -> {
+                    rotatePhoneKey();
+                    return true;
+                });
+            } else rotatePhoneKey();
+            var result = phone.execute(PHONE, challenge.verificationId());
+            assertThat(result.result()).isEqualTo("VERIFIED");
+            assertThat(phone.execute(PHONE, challenge.verificationId()).result())
+                    .isEqualTo("CODE_UNUSABLE");
+            assertThat(jdbc.sql("SELECT attempt_count FROM phone_challenge WHERE used_at IS NOT NULL")
+                            .query(Integer.class)
+                            .single())
+                    .isZero();
+            assertThat(jdbc.sql("SELECT subject_key FROM signup_proof")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo(data.digest("phone", 2, PHONE));
+        });
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 시민 전화번호 회원가입 버전 참조가 없는 기존 증표도 검색 키 교체 후 같은 번호로만 제출할 수 있다")
+    void legacyProofAcrossRotation() {
+        var command = request();
+        jdbc.sql("UPDATE signup_proof SET identity_cipher=NULL WHERE proof_type='PHONE'")
+                .update();
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            rotatePhoneKey();
+            var other = new SignupCitizen.Command(
+                    command.signupProof(),
+                    "01000000002",
+                    command.loginId(),
+                    password,
+                    command.name(),
+                    command.consent());
+            rejectSignup(other, ACC_SIGNUP_PROOF_INVALID);
+            assertThat(signup.execute(command).result()).isEqualTo("COMPLETED");
+        });
+    }
+
+    enum ProofStage {
+        ISSUED,
+        IN_USE,
+        USED
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProofStage.class)
+    @DisplayName("F-ACC-01 시민 전화번호 회원가입 키 교체 후 증표 제출·미확정 재시도·완료 조회를 보존한다")
+    void proofAcrossRotation(ProofStage stage) {
+        var command = request();
+        if (stage == ProofStage.IN_USE) {
+            doThrow(RemoteCallException.noResponse("policy", new java.io.IOException()))
+                    .doAnswer(call -> {
+                        PolicyClient.Request req = call.getArgument(0);
+                        return ApiResponse.of(new PolicyClient.Recorded(
+                                req.signupRequestId(), req.accountId(), "RECORDED", Instant.now()));
+                    })
+                    .when(policy)
+                    .record(any());
+        }
+        var previous = stage == ProofStage.ISSUED ? null : signup.execute(command);
+        if (stage == ProofStage.IN_USE) assertThat(previous.result()).isEqualTo("PENDING");
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            rotatePhoneKey();
+            var result = signup.execute(command);
+            assertThat(result.result()).isEqualTo("COMPLETED");
+            if (previous != null) assertThat(result.signupRequestId()).isEqualTo(previous.signupRequestId());
+            if (stage == ProofStage.USED) assertThat(result.recoveryCode()).isNull();
+            assertThat(jdbc.sql("SELECT phone_key FROM citizen_profile")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo(data.digest("phone", 2, PHONE));
+        });
+        verify(policy, times(stage == ProofStage.IN_USE ? 2 : 1)).record(any());
+    }
+
+    @Test
+    @DisplayName("F-ACC-18 지자체 MASTER 발급 E1 요청자·지자체 번호·담당자 이름 오류는 계정과 발급 이력을 남기지 않는다")
+    void masterInvalidInput(@Autowired IssueTenantMaster issue) {
+        centralMaster();
+        rejectMaster(issue, new IssueTenantMaster.Command("000", "담당자", "central"), ACC_INVALID_REQUEST);
+        rejectMaster(issue, new IssueTenantMaster.Command("001", "담당자", "missing"), ACC_REQUESTER_INVALID);
+        rejectMaster(issue, new IssueTenantMaster.Command("001", "김", "central"), ACC_MANAGER_NAME_INVALID);
+        assertThat(jdbc.sql("SELECT count(*) FROM account WHERE role_code='TENANT_MASTER'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM staff_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    private void centralMaster() {
+        jdbc.sql(
+                        "INSERT INTO account(account_id,role_code,status,login_id) VALUES ('central','CENTRAL_MASTER','ACTIVE','central_master')")
+                .update();
+    }
+
+    private void rejectMaster(
+            IssueTenantMaster issue, IssueTenantMaster.Command command, com.moduta.account.domain.AccountError error) {
+        assertThatThrownBy(() -> issue.execute(command))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(error));
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @DisplayName("F-ACC-18 지자체 MASTER 발급 E2 운영 종료 뒤에는 신규 발급과 기존 계정 조회 모두 거절한다")
+    void masterEndedTenant(boolean alreadyIssued, @Autowired IssueTenantMaster issue) {
+        centralMaster();
+        var command = new IssueTenantMaster.Command("001", "담당자", "central");
+        if (alreadyIssued) issue.execute(command);
+        jdbc.sql("""
+                INSERT INTO tenant_followup(tenant_id,applied_no,latest_no,is_ready_confirmed,ended_at)
+                VALUES ('001',1,1,false,now()) ON CONFLICT(tenant_id) DO UPDATE SET ended_at=now()
+                """).update();
+        rejectMaster(issue, command, ACC_TENANT_ENDED);
+        int expected = alreadyIssued ? 1 : 0;
+        assertThat(jdbc.sql("SELECT count(*) FROM account WHERE role_code='TENANT_MASTER'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(expected);
+        assertThat(jdbc.sql("SELECT count(*) FROM staff_request")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(expected);
     }
 
     @MockitoSpyBean
@@ -184,9 +453,7 @@ class CitizenSignupIntegrationTest {
     @Test
     @DisplayName("F-ACC-18 지자체 MASTER 발급을 다시 요청해도 발급 이력은 하나이고 임시 비밀번호를 다시 주지 않는다")
     void issueTenantMasterOnce(@Autowired IssueTenantMaster issue) {
-        jdbc.sql(
-                        "INSERT INTO account(account_id,role_code,status,login_id) VALUES ('central','CENTRAL_MASTER','ACTIVE','central_master')")
-                .update();
+        centralMaster();
         var first = issue.execute(new IssueTenantMaster.Command("001", "담당자", "central"));
         var repeated = issue.execute(new IssueTenantMaster.Command("001", "다른이름", "central"));
         assertThat(first.result()).isEqualTo("ISSUED");
@@ -402,12 +669,11 @@ class CitizenSignupIntegrationTest {
                 .isEqualTo("LOGGED_IN");
     }
 
-    @Test
-    @DisplayName("F-ACC-07 비밀번호 변경 A1 최초 변경은 제한 세션을 끝내고 지자체 MASTER를 준비 확인 대기로 전환한다")
-    void firstMasterPasswordChange(@Autowired IssueTenantMaster issue, @Autowired LoginAdmin admin) {
-        jdbc.sql(
-                        "INSERT INTO account(account_id,role_code,status,login_id) VALUES ('central','CENTRAL_MASTER','ACTIVE','central_master')")
-                .update();
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @DisplayName("F-ACC-07 비밀번호 변경 A1·E4 최초 변경 뒤 새 세션 발급 실패 시 변경을 유지하고 재로그인을 안내한다")
+    void firstMasterPasswordChange(boolean failIssue, @Autowired IssueTenantMaster issue, @Autowired LoginAdmin admin) {
+        centralMaster();
         var master = issue.execute(new IssueTenantMaster.Command("001", "담당자", "central"));
         var temporary = Objects.requireNonNull(master.temporaryPassword());
         var original = admin.execute(LoginAdminCommand.builder()
@@ -433,9 +699,29 @@ class CitizenSignupIntegrationTest {
                 })
                 .when(replica)
                 .prepare(eq(master.accountId()), anyLong());
-        var result = changePassword.execute(user, new ChangePassword.Command(temporary, "Next!2x" + UUID.randomUUID()));
-        assertThat(result.result()).isEqualTo("CHANGED");
-        assertThat(Objects.requireNonNull(result.session()).getSessionType()).isEqualTo("READY_CHECK_PENDING");
+        if (failIssue) {
+            doCallRealMethod()
+                    .doThrow(new org.springframework.transaction.CannotCreateTransactionException("unavailable"))
+                    .doCallRealMethod()
+                    .when(transactions)
+                    .getTransaction(any());
+        }
+        var next = "Next!2x" + UUID.randomUUID();
+        var result = changePassword.execute(user, new ChangePassword.Command(temporary, next));
+        if (failIssue) {
+            assertThat(result.result()).isEqualTo("CHANGED_LOGIN_REQUIRED");
+            assertThat(result.session()).isNull();
+            assertThat(admin.execute(LoginAdminCommand.builder()
+                                    .loginId(master.loginId())
+                                    .password(next)
+                                    .build())
+                            .getSessionType())
+                    .isEqualTo("READY_CHECK_PENDING");
+        } else {
+            assertThat(result.result()).isEqualTo("CHANGED");
+            assertThat(Objects.requireNonNull(result.session()).getSessionType())
+                    .isEqualTo("READY_CHECK_PENDING");
+        }
         assertThat(logout.execute(new LogoutSession.Logout(original.getAccessToken(), null)))
                 .isEqualTo("NOT_CURRENT");
         assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-07' AND message_key='001'")
@@ -557,7 +843,7 @@ class CitizenSignupIntegrationTest {
     @MockitoSpyBean
     PasswordVerifier verifier;
 
-    @Autowired
+    @MockitoSpyBean
     PlatformTransactionManager transactions;
 
     @Autowired

@@ -37,6 +37,44 @@ class SignupPhones {
         return new Phone(key, version);
     }
 
+    // 교체 전 발급한 요청도 발급 당시 검색 키로 대조한다(D-ACC-77).
+    java.util.List<String> keysSince(String number, Phone current, Instant since) {
+        var keys = new java.util.ArrayList<String>();
+        keys.add(current.key());
+        if (current.version() > 1) {
+            var previous = jdbc.sql("""
+                    SELECT DISTINCT phone_key_version FROM phone_challenge
+                    WHERE purpose='SIGNUP' AND created_at>=? AND phone_key_version<?
+                    """)
+                    .params(java.sql.Timestamp.from(since), current.version())
+                    .query(Long.class)
+                    .list();
+            for (long version : previous) keys.add(data.digest("phone", version, number));
+        }
+        return keys;
+    }
+
+    Phone atVersion(String number, long version) {
+        return new Phone(data.digest("phone", version, number), version);
+    }
+
+    // PHONE 증표의 인증 참조에는 발급 당시 검색 키 버전만 암호화해 둔다.
+    boolean matchesProof(
+            String number,
+            Phone current,
+            String proof,
+            String subject,
+            @org.jspecify.annotations.Nullable byte[] reference,
+            Instant issuedAt) {
+        if (current.key().equals(subject)) return true;
+        if (reference == null) {
+            // 버전 참조를 저장하기 전에 발급된 증표는 당시 문자 인증에 쓴 키도 대조한다.
+            return keysSince(number, current, issuedAt.minusSeconds(300)).contains(subject);
+        }
+        long version = Long.parseLong(data.open("signup_proof", proof, "identity_cipher", reference));
+        return version < current.version() && atVersion(number, version).key().equals(subject);
+    }
+
     void available(Phone phone, Instant now) {
         if (owner(phone, now).filter(o -> o.status().equals("WITHDRAWING")).isPresent())
             throw ACC_PHONE_UNAVAILABLE.failure();

@@ -61,6 +61,7 @@ public class SessionTokens {
                 || lookup.byRefreshHash(AccountInputs.digest(refreshed.refreshToken()), false)
                         .filter(access::equals)
                         .isEmpty()) throw ACC_SESSION_NOT_ISSUED.failure();
+        tokens.checkBeforeReturn();
         return refreshed;
     }
 }

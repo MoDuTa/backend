@@ -19,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** F-ACC-07 비밀번호 변경. 최초 변경 확정 후 새 세션 발급이 실패해도 자격 변경은 유지한다. */
@@ -129,7 +130,7 @@ public class ChangePassword {
                             new SessionStore.Credential(id, hash, before.credentialVersion() + 1),
                             false,
                             before.sessionVersion() + 1));
-        } catch (BusinessException | org.springframework.dao.DataAccessException failure) {
+        } catch (BusinessException | org.springframework.dao.DataAccessException | TransactionException failure) {
             return new Result("CHANGED_LOGIN_REQUIRED", null);
         }
     }
