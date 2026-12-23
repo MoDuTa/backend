@@ -28,7 +28,7 @@ public class ReadDocuments {
                 || !c.status().matches("ACTIVE|PLANNED|PAST|CANCELLED|")) throw POL_INVALID_INPUT.failure();
         if (!c.tenantId().isEmpty()) queries.visible(c.tenantId());
         var sql = VERSIONS + "SELECT (" + FIELDS + (c.admin() ? ADMIN : PUBLIC)
-                + ")::text FROM versions WHERE coalesce(tenant_id,'')=? AND (? OR state<>'CANCELLED') AND (?='' OR state=?) AND (?='' OR (effective_at,change_no)<(SELECT effective_at,change_no FROM versions WHERE version_id=?)) ORDER BY effective_at DESC,change_no DESC LIMIT ?";
+                + ")::text FROM versions v WHERE coalesce(tenant_id,'')=? AND (? OR state<>'CANCELLED') AND (?='' OR state=?) AND (?='' OR (effective_at,change_no)<(SELECT effective_at,change_no FROM versions WHERE version_id=?)) ORDER BY effective_at DESC,change_no DESC LIMIT ?";
         return jdbc.sql(sql)
                 .params(c.tenantId(), c.admin(), c.status(), c.status(), c.after(), c.after(), c.size() + 1)
                 .query((r, n) -> json.readTree(r.getString(1)))

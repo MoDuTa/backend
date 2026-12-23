@@ -33,10 +33,10 @@ class TermsLedger {
             String requestId,
             String documentType,
             @Nullable String tenantId,
-            String changeId,
-            String changeAction,
-            long changeNo,
-            String versionId,
+            @Nullable String changeId,
+            @Nullable String changeAction,
+            @Nullable Long changeNo,
+            @Nullable String versionId,
             @Nullable String reservationId,
             @Nullable String deniedReason) {}
 

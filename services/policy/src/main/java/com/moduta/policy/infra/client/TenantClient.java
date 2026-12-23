@@ -15,7 +15,7 @@ public interface TenantClient {
     record Local(String tenantId, String tenantName) {}
 
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
-    record Status(String operationStatus) {}
+    record Status(String tenantId, String operationStatus) {}
 
     @GetExchange("/internal/tenant/selectable-tenants")
     ApiResponse<Selection> active();

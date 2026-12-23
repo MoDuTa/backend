@@ -10,7 +10,9 @@ import com.moduta.common.persistence.idempotency.IdempotentExecutor;
 import com.moduta.common.persistence.idempotency.IdempotentResponse;
 import com.moduta.common.web.page.CursorCodec;
 import com.moduta.common.web.user.CurrentUser;
+import com.moduta.policy.application.document.ReadDocument;
 import com.moduta.policy.application.document.ReadDocuments;
+import com.moduta.policy.application.terms.AuditDeniedAccess;
 import com.moduta.policy.application.terms.TermsChanges;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -27,7 +29,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class DocumentController {
     private final ReadDocuments read;
-    private final com.moduta.policy.application.document.ReadDocument detail;
+    private final ReadDocument detail;
+    private final AuditDeniedAccess denied;
     private final TermsChanges changes;
     private final CursorCodec cursors;
     private final IdempotentExecutor keys;
@@ -43,7 +46,7 @@ public class DocumentController {
 
     @GetMapping("/policy/documents/{id}")
     public ApiResponse<?> document(@PathVariable String id) {
-        return ApiResponse.of(detail.execute(id, false));
+        return ApiResponse.of(detail.execute(id, null));
     }
 
     @GetMapping("/central/policy/terms-versions")
@@ -52,7 +55,7 @@ public class DocumentController {
             @RequestParam(defaultValue = "") String status,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) @Nullable String cursor) {
-        authorize(user, false);
+        authorize(user, "API-POL-06", false, null, null);
         return page(true, "TERMS", "", status, size, cursor);
     }
 
@@ -72,19 +75,19 @@ public class DocumentController {
 
     @GetMapping("/central/policy/terms-versions/{id}")
     public ApiResponse<?> version(CurrentUser user, @PathVariable String id) {
-        authorize(user, false);
-        return ApiResponse.of(detail.execute(id, true));
+        authorize(user, "API-POL-07", false, id, null);
+        return ApiResponse.of(detail.execute(id, user));
     }
 
     @PostMapping("/central/policy/terms-change-reviews")
     public ApiResponse<?> review(CurrentUser user, @RequestBody TermsChanges.Command request) {
-        authorize(user, true);
+        authorize(user, "API-POL-08", true, null, request.targetReservationId());
         return ApiResponse.of(changes.execute(request, user.userId(), false));
     }
 
     @PostMapping("/central/policy/terms-changes")
     public ResponseEntity<?> save(CurrentUser user, IdempotencyKey key, @RequestBody TermsChanges.Command request) {
-        authorize(user, true);
+        authorize(user, "API-POL-09", true, null, request.targetReservationId());
         var response = keys.execute(
                 "API-POL-09",
                 key,
@@ -93,8 +96,11 @@ public class DocumentController {
         return ResponseEntity.status(response.status()).body(response.body());
     }
 
-    private void authorize(CurrentUser user, boolean edit) {
-        if (user.role() != UserRole.CENTRAL_MASTER && (edit || user.role() != UserRole.CENTRAL_GENERAL))
+    private void authorize(
+            CurrentUser user, String api, boolean edit, @Nullable String version, @Nullable String reservation) {
+        if (user.role() != UserRole.CENTRAL_MASTER && (edit || user.role() != UserRole.CENTRAL_GENERAL)) {
+            denied.execute(user, api, "ROLE_NOT_ALLOWED", version, reservation, null);
             throw POL_FORBIDDEN.failure();
+        }
     }
 }

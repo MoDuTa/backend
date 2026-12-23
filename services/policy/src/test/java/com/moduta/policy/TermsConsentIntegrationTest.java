@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.service.ServiceModule;
 import com.moduta.common.core.user.UserRole;
@@ -20,16 +21,21 @@ import java.util.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.GenericContainer;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-POL-05 플랫폼 약관과 F-POL-04·09 제시 목록 및 필수 동의 */
 @IntegrationTest
-@SpringBootTest
+@SpringBootTest(properties = {"spring.data.redis.connect-timeout=3s", "spring.data.redis.timeout=3s"})
 @AutoConfigureMockMvc
 class TermsConsentIntegrationTest {
     @Autowired
@@ -127,6 +133,283 @@ class TermsConsentIntegrationTest {
                 .isZero();
     }
 
+    private TermsChanges.Command register(
+            String base, long last, Instant at, String body, TermsChanges.Follow... follows) {
+        return new TermsChanges.Command("REGISTER", base, last, null, at, "GENERAL", body, body, List.of(follows));
+    }
+
+    private String reserve(String base, long last, Instant at, String body) {
+        return json.valueToTree(terms.execute(register(base, last, at, body), "admin", true))
+                .at("/results/0/reservationId")
+                .asString();
+    }
+
+    @Test
+    @DisplayName("F-POL-05 후속 예약을 앞당겨 직전 원문이 바뀌는 예약도 확인해야 저장한다")
+    void movedFollowUp() {
+        var base = start();
+        var now = Instant.now();
+        var a = reserve(base, 1, now.plus(Duration.ofDays(15)), "A");
+        var b = reserve(base, 2, now.plus(Duration.ofDays(40)), "B");
+        var move = new TermsChanges.Follow(b, "B", null, null, now.plus(Duration.ofDays(10)));
+        var at = now.plus(Duration.ofDays(25));
+        var request = register(base, 3, at, "C", move);
+        var review = json.valueToTree(terms.execute(request, "admin", false));
+        assertThat(review.get("isSavable").asBoolean()).isFalse();
+        assertThat(review.at("/results/1/reservationId").asString()).isEqualTo(a);
+        assertThat(review.at("/results/1/needsConfirmation").asBoolean()).isTrue();
+        assertThatThrownBy(() -> terms.execute(request, "admin", true))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(POL_REVIEW_INCOMPLETE));
+        var confirmed = register(base, 3, at, "C", move, new TermsChanges.Follow(a, "A", null, null, null));
+        assertThat(terms.execute(confirmed, "admin", true)).containsEntry("lastChangeNo", 5L);
+    }
+
+    @Test
+    @DisplayName("F-POL-05 직전 원문으로 되돌린 교체는 고지 기간 없이 철회하고 기존 공지만 제거한다")
+    void withdrawReplacement() {
+        var base = start();
+        var id = reserve(base, 1, Instant.now().plus(Duration.ofDays(20)), "B");
+        var request = new TermsChanges.Command(
+                "REPLACE", base, 2L, id, Instant.now().plusSeconds(60), "GENERAL", "원문", "철회", List.of());
+        assertThat(terms.execute(request, "admin", false)).containsEntry("isSavable", true);
+        var result = json.valueToTree(terms.execute(request, "admin", true)).at("/results/0");
+        assertThat(result.get("outcome").asString()).isEqualTo("CANCELLED");
+        assertThat(result.get("noticeAction").asString()).isEqualTo("REMOVE");
+        assertThat(jdbc.sql("SELECT action FROM notice_dispatch ORDER BY change_no")
+                        .query(String.class)
+                        .list())
+                .containsExactly("PUBLISH", "REMOVE");
+        assertThat(jdbc.sql("SELECT count(*) FROM document_version")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-POL-06 취소된 약관의 목록과 상세는 동일한 마지막 변경 순서를 반환한다")
+    void cancelledOrder() throws Exception {
+        var base = start();
+        var id = reserve(base, 1, Instant.now().plus(Duration.ofDays(20)), "B");
+        var version = jdbc.sql("SELECT version_id FROM document_version WHERE reservation_id=?")
+                .param(id)
+                .query(String.class)
+                .single();
+        terms.execute(
+                new TermsChanges.Command("CANCEL", base, 2L, id, null, null, null, null, List.of()), "admin", true);
+        var reader = fromGateway().user(UserRole.CENTRAL_GENERAL, "reader");
+        mvc.perform(get("/central/policy/terms-versions")
+                        .param("status", "CANCELLED")
+                        .with(reader))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].changeNo").value(3));
+        mvc.perform(get("/central/policy/terms-versions/{id}", version).with(reader))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.changeNo").value(3));
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class RedisConfig {
+        @Bean
+        @ServiceConnection(name = "redis")
+        GenericContainer<?> redisContainer() {
+            return new GenericContainer<>("redis:8.12.2-alpine").withExposedPorts(6379);
+        }
+    }
+
+    @Autowired
+    StringRedisTemplate redis;
+
+    private static final String ACTIVE = """
+        {"tenantId":"001","operationStatus":"ACTIVE","latestChangeNo":5,"appliedNo":3,
+         "flags":{"isSelectable":true,"isMapVisible":true,"isPurchaseAllowed":true,"isRentalAllowed":true,
+                  "isPolicySaveAllowed":true,"isAccountManageAllowed":true,"isAssetRegistrationAllowed":true}}
+        """;
+
+    private void localDocument() {
+        jdbc.sql("INSERT INTO tenant_snapshot(tenant_id,tenant_name,info_change_no) VALUES ('001','서울',1)")
+                .update();
+        jdbc.sql("""
+            INSERT INTO document_version(version_id,tenant_id,document_type,change_kind,body,summary,effective_at,recorded_status,change_no)
+            VALUES ('local','001','LOCAL','INITIAL','지역 원문','최초',now(),'ACTIVE',1)
+            """).update();
+    }
+
+    @Test
+    @DisplayName("F-POL-01 Tenant가 응답하지 않아도 유효한 Redis 상태로 지역 목록과 원문을 공개한다")
+    void cachedLocal() throws Exception {
+        localDocument();
+        redis.opsForValue().set(KEY, ACTIVE);
+        when(tenant.status("001")).thenThrow(RemoteCallException.error("tenant", 503, "TNT_SOURCE_UNAVAILABLE"));
+        mvc.perform(get("/policy/documents?documentType=LOCAL&tenantId=001").with(fromGateway()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].versionId").value("local"));
+        mvc.perform(get("/policy/documents/local").with(fromGateway()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.body").value("지역 원문"));
+        verifyNoInteractions(tenant);
+    }
+
+    @Test
+    @DisplayName("F-POL-05 연쇄 이동으로 앞선 예약까지 영향을 받으면 빠진 원문을 표시하고 일부만 저장하지 않는다")
+    void cascadingMoves() {
+        var base = start();
+        var now = Instant.now();
+        var a = reserve(base, 1, now.plus(Duration.ofDays(12)), "A");
+        var b = reserve(base, 2, now.plus(Duration.ofDays(20)), "B");
+        var c = reserve(base, 3, now.plus(Duration.ofDays(40)), "C");
+        var request = register(
+                base,
+                4,
+                now.plus(Duration.ofDays(30)),
+                "D",
+                new TermsChanges.Follow(b, "B", null, null, now.plus(Duration.ofDays(9))),
+                new TermsChanges.Follow(c, "C", null, null, now.plus(Duration.ofDays(18))));
+        var review = json.valueToTree(terms.execute(request, "admin", false));
+        assertThat(review.at("/conflicts/0/reservationId").asString()).isEqualTo(a);
+        assertThatThrownBy(() -> terms.execute(request, "admin", true))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(POL_REVIEW_INCOMPLETE));
+        assertThat(jdbc.sql("SELECT count(*) FROM notice_dispatch")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("F-POL-05 교체 후 원문은 현재 약관이 아닌 변경된 시행 순서의 직전 예약과 비교한다")
+    void reorderedReplacement() {
+        var base = start();
+        var now = Instant.now();
+        var b = reserve(base, 1, now.plus(Duration.ofDays(15)), "B");
+        var c = reserve(base, 2, now.plus(Duration.ofDays(40)), "C");
+        var before = new TermsChanges.Follow(c, "C", null, null, now.plus(Duration.ofDays(10)));
+        var at = now.plus(Duration.ofDays(20));
+        var replace = new TermsChanges.Command("REPLACE", base, 3L, b, at, "GENERAL", "원문", "복원", List.of(before));
+        assertThat(json.valueToTree(terms.execute(replace, "admin", false))
+                        .at("/results/1/outcome")
+                        .asString())
+                .isEqualTo("REPLACED");
+        var cancel = new TermsChanges.Command("REPLACE", base, 3L, b, at, "GENERAL", "C", "철회", List.of(before));
+        assertThat(json.valueToTree(terms.execute(cancel, "admin", true))
+                        .at("/results/1/outcome")
+                        .asString())
+                .isEqualTo("CANCELLED");
+        assertThat(jdbc.sql("SELECT body FROM document_version WHERE cancelled_at IS NULL ORDER BY effective_at")
+                        .query(String.class)
+                        .list())
+                .containsExactly("원문", "C");
+    }
+
+    @Test
+    @DisplayName("F-POL-05 DB에 같은 시각으로 저장되는 두 예약은 검토 단계에서 중복을 알린다")
+    void sameDatabaseInstant() {
+        var base = start();
+        var at = Instant.now().plus(Duration.ofDays(25)).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var id = reserve(base, 1, at, "A");
+        var request = register(base, 2, at.minusNanos(100), "B", new TermsChanges.Follow(id, "A", null, null, null));
+        var result = json.valueToTree(terms.execute(request, "admin", false));
+        assertThat(result.get("isSavable").asBoolean()).isFalse();
+        assertThat(result.at("/conflicts/0/conflictType").asString()).isEqualTo("SAME_TIME_DUPLICATE");
+        assertThatThrownBy(() -> terms.execute(request, "admin", true))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(POL_SCHEDULE_INVALID));
+    }
+
+    @Test
+    @DisplayName("F-POL-05 변경 구분이 잘못된 교체가 철회로 우회되지 않는다")
+    void invalidReplacement() {
+        var base = start();
+        var at = Instant.now().plus(Duration.ofDays(20));
+        var id = reserve(base, 1, at, "B");
+        var request = new TermsChanges.Command("REPLACE", base, 2L, id, at, "INVALID", "원문", "철회", List.of());
+        assertThatThrownBy(() -> terms.execute(request, "admin", true))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(POL_INVALID_INPUT));
+    }
+
+    private static final String KEY = "tenant:status:001";
+
+    @Test
+    @DisplayName("F-POL-01 캐시 누락·손상·불일치·읽기 실패마다 Tenant를 한 번만 조회하고 둘 다 실패하면 공개하지 않는다")
+    void fallback() throws Exception {
+        redis.delete(KEY);
+        var url = "/policy/documents?documentType=LOCAL&tenantId=001";
+        when(tenant.status("001")).thenReturn(ApiResponse.of(new TenantClient.Status("001", "ACTIVE")));
+        mvc.perform(get(url).with(fromGateway())).andExpect(status().isOk());
+        var invalid = List.of(
+                "{",
+                ACTIVE.replace("001", "002"),
+                ACTIVE.replace("\"isSelectable\":true", "\"isSelectable\":false"),
+                ACTIVE.replace("\"appliedNo\":3", "\"appliedNo\":7"),
+                ACTIVE.replace("ACTIVE", "READY"));
+        for (var raw : invalid) {
+            redis.opsForValue().set(KEY, raw);
+            mvc.perform(get(url).with(fromGateway())).andExpect(status().isOk());
+        }
+        redis.delete(KEY);
+        redis.opsForList().leftPush(KEY, "not a string");
+        mvc.perform(get(url).with(fromGateway())).andExpect(status().isOk());
+        verify(tenant, times(invalid.size() + 2)).status("001");
+        when(tenant.status("001")).thenThrow(RemoteCallException.error("tenant", 503, "TNT_SOURCE_UNAVAILABLE"));
+        mvc.perform(get(url).with(fromGateway()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("POL_TENANT_STATUS_UNAVAILABLE"));
+        verify(tenant, times(invalid.size() + 3)).status("001");
+    }
+
+    @Test
+    @DisplayName("F-POL-01 등록 대기 상태의 지역은 Redis만 확인하고 비공개로 처리한다")
+    void hiddenStatus() throws Exception {
+        redis.opsForValue().set(KEY, ACTIVE.replace("ACTIVE", "REGISTERED").replace("true", "false"));
+        mvc.perform(get("/policy/documents?documentType=LOCAL&tenantId=001").with(fromGateway()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("POL_DOCUMENT_NOT_PUBLIC"));
+        verifyNoInteractions(tenant);
+    }
+
+    @Test
+    @DisplayName("F-POL-06 약관 상세에서 지역 정책 접근만 감사하고 없는 버전과 동일하게 404로 응답한다")
+    void wrongDocumentType() throws Exception {
+        localDocument();
+        var reader = fromGateway().user(UserRole.CENTRAL_GENERAL, "reader").header("X-Request-ID", "scope-check");
+        for (var id : List.of("missing", "local")) {
+            mvc.perform(get("/central/policy/terms-versions/{id}", id).with(reader))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("POL_VERSION_NOT_FOUND"));
+        }
+        var denied = json.readTree(jdbc.sql("SELECT payload::text FROM outbox_event WHERE event_type='EV-POL-02'")
+                .query(String.class)
+                .single());
+        assertThat(denied.get("deniedReason").asString()).isEqualTo("OUT_OF_SCOPE");
+        assertThat(denied.get("apiId").asString()).isEqualTo("API-POL-07");
+        assertThat(denied.get("versionId").asString()).isEqualTo("local");
+        assertThat(denied.get("documentType").asString()).isEqualTo("LOCAL");
+        assertThat(denied.get("tenantId").asString()).isEqualTo("001");
+        assertThat(denied.get("requestId").asString()).isEqualTo("scope-check");
+    }
+
+    @Test
+    @DisplayName("F-POL-01 원본이 다른 지역 상태를 반환하면 공개하지 않고 없는 지역은 비공개로 처리한다")
+    void wrongSource() throws Exception {
+        var url = "/policy/documents?documentType=LOCAL&tenantId=001";
+        redis.delete(KEY);
+        when(tenant.status("001"))
+                .thenReturn(ApiResponse.of(new TenantClient.Status("002", "ACTIVE")))
+                .thenThrow(RemoteCallException.error("tenant", 404, "TNT_TENANT_NOT_FOUND"));
+        mvc.perform(get(url).with(fromGateway()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("POL_TENANT_STATUS_UNAVAILABLE"));
+        mvc.perform(get(url).with(fromGateway()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("POL_DOCUMENT_NOT_PUBLIC"));
+        verify(tenant, times(2)).status("001");
+    }
+
     private RecordConsent.Command choice(String version, String id, boolean agreed) {
         return new RecordConsent.Command(
                 "PHONE",
@@ -180,6 +463,19 @@ class TermsConsentIntegrationTest {
                         .content(json.writeValueAsBytes(initial())))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("POL_FORBIDDEN"));
+        var denied = json.readTree(jdbc.sql(
+                        "SELECT payload::text FROM outbox_event WHERE event_type='EV-POL-02' AND payload->>'auditType'='ACCESS_DENIED'")
+                .query(String.class)
+                .single());
+        assertThat(denied.get("actorId").asString()).isEqualTo("reader");
+        assertThat(denied.get("actorRole").asString()).isEqualTo("CENTRAL_GENERAL");
+        assertThat(denied.get("apiId").asString()).isEqualTo("API-POL-09");
+        assertThat(denied.get("deniedReason").asString()).isEqualTo("ROLE_NOT_ALLOWED");
+        assertThat(denied.get("requestId").asString()).isNotBlank();
+        assertThat(jdbc.sql("SELECT count(*) FROM policy_change WHERE actor_id='reader'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
     }
 
     @Test

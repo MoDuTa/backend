@@ -7,6 +7,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -74,15 +75,22 @@ public class TermsChanges {
                 || (!CANCEL.equals(c.action()) && (blank(c.body()) || blank(c.summary()))))
             throw POL_INVALID_INPUT.failure();
         jdbc.sql("SELECT pg_advisory_xact_lock(24017,0)").query().singleRow();
-        var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
-        var base = jdbc.sql("SELECT version_id FROM current_document WHERE tenant_id IS NULL")
-                .query(String.class)
+        var now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        // 현재 원문과 예약을 같은 시각으로 나눠 시행 경계에서 한 버전을 두 번 읽지 않는다.
+        var base = jdbc.sql("""
+            SELECT version_id,body FROM document_version
+            WHERE tenant_id IS NULL AND cancelled_at IS NULL AND effective_at<=?
+            ORDER BY effective_at DESC, change_no DESC LIMIT 1
+            """)
+                .param(Timestamp.from(now))
+                .query((r, n) -> new Current(r.getString("version_id"), r.getString("body")))
                 .optional();
         long last = jdbc.sql("SELECT coalesce(max(change_no),0) FROM policy_change WHERE tenant_id IS NULL")
                 .query(Long.class)
                 .single();
         boolean first = last == 0;
-        if (!base.equals(Optional.ofNullable(c.baseVersionId()))
+        if (first != base.isEmpty()
+                || !base.map(Current::version).equals(Optional.ofNullable(c.baseVersionId()))
                 || !Objects.equals(first ? null : Long.valueOf(last), c.baseChangeNo()))
             throw POL_BASE_CHANGED.failure();
         if (first && (!NEW.equals(c.action()) || c.changeKind() != null)) throw POL_INVALID_INPUT.failure();
@@ -104,7 +112,7 @@ public class TermsChanges {
                 .findFirst();
         if (!NEW.equals(c.action()) && target.isEmpty())
             conflicts.add(new Conflict("RESERVATION_INVALID", c.targetReservationId()));
-        else evaluate(c, now, plans, target, steps, conflicts, first);
+        else evaluate(c, now, plans, target, steps, conflicts, base);
         if (save && !conflicts.isEmpty())
             throw switch (conflicts.getFirst().conflictType()) {
                 case "RESERVATION_INVALID" -> POL_RESERVATION_INVALID.failure();
@@ -138,6 +146,28 @@ public class TermsChanges {
         return response;
     }
 
+    private record Current(String version, String body) {}
+
+    // PostgreSQL timestamptz와 같은 마이크로초 단위로 검토와 저장 시각을 맞춘다.
+    private static Instant databaseTime(Instant at) {
+        return at.plusNanos(500).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    // 시행일이 앞당겨지면 그 사이의 예약도 검토 대상이다. 뒤에서부터 보면 연쇄 이동도 한 번에 반영된다.
+    private static Instant reviewStart(
+            Instant start, List<Plan> plans, Map<String, Follow> follows, @Nullable String target) {
+        for (var plan : plans.reversed()) {
+            if (plan.at().isBefore(start)) break;
+            if (plan.reservation().equals(target)) continue;
+            var follow = follows.get(plan.reservation());
+            if (follow != null && follow.effectiveAt() != null) {
+                var moved = databaseTime(follow.effectiveAt());
+                if (moved.isBefore(start)) start = moved;
+            }
+        }
+        return start;
+    }
+
     private void evaluate(
             Command c,
             Instant now,
@@ -145,7 +175,8 @@ public class TermsChanges {
             Optional<Plan> target,
             List<Step> steps,
             List<Conflict> conflicts,
-            boolean first) {
+            Optional<Current> base) {
+        boolean first = base.isEmpty();
         var follows = new HashMap<String, Follow>();
         if (c.followUps() != null)
             for (var f : c.followUps())
@@ -157,26 +188,14 @@ public class TermsChanges {
         boolean cancel = CANCEL.equals(c.action());
         if ((first || cancel) != (c.effectiveAt() == null))
             conflicts.add(new Conflict("EFFECTIVE_AT_OUT_OF_RANGE", c.targetReservationId()));
-        var at = Objects.requireNonNullElse(c.effectiveAt(), now);
+        var at = databaseTime(Objects.requireNonNullElse(c.effectiveAt(), now));
         var prior = target.map(Plan::at).orElse(at);
-        var start = cancel || prior.isBefore(at) ? prior : at;
-        if (cancel)
-            steps.add(new Step(
-                    "CANCELLED", target.orElseThrow(), target.orElseThrow().version(), false, null));
-        else {
-            String key = first ? "" : target.map(Plan::reservation).orElseGet(numbers::next);
-            var direct = new Plan(
-                    key,
-                    numbers.next(),
-                    Objects.requireNonNull(c.body()),
-                    Objects.requireNonNull(c.summary()),
-                    first ? "INITIAL" : Objects.requireNonNullElse(c.changeKind(), ""),
-                    at);
-            steps.add(change(direct, target, now, false));
-        }
+        var start = reviewStart(cancel || prior.isBefore(at) ? prior : at, plans, follows, c.targetReservationId());
+        var previousBody = base.map(Current::body).orElse("");
         for (var plan : plans) {
             if (plan.reservation().equals(c.targetReservationId())) continue;
             if (plan.at().isBefore(start)) {
+                previousBody = plan.body();
                 times.add(plan.at());
                 continue;
             }
@@ -192,10 +211,35 @@ public class TermsChanges {
                     f.body(),
                     Objects.requireNonNullElse(f.summary(), plan.summary()),
                     Objects.requireNonNullElse(f.changeKind(), plan.kind()),
-                    Objects.requireNonNullElse(f.effectiveAt(), plan.at()));
+                    databaseTime(Objects.requireNonNullElse(f.effectiveAt(), plan.at())));
             steps.add(change(next, Optional.of(plan), now, false));
         }
         for (var id : follows.keySet()) conflicts.add(new Conflict("FOLLOW_UP_UNCONFIRMED", id));
+        // 교체 대상 자체는 제외하고 조정된 일정에서 시행 직전의 유효 원문을 찾는다.
+        if ("REPLACE".equals(c.action())) {
+            if (c.changeKind() == null || !c.changeKind().matches("GENERAL|ADVERSE")) throw POL_INVALID_INPUT.failure();
+            previousBody = steps.stream()
+                    .map(Step::plan)
+                    .filter(p -> p.at().isBefore(at))
+                    .max(Comparator.comparing(Plan::at))
+                    .map(Plan::body)
+                    .orElse(previousBody);
+            cancel = previousBody.equals(c.body());
+        }
+        if (cancel) {
+            var original = target.orElseThrow();
+            steps.add(new Step("CANCELLED", original, original.version(), false, null));
+        } else {
+            String key = first ? "" : target.map(Plan::reservation).orElseGet(numbers::next);
+            var direct = new Plan(
+                    key,
+                    numbers.next(),
+                    Objects.requireNonNull(c.body()),
+                    Objects.requireNonNull(c.summary()),
+                    first ? "INITIAL" : Objects.requireNonNullElse(c.changeKind(), ""),
+                    at);
+            steps.add(change(direct, target, now, false));
+        }
         for (var step : steps) {
             if (step.outcome().equals("CANCELLED")) continue;
             var plan = step.plan();
