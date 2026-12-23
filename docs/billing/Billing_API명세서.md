@@ -1876,7 +1876,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 |---|---|---|---|
 | 전달 수준이 (안)인 알림 네 가지(`BIL_PAYMENT_SUCCEEDED`·`BIL_PAYMENT_FAILED`·`BIL_PASS_REFUND_COMPLETED`·`BIL_PASS_REFUND_FAILED`). 알림함·푸시 구분은 notification이 `alertType`으로 정하고 이 문서의 '전달' 열은 요청하는 수준 | EV-BIL-03 | 한일 님(notification) | 수신 구현 전 |
 | 알림 발송 유효 시각. 보통 24시간(안), 운영 중지·종료 안내 72시간(안), 운영 경보 24시간(안) | EV-BIL-03, EV-COM-01 | 한일 님(notification), 기획·운영 | 발송 시험 전 |
-| 이용자 확인값의 서명 키 위치. 형식은 [API-ACC-42](../account/Account_API명세서.md#api-acc-42)의 안(`base64url(payload).base64url(HMAC-SHA256 서명)`, payload는 `tenantId`·`userIds`·`expiresAt`)을 따름. 확인값 5분은 기능명세서 5.2에도 남아 있음 | API-BIL-11·12 | 한일 님(account), 인프라팀 | 배포 설계 때 |
+| 이용자 확인값의 형식. [API-ACC-42](../account/Account_API명세서.md#api-acc-42)의 안(`base64url(payload).base64url(HMAC-SHA256 서명)`, payload는 `tenantId`·`userIds`·`expiresAt`)을 따름. 서명 키는 billing과 account의 비밀값 경로에 같은 값으로 둠(12/24, [디렉터리 설계](../백엔드_디렉터리_설계.md) 7.5). 확인값 5분은 기능명세서 5.2에도 남아 있음 | API-BIL-11·12 | 한일 님(account) | 배포 설계 때 |
 | 승계 요청의 필드 이름과 `sourceStatus` 네 값. 기능명세서는 '상태, 취소·환불 여부'를 따로 적고 ERD는 `source_status` 하나로 받음. 지원하지 않는 조건을 받는 `unsupportedConditions`는 ERD에 저장 컬럼이 없음 | API-BIL-24 | 환우 님(integration) | Integration API 명세서 다음 개정 |
 | 승계 응답의 `HELD`(보류)와 `firstSuccessionRequestId`를 integration `closure_review`가 그대로 받는지(기능명세서 5.2) | API-BIL-24·25 | 환우 님(integration) | Integration API 명세서 다음 개정 |
 | 배정할 담당 계정 목록(API-BIL-26)에 표시할 이름. billing의 담당 계정 사본에는 계정 번호·상태·버전만 있어 계정 번호만 답함. 이름을 보이려면 EV-ACC-08과 API-ACC-64에 표시 이름을 더해야 함 | API-BIL-26 | 한일 님(account) | 운영 도구 화면 설계 때 |
