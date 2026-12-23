@@ -7,10 +7,13 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.testing.TrustedRequests;
+import com.moduta.fieldops.application.admin.RetryStationTransfers;
 import com.moduta.fieldops.application.copy.*;
+import com.moduta.fieldops.domain.area.StationTransfers;
 import com.moduta.fieldops.domain.copy.CopyTarget;
 import com.moduta.fieldops.infra.client.*;
 import com.moduta.fieldops.infra.event.consume.ReferenceChangeHandler;
@@ -31,6 +34,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.*;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -62,6 +66,15 @@ class FieldOpsIntegrationTest {
 
     @Autowired
     ReconcileCopies sync;
+
+    @Autowired
+    TransactionTemplate tx;
+
+    @Autowired
+    RetryStationTransfers retry;
+
+    @Autowired
+    StationTransfers transfers;
 
     @MockitoBean
     StationHttpClient station;
@@ -105,6 +118,8 @@ class FieldOpsIntegrationTest {
     @BeforeEach
     void prepare() {
         for (String table : List.of(
+                "outbox_event",
+                "scan",
                 "task_assignment_change",
                 "task_bike",
                 "visit_task",
@@ -254,9 +269,7 @@ class FieldOpsIntegrationTest {
         assertThat(count("center_region")).isZero();
     }
 
-    @Test
-    @DisplayName("F-FOP-01 작업 중 이관 대기, 미착수 방문·작업 해제, 최종 완료 시 새 담당 센터로 이동")
-    void transfer() throws Exception {
+    void prepareVisits() throws Exception {
         regions(A, GU).andExpect(status().isOk());
         sql("update driver set center_id=?,active_session_id=driver_id", A);
         sql(
@@ -268,6 +281,150 @@ class FieldOpsIntegrationTest {
         sql(
                 "insert into visit_task(task_id,center_id,station_id,work_type,visit_id,assigned_qty,priority,origin) values('t',?,'s','NORMAL_COLLECT','v2',1,1,'AUTO')",
                 A);
+    }
+
+    void startScan() {
+        sql("""
+                insert into scan(scan_id,driver_id,session_id,bike_no,scan_type,visit_id,task_id,station_id,scanned_at)
+                values('qr','d2','d2','001-123456','NORMAL_COLLECT','v2','t','s',now())
+                """);
+    }
+
+    @Test
+    @DisplayName("F-FOP-01 D-FOP-35 첫 QR 처리 중인 예정 방문은 다른 방문이 완료돼도 이관하지 않는다")
+    void pendingScan() throws Exception {
+        prepareVisits();
+        startScan();
+        regions(A)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.releasedVisitCount").value(0));
+        regions(B, GU).andExpect(status().isOk());
+        sql("update visit set status='DONE',closed_at=now() where visit_id='v1'");
+        assertThat(value("select center_id from station_copy where is_transfer_pending"))
+                .isEqualTo(A);
+        assertThat(value("select status from visit where visit_id='v2'")).isEqualTo("PLANNED");
+        assertThat(value("select status from visit_task")).isEqualTo("OPEN");
+        assertThat(count("task_assignment_change")).isZero();
+        assertThat(count("outbox_event")).isZero();
+        sql("update scan set status='CONFIRMED',settled_at=now()");
+        sql("update visit set status='WORKING',started_at=now() where visit_id='v2'");
+        sql("update visit set status='DONE',closed_at=now() where visit_id='v2'");
+        assertThat(value("select center_id from station_copy where not is_transfer_pending"))
+                .isEqualTo(B);
+        assertThat(count("outbox_event")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-FOP-01·09 스캔 실패 후 다음 회차에 최신 권역으로 이관하고 작업을 한 번만 해제한다")
+    void failedFirstScan() throws Exception {
+        prepareVisits();
+        sql("update visit set status='DONE',closed_at=now() where visit_id='v1'");
+        startScan();
+        regions(A).andExpect(status().isOk());
+        regions(B, GU).andExpect(status().isOk());
+        retry.execute();
+        assertThat(value("select center_id from station_copy where is_transfer_pending"))
+                .isEqualTo(A);
+        assertThat(count("outbox_event")).isZero();
+        sql("update scan set status='FAILED',fail_code='REJECTED',settled_at=now()");
+        retry.execute();
+        retry.execute();
+        assertThat(value("select center_id from station_copy where not is_transfer_pending"))
+                .isEqualTo(B);
+        assertThat(value("select status from visit_task")).isEqualTo("CANCELED");
+        assertThat(count("task_assignment_change where cause='AUTO'")).isOne();
+        assertThat(count("outbox_event where payload->'params'->>'cause'='AUTO'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-FOP-09 스캔 정리 시 이미 취소된 방문은 이관만 마치고 다시 해제하지 않는다")
+    void canceledDuringSettlement() throws Exception {
+        prepareVisits();
+        sql("update visit set status='DONE',closed_at=now() where visit_id='v1'");
+        startScan();
+        regions(A).andExpect(status().isOk());
+        regions(B, GU).andExpect(status().isOk());
+        sql("update scan set status='FAILED',fail_code='REJECTED',settled_at=now()");
+        sql("update visit_task set status='CANCELED',closed_at=now()");
+        sql("update visit set status='CANCELED',closed_at=now(),close_reason='REGION_CHANGED' where visit_id='v2'");
+        retry.execute();
+        assertThat(value("select center_id from station_copy where not is_transfer_pending"))
+                .isEqualTo(B);
+        assertThat(count("outbox_event")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-FOP-01 마지막 방문 완료가 아직 커밋되지 않았을 때 이전 이관 목적지를 해제해도 재판정한다")
+    void removeDestinationWhileFinishing() throws Exception {
+        prepareVisits();
+        regions(A).andExpect(status().isOk());
+        regions(B, GU).andExpect(status().isOk());
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var removal = tx.execute(status -> {
+                sql("update visit set status='DONE',closed_at=now() where visit_id='v1'");
+                assertThat(value("select center_id from station_copy")).isEqualTo(B);
+                var result =
+                        pool.submit(() -> regions(B).andReturn().getResponse().getStatus());
+                // 실제로 대여소 행 잠금을 기다리는 시점까지 완료 트랜잭션을 열어 둔다.
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (System.nanoTime() < deadline && !result.isDone()) {
+                    if (count("pg_locks where not granted and pg_backend_pid()=any(pg_blocking_pids(pid))") > 0)
+                        return result;
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+                }
+                throw new AssertionError("이전 목적지의 대여소를 잠그지 않음");
+            });
+            assertThat(removal.get(15, TimeUnit.SECONDS)).isEqualTo(200);
+        }
+        assertThat(count("station_copy where center_id is null and not is_transfer_pending"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-FOP-01 작업 해제마다 EV-FOP-03을 한 번 넣고 이력과 함께 롤백한다")
+    void releaseOutbox() throws Exception {
+        prepareVisits();
+        sql(
+                "insert into visit_task(task_id,center_id,station_id,work_type,visit_id,assigned_qty,priority,origin) values('u',?,'s','NORMAL_DEPLOY','v2',1,1,'AUTO')",
+                A);
+        tx.executeWithoutResult(status -> {
+            transfers.lockRegions(true);
+            sql("delete from center_region");
+            assertThat(transfers.refresh(List.of("s"), C)).isOne();
+            assertThat(count("task_assignment_change")).isEqualTo(2);
+            assertThat(count("outbox_event")).isEqualTo(2);
+            status.setRollbackOnly();
+        });
+        assertThat(count("center_region")).isOne();
+        assertThat(count("visit_task where status='OPEN'")).isEqualTo(2);
+        assertThat(count("task_assignment_change")).isZero();
+        assertThat(count("outbox_event")).isZero();
+        regions(A)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.releasedVisitCount").value(1));
+        regions(A).andExpect(status().isOk());
+        assertThat(count("outbox_event")).isEqualTo(2);
+        assertThat(count("""
+                outbox_event e join task_assignment_change c on c.task_id=e.message_key
+                where e.event_type='EV-FOP-03' and e.schema_version=1 and e.topic='001.field-ops.work-alert-requested'
+                and e.tenant_id='001' and e.occurred_at=c.occurred_at and c.valid_until=c.occurred_at+interval '30 minutes'
+                and e.payload->>'businessId'=c.task_id and e.payload->>'causeId'=c.task_id||':'||c.assign_seq
+                and e.payload->>'targetUserId'=c.driver_id and e.payload->>'targetTenantId'='001'
+                and e.payload->>'alertType'='FOP_MANUAL_REASSIGNED' and e.payload->>'priority'='NORMAL'
+                and e.payload->>'occurredAt' like '%+09:00' and e.payload->>'validUntil' like '%+09:00'
+                and (e.payload->>'occurredAt')::timestamptz=c.occurred_at
+                and (e.payload->>'validUntil')::timestamptz=c.valid_until
+                and e.payload->'params'->>'changeType'='RELEASE' and e.payload->'params'->>'cause'='ADMIN'
+                and (e.payload->'params'->>'assignSeq')::bigint=c.assign_seq
+                and (e.payload->'params'->>'planVersion')::bigint=c.plan_version
+                """)).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-FOP-01 작업 중 이관 대기, 미착수 방문·작업 해제, 최종 완료 시 새 담당 센터로 이동")
+    void transfer() throws Exception {
+        prepareVisits();
         regions(A)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.transferPendingStationIds[0]").value("s"))
@@ -454,6 +611,33 @@ class FieldOpsIntegrationTest {
         assertThat(count("station_copy")).isEqualTo(2);
         assertThat(count("copy_sync where resume_cursor is null and last_success_at is not null"))
                 .isOne();
+    }
+
+    @Test
+    @DisplayName("F-FOP-11 ACC-60 미등록 기사는 기존 사본을 보존하고 다음 기사와 다음 페이지까지 대조한다")
+    void skipMissingDriver() {
+        when(account.versions(null, 1000)).thenReturn(page("""
+                {"driverId":"d1","accountVersion":2},{"driverId":"d2","accountVersion":2}
+                """, "more"));
+        when(account.versions("more", 1000)).thenReturn(page("", null));
+        when(account.driver("d1")).thenThrow(RemoteCallException.error("account", 404, "ACC_DRIVER_NOT_FOUND"));
+        when(account.driver("d2"))
+                .thenReturn(json.readTree("{\"data\":" + driverRow(2, "p").replace("d1", "d2") + "}"));
+        sync.execute(CopyTarget.DRIVER);
+        verify(account).versions("more", 1000);
+        assertThat(count("driver where driver_id='d1' and account_version=1")).isOne();
+        assertThat(count("driver where driver_id='d2' and account_version=2")).isOne();
+        assertThat(count("copy_sync where last_success_at is not null")).isOne();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"404,ACC_OTHER", "503,ACC_DRIVER_NOT_FOUND"})
+    @DisplayName("F-FOP-11 다른 Account 오류는 누락으로 간주하지 않는다")
+    void failDriverPage(int status, String code) {
+        when(account.versions(null, 1000)).thenReturn(page("{\"driverId\":\"d1\",\"accountVersion\":2}", null));
+        when(account.driver("d1")).thenThrow(RemoteCallException.error("account", status, code));
+        assertThatThrownBy(() -> sync.execute(CopyTarget.DRIVER)).isInstanceOf(RemoteCallException.class);
+        assertThat(count("copy_sync where last_success_at is not null")).isZero();
     }
 
     @Test

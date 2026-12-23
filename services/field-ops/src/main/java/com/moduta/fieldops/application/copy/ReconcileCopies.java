@@ -1,5 +1,6 @@
 package com.moduta.fieldops.application.copy;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.fieldops.application.port.CopySource;
 import com.moduta.fieldops.domain.copy.CopyTarget;
 import java.time.*;
@@ -81,7 +82,17 @@ public class ReconcileCopies {
         };
         for (int i = 0; i < ids.size(); i += limit) {
             var batch = ids.subList(i, Math.min(ids.size(), i + limit));
-            var details = source.details(target, batch);
+            List<JsonNode> details;
+            try {
+                details = source.details(target, batch);
+            } catch (RemoteCallException e) {
+                // ACC-60은 단건이다. 목록 조회 후 사라진 기사만 기존 사본을 보존한다.
+                if (target == CopyTarget.DRIVER
+                        && "account".equals(e.getTarget())
+                        && Integer.valueOf(404).equals(e.getStatus())
+                        && e.hasCode("ACC_DRIVER_NOT_FOUND")) continue;
+                throw e;
+            }
             var missing = new HashSet<>(batch);
             for (var row : details) {
                 var item = version(target, row);

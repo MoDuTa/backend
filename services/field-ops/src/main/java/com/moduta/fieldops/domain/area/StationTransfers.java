@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class StationTransfers {
     private final JdbcClient jdbc;
+    private final ReleaseAlerts alerts;
 
     // 지역 스키마마다 권역 교체끼리만 직렬화한다. 사본끼리는 동시에 처리할 수 있다.
     public void lockRegions(boolean replace) {
@@ -37,7 +38,7 @@ public class StationTransfers {
         jdbc.sql("""
                 with targets as (
                 select s.station_id,d.destination,s.center_id is not null and s.center_id is distinct from d.destination
-                and exists(select 1 from visit v where v.station_id=s.station_id and v.status='WORKING') as pending
+                and exists(select 1 from visit v where v.station_id=s.station_id and v.status in ('PLANNED','WORKING')) as pending
                 from station_copy s join station_destination d using(station_id) where s.station_id in (:ids)
                 )
                 update station_copy s set center_id=case when t.pending then s.center_id else t.destination end,
@@ -49,29 +50,34 @@ public class StationTransfers {
 
     private int release(List<String> moving, @Nullable String actor) {
         // 해제 이력, 미수거 자전거, 작업, 방문을 모두 같은 트랜잭션에서 닫는다.
-        return jdbc.sql("""
-                with canceled as (
-                update visit set status='CANCELED',closed_at=now(),close_reason='REGION_CHANGED'
-                where station_id in (:ids) and status='PLANNED'
-                returning visit_id,driver_id,plan_version
-                ), tasks as (
+        var canceled = jdbc.sql("""
+                update visit v set status='CANCELED',closed_at=now(),close_reason='REGION_CHANGED'
+                where v.station_id in (:ids) and v.status='PLANNED'
+                and not exists (select 1 from scan q where q.visit_id=v.visit_id and q.status='PROCESSING')
+                returning v.visit_id
+                """).param("ids", moving).query(String.class).list();
+        if (canceled.isEmpty()) return 0;
+        var changes = jdbc.sql("""
+                with tasks as (
                 update visit_task t set status='CANCELED',closed_at=now(),assign_seq=assign_seq+1
-                from canceled c where t.visit_id=c.visit_id and t.status='OPEN'
+                from visit c where t.visit_id=c.visit_id and c.visit_id in (:visits) and t.status='OPEN'
                 returning t.task_id,t.assign_seq,c.driver_id,c.plan_version,t.station_id,t.assigned_qty
                 ), bikes as (
                 update task_bike b set status='RELEASED',closed_at=now() from tasks t
                 where b.task_id=t.task_id and b.status='PENDING'
-                ), changes as (
-                insert into task_assignment_change(task_id,assign_seq,driver_id,plan_version,change_type,cause,
-                old_station_id,old_qty,operator_id,occurred_at)
-                select task_id,assign_seq,driver_id,plan_version,'RELEASE',:cause,station_id,assigned_qty,:actor,now() from tasks
                 )
-                select count(*) from canceled
+                insert into task_assignment_change(task_id,assign_seq,driver_id,plan_version,change_type,cause,
+                old_station_id,old_qty,operator_id,occurred_at,valid_until)
+                select task_id,assign_seq,driver_id,plan_version,'RELEASE',:cause,station_id,assigned_qty,:actor,
+                now(),now()+interval '30 minutes' from tasks
+                returning task_id,assign_seq,driver_id,plan_version,cause,old_station_id,occurred_at,valid_until
                 """)
-                .param("ids", moving)
+                .param("visits", canceled)
                 .param("actor", actor)
                 .param("cause", actor == null ? "AUTO" : "ADMIN")
-                .query(Integer.class)
-                .single();
+                .query(ReleaseAlerts.Release.class)
+                .list();
+        changes.forEach(alerts::record);
+        return canceled.size();
     }
 }

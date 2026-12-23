@@ -10,6 +10,7 @@ import com.moduta.fieldops.domain.area.AreaTable.Selection;
 import com.moduta.fieldops.domain.area.StationTransfers;
 import java.util.List;
 import java.util.Objects;
+import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -38,17 +39,16 @@ public class ReplaceRegions {
         var previous = centers.regions(id);
         int released = 0;
         if (!previous.equals(regions)) {
+            // 목적지가 지워진 뒤에는 이전 센터에 남은 이관 대기 대여소를 찾을 수 없다.
+            var affected = new TreeSet<>(lockStations(id));
             jdbc.sql("delete from center_region where center_id=?").param(id).update();
             jdbc.sql("""
                     delete from region_district d where not exists
                     (select 1 from center_region r where r.district_code=d.district_code)
                     """).update();
             for (var region : regions) insert(id, region);
-            var stations = jdbc.sql("""
-                    select s.station_id from station_copy s join station_destination d using(station_id)
-                    where (s.center_id=:id or d.destination=:id) and (s.center_id is distinct from d.destination or s.is_transfer_pending)
-                    order by s.station_id for update of s
-                    """).param("id", id).query(String.class).list();
+            affected.addAll(lockStations(id));
+            var stations = List.copyOf(affected);
             for (int i = 0; i < stations.size(); i += 500) {
                 released += transfers.refresh(stations.subList(i, Math.min(i + 500, stations.size())), actor);
             }
@@ -63,6 +63,15 @@ public class ReplaceRegions {
                 .query(Integer.class)
                 .single();
         return new Saved(id, regions, count, pending, released);
+    }
+
+    private List<String> lockStations(String id) {
+        return jdbc.sql("""
+                select s.station_id from station_copy s join station_destination d using(station_id)
+                where (s.center_id=:id or d.destination=:id)
+                and (s.center_id is distinct from d.destination or s.is_transfer_pending)
+                order by s.station_id for update of s
+                """).param("id", id).query(String.class).list();
     }
 
     private void insert(String id, Region region) {
