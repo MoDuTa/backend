@@ -986,7 +986,7 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 | API-SIM-18 | 200 `result = NOT_FOUND` | 승인 요청 뒤 1분이 지났으면 `FAILED`, `fail_reason = NO_TRANSACTION`, 10분(안) 뒤 한 번 더 조회. 지나지 않았으면 다음 확인 시각에 다시 | R-PAY-03, F-PAY-07 2단계 |
 | API-SIM-19 | 200 `result = CANCELED` / `CANCEL_DECLINED` | API-SIM-17과 같음 | F-PAY-07 4단계 |
 | API-SIM-19 | 200 `result = NOT_FOUND` | 취소 요청 뒤 1분이 지났으면 같은 번호로 API-SIM-17을 다시 요청. 지나지 않았으면 다음 확인 시각에 다시 | R-PAY-03, F-PAY-07 4단계 |
-| 전체 | 무응답(15초(안) 뒤 끊김), 5xx | 상태를 그대로 두고 확인 횟수를 늘려 다음 확인 시각에 다시 | F-PAY-07 E3 |
+| 전체 | 무응답(simulator가 15초 뒤 본문 없는 503으로 닫음, Simulator D-SIM-35), 5xx | 상태를 그대로 두고 확인 횟수를 늘려 다음 확인 시각에 다시 | F-PAY-07 E3 |
 
 ## 4. 보내는 이벤트
 
