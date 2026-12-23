@@ -693,9 +693,9 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_mpay_amount` | `amount > 0 AND canceled_total >= 0 AND canceled_total <= amount AND (result = 'APPROVED' OR canceled_total = 0)` | 취소 누계가 승인액을 넘지 않음. 승인되지 않은 결제는 취소 누계가 0 | R-SIM-04 |
 | CHECK | `ck_mpay_visible` | `visible_at >= requested_at AND (mock_card = 'LATE_APPROVE' OR visible_at = requested_at)` | 늦은 승인 카드만 조회에 늦게 보임 | R-SIM-04 |
 
-**같은 결제 번호.** `INSERT … ON CONFLICT (payment_id) DO NOTHING` 뒤 행을 읽습니다. 금액과 모의 카드가 처음과 같으면 처음 결과로 답하고(`is_responded = false`면 다시 답하지 않음), 다르면 거절하고 처음 거래를 그대로 둡니다(F-SIM-12 E3). 두 pod에 같은 승인이 동시에 와도 한 행입니다.
+**같은 결제 번호.** `INSERT … ON CONFLICT (payment_id) DO NOTHING` 뒤 행을 읽습니다. 금액과 모의 카드가 처음과 같으면 처음 결과로 답하고(`is_responded = false`면 다시 답하지 않음), 다르면 거절하고 처음 거래를 그대로 둡니다(F-SIM-12 E3). 도달 실패 카드는 행을 넣지 않고 같은 결제 번호의 행이 있는지만 보며, 있으면 거절합니다. 두 pod에 같은 승인이 동시에 와도 한 행입니다.
 
-**거래 조회(F-SIM-13).** `visible_at <= now()`인 행만 답하고 그 전에는 '거래 없음'입니다. 늦은 승인을 바꾸는 스케줄이 필요 없습니다.
+**거래 조회(F-SIM-13).** 늦은 승인 카드는 `visible_at <= now()`일 때만 답하고 그 전에는 '거래 없음'입니다. 나머지 카드는 시각을 비교하지 않고 답합니다. 두 pod의 시계가 조금 달라도 이미 답한 거래를 '거래 없음'으로 답하지 않게 하려는 것입니다. 늦은 승인을 바꾸는 스케줄이 필요 없습니다.
 
 지자체 번호는 두지 않습니다. payment가 결제 번호·금액·모의 카드만 넘기고, 결제 시뮬레이터는 지자체를 가리지 않습니다.
 
@@ -730,9 +730,9 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_mcancel_result` | `cancel_amount > 0 AND result IN ('CANCELED','CANCEL_DECLINED') AND (result = 'CANCEL_DECLINED') = (decline_reason IS NOT NULL) AND (decline_reason IS NULL OR decline_reason IN ('NOT_APPROVED','OVER_AMOUNT','ANOMALY'))` | 결과 두 가지. 거절에만 이유가 있음 | R-SIM-04, F-SIM-12 E1 |
 | INDEX | `ix_mcancel_payment` | `(payment_id, processed_at)` | 결제 번호로 취소 내역 보기(F-SIM-05) | F-SIM-05 |
 
-**누계 초과 막기.** 한 트랜잭션에서 `UPDATE mock_payment SET canceled_total = canceled_total + ? WHERE payment_id = ? AND result = 'APPROVED' AND visible_at <= ? AND ? <= amount - canceled_total`을 먼저 하고, 1행이면 `CANCELED`, 0행이면 `CANCEL_DECLINED`로 이 행을 넣습니다. 취소액을 누계에 더해 비교하면 큰 금액에서 integer 범위를 넘으므로 승인액에서 누계를 뺀 값과 비교합니다. 취소 거절 재현이 켜져 있으면 누계를 갱신하지 않고 `ANOMALY`로 넣습니다(D-SIM-33). 서로 다른 환불 번호의 취소가 두 pod에 동시에 와도 누계가 승인액을 넘지 않습니다. `ck_mpay_amount`가 마지막 방어선입니다.
+**누계 초과 막기.** 한 트랜잭션에서 `UPDATE mock_payment SET canceled_total = canceled_total + ? WHERE payment_id = ? AND result = 'APPROVED' AND (mock_card <> 'LATE_APPROVE' OR visible_at <= ?) AND ? <= amount - canceled_total`을 먼저 하고, 1행이면 `CANCELED`, 0행이면 `CANCEL_DECLINED`로 이 행을 넣습니다. 취소액을 누계에 더해 비교하면 큰 금액에서 integer 범위를 넘으므로 승인액에서 누계를 뺀 값과 비교합니다. 취소 거절 재현이 켜져 있으면 누계를 갱신하지 않고 `ANOMALY`로 넣습니다(D-SIM-33). 서로 다른 환불 번호의 취소가 두 pod에 동시에 와도 누계가 승인액을 넘지 않습니다. `ck_mpay_amount`가 마지막 방어선입니다.
 
-이 행은 `INSERT … ON CONFLICT (refund_id) DO NOTHING`으로 넣습니다. 같은 환불 번호가 동시에 오면 늦은 쪽은 0행이므로 트랜잭션 전체(누계 갱신 포함)를 되돌리고, 새 트랜잭션에서 처음 결과를 읽어 답합니다(처음과 내용이 같고 `is_responded = false`면 다시 답하지 않음, D-SIM-36). 취소 누계는 이 테이블에 저장하지 않고 `mock_payment.canceled_total`의 지금 값으로 답합니다. 원 결제 행이 없거나 `visible_at`이 아직 지나지 않았으면 비웁니다(D-SIM-34). 취소액이나 결제 번호가 처음과 다르면 거절하고 처음 기록을 그대로 둡니다(안, 승인의 F-SIM-12 E3과 같게).
+이 행은 `INSERT … ON CONFLICT (refund_id) DO NOTHING`으로 넣습니다. 같은 환불 번호가 동시에 오면 늦은 쪽은 0행이므로 트랜잭션 전체(누계 갱신 포함)를 되돌리고, 새 트랜잭션에서 처음 결과를 읽어 답합니다(처음과 내용이 같고 `is_responded = false`면 다시 답하지 않음, D-SIM-36). 취소 누계는 이 테이블에 저장하지 않고 `mock_payment.canceled_total`의 지금 값으로 답합니다. 원 결제 행이 없거나 늦은 승인 카드의 `visible_at`이 아직 지나지 않았으면 비웁니다(D-SIM-34). 취소액이나 결제 번호가 처음과 다르면 거절하고 처음 기록을 그대로 둡니다(안, 승인의 F-SIM-12 E3과 같게).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

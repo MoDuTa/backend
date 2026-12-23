@@ -939,7 +939,7 @@ Content-Type: application/json
 결제 시뮬레이터입니다. payment만 부릅니다. payment는 상대가 실물 결제 대행사인지 구분하지 않습니다(0.1).
 
 - **답하지 않음.** 응답 없음 카드, 도달 실패 카드, 늦은 승인 카드, 취소 응답 없음 재현, 전체 응답 없음 재현에서는 결과를 보내지 않습니다. payment의 응답 대기(10초)보다 긴 15초 동안 연결을 잡았다가 본문 없는 503으로 닫습니다(D-SIM-35). payment는 10초에 먼저 끊으며, 503을 받아도 무응답과 같게 다룹니다. payment는 승인 중·처리 중으로 두고 거래 조회로 확정합니다(Payment F-PAY-07 미결 결제·환불 확인).
-- **멱등 키는 업무 번호입니다.** 승인은 결제 번호, 취소는 환불 번호이고 `Idempotency-Key` 헤더를 받지 않습니다(ERD 5장). 같은 번호가 다시 오면 새 거래를 만들지 않고 처음 결과를 답합니다. 취소 누계(`canceledTotal`)만 답하는 때의 값입니다(D-SIM-34). 내용이 처음과 다르면 처음에 답했는지와 관계없이 409로 거절합니다(취소는 (안), ERD 3.16). 기록하고 답하지 않은 요청은 같은 내용으로 다시 와도 답하지 않고, 기록하지 않은 요청(도달 실패 카드, 전체 응답 없음 재현)이 다시 오면 새 요청으로 처리합니다. 취소 응답 없음 재현은 새 취소에만 적용합니다(D-SIM-36).
+- **멱등 키는 업무 번호입니다.** 승인은 결제 번호, 취소는 환불 번호이고 `Idempotency-Key` 헤더를 받지 않습니다(ERD 5장). 같은 번호가 다시 오면 새 거래를 만들지 않고 처음 결과를 답합니다. 취소 누계(`canceledTotal`)만 답하는 때의 값입니다(D-SIM-34). 내용이 처음과 다르면 처음에 답했는지와 관계없이 409로 거절합니다(취소는 (안), ERD 3.16). 이미 거래가 있는 결제 번호에 도달 실패 카드가 와도 같습니다. 기록하고 답하지 않은 요청은 같은 내용으로 다시 와도 답하지 않고, 기록하지 않은 요청(도달 실패 카드, 전체 응답 없음 재현)이 다시 오면 새 요청으로 처리합니다. 취소 응답 없음 재현은 새 취소에만 적용합니다. 전체 응답 없음 재현이 켜져 있는 동안에는 이 규칙보다 무응답이 먼저라서, 이미 답한 요청이나 내용이 다른 요청이 다시 와도 답하지 않습니다(D-SIM-36).
 - 거절은 결제 대행사의 정상 응답이므로 200의 `result`로 답합니다. 응답 시간 목표는 1초 안(안)입니다(NF-SIM-03).
 
 ### 3.1 API-SIM-16 승인
@@ -963,7 +963,7 @@ Content-Type: application/json
 | `DECLINE` | 200 `DECLINED` | 거절 |
 | `NO_RESPONSE_APPROVE` | 답하지 않음 | 승인 |
 | `NO_RESPONSE_DECLINE` | 답하지 않음 | 거절 |
-| `UNREACHABLE` | 답하지 않음 | 기록 없음 |
+| `UNREACHABLE` | 답하지 않음. 이미 거래가 있는 결제 번호면 409 | 기록 없음. 이미 있는 거래는 그대로 둠 |
 | `LATE_APPROVE` | 답하지 않음 | 승인. 거래 조회에는 요청 뒤 5분(안)부터 보임 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -976,7 +976,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 409 | SIM_PAYMENT_MISMATCH | 같은 결제 번호에 처음과 다른 금액이나 모의 카드. 처음 거래는 그대로 둠 | F-SIM-12 E3 |
+| 409 | SIM_PAYMENT_MISMATCH | 같은 결제 번호에 처음과 다른 금액이나 모의 카드. 처음 거래는 그대로 둠. 전체 응답 없음 재현 중에는 답하지 않음(D-SIM-36) | F-SIM-12 E3 |
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 금액이 0 이하, 모르는 모의 카드 | F-SIM-12 제공 범위 |
 | 401 | SIM_INTERNAL_AUTH_REQUIRED | 내부 인증 정보가 없거나 payment가 아님 | R-SIM-05 |
 
@@ -1010,7 +1010,7 @@ Content-Type: application/json
 ```json
 {
   "data": {
-    "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632101",
+    "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632102",
     "result": "DECLINED",
     "amount": 5000,
     "requestedAt": "2026-12-19T14:00:00+09:00"
@@ -1047,7 +1047,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 409 | SIM_CANCEL_MISMATCH | 같은 환불 번호에 처음과 다른 결제 번호나 취소액. 처음 기록은 그대로 둠(안, ERD 3.16) | R-SIM-04 |
+| 409 | SIM_CANCEL_MISMATCH | 같은 환불 번호에 처음과 다른 결제 번호나 취소액. 처음 기록은 그대로 둠(안, ERD 3.16). 전체 응답 없음 재현 중에는 답하지 않음(D-SIM-36) | R-SIM-04 |
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 취소액이 0 이하 | F-SIM-12 제공 범위 |
 | 401 | SIM_INTERNAL_AUTH_REQUIRED | 내부 인증 정보가 없거나 payment가 아님 | R-SIM-05 |
 
@@ -1147,7 +1147,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632503
 ```json
 {
   "data": {
-    "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632101",
+    "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632103",
     "result": "NOT_FOUND",
     "amount": null,
     "canceledTotal": null,
@@ -1210,7 +1210,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632504
 ```json
 {
   "data": {
-    "refundId": "0193d4e7-1da0-7fa4-a501-f4c7b1632201",
+    "refundId": "0193d4e7-1da0-7fa4-a501-f4c7b1632203",
     "result": "NOT_FOUND",
     "paymentId": null,
     "cancelAmount": null,
