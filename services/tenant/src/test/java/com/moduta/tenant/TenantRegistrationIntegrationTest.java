@@ -1,0 +1,166 @@
+package com.moduta.tenant;
+
+import static com.moduta.common.web.testing.TrustedRequests.*;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.moduta.common.core.user.UserRole;
+import com.moduta.common.testsupport.IntegrationTest;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+/** F-TNT-01 지자체 등록, F-TNT-07 정보 수정, F-TNT-16 MASTER 발급 */
+@SpringBootTest
+@IntegrationTest
+@AutoConfigureMockMvc
+class TenantRegistrationIntegrationTest {
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @MockitoBean
+    com.moduta.tenant.infra.client.MasterClient account;
+
+    private static final String BASE = "/central/tenant/tenants";
+    private static final String FORM = """
+ {"tenantName":"테스트시","officialCode":"0123456789","documentNo":"문서01","receivedOn":"2026-12-23",
+ "mapBounds":{"southLatitude":35,"northLatitude":36,"westLongitude":126,"eastLongitude":127}}
+ """;
+
+    private org.springframework.test.web.servlet.ResultActions register(String key, String form) throws Exception {
+        return mvc.perform(post(BASE)
+                .with(fromGateway().user(UserRole.CENTRAL_MASTER, "central"))
+                .header("Idempotency-Key", key)
+                .contentType("application/json")
+                .content(form));
+    }
+
+    @Test
+    @DisplayName("F-TNT-01 등록을 재시도해도 하나의 작업과 두 이벤트만 기록한다")
+    void registerOnce() throws Exception {
+        register("one", FORM)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.tenantId").value("001"));
+        register("one", FORM).andExpect(status().isCreated());
+        register("one", FORM.replace("문서01", "문서02"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TNT_IDEMPOTENCY_KEY_CONFLICT"));
+        register("two", FORM)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TNT_DUPLICATE_TENANT"));
+        assertThat(jdbc.sql("SELECT event_type FROM outbox_event")
+                        .query(String.class)
+                        .list())
+                .containsExactlyInAnyOrder("EV-TNT-01", "EV-TNT-06");
+        assertThat(jdbc.sql("SELECT count(*) FROM infrastructure_job")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-TNT-01 잘못된 영역과 소진된 번호를 거절한다")
+    void invalid() throws Exception {
+        register("a", FORM.replace("35", "37")).andExpect(status().isBadRequest());
+        jdbc.sql("UPDATE tenant_counter SET last_issued=999").update();
+        register("b", FORM)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TNT_NUMBER_EXHAUSTED"));
+    }
+
+    @Test
+    @DisplayName("F-TNT-07 이름이 같으면 이벤트를 보내지 않고 오래된 수정은 거절한다")
+    void edit() throws Exception {
+        register("one", FORM).andExpect(status().isCreated());
+        var user = fromGateway().user(UserRole.CENTRAL_MASTER, "central");
+        for (String name : List.of("테스트시", "새이름"))
+            mvc.perform(patch(BASE + "/001")
+                            .with(user)
+                            .contentType("application/json")
+                            .content("""
+ {"expectedVersion":1,"tenantName":"%s"}
+ """.formatted(name)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.isChanged").value(name.equals("새이름")));
+        mvc.perform(patch(BASE + "/001")
+                        .with(user)
+                        .contentType("application/json")
+                        .content("""
+ {"expectedVersion":1,"tenantName":"충돌"}
+ """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TNT_VERSION_CONFLICT"));
+        assertThat(jdbc.sql("SELECT count(*) FROM operation_change_detail")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-TNT-16 배포 전 거절, 응답 유실 후 같은 지자체 계정의 ID만 확인한다")
+    void master() throws Exception {
+        register("one", FORM).andExpect(status().isCreated());
+        issue(1).andExpect(status().isConflict());
+        verifyNoInteractions(account);
+        jdbc.sql("UPDATE infrastructure_job SET status='COMPLETED',checked_at=now()")
+                .update();
+        jdbc.sql("UPDATE tenant SET deployment_status='COMPLETED'").update();
+        when(account.issue(any()))
+                .thenThrow(com.moduta.common.core.error.RemoteCallException.noResponse(
+                        "account", new java.io.IOException()))
+                .thenReturn(com.moduta.common.core.response.ApiResponse.of(
+                        new com.moduta.tenant.infra.client.MasterClient.Result(
+                                "ALREADY_EXISTS", "member", "tnt_001_master", null, null)));
+        issue(1).andExpect(status().isOk()).andExpect(jsonPath("$.data.result").value("UNKNOWN"));
+        issue(2).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("EXISTING"))
+                .andExpect(jsonPath("$.data.temporaryPassword").isEmpty());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions issue(long version) throws Exception {
+        return mvc.perform(post(BASE + "/001/master-issuances")
+                .with(fromGateway().user(UserRole.CENTRAL_MASTER, "central"))
+                .contentType("application/json")
+                .content("""
+ {"expectedVersion":%s,"managerName":"담당자"}
+ """.formatted(version)));
+    }
+
+    @Test
+    @DisplayName("F-TNT-01 재가입은 과거 기록 집합을 정확히 확인하고 새 번호로 등록한다")
+    void rejoin() throws Exception {
+        register("first", FORM).andExpect(status().isCreated());
+        jdbc.sql(
+                        "UPDATE tenant SET operation_status='ENDED',status_reason='종료',status_actor_role='CENTRAL_MASTER',termination_type='NORMAL',ended_at=now() WHERE tenant_id='001'")
+                .update();
+        register("blocked", FORM)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TNT_DUPLICATE_TENANT"));
+        jdbc.sql("UPDATE tenant SET cleanup_completed_at=now() WHERE tenant_id='001'")
+                .update();
+        register("unconfirmed", FORM)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TNT_PAST_RECORD_CONFIRM_REQUIRED"));
+        String confirmed = FORM.strip().substring(0, FORM.strip().length() - 1) + """
+ ,"confirmedPastTenantIds":["001"]}
+ """;
+        register("confirmed", confirmed)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.tenantId").value("002"));
+        assertThat(jdbc.sql("SELECT operation_status FROM tenant WHERE tenant_id='001'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ENDED");
+    }
+}
