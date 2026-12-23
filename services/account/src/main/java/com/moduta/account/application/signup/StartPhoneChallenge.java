@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @RequiredArgsConstructor
 public class StartPhoneChallenge {
+    private static final Duration CHALLENGE_LIFETIME = Duration.ofMinutes(5);
     private final JdbcClient jdbc;
     private final SignupPhones phones;
     private final Clock clock;
@@ -62,7 +63,9 @@ public class StartPhoneChallenge {
             // 자정 직전 발급 건도 60초가 지나기 전까지는 재요청을 막는다.
             var minuteAgo = now.minusSeconds(60);
             var since = minuteAgo.isBefore(start) ? minuteAgo : start;
-            var keys = phones.keysSince(normal, phone, since);
+            // 자정 직후에는 한도 집계에서 빠진 전날 문자도 아직 유효할 수 있다.
+            var oldestChallenge = now.minus(CHALLENGE_LIFETIME);
+            var keys = phones.keysSince(normal, phone, since.isBefore(oldestChallenge) ? since : oldestChallenge);
             var window = jdbc.sql("""
                     SELECT count(*) FILTER (WHERE created_at >= :start),
                            coalesce(max(created_at) + interval '60 seconds', cast(:now as timestamptz))
@@ -83,7 +86,7 @@ public class StartPhoneChallenge {
                     .update();
             var id = numbers.next();
             var message = "MoDuTa " + data.randomToken(18);
-            var end = now.plusSeconds(300);
+            var end = now.plus(CHALLENGE_LIFETIME);
             jdbc.sql(
                             "INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,binding_hash,message_cipher,expires_at,created_at) VALUES (?,?,?,'SIGNUP',?,?,?,?)")
                     .params(

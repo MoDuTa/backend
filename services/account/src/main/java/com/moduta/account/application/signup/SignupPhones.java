@@ -4,7 +4,7 @@ import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.domain.*;
 import java.time.Instant;
-import java.util.Optional;
+import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -38,8 +38,17 @@ class SignupPhones {
     }
 
     // 교체 전 발급한 요청도 발급 당시 검색 키로 대조한다(D-ACC-77).
-    java.util.List<String> keysSince(String number, Phone current, Instant since) {
-        var keys = new java.util.ArrayList<String>();
+    List<String> keysSince(String number, Phone current, Instant since) {
+        return keysSince(number, current, since, Set.of());
+    }
+
+    // 문자 요청과 인증 사이에 키가 바뀌면 증표에만 쓰인 버전은 phone_challenge에 없다.
+    List<String> proofKeys(String number, Phone current, Instant since) {
+        return keysSince(number, current, since, current.version() > 1 ? data.phoneKeyVersions() : Set.of());
+    }
+
+    private List<String> keysSince(String number, Phone current, Instant since, Set<Long> proofVersions) {
+        var keys = new ArrayList<String>();
         keys.add(current.key());
         if (current.version() > 1) {
             var previous = jdbc.sql("""
@@ -49,7 +58,11 @@ class SignupPhones {
                     .params(java.sql.Timestamp.from(since), current.version())
                     .query(Long.class)
                     .list();
-            for (long version : previous) keys.add(data.digest("phone", version, number));
+            var versions = new HashSet<>(previous);
+            for (long version : proofVersions) {
+                if (version > 0 && version < current.version()) versions.add(version);
+            }
+            for (long version : versions) keys.add(data.digest("phone", version, number));
         }
         return keys;
     }

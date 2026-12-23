@@ -80,11 +80,13 @@ class CitizenSignupIntegrationTest {
     static void keys(org.springframework.test.context.DynamicPropertyRegistry registry) {
         AdminLoginIntegrationTest.config(registry);
         registry.add("moduta.account.signing.keys[0].valid-until", SIGNING_END::toString);
-        byte[] nextKey = new byte[32];
-        new java.security.SecureRandom().nextBytes(nextKey);
-        registry.add(
-                "moduta.account.protection.phone.keys.2",
-                () -> Base64.getEncoder().encodeToString(nextKey));
+        for (long version : List.of(2L, 4L)) {
+            byte[] nextKey = new byte[32];
+            new java.security.SecureRandom().nextBytes(nextKey);
+            registry.add(
+                    "moduta.account.protection.phone.keys." + version,
+                    () -> Base64.getEncoder().encodeToString(nextKey));
+        }
         for (var purpose : List.of("phone", "identity", "cipher", "recovery")) {
             byte[] key = new byte[32];
             new java.security.SecureRandom().nextBytes(key);
@@ -279,6 +281,73 @@ class CitizenSignupIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-01 시민 전화번호 회원가입 자정 뒤 재요청은 교체 전 키로 발급한 유효한 문자를 무효화한다")
+    void invalidateChallengeAcrossMidnightAndRotation() {
+        ZoneId korea = ZoneId.of("Asia/Seoul");
+        Instant midnight = LocalDate.now(korea).plusDays(2).atStartOfDay(korea).toInstant();
+        doReturn(midnight.minusSeconds(120)).when(clock).instant();
+        var old = start.execute(PHONE);
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            rotatePhoneKey();
+            doReturn(midnight.plusSeconds(30)).when(clock).instant();
+            var next = start.execute(PHONE);
+            assertThat(next.resendAvailableAt()).isEqualTo(midnight.plusSeconds(90));
+            assertThat(phone.execute(PHONE, old.verificationId()).result()).isEqualTo("CODE_UNUSABLE");
+            assertThat(jdbc.sql(
+                                    "SELECT invalidated_at IS NOT NULL AND message_cipher IS NULL FROM phone_challenge WHERE challenge_id=?")
+                            .param(old.verificationId())
+                            .query(Boolean.class)
+                            .single())
+                    .isTrue();
+            assertThat(phone.execute(PHONE, next.verificationId()).result()).isEqualTo("VERIFIED");
+        });
+        verify(octomo, times(1)).arrived(eq(PHONE), anyString());
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 시민 전화번호 회원가입 문자 발급 이력이 없는 키로 만든 이전 가입 증표도 같은 번호에서만 무효화한다")
+    void invalidateProofAcrossTwoRotations() {
+        Instant now = Instant.now();
+        doReturn(now).when(clock).instant();
+        var old = start.execute(PHONE);
+        String otherNumber = "01000000002";
+        var other = start.execute(otherNumber);
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            rotatePhoneKey();
+            var first = phone.execute(PHONE, old.verificationId());
+            var untouched = phone.execute(otherNumber, other.verificationId());
+            // v2로는 증표만 발급했고 다음 키는 연속 번호가 아니다.
+            jdbc.sql("UPDATE phone_key_epoch SET key_version=4").update();
+            doReturn(4L).when(data).version("phone");
+            doReturn(now.plusSeconds(61)).when(clock).instant();
+            var latest = request();
+            assertThat(jdbc.sql("SELECT status FROM signup_proof WHERE flow_id=?")
+                            .param(first.flowId())
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("INVALID");
+            assertThat(jdbc.sql("SELECT status FROM signup_proof WHERE flow_id=?")
+                            .param(untouched.flowId())
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("ISSUED");
+            var consent = new SignupCitizen.Consent(
+                    "PHONE",
+                    Objects.requireNonNull(first.flowId()),
+                    "show",
+                    List.of(new PolicyClient.Choice("version", "TERMS_OF_SERVICE", true)));
+            rejectSignup(
+                    new SignupCitizen.Command(
+                            Objects.requireNonNull(first.signupProof()), PHONE, "Demo001", password, "테스트", consent),
+                    ACC_SIGNUP_PROOF_INVALID);
+            assertThat(signup.execute(latest).result()).isEqualTo("COMPLETED");
+        });
+        verify(policy, times(1)).record(any());
+    }
+
+    @Test
     @DisplayName("F-ACC-01 시민 전화번호 회원가입 버전 참조가 없는 기존 증표도 검색 키 교체 후 같은 번호로만 제출할 수 있다")
     void legacyProofAcrossRotation() {
         var command = request();
@@ -410,6 +479,25 @@ class CitizenSignupIntegrationTest {
         expectRetryAfter(mvc, 43200);
         doReturn(midnight).when(clock).instant();
         assertThat(start.execute(PHONE).resendAvailableAt()).isEqualTo(midnight.plusSeconds(60));
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 시민 전화번호 회원가입 E2 키 교체 전 만료된 문자도 당일 10회 한도에 포함한다")
+    void dailyLimitAcrossRotation() {
+        Instant noon = Instant.parse("2026-12-23T03:00:00Z");
+        for (int i = 9; i > 0; i--) {
+            doReturn(noon.minusSeconds(600L * i)).when(clock).instant();
+            start.execute(PHONE);
+        }
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            rotatePhoneKey();
+            doReturn(noon).when(clock).instant();
+            assertThat(start.execute(PHONE).resendAvailableAt()).isEqualTo(Instant.parse("2026-12-23T15:00:00Z"));
+            doReturn(noon.plusSeconds(61)).when(clock).instant();
+            assertThatThrownBy(() -> start.execute(PHONE))
+                    .isInstanceOf(StartPhoneChallenge.ResendLimitedException.class);
+        });
     }
 
     @Test

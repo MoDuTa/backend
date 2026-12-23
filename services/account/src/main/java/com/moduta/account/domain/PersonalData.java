@@ -10,6 +10,8 @@ import java.util.*;
 import javax.crypto.*;
 import javax.crypto.spec.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
@@ -24,6 +26,14 @@ public class PersonalData {
         long v = env.getProperty("moduta.account.protection." + purpose + ".version", Long.class, 1L);
         if (v < 1) throw ACC_TEMPORARY_UNAVAILABLE.failure();
         return v;
+    }
+
+    // D-ACC-77 교체 시 버전 번호는 연속일 필요가 없다. 보관 중인 버전 번호만 반환한다.
+    public Set<Long> phoneKeyVersions() {
+        var keys = Binder.get(env)
+                .bind("moduta.account.protection.phone.keys", Bindable.mapOf(Long.class, String.class))
+                .orElse(Map.of());
+        return Set.copyOf(keys.keySet());
     }
 
     private byte[] key(String purpose, long version) {

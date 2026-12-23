@@ -99,7 +99,7 @@ public class PhoneVerification {
             if (count == 0) return new Result("CODE_UNUSABLE", null, null, null, null);
             jdbc.sql(
                             "UPDATE signup_proof SET status='INVALID' WHERE subject_key IN (:keys) AND proof_type='PHONE' AND status='ISSUED'")
-                    .param("keys", phones.keysSince(normal, phone, now.minusSeconds(1800 + 300)))
+                    .param("keys", phones.proofKeys(normal, phone, now.minusSeconds(1800 + 300)))
                     .update();
             String token = data.randomToken(32), flow = numbers.next();
             var end = now.plusSeconds(1800);
