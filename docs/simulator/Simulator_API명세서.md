@@ -923,14 +923,14 @@ Content-Type: application/json
 
 결제 시뮬레이터입니다. payment만 부릅니다. payment는 상대가 실물 결제 대행사인지 구분하지 않습니다(0.1).
 
-- **답하지 않음.** 응답 없음 카드, 도달 실패 카드, 늦은 승인 카드, 취소 응답 없음 재현, 전체 응답 없음 재현에서는 HTTP 응답을 보내지 않습니다. payment의 응답 대기(10초)보다 길게 연결을 잡았다가 본문 없이 끊습니다(안, 15초). payment는 승인 중·처리 중으로 두고 거래 조회로 확정합니다(Payment F-PAY-07 미결 결제·환불 확인).
-- **멱등 키는 업무 번호입니다.** 승인은 결제 번호, 취소는 환불 번호이고 `Idempotency-Key` 헤더를 받지 않습니다(ERD 5장). 같은 번호가 다시 오면 새 거래를 만들지 않고 처음 결과를 답합니다. 처음에 답하지 않은 요청은 다시 와도 답하지 않습니다.
+- **답하지 않음.** 응답 없음 카드, 도달 실패 카드, 늦은 승인 카드, 취소 응답 없음 재현, 전체 응답 없음 재현에서는 결과를 보내지 않습니다. payment의 응답 대기(10초)보다 긴 15초 동안 연결을 잡았다가 본문 없는 503으로 닫습니다(D-SIM-33). payment는 10초에 먼저 끊으며, 503을 받아도 무응답과 같게 다룹니다. payment는 승인 중·처리 중으로 두고 거래 조회로 확정합니다(Payment F-PAY-07 미결 결제·환불 확인).
+- **멱등 키는 업무 번호입니다.** 승인은 결제 번호, 취소는 환불 번호이고 `Idempotency-Key` 헤더를 받지 않습니다(ERD 5장). 같은 번호가 다시 오면 새 거래를 만들지 않고 처음 결과를 답합니다. 취소 누계(`canceledTotal`)만 답하는 때의 값입니다(D-SIM-32). 처음에 답하지 않은 요청은 다시 와도 답하지 않습니다.
 - 거절은 결제 대행사의 정상 응답이므로 200의 `result`로 답합니다. 응답 시간 목표는 1초 안(안)입니다(NF-SIM-03).
 
 ### 3.1 API-SIM-16 승인
 <a id="api-sim-16" name="api-sim-16"></a>
 
-- POST `/internal/simulator/pg/approvals` · F-SIM-12 결제 승인·취소 응답 · D-SIM-08, D-SIM-21, R-SIM-04
+- POST `/internal/simulator/pg/approvals` · F-SIM-12 결제 승인·취소 응답 · D-SIM-08, D-SIM-21, D-SIM-33, R-SIM-04
 - 부르는 서비스 · payment(Payment F-PAY-01 4단계). 무응답이면 payment가 결제를 승인 중으로 두고 API-SIM-18로 확정합니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -990,10 +990,23 @@ Content-Type: application/json
 }
 ```
 
+거절 카드(`DECLINE`)
+
+```json
+{
+  "data": {
+    "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632101",
+    "result": "DECLINED",
+    "amount": 5000,
+    "requestedAt": "2026-12-19T14:00:00+09:00"
+  }
+}
+```
+
 ### 3.2 API-SIM-17 부분·전체 취소
 <a id="api-sim-17" name="api-sim-17"></a>
 
-- POST `/internal/simulator/pg/cancellations` · F-SIM-12 결제 승인·취소 응답 · D-SIM-08, R-SIM-04, R-SIM-06
+- POST `/internal/simulator/pg/cancellations` · F-SIM-12 결제 승인·취소 응답 · D-SIM-08, D-SIM-31~33, R-SIM-04, R-SIM-06
 - 부르는 서비스 · payment(Payment F-PAY-06 4단계, F-PAY-07 3·4단계와 E2의 이상 취소). 무응답이면 payment가 환불을 처리 중으로 두고 API-SIM-19로 확정합니다.
 - 승인된 결제이고 취소 누계가 승인액 이하면 취소됨입니다. 거절한 취소도 기록으로 남기고 거래 조회에서 같은 결과를 답합니다. 서로 다른 환불 번호의 취소가 동시에 와도 누계가 승인액을 넘지 않습니다.
 
@@ -1011,15 +1024,15 @@ Content-Type: application/json
 | 200 | data.refundId | string | N | 환불 번호 |
 | 200 | data.paymentId | string | N | 결제 번호 |
 | 200 | data.result | string | N | `CANCELED` 취소됨, `CANCEL_DECLINED` 취소 거절 |
-| 200 | data.declineReason | string | Y | 거절일 때만. `NOT_APPROVED` 승인되지 않았거나 기록이 없는 결제(늦은 승인 카드의 기록이 아직 보이지 않는 동안 포함), `OVER_AMOUNT` 취소 누계가 승인액을 넘음(E1). `ANOMALY` 취소 거절 재현(R-SIM-06) |
+| 200 | data.declineReason | string | Y | 거절일 때만. `NOT_APPROVED` 승인되지 않았거나 기록이 없는 결제(늦은 승인 카드의 기록이 아직 보이지 않는 동안 포함), `OVER_AMOUNT` 취소 누계가 승인액을 넘음(E1). `ANOMALY` 취소 거절 재현(R-SIM-06). 재현이 켜져 있으면 앞의 두 경우도 `ANOMALY`(D-SIM-31) |
 | 200 | data.cancelAmount | integer | N | 요청한 취소액(원) |
-| 200 | data.canceledTotal | integer | Y | 이 취소까지 반영한 취소됨 누계(원). 원 결제 기록이 없으면 null |
+| 200 | data.canceledTotal | integer | Y | 답하는 때의 취소됨 누계(원). 처음 응답이면 이 취소까지 반영한 값(D-SIM-32). 승인 거절된 결제면 0. 원 결제 기록이 없거나 늦은 승인 카드의 기록이 아직 보이지 않으면 null |
 | 200 | data.processedAt | string | N | 처음 처리한 시각 |
 | 응답 없음 | — | — | — | 취소 응답 없음 재현(위 판정대로 기록하고 답하지 않음), 전체 응답 없음 재현(E2, 기록하지 않음) |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 409 | SIM_CANCEL_MISMATCH | 같은 환불 번호에 처음과 다른 결제 번호나 취소액. 처음 기록은 그대로 둠(안, ERD 3.15) | R-SIM-04 |
+| 409 | SIM_CANCEL_MISMATCH | 같은 환불 번호에 처음과 다른 결제 번호나 취소액. 처음 기록은 그대로 둠(안, ERD 3.16) | R-SIM-04 |
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 취소액이 0 이하 | F-SIM-12 제공 범위 |
 | 401 | SIM_INTERNAL_AUTH_REQUIRED | 내부 인증 정보가 없거나 payment가 아님 | R-SIM-05 |
 
@@ -1051,10 +1064,26 @@ Content-Type: application/json
 }
 ```
 
+승인액 5,000원 가운데 2,000원을 취소한 뒤 새 환불 번호로 4,000원을 취소
+
+```json
+{
+  "data": {
+    "refundId": "0193d4e7-1da0-7fa4-a501-f4c7b1632202",
+    "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632101",
+    "result": "CANCEL_DECLINED",
+    "declineReason": "OVER_AMOUNT",
+    "cancelAmount": 4000,
+    "canceledTotal": 2000,
+    "processedAt": "2026-12-19T15:10:00+09:00"
+  }
+}
+```
+
 ### 3.3 API-SIM-18 승인 확인
 <a id="api-sim-18" name="api-sim-18"></a>
 
-- GET `/internal/simulator/pg/approvals/{paymentId}` · F-SIM-13 거래 조회 응답 · D-SIM-08, D-SIM-21
+- GET `/internal/simulator/pg/approvals/{paymentId}` · F-SIM-13 거래 조회 응답 · D-SIM-08, D-SIM-21, D-SIM-33
 - 부르는 서비스 · payment(Payment F-PAY-07 2단계와 E2). 무응답이면 payment가 다음 확인 시각에 다시 조회합니다(Payment F-PAY-07 E3).
 - '거래 없음'은 payment가 실패 확정에 쓰는 업무 결과이므로 404가 아니라 200의 `NOT_FOUND`로 답합니다. 경로가 없거나 서비스가 죽어서 나는 404·5xx와 섞이지 않게 하려는 것입니다. 늦은 승인 카드의 기록은 보이기 시작하는 시각 전까지 `NOT_FOUND`입니다.
 
@@ -1076,6 +1105,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | SIM_INVALID_REQUEST | 결제 번호가 40자를 넘음 | F-SIM-13 제공 범위 |
 | 401 | SIM_INTERNAL_AUTH_REQUIRED | 내부 인증 정보가 없거나 payment가 아님 | R-SIM-05 |
 
 ```http
@@ -1097,10 +1127,24 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632503
 }
 ```
 
+거래 없음
+
+```json
+{
+  "data": {
+    "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632101",
+    "result": "NOT_FOUND",
+    "amount": null,
+    "canceledTotal": null,
+    "requestedAt": null
+  }
+}
+```
+
 ### 3.4 API-SIM-19 취소 확인
 <a id="api-sim-19" name="api-sim-19"></a>
 
-- GET `/internal/simulator/pg/cancellations/{refundId}` · F-SIM-13 거래 조회 응답 · D-SIM-08
+- GET `/internal/simulator/pg/cancellations/{refundId}` · F-SIM-13 거래 조회 응답 · D-SIM-08, D-SIM-33
 - 부르는 서비스 · payment(Payment F-PAY-07 4단계와 E2). 무응답이면 payment가 다음 확인 시각에 다시 조회합니다.
 - '취소 기록 없음'도 200의 `NOT_FOUND`입니다. payment는 이 값을 받으면 거래 없음 확정 대기시간 뒤 같은 환불 번호로 취소를 다시 요청합니다(Payment R-PAY-03).
 
@@ -1123,6 +1167,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632503
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | SIM_INVALID_REQUEST | 환불 번호가 40자를 넘음 | F-SIM-13 제공 범위 |
 | 401 | SIM_INTERNAL_AUTH_REQUIRED | 내부 인증 정보가 없거나 payment가 아님 | R-SIM-05 |
 
 ```http
@@ -1141,6 +1186,21 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632504
     "cancelAmount": 2000,
     "declineReason": null,
     "processedAt": "2026-12-19T15:00:00+09:00"
+  }
+}
+```
+
+취소 기록 없음
+
+```json
+{
+  "data": {
+    "refundId": "0193d4e7-1da0-7fa4-a501-f4c7b1632201",
+    "result": "NOT_FOUND",
+    "paymentId": null,
+    "cancelAmount": null,
+    "declineReason": null,
+    "processedAt": null
   }
 }
 ```
