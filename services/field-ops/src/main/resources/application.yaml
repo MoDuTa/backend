@@ -3,3 +3,5 @@ moduta:
   scope: REGION
   outbox:
     enabled: true
+    topics:
+      - work-alert-requested
