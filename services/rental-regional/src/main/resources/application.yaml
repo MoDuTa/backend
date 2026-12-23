@@ -1,5 +1,18 @@
+# 이벤트와 상대 응답의 버전·금액에 소수나 문자열이 오면 바꿔서 받지 않고 계약 위반으로 다룬다.
+spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+
 moduta:
   service-name: rental
   scope: REGION
   outbox:
     enabled: true
+    topics:
+      - station-stock-changed
+      - tenant-status-saved
+      - notification-requested
+      - ops-alert-requested

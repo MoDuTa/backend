@@ -1,0 +1,32 @@
+package com.moduta.rental.regional.infra.client.bike.dto;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.jspecify.annotations.Nullable;
+
+/** API-BIK-17 응답 한 줄 */
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class BikeSnapshotClientResponse {
+    private @Nullable String bikeNo;
+    private @Nullable String tenantId;
+    private @Nullable Long bikeVersion;
+    private @Nullable String operationStatus;
+    private @Nullable String currentPublicKey;
+    private @Nullable String previousPublicKey;
+    private @Nullable OffsetDateTime previousKeyExpiresAt;
+    private @Nullable List<Reason> reasons;
+
+    /** 사유·근거별 반영 순번 */
+    @Getter
+    @NoArgsConstructor(access = AccessLevel.PROTECTED)
+    public static class Reason {
+        private @Nullable String reasonType;
+        private @Nullable String basisId;
+        private @Nullable Long appliedSeq;
+        private @Nullable Boolean active;
+    }
+}

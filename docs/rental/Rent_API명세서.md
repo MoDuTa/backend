@@ -3765,11 +3765,9 @@ EV-RNT-06은 없는 번호입니다.
 
 | `alertType` | 보내는 때 | `params` |
 |---|---|---|
-| RNT_COPY_SYNC_FAILED | 사본 갱신 이벤트 처리가 반복 실패(F-RNT-26 사본 갱신·대조 E1) | `target`(`BIKE`, `STATION`, `POLICY`), `sourceEventId` |
-| RNT_TENANT_STATUS_FAILED | 지자체 상태 변경 처리가 반복 실패(F-RNT-28 지자체 상태 변경 반영 E2) | `changeNo` |
 | RNT_COMM_OUTAGE | 지자체 통신 장애가 시작됨(F-RNT-20 단말 상태 감시) | `startedAt`, `lostBikeCount` |
 | RNT_BIKE_APPLY_DELAY | 요청한 사용 제한을 bike가 1시간(안) 넘게 반영하지 않음(F-RNT-20 단말 상태 감시) | `bikeNo`, `reasonType`, `setSeq` |
-| RNT_COPY_DIFF_LARGE | 사본 대조에서 바뀐 건수가 지자체의 1%(안)를 넘음(F-RNT-26 사본 갱신·대조 3단계) | `target`, `changedCount`, `totalCount` |
+| RNT_COPY_DIFF_LARGE | 자전거나 대여소의 사본 대조에서 바뀐 건수가 지자체의 1%(안)를 넘음(F-RNT-26 사본 갱신·대조 3단계) | `target`(`BIKE`, `STATION`), `changedCount`, `totalCount` |
 | RNT_FEE_APPLY_DELAY | 요금 반영이 30분(안) 넘게 늦거나, 10분 지난 반영 전 대여가 1,000건(안)을 넘음(F-RNT-22 요금 처리 결과 반영 E3). 대여마다가 아니라 한 건으로 묶음 | `pendingCount`, `oldestConfirmedAt` |
 
 ```json
@@ -3798,7 +3796,7 @@ EV-RNT-06은 없는 번호입니다.
 
 ## 5. 받는 이벤트
 
-payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이 쓰는 항목과 처리만 적습니다. 필드 이름은 발행 서비스 API 명세서 4장의 것이고, 사본 컬럼과의 대응은 3.28에 있습니다. EV-POL-01과 EV-POL-03은 한 토픽으로 오므로 봉투의 `eventType`으로 가립니다. rental은 공통 `processed_event` 테이블을 쓰지 않고 업무 번호·버전·차수로 중복과 순서를 가립니다(Rent ERD 5장). 처리에 계속 실패하면 공통 규격 4장의 재시도 뒤 DLQ로 보냅니다.
+payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이 쓰는 항목과 처리만 적습니다. 필드 이름은 발행 서비스 API 명세서 4장의 것이고, 사본 컬럼과의 대응은 3.28에 있습니다. EV-POL-01과 EV-POL-03은 한 토픽으로 오므로 봉투의 `eventType`으로 가립니다. rental은 공통 `processed_event` 테이블을 쓰지 않고 업무 번호·버전·차수로 중복과 순서를 가립니다(Rent ERD 5장). 처리에 계속 실패하면 공통 규격 4장의 재시도 뒤 DLQ로 보냅니다. DLQ의 알림은 인프라 경보가 맡고 rental은 EV-COM-01을 따로 보내지 않습니다(D-RNT-139).
 
 ### 지역 rental(소비자 그룹 `rental-{지자체 번호}`)
 
