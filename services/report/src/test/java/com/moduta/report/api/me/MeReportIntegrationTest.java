@@ -646,7 +646,71 @@ class MeReportIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.status").value("RECEIVED"));
 
-        // 3) BREAKDOWN_CLEARED: basisAt == receivedAt(제외) vs basisAt > receivedAt(닫힘 + EV-RPT-04 INBOX)
+        // 2-b) LONG_UNRECOVERED: basisAt > receivedAt → 즉시 CLOSED + EV-RPT-04(INBOX)
+        when(rentalPort.reportBreakdown(eq("001-000604"), any(), eq(ReportSubType.PEDAL), any()))
+                .thenReturn(RentalIntakeOutcome.unavailable())
+                .thenReturn(RentalIntakeOutcome.unavailable())
+                .thenReturn(RentalIntakeOutcome.confirmed("INSPECTION_REQUESTED", "001-000604", false, false));
+
+        String unrecAfterBody = """
+                {"reportType":"BREAKDOWN","subType":"PEDAL","bikeNo":"001-000604","content":"페달이 고장났습니다."}
+                """;
+        MvcResult unrecAfterPending = mvc.perform(post(REPORTS_URL)
+                        .with(citizen(USER_1, "NORMAL").idempotencyKey("key-close-unrec-after"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(unrecAfterBody))
+                .andExpect(status().isAccepted())
+                .andReturn();
+        String unrecAfterId = json.readTree(unrecAfterPending.getResponse().getContentAsString())
+                .path("data")
+                .path("reportId")
+                .asString();
+        Instant unrecAfterReceivedAt =
+                reportRepository.findById(unrecAfterId).orElseThrow().getReceivedAt();
+        unrecoveredChangeRepository.saveAndFlush(
+                UnrecoveredChange.create("001-000604", 1L, true, unrecAfterReceivedAt.plusSeconds(1)));
+        closureEventRepository.saveAndFlush(ClosureEvent.forLongUnrecovered(
+                "001-000604", unrecAfterReceivedAt.plusSeconds(1), 1L, UUID.randomUUID()));
+
+        mvc.perform(post(REPORTS_URL)
+                        .with(citizen(USER_1, "NORMAL").idempotencyKey("key-close-unrec-after"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(unrecAfterBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("CLOSED"));
+
+        // 3) BREAKDOWN_CLEARED: basisAt == receivedAt(제외) → RECEIVED 유지
+        when(rentalPort.reportBreakdown(eq("001-000605"), any(), eq(ReportSubType.LOCK), any()))
+                .thenReturn(RentalIntakeOutcome.unavailable())
+                .thenReturn(RentalIntakeOutcome.unavailable())
+                .thenReturn(RentalIntakeOutcome.confirmed("INSPECTION_REQUESTED", "001-000605", false, false));
+
+        String clearedSameBody = """
+                {"reportType":"BREAKDOWN","subType":"LOCK","bikeNo":"001-000605","content":"잠금장치가 고장났습니다."}
+                """;
+        MvcResult clearedSamePending = mvc.perform(post(REPORTS_URL)
+                        .with(citizen(USER_1, "NORMAL").idempotencyKey("key-close-cleared-same"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clearedSameBody))
+                .andExpect(status().isAccepted())
+                .andReturn();
+        String clearedSameId = json.readTree(clearedSamePending.getResponse().getContentAsString())
+                .path("data")
+                .path("reportId")
+                .asString();
+        Instant clearedSameReceivedAt =
+                reportRepository.findById(clearedSameId).orElseThrow().getReceivedAt();
+        closureEventRepository.saveAndFlush(
+                ClosureEvent.forBreakdownCleared("001-000605", clearedSameReceivedAt, UUID.randomUUID()));
+
+        mvc.perform(post(REPORTS_URL)
+                        .with(citizen(USER_1, "NORMAL").idempotencyKey("key-close-cleared-same"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(clearedSameBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("RECEIVED"));
+
+        // 3-b) BREAKDOWN_CLEARED: basisAt > receivedAt(닫힘 + EV-RPT-04 INBOX)
         when(rentalPort.reportBreakdown(eq("001-000603"), any(), eq(ReportSubType.LOCK), any()))
                 .thenReturn(RentalIntakeOutcome.unavailable())
                 .thenReturn(RentalIntakeOutcome.unavailable())
@@ -677,11 +741,11 @@ class MeReportIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.data.status").value("CLOSED"));
 
-        // EV-RPT-04는 INTAKE_DONE 1건 + BREAKDOWN_CLEARED 1건 = 총 2건(모두 INBOX)
+        // EV-RPT-04는 INTAKE_DONE 1건 + LONG_UNRECOVERED 1건 + BREAKDOWN_CLEARED 1건 = 총 3건(모두 INBOX)
         Integer inboxCloseCount = jdbc.sql(
                         "SELECT count(*) FROM outbox_event WHERE event_type = 'EV-RPT-04' AND payload->'params'->>'channel' = 'INBOX'")
                 .query(Integer.class)
                 .single();
-        assertThat(inboxCloseCount).isEqualTo(2);
+        assertThat(inboxCloseCount).isEqualTo(3);
     }
 }

@@ -5,4 +5,5 @@ moduta:
     enabled: true
     topics:
       - new-report-alert-requested
+      - reply-alert-requested
       - close-notice-requested
