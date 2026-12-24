@@ -6,7 +6,6 @@ import com.moduta.common.persistence.DatabaseTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -43,10 +42,9 @@ public class ReconcilePolicyCopies {
             return;
         }
         Map<String, Long> copied = syncs.findLastChangeSeqsWithCurrentVersion(startedAt);
-        Set<String> waiting = syncs.findWaitingTenantIds(startedAt);
         boolean isAllSaved = true;
         for (Map.Entry<String, Long> source : lastChangeNos.entrySet()) {
-            if (!waiting.contains(source.getKey()) && copied.getOrDefault(source.getKey(), 0L) < source.getValue()) {
+            if (copied.getOrDefault(source.getKey(), 0L) < source.getValue()) {
                 isAllSaved &= restore(source.getKey());
             }
         }

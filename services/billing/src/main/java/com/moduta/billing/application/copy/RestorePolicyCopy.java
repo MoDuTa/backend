@@ -36,9 +36,14 @@ public class RestorePolicyCopy {
     /**
      * 원본의 전체를 받아 바꾼다. 정책 이력이 없는 지자체면 바꾸지 않는다.
      *
-     * @return policy가 답했는지. 거짓이면 사본을 그대로 두고 1시간(안) 뒤에 다시 대조하도록 적어 둔 것이다
+     * <p>앞의 실패로 다시 물을 때를 기다리는 지자체면 묻지 않고 그 시각도 그대로 둔다. 그 시각의 대조가 빠진 변경을 모두 채운다.
+     *
+     * @return policy가 답했는지. 거짓이면 사본을 그대로 두고, 적어 둔 시각에 다시 대조한다
      */
     public boolean execute(String tenantId) {
+        if (syncs.isWaitingRetry(tenantId, now())) {
+            return false;
+        }
         Optional<PolicySnapshot> snapshot;
         try {
             snapshot = policyPort.findSnapshot(tenantId);

@@ -12,15 +12,18 @@ import static org.mockito.Mockito.when;
 import com.moduta.billing.BillingTest;
 import com.moduta.billing.BillingTestConfig;
 import com.moduta.billing.BillingTestConfig.BillingFixture;
+import com.moduta.billing.application.copy.ReconcilePolicyCopies;
 import com.moduta.billing.application.port.PolicyPort;
 import com.moduta.billing.domain.copy.PolicySnapshot;
 import com.moduta.billing.domain.copy.PolicyVersion;
 import com.moduta.common.core.error.RemoteCallException;
+import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.event.testing.EventEnvelopes;
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -33,6 +36,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 class CopyEventHandlerTest {
 
     private static final String VERSIONS = "SELECT policy_version FROM policy_copy ORDER BY 1";
+    private static final String RETRY_AT =
+            "SELECT to_char(retry_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') FROM policy_sync";
     private static final String DELIVERED = """
             {"tenantId":"001","changeNo":%d,"changeAction":"REGISTER","versionId":"V%d","previousVersionId":null,
              "reservationId":null,"effectiveAt":"2026-12-19T11:00:00+09:00","chargeUnitMinutes":5,"unitFee":200,
@@ -63,7 +68,13 @@ class CopyEventHandlerTest {
     TenantInfoChangedHandler infoHandler;
 
     @Autowired
+    ReconcilePolicyCopies reconcilePolicyCopies;
+
+    @Autowired
     PolicyPort policyPort;
+
+    @Autowired
+    MovableClock clock;
 
     @Autowired
     BillingFixture fixture;
@@ -134,6 +145,33 @@ class CopyEventHandlerTest {
         assertThat(fixture.texts(VERSIONS)).containsExactly("V1");
         assertThat(fixture.row("SELECT * FROM policy_sync").get("retry_at")).isNotNull();
         verify(policyPort, times(1)).findSnapshot("001");
+    }
+
+    @Test
+    @DisplayName("F-BIL-14 E2 복구를 기다리는 지자체의 이벤트가 이어져도 다시 묻거나 시각을 미루지 않고, 그 시각의 대조로 모두 채운다")
+    void waitsForRetryTimeOnFollowingEvents() {
+        policyHandler.handle(delivered(1));
+        when(policyPort.findSnapshot("001"))
+                .thenThrow(RemoteCallException.noResponse("policy", new IOException()))
+                .thenReturn(Optional.of(snapshot(5)));
+        policyHandler.handle(delivered(3));
+
+        clock.moveTo(BillingTestConfig.START.plusMinutes(10).toZonedDateTime());
+        policyHandler.handle(delivered(4));
+        clock.moveTo(BillingTestConfig.START.plusMinutes(20).toZonedDateTime());
+        policyHandler.handle(delivered(5));
+
+        verify(policyPort, times(1)).findSnapshot("001");
+        assertThat(fixture.texts(VERSIONS)).containsExactly("V1");
+        assertThat(fixture.texts(RETRY_AT)).containsExactly("2026-12-24 10:00");
+
+        clock.moveTo(BillingTestConfig.START.plusHours(1).toZonedDateTime());
+        when(policyPort.listLastChangeNos()).thenReturn(Map.of("001", 5L));
+        reconcilePolicyCopies.execute();
+        assertThat(fixture.texts(VERSIONS)).containsExactly("V5");
+        assertThat(fixture.row("SELECT * FROM policy_sync"))
+                .containsEntry("last_change_seq", 5L)
+                .containsEntry("retry_at", null);
     }
 
     @ParameterizedTest

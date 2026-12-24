@@ -2,7 +2,6 @@ package com.moduta.billing.domain.copy;
 
 import java.time.OffsetDateTime;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -47,6 +46,15 @@ public class PolicySyncRepository {
                 .update();
     }
 
+    /** 원본이 답하지 않아 아직 다시 묻지 않을 지자체인지 */
+    public boolean isWaitingRetry(String tenantId, OffsetDateTime now) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM policy_sync WHERE tenant_id = :tenantId AND retry_at > :now)")
+                .param("tenantId", tenantId)
+                .param("now", now)
+                .query(Boolean.class)
+                .single();
+    }
+
     public void saveRetryAt(String tenantId, OffsetDateTime retryAt) {
         jdbc.sql("UPDATE policy_sync SET retry_at = :retryAt WHERE tenant_id = :tenantId")
                 .param("retryAt", retryAt)
@@ -77,14 +85,6 @@ public class PolicySyncRepository {
                 UPDATE policy_sync SET synced_at = :now, retry_at = NULL
                 WHERE retry_at IS NULL OR retry_at <= :startedAt
                 """).param("now", now).param("startedAt", startedAt).update();
-    }
-
-    /** 원본이 답하지 않아 아직 다시 묻지 않을 지자체 */
-    public Set<String> findWaitingTenantIds(OffsetDateTime now) {
-        return jdbc.sql("SELECT tenant_id FROM policy_sync WHERE retry_at > :now")
-                .param("now", now)
-                .query(String.class)
-                .set();
     }
 
     /** 현재 버전이 있는 지자체마다 마지막으로 반영한 변경 순서. 현재 버전이 없으면 원본에서 다시 받아야 하므로 뺀다. */

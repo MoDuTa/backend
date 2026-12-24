@@ -12,6 +12,7 @@ import com.moduta.billing.application.port.PolicyPort;
 import com.moduta.billing.domain.copy.PolicyChange;
 import com.moduta.billing.domain.copy.PolicyVersion;
 import com.moduta.common.core.error.RemoteCallException;
+import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.persistence.testing.ConcurrentCalls.Outcome;
 import java.io.IOException;
@@ -41,6 +42,9 @@ class RestorePolicyCopyTest {
 
     @Autowired
     PolicyPort policyPort;
+
+    @Autowired
+    MovableClock clock;
 
     @Autowired
     BillingFixture fixture;
@@ -91,16 +95,20 @@ class RestorePolicyCopyTest {
     }
 
     @Test
-    @DisplayName("F-BIL-14 E2 사본이 없던 지자체의 복구가 실패해도 다시 묻기로 적고, 다음에 전체를 받는다")
+    @DisplayName("F-BIL-14 E2 사본이 없던 지자체의 복구가 실패해도 다시 묻기로 적고, 1시간(안)이 지나야 전체를 받는다")
     void restoresAfterFailedFirst() {
         when(policyPort.findSnapshot("001"))
                 .thenThrow(RemoteCallException.noResponse("policy", new IOException()))
                 .thenReturn(Optional.of(snapshot(5, V4, V5)));
 
         restorePolicyCopy.execute("001");
+        clock.moveTo(START.plusMinutes(59).toZonedDateTime());
+        assertThat(restorePolicyCopy.execute("001")).isFalse();
         assertThat(retryAt()).isEqualTo(START.plusHours(1).toInstant());
-        restorePolicyCopy.execute("001");
+        assertThat(fixture.texts(PRICES)).isEmpty();
 
+        clock.moveTo(START.plusHours(1).toZonedDateTime());
+        assertThat(restorePolicyCopy.execute("001")).isTrue();
         assertThat(fixture.texts(PRICES)).containsExactly("V4 4000", "V5 5000");
         assertThat(fixture.row("SELECT * FROM policy_sync")).containsEntry("retry_at", null);
     }

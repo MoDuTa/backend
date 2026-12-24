@@ -36,7 +36,7 @@ public class LocalPolicyChangedHandler {
     /**
      * 앞의 변경이 빠졌거나 현재 버전이 없으면 이벤트 처리 트랜잭션을 끝낸 뒤 원본의 전체를 받는다.
      *
-     * <p>원본이 답하지 않으면 다시 물을 때를 적어 두었으므로 이벤트를 끝낸다(E2). 답했으면 한 번 더 반영해, 원본의 답이 이 이벤트의 바로 앞까지일 때도 놓치지 않는다.
+     * <p>원본이 답하지 않았거나 다시 물을 때를 기다리는 중이면 그때의 대조가 채우므로 이벤트를 끝낸다(E2). 답했으면 한 번 더 반영해, 원본의 답이 이 이벤트의 바로 앞까지일 때도 놓치지 않는다.
      */
     @KafkaListener(topics = "central.policy.local-policy-changed")
     public void handle(EventEnvelope event) {
