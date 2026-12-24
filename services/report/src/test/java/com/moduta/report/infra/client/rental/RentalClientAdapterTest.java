@@ -93,25 +93,57 @@ class RentalClientAdapterTest {
     }
 
     @Test
-    @DisplayName("Report API 3.4 HTTP 401·408·429, 빈 본문(null), RestClientException은 확정 거절이 아니라 UNAVAILABLE로 처리한다")
-    void treatsInfraHttpErrorsAndEmptyBodyAsUnavailable() {
+    @DisplayName(
+            "Report API 3.4 지정된 4개 오류 코드만 REJECTED이고, 404 RNT_NOT_FOUND·403 RNT_ACCESS_DENIED·401·408·429·빈 본문은 UNAVAILABLE다")
+    void distinguishesExplicitFourCodesFromInfraAndRoutingErrors() {
         for (int status : new int[] {401, 408, 429, 503}) {
             when(client.reportBreakdown(eq("001-000123"), eq("rpt-" + status), any()))
                     .thenThrow(RemoteCallException.error("rental", status, "ERR_" + status));
-            RentalIntakeOutcome outcome =
-                    adapter.reportBreakdown("001-000123", "rpt-" + status, ReportSubType.BRAKE, NOW);
-            assertThat(outcome.kind()).isEqualTo(RentalPort.Kind.UNAVAILABLE);
+            assertThat(adapter.reportBreakdown("001-000123", "rpt-" + status, ReportSubType.BRAKE, NOW)
+                            .kind())
+                    .isEqualTo(RentalPort.Kind.UNAVAILABLE);
         }
+
+        // 경로 없음(404 RNT_NOT_FOUND), 호출 서비스 거부(403 RNT_ACCESS_DENIED), 코드 누락은 PENDING 유지(UNAVAILABLE)
+        when(client.reportBreakdown(eq("001-000123"), eq("rpt-not-found"), any()))
+                .thenThrow(RemoteCallException.error("rental", 404, "RNT_NOT_FOUND"));
+        assertThat(adapter.reportBreakdown("001-000123", "rpt-not-found", ReportSubType.BRAKE, NOW)
+                        .kind())
+                .isEqualTo(RentalPort.Kind.UNAVAILABLE);
+
+        when(client.reportBreakdown(eq("001-000123"), eq("rpt-access-denied"), any()))
+                .thenThrow(RemoteCallException.error("rental", 403, "RNT_ACCESS_DENIED"));
+        assertThat(adapter.reportBreakdown("001-000123", "rpt-access-denied", ReportSubType.BRAKE, NOW)
+                        .kind())
+                .isEqualTo(RentalPort.Kind.UNAVAILABLE);
+
+        when(client.reportBreakdown(eq("001-000123"), eq("rpt-null-code"), any()))
+                .thenThrow(RemoteCallException.error("rental", 400, null));
+        assertThat(adapter.reportBreakdown("001-000123", "rpt-null-code", ReportSubType.BRAKE, NOW)
+                        .kind())
+                .isEqualTo(RentalPort.Kind.UNAVAILABLE);
 
         when(client.reportBreakdown(eq("001-000123"), eq("rpt-null"), any())).thenReturn(null);
         assertThat(adapter.reportBreakdown("001-000123", "rpt-null", ReportSubType.BRAKE, NOW)
                         .kind())
                 .isEqualTo(RentalPort.Kind.UNAVAILABLE);
 
-        when(client.reportBreakdown(eq("001-000123"), eq("rpt-409"), any()))
-                .thenThrow(RemoteCallException.error("rental", 409, "RNT_REQUEST_CONFLICT"));
-        RentalIntakeOutcome explicit = adapter.reportBreakdown("001-000123", "rpt-409", ReportSubType.BRAKE, NOW);
-        assertThat(explicit.kind()).isEqualTo(RentalPort.Kind.REJECTED);
-        assertThat(explicit.rejectCode()).isEqualTo("RNT_REQUEST_CONFLICT");
+        // 명세 3.4에 적힌 네 코드만 확정 거절(REJECTED)
+        Object[][] explicitCodes = {
+            {400, "RNT_INVALID_REQUEST"},
+            {403, "RNT_TENANT_MISMATCH"},
+            {404, "RNT_REPORT_NOT_FOUND"},
+            {409, "RNT_REQUEST_CONFLICT"}
+        };
+        for (Object[] entry : explicitCodes) {
+            int status = (int) entry[0];
+            String code = (String) entry[1];
+            when(client.reportBreakdown(eq("001-000123"), eq("rpt-" + code), any()))
+                    .thenThrow(RemoteCallException.error("rental", status, code));
+            RentalIntakeOutcome explicit =
+                    adapter.reportBreakdown("001-000123", "rpt-" + code, ReportSubType.BRAKE, NOW);
+            assertThat(explicit.kind()).isEqualTo(RentalPort.Kind.REJECTED);
+            assertThat(explicit.rejectCode()).isEqualTo(code);
+        }
     }
 }

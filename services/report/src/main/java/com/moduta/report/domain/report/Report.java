@@ -12,8 +12,10 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -181,15 +183,15 @@ public class Report {
         this.rentRequestId = rentRequestId;
         this.unlockTarget = unlockTarget;
         this.content = content;
-        this.locationLat = locationLat;
-        this.locationLng = locationLng;
+        this.locationLat = normalizeCoordinate(locationLat);
+        this.locationLng = normalizeCoordinate(locationLng);
         this.lockedStationId = lockedStationId;
         this.sessionEndEvidence = sessionEndEvidence;
-        this.receivedAt = Objects.requireNonNull(receivedAt);
+        this.receivedAt = Objects.requireNonNull(receivedAt).truncatedTo(ChronoUnit.MICROS);
         this.status = ReportStatus.RECEIVED;
         this.version = 1L;
         this.intakeStatus = Objects.requireNonNull(intakeStatus);
-        this.intakeResolvedAt = intakeResolvedAt;
+        this.intakeResolvedAt = intakeResolvedAt == null ? null : intakeResolvedAt.truncatedTo(ChronoUnit.MICROS);
         this.replySeq = 0;
     }
 
@@ -580,6 +582,10 @@ public class Report {
 
     private static @Nullable String normalizeOptionalContent(@Nullable String content) {
         return content == null ? null : content.strip();
+    }
+
+    private static @Nullable BigDecimal normalizeCoordinate(@Nullable BigDecimal value) {
+        return value == null ? null : value.setScale(7, RoundingMode.HALF_UP);
     }
 
     private static void validateCoordinates(BigDecimal lat, BigDecimal lng) {

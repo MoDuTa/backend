@@ -20,7 +20,12 @@ public interface ReportRepositoryCustom {
             Instant resolvedAt);
 
     Optional<Boolean> rejectIntakeIfPending(
-            String reportId, String rejectCode, CloseReason closeReason, Instant resolvedAt);
+            String reportId,
+            @Nullable String intakeResult,
+            String rejectCode,
+            @Nullable String resolvedBikeNo,
+            CloseReason closeReason,
+            Instant resolvedAt);
 
     int markPendingGuidedIfPending(String reportId);
 

@@ -34,6 +34,7 @@ import com.moduta.report.domain.report.ReportSubType;
 import com.moduta.report.domain.report.ReportType;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -118,7 +119,7 @@ public class RegisterReport {
             return handleExistingReport(existing.get(), command, tenantId);
         }
 
-        Instant now = clock.instant();
+        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
         String reportId = businessNumbers.next();
         Report report = buildNewReport(reportId, command, now);
         reportRepository.saveAndFlush(report);
@@ -196,7 +197,7 @@ public class RegisterReport {
     private Finalization finalizeInTransaction(Report pending, RentalIntakeOutcome outcome, String tenantId) {
         String reportId = pending.getReportId();
         Finalization result = transactionTemplate.execute(status -> {
-            Instant now = clock.instant();
+            Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
 
             if (outcome.kind() == RentalPort.Kind.UNAVAILABLE) {
                 reportRepository.markPendingGuidedIfPending(reportId);
@@ -239,8 +240,8 @@ public class RegisterReport {
                     ("BIKE_NOT_REGISTERED".equals(rejectCode) && pending.getReportType() == ReportType.BREAKDOWN)
                             ? CloseReason.UNREGISTERED_BIKE
                             : CloseReason.INTAKE_REJECTED;
-            Optional<Boolean> rejectedPendingGuided =
-                    reportRepository.rejectIntakeIfPending(reportId, rejectCode, closeReason, now);
+            Optional<Boolean> rejectedPendingGuided = reportRepository.rejectIntakeIfPending(
+                    reportId, outcome.result(), rejectCode, outcome.bikeNo(), closeReason, now);
             if (rejectedPendingGuided.orElse(false) && closeReason == CloseReason.UNREGISTERED_BIKE) {
                 String bikeNo = Objects.requireNonNull(pending.getBikeNo());
                 UUID eventId = reportEventPort.publishCloseNotice(

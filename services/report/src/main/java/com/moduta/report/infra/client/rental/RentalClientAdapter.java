@@ -137,12 +137,12 @@ class RentalClientAdapter implements RentalPort {
             return RentalIntakeOutcome.confirmed(result, bikeNo, isTheftHold, isRidingAtReport);
         } catch (RemoteCallException e) {
             Integer status = e.getStatus();
-            if (!isExplicitClientRejection(status)) {
-                log.warn("rental 호출 무응답/일시·인프라 오류 status={}: {}", status, e.getMessage());
+            String code = e.getCode();
+            if (code == null || !isExplicitClientRejection(status, code)) {
+                log.warn("rental 호출 무응답/일시·인프라 오류 status={} code={}: {}", status, code, e.getMessage());
                 return RentalIntakeOutcome.unavailable();
             }
-            // Report API 명세서 3.4: 400/403/404/409만 명시적 거절로 기록하고 오류를 남긴다.
-            String code = e.getCode() != null ? e.getCode() : "HTTP_" + status;
+            // Report API 명세서 3.4: 지정된 4개 오류 코드만 명시적 거절로 기록하고 오류를 남긴다.
             log.error("rental 호출 예상 외 클라이언트 오류 status={} code={}", status, code);
             return RentalIntakeOutcome.rejected("REJECTED", code, null);
         } catch (RestClientException e) {
@@ -151,8 +151,14 @@ class RentalClientAdapter implements RentalPort {
         }
     }
 
-    private static boolean isExplicitClientRejection(@Nullable Integer status) {
-        return status != null && (status == 400 || status == 403 || status == 404 || status == 409);
+    private static boolean isExplicitClientRejection(@Nullable Integer status, @Nullable String code) {
+        if (status == null || code == null) {
+            return false;
+        }
+        return (status == 400 && "RNT_INVALID_REQUEST".equals(code))
+                || (status == 403 && "RNT_TENANT_MISMATCH".equals(code))
+                || (status == 404 && "RNT_REPORT_NOT_FOUND".equals(code))
+                || (status == 409 && "RNT_REQUEST_CONFLICT".equals(code));
     }
 
     private static @Nullable String textOrNull(JsonNode node, String field) {

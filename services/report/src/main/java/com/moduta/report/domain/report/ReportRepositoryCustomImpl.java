@@ -61,11 +61,18 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
 
     @Override
     public Optional<Boolean> rejectIntakeIfPending(
-            String reportId, String rejectCode, CloseReason closeReason, Instant resolvedAt) {
+            String reportId,
+            @Nullable String intakeResult,
+            String rejectCode,
+            @Nullable String resolvedBikeNo,
+            CloseReason closeReason,
+            Instant resolvedAt) {
         return jdbc.sql("""
                 UPDATE report
                    SET intake_status = 'REJECTED',
+                       intake_result = :intakeResult,
                        intake_reject_code = :rejectCode,
+                       bike_no = COALESCE(:resolvedBikeNo, bike_no),
                        intake_resolved_at = :resolvedAt,
                        status = 'CLOSED',
                        close_reason = :closeReason,
@@ -75,7 +82,9 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
                 RETURNING is_pending_guided
                 """)
                 .param("reportId", reportId)
+                .param("intakeResult", intakeResult)
                 .param("rejectCode", rejectCode)
+                .param("resolvedBikeNo", resolvedBikeNo)
                 .param("closeReason", closeReason.name())
                 .param("resolvedAt", Timestamp.from(resolvedAt))
                 .query(Boolean.class)
