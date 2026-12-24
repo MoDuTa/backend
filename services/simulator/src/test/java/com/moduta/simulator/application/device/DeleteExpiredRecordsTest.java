@@ -95,6 +95,58 @@ class DeleteExpiredRecordsTest {
         assertThat(again).usingRecursiveFieldByFieldElementComparator().containsExactly(partly, fully, declined);
     }
 
+    @Test
+    @DisplayName("ERD 6장 D-SIM-27 요청 기록은 하루가 지나도 그 대여의 세션이 유효하면 남기고, 세션이 만료되면 지운다")
+    void keepsSessionRequestWhileSessionIsValid() {
+        moveToStart();
+        String deviceId = fixture.linked("001-000001");
+        OffsetDateTime expiresAt = DeviceTestConfig.START.plusHours(49);
+        fixture.addSession(deviceId, "R1", true, expiresAt);
+        fixture.addSessionRequest(deviceId, "R1", DeviceTestConfig.START.plusHours(1));
+
+        clock.moveTo(expiresAt.toZonedDateTime());
+        deleteExpiredRecords.execute();
+        assertThat(fixture.count("session_request")).isOne();
+
+        clock.moveTo(expiresAt.plusNanos(1000).toZonedDateTime());
+        deleteExpiredRecords.execute();
+        deleteExpiredRecords.execute();
+        assertThat(fixture.count("session_request")).isZero();
+    }
+
+    @Test
+    @DisplayName("ERD 6장 D-SIM-27 하루가 지난 요청 기록은 세션이 없거나, 다른 대여의 세션이거나, 재부팅으로 키를 버린 세션이면 지운다")
+    void deletesSessionRequestWithoutValidSession() {
+        OffsetDateTime now = moveToStart();
+        OffsetDateTime expired = now.minusDays(1).minusNanos(1000);
+        OffsetDateTime later = now.plusHours(1);
+        fixture.addSessionRequest(fixture.linked("001-000001"), "NO_SESSION", expired);
+        String replaced = fixture.linked("001-000002");
+        fixture.addSession(replaced, "NEXT", true, later);
+        fixture.addSessionRequest(replaced, "REPLACED", expired);
+        String rebooted = fixture.linked("001-000003");
+        fixture.addSession(rebooted, "REBOOTED", false, later);
+        fixture.addSessionRequest(rebooted, "REBOOTED", expired);
+        String valid = fixture.linked("001-000004");
+        fixture.addSession(valid, "VALID", true, later);
+        fixture.addSessionRequest(valid, "VALID", expired);
+
+        deleteExpiredRecords.execute();
+
+        assertThat(all("SELECT rental_id FROM session_request")).containsExactly("VALID");
+    }
+
+    @Test
+    @DisplayName("F-SIM-09 A3 세션이 끝났어도 하루가 지나지 않은 요청 기록은 남겨 처음 증거를 돌려줄 수 있게 한다")
+    void keepsRecentSessionRequestAfterSessionEnds() {
+        OffsetDateTime now = moveToStart();
+        fixture.addSessionRequest(fixture.linked("001-000001"), "R1", now.minusDays(1));
+
+        deleteExpiredRecords.execute();
+
+        assertThat(all("SELECT rental_id FROM session_request")).containsExactly("R1");
+    }
+
     private CancelPaymentResult cancel(String refundId, String paymentId, int amount) {
         return cancelPayment
                 .execute(CancelPaymentCommand.builder()
