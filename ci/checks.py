@@ -154,6 +154,24 @@ class Workflow(unittest.TestCase):
         )
         self.assertLess(ecr.WORK_SECONDS, self.job["timeout-minutes"] * 60)
 
+    def test_flyway_handoff_uses_the_producers_upload(self):
+        # The report is uploaded by build-test. Publish-only retries cannot create a replacement.
+        steps = self.jobs[BUILD]["steps"]
+        report = next(
+            s for s in steps if s.get("with", {}).get("path") == "${{ runner.temp }}/flyway-compatibility.json"
+        )
+        self.assertLess(steps.index(report), steps.index(self.steps["archive"]))
+        self.assertEqual(self.steps["images"]["env"]["PRODUCER_ATTEMPT"], "${{ steps.origin.outputs.attempt }}")
+        selector = (
+            report["with"]["name"]
+            .replace("${{ github.event_name }}", "push")
+            .replace("${{ github.sha }}", "<candidateSha>")
+            .replace("${{ github.run_id }}", "<runId>")
+            .replace("${{ github.run_attempt }}", "<PRODUCER_ATTEMPT>")
+        )
+        self.assertEqual(selector, "flyway-compatibility-push-<candidateSha>-<runId>-<PRODUCER_ATTEMPT>")
+        self.assertTrue(selector in Path("ci/README.md").read_text(encoding="utf-8"), selector)
+
 
 class Publisher(unittest.TestCase):
     def setUp(self):
@@ -567,6 +585,28 @@ class Publisher(unittest.TestCase):
             for result in ("success", "cancelled", None):
                 with patch.dict(upload, conclusion=result), self.assertRaises(ValueError):
                     recovery.first_producer()
+        self.assertEqual(self.commands, [])
+
+    def test_publish_retry_requires_the_original_producer_binding(self):
+        # Attempt 1 can leave a Flyway report even when OCI upload never ran.
+        failed = {
+            "name": recovery.PRODUCER, "run_id": 100, "run_attempt": 1, "head_branch": "main",
+            "head_sha": SHA, "status": "completed", "conclusion": "failure",
+            "steps": [{"name": recovery.ARCHIVE, "conclusion": "skipped"}],
+        }
+        page = {"total_count": 1, "jobs": [failed]}
+        for build, publish, wrong_attempts in (("1", "2", ["2"]), ("2", "3", ["1", "3"])):
+            with self.subTest(build=build), patch.dict(os.environ, GITHUB_RUN_ATTEMPT=build):
+                with patch.object(recovery, "attempt_jobs", return_value=page):
+                    os.environ["PRODUCER_ATTEMPT"] = recovery.first_producer()
+                self.assertEqual(os.environ["PRODUCER_ATTEMPT"], build)
+                self.seal()
+                os.environ["GITHUB_RUN_ATTEMPT"] = publish
+                ecr.main("verify")
+                for attempt in wrong_attempts:
+                    with patch.dict(os.environ, PRODUCER_ATTEMPT=attempt):
+                        with self.assertRaisesRegex(ValueError, "run or approvals changed"):
+                            ecr.main("verify")
         self.assertEqual(self.commands, [])
 
     def test_upload_failure_cannot_prove_the_bundle_was_not_saved(self):
