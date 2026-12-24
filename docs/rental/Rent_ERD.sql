@@ -675,6 +675,7 @@ CREATE TABLE external_request (
     request_id                          varchar(80) NOT NULL,
     bike_no                             varchar(10),
     observed_at                         timestamptz,
+    content_hash                        varchar(64),
     result_code                         varchar(30) NOT NULL,
     result                              jsonb,
     processed_at                        timestamptz NOT NULL,
@@ -683,13 +684,14 @@ CREATE TABLE external_request (
     CONSTRAINT pk_external_request PRIMARY KEY (request_type, request_id)
 );
 COMMENT ON TABLE external_request IS 'report·field-ops·bike가 번호를 붙여 보낸 요청의 처리 결과';
-COMMENT ON COLUMN external_request.request_type IS '요청 종류 [F-RNT-21·24·25]';
-COMMENT ON COLUMN external_request.request_id IS '요청의 번호. 종류마다 다름 [F-RNT-21·24·25]';
-COMMENT ON COLUMN external_request.bike_no IS '대상 자전거 [F-RNT-21·24·25]';
-COMMENT ON COLUMN external_request.observed_at IS '현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122) [F-RNT-24·25]';
-COMMENT ON COLUMN external_request.result_code IS '확정한 결과 코드 [F-RNT-21·24·25]';
-COMMENT ON COLUMN external_request.result IS '처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 [F-RNT-21·24·25]';
-COMMENT ON COLUMN external_request.processed_at IS '처리 시각 [F-RNT-21·24·25]';
+COMMENT ON COLUMN external_request.request_type IS '요청 종류 [F-RNT-07·21·24·25]';
+COMMENT ON COLUMN external_request.request_id IS '요청의 번호. 종류마다 다름 [F-RNT-07·21·24·25]';
+COMMENT ON COLUMN external_request.bike_no IS '대상 자전거 [F-RNT-07·21·24·25]';
+COMMENT ON COLUMN external_request.observed_at IS '현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) [F-RNT-07·24·25]';
+COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있음(D-RNT-178) [F-RNT-07]';
+COMMENT ON COLUMN external_request.result_code IS '확정한 결과 코드. 거절이면 거절 사유 [F-RNT-07·21·24·25]';
+COMMENT ON COLUMN external_request.result IS '처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 [F-RNT-07·21·24·25]';
+COMMENT ON COLUMN external_request.processed_at IS '처리 시각 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.created_at IS '생성 시각';
 COMMENT ON COLUMN external_request.updated_at IS '최종 변경 시각';
 
@@ -1278,16 +1280,20 @@ ALTER TABLE user_report
 -- external_request
 ALTER TABLE external_request
     ADD CONSTRAINT ck_extreq_type CHECK (
-        request_type IN ('THEFT_REPORT','BREAKDOWN','NOT_FOUND','LOCATION_FIX','SCAN','INBOUND','RECOVERY_FAIL','FIELD_FAULT','REPAIR_DONE')
+        request_type IN ('THEFT_REPORT','BREAKDOWN','NOT_FOUND','LOCATION_FIX','SCAN','INBOUND','RECOVERY_FAIL','FIELD_FAULT','REPAIR_DONE','REPORT_DECISION')
     );  -- 허용된 요청 종류
+ALTER TABLE external_request
+    ADD CONSTRAINT ck_extreq_decision CHECK (
+        request_type <> 'REPORT_DECISION' OR (content_hash IS NOT NULL AND result IS NOT NULL)
+    );  -- D-RNT-178 신고 처리 결정에는 대조할 해시와 돌려줄 응답이 있음
 
 -- anomaly
 CREATE UNIQUE INDEX uq_anomaly_dedupe ON anomaly (dedupe_key)
     WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_type CHECK (
-        anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')
-    );  -- 0.3의 22가지
+        anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')
+    );  -- 0.3의 23가지
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_status CHECK (
         status IN ('OPEN','CLOSED') AND (status = 'CLOSED') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL)

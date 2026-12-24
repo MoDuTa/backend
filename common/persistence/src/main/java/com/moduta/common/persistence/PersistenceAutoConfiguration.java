@@ -2,16 +2,19 @@ package com.moduta.common.persistence;
 
 import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
 import com.moduta.common.core.deployment.DeploymentNames;
+import java.time.OffsetDateTime;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
 import org.springframework.boot.jpa.autoconfigure.EntityManagerFactoryDependsOnPostProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 @AutoConfiguration(
         after = {DeploymentAutoConfiguration.class, DataSourceAutoConfiguration.class},
@@ -60,6 +63,18 @@ public class PersistenceAutoConfiguration {
     @ConditionalOnBean(DataSource.class)
     InitializingBean serviceAccountSchemaCheck(DataSource dataSource, DeploymentNames names) {
         return () -> SchemaCheck.verify(dataSource, names.schema());
+    }
+
+    /** {@code now()}는 트랜잭션을 시작한 시각이라 잠금을 기다린 시간이 빠진다. */
+    @Bean
+    @ConditionalOnBean(DataSource.class)
+    @ConditionalOnMissingBean
+    DatabaseTime databaseTime(DataSource dataSource) {
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        return () -> jdbc.sql("SELECT clock_timestamp()")
+                .query(OffsetDateTime.class)
+                .single()
+                .toInstant();
     }
 
     @Bean
