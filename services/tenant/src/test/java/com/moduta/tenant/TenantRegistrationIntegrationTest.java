@@ -2,6 +2,8 @@ package com.moduta.tenant;
 
 import static com.moduta.common.web.testing.TrustedRequests.*;
 import static org.assertj.core.api.Assertions.*;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -57,8 +59,12 @@ class TenantRegistrationIntegrationTest {
     void registerOnce() throws Exception {
         register("one", FORM)
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.data.tenantId").value("001"));
-        register("one", FORM).andExpect(status().isCreated());
+                .andExpect(jsonPath("$.data.tenantId").value("001"))
+                .andExpect(jsonPath("$.data.deploymentStatus").value("WAITING"))
+                .andExpect(jsonPath("$.data.isDeploymentRequested").value(false));
+        register("one", FORM)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.isDeploymentRequested").value(false));
         register("one", FORM.replace("문서01", "문서02"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TNT_IDEMPOTENCY_KEY_CONFLICT"));
@@ -193,6 +199,82 @@ class TenantRegistrationIntegrationTest {
                     .value("EXISTING".equals(concurrentAction) ? "ISSUED" : "UNKNOWN"));
             assertThat(issuanceResults()).containsExactly("REJECTED", concurrentAction);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-TNT-16 최초 발급과 재확인이 모두 거절되면 응답 순서와 관계없이 마지막 거절 때 미발급으로 복구한다")
+    void overlappingRejections(boolean originalFirst) throws Exception {
+        register("one", FORM).andExpect(status().isCreated());
+        jdbc.sql("UPDATE infrastructure_job SET status='COMPLETED',checked_at=now()")
+                .update();
+        jdbc.sql("UPDATE tenant SET deployment_status='COMPLETED'").update();
+        var originalStarted = new CountDownLatch(1);
+        var retryStarted = new CountDownLatch(1);
+        var releaseLast = new CountDownLatch(1);
+        when(account.issue(any()))
+                .thenAnswer(call -> {
+                    originalStarted.countDown();
+                    var waitFor = originalFirst ? retryStarted : releaseLast;
+                    assertThat(waitFor.await(10, TimeUnit.SECONDS)).isTrue();
+                    throw RemoteCallException.error("account", 400, "ACC_MANAGER_NAME_INVALID");
+                })
+                .thenAnswer(call -> {
+                    retryStarted.countDown();
+                    if (originalFirst)
+                        assertThat(releaseLast.await(10, TimeUnit.SECONDS)).isTrue();
+                    throw RemoteCallException.error("account", 400, "ACC_MANAGER_NAME_INVALID");
+                });
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var original = executor.submit(() -> issue(1));
+            assertThat(originalStarted.await(10, TimeUnit.SECONDS)).isTrue();
+            var retry = executor.submit(() -> issue(2));
+            try {
+                (originalFirst ? original : retry)
+                        .get(10, TimeUnit.SECONDS)
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value("TNT_MANAGER_NAME_REJECTED"));
+                assertThat(issuanceResults()).containsExactlyInAnyOrder("UNKNOWN", "REJECTED");
+                mvc.perform(get(BASE + "/001").with(fromGateway().user(UserRole.CENTRAL_MASTER, "central")))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.masterIssuanceStatus").value("UNKNOWN"))
+                        .andExpect(jsonPath("$.data.version").value(3))
+                        .andExpect(jsonPath("$.data.availableActions", hasItem("RECHECK_MASTER_ISSUANCE")));
+            } finally {
+                releaseLast.countDown();
+            }
+            (originalFirst ? retry : original)
+                    .get(10, TimeUnit.SECONDS)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("TNT_MANAGER_NAME_REJECTED"));
+        }
+        assertThat(issuanceResults()).containsExactly("REJECTED", "REJECTED");
+        mvc.perform(get(BASE + "/001").with(fromGateway().user(UserRole.CENTRAL_MASTER, "central")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.masterIssuanceStatus").value("NOT_ISSUED"))
+                .andExpect(jsonPath("$.data.version").value(4))
+                .andExpect(jsonPath("$.data.availableActions", hasItem("ISSUE_MASTER")))
+                .andExpect(jsonPath("$.data.availableActions", not(hasItem("RECHECK_MASTER_ISSUANCE"))));
+    }
+
+    @Test
+    @DisplayName("F-TNT-16 최초 발급 응답이 유실되면 재확인이 거절돼도 미확인 상태를 유지한다")
+    void rejectedRetryAfterLostResponse() throws Exception {
+        register("one", FORM).andExpect(status().isCreated());
+        jdbc.sql("UPDATE infrastructure_job SET status='COMPLETED',checked_at=now()")
+                .update();
+        jdbc.sql("UPDATE tenant SET deployment_status='COMPLETED'").update();
+        when(account.issue(any()))
+                .thenThrow(RemoteCallException.noResponse("account", new java.io.IOException()))
+                .thenThrow(RemoteCallException.error("account", 400, "ACC_MANAGER_NAME_INVALID"));
+        issue(1).andExpect(status().isOk()).andExpect(jsonPath("$.data.result").value("UNKNOWN"));
+        issue(2).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TNT_MANAGER_NAME_REJECTED"));
+        assertThat(issuanceResults()).containsExactly("UNKNOWN", "REJECTED");
+        mvc.perform(get(BASE + "/001").with(fromGateway().user(UserRole.CENTRAL_MASTER, "central")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.masterIssuanceStatus").value("UNKNOWN"))
+                .andExpect(jsonPath("$.data.availableActions", hasItem("RECHECK_MASTER_ISSUANCE")));
     }
 
     private List<String> issuanceResults() {

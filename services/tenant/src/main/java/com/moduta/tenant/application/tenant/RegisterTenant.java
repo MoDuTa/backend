@@ -76,6 +76,7 @@ public class RegisterTenant {
                 .params(id, job)
                 .update();
         events.register(id, c.tenantName(), job, now);
-        return new Result(id, "REGISTERED", "WAITING", job, true, "NOT_ISSUED", 1, 1, 1, 1);
+        // API-TNT-13 E2: 아웃박스에 저장한 시점에는 인프라 전달 여부를 확인할 수 없다.
+        return new Result(id, "REGISTERED", "WAITING", job, false, "NOT_ISSUED", 1, 1, 1, 1);
     }
 }

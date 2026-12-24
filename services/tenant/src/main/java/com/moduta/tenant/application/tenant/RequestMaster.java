@@ -36,13 +36,14 @@ public class RequestMaster {
 
     private record State(String issuance, long version) {}
 
-    private record Attempt(State previous, long historyId) {}
-
-    private boolean hasLaterAttempt(String id, long historyId) {
+    private boolean allAttemptsRejected(String id) {
+        // 진행 중이거나 응답이 유실된 시도는 UNKNOWN이며, 결과가 누락된 이력도 거절로 간주하지 않는다.
         return jdbc.sql("""
-                SELECT EXISTS (SELECT 1 FROM operation_history
-                WHERE tenant_id=? AND operation_type='ISSUE' AND history_id>?)
-                """).params(id, historyId).query(Boolean.class).single();
+                SELECT NOT EXISTS (
+                    SELECT 1 FROM operation_history
+                    WHERE tenant_id=? AND operation_type='ISSUE'
+                    AND after_value->>'result' IS DISTINCT FROM 'REJECTED')
+                """).param(id).query(Boolean.class).single();
     }
 
     private void recordResult(String id, long historyId, String result) {
@@ -78,17 +79,16 @@ public class RequestMaster {
         if (c.expectedVersion() < 1
                 || c.managerName() == null
                 || c.managerName().isBlank()) throw TNT_INVALID_INPUT.failure();
-        var attempt = tx.execute(s -> {
+        long historyId = tx.execute(s -> {
             var state = lock(id);
             if (state.version() != c.expectedVersion()) throw TNT_VERSION_CONFLICT.failure();
             if (state.issuance().equals("ISSUED")) throw TNT_ISSUANCE_NOT_ALLOWED.failure();
             update(id, "UNKNOWN");
             // 응답 유실 또는 프로세스 종료 시에도 발급 결과는 미확인으로 남긴다.
-            long historyId = jdbc.sql("""
+            return jdbc.sql("""
                     INSERT INTO operation_history(tenant_id,operation_type,actor_role,actor_id,after_value)
                     VALUES (?,'ISSUE','CENTRAL_MASTER',?,jsonb_build_object('result','UNKNOWN')) RETURNING history_id
                     """).params(id, actor).query(Long.class).single();
-            return new Attempt(state, historyId);
         });
         MasterClient.Result reply;
         try {
@@ -100,11 +100,8 @@ public class RequestMaster {
                     || e.hasCode("ACC_REQUESTER_INVALID")) {
                 tx.executeWithoutResult(s -> {
                     var current = lock(id);
-                    recordResult(id, attempt.historyId(), "REJECTED");
-                    // 정보 수정도 버전을 올리므로 지자체 잠금 안에서 후속 발급 이력만 대조한다.
-                    if ("NOT_ISSUED".equals(attempt.previous().issuance())
-                            && "UNKNOWN".equals(current.issuance())
-                            && !hasLaterAttempt(id, attempt.historyId())) {
+                    recordResult(id, historyId, "REJECTED");
+                    if ("UNKNOWN".equals(current.issuance()) && allAttemptsRejected(id)) {
                         update(id, "NOT_ISSUED");
                     }
                 });
@@ -122,7 +119,7 @@ public class RequestMaster {
             long version = current.issuance().equals("ISSUED") ? current.version() : update(id, "ISSUED");
             boolean created = "ISSUED".equals(reply.result());
             String result = created ? "CREATED" : "EXISTING";
-            recordResult(id, attempt.historyId(), result);
+            recordResult(id, historyId, result);
             return new Result(
                     result,
                     "ISSUED",
