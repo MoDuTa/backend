@@ -22,6 +22,7 @@ import com.moduta.common.testsupport.IntegrationTest;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -32,12 +33,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
+import javax.sql.DataSource;
 import org.apache.kafka.common.errors.TimeoutException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -86,6 +90,9 @@ class OutboxTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    DataSource dataSource;
 
     @Autowired
     MovableClock clock;
@@ -280,6 +287,30 @@ class OutboxTest {
 
         assertThatIllegalArgumentException().isThrownBy(() -> resend());
         assertThatIllegalArgumentException().isThrownBy(() -> resend("--all-failed", "--event-id=" + failed));
+    }
+
+    @Test
+    @DisplayName("설계 4.12 재전송 도구는 돌린 시각을 다음에 보낼 시각으로 적는다")
+    void resendsFromNow() throws Exception {
+        UUID selected = inTransaction(() -> add("k1"));
+        inTransaction(() -> add("k2"));
+        jdbc.sql("UPDATE outbox_event SET status = 'FAILED', next_attempt_at = NULL")
+                .update();
+        // main으로 띄우면 실제 시계를 쓰므로, 시계를 멈춰 두고 도구가 하는 일만 부른다
+        ApplicationRunner tool = new OutboxResendApplication().reopenEvents(jdbc, dataSource, clock);
+
+        clock.advance(Duration.ofMinutes(1));
+        Instant selectedAt = clock.instant();
+        tool.run(new DefaultApplicationArguments("--event-id=" + selected));
+        clock.advance(Duration.ofMinutes(1));
+        Instant allFailedAt = clock.instant();
+        tool.run(new DefaultApplicationArguments("--all-failed"));
+
+        assertThat(jdbc.sql("SELECT next_attempt_at FROM outbox_event ORDER BY event_id")
+                        .query(OffsetDateTime.class)
+                        .list())
+                .extracting(OffsetDateTime::toInstant)
+                .containsExactly(selectedAt, allFailedAt);
     }
 
     @Test
