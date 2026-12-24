@@ -3,3 +3,6 @@ moduta:
   scope: REGION
   outbox:
     enabled: true
+    topics:
+      - new-report-alert-requested
+      - close-notice-requested
