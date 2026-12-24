@@ -2,9 +2,9 @@
 
 > **자산 일괄 등록, 정책 초안 전달, 회원 이관, 예외 처리와 활성화 점검**
 >
-> 외부 API 8개 · 내부 API 2개 · 발행 이벤트 2개 · 수신 이벤트 4개
+> 외부 API 8개 · 내부 API 3개 · 발행 이벤트 2개 · 수신 이벤트 4개
 
-- 담당 · 최환우 · 작성일 2026-12-18 · 설계안 · 2026-12-20 회원 이관 방식 단일화 반영 · 2026-12-21 계정 사전 등록과 첫 로그인 뒤 권리 반영 · 2026-12-22 회원 이관 재확인·철회 기준 반영 · 2026-12-23 등록 뒤 번호 정정·보관 기한 판정 보완 · 2026-12-24 AI팀 대여소 번호 대응표 추가
+- 담당 · 최환우 · 작성일 2026-12-18 · 설계안 · 2026-12-20 회원 이관 방식 단일화 반영 · 2026-12-21 계정 사전 등록과 첫 로그인 뒤 권리 반영 · 2026-12-22 회원 이관 재확인·철회 기준 반영 · 2026-12-23 등록 뒤 번호 정정·보관 기한 판정 보완 · 2026-12-24 Prediction 대여소 공개 자료 번호 조회 추가
 - 기준 · [Integration 기능명세서](Integration_기능명세서.md) 0.6·부록 B.4 · [Integration ERD](Integration_ERD.md) · [SQL](Integration_ERD.sql) · Account·Tenant·Policy `e873209`, 공통 설계 `64f286d` 대조 · 회원 이관 재확인과 개시 뒤 철회는 [Account API 명세서](../account/Account_API명세서.md)의 API-ACC-62·93·94 기준
 - 적용 · [공통 API·DB 규격](../공통_API·DB규격.md) 1~6·8·9장, [공통 설계](../공통_설계문서.md) 8·10장
 - 경로 · 외부는 Gateway가 `/api`를 뗀 서비스 경로로 표기합니다. 내부 호출은 같은 지역 또는 중앙에만 허용합니다. 예시는 가상 지역 `001`입니다.
@@ -31,6 +31,7 @@
 | [API-ITG-08](#api-itg-08) | GET | `/internal/integration/activation-checks/current` | 중앙 tenant | F-ITG-08 기관별 자료 표준화와 임시 보관<br>최초 활성화 전환 준비 조회 | 없음 |
 | [API-ITG-09](#api-itg-09) | GET | `/admin/integration/import-records` | 지자체 MASTER | F-ITG-02 자산 등록 예외 확인과 정정 근거 등록 / F-ITG-12 회원 이관 예외 확인과 정정 근거 등록<br>관할 자료 목록 조회 | 없음 |
 | [API-ITG-10](#api-itg-10) | GET | `/internal/integration/migrations/handover-proofs` | 중앙 tenant | F-ITG-11 종료 확정본과 회원별 승계 결과 대조<br>철거 전 계정 인수 증빙·업무별 미확정 번호 조회 | 없음 |
+| [API-ITG-11](#api-itg-11) | GET | `/internal/integration/station-numbers` | 같은 지역 prediction | F-ITG-04 검증된 자산 반영과 결과 확정<br>대여소 공개 자료 번호 조회 | 없음 |
 
 ### 1.1 HTTP 호출과 별도로 실행하는 작업
 
@@ -45,7 +46,7 @@
 | F-ITG-13 공개 자료 자동 변환과 등록 파일 준비 | 승인된 공개 자료 한 판 도착 시 등록용과 참고용 분리, 공개 자료 번호의 근거 보존 | D-ITG-01·18·30·31·33·61 |
 | F-ITG-01 지자체 자산 파일 자동 접수 | 자산 완료 목록 게시와 재통지마다 새 접수 여부 확인 | D-ITG-01·02·06·11·17·18·20·30·33 |
 | F-ITG-03 제출 파일 전체 검증 | 접수한 제출 전체 검증과 검증 행 저장 | D-ITG-01·05·06·07·08·10·12·17 |
-| F-ITG-04 검증된 자산 반영과 결과 확정 | 반영 대기 진입 또는 자동 재개. 단계별 일괄 전송과 결과 확인, [AI팀 번호 대응표](#itg-ai-station-file) 게시 | D-ITG-02·03·04·06·07·09·13·14·15·16·18·21·61 |
+| F-ITG-04 검증된 자산 반영과 결과 확정 | 반영 대기 진입 또는 자동 재개. 단계별 일괄 전송과 결과 확인, 대여소 번호 연결 근거 저장 | D-ITG-02·03·04·06·07·09·13·14·15·16·18·21·61 |
 | F-ITG-07 기존 회원 자료 자동 수집 | 준비본·마감 명단·종료 확정본을 구분하고 회원 명단을 기존 기관의 마감 집계와 대조. 운영 중지 중에는 대기 | D-ITG-22·23·24·27·34·47·49 |
 | F-ITG-08 기관별 자료 표준화와 임시 보관 | 준비본·마감 명단·종료 확정본을 따로 검사하고 각 판의 회원 행을 모두 이관 대상으로 확인. 종료 확정본과 등록 기록의 차이를 빠진 회원 사유 목록과 대조. API-ITG-08은 결과만 읽음 | D-ITG-24·25·28·29·34·42·46·47·49 |
 | F-ITG-09 이관 대상 회원 계정 등록·연결 | 마감 명단 검증이 끝나고 지자체가 준비 상태이면 그 전원을 기관별로 미리 등록. 거래 마감 뒤 종료 확정본으로 추가 등록(A1)과 종료 요청(A2). EV-ACC-12 또는 본인 조회 때의 재확인으로 첫 로그인 완료 확인(P1) | D-ITG-22·23·25·27·34·42·45·47·49·50·51·57·58 |
@@ -1341,48 +1342,70 @@ API-ITG-01·03·04의 errorClass에는 아래 분류 중 해당하는 값만 표
 | F-ITG-12 회원 이관 예외 확인과 정정 근거 등록 E4 | ITG_WALLET_HELD |
 | F-ITG-16 기존 운영 정책·요금제·판매 상품 초안 전달 | 지역 내부의 COLLECTING·READY·RETRY·BLOCKED·RECEIVED로 추적합니다. 외부에 별도 등록 API나 오류 코드를 추가하지 않습니다. |
 
-<a id="itg-ai-station-file"></a>
-### 3.6 AI팀 대여소 번호 대응표 내보내기
+<a id="api-itg-11" name="api-itg-11"></a>
 
-[F-ITG-04 후속 처리](Integration_기능명세서.md#itg-ai-export)로 지역 Integration이 지자체별 전체 CSV를 게시합니다. AI팀은 예측 기준 시각에 맞는 판을 읽어 요청의 모두타 번호를 학습 자료와 연결하고, 응답에는 요청에서 받은 모두타 번호를 그대로 돌려줍니다. [Prediction 3.4의 기준정보 파일](../prediction/Prediction_API명세서.md#34-외부-연동-ai팀에-내보내는-파일)은 경로의 지자체 번호와 행의 `stationId`로 연결합니다. 이 파일로 센터 관할을 결정하지 않습니다.
+### 3.6 API-ITG-11 대여소 공개 자료 번호 조회
 
-**파일 위치와 권한**
+- GET `/internal/integration/station-numbers` · [F-ITG-04 검증된 자산 반영과 결과 확정](Integration_기능명세서.md#itg-station-numbers) · D-ITG-18·61
+- 같은 지역 Prediction이 F-PRD-08 AI팀 자료 내보내기에서 하루 한 번, 대여소 사본의 변경 여부를 판단하기 전에 조회합니다. 10분 예측과 그 재시도에서는 호출하지 않습니다. AI 서버는 이 API를 호출하지 않습니다.
+- 쿼리와 본문은 없습니다. 조회는 등록·변환을 실행하지 않고 지역 Integration에 저장한 결과만 읽습니다.
 
-- [#87 C4](https://github.com/MoDuTa/backend/issues/87)의 내보내기 버킷에 `station-mappings/{tenantId}/{mappingVersion}.csv`를 추가합니다. 버킷 이름은 배포 설정으로 받습니다. 이관 원본 버킷에는 AI팀 접근을 허용하지 않습니다.
-- 지역 Integration에는 자기 지자체의 위 경로에만 `s3:PutObject`를 부여하도록 요청합니다. AI팀에는 이 경로의 목록 조회와 읽기만 허용합니다. Prediction의 쓰기 범위는 유지합니다. 각 작업은 EKS Pod Identity를 사용합니다.
-- UTF-8 CSV의 첫 줄은 아래 머리글입니다. ID는 문자열로 읽고 시각은 한국 시간대가 표시된 ISO 8601로 씁니다. 쉼표·큰따옴표·줄바꿈이 있는 값은 큰따옴표로 감싸고 내부 큰따옴표는 두 번 씁니다. 회원 자료, 내부 증빙 참조, 원본 행 전체는 포함하지 않습니다.
+**요청**
 
-~~~csv
-tenantId,sourceSystemId,sourceStationId,stationNo,stationId,validFrom,validUntil,mappingVersion
-001,SEOUL_SAMPLE,ST-4,102,001-0193d4e7-1da0-7fa4-a501-f4c7b1632051,2026-12-24T09:00:00+09:00,,20261224093000000000
-~~~
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+| --- | --- | --- | --- | --- | --- |
+| header | X-Internal-Service | string | Y | 호출 서비스 | prediction |
+| header | X-Internal-Token | string | Y | 내부 인증 | 해당 지역 prediction의 배포 토큰 |
+| header | X-Tenant-ID | string | Y | 대상 지자체 | 001~999, 호출자와 수신 지역 일치 |
+| header | X-Request-ID | string | Y | 추적 번호 | 최초 요청의 추적 번호 유지 |
 
-예시의 지자체와 원천 시스템은 가상 값입니다. [번호 추출 기준](Integration_원본매핑.md#itg-ai-station-no)을 적용합니다.
+**응답**
 
-| 열 | 값과 검증 기준 |
-| --- | --- |
-| `tenantId` | 지역 배포 설정의 세 자리 번호. 경로와 대여소 번호의 지역이 일치해야 합니다. |
-| `sourceSystemId`, `sourceStationId` | 승인된 원천 시스템 코드와 원천의 고정 번호. `asset_identity.source_system_id`, `legacy_asset_id`를 씁니다. 자산 등록 CSV의 동명 열은 제출 안에서만 쓰는 행 구분값이므로 그대로 복사하지 않습니다. |
-| `stationNo` | AI팀의 공개 자료 번호. 서울은 이름 앞 번호, 대전은 타슈 번호입니다. 모델 내부 ID로 바꾸지 않습니다. |
-| `stationId` | Station이 발급한 모두타 대여소 번호(`moduta_asset_id`). |
-| `validFrom`, `validUntil` | 연결 시작은 포함하고 종료는 제외합니다. 종료 미정일 때만 끝 시각을 비웁니다. |
-| `mappingVersion` | 각 파일의 판을 발급한 DB 시각을 한국 시간으로 나타낸 20자리 문자열(연월일 8자리·시분초 6자리·마이크로초 6자리). 직전 판보다 큰 시각일 때만 새 판을 발급합니다. 파일명과 모든 행이 같습니다. 연결 적용 시각과 원천별 `asset_identity.mapping_version`은 별도로 관리합니다. |
+한 시점의 지역 전체 결과를 한 번에 반환합니다. `data.stations`는 `stationId` 오름차순 배열이며 대여소당 한 행입니다. 유효한 연결이 0건임을 확인하면 빈 배열을 반환합니다.
 
-**생성·재전송·적용**
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+| --- | --- | --- | --- | --- |
+| 200 | data.stations[].stationId | string | N | Station이 발급한 같은 지역의 대여소 번호 |
+| 200 | data.stations[].stationNo | string | Y | [공개 자료 번호](Integration_원본매핑.md#itg-ai-station-no). 미확정이면 JSON `null` |
+| 200 | data.stations[].sourceSystemId | string | Y | 승인된 대표 원천의 시스템 코드 |
+| 200 | data.stations[].sourceStationId | string | Y | 해당 원천의 고정 번호 원문. 등록 CSV의 행 구분값과 다릅니다. |
 
-1. 지역별로 한 번에 한 판을 생성합니다. 연결이 바뀌는 시각마다 시작을 포함하고 종료를 제외하는 적용 구간을 나눕니다. DB를 일관된 시점에 읽어 해당 구간에 유효한 `STATION` 연결을 모읍니다. 한 번에 여러 변경을 확인했다면 구간별로 계산합니다. 같은 시점의 원천 시스템과 고정 번호 쌍, 모두타 번호, 공개 자료 번호가 각각 한 건으로 확정돼야 합니다. 여러 원천이 같은 대여소를 가리키면 승인된 대표 원천 한 건만 사용합니다. 대표를 정할 수 없거나 양방향 대응이 깨지면 관련 행을 모두 보류합니다.
-2. `stationId` 순으로 정렬하고 후보 건수와 게시·보류 건수를 대조합니다. 전체 조회 실패나 건수 불일치 시에는 게시하지 않습니다. 마지막 연결이 종료되는 등 유효한 대응이 0건으로 확인되면 머리글만 있는 새 판으로 기존 연결을 해제합니다. 예정된 연결 시작·종료도 해당 시각에 다시 판정합니다.
-3. 같은 지역의 직전 판이 있고 판 번호를 제외한 정렬 결과가 같으면 그 판을 재사용합니다. 새 판은 완성한 파일을 한 객체로 게시하고 판·건수·파일 확인값과 전송 결과를 작업 기록에 남깁니다. 미확정 상태에서는 같은 판의 파일을 보존합니다.
-   - 응답이 유실되면 같은 키와 같은 바이트로 기존 객체가 없을 때만 생성하도록 재시도합니다.
-   - 이미 존재하면 덮어쓰지 않습니다. 읽기 권한이 있는 수신 측과 파일 확인값을 대조해 같으면 전달 완료, 다르면 원인을 확인한 뒤 새 판으로 정정합니다. 확인 전에는 미확정으로 둡니다.
-4. Integration은 지역별 등록 결과·정정 근거와 게시 결과를 대조하고 해당 구간의 모든 변경을 반영한 뒤에만 인계 기록에 적용 구간과 판을 확정합니다. 내용이 그대로면 기존 판의 확인 범위만 늘립니다. 게시 지연이나 정정으로 아직 확인하지 못한 구간은 비워 둡니다.
+```json
+{
+  "data": {
+    "stations": [
+      {
+        "stationId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
+        "stationNo": "102",
+        "sourceSystemId": "SEOUL_SAMPLE",
+        "sourceStationId": "ST-4"
+      },
+      {
+        "stationId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632002",
+        "stationNo": null,
+        "sourceSystemId": "SEOUL_SAMPLE",
+        "sourceStationId": "ST-8"
+      }
+    ]
+  }
+}
+```
 
-**예측 기준 시각으로 판 선택**
+**전체 조회와 반영**
 
-- 인계 기록에는 지자체, 적용 시작·종료 시각, 변경 반영을 확인한 마지막 시각, `mappingVersion`, 파일 확인값이 필요합니다. 첫 연동 전까지는 양 팀이 대조한 인계 기록을 사용합니다. 기계적으로 전달할 방법은 7장에서 협의합니다.
-- AI팀은 예측 기준 시각이 적용 구간에 속하고 변경 확인 시각 이하인 판 한 건을 찾습니다. 정정으로 대체한 기록은 제외합니다. 파일 확인값과 행별 유효 기간을 검사한 뒤 지역 전체를 교체합니다. 판이 없거나 둘 이상이면 변환을 보류합니다. 이전 파일의 `validUntil`이 비어 있어도 새 변경이 없다는 근거가 되지 않습니다.
-- 예를 들어 10시부터 번호가 바뀌고 10시 00분 01초에 DB를 읽으면 10시 예측에는 새 판이 필요합니다. 게시 확인 전에는 보류하고 확인 뒤 새 판으로 변환합니다. 10시 직전에는 이전 판을 씁니다. 파일을 읽은 시각이나 도착 순서로 판을 선택하지 않습니다.
-- 이미 변환한 요청은 재시도할 때 같은 판을 사용합니다. 해당 판에 없는 번호는 다른 판이나 지역에서 가져오지 않습니다. 미등록·센터 변경 시 동작은 [AI팀 FO-08](https://github.com/MoDuTa/ai-backend/blob/371ebac88c2bd1d8eefe2727d1c35c1a808490ba/docs/reinforcement/fieldops.md#L51)에 따라 왕복 시험합니다.
+1. 조회 시작 시각을 한 번 정하고 같은 DB 스냅샷에서 [유효한 대여소 연결과 번호 근거](Integration_ERD.md#311-asset_identity)를 대조합니다. 시작 시각은 포함하고 종료 시각은 제외합니다. 등록 실패·미확정 행은 새 연결로 사용하지 않습니다.
+2. 원천이 하나면 그 값을, 여러 개면 승인된 대표 원천 한 건을 씁니다. 대표를 특정할 수 없거나 같은 원천 시스템·고정 번호 쌍이 여러 대여소를 가리키면 관련 행의 원천 두 필드와 `stationNo`를 모두 `null`로 반환합니다. 원천이 분명하고 공개 자료 번호만 누락·미확정이거나 여러 대여소에 중복되면 해당 행 모두에서 `stationNo`만 `null`입니다. 네 필드는 항상 포함합니다.
+3. 유효한 `stationId` 집합과 응답이 일치해야 합니다. 일부만 읽었거나 전체임을 확인할 수 없으면 `503 ITG_UNAVAILABLE`로 응답합니다. 일부 결과나 빈 배열을 성공으로 반환하지 않습니다.
+4. Prediction은 정상 응답 전체를 검증한 뒤 자기 지역 사본의 `stationId`로 대조합니다. `null`이거나 유효한 연결이 사라져 응답에 없는 대여소는 저장한 번호를 비우고 [기존 기준정보 CSV](../prediction/Prediction_API명세서.md#34-외부-연동-ai팀에-내보내는-파일)에 빈칸으로 내보냅니다. 번호만 바뀌어도 사본 변경에 포함합니다. 오류·무응답이거나 다른 지역의 번호, 중복된 `stationId`, 필수 필드 누락 등으로 응답이 잘못됐으면 번호를 갱신하지 않고 마지막 값을 유지합니다. 저장한 값이 없으면 빈칸입니다([#105](https://github.com/MoDuTa/backend/issues/105)).
+
+**오류**
+
+| HTTP | 코드 | 조건 | 기능 |
+| --- | --- | --- | --- |
+| 400 | ITG_INVALID_INPUT | 인증 외 필수 입력 누락·형식 오류 | F-ITG-04 번호 조회 |
+| 401 | ITG_UNAUTHENTICATED_SERVICE | 내부 인증 누락·실패 | F-ITG-04 번호 조회 |
+| 403 | ITG_CALLER_DENIED | prediction 외 서비스 또는 지역 불일치 | F-ITG-04 번호 조회 |
+| 503 | ITG_UNAVAILABLE | 전체 조회 실패·대상 집합 불일치 | F-ITG-04 번호 조회 |
 
 ## 4. 보내는 이벤트
 
@@ -1505,12 +1528,12 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 | --- | --- | --- | --- | --- |
-| ITG_INVALID_INPUT | 400 | 요청 항목의 형식과 필수값을 확인해 주세요. | API-ITG-01 (F-ITG-02 입력)<br>API-ITG-02·API-ITG-03 (F-ITG-12 입력)<br>API-ITG-04·API-ITG-05 (F-ITG-02 입력 / F-ITG-12 입력)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3)<br>API-ITG-07 (F-ITG-09 별도 조회 1·4)<br>API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-09 (F-ITG-02 입력 / F-ITG-12 입력) | 형식 수정 |
+| ITG_INVALID_INPUT | 400 | 요청 항목의 형식과 필수값을 확인해 주세요. | API-ITG-01 (F-ITG-02 입력)<br>API-ITG-02·API-ITG-03 (F-ITG-12 입력)<br>API-ITG-04·API-ITG-05 (F-ITG-02 입력 / F-ITG-12 입력)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3)<br>API-ITG-07 (F-ITG-09 별도 조회 1·4)<br>API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회)<br>API-ITG-09 (F-ITG-02 입력 / F-ITG-12 입력) | 형식 수정 |
 | ITG_INVALID_CURSOR | 400 | 목록을 처음부터 다시 조회해 주세요. | API-ITG-01 (F-ITG-02 입력)<br>API-ITG-03 (F-ITG-12 입력)<br>API-ITG-05 (F-ITG-02 입력 / F-ITG-12 입력)<br>API-ITG-07 (F-ITG-09 별도 조회 1·4)<br>API-ITG-09 (F-ITG-02 입력 / F-ITG-12 입력) | 첫 페이지 조회 |
 | ITG_FORBIDDEN | 403 | 이 지역의 자료를 볼 권한이 없습니다. | API-ITG-01 (F-ITG-02 E1)<br>API-ITG-02·API-ITG-03 (F-ITG-12 E1)<br>API-ITG-04·API-ITG-05·API-ITG-06 (F-ITG-02 E1 / F-ITG-12 E1)<br>API-ITG-07 (F-ITG-09 별도 조회 1·4)<br>API-ITG-09 (F-ITG-02 E1 / F-ITG-12 E1) | 소속·역할 확인 |
 | ITG_NOT_FOUND | 404 | 확인할 수 있는 자료가 없습니다. | API-ITG-01 (F-ITG-02 E1)<br>API-ITG-02·API-ITG-03 (F-ITG-12 E1)<br>API-ITG-04·API-ITG-05·API-ITG-06 (F-ITG-02 E1 / F-ITG-12 E1) | 번호와 범위 확인 |
 | ITG_AMBIGUOUS_BUNDLE | 409 | 묶음을 한 건으로 지정해 주세요. | API-ITG-01 (F-ITG-02 입력)<br>API-ITG-02·API-ITG-03 (F-ITG-12 입력) | 기관·버전 등 추가 지정 |
-| ITG_UNAVAILABLE | 503 | 현재 처리 결과를 확인할 수 없습니다. | API-ITG-01 (F-ITG-02 A1)<br>API-ITG-02·API-ITG-03 (F-ITG-12 A1)<br>API-ITG-04·API-ITG-05 (F-ITG-02 A1 / F-ITG-12 A1)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3)<br>API-ITG-07 (F-ITG-09 별도 조회 4)<br>API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-09 (F-ITG-02 A1 / F-ITG-12 A1) | 조회 재시도, 등록은 같은 키·내용 유지 |
+| ITG_UNAVAILABLE | 503 | 현재 처리 결과를 확인할 수 없습니다. | API-ITG-01 (F-ITG-02 A1)<br>API-ITG-02·API-ITG-03 (F-ITG-12 A1)<br>API-ITG-04·API-ITG-05 (F-ITG-02 A1 / F-ITG-12 A1)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3)<br>API-ITG-07 (F-ITG-09 별도 조회 4)<br>API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회)<br>API-ITG-09 (F-ITG-02 A1 / F-ITG-12 A1) | 조회 재시도, 등록은 같은 키·내용 유지 |
 | ITG_STATE_BLOCKED | 409 | 현재 지자체 상태에서는 이 업무를 처리할 수 없습니다. | API-ITG-02·API-ITG-03·API-ITG-04·API-ITG-05 (F-ITG-12 E1 · S1 E2)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E1 · S1 E2)<br>API-ITG-09 (F-ITG-12 E1 · S1 E2) | 허용 여부 재확인 |
 | ITG_STATE_UNAVAILABLE | 503 | 지자체 상태를 확인하지 못했습니다. | API-ITG-02·API-ITG-03·API-ITG-04·API-ITG-05 (F-ITG-12 E1 · S1 E1)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E1 · S1 E1)<br>API-ITG-09 (F-ITG-12 E1 · S1 E1) | 상태 복구 후 다시 요청 |
 | ITG_EVIDENCE_INVALID | 400 | 이 예외와 관련된 유효한 근거를 지정해 주세요. | API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3) | 오류를 고친 새 요청 |
@@ -1518,8 +1541,8 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 | ITG_KEY_CONFLICT | 409 | 같은 요청 키로 다른 내용을 제출할 수 없습니다. | API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3) | 기존 요청 확인 |
 | ITG_NO_ACTIVE_LINK | 404 | 조회 가능한 이관 내역이 없습니다. 기존 기관 공고에서 문의처를 확인해 주세요. | API-ITG-07 (F-ITG-09 별도 조회 3) | 연결 지역 확인 |
 | ITG_REGION_CLOSED | 409 | 지역 이관 조회가 종료되었습니다. 기존 기관 공고를 확인해 주세요. | API-ITG-07 (F-ITG-09 별도 조회 4) | 지역 재조회 중단 |
-| ITG_UNAUTHENTICATED_SERVICE | 401 | 내부 서비스 인증을 확인해 주세요. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인) | 인증 정보 점검 |
-| ITG_CALLER_DENIED | 403 | 호출 주체 또는 대상 지자체가 올바르지 않습니다. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인) | 호출 권한·주소 점검 |
+| ITG_UNAUTHENTICATED_SERVICE | 401 | 내부 서비스 인증을 확인해 주세요. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회) | 인증 정보 점검 |
+| ITG_CALLER_DENIED | 403 | 호출 주체 또는 대상 지자체가 올바르지 않습니다. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회) | 호출 권한·주소 점검 |
 | ITG_TENANT_NOT_ENDED | 409 | 운영 종료가 아직 적용되지 않았습니다. | API-ITG-10 (F-ITG-11 E6) | 종료 반영 확인 후 재조회 |
 | ITG_MIGRATION_SCOPE_MISMATCH | 409 | 종료 번호와 이관 범위를 확인해 주세요. | API-ITG-10 (F-ITG-11 E6) | 전환 보류 후 원래 범위 재확인 |
 
@@ -1608,7 +1631,7 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| [대여소 대응표](#itg-ai-station-file)의 버킷 이름·권한 적용·보관 기간, 인계 기록의 자동 전달 방식, 모델 기준 월과 미등록·센터 변경 처리 방식은? | F-ITG-04·13 파일 인계, F-PRD-05·08 | AI팀·인프라팀·Prediction | 첫 실제 파일 전달 전 |
+| [API-ITG-11](#api-itg-11)의 호출과 사본 갱신, CSV 적용 시각을 첫 등록·예측 재시도와 어떻게 맞출까? | F-ITG-04·13 · F-PRD-08 · [#105](https://github.com/MoDuTa/backend/issues/105) | Prediction·AI팀 | 첫 연동 시험 전 |
 | 정책 자료의 기관별 열·단위·코드와 미제공 증빙 양식은? | F-ITG-06·16 · API-POL-20 | 기존 기관·Policy | 실자료 연동 전 |
 | 정정과 두 점검이 겹칠 때 차수 비교를 추가할까? [공통 설계 10.1](../공통_설계문서.md#101-바로-묻거나-요청하는-것feign)의 정책 초안 전달안도 함께 확정합니다. | API-ITG-08 · API-POL-17·20 | Tenant·Policy·공통 설계 | 활성화 시험 전 |
 | 철회 접수 뒤 정정본 제공 기한과 기존 기관 접수 종료 뒤 첫 로그인 전 철회 접수 창구·본인 확인·전달 절차는? | F-ITG-09~12·15 · REVOKED 정정본, 반영분 유지·미전송분 파기·처리 종료는 확정 | 기존 기관·Account·Billing·Rental·Mileage·기획 | 실회원 자료 제공 전 |
@@ -1646,4 +1669,5 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 | API-BIL-25·API-RNT-45·API-MIL-14 저장 결과 조회 | 세 서비스의 수신 상한은 요청 종류마다 100개(안)입니다. 호출 전 번호를 나누고 Tenant의 재조회 증빙을 확인합니다. API-ITG-10의 계정 요청 목록과 구분합니다. API-ACC-63의 100건 상한은 확정입니다. |
 | EV-COM-01 운영 경보 요청 | Notification과 운영 담당은 `URGENT`와 최초 요청 후 24시간 기한을 시험합니다. 인프라의 서버·통신 장애와 등록 결과 미확정을 구분하고 같은 업무 경보만 중복에서 제외합니다. 지역 Integration이 살아 있는 동안 지자체·작업·단계별 원인 번호와 발행 여부를 대조합니다. |
 | F-ITG-01·06·07·11·14 자료 접근과 인계 | 인프라와 운영 담당은 실자료 접근 전 지역별 S3 위치·접근 주체·파기 절차를 점검합니다. 자산 작업 증빙과 회원 인계 자료의 보존 기간과 확인 담당을 나눠 기록합니다. |
+| [API-ITG-11](#api-itg-11) 대여소 공개 자료 번호 조회 | Prediction과 함께 번호만 바뀐 날, 기등록·신규 혼합 자료, 번호 중복, 유효한 연결 0건, 전체 조회 실패를 구분해 사본과 CSV를 검증합니다. 다른 지역 호출과 잘못된 응답이 사본을 바꾸지 않는지 확인합니다. |
 | API-ITG-01~10 및 EV-ITG-01 | 기획·기존 기관은 전환 공고, 거래 마감과 최종 자료, 직접 등록 자산의 증빙, 회원 자료 범위·보관 상한과 문의처·복구 기한을 확인합니다. Mileage와 지갑 단위·소멸 조건·정정판 순서를 검증합니다. 요구 ID는 기획 문서가 갱신될 때 연결합니다. 실자료 승인 전에는 가상 자료로 시험합니다. |
