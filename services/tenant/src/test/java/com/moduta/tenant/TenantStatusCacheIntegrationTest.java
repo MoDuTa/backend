@@ -13,6 +13,7 @@ import com.moduta.tenant.application.tenant.RefreshTenantStatus;
 import com.moduta.tenant.application.tenant.RegisterTenant;
 import com.moduta.tenant.application.tenant.TenantRegistration;
 import com.moduta.tenant.domain.tenant.TenantQueries;
+import com.moduta.tenant.domain.tenant.TenantStatus;
 import com.moduta.tenant.infra.scheduler.TenantStatusScheduler;
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -171,7 +172,9 @@ class TenantStatusCacheIntegrationTest {
         var order = inOrder(cache);
         order.verify(cache).update(argThat(s -> s.tenantId().equals("001") && s.latestChangeNo() == 1));
         order.verify(cache).update(argThat(s -> s.tenantId().equals("002")));
+        order.verify(cache).initialize(argThat(s -> s.tenantId().equals("002")), any());
         order.verify(cache).update(argThat(s -> s.tenantId().equals("001") && s.latestChangeNo() == 5));
+        order.verify(cache).initialize(argThat(s -> s.tenantId().equals("001") && s.latestChangeNo() == 5), any());
         order.verifyNoMoreInteractions();
         assertThat(current().path("latestChangeNo").asLong()).isEqualTo(5);
         assertThat(redis.hasKey(OTHER)).isTrue();
@@ -206,6 +209,7 @@ class TenantStatusCacheIntegrationTest {
     void concurrentAndDelayed() throws Exception {
         var pause = snapshot("PAUSED", 7, 7);
         var resume = snapshot("ACTIVE", 8, 9);
+        redis.opsForValue().set(KEY, json.writeValueAsString(snapshot("ACTIVE", 6, 6)));
         var barrier = new CyclicBarrier(2);
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var other = pool.submit(() -> {
@@ -225,6 +229,91 @@ class TenantStatusCacheIntegrationTest {
         assertThat(current().path("appliedNo").asLong()).isEqualTo(8);
         assertThat(current().path("latestChangeNo").asLong()).isEqualTo(9);
         assertThat(redis.getExpire(KEY)).isBetween(1L, 30L);
+    }
+
+    @Test
+    @DisplayName("F-TNT-13 E2·E3 재개를 반영한 키가 유실되면 늦게 도착한 중지 값 대신 원본을 다시 읽는다")
+    void missingAfterResume() {
+        var paused = status("PAUSED", 7, 7);
+        var active = status("ACTIVE", 8, 9);
+        doAnswer(call -> {
+                    // 첫 조회 결과가 돌아오기 전에 다른 pod가 재개를 반영하고 키가 유실된다.
+                    refresh.execute("001");
+                    assertThat(current().path("operationStatus").asString()).isEqualTo("ACTIVE");
+                    redis.delete(KEY);
+                    return paused;
+                })
+                .doReturn(active)
+                .when(queries)
+                .status("001", null);
+
+        refresh.execute("001");
+
+        var restored = current();
+        assertThat(restored.path("operationStatus").asString()).isEqualTo("ACTIVE");
+        assertThat(restored.path("appliedNo").asLong()).isEqualTo(8);
+        assertThat(restored.path("latestChangeNo").asLong()).isEqualTo(9);
+        assertThat(redis.getExpire(KEY)).isBetween(170L, 180L);
+    }
+
+    @Test
+    @DisplayName("F-TNT-13 E2·E3 키가 손상되어 변경 번호를 비교할 수 없어도 이전 조회값으로 복구하지 않는다")
+    void damagedAfterResume() {
+        redis.opsForValue().set(KEY, "{");
+        doReturn(status("PAUSED", 7, 7), status("ACTIVE", 8, 9)).when(queries).status("001", null);
+
+        refresh.execute("001");
+
+        assertThat(current().path("operationStatus").asString()).isEqualTo("ACTIVE");
+        assertThat(current().path("latestChangeNo").asLong()).isEqualTo(9);
+    }
+
+    @Test
+    @DisplayName("F-TNT-13 E3 원본 재조회 중 다른 pod가 키를 채우면 두 번호를 비교하고 늦은 초기화로 만료를 늘리지 않는다")
+    void concurrentInitialization() {
+        var pause = snapshot("PAUSED", 7, 10);
+        var resume = snapshot("ACTIVE", 8, 9);
+        String attemptKey = "tenant:status:refresh:{" + KEY + "}";
+        var first = cache.update(pause).orElseThrow();
+        assertThat(redis.getExpire(attemptKey)).isBetween(170L, 180L);
+        assertThat(redis.hasKey(KEY)).isFalse();
+        var second = cache.update(resume).orElseThrow();
+        cache.initialize(resume, second);
+        assertThat(redis.hasKey(attemptKey)).isFalse();
+        redis.expire(KEY, Duration.ofSeconds(30));
+
+        cache.initialize(pause, first);
+
+        assertThat(current().path("operationStatus").asString()).isEqualTo("ACTIVE");
+        assertThat(redis.getExpire(KEY)).isBetween(1L, 30L);
+    }
+
+    @Test
+    @DisplayName("F-TNT-13 E2·E3 재조회 중 채운 키가 다시 유실되면 이전 초기화를 버리고 해당 지자체만 재시도한다")
+    void lostAgainWhileReloading() {
+        var paused = status("PAUSED", 7, 7);
+        var active = status("ACTIVE", 8, 9);
+        doReturn(paused)
+                .doAnswer(call -> {
+                    refresh.execute("001");
+                    assertThat(current().path("operationStatus").asString()).isEqualTo("ACTIVE");
+                    redis.delete(KEY);
+                    return paused;
+                })
+                .doReturn(active)
+                .when(queries)
+                .status("001", null);
+
+        refresh.execute("001");
+
+        assertThat(current().path("operationStatus").asString()).isEqualTo("ACTIVE");
+        assertThat(current().path("latestChangeNo").asLong()).isEqualTo(9);
+        verify(queries, never()).tenantIds();
+    }
+
+    private TenantStatus status(String status, long applied, long latest) {
+        var state = new TenantStatus.Applied(status, applied, Instant.EPOCH, Instant.EPOCH);
+        return new TenantStatus("001", state, latest, null, null, new TenantStatus.End(null, null, null));
     }
 
     private Snapshot snapshot(String status, long applied, long latest) {

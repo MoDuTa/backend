@@ -62,11 +62,15 @@ public class RefreshTenantStatus {
     }
 
     private void update(String id) {
+        cache.update(snapshot(id)).ifPresent(attempt -> cache.initialize(snapshot(id), attempt));
+    }
+
+    private TenantStatusCache.Snapshot snapshot(String id) {
         var view = queries.status(id, null);
         var applied = view.applied();
         var end = view.end();
         var flags = GetTenantStatus.appliedFlags(applied.status(), applied.first() != null && end.cleaned() == null);
-        cache.update(new TenantStatusCache.Snapshot(
+        return new TenantStatusCache.Snapshot(
                 id,
                 applied.status(),
                 new TreeMap<>(flags),
@@ -74,7 +78,7 @@ public class RefreshTenantStatus {
                 view.latest(),
                 koreanTime(applied.first()),
                 koreanTime(end.endedAt()),
-                koreanTime(end.cleaned())));
+                koreanTime(end.cleaned()));
     }
 
     private static @Nullable OffsetDateTime koreanTime(@Nullable Instant instant) {
