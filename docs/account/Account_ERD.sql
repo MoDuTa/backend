@@ -1357,6 +1357,28 @@ LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $$
           q.created_at DESC,q.request_id DESC LIMIT 1
 $$;
 
+-- F-ACC-30 이관 회원 첫 로그인. 잠금 후 만료 건을 닫고, 이번 불일치를 보류하기 전에 호출한다.
+-- 회원 입력을 대조할 버전만 고른다. 기관 대조값과 실제 키는 반환하지 않는다.
+CREATE FUNCTION first_login_key_versions(p_account_id varchar, p_latest_name bigint, p_latest_birth_date bigint)
+RETURNS TABLE(identity_key_version bigint, birth_date_key_version bigint)
+LANGUAGE plpgsql STABLE SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  RETURN QUERY
+    SELECT coalesce(max(m.identity_key_version),p_latest_name),
+           coalesce(max(m.birth_date_key_version),p_latest_birth_date)
+    FROM migration_request r
+    LEFT JOIN LATERAL registration_match(r) m ON true
+    LEFT JOIN tenant_followup f ON f.tenant_id=r.tenant_id
+    WHERE r.account_id=p_account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
+      AND f.ended_at IS NULL
+    HAVING count(*)>0 AND bool_and(m.result IS NOT DISTINCT FROM 'CLEAR')
+       AND p_latest_name BETWEEN 1 AND 9007199254740991 AND p_latest_birth_date BETWEEN 1 AND 9007199254740991
+       AND count(DISTINCT m.identity_key_version)<=1 AND count(DISTINCT m.birth_date_key_version)<=1;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'unverifiable first login key versions' USING ERRCODE='23514';
+  END IF;
+END $$;
+
 -- 누락 허용은 기관 자료에만 적용한다. 키 버전이 다르면 불일치로 확정하지 않는다.
 CREATE FUNCTION migration_identity_result(p citizen_profile,m migration_match) RETURNS text
 LANGUAGE sql IMMUTABLE AS $$
