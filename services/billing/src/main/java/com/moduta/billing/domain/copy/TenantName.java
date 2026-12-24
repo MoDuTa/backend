@@ -9,8 +9,6 @@ import org.jspecify.annotations.Nullable;
  */
 public record TenantName(String tenantId, String name, long infoChangeNo) {
 
-    private static final int MAX_NAME_LENGTH = 100;
-
     /**
      * tenant가 준 값으로 만든다.
      *
@@ -21,7 +19,6 @@ public record TenantName(String tenantId, String name, long infoChangeNo) {
                 || !tenantId.matches("\\d{3}")
                 || name == null
                 || name.isBlank()
-                || name.length() > MAX_NAME_LENGTH
                 || infoChangeNo == null
                 || infoChangeNo < 1) {
             throw new IllegalArgumentException("지자체의 이름이 계약과 다릅니다: " + tenantId);

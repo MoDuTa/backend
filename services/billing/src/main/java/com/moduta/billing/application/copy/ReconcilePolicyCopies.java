@@ -6,13 +6,14 @@ import com.moduta.common.persistence.DatabaseTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * F-BIL-14 이용권 상품 사본 갱신(3단계, E2). 맞춘 지 하루가 지났거나 다시 물을 때가 된 지자체가 있으면 전체를 policy와 비교해 놓친 변경을 채운다.
+ * F-BIL-14 이용권 상품 사본 갱신(3단계, E2). 대조한 지 하루가 지났거나 다시 물을 때가 된 지자체가 있으면 전체를 policy와 비교해 놓친 변경을 채운다.
  *
  * <p>지자체마다 따로 저장하므로 도중에 멈추거나 두 pod가 함께 돌아도 결과가 같다.
  */
@@ -42,9 +43,10 @@ public class ReconcilePolicyCopies {
             return;
         }
         Map<String, Long> copied = syncs.findLastChangeSeqsWithCurrentVersion(startedAt);
+        Set<String> waiting = syncs.findWaitingTenantIds(startedAt);
         boolean isAllSaved = true;
         for (Map.Entry<String, Long> source : lastChangeNos.entrySet()) {
-            if (copied.getOrDefault(source.getKey(), 0L) < source.getValue()) {
+            if (!waiting.contains(source.getKey()) && copied.getOrDefault(source.getKey(), 0L) < source.getValue()) {
                 isAllSaved &= restore(source.getKey());
             }
         }

@@ -190,6 +190,10 @@ class CopyEventHandlerTest {
                 "'\"operationStatus\":\"ACTIVE\"'|'\"operationStatus\":\"OPEN\"'",
                 "'\"isPurchaseAllowed\":true'|'\"isPurchaseAllowed\":null'",
                 "'\"changeNo\":5'|'\"changeNo\":2'",
+                "'\"changeNo\":5'|'\"changeNo\":6'",
+                "'\"reservation\":{'|'\"reservation\":null,\"ignored\":{'",
+                "'\"changeType\":\"REPLACE\"'|'\"changeType\":\"CANCEL\"'",
+                "'\"changeType\":\"REPLACE\"'|'\"changeType\":\"APPLY\"'",
                 "'\"targetStatus\":\"PAUSED\"'|'\"targetStatus\":\"ACTIVE\"'",
                 "'\"tenantId\":\"001\"'|'\"tenantId\":\"002\"'"
             })

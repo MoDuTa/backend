@@ -86,6 +86,13 @@ class MarkPassUsageConcurrencyTest {
                             """).update() == 1;
                 }));
 
+        assertThat(outcomes.getLast().error()).isNull();
+        if (outcomes.getFirst().error() != null) {
+            assertThat(outcomes.getFirst().error())
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(BillingErrorCode.BIL_PASS_REFUNDING));
+        }
         boolean isMarked = Boolean.TRUE.equals(outcomes.getFirst().value());
         boolean isRefunding = Boolean.TRUE.equals(outcomes.getLast().value());
         assertThat(isMarked).isNotEqualTo(isRefunding);

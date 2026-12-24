@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.moduta.billing.application.port.PolicyPort;
 import com.moduta.billing.application.port.TenantPort;
+import com.moduta.billing.domain.copy.ListedTenant;
 import com.moduta.billing.domain.copy.PassProduct;
 import com.moduta.billing.domain.copy.PolicySnapshot;
 import com.moduta.billing.domain.copy.PolicyVersion;
@@ -122,11 +123,27 @@ class CopySourceClientTest {
                                                     {"tenantId":"015","tenantName":"가람특례시","infoChangeNo":2}],
                          "checkedAt":"2026-12-19T03:00:00+09:00"}}""";
         SOURCE.stubFor(get(urlPathEqualTo(TENANTS)).willReturn(okJson(body.formatted(2))));
-        assertThat(tenants.listNames())
-                .containsExactly(TenantName.of("001", "가람시", 1L), TenantName.of("015", "가람특례시", 2L));
+        assertThat(tenants.listTenants())
+                .containsExactly(
+                        new ListedTenant("001", TenantName.of("001", "가람시", 1L)),
+                        new ListedTenant("015", TenantName.of("015", "가람특례시", 2L)));
 
         SOURCE.stubFor(get(urlPathEqualTo(TENANTS)).willReturn(okJson(body.formatted(3))));
-        assertThatIllegalArgumentException().isThrownBy(tenants::listNames);
+        assertThatIllegalArgumentException().isThrownBy(tenants::listTenants);
+    }
+
+    @Test
+    @DisplayName("API-TNT-30 이름은 길이를 제한하지 않고, 한 지자체의 이름이 계약과 달라도 나머지를 받는다")
+    void listsTenantsWithBrokenName() {
+        String longName = "가".repeat(101);
+        SOURCE.stubFor(get(urlPathEqualTo(TENANTS)).willReturn(okJson("""
+                {"data":{"totalCount":2,"tenants":[{"tenantId":"001","tenantName":" ","infoChangeNo":1},
+                                                   {"tenantId":"015","tenantName":"%s","infoChangeNo":2}],
+                         "checkedAt":"2026-12-19T03:00:00+09:00"}}""".formatted(longName))));
+
+        assertThat(tenants.listTenants())
+                .containsExactly(
+                        new ListedTenant("001", null), new ListedTenant("015", TenantName.of("015", longName, 2L)));
     }
 
     @Test

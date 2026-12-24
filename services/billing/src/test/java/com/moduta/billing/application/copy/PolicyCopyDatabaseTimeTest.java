@@ -3,7 +3,7 @@ package com.moduta.billing.application.copy;
 import static com.moduta.billing.BillingTestConfig.START;
 import static com.moduta.billing.application.copy.PolicyVersions.version;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.moduta.billing.BillingTest;
@@ -57,6 +57,7 @@ class PolicyCopyDatabaseTimeTest {
         assertThat(applyPolicyChange.execute(PolicyChange.deliver("001", version("V2", 2, START, 1000))))
                 .isEqualTo(Outcome.DONE);
         reconcilePolicyCopies.execute();
-        verify(policyPort, never()).listLastChangeNos();
+        reconcilePolicyCopies.execute();
+        verify(policyPort, times(1)).listLastChangeNos();
     }
 }

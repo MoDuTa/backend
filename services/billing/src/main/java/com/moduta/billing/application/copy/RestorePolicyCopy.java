@@ -58,7 +58,7 @@ public class RestorePolicyCopy {
         }
         snapshot.versions().forEach(version -> policies.save(tenantId, version));
         policies.deleteUnlisted(tenantId, snapshot.versions());
-        syncs.saveRestored(tenantId, snapshot.lastChangeNo(), now());
+        syncs.saveRestored(tenantId, snapshot.lastChangeNo());
     }
 
     private void retryLater(String tenantId) {

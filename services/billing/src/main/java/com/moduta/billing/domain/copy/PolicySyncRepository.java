@@ -2,6 +2,7 @@ package com.moduta.billing.domain.copy;
 
 import java.time.OffsetDateTime;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -30,23 +31,18 @@ public class PolicySyncRepository {
                 .single();
     }
 
-    /** 이어진 변경 하나를 반영했다고 남긴다. 원본을 다시 물을 때({@code retry_at})는 그대로 둔다. */
-    public void saveApplied(String tenantId, long changeSeq, OffsetDateTime now) {
-        jdbc.sql("UPDATE policy_sync SET last_change_seq = :changeSeq, synced_at = :now WHERE tenant_id = :tenantId")
+    /** 이어진 변경 하나를 반영했다고 남긴다. 다음에 대조할 때({@code synced_at}, {@code retry_at})는 그대로 둔다. */
+    public void saveApplied(String tenantId, long changeSeq) {
+        jdbc.sql("UPDATE policy_sync SET last_change_seq = :changeSeq WHERE tenant_id = :tenantId")
                 .param("changeSeq", changeSeq)
-                .param("now", now)
                 .param("tenantId", tenantId)
                 .update();
     }
 
-    /** 원본의 전체로 바꿨다고 남긴다. */
-    public void saveRestored(String tenantId, long changeSeq, OffsetDateTime now) {
-        jdbc.sql("""
-                UPDATE policy_sync SET last_change_seq = :changeSeq, synced_at = :now, retry_at = NULL
-                WHERE tenant_id = :tenantId
-                """)
+    /** 원본의 전체로 바꿨다고 남긴다. 한 지자체만 맞춘 것이므로 모든 지자체를 대조한 시각({@code synced_at})은 그대로 둔다. */
+    public void saveRestored(String tenantId, long changeSeq) {
+        jdbc.sql("UPDATE policy_sync SET last_change_seq = :changeSeq, retry_at = NULL WHERE tenant_id = :tenantId")
                 .param("changeSeq", changeSeq)
-                .param("now", now)
                 .param("tenantId", tenantId)
                 .update();
     }
@@ -58,7 +54,7 @@ public class PolicySyncRepository {
                 .update();
     }
 
-    /** 사본이 하나도 없거나, 다시 물을 때가 됐거나, 맞춘 지 하루가 지난 지자체가 있는지 */
+    /** 사본이 하나도 없거나, 다시 물을 때가 됐거나, 대조한 지 하루가 지난 지자체가 있는지 */
     public boolean isReconcileDue(OffsetDateTime now) {
         return jdbc.sql("""
                 SELECT NOT EXISTS (SELECT 1 FROM policy_sync)
@@ -81,6 +77,14 @@ public class PolicySyncRepository {
                 UPDATE policy_sync SET synced_at = :now, retry_at = NULL
                 WHERE retry_at IS NULL OR retry_at <= :startedAt
                 """).param("now", now).param("startedAt", startedAt).update();
+    }
+
+    /** 원본이 답하지 않아 아직 다시 묻지 않을 지자체 */
+    public Set<String> findWaitingTenantIds(OffsetDateTime now) {
+        return jdbc.sql("SELECT tenant_id FROM policy_sync WHERE retry_at > :now")
+                .param("now", now)
+                .query(String.class)
+                .set();
     }
 
     /** 현재 버전이 있는 지자체마다 마지막으로 반영한 변경 순서. 현재 버전이 없으면 원본에서 다시 받아야 하므로 뺀다. */

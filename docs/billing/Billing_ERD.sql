@@ -653,7 +653,7 @@ COMMENT ON COLUMN billing_operator.updated_at IS '최종 변경 시각';
 -- 3.19  지자체 상태와 이름의 사본
 CREATE TABLE tenant_snapshot (
     tenant_id                           varchar(3) NOT NULL,
-    tenant_name                         varchar(100),
+    tenant_name                         text,
     info_change_no                      bigint,
     current_status                      varchar(16),
     is_purchase_allowed                 boolean,
@@ -785,7 +785,7 @@ CREATE TABLE policy_sync (
 COMMENT ON TABLE policy_sync IS '지자체별로 마지막에 반영한 정책 변경 순서';
 COMMENT ON COLUMN policy_sync.tenant_id IS '지자체 번호 [F-BIL-01·02·14]';
 COMMENT ON COLUMN policy_sync.last_change_seq IS '마지막으로 반영한 변경 순서. 등록과 예약 취소 모두 이 값보다 클 때만 반영 [F-BIL-14]';
-COMMENT ON COLUMN policy_sync.synced_at IS '이벤트나 대조로 마지막에 맞춘 시각 [F-BIL-14]';
+COMMENT ON COLUMN policy_sync.synced_at IS '전체 대조를 마지막으로 마친 시각. 이벤트 반영과 한 지자체의 복구로는 바꾸지 않음 [F-BIL-14]';
 COMMENT ON COLUMN policy_sync.retry_at IS 'policy가 응답하지 않아 복구를 다시 시도할 시각 [F-BIL-14]';
 COMMENT ON COLUMN policy_sync.created_at IS '생성 시각';
 COMMENT ON COLUMN policy_sync.updated_at IS '최종 변경 시각';

@@ -1,10 +1,12 @@
 package com.moduta.billing.application.copy;
 
 import com.moduta.billing.application.port.TenantPort;
+import com.moduta.billing.domain.copy.ListedTenant;
 import com.moduta.billing.domain.copy.TenantName;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
 /**
@@ -22,20 +24,30 @@ public class ReconcileTenantCopies {
     private final ApplyTenantStatus applyTenantStatus;
 
     public void execute() {
-        List<TenantName> names;
+        List<ListedTenant> tenants;
         try {
-            names = tenantPort.listNames();
+            tenants = tenantPort.listTenants();
         } catch (RuntimeException e) {
             log.warn("지자체 목록을 받지 못해 지금 사본을 두고 다음 대조에서 다시 합니다", e);
             return;
         }
-        for (TenantName name : names) {
-            try {
-                applyTenantName.execute(name);
-                tenantPort.findStatus(name.tenantId()).ifPresent(applyTenantStatus::execute);
-            } catch (RuntimeException e) {
-                log.warn("지자체 상태를 맞추지 못해 지금 사본을 두고 다음 대조에서 다시 합니다: {}", name.tenantId(), e);
+        for (ListedTenant tenant : tenants) {
+            @Nullable TenantName name = tenant.name();
+            if (name != null) {
+                keepOnFailure(tenant.tenantId(), () -> applyTenantName.execute(name));
             }
+            keepOnFailure(
+                    tenant.tenantId(),
+                    () -> tenantPort.findStatus(tenant.tenantId()).ifPresent(applyTenantStatus::execute));
+        }
+    }
+
+    /** 이름과 상태, 지자체마다 따로 맞춰 하나가 실패해도 나머지를 계속한다. */
+    private static void keepOnFailure(String tenantId, Runnable reconcile) {
+        try {
+            reconcile.run();
+        } catch (RuntimeException e) {
+            log.warn("지자체 사본을 맞추지 못해 지금 사본을 두고 다음 대조에서 다시 합니다: {}", tenantId, e);
         }
     }
 }

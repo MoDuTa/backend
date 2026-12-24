@@ -13,8 +13,10 @@ import com.moduta.billing.domain.copy.PolicyChange;
 import com.moduta.billing.domain.copy.PolicyVersion;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
+import com.moduta.common.persistence.testing.ConcurrentCalls.Outcome;
 import java.io.IOException;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
@@ -120,10 +122,12 @@ class RestorePolicyCopyTest {
         applyPolicyChange.execute(PolicyChange.deliver("001", V1));
         when(policyPort.findSnapshot("001")).thenReturn(Optional.of(snapshot(1, V1)));
 
-        ConcurrentCalls.together(
+        List<Outcome<Object>> outcomes = ConcurrentCalls.together(
                 () -> restorePolicyCopy.execute("001"),
                 () -> applyPolicyChange.execute(PolicyChange.deliver("001", V2)));
 
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(outcomes).extracting(Outcome::value).containsExactly(true, ApplyPolicyChange.Outcome.DONE);
         assertThat(fixture.texts(PRICES)).containsExactly("V1 1000", "V2 2000");
         assertThat(fixture.row("SELECT * FROM policy_sync")).containsEntry("last_change_seq", 2L);
     }

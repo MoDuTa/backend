@@ -5,6 +5,7 @@ import static com.moduta.billing.application.copy.PolicyVersions.snapshot;
 import static com.moduta.billing.application.copy.PolicyVersions.version;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -42,6 +43,9 @@ class ReconcilePolicyCopiesTest {
     ApplyPolicyChange applyPolicyChange;
 
     @Autowired
+    RestorePolicyCopy restorePolicyCopy;
+
+    @Autowired
     PolicyPort policyPort;
 
     @Autowired
@@ -63,10 +67,13 @@ class ReconcilePolicyCopiesTest {
     }
 
     @Test
-    @DisplayName("F-BIL-14 3단계 맞춘 지 하루가 지나면 목록을 받아 뒤처진 지자체만 채우고, 그 전에는 묻지 않는다")
+    @DisplayName("F-BIL-14 3단계 대조한 지 하루가 지나면 목록을 받아 뒤처진 지자체만 채우고, 그 전에는 묻지 않는다")
     void restoresBehindOnceADay() {
         applyPolicyChange.execute(PolicyChange.deliver("001", V1));
         applyPolicyChange.execute(PolicyChange.deliver("002", V1));
+        when(policyPort.listLastChangeNos()).thenReturn(Map.of("001", 1L, "002", 1L));
+        reconcilePolicyCopies.execute();
+        clearInvocations(policyPort);
         when(policyPort.listLastChangeNos()).thenReturn(Map.of("001", 1L, "002", 2L));
         when(policyPort.findSnapshot("002")).thenReturn(Optional.of(snapshot(2, V2)));
 
@@ -81,6 +88,45 @@ class ReconcilePolicyCopiesTest {
         assertThat(fixture.texts(VERSIONS)).containsExactly("001 V1", "002 V2");
         verify(policyPort, times(1)).listLastChangeNos();
         verify(policyPort, never()).findSnapshot("001");
+    }
+
+    @Test
+    @DisplayName("F-BIL-14 3단계 D-BIL-26 한 지자체의 변경이 계속 와도 하루 한 번 전체를 대조해 다른 지자체의 놓친 변경을 채운다")
+    void reconcilesOnceADayDespiteEvents() {
+        applyPolicyChange.execute(PolicyChange.deliver("001", V1));
+        when(policyPort.listLastChangeNos()).thenReturn(Map.of("001", 1L)).thenReturn(Map.of("001", 2L, "002", 1L));
+        when(policyPort.findSnapshot("002")).thenReturn(Optional.of(snapshot(1, V1)));
+        reconcilePolicyCopies.execute();
+
+        moveTo(Duration.ofHours(12));
+        applyPolicyChange.execute(PolicyChange.deliver("001", V2));
+        when(policyPort.findSnapshot("001")).thenReturn(Optional.of(snapshot(2, V2)));
+        restorePolicyCopy.execute("001");
+        moveTo(Duration.ofDays(1));
+        reconcilePolicyCopies.execute();
+
+        assertThat(fixture.texts(VERSIONS)).containsExactly("001 V2", "002 V1");
+        verify(policyPort, times(2)).listLastChangeNos();
+    }
+
+    @Test
+    @DisplayName("F-BIL-14 E2 다시 물을 때가 되지 않은 지자체는 다른 지자체 때문에 대조가 시작돼도 묻지 않는다")
+    void keepsWaitingDuringReconcile() {
+        when(policyPort.listLastChangeNos()).thenReturn(Map.of("001", 1L)).thenReturn(Map.of("001", 1L, "002", 1L));
+        when(policyPort.findSnapshot("001"))
+                .thenThrow(RemoteCallException.noResponse("policy", new IOException()))
+                .thenReturn(Optional.of(snapshot(1, V1)));
+        reconcilePolicyCopies.execute();
+        applyPolicyChange.execute(PolicyChange.deliver("002", V1));
+
+        moveTo(Duration.ofMinutes(10));
+        reconcilePolicyCopies.execute();
+        verify(policyPort, times(2)).listLastChangeNos();
+        verify(policyPort, times(1)).findSnapshot("001");
+
+        moveTo(Duration.ofHours(1));
+        reconcilePolicyCopies.execute();
+        assertThat(fixture.texts(VERSIONS)).containsExactly("001 V1", "002 V1");
     }
 
     @Test

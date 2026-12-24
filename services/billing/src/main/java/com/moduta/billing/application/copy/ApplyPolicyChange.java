@@ -40,7 +40,7 @@ public class ApplyPolicyChange {
         }
         if (change.changeNo() == lastChangeSeq + 1) {
             apply(change);
-            syncs.saveApplied(change.tenantId(), change.changeNo(), now);
+            syncs.saveApplied(change.tenantId(), change.changeNo());
         }
         return policies.hasCurrentVersion(change.tenantId(), now) ? Outcome.DONE : Outcome.NO_CURRENT_VERSION;
     }

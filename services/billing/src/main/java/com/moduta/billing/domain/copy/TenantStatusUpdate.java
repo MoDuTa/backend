@@ -24,7 +24,12 @@ public record TenantStatusUpdate(String tenantId, TenantStatusChange<Boolean> ch
         if (changeType == null) {
             throw new IllegalArgumentException("지자체 상태의 변경 종류가 없습니다: " + changeNo);
         }
-        return of(tenantId, TenantStatusChange.Type.valueOf(changeType), changeNo, applied, reservation);
+        TenantStatusUpdate update =
+                of(tenantId, TenantStatusChange.Type.valueOf(changeType), changeNo, applied, reservation);
+        if (!hasFieldsOfType(update.change())) {
+            throw new IllegalArgumentException("지자체 상태의 변경 종류와 값이 맞지 않습니다: " + changeType + " " + changeNo);
+        }
+        return update;
     }
 
     /**
@@ -73,6 +78,16 @@ public record TenantStatusUpdate(String tenantId, TenantStatusChange<Boolean> ch
             throw new IllegalArgumentException("예정 상태는 운영 중지나 운영 종료여야 합니다: " + targetStatus);
         }
         return new TenantReservation<>(reservationNo, target, effectiveAt.toInstant(), isPurchaseAllowed);
+    }
+
+    /** 예정을 바꾼 변경에 새 예정이 빠졌는데 반영하면 있던 예정이 지워지고, 같은 번호로는 되살릴 수 없다. */
+    private static boolean hasFieldsOfType(TenantStatusChange<Boolean> change) {
+        @Nullable TenantReservation<Boolean> reservation = change.reservation();
+        return switch (change.type()) {
+            case SCHEDULE, REPLACE -> reservation != null && reservation.reservationNo() == change.changeNo();
+            case CANCEL -> reservation == null;
+            case APPLY -> change.applied().appliedNo() == change.changeNo();
+        };
     }
 
     private static TenantStatusUpdate of(
