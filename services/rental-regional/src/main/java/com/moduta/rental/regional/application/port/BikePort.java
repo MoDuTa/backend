@@ -10,6 +10,6 @@ public interface BikePort {
     /** 자전거의 번호와 버전 한 쪽. {@code cursor}가 null이면 첫 쪽이다. */
     VersionPage listVersions(@Nullable String cursor);
 
-    /** 자전거의 지금 값. 원본에 없는 자전거는 빠진다. */
-    List<BikeSnapshot> getSnapshots(List<String> bikeNos);
+    /** 자전거의 지금 값 */
+    SnapshotBatch<BikeSnapshot> getSnapshots(List<String> bikeNos);
 }

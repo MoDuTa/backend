@@ -47,10 +47,12 @@ public class SyncBlockedCopy {
         }
         try {
             switch (command.kind()) {
-                case BIKE -> bikePort.getSnapshots(List.of(command.id())).forEach(applyBikeChange::execute);
+                case BIKE ->
+                    bikePort.getSnapshots(List.of(command.id())).snapshots().forEach(applyBikeChange::execute);
                 case STATION ->
                     stationPort
                             .getSnapshots(List.of(command.id()))
+                            .snapshots()
                             .forEach(station -> applyStationChange.execute(station, true));
                 case BEACON ->
                     stationPort

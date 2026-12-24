@@ -16,6 +16,7 @@ import com.moduta.rental.regional.application.copy.CopyTest;
 import com.moduta.rental.regional.application.copy.CopyTestConfig;
 import com.moduta.rental.regional.application.copy.CopyTestConfig.CopyFixture;
 import com.moduta.rental.regional.application.port.PolicyPort;
+import com.moduta.rental.regional.application.port.StationPort;
 import com.moduta.rental.regional.domain.copy.PolicySnapshot;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -67,6 +68,9 @@ class CopyEventHandlerTest {
     PolicyPort policyPort;
 
     @Autowired
+    StationPort stationPort;
+
+    @Autowired
     CopyFixture fixture;
 
     @Test
@@ -90,6 +94,34 @@ class CopyEventHandlerTest {
 
         assertThat(fixture.row("SELECT * FROM station_copy")).containsEntry("station_version", 7L);
         assertThat(fixture.texts("SELECT beacon_id FROM station_beacon_copy")).containsExactly("001-B017");
+    }
+
+    @Test
+    @DisplayName("D-RNT-180 비콘을 옮긴 뒤 옛 대여소의 앞선 이벤트가 늦게 와도 원본에 물어 새 대여소에 남긴다")
+    void keepsMovedBeacon() {
+        when(stationPort.findByBeacon("001-B1"))
+                .thenReturn(List.of(CopyTestConfig.station("001-S2", 3, "OPERATING", "001-B1")));
+        stationHandler.handle(stationChanged("001-S1", 4, "001-B1"));
+        verify(stationPort, never()).findByBeacon("001-B1");
+
+        stationHandler.handle(stationChanged("001-S2", 3, "001-B1"));
+        stationHandler.handle(stationChanged("001-S1", 5, "001-B1"));
+        stationHandler.handle(stationChanged("001-S1", 6));
+
+        assertThat(fixture.row("SELECT * FROM station_beacon_copy")).containsEntry("station_id", "001-S2");
+        verify(stationPort, times(2)).findByBeacon("001-B1");
+    }
+
+    @Test
+    @DisplayName("D-RNT-180 옮긴 비콘을 물었을 때 원본이 응답하지 않아도 이벤트는 반영한 것으로 끝낸다")
+    void keepsEventWithoutSource() {
+        when(stationPort.findByBeacon("001-B1")).thenThrow(new IllegalStateException("응답 없음"));
+        stationHandler.handle(stationChanged("001-S1", 1, "001-B1"));
+
+        stationHandler.handle(stationChanged("001-S2", 1, "001-B1"));
+
+        verify(stationPort, times(1)).findByBeacon("001-B1");
+        assertThat(fixture.row("SELECT * FROM station_beacon_copy")).containsEntry("station_id", "001-S2");
     }
 
     @Test
@@ -250,6 +282,17 @@ class CopyEventHandlerTest {
                         "EV-POL-01", "001", policyJson("P1", 1).replace(from, to))));
 
         assertThat(fixture.count("policy_copy")).isZero();
+    }
+
+    private static EventEnvelope stationChanged(String stationId, long version, String... beaconIds) {
+        String beacons = beaconIds.length == 0 ? "[]" : "[\"" + String.join("\",\"", beaconIds) + "\"]";
+        return EventEnvelopes.of(
+                "EV-STN-01",
+                "001",
+                STATION_CHANGED
+                        .replace("001-0193d4e7-1da0-7fa4-a501-f4c7b1632001", stationId)
+                        .replace("\"stationVersion\":7", "\"stationVersion\":" + version)
+                        .replace("[\"001-B017\"]", beacons));
     }
 
     private static EventEnvelope policyChanged(String versionId, long changeNo) {

@@ -23,6 +23,7 @@ import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.rental.regional.application.copy.CopyTestConfig.CopyFixture;
 import com.moduta.rental.regional.application.port.BikePort;
 import com.moduta.rental.regional.application.port.PolicyPort;
+import com.moduta.rental.regional.application.port.SnapshotBatch;
 import com.moduta.rental.regional.application.port.StationPort;
 import com.moduta.rental.regional.application.port.TenantPort;
 import com.moduta.rental.regional.application.port.VersionPage;
@@ -75,8 +76,8 @@ class ReconcileCopiesTest {
     /** 원본과 사본이 모두 비어 있고 지자체는 활성이다. */
     @BeforeEach
     void emptySources() {
-        when(bikePort.listVersions(null)).thenReturn(new VersionPage(Map.of(), null));
-        when(stationPort.listVersions(null)).thenReturn(new VersionPage(Map.of(), null));
+        when(bikePort.listVersions(null)).thenReturn(new VersionPage(Map.of(), null, 0));
+        when(stationPort.listVersions(null)).thenReturn(new VersionPage(Map.of(), null, 0));
         when(policyPort.getLastChangeNo()).thenReturn(0L);
         when(tenantPort.getStatus(null)).thenReturn(tenant(3, "ACTIVE"));
     }
@@ -86,13 +87,15 @@ class ReconcileCopiesTest {
     void fillsMissing() {
         applyBikeChange.execute(bike(BIKE, 2, "ACTIVE"));
         applyBikeChange.execute(bike("001-000002", 5, "ACTIVE"));
-        when(bikePort.listVersions(null)).thenReturn(new VersionPage(Map.of(BIKE, 3L, "001-000002", 5L), "001-000002"));
-        when(bikePort.listVersions("001-000002")).thenReturn(new VersionPage(Map.of("001-000003", 1L), null));
+        when(bikePort.listVersions(null))
+                .thenReturn(new VersionPage(Map.of(BIKE, 3L, "001-000002", 5L), "001-000002", 0));
+        when(bikePort.listVersions("001-000002")).thenReturn(new VersionPage(Map.of("001-000003", 1L), null, 0));
         when(bikePort.getSnapshots(List.of(BIKE, "001-000003")))
-                .thenReturn(List.of(bike(BIKE, 3, "INSPECTION"), bike("001-000003", 1, "ACTIVE")));
-        when(stationPort.listVersions(null)).thenReturn(new VersionPage(Map.of(STATION, 7L), null));
+                .thenReturn(
+                        new SnapshotBatch<>(List.of(bike(BIKE, 3, "INSPECTION"), bike("001-000003", 1, "ACTIVE")), 0));
+        when(stationPort.listVersions(null)).thenReturn(new VersionPage(Map.of(STATION, 7L), null, 0));
         when(stationPort.getSnapshots(List.of(STATION)))
-                .thenReturn(List.of(station(STATION, 7, "OPERATING", "001-B1")));
+                .thenReturn(new SnapshotBatch<>(List.of(station(STATION, 7, "OPERATING", "001-B1")), 0));
 
         reconcileCopies.execute();
 
@@ -109,11 +112,35 @@ class ReconcileCopiesTest {
     }
 
     @Test
+    @DisplayName("F-RNT-26 E3 값이 계약과 다른 것만 빼고 뒤의 묶음까지 반영하며, 끝내지 않고 1시간 뒤에 다시 한다")
+    void skipsOnlyRejected() {
+        addBikes(1_000);
+        doReturn(new VersionPage(versions(1_000, 201), null, 0)).when(bikePort).listVersions(null);
+        when(bikePort.getSnapshots(anyList()))
+                .thenAnswer(call -> {
+                    List<String> bikeNos = call.getArgument(0);
+                    return new SnapshotBatch<>(
+                            snapshotsOf(bikeNos.subList(1, bikeNos.size()), 2).snapshots(), 1);
+                })
+                .thenAnswer(call -> snapshotsOf(call.getArgument(0), 2));
+
+        reconcileCopies.execute();
+        assertThat(fixture.texts("SELECT bike_no FROM bike_copy WHERE bike_version = 1 AND bike_no <= '001-000201'"))
+                .containsExactly("001-000001");
+        assertThat(log("BIKE")).containsEntry("finished_at", null);
+
+        clock.advance(Duration.ofHours(1));
+        reconcileCopies.execute();
+        assertThat(fixture.count("bike_copy WHERE bike_version = 2")).isEqualTo(201);
+        assertThat(log("BIKE")).containsEntry("changed_count", 1);
+    }
+
+    @Test
     @DisplayName("API-BIK-17 상세는 200건씩 나눠 묻는다")
     void splitsSnapshots() {
         Map<String, Long> versions = new LinkedHashMap<>();
         IntStream.rangeClosed(1, 201).forEach(no -> versions.put("001-%06d".formatted(no), 1L));
-        when(bikePort.listVersions(null)).thenReturn(new VersionPage(versions, null));
+        when(bikePort.listVersions(null)).thenReturn(new VersionPage(versions, null, 0));
         when(bikePort.getSnapshots(anyList())).thenAnswer(call -> snapshotsOf(call.getArgument(0), 1));
 
         reconcileCopies.execute();
@@ -159,7 +186,7 @@ class ReconcileCopiesTest {
         reconcileCopies.execute();
         verify(bikePort, times(1)).listVersions(null);
 
-        doReturn(new VersionPage(Map.of(BIKE, 2L), null)).when(bikePort).listVersions(null);
+        doReturn(new VersionPage(Map.of(BIKE, 2L), null, 0)).when(bikePort).listVersions(null);
         clock.advance(Duration.ofMinutes(1));
         reconcileCopies.execute();
         verify(bikePort, times(2)).listVersions(null);
@@ -198,13 +225,15 @@ class ReconcileCopiesTest {
     }
 
     @Test
-    @DisplayName("F-RNT-26 3단계 원본과 다른 건수가 대상의 1%를 넘을 때만 운영 경보를 요청한다")
+    @DisplayName("F-RNT-26 3단계 원본과 다른 건수가 5건 이상이면서 대상의 1%를 넘을 때만 운영 경보를 요청한다")
     void alertsWhenLarge() {
-        reconcileHundredBikes(1);
+        reconcileBikes(100, 4);
+        clock.advance(Duration.ofDays(1));
+        reconcileBikes(500, 5);
         assertThat(events("EV-COM-01")).isEmpty();
 
         clock.advance(Duration.ofDays(1));
-        reconcileHundredBikes(2);
+        reconcileBikes(100, 5);
 
         assertThat(events("EV-COM-01")).hasSize(1);
         OutboxEvents.Saved alert = events("EV-COM-01").getFirst();
@@ -212,11 +241,11 @@ class ReconcileCopiesTest {
         assertThat(alert.payload().get("alertType").asString()).isEqualTo("RNT_COPY_DIFF_LARGE");
         assertThat(alert.payload().get("target").asString()).isEqualTo("ROOT");
         assertThat(alert.payload().get("priority").asString()).isEqualTo("URGENT");
-        assertThat(alert.payload().get("occurredAt").asString()).isEqualTo("2026-12-25T09:00:00+09:00");
-        assertThat(alert.payload().get("validUntil").asString()).isEqualTo("2026-12-26T09:00:00+09:00");
+        assertThat(alert.payload().get("occurredAt").asString()).isEqualTo("2026-12-26T09:00:00+09:00");
+        assertThat(alert.payload().get("validUntil").asString()).isEqualTo("2026-12-27T09:00:00+09:00");
         assertThat(alert.payload().get("businessId").asString()).isEqualTo("001");
         assertThat(alert.payload().get("params").get("target").asString()).isEqualTo("BIKE");
-        assertThat(alert.payload().get("params").get("changedCount").asInt()).isEqualTo(2);
+        assertThat(alert.payload().get("params").get("changedCount").asInt()).isEqualTo(5);
         assertThat(alert.payload().get("params").get("totalCount").asInt()).isEqualTo(100);
     }
 
@@ -225,7 +254,7 @@ class ReconcileCopiesTest {
     void alertsWhenStopped() {
         // 한 번에 고치는 200대는 2만 대의 1%라 넘지 않지만, 원본과 다른 것은 400대(2%)다
         addBikes(20_000);
-        doReturn(new VersionPage(versions(20_000, 400), null)).when(bikePort).listVersions(null);
+        doReturn(new VersionPage(versions(20_000, 400), null, 0)).when(bikePort).listVersions(null);
         when(bikePort.getSnapshots(anyList()))
                 .thenAnswer(call -> snapshotsOf(call.getArgument(0), 2))
                 .thenThrow(new IllegalStateException("응답 없음"))
@@ -250,7 +279,7 @@ class ReconcileCopiesTest {
     @DisplayName("F-RNT-26 3단계 사본을 바꾼 뒤 pod가 죽어도 경보가 남는다")
     void alertsWhenKilled() {
         addBikes(100);
-        doReturn(new VersionPage(versions(100, 2), null)).when(bikePort).listVersions(null);
+        doReturn(new VersionPage(versions(100, 5), null, 0)).when(bikePort).listVersions(null);
         // 예외 처리도 돌지 못하고 끝나는 것을 대신한다
         doAnswer(call -> {
                     applyBikeChange.execute(bike(BIKE, 2, "ACTIVE"));
@@ -266,15 +295,77 @@ class ReconcileCopiesTest {
 
         clock.advance(Duration.ofHours(1));
         reconcileCopies.execute();
-        assertThat(log("BIKE")).containsEntry("changed_count", 1);
+        assertThat(log("BIKE")).containsEntry("changed_count", 4);
         assertThat(events("EV-COM-01")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("F-RNT-26 3단계 처음 채우는 대조는 경보하지 않지만, 대조를 끝낸 뒤에 사본이 비면 경보한다")
+    void skipsFirstFill() {
+        Map<String, Long> versions = new LinkedHashMap<>();
+        IntStream.rangeClosed(1, 5).forEach(no -> versions.put("001-S" + no, 1L));
+        when(stationPort.listVersions(null)).thenReturn(new VersionPage(versions, null, 0));
+        when(stationPort.getSnapshots(anyList()))
+                .thenReturn(new SnapshotBatch<>(
+                        versions.keySet().stream()
+                                .map(stationId -> station(stationId, 1, "OPERATING"))
+                                .toList(),
+                        0));
+        reconcileCopies.execute();
+        assertThat(fixture.count("station_copy")).isEqualTo(5);
+        assertThat(events("EV-COM-01")).isEmpty();
+
+        fixture.jdbc().sql("DELETE FROM station_copy").update();
+        clock.advance(Duration.ofDays(1));
+        reconcileCopies.execute();
+        assertThat(events("EV-COM-01")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("F-RNT-26 E4 처음 실패한 뒤 3시간 동안 끝내지 못하면 운영 경보를 요청하고, 계속돼도 원인 번호가 같다")
+    void alertsWhenKeepsFailing() {
+        when(stationPort.listVersions(null)).thenThrow(new IllegalStateException("응답 없음"));
+        failHourly(3);
+        assertThat(events("EV-COM-01")).isEmpty();
+
+        failHourly(1);
+        assertThat(events("EV-COM-01")).hasSize(1);
+        JsonNode alert = events("EV-COM-01").getFirst().payload();
+        assertThat(alert.get("alertType").asString()).isEqualTo("RNT_COPY_SYNC_FAILED");
+        assertThat(alert.get("causeId").asString()).isEqualTo("RNT_COPY_SYNC_FAILED:001:2026-12-24T09:00:00+09:00");
+        assertThat(alert.get("params").get("target").asString()).isEqualTo("STATION");
+        assertThat(alert.get("params").get("failedSince").asString()).isEqualTo("2026-12-24T09:00:00+09:00");
+
+        // 날이 바뀌어 새 대조가 돼도 같은 실패다
+        failHourly(24);
+        assertThat(events("EV-COM-01"))
+                .extracting(event -> event.payload().get("causeId").asString())
+                .containsOnly("RNT_COPY_SYNC_FAILED:001:2026-12-24T09:00:00+09:00");
+    }
+
+    @Test
+    @DisplayName("F-RNT-26 E4 매시간 새로 하는 정책 대조도 이어서 센다. 한 번 끝내면 처음부터 다시 센다")
+    void restartsCountAfterSuccess() {
+        when(policyPort.getLastChangeNo()).thenThrow(new IllegalStateException("응답 없음"));
+        failHourly(3);
+        doReturn(0L).when(policyPort).getLastChangeNo();
+        failHourly(1);
+
+        when(policyPort.getLastChangeNo()).thenThrow(new IllegalStateException("응답 없음"));
+        failHourly(3);
+        assertThat(events("EV-COM-01")).isEmpty();
+
+        failHourly(1);
+        assertThat(events("EV-COM-01"))
+                .extracting(event -> event.payload().get("causeId").asString())
+                .containsExactly("RNT_COPY_SYNC_FAILED:001:2026-12-24T13:00:00+09:00");
     }
 
     @Test
     @DisplayName("EV-COM-01 같은 대조를 다시 해도 원인 번호가 같아 notification이 한 번만 알린다")
     void keepsCauseId() {
         addBikes(100);
-        doReturn(new VersionPage(versions(100, 2), null)).when(bikePort).listVersions(null);
+        doReturn(new VersionPage(versions(100, 5), null, 0)).when(bikePort).listVersions(null);
         when(bikePort.getSnapshots(anyList())).thenThrow(new IllegalStateException("응답 없음"));
 
         reconcileCopies.execute();
@@ -292,8 +383,9 @@ class ReconcileCopiesTest {
     @RepeatedTest(5)
     @DisplayName("D-RNT-140 두 pod가 함께 돌아도 대조는 한 번이고 결과가 같다")
     void runsOnceTogether() {
-        when(bikePort.listVersions(null)).thenReturn(new VersionPage(Map.of(BIKE, 3L), null));
-        when(bikePort.getSnapshots(any())).thenReturn(List.of(bike(BIKE, 3, "ACTIVE")));
+        addBikes(100);
+        when(bikePort.listVersions(null)).thenReturn(new VersionPage(versions(100, 5), null, 0));
+        when(bikePort.getSnapshots(any())).thenAnswer(call -> snapshotsOf(call.getArgument(0), 2));
 
         var outcomes = ConcurrentCalls.twice(() -> {
             reconcileCopies.execute();
@@ -308,14 +400,25 @@ class ReconcileCopiesTest {
         assertThat(events("EV-COM-01")).hasSize(1);
     }
 
-    private static List<BikeSnapshot> snapshotsOf(List<String> bikeNos, long version) {
-        return bikeNos.stream().map(bikeNo -> bike(bikeNo, version, "ACTIVE")).toList();
+    private static SnapshotBatch<BikeSnapshot> snapshotsOf(List<String> bikeNos, long version) {
+        return new SnapshotBatch<>(
+                bikeNos.stream().map(bikeNo -> bike(bikeNo, version, "ACTIVE")).toList(), 0);
     }
 
-    /** 자전거 100대 가운데 {@code changed}대만 사본보다 새 버전인 날의 대조 */
-    private void reconcileHundredBikes(int changed) {
-        addBikes(100);
-        doReturn(new VersionPage(versions(100, changed), null)).when(bikePort).listVersions(null);
+    /** 한 시간마다 한 번씩 대조한다. */
+    private void failHourly(int times) {
+        IntStream.range(0, times).forEach(time -> {
+            reconcileCopies.execute();
+            clock.advance(Duration.ofHours(1));
+        });
+    }
+
+    /** 자전거 {@code total}대 가운데 {@code changed}대만 사본보다 새 버전인 날의 대조 */
+    private void reconcileBikes(int total, int changed) {
+        addBikes(total);
+        doReturn(new VersionPage(versions(total, changed), null, 0))
+                .when(bikePort)
+                .listVersions(null);
         doAnswer(call -> snapshotsOf(call.getArgument(0), 2)).when(bikePort).getSnapshots(anyList());
         reconcileCopies.execute();
     }

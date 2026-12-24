@@ -21,8 +21,8 @@ public class CopyReconcileLogRepository {
      */
     public Optional<OffsetDateTime> claimIfOpen(ReconcileSlot slot, OffsetDateTime now, Duration retryAfter) {
         return bind("""
-                INSERT INTO copy_reconcile_log (target_type, reconcile_date, slot_no, started_at)
-                VALUES (:targetType, :reconcileDate, :slotNo, :now)
+                INSERT INTO copy_reconcile_log (target_type, reconcile_date, slot_no, started_at, created_at)
+                VALUES (:targetType, :reconcileDate, :slotNo, :now, :now)
                 ON CONFLICT (target_type, reconcile_date, slot_no) DO UPDATE SET started_at = EXCLUDED.started_at
                 WHERE copy_reconcile_log.finished_at IS NULL AND copy_reconcile_log.started_at <= :retryBefore
                 RETURNING created_at
@@ -39,6 +39,31 @@ public class CopyReconcileLogRepository {
                 WHERE target_type = :targetType AND reconcile_date = :reconcileDate AND slot_no = :slotNo
                   AND finished_at IS NULL
                 """, slot, now).param("changedCount", changedCount).update();
+    }
+
+    /** 그 대상의 대조를 한 번이라도 끝냈는지 */
+    public boolean hasFinished(CopyTarget target) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM copy_reconcile_log
+                               WHERE target_type = :targetType AND finished_at IS NOT NULL)
+                """)
+                .param("targetType", target.name())
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** 마지막으로 끝낸 대조 뒤에 끝내지 못한 첫 대조를 처음 맡은 시각. 날이 바뀌어 새 대조를 맡아도 같다. */
+    public Optional<OffsetDateTime> findFailedSince(CopyTarget target) {
+        return jdbc.sql("""
+                SELECT created_at FROM copy_reconcile_log
+                WHERE target_type = :targetType AND finished_at IS NULL
+                  AND created_at > COALESCE((SELECT max(finished_at) FROM copy_reconcile_log
+                                             WHERE target_type = :targetType), '-infinity')
+                ORDER BY created_at LIMIT 1
+                """)
+                .param("targetType", target.name())
+                .query(OffsetDateTime.class)
+                .optional();
     }
 
     private JdbcClient.StatementSpec bind(String sql, ReconcileSlot slot, OffsetDateTime now) {

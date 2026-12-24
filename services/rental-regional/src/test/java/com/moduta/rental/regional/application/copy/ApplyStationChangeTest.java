@@ -26,11 +26,17 @@ class ApplyStationChangeTest {
     @Test
     @DisplayName("F-RNT-26 1·2단계 큰 버전일 때만 대여소의 값과 비콘 목록을 함께 바꾼다")
     void appliesOnlyNewer() {
-        assertThat(applyStationChange.execute(station(STATION, 2, "OPERATING", "001-B1", "001-B2"), false))
+        assertThat(applyStationChange
+                        .execute(station(STATION, 2, "OPERATING", "001-B1", "001-B2"), false)
+                        .isApplied())
                 .isTrue();
-        assertThat(applyStationChange.execute(station(STATION, 2, "CLOSED", "001-B9"), false))
+        assertThat(applyStationChange
+                        .execute(station(STATION, 2, "CLOSED", "001-B9"), false)
+                        .isApplied())
                 .isFalse();
-        assertThat(applyStationChange.execute(station(STATION, 1, "CLOSED"), false))
+        assertThat(applyStationChange
+                        .execute(station(STATION, 1, "CLOSED"), false)
+                        .isApplied())
                 .isFalse();
 
         assertThat(fixture.row("SELECT * FROM station_copy"))
@@ -38,7 +44,9 @@ class ApplyStationChangeTest {
                 .containsEntry("status", "OPERATING");
         assertThat(beaconsOf(STATION)).containsExactly("001-B1", "001-B2");
 
-        assertThat(applyStationChange.execute(station(STATION, 3, "PAUSED", "001-B2", "001-B3"), false))
+        assertThat(applyStationChange
+                        .execute(station(STATION, 3, "PAUSED", "001-B2", "001-B3"), false)
+                        .isApplied())
                 .isTrue();
         assertThat(beaconsOf(STATION)).containsExactly("001-B2", "001-B3");
         assertThat(fixture.row("SELECT * FROM station_copy")).containsEntry("status", "PAUSED");
@@ -64,11 +72,15 @@ class ApplyStationChangeTest {
         applyStationChange.execute(station(STATION, 2, "OPERATING"), false);
         assertThat(beaconsOf(OTHER_STATION)).isEmpty();
 
-        assertThat(applyStationChange.execute(station(OTHER_STATION, 5, "OPERATING", "001-B1"), true))
+        assertThat(applyStationChange
+                        .execute(station(OTHER_STATION, 5, "OPERATING", "001-B1"), true)
+                        .isApplied())
                 .isTrue();
         assertThat(beaconsOf(OTHER_STATION)).containsExactly("001-B1");
 
-        assertThat(applyStationChange.execute(station(OTHER_STATION, 4, "OPERATING"), true))
+        assertThat(applyStationChange
+                        .execute(station(OTHER_STATION, 4, "OPERATING"), true)
+                        .isApplied())
                 .isFalse();
         assertThat(beaconsOf(OTHER_STATION)).containsExactly("001-B1");
     }

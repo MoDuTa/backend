@@ -19,6 +19,7 @@ import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.copy.CopyTestConfig.CopyFixture;
 import com.moduta.rental.regional.application.copy.dto.SyncBlockedCopyCommand;
 import com.moduta.rental.regional.application.port.BikePort;
+import com.moduta.rental.regional.application.port.SnapshotBatch;
 import com.moduta.rental.regional.application.port.TenantPort;
 import com.moduta.rental.regional.domain.copy.TenantStatusUpdate;
 import java.time.Duration;
@@ -109,7 +110,7 @@ class CopyDatabaseTimeTest {
     @Test
     @DisplayName("F-RNT-26 5단계 앞서 물은 pod의 시계와 달라도 같은 대상은 DB 시각으로 10분에 한 번만 묻는다")
     void asksByDatabase() {
-        when(bikePort.getSnapshots(anyList())).thenReturn(List.of(bike(BIKE, 3, "ACTIVE")));
+        when(bikePort.getSnapshots(anyList())).thenReturn(new SnapshotBatch<>(List.of(bike(BIKE, 3, "ACTIVE")), 0));
 
         syncBlockedCopy.execute(SyncBlockedCopyCommand.bike(BIKE));
         podClock.advance(Duration.ofHours(1));

@@ -1326,7 +1326,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | FK | `fk_beacon_station` | `station_id → station_copy(station_id) ON DELETE CASCADE` | 대여소 사본 | D-RNT-54 |
 | INDEX | `ix_beacon_station` | `(station_id)` | 대여소의 비콘 목록 | F-RNT-26 |
 
-비콘이 다른 대여소로 옮겨진 변경이 옛 대여소의 철거보다 먼저 오면 `ON CONFLICT (beacon_id) DO UPDATE`로 새 대여소에 붙입니다. 그 뒤 옛 대여소의 앞선 변경이 늦게 오면 비콘이 옛 대여소로 돌아갔다가 철거 때 사라집니다. 막힌 판정의 사본을 바로 맞출 때 `station_version`이 같아도 비콘 목록을 다시 써서 되돌립니다(D-RNT-180).
+비콘이 다른 대여소로 옮겨진 변경이 옛 대여소의 철거보다 먼저 오면 `ON CONFLICT (beacon_id) DO UPDATE`로 새 대여소에 붙입니다. 그 뒤 옛 대여소의 앞선 변경이 늦게 오면 비콘이 옛 대여소로 돌아갔다가 철거 때 사라집니다. 그래서 이벤트로 비콘을 다른 대여소에서 옮겼으면 트랜잭션을 끝낸 뒤 그 비콘의 지금 대여소를 원본에 물어 맞춥니다. 원본이 응답하지 않아 남은 것은, 막힌 판정의 사본을 바로 맞출 때 `station_version`이 같아도 비콘 목록을 다시 써서 되돌립니다(D-RNT-180).
 
 ### 3.28 policy_copy
 
@@ -1451,7 +1451,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | UNIQUE | `uq_recon_slot` | `(target_type, reconcile_date, slot_no)` | 같은 대조를 두 pod가 함께 돌지 않음 | D-RNT-116·140 |
 | CHECK | `ck_recon_type` | `target_type IN ('BIKE','STATION','POLICY','TENANT') AND (finished_at IS NULL) = (changed_count IS NULL) AND (changed_count IS NULL OR changed_count >= 0)` | 허용된 대상. 끝난 대조에 건수가 있음 | D-RNT-116 |
 
-대조는 이 행을 먼저 넣고 시작합니다. 넣지 못한 pod는 건너뜁니다. 원본이 응답하지 않았거나 도중에 멈춘 대조는 `finished_at`이 빈 채 남습니다. 시작한 지 1시간(안)이 지나면 `started_at`을 바꾸는 갱신이 1건인 pod가 같은 행으로 다시 합니다(F-RNT-26 E2). 대조는 큰 버전만 반영하므로 다시 돌려도 결과가 같습니다. `changed_count`는 끝낸 대조에서 바꾼 건수입니다. 다시 한 대조는 앞서 바꾼 것을 세지 않으므로 이 값으로 경보를 정하지 않습니다. 경보는 버전을 비교해 원본과 다른 건수가 기준을 넘으면 사본을 바꾸기 전에 요청합니다(D-RNT-116). 다시 해도 같은 경보가 되도록 원인 번호의 시작 시각에는 `created_at`을 씁니다. 그날 끝내지 못한 것은 다음 날 대조가 메웁니다.
+대조는 이 행을 먼저 넣고 시작합니다. 넣지 못한 pod는 건너뜁니다. 원본이 응답하지 않았거나, 계약과 다른 값이 있었거나, 도중에 멈춘 대조는 `finished_at`이 빈 채 남습니다. 시작한 지 1시간(안)이 지나면 `started_at`을 바꾸는 갱신이 1건인 pod가 같은 행으로 다시 합니다(F-RNT-26 E2·E3). 대조는 큰 버전만 반영하므로 다시 돌려도 결과가 같습니다. `changed_count`는 끝낸 대조에서 바꾼 건수입니다. 다시 한 대조는 앞서 바꾼 것을 세지 않으므로 이 값으로 경보를 정하지 않습니다. 경보는 버전을 비교해 원본과 다른 건수가 기준을 넘으면 사본을 바꾸기 전에 요청합니다(D-RNT-116). 다시 해도 같은 경보가 되도록 원인 번호의 시작 시각에는 `created_at`을 씁니다. 그래서 `created_at`에는 처음의 `started_at`과 같은 값을 넣습니다. 마지막 `finished_at` 뒤에 끝내지 못한 첫 행의 `created_at`에서 3시간(안)이 지나면 대조 실패 경보를 요청합니다(F-RNT-26 E4). 그날 끝내지 못한 것은 다음 날 대조가 메웁니다.
 
 ### 3.33 migrated_rental
 

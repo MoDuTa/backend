@@ -18,7 +18,7 @@ public class BikeSnapshotClientResponse {
     private @Nullable String currentPublicKey;
     private @Nullable String previousPublicKey;
     private @Nullable OffsetDateTime previousKeyExpiresAt;
-    private @Nullable List<Reason> reasons;
+    private @Nullable List<@Nullable Reason> reasons;
 
     /** 사유·근거별 반영 순번 */
     @Getter

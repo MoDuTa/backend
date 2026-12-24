@@ -12,15 +12,16 @@ import static com.github.tomakehurst.wiremock.client.WireMock.serverError;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
-import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.rental.regional.application.port.BikePort;
 import com.moduta.rental.regional.application.port.PolicyPort;
+import com.moduta.rental.regional.application.port.SnapshotBatch;
 import com.moduta.rental.regional.application.port.StationPort;
 import com.moduta.rental.regional.application.port.TenantPort;
+import com.moduta.rental.regional.application.port.VersionPage;
 import com.moduta.rental.regional.domain.copy.BikeSnapshot;
 import com.moduta.rental.regional.domain.copy.PolicySnapshot;
 import com.moduta.rental.regional.domain.copy.PolicyVersion;
@@ -32,6 +33,8 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -103,7 +106,7 @@ class CopySourceClientTest {
                  "previousKeyExpiresAt":"2026-12-19T14:00:00+09:00",
                  "reasons":[{"reasonType":"BREAKDOWN_REPORT","basisId":null,"appliedSeq":3,"active":true}]}""".formatted(KEY, OLD_KEY));
 
-        assertThat(bikes.getSnapshots(List.of("001-000123", "001-000124")))
+        assertThat(bikes.getSnapshots(List.of("001-000123", "001-000124")).snapshots())
                 .containsExactly(BikeSnapshot.of(
                         "001",
                         "001-000123",
@@ -139,7 +142,7 @@ class CopySourceClientTest {
                 StationSnapshot.of("001", STATION, 7L, 37.5665, 126.978, "OPERATING", List.of("001-B017"));
 
         assertThat(stations.listVersions(null).versions()).isEqualTo(Map.of(STATION, 7L));
-        assertThat(stations.getSnapshots(List.of(STATION))).containsExactly(expected);
+        assertThat(stations.getSnapshots(List.of(STATION)).snapshots()).containsExactly(expected);
         assertThat(stations.findByBeacon("001-B017")).containsExactly(expected);
     }
 
@@ -204,15 +207,57 @@ class CopySourceClientTest {
         SOURCE.verify(1, getRequestedFor(urlPathEqualTo(TENANT_STATUS)).withQueryParam("reservationNo", absent()));
     }
 
-    @Test
-    @DisplayName("F-RNT-26 E2 다른 지자체의 값이 섞여 오거나 원본이 실패하면 반영하지 않고 실패로 알린다")
-    void rejectsWrongAnswer() {
-        stubBikes("""
-                {"bikeNo":"002-000123","tenantId":"002","bikeVersion":4,"operationStatus":"ACTIVE",
-                 "currentPublicKey":null,"previousPublicKey":null,"previousKeyExpiresAt":null,"reasons":[]}""");
-        assertThatIllegalArgumentException().isThrownBy(() -> bikes.getSnapshots(List.of("001-000123")));
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+                    "tenantId":"001"                | "tenantId":"002"
+                    "bikeNo":"001-000123"           | "bikeNo":null
+                    "bikeVersion":4                 | "bikeVersion":0
+                    "ACTIVE"                        | "BROKEN"
+                    "currentPublicKey":null         | "currentPublicKey":"1"
+                    "reasons":[]                    | "reasons":[null]
+                    """)
+    @DisplayName("F-RNT-26 E3 다른 지자체의 자전거나 계약과 다른 값은 그 줄만 빼고 나머지를 읽는다")
+    void skipsWrongBike(String from, String to) {
+        String row = """
+                {"bikeNo":"001-000123","tenantId":"001","bikeVersion":4,"operationStatus":"ACTIVE",
+                 "currentPublicKey":null,"previousPublicKey":null,"previousKeyExpiresAt":null,"reasons":[]}""";
+        stubBikes(String.join(",", row.replace(from, to), "null", row.replace("000123", "000124")));
 
+        SnapshotBatch<BikeSnapshot> batch = bikes.getSnapshots(List.of("001-000123", "001-000124"));
+
+        assertThat(batch.snapshots()).extracting(BikeSnapshot::bikeNo).containsExactly("001-000124");
+        assertThat(batch.rejectedCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-RNT-26 E3 버전 목록과 대여소의 상세도 계약과 다른 줄만 뺀다")
+    void skipsWrongRows() {
+        SOURCE.stubFor(get(urlPathEqualTo("/internal/bike/bikes/versions")).willReturn(okJson("""
+                {"data":[{"bikeNo":"002-000001","bikeVersion":1},{"bikeNo":"001-000123","bikeVersion":4}],
+                 "page":{"nextCursor":null,"size":5000}}""")));
+        SOURCE.stubFor(get(urlPathEqualTo("/internal/station/station-versions")).willReturn(okJson("""
+                {"data":[{"stationId":"001-S1","stationVersion":null},{"stationId":"001-S2","stationVersion":4}],
+                 "page":{"nextCursor":null,"size":5000}}""")));
+        SOURCE.stubFor(
+                post(urlPathEqualTo("/internal/station/snapshot-queries")).willReturn(okJson("""
+                {"data":[{"tenantId":"001","stationId":"001-S1","stationVersion":1,"latitude":97,"longitude":126.978,
+                          "status":"OPERATING","beaconIds":[]},
+                         {"tenantId":"001","stationId":"001-S2","stationVersion":4,"latitude":37.5665,
+                          "longitude":126.978,"status":"OPERATING","beaconIds":[]}],
+                 "page":{"nextCursor":null,"size":500}}""")));
+
+        assertThat(bikes.listVersions(null)).isEqualTo(new VersionPage(Map.of("001-000123", 4L), null, 1));
+        assertThat(stations.listVersions(null)).isEqualTo(new VersionPage(Map.of("001-S2", 4L), null, 1));
+        SnapshotBatch<StationSnapshot> batch = stations.getSnapshots(List.of("001-S1", "001-S2"));
+        assertThat(batch.snapshots()).extracting(StationSnapshot::stationId).containsExactly("001-S2");
+        assertThat(batch.rejectedCount()).isOne();
+    }
+
+    @Test
+    @DisplayName("F-RNT-26 E2 원본이 실패로 답하면 실패로 알린다")
+    void failsWithoutAnswer() {
         SOURCE.stubFor(get(urlPathEqualTo("/internal/station/station-versions")).willReturn(serverError()));
+
         assertThatExceptionOfType(RemoteCallException.class).isThrownBy(() -> stations.listVersions(null));
     }
 

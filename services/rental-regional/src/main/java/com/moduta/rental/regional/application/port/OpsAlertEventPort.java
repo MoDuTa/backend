@@ -14,4 +14,11 @@ public interface OpsAlertEventPort {
      */
     void requestCopyDiffLarge(
             CopyTarget target, int staleCount, int totalCount, OffsetDateTime startedAt, OffsetDateTime now);
+
+    /**
+     * 사본 대조를 오래 끝내지 못했다고 알린다.
+     *
+     * @param failedSince 끝내지 못하기 시작한 시각. 같은 시각의 경보는 받는 쪽이 한 번만 보낸다
+     */
+    void requestCopySyncFailed(CopyTarget target, OffsetDateTime failedSince, OffsetDateTime now);
 }

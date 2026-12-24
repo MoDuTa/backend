@@ -2,6 +2,7 @@ package com.moduta.rental.regional.application.copy;
 
 import com.moduta.rental.regional.domain.copy.StationCopyRepository;
 import com.moduta.rental.regional.domain.copy.StationSnapshot;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,18 +15,24 @@ public class ApplyStationChange {
     private final StationCopyRepository stations;
 
     /**
+     * 반영한 결과
+     *
+     * @param isApplied 반영했는지
+     * @param movedBeaconIds 다른 대여소에서 옮긴 비콘. 이벤트로 옮겼으면 {@link ConfirmMovedBeacons}로 원본에 확인한다
+     */
+    public record Result(boolean isApplied, List<String> movedBeaconIds) {}
+
+    /**
      * 사본보다 큰 버전일 때만 반영한다.
      *
-     * @param isJustAsked 막힌 판정 때문에 원본에 방금 물은 값인지. 그러면 같은 버전이어도 비콘 목록을 다시 맞춘다(D-RNT-180)
-     * @return 반영했는지
+     * @param isJustAsked 원본에 방금 물은 한 곳의 값인지. 그러면 같은 버전이어도 비콘 목록을 다시 맞춘다(D-RNT-180)
      */
     @Transactional
-    public boolean execute(StationSnapshot station, boolean isJustAsked) {
+    public Result execute(StationSnapshot station, boolean isJustAsked) {
         int saved = isJustAsked ? stations.upsertIfNotOlder(station) : stations.upsertIfNewer(station);
         if (saved == 0) {
-            return false;
+            return new Result(false, List.of());
         }
-        stations.replaceBeacons(station);
-        return true;
+        return new Result(true, stations.replaceBeacons(station));
     }
 }

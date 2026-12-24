@@ -1,6 +1,7 @@
 package com.moduta.rental.regional.domain.copy;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -36,14 +37,24 @@ public class StationCopyRepository {
      * 그 대여소의 비콘을 받은 목록과 같게 맞춘다. 다른 대여소에 붙어 있던 비콘은 이 대여소로 옮긴다.
      *
      * <p>비콘을 맞바꾼 두 대여소를 함께 반영하면 서로의 행을 기다리므로, 비콘 사본은 한 번에 한 대여소씩 바꾼다. 읽는 쪽은 막지 않는다.
+     *
+     * @return 다른 대여소에서 옮긴 비콘
      */
-    public void replaceBeacons(StationSnapshot station) {
+    public List<String> replaceBeacons(StationSnapshot station) {
         String[] beaconIds = station.beaconIds().toArray(String[]::new);
         jdbc.sql("LOCK TABLE station_beacon_copy IN SHARE ROW EXCLUSIVE MODE").update();
         jdbc.sql("DELETE FROM station_beacon_copy WHERE station_id = :stationId AND beacon_id <> ALL(:beaconIds)")
                 .param("stationId", station.stationId())
                 .param("beaconIds", beaconIds)
                 .update();
+        List<String> movedBeaconIds = jdbc.sql("""
+                SELECT beacon_id FROM station_beacon_copy
+                WHERE beacon_id = ANY(:beaconIds) AND station_id <> :stationId
+                """)
+                .param("stationId", station.stationId())
+                .param("beaconIds", beaconIds)
+                .query(String.class)
+                .list();
         jdbc.sql("""
                 INSERT INTO station_beacon_copy (beacon_id, station_id)
                 SELECT beacon_id, :stationId FROM unnest(:beaconIds) AS beacon_id
@@ -53,6 +64,7 @@ public class StationCopyRepository {
                 .param("stationId", station.stationId())
                 .param("beaconIds", beaconIds)
                 .update();
+        return movedBeaconIds;
     }
 
     /** 사본에 있는 모든 대여소의 버전 */
