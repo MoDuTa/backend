@@ -32,7 +32,13 @@ public class FindStaffRequest {
         }
     }
 
-    private record Row(String action, String status, String id, String login, String role) {}
+    private record Row(
+            String action,
+            String status,
+            String id,
+            String login,
+            String role,
+            @Nullable String tenantId) {}
 
     public Result execute(StaffActor actor, String manager, String requestId, String action, @Nullable String target) {
         String key = StaffContacts.requestId(requestId);
@@ -90,7 +96,7 @@ public class FindStaffRequest {
             boolean ops) {
         // 요청 키는 기능마다 독립이다. 지자체 MASTER가 관리자와 기사에 같은 번호를 썼을 수도 있다.
         var rows = jdbc.sql("""
-            SELECT r.action,r.status,r.target_id,a.login_id,a.role_code
+            SELECT r.action,r.status,r.target_id,a.login_id,a.role_code,a.tenant_id
             FROM staff_request r LEFT JOIN account a ON a.account_id=r.target_id AND a.tenant_id IS NOT DISTINCT FROM r.tenant_id
             WHERE r.actor_id=? AND r.request_id=? AND r.function_code IN ('F-ACC-11','F-ACC-13','F-ACC-14','F-ACC-16')
               AND (r.tenant_id IS NOT DISTINCT FROM ? OR (? AND a.role_code='TENANT_MASTER'))
@@ -98,8 +104,8 @@ public class FindStaffRequest {
                 .params(actor.id(), key)
                 .param(actor.tenantId())
                 .param("CENTRAL_MASTER".equals(actor.role()))
-                .query((r, n) ->
-                        new Row(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)))
+                .query((r, n) -> new Row(
+                        r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getString(6)))
                 .list();
         for (var row : rows) {
             if (!action.equals(row.action())) continue;
@@ -116,7 +122,10 @@ public class FindStaffRequest {
             if ("PENDING".equals(row.status())) return new Result("PROCESSING", null, null, null);
             if (!"DONE".equals(row.status())) throw ACC_RESULT_UNCONFIRMED.failure();
             return new Result(
-                    "DONE", row.id(), row.login(), contacts.current(row.id()).name());
+                    "DONE",
+                    row.id(),
+                    row.login(),
+                    contacts.current(row.id(), row.tenantId()).name());
         }
         if (!rows.isEmpty()) throw ACC_REQUEST_CONFLICT.failure();
         return new Result("NOT_RECEIVED", null, null, null);

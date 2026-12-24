@@ -112,7 +112,7 @@ public class StaffEvents {
     }
 
     private void driver(String id, String tenant, Instant now) {
-        var contact = contacts.current(id);
+        var contact = contacts.current(id, tenant);
         // 재개 후 이어진 정보 변경에도 마지막으로 해제한 번호가 있어야 역순 도착 시 잠금이 남지 않는다.
         var snapshot = jdbc.sql("""
             SELECT a.status, a.state_version,

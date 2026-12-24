@@ -423,7 +423,7 @@ class StaffStatusIntegrationTest extends StaffIntegrationSupport {
         resume(actor, driver, id())
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ACC_DRIVER_STOP_IN_PROGRESS"));
-        assertThat(contacts.current(driver.id()).name()).isEqualTo("김기사");
+        assertThat(contacts.current(driver.id(), driver.tenantId()).name()).isEqualTo("김기사");
         assertThat(events("EV-ACC-05")).isZero();
         verify(tenant).status("001");
     }
@@ -446,7 +446,7 @@ class StaffStatusIntegrationTest extends StaffIntegrationSupport {
         edit(actor, driver, input)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("ACC_TENANT_CHECK_UNAVAILABLE"));
-        assertThat(contacts.current(driver.id()).name()).isEqualTo("김기사");
+        assertThat(contacts.current(driver.id(), driver.tenantId()).name()).isEqualTo("김기사");
         assertThat(events("EV-ACC-05")).isZero();
     }
 

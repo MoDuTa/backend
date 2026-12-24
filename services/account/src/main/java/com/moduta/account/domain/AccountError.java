@@ -49,7 +49,7 @@ public enum AccountError implements ErrorCode {
     ACC_CREDENTIAL_CHANGED(409, "자격 정보가 변경되었습니다. 다시 로그인해 주세요."),
     ACC_SESSION_NOT_ISSUED(409, "세션을 발급하지 못했습니다."),
     ACC_SESSION_CHECK_UNAVAILABLE(503, "현재 세션을 확인할 수 없습니다."),
-    ACC_SESSION_SYNC_FAILED(503, "세션 변경을 준비할 수 없습니다."),
+    ACC_SESSION_SYNC_FAILED(503, "잠시 후 다시 시도해 주세요."),
     ACC_TEMPORARY_UNAVAILABLE(503, "잠시 후 다시 시도해 주세요.");
     private final int status;
     private final String message;

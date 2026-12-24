@@ -104,7 +104,7 @@ public class ReissueStaffPassword {
         access.require(actor, scope.manager);
         var request = validate(actor, scope, id, command);
         var before = target(request, false);
-        var prior = prior(request);
+        var prior = prior(request, before);
         if (prior.isPresent()) return prior.get();
         checkAllowed(request, before);
         if (scope == Scope.LOCAL || scope == Scope.DRIVER) access.manage(Objects.requireNonNull(actor.tenantId()));
@@ -114,7 +114,7 @@ public class ReissueStaffPassword {
             var saved = Objects.requireNonNull(tx.execute(status -> change(request, snapshot)));
             if (saved.isPresent()) return reveal(request, saved.get(), snapshot);
             before = target(request, false);
-            var existing = prior(request);
+            var existing = prior(request, before);
             if (existing.isPresent()) return existing.get();
             if (before.credentialVersion() != snapshot.credentialVersion()) throw ACC_REISSUE_IN_PROGRESS.failure();
             checkAllowed(request, before);
@@ -181,7 +181,7 @@ public class ReissueStaffPassword {
                         "identity", v, r.target(), r.action(), Objects.toString(r.name(), ""), r.reason())));
     }
 
-    private Optional<Result> prior(Request r) {
+    private Optional<Result> prior(Request r, SessionState target) {
         return jdbc.sql("""
             SELECT action,target_id,input_hash,status FROM staff_request WHERE function_code=? AND actor_id=? AND request_id=?
             """)
@@ -195,35 +195,42 @@ public class ReissueStaffPassword {
                         case "PENDING" -> "PROCESSING";
                         default -> throw ACC_RESULT_UNCONFIRMED.failure();
                     };
-                    return response(r, state, null, null, false);
+                    return response(target, state, null, null, false);
                 })
                 .optional();
     }
 
     private Result response(
-            Request r, String result, @Nullable String password, @Nullable Instant expiry, boolean withheld) {
-        String login = jdbc.sql("SELECT login_id FROM account WHERE account_id=?")
-                .param(r.target())
+            SessionState target, String result, @Nullable String password, @Nullable Instant expiry, boolean withheld) {
+        String login = jdbc.sql("SELECT login_id FROM account WHERE account_id=? AND tenant_id IS NOT DISTINCT FROM ?")
+                .param(target.accountId())
+                .param(target.tenantId())
                 .query(String.class)
                 .single();
         return new Result(
                 result,
-                r.target(),
+                target.accountId(),
                 login,
-                contacts.current(r.target()).name(),
+                contacts.current(target.accountId(), target.tenantId()).name(),
                 password,
                 expiry == null ? null : expiry.atOffset(ZoneOffset.ofHours(9)),
                 withheld);
     }
 
     private Optional<Saved> change(Request r, SessionState before) {
+        // S6 결과 조회와 같은 순서로 잠가 계정 행을 기다리는 동안에도 같은 변경은 처리 중으로 보인다.
+        jdbc.sql("SELECT pg_advisory_xact_lock(2123,hashtext(?))")
+                .param(FindStaffRequest.operationKey(
+                        r.actor().id(), r.id(), r.action(), r.scope() == Scope.MASTER ? null : r.target()))
+                .query()
+                .singleRow();
         // 요청끼리는 결과를 공유한다. 다른 요청으로 같은 계정을 동시에 바꾸려는 경우에는 기다리지 않는다.
         jdbc.sql("SELECT pg_advisory_xact_lock(2113,hashtext(?))")
                 .param(r.actor().id() + ":" + r.id())
                 .query()
                 .singleRow();
         access.require(r.actor(), r.scope().manager);
-        var existing = prior(r);
+        var existing = prior(r, before);
         if (existing.isPresent()) return Optional.of(new Saved(existing.get(), 0));
         if (!jdbc.sql("SELECT pg_try_advisory_xact_lock(2116,hashtext(?))")
                 .param(r.target())
@@ -233,11 +240,6 @@ public class ReissueStaffPassword {
         checkAllowed(r, locked);
         if (locked.credentialVersion() != before.credentialVersion()) throw ACC_REISSUE_IN_PROGRESS.failure();
         if (locked.recordNo() != before.recordNo()) return Optional.empty();
-        jdbc.sql("SELECT pg_advisory_xact_lock(2123,hashtext(?))")
-                .param(FindStaffRequest.operationKey(
-                        r.actor().id(), r.id(), r.action(), r.scope() == Scope.MASTER ? null : r.target()))
-                .query()
-                .singleRow();
         String password = "Tq4!" + data.randomToken(15);
         String hash = passwords.hash(password);
         Instant now = time.now(), expiry = now.plus(Duration.ofDays(7));
@@ -267,16 +269,18 @@ public class ReissueStaffPassword {
                 r.name() == null ? "PASSWORD_REISSUED" : "ACCOUNT_REPLACED",
                 auditReason(r),
                 now);
-        return Optional.of(new Saved(response(r, "DONE", password, expiry, false), locked.credentialVersion() + 1));
+        return Optional.of(
+                new Saved(response(locked, "DONE", password, expiry, false), locked.credentialVersion() + 1));
     }
 
     // 자유 입력은 최초 입력 대조값에만 포함한다. 감사 수집처에는 개인정보가 없는 사유만 보낸다.
     private static String auditReason(Request r) {
         if (r.name() != null) return "담당자 교체";
         String reason = r.reason();
+        if (reason.contains("탈취") || reason.contains("유출") || reason.contains("해킹") || reason.contains("도용"))
+            return "계정 보안";
         if (reason.contains("만료")) return "임시 비밀번호 만료";
         if (reason.contains("분실")) return "비밀번호 분실";
-        if (reason.contains("탈취") || reason.contains("유출")) return "계정 보안";
         return "기타 재발급 요청";
     }
 

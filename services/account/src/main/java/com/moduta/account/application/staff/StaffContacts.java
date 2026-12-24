@@ -41,12 +41,13 @@ public class StaffContacts {
         return value.toLowerCase(Locale.ROOT);
     }
 
-    public Contact current(String id) {
+    public Contact current(String id, @Nullable String tenantId) {
         return jdbc.sql("""
             SELECT contact_id,name_cipher,phone_cipher FROM staff_contact
-            WHERE account_id=? AND ended_at IS NULL
+            WHERE account_id=? AND tenant_id IS NOT DISTINCT FROM ? AND ended_at IS NULL
             """)
                 .param(id)
+                .param(tenantId)
                 .query((r, n) -> {
                     var pk = Long.toString(r.getLong(1));
                     byte[] phone = r.getBytes(3);

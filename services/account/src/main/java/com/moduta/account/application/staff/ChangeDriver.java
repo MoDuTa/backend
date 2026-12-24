@@ -105,7 +105,7 @@ public class ChangeDriver {
 
     private Updated update(StaffActor manager, String id, String tenant, Driver driver, Edit edit) {
         // 계정 잠금 아래에서 최신 연락처에 제출한 항목만 덮어쓴다.
-        var previous = contacts.current(id);
+        var previous = contacts.current(id, tenant);
         String name = edit.name() == null ? previous.name() : edit.name();
         String phone = edit.phone() == null ? previous.phone() : edit.phone();
         if (phone == null) throw ACC_TEMPORARY_UNAVAILABLE.failure();

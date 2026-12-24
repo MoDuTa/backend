@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** F-ACC-13 관리자 계정 변경과 F-ACC-16 배송기사 재발급. 응답 유실·동시 처리·세션 실패를 실제 DB에서 대조한다. */
 class StaffReissueIntegrationTest extends StaffIntegrationSupport {
@@ -276,7 +277,8 @@ class StaffReissueIntegrationTest extends StaffIntegrationSupport {
         doReturn(false).when(replica).prepare(eq(d.id()), anyLong());
         send(a, d, id(), "")
                 .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("ACC_SESSION_SYNC_FAILED"));
+                .andExpect(jsonPath("$.code").value("ACC_SESSION_SYNC_FAILED"))
+                .andExpect(jsonPath("$.message").value("잠시 후 다시 시도해 주세요."));
         assertThat(store.find(d.id(), false).orElseThrow().sessionId()).isEqualTo(d.sessionId());
         assertThat(events("EV-ACC-06")).isZero();
     }
@@ -369,6 +371,64 @@ class StaffReissueIntegrationTest extends StaffIntegrationSupport {
     }
 
     @Test
+    @DisplayName("F-ACC-13 S6 계정 행 잠금 대기 중에도 같은 교체 요청은 처리 중이고 확정 뒤에만 완료된다")
+    void waitingForAccountLock(@Autowired TransactionTemplate tx) throws Exception {
+        var actor = staff("CENTRAL_MASTER", null, "중앙담당");
+        var target = local();
+        var key = id();
+        var command = new ReissueStaffPassword.Command(key, "REPLACE", "새담당자", "인계 절차 진행");
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var pending = tx.execute(status -> {
+                assertThat(store.find(target.id(), true)).isPresent();
+                var request = worker.submit(
+                        () -> change.execute(actor, ReissueStaffPassword.Scope.CENTRAL, target.id(), command));
+                // 이 트랜잭션이 잡은 행 잠금을 변경 요청이 기다릴 때 조회한다.
+                org.awaitility.Awaitility.await()
+                        .pollInSameThread()
+                        .atMost(10, TimeUnit.SECONDS)
+                        .until(() -> jdbc.sql("""
+                                SELECT EXISTS (SELECT FROM pg_locks
+                                  WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                                """).query(Boolean.class).single());
+                var result = results.execute(actor, "CENTRAL_MASTER", key, "REPLACE", target.id());
+                assertThat(result).isEqualTo(new FindStaffRequest.Result("PROCESSING", null, null, null));
+                return request;
+            });
+            assertThat(java.util.Objects.requireNonNull(pending)
+                            .get(15, TimeUnit.SECONDS)
+                            .temporaryPassword())
+                    .isNotBlank();
+        }
+        send(actor, target, key, REPLACE)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("새담당자"))
+                .andExpect(jsonPath("$.data.temporaryPassword").doesNotExist());
+        lookup(actor, "central", key, "REPLACE", target.id())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("DONE"))
+                .andExpect(jsonPath("$.data.name").value("새담당자"))
+                .andExpect(jsonPath("$.data.temporaryPassword").doesNotExist());
+        assertThat(events("EV-ACC-06")).isOne();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"휴대폰을 분실해 계정 탈취가 의심됩니다", "해킹이 의심됩니다", "도용 신고로 요청", "만료 전 비밀번호 유출"})
+    @DisplayName("F-ACC-16 D-ACC-08 탈취가 의심되는 재발급은 만료·분실보다 계정 보안 사유를 우선해 기록한다")
+    void securityReason(String reason) {
+        var actor = local();
+        var target = driver();
+        change.execute(
+                actor,
+                ReissueStaffPassword.Scope.DRIVER,
+                target.id(),
+                new ReissueStaffPassword.Command(id(), "REISSUE", null, reason));
+        assertThat(jdbc.sql("SELECT payload->>'reason' FROM outbox_event WHERE event_type='EV-ACC-06'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("계정 보안");
+    }
+
+    @Test
     @DisplayName("F-ACC-16 재발급 감사에는 입력 사유의 이름·연락처가 노출되지 않고 다른 최초 입력은 거절한다")
     void protectedReason() {
         var actor = local();
@@ -433,6 +493,27 @@ class StaffReissueIntegrationTest extends StaffIntegrationSupport {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("ACC_RESULT_UNCONFIRMED"));
         assertThat(events("EV-ACC-06")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-13·16 대상 계정 번호가 같아도 중앙과 지자체의 관할이 다르면 연락처를 읽지 않는다")
+    void contactScope() {
+        var driver = driver();
+        var central = staff("CENTRAL_GENERAL", null, "중앙담당");
+        assertThat(contacts.current(driver.id(), "001").name()).isEqualTo("김기사");
+        assertThat(contacts.current(central.id(), null).name()).isEqualTo("중앙담당");
+        assertThatThrownBy(() -> contacts.current(driver.id(), "002"))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(AccountError.ACC_ACCOUNT_NOT_FOUND));
+        assertThatThrownBy(() -> contacts.current(driver.id(), null))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(AccountError.ACC_ACCOUNT_NOT_FOUND));
+        assertThatThrownBy(() -> contacts.current(central.id(), "001"))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(AccountError.ACC_ACCOUNT_NOT_FOUND));
     }
 
     @Test
