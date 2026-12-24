@@ -36,6 +36,21 @@
 
 **예시** · 대전 위치 파일의 `ST0003`은 대여소명과 주소를 확인할 수 있다. `소재지=서구`, `행정동=탄방동`만으로는 두 행정구역 코드와 거치대 수를 확정할 수 없다. 빠진 필수값을 보완한 뒤 [자산 CSV 규격](Integration_기능명세서.md#itg-csv-columns)에 맞춰 제출한다. 정비센터·시험용 지점은 시민용 대여소 여부부터 확인한다.
 
+<a id="itg-ai-station-no"></a>
+### 1.1 AI팀에 전달할 대여소 번호
+
+지역 Integration은 [F-ITG-04](Integration_기능명세서.md#itg-ai-export)에서 확인한 모두타 번호(`stationId`)에 원천 고정 번호(`sourceStationId`)와 AI팀의 공개 자료 번호(`stationNo`)를 연결한다. 세 값은 모두 문자열이다. 자산 등록 CSV의 행 구분값은 제출 안에서만 쓴다. [내보내기 규격](Integration_API명세서.md#itg-ai-station-file)은 별도로 관리한다.
+
+| 원천 | 원천 고정 번호 | 공개 자료 번호를 확인하는 방법 |
+| --- | --- | --- |
+| 서울 따릉이 | 서울 API의 `stationId` 원문 | 등록 근거로 보존한 서울 `stationName`에 [AI팀 수집 규칙](https://github.com/MoDuTa/ai-backend/blob/371ebac88c2bd1d8eefe2727d1c35c1a808490ba/src/ai_backend/collection/rows.py#L73-L83) `^\s*0*([1-9][0-9]*)\s*\.`을 적용한다. 첫 번째 그룹만 쓴다. 예를 들어 `ST-4`, `00102. 대여소`이면 각각 `ST-4`, `102`다. |
+| 대전 타슈 | 위치 파일의 번호 또는 실시간 `id` | 검증한 타슈 번호를 그대로 쓴다. `ST0003`의 문자와 0을 유지한다. [월별 모델 내부 ID](https://github.com/MoDuTa/ai-backend/blob/371ebac88c2bd1d8eefe2727d1c35c1a808490ba/src/ai_backend/preprocessing/daejeon_rekey.py#L49-L57)는 AI팀이 학습 기준 월에 맞춰 연결한다. |
+| 전국 API | `rntstnId` 원문 | 승인된 원천 간 대응 근거로 같은 시점의 서울·대전 자료 한 건을 확인하고 해당 도시 규칙을 적용한다. 전국 번호나 지점명이 도시 자료와 같다고 가정하지 않는다. |
+
+서울은 공개 자료 번호를 뽑을 때만 앞자리 0을 제거한다. 대여 이력 원문과 원천 고정 번호는 보존한다. 점이 없거나 0뿐인 접두어, 번호가 빠진 이름, 여러 후보가 맞는 경우는 보완 대상으로 남긴다. 이름·좌표 유사도나 `ST-` 뒤 숫자로 대신 연결하지 않는다.
+
+등록 원본에서 이름의 앞뒤 공백만 제거하므로 접두어가 있으면 읽을 수 있다. 자료 준비 시 사용한 원천과 판, 행, 추출값을 [변환 근거](Integration_ERD.md#310-converted_field)에 남긴다. 직접 등록이나 보완 자료를 이용한 경우에는 기관이 확인한 시점별 대응 근거가 필요하다. 관리자가 이름을 바꿔도 현재 이름에서 번호를 다시 뽑지 않는다. 근거가 정정되면 새 판에서 다시 검증한다.
+
 ## 2. 대여·반납 기록
 
 서울은 [따릉이 대여이력](https://data.seoul.go.kr/dataList/OA-15182/A/1/datasetView.do)의 API 출력과 [서울 CSV 처리 코드](https://github.com/MoDuTa/ai-backend/blob/89e1688fdd505f1962dcde47056b4ac981fef94d/src/ai_backend/preprocessing/rental_10min.py)를 대조했다. 대전은 [타슈 대여이력](https://www.data.go.kr/data/15137219/fileData.do)의 공개 항목과 [대전 CSV 처리 코드](https://github.com/MoDuTa/ai-backend/blob/89e1688fdd505f1962dcde47056b4ac981fef94d/src/ai_backend/preprocessing/tashu_10min.py)의 열을 대조했다. 새 파일을 받을 때는 첫 행의 열 이름과 인코딩을 다시 확인한다.

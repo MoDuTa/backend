@@ -2,7 +2,7 @@
 
 - 작성: 2026-12-18 · 2026-12-19 검토용 초안 · 2026-12-20 회원 이관 방식 단일화 반영 · 2026-12-21 계정 사전 등록과 첫 로그인 뒤 권리 반영
 - 담당 최환우 · [PostgreSQL 테이블 생성 SQL](./Integration_ERD.sql)
-- 기준: [Integration 기능명세서](Integration_기능명세서.md) (2026-12-23 등록 뒤 번호 정정·보관 기한 판정)과 [Policy](../policy/Policy_API명세서.md)·[Tenant](../tenant/Tenant_API명세서.md) 연동 기준 · F-ITG-01~16, R-ITG-01~08, D-ITG-01~60
+- 기준: [Integration 기능명세서](Integration_기능명세서.md) (2026-12-24 대여소 번호 대응표 인계)과 [Policy](../policy/Policy_API명세서.md)·[Tenant](../tenant/Tenant_API명세서.md) 연동 기준 · F-ITG-01~16, R-ITG-01~08, D-ITG-01~61
 - 스키마: 지역별 `r{지자체 번호}_integration` · 예시 `r001_integration`, DB 계정 `r001_integration_app`. PostgreSQL 지역 스키마가 지자체 범위를 정하므로 지역 테이블에 `tenant_id`를 중복 저장하지 않는다.
 - 형식: [공통 API·DB 규격](../공통_API·DB규격.md) 5·7·10장을 적용한다. 연동 결정이 필요한 항목은 7장에, 운영 준비와 물리 설계 검증은 부록에 정리한다.
 
@@ -609,6 +609,8 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **PK**: `identity_id`
 - **FK**: `row_id → asset_row.row_id`
 - **유일 제약**: `uq_asset_time (source_system_id, asset_kind, legacy_asset_id, valid_from)`. 최초 등록 시에도 같은 번호의 시작 시각을 중복 허용하지 않는다(D-ITG-18·25).
+- **AI팀 대여소 대응표(F-ITG-04, D-ITG-61)** · 지역 스키마에서 `asset_kind = 'STATION'`인 행만 사용한다. `legacy_asset_id`와 `moduta_asset_id`가 각각 원천 고정 번호와 Station 발급 번호다. 일괄 등록은 `row_id`로 연결한 성공 행의 `asset_row.validated_data`와 변환 근거를 대조한다. 공개 자료에서 추출한 번호는 `converted_field`에 `field_name = 'stationNo'`로 남기고 `source_ref`에 원천 판과 행, `source_value`에 추출 전 값, `converted_value`에 검증된 번호를 기록한다. 이 항목은 등록 CSV로 보내지 않는다.
+- **재생성 근거** · 직접 등록처럼 변환 행이 없을 때는 `evidence_ref`가 가리키는 승인 자료에서 같은 원천·고정 번호·유효 구간의 공개 자료 번호를 확인한다. 근거가 없거나 서로 다르면 해당 연결을 보류한다. 원천의 `mapping_version`과 [지역별 내보내기 판](Integration_API명세서.md#itg-ai-station-file)은 별도로 관리한다. 원본 근거와 내부 참조는 외부 파일에 넣지 않는다.
 - **검사 제약**: 종료가 있으면 시작보다 뒤다. 같은 자산의 연결을 바꾸는 순간이 두 구간에 모두 속하지 않도록 시작 시각은 포함하고 종료 시각은 제외한다. 같은 자산 키를 잠근 상태에서 구간이 겹치는지 확인한다. 대여 당시 한 건으로 특정되지 않으면 해당 대여만 보류한다. 위 유일 색인을 시점 조회에도 쓴다(R-ITG-05).
 - **자전거 번호**: `asset_kind = 'BIKE'`이면 `moduta_asset_id`에 지자체 번호 세 자리와 일련번호 여섯 자리를 하이픈으로 연결한 값만 허용한다. 예를 들어 `001-000123`은 유효하고 Bike 내부 UUID는 거절한다(공통 1장, [Bike ERD 3.1](../bike/Bike_ERD.md#31-bike)).
 
