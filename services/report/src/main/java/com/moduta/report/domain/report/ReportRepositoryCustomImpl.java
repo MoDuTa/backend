@@ -328,10 +328,10 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
     }
 
     @Override
-    public int claimReportForCorrectionPending(String reportId, long expectedVersion) {
+    public int claimReportForPendingDecision(String reportId, long expectedVersion, boolean markInProgress) {
         return jdbc.sql("""
                 UPDATE report
-                   SET status = 'IN_PROGRESS',
+                   SET status = CASE WHEN :markInProgress THEN 'IN_PROGRESS' ELSE status END,
                        version = version + 1
                  WHERE report_id = :reportId
                    AND version = :expectedVersion
@@ -340,6 +340,7 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
                 """)
                 .param("reportId", reportId)
                 .param("expectedVersion", expectedVersion)
+                .param("markInProgress", markInProgress)
                 .update();
     }
 

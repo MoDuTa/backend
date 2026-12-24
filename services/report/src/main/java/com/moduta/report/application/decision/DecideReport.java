@@ -212,6 +212,12 @@ public class DecideReport {
                     .build());
         }
 
+        int claimed = reportRepository.claimReportForPendingDecision(
+                report.getReportId(), command.getVersion(), command.getDecision() == DecisionKind.CORRECTION);
+        if (claimed == 0) {
+            throw new BusinessException(RPT_VERSION_CONFLICT);
+        }
+
         ReportDecision pending = ReportDecision.createPendingForRental(
                 decisionId,
                 report.getReportId(),
@@ -230,12 +236,6 @@ public class DecideReport {
                 report.getStatus());
         decisionRepository.saveAndFlush(pending);
 
-        if (command.getDecision() == DecisionKind.CORRECTION) {
-            int claimed = reportRepository.claimReportForCorrectionPending(report.getReportId(), command.getVersion());
-            if (claimed == 0) {
-                throw new BusinessException(RPT_VERSION_CONFLICT);
-            }
-        }
         return Preparation.newPending(report, pending);
     }
 

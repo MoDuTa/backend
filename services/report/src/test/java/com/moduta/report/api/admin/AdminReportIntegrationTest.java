@@ -796,4 +796,169 @@ class AdminReportIntegrationTest {
                 .single();
         assertThat(finalCheckCount).isEqualTo(2);
     }
+
+    @Test
+    @DisplayName("F-RPT-03·Report ERD 3.1 SITE_CHECK 거절과 NO_ISSUE 선점 시에도 version이 올라 구버전 후속 요청을 409로 막는다")
+    void allRentalDecisionsIncrementVersionOnClaim() throws Exception {
+        Instant now = FIXED_NOW;
+        saveConfirmedLossNotInUse("rpt-ver-site", "001-000801", now.minus(Duration.ofHours(1)));
+        saveConfirmedReturnIssue("rpt-ver-noissue", "001-r-ver", "001-000802", now.minus(Duration.ofHours(1)));
+
+        // 1) 분실 신고(v1)에서 SITE_CHECK(NOT_FOUND)가 STATE_MISMATCH로 거절(F-RPT-03 E2) → v2, 상태 RECEIVED 유지
+        when(rentalPort.submitSiteCheck(
+                        eq("001-000801"), eq("rpt-ver-site"), any(), eq(SiteResult.NOT_FOUND), any(), eq(null)))
+                .thenReturn(RentalDecisionOutcome.rejected(
+                        "REJECTED", "STATE_MISMATCH", "{\"bike\":{\"usageStatus\":\"IN_USE\"}}"));
+
+        mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-ver-site/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_MASTER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "version":1,
+                                  "decision":"SITE_CHECK",
+                                  "siteResult":"NOT_FOUND",
+                                  "siteCheckedAt":"2026-12-24T14:00:00+09:00"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.decisionStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.data.rejectCode").value("STATE_MISMATCH"))
+                .andExpect(jsonPath("$.data.status").value("RECEIVED"))
+                .andExpect(jsonPath("$.data.version").value(2));
+
+        // 거절 사유를 보지 못한 B가 구버전 v1으로 보낸 RECOVERY_NEEDED → 409 RPT_VERSION_CONFLICT
+        mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-ver-site/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_GENERAL))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":1,"decision":"RECOVERY_NEEDED"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RPT_VERSION_CONFLICT"));
+
+        // 상세를 다시 읽어 v2로 보내면 200 OK
+        mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-ver-site/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_GENERAL))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":2,"decision":"RECOVERY_NEEDED"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"));
+
+        // 2) 이용·반납 신고(v1)에서 NO_ISSUE(CLOSE_ONLY)가 PENDING(202) 선점 → v2
+        when(rentalPort.resolveUserReport(
+                        eq("rpt-ver-noissue"), any(), eq(HandlingMethod.CLOSE_ONLY), eq(null), eq(null), any()))
+                .thenReturn(RentalDecisionOutcome.unavailable());
+
+        mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-ver-noissue/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_MASTER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":1,"decision":"NO_ISSUE","publicReply":"이상 없어 종료합니다."}
+                                """))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.decisionStatus").value("PENDING"))
+                .andExpect(jsonPath("$.data.version").value(2));
+
+        // 선점 전 v1으로 보낸 공개 답변 저장 → 409 RPT_VERSION_CONFLICT
+        mvc.perform(put(ADMIN_REPORTS_URL + "/rpt-ver-noissue/reply")
+                        .with(tenantAdmin(UserRole.TENANT_GENERAL))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":1,"publicReply":"확인 중입니다."}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RPT_VERSION_CONFLICT"));
+    }
+
+    @Test
+    @DisplayName(
+            "F-RPT-03 A2·D-RPT-21·API-RPT-10·11 SITE_CHECK(NO_CHANGE), PENDING 재확인 거절 시 접수 복귀, 종료 뒤 중앙 MASTER 결정·미종결 답변을 검증한다")
+    void siteCheckNoChangePendingRecheckRejectAndCentralMasterOpenFlow() throws Exception {
+        Instant now = FIXED_NOW;
+        saveConfirmedLossNotInUse("rpt-nochange", "001-000901", now.minus(Duration.ofHours(1)));
+        saveConfirmedReturnIssue("rpt-recheck-rej", "001-r-recrej", "001-000902", now.minus(Duration.ofHours(1)));
+        saveConfirmedBreakdown("rpt-central-open", "001-000903", now.minus(Duration.ofHours(1)));
+
+        // 1) SITE_CHECK(NO_CHANGE) → rental 호출 없이 1-TX 즉시 CLOSED
+        mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-nochange/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_GENERAL))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":1,"decision":"SITE_CHECK","siteResult":"NO_CHANGE","memo":"정상 거치 확인"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CLOSED"))
+                .andExpect(jsonPath("$.data.finalDecision").value("SITE_CHECK"))
+                .andExpect(jsonPath("$.data.rentalResult").doesNotExist());
+
+        // 2) CORRECTION 202 PENDING 뒤 다음 요청 재확인에서 REJECTED 확정 → D-RPT-21 IN_PROGRESS → RECEIVED 복귀
+        when(rentalPort.resolveUserReport(
+                        eq("rpt-recheck-rej"),
+                        any(),
+                        eq(HandlingMethod.RETURN_CORRECTION),
+                        eq("001-st-1"),
+                        any(),
+                        any()))
+                .thenReturn(RentalDecisionOutcome.unavailable())
+                .thenReturn(RentalDecisionOutcome.unavailable())
+                .thenReturn(RentalDecisionOutcome.rejected("REJECTED", "RENTAL_ENDED", null));
+
+        mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-recheck-rej/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_MASTER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "version":1,
+                                  "decision":"CORRECTION",
+                                  "handlingMethod":"RETURN_CORRECTION",
+                                  "returnStationId":"001-st-1"
+                                }
+                                """))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"));
+
+        mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-recheck-rej/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_MASTER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":2,"decision":"NO_ISSUE","publicReply":"재확인 유도"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RPT_VERSION_CONFLICT"));
+
+        Report reverted = reportRepository.findById("rpt-recheck-rej").orElseThrow();
+        assertThat(reverted.getStatus().name()).isEqualTo("RECEIVED");
+        assertThat(reverted.getFinalDecision()).isNull();
+
+        // 3) 운영 종료 확정(ENDED) 뒤 중앙 MASTER의 결정(API-RPT-10) 및 미종결 신고 답변 저장(API-RPT-11)
+        tenantSnapshotRepository.saveAndFlush(
+                TenantSnapshot.create(TenantStatus.ENDED, 10L, now, now, 10L, null, null, null));
+
+        mvc.perform(post(CENTRAL_REPORTS_URL + "/rpt-central-open/decisions")
+                        .with(centralMaster())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":1,"decision":"RECOVERY_NEEDED","memo":"종료 후 중앙 회수 지시"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.data.finalDecision").value("RECOVERY_NEEDED"));
+
+        mvc.perform(get(CENTRAL_REPORTS_URL + "/rpt-central-open").with(centralMaster()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.decisions[0].actorRole").value("CENTRAL_MASTER"));
+
+        mvc.perform(put(CENTRAL_REPORTS_URL + "/rpt-central-open/reply")
+                        .with(centralMaster())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":2,"publicReply":"회수 작업 진행 중입니다."}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.data.changeKind").value("NEW"));
+    }
 }

@@ -56,7 +56,7 @@ public interface ReportRepositoryCustom {
 
     UnprocessedSummaryRow countUnprocessedSummary(Instant longPendingCutoff);
 
-    int claimReportForCorrectionPending(String reportId, long expectedVersion);
+    int claimReportForPendingDecision(String reportId, long expectedVersion, boolean markInProgress);
 
     int revertCorrectionPendingIfUnresolved(String reportId);
 

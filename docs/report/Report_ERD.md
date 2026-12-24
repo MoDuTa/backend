@@ -214,7 +214,7 @@ rental이 거절하면 `UPDATE … SET intake_status = 'REJECTED', status = 'CLO
 | `site_checked_at` | timestamptz | Y | 없음 | 현장 확인 시각. 반납 보정에서는 선택(D-RPT-25) | F-RPT-03 |
 | `site_station_id` | varchar(40) | Y | 없음 | 위치 정정에서 확인한 대여소 | F-RPT-03 |
 | `memo` | varchar(300) | Y | 없음 | 내부 메모. 처리 담당자만 봄 | F-RPT-02·03 |
-| `public_reply` | varchar(500) | Y | 없음 | 이 결정과 함께 낸 시민 공개 답변. 결정이 수락될 때 `report_reply`로 옮김 | F-RPT-03 |
+| `public_reply` | varchar(500) | Y | 없음 | 이 결정과 함께 낸 시민 공개 답변. 결정이 수락될 때 `report_reply`로 옮김(대기 중 별도 최신 답변이 이미 저장되었으면 덮어쓰지 않음, D-RPT-26) | F-RPT-03 |
 | `actor_id` | varchar(40) | N | 없음 | 담당자 계정 번호 | F-RPT-02·03 |
 | `actor_role` | varchar(16) | N | 없음 | 담당자 역할 | F-RPT-03 |
 | `request_id` | varchar(80) | N | 없음 | 요청 추적 번호(`X-Request-ID`). rental 호출에도 넘김 | F-RPT-03 |
