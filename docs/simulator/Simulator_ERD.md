@@ -113,7 +113,7 @@ erDiagram
 | `virtual_location` | 가상 단말이 지금 있는 곳과 최근 인식 비콘 | 가상 위치 | `central_simulator` | 가상 단말 수와 같음 |
 | `device_session` | 가상 단말이 지금 들고 있는 대여 세션 | 가상 단말의 세션(대여 번호, 세션 키, 세션 유효 시간, 받은 시각) | `central_simulator` | 대여 중·임시잠금인 자전거 수. 세션을 버리면 행을 지움 |
 | `unlock_attempt` | 대여 요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과 | 가상 단말의 요청별 단말 난수와 단말 임시 키, 해제 실행 기록, 요청별 해제 결과 | `central_simulator` | 허가 토큰을 받은 요청 수. 하루(안) 지난 행은 지움 |
-| `session_request` | 세션 키 요청에서 실행한 요청 증명과 그때 돌려준 증거 | 가상 단말의 세션 키 요청 기록(요청 난수, 요청 종류, 돌려준 증거) | `central_simulator` | 세션 키로 한 임시잠금 해제·세션 종료 수. 하루(안) 지난 행은 지움 |
+| `session_request` | 세션 키 요청에서 실행한 요청 증명과 그때 돌려준 증거 | 가상 단말의 세션 키 요청 기록(요청 난수, 요청 종류, 돌려준 증거) | `central_simulator` | 세션 키로 한 임시잠금 해제·세션 종료 수. 하루(안) 지났고 그 대여의 유효한 세션이 없는 행은 지움 |
 | `pending_event` | rental의 확인 순번을 아직 받지 못한 사건 기록 | 미전송 사건 | `central_simulator` | 단말마다 보통 0~2건. LTE 끊김 재현 중에는 그동안의 사건 수만큼 |
 | `lock_result` | 가상 단말의 마지막 잠금 결과 | 가상 단말의 마지막 잠금 결과, 마지막 잠금에 한정한 검증 자료 | `central_simulator` | 한 번이라도 잠근 가상 단말 수. 다시 잠그면 덮어씀 |
 | `lock_gps_point` | 마지막 잠금 결과에 담은 GPS 위치 하나 | 가상 위치의 정지 후 GPS 좌표와 수평 오차 목록 | `central_simulator` | 잠금 결과 한 건에 0~5행 |
@@ -407,11 +407,13 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | FK | `fk_session_request_virtual_device` | `device_id → virtual_device(device_id)` | 요청을 받은 단말 | F-SIM-09 |
 | CHECK | `ck_sreq_proof` | `request_type IN ('TEMP_UNLOCK','SESSION_END') AND octet_length(proof_nonce) = 16 AND octet_length(proof_tag) = 32` | 실행하는 요청 두 가지만 남김. 난수 16바이트, 태그 32바이트 | D-SIM-27 |
 | CHECK | `ck_sreq_sign` | `octet_length(evidence_signature) = 64 AND octet_length(evidence_body) > 0` | 서명 길이 | Rent API 명세서 1.3 |
-| INDEX | `ix_sreq_purge` | `(executed_at)` | 하루 지난 행 지우기(6장) | F-SIM-11 5단계 |
+| INDEX | `ix_sreq_purge` | `(executed_at)` | 하루 지난 행을 찾아, 그 대여의 유효한 세션이 없는 것만 지우기(6장) | F-SIM-11 5단계, D-SIM-27 |
 
 **같은 요청은 한 번만 실행(F-SIM-09 2단계, D-SIM-27).** 새 요청은 세션 키로 태그를 확인한 뒤 `virtual_device` 행을 잡은 한 트랜잭션에서 `INSERT … ON CONFLICT (device_id, rental_id, proof_nonce) DO NOTHING`이 1행일 때만 잠금을 열거나 세션을 버리고, 돌려줄 증거를 이 행에 함께 넣습니다. 기록과 실행이 한 트랜잭션이라 '기록만 있고 결과를 모르는' 행은 남지 않습니다.
 
-**다시 온 요청(응답 유실).** 세션을 확인하기 전에 이 행을 먼저 찾습니다. 요청 종류와 태그가 저장한 값과 같으면 다시 실행하지 않고 `evidence_body`·`evidence_signature`를 그대로 돌려줍니다. 세션 종료 뒤에는 세션 키가 없으므로 태그를 다시 계산하지 않고 저장한 바이트와 비교합니다. 같은 난수인데 요청 종류나 태그가 다르면 거절합니다.
+**다시 온 요청(응답 유실).** 세션을 확인하기 전에 이 행을 먼저 찾습니다. 요청 종류와 태그가 저장한 값과 같으면 다시 실행하지 않고 `evidence_body`·`evidence_signature`를 그대로 돌려줍니다. 세션 종료 뒤에는 세션 키가 없으므로 태그를 다시 계산하지 않고 저장한 바이트와 비교합니다. 같은 난수인데 요청 종류나 태그가 다르면 거절합니다. 세션의 만료를 판정할 DB 시각은 이 행을 찾은 다음에 읽습니다. 먼저 읽으면 그 사이에 세션이 만료되어 기록이 지워졌을 때 같은 증명을 다시 실행할 수 있습니다.
+
+**지우는 조건(6장, D-SIM-27).** `DELETE … WHERE executed_at < now() - interval '1 day' AND NOT EXISTS (SELECT 1 FROM device_session …)`로 지웁니다. 안쪽 조회의 조건은 `device_id`와 `rental_id`가 같고 `session_key_enc IS NOT NULL AND expires_at >= now()`인 세션입니다. 세션 유효 시간(1회 이용 시간 + 지자체 도난 기준, Rent D-RNT-83)이 하루를 넘어도 세션이 살아 있는 동안에는 기록이 남아 같은 증명이 다시 실행되지 않습니다. 기록을 지운 뒤에는 같은 세션 키의 세션이 다시 생기지 않습니다. rental이 같은 키를 다시 주는 것은 시도 마감(요청 번호 발급 + 60초) 안의 재승인뿐이고, 예비 경로는 새 키를 만들기 때문입니다(Rent D-RNT-171·173, F-RNT-04 A1).
 
 재부팅 재현은 이 행을 지우지 않습니다. 식별번호를 뗄 때는 세션과 함께 지웁니다(안).
 
@@ -839,7 +841,7 @@ simulator에는 회원의 개인정보가 없습니다. 계정 번호는 ROOT의
 | `server_key` | 다음 단말 공통 설정 입력까지 | 지자체 단위 전체 교체라 새 목록에 없는 서명 공개키는 그때 지움. 지자체가 철거돼도 남으며 API-SIM-09에 `isConfigured = false`로 보임 | D-SIM-24·29 |
 | `device_session` | 세션을 버릴 때까지 | 잠금·세션 종료·세션 교체·식별번호 해제 때 지움 | D-SIM-18 |
 | `unlock_attempt` | 난수를 낸 시각부터 하루(안) | 하루 한 번 `ix_unlock_purge`로 지움. 만료된 난수와 임시 개인키도 이때 함께 지움. 상태 보고의 '최근 해제 실행 기록'은 그 안의 것만 담음 | D-SIM-17·30 |
-| `session_request` | 실행한 시각부터 하루(안) | 하루 한 번 `ix_sreq_purge`로 지움. 식별번호를 뗄 때도 지움(안). 그 뒤에 같은 요청 증명이 다시 오면 세션이 없어 실행되지 않음 | D-SIM-27 |
+| `session_request` | 실행한 시각부터 하루(안). 그 뒤에도 같은 단말과 대여의 유효한 세션이 있으면 그 세션이 끝나거나 만료될 때까지 | 하루 한 번 `ix_sreq_purge`로 찾아 지움(3.5). 식별번호를 뗄 때도 지움(안). 지운 뒤에 같은 요청 증명이 다시 오면 유효한 세션이 없어 실행되지 않음 | D-SIM-27 |
 | `pending_event` | 확인 순번을 받을 때까지 | 확인 순번까지 지움. 식별번호를 뗀 단말에 남은 것은 콘솔에 보이며 지우지 않음 | S1, F-SIM-11 E3 |
 | `lock_result`, `lock_gps_point` | 다음 잠금까지 | 다음 잠금 결과로 덮어씀. 식별번호를 뗄 때 지움(안) | D-SIM-12, D-SIM-15 |
 | `bike_copy`, `station_copy`, `virtual_beacon`, `copy_sync` | 계속 둠 | 원본에서 없어지지 않는 값. 철거된 비콘과 폐쇄된 대여소도 남김. 지자체가 철거돼도 남기고 사본 대조만 멈춤(3.12) | D-SIM-14, D-SIM-20 |

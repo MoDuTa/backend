@@ -740,7 +740,7 @@ CREATE INDEX ix_vloc_arrival ON virtual_location (move_arrive_at)
 CREATE INDEX ix_unlock_recent ON unlock_attempt (device_id, executed_at DESC)
     WHERE status = 'EXECUTED';  -- 단말 응답과 상태 보고에 담을 최근 해제 실행 기록
 CREATE INDEX ix_unlock_purge ON unlock_attempt (nonce_issued_at);  -- 하루 지난 행 지우기(6장)
-CREATE INDEX ix_sreq_purge ON session_request (executed_at);  -- 하루 지난 행 지우기(6장)
+CREATE INDEX ix_sreq_purge ON session_request (executed_at);  -- 하루 지났고 유효한 세션이 없는 행 지우기(6장)
 CREATE INDEX ix_bike_fingerprint ON bike_copy (key_fingerprint)
     WHERE key_fingerprint IS NOT NULL;  -- 키를 적재할 때 같은 공개키의 자전거 찾기(F-SIM-01 4단계)
 CREATE INDEX ix_stn_tenant ON station_copy (tenant_id, station_id)
