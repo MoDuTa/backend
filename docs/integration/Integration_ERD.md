@@ -1407,7 +1407,7 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 |---|---|---|---|
 | 철회 정정본 제공 기한과 기존 기관 접수 종료 뒤 철회 접수 창구·본인 확인·전달 절차는? REVOKED 정정본·반영분 유지·미전송분 파기·처리 종료는 확정이다. | `migration_member` · D-ITG-47 | 기존 기관·Account·승계 서비스 | 회원 자료 수집 전 |
 | 종료 확정본의 빠진 회원 사유 목록(`DROPPED`)을 어떤 형식으로 받을까? 등록 응답을 잃은 회원이 빠졌을 때 종료 요청의 `NOT_FOUND`는 어떻게 닫을까? | `migration_file`, `transfer_request` · API-ACC-93 | 기존 기관·Account | 회원 자료 수집 전 |
-| Account 최신 EV-ACC-12·13 및 API-ACC-62·93·94의 지역 구독 권한과 통합 시험은? 필드·경로는 제공자 원본을 따른다. | `member_origin` · EV-ACC-12·13, API-ACC-62 | Account·인프라 | 실자료 연동 전 |
+| Account 최신 EV-ACC-12·13 및 API-ACC-62·93·94의 통합 시험은? 필드·경로는 제공자 원본을 따른다. | `member_origin` · EV-ACC-12·13, API-ACC-62 | Account·인프라 | 실자료 연동 전 |
 | 운영 종료 미전송 종료(D-ITG-55) 및 30일(안) 후속 처리(D-ITG-58)의 서비스 간 통합 시험과 안내 증빙은? | `temporary_record`, `pending_list` · D-ITG-51 | Account·Tenant | 지역 철거 절차 확정 전 |
 | 기한 뒤 30일(안)에 남은 권리의 최종 판정 주체·종료 사유, 원본과 대조 근거의 파기 기산점·최장 기한은? | `migration_member`, `temporary_record`, `transfer_request` · D-ITG-58 · 기능명세서 5.2 | 기존 기관·지자체·개인정보 담당·Billing·Rental·Mileage | 실제 회원 자료 수령 전 |
 | 기관별 형식·단위와 미제공 증빙은 어떤 대응표로 검증할까? | `source_config`·`policy_delivery` · API-POL-20 | 기존 기관·Policy | 정책 초안 통합 시험 전 |
@@ -1415,7 +1415,7 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 | 대량 분할이 필요할 때 전량 검증과 인프라 최종 확인을 어떻게 기록할까? | `closure_review`, `guidance_list` · API-ITG-10, API-ACC-77·78 | Tenant·Account·인프라 | 철거 전 부하 시험 전 |
 | 명단과 검증 근거를 각각 언제 파기하며 승인 기한이 먼저 끝나면 어떤 대체 증빙을 인정할까? | `guidance_list`, `guidance_member` · [보존·파기 협의안](Integration_API명세서.md#itg-bulk-plan) | Account·Tenant·기관·개인정보 담당 | 실자료 연동 전 |
 | 네 업무 목록의 필드·전량 확인 방식·조회 상한과 Tenant 재조회 증빙의 보존·접근 기준은? | `pending_list`·`closure_review` · API-ITG-10, F-TNT-12 | Tenant | 철거 전 인계 시험 전 |
-| EV-ACC-04의 구독과 재처리 권한을 지역별로 어떻게 제한할까? | `withdrawal_notice`, `transfer_request` · F-ITG-09·15 | Account·인프라 | 실자료 연동 전 |
+| [지역 통지](Integration_API명세서.md#itg-region-topics) 구독·재처리 시 다른 지역의 회원 조회·저장·파기가 차단되는가? | `withdrawal_notice`, `member_origin`, `transfer_request` · EV-ACC-04·12·13 | Account·인프라 | 계정 사전 등록 전 |
 | 지역 서비스를 함께 철거할 때 미확정 자산의 최종 대조와 미발행 경보를 누가 인수하고 어떤 증빙으로 확인할까? | `asset_stage`, `asset_row`, `alert_request` · F-ITG-14, F-TNT-12 | Tenant·인프라·운영 | 지역 철거 절차 확정 전 |
 
 ## 부록. 후속 작업과 검증
