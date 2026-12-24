@@ -541,7 +541,7 @@ D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-40
 | `requested_at` | timestamptz | N | 없음 | 최초 요청, 재전송으로 갱신 금지 | 03·05 |
 | `priority` | varchar(32) | N | 없음 | 처리 우선순위 | 03·05 |
 | `expires_at` | timestamptz | Y | 없음 | 저장·발송 기한, 기한 없는 유형만 비움 | 03·05 |
-| `payload` | jsonb | N | 없음 | 최소 표시 변수와 사유. 보안 알림은 소셜 연결·해제 등 변경 종류만 저장 | 02·03·05 |
+| `payload` | jsonb | N | 없음 | 최소 표시 변수와 사유. 보안 알림은 변경 종류만 저장. LOGIN_ID_ADDED는 구버전 호환용 | 02·03·05 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 
@@ -554,7 +554,7 @@ D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-40
 | CHECK | `ck_send_request_target_type` | `CHECK (target_type IN ('APP', 'WEB_ROLE', 'WEB_OPERATOR', 'OPS'))` | 허용된 코드만 사용 | D 02 · 구현 제안 |
 | CHECK | `ck_send_request_assignment_no_range` | `CHECK (assignment_no BETWEEN 0 AND 9007199254740991)` | 음수 차단 및 JSON 안전 범위 | 공통 규격 1·7.1 |
 | CHECK | `ck_send_request_priority` | `CHECK (priority IN ('URGENT', 'NORMAL', 'BULK'))` | 허용된 코드만 사용 | D 01 · 구현 제안 |
-| CHECK | `ck_send_request_security` | `kind<>'ACCOUNT_SECURITY' OR (source_service='ACCOUNT' AND target_type='APP' AND tenant_id IS NULL AND priority='NORMAL' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours' AND jsonb_typeof(payload)='object' AND payload ? 'action' AND payload-'action'='{}'::jsonb AND coalesce(payload->>'action','') IN ('SOCIAL_LINKED','SOCIAL_UNLINKED','PHONE_CHANGED','PASSWORD_RESET','ACCOUNT_RECOVERED','RECOVERY_CODE_REISSUED','PHONE_DETACHED','MIGRATION_LINKED'))` | 변경 종류만 허용 | EV-ACC-11 |
+| CHECK | `ck_send_request_security` | `kind<>'ACCOUNT_SECURITY' OR (source_service='ACCOUNT' AND target_type='APP' AND tenant_id IS NULL AND priority='NORMAL' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours' AND jsonb_typeof(payload)='object' AND payload ? 'action' AND payload-'action'='{}'::jsonb AND coalesce(payload->>'action','') IN ('SOCIAL_LINKED','SOCIAL_UNLINKED','PHONE_CHANGED','PASSWORD_RESET','ACCOUNT_RECOVERED','RECOVERY_CODE_REISSUED','LOGIN_ID_ADDED','PHONE_DETACHED','MIGRATION_LINKED'))` | `LOGIN_ID_ADDED`는 기존 행 보존과 직전 버전 쓰기에만 허용. 현재 발행 종류는 [Account EV-ACC-11](../account/Account_API명세서.md#ev-acc-11)을 따름 | EV-ACC-11 |
 | FK | `fk_send_request_notice` | `FOREIGN KEY (notice_id) REFERENCES notice (notice_id) ON DELETE RESTRICT` | 공지원인 · 삭제 제한 | D 18 · 관계 제안 |
 | CHECK | `ck_send_request_bike_ops` | `CHECK (source_service<>'BIKE' OR (target_type='OPS' AND tenant_id IS NOT NULL AND kind IN ('BIK_REPAIR_DELAY','BIK_INVALID_RELEASE','BIK_UNKNOWN_BIKE','BIK_BAD_INTAKE') AND priority='URGENT' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours'))` | Bike 경보 4종의 운영 채널·긴급도·최초 기한 고정 | D 44 |
 | UNIQUE INDEX | `uq_send_request_notice` | `(notice_id,target_id) WHERE notice_id IS NOT NULL AND target_type='APP'` | 중요 공지 계정별 한 건 | R-NTF-03 · D 18 |
@@ -834,6 +834,8 @@ R-NTF-04
 | 공통 | 전송 후 7일 · 수신 후 30일 · 멱등 키 24시간 모두 제안 | 만료 배치. 미전송 또는 미해결 건 제외 | 공통 규격 10장 |
 
 ## 7. 미정 및 협의 제안
+
+- F-NTF-03 알림 저장 및 전송의 `LOGIN_ID_ADDED`는 DB 호환용이다. 구버전 쓰기와 미처리 통지가 끝나고 보존 중인 해당 행도 없음을 확인한 뒤에만 별도 마이그레이션으로 허용 목록을 줄인다. 현재 알림의 발행·발송 대상에는 추가하지 않는다.
 
 | 검토 사항 | 영향 범위 | 협의 대상 | 시점 |
 |---|---|---|---|
