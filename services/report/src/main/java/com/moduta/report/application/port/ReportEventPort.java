@@ -2,13 +2,14 @@ package com.moduta.report.application.port;
 
 import com.moduta.report.domain.report.CloseReason;
 import com.moduta.report.domain.report.NoticeChannel;
+import com.moduta.report.domain.report.ReplyChangeKind;
 import com.moduta.report.domain.report.ReportSubType;
 import com.moduta.report.domain.report.ReportType;
 import java.time.Instant;
 import java.util.UUID;
 import org.jspecify.annotations.Nullable;
 
-/** F-RPT-01·07 report 아웃박스 알림 이벤트 발행 포트(EV-RPT-01·04). */
+/** F-RPT-01·03·07 report 아웃박스 알림 이벤트 발행 포트(EV-RPT-01·02·04). */
 public interface ReportEventPort {
 
     /** EV-RPT-01 지자체 관리자(또는 운영 종료 후 중앙 MASTER) 신규 신고 알림 요청을 아웃박스에 기록한다. */
@@ -20,6 +21,15 @@ public interface ReportEventPort {
             boolean lossInUse,
             boolean tenantEnded,
             Instant receivedAt);
+
+    /** EV-RPT-02 신고 답변 알림 요청을 아웃박스에 기록한다(답변 본문은 담지 않는다). */
+    UUID publishReplyAlert(
+            String reportId,
+            String reporterId,
+            ReportType reportType,
+            int replySeq,
+            ReplyChangeKind changeKind,
+            Instant repliedAt);
 
     /** EV-RPT-04 시민 신고 종료 안내 요청을 아웃박스에 기록한다. */
     UUID publishCloseNotice(
