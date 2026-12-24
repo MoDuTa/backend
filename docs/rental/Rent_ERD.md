@@ -524,6 +524,8 @@ erDiagram
 
 관리자 반납 보정으로 끝난 대여에 늦게 온 잠금(F-RNT-03 A4)은 `rental` 행을 `SELECT … FOR UPDATE`로 잡은 뒤 `lock_judgement`와 `device_event`로 조건을 확인합니다. 맞으면 `UPDATE rental SET ended_at = :잠근 시각, … WHERE rental_id = ? AND end_reason = 'ADMIN_RETURN' AND ended_at > :잠근 시각`이 1건일 때만 같은 트랜잭션에서 `rental_fee`의 다음 차수와 EV-RNT-02를 넣습니다. `fee_revision`이 0이면 `ended_at`과 `is_late_return`만 바꿉니다.
 
+`ended_at`은 `started_at`보다 이를 수 없습니다. 잠근 시각을 계산할 때 `started_at`을 하한으로 둡니다(R-RNT-06, D-RNT-183). 요금 항목이 없는 대여의 `is_late_return`은 유예시간을 0분으로 보고 정하고, 첫 확정(F-RNT-15) 때 지정한 버전의 유예시간으로 다시 정합니다(D-RNT-133).
+
 잠금 결과를 반영하는 트랜잭션은 반납 판정 결과와 상관없이 `rental` 행을 먼저 잡고, 잡은 뒤에 읽은 상태로 기본 흐름, A3, A4, E4 가운데 하나를 고릅니다. 사건 저장과 이 처리는 한 트랜잭션입니다. 잡기 전에 읽은 상태로 고르면 그사이 신고 처리가 끝난 대여의 잠금이 감액도 이상 건도 없이 묻힙니다. 요금 미확정 대여의 첫 확정(F-RNT-15)도 `rental` 행을 잡은 뒤의 `ended_at`으로 계산합니다. 잡기 전의 값으로 계산하면 A4가 앞당기기 전의 종료 시각으로 요금이 확정됩니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |

@@ -3430,7 +3430,7 @@ EV-RNT-06은 없는 번호입니다.
 | endedAt | string | Y | 종료(반납 확정) 시각 |
 | returnStationId | string | N | 반납 대여소. 반납이 아니면 null |
 | endReason | string | Y | 종료 사유. `RETURNED`, `ADMIN_RETURN`, `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_CLOSED` |
-| isLateReturn | boolean | Y | 늦은 반납 표시. 초과 요금이 생긴 반납이면 참. 유예시간 안의 반납은 거짓(D-RNT-133) |
+| isLateReturn | boolean | Y | 늦은 반납 표시. 실제 종료 시각이 반납 예정 시각 + 유예시간을 넘기면 참. 초과 요금이 0원이어도 같음(D-RNT-133) |
 | isNoCharge | boolean | Y | 요금 없이 종료 표시 |
 | isCorrection | boolean | Y | 정정 표시. 도난 전환 → 반납 정정으로 다시 보낼 때만 참(D-RNT-102) |
 
