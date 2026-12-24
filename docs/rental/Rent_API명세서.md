@@ -3367,12 +3367,14 @@ EV-RNT-06은 없는 번호입니다.
 
 다시 보낼 때는 최종 거절된 차수를 제외한 가장 큰 차수를 같은 내용으로 보냅니다. 받는 쪽은 더 큰 차수만 반영하고, billing은 이미 처리한 차수면 그 결과(EV-BIL-01)만 다시 알립니다.
 
+탈퇴 확정으로 회원 번호를 지운 대여(F-RNT-27 탈퇴 잠금)는 첫 확정, 정정, 다시 보내기 모두 `userId`를 null로 보냅니다(D-RNT-184). 앞서 회원 번호를 담아 보낸 차수를 다시 보낼 때도 같습니다. billing은 저장한 회원 번호로 반영하고(Billing D-BIL-60), 중앙 rental은 반영 대기 요금을 두지 않습니다.
+
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
 | rentalId | string | Y | 대여 번호 |
 | rentRequestId | string | Y | 대여 요청 번호 |
-| userId | string | Y | 이용자 |
-| passId | string | Y | 이용권 번호 |
+| userId | string | N | 이용자. 탈퇴 확정으로 회원 번호를 지운 대여면 차수와 상관없이 null(D-RNT-184) |
+| passId | string | Y | 이용권 번호. `userId`가 null인 첫 확정에서 billing이 회원을 찾는 값 |
 | feeRevision | integer | Y | 확정 차수. 1이 첫 확정, 2 이상이 정정 |
 | amount | integer | Y | 확정 요금(원). 0 이상 |
 | endReason | string | Y | 종료 사유(1.2의 다섯 값) |
@@ -3414,7 +3416,7 @@ EV-RNT-06은 없는 번호입니다.
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `{tenantId}.rental.ride-ended` | rentalId | 1 | S3 대여 종료 5단계(최초 종료). F-RNT-03 자전거 반납 A3-1에서 도난 전환을 단말 증거로 반납으로 바꾸면 정정 표시를 붙여 한 번 다시 보냄(D-RNT-102) | mileage(F-MIL-06 반납 완료 마일리지 적립), statistics(F-STT-03 통계 사전 집계 반영), 중앙 rental(F-RNT-34), 지역 prediction(F-PRD-03 재고·이용 기록 남기기) |
+| `{tenantId}.rental.ride-ended` | rentalId | 1 | S3 대여 종료 5단계(최초 종료). F-RNT-03 자전거 반납 A3-1에서 도난 전환을 단말 증거로 반납으로 바꾸면 정정 표시를 붙여 한 번 다시 보냄(D-RNT-102). 탈퇴 확정으로 회원 번호를 지운 대여는 다시 보내지 않음(D-RNT-184) | mileage(F-MIL-06 반납 완료 마일리지 적립), statistics(F-STT-03 통계 사전 집계 반영), 중앙 rental(F-RNT-34), 지역 prediction(F-PRD-03 재고·이용 기록 남기기) |
 
 - mileage는 종료 사유가 `RETURNED`이고 늦은 반납 표시가 없을 때만 적립하고, 정정 표시가 있으면 적립하지 않았던 대여만 한 번 다시 판정합니다. statistics는 정정 표시가 붙은 것을 버리고 요금 없이 종료는 세지 않습니다. prediction은 `RETURNED`이고 정정 표시가 없는 것만 반납 건수로 셉니다.
 - 요금 없이 종료로 뒤에 정정된 건(F-RNT-07 A2-2)은 이 이벤트를 다시 보내지 않고 API-RNT-42로 알립니다.
@@ -3874,7 +3876,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
 | [EV-RNT-11](#ev-rnt-11) 이용자 선점 자리 해제 | 지역 rental | `userId`, `tenantId`(봉투), `rentRequestId`, `releaseReason`, `isReoccupied`, `feeRevision`, `feeAmount` | `pk_slot_release`(대여 요청 번호 + 재선점 여부). 같은 해제가 다시 와도 결과가 같음. 재선점한 자리에는 재선점 전 해제를 적용하지 않음 | F-RNT-33 쓰임 4. 그 번호가 자리에 있으면 비움. 없으면 자리는 두고 해제한 번호로 기록(E4). 차수 1·0원 초과·미반영이면 반영 대기 요금 등록(반영한 차수가 이미 있으면 두지 않음, E5). 누락: 막힌 이용자가 다시 시도할 때 지역 rental이 다시 보냄(D-RNT-132) |
-| [EV-RNT-02](#ev-rnt-02) 요금 확정·정정 | 지역 rental | `rentalId`, `userId`, `feeRevision`, `amount`, `endReason`, `endedAt`, `returnStationId` | 대여 번호별 더 큰 차수만 반영 | F-RNT-33 쓰임 5(차수 1이고 0원 초과이며 반영 전이면 반영 대기 요금. 차수 2 이상은 새로 두지도 바꾸지도 않음), F-RNT-34 2단계(중앙 이용 내역의 요금·종료 사유·종료 시각·반납 대여소). 대여 종료보다 먼저 오면 요금만 적어 두고 합침(E2). 누락: 지역 rental의 다시 보내기(F-RNT-22 E3) |
+| [EV-RNT-02](#ev-rnt-02) 요금 확정·정정 | 지역 rental | `rentalId`, `userId`(탈퇴 확정으로 회원 번호를 지운 대여는 null), `feeRevision`, `amount`, `endReason`, `endedAt`, `returnStationId` | 대여 번호별 더 큰 차수만 반영 | F-RNT-33 쓰임 5(차수 1이고 0원 초과이며 반영 전이면 반영 대기 요금. `userId`가 null이면 두지 않음. 차수 2 이상은 새로 두지도 바꾸지도 않음), F-RNT-34 2단계(중앙 이용 내역의 요금·종료 사유·종료 시각·반납 대여소). 대여 종료보다 먼저 오면 요금만 적어 두고 합침(E2). 누락: 지역 rental의 다시 보내기(F-RNT-22 E3) |
 | [EV-RNT-03](#ev-rnt-03) 대여 종료 | 지역 rental | `rentalId`, `userId`, `tenantId`(봉투), `bikeNo`, `startedAt`, `dueAt`, `endedAt`, `rentStationId`, `returnStationId`, `endReason` | `pk_ride_history`(대여 번호). 같은 대여 번호가 다시 오면 무시(E1). 정정 표시가 붙은 것은 요금 확정·정정(EV-RNT-02)으로 반영하므로 새로 만들지 않음 | F-RNT-34 1단계. 탈퇴가 확정된 이용자의 건은 개인 내역으로 만들지 않음(E3). 누락: 공통 재시도와 DLQ 재처리, 철거 전에는 API-RNT-52의 보존에서 채움 |
 | [EV-RNT-12](#ev-rnt-12) 이관 대여 저장 | 지역 rental | `historyId`, `userId`, `tenantId`(봉투), `bikeNo`, 대여소, 시각, `endReason`, `legacyFee`, `legacyFeeUnit` | `pk_ride_history`(이력 번호) | F-RNT-34 3단계. 구분 표시 없이 한 건을 만듦. 탈퇴 확정 뒤에 온 것은 넣지 않음(E3). 누락: 위와 같음 |
 | EV-BIL-01 요금 처리 결과 · [Billing API 명세서 4.1](../billing/Billing_API명세서.md) `central.billing.charge-processed` | billing(중앙) | `rentalId`, `revision`, `userId`, `result` | 대여 번호별 반영 차수 비교 | F-RNT-33 쓰임 6. 반영 완료면 어느 차수든 그 대여의 반영 대기 요금을 풀고 반영 차수를 기록. 최종 거절은 풀지도 걸지도 않음. 모르는 대여 번호는 반영한 차수만 기록(E6). 누락: 지역 rental이 EV-RNT-02를 다시 보내면 billing이 결과를 다시 알림(Billing F-BIL-17 대여 요금 확정과 미납 등록) |
