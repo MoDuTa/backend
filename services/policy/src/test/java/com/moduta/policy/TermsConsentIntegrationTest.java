@@ -167,6 +167,79 @@ class TermsConsentIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-POL-05 변경 추가로 예약을 전부 철회하면 검토와 저장에서 거절하고 기존 예약과 공지를 유지한다")
+    void rejectWithdrawalByAdd() throws Exception {
+        var base = start();
+        var at = Instant.now().plus(Duration.ofDays(15));
+        var id = reserve(base, 1, at, "원문 + B");
+        var request = new TermsChanges.Command("ADD", base, 2L, id, at, "GENERAL", "원문", "조항 추가", List.of());
+        var master = fromGateway().user(UserRole.CENTRAL_MASTER, "admin");
+        for (var path : List.of("/central/policy/terms-change-reviews", "/central/policy/terms-changes")) {
+            mvc.perform(post(path)
+                            .with(master)
+                            .header("Idempotency-Key", "withdraw-by-add")
+                            .contentType("application/json")
+                            .content(json.writeValueAsBytes(request)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("POL_INVALID_INPUT"));
+        }
+        assertThat(jdbc.sql("SELECT body FROM document_version WHERE reservation_id=? AND cancelled_at IS NULL")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("원문 + B");
+        assertThat(jdbc.sql("SELECT action FROM notice_dispatch")
+                        .query(String.class)
+                        .list())
+                .containsExactly("PUBLISH");
+        assertThat(jdbc.sql("SELECT count(*) FROM policy_change")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-POL-05 변경 추가는 조정한 일정에서 시행 직전의 원문을 기준으로 철회 여부를 판별한다")
+    void rejectAddAfterReordering() {
+        var base = start();
+        var now = Instant.now();
+        var at = now.plus(Duration.ofDays(15));
+        var id = reserve(base, 1, at, "원문 + B");
+        var later = reserve(base, 2, now.plus(Duration.ofDays(40)), "원문 + C");
+        var move = new TermsChanges.Follow(later, "원문 + C", null, null, now.plus(Duration.ofDays(10)));
+        var request = new TermsChanges.Command("ADD", base, 3L, id, at, "GENERAL", "원문 + C", "조항 추가", List.of(move));
+        for (boolean save : List.of(false, true)) {
+            assertThatThrownBy(() -> terms.execute(request, "admin", save))
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(POL_INVALID_INPUT));
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM notice_dispatch")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-POL-05 기존 예약의 조항을 유지하며 추가한 변경은 같은 예약에 저장하고 공지를 교체한다")
+    void keepExistingChangeOnAdd() {
+        var base = start();
+        var at = Instant.now().plus(Duration.ofDays(15));
+        var id = reserve(base, 1, at, "원문 + B");
+        var request = new TermsChanges.Command("ADD", base, 2L, id, at, "GENERAL", "원문 + B + C", "C 추가", List.of());
+        assertThat(terms.execute(request, "admin", false)).containsEntry("isSavable", true);
+        var result = json.valueToTree(terms.execute(request, "admin", true)).at("/results/0");
+        assertThat(result.get("reservationId").asString()).isEqualTo(id);
+        assertThat(result.get("outcome").asString()).isEqualTo("REPLACED");
+        assertThat(result.get("noticeAction").asString()).isEqualTo("REPLACE");
+        assertThat(jdbc.sql("SELECT body FROM document_version WHERE reservation_id=? AND cancelled_at IS NULL")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("원문 + B + C");
+    }
+
+    @Test
     @DisplayName("F-POL-05 직전 원문으로 되돌린 교체는 고지 기간 없이 철회하고 기존 공지만 제거한다")
     void withdrawReplacement() {
         var base = start();
