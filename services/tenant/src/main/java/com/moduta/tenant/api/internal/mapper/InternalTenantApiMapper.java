@@ -1,0 +1,26 @@
+package com.moduta.tenant.api.internal.mapper;
+
+import com.moduta.tenant.api.internal.dto.*;
+import com.moduta.tenant.application.tenant.dto.*;
+import org.mapstruct.Mapper;
+
+@Mapper(
+        nullValueCheckStrategy = org.mapstruct.NullValueCheckStrategy.ALWAYS,
+        nullValueMappingStrategy = org.mapstruct.NullValueMappingStrategy.RETURN_DEFAULT)
+public interface InternalTenantApiMapper {
+    TenantFlagsResponse toResponse(TenantFlagsResult result);
+
+    ReservationResponse toResponse(ReservationResult result);
+
+    ReservationOutcomeResponse toResponse(ReservationOutcomeResult result);
+
+    TenantStatusResponse toResponse(TenantStatusResult result);
+
+    TenantInfoResponse toResponse(TenantInfoResult result);
+
+    SelectableTenantResponse toResponse(SelectableTenantResult result);
+
+    TenantInfoListResponse toResponse(TenantInfoListResult result);
+
+    SelectableListResponse toResponse(SelectableListResult result);
+}

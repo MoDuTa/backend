@@ -27,10 +27,33 @@ class MigrationRequestTest {
     TransactionTemplate transaction;
 
     @Test
+    @DisplayName("F-ACC-02 시민 소셜 로그인은 가입 증표와 전화번호 인증을 만들 수 없고 정상 시민은 자체 자격이 필요하다")
+    void socialIsNotASignupFlow() {
+        assertThatThrownBy(() -> jdbc.sql(
+                                "INSERT INTO account(account_id,role_code,status,joined_at) VALUES ('social','CITIZEN','ACTIVE',now())")
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("ck_account_citizen_login");
+        assertThatThrownBy(() -> jdbc.sql("""
+          INSERT INTO signup_proof(proof_hash,proof_type,status,subject_key,expires_at)
+          VALUES (repeat('f',64),'SOCIAL','ISSUED',repeat('b',64),now()+interval '10 minutes')
+          """).update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("ck_signup_proof_proof_type");
+        assertThatThrownBy(() -> jdbc.sql("""
+          INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,binding_hash,message_cipher,expires_at)
+          VALUES ('challenge',repeat('b',64),1,'SOCIAL',repeat('c',64),decode('01'||repeat('00',37),'hex'),now()+interval '5 minutes')
+          """).update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("ck_phone_challenge_purpose");
+    }
+
+    @Test
     @DisplayName("F-ACC-30 이관 회원 첫 로그인에서 대전의 유효한 등록이 서울의 만료 기한을 연장하지 않는다")
     void activationDoesNotCompleteExpiredRequests() {
         openRegions(true);
-        jdbc.sql("UPDATE account SET status = 'ACTIVE', joined_at = clock_timestamp() WHERE account_id = 'pending'")
+        jdbc.sql(
+                        "UPDATE account SET status = 'ACTIVE', login_id='firstuser', password_hash='$argon2id$v=19$fixture', joined_at = clock_timestamp() WHERE account_id = 'pending'")
                 .update();
 
         assertThat(complete("002")).isOne();
@@ -74,7 +97,8 @@ class MigrationRequestTest {
     @DisplayName("F-ACC-30 이관 회원 첫 로그인 확정 시각을 생략하면 정상 전환을 거절한다")
     void activationRequiresDecisionTime() {
         openRegions(false);
-        assertThatThrownBy(() -> jdbc.sql("UPDATE account SET status = 'ACTIVE' WHERE account_id = 'pending'")
+        assertThatThrownBy(() -> jdbc.sql(
+                                "UPDATE account SET status = 'ACTIVE', login_id='firstuser', password_hash='$argon2id$v=19$fixture' WHERE account_id = 'pending'")
                         .update())
                 .isInstanceOf(DataIntegrityViolationException.class)
                 .hasStackTraceContaining("missing first login decision time");
@@ -112,8 +136,8 @@ class MigrationRequestTest {
     void handoffChecksTheExactDeadline() {
         openRegions(true);
         jdbc.sql("""
-                        INSERT INTO account (account_id, role_code, status, joined_at)
-                        VALUES ('member', 'CITIZEN', 'ACTIVE', now() - interval '2 years')
+                        INSERT INTO account (account_id, role_code, status, login_id, password_hash, joined_at)
+                        VALUES ('member', 'CITIZEN', 'ACTIVE', 'existing', '$argon2id$v=19$fixture', now() - interval '2 years')
                         """).update();
         jdbc.sql("UPDATE citizen_profile SET account_id = 'member' WHERE account_id = 'pending'")
                 .update();
@@ -205,7 +229,8 @@ class MigrationRequestTest {
     }
 
     private int activate(OffsetDateTime confirmed) {
-        return jdbc.sql("UPDATE account SET status = 'ACTIVE', joined_at = :confirmed WHERE account_id = 'pending'")
+        return jdbc.sql(
+                        "UPDATE account SET status = 'ACTIVE', login_id='firstuser', password_hash='$argon2id$v=19$fixture', joined_at = :confirmed WHERE account_id = 'pending'")
                 .param("confirmed", confirmed)
                 .update();
     }

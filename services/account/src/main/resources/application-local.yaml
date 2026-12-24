@@ -1,0 +1,8 @@
+spring:
+  config:
+    import: "optional:file:./.env[.properties]"
+
+moduta:
+  account:
+    octomo:
+      api-key: "${OCTOMO_API_KEY:}"

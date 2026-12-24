@@ -41,8 +41,8 @@ public final class SchemaCleaner extends AbstractTestExecutionListener {
                 jdbc.sql("TRUNCATE " + String.join(", ", tables) + " RESTART IDENTITY CASCADE")
                         .update();
             }
-            // ShedLock은 한 번 만든 행이 있다고 기억하므로 지우지 않고 잠금만 푼다
-            jdbc.sql("UPDATE shedlock SET lock_until = locked_at").update();
+            // ShedLock은 한 번 만든 행이 있다고 기억하므로 지우지 않고 잠금만 푼다. 잠근 시각으로 풀면 시계가 뒤로 갔을 때 다음 시험이 잠금을 얻지 못한다
+            jdbc.sql("UPDATE shedlock SET lock_until = 'epoch'").update();
             if (testContext.getAttribute(SEEDS) instanceof Map<?, ?> seeds) {
                 seeds.forEach((table, rows) -> jdbc.sql(
                                 "INSERT INTO %1$s SELECT * FROM json_populate_recordset(NULL::%1$s, ?::json)"

@@ -1,0 +1,44 @@
+package com.moduta.account.domain;
+
+import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.error.ErrorCode;
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+
+@Getter
+@RequiredArgsConstructor
+public enum AccountError implements ErrorCode {
+    ACC_INVALID_REQUEST(400, "입력값을 확인해 주세요."),
+    ACC_MANAGER_NAME_INVALID(400, "담당자 이름을 확인해 주세요."),
+    ACC_PASSWORD_MISMATCH(400, "현재 비밀번호가 맞지 않습니다."),
+    ACC_TOKEN_INVALID(401, "다시 로그인해 주세요."),
+    ACC_TOKEN_REUSED(401, "보안을 위해 로그아웃됐습니다. 다시 로그인해 주세요."),
+    ACC_LOGOUT_ONLY(403, "지금은 로그아웃만 할 수 있습니다."),
+    ACC_REQUESTER_INVALID(403, "요청한 계정을 확인할 수 없습니다."),
+    ACC_CONSENT_INPUT_CONFLICT(409, "처음 제출한 동의 내용과 다릅니다."),
+    ACC_CONSENT_REJECTED(409, "동의 내용을 확인할 수 없습니다. 약관을 다시 확인하고 제출해 주세요."),
+    ACC_PHONE_UNAVAILABLE(409, "이 전화번호로는 진행할 수 없습니다. 로그인, 이관 회원 첫 로그인, 아이디 찾기 또는 고객센터를 이용해 주세요."),
+    ACC_LOGIN_ID_TAKEN(409, "이미 쓰이는 아이디입니다. 다른 아이디를 입력해 주세요."),
+    ACC_PASSWORD_SAME(409, "지금 비밀번호나 로그인 ID와 다른 비밀번호를 입력해 주세요."),
+    ACC_SIGNUP_IN_PROGRESS(409, "가입이 진행 중입니다. 잠시 후 다시 시도해 주세요."),
+    ACC_SIGNUP_PROOF_INVALID(409, "가입 인증이 만료됐거나 입력이 처음과 다릅니다. 인증부터 다시 해 주세요."),
+    ACC_TENANT_ENDED(409, "운영이 종료된 지자체입니다."),
+    ACC_WITHDRAWAL_IN_PROGRESS(409, "탈퇴를 처리하고 있습니다. 결과를 확인해 주세요."),
+    ACC_CODE_RESEND_LIMITED(429, "아직 다시 인증을 요청할 수 없습니다."),
+
+    ACC_LOGIN_FAILED(401, "로그인 정보를 확인해 주세요."),
+    ACC_ACCOUNT_STOPPED(403, "사용 중지된 계정입니다. 상위 관리자에게 문의해 주세요."),
+    ACC_TENANT_TERMINATED(403, "운영이 종료된 지자체입니다."),
+    ACC_TEMP_PASSWORD_EXPIRED(403, "임시 비밀번호를 다시 발급받아 주세요."),
+    ACC_CREDENTIAL_CHANGED(409, "자격 정보가 변경되었습니다. 다시 로그인해 주세요."),
+    ACC_SESSION_NOT_ISSUED(409, "세션을 발급하지 못했습니다."),
+    ACC_SESSION_CHECK_UNAVAILABLE(503, "현재 세션을 확인할 수 없습니다."),
+    ACC_SESSION_SYNC_FAILED(503, "세션 변경을 준비할 수 없습니다."),
+    ACC_TEMPORARY_UNAVAILABLE(503, "잠시 후 다시 시도해 주세요.");
+    private final int status;
+    private final String message;
+
+    public BusinessException failure() {
+        return new BusinessException(this);
+    }
+}

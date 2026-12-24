@@ -2644,6 +2644,8 @@ flowchart TD
 |---|---|---|---|
 | 토큰 서명 검증 | gateway | 없음 | ① 공개 가능한 키와 키별 유효 범위만. 긴급 폐기한 키는 빠짐 |
 
+서명키 긴급 폐기로 만료 전 시민·배송기사 세션을 실제로 종료하면 같은 트랜잭션에 EV-ACC-02 세션 종료를 한 건 기록한다. 이미 종료했거나 자연 만료된 세션과 관리자 세션은 제외한다.
+
 **예외 흐름**
 - **E1**: account 응답 없음 → gateway는 기존 키를 마지막 정상 갱신부터 24시간 미만 사용(Gateway F-GWY-04). 모르는 키로 서명된 토큰은 막음. 그사이 긴급 폐기한 키로 서명된 토큰은 [세션](#acc-session)이 모두 끝나 [세션](#acc-session) 확인에서 막힘
 
@@ -2695,7 +2697,7 @@ flowchart TD
 | [지자체 MASTER](#acc-local-roles)가 최초 변경을 완료했으나 [소속 지자체](#acc-affiliation)의 [준비 전환](#acc-tenant-ready)이 미확인 | [준비 확인 대기 세션](#acc-limited-sessions)으로 판정. 본인 로그아웃(F-ACC-05)과 현재 로그인 [세션](#acc-session)의 토큰 갱신(F-ACC-04)만 허용. 일반 관리 업무는 차단 |
 | 응답 없음, 시간 초과 | 차단(확인할 수 없으면 통과시키지 않음) |
 
-Gateway는 보호 요청마다 현재 상태를 확인한다. Redis 누락·장애·원본 확인 표시 시 요청별로 F-ACC-20을 호출한다. 확인 실패 시 차단하고 이전 승인 결과를 재사용하지 않는다(D-GWY-09). 청구 담당자의 수동 업무·관련 알림 요청에서 Gateway는 외부 `X-Account-Status-Version`을 제거하고 검증한 세션의 로그인 당시 버전만 전달한다. 값이 없으면 해당 요청을 거절한다(공통 API·DB 규격 2장).
+Gateway는 보호 요청마다 현재 상태를 확인한다. Redis 사본이 없거나 불완전할 때, 장애가 있거나 원본 확인 표시가 있을 때 요청별로 F-ACC-20 세션·계정 상태 확인을 호출한다. 확인 실패 시 차단하고 이전 승인 결과를 재사용하지 않는다(D-GWY-09). 청구 담당자의 수동 업무·관련 알림 요청에서 Gateway는 외부 `X-Account-Status-Version`을 제거하고 검증한 세션의 로그인 당시 버전만 전달한다. 값이 없으면 해당 요청을 거절한다(공통 API·DB 규격 2장).
 
 본인 로그아웃은 유효한 Access를 선행 조건으로 요구하지 않고 F-ACC-05로 전달한다. account가 토큰을 검증하며 이 경로에서는 종료만 허용한다.
 
@@ -3626,18 +3628,18 @@ flowchart TD
 
 **세션**
 - gateway는 [JWT](#acc-jwt) 검증 뒤 account가 기록한 Redis [세션](#acc-session) 식별자·버전을 대조한다(D-MSA-37·44). Redis에서 확인하지 못할 때만 F-ACC-20으로 원본을 확인한다(Gateway D-GWY-03). 보호된 일반 관리 요청은 최초 변경 필요 여부를 검증한다. 해당 [지자체 번호](#acc-tenant-id)의 [준비 전환](#acc-tenant-ready)은 [지자체 MASTER](#acc-local-roles)에게만 확인한다. 토큰의 과거 값만으로 권한을 확대하지 않는다.
-- Redis 누락·원본 확인 표시·장애 시 Gateway가 보호 요청마다 F-ACC-20을 호출하고 실패 시 거절한다. 이전 판정을 재사용하지 않는다. 장애 복구 뒤 오래된 정상 기록이 남는 경우를 포함해 세션 교체·종료 직후의 차단을 검증한다.
+- Redis 사본 누락·손상·원본 확인 표시·장애 시 Gateway가 보호 요청마다 F-ACC-20 세션·계정 상태 확인을 호출하고 실패 시 거절한다. 이전 판정을 재사용하지 않는다. 장애 복구 뒤 오래된 정상 기록이 남는 경우를 포함해 세션 교체·종료 직후의 차단을 검증한다.
 - 현재 [세션](#acc-session)이 맞으면 account가 확인한 내용을 그 계정의 지금 기록 순번으로 Redis에 다시 쓴다. Redis에 더 높은 순번이 있으면 쓰지 않으므로, 진행 중인 변경의 '원본 확인' 표시나 더 새로운 기록을 덮지 않는다. 다만 1분(안)이 지난 표시의 순번이 DB보다 높으면 변경을 확정하지 못하고 남은 표시다. 이때는 처음 읽은 DB의 기록 순번이 그대로일 때만 표시보다 1 높게 올리고, 같은 [트랜잭션](#acc-transaction)에서 읽은 [세션](#acc-session)·계정 상태를 그 순번으로 다시 쓴다. 그사이 순번이 바뀌었으면 처음부터 다시 확인한다. 아직 확정하지 않은 변경이 있으면 부록 B.1 2단계에서 처음부터 다시 한다. Redis가 기록을 잃고 살아나도 이용자마다 첫 요청 한 번만 account에 묻게 된다.
-- Redis 세션 기록과 API-ACC-57 원본 응답은 `sessionId`, `sessionVersion`, `sessionType`, `isLogoutOnly`, `roleCode`, `tenantId`, `accountStatus`, `sessionAbsoluteExpiresAt`, `loginStateVersion`, `recordNo`를 공유한다. `needsSourceCheck`는 Redis 전용이다. account만 쓰고 Gateway만 읽는다(D-GWY-24).
+- Redis 세션 기록과 [API-ACC-57](Account_API명세서.md#api-acc-57) 원본 응답은 `result`, `accountId`, `sessionId`, `sessionVersion`, `sessionType`, `isLogoutOnly`, `roleCode`, `tenantId`, `accountStatus`, `sessionAbsoluteExpiresAt`, `loginStateVersion`, `recordNo`를 공유한다. `needsSourceCheck`는 Redis 전용이다. account만 쓰고 Gateway만 읽는다(D-GWY-24).
 - Gateway는 푸시 기기 등록 시 외부에서 들어온 `X-Session-ID`와 `X-Session-Absolute-Expires-At`을 지우고 검증한 세션 번호와 절대 만료 시각(시간대 포함)을 같은 이름으로 전달한다(D-GWY-12). notification은 기기와 세션에 묶어 보관한다.
 - 로그인한 신고 요청에는 Gateway가 외부 값을 제거하고 검증한 세션 종류를 `X-Session-Type`에 담는다. report는 탈퇴 처리 중이면 반납 확인 실패 신고만 허용한다(D-GWY-18, F-RPT-01).
 - notification은 등록된 세션 번호와 절대 만료 시각, EV-ACC-02를 사용한다. 둘 중 한 값이라도 없거나 만료·종료 처리된 등록에는 푸시를 보내지 않는다. 발송 전 Redis나 F-ACC-20을 조회하지 않는다(D-GWY-17). 탈퇴 확정(EV-ACC-04)은 해당 회원의 모든 등록을 정리한다.
 - F-ACC-03은 검증한 비밀번호와 같은 시점에 읽은 [자격 증명 버전](#acc-credential-version)을 S2에 전달한다. account 원본에서 로그인 가능 상태와 해당 버전([임시 비밀번호](#acc-temp-password)이면 최초 변경 필요·미만료도 포함)을 조건으로 이전 [세션](#acc-session) 종료와 새 현재 [세션](#acc-session) 지정을 함께 확정한다. 불일치·확인 실패 시 [세션 버전](#acc-session-version)·저장소·종료 [이벤트](#acc-event-notice)를 변경하지 않는다. 소셜 로그인은 연결된 본인 계정과 로그인 가능 상태로 판정한다.
 - F-ACC-07 최초 변경은 원래 제한 [세션](#acc-session) 종료를 변경과 함께 확정한다. 후속 S2는 변경 직후의 [자격 증명 버전](#acc-credential-version)과 [세션 버전](#acc-session-version)을 기준으로 새 [세션](#acc-session)을 지정한다. 뒤이은 재발급이나 다른 로그인이 먼저면 F-ACC-07 E4로 끝내고, 이미 끝낸 [세션](#acc-session)의 종료 [이벤트](#acc-event-notice)를 반복하지 않는다.
 - Redis 반영 순서(D-ACC-36·D-GWY-03). [세션](#acc-session)을 끝내거나 바꾸거나, 허용 범위를 줄이거나 푸는 처리는 모두 아래 순서를 따른다. 푸는 처리는 탈퇴·기사 중지의 거절 [원복](#acc-revert)과 [준비 전환](#acc-tenant-ready) 확인(F-ACC-23)이다
-  1. 그 계정의 Redis 기록을 '원본 확인' 표시로 바꾼다. 표시에는 계정마다 하나씩 오르는 기록 순번과 남긴 시각을 담는다. Redis에 더 높은 순번이 있으면 쓰지 않고 DB를 다시 읽어 새 순번으로 한다. gateway는 이 표시를 보면 F-ACC-20으로 원본을 확인한다
+  1. 그 계정의 Redis 기록을 '원본 확인' 표시로 바꾼다. 표시에는 계정마다 하나씩 오르는 기록 순번과 남긴 시각을 담는다. Redis에 더 높은 순번이나 같은 순번의 확정 기록이 있으면 쓰지 않고 DB를 다시 읽어 새 순번으로 한다. gateway는 이 표시를 보면 F-ACC-20으로 원본을 확인한다
   2. DB에 변경을 확정하고, 같은 [트랜잭션](#acc-transaction)에 Redis 반영 작업을 남긴다. 그 사이 다른 처리가 기록 순번을 올렸으면 1부터 다시 한다
-  3. 확정한 내용을 같은 순번으로 Redis에 쓴다. Redis에 더 높은 순번이 있으면 쓰지 않는다. 쓰지 못해도 표시가 남아 gateway가 원본을 확인하고, F-ACC-20이 DB의 순번이 표시의 순번과 같으면 그때 다시 쓴다. 확정하지 못하고 남은 표시는 1분(안) 뒤 F-ACC-20이 순번을 올려 바꾼다
+  3. 확정한 내용으로 같은 순번의 원본 확인 표시를 교체한다. 순번이 없거나 손상된 사본, 같은 순번이라도 필수값이 빠진 사본은 원본으로 복구한다. 역할에 따라 비워 두는 값과 정상 차단 기록은 손상으로 보지 않는다. 더 높은 순번의 기록과 순번을 알 수 없는 원본 확인 표시는 덮지 않는다. 쓰지 못해도 표시가 남아 gateway가 원본을 확인하고, F-ACC-20이 DB의 순번이 표시의 순번과 같으면 그때 다시 쓴다. 확정하지 못하고 남은 표시는 1분(안) 뒤 F-ACC-20이 순번을 올려 바꾼다
   4. Redis 반영 작업은 Redis에 확정한 순번의 기록('원본 확인' 표시가 아닌 것)이나 더 높은 순번이 있을 때까지 10초(안)마다 같은 내용을 다시 쓴다. 성공한 뒤 1분(안)이 지나 한 번 더 확인한다. Redis가 기록을 잃어 표시가 사라진 사이에 F-ACC-20이 앞 순번의 기록을 써도, 끝난 [세션](#acc-session)이 Redis에 남지 않게 하기 위해서다
   - 1을 하지 못하면 확정하지 않는다. 로그인·로그아웃 같은 사용자 요청은 일시 오류로 끝내고, 중지 확정·[운영 종료](#acc-tenant-closed)·탈퇴 확정과 푸는 처리(거절 [원복](#acc-revert), [준비 전환](#acc-tenant-ready) 확인)는 다시 시도한다. 이미 로그인한 이용자는 원본 확인으로 계속 쓴다
 - 성공한 로그인마다 [세션 버전](#acc-session-version)을 올린다. Redis에는 더 최신인 [세션](#acc-session)을 덮어쓰지 않도록 위 기록 순번으로 반영한다. 로그인·재발급·최초 변경은 반환 직전에 [세션](#acc-session)·계정·서명키 상태를 다시 확인한다. 청구 담당자는 로그인 당시 계정 상태 버전을 Redis 세션 기록과 F-ACC-20 원본 응답에 동일하게 담는다. 현재 계정의 새 버전으로 대체하지 않는다.

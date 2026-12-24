@@ -1421,7 +1421,7 @@ Content-Type: application/json
 ### 3.5 API-BIL-24 이용권 승계 요청
 
 - POST `/internal/billing/successions` · F-BIL-23 이용권 승계 · D-BIL-31~35·41·48·50
-- 부르는 서비스: 지역 integration. 지자체 서비스 개시 뒤에 회원 단위로 기존 이용권을 한 장씩 보냅니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 호출은 개시 뒤 최대 3년에 걸쳐 흩어져 옵니다(Integration D-ITG-50·51). EV-ACC-03을 받은 뒤 '탈퇴 처리 중'으로 거절됐던 미저장 건을 같은 번호·같은 내용으로 다시 보낼 때도 이 API를 씁니다. billing은 구매 주문과 결제 없이 처리하고 payment·settlement에 알리지 않습니다.
+- 부르는 서비스: 지역 integration. 지자체 서비스 개시 뒤에 회원 단위로 기존 이용권을 한 장씩 보냅니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 호출은 개시 뒤 3년(보관 기한)에 걸쳐 흩어져 옵니다. 보관 기한 전에 첫 로그인을 마친 회원과 처음부터 정상 계정에 연결된 회원 것은 기한 뒤 30일(안) 안에도 올 수 있습니다(Integration D-ITG-50·51·58). EV-ACC-03을 받은 뒤 '탈퇴 처리 중'으로 거절됐던 미저장 건을 같은 번호·같은 내용으로 다시 보낼 때도 이 API를 씁니다. billing은 구매 주문과 결제 없이 처리하고 payment·settlement에 알리지 않습니다.
 - 멱등 키는 반영 요청 번호입니다(`pk_succession_request`). 원본(지자체·`sourceSystemId`·원 이용권 번호)으로도 중복을 막습니다(`uq_succ_origin`). 반영 요청 번호가 달라도 같은 회원의 같은 원본이고 내용이 같으면 새 번호를 처음 건에 연결해 남기고 처음 건의 결과를 답합니다.
 - 결과는 200 응답의 `outcome`으로 답합니다. 정상 저장 응답은 `STORED`뿐이고 저장 번호와 최초 발급 상태만 담습니다. 승계 대기에서 나중에 발급되거나 소멸해도 `initialState`는 바뀌지 않습니다. `REJECTED`(최종 거절)와 `HELD`(조건 오류 보류)도 같은 번호·내용이면 같은 값을 답합니다. `WITHDRAWING`(탈퇴 처리 중 미저장)만 다시 올 때마다 다시 판정합니다(공통 규격 3.2의 4번). 첫 로그인이 늦어 `initialState = EXPIRED`(만료 미발급)로 저장해도 billing은 알림(EV-BIL-03)을 요청하지 않습니다. 시민은 integration의 본인 이관 진행 조회([API-ITG-07](../integration/Integration_API명세서.md#api-itg-07))에서 결과와 원래 만료일을 봅니다(D-BIL-32).
 - 지자체 상태 사본에서 그 지자체의 현재 상태가 운영 종료(`ENDED`)면 새 승계를 받지 않고 API-BIL-25의 조회만 허용합니다.
@@ -1876,7 +1876,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 |---|---|---|---|
 | 전달 수준이 (안)인 알림 네 가지(`BIL_PAYMENT_SUCCEEDED`·`BIL_PAYMENT_FAILED`·`BIL_PASS_REFUND_COMPLETED`·`BIL_PASS_REFUND_FAILED`). 알림함·푸시 구분은 notification이 `alertType`으로 정하고 이 문서의 '전달' 열은 요청하는 수준 | EV-BIL-03 | 한일 님(notification) | 수신 구현 전 |
 | 알림 발송 유효 시각. 보통 24시간(안), 운영 중지·종료 안내 72시간(안), 운영 경보 24시간(안) | EV-BIL-03, EV-COM-01 | 한일 님(notification), 기획·운영 | 발송 시험 전 |
-| 이용자 확인값의 서명 키 위치. 형식은 [API-ACC-42](../account/Account_API명세서.md#api-acc-42)의 안(`base64url(payload).base64url(HMAC-SHA256 서명)`, payload는 `tenantId`·`userIds`·`expiresAt`)을 따름. 확인값 5분은 기능명세서 5.2에도 남아 있음 | API-BIL-11·12 | 한일 님(account), 인프라팀 | 배포 설계 때 |
+| 이용자 확인값의 형식. [API-ACC-42](../account/Account_API명세서.md#api-acc-42)의 안(`base64url(payload).base64url(HMAC-SHA256 서명)`, payload는 `tenantId`·`userIds`·`expiresAt`)을 따름. 서명 키는 billing과 account의 비밀값 경로에 같은 값으로 둠(12/24, [디렉터리 설계](../백엔드_디렉터리_설계.md) 7.5). 확인값 5분은 기능명세서 5.2에도 남아 있음 | API-BIL-11·12 | 한일 님(account) | 배포 설계 때 |
 | 승계 요청의 필드 이름과 `sourceStatus` 네 값. 기능명세서는 '상태, 취소·환불 여부'를 따로 적고 ERD는 `source_status` 하나로 받음. 지원하지 않는 조건을 받는 `unsupportedConditions`는 ERD에 저장 컬럼이 없음 | API-BIL-24 | 환우 님(integration) | Integration API 명세서 다음 개정 |
 | 승계 응답의 `HELD`(보류)와 `firstSuccessionRequestId`를 integration `closure_review`가 그대로 받는지(기능명세서 5.2) | API-BIL-24·25 | 환우 님(integration) | Integration API 명세서 다음 개정 |
 | 배정할 담당 계정 목록(API-BIL-26)에 표시할 이름. billing의 담당 계정 사본에는 계정 번호·상태·버전만 있어 계정 번호만 답함. 이름을 보이려면 EV-ACC-08과 API-ACC-64에 표시 이름을 더해야 함 | API-BIL-26 | 한일 님(account) | 운영 도구 화면 설계 때 |
