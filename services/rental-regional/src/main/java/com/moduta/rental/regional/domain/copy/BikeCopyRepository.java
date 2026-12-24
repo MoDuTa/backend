@@ -1,0 +1,76 @@
+package com.moduta.rental.regional.domain.copy;
+
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/** 자전거 사본(ERD 3.10). */
+@Repository
+@RequiredArgsConstructor
+public class BikeCopyRepository {
+
+    private final JdbcClient jdbc;
+
+    /** 처음 받은 자전거면 넣는다. 다른 pod가 같은 자전거를 넣는 중이면 끝나기를 기다린다. */
+    public int insertIfAbsent(BikeSnapshot bike) {
+        return bind("""
+                INSERT INTO bike_copy
+                    (bike_no, bike_version, operation_status, current_public_key, previous_public_key, previous_key_expires_at)
+                VALUES (:bikeNo, :version, :status, :currentKey, :previousKey, :previousKeyExpiresAt)
+                ON CONFLICT (bike_no) DO NOTHING
+                """, bike).update();
+    }
+
+    /**
+     * 이미 있는 사본을 잠그고 읽는다.
+     *
+     * <p>{@code FOR UPDATE}로 잠그면 이용 정보를 먼저 잠근 기능이 이 자전거를 외래 키로 가리키는 행을 넣을 때 서로 기다린다.
+     */
+    public BikeCopy getForUpdate(String bikeNo) {
+        return jdbc.sql("""
+                SELECT bike_version, operation_status = 'ACTIVE' AND current_public_key IS NOT NULL AS is_operable
+                FROM bike_copy WHERE bike_no = :bikeNo
+                FOR NO KEY UPDATE
+                """)
+                .param("bikeNo", bikeNo)
+                .query((rs, row) -> new BikeCopy(rs.getLong("bike_version"), rs.getBoolean("is_operable")))
+                .single();
+    }
+
+    /** 키를 비워 보냈으면 사본의 키도 지운다(D-RNT-105). */
+    public int updateIfNewer(BikeSnapshot bike) {
+        return bind("""
+                UPDATE bike_copy
+                SET bike_version = :version, operation_status = :status, current_public_key = :currentKey,
+                    previous_public_key = :previousKey, previous_key_expires_at = :previousKeyExpiresAt
+                WHERE bike_no = :bikeNo AND bike_version < :version
+                """, bike).update();
+    }
+
+    /** 사본에 있는 모든 자전거의 버전 */
+    public Map<String, Long> findVersions() {
+        Map<String, Long> versions = new HashMap<>();
+        jdbc.sql("SELECT bike_no, bike_version FROM bike_copy").query(rs -> {
+            versions.put(rs.getString("bike_no"), rs.getLong("bike_version"));
+        });
+        return versions;
+    }
+
+    private JdbcClient.StatementSpec bind(String sql, BikeSnapshot bike) {
+        return jdbc.sql(sql)
+                .param("bikeNo", bike.bikeNo())
+                .param("version", bike.version())
+                .param("status", bike.operationStatus().name())
+                .param("currentKey", decode(bike.currentPublicKey()))
+                .param("previousKey", decode(bike.previousPublicKey()))
+                .param("previousKeyExpiresAt", bike.previousKeyExpiresAt());
+    }
+
+    private static byte @Nullable [] decode(@Nullable String key) {
+        return key == null ? null : Base64.getDecoder().decode(key);
+    }
+}

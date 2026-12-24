@@ -26,9 +26,11 @@
 
 | 담당 | 서비스와 문서 |
 |---|---|
-| 규성(파트장) | rental, billing, payment, settlement, simulator, prediction, mileage, statistics, report, field-ops, 공통 문서 |
+| 규성(파트장) | rental, billing, payment, settlement, simulator, prediction, 공통 문서 |
 | 한일 | tenant, account, notification, policy, gateway |
 | 환우 | bike, station, integration |
+| 창일 | mileage, report |
+| 예림 | statistics, field-ops |
 
 - 담당자의 서비스만 고칩니다. 다른 사람의 서비스에 바꿀 것이 있으면 고치지 않고 보고에 "알릴 것"으로 적습니다. 파트장이 범위를 정해 지시하면 그 범위만 고칩니다.
 - 공통 문서와 템플릿은 지금 영향이 없어도 백엔드 4명 모두의 확인을 받아 고칩니다. `common/` 모듈은 영향을 받는 팀원의 확인을 받습니다.

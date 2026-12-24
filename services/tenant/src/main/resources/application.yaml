@@ -4,6 +4,7 @@ moduta:
   idempotency:
     enabled: true
   outbox:
+    topics: [created, deployment-requested, info-changed, ops-alert-requested]
     enabled: true
   processed-event:
     enabled: true

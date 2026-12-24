@@ -49,16 +49,16 @@
 | S1 사건 기록 보내기 | 사건이 생기면 바로. 확인 순번을 받지 못하면 1분마다 다시 | `virtual_device.next_event_send_at`을 읽은 값일 때만 1분 뒤로 미는 갱신. 같은 사건이 두 번 가도 rental이 (단말 공개키, 순번)으로 한 번만 처리 | E1 LTE 끊김 재현이면 보내지 않고 쌓아 둠. E2 rental 무응답이면 1분 뒤 다시 |
 | S2 비콘 인식 | F-SIM-03 가상 자전거 옮기기·잠그기 4단계, F-SIM-10 상태 보고 보내기 1단계 안에서 실행 | 가상 단말 행 잠금 안에서 실행 | E1 꺼짐 재현이 켜진 비콘은 인식하지 않음 |
 | F-SIM-10 상태 보고 보내기 | 1분마다 GPS 측정과 도착 확인, 10분마다 보고. 시작 시각은 단말마다 흩음 | `next_report_at`을 읽은 값일 때만 10분 뒤로 미는 갱신. 도착 뒤 잠금은 `virtual_location`의 도착 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계 실행 | E1 LTE 끊김 재현이면 보내지 않음. E2 GPS 없음·어긋남 재현을 보고에 반영. E3 rental 무응답이면 다음 주기에 최신값 |
-| F-SIM-11 자산 사본 반영(이벤트) | EV-BIK-01, EV-STN-01 수신([5장](#5-받는-이벤트)) | 사본의 버전이 더 클 때만 바꾸는 갱신. 연결·해제는 `uq_vdev_bike`가 순서를 지킴 | E1 맞는 가상 단말이 없으면 사본만 남김. E2 낮거나 같은 버전은 반영하지 않음. E3 이전 단말의 미전송 사건은 S1로 한 번 더 보내고 남으면 [API-SIM-07](#api-sim-07)에 보임 |
-| F-SIM-11 자산 사본 반영(사본 대조) | 하루 1회, 02:00부터 지자체별로 시각을 나눔(안). 보존 기간이 지난 행 삭제도 여기에 얹음(ERD 6장) | `copy_sync.next_sync_at`을 읽은 값일 때만 다음 날로 미는 갱신. 두 번 돌아도 버전 비교라 결과가 같음 | E4 bike·station 무응답이면 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
+| F-SIM-11 자산 사본 반영(이벤트) | EV-BIK-01, EV-STN-01 수신([5장](#5-받는-이벤트)) | 사본의 버전이 더 클 때만 바꾸는 갱신. 연결과 해제는 공개키마다 다시 맞춰 두 자전거의 변경이 어느 순서로 와도 결과가 같음(D-SIM-38) | E1 맞는 가상 단말이 없으면 사본만 남김. E2 낮거나 같은 버전은 반영하지 않음. E3 이전 단말의 미전송 사건은 S1로 한 번 더 보내고 남으면 [API-SIM-09](#api-sim-09)의 `waitingPendingEventCount`에 보임 |
+| F-SIM-11 자산 사본 반영(사본 대조) | 하루 1회, 02:00부터 지자체별로 시각을 나눔(안). 시작 시각은 설정 키로 바꿈(ERD 3.12). 1분마다 배포 설정의 지자체(`moduta.tenants`) 중 대조할 때가 된 곳을 찾고, 꺼져 있어 지나간 대조는 켜진 뒤 바로 함. 보존 기간이 지난 행 삭제도 여기에 얹음(ERD 6장) | `copy_sync.next_sync_at`을 읽은 값일 때만 다음 날로 미는 갱신. 두 번 돌아도 버전 비교라 결과가 같음 | E4 bike·station 무응답이면 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
 
 ### 1.2 요청과 응답의 공통 기준
 
 - 응답 형식과 HTTP 상태는 공통 규격 6장을 따릅니다. 실패 응답은 `code`, `message`, `requestId`이고, 파일의 행별 오류가 있는 두 오류(`SIM_KEY_FILE_INVALID`, `SIM_KEY_DUPLICATED`)만 `details` 배열을 더합니다. 결제 시뮬레이터가 답하지 않을 때 연결을 닫는 503은 본문이 없습니다([3장](#3-내부-api)).
-- `/ops`는 Gateway가 로그인과 ROOT 역할을 확인하고(Gateway D-GWY-07. 허용 IP로는 막지 않음), simulator는 `X-User-Role`이 ROOT인지 다시 확인합니다(R-SIM-05). 조작 기록의 조작자는 `X-User-ID`입니다. 자동 시험(Appium·k6)의 물리 조작도 ROOT 시험 계정으로 같은 API를 부릅니다(D-SIM-09).
-- `/me`는 로그인한 시민과 배송기사만 부릅니다. 배송기사는 API-SIM-12·13만 쓸 수 있습니다(R-SIM-05). Gateway는 API-SIM-12·13을 탈퇴 처리 중인 시민과 중지 처리 중인 배송기사에게도, API-SIM-14·15를 탈퇴 처리 중인 시민에게도 통과시킵니다([RT-GWY-50](../gateway/Gateway_API명세서.md#rt-gwy-50)·[51](../gateway/Gateway_API명세서.md#rt-gwy-51)). 반납·임시잠금 해제·거치에 필요하기 때문이고, simulator는 세션 종류를 보지 않습니다. simulator는 앱 사용자의 위치와 대여 자격을 보지 않습니다(D-SIM-02, R-SIM-01).
+- `/ops`는 Gateway가 로그인과 ROOT 역할을 확인하고(Gateway D-GWY-07. 허용 IP로는 막지 않음), simulator는 역할을 다시 확인하지 않습니다(R-SIM-05, Gateway D-GWY-26). 조작 기록의 조작자는 `X-User-ID`입니다. 자동 시험(Appium·k6)의 물리 조작도 ROOT 시험 계정으로 같은 API를 부릅니다(D-SIM-09).
+- `/me`는 로그인한 시민과 배송기사만 부릅니다. 배송기사는 API-SIM-12·13만 쓸 수 있습니다(R-SIM-05). 역할은 Gateway가 확인합니다. Gateway는 API-SIM-12·13을 탈퇴 처리 중인 시민과 중지 처리 중인 배송기사에게도, API-SIM-14·15를 탈퇴 처리 중인 시민에게도 통과시킵니다([RT-GWY-50](../gateway/Gateway_API명세서.md#rt-gwy-50)·[51](../gateway/Gateway_API명세서.md#rt-gwy-51)). 반납·임시잠금 해제·거치에 필요하기 때문이고, simulator는 세션 종류를 보지 않습니다. simulator는 앱 사용자의 위치와 대여 자격을 보지 않습니다(D-SIM-02, R-SIM-01).
 - `/internal`은 payment만 부릅니다. `X-Internal-Service`가 `payment`이고 `X-Internal-Token`이 맞는지 확인합니다.
-- **단말 동작의 결과는 200의 `result`로 답합니다.** API-SIM-13~15는 실물 단말의 BLE 응답을 대신하므로, 단말이 답하지 않거나 거절한 것은 API 실패가 아닙니다. `NO_RESPONSE`의 이유(재현, 토큰 불일치, 식별번호 미연결)는 응답으로 구분해 주지 않습니다. 앱의 BLE 계층은 `NO_RESPONSE`를 BLE 응답 없음과 같게 다룹니다. HTTP 오류는 입력 형식과 권한에만 씁니다.
+- **단말 동작의 결과는 200의 `result`로 답합니다.** API-SIM-13~15는 실물 단말의 BLE 응답을 대신하므로, 단말이 답하지 않거나 거절한 것은 API 실패가 아닙니다. `NO_RESPONSE`의 이유(재현, 토큰 불일치, 식별번호 미연결)는 응답으로 구분해 주지 않습니다. 앱의 BLE 계층은 `NO_RESPONSE`를 BLE 응답 없음과 같게 다룹니다. HTTP 오류는 입력 형식에만 씁니다.
 - **서명된 값은 rental과 같은 모양으로 옮깁니다.** 허가 토큰, 허가값, 단말 응답, 사건, 봉인된 사건 기록은 [Rent API 명세서 1.3](../rental/Rent_API명세서.md#13-단말이-서명한-값)이 원본입니다. 서명 대상(`signedPayload`)과 서명(`signature`, Ed25519 64바이트)을 각각 Base64 문자열로 싣는 한 쌍이고, 서명 대상은 UTF-8 JSON입니다(봉인된 사건 기록만 암호문). 세션 키와 봉인된 사건 기록의 암호화도 그 절의 암호화 규칙을 따릅니다. 앱은 rental에서 받은 `permitToken`·`permit` 객체를 그대로 simulator에 보내고, simulator에서 받은 객체를 그대로 rental에 전달합니다(아래 표). simulator는 실물 단말처럼 그 안의 항목을 풀어 확인하고 서명합니다.
 
 | simulator가 주는 값 | 앱이 전달하는 rental API | rental의 필드 |
@@ -83,6 +83,7 @@
 
 - POST `/ops/simulator/device-keys` · F-SIM-01 단말 키 적재 · D-SIM-03, D-SIM-16, D-SIM-20
 - ROOT만 부릅니다. 파일 전체를 검증하고 한 트랜잭션에서 넣습니다. 한 행이라도 틀리면 아무것도 적재하지 않습니다. 같은 파일을 다시 올리면 `SIM_KEY_DUPLICATED`로 전체를 거절하므로 두 번 적재되지 않습니다. Gateway의 본문 한도는 이 경로만 25MB(안), 응답 대기는 60초(안)입니다(Gateway 0.5).
+- 행별 오류는 한 행에 하나만 답합니다. 형식, 짝, 파일 안에서 겹침 순서로 먼저 걸린 것이고, 겹친 공개키는 두 번째 행부터 답합니다. 이미 적재한 공개키는 파일에 틀린 행이 없을 때 확인합니다.
 - 단말 키 파일 형식(안): UTF-8 CSV, 첫 줄은 `publicKey,privateKey`. `publicKey`는 Ed25519 공개키 32바이트의 Base64 44자로 자전거 CSV의 단말 공개키 열과 같은 표기입니다. `privateKey`는 그 짝인 개인키 32바이트의 Base64 44자입니다. 파일은 10,000,000바이트 이하입니다. 파일은 저장하지 않습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -101,7 +102,6 @@
 | 400 | SIM_KEY_FILE_INVALID | 형식이 틀리거나 공개키와 개인키가 짝이 아닌 행, 파일 안에서 겹친 공개키가 있음. `details[]`에 `row`(2부터)와 `reason`(`FORMAT`, `KEY_PAIR_MISMATCH`, `DUPLICATED_IN_FILE`) | F-SIM-01 E1 |
 | 409 | SIM_KEY_DUPLICATED | 이미 적재한 공개키와 겹침. `details[]`에 `row`와 `reason`(`ALREADY_LOADED`) | F-SIM-01 E2 |
 | 400 | SIM_INVALID_REQUEST | 파일 없음, CSV가 아님, 크기 초과 | F-SIM-01 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 POST /ops/simulator/device-keys HTTP/1.1
@@ -168,7 +168,6 @@ publicKey,privateKey
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 지자체 번호 형식이 틀림, 키 길이·형식이 틀림, 서명 공개키 목록이 비었거나 키 ID가 겹침, 서명 키 ID의 형식이 틀리거나 지자체 번호가 `tenantId`와 다름 | F-SIM-01 입력, E4 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 PUT /ops/simulator/server-keys HTTP/1.1
@@ -205,9 +204,9 @@ Content-Type: application/json
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| body | bikeNos | string[] | Y | 놓을 자전거 식별번호 | 1~500개(안) |
+| body | bikeNos | string[] | Y | 놓을 자전거 식별번호 | 1~500개(안). 같은 번호가 겹치면 한 번만 놓음 |
 | body | placeType | string | Y | 놓을 곳. `STATION` 대여소, `CENTER` 정비센터, `WAREHOUSE` 창고 | 세 값 중 하나 |
-| body | stationId | string | 조건부 | 대여소 번호 | `STATION`일 때 필수. 대여소 사본에 있어야 함 |
+| body | stationId | string | 조건부 | 대여소 번호 | `STATION`일 때만 주고 필수. 대여소 사본에 있어야 함 |
 | body | latitude | number | N | 정비센터 위도 | `CENTER`일 때만. −90~90. 없으면 마지막 좌표 |
 | body | longitude | number | N | 정비센터 경도 | 위도와 함께만. −180~180 |
 
@@ -216,13 +215,12 @@ Content-Type: application/json
 | 200 | data.placedCount | integer | N | 놓은 수 |
 | 200 | data.failures | object[] | N | 놓지 못한 자전거. 없으면 빈 배열 |
 | 200 | data.failures[].bikeNo | string | N | 자전거 식별번호 |
-| 200 | data.failures[].reason | string | N | `NOT_LINKED` 식별번호가 연결된 가상 단말이 없음, '자산 사본 없음'(E1). `OPEN_OR_IN_SESSION` 열려 있거나 세션이 있음. 옮기기(API-SIM-05)를 안내(E2) |
+| 200 | data.failures[].reason | string | N | `NOT_LINKED` 식별번호가 연결된 가상 단말이 없음, '자산 사본 없음'(E1). `OPEN_OR_IN_SESSION` 열려 있거나 세션이 있음(재부팅으로 세션 키를 버렸어도 대여 번호가 남아 있으면 포함). 옮기기(API-SIM-05)를 안내(E2) |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 404 | SIM_STATION_NOT_FOUND | 대여소 사본에 없는 대여소. 전체 거절 | F-SIM-02 E3 |
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 형식·범위가 틀림 | F-SIM-02 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 POST /ops/simulator/placements HTTP/1.1
@@ -251,7 +249,7 @@ Content-Type: application/json
 <a id="api-sim-04" name="api-sim-04"></a>
 
 - POST `/ops/simulator/bulk-placements` · F-SIM-02 가상 자전거 놓기 A1 · D-SIM-11
-- 그 지자체에서 창고에 있는 가상 단말을 운영(`OPERATING`) 대여소에 거치대 수 안에서 고르게 나눕니다. 넘치는 자전거는 창고에 남깁니다. 창고에 있는 것만 놓으므로 다시 불러도 이미 놓은 자전거는 움직이지 않습니다.
+- 그 지자체에서 창고에 있는 가상 단말을 운영(`OPERATING`) 대여소에 거치대 수 안에서 고르게 나눕니다. 지금 놓인 가상 자전거가 가장 적은 대여소부터(같으면 번호순) 한 대씩 놓습니다. 넘치는 자전거는 창고에 남깁니다. 창고에 있는 것만 놓으므로 다시 불러도 이미 놓은 자전거는 움직이지 않습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -267,7 +265,6 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 지자체 번호 형식이 틀림 | F-SIM-02 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 POST /ops/simulator/bulk-placements HTTP/1.1
@@ -328,7 +325,6 @@ Content-Type: application/json
 | 404 | SIM_STATION_NOT_FOUND | 도착 대여소가 대여소 사본에 없음 | F-SIM-03 E3 |
 | 409 | SIM_DEVICE_MOVING | 아직 도착하지 않은 이동 중의 단말에 `MOVE`·`LOCK`·`MOVE_LOCK`이 다시 옴. `STOP`으로 멈춘 뒤 하거나 도착한 뒤 다시 | F-SIM-03 E4 |
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 형식·범위가 틀림, `LOCK`·`STOP`에 도착 위치나 이동 시간을 줌 | F-SIM-03 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 POST /ops/simulator/bikes/001-000123/operations HTTP/1.1
@@ -400,7 +396,6 @@ Content-Type: application/json
 | 400 | SIM_ANOMALY_TARGET_MISMATCH | 대상에 맞지 않는 재현(예: 가상 비콘에 LTE 끊김), 한 번 일어나는 재현에 끔 | F-SIM-04 E1 |
 | 404 | SIM_TARGET_NOT_FOUND | 없는 가상 단말·가상 비콘이 하나라도 있음. 전체 거절 | F-SIM-04 2단계 |
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 형식이 틀림 | F-SIM-04 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 POST /ops/simulator/anomalies HTTP/1.1
@@ -441,7 +436,7 @@ Content-Type: application/json
 <a id="api-sim-07" name="api-sim-07"></a>
 
 - GET `/ops/simulator/devices` · F-SIM-05 시뮬레이터 상태 조회 · R-SIM-02
-- 지자체, 자전거 식별번호, 대여소 중 하나 이상으로 찾습니다. 식별번호가 연결된 가상 단말만 나옵니다. 연결 대기 수는 API-SIM-09가 답합니다. 개인키는 주지 않고 공개키 지문만 줍니다.
+- 지자체, 자전거 식별번호, 대여소 중 하나 이상으로 찾습니다. 식별번호가 연결된 가상 단말만 나옵니다. 연결 대기 수와 거기에 남은 미전송 사건 수는 API-SIM-09가 답합니다. 개인키는 주지 않고 공개키 지문만 줍니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -474,7 +469,6 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 조건이 하나도 없음, 형식·커서가 틀림 | F-SIM-05 1단계 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 GET /ops/simulator/devices?bikeNo=001-000123 HTTP/1.1
@@ -531,7 +525,6 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 조건이 하나도 없음, 형식·커서가 틀림 | F-SIM-05 1단계 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 GET /ops/simulator/beacons?stationId=001-0193d4e7-1da0-7fa4-a501-f4c7b1632001 HTTP/1.1
@@ -564,6 +557,7 @@ Authorization: Bearer <access-token>
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.waitingDeviceCount | integer | N | 연결 대기 가상 단말 수 |
+| 200 | data.waitingPendingEventCount | integer | N | 연결 대기 가상 단말에 남은 미전송 사건 수. 식별번호를 뗄 때 보내지 못한 것이고, 다시 연결되면 보냄(F-SIM-11 E3) |
 | 200 | data.linkedDeviceCount | integer | N | 식별번호가 연결된 가상 단말 수 |
 | 200 | data.serverKeys | object[] | N | 지자체별 단말 공통 설정. 배포 설정의 지자체 목록(`MODUTA_TENANTS`)과 키가 저장된 지자체를 합쳐 지자체마다 하나, 번호 순. 이벤트를 아직 받지 않았거나 키를 넣지 않은 지자체도 나옴(D-SIM-29) |
 | 200 | data.serverKeys[].tenantId | string | N | 지자체 번호 |
@@ -571,15 +565,13 @@ Authorization: Bearer <access-token>
 | 200 | data.serverKeys[].signKeyIds | string[] | N | 저장된 서버 서명 키 ID. 비어 있으면 단말 공통 설정이 없어 그 지자체의 가상 단말이 답하지 않음 |
 | 200 | data.serverKeys[].hasSealKey | boolean | N | 서버 봉인 공개키가 있는지 |
 | 200 | data.pgAnomalies | object[] | N | 결제 시뮬레이터에 켜진 이상 재현. `anomalyType`, `turnedOnAt` |
-| 200 | data.copySyncs | object[] | N | 지자체별 사본 대조 기록 |
+| 200 | data.copySyncs | object[] | N | 지자체별 사본 대조 기록. 배포 설정에서 뺀 지자체의 기록도 남아 있으며 더 대조하지 않음(ERD 3.12) |
 | 200 | data.copySyncs[].tenantId | string | N | 지자체 번호 |
 | 200 | data.copySyncs[].source | string | N | `BIKE`, `STATION` |
 | 200 | data.copySyncs[].lastSyncedAt | string | Y | 마지막으로 대조를 끝낸 시각 |
 | 200 | data.copySyncs[].failCount | integer | N | 이어진 무응답 횟수 |
 
-| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
-|---|---|---|---|
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
+이 API에는 고유 오류가 없습니다.
 
 ```http
 GET /ops/simulator/readiness HTTP/1.1
@@ -590,6 +582,7 @@ Authorization: Bearer <access-token>
 {
   "data": {
     "waitingDeviceCount": 50,
+    "waitingPendingEventCount": 0,
     "linkedDeviceCount": 1150,
     "serverKeys": [
       { "tenantId": "001", "isConfigured": true, "signKeyIds": ["rnt-001-sign-202612-v1"], "hasSealKey": true }
@@ -635,7 +628,6 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 조건이 없거나 둘 다 줌 | F-SIM-05 1단계 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 GET /ops/simulator/mock-transactions?paymentId=0193d4e7-1da0-7fa4-a501-f4c7b1632101 HTTP/1.1
@@ -698,7 +690,6 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 형식·커서가 틀림 | F-SIM-05 1단계 |
-| 403 | SIM_ROLE_NOT_ALLOWED | ROOT가 아님 | R-SIM-05 |
 
 ```http
 GET /ops/simulator/console-actions?bikeNo=001-000123&size=1 HTTP/1.1
@@ -747,7 +738,6 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 식별번호 형식이 틀림 | F-SIM-06 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | 시민·배송기사가 아님 | R-SIM-05 |
 
 ```http
 GET /me/simulator/candidates?bikeNo=001-000123 HTTP/1.1
@@ -789,7 +779,6 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 허가 토큰이 없거나 두 값이 Base64가 아님 | F-SIM-07 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | 시민·배송기사가 아님 | R-SIM-05 |
 
 ```http
 POST /me/simulator/candidates/c_5f1d0c8a7b2e4d0f9a3b6c1e2d4f7a90/permit-tokens HTTP/1.1
@@ -843,7 +832,6 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 허가값이 없거나 두 값이 Base64가 아님 | F-SIM-08 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | 시민이 아님(배송기사 포함) | R-SIM-05 |
 
 ```http
 POST /me/simulator/candidates/c_5f1d0c8a7b2e4d0f9a3b6c1e2d4f7a90/permits HTTP/1.1
@@ -906,7 +894,6 @@ proof = Base64(N || tag)
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 모르는 요청 종류, `proof`가 Base64가 아니거나 푼 값이 48바이트가 아님 | F-SIM-09 입력 |
-| 403 | SIM_ROLE_NOT_ALLOWED | 시민이 아님(배송기사 포함) | R-SIM-05 |
 
 ```http
 POST /me/simulator/candidates/c_5f1d0c8a7b2e4d0f9a3b6c1e2d4f7a90/session-requests HTTP/1.1
@@ -1229,9 +1216,9 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632504
 | 지역 rental(Gateway의 `/device`를 거침) | Rent F-RNT-16 단말 메시지 수신 | [API-RNT-11](../rental/Rent_API명세서.md#api-rnt-11) 단말 사건 기록 수신<br>POST `/device/rental/bikes/{bikeNo}/events` | S1 사건 기록 보내기. 미전송 사건을 순번 순으로 한 번에 100건(안)까지 보내고, 응답의 `ackSeq`까지 지움 | 미전송 사건으로 두고 1분 뒤 다시(S1 E2). 401 `RNT_DEVICE_SIGNATURE_INVALID`, 404 `RNT_BIKE_NOT_FOUND`, Gateway의 410도 확인 순번을 받지 못한 것이라 같게 다시 보냄 |
 | 지역 rental(Gateway의 `/device`를 거침) | Rent F-RNT-16 단말 메시지 수신 | [API-RNT-12](../rental/Rent_API명세서.md#api-rnt-12) 단말 상태 보고 수신<br>POST `/device/rental/bikes/{bikeNo}/status-reports` | F-SIM-10 상태 보고 보내기. 미전송 사건이 있으면 `events`에 함께 실음. 응답의 `ackSeq`까지 지움 | 다시 보내지 않고 다음 10분 주기에 최신값(F-SIM-10 E3). 오류 응답도 같음 |
 | 지역 bike | Bike F-BIK-08 사본 대조용 조회 | [API-BIK-16](../bike/Bike_API명세서.md#api-bik-16) 자전거 식별번호·버전 목록 | F-SIM-11 자산 사본 반영 5단계. 지자체의 번호·버전 목록을 자전거 사본과 비교 | 그 지자체는 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시(F-SIM-11 E4) |
-| 지역 bike | Bike F-BIK-08 사본 대조용 조회 | [API-BIK-17](../bike/Bike_API명세서.md#api-bik-17) 지정한 자전거 사본 대조 | 없거나 버전이 낮은 자전거만 500건씩 받아 EV-BIK-01과 같게 반영 | 위와 같음 |
+| 지역 bike | Bike F-BIK-08 사본 대조용 조회 | [API-BIK-17](../bike/Bike_API명세서.md#api-bik-17) 지정한 자전거 사본 대조 | 없거나 버전이 낮은 자전거만 200건씩 받아 EV-BIK-01과 같게 반영 | 위와 같음 |
 | 지역 station | Station F-STN-11 사본 대조용 조회 | [API-STN-15](../station/Station_API명세서.md#api-stn-15) 대여소 번호와 버전 목록 | F-SIM-11 자산 사본 반영 5단계. 지자체의 번호·버전 목록을 대여소 사본과 비교 | 위와 같음 |
-| 지역 station | Station F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) 대여소 사본 상세 일괄 조회 | 없거나 버전이 낮은 대여소만 500건씩 받아 EV-STN-01과 같게 반영 | 위와 같음 |
+| 지역 station | Station F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) 대여소 사본 상세 일괄 조회 | 없거나 버전이 낮은 대여소만 200건씩 받아 EV-STN-01과 같게 반영 | 위와 같음 |
 
 - **단말 메시지의 경로.** 가상 단말은 CloudFront와 ALB를 거치지 않고 Gateway의 내부 주소로 `/device` 구역을 부릅니다. Gateway가 자전거 식별번호 앞자리로 지역 rental을 고르고 내용은 바꾸지 않습니다. 서명은 지역 rental이 확인합니다(Gateway D-GWY-15, Simulator D-SIM-16). 이 호출에는 로그인 정보와 `X-Internal-*`를 붙이지 않습니다. 실물 단말과 같은 요청이어야 하기 때문입니다.
 - **중앙에서 지역을 부르는 방법.** bike·station 호출은 한 번에 한 지역씩 `X-Tenant-ID`로 지정하고 `X-Internal-Service: simulator`를 넣습니다. 대조할 지자체는 이벤트를 한 번이라도 받은 지자체입니다(`copy_sync`).
@@ -1271,7 +1258,7 @@ payload는 보내는 서비스의 명세서가 원본입니다. simulator는 중
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-BIK-01 자전거 자산 변경](../bike/Bike_API명세서.md#ev-bik-01)<br>`{tenantId}.bike.asset-changed`, `{tenantId}.bike.asset-changed-bulk` | 지역 bike | `bikeNo`, `tenantId`, `bikeVersion`, `currentPublicKey`. `previousPublicKey`, `previousKeyExpiresAt`, `operationStatus`, `reasons`는 쓰지 않음(D-SIM-20) | `bikeNo`별 `bikeVersion`이 사본(`bike_copy.bike_version`)보다 클 때만 반영. 같거나 낮으면 버림(F-SIM-11 E2). 두 토픽의 순서가 섞여도 큰 버전만 남음 | F-SIM-11 자산 사본 반영 1~2단계. `currentPublicKey`를 Base64로 풀어 SHA-256 지문을 만들고 같은 지문의 가상 단말에 식별번호를 연결. 키가 바뀌었으면 이전 단말에서 떼고 새 단말에 연결. null이면 떼기만 함(D-SIM-19). 맞는 가상 단말이 없으면 사본만 남김(E1). 누락은 하루 한 번 API-BIK-16·17로 대조 |
+| [EV-BIK-01 자전거 자산 변경](../bike/Bike_API명세서.md#ev-bik-01)<br>`{tenantId}.bike.asset-changed`, `{tenantId}.bike.asset-changed-bulk` | 지역 bike | `bikeNo`, `tenantId`, `bikeVersion`, `currentPublicKey`. `previousPublicKey`, `previousKeyExpiresAt`, `operationStatus`, `reasons`는 쓰지 않음(D-SIM-20) | `bikeNo`별 `bikeVersion`이 사본(`bike_copy.bike_version`)보다 클 때만 반영. 같거나 낮으면 버림(F-SIM-11 E2). 두 토픽의 순서가 섞여도 큰 버전만 남음 | F-SIM-11 자산 사본 반영 1~2단계. `currentPublicKey`를 Base64로 풀어 SHA-256 지문을 만들고 같은 지문의 가상 단말에 식별번호를 연결. 키가 바뀌었으면 이전 단말에서 떼고 새 단말에 연결. null이면 떼기만 함(D-SIM-19). 뗀 단말과 같은 공개키의 자전거 사본이 따로 있으면 그 자전거에 연결(D-SIM-38). 맞는 가상 단말이 없으면 사본만 남김(E1). 누락은 하루 한 번 API-BIK-16·17로 대조 |
 | [EV-STN-01 대여소 변경](../station/Station_API명세서.md#ev-stn-01)<br>`{tenantId}.station.station-changed`, `{tenantId}.station.station-changed-bulk` | 지역 station | `tenantId`, `stationId`, `stationVersion`, `latitude`, `longitude`, `rackCount`, `status`, `beaconIds`. `districtCode`, `adminDongCode`는 쓰지 않음 | `stationId`별 `stationVersion`이 사본(`station_copy.station_version`)보다 클 때만 반영. 비콘 목록도 그 버전으로 통째로 바꿈 | F-SIM-11 자산 사본 반영 3~4단계. 대여소 사본을 갱신하고(`rackCount`는 `capacity`에 저장), `beaconIds`에 있는 번호는 가상 비콘을 만들거나 설치로, 그 대여소의 설치 비콘 중 목록에 없는 번호는 철거로 바꿈. 빈 배열이면 모두 철거. 누락은 하루 한 번 API-STN-15·16으로 대조 |
 
 - 그 지자체의 이벤트를 처음 받으면 사본 대조 기록(`copy_sync`) 두 행을 만듭니다. 지자체 목록을 따로 받지 않습니다.
@@ -1288,7 +1275,6 @@ payload는 보내는 서비스의 명세서가 원본입니다. simulator는 중
 | SIM_KEY_FILE_INVALID | 400 | 단말 키 파일에 틀린 행이 있어 적재하지 않았습니다. | API-SIM-01 · F-SIM-01 E1 | `details`의 행을 고쳐 파일 전체를 다시 |
 | SIM_KEY_DUPLICATED | 409 | 이미 적재한 단말 키가 있어 적재하지 않았습니다. | API-SIM-01 · F-SIM-01 E2 | 겹친 행을 빼고 다시 |
 | SIM_ANOMALY_TARGET_MISMATCH | 400 | 그 대상에는 쓸 수 없는 이상 재현입니다. | API-SIM-06 · F-SIM-04 E1 | 대상과 종류 확인 |
-| SIM_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 역할입니다. | API-SIM-01~15 · R-SIM-05 | 하지 않음 |
 | SIM_INTERNAL_AUTH_REQUIRED | 401 | 내부 인증이 필요합니다. | API-SIM-16~19 · R-SIM-05 | 하지 않음 |
 | SIM_STATION_NOT_FOUND | 404 | 대여소 사본에 없는 대여소입니다. | API-SIM-03 · F-SIM-02 E3, API-SIM-05 · F-SIM-03 E3 | 대여소 번호 확인. 방금 등록한 대여소면 사본이 온 뒤 다시 |
 | SIM_DEVICE_NOT_LINKED | 404 | 그 자전거에 연결된 가상 단말이 없습니다. | API-SIM-05 · F-SIM-03 E2 | 키 적재와 자산 사본 확인 뒤 다시 |

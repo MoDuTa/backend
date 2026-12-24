@@ -45,7 +45,7 @@
 | `/device` | 자전거 단말 | 보지 않음 | 없음 | 지역 rental로만 보냄. 서명은 rental이 확인(D-GWY-15) | F-GWY-03 단말 메시지 보내기 |
 | `/internal` | 서비스 | — | — | 바깥에서 오면 404 `GWY_ROUTE_NOT_FOUND`. 서비스끼리는 Gateway를 거치지 않고 바로 부름 | F-GWY-01 로그인이 필요한 요청 처리 E1 |
 
-- 세션 확인은 요청마다 하고 결과를 다시 쓰지 않습니다. Redis의 세션 기록을 먼저 보고, 기록이 없거나 '원본 확인' 표시가 있거나 Redis가 응답하지 않으면 그 요청마다 account에 묻습니다. 둘 다 확인하지 못하면 막습니다(D-GWY-03·09).
+- 세션 확인은 요청마다 하고 결과를 다시 쓰지 않습니다. Redis의 세션 기록을 먼저 보고, 기록이나 판정에 필요한 값이 없거나 '원본 확인' 표시가 있거나 Redis가 응답하지 않으면 그 요청마다 account에 묻습니다. 둘 다 확인하지 못하면 막습니다(D-GWY-03·09).
 - 역할 값은 account의 코드입니다: `ROOT`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL`, `DRIVER`, `CITIZEN`, `BILLING_OPERATOR`(청구 운영 담당자). account 운영 담당자는 `ACCOUNT_OPERATOR`이고 ROOT가 발급합니다.
 - Gateway는 역할과 경로만 봅니다. 본인 자료인지, 자기 지자체 자료인지, 본문에 따라 갈리는 권한은 서비스가 다시 확인합니다(공통 설계 6.2).
 
@@ -96,7 +96,7 @@
 | 없음 | 중앙 서비스로 보냄. `X-Tenant-ID`가 와도 지역으로 보내지 않고 붙이지도 않음. 지자체를 고르는 값은 서비스가 쿼리·본문으로 받음 |
 | 헤더 | `X-Tenant-ID` 필수. 형식(001~999)과 등록·철거 여부를 확인하고 그 지역에 보냄 |
 | 헤더 = 소속 | '헤더'에 더해, 세션에서 확인한 소속 지자체와 같아야 함(지자체 관리자, 배송기사) |
-| 헤더 + 경로 번호 | '헤더'에 더해, 경로의 자전거 식별번호·대여 요청 번호·대여 번호 앞 3자리와 같아야 함 |
+| 헤더 + 경로 번호 | '헤더'에 더해, 경로의 자전거 식별번호·대여 요청 번호·대여 번호 앞 3자리와 같아야 함. 배송기사는 세션의 소속 지자체도 같아야 함 |
 | 경로 | `/device` 경로의 자전거 식별번호 앞 3자리로 지역을 고름. `X-Tenant-ID`도 그 값으로 붙임 |
 | 헤더(이전 번호 포함) | 중앙 rental로 보냄. `X-Tenant-ID`는 형식과 등록 여부만 확인하고 철거된 번호도 그대로 넘김 |
 
@@ -131,7 +131,7 @@
 
 | 항목 | 값 | 걸리는 규칙 | 근거 |
 |---|---|---|---|
-| 대여 사전 조회 한도 | 이용자마다 1분 10회. 카운터를 쓸 수 없으면 통과 | RT-GWY-01 | 0.5, D-GWY-02·06, Rent NF-RNT-06 |
+| 대여 사전 조회 한도 | 이용자마다 1분 10회. 세션과 역할을 확인한 뒤 지자체 검증 전에 세므로 지자체 오류도 횟수에 포함함. 카운터를 쓸 수 없으면 통과 | RT-GWY-01 | 0.5, D-GWY-02·06, Rent NF-RNT-06 |
 | 비밀번호 변경·탈퇴 신청·기존 수단 재인증·소셜 계정 연결 해제 | 회원 번호마다 네 경로 합산 1분 5회(안). 세션·권한 확인 뒤 전달 전에 성공·실패를 모두 세며 세션·IP·수단·제공자가 바뀌어도 공유 | RT-GWY-67의 API-ACC-20(최초 변경 포함), RT-GWY-68의 API-ACC-26(인증 수단 무관)·86·95만 | D-GWY-28 |
 | 로그인·소셜 인가 | IP마다 1분 30회. 비밀번호 로그인은 IP와 로그인 식별자 조합마다 1분 5회도 적용. 로그인 식별자는 시민이면 아이디, 관리자·기사면 고정 로그인 ID이고 둘 다 본문의 `loginId`. 소셜 로그인·보안 재인증의 인가와 콜백은 IP만 검사 | RT-GWY-63·64 | D-GWY-02·06·27 |
 | 전화번호 확인 시작 | IP마다 10분 30회, IP와 `phone` 조합마다 10분 5회. account의 번호·목적별 60초 대기 및 한국 날짜 하루 10회와 별도로 검사 | RT-GWY-65 | D-GWY-23·27, D-ACC-23 |
@@ -162,7 +162,7 @@
 |---|---|---|---|---|---|---|---|
 | <a id="rt-gwy-01" name="rt-gwy-01"></a>RT-GWY-01 | POST `/me/rental/rent-tickets` | rental(지역) | 헤더 | 세션(일반) | `CITIZEN` | 이용자마다 1분 10회 한도. 카운터를 쓸 수 없으면 통과(D-GWY-02·06). 본문의 자전거 식별번호와 대상 지자체의 대조는 rental이 함 | [API-RNT-01](../rental/Rent_API명세서.md#api-rnt-01) |
 | <a id="rt-gwy-02" name="rt-gwy-02"></a>RT-GWY-02 | GET·POST `/me/rental/rent-requests/**` | rental(지역) | 헤더 + 경로 번호 | 세션(일반) | `CITIZEN` | 대여 요청 번호 앞 3자리를 대상 지자체와 대조 | [API-RNT-02](../rental/Rent_API명세서.md#api-rnt-02)·[03](../rental/Rent_API명세서.md#api-rnt-03), [API-RNT-06](../rental/Rent_API명세서.md#api-rnt-06) |
-| <a id="rt-gwy-03" name="rt-gwy-03"></a>RT-GWY-03 | POST `/me/rental/bikes/*/device-evidences` | rental(지역) | 헤더 + 경로 번호 | 세션(일반, 탈퇴 처리 중, 중지 처리 중) | `CITIZEN`, `DRIVER` | 반납에 필요해 탈퇴 처리 중 세션도, 거치·하차 스캔의 단말 증거라 중지 처리 중 배송기사도 통과(R-GWY-03, D-GWY-10) | [API-RNT-04](../rental/Rent_API명세서.md#api-rnt-04) |
+| <a id="rt-gwy-03" name="rt-gwy-03"></a>RT-GWY-03 | POST `/me/rental/bikes/*/device-evidences` | rental(지역) | 헤더 + 경로 번호 | 세션(일반, 탈퇴 처리 중, 중지 처리 중) | `CITIZEN`, `DRIVER` | 시민은 탈퇴 처리 중에도 반납 증거를 전달할 수 있음. 일반·중지 처리 중 배송기사는 소속 지자체의 자전거만 허용하며 다른 지자체면 403 `GWY_TENANT_MISMATCH`(R-GWY-01·03, D-GWY-10) | [API-RNT-04](../rental/Rent_API명세서.md#api-rnt-04) |
 | <a id="rt-gwy-04" name="rt-gwy-04"></a>RT-GWY-04 | POST `/me/rental/bikes/*/signature-mismatch-reports` | rental(지역) | 헤더 + 경로 번호 | 세션(일반) | `CITIZEN` | 없음 | [API-RNT-05](../rental/Rent_API명세서.md#api-rnt-05) |
 | <a id="rt-gwy-05" name="rt-gwy-05"></a>RT-GWY-05 | GET `/me/rental/rentals/*`<br>POST `/me/rental/rentals/*/temp-unlock-tickets`<br>POST `/me/rental/temp-unlock-requests/*/approvals` | rental(지역) | 헤더 + 경로 번호 | 세션(일반, 탈퇴 처리 중) | `CITIZEN` | 진행 중 대여 조회와 반납에 필요한 임시잠금 해제(R-GWY-03) | [API-RNT-07](../rental/Rent_API명세서.md#api-rnt-07)~[09](../rental/Rent_API명세서.md#api-rnt-09) |
 | <a id="rt-gwy-06" name="rt-gwy-06"></a>RT-GWY-06 | GET `/me/rental/rides/*` | rental(지역) | 헤더 | 세션(일반) | `CITIZEN` | 이용 내역을 중앙 조회로 전환한 지자체면 410으로 답하고 지역에 보내지 않음. 앱은 RT-GWY-14로 다시 조회(D-GWY-11·14). `rideId` 앞자리는 대조하지 않음. 지자체 일치와 본인 소유는 rental이 확인(D-GWY-22, Rent D-RNT-164) | [API-RNT-10](../rental/Rent_API명세서.md#api-rnt-10) |
@@ -300,7 +300,7 @@ Gateway가 스스로 제공하는 업무 API는 없습니다. 바깥에서 보�
 | 410 | GWY_TENANT_REMOVED | 철거했거나 지역 차단을 배포한 지자체. 앱은 다시 시도하지 않고 이용 내역은 중앙 경로로 봄 | F-GWY-01 E8, F-GWY-02 E5 |
 | 413 | GWY_BODY_TOO_LARGE | 본문이 규칙의 크기(기본 1MB, RT-GWY-48은 25MB(안))를 넘음 | F-GWY-01 E9 |
 | 429 | GWY_RATE_LIMITED | 요청 한도를 넘음. `Retry-After`에 남은 초 | F-GWY-01 E6, F-GWY-02 E2 |
-| 503 | GWY_SESSION_CHECK_UNAVAILABLE | Redis로 확인하지 못했고 account도 1초 안에 답하지 않음. 쓸 공개키가 없음 | F-GWY-01 E4, F-GWY-04 E1 |
+| 503 | GWY_SESSION_CHECK_UNAVAILABLE | Redis로 확인하지 못했고 account에서도 1초 안에 판정할 수 없음. 쓸 공개키가 없음 | F-GWY-01 E4, F-GWY-04 E1 |
 | 503 | GWY_LIMIT_UNAVAILABLE | 1.4의 공개 요청 또는 계정 요청 합산 한도 카운터를 쓸 수 없음 | F-GWY-01 E10, F-GWY-02 E3 |
 | 503 | GWY_UPSTREAM_UNAVAILABLE | 서비스에 연결할 수 없음 | F-GWY-01 E7, F-GWY-02 E4, F-GWY-03 E1 |
 | 504 | GWY_UPSTREAM_TIMEOUT | 서비스가 응답 대기 안에 답하지 않음. 서비스가 처리했을 수 있어 앱이 결과를 조회하거나 같은 요청 번호로 다시 보냄 | F-GWY-01 E7, F-GWY-02 E4, F-GWY-03 E1 |
@@ -382,7 +382,7 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 
 | 상대 | 기능 | 상대 문서 | 쓰는 목적 | 응답 대기와 무응답 처리 |
 |---|---|---|---|---|
-| Redis(account가 씀) | 세션 기록 `account:session:{계정 번호}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 현재 세션 번호·버전·종류, 절대 만료 시각, 청구 담당자의 로그인 당시 계정 상태 버전, '원본 확인' 표시를 요청마다 읽음(F-GWY-01 4단계) | 기록이 없거나 '원본 확인' 표시가 있거나 응답이 없으면 account에 묻음. 결과를 저장하지 않음(D-GWY-09) |
+| Redis(account가 씀) | 세션 기록 `account:session:{계정 번호}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 현재 세션 번호·버전·종류, 절대 만료 시각, 청구 담당자의 로그인 당시 계정 상태 버전, '원본 확인' 표시를 요청마다 읽음(F-GWY-01 4단계) | 기록이나 필수값이 없거나 '원본 확인' 표시가 있거나 응답이 없으면 account에 물음. 결과를 저장하지 않음(D-GWY-09) |
 | account(중앙) | F-ACC-20 세션·계정 상태 확인 | [API-ACC-57](../account/Account_API명세서.md#api-acc-57) `POST /internal/account/session-checks` | Redis에서 확인하지 못한 세션·계정 상태(F-GWY-01 A1) | 1초. 답이 없으면 503 `GWY_SESSION_CHECK_UNAVAILABLE`로 막음. 다시 묻지 않음 |
 | account(중앙) | F-ACC-19 서명 공개키 제공 | [API-ACC-56](../account/Account_API명세서.md#api-acc-56) `GET /internal/account/signing-keys` | 지금 쓰는 키, 다음 키, 교체 유예 중인 이전 키(F-GWY-04) | 마지막 정상 갱신 후 24시간 미만에만 기존 키를 쓰고 다음 주기에 다시 받음 |
 | Redis(Gateway가 씀) | 요청 한도 카운터 `gateway:limit:{한도 이름}:{대상}` | [공통 규격 5장](../공통_API·DB규격.md#5-db와-redis) | 1.4의 한도를 셈 | 대여 사전 조회는 통과, 한도가 있는 공개 요청과 비밀번호 변경·탈퇴 신청·기존 수단 재인증·소셜 계정 연결 해제는 503 `GWY_LIMIT_UNAVAILABLE`(D-GWY-06) |
@@ -392,6 +392,8 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 - tenant는 부르지 않습니다. 지자체의 등록·전환·철거는 배포 설정으로 받고(D-GWY-16), 운영 상태는 지역 서비스가 자기 사본으로 판정합니다.
 - Redis의 지자체 상태(`tenant:status:{지자체 번호}`)는 읽지 않습니다.
 - [API-ACC-57](../account/Account_API명세서.md#api-acc-57)의 세션 필드와 Redis 이름을 통일합니다. `sessionId`, `sessionVersion`, `sessionType`, `isLogoutOnly`, `roleCode`, `tenantId`, `accountStatus`, `sessionAbsoluteExpiresAt`, `loginStateVersion`, `recordNo`를 사용합니다. `needsSourceCheck`는 Redis 전용 원본 확인 표시입니다. 누락·장애·표시가 있으면 요청마다 원본을 조회하며 이전 응답을 재사용하지 않습니다.
+- `VALID` 사본에는 계정 번호와 위의 세션 필드가 필요합니다. `tenantId`는 지자체 관리자·배송기사에게만, `loginStateVersion`은 청구 운영 담당자에게만 필요합니다. 원본에도 청구 담당자의 버전이 없을 때는 1.2의 해당 경로에서 403으로 거절합니다.
+- 원본 확인 표시가 없는 `BLOCKED` 사본과 필수값이 갖춰진 사본의 세션 불일치·만료는 원본 조회 없이 401로 거절합니다. 원본으로도 유효성을 판정할 수 없으면 503 `GWY_SESSION_CHECK_UNAVAILABLE`로 거절합니다.
 - 청구 담당자의 `loginStateVersion`은 로그인 당시 값입니다. 재개 시 이전 세션을 새 버전으로 갱신하지 않습니다. 알림 전송 자체는 Gateway를 호출하지 않습니다.
 
 ## 4. 보내는 이벤트
