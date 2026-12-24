@@ -40,6 +40,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -68,6 +69,8 @@ class AdminReportIntegrationTest {
     private static final String CENTRAL_MASTER_1 = "0193d4e7-1da0-7fa4-a501-000000000201";
     private static final String CENTRAL_GENERAL_1 = "0193d4e7-1da0-7fa4-a501-000000000202";
 
+    private static final Instant FIXED_NOW = Instant.parse("2026-12-24T06:00:00Z");
+
     @Autowired
     MockMvc mvc;
 
@@ -77,7 +80,7 @@ class AdminReportIntegrationTest {
     @Autowired
     JsonMapper json;
 
-    @Autowired
+    @MockitoBean
     Clock clock;
 
     @Autowired
@@ -91,6 +94,11 @@ class AdminReportIntegrationTest {
 
     @MockitoBean
     RentalPort rentalPort;
+
+    @BeforeEach
+    void fixClock() {
+        when(clock.instant()).thenReturn(FIXED_NOW);
+    }
 
     private static TrustedRequests tenantAdmin(UserRole role) {
         return TrustedRequests.fromGateway()
@@ -218,9 +226,8 @@ class AdminReportIntegrationTest {
         Instant now = clock.instant();
         // 1) 25시간 전 (장기 미처리 O)
         saveConfirmedBreakdown("rpt-list-1", "001-000101", now.minus(Duration.ofHours(25)));
-        // 2) 정확히 24시간 전 (D-RPT-05: 24시간 초과는 아니므로 장기 미처리 X)
-        saveConfirmedBreakdown(
-                "rpt-list-2", "001-000102", now.minus(Duration.ofHours(24)).plusSeconds(5));
+        // 2) 정확히 24시간 전 (D-RPT-05: 고정 시계 기준 정확히 24시간이면 장기 미처리 제외)
+        saveConfirmedBreakdown("rpt-list-2", "001-000102", now.minus(Duration.ofHours(24)));
         // 3) 입고 완료 종결 건 (상세 closure.centerId 검증)
         Report closed = saveConfirmedBreakdown("rpt-list-3", "001-000103", now.minus(Duration.ofHours(10)));
         ClosureEvent intakeEvent = closureEventRepository.saveAndFlush(ClosureEvent.forIntakeDone(
@@ -703,5 +710,90 @@ class AdminReportIntegrationTest {
 
         String body = summary.getResponse().getContentAsString();
         assertThat(body).doesNotContain(CITIZEN_1).doesNotContain("001-000601");
+    }
+
+    @Test
+    @DisplayName("F-RPT-03 PENDING 결정 대기 중 저장된 최신 공개 답변은 뒤늦은 rental 수락에 덮어써지지 않고, 재확인 check_count가 기록된다")
+    void pendingAcceptancePreservesNewerReplyAndTracksCheckCount() throws Exception {
+        Instant t0 = FIXED_NOW;
+        saveConfirmedReturnIssue("rpt-reply-race", "001-r-race", "001-000701", t0.minus(Duration.ofHours(2)));
+
+        // 1) 1차 결정(답변 A 포함) → 무응답 2회 → 202 PENDING (check_count = 1)
+        when(rentalPort.resolveUserReport(
+                        eq("rpt-reply-race"),
+                        any(),
+                        eq(HandlingMethod.RETURN_CORRECTION),
+                        eq("001-st-1"),
+                        any(),
+                        any()))
+                .thenReturn(RentalDecisionOutcome.unavailable())
+                .thenReturn(RentalDecisionOutcome.unavailable())
+                .thenReturn(RentalDecisionOutcome.accepted("FIXED", null));
+
+        MvcResult pendingRes = mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-reply-race/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_MASTER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "version":1,
+                                  "decision":"CORRECTION",
+                                  "handlingMethod":"RETURN_CORRECTION",
+                                  "returnStationId":"001-st-1",
+                                  "publicReply":"이전 답변 A"
+                                }
+                                """))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.decisionStatus").value("PENDING"))
+                .andReturn();
+        String decisionId = json.readTree(pendingRes.getResponse().getContentAsString())
+                .path("data")
+                .path("decisionId")
+                .asString();
+
+        Integer checkCountAfter202 = jdbc.sql("SELECT check_count FROM report_decision WHERE decision_id = :decisionId")
+                .param("decisionId", decisionId)
+                .query(Integer.class)
+                .single();
+        assertThat(checkCountAfter202).isEqualTo(1);
+
+        // 2) 대기 중 다른 관리자가 최신 공개 답변 B 저장 (version 2 → 3)
+        when(clock.instant()).thenReturn(t0.plusSeconds(10));
+        mvc.perform(put(ADMIN_REPORTS_URL + "/rpt-reply-race/reply")
+                        .with(tenantAdmin(UserRole.TENANT_MASTER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":2,"publicReply":"최신 답변 B"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.publicReply").value("최신 답변 B"))
+                .andExpect(jsonPath("$.data.replySeq").value(1));
+
+        // 3) 다음 결정 요청으로 기존 PENDING 재확인 → ACCEPTED 확정 (409 RPT_DECISION_ALREADY_ACCEPTED)
+        when(clock.instant()).thenReturn(t0.plusSeconds(20));
+        mvc.perform(post(ADMIN_REPORTS_URL + "/rpt-reply-race/decisions")
+                        .with(tenantAdmin(UserRole.TENANT_MASTER))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"version":3,"decision":"NO_ISSUE","publicReply":"반대 결정"}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RPT_DECISION_ALREADY_ACCEPTED"));
+
+        // 신고는 CLOSED가 되지만 최신 답변 B가 보존되고 추가 EV-RPT-02는 발행되지 않으며, check_count는 2가 된다
+        Report refreshed = reportRepository.findById("rpt-reply-race").orElseThrow();
+        assertThat(refreshed.getStatus().name()).isEqualTo("CLOSED");
+        assertThat(refreshed.getPublicReply()).isEqualTo("최신 답변 B");
+        assertThat(refreshed.getReplySeq()).isEqualTo(1);
+
+        Integer replyEvents = jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type = 'EV-RPT-02'")
+                .query(Integer.class)
+                .single();
+        assertThat(replyEvents).isEqualTo(1);
+
+        Integer finalCheckCount = jdbc.sql("SELECT check_count FROM report_decision WHERE decision_id = :decisionId")
+                .param("decisionId", decisionId)
+                .query(Integer.class)
+                .single();
+        assertThat(finalCheckCount).isEqualTo(2);
     }
 }

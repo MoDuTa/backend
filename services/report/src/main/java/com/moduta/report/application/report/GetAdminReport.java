@@ -20,6 +20,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** F-RPT-02 관리자·중앙 MASTER 신고 상세 조회. */
@@ -32,7 +33,7 @@ public class GetAdminReport {
     private final ReportDecisionRepository decisionRepository;
     private final Clock clock;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AdminReportDetailResult execute(
             AdminAccessScope scope, UserRole actorRole, @Nullable TenantId actorTenantId, String reportId) {
         accessGuard.checkAdminAccess(scope, actorRole, actorTenantId);

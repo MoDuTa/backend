@@ -11,6 +11,7 @@ public interface ReportDecisionRepositoryCustom {
             String rentalResult,
             @Nullable String resultDetail,
             ReportStatus statusAfter,
+            int checkDelta,
             Instant resolvedAt);
 
     int rejectDecisionIfPending(
@@ -18,7 +19,8 @@ public interface ReportDecisionRepositoryCustom {
             @Nullable String rentalResult,
             String rejectCode,
             @Nullable String resultDetail,
+            int checkDelta,
             Instant resolvedAt);
 
-    int incrementCheckCountIfPending(String decisionId);
+    int incrementCheckCountIfPending(String decisionId, int checkDelta);
 }

@@ -422,6 +422,7 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
             DecisionKind finalDecision,
             boolean releaseTheftHold,
             @Nullable String publicReply,
+            Instant decisionDecidedAt,
             Instant decidedAt) {
         return jdbc.sql("""
                 UPDATE report r
@@ -436,18 +437,21 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
                        END,
                        public_reply = CASE
                            WHEN CAST(:publicReply AS varchar) IS NOT NULL
+                                AND (r.replied_at IS NULL OR r.replied_at < :decisionDecidedAt)
                                 AND r.public_reply IS DISTINCT FROM CAST(:publicReply AS varchar)
                            THEN CAST(:publicReply AS varchar)
                            ELSE r.public_reply
                        END,
                        replied_at = CASE
                            WHEN CAST(:publicReply AS varchar) IS NOT NULL
+                                AND (r.replied_at IS NULL OR r.replied_at < :decisionDecidedAt)
                                 AND r.public_reply IS DISTINCT FROM CAST(:publicReply AS varchar)
                            THEN :decidedAt
                            ELSE r.replied_at
                        END,
                        reply_seq = CASE
                            WHEN CAST(:publicReply AS varchar) IS NOT NULL
+                                AND (r.replied_at IS NULL OR r.replied_at < :decisionDecidedAt)
                                 AND r.public_reply IS DISTINCT FROM CAST(:publicReply AS varchar)
                            THEN r.reply_seq + 1
                            ELSE r.reply_seq
@@ -470,6 +474,7 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
                 .param("finalDecision", finalDecision.name())
                 .param("releaseTheftHold", releaseTheftHold)
                 .param("publicReply", publicReply, java.sql.Types.VARCHAR)
+                .param("decisionDecidedAt", Timestamp.from(decisionDecidedAt))
                 .param("decidedAt", Timestamp.from(decidedAt))
                 .query((rs, rowNum) -> mapDecisionApplyRow(rs))
                 .optional();

@@ -75,6 +75,7 @@ public interface ReportRepositoryCustom {
             DecisionKind finalDecision,
             boolean releaseTheftHold,
             @Nullable String publicReply,
+            Instant decisionDecidedAt,
             Instant decidedAt);
 
     Optional<ReplyUpdateRow> updateReplyIfVersionMatches(

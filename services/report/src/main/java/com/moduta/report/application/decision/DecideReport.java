@@ -79,10 +79,11 @@ public class DecideReport {
         ReportDecision pending = Objects.requireNonNull(prep.pendingDecision());
 
         // 트랜잭션 밖: 지역 rental 동기 호출 (무응답 시 같은 결정 이력 번호로 1회 즉시 재확인)
-        RentalDecisionOutcome outcome = callRentalWithImmediateRetry(targetReport, pending);
+        RentalCallResult callResult = callRentalWithImmediateRetry(targetReport, pending, prep.existingPendingCheck());
 
         // 트랜잭션 2: 결과 확정 및 필요 시 EV-RPT-02 발행 (기존 PENDING 확인이었다면 커밋 후 예외)
-        Finalization finalized = finalizeInTransaction(targetReport, pending, outcome, prep.existingPendingCheck());
+        Finalization finalized = finalizeInTransaction(
+                targetReport, pending, callResult.outcome(), callResult.checkDelta(), prep.existingPendingCheck());
         if (finalized.error() != null) {
             throw finalized.error();
         }
@@ -238,12 +239,15 @@ public class DecideReport {
         return Preparation.newPending(report, pending);
     }
 
-    private RentalDecisionOutcome callRentalWithImmediateRetry(Report report, ReportDecision pending) {
+    private RentalCallResult callRentalWithImmediateRetry(
+            Report report, ReportDecision pending, boolean existingPendingCheck) {
+        int recheckCount = existingPendingCheck ? 1 : 0;
         RentalDecisionOutcome first = callRentalOnce(report, pending);
         if (first.kind() == DecisionOutcomeKind.UNAVAILABLE) {
-            return callRentalOnce(report, pending);
+            recheckCount++;
+            return new RentalCallResult(callRentalOnce(report, pending), recheckCount);
         }
-        return first;
+        return new RentalCallResult(first, recheckCount);
     }
 
     private RentalDecisionOutcome callRentalOnce(Report report, ReportDecision pending) {
@@ -269,6 +273,7 @@ public class DecideReport {
             Report reportSnapshot,
             ReportDecision pending,
             RentalDecisionOutcome outcome,
+            int checkDelta,
             boolean existingPendingCheck) {
         String reportId = reportSnapshot.getReportId();
         String decisionId = pending.getDecisionId();
@@ -277,7 +282,7 @@ public class DecideReport {
             Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
 
             if (outcome.kind() == DecisionOutcomeKind.UNAVAILABLE) {
-                decisionRepository.incrementCheckCountIfPending(decisionId);
+                decisionRepository.incrementCheckCountIfPending(decisionId, checkDelta);
                 if (existingPendingCheck) {
                     return Finalization.error(new BusinessException(RPT_DECISION_IN_PROGRESS));
                 }
@@ -288,13 +293,20 @@ public class DecideReport {
             }
 
             if (outcome.kind() == DecisionOutcomeKind.ACCEPTED) {
+                // 행 잠금으로 동시 공개 답변 저장(PUT /reply)과 prev_reply_seq 읽기를 직렬화한다.
+                reportRepository.lockReportForUpdate(reportId);
                 String rentalResult = Objects.requireNonNull(outcome.rentalResult());
                 int won = decisionRepository.acceptDecisionIfPending(
-                        decisionId, rentalResult, outcome.resultDetail(), ReportStatus.CLOSED, now);
+                        decisionId, rentalResult, outcome.resultDetail(), ReportStatus.CLOSED, checkDelta, now);
                 if (won == 1) {
                     boolean releaseTheftHold = pending.getHandlingMethod() != null;
                     Optional<ReportDecisionApplyRow> appliedOpt = reportRepository.applyAcceptedRentalDecision(
-                            reportId, pending.getDecision(), releaseTheftHold, pending.getPublicReply(), now);
+                            reportId,
+                            pending.getDecision(),
+                            releaseTheftHold,
+                            pending.getPublicReply(),
+                            pending.getDecidedAt(),
+                            now);
                     if (appliedOpt.isPresent()) {
                         ReportDecisionApplyRow applied = appliedOpt.get();
                         if (applied.replyChanged() && pending.getPublicReply() != null) {
@@ -326,7 +338,7 @@ public class DecideReport {
             String rentalResult = outcome.rentalResult() != null ? outcome.rentalResult() : "REJECTED";
             String rejectCode = outcome.rejectCode() != null ? outcome.rejectCode() : "REJECTED";
             int won = decisionRepository.rejectDecisionIfPending(
-                    decisionId, rentalResult, rejectCode, outcome.resultDetail(), now);
+                    decisionId, rentalResult, rejectCode, outcome.resultDetail(), checkDelta, now);
             if (won == 1 && pending.getDecision() == DecisionKind.CORRECTION) {
                 reportRepository.revertCorrectionPendingIfUnresolved(reportId);
             }
@@ -550,6 +562,8 @@ public class DecideReport {
             return new Preparation(null, report, pending, true);
         }
     }
+
+    private record RentalCallResult(RentalDecisionOutcome outcome, int checkDelta) {}
 
     private record Finalization(
             @Nullable DecideReportResult result, @Nullable BusinessException error) {
