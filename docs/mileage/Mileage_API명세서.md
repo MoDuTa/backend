@@ -771,7 +771,7 @@ Content-Type: application/json
 ### 3.2 API-MIL-12 기존 서비스 마일리지 이관 저장
 
 - POST `/internal/mileage/migrations` · F-MIL-13 기존 서비스 마일리지 이관 저장 · 금액 정정(흐름 1·2) · D-MIL-26·27·36·42
-- 부르는 서비스는 원 지자체의 integration입니다(`X-Internal-Service: integration`, 지역은 `X-Tenant-ID`). 호출자의 지역과 `tenantId`가 다르면 거절합니다. 호출은 지자체 서비스 개시 뒤 회원 단위로 옵니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 개시 뒤 최대 3년에 걸쳐 흩어져 옵니다(Integration D-ITG-50·51).
+- 부르는 서비스는 원 지자체의 integration입니다(`X-Internal-Service: integration`, 지역은 `X-Tenant-ID`). 호출자의 지역과 `tenantId`가 다르면 거절합니다. 호출은 지자체 서비스 개시 뒤 회원 단위로 옵니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 개시 뒤 3년(보관 기한)에 걸쳐 흩어져 옵니다. 보관 기한 전에 첫 로그인을 마친 회원과 처음부터 정상 계정에 연결된 회원 것은 기한 뒤 30일(안) 안에도 올 수 있습니다(Integration D-ITG-50·51·58).
 - 중복은 두 가지로 막습니다. 같은 반영 요청 번호(`requestId`), 그리고 다른 번호로 온 같은 기존 서비스 포인트 기록 `(legacyOrgId, sourceSystemId, walletId, walletSeq, walletUnit)`입니다. 지자체 번호는 중복 판단에 쓰지 않습니다(Integration R-ITG-05).
 - 환산은 1점 = 1P, 1P 미만 버림, 무기한(탈퇴 시에만 소멸)이고 `conversionRule`은 `V1`입니다. 1인 적립 한도와 지자체 월 예산은 적용하지 않습니다.
 - `walletUnit`은 mileage의 환산 기준표에 등록된 단위만 받습니다. 처음에는 `POINT`(1포인트 = 1P) 하나입니다. 대문자 코드 그대로 비교하고, 목록에 없으면 `MIL_MIGRATION_INPUT_INVALID`로 거절합니다. 다른 단위는 integration이 실자료에서 확인한 뒤 환산 비율과 함께 더합니다(D-MIL-46).
