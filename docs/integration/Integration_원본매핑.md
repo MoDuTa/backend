@@ -36,6 +36,26 @@
 
 **예시** · 대전 위치 파일의 `ST0003`은 대여소명과 주소를 확인할 수 있다. `소재지=서구`, `행정동=탄방동`만으로는 두 행정구역 코드와 거치대 수를 확정할 수 없다. 빠진 필수값을 보완한 뒤 [자산 CSV 규격](Integration_기능명세서.md#itg-csv-columns)에 맞춰 제출한다. 정비센터·시험용 지점은 시민용 대여소 여부부터 확인한다.
 
+<a id="itg-ai-station-no"></a>
+### 1.1 대여소 공개 자료 번호
+
+지역 Integration은 [F-ITG-04 검증된 자산 반영과 결과 확정](Integration_기능명세서.md#itg-station-numbers)에서 확인한 모두타 번호(`stationId`)에 원천 고정 번호(`sourceStationId`)와 공개 자료 번호(`stationNo`)를 연결한다. 번호는 모두 문자열이다. 자산 등록 CSV의 행 구분값은 제출 안에서만 쓴다. 같은 지역 Prediction이 [API-ITG-11](Integration_API명세서.md#api-itg-11)로 조회한다.
+
+| 원천 | 원천 고정 번호 | 공개 자료 번호를 확인하는 방법 |
+| --- | --- | --- |
+| 서울 따릉이 | 서울 API의 `stationId` 원문 | 등록 근거로 보존한 서울 `stationName`에 [AI팀 수집 규칙](https://github.com/MoDuTa/ai-backend/blob/371ebac88c2bd1d8eefe2727d1c35c1a808490ba/src/ai_backend/collection/rows.py#L73-L83) `^\s*0*([1-9][0-9]*)\s*\.`을 적용한다. 첫 번째 그룹만 쓴다. 예를 들어 `ST-4`, `00102. 대여소`이면 각각 `ST-4`, `102`다. |
+| 대전 타슈 | 위치 파일의 번호 또는 실시간 `id` | 검증한 타슈 번호를 그대로 쓴다. `ST0003`의 문자와 0을 유지한다. [월별 모델 내부 ID](https://github.com/MoDuTa/ai-backend/blob/371ebac88c2bd1d8eefe2727d1c35c1a808490ba/src/ai_backend/preprocessing/daejeon_rekey.py#L49-L57)는 AI팀이 학습 기준 월에 맞춰 연결한다. |
+| 전국 API · 서울 | `rntstnId` 원문 | 최초 수집한 `rntstnNm`에 위 서울 규칙을 적용한다. `108. 서교동 사거리`에서 `108`을 얻는다. |
+| 전국 API · 대전 | `rntstnId` 원문 | 타슈 대여소 번호와 대조한 `rntstnId`를 그대로 쓴다. `ST0003`을 숫자로 바꾸지 않는다. |
+
+자료 준비 담당자는 전국 API의 해당 판을 서울시 재고 API·대여소 기준정보 또는 대전 타슈 기준정보와 대조한다. 번호와 이름, 좌표, 기준일을 확인하고 두 원천의 판과 행, 대조 결과를 남긴다. [AI팀 대조 결과](https://github.com/MoDuTa/backend/pull/115#issuecomment-8017320114)의 거리 기준은 참고값이다. 미수록·이전 등으로 같은 대여소임을 확인할 수 없으면 기관이 근거를 보완할 때까지 `stationNo`를 `null`로 둔다.
+
+서울은 공개 자료 번호를 뽑을 때만 앞자리 0을 제거한다. 대여 이력 원문과 원천 고정 번호는 보존한다. 점이 없거나 0뿐인 접두어, 번호가 빠진 이름, 여러 후보가 맞는 경우는 보완 대상으로 남긴다. 이름·좌표 유사도나 `ST-` 뒤 숫자로 대신 연결하지 않는다.
+
+등록 원본에서 이름의 앞뒤 공백만 제거하므로 접두어가 있으면 읽을 수 있다. 자료 준비 시 사용한 원천과 판, 행, 추출값을 [변환 근거](Integration_ERD.md#310-converted_field)에 남긴다. 직접 등록이나 보완 자료를 이용한 경우에는 기관이 확인한 시점별 대응 근거가 필요하다. 관리자가 이름을 바꿔도 현재 이름에서 번호를 다시 뽑지 않는다. 근거가 정정되면 새 판에서 다시 검증한다.
+
+기등록 대여소의 정정은 [기존 대응 번호로 연결](Integration_ERD.md#311-asset_identity)한다. 예를 들어 최초 등록 때 서울 번호가 없었고 이후 원천 판에서 `102`를 확인하면 정정 근거를 기존 대여소에 연결한다. 새 등록 CSV 없이 [정정 승인 시각과 적용 시각](Integration_ERD.md#310-converted_field)이 모두 도래한 시점부터 API-ITG-11 응답에 반영한다.
+
 ## 2. 대여·반납 기록
 
 서울은 [따릉이 대여이력](https://data.seoul.go.kr/dataList/OA-15182/A/1/datasetView.do)의 API 출력과 [서울 CSV 처리 코드](https://github.com/MoDuTa/ai-backend/blob/89e1688fdd505f1962dcde47056b4ac981fef94d/src/ai_backend/preprocessing/rental_10min.py)를 대조했다. 대전은 [타슈 대여이력](https://www.data.go.kr/data/15137219/fileData.do)의 공개 항목과 [대전 CSV 처리 코드](https://github.com/MoDuTa/ai-backend/blob/89e1688fdd505f1962dcde47056b4ac981fef94d/src/ai_backend/preprocessing/tashu_10min.py)의 열을 대조했다. 새 파일을 받을 때는 첫 행의 열 이름과 인코딩을 다시 확인한다.

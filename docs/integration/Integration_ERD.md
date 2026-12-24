@@ -2,7 +2,7 @@
 
 - 작성: 2026-12-18 · 2026-12-19 검토용 초안 · 2026-12-20 회원 이관 방식 단일화 반영 · 2026-12-21 계정 사전 등록과 첫 로그인 뒤 권리 반영
 - 담당 최환우 · [PostgreSQL 테이블 생성 SQL](./Integration_ERD.sql)
-- 기준: [Integration 기능명세서](Integration_기능명세서.md) (2026-12-23 등록 뒤 번호 정정·보관 기한 판정)과 [Policy](../policy/Policy_API명세서.md)·[Tenant](../tenant/Tenant_API명세서.md) 연동 기준 · F-ITG-01~16, R-ITG-01~08, D-ITG-01~60
+- 기준: [Integration 기능명세서](Integration_기능명세서.md) (2026-12-24 대여소 공개 자료 번호 조회)와 [Policy](../policy/Policy_API명세서.md)·[Tenant](../tenant/Tenant_API명세서.md) 연동 기준 · F-ITG-01~16, R-ITG-01~08, D-ITG-01~61
 - 스키마: 지역별 `r{지자체 번호}_integration` · 예시 `r001_integration`, DB 계정 `r001_integration_app`. PostgreSQL 지역 스키마가 지자체 범위를 정하므로 지역 테이블에 `tenant_id`를 중복 저장하지 않는다.
 - 형식: [공통 API·DB 규격](../공통_API·DB규격.md) 5·7·10장을 적용한다. 연동 결정이 필요한 항목은 7장에, 운영 준비와 물리 설계 검증은 부록에 정리한다.
 
@@ -27,6 +27,8 @@ erDiagram
     asset_submission |o--o{ conversion : "제출연결"
     conversion ||--o{ converted_field : "항목근거"
     asset_row |o--o{ converted_field : "변환결과"
+    asset_identity |o--o{ converted_field : "대여소번호정정"
+    converted_field |o--o{ converted_field : "이전정정근거"
     asset_row |o--o{ asset_identity : "발급근거"
     migration |o--o{ migration : "이전버전"
     migration ||--o{ migration_file : "구성파일"
@@ -112,6 +114,10 @@ erDiagram
         varchar field_id PK
         varchar conversion_id FK
         varchar row_id FK
+        varchar station_identity_id FK
+        timestamptz effective_at
+        timestamptz approved_at
+        varchar supersedes_field_id FK
     }
     asset_identity {
         varchar identity_id PK
@@ -551,6 +557,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **PK**: `conversion_id`
 - **FK**: `config_id → source_config.config_id`, `submission_id → asset_submission.submission_id`
 - **유일 제약**: `uq_conversion_source (config_id, source_ref, as_of, mapping_version)`. 같은 판·같은 기준의 재시작 시 기존 결과를 찾는다. 참조는 불변 원본 버전을 포함한다(D-ITG-30·31).
+- `as_of`는 원천 자료의 기준 시각이다. 대여소 번호 정정의 승인과 적용은 [항목별 근거](#310-converted_field)에 기록한다. 변환 상태만으로 승인 여부를 판단하지 않는다.
 - **색인**: `ix_conversion_bundle (bundle_id, source_version)`으로 제출 전에도 결과를 찾는다. 제출과 연결할 수 있는 상태는 READY뿐이다. `ix_conversion_submission (submission_id)`. 접수 자료의 출처를 역추적한다(D-ITG-18).
 
 **값 목록**
@@ -577,9 +584,16 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `disposition` | varchar(24) | N | — | 입력 행의 검토 구분 | 01·02·13 |
 | `explanation` | text | Y | — | 보완 근거·실패 사유·참고식과 관측 기간 | 02·13 |
 | `row_id` | varchar(40) | Y | — | 실제 제출로 이어진 경우의 행 | 02·03·13 |
+| `station_identity_id` | varchar(40) | Y | — | 공개 자료 번호를 정정할 기존 대여소 연결 | 04·13 |
+| `effective_at` | timestamptz | Y | — | 정정 적용 시작 시각(포함) | 04·13 |
+| `approved_at` | timestamptz | Y | — | 정정 승인 시각. 승인 전에는 NULL | 04·13 |
+| `supersedes_field_id` | varchar(40) | Y | — | 같은 연결·적용 시각에 대체하는 이전 정정 근거 번호 | 04·13 |
 
 - **PK**: `field_id`
 - **FK**: `conversion_id → conversion.conversion_id`, `row_id → asset_row.row_id`
+- **정정 대상** · `station_identity_id → asset_identity.identity_id`. 기등록 대여소의 `stationNo` 정정 행에만 대상과 적용 시각을 함께 넣고 `row_id`는 비운다. 최초 등록과 다른 항목에는 정정용 네 칸을 모두 비운다(`ck_conv_station_revision`).
+- **대체 관계** · `(supersedes_field_id, station_identity_id, effective_at)`는 같은 표의 `(field_id, station_identity_id, effective_at)`를 참조한다(`uq_conv_station_revision`). 같은 연결·같은 적용 시각의 이전 근거만 지정하며 자기 참조를 금지한다. 승인할 때 해당 연결을 잠그고 승인된 이전 근거가 맞는지, 순환이 없는지 확인한다. 승인된 근거는 덮어쓰지 않는다.
+- **색인** · `ix_conv_station_revision (station_identity_id, effective_at DESC)`로 연결별 승인된 정정을 찾는다.
 - **유일 제약**: `uq_conv_field (conversion_id, line_no, field_name, source_ref)`. 자료별 필드 근거를 구분한다. 한 행의 검토 구분은 동일하게 저장하고, 합계는 고유 행 수로 대조한다. 참고값으로 등록 수량을 만들지 않는다(D-ITG-18·31).
 
 **값 목록**
@@ -609,6 +623,12 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **PK**: `identity_id`
 - **FK**: `row_id → asset_row.row_id`
 - **유일 제약**: `uq_asset_time (source_system_id, asset_kind, legacy_asset_id, valid_from)`. 최초 등록 시에도 같은 번호의 시작 시각을 중복 허용하지 않는다(D-ITG-18·25).
+- **[대여소 공개 자료 번호 조회](Integration_API명세서.md#api-itg-11)(F-ITG-04, D-ITG-61)** · 지역 스키마에서 `asset_kind = 'STATION'`인 행만 사용한다. `legacy_asset_id`와 `moduta_asset_id`가 각각 원천 고정 번호와 Station 발급 번호다. 일괄 등록은 `row_id`로 연결한 성공 행의 `asset_row.validated_data`와 변환 근거를 대조한다. 공개 자료에서 추출한 번호는 `converted_field`에 `field_name = 'stationNo'`로 남기고 `source_ref`에 원천 판과 행, `source_value`에 추출 전 값, `converted_value`에 검증된 번호를 기록한다. 이 항목은 등록 CSV로 보내지 않는다.
+- **기등록 대여소의 번호 보완** · F-ITG-13은 정정 자료의 지자체·원천 시스템·고정 번호로 적용 시각에 유효한 대여소 연결 한 건을 확인한다. [정정 근거](#310-converted_field)의 `station_identity_id`에 그 `identity_id`를 기록한다. 신규 등록 행이 섞인 판에서도 기존 등록 행과 발급 번호, 최초 근거는 유지한다.
+- **등록 원천 판정** · 같은 `moduta_asset_id`에 유효한 연결이 여럿이면 대여소를 등록한 연결만 고른다. 일괄 등록은 `asset_identity.row_id`로 찾은 대여소 등록 행의 `status = 'SUCCESS'`, `assigned_id = moduta_asset_id`와 변환 근거의 원천 시스템·고정 번호 쌍이 모두 일치해야 한다. 직접 등록은 `evidence_ref`의 승인 자료가 해당 발급 번호의 등록 원천으로 그 쌍을 명시해야 한다. 과거 대여 이관용 대응만으로는 등록 근거가 되지 않는다. 후보가 없거나 둘 이상이면 대여소 번호만 남긴다. 연결 시각이나 행 순서로 고르지 않는다.
+- **조회 시점** · API-ITG-11은 조회 시작 시각에 `valid_from` 이상, `valid_until` 미만(종료 미정 포함)인 연결을 읽는다. 원천의 `mapping_version`과 증빙 참조는 응답에 넣지 않는다.
+- **근거 선택** · `station_identity_id`가 등록 연결의 `identity_id`와 같은 정정 중 `approved_at`과 `effective_at`이 모두 조회 시작 시각 이하인 것만 남긴다. 해당 정정이 없으면 최초 등록 근거를 사용한다. 직접 등록은 `evidence_ref`의 승인 자료에서 같은 원천·고정 번호·유효 구간을 확인한다.
+- **같은 시각의 정정** · 가장 늦은 `effective_at`의 후보 중 다른 후보의 `supersedes_field_id`가 가리키는 이전 근거를 제외한다. 남은 근거가 한 건이면 `converted_value`를 사용한다. 값이 비었거나 후보가 하나로 정해지지 않으면 이전 번호로 되돌리지 않고 `stationNo`를 `null`로 반환한다.
 - **검사 제약**: 종료가 있으면 시작보다 뒤다. 같은 자산의 연결을 바꾸는 순간이 두 구간에 모두 속하지 않도록 시작 시각은 포함하고 종료 시각은 제외한다. 같은 자산 키를 잠근 상태에서 구간이 겹치는지 확인한다. 대여 당시 한 건으로 특정되지 않으면 해당 대여만 보류한다. 위 유일 색인을 시점 조회에도 쓴다(R-ITG-05).
 - **자전거 번호**: `asset_kind = 'BIKE'`이면 `moduta_asset_id`에 지자체 번호 세 자리와 일련번호 여섯 자리를 하이픈으로 연결한 값만 허용한다. 예를 들어 `001-000123`은 유효하고 Bike 내부 UUID는 거절한다(공통 1장, [Bike ERD 3.1](../bike/Bike_ERD.md#31-bike)).
 

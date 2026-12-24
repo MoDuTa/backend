@@ -329,6 +329,10 @@ CREATE TABLE converted_field (
     disposition                         varchar(24) NOT NULL,
     explanation                         text,
     row_id                              varchar(40),
+    station_identity_id                 varchar(40),
+    effective_at                        timestamptz,
+    approved_at                         timestamptz,
+    supersedes_field_id                 varchar(40),
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_converted_field PRIMARY KEY (field_id)
@@ -345,6 +349,10 @@ COMMENT ON COLUMN converted_field.unit IS '적용할 단위 [F-ITG-02·13]';
 COMMENT ON COLUMN converted_field.disposition IS '입력 행의 검토 구분 [F-ITG-01·02·13]';
 COMMENT ON COLUMN converted_field.explanation IS '보완 근거·실패 사유·참고식과 관측 기간 [F-ITG-02·13]';
 COMMENT ON COLUMN converted_field.row_id IS '실제 제출로 이어진 경우의 행 [F-ITG-02·03·13]';
+COMMENT ON COLUMN converted_field.station_identity_id IS '공개 자료 번호 정정 대상인 기존 대여소 연결 [F-ITG-04·13]';
+COMMENT ON COLUMN converted_field.effective_at IS '공개 자료 번호 정정 적용 시작 시각 [F-ITG-04·13]';
+COMMENT ON COLUMN converted_field.approved_at IS '정정 승인 시각. 승인 전에는 NULL [F-ITG-04·13]';
+COMMENT ON COLUMN converted_field.supersedes_field_id IS '같은 연결·적용 시각에 대체하는 이전 정정 근거 번호 [F-ITG-04·13]';
 COMMENT ON COLUMN converted_field.created_at IS '최초 생성 시각';
 COMMENT ON COLUMN converted_field.updated_at IS '마지막 변경 시각';
 
@@ -1325,6 +1333,16 @@ CREATE INDEX ix_conversion_submission ON conversion (submission_id);
 
 ALTER TABLE converted_field
     ADD CONSTRAINT uq_conv_field UNIQUE (conversion_id, line_no, field_name, source_ref),
+    ADD CONSTRAINT uq_conv_station_revision UNIQUE (field_id, station_identity_id, effective_at),
+    ADD CONSTRAINT fk_conv_station_identity FOREIGN KEY (station_identity_id)
+        REFERENCES asset_identity (identity_id) ON DELETE RESTRICT,
+    ADD CONSTRAINT fk_conv_station_previous FOREIGN KEY (supersedes_field_id, station_identity_id, effective_at)
+        REFERENCES converted_field (field_id, station_identity_id, effective_at) ON DELETE RESTRICT,
+    ADD CONSTRAINT ck_conv_station_revision CHECK (
+        (station_identity_id IS NULL AND effective_at IS NULL AND approved_at IS NULL AND supersedes_field_id IS NULL)
+        OR (field_name = 'stationNo' AND station_identity_id IS NOT NULL AND effective_at IS NOT NULL
+            AND row_id IS NULL AND (supersedes_field_id IS NULL OR supersedes_field_id <> field_id))
+    ),
     ADD CONSTRAINT fk_converted_field_conversion FOREIGN KEY (conversion_id)
         REFERENCES conversion (conversion_id) ON DELETE RESTRICT,
     ADD CONSTRAINT fk_converted_field_asset_row FOREIGN KEY (row_id)
@@ -1332,6 +1350,9 @@ ALTER TABLE converted_field
     ADD CONSTRAINT ck_converted_field_disposition CHECK (disposition IN (
         'CANDIDATE', 'EXISTING', 'INCOMPLETE', 'REFERENCE'
     ));
+
+CREATE INDEX ix_conv_station_revision ON converted_field (station_identity_id, effective_at DESC)
+    WHERE station_identity_id IS NOT NULL AND approved_at IS NOT NULL;
 
 ALTER TABLE asset_identity
     ADD CONSTRAINT uq_asset_time UNIQUE (source_system_id, asset_kind, legacy_asset_id, valid_from),
