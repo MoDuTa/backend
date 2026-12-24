@@ -133,7 +133,7 @@
 | 대여 요청 상태 `status` | `PENDING_UNLOCK` 해제 대기, `CONFIRMED` 대여 확정, `FAILED` 실패 |
 | 대여 상태 `status` | `RIDING` 이용 중, `OVERDUE` 연체, `ENDED` 종료 |
 | 종료 사유 `endReason` | `RETURNED` 반납, `ADMIN_RETURN` 관리자 반납 보정, `THEFT_CONVERTED` 도난 전환, `THEFT_REPORTED` 대여자 도난 신고, `ADMIN_CLOSED` 관리자 종료 보정 |
-| 정정 원인 `correctionCause` | `EVIDENCE_RETURN` 단말 반납 증거, `REPORT_RETURN` 관리자 반납 보정, `REPORT_NO_CHARGE` 요금 없이 종료, `REPORT_END` 종료 후 점검(종료 시각은 S3의 관리자 보정의 종료 시각), 늦게 도착한 도난 신고(신고 시각 종료) |
+| 정정 원인 `correctionCause` | `EVIDENCE_RETURN` 늦게 온 단말 잠금 기록(종료 사유가 `RETURNED`면 도난 전환 뒤 반납 증거, `ADMIN_RETURN`이면 관리자 반납 보정 뒤 잠금 기록), `REPORT_RETURN` 관리자 반납 보정, `REPORT_NO_CHARGE` 요금 없이 종료, `REPORT_END` 종료 후 점검(종료 시각은 S3의 관리자 보정의 종료 시각), 늦게 도착한 도난 신고(신고 시각 종료) |
 | 사용 제한 사유 `reasonType` | `BREAKDOWN_REPORT` 고장 신고, `FIELD_FAULT` 현장 고장, `BAD_SIGNATURE` 서명 불일치, `COMM_FAULT` 통신 이상, `POST_RIDE_CHECK` 종료 후 점검, `UNRECOVERED` 미회수 전환, `LTE_FAULT` LTE 이상(이것만 단말 확인 필요) |
 | 대여소 운영 상태 | `WAIT_INSTALL` 설치 대기, `OPERATING` 운영, `PAUSED` 일시 중지, `CLOSED` 폐쇄([Station API 명세서](../station/Station_API명세서.md)의 값) |
 | 이용자 신고 | 종류 `UNLOCK_FAIL`, `RETURN_FAIL` / 상태 `RECEIVED` 접수, `FIXED` 보정 완료, `CLOSED` 종료 / 처리 방식 `RETURN_FIX` 반납 보정, `NO_CHARGE_END` 요금 없이 종료, `END_AND_CHECK` 종료 후 점검, `NO_FIX` 보정 없이 종료 |
@@ -383,7 +383,7 @@ Content-Type: application/json
 
 - POST `/me/rental/bikes/{bikeNo}/device-evidences` · S2 단말 증거 전달(F-RNT-01 9단계·A5-3, F-RNT-03 A2 보조 반납 확인, F-RNT-04 4단계·A1-5, F-RNT-06 5단계) · R-RNT-04·05·06·07·09, D-RNT-75
 - 로그인한 사람이면 누구든 전달할 수 있습니다(대여한 본인, 다음 이용자, 배송기사). 단말 서명으로 믿습니다(R-RNT-07). 탈퇴 처리 중 세션도 반납에 필요하므로 허용합니다(Gateway R-GWY-03).
-- 증거마다 서명과 소속(그 자전거의 대여 요청·대여인지)을 확인하고, 아직 처리하지 않은 사건만 사건 종류에 따라 판정합니다. 해제 결과·열림 기록·미실행 증명은 대여 요청 판정(발급한 허가값이 모두 미실행으로 증명되면 실패 확정, F-RNT-01 P2), 잠금 결과는 반납 판정, 임시잠금 해제는 이용 상태 변경, 세션 종료는 기록만 합니다.
+- 증거마다 서명과 소속(그 자전거의 대여 요청·대여인지)을 확인하고, 아직 처리하지 않은 사건만 사건 종류에 따라 판정합니다. 해제 결과·열림 기록·미실행 증명은 대여 요청 판정(발급한 허가값이 모두 미실행으로 증명되면 실패 확정, F-RNT-01 P2), 잠금 결과는 반납 판정, 임시잠금 해제는 이용 상태 변경, 세션 종료는 기록만 합니다. 관리자 반납 보정으로 끝난 대여의 잠금 결과면 한 요청에 담긴 사건을 모두 기록한 뒤 종료 시각을 앞당길지 봅니다(F-RNT-03 A4, D-RNT-181).
 - 미실행 증명은 `requestId`, `deviceNonce`, `permitRef`가 발급해 둔 허가값의 요청 번호, 단말 난수, 서명(Base64 문자열)과 모두 같을 때만 받아들입니다. 하나라도 다르면 소속 오류(E2)로 버립니다. 세션 종료 증거인 단말 응답에는 `issueNo`와 `deviceNonce`가 없습니다(1.3, D-RNT-165).
 - 증거별 접수 결과를 돌려줍니다. 서명·소속 오류(E2), 이미 처리한 사건(E3), 늦게 온 앞 사건(E4)은 HTTP 오류가 아니라 증거별 `result` 값입니다. 앱은 접수 결과를 받은 증거를 지웁니다.
 - 전달자가 그 대여 요청·대여의 이용자일 때만 `rentRequest`·`rental`을 채웁니다. 다른 사람의 대여 정보는 주지 않습니다.
@@ -661,7 +661,7 @@ Content-Type: application/json
 | 200 | data.startedAt | string | N | 시작 시각 |
 | 200 | data.dueAt | string | N | 반납 예정 시각 |
 | 200 | data.remainingSeconds | integer | N | 남은 시간(초). 연체면 0 |
-| 200 | data.estimatedOverFee | integer | Y | 지금까지 초과 요금(원, 예상). 연체일 때만 |
+| 200 | data.estimatedOverFee | integer | Y | 지금까지 초과 요금(원, 예상). 연체일 때만. 도난 전환 예정 시각이 지나면 더 늘지 않음(R-RNT-10). 도난 보류 중에도 같음 |
 | 200 | data.theftConvertAt | string | Y | 도난 전환 예정 시각. 도난 보류 중이면 null |
 | 200 | data.isTheftHold | boolean | N | 도난 보류 여부. 참이면 화면에 '보류' |
 | 200 | data.canConfirmReturn | boolean | N | 반납 확인 버튼. 이용 중·연체면 항상 참(D-RNT-12) |
@@ -1859,7 +1859,7 @@ Content-Type: application/json
 | body | decisionId | string | Y | 결정 이력 번호(report 발급) | 40자 이하. 멱등 키 |
 | body | resolution | string | Y | 처리 방식. report가 자기 코드(`RETURN_CORRECTION`, `END_NO_CHARGE`, `END_AND_INSPECT`, `CLOSE_ONLY`)를 아래 값으로 바꿔 보냄. `RETURN_FIX` 반납 보정(A1), `NO_CHARGE_END` 요금 없이 종료(A2), `END_AND_CHECK` 종료 후 점검(A3), `NO_FIX` 보정 없이 종료(A4) | 신고 종류와 맞아야 함(F-RNT-07의 처리 방식 표). 임시잠금 대상 `UNLOCK_FAIL`의 `RETURN_FIX`는 지금 대여 중일 때만(F-RNT-07 A1). `NO_CHARGE_END`는 신고 뒤에 임시잠금이 풀린 기록이 없을 때만(F-RNT-07 E2) |
 | body | returnStationId | string | 조건 | 반납 대여소 | `RETURN_FIX`일 때 필수 |
-| body | checkedAt | string | N | 관리자의 현장 확인 시각. 지금 대여 중이라 현장 확인 시각이 필요한 대여(F-RNT-07 E5)를 보정할 때만 종료 시각으로 씀(D-RNT-177). 반납 보정의 다른 경우에는 받아도 쓰지 않음 | `RETURN_FIX`일 때만. 필요한 대여인데 없으면 `RENTAL_IN_USE`. 지금보다 뒤가 아님 |
+| body | checkedAt | string | N | 관리자의 현장 확인 시각. 지금 대여 중이라 현장 확인 시각이 필요한 대여(F-RNT-07 E5)를 보정할 때만 종료 시각으로 씀(D-RNT-177). 요금은 도난 전환 예정 시각까지만 계산함(D-RNT-182). 반납 보정의 다른 경우에는 받아도 쓰지 않음 | `RETURN_FIX`일 때만. 필요한 대여인데 없으면 `RENTAL_IN_USE`. 지금보다 뒤가 아님 |
 | body | handlerId | string | Y | 처리자 계정 번호 | |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -3430,7 +3430,7 @@ EV-RNT-06은 없는 번호입니다.
 | endedAt | string | Y | 종료(반납 확정) 시각 |
 | returnStationId | string | N | 반납 대여소. 반납이 아니면 null |
 | endReason | string | Y | 종료 사유. `RETURNED`, `ADMIN_RETURN`, `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_CLOSED` |
-| isLateReturn | boolean | Y | 늦은 반납 표시. 초과 요금이 생긴 반납이면 참. 유예시간 안의 반납은 거짓(D-RNT-133) |
+| isLateReturn | boolean | Y | 늦은 반납 표시. 실제 종료 시각이 반납 예정 시각 + 유예시간을 넘기면 참. 초과 요금이 0원이어도 같음(D-RNT-133) |
 | isNoCharge | boolean | Y | 요금 없이 종료 표시 |
 | isCorrection | boolean | Y | 정정 표시. 도난 전환 → 반납 정정으로 다시 보낼 때만 참(D-RNT-102) |
 
