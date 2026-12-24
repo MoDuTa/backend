@@ -12,27 +12,70 @@ import xml.etree.ElementTree as ET
 from migration_tree import REGIONAL, extract, require
 
 HERE = Path(__file__).resolve().parent
+MAX_FAILED_TESTS = 10
+SENSITIVE = re.compile(r"gh[pousr]_|github_pat_|(?:token|password|secret|bearer|api_?key)_|"
+                       r"(?:AKIA|ASIA)[A-Z0-9]{16}|[a-f0-9]{32}", re.I)
 
 
-def junit(directory, started):
+def failed_test(case, sources):
+    """Publish static identifiers from the previous test sources, never dynamic argument values."""
+    unknown = {"classname": "unknown", "name": "unknown"}
+    classname = case.get("classname", "")
+    if (not sources or len(classname) > 120 or SENSITIVE.search(classname)
+            or not re.fullmatch(r"[A-Za-z_]\w*(?:[.$][A-Za-z_]\w*)*", classname, re.ASCII)):
+        return unknown
+    outer, *nested = classname.split("$")
+    try:
+        source = (sources / (outer.replace(".", "/") + ".java")).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return unknown
+    if any(not re.search(r"\bclass\s+" + re.escape(part) + r"\b", source) for part in nested):
+        return unknown
+
+    label = case.get("name", "")
+    name = "unknown"
+    if index := re.match(r"\[([0-9]{1,6})\]", label):
+        name = "invocation " + index[1]
+    elif re.fullmatch(r"repetition [0-9]{1,6} of [0-9]{1,6}", label):
+        name = label
+    elif method := re.fullmatch(r"([A-Za-z_]\w{0,119})(?:\(.*\))?", label, re.ASCII):
+        if re.search(r"\bvoid\s+" + method[1] + r"\s*\(", source):
+            name = method[1]
+    elif label and '"' not in label:
+        # Gradle often emits @DisplayName instead of the method. Never echo free-form text.
+        source = re.sub(r"@DisplayName\(\s+", "@DisplayName(", source)
+        annotation = f'@DisplayName("{label}")'
+        if source.count(annotation) == 1:
+            following = source.partition(annotation)[2]
+            method = re.match(r"(?:\s*@[^\n]+)*\s*(?:public\s+)?void\s+([A-Za-z_]\w{0,119})\s*\(",
+                              following, re.ASCII)
+            if method:
+                name = method[1]
+    return {"classname": classname, "name": "unknown" if SENSITIVE.search(name) else name}
+
+
+def junit(directory, started, sources=None):
+    failures = []
     executed = failed = skipped = 0
     for path in sorted(directory.glob("TEST-*.xml")):
         require(path.is_file() and not path.is_symlink() and path.stat().st_mtime_ns >= started,
                 "stale or invalid JUnit report")
         suite = ET.parse(path).getroot()
         cases = suite.findall("testcase")
-        require(suite.tag == "testsuite" and len(cases) == int(suite.attrib["tests"]),
+        require(suite.tag == "testsuite" and str(len(cases)) == suite.get("tests"),
                 "inconsistent JUnit report")
         for tag, attr in (("failure", "failures"), ("error", "errors"), ("skipped", "skipped")):
-            require(len(suite.findall("testcase/" + tag)) == int(suite.attrib[attr]), "invalid JUnit counts")
+            require(str(len(suite.findall("testcase/" + tag))) == suite.get(attr), "invalid JUnit counts")
         for case in cases:
             if case.find("failure") is not None or case.find("error") is not None:
                 failed += 1
+                if len(failures) < MAX_FAILED_TESTS:
+                    failures.append(failed_test(case, sources))
             elif case.find("skipped") is not None:
                 skipped += 1
                 continue
             executed += 1
-    return {"executed": executed, "failed": failed, "skipped": skipped}
+    return {"executed": executed, "failed": failed, "skipped": skipped}, failures
 
 
 def history_hash(rows):
@@ -58,6 +101,7 @@ def observed(path, module, previous, candidate):
         db, version, script, checksum, digest = record.split("\t")
         require((db, version, script, digest) == (schema, migration.version, migration.name, migration.digest),
                 "Flyway schema, version, order or resource mismatch: " + migration.name)
+        require(re.fullmatch(r"-?[0-9]{1,10}", checksum), "invalid Flyway checksum")
         migration.verify_checksum(int(checksum))
         if script not in fixtures:
             rows.append({
@@ -75,8 +119,9 @@ def observed(path, module, previous, candidate):
 
 def verify_run(result, module, previous, candidate, checkout, output, log, started, code):
     result["gradleExit"] = code
-    directory = checkout / "services" / module / "build/test-results/integrationTest"
-    counts = result["tests"] = junit(directory, started)
+    service = checkout / "services" / module
+    counts, failures = junit(service / "build/test-results/integrationTest", started, service / "src/test/java")
+    result.update(tests=counts, failedTests=failures, omittedFailedTests=counts["failed"] - len(failures))
     problems = []
     if not counts["executed"]:
         problems.append("missing, empty or all-skipped integrationTest")
@@ -120,7 +165,9 @@ def run_batch(previous, candidate, jobs, seconds):
                 verify_run(result, module, previous, candidate, checkout, output, proc.stdout, started,
                            proc.returncode)
                 result.update(status="PASSED", reason="previous integrationTest and Flyway history verified")
-            except (OSError, ValueError, KeyError, ET.ParseError) as exc:
+            except (OSError, UnicodeError, ET.ParseError):
+                result.update(status="FAILED", reason="unreadable or invalid test report")
+            except (ValueError, KeyError) as exc:
                 result.update(status="FAILED", reason=str(exc))
         if proc.returncode:
             # Avoid dumping application logs or request bodies into the summary.

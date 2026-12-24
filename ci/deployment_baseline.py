@@ -1,6 +1,6 @@
 """Deployment inventory boundary. No PR file, event body field or release request selects a deployment."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import json
 import re
 
@@ -10,13 +10,15 @@ from project import REPOSITORY, REPOSITORY_ID
 # Confirmed service-free main tip. Remove this exception when the first image is published.
 PRE_SERVICE = "0e024d1d92509e4f93a5fb46ecef89a7dc022129"
 UNITS = {
-    region + "-" + ("rental" if target.startswith("rental-") else target): target
+    region + "-" + ("rental" if target in ("rental-central", "rental-regional") else target): target
     for target in MODULES
     for region in (("seoul", "daejeon") if target in REGIONAL else ("central",))
 }
 NONE = "NO_PREVIOUS_DEPLOYMENT"
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
-MAX_AGE = timedelta(hours=24)
+# Each regional target must contribute two distinct units, all others exactly one.
+require(set(REGIONAL) <= set(MODULES) and len(UNITS) == len(MODULES) + len(REGIONAL)
+        and set(UNITS.values()) == set(MODULES), "ambiguous CI deployment unit mapping")
 
 
 def unique(pairs):
@@ -31,6 +33,13 @@ def instant(value):
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
+def validate_window(data, now):
+    # Reissuing the inventory must not change a unit's last known healthy deployment.
+    issued = instant(data["issuedAt"])
+    require(issued <= now < instant(data["expiresAt"]), "expired or future deployment inventory")
+    return issued
+
+
 def parse_snapshot(raw, now, trusted):
     data = json.loads(raw, object_pairs_hook=unique)
     require(isinstance(data, dict) and set(data) == {
@@ -39,10 +48,9 @@ def parse_snapshot(raw, now, trusted):
     require(type(data["schemaVersion"]) is int and data["schemaVersion"] == 1
             and data["source"] == "MoDuTa/infra" and data["environment"] == "demo"
             and ID.fullmatch(data["revision"]), "wrong deployment inventory provenance")
-    issued, expires = instant(data["issuedAt"]), instant(data["expiresAt"])
-    require(issued <= now < expires <= issued + MAX_AGE, "expired or future deployment inventory")
+    issued = validate_window(data, now)
     units = data.pop("units")
-    require(isinstance(units, list) and len(units) == len(UNITS) == 25, "incomplete deployment inventory")
+    require(isinstance(units, list) and len(units) == len(UNITS), "incomplete deployment inventory")
     seen, records, images, digests = set(), set(), {}, {}
     for item in units:
         keys = {"unit", "target", "status", "recordId", "verifiedAt"}
@@ -50,7 +58,7 @@ def parse_snapshot(raw, now, trusted):
         unit, target, record = item["unit"], item["target"], item["recordId"]
         require(unit in UNITS and UNITS[unit] == target and unit not in seen, "unknown or repeated deployment unit")
         require(ID.fullmatch(record) and record not in records, "invalid or duplicate verification record")
-        require(now - MAX_AGE < instant(item["verifiedAt"]) <= issued, "stale deployment verification")
+        require(instant(item["verifiedAt"]) <= issued, "verification after inventory issue")
         seen.add(unit)
         records.add(record)
         if item["status"] == NONE:

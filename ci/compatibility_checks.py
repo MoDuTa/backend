@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import subprocess
 import tempfile
 import time
@@ -45,17 +45,17 @@ class InventoryTest(unittest.TestCase):
         for change in (
             {"environment": "prod"}, {"source": "releases.json"}, {"schemaVersion": True},
             {"issuedAt": "2026-1-2T00:00:00Z"}, {"issuedAt": "2026-01-02T01:00:01Z"},
-            {"expiresAt": "2026-01-02T01:00:00Z"}, {"expiresAt": "2026-01-04T01:00:00Z"},
+            {"expiresAt": "2026-01-02T01:00:00Z"}, {"expiresAt": "2026-01-01T23:00:00Z"},
             {"units": []}, {"units": inventory()["units"][:-1]},
         ):
             with self.subTest(change=next(iter(change))), self.assertRaises(ValueError):
                 baseline.parse_snapshot(json.dumps(inventory(commit) | change), NOW, {commit})
 
-    def test_reject_unverified_conflicting_or_stale_unit(self):
+    def test_reject_unverified_conflicting_or_future_unit(self):
         commit = "a" * 40
         for change in (
             {"sha": "HEAD"}, {"sha": "b" * 40}, {"sha": "0" * 40}, {"status": "REQUESTED"},
-            {"verifiedAt": "2026-01-01T00:00:00Z"}, {"status": baseline.NONE}, {"digest": "missing"},
+            {"verifiedAt": "2026-01-02T00:00:01Z"}, {"verifiedAt": "2026-01-03T00:00:00Z"}, {"status": baseline.NONE}, {"digest": "missing"},
             {"unit": "seoul-bike"}, {"target": "rental-central"}, {"recordId": "record-central-billing"},
             {"digest": "sha256:" + "7" * 64},
         ):
@@ -63,6 +63,24 @@ class InventoryTest(unittest.TestCase):
             next(row for row in data["units"] if row["unit"] == "daejeon-bike").update(change)
             with self.subTest(change=change), self.assertRaises(ValueError):
                 baseline.parse_snapshot(json.dumps(data), NOW, {commit, "0" * 40})
+
+    def test_reissue_preserves_verified_time_and_honors_expiry_boundary(self):
+        commit = "a" * 40
+        data = inventory(commit)
+        for unit in data["units"]:
+            unit["verifiedAt"] = "2025-12-01T00:00:00Z"
+        expiry = baseline.instant(data["expiresAt"])
+        raw = json.dumps(data)
+        _, units = baseline.parse_snapshot(raw, expiry - timedelta(seconds=1), {commit})
+        self.assertEqual(units[0]["verifiedAt"], "2025-12-01T00:00:00Z")
+        for at in (expiry, expiry + timedelta(seconds=1)):
+            with self.assertRaises(ValueError):
+                baseline.parse_snapshot(raw, at, {commit})
+        for key in ("verifiedAt", "sha", "digest", "status"):
+            broken = json.loads(raw)
+            del broken["units"][0][key]
+            with self.assertRaises(ValueError):
+                baseline.parse_snapshot(json.dumps(broken), NOW, {commit})
 
     def test_duplicate_keys_and_image_claims(self):
         commit = "a" * 40
@@ -153,13 +171,82 @@ class TemporaryHistory(unittest.TestCase):
         old = Snapshot(self.old)
         dest = self.tmp / "old"
         extract(old, new.added(old, "simulator"), dest)
-        self.assertEqual({str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file()} - old.entries.keys(),
-                         {path, path + ".conf"})
+        def added_files(root, paths):
+            return {p.relative_to(root).as_posix() for p in paths} - old.entries.keys()
+
+        files = [p for p in dest.rglob("*") if p.is_file()]
+        expected = {path, path + ".conf"}
+        self.assertEqual(added_files(dest, files), expected)
+        windows = PureWindowsPath("C:/checkout")
+        converted = [windows / p.relative_to(dest).as_posix() for p in files]
+        self.assertEqual(added_files(windows, converted), expected)
+        self.assertNotEqual(added_files(windows, converted + [windows / "extra.sql"]), expected)
+        self.assertNotEqual(added_files(windows, set(converted) - {windows / path}), expected)
         self.assertEqual((dest / path).read_text(), "new SQL")
         self.assertEqual((dest / "build.gradle.kts").read_text(), "old build")
         self.assertEqual((dest / "local/init-schemas.sql").read_text(), "old init")
         with self.assertRaises(ValueError):
             extract(old, [Migration("../outside.sql", b"new", None)], self.tmp / "outside")
+
+    def before_billing(self):
+        paths = ("settings.gradle.kts", "services/billing/build.gradle.kts", SERVICE.format("billing") + "V1__init.sql")
+        additions = {path: git("show", self.old + ":" + path) for path in paths}
+        previous = revision(self.old, {paths[0]: additions[paths[0]].replace('":services:billing"', ""),
+                                       paths[1]: None, paths[2]: None})
+        return previous, additions
+
+    def test_new_service_does_not_block_preexisting_deployments(self):
+        previous, additions = self.before_billing()
+        existing = set(MODULES) - {"billing"}
+        raw = json.dumps(inventory(previous, {"central-billing": None}))
+
+        def passed(old, candidate, jobs, budget):
+            self.assertEqual(set(old.modules), existing)
+            for row in jobs.values():
+                row.update(status="PASSED", reason="fixture", tests={"executed": 1, "failed": 0, "skipped": 0})
+
+        for changes, expected in (({}, set()), ({SERVICE.format("simulator") + SQL: "new SQL"}, {"simulator"}),
+                                  ({SHARED: "shared SQL"}, existing)):
+            candidate = revision(previous, additions | changes, self.head)
+            env = self.event(candidate, previous, raw, branch="develop")
+            with patch.object(compatibility, "now", return_value=NOW), \
+                    patch.object(compatibility, "run_batch", side_effect=passed):
+                report = compatibility.evaluate(env)
+            self.assertEqual(report["outcome"], "TESTED" if expected else "NOT_TESTED", report["error"])
+            statuses = {r["target"]: r["status"] for r in report["results"]}
+            self.assertEqual(statuses.pop("billing"), baseline.NONE)
+            self.assertEqual(statuses, {m: "PASSED" if m in expected else "NO_NEW_SQL" for m in existing})
+
+        candidate = revision(previous, additions)
+        env = self.event(candidate, previous, json.dumps(inventory(previous)))
+        with patch.object(compatibility, "now", return_value=NOW):
+            report = compatibility.evaluate(env)
+        self.assertEqual(report["outcome"], "FAILED")
+        failed = [r for r in report["results"] if r["status"] == "FAILED"]
+        self.assertEqual([r["target"] for r in failed], ["billing"])
+        self.assertIn("billing", failed[0]["reason"])
+
+    def test_historical_modules_still_require_a_consistent_tree(self):
+        previous, additions = self.before_billing()
+        older = Snapshot(previous, historical=True)
+        with self.assertRaises(ValueError):
+            Snapshot(previous)
+        with self.assertRaises(ValueError):
+            older.added(Snapshot(self.old), "simulator")
+        for changes in (
+            {"settings.gradle.kts": additions["settings.gradle.kts"]},
+            {"services/billing/build.gradle.kts": "undeclared"},
+            {SERVICE.format("billing") + "V1__init.sql": "orphan"},
+            {TEST.format("billing") + "V1_1__fixture.sql": "orphan"},
+            {SERVICE.format("simulator") + "V1__init.sql": None},
+        ):
+            with self.subTest(path=next(iter(changes))), self.assertRaises(ValueError):
+                Snapshot(revision(previous, changes), historical=True)
+
+        future = revision(previous, {SERVICE.format("bike") + "V202601010103__add_later.sql": "later"})
+        for changes in ({SHARED: "too early"}, {SERVICE.format("simulator") + "V1__init.sql": "changed"}):
+            with self.assertRaises(ValueError):
+                Snapshot(revision(future, additions | changes)).added(Snapshot(future, historical=True), "simulator")
 
     def test_invalid_trees_and_changed_history(self):
         folder = SERVICE.format("simulator")
@@ -257,12 +344,54 @@ class TemporaryHistory(unittest.TestCase):
             self.assertEqual(sum(row["evidenceCandidate"] for row in report["results"]), eligible)
             self.assertIn("record-central-simulator", compatibility.summary(report))
 
+    def test_valid_inventory_across_shutdown_for_both_pr_bases_and_main_push(self):
+        kst = timezone(timedelta(hours=9))
+        issued = datetime(2026, 12, 29, 18, tzinfo=kst).astimezone(timezone.utc)
+        restart = datetime(2027, 1, 6, 9, tzinfo=kst).astimezone(timezone.utc)
+        self.assertEqual(issued, baseline.instant("2026-12-29T09:00:00Z"))
+        self.assertEqual(restart, baseline.instant("2027-01-06T00:00:00Z"))
+        self.assertEqual(restart - issued, timedelta(hours=183))
+
+        def passed(previous, candidate, jobs, budget):
+            self.assertEqual(set(jobs), {"simulator", "bike"})
+            for result in jobs.values():
+                result.update(status="PASSED", reason="fixture", tests={"executed": 1, "failed": 0, "skipped": 0})
+
+        for new_sql in (False, True):
+            data = inventory(self.old if new_sql else self.multi)
+            data.update(issuedAt="2026-12-29T09:00:00Z", expiresAt="2027-01-06T03:00:00Z")
+            for unit in data["units"]:
+                unit["verifiedAt"] = data["issuedAt"]
+            for branch in ("develop", "main", None):
+                env = self.event(self.merge, self.multi, json.dumps(data), branch=branch)
+                for hours in (25, 159, 183):
+                    at = issued + timedelta(hours=hours)
+                    with (
+                        self.subTest(new_sql=new_sql, branch=branch, hours=hours),
+                        patch.object(compatibility, "now", return_value=at),
+                        patch.object(compatibility, "run_batch", side_effect=passed) as run,
+                    ):
+                        report = compatibility.evaluate(env)
+                        self.assertEqual(run.call_count, int(new_sql))
+                        self.assertEqual(report["outcome"], "TESTED" if new_sql else "NOT_TESTED", report["error"])
+                        self.assertEqual(sum(row["evidenceCandidate"] for row in report["results"]),
+                                         2 if new_sql and branch is None else 0)
+
     def test_expiry_during_comparison_fails_closed(self):
-        env = self.event(self.other, self.old, json.dumps(inventory(self.old)))
-        with patch.object(compatibility, "now", side_effect=[NOW, NOW + timedelta(hours=3), NOW + timedelta(hours=3)]):
+        data = inventory(self.old)
+        env = self.event(self.single, self.old, json.dumps(data))
+        expiry = baseline.instant(data["expiresAt"])
+
+        def passed(previous, candidate, jobs, budget):
+            jobs["simulator"].update(status="PASSED", reason="fixture",
+                                     tests={"executed": 1, "failed": 0, "skipped": 0})
+
+        with patch.object(compatibility, "now", side_effect=[expiry - timedelta(seconds=1), expiry]), \
+                patch.object(compatibility, "run_batch", side_effect=passed):
             report = compatibility.evaluate(env)
+        self.assertEqual(report["counts"]["PASSED"], 1)
         self.assertEqual(report["outcome"], "FAILED")
-        self.assertIn("expired during verification", report["error"])
+        self.assertIn("expired or future deployment inventory", report["error"])
         self.assertFalse(any(row["evidenceCandidate"] for row in report["results"]))
 
     def test_wrong_parent_or_forced_push_cannot_enter_comparison(self):
@@ -360,6 +489,59 @@ class ReportsTest(unittest.TestCase):
         self.assertNotEqual(plain.digest, formatted.digest)
         self.assertEqual(history_hash([{"version": "1", "checksum": -700260448}]),
                          "bfc183ca109dbb783ce7cf6c4e0de530b2d3ceb3f55f40a7c6c3e38e2647224a")
+
+    def test_failed_methods_survive_gradle_and_flyway_errors_without_private_values(self):
+        sources = self.root / "services/bike/src/test/java/demo"
+        sources.mkdir(parents=True)
+        label = "반납 거절 | <b>private-value</b> ~~~ ::error::private-value"
+        (sources / "BikeTest.java").write_text(
+            f'class BikeTest {{\n @DisplayName(\n    "{label}")\n void rejectsReturn() {{}}\n'
+            ' void savesBike() {}\n void secret_value() {}\n}'
+        )
+        (sources / "secret_value.java").write_text("class secret_value {}")
+        suite = ET.Element("testsuite", tests="12", failures="11", errors="1", skipped="0")
+        for index, name in enumerate((
+            label, "savesBike(private-value)", "[3] private-value", "repetition 2 of 5",
+            None, "secret_value()", "private-value\n::warning::", "x" * 1000,
+            "missing()", "badClass()", "omittedOne", "omittedTwo",
+        )):
+            case = ET.SubElement(suite, "testcase")
+            if name:
+                case.set("classname", "demo.secret_value" if index == 9 else "demo.BikeTest")
+                case.set("name", name)
+            ET.SubElement(case, "error" if index == 1 else "failure").text = "private-value"
+        ET.ElementTree(suite).write(self.xml, encoding="utf-8")
+        row = {"target": "bike", "baselineSha": "a" * 40, "units": [], "added": [], "applied": [],
+               "status": "FAILED", "evidenceCandidate": False}
+        with self.assertRaises(ValueError) as failure:
+            verify_run(row, "bike", None, None, self.root, self.root, self.task + " FAILED", 0, 1)
+        row["reason"] = str(failure.exception)
+        self.assertIn("Gradle batch exit 1", row["reason"])
+        self.assertIn("no Flyway observation", row["reason"])
+        self.assertEqual(row["tests"], {"executed": 12, "failed": 12, "skipped": 0})
+        self.assertEqual(row["omittedFailedTests"], 2)
+        self.assertEqual([test["name"] for test in row["failedTests"]],
+                         ["rejectsReturn", "savesBike", "invocation 3", "repetition 2 of 5"] + ["unknown"] * 6)
+        self.assertEqual(row["failedTests"][4], {"classname": "unknown", "name": "unknown"})
+        report = dict(mode="LOCAL", candidateSha="b" * 40, runId=None, attempt=None, checkedAt="now",
+                      outcome="FAILED", results=[row], error=None)
+        summary = compatibility.summary(report)
+        self.assertIn("demo.BikeTest#rejectsReturn", summary)
+        self.assertIn("demo.BikeTest#savesBike", summary)
+        self.assertIn("2건", summary)
+        for private in ("private-value", "secret_value", "<b>", "::", "x" * 121):
+            self.assertNotIn(private, summary + json.dumps(report))
+
+    def test_success_and_all_skipped_have_no_failed_identifiers(self):
+        self.write_case()
+        passed = self.verify()
+        self.write_case("skipped")
+        skipped = {}
+        with self.assertRaisesRegex(ValueError, "all-skipped"):
+            verify_run(skipped, "bike", None, None, self.root, self.root, self.task, 0, 0)
+        for row in (passed, skipped):
+            self.assertEqual(row["failedTests"], [])
+            self.assertEqual(row["omittedFailedTests"], 0)
 
     def test_real_gate_and_attempt_specific_upload(self):
         workflow = ROOT / ".github/workflows/backend-ci.yml"

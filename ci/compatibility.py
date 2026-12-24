@@ -10,17 +10,13 @@ import re
 import subprocess
 import time
 
-from deployment_baseline import MAX_AGE, NONE, context, deployments, instant
+from deployment_baseline import NONE, context, deployments, validate_window
 from migration_tree import MODULES, SHA, Snapshot, git, require
 from previous_tests import run_batch
 
 
 def now():
     return datetime.now(timezone.utc).replace(microsecond=0)
-
-
-def timestamp():
-    return now().isoformat().replace("+00:00", "Z")
 
 
 def compare(candidate, units):
@@ -31,6 +27,7 @@ def compare(candidate, units):
         result = groups[sha].setdefault(module, {
             "target": module, "units": [], "baselineSha": sha, "candidateSha": candidate.sha,
             "tests": {"executed": 0, "failed": 0, "skipped": 0},
+            "failedTests": [], "omittedFailedTests": 0,
             "status": "FAILED", "reason": "not run", "added": [], "applied": [],
         })
         result["units"].append(entry)
@@ -42,7 +39,7 @@ def compare(candidate, units):
             continue
         jobs = {}
         try:
-            previous = Snapshot(sha)
+            previous = Snapshot(sha, historical=True)
             for name, result in batch.items():
                 try:
                     result["added"] = [item.path for item in candidate.added(previous, name)]
@@ -70,6 +67,7 @@ def evaluate(env, local=None):
         "attempt": env.get("GITHUB_RUN_ATTEMPT"), "results": [], "error": None,
         "repositoryRetentionDays": env.get("GITHUB_RETENTION_DAYS"),
     }
+    finished = None
     try:
         if local:
             require(not env.get("GITHUB_ACTIONS"), "local inputs are not allowed on Actions")
@@ -91,19 +89,17 @@ def evaluate(env, local=None):
         candidate = Snapshot(report["candidateSha"])
         # main_flyway replays accepted snapshots, allowing a repair of a rejected main tip.
         if report["mode"] in ("PR_PREVIEW", "LOCAL") and git("ls-tree", "HEAD^1", "--", "services"):
-            base = Snapshot(git("rev-parse", "HEAD^1"))
-            for module in MODULES:
+            base = Snapshot(git("rev-parse", "HEAD^1"), historical=True)
+            for module in base.modules:
                 candidate.added(base, module)
         report["results"] = compare(candidate, units)
+        finished = now()
         if "expiresAt" in report.get("inventory", {}):
-            finished = now()
-            require(finished < instant(report["inventory"]["expiresAt"])
-                    and all(finished - instant(unit["verifiedAt"]) < MAX_AGE for unit in units),
-                    "snapshot expired during verification")
+            validate_window(report["inventory"], finished)
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
 
-    report["checkedAt"] = timestamp()
+    report["checkedAt"] = (finished or now()).isoformat().replace("+00:00", "Z")
     results = report["results"]
     report["counts"] = dict(Counter(row["status"] for row in results))
     report["unitCounts"] = dict(Counter(row["status"] for row in results for _ in row["units"]))
@@ -139,6 +135,10 @@ def summary(report):
         lines += ["", f"### {row['target']} · `{row['baselineSha']}`", ""]
         for unit in row["units"]:
             lines.append(f"- {unit['unit']} · `{unit.get('recordId', 'local')}` · `{unit.get('digest', '—')}`")
+        for test in row["failedTests"]:
+            lines.append(f"- 실패 시험 `{test['classname']}#{test['name']}`")
+        if row["omittedFailedTests"]:
+            lines.append(f"- 추가 실패 시험 {row['omittedFailedTests']}건은 표시 한도로 생략")
         if row["applied"]:
             lines += [
                 f"- 이전 {row['previousLastVersion']} · `{row['previousHistorySha256']}`",

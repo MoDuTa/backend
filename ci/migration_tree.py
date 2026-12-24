@@ -1,6 +1,5 @@
 """Use Git blobs, never the PR worktree, as migration inputs and historical sources."""
 
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -94,17 +93,17 @@ class Migration:
 
 
 class Snapshot:
-    def __init__(self, sha):
+    def __init__(self, sha, *, historical=False):
         self.sha = sha
         self.entries = inventory(sha)
-        self.sql = defaultdict(dict)
-        self.test = defaultdict(dict)
-        prefixes = {SERVICE.format(m): m for m in MODULES} | {COMMON: "common"}
+        # Read the commit's own build inventory without executing historical CI or Gradle code.
+        self.modules = tuple(path.split("/")[1] for path in self.entries
+                             if re.fullmatch(r"services/[^/]+/build\.gradle\.kts", path))
+        self.sql = {m: {} for m in (*self.modules, "common")}
+        self.test = {m: {} for m in self.modules}
+        prefixes = {SERVICE.format(m): m for m in self.modules} | {COMMON: "common"}
         inputs = {"settings.gradle.kts": self.entries["settings.gradle.kts"]}
-        builds = []
         for path, entry in self.entries.items():
-            if re.fullmatch(r"services/[^/]+/build\.gradle\.kts", path):
-                builds.append(path.split("/")[1])
             lower = "/" + path.lower()
             # Common library fixtures run in their own tests, outside the service classpath.
             if re.fullmatch(r"common/[^/]+/src/test/resources/db/migration/[^/]+\.sql", path):
@@ -121,16 +120,20 @@ class Snapshot:
                 inputs[path] = entry
         content = dict(blobs(inputs))
         settings = content.pop("settings.gradle.kts").decode()
-        modules = re.findall(r'":services:([^"]+)"', settings)
-        require(sorted(builds) == sorted(modules) == sorted(MODULES) and len(modules) == 18
-                and settings.count('":gateway"') == 1, "Gradle/CI service inventory mismatch")
+        settings = re.sub(r"/\*.*?\*/|//[^\n]*", "", settings, flags=re.S)
+        declared = re.findall(r'":services:([^"]+)"', settings)
+        require(self.modules and sorted(self.modules) == sorted(declared)
+                and not {"common", "gateway"}.intersection(self.modules)
+                and settings.count('":gateway"') == 1, "Gradle declarations and service builds disagree")
+        if not historical:
+            require(sorted(self.modules) == sorted(MODULES), "Gradle/CI service inventory mismatch")
         for path, data in content.items():
             parent, _, name = path.rpartition("/")
             folder = parent + "/"
             if "/src/test/" in path:
                 module = path.split("/")[1]
-                require(module in MODULES and folder == TEST.format(module) and re.fullmatch(r"V\d+(?:_\d+)*__[a-z0-9_]+\.sql", name),
-                        "unsupported test migration")
+                require(module in self.modules and folder == TEST.format(module)
+                        and re.fullmatch(r"V\d+(?:_\d+)*__[a-z0-9_]+\.sql", name), "unsupported test migration")
                 self.test[module][name] = Migration(path, data, None)
                 continue
             module = prefixes[folder]
@@ -148,23 +151,26 @@ class Snapshot:
                 require(not any(CHECK["leftovers"](text)), "hard-coded regional id: " + path)
             self.sql[module][name] = migration
         require("V0_1__create_shedlock.sql" in self.sql["common"], "missing common migration")
-        for module in MODULES:
+        for module in self.modules:
             require("V1__init.sql" in self.sql[module], "missing initial migration: " + module)
             self.ordered(module)
 
     def ordered(self, module):
+        require(module in self.modules, "module absent from snapshot: " + module)
         files = [*self.sql["common"].values(), *self.sql[module].values()]
         require(len({f.number for f in files}) == len(files), "migration version conflict: " + module)
         return sorted(files, key=lambda f: f.number)
 
     def added(self, previous, module):
+        require(set(previous.modules).issubset(self.modules), "existing service removed or moved")
+        require(module in previous.modules, "module absent from previous deployment: " + module)
         old = previous.ordered(module)
         current = self.ordered(module)
         require(current[:len(old)] == old, "migration changed, removed, moved or inserted out of order")
         extra = current[len(old):]
         for migration in extra:
             if migration.path.startswith(COMMON):
-                require(all(migration.number > previous.ordered(m)[-1].number for m in MODULES),
+                require(all(migration.number > previous.ordered(m)[-1].number for m in previous.modules),
                         "common migration not newer than existing service migrations")
         return extra
 
@@ -176,7 +182,7 @@ def extract(previous, additions, root):
     for migration in additions:
         folder = migration.path.rpartition("/")[0] + "/"
         is_common = folder == COMMON
-        require(is_common or folder in {SERVICE.format(m) for m in MODULES}, "unsafe migration path")
+        require(is_common or folder in {SERVICE.format(m) for m in previous.modules}, "unsafe migration path")
         rule = CHECK["COMMON_NAME" if is_common else "NAME"]
         require(rule.fullmatch(migration.name), "unexpected overlay file")
         overlay[migration.path] = migration.data
