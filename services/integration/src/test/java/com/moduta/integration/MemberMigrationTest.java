@@ -71,16 +71,25 @@ class MemberMigrationTest {
                 .update();
     }
 
-    @Test
-    @DisplayName("F-ITG-09 전화번호 정정은 직전 판 보류와 최초 성공 참조가 모두 필요하며 최초 등록 결과를 보존한다")
-    void phoneCorrection() {
+    @ParameterizedTest
+    @ValueSource(strings = {"roster", "final"})
+    @DisplayName("F-ITG-09 마감 명단에서 등록한 회원은 직전 판의 전화번호 보류와 최초 성공 참조가 있어야 정정할 수 있다")
+    void phoneCorrection(String heldBatch) {
         var data = setup("1 day");
         data.register("m", "o", "CREATED");
-        data.batch("final", "roster", "FINAL");
-        data.member("new", "final", "o");
+        if (heldBatch.equals("final")) {
+            data.batch("final", "roster", "FINAL");
+            data.member("held", "final", "o");
+            db.sql("UPDATE migration SET is_current=false WHERE migration_id='final'")
+                    .update();
+        }
+        data.batch("revision", heldBatch, "FINAL");
+        data.member("new", "revision", "o");
         assertThatThrownBy(() -> account("retry", "new", "m")).isInstanceOf(DataIntegrityViolationException.class);
-        db.sql("UPDATE migration_member SET status='HELD',hold_reason='ITG_PHONE_INVALID' WHERE member_id='m'")
-                .update();
+        assertThat(db.sql("""
+                UPDATE migration_member SET status='HELD',hold_reason='ITG_PHONE_INVALID'
+                 WHERE migration_id=? AND origin_id='o'
+                """).param(heldBatch).update()).isOne();
         assertThatThrownBy(() -> account("retry", "new", null)).isInstanceOf(DataIntegrityViolationException.class);
         account("retry", "new", "m");
         db.sql("""
@@ -92,6 +101,27 @@ class MemberMigrationTest {
                         .query(String.class)
                         .list())
                 .containsExactly("CREATED", "LINKED");
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 D-ITG-54 첫 로그인 대기 중에만 회원번호 인수를 허용하고 완료 후에는 보존한다")
+    void transferUserBeforeFirstLogin() {
+        var data = setup("1 day");
+        data.register("m", "o", "CREATED");
+        assertThat(db.sql("""
+                UPDATE member_origin SET user_id='successor',is_first_login_pending=false,
+                    first_login_completed_at=now(),first_login_confirmed_at=now(),first_login_source='EVENT'
+                 WHERE origin_id='o'
+                """).update()).isOne();
+        assertThatThrownBy(() -> db.sql("UPDATE member_origin SET user_id='other' WHERE origin_id='o'")
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .rootCause()
+                .hasMessageContaining("첫 로그인 대기");
+        assertThat(db.sql("SELECT user_id FROM member_origin WHERE origin_id='o' AND was_first_login_pending")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("successor");
     }
 
     @Test
@@ -155,7 +185,7 @@ class MemberMigrationTest {
     void completed() {
         setup("3 years 1 day");
         db.sql("""
-                UPDATE member_origin SET is_first_login_pending=false,first_login_completed_at=now()-interval '2 days',
+                UPDATE member_origin SET is_first_login_pending=false,first_login_completed_at=now()-interval '3 days',
                     login_checked_at=now(),purge_login_verified=true
                 """).update();
         assertThatThrownBy(this::expire).isInstanceOf(DataIntegrityViolationException.class);
@@ -242,7 +272,8 @@ class MemberMigrationTest {
     @DisplayName("F-ITG-15 D-ITG-58 기한 뒤 30일 안에 활성 상태인 기한 내 완료·기존 정상 연결만 권리 전송")
     void grace(String scenario) {
         var data = new MigrationFixtures(db);
-        data.tenant(scenario.equals("elapsed") ? "3 years 30 days" : "3 years 1 day");
+        // 윤일을 지나면 연·일 복합 간격의 뺄셈과 덧셈이 서로 상쇄되지 않아 기한과 여유를 둔다.
+        data.tenant(scenario.equals("elapsed") ? "3 years 35 days" : "3 years 1 day");
         data.roster();
         data.batch("final", "roster", "FINAL");
         data.origin("o", !scenario.equals("linked"));

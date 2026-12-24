@@ -17,6 +17,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 @IntegrationTest
 @SpringBootTest
 class IntegrationUpgradeTest {
+    private static final String STATION_REVISION = "202612241445";
+
     @Value("${spring.flyway.url}")
     String url;
 
@@ -74,8 +76,9 @@ class IntegrationUpgradeTest {
         // 기존 애플리케이션이 자료 채우기 전에 대기를 해제한 경우에도 과거 이력을 보존한다.
         db.sql("UPDATE member_origin SET is_first_login_pending=false WHERE origin_id='transition'")
                 .update();
-        var latest = region().load();
-        assertThatThrownBy(latest::migrate)
+        // 이후 추가될 파일의 제약이 이 PR의 기존 행 검증에 섞이지 않게 한다.
+        var candidate = region().target(STATION_REVISION).load();
+        assertThatThrownBy(candidate::migrate)
                 .isInstanceOf(FlywayException.class)
                 .rootCause()
                 .hasMessageContaining("검증된 이전 판");
@@ -85,7 +88,37 @@ class IntegrationUpgradeTest {
                 .isTrue();
         db.sql("UPDATE migration SET previous_id='roster' WHERE migration_id='final'")
                 .update();
-        assertThatThrownBy(latest::migrate)
+
+        // V1의 집계 제약은 제외 회원 수가 NULL인 경우를 허용했다. 0으로 추정하지 않는다.
+        db.sql("UPDATE migration SET org_excluded_members=NULL WHERE migration_id='roster'")
+                .update();
+        assertThatThrownBy(candidate::migrate)
+                .isInstanceOf(FlywayException.class)
+                .rootCause()
+                .hasMessageContaining("기관 제외 회원 수(org_excluded_members)");
+        assertThat(db.sql("SELECT org_excluded_members IS NULL FROM migration WHERE migration_id='roster'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+        db.sql("UPDATE migration SET org_excluded_members=0 WHERE migration_id='roster'")
+                .update();
+
+        // 현재 판이 하나여도 두 확정본이 같은 이전 판을 가리킬 수 있다.
+        db.sql("UPDATE migration SET is_current=false WHERE migration_id='final'")
+                .update();
+        data.batch("revision", "roster", "FINAL");
+        assertThatThrownBy(candidate::migrate)
+                .isInstanceOf(FlywayException.class)
+                .rootCause()
+                .hasMessageContaining("같은 이전 판을 참조하는 검증 완료 확정본");
+        assertThat(db.sql("SELECT count(*) FROM migration WHERE previous_id='roster' AND status='VERIFIED'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+        db.sql("UPDATE migration SET previous_id='final' WHERE migration_id='revision'")
+                .update();
+
+        assertThatThrownBy(candidate::migrate)
                 .isInstanceOf(FlywayException.class)
                 .rootCause()
                 .hasMessageContaining("기존 철회 건");
@@ -97,9 +130,10 @@ class IntegrationUpgradeTest {
                 UPDATE migration_member SET status='ENDED',end_reason='WITHDRAWN',ended_at=now(),hold_reason=NULL
                 WHERE member_id='held'
                 """).update();
-        latest.migrate();
-        latest.validate();
-        assertThat(region().load().migrate().migrationsExecuted).isZero();
+        candidate.migrate();
+        candidate.validate();
+        assertThat(region().target(STATION_REVISION).load().migrate().migrationsExecuted)
+                .isZero();
 
         assertThat(db.sql("SELECT origin_id FROM member_origin WHERE was_first_login_pending")
                         .query(String.class)

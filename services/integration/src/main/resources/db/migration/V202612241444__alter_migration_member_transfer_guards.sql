@@ -1,7 +1,7 @@
 SET LOCAL lock_timeout = '5s';
 
 -- F-ITG-09·15. 판 검증과 회원의 철회·파기, 계정 정정을 같은 규칙으로 전환한다.
--- 트리거는 기존 행을 검사하지 않는다. 잘못된 직전 판이나 미처리 철회를 자동으로 확정하지 않는다.
+-- 기존 행에서 새 제약과 트리거에 어긋나는 자료를 찾으면 원본 대조에 필요한 조치를 안내한다.
 LOCK TABLE migration, migration_member IN SHARE ROW EXCLUSIVE MODE;
 DO $preflight$
 BEGIN
@@ -13,6 +13,18 @@ BEGIN
                            AND p.status = 'VERIFIED')
     ) THEN
         RAISE EXCEPTION '기존 확정본의 검증된 이전 판을 확인한 뒤 다시 적용하세요.' USING ERRCODE = '23514';
+    END IF;
+    IF EXISTS (SELECT 1 FROM migration WHERE status = 'VERIFIED' AND org_excluded_members IS NULL) THEN
+        RAISE EXCEPTION '검증 완료 판에서 기관 제외 회원 수(org_excluded_members)가 누락됐습니다. 마감 집계를 확인한 뒤 다시 적용하세요.'
+            USING ERRCODE = '23514';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM migration
+         WHERE phase = 'FINAL' AND status = 'VERIFIED'
+         GROUP BY previous_id HAVING count(*) > 1
+    ) THEN
+        RAISE EXCEPTION '같은 이전 판을 참조하는 검증 완료 확정본이 여러 건입니다. 원본에서 직전 판(previous_id)을 확인한 뒤 다시 적용하세요.'
+            USING ERRCODE = '23514';
     END IF;
     IF EXISTS (SELECT 1 FROM migration_member WHERE transfer_refused_at IS NOT NULL
                AND (status <> 'ENDED' OR end_reason IS DISTINCT FROM 'WITHDRAWN')) THEN
@@ -27,7 +39,6 @@ ALTER TABLE member_origin
 
 DROP TRIGGER trg_remember_pending_login ON member_origin;
 DROP FUNCTION remember_pending_login();
-
 
 -- 받은 회원번호는 첫 로그인 대기인 원천만 다른 회원번호로 바꾼다(D-ITG-54).
 -- 로그인한 회원이 번호 변경으로 첫 로그인 전 계정의 이관 건을 넘겨받은 경우다(Account F-ACC-32 A3, D-ACC-72).
