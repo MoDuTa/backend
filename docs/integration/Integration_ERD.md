@@ -952,11 +952,11 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `member_id` | varchar(40) | Y | — | 유효한 이관 근거를 확인한 회원의 처리 번호 | 05·08·09·10·11·15 |
 | `import_item_id` | varchar(40) | Y | — | 이용권·대여·지갑 원본 행이면 연결 | 08·09·10·11·15 |
 | `request_id` | varchar(40) | Y | — | 요청을 준비했을 때만 연결 | 09·10·11·15 |
-| `account_ref` | text | Y | — | Account 전용 회원 자료의 불투명 참조. [회원별 등록](Integration_API명세서.md#itg-s3-input)에만 쓰고 대조 후 파기 | 07·08·09·15 |
+| `account_ref` | text | Y | — | [회원별 등록·재확인](Integration_API명세서.md#itg-s3-input)에 쓰는 최초 판의 불투명 참조. 원문 파기와 별도로 회원별 대조가 끝날 때까지 유지 | 07·08·09·15 |
 | `minutes_per_use` | integer | Y | — | 이용권 1회 사용 시간(분) | 08·10 |
 | `raw_balance` | text | Y | — | 지갑 금액의 정밀도·단위 변환 전 문자열. 400.9도 그대로 유지 | 08·10·11·15 |
 | `normalized_data` | jsonb | Y | — | 대조용 변환값. 비밀번호·전화번호·이름 원문 제외 | 08·09·10·11·15 |
-| `request_data` | jsonb | Y | — | 해당 회원·항목의 고정 요청값. 일괄 전송 전체를 보관하지 않음 | 09·10·11·15 |
+| `request_data` | jsonb | Y | — | 해당 회원·항목의 고정 요청값. 등록 당시 `serviceName`과 판·기관·원천 회원·요청 번호를 `account_ref`와 함께 복원한다. 이후 판으로 덮어쓰지 않고 회원별 대조 뒤 파기한다. 일괄 전송 전체는 보관하지 않음 | 09·10·11·15 |
 | `response_data` | jsonb | Y | — | 대조 전의 항목별 상세 응답 | 09·10·11·12·15 |
 | `expires_at` | timestamptz | Y | — | 보관 기한(서비스 개시 시각 + 3년). 개시 전에는 NULL이고 개시 때 한 번 채움. 재전송으로 연장하지 않음 | 07~11·15 |
 
