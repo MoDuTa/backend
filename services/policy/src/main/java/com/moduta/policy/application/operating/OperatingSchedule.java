@@ -105,8 +105,9 @@ final class OperatingSchedule {
         LocalVersion target = null;
         for (var stored : planned) {
             // 개별 필드가 없던 예약은 취소·이동 전의 직전 버전과 비교한다.
-            var row =
-                    stored.directChangeFields().isEmpty() ? stored.withFields(changedFields(previous, stored)) : stored;
+            var row = stored.directChangeFields().isEmpty()
+                    ? stored.withFields(changedFields(previous, stored, stored.directChangeItems()))
+                    : stored;
             String id = Objects.requireNonNull(row.reservationId());
             oldBase.put(id, previous);
             previous = row;
@@ -134,22 +135,25 @@ final class OperatingSchedule {
         timeline.sort(Comparator.comparing((Entry entry) -> entry.value().effectiveAt())
                 .thenComparing(Entry::direct, Comparator.reverseOrder()));
         previous = current;
-        checkProducts(current);
+        checkProducts(current, current.reservationId());
         for (var entry : timeline) {
-            var row = entry.direct() ? entry.value().withFields(changedFields(previous, entry.value())) : entry.value();
+            var row = entry.direct()
+                    ? entry.value().withFields(changedFields(previous, entry.value(), command.items()))
+                    : entry.value();
+            // 신규 예약의 검토 결과에는 저장 전 임시 번호를 노출하지 않는다.
+            var conflictId = entry.direct() ? command.target() : row.reservationId();
             if (!previous.equals(current) && previous.effectiveAt().isEqual(row.effectiveAt())) {
-                conflicts.add(
-                        new Conflict("SAME_TIME_DUPLICATE", entry.direct() ? command.target() : row.reservationId()));
+                conflicts.add(new Conflict("SAME_TIME_DUPLICATE", conflictId));
             }
             ProductChanges products = new ProductChanges(previous.products(), false, false);
             if (row.directChangeItems().contains("PRODUCTS")) {
                 var original = Objects.requireNonNull(oldBase.get(row.reservationId()));
                 products = ProductChanges.apply(original.products(), row.products(), previous.products());
-                if (products.conflict()) conflicts.add(new Conflict("PRODUCT_CHANGE_CONFLICT", row.reservationId()));
+                if (products.conflict()) conflicts.add(new Conflict("PRODUCT_CHANGE_CONFLICT", conflictId));
             }
             LocalVersion updated = inherit(previous, row, products);
             if (entry.direct()) {
-                if (!matchesSubmission(updated.rule())) conflicts.add(new Conflict("RULE_MISMATCH", command.target()));
+                if (!matchesSubmission(updated.rule())) conflicts.add(new Conflict("RULE_MISMATCH", conflictId));
                 boolean replace = entry.original() != null;
                 var changed = differences(previous, updated);
                 if (replace && changed.isEmpty() && command.action().equals("REPLACE")) {
@@ -160,11 +164,11 @@ final class OperatingSchedule {
                 var original = entry.original();
                 if (original != null && unchanged(original, updated)) {
                     steps.add(new Step(original, original, "KEPT", false, null, changed));
-                    checkProducts(original);
+                    checkProducts(original, conflictId);
                     previous = original;
                     continue;
                 }
-                var earliest = ready ? null : validateTime(updated, command.target());
+                var earliest = ready ? null : validateTime(updated, conflictId);
                 steps.add(new Step(
                         updated,
                         entry.original(),
@@ -178,8 +182,8 @@ final class OperatingSchedule {
                 updated = followUp(
                         previous, updated, old, Objects.requireNonNull(oldBase.get(id)), products.noticeChanged());
             }
-            if (entry.direct() || !updated.equals(entry.original())) checkFare(updated);
-            checkProducts(updated);
+            if (entry.direct() || !updated.equals(entry.original())) checkFare(updated, conflictId);
+            checkProducts(updated, conflictId);
             previous = updated;
         }
         for (var id : command.followUps().keySet()) {
@@ -276,10 +280,10 @@ final class OperatingSchedule {
                 row.products());
     }
 
-    private static List<String> changedFields(LocalVersion before, LocalVersion row) {
-        // ADD는 직전 값이 우연히 같아졌더라도 원래 예약의 직접 지정을 유지한다.
+    private static List<String> changedFields(LocalVersion before, LocalVersion row, List<String> items) {
+        // ADD는 기존 직접 지정을 유지하고 이번 요청에 명시한 항목에서만 새 변경을 찾는다.
         var result = new LinkedHashSet<>(row.directChangeFields());
-        for (var group : row.directChangeItems()) {
+        for (var group : items) {
             var keys = GROUPS.getOrDefault(group, List.of());
             for (var key : keys) {
                 if (keys.size() == 1
@@ -380,12 +384,12 @@ final class OperatingSchedule {
     }
 
     // Rent R-RNT-10. 도난 전환까지의 요금이 rental_fee.amount의 integer 범위 안인지 확인한다.
-    private void checkFare(LocalVersion row) {
+    private void checkFare(LocalVersion row, @Nullable String id) {
         var rule = row.rule();
         int present = 0;
         for (var field : OperatingChange.FARE_FIELDS) if (!rule.path(field).isNull()) present++;
         if (present != 0 && present != OperatingChange.FARE_FIELDS.size()) {
-            conflicts.add(new Conflict("RULE_MISMATCH", row.reservationId()));
+            conflicts.add(new Conflict("RULE_MISMATCH", id));
             return;
         }
         if (present == 0 || !rule.path("feeCap").isNull()) return;
@@ -394,19 +398,19 @@ final class OperatingSchedule {
         if (fee == 0 || minutes <= rule.path("graceMinutes").asLong()) return;
         long units = Math.ceilDiv(minutes, rule.path("chargeUnitMinutes").asLong());
         // 두 입력이 모두 최댓값이면 곱 자체가 long 범위를 넘을 수 있다.
-        if (units > Integer.MAX_VALUE / fee) conflicts.add(new Conflict("FEE_OUT_OF_RANGE", row.reservationId()));
+        if (units > Integer.MAX_VALUE / fee) conflicts.add(new Conflict("FEE_OUT_OF_RANGE", id));
     }
 
-    private void checkProducts(LocalVersion row) {
+    private void checkProducts(LocalVersion row, @Nullable String id) {
         int selling = 0;
         for (var product : row.products())
             if (product.path("saleStatus").asString().equals("SELLING")) selling++;
         if ((selling > 0 && row.rule().path("refundDays").isNull())
                 || row.rule().path("refundDays").isNull()
                         != row.rule().path("refundType").isNull())
-            conflicts.add(new Conflict("REFUND_RULE_MISSING", row.reservationId()));
+            conflicts.add(new Conflict("REFUND_RULE_MISSING", id));
         if (status.equals("ACTIVE") && (selling < 1 || selling > 20))
-            conflicts.add(new Conflict("PRODUCT_COUNT_OUT_OF_RANGE", row.reservationId()));
+            conflicts.add(new Conflict("PRODUCT_COUNT_OUT_OF_RANGE", id));
     }
 
     private static boolean differs(LocalVersion a, LocalVersion b, String group) {

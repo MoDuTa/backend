@@ -2,6 +2,7 @@ package com.moduta.policy;
 
 import static com.moduta.common.web.testing.TrustedRequests.fromGateway;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -394,6 +395,9 @@ class OperatingChangeIntegrationTest {
         var refund = form(1, 6, 4);
         refund.putArray("directChangeItems").add(ITEM).add("REFUND");
         rule(refund).putNull("refundDays").putNull("refundType");
+        submit(REVIEW, "", refund)
+                .andExpect(jsonPath("$.data.conflicts[0].conflictType").value("REFUND_RULE_MISSING"))
+                .andExpect(jsonPath("$.data.conflicts[0].reservationId").value(nullValue()));
         submit(SAVE, "refund", refund).andExpect(jsonPath("$.code").value("POL_REFUND_RULE_REQUIRED"));
         save("ok", form(1, 20, 4).put("changeKind", "ADVERSE"));
         submit(SAVE, "dup", form(2, 20, 4)).andExpect(jsonPath("$.code").value("POL_SCHEDULE_INVALID"));
@@ -668,6 +672,9 @@ class OperatingChangeIntegrationTest {
     void productCount() throws Exception {
         jdbc.sql("UPDATE pass_product SET sale_status='STOPPED' WHERE tenant_id='001'")
                 .update();
+        submit(REVIEW, "", form(1, 10, 6))
+                .andExpect(jsonPath("$.data.conflicts[1].conflictType").value("PRODUCT_COUNT_OUT_OF_RANGE"))
+                .andExpect(jsonPath("$.data.conflicts[1].reservationId").value(nullValue()));
         submit(SAVE, "none", form(1, 10, 6)).andExpect(jsonPath("$.code").value("POL_PRODUCT_CONFLICT"));
         jdbc.sql("""
             INSERT INTO pass_product(tenant_id,version_id,product_code,product_name,product_type,price,ride_minutes,validity_days,sale_status)
@@ -871,7 +878,9 @@ class OperatingChangeIntegrationTest {
                 .put("unitFee", 10_000_000)
                 .put("graceMinutes", 0);
         submit(REVIEW, "", request)
-                .andExpect(jsonPath("$.data.conflicts[0].conflictType").value("FEE_OUT_OF_RANGE"));
+                .andExpect(jsonPath("$.data.conflicts[0].conflictType").value("FEE_OUT_OF_RANGE"))
+                .andExpect(jsonPath("$.data.conflicts[0].reservationId").value(nullValue()))
+                .andExpect(jsonPath("$.data.results[0].reservationId").value(nullValue()));
         submit(SAVE, "overflow", request)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("POL_FEE_OUT_OF_RANGE"));
@@ -901,6 +910,9 @@ class OperatingChangeIntegrationTest {
         var second = save("high", large).at("/results/0/reservationId").asString();
         var request = cancel(3, first);
         confirm(request, second);
+        submit(REVIEW, "", request)
+                .andExpect(jsonPath("$.data.conflicts[0].conflictType").value("FEE_OUT_OF_RANGE"))
+                .andExpect(jsonPath("$.data.conflicts[0].reservationId").value(second));
         submit(SAVE, "cancel", request)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("POL_FEE_OUT_OF_RANGE"));
@@ -927,6 +939,31 @@ class OperatingChangeIntegrationTest {
                         .at("/plannedVersions/0/monthlyOperatingHours/0/isClosed")
                         .asBoolean())
                 .isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"graceMinutes", "refundType"})
+    @DisplayName("F-POL-07 A2 휴무만 추가할 때 기존 예약에서 직접 바꾸지 않은 요금·환불 항목을 함께 바꿀 수 없다")
+    void rejectUndeclaredFieldsOnAdd(String field) throws Exception {
+        var raise = pricing(1, 10);
+        rule(raise).put("unitFee", 300).put("refundDays", 14);
+        var target = save("raise", raise).at("/results/0/reservationId").asString();
+        var planned = snapshot.execute("001").path("plannedVersions");
+        var closure = monthOff(2, 10, 12).put("action", "ADD").put("targetReservationId", target);
+        rule(closure).put("unitFee", 300).put("refundDays", 14);
+        if (field.equals("graceMinutes")) rule(closure).put(field, 60);
+        else rule(closure).put(field, "PRORATED");
+
+        submit(REVIEW, "", closure)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isSavable").value(false))
+                .andExpect(jsonPath("$.data.conflicts[0].conflictType").value("RULE_MISMATCH"))
+                .andExpect(jsonPath("$.data.conflicts[0].reservationId").value(target));
+        submit(SAVE, "add", closure)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("POL_RULE_MISMATCH"));
+        assertThat(snapshot.execute("001").path("plannedVersions")).isEqualTo(planned);
+        assertThat(events()).isEqualTo(3);
     }
 
     @Test
