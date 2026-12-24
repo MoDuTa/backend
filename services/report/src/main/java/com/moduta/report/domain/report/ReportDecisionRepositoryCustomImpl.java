@@ -2,6 +2,7 @@ package com.moduta.report.domain.report;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -79,5 +80,19 @@ public class ReportDecisionRepositoryCustomImpl implements ReportDecisionReposit
                 .param("decisionId", decisionId)
                 .param("checkDelta", checkDelta)
                 .update();
+    }
+
+    @Override
+    public List<String> findPendingDecisionIdsOlderThan(Instant cutoff10m) {
+        return jdbc.sql("""
+                SELECT decision_id
+                  FROM report_decision
+                 WHERE status = 'PENDING'
+                   AND decided_at <= :cutoff10m
+                 ORDER BY decided_at ASC
+                """)
+                .param("cutoff10m", Timestamp.from(cutoff10m))
+                .query(String.class)
+                .list();
     }
 }

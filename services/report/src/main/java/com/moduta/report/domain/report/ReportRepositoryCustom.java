@@ -81,6 +81,20 @@ public interface ReportRepositoryCustom {
     Optional<ReplyUpdateRow> updateReplyIfVersionMatches(
             String reportId, long expectedVersion, String publicReply, Instant repliedAt, boolean openOnly);
 
+    List<RecoveryTargetRow> findRecoveryTargets(@Nullable String cursorReportId, int limit);
+
+    List<ClosedReportRow> closeOpenReportsByEvent(
+            String bikeNo,
+            List<ReportType> targetTypes,
+            Instant basisAt,
+            boolean inclusiveBasisAt,
+            CloseReason closeReason,
+            long closureEventId);
+
+    List<TheftHoldRealertCandidateRow> findTheftHoldRealertCandidates(Instant cutoff24h);
+
+    List<String> findPendingIntakeReportIdsOlderThan(Instant cutoff10m);
+
     record MyReportSummaryRow(
             String reportId,
             ReportType reportType,
@@ -162,4 +176,16 @@ public interface ReportRepositoryCustom {
             boolean replyChanged) {}
 
     record ReplyUpdateRow(ReportStatus status, long version, String publicReply, Instant repliedAt, int replySeq) {}
+
+    record RecoveryTargetRow(
+            String reportId,
+            String bikeNo,
+            ReportType reportType,
+            @Nullable ReportSubType subType,
+            String content,
+            Instant receivedAt) {}
+
+    record ClosedReportRow(String reportId, String reporterId, ReportType reportType, String bikeNo) {}
+
+    record TheftHoldRealertCandidateRow(String reportId, Instant receivedAt) {}
 }

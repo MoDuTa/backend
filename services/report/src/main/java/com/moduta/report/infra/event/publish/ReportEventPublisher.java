@@ -7,6 +7,7 @@ import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.report.application.port.ReportEventPort;
 import com.moduta.report.domain.report.CloseReason;
 import com.moduta.report.domain.report.NoticeChannel;
+import com.moduta.report.domain.report.RealertScope;
 import com.moduta.report.domain.report.ReplyChangeKind;
 import com.moduta.report.domain.report.ReportSubType;
 import com.moduta.report.domain.report.ReportType;
@@ -23,7 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** F-RPT-01·03·07 EV-RPT-01·02·04 알림 요청 아웃박스 발행기. */
+/** F-RPT-01·03·07·09 EV-RPT-01~04 알림 요청 아웃박스 발행기. */
 @Component
 @RequiredArgsConstructor
 class ReportEventPublisher implements ReportEventPort {
@@ -32,6 +33,7 @@ class ReportEventPublisher implements ReportEventPort {
     private static final Duration ALERT_VALID_DURATION = Duration.ofHours(24);
     private static final EventType<JsonNode> EV_RPT_01 = new EventType<>("EV-RPT-01", 1, JsonNode.class);
     private static final EventType<JsonNode> EV_RPT_02 = new EventType<>("EV-RPT-02", 1, JsonNode.class);
+    private static final EventType<JsonNode> EV_RPT_03 = new EventType<>("EV-RPT-03", 1, JsonNode.class);
     private static final EventType<JsonNode> EV_RPT_04 = new EventType<>("EV-RPT-04", 1, JsonNode.class);
 
     private final Outbox outbox;
@@ -107,6 +109,32 @@ class ReportEventPublisher implements ReportEventPort {
 
         return outbox.add(OutboxEvent.of(EV_RPT_02, "reply-alert-requested", reporterId, payload)
                 .withOccurredAt(repliedAt));
+    }
+
+    @Override
+    public UUID publishTheftHoldRealert(
+            String reportId, RealertScope realertScope, Instant receivedAt, Instant requestedAt) {
+        String tenantId = names.tenantId().orElseThrow().value();
+        ObjectNode payload = json.createObjectNode()
+                .put("alertType", "RPT_THEFT_HOLD_REALERT")
+                .put("priority", "NORMAL")
+                .put("targetTenantId", tenantId)
+                .put("businessId", reportId)
+                .put("causeId", reportId)
+                .put("occurredAt", formatKst(requestedAt))
+                .put("validUntil", formatKst(requestedAt.plus(ALERT_VALID_DURATION)));
+
+        ArrayNode targetRoles = payload.putArray("targetRoles");
+        if (realertScope == RealertScope.CENTRAL_ONLY) {
+            targetRoles.add("CENTRAL_MASTER");
+        } else {
+            targetRoles.add("TENANT_MASTER").add("TENANT_GENERAL").add("CENTRAL_MASTER");
+        }
+
+        payload.putObject("params").put("realertScope", realertScope.name()).put("receivedAt", formatKst(receivedAt));
+
+        return outbox.add(OutboxEvent.of(EV_RPT_03, "theft-hold-realert-requested", reportId, payload)
+                .withOccurredAt(requestedAt));
     }
 
     @Override
