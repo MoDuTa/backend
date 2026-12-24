@@ -50,7 +50,7 @@
 | S2 비콘 인식 | F-SIM-03 가상 자전거 옮기기·잠그기 4단계, F-SIM-10 상태 보고 보내기 1단계 안에서 실행 | 가상 단말 행 잠금 안에서 실행 | E1 꺼짐 재현이 켜진 비콘은 인식하지 않음 |
 | F-SIM-10 상태 보고 보내기 | 1분마다 GPS 측정과 도착 확인, 10분마다 보고. 시작 시각은 단말마다 흩음 | `next_report_at`을 읽은 값일 때만 10분 뒤로 미는 갱신. 도착 뒤 잠금은 `virtual_location`의 도착 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계 실행 | E1 LTE 끊김 재현이면 보내지 않음. E2 GPS 없음·어긋남 재현을 보고에 반영. E3 rental 무응답이면 다음 주기에 최신값 |
 | F-SIM-11 자산 사본 반영(이벤트) | EV-BIK-01, EV-STN-01 수신([5장](#5-받는-이벤트)) | 사본의 버전이 더 클 때만 바꾸는 갱신. 연결과 해제는 공개키마다 다시 맞춰 두 자전거의 변경이 어느 순서로 와도 결과가 같음(D-SIM-38) | E1 맞는 가상 단말이 없으면 사본만 남김. E2 낮거나 같은 버전은 반영하지 않음. E3 이전 단말의 미전송 사건은 S1로 한 번 더 보내고 남으면 [API-SIM-09](#api-sim-09)의 `waitingPendingEventCount`에 보임 |
-| F-SIM-11 자산 사본 반영(사본 대조) | 하루 1회, 02:00부터 지자체별로 시각을 나눔(안). 시작 시각은 설정 키로 바꿈(ERD 3.12). 1분마다 대조할 때가 된 지자체를 찾고, 꺼져 있어 지나간 대조는 켜진 뒤 바로 함. 보존 기간이 지난 행 삭제도 여기에 얹음(ERD 6장) | `copy_sync.next_sync_at`을 읽은 값일 때만 다음 날로 미는 갱신. 두 번 돌아도 버전 비교라 결과가 같음 | E4 bike·station 무응답이면 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
+| F-SIM-11 자산 사본 반영(사본 대조) | 하루 1회, 02:00부터 지자체별로 시각을 나눔(안). 시작 시각은 설정 키로 바꿈(ERD 3.12). 1분마다 배포 설정의 지자체(`moduta.tenants`) 중 대조할 때가 된 곳을 찾고, 꺼져 있어 지나간 대조는 켜진 뒤 바로 함. 보존 기간이 지난 행 삭제도 여기에 얹음(ERD 6장) | `copy_sync.next_sync_at`을 읽은 값일 때만 다음 날로 미는 갱신. 두 번 돌아도 버전 비교라 결과가 같음 | E4 bike·station 무응답이면 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
 
 ### 1.2 요청과 응답의 공통 기준
 
@@ -565,7 +565,7 @@ Authorization: Bearer <access-token>
 | 200 | data.serverKeys[].signKeyIds | string[] | N | 저장된 서버 서명 키 ID. 비어 있으면 단말 공통 설정이 없어 그 지자체의 가상 단말이 답하지 않음 |
 | 200 | data.serverKeys[].hasSealKey | boolean | N | 서버 봉인 공개키가 있는지 |
 | 200 | data.pgAnomalies | object[] | N | 결제 시뮬레이터에 켜진 이상 재현. `anomalyType`, `turnedOnAt` |
-| 200 | data.copySyncs | object[] | N | 지자체별 사본 대조 기록 |
+| 200 | data.copySyncs | object[] | N | 지자체별 사본 대조 기록. 배포 설정에서 뺀 지자체의 기록도 남아 있으며 더 대조하지 않음(ERD 3.12) |
 | 200 | data.copySyncs[].tenantId | string | N | 지자체 번호 |
 | 200 | data.copySyncs[].source | string | N | `BIKE`, `STATION` |
 | 200 | data.copySyncs[].lastSyncedAt | string | Y | 마지막으로 대조를 끝낸 시각 |

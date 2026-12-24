@@ -8,6 +8,6 @@ public interface MockCancelRepositoryCustom {
     /** 같은 환불 번호가 이미 있으면 0. 처음 기록은 바뀌지 않는다. */
     int insertIfAbsent(MockCancel cancel);
 
-    /** 보존 기간이 지난 취소 기록을 지운다. */
-    int deleteProcessedBefore(OffsetDateTime limit);
+    /** 보존 기간이 지난 취소 기록 중 승인된 결제가 없는 것을 지운다. 승인된 결제의 것을 지우면 같은 환불 번호가 다시 올 때 두 번 취소된다(ERD 6장). */
+    int deleteWithoutApprovalBefore(OffsetDateTime limit);
 }

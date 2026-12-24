@@ -30,9 +30,12 @@ class MockCancelRepositoryCustomImpl implements MockCancelRepositoryCustom {
     }
 
     @Override
-    public int deleteProcessedBefore(OffsetDateTime limit) {
-        return jdbc.sql("DELETE FROM mock_cancel WHERE processed_at < :limit")
-                .param("limit", limit)
-                .update();
+    public int deleteWithoutApprovalBefore(OffsetDateTime limit) {
+        return jdbc.sql("""
+                DELETE FROM mock_cancel c
+                WHERE c.processed_at < :limit
+                  AND NOT EXISTS (
+                      SELECT 1 FROM mock_payment p WHERE p.payment_id = c.payment_id AND p.result = 'APPROVED')
+                """).param("limit", limit).update();
     }
 }

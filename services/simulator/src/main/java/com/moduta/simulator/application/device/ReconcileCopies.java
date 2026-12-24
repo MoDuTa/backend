@@ -1,5 +1,6 @@
 package com.moduta.simulator.application.device;
 
+import com.moduta.common.core.deployment.ModutaProperties;
 import com.moduta.simulator.application.port.BikePort;
 import com.moduta.simulator.application.port.StationPort;
 import com.moduta.simulator.application.port.VersionPage;
@@ -46,16 +47,17 @@ public class ReconcileCopies {
     private final StationPort stationPort;
     private final ApplyBikeChange applyBikeChange;
     private final ApplyStationChange applyStationChange;
+    private final ModutaProperties deployment;
     private final Clock clock;
 
     /**
-     * 대조할 때가 된 지자체를 모두 대조한다. 한 지자체가 실패해도 나머지를 계속한다.
+     * 배포 설정에 있고 대조할 때가 된 지자체를 모두 대조한다. 한 지자체가 실패해도 나머지를 계속한다. 철거해 설정에서 뺀 지자체는 부르지 않는다.
      *
      * @return 이번에 맡은 대조의 수
      */
     public int execute() {
         int claimed = 0;
-        for (CopySync sync : syncs.findDue(now())) {
+        for (CopySync sync : syncs.findDue(deployment.tenants(), now())) {
             if (syncs.claimIfDue(sync, schedule.nextAfter(now(), sync.tenantId())) == 0) {
                 continue;
             }

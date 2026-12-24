@@ -1,6 +1,7 @@
 package com.moduta.simulator.domain.copy;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.RowMapper;
@@ -30,9 +31,13 @@ public class CopySyncRepository {
                 """).param("tenantId", tenantId).param("next", nextSyncAt).update();
     }
 
-    /** 대조할 때가 된 기록 */
-    public List<CopySync> findDue(OffsetDateTime now) {
-        return jdbc.sql("SELECT * FROM copy_sync WHERE next_sync_at <= :now ORDER BY next_sync_at, tenant_id, source")
+    /** 주어진 지자체 중 대조할 때가 된 기록 */
+    public List<CopySync> findDue(Collection<String> tenantIds, OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT * FROM copy_sync WHERE next_sync_at <= :now AND tenant_id = ANY(:tenantIds)
+                ORDER BY next_sync_at, tenant_id, source
+                """)
+                .param("tenantIds", tenantIds.toArray(String[]::new))
                 .param("now", now)
                 .query(ROW)
                 .list();

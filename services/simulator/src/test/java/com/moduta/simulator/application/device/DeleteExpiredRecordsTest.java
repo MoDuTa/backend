@@ -34,7 +34,7 @@ class DeleteExpiredRecordsTest {
     MovableClock clock;
 
     @Test
-    @DisplayName("ERD 6장 취소 기록은 90일, 조작 기록은 1년이 지난 것만 지운다")
+    @DisplayName("ERD 6장 승인된 결제가 없는 취소 기록은 90일, 조작 기록은 1년이 지난 것만 지운다")
     void deletesExpiredOnly() {
         OffsetDateTime now = moveToStart();
         addCancel("OLD", "P1", now.minusDays(90).minusSeconds(1));
@@ -50,8 +50,8 @@ class DeleteExpiredRecordsTest {
     }
 
     @Test
-    @DisplayName("ERD 6장 90일이 지나도 취소할 금액이 남은 승인은 지우지 않아 환불이 거절되지 않는다")
-    void keepsCancelablePayment() {
+    @DisplayName("ERD 6장 거절은 90일이 지나면 지우고, 승인은 지우지 않아 늦은 환불이 거절되지 않는다")
+    void keepsApprovedPayment() {
         OffsetDateTime now = moveToStart();
         OffsetDateTime expired = now.minusDays(90).minusSeconds(1);
         addPayment("DECLINED", "DECLINE", 0, expired);
@@ -59,14 +59,11 @@ class DeleteExpiredRecordsTest {
         addPayment("UNTOUCHED", "APPROVE", 0, expired);
         addPayment("PARTLY_CANCELED", "APPROVE", 999, expired);
         addPayment("CANCELED", "APPROVE", 1000, expired);
-        addCancel("R1", "CANCELED", expired);
-        addPayment("CANCELED_RECENTLY", "APPROVE", 1000, expired);
-        addCancel("R2", "CANCELED_RECENTLY", now);
 
         deleteExpiredRecords.execute();
 
         assertThat(all("SELECT payment_id FROM mock_payment"))
-                .containsExactlyInAnyOrder("DECLINED_RECENT", "UNTOUCHED", "PARTLY_CANCELED", "CANCELED_RECENTLY");
+                .containsExactlyInAnyOrder("DECLINED_RECENT", "UNTOUCHED", "PARTLY_CANCELED", "CANCELED");
         CancelPaymentResult refund = cancelPayment
                 .execute(CancelPaymentCommand.builder()
                         .refundId("R3")
@@ -75,6 +72,37 @@ class DeleteExpiredRecordsTest {
                         .build())
                 .orElseThrow();
         assertThat(refund.getResult()).isEqualTo("CANCELED");
+    }
+
+    @Test
+    @DisplayName("ERD 6장 90일이 지난 뒤 같은 환불 번호로 다시 취소를 요청해도 처음 결과를 답하고 취소 누계가 늘지 않는다")
+    void answersFirstResultAfterRetention() {
+        OffsetDateTime now = moveToStart();
+        addPayment("PARTLY", "APPROVE", 0, now);
+        addPayment("FULLY", "APPROVE", 0, now);
+        CancelPaymentResult partly = cancel("R1", "PARTLY", 300);
+        CancelPaymentResult fully = cancel("R2", "FULLY", 1000);
+        CancelPaymentResult declined = cancel("R3", "PARTLY", 701);
+        clock.moveTo(now.plusDays(91).toZonedDateTime());
+
+        deleteExpiredRecords.execute();
+
+        List<CancelPaymentResult> again =
+                List.of(cancel("R1", "PARTLY", 300), cancel("R2", "FULLY", 1000), cancel("R3", "PARTLY", 701));
+
+        assertThat(all("SELECT payment_id || ' ' || canceled_total FROM mock_payment"))
+                .containsExactlyInAnyOrder("PARTLY 300", "FULLY 1000");
+        assertThat(again).usingRecursiveFieldByFieldElementComparator().containsExactly(partly, fully, declined);
+    }
+
+    private CancelPaymentResult cancel(String refundId, String paymentId, int amount) {
+        return cancelPayment
+                .execute(CancelPaymentCommand.builder()
+                        .refundId(refundId)
+                        .paymentId(paymentId)
+                        .cancelAmount(amount)
+                        .build())
+                .orElseThrow();
     }
 
     private OffsetDateTime moveToStart() {
