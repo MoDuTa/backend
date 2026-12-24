@@ -413,12 +413,12 @@ CREATE TABLE send_request (
   CONSTRAINT ck_send_request_app_scope CHECK (target_type<>'APP' OR NOT (source_service IN ('RENTAL','REPORT','FIELD_OPS')) OR tenant_id IS NOT NULL),
   CONSTRAINT ck_send_request_assignment_no_range CHECK (assignment_no BETWEEN 0 AND 9007199254740991),
   CONSTRAINT ck_send_request_priority CHECK (priority IN ('URGENT', 'NORMAL', 'BULK')),
-  CONSTRAINT ck_send_request_security CHECK (kind<>'ACCOUNT_SECURITY' OR (source_service='ACCOUNT' AND target_type='APP' AND tenant_id IS NULL AND priority='NORMAL' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours' AND jsonb_typeof(payload)='object' AND payload ? 'action' AND payload-'action'='{}'::jsonb AND coalesce(payload->>'action','') IN ('SOCIAL_LINKED','SOCIAL_UNLINKED','PHONE_CHANGED','PASSWORD_RESET','ACCOUNT_RECOVERED','RECOVERY_CODE_REISSUED','PHONE_DETACHED','MIGRATION_LINKED'))),
+  CONSTRAINT ck_send_request_security CHECK (kind<>'ACCOUNT_SECURITY' OR (source_service='ACCOUNT' AND target_type='APP' AND tenant_id IS NULL AND priority='NORMAL' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours' AND jsonb_typeof(payload)='object' AND payload ? 'action' AND payload-'action'='{}'::jsonb AND coalesce(payload->>'action','') IN ('SOCIAL_LINKED','SOCIAL_UNLINKED','PHONE_CHANGED','PASSWORD_RESET','ACCOUNT_RECOVERED','RECOVERY_CODE_REISSUED','LOGIN_ID_ADDED','PHONE_DETACHED','MIGRATION_LINKED'))),
   CONSTRAINT ck_send_request_bike_ops CHECK (source_service<>'BIKE' OR (target_type='OPS' AND tenant_id IS NOT NULL AND kind IN ('BIK_REPAIR_DELAY','BIK_INVALID_RELEASE','BIK_UNKNOWN_BIKE','BIK_BAD_INTAKE') AND priority='URGENT' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours')),
   CONSTRAINT ck_send_request_operator CHECK (target_type<>'WEB_OPERATOR' OR (assignment_no IS NOT NULL AND business_ref IS NOT NULL AND btrim(business_ref)<>'' AND source_service='BILLING')),
   CONSTRAINT ck_send_request_target CHECK (btrim(target_id)<>'' AND btrim(cause_id)<>'')
 );
-COMMENT ON CONSTRAINT ck_send_request_security ON send_request IS 'EV-ACC-11 · 본인 앱에 변경 종류만 전달. 인증·복구 자료 제외';
+COMMENT ON CONSTRAINT ck_send_request_security ON send_request IS 'EV-ACC-11 · 본인 앱에 변경 종류만 전달. 인증·복구 자료 제외. LOGIN_ID_ADDED는 구버전 호환용';
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON send_request FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON CONSTRAINT ck_send_request_bike_ops ON send_request IS 'EV-COM-01 · 최초 요청 시각은 Bike validUntil에서 24시간을 뺀 값. 경보 조건 발생·수신 시각과 구분';
 COMMENT ON TABLE send_request IS '원인과 수신 범위별 최초 요청 · F-NTF-02, F-NTF-03, F-NTF-05 · D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-40 · D-NTF-43 · D-NTF-44 · D-NTF-45 · D-NTF-46 · D-NTF-47 · D-NTF-48';
@@ -436,7 +436,7 @@ COMMENT ON COLUMN send_request.occurred_at IS '업무 발생';
 COMMENT ON COLUMN send_request.requested_at IS '최초 요청, 재전송으로 갱신 금지';
 COMMENT ON COLUMN send_request.priority IS '처리 우선순위';
 COMMENT ON COLUMN send_request.expires_at IS '저장·발송 기한, 기한 없는 유형만 비움';
-COMMENT ON COLUMN send_request.payload IS '최소 표시 변수와 사유. 보안 알림은 소셜 연결·해제 등 변경 종류만 저장';
+COMMENT ON COLUMN send_request.payload IS '최소 표시 변수와 사유. 보안 알림은 변경 종류만 저장. LOGIN_ID_ADDED는 구버전 호환용';
 COMMENT ON COLUMN send_request.created_at IS '생성 시각';
 COMMENT ON COLUMN send_request.updated_at IS '최종 변경 시각';
 
