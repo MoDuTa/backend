@@ -40,4 +40,11 @@ class MockPaymentRepositoryCustomImpl implements MockPaymentRepositoryCustom {
                 .param("now", now)
                 .update();
     }
+
+    @Override
+    public int deleteDeclinedBefore(OffsetDateTime limit) {
+        return jdbc.sql("DELETE FROM mock_payment WHERE requested_at < :limit AND result = 'DECLINED'")
+                .param("limit", limit)
+                .update();
+    }
 }

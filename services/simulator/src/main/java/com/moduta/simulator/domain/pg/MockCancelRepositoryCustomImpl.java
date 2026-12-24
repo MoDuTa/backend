@@ -1,5 +1,6 @@
 package com.moduta.simulator.domain.pg;
 
+import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -26,5 +27,15 @@ class MockCancelRepositoryCustomImpl implements MockCancelRepositoryCustom {
                 .param("isResponded", cancel.isResponded())
                 .param("processedAt", cancel.getProcessedAt())
                 .update();
+    }
+
+    @Override
+    public int deleteWithoutApprovalBefore(OffsetDateTime limit) {
+        return jdbc.sql("""
+                DELETE FROM mock_cancel c
+                WHERE c.processed_at < :limit
+                  AND NOT EXISTS (
+                      SELECT 1 FROM mock_payment p WHERE p.payment_id = c.payment_id AND p.result = 'APPROVED')
+                """).param("limit", limit).update();
     }
 }
