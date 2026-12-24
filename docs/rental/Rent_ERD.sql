@@ -416,6 +416,7 @@ CREATE TABLE bike_last_seen (
     last_longitude                      numeric(10,7),
     located_at                          timestamptz,
     lte_received_at                     timestamptz,
+    status_reported_at                  timestamptz,
     seen_beacon_id                      varchar(40),
     beacon_seen_at                      timestamptz,
     other_tenant_id                     varchar(3),
@@ -432,6 +433,7 @@ COMMENT ON COLUMN bike_last_seen.last_latitude IS '마지막 위치(위도). GPS
 COMMENT ON COLUMN bike_last_seen.last_longitude IS '마지막 위치(경도) [F-RNT-14·16·31]';
 COMMENT ON COLUMN bike_last_seen.located_at IS '마지막 위치 확인 시각. 신호 끊김과 자동 분실의 기준 [F-RNT-16·20·31]';
 COMMENT ON COLUMN bike_last_seen.lte_received_at IS '마지막 LTE 수신 시각. LTE 이상(25분)의 기준 [F-RNT-16·20]';
+COMMENT ON COLUMN bike_last_seen.status_reported_at IS '반영한 마지막 상태 보고를 단말이 보낸 시각. 먼저 보낸 상태 보고가 늦게 오면 가려냄 [F-RNT-16]';
 COMMENT ON COLUMN bike_last_seen.seen_beacon_id IS '상태 보고에 담긴 자기 지자체 대표 비콘. 움직이면 단말이 지워 NULL로 옴 [F-RNT-09·16]';
 COMMENT ON COLUMN bike_last_seen.beacon_seen_at IS '그 비콘을 인식한 시각. 미회수가 된 뒤의 인식만 자동 발견에 씀(D-RNT-63) [F-RNT-09·16]';
 COMMENT ON COLUMN bike_last_seen.other_tenant_id IS '다른 지자체 안내용 비콘의 지자체 번호 [F-RNT-09·16]';
@@ -505,7 +507,7 @@ COMMENT ON COLUMN usage_restriction.clear_seq IS 'rental이 해제를 보냈으�
 COMMENT ON COLUMN usage_restriction.cleared_at IS '풀린 시각 [F-RNT-03·20·24]';
 COMMENT ON COLUMN usage_restriction.applied_seq IS 'bike가 이 사유(미회수 전환은 이 근거)에 반영했다고 알린 마지막 순번(EV-BIK-01) [F-RNT-20·26]';
 COMMENT ON COLUMN usage_restriction.next_send_at IS '반영되지 않아 다음에 다시 보낼 시각. 10분마다(안) [F-RNT-20]';
-COMMENT ON COLUMN usage_restriction.ops_alerted_at IS '1시간(안) 넘게 반영되지 않아 운영 경보를 요청한 시각 [F-RNT-20]';
+COMMENT ON COLUMN usage_restriction.ops_alerted_at IS '1시간(안) 넘게 반영되지 않아 운영 경보를 요청한 시각. 해제를 새로 요청하면 비움 [F-RNT-16·20]';
 COMMENT ON COLUMN usage_restriction.created_at IS '생성 시각';
 COMMENT ON COLUMN usage_restriction.updated_at IS '최종 변경 시각';
 
@@ -538,7 +540,7 @@ CREATE TABLE device_cursor (
 COMMENT ON TABLE device_cursor IS '단말별 확인 순번과 마지막 부팅 번호';
 COMMENT ON COLUMN device_cursor.device_key IS '단말 공개키(32바이트). 단말을 교체하면 순번이 1부터 다시 시작하므로 자전거가 아니라 키로 묶음 [F-RNT-16]';
 COMMENT ON COLUMN device_cursor.bike_no IS '이 키를 처음 받았을 때의 자전거 식별번호 [F-RNT-16]';
-COMMENT ON COLUMN device_cursor.ack_seq IS '확인 순번. 빈 곳 없이 처리한 마지막 사건 순번. LTE 응답과 다음 허가값에 실음 [F-RNT-01·16]';
+COMMENT ON COLUMN device_cursor.ack_seq IS '확인 순번. 빈 곳 없이 처리하거나 버린 마지막 사건 순번. LTE 응답과 다음 허가값에 실음 [F-RNT-01·16]';
 COMMENT ON COLUMN device_cursor.last_boot_no IS '마지막으로 본 부팅 번호 [F-RNT-16]';
 COMMENT ON COLUMN device_cursor.created_at IS '생성 시각';
 COMMENT ON COLUMN device_cursor.updated_at IS '최종 변경 시각';
@@ -718,7 +720,7 @@ COMMENT ON COLUMN anomaly.anomaly_type IS '종류 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.bike_no IS '자전거 식별번호 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.station_id IS '대여소 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.related_id IS '관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 [F-RNT-15]';
-COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜'' [F-RNT-15·22·30]';
+COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 이상 건은 ''종류:자전거:날짜''(D-RNT-187) [F-RNT-15·16·22·30]';
 COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
@@ -1289,7 +1291,7 @@ ALTER TABLE external_request
 
 -- anomaly
 CREATE UNIQUE INDEX uq_anomaly_dedupe ON anomaly (dedupe_key)
-    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당
+    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_type CHECK (
         anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')

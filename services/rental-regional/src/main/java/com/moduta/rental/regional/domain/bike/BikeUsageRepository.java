@@ -27,15 +27,42 @@ public class BikeUsageRepository {
         }
     }
 
-    /** 이용 정보를 잠그고, 대기 중이면 놓여 있는 대여소를 돌려준다. */
+    /**
+     * 이용 정보를 잠그고, 대기 중이면 놓여 있는 대여소를 돌려준다.
+     *
+     * <p>{@code FOR UPDATE}로 잠그면 외래 키로 이 자전거를 가리키는 행(마지막 수신 시각)을 넣은 단말 메시지와 서로 기다린다.
+     */
     public Optional<String> lockAndFindIdleStation(String bikeNo) {
         return jdbc.sql("""
                 SELECT CASE WHEN usage_status = 'IDLE' THEN current_station_id END
                 FROM bike_usage WHERE bike_no = :bikeNo
-                FOR UPDATE
+                FOR NO KEY UPDATE
                 """)
                 .param("bikeNo", bikeNo)
                 .query((rs, row) -> Optional.ofNullable(rs.getString(1)))
                 .single();
+    }
+
+    /**
+     * 그때 대여 요청도 대여도 없었는지.
+     *
+     * @param time 이용 상태가 바뀐 때가 이보다 뒤면 그때의 상태를 알 수 없어 거짓이다
+     */
+    public boolean hadNoRental(String bikeNo, OffsetDateTime time) {
+        return jdbc.sql("""
+                SELECT rent_request_id IS NULL AND rental_id IS NULL AND state_changed_at < :time
+                FROM bike_usage WHERE bike_no = :bikeNo
+                """)
+                .param("bikeNo", bikeNo)
+                .param("time", time)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** LTE 이상을 지정한 시각을 지운다. */
+    public void clearLteFault(String bikeNo) {
+        jdbc.sql("UPDATE bike_usage SET lte_fault_at = NULL WHERE bike_no = :bikeNo")
+                .param("bikeNo", bikeNo)
+                .update();
     }
 }

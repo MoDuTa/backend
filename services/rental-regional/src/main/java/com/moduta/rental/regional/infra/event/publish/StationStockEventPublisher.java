@@ -24,7 +24,7 @@ class StationStockEventPublisher implements StationStockEventPort {
                 .stationId(stock.stationId())
                 .availableCount(stock.availableCount())
                 .stockSeq(stock.stockSeq())
-                .changedAt(stock.changedAt())
+                .changedAt(KoreanTime.of(stock.changedAt().toInstant()))
                 .resend(false)
                 .build();
         outbox.add(OutboxEvent.of(TYPE, "station-stock-changed", stock.stationId(), payload)

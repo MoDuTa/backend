@@ -16,3 +16,4 @@ moduta:
       - tenant-status-saved
       - notification-requested
       - ops-alert-requested
+      - bike-restriction-requested

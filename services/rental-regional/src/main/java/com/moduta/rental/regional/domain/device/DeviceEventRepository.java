@@ -1,0 +1,52 @@
+package com.moduta.rental.regional.domain.device;
+
+import java.time.OffsetDateTime;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/** 단말 사건 원문(ERD 3.18). 같은 단말의 같은 순번은 한 번만 저장한다. */
+@Repository
+@RequiredArgsConstructor
+public class DeviceEventRepository {
+
+    private final JdbcClient jdbc;
+
+    /**
+     * 단말이 LTE로 직접 보낸 사건을 저장한다.
+     *
+     * @param occurred 계산한 사건 시각. 그 부팅의 기준점이 없으면 비어 있다
+     * @return 0이면 이미 저장한 사건이다
+     */
+    public int insertIfAbsent(
+            DeviceKey key,
+            String bikeNo,
+            DeviceEvent event,
+            Optional<TimeRange> occurred,
+            EventHandling handling,
+            OffsetDateTime receivedAt) {
+        return jdbc.sql("""
+                INSERT INTO device_event
+                    (device_key, event_seq, bike_no, event_type, rental_id, request_id, boot_no, elapsed_ms,
+                     occurred_from, occurred_to, content, received_via, received_at, handling)
+                VALUES (:key, :eventSeq, :bikeNo, :eventType, :rentalId, :requestId, :bootNo, :elapsedMs,
+                        :occurredFrom, :occurredTo, CAST(:content AS jsonb), 'LTE', :receivedAt, :handling)
+                ON CONFLICT (device_key, event_seq) DO NOTHING
+                """)
+                .param("key", key.bytes())
+                .param("eventSeq", event.eventSeq())
+                .param("bikeNo", bikeNo)
+                .param("eventType", event.type().name())
+                .param("rentalId", event.rentalId())
+                .param("requestId", event.requestId())
+                .param("bootNo", event.time().bootNo())
+                .param("elapsedMs", event.time().elapsedMs())
+                .param("occurredFrom", occurred.map(TimeRange::from).orElse(null))
+                .param("occurredTo", occurred.map(TimeRange::to).orElse(null))
+                .param("content", event.content())
+                .param("receivedAt", receivedAt)
+                .param("handling", handling.name())
+                .update();
+    }
+}

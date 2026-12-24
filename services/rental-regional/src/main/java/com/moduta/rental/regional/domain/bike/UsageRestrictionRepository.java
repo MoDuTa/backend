@@ -2,6 +2,7 @@ package com.moduta.rental.regional.domain.bike;
 
 import com.moduta.rental.regional.domain.copy.BikeSnapshot;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -43,6 +44,45 @@ public class UsageRestrictionRepository {
                       AND status = 'ACTIVE' AND set_seq <= :appliedSeq
                     """, bikeNo, reason).param("now", now).update();
         }
+    }
+
+    public boolean hasActiveLteFault(String bikeNo) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM usage_restriction
+                               WHERE bike_no = :bikeNo AND reason_type = 'LTE_FAULT' AND status = 'ACTIVE')
+                """).param("bikeNo", bikeNo).query(Boolean.class).single();
+    }
+
+    /**
+     * LTE 이상 지정을 풀고, 해제에 담을 새 지정 순번을 돌려준다(D-RNT-104).
+     *
+     * @param nextSendAt bike가 그때까지 반영하지 않으면 다시 보낼 시각
+     * @return 풀 지정이 없으면 비어 있다
+     */
+    public Optional<Long> clearLteFaultIfActive(String bikeNo, OffsetDateTime now, OffsetDateTime nextSendAt) {
+        return jdbc.sql("""
+                WITH target AS (
+                    SELECT restriction_id, set_seq FROM usage_restriction
+                    WHERE bike_no = :bikeNo AND reason_type = 'LTE_FAULT' AND status = 'ACTIVE'
+                    FOR UPDATE
+                ), issued AS (
+                    INSERT INTO restriction_seq (bike_no, reason_type, last_seq)
+                    SELECT :bikeNo, 'LTE_FAULT', set_seq + 1 FROM target
+                    ON CONFLICT (bike_no, reason_type) DO UPDATE SET last_seq = restriction_seq.last_seq + 1
+                    RETURNING last_seq
+                )
+                UPDATE usage_restriction r
+                SET status = 'CLEARED', clear_seq = issued.last_seq, cleared_at = :now, next_send_at = :nextSendAt,
+                    ops_alerted_at = NULL
+                FROM target, issued
+                WHERE r.restriction_id = target.restriction_id
+                RETURNING r.clear_seq
+                """)
+                .param("bikeNo", bikeNo)
+                .param("now", now)
+                .param("nextSendAt", nextSendAt)
+                .query(Long.class)
+                .optional();
     }
 
     private JdbcClient.StatementSpec bind(String sql, String bikeNo, BikeSnapshot.Reason reason) {
