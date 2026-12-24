@@ -1,0 +1,26 @@
+// Add a read-only observer to the old integrationTest JVM, outside its source tree.
+def root = new File(System.getProperty('compat.output'))
+def source = new File(System.getProperty('compat.observer'))
+gradle.projectsEvaluated {
+    gradle.rootProject.subprojects.findAll { it.path.startsWith(':services:') }.each { service ->
+        service.tasks.named('integrationTest').configure { test ->
+            def target = new File(root, service.name)
+            def classes = new File(target, 'observer')
+            def original = test.classpath
+            test.classpath = original + service.files(classes)
+            test.systemProperty 'compat.history', new File(target, 'history.tsv').absolutePath
+            test.doFirst {
+                if (!classes.mkdirs()) throw new GradleException('Observer directory already exists')
+                def compiler = new File(System.getProperty('java.home'), 'bin/javac')
+                def command = [compiler.path, '-proc:none', '-cp', original.asPath,
+                               '-d', classes.path, source.path]
+                if (new ProcessBuilder(command).inheritIO().start().waitFor() != 0) {
+                    throw new GradleException('Cannot compile Flyway history observer')
+                }
+                def factories = new File(classes, 'META-INF/spring.factories')
+                factories.parentFile.mkdirs()
+                factories.text = 'org.springframework.test.context.TestExecutionListener=ci.HistoryObserver\n'
+            }
+        }
+    }
+}
