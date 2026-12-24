@@ -1,0 +1,11 @@
+package com.moduta.billing.domain.member;
+
+/** 탈퇴 잠금의 상태(ERD 3.2) */
+public enum WithdrawalLockStatus {
+    /** 탈퇴 처리 중. 새 구매와 대여를 막는다 */
+    PROCESSING,
+    CANCELED,
+    CONFIRMED,
+    /** 더 늦은 탈퇴 요청으로 바뀜 */
+    REPLACED
+}
