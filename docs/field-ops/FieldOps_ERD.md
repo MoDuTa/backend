@@ -1,7 +1,7 @@
 # 현장 작업(field-ops) 서비스 ERD
 
 - 서비스와 담당 · field-ops(현장 작업) / 규성(원 담당 예림)
-- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) `fd5501d`에 D-FOP-23~36을 더한 것 · F-FOP-01~13, D-FOP-01~36
+- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) (2026-12-24 개정) · F-FOP-01~13, D-FOP-01~37
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_field_ops` · 예시 `r001_field_ops` / DB 계정 `r001_field_ops_app`
 - 실행용 정의 · [FieldOps_ERD.sql](./FieldOps_ERD.sql). 지자체 001의 예시이고, 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -18,7 +18,7 @@
 | AI 계획과 판단 | `center_state`, `ai_plan`, `station_stock_basis`, `truck_target`, `judgment_round`, `station_status`, `recovery_target` | 계획·목표 수신과 10분 판단(F-FOP-09), 현황 조회(F-FOP-03·06) |
 | 방문과 작업 | `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `skip_cooldown` | 노선 편성(F-FOP-09), 수동 재배정(F-FOP-03), 건너뛰기(F-FOP-06), 운행 현황(F-FOP-13), 실적 대조(F-FOP-12) |
 | 스캔·입고·미발견 | `scan`, `intake`, `not_found_report` | QR 스캔(S1, F-FOP-07·08), 자동 확인(F-FOP-11), 오프라인 입고(F-FOP-03) |
-| 운영 종료·운영 기준·대조 | `tenant_snapshot`, `tenant_active_period`, `closure_handover`, `relocation_baseline`, `copy_sync` | 운영 종료 정리(F-FOP-10), 운영 기준과 절감 효과(F-FOP-04), 사본 대조(F-FOP-11) |
+| 운영 종료·출발 시간·대조 | `tenant_snapshot`, `tenant_active_period`, `closure_handover`, `relocation_departure_time`, `copy_sync` | 운영 종료 정리(F-FOP-10), 재배치 출발 시간(F-FOP-04·05·09), 사본 대조(F-FOP-11) |
 
 ```mermaid
 erDiagram
@@ -183,8 +183,8 @@ erDiagram
         varchar center_id FK
         varchar intake_id FK
     }
-    relocation_baseline {
-        varchar baseline_id PK
+    relocation_departure_time {
+        time departure_time PK
     }
     copy_sync {
         varchar target PK
@@ -223,10 +223,10 @@ erDiagram
 | `tenant_snapshot` | 이 지역의 지자체 상태 사본과 종료 반영·정리 기록 | 외부 사본 · 지자체 활성 기간 이력(종료 반영 여부) | `r001_field_ops` | 1행 |
 | `tenant_active_period` | 지자체가 실제로 활성이던 기간 하나 | 외부 사본 · 지자체 활성 기간 이력 | `r001_field_ops` | 활성으로 바뀐 횟수. 수 건 |
 | `closure_handover` | 운영 종료 확정 때 트럭에 남아 있던 자전거 한 대의 인계 | 종료 인계 기록 | `r001_field_ops` | 종료 확정 때의 적재 대수. 기사 수 × 최대 15 |
-| `relocation_baseline` | 도입 전 재배치 운영 기준의 한 버전 | 재배치 운영 기준 | `r001_field_ops` | 기준을 바꾼 횟수. 수 건 |
+| `relocation_departure_time` | 지자체가 설정한 배송기사 재배치 작업 출발 시간 하나 | 재배치 출발 시간 | `r001_field_ops` | 지자체당 하루 출발 회차 수. 수 건 |
 | `copy_sync` | 하루 한 번 사본 대조의 대상별 진행 | 외부 사본 · 지자체 활성 기간 이력 | `r001_field_ops` | 4행 |
 
-실제 숫자는 지자체별 대여소·기사 수 가정이 정해지면 채웁니다(7장). 기능명세서 0.2의 추가 회수 가능량, 미배정 행정구역, 절감률·절감 인력·인건비는 계산값이라 테이블이 없습니다.
+실제 숫자는 지자체별 대여소·기사 수 가정이 정해지면 채웁니다(7장). 기능명세서 0.2의 추가 회수 가능량과 미배정 행정구역은 계산값이라 테이블이 없습니다.
 
 ## 3. 테이블 정의
 
@@ -237,7 +237,7 @@ erDiagram
 | F-FOP-01 | 센터 담당 권역 및 운영 요약 관리 |
 | F-FOP-02 | 배송기사 소속 센터 · 현황 관리 |
 | F-FOP-03 | 재배치 · 고장 회수 · 미발견 이력 조회 및 수동 재배정 · 오프라인 입고 기록 |
-| F-FOP-04 | 재배치 운영 기준 관리 · 절감 효과 · 업무 통계 조회 |
+| F-FOP-04 | 재배치 출발 시간 관리 · 업무 통계 조회 |
 | F-FOP-05 | 배송기사 업무 세션 시작 · 종료 및 홈 조회 |
 | F-FOP-06 | 추천 동선 · 지도 조회 · 방문지 건너뛰기 · 이력 조회 |
 | F-FOP-07 | 재배치 QR 스캔 (정상 회수 · 배치 · 미배치 거치 · 고장 발견) |
@@ -245,10 +245,10 @@ erDiagram
 | F-FOP-09 | 2시간 정기 작업 업데이트 · 10분 실시간 재고·점검 자전거·신고 비교 · OR-Tools 최적화 |
 | F-FOP-10 | 배송기사 중지 잠금 및 지자체 운영 종료 정리 |
 | F-FOP-11 | 미확정 QR 스캔 자동 확인 및 기준 사본 동기화 |
-| F-FOP-12 | 통계 일 1회 실제 재배치 기록 · 운영 기준 이력 대조용 조회 |
+| F-FOP-12 | 통계 일 1회 실제 재배치 기록 대조용 조회 |
 | F-FOP-13 | 운행 현황 제공 |
 
-field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 기준, 오프라인 입고의 앞 단계 요청, 종료 인계의 하차 요청)는 UUIDv7 36자입니다(규격 1장). 스캔 고유값은 기사 앱이 만든 UUID입니다. 자전거는 내부 ID가 아니라 QR에 든 자전거 식별번호(`001-000123`, 10자)로 저장합니다. rental 호출과 EV-FOP-02가 이 값을 쓰기 때문입니다. AI 계획 번호와 정책 번호는 AI가 만든 값이라 길이를 80자로 잡았습니다(7장).
+field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오프라인 입고의 앞 단계 요청, 종료 인계의 하차 요청)는 UUIDv7 36자입니다(규격 1장). 스캔 고유값은 기사 앱이 만든 UUID입니다. 자전거는 내부 ID가 아니라 QR에 든 자전거 식별번호(`001-000123`, 10자)로 저장합니다. rental 호출과 EV-FOP-02가 이 값을 쓰기 때문입니다. AI 계획 번호와 정책 번호는 AI가 만든 값이라 길이를 80자로 잡았습니다(7장).
 
 **pod 2개에서 중복을 막는 장치.** 세 가지를 씁니다. 표의 '보장할 동작' 칸에 어느 것인지 적었습니다. 스케줄은 ShedLock으로 한 pod만 실행하지만 이 세 가지는 그대로 둡니다(공통 규격 10장 `shedlock`).
 
@@ -688,7 +688,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 기�
 | `result` | HOLD | 보류(예측 미수신) | 0.2 |
 | `result` | FAILED | 실패(조회·계산 실패, 계획 버전 충돌) | F-FOP-09 E3 |
 | `reason` | TARGET_LATE / TARGET_INVALID / POLICY_UNAPPLIED | 기존 규칙의 사유: 수신 마감까지 목표 없음 / 목표가 무효 / 모든 대여소가 정책 미적용 | F-FOP-09 E4·E7 |
-| `reason` | BASIS_MISSING | 보류의 사유: 재고 기준 없음·만료 | F-FOP-09 E5 |
+| `reason` | BASIS_MISSING / DEPARTURE_TIME_MISSING | 보류의 사유: 재고 기준 없음·만료 / 재배치 출발 시간 미설정 | F-FOP-09 E5·E8 |
 | `reason` | NO_DRIVER / RENTAL_FAILED / REPORT_FAILED / SOLVER_FAILED / VERSION_CONFLICT | 실패·미편성의 사유 | F-FOP-09 E2·E3 |
 
 ### 3.14 station_status
@@ -769,7 +769,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 기�
 | `status` | varchar(16) | N | 'PLANNED' | 방문 상태 | F-FOP-03·05~10·13 |
 | `origin` | varchar(8) | N | 없음 | 자동 편성인지 관리자 수동 배정인지 | F-FOP-03·06·09 |
 | `is_arrival_protected` | boolean | N | false | 도착 임박 보호(목적지 반경 500m(안) 안). 마지막 편성에서 정한 값 | F-FOP-09·13 |
-| `eta_at` | timestamptz | Y | 없음 | 도착 예정 시각. 직선 거리 × 1.3과 트럭 이동 속도, 앞 방문 순서, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간으로 계산(D-FOP-27). 계산할 수 없으면 NULL | F-FOP-09·13 |
+| `eta_at` | timestamptz | Y | 없음 | 도착 예정 시각. 기준 시작 시각(센터 출발 전이고 다가오는 오늘 출발 시각이 있으면 그 출발 시각, 그 외에는 현재 시각)에 직선 거리 × 1.3과 트럭 이동 속도, 앞 방문 순서, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간을 더해 계산(D-FOP-27·37). 계산할 수 없으면 NULL | F-FOP-09·13 |
 | `plan_version` | bigint | N | 없음 | 이 방문을 마지막으로 편성한 계획 버전 | F-FOP-06·09 |
 | `started_at` | timestamptz | Y | 없음 | 첫 QR이 성공해 `작업 중`이 된 시각 | F-FOP-07·08 |
 | `closed_at` | timestamptz | Y | 없음 | 완료·건너뜀·취소 시각. 완료면 EV-FOP-01의 완료 시각 | F-FOP-04·06~10·12 |
@@ -1235,35 +1235,21 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | `action` | UNLOAD | 정상 자전거 센터 하차(`운송 중 → 미배치`) | F-FOP-10 3단계 |
 | `action` | INTAKE | 고장 입고(`운송 중 → 정비 중`). 점검으로 하차가 거절된 정상 적재도 이 값으로 바꿈 | F-FOP-10 3단계 |
 
-### 3.27 relocation_baseline
+### 3.27 relocation_departure_time
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `baseline_id` | varchar(40) | N | 없음 | 기준 번호. field-ops가 발급 | F-FOP-04 |
-| `baseline_version` | bigint | N | 없음 | 기준 버전. 1부터 1씩 올림. EV-FOP-04의 기준 버전 | F-FOP-04·12 |
-| `period_start` | date | N | 없음 | 기준 기간의 시작 | F-FOP-04 |
-| `period_end` | date | N | 없음 | 기준 기간의 끝 | F-FOP-04 |
-| `station_scope` | varchar(200) | N | 없음 | 대상 대여소 범위 | F-FOP-04 |
-| `work_unit` | varchar(30) | N | 'STATION_VISIT' | 작업 단위. 대여소 방문 완료 단위로 등록 | F-FOP-04 |
-| `monthly_avg_count` | numeric(9,2) | N | 없음 | 도입 전 월평균 재배치 건수 | F-FOP-04·12 |
-| `contract_fte` | numeric(7,2) | N | 없음 | 재배치 계약 인력(FTE) | F-FOP-04·12 |
-| `monthly_labor_cost` | bigint | N | 없음 | 지자체 전체 월 인건비 총액(원) | F-FOP-04·12 |
-| `evidence` | varchar(300) | N | 없음 | 증빙 정보 | F-FOP-04 |
-| `effective_date` | date | N | 없음 | 적용 시작일 | F-FOP-04·12 |
-| `registered_by` | varchar(40) | N | 없음 | 등록한 관리자 계정 번호 | F-FOP-04 |
-| `request_key` | varchar(80) | N | 없음 | 등록 요청의 요청 고유값 | F-FOP-04 |
+| `departure_time` | time | N | 없음 | 재배치 작업 출발 시간(KST `HH:mm:00`). 하루 복수 설정 | F-FOP-04·05·06·09 |
+| `updated_by` | varchar(40) | N | 없음 | 마지막으로 설정·수정한 관리자 계정 번호 | F-FOP-04 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
-| PK | `pk_relocation_baseline` | `baseline_id` | 버전당 한 행. 고치지 않고 새 행을 더함 | D-FOP-05 |
-| UNIQUE | `uq_base_version` | `(baseline_version)` | 버전이 겹치지 않음. 두 관리자가 동시에 저장하면 한쪽이 다시 시도 | D-FOP-05 |
-| UNIQUE | `uq_base_request` | `(registered_by, request_key)` | 같은 요청을 다시 보내도 버전과 EV-FOP-04가 한 번만 생김 | NF-FOP-03 |
-| CHECK | `ck_base_range` | `baseline_version >= 1 AND monthly_avg_count > 0 AND contract_fte > 0 AND monthly_labor_cost > 0 AND period_start <= period_end` | 월평균 건수·계약 인력·월 인건비는 0보다 큼 | F-FOP-04 E1 |
-| INDEX | `ix_base_effective` | `(effective_date, baseline_version)` | 날짜별 유효 기준(적용 시작일이 그 날짜 이하인 것 중 최신 버전) | R-FOP-06 |
+| PK | `pk_relocation_departure_time` | `departure_time` | 같은 출발 시각이 중복 저장되지 않음. 시간순 조회 | D-FOP-37 |
+| CHECK | `ck_dep_time` | `EXTRACT(SECOND FROM departure_time) = 0` | 분 단위(`HH:mm`)만 저장 | D-FOP-37 |
 
-새 버전은 `(SELECT COALESCE(MAX(baseline_version), 0) + 1 …)`로 넣고 `uq_base_version`에 걸리면 다시 시도합니다. 행과 EV-FOP-04 아웃박스를 같은 트랜잭션에서 넣습니다. F-FOP-12의 운영 기준 이력 조회는 이 테이블을 버전순으로 답합니다.
+`PUT /admin/field-ops/departure-times`(API-FOP-42)는 한 트랜잭션에서 기존 행을 지우고 새 출발 시간 목록(최소 1개 이상)을 넣습니다. 빈 목록 저장은 거절합니다(F-FOP-04 E1). 테이블이 비어 있는 초기 지자체는 `F-FOP-05` 업무 시작과 `F-FOP-09` 자동 배차를 차단합니다(D-FOP-37). 출발 시간 변경 저장 시 `작업 중` 방문은 보호하고, 센터별 `recalc_requested_seq`를 올려 다음 `F-FOP-09` 계산의 미도래 출발 회차부터 새 시각을 반영합니다.
 
 ### 3.28 copy_sync
 
@@ -1308,11 +1294,11 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | `bike_no`(여러 테이블) | bike · 자전거 식별번호 | 기사 앱의 QR, Rent F-RNT-31의 응답, 관리자 입력. 자전거 사본은 두지 않고 스캔할 때 rental이 확인 |
 | `report_id`, `report_summary` | report · 신고 번호 | Report F-RPT-06의 목록과 단건 검증 |
 | `stop_request_id` | account · 중지 요청 번호 | F-FOP-10 잠금 확인 호출, EV-ACC-05 |
-| `operator_id`, `registered_by`, `confirmed_by` | account · 관리자 계정 번호 | Gateway가 넘긴 헤더 |
+| `operator_id`, `updated_by`, `confirmed_by` | account · 관리자 계정 번호 | Gateway가 넘긴 헤더 |
 | `fail_code`, `rental_station_status`, `is_inspection`, `recovery_target.reason` | rental · 거절 사유, 대여소 운영 상태, 점검 여부, 회수 사유 | Rent F-RNT-24 현장 작업 반영의 응답, Rent F-RNT-31의 응답 |
 | `reservation_no` | tenant · 예약 번호 | EV-TNT-02 |
 
-field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로 저장합니다. rental에는 스캔 고유값(`scan_id`), 작업 번호(`task_id`, 오프라인 입고의 앞 단계는 `pickup_request_id`, 종료 인계의 하차는 `unload_request_id`), 입고 번호(`intake_id`), 보고 번호(`not_found_id`)를 줍니다(Rent F-RNT-24). bike의 `repair_task.intake_id`와 report는 EV-FOP-02의 입고 번호를, statistics와 prediction은 EV-FOP-01의 방문 번호(`visit_id`)를, statistics는 EV-FOP-04의 기준 버전을, notification은 EV-FOP-03의 작업 번호와 배정 변경 순서를 받습니다. 모두 40자 이하입니다.
+field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로 저장합니다. rental에는 스캔 고유값(`scan_id`), 작업 번호(`task_id`, 오프라인 입고의 앞 단계는 `pickup_request_id`, 종료 인계의 하차는 `unload_request_id`), 입고 번호(`intake_id`), 보고 번호(`not_found_id`)를 줍니다(Rent F-RNT-24). bike의 `repair_task.intake_id`와 report는 EV-FOP-02의 입고 번호를, statistics와 prediction은 EV-FOP-01의 방문 번호(`visit_id`)를, notification은 EV-FOP-03의 작업 번호와 배정 변경 순서를 받습니다. 모두 40자 이하입니다.
 
 ## 5. 공통 테이블
 
@@ -1320,9 +1306,9 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 
 | 테이블 | 사용 여부 | 적용 업무 또는 대체 제약 |
 |---|---|---|
-| `outbox_event` | 사용 | EV-FOP-01~04. 업무 변경과 같은 트랜잭션에서 넣음. `tenant_id`에는 이 지역의 지자체 번호를 넣음. EV-FOP-01은 방문 완료 갱신, EV-FOP-02는 입고 확정 갱신, EV-FOP-03은 `task_assignment_change` 행 또는 미발견 반영 완료 갱신, EV-FOP-04는 `relocation_baseline` 행과 함께 넣어 한 번만 생김 |
+| `outbox_event` | 사용 | EV-FOP-01~03. 업무 변경과 같은 트랜잭션에서 넣음. `tenant_id`에는 이 지역의 지자체 번호를 넣음. EV-FOP-01은 방문 완료 갱신, EV-FOP-02는 입고 확정 갱신, EV-FOP-03은 `task_assignment_change` 행 또는 미발견 반영 완료 갱신과 함께 넣어 한 번만 생김 |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호와 버전으로 중복과 순서를 가림(아래 표) |
-| `idempotency_key` | 사용하지 않음 | 요청 고유값을 업무 테이블에 저장하거나 업무 번호·읽은 값으로 막음. 스캔은 `pk_scan`, 미발견 보고는 `uq_nf_request`, 오프라인 입고는 `uq_intake_request`, 운영 기준은 `uq_base_request`, 수동 재배정과 수동 회수 배정은 `visit_task.assign_seq` 조건과 `uq_tbike_pending`, 건너뛰기·작업 완료·업무 시작·종료는 상태 조건, 중지 잠금은 `pk_driver_stop_lock`, 종료 인계는 `pk_closure_handover`, 권역·소속 저장은 같은 값을 다시 저장해도 결과가 같음 |
+| `idempotency_key` | 사용하지 않음 | 요청 고유값을 업무 테이블에 저장하거나 업무 번호·읽은 값으로 막음. 스캔은 `pk_scan`, 미발견 보고는 `uq_nf_request`, 오프라인 입고는 `uq_intake_request`, 수동 재배정과 수동 회수 배정은 `visit_task.assign_seq` 조건과 `uq_tbike_pending`, 건너뛰기·작업 완료·업무 시작·종료는 상태 조건, 중지 잠금은 `pk_driver_stop_lock`, 종료 인계는 `pk_closure_handover`, 권역·소속·출발 시간 저장은 같은 값을 다시 저장해도 결과가 같음 |
 
 받는 이벤트마다 중복과 순서 역전을 가리는 기준입니다.
 
@@ -1341,7 +1327,7 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
-| `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 절감 효과와 업무 통계의 조회 기간이 최대 1년이고 statistics 대조가 과거 날짜를 다시 물을 수 있어 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 전 보존은 7장 | F-FOP-04·12, 부록 B.3 |
+| `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 업무 통계의 조회 기간이 최대 1년이고 statistics 대조가 과거 날짜를 다시 물을 수 있어 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 전 보존은 7장 | F-FOP-04·12, 부록 B.3 |
 | `intake`, `closure_handover` | 입고·인계 확정 시각부터 5년(안) | bike가 입고 번호를 증빙 참조로 남기므로 그 정비 작업이 남아 있는 동안 지우지 않음. 철거 전에 입고 번호를 키로 인프라 보관처에 내보냄(D-FOP-23). 보관처 연결 방식과 보존 연수는 인프라팀과 맞춤 | D-FOP-20, D-FOP-23 |
 | `driver_session`, `driver_stop_lock` | 종료·판정 시각부터 5년(안) | 기사 계정이 없어져도 기사 번호만 남음(이름은 `driver`에만 있음) | D-FOP-02·07 |
 | `driver`, `carried_bike` | 계속 둠 | 계정 사용 중지 뒤에도 적재량과 이력 연결을 위해 행을 둠. 위치는 세션 종료 때 비움. 이름은 account에서 계정이 지워지면 하루 한 번 대조에서 함께 비우는 것으로 잡음(7장) | NF-FOP-02, R-FOP-03 |
@@ -1349,7 +1335,7 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 | `judgment_round` | 회차 시각부터 90일(안) | 1월 9일 실험의 비교와 적용 결과 추적에 쓰는 기간 | D-FOP-12 |
 | `truck_target`, `station_status`, `recovery_target` | 최신 값만 둠 | 다음 수신·다음 판단이 덮어씀. 폐쇄된 대여소의 행은 하루 한 번 대조에서 지움 | D-FOP-12·22 |
 | `skip_cooldown` | 만료 시각부터 1일(안) | 만료된 행 삭제 | D-FOP-04 |
-| `center_copy`, `region_district`, `center_region`, `station_copy`, `center_state`, `tenant_snapshot`, `tenant_active_period`, `relocation_baseline`, `copy_sync` | 계속 둠 | 폐쇄 대여소와 사용 중지 센터도 지우지 않음(이력이 가리킴). 운영 기준은 모든 버전을 둠 | D-FOP-05·11·17 |
+| `center_copy`, `region_district`, `center_region`, `station_copy`, `center_state`, `tenant_snapshot`, `tenant_active_period`, `relocation_departure_time`, `copy_sync` | 계속 둠 | 폐쇄 대여소와 사용 중지 센터도 지우지 않음(이력이 가리킴). 출발 시간은 현재 설정을 유지 | D-FOP-11·17·37 |
 | `outbox_event` | 공통 규격 10장 | 공통 규격 10장 | 규격 10장 |
 
 ## 7. 미정

@@ -8,7 +8,7 @@ BEGIN;
 
 -- 모두타   /   Statistics · 통계   /   central_statistics
 -- 기준  Statistics_ERD.md · 공통 API·DB 규격 5·7·10장
--- 업무 12개, 공통 0개(없음). 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 11개, 공통 0개(없음). 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 같은 이름의 테이블이 이미 있으면 실패한다.
 
 CREATE SCHEMA IF NOT EXISTS central_statistics;
@@ -36,19 +36,19 @@ CREATE TABLE tenant_snapshot (
     CONSTRAINT pk_tenant_snapshot PRIMARY KEY (tenant_id)
 );
 COMMENT ON TABLE tenant_snapshot IS '지자체 이름과 현재 상태의 사본. 목록 포함 여부와 이력 확인 지점';
-COMMENT ON COLUMN tenant_snapshot.tenant_id IS '지자체 번호 [F-STT-01~04]';
-COMMENT ON COLUMN tenant_snapshot.tenant_name IS '지자체 이름. EV-TNT-01·03으로 받음 [F-STT-01~03]';
+COMMENT ON COLUMN tenant_snapshot.tenant_id IS '지자체 번호 [F-STT-01·03·04]';
+COMMENT ON COLUMN tenant_snapshot.tenant_name IS '지자체 이름. EV-TNT-01·03으로 받음 [F-STT-01·03]';
 COMMENT ON COLUMN tenant_snapshot.info_change_no IS '이름에 반영한 정보 변경 번호 [F-STT-03·04]';
-COMMENT ON COLUMN tenant_snapshot.current_status IS '적용 확정된 현재 상태. 이름만 먼저 받은 지자체는 NULL [F-STT-01~03]';
+COMMENT ON COLUMN tenant_snapshot.current_status IS '적용 확정된 현재 상태. 이름만 먼저 받은 지자체는 NULL [F-STT-01·03]';
 COMMENT ON COLUMN tenant_snapshot.applied_no IS '현재 적용 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_snapshot.applied_at IS '현재 상태가 실제로 적용된 시각 [F-STT-03]';
 COMMENT ON COLUMN tenant_snapshot.latest_change_no IS '예정 등록·교체·취소를 포함한 최신 변경 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_snapshot.reservation_no IS '남은 유효 예정의 예약 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_snapshot.scheduled_status IS '예정 상태. 집계에는 쓰지 않고 사본 대조에만 씀 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_snapshot.scheduled_at IS '예정의 적용 시각 [F-STT-03·04]';
-COMMENT ON COLUMN tenant_snapshot.history_confirmed_no IS '연속 이력 확인 번호. 등록부터 이 번호까지 tenant_status_history가 끊김 없이 이어지고 활성 기간에 반영됨. 0은 아직 없음 [F-STT-02~04]';
-COMMENT ON COLUMN tenant_snapshot.is_listed IS '목록 포함. 한 번이라도 활성이 되면 참이고 다시 끄지 않음(R-STT-05) [F-STT-01~03]';
-COMMENT ON COLUMN tenant_snapshot.first_active_date IS '첫 활성일(KST). 이력이 등록부터 이어져 처음 활성을 확인했을 때 채움 [F-STT-02·03]';
+COMMENT ON COLUMN tenant_snapshot.history_confirmed_no IS '연속 이력 확인 번호. 등록부터 이 번호까지 tenant_status_history가 끊김 없이 이어지고 활성 기간에 반영됨. 0은 아직 없음 [F-STT-03·04]';
+COMMENT ON COLUMN tenant_snapshot.is_listed IS '목록 포함. 한 번이라도 활성이 되면 참이고 다시 끄지 않음(R-STT-05) [F-STT-01·03]';
+COMMENT ON COLUMN tenant_snapshot.first_active_date IS '첫 활성일(KST). 이력이 등록부터 이어져 처음 활성을 확인했을 때 채움 [F-STT-03]';
 COMMENT ON COLUMN tenant_snapshot.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_snapshot.updated_at IS '최종 변경 시각';
 
@@ -65,11 +65,11 @@ CREATE TABLE tenant_status_history (
     CONSTRAINT pk_tenant_status_history PRIMARY KEY (tenant_id, applied_no)
 );
 COMMENT ON TABLE tenant_status_history IS '실제로 적용된 상태 변경 한 건. tenant 적용 이력의 사본';
-COMMENT ON COLUMN tenant_status_history.tenant_id IS '지자체 번호 [F-STT-02~04]';
+COMMENT ON COLUMN tenant_status_history.tenant_id IS '지자체 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_status_history.applied_no IS '적용 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_status_history.prev_applied_no IS '직전 적용 번호. 등록은 NULL [F-STT-03·04]';
-COMMENT ON COLUMN tenant_status_history.status IS '적용된 상태 [F-STT-02~04]';
-COMMENT ON COLUMN tenant_status_history.applied_at IS '실제 적용 시각. 이 시각의 한국 날짜가 활성 시작일·종료일 [F-STT-02~04]';
+COMMENT ON COLUMN tenant_status_history.status IS '적용된 상태 [F-STT-03·04]';
+COMMENT ON COLUMN tenant_status_history.applied_at IS '실제 적용 시각. 이 시각의 한국 날짜가 활성 시작일·종료일 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_status_history.history_source IS '어디서 받았는지 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_status_history.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_status_history.updated_at IS '최종 변경 시각';
@@ -87,10 +87,10 @@ CREATE TABLE tenant_active_period (
     CONSTRAINT pk_tenant_active_period PRIMARY KEY (period_id)
 );
 COMMENT ON TABLE tenant_active_period IS '지자체가 활성이던 구간 하나';
-COMMENT ON COLUMN tenant_active_period.period_id IS '이력 번호 [F-STT-02·03]';
-COMMENT ON COLUMN tenant_active_period.tenant_id IS '지자체 번호 [F-STT-02·03]';
-COMMENT ON COLUMN tenant_active_period.start_date IS '활성 시작일(KST). 활성으로 바뀐 적용 시각의 날짜 [F-STT-02·03]';
-COMMENT ON COLUMN tenant_active_period.end_date IS '활성 종료일(KST). 운영 중지·종료로 바뀐 적용 시각의 날짜. 그날까지 활성 운영일로 셈. 지금 활성이면 NULL [F-STT-02·03]';
+COMMENT ON COLUMN tenant_active_period.period_id IS '이력 번호 [F-STT-03]';
+COMMENT ON COLUMN tenant_active_period.tenant_id IS '지자체 번호 [F-STT-03]';
+COMMENT ON COLUMN tenant_active_period.start_date IS '활성 시작일(KST). 활성으로 바뀐 적용 시각의 날짜 [F-STT-03]';
+COMMENT ON COLUMN tenant_active_period.end_date IS '활성 종료일(KST). 운영 중지·종료로 바뀐 적용 시각의 날짜. 그날까지 활성 운영일로 셈. 지금 활성이면 NULL [F-STT-03]';
 COMMENT ON COLUMN tenant_active_period.opened_applied_no IS '이 구간을 연 적용 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_active_period.closed_applied_no IS '이 구간을 닫은 적용 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_active_period.created_at IS '생성 시각';
@@ -166,11 +166,11 @@ CREATE TABLE relocation_daily (
     CONSTRAINT pk_relocation_daily PRIMARY KEY (tenant_id, work_date)
 );
 COMMENT ON TABLE relocation_daily IS '지자체의 작업 완료 날짜 하루치 완료 재배치 건수와 실제 이동 대수';
-COMMENT ON COLUMN relocation_daily.tenant_id IS '지자체 번호 [F-STT-02·03·04]';
-COMMENT ON COLUMN relocation_daily.work_date IS '작업을 완료한 날짜(KST) [F-STT-02·03·04]';
-COMMENT ON COLUMN relocation_daily.visit_count IS '완료 재배치 건수. 대여소 방문 완료 1회가 1건. reflected_visit에서 이 날짜의 셈에 넣는 행 수와 같음 [F-STT-02·03·04]';
-COMMENT ON COLUMN relocation_daily.moved_bike_count IS '실제 이동 대수. 대여소 정상 배치 확정 대수의 합 [F-STT-02·03·04]';
-COMMENT ON COLUMN relocation_daily.reflected_at IS '최종 반영 시각 [F-STT-02·03·04]';
+COMMENT ON COLUMN relocation_daily.tenant_id IS '지자체 번호 [F-STT-03·04]';
+COMMENT ON COLUMN relocation_daily.work_date IS '작업을 완료한 날짜(KST) [F-STT-03·04]';
+COMMENT ON COLUMN relocation_daily.visit_count IS '완료 재배치 건수. 대여소 방문 완료 1회가 1건. reflected_visit에서 이 날짜의 셈에 넣는 행 수와 같음 [F-STT-03·04]';
+COMMENT ON COLUMN relocation_daily.moved_bike_count IS '실제 이동 대수. 대여소 정상 배치 확정 대수의 합 [F-STT-03·04]';
+COMMENT ON COLUMN relocation_daily.reflected_at IS '최종 반영 시각 [F-STT-03·04]';
 COMMENT ON COLUMN relocation_daily.created_at IS '생성 시각';
 COMMENT ON COLUMN relocation_daily.updated_at IS '최종 변경 시각';
 
@@ -198,33 +198,7 @@ COMMENT ON COLUMN reflected_visit.recon_id IS '이 행을 마지막으로 확인
 COMMENT ON COLUMN reflected_visit.created_at IS '생성 시각';
 COMMENT ON COLUMN reflected_visit.updated_at IS '최종 변경 시각';
 
--- 3.9  지자체의 도입 전 재배치 운영 기준 한 버전
-CREATE TABLE relocation_standard (
-    tenant_id                           varchar(3) NOT NULL,
-    standard_version                    bigint NOT NULL,
-    apply_start_date                    date NOT NULL,
-    monthly_avg_visits                  numeric(9,2) NOT NULL,
-    contract_fte                        numeric(7,2) NOT NULL,
-    monthly_labor_cost                  bigint NOT NULL,
-    copy_source                         varchar(10) NOT NULL,
-    synced_at                           timestamptz DEFAULT now() NOT NULL,
-    created_at                          timestamptz DEFAULT now() NOT NULL,
-    updated_at                          timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT pk_relocation_standard PRIMARY KEY (tenant_id, standard_version)
-);
-COMMENT ON TABLE relocation_standard IS '지자체의 도입 전 재배치 운영 기준 한 버전';
-COMMENT ON COLUMN relocation_standard.tenant_id IS '지자체 번호 [F-STT-02~04]';
-COMMENT ON COLUMN relocation_standard.standard_version IS '기준 버전. field-ops가 발급 [F-STT-02~04]';
-COMMENT ON COLUMN relocation_standard.apply_start_date IS '적용 시작일(KST). 이 날짜부터 다음 버전의 시작 전날까지 유효 [F-STT-02~04]';
-COMMENT ON COLUMN relocation_standard.monthly_avg_visits IS '도입 전 월평균 건수(방문 단위). 0이면 기준 미등록으로 봄 [F-STT-02~04]';
-COMMENT ON COLUMN relocation_standard.contract_fte IS '계약 인력(FTE) [F-STT-02~04]';
-COMMENT ON COLUMN relocation_standard.monthly_labor_cost IS '지자체 전체 월 계약 인건비(원) [F-STT-02~04]';
-COMMENT ON COLUMN relocation_standard.copy_source IS '어디서 받았는지 [F-STT-03·04]';
-COMMENT ON COLUMN relocation_standard.synced_at IS '갱신 시각 [F-STT-03·04]';
-COMMENT ON COLUMN relocation_standard.created_at IS '생성 시각';
-COMMENT ON COLUMN relocation_standard.updated_at IS '최종 변경 시각';
-
--- 3.10  일일 대조에서 지자체·구분·대상 일자 하나를 확인한 결과. 재구성 중 표시를 겸함
+-- 3.9  일일 대조에서 지자체·구분·대상 일자 하나를 확인한 결과. 재구성 중 표시를 겸함
 CREATE TABLE recon_run (
     recon_id                            bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
     tenant_id                           varchar(3) NOT NULL,
@@ -251,13 +225,13 @@ COMMENT ON TABLE recon_run IS '일일 대조에서 지자체·구분·대상 일
 COMMENT ON COLUMN recon_run.recon_id IS '대조 번호 [F-STT-04]';
 COMMENT ON COLUMN recon_run.tenant_id IS '지자체 번호 [F-STT-03·04]';
 COMMENT ON COLUMN recon_run.recon_kind IS '대조 구분 [F-STT-03·04]';
-COMMENT ON COLUMN recon_run.target_date IS '대상 일자(KST). 대여는 시작일, 재배치는 완료일, 두 정정 목록은 정정일, 운영 기준은 배치 날짜의 전날 [F-STT-03·04]';
+COMMENT ON COLUMN recon_run.target_date IS '대상 일자(KST). 대여는 시작일, 재배치는 완료일, 두 정정 목록은 정정일 [F-STT-03·04]';
 COMMENT ON COLUMN recon_run.batch_date IS '이 확인을 한 일일 대조의 날짜(KST) [F-STT-04]';
 COMMENT ON COLUMN recon_run.trigger_reason IS '대상에 든 이유 [F-STT-04]';
 COMMENT ON COLUMN recon_run.status IS '진행 상태 [F-STT-03·04]';
 COMMENT ON COLUMN recon_run.hold_expires_at IS '재구성 중 표시의 만료 시각. 시작부터 10분(안). 재구성 중일 때만 있음 [F-STT-03·04]';
-COMMENT ON COLUMN recon_run.source_count IS '담당 서비스의 실제 수치. 대여는 유효 건수, 재배치는 완료 건수, 정정 목록은 그 목록의 건수, 운영 기준은 버전 수 [F-STT-04]';
-COMMENT ON COLUMN recon_run.before_count IS '보정 전 통계 수치. 정정 목록은 끝까지 받은 목록의 건수, 운영 기준은 갖고 있던 버전 수 [F-STT-04]';
+COMMENT ON COLUMN recon_run.source_count IS '담당 서비스의 실제 수치. 대여는 유효 건수, 재배치는 완료 건수, 정정 목록은 그 목록의 건수 [F-STT-04]';
+COMMENT ON COLUMN recon_run.before_count IS '보정 전 통계 수치. 정정 목록은 끝까지 받은 목록의 건수 [F-STT-04]';
 COMMENT ON COLUMN recon_run.after_count IS '보정 후 통계 수치. 완료한 대조에서는 실제 수치와 같음 [F-STT-04]';
 COMMENT ON COLUMN recon_run.source_quantity IS '담당 서비스의 실제 이동 대수. 재배치만 [F-STT-04]';
 COMMENT ON COLUMN recon_run.before_quantity IS '보정 전 이동 대수. 재배치만 [F-STT-04]';
@@ -268,7 +242,7 @@ COMMENT ON COLUMN recon_run.finished_at IS '대조 시각. 끝났을 때 [F-STT-
 COMMENT ON COLUMN recon_run.created_at IS '생성 시각';
 COMMENT ON COLUMN recon_run.updated_at IS '최종 변경 시각';
 
--- 3.11  다음 일일 대조에서 다시 볼 지자체·구분·날짜
+-- 3.10  다음 일일 대조에서 다시 볼 지자체·구분·날짜
 CREATE TABLE recon_pending (
     tenant_id                           varchar(3) NOT NULL,
     recon_kind                          varchar(16) NOT NULL,
@@ -288,7 +262,7 @@ COMMENT ON COLUMN recon_pending.requested_at IS '처음 남긴 시각 [F-STT-03�
 COMMENT ON COLUMN recon_pending.created_at IS '생성 시각';
 COMMENT ON COLUMN recon_pending.updated_at IS '최종 변경 시각';
 
--- 3.12  지자체를 원천별로 일일 대조 대상에 두는지와 대조 마감 결과
+-- 3.11  지자체를 원천별로 일일 대조 대상에 두는지와 대조 마감 결과
 CREATE TABLE recon_scope (
     tenant_id                           varchar(3) NOT NULL,
     source_service                      varchar(10) NOT NULL,
@@ -304,7 +278,7 @@ CREATE TABLE recon_scope (
 );
 COMMENT ON TABLE recon_scope IS '지자체를 원천별로 일일 대조 대상에 두는지와 대조 마감 결과';
 COMMENT ON COLUMN recon_scope.tenant_id IS '지자체 번호 [F-STT-04]';
-COMMENT ON COLUMN recon_scope.source_service IS '원천. 대여 쪽과 재배치·운영 기준 쪽을 따로 마감 [F-STT-04]';
+COMMENT ON COLUMN recon_scope.source_service IS '원천. 대여 쪽과 재배치 쪽을 따로 마감 [F-STT-04]';
 COMMENT ON COLUMN recon_scope.scope_status IS '대조 대상 상태 [F-STT-04]';
 COMMENT ON COLUMN recon_scope.closing_date IS '원천이 ''대조 마감'' 표시와 함께 준 마감 날짜 [F-STT-04]';
 COMMENT ON COLUMN recon_scope.last_done_date IS '원천이 응답해 대조를 마친 가장 늦은 대상 일자 [F-STT-04]';
@@ -428,16 +402,6 @@ ALTER TABLE reflected_visit
         moved_bike_count >= 0 AND reflect_source IN ('EVENT','RECON')
     );  -- 대수는 음수가 아니고 허용된 값만 저장
 
--- relocation_standard
-ALTER TABLE relocation_standard
-    ADD CONSTRAINT ck_standard_tenant CHECK (
-        tenant_id ~ '^[0-9]{3}$'
-    );  -- 지자체 번호 형식
-ALTER TABLE relocation_standard
-    ADD CONSTRAINT ck_standard_value CHECK (
-        standard_version >= 1 AND monthly_avg_visits >= 0 AND contract_fte >= 0 AND monthly_labor_cost >= 0 AND copy_source IN ('EVENT','RECON')
-    );  -- 기준값의 범위와 허용된 값
-
 -- recon_run
 ALTER TABLE recon_run
     ADD CONSTRAINT uq_recon_batch UNIQUE (tenant_id, recon_kind, target_date, batch_date);  -- 같은 날 스케줄이 두 pod에서 돌아도 대상 하나는 한 번만 확인. 실행 잠금(ShedLock)이 풀린 뒤 다시 돌 때를 막음
@@ -449,7 +413,7 @@ ALTER TABLE recon_run
     );  -- 지자체 번호 형식
 ALTER TABLE recon_run
     ADD CONSTRAINT ck_recon_kind CHECK (
-        recon_kind IN ('RENTAL','RELOCATION','STANDARD','RESEND_LIST','UNUSED_LIST') AND trigger_reason IN ('DAILY','RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT') AND target_date <= batch_date
+        recon_kind IN ('RENTAL','RELOCATION','RESEND_LIST','UNUSED_LIST') AND trigger_reason IN ('DAILY','RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT') AND target_date <= batch_date
     );  -- 허용된 값만 저장하고 미래 날짜를 대조하지 않음
 ALTER TABLE recon_run
     ADD CONSTRAINT ck_recon_status CHECK (
@@ -475,7 +439,7 @@ ALTER TABLE recon_pending
     );  -- 지자체 번호 형식
 ALTER TABLE recon_pending
     ADD CONSTRAINT ck_pending_kind CHECK (
-        recon_kind IN ('RENTAL','RELOCATION','STANDARD','RESEND_LIST','UNUSED_LIST') AND pending_reason IN ('RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT')
+        recon_kind IN ('RENTAL','RELOCATION','RESEND_LIST','UNUSED_LIST') AND pending_reason IN ('RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT')
     );  -- 허용된 값만 저장
 
 -- recon_scope
@@ -509,17 +473,16 @@ ALTER TABLE reflected_visit
 
 -- 04  색인
 
-CREATE INDEX ix_period_tenant ON tenant_active_period (tenant_id, start_date);  -- 조회 기간과 겹치는 구간 찾기(F-STT-02 3단계)
+CREATE INDEX ix_period_tenant ON tenant_active_period (tenant_id, start_date);  -- 지자체별 활성 구간 조회(F-STT-03)
 CREATE INDEX ix_usage_date ON usage_daily (use_date);  -- 전국 합계와 전체 지자체 목록을 날짜 범위로 읽기(F-STT-01)
 CREATE INDEX ix_duser_date ON daily_user (use_date, anon_key);  -- 전국 중복 제거와 2년 지난 날짜의 파기
 CREATE INDEX ix_rrental_day ON reflected_rental (tenant_id, start_date)
     WHERE is_counted;  -- 그날 유효 건수 다시 세기
 CREATE INDEX ix_rrental_purge ON reflected_rental (start_date);  -- 보관 기간이 지난 행 지우기
-CREATE INDEX ix_reloc_date ON relocation_daily (work_date);  -- 전국 합계와 전체 지자체 목록을 날짜 범위로 읽기(F-STT-02)
+CREATE INDEX ix_reloc_date ON relocation_daily (work_date);  -- 날짜 범위로 완료 재배치 실적 읽기(F-STT-03·04)
 CREATE INDEX ix_rvisit_day ON reflected_visit (tenant_id, work_date)
     WHERE is_counted;  -- 그날 실적 다시 세기
 CREATE INDEX ix_rvisit_purge ON reflected_visit (work_date);  -- 보관 기간이 지난 행 지우기
-CREATE INDEX ix_standard_effective ON relocation_standard (tenant_id, apply_start_date, standard_version);  -- 그 날짜에 유효한 기준 찾기. 적용 시작일이 그 날짜 이하인 것 중 최신 버전(F-STT-02 3단계)
 CREATE INDEX ix_recon_batch_date ON recon_run (batch_date);  -- 보관 기간이 지난 이력 지우기
 CREATE INDEX ix_scope_active ON recon_scope (source_service)
     WHERE scope_status = 'ACTIVE';  -- 오늘 대조할 지자체 찾기
@@ -555,8 +518,6 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON reflected_rental
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON relocation_daily
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON reflected_visit
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
-CREATE TRIGGER trg_updated_at BEFORE UPDATE ON relocation_standard
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON recon_run
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

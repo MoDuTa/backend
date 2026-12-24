@@ -802,41 +802,19 @@ COMMENT ON COLUMN closure_handover.done_at IS '증빙과 rental 반영을 모두
 COMMENT ON COLUMN closure_handover.created_at IS '생성 시각';
 COMMENT ON COLUMN closure_handover.updated_at IS '최종 변경 시각';
 
--- 3.27  도입 전 재배치 운영 기준의 한 버전
-CREATE TABLE relocation_baseline (
-    baseline_id                         varchar(40) NOT NULL,
-    baseline_version                    bigint NOT NULL,
-    period_start                        date NOT NULL,
-    period_end                          date NOT NULL,
-    station_scope                       varchar(200) NOT NULL,
-    work_unit                           varchar(30) DEFAULT 'STATION_VISIT' NOT NULL,
-    monthly_avg_count                   numeric(9,2) NOT NULL,
-    contract_fte                        numeric(7,2) NOT NULL,
-    monthly_labor_cost                  bigint NOT NULL,
-    evidence                            varchar(300) NOT NULL,
-    effective_date                      date NOT NULL,
-    registered_by                       varchar(40) NOT NULL,
-    request_key                         varchar(80) NOT NULL,
+-- 3.27  지자체가 설정한 배송기사 재배치 작업 출발 시간 하나
+CREATE TABLE relocation_departure_time (
+    departure_time                      time NOT NULL,
+    updated_by                          varchar(40) NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT pk_relocation_baseline PRIMARY KEY (baseline_id)
+    CONSTRAINT pk_relocation_departure_time PRIMARY KEY (departure_time)
 );
-COMMENT ON TABLE relocation_baseline IS '도입 전 재배치 운영 기준의 한 버전';
-COMMENT ON COLUMN relocation_baseline.baseline_id IS '기준 번호. field-ops가 발급 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.baseline_version IS '기준 버전. 1부터 1씩 올림. EV-FOP-04의 기준 버전 [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.period_start IS '기준 기간의 시작 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.period_end IS '기준 기간의 끝 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.station_scope IS '대상 대여소 범위 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.work_unit IS '작업 단위. 대여소 방문 완료 단위로 등록 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.monthly_avg_count IS '도입 전 월평균 재배치 건수 [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.contract_fte IS '재배치 계약 인력(FTE) [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.monthly_labor_cost IS '지자체 전체 월 인건비 총액(원) [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.evidence IS '증빙 정보 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.effective_date IS '적용 시작일 [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.registered_by IS '등록한 관리자 계정 번호 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.request_key IS '등록 요청의 요청 고유값 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.created_at IS '생성 시각';
-COMMENT ON COLUMN relocation_baseline.updated_at IS '최종 변경 시각';
+COMMENT ON TABLE relocation_departure_time IS '지자체가 설정한 배송기사 재배치 작업 출발 시간 하나';
+COMMENT ON COLUMN relocation_departure_time.departure_time IS '재배치 작업 출발 시간(KST HH:mm:00). 하루 복수 설정 [F-FOP-04·05·06·09]';
+COMMENT ON COLUMN relocation_departure_time.updated_by IS '마지막으로 설정·수정한 관리자 계정 번호 [F-FOP-04]';
+COMMENT ON COLUMN relocation_departure_time.created_at IS '생성 시각';
+COMMENT ON COLUMN relocation_departure_time.updated_at IS '최종 변경 시각';
 
 -- 3.28  하루 한 번 사본 대조의 대상별 진행
 CREATE TABLE copy_sync (
@@ -1170,15 +1148,11 @@ ALTER TABLE closure_handover
         action IS NULL OR (action = 'UNLOAD' AND unload_request_id IS NOT NULL AND intake_id IS NULL AND load_type = 'NORMAL') OR (action = 'INTAKE' AND intake_id IS NOT NULL)
     );  -- 정상 하차에는 작업 번호가, 고장 입고에는 입고 번호가 있음. 고장 적재는 입고만
 
--- relocation_baseline
-ALTER TABLE relocation_baseline
-    ADD CONSTRAINT uq_base_version UNIQUE (baseline_version);  -- 버전이 겹치지 않음. 두 관리자가 동시에 저장하면 한쪽이 다시 시도
-ALTER TABLE relocation_baseline
-    ADD CONSTRAINT uq_base_request UNIQUE (registered_by, request_key);  -- 같은 요청을 다시 보내도 버전과 EV-FOP-04가 한 번만 생김
-ALTER TABLE relocation_baseline
-    ADD CONSTRAINT ck_base_range CHECK (
-        baseline_version >= 1 AND monthly_avg_count > 0 AND contract_fte > 0 AND monthly_labor_cost > 0 AND period_start <= period_end
-    );  -- 월평균 건수·계약 인력·월 인건비는 0보다 큼
+-- relocation_departure_time
+ALTER TABLE relocation_departure_time
+    ADD CONSTRAINT ck_dep_time CHECK (
+        EXTRACT(SECOND FROM departure_time) = 0
+    );  -- 분 단위(HH:mm)만 저장
 
 -- copy_sync
 ALTER TABLE copy_sync
@@ -1337,7 +1311,6 @@ CREATE INDEX ix_scan_bike ON scan (bike_no, scanned_at);  -- 자전거의 스캔
 CREATE INDEX ix_nf_reported ON not_found_report (reported_at);  -- 미발견 보고 이력 조회
 CREATE INDEX ix_hand_open ON closure_handover (closure_applied_no)
     WHERE status <> 'DONE';  -- 인계 미확인 또는 미반영 자전거 수
-CREATE INDEX ix_base_effective ON relocation_baseline (effective_date, baseline_version);  -- 날짜별 유효 기준(적용 시작일이 그 날짜 이하인 것 중 최신 버전)
 
 -- 05  공통 테이블(공통 API·DB 규격 10장). 쓰지 않는 공통 테이블은 만들지 않는다(FieldOps_ERD.md 5장).
 
@@ -1433,7 +1406,7 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON tenant_active_period
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON closure_handover
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
-CREATE TRIGGER trg_updated_at BEFORE UPDATE ON relocation_baseline
+CREATE TRIGGER trg_updated_at BEFORE UPDATE ON relocation_departure_time
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON copy_sync
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

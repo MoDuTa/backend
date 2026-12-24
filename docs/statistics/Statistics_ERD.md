@@ -1,7 +1,7 @@
 # 통계(statistics) 서비스 ERD
 
-- 서비스와 담당 · statistics(통계) / 규성
-- 기준 · [통계 기능명세서](./Statistics_기능명세서.md) `ac66d04`에 D-STT-15~17을 더한 것 · F-STT-01~04, D-STT-01~17
+- 서비스와 담당 · statistics(통계) / 규성 (원 담당 예림)
+- 기준 · [통계 기능명세서](./Statistics_기능명세서.md) (2026-12-24 개정) · F-STT-01, F-STT-03~04, D-STT-01~21
 - 배포와 소유 범위 · 중앙 / 스키마 `central_statistics` / DB 계정 `central_statistics_app`
 - 실행용 정의 · [Statistics_ERD.sql](./Statistics_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -9,13 +9,13 @@
 
 ## 1. 전체 그림
 
-테이블 12개를 네 묶음으로 봅니다.
+테이블 11개를 네 묶음으로 봅니다.
 
 | 묶음 | 테이블 | 다루는 기능 |
 |---|---|---|
-| 지자체 사본 | `tenant_snapshot`, `tenant_status_history`, `tenant_active_period` | 이름·상태·목록 포함(F-STT-03 2~4단계), 활성 운영일(F-STT-02) |
+| 지자체 사본 | `tenant_snapshot`, `tenant_status_history`, `tenant_active_period` | 이름·상태·목록 포함(F-STT-03 2~4단계), 활성 기간 이력 |
 | 이용 집계 | `usage_daily`, `daily_user`, `reflected_rental` | 대여 건수와 실이용자 수(F-STT-01, F-STT-03 1단계) |
-| 재배치 | `relocation_daily`, `reflected_visit`, `relocation_standard` | 완료 실적과 도입 전 운영 기준(F-STT-02, F-STT-03 5·6단계) |
+| 재배치 | `relocation_daily`, `reflected_visit` | 완료 실적(F-STT-03 5단계, F-STT-04 3단계) |
 | 일일 대조 | `recon_run`, `recon_pending`, `recon_scope` | 대조·재구성·보류·대조 마감(F-STT-04) |
 
 ```mermaid
@@ -59,10 +59,6 @@ erDiagram
         varchar visit_id PK
         bigint recon_id FK
     }
-    relocation_standard {
-        varchar tenant_id PK
-        bigint standard_version PK
-    }
     recon_run {
         bigint recon_id PK
         varchar status
@@ -78,9 +74,9 @@ erDiagram
     }
 ```
 
-그림에는 PK, FK, 상태 컬럼만 넣었습니다. 집계 테이블(`usage_daily`, `daily_user`, `reflected_rental`, `relocation_daily`, `reflected_visit`, `relocation_standard`)과 대조 테이블은 지자체 번호로 `tenant_snapshot`과 이어지지만 FK를 걸지 않습니다. 지자체 생성(EV-TNT-01)보다 대여 종료나 재배치 완료가 먼저 올 수 있기 때문입니다. 대여 번호, 방문 번호, 기준 버전, 적용 번호, 예약 번호는 다른 서비스의 값이라 FK 없이 값만 저장합니다(4장).
+그림에는 PK, FK, 상태 컬럼만 넣었습니다. 집계 테이블(`usage_daily`, `daily_user`, `reflected_rental`, `relocation_daily`, `reflected_visit`)과 대조 테이블은 지자체 번호로 `tenant_snapshot`과 이어지지만 FK를 걸지 않습니다. 지자체 생성(EV-TNT-01)보다 대여 종료나 재배치 완료가 먼저 올 수 있기 때문입니다. 대여 번호, 방문 번호, 적용 번호, 예약 번호는 다른 서비스의 값이라 FK 없이 값만 저장합니다(4장).
 
-statistics에는 0.3의 업무 상태가 없습니다. 상태 컬럼은 지자체 상태 사본과 일일 대조의 진행 상태 둘뿐입니다. 증감·증감률, 도입 전 기대 건수, 절감 가능 인력·인건비는 조회할 때 계산하고 저장하지 않습니다(0.2).
+statistics에는 0.3의 업무 상태가 없습니다. 상태 컬럼은 지자체 상태 사본과 일일 대조의 진행 상태 둘뿐입니다. 증감·증감률은 조회할 때 계산하고 저장하지 않습니다(0.2).
 
 ## 2. 테이블 목록
 
@@ -94,8 +90,7 @@ statistics에는 0.3의 업무 상태가 없습니다. 상태 컬럼은 지자�
 | `reflected_rental` | 집계에 반영한 대여 한 건. 이벤트와 일일 대조의 이중 집계를 막는 기록 | 반영 완료 업무 번호 · 일일 대조 이력 | `central_statistics` | 90일(안) 동안 끝난 대여 수 |
 | `relocation_daily` | 지자체의 작업 완료 날짜 하루치 완료 재배치 건수와 실제 이동 대수 | 재배치 실적 집계 | `central_statistics` | 지자체 수 × 운영 일수 |
 | `reflected_visit` | 실적에 반영한 대여소 방문 완료 한 건 | 반영 완료 업무 번호 · 일일 대조 이력 | `central_statistics` | 90일(안) 동안의 완료 방문 수 |
-| `relocation_standard` | 지자체의 도입 전 재배치 운영 기준 한 버전 | 지자체 재배치 운영 기준 이력 사본 | `central_statistics` | 지자체 수 × 기준을 바꾼 횟수 |
-| `recon_run` | 일일 대조에서 지자체·구분·대상 일자 하나를 확인한 결과. 재구성 중 표시를 겸함 | 반영 완료 업무 번호 · 일일 대조 이력 | `central_statistics` | 지자체 수 × 구분 5 × 하루에 보는 날짜 수(대여·재배치는 14일(안)) × 보관 일수 |
+| `recon_run` | 일일 대조에서 지자체·구분·대상 일자 하나를 확인한 결과. 재구성 중 표시를 겸함 | 반영 완료 업무 번호 · 일일 대조 이력 | `central_statistics` | 지자체 수 × 구분 4 × 하루에 보는 날짜 수(대여·재배치는 14일(안)) × 보관 일수 |
 | `recon_pending` | 다음 일일 대조에서 다시 볼 지자체·구분·날짜 | 반영 완료 업무 번호 · 일일 대조 이력 | `central_statistics` | 평소 0에 가까움. 실패와 사후 정정이 있을 때만 생김 |
 | `recon_scope` | 지자체를 원천별로 일일 대조 대상에 두는지와 대조 마감 결과 | 반영 완료 업무 번호 · 일일 대조 이력 | `central_statistics` | 지자체 수 × 2 |
 
@@ -110,7 +105,6 @@ statistics에는 0.3의 업무 상태가 없습니다. 상태 컬럼은 지자�
 | 재배치 실적 집계 | `relocation_daily` | 일 단위만 저장. 월은 합(D-STT-15) |
 | 지자체 상태 · 정보 사본 | `tenant_snapshot` | 현재 적용 번호·최신 변경 번호·연속 이력 확인 번호·유효 예정 한 건도 이 행에 둠 |
 | 지자체 활성 기간 이력 | `tenant_status_history`, `tenant_active_period` | 받은 적용 이력 네 항목과, 거기서 만든 활성 구간을 나눔(D-STT-14) |
-| 지자체 재배치 운영 기준 이력 사본 | `relocation_standard` | 없음 |
 | 반영 완료 업무 번호 · 일일 대조 이력 | `reflected_rental`, `reflected_visit`, `recon_run`, `recon_pending`, `recon_scope` | 업무 번호는 대여와 방문으로 나눔. 대조 이력에 재구성 중 표시, 다시 볼 대상, 원천별 마감을 더함(D-STT-10·16) |
 
 ## 3. 테이블 정의
@@ -120,7 +114,6 @@ statistics에는 0.3의 업무 상태가 없습니다. 상태 컬럼은 지자�
 | 번호 | 기능 |
 |---|---|
 | F-STT-01 | 전국 · 지자체별 이용 현황 조회 |
-| F-STT-02 | 전국 · 지자체별 재배치 절감 효과 조회 |
 | F-STT-03 | 통계 사전 집계 반영 |
 | F-STT-04 | 일 1회 실제 기록 대조 · 보정 |
 
@@ -138,19 +131,19 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-01~04 |
-| `tenant_name` | varchar(100) | Y | 없음 | 지자체 이름. EV-TNT-01·03으로 받음 | F-STT-01~03 |
+| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-01·03·04 |
+| `tenant_name` | varchar(100) | Y | 없음 | 지자체 이름. EV-TNT-01·03으로 받음 | F-STT-01·03 |
 | `info_change_no` | bigint | Y | 없음 | 이름에 반영한 정보 변경 번호 | F-STT-03·04 |
-| `current_status` | varchar(16) | Y | 없음 | 적용 확정된 현재 상태. 이름만 먼저 받은 지자체는 NULL | F-STT-01~03 |
+| `current_status` | varchar(16) | Y | 없음 | 적용 확정된 현재 상태. 이름만 먼저 받은 지자체는 NULL | F-STT-01·03 |
 | `applied_no` | bigint | Y | 없음 | 현재 적용 번호 | F-STT-03·04 |
 | `applied_at` | timestamptz | Y | 없음 | 현재 상태가 실제로 적용된 시각 | F-STT-03 |
 | `latest_change_no` | bigint | Y | 없음 | 예정 등록·교체·취소를 포함한 최신 변경 번호 | F-STT-03·04 |
 | `reservation_no` | bigint | Y | 없음 | 남은 유효 예정의 예약 번호 | F-STT-03·04 |
 | `scheduled_status` | varchar(16) | Y | 없음 | 예정 상태. 집계에는 쓰지 않고 사본 대조에만 씀 | F-STT-03·04 |
 | `scheduled_at` | timestamptz | Y | 없음 | 예정의 적용 시각 | F-STT-03·04 |
-| `history_confirmed_no` | bigint | N | 0 | 연속 이력 확인 번호. 등록부터 이 번호까지 `tenant_status_history`가 끊김 없이 이어지고 활성 기간에 반영됨. 0은 아직 없음 | F-STT-02~04 |
-| `is_listed` | boolean | N | false | 목록 포함. 한 번이라도 활성이 되면 참이고 다시 끄지 않음(R-STT-05) | F-STT-01~03 |
-| `first_active_date` | date | Y | 없음 | 첫 활성일(KST). 이력이 등록부터 이어져 처음 활성을 확인했을 때 채움 | F-STT-02·03 |
+| `history_confirmed_no` | bigint | N | 0 | 연속 이력 확인 번호. 등록부터 이 번호까지 `tenant_status_history`가 끊김 없이 이어지고 활성 기간에 반영됨. 0은 아직 없음 | F-STT-03·04 |
+| `is_listed` | boolean | N | false | 목록 포함. 한 번이라도 활성이 되면 참이고 다시 끄지 않음(R-STT-05) | F-STT-01·03 |
+| `first_active_date` | date | Y | 없음 | 첫 활성일(KST). 이력이 등록부터 이어져 처음 활성을 확인했을 때 채움 | F-STT-03 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -168,7 +161,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 
 이력은 `UPDATE … SET history_confirmed_no = :적용 번호 WHERE tenant_id = ? AND history_confirmed_no = :직전 적용 번호`(등록은 0)가 1행을 바꿨을 때만 같은 트랜잭션에서 `tenant_active_period`를 엽니다·닫습니다. 두 pod가 같은 적용 확정을 동시에 처리해도 한쪽만 성공합니다. 0행이면 직전이 비어 있다는 뜻이라 현재 상태만 바꾸고 Tenant F-TNT-18로 빠진 구간을 받아 순서대로 같은 갱신을 합니다(F-STT-03 3단계).
 
-지자체 생성(EV-TNT-01)은 `INSERT … ON CONFLICT DO NOTHING`입니다. 먼저 온 상태·이름을 덮지 않습니다(F-STT-03 E2). 조회(F-STT-01·02)는 이 테이블만 읽고 tenant를 부르지 않습니다.
+지자체 생성(EV-TNT-01)은 `INSERT … ON CONFLICT DO NOTHING`입니다. 먼저 온 상태·이름을 덮지 않습니다(F-STT-03 E2). 조회(F-STT-01)는 이 테이블만 읽고 tenant를 부르지 않습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -182,11 +175,11 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-02~04 |
+| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-03·04 |
 | `applied_no` | bigint | N | 없음 | 적용 번호 | F-STT-03·04 |
 | `prev_applied_no` | bigint | Y | 없음 | 직전 적용 번호. 등록은 NULL | F-STT-03·04 |
-| `status` | varchar(16) | N | 없음 | 적용된 상태 | F-STT-02~04 |
-| `applied_at` | timestamptz | N | 없음 | 실제 적용 시각. 이 시각의 한국 날짜가 활성 시작일·종료일 | F-STT-02~04 |
+| `status` | varchar(16) | N | 없음 | 적용된 상태 | F-STT-03·04 |
+| `applied_at` | timestamptz | N | 없음 | 실제 적용 시각. 이 시각의 한국 날짜가 활성 시작일·종료일 | F-STT-03·04 |
 | `history_source` | varchar(10) | N | 없음 | 어디서 받았는지 | F-STT-03·04 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
@@ -217,10 +210,10 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `period_id` | bigint | N | 자동 증가 | 이력 번호 | F-STT-02·03 |
-| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-02·03 |
-| `start_date` | date | N | 없음 | 활성 시작일(KST). 활성으로 바뀐 적용 시각의 날짜 | F-STT-02·03 |
-| `end_date` | date | Y | 없음 | 활성 종료일(KST). 운영 중지·종료로 바뀐 적용 시각의 날짜. 그날까지 활성 운영일로 셈. 지금 활성이면 NULL | F-STT-02·03 |
+| `period_id` | bigint | N | 자동 증가 | 이력 번호 | F-STT-03 |
+| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-03 |
+| `start_date` | date | N | 없음 | 활성 시작일(KST). 활성으로 바뀐 적용 시각의 날짜 | F-STT-03 |
+| `end_date` | date | Y | 없음 | 활성 종료일(KST). 운영 중지·종료로 바뀐 적용 시각의 날짜. 그날까지 활성 운영일로 셈. 지금 활성이면 NULL | F-STT-03 |
 | `opened_applied_no` | bigint | N | 없음 | 이 구간을 연 적용 번호 | F-STT-03·04 |
 | `closed_applied_no` | bigint | Y | 없음 | 이 구간을 닫은 적용 번호 | F-STT-03·04 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -234,7 +227,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | UNIQUE | `uq_period_opened` | `(tenant_id, opened_applied_no)` | 같은 적용 확정으로 구간을 두 번 열지 않음 | D-STT-06 |
 | CHECK | `ck_period_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_period_range` | `(end_date IS NULL) = (closed_applied_no IS NULL) AND (end_date IS NULL OR end_date >= start_date) AND (closed_applied_no IS NULL OR closed_applied_no > opened_applied_no)` | 종료일과 닫은 번호는 함께 있고 시작보다 앞서지 않음 | D-STT-12 |
-| INDEX | `ix_period_tenant` | `(tenant_id, start_date)` | 조회 기간과 겹치는 구간 찾기(F-STT-02 3단계) | D-STT-12 |
+| INDEX | `ix_period_tenant` | `(tenant_id, start_date)` | 지자체별 활성 구간 조회(F-STT-03) | D-STT-12 |
 
 닫을 때는 `UPDATE … SET end_date = ?, closed_applied_no = ? WHERE tenant_id = ? AND end_date IS NULL`입니다. 같은 날 중지와 재개가 반복되면 날짜가 겹치는 구간이 둘 생기므로, 활성 운영일은 구간의 날짜를 펼쳐 중복 없이 셉니다(R-STT-04). 그래서 구간끼리 겹치지 않게 하는 제약은 두지 않습니다.
 
@@ -322,11 +315,11 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-02·03·04 |
-| `work_date` | date | N | 없음 | 작업을 완료한 날짜(KST) | F-STT-02·03·04 |
-| `visit_count` | integer | N | 0 | 완료 재배치 건수. 대여소 방문 완료 1회가 1건. `reflected_visit`에서 이 날짜의 셈에 넣는 행 수와 같음 | F-STT-02·03·04 |
-| `moved_bike_count` | integer | N | 0 | 실제 이동 대수. 대여소 정상 배치 확정 대수의 합 | F-STT-02·03·04 |
-| `reflected_at` | timestamptz | N | now() | 최종 반영 시각 | F-STT-02·03·04 |
+| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-03·04 |
+| `work_date` | date | N | 없음 | 작업을 완료한 날짜(KST) | F-STT-03·04 |
+| `visit_count` | integer | N | 0 | 완료 재배치 건수. 대여소 방문 완료 1회가 1건. `reflected_visit`에서 이 날짜의 셈에 넣는 행 수와 같음 | F-STT-03·04 |
+| `moved_bike_count` | integer | N | 0 | 실제 이동 대수. 대여소 정상 배치 확정 대수의 합 | F-STT-03·04 |
+| `reflected_at` | timestamptz | N | now() | 최종 반영 시각 | F-STT-03·04 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -335,7 +328,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | PK | `pk_relocation_daily` | `tenant_id, work_date` | 지자체·날짜당 한 행. 그날 실적을 바꾸는 처리의 잠금 대상 | D-STT-15 |
 | CHECK | `ck_reloc_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_reloc_count` | `visit_count >= 0 AND moved_bike_count >= 0 AND (visit_count > 0 OR moved_bike_count = 0)` | 건수와 대수는 음수가 아니고 방문 없이 이동 대수만 있지 않음 | R-STT-04 |
-| INDEX | `ix_reloc_date` | `(work_date)` | 전국 합계와 전체 지자체 목록을 날짜 범위로 읽기(F-STT-02) | D-STT-15 |
+| INDEX | `ix_reloc_date` | `(work_date)` | 날짜 범위로 완료 재배치 실적 읽기(F-STT-03·04) | D-STT-15 |
 
 `usage_daily`와 같은 방법으로 씁니다. 이 행을 잡고, 재구성 중 표시를 확인하고, `reflected_visit`에 실제로 들어갔을 때만 1건과 그 방문의 대수를 더합니다. 월 실적은 날짜 범위의 합입니다(D-STT-15).
 
@@ -369,49 +362,20 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | `reflect_source` | EVENT | 재배치 작업 완료(EV-FOP-01) | F-STT-03 5단계 |
 | `reflect_source` | RECON | 일일 대조의 완료 방문 목록 | F-STT-04 3단계 |
 
-### 3.9 relocation_standard
-
-| 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
-|---|---|---|---|---|---|
-| `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-02~04 |
-| `standard_version` | bigint | N | 없음 | 기준 버전. field-ops가 발급 | F-STT-02~04 |
-| `apply_start_date` | date | N | 없음 | 적용 시작일(KST). 이 날짜부터 다음 버전의 시작 전날까지 유효 | F-STT-02~04 |
-| `monthly_avg_visits` | numeric(9,2) | N | 없음 | 도입 전 월평균 건수(방문 단위). 0이면 기준 미등록으로 봄 | F-STT-02~04 |
-| `contract_fte` | numeric(7,2) | N | 없음 | 계약 인력(FTE) | F-STT-02~04 |
-| `monthly_labor_cost` | bigint | N | 없음 | 지자체 전체 월 계약 인건비(원) | F-STT-02~04 |
-| `copy_source` | varchar(10) | N | 없음 | 어디서 받았는지 | F-STT-03·04 |
-| `synced_at` | timestamptz | N | now() | 갱신 시각 | F-STT-03·04 |
-| `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
-| `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
-
-| 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
-|---|---|---|---|---|
-| PK | `pk_relocation_standard` | `tenant_id, standard_version` | 같은 버전은 한 행. 덮어쓰지 않고 이력으로 쌓음 | D-STT-03 |
-| CHECK | `ck_standard_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
-| CHECK | `ck_standard_value` | `standard_version >= 1 AND monthly_avg_visits >= 0 AND contract_fte >= 0 AND monthly_labor_cost >= 0 AND copy_source IN ('EVENT','RECON')` | 기준값의 범위와 허용된 값 | R-STT-04 |
-| INDEX | `ix_standard_effective` | `(tenant_id, apply_start_date, standard_version)` | 그 날짜에 유효한 기준 찾기. 적용 시작일이 그 날짜 이하인 것 중 최신 버전(F-STT-02 3단계) | D-STT-03 |
-
-`INSERT … ON CONFLICT DO NOTHING`입니다. 이력이라 버전이 뒤바뀌어 도착해도 없는 버전이면 넣습니다. 현재 값 하나를 고르는 사본이 아니므로 순서 역전으로 틀어지지 않습니다. 적용 시작일이 아직 오지 않은 버전은 조회할 때 `apply_start_date <= 그 날짜` 조건으로 걸러집니다.
-
-| 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
-|---|---|---|---|
-| `copy_source` | EVENT | 재배치 운영 기준 변경(EV-FOP-04) | F-STT-03 6단계 |
-| `copy_source` | RECON | 일일 대조에서 빠진 버전을 채움 | F-STT-04 3단계 |
-
-### 3.10 recon_run
+### 3.9 recon_run
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `recon_id` | bigint | N | 자동 증가 | 대조 번호 | F-STT-04 |
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-03·04 |
 | `recon_kind` | varchar(16) | N | 없음 | 대조 구분 | F-STT-03·04 |
-| `target_date` | date | N | 없음 | 대상 일자(KST). 대여는 시작일, 재배치는 완료일, 두 정정 목록은 정정일, 운영 기준은 배치 날짜의 전날 | F-STT-03·04 |
+| `target_date` | date | N | 없음 | 대상 일자(KST). 대여는 시작일, 재배치는 완료일, 두 정정 목록은 정정일 | F-STT-03·04 |
 | `batch_date` | date | N | 없음 | 이 확인을 한 일일 대조의 날짜(KST) | F-STT-04 |
 | `trigger_reason` | varchar(20) | N | 없음 | 대상에 든 이유 | F-STT-04 |
 | `status` | varchar(12) | N | 없음 | 진행 상태 | F-STT-03·04 |
 | `hold_expires_at` | timestamptz | Y | 없음 | 재구성 중 표시의 만료 시각. 시작부터 10분(안). 재구성 중일 때만 있음 | F-STT-03·04 |
-| `source_count` | integer | Y | 없음 | 담당 서비스의 실제 수치. 대여는 유효 건수, 재배치는 완료 건수, 정정 목록은 그 목록의 건수, 운영 기준은 버전 수 | F-STT-04 |
-| `before_count` | integer | Y | 없음 | 보정 전 통계 수치. 정정 목록은 끝까지 받은 목록의 건수, 운영 기준은 갖고 있던 버전 수 | F-STT-04 |
+| `source_count` | integer | Y | 없음 | 담당 서비스의 실제 수치. 대여는 유효 건수, 재배치는 완료 건수, 정정 목록은 그 목록의 건수 | F-STT-04 |
+| `before_count` | integer | Y | 없음 | 보정 전 통계 수치. 정정 목록은 끝까지 받은 목록의 건수 | F-STT-04 |
 | `after_count` | integer | Y | 없음 | 보정 후 통계 수치. 완료한 대조에서는 실제 수치와 같음 | F-STT-04 |
 | `source_quantity` | integer | Y | 없음 | 담당 서비스의 실제 이동 대수. 재배치만 | F-STT-04 |
 | `before_quantity` | integer | Y | 없음 | 보정 전 이동 대수. 재배치만 | F-STT-04 |
@@ -428,7 +392,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | UNIQUE | `uq_recon_batch` | `(tenant_id, recon_kind, target_date, batch_date)` | 같은 날 스케줄이 두 pod에서 돌아도 대상 하나는 한 번만 확인. 실행 잠금(ShedLock)이 풀린 뒤 다시 돌 때를 막음 | D-STT-16 |
 | UNIQUE | `uq_recon_hold` | `(tenant_id, recon_kind, target_date) WHERE status = 'REBUILDING'` | 지자체·구분·날짜에 재구성 중 표시는 하나. 이벤트가 보류 여부를 여기서 확인 | D-STT-16 |
 | CHECK | `ck_recon_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
-| CHECK | `ck_recon_kind` | `recon_kind IN ('RENTAL','RELOCATION','STANDARD','RESEND_LIST','UNUSED_LIST') AND trigger_reason IN ('DAILY','RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT') AND target_date <= batch_date` | 허용된 값만 저장하고 미래 날짜를 대조하지 않음 | D-STT-09 |
+| CHECK | `ck_recon_kind` | `recon_kind IN ('RENTAL','RELOCATION','RESEND_LIST','UNUSED_LIST') AND trigger_reason IN ('DAILY','RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT') AND target_date <= batch_date` | 허용된 값만 저장하고 미래 날짜를 대조하지 않음 | D-STT-09 |
 | CHECK | `ck_recon_status` | `status IN ('REBUILDING','DONE','FAILED') AND (status = 'REBUILDING') = (hold_expires_at IS NOT NULL) AND (status = 'REBUILDING') = (finished_at IS NULL) AND (status <> 'REBUILDING' OR recon_kind IN ('RENTAL','RELOCATION'))` | 재구성 중일 때만 만료 시각이 있고 끝난 시각이 빔. 보류는 대여와 재배치에만 있음 | D-STT-16 |
 | CHECK | `ck_recon_result` | `(status <> 'DONE' OR (source_count IS NOT NULL AND before_count IS NOT NULL AND after_count IS NOT NULL AND after_count = source_count)) AND (status = 'FAILED') = (fail_reason IS NOT NULL) AND (fail_reason IS NULL OR fail_reason IN ('NO_RESPONSE','PARTIAL_LIST','COUNT_MISMATCH','HOLD_EXPIRED')) AND (status = 'DONE' OR NOT is_adjusted)` | 끝난 대조는 수치가 모두 있고 보정 뒤 수치가 원본과 같음. 실패에는 사유가 있고 보정은 완료에만 | NF-STT-05 |
 | CHECK | `ck_recon_quantity` | `(recon_kind = 'RELOCATION' OR (source_quantity IS NULL AND before_quantity IS NULL AND after_quantity IS NULL)) AND (recon_kind <> 'RELOCATION' OR status <> 'DONE' OR (source_quantity IS NOT NULL AND before_quantity IS NOT NULL AND after_quantity IS NOT NULL AND after_quantity = source_quantity))` | 이동 대수는 재배치에만 있고 끝난 재배치 대조에는 모두 있음 | R-STT-04 |
@@ -447,7 +411,6 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 |---|---|---|---|
 | `recon_kind` | RENTAL | 대여. 시작일별 유효 건수와 종료 목록 | F-STT-04 2단계 |
 | `recon_kind` | RELOCATION | 재배치. 완료일별 건수·이동 대수와 완료 방문 목록 | F-STT-04 3단계 |
-| `recon_kind` | STANDARD | 운영 기준 이력 | F-STT-04 3단계 |
 | `recon_kind` | RESEND_LIST | 정정 재전송 목록. 정정일별 | F-STT-04 1단계 |
 | `recon_kind` | UNUSED_LIST | 미이용 정정 목록. 정정일별 | F-STT-04 1단계 |
 | `trigger_reason` | DAILY | 전날과 최근 14일(안) | 0.5 |
@@ -463,7 +426,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | `fail_reason` | COUNT_MISMATCH | 받은 목록의 건수가 함께 받은 건수와 다름 | F-STT-04 E2 |
 | `fail_reason` | HOLD_EXPIRED | 재구성이 만료 시각까지 끝나지 않아 이벤트 쪽이 표시를 풂 | D-STT-16 |
 
-### 3.11 recon_pending
+### 3.10 recon_pending
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
@@ -479,16 +442,16 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 |---|---|---|---|---|
 | PK | `pk_recon_pending` | `tenant_id, recon_kind, target_date` | 같은 대상은 한 행. 여러 번 남겨도 한 번만 대조 | D-STT-09 |
 | CHECK | `ck_pending_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
-| CHECK | `ck_pending_kind` | `recon_kind IN ('RENTAL','RELOCATION','STANDARD','RESEND_LIST','UNUSED_LIST') AND pending_reason IN ('RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT')` | 허용된 값만 저장 | D-STT-09 |
+| CHECK | `ck_pending_kind` | `recon_kind IN ('RENTAL','RELOCATION','RESEND_LIST','UNUSED_LIST') AND pending_reason IN ('RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT')` | 허용된 값만 저장 | D-STT-09 |
 
 `INSERT … ON CONFLICT DO NOTHING`으로 넣고, 그 대상의 대조가 `DONE`이 되는 트랜잭션에서 지웁니다. 일일 대조의 대상은 '전날과 최근 14일(안)'에 이 표의 행을 더한 것입니다. 두 정정 목록에서 찾은 원래 시작일은 기간 밖이어도 여기에 넣어 재구성합니다(F-STT-04 1단계). 주기 스케줄을 새로 만들지 않습니다.
 
-### 3.12 recon_scope
+### 3.11 recon_scope
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-04 |
-| `source_service` | varchar(10) | N | 없음 | 원천. 대여 쪽과 재배치·운영 기준 쪽을 따로 마감 | F-STT-04 |
+| `source_service` | varchar(10) | N | 없음 | 원천. 대여 쪽과 재배치 쪽을 따로 마감 | F-STT-04 |
 | `scope_status` | varchar(16) | N | 'ACTIVE' | 대조 대상 상태 | F-STT-04 |
 | `closing_date` | date | Y | 없음 | 원천이 '대조 마감' 표시와 함께 준 마감 날짜 | F-STT-04 |
 | `last_done_date` | date | Y | 없음 | 원천이 응답해 대조를 마친 가장 늦은 대상 일자 | F-STT-04 |
@@ -515,7 +478,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `source_service` | RENTAL | rental(F-RNT-32). 대여와 두 정정 목록 | F-STT-04 1·2단계 |
-| `source_service` | FIELD_OPS | field-ops(F-FOP-12). 재배치와 운영 기준 | F-STT-04 3단계 |
+| `source_service` | FIELD_OPS | field-ops(F-FOP-12). 재배치 실적 | F-STT-04 3단계 |
 | `scope_status` | ACTIVE | 대조 대상 | F-STT-04 |
 | `scope_status` | COMPLETED | 마감 날짜까지 대조 완료. 철거 전 확인의 증빙 | F-STT-04 E3 |
 | `scope_status` | NO_RESPONSE | 무응답 제외(마감 날짜 미수신, 완료 증빙 제외) | F-STT-04 E3 |
@@ -526,7 +489,6 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 |---|---|---|---|---|
 | `tenant_snapshot` | tenant · 지자체 번호 | EV-TNT-01 지자체 생성, EV-TNT-02 지자체 상태 변경, EV-TNT-03 지자체 정보 변경 | 상태는 `latest_change_no`(예정 포함)와 `applied_no`(적용 확정), 이름은 `info_change_no`. 지자체마다 더 큰 값만 반영 | F-STT-04. 하루 한 번 Tenant F-TNT-15 목록으로 대상을 찾고 F-TNT-14로 두 번호를 비교 |
 | `tenant_status_history`, `tenant_active_period` | tenant · 지자체 번호와 적용 번호 | EV-TNT-01의 등록, EV-TNT-02의 적용 확정. 직전 적용 번호가 이어지지 않으면 Tenant F-TNT-18 | `tenant_snapshot.history_confirmed_no`. 직전 적용 번호가 이 값과 같을 때만 다음으로 나아감 | F-STT-03 3단계, F-STT-04. `history_confirmed_no`가 `applied_no`보다 뒤처지면 Tenant F-TNT-18로 채움 |
-| `relocation_standard` | field-ops · 지자체 번호와 기준 버전 | EV-FOP-04 재배치 운영 기준 변경 | `standard_version`. 없는 버전만 넣음 | F-STT-04 3단계. 하루 한 번 FieldOps F-FOP-12의 운영 기준 이력과 비교해 빠진 버전을 넣음 |
 
 아래 값은 사본이 아니라 집계의 재료입니다. 받은 값을 그대로 저장하고, 원본과의 차이는 일일 대조가 날짜 단위로 맞춥니다.
 
@@ -546,7 +508,7 @@ EV-RNT-03에서 쓰는 항목은 대여 번호, 지자체 번호, 이용자 번�
 |---|---|---|
 | `outbox_event` | 사용하지 않음 | statistics는 이벤트를 보내지 않습니다(0.6). 운영 종료 지자체의 무응답 경보도 mileage가 요청합니다(D-STT-10) |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호나 번호 비교로 중복과 순서를 가림(아래 표) |
-| `idempotency_key` | 사용하지 않음 | 값을 바꾸는 API가 없습니다. F-STT-01·02는 조회이고 F-STT-04는 내부 스케줄입니다 |
+| `idempotency_key` | 사용하지 않음 | 값을 바꾸는 API가 없습니다. F-STT-01은 조회이고 F-STT-04는 내부 스케줄입니다 |
 
 **받는 이벤트의 중복과 순서**
 
@@ -554,7 +516,6 @@ EV-RNT-03에서 쓰는 항목은 대여 번호, 지자체 번호, 이용자 번�
 |---|---|---|
 | EV-RNT-03 대여 종료 | `pk_reflected_rental`(대여 번호). 일일 대조가 먼저 넣은 번호도 같은 제약에 걸림 | 순서와 무관. 한 대여의 최초 종료는 한 번이고 '정정' 표시가 붙은 것은 버림. 사후 정정은 일일 대조의 두 정정 목록으로 반영 |
 | EV-FOP-01 재배치 작업 완료 | `pk_reflected_visit`(지자체 번호, 방문 번호) | 순서와 무관. 방문 완료는 한 번 |
-| EV-FOP-04 재배치 운영 기준 변경 | `pk_relocation_standard`(지자체 번호, 기준 버전) | 이력으로 쌓으므로 역전이 없음. 어느 버전을 쓸지는 조회할 때 적용 시작일과 버전으로 고름 |
 | EV-TNT-01 지자체 생성 | `pk_tenant_snapshot`, `uq_thist_first` | 먼저 온 상태·이름을 덮지 않음(`ON CONFLICT DO NOTHING`) |
 | EV-TNT-02 지자체 상태 변경 | `latest_change_no` 조건, `pk_tenant_status_history` | 예정은 `latest_change_no`, 현재 상태는 `applied_no`가 각각 더 클 때만. 활성 기간은 `history_confirmed_no`가 직전 적용 번호와 같을 때만 |
 | EV-TNT-03 지자체 정보 변경 | `info_change_no` 조건 | `info_change_no`가 더 클 때만 |
@@ -568,7 +529,6 @@ EV-RNT-03에서 쓰는 항목은 대여 번호, 지자체 번호, 이용자 번�
 | `daily_user` | 대여 시작 날짜부터 24개월 | 일일 대조(F-STT-04) 끝에 `use_date`가 24개월을 넘은 행을 지우고 같은 트랜잭션에서 그 날짜의 `usage_daily.unique_users`를 NULL로 바꿈. 탈퇴한 회원의 키를 따로 지우지 않음(이용자 번호가 없어 찾을 수 없고, 솔트 없이는 되돌릴 수 없음) | R-STT-02, 0.5 |
 | `usage_daily`, `relocation_daily` | 계속 둠 | 대여 건수와 재배치 실적은 2년 이전도 조회함. 중앙 스키마라 지자체 철거와 무관하고 운영 종료 뒤에도 지난 기간 집계를 유지 | R-STT-03, D-STT-10 |
 | `reflected_rental`, `reflected_visit` | 대여 시작 날짜·작업 완료 날짜부터 90일(안) | 일일 대조 끝에 지움. 그보다 오래된 날짜의 이벤트는 더하지 않고 `recon_pending`에 넣어 목록으로 다시 구성 | D-STT-17 |
-| `relocation_standard` | 계속 둠 | 과거 기간을 다시 조회할 때 그날의 기준이 필요함 | D-STT-03 |
 | `tenant_snapshot`, `tenant_status_history`, `tenant_active_period` | 계속 둠 | 지자체 사본은 지우지 않음. 운영 종료 뒤에도 이름·상태·활성 기간으로 지난 기간을 조회 | R-STT-05, D-STT-14 |
 | `recon_run` | 대조 날짜부터 1년(안) | 일일 대조 끝에 지움. 재구성 중인 행은 지우지 않음 | D-STT-17 |
 | `recon_pending` | 그 대상의 대조가 끝날 때까지 | 대조 완료 트랜잭션에서 지움. 대상에서 뺀 지자체·원천의 남은 행은 뺄 때 함께 지움 | D-STT-09 |
