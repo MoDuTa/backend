@@ -2,6 +2,7 @@
 -- 87bd811 기준 D-ACC-75~77. Account에서 암호화·검증하고 DB에는 키 자료를 넣지 않는다.
 -- 837c59e 기준 D-ACC-78·79. 최초 완료 시각과 개시 뒤 철회는 등록 건별로 관리한다.
 -- 67d9f2b 기준 D-ACC-80·81. 등록 건별 완료 기한과 최초 종료 결과를 보존한다.
+-- #166 · b8e2d4a 기준 D-ACC-82~84. 이관 건별 대조와 첫 로그인 전환·부분 보류.
 -- 빈 전용 스키마에서 1회 실행. Flyway 적용 시 자체 트랜잭션 사용.
 CREATE SCHEMA IF NOT EXISTS central_account;
 SET search_path = central_account, pg_catalog;
@@ -111,20 +112,26 @@ CREATE TABLE citizen_profile (
   verified_at timestamptz,
   identity_key varchar(64),
   identity_key_version bigint,
+  birth_date_key varchar(64),
+  birth_date_key_version bigint,
   identity_key_source varchar(16),
   phone_detached_at timestamptz,
   name_cipher bytea,
+  birth_date_cipher bytea,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT ck_citizen_profile_cipher CHECK ((phone_cipher IS NULL OR (octet_length(phone_cipher) > 37 AND substring(phone_cipher from 1 for 1)=decode('01','hex'))) AND (name_cipher IS NULL OR (octet_length(name_cipher) > 37 AND substring(name_cipher from 1 for 1)=decode('01','hex')))),
+  CONSTRAINT ck_citizen_profile_birth_date_cipher CHECK (birth_date_cipher IS NULL OR (octet_length(birth_date_cipher) > 37 AND substring(birth_date_cipher from 1 for 1)=decode('01','hex'))),
+  CONSTRAINT ck_citizen_profile_birth_date CHECK ((birth_date_key IS NOT NULL)=(birth_date_cipher IS NOT NULL AND phone_key IS NOT NULL) AND (birth_date_key IS NULL OR (identity_key IS NOT NULL AND name_cipher IS NOT NULL))),
   CONSTRAINT ck_citizen_profile_phone_key_version CHECK ((phone_key IS NULL)=(phone_key_version IS NULL) AND phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991),
   CONSTRAINT ck_citizen_profile_identity_key_version CHECK ((identity_key IS NULL)=(identity_key_version IS NULL) AND identity_key ~ '^[0-9a-f]{64}$' AND identity_key_version BETWEEN 1 AND 9007199254740991),
+  CONSTRAINT ck_citizen_profile_birth_date_key_version CHECK ((birth_date_key IS NULL)=(birth_date_key_version IS NULL) AND birth_date_key ~ '^[0-9a-f]{64}$' AND birth_date_key_version BETWEEN 1 AND 9007199254740991),
   CONSTRAINT fk_citizen_profile_phone_key_epoch FOREIGN KEY (phone_key_version) REFERENCES phone_key_epoch (key_version) ON DELETE RESTRICT DEFERRABLE INITIALLY IMMEDIATE,
   CONSTRAINT pk_citizen_profile PRIMARY KEY (account_id),
   CONSTRAINT ck_citizen_profile_role_code CHECK (role_code IN ('CITIZEN')),
   CONSTRAINT ck_citizen_profile_identity_source CHECK (identity_key_source IN ('CI', 'PHONE_NAME')),
   CONSTRAINT ck_citizen_profile_identity CHECK ((identity_key IS NULL)=(identity_key_source IS NULL)),
-  CONSTRAINT ck_citizen_profile_phone CHECK ((phone_key IS NULL)=(phone_cipher IS NULL) AND (phone_key IS NULL)=(phone_detached_at IS NOT NULL) AND (phone_key IS NOT NULL OR (verified_at IS NULL AND identity_key IS NULL)))
+  CONSTRAINT ck_citizen_profile_phone CHECK ((phone_key IS NULL)=(phone_cipher IS NULL) AND (phone_key IS NULL)=(phone_detached_at IS NOT NULL) AND (phone_key IS NOT NULL OR (verified_at IS NULL AND identity_key IS NULL AND birth_date_key IS NULL)))
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON citizen_profile FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE citizen_profile IS '파기할 시민 식별 정보 · F-ACC-01, F-ACC-02, F-ACC-06, F-ACC-08, F-ACC-09, F-ACC-21, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-12 · D-ACC-21 · D-ACC-27 · D-ACC-39 · D-ACC-40';
@@ -133,13 +140,16 @@ COMMENT ON COLUMN citizen_profile.role_code IS '하위 유형 검증';
 COMMENT ON COLUMN citizen_profile.phone_key IS '010 번호 검색값(HMAC). 첫 로그인 전 이관 계정까지 한 번호에 한 계정';
 COMMENT ON COLUMN citizen_profile.phone_key_version IS '전국 전화번호 검색 키 버전. 번호가 떼이면 NULL';
 COMMENT ON COLUMN citizen_profile.phone_cipher IS '전화번호 암호문. 번호가 떼이면 NULL';
-COMMENT ON COLUMN citizen_profile.name_cipher IS '이름 암호문, 이관 첫 로그인 전 비움(첫 로그인 때 대조한 이름을 저장)';
+COMMENT ON COLUMN citizen_profile.name_cipher IS '회원이 입력한 이름 암호문. 첫 로그인 전에는 비움';
 COMMENT ON COLUMN citizen_profile.created_at IS '생성 시각';
 COMMENT ON COLUMN citizen_profile.updated_at IS '최종 변경 시각';
 COMMENT ON COLUMN citizen_profile.verified_at IS '번호 확인 시각. 미확인이어도 저장된 번호는 중복 등록 불가';
-COMMENT ON COLUMN citizen_profile.identity_key IS 'PHONE_NAME은 번호와 공백을 뺀 이름의 HMAC. 불일치해도 기존 번호 유지';
-COMMENT ON COLUMN citizen_profile.identity_key_version IS '본인 대조용 HMAC 키 버전. 대조값이 없으면 NULL';
-COMMENT ON COLUMN citizen_profile.identity_key_source IS '본인 대조값의 출처. 지금은 PHONE_NAME만 만들고 PASS 도입 뒤 CI';
+COMMENT ON COLUMN citizen_profile.identity_key IS '정규화 번호와 공백을 뺀 이름의 HMAC. 생년월일은 별도 대조';
+COMMENT ON COLUMN citizen_profile.identity_key_version IS '이름 대조용 HMAC 키 버전. 대조값이 없으면 NULL';
+COMMENT ON COLUMN citizen_profile.birth_date_cipher IS '회원이 입력한 생년월일 암호문. 첫 로그인 전·기존 미보완 회원은 NULL';
+COMMENT ON COLUMN citizen_profile.birth_date_key IS '정규화 번호와 생년월일의 HMAC. 번호 분리 시 NULL';
+COMMENT ON COLUMN citizen_profile.birth_date_key_version IS '생년월일 대조용 HMAC 키 버전. 대조값이 없으면 NULL';
+COMMENT ON COLUMN citizen_profile.identity_key_source IS '이름 대조값 출처 PHONE_NAME. CI는 향후 도입';
 COMMENT ON COLUMN citizen_profile.phone_detached_at IS '과거 번호 분리 시각. 가입 거절 시 변경 없음, 재등록 시 NULL';
 CREATE UNIQUE INDEX uq_citizen_profile_phone ON citizen_profile (phone_key) WHERE phone_key IS NOT NULL;
 COMMENT ON INDEX uq_citizen_profile_phone IS 'D-ACC-57·63 · 첫 로그인 전·가입 처리 중·정상·탈퇴 처리 중 계정 전체에 전화번호 하나당 한 계정. 인증만으로 기존 번호를 분리하지 않음';
@@ -340,7 +350,7 @@ COMMENT ON COLUMN signup_proof.flow_id IS '가입 절차 식별값';
 COMMENT ON COLUMN signup_proof.presentation_id IS 'Policy 제시 목록';
 COMMENT ON COLUMN signup_proof.input_hash IS '최초 신청과 재시도 비교';
 COMMENT ON COLUMN signup_proof.selection IS '버전·항목별 제출 원본';
-COMMENT ON COLUMN signup_proof.pending_cipher IS '첫 로그인 전환의 일시 암호문, 평문 비밀번호 제외';
+COMMENT ON COLUMN signup_proof.pending_cipher IS '첫 로그인 확정 전 본인이 입력한 이름·생년월일의 임시 암호문. 평문 비밀번호 제외';
 COMMENT ON COLUMN signup_proof.expires_at IS '사용 기한';
 COMMENT ON COLUMN signup_proof.created_at IS '생성 시각';
 COMMENT ON COLUMN signup_proof.updated_at IS '최종 변경 시각';
@@ -603,7 +613,7 @@ COMMENT ON COLUMN migration_source.tenant_id IS '원래 지역';
 COMMENT ON COLUMN migration_source.source_system_id IS 'Integration 원천 시스템 코드';
 COMMENT ON COLUMN migration_source.legacy_member_key IS '기존 회원번호의 대조값';
 COMMENT ON COLUMN migration_source.legacy_member_cipher IS '원천 반환에 필요한 회원번호 암호문';
-COMMENT ON COLUMN migration_source.account_id IS '최종 연결된 회원. 첫 로그인 전 계정에서 본인 대조값이 같은 정상 계정으로만 옮길 수 있음(F-ACC-32 A3, D-ACC-72)';
+COMMENT ON COLUMN migration_source.account_id IS '최종 연결 회원. 번호 변경·복구 시 유효한 이관 건 모두가 일치해야 이전 가능';
 COMMENT ON COLUMN migration_source.issue_round IS 'Integration issue_seq 원문, 미재사용 보장 시 생략';
 COMMENT ON COLUMN migration_source.is_closed IS '원천 회원의 재반영 금지 표식';
 COMMENT ON COLUMN migration_source.created_at IS '생성 시각';
@@ -618,16 +628,20 @@ CREATE TABLE migration_match (
   phone_key_version bigint,
   identity_key varchar(64),
   identity_key_version bigint,
+  birth_date_key varchar(64),
+  birth_date_key_version bigint,
   result varchar(32) NOT NULL,
   input_hash varchar(64) NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT ck_migration_match_phone_key_version CHECK ((phone_key IS NULL)=(phone_key_version IS NULL) AND phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991),
   CONSTRAINT ck_migration_match_identity_key_version CHECK ((identity_key IS NULL)=(identity_key_version IS NULL) AND identity_key ~ '^[0-9a-f]{64}$' AND identity_key_version BETWEEN 1 AND 9007199254740991),
-  CONSTRAINT ck_migration_match_clear_keys CHECK (result<>'CLEAR' OR (phone_key IS NOT NULL AND identity_key IS NOT NULL)),
+  CONSTRAINT ck_migration_match_birth_date_key_version CHECK ((birth_date_key IS NULL)=(birth_date_key_version IS NULL) AND birth_date_key ~ '^[0-9a-f]{64}$' AND birth_date_key_version BETWEEN 1 AND 9007199254740991),
+  CONSTRAINT ck_migration_match_clear_keys CHECK (result<>'CLEAR' OR phone_key IS NOT NULL),
+  CONSTRAINT ck_migration_match_contact CHECK (phone_key IS NOT NULL OR (identity_key IS NULL AND birth_date_key IS NULL)),
   CONSTRAINT pk_migration_match PRIMARY KEY (check_id,source_id),
   CONSTRAINT ck_migration_match_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
-  CONSTRAINT ck_migration_match_result CHECK (result IN ('CLEAR', 'DUPLICATE', 'INVALID', 'CONFLICT')),
+  CONSTRAINT ck_migration_match_result CHECK (result IN ('CLEAR', 'DUPLICATE', 'INVALID', 'BIRTH_DATE_INVALID', 'CONFLICT')),
   CONSTRAINT uq_migration_match_scope UNIQUE (tenant_id,check_id,source_id),
   CONSTRAINT uq_migration_match_proof UNIQUE (tenant_id,check_id,source_id,input_hash)
 );
@@ -638,9 +652,11 @@ COMMENT ON COLUMN migration_match.source_id IS '원천 회원';
 COMMENT ON COLUMN migration_match.tenant_id IS '대상 지역';
 COMMENT ON COLUMN migration_match.phone_key IS '기관 전체 정규화 전화번호 비교';
 COMMENT ON COLUMN migration_match.phone_key_version IS '사전 검사 시 적용한 전화번호 검색 키 버전';
-COMMENT ON COLUMN migration_match.identity_key IS '기관 자료의 전화번호와 이름으로 만든 본인 대조값(PHONE_NAME). 번호 누락·형식 오류면 NULL';
-COMMENT ON COLUMN migration_match.identity_key_version IS '기관 자료의 본인 대조용 HMAC 키 버전';
-COMMENT ON COLUMN migration_match.result IS 'API-ACC-61 사전 검사. DUPLICATE → PHONE_DUPLICATE, INVALID → PHONE_INVALID, CONFLICT → OWNER_CONFLICT. CLEAR만 등록 요청';
+COMMENT ON COLUMN migration_match.identity_key IS '기관의 정규화 번호와 이름의 HMAC. 이름이 없거나 번호 오류면 NULL';
+COMMENT ON COLUMN migration_match.identity_key_version IS '기관 자료의 이름 대조용 HMAC 키 버전';
+COMMENT ON COLUMN migration_match.birth_date_key IS '기관의 정규화 번호와 생년월일의 HMAC. 생년월일이 없거나 입력 오류면 NULL';
+COMMENT ON COLUMN migration_match.birth_date_key_version IS '기관 자료의 생년월일 대조용 HMAC 키 버전';
+COMMENT ON COLUMN migration_match.result IS '사전 검사 결과. 전화번호 필수, 이름·생년월일 선택. 잘못된 생년월일은 BIRTH_DATE_INVALID, CLEAR만 등록';
 COMMENT ON COLUMN migration_match.input_hash IS '사전 검사 시 Account가 계산한 회원별 원본 대조값';
 COMMENT ON COLUMN migration_match.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_match.updated_at IS '최종 변경 시각';
@@ -694,7 +710,7 @@ CREATE TABLE migration_request (
   CONSTRAINT ck_migration_request_first CHECK (first_result NOT IN ('LINKED','CREATED') OR final_result IS NOT DISTINCT FROM first_result),
   CONSTRAINT uq_migration_request_confirmed UNIQUE (tenant_id,request_id,source_id,account_id,final_result),
   CONSTRAINT ck_migration_request_confirmed_origin CHECK (final_result IS NULL OR source_id IS NOT NULL),
-  CONSTRAINT ck_migration_request_hold CHECK (hold_reason IN ('PHONE_INVALID') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result IN ('CREATED','LINKED')))),
+  CONSTRAINT ck_migration_request_hold CHECK (hold_reason IN ('PHONE_INVALID','NAME_MISMATCH','BIRTH_DATE_MISMATCH') AND (hold_reason IS NULL)=(held_at IS NULL) AND (hold_reason IS NULL OR (status='REGISTERED' AND final_result IN ('CREATED','LINKED') AND first_login_event_id IS NULL))),
   CONSTRAINT ck_migration_request_close_type CHECK (
     close_type IS NULL OR (status='CLOSED' AND close_reason IS NOT NULL AND close_reason<>'TENANT_ENDED'
       AND close_type IN ('LINK_CLOSED', 'ACCOUNT_PURGED', 'REQUEST_CLOSED'))),
@@ -708,10 +724,10 @@ COMMENT ON COLUMN migration_request.tenant_id IS '원래 지역';
 COMMENT ON COLUMN migration_request.migration_id IS 'Integration 이관 번호';
 COMMENT ON COLUMN migration_request.check_id IS '미확정 인계·파기 후 비움. 종료 건에서만 비울 수 있고 원천 회원(source_id)은 남김';
 COMMENT ON COLUMN migration_request.source_id IS '검사 원천 회원';
-COMMENT ON COLUMN migration_request.previous_request_id IS '미등록 확인 후 정정한 이전 번호';
+COMMENT ON COLUMN migration_request.previous_request_id IS '정정 전 요청 번호. 미등록 또는 등록 뒤 보류된 원천의 정정에 사용';
 COMMENT ON COLUMN migration_request.input_hash IS 'Account 생성 대조값. 종료 뒤 파기 때 비움';
 COMMENT ON COLUMN migration_request.first_result IS '최초 결과';
-COMMENT ON COLUMN migration_request.first_reason IS '최초 사유 분류. 같은 번호·다른 이름은 NAME_MISMATCH';
+COMMENT ON COLUMN migration_request.first_reason IS '최초 등록 판정 사유. 이름 불일치는 NAME_MISMATCH, 생년월일 불일치는 BIRTH_DATE_MISMATCH';
 COMMENT ON COLUMN migration_request.status IS '처리 상황';
 COMMENT ON COLUMN migration_request.account_id IS '등록 응답 회원. 종료 뒤 파기 때 비움(행은 남김). 첫 로그인 전 계정의 건을 같은 사람의 정상 계정이 넘겨받으면 그 회원으로 바꿈(F-ACC-32 A3, D-ACC-72)';
 COMMENT ON COLUMN migration_request.withdrawal_id IS '재반영 방지용 탈퇴 참조';
@@ -723,7 +739,7 @@ COMMENT ON COLUMN migration_request.unresolved_reason IS 'API-ACC-63 인수 요�
 COMMENT ON COLUMN migration_request.stored_result IS '인수 당시 저장 결과. NONE은 등록 기록 없음. 인수 여부는 인수 근거로 판단';
 COMMENT ON COLUMN migration_request.final_result IS '보류 해제 후에도 돌려줄 확정값';
 COMMENT ON COLUMN migration_request.original_request_id IS '다른 요청에서 이미 확정된 최초 결과 참조, 정정 전 번호와 구분';
-COMMENT ON COLUMN migration_request.hold_reason IS '기존 PHONE_INVALID 보류는 정정 시 해제. 중복 가입 거절로 새 보류 없음';
+COMMENT ON COLUMN migration_request.hold_reason IS '등록 뒤 보류 사유. 기존 PHONE_INVALID 또는 첫 로그인 때 NAME_MISMATCH·BIRTH_DATE_MISMATCH';
 COMMENT ON COLUMN migration_request.held_at IS '등록 뒤 보류로 바뀐 시각';
 COMMENT ON COLUMN migration_request.close_type IS 'API-ACC-93 최초 종료 유형. 계정 파기 뒤에도 closed_at과 함께 유지한다. 다른 종료와 기존 유형 미상은 NULL(D-ACC-81)';
 COMMENT ON COLUMN migration_request.close_reason IS 'API-ACC-93 종료 요청의 사유(REFUSED·REVOKED·LEGACY_LEFT·POST_OPEN_REVOKED), 또는 지자체 운영 종료 때 첫 로그인 전 계정의 건을 닫은 표시(TENANT_ENDED, D-ACC-73). 그 밖의 종료(탈퇴 확정·보관 만료)는 NULL';
@@ -1330,23 +1346,75 @@ BEGIN
 END;
 $$;
 CREATE TRIGGER trg_proof AFTER INSERT OR UPDATE ON signup_proof FOR EACH ROW EXECUTE FUNCTION ensure_first_login();
+-- D-ACC-82. 정정 뒤에는 최초 요청의 불변 입력 대신 같은 원천의 정정 검사로 대조한다.
+CREATE FUNCTION registration_match(r migration_request) RETURNS SETOF migration_match
+LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $$
+ SELECT m.* FROM migration_request q JOIN migration_match m USING(tenant_id,check_id,source_id)
+ WHERE q.tenant_id=r.tenant_id AND q.source_id=r.source_id AND q.status='REGISTERED'
+   AND (q.request_id=coalesce(r.original_request_id,r.request_id)
+        OR (q.original_request_id=coalesce(r.original_request_id,r.request_id) AND q.previous_request_id IS NOT NULL))
+ ORDER BY (q.previous_request_id IS NOT NULL AND q.original_request_id IS NOT NULL) DESC,
+          q.created_at DESC,q.request_id DESC LIMIT 1
+$$;
+
+-- F-ACC-30 이관 회원 첫 로그인. 잠금 후 만료 건을 닫고, 이번 불일치를 보류하기 전에 호출한다.
+-- 회원 입력을 대조할 버전만 고른다. 기관 대조값과 실제 키는 반환하지 않는다.
+CREATE FUNCTION first_login_key_versions(p_account_id varchar, p_latest_name bigint, p_latest_birth_date bigint)
+RETURNS TABLE(identity_key_version bigint, birth_date_key_version bigint)
+LANGUAGE plpgsql STABLE SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  RETURN QUERY
+    SELECT coalesce(max(m.identity_key_version),p_latest_name),
+           coalesce(max(m.birth_date_key_version),p_latest_birth_date)
+    FROM migration_request r
+    LEFT JOIN LATERAL registration_match(r) m ON true
+    LEFT JOIN tenant_followup f ON f.tenant_id=r.tenant_id
+    WHERE r.account_id=p_account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
+      AND f.ended_at IS NULL
+    HAVING count(*)>0 AND bool_and(m.result IS NOT DISTINCT FROM 'CLEAR')
+       AND p_latest_name BETWEEN 1 AND 9007199254740991 AND p_latest_birth_date BETWEEN 1 AND 9007199254740991
+       AND count(DISTINCT m.identity_key_version)<=1 AND count(DISTINCT m.birth_date_key_version)<=1;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'unverifiable first login key versions' USING ERRCODE='23514';
+  END IF;
+END $$;
+
+-- 누락 허용은 기관 자료에만 적용한다. 키 버전이 다르면 불일치로 확정하지 않는다.
+CREATE FUNCTION migration_identity_result(p citizen_profile,m migration_match) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+ SELECT CASE
+   WHEN m.result IS DISTINCT FROM 'CLEAR' OR p.verified_at IS NULL OR p.phone_key IS NULL
+     OR p.phone_key IS DISTINCT FROM m.phone_key OR p.phone_key_version IS DISTINCT FROM m.phone_key_version
+     OR p.identity_key_source IS DISTINCT FROM 'PHONE_NAME' OR p.identity_key IS NULL
+     OR (m.birth_date_key IS NOT NULL AND p.birth_date_key IS NULL)
+     OR (m.identity_key IS NOT NULL AND p.identity_key_version IS DISTINCT FROM m.identity_key_version)
+     OR (m.birth_date_key IS NOT NULL AND p.birth_date_key_version IS DISTINCT FROM m.birth_date_key_version)
+   THEN 'UNVERIFIABLE'
+   WHEN m.identity_key IS NOT NULL AND m.identity_key<>p.identity_key THEN 'NAME_MISMATCH'
+   WHEN m.birth_date_key IS NOT NULL AND m.birth_date_key<>p.birth_date_key THEN 'BIRTH_DATE_MISMATCH'
+   ELSE 'MATCH' END
+$$;
+
 CREATE FUNCTION guard_migration() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 DECLARE src migration_source%ROWTYPE; moved boolean := false; prev_owner varchar(40);
 BEGIN
  IF TG_TABLE_NAME='migration_source' THEN
    -- 종료한 원천은 소유 회원만 비울 수 있다(계정 파기). 원천 식별값과 종료 표시는 남는다.
-   -- 열린 원천의 소유 회원은 첫 로그인 전 계정에서, 기관 자료의 전화번호·본인 대조값이 같은 정상 계정으로만 옮긴다(F-ACC-32 A3, D-ACC-72).
+   -- 열린 원천의 소유 회원은 첫 로그인 전 계정에서, 유효한 모든 건과 일치하는 정상 계정으로만 옮긴다(F-ACC-32 A3, D-ACC-72).
    IF OLD.account_id IS NOT NULL AND NEW.account_id IS NOT NULL AND NEW.account_id<>OLD.account_id
       AND NOT OLD.is_closed AND NOT NEW.is_closed THEN
      PERFORM 1 FROM migration_request r
-       JOIN migration_match m ON (m.tenant_id,m.check_id,m.source_id)=(r.tenant_id,r.check_id,r.source_id)
-       JOIN citizen_profile p ON p.account_id=NEW.account_id AND p.phone_key_version=m.phone_key_version AND p.phone_key=m.phone_key
-         AND p.identity_key_source='PHONE_NAME' AND p.identity_key_version=m.identity_key_version AND p.identity_key=m.identity_key
+       JOIN LATERAL registration_match(r) m ON true
+       JOIN citizen_profile p ON p.account_id=NEW.account_id AND p.birth_date_key IS NOT NULL AND migration_identity_result(p,m)='MATCH'
        JOIN account n ON n.account_id=p.account_id
        JOIN account o ON o.account_id=OLD.account_id
        WHERE r.tenant_id=OLD.tenant_id AND r.source_id=OLD.source_id AND r.account_id=OLD.account_id
          AND r.status='REGISTERED' AND r.original_request_id IS NULL AND r.hold_reason IS NULL
-         AND m.result='CLEAR' AND p.verified_at IS NOT NULL
+         -- 만료 건을 먼저 닫는다. 남은 한 건이라도 다르면 일부 원천만 넘기지 않는다.
+         AND NOT EXISTS (
+           SELECT FROM migration_request x LEFT JOIN LATERAL registration_match(x) y ON true
+           WHERE x.account_id=OLD.account_id AND x.status='REGISTERED'
+             AND (x.hold_reason IS NOT NULL OR migration_identity_result(p,y)<>'MATCH'))
          AND n.role_code='CITIZEN' AND n.status='ACTIVE' AND o.status='FIRST_LOGIN' FOR UPDATE OF p,n,o;
      moved := FOUND;
    END IF;
@@ -1400,10 +1468,27 @@ BEGIN
    IF NOT moved THEN RAISE EXCEPTION 'closed or confirmed mapping' USING ERRCODE='23514'; END IF;
    prev_owner := OLD.account_id;
  END IF;
- -- D-ACC-74: 최초 결과와 무관하게 첫 로그인 전 계정의 등록 건만 보류한다.
- IF NEW.hold_reason IS NOT NULL THEN
+ -- D-ACC-84. 회원이 입력한 값으로 프로필을 채운 뒤, 정상 전환 전에 불일치 건만 보류한다.
+ IF NEW.hold_reason IS NOT NULL AND (TG_OP='INSERT' OR OLD.hold_reason IS DISTINCT FROM NEW.hold_reason) THEN
    PERFORM 1 FROM account WHERE account_id=NEW.account_id AND role_code='CITIZEN' AND status='FIRST_LOGIN' FOR UPDATE;
    IF NOT FOUND THEN RAISE EXCEPTION 'hold requires first login pending' USING ERRCODE='23514'; END IF;
+   IF NEW.hold_reason<>'PHONE_INVALID' AND (TG_OP<>'UPDATE' OR OLD.hold_reason IS NOT NULL OR NOT EXISTS (
+     SELECT FROM citizen_profile p JOIN LATERAL registration_match(NEW) m ON true
+     WHERE p.account_id=NEW.account_id AND migration_identity_result(p,m)=NEW.hold_reason))
+   THEN RAISE EXCEPTION 'unexpected mismatch hold' USING ERRCODE='23514'; END IF;
+ END IF;
+ IF TG_OP='UPDATE' AND OLD.hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH')
+    AND NEW.status='REGISTERED' AND NEW.hold_reason IS DISTINCT FROM OLD.hold_reason THEN
+   -- 같은 회원·원천의 정정 요청을 먼저 등록해야 한다. 기존 입력과 최초 결과는 보존한다.
+   IF NEW.hold_reason IS NOT NULL OR NOT EXISTS (
+     SELECT FROM migration_request q JOIN migration_match m USING(tenant_id,check_id,source_id)
+     JOIN citizen_profile p ON p.account_id=q.account_id
+     JOIN account a ON a.account_id=p.account_id
+     WHERE q.tenant_id=OLD.tenant_id AND q.source_id=OLD.source_id AND q.account_id=OLD.account_id
+       AND q.original_request_id=coalesce(OLD.original_request_id,OLD.request_id)
+       AND q.previous_request_id IS NOT NULL AND q.check_id<>OLD.check_id AND q.status='REGISTERED'
+       AND a.status='ACTIVE' AND migration_identity_result(p,m)='MATCH')
+   THEN RAISE EXCEPTION 'verified correction required' USING ERRCODE='23514'; END IF;
  END IF;
  -- D-ACC-73: 지자체·이관 번호가 정한 기관 범위에 대해 최신 종료 차수와 검증을 확인한다.
  IF NEW.close_reason='TENANT_ENDED' THEN
@@ -1419,6 +1504,10 @@ BEGIN
    IF NOT FOUND THEN RAISE EXCEPTION 'unverified termination scope' USING ERRCODE='23514'; END IF;
  END IF;
  IF NEW.source_id IS NULL THEN RETURN NEW; END IF;
+ -- 같은 번호의 여러 기관이 동시에 등록해도 앞선 등록이 끝난 다음 명령에서 공통 항목을 읽는다.
+ IF NEW.status='REGISTERED' AND (TG_OP='INSERT' OR OLD.final_result IS NULL) THEN
+   PERFORM 1 FROM account WHERE account_id=NEW.account_id FOR UPDATE;
+ END IF;
  SELECT * INTO src FROM migration_source WHERE source_id=NEW.source_id AND tenant_id=NEW.tenant_id FOR UPDATE;
  IF NOT FOUND THEN RAISE EXCEPTION 'unknown source' USING ERRCODE='23503'; END IF;
  IF NEW.status='CLOSED' THEN
@@ -1426,19 +1515,36 @@ BEGIN
  ELSIF src.is_closed THEN RAISE EXCEPTION 'source closed' USING ERRCODE='23514';
  END IF;
  IF NEW.final_result IS NOT NULL THEN
-   -- 새 연결·생성은 기관 자료의 전화번호와 본인 대조값이 그 계정의 것과 같을 때만 확정한다(R-ACC-15). 확정 재조회는 새 연결이 아니다.
-   IF NEW.status='REGISTERED' AND NEW.original_request_id IS NULL
-      AND (TG_OP='INSERT' OR OLD.final_result IS NULL) THEN
+   -- 미인증 계정은 번호를 점유하고 기관 자료끼리 공통 항목만 대조한다. 정상 계정은 본인 값이 기준이다.
+   IF NEW.status='REGISTERED' AND (NEW.original_request_id IS NULL OR NEW.previous_request_id IS NOT NULL)
+       AND (TG_OP='INSERT' OR OLD.final_result IS NULL) THEN
+     IF NEW.original_request_id IS NOT NULL AND NOT EXISTS (
+       SELECT FROM migration_request prior WHERE prior.tenant_id=NEW.tenant_id AND prior.source_id=NEW.source_id
+         AND prior.request_id=NEW.previous_request_id AND prior.account_id=NEW.account_id
+         AND coalesce(prior.original_request_id,prior.request_id)=NEW.original_request_id
+         AND prior.status='REGISTERED' AND (prior.hold_reason IS NOT NULL OR EXISTS (
+           SELECT FROM migration_request done
+           WHERE done.tenant_id=prior.tenant_id AND done.source_id=prior.source_id AND done.account_id=prior.account_id
+             AND done.original_request_id=NEW.original_request_id AND done.previous_request_id=prior.request_id
+             AND done.status='REGISTERED' AND done.input_hash=NEW.input_hash AND done.hold_reason IS NULL)))
+     THEN RAISE EXCEPTION 'missing held registration' USING ERRCODE='23514'; END IF;
      PERFORM 1 FROM migration_match m
        JOIN citizen_profile p ON p.account_id=NEW.account_id AND p.phone_key_version=m.phone_key_version AND p.phone_key=m.phone_key
-         AND p.identity_key_source='PHONE_NAME' AND p.identity_key_version=m.identity_key_version AND p.identity_key=m.identity_key
        JOIN account a ON a.account_id=p.account_id
        JOIN migration_check c ON c.check_id=m.check_id AND c.tenant_id=m.tenant_id
        JOIN migration_agency g ON (g.tenant_id,g.legacy_org_id)=(c.tenant_id,c.legacy_org_id)
        WHERE m.tenant_id=NEW.tenant_id AND m.check_id=NEW.check_id AND m.source_id=NEW.source_id AND m.result='CLEAR'
-         AND p.verified_at IS NOT NULL
-         AND c.status='DONE' AND ((NEW.final_result='LINKED' AND a.status IN ('ACTIVE','FIRST_LOGIN'))
-            OR (NEW.final_result='CREATED' AND a.status='FIRST_LOGIN'))
+         AND c.status='DONE' AND (
+           (a.status='ACTIVE' AND (NEW.final_result='LINKED' OR NEW.original_request_id IS NOT NULL)
+            AND migration_identity_result(p,m)='MATCH')
+           OR (a.status='FIRST_LOGIN' AND NOT EXISTS (
+             SELECT FROM migration_request r JOIN LATERAL registration_match(r) x ON true
+             WHERE r.account_id=a.account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
+               AND ((x.phone_key,x.phone_key_version) IS DISTINCT FROM (m.phone_key,m.phone_key_version)
+                 OR (x.identity_key IS NOT NULL AND m.identity_key IS NOT NULL AND
+                    (x.identity_key,x.identity_key_version)<>(m.identity_key,m.identity_key_version))
+                 OR (x.birth_date_key IS NOT NULL AND m.birth_date_key IS NOT NULL AND
+                    (x.birth_date_key,x.birth_date_key_version)<>(m.birth_date_key,m.birth_date_key_version))))))
          AND (g.retention_until IS NULL OR g.retention_until>clock_timestamp()) FOR UPDATE OF p,a;
      IF NOT FOUND THEN RAISE EXCEPTION 'identity match required' USING ERRCODE='23514'; END IF;
    END IF;
@@ -1452,7 +1558,10 @@ BEGIN
       SELECT FROM migration_request r WHERE r.request_id=NEW.original_request_id
       AND r.tenant_id=NEW.tenant_id AND r.source_id=NEW.source_id
       AND (r.account_id=NEW.account_id OR r.account_id=prev_owner)
-      AND (r.input_hash=NEW.input_hash OR NEW.previous_request_id IS NOT NULL) AND r.final_result=NEW.final_result AND r.original_request_id IS NULL
+      AND (TG_OP<>'INSERT' OR r.hold_reason IS NULL OR NEW.previous_request_id IS NOT NULL OR NEW.status='CLOSED')
+      AND (r.input_hash=NEW.input_hash OR NEW.previous_request_id IS NOT NULL
+            OR EXISTS (SELECT FROM registration_match(r) m WHERE m.input_hash=NEW.input_hash))
+      AND r.final_result=NEW.final_result AND r.original_request_id IS NULL
       AND (r.status='REGISTERED' OR NEW.status='CLOSED'))
    THEN RAISE EXCEPTION 'invalid original result' USING ERRCODE='23503'; END IF;
    IF src.account_id IS NULL THEN UPDATE migration_source SET account_id=NEW.account_id WHERE source_id=NEW.source_id; END IF;
@@ -1502,6 +1611,10 @@ BEGIN
      WHERE account_id=NEW.account_id AND status='ACTIVE' AND role_code='CITIZEN';
    IF NOT FOUND OR NEW.status<>'REGISTERED' OR NEW.hold_reason IS NOT NULL
    THEN RAISE EXCEPTION 'expected active migration owner' USING ERRCODE='23514'; END IF;
+   IF NOT EXISTS (SELECT FROM citizen_profile p JOIN LATERAL registration_match(NEW) m ON true
+                  WHERE p.account_id=NEW.account_id AND p.birth_date_key IS NOT NULL
+                    AND migration_identity_result(p,m)='MATCH')
+   THEN RAISE EXCEPTION 'completion requires identity match' USING ERRCODE='23514'; END IF;
    IF NOT handoff AND NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
    THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
    -- 계정 활성화와 별개로 이 요청의 기관 기한을 확인한다. 개시 전에는 기한이 없다.
@@ -1538,9 +1651,14 @@ BEGIN
    END IF;
    RETURN OLD;
  END IF;
- IF NEW.status='ACTIVE' AND EXISTS (SELECT FROM migration_request WHERE account_id=OLD.account_id AND hold_reason IS NOT NULL) THEN
-   RAISE EXCEPTION 'pending phone correction' USING ERRCODE='23514';
- END IF;
+ -- 불일치 건은 사유와 함께 남기되 PHONE_INVALID·키 장애·미분류 불일치는 전환을 막는다.
+ IF NEW.status='ACTIVE' AND EXISTS (
+   SELECT FROM migration_request r LEFT JOIN LATERAL registration_match(r) m ON true
+   LEFT JOIN citizen_profile p ON p.account_id=r.account_id
+   LEFT JOIN tenant_followup f ON f.tenant_id=r.tenant_id
+   WHERE r.account_id=OLD.account_id AND r.status='REGISTERED' AND f.ended_at IS NULL
+     AND migration_identity_result(p,m) IS DISTINCT FROM coalesce(r.hold_reason,'MATCH'))
+ THEN RAISE EXCEPTION 'unresolved migration identity' USING ERRCODE='23514'; END IF;
  -- D-ACC-80. 잠금 뒤 정한 가입 시각으로만 판정한다. 저장 시점에 기한을 다시 계산하지 않는다.
  IF NEW.status='ACTIVE' AND NEW.joined_at IS NULL THEN
    RAISE EXCEPTION 'missing first login decision time' USING ERRCODE='23514';
@@ -1550,6 +1668,7 @@ BEGIN
    JOIN migration_scope s USING(tenant_id,migration_id)
    JOIN migration_agency g USING(tenant_id,legacy_org_id)
    WHERE r.account_id=OLD.account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
+     AND EXISTS (SELECT FROM citizen_profile p WHERE p.account_id=r.account_id AND p.birth_date_key IS NOT NULL)
      AND f.service_opened_at<=NEW.joined_at AND f.ended_at IS NULL
      AND NEW.joined_at<g.retention_until)
  THEN RAISE EXCEPTION 'no eligible first login registration' USING ERRCODE='23514'; END IF;
@@ -1785,7 +1904,12 @@ JOIN migration_guidance g ON g.request_id=r.request_id AND g.tenant_id=s.tenant_
 JOIN migration_agency a ON a.tenant_id=s.tenant_id AND a.legacy_org_id=s.legacy_org_id
 JOIN tenant_followup f ON f.tenant_id=s.tenant_id AND f.applied_no=s.end_applied_no AND f.ended_at=g.ended_at
 JOIN account c ON c.account_id=r.account_id
-WHERE s.list_status='VERIFIED' AND (r.status='REGISTERED' OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED')) AND c.status<>'WITHDRAWN'
+WHERE s.list_status='VERIFIED' AND r.hold_reason IS NULL AND (r.status='REGISTERED' OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED')) AND c.status<>'WITHDRAWN'
+  -- 종료 확정 뒤 다른 지역에서 첫 로그인한 경우, 대조되지 않은 기관 정보 노출을 막는다.
+  AND (c.joined_at<f.ended_at OR r.first_login_event_id IS NOT NULL OR EXISTS (
+    SELECT FROM citizen_profile p JOIN migration_match mm ON mm.tenant_id=r.tenant_id
+      AND mm.check_id=r.check_id AND mm.source_id=r.source_id
+    WHERE p.account_id=r.account_id AND migration_identity_result(p,mm)='MATCH'))
   AND statement_timestamp()<g.expires_at AND (a.retention_until IS NULL OR statement_timestamp()<a.retention_until);
 
 RESET search_path;
