@@ -147,6 +147,7 @@ CREATE TABLE driver_session (
     center_id                           varchar(40) NOT NULL,
     status                              varchar(16) DEFAULT 'ACTIVE' NOT NULL,
     started_at                          timestamptz NOT NULL,
+    scheduled_departure_at              timestamptz,
     ended_at                            timestamptz,
     end_reason                          varchar(16),
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -159,6 +160,7 @@ COMMENT ON COLUMN driver_session.driver_id IS '배송기사 번호 [F-FOP-05·10
 COMMENT ON COLUMN driver_session.center_id IS '시작할 때의 소속 센터. 그날 운행의 출발·종료 기준 [F-FOP-05·09]';
 COMMENT ON COLUMN driver_session.status IS '세션 상태 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.started_at IS '업무 시작 시각 [F-FOP-04·05]';
+COMMENT ON COLUMN driver_session.scheduled_departure_at IS '업무 시작 시 [출발 시각 - 30분(안), 출발 시각] 구간에 해당할 때 배정된 예정 출발 시각. 구간 밖 시작이면 NULL [F-FOP-05·06·09·13]';
 COMMENT ON COLUMN driver_session.ended_at IS '종료 시각 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.end_reason IS '종료 사유 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.created_at IS '생성 시각';
@@ -456,7 +458,7 @@ COMMENT ON COLUMN visit.visit_seq IS '기사 노선 안의 방문 순서 [F-FOP-
 COMMENT ON COLUMN visit.status IS '방문 상태 [F-FOP-03·05~10·13]';
 COMMENT ON COLUMN visit.origin IS '자동 편성인지 관리자 수동 배정인지 [F-FOP-03·06·09]';
 COMMENT ON COLUMN visit.is_arrival_protected IS '도착 임박 보호(목적지 반경 500m(안) 안). 마지막 편성에서 정한 값 [F-FOP-09·13]';
-COMMENT ON COLUMN visit.eta_at IS '도착 예정 시각. 직선 거리 × 1.3과 트럭 이동 속도, 앞 방문 순서, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간으로 계산(D-FOP-27). 계산할 수 없으면 NULL [F-FOP-09·13]';
+COMMENT ON COLUMN visit.eta_at IS '도착 예정 시각. 기준 시작 시각(세션의 scheduled_departure_at 이전이고 현 세션에 작업 중·완료 방문이 없으면 scheduled_departure_at, 그 외에는 현재 시각)에 직선 거리 × 1.3과 트럭 이동 속도, 앞 방문 순서, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간을 더해 계산(D-FOP-27·37). 계산할 수 없으면 NULL [F-FOP-09·13]';
 COMMENT ON COLUMN visit.plan_version IS '이 방문을 마지막으로 편성한 계획 버전 [F-FOP-06·09]';
 COMMENT ON COLUMN visit.started_at IS '첫 QR이 성공해 작업 중이 된 시각 [F-FOP-07·08]';
 COMMENT ON COLUMN visit.closed_at IS '완료·건너뜀·취소 시각. 완료면 EV-FOP-01의 완료 시각 [F-FOP-04·06~10·12]';
@@ -722,13 +724,12 @@ CREATE TABLE tenant_snapshot (
     closure_applied_no                  bigint,
     closure_reflected_at                timestamptz,
     cleanup_done_at                     timestamptz,
-    reconcile_closed_on                 date,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_tenant_snapshot PRIMARY KEY (singleton_id)
 );
 COMMENT ON TABLE tenant_snapshot IS '이 지역의 지자체 상태 사본과 종료 반영·정리 기록';
-COMMENT ON COLUMN tenant_snapshot.singleton_id IS '지역 스키마 안의 단일 행 표시 [F-FOP-04·05·10·11·12]';
+COMMENT ON COLUMN tenant_snapshot.singleton_id IS '지역 스키마 안의 단일 행 표시 [F-FOP-04·05·10·11]';
 COMMENT ON COLUMN tenant_snapshot.current_status IS '적용 확정된 현재 상태 [F-FOP-05·10·11]';
 COMMENT ON COLUMN tenant_snapshot.applied_no IS '현재 적용 번호 [F-FOP-10·11]';
 COMMENT ON COLUMN tenant_snapshot.applied_at IS '현재 상태의 실제 적용 시각 [F-FOP-10·11]';
@@ -739,8 +740,7 @@ COMMENT ON COLUMN tenant_snapshot.scheduled_at IS '예정의 적용 시각 [F-FO
 COMMENT ON COLUMN tenant_snapshot.history_checked_no IS '활성 기간 이력까지 반영한 마지막 적용 번호 [F-FOP-11]';
 COMMENT ON COLUMN tenant_snapshot.closure_applied_no IS '운영 종료를 반영한(세션 종료·작업 취소를 마친) 적용 번호. 실제 종료 확정 번호와 비교 [F-FOP-10]';
 COMMENT ON COLUMN tenant_snapshot.closure_reflected_at IS '운영 종료를 반영한 시각 [F-FOP-10]';
-COMMENT ON COLUMN tenant_snapshot.cleanup_done_at IS '정리 조건(잔여 0건)을 처음 충족한 시각 [F-FOP-10·12]';
-COMMENT ON COLUMN tenant_snapshot.reconcile_closed_on IS '대조 마감 날짜. 정리 조건을 충족한 시각의 날짜(KST) [F-FOP-12]';
+COMMENT ON COLUMN tenant_snapshot.cleanup_done_at IS '정리 조건(잔여 0건)을 처음 충족한 시각 [F-FOP-10]';
 COMMENT ON COLUMN tenant_snapshot.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_snapshot.updated_at IS '최종 변경 시각';
 
@@ -802,41 +802,19 @@ COMMENT ON COLUMN closure_handover.done_at IS '증빙과 rental 반영을 모두
 COMMENT ON COLUMN closure_handover.created_at IS '생성 시각';
 COMMENT ON COLUMN closure_handover.updated_at IS '최종 변경 시각';
 
--- 3.27  도입 전 재배치 운영 기준의 한 버전
-CREATE TABLE relocation_baseline (
-    baseline_id                         varchar(40) NOT NULL,
-    baseline_version                    bigint NOT NULL,
-    period_start                        date NOT NULL,
-    period_end                          date NOT NULL,
-    station_scope                       varchar(200) NOT NULL,
-    work_unit                           varchar(30) DEFAULT 'STATION_VISIT' NOT NULL,
-    monthly_avg_count                   numeric(9,2) NOT NULL,
-    contract_fte                        numeric(7,2) NOT NULL,
-    monthly_labor_cost                  bigint NOT NULL,
-    evidence                            varchar(300) NOT NULL,
-    effective_date                      date NOT NULL,
-    registered_by                       varchar(40) NOT NULL,
-    request_key                         varchar(80) NOT NULL,
+-- 3.27  지자체가 설정한 배송기사 재배치 작업 출발 시간 하나
+CREATE TABLE relocation_departure_time (
+    departure_time                      time NOT NULL,
+    updated_by                          varchar(40) NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT pk_relocation_baseline PRIMARY KEY (baseline_id)
+    CONSTRAINT pk_relocation_departure_time PRIMARY KEY (departure_time)
 );
-COMMENT ON TABLE relocation_baseline IS '도입 전 재배치 운영 기준의 한 버전';
-COMMENT ON COLUMN relocation_baseline.baseline_id IS '기준 번호. field-ops가 발급 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.baseline_version IS '기준 버전. 1부터 1씩 올림. EV-FOP-04의 기준 버전 [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.period_start IS '기준 기간의 시작 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.period_end IS '기준 기간의 끝 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.station_scope IS '대상 대여소 범위 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.work_unit IS '작업 단위. 대여소 방문 완료 단위로 등록 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.monthly_avg_count IS '도입 전 월평균 재배치 건수 [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.contract_fte IS '재배치 계약 인력(FTE) [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.monthly_labor_cost IS '지자체 전체 월 인건비 총액(원) [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.evidence IS '증빙 정보 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.effective_date IS '적용 시작일 [F-FOP-04·12]';
-COMMENT ON COLUMN relocation_baseline.registered_by IS '등록한 관리자 계정 번호 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.request_key IS '등록 요청의 요청 고유값 [F-FOP-04]';
-COMMENT ON COLUMN relocation_baseline.created_at IS '생성 시각';
-COMMENT ON COLUMN relocation_baseline.updated_at IS '최종 변경 시각';
+COMMENT ON TABLE relocation_departure_time IS '지자체가 설정한 배송기사 재배치 작업 출발 시간 하나';
+COMMENT ON COLUMN relocation_departure_time.departure_time IS '재배치 작업 출발 시간(KST HH:mm:00). 하루 복수 설정 [F-FOP-04·05·06·09]';
+COMMENT ON COLUMN relocation_departure_time.updated_by IS '마지막으로 설정·수정한 관리자 계정 번호 [F-FOP-04]';
+COMMENT ON COLUMN relocation_departure_time.created_at IS '생성 시각';
+COMMENT ON COLUMN relocation_departure_time.updated_at IS '최종 변경 시각';
 
 -- 3.28  하루 한 번 사본 대조의 대상별 진행
 CREATE TABLE copy_sync (
@@ -925,6 +903,10 @@ ALTER TABLE driver
 -- driver_session
 CREATE UNIQUE INDEX uq_dsess_active ON driver_session (driver_id)
     WHERE status = 'ACTIVE';  -- 기사당 활성 세션 하나. `driver.active_session_id` 조건과 함께 이중으로 막음
+ALTER TABLE driver_session
+    ADD CONSTRAINT ck_dsess_departure CHECK (
+        scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at
+    );  -- 예정 출발 시각은 시작 시각 이상
 ALTER TABLE driver_session
     ADD CONSTRAINT ck_dsess_status CHECK (
         status IN ('ACTIVE','ENDED') AND (status = 'ACTIVE') = (ended_at IS NULL) AND (ended_at IS NULL) = (end_reason IS NULL) AND (end_reason IS NULL OR end_reason IN ('DRIVER','TENANT_ENDED'))
@@ -1145,8 +1127,8 @@ ALTER TABLE tenant_snapshot
     );  -- 종료 반영은 현재 상태가 운영 종료일 때만
 ALTER TABLE tenant_snapshot
     ADD CONSTRAINT ck_tenant_cleanup CHECK (
-        (cleanup_done_at IS NULL) = (reconcile_closed_on IS NULL) AND (cleanup_done_at IS NULL OR closure_applied_no IS NOT NULL)
-    );  -- 대조 마감은 종료를 반영하고 정리 조건을 충족한 뒤에만
+        cleanup_done_at IS NULL OR closure_applied_no IS NOT NULL
+    );  -- 정리 완료 시각은 종료를 반영한 뒤에만
 
 -- tenant_active_period
 CREATE UNIQUE INDEX uq_tperiod_open ON tenant_active_period (singleton_id)
@@ -1170,15 +1152,11 @@ ALTER TABLE closure_handover
         action IS NULL OR (action = 'UNLOAD' AND unload_request_id IS NOT NULL AND intake_id IS NULL AND load_type = 'NORMAL') OR (action = 'INTAKE' AND intake_id IS NOT NULL)
     );  -- 정상 하차에는 작업 번호가, 고장 입고에는 입고 번호가 있음. 고장 적재는 입고만
 
--- relocation_baseline
-ALTER TABLE relocation_baseline
-    ADD CONSTRAINT uq_base_version UNIQUE (baseline_version);  -- 버전이 겹치지 않음. 두 관리자가 동시에 저장하면 한쪽이 다시 시도
-ALTER TABLE relocation_baseline
-    ADD CONSTRAINT uq_base_request UNIQUE (registered_by, request_key);  -- 같은 요청을 다시 보내도 버전과 EV-FOP-04가 한 번만 생김
-ALTER TABLE relocation_baseline
-    ADD CONSTRAINT ck_base_range CHECK (
-        baseline_version >= 1 AND monthly_avg_count > 0 AND contract_fte > 0 AND monthly_labor_cost > 0 AND period_start <= period_end
-    );  -- 월평균 건수·계약 인력·월 인건비는 0보다 큼
+-- relocation_departure_time
+ALTER TABLE relocation_departure_time
+    ADD CONSTRAINT ck_dep_time CHECK (
+        EXTRACT(SECOND FROM departure_time) = 0
+    );  -- 분 단위(HH:mm)만 저장
 
 -- copy_sync
 ALTER TABLE copy_sync
@@ -1337,7 +1315,6 @@ CREATE INDEX ix_scan_bike ON scan (bike_no, scanned_at);  -- 자전거의 스캔
 CREATE INDEX ix_nf_reported ON not_found_report (reported_at);  -- 미발견 보고 이력 조회
 CREATE INDEX ix_hand_open ON closure_handover (closure_applied_no)
     WHERE status <> 'DONE';  -- 인계 미확인 또는 미반영 자전거 수
-CREATE INDEX ix_base_effective ON relocation_baseline (effective_date, baseline_version);  -- 날짜별 유효 기준(적용 시작일이 그 날짜 이하인 것 중 최신 버전)
 
 -- 05  공통 테이블(공통 API·DB 규격 10장). 쓰지 않는 공통 테이블은 만들지 않는다(FieldOps_ERD.md 5장).
 
@@ -1433,7 +1410,7 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON tenant_active_period
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON closure_handover
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
-CREATE TRIGGER trg_updated_at BEFORE UPDATE ON relocation_baseline
+CREATE TRIGGER trg_updated_at BEFORE UPDATE ON relocation_departure_time
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON copy_sync
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
