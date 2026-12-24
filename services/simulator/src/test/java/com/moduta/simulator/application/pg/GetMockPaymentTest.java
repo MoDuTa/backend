@@ -55,7 +55,7 @@ class GetMockPaymentTest {
     @EnumSource(
             value = MockCard.class,
             names = {"APPROVE", "DECLINE", "NO_RESPONSE_APPROVE", "NO_RESPONSE_DECLINE"})
-    @DisplayName("F-SIM-13 다른 pod의 시계가 조금 늦어도 늦은 승인이 아닌 거래는 바로 보인다")
+    @DisplayName("F-SIM-13 DB 시각이 조금 뒤로 가도 늦은 승인이 아닌 거래는 바로 보인다")
     void showsOtherCardsEvenIfClockIsBehind(MockCard card) {
         clock.moveTo(START.toZonedDateTime());
         fixture.pay("P1", 1000, card);

@@ -1,13 +1,14 @@
 package com.moduta.simulator.application.pg;
 
 import com.moduta.common.core.log.LogContext;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.application.pg.dto.GetMockPaymentResult;
 import com.moduta.simulator.application.pg.mapper.MockTradeResultMapper;
 import com.moduta.simulator.domain.anomaly.AnomalySettingRepository;
 import com.moduta.simulator.domain.anomaly.AnomalyType;
 import com.moduta.simulator.domain.pg.MockPaymentRepository;
-import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -21,7 +22,7 @@ public class GetMockPayment {
     private final MockPaymentRepository payments;
     private final AnomalySettingRepository anomalies;
     private final MockTradeResultMapper mapper;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     /**
      * 승인 기록을 답한다.
@@ -34,7 +35,7 @@ public class GetMockPayment {
         if (anomalies.findPgAnomalies().contains(AnomalyType.ALL_NO_RESPONSE)) {
             return Optional.empty();
         }
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         return Optional.of(payments.findById(paymentId)
                 .filter(payment -> payment.isVisibleAt(now))
                 .map(mapper::toLookup)
