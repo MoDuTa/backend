@@ -935,7 +935,7 @@ COMMENT ON COLUMN copy_reconcile_log.reconcile_date IS '대조 기준일(KST) [F
 COMMENT ON COLUMN copy_reconcile_log.slot_no IS '그 날의 몇 번째 대조인지. 하루 한 번이면 0, 정책은 시(0~23) [F-RNT-26]';
 COMMENT ON COLUMN copy_reconcile_log.started_at IS '시작 시각 [F-RNT-26]';
 COMMENT ON COLUMN copy_reconcile_log.finished_at IS '끝난 시각 [F-RNT-26]';
-COMMENT ON COLUMN copy_reconcile_log.changed_count IS '다시 받아 바꾼 건수. 지나치게 많으면 운영 경보 요청 [F-RNT-26]';
+COMMENT ON COLUMN copy_reconcile_log.changed_count IS '끝낸 대조에서 다시 받아 바꾼 건수. 운영 경보는 이 값이 아니라 버전을 비교한 건수로 정함 [F-RNT-26]';
 COMMENT ON COLUMN copy_reconcile_log.created_at IS '생성 시각';
 COMMENT ON COLUMN copy_reconcile_log.updated_at IS '최종 변경 시각';
 
