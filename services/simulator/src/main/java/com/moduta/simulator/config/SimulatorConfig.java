@@ -20,6 +20,7 @@ public class SimulatorConfig {
                 ServiceModule.SIMULATOR,
                 Map.of(
                         CommonError.INVALID_REQUEST, SimulatorErrorCode.SIM_INVALID_REQUEST,
+                        CommonError.INVALID_CURSOR, SimulatorErrorCode.SIM_INVALID_REQUEST,
                         CommonError.INTERNAL_AUTH_REQUIRED, SimulatorErrorCode.SIM_INTERNAL_AUTH_REQUIRED,
                         CommonError.CALLER_NOT_ALLOWED, SimulatorErrorCode.SIM_INTERNAL_AUTH_REQUIRED));
     }

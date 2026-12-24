@@ -43,7 +43,7 @@ COMMENT ON COLUMN virtual_device.device_id IS '가상 단말 번호. simulator�
 COMMENT ON COLUMN virtual_device.public_key IS '단말 공개키(Ed25519, 32바이트). rental이 사건을 구별하는 값 [F-SIM-01·05·07~11]';
 COMMENT ON COLUMN virtual_device.key_fingerprint IS '공개키의 SHA-256 소문자 16진수. 콘솔에 보이는 지문이고 자전거 사본과 잇는 값(Bike ERD device_binding.key_fingerprint와 같은 계산) [F-SIM-01·05·11]';
 COMMENT ON COLUMN virtual_device.private_key_enc IS '암호화한 단말 개인키. 평문은 저장하지 않고 어떤 API도 돌려주지 않음(R-SIM-02) [F-SIM-01·07~10]';
-COMMENT ON COLUMN virtual_device.enc_key_id IS '개인키, 단말 임시 개인키, 세션 키를 암호화한 배포 비밀값의 이름(안). 비밀값을 바꿀 때 어느 값으로 풀지 가림 [F-SIM-01]';
+COMMENT ON COLUMN virtual_device.enc_key_id IS '개인키, 단말 임시 개인키, 세션 키를 암호화한 배포 비밀값의 이름(v1). 비밀값을 바꿀 때 어느 값으로 풀지 가림 [F-SIM-01]';
 COMMENT ON COLUMN virtual_device.bike_no IS '연결된 자전거 식별번호(001-000123). NULL이면 연결 대기 [F-SIM-01~11]';
 COMMENT ON COLUMN virtual_device.tenant_id IS '연결된 자전거의 지자체 번호. 식별번호와 함께 넣고 함께 뗌 [F-SIM-02·05·10·11]';
 COMMENT ON COLUMN virtual_device.linked_at IS '식별번호를 연결한 시각 [F-SIM-01·11]';

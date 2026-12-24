@@ -1,0 +1,6 @@
+# 로컬에서만 쓰는 고정값이다. 배포 환경의 키는 Vault에서 환경 변수로 받는다(D-SIM-37).
+moduta:
+  simulator:
+    encryption:
+      keys:
+        v1: bW9kdXRhLWxvY2FsLXNpbXVsYXRvci1vbmx5LWtleSE=
