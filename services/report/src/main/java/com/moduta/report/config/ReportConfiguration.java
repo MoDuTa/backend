@@ -2,7 +2,7 @@ package com.moduta.report.config;
 
 import static com.moduta.report.domain.report.ReportErrorCode.RPT_FORBIDDEN;
 import static com.moduta.report.domain.report.ReportErrorCode.RPT_INVALID_INPUT;
-import static com.moduta.report.domain.report.ReportErrorCode.RPT_TENANT_MISMATCH;
+import static com.moduta.report.domain.report.ReportErrorCode.RPT_REGION_MISMATCH;
 
 import com.moduta.common.core.error.CommonError;
 import com.moduta.common.core.error.CommonErrorCodes;
@@ -31,7 +31,7 @@ public class ReportConfiguration {
                         CommonError.INVALID_CURSOR,
                         RPT_INVALID_INPUT,
                         CommonError.TENANT_MISMATCH,
-                        RPT_TENANT_MISMATCH,
+                        RPT_REGION_MISMATCH,
                         CommonError.CALLER_NOT_ALLOWED,
                         RPT_FORBIDDEN));
     }
