@@ -576,6 +576,8 @@ erDiagram
 
 종료 사유와 정정 원인은 요금 확정·정정(EV-RNT-02)에 이 코드 그대로 담습니다. billing은 앞 차수의 `end_reason`이 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`일 때만 정정을 받습니다(Billing F-BIL-12). 정정 원인 코드는 제안값입니다.
 
+`rental.user_id`가 NULL인 대여(탈퇴 확정)는 EV-RNT-02의 `userId`를 null로 보냅니다. 첫 확정과 다시 보내기도 같습니다(D-RNT-184).
+
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `billing_result` | APPLIED | 반영 완료 | D-RNT-74 |
@@ -619,7 +621,7 @@ erDiagram
 | INDEX | `ix_endrec_resent` | `(resent_on, rental_id) WHERE resent_on IS NOT NULL` | 정정 재전송 대조 | F-RNT-32 |
 | INDEX | `ix_endrec_unused` | `(unused_fixed_on, rental_id) WHERE unused_fixed_on IS NOT NULL` | 미이용 정정 대조 | F-RNT-32 |
 
-정정 재전송은 `UPDATE rental_end_record SET resent_on = :오늘 WHERE rental_id = ? AND resent_on IS NULL`, 미이용 정정은 `unused_fixed_on IS NULL` 조건으로 한 번만 기록합니다. 전송 재시도는 날짜를 바꾸지 않아 두 번 세지 않습니다.
+정정 재전송은 `UPDATE rental_end_record SET resent_on = :오늘 WHERE rental_id = ? AND resent_on IS NULL`, 미이용 정정은 `unused_fixed_on IS NULL` 조건으로 한 번만 기록합니다. 전송 재시도는 날짜를 바꾸지 않아 두 번 세지 않습니다. `rental.user_id`가 NULL인 대여(탈퇴 확정)는 정정으로 다시 보내지 않으므로 `resent_on`도 채우지 않습니다(D-RNT-184).
 
 ### 3.7 notice_sent
 
@@ -1643,7 +1645,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | CHECK | `ck_feestate_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | INDEX | `ix_feestate_user` | `(user_id) WHERE is_blocking` | 이용자에게 막는 요금이 있는지 확인. 대여 가능 조회, 자리 잡기, 탈퇴 잠금 | F-RNT-27·33 |
 
-요금 등록(자리 해제의 차수 1, 또는 미뤘던 첫 확정의 EV-RNT-02): `INSERT … (is_blocking = first_amount > 0) ON CONFLICT (rental_id) DO UPDATE SET user_id = …, first_amount = …, is_blocking = (EXCLUDED.first_amount > 0 AND rental_fee_state.applied_revision IS NULL), … WHERE rental_fee_state.first_amount IS NULL`. 반영 완료가 먼저 와 있으면 막지 않습니다(E5). 차수 2 이상은 이 테이블을 바꾸지 않습니다(D-RNT-113).
+요금 등록(자리 해제의 차수 1, 또는 미뤘던 첫 확정의 EV-RNT-02): `INSERT … (is_blocking = first_amount > 0) ON CONFLICT (rental_id) DO UPDATE SET user_id = …, first_amount = …, is_blocking = (EXCLUDED.first_amount > 0 AND rental_fee_state.applied_revision IS NULL), … WHERE rental_fee_state.first_amount IS NULL`. 반영 완료가 먼저 와 있으면 막지 않습니다(E5). 차수 2 이상은 이 테이블을 바꾸지 않습니다(D-RNT-113). `userId`가 null인 첫 확정(탈퇴 확정)도 이 테이블을 바꾸지 않습니다. 막을 회원이 없고, 넣으면 `ck_feestate_block`에 걸립니다(D-RNT-184).
 
 반영 완료(EV-BIL-01): `INSERT … (applied_revision) ON CONFLICT DO UPDATE SET applied_revision = GREATEST(…), is_blocking = false, cleared_at = …`. 어느 차수든 막기를 풉니다. 최종 거절은 아무것도 바꾸지 않습니다(D-RNT-74).
 
@@ -1714,7 +1716,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 
 대여 종료(EV-RNT-03): `INSERT … ON CONFLICT (ride_id) DO UPDATE SET (내역 값) … WHERE NOT ride_history.is_end_received`. 먼저 받은 요금 값은 건드리지 않습니다. '정정' 표시가 있는 재전송도 같은 문장이라 새로 만들지 않습니다.
 
-요금 확정·정정(EV-RNT-02): `INSERT … ON CONFLICT DO UPDATE SET fee_revision = …, fee_amount = …, end_reason = …, ended_at = …, return_station_id = … WHERE ride_history.fee_revision IS NULL OR ride_history.fee_revision < EXCLUDED.fee_revision`. 대여 종료보다 먼저 오면 요금만 든 행이 생깁니다(E2).
+요금 확정·정정(EV-RNT-02): `INSERT … ON CONFLICT DO UPDATE SET fee_revision = …, fee_amount = …, end_reason = …, ended_at = …, return_station_id = … WHERE ride_history.fee_revision IS NULL OR ride_history.fee_revision < EXCLUDED.fee_revision`. 대여 종료보다 먼저 오면 요금만 든 행이 생깁니다(E2). `user_id`는 바꾸지 않으므로, 탈퇴로 연결을 끊은 행은 끊긴 채로 요금만 바뀝니다(D-RNT-184).
 
 철거 전 보존도 같은 키로 합칩니다. 최신 차수를 유지하고 `is_detail_preserved`와 대여소 이름, 비어 있던 반납 예정 시각, 보존 만료 시각을 채웁니다. 이벤트는 다시 보내지 않습니다.
 

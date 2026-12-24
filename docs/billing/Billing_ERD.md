@@ -571,6 +571,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `amount` | integer | N | 없음 | 최신 반영 차수의 확정 요금(원). 0이면 추가 요금 없음 | F-BIL-07·12·17 |
 | `end_reason` | varchar(30) | N | 없음 | 최신 반영 차수의 종료 사유. rental이 준 코드 그대로 | F-BIL-07·12·17 |
 | `is_no_charge_end` | boolean | N | false | 요금 없이 종료로 끝났는지(D-BIL-15) | F-BIL-12·16·17 |
+| `is_user_withdrawn` | boolean | N | false | 탈퇴한 회원의 대여 표시. 회원 번호가 빈 EV-RNT-02를 받으면 참으로 바꾸고 되돌리지 않음(D-BIL-60) | F-BIL-12·17·19 |
 | `first_applied_at` | timestamptz | N | 없음 | 첫 확정을 반영한 시각 | F-BIL-17 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
@@ -583,6 +584,10 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_charge_user` | `(user_id, tenant_id)` | 회원·지자체 귀속 대조(F-BIL-07 1단계) | NF-BIL-03 |
 
 **차수를 반영하는 방법.** `UPDATE rental_charge SET applied_revision = :n, … WHERE rental_id = ? AND applied_revision < :n`. 바뀐 행이 0이면 이미 반영한 차수이거나 낮은 차수이므로 금액과 미납을 바꾸지 않고 저장한 결과의 EV-BIL-01만 다시 보냅니다(F-BIL-17 E1).
+
+**회원 번호가 없는 요금 확정·정정(D-BIL-60).** 탈퇴가 확정된 회원의 대여는 EV-RNT-02의 `userId`가 null입니다. 이 테이블에 그 대여가 있으면 `user_id`를, 없으면 `passId`로 찾은 `pass.user_id`를 씁니다. 두 값 모두 저장한 뒤 바뀌지 않으므로 `member` 행을 잡기 전에 읽습니다.
+
+첫 확정이면 `is_user_withdrawn`을 참으로 넣고, 이미 받은 대여면 `UPDATE rental_charge SET is_user_withdrawn = true WHERE rental_id = ? AND tenant_id = :봉투의 지자체 AND NOT is_user_withdrawn`을 그 차수를 처리하는 트랜잭션에서 함께 실행합니다. 정정을 보관할 때(`HELD`)와 같은 차수를 다시 받을 때도 실행합니다. 지자체가 달라 거절하는 차수는 표시하지 않습니다. 요금 정정과 차액 환불 완료 알림은 이 값이 참이거나 `ix_wlock_confirmed`로 탈퇴 확정을 찾으면 보내지 않습니다.
 
 ### 3.10 charge_revision
 
@@ -1149,7 +1154,7 @@ billing이 다른 서비스에 주는 번호는 받는 쪽 ERD가 같은 길이�
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
 | `purchase_order`, `pass`, `pass_usage`, `pass_refund` | 이용권의 효력이 끝난 시각(만료·환불·소멸)부터 5년(안). 취소된 주문은 취소 시각부터 | 탈퇴 확정 때 지우지 않고 이용권만 소멸로 바꿈. 회원 번호는 그대로 둠(개인 식별 정보는 account에만 있음). 중앙 스키마라 지자체 철거와 무관하고, 운영 종료 뒤에도 환불과 이력 조회를 계속 제공 | 0.1, F-BIL-20 2단계, 부록 B.5 |
-| `rental_charge`, `charge_revision`, `arrears`, `arrears_payment`, `arrears_payment_item`, `charge_correction`, `diff_refund` | 미납이 납부·취소된 시각부터 5년(안). 미납 상태인 채권은 기간과 관계없이 둠 | 위와 같음. 미납이 남은 회원은 탈퇴 잠금에서 거절되므로 탈퇴로 채권이 없어지지 않음 | F-BIL-13 E1, 부록 B.5 |
+| `rental_charge`, `charge_revision`, `arrears`, `arrears_payment`, `arrears_payment_item`, `charge_correction`, `diff_refund` | 미납이 납부·취소된 시각부터 5년(안). 미납 상태인 채권은 기간과 관계없이 둠 | 위와 같음. 미납이 남은 회원은 탈퇴 잠금에서 거절되므로 탈퇴로 채권이 없어지지 않음. 탈퇴 잠금 뒤에 처음 등록한 미납도 탈퇴 확정 뒤에 그대로 둠(D-BIL-60) | F-BIL-13 E1, 부록 B.5 |
 | `succession_request`, `succession_alias` | 받은 시각부터 5년(안) | integration과 tenant가 철거 전 저장 결과 조회로 대조하므로(D-BIL-56) 그 지역의 철거 확인이 끝나기 전에는 지우지 않음. 발급한 이용권이 남아 있으면 그 이용권의 보존이 끝날 때까지 둠 | D-BIL-43·48 |
 | `member`, `withdrawal_lock` | 그 회원의 다른 청구 기록이 모두 지워질 때까지 | 탈퇴 확정 뒤에도 승계 거절 판정에 `withdrawal_lock`의 확정 기록을 씀 | D-BIL-35 |
 | `ops_case`, `ops_case_history` | 닫은 시각부터 5년(안) | 대상 기록과 함께 삭제 | D-BIL-36 |
