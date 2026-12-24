@@ -332,7 +332,7 @@ erDiagram
 
 1. 유일 제약. 같은 단말 사건, 같은 신고·스캔, 같은 알림, 같은 차수가 두 번 들어가지 않게 합니다. `INSERT … ON CONFLICT DO NOTHING`이 1건일 때만 다음 일을 합니다.
 2. 조건을 건 갱신. `UPDATE … WHERE 번호 = ? AND status = 이전 상태`처럼 읽은 값을 조건에 넣고, 바뀐 행이 1일 때만 같은 트랜잭션에서 이벤트와 알림을 넣습니다. 두 pod의 스케줄이 같은 대여를 잡아도 한쪽만 1건이 됩니다.
-3. 행 잠금. 대여소별 재고의 수량과 차수는 `station_stock` 행을 잡고 바꿉니다(D-RNT-107). 신고 처리 결정은 대여, 자전거, 신고 행을 잡고 판정합니다(D-RNT-178, 3.21). 중앙의 자리는 `user_slot` 한 행의 조건부 갱신이라 따로 잠그지 않습니다.
+3. 행 잠금. 대여소별 재고의 수량과 차수는 `station_stock` 행을 잡고 바꿉니다(D-RNT-107). 신고 처리 결정은 대여, 자전거, 신고 행을 잡고 판정합니다(D-RNT-178, 3.21). 잠금 결과의 반영과 요금 미확정 대여의 첫 확정은 대여 행을 잡고 판정합니다(D-RNT-181, 3.4). 중앙의 자리는 `user_slot` 한 행의 조건부 갱신이라 따로 잠그지 않습니다.
 
 ### 지역 rental
 
@@ -520,6 +520,12 @@ erDiagram
 
 종료 사유, 종료 시각, 반납 대여소는 정정으로 바뀔 수 있습니다. 바뀌기 전 값은 `rental_fee`의 앞 차수와 `rental_end_record`에 남습니다.
 
+초과 요금은 `due_at`에 `theft_hours`를 더한 시각까지만 계산합니다(R-RNT-10, D-RNT-182). `theft_hours`는 요금 항목과 함께 고정되므로 새 컬럼이 필요 없습니다. `ended_at`에는 실제 종료 시각을 그대로 저장합니다.
+
+관리자 반납 보정으로 끝난 대여에 늦게 온 잠금(F-RNT-03 A4)은 `rental` 행을 `SELECT … FOR UPDATE`로 잡은 뒤 `lock_judgement`와 `device_event`로 조건을 확인합니다. 맞으면 `UPDATE rental SET ended_at = :잠근 시각, … WHERE rental_id = ? AND end_reason = 'ADMIN_RETURN' AND ended_at > :잠근 시각`이 1건일 때만 같은 트랜잭션에서 `rental_fee`의 다음 차수와 EV-RNT-02를 넣습니다. `fee_revision`이 0이면 `ended_at`과 `is_late_return`만 바꿉니다.
+
+잠금 결과를 반영하는 트랜잭션은 반납 판정 결과와 상관없이 `rental` 행을 먼저 잡고, 잡은 뒤에 읽은 상태로 기본 흐름, A3, A4, E4 가운데 하나를 고릅니다. 사건 저장과 이 처리는 한 트랜잭션입니다. 잡기 전에 읽은 상태로 고르면 그사이 신고 처리가 끝난 대여의 잠금이 감액도 이상 건도 없이 묻힙니다. 요금 미확정 대여의 첫 확정(F-RNT-15)도 `rental` 행을 잡은 뒤의 `ended_at`으로 계산합니다. 잡기 전의 값으로 계산하면 A4가 앞당기기 전의 종료 시각으로 요금이 확정됩니다.
+
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `status` | RIDING | 이용 중 | 0.3 |
@@ -566,14 +572,14 @@ erDiagram
 
 요금 처리 결과(EV-BIL-01)는 `UPDATE rental_fee SET billing_result = ?, … WHERE rental_id = ? AND revision = ? AND billing_result IS NULL`로 반영합니다. 반영 완료면 같은 트랜잭션에서 `revision < ?`이고 결과가 없는 차수를 `SUPERSEDED`로 닫습니다. 최종 거절은 그 차수만 닫습니다. '요금 정정 최종 거절' 이상 건은 이 갱신의 결과와 관계없이 `dedupe_key = '{대여 번호}:{차수}'`로 `INSERT … ON CONFLICT DO NOTHING`을 합니다. 더 큰 차수가 먼저 반영돼 이미 `SUPERSEDED`인 차수의 거절도 기록되고, 대여·차수당 한 번입니다.
 
-종료 사유와 정정 원인은 요금 확정·정정(EV-RNT-02)에 이 코드 그대로 담습니다. billing은 `end_reason`의 `THEFT_CONVERTED`와 `THEFT_REPORTED`를 구분해 씁니다(Billing F-BIL-12). 정정 원인 코드는 제안값입니다.
+종료 사유와 정정 원인은 요금 확정·정정(EV-RNT-02)에 이 코드 그대로 담습니다. billing은 앞 차수의 `end_reason`이 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`일 때만 정정을 받습니다(Billing F-BIL-12). 정정 원인 코드는 제안값입니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `billing_result` | APPLIED | 반영 완료 | D-RNT-74 |
 | `billing_result` | REJECTED | 최종 거절. 그 차수만 재전송을 멈추고 이상 건을 남김 | D-RNT-74 |
 | `billing_result` | SUPERSEDED | 더 큰 차수의 반영 완료로 재전송을 멈춤 | D-RNT-74 |
-| `correction_cause` | EVIDENCE_RETURN | 도난 전환 전에 잠근 증거가 뒤늦게 와 반납으로 정정(안) | F-RNT-03 A3-1, D-RNT-84 |
+| `correction_cause` | EVIDENCE_RETURN | 늦게 온 단말 잠금 기록으로 종료 시각을 앞당김(안). 도난 전환 전에 잠근 증거면 `end_reason`이 `RETURNED`로 바뀌고, 관리자 반납 보정 뒤 늦게 온 잠금이면 `ADMIN_RETURN` 그대로 | F-RNT-03 A3-1·A4, D-RNT-84·181 |
 | `correction_cause` | REPORT_RETURN | 신고 처리의 반납 보정(안) | F-RNT-07 |
 | `correction_cause` | REPORT_NO_CHARGE | 신고 처리의 요금 없이 종료(안) | F-RNT-07 A2 |
 | `correction_cause` | REPORT_END | 신고 처리의 종료 후 점검·보정 없이 종료(안) | F-RNT-07 |
@@ -725,7 +731,7 @@ erDiagram
 | `result` | RETURNED | 반납 | F-RNT-03 |
 | `result` | TEMP_LOCKED | 반납 불가(임시잠금) | F-RNT-03 |
 | `result` | FOUND | 자동 발견·신호 복구로 대기 | F-RNT-09 A1·A2 |
-| `result` | RECORDED | 상태를 바꾸지 않고 기록만(끝난 대여의 잠금 등) | D-RNT-64 |
+| `result` | RECORDED | 상태를 바꾸지 않고 기록만(끝난 대여의 잠금 등). 관리자 반납 보정 뒤 늦게 온 잠금으로 종료 시각을 앞당겨도 이 값 | D-RNT-64·181 |
 | `deny_reason` | NO_BEACON | 비콘을 인식하지 못함 | D-RNT-53 |
 | `deny_reason` | BEACON_UNKNOWN | 비콘 확인 불가(사본에 없는 비콘) | D-RNT-66 |
 | `deny_reason` | STATION_CLOSED | 운영하지 않는 대여소 | D-RNT-15 |

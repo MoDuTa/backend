@@ -1636,7 +1636,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | revision | integer | Y | 확정 차수. 1부터 |
 | userId | string | Y | 회원 번호 |
 | result | string | Y | `APPLIED` 반영 완료, `REJECTED` 최종 거절. 받는 쪽은 둘 다 그 차수의 재전송을 멈추고, `REJECTED`는 이상 건으로 남김. 새 대여 막기는 `APPLIED`만 풂 |
-| rejectReason | string | N | `REJECTED`일 때만. `TENANT_MISMATCH` 지자체 불일치, `NOT_THEFT_CHARGE` 도난 요금이 아님, `AMOUNT_INCREASED` 증액 정정, `REFUND_OVER_PAID` 환불 예정 총액이 납부액을 넘음 |
+| rejectReason | string | N | `REJECTED`일 때만. `TENANT_MISMATCH` 지자체 불일치, `NOT_THEFT_CHARGE` 정정할 수 있는 요금이 아님(앞 차수의 종료 사유가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`이 아님), `AMOUNT_INCREASED` 증액 정정, `REFUND_OVER_PAID` 환불 예정 총액이 납부액을 넘음 |
 | amount | integer | Y | 그 차수로 billing이 받은 확정 요금(원) |
 | processedAt | string | Y | 처리 시각 |
 
@@ -1691,7 +1691,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 
 | alertType | 발행 시점·기능 | causeId | 전달 | params |
 |---|---|---|---|---|
-| BIL_CHARGE_CORRECTED | F-BIL-12 도난 요금 정정과 차액 환불 요청에서 정정 취소·감액을 반영했을 때 | `{rentalId}:{revision}` | 알림함과 푸시 | rentalId, beforeAmount, afterAmount, refundAmount |
+| BIL_CHARGE_CORRECTED | F-BIL-12 도난 요금 정정과 차액 환불 요청에서 정정 취소·감액을 반영했을 때. 금액이 그대로인 정정은 보내지 않음 | `{rentalId}:{revision}` | 알림함과 푸시 | rentalId, beforeAmount, afterAmount, refundAmount |
 | BIL_DIFF_REFUND_COMPLETED | F-BIL-19 환불 결과 반영에서 차액 환불 완료 | 환불 사유 번호 | 알림함만 | rentalId, refundAmount, cardCancelAmount, mileageRestoreAmount |
 | BIL_PAYMENT_SUCCEEDED | F-BIL-18 결제 종료와 청구 반영에서 확인 중으로 안내했던 결제의 최종 성공. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType, passId 또는 paidArrearsCount |
 | BIL_PAYMENT_FAILED | F-BIL-18에서 확인 중으로 안내했던 결제의 최종 실패. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType |

@@ -166,7 +166,7 @@ erDiagram
 | `arrears` | 대여 하나의 초과·도난 요금 채권 | 미납 | `central_billing` | 0원보다 큰 요금이 확정된 대여 수 |
 | `arrears_payment` | 한 지자체의 미납을 묶어 납부하는 시도 한 번 | 미납 결제 요청 | `central_billing` | 미납 납부 시도 수. 납부 없이 끝난 시도도 남음 |
 | `arrears_payment_item` | 미납 결제 요청에 담은 미납 한 건과 금액 | 미납 결제 요청 | `central_billing` | 미납 결제 요청 수 × 평균 대상 수 |
-| `charge_correction` | 반영한 도난 요금 정정 한 건과 차액 환불의 진행 | 도난 요금 정정·차액 환불 | `central_billing` | 도난 요금이 감액된 횟수. 드묾 |
+| `charge_correction` | 반영한 도난 요금 정정 한 건과 차액 환불의 진행 | 도난 요금 정정·차액 환불 | `central_billing` | 도난 요금이나 관리자 반납 보정 요금이 감액된 횟수. 드묾 |
 | `diff_refund` | 차액 환불을 payment에 요청한 시도 한 번 | 도난 요금 정정·차액 환불 | `central_billing` | 차액이 생긴 정정 수 + 실패 뒤 다시 시도한 횟수 |
 | `ops_case` | 사람이 확인해야 하는 건 하나. 수동 확인의 배정도 여기에 | 수동 확인 배정 | `central_billing` | 드묾. 이상 건과 수동 확인 건 |
 | `ops_case_history` | 확인 건의 배정·대조·재시작 이력 | 수동 확인 배정 | `central_billing` | 확인 건마다 2~5줄 |
@@ -624,7 +624,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `result` | HELD | 보관한 정정. 미납 결제가 끝나면 반영. EV-BIL-01을 아직 보내지 않음 | F-BIL-12 E1 |
 | `result` | SUPERSEDED | 보관 중에 더 큰 차수가 와서 반영하지 않고 끝냄 | F-BIL-12 E1 |
 | `reject_reason` | TENANT_MISMATCH | 다른 지자체 | F-BIL-12 E2 |
-| `reject_reason` | NOT_THEFT_CHARGE | 앞 차수가 도난 요금이 아님 | F-BIL-12 E2 |
+| `reject_reason` | NOT_THEFT_CHARGE | 정정할 수 있는 요금이 아님. 앞 차수의 종료 사유가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`이 아님 | F-BIL-12 E2, D-BIL-17 |
 | `reject_reason` | AMOUNT_INCREASED | 금액 증가 | F-BIL-12 E2, D-BIL-17 |
 | `reject_reason` | REFUND_OVER_PAID | 환불 요청 합계가 최초 납부액을 넘음 | F-BIL-12 E3 |
 
@@ -1126,7 +1126,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 
 정책 버전 번호는 policy `document_version.version_id`(40자), 상품 번호는 policy `pass_product.product_code`(40자), 상품 이름은 100자입니다. 부분환불 코드는 policy의 `NONE`·`PRORATED`를 그대로 씁니다. 청구 담당자 상태는 account의 `ACTIVE`·`STOPPED`입니다.
 
-`rental_charge`·`charge_revision`의 `end_reason`과 `correction_cause`의 코드 목록은 [Rent ERD](../rental/Rent_ERD.md)의 `rental_fee`가 원본입니다. 종료 사유는 `RETURNED`, `ADMIN_RETURN`, `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_CLOSED` 다섯 값이고 billing은 뒤의 도난 두 값을 구분해 씁니다(F-BIL-12). 정정 원인 코드는 제안값이라 CHECK로 묶지 않고 30자로 받습니다.
+`rental_charge`·`charge_revision`의 `end_reason`과 `correction_cause`의 코드 목록은 [Rent ERD](../rental/Rent_ERD.md)의 `rental_fee`가 원본입니다. 종료 사유는 `RETURNED`, `ADMIN_RETURN`, `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_CLOSED` 다섯 값이고 billing은 앞 차수가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`일 때만 정정을 받습니다(F-BIL-12). 정정 원인 코드는 제안값이라 CHECK로 묶지 않고 30자로 받습니다.
 
 billing이 다른 서비스에 주는 번호는 받는 쪽 ERD가 같은 길이로 저장합니다. payment의 `source_id`에는 구매 주문 번호 또는 미납 결제 요청 번호, `source_item_id`에는 구매 주문 번호 또는 미납 번호, `refund_reason_id`에는 환불 시도 번호 또는 차액 환불의 환불 사유 번호가 들어갑니다(D-BIL-49, [Payment ERD](../payment/Payment_ERD.md) 4장).
 
