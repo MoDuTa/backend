@@ -321,6 +321,7 @@ CREATE TABLE rental_charge (
     amount                              integer NOT NULL,
     end_reason                          varchar(30) NOT NULL,
     is_no_charge_end                    boolean DEFAULT false NOT NULL,
+    is_user_withdrawn                   boolean DEFAULT false NOT NULL,
     first_applied_at                    timestamptz NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
@@ -334,6 +335,7 @@ COMMENT ON COLUMN rental_charge.applied_revision IS '최신 반영 차수. 이�
 COMMENT ON COLUMN rental_charge.amount IS '최신 반영 차수의 확정 요금(원). 0이면 추가 요금 없음 [F-BIL-07·12·17]';
 COMMENT ON COLUMN rental_charge.end_reason IS '최신 반영 차수의 종료 사유. rental이 준 코드 그대로 [F-BIL-07·12·17]';
 COMMENT ON COLUMN rental_charge.is_no_charge_end IS '요금 없이 종료로 끝났는지(D-BIL-15) [F-BIL-12·16·17]';
+COMMENT ON COLUMN rental_charge.is_user_withdrawn IS '탈퇴한 회원의 대여 표시. 회원 번호가 빈 EV-RNT-02를 받으면 참으로 바꾸고 되돌리지 않음(D-BIL-60) [F-BIL-12·17·19]';
 COMMENT ON COLUMN rental_charge.first_applied_at IS '첫 확정을 반영한 시각 [F-BIL-17]';
 COMMENT ON COLUMN rental_charge.created_at IS '생성 시각';
 COMMENT ON COLUMN rental_charge.updated_at IS '최종 변경 시각';
