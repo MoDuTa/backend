@@ -29,7 +29,7 @@ public class DeploymentAutoConfiguration {
                 : ServiceAddresses.local(local.ports());
     }
 
-    /** 판정 시각은 모두 이 시계에서 받는다. 시험은 움직일 수 있는 시계로 바꾼다. */
+    /** pod의 시계. DB에 저장한 기한은 common:persistence의 {@code DatabaseTime}으로 판정한다. 시험은 움직일 수 있는 시계로 바꾼다. */
     @Bean
     @ConditionalOnMissingBean
     Clock clock() {
