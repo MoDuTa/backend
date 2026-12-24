@@ -4158,6 +4158,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632941
 - 호출: gateway. 보호 요청에서 Redis 세션 기록이 없거나 불완전할 때, '원본 확인' 표시가 있거나 Redis가 답하지 않을 때 요청마다 부른다(Gateway F-GWY-01 A1). 응답 대기 1초. 무응답: gateway는 503 `GWY_SESSION_CHECK_UNAVAILABLE`로 막고 이전 승인 결과를 다시 쓰지 않는다(F-ACC-20 E1).
 - account는 토큰에서 읽은 계정 번호·세션 번호·세션 버전을 원본과 대조하고 계정 상태, 최초 변경 필요 여부, 지자체 MASTER의 준비 전환 확인 여부로 세션 종류를 정해 답한다. 허용 업무와 역할·관할 판정은 gateway가 한다(Gateway R-GWY-03). 요청한 세션이 현재 유효할 때만 원본으로 Redis 사본을 복구한다. 이전 토큰에 대한 차단 응답을 현재 세션의 차단 기록으로 저장하지 않는다.
 - 통과할 수 없는 세션은 오류가 아니라 200의 `result = BLOCKED`로 답한다.
+- gateway는 세션 키를 `GET`으로만 읽는다. 세션의 순번 비교와 쓰기는 account가 한다.
+- **세션 키 만료(안)** · 절대 만료 시각이 있으면 그 시각까지 남은 초를 쓴다(최소 1초). 원본 확인 표시와 절대 만료 시각이 없는 차단 기록은 24시간이다. 같은 정상 사본의 수명은 연장하지 않는다. 키가 남아 있어도 절대 만료 시각부터 세션을 허용하지 않는다. 키가 먼저 사라지면 gateway가 위 절차대로 요청마다 원본을 확인한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -4367,6 +4369,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 
 - POST `/internal/account/migrations/prechecks` · F-ACC-29 이관 회원 일괄 등록(0. 사전 검사) · R-ACC-13·14·15 · D-ACC-41(확정)·62·65·67
 - 호출: 지역 integration(Integration F-ITG-09 이관 대상 회원 계정 등록·연결). 기존 기관이 거부 마감일(기존 서비스 종료 7일 전(안))에 확정한 명단을 지자체가 준비 상태일 때 미리 받고, 거부 마감 뒤 새로 가입한 회원은 종료 시점 최종 자료를 새 확정본 버전으로 받는다. 무응답: integration은 그 기관의 분할 전송을 멈추고, 최초 요청의 응답만 잃었으면 같은 본문으로 다시 보낸다.
+- 계정 사전 등록을 포함한 회원 이관은 [지역 통지 발행과 구독](#acc-region-topics)을 확인한 뒤 시작한다. 이 조건은 [회원 등록](#api-acc-62)에도 적용한다.
 - 같은 기관의 모든 원천 시스템을 포함한 종료 확정본을 account가 읽어, 서로 다른 원천 회원이 같은 전화번호를 쓰는지 확인한다. 전화번호와 이름 원문은 account만 읽고, 010 휴대전화로 정규화한 번호와 공백을 모두 지운 이름으로 회원별 본인 대조값(`PHONE_NAME`)을 만든다. 응답은 검사 완료 여부와 문제가 있는 원천 회원 참조·사유뿐이다. 회원별 원본 대조값은 account가 만들어 기관·확정본 버전·회원 참조에 연결하고 응답으로 주고받지 않는다.
 - 확정 명단은 기존 기관이 이전을 거부한 회원만 뺀 전원이다(Integration D-ITG-47). 지자체별 자동·동의 선택과 `migrationMode`는 없앴다. 0명이면 호출하지 않는다. 정정본은 재검사하고 이미 등록한 건은 유지한다.
 - integration은 검사 결과에 포함된 회원을 등록 전에 보류한다. 사유 대응은 `DUPLICATE` → `PHONE_DUPLICATE`, `INVALID` → `PHONE_INVALID`, `CONFLICT` → `OWNER_CONFLICT`다. 이 회원은 API-ACC-62 묶음에서 빼며 등록 결과를 임의로 기록하지 않는다.
@@ -4386,6 +4389,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 | body | migrationRef | string | Y | 이관 번호 | 40자 이하 |
 | body | sourceSystemIds[] | array | Y | 이 기관의 모든 원천 시스템 식별값 | 각 40자 이하. 1개 이상 |
 | body | memberDataRef | string | Y | account만 읽는 회원 자료 참조(확정본 전체) | 200자 이하 |
+
+`memberDataRef`는 API-ACC-61·62 모두 이관 원본 버킷 하나에서 지자체 번호 아래의 account 전용 자료를 가리킨다. integration은 참조만 전달하고 전화번호·이름 원문은 중앙 account만 읽는다. 아래 `moduta-migration`은 배포 설정으로 받는 버킷 이름의 예시다. `001/` 아래의 세부 경로도 예시이며 [#92](https://github.com/MoDuTa/backend/issues/92)에서 정한다.
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -4420,7 +4425,7 @@ Content-Type: application/json
   "sourceVersion": "v3",
   "migrationRef": "MIG-001-0001",
   "sourceSystemIds": ["SYS_A", "SYS_B"],
-  "memberDataRef": "s3://moduta-001-migration/members/v3/"
+  "memberDataRef": "s3://moduta-migration/001/account/members/v3/"
 }
 ```
 
@@ -4537,13 +4542,13 @@ Content-Type: application/json
       "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632601",
       "sourceSystemId": "SYS_A",
       "legacyMemberId": "000124",
-      "memberDataRef": "s3://moduta-001-migration/members/v3/SYS_A/000124"
+      "memberDataRef": "s3://moduta-migration/001/account/members/v3/SYS_A/000124"
     },
     {
       "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632602",
       "sourceSystemId": "SYS_A",
       "legacyMemberId": "000123",
-      "memberDataRef": "s3://moduta-001-migration/members/v3/SYS_A/000123"
+      "memberDataRef": "s3://moduta-migration/001/account/members/v3/SYS_A/000123"
     }
   ]
 }
@@ -5008,7 +5013,17 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 
 ## 4. 보내는 이벤트
 
-토픽은 공통 규격 4.1의 `central.account.{이벤트}`다. 봉투는 `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `tenantId`, `payload`이고 업무 변경과 같은 트랜잭션의 `outbox_event`로 남긴다. 지역 서비스(지역 rental, field-ops, integration)는 자기 지역으로 제한된 메시지만 처리한다. EV-ACC-04와 EV-ACC-12·13은 자기 지역 외 구독·재처리 권한을 차단한다(인프라 설정 제안). 같은 결과를 다시 보낼 때는 처음의 값 그대로 보낸다.
+토픽은 공통 규격 4.1의 `central.account.{이벤트}`다. 봉투는 `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `tenantId`, `payload`이고 업무 변경과 같은 트랜잭션의 `outbox_event`로 남긴다. 지역 서비스(지역 rental, field-ops, integration)는 자기 지역으로 제한된 메시지만 처리한다. 같은 결과를 다시 보낼 때는 처음의 값 그대로 보낸다.
+
+<a id="acc-region-topics" name="acc-region-topics"></a>
+
+**지역 integration에 보내는 통지(안)**
+
+- [탈퇴 확정](#ev-acc-04)은 `central.account.withdrawal-confirmed-region-{tenantId}` 토픽으로 보낸다. [첫 로그인 완료](#ev-acc-12)와 [보류 변경](#ev-acc-13)은 `central.account.first-login-completed-region-{tenantId}`를 함께 쓴다. 뒤의 두 이벤트는 `eventType`으로 구분한다. 공통 탈퇴 확정 토픽과 각 이벤트의 메시지 키·본문은 유지한다.
+- account는 이관 요청을 원천 지자체별로 나눈다. 한 지역의 요청 번호만 `accountRequestIds`에 담고 같은 지자체 번호 세 자리(서울은 `001`)를 토픽 끝과 봉투의 `tenantId`에 쓴다. 발행 설정 `moduta.outbox.topics`에는 지역마다 `withdrawal-confirmed-region-001`, `first-login-completed-region-001`처럼 실제 번호를 붙인 이름을 등록한다.
+- 지자체를 추가하면 두 토픽을 발행 목록에 반영하고 account의 두 pod를 차례로 다시 띄운다. 각 pod에 새 목록이 적용됐는지, 두 토픽이 실제로 생성됐는지 확인한다. account의 쓰기 권한과 해당 지역 integration의 구독을 확인한 뒤에만 계정 사전 등록을 시작한다. 목록에 없는 토픽을 `Outbox.add`에 넘기면 같은 트랜잭션의 탈퇴 확정이나 첫 로그인도 실패한다.
+- D-ACC-51은 회원의 이관 기록이 남은 지자체를 탈퇴 확정 통지 대상에 포함한다. 재전송 대상도 처음과 같다. 철거 뒤에도 탈퇴 통지 대상이 남아 있거나 미발행·재전송 건이 있으면 해당 토픽을 발행 목록에 두고 쓰기 권한을 유지한다(안). 제거 조건은 7장에서 협의한다.
+- [공통 설계 10.4](../공통_설계문서.md#104-따로-모여-정할-것)의 권한으로 지역을 분리한다. 받은 쪽은 봉투의 `tenantId`가 없거나 구독한 토픽의 번호·자기 지역과 다르면 회원 조회·저장·파기 전에 중단한다. 탈퇴로 닫힌 건은 뒤늦은 등록 응답이나 첫 로그인·보류 변경 통지로 다시 열지 않는다.
 
 <a id="ev-acc-01" name="ev-acc-01"></a>
 
@@ -5110,7 +5125,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
 | `central.account.withdrawal-confirmed` | userId | 1 | 두 잠금이 승인돼 계정을 `WITHDRAWN`으로 바꿨을 때(F-ACC-09 5단계, F-ACC-26 3단계). F-ACC-26 4단계와 API-ACC-54가 같은 값으로 다시 보냄 | 중앙 rental·지역 rental(F-RNT-27 탈퇴 잠금, F-RNT-34), billing(F-BIL-20), mileage(F-MIL-09 회원 탈퇴 마일리지 소멸), notification(F-NTF-04), policy(F-POL-15 탈퇴 회원 이력 정리와 만료 파기) |
-| `central.account.withdrawal-confirmed-region` | userId | 1 | 위와 같은 때. 그 회원의 이관 기록이 있는 지자체마다 한 건. 봉투의 `tenantId`가 그 지자체 | 그 지자체의 지역 integration(미처리 이관 건 종료와 임시 자료 파기) |
+| `central.account.withdrawal-confirmed-region-{tenantId}`(안) | userId | 1 | 위와 같은 때. 그 회원의 이관 기록이 있는 지자체마다 한 건. 봉투의 `tenantId`가 그 지자체 | 그 지자체의 지역 integration(미처리 이관 건 종료와 임시 자료 파기) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -5119,7 +5134,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 | confirmedAt | string | Y | 탈퇴 확정 시각. 계정이 `WITHDRAWN`이 된 시각이고 다시 보내도 처음 값 |
 | accountRequestIds[] | array | N | 지역 토픽에서는 필수. 공통 토픽에서는 제외. 그 지자체의 계정 요청 번호 목록. 등록 응답을 받지 못한 건도 포함. 다른 지자체의 번호는 넣지 않음 |
 
-- 공통 토픽에는 이관 정보를 넣지 않는다. 지역 integration은 지역 토픽만 읽고, 회원 번호를 받기 전이어도 계정 요청 번호로 미처리 건을 닫는다. 중복 통지는 같은 탈퇴 요청으로 한 번만 처리하고, 늦게 온 등록 응답으로 닫힌 건을 다시 열지 않는다(D-ACC-51, 공통 설계 10.4). 지역 integration은 자기 지자체의 통지만 읽을 수 있다. 접근 제어 구현 방식은 인프라팀과 협의한다(7장).
+- 공통 토픽에는 이관 정보를 넣지 않는다. 지역 integration은 지역 토픽만 읽고, 회원 번호를 받기 전이어도 계정 요청 번호로 미처리 건을 닫는다. 중복 통지는 같은 탈퇴 요청으로 한 번만 처리하고, 늦게 온 등록 응답으로 닫힌 건을 다시 열지 않는다(D-ACC-51, 공통 설계 10.4). 지역 integration은 자기 지자체의 통지만 읽을 수 있다. [지역별 분리안](#acc-region-topics)은 integration·인프라팀과 협의한다(7장).
 - account는 개인정보를 파기하기 전에 지역별 계정 요청 번호를 탈퇴 요청에 묶어 둔다. 이관 기록이 없는 회원은 지역 토픽에 보내지 않는다.
 - mileage는 이 이벤트를 반영할 때 그때까지 저장한 이관분까지 소멸시킨다. account는 이관 보류를 묻지 않는다(D-ACC-45, Mileage D-MIL-36).
 
@@ -5447,7 +5462,7 @@ ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.account.first-login-completed-region` | tenantId + userId | 1 | API-ACC-19의 정상 전환과 같은 트랜잭션(F-ACC-30 5단계). API-ACC-82·91의 이관 건 넘겨받기와 같은 트랜잭션(F-ACC-32 A3) | 해당 지역 integration(F-ITG-09·15, 안) |
+| `central.account.first-login-completed-region-{tenantId}`(안) | tenantId + userId | 1 | API-ACC-19의 정상 전환과 같은 트랜잭션(F-ACC-30 5단계). API-ACC-82·91의 이관 건 넘겨받기와 같은 트랜잭션(F-ACC-32 A3) | 해당 지역 integration(F-ITG-09·15, 안) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -5484,7 +5499,7 @@ ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.account.first-login-completed-region` | tenantId + userId | 1 | 기존 보류 정정 시 API-ACC-62와 같은 트랜잭션에 해제 통지 저장. 과거 보류 통지는 재전송만 허용 | 해당 지역 integration(F-ITG-09·12·15, 안) |
+| `central.account.first-login-completed-region-{tenantId}`(안) | tenantId + userId | 1 | 기존 보류 정정 시 API-ACC-62와 같은 트랜잭션에 해제 통지 저장. 과거 보류 통지는 재전송만 허용 | 해당 지역 integration(F-ITG-09·12·15, 안) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -5659,7 +5674,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
 | [제안] 개인정보·인증 요청 본문을 로그와 추적 자료에서 제외하고 버전별 키 배포·차단·복원 절차를 공통 규격 5·7·9장에 명시 | D-ACC-75~77 · 외부 필드 추가 없음 | 공통 설계 담당·인프라 | 배포 전 |
-| [안] EV-ACC-12·EV-ACC-13의 토픽 이름·필드·지역 격리, `closureRef`·`closureConfirmedAt`의 이름 | API-ACC-61·62·93, EV-ACC-12·13 | 환우 님(integration), 인프라팀 | 이관 연동 시험 전 |
+| [안] EV-ACC-12·EV-ACC-13의 필드, `closureRef`·`closureConfirmedAt`의 이름 | API-ACC-61·62·93, EV-ACC-12·13 | 환우 님(integration), 인프라팀 | 이관 연동 시험 전 |
 | [연동 시험] 기존 본인 건이 있어도 조회당 한 번 대조, 키별 재시도·재확인, 파기 직전 완료 시각과 3년 경계, 개시 뒤 철회와 첫 로그인 양쪽 커밋 순서 및 다른 열린 건 보존 | API-ACC-19·62·93·94, EV-ACC-12 | integration | 이관 연동 시험 전 |
 | [회귀 시험] 로그인 허용을 확정한 뒤 저장 직전에 유일한 등록 건의 기한이 지나도 확정 시각으로 완료한다. 만료 시각과 같으면 정상 전환을 거절한다. | API-ACC-19·62, EV-ACC-12 | account | API 구현 PR |
 | [회귀 시험] 복구 요건을 충족하고 이관 건이 모두 만료되면 `RECOVERED`와 `isMigrationLinked = false`를 반환한다. 이관 완료 통지와 연결 알림은 0건이며 복구 보안 알림은 유지한다. | API-ACC-83, EV-ACC-11·12 | account | API 구현 PR |
@@ -5669,9 +5684,10 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | [안] 번호 변경으로 이관 건을 넘겨받을 때(F-ACC-32 A3, D-ACC-72)의 EV-ACC-12 `previousUserId`와 API-ACC-82·83·91 응답의 `isMigrationLinked` 이름. | API-ACC-62·82·83·91, EV-ACC-12 | 환우 님(integration), 앱 | 이관 연동 시험 전 |
 | [협의 제안] 개인 안내를 볼 수 없는 시민의 문의처는 기존 기관이 공고하고 로그인 후 일반 공지로 보완할지 | API-ACC-78, API-NTF-11·12 | 기존 기관·integration·notification | 종료 안내 전 |
 | EV-ACC-11에 더한 `SOCIAL_UNLINKED`의 문구와 `MIGRATION_LINKED`의 알림함 전용 채널 제안(D-NTF-51) | EV-ACC-11 | 한일 님(notification) | 알림 문구 확정 때 |
-| [제안] 지역별 통지를 읽기 전에 분리하는 접근 제어 방식. 타 지역 정보 차단은 확정(D-ACC-51) | EV-ACC-04, Integration F-ITG-09·15 | 환우 님(integration), 한일 님, 인프라팀 | 토픽 권한 설정 전 |
+| [제안] [지역별 토픽](#acc-region-topics) 두 종류의 이름·권한과 철거 뒤 발행 설정을 제거할 조건. 001과 002에 모두 이관 건이 있는 회원으로 각 지역의 구독·재전송 성공과 타 지역 접근 거부를 확인한다(D-ACC-51) | EV-ACC-04·12·13 | 환우 님(integration), 한일 님, 인프라팀 | 계정 사전 등록 전 |
+| [제안] 세션 사본은 절대 만료까지, 원본 확인 표시·만료 시각 없는 차단 기록은 24시간. 키 누락 시 원본 확인과 gateway의 세션 쓰기 거부를 시험한다 | API-ACC-57 | gateway·인프라팀 | Redis 연동 시험 전 |
 | [제안] 기관별 전량 조회·명단 전달 경로, 대량 분할 시 전체 묶음 수·순번·묶음별 멱등 키와 전량 검증, 인프라 최종 확인 기록 | API-ACC-77·78, F-TNT-12 | tenant·integration·인프라팀 | 철거 전 인계 시험 전 |
-| [인프라팀 협의 제안] 지역별 탈퇴 통지 구독·재처리 권한 분리와 ROOT 긴급 경보 보조 채널 전환 조건 | EV-ACC-04, EV-COM-01 | integration·notification·인프라팀 | 운영 전 |
+| [인프라팀 협의 제안] ROOT 긴급 경보의 보조 채널 전환 조건은 [Notification 7장](../notification/Notification_API명세서.md#7-미정)에서 협의한다 | EV-COM-01 | notification·인프라팀 | 운영 전 |
 | 이용자 확인값의 형식(HMAC-SHA256 서명 안)과 서명 키를 두는 곳, 확인값에 요청한 관리자 계정까지 담을지 | API-ACC-42, Billing API-BIL-11·12 | 규성(billing), 인프라팀 | 운영 화면 연동 전 |
 | 웹에서 쿠키 도입을 검토할 경우 별도로 논의한다. 현행은 역할 공통 API-ACC-11의 본문 전달로 확정 | API-ACC-11 | 프론트 | 쿠키 도입 전 |
 | [제안] 사전 발급한 탈퇴 증표의 앱 보관 방식과 별도 입력 시각 필드 제거 시점을 정한다 | API-ACC-15·26·76 | 앱 | 앱 연동 전 |
