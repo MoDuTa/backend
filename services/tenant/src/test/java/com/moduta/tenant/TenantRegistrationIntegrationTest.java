@@ -12,6 +12,7 @@ import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.common.testsupport.RedisTestConfiguration;
 import com.moduta.tenant.infra.client.MasterClient;
 import java.time.*;
 import java.util.*;
@@ -22,14 +23,17 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** F-TNT-01 지자체 등록, F-TNT-07 정보 수정, F-TNT-16 MASTER 발급 */
-@SpringBootTest
+// Testcontainers 첫 연결 대기 시간은 Policy 통합 시험과 같다. 운영 연결 제한과 분리한다.
+@SpringBootTest(properties = {"spring.data.redis.connect-timeout=3s", "spring.data.redis.timeout=3s"})
 @IntegrationTest
 @AutoConfigureMockMvc
+@Import(RedisTestConfiguration.class)
 class TenantRegistrationIntegrationTest {
     @Autowired
     MockMvc mvc;
@@ -113,6 +117,11 @@ class TenantRegistrationIntegrationTest {
  """))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TNT_VERSION_CONFLICT"));
+        assertThat(jdbc.sql("""
+                SELECT message_key='001' AND tenant_id='001' AND topic='central.tenant.info-changed'
+                    AND payload='{"tenantId":"001","tenantName":"새이름","infoChangeNo":2,"changedFields":["NAME"]}'::jsonb
+                FROM outbox_event WHERE event_type='EV-TNT-03'
+                """).query(Boolean.class).single()).isTrue();
         assertThat(jdbc.sql("SELECT count(*) FROM operation_change_detail")
                         .query(Integer.class)
                         .single())

@@ -587,9 +587,8 @@ COMMENT ON INDEX ix_status_delivery_ack_retry IS 'D 46 · 색인 제안 · 미�
 CREATE INDEX ix_decommission_check_history_last ON decommission_check_history (tenant_id,check_type,target_key,check_id DESC);
 COMMENT ON INDEX ix_decommission_check_history_last IS 'D 49 · 색인 제안 · 대상별 마지막 시도';
 
--- F-TNT-15 E3. 서비스에서 발신 station 관할·봉투·원본을 검증하고, 이 함수와 outbox 저장을 한 트랜잭션으로 처리한다.
--- 실제 철거 완료 기록도 같은 tenant 행을 먼저 잠근다. IGNORE이면 발행하지 않는다.
-CREATE FUNCTION record_name_conflict(p_tenant_id varchar, p_info_no bigint, p_event_id uuid)
+-- F-TNT-15 E3 · D-TNT-48. 관할 검증과 공통 중복 기록 뒤 호출한다. 철거 완료도 같은 지자체 행을 잠근다.
+CREATE FUNCTION apply_name_conflict(p_tenant_id varchar, p_info_no bigint, p_event_id uuid)
 RETURNS text LANGUAGE plpgsql SET search_path=central_tenant,pg_catalog AS $$
 DECLARE current_no bigint; action_code text;
 BEGIN
@@ -598,9 +597,9 @@ BEGIN
     SELECT FROM infrastructure_job WHERE tenant_id=p_tenant_id AND job_type='TEARDOWN' AND status='COMPLETED'
   ) THEN RETURN 'IGNORE'; END IF;
 
-  INSERT INTO processed_event(event_id,event_type,processed_at) VALUES(p_event_id,'EV-STN-03',now())
-    ON CONFLICT (event_id) DO NOTHING;
-  IF NOT FOUND THEN RETURN 'IGNORE'; END IF;
+  IF NOT EXISTS (SELECT FROM processed_event WHERE event_id=p_event_id AND event_type='EV-STN-03') THEN
+    RAISE EXCEPTION 'EV-STN-03 processing record required' USING ERRCODE='23514';
+  END IF;
 
   IF EXISTS (SELECT FROM operation_history WHERE tenant_id=p_tenant_id
       AND info_change_no=current_no AND operation_type='CORRECT') THEN
@@ -618,6 +617,21 @@ BEGIN
     RETURN 'IGNORE';
   END IF;
   RETURN action_code;
+END;
+$$;
+COMMENT ON FUNCTION apply_name_conflict(varchar,bigint,uuid) IS 'D-TNT-48 · 공통 처리기의 EV-STN-03 기록과 정정·재발 이력, 아웃박스를 한 트랜잭션에서 처리';
+
+-- 기존 직접 호출은 처리 기록을 직접 남긴다. 중복 기록과 지자체 잠금 순서는 공통 처리기와 같다.
+CREATE OR REPLACE FUNCTION record_name_conflict(p_tenant_id varchar, p_info_no bigint, p_event_id uuid)
+RETURNS text LANGUAGE plpgsql SET search_path=central_tenant,pg_catalog AS $$
+BEGIN
+  INSERT INTO processed_event(event_id,event_type,processed_at)
+    SELECT p_event_id,'EV-STN-03',now() FROM tenant
+    WHERE tenant_id=p_tenant_id AND info_change_no=p_info_no
+      AND NOT EXISTS (SELECT FROM infrastructure_job WHERE tenant_id=p_tenant_id AND job_type='TEARDOWN' AND status='COMPLETED')
+    ON CONFLICT (event_id) DO NOTHING;
+  IF NOT FOUND THEN RETURN 'IGNORE'; END IF;
+  RETURN apply_name_conflict(p_tenant_id,p_info_no,p_event_id);
 END;
 $$;
 COMMENT ON FUNCTION record_name_conflict(varchar,bigint,uuid) IS 'CORRECT → EV-TNT-03, NAME_ALERT → EV-COM-01, IGNORE → 발행 없음';

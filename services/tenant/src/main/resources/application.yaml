@@ -1,6 +1,11 @@
 moduta:
   service-name: tenant
   scope: CENTRAL
+  tenant:
+    # F-TNT-13, F-TNT-15 E3 연동 시험 기본값. 운영 수치는 인프라팀과 검증한다.
+    status-refresh-interval: 1m
+    status-ttl: 180s
+    name-alert-validity: 24h
   idempotency:
     enabled: true
   outbox:
@@ -8,3 +13,8 @@ moduta:
     enabled: true
   processed-event:
     enabled: true
+spring:
+  data:
+    redis:
+      connect-timeout: 250ms
+      timeout: 250ms

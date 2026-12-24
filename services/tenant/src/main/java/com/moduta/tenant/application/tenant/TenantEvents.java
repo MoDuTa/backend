@@ -6,13 +6,16 @@ import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-/** F-TNT-01 지자체 등록, F-TNT-07 지자체 정보 수정 */
+/** F-TNT-01 지자체 등록, F-TNT-07 지자체 정보 수정, F-TNT-15 지자체 기본 정보 목록 조회 E3 */
 @Component
 @RequiredArgsConstructor
 class TenantEvents {
@@ -35,29 +38,15 @@ class TenantEvents {
     record Warning(
             String alertType,
             String target,
-            Instant occurredAt,
-            Instant validUntil,
+            OffsetDateTime occurredAt,
+            OffsetDateTime validUntil,
             String priority,
             String causeId,
             String businessId,
             Map<String, Object> params) {}
 
     void register(String id, String name, String job, Instant now) {
-        var flags = Map.of(
-                "isSelectable",
-                false,
-                "isMapVisible",
-                false,
-                "isPurchaseAllowed",
-                false,
-                "isRentalAllowed",
-                false,
-                "isPolicySaveAllowed",
-                false,
-                "isAccountManageAllowed",
-                false,
-                "isAssetRegistrationAllowed",
-                false);
+        var flags = GetTenantStatus.appliedFlags("REGISTERED", false);
         outbox.add(OutboxEvent.of(
                         new EventType<>("EV-TNT-01", 1, Created.class),
                         "created",
@@ -80,8 +69,8 @@ class TenantEvents {
                             new Warning(
                                     "TNT_NUMBER_SHORTAGE",
                                     "ROOT",
-                                    now,
-                                    now.plusSeconds(86400),
+                                    koreanTime(now),
+                                    koreanTime(now.plusSeconds(86400)),
                                     "URGENT",
                                     "number-shortage",
                                     id,
@@ -93,5 +82,26 @@ class TenantEvents {
     void edit(Edit event) {
         outbox.add(OutboxEvent.of(new EventType<>("EV-TNT-03", 1, Edit.class), "info-changed", event.tenantId(), event)
                 .withTenant(new TenantId(event.tenantId())));
+    }
+
+    private static OffsetDateTime koreanTime(Instant instant) {
+        return instant.atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime();
+    }
+
+    void nameConflictAlert(String id, long infoChangeNo, Instant now, Duration validity) {
+        String causeId = id + ":" + infoChangeNo;
+        var warning = new Warning(
+                "TNT_NAME_CONFLICT_REPEATED",
+                "ROOT",
+                koreanTime(now),
+                koreanTime(now.plus(validity)),
+                "URGENT",
+                causeId,
+                id,
+                Map.of("tenantId", id, "infoChangeNo", infoChangeNo));
+        outbox.add(
+                OutboxEvent.of(new EventType<>("EV-COM-01", 1, Warning.class), "ops-alert-requested", causeId, warning)
+                        .withTenant(new TenantId(id))
+                        .withOccurredAt(now));
     }
 }

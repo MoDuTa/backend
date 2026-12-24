@@ -1,0 +1,22 @@
+package com.moduta.tenant.application.port;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.time.OffsetDateTime;
+import java.util.Map;
+import org.jspecify.annotations.Nullable;
+
+/** F-TNT-13 Redis 지자체 상태 갱신·복구. 지도 노출 판단에 쓰는 시각은 비어 있어도 키를 보낸다. */
+public interface TenantStatusCache {
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    record Snapshot(
+            String tenantId,
+            String operationStatus,
+            Map<String, Boolean> flags,
+            long appliedNo,
+            long latestChangeNo,
+            @Nullable OffsetDateTime firstActivatedAt,
+            @Nullable OffsetDateTime endedAt,
+            @Nullable OffsetDateTime cleanupCompletedAt) {}
+
+    void update(Snapshot snapshot);
+}

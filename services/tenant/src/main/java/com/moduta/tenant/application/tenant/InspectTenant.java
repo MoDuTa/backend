@@ -92,11 +92,13 @@ public class InspectTenant {
                             ? ""
                             : reservation.get("targetStatus").asString();
                     if (reservation instanceof tools.jackson.databind.node.ObjectNode obj)
-                        obj.set("flags", json.valueToTree(flags(target, rs.getBoolean("activated"))));
+                        obj.set(
+                                "flags",
+                                json.valueToTree(GetTenantStatus.appliedFlags(target, rs.getBoolean("activated"))));
                     result.put("reservation", reservation);
                     result.put(
                             "flags",
-                            flags(
+                            GetTenantStatus.appliedFlags(
                                     status,
                                     rs.getBoolean("activated") && rs.getTimestamp("cleanup_completed_at") == null));
                     List<String> actions = new ArrayList<>();
@@ -136,25 +138,5 @@ public class InspectTenant {
                 })
                 .optional()
                 .orElseThrow(TNT_TENANT_NOT_FOUND::failure);
-    }
-
-    private Map<String, Boolean> flags(String status, boolean recorded) {
-        // 종료 예정 시각에 따른 등록 차단은 API-TNT-29의 내부 조회에만 적용한다.
-        var v = GetTenantStatus.flags(status, recorded, false);
-        return Map.of(
-                "isSelectable",
-                v.isSelectable(),
-                "isMapVisible",
-                v.isMapVisible(),
-                "isPurchaseAllowed",
-                v.isPurchaseAllowed(),
-                "isRentalAllowed",
-                v.isRentalAllowed(),
-                "isPolicySaveAllowed",
-                v.isPolicySaveAllowed(),
-                "isAccountManageAllowed",
-                v.isAccountManageAllowed(),
-                "isAssetRegistrationAllowed",
-                v.isAssetRegistrationAllowed());
     }
 }
