@@ -147,6 +147,7 @@ CREATE TABLE driver_session (
     center_id                           varchar(40) NOT NULL,
     status                              varchar(16) DEFAULT 'ACTIVE' NOT NULL,
     started_at                          timestamptz NOT NULL,
+    scheduled_departure_at              timestamptz,
     ended_at                            timestamptz,
     end_reason                          varchar(16),
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -159,6 +160,7 @@ COMMENT ON COLUMN driver_session.driver_id IS '배송기사 번호 [F-FOP-05·10
 COMMENT ON COLUMN driver_session.center_id IS '시작할 때의 소속 센터. 그날 운행의 출발·종료 기준 [F-FOP-05·09]';
 COMMENT ON COLUMN driver_session.status IS '세션 상태 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.started_at IS '업무 시작 시각 [F-FOP-04·05]';
+COMMENT ON COLUMN driver_session.scheduled_departure_at IS '업무 시작 시 [출발 시각 - 30분(안), 출발 시각] 구간에 해당할 때 배정된 예정 출발 시각. 구간 밖 시작이면 NULL [F-FOP-05·06·09·13]';
 COMMENT ON COLUMN driver_session.ended_at IS '종료 시각 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.end_reason IS '종료 사유 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.created_at IS '생성 시각';
@@ -456,7 +458,7 @@ COMMENT ON COLUMN visit.visit_seq IS '기사 노선 안의 방문 순서 [F-FOP-
 COMMENT ON COLUMN visit.status IS '방문 상태 [F-FOP-03·05~10·13]';
 COMMENT ON COLUMN visit.origin IS '자동 편성인지 관리자 수동 배정인지 [F-FOP-03·06·09]';
 COMMENT ON COLUMN visit.is_arrival_protected IS '도착 임박 보호(목적지 반경 500m(안) 안). 마지막 편성에서 정한 값 [F-FOP-09·13]';
-COMMENT ON COLUMN visit.eta_at IS '도착 예정 시각. 직선 거리 × 1.3과 트럭 이동 속도, 앞 방문 순서, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간으로 계산(D-FOP-27). 계산할 수 없으면 NULL [F-FOP-09·13]';
+COMMENT ON COLUMN visit.eta_at IS '도착 예정 시각. 기준 시작 시각(세션의 scheduled_departure_at 이전이고 현 세션에 작업 중·완료 방문이 없으면 scheduled_departure_at, 그 외에는 현재 시각)에 직선 거리 × 1.3과 트럭 이동 속도, 앞 방문 순서, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간을 더해 계산(D-FOP-27·37). 계산할 수 없으면 NULL [F-FOP-09·13]';
 COMMENT ON COLUMN visit.plan_version IS '이 방문을 마지막으로 편성한 계획 버전 [F-FOP-06·09]';
 COMMENT ON COLUMN visit.started_at IS '첫 QR이 성공해 작업 중이 된 시각 [F-FOP-07·08]';
 COMMENT ON COLUMN visit.closed_at IS '완료·건너뜀·취소 시각. 완료면 EV-FOP-01의 완료 시각 [F-FOP-04·06~10·12]';
@@ -722,13 +724,12 @@ CREATE TABLE tenant_snapshot (
     closure_applied_no                  bigint,
     closure_reflected_at                timestamptz,
     cleanup_done_at                     timestamptz,
-    reconcile_closed_on                 date,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_tenant_snapshot PRIMARY KEY (singleton_id)
 );
 COMMENT ON TABLE tenant_snapshot IS '이 지역의 지자체 상태 사본과 종료 반영·정리 기록';
-COMMENT ON COLUMN tenant_snapshot.singleton_id IS '지역 스키마 안의 단일 행 표시 [F-FOP-04·05·10·11·12]';
+COMMENT ON COLUMN tenant_snapshot.singleton_id IS '지역 스키마 안의 단일 행 표시 [F-FOP-04·05·10·11]';
 COMMENT ON COLUMN tenant_snapshot.current_status IS '적용 확정된 현재 상태 [F-FOP-05·10·11]';
 COMMENT ON COLUMN tenant_snapshot.applied_no IS '현재 적용 번호 [F-FOP-10·11]';
 COMMENT ON COLUMN tenant_snapshot.applied_at IS '현재 상태의 실제 적용 시각 [F-FOP-10·11]';
@@ -739,8 +740,7 @@ COMMENT ON COLUMN tenant_snapshot.scheduled_at IS '예정의 적용 시각 [F-FO
 COMMENT ON COLUMN tenant_snapshot.history_checked_no IS '활성 기간 이력까지 반영한 마지막 적용 번호 [F-FOP-11]';
 COMMENT ON COLUMN tenant_snapshot.closure_applied_no IS '운영 종료를 반영한(세션 종료·작업 취소를 마친) 적용 번호. 실제 종료 확정 번호와 비교 [F-FOP-10]';
 COMMENT ON COLUMN tenant_snapshot.closure_reflected_at IS '운영 종료를 반영한 시각 [F-FOP-10]';
-COMMENT ON COLUMN tenant_snapshot.cleanup_done_at IS '정리 조건(잔여 0건)을 처음 충족한 시각 [F-FOP-10·12]';
-COMMENT ON COLUMN tenant_snapshot.reconcile_closed_on IS '대조 마감 날짜. 정리 조건을 충족한 시각의 날짜(KST) [F-FOP-12]';
+COMMENT ON COLUMN tenant_snapshot.cleanup_done_at IS '정리 조건(잔여 0건)을 처음 충족한 시각 [F-FOP-10]';
 COMMENT ON COLUMN tenant_snapshot.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_snapshot.updated_at IS '최종 변경 시각';
 
@@ -903,6 +903,10 @@ ALTER TABLE driver
 -- driver_session
 CREATE UNIQUE INDEX uq_dsess_active ON driver_session (driver_id)
     WHERE status = 'ACTIVE';  -- 기사당 활성 세션 하나. `driver.active_session_id` 조건과 함께 이중으로 막음
+ALTER TABLE driver_session
+    ADD CONSTRAINT ck_dsess_departure CHECK (
+        scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at
+    );  -- 예정 출발 시각은 시작 시각 이상
 ALTER TABLE driver_session
     ADD CONSTRAINT ck_dsess_status CHECK (
         status IN ('ACTIVE','ENDED') AND (status = 'ACTIVE') = (ended_at IS NULL) AND (ended_at IS NULL) = (end_reason IS NULL) AND (end_reason IS NULL OR end_reason IN ('DRIVER','TENANT_ENDED'))
@@ -1123,8 +1127,8 @@ ALTER TABLE tenant_snapshot
     );  -- 종료 반영은 현재 상태가 운영 종료일 때만
 ALTER TABLE tenant_snapshot
     ADD CONSTRAINT ck_tenant_cleanup CHECK (
-        (cleanup_done_at IS NULL) = (reconcile_closed_on IS NULL) AND (cleanup_done_at IS NULL OR closure_applied_no IS NOT NULL)
-    );  -- 대조 마감은 종료를 반영하고 정리 조건을 충족한 뒤에만
+        cleanup_done_at IS NULL OR closure_applied_no IS NOT NULL
+    );  -- 정리 완료 시각은 종료를 반영한 뒤에만
 
 -- tenant_active_period
 CREATE UNIQUE INDEX uq_tperiod_open ON tenant_active_period (singleton_id)

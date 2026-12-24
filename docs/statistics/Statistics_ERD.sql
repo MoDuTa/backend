@@ -8,7 +8,7 @@ BEGIN;
 
 -- 모두타   /   Statistics · 통계   /   central_statistics
 -- 기준  Statistics_ERD.md · 공통 API·DB 규격 5·7·10장
--- 업무 11개, 공통 0개(없음). 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 9개, 공통 0개(없음). 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 같은 이름의 테이블이 이미 있으면 실패한다.
 
 CREATE SCHEMA IF NOT EXISTS central_statistics;
@@ -154,51 +154,7 @@ COMMENT ON COLUMN reflected_rental.recon_id IS '이 행을 마지막으로 확�
 COMMENT ON COLUMN reflected_rental.created_at IS '생성 시각';
 COMMENT ON COLUMN reflected_rental.updated_at IS '최종 변경 시각';
 
--- 3.7  지자체의 작업 완료 날짜 하루치 완료 재배치 건수와 실제 이동 대수
-CREATE TABLE relocation_daily (
-    tenant_id                           varchar(3) NOT NULL,
-    work_date                           date NOT NULL,
-    visit_count                         integer DEFAULT 0 NOT NULL,
-    moved_bike_count                    integer DEFAULT 0 NOT NULL,
-    reflected_at                        timestamptz DEFAULT now() NOT NULL,
-    created_at                          timestamptz DEFAULT now() NOT NULL,
-    updated_at                          timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT pk_relocation_daily PRIMARY KEY (tenant_id, work_date)
-);
-COMMENT ON TABLE relocation_daily IS '지자체의 작업 완료 날짜 하루치 완료 재배치 건수와 실제 이동 대수';
-COMMENT ON COLUMN relocation_daily.tenant_id IS '지자체 번호 [F-STT-03·04]';
-COMMENT ON COLUMN relocation_daily.work_date IS '작업을 완료한 날짜(KST) [F-STT-03·04]';
-COMMENT ON COLUMN relocation_daily.visit_count IS '완료 재배치 건수. 대여소 방문 완료 1회가 1건. reflected_visit에서 이 날짜의 셈에 넣는 행 수와 같음 [F-STT-03·04]';
-COMMENT ON COLUMN relocation_daily.moved_bike_count IS '실제 이동 대수. 대여소 정상 배치 확정 대수의 합 [F-STT-03·04]';
-COMMENT ON COLUMN relocation_daily.reflected_at IS '최종 반영 시각 [F-STT-03·04]';
-COMMENT ON COLUMN relocation_daily.created_at IS '생성 시각';
-COMMENT ON COLUMN relocation_daily.updated_at IS '최종 변경 시각';
-
--- 3.8  실적에 반영한 대여소 방문 완료 한 건
-CREATE TABLE reflected_visit (
-    tenant_id                           varchar(3) NOT NULL,
-    visit_id                            varchar(40) NOT NULL,
-    work_date                           date NOT NULL,
-    moved_bike_count                    integer NOT NULL,
-    is_counted                          boolean NOT NULL,
-    reflect_source                      varchar(10) NOT NULL,
-    recon_id                            bigint,
-    created_at                          timestamptz DEFAULT now() NOT NULL,
-    updated_at                          timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT pk_reflected_visit PRIMARY KEY (tenant_id, visit_id)
-);
-COMMENT ON TABLE reflected_visit IS '실적에 반영한 대여소 방문 완료 한 건';
-COMMENT ON COLUMN reflected_visit.tenant_id IS '지자체 번호 [F-STT-03·04]';
-COMMENT ON COLUMN reflected_visit.visit_id IS '방문 번호. field-ops가 발급 [F-STT-03·04]';
-COMMENT ON COLUMN reflected_visit.work_date IS '완료 시각의 날짜(KST) [F-STT-03·04]';
-COMMENT ON COLUMN reflected_visit.moved_bike_count IS '정상 배치 확정 대수. 수거만 한 방문은 0 [F-STT-03·04]';
-COMMENT ON COLUMN reflected_visit.is_counted IS '셈에 넣는지. 대조 때 원본 목록에 없던 건은 거짓 [F-STT-03·04]';
-COMMENT ON COLUMN reflected_visit.reflect_source IS '처음 넣은 흐름 [F-STT-03·04]';
-COMMENT ON COLUMN reflected_visit.recon_id IS '이 행을 마지막으로 확인한 대조 [F-STT-04]';
-COMMENT ON COLUMN reflected_visit.created_at IS '생성 시각';
-COMMENT ON COLUMN reflected_visit.updated_at IS '최종 변경 시각';
-
--- 3.9  일일 대조에서 지자체·구분·대상 일자 하나를 확인한 결과. 재구성 중 표시를 겸함
+-- 3.7  일일 대조에서 지자체·구분·대상 일자 하나를 확인한 결과. 재구성 중 표시를 겸함
 CREATE TABLE recon_run (
     recon_id                            bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
     tenant_id                           varchar(3) NOT NULL,
@@ -211,9 +167,6 @@ CREATE TABLE recon_run (
     source_count                        integer,
     before_count                        integer,
     after_count                         integer,
-    source_quantity                     integer,
-    before_quantity                     integer,
-    after_quantity                      integer,
     is_adjusted                         boolean DEFAULT false NOT NULL,
     fail_reason                         varchar(20),
     finished_at                         timestamptz,
@@ -225,24 +178,21 @@ COMMENT ON TABLE recon_run IS '일일 대조에서 지자체·구분·대상 일
 COMMENT ON COLUMN recon_run.recon_id IS '대조 번호 [F-STT-04]';
 COMMENT ON COLUMN recon_run.tenant_id IS '지자체 번호 [F-STT-03·04]';
 COMMENT ON COLUMN recon_run.recon_kind IS '대조 구분 [F-STT-03·04]';
-COMMENT ON COLUMN recon_run.target_date IS '대상 일자(KST). 대여는 시작일, 재배치는 완료일, 두 정정 목록은 정정일 [F-STT-03·04]';
+COMMENT ON COLUMN recon_run.target_date IS '대상 일자(KST). 대여는 시작일, 두 정정 목록은 정정일 [F-STT-03·04]';
 COMMENT ON COLUMN recon_run.batch_date IS '이 확인을 한 일일 대조의 날짜(KST) [F-STT-04]';
 COMMENT ON COLUMN recon_run.trigger_reason IS '대상에 든 이유 [F-STT-04]';
 COMMENT ON COLUMN recon_run.status IS '진행 상태 [F-STT-03·04]';
 COMMENT ON COLUMN recon_run.hold_expires_at IS '재구성 중 표시의 만료 시각. 시작부터 10분(안). 재구성 중일 때만 있음 [F-STT-03·04]';
-COMMENT ON COLUMN recon_run.source_count IS '담당 서비스의 실제 수치. 대여는 유효 건수, 재배치는 완료 건수, 정정 목록은 그 목록의 건수 [F-STT-04]';
+COMMENT ON COLUMN recon_run.source_count IS '담당 서비스의 실제 수치. 대여는 유효 건수, 정정 목록은 그 목록의 건수 [F-STT-04]';
 COMMENT ON COLUMN recon_run.before_count IS '보정 전 통계 수치. 정정 목록은 끝까지 받은 목록의 건수 [F-STT-04]';
 COMMENT ON COLUMN recon_run.after_count IS '보정 후 통계 수치. 완료한 대조에서는 실제 수치와 같음 [F-STT-04]';
-COMMENT ON COLUMN recon_run.source_quantity IS '담당 서비스의 실제 이동 대수. 재배치만 [F-STT-04]';
-COMMENT ON COLUMN recon_run.before_quantity IS '보정 전 이동 대수. 재배치만 [F-STT-04]';
-COMMENT ON COLUMN recon_run.after_quantity IS '보정 후 이동 대수. 재배치만 [F-STT-04]';
 COMMENT ON COLUMN recon_run.is_adjusted IS '보정 여부. 수치가 같아도 정정 때문에 다시 구성했으면 참 [F-STT-04]';
 COMMENT ON COLUMN recon_run.fail_reason IS '실패 사유 [F-STT-04]';
 COMMENT ON COLUMN recon_run.finished_at IS '대조 시각. 끝났을 때 [F-STT-04]';
 COMMENT ON COLUMN recon_run.created_at IS '생성 시각';
 COMMENT ON COLUMN recon_run.updated_at IS '최종 변경 시각';
 
--- 3.10  다음 일일 대조에서 다시 볼 지자체·구분·날짜
+-- 3.8  다음 일일 대조에서 다시 볼 지자체·구분·날짜
 CREATE TABLE recon_pending (
     tenant_id                           varchar(3) NOT NULL,
     recon_kind                          varchar(16) NOT NULL,
@@ -262,7 +212,7 @@ COMMENT ON COLUMN recon_pending.requested_at IS '처음 남긴 시각 [F-STT-03�
 COMMENT ON COLUMN recon_pending.created_at IS '생성 시각';
 COMMENT ON COLUMN recon_pending.updated_at IS '최종 변경 시각';
 
--- 3.11  지자체를 원천별로 일일 대조 대상에 두는지와 대조 마감 결과
+-- 3.9  지자체를 원천별로 일일 대조 대상에 두는지와 대조 마감 결과
 CREATE TABLE recon_scope (
     tenant_id                           varchar(3) NOT NULL,
     source_service                      varchar(10) NOT NULL,
@@ -278,7 +228,7 @@ CREATE TABLE recon_scope (
 );
 COMMENT ON TABLE recon_scope IS '지자체를 원천별로 일일 대조 대상에 두는지와 대조 마감 결과';
 COMMENT ON COLUMN recon_scope.tenant_id IS '지자체 번호 [F-STT-04]';
-COMMENT ON COLUMN recon_scope.source_service IS '원천. 대여 쪽과 재배치 쪽을 따로 마감 [F-STT-04]';
+COMMENT ON COLUMN recon_scope.source_service IS '원천(RENTAL) [F-STT-04]';
 COMMENT ON COLUMN recon_scope.scope_status IS '대조 대상 상태 [F-STT-04]';
 COMMENT ON COLUMN recon_scope.closing_date IS '원천이 ''대조 마감'' 표시와 함께 준 마감 날짜 [F-STT-04]';
 COMMENT ON COLUMN recon_scope.last_done_date IS '원천이 응답해 대조를 마친 가장 늦은 대상 일자 [F-STT-04]';
@@ -382,26 +332,6 @@ ALTER TABLE reflected_rental
         reflect_source IN ('EVENT','RECON')
     );  -- 허용된 값만 저장
 
--- relocation_daily
-ALTER TABLE relocation_daily
-    ADD CONSTRAINT ck_reloc_tenant CHECK (
-        tenant_id ~ '^[0-9]{3}$'
-    );  -- 지자체 번호 형식
-ALTER TABLE relocation_daily
-    ADD CONSTRAINT ck_reloc_count CHECK (
-        visit_count >= 0 AND moved_bike_count >= 0 AND (visit_count > 0 OR moved_bike_count = 0)
-    );  -- 건수와 대수는 음수가 아니고 방문 없이 이동 대수만 있지 않음
-
--- reflected_visit
-ALTER TABLE reflected_visit
-    ADD CONSTRAINT ck_rvisit_tenant CHECK (
-        tenant_id ~ '^[0-9]{3}$'
-    );  -- 지자체 번호 형식
-ALTER TABLE reflected_visit
-    ADD CONSTRAINT ck_rvisit_value CHECK (
-        moved_bike_count >= 0 AND reflect_source IN ('EVENT','RECON')
-    );  -- 대수는 음수가 아니고 허용된 값만 저장
-
 -- recon_run
 ALTER TABLE recon_run
     ADD CONSTRAINT uq_recon_batch UNIQUE (tenant_id, recon_kind, target_date, batch_date);  -- 같은 날 스케줄이 두 pod에서 돌아도 대상 하나는 한 번만 확인. 실행 잠금(ShedLock)이 풀린 뒤 다시 돌 때를 막음
@@ -413,23 +343,19 @@ ALTER TABLE recon_run
     );  -- 지자체 번호 형식
 ALTER TABLE recon_run
     ADD CONSTRAINT ck_recon_kind CHECK (
-        recon_kind IN ('RENTAL','RELOCATION','RESEND_LIST','UNUSED_LIST') AND trigger_reason IN ('DAILY','RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT') AND target_date <= batch_date
+        recon_kind IN ('RENTAL','RESEND_LIST','UNUSED_LIST') AND trigger_reason IN ('DAILY','RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT') AND target_date <= batch_date
     );  -- 허용된 값만 저장하고 미래 날짜를 대조하지 않음
 ALTER TABLE recon_run
     ADD CONSTRAINT ck_recon_status CHECK (
-        status IN ('REBUILDING','DONE','FAILED') AND (status = 'REBUILDING') = (hold_expires_at IS NOT NULL) AND (status = 'REBUILDING') = (finished_at IS NULL) AND (status <> 'REBUILDING' OR recon_kind IN ('RENTAL','RELOCATION'))
-    );  -- 재구성 중일 때만 만료 시각이 있고 끝난 시각이 빔. 보류는 대여와 재배치에만 있음
+        status IN ('REBUILDING','DONE','FAILED') AND (status = 'REBUILDING') = (hold_expires_at IS NOT NULL) AND (status = 'REBUILDING') = (finished_at IS NULL) AND (status <> 'REBUILDING' OR recon_kind = 'RENTAL')
+    );  -- 재구성 중일 때만 만료 시각이 있고 끝난 시각이 빔. 보류는 대여에만 있음
 ALTER TABLE recon_run
     ADD CONSTRAINT ck_recon_result CHECK (
         (status <> 'DONE' OR (source_count IS NOT NULL AND before_count IS NOT NULL AND after_count IS NOT NULL AND after_count = source_count)) AND (status = 'FAILED') = (fail_reason IS NOT NULL) AND (fail_reason IS NULL OR fail_reason IN ('NO_RESPONSE','PARTIAL_LIST','COUNT_MISMATCH','HOLD_EXPIRED')) AND (status = 'DONE' OR NOT is_adjusted)
     );  -- 끝난 대조는 수치가 모두 있고 보정 뒤 수치가 원본과 같음. 실패에는 사유가 있고 보정은 완료에만
 ALTER TABLE recon_run
-    ADD CONSTRAINT ck_recon_quantity CHECK (
-        (recon_kind = 'RELOCATION' OR (source_quantity IS NULL AND before_quantity IS NULL AND after_quantity IS NULL)) AND (recon_kind <> 'RELOCATION' OR status <> 'DONE' OR (source_quantity IS NOT NULL AND before_quantity IS NOT NULL AND after_quantity IS NOT NULL AND after_quantity = source_quantity))
-    );  -- 이동 대수는 재배치에만 있고 끝난 재배치 대조에는 모두 있음
-ALTER TABLE recon_run
     ADD CONSTRAINT ck_recon_nonneg CHECK (
-        COALESCE(source_count, 0) >= 0 AND COALESCE(before_count, 0) >= 0 AND COALESCE(after_count, 0) >= 0 AND COALESCE(source_quantity, 0) >= 0 AND COALESCE(before_quantity, 0) >= 0 AND COALESCE(after_quantity, 0) >= 0
+        COALESCE(source_count, 0) >= 0 AND COALESCE(before_count, 0) >= 0 AND COALESCE(after_count, 0) >= 0
     );  -- 수치는 음수가 아님
 
 -- recon_pending
@@ -439,7 +365,7 @@ ALTER TABLE recon_pending
     );  -- 지자체 번호 형식
 ALTER TABLE recon_pending
     ADD CONSTRAINT ck_pending_kind CHECK (
-        recon_kind IN ('RENTAL','RELOCATION','RESEND_LIST','UNUSED_LIST') AND pending_reason IN ('RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT')
+        recon_kind IN ('RENTAL','RESEND_LIST','UNUSED_LIST') AND pending_reason IN ('RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT')
     );  -- 허용된 값만 저장
 
 -- recon_scope
@@ -449,7 +375,7 @@ ALTER TABLE recon_scope
     );  -- 지자체 번호 형식
 ALTER TABLE recon_scope
     ADD CONSTRAINT ck_scope_status CHECK (
-        source_service IN ('RENTAL','FIELD_OPS') AND scope_status IN ('ACTIVE','COMPLETED','NO_RESPONSE') AND fail_streak >= 0 AND (scope_status = 'ACTIVE') = (closed_at IS NULL)
+        source_service IN ('RENTAL') AND scope_status IN ('ACTIVE','COMPLETED','NO_RESPONSE') AND fail_streak >= 0 AND (scope_status = 'ACTIVE') = (closed_at IS NULL)
     );  -- 허용된 값만 저장하고 대상에서 뺀 행에만 뺀 시각이 있음
 ALTER TABLE recon_scope
     ADD CONSTRAINT ck_scope_evidence CHECK (
@@ -467,9 +393,6 @@ ALTER TABLE tenant_active_period
 ALTER TABLE reflected_rental
     ADD CONSTRAINT fk_reflected_rental_recon_run FOREIGN KEY (recon_id)
     REFERENCES recon_run (recon_id) ON DELETE SET NULL;  -- 확인한 대조를 가리킴. 대조 이력을 지워도 행은 남음
-ALTER TABLE reflected_visit
-    ADD CONSTRAINT fk_reflected_visit_recon_run FOREIGN KEY (recon_id)
-    REFERENCES recon_run (recon_id) ON DELETE SET NULL;  -- 확인한 대조를 가리킴. 대조 이력을 지워도 행은 남음
 
 -- 04  색인
 
@@ -479,10 +402,6 @@ CREATE INDEX ix_duser_date ON daily_user (use_date, anon_key);  -- 전국 중복
 CREATE INDEX ix_rrental_day ON reflected_rental (tenant_id, start_date)
     WHERE is_counted;  -- 그날 유효 건수 다시 세기
 CREATE INDEX ix_rrental_purge ON reflected_rental (start_date);  -- 보관 기간이 지난 행 지우기
-CREATE INDEX ix_reloc_date ON relocation_daily (work_date);  -- 날짜 범위로 완료 재배치 실적 읽기(F-STT-03·04)
-CREATE INDEX ix_rvisit_day ON reflected_visit (tenant_id, work_date)
-    WHERE is_counted;  -- 그날 실적 다시 세기
-CREATE INDEX ix_rvisit_purge ON reflected_visit (work_date);  -- 보관 기간이 지난 행 지우기
 CREATE INDEX ix_recon_batch_date ON recon_run (batch_date);  -- 보관 기간이 지난 이력 지우기
 CREATE INDEX ix_scope_active ON recon_scope (source_service)
     WHERE scope_status = 'ACTIVE';  -- 오늘 대조할 지자체 찾기
@@ -514,10 +433,6 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON usage_daily
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON daily_user
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON reflected_rental
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
-CREATE TRIGGER trg_updated_at BEFORE UPDATE ON relocation_daily
-    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
-CREATE TRIGGER trg_updated_at BEFORE UPDATE ON reflected_visit
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON recon_run
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

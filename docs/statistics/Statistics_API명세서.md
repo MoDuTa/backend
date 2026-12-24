@@ -2,13 +2,13 @@
 
 > **전국·지자체별 이용 현황 조회, 일일 대조의 마감 결과 제공**
 >
-> 외부 API 1개 · 내부 API 1개 · 보내는 이벤트 0개 · 받는 이벤트 5개
+> 외부 API 1개 · 내부 API 1개 · 보내는 이벤트 0개 · 받는 이벤트 4개
 
 - 담당 · 최규성 (원 담당 예림) · 작성일 2026-12-19 (2026-12-24 개정)
 - 기준 · [통계 기능명세서](./Statistics_기능명세서.md) 0.6·부록 B.4 (2026-12-24 개정) · [통계 ERD](./Statistics_ERD.md) · [SQL](./Statistics_ERD.sql)
 - 적용 · [공통 API·DB 규격](../공통_API·DB규격.md) 1~6장과 8장, [공통 설계](../공통_설계문서.md) 6~8장과 10장
 - 경로 · Gateway가 외부 요청에서 `/api`를 뗀 뒤의 서비스 경로다. statistics는 중앙 서비스이고 내부 주소는 `http://statistics.central`이다
-- 상대 문서 · [Rent API 명세서](../rental/Rent_API명세서.md)(API-RNT-40·41·42, EV-RNT-03), [FieldOps API 명세서](../field-ops/FieldOps_API명세서.md)(API-FOP-37·38, EV-FOP-01)에 맞췄다(3.2, 5장)
+- 상대 문서 · [Rent API 명세서](../rental/Rent_API명세서.md)(API-RNT-40·41·42, EV-RNT-03)에 맞췄다(3.2, 5장)
 - 이 문서에서 정한 구현 기준 · 쿼리·응답 필드 이름, 기간 프리셋의 시작일 계산, 산출 불가를 `null`과 사유 코드로 답하는 방식, 증감률의 소수 자릿수, 전체 조회의 추이 범위, 지자체 목록을 나누지 않고 한 번에 주는 것, 내부 API-STT-03의 응답 필드 이름. 계약에 영향이 큰 것은 7장에 적었다
 
 "(안)"은 기능명세서의 제안값을 그대로 옮긴 것이다.
@@ -28,7 +28,7 @@ API-STT-03은 철거 전 확인(Tenant F-TNT-12 정리 확인)이 '마감 날짜
 
 | 기능 | 시작 조건·주기 | 복수 pod에서 한 번만 되게 하는 방법 |
 |---|---|---|
-| F-STT-03 통계 사전 집계 반영 | EV-RNT-03, EV-TNT-01·02·03, EV-FOP-01 수신(5장) | 대여 번호·방문 번호·적용 번호의 유일 제약과 번호 조건을 건 갱신으로 가린다. 한 날짜의 집계는 그날의 `usage_daily` 또는 `relocation_daily` 행을 잡고 실제로 새로 들어간 만큼만 올린다(D-STT-15, ERD 3장) |
+| F-STT-03 통계 사전 집계 반영 | EV-RNT-03, EV-TNT-01·02·03 수신(5장) | 대여 번호·적용 번호의 유일 제약과 번호 조건을 건 갱신으로 가린다. 한 날짜의 집계는 그날의 `usage_daily` 행을 잡고 실제로 새로 들어간 만큼만 올린다(D-STT-15, ERD 3장) |
 | F-STT-04 일 1회 실제 기록 대조 · 보정 | 매일 새벽 02:00(안). 전날과 최근 14일(안), 이전 실패일, 두 정정 목록에서 찾은 원래 시작일, 늦은 이벤트 날짜 | `(지자체, 대조 구분, 대상 일자, 배치 날짜)` 유일 제약(`uq_recon_batch`)으로 대상 하나를 한 번만 확인한다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둔다. 재구성은 `REBUILDING` 행을 `DONE`으로 바꾼 쪽만 한다(D-STT-16) |
 | F-STT-04 일 1회 실제 기록 대조 · 보정(보관 기간 정리) | 같은 스케줄의 끝. 익명 키 24개월, 반영 완료 업무 번호 90일(안), 대조 이력 1년(안) | 날짜 조건의 삭제라 두 번 돌아도 결과가 같다. 새 스케줄을 만들지 않는다(D-STT-17) |
 | F-STT-04 일 1회 실제 기록 대조 · 보정(지자체 사본 대조) | 같은 스케줄. Tenant F-TNT-15 지자체 기본 정보 목록 조회(API-TNT-30)로 대상을 찾고 F-TNT-14 지자체 최신 상태 확인(API-TNT-29)의 두 번호를 비교, 빠진 적용 이력은 F-TNT-18 실제 상태 변경 이력 제공(API-TNT-31) | 더 큰 번호만 반영하는 조건부 갱신. 활성 기간은 연속 이력 확인 번호가 직전 적용 번호와 같을 때만 나아간다(D-STT-13) |
@@ -37,7 +37,7 @@ API-STT-03은 철거 전 확인(Tenant F-TNT-12 정리 확인)이 '마감 날짜
 
 - 외부 API는 Gateway가 로그인과 역할을 확인하고 `X-User-ID`, `X-User-Role`, `X-Session-ID`, `X-Request-ID`를 붙여 넘긴다. statistics는 역할이 중앙 MASTER 또는 중앙 GENERAL인지 다시 확인한다(R-STT-01). 중앙 업무라 `X-Tenant-ID`로 대상을 정하지 않고, 지자체를 고를 때는 쿼리 `tenantId`를 쓴다.
 - 조회할 때 다른 서비스를 부르지 않는다(0.6). 모든 값은 자기 DB의 사전 집계와 사본에서 구한다. Redis를 쓰지 않는다(부록 B.3).
-- 응답에는 지자체별·전국 합계 수치만 담는다. 이용자 번호, 익명 키, 개별 대여·방문 번호는 어떤 응답에도 넣지 않는다(R-STT-02).
+- 응답에는 지자체별·전국 합계 수치만 담는다. 이용자 번호, 익명 키, 개별 대여 번호는 어떤 응답에도 넣지 않는다(R-STT-02).
 - 날짜는 한국 기준 `YYYY-MM-DD`, 시각은 ISO 8601 한국 시간대다. 건수·대수·인원·일수는 JSON 정수, 증감률(%)은 JSON number다(공통 규격 1장).
 - 산출할 수 없는 값은 `0`이 아니라 `null`로 주고, 같은 묶음의 `…UnavailableReason`에 사유 코드를 담는다. 화면은 사유 코드로 `산출 불가(…)` 문구를 고른다.
 
@@ -211,10 +211,10 @@ Authorization: Bearer <access-token>
 
 ### 3.1 API-STT-03 일일 대조의 마감 결과 조회
 
-- GET `/internal/statistics/recon-scopes/{tenantId}` · F-STT-04 일 1회 실제 기록 대조 · 보정(E3) · D-STT-10, D-STT-18, Rent D-RNT-144, FieldOps D-FOP-15
-- 부르는 서비스는 tenant다. 철거 전 확인(Tenant F-TNT-12 정리 확인의 마감 대조 증빙)에서 대여 통계와 재배치 실적의 '마감 날짜까지 대조 완료' 기록을 읽는다.
+- GET `/internal/statistics/recon-scopes/{tenantId}` · F-STT-04 일 1회 실제 기록 대조 · 보정(E3) · D-STT-10, D-STT-18, D-STT-21, Rent D-RNT-144
+- 부르는 서비스는 tenant다. 철거 전 확인(Tenant F-TNT-12 정리 확인의 마감 대조 증빙)에서 대여 통계의 '마감 날짜까지 대조 완료' 기록을 읽는다.
 - statistics는 `recon_scope`에 저장한 값만 답한다. 이 요청 안에서 대조를 돌리거나 다른 서비스를 부르지 않는다. 철거 뒤에도 이전 지자체 번호로 답한다(ERD 6장).
-- 증빙은 `scopeStatus`가 `COMPLETED`인 원천뿐이다. `ACTIVE`(마감 표시만 받았거나 아직 대조 중)와 `NO_RESPONSE`(무응답 제외)는 완료가 아니다. 원천 둘(`RENTAL`, `FIELD_OPS`)이 모두 `COMPLETED`여야 statistics 쪽 증빙이 갖춰진다.
+- 증빙은 `scopeStatus`가 `COMPLETED`인 원천뿐이다. `ACTIVE`(마감 표시만 받았거나 아직 대조 중)와 `NO_RESPONSE`(무응답 제외)는 완료가 아니다. 대여 원천(`RENTAL`)이 `COMPLETED`여야 statistics 쪽 증빙이 갖춰진다.
 - 무응답이면 tenant는 완료로 보지 않고 철거를 보류한 채 다음 확인 때 다시 묻는다. 조회라서 그대로 다시 불러도 된다.
 
 **요청**
@@ -231,9 +231,9 @@ Authorization: Bearer <access-token>
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.tenantId | string | N | 지자체 번호 |
-| 200 | data.isAllCompleted | boolean | N | 원천 둘이 모두 `COMPLETED`인지 |
-| 200 | data.sources | object[] | N | 원천별 대조 대상 상태. 대조 대상에 든 적 없는 원천은 넣지 않음(0~2건) |
-| 200 | data.sources[].sourceService | string | N | `RENTAL` rental(F-RNT-32)의 대여와 두 정정 목록, `FIELD_OPS` field-ops(F-FOP-12)의 재배치 실적 |
+| 200 | data.isAllCompleted | boolean | N | 대조 원천(`RENTAL`)이 `COMPLETED`인지 |
+| 200 | data.sources | object[] | N | 원천별 대조 대상 상태. 대조 대상에 든 적 없는 원천은 넣지 않음(0~1건) |
+| 200 | data.sources[].sourceService | string | N | `RENTAL` rental(F-RNT-32)의 대여와 두 정정 목록 |
 | 200 | data.sources[].scopeStatus | string | N | `ACTIVE` 대조 대상, `COMPLETED` 마감 날짜까지 대조 완료, `NO_RESPONSE` 무응답 제외(마감 날짜 미수신, 완료 증빙 제외) |
 | 200 | data.sources[].closingDate | string | Y | 원천이 '대조 마감' 표시와 함께 준 마감 날짜. 받기 전이면 null |
 | 200 | data.sources[].lastDoneDate | string | Y | 원천이 응답해 대조를 마친 가장 늦은 대상 일자 |
@@ -265,7 +265,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 {
   "data": {
     "tenantId": "001",
-    "isAllCompleted": false,
+    "isAllCompleted": true,
     "sources": [
       {
         "sourceService": "RENTAL",
@@ -274,14 +274,6 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
         "lastDoneDate": "2026-12-10",
         "pendingCount": 0,
         "closedAt": "2026-12-11T02:07:31+09:00"
-      },
-      {
-        "sourceService": "FIELD_OPS",
-        "scopeStatus": "ACTIVE",
-        "closingDate": "2026-12-12",
-        "lastDoneDate": "2026-12-11",
-        "pendingCount": 1,
-        "closedAt": null
       }
     ]
   }
@@ -298,22 +290,19 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 | 지역 rental | F-RNT-32 날짜별 대여 집계 조회(다시 집계) | [API-RNT-41](../rental/Rent_API명세서.md#api-rnt-41) GET `/internal/rental/daily-rentals` · `usage=RECOUNT` | 차이·정정이 확인된 대여 시작일의 종료 목록을 `page.nextCursor`가 null일 때까지 받아 `isNoCharge`가 참인 건을 빼고 그날의 익명 이용자 집합과 건수를 재구성(F-STT-04 2단계) | 끝까지 받지 못했으면 덮어쓰지 않고 `FAILED`(`PARTIAL_LIST`), 받은 건수가 `totalCount`와 다르면 `FAILED`(`COUNT_MISMATCH`). 보류를 풀고 다음 날 전체를 다시(F-STT-04 E2) |
 | 지역 rental | F-RNT-32 날짜별 대여 집계 조회(정정 재전송 대조) | [API-RNT-41](../rental/Rent_API명세서.md#api-rnt-41) GET `/internal/rental/daily-rentals` · `usage=CORRECTED` | 정정 재전송일별 `totalCount`와 목록을 받아 `startedAt`의 한국 날짜(원래 시작일)를 대조 대상에 넣음(F-STT-04 1단계) | 목록이 빠지거나 `totalCount`와 맞지 않으면 그 정정일을 `FAILED`(`PARTIAL_LIST`·`COUNT_MISMATCH`)로 남기고 다시 조회(F-STT-04 E2) |
 | 지역 rental | F-RNT-32 날짜별 대여 집계 조회(미이용 정정 대조) | [API-RNT-42](../rental/Rent_API명세서.md#api-rnt-42) GET `/internal/rental/daily-rentals/unused-fixes` | 미이용 정정일별 `totalCount`와 `rentalId`·`originalStartDate` 목록에서 재구성할 날짜를 찾음(F-STT-04 1단계) | 위와 같음(F-STT-04 E2) |
-| 지역 field-ops | F-FOP-12 통계 일 1회 실제 재배치 기록 대조용 조회(일자별 실적) | [API-FOP-37](../field-ops/FieldOps_API명세서.md#api-fop-37) GET `/internal/field-ops/daily-relocation-summary` | `from`~`to`의 일자별 `relocationCount`·`movedBikeCount`를 `relocation_daily`와 비교(F-STT-04 3단계) | 그 지자체·일자만 `FAILED`(`NO_RESPONSE`)로 남기고 기존 실적 유지, 다음 날 다시(F-STT-04 E1) |
-| 지역 field-ops | F-FOP-12 통계 일 1회 실제 재배치 기록 대조용 조회(완료 방문 목록) | [API-FOP-38](../field-ops/FieldOps_API명세서.md#api-fop-38) GET `/internal/field-ops/completed-visits` | 실적이 다른 날짜의 `visitId`·`completedAt`·`deployedQty`를 끝까지 받아 그날 실적을 재구성(F-STT-04 3단계). 전체 건수 필드가 없어 받은 건수와 `deployedQty` 합을 API-FOP-37의 그날 값과 맞춰 봄 | 끝까지 받지 못했으면 덮어쓰지 않고 `FAILED`(`PARTIAL_LIST`), API-FOP-37의 값과 다르면 `FAILED`(`COUNT_MISMATCH`). 다음 날 처음부터 다시(F-STT-04 E2) |
 | tenant | F-TNT-15 지자체 기본 정보 목록 조회 | [API-TNT-30](../tenant/Tenant_API명세서.md#api-tnt-30) GET `/internal/tenant/tenants` | 쿼리 없이 전체를 받아 `tenants[].tenantId`로 대조할 지자체를 찾고 `tenantName`·`infoChangeNo`를 사본과 대조. 더 큰 `infoChangeNo`만 반영. `totalCount`가 받은 건수와 다르면 전체로 보지 않고 이번 대조에 쓰지 않음 | 무응답과 503 `TNT_SOURCE_UNAVAILABLE`은 기존 이름과 대상을 유지, 다음 날 다시 |
 | tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) GET `/internal/tenant/tenants/{tenantId}/status` | `appliedNo`와 `latestChangeNo`를 사본과 각각 비교해 더 클 때만 `operationStatus`·`appliedAt`과 유효 예정 한 건(`reservation.reservationNo`·`targetStatus`·`effectiveAt`, null이면 지움)을 복원. `flags`와 `reservationNo` 쿼리는 쓰지 않음. 철거 뒤에도 이전 번호로 대조 | 무응답과 503은 기존 상태 사본 유지, 다음 날 다시. 404 `TNT_TENANT_NOT_FOUND`는 사본을 바꾸지 않음 |
 | tenant | F-TNT-18 실제 상태 변경 이력 제공 | [API-TNT-31](../tenant/Tenant_API명세서.md#api-tnt-31) GET `/internal/tenant/tenants/{tenantId}/status-histories` | `afterAppliedNo`에 연속 이력 확인 번호(`history_confirmed_no`, 처음이면 0)를 넣어 그 뒤의 실제 전이 `histories[]`(`previousAppliedNo`·`appliedNo`·`operationStatus`·`appliedAt`)를 받아 활성 기간 이력을 채움(F-STT-03 3단계, F-STT-04). 기간(`from`·`to`)은 쓰지 않음 | 무응답, 503, 200의 `isComplete = false`면 `previousAppliedNo`가 이어지는 지점까지만 반영하고 확인 번호를 유지, 다음 대조에서 이어감 |
 
-- rental과 field-ops는 지역 서비스라 지자체마다 `http://rental.region-{지자체 번호}`, `http://field-ops.region-{지자체 번호}`로 부르고 `X-Internal-Service: statistics`, `X-Internal-Token`, `X-Tenant-ID`, `X-Request-ID`를 넣는다. 응답하지 않는 지자체가 있어도 다른 지자체의 대조는 계속한다(F-STT-04 E1).
-- 무응답으로 보는 것은 제한 시간 초과와 503 `RNT_TEMPORARILY_UNAVAILABLE`(Rent F-RNT-32 E1)이다. 400(`RNT_INVALID_REQUEST`, `FOP_PERIOD_INVALID`)과 403(`FOP_TENANT_MISMATCH`)도 그 지자체·일자를 `FAILED`(`NO_RESPONSE`)로 남기고 다음 날 다시 한다. 조회만 하므로 멱등 키는 없다.
-- 목록은 rental이 한 번에 1,000건(안), field-ops가 500건(안)씩 준다. 받는 동안 DB 잠금을 잡지 않는다(ERD 3.10).
+- rental은 지역 서비스라 지자체마다 `http://rental.region-{지자체 번호}`로 부르고 `X-Internal-Service: statistics`, `X-Internal-Token`, `X-Tenant-ID`, `X-Request-ID`를 넣는다. 응답하지 않는 지자체가 있어도 다른 지자체의 대조는 계속한다(F-STT-04 E1).
+- 무응답으로 보는 것은 제한 시간 초과와 503 `RNT_TEMPORARILY_UNAVAILABLE`(Rent F-RNT-32 E1)이다. 400(`RNT_INVALID_REQUEST`)도 그 지자체·일자를 `FAILED`(`NO_RESPONSE`)로 남기고 다음 날 다시 한다. 조회만 하므로 멱등 키는 없다.
+- 목록은 rental이 한 번에 1,000건(안)씩 준다. 받는 동안 DB 잠금을 잡지 않는다(ERD 3.7).
 
 **대조 마감 표시**
 
 | 원천(`recon_scope.source_service`) | 표시와 마감 날짜 | 담기는 응답 |
 |---|---|---|
 | `RENTAL` | `data.isReconClosed`, `data.reconClosedDate` | API-RNT-40·41·42 모두 |
-| `FIELD_OPS` | `data.isReconcileClosed`, `data.reconcileClosedOn` | API-FOP-37만 |
 
 표시가 참이면 마감 날짜를 `recon_scope.closing_date`에 저장하고 그 날짜까지 대조를 마친 뒤 표시를 준 쪽의 대상에서 뺀다. 운영 종료가 적용 확정된 지자체가 표시 없이 7일(안) 연속 응답하지 않으면 `NO_RESPONSE`로 뺀다(F-STT-04 E3, D-STT-10).
 
@@ -326,10 +315,6 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 | `startedAt` | `reflected_rental.start_date`, `usage_daily.use_date` | 한국 날짜 |
 | `isNoCharge` | `reflected_rental.is_counted` | 참이면 거짓으로 저장 |
 | `originalStartDate` | `recon_pending.target_date` | 그대로 |
-| `visitId` | `reflected_visit.visit_id` | 그대로 |
-| `completedAt` | `reflected_visit.work_date`, `relocation_daily.work_date` | 한국 날짜 |
-| `deployedQty` | `reflected_visit.moved_bike_count` | 그대로 |
-| `relocationCount` | `recon_run.source_count`(재배치) | 그대로 |
 | `tenantName`, `infoChangeNo` | `tenant_snapshot.tenant_name`, `info_change_no` | 그대로. API-TNT-30, EV-TNT-01·03 |
 | `operationStatus` | `tenant_snapshot.current_status`, `tenant_status_history`의 상태 | 같은 코드(1.2). API-TNT-29·31, EV-TNT-01·02 |
 | `appliedNo`, `appliedAt` | `tenant_snapshot.applied_no`, `applied_at` | 그대로 |
@@ -343,19 +328,18 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 
 ## 5. 받는 이벤트
 
-컨슈머 그룹은 `statistics-central`이다. EV-RNT-03과 EV-FOP-01은 지역 서비스의 토픽이라 모든 지자체의 토픽을 구독한다. 받을 지자체는 배포 설정의 목록으로 정한다([디렉터리 설계](../백엔드_디렉터리_설계.md) 4.12, 12/22). payload는 보내는 서비스의 명세서가 정의한다. tenant의 토픽과 필드 이름은 [Tenant API 명세서](../tenant/Tenant_API명세서.md) 4장의 것이다. `processed_event`를 쓰지 않고 업무 번호와 번호 비교로 중복과 순서를 가린다(ERD 5장).
+컨슈머 그룹은 `statistics-central`이다. EV-RNT-03은 지역 서비스의 토픽이라 모든 지자체의 토픽을 구독한다. 받을 지자체는 배포 설정의 목록으로 정한다([디렉터리 설계](../백엔드_디렉터리_설계.md) 4.12, 12/22). payload는 보내는 서비스의 명세서가 정의한다. tenant의 토픽과 필드 이름은 [Tenant API 명세서](../tenant/Tenant_API명세서.md) 4장의 것이다. `processed_event`를 쓰지 않고 업무 번호와 번호 비교로 중복과 순서를 가린다(ERD 5장).
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
 | [EV-RNT-03 대여 종료](../rental/Rent_API명세서.md#ev-rnt-03) · 토픽 `{tenantId}.rental.ride-ended` | 지역 rental | 봉투의 `tenantId`, `rentalId`, `userId`(받자마자 익명 키로 바꾸고 버림), `startedAt`, `isNoCharge`, `isCorrection`. `bikeNo`, `rentStationId`, `dueAt`, `endedAt`, `returnStationId`, `endReason`, `isLateReturn`은 읽지 않음 | `rentalId` 유일 제약(`pk_reflected_rental`). 일일 대조가 먼저 넣은 번호도 같은 제약에 걸림. `isCorrection`이 참인 것은 버림. 순서와 무관 | F-STT-03 통계 사전 집계 반영 1단계. 누락과 사후 미이용 정정은 F-STT-04 일 1회 실제 기록 대조 · 보정이 API-RNT-40·41·42로 맞춤 |
-| [EV-FOP-01 재배치 작업 완료](../field-ops/FieldOps_API명세서.md#ev-fop-01) · 토픽 `{tenantId}.field-ops.relocation-completed` | 지역 field-ops | `tenantId`, `visitId`, `completedAt`, `deployedQty`. 12/19에 더해진 `stationId`·`collectedQty`는 prediction용이라 읽지 않음 | `(tenantId, visitId)` 유일 제약(`pk_reflected_visit`). 순서와 무관 | F-STT-03 통계 사전 집계 반영 5단계. 누락은 F-STT-04가 API-FOP-37·38로 맞춤 |
 | [EV-TNT-01 지자체 생성](../tenant/Tenant_API명세서.md#ev-tnt-01) · 토픽 `central.tenant.created` | tenant | `tenantId`, `tenantName`, `infoChangeNo`, `operationStatus`(`REGISTERED`), `appliedNo`(1), `latestChangeNo`, `appliedAt`. `flags`는 읽지 않음 | `tenantId`(`pk_tenant_snapshot`). 먼저 온 상태·이름을 덮지 않음. 이름은 `infoChangeNo`, 상태는 `appliedNo`·`latestChangeNo`가 사본보다 클 때만 채움 | F-STT-03 통계 사전 집계 반영 2단계. 등록의 첫 적용 이력(`appliedNo`, `appliedAt`)을 이 이벤트로 만듦. 누락은 F-STT-04가 Tenant F-TNT-15(API-TNT-30) 목록으로 찾고 첫 이력은 API-TNT-31로 채움 |
 | [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · 토픽 `central.tenant.status-changed` | tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `previousAppliedNo`, `operationStatus`, `appliedAt`, `reservation.reservationNo`·`targetStatus`·`effectiveAt`, `closedReservationNo`. `flags`, `reservation.flags`, `terminationType`, `endedAt`은 읽지 않음 | 예정 한 건은 `changeNo`가 사본의 `latest_change_no`보다 클 때만 `reservation`으로 통째로 바꿈(null이면 지움). 현재 상태는 `APPLY`이고 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 바꿈. 활성 기간은 `APPLY`일 때만 바꾸고, 활성 기간은 `previousAppliedNo`가 연속 이력 확인 번호와 같을 때만 나아감(D-STT-13) | F-STT-03 통계 사전 집계 반영 3단계. `previousAppliedNo`가 이어지지 않으면 바로 Tenant F-TNT-18(API-TNT-31), 하루 대조는 F-STT-04가 Tenant F-TNT-14·15(API-TNT-29·30)로 |
 | [EV-TNT-03 지자체 이름 등 기본 정보 변경](../tenant/Tenant_API명세서.md#ev-tnt-03) · 토픽 `central.tenant.info-changed` | tenant | `tenantId`, `tenantName`, `infoChangeNo`. `changedFields`, `isCorrection`은 읽지 않음 | `infoChangeNo`가 더 클 때만 반영. `changeNo`와 따로 비교 | F-STT-03 통계 사전 집계 반영 4단계. 누락은 F-STT-04가 Tenant F-TNT-15(API-TNT-30)로 대조 |
 
-- 받은 필드를 저장하는 컬럼은 3.2의 '받은 값과 저장하는 컬럼' 표와 같다(API-RNT-41, API-FOP-38의 항목이 이벤트와 같은 이름이다).
-- 일일 대조가 재구성 중인 지자체·날짜의 EV-RNT-03과 EV-FOP-01은 반영하지 않고 실패로 돌려 공통 재시도(공통 규격 4.3의 6번)로 다시 받는다. 따로 저장하지 않는다. 재구성 중 표시는 10분(안) 뒤 만료되고, 만료된 표시는 다음 이벤트가 풀고 그 날짜를 다음 일일 대조 대상으로 남긴다(F-STT-03 E3, D-STT-16).
-- 반영 완료 업무 번호 보관 기간 90일(안)보다 오래된 날짜의 EV-RNT-03·EV-FOP-01은 더하지 않고 그 날짜를 다음 일일 대조 대상으로 남긴다(D-STT-17).
+- 받은 필드를 저장하는 컬럼은 3.2의 '받은 값과 저장하는 컬럼' 표와 같다(API-RNT-41의 항목이 이벤트와 같은 이름이다).
+- 일일 대조가 재구성 중인 지자체·날짜의 EV-RNT-03은 반영하지 않고 실패로 돌려 공통 재시도(공통 규격 4.3의 6번)로 다시 받는다. 따로 저장하지 않는다. 재구성 중 표시는 10분(안) 뒤 만료되고, 만료된 표시는 다음 이벤트가 풀고 그 날짜를 다음 일일 대조 대상으로 남긴다(F-STT-03 E3, D-STT-16).
+- 반영 완료 대여 번호 보관 기간 90일(안)보다 오래된 날짜의 EV-RNT-03은 더하지 않고 그 날짜를 다음 일일 대조 대상으로 남긴다(D-STT-17).
 - EV-TNT-02·03이 EV-TNT-01보다 먼저 오면 이벤트의 지자체 번호로 사본을 만들고 각 번호 기준으로 반영한다(F-STT-03 E2).
 - 이관 대여 저장(EV-RNT-12)은 받지 않는다(공통 설계 10.2).
 

@@ -1,6 +1,6 @@
 # 현장 작업(field-ops) 서비스 API 명세서
 
-> [공통 규격](../공통_API·DB규격.md) 1~6장과 8장을 적용한다. 외부 API 33개 · 내부 API 5개 · 보내는 이벤트 3개 · 받는 이벤트 6개
+> [공통 규격](../공통_API·DB규격.md) 1~6장과 8장을 적용한다. 외부 API 33개 · 내부 API 3개 · 보내는 이벤트 3개 · 받는 이벤트 6개
 
 - 담당 · 최규성 · 작성일 2026-12-19 (2026-12-24 개정)
 - 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) 0.6 / 기준 커밋 `e24e18a` / [FieldOps ERD](./FieldOps_ERD.md) · [SQL](./FieldOps_ERD.sql)
@@ -47,11 +47,9 @@
 | API-FOP-34 | POST | /central/field-ops/handovers | 중앙 MASTER | F-FOP-10 (같은 기능) · 종료 후 인계 확인 | 종료 확정 번호와 자전거 식별번호 |
 | API-FOP-35 | POST | /internal/field-ops/drivers/{driverId}/stop-locks | account | F-FOP-10 (같은 기능) · 배송기사 중지 전 잠금 확인 | 중지 요청 번호(stopRequestId) |
 | API-FOP-36 | GET | /internal/field-ops/closure-status | tenant | F-FOP-10 (같은 기능) · 종료 반영 여부와 잔여 현장 작업 수 | 없음 |
-| API-FOP-37 | GET | /internal/field-ops/daily-relocation-summary | statistics | F-FOP-12 통계 일 1회 실제 재배치 기록 대조용 조회 · 일자별 실적 | 없음 |
-| API-FOP-38 | GET | /internal/field-ops/completed-visits | statistics | F-FOP-12 (같은 기능) · 완료 방문 목록 | 없음 |
 | API-FOP-40 | GET | /internal/field-ops/operation-status | prediction | F-FOP-13 운행 현황 제공 | 없음 |
 | API-FOP-41 | GET | /admin/field-ops/departure-times | 지자체 MASTER·GENERAL | F-FOP-04 재배치 출발 시간 관리 · 업무 통계 조회 · 재배치 출발 시간 조회 | 없음 |
-| API-FOP-42 | PUT | /admin/field-ops/departure-times | 지자체 MASTER·GENERAL | F-FOP-04 (같은 기능) · 재배치 출발 시간 설정·수정(A1) | 없음(같은 목록을 다시 저장해도 결과가 같음) |
+| API-FOP-42 | PUT | /admin/field-ops/departure-times | 지자체 MASTER·GENERAL | F-FOP-04 (같은 기능) · 재배치 출발 시간 설정·수정(A1) | 없음(잠금 직렬화로 같은 목록을 동시에 다시 저장해도 결과가 같음) |
 
 ### 1.1 HTTP 요청이 없는 처리
 
@@ -1001,6 +999,7 @@ X-Tenant-ID: 001
 | 200 | data.session.sessionId | string | Y | 활성 업무 세션 번호. 업무 중이 아니면 `session`이 null |
 | 200 | data.session.status | string | Y | ACTIVE 업무 중 |
 | 200 | data.session.startedAt | string | Y | 업무 시작 시각 |
+| 200 | data.session.scheduledDepartureAt | string | Y | 이 세션이 출발 전 허용 구간(30분 전(안))에 시작해 배정된 예정 출발 시각(ISO 8601). 구간 밖 시작이면 null(D-FOP-37) |
 | 200 | data.center.centerId | string | Y | 소속 센터. 배정 전이면 `center`가 null |
 | 200 | data.center.centerName | string | Y | 센터 이름 |
 | 200 | data.center.latitude, data.center.longitude | number | Y | 센터 좌표 |
@@ -1032,7 +1031,7 @@ X-Tenant-ID: 001
   "data": {
     "driverId": "0193d4e7-1da0-7fa4-a501-f4c7b1632061",
     "lockStatus": "NORMAL",
-    "session": { "sessionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632141", "status": "ACTIVE", "startedAt": "2026-12-19T09:00:00+09:00" },
+    "session": { "sessionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632141", "status": "ACTIVE", "startedAt": "2026-12-19T08:40:00+09:00", "scheduledDepartureAt": "2026-12-19T09:00:00+09:00" },
     "center": { "centerId": "0193d4e7-1da0-7fa4-a501-f4c7b1632051", "centerName": "강변정비센터", "latitude": 37.53125, "longitude": 127.02045 },
     "normalLoad": 4,
     "brokenLoad": 1,
@@ -1052,7 +1051,8 @@ X-Tenant-ID: 001
 ### 2.20 API-FOP-20 업무 시작
 
 - POST `/driver/field-ops/sessions/start` · F-FOP-05 (같은 기능, 기본 흐름 2·3) · D-FOP-02·03·28·37
-- 지자체 사본(`tenant_snapshot`)의 현재 상태가 `ACTIVE`이고, 지자체에 재배치 출발 시간(`relocation_departure_time`)이 1개 이상 설정되어 있으며, 현재 시각(KST)이 당일 가장 이른 출발 시간 이상일 때만 새 세션을 시작한다. 판정 중에 tenant를 부르지 않는다. 이 조건은 새 업무 시작에만 걸고, 이미 활성 세션이 있을 때의 복원과 스캔·방문 완료·업무 종료(API-FOP-21·26~32)는 막지 않는다. 당일 첫 출발 시간 이후에는 업무 종료 뒤 재시작 포함 하루 복수 세션을 허용한다(동시 활성 세션은 최대 1개).
+- 지자체 사본(`tenant_snapshot`)의 현재 상태가 `ACTIVE`이고, 지자체에 재배치 출발 시간(`relocation_departure_time`)이 1개 이상 설정되어 있으며, 현재 시각(KST)이 **당일 가장 이른 출발 시각 − 30분(안)** 이상일 때만 새 세션을 시작한다. 출발 시간이 중간에 교체(`API-FOP-42`)되면 **교체 즉시 새 업무 시작 판정은 변경된 목록의 가장 이른 출발 시각 − 30분(안)**을 따른다. 판정 중에 tenant를 부르지 않는다. 이 조건은 새 업무 시작에만 걸고, 이미 활성 세션이 있을 때의 복원과 스캔·방문 완료·업무 종료(API-FOP-21·26~32)는 막지 않는다. 당일 첫 출발 시각 − 30분(안) 이후에는 업무 종료 뒤 재시작 포함 하루 복수 세션을 허용한다(동시 활성 세션은 최대 1개).
+- 새 세션을 시작할 때 시작 시각이 당일 설정 출발 시각의 `[출발 시각 − 30분(안), 출발 시각]` 구간에 해당하면 가장 이른 해당 출발 시각을 `scheduledDepartureAt`에 저장하고, 구간 밖이면 null로 둔다(D-FOP-37).
 - `driver` 행의 조건을 건 갱신 한 번으로 소속 센터 배정, 잠금 `정상`, 활성 세션 없음, 계정 사용을 함께 확인한다. 성공하면 그 센터의 재최적화를 요청한다. 이미 활성 세션이 있으면 새로 만들지 않고 그 세션을 200으로 돌려준다(E1의 세션 복원).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1065,6 +1065,7 @@ X-Tenant-ID: 001
 | 201 | data.status | string | N | ACTIVE 업무 중 |
 | 201 | data.centerId | string | N | 출발·종료 기준 센터 |
 | 201 | data.startedAt | string | N | 업무 시작 시각 |
+| 201 | data.scheduledDepartureAt | string | Y | 시작 시각이 `[출발 시각 − 30분(안), 출발 시각]` 구간에 해당할 때 배정된 예정 출발 시각(ISO 8601). 구간 밖이면 null(D-FOP-37) |
 | 201 | data.normalLoad, data.brokenLoad | integer | N | 이어받은 적재량 |
 | 201 | data.isRestored | boolean | N | 기존 활성 세션을 돌려줬으면 true(이때 HTTP는 200) |
 
@@ -1074,7 +1075,7 @@ X-Tenant-ID: 001
 | 409 | FOP_DRIVER_LOCKED | 잠금 상태가 `중지 처리 중`이거나 계정이 사용 중이 아님 | F-FOP-05 E1 |
 | 409 | FOP_TENANT_NOT_OPERATING | 지자체 사본의 현재 상태(적용 확정 기준)가 `활성`(ACTIVE)이 아님. 예정만 있으면 막지 않음 | F-FOP-05 E3 |
 | 409 | FOP_DEPARTURE_TIME_NOT_CONFIGURED | 지자체에 설정된 재배치 출발 시간이 0개임 | F-FOP-05 E4, D-FOP-37 |
-| 409 | FOP_BEFORE_DEPARTURE_TIME | 현재 시각(KST)이 당일 가장 이른 재배치 출발 시간 이전임 | F-FOP-05 E4, D-FOP-37 |
+| 409 | FOP_BEFORE_DEPARTURE_TIME | 현재 시각(KST)이 당일 가장 이른 재배치 출발 시각 − 30분(안) 이전임(출발 시간 교체 시 교체 즉시 새 최솟값 기준 적용) | F-FOP-05 E4, D-FOP-37 |
 
 ```http
 POST /driver/field-ops/sessions/start HTTP/1.1
@@ -1091,7 +1092,8 @@ Content-Type: application/json
     "sessionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632141",
     "status": "ACTIVE",
     "centerId": "0193d4e7-1da0-7fa4-a501-f4c7b1632051",
-    "startedAt": "2026-12-19T09:00:00+09:00",
+    "startedAt": "2026-12-19T08:40:00+09:00",
+    "scheduledDepartureAt": "2026-12-19T09:00:00+09:00",
     "normalLoad": 0,
     "brokenLoad": 0,
     "isRestored": false
@@ -1161,7 +1163,7 @@ Content-Type: application/json
 |---|---|---|---|---|
 | 200 | data.planVersion | integer | N | 계획 버전 |
 | 200 | data.planConfirmedAt | string | Y | 편성을 확정한 시각 |
-| 200 | data.departureAt | string | Y | 이번 배차 회차의 기준 출발 시각(ISO 8601). 센터 미출발 상태이고 당일 다음 출발 시간 이전이면 해당 출발 시각, 이미 출발했거나 당일 마지막 출발 시간이 지났으면 null(D-FOP-37) |
+| 200 | data.departureAt | string | Y | 이번 배차 계산에 적용한 예정 출발 시각(ISO 8601). 세션의 `scheduledDepartureAt`이 있고 현재 시각이 그 시각 이전이며 현 세션에 `작업 중`·`완료` 방문이 없을 때만 해당 시각, 그 외에는 null(D-FOP-37) |
 | 200 | data.isForecastMissing | boolean | N | 예측 미수신이면 true |
 | 200 | data.normalLoad, data.brokenLoad | integer | N | 현재 적재량 |
 | 200 | data.visits[].visitId | string | N | 방문 번호 |
@@ -1173,7 +1175,7 @@ Content-Type: application/json
 | 200 | data.visits[].locationCheckedAt | string | Y | 그 위치를 확인한 시각 |
 | 200 | data.visits[].status | string | N | PLANNED 예정 작업, WORKING 작업 중 |
 | 200 | data.visits[].origin | string | N | AUTO 자동 추천, MANUAL 관리자 수동 배정 |
-| 200 | data.visits[].etaAt | string | Y | 도착 예정 시각. 센터 미출발 상태이고 다음 출발 시간 이전이면 `departureAt`을 기준으로 계산(D-FOP-27·37) |
+| 200 | data.visits[].etaAt | string | Y | 도착 예정 시각. `departureAt`이 있으면 `departureAt`을, 없으면 현재 시각을 기준 시작 시각으로 계산(D-FOP-27·37) |
 | 200 | data.visits[].stock.availableCount | integer | Y | 대여소 정상 재고. 대여소 방문이 아니면 `stock`이 null |
 | 200 | data.visits[].stock.brokenCount | integer | Y | 대여소 고장 재고 |
 | 200 | data.visits[].stock.stockAsOf | string | Y | 재고 기준 시각 |
@@ -1389,7 +1391,7 @@ X-Tenant-ID: 001
 - 선저장 전 검증(S1 2단계)에서 걸리면 HTTP 오류로 답하고 스캔 기록을 남기지 않는다. 자전거의 이용 상태(대여 중·임시잠금·정비 중), 이 대여소의 자전거인지, 점검, 대여소 운영 상태, 단말 연결은 rental이 판정한다. field-ops는 선저장 뒤 Rent F-RNT-24 현장 작업 반영을 부르고 그 결과를 200의 `status`와 `failCode`로 답한다.
 - `status`가 FAILED면 적재량을 바꾸지 않는다. 예외는 점검 거절(`INSPECTION`)로, 거치·센터 하차에서 트럭에 실린 정상 적재를 고장으로 한 번만 바꾼다(`isReclassified`).
 - 스캔 구분 `scanType`의 값은 NORMAL_COLLECT 정상 회수, NORMAL_DEPLOY 정상 배치, FIRST_DOCK 미배치 최초 거치, RECOVER 고장·신고 회수, CENTER_LOAD 센터 정상 상차, CENTER_UNLOAD 센터 정상 하차, CENTER_INTAKE 소속 센터 하차(고장 입고), DIRECT_INTAKE 센터 직접 입고, FAULT_FOUND 작업 중 고장 발견이다.
-- rental의 응답은 200의 `result`다(3.6). `APPLIED`(고장 발견은 `INSPECTION_REQUESTED`)면 `status`를 CONFIRMED로, `REJECTED`면 FAILED로 정리하고 rental의 `rejectCode`를 그대로 `failCode`에 담는다. rental의 거절은 모두 최종(`isFinal` 참)이라 같은 `scanId`로 다시 보내지 않는다. 기사가 다시 스캔하면 새 `scanId`다.
+- rental의 응답은 200의 `result`다(3.4). `APPLIED`(고장 발견은 `INSPECTION_REQUESTED`)면 `status`를 CONFIRMED로, `REJECTED`면 FAILED로 정리하고 rental의 `rejectCode`를 그대로 `failCode`에 담는다. rental의 거절은 모두 최종(`isFinal` 참)이라 같은 `scanId`로 다시 보내지 않는다. 기사가 다시 스캔하면 새 `scanId`다.
 - `failCode`의 값은 INSPECTION 점검 자전거(rental E8), STATION_NOT_OPERATING 운영하지 않는 대여소(rental E3), STATION_OTHER_TENANT 다른 지자체의 대여소(rental E3), DEVICE_UNLINKED 단말 미연결(rental E9), NOT_TASK_BIKE 이 작업의 자전거가 아님(rental E1), STATE_MISMATCH 이용 상태 불일치(rental E2), CONFLICT 동시 요청(rental E7), BIKE_NOT_REGISTERED rental 사본에 없는 자전거다. 원본은 Rent API-RNT-34~37의 `rejectCode`다.
 
 **스캔 공통 요청 항목**
@@ -1989,7 +1991,7 @@ X-Tenant-ID: 001
 ### 2.36 API-FOP-42 재배치 출발 시간 설정·수정
 
 - PUT `/admin/field-ops/departure-times` · F-FOP-04 (같은 기능, A1-2) · D-FOP-37
-- 지자체의 하루 복수 재배치 작업 출발 시간 목록을 보낸 목록으로 통째로 교체 저장하고 감사 기록을 남긴다. 이미 `작업 중`인 방문은 보호하며, 다음 미도래 출발 회차의 업무 시작 및 자동 배차(`F-FOP-09`) 계산부터 새 설정을 반영한다. 저장에 성공하면 각 센터의 재최적화를 요청한다.
+- 지자체의 하루 복수 재배치 작업 출발 시간 목록을 한 트랜잭션 안에서 잠금으로 동시 요청을 직렬화해 통째로 교체 저장하고 감사 기록을 남긴다(ERD 3.27). 교체 즉시 새 업무 시작(`API-FOP-20`) 제한은 변경된 목록의 가장 이른 출발 시각 − 30분(안)을 따른다. 이미 활성 중인 세션과 `작업 중` 방문은 보호하며, 교체 이후 새로 시작하는 세션과 이후 미도래 출발 회차의 자동 배차(`F-FOP-09`) 계산부터 새 설정을 반영한다. 저장에 성공하면 각 센터의 재최적화를 요청한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -2118,7 +2120,7 @@ Content-Type: application/json
 | 200 | data.pendingScanCount | integer | N | `처리 중` 스캔 수 |
 | 200 | data.pendingHandoverBikeCount | integer | N | 인계 미확인 또는 하차·입고 미반영 자전거 대수(자전거별 한 번) |
 | 200 | data.isCleanupReady | boolean | N | 반영 완료이고 잔여 합계가 0이면 true |
-| 200 | data.cleanupDoneAt | string | Y | 정리 조건을 처음 충족한 시각. 대조 마감(API-FOP-37)의 기준 |
+| 200 | data.cleanupDoneAt | string | Y | 정리 조건을 처음 충족한 시각 |
 | 200 | data.checkedAt | string | N | 센 시각 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -2152,105 +2154,11 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632902
 }
 ```
 
-<a id="api-fop-37" name="api-fop-37"></a>
-
-### 3.3 API-FOP-37 일자별 재배치 실적
-
-- GET `/internal/field-ops/daily-relocation-summary` · F-FOP-12 통계 일 1회 실제 재배치 기록 대조용 조회 · D-FOP-05·15
-- 호출 서비스 · statistics(F-STT-04 일 1회 실제 기록 대조 · 보정)
-- 기준은 EV-FOP-01과 같다. 확정된 정상 회수·배치 스캔이 있는 대여소 방문 완료만 센다. 고장·신고 회수, 센터 상차 없는 미배치 최초 거치, 센터 상·하차, 취소·건너뜀·확정 스캔 0건 방문은 뺀다. 날짜는 완료 시각의 KST 날짜다. 실적이 없는 날짜도 0으로 준다.
-- 운영 종료한 지자체의 정리 조건이 충족되면 그 시각이 든 날짜부터 `isReconcileClosed`가 true이고 `reconcileClosedOn`에 마감 날짜를 담는다(D-FOP-15).
-- 무응답 처리 · statistics가 그 지자체·일자만 건너뛰고 다음 날 다시 대조한다. 무응답으로 뺀 것은 대조 완료가 아니다.
-
-| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
-|---|---|---|---|---|---|
-| query | from | string | Y | 조회 시작일(KST) | YYYY-MM-DD |
-| query | to | string | Y | 조회 종료일(KST) | from ≤ to |
-
-| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
-|---|---|---|---|---|
-| 200 | data.tenantId | string | N | 지자체 번호 |
-| 200 | data.days[].date | string | N | 날짜 |
-| 200 | data.days[].relocationCount | integer | N | 완료 재배치 건수 |
-| 200 | data.days[].movedBikeCount | integer | N | 실제 이동 대수. 대여소 정상 배치 확정 대수 |
-| 200 | data.isReconcileClosed | boolean | N | `대조 마감` 표시 |
-| 200 | data.reconcileClosedOn | string | Y | 마감 날짜. 마감 전이면 null |
-
-| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
-|---|---|---|---|
-| 400 | FOP_PERIOD_INVALID | 시작일이 종료일보다 늦음 | F-FOP-12 E1 |
-| 403 | FOP_TENANT_MISMATCH | 이 배포의 지자체가 아님 | F-FOP-12 E1 |
-
-```http
-GET /internal/field-ops/daily-relocation-summary?from=2026-12-18&to=2026-12-18 HTTP/1.1
-X-Internal-Service: statistics
-X-Internal-Token: <internal-token>
-X-Tenant-ID: 001
-X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632903
-```
-
-```json
-{
-  "data": {
-    "tenantId": "001",
-    "days": [
-      { "date": "2026-12-18", "relocationCount": 27, "movedBikeCount": 118 }
-    ],
-    "isReconcileClosed": false,
-    "reconcileClosedOn": null
-  }
-}
-```
-
-<a id="api-fop-38" name="api-fop-38"></a>
-
-### 3.4 API-FOP-38 완료 방문 목록
-
-- GET `/internal/field-ops/completed-visits` · F-FOP-12 (같은 기능, 차이 시 완료 방문 목록) · D-FOP-05
-- 호출 서비스 · statistics(F-STT-04 일 1회 실제 기록 대조 · 보정). 일자별 실적이 자기 집계와 다른 날짜만 끝까지 읽어 다시 구성한다.
-- API-FOP-37과 같은 기준의 방문을 완료 시각순으로 준다.
-- 무응답 처리 · 그 날짜의 보정을 하지 않고 다음 날 처음부터 다시 읽는다.
-
-| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
-|---|---|---|---|---|---|
-| query | date | string | Y | 대상 날짜(KST) | YYYY-MM-DD |
-| query | cursor | string | N | 다음 위치 | 직전 `page.nextCursor` |
-| query | size | integer | N | 페이지 크기 | 1~500, 기본 500(안) |
-
-| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
-|---|---|---|---|---|
-| 200 | data[].visitId | string | N | 방문 번호 |
-| 200 | data[].completedAt | string | N | 완료 시각 |
-| 200 | data[].deployedQty | integer | N | 정상 배치 확정 대수 |
-| 200 | page.nextCursor | string | Y | 다음 위치. 끝이면 null |
-| 200 | page.size | integer | N | 페이지 크기 |
-
-| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
-|---|---|---|---|
-| 403 | FOP_TENANT_MISMATCH | 이 배포의 지자체가 아님 | F-FOP-12 E1 |
-
-```http
-GET /internal/field-ops/completed-visits?date=2026-12-18 HTTP/1.1
-X-Internal-Service: statistics
-X-Internal-Token: <internal-token>
-X-Tenant-ID: 001
-X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632904
-```
-
-```json
-{
-  "data": [
-    { "visitId": "0193d4e7-1da0-7fa4-a501-f4c7b1632075", "completedAt": "2026-12-18T11:42:00+09:00", "deployedQty": 4 }
-  ],
-  "page": { "nextCursor": null, "size": 500 }
-}
-```
-
 <a id="api-fop-40" name="api-fop-40"></a>
 
-### 3.5 API-FOP-40 운행 현황
+### 3.3 API-FOP-40 운행 현황
 
-- GET `/internal/field-ops/operation-status` · F-FOP-13 운행 현황 제공 · D-FOP-13, D-FOP-26, D-FOP-27
+- GET `/internal/field-ops/operation-status` · F-FOP-13 운행 현황 제공 · D-FOP-13, D-FOP-26, D-FOP-27, D-FOP-37
 - 호출 서비스 · prediction(F-PRD-05 예측 갱신 2단계, 10분(안)마다 한 번)
 - 저장해 둔 직전 확정 계획의 상태만 답한다. 이 조회로 배차나 재계산을 일으키지 않는다. 개별 작업 번호, 완료·취소 이력, 기사 GPS 원본, 점검·신고 회수 목록은 주지 않는다. 운영 중인 담당 대여소는 작업이 없어도 잔량 0으로 모두 넣는다. 업무를 종료한 차량은 뺀다.
 - 그 센터에 확정된 계획이 없으면(E2) 대여소별 잔량은 0, `nextEtaAt`은 null로 답한다. 오류가 아니다. 차량 수, 적재량, 남은 적재 공간은 계획과 관계없이 `업무 중` 세션과 적재량의 실제 값이다. 업무 중 기사가 0명이면 이 값도 0이고, prediction은 `workingTruckCount`가 0인 것을 '운행 중인 차량 0대'로 AI에 보낸다.
@@ -2277,7 +2185,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632904
 | 200 | data.centers[].stations[].remainingCollectQty | integer | N | 미완료 수거 잔량. 기사에게 배정됐고 아직 싣지 않은 정상 자전거 수 |
 | 200 | data.centers[].stations[].isWorking | boolean | N | 작업 중 여부 |
 | 200 | data.centers[].stations[].isArrivalProtected | boolean | N | 도착 임박 보호 여부 |
-| 200 | data.centers[].stations[].nextEtaAt | string | Y | 다음 도착 예정 시각. 노선 순서대로 직선 거리 × 1.3 ÷ 트럭 이동 속도에 진행 중인 작업의 잔여 시간과 앞 방문지의 상하차 시간을 더한 값(D-FOP-27). 예정이 없거나 계산할 수 없으면 null |
+| 200 | data.centers[].stations[].nextEtaAt | string | Y | 다음 도착 예정 시각. 기준 시작 시각(세션의 `scheduledDepartureAt` 이전이고 현 세션에 `작업 중`·`완료` 방문이 없으면 `scheduledDepartureAt`, 그 외에는 현재 시각)에 노선 순서대로 직선 거리 × 1.3 ÷ 트럭 이동 속도, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간을 더한 값(D-FOP-27·37). 예정이 없거나 계산할 수 없으면 null |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -2323,7 +2231,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 }
 ```
 
-### 3.6 호출하는 상대 API
+### 3.4 호출하는 상대 API
 
 요청·응답 항목은 상대 문서가 정한다. field-ops가 부르는 곳은 같은 지역의 서비스와 중앙뿐이다. 판정 중에 새로 부르는 동기 호출은 없고, 모두 기능명세서 0.6에 있는 호출이다.
 
@@ -2409,7 +2317,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `{tenantId}.field-ops.relocation-completed` | visitId | 1 | F-FOP-07 재배치 QR 스캔 (정상 회수 · 배치 · 미배치 거치 · 고장 발견)의 `대여소 작업 완료`(API-FOP-29). 확정된 정상 회수·배치 스캔이 있는 대여소 방문마다 한 번. F-FOP-11이 뒤늦게 확정한 스캔은 방문이 완료될 때 함께 센다 | statistics(F-STT-03 통계 사전 집계 반영), prediction(F-PRD-03 재고·이용 기록 남기기) |
+| `{tenantId}.field-ops.relocation-completed` | visitId | 1 | F-FOP-07 재배치 QR 스캔 (정상 회수 · 배치 · 미배치 거치 · 고장 발견)의 `대여소 작업 완료`(API-FOP-29). 확정된 정상 회수·배치 스캔이 있는 대여소 방문마다 한 번. F-FOP-11이 뒤늦게 확정한 스캔은 방문이 완료될 때 함께 센다 | prediction(F-PRD-03 재고·이용 기록 남기기) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -2420,7 +2328,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | deployedQty | integer | Y | 정상 배치 확정 대수. 0 이상 |
 | collectedQty | integer | Y | 정상 수거 확정 대수. 0 이상. `deployedQty + collectedQty`는 1 이상(D-FOP-25) |
 
-고장·신고 회수, 센터 상차 없는 미배치 최초 거치, 센터 상·하차, 취소·건너뜀·확정 스캔 0건 방문은 보내지 않는다. 놓친 것은 statistics가 API-FOP-37·38로 하루 한 번 채운다. `stationId`와 `collectedQty`는 prediction이 예측 오차 자료의 트럭 재배치 순재고 변화량(배치 − 수거)에 쓰고 statistics는 쓰지 않는다. prediction은 놓친 것을 따로 채우지 않는다(Prediction D-PRD-24).
+고장·신고 회수, 센터 상차 없는 미배치 최초 거치, 센터 상·하차, 취소·건너뜀·확정 스캔 0건 방문은 보내지 않는다. `stationId`와 `collectedQty`·`deployedQty`는 prediction이 예측 오차 자료의 트럭 재배치 순재고 변화량(배치 − 수거)에 쓴다. prediction은 놓친 것을 따로 채우지 않으며(Prediction D-PRD-24), statistics는 이 이벤트를 수신하지 않는다(D-FOP-05).
 
 ```json
 {
@@ -2551,8 +2459,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | [EV-PRD-03 재배치 전체 목표](../prediction/Prediction_API명세서.md) · `{tenantId}.prediction.truck-targets` | 지역 prediction | `centerId`, `planId`, `policySeq`, `policyId`, `validFrom`, `validUntil`, `stations[].stationId`, `stations[].direction`, `stations[].truckTargetStock` | `policySeq`가 더 큰 것만. `planId`가 지금 계획과 다르거나 `validUntil`이 지났으면 버림(F-FOP-09 E1) | F-FOP-09 (같은 기능). `validFrom`은 prediction이 결과를 저장한 시각, `validUntil`은 다음 10분 경계다. 수신 마감(10분 경계 + 2분(안))까지 오지 않으면 그 회차는 기존 규칙으로 판단한다(E4). 운행 현황이 없어 AI가 트럭 정책을 보류한 센터도 오지 않는다. 새 주기 스케줄을 두지 않는다 |
 | [EV-STN-01 대여소 변경](../station/Station_API명세서.md) · `{tenantId}.station.station-changed`, `{tenantId}.station.station-changed-bulk` | 지역 station | `stationId`, `stationVersion`, `districtCode`, `adminDongCode`, `latitude`, `longitude`, `rackCount`, `status` | `stationVersion`이 사본보다 큰 것만. 일반·대량 모두 같은 기준(F-FOP-11 E2) | F-FOP-11 미확정 QR 스캔 자동 확인 및 기준 사본 동기화. 운영 대여소만 station이 준 자치구·행정동 코드로 담당 센터에 편입한다. 누락은 하루 한 번 API-STN-15·16으로 대조 |
 | [EV-BIK-02 정비센터 변경](../bike/Bike_API명세서.md) · `{tenantId}.bike.maintenance-center-changed` | 지역 bike | `centerId`, `centerName`, `address`, `latitude`, `longitude`, `useStatus`, `centerVersion` | `centerVersion`이 사본보다 큰 것만(F-FOP-11 E2) | F-FOP-11 (같은 기능). 사용 중지 센터는 새 권역·기사 배정에서 뺀다. 누락은 같은 하루 한 번 대조에서 API-BIK-18·19로 채운다(D-FOP-17) |
-| [EV-ACC-05 배송기사 계정 상태 변경](../account/Account_API명세서.md#ev-acc-05) · `central.account.driver-status-changed`, 키 `driverId` | 중앙 account | `driverId`, `tenantId`, `name`, `accountStatus`, `accountVersion`, `lastResumedStopRequestId`. `phone`과 `stopRequestId`는 쓰지 않음(3.6의 대응표) | 봉투와 payload의 `tenantId`가 배포 지자체일 때만 처리. `accountVersion`이 사본보다 큰 것만. 잠금 해제는 `lastResumedStopRequestId`가 저장한 잠금 번호(`driver.stop_request_id`)와 같을 때만(F-FOP-10 E2) | F-FOP-11 (같은 기능), F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리(기사 재개 반영). 누락은 하루 한 번 [API-ACC-59](../account/Account_API명세서.md#api-acc-59)·[60](../account/Account_API명세서.md#api-acc-60)(Account F-ACC-28 배송기사 사본 대조용 조회)으로 채운다 |
-| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · `central.tenant.status-changed`, 키 `tenantId` | 중앙 tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `previousAppliedNo`, `operationStatus`, `appliedAt`, `reservation.reservationNo`, `reservation.targetStatus`, `reservation.effectiveAt`(3.6의 대응표) | 예정은 `changeNo`가 사본의 `latest_change_no`보다 클 때만, 현재 상태는 `changeType`이 `APPLY`이고 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 반영. `eventId`가 달라도 같다. `latest_change_no`는 줄이지 않음 | F-FOP-11 (같은 기능)의 활성 기간 이력, F-FOP-10 (같은 기능)의 운영 종료 반영과 하차 안내. 현재 상태와 후속 처리는 `APPLY`에서만 바꾼다(공통 설계 8장). `SCHEDULE`·`REPLACE`·`CANCEL`은 `reservation`으로 예정만 통째로 바꾼다(null이면 비움). `previousAppliedNo`가 이력 확인 번호와 다르면 빠진 이력을 [API-TNT-31](../tenant/Tenant_API명세서.md#api-tnt-31)(Tenant F-TNT-18 실제 상태 변경 이력 제공)로, 마지막 이벤트 누락은 하루 한 번 [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)(Tenant F-TNT-14 지자체 최신 상태 확인)로 채운다 |
+| [EV-ACC-05 배송기사 계정 상태 변경](../account/Account_API명세서.md#ev-acc-05) · `central.account.driver-status-changed`, 키 `driverId` | 중앙 account | `driverId`, `tenantId`, `name`, `accountStatus`, `accountVersion`, `lastResumedStopRequestId`. `phone`과 `stopRequestId`는 쓰지 않음(3.4의 대응표) | 봉투와 payload의 `tenantId`가 배포 지자체일 때만 처리. `accountVersion`이 사본보다 큰 것만. 잠금 해제는 `lastResumedStopRequestId`가 저장한 잠금 번호(`driver.stop_request_id`)와 같을 때만(F-FOP-10 E2) | F-FOP-11 (같은 기능), F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리(기사 재개 반영). 누락은 하루 한 번 [API-ACC-59](../account/Account_API명세서.md#api-acc-59)·[60](../account/Account_API명세서.md#api-acc-60)(Account F-ACC-28 배송기사 사본 대조용 조회)으로 채운다 |
+| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · `central.tenant.status-changed`, 키 `tenantId` | 중앙 tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `previousAppliedNo`, `operationStatus`, `appliedAt`, `reservation.reservationNo`, `reservation.targetStatus`, `reservation.effectiveAt`(3.4의 대응표) | 예정은 `changeNo`가 사본의 `latest_change_no`보다 클 때만, 현재 상태는 `changeType`이 `APPLY`이고 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 반영. `eventId`가 달라도 같다. `latest_change_no`는 줄이지 않음 | F-FOP-11 (같은 기능)의 활성 기간 이력, F-FOP-10 (같은 기능)의 운영 종료 반영과 하차 안내. 현재 상태와 후속 처리는 `APPLY`에서만 바꾼다(공통 설계 8장). `SCHEDULE`·`REPLACE`·`CANCEL`은 `reservation`으로 예정만 통째로 바꾼다(null이면 비움). `previousAppliedNo`가 이력 확인 번호와 다르면 빠진 이력을 [API-TNT-31](../tenant/Tenant_API명세서.md#api-tnt-31)(Tenant F-TNT-18 실제 상태 변경 이력 제공)로, 마지막 이벤트 누락은 하루 한 번 [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)(Tenant F-TNT-14 지자체 최신 상태 확인)로 채운다 |
 
 ## 6. 오류 코드 전체
 
@@ -2563,11 +2471,11 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | FOP_INVALID_INPUT | 400 | 입력값을 확인해 주세요. | 전체 API의 형식 검증(공통 설계 6.3) | 고친 뒤 다시 |
 | FOP_REGION_CODE_INVALID | 400 | 선택할 수 없는 행정구역입니다. | API-FOP-04 F-FOP-01 입력·D-FOP-21 | 목록을 다시 불러온 뒤 |
 | FOP_DEPARTURE_TIME_INVALID | 400 | 재배치 출발 시간은 중복 없이 HH:mm 형식으로 1개 이상 입력해 주세요. | API-FOP-42 F-FOP-04 E1·D-FOP-37 | 고친 뒤 다시 |
-| FOP_PERIOD_INVALID | 400 | 조회 기간을 확인해 주세요. | API-FOP-10 · API-FOP-17·18 F-FOP-04 E2 · API-FOP-25 F-FOP-06 E2 · API-FOP-37 F-FOP-12 E1 | 고친 뒤 다시 |
+| FOP_PERIOD_INVALID | 400 | 조회 기간을 확인해 주세요. | API-FOP-10 · API-FOP-17·18 F-FOP-04 E2 · API-FOP-25 F-FOP-06 E2 | 고친 뒤 다시 |
 | FOP_EVIDENCE_REQUIRED | 400 | 인계 증빙을 입력해 주세요. | API-FOP-34 F-FOP-10 E5 | 증빙을 보완해 다시 |
-| FOP_INTERNAL_AUTH_REQUIRED | 401 | 내부 호출 인증이 필요합니다. | API-FOP-35~38·40 | 설정 확인 |
+| FOP_INTERNAL_AUTH_REQUIRED | 401 | 내부 호출 인증이 필요합니다. | API-FOP-35·36·40 | 설정 확인 |
 | FOP_ACCESS_DENIED | 403 | 이 작업을 할 권한이 없습니다. | 외부 API 전체 R-FOP-01·NF-FOP-01 | 안 함 |
-| FOP_TENANT_MISMATCH | 403 | 이 지자체를 처리할 수 없습니다. | API-FOP-35~38·40 · F-FOP-12 E1 · F-FOP-13 E1 | 대상 지자체 확인 |
+| FOP_TENANT_MISMATCH | 403 | 이 지자체를 처리할 수 없습니다. | API-FOP-35·36·40 · F-FOP-13 E1 | 대상 지자체 확인 |
 | FOP_BIKE_OTHER_TENANT | 403 | 다른 지자체의 자전거입니다. | API-FOP-12·13 · API-FOP-26·27·28 F-FOP-07 E1 · API-FOP-30·31 F-FOP-08 E1 | 안 함 |
 | FOP_CENTER_NOT_FOUND | 404 | 센터를 찾을 수 없습니다. | API-FOP-02·04 F-FOP-01 E1 · API-FOP-06 F-FOP-02 E1 · API-FOP-07·08 · API-FOP-13 F-FOP-03 E3 · API-FOP-34 · API-FOP-40 F-FOP-13 E1 | 안 함 |
 | FOP_DRIVER_NOT_FOUND | 404 | 배송기사를 찾을 수 없습니다. | API-FOP-06 F-FOP-02 E1 · API-FOP-08 · API-FOP-19·22·23 · API-FOP-35 | 사본 반영 뒤 다시 |
@@ -2593,7 +2501,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | FOP_DRIVER_LOCKED | 409 | 계정 중지 처리 중이라 업무를 시작할 수 없습니다. | API-FOP-20 F-FOP-05 E1 | 재개 뒤 |
 | FOP_TENANT_NOT_OPERATING | 409 | 운영 중인 지자체가 아닙니다. | API-FOP-20 F-FOP-05 E3 | 안 함 |
 | FOP_DEPARTURE_TIME_NOT_CONFIGURED | 409 | 지자체 재배치 출발 시간이 설정되지 않았습니다. 관리자에게 문의해 주세요. | API-FOP-20 F-FOP-05 E4·D-FOP-37 | 설정 뒤 |
-| FOP_BEFORE_DEPARTURE_TIME | 409 | 당일 첫 재배치 출발 시간 이전에는 업무를 시작할 수 없습니다. | API-FOP-20 F-FOP-05 E4·D-FOP-37 | 첫 출발 시간 뒤 |
+| FOP_BEFORE_DEPARTURE_TIME | 409 | 당일 첫 재배치 출발 시각 30분 전 이전에는 업무를 시작할 수 없습니다. | API-FOP-20 F-FOP-05 E4·D-FOP-37 | 업무 시작 가능 시각 뒤 |
 | FOP_VISIT_NOT_COMPLETED | 409 | 작업 중인 대여소가 있습니다. 대여소 작업 완료를 먼저 눌러 주세요. | API-FOP-21 F-FOP-05 E2 | 완료 뒤 |
 | FOP_SCAN_PENDING | 409 | 확인 중인 스캔이 있습니다. 잠시 뒤 다시 시도해 주세요. | API-FOP-11 F-FOP-03 E1 · API-FOP-21 F-FOP-05 E2 · API-FOP-24 F-FOP-06 E1 · API-FOP-29 F-FOP-07 E3 | 스캔 확정 뒤 |
 | FOP_SESSION_NOT_ACTIVE | 409 | 업무 시작 뒤에 할 수 있습니다. | API-FOP-24 · API-FOP-26·27·28·30·31 S1 E2 · API-FOP-32 | 업무 시작 뒤 |
@@ -2642,7 +2550,6 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | station의 관할 기준표(API-STN-18)를 권역 화면이 열릴 때마다 끝까지 읽는다. station 문서는 이 호출을 연동 제안으로 적었다. 호출 빈도와 페이지 수 | API-FOP-03·04 | 환우(station) | station 확정 때 |
 | 운행 현황의 `manualRecoveryTruckCount` 항목 이름(안)과, 다음 도착 예정 시각 계산에 쓰는 트럭 이동 속도 20km/h(안)·대당 상하차 시간 1분(안). 값은 OR-Tools 설정 초안(기능명세서 0.5, D-FOP-33)과 같고 AI팀과 공통 시험 사례로 맞춘 뒤 확정한다 | API-FOP-40 | AI팀, 규성 | 설계서 v2.4 대조와 공통 시험 뒤 |
 | 수신 마감 2분(안). AI팀이 전체 대여소 추론 시간을 재면 다시 맞춘다 | 1.1, 5장 EV-PRD-03 | AI팀, 규성 | AI팀 측정 뒤 |
-| 완료 방문 목록의 페이지 크기 500(안)과 기간 조회의 최대 일수 | API-FOP-37·38 | 규성(statistics) | 측정 뒤 |
 | 철거 전 증빙 내보내기(D-FOP-23)의 보관처 연결 방식과 보존 연수 | 1.1 | 인프라팀, 환우(bike) | 철거 절차 확정 전 |
 | 기사 앱이 대여소 이름·위치를 받는 곳. 이 문서의 응답에는 대여소 번호만 있다 | API-FOP-07~09·22·25 | 앱, 환우(station) | 앱 화면 설계 때 |
 | 기사 위치 갱신의 전송 간격 30초(안) | API-FOP-23 | 앱, 규성 | 앱 시험 뒤 |
