@@ -959,7 +959,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-BIL-01·02·03·18·22 |
-| `tenant_name` | varchar(100) | Y | 없음 | 지자체 이름. EV-TNT-03으로 받음 | F-BIL-22 |
+| `tenant_name` | text | Y | 없음 | 지자체 이름. EV-TNT-03으로 받음. 원본(tenant)처럼 길이를 제한하지 않음 | F-BIL-22 |
 | `info_change_no` | bigint | Y | 없음 | 이름에 반영한 정보 변경 번호 | F-BIL-22 |
 | `current_status` | varchar(16) | Y | 없음 | 적용 확정된 현재 상태. 이름만 먼저 받은 지자체는 NULL이고 사본에 없는 지자체로 봄 | F-BIL-01·02·03·18·22 |
 | `is_purchase_allowed` | boolean | Y | 없음 | 현재 상태의 이용권 구매 판정값 | F-BIL-01·02·03 |
@@ -981,7 +981,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_tenant_schedule` | `(reservation_no IS NULL AND scheduled_status IS NULL AND is_scheduled_purchase_allowed IS NULL AND scheduled_at IS NULL) OR (current_status IS NOT NULL AND reservation_no IS NOT NULL AND scheduled_status IS NOT NULL AND scheduled_status IN ('REGISTERED','READY','ACTIVE','PAUSED','ENDED') AND is_scheduled_purchase_allowed IS NOT NULL AND scheduled_at IS NOT NULL)` | 예정 칸은 함께 있거나 함께 빔 | 공통 설계 8장 |
 | CHECK | `ck_tenant_name` | `(tenant_name IS NULL) = (info_change_no IS NULL)` | 이름과 정보 변경 번호는 함께 있음 | F-BIL-22 |
 
-한 트랜잭션에서 먼저 예정과 최신 변경 번호를 `UPDATE … WHERE tenant_id = ? AND (latest_change_no IS NULL OR latest_change_no < :받은 번호)`로, 다음에 적용 확정이면 현재 상태를 `… AND (applied_no IS NULL OR applied_no < :받은 현재 적용 번호)`로 바꿉니다. 처음 받아 상태 칸이 모두 비어 있으면 한 문장으로 함께 채웁니다. 이름은 `info_change_no` 조건으로 바꿉니다. 현재 상태의 바뀐 행이 0이면 알림 작업도 만들지 않습니다(F-BIL-22 E1). 다음 예정보다 늦게 온 적용 확정과 하루 한 번 대조로 찾은 적용 누락도 같은 문장으로 반영됩니다.
+한 트랜잭션에서 먼저 예정과 최신 변경 번호를 `UPDATE … WHERE tenant_id = ? AND (latest_change_no IS NULL OR latest_change_no < :받은 번호)`로, 다음에 적용 확정이면 현재 상태를 `… AND (applied_no IS NULL OR applied_no < :받은 현재 적용 번호)`로 바꿉니다. 지자체의 행을 `SELECT … FOR UPDATE`로 잡고 두 번호를 비교한 뒤 한 문장으로 바꿔도 같습니다. 처음 받아 상태 칸이 모두 비어 있으면 받은 변경의 종류와 관계없이 함께 온 현재 상태까지 한 문장으로 채웁니다. 이름은 `info_change_no` 조건으로 바꿉니다. 현재 상태의 바뀐 행이 0이면 알림 작업도 만들지 않습니다(F-BIL-22 E1). 다음 예정보다 늦게 온 적용 확정과 하루 한 번 대조로 찾은 적용 누락도 같은 문장으로 반영됩니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -1095,7 +1095,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 |---|---|---|---|---|---|
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-BIL-01·02·14 |
 | `last_change_seq` | bigint | N | 없음 | 마지막으로 반영한 변경 순서. 등록과 예약 취소 모두 이 값보다 클 때만 반영 | F-BIL-14 |
-| `synced_at` | timestamptz | N | 없음 | 이벤트나 대조로 마지막에 맞춘 시각 | F-BIL-14 |
+| `synced_at` | timestamptz | N | 없음 | 전체 대조를 마지막으로 마친 시각. 다음 대조를 시작할 때를 정함. 이벤트 반영과 한 지자체의 복구로는 바꾸지 않음 | F-BIL-14 |
 | `retry_at` | timestamptz | Y | 없음 | policy가 응답하지 않아 복구를 다시 시도할 시각 | F-BIL-14 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
@@ -1106,7 +1106,11 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_psync_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_psync_seq` | `last_change_seq >= 0` | 변경 순서의 범위 | D-BIL-26 |
 
-`UPDATE … WHERE tenant_id = ? AND last_change_seq < :받은 값`이 성공했을 때만 같은 트랜잭션에서 `policy_copy`와 `pass_product`를 바꿉니다. 취소보다 늦게 온 등록은 변경 순서가 작아 반영되지 않습니다(F-BIL-14 2단계). 통째 교체도 이 조건으로 하므로 그사이 더 큰 변경 순서를 반영했으면 바꾸지 않습니다(4단계).
+`UPDATE … WHERE tenant_id = ? AND last_change_seq < :받은 값`이 성공했을 때만 같은 트랜잭션에서 `policy_copy`와 `pass_product`를 바꿉니다. 취소보다 늦게 온 등록은 변경 순서가 작아 반영되지 않습니다(F-BIL-14 2단계). 통째 교체는 지자체의 이 행을 `SELECT … FOR UPDATE`로 잡고 `last_change_seq <= :받은 값`일 때 합니다. 그사이 더 큰 변경 순서를 반영했으면 바꾸지 않고, 같으면 현재 버전이 빠진 사본을 채워야 하므로 바꿉니다(4단계). 이벤트 반영도 같은 행을 먼저 잡고 받은 값이 바로 다음 순서인지 확인합니다. 행이 없으면 변경 순서 0과 `synced_at` 1970-01-01(아직 대조한 적 없음)로 만든 뒤 잡습니다.
+
+`synced_at`이나 `retry_at`으로 대조할 때를 정합니다. 행이 하나도 없거나 `COALESCE(retry_at, synced_at + 1일)`이 지난 행이 있으면 전체를 대조합니다. policy가 답하지 않으면 `retry_at`에 1시간(안) 뒤를 적고, 전체 대조를 마치면 `synced_at`을 지금으로 바꾸고 `retry_at`을 비웁니다(F-BIL-14 E2). 한 지자체를 복구하면 그 행의 `retry_at`만 비웁니다. 다만 복구를 시작한 뒤에 다른 복구가 실패해 적은 `retry_at`은 비우거나 미루지 않습니다. 그 시각을 믿고 끝낸 이벤트가 있을 수 있기 때문입니다. `retry_at`이 아직 되지 않은 행은 그 지자체의 이벤트를 받거나 다른 지자체 때문에 대조가 시작돼도 복구하지 않고 두 값도 그대로 둡니다. 행이 하나도 없으면 `retry_at`을 적을 곳이 없으므로 다음 확인 때 바로 다시 묻습니다.
+
+`synced_at`을 이벤트로도 바꾸면 변경이 잦은 지자체가 대조를 계속 미뤄, 첫 이벤트를 놓쳐 행이 없는 지자체를 찾지 못합니다.
 
 ## 4. 다른 서비스의 사본
 
@@ -1152,7 +1156,7 @@ billing이 다른 서비스에 주는 번호는 받는 쪽 ERD가 같은 길이�
 | `member`, `withdrawal_lock` | 그 회원의 다른 청구 기록이 모두 지워질 때까지 | 탈퇴 확정 뒤에도 승계 거절 판정에 `withdrawal_lock`의 확정 기록을 씀 | D-BIL-35 |
 | `ops_case`, `ops_case_history` | 닫은 시각부터 5년(안) | 대상 기록과 함께 삭제 | D-BIL-36 |
 | `billing_operator`, `tenant_snapshot`, `policy_sync` | 계속 둠 | 원본에서 없어진 계정은 하루 한 번 대조에서 중지로 맞춤. 지자체 사본은 지우지 않음(운영 종료 뒤에도 이름을 표시) | D-BIL-46, F-BIL-22 |
-| `policy_copy`, `pass_product` | 시행이 끝난 버전은 다음 버전의 시행 시각부터 30일(안) | 주문과 이용권이 조건을 복사해 두므로 지워도 거래에 영향 없음 | R-BIL-04, D-BIL-44 |
+| `policy_copy`, `pass_product` | 시행이 끝난 버전은 다음 버전의 시행 시각부터 30일(안). 사본을 통째로 바꾸면(F-BIL-14 4단계) 그 전에도 지움 | 주문과 이용권이 조건을 복사해 두므로 지워도 거래에 영향 없음 | R-BIL-04, D-BIL-44 |
 | `closure_notice_job`, `closure_notice_sent` | 작업이 끝난 시각부터 90일(안) | 그 적용 번호로 다시 알림을 만들 일이 없어진 뒤 삭제 | D-BIL-13 |
 | `outbox_event` | 공통 규격 10장 | 공통 규격 10장 | 규격 10장 |
 
