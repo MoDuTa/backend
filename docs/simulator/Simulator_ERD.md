@@ -111,8 +111,8 @@ erDiagram
 |---|---|---|---|---|
 | `virtual_device` | 자전거 한 대의 단말을 대신하는 기록. 단말 단위 처리의 잠금 대상 | 가상 단말(키, 식별번호, 잠금 상태, 부팅, 사건 순번) | `central_simulator` | 적재한 단말 키 수. 가상 도시 데이터셋의 자전거 수와 예비 단말 수의 합 |
 | `virtual_location` | 가상 단말이 지금 있는 곳과 최근 인식 비콘 | 가상 위치 | `central_simulator` | 가상 단말 수와 같음 |
-| `device_session` | 가상 단말이 지금 들고 있는 대여 세션 | 가상 단말의 세션(대여 번호, 세션 키, 세션 유효 시간, 받은 시각) | `central_simulator` | 대여 중·임시잠금인 자전거 수. 세션을 버리면 행을 지움 |
-| `unlock_attempt` | 대여 요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과 | 가상 단말의 요청별 단말 난수와 단말 임시 키, 해제 실행 기록, 요청별 해제 결과 | `central_simulator` | 허가 토큰을 받은 요청 수. 하루(안) 지난 행은 지움 |
+| `device_session` | 가상 단말이 지금 들고 있는 대여 세션 | 가상 단말의 세션(대여 번호, 요청 번호, 세션 키, 세션 유효 시간, 받은 시각) | `central_simulator` | 대여 중·임시잠금인 자전거 수. 세션을 버리면 행을 지움 |
+| `unlock_attempt` | 요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과 | 가상 단말의 요청별 단말 난수와 단말 임시 키, 해제 실행 기록, 요청별 해제 결과 | `central_simulator` | 허가 토큰을 받은 요청 수. 하루(안) 지난 행은 지움 |
 | `session_request` | 세션 키 요청에서 실행한 요청 증명과 그때 돌려준 증거 | 가상 단말의 세션 키 요청 기록(요청 난수, 요청 종류, 돌려준 증거) | `central_simulator` | 세션 키로 한 임시잠금 해제·세션 종료 수. 하루(안) 지난 행은 지움 |
 | `pending_event` | rental의 확인 순번을 아직 받지 못한 사건 기록 | 미전송 사건 | `central_simulator` | 단말마다 보통 0~2건. LTE 끊김 재현 중에는 그동안의 사건 수만큼 |
 | `lock_result` | 가상 단말의 마지막 잠금 결과 | 가상 단말의 마지막 잠금 결과, 마지막 잠금에 한정한 검증 자료 | `central_simulator` | 한 번이라도 잠근 가상 단말 수. 다시 잠그면 덮어씀 |
@@ -315,7 +315,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | `valid_seconds` | integer | N | 없음 | 세션 유효 시간(초). 허가값에 담겨 옴 | F-SIM-08·09 |
 | `received_at` | timestamptz | N | 없음 | 허가값을 받은 시각. 유효 시간을 세는 시작점 | F-SIM-08·09 |
 | `expires_at` | timestamptz | N | 없음 | 세션 키로 해제를 받아 주는 마지막 시각. 지나도 행은 남고 잠금 결과에 대여 번호를 계속 담음 | F-SIM-09 |
-| `request_id` | varchar(40) | N | 없음 | 이 세션을 만든 대여 요청 번호 | F-SIM-08 |
+| `request_id` | varchar(40) | N | 없음 | 이 세션을 만든 허가값의 요청 번호. 대여 요청 번호 또는 임시잠금 해제 요청 번호. 세션 종료 증거의 `requestId`로 담음(D-SIM-28) | F-SIM-08·09 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -334,7 +334,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `device_id` | varchar(40) | N | 없음 | 가상 단말 번호 | F-SIM-07·08·10 |
-| `request_id` | varchar(40) | N | 없음 | 요청 번호. 허가 토큰에 담겨 옴(rental의 대여 요청 번호) | F-SIM-07·08·10 |
+| `request_id` | varchar(40) | N | 없음 | 요청 번호. 허가 토큰에 담겨 옴. 용도에 따라 대여 요청 번호 또는 임시잠금 해제 요청 번호 | F-SIM-07·08·10 |
 | `purpose` | varchar(16) | N | 없음 | 허가 토큰의 용도. 상태 확인 용도는 난수를 내지 않아 행을 만들지 않음 | F-SIM-07·08 |
 | `issue_no` | integer | N | 없음 | 난수를 낸 허가 토큰의 발급 번호. 단말 응답에는 이번에 받은 토큰의 값을 담음 | F-SIM-07 |
 | `nonce` | bytea | Y | 없음 | 단말 난수. 해제를 실행하거나 재부팅으로 버리면 NULL | F-SIM-07·08 |
@@ -812,7 +812,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 | 저장 위치 | 원본 서비스·ID | 받는 경로 |
 |---|---|---|
-| `device_session`, `unlock_attempt`, `session_request`, `pending_event`, `lock_result`의 `rental_id`, `request_id`, `issue_no`, 세션 유효 시간 | rental · 대여 번호, 대여 요청 번호, 발급 번호 | 앱이 전달한 허가 토큰과 허가값(F-SIM-07·08) |
+| `device_session`, `unlock_attempt`, `session_request`, `pending_event`, `lock_result`의 `rental_id`, `request_id`, `issue_no`, 세션 유효 시간 | rental · 대여 번호, 요청 번호(대여 요청 번호 또는 임시잠금 해제 요청 번호), 발급 번호 | 앱이 전달한 허가 토큰과 허가값(F-SIM-07·08) |
 | `virtual_device.acked_seq` | rental · 확인 순번 | Rent F-RNT-16 단말 메시지 수신의 응답, 허가값(F-SIM-08 3단계) |
 | `mock_payment.payment_id`·`amount`·`mock_card`, `mock_cancel.refund_id`·`cancel_amount` | payment · 결제 번호, 환불 번호 | payment의 승인·취소 호출(F-SIM-12) |
 | `console_action.operator_id`, `server_key.registered_by`, `anomaly_setting.turned_on_by` | account · 계정 번호 | Gateway가 넘긴 헤더 |
