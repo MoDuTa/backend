@@ -114,6 +114,22 @@ class RestorePolicyCopyTest {
     }
 
     @Test
+    @DisplayName("F-BIL-14 E2 겹친 복구가 둘 다 실패하면 먼저 적은 시각을 늦게 끝난 쪽이 미루지 않는다")
+    void doesNotPostponeRetryTimeOfOtherRestore() {
+        when(policyPort.findSnapshot("001"))
+                .thenAnswer(call -> {
+                    restorePolicyCopy.execute("001");
+                    clock.moveTo(START.plusSeconds(5).toZonedDateTime());
+                    throw RemoteCallException.noResponse("policy", new IOException());
+                })
+                .thenThrow(RemoteCallException.noResponse("policy", new IOException()));
+
+        assertThat(restorePolicyCopy.execute("001")).isFalse();
+
+        assertThat(retryAt()).isEqualTo(START.plusHours(1).toInstant());
+    }
+
+    @Test
     @DisplayName("API-POL-19 정책 이력이 없는 지자체라고 답하면 사본을 바꾸지 않는다")
     void keepsWhenUnknown() {
         applyPolicyChange.execute(PolicyChange.deliver("001", V1));

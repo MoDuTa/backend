@@ -38,10 +38,19 @@ public class PolicySyncRepository {
                 .update();
     }
 
-    /** 원본의 전체로 바꿨다고 남긴다. 한 지자체만 맞춘 것이므로 모든 지자체를 대조한 시각({@code synced_at})은 그대로 둔다. */
-    public void saveRestored(String tenantId, long changeSeq) {
-        jdbc.sql("UPDATE policy_sync SET last_change_seq = :changeSeq, retry_at = NULL WHERE tenant_id = :tenantId")
+    /**
+     * 원본의 전체로 바꿨다고 남긴다. 한 지자체만 맞춘 것이므로 모든 지자체를 대조한 시각({@code synced_at})은 그대로 둔다.
+     *
+     * <p>묻기 시작한 뒤에 다른 복구가 적은 다시 물을 때는 지우지 않는다.
+     */
+    public void saveRestored(String tenantId, long changeSeq, OffsetDateTime startedAt) {
+        jdbc.sql("""
+                UPDATE policy_sync
+                SET last_change_seq = :changeSeq, retry_at = CASE WHEN retry_at > :startedAt THEN retry_at END
+                WHERE tenant_id = :tenantId
+                """)
                 .param("changeSeq", changeSeq)
+                .param("startedAt", startedAt)
                 .param("tenantId", tenantId)
                 .update();
     }
@@ -55,10 +64,15 @@ public class PolicySyncRepository {
                 .single();
     }
 
-    public void saveRetryAt(String tenantId, OffsetDateTime retryAt) {
-        jdbc.sql("UPDATE policy_sync SET retry_at = :retryAt WHERE tenant_id = :tenantId")
+    /** 원본이 답하지 않아 다시 물을 때를 적는다. 묻기 시작한 뒤에 다른 복구가 이미 적었으면 미루지 않는다. */
+    public void saveRetryAt(String tenantId, OffsetDateTime retryAt, OffsetDateTime startedAt) {
+        jdbc.sql("""
+                UPDATE policy_sync SET retry_at = :retryAt
+                WHERE tenant_id = :tenantId AND (retry_at IS NULL OR retry_at <= :startedAt)
+                """)
                 .param("retryAt", retryAt)
                 .param("tenantId", tenantId)
+                .param("startedAt", startedAt)
                 .update();
     }
 

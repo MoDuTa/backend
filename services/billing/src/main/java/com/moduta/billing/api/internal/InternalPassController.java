@@ -53,12 +53,15 @@ public class InternalPassController {
         return ApiResponse.of(mapper.toResponse(checkRentalEligibility.execute(userId, tenantId)));
     }
 
-    /** API-BIL-21 이용권 사용 표시 */
+    /** API-BIL-21 이용권 사용 표시. 다른 지역의 번호를 먼저 차지하지 않게 부른 지역이 발급한 번호만 받는다. */
     @PostMapping("/pass-usages")
     public ApiResponse<MarkPassUsageResponse> markPassUsage(
-            IdempotencyKey key, @Valid @RequestBody MarkPassUsageRequest request) {
+            IdempotencyKey key, @Valid @RequestBody MarkPassUsageRequest request, HttpServletRequest http) {
         if (!key.value().equals(request.getRentRequestId())) {
             throw new BusinessException(BillingErrorCode.BIL_INVALID_INPUT);
+        }
+        if (!key.value().startsWith(callerTenantId(http) + "-")) {
+            throw new BusinessException(BillingErrorCode.BIL_FORBIDDEN);
         }
         return ApiResponse.of(mapper.toMarkResponse(markPassUsage.execute(mapper.toCommand(request))));
     }

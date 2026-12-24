@@ -174,6 +174,33 @@ class CopyEventHandlerTest {
                 .containsEntry("retry_at", null);
     }
 
+    @Test
+    @DisplayName("F-BIL-14 E2 먼저 물은 대조의 답이 늦게 와도 그사이 실패한 이벤트 복구가 적은 시각을 지우지 않고, 그 시각의 대조로 모두 채운다")
+    void keepsRetryTimeWhenEarlierRestoreAnswersLate() {
+        policyHandler.handle(delivered(1));
+        when(policyPort.listLastChangeNos()).thenReturn(Map.of("001", 2L)).thenReturn(Map.of("001", 4L));
+        when(policyPort.findSnapshot("001"))
+                .thenAnswer(call -> {
+                    // 대조가 답을 기다리는 사이에 다른 pod가 이벤트를 받는다
+                    policyHandler.handle(delivered(3));
+                    policyHandler.handle(delivered(4));
+                    return Optional.of(snapshot(2));
+                })
+                .thenThrow(RemoteCallException.noResponse("policy", new IOException()))
+                .thenReturn(Optional.of(snapshot(4)));
+
+        reconcilePolicyCopies.execute();
+        assertThat(fixture.texts(VERSIONS)).containsExactly("V2");
+        assertThat(fixture.texts(RETRY_AT)).containsExactly("2026-12-24 10:00");
+
+        clock.moveTo(BillingTestConfig.START.plusHours(1).toZonedDateTime());
+        reconcilePolicyCopies.execute();
+        assertThat(fixture.texts(VERSIONS)).containsExactly("V4");
+        assertThat(fixture.row("SELECT * FROM policy_sync"))
+                .containsEntry("last_change_seq", 4L)
+                .containsEntry("retry_at", null);
+    }
+
     @ParameterizedTest
     @CsvSource(
             delimiter = '|',

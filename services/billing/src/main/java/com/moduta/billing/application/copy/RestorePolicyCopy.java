@@ -38,10 +38,13 @@ public class RestorePolicyCopy {
      *
      * <p>앞의 실패로 다시 물을 때를 기다리는 지자체면 묻지 않고 그 시각도 그대로 둔다. 그 시각의 대조가 빠진 변경을 모두 채운다.
      *
+     * <p>이벤트와 대조가 함께 물을 수 있다. 묻는 사이에 다른 쪽이 실패해 적은 시각은, 그 시각을 믿고 끝낸 이벤트가 있을 수 있어 이쪽의 결과로 지우거나 미루지 않는다.
+     *
      * @return policy가 답했는지. 거짓이면 사본을 그대로 두고, 적어 둔 시각에 다시 대조한다
      */
     public boolean execute(String tenantId) {
-        if (syncs.isWaitingRetry(tenantId, now())) {
+        OffsetDateTime startedAt = now();
+        if (syncs.isWaitingRetry(tenantId, startedAt)) {
             return false;
         }
         Optional<PolicySnapshot> snapshot;
@@ -49,26 +52,26 @@ public class RestorePolicyCopy {
             snapshot = policyPort.findSnapshot(tenantId);
         } catch (RuntimeException e) {
             log.warn("정책 전체를 받지 못해 지금 사본을 두고 다시 묻습니다: {}", tenantId, e);
-            transaction.executeWithoutResult(status -> retryLater(tenantId));
+            transaction.executeWithoutResult(status -> retryLater(tenantId, startedAt));
             return false;
         }
-        snapshot.ifPresent(found -> transaction.executeWithoutResult(status -> replace(tenantId, found)));
+        snapshot.ifPresent(found -> transaction.executeWithoutResult(status -> replace(tenantId, found, startedAt)));
         return true;
     }
 
-    private void replace(String tenantId, PolicySnapshot snapshot) {
+    private void replace(String tenantId, PolicySnapshot snapshot, OffsetDateTime startedAt) {
         if (syncs.lock(tenantId) > snapshot.lastChangeNo()) {
             // 묻는 사이에 더 최신 변경을 반영했다
             return;
         }
         snapshot.versions().forEach(version -> policies.save(tenantId, version));
         policies.deleteUnlisted(tenantId, snapshot.versions());
-        syncs.saveRestored(tenantId, snapshot.lastChangeNo());
+        syncs.saveRestored(tenantId, snapshot.lastChangeNo(), startedAt);
     }
 
-    private void retryLater(String tenantId) {
+    private void retryLater(String tenantId, OffsetDateTime startedAt) {
         syncs.lock(tenantId);
-        syncs.saveRetryAt(tenantId, now().plus(RETRY_DELAY));
+        syncs.saveRetryAt(tenantId, now().plus(RETRY_DELAY), startedAt);
     }
 
     private OffsetDateTime now() {

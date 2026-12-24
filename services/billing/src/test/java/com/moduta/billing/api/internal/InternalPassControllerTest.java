@@ -47,8 +47,9 @@ class InternalPassControllerTest {
     private static final String ELIGIBILITY = "/internal/billing/rental-eligibility";
     private static final String USAGES = "/internal/billing/pass-usages";
     private static final String TOO_LONG = "1".repeat(41);
+    private static final String REQUEST_ID = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030";
     private static final String MARK = """
-            {"rentRequestId":"RQ1","userId":"U1","tenantId":"001","passId":"P1"}""";
+            {"rentRequestId":"%s","userId":"U1","tenantId":"001","passId":"P1"}""".formatted(REQUEST_ID);
 
     @Autowired
     MockMvc mvc;
@@ -114,22 +115,22 @@ class InternalPassControllerTest {
     void marks() throws Exception {
         when(markPassUsage.execute(any()))
                 .thenReturn(PassUsageResult.builder()
-                        .rentRequestId("RQ1")
+                        .rentRequestId(REQUEST_ID)
                         .status("MARKED")
                         .passId("P1")
                         .rideMinutes(60)
                         .markedAt(OffsetDateTime.parse("2026-12-19T01:20:00Z"))
                         .build());
 
-        mvc.perform(fromRental(mark("RQ1", MARK)))
+        mvc.perform(fromRental(mark(REQUEST_ID, MARK)))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
-                        {"data":{"rentRequestId":"RQ1","status":"MARKED","passId":"P1","rideMinutes":60,"expiresAt":null,
-                                 "markedAt":"2026-12-19T10:20:00+09:00"}}""", JsonCompareMode.STRICT));
+                        {"data":{"rentRequestId":"%s","status":"MARKED","passId":"P1","rideMinutes":60,"expiresAt":null,
+                                 "markedAt":"2026-12-19T10:20:00+09:00"}}""".formatted(REQUEST_ID), JsonCompareMode.STRICT));
 
         ArgumentCaptor<MarkPassUsageCommand> command = ArgumentCaptor.forClass(MarkPassUsageCommand.class);
         verify(markPassUsage).execute(command.capture());
-        assertThat(command.getValue().getRentRequestId()).isEqualTo("RQ1");
+        assertThat(command.getValue().getRentRequestId()).isEqualTo(REQUEST_ID);
         assertThat(command.getValue().getUserId()).isEqualTo("U1");
         assertThat(command.getValue().getTenantId()).isEqualTo("001");
         assertThat(command.getValue().getPassId()).isEqualTo("P1");
@@ -139,30 +140,47 @@ class InternalPassControllerTest {
     @ValueSource(
             strings = {
                 "{}",
-                "{\"rentRequestId\":\"RQ1\",\"tenantId\":\"001\",\"passId\":\"P1\"}",
-                "{\"rentRequestId\":\"RQ1\",\"userId\":\"U1\",\"passId\":\"P1\"}",
-                "{\"rentRequestId\":\"RQ1\",\"userId\":\"U1\",\"tenantId\":\"001\"}",
-                "{\"rentRequestId\":\"RQ1\",\"userId\":\" \",\"tenantId\":\"001\",\"passId\":\"P1\"}"
+                "{\"rentRequestId\":\"" + REQUEST_ID + "\",\"tenantId\":\"001\",\"passId\":\"P1\"}",
+                "{\"rentRequestId\":\"" + REQUEST_ID + "\",\"userId\":\"U1\",\"passId\":\"P1\"}",
+                "{\"rentRequestId\":\"" + REQUEST_ID + "\",\"userId\":\"U1\",\"tenantId\":\"001\"}",
+                "{\"rentRequestId\":\"" + REQUEST_ID + "\",\"userId\":\" \",\"tenantId\":\"001\",\"passId\":\"P1\"}"
             })
     @DisplayName("API-BIL-21 필수값이 없거나 틀리면 400")
     void rejectsInvalidMark(String body) throws Exception {
-        rejected(mark("RQ1", body), 400, "BIL_INVALID_INPUT");
+        rejected(mark(REQUEST_ID, body), 400, "BIL_INVALID_INPUT");
         verifyNoInteractions(markPassUsage);
     }
 
     @Test
-    @DisplayName("API-BIL-21 멱등 키가 없거나 대여 요청 번호와 다르거나 번호가 40자를 넘으면 400")
+    @DisplayName("API-BIL-21 멱등 키가 없거나 대여 요청 번호와 다르면 400")
     void rejectsWrongKey() throws Exception {
         rejected(post(USAGES).contentType(MediaType.APPLICATION_JSON).content(MARK), 400, "BIL_INVALID_INPUT");
-        rejected(mark("RQ2", MARK), 400, "BIL_INVALID_INPUT");
-        rejected(mark(TOO_LONG, MARK.replace("RQ1", TOO_LONG)), 400, "BIL_INVALID_INPUT");
+        rejected(mark(TestNumbers.next(TestNumbers.SEOUL), MARK), 400, "BIL_INVALID_INPUT");
+        verifyNoInteractions(markPassUsage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "RQ1",
+                "0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+                "001-0193d4e7-1da0-4fa4-a501-f4c7b1632030",
+                "001-0193D4E7-1DA0-7FA4-A501-F4C7B1632030",
+                "001-0193d4e71da07fa4a501f4c7b1632030",
+                "001-0193d4e7-1da0-7fa4-a501-f4c7b16320301"
+            })
+    @DisplayName("API-BIL-21 대여 요청 번호가 '지자체 번호-UUIDv7' 40자가 아니면 400(Rent D-RNT-68)")
+    void rejectsMalformedRequestId(String rentRequestId) throws Exception {
+        rejected(mark(rentRequestId, MARK.replace(REQUEST_ID, rentRequestId)), 400, "BIL_INVALID_INPUT");
         verifyNoInteractions(markPassUsage);
     }
 
     @Test
-    @DisplayName("API-BIL-21 부른 지역과 다른 지자체면 403")
+    @DisplayName("API-BIL-21 본문의 지자체나 대여 요청 번호의 앞 3자리가 부른 지역과 다르면 403")
     void rejectsOtherTenant() throws Exception {
-        rejected(mark("RQ1", MARK.replace("001", "002")), 403, "BIL_FORBIDDEN");
+        String otherRequestId = TestNumbers.next(TestNumbers.DAEJEON);
+        rejected(mark(REQUEST_ID, MARK.replace("\"tenantId\":\"001\"", "\"tenantId\":\"002\"")), 403, "BIL_FORBIDDEN");
+        rejected(mark(otherRequestId, MARK.replace(REQUEST_ID, otherRequestId)), 403, "BIL_FORBIDDEN");
         verifyNoInteractions(markPassUsage);
     }
 
@@ -182,28 +200,28 @@ class InternalPassControllerTest {
     void answersRejection(BillingErrorCode code) throws Exception {
         when(markPassUsage.execute(any())).thenThrow(new BusinessException(code));
 
-        rejected(mark("RQ1", MARK), 409, code.name());
+        rejected(mark(REQUEST_ID, MARK), 409, code.name());
     }
 
     @Test
     @DisplayName("API-BIL-22 부른 지역의 사용 기록을 명세의 필드로 답한다")
     void getsUsage() throws Exception {
-        when(getPassUsage.execute("RQ1", "001"))
+        when(getPassUsage.execute(REQUEST_ID, "001"))
                 .thenReturn(PassUsageResult.builder()
-                        .rentRequestId("RQ1")
+                        .rentRequestId(REQUEST_ID)
                         .status("USED")
                         .passId("P1")
-                        .rentalId("001-R1")
+                        .rentalId(REQUEST_ID)
                         .rideMinutes(60)
                         .expiresAt(OffsetDateTime.parse("2026-12-24T01:00:00Z"))
                         .markedAt(OffsetDateTime.parse("2026-12-19T01:20:00Z"))
                         .build());
 
-        mvc.perform(fromRental(get(USAGES + "/RQ1")))
+        mvc.perform(fromRental(get(USAGES + "/" + REQUEST_ID)))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
-                        {"data":{"rentRequestId":"RQ1","status":"USED","passId":"P1","rentalId":"001-R1","rideMinutes":60,
-                                 "expiresAt":"2026-12-24T10:00:00+09:00"}}""", JsonCompareMode.STRICT));
+                        {"data":{"rentRequestId":"%s","status":"USED","passId":"P1","rentalId":"%s","rideMinutes":60,
+                                 "expiresAt":"2026-12-24T10:00:00+09:00"}}""".formatted(REQUEST_ID, REQUEST_ID), JsonCompareMode.STRICT));
     }
 
     @Test
@@ -212,8 +230,9 @@ class InternalPassControllerTest {
         rejected(get(USAGES + "/" + TOO_LONG), 400, "BIL_INVALID_INPUT");
         verifyNoInteractions(getPassUsage);
 
-        when(getPassUsage.execute("RQ1", "001")).thenThrow(new BusinessException(BillingErrorCode.BIL_USAGE_NOT_FOUND));
-        rejected(get(USAGES + "/RQ1"), 404, "BIL_USAGE_NOT_FOUND");
+        when(getPassUsage.execute(REQUEST_ID, "001"))
+                .thenThrow(new BusinessException(BillingErrorCode.BIL_USAGE_NOT_FOUND));
+        rejected(get(USAGES + "/" + REQUEST_ID), 404, "BIL_USAGE_NOT_FOUND");
     }
 
     @ParameterizedTest
@@ -223,7 +242,9 @@ class InternalPassControllerTest {
     @DisplayName("API-BIL-20~22 지역 rental이 아닌 호출자는 403")
     void rejectsOtherCallers(ServiceModule caller) throws Exception {
         for (MockHttpServletRequestBuilder request : new MockHttpServletRequestBuilder[] {
-            get(ELIGIBILITY).param("userId", "U1").param("tenantId", "001"), mark("RQ1", MARK), get(USAGES + "/RQ1")
+            get(ELIGIBILITY).param("userId", "U1").param("tenantId", "001"),
+            mark(REQUEST_ID, MARK),
+            get(USAGES + "/" + REQUEST_ID)
         }) {
             mvc.perform(request.with(TrustedRequests.fromService(caller).tenant(TestNumbers.SEOUL)))
                     .andExpect(status().isForbidden())

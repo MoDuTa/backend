@@ -1254,6 +1254,7 @@ X-Internal-Token: <internal-token>
 
 - POST `/internal/billing/pass-usages` · F-BIL-11 대여 직전 자격 확인과 이용권 사용 표시 · D-BIL-06·29
 - 부르는 서비스: 지역 rental. 자전거를 선점하고 자기 지자체 상태 사본과 중앙 rental의 이용자 선점 자리를 확인한 뒤에 부릅니다(Rent F-RNT-01 자전거 대여 6단계). billing은 회원 행을 잡고 전국 미납, 탈퇴 잠금, 이용권 자격을 다시 확인한 뒤 대여 요청 번호로 사용 표시를 기록합니다.
+- 대여 요청 번호는 모든 지자체가 함께 쓰는 멱등 키이므로 호출한 지역이 발급한 번호만 받습니다. 형식이 다르면 400 `BIL_INVALID_INPUT`, 앞 3자리나 `tenantId`가 호출한 지역과 다르면 403 `BIL_FORBIDDEN`이고 아무것도 기록하지 않습니다.
 - 멱등 키는 대여 요청 번호입니다(`pk_pass_usage`). 같은 번호와 같은 내용으로 다시 오면 사용 표시가 남아 있을 때 처음 승인 결과를, 확정·무효로 끝난 요청이면 그 상태를 200으로 답합니다. 이미 해제된 요청은 거절합니다. 자격 불충족 거절은 기록하지 않으므로 같은 번호로 다시 오면 그때의 상태로 다시 판정합니다. 거절 순서는 API-BIL-20의 사유와 같습니다(D-BIL-59).
 - 무응답: rental은 1초(안)까지 기다리고, 응답이 없거나 실패면 실패를 확정해 선점을 풀고 EV-RNT-08을 보냅니다. billing은 사용 표시가 없어도 EV-RNT-08로 그 요청을 해제됨으로 기록하므로, 늦게 도착한 사용 표시는 거절됩니다(F-BIL-11 E2, F-BIL-15).
 
@@ -1262,7 +1263,7 @@ X-Internal-Token: <internal-token>
 | header | X-Internal-Service | string | Y | 호출자 | `rental`. 지역은 `X-Tenant-ID` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | header | Idempotency-Key | string | Y | 대여 요청 번호 | 본문의 `rentRequestId`와 같음 |
-| body | rentRequestId | string | Y | 대여 요청 번호 | rental이 발급, 40자 이하 |
+| body | rentRequestId | string | Y | 대여 요청 번호 | rental이 발급한 `지자체 번호-UUIDv7` 40자(Rent D-RNT-68). 앞 3자리가 호출한 지역과 같음 |
 | body | userId | string | Y | 회원 번호 | 40자 이하 |
 | body | tenantId | string | Y | 지자체 번호 | 호출한 지역과 같음 |
 | body | passId | string | Y | 이용권 번호(API-BIL-20이 준 값) | 그 회원·지자체의 이용권 |
@@ -1291,16 +1292,16 @@ POST /internal/billing/pass-usages HTTP/1.1
 X-Internal-Service: rental
 X-Tenant-ID: 001
 X-Internal-Token: <internal-token>
-Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+Idempotency-Key: 001-0193d4e7-1da0-7fa4-a501-f4c7b1632030
 Content-Type: application/json
 
-{"rentRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632030","userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632900","tenantId":"001","passId":"0193d4e7-1da0-7fa4-a501-f4c7b1632003"}
+{"rentRequestId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632030","userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632900","tenantId":"001","passId":"0193d4e7-1da0-7fa4-a501-f4c7b1632003"}
 ```
 
 ```json
 {
   "data": {
-    "rentRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+    "rentRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
     "status": "MARKED",
     "passId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
     "rideMinutes": 60,
@@ -1338,7 +1339,7 @@ Content-Type: application/json
 | 404 | BIL_USAGE_NOT_FOUND | 그 대여 요청 번호의 기록이 없거나 호출한 지역의 요청이 아님 | F-BIL-11 2번 쓰임 |
 
 ```http
-GET /internal/billing/pass-usages/0193d4e7-1da0-7fa4-a501-f4c7b1632030 HTTP/1.1
+GET /internal/billing/pass-usages/001-0193d4e7-1da0-7fa4-a501-f4c7b1632030 HTTP/1.1
 X-Internal-Service: rental
 X-Tenant-ID: 001
 X-Internal-Token: <internal-token>
@@ -1347,7 +1348,7 @@ X-Internal-Token: <internal-token>
 ```json
 {
   "data": {
-    "rentRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+    "rentRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
     "status": "MARKED",
     "passId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
     "rentalId": null,
@@ -1810,7 +1811,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 | BIL_INVALID_INPUT | 400 | 요청 값을 확인해 주세요 | 전체(필수 값 누락, 형식·범위 오류) | 고친 뒤 |
 | BIL_TENANT_REQUIRED | 400 | 지자체를 선택해 주세요 | API-BIL-04 · F-BIL-03 E1 | 고친 뒤 |
 | BIL_TOO_MANY_IDS | 400 | 한 번에 물을 수 있는 수를 넘음 | API-BIL-25 | 나눠서 |
-| BIL_FORBIDDEN | 403 | 권한이 없습니다 | 전체(역할·세션 종류가 맞지 않음) | 안 함 |
+| BIL_FORBIDDEN | 403 | 권한이 없습니다 | 전체(역할·세션 종류가 맞지 않음, 내부 호출이 다른 지역의 지자체나 번호를 보냄) | 안 함 |
 | BIL_INTERNAL_FORBIDDEN | 403 | 허용하지 않은 내부 호출 | API-BIL-20~25 | 안 함 |
 | BIL_OPERATOR_NOT_ALLOWED | 403 | 이 업무를 처리할 수 없습니다. 배정을 확인해 주세요 | API-BIL-16~19 · F-BIL-21 E3 | 안 함 |
 | BIL_PASS_NOT_FOUND | 404 | 이용권을 찾을 수 없습니다 | API-BIL-05 · F-BIL-04 E1 | 안 함 |
