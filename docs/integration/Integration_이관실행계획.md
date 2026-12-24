@@ -37,7 +37,7 @@
 - **11개 시험 지역 × 602명**으로 구성했다. 600명은 거부 마감일 전부터 있던 회원이고 2명(601·602)은 거부 마감 뒤에 가입했다. 서울 001과 대전 004는 예시이며 실제 지자체의 운영 번호를 뜻하지 않는다.
 - 지역마다 기관 한 곳에 원천 시스템 두 개를 둔다. 회원 1~500번은 `SYS_MAIN`, 501번부터는 `SYS_ARCHIVE`다. 시연 번호는 지역 안에서만 유일하다.
 - 종료 확정본의 회원마다 이용권·반납 완료 이력·지갑을 하나씩 배정한다. 실자료에서는 회원마다 항목 수가 다르므로 회원 수로 거래 건수를 추정하지 않는다.
-- 전화번호와 이름은 Account 전용 자료(`account_only.csv`)에만 있고 모두 가상 값이다.
+- 전화번호와 이름은 Account 전용 자료(`account_only.csv`)에만 있고 모두 가상 값이다. 지역 회원 자료의 `memberDataRef`는 판마다 새로 부여한 무작위 참조다. 전체 목록과 회원별 객체 구분은 [원본 게시·조회안](Integration_API명세서.md#itg-s3-input)을 따른다. 시연에서는 Account 전용 객체들을 CSV 한 개로 대신한다.
 - [따릉이·타슈 매핑표](Integration_원본매핑.md)에서 공개 원본 열과 가상 회원 자료를 분리했다. 비공개 회원·권리 자료는 기관 원본의 열 이름, 단위, 상태 코드와 샘플을 받기 전까지 운영 변환에 쓰지 않는다.
 
 | 시연 번호 | 준비한 상황 | 확인할 결과 |
@@ -76,6 +76,20 @@
 | 10. 기한 점검 · F-ITG-15 | 개시 뒤 3년이 지나면 운영 중지 중에도 기존 하루 한 번 파기 작업에서 등록 결과 미확정·첫 로그인 대기 건 중 실제로 보낸 요청만 새 묶음 키로 API-ACC-62에서 확인한다. 사전 검사에서만 보류되거나 등록을 요청한 뒤 정정본이 오지 않은 회원도 전 판의 이력과 응답을 대조한다. | 기한 전 파기와 확인 실패 시 파기가 모두 0건이다. 기한 내 미로그인·미등록이 확정된 대상만 파기하고, 기한 내 로그인은 후속 처리로 넘긴다. 같은 입력으로 다시 실행해도 결과가 같다. |
 
 **대상자가 0명일 때** · 처음부터 명단과 확정본에 회원이 없으면 지역에 0건 근거만 남긴다. 이전 판에서라도 계정 사전 검사를 시도했다면 응답 유실·인수 0건도 철거 전 확인 범위에 넣는다. 이 경우 안내 대상이 없으면 빈 명단으로 검증한다.
+
+### 이관 원본 접근 시험(안 · AWS 연동 전)
+
+부록의 `negative_checks`는 가상 자료만 사용한다. 입력 100명 중 오류 1명을 제외한 99명 선별, 원천 시스템·발급 차수·판 불일치, 같은 판의 참조 교환, 원문 제거 후 최초 요청 재확인을 검사한다. 회원별 객체는 `account_only.csv`의 한 행으로, 지역 완료 목록의 대상 건수와 확인값은 `scope.json`으로 대신한다. 시연용 `correction`은 정정 근거가 도착한 회원을 표시하며 API 요청에 포함하지 않는다.
+
+| 조건 | 통과 기준 |
+|---|---|
+| 자료 준비 작업과 수신자 모두 목록 조회가 거절됨 | 자료 준비 작업은 파일과 완료 목록을 쓰고 게시 기록에서 재통지한다. 지역 Integration과 중앙 Account는 각자 받은 목록과 허용된 객체만 읽는다. |
+| 지역 001의 완료 목록에 002 경로, Account 원문, 단말 키, 다른 버전 또는 인코딩된 경로 이탈 문자가 섞임 | 읽기 전에 차단한다. IAM 연결 뒤에는 각 소유 주체가 실제로 읽은 가상 객체를 권한 밖의 주체가 읽지 못하는지 대조한다. 없는 키의 403만으로 통과시키지 않는다. |
+| 첫 통지 당시 수신자가 꺼져 있어 거절 기록도 없음 | 수신자가 기동하면 준비 작업이 게시 기록에서 확인 응답이 없는 유효한 목록만 다시 알린다. 이전 판과 만료 건은 제외한다. |
+| 같은 판에서 회원 000002와 000004의 지역 참조만 맞바꿈 | Account 전용 자료로 사전 검사한 뒤 등록 시 두 건 모두 HELD / DATA_REF_MISMATCH다. 생성·연결은 0건이다. |
+| 자료 준비 작업과 Integration이 모두 재시작하고 같은 통지가 두 번 도착함 | 새 업로드 없이 기한 내 유효한 미접수 자산만 한 번 접수한다. 게시 기록 유실·만료·정정 전 판은 대체 검색하지 않는다. |
+| 마감 명단과 종료 확정본에 같은 회원이 등장함 | 판마다 사전 검사 목록과 회원 참조가 다르다. 이전 판의 참조로 등록할 수 없다. 파일 위치만 달라진 기존 회원을 정정 대상으로 세지 않는다. |
+| 철회한 회원과 유효한 회원이 한 파일에 있음 | 철회한 회원의 원본 재수집과 전송을 즉시 막는다. 정정판으로 대체한 뒤 구판 파기 결과와 유효한 회원의 대조 결과를 확인한다. |
 
 ### 추가 통합 시험(12/22 · 아직 미실행)
 
@@ -185,6 +199,7 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 OUT = Path(__file__).resolve().parent / 'result'
 REQUIRED = {'sourceSystemId', 'legacyMemberId', 'issueSeq', 'memberDataRef'}
@@ -230,15 +245,30 @@ def phone_of(value):
 def name_of(value):
     return re.sub(r'\s', '', value)
 
+def origin(row):
+    return row['sourceSystemId'], row['legacyMemberId'], row['issueSeq']
+
+def eligible_scope(rows):
+    keys = sorted(origin(r) for r in rows if select(r) == 'ELIGIBLE')
+    if len(keys) != len(set(keys)):
+        raise ValueError('원천 회원 중복')
+    data = json.dumps(keys, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    return len(keys), hashlib.sha256(data).hexdigest()
+
+def account_base(city, version):
+    return f's3://moduta-demo-migration-example01/{city}/account/members/ORG01/{version}/B01/'
+
 def make_batch(city, version):
     # 회원 파일, Account 전용 자료(전화번호·이름), 권리 자료, 빠진 회원 사유 목록을 만든다.
     numbers = sorted(ROSTER if version in ('prep', 'roster') else FINAL)
     members, accounts, assets = [], [], []
     for i in numbers:
         key = key_of(i)
-        ref = f'REF_{city}_{key}'
-        members.append(dict(sourceSystemId='SYS_MAIN' if i <= 500 else 'SYS_ARCHIVE',
-                            legacyMemberId=key, issueSeq='01', memberDataRef=ref))
+        ref = account_base(city, version) + f'records/{uuid4()}.json'
+        identity = dict(sourceSystemId='SYS_MAIN' if i <= 500 else 'SYS_ARCHIVE',
+                        legacyMemberId=key, issueSeq='01')
+        # 시연용 정정 근거. 같은 판의 재통지와 기존 회원의 단순 참조 교체를 구분한다.
+        members.append(dict(identity, memberDataRef=ref, correction='Y' if i == 8 and version == 'v2' else 'N'))
         phone = f'010{city}{i:05d}'
         if i == 501 and version != 'v2':
             phone = f' 010-{city}0-0001 '          # 정규화하면 1번과 같은 번호
@@ -246,7 +276,8 @@ def make_batch(city, version):
             phone = '02-000-0000'                   # 010 휴대전화가 아님
         if i == 8 and version == 'v2':
             phone = f'010{city}90008'               # 기관이 번호를 정정
-        accounts.append(dict(memberDataRef=ref, phone=phone, name=f'가상 {city}{key}',
+        accounts.append(dict(identity, legacyOrgId='ORG01', sourceVersion=version,
+                             memberDataRef=ref, phone=phone, name=f'가상 {city}{key}',
                              ownerConflict=int(i == 6 and version != 'v2')))
         assets.append(dict(legacyMemberId=key, legacyPassId=f'PASS_{key}', legacyRentalId=f'RIDE_{key}',
                            legacyWalletId=f'WALLET_{key}', fareKrw=1000 + 100 * (i % 3), balancePoint=100 + i % 50))
@@ -257,11 +288,27 @@ def make_batch(city, version):
 class Account:
     """Account 모의. 전화번호와 이름은 여기서만 읽는다."""
     def __init__(self, city):
+        self.city = city
         self.normal = {f'010{city}{n:05d}': name_of(f'가상 {city}{key_of(n)}') for n in (2, 3, 4, 5, 6)}
         self.normal.update({f'010{city}{n:05d}': '다른이름' for n in (8, 10)})
         self.fixed, self.first_done, self.closed = {}, set(), {}
+        self.receipts = {}
 
-    def precheck(self, rows):
+    def precheck(self, records, version):
+        # 원천 회원과 객체의 대응은 Account 전용 파일에서만 만든다.
+        self.records = {}
+        self.version = version
+        base = account_base(self.city, version)
+        assert len(base + 'manifest.json') <= 200
+        rows = {}
+        for row in records:
+            ref, who = row['memberDataRef'], origin(row)
+            if (row['legacyOrgId'] != 'ORG01' or row['sourceVersion'] != version
+                    or not ref.startswith(base + 'records/') or not ref.endswith('.json')
+                    or ref in self.records or who in rows):
+                raise ValueError('계정 자료 범위 또는 중복 오류')
+            self.records[ref] = row
+            rows[who] = row
         phones = {k: phone_of(r['phone']) for k, r in rows.items()}
         seen = Counter(v for v in phones.values() if v)
         out = {}
@@ -274,7 +321,11 @@ class Account:
                 out[k] = 'CONFLICT'
         return out
 
-    def register(self, key, row):
+    def register(self, request):
+        row = self.records.get(request['memberDataRef'])
+        if row is None or request['sourceVersion'] != self.version or origin(row) != origin(request):
+            return 'HELD', 'DATA_REF_MISMATCH', None
+        key = request['legacyMemberId']
         # 반환: result, reason, isFirstLoginPending. 확정 결과는 고정하고 보류는 다시 판정한다.
         if key in self.closed:
             return 'CLOSED', 'ORG_EXCLUDED', None
@@ -284,6 +335,14 @@ class Account:
                 self.fixed.setdefault(key + ':held', True)
                 return 'HELD', 'NAME_MISMATCH', None
             self.fixed[key] = 'LINKED' if owner else 'CREATED'
+        self.receipts.setdefault(key, dict(request))
+        return self.recheck(request)
+
+    def recheck(self, request):
+        # 시연에서는 한 기관 안에서 회원번호가 유일하다. 최초 요청과 저장 결과만 대조한다.
+        key = request['legacyMemberId']
+        if self.receipts.get(key) != request:
+            return 'HELD', 'REQUEST_CHANGED', None
         return self.fixed[key], None, self.fixed[key] == 'CREATED' and key not in self.first_done
 
     def close(self, key):
@@ -342,22 +401,26 @@ def run(city, label):
 
     def register(folder, rows):
         # 기관 전체 사전 검사 뒤 문제가 없는 새 회원만 최대 500명씩 등록한다.
-        account = {r['memberDataRef']: r for r in load(folder / 'account_only.csv')}
-        refs = {r['legacyMemberId']: r['memberDataRef'] for r in rows}
-        assert set(account) == set(refs.values()) and len(account) == len(rows)
-        blocked = acct.precheck({k: account[ref] for k, ref in refs.items()})
+        if eligible_scope(rows) != tuple(json.loads((folder / 'scope.json').read_text(encoding='utf-8'))):
+            raise ValueError('검사 대상 불일치')
+        problems = acct.precheck(load(folder / 'account_only.csv'), folder.name)
+        requests = {r['legacyMemberId']: dict({k: r[k] for k in REQUIRED},
+                    serviceName=label, sourceVersion=folder.name) for r in rows}
+        blocked = {k: problems[origin(r)] for k, r in requests.items() if origin(r) in problems}
         reason = {'INVALID': 'PHONE_INVALID', 'DUPLICATE': 'PHONE_DUPLICATE', 'CONFLICT': 'OWNER_CONFLICT'}
         # 이름 불일치로 보류한 회원은 기관이 자료를 정정했을 때만 다시 보낸다.
-        todo = sorted(k for k in refs if k not in blocked and k not in reg and asked.get(k) != account[refs[k]])
+        corrected = {r['legacyMemberId'] for r in rows if r['correction'] == 'Y'}
+        todo = sorted(k for k in requests if k not in blocked and k not in reg
+                      and (k not in asked or (k in corrected and asked[k]['sourceVersion'] != folder.name)))
         sizes = [len(todo[i:i + 500]) for i in range(0, len(todo), 500)]
         assert all(0 < n <= 500 for n in sizes)
         for key in [k for k, v in held.items() if v != 'NAME_MISMATCH']:
             del held[key]
         held.update({k: reason[v] for k, v in blocked.items() if k not in reg})
         for key in todo:
-            asked[key] = account[refs[key]]
+            asked[key] = requests[key]
             held.pop(key, None)
-            result, why, pending = acct.register(key, account[refs[key]])
+            result, why, pending = acct.register(requests[key])
             if result == 'HELD':
                 held[key] = why
             else:
@@ -371,7 +434,9 @@ def run(city, label):
             if '-' not in stage:
                 members, accounts, assets, dropped = make_batch(city, version)
                 write(folder, 'members.csv', members)
-                write(folder, 'account_only.csv', accounts)
+                selected = [r for r in accounts if select(r) == 'ELIGIBLE']
+                write(folder, 'account_only.csv', selected)
+                (folder / 'scope.json').write_text(json.dumps(eligible_scope(selected)), encoding='utf-8')
                 if version in ('final', 'v2'):
                     write(folder, 'assets.csv', assets)
                 if version == 'final':
@@ -440,7 +505,8 @@ def run(city, label):
                 send_rights(key)
             assert on_first_login(reg, '000011', 'U_OTHER', 'EVENT') == 'MISMATCH'
             assert on_first_login(reg, '000011', f'U{city}000011', 'EVENT') == 'IGNORED'
-            if reg['000007']['pending'] and acct.register('000007', None)[2] is False:
+            assert asked['000007']['sourceVersion'] == 'roster'
+            if reg['000007']['pending'] and acct.recheck(asked['000007'])[2] is False:
                 assert on_first_login(reg, '000007', f'U{city}000007', 'RECHECK') == 'APPLIED'
             send_rights('000007')
         elif version == 'v2':
@@ -543,6 +609,31 @@ def negative_checks():
     assert OPENED - TRADE_CLOSED == timedelta(hours=6) and TRADE_CLOSED.date() - REFUSAL_DEADLINE.date() == timedelta(days=7)
     assert on_revocation('BEFORE_CLOSE') == '종료 요청' and on_revocation('COMPLETED') == '모두타 탈퇴 절차'
     account = Account('001')
+    members, records, _, _ = make_batch('001', 'roster')
+    # 100명 중 원천 회원번호가 비어 있는 행은 같은 전화번호를 써도 중복 검사에서 빠진다.
+    sample = [dict(r) for r in records[:100]]
+    sample[0].update(legacyMemberId='', phone=sample[1]['phone'])
+    valid = [r for r in sample if select(r) == 'ELIGIBLE']
+    assert len(valid) == 99 and eligible_scope(valid) == eligible_scope(members[1:100])
+    assert eligible_scope(valid) != eligible_scope(members[:99])
+    assert origin(sample[1]) not in account.precheck(valid, 'roster')
+    left, right = [dict(r, sourceVersion='roster', serviceName='가상 기관') for r in (members[1], members[3])]
+    assert (left['legacyMemberId'], right['legacyMemberId']) == ('000002', '000004')
+    left['memberDataRef'], right['memberDataRef'] = right['memberDataRef'], left['memberDataRef']
+    problems = account.precheck(records, 'roster')
+    for request in (left, right):
+        assert origin(request) not in problems
+        assert account.register(request) == ('HELD', 'DATA_REF_MISMATCH', None)
+    original = dict(left, memberDataRef=right['memberDataRef'])
+    for changed in (dict(original, issueSeq='02'), dict(original, sourceSystemId='SYS_ARCHIVE'),
+                    dict(original, sourceVersion='final')):
+        assert account.register(changed) == ('HELD', 'DATA_REF_MISMATCH', None)
+    assert not account.fixed
+    assert account.register(original) == ('LINKED', None, False)
+    account.records.clear()
+    assert account.recheck(original) == ('LINKED', None, False)
+    for changed in (dict(original, memberDataRef=left['memberDataRef']), dict(original, serviceName='다른 기관')):
+        assert account.recheck(changed) == ('HELD', 'REQUEST_CHANGED', None)
     assert account.close('000777') == ('REJECTED', 'NOT_FOUND')
     saved = {}
     save_once(saved, 'R', (1, 2))
