@@ -681,7 +681,7 @@ D-TNT-02 · D-TNT-34
 | EV-RNT-13 | status_delivery_ack(tenant_id, change_no) | 해당 변경의 미확인 건만 닫음 |
 | EV-TNT-04·05 | 최초 발생 시각부터 24시간 미만. 배포 안내는 tenant_id·job_id로 식별 | 발행 대기 행은 최초 한 번만 생성한다. 재전송은 기존 봉투와 기한을 유지한다 |
 | 배포 결과 및 변경 API | 현재 job_id와 지자체, 화면 version | F-TNT-17의 이전 작업 무시. F-TNT-05·06·07·16은 기준 버전 충돌 거절 |
-| 이름 충돌 복구 | 발신 관할·봉투·원본 검증 후 `record_name_conflict`에서 지자체 행 잠금. 철거 완료 기록도 같은 잠금 사용 | 종료·정리 후에도 철거 완료 전까지 허용. 현재 번호만 처리해 정보 번호만 증가. `CORRECT`·`NAME_ALERT` 결과별 outbox를 같은 트랜잭션에서 저장. `IGNORE`는 발행 없음 |
+| 이름 충돌 복구 | 발신 관할과 봉투를 대조하고 공통 처리기가 `processed_event`를 한 번 기록한다. `apply_name_conflict`는 같은 트랜잭션에서 지자체 행을 잠그고 원본을 확인한다. 철거 완료 기록도 같은 잠금을 쓴다. 기존 직접 호출용 `record_name_conflict`는 중복을 거른 뒤 같은 함수를 호출한다 | 종료·정리 후에도 철거 완료 전까지 허용. 현재 번호만 처리해 정보 번호만 증가. `CORRECT`·`NAME_ALERT` 결과별 outbox를 같은 트랜잭션에서 저장. `IGNORE`는 발행 없음 |
 
 ## 6. 보존과 삭제
 

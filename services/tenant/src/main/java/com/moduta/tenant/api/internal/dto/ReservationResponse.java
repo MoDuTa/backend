@@ -1,6 +1,6 @@
 package com.moduta.tenant.api.internal.dto;
 
-import java.time.Instant;
+import java.time.OffsetDateTime;
 import lombok.*;
 
 @Getter
@@ -9,6 +9,6 @@ import lombok.*;
 public final class ReservationResponse {
     private final long reservationNo;
     private final String targetStatus;
-    private final Instant effectiveAt;
+    private final OffsetDateTime effectiveAt;
     private final TenantFlagsResponse flags;
 }
