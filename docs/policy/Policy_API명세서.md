@@ -601,6 +601,7 @@ S1 예약 변경 검토와 일괄 저장 준비를 검토 API와 저장 API 두 
 
 - `ADD`는 대상 예약의 기존 변경을 유지하고 제출한 변경을 더한다. `REPLACE`는 대상 예약의 내용과 시각을 제출한 것으로 바꾼다(일부 항목만 철회할 때도 이것). `CANCEL`은 예약을 취소한다. 남은 변경이 없는 `REPLACE`는 서버가 취소로 처리한다.
 - 같은 대상·같은 시각에 유효한 예약이 이미 있으면 `REGISTER`를 받지 않는다. 그 예약에 `ADD`로 보낸다(R-POL-04).
+- 플랫폼 약관(API-POL-08·09)의 `ADD`는 대상 예약의 원문 전체를 공백과 줄바꿈까지 그대로 두고 그 뒤에 새 내용을 덧붙인 전체 원문을 `body`로 보낸다. 새 내용이 없거나 공백뿐인 경우, 조정한 일정에서 시행 직전의 원문으로 되돌아가는 경우도 허용하지 않는다. 기존 문구를 고치거나 중간에 삽입하거나 일부를 철회할 때는 `REPLACE`, 예약 전체를 취소할 때는 `CANCEL`을 쓴다(D-POL-24).
 
 **공통 응답 필드**(검토 200, 저장 200)
 
@@ -651,13 +652,14 @@ S1 예약 변경 검토와 일괄 저장 준비를 검토 API와 저장 API 두 
 
 ### 2.9 API-POL-08 약관 변경 검토
 
-- POST `/central/policy/terms-change-reviews` · F-POL-05 플랫폼 약관 등록·예약 관리(2단계 S1) · D-POL-05·17
+- POST `/central/policy/terms-change-reviews` · F-POL-05 플랫폼 약관 등록·예약 관리(2단계 S1) · D-POL-05·17·24
 - 중앙 MASTER만. 저장하지 않는다. tenant를 부르지 않는다. 요청과 응답은 [2.8](#pol-change-common)의 공통 형식이다.
 - 약관은 자동으로 다시 계산하지 않는다. 대상 예약보다 뒤에 시행할 예약은 모두 `needsConfirmation = true`로 답하고, 중앙 MASTER가 원문을 하나씩 검토해 `followUps[].body`에 담는다(F-POL-05 A1).
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 200 | — | 일정·원문 충돌은 `conflicts`와 `isSavable = false` | F-POL-05 E1 · S1 E2 |
+| 400 | POL_INVALID_INPUT | `ADD` 원문이 [2.8](#pol-change-common)의 플랫폼 약관 추가 조건을 충족하지 않음 | F-POL-05 E2 |
 | 409 | POL_BASE_CHANGED | 기준 버전·변경 순서가 최신이 아님 | F-POL-05 E1 · S1 E1 |
 
 ```http
@@ -713,12 +715,13 @@ Content-Type: application/json
 
 ### 2.10 API-POL-09 약관 변경 저장
 
-- POST `/central/policy/terms-changes` · F-POL-05 플랫폼 약관 등록·예약 관리(3단계) · D-POL-01·05·14·17
+- POST `/central/policy/terms-changes` · F-POL-05 플랫폼 약관 등록·예약 관리(3단계) · D-POL-01·05·14·17·24
 - 중앙 MASTER만. [2.8](#pol-change-common)의 공통 형식과 `Idempotency-Key`. 검토한 변경을 한 번에 저장하고 감사 기록(EV-POL-02)과 필요한 공지 요청(EV-POL-04)을 보낸다. 약관은 EV-POL-01·03으로 배포하지 않는다.
 - 등록 이력이 없는 첫 약관(F-POL-05 A2)은 `action = REGISTER`, `baseVersionId`·`baseChangeNo`·`effectiveAt`·`changeKind` 없이 보낸다. 서버가 `changeKind = INITIAL`로 바로 시행하고 감사 기록만 남긴다(공지 요청 없음).
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | POL_INVALID_INPUT | `ADD` 원문이 [2.8](#pol-change-common)의 플랫폼 약관 추가 조건을 충족하지 않음 | F-POL-05 E2 |
 | 409 | POL_BASE_CHANGED | 기준 버전·변경 순서가 최신이 아님. 첫 약관 요청인데 등록 이력이 있음 | F-POL-05 E1 · S1 E1 |
 | 409 | POL_RESERVATION_INVALID | 대상 예약이 없거나 이미 시행·취소됨 | F-POL-05 E1 |
 | 409 | POL_SCHEDULE_INVALID | 고지 기간·예약 가능 시각 위반, 같은 시각 중복 | F-POL-05 E1 |
@@ -2154,7 +2157,7 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| POL_INVALID_INPUT | 400 | 입력값을 확인해 주세요. | 전체. API-POL-06·10 F-POL-06 E2, API-POL-20 F-POL-18 E1, API-POL-12·13 F-POL-07 E3(분실 기준 범위) | 고쳐서 다시 |
+| POL_INVALID_INPUT | 400 | 입력값을 확인해 주세요. | 전체. API-POL-08·09 F-POL-05 E2, API-POL-06·10 F-POL-06 E2, API-POL-20 F-POL-18 E1, API-POL-12·13 F-POL-07 E3(분실 기준 범위) | 고쳐서 다시 |
 | POL_FORBIDDEN | 403 | 권한이 없습니다. | API-POL-05~15·20~22. F-POL-06·17·18 E1, R-POL-01, 접근 거부는 EV-POL-02 | 안 됨 |
 | POL_TENANT_MISMATCH | 403 | 대상 지자체가 호출 지역과 다릅니다. | API-POL-18·19 F-POL-14 제공 범위, API-POL-20 F-POL-18 E1 | 안 됨 |
 | POL_IMPORT_NOT_FOUND | 404 | 검토할 이관 자료가 없습니다. | API-POL-21·22 F-POL-17 E1 | 수신 확인 뒤 |

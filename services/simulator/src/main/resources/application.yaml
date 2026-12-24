@@ -8,6 +8,18 @@ spring:
     datatype:
       enum:
         fail-on-numbers-for-enums: true
+  # 번호 수천 개를 배열로 넘기는 조회가 있다. 드라이버가 문장을 재사용하면 테이블이 비었을 때의 실행 계획이 남아,
+  # 키를 적재한 뒤 같은 연결의 조회가 수십 초씩 걸린다. 부를 때마다 계획을 새로 세우게 한다.
+  datasource:
+    hikari:
+      data-source-properties:
+        prepareThreshold: 0
+  # API-SIM-01. 단말 키 파일의 한도 10,000,000바이트는 기능이 확인한다. 개인키가 임시 파일로 디스크에 남지 않게 전부 메모리에 둔다(R-SIM-02).
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 25MB
+      file-size-threshold: 25MB
 
 moduta:
   service-name: simulator

@@ -15,9 +15,11 @@ tasks.processResources {
     from(rootProject.layout.projectDirectory.file("local/init-schemas.sql"))
     val postgresImage = "postgres:${libs.versions.image.postgres.get()}"
     val kafkaImage = "apache/kafka:${libs.versions.image.kafka.get()}"
+    val redisImage = "redis:${libs.versions.image.redis.get()}"
+    inputs.property("redisImage", redisImage)
     inputs.property("postgresImage", postgresImage)
     inputs.property("kafkaImage", kafkaImage)
     filesMatching("moduta-test-images.properties") {
-        expand("postgresImage" to postgresImage, "kafkaImage" to kafkaImage)
+        expand("postgresImage" to postgresImage, "kafkaImage" to kafkaImage, "redisImage" to redisImage)
     }
 }

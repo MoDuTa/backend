@@ -1,3 +1,6 @@
 moduta:
   service-name: gateway
   scope: CENTRAL
+spring:
+  config:
+    import: classpath:routes.yaml

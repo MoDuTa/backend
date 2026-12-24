@@ -11,6 +11,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -82,6 +83,16 @@ class SchedulerLockTest {
 
         assertThat(count("done")).isEqualTo(1);
         assertThat(runs("success")).isEqualTo(1);
+    }
+
+    @RepeatedTest(2)
+    @DisplayName("설계 4.7 앞 시험을 마친 뒤 시계가 뒤로 가도 다음 시험은 잠금을 얻는다")
+    void releasesLockBetweenTests() {
+        scheduler.run();
+
+        assertThat(count("done")).isEqualTo(1);
+        // 다음 시험에서 보면 잠근 시각이 앞날이다
+        jdbc.update("UPDATE shedlock SET locked_at = locked_at + interval '1 hour'");
     }
 
     @Test

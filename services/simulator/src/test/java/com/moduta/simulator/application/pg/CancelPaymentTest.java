@@ -102,7 +102,7 @@ class CancelPaymentTest {
     }
 
     @Test
-    @DisplayName("F-SIM-12 다른 pod의 시계가 조금 늦어도 이미 답한 승인은 취소한다")
+    @DisplayName("F-SIM-12 DB 시각이 조금 뒤로 가도 이미 답한 승인은 취소한다")
     void cancelsEvenIfClockIsBehind() {
         clock.moveTo(START.toZonedDateTime());
         fixture.approve("P1", 1000);

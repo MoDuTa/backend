@@ -5,6 +5,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
+import java.time.OffsetDateTime;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -29,4 +30,6 @@ public class AnomalySetting {
     @Id
     @Enumerated(EnumType.STRING)
     private AnomalyType anomalyType;
+
+    private OffsetDateTime turnedOnAt;
 }

@@ -119,7 +119,7 @@ account pod는 2개다. 스케줄은 실행 잠금 없이 행 단위 조건 갱�
 | F-ACC-24 미완료 가입·만료 자료 정리 | 스케줄 | 매시간 정각 | `cleanup_run`의 회차(정각 시각) 유일 제약으로 회차를 한 번만 열고, 대상 행은 상태 조건을 걸어 지움 | F-ACC-24 E1 그사이 정상이 된 계정은 조건 불일치로 건너뜀. F-ACC-24 E2 실패 건은 회차의 재처리 대상으로 남기고 다음 실행이 미완료 회차를 다시 대조. F-ACC-24 E3 기한·근거·동의 결과가 불분명한 건은 파기를 보류하고 Policy F-POL-09 가입 필수 동의 기록의 저장 결과를 같은 가입 요청 번호로 확인 |
 | F-ACC-25 배송기사 계정 중지 결과 재확인 | 요청별 재확인 시각 도래, 재시작 뒤 기한이 지난 작업 회수 | 5초 → 1분 → 5분 → 15분 간격, 요청당 10회 | `driver_stop_request`의 `status = 'PENDING'`과 재확인 시각 조건 갱신으로 한 pod만 집음. [API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35)는 같은 중지 요청 번호라 다시 불러도 같은 결과 | F-ACC-25 E1 10회 뒤에도 미확정이면 처리 중 유지, 같은 트랜잭션에서 수동 확인 건(`manual_check`, 기사 중지 미확정) 생성, EV-COM-01 `ACC_DRIVER_STOP_UNRESOLVED` 한 번. 그 뒤의 확인은 담당자의 재확인 실행([API-ACC-75](#api-acc-75))뿐. F-ACC-25 E2 운영 종료로 이미 닫힌 요청은 부르지 않거나 늦은 응답을 버림. 뒤늦은 거절은 EV-ACC-09 한 번 |
 | F-ACC-26 시민 탈퇴 결과 재확인 | 1분 주기 점검에서 다음 확인 시각이 된 요청, 재시작 뒤 미완료 요청 회수 | 2분 → 5분 → 15분 간격, 요청당 자동 확인 10회 | `withdrawal_request`의 `status = 'PENDING'`과 `next_check_at` 조건 갱신, `withdrawal_attempt`의 시도 기록. 두 잠금 API는 같은 탈퇴 요청 번호라 다시 불러도 같은 결과 | F-ACC-26 E1 자동 확인을 마쳐도 미확정이면 처리 중 유지, 같은 트랜잭션에서 수동 확인 건(`manual_check`, 탈퇴 미확정) 생성, EV-COM-01 `ACC_WITHDRAWAL_UNRESOLVED` 한 번. 그 뒤의 확인은 담당자의 재확인 실행([API-ACC-75](#api-acc-75))뿐. F-ACC-26 A1·E2는 [API-ACC-54](#api-acc-54) |
-| 세션 기록(Redis) 쓰기 | 로그인, 토큰 재발급, 로그아웃, 제한 적용·해제, F-ACC-20 확인 | 변경마다 | `session_sync`에 작업(`UPSERT`·`END`·`RESTRICT`·`RESTORE`)을 남기고 `record_no`가 더 클 때만 덮어씀. 세션을 바꾸기 전에 '원본 확인' 표시를 먼저 남김(D-ACC-36) | S2 E3 변경 준비에 실패하면 세션을 바꾸지 않음 |
+| 세션 기록(Redis) 쓰기 | 로그인, 토큰 재발급, 로그아웃, 제한 적용·해제, F-ACC-20 확인 | 변경마다 | 세션을 바꾸기 전에 '원본 확인' 표시를 남기고 변경을 확정할 때 `session_sync`에 작업(`UPSERT`·`END`·`RESTRICT`·`RESTORE`)을 남김. 순번 비교와 사본 복구는 [API-ACC-57](#api-acc-57)을 따름(D-ACC-36) | S2 E3 변경 준비에 실패하면 세션을 바꾸지 않음 |
 | 전화번호 소지 확인 | 앱 복귀·확인 요청 | 기한 내 제한 재조회 | phone_challenge의 목적·흐름·자격 버전과 소비 여부 확인 | R-ACC-04 |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -4155,8 +4155,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632941
 ### 3.3 API-ACC-57 세션·계정 상태 확인
 
 - POST `/internal/account/session-checks` · F-ACC-20 세션·계정 상태 확인 · R-ACC-06 · D-ACC-34·36, Gateway D-GWY-03·09
-- 호출: gateway. 보호 요청에서 Redis 세션 기록이 없거나 '원본 확인' 표시가 있거나 Redis가 답하지 않을 때 요청마다 부른다(Gateway F-GWY-01 A1). 응답 대기 1초. 무응답: gateway는 503 `GWY_SESSION_CHECK_UNAVAILABLE`로 막고 이전 승인 결과를 다시 쓰지 않는다(F-ACC-20 E1).
-- account는 토큰에서 읽은 계정 번호·세션 번호·세션 버전을 원본과 대조하고 계정 상태, 최초 변경 필요 여부, 지자체 MASTER의 준비 전환 확인 여부로 세션 종류를 정해 답한다. 허용 업무와 역할·관할 판정은 gateway가 한다(Gateway R-GWY-03). 확인하면서 Redis 세션 기록을 다시 쓴다.
+- 호출: gateway. 보호 요청에서 Redis 세션 기록이 없거나 불완전할 때, '원본 확인' 표시가 있거나 Redis가 답하지 않을 때 요청마다 부른다(Gateway F-GWY-01 A1). 응답 대기 1초. 무응답: gateway는 503 `GWY_SESSION_CHECK_UNAVAILABLE`로 막고 이전 승인 결과를 다시 쓰지 않는다(F-ACC-20 E1).
+- account는 토큰에서 읽은 계정 번호·세션 번호·세션 버전을 원본과 대조하고 계정 상태, 최초 변경 필요 여부, 지자체 MASTER의 준비 전환 확인 여부로 세션 종류를 정해 답한다. 허용 업무와 역할·관할 판정은 gateway가 한다(Gateway R-GWY-03). 요청한 세션이 현재 유효할 때만 원본으로 Redis 사본을 복구한다. 이전 토큰에 대한 차단 응답을 현재 세션의 차단 기록으로 저장하지 않는다.
 - 통과할 수 없는 세션은 오류가 아니라 200의 `result = BLOCKED`로 답한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -4181,9 +4181,13 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632941
 | 200 | data.isLogoutOnly | boolean | Y | 최초 변경이 필요한 배송기사가 중지 처리 중이라 로그아웃만 되는지. 이때 `sessionType`은 `PROCESSING_RESTRICTED` |
 | 200 | data.sessionAbsoluteExpiresAt | string | Y | 세션 절대 만료 시각. gateway가 `X-Session-Absolute-Expires-At`에 넣음 |
 | 200 | data.loginStateVersion | integer | Y | 청구 운영 담당자의 로그인 당시 계정 상태 버전. 다른 역할은 null. gateway가 `X-Account-Status-Version`에 넣음. Redis 기록과 같은 값 |
-| 200 | data.recordNo | integer | Y | 세션 기록 순번. Redis 기록보다 클 때만 덮어씀 |
+| 200 | data.recordNo | integer | Y | 세션 기록 순번. `VALID`일 때 필수 |
 
-Redis 세션 기록(`account:session:{accountId}`)의 공통 필드는 다음과 같다. `sessionId`, `sessionVersion`, `sessionType`, `isLogoutOnly`, `roleCode`, `tenantId`, `accountStatus`, `sessionAbsoluteExpiresAt`, `loginStateVersion`, `recordNo`를 사용한다. `needsSourceCheck`는 Redis 전용 원본 확인 표시다. account만 쓰고 gateway만 읽는다.
+Redis 세션 기록(`account:session:{accountId}`)은 account가 쓰고 gateway가 읽는다. `needsSourceCheck`는 Redis 전용 원본 확인 표시다.
+
+- `result=VALID`이면 `accountId`, `sessionId`, `sessionVersion`, `sessionType`, `isLogoutOnly`, `roleCode`, `accountStatus`, `sessionAbsoluteExpiresAt`, `recordNo`가 필요하다. `isLogoutOnly=false`도 유효하다. 지자체 MASTER·일반 관리자와 배송기사는 `tenantId`, 청구 운영 담당자는 `loginStateVersion`도 필요하다. 다른 역할에서 해당 값은 null이거나 생략될 수 있다. `BLOCKED`에는 이 필수값 검사를 적용하지 않는다.
+- 변경 준비 시 같은 순번의 확정 기록을 표시로 되돌리지 않는다. 원본 반영 시 더 높은 순번의 사본이나 표시는 유지한다. 순번이 없거나 손상된 사본과 낮은 순번의 사본은 복구한다. 순번을 읽을 수 없는 원본 확인 표시는 새 변경 준비 전까지 보호한다.
+- 순번이 같으면 원본 확인 표시를 확정 기록으로 바꾸고 불완전한 사본은 복구한다. 정상 사본은 만료 시각을 연장하지 않고 그대로 둔다.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -5051,7 +5055,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 | roleCode | string | Y | `CITIZEN`, `DRIVER`. 관리자 세션은 보내지 않음 |
 | sessionId | string | Y | 종료된 세션 번호 |
 | endedAt | string | Y | 종료 시각 |
-| reason | string | Y | `NEW_LOGIN` 새 로그인(F-ACC-02·03), `LOGOUT`(F-ACC-05), `TOKEN_REUSED` 재사용 탐지(F-ACC-04 E2), `PASSWORD_RESET`(F-ACC-06), `FIRST_CHANGE` 최초 변경 뒤 제한 세션 종료(F-ACC-07 A1), `REISSUE` 임시 비밀번호 재발급(F-ACC-16), `STOP_CONFIRMED` 기사 중지 확정(F-ACC-17·25), `WITHDRAWAL_CONFIRMED` 탈퇴 확정(F-ACC-09·26), `TENANT_ENDED` 운영 종료(F-ACC-23) |
+| reason | string | Y | `NEW_LOGIN` 새 로그인(F-ACC-02·03), `LOGOUT`(F-ACC-05), `TOKEN_REUSED` 재사용 탐지(F-ACC-04 E2), `PASSWORD_RESET`(F-ACC-06), `FIRST_CHANGE` 최초 변경 뒤 제한 세션 종료(F-ACC-07 A1), `REISSUE` 임시 비밀번호 재발급(F-ACC-16), `STOP_CONFIRMED` 기사 중지 확정(F-ACC-17·25), `WITHDRAWAL_CONFIRMED` 탈퇴 확정(F-ACC-09·26), `TENANT_ENDED` 운영 종료(F-ACC-23), `SIGNING_KEY_REVOKED` 서명키 긴급 폐기(F-ACC-19) |
 
 ```json
 {

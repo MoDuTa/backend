@@ -1,9 +1,16 @@
+spring:
+  data:
+    redis:
+      connect-timeout: 250ms
+      timeout: 250ms
+
 moduta:
   service-name: policy
   scope: CENTRAL
   idempotency:
     enabled: true
   outbox:
+    topics: [notice-requested, audit-recorded]
     enabled: true
   processed-event:
     enabled: true

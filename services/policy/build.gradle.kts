@@ -3,6 +3,7 @@ plugins {
 }
 
 dependencies {
+    implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation(projects.common.web)
     implementation(projects.common.client)
     implementation(projects.common.event)

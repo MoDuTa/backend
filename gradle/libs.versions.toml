@@ -1,4 +1,6 @@
 [versions]
+nimbus = "10.11.1"
+bouncycastle = "1.86"
 spring-boot = "4.2.1"
 spring-cloud = "2026.0.1"
 mapstruct = "1.6.3"
@@ -14,8 +16,13 @@ shedlock = "7.13.0"
 # 시험과 local/compose.yaml이 쓰는 이미지. compose.yaml의 판과 같게 둔다
 image-postgres = "16.16-alpine"
 image-kafka = "4.4.0"
+image-redis = "8.12.2-alpine"
 
 [libraries]
+nimbus-jwt = { module = "com.nimbusds:nimbus-jose-jwt", version.ref = "nimbus" }
+bouncycastle-provider = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
+redis-sync = { module = "org.springframework.boot:spring-boot-starter-data-redis" }
+redis-reactive = { module = "org.springframework.boot:spring-boot-starter-data-redis-reactive" }
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
 spring-cloud-bom = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
 

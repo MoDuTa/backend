@@ -2,6 +2,7 @@ package com.moduta.simulator.application.pg;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.log.LogContext;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.application.pg.dto.CancelPaymentCommand;
 import com.moduta.simulator.application.pg.dto.CancelPaymentResult;
 import com.moduta.simulator.application.pg.mapper.MockTradeResultMapper;
@@ -13,8 +14,8 @@ import com.moduta.simulator.domain.pg.MockCancel;
 import com.moduta.simulator.domain.pg.MockCancelRepository;
 import com.moduta.simulator.domain.pg.MockPayment;
 import com.moduta.simulator.domain.pg.MockPaymentRepository;
-import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.Set;
@@ -38,7 +39,7 @@ public class CancelPayment {
     private final AnomalySettingRepository anomalies;
     private final MockTradeResultMapper mapper;
     private final TransactionTemplate transaction;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     /**
      * 취소하고 답한다.
@@ -47,22 +48,23 @@ public class CancelPayment {
      */
     public Optional<CancelPaymentResult> execute(CancelPaymentCommand command) {
         LogContext.businessId(command.getRefundId());
-        // DB가 마이크로초까지 저장한다. 처음 답과 다시 온 요청의 답이 같도록 먼저 자른다
-        OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
         try {
-            return transaction.execute(status -> cancelAndAnswer(command, now));
+            return transaction.execute(status -> cancelAndAnswer(command));
         } catch (AlreadyRecordedException e) {
             // 다른 요청이 커밋한 뒤이므로 다시 하면 처음 기록을 찾는다
-            return transaction.execute(status -> cancelAndAnswer(command, now));
+            return transaction.execute(status -> cancelAndAnswer(command));
         }
     }
 
-    private Optional<CancelPaymentResult> cancelAndAnswer(CancelPaymentCommand command, OffsetDateTime now) {
+    private Optional<CancelPaymentResult> cancelAndAnswer(CancelPaymentCommand command) {
         Set<AnomalyType> turnedOn = anomalies.findPgAnomalies();
         if (turnedOn.contains(AnomalyType.ALL_NO_RESPONSE)) {
             return Optional.empty();
         }
         Optional<MockCancel> recorded = cancels.findById(command.getRefundId());
+        // 처음 기록을 찾은 뒤에 읽는다. 먼저 읽으면 그 사이에 다른 pod가 취소한 늦은 승인을 아직 보이지 않는다고 볼 수 있다.
+        // DB가 마이크로초까지 저장한다. 처음 답과 다시 온 요청의 답이 같도록 먼저 자른다
+        OffsetDateTime now = databaseTime.now().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC);
         if (recorded.isPresent()) {
             if (!recorded.get().hasSameRequest(command.getPaymentId(), command.getCancelAmount())) {
                 throw new BusinessException(SimulatorErrorCode.SIM_CANCEL_MISMATCH);
