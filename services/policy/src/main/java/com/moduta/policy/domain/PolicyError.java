@@ -25,7 +25,7 @@ public enum PolicyError implements ErrorCode {
     POL_REQUIRED_NOT_AGREED(409, "필수 항목에 동의해야 합니다."),
     POL_TENANT_STATUS_UNAVAILABLE(503, "지자체 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."),
     POL_PRESENTATION_UNAVAILABLE(503, "동의 목록을 만들지 못했습니다. 다시 조회해 주세요."),
-
+    POL_CONSENT_UNCONFIRMED(503, "동의 기록 결과를 확인하지 못했습니다."),
     POL_TEMPORARY_UNAVAILABLE(503, "잠시 후 다시 시도해 주세요.");
     private final int status;
     private final String message;

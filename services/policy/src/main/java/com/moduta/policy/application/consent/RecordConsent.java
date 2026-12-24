@@ -2,7 +2,7 @@ package com.moduta.policy.application.consent;
 
 import static com.moduta.policy.domain.PolicyError.*;
 
-import java.time.Clock;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -10,9 +10,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-POL-09 가입 필수 동의 기록. 신청 번호를 잠그고 제시 당시의 항목 집합 전체를 검증한다. */
@@ -20,7 +23,7 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 public class RecordConsent {
     private final JdbcClient jdbc;
-    private final Clock clock;
+    private final TransactionTemplate tx;
     private final JsonMapper json;
 
     public record Choice(String versionId, String itemCode, Boolean isAgreed) {}
@@ -37,8 +40,15 @@ public class RecordConsent {
 
     record Key(String versionId, String itemCode) {}
 
-    @Transactional
     public Result execute(Command c) {
+        try {
+            return tx.execute(status -> record(c));
+        } catch (DataAccessException | TransactionException e) {
+            throw POL_CONSENT_UNCONFIRMED.failure();
+        }
+    }
+
+    private Result record(Command c) {
         new PresentConsent.Flow(c.flowType(), c.flowId()).validate();
         for (String id : Arrays.asList(c.presentationId(), c.signupRequestId(), c.accountId()))
             if (id == null || id.isBlank() || id.length() > 40) throw POL_INVALID_INPUT.failure();
@@ -58,11 +68,7 @@ public class RecordConsent {
                         List.of(c.accountId(), c.flowType(), c.flowId(), c.presentationId(), sorted)))
                 .query(String.class)
                 .single();
-        jdbc.sql(
-                        "SELECT pg_advisory_xact_lock(hashtextextended(?,3001)),pg_advisory_xact_lock(hashtextextended(?,3002))")
-                .params(c.accountId(), c.signupRequestId())
-                .query()
-                .singleRow();
+        ConsentLocks.lock(jdbc, c.accountId(), c.signupRequestId());
         if (jdbc.sql("SELECT EXISTS(SELECT FROM withdrawal_cleanup WHERE block_key=member_guard_key(?))")
                 .param(c.accountId())
                 .query(Boolean.class)
@@ -70,6 +76,7 @@ public class RecordConsent {
         var saved = jdbc.sql("SELECT * FROM consent_request WHERE signup_request_id=? FOR UPDATE")
                 .param(c.signupRequestId())
                 .query((r, n) -> {
+                    if (!c.accountId().equals(r.getString("account_id"))) throw POL_CONSENT_INPUT_CONFLICT.failure();
                     if ("CLEARED".equals(r.getString("status"))) throw POL_CONSENT_CLEARED.failure();
                     if (!digest.equals(r.getString("input_hash"))) throw POL_CONSENT_INPUT_CONFLICT.failure();
                     return new Result(
@@ -86,14 +93,16 @@ public class RecordConsent {
                 .query((r, n) -> r.getTimestamp(1).toInstant())
                 .optional()
                 .orElseThrow(POL_PRESENTATION_MISMATCH::failure);
-        var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        var now = jdbc.sql("SELECT clock_timestamp()")
+                .query((r, n) -> r.getTimestamp(1).toInstant())
+                .single();
         if (!now.isBefore(end)) throw POL_PRESENTATION_EXPIRED.failure();
         if (jdbc.sql("SELECT EXISTS(SELECT FROM consent_request WHERE presentation_id=?)")
                 .param(c.presentationId())
                 .query(Boolean.class)
                 .single()) throw POL_PRESENTATION_MISMATCH.failure();
         var expected = jdbc.sql(
-                        "SELECT version_id,item_code,is_required FROM presentation_item WHERE presentation_id=?")
+                        "SELECT version_id,item_code,is_required FROM presentation_item WHERE presentation_id=? FOR SHARE")
                 .param(c.presentationId())
                 .query((r, n) -> Map.entry(new Key(r.getString(1), r.getString(2)), r.getBoolean(3)))
                 .list();
@@ -107,11 +116,20 @@ public class RecordConsent {
                         "INSERT INTO consent_request(signup_request_id,account_id,presentation_id,input_hash,status,agreed_at) VALUES (?,?,?,?,'RECORDED',?)")
                 .params(c.signupRequestId(), c.accountId(), c.presentationId(), digest, java.sql.Timestamp.from(now))
                 .update();
-        for (var x : sorted)
-            jdbc.sql(
-                            "INSERT INTO consent_choice(signup_request_id,version_id,tenant_id,item_code,is_agreed) SELECT ?,version_id,tenant_id,item_code,? FROM presentation_item WHERE presentation_id=? AND version_id=? AND item_code=?")
-                    .params(c.signupRequestId(), x.isAgreed(), c.presentationId(), x.versionId(), x.itemCode())
-                    .update();
+        try {
+            for (var x : sorted)
+                jdbc.sql(
+                                "INSERT INTO consent_choice(signup_request_id,version_id,tenant_id,item_code,is_agreed) SELECT ?,version_id,tenant_id,item_code,? FROM presentation_item WHERE presentation_id=? AND version_id=? AND item_code=?")
+                        .params(c.signupRequestId(), x.isAgreed(), c.presentationId(), x.versionId(), x.itemCode())
+                        .update();
+        } catch (DataIntegrityViolationException e) {
+            // 요청은 방금 생성했고 제시 항목을 잠가 필수 동의까지 확인했다. trg_choice에서 달라질 수 있는 조건은 만료뿐이다.
+            if (e.getMostSpecificCause() instanceof SQLException sql
+                    && "23514".equals(sql.getSQLState())
+                    && String.valueOf(sql.getMessage()).contains("invalid selection"))
+                throw POL_PRESENTATION_EXPIRED.failure();
+            throw e;
+        }
         return new Result(c.signupRequestId(), c.accountId(), "RECORDED", now);
     }
 }

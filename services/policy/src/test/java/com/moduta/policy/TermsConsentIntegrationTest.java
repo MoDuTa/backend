@@ -25,11 +25,14 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.client.RestClientException;
 import org.testcontainers.containers.GenericContainer;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -53,11 +56,183 @@ class TermsConsentIntegrationTest {
     @Autowired
     RecordConsent consent;
 
-    @Autowired
+    @MockitoSpyBean
     JdbcClient jdbc;
 
     @MockitoBean
     TenantClient tenant;
+
+    @Test
+    @DisplayName("F-POL-05 변경 추가에서 예약 원문의 일부 삭제·교체·앞쪽 삽입과 빈 추가를 거절한다")
+    void appendOnly() {
+        var base = start();
+        var at = Instant.now().plus(Duration.ofDays(15));
+        var id = reserve(base, 1, at, "원문 + B + C");
+        for (var body : List.of("원문 + B", "원문 + B + D", "앞 원문 + B + C", "원문 + B + C", "원문 + B + C \n\t")) {
+            var request = new TermsChanges.Command("ADD", base, 2L, id, at, "GENERAL", body, "조항 추가", List.of());
+            for (boolean save : List.of(false, true)) {
+                assertThatThrownBy(() -> terms.execute(request, "admin", save))
+                        .isInstanceOfSatisfying(
+                                BusinessException.class,
+                                e -> assertThat(e.getErrorCode()).isEqualTo(POL_INVALID_INPUT));
+            }
+        }
+        assertThat(jdbc.sql("SELECT body FROM document_version WHERE reservation_id=? AND cancelled_at IS NULL")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("원문 + B + C");
+        assertThat(jdbc.sql("SELECT action FROM notice_dispatch")
+                        .query(String.class)
+                        .list())
+                .containsExactly("PUBLISH");
+        var append = new TermsChanges.Command("ADD", base, 2L, id, at, "GENERAL", "원문 + B + C + D", "D 추가", List.of());
+        assertThat(terms.execute(append, "admin", false)).containsEntry("isSavable", true);
+        terms.execute(append, "admin", true);
+        assertThat(jdbc.sql("SELECT body FROM document_version WHERE reservation_id=? AND cancelled_at IS NULL")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("원문 + B + C + D");
+        var replacement =
+                new TermsChanges.Command("REPLACE", base, 3L, id, at, "GENERAL", "원문 + B", "C와 D 삭제", List.of());
+        assertThat(terms.execute(replacement, "admin", false)).containsEntry("isSavable", true);
+        terms.execute(replacement, "admin", true);
+        assertThat(jdbc.sql("SELECT body FROM document_version WHERE reservation_id=? AND cancelled_at IS NULL")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("원문 + B");
+    }
+
+    @Test
+    @DisplayName("F-POL-01·06 마지막 쪽과 빈 목록에도 적용한 쪽 크기를 반환한다")
+    void appliedPageSize() throws Exception {
+        start();
+        mvc.perform(get("/policy/documents?documentType=TERMS").with(fromGateway()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.page.size").value(20));
+        mvc.perform(get("/central/policy/terms-versions?status=PLANNED&size=7")
+                        .with(fromGateway().user(UserRole.CENTRAL_GENERAL, "reader")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty())
+                .andExpect(jsonPath("$.page.size").value(7));
+    }
+
+    @Test
+    @DisplayName("F-POL-01 Tenant 응답을 읽지 못하면 문서를 공개하지 않고 상태 확인 실패를 반환한다")
+    void unreadableStatus() throws Exception {
+        redis.delete(KEY);
+        when(tenant.status("001")).thenThrow(new RestClientException("decode"));
+        mvc.perform(get("/policy/documents?documentType=LOCAL&tenantId=001").with(fromGateway()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("POL_TENANT_STATUS_UNAVAILABLE"));
+    }
+
+    private void expectPresentationUnavailable() throws Exception {
+        mvc.perform(post("/policy/signup-presentations")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content(json.writeValueAsBytes(new PresentConsent.Flow("PHONE", "flow"))))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("POL_PRESENTATION_UNAVAILABLE"));
+        assertThat(jdbc.sql("SELECT count(*) FROM presentation")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-POL-04 활성 지자체 응답을 읽지 못해도 제시 목록 발급 실패로 응답한다")
+    void unreadableSelection() throws Exception {
+        when(tenant.active()).thenThrow(new RestClientException("decode"));
+        expectPresentationUnavailable();
+    }
+
+    @Test
+    @DisplayName("F-POL-04 제시 항목 저장 실패 시 제시 목록까지 롤백하고 503을 반환한다")
+    void unavailablePresentation() throws Exception {
+        start();
+        doThrow(new DataAccessResourceFailureException("offline"))
+                .when(jdbc)
+                .sql(startsWith("INSERT INTO presentation_item"));
+        expectPresentationUnavailable();
+    }
+
+    private void expectConsentFailure(RecordConsent.Command request, int statusCode, String code) throws Exception {
+        mvc.perform(post("/internal/policy/signup-consents")
+                        .with(fromService(ServiceModule.ACCOUNT))
+                        .contentType("application/json")
+                        .content(json.writeValueAsBytes(request)))
+                .andExpect(status().is(statusCode))
+                .andExpect(jsonPath("$.code").value(code));
+        assertThat(jdbc.sql("SELECT count(*) FROM consent_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM consent_choice")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-POL-09 동의 저장 장애로 결과가 미확정이면 롤백하고 같은 요청으로 재시도할 수 있다")
+    void unconfirmedConsent() throws Exception {
+        var v = start();
+        var list = present.execute(new PresentConsent.Flow("PHONE", "flow"));
+        var request = choice(v, list.presentationId(), true);
+        doThrow(new DataAccessResourceFailureException("offline"))
+                .doCallRealMethod()
+                .when(jdbc)
+                .sql(startsWith("INSERT INTO consent_choice"));
+        expectConsentFailure(request, 503, "POL_CONSENT_UNCONFIRMED");
+        assertThat(consent.execute(request).status()).isEqualTo("RECORDED");
+    }
+
+    @Test
+    @DisplayName("F-POL-09 선택 저장 직전에 만료되면 DB의 거절을 409로 응답하고 동의를 남기지 않는다")
+    void expiredDuringInsert() throws Exception {
+        var v = start();
+        var list = present.execute(new PresentConsent.Flow("PHONE", "flow"));
+        doAnswer(invocation -> {
+                    jdbc.sql(
+                                    "UPDATE presentation SET presented_at=now()-interval '1 hour',expires_at=now()-interval '30 minutes'")
+                            .update();
+                    return invocation.callRealMethod();
+                })
+                .when(jdbc)
+                .sql(startsWith("INSERT INTO consent_choice"));
+        expectConsentFailure(choice(v, list.presentationId(), true), 409, "POL_PRESENTATION_EXPIRED");
+    }
+
+    @Test
+    @DisplayName("F-POL-09 만료와 SQL 상태가 같은 다른 제약 위반은 결과 미확정으로 응답한다")
+    void unconfirmedOnCommitFailure() throws Exception {
+        var version = start();
+        var list = present.execute(new PresentConsent.Flow("PHONE", "flow"));
+        // 선택을 한 건도 저장하지 않아 커밋 시 완전성 제약(trg_complete)이 거절하게 한다.
+        doAnswer(invocation -> jdbc.sql("/* incomplete */ " + invocation.getArgument(0, String.class) + " AND FALSE"))
+                .when(jdbc)
+                .sql(startsWith("INSERT INTO consent_choice"));
+        expectConsentFailure(choice(version, list.presentationId(), true), 503, "POL_CONSENT_UNCONFIRMED");
+    }
+
+    @Test
+    @DisplayName("F-POL-05 예약 원문 뒤에 덧붙여도 시행 직전 원문으로 되돌리는 추가는 거절한다")
+    void rejectAppendRevertingToCurrent() {
+        var base = start();
+        var at = Instant.now().plus(Duration.ofDays(15));
+        var id = reserve(base, 1, at, "원");
+        var request = new TermsChanges.Command("ADD", base, 2L, id, at, "GENERAL", "원문", "문자 추가", List.of());
+        for (boolean save : List.of(false, true)) {
+            assertThatThrownBy(() -> terms.execute(request, "admin", save))
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(POL_INVALID_INPUT));
+        }
+    }
 
     private TermsChanges.Command initial() {
         return new TermsChanges.Command("REGISTER", null, null, null, null, null, "원문", "첫 약관", List.of());
@@ -463,6 +638,10 @@ class TermsConsentIntegrationTest {
         assertThat(denied.get("versionId").asString()).isEqualTo("local");
         assertThat(denied.get("documentType").asString()).isEqualTo("LOCAL");
         assertThat(denied.get("tenantId").asString()).isEqualTo("001");
+        assertThat(jdbc.sql("SELECT tenant_id FROM outbox_event WHERE event_type='EV-POL-02'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("001");
         assertThat(denied.get("requestId").asString()).isEqualTo("scope-check");
     }
 
@@ -541,6 +720,10 @@ class TermsConsentIntegrationTest {
                 .query(String.class)
                 .single());
         assertThat(denied.get("actorId").asString()).isEqualTo("reader");
+        assertThat(jdbc.sql("SELECT count(tenant_id) FROM outbox_event WHERE event_type='EV-POL-02'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
         assertThat(denied.get("actorRole").asString()).isEqualTo("CENTRAL_GENERAL");
         assertThat(denied.get("apiId").asString()).isEqualTo("API-POL-09");
         assertThat(denied.get("deniedReason").asString()).isEqualTo("ROLE_NOT_ALLOWED");

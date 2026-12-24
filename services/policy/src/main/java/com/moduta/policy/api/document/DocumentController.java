@@ -70,7 +70,7 @@ public class DocumentController {
                 rows.size() > size
                         ? cursors.encode(items.getLast().get("versionId").asString(), scope)
                         : null,
-                items.size());
+                size);
     }
 
     @GetMapping("/central/policy/terms-versions/{id}")

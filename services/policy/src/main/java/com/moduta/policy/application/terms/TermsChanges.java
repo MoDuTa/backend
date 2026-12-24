@@ -217,6 +217,12 @@ public class TermsChanges {
         for (var id : follows.keySet()) conflicts.add(new Conflict("FOLLOW_UP_UNCONFIRMED", id));
         // 대상 예약을 제외하고 조정된 일정에서 시행 직전의 유효 원문을 찾는다.
         boolean add = "ADD".equals(c.action());
+        if (add) {
+            String original = target.orElseThrow().body();
+            String submitted = Objects.requireNonNull(c.body());
+            if (!submitted.startsWith(original)
+                    || submitted.substring(original.length()).isBlank()) throw POL_INVALID_INPUT.failure();
+        }
         if ("REPLACE".equals(c.action()) || (add && conflicts.isEmpty())) {
             if (c.changeKind() == null || !c.changeKind().matches("GENERAL|ADVERSE")) throw POL_INVALID_INPUT.failure();
             previousBody = steps.stream()

@@ -1,5 +1,6 @@
 package com.moduta.policy.application.terms;
 
+import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.log.LogContext;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
@@ -43,7 +44,8 @@ public class AuditDeniedAccess {
                 versionId,
                 reservationId,
                 reason);
-        outbox.add(
-                OutboxEvent.of(new EventType<>("EV-POL-02", 1, Audit.class), "audit-recorded", actor.userId(), audit));
+        var event =
+                OutboxEvent.of(new EventType<>("EV-POL-02", 1, Audit.class), "audit-recorded", actor.userId(), audit);
+        outbox.add(targetTenantId == null ? event : event.withTenant(new TenantId(targetTenantId)));
     }
 }

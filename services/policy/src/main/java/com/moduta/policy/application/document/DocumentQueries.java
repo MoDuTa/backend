@@ -8,6 +8,7 @@ import com.moduta.policy.infra.client.TenantClient;
 import com.moduta.policy.infra.client.TenantStatusCache;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClientException;
 
 /** F-POL-01 공개 문서, F-POL-06 관리자 약관 조회 공통 조건 */
 @Service
@@ -57,7 +58,7 @@ class DocumentQueries {
             if (status == null || !id.equals(status.tenantId()) || status.operationStatus() == null)
                 throw POL_TENANT_STATUS_UNAVAILABLE.failure();
             return TenantStatus.valueOf(status.operationStatus());
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | RestClientException e) {
             throw POL_TENANT_STATUS_UNAVAILABLE.failure();
         } catch (RemoteCallException e) {
             if (e.hasCode("TNT_TENANT_NOT_FOUND")) throw POL_DOCUMENT_NOT_PUBLIC.failure();

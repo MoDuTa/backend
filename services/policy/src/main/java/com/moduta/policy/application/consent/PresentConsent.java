@@ -5,16 +5,18 @@ import static com.moduta.policy.domain.PolicyError.*;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.policy.infra.client.TenantClient;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClientException;
 
 /** F-POL-04 가입 제시 목록 발급 */
 @Service
@@ -22,7 +24,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PresentConsent {
     private final JdbcClient jdbc;
     private final BusinessNumbers numbers;
-    private final Clock clock;
     private final TenantClient tenant;
     private final TransactionTemplate tx;
 
@@ -52,8 +53,9 @@ public class PresentConsent {
         request.validate();
         TenantClient.Selection selection;
         try {
-            selection = tenant.active().data();
-        } catch (RemoteCallException e) {
+            var response = tenant.active();
+            selection = response == null ? null : response.data();
+        } catch (RemoteCallException | RestClientException e) {
             throw POL_PRESENTATION_UNAVAILABLE.failure();
         }
         if (selection == null
@@ -69,7 +71,11 @@ public class PresentConsent {
                     || item.tenantName().isBlank()
                     || active.put(item.tenantId(), item.tenantName()) != null)
                 throw POL_PRESENTATION_UNAVAILABLE.failure();
-        return tx.execute(s -> save(request, active));
+        try {
+            return tx.execute(s -> save(request, active));
+        } catch (DataAccessException | TransactionException e) {
+            throw POL_PRESENTATION_UNAVAILABLE.failure();
+        }
     }
 
     private Result save(Flow request, Map<String, String> active) {
@@ -94,7 +100,9 @@ public class PresentConsent {
                 .toList();
         if (docs.size() != active.size() + 1) throw POL_PRESENTATION_UNAVAILABLE.failure();
         String id = numbers.next();
-        var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        var now = jdbc.sql("SELECT clock_timestamp()")
+                .query((r, n) -> r.getTimestamp(1).toInstant())
+                .single();
         var end = now.plusSeconds(1800);
         jdbc.sql(
                         "INSERT INTO presentation(presentation_id,flow_type,flow_id,presented_at,expires_at) VALUES (?,?,?,?,?)")
