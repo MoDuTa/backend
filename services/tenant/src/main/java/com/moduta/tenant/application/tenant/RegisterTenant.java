@@ -5,6 +5,7 @@ import static com.moduta.tenant.domain.TenantError.*;
 import com.moduta.common.core.number.BusinessNumbers;
 import java.time.Clock;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +18,7 @@ public class RegisterTenant {
     private final JdbcClient jdbc;
     private final BusinessNumbers numbers;
     private final TenantEvents events;
+    private final ApplicationEventPublisher changes;
     private final Clock clock;
 
     public record Result(
@@ -76,6 +78,7 @@ public class RegisterTenant {
                 .params(id, job)
                 .update();
         events.register(id, c.tenantName(), job, now);
+        changes.publishEvent(new RefreshTenantStatus.Changed(id));
         // API-TNT-13 E2: 아웃박스에 저장한 시점에는 인프라 전달 여부를 확인할 수 없다.
         return new Result(id, "REGISTERED", "WAITING", job, false, "NOT_ISSUED", 1, 1, 1, 1);
     }

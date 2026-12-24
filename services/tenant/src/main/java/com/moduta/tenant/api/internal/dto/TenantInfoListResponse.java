@@ -1,6 +1,6 @@
 package com.moduta.tenant.api.internal.dto;
 
-import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.*;
 
@@ -10,5 +10,5 @@ import lombok.*;
 public final class TenantInfoListResponse {
     private final int totalCount;
     private final List<TenantInfoResponse> tenants;
-    private final Instant checkedAt;
+    private final OffsetDateTime checkedAt;
 }

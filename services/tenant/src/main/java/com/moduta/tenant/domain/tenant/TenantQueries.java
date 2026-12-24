@@ -80,6 +80,12 @@ public class TenantQueries {
         }
     }
 
+    public List<String> tenantIds() {
+        return jdbc.sql("SELECT tenant_id FROM tenant ORDER BY tenant_id")
+                .query(String.class)
+                .list();
+    }
+
     public List<Option> options(boolean map) {
         try {
             return jdbc.sql("""
