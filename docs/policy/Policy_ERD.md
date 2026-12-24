@@ -1,7 +1,7 @@
 # Policy ERD
 
 - 담당 · 한일 / 중앙 `central_policy` / 전용 계정 `central_policy_app` (인프라에서 권한 구성)
-- 기준 · [Policy 기능명세서](./Policy_기능명세서.md) · `837c59e` 및 12/23 가입 동의 절차 변경(D-POL-02) / [공통 규격](../공통_API·DB규격.md) / [공통 설계](../공통_설계문서.md)
+- 기준 · [Policy 기능명세서](./Policy_기능명세서.md) · `837c59e` 및 12/23 가입 동의 절차 변경(D-POL-02), 12/24 월별 운영시간·휴무(D-POL-12) / [공통 규격](../공통_API·DB규격.md) / [공통 설계](../공통_설계문서.md)
 - [실행 SQL](Policy_ERD.sql) · 원문 미정 사항과 물리 구현 선택은 검토안이다.
 
 ## 1. 전체 그림
@@ -25,8 +25,9 @@ erDiagram
     operating_rule {
         varchar version_id PK, FK
         varchar tenant_id FK
+        jsonb monthly_operating_hours
     }
-    document_version ||--o| operating_rule : "요금"
+    document_version ||--o| operating_rule : "운영 조건"
     pass_product {
         varchar version_id PK, FK
         varchar tenant_id FK
@@ -102,7 +103,7 @@ erDiagram
 | tenant_snapshot | document_version | 0..N | 0..1 | 비식별 | `tenant_id` → `tenant_id` | 관할 |
 | document_version | document_version | 0..N | 0..1 | 비식별 | `previous_version_id` → `version_id` | 원문보존 |
 | reservation_scope | document_version | 0..N | 0..1 | 비식별 | `reservation_id` → `reservation_id` | 예약범위 |
-| document_version | operating_rule | 0..1 | 1 | 식별 | `tenant_id,version_id` → `tenant_id,version_id` | 요금 |
+| document_version | operating_rule | 0..1 | 1 | 식별 | `tenant_id,version_id` → `tenant_id,version_id` | 운영 조건 |
 | operating_rule | pass_product | 0..N | 1 | 식별 | `tenant_id,version_id` → `tenant_id,version_id` | 상품 |
 | document_version | policy_change | 0..N | 1 | 비식별 | `version_id` → `version_id` | 변경대상 |
 | policy_change | notice_dispatch | 0..1 | 1 | 식별 | `change_id,version_id,change_no` → `change_id,version_id,change_no` | 회신 |
@@ -123,7 +124,7 @@ erDiagram
 |---|---|---|---|---|
 | `tenant_snapshot` | 지자체별 사본 및 종료 처리 지점 | 지자체이름사본·운영종료처리기록 | central_policy | 지자체 수 |
 | `document_version` | 원문과 시행 시점별 불변 버전 | 약관버전·지자체정책버전·예약 | central_policy | 최초 + 예약·교체·재계산 |
-| `operating_rule` | 정책별 수치 규칙 | 지자체정책버전 | central_policy | 지역 버전 수 |
+| `operating_rule` | 정책별 수치 규칙과 월별 운영시간·휴무 | 지자체정책버전 | central_policy | 지역 버전 수 |
 | `pass_product` | 정책 버전 속 상품 한 종 | 이용권상품 | central_policy | 버전별 상품 수 합계 |
 | `policy_change` | 대상별 등록·취소 순서 원장 | 예약·운영종료처리기록 | central_policy | 버전 등록과 취소 합계 |
 | `notice_dispatch` | EV-POL-04 처리 회신 추적 | 공지처리확인 | central_policy | 공지 요청 수 |
@@ -214,7 +215,7 @@ D-POL-01 · D-POL-04 · D-POL-05 · D-POL-06 · D-POL-11 · D-POL-12 · D-POL-13
 | `summary` | text | N | 없음 | 변경 요약 | 01·03·04·05·06·07·08·11 |
 | `registered_by` | varchar(40) | Y | 없음 | Account 등록자, 기본 정책은 시스템 | 05·06·07·08·11 |
 | `reservation_id` FK | varchar(40) | Y | 없음 | 예약 세대 묶음, 즉시 시행 시 생략 가능 | 05·06·07·08·13·14·16 |
-| `direct_changes` | jsonb | Y | 없음 | 재계산할 직접 변경 항목 | 05·06·07·08·13·14·16 |
+| `direct_changes` | jsonb | Y | 없음 | 재계산할 직접 변경 항목. 지자체 정책은 `directChangeItems`, 개별 요금·환불 등의 필드명 `directChangeFields`, 월별 변경 목록 `directChangeMonths`를 보관한다. 이전 기록에 개별 필드가 없으면 변경 전 일정과 비교해 구분한다. 휴무로 바꾸거나 설정을 해제한 달도 직접 바꾼 달에 포함한다 | 05·06·07·08·13·14·16 |
 | `previous_version_id` FK | varchar(40) | Y | 없음 | 교체·재계산 이전 원문 | 05·06·07·08·13·14·16 |
 | `effective_at` | timestamptz | N | 없음 | 시행 기준 | 01·02·03·04·05·06·07·08·09·10·11·13·14·16 |
 | `recorded_status` | varchar(32) | N | 없음 | 마지막 처리 상태, 현재 판정은 시간 기준 | 05·06·07·08·11·13·16 |
@@ -261,8 +262,8 @@ D-POL-01 · D-POL-04 · D-POL-05 · D-POL-06 · D-POL-11 · D-POL-12 · D-POL-13
 
 ### 3.3 operating_rule
 
-정책별 수치 규칙<br>
-F-POL-01 · F-POL-02 · F-POL-06 · F-POL-07 · F-POL-08 · F-POL-10 · F-POL-11 · F-POL-14<br>
+정책별 수치 규칙과 월별 운영시간·휴무<br>
+F-POL-01 · F-POL-02 · F-POL-06 · F-POL-07 · F-POL-08 · F-POL-10 · F-POL-11 · F-POL-14 · F-POL-17<br>
 D-POL-04 · D-POL-08 · D-POL-12 · D-POL-13 · D-POL-18
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 뜻·단위·원본 | 사용 기능¹ |
@@ -279,6 +280,7 @@ D-POL-04 · D-POL-08 · D-POL-12 · D-POL-13 · D-POL-18
 | `refund_type` | varchar(32) | Y | 없음 | 사용 후 부분환불 | 01·02·06·07·08·11·14 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
+| `monthly_operating_hours` | jsonb | N | `'[]'::jsonb` | 신규 대여 월별 운영시간·휴무. 한국 시간, 시작 포함·종료 제외, `isClosed=true`는 해당 월 휴무, 미설정 월은 24시간 운영 | 01·06·07·08·11·14·17 |
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
@@ -292,11 +294,14 @@ D-POL-04 · D-POL-08 · D-POL-12 · D-POL-13 · D-POL-18
 | CHECK | `ck_operating_rule_loss_hours_range` | `CHECK (loss_hours >= 0)` | 음수 차단 | D 04 · 구현 제안 |
 | CHECK | `ck_operating_rule_refund_days_range` | `CHECK (refund_days >= 0)` | 음수 차단 | D 08 · 구현 제안 |
 | CHECK | `ck_operating_rule_refund_type` | `CHECK (refund_type IN ('NONE', 'PRORATED'))` | 허용된 코드만 사용 | D 08 · 구현 제안 |
-| FK | `fk_operating_rule_document_version` | `FOREIGN KEY (tenant_id,version_id) REFERENCES document_version (tenant_id,version_id) ON DELETE RESTRICT` | 요금 · 삭제 제한 | D 04 · 관계 제안 |
+| FK | `fk_operating_rule_document_version` | `FOREIGN KEY (tenant_id,version_id) REFERENCES document_version (tenant_id,version_id) ON DELETE RESTRICT` | 운영 조건 · 삭제 제한 | D 04 · 관계 제안 |
 | UNIQUE | `uq_operating_rule_scope` | `UNIQUE (tenant_id,version_id)` | 상품과 정책의 지역 일치 | D 04 · 구현 제안 |
 | CHECK | `ck_operating_rule_limits` | `CHECK ((charge_unit_minutes IS NULL OR charge_unit_minutes>0) AND theft_hours>0 AND loss_hours BETWEEN 1 AND 72)` | 같은 행의 값·상태 일관성 | D 04 · 검사식 제안 |
 | CHECK | `ck_operating_rule_fee_items` | `CHECK (num_nonnulls(charge_unit_minutes,unit_fee,grace_minutes) IN (0,3))` | 요금 항목은 셋 다 있거나 셋 다 없음. rental 사본과 같음 | F-POL-11 · Rent D-RNT-141 |
 | CHECK | `ck_operating_rule_refund` | `CHECK ((refund_days IS NULL)=(refund_type IS NULL))` | 같은 행의 값·상태 일관성 | D 08 · 검사식 제안 |
+| CHECK | `ck_operating_rule_monthly_hours` | `CHECK (valid_monthly_operating_hours(monthly_operating_hours))` | 0~12건, 월·시각·휴무 형식 검사, 중복 월과 시각·휴무 혼용 차단 | D-POL-12 |
+
+`monthly_operating_hours`에는 [API 명세서 1.3](Policy_API명세서.md#pol-version-fields)의 `monthlyOperatingHours` 전체를 월 오름차순으로 저장한다. 각 원소에는 `month`(1~12 정수)와 함께 `startTime`·`endTime` 한 쌍 또는 `isClosed` 하나만 넣는다. 휴무는 `{"month":12,"isClosed":true}`처럼 표시하며 불리언 `true`만 허용한다. 두 시각은 `HH:mm` 형식이며 서로 달라야 한다. 종료만 `24:00`을 허용한다. 시작이 종료보다 늦으면 자정을 넘는 구간이다. 기존 정책과 첫 기본 정책은 빈 배열로 시작한다. 재계산할 때는 `document_version.direct_changes`에서 직접 바꾼 달을 확인한다. 해당 달이 전체 시간표에 없으면 24시간 운영으로 되돌린 것이다.
 
 | 컬럼 | 저장 코드 | 한글 의미 | 근거 |
 |---|---|---|---|
@@ -652,7 +657,7 @@ D-POL-22 · D-POL-23
 | CHECK | `ck_policy_import_sources` | `CHECK (jsonb_typeof(sources)='array' AND jsonb_array_length(sources)>0)` | 기관 자료가 하나 이상 | D 22·23 |
 | CHECK | `ck_policy_import_confirmation` | `CHECK (num_nonnulls(base_version_id,base_change_no,reviews,confirmed_by,confirmed_at,confirmed_version_id) IN (0,6) AND btrim(confirmed_by)<>'' AND base_version_id<>confirmed_version_id AND jsonb_typeof(reviews)='array')` | 검토 중과 확정 근거 일괄 저장 | D 22·23 |
 
-- 기관별 후보·예외는 [API-POL-20](Policy_API명세서.md#api-pol-20)의 sources, 확인 근거는 [API-POL-22](Policy_API명세서.md#api-pol-22)의 reviews와 대응한다. 상품의 시행 값은 pass_product, 요금·환불은 operating_rule에서 관리한다.
+- 기관별 후보·예외는 [API-POL-20](Policy_API명세서.md#api-pol-20)의 sources, 확인 근거는 [API-POL-22](Policy_API명세서.md#api-pol-22)의 reviews와 대응한다. `sources[].rule.monthlyOperatingHours`가 없으면 미제공·변환 불가 사유를 `issues`에 보관한다. 확인된 연중 24시간 운영은 빈 배열로 구별한다. 확정된 상품은 `pass_product`, 요금·환불·월별 운영시간·휴무는 `operating_rule`에서 관리한다.
 - 복합 PK 역순 탐색으로 최신 한 건만 선택한다. latest_policy_import는 행 없음(MISSING), 최신 미확정(PENDING), 최신 확정(CONFIRMED)을 구분한다. 검토 중에는 확정 근거 여섯 칸을 모두 비운다.
 - 접수·확정·일반 변경은 같은 지자체 원장 잠금을 사용한다. 지역·권한 검증과 F-TNT-14의 최신 판정은 서비스가 담당한다. 확정은 이전 버전 전환, 새 버전·상품·원장 저장, 초안 확정 근거 연결, 감사·배포 발행 대기까지 한 트랜잭션이다. 하나라도 실패하면 전부 취소한다.
 
@@ -688,7 +693,7 @@ D-POL-22 · D-POL-23
 
 | 대상 | 보존 기준 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
-| 원문·요금·상품·예약·대조 원장 · document_version, operating_rule, pass_product, policy_change, reservation_scope, tenant_snapshot | 버전 이력 유지 | 새 버전과 취소를 기록하며 당시 거래 원문은 보존 | D-POL-04·06·17 |
+| 원문·운영 조건·상품·예약·대조 원장 · document_version, operating_rule, pass_product, policy_change, reservation_scope, tenant_snapshot | 버전 이력 유지 | 새 버전과 취소를 기록하며 당시 거래 원문은 보존 | D-POL-04·06·17 |
 | 제시 목록 · presentation, presentation_item | 제시 후 30분 미만 유효 | 미확정 처리 대조 뒤 항목부터 삭제. 동의 원문 참조 유지 | D-POL-07 |
 | 동의·탈퇴 증빙 · consent_choice, consent_request, retained_evidence, withdrawal_cleanup | 탈퇴·미완료 정리 또는 승인 기한 | 일반 선택 제거, 승인 증빙만 분리, 기한 후 증빙 삭제 및 완료 기록 | F-POL-12·15 |
 | presentation_item / presentation | 제시 30분, 진행 중 잠금 제외 | 잠금 후 항목부터 삭제. 기존 승인은 요청과 선택으로 대조 | D-POL-07 |

@@ -4,6 +4,7 @@ import static com.moduta.policy.domain.PolicyError.*;
 
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.tenant.TenantStatus;
+import com.moduta.policy.application.operatingquery.OperatingQueries;
 import com.moduta.policy.infra.client.TenantClient;
 import com.moduta.policy.infra.client.TenantStatusCache;
 import lombok.RequiredArgsConstructor;
@@ -16,13 +17,7 @@ import org.springframework.web.client.RestClientException;
 class DocumentQueries {
     private final TenantClient tenant;
     private final TenantStatusCache cache;
-    static final String VERSIONS = """
- WITH versions AS (SELECT d.*,s.tenant_name,c.version_id AS current_id,CASE
- WHEN d.cancelled_at IS NOT NULL THEN 'CANCELLED' WHEN c.version_id=d.version_id THEN 'ACTIVE'
- WHEN d.effective_at>statement_timestamp() THEN 'PLANNED' ELSE 'PAST' END AS state
- FROM document_version d LEFT JOIN current_document c ON c.tenant_id IS NOT DISTINCT FROM d.tenant_id
- LEFT JOIN tenant_snapshot s ON s.tenant_id=d.tenant_id)
- """;
+    static final String VERSIONS = OperatingQueries.VERSIONS;
     static final String FIELDS = """
  jsonb_build_object('versionId',version_id,'status',state,'isCurrent',state='ACTIVE','effectiveAt',effective_at,'summary',summary)
  """;
@@ -31,17 +26,11 @@ class DocumentQueries {
  """;
     static final String PUBLIC = "||jsonb_build_object('tenantId',tenant_id,'documentType',document_type)";
     static final String LOCAL = """
- ||jsonb_build_object('rule',CASE WHEN state<>'CANCELLED' THEN (SELECT jsonb_build_object(
- 'chargeUnitMinutes',charge_unit_minutes,'unitFee',unit_fee,'graceMinutes',grace_minutes,'feeCap',fee_cap,
- 'theftHours',theft_hours,'lossHours',loss_hours,'refundDays',refund_days,'refundType',refund_type)
- FROM operating_rule o WHERE o.version_id=v.version_id) END,
- 'products',CASE WHEN state<>'CANCELLED' AND tenant_id IS NOT NULL THEN coalesce((SELECT jsonb_agg(jsonb_build_object(
- 'productCode',product_code,'productName',product_name,'productType',product_type,'price',price,'rideMinutes',ride_minutes,
- 'validityDays',validity_days,'saleStatus',sale_status) ORDER BY product_code) FROM pass_product p
- WHERE p.version_id=v.version_id AND sale_status='SELLING'),'[]'::jsonb) END,
+ ||jsonb_build_object('rule',CASE WHEN state<>'CANCELLED' THEN %s END,
+ 'products',CASE WHEN state<>'CANCELLED' AND tenant_id IS NOT NULL THEN %s END,
  'tenantName',tenant_name,'currentVersionId',current_id,'cancelledAt',cancelled_at,
  'summary',CASE WHEN state<>'CANCELLED' THEN summary END,'body',CASE WHEN state<>'CANCELLED' THEN body END)
- """;
+ """.formatted(OperatingQueries.PUBLIC_RULE_SQL, OperatingQueries.SELLING_SQL);
 
     void visible(String id) {
         var status = cache.read(id).orElseGet(() -> currentStatus(id));
