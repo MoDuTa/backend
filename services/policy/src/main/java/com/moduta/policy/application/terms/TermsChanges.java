@@ -3,6 +3,7 @@ package com.moduta.policy.application.terms;
 import static com.moduta.policy.domain.PolicyError.*;
 
 import com.moduta.common.core.number.BusinessNumbers;
+import com.moduta.policy.config.NoticePeriods;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
@@ -31,6 +32,7 @@ public class TermsChanges {
     private final Clock clock;
     private final BusinessNumbers numbers;
     private final TermsLedger ledger;
+    private final NoticePeriods noticePeriods;
 
     public record Follow(
             String reservationId,
@@ -272,7 +274,8 @@ public class TermsChanges {
                     && v.kind().equals(plan.kind())
                     && v.at().equals(plan.at())) return new Step("KEPT", v, v.version(), confirm, null);
         }
-        var min = now.plus(Duration.ofDays(plan.kind().equals("GENERAL") ? 7 : 30));
+        var min = now.plus(Duration.ofDays(
+                plan.kind().equals("ADVERSE") ? noticePeriods.adverseDays() : noticePeriods.generalDays()));
         return new Step(
                 old.isPresent() ? "REPLACED" : "REGISTERED",
                 plan,

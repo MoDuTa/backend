@@ -1,4 +1,4 @@
--- Policy / 832abea + 기존 서비스 정책 이관 / PostgreSQL
+-- Policy / 832abea + 기존 서비스 정책 이관 + 월별 운영시간(D-POL-12) / PostgreSQL
 -- 빈 전용 스키마에서 1회 실행. Flyway 적용 시 자체 트랜잭션 사용.
 CREATE SCHEMA IF NOT EXISTS central_policy;
 SET search_path = central_policy, pg_catalog;
@@ -99,6 +99,38 @@ COMMENT ON COLUMN document_version.created_at IS '생성 시각';
 COMMENT ON COLUMN document_version.updated_at IS '최종 변경 시각';
 COMMENT ON CONSTRAINT uq_document_version_scope ON document_version IS 'D 01 · 구현 제안 · 요금·상품의 관할 일치';
 
+-- D-POL-12 신규 대여 월별 운영시간과 휴무. 월 오름차순으로 보관해 같은 달을 중복 지정하지 않는다.
+CREATE FUNCTION valid_monthly_operating_hours(hours jsonb) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $$
+DECLARE
+  slot jsonb;
+  previous_month integer := 0;
+BEGIN
+  IF jsonb_typeof(hours) <> 'array' THEN RETURN false; END IF;
+  IF jsonb_array_length(hours) > 12 THEN RETURN false; END IF;
+  FOR slot IN SELECT value FROM jsonb_array_elements(hours) LOOP
+    IF jsonb_typeof(slot) <> 'object' THEN RETURN false; END IF;
+    IF jsonb_typeof(slot->'month') IS DISTINCT FROM 'number'
+       OR slot->>'month' !~ '^([1-9]|1[0-2])$' THEN
+      RETURN false;
+    END IF;
+    IF slot ? 'isClosed' THEN
+      IF slot - 'month' <> '{"isClosed":true}'::jsonb THEN RETURN false; END IF;
+    ELSIF slot - ARRAY['month', 'startTime', 'endTime'] <> '{}'::jsonb
+       OR jsonb_typeof(slot->'startTime') IS DISTINCT FROM 'string'
+       OR jsonb_typeof(slot->'endTime') IS DISTINCT FROM 'string'
+       OR slot->>'startTime' !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+       OR slot->>'endTime' !~ '^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$'
+       OR slot->>'startTime' = slot->>'endTime' THEN
+      RETURN false;
+    END IF;
+    IF (slot->>'month')::integer <= previous_month THEN RETURN false; END IF;
+    previous_month := (slot->>'month')::integer;
+  END LOOP;
+  RETURN true;
+END;
+$$;
+
 CREATE TABLE operating_rule (
   version_id varchar(40) NOT NULL,
   tenant_id varchar(3) NOT NULL,
@@ -112,6 +144,7 @@ CREATE TABLE operating_rule (
   refund_type varchar(32),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  monthly_operating_hours jsonb NOT NULL DEFAULT '[]'::jsonb,
   CONSTRAINT pk_operating_rule PRIMARY KEY (version_id),
   CONSTRAINT ck_operating_rule_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
   CONSTRAINT ck_operating_rule_charge_unit_minutes_range CHECK (charge_unit_minutes >= 0),
@@ -125,10 +158,11 @@ CREATE TABLE operating_rule (
   CONSTRAINT uq_operating_rule_scope UNIQUE (tenant_id,version_id),
   CONSTRAINT ck_operating_rule_limits CHECK ((charge_unit_minutes IS NULL OR charge_unit_minutes>0) AND theft_hours>0 AND loss_hours BETWEEN 1 AND 72),
   CONSTRAINT ck_operating_rule_fee_items CHECK (num_nonnulls(charge_unit_minutes,unit_fee,grace_minutes) IN (0,3)),
-  CONSTRAINT ck_operating_rule_refund CHECK ((refund_days IS NULL)=(refund_type IS NULL))
+  CONSTRAINT ck_operating_rule_refund CHECK ((refund_days IS NULL)=(refund_type IS NULL)),
+  CONSTRAINT ck_operating_rule_monthly_hours CHECK (valid_monthly_operating_hours(monthly_operating_hours))
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON operating_rule FOR EACH ROW EXECUTE FUNCTION stamp_update();
-COMMENT ON TABLE operating_rule IS '정책별 수치 규칙 · F-POL-01, F-POL-02, F-POL-06, F-POL-07, F-POL-08, F-POL-10, F-POL-11, F-POL-14 · D-POL-04 · D-POL-08 · D-POL-12 · D-POL-13 · D-POL-18';
+COMMENT ON TABLE operating_rule IS '정책별 수치 규칙과 월별 운영시간 · F-POL-01, F-POL-02, F-POL-06, F-POL-07, F-POL-08, F-POL-10, F-POL-11, F-POL-14, F-POL-17 · D-POL-04 · D-POL-08 · D-POL-12 · D-POL-13 · D-POL-18';
 COMMENT ON COLUMN operating_rule.version_id IS '원문 버전';
 COMMENT ON COLUMN operating_rule.tenant_id IS '관할';
 COMMENT ON COLUMN operating_rule.charge_unit_minutes IS '과금 단위 분';
@@ -141,6 +175,7 @@ COMMENT ON COLUMN operating_rule.refund_days IS '미사용 환불 기한 일, �
 COMMENT ON COLUMN operating_rule.refund_type IS '사용 후 부분환불';
 COMMENT ON COLUMN operating_rule.created_at IS '생성 시각';
 COMMENT ON COLUMN operating_rule.updated_at IS '최종 변경 시각';
+COMMENT ON COLUMN operating_rule.monthly_operating_hours IS '신규 대여 월별 운영시간·휴무. 한국 시간, 시작 포함·종료 제외, isClosed=true는 해당 월 휴무, 미설정 월은 24시간 운영';
 COMMENT ON CONSTRAINT uq_operating_rule_scope ON operating_rule IS 'D 04 · 구현 제안 · 상품과 정책의 지역 일치';
 
 CREATE TABLE pass_product (

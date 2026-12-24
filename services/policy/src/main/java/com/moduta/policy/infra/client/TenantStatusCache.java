@@ -32,14 +32,14 @@ public class TenantStatusCache {
                     || applied.asLong() < 1
                     || latest.asLong() < applied.asLong()) return Optional.empty();
             var status = TenantStatus.valueOf(data.path("operationStatus").asString(""));
-            return consistent(status, data.path("flags")) ? Optional.of(status) : Optional.empty();
+            return consistent(status, data.path("flags"), false) ? Optional.of(status) : Optional.empty();
         } catch (DataAccessException | JacksonException | IllegalArgumentException e) {
             return Optional.empty();
         }
     }
 
     // R-TNT-01. 종료 후 지도 노출은 최초 활성화 이력과 정리 완료 여부에 따라 달라진다.
-    private static boolean consistent(TenantStatus status, JsonNode flags) {
+    public static boolean consistent(TenantStatus status, JsonNode flags, boolean ending) {
         boolean active = status == TenantStatus.ACTIVE;
         boolean operating = active || status == TenantStatus.PAUSED;
         boolean managed = operating || status == TenantStatus.READY;
@@ -48,7 +48,7 @@ public class TenantStatusCache {
                 && matches(flags, "isRentalAllowed", active)
                 && matches(flags, "isPolicySaveAllowed", managed)
                 && matches(flags, "isAccountManageAllowed", managed)
-                && matches(flags, "isAssetRegistrationAllowed", managed)
+                && matches(flags, "isAssetRegistrationAllowed", managed && !ending)
                 && (status == TenantStatus.ENDED
                         ? flags.path("isMapVisible").isBoolean()
                         : matches(flags, "isMapVisible", operating));

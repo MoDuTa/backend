@@ -7,10 +7,15 @@ spring:
 moduta:
   service-name: policy
   scope: CENTRAL
+  policy:
+    notice:
+      # F-POL-05·07 운영 담당 확정 전 제안값
+      general-days: 7
+      adverse-days: 30
   idempotency:
     enabled: true
   outbox:
-    topics: [notice-requested, audit-recorded]
+    topics: [notice-requested, audit-recorded, local-policy-changed]
     enabled: true
   processed-event:
     enabled: true

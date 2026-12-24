@@ -2,10 +2,10 @@
 
 > **약관·지자체 운영 정책·이용권 상품의 열람과 예약 관리, 가입 동의 기록, 운영 정책 사본 배포와 대조**
 >
-> 외부 API 17개 · 내부 API 5개(초안 전송 제안 포함) · 보내는 이벤트 5개 · 받는 이벤트 6개 · 오류 코드 29개
+> 외부 API 17개 · 내부 API 5개(초안 전송 제안 포함) · 보내는 이벤트 5개 · 받는 이벤트 6개 · 오류 코드 30개
 
 - 담당 · 한일 / 중앙 `central_policy` · 작성일 2026-12-19 · 초안
-- 기준 · [Policy 기능명세서](Policy_기능명세서.md) 0.2·0.5·0.6과 기능 카드 / 커밋 `837c59e` 및 12/23 가입 동의 절차 변경(D-POL-02) / [Policy ERD](Policy_ERD.md) · [SQL](Policy_ERD.sql)
+- 기준 · [Policy 기능명세서](Policy_기능명세서.md) 0.2·0.5·0.6과 기능 카드 / 커밋 `837c59e` 및 12/23 가입 동의 절차 변경(D-POL-02), 12/24 월별 운영시간·휴무(D-POL-12) / [Policy ERD](Policy_ERD.md) · [SQL](Policy_ERD.sql)
 - 적용 · [공통 API·DB 규격](../공통_API·DB규격.md) 1~6장·8장, [공통 설계](../공통_설계문서.md) 6~8장·10장
 - 경로 · Gateway가 외부 요청에서 `/api`를 뗀 뒤의 서비스 경로다. policy는 중앙 서비스라 Gateway가 지역을 고르지 않는다. 대상 지자체는 쿼리·경로·본문이나 관리자 소속(`X-User-Tenant-ID`)으로 정한다.
 - 표기 · (안)은 기능명세서의 (안)·제안을 옮긴 값이거나 이 문서의 제안, (확인 필요)는 다른 서비스나 팀 결정에 달린 값이다. 기능명세서에 부록 B.4가 없어 0.6과 기능 카드에서 API를 도출했다.
@@ -60,7 +60,7 @@
 
 | 기능 | 시작 계기·주기 | pod 2개에서 한 번만 되게 하는 방법 | 예외 흐름 |
 |---|---|---|---|
-| F-POL-11 신규 지자체 기본 정책 생성 | EV-TNT-01 수신, F-POL-16 지자체 변경 반영과 정기 대조의 하루 한 번 대조에서 누락 확인 | `uq_document_version_initial`(지자체당 최초 버전 한 건). 먼저 넣은 쪽만 EV-POL-01을 아웃박스에 넣는다 | E1 기존 정책 유지, EV-POL-01 한 번. E2 종료 기록(`tenant_snapshot.ended_at`)이 있는 번호는 만들지 않음. E3 공통 재시도 뒤 일일 대조에서 다시 확인 |
+| F-POL-11 신규 지자체 기본 정책 생성 | EV-TNT-01 수신, F-POL-16 지자체 변경 반영과 정기 대조의 하루 한 번 대조에서 누락 확인 | `uq_document_version_initial`(지자체당 최초 버전 한 건). 먼저 넣은 쪽만 EV-POL-01을 아웃박스에 넣는다 | E1 기존 정책 유지, EV-POL-01 한 번. E2 종료 기록(`tenant_snapshot.ended_at`)이 있거나 종료 확인 중(`is_end_pending`)인 번호는 만들지 않음. E3 공통 재시도 뒤 일일 대조에서 다시 확인 |
 | F-POL-12 미완료 가입 동의 정리 | EV-ACC-01 수신 | `consent_request`의 회원 단위 직렬화와 `status` 조건 갱신. `CLEARED`는 되돌리지 않는다(`guard_consent()`) | E1 기록이 없으면 `CLEARED` 행을 먼저 만든다. E2 전체 재처리. E3 지우지 않고 불일치만 기록 |
 | F-POL-13 시행 시각 도래 버전 기록 | 스케줄 1분 | `recorded_status = 'PLANNED'` 조건 갱신. 두 번 돌아도 결과가 같다. 이벤트를 보내지 않는다 | E1 다음 주기에 다시. E2 최신 유효 일정으로 다시 계산. `is_end_pending`인 지자체의 예약은 보류 |
 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기 | EV-ACC-04 수신, 만료 점검 스케줄 하루 1회(안) | `pk_withdrawal_cleanup`(탈퇴 요청 번호), `uq_withdrawal_cleanup_block`. 파기는 `status = 'SEPARATED'` 조건 갱신 | E1 완료 결과 유지. E2 다시 처리, 재가입한 새 회원 번호와 섞지 않음 |
@@ -109,6 +109,11 @@ EV-POL-01의 payload, API-POL-19의 버전, API-POL-02·11의 `rule`과 `product
 | lossHours | integer | N | 분실 기준(시간). 1~72, 기본 24 |
 | refundDays | integer | Y | 미사용 환불 신청 기한(결제 성공 뒤 일수). 0 이상 |
 | refundType | string | Y | 사용 후 부분환불. `NONE`, `PRORATED` |
+| monthlyOperatingHours | object[] | N | 한국 시간으로 매년 반복하는 신규 대여 운영시간·휴무 전체. 월 오름차순, 0~12건. 설정하지 않은 달은 24시간 운영 |
+| monthlyOperatingHours[].month | integer | N | 1~12. 한 달에 한 번만 지정 |
+| monthlyOperatingHours[].isClosed | boolean | N | 한 달 전체 휴무일 때만 필수. `true`만 허용하고 두 시각은 생략 |
+| monthlyOperatingHours[].startTime | string | N | 운영 구간 지정 시에만 필수. 시작 시각 포함. `HH:mm`, `00:00`~`23:59` |
+| monthlyOperatingHours[].endTime | string | N | 운영 구간 지정 시에만 필수. 종료 시각 제외. `HH:mm`, `00:00`~`23:59` 또는 `24:00`. 시작과 같은 값은 허용하지 않음 |
 | products | object[] | N | 그 버전의 상품 구성. 없으면 빈 배열 |
 | products[].productCode | string | N | 상품 코드. 40자 이하. billing 사본의 상품 번호(`product_id`)가 이 값 |
 | products[].productName | string | N | 상품 이름. 100자 이하 |
@@ -120,6 +125,10 @@ EV-POL-01의 payload, API-POL-19의 버전, API-POL-02·11의 `rule`과 `product
 
 - 요금 항목 세 개(`chargeUnitMinutes`, `unitFee`, `graceMinutes`)는 셋 다 있거나 셋 다 null이다(`ck_operating_rule_fee_items`). 첫 기본 정책(F-POL-11 신규 지자체 기본 정책 생성)은 셋 다 null로 간다. rental은 받은 그대로 저장한다(Rent D-RNT-141).
 - 환불 기준 두 개(`refundDays`, `refundType`)는 함께 있거나 함께 null이다. 첫 기본 정책은 둘 다 null이고 상품이 없다. `SELLING` 상품은 환불 기준이 있는 버전에만 있다(`trg_selling`).
+- `monthlyOperatingHours`는 지자체별 정책 버전에 속한다. 각 항목은 `{"month":1,"startTime":"07:00","endTime":"20:00"}` 또는 `{"month":12,"isClosed":true}` 두 형식만 허용한다. `isClosed`에 `false`, `null`, 문자열을 넣거나 휴무와 시각을 함께 지정할 수 없다. 빈 배열은 모든 달에 시간 제한이 없다는 뜻이다. 기존 버전과 첫 기본 정책의 기본값도 빈 배열이다.
+- 휴무인 달에는 한 달 내내 새 대여를 허용하지 않는다. 한국 시간으로 월이 바뀌는 순간부터 새 달의 조건을 쓴다. 지자체 운영 상태는 바뀌지 않는다.
+- 시작이 종료보다 늦으면 시작 시각 이상이거나 종료 시각 미만일 때 운영한다. 예를 들어 12월이 `22:00`~`02:00`이고 1월이 `06:00`~`22:00`이면 12월 31일 23시는 운영하고 1월 1일 01시는 운영하지 않는다. 판단 시점의 한국 시간과 그달의 설정만 쓴다.
+- 공개·관리자 상세와 변경 검토·저장 결과에서는 `rule.monthlyOperatingHours`로, EV-POL-01은 `payload.monthlyOperatingHours`로, API-POL-19는 `currentVersion`과 `plannedVersions[]`의 `monthlyOperatingHours`로 보낸다. 운영시간·휴무는 진행 중인 대여와 반납, 이용권 구매에 영향을 주지 않는다. 지역 rental의 사본 반영과 실제 판정은 7장에서 협의한다.
 
 ## 2. 외부 API
 
@@ -209,7 +218,7 @@ GET /policy/documents?documentType=LOCAL&tenantId=001&size=20 HTTP/1.1
 | 200 | data.body | string | Y | 원문. 취소된 버전이면 null |
 | 200 | data.cancelledAt | string | Y | 취소 시각. 취소된 버전에만 |
 | 200 | data.currentVersionId | string | Y | 같은 대상의 현재 버전. 현재 버전이 없으면 null |
-| 200 | data.rule | object | Y | [1.3](#pol-version-fields)의 요금 항목·요금 상한·도난·분실 기준·환불 기준. 약관이거나 취소된 버전이면 null |
+| 200 | data.rule | object | Y | [1.3](#pol-version-fields)의 요금 항목·요금 상한·도난·분실 기준·환불 기준·월별 운영시간·휴무. 약관이거나 취소된 버전이면 null |
 | 200 | data.products | object[] | Y | 그 버전의 `SELLING` 상품([1.3](#pol-version-fields)). 약관이거나 취소된 버전이면 null |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -243,6 +252,7 @@ GET /policy/documents/0193d4e7-1da0-7fa4-a501-f4c7b1632011 HTTP/1.1
       "feeCap": 30000,
       "theftHours": 4,
       "lossHours": 24,
+      "monthlyOperatingHours": [{"month": 1, "startTime": "07:00", "endTime": "20:00"}],
       "refundDays": 7,
       "refundType": "NONE"
     },
@@ -573,11 +583,13 @@ Authorization: Bearer <access-token>
 
 S1 예약 변경 검토와 일괄 저장 준비를 검토 API와 저장 API 두 번으로 나눈다. 두 API의 요청 본문은 같다.
 
+플랫폼 약관(API-POL-08·09)과 지자체 운영 정책(API-POL-12·13)의 검토·저장은 같은 최소 고지 기간 설정을 사용한다. 일반 변경은 `moduta.policy.notice.general-days`, 불리한 변경은 `moduta.policy.notice.adverse-days`를 적용한다. 기본값은 각각 7일(안), 30일(안)이다.
+
 1. 화면이 변경안을 검토 API에 보낸다. 서버는 저장하지 않고 영향받는 예약, 재공지 대상, 충돌 사유를 답한다(S1 1~4단계).
 2. 관리자가 `needsConfirmation = true`인 예약을 확인·수정해 `followUps`에 담고 다시 검토하거나 저장 API를 부른다.
 3. 저장 API는 같은 검토를 다시 하고, 기준이 그대로이고 충돌이 없을 때만 직접 변경한 예약과 영향받은 예약을 한 트랜잭션으로 저장한다(S1 5단계). 부분 저장은 없다. 저장한 뒤에만 EV-POL-01·03·04와 EV-POL-02를 아웃박스에 넣는다.
 
-지자체 변경(API-POL-12~15)은 검토 요청과 저장 요청마다 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다. `operationStatus`가 `READY`·`ACTIVE`·`PAUSED`이고 `flags.isPolicySaveAllowed`가 true일 때만 저장할 수 있다. 저장 요청의 응답으로 저장 가능 여부와 즉시 시행 여부를 정한다(R-POL-05).
+지자체 변경(API-POL-12~15)은 검토 요청과 저장 요청마다 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다. `operationStatus`가 `READY`·`ACTIVE`·`PAUSED`이고 `flags.isPolicySaveAllowed`가 true일 때만 저장할 수 있다. 저장 요청의 응답으로 저장 가능 여부와 즉시 시행 여부를 정한다(R-POL-05). [API-TNT-29의 판정값](../tenant/Tenant_API명세서.md#obj-flags)에서 종료 예정 시각이 지나 `isAssetRegistrationAllowed`만 false가 되어도 현재 상태의 정책 저장 가능 여부는 바뀌지 않는다.
 
 **공통 요청 필드**
 
@@ -588,7 +600,7 @@ S1 예약 변경 검토와 일괄 저장 준비를 검토 API와 저장 API 두 
 | body | baseVersionId | string | 조건부 | 관리자가 확인한 현재 버전(기준 버전) | 등록 이력이 없는 첫 약관만 null |
 | body | baseChangeNo | integer | 조건부 | 관리자가 확인한 대상의 마지막 변경 순서 | 상세 조회의 `lastChangeNo`. 첫 약관만 null |
 | body | targetReservationId | string | 조건부 | 대상 예약 | `ADD`, `REPLACE`, `CANCEL`에 필수 |
-| body | effectiveAt | string | 조건부 | 시행 시각 | 예약하는 변경에 필수. 바로 시행과 `CANCEL`에는 넣지 않음. 최소 고지 기간(일반 7일(안), 불리한 변경 30일(안)) 이후, 등록 뒤 90일 이내 |
+| body | effectiveAt | string | 조건부 | 시행 시각 | 예약하는 변경에 필수. 바로 시행과 `CANCEL`에는 넣지 않음. 위 최소 고지 기간 이후, 등록 뒤 90일 이내 |
 | body | changeKind | string | 조건부 | 변경 구분 | `GENERAL`, `ADVERSE`. 예약하는 변경에 필수 |
 | body | body | string | 조건부 | 원문 | `CANCEL` 외 필수 |
 | body | summary | string | 조건부 | 변경 요약 | `CANCEL` 외 필수 |
@@ -628,7 +640,9 @@ S1 예약 변경 검토와 일괄 저장 준비를 검토 API와 저장 API 두 
 | 200 | data.results[].isRenotice | boolean | N | 실질 변경으로 고지 기간을 다시 계산한 재공지 대상인지 |
 | 200 | data.results[].minEffectiveAt | string | Y | 재공지 대상이 지켜야 하는 가장 이른 시행 시각 |
 | 200 | data.results[].needsConfirmation | boolean | N | 관리자가 확인해 `followUps`에 담아야 하는지 |
-| 200 | data.results[].changedItems | string[] | N | 직전 구성과 달라지는 항목. `BODY`, `FARE`, `FEE_CAP`, `THEFT_HOURS`, `LOSS_HOURS`, `REFUND`, `PRODUCTS` |
+| 200 | data.results[].changedItems | string[] | N | 직전 구성과 달라지는 항목. `BODY`, `FARE`, `FEE_CAP`, `THEFT_HOURS`, `LOSS_HOURS`, `REFUND`, `MONTHLY_OPERATING_HOURS`, `PRODUCTS` |
+| 200 | data.results[].body · summary | string | 지자체 정책만 N | API-POL-12·13에서 재계산한 조건과 대조할 정책 원문과 요약 |
+| 200 | data.results[].directChangeFields | string[] | 지자체 정책만 N | API-POL-12·13에서 직접 바꾼 개별 수치·환불 항목. [2.13](#api-pol-12) 참조 |
 | 200 | data.results[].rule | object | Y | 그 시점의 운영 조건([1.3](#pol-version-fields)). 약관이면 null |
 | 200 | data.results[].products | object[] | Y | 그 시점의 상품 구성([1.3](#pol-version-fields)). 약관이면 null |
 
@@ -642,6 +656,7 @@ S1 예약 변경 검토와 일괄 저장 준비를 검토 API와 저장 API 두 
 | RESERVATION_INVALID | 409 `POL_RESERVATION_INVALID` | 대상 예약이 없거나 이미 시행·취소됨 | S1 E2 |
 | NOTICE_PERIOD_SHORT · EFFECTIVE_AT_OUT_OF_RANGE · SAME_TIME_DUPLICATE | 409 `POL_SCHEDULE_INVALID` | 고지 기간 부족, 예약 가능 시각 밖, 같은 시각의 유효 예약 중복, 바로 시행 대상에 시행 시각을 넣었거나 예약 대상에 시행 시각이 없음 | S1 E2 |
 | FOLLOW_UP_UNCONFIRMED | 409 `POL_REVIEW_INCOMPLETE` | `needsConfirmation` 예약이 `followUps`에 없거나 서버가 다시 계산한 대상과 다름(후속 원문 미확인, S1 검토 미완료) | S1 E2 |
+| FEE_OUT_OF_RANGE | 409 `POL_FEE_OUT_OF_RANGE` | 도난 전환 시각까지 가능한 최대 초과 요금이 저장 범위를 초과함 | F-POL-07 E3 · S1 E2 |
 | RULE_MISMATCH | 409 `POL_RULE_MISMATCH` | 제출한 조건이 직전 구성에 직접 변경을 덮어쓴 결과와 다름 | S1 E2 |
 | REFUND_RULE_MISSING | 409 `POL_REFUND_RULE_REQUIRED` | 판매 상품이 있는데 환불 기준이 없음 | S1 E2 |
 | PRODUCT_CODE_DUPLICATE · PRODUCT_COUNT_OUT_OF_RANGE · PRODUCT_CHANGE_CONFLICT | 409 `POL_PRODUCT_CONFLICT` | 상품 코드 중복, 활성 지자체의 판매 상품 수가 현재나 어느 예약 시점에 1~20개를 벗어남, 판매 중지할 상품의 가격 변경 예약 등 | S1 E2 |
@@ -843,7 +858,7 @@ Authorization: Bearer <access-token>
 ### 2.12 API-POL-11 관리자 지자체 정책 버전 상세
 
 - GET `/admin/policy/policy-versions/{versionId}` · F-POL-06 관리자 약관·운영 정책 이력 조회 · R-POL-01
-- 지자체 MASTER·GENERAL. 그 버전의 요금 항목, 요금 상한, 도난·분실 기준, 환불 기준과 판매 중·판매 중지 상품 구성을 함께 준다.
+- 지자체 MASTER·GENERAL. 그 버전의 요금 항목, 요금 상한, 도난·분실 기준, 환불 기준, 월별 운영시간·휴무와 판매 중·판매 중지 상품 구성을 함께 준다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -865,14 +880,16 @@ Authorization: Bearer <access-token>
 | 200 | data.previousVersionId | string | Y | 교체·재계산 전 버전 |
 | 200 | data.cancelledAt | string | Y | 취소 시각 |
 | 200 | data.cancelReason | string | Y | 취소 근거(철회·교체·운영 종료) |
-| 200 | data.directChangeItems | string[] | N | 이 예약에서 직접 바꾼 항목. `FARE`, `FEE_CAP`, `THEFT_HOURS`, `LOSS_HOURS`, `REFUND`, `PRODUCTS`. 없으면 빈 배열 |
+| 200 | data.directChangeItems | string[] | N | 이 예약에서 직접 바꾼 항목. `FARE`, `FEE_CAP`, `THEFT_HOURS`, `LOSS_HOURS`, `REFUND`, `MONTHLY_OPERATING_HOURS`, `PRODUCTS`. 없으면 빈 배열 |
+| 200 | data.directChangeFields | string[] | N | 직접 바꾼 개별 수치·환불 항목. 과거 기록에 없으면 빈 배열 |
+| 200 | data.directChangeMonths | integer[] | N | 이 예약에서 운영시간·휴무를 직접 바꾼 달. 설정을 해제한 달도 포함한다. 없으면 빈 배열 |
 | 200 | data.rule | object | N | 운영 조건([1.3](#pol-version-fields)) |
 | 200 | data.products | object[] | N | 상품 구성 전체. `STOPPED` 포함 |
 | 200 | data.lastChangeNo | integer | N | 그 지자체 대상의 마지막 변경 순서 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 404 | POL_VERSION_NOT_FOUND | 없는 버전이거나 다른 지자체의 버전. 다른 지자체면 EV-POL-02에 접근 거부로 남김 | F-POL-06 E1 |
+| 404 | POL_VERSION_NOT_FOUND | 없는 버전이거나 다른 지자체의 버전 또는 플랫폼 약관. 다른 지자체의 버전과 플랫폼 약관은 EV-POL-02에 접근 거부로 남김 | F-POL-06 E1 |
 
 ```http
 GET /admin/policy/policy-versions/0193d4e7-1da0-7fa4-a501-f4c7b1632011 HTTP/1.1
@@ -890,13 +907,15 @@ Authorization: Bearer <access-token>
     "changeKind": "GENERAL",
     "effectiveAt": "2026-12-01T00:00:00+09:00",
     "body": "제1조(목적) ...",
-    "summary": "요금 항목과 환불 기준 등록",
+    "summary": "요금 항목과 환불 기준, 1월 운영시간 등록",
     "registeredBy": "0193d4e7-1da0-7fa4-a501-f4c7b1632091",
     "changeNo": 2,
     "previousVersionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
     "cancelledAt": null,
     "cancelReason": null,
-    "directChangeItems": ["FARE", "REFUND"],
+    "directChangeItems": ["FARE", "REFUND", "MONTHLY_OPERATING_HOURS"],
+    "directChangeFields": ["chargeUnitMinutes", "unitFee", "graceMinutes", "refundDays", "refundType"],
+    "directChangeMonths": [1],
     "rule": {
       "chargeUnitMinutes": 5,
       "unitFee": 200,
@@ -904,6 +923,7 @@ Authorization: Bearer <access-token>
       "feeCap": null,
       "theftHours": 4,
       "lossHours": 24,
+      "monthlyOperatingHours": [{"month": 1, "startTime": "07:00", "endTime": "20:00"}],
       "refundDays": 7,
       "refundType": "NONE"
     },
@@ -920,22 +940,29 @@ Authorization: Bearer <access-token>
 - POST `/admin/policy/policy-change-reviews` · F-POL-07 지자체 운영 정책 등록·예약 관리(2단계 S1) · D-POL-05·06·12·17
 - 지자체 MASTER·GENERAL, 자기 지자체만. 저장하지 않는다. [2.8](#pol-change-common)의 공통 형식에 아래 필드가 더해진다.
 - 서버는 직전 구성에 각 예약이 직접 지정한 값만 덮어써 뒤 예약을 시행 순서대로 다시 계산한다. 앞 예약을 취소해도 취소한 값이 뒤 예약에 되살아나지 않는다. 같은 시각의 상품 변경(F-POL-08 이용권 상품 일괄 변경으로 넣은 것)은 같은 예약에 함께 남는다.
+- 서버가 `directChangeItems`와 직전 조건을 대조해 `directChangeFields`를 계산한다. `FARE`는 `chargeUnitMinutes`·`unitFee`·`graceMinutes`, `REFUND`는 `refundDays`·`refundType` 중 실제 바꾼 값만 고정한다. `feeCap`·`theftHours`·`lossHours`는 각각 지정한 항목을 기록한다. 예를 들어 뒤 예약이 유예시간만 바꾸면 앞의 요금 인상을 취소해도 기존 단위 요금이 유지된다.
+- 후속 예약에서 이어받은 조건만 달라져도 `needsConfirmation`이 true다. 관리자는 검토 결과의 원문·요약을 대조한다. 그대로 쓰면 `followUps`에 예약 번호만 보내고 기존 공지를 유지한다. 문구를 고치면 같은 요청에서 원문·요약을 제출하고 새 버전으로 교체·재공지한다. 이때 고지 기간을 다시 확인한다. 시행 시각 조정은 조정 전 일정에서도 영향을 받는 예약에 한한다. `ADD`는 앞 예약과 값이 같아져도 대상 예약의 기존 직접 지정을 유지한다.
+- 직접 변경하거나 재계산한 버전은 도난 전환까지의 초과 시간(`theftHours × 60`분)이 유예시간 이하면 0원이다. 넘으면 전체 초과 시간을 과금 단위로 나눠 올림한 뒤 단위 요금을 곱하고 상한이 있으면 적용한다. 결과가 2,147,483,647원을 넘으면 검토 단계부터 충돌로 표시한다.
+- `MONTHLY_OPERATING_HOURS`를 직접 변경하면 `directChangeMonths`에 지정한 달만 바꾼다. 이 중 `rule.monthlyOperatingHours`에서 `isClosed`가 `true`인 달은 휴무로 지정하고, 배열에서 뺀 달은 24시간 운영으로 되돌린다. 나머지 달은 직전 구성에서 이어받는다. 요청에 적은 변경 후 전체 시간표가 재계산한 결과와 다르면 검토는 `RULE_MISMATCH`, 저장은 `POL_RULE_MISMATCH`로 답한다.
+- 운영시간·휴무를 바꾸지 않는 기존 요청은 `rule.monthlyOperatingHours`를 생략할 수 있다. 이때는 기존 시간표를 유지한다. 교체 요청에서 요금 등 다른 항목을 모두 철회해도 대상 예약의 운영시간·휴무 직접 변경 월과 해제 내역을 유지한다. 기존 예약과 변경 내용, 원문, 요약, 시행 시각이 모두 같으면 `KEPT`로 답하며 다시 공지하지 않는다. 예를 들어 1월의 설정을 해제하고 7월의 설정을 유지하려면 `directChangeMonths`에 `[1]`을 넣고, 전체 시간표에는 7월 등 남길 설정을 모두 넣는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| body | directChangeItems | string[] | 조건부 | 이번에 직접 바꾸는 항목 | `CANCEL` 외 필수. `FARE`, `FEE_CAP`, `THEFT_HOURS`, `LOSS_HOURS`, `REFUND` |
-| body | rule | object | 조건부 | 시행 시점의 운영 조건 전체 | `CANCEL` 외 필수. [1.3](#pol-version-fields)의 요금 항목~환불 기준 |
+| body | directChangeItems | string[] | 조건부 | 이번에 직접 바꾸는 항목 | `CANCEL` 외 필수. `FARE`, `FEE_CAP`, `THEFT_HOURS`, `LOSS_HOURS`, `REFUND`, `MONTHLY_OPERATING_HOURS` |
+| body | directChangeMonths | integer[] | 조건부 | 운영시간·휴무를 직접 바꿀 달 | `MONTHLY_OPERATING_HOURS`를 직접 바꿀 때만 필수. 1~12의 정수를 중복 없이 한 개 이상 지정 |
+| body | rule | object | 조건부 | 시행 시점의 운영 조건 전체 | `CANCEL` 외 필수. [1.3](#pol-version-fields)의 요금 항목~월별 운영시간·휴무 |
 | body | rule.chargeUnitMinutes · unitFee · graceMinutes | integer | Y | 요금 항목 | 셋 다 필수(관리자 등록에서는 비울 수 없음) |
 | body | rule.feeCap | integer | N | 요금 상한 | null이면 상한 없음 |
 | body | rule.theftHours | integer | Y | 도난 기준 | 1 이상 |
 | body | rule.lossHours | integer | Y | 분실 기준 | 1~72 |
 | body | rule.refundDays · refundType | integer · string | 조건부 | 환불 기준 | 그 시점에 판매 상품이 있으면 필수 |
+| body | rule.monthlyOperatingHours | object[] | 조건부 | 변경 후 전체 시간표 | `MONTHLY_OPERATING_HOURS`를 직접 바꾸면 필수. [1.3](#pol-version-fields)의 형식을 따른다. `null`은 허용하지 않는다 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 200 | — | 일정·조건 충돌은 `conflicts`와 `isSavable = false` | F-POL-07 E3 · S1 E2 |
 | 200 | — | 최신 상태가 준비면 `isImmediate = true`(바로 시행 예정) | F-POL-07 A1 |
-| 400 | POL_INVALID_INPUT | 분실 기준이 1~72시간 밖, 요금 항목 일부만 있음 | F-POL-07 E3 |
+| 400 | POL_INVALID_INPUT | 분실 기준이 1~72시간 밖, 요금 항목 일부만 있음, 운영시간 변경에 필요한 배열 누락, 잘못된 월·시각·휴무 값이나 중복 월, 휴무와 시각의 동시 지정 | F-POL-07 E3 |
 | 409 | POL_BASE_CHANGED | 기준 버전·변경 순서가 최신이 아님 | F-POL-07 E3 · S1 E1 |
 | 409 | POL_TENANT_NOT_SAVABLE | 등록 대기·운영 종료 | F-POL-07 E1 · S1 E3 |
 | 503 | POL_TENANT_STATUS_UNAVAILABLE | tenant 무응답·판정값 누락·모순 | F-POL-07 E2 · S1 E3 |
@@ -951,9 +978,10 @@ Content-Type: application/json
   "baseChangeNo": 2,
   "effectiveAt": "2027-01-20T00:00:00+09:00",
   "changeKind": "ADVERSE",
-  "body": "제1조(목적) ...",
-  "summary": "초과 요금 단위 요금 200원에서 300원으로 변경",
-  "directChangeItems": ["FARE"],
+  "body": "7월은 06시부터 23시까지 운영하고 12월에는 신규 대여를 쉽니다. 초과 요금은 5분당 300원입니다.",
+  "summary": "초과 요금 단위 요금 200원에서 300원으로 변경, 7월 운영시간 설정, 12월 휴무",
+  "directChangeItems": ["FARE", "MONTHLY_OPERATING_HOURS"],
+  "directChangeMonths": [7, 12],
   "rule": {
     "chargeUnitMinutes": 5,
     "unitFee": 300,
@@ -961,6 +989,11 @@ Content-Type: application/json
     "feeCap": null,
     "theftHours": 4,
     "lossHours": 24,
+    "monthlyOperatingHours": [
+      {"month": 1, "startTime": "07:00", "endTime": "20:00"},
+      {"month": 7, "startTime": "06:00", "endTime": "23:00"},
+      {"month": 12, "isClosed": true}
+    ],
     "refundDays": 7,
     "refundType": "NONE"
   },
@@ -991,7 +1024,10 @@ Content-Type: application/json
         "isRenotice": false,
         "minEffectiveAt": null,
         "needsConfirmation": false,
-        "changedItems": ["BODY", "FARE"],
+        "changedItems": ["BODY", "FARE", "MONTHLY_OPERATING_HOURS"],
+        "body": "7월은 06시부터 23시까지 운영하고 12월에는 신규 대여를 쉽니다. 초과 요금은 5분당 300원입니다.",
+        "summary": "초과 요금 단위 요금 200원에서 300원으로 변경, 7월 운영시간 설정, 12월 휴무",
+        "directChangeFields": ["unitFee"],
         "rule": {
           "chargeUnitMinutes": 5,
           "unitFee": 300,
@@ -999,6 +1035,11 @@ Content-Type: application/json
           "feeCap": null,
           "theftHours": 4,
           "lossHours": 24,
+          "monthlyOperatingHours": [
+            {"month": 1, "startTime": "07:00", "endTime": "20:00"},
+            {"month": 7, "startTime": "06:00", "endTime": "23:00"},
+            {"month": 12, "isClosed": true}
+          ],
           "refundDays": 7,
           "refundType": "NONE"
         },
@@ -1020,13 +1061,15 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | POL_INVALID_INPUT | 분실 기준이 1~72시간 밖, 요금 항목 일부만 있음 | F-POL-07 E3 |
+| 400 | POL_INVALID_INPUT | 분실 기준이 1~72시간 밖, 요금 항목 일부만 있음, 운영시간 변경에 필요한 배열 누락, 잘못된 월·시각·휴무 값이나 중복 월, 휴무와 시각의 동시 지정 | F-POL-07 E3 |
 | 409 | POL_TENANT_NOT_SAVABLE | 등록 대기·운영 종료. 거절 | F-POL-07 E1 |
 | 503 | POL_TENANT_STATUS_UNAVAILABLE | tenant 무응답·판정값 누락·상태와 판정값 불일치. 저장하지 않고 잠시 후 다시 | F-POL-07 E2 |
 | 409 | POL_BASE_CHANGED | 기준이 바뀜(저장 전 선행 변경 포함) | F-POL-07 E3 · S1 E1 |
 | 409 | POL_RESERVATION_INVALID | 대상 예약이 없거나 이미 시행·취소됨 | F-POL-07 E3 |
 | 409 | POL_SCHEDULE_INVALID | 예약 충돌, 고지 기간 부족, 예약 가능 시각 밖 | F-POL-07 E3 |
 | 409 | POL_REFUND_RULE_REQUIRED | 판매 상품이 있는데 환불 기준이 없음 | F-POL-07 E3 |
+| 409 | POL_PRODUCT_CONFLICT | 활성 지자체의 판매 상품 수가 1~20개를 벗어나거나 같은 예약의 상품 변경이 충돌함 | F-POL-07 S1 E2 |
+| 409 | POL_FEE_OUT_OF_RANGE | 도난 전환까지의 최대 초과 요금이 저장 범위를 초과함 | F-POL-07 E3 |
 | 409 | POL_RULE_MISMATCH | 제출한 조건이 재계산 결과와 다름 | F-POL-07 E3 |
 | 409 | POL_REVIEW_INCOMPLETE | S1 검토 미완료(`followUps` 누락·불일치) | F-POL-07 E3 |
 | 409 | POL_KEY_CONFLICT | 같은 키에 다른 본문 | F-POL-07 기본 흐름 3 |
@@ -1068,6 +1111,9 @@ Content-Type: application/json
         "minEffectiveAt": null,
         "needsConfirmation": false,
         "changedItems": [],
+        "body": "7월은 06시부터 23시까지 운영하고 12월에는 신규 대여를 쉽니다. 초과 요금은 5분당 300원입니다.",
+        "summary": "초과 요금 단위 요금 200원에서 300원으로 변경, 7월 운영시간 설정, 12월 휴무",
+        "directChangeFields": ["unitFee"],
         "rule": {
           "chargeUnitMinutes": 5,
           "unitFee": 300,
@@ -1075,6 +1121,11 @@ Content-Type: application/json
           "feeCap": null,
           "theftHours": 4,
           "lossHours": 24,
+          "monthlyOperatingHours": [
+            {"month": 1, "startTime": "07:00", "endTime": "20:00"},
+            {"month": 7, "startTime": "06:00", "endTime": "23:00"},
+            {"month": 12, "isClosed": true}
+          ],
           "refundDays": 7,
           "refundType": "NONE"
         },
@@ -1168,6 +1219,7 @@ Content-Type: application/json
           "feeCap": null,
           "theftHours": 4,
           "lossHours": 24,
+          "monthlyOperatingHours": [{"month": 1, "startTime": "07:00", "endTime": "20:00"}],
           "refundDays": 7,
           "refundType": "NONE"
         },
@@ -1262,6 +1314,7 @@ Content-Type: application/json
           "feeCap": null,
           "theftHours": 4,
           "lossHours": 24,
+          "monthlyOperatingHours": [{"month": 1, "startTime": "07:00", "endTime": "20:00"}],
           "refundDays": 7,
           "refundType": "NONE"
         },
@@ -1288,6 +1341,7 @@ Content-Type: application/json
 
 - GET `/admin/policy/imports/latest` · F-POL-17 · R-POL-07, D-POL-22·23
 - 관할 지자체 MASTER·GENERAL이 준비 상태 사본에서만 최신 원본과 현재 시행 중인 버전을 비교한다. 초안 조회로 시행·공지·사본 배포가 발생하지 않는다. 편집 중 변경은 화면에만 둔다.
+- 기관별 시간표 후보는 [API-POL-20](#api-pol-20)의 `sources[].rule.monthlyOperatingHours`를 그대로 보여 준다. 후보가 없으면 `issues`의 사유와 함께 미제공 또는 변환 불가로 표시한다. 이때 현재 정책의 시간표나 빈 배열로 채우지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1304,7 +1358,7 @@ Content-Type: application/json
 | 200 | data.sources[] | array | N | API-POL-20의 기관별 자료 |
 | 200 | data.baseVersionId | string | N | 현재 시행 버전 |
 | 200 | data.baseChangeNo | integer | N | 지자체 최신 정책 변경 순서 |
-| 200 | data.current | object | N | 현재 body, rule, products(1.3) |
+| 200 | data.current | object | N | 현재 body, rule, products(1.3). `rule.monthlyOperatingHours`는 현재 적용 중인 전체 시간표 |
 | 200 | data.reviewKeys[] | array | N | 필수 REFUND·THEFT·LOSS 및 sources[].issues의 고유 키 |
 | 200 | data.confirmedVersionId | string | Y | 해당 차수를 확정한 시행 버전. 미확정은 null |
 
@@ -1334,7 +1388,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1631021
         "legacyOrgId": "ORG1",
         "sourceSystemId": "SYS1",
         "sourceRef": "REF1",
-        "referenceText": "기본 60분",
+        "referenceText": "기본 60분, 12월 신규 대여 휴무",
         "rule": {
           "chargeUnitMinutes": 10,
           "unitFee": 200,
@@ -1342,6 +1396,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1631021
           "feeCap": null,
           "theftHours": 4,
           "lossHours": 24,
+          "monthlyOperatingHours": [{"month": 12, "isClosed": true}],
           "refundDays": 7,
           "refundType": "PRORATED"
         },
@@ -1368,6 +1423,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1631021
         "feeCap": null,
         "theftHours": 4,
         "lossHours": 24,
+        "monthlyOperatingHours": [],
         "refundDays": null,
         "refundType": null
       },
@@ -1404,9 +1460,10 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1631021
 | body | baseChangeNo | integer | Y | 비교 기준 변경 순서 | 최신 순서와 일치 |
 | body | body | string | Y | 최종 운영 정책 원문 | 공백 불가 |
 | body | summary | string | Y | 변경 요약 | 공백 불가 |
-| body | rule | object | Y | 최종 운영 조건 | 1.3 운영 조건 전체. 과금 단위·단위 요금·유예시간과 환불 기준 필수 |
+| body | rule | object | Y | 최종 운영 조건 | 1.3 운영 조건 전체. 과금 단위·단위 요금·유예시간과 환불 기준, 월별 운영시간·휴무 필수 |
+| body | rule.monthlyOperatingHours | object[] | Y | 확정할 전체 시간표 | [1.3](#pol-version-fields) 형식. 기관 자료가 없어도 반드시 제출한다. 연중 24시간 운영을 확정하면 `[]`을 명시한다 |
 | body | products[] | array | Y | 최종 상품 구성 | 1.3 전체 구성. 코드 중복 금지, SELLING 1~20개 |
-| body | reviews[] | array | Y | 확인 근거 | key, action(CONFIRM·ADJUST·EXCLUDE), reason(근거). 키별 1개. 세 필수 기준은 CONFIRM·ADJUST, issues는 ADJUST·EXCLUDE만 허용 |
+| body | reviews[] | array | Y | 확인 근거 | key, action(CONFIRM·ADJUST·EXCLUDE), reason(근거). 키별 1개. 세 필수 기준은 CONFIRM·ADJUST, 시간표 누락·충돌 등을 담은 issues는 ADJUST·EXCLUDE만 허용 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -1419,7 +1476,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1631021
 |---|---|---|---|
 | 403 | POL_FORBIDDEN | 관할 불일치 | F-POL-17 E1 |
 | 404 | POL_IMPORT_NOT_FOUND | 초안 없음 | F-POL-17 E1 |
-| 409 | POL_IMPORT_INCOMPLETE | 미해결·상품·환불·요금 오류 | F-POL-17 E2 |
+| 409 | POL_IMPORT_INCOMPLETE | 미해결 항목, 시간표 누락·형식 오류, 상품·환불·요금 오류 | F-POL-17 E2 |
 | 409 | POL_IMPORT_CONFLICT | 원본 차수 오류·이미 확정 | F-POL-17 E3 |
 | 409 | POL_BASE_CHANGED | 기준 버전·변경 순서 불일치 | F-POL-17 E3 |
 | 409 | POL_KEY_CONFLICT | 같은 키에 다른 내용 | F-POL-17 E3 |
@@ -1440,7 +1497,7 @@ Content-Type: application/json
   "sourceRevision": 3,
   "baseVersionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632013",
   "baseChangeNo": 1,
-  "body": "1회 60분, 유예시간 5분 후 10분당 200원",
+  "body": "1회 60분, 유예시간 5분 후 10분당 200원. 12월은 신규 대여 휴무입니다.",
   "summary": "이전 서비스 정책 검토 후 적용",
   "rule": {
     "chargeUnitMinutes": 10,
@@ -1449,6 +1506,7 @@ Content-Type: application/json
     "feeCap": null,
     "theftHours": 4,
     "lossHours": 24,
+    "monthlyOperatingHours": [{"month": 12, "isClosed": true}],
     "refundDays": 7,
     "refundType": "PRORATED"
   },
@@ -1674,7 +1732,7 @@ X-Tenant-ID: 001
 
 - GET `/internal/policy/tenants/{tenantId}/policy-snapshot` · F-POL-14 운영 정책 사본 대조·복구(사본 복구) · D-POL-10·16, Rent D-RNT-106·135, Billing D-BIL-26
 - 부르는 서비스: 지역 rental, billing. 쓰는 때는 세 가지다. ① API-POL-18에서 뒤처진 것을 알았을 때 ② 이벤트의 변경 순서가 건너뛰었거나 사본에 현재 버전이 없을 때 ③ 지역 rental이 현재 버전 누락으로 사전 조회를 거절한 직후(F-RNT-01 E1, 응답과 따로 그 지자체 한 건만. 같은 지자체는 rental이 10분에 1회(안)로 제한).
-- 같은 시점에 읽은 마지막 변경 순서, 현재 버전, 유효한 시행 예정 버전 전체를 준다. 이전 버전과 취소된 버전은 주지 않는다. 버전마다 rental용 항목(요금 항목·요금 상한·도난·분실 기준)과 billing용 항목(환불 기준·상품 구성)을 모두 담고 호출자가 필요한 것만 쓴다.
+- 같은 시점에 읽은 마지막 변경 순서, 현재 버전, 유효한 시행 예정 버전 전체를 준다. 이전 버전과 취소된 버전은 주지 않는다. 버전마다 rental용 항목(요금 항목·요금 상한·도난·분실 기준·월별 운영시간·휴무)과 billing용 항목(환불 기준·상품 구성)을 모두 담고 호출자가 필요한 것만 쓴다.
 - 호출자는 온전한 응답을 받았을 때만 그 지자체의 현재·예정 사본을 함께 바꾸고, 응답에 없는 예약만 지운다. `plannedVersions`가 빈 배열이면 남은 예약이 없는 것이다. 그사이 사본에 `lastChangeNo`보다 큰 순서를 반영했으면 이 응답을 버린다(F-POL-14 E2).
 - 무응답: 기존 사본을 보존하고 다시 확인한다. 현재 버전이 여전히 없으면 rental은 대여를 허용하지 않고 billing은 그 지자체의 구매를 받지 않는다.
 
@@ -1730,6 +1788,7 @@ X-Tenant-ID: 001
       "feeCap": null,
       "theftHours": 4,
       "lossHours": 24,
+      "monthlyOperatingHours": [{"month": 1, "startTime": "07:00", "endTime": "20:00"}, {"month": 12, "isClosed": true}],
       "refundDays": 7,
       "refundType": "NONE",
       "products": [
@@ -1773,7 +1832,8 @@ X-Tenant-ID: 001
 | body | sources[].sourceSystemId | string | Y | 원천 시스템 | 1~40자 |
 | body | sources[].sourceRef | string | Y | 원본 또는 미제공 근거 번호 | 1~40자 |
 | body | sources[].referenceText | string 또는 null | Y | 참고용 운영 원문 | 없으면 null |
-| body | sources[].rule | object | Y | 운영 조건 후보 | 1.3의 요금·환불·도난·분실 필드. 변환 불가 항목은 생략하고 사유 필수 |
+| body | sources[].rule | object | Y | 운영 조건 후보 | 1.3의 요금·환불·도난·분실·월별 운영시간·휴무 필드. 변환 불가 항목은 생략하고 사유 필수 |
+| body | sources[].rule.monthlyOperatingHours | object[] | 조건부 | 기관별 시간표 후보 | 연간 운영 조건을 모두 확인하고 [1.3](#pol-version-fields)으로 변환할 수 있으면 필수. 연중 24시간 운영이 확인되면 `[]`을 보낸다. 미제공·일부 누락·변환 불가이면 필드를 생략하고 `sources[].issues`에 사유를 남긴다 |
 | body | sources[].products[] | array | Y | 상품 후보 | 1.3 상품 필드. 미지원은 issues에 기록 |
 | body | sources[].issues[] | array | Y | 항목별 확인 사항 | issueKey(지역 내 해당 차수 고유 문자열), reason(누락·충돌·미지원 사유). 없으면 빈 배열 |
 
@@ -1784,7 +1844,7 @@ X-Tenant-ID: 001
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | POL_INVALID_INPUT | 기관 중복·누락 또는 비허용 자료 | F-POL-18 E1 |
+| 400 | POL_INVALID_INPUT | 기관 중복·누락, 시간표 형식 오류, 시간표와 누락 사유 모두 미제공 또는 비허용 자료 | F-POL-18 E1 |
 | 403 | POL_TENANT_MISMATCH | 호출 지역 불일치 | F-POL-18 E1 |
 | 409 | POL_IMPORT_CONFLICT | 차수 역행·내용 충돌 | F-POL-18 E2 |
 | 409 | POL_KEY_CONFLICT | 같은 키의 다른 본문 | F-POL-18 E2 |
@@ -1809,7 +1869,7 @@ Content-Type: application/json
       "legacyOrgId": "ORG1",
       "sourceSystemId": "SYS1",
       "sourceRef": "REF1",
-      "referenceText": "기본 60분",
+      "referenceText": "기본 60분, 12월 신규 대여 휴무",
       "rule": {
         "chargeUnitMinutes": 10,
         "unitFee": 200,
@@ -1817,6 +1877,7 @@ Content-Type: application/json
         "feeCap": null,
         "theftHours": 4,
         "lossHours": 24,
+        "monthlyOperatingHours": [{"month": 12, "isClosed": true}],
         "refundDays": 7,
         "refundType": "PRORATED"
       },
@@ -1899,7 +1960,7 @@ Content-Type: application/json
 | chargeUnitMinutes ~ products | — | — | [1.3](#pol-version-fields)의 항목 전부. 그 버전의 조건 전체를 담는다(바뀐 항목만 담지 않음) |
 
 - 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 받는 쪽은 그 버전의 행을 받은 값으로 바꾼다.
-- 요금 항목 세 개와 환불 기준 두 개는 [1.3](#pol-version-fields)의 규칙대로 함께 null일 수 있다. 첫 기본 정책은 `changeNo = 1`, 요금 항목·환불 기준 null, `products` 빈 배열이다.
+- 요금 항목 세 개와 환불 기준 두 개는 [1.3](#pol-version-fields)의 규칙대로 함께 null일 수 있다. 첫 기본 정책은 `changeNo = 1`, 요금 항목·환불 기준 null, `monthlyOperatingHours`와 `products` 모두 빈 배열이다.
 - billing은 `products[].saleStatus = SELLING`을 판매 여부 참으로 저장한다. 구성에서 빠진 상품은 없다(판매 중지는 `STOPPED`로 온다).
 
 ```json
@@ -1923,6 +1984,7 @@ Content-Type: application/json
     "feeCap": null,
     "theftHours": 4,
     "lossHours": 24,
+    "monthlyOperatingHours": [{"month": 1, "startTime": "07:00", "endTime": "20:00"}, {"month": 12, "isClosed": true}],
     "refundDays": 7,
     "refundType": "NONE",
     "products": [
@@ -2146,7 +2208,7 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 
 | 이벤트·원본 링크 | 발행 서비스 · 토픽 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-TNT-01](../tenant/Tenant_API명세서.md#ev-tnt-01) 지자체 생성 | tenant · `central.tenant.created` | `tenantId`, `tenantName`, `infoChangeNo`, `operationStatus`, `appliedNo`, `latestChangeNo`, `appliedAt` | 지자체당 최초 버전 한 건(`uq_document_version_initial`). 종료 기록이 있는 번호는 만들지 않음. `tenant_snapshot`은 번호가 더 클 때만 갱신 | F-POL-11 신규 지자체 기본 정책 생성. 누락은 F-POL-16의 하루 한 번 대조에서 정책 이력이 없는 등록 대기·준비 번호만 복구 |
+| [EV-TNT-01](../tenant/Tenant_API명세서.md#ev-tnt-01) 지자체 생성 | tenant · `central.tenant.created` | `tenantId`, `tenantName`, `infoChangeNo`, `operationStatus`, `flags`, `appliedNo`, `latestChangeNo`, `appliedAt` | 지자체당 최초 버전 한 건(`uq_document_version_initial`). 종료 기록이 있는 번호는 만들지 않음. `tenant_snapshot`은 번호가 더 클 때만 갱신 | F-POL-11 신규 지자체 기본 정책 생성. 누락은 F-POL-16의 하루 한 번 대조에서 정책 이력이 없는 등록 대기·준비 번호만 복구 |
 | [EV-TNT-02](../tenant/Tenant_API명세서.md#ev-tnt-02) 지자체 상태 변경 | tenant · `central.tenant.status-changed` | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `operationStatus`, `appliedAt`, `endedAt`, `reservation.reservationNo`·`targetStatus`·`effectiveAt`, `closedReservationNo` | `changeNo`는 `tenant_snapshot.latest_no`와, `appliedNo`는 `applied_no`와 각각 비교해 더 클 때만 갱신. 더 큰 예약 번호만으로 빠진 `APPLY`를 건너뛰지 않음 | F-POL-16 지자체 변경 반영과 정기 대조. `APPLY`가 아니면 예정만 갱신. `operationStatus = ENDED`인 `APPLY`면 `endedAt` 이후의 예약을 취소하고 EV-POL-03·04. 누락은 하루 한 번 API-TNT-29 대조, 이상 시 즉시 확인 |
 | [EV-TNT-03](../tenant/Tenant_API명세서.md#ev-tnt-03) 지자체 이름 등 기본 정보 변경 | tenant · `central.tenant.info-changed` | `tenantId`, `tenantName`, `infoChangeNo` | `tenant_snapshot.info_change_no`보다 클 때만. 정정 표시 필드 없이 정보 변경 번호만 비교 | F-POL-16 흐름 2 이름 사본 갱신. 누락은 하루 한 번 API-TNT-30 대조 |
 | [EV-ACC-01](../account/Account_API명세서.md#ev-acc-01) 가입 동의 정리 요청 | account · `central.account.signup-consent-cleanup-requested` | `userId`(API-POL-16의 `accountId`와 같은 값. `consent_request.account_id`와 대조), `signupRequestId`. `flowType`·`reason`은 기록에만 남김 | `consent_request`의 가입 요청 번호 + 회원 번호. 이미 `CLEARED`면 그대로 | F-POL-12 미완료 가입 동의 정리. 기록보다 먼저 오면 `CLEARED`를 먼저 남김. 회원이 다르면 지우지 않고 불일치 기록. 누락 복구는 공통 재시도와 DLQ 재처리 |
@@ -2157,7 +2219,7 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| POL_INVALID_INPUT | 400 | 입력값을 확인해 주세요. | 전체. API-POL-08·09 F-POL-05 E2, API-POL-06·10 F-POL-06 E2, API-POL-20 F-POL-18 E1, API-POL-12·13 F-POL-07 E3(분실 기준 범위) | 고쳐서 다시 |
+| POL_INVALID_INPUT | 400 | 입력값을 확인해 주세요. | 전체. API-POL-08·09 F-POL-05 E2, API-POL-06·10 F-POL-06 E2, API-POL-20 F-POL-18 E1, API-POL-12·13 F-POL-07 E3(분실 기준 범위, 월별 운영시간·휴무 입력 오류) | 고쳐서 다시 |
 | POL_FORBIDDEN | 403 | 권한이 없습니다. | API-POL-05~15·20~22. F-POL-06·17·18 E1, R-POL-01, 접근 거부는 EV-POL-02 | 안 됨 |
 | POL_TENANT_MISMATCH | 403 | 대상 지자체가 호출 지역과 다릅니다. | API-POL-18·19 F-POL-14 제공 범위, API-POL-20 F-POL-18 E1 | 안 됨 |
 | POL_IMPORT_NOT_FOUND | 404 | 검토할 이관 자료가 없습니다. | API-POL-21·22 F-POL-17 E1 | 수신 확인 뒤 |
@@ -2170,9 +2232,10 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 | POL_RESERVATION_INVALID | 409 | 대상 예약이 이미 시행됐거나 취소됐습니다. | API-POL-09 F-POL-05 E1, API-POL-13 F-POL-07 E3, API-POL-15 F-POL-08 E1 · S1 E2 | 다시 조회 |
 | POL_SCHEDULE_INVALID | 409 | 시행 시각을 확인해 주세요. | API-POL-09 F-POL-05 E1, API-POL-13 F-POL-07 E3, API-POL-15 F-POL-08 E1 · S1 E2 | 시각 조정 |
 | POL_REVIEW_INCOMPLETE | 409 | 영향받는 예약의 검토가 끝나지 않았습니다. | API-POL-09 F-POL-05 E1, API-POL-13 F-POL-07 E3, API-POL-15 F-POL-08 E1 · S1 E2 | 검토 뒤 다시 |
+| POL_FEE_OUT_OF_RANGE | 409 | 최대 초과 요금이 저장 범위를 초과합니다. | API-POL-13 F-POL-07 E3 · S1 E2 | 요금·상한 조정 |
 | POL_RULE_MISMATCH | 409 | 제출한 조건이 계산 결과와 다릅니다. | API-POL-13 F-POL-07 E3 · S1 E2 | 검토 뒤 다시 |
 | POL_REFUND_RULE_REQUIRED | 409 | 환불 기준을 먼저 정해 주세요. | API-POL-13 F-POL-07 E3, API-POL-15 F-POL-08 E2 | 환불 기준 등록 뒤 |
-| POL_PRODUCT_CONFLICT | 409 | 상품 구성을 확인해 주세요. | API-POL-15 F-POL-08 E1 | 구성 수정 |
+| POL_PRODUCT_CONFLICT | 409 | 상품 구성을 확인해 주세요. | API-POL-13 F-POL-07 S1 E2, API-POL-15 F-POL-08 E1 | 구성 수정 |
 | POL_TENANT_NOT_SAVABLE | 409 | 지금 상태의 지자체에는 저장할 수 없습니다. | API-POL-12·13 F-POL-07 E1, API-POL-14·15 F-POL-08 E3 · S1 E3, API-POL-20 F-POL-18 E3, API-POL-22 F-POL-17 E4 | 상태 확인 뒤 |
 | POL_KEY_CONFLICT | 409 | 이전 요청과 내용이 다릅니다. | API-POL-09·13·15, API-POL-20 F-POL-18 E2, API-POL-22 F-POL-17 E3 | 새 키로 |
 | POL_CONSENT_CLEARED | 409 | 정리된 가입 요청입니다. | API-POL-16 F-POL-09 흐름 1, F-POL-12 흐름 3·E1 | 안 됨 |
@@ -2206,12 +2269,13 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| [제안] 준비 단계 자동 수집, 기관별 출처·단위·전체 차수와 정정 전달 보장, 미지원 항목 및 비교 화면 | API-POL-20·21·22, API-POL-17 | integration·웹·공통 설계 담당 | 전환 시험 전 |
+| [제안] 준비 단계 자동 수집, 기관별 출처·단위·전체 차수와 정정 전달 보장, 월별 운영시간·휴무 후보와 누락 사유, 미지원 항목 및 비교 화면 | API-POL-20·21·22, API-POL-17 | integration·웹·공통 설계 담당 | 전환 시험 전 |
 | 시행 직전 취소 누락의 재확인 절차(기능명세서 5.2). `TERMINATE`인 EV-POL-03을 시행 여부와 무관하게 빼는 것은 rental·billing 모두 확정 | EV-POL-03, API-POL-19 | rental·billing, 공통 설계 9·10장 | 사본 대조 확정 때 |
+| 월별 운영시간·휴무 사본을 사전 조회와 첫 승인 때 각각 확인하도록 D-RNT-90 적용 범위 협의 | EV-POL-01, API-POL-19 | 지역 rental | 신규 대여 연동 전 |
 | 지역 rental의 정기 대조 1시간(안)과 거절 직후 복구의 같은 지자체 10분 1회(안) | API-POL-18·19 | rental(D-RNT-116·135) | 부하 측정 뒤 |
 | EV-COM-01의 경보 종류 코드, 5분 기준(안), `validUntil` 24시간(안), 인프라 경보와의 중복 방지 | EV-COM-01 | 한일(notification), 인프라팀 | 한일 님 확인 때 |
 | EV-POL-02의 수집처 형식과 연결 방식, 보관 책임, 하루 한 번 대조. 접근 거부도 이벤트 번호로 대조한다(D-POL-21) | EV-POL-02 | 인프라팀, 한일(policy ERD) | 인프라 협의 뒤 |
 | [제안] policy가 버전별 동의 항목(`itemCode`)과 표시 문구를 제공한다. 상품 종류(`productType`) 목록은 billing과 맞춘다 | API-POL-04·05·16, 1.3 | 한일, 앱·웹, billing | 화면 연동 전 |
-| 최소 고지 기간(일반 7일(안), 불리한 변경 30일(안)) | API-POL-08·09·12~15 | 운영 담당 | 정책 입력 전 |
+| 최소 고지 기간(일반 7일(안), 불리한 변경 30일(안)). 약관과 지자체 운영 정책에 공통 설정을 적용한다([2.8](#pol-change-common)) | API-POL-08·09·12~15 | 운영 담당 | 정책 입력 전 |
 | S1을 검토 API와 저장 API로 나눈 것, `followUps`로 후속 예약을 확인하는 방식, 취소된 버전의 원문을 공개 열람에서 주지 않는 것 | API-POL-02·08·09·12~15 | 한일, 웹·앱 | 화면 연동 전 |
 | 탈퇴 뒤 보존할 증빙의 범위·근거·기간과 만료 점검 주기(하루 1회(안)). API에는 영향이 없고 F-POL-15의 스케줄에만 걸린다 | 1.1 F-POL-15 | 개인정보·운영 담당 | 운영 전 |
