@@ -1,0 +1,725 @@
+# paths 각 줄은 메서드, 경로, 선택적인 한도 종류 순서다.
+moduta:
+  gateway:
+    rules:
+      - id: RT-GWY-01
+        service: rental
+        scope: REGION
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "POST /me/rental/rent-tickets RENTAL"
+      - id: RT-GWY-02
+        service: rental
+        scope: PREFIX
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET,POST /me/rental/rent-requests/**"
+      - id: RT-GWY-03
+        service: rental
+        scope: PREFIX
+        access: SESSION
+        roles: [CITIZEN, DRIVER]
+        withdrawing: true
+        stopping: true
+        paths:
+          - "POST /me/rental/bikes/*/device-evidences"
+      - id: RT-GWY-04
+        service: rental
+        scope: PREFIX
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "POST /me/rental/bikes/*/signature-mismatch-reports"
+      - id: RT-GWY-05
+        service: rental
+        scope: PREFIX
+        access: SESSION
+        roles: [CITIZEN]
+        withdrawing: true
+        paths:
+          - "GET /me/rental/rentals/*"
+          - "POST /me/rental/rentals/*/temp-unlock-tickets"
+          - "POST /me/rental/temp-unlock-requests/*/approvals"
+      - id: RT-GWY-06
+        service: rental
+        scope: REGION
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/rental/rides/*"
+      - id: RT-GWY-07
+        service: rental
+        scope: DEVICE
+        access: DEVICE
+        paths:
+          - "POST /device/rental/bikes/**"
+      - id: RT-GWY-08
+        service: rental
+        scope: OWN
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /admin/rental/rentals/**"
+          - "GET,POST /admin/rental/bikes/**"
+          - "GET /admin/rental/unrecovered-bikes"
+          - "GET /admin/rental/exceptions"
+          - "POST /admin/rental/anomalies/*/closures"
+          - "POST /admin/rental/rent-requests/*/decisions"
+      - id: RT-GWY-09
+        service: rental
+        scope: OWN
+        access: SESSION
+        roles: [TENANT_MASTER]
+        paths:
+          - "POST /admin/rental/anomalies/*/fee-confirmations"
+      - id: RT-GWY-10
+        service: rental
+        scope: REGION
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/rental/rentals/**"
+          - "GET /central/rental/bikes/**"
+          - "GET /central/rental/unrecovered-bikes"
+      - id: RT-GWY-11
+        service: rental
+        scope: REGION
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "GET /central/rental/exceptions"
+          - "POST /central/rental/anomalies/**"
+          - "POST /central/rental/rent-requests/*/decisions"
+      - id: RT-GWY-12
+        service: rental
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        withdrawing: true
+        paths:
+          - "GET /me/rental-history/current-slot"
+      - id: RT-GWY-13
+        service: rental
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/rental-history/rides"
+      - id: RT-GWY-14
+        service: rental
+        scope: HISTORY
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/rental-history/rides/*"
+      - id: RT-GWY-15
+        service: rental
+        scope: OWN_HISTORY
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /admin/rental-history/rentals/**"
+      - id: RT-GWY-16
+        service: rental
+        scope: HISTORY
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/rental-history/rentals/**"
+      - id: RT-GWY-17
+        service: billing
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/billing/purchase-eligibility"
+          - "POST /me/billing/orders"
+          - "GET /me/billing/passes"
+          - "POST /me/billing/passes/*/refunds"
+          - "GET /me/billing/pass-guide"
+          - "POST /me/billing/rental-charge-queries"
+      - id: RT-GWY-18
+        service: billing
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        withdrawing: true
+        paths:
+          - "GET /me/billing/arrears"
+          - "POST /me/billing/arrears-payments"
+          - "GET /me/billing/payment-results"
+      - id: RT-GWY-19
+        service: billing
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET,POST /admin/billing/**"
+      - id: RT-GWY-20
+        service: billing
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "GET,POST /ops/billing/cases/**"
+          - "GET /ops/billing/operators"
+      - id: RT-GWY-21
+        service: billing
+        scope: CENTRAL
+        access: SESSION
+        roles: [BILLING_OPERATOR]
+        billing-version: true
+        paths:
+          - "GET,POST /ops/billing/my-cases/**"
+      - id: RT-GWY-22
+        service: payment
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        withdrawing: true
+        timeout-seconds: 15
+        paths:
+          - "POST /me/payment/payments/*/approvals"
+      - id: RT-GWY-23
+        service: payment
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        withdrawing: true
+        paths:
+          - "POST /me/payment/payments/*/cancellations"
+          - "GET /me/payment/payments/*"
+      - id: RT-GWY-24
+        service: payment
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/payment/payments"
+      - id: RT-GWY-25
+        service: payment
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /admin/payment/**"
+      - id: RT-GWY-26
+        service: settlement
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /admin/settlement/**"
+      - id: RT-GWY-27
+        service: settlement
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/settlement/**"
+      - id: RT-GWY-28
+        service: mileage
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/mileage"
+          - "GET /me/mileage/rentals/*"
+      - id: RT-GWY-29
+        service: mileage
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "POST /mileage/station-target-queries"
+      - id: RT-GWY-30
+        service: mileage
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /admin/mileage/**"
+      - id: RT-GWY-31
+        service: mileage
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/mileage/**"
+      - id: RT-GWY-32
+        service: mileage
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "PUT /central/mileage/**"
+      - id: RT-GWY-33
+        service: statistics
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/statistics/**"
+      - id: RT-GWY-34
+        service: report
+        scope: REGION
+        access: SESSION
+        roles: [CITIZEN]
+        withdrawing: true
+        paths:
+          - "POST /me/report/reports"
+      - id: RT-GWY-35
+        service: report
+        scope: REGION
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/report/reports"
+          - "GET /me/report/reports/*"
+      - id: RT-GWY-36
+        service: report
+        scope: OWN
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET,POST,PUT /admin/report/**"
+      - id: RT-GWY-37
+        service: report
+        scope: REGION
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "GET,POST,PUT /central/report/reports/**"
+      - id: RT-GWY-38
+        service: report
+        scope: REGION
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/report/unprocessed-summary"
+      - id: RT-GWY-39
+        service: prediction
+        scope: REGION
+        access: PUBLIC
+        paths:
+          - "POST /prediction/saturation-queries"
+      - id: RT-GWY-40
+        service: prediction
+        scope: OWN
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /admin/prediction/**"
+      - id: RT-GWY-41
+        service: prediction
+        scope: REGION
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/prediction/**"
+      - id: RT-GWY-42
+        service: prediction
+        scope: REGION
+        access: SESSION
+        roles: [ROOT]
+        paths:
+          - "GET /ops/prediction/**"
+      - id: RT-GWY-43
+        service: field-ops
+        scope: OWN
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET,POST,PUT,PATCH /admin/field-ops/**"
+      - id: RT-GWY-44
+        service: field-ops
+        scope: OWN
+        access: SESSION
+        roles: [DRIVER]
+        stopping: true
+        paths:
+          - "POST /driver/field-ops/sessions/end"
+          - "GET /driver/field-ops/route"
+          - "POST /driver/field-ops/scans/dock"
+          - "POST /driver/field-ops/visits/*/complete"
+          - "POST /driver/field-ops/scans/center-intake"
+      - id: RT-GWY-45
+        service: field-ops
+        scope: OWN
+        access: SESSION
+        roles: [DRIVER]
+        paths:
+          - "POST /driver/field-ops/sessions/start"
+          - "POST /driver/field-ops/visits/*/skip"
+          - "POST /driver/field-ops/scans/pickup"
+          - "POST /driver/field-ops/scans/recover"
+      - id: RT-GWY-46
+        service: field-ops
+        scope: OWN
+        access: SESSION
+        roles: [DRIVER]
+        stopping: true
+        paths:
+          - "GET /driver/field-ops/home"
+          - "PUT /driver/field-ops/location"
+          - "GET /driver/field-ops/history"
+          - "POST /driver/field-ops/scans/fault-found"
+          - "POST /driver/field-ops/visits/*/bikes/*/not-found"
+      - id: RT-GWY-47
+        service: field-ops
+        scope: REGION
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "GET,POST /central/field-ops/handovers"
+      - id: RT-GWY-48
+        service: simulator
+        scope: CENTRAL
+        access: SESSION
+        roles: [ROOT]
+        timeout-seconds: 60
+        body-mb: 25
+        paths:
+          - "POST /ops/simulator/device-keys"
+      - id: RT-GWY-49
+        service: simulator
+        scope: CENTRAL
+        access: SESSION
+        roles: [ROOT]
+        paths:
+          - "PUT /ops/simulator/server-keys"
+          - "POST /ops/simulator/placements"
+          - "POST /ops/simulator/bulk-placements"
+          - "POST /ops/simulator/bikes/**"
+          - "POST /ops/simulator/anomalies"
+          - "GET /ops/simulator/devices"
+          - "GET /ops/simulator/beacons"
+          - "GET /ops/simulator/readiness"
+          - "GET /ops/simulator/mock-transactions"
+          - "GET /ops/simulator/console-actions"
+      - id: RT-GWY-50
+        service: simulator
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN, DRIVER]
+        withdrawing: true
+        stopping: true
+        paths:
+          - "GET /me/simulator/candidates"
+          - "POST /me/simulator/candidates/*/permit-tokens"
+      - id: RT-GWY-51
+        service: simulator
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        withdrawing: true
+        paths:
+          - "POST /me/simulator/candidates/*/permits"
+          - "POST /me/simulator/candidates/*/session-requests"
+      - id: RT-GWY-52
+        service: bike
+        scope: OWN
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET,POST,PATCH /admin/bike/**"
+      - id: RT-GWY-53
+        service: bike
+        scope: REGION
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/bike/bikes/**"
+      - id: RT-GWY-54
+        service: station
+        scope: REGION
+        access: PUBLIC
+        paths:
+          - "GET /station/**"
+      - id: RT-GWY-55
+        service: station
+        scope: OWN
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET,POST,PATCH /admin/station/**"
+      - id: RT-GWY-56
+        service: integration
+        scope: OWN
+        access: SESSION
+        roles: [TENANT_MASTER]
+        paths:
+          - "GET,POST /admin/integration/**"
+      - id: RT-GWY-57
+        service: integration
+        scope: REGION
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/integration/migrations"
+      - id: RT-GWY-58
+        service: tenant
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "GET /tenant/tenants"
+      - id: RT-GWY-59
+        service: tenant
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /admin/tenant/**"
+      - id: RT-GWY-60
+        service: tenant
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER]
+        paths:
+          - "POST /admin/tenant/**"
+      - id: RT-GWY-61
+        service: tenant
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/tenant/**"
+      - id: RT-GWY-62
+        service: tenant
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "POST,PATCH /central/tenant/**"
+      - id: RT-GWY-63
+        service: account
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "POST /account/logins/citizen LOGIN"
+          - "POST /account/logins/admin LOGIN"
+          - "POST /account/logins/driver LOGIN"
+      - id: RT-GWY-64
+        service: account
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "POST /account/social/login-authorizations SOCIAL"
+          - "POST /account/social/login-callbacks SOCIAL"
+          - "POST /account/security-social-authorizations SOCIAL"
+          - "POST /account/security-social-callbacks SOCIAL"
+      - id: RT-GWY-65
+        service: account
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "POST /account/signups/phone-challenges CHALLENGE"
+          - "POST /account/password-resets/challenges CHALLENGE"
+          - "POST /account/first-logins/challenges CHALLENGE"
+          - "POST /account/phone-verifications CHALLENGE"
+          - "POST /account/login-id-lookups/challenges CHALLENGE"
+      - id: RT-GWY-66
+        service: account
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "POST /account/signups/phone"
+          - "POST /account/token-refreshes"
+          - "POST /account/logouts"
+          - "POST /account/withdrawal-results"
+          - "POST /account/first-logins/consents"
+          - "POST /account/first-logins/completions"
+      - id: RT-GWY-67
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        password-change: true
+        paths:
+          - "PUT /me/account/password REAUTH"
+      - id: RT-GWY-68
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/account"
+          - "POST /me/account/social-links/authorizations"
+          - "POST /me/account/social-links/callbacks"
+          - "POST /me/account/social-links/unlinks REAUTH"
+          - "POST /me/account/withdrawal-reauths/authorizations"
+          - "POST /me/account/withdrawal-reauths/callbacks"
+          - "POST /me/account/withdrawals REAUTH"
+          - "POST /me/account/withdrawal-receipts"
+          - "POST /me/account/phone-changes"
+          - "POST /me/account/recovery-codes"
+          - "POST /me/account/security-reauths REAUTH"
+      - id: RT-GWY-69
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /admin/account/admins/**"
+          - "POST /admin/account/user-lookups"
+      - id: RT-GWY-70
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER]
+        paths:
+          - "POST /admin/account/admins/**"
+          - "GET,POST,PATCH /admin/account/drivers/**"
+          - "GET /admin/account/staff-requests/*"
+      - id: RT-GWY-71
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/account/admins/**"
+          - "GET /central/account/tenant-masters/*"
+      - id: RT-GWY-72
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "POST /central/account/admins/**"
+          - "GET /central/account/staff-requests/*"
+      - id: RT-GWY-73
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        roles: [ROOT]
+        paths:
+          - "POST /ops/account/central-masters/**"
+          - "POST /ops/account/operators"
+          - "GET /ops/account/operators"
+          - "GET /ops/account/operators/*"
+          - "POST /ops/account/operators/*/stops"
+          - "POST /ops/account/operators/*/resumes"
+          - "POST /ops/account/operators/*/reissues"
+          - "POST /ops/account/manual-checks"
+          - "PUT /ops/account/manual-checks/*/assignment"
+          - "GET /ops/account/staff-requests/*"
+      - id: RT-GWY-74
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        roles: [ACCOUNT_OPERATOR]
+        paths:
+          - "POST /ops/account/withdrawals/*/confirm-replays"
+          - "POST /ops/account/manual-checks/*/rechecks"
+      - id: RT-GWY-75
+        service: policy
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "GET /policy/documents/**"
+          - "GET /policy/pass-products"
+          - "POST /policy/signup-presentations PRESENTATION"
+      - id: RT-GWY-76
+        service: policy
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN]
+        paths:
+          - "GET /me/policy/**"
+      - id: RT-GWY-77
+        service: policy
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET,POST /admin/policy/**"
+      - id: RT-GWY-78
+        service: policy
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER, CENTRAL_GENERAL]
+        paths:
+          - "GET /central/policy/terms-versions/**"
+      - id: RT-GWY-79
+        service: policy
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "POST /central/policy/terms-change-reviews"
+          - "POST /central/policy/terms-changes"
+      - id: RT-GWY-80
+        service: notification
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN, DRIVER]
+        paths:
+          - "GET,PUT /me/notification/app-preference"
+          - "PUT /me/notification/push-registration"
+      - id: RT-GWY-81
+        service: notification
+        scope: CENTRAL
+        access: SESSION
+        roles: [CENTRAL_MASTER]
+        paths:
+          - "POST,DELETE /central/notification/notices/**"
+      - id: RT-GWY-82
+        service: account
+        scope: CENTRAL
+        access: SESSION
+        roles: [ROOT, ACCOUNT_OPERATOR]
+        paths:
+          - "GET /ops/account/manual-checks"
+          - "GET /ops/account/manual-checks/*"
+      - id: RT-GWY-83
+        service: settlement
+        scope: CENTRAL
+        access: SESSION
+        roles: [ROOT]
+        paths:
+          - "GET /ops/settlement/**"
+      - id: RT-GWY-84
+        service: account
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "POST /account/signups/phone-verifications VERIFY"
+          - "POST /account/first-logins/verifications VERIFY"
+          - "POST /account/phone-verifications/checks VERIFY"
+      - id: RT-GWY-85
+        service: account
+        scope: CENTRAL
+        access: PUBLIC
+        paths:
+          - "POST /account/signups/phone-checks PHONE"
+          - "POST /account/password-resets PHONE"
+          - "POST /account/recoveries PREVIOUS_PHONE"
+          - "POST /account/login-id-lookups PHONE"
+          - "POST /account/phone-registrations NEW_PHONE"
+      - id: RT-GWY-86
+        service: notification
+        scope: CENTRAL
+        access: SESSION
+        roles: [TENANT_MASTER, TENANT_GENERAL, CENTRAL_MASTER, CENTRAL_GENERAL, BILLING_OPERATOR]
+        billing-version: true
+        paths:
+          - "GET,PUT /me/notification/web-preference"
+          - "POST /me/notification/web-connections"
+          - "GET /me/notification/web-connections/*/popups"
+      - id: RT-GWY-87
+        service: notification
+        scope: CENTRAL
+        access: SESSION
+        roles: [CITIZEN, DRIVER, TENANT_MASTER, TENANT_GENERAL, CENTRAL_MASTER, CENTRAL_GENERAL, BILLING_OPERATOR]
+        billing-version: true
+        paths:
+          - "GET /me/notification/notifications"
+          - "GET /me/notification/notifications/unread-count"
+          - "POST /me/notification/notifications/*/reads"
+      - id: RT-GWY-88
+        service: notification
+        scope: CENTRAL
+        access: SESSION
+        paths:
+          - "GET /me/notification/notices"
+          - "GET /me/notification/notices/*"
