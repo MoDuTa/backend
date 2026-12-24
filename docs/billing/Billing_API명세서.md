@@ -53,7 +53,7 @@
 | S1 원 결제 시도 확인(공통 흐름) | F-BIL-21 미결 결제·환불 상태 확인의 1분 주기 안에서 실행 | 주문·미납 결제 요청의 `status` 조건 갱신 | S1 E1 결과 확인 불가는 확인 중 유지. S1 E2 종료된 시도의 성공은 반영하지 않고 `LATE_SUCCESS` 확인 건을 엶 |
 | F-BIL-02 이용권 구매 및 발급 · F-BIL-06 미납 요금 납부의 결제 생성 다시 부르기 | 결제 생성 응답이 없을 때 1초 → 2초 → 4초(안) 간격으로 같은 번호로 | payment가 같은 원 업무 번호에 같은 결제를 답함. billing은 `payment_id`가 빈 행에만 저장 | F-BIL-02 E3, F-BIL-06 E4. 그래도 받지 못하면 F-BIL-21로 이어짐 |
 | F-BIL-12 도난 요금 정정과 차액 환불 요청 | EV-RNT-02의 다음 확정 차수 수신, 보관한 정정이 있는 미납 결제의 종료 | `pk_charge_revision`, `rental_charge.applied_revision` 조건 갱신 | F-BIL-12 E1 보관(EV-BIL-01 미발행). F-BIL-12 E2·E3 최종 거절을 EV-BIL-01 `REJECTED`로 발행하고 `CORRECTION_REJECTED` 확인 건과 EV-COM-01 한 번 |
-| F-BIL-14 이용권 상품 사본 갱신 | EV-POL-01·03 수신, 하루 한 번 대조, policy 무응답이면 1시간(안) 뒤 재시도 | `policy_sync.last_change_seq` 조건 갱신 | F-BIL-14 E1 미반영 상품은 API-BIL-01·02에서 `PRODUCT_NOT_SYNCED`. F-BIL-14 E2 기존 사본 유지 |
+| F-BIL-14 이용권 상품 사본 갱신 | EV-POL-01·03 수신, 하루 한 번 대조, policy 무응답이면 1시간(안) 뒤 재시도. 10분(안)마다 `policy_sync`를 보고 행이 없거나, `retry_at`이 됐거나, `retry_at` 없이 `synced_at`(마지막 전체 대조)에서 하루가 지난 지자체가 있으면 전체를 대조. `retry_at`이 아직 되지 않은 지자체는 이때도, 이벤트를 받아도 복구하지 않음. 행이 하나도 없을 때 API-POL-18이 답하지 않으면 다음 10분(안)에 다시 | 지자체의 `policy_sync` 행 잠금과 `last_change_seq` 비교 | F-BIL-14 E1 미반영 상품은 API-BIL-01·02에서 `PRODUCT_NOT_SYNCED`. F-BIL-14 E2 기존 사본 유지 |
 | F-BIL-15 이용권 사용 표시 해제 | EV-RNT-08 수신, 하루 한 번 오래 남은 사용 표시 확인 | `pk_pass_usage`와 이전 상태 조건. 하루 한 번 경보는 기준일을 원인 번호로 써서 notification이 한 건으로 봄 | F-BIL-15 E1 확정 뒤에 온 해제는 무시 |
 | F-BIL-16 대여 확정과 이용권 유효기간 시작 | EV-RNT-01 수신 | `pk_pass_usage`, `uq_usage_rental`, 이전 상태 조건 | F-BIL-16 E1 해제된 요청도 유효 사용으로 기록. F-BIL-16 E2 환불 중이면 확정 보관, 환불됨이면 `REFUNDED_PASS_RIDE` 기록 |
 | F-BIL-17 대여 요금 확정과 미납 등록 | EV-RNT-02 수신 | `pk_charge_revision`, `uq_arrears_rental`, `applied_revision` 조건 갱신 | F-BIL-17 E1 저장한 결과의 EV-BIL-01만 다시 발행(보관 중이면 미발행), 같은 차수의 내용 불일치는 `CHARGE_CONFLICT` 확인 건과 EV-COM-01. F-BIL-17 E2 EV-BIL-01 지연 중에는 rental의 반영 대기 유지 |
@@ -61,7 +61,7 @@
 | F-BIL-19 환불 결과 반영 | EV-PAY-02·03 수신, API-BIL-05의 즉시 완료 응답, F-BIL-21의 최종 결과 확인 | 환불 시도의 `status` 조건 갱신(D-BIL-45) | F-BIL-19 E1 다른 시도·금액 불일치는 상태 유지, `RESULT_MISMATCH` 확인 건(배정 대상)과 EV-COM-01 한 번 |
 | F-BIL-20 회원 탈퇴 취소와 확정 | EV-ACC-03·04 수신 | `pk_withdrawal_lock`과 `status = 'PROCESSING'` 조건 갱신 | F-BIL-20 E1 이용권을 소멸시키지 않고 `WITHDRAWAL_CONFLICT` 확인 건과 EV-COM-01 한 번 |
 | F-BIL-21 미결 결제·환불 상태 확인 | 1분 주기. 확인 간격은 기능명세서 0.5. 청구 담당 계정 상태 통지 수신, 하루 한 번 account 대조 | `next_check_at`이 된 행을 지자체별로 나눠 집고 `status` 조건 갱신. 배정 해제는 `assign_seq` 조건 갱신 | F-BIL-21 E1 상태 유지. F-BIL-21 E2 10회 초과 시 EV-COM-01 한 번(`ops_alerted_at`), 차액 환불은 배정된 활성 계정에 EV-BIL-03 한 번(`operator_alerted_at`). F-BIL-21 E3은 API-BIL-17~19의 403 |
-| F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림 | EV-TNT-02·03 수신, 알림 작업 묶음 처리(회원 1,000명(안)씩), 하루 한 번 사본 대조, 사본에 없는 지자체의 구매 요청 뒤 한 번 | `latest_change_no` 조건 갱신, `pk_closure_notice_job`, `last_user_id` 조건 갱신, `pk_closure_notice_sent` | F-BIL-22 E1 사본·알림 변화 없음. F-BIL-22 E2 작업을 `STOPPED`로 끝냄 |
+| F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림 | EV-TNT-02·03 수신, 알림 작업 묶음 처리(회원 1,000명(안)씩), 하루 한 번 사본 대조, 사본에 없는 지자체의 구매 요청 뒤 한 번 | 지자체의 `tenant_snapshot` 행 잠금과 번호 비교, `pk_closure_notice_job`, `last_user_id` 조건 갱신, `pk_closure_notice_sent`. 하루 한 번 대조는 설정 `moduta.billing.tenant-copy-cron`(기본 새벽 3시 30분(안))에 시작 | F-BIL-22 E1 사본·알림 변화 없음. F-BIL-22 E2 작업을 `STOPPED`로 끝냄 |
 | F-BIL-23 이용권 승계 · 승계 대기 발급(P1) | 1분(안) 주기 | 회원 행 잠금 뒤 `current_state = 'WAITING'` 조건 갱신, `uq_pass_succession` | F-BIL-23 E4 대기 유지. F-BIL-23 E5 `VOID`로 끝냄 |
 | 아웃박스 발행 | EV-BIL-01과 EV-BIL-03·EV-COM-01을 나눠 발행(D-BIL-27) | `FOR UPDATE SKIP LOCKED`(공통 규격 10장) | 실패하면 공통 규격 4.3의 간격으로 재시도 |
 
@@ -1202,7 +1202,7 @@ Authorization: Bearer <access-token>
 ### 3.1 API-BIL-20 대여 자격 사전 확인
 
 - GET `/internal/billing/rental-eligibility` · F-BIL-10 대여 자격 사전 확인 · D-BIL-06·16
-- 부르는 서비스: 지역 rental(QR 스캔 뒤 잠금 해제 전). 전국 미납, 탈퇴 잠금, 그 지자체의 이용권 자격만 봅니다. 지자체 운영 조건과 반영 대기 요금은 rental이 자기 사본과 중앙 rental로 확인합니다. 이용 불가(F-BIL-10 E1)는 오류가 아니라 200 응답의 `isEligible = false`와 사유로 답합니다.
+- 부르는 서비스: 지역 rental(QR 스캔 뒤 잠금 해제 전). 전국 미납, 탈퇴 잠금, 그 지자체의 이용권 자격만 봅니다. 지자체 운영 조건과 반영 대기 요금은 rental이 자기 사본과 중앙 rental로 확인합니다. 이용 불가(F-BIL-10 E1)는 오류가 아니라 200 응답의 `isEligible = false`와 사유로 답합니다. 사유는 미납, 탈퇴 처리 중, 이용권 순서로 처음 걸린 하나입니다(D-BIL-59).
 - 무응답: rental은 1초(안)까지 기다리고, 응답이 없으면 사전 조회를 거절하고 잠시 후 다시 하도록 안내합니다(F-BIL-10 E2). 조회라 billing에 남는 것이 없습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1254,7 +1254,8 @@ X-Internal-Token: <internal-token>
 
 - POST `/internal/billing/pass-usages` · F-BIL-11 대여 직전 자격 확인과 이용권 사용 표시 · D-BIL-06·29
 - 부르는 서비스: 지역 rental. 자전거를 선점하고 자기 지자체 상태 사본과 중앙 rental의 이용자 선점 자리를 확인한 뒤에 부릅니다(Rent F-RNT-01 자전거 대여 6단계). billing은 회원 행을 잡고 전국 미납, 탈퇴 잠금, 이용권 자격을 다시 확인한 뒤 대여 요청 번호로 사용 표시를 기록합니다.
-- 멱등 키는 대여 요청 번호입니다(`pk_pass_usage`). 같은 번호와 같은 내용으로 다시 오면 사용 표시가 남아 있을 때 처음 승인 결과를, 확정·무효로 끝난 요청이면 그 상태를 200으로 답합니다. 이미 해제된 요청은 거절합니다. 자격 불충족 거절은 기록하지 않으므로 같은 번호로 다시 오면 그때의 상태로 다시 판정합니다.
+- 대여 요청 번호는 모든 지자체가 함께 쓰는 멱등 키이므로 호출한 지역이 발급한 번호만 받습니다. 형식이 다르면 400 `BIL_INVALID_INPUT`, 앞 3자리나 `tenantId`가 호출한 지역과 다르면 403 `BIL_FORBIDDEN`이고 아무것도 기록하지 않습니다.
+- 멱등 키는 대여 요청 번호입니다(`pk_pass_usage`). 같은 번호와 같은 내용으로 다시 오면 사용 표시가 남아 있을 때 처음 승인 결과를, 확정·무효로 끝난 요청이면 그 상태를 200으로 답합니다. 이미 해제된 요청은 거절합니다. 자격 불충족 거절은 기록하지 않으므로 같은 번호로 다시 오면 그때의 상태로 다시 판정합니다. 거절 순서는 API-BIL-20의 사유와 같습니다(D-BIL-59).
 - 무응답: rental은 1초(안)까지 기다리고, 응답이 없거나 실패면 실패를 확정해 선점을 풀고 EV-RNT-08을 보냅니다. billing은 사용 표시가 없어도 EV-RNT-08로 그 요청을 해제됨으로 기록하므로, 늦게 도착한 사용 표시는 거절됩니다(F-BIL-11 E2, F-BIL-15).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1262,7 +1263,7 @@ X-Internal-Token: <internal-token>
 | header | X-Internal-Service | string | Y | 호출자 | `rental`. 지역은 `X-Tenant-ID` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | header | Idempotency-Key | string | Y | 대여 요청 번호 | 본문의 `rentRequestId`와 같음 |
-| body | rentRequestId | string | Y | 대여 요청 번호 | rental이 발급, 40자 이하 |
+| body | rentRequestId | string | Y | 대여 요청 번호 | rental이 발급한 `지자체 번호-UUIDv7` 40자(Rent D-RNT-68). 앞 3자리가 호출한 지역과 같음 |
 | body | userId | string | Y | 회원 번호 | 40자 이하 |
 | body | tenantId | string | Y | 지자체 번호 | 호출한 지역과 같음 |
 | body | passId | string | Y | 이용권 번호(API-BIL-20이 준 값) | 그 회원·지자체의 이용권 |
@@ -1291,16 +1292,16 @@ POST /internal/billing/pass-usages HTTP/1.1
 X-Internal-Service: rental
 X-Tenant-ID: 001
 X-Internal-Token: <internal-token>
-Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632030
+Idempotency-Key: 001-0193d4e7-1da0-7fa4-a501-f4c7b1632030
 Content-Type: application/json
 
-{"rentRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632030","userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632900","tenantId":"001","passId":"0193d4e7-1da0-7fa4-a501-f4c7b1632003"}
+{"rentRequestId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632030","userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632900","tenantId":"001","passId":"0193d4e7-1da0-7fa4-a501-f4c7b1632003"}
 ```
 
 ```json
 {
   "data": {
-    "rentRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+    "rentRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
     "status": "MARKED",
     "passId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
     "rideMinutes": 60,
@@ -1338,7 +1339,7 @@ Content-Type: application/json
 | 404 | BIL_USAGE_NOT_FOUND | 그 대여 요청 번호의 기록이 없거나 호출한 지역의 요청이 아님 | F-BIL-11 2번 쓰임 |
 
 ```http
-GET /internal/billing/pass-usages/0193d4e7-1da0-7fa4-a501-f4c7b1632030 HTTP/1.1
+GET /internal/billing/pass-usages/001-0193d4e7-1da0-7fa4-a501-f4c7b1632030 HTTP/1.1
 X-Internal-Service: rental
 X-Tenant-ID: 001
 X-Internal-Token: <internal-token>
@@ -1347,7 +1348,7 @@ X-Internal-Token: <internal-token>
 ```json
 {
   "data": {
-    "rentRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+    "rentRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
     "status": "MARKED",
     "passId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
     "rentalId": null,
@@ -1584,9 +1585,9 @@ Content-Type: application/json
 | payment | [API-PAY-07](../payment/Payment_API명세서.md#api-pay-07) `POST /internal/payment/payments` · F-PAY-05 결제 생성 | [Payment API 명세서](../payment/Payment_API명세서.md) | API-BIL-02·07과 F-BIL-21 미결 결제·환불 상태 확인(S1)에서 결제 생성·같은 요청 재호출. `sourceType`은 `PASS_PURCHASE`(구매 주문) 또는 `ARREARS_PAYMENT`(미납 결제 요청), `sourceId`는 구매 주문 번호 또는 미납 결제 요청 번호, `items[].itemType`은 `PASS` 또는 `ARREARS`, `items[].sourceItemId`는 구매 주문 번호 또는 미납 번호(D-BIL-49). `Idempotency-Key` 헤더 없이 `sourceType` + `sourceId`가 멱등 키. 201은 새 결제, 200은 기존 결제의 현재 상태 | 제한 시간 3초. 확인 중으로 답하고 1초 → 2초 → 4초(안) 간격으로 같은 번호·같은 입력으로 다시 부름. 그래도 없으면 1분 주기 확인에서 이어서 부름. 결과가 확정될 때까지 원 시도를 유지 |
 | payment | [API-PAY-08](../payment/Payment_API명세서.md#api-pay-08) `POST /internal/payment/refunds` · F-PAY-06 결제 환불 | [Payment API 명세서](../payment/Payment_API명세서.md) | API-BIL-05와 F-BIL-21에서 원 결제 항목 환불 접수·같은 요청 재호출. `refundReasonId`는 환불 시도 번호 또는 `{대여 번호}:{확정 차수}:{시도 순번}`, `paymentId`·`paymentItemId`는 결제 종료 때 저장한 값, `amount`는 환불 금액. `Idempotency-Key` 헤더 없이 `refundReasonId`가 멱등 키. 201은 새 환불, 200은 기존 환불의 현재 상태 | 제한 시간 3초. 환불 확인 중으로 두고 같은 사유 번호와 입력으로 1분 주기 확인에서 다시 요청. 완료나 최종 거절을 확인할 때 반영 |
 | tenant | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` · F-TNT-14 지자체 최신 상태 확인 | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림의 하루 한 번 대조(API-TNT-30의 목록에 있는 지자체마다), 사본에 없는 지자체의 구매 요청을 받았을 때 응답과 따로 한 번. `latestChangeNo`와 `appliedNo`를 사본과 각각 비교해 더 클 때만 반영 | 지금 사본을 그대로 쓰고 다음 대조에서 다시. 503 `TNT_SOURCE_UNAVAILABLE`도 같음. 구매 판정에는 영향 없음. 404 `TNT_TENANT_NOT_FOUND`면 사본을 만들지 않고 구매를 받지 않음 |
-| tenant | [API-TNT-30](../tenant/Tenant_API명세서.md#api-tnt-30) `GET /internal/tenant/tenants` · F-TNT-15 지자체 기본 정보 목록 조회 | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-BIL-22의 하루 한 번 대조에서 `tenants[].tenantId`·`tenantName`·`infoChangeNo` 전체. `tenantId` 없이 부름. `totalCount`가 받은 건수와 다르면 전체로 보지 않고 버림 | 위와 같음 |
+| tenant | [API-TNT-30](../tenant/Tenant_API명세서.md#api-tnt-30) `GET /internal/tenant/tenants` · F-TNT-15 지자체 기본 정보 목록 조회 | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-BIL-22의 하루 한 번 대조에서 `tenants[].tenantId`·`tenantName`·`infoChangeNo` 전체. `tenantId` 없이 부름. `totalCount`가 받은 건수와 다르면 전체로 보지 않고 버림. 한 지자체의 이름이 계약과 다르면 이름은 지금 사본을 두고 상태는 대조 | 위와 같음 |
 | policy | [API-POL-18](../policy/Policy_API명세서.md#api-pol-18) `GET /internal/policy/change-orders` · F-POL-14 운영 정책 사본 대조·복구(변경 순서 대조) | [Policy API 명세서](../policy/Policy_API명세서.md) | F-BIL-14 이용권 상품 사본 갱신의 하루 한 번 대조. `tenantId` 없이 불러 모든 지자체의 `data[].lastChangeNo`를 받고, `policy_sync.last_change_seq`와 다른 지자체만 API-POL-19로 복구 | 기존 사본을 두고 1시간(안) 뒤 다시 시도. 503 `POL_SNAPSHOT_UNAVAILABLE`도 같음 |
-| policy | [API-POL-19](../policy/Policy_API명세서.md#api-pol-19) `GET /internal/policy/tenants/{tenantId}/policy-snapshot` · F-POL-14 운영 정책 사본 대조·복구(사본 복구) | [Policy API 명세서](../policy/Policy_API명세서.md) | 대조에서 뒤처진 지자체, 이벤트의 변경 순서가 건너뛴 지자체, 사본에 현재 버전이 없는 지자체의 사본 복구. `lastChangeNo`, `currentVersion`, `plannedVersions[]`를 받아 그 지자체의 현재·예정 사본을 함께 바꾸고 응답에 없는 예약을 지움. 그사이 `lastChangeNo`보다 큰 순서를 반영했으면 응답을 버림 | 기존 사본을 두고 1시간(안) 뒤 다시 시도(`policy_sync.retry_at`). 채워질 때까지 미반영 상품은 구매 불가. 404 `POL_TENANT_NOT_FOUND`면 사본을 바꾸지 않음 |
+| policy | [API-POL-19](../policy/Policy_API명세서.md#api-pol-19) `GET /internal/policy/tenants/{tenantId}/policy-snapshot` · F-POL-14 운영 정책 사본 대조·복구(사본 복구) | [Policy API 명세서](../policy/Policy_API명세서.md) | 대조에서 뒤처진 지자체, 이벤트의 변경 순서가 건너뛴 지자체, 사본에 현재 버전이 없는 지자체의 사본 복구. `lastChangeNo`, `currentVersion`, `plannedVersions[]`를 받아 그 지자체의 현재·예정 사본을 함께 바꾸고 응답에 없는 버전을 모두 지움. 그사이 `lastChangeNo`보다 큰 순서를 반영했으면 응답을 버림 | 기존 사본을 두고 1시간(안) 뒤 다시 시도(`policy_sync.retry_at`). 그 전에는 이벤트를 받아도 부르지 않음. 채워질 때까지 미반영 상품은 구매 불가. 404 `POL_TENANT_NOT_FOUND`면 사본을 바꾸지 않음 |
 | account | [API-ACC-64](../account/Account_API명세서.md#api-acc-64) `GET /internal/account/billing-operators` · 청구 담당자 상태 목록 제공 | [Account API 명세서](../account/Account_API명세서.md) | F-BIL-21의 하루 한 번 대조에서 모든 청구 담당 계정의 `accountId`·`status`(`ACTIVE`·`STOPPED`)·`stateVersion`. `page.nextCursor`가 null일 때까지 이어 받고(`size` 기본 100), 계정마다 더 큰 버전만 `billing_operator`에 반영 | 사본을 지우지 않고, 확인하지 못한 계정의 수동 처리를 막고 다음 대조에서 다시 확인 |
 
 tenant·policy·account를 부를 때 `X-Internal-Service`는 `billing`이고 `X-Tenant-ID`는 넣지 않습니다. 세 서비스의 응답과 이벤트(EV-TNT-02·03, EV-POL-01·03, EV-ACC-08)는 아래처럼 사본으로 옮겨 저장합니다.
@@ -1787,7 +1788,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-POL-01 지자체 운영 정책 버전 전달](../policy/Policy_API명세서.md#ev-pol-01) · `central.policy.local-policy-changed` | policy | `tenantId`, `changeNo`, `changeAction`(`REGISTER`·`RECALCULATE`·`REPLACE`), `versionId`, `effectiveAt`, `refundDays`, `refundType`(`NONE`·`PRORATED`. `refundDays`와 함께 null일 수 있음), `products[].productCode`·`productName`·`price`·`rideMinutes`·`validityDays`·`saleStatus`(`SELLING`·`STOPPED`) | 지자체별 `changeNo`. `policy_sync.last_change_seq`보다 크지 않으면 버림. 건너뛰었으면 API-POL-19로 그 지자체를 통째로 맞춤. 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 그 버전의 행과 상품을 받은 값으로 바꿈 | F-BIL-14 이용권 상품 사본 갱신. 누락은 하루 한 번 [API-POL-18](../policy/Policy_API명세서.md#api-pol-18)로 대조하고 [API-POL-19](../policy/Policy_API명세서.md#api-pol-19)로 채움 |
+| [EV-POL-01 지자체 운영 정책 버전 전달](../policy/Policy_API명세서.md#ev-pol-01) · `central.policy.local-policy-changed` | policy | `tenantId`, `changeNo`, `changeAction`(`REGISTER`·`RECALCULATE`·`REPLACE`), `versionId`, `effectiveAt`, `refundDays`, `refundType`(`NONE`·`PRORATED`. `refundDays`와 함께 null일 수 있음), `products[].productCode`·`productName`·`price`·`rideMinutes`·`validityDays`·`saleStatus`(`SELLING`·`STOPPED`) | 지자체별 `changeNo`. `policy_sync.last_change_seq`보다 크지 않으면 버림. 건너뛰었으면 API-POL-19로 그 지자체를 통째로 맞춤. `retry_at`이 아직 되지 않았으면 부르지 않고 그 시각의 대조로 맞춤. 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 그 버전의 행과 상품을 받은 값으로 바꿈 | F-BIL-14 이용권 상품 사본 갱신. 누락은 하루 한 번 [API-POL-18](../policy/Policy_API명세서.md#api-pol-18)로 대조하고 [API-POL-19](../policy/Policy_API명세서.md#api-pol-19)로 채움 |
 | [EV-POL-03 지자체 정책 예약 취소](../policy/Policy_API명세서.md#ev-pol-03) · `central.policy.local-policy-changed` | policy | `tenantId`, `changeNo`, `changeAction`(`CANCEL`·`REPLACE`·`TERMINATE`), `versionId` | 위와 같은 변경 순서 | F-BIL-14. `versionId`의 버전과 그 상품만 사본에서 뺌. `CANCEL`·`REPLACE`는 시행 전 버전에 옴. `TERMINATE`(운영 종료)는 시행 시각이 이미 지난 버전이어도 시행 여부와 무관하게 뺌. 이미 발급한 이용권과 저장한 환불 기준은 바꾸지 않음. 누락 복구는 위와 같음 |
 | [EV-RNT-08 이용권 사용 표시 해제](../rental/Rent_API명세서.md#ev-rnt-08) · `{tenantId}.rental.pass-mark-released` | 지역 rental | `rentRequestId`, `passId`, `userId`. 지자체는 봉투의 `tenantId` | `rentRequestId`. 이미 해제·확정된 요청이면 버림. 사용 표시보다 먼저 와도 해제로 기록 | F-BIL-15 이용권 사용 표시 해제. 누락은 하루 한 번 오래 남은 사용 표시 확인에서 EV-COM-01로 알림(자동 해제하지 않음) |
 | [EV-RNT-01 대여 확정](../rental/Rent_API명세서.md#ev-rnt-01) · `{tenantId}.rental.rent-confirmed` | 지역 rental | `rentalId`, `rentRequestId`, `userId`, `passId`, `startedAt` | `rentRequestId`와 `rentalId`. 이미 확정된 요청이면 버림 | F-BIL-16 대여 확정과 이용권 유효기간 시작. 누락되면 EV-RNT-02의 `rentRequestId`·`passId`·`startedAt`으로 같은 처리를 함 |
@@ -1810,7 +1811,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 | BIL_INVALID_INPUT | 400 | 요청 값을 확인해 주세요 | 전체(필수 값 누락, 형식·범위 오류) | 고친 뒤 |
 | BIL_TENANT_REQUIRED | 400 | 지자체를 선택해 주세요 | API-BIL-04 · F-BIL-03 E1 | 고친 뒤 |
 | BIL_TOO_MANY_IDS | 400 | 한 번에 물을 수 있는 수를 넘음 | API-BIL-25 | 나눠서 |
-| BIL_FORBIDDEN | 403 | 권한이 없습니다 | 전체(역할·세션 종류가 맞지 않음) | 안 함 |
+| BIL_FORBIDDEN | 403 | 권한이 없습니다 | 전체(역할·세션 종류가 맞지 않음, 내부 호출이 다른 지역의 지자체나 번호를 보냄) | 안 함 |
 | BIL_INTERNAL_FORBIDDEN | 403 | 허용하지 않은 내부 호출 | API-BIL-20~25 | 안 함 |
 | BIL_OPERATOR_NOT_ALLOWED | 403 | 이 업무를 처리할 수 없습니다. 배정을 확인해 주세요 | API-BIL-16~19 · F-BIL-21 E3 | 안 함 |
 | BIL_PASS_NOT_FOUND | 404 | 이용권을 찾을 수 없습니다 | API-BIL-05 · F-BIL-04 E1 | 안 함 |
