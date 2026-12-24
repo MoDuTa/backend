@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -113,6 +114,10 @@ class RentalClientAdapter implements RentalPort {
     private RentalIntakeOutcome invoke(Supplier<JsonNode> call, boolean theftReport) {
         try {
             JsonNode root = call.get();
+            if (root == null) {
+                log.warn("rental 호출 응답 본문이 비어 있습니다");
+                return RentalIntakeOutcome.unavailable();
+            }
             JsonNode data = root.path("data");
             String result = textOrNull(data, "result");
             String rejectCode = textOrNull(data, "rejectCode");
@@ -132,15 +137,22 @@ class RentalClientAdapter implements RentalPort {
             return RentalIntakeOutcome.confirmed(result, bikeNo, isTheftHold, isRidingAtReport);
         } catch (RemoteCallException e) {
             Integer status = e.getStatus();
-            if (e.isNoResponse() || status == null || status >= 500) {
-                log.warn("rental 호출 무응답/일시 오류: {}", e.getMessage());
+            if (!isExplicitClientRejection(status)) {
+                log.warn("rental 호출 무응답/일시·인프라 오류 status={}: {}", status, e.getMessage());
                 return RentalIntakeOutcome.unavailable();
             }
-            // Report API 명세서 3.4: 400/403/404/409는 명시적 거절로 기록하고 오류를 남긴다.
+            // Report API 명세서 3.4: 400/403/404/409만 명시적 거절로 기록하고 오류를 남긴다.
             String code = e.getCode() != null ? e.getCode() : "HTTP_" + status;
             log.error("rental 호출 예상 외 클라이언트 오류 status={} code={}", status, code);
             return RentalIntakeOutcome.rejected("REJECTED", code, null);
+        } catch (RestClientException e) {
+            log.warn("rental 호출 응답 해석 실패: {}", e.getMessage());
+            return RentalIntakeOutcome.unavailable();
         }
+    }
+
+    private static boolean isExplicitClientRejection(@Nullable Integer status) {
+        return status != null && (status == 400 || status == 403 || status == 404 || status == 409);
     }
 
     private static @Nullable String textOrNull(JsonNode node, String field) {

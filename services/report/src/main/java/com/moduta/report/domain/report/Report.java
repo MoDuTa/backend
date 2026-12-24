@@ -32,6 +32,7 @@ public class Report {
     public static final Duration LONG_UNPROCESSED_THRESHOLD = Duration.ofHours(24);
     private static final int CONTENT_MIN_LENGTH = 5;
     private static final int CONTENT_MAX_LENGTH = 500;
+    private static final int TARGET_ID_MAX_LENGTH = 40;
     private static final String BIKE_NO_PATTERN = "^[0-9]{3}-[0-9]{6}$";
 
     @Id
@@ -215,13 +216,13 @@ public class Report {
                 false,
                 false,
                 null,
-                requireNonBlank(rentalId),
+                requireTargetId(rentalId),
                 null,
                 null,
                 normalizeOptionalContent(content),
                 locationLat,
                 locationLng,
-                lockedStationId,
+                normalizeOptionalTargetId(lockedStationId),
                 sessionEndEvidence,
                 receivedAt,
                 IntakeStatus.PENDING,
@@ -247,14 +248,18 @@ public class Report {
         if (locationLat != null && locationLng != null) {
             validateCoordinates(locationLat, locationLng);
         }
+        String normalizedRentalId = null;
+        String normalizedRentRequestId = null;
         if (unlockTarget == UnlockTarget.RENT_REQUEST) {
             if (isBlank(rentRequestId) || rentalId != null) {
                 throw new BusinessException(RPT_INVALID_INPUT);
             }
+            normalizedRentRequestId = requireTargetId(rentRequestId);
         } else if (unlockTarget == UnlockTarget.TEMP_LOCK) {
             if (isBlank(rentalId) || rentRequestId != null) {
                 throw new BusinessException(RPT_INVALID_INPUT);
             }
+            normalizedRentalId = requireTargetId(rentalId);
         } else {
             throw new BusinessException(RPT_INVALID_INPUT);
         }
@@ -267,8 +272,8 @@ public class Report {
                 false,
                 false,
                 null,
-                rentalId,
-                rentRequestId,
+                normalizedRentalId,
+                normalizedRentRequestId,
                 unlockTarget,
                 normalizeOptionalContent(content),
                 locationLat,
@@ -334,7 +339,7 @@ public class Report {
                 true,
                 true,
                 null,
-                requireNonBlank(rentalId),
+                requireTargetId(rentalId),
                 null,
                 null,
                 normalizedContent,
@@ -581,6 +586,25 @@ public class Report {
         if (lat.abs().compareTo(BigDecimal.valueOf(90)) > 0 || lng.abs().compareTo(BigDecimal.valueOf(180)) > 0) {
             throw new BusinessException(RPT_INVALID_INPUT);
         }
+    }
+
+    private static String requireTargetId(@Nullable String value) {
+        String trimmed = requireNonBlank(value);
+        if (trimmed.length() > TARGET_ID_MAX_LENGTH) {
+            throw new BusinessException(RPT_INVALID_INPUT);
+        }
+        return trimmed;
+    }
+
+    private static @Nullable String normalizeOptionalTargetId(@Nullable String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.strip();
+        if (trimmed.isEmpty() || trimmed.length() > TARGET_ID_MAX_LENGTH) {
+            throw new BusinessException(RPT_INVALID_INPUT);
+        }
+        return trimmed;
     }
 
     private static String requireNonBlank(@Nullable String value) {

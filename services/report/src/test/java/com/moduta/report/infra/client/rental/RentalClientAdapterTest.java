@@ -91,4 +91,27 @@ class RentalClientAdapterTest {
         RentalIntakeOutcome unavailable = adapter.reportBreakdown("001-000123", "rpt-4", ReportSubType.BRAKE, NOW);
         assertThat(unavailable.kind()).isEqualTo(RentalPort.Kind.UNAVAILABLE);
     }
+
+    @Test
+    @DisplayName("Report API 3.4 HTTP 401·408·429, 빈 본문(null), RestClientException은 확정 거절이 아니라 UNAVAILABLE로 처리한다")
+    void treatsInfraHttpErrorsAndEmptyBodyAsUnavailable() {
+        for (int status : new int[] {401, 408, 429, 503}) {
+            when(client.reportBreakdown(eq("001-000123"), eq("rpt-" + status), any()))
+                    .thenThrow(RemoteCallException.error("rental", status, "ERR_" + status));
+            RentalIntakeOutcome outcome =
+                    adapter.reportBreakdown("001-000123", "rpt-" + status, ReportSubType.BRAKE, NOW);
+            assertThat(outcome.kind()).isEqualTo(RentalPort.Kind.UNAVAILABLE);
+        }
+
+        when(client.reportBreakdown(eq("001-000123"), eq("rpt-null"), any())).thenReturn(null);
+        assertThat(adapter.reportBreakdown("001-000123", "rpt-null", ReportSubType.BRAKE, NOW)
+                        .kind())
+                .isEqualTo(RentalPort.Kind.UNAVAILABLE);
+
+        when(client.reportBreakdown(eq("001-000123"), eq("rpt-409"), any()))
+                .thenThrow(RemoteCallException.error("rental", 409, "RNT_REQUEST_CONFLICT"));
+        RentalIntakeOutcome explicit = adapter.reportBreakdown("001-000123", "rpt-409", ReportSubType.BRAKE, NOW);
+        assertThat(explicit.kind()).isEqualTo(RentalPort.Kind.REJECTED);
+        assertThat(explicit.rejectCode()).isEqualTo("RNT_REQUEST_CONFLICT");
+    }
 }

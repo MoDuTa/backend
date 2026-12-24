@@ -55,6 +55,42 @@ class ReportTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ReportErrorCode.RPT_INVALID_INPUT);
+
+        String id40 = "001-" + "a".repeat(36);
+        String id41 = "001-" + "a".repeat(37);
+        Report ok = Report.createReturnIssue(
+                "rpt-40",
+                "req-40",
+                "user-1",
+                id40,
+                null,
+                new BigDecimal("37.5665000"),
+                new BigDecimal("126.9780000"),
+                id40,
+                null,
+                NOW);
+        assertThat(ok.getRentalId()).isEqualTo(id40);
+
+        assertThatThrownBy(() -> Report.createReturnIssue(
+                        "rpt-41",
+                        "req-41",
+                        "user-1",
+                        id41,
+                        null,
+                        new BigDecimal("37.5665000"),
+                        new BigDecimal("126.9780000"),
+                        null,
+                        null,
+                        NOW))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ReportErrorCode.RPT_INVALID_INPUT);
+
+        assertThatThrownBy(() -> Report.createUnlockFail(
+                        "rpt-42", "req-42", "user-1", UnlockTarget.RENT_REQUEST, null, id41, null, null, null, NOW))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode")
+                .isEqualTo(ReportErrorCode.RPT_INVALID_INPUT);
     }
 
     @Test
