@@ -1094,7 +1094,7 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 
 | 원본 링크 | 발행 서비스 | 토픽 | `alertType` | `causeId`의 형식 | 발행자의 `priority` · `validUntil` |
 |---|---|---|---|---|---|
-| [Rent 4.13](../rental/Rent_API명세서.md#ev-com-01) | 지역 rental | `{tenantId}.rental.ops-alert-requested` | RNT_COPY_SYNC_FAILED, RNT_TENANT_STATUS_FAILED, RNT_COMM_OUTAGE, RNT_BIKE_APPLY_DELAY, RNT_COPY_DIFF_LARGE, RNT_FEE_APPLY_DELAY | `{경보 종류}:{지자체 번호 또는 자전거 식별번호}:{시작 시각}` | URGENT · 24시간(안) |
+| [Rent 4.13](../rental/Rent_API명세서.md#ev-com-01) | 지역 rental | `{tenantId}.rental.ops-alert-requested` | RNT_COMM_OUTAGE, RNT_BIKE_APPLY_DELAY, RNT_COPY_SYNC_FAILED, RNT_COPY_DIFF_LARGE, RNT_FEE_APPLY_DELAY | `{경보 종류}:{지자체 번호 또는 자전거 식별번호}:{시작 시각}` | URGENT · 24시간(안) |
 | [Billing 4.3](../billing/Billing_API명세서.md#ev-com-01) | billing | `central.billing.ops-alert-requested` | BIL_CORRECTION_REJECTED, BIL_CHARGE_CONFLICT, BIL_PAYMENT_RESULT_MISMATCH, BIL_REFUND_RESULT_MISMATCH, BIL_WITHDRAWAL_CONFLICT, BIL_CHECK_OVERDUE, BIL_USAGE_MARK_STALE | 확인 건의 원인 번호, 대상 번호, `usage-stale:{기준일}` | URGENT · 24시간(안) |
 | [Payment 4.4](../payment/Payment_API명세서.md#ev-com-01) | payment | `central.payment.ops-alert-requested` | PAY_PAYMENT_UNRESOLVED, PAY_REFUND_UNRESOLVED, PAY_ABNORMAL_CANCEL_UNRESOLVED, PAY_ABNORMAL_CANCELED, PAY_ABNORMAL_CANCEL_REJECTED | `{alertType}:{businessId}` | URGENT · 24시간(안) |
 | [Settlement 4.1](../settlement/Settlement_API명세서.md#ev-com-01) | settlement | `central.settlement.ops-alert-requested` | SET_UNCLOSED_OVERDUE, SET_ANOMALY_ISOLATED | UUIDv7 | `SET_UNCLOSED_OVERDUE`(7일 지난 보류)는 NORMAL, `SET_ANOMALY_ISOLATED`는 URGENT · 24시간(안) |
@@ -1106,7 +1106,7 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | [Tenant 4.6](../tenant/Tenant_API명세서.md#ev-com-01) | tenant | `central.tenant.ops-alert-requested` | TNT_UNKNOWN_TENANT_EVENT, TNT_NUMBER_SHORTAGE, TNT_COPY_ACK_MISSING, TNT_NAME_CONFLICT_REPEATED | 받은 이벤트의 `eventId`, `number-shortage`, `{tenantId}:{changeNo}`, `{tenantId}:{정정 infoChangeNo}` | URGENT · 24시간(안) |
 | [Policy 4.5](../policy/Policy_API명세서.md#ev-com-01) | policy | `central.policy.ops-alert-requested` | POL_NOTICE_UNCONFIRMED, POL_TERMINATION_STALLED, POL_RECOVERY_IMPOSSIBLE | 공지 요청의 변경 번호(`change_id`), `termination:{지자체 번호}:{현재 적용 번호}`, `recovery:{지자체 번호}:{현재 적용 번호}` | URGENT · 24시간(안) |
 
-- 경보 종류는 11개 문서에 42개다. notification은 종류마다 따로 처리하지 않고 운영 채널의 문구에 `alertType`, `businessId`, `params`를 그대로 싣는다. 개인정보는 발행자가 넣지 않는다.
+- 경보 종류는 11개 문서에 총 41종이다. notification은 종류마다 따로 처리하지 않고 운영 채널의 문구에 `alertType`, `businessId`, `params`를 그대로 싣는다. 개인정보는 발행자가 넣지 않는다.
 - Bike 4종은 `validUntil`을 `expires_at`에 그대로 기록한다. 최초 요청 시각은 `validUntil`에서 24시간을 뺀 값이다. 경보 조건 발생 시각인 `occurredAt`과 수신 시각을 기산점으로 쓰지 않는다. 모든 채널에서 발송 직전 `현재 시각 < validUntil`을 확인하며 재전송은 기한을 연장하지 않는다.
 - `TNT_NAME_CONFLICT_REPEATED`는 tenant가 정정본 반영 뒤 재발한 경우에만 요청한다. 이전 번호의 지연·중복은 발행 대상에서 제외하고 같은 지자체·정정 번호 경보는 한 번만 처리한다.
 - 기본 운영 채널 장애로 전달되지 않은 것이 확인되면 `priority`가 `URGENT`인 것만 보조 채널로 보낸다(안, D-NTF-44). prediction의 복구 경보(`PRD_REFRESH_RECOVERED`)와 settlement의 7일 지난 보류 경보(`SET_UNCLOSED_OVERDUE`)만 `NORMAL`로 오고 나머지는 `URGENT`라서 그 둘을 뺀 경보가 보조 채널 대상이다(7장).
