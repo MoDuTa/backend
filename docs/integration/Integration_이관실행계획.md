@@ -37,7 +37,7 @@
 - **11개 시험 지역 × 602명**으로 구성했다. 600명은 거부 마감일 전부터 있던 회원이고 2명(601·602)은 거부 마감 뒤에 가입했다. 서울 001과 대전 004는 예시이며 실제 지자체의 운영 번호를 뜻하지 않는다.
 - 지역마다 기관 한 곳에 원천 시스템 두 개를 둔다. 회원 1~500번은 `SYS_MAIN`, 501번부터는 `SYS_ARCHIVE`다. 시연 번호는 지역 안에서만 유일하다.
 - 종료 확정본의 회원마다 이용권·반납 완료 이력·지갑을 하나씩 배정한다. 실자료에서는 회원마다 항목 수가 다르므로 회원 수로 거래 건수를 추정하지 않는다.
-- 전화번호와 이름은 Account 전용 자료(`account_only.csv`)에만 있고 모두 가상 값이다.
+- 전화번호와 이름은 Account 전용 자료(`account_only.csv`)에만 있고 모두 가상 값이다. 지역 회원 자료의 `memberDataRef`는 판마다 새로 부여한 무작위 참조다. 전체 목록과 회원별 객체 구분은 [원본 게시·조회안](Integration_API명세서.md#itg-s3-input)을 따른다. 시연에서는 Account 전용 객체들을 CSV 한 개로 대신한다.
 - [따릉이·타슈 매핑표](Integration_원본매핑.md)에서 공개 원본 열과 가상 회원 자료를 분리했다. 비공개 회원·권리 자료는 기관 원본의 열 이름, 단위, 상태 코드와 샘플을 받기 전까지 운영 변환에 쓰지 않는다.
 
 | 시연 번호 | 준비한 상황 | 확인할 결과 |
@@ -76,6 +76,16 @@
 | 10. 기한 점검 · F-ITG-15 | 개시 뒤 3년이 지나면 운영 중지 중에도 기존 하루 한 번 파기 작업에서 등록 결과 미확정·첫 로그인 대기 건 중 실제로 보낸 요청만 새 묶음 키로 API-ACC-62에서 확인한다. 사전 검사에서만 보류되거나 등록을 요청한 뒤 정정본이 오지 않은 회원도 전 판의 이력과 응답을 대조한다. | 기한 전 파기와 확인 실패 시 파기가 모두 0건이다. 기한 내 미로그인·미등록이 확정된 대상만 파기하고, 기한 내 로그인은 후속 처리로 넘긴다. 같은 입력으로 다시 실행해도 결과가 같다. |
 
 **대상자가 0명일 때** · 처음부터 명단과 확정본에 회원이 없으면 지역에 0건 근거만 남긴다. 이전 판에서라도 계정 사전 검사를 시도했다면 응답 유실·인수 0건도 철거 전 확인 범위에 넣는다. 이 경우 안내 대상이 없으면 빈 명단으로 검증한다.
+
+### 이관 원본 접근 시험(안 · AWS 연동 전)
+
+| 조건 | 통과 기준 |
+|---|---|
+| 자료 준비 작업과 수신자 모두 목록 조회가 거절됨 | 자료 준비 작업은 파일과 완료 목록을 쓰고 게시 기록에서 재통지한다. 지역 Integration과 중앙 Account는 각자 받은 목록과 허용된 객체만 읽는다. |
+| 지역 001의 완료 목록에 002 경로, Account 원문, 단말 키, 다른 버전 또는 인코딩된 경로 이탈 문자가 섞임 | 범위가 다른 참조는 읽기 전에 차단한다. IAM 연결 뒤에는 권한 밖의 객체를 직접 요청해도 거절되는지 따로 시험한다. |
+| 자료 준비 작업과 Integration이 모두 재시작하고 같은 통지가 두 번 도착함 | 새 업로드 없이 기한 내 유효한 미접수 자산만 한 번 접수한다. 게시 기록 유실·만료·정정 전 판은 대체 검색하지 않는다. |
+| 마감 명단과 종료 확정본에 같은 회원이 등장함 | 판마다 사전 검사 목록과 회원 참조가 다르다. 이전 판의 참조로 등록할 수 없다. 파일 위치만 달라진 기존 회원을 정정 대상으로 세지 않는다. |
+| 철회한 회원과 유효한 회원이 한 파일에 있음 | 철회한 회원의 원본 재수집과 전송을 즉시 막는다. 정정판으로 대체한 뒤 구판 파기 결과와 유효한 회원의 대조 결과를 확인한다. |
 
 ### 추가 통합 시험(12/22 · 아직 미실행)
 
@@ -185,6 +195,7 @@ import re
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 OUT = Path(__file__).resolve().parent / 'result'
 REQUIRED = {'sourceSystemId', 'legacyMemberId', 'issueSeq', 'memberDataRef'}
@@ -236,7 +247,7 @@ def make_batch(city, version):
     members, accounts, assets = [], [], []
     for i in numbers:
         key = key_of(i)
-        ref = f'REF_{city}_{key}'
+        ref = f's3://moduta-demo-migration-example01/{city}/account/members/ORG01/{version}/B01/records/{uuid4()}.json'
         members.append(dict(sourceSystemId='SYS_MAIN' if i <= 500 else 'SYS_ARCHIVE',
                             legacyMemberId=key, issueSeq='01', memberDataRef=ref))
         phone = f'010{city}{i:05d}'
@@ -342,8 +353,16 @@ def run(city, label):
 
     def register(folder, rows):
         # 기관 전체 사전 검사 뒤 문제가 없는 새 회원만 최대 500명씩 등록한다.
-        account = {r['memberDataRef']: r for r in load(folder / 'account_only.csv')}
+        # Account 모의 처리. 참조만 바뀐 경우를 원문 정정으로 보지 않는다.
+        account = {}
+        for record in load(folder / 'account_only.csv'):
+            ref = record.pop('memberDataRef')
+            assert ref not in account
+            account[ref] = record
         refs = {r['legacyMemberId']: r['memberDataRef'] for r in rows}
+        base = f's3://moduta-demo-migration-example01/{city}/account/members/ORG01/{folder.name}/B01/'
+        assert len(base + 'manifest.json') <= 200
+        assert all(ref.startswith(base + 'records/') and ref.endswith('.json') for ref in refs.values())
         assert set(account) == set(refs.values()) and len(account) == len(rows)
         blocked = acct.precheck({k: account[ref] for k, ref in refs.items()})
         reason = {'INVALID': 'PHONE_INVALID', 'DUPLICATE': 'PHONE_DUPLICATE', 'CONFLICT': 'OWNER_CONFLICT'}
