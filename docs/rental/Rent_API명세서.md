@@ -145,7 +145,7 @@
 | 값 | 푼 뒤의 항목 |
 |---|---|
 | 허가 토큰 `permitToken` | `formatVersion`, `purpose`(`RENT` 대여 요청, `TEMP_UNLOCK` 임시잠금 해제, `STATUS_CHECK` 상태 확인), `bikeNo`, `requestId`, `issueNo`(발급 번호, JSON 정수), `serverKeyId`(그 지자체의 서버 서명 키 ID. `rnt-{지자체 번호}-sign-{yyyymm}-v{n}`, D-RNT-174). 시각과 이용자는 담지 않음 |
-| 단말 응답 `deviceResponse` | `purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`(단말 난수. 16~64바이트의 Base64. 상태 확인이거나 이미 해제를 실행한 요청이면 없음, D-RNT-173), `ephemeralPublicKey`(단말 임시 공개키. X25519 32바이트의 Base64 44자. `deviceNonce`가 있을 때만, D-RNT-171), `lockState`(`LOCKED`, `OPEN`), `hasSession`, `recentEvents[]`(최근 해제·잠금 기록, 아래 사건과 같은 항목. rental이 이미 확인해 단말이 원문을 지운 해제 사건은 `content.deviceNonce`가 null이고, 그 뒤 재부팅했으면 `elapsedMs`도 null), `bootNo`, `elapsedMs`. 세션 종료 증거(세션 키 요청에 답한 단말 응답, [Simulator API-SIM-15](../simulator/Simulator_API명세서.md#api-sim-15))는 허가 토큰 없이 만든 응답이라 `issueNo`, `deviceNonce`, `ephemeralPublicKey`를 생략하고 서명 대상에도 넣지 않음. 이때 `purpose`는 `SESSION_END`, `requestId`는 그 세션을 만든 요청 번호(대여 요청 번호). rental은 `recentEvents[]`의 `SESSION_END` 사건에 담긴 `rentalId`로 소속을 확인함(D-RNT-165) |
+| 단말 응답 `deviceResponse` | `purpose`, `bikeNo`, `requestId`, `issueNo`, `deviceNonce`(단말 난수. 16~64바이트의 Base64. 상태 확인이거나 이미 해제를 실행한 요청이면 없음, D-RNT-173), `ephemeralPublicKey`(단말 임시 공개키. X25519 32바이트의 Base64 44자. `deviceNonce`가 있을 때만, D-RNT-171), `lockState`(`LOCKED`, `OPEN`), `hasSession`, `recentEvents[]`(최근 해제·잠금 기록, 아래 사건과 같은 항목. rental이 이미 확인해 단말이 원문을 지운 해제 사건은 `content.deviceNonce`가 null이고, 그 뒤 재부팅했으면 `elapsedMs`도 null), `bootNo`, `elapsedMs`. 세션 종료 증거(세션 키 요청에 답한 단말 응답, [Simulator API-SIM-15](../simulator/Simulator_API명세서.md#api-sim-15))는 허가 토큰 없이 만든 응답이라 `issueNo`, `deviceNonce`, `ephemeralPublicKey`를 생략하고 서명 대상에도 넣지 않음. 이때 `purpose`는 `SESSION_END`, `requestId`는 그 세션을 만든 허가값의 `requestId`(대여로 만든 세션이면 대여 요청 번호, 임시잠금 해제 승인으로 만든 세션이면 임시잠금 해제 요청 번호). rental은 `recentEvents[]`의 `SESSION_END` 사건에 담긴 `rentalId`로 소속을 확인함(D-RNT-165) |
 | 허가값 `permit` | `purpose`, `bikeNo`, `rentalId`, `requestId`, `deviceNonce`, `sessionKeyEnc`(단말 임시 공개키로 암호화한 세션 키. Base64 108자, 아래 암호화 규칙), `sessionValidSeconds`(세션 유효 시간), `ackSeq`(확인 순번), `serverKeyId` |
 | 사건 `event` | `eventSeq`, `eventType`, `rentalId`, `requestId`, `bootNo`, `elapsedMs`, `content` |
 | 미실행 증명 `notExecutedProof` | 단말이 한 허가값을 만료로 실행하지 않았다고 서명한 거절(R-RNT-05 1번). `purpose`, `bikeNo`, `requestId`, `deviceNonce`(그 허가값의 단말 난수), `permitRef`(발급했던 그 허가값의 `permit.signature` Base64 문자열 그대로, 88자), `bootNo`, `elapsedMs`. rental은 요청 번호·단말 난수·`permitRef`가 발급한 허가값과 모두 같을 때만 증명으로 받음(D-RNT-165) |
@@ -384,7 +384,7 @@ Content-Type: application/json
 - POST `/me/rental/bikes/{bikeNo}/device-evidences` · S2 단말 증거 전달(F-RNT-01 9단계·A5-3, F-RNT-03 A2 보조 반납 확인, F-RNT-04 4단계·A1-5, F-RNT-06 5단계) · R-RNT-04·05·06·07·09, D-RNT-75
 - 로그인한 사람이면 누구든 전달할 수 있습니다(대여한 본인, 다음 이용자, 배송기사). 단말 서명으로 믿습니다(R-RNT-07). 탈퇴 처리 중 세션도 반납에 필요하므로 허용합니다(Gateway R-GWY-03).
 - 증거마다 서명과 소속(그 자전거의 대여 요청·대여인지)을 확인하고, 아직 처리하지 않은 사건만 사건 종류에 따라 판정합니다. 해제 결과·열림 기록·미실행 증명은 대여 요청 판정(발급한 허가값이 모두 미실행으로 증명되면 실패 확정, F-RNT-01 P2), 잠금 결과는 반납 판정, 임시잠금 해제는 이용 상태 변경, 세션 종료는 기록만 합니다. 관리자 반납 보정으로 끝난 대여의 잠금 결과면 한 요청에 담긴 사건을 모두 기록한 뒤 종료 시각을 앞당길지 봅니다(F-RNT-03 A4, D-RNT-181).
-- 미실행 증명은 `requestId`, `deviceNonce`, `permitRef`가 발급해 둔 허가값의 요청 번호, 단말 난수, 서명(Base64 문자열)과 모두 같을 때만 받아들입니다. 하나라도 다르면 소속 오류(E2)로 버립니다. 세션 종료 증거인 단말 응답에는 `issueNo`와 `deviceNonce`가 없습니다(1.3, D-RNT-165).
+- 미실행 증명은 `requestId`, `deviceNonce`, `permitRef`가 발급해 둔 허가값의 요청 번호, 단말 난수, 서명(Base64 문자열)과 모두 같을 때만 받아들입니다. 하나라도 다르면 소속 오류(E2)로 버립니다. 세션 종료 증거인 단말 응답에는 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없습니다(1.3, D-RNT-165).
 - 증거별 접수 결과를 돌려줍니다. 서명·소속 오류(E2), 이미 처리한 사건(E3), 늦게 온 앞 사건(E4)은 HTTP 오류가 아니라 증거별 `result` 값입니다. 앱은 접수 결과를 받은 증거를 지웁니다.
 - 전달자가 그 대여 요청·대여의 이용자일 때만 `rentRequest`·`rental`을 채웁니다. 다른 사람의 대여 정보는 주지 않습니다.
 - 서버에 연결되지 않으면(E1) 앱이 보관했다가 연결되면 다시 보냅니다.
@@ -1802,7 +1802,7 @@ Content-Type: application/json
 | body | lockedStationId | string | N | 잠근 대여소 | 그 지자체의 대여소 |
 | body | latitude | number | Y | 신고 위치(위도) | −90~90 |
 | body | longitude | number | Y | 신고 위치(경도) | −180~180 |
-| body | sessionEndEvidence | object | N | 세션 종료 증거. `signedPayload`, `signature`(1.3). 푼 항목에 `issueNo`와 `deviceNonce`가 없음(D-RNT-165) | 서명·소속이 틀리면 증거만 버리고 신고는 접수 |
+| body | sessionEndEvidence | object | N | 세션 종료 증거. `signedPayload`, `signature`(1.3). 푼 항목에 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없음(D-RNT-165) | 서명·소속이 틀리면 증거만 버리고 신고는 접수 |
 | body | content | string | N | 신고 내용 | 500자 이하(Report D-RPT-22) |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
