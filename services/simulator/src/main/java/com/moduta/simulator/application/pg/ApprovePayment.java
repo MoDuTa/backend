@@ -2,6 +2,7 @@ package com.moduta.simulator.application.pg;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.log.LogContext;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.application.pg.dto.ApprovePaymentCommand;
 import com.moduta.simulator.application.pg.dto.ApprovePaymentResult;
 import com.moduta.simulator.application.pg.mapper.MockTradeResultMapper;
@@ -11,8 +12,8 @@ import com.moduta.simulator.domain.anomaly.AnomalySettingRepository;
 import com.moduta.simulator.domain.anomaly.AnomalyType;
 import com.moduta.simulator.domain.pg.MockPayment;
 import com.moduta.simulator.domain.pg.MockPaymentRepository;
-import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -28,7 +29,7 @@ public class ApprovePayment {
     private final AnomalySettingRepository anomalies;
     private final MockTradeResultMapper mapper;
     private final PgProperties properties;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     /**
      * 승인하고 답한다.
@@ -58,7 +59,7 @@ public class ApprovePayment {
     /** 처음 온 결제 번호면 기록하고, 아니면 처음 기록을 읽는다. */
     private MockPayment recordFirst(ApprovePaymentCommand command) {
         // DB가 마이크로초까지 저장한다. 처음 답과 다시 온 요청의 답이 같도록 먼저 자른다
-        OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+        OffsetDateTime now = databaseTime.now().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC);
         MockPayment requested = MockPayment.create(
                 command.getPaymentId(),
                 command.getAmount(),

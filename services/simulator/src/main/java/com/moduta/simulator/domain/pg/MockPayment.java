@@ -59,7 +59,7 @@ public class MockPayment {
         return amount == otherAmount && mockCard == otherCard;
     }
 
-    /** 늦은 승인만 시각을 본다. 나머지도 보면 시계가 조금 늦은 다른 pod가 이미 답한 거래를 없다고 한다. */
+    /** 늦은 승인만 시각을 본다. 나머지도 보면 DB의 시계를 맞춰 시각이 조금 뒤로 갔을 때 이미 답한 거래를 없다고 한다. */
     public boolean isVisibleAt(OffsetDateTime now) {
         return mockCard != MockCard.LATE_APPROVE || !visibleAt.isAfter(now);
     }
