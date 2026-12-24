@@ -1,0 +1,603 @@
+package com.moduta.rental.regional.application.device;
+
+import static com.moduta.rental.regional.application.copy.CopyTestConfig.BIKE;
+import static com.moduta.rental.regional.application.copy.CopyTestConfig.START;
+import static com.moduta.rental.regional.application.copy.CopyTestConfig.STATION;
+import static com.moduta.rental.regional.application.copy.CopyTestConfig.json;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.testing.MovableClock;
+import com.moduta.common.event.testing.OutboxEvents;
+import com.moduta.rental.regional.application.copy.ApplyBikeChange;
+import com.moduta.rental.regional.application.copy.CopyTest;
+import com.moduta.rental.regional.application.copy.CopyTestConfig.CopyFixture;
+import com.moduta.rental.regional.application.device.TestDevice.TestEvent;
+import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageCommand;
+import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageCommand.SignedEvent;
+import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageResult;
+import com.moduta.rental.regional.domain.RentalErrorCode;
+import com.moduta.rental.regional.domain.copy.BikeSnapshot;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+@CopyTest
+class ReceiveDeviceEventsTest {
+
+    private static final String OTHER_BIKE = "001-000002";
+    private static final long HOUR = 3_600_000;
+    private static final JsonMapper JSON = new JsonMapper();
+
+    @Autowired
+    ReceiveDeviceEvents receiveDeviceEvents;
+
+    @Autowired
+    ApplyBikeChange applyBikeChange;
+
+    @Autowired
+    MovableClock clock;
+
+    @Autowired
+    CopyFixture fixture;
+
+    TestDevice device;
+
+    @BeforeEach
+    void register() {
+        device = TestDevice.on(BIKE);
+        applyBikeChange.execute(device.asset(1));
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 2·7단계 처음 받은 사건을 저장하고 확인 순번을 돌려준다")
+    void storesEvents() {
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(device.eventReport(
+                3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR - 5_000), TestEvent.lockWithoutRental(2, 3, HOUR)));
+
+        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(result.getDiscardedSeqs()).isEmpty();
+        assertThat(fixture.row("SELECT * FROM device_event WHERE event_seq = 1"))
+                .containsEntry("bike_no", BIKE)
+                .containsEntry("event_type", "LOCK_RESULT")
+                .containsEntry("rental_id", null)
+                .containsEntry("received_via", "LTE")
+                .containsEntry("handling", "RECORDED");
+        assertThat(fixture.row("SELECT * FROM device_cursor"))
+                .containsEntry("bike_no", BIKE)
+                .containsEntry("ack_seq", 2L)
+                .containsEntry("last_boot_no", 3L);
+        assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    @Test
+    @DisplayName("R-RNT-06 사건 시각은 받은 시각에서 경과 시간과 전송 지연 상한 10초를 뺀 기준점으로 계산한다(D-RNT-185)")
+    void calculatesTime() {
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR - 60_000)));
+
+        assertThat(fixture.count("device_boot_anchor WHERE boot_from = '2026-12-24T07:59:50+09:00'"
+                        + " AND boot_to = '2026-12-24T08:00:00+09:00'"))
+                .isOne();
+        assertThat(fixture.count("device_event WHERE occurred_from = '2026-12-24T08:58:50+09:00'"
+                        + " AND occurred_to = '2026-12-24T08:59:00+09:00'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("R-RNT-06 같은 부팅의 메시지가 더 오면 기준점을 좁히고, 상한보다 늦게 온 메시지로는 넓히지 않는다(D-RNT-185)")
+    void narrowsAnchor() {
+        // 부팅은 08:00:00. 첫 메시지는 4초, 다음은 1초, 마지막은 30초 늦게 왔다
+        send(Duration.ofSeconds(4), HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+        assertAnchor("07:59:54", "08:00:04");
+        send(Duration.ofSeconds(61), HOUR + 60_000, TestEvent.lockWithoutRental(2, 3, HOUR));
+        assertAnchor("07:59:54", "08:00:01");
+        send(Duration.ofSeconds(150), HOUR + 120_000, TestEvent.lockWithoutRental(3, 3, HOUR));
+        assertAnchor("07:59:54", "08:00:01");
+    }
+
+    @Test
+    @DisplayName("R-RNT-06 첫 메시지가 상한보다 늦게 왔으면 다음 메시지로 앞뒤가 맞는 범위를 다시 잡는다(D-RNT-185)")
+    void replacesWrongAnchor() {
+        send(Duration.ofSeconds(60), HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+        assertAnchor("08:00:50", "08:01:00");
+        send(Duration.ofSeconds(121), HOUR + 120_000, TestEvent.lockWithoutRental(2, 3, HOUR));
+        assertAnchor("07:59:51", "08:00:01");
+    }
+
+    @Test
+    @DisplayName("R-RNT-06 기준점이 없는 앞 부팅의 사건은 시각을 비워 저장한다")
+    void leavesUnknownTime() {
+        receiveDeviceEvents.execute(device.eventReport(4, 1_000, TestEvent.lockWithoutRental(1, 3, HOUR)));
+
+        assertThat(fixture.row("SELECT * FROM device_event"))
+                .containsEntry("occurred_from", null)
+                .containsEntry("occurred_to", null);
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 E3 몇 시간 뒤 늦게 도착한 사건도 저장하고, 시각은 도착 시각과 무관하게 계산한다")
+    void acceptsLateEvent() {
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+        clock.advance(Duration.ofHours(5));
+
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(
+                device.eventReport(3, 6 * HOUR, TestEvent.lockWithoutRental(2, 3, HOUR + 60_000)));
+
+        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(fixture.count("device_event WHERE event_seq = 2 AND occurred_to = '2026-12-24T09:01:00+09:00'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 7단계 응답을 못 받은 단말이 같은 사건을 다시 보내면 한 번만 저장하고 같은 확인 순번을 준다")
+    void storesOnce() {
+        ReceiveDeviceMessageCommand report = device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+
+        receiveDeviceEvents.execute(report);
+        ReceiveDeviceMessageResult again = receiveDeviceEvents.execute(report);
+
+        assertThat(again.getAckSeq()).isEqualTo(1);
+        assertThat(fixture.count("device_event")).isOne();
+    }
+
+    @Test
+    @DisplayName("부록 B.1 확인 순번은 빈 곳에서 멈추고, 빈 사건이 오면 이어서 올라간다")
+    void stopsAtGap() {
+        ReceiveDeviceMessageResult withGap = receiveDeviceEvents.execute(device.eventReport(
+                3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR), TestEvent.lockWithoutRental(3, 3, HOUR)));
+        assertThat(withGap.getAckSeq()).isEqualTo(1);
+
+        ReceiveDeviceMessageResult filled =
+                receiveDeviceEvents.execute(device.eventReport(3, HOUR + 1, TestEvent.lockWithoutRental(2, 3, HOUR)));
+        assertThat(filled.getAckSeq()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 E1 사건 하나의 서명이 틀리면 그 사건만 버리고, 확인 순번은 버린 사건을 넘어간다")
+    void discardsBadEvent() {
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(device.eventReport(
+                3,
+                HOUR,
+                TestEvent.lockWithoutRental(3, 3, HOUR),
+                TestEvent.lockWithoutRental(2, 3, HOUR).signedBy(TestDevice.on(BIKE)),
+                TestEvent.lockWithoutRental(1, 3, HOUR)));
+
+        assertThat(result.getAckSeq()).isEqualTo(3);
+        assertThat(result.getDiscardedSeqs()).containsExactly(2L);
+        assertThat(fixture.texts("SELECT event_seq::text FROM device_event ORDER BY event_seq"))
+                .containsExactly("1", "3");
+        assertThat(fixture.row("SELECT * FROM anomaly"))
+                .containsEntry("anomaly_type", "BAD_SIGNATURE")
+                .containsEntry("bike_no", BIKE);
+        assertThat(evidence()).containsEntry("reason", "EVENT_SIGNATURE").containsEntry("eventSeq", 2);
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 7단계 버린 사건을 다시 보내면 같은 순번을 버렸다고 답하고, 기록과 이상 건은 늘리지 않는다")
+    void discardsAgain() {
+        ReceiveDeviceMessageCommand report = device.eventReport(
+                3,
+                HOUR,
+                TestEvent.lockWithoutRental(1, 3, HOUR).signedBy(TestDevice.on(BIKE)),
+                TestEvent.of(2, "SESSION_END", "001-NONE", null, 3, HOUR));
+        receiveDeviceEvents.execute(report);
+
+        ReceiveDeviceMessageResult again = receiveDeviceEvents.execute(report);
+
+        assertThat(again.getAckSeq()).isEqualTo(2);
+        assertThat(again.getDiscardedSeqs()).containsExactly(1L, 2L);
+        assertThat(fixture.count("device_event")).isOne();
+        assertThat(fixture.texts("SELECT anomaly_type FROM anomaly ORDER BY anomaly_type"))
+                .containsExactly("BAD_SIGNATURE", "NOT_OWNED");
+    }
+
+    @Test
+    @DisplayName("부록 B.1 다른 자전거의 대여 번호나 다른 대여의 요청 번호가 담긴 사건은 소속 오류로 버린다")
+    void discardsNotOwned() {
+        applyBikeChange.execute(TestDevice.on(OTHER_BIKE).asset(1));
+        fixture.addRental("001-R1", BIKE, "U1", "RIDING");
+        fixture.addRental("001-R2", OTHER_BIKE, "U2", "RIDING");
+        addTempUnlock("001-T2", "001-R2");
+
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(device.eventReport(
+                3,
+                HOUR,
+                TestEvent.of(1, "LOCK_RESULT", "001-R2", null, 3, HOUR),
+                TestEvent.of(2, "UNLOCK_EXEC", "001-R1", "001-T2", 3, HOUR),
+                TestEvent.of(3, "SESSION_END", "001-NONE", null, 3, HOUR)));
+
+        assertThat(result.getDiscardedSeqs()).containsExactly(1L, 2L, 3L);
+        assertThat(result.getAckSeq()).isEqualTo(3);
+        assertThat(fixture.texts("SELECT handling FROM device_event"))
+                .containsExactly("NOT_OWNED", "NOT_OWNED", "NOT_OWNED");
+        assertThat(fixture.row("SELECT * FROM anomaly"))
+                .containsEntry("anomaly_type", "NOT_OWNED")
+                .containsEntry("related_id", "001-R2");
+    }
+
+    @Test
+    @DisplayName("D-RNT-75 세션 종료는 기록만 한다")
+    void recordsSessionEnd() {
+        fixture.addRental("001-R1", BIKE, "U1", "RIDING");
+
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(
+                device.eventReport(3, HOUR, TestEvent.of(1, "SESSION_END", "001-R1", null, 3, HOUR)));
+
+        assertThat(result.getAckSeq()).isEqualTo(1);
+        assertThat(fixture.row("SELECT * FROM device_event"))
+                .containsEntry("handling", "RECORDED")
+                .containsEntry("rental_id", "001-R1");
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 2단계 판정이 필요한 사건은 판정하기 전에 확인해 주지 않아 단말이 다시 보낸다")
+    void holdsUnjudged() {
+        fixture.addRental("001-R1", BIKE, "U1", "RIDING");
+        addTempUnlock("001-T1", "001-R1");
+
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(device.eventReport(
+                3,
+                HOUR,
+                TestEvent.lockWithoutRental(1, 3, HOUR),
+                TestEvent.of(2, "UNLOCK_EXEC", "001-R1", "001-R1", 3, HOUR),
+                TestEvent.of(3, "UNLOCK_RESULT", "001-R1", "001-T1", 3, HOUR),
+                TestEvent.of(4, "SESSION_END", "001-R1", null, 3, HOUR)));
+
+        assertThat(result.getAckSeq()).isEqualTo(1);
+        assertThat(result.getDiscardedSeqs()).isEmpty();
+        assertThat(fixture.texts("SELECT event_seq::text FROM device_event ORDER BY event_seq"))
+                .containsExactly("1", "4");
+        assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 3단계 사건 메시지도 위치 확인 시각과 LTE 수신 시각을 단말이 보낸 시각으로 갱신한다")
+    void touchesLastSeen() {
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+
+        assertThat(fixture.count("bike_last_seen WHERE located_at = '2026-12-24T09:00:00+09:00'"
+                        + " AND lte_received_at = located_at AND last_latitude IS NULL AND is_locked IS NULL"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 3·6단계 먼저 보낸 사건 메시지가 늦게 오면 수신 시각을 되돌리지 않고 LTE 이상도 풀지 않는다")
+    void ignoresOlderMessage() {
+        clock.advance(Duration.ofMinutes(1));
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR + 60_000, TestEvent.lockWithoutRental(1, 3, HOUR)));
+        faultLte(1, 0);
+
+        ReceiveDeviceMessageResult result =
+                receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(2, 3, HOUR)));
+
+        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(fixture.count("bike_last_seen WHERE lte_received_at = '2026-12-24T09:01:00+09:00'"))
+                .isOne();
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "ACTIVE");
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 6단계 LTE 이상을 지정한 자전거면 해제로 바꾸고 새 순번의 EV-RNT-10을 한 번 보낸다(D-RNT-104)")
+    void clearsLteFault() {
+        faultLte(2, 0);
+        fixture.jdbc()
+                .sql("UPDATE usage_restriction SET ops_alerted_at = ?")
+                .param(START)
+                .update();
+
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR + 1, TestEvent.lockWithoutRental(2, 3, HOUR)));
+
+        assertThat(fixture.restriction(BIKE, 2))
+                .containsEntry("status", "CLEARED")
+                .containsEntry("clear_seq", 3L)
+                .containsEntry("ops_alerted_at", null);
+        assertThat(fixture.count("usage_restriction WHERE next_send_at = '2026-12-24T09:10:00+09:00'"))
+                .isOne();
+        assertThat(fixture.row("SELECT * FROM bike_usage")).containsEntry("lte_fault_at", null);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10"))
+                .singleElement()
+                .satisfies(event -> {
+                    assertThat(event.topic()).isEqualTo("001.rental.bike-restriction-requested");
+                    assertThat(event.messageKey()).isEqualTo(BIKE);
+                    assertThat(event.schemaVersion()).isEqualTo(1);
+                    assertThat(event.payload())
+                            .isEqualTo(
+                                    json("{\"bikeNo\":\"001-000001\",\"reasonType\":\"LTE_FAULT\",\"action\":\"CLEAR\","
+                                            + "\"setSeq\":3,\"occurredAt\":\"2026-12-24T09:00:00+09:00\"}"));
+                });
+    }
+
+    @Test
+    @DisplayName("R-RNT-14 bike가 반영하기 전에 LTE 이상이 풀려 다시 빌려줄 수 있게 되면 재고를 늘리고 EV-RNT-05를 보낸다")
+    void restoresStock() {
+        fixture.placeIdle(BIKE, STATION);
+        fixture.setStock(STATION, 2, 5);
+        faultLte(1, 0);
+
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+
+        assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 3);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-05"))
+                .extracting(event -> event.payload().get("changedAt").asString())
+                .containsExactly("2026-12-24T09:00:00+09:00");
+    }
+
+    @Test
+    @DisplayName("R-RNT-14 LTE 이상이 풀려도 반영을 기다리는 다른 제한이 있으면 재고를 바꾸지 않는다")
+    void keepsStockWhileRestricted() {
+        fixture.placeIdle(BIKE, STATION);
+        fixture.setStock(STATION, 2, 5);
+        faultLte(1, 0);
+        fixture.restrict(BIKE, "BREAKDOWN_REPORT", null, 1);
+
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+
+        assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 2);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10")).hasSize(1);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-05")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("R-RNT-14 bike가 이미 반영한 LTE 이상이면 해제만 요청하고, 재고는 bike가 운영으로 바꾼 뒤에 늘린다")
+    void leavesStockToBike() {
+        applyBikeChange.execute(
+                BikeSnapshot.of("001", BIKE, 2L, "DEVICE_CHECK", device.publicKey(), null, null, List.of()));
+        fixture.placeIdle(BIKE, STATION);
+        fixture.setStock(STATION, 2, 5);
+        faultLte(1, 1);
+
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("clear_seq", 2L);
+        assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 2);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 1단계 만료 전 이전 키로 온 메시지는 사건만 저장하고 수신 시각과 LTE 이상은 그대로 둔다(D-RNT-186)")
+    void acceptsPreviousKey() {
+        TestDevice replaced = device;
+        applyBikeChange.execute(TestDevice.on(BIKE).assetReplacing(replaced, START.plusMinutes(1), 2));
+        faultLte(1, 0);
+
+        ReceiveDeviceMessageResult result =
+                receiveDeviceEvents.execute(replaced.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+
+        assertThat(result.getAckSeq()).isEqualTo(1);
+        assertThat(fixture.count("device_event")).isOne();
+        assertThat(fixture.count("bike_last_seen")).isZero();
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "ACTIVE");
+        assertThat(OutboxEvents.all(fixture.jdbc())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 E1 만료된 이전 키는 만료 시각부터 거절하고 이상 건을 남긴다(D-RNT-146)")
+    void rejectsExpiredKey() {
+        TestDevice replaced = device;
+        applyBikeChange.execute(TestDevice.on(BIKE).assetReplacing(replaced, START, 2));
+
+        assertRejected(
+                replaced.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)),
+                RentalErrorCode.RNT_DEVICE_SIGNATURE_INVALID,
+                "EXPIRED_KEY");
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 E1 사본에 없는 키로 서명한 메시지는 거절하고 이상 건을 남긴다(D-RNT-105)")
+    void rejectsUnknownKey() {
+        assertRejected(
+                TestDevice.on(BIKE).eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)),
+                RentalErrorCode.RNT_DEVICE_SIGNATURE_INVALID,
+                "UNKNOWN_KEY");
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 E1 분실·탈취로 사본에서 키를 뺀 단말의 메시지는 거절하고 이상 건을 남긴다(D-RNT-105)")
+    void rejectsRemovedKey() {
+        applyBikeChange.execute(BikeSnapshot.of("001", BIKE, 2L, "ACTIVE", null, null, null, List.of()));
+
+        assertRejected(
+                device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)),
+                RentalErrorCode.RNT_DEVICE_SIGNATURE_INVALID,
+                "UNKNOWN_KEY");
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 E1 현재 키를 적었어도 메시지의 서명이 틀리면 거절하고 이상 건을 남긴다")
+    void rejectsBadSignature() {
+        ReceiveDeviceMessageCommand forged =
+                TestDevice.on(BIKE).eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+
+        assertRejected(
+                ReceiveDeviceMessageCommand.builder()
+                        .bikeNo(BIKE)
+                        .deviceKey(device.publicKey())
+                        .signedPayload(forged.getSignedPayload())
+                        .signature(forged.getSignature())
+                        .events(forged.getEvents())
+                        .build(),
+                RentalErrorCode.RNT_DEVICE_SIGNATURE_INVALID,
+                "MESSAGE_SIGNATURE");
+    }
+
+    @Test
+    @DisplayName("F-RNT-16 E2 등록되지 않은 자전거의 메시지는 버리고 이상 건을 남긴다")
+    void rejectsUnknownBike() {
+        assertRejected(
+                TestDevice.on(OTHER_BIKE).eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)),
+                RentalErrorCode.RNT_BIKE_NOT_FOUND,
+                "UNKNOWN_BIKE");
+    }
+
+    @Test
+    @DisplayName("D-RNT-187 같은 자전거의 서명 불일치는 한국 시각으로 하루 한 건만 남긴다")
+    void leavesOneAnomalyPerDay() {
+        ReceiveDeviceMessageCommand rejected =
+                TestDevice.on(BIKE).eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> receiveDeviceEvents.execute(rejected)).isInstanceOf(BusinessException.class);
+        }
+        assertThat(fixture.count("anomaly")).isOne();
+
+        clock.moveTo(START.plusDays(1).withHour(0).toZonedDateTime());
+        assertThatThrownBy(() -> receiveDeviceEvents.execute(rejected)).isInstanceOf(BusinessException.class);
+        assertThat(fixture.texts("SELECT dedupe_key FROM anomaly ORDER BY dedupe_key"))
+                .containsExactly("BAD_SIGNATURE:001-000001:2026-12-24", "BAD_SIGNATURE:001-000001:2026-12-25");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+        "bikeNo, 001-000002",
+        "bootNo, -1",
+        "bootNo, 1.5",
+        "elapsedMs, 9223372036854775807",
+        "elapsedMs, text",
+        "eventSeqs, 1"
+    })
+    @DisplayName("API-RNT-11 서명은 맞지만 푼 항목이 계약과 다르면 400이고 아무것도 저장하지 않는다")
+    void rejectsInvalidReport(String field, String value) {
+        TestEvent event = TestEvent.lockWithoutRental(1, 3, HOUR);
+        Map<String, Object> body = device.reportBody(3, HOUR, event);
+        body.put(field, value.matches("-?[0-9.]+") ? new BigDecimal(value) : value);
+
+        assertInvalid(device.message(body, event));
+    }
+
+    @Test
+    @DisplayName("API-RNT-11 eventSeqs와 사건의 개수·순번이 다르거나 순번이 겹치면 400이다")
+    void rejectsMismatchedEvents() {
+        TestEvent first = TestEvent.lockWithoutRental(1, 3, HOUR);
+        TestEvent second = TestEvent.lockWithoutRental(2, 3, HOUR);
+
+        assertInvalid(device.message(device.reportBody(3, HOUR, first, second), first));
+        assertInvalid(device.message(device.reportBody(3, HOUR, first, second), second, first));
+        assertInvalid(device.eventReport(3, HOUR, first, first));
+    }
+
+    @Test
+    @DisplayName("API 명세서 1.3 사건의 종류나 번호가 계약과 다르면 400이다")
+    void rejectsInvalidEvent() {
+        assertInvalidEvent(event -> event.with("eventType", "UNKNOWN"));
+        assertInvalidEvent(event -> event.with("eventType", "UNLOCK_EXEC").with("rentalId", "001-R1"));
+        assertInvalidEvent(event -> event.with("requestId", "001-R1"));
+        assertInvalidEvent(event -> event.with("eventType", "SESSION_END"));
+        assertInvalidEvent(event -> event.with("rentalId", "x".repeat(41)));
+        assertInvalidEvent(event -> event.with("content", null));
+    }
+
+    @Test
+    @DisplayName("API-RNT-11 서명한 원문이나 서명이 Base64가 아니면 400이고 이상 건도 남기지 않는다")
+    void rejectsNonBase64() {
+        ReceiveDeviceMessageCommand valid = device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+        SignedEvent event = valid.getEvents().getFirst();
+
+        assertInvalid(command("%", valid.getSignature(), event));
+        assertInvalid(command(valid.getSignedPayload(), "%", event));
+        assertInvalid(command(
+                valid.getSignedPayload(),
+                valid.getSignature(),
+                SignedEvent.builder()
+                        .signedPayload(event.getSignedPayload())
+                        .signature("%")
+                        .build()));
+        assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    private ReceiveDeviceMessageCommand command(String signedPayload, String signature, SignedEvent event) {
+        return ReceiveDeviceMessageCommand.builder()
+                .bikeNo(BIKE)
+                .deviceKey(device.publicKey())
+                .signedPayload(signedPayload)
+                .signature(signature)
+                .events(List.of(event))
+                .build();
+    }
+
+    private void assertInvalidEvent(UnaryOperator<TestEvent> change) {
+        assertInvalid(device.eventReport(3, HOUR, change.apply(TestEvent.lockWithoutRental(1, 3, HOUR))));
+    }
+
+    private void assertInvalid(ReceiveDeviceMessageCommand command) {
+        assertThatThrownBy(() -> receiveDeviceEvents.execute(command))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(RentalErrorCode.RNT_INVALID_REQUEST));
+        assertThat(fixture.count("device_cursor")).isZero();
+        assertThat(fixture.count("device_event")).isZero();
+        assertThat(fixture.count("bike_last_seen")).isZero();
+    }
+
+    private void assertRejected(ReceiveDeviceMessageCommand command, RentalErrorCode code, String reason) {
+        assertThatThrownBy(() -> receiveDeviceEvents.execute(command))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(code));
+        assertThat(fixture.count("device_cursor")).isZero();
+        assertThat(fixture.count("device_event")).isZero();
+        assertThat(fixture.row("SELECT * FROM anomaly"))
+                .containsEntry("anomaly_type", "BAD_SIGNATURE")
+                .containsEntry("bike_no", command.getBikeNo())
+                .containsEntry("status", "OPEN");
+        assertThat(evidence()).containsEntry("reason", reason).containsEntry("deviceKey", command.getDeviceKey());
+    }
+
+    /** 09:00을 0으로 볼 때 {@code receivedAfter}에 받은 메시지 */
+    private void send(Duration receivedAfter, long elapsedMs, TestEvent event) {
+        clock.moveTo(START.plus(receivedAfter).toZonedDateTime());
+        receiveDeviceEvents.execute(device.eventReport(3, elapsedMs, event));
+    }
+
+    private void assertAnchor(String from, String to) {
+        assertThat(fixture.count(
+                        "device_boot_anchor WHERE boot_from = '2026-12-24T%s+09:00' AND boot_to = '2026-12-24T%s+09:00'"
+                                .formatted(from, to)))
+                .isOne();
+    }
+
+    private Map<String, Object> evidence() {
+        return JSON.readValue(
+                fixture.texts("SELECT evidence::text FROM anomaly").getFirst(), new TypeReference<>() {});
+    }
+
+    private void faultLte(long setSeq, long appliedSeq) {
+        fixture.restrict(BIKE, "LTE_FAULT", null, setSeq);
+        fixture.jdbc()
+                .sql("INSERT INTO restriction_seq (bike_no, reason_type, last_seq) VALUES (?, 'LTE_FAULT', ?)")
+                .param(BIKE)
+                .param(setSeq)
+                .update();
+        fixture.jdbc()
+                .sql("UPDATE usage_restriction SET applied_seq = ? WHERE reason_type = 'LTE_FAULT'")
+                .param(appliedSeq)
+                .update();
+        fixture.jdbc()
+                .sql("UPDATE bike_usage SET lte_fault_at = ?")
+                .param(START)
+                .update();
+    }
+
+    private void addTempUnlock(String unlockRequestId, String rentalId) {
+        fixture.jdbc()
+                .sql("""
+                        INSERT INTO temp_unlock_request (unlock_request_id, rental_id, reason, issued_at)
+                        VALUES (?, ?, 'KEY_LOST', ?)
+                        """)
+                .param(unlockRequestId)
+                .param(rentalId)
+                .param(START)
+                .update();
+    }
+}

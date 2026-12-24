@@ -1,0 +1,110 @@
+package com.moduta.rental.regional.domain.device;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/** 단말별 확인 순번과 부팅별 시각 기준점(ERD 3.16, 3.17). */
+@Repository
+@RequiredArgsConstructor
+public class DeviceCursorRepository {
+
+    private final JdbcClient jdbc;
+
+    /**
+     * 단말의 행을 잠그고 지금 확인 순번을 돌려준다. 처음 받은 단말이면 만든다.
+     *
+     * <p>같은 단말의 메시지가 두 pod에 함께 와도 트랜잭션이 끝날 때까지 차례로 처리한다.
+     */
+    public long lock(DeviceKey key, String bikeNo, long bootNo) {
+        return jdbc.sql("""
+                INSERT INTO device_cursor (device_key, bike_no, last_boot_no) VALUES (:key, :bikeNo, :bootNo)
+                ON CONFLICT (device_key) DO UPDATE
+                SET last_boot_no = GREATEST(device_cursor.last_boot_no, EXCLUDED.last_boot_no)
+                RETURNING ack_seq
+                """)
+                .param("key", key.bytes())
+                .param("bikeNo", bikeNo)
+                .param("bootNo", bootNo)
+                .query(Long.class)
+                .single();
+    }
+
+    /**
+     * 받은 메시지로 그 부팅의 기준점을 좁히고, 메시지를 보낸 시각을 돌려준다.
+     *
+     * <p>전송 지연 상한보다 늦게 온 메시지가 낸 이른 쪽은 실제보다 늦다. 늦은 쪽을 넘는 값은 버린다.
+     */
+    public TimeRange narrowAnchor(DeviceKey key, DeviceTime sentAt, OffsetDateTime receivedAt) {
+        TimeRange booted = TimeRange.bootedAt(receivedAt, sentAt.elapsedMs());
+        return jdbc.sql("""
+                INSERT INTO device_boot_anchor AS a (device_key, boot_no, boot_from, boot_to)
+                VALUES (:key, :bootNo, :from, :to)
+                ON CONFLICT (device_key, boot_no) DO UPDATE
+                SET boot_to = LEAST(a.boot_to, EXCLUDED.boot_to),
+                    boot_from = GREATEST(
+                        CASE WHEN a.boot_from <= EXCLUDED.boot_to THEN a.boot_from END,
+                        CASE WHEN EXCLUDED.boot_from <= a.boot_to THEN EXCLUDED.boot_from END)
+                RETURNING boot_from, boot_to
+                """)
+                .param("key", key.bytes())
+                .param("bootNo", sentAt.bootNo())
+                .param("from", booted.from())
+                .param("to", booted.to())
+                .query((rs, row) -> toRange(rs, sentAt))
+                .single();
+    }
+
+    /** 단말의 시각을 서버 시각으로 계산한다. 그 부팅의 기준점이 없으면 비어 있다. */
+    public Optional<TimeRange> resolve(DeviceKey key, DeviceTime time) {
+        return jdbc.sql("""
+                SELECT boot_from, boot_to FROM device_boot_anchor WHERE device_key = :key AND boot_no = :bootNo
+                """)
+                .param("key", key.bytes())
+                .param("bootNo", time.bootNo())
+                .query((rs, row) -> toRange(rs, time))
+                .optional();
+    }
+
+    /**
+     * 저장했거나 버린 순번이 빈 곳 없이 이어지는 데까지 확인 순번을 올린다.
+     *
+     * @param ackSeq 지금 확인 순번
+     * @param discardedSeqs 저장하지 않고 버린 순번
+     * @return 올린 뒤의 확인 순번
+     */
+    public long advanceAck(DeviceKey key, long ackSeq, Collection<Long> discardedSeqs) {
+        long reached = jdbc.sql("""
+                SELECT COALESCE(max(event_seq), :ackSeq)
+                FROM (SELECT event_seq, row_number() OVER (ORDER BY event_seq) AS nth
+                      FROM (SELECT event_seq FROM device_event WHERE device_key = :key
+                            UNION
+                            SELECT unnest(CAST(:discardedSeqs AS bigint[]))) AS handled
+                      WHERE event_seq > :ackSeq) AS numbered
+                WHERE event_seq = :ackSeq + nth
+                """)
+                .param("key", key.bytes())
+                .param("ackSeq", ackSeq)
+                .param("discardedSeqs", discardedSeqs.toArray(Long[]::new))
+                .query(Long.class)
+                .single();
+        if (reached > ackSeq) {
+            jdbc.sql("UPDATE device_cursor SET ack_seq = :reached WHERE device_key = :key AND ack_seq < :reached")
+                    .param("key", key.bytes())
+                    .param("reached", reached)
+                    .update();
+        }
+        return reached;
+    }
+
+    private static TimeRange toRange(ResultSet rs, DeviceTime time) throws SQLException {
+        return new TimeRange(
+                        rs.getObject("boot_from", OffsetDateTime.class), rs.getObject("boot_to", OffsetDateTime.class))
+                .plusMillis(time.elapsedMs());
+    }
+}
