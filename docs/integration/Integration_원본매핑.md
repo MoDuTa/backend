@@ -51,6 +51,8 @@
 
 등록 원본에서 이름의 앞뒤 공백만 제거하므로 접두어가 있으면 읽을 수 있다. 자료 준비 시 사용한 원천과 판, 행, 추출값을 [변환 근거](Integration_ERD.md#310-converted_field)에 남긴다. 직접 등록이나 보완 자료를 이용한 경우에는 기관이 확인한 시점별 대응 근거가 필요하다. 관리자가 이름을 바꿔도 현재 이름에서 번호를 다시 뽑지 않는다. 근거가 정정되면 새 판에서 다시 검증한다.
 
+기등록 대여소의 정정은 [기존 대응 번호로 연결](Integration_ERD.md#311-asset_identity)한다. 예를 들어 최초 등록 때 서울 번호가 없었고 이후 원천 판에서 `102`를 확인하면 정정 근거를 기존 대여소에 연결한다. 새 등록 CSV 없이 정정 적용 시각부터 대응표에 반영한다.
+
 ## 2. 대여·반납 기록
 
 서울은 [따릉이 대여이력](https://data.seoul.go.kr/dataList/OA-15182/A/1/datasetView.do)의 API 출력과 [서울 CSV 처리 코드](https://github.com/MoDuTa/ai-backend/blob/89e1688fdd505f1962dcde47056b4ac981fef94d/src/ai_backend/preprocessing/rental_10min.py)를 대조했다. 대전은 [타슈 대여이력](https://www.data.go.kr/data/15137219/fileData.do)의 공개 항목과 [대전 CSV 처리 코드](https://github.com/MoDuTa/ai-backend/blob/89e1688fdd505f1962dcde47056b4ac981fef94d/src/ai_backend/preprocessing/tashu_10min.py)의 열을 대조했다. 새 파일을 받을 때는 첫 행의 열 이름과 인코딩을 다시 확인한다.
