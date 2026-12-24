@@ -36,6 +36,13 @@ public class PersonalData {
         return Set.copyOf(keys.keySet());
     }
 
+    public Set<Long> identityKeyVersions() {
+        return Binder.get(env)
+                .bind("moduta.account.protection.identity.keys", Bindable.mapOf(Long.class, String.class))
+                .orElse(Map.of())
+                .keySet();
+    }
+
     private byte[] key(String purpose, long version) {
         String value = env.getProperty("moduta.account.protection." + purpose + ".keys." + version);
         if (value == null) throw ACC_TEMPORARY_UNAVAILABLE.failure();

@@ -5,7 +5,7 @@ moduta:
     enabled: true
   outbox:
     enabled: true
-    topics: [audit-recorded, signup-consent-cleanup-requested, account-security-changed, session-ended, tenant-master-password-changed]
+    topics: [audit-recorded, signup-consent-cleanup-requested, account-security-changed, session-ended, tenant-master-password-changed, driver-status-changed, billing-operator-status-changed]
   processed-event:
     enabled: true
 spring:

@@ -26,6 +26,22 @@ public enum AccountError implements ErrorCode {
     ACC_WITHDRAWAL_IN_PROGRESS(409, "탈퇴를 처리하고 있습니다. 결과를 확인해 주세요."),
     ACC_CODE_RESEND_LIMITED(429, "아직 다시 인증을 요청할 수 없습니다."),
 
+    ACC_ROLE_NOT_ISSUABLE(403, "발급할 수 없는 역할입니다."),
+    ACC_ACCOUNT_NOT_FOUND(404, "대상을 찾을 수 없습니다."),
+    ACC_ACCOUNT_TERMINATED(409, "운영 종료로 중지된 계정입니다."),
+    ACC_BILLING_OPERATOR_REPLACE_DENIED(409, "청구 운영 담당자는 교체할 수 없습니다. 새 계정을 발급해 주세요."),
+    ACC_CENTRAL_MASTER_EXISTS(409, "중앙 MASTER가 이미 있습니다. 교체·재발급을 이용해 주세요."),
+    ACC_CHANGE_NOT_ALLOWED(409, "이 계정은 중지·재개할 수 없습니다. 교체·재발급을 이용해 주세요."),
+    ACC_DRIVER_STOP_IN_PROGRESS(409, "계정 중지를 처리하고 있습니다. 결과를 먼저 확인해 주세요."),
+    ACC_REISSUE_IN_PROGRESS(409, "다른 재발급을 처리하고 있습니다. 원래 요청의 결과를 확인해 주세요."),
+    ACC_REQUEST_CONFLICT(409, "같은 요청 번호에 다른 내용이 들어왔습니다."),
+    ACC_STATE_NOT_ALLOWED(409, "지금 계정 상태에서는 할 수 없는 작업입니다."),
+    ACC_STATE_VERSION_MISMATCH(409, "계정 상태가 바뀌었습니다. 다시 조회해 주세요."),
+    ACC_OPERATOR_ASSIGNMENT_REMAINS(409, "배정된 수동 확인 건이 남아 있습니다. 다른 담당자에게 넘긴 뒤 다시 시도해 주세요."),
+    ACC_STOP_REQUEST_MISMATCH(409, "중지 내역이 바뀌었습니다. 다시 조회해 주세요."),
+    ACC_TENANT_NOT_MANAGEABLE(409, "지금 지자체 상태에서는 계정을 관리할 수 없습니다."),
+    ACC_RESULT_UNCONFIRMED(503, "결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요."),
+    ACC_TENANT_CHECK_UNAVAILABLE(503, "지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     ACC_LOGIN_FAILED(401, "로그인 정보를 확인해 주세요."),
     ACC_ACCOUNT_STOPPED(403, "사용 중지된 계정입니다. 상위 관리자에게 문의해 주세요."),
     ACC_TENANT_TERMINATED(403, "운영이 종료된 지자체입니다."),
@@ -33,7 +49,7 @@ public enum AccountError implements ErrorCode {
     ACC_CREDENTIAL_CHANGED(409, "자격 정보가 변경되었습니다. 다시 로그인해 주세요."),
     ACC_SESSION_NOT_ISSUED(409, "세션을 발급하지 못했습니다."),
     ACC_SESSION_CHECK_UNAVAILABLE(503, "현재 세션을 확인할 수 없습니다."),
-    ACC_SESSION_SYNC_FAILED(503, "세션 변경을 준비할 수 없습니다."),
+    ACC_SESSION_SYNC_FAILED(503, "잠시 후 다시 시도해 주세요."),
     ACC_TEMPORARY_UNAVAILABLE(503, "잠시 후 다시 시도해 주세요.");
     private final int status;
     private final String message;

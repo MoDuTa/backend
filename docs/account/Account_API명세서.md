@@ -1339,6 +1339,8 @@ Content-Type: application/json
 
 ### 2.C 지자체 관리자 구역(`/admin/account`)
 
+- 관리자 중지·교체·재발급과 배송기사 재발급(API-ACC-30·32·39·47·49·52·68·70)에서 기존 세션의 원본 확인 표시를 남기지 못하면 변경을 확정하지 않고 503 `ACC_SESSION_SYNC_FAILED`로 답한다(D-ACC-36). 교체·재발급이 확정된 뒤 세션 종료나 최신 자격을 확인할 수 없으면 변경을 유지하고 `isPasswordWithheld=true`로 답한다(F-ACC-13 관리자 계정 변경 E5, F-ACC-16 배송기사 정보 수정·재개·재발급 E4).
+
 지자체 관리자의 대상은 `X-User-Tenant-ID`의 소속 지자체뿐이다. 변경 API는 최초 변경을 마치고 준비 전환이 확인된 일반 세션의 지자체 MASTER만 부른다. 다른 지자체의 계정은 404 `ACC_ACCOUNT_NOT_FOUND`로 답하고 정보를 주지 않는다.
 
 <a id="api-acc-27" name="api-acc-27"></a>
@@ -5216,12 +5218,12 @@ field-ops는 `lastResumedStopRequestId`가 저장한 잠금 번호와 같을 때
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.account.audit-recorded` | auditId | 1 | 로그인·로그아웃·재사용 탐지, 번호 변경·계정 복구·복구 코드 재발급, 비밀번호 변경·재설정, 가입·첫 로그인 전환, 탈퇴 접수·확정·원복, 계정 발급·중지·재개·교체·재발급, 이용자 최소 정보 조회, 수동 운영, 이관 등록. 변경마다 한 번 | 인프라 통합 수집처 |
+| `central.account.audit-recorded` | auditId | 1 | 로그인·로그아웃·재사용 탐지, 번호 변경·계정 복구·복구 코드 재발급, 비밀번호 변경·재설정, 가입·첫 로그인 전환, 탈퇴 접수·확정·원복, 계정 발급·중지·재개·교체·재발급, 관리자·배송기사 계정 조회, 이용자 최소 정보 조회, 수동 운영, 이관 등록. 변경마다 한 번 | 인프라 통합 수집처 |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
 | auditId | string | Y | 감사 기록 번호. `audit_receipt`로 발행과 저장 결과를 하루 한 번 대조(제안) |
-| action | string | Y | 행위 코드. `LOGIN`, `LOGOUT`, `TOKEN_REUSE_DETECTED`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `SIGNUP_COMPLETED`, `FIRST_LOGIN_COMPLETED`, `SOCIAL_LINKED`, `SOCIAL_UNLINKED`, `WITHDRAWAL_ACCEPTED`, `WITHDRAWAL_CONFIRMED`, `WITHDRAWAL_RESTORED`, `WITHDRAWAL_CONFIRM_REPLAYED`, `MANUAL_CHECK_OPENED`(확정 통지 충돌 건 등록), `MANUAL_CHECK_ASSIGNED`(배정·재배정·해제), `MANUAL_CHECK_RECHECKED`(담당자의 재확인 실행), `ACCOUNT_ISSUED`, `ACCOUNT_STOPPED`, `ACCOUNT_RESUMED`, `ACCOUNT_REPLACED`, `PASSWORD_REISSUED`, `DRIVER_UPDATED`, `USER_LOOKUP`, `MIGRATION_REGISTERED`, `TENANT_END_APPLIED` |
+| action | string | Y | 행위 코드. `LOGIN`, `LOGOUT`, `TOKEN_REUSE_DETECTED`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `SIGNUP_COMPLETED`, `FIRST_LOGIN_COMPLETED`, `SOCIAL_LINKED`, `SOCIAL_UNLINKED`, `WITHDRAWAL_ACCEPTED`, `WITHDRAWAL_CONFIRMED`, `WITHDRAWAL_RESTORED`, `WITHDRAWAL_CONFIRM_REPLAYED`, `MANUAL_CHECK_OPENED`(확정 통지 충돌 건 등록), `MANUAL_CHECK_ASSIGNED`(배정·재배정·해제), `MANUAL_CHECK_RECHECKED`(담당자의 재확인 실행), `ACCOUNT_ISSUED`, `ACCOUNT_STOPPED`, `ACCOUNT_RESUMED`, `ACCOUNT_REPLACED`, `PASSWORD_REISSUED`, `DRIVER_UPDATED`, `STAFF_LOOKUP`(관리자·배송기사 계정 조회. 검색어·이름·연락처는 기록하지 않음), `USER_LOOKUP`, `MIGRATION_REGISTERED`, `TENANT_END_APPLIED` |
 | actorType | string | Y | `USER`, `SERVICE`, `SYSTEM` |
 | actorId | string | Y | 수행한 계정 번호나 서비스 식별자(`central.tenant`, `001.integration`) |
 | actorRole | string | N | 수행자의 역할 코드 |
@@ -5229,7 +5231,7 @@ field-ops는 `lastResumedStopRequestId`가 저장한 잠금 번호와 같을 때
 | tenantId | string | N | 대상 지자체 번호 |
 | result | string | Y | `SUCCESS`, `REJECTED`, `HELD`. 재확인 실행이 미확정으로 끝나면 `HELD` |
 | manualCheckId | string | N | 수동 확인 건 번호. 수동 확인 건의 등록·배정·재확인 실행·확정 통지 재전송일 때 |
-| reason | string | N | 사유. 개인정보·비밀번호·토큰·증표는 넣지 않음 |
+| reason | string | N | 사유. 개인정보·비밀번호·토큰·증표는 넣지 않음. 담당자 교체·임시 비밀번호 재발급은 사유 분류만 보내고 자유 입력 원문은 보내지 않음 |
 | requestId | string | N | 요청 추적 번호 |
 
 ```json
@@ -5620,7 +5622,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 503 | 이관 자료를 읽을 수 없습니다. | API-ACC-61·62 · F-ACC-29 E6 | 같은 요청으로 |
 | ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
-| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10 · F-ACC-02 E6, S2 E3 | 가능 |
+| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·23~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
 | ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
 | ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
