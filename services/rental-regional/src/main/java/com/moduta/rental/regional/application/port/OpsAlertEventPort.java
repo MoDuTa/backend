@@ -7,10 +7,11 @@ import java.time.OffsetDateTime;
 public interface OpsAlertEventPort {
 
     /**
-     * 사본 대조에서 바뀐 건수가 지나치게 많다고 알린다.
+     * 사본 대조에서 원본과 다른 건수가 지나치게 많다고 알린다.
      *
-     * @param startedAt 그 대조를 시작한 시각. 같은 대조의 경보는 한 번이다
+     * @param staleCount 사본에 없거나 버전이 낮아 바꿀 건수
+     * @param startedAt 그 대조를 처음 시작한 시각. 같은 시각의 경보는 받는 쪽이 한 번만 보낸다
      */
     void requestCopyDiffLarge(
-            CopyTarget target, int changedCount, int totalCount, OffsetDateTime startedAt, OffsetDateTime now);
+            CopyTarget target, int staleCount, int totalCount, OffsetDateTime startedAt, OffsetDateTime now);
 }

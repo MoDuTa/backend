@@ -1,13 +1,13 @@
 package com.moduta.rental.regional.application.copy;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.tenant.TenantReservation;
 import com.moduta.rental.regional.application.port.TenantPort;
 import com.moduta.rental.regional.domain.copy.TenantSnapshotRepository;
 import com.moduta.rental.regional.domain.copy.TenantStatusUpdate;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.time.temporal.ChronoUnit;
+import java.time.ZoneOffset;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,7 +29,7 @@ public class CheckDelayedTenantStatus {
     private final TenantPort tenantPort;
     private final ApplyTenantStatus applyTenantStatus;
     private final TransactionTemplate transaction;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     public void execute() {
         snapshots
@@ -54,6 +54,6 @@ public class CheckDelayedTenantStatus {
     }
 
     private OffsetDateTime now() {
-        return OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+        return databaseTime.now().atOffset(ZoneOffset.UTC);
     }
 }

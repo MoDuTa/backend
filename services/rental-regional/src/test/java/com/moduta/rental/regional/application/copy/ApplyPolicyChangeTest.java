@@ -142,7 +142,9 @@ class ApplyPolicyChangeTest {
                 () -> applyPolicyChange.execute(PolicyChange.deliver(P1)),
                 () -> applyPolicyChange.execute(PolicyChange.deliver(P2)));
 
+        assertThat(outcomes).extracting(outcome -> outcome.error()).containsOnlyNulls();
         assertThat(outcomes.getFirst().value()).isEqualTo(Outcome.APPLIED);
+        assertThat(outcomes.getLast().value()).isIn(Outcome.APPLIED, Outcome.MISSING_BEFORE);
         long last = outcomes.getLast().value() == Outcome.APPLIED ? 2 : 1;
         assertThat(fixture.row("SELECT * FROM policy_sync")).containsEntry("last_change_seq", last);
         assertThat(fixture.count("policy_copy")).isEqualTo((int) last);

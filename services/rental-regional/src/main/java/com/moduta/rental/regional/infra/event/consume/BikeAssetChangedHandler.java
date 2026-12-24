@@ -35,7 +35,7 @@ public class BikeAssetChangedHandler {
     }
 
     private static BikeSnapshot toSnapshot(String tenantId, BikeAssetChangedPayload payload) {
-        @Nullable List<BikeAssetChangedPayload.Reason> reasons = payload.getReasons();
+        @Nullable List<BikeAssetChangedPayload.@Nullable Reason> reasons = payload.getReasons();
         return BikeSnapshot.of(
                 tenantId,
                 payload.getBikeNo(),
@@ -47,11 +47,15 @@ public class BikeAssetChangedHandler {
                 reasons == null
                         ? null
                         : reasons.stream()
-                                .map(reason -> BikeSnapshot.Reason.of(
-                                        reason.getReasonType(),
-                                        reason.getBasisId(),
-                                        reason.getAppliedSeq(),
-                                        reason.getActive()))
+                                .map(BikeAssetChangedHandler::toReason)
                                 .toList());
+    }
+
+    private static BikeSnapshot.Reason toReason(BikeAssetChangedPayload.@Nullable Reason reason) {
+        if (reason == null) {
+            throw new IllegalArgumentException("사용 제한 사유에 빈 값이 있습니다");
+        }
+        return BikeSnapshot.Reason.of(
+                reason.getReasonType(), reason.getBasisId(), reason.getAppliedSeq(), reason.getActive());
     }
 }

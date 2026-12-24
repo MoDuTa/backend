@@ -184,6 +184,7 @@ class CopyEventHandlerTest {
                     "INSPECTION"             | "BROKEN"
                     "currentPublicKey":"11q  | "currentPublicKey":"1
                     "appliedSeq":3           | "appliedSeq":null
+                    "reasons":[              | "reasons":[null,
                     """)
     @DisplayName("EV-BIK-01 봉투와 지자체가 다르거나 계약과 다른 값이면 반영하지 않고 읽을 수 없는 이벤트로 넘긴다")
     void rejectsWrongBike(String from, String to) {
@@ -202,6 +203,7 @@ class CopyEventHandlerTest {
                     "latitude":37.5665       | "latitude":97
                     "OPERATING"              | "OPEN"
                     ["001-B017"]             | null
+                    ["001-B017"]             | [null]
                     """)
     @DisplayName("EV-STN-01 봉투와 지자체가 다르거나 계약과 다른 값이면 반영하지 않고 읽을 수 없는 이벤트로 넘긴다")
     void rejectsWrongStation(String from, String to) {

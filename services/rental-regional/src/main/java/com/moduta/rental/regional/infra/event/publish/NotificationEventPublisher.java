@@ -8,7 +8,6 @@ import com.moduta.rental.regional.application.port.NotificationEventPort;
 import com.moduta.rental.regional.domain.rental.OpenRental;
 import com.moduta.rental.regional.infra.event.publish.dto.NotificationRequestedPayload;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -17,7 +16,6 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 class NotificationEventPublisher implements NotificationEventPort {
 
-    private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
     private static final EventType<NotificationRequestedPayload> TYPE =
             new EventType<>("EV-RNT-07", 1, NotificationRequestedPayload.class);
 
@@ -29,8 +27,8 @@ class NotificationEventPublisher implements NotificationEventPort {
         NotificationRequestedPayload payload = NotificationRequestedPayload.builder()
                 .alertType("TENANT_STOPPED")
                 .targetUserId(rental.userId())
-                .occurredAt(applied.appliedAt().atZone(KOREA).toOffsetDateTime())
-                .validUntil(validUntil)
+                .occurredAt(KoreanTime.of(applied.appliedAt()))
+                .validUntil(KoreanTime.of(validUntil.toInstant()))
                 .priority("BULK")
                 .causeId(causeId)
                 .businessId(rental.rentalId())

@@ -1,5 +1,6 @@
 package com.moduta.rental.regional.application.copy;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.tenant.AppliedTenantStatus;
 import com.moduta.common.tenant.TenantStatusChange;
 import com.moduta.common.tenant.TenantStatusCopy;
@@ -11,10 +12,9 @@ import com.moduta.rental.regional.domain.copy.TenantStatusUpdate;
 import com.moduta.rental.regional.domain.rental.NoticeSentRepository;
 import com.moduta.rental.regional.domain.rental.OpenRental;
 import com.moduta.rental.regional.domain.rental.RentalRepository;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.time.temporal.ChronoUnit;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -34,7 +34,7 @@ public class ApplyTenantStatus {
     private final NoticeSentRepository notices;
     private final TenantStatusEventPort statusEvents;
     private final NotificationEventPort notifications;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     /**
      * 더 새로운 예정과 현재 상태만 반영한다. 이벤트에는 바뀐 것이 없어도 저장했다고 답한다(E1).
@@ -43,8 +43,8 @@ public class ApplyTenantStatus {
      */
     @Transactional
     public boolean execute(TenantStatusUpdate update) {
-        OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
         snapshots.lock();
+        OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         TenantStatusCopy.Result<Boolean> result = apply(update.change());
         @Nullable AppliedTenantStatus<Boolean> current = result.copy().current();
         if (result.isChanged()) {

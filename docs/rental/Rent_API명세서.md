@@ -3767,7 +3767,7 @@ EV-RNT-06은 없는 번호입니다.
 |---|---|---|
 | RNT_COMM_OUTAGE | 지자체 통신 장애가 시작됨(F-RNT-20 단말 상태 감시) | `startedAt`, `lostBikeCount` |
 | RNT_BIKE_APPLY_DELAY | 요청한 사용 제한을 bike가 1시간(안) 넘게 반영하지 않음(F-RNT-20 단말 상태 감시) | `bikeNo`, `reasonType`, `setSeq` |
-| RNT_COPY_DIFF_LARGE | 자전거나 대여소의 사본 대조에서 바뀐 건수가 지자체의 1%(안)를 넘음(F-RNT-26 사본 갱신·대조 3단계) | `target`(`BIKE`, `STATION`), `changedCount`, `totalCount` |
+| RNT_COPY_DIFF_LARGE | 자전거나 대여소의 사본 대조에서 원본과 다른 건수가 지자체의 1%(안)를 넘음(F-RNT-26 사본 갱신·대조 3단계). 사본을 바꾸기 전에 보냄. `causeId`의 시작 시각은 그 대조를 처음 시작한 시각이라 다시 해도 같음 | `target`(`BIKE`, `STATION`), `changedCount`(사본에 없거나 버전이 낮아 바꿀 건수), `totalCount`(원본의 전체 건수) |
 | RNT_FEE_APPLY_DELAY | 요금 반영이 30분(안) 넘게 늦거나, 10분 지난 반영 전 대여가 1,000건(안)을 넘음(F-RNT-22 요금 처리 결과 반영 E3). 대여마다가 아니라 한 건으로 묶음 | `pendingCount`, `oldestConfirmedAt` |
 
 ```json

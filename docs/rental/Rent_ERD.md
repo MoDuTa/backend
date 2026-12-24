@@ -1437,7 +1437,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | UNIQUE | `uq_recon_slot` | `(target_type, reconcile_date, slot_no)` | 같은 대조를 두 pod가 함께 돌지 않음 | D-RNT-116·140 |
 | CHECK | `ck_recon_type` | `target_type IN ('BIKE','STATION','POLICY','TENANT') AND (finished_at IS NULL) = (changed_count IS NULL) AND (changed_count IS NULL OR changed_count >= 0)` | 허용된 대상. 끝난 대조에 건수가 있음 | D-RNT-116 |
 
-대조는 이 행을 먼저 넣고 시작합니다. 넣지 못한 pod는 건너뜁니다. 원본이 응답하지 않았거나 도중에 멈춘 대조는 `finished_at`이 빈 채 남습니다. 시작한 지 1시간(안)이 지나면 `started_at`을 바꾸는 갱신이 1건인 pod가 같은 행으로 다시 합니다(F-RNT-26 E2). 대조는 큰 버전만 반영하므로 다시 돌려도 결과가 같습니다. `changed_count`는 끝낸 대조에서 바꾼 건수입니다. 도중에 멈춘 대조가 그때까지 바꾼 건수가 기준을 넘으면 멈춘 때에 경보를 요청합니다. 다시 하는 대조는 이미 바꾼 것을 세지 않기 때문입니다. 그날 끝내지 못한 것은 다음 날 대조가 메웁니다.
+대조는 이 행을 먼저 넣고 시작합니다. 넣지 못한 pod는 건너뜁니다. 원본이 응답하지 않았거나 도중에 멈춘 대조는 `finished_at`이 빈 채 남습니다. 시작한 지 1시간(안)이 지나면 `started_at`을 바꾸는 갱신이 1건인 pod가 같은 행으로 다시 합니다(F-RNT-26 E2). 대조는 큰 버전만 반영하므로 다시 돌려도 결과가 같습니다. `changed_count`는 끝낸 대조에서 바꾼 건수입니다. 다시 한 대조는 앞서 바꾼 것을 세지 않으므로 이 값으로 경보를 정하지 않습니다. 경보는 버전을 비교해 원본과 다른 건수가 기준을 넘으면 사본을 바꾸기 전에 요청합니다(D-RNT-116). 다시 해도 같은 경보가 되도록 원인 번호의 시작 시각에는 `created_at`을 씁니다. 그날 끝내지 못한 것은 다음 날 대조가 메웁니다.
 
 ### 3.33 migrated_rental
 

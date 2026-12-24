@@ -7,8 +7,10 @@ import static com.moduta.rental.regional.application.copy.CopyTestConfig.bike;
 import static com.moduta.rental.regional.application.copy.CopyTestConfig.policy;
 import static com.moduta.rental.regional.application.copy.CopyTestConfig.station;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -38,6 +40,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.JsonNode;
 
 @CopyTest
 class ReconcileCopiesTest {
@@ -111,7 +114,7 @@ class ReconcileCopiesTest {
         Map<String, Long> versions = new LinkedHashMap<>();
         IntStream.rangeClosed(1, 201).forEach(no -> versions.put("001-%06d".formatted(no), 1L));
         when(bikePort.listVersions(null)).thenReturn(new VersionPage(versions, null));
-        when(bikePort.getSnapshots(anyList())).thenAnswer(call -> snapshotsOf(call.getArgument(0)));
+        when(bikePort.getSnapshots(anyList())).thenAnswer(call -> snapshotsOf(call.getArgument(0), 1));
 
         reconcileCopies.execute();
 
@@ -195,7 +198,7 @@ class ReconcileCopiesTest {
     }
 
     @Test
-    @DisplayName("F-RNT-26 4단계 바뀐 건수가 대상의 1%를 넘을 때만 운영 경보를 요청한다")
+    @DisplayName("F-RNT-26 3단계 원본과 다른 건수가 대상의 1%를 넘을 때만 운영 경보를 요청한다")
     void alertsWhenLarge() {
         reconcileHundredBikes(1);
         assertThat(events("EV-COM-01")).isEmpty();
@@ -218,35 +221,72 @@ class ReconcileCopiesTest {
     }
 
     @Test
-    @DisplayName("F-RNT-26 E2 많이 바꾼 뒤 도중에 실패해도 그때까지 바꾼 수로 경보하고, 다시 할 때 남은 것만 채운다")
+    @DisplayName("F-RNT-26 3단계 고치다가 실패해 두 번에 나눠 고쳐도, 원본과 달랐던 전체 건수로 한 번 경보한다")
     void alertsWhenStopped() {
-        Map<String, Long> versions = new LinkedHashMap<>();
-        IntStream.rangeClosed(1, 201).forEach(no -> versions.put("001-%06d".formatted(no), 1L));
-        when(bikePort.listVersions(null)).thenReturn(new VersionPage(versions, null));
+        // 한 번에 고치는 200대는 2만 대의 1%라 넘지 않지만, 원본과 다른 것은 400대(2%)다
+        addBikes(20_000);
+        doReturn(new VersionPage(versions(20_000, 400), null)).when(bikePort).listVersions(null);
         when(bikePort.getSnapshots(anyList()))
-                .thenAnswer(call -> snapshotsOf(call.getArgument(0)))
+                .thenAnswer(call -> snapshotsOf(call.getArgument(0), 2))
                 .thenThrow(new IllegalStateException("응답 없음"))
-                .thenAnswer(call -> snapshotsOf(call.getArgument(0)));
+                .thenAnswer(call -> snapshotsOf(call.getArgument(0), 2));
 
         reconcileCopies.execute();
-
-        assertThat(fixture.count("bike_copy")).isEqualTo(200);
+        assertThat(fixture.count("bike_copy WHERE bike_version = 2")).isEqualTo(200);
         assertThat(log("BIKE")).containsEntry("finished_at", null);
-        assertThat(events("EV-COM-01")).hasSize(1);
-        assertThat(events("EV-COM-01")
-                        .getFirst()
-                        .payload()
-                        .get("params")
-                        .get("changedCount")
-                        .asInt())
-                .isEqualTo(200);
 
         clock.advance(Duration.ofHours(1));
         reconcileCopies.execute();
+        assertThat(fixture.count("bike_copy WHERE bike_version = 2")).isEqualTo(400);
+        assertThat(log("BIKE")).containsEntry("changed_count", 200);
 
-        assertThat(fixture.count("bike_copy")).isEqualTo(201);
+        assertThat(events("EV-COM-01")).hasSize(1);
+        JsonNode params = events("EV-COM-01").getFirst().payload().get("params");
+        assertThat(params.get("changedCount").asInt()).isEqualTo(400);
+        assertThat(params.get("totalCount").asInt()).isEqualTo(20_000);
+    }
+
+    @Test
+    @DisplayName("F-RNT-26 3단계 사본을 바꾼 뒤 pod가 죽어도 경보가 남는다")
+    void alertsWhenKilled() {
+        addBikes(100);
+        doReturn(new VersionPage(versions(100, 2), null)).when(bikePort).listVersions(null);
+        // 예외 처리도 돌지 못하고 끝나는 것을 대신한다
+        doAnswer(call -> {
+                    applyBikeChange.execute(bike(BIKE, 2, "ACTIVE"));
+                    throw new AssertionError("pod 종료");
+                })
+                .doAnswer(call -> snapshotsOf(call.getArgument(0), 2))
+                .when(bikePort)
+                .getSnapshots(anyList());
+
+        assertThatThrownBy(reconcileCopies::execute).hasMessage("pod 종료");
+        assertThat(fixture.count("bike_copy WHERE bike_version = 2")).isOne();
+        assertThat(events("EV-COM-01")).hasSize(1);
+
+        clock.advance(Duration.ofHours(1));
+        reconcileCopies.execute();
         assertThat(log("BIKE")).containsEntry("changed_count", 1);
         assertThat(events("EV-COM-01")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("EV-COM-01 같은 대조를 다시 해도 원인 번호가 같아 notification이 한 번만 알린다")
+    void keepsCauseId() {
+        addBikes(100);
+        doReturn(new VersionPage(versions(100, 2), null)).when(bikePort).listVersions(null);
+        when(bikePort.getSnapshots(anyList())).thenThrow(new IllegalStateException("응답 없음"));
+
+        reconcileCopies.execute();
+        clock.advance(Duration.ofHours(1));
+        reconcileCopies.execute();
+
+        assertThat(events("EV-COM-01")).hasSize(2);
+        assertThat(events("EV-COM-01"))
+                .extracting(alert -> alert.payload().get("causeId").asString())
+                .allMatch(causeId -> causeId.startsWith("RNT_COPY_DIFF_LARGE:001:") && causeId.endsWith("+09:00"))
+                .containsOnly(
+                        events("EV-COM-01").getFirst().payload().get("causeId").asString());
     }
 
     @RepeatedTest(5)
@@ -268,26 +308,33 @@ class ReconcileCopiesTest {
         assertThat(events("EV-COM-01")).hasSize(1);
     }
 
-    private static List<BikeSnapshot> snapshotsOf(List<String> bikeNos) {
-        return bikeNos.stream().map(bikeNo -> bike(bikeNo, 1, "ACTIVE")).toList();
+    private static List<BikeSnapshot> snapshotsOf(List<String> bikeNos, long version) {
+        return bikeNos.stream().map(bikeNo -> bike(bikeNo, version, "ACTIVE")).toList();
     }
 
     /** 자전거 100대 가운데 {@code changed}대만 사본보다 새 버전인 날의 대조 */
     private void reconcileHundredBikes(int changed) {
+        addBikes(100);
+        doReturn(new VersionPage(versions(100, changed), null)).when(bikePort).listVersions(null);
+        doAnswer(call -> snapshotsOf(call.getArgument(0), 2)).when(bikePort).getSnapshots(anyList());
+        reconcileCopies.execute();
+    }
+
+    /** 버전 1의 자전거 사본 */
+    private void addBikes(int count) {
         fixture.jdbc().sql("""
                 INSERT INTO bike_copy (bike_no, bike_version, operation_status, current_public_key)
                 SELECT '001-' || lpad(n::text, 6, '0'), 1, 'ACTIVE', decode(repeat('00', 32), 'hex')
-                FROM generate_series(1, 100) n
+                FROM generate_series(1, ?) n
                 ON CONFLICT (bike_no) DO UPDATE SET bike_version = 1
-                """).update();
+                """).param(count).update();
+    }
+
+    /** 앞의 {@code changed}대만 버전 2인 원본 */
+    private static Map<String, Long> versions(int total, int changed) {
         Map<String, Long> versions = new LinkedHashMap<>();
-        IntStream.rangeClosed(1, 100).forEach(no -> versions.put("001-%06d".formatted(no), no <= changed ? 2L : 1L));
-        doReturn(new VersionPage(versions, null)).when(bikePort).listVersions(null);
-        List<BikeSnapshot> snapshots = IntStream.rangeClosed(1, changed)
-                .mapToObj(no -> bike("001-%06d".formatted(no), 2, "ACTIVE"))
-                .toList();
-        doReturn(snapshots).when(bikePort).getSnapshots(anyList());
-        reconcileCopies.execute();
+        IntStream.rangeClosed(1, total).forEach(no -> versions.put("001-%06d".formatted(no), no <= changed ? 2L : 1L));
+        return versions;
     }
 
     private Map<String, Object> log(String target) {

@@ -1,5 +1,6 @@
 package com.moduta.rental.regional.application.copy;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.port.BikePort;
 import com.moduta.rental.regional.application.port.OpsAlertEventPort;
 import com.moduta.rental.regional.application.port.PolicyPort;
@@ -13,10 +14,9 @@ import com.moduta.rental.regional.domain.copy.PolicyCopyRepository;
 import com.moduta.rental.regional.domain.copy.ReconcileSchedule;
 import com.moduta.rental.regional.domain.copy.ReconcileSlot;
 import com.moduta.rental.regional.domain.copy.StationCopyRepository;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.time.temporal.ChronoUnit;
+import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,7 +44,7 @@ public class ReconcileCopies {
     static final int SNAPSHOT_COUNT = 200;
 
     private static final Duration RETRY_AFTER = Duration.ofHours(1);
-    /** 바뀐 건수가 이 비율(%)을 넘으면 운영 경보를 요청한다. */
+    /** 원본과 다른 건수가 이 비율(%)을 넘으면 운영 경보를 요청한다. */
     private static final int ALERT_PERCENT = 1;
 
     private final CopyReconcileLogRepository logs;
@@ -62,103 +62,85 @@ public class ReconcileCopies {
     private final ApplyTenantStatus applyTenantStatus;
     private final OpsAlertEventPort opsAlerts;
     private final TransactionTemplate transaction;
-    private final Clock clock;
-
-    /** 대조하면서 센 수. 도중에 실패해도 그때까지 바꾼 수가 남는다. */
-    private static final class Tally {
-        /** 바꾼 수 */
-        private int changed;
-        /** 원본에 있는 수 */
-        private int total;
-
-        boolean isLarge() {
-            return (long) changed * 100 > (long) total * ALERT_PERCENT;
-        }
-    }
+    private final DatabaseTime databaseTime;
 
     /** 대조할 때가 된 사본을 모두 대조한다. 한 원본이 실패해도 나머지를 계속한다. */
     public void execute() {
         for (CopyTarget target : CopyTarget.values()) {
-            OffsetDateTime startedAt = now();
-            ReconcileSlot slot = schedule.current(target, startedAt);
-            if (logs.claimIfOpen(slot, startedAt, RETRY_AFTER) == 1) {
-                reconcile(slot, startedAt);
-            }
+            OffsetDateTime now = now();
+            ReconcileSlot slot = schedule.current(target, now);
+            logs.claimIfOpen(slot, now, RETRY_AFTER).ifPresent(firstStartedAt -> reconcile(slot, firstStartedAt));
         }
     }
 
-    private void reconcile(ReconcileSlot slot, OffsetDateTime startedAt) {
-        Tally tally = new Tally();
+    private void reconcile(ReconcileSlot slot, OffsetDateTime firstStartedAt) {
         try {
-            compareAndApply(slot.target(), tally);
-            transaction.executeWithoutResult(status -> {
-                if (logs.finishIfOpen(slot, tally.changed, now()) == 1) {
-                    alertIfLarge(slot.target(), tally, startedAt);
-                }
-            });
+            int changedCount = compareAndApply(slot.target(), firstStartedAt);
+            logs.finishIfOpen(slot, changedCount, now());
         } catch (RuntimeException e) {
             log.warn("사본 대조 실패. 지금 사본을 그대로 쓰고 다시 합니다: {}", slot, e);
-            // 다시 하는 대조는 이미 바꾼 것을 세지 않는다. 여기서 알리지 않으면 크게 어긋났던 것이 묻힌다
-            transaction.executeWithoutResult(status -> alertIfLarge(slot.target(), tally, startedAt));
         }
     }
 
-    private void alertIfLarge(CopyTarget target, Tally tally, OffsetDateTime startedAt) {
-        // 정책과 지자체 상태는 대상이 하나라 비율로 볼 것이 없다
-        boolean isAlertTarget = target == CopyTarget.BIKE || target == CopyTarget.STATION;
-        if (isAlertTarget && tally.isLarge()) {
-            opsAlerts.requestCopyDiffLarge(target, tally.changed, tally.total, startedAt, now());
-        }
+    /** @return 바꾼 건수 */
+    private int compareAndApply(CopyTarget target, OffsetDateTime firstStartedAt) {
+        return switch (target) {
+            case BIKE -> {
+                Map<String, Long> versions = readAll(bikePort::listVersions);
+                List<String> stale = findStale(versions, bikes.findVersions());
+                alertIfLarge(target, stale.size(), versions.size(), firstStartedAt);
+                yield apply(stale, bikePort::getSnapshots, applyBikeChange::execute);
+            }
+            case STATION -> {
+                Map<String, Long> versions = readAll(stationPort::listVersions);
+                List<String> stale = findStale(versions, stations.findVersions());
+                alertIfLarge(target, stale.size(), versions.size(), firstStartedAt);
+                yield apply(stale, stationPort::getSnapshots, station -> applyStationChange.execute(station, false));
+            }
+            case POLICY -> comparePolicy() ? 1 : 0;
+            case TENANT -> applyTenantStatus.execute(tenantPort.getStatus(null)) ? 1 : 0;
+        };
     }
 
-    private void compareAndApply(CopyTarget target, Tally tally) {
-        switch (target) {
-            case BIKE ->
-                compareVersions(
-                        bikePort::listVersions,
-                        bikes.findVersions(),
-                        bikePort::getSnapshots,
-                        applyBikeChange::execute,
-                        tally);
-            case STATION ->
-                compareVersions(
-                        stationPort::listVersions,
-                        stations.findVersions(),
-                        stationPort::getSnapshots,
-                        station -> applyStationChange.execute(station, false),
-                        tally);
-            case POLICY -> comparePolicy(tally);
-            case TENANT -> count(applyTenantStatus.execute(tenantPort.getStatus(null)), tally);
-        }
-    }
-
-    private void comparePolicy(Tally tally) {
+    private boolean comparePolicy() {
         if (policyPort.getLastChangeNo() > policies.findLastChangeSeq()) {
-            count(restorePolicyCopy.execute(), tally);
-        } else {
-            policies.markChecked(now());
+            return restorePolicyCopy.execute();
         }
+        policies.markChecked(now());
+        return false;
     }
 
-    /** 사본에 없거나 버전이 낮은 것만 상세를 받아 반영한다. 원본의 버전을 끝까지 읽은 뒤에 바꾼다. */
-    private static <T> void compareVersions(
-            Function<@Nullable String, VersionPage> source,
-            Map<String, Long> copied,
-            Function<List<String>, List<T>> getSnapshots,
-            Predicate<T> apply,
-            Tally tally) {
-        Map<String, Long> versions = readAll(source);
-        tally.total = versions.size();
-        List<String> stale = versions.entrySet().stream()
+    /** 사본에 없거나 버전이 낮은 번호 */
+    private static List<String> findStale(Map<String, Long> versions, Map<String, Long> copied) {
+        return versions.entrySet().stream()
                 .filter(entry -> copied.getOrDefault(entry.getKey(), 0L) < entry.getValue())
                 .map(Map.Entry::getKey)
                 .toList();
-        for (int from = 0; from < stale.size(); from += SNAPSHOT_COUNT) {
-            List<String> ids = stale.subList(from, Math.min(stale.size(), from + SNAPSHOT_COUNT));
-            getSnapshots.apply(ids).forEach(snapshot -> count(apply.test(snapshot), tally));
+    }
+
+    /** 사본을 바꾸기 전에 알린다. 바꾸다가 멈추면 다시 할 때 이미 바꾼 것을 셀 수 없다. */
+    private void alertIfLarge(CopyTarget target, int staleCount, int totalCount, OffsetDateTime firstStartedAt) {
+        if ((long) staleCount * 100 > (long) totalCount * ALERT_PERCENT) {
+            transaction.executeWithoutResult(
+                    status -> opsAlerts.requestCopyDiffLarge(target, staleCount, totalCount, firstStartedAt, now()));
         }
     }
 
+    /** 상세를 받아 한 건씩 반영한다. */
+    private static <T> int apply(List<String> ids, Function<List<String>, List<T>> getSnapshots, Predicate<T> change) {
+        int changedCount = 0;
+        for (int from = 0; from < ids.size(); from += SNAPSHOT_COUNT) {
+            List<String> part = ids.subList(from, Math.min(ids.size(), from + SNAPSHOT_COUNT));
+            for (T snapshot : getSnapshots.apply(part)) {
+                if (change.test(snapshot)) {
+                    changedCount++;
+                }
+            }
+        }
+        return changedCount;
+    }
+
+    /** 원본의 버전을 끝까지 읽는다. */
     private static Map<String, Long> readAll(Function<@Nullable String, VersionPage> source) {
         Map<String, Long> versions = new LinkedHashMap<>();
         Set<String> seen = new HashSet<>();
@@ -174,13 +156,7 @@ public class ReconcileCopies {
         return versions;
     }
 
-    private static void count(boolean isChanged, Tally tally) {
-        if (isChanged) {
-            tally.changed++;
-        }
-    }
-
     private OffsetDateTime now() {
-        return OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+        return databaseTime.now().atOffset(ZoneOffset.UTC);
     }
 }

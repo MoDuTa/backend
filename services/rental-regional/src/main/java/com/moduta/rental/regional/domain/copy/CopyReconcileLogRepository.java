@@ -2,6 +2,7 @@ package com.moduta.rental.regional.domain.copy;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -16,15 +17,19 @@ public class CopyReconcileLogRepository {
     /**
      * 그 자리의 대조를 맡는다. 끝내지 못한 대조는 시작한 지 {@code retryAfter}가 지나면 다시 맡을 수 있다.
      *
-     * @return 0이면 이미 끝났거나 다른 pod가 하고 있다
+     * @return 이 자리의 대조를 처음 맡은 시각. 다시 맡아도 같다. 이미 끝났거나 다른 pod가 하고 있으면 비어 있다
      */
-    public int claimIfOpen(ReconcileSlot slot, OffsetDateTime now, Duration retryAfter) {
+    public Optional<OffsetDateTime> claimIfOpen(ReconcileSlot slot, OffsetDateTime now, Duration retryAfter) {
         return bind("""
                 INSERT INTO copy_reconcile_log (target_type, reconcile_date, slot_no, started_at)
                 VALUES (:targetType, :reconcileDate, :slotNo, :now)
                 ON CONFLICT (target_type, reconcile_date, slot_no) DO UPDATE SET started_at = EXCLUDED.started_at
                 WHERE copy_reconcile_log.finished_at IS NULL AND copy_reconcile_log.started_at <= :retryBefore
-                """, slot, now).param("retryBefore", now.minus(retryAfter)).update();
+                RETURNING created_at
+                """, slot, now)
+                .param("retryBefore", now.minus(retryAfter))
+                .query(OffsetDateTime.class)
+                .optional();
     }
 
     /** 0이면 다시 맡은 다른 pod가 먼저 끝냈다. */

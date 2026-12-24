@@ -24,7 +24,7 @@ class TenantStatusEventPublisher implements TenantStatusEventPort {
     public void publishSaved(long savedChangeNo, OffsetDateTime savedAt) {
         TenantStatusSavedPayload payload = TenantStatusSavedPayload.builder()
                 .savedChangeNo(savedChangeNo)
-                .savedAt(savedAt)
+                .savedAt(KoreanTime.of(savedAt.toInstant()))
                 .build();
         String tenantId = names.tenantId().orElseThrow().value();
         outbox.add(

@@ -26,21 +26,21 @@ class OpsAlertEventPublisher implements OpsAlertEventPort {
 
     @Override
     public void requestCopyDiffLarge(
-            CopyTarget target, int changedCount, int totalCount, OffsetDateTime startedAt, OffsetDateTime now) {
+            CopyTarget target, int staleCount, int totalCount, OffsetDateTime startedAt, OffsetDateTime now) {
         String tenantId = names.tenantId().orElseThrow().value();
-        String causeId = "RNT_COPY_DIFF_LARGE:%s:%s".formatted(tenantId, startedAt);
+        String causeId = "RNT_COPY_DIFF_LARGE:%s:%s".formatted(tenantId, KoreanTime.of(startedAt.toInstant()));
         OpsAlertRequestedPayload payload = OpsAlertRequestedPayload.builder()
                 .alertType("RNT_COPY_DIFF_LARGE")
                 .target("ROOT")
-                .occurredAt(now)
-                .validUntil(now.plus(VALID))
+                .occurredAt(KoreanTime.of(now.toInstant()))
+                .validUntil(KoreanTime.of(now.plus(VALID).toInstant()))
                 .priority("URGENT")
                 .causeId(causeId)
                 .businessId(tenantId)
                 .params(Map.of(
                         "tenantId", tenantId,
                         "target", target.name(),
-                        "changedCount", changedCount,
+                        "changedCount", staleCount,
                         "totalCount", totalCount))
                 .build();
         outbox.add(OutboxEvent.of(TYPE, "ops-alert-requested", causeId, payload).withOccurredAt(now.toInstant()));

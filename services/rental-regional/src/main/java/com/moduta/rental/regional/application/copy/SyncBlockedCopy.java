@@ -1,14 +1,14 @@
 package com.moduta.rental.regional.application.copy;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.copy.dto.SyncBlockedCopyCommand;
 import com.moduta.rental.regional.application.port.BikePort;
 import com.moduta.rental.regional.application.port.StationPort;
 import com.moduta.rental.regional.domain.copy.CopySyncRequestRepository;
 import com.moduta.rental.regional.domain.copy.CopyTarget;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.time.temporal.ChronoUnit;
+import java.time.ZoneOffset;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,11 +32,11 @@ public class SyncBlockedCopy {
     private final ApplyBikeChange applyBikeChange;
     private final ApplyStationChange applyStationChange;
     private final RestorePolicyCopy restorePolicyCopy;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     /** 원본이 응답하지 않으면 지금 사본을 그대로 둔다. 하루 한 번 대조가 맞춘다. */
     public void execute(SyncBlockedCopyCommand command) {
-        OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+        OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         CopyTarget target = switch (command.kind()) {
             case BIKE -> CopyTarget.BIKE;
             case STATION, BEACON -> CopyTarget.STATION;
