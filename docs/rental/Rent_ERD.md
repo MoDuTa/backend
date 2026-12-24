@@ -905,7 +905,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | UNIQUE | `uq_restr_seq` | `(bike_no, reason_type, set_seq)` | 같은 순번으로 두 번 지정하지 않음 | D-RNT-104 |
 | CHECK | `ck_restr_reason` | `reason_type IN ('BREAKDOWN_REPORT','FIELD_FAULT','BAD_SIGNATURE','COMM_FAULT','POST_RIDE_CHECK','UNRECOVERED','LTE_FAULT') AND (reason_type = 'UNRECOVERED') = (basis_id IS NOT NULL)` | 허용된 사유. 근거 번호는 미회수 전환에만 | D-RNT-154 |
 | CHECK | `ck_restr_status` | `status IN ('ACTIVE','CLEARED') AND (status = 'CLEARED') = (cleared_at IS NOT NULL) AND (clear_seq IS NULL OR (status = 'CLEARED' AND clear_seq > set_seq)) AND set_seq > 0 AND applied_seq >= 0` | 풀린 지정에 시각이 있고 해제 순번은 지정 순번보다 큼 | D-RNT-104 |
-| INDEX | `ix_restr_bike_active` | `(bike_no) WHERE status = 'ACTIVE'` | 대여 자격·재고·거치 판정에서 제한이 걸렸는지 확인 | F-RNT-01·24·30 |
+| INDEX | `ix_restr_bike_active` | `(bike_no) WHERE status = 'ACTIVE'` | 대여 자격·재고·거치 판정에서 반영을 기다리는 제한(`applied_seq < set_seq`)이 있는지 확인 | F-RNT-01·24·30 |
 | INDEX | `ix_restr_resend` | `(next_send_at) WHERE next_send_at IS NOT NULL` | 반영되지 않은 요청 다시 보내기 | D-RNT-118 |
 | INDEX | `ix_restr_lte` | `(bike_no, requested_at) WHERE reason_type = 'LTE_FAULT'` | 최근 7일 LTE 이상 지정 횟수 | D-RNT-97 |
 
@@ -915,9 +915,11 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 `applied_seq`는 EV-BIK-01의 사유별 반영 순번을 받아 `applied_seq < :받은 순번`일 때만 올립니다. 보낸 순번(`set_seq` 또는 `clear_seq`)에 닿으면 `next_send_at`을 비웁니다.
 
+대여를 막는 '요청한 사용 제한'은 `status = 'ACTIVE' AND applied_seq < set_seq`인 행입니다. bike가 반영한 뒤로는 `bike_copy`의 운영 상태로 막습니다(R-RNT-14). 행은 해제를 요청할 때 필요하므로 `ACTIVE`로 둡니다. bike가 반영한 사유를 이미 풀었다고 알리면(`active = false`) `clear_seq` 없이 닫습니다. 열어 두면 같은 사유의 다음 지정이 `uq_restr_active`에 걸려 무시됩니다.
+
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
-| `status` | ACTIVE | 지정 중. bike가 반영하기 전에도 바로 대여를 막음 | D-RNT-108 |
+| `status` | ACTIVE | 지정 중. bike가 반영하기 전에도 바로 대여를 막고, 반영한 뒤로는 운영 상태 사본으로 막음 | D-RNT-108 |
 | `status` | CLEARED | 풀림 | D-RNT-94 |
 | `reason_type` | BREAKDOWN_REPORT | 고장 신고 | D-RNT-120 |
 | `reason_type` | FIELD_FAULT | 현장 고장 | D-RNT-120 |
@@ -1324,7 +1326,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | FK | `fk_beacon_station` | `station_id → station_copy(station_id) ON DELETE CASCADE` | 대여소 사본 | D-RNT-54 |
 | INDEX | `ix_beacon_station` | `(station_id)` | 대여소의 비콘 목록 | F-RNT-26 |
 
-비콘이 다른 대여소로 옮겨진 변경이 옛 대여소의 철거보다 먼저 오면 `ON CONFLICT (beacon_id) DO UPDATE`로 새 대여소에 붙입니다.
+비콘이 다른 대여소로 옮겨진 변경이 옛 대여소의 철거보다 먼저 오면 `ON CONFLICT (beacon_id) DO UPDATE`로 새 대여소에 붙입니다. 그 뒤 옛 대여소의 앞선 변경이 늦게 오면 비콘이 옛 대여소로 돌아갔다가 철거 때 사라집니다. 그래서 이벤트로 비콘을 다른 대여소에서 옮겼으면 트랜잭션을 끝낸 뒤 그 비콘의 지금 대여소를 원본에 물어 맞춥니다. 원본이 응답하지 않아 남은 것은, 막힌 판정의 사본을 바로 맞출 때 `station_version`이 같아도 비콘 목록을 다시 써서 되돌립니다(D-RNT-180).
 
 ### 3.28 policy_copy
 
@@ -1350,7 +1352,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 
 요금 항목은 받은 그대로 두므로 비어 있을 수 있습니다. 비어 있는 버전으로 시작한 대여는 요금 항목 없이 끝나고 이상 건(요금 항목 없음)에서 MASTER가 버전을 지정합니다(D-RNT-141).
 
-예약 취소(EV-POL-03)는 아직 시행 전인 그 버전의 행을 지웁니다. 운영 종료(`TERMINATE`)로 온 취소는 시행 여부와 무관하게 그 버전의 행을 지웁니다. 이미 대여가 고정한 값은 `rental`에 복사돼 있어 영향이 없습니다.
+예약 취소(EV-POL-03)는 시행 시각이 지났는지 보지 않고 그 버전의 행을 지웁니다. 취소가 늦게 오면 시행 시각이 이미 지나 있을 수 있고, 남겨 두면 취소된 버전이 현재 버전이 됩니다. 통째로 바꿀 때(API-POL-19)는 받은 목록에 없으면서 현재 버전보다 늦게 시행하는 행을 지웁니다(D-RNT-180). 이미 대여가 고정한 값은 `rental`에 복사돼 있어 영향이 없습니다.
 
 ### 3.29 policy_sync
 
@@ -1367,7 +1369,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | PK | `pk_policy_sync` | `singleton_id` | 한 행 | D-RNT-116 |
 | CHECK | `ck_psync_single` | `singleton_id = 1 AND last_change_seq >= 0` | 한 행만 허용 | D-RNT-116 |
 
-이벤트 처리와 대조는 `UPDATE policy_sync SET last_change_seq = :받은 순서 WHERE last_change_seq < :받은 순서`가 1건일 때만 `policy_copy`를 바꿉니다.
+이벤트 처리와 대조는 이 행을 `FOR UPDATE`로 잠근 뒤 `policy_copy`를 바꿉니다. 이벤트는 받은 순서가 `last_change_seq + 1`일 때만 반영하고, 같거나 작으면 버립니다. 건너뛰었으면 API-POL-19로 통째로 바꿉니다. 통째로 바꿀 때는 응답의 `lastChangeNo`가 `last_change_seq`보다 작으면 버립니다.
 
 ### 3.30 tenant_snapshot
 
@@ -1378,7 +1380,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | `is_rental_allowed` | boolean | N | 없음 | 현재 상태의 '대여 시작 가능' 판정값 | F-RNT-01 |
 | `applied_no` | bigint | N | 없음 | 현재 적용 번호 | F-RNT-28 |
 | `applied_at` | timestamptz | N | 없음 | 현재 상태가 적용된 시각 | F-RNT-28 |
-| `latest_change_no` | bigint | N | 없음 | 예정 등록·교체·취소를 포함한 최신 변경 번호. 저장 회신(EV-RNT-13)에 담음 | F-RNT-26·28 |
+| `latest_change_no` | bigint | N | 없음 | 예정 등록·교체·취소를 포함한 최신 변경 번호 | F-RNT-26·28 |
 | `reservation_no` | bigint | Y | 없음 | 남은 예정의 예약 번호 | F-RNT-28 |
 | `scheduled_status` | varchar(16) | Y | 없음 | 예정 상태 | F-RNT-01·28 |
 | `is_scheduled_rental_allowed` | boolean | Y | 없음 | 예정 상태의 판정값 | F-RNT-01 |
@@ -1400,7 +1402,9 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 
 운영 중지·종료 알림은 `UPDATE … SET notified_applied_no = applied_no WHERE notified_applied_no IS DISTINCT FROM applied_no AND current_status IN ('PAUSED','ENDED')`가 1건인 pod만 대여 중 시민의 알림을 만듭니다.
 
-사본이 아직 없으면 행이 없습니다. 그때만 tenant에 묻습니다(D-RNT-55).
+사본이 아직 없으면 행이 없습니다. 그때만 tenant에 묻습니다(D-RNT-55). 처음 받은 이벤트가 적용 확정이 아니어도 그 이벤트의 현재 상태·적용 번호·적용 시각으로 행을 만듭니다. EV-TNT-02는 어느 변경에나 지금의 현재 상태를 담습니다.
+
+저장 회신의 번호는 받은 변경의 번호입니다. 더 최신인 변경을 먼저 저장한 뒤 온 이벤트에는 `latest_change_no`가 아니라 그 이벤트의 번호로 답합니다. tenant가 번호가 같은 건만 확인으로 바꾸기 때문입니다(Tenant F-TNT-20). `cleanup_completed_at`은 두 번호가 같은 대조에서도 저장합니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -1437,7 +1441,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | `slot_no` | smallint | N | 0 | 그 날의 몇 번째 대조인지. 하루 한 번이면 0, 정책은 시(0~23) | F-RNT-26 |
 | `started_at` | timestamptz | N | 없음 | 시작 시각 | F-RNT-26 |
 | `finished_at` | timestamptz | Y | 없음 | 끝난 시각 | F-RNT-26 |
-| `changed_count` | integer | Y | 없음 | 다시 받아 바꾼 건수. 지나치게 많으면 운영 경보 요청 | F-RNT-26 |
+| `changed_count` | integer | Y | 없음 | 끝낸 대조에서 다시 받아 바꾼 건수. 운영 경보는 이 값이 아니라 버전을 비교한 건수로 정함 | F-RNT-26 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -1447,7 +1451,7 @@ LTE로 받은 메시지마다 범위를 좁히기만 합니다(`boot_from = GREA
 | UNIQUE | `uq_recon_slot` | `(target_type, reconcile_date, slot_no)` | 같은 대조를 두 pod가 함께 돌지 않음 | D-RNT-116·140 |
 | CHECK | `ck_recon_type` | `target_type IN ('BIKE','STATION','POLICY','TENANT') AND (finished_at IS NULL) = (changed_count IS NULL) AND (changed_count IS NULL OR changed_count >= 0)` | 허용된 대상. 끝난 대조에 건수가 있음 | D-RNT-116 |
 
-대조는 이 행을 먼저 넣고 시작합니다. 넣지 못한 pod는 건너뜁니다. 대조는 큰 버전만 반영하므로 도중에 멈춘 대조를 다른 pod가 다시 돌려도 결과가 같습니다. 멈춘 행은 `finished_at`이 빈 채 남고 다음 날 대조가 메웁니다.
+대조는 이 행을 먼저 넣고 시작합니다. 넣지 못한 pod는 건너뜁니다. 원본이 응답하지 않았거나, 계약과 다른 값이 있었거나, 도중에 멈춘 대조는 `finished_at`이 빈 채 남습니다. 시작한 지 1시간(안)이 지나면 `started_at`을 바꾸는 갱신이 1건인 pod가 같은 행으로 다시 합니다(F-RNT-26 E2·E3). 대조는 큰 버전만 반영하므로 다시 돌려도 결과가 같습니다. `changed_count`는 끝낸 대조에서 바꾼 건수입니다. 다시 한 대조는 앞서 바꾼 것을 세지 않으므로 이 값으로 경보를 정하지 않습니다. 경보는 버전을 비교해 원본과 다른 건수가 기준을 넘으면 사본을 바꾸기 전에 요청합니다(D-RNT-116). 다시 해도 같은 경보가 되도록 원인 번호의 시작 시각에는 `created_at`을 씁니다. 그래서 `created_at`에는 처음의 `started_at`과 같은 값을 넣습니다. 마지막 `finished_at` 뒤에 끝내지 못한 첫 행의 `created_at`에서 3시간(안)이 지나면 대조 실패 경보를 요청합니다(F-RNT-26 E4). 그날 끝내지 못한 것은 다음 날 대조가 메웁니다.
 
 ### 3.33 migrated_rental
 
