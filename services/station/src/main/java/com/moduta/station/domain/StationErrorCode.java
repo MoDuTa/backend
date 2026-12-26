@@ -17,6 +17,8 @@ public enum StationErrorCode implements ErrorCode {
     STN_MAP_HIDDEN(404, "현재 지도에서 볼 수 없는 지역입니다."),
     STN_PUBLIC_STATION_NOT_FOUND(404, "공개된 대여소를 찾을 수 없습니다."),
     STN_STATION_NOT_FOUND(404, "해당 대여소를 찾을 수 없습니다."),
+    STN_INSPECTION_NOT_FOUND(404, "해당 대여소의 점검 건을 찾을 수 없습니다."),
+    STN_INSPECTION_CLOSED(409, "이미 종료한 점검입니다."),
     STN_KEY_CONFLICT(409, "같은 등록 요청 번호에 다른 내용이 들어왔습니다."),
     STN_CHANGE_NOT_ALLOWED(409, "현재 상태에서는 변경할 수 없습니다."),
     STN_VERSION_CONFLICT(409, "대여소 정보가 바뀌었습니다. 상세 화면을 다시 확인해 주세요."),

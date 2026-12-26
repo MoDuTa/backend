@@ -18,6 +18,8 @@ moduta:
   scope: REGION
   outbox.topics:
     - station-changed
+    - station-changed-bulk
+    - beacon-inspection-received
     - tenant-name-conflict
   idempotency:
     enabled: true

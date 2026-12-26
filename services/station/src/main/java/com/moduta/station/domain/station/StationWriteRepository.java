@@ -87,6 +87,7 @@ public class StationWriteRepository {
 
     public void recordChange(
             Station station,
+            String actorType,
             String actor,
             String reason,
             OffsetDateTime time,
@@ -95,12 +96,13 @@ public class StationWriteRepository {
         jdbc.sql("""
             INSERT INTO station_change(station_id,station_version,status,changed_fields,actor_type,actor_ref,
                 registration_key,registration_hash,reason,changed_at)
-            VALUES (:id,:version,:status,CAST(:fields AS jsonb),'ADMIN',:actor,:key,:hash,:reason,:time)
+            VALUES (:id,:version,:status,CAST(:fields AS jsonb),:actorType,:actor,:key,:hash,:reason,:time)
             """)
                 .param("id", station.getStationId())
                 .param("version", station.getStationVersion())
                 .param("status", station.getStatus())
                 .param("fields", fields)
+                .param("actorType", actorType)
                 .param("actor", actor)
                 .param("key", registration == null ? null : registration.key())
                 .param("hash", registration == null ? null : registration.hash())
