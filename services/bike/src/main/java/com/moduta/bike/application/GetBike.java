@@ -7,7 +7,7 @@ import com.moduta.bike.domain.BikeReadRepository;
 import com.moduta.bike.domain.BikeReadRepository.Binding;
 import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.core.error.BusinessException;
-import java.time.Clock;
+import com.moduta.common.persistence.DatabaseTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class GetBike {
     private final BikeReadRepository bikes;
     private final DeploymentNames names;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public BikeLookup.Detail execute(String ref, boolean central) {
@@ -30,7 +30,7 @@ public class GetBike {
         var reasons = bikes.reasons(List.of(bike.bikeId())).getOrDefault(bike.bikeId(), List.of());
         var item = new BikeLookup.Item(bike.bikeNo(), tenant, bike.bikeType(), bike.operationStatus(), reasons);
         if (central) return new BikeLookup.Detail(item, null, List.of(), null);
-        var bindings = bikes.bindings(bike.bikeId(), clock.instant());
+        var bindings = bikes.bindings(bike.bikeId(), databaseTime.now());
         var current = bindings.stream()
                 .filter(b -> b.keyState().equals("CURRENT"))
                 .map(Binding::bindingId)

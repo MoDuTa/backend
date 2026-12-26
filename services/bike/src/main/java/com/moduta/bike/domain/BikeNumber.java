@@ -23,6 +23,10 @@ public final class BikeNumber {
         if (!ref.startsWith(tenant + "-")) throw new BusinessException(BIK_NOT_FOUND);
     }
 
+    public static void requireNumber(String value) {
+        if (!NUMBER.matcher(value).matches()) throw new BusinessException(BIK_INVALID_REQUEST);
+    }
+
     public static boolean isLocalNumber(String value, String tenant) {
         return NUMBER.matcher(value).matches() && value.startsWith(tenant + "-");
     }
