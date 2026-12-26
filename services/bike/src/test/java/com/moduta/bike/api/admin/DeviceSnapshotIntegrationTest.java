@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.moduta.bike.application.BindBikeDevice;
+import com.moduta.bike.application.ExpireBikeKeyBatch;
 import com.moduta.bike.application.ExpireBikeKeys;
 import com.moduta.bike.application.port.BikeAssetEvents;
 import com.moduta.bike.domain.BikeSnapshots;
@@ -34,6 +35,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -89,16 +91,84 @@ class DeviceSnapshotIntegrationTest {
     @Test
     @DisplayName("F-BIK-03 A1 보류만 만료한 경우 별도 발행 없이 지문이 해제된다")
     void heldExpiry() throws Exception {
+        var held = insertExpiredHeld();
+        batch.execute();
+        assertThat(jdbc.sql("SELECT key_state FROM device_binding WHERE binding_id=?")
+                        .param(held)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("RETIRED");
+        assertThat(events()).isZero();
+        assertThat(asset().path("bikeVersion").asInt()).isOne();
+        send(B, id(), initial(1)).andExpect(status().isOk());
+    }
+
+    private String insertExpiredHeld() {
+        var held = id();
         jdbc.sql("""
             INSERT INTO device_binding(binding_id,bike_id,key_fingerprint,key_state,bound_at,unbound_at,expires_at,revoked_at,revocation_reason,change_kind)
             SELECT ?,bike_id,encode(sha256(decode(?,'base64')),'hex'),'HELD',now()-interval '26 hours',
                 now()-interval '25 hours',now()-interval '1 hour',now()-interval '24 hours','PREV_LOST','INITIAL'
             FROM bike WHERE bike_no=?
-            """).params(id(), material(1), A).update();
-        bindings.expiredBikes(databaseTime.now().atOffset(ZoneOffset.UTC)).forEach(expire::execute);
+            """).params(held, material(1), A).update();
+        return held;
+    }
+
+    @Test
+    @DisplayName("F-BIK-03 A2 잠금 뒤 만료 직전에 판정한 보류 키 사고는 저장 중 만료돼도 차단한다")
+    void incidentTimeSurvivesExpiry() throws Exception {
+        String held = insertExpiredHeld();
+        var deadline = jdbc.sql("SELECT expires_at FROM device_binding WHERE binding_id=?")
+                .param(held)
+                .query(OffsetDateTime.class)
+                .single()
+                .toInstant();
+        // 실제 DB 시각은 이미 만료 후다. 잠금 뒤 판정 시각만 경계로 옮긴다.
+        var before = deadline.minusNanos(1000);
+        doReturn(deadline).when(databaseTime).now();
+        conflict(send(A, id(), incident(held)), "BIK_BINDING_CONFLICT");
+        doReturn(before).when(databaseTime).now();
+        send(A, id(), incident(held)).andExpect(status().isOk());
+        assertThat(jdbc.sql(
+                                "SELECT incident_at FROM device_binding WHERE binding_id=? AND key_state='RETIRED' AND revocation_reason='PREV_LOST'")
+                        .param(held)
+                        .query(OffsetDateTime.class)
+                        .single()
+                        .toInstant())
+                .isEqualTo(before);
+        doReturn(deadline.plusSeconds(1)).when(databaseTime).now();
+        batch.execute();
+        conflict(send(B, id(), initial(1)), "BIK_KEY_REVOKED");
         assertThat(events()).isZero();
-        assertThat(asset().path("bikeVersion").asInt()).isOne();
-        send(B, id(), initial(1)).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("F-BIK-03 E3 만료 발행 실패는 해당 자전거만 롤백하고 다음 회차에 다시 처리한다")
+    void expiryIsolatesFailedBike() throws Exception {
+        var old = first();
+        send(A, id(), replace(old, 2, "REPLACE")).andExpect(status().isOk());
+        send(B, id(), initial(3)).andExpect(status().isOk());
+        var other = jdbc.sql(
+                        "SELECT binding_id FROM device_binding JOIN bike USING(bike_id) WHERE bike_no=? AND key_state='CURRENT'")
+                .param(B)
+                .query(String.class)
+                .single();
+        send(B, id(), replace(other, 4, "REPLACE")).andExpect(status().isOk());
+        age();
+        doThrow(new DataAccessResourceFailureException("발행 기록 저장 실패"))
+                .doCallRealMethod()
+                .when(assetEvents)
+                .changed(eq(A), any(OffsetDateTime.class));
+        batch.execute();
+        assertThat(bindings.expiredBikes(databaseTime.now().atOffset(ZoneOffset.UTC)))
+                .containsExactly(A);
+        assertThat(events()).isEqualTo(5);
+        assertThat(asset().path("bikeVersion").asInt()).isEqualTo(3);
+        batch.execute();
+        assertThat(bindings.expiredBikes(databaseTime.now().atOffset(ZoneOffset.UTC)))
+                .isEmpty();
+        assertThat(events()).isEqualTo(6);
+        assertThat(asset().path("bikeVersion").asInt()).isEqualTo(4);
     }
 
     @Test
@@ -141,10 +211,18 @@ class DeviceSnapshotIntegrationTest {
     DeviceBindings bindings;
 
     @Autowired
+    ExpireBikeKeyBatch batch;
+
+    @MockitoBean
     DatabaseTime databaseTime;
 
     @BeforeEach
     void seed() {
+        when(databaseTime.now())
+                .thenAnswer(call -> jdbc.sql("SELECT clock_timestamp()")
+                        .query(OffsetDateTime.class)
+                        .single()
+                        .toInstant());
         for (String no : List.of(A, B)) {
             jdbc.sql("INSERT INTO bike(bike_id,bike_no,bike_type) VALUES(?,?,'STANDARD')")
                     .params(id(), no)
