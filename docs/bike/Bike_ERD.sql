@@ -703,7 +703,7 @@ BEGIN
         OR NEW.expires_at IS DISTINCT FROM OLD.expires_at
         OR (NEW.key_state IS DISTINCT FROM OLD.key_state AND NOT (
             OLD.key_state = 'HELD' AND NEW.key_state = 'RETIRED' AND ((NEW.incident_at IS NULL AND OLD.expires_at <= clock_timestamp())
-                OR (NEW.incident_at IS NOT NULL AND OLD.expires_at > clock_timestamp()))
+                OR (NEW.incident_at IS NOT NULL AND OLD.expires_at > NEW.incident_at))
         )) THEN
         RAISE EXCEPTION '검증 중단 이력과 재사용 차단을 변경할 수 없습니다.' USING ERRCODE = '23514';
     END IF;
