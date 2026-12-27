@@ -907,8 +907,8 @@ CREATE UNIQUE INDEX uq_dsess_active ON driver_session (driver_id)
     WHERE status = 'ACTIVE';  -- 기사당 활성 세션 하나. `driver.active_session_id` 조건과 함께 이중으로 막음
 ALTER TABLE driver_session
     ADD CONSTRAINT ck_dsess_departure CHECK (
-        (scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at) AND (last_plan_departure_at IS NULL OR last_plan_departure_at = scheduled_departure_at)
-    );  -- 예정 출발 시각은 시작 시각 이상이고, 계획 적용 출발 시각은 예정 출발 시각과 같거나 NULL
+        (scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at) AND (last_plan_departure_at IS NULL OR (scheduled_departure_at IS NOT NULL AND last_plan_departure_at = scheduled_departure_at))
+    );  -- 예정 출발 시각은 시작 시각 이상이고, 계획 적용 출발 시각은 예정 출발 시각이 있을 때 그 값과 같거나 NULL
 ALTER TABLE driver_session
     ADD CONSTRAINT ck_dsess_status CHECK (
         status IN ('ACTIVE','ENDED') AND (status = 'ACTIVE') = (ended_at IS NULL) AND (ended_at IS NULL) = (end_reason IS NULL) AND (end_reason IS NULL OR end_reason IN ('DRIVER','TENANT_ENDED'))

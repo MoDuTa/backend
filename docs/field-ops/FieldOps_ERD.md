@@ -454,7 +454,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오�
 | FK | `fk_driver_session_driver` | `driver_id → driver(driver_id)` | 업무 세션 | D-FOP-02 |
 | UNIQUE | `uq_dsess_active` | `(driver_id) WHERE status = 'ACTIVE'` | 기사당 활성 세션 하나. `driver.active_session_id` 조건과 함께 이중으로 막음 | R-FOP-03, 0.5 |
 | CHECK | `ck_dsess_status` | `status IN ('ACTIVE','ENDED') AND (status = 'ACTIVE') = (ended_at IS NULL) AND (ended_at IS NULL) = (end_reason IS NULL) AND (end_reason IS NULL OR end_reason IN ('DRIVER','TENANT_ENDED'))` | 진행 중일 때만 종료 시각과 사유가 빔 | 0.3 |
-| CHECK | `ck_dsess_departure` | `(scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at) AND (last_plan_departure_at IS NULL OR last_plan_departure_at = scheduled_departure_at)` | 예정 출발 시각은 시작 시각 이상이고, 계획 적용 출발 시각은 예정 출발 시각과 같거나 NULL | D-FOP-37 |
+| CHECK | `ck_dsess_departure` | `(scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at) AND (last_plan_departure_at IS NULL OR (scheduled_departure_at IS NOT NULL AND last_plan_departure_at = scheduled_departure_at))` | 예정 출발 시각은 시작 시각 이상이고, 계획 적용 출발 시각은 예정 출발 시각이 있을 때 그 값과 같거나 NULL | D-FOP-37 |
 | INDEX | `ix_dsess_driver` | `(driver_id, started_at)` | 기사별 이력과 당일 실적 | F-FOP-05·06 |
 
 종료는 `UPDATE driver_session SET status = 'ENDED' … WHERE session_id = ? AND status = 'ACTIVE'`와 `UPDATE driver SET active_session_id = NULL, last_latitude = NULL … WHERE active_session_id = :세션`을 한 트랜잭션에서 합니다. 종료 전에 `작업 중` 방문과 `처리 중` 스캔이 없는지 확인합니다(F-FOP-05 E2). 운영 종료의 일괄 종료는 이 확인 없이 닫습니다. 그때 남은 `작업 중` 방문은 취소하지 않고 시스템이 완료로 닫습니다(D-FOP-29, `visit`).

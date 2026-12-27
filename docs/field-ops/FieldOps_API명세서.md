@@ -1175,7 +1175,7 @@ Content-Type: application/json
 | 200 | data.visits[].locationCheckedAt | string | Y | 그 위치를 확인한 시각 |
 | 200 | data.visits[].status | string | N | PLANNED 예정 작업, WORKING 작업 중 |
 | 200 | data.visits[].origin | string | N | AUTO 자동 추천, MANUAL 관리자 수동 배정 |
-| 200 | data.visits[].etaAt | string | Y | 도착 예정 시각. 직전 확정 계획 계산 시 `departureAt`이 있으면 `departureAt`을, null이면 편성 시점의 현재 시각을 기준 시작 시각으로 계산해 저장한 값(D-FOP-27·37) |
+| 200 | data.visits[].etaAt | string | Y | 도착 예정 시각. 해당 방문을 편성한 계획 시점의 기준 시작 시각(예정 출발 시각 적용 시 해당 시각, 그 외 편성 시점의 현재 시각)으로 계산해 저장한 값(D-FOP-27·37). 직전 확정 회차에서 변경을 보류한 방문(F-FOP-09 5단계)은 이전 편성의 `etaAt`을 유지한다 |
 | 200 | data.visits[].stock.availableCount | integer | Y | 대여소 정상 재고. 대여소 방문이 아니면 `stock`이 null |
 | 200 | data.visits[].stock.brokenCount | integer | Y | 대여소 고장 재고 |
 | 200 | data.visits[].stock.stockAsOf | string | Y | 재고 기준 시각 |
@@ -2185,7 +2185,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632902
 | 200 | data.centers[].stations[].remainingCollectQty | integer | N | 미완료 수거 잔량. 기사에게 배정됐고 아직 싣지 않은 정상 자전거 수 |
 | 200 | data.centers[].stations[].isWorking | boolean | N | 작업 중 여부 |
 | 200 | data.centers[].stations[].isArrivalProtected | boolean | N | 도착 임박 보호 여부 |
-| 200 | data.centers[].stations[].nextEtaAt | string | Y | 다음 도착 예정 시각. 기준 시작 시각(세션의 `scheduledDepartureAt` 이전이고 현 세션에 `작업 중`·`완료` 방문이 없으면 `scheduledDepartureAt`, 그 외에는 현재 시각)에 노선 순서대로 직선 거리 × 1.3 ÷ 트럭 이동 속도, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간을 더한 값(D-FOP-27·37). 예정이 없거나 계산할 수 없으면 null |
+| 200 | data.centers[].stations[].nextEtaAt | string | Y | 다음 도착 예정 시각. 조회 시 재계산하지 않고 직전 확정 계획(`F-FOP-09`)에 저장된 해당 대여소의 다음 정상 작업 방문 `visit.eta_at`을 그대로 반환(편성 시점에 기준 시작 시각—`scheduledDepartureAt` 이전이고 현 세션에 `작업 중`·`완료` 방문이 없으면 `scheduledDepartureAt`, 그 외에는 편성 시점의 현재 시각—으로 계산해 저장한 값, D-FOP-27·37). 예정이 없거나 계산할 수 없으면 null |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
