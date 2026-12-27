@@ -128,11 +128,11 @@ COMMENT ON COLUMN device_session.session_key_enc IS '암호화한 세션 키. �
 COMMENT ON COLUMN device_session.valid_seconds IS '세션 유효 시간(초). 허가값에 담겨 옴 [F-SIM-08·09]';
 COMMENT ON COLUMN device_session.received_at IS '허가값을 받은 시각. 유효 시간을 세는 시작점 [F-SIM-08·09]';
 COMMENT ON COLUMN device_session.expires_at IS '세션 키로 해제를 받아 주는 마지막 시각. 지나도 행은 남고 잠금 결과에 대여 번호를 계속 담음 [F-SIM-09]';
-COMMENT ON COLUMN device_session.request_id IS '이 세션을 만든 대여 요청 번호 [F-SIM-08]';
+COMMENT ON COLUMN device_session.request_id IS '이 세션을 만든 허가값의 요청 번호. 대여 요청 번호 또는 임시잠금 해제 요청 번호. 세션 종료 증거의 requestId로 담음(D-SIM-28) [F-SIM-08·09]';
 COMMENT ON COLUMN device_session.created_at IS '생성 시각';
 COMMENT ON COLUMN device_session.updated_at IS '최종 변경 시각';
 
--- 3.4  대여 요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과
+-- 3.4  요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과
 CREATE TABLE unlock_attempt (
     device_id                           varchar(40) NOT NULL,
     request_id                          varchar(40) NOT NULL,
@@ -153,9 +153,9 @@ CREATE TABLE unlock_attempt (
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_unlock_attempt PRIMARY KEY (device_id, request_id)
 );
-COMMENT ON TABLE unlock_attempt IS '대여 요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과';
+COMMENT ON TABLE unlock_attempt IS '요청 번호 하나에 낸 단말 난수와 그 해제 실행·결과';
 COMMENT ON COLUMN unlock_attempt.device_id IS '가상 단말 번호 [F-SIM-07·08·10]';
-COMMENT ON COLUMN unlock_attempt.request_id IS '요청 번호. 허가 토큰에 담겨 옴(rental의 대여 요청 번호) [F-SIM-07·08·10]';
+COMMENT ON COLUMN unlock_attempt.request_id IS '요청 번호. 허가 토큰에 담겨 옴. 용도에 따라 대여 요청 번호 또는 임시잠금 해제 요청 번호 [F-SIM-07·08·10]';
 COMMENT ON COLUMN unlock_attempt.purpose IS '허가 토큰의 용도. 상태 확인 용도는 난수를 내지 않아 행을 만들지 않음 [F-SIM-07·08]';
 COMMENT ON COLUMN unlock_attempt.issue_no IS '난수를 낸 허가 토큰의 발급 번호. 단말 응답에는 이번에 받은 토큰의 값을 담음 [F-SIM-07]';
 COMMENT ON COLUMN unlock_attempt.nonce IS '단말 난수. 해제를 실행하거나 재부팅으로 버리면 NULL [F-SIM-07·08]';

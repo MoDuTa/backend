@@ -69,7 +69,7 @@
 | API-SIM-14 `unlockResult` | API-RNT-04 | `kind = EVENT`(`UNLOCK_RESULT`) |
 | API-SIM-14 `notExecutedProof` | API-RNT-04 | `kind = NOT_EXECUTED_PROOF`. 순번이 붙는 사건이 아니라 따로 서명한 증명. `permitRef`는 받은 `permit.signature`의 Base64 문자열 그대로(D-SIM-28) |
 | API-SIM-15 `evidence`(임시잠금 해제, 잠금 결과) | API-RNT-04 | `kind = EVENT`(`TEMP_UNLOCK`, `LOCK_RESULT`) |
-| API-SIM-15 `evidence`(세션 종료 증거) | API-RNT-04, [API-RNT-29](../rental/Rent_API명세서.md#api-rnt-29) 반납 확인 실패 신고 반영(report를 거침) | 세션 종료 증거는 서명한 단말 응답이므로 `kind = DEVICE_RESPONSE`, API-RNT-29의 `sessionEndEvidence`. 허가 토큰 없이 만든 응답이라 `issueNo`와 `deviceNonce`가 없음(D-SIM-28) |
+| API-SIM-15 `evidence`(세션 종료 증거) | API-RNT-04, [API-RNT-29](../rental/Rent_API명세서.md#api-rnt-29) 반납 확인 실패 신고 반영(report를 거침) | 세션 종료 증거는 서명한 단말 응답이므로 `kind = DEVICE_RESPONSE`, API-RNT-29의 `sessionEndEvidence`. 허가 토큰 없이 만든 응답이라 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없음(D-SIM-28) |
 
 - **요청 증명 `proof`는 서명이 아닙니다.** 앱이 세션 키로 만들어 API-SIM-15에 보내는 값이고 rental에는 전달하지 않습니다. 계산과 재전송 규칙은 [API-SIM-15](#api-sim-15)에 있습니다(D-SIM-27).
 - 개인키와 세션 키는 어떤 응답에도 넣지 않습니다(R-SIM-02).
@@ -875,7 +875,7 @@ proof = Base64(N || tag)
 
 - **확인.** 가상 단말은 `proof`를 풀어 앞 16바이트를 난수로, 뒤 32바이트를 태그로 읽고 같은 입력으로 계산한 태그와 상수 시간으로 비교합니다. Base64가 아니거나 48바이트가 아니면 400 `SIM_INVALID_REQUEST`, 태그가 맞지 않으면 `REJECTED`입니다.
 - **다시 보내기.** 앱은 응답을 받지 못하면 새 난수를 만들지 않고 같은 `proof`를 다시 보냅니다. 가상 단말은 임시잠금 해제와 세션 종료를 실행하기 전에 대여 번호·난수·요청 종류를 한 번만 기록하므로 같은 요청으로 두 번 풀지 않습니다. 이미 끝낸 요청이 같은 `proof`로 다시 오면 다시 실행하지 않고 보관한 증거를 그대로 돌려줍니다(세션 종료 뒤에도 같음). 같은 난수인데 요청 종류나 태그가 다르면 `REJECTED`입니다. 이전 세션의 키로 만든 새 요청은 지금 세션 키와 맞지 않아 `REJECTED`입니다.
-- **세션 종료.** 세션 종료 사건(`SESSION_END`)의 `content.reason`은 `APP_REQUEST` 하나입니다. 돌려주는 세션 종료 증거는 서명한 단말 응답이고 허가 토큰 없이 만들므로 `issueNo`와 `deviceNonce`를 넣지 않습니다. `purpose`는 `SESSION_END`, `requestId`는 그 세션을 만든 요청 번호(대여 요청 번호)입니다(D-SIM-28).
+- **세션 종료.** 세션 종료 사건(`SESSION_END`)의 `content.reason`은 `APP_REQUEST` 하나입니다. 돌려주는 세션 종료 증거는 서명한 단말 응답이고 허가 토큰 없이 만들므로 `issueNo`, `deviceNonce`, `ephemeralPublicKey`를 넣지 않습니다. `purpose`는 `SESSION_END`, `requestId`는 그 세션을 만든 허가값의 `requestId`입니다. API-RNT-03으로 만든 세션이면 대여 요청 번호, API-RNT-08로 만든 세션이면 임시잠금 해제 요청 번호입니다(D-SIM-28).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -889,7 +889,7 @@ proof = Base64(N || tag)
 | 200 | data.result | string | N | `OK` 처리하고 증거를 줌. 해제 센서 오류 재현이면 `OK`이고 임시잠금 해제 사건의 내용이 센서 오류임(E5). `NO_SESSION` 세션 없음(재부팅으로 버린 경우 포함). 앱은 Rent F-RNT-04 A1 예비 경로로 감(E1). `SESSION_EXPIRED` 세션 유효 시간이 지나 해제를 거부(E2). `REJECTED` 증명이 세션 키와 맞지 않음, 이미 쓴 난수가 다른 요청 종류나 다른 태그로 다시 옴, 잠금 결과 받기에 맞는 마지막 잠금 결과가 없음(E3). `NO_RESPONSE` BLE 응답 없음 재현(E4), 없는 후보나 식별번호를 뗀 가상 단말 |
 | 200 | data.evidenceType | string | Y | `OK`일 때 준 증거. `TEMP_UNLOCK` 임시잠금 해제 사건, `SESSION_END` 세션 종료 증거, `LOCK_RESULT` 마지막 잠금 결과 |
 | 200 | data.evidenceKind | string | Y | 앱이 API-RNT-04에 전달할 때의 `kind`. 임시잠금 해제 사건과 잠금 결과는 `EVENT`, 세션 종료 증거는 `DEVICE_RESPONSE` |
-| 200 | data.evidence | object | Y | 서명된 증거. `signedPayload`, `signature`. 잠금 결과는 rental에 보낸 것과 같은 바이트. 같은 `proof`가 다시 오면 처음 준 것과 같은 바이트. 세션 종료 증거를 푼 항목에는 `issueNo`와 `deviceNonce`가 없음 |
+| 200 | data.evidence | object | Y | 서명된 증거. `signedPayload`, `signature`. 잠금 결과는 rental에 보낸 것과 같은 바이트. 같은 `proof`가 다시 오면 처음 준 것과 같은 바이트. 세션 종료 증거를 푼 항목에는 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없음 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
