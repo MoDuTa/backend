@@ -37,6 +37,9 @@ class DeviceMessageReader {
     /** 한 번 켜진 단말이 넘을 수 없는 시간. 시각 계산이 DB가 담을 수 있는 범위를 벗어나지 않게 한다. */
     private static final long MAX_ELAPSED_MS = Duration.ofDays(3650).toMillis();
 
+    /** 잠금 결과에 싣는 최근 GPS의 수(API 명세서 1.3) */
+    private static final int MAX_LOCK_GPS = 5;
+
     private final JsonMapper json;
 
     EventReport readEventReport(DeviceMessage message) {
@@ -89,13 +92,16 @@ class DeviceMessageReader {
             if (fields.number("eventSeq", 1, Long.MAX_VALUE) != eventSeq) {
                 throw new IllegalArgumentException("메시지에 적힌 사건 순번과 다릅니다");
             }
+            DeviceEventType type = DeviceEventType.valueOf(fields.text("eventType", CODE));
+            SignedFields content = fields.object("content");
+            requireContent(type, content);
             return new DeviceEvent(
                     eventSeq,
-                    DeviceEventType.valueOf(fields.text("eventType", CODE)),
+                    type,
                     fields.textOrNull("rentalId", ID),
                     fields.textOrNull("requestId", ID),
                     readTime(fields),
-                    fields.object("content").node().toString());
+                    content.node().toString());
         });
     }
 
@@ -120,6 +126,39 @@ class DeviceMessageReader {
         }
     }
 
+    /** 확인 순번을 받은 단말은 원문을 지우므로, 판정에 쓸 항목이 빠진 사건은 저장하기 전에 거절한다. */
+    private static void requireContent(DeviceEventType type, SignedFields content) {
+        switch (type) {
+            case UNLOCK_EXEC -> requireUnlockPermit(content);
+            case UNLOCK_RESULT -> {
+                requireUnlockPermit(content);
+                requireSensorResult(content);
+            }
+            case TEMP_UNLOCK -> requireSensorResult(content);
+            case LOCK_RESULT -> {
+                content.flag("isLeverLocked");
+                content.flag("isSessionDiscarded");
+                readBeaconId(content.objectOrNull("beacon"));
+                readBeaconId(content.objectOrNull("otherBeacon"));
+                List<SignedFields> gps = content.objects("gps");
+                if (gps.size() > MAX_LOCK_GPS) {
+                    throw new IllegalArgumentException("잠금 결과의 GPS가 너무 많습니다");
+                }
+                gps.forEach(DeviceMessageReader::readPosition);
+            }
+            case SESSION_END -> SessionEndReason.valueOf(content.text("reason", CODE));
+        }
+    }
+
+    private static void requireUnlockPermit(SignedFields content) {
+        UnlockPurpose.valueOf(content.text("purpose", CODE));
+        content.requireBase64("deviceNonce", 16, 64);
+    }
+
+    private static void requireSensorResult(SignedFields content) {
+        SensorResult.valueOf(content.text("result", CODE));
+    }
+
     private static void requireUnlockRecord(SignedFields unlockRecord) {
         unlockRecord.text("requestId", ID);
         unlockRecord.flag("isExecuted");
@@ -139,9 +178,7 @@ class DeviceMessageReader {
         long latestMs = -1;
         @Nullable Position latest = null;
         for (SignedFields measurement : measurements) {
-            Position position =
-                    new Position(measurement.decimal("latitude", -90, 90), measurement.decimal("longitude", -180, 180));
-            measurement.decimal("horizontalErrorM", 0, Long.MAX_VALUE);
+            Position position = readPosition(measurement);
             long elapsedMs = measurement.number("elapsedMs", 0, MAX_ELAPSED_MS);
             if (elapsedMs > latestMs) {
                 latestMs = elapsedMs;
@@ -151,15 +188,22 @@ class DeviceMessageReader {
         return latest;
     }
 
+    private static Position readPosition(SignedFields measurement) {
+        measurement.decimal("horizontalErrorM", 0, Long.MAX_VALUE);
+        return new Position(measurement.decimal("latitude", -90, 90), measurement.decimal("longitude", -180, 180));
+    }
+
     private static @Nullable SeenBeacon readBeacon(@Nullable SignedFields beacon) {
         @Nullable BeaconId id = readBeaconId(beacon);
         return beacon == null || id == null ? null : new SeenBeacon(id, readTime(beacon));
     }
 
     private static @Nullable BeaconId readBeaconId(@Nullable SignedFields beacon) {
-        return beacon == null
-                ? null
-                : new BeaconId(beacon.text("tenantId", TENANT_ID), beacon.text("beaconId", BEACON_ID));
+        if (beacon == null) {
+            return null;
+        }
+        beacon.number("rssi", -127, 20);
+        return new BeaconId(beacon.text("tenantId", TENANT_ID), beacon.text("beaconId", BEACON_ID));
     }
 
     private enum LockState {
@@ -171,5 +215,19 @@ class DeviceMessageReader {
         OPEN_CONFIRMED,
         SENSOR_ERROR,
         NONE
+    }
+
+    private enum UnlockPurpose {
+        RENT,
+        TEMP_UNLOCK
+    }
+
+    private enum SensorResult {
+        OPEN_CONFIRMED,
+        SENSOR_ERROR
+    }
+
+    private enum SessionEndReason {
+        APP_REQUEST
     }
 }

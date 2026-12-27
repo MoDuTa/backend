@@ -6,7 +6,9 @@ import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageRes
 import com.moduta.rental.regional.domain.bike.BikeLastSeenRepository;
 import com.moduta.rental.regional.domain.bike.BikeSeen;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
+import com.moduta.rental.regional.domain.copy.BikeCopyRepository;
 import com.moduta.rental.regional.domain.copy.StationCopyRepository;
+import com.moduta.rental.regional.domain.device.DeviceCursor;
 import com.moduta.rental.regional.domain.device.DeviceCursorRepository;
 import com.moduta.rental.regional.domain.device.DeviceKey;
 import com.moduta.rental.regional.domain.device.Position;
@@ -30,6 +32,7 @@ public class ReceiveStatusReport {
     private final DeviceMessageReader reader;
     private final DeviceCursorRepository cursors;
     private final DeviceEventRecorder recorder;
+    private final BikeCopyRepository bikes;
     private final BikeLastSeenRepository lastSeen;
     private final BikeUsageRepository usages;
     private final StationCopyRepository stations;
@@ -43,19 +46,20 @@ public class ReceiveStatusReport {
         StatusReport report = reader.readStatusReport(message);
         List<ReceivedEvent> events = reader.readEvents(message, report.eventSeqs());
 
-        long ackSeq =
+        DeviceCursor cursor =
                 cursors.lock(message.key(), message.bikeNo(), report.sentAt().bootNo());
         TimeRange sentAt = cursors.narrowAnchor(message.key(), report.sentAt(), message.receivedAt());
-        ReceiveDeviceMessageResult result = recorder.record(message, ackSeq, events);
-        if (message.isCurrentKey()) {
-            apply(message, report, sentAt);
+        ReceiveDeviceMessageResult result = recorder.record(message, cursor.ackSeq(), events);
+        if (bikes.lockIfCurrentKey(message.bikeNo(), message.key().bytes())) {
+            apply(message, report, sentAt, cursor.isLatestBoot());
         }
         return result;
     }
 
-    private void apply(DeviceMessage message, StatusReport report, TimeRange sentAt) {
+    private void apply(DeviceMessage message, StatusReport report, TimeRange sentAt, boolean isLatestBoot) {
         String bikeNo = message.bikeNo();
-        if (lastSeen.touchIfNewer(bikeNo, sentAt.to()) == 1) {
+        // 재부팅 전에 보낸 메시지는 그 부팅의 기준점이 없으면 보낸 시각이 실제보다 늦게 계산된다
+        if (isLatestBoot && lastSeen.touchIfNewer(bikeNo, sentAt.to()) == 1) {
             lteFaults.releaseIfFaulty(bikeNo, message.receivedAt());
         }
         if (lastSeen.updateStatusIfNewer(toSeen(message, report)) == 0) {

@@ -181,11 +181,12 @@ class ReceiveStatusReportTest {
     }
 
     @Test
-    @DisplayName("ERD 3.12 재부팅 전 상태 보고가 재부팅 뒤의 보고보다 늦게 오면 사건만 처리하고 새 값을 덮지 않는다")
+    @DisplayName("F-RNT-16 3·6단계 재부팅 전 상태 보고가 재부팅 뒤의 보고보다 늦게 오면 사건만 처리하고 새 값과 수신 시각, LTE 이상을 바꾸지 않는다")
     void ignoresReportFromPreviousBoot() {
         // 재부팅 전 보고는 09:00:00에 보내 09:00:08에, 재부팅 뒤 보고는 09:00:04에 보내 09:00:05에 온다
         clock.advance(Duration.ofSeconds(5));
         receiveStatusReport.execute(device.message(device.statusBody(4, 1_000, "LOCKED")));
+        fixture.restrict(BIKE, "LTE_FAULT", null, 1);
 
         clock.advance(Duration.ofSeconds(3));
         TestEvent event = TestEvent.lockWithoutRental(1, 3, HOUR);
@@ -200,6 +201,11 @@ class ReceiveStatusReportTest {
                 .containsEntry("is_locked", true)
                 .containsEntry("battery_percent", 80)
                 .containsEntry("last_latitude", null);
+        assertThat(fixture.count("bike_last_seen WHERE lte_received_at = '2026-12-24T09:00:05+09:00'"
+                        + " AND located_at = lte_received_at"))
+                .isOne();
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "ACTIVE");
+        assertThat(OutboxEvents.all(fixture.jdbc())).isEmpty();
         assertThat(fixture.count("anomaly")).isZero();
     }
 
@@ -375,13 +381,30 @@ class ReceiveStatusReportTest {
         assertInvalid("gps", null);
         assertInvalid("gps", List.of(gps("90.1", "126.978", HOUR)));
         assertInvalid("beacon", Map.of("tenantId", "001", "beaconId", "001-B017", "rssi", -50));
+        assertInvalid("beacon", Map.of("tenantId", "001", "beaconId", "001-B017", "bootNo", 3, "elapsedMs", HOUR));
+        assertInvalid("otherBeacon", Map.of("tenantId", "002", "beaconId", "002-B001"));
         assertInvalid("unlockRecords", List.of(Map.of("requestId", "001-R1", "isExecuted", true, "result", "?")));
         assertInvalid("eventSeqs", List.of(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"lockState", "hasSession", "batteryPercent", "gps", "unlockRecords", "beacon", "otherBeacon"})
+    @DisplayName("API 명세서 1.3 값이 없는 항목은 null로 적으므로, 항목 자체가 빠진 상태 보고는 400이다")
+    void requiresField(String field) {
+        Map<String, Object> body = device.statusBody(3, HOUR, "LOCKED");
+        body.remove(field);
+
+        assertInvalidBody(field, body);
     }
 
     private void assertInvalid(String field, Object value) {
         Map<String, Object> body = device.statusBody(3, HOUR, "LOCKED");
         body.put(field, value);
+        assertInvalidBody(field, body);
+    }
+
+    private void assertInvalidBody(String field, Map<String, Object> body) {
         assertThatThrownBy(() -> receiveStatusReport.execute(device.message(body)))
                 .as(field)
                 .isInstanceOfSatisfying(

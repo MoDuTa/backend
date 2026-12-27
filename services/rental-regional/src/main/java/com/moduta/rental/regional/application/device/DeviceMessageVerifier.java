@@ -33,17 +33,16 @@ class DeviceMessageVerifier {
         if (match.isEmpty()) {
             throw reject(message, SignatureFault.UNKNOWN_BIKE, RentalErrorCode.RNT_BIKE_NOT_FOUND);
         }
-        boolean isCurrentKey = switch (match.get()) {
-            case CURRENT -> true;
-            case PREVIOUS -> false;
+        switch (match.get()) {
+            // 이전 키로 온 메시지는 사건만 처리한다(D-RNT-186). 처리하는 동안 교체될 수 있어 현재 키인지는 반영하기 직전에 본다
+            case CURRENT, PREVIOUS -> {}
             case EXPIRED -> throw rejectSignature(message, SignatureFault.EXPIRED_KEY);
             case UNKNOWN -> throw rejectSignature(message, SignatureFault.UNKNOWN_KEY);
-        };
+        }
         if (!message.key().hasSigned(message.body())) {
             throw rejectSignature(message, SignatureFault.MESSAGE_SIGNATURE);
         }
-        return new DeviceMessage(
-                message.bikeNo(), message.key(), isCurrentKey, message.body(), message.events(), message.receivedAt());
+        return message;
     }
 
     private DeviceMessage decode(ReceiveDeviceMessageCommand command) {
@@ -55,7 +54,6 @@ class DeviceMessageVerifier {
             return new DeviceMessage(
                     command.getBikeNo(),
                     DeviceKey.of(command.getDeviceKey()),
-                    false,
                     SignedValue.of(command.getSignedPayload(), command.getSignature()),
                     events,
                     receivedAt);

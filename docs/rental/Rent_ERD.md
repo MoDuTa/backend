@@ -764,6 +764,8 @@ erDiagram
 
 `INSERT … ON CONFLICT (bike_no) DO UPDATE … WHERE bike_copy.bike_version < EXCLUDED.bike_version`으로 받습니다. 키 세 컬럼은 받은 값으로 통째로 바꾸므로 교체 없이 차단된 단말은 현재 키가 NULL이 됩니다(D-RNT-105).
 
+단말 메시지로 `bike_last_seen`을 바꾸기 직전에 `WHERE bike_no = ? AND current_public_key = :단말 키 FOR NO KEY UPDATE`로 이 행을 잠그고, 행이 없으면 바꾸지 않습니다. 잠그지 않으면 현재 키로 판정한 뒤에 단말이 교체돼 앞 단말의 보고가 새 단말의 값을 덮을 수 있습니다(D-RNT-186).
+
 bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 `usage_restriction`의 반영 표시만 바꿉니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
@@ -862,7 +864,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 상태 보고 원문은 저장하지 않습니다. 초당 수백 건의 갱신이 이용 상태 행의 잠금과 부딪히지 않게 `bike_usage`와 나눴습니다(D-RNT-110, NF-RNT-10).
 
-`UPDATE … WHERE bike_no = ? AND (status_device_key IS DISTINCT FROM :단말 키 OR (status_boot_no, status_elapsed_ms) < (:부팅 번호, :경과 시간))`으로 늦게 온 앞 보고가 새 값을 덮지 않게 합니다. 순서는 단말이 보고에 적은 부팅 번호와 경과 시간으로 가립니다. 받은 시각이나 기준점(3.17)으로 계산한 시각은 전송 지연만큼 늦을 수 있어, 재부팅 전후의 보고나 기준점이 좁혀지기 전후의 보고에서 앞뒤가 뒤집힙니다. 단말을 교체하면 부팅 번호가 다시 시작하므로 키가 다르면 비교하지 않고 반영합니다. 상태 보고의 값은 현재 키로 온 것만 반영하므로(D-RNT-186) 앞 단말의 보고가 새 단말의 값을 덮지 않습니다. `lte_received_at`과 `located_at`은 사건 메시지(API-RNT-11)와 상태 보고가 모두 단말이 보낸 시각으로 올리고 되돌리지 않습니다. 상태 보고의 순서를 `lte_received_at`으로 가리면, 거의 같은 때 보낸 사건 메시지가 먼저 반영됐을 때 상태 보고의 값을 잃습니다. `beacon_seen_at`은 비콘을 인식한 부팅의 기준점으로 계산한 이른 쪽이고, 그 부팅의 기준점이 없으면 `seen_beacon_id`와 함께 비웁니다.
+`UPDATE … WHERE bike_no = ? AND (status_device_key IS DISTINCT FROM :단말 키 OR (status_boot_no, status_elapsed_ms) < (:부팅 번호, :경과 시간))`으로 늦게 온 앞 보고가 새 값을 덮지 않게 합니다. 순서는 단말이 보고에 적은 부팅 번호와 경과 시간으로 가립니다. 받은 시각이나 기준점(3.17)으로 계산한 시각은 전송 지연만큼 늦을 수 있어, 재부팅 전후의 보고나 기준점이 좁혀지기 전후의 보고에서 앞뒤가 뒤집힙니다. 단말을 교체하면 부팅 번호가 다시 시작하므로 키가 다르면 비교하지 않고 반영합니다. 상태 보고의 값은 현재 키로 온 것만 반영하고(D-RNT-186) 현재 키인지는 `bike_copy` 행을 잠그고 보므로(3.10) 앞 단말의 보고가 새 단말의 값을 덮지 않습니다. `lte_received_at`과 `located_at`은 사건 메시지(API-RNT-11)와 상태 보고가 모두 단말이 보낸 시각으로 올리고 되돌리지 않습니다. 부팅 번호가 `device_cursor.last_boot_no`보다 작은 메시지로는 올리지 않습니다. 재부팅 전 메시지가 늦게 왔을 때 그 부팅의 기준점이 없으면 보낸 시각이 실제보다 늦게 계산되기 때문입니다. 상태 보고의 순서를 `lte_received_at`으로 가리면, 거의 같은 때 보낸 사건 메시지가 먼저 반영됐을 때 상태 보고의 값을 잃습니다. `beacon_seen_at`은 비콘을 인식한 부팅의 기준점으로 계산한 이른 쪽이고, 그 부팅의 기준점이 없으면 `seen_beacon_id`와 함께 비웁니다.
 
 ### 3.13 bike_usage_history
 

@@ -1,13 +1,20 @@
 package com.moduta.rental.regional.application.device;
 
 import java.math.BigDecimal;
+import java.util.Base64;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
-/** 서명 대상을 푼 JSON 객체. 항목이 없거나 계약과 다르면 {@link IllegalArgumentException}을 던진다. */
+/**
+ * 서명 대상을 푼 JSON 객체. 항목이 없거나 계약과 다르면 {@link IllegalArgumentException}을 던진다.
+ *
+ * <p>단말은 값이 없는 항목도 null로 적는다(API 명세서 1.3). 항목 자체가 빠졌으면 값이 없는 것이 아니라 잘못 만든 메시지다.
+ */
 record SignedFields(JsonNode node) {
+
+    private static final Pattern BASE64 = Pattern.compile("[0-9A-Za-z+/]+={0,2}");
 
     SignedFields {
         if (!node.isObject()) {
@@ -56,7 +63,7 @@ record SignedFields(JsonNode node) {
     @Nullable
     String textOrNull(String name, Pattern format) {
         JsonNode value = node.path(name);
-        if (isAbsent(value)) {
+        if (value.isNull()) {
             return null;
         }
         if (!value.isString() || !format.matcher(value.stringValue()).matches()) {
@@ -65,13 +72,25 @@ record SignedFields(JsonNode node) {
         return value.stringValue();
     }
 
+    /** 길이가 맞는 Base64인지 본다. */
+    void requireBase64(String name, int minBytes, int maxBytes) {
+        int length = Base64.getDecoder().decode(text(name, BASE64)).length;
+        if (length < minBytes || length > maxBytes) {
+            throw invalid(name);
+        }
+    }
+
     SignedFields object(String name) {
-        return new SignedFields(node.path(name));
+        JsonNode value = node.path(name);
+        if (!value.isObject()) {
+            throw invalid(name);
+        }
+        return new SignedFields(value);
     }
 
     @Nullable
     SignedFields objectOrNull(String name) {
-        return isAbsent(node.path(name)) ? null : object(name);
+        return node.path(name).isNull() ? null : object(name);
     }
 
     List<SignedFields> objects(String name) {
@@ -94,10 +113,6 @@ record SignedFields(JsonNode node) {
             throw invalid(name);
         }
         return value.longValue();
-    }
-
-    private static boolean isAbsent(JsonNode value) {
-        return value.isMissingNode() || value.isNull();
     }
 
     private static IllegalArgumentException invalid(String name) {

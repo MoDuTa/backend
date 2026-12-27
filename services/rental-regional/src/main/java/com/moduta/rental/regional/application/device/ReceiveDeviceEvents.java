@@ -3,6 +3,8 @@ package com.moduta.rental.regional.application.device;
 import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageCommand;
 import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageResult;
 import com.moduta.rental.regional.domain.bike.BikeLastSeenRepository;
+import com.moduta.rental.regional.domain.copy.BikeCopyRepository;
+import com.moduta.rental.regional.domain.device.DeviceCursor;
 import com.moduta.rental.regional.domain.device.DeviceCursorRepository;
 import com.moduta.rental.regional.domain.device.TimeRange;
 import java.util.List;
@@ -19,6 +21,7 @@ public class ReceiveDeviceEvents {
     private final DeviceMessageReader reader;
     private final DeviceCursorRepository cursors;
     private final DeviceEventRecorder recorder;
+    private final BikeCopyRepository bikes;
     private final BikeLastSeenRepository lastSeen;
     private final LteFaultRelease lteFaults;
 
@@ -28,11 +31,14 @@ public class ReceiveDeviceEvents {
         EventReport report = reader.readEventReport(message);
         List<ReceivedEvent> events = reader.readEvents(message, report.eventSeqs());
 
-        long ackSeq =
+        DeviceCursor cursor =
                 cursors.lock(message.key(), message.bikeNo(), report.sentAt().bootNo());
         TimeRange sentAt = cursors.narrowAnchor(message.key(), report.sentAt(), message.receivedAt());
-        ReceiveDeviceMessageResult result = recorder.record(message, ackSeq, events);
-        if (message.isCurrentKey() && lastSeen.touchIfNewer(message.bikeNo(), sentAt.to()) == 1) {
+        ReceiveDeviceMessageResult result = recorder.record(message, cursor.ackSeq(), events);
+        // 재부팅 전에 보낸 메시지는 그 부팅의 기준점이 없으면 보낸 시각이 실제보다 늦게 계산된다
+        if (cursor.isLatestBoot()
+                && bikes.lockIfCurrentKey(message.bikeNo(), message.key().bytes())
+                && lastSeen.touchIfNewer(message.bikeNo(), sentAt.to()) == 1) {
             lteFaults.releaseIfFaulty(message.bikeNo(), message.receivedAt());
         }
         return result;

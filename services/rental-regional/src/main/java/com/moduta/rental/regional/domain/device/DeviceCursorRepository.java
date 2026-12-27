@@ -17,21 +17,23 @@ public class DeviceCursorRepository {
     private final JdbcClient jdbc;
 
     /**
-     * 단말의 행을 잠그고 지금 확인 순번을 돌려준다. 처음 받은 단말이면 만든다.
+     * 단말의 행을 잠그고 돌려준다. 처음 받은 단말이면 만든다.
      *
      * <p>같은 단말의 메시지가 두 pod에 함께 와도 트랜잭션이 끝날 때까지 차례로 처리한다.
+     *
+     * @param bootNo 받은 메시지를 보낸 부팅
      */
-    public long lock(DeviceKey key, String bikeNo, long bootNo) {
+    public DeviceCursor lock(DeviceKey key, String bikeNo, long bootNo) {
         return jdbc.sql("""
                 INSERT INTO device_cursor (device_key, bike_no, last_boot_no) VALUES (:key, :bikeNo, :bootNo)
                 ON CONFLICT (device_key) DO UPDATE
                 SET last_boot_no = GREATEST(device_cursor.last_boot_no, EXCLUDED.last_boot_no)
-                RETURNING ack_seq
+                RETURNING ack_seq, last_boot_no = :bootNo AS is_latest_boot
                 """)
                 .param("key", key.bytes())
                 .param("bikeNo", bikeNo)
                 .param("bootNo", bootNo)
-                .query(Long.class)
+                .query((rs, row) -> new DeviceCursor(rs.getLong("ack_seq"), rs.getBoolean("is_latest_boot")))
                 .single();
     }
 

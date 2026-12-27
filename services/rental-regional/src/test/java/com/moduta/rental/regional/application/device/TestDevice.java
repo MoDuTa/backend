@@ -110,6 +110,9 @@ record TestDevice(String bikeNo, String publicKey, PrivateKey privateKey) {
             Map<String, Object> body,
             @Nullable TestDevice signer) {
 
+        private static final String DEVICE_NONCE = "oKGio6SlpqeoqaqrrK2urw==";
+
+        /** 종류에 맞는 내용(API 명세서 1.3)을 담은 사건 */
         static TestEvent of(
                 long eventSeq,
                 String eventType,
@@ -124,13 +127,40 @@ record TestDevice(String bikeNo, String publicKey, PrivateKey privateKey) {
             body.put("requestId", requestId);
             body.put("bootNo", bootNo);
             body.put("elapsedMs", elapsedMs);
-            body.put("content", Map.of("reason", "APP_REQUEST"));
+            body.put("content", content(eventType));
             return new TestEvent(eventSeq, body, null);
         }
 
         /** 대여 없이 잠근 잠금 결과. 판정 없이 기록만 한다. */
         static TestEvent lockWithoutRental(long eventSeq, long bootNo, long elapsedMs) {
             return of(eventSeq, "LOCK_RESULT", null, null, bootNo, elapsedMs);
+        }
+
+        private static Map<String, Object> content(String eventType) {
+            Map<String, Object> content = new LinkedHashMap<>();
+            switch (eventType) {
+                case "UNLOCK_EXEC" -> {
+                    content.put("purpose", "RENT");
+                    content.put("deviceNonce", DEVICE_NONCE);
+                }
+                case "UNLOCK_RESULT" -> {
+                    content.put("purpose", "RENT");
+                    content.put("result", "OPEN_CONFIRMED");
+                    content.put("deviceNonce", DEVICE_NONCE);
+                }
+                case "TEMP_UNLOCK" -> content.put("result", "OPEN_CONFIRMED");
+                case "LOCK_RESULT" -> {
+                    content.put("isLeverLocked", true);
+                    content.put("isSessionDiscarded", false);
+                    content.put("beacon", Map.of("tenantId", "001", "beaconId", "001-B017", "rssi", -55));
+                    content.put("otherBeacon", null);
+                    content.put(
+                            "gps", List.of(Map.of("latitude", 37.5665, "longitude", 126.978, "horizontalErrorM", 8.5)));
+                }
+                case "SESSION_END" -> content.put("reason", "APP_REQUEST");
+                default -> throw new IllegalArgumentException(eventType);
+            }
+            return content;
         }
 
         TestEvent signedBy(TestDevice other) {
@@ -141,6 +171,29 @@ record TestDevice(String bikeNo, String publicKey, PrivateKey privateKey) {
             Map<String, Object> changed = new LinkedHashMap<>(body);
             changed.put(name, value);
             return new TestEvent(eventSeq, changed, signer);
+        }
+
+        TestEvent without(String name) {
+            Map<String, Object> changed = new LinkedHashMap<>(body);
+            changed.remove(name);
+            return new TestEvent(eventSeq, changed, signer);
+        }
+
+        TestEvent withContent(String name, @Nullable Object value) {
+            Map<String, Object> changed = new LinkedHashMap<>(content());
+            changed.put(name, value);
+            return with("content", changed);
+        }
+
+        TestEvent withoutContent(String name) {
+            Map<String, Object> changed = new LinkedHashMap<>(content());
+            changed.remove(name);
+            return with("content", changed);
+        }
+
+        @SuppressWarnings("unchecked")
+        private Map<String, Object> content() {
+            return (Map<String, Object>) body.get("content");
         }
     }
 }

@@ -74,6 +74,23 @@ public class BikeCopyRepository {
                 .optional();
     }
 
+    /**
+     * 지금 이 자전거에 달린 단말의 키면 사본을 잠그고 참을 돌려준다.
+     *
+     * <p>잠그지 않으면 판정한 뒤에 단말이 교체돼, 새 단말이 남긴 값을 앞 단말의 값으로 덮을 수 있다. 사본 갱신(F-RNT-26)은 이 잠금이 풀릴 때까지 기다린다.
+     */
+    public boolean lockIfCurrentKey(String bikeNo, byte[] deviceKey) {
+        return jdbc.sql("""
+                SELECT bike_no FROM bike_copy WHERE bike_no = :bikeNo AND current_public_key = :deviceKey
+                FOR NO KEY UPDATE
+                """)
+                .param("bikeNo", bikeNo)
+                .param("deviceKey", deviceKey)
+                .query(String.class)
+                .optional()
+                .isPresent();
+    }
+
     /** 사본에 있는 모든 자전거의 버전 */
     public Map<String, Long> findVersions() {
         Map<String, Long> versions = new HashMap<>();

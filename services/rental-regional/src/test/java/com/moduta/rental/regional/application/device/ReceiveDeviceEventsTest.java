@@ -21,9 +21,9 @@ import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.copy.BikeSnapshot;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,6 +39,8 @@ class ReceiveDeviceEventsTest {
     private static final String OTHER_BIKE = "001-000002";
     private static final long HOUR = 3_600_000;
     private static final JsonMapper JSON = new JsonMapper();
+    private static final Map<String, Object> GPS =
+            Map.of("latitude", 37.5665, "longitude", 126.978, "horizontalErrorM", 8.5);
 
     @Autowired
     ReceiveDeviceEvents receiveDeviceEvents;
@@ -288,6 +290,27 @@ class ReceiveDeviceEventsTest {
     }
 
     @Test
+    @DisplayName("F-RNT-16 3·6단계 재부팅 전 사건 메시지가 늦게 오면 사건만 저장하고 수신 시각과 LTE 이상은 그대로 둔다")
+    void ignoresMessageFromPreviousBoot() {
+        // 부팅 3의 기준점이 없어 받은 시각 09:00:08이 보낸 시각의 늦은 쪽이 된다
+        clock.advance(Duration.ofSeconds(5));
+        receiveDeviceEvents.execute(device.eventReport(4, 1_000, TestEvent.lockWithoutRental(2, 4, 500)));
+        faultLte(1, 0);
+
+        clock.advance(Duration.ofSeconds(3));
+        ReceiveDeviceMessageResult result =
+                receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+
+        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(fixture.row("SELECT * FROM device_cursor")).containsEntry("last_boot_no", 4L);
+        assertThat(fixture.count("bike_last_seen WHERE lte_received_at = '2026-12-24T09:00:05+09:00'"
+                        + " AND located_at = lte_received_at"))
+                .isOne();
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "ACTIVE");
+        assertThat(OutboxEvents.all(fixture.jdbc())).isEmpty();
+    }
+
+    @Test
     @DisplayName("F-RNT-16 6단계 LTE 이상을 지정한 자전거면 해제로 바꾸고 새 순번의 EV-RNT-10을 한 번 보낸다(D-RNT-104)")
     void clearsLteFault() {
         faultLte(2, 0);
@@ -490,12 +513,90 @@ class ReceiveDeviceEventsTest {
     @Test
     @DisplayName("API 명세서 1.3 사건의 종류나 번호가 계약과 다르면 400이다")
     void rejectsInvalidEvent() {
-        assertInvalidEvent(event -> event.with("eventType", "UNKNOWN"));
-        assertInvalidEvent(event -> event.with("eventType", "UNLOCK_EXEC").with("rentalId", "001-R1"));
-        assertInvalidEvent(event -> event.with("requestId", "001-R1"));
-        assertInvalidEvent(event -> event.with("eventType", "SESSION_END"));
-        assertInvalidEvent(event -> event.with("rentalId", "x".repeat(41)));
-        assertInvalidEvent(event -> event.with("content", null));
+        TestEvent lock = TestEvent.lockWithoutRental(1, 3, HOUR);
+
+        assertInvalidEvent(lock.with("eventType", "UNKNOWN"));
+        assertInvalidEvent(TestEvent.of(1, "UNLOCK_EXEC", "001-R1", null, 3, HOUR));
+        assertInvalidEvent(TestEvent.of(1, "LOCK_RESULT", null, "001-R1", 3, HOUR));
+        assertInvalidEvent(TestEvent.of(1, "SESSION_END", null, null, 3, HOUR));
+        assertInvalidEvent(lock.with("rentalId", "x".repeat(41)));
+        assertInvalidEvent(lock.without("rentalId"));
+        assertInvalidEvent(lock.without("requestId"));
+        assertInvalidEvent(lock.with("content", null));
+    }
+
+    @ParameterizedTest(name = "{0}의 {1}")
+    @CsvSource({
+        "UNLOCK_EXEC, purpose",
+        "UNLOCK_EXEC, deviceNonce",
+        "UNLOCK_RESULT, purpose",
+        "UNLOCK_RESULT, result",
+        "UNLOCK_RESULT, deviceNonce",
+        "TEMP_UNLOCK, result",
+        "LOCK_RESULT, isLeverLocked",
+        "LOCK_RESULT, isSessionDiscarded",
+        "LOCK_RESULT, beacon",
+        "LOCK_RESULT, otherBeacon",
+        "LOCK_RESULT, gps",
+        "SESSION_END, reason"
+    })
+    @DisplayName("API 명세서 1.3 사건 종류마다 있어야 할 내용이 빠지면 400이고 아무것도 저장하지 않는다")
+    void requiresContent(String eventType, String field) {
+        assertInvalidEvent(rented(eventType).withoutContent(field));
+    }
+
+    @Test
+    @DisplayName("API 명세서 1.3 사건 내용의 타입이나 값이 계약과 다르면 400이다")
+    void rejectsInvalidContent() {
+        assertInvalidEvent(rented("UNLOCK_EXEC").withContent("purpose", "STATUS_CHECK"));
+        assertInvalidEvent(rented("UNLOCK_EXEC").withContent("deviceNonce", null));
+        assertInvalidEvent(rented("UNLOCK_EXEC").withContent("deviceNonce", "%"));
+        assertInvalidEvent(rented("UNLOCK_EXEC").withContent("deviceNonce", "AAAA"));
+        assertInvalidEvent(rented("UNLOCK_RESULT").withContent("result", "NONE"));
+        assertInvalidEvent(rented("TEMP_UNLOCK").withContent("result", "OPEN"));
+        assertInvalidEvent(rented("LOCK_RESULT").withContent("isLeverLocked", "true"));
+        assertInvalidEvent(rented("LOCK_RESULT").withContent("isSessionDiscarded", null));
+        assertInvalidEvent(
+                rented("LOCK_RESULT").withContent("beacon", Map.of("tenantId", "001", "beaconId", "001-B017")));
+        assertInvalidEvent(rented("LOCK_RESULT")
+                .withContent("otherBeacon", Map.of("tenantId", "002", "beaconId", "002-B001", "rssi", 21)));
+        assertInvalidEvent(rented("LOCK_RESULT").withContent("gps", null));
+        assertInvalidEvent(
+                rented("LOCK_RESULT").withContent("gps", List.of(Map.of("latitude", 37.5665, "longitude", 126.978))));
+        assertInvalidEvent(rented("LOCK_RESULT").withContent("gps", Collections.nCopies(6, GPS)));
+        assertInvalidEvent(rented("SESSION_END").withContent("reason", "TIMEOUT"));
+    }
+
+    @Test
+    @DisplayName("API-RNT-11 내용이 빠진 사건이 섞이면 확인 순번이 그대로라, 단말이 기록을 지우지 않고 바로잡아 다시 보낼 수 있다")
+    void keepsAckOnInvalidContent() {
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+        TestEvent second = TestEvent.lockWithoutRental(2, 3, HOUR);
+        TestEvent broken = TestEvent.lockWithoutRental(3, 3, HOUR).withoutContent("isLeverLocked");
+
+        assertThatThrownBy(() -> receiveDeviceEvents.execute(device.eventReport(3, HOUR + 1, second, broken)))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(RentalErrorCode.RNT_INVALID_REQUEST));
+        assertThat(fixture.row("SELECT * FROM device_cursor")).containsEntry("ack_seq", 1L);
+        assertThat(fixture.count("device_event")).isOne();
+
+        ReceiveDeviceMessageResult resent = receiveDeviceEvents.execute(
+                device.eventReport(3, HOUR + 2, second, TestEvent.lockWithoutRental(3, 3, HOUR)));
+        assertThat(resent.getAckSeq()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("API 명세서 1.3 비콘을 인식하지 못했고 GPS도 없는 잠금 결과는 받는다")
+    void acceptsLockWithoutPosition() {
+        TestEvent lock = TestEvent.lockWithoutRental(1, 3, HOUR)
+                .withContent("beacon", null)
+                .withContent("gps", List.of());
+
+        assertThat(receiveDeviceEvents
+                        .execute(device.eventReport(3, HOUR, lock))
+                        .getAckSeq())
+                .isEqualTo(1);
     }
 
     @Test
@@ -526,8 +627,12 @@ class ReceiveDeviceEventsTest {
                 .build();
     }
 
-    private void assertInvalidEvent(UnaryOperator<TestEvent> change) {
-        assertInvalid(device.eventReport(3, HOUR, change.apply(TestEvent.lockWithoutRental(1, 3, HOUR))));
+    private static TestEvent rented(String eventType) {
+        return TestEvent.of(1, eventType, "001-R1", eventType.matches("UNLOCK_.*") ? "001-R1" : null, 3, HOUR);
+    }
+
+    private void assertInvalidEvent(TestEvent event) {
+        assertInvalid(device.eventReport(3, HOUR, event));
     }
 
     private void assertInvalid(ReceiveDeviceMessageCommand command) {
