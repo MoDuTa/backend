@@ -6,6 +6,7 @@ import com.moduta.simulator.application.device.dto.LoadDeviceKeysResult;
 import com.moduta.simulator.domain.copy.BikeSnapshot;
 import com.moduta.simulator.domain.copy.StationSnapshot;
 import com.moduta.simulator.domain.device.TestKeys;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -120,6 +121,39 @@ public class DeviceTestConfig {
                     .param("id", deviceId)
                     .param("key", hasKey ? new byte[60] : null)
                     .param("now", START)
+                    .update();
+        }
+
+        /** 만료 시각을 정한 세션. {@code START}에 받은 것으로 둔다. */
+        public void addSession(String deviceId, String rentalId, boolean hasKey, OffsetDateTime expiresAt) {
+            jdbc.sql("""
+                    INSERT INTO device_session
+                        (device_id, rental_id, session_key_enc, valid_seconds, received_at, expires_at, request_id)
+                    VALUES (:id, :rentalId, :key, :seconds, :start, :expiresAt, 'Q1')
+                    """)
+                    .param("id", deviceId)
+                    .param("rentalId", rentalId)
+                    .param("key", hasKey ? new byte[60] : null)
+                    .param("seconds", Duration.between(START, expiresAt).toSeconds())
+                    .param("start", START)
+                    .param("expiresAt", expiresAt)
+                    .update();
+        }
+
+        /** 실행한 임시잠금 해제 요청의 기록 */
+        public void addSessionRequest(String deviceId, String rentalId, OffsetDateTime executedAt) {
+            jdbc.sql("""
+                    INSERT INTO session_request
+                        (device_id, rental_id, proof_nonce, request_type, proof_tag, evidence_body, evidence_signature,
+                         executed_at)
+                    VALUES (:id, :rentalId, :nonce, 'TEMP_UNLOCK', :tag, '\\x01', :signature, :executedAt)
+                    """)
+                    .param("id", deviceId)
+                    .param("rentalId", rentalId)
+                    .param("nonce", new byte[16])
+                    .param("tag", new byte[32])
+                    .param("signature", new byte[64])
+                    .param("executedAt", executedAt)
                     .update();
         }
 

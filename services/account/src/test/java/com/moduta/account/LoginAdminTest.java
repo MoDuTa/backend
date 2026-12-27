@@ -1,5 +1,6 @@
 package com.moduta.account;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
@@ -63,9 +64,11 @@ class LoginAdminTest {
         when(tx.execute(any()))
                 .thenAnswer(invocation ->
                         invocation.<TransactionCallback<?>>getArgument(0).doInTransaction(mock()));
-        assertThatThrownBy(() -> login.execute(command))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage(AccountError.ACC_CREDENTIAL_CHANGED.getMessage());
+        assertThatThrownBy(() -> login.execute(command)).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isSameAs(AccountError.ACC_CREDENTIAL_CHANGED);
+            assertThat(e.getErrorCode().getStatus()).isEqualTo(409);
+            assertThat(e).hasMessage("비밀번호나 세션이 바뀌었습니다. 다시 로그인해 주세요.");
+        });
         verify(store, never()).replace(any(), any());
     }
 
@@ -90,8 +93,10 @@ class LoginAdminTest {
                 .thenReturn(com.moduta.account.application.session.dto.CheckSessionResult.builder()
                         .result("VALID")
                         .build());
-        assertThatThrownBy(() -> login.execute(command))
-                .isInstanceOf(BusinessException.class)
-                .hasMessage(AccountError.ACC_SESSION_NOT_ISSUED.getMessage());
+        assertThatThrownBy(() -> login.execute(command)).isInstanceOfSatisfying(BusinessException.class, e -> {
+            assertThat(e.getErrorCode()).isSameAs(AccountError.ACC_SESSION_NOT_ISSUED);
+            assertThat(e.getErrorCode().getStatus()).isEqualTo(409);
+            assertThat(e).hasMessage("로그인을 완료하지 못했습니다. 다시 로그인해 주세요.");
+        });
     }
 }

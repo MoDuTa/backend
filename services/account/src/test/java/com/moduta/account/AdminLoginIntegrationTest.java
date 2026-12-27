@@ -29,6 +29,7 @@ import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -154,20 +155,39 @@ class AdminLoginIntegrationTest {
     void rejected() throws Exception {
         login("invalid")
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("ACC_LOGIN_FAILED"));
+                .andExpect(jsonPath("$.code").value("ACC_LOGIN_FAILED"))
+                .andExpect(jsonPath("$.message").value("아이디 또는 비밀번호를 확인해 주세요."));
         jdbc.sql("UPDATE account SET is_change_required=true,temporary_expires_at=now() WHERE account_id=?")
                 .param(id)
                 .update();
-        login(password).andExpect(jsonPath("$.code").value("ACC_TEMP_PASSWORD_EXPIRED"));
+        login(password)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACC_TEMP_PASSWORD_EXPIRED"))
+                .andExpect(jsonPath("$.message").value("임시 비밀번호가 만료됐습니다. 상위 관리자에게 재발급을 요청해 주세요."));
         jdbc.sql("UPDATE account SET status='STOPPED',stop_reason='TERMINATED' WHERE account_id=?")
                 .param(id)
                 .update();
-        login(password).andExpect(jsonPath("$.code").value("ACC_TENANT_TERMINATED"));
+        login(password)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACC_TENANT_TERMINATED"))
+                .andExpect(jsonPath("$.message").value("운영이 종료된 지자체의 계정입니다."));
         assertThat(jdbc.sql("SELECT count(*) FROM login_session WHERE account_id=?")
                         .param(id)
                         .query(Integer.class)
                         .single())
                 .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-03 로그인 E3 관리자가 사용을 중지한 계정은 상위 관리자에게 문의하도록 안내한다")
+    void stoppedByAdmin() throws Exception {
+        jdbc.sql("UPDATE account SET status='STOPPED',stop_reason='ADMIN' WHERE account_id=?")
+                .param(id)
+                .update();
+        login(password)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACC_ACCOUNT_STOPPED"))
+                .andExpect(jsonPath("$.message").value("사용이 중지된 계정입니다. 상위 관리자에게 문의해 주세요."));
     }
 
     @Test
@@ -192,6 +212,19 @@ class AdminLoginIntegrationTest {
                 .andExpect(jsonPath("$.data.keys[0].keyId").value("fixture"))
                 .andExpect(jsonPath("$.data.keys[0].algorithm").value("RS256"))
                 .andExpect(jsonPath("$.data.privateKey").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("F-ACC-20 세션·계정 상태 확인 E1 원본 조회에 실패하면 일시 오류로 응답한다")
+    void sessionCheckUnavailable() throws Exception {
+        String sid = loginSession();
+        doThrow(new DataAccessResourceFailureException("unavailable"))
+                .when(sessions)
+                .find(id, false);
+        check(sid, 1)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("ACC_SESSION_CHECK_UNAVAILABLE"))
+                .andExpect(jsonPath("$.message").value("잠시 후 다시 시도해 주세요."));
     }
 
     @Test
@@ -250,7 +283,7 @@ class AdminLoginIntegrationTest {
     @Autowired
     SessionReplica replica;
 
-    @Autowired
+    @MockitoSpyBean
     SessionStore sessions;
 
     private final String key = "account:session:" + id;
