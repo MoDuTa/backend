@@ -957,7 +957,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | 업무 발생 시각 | `occurredAt`(payload) | `occurred_at` | 봉투가 아니라 payload의 값을 씀. 봉투의 `occurredAt`은 최초 요청 시각(`requested_at`)으로 씀 |
 | 발송 유효 시각 | `validUntil` | `expires_at` | 저장 직전과 매 전송 직전에 비교. 이 시각과 같거나 지나면 중단 |
 | 급한 정도 | `priority` | `priority` | `URGENT`, `NORMAL`, `BULK`. 처리 우선순위에만 쓰고 푸시·팝업 여부와는 무관 |
-| 원인 번호 | `causeId` | `cause_id` | 발신 서비스·종류·대상과 함께 중복 기준(R-NTF-03) |
+| 원인 번호 | `causeId` | `cause_id` | 발신 서비스·종류·대상과 함께 중복 기준(R-NTF-03). 청구 담당자 알림은 5.3의 업무 번호·배정 변경 순서 사용 |
 | 문구에 필요한 값 | `params` | `payload` | 제목·내용을 만들고 API-NTF-08의 `params`로 돌려줌 |
 | 업무 번호 | `businessId` | `business_ref` | API-NTF-06·08의 `businessId`. 청구 수동 확인은 업무별 배정 순서의 기준 |
 | (봉투) 발신 서비스 | 토픽의 서비스 이름 | `source_service` | `rental` → `RENTAL`, `field-ops` → `FIELD_OPS` |
@@ -991,9 +991,9 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 
 | 발행자의 필드 | 쓰는 이벤트 | notification의 컬럼 | 값 대응 |
 |---|---|---|---|
-| `assignSeq`(payload 최상위) | EV-BIL-03 | `billing_assignment.assignment_no`, `send_request.assignment_no` | 업무 번호(`businessId` = `task_id`)마다 더 큰 값만 반영 |
+| `assignSeq`(payload 최상위) | EV-BIL-03 | `billing_assignment.assignment_no`, `send_request.assignment_no` | 업무 번호(`businessId` = `task_id`)마다 더 큰 값만 배정 변경에 반영. 차액 환불 미확정 안내는 현재 배정 순서로 대조하며 배정을 바꾸지 않음 |
 | `assigneeId`, `assigneeVersion` | EV-BIL-03 | `billing_assignment.operator_id`, `assigned_state_version` | 해제면 둘 다 null로 저장 |
-| `assignAction` `ASSIGNED`·`REASSIGNED`·`RELEASED` | EV-BIL-03 | 컬럼 없음. `operator_id`가 비면 해제 | `REASSIGNED`·`RELEASED`면 이전 담당자(`previousAssigneeId`)의 기존 알림에 `markReason`을 달고 남은 팝업을 끝냄 |
+| `assignAction` `ASSIGNED`·`REASSIGNED`·`RELEASED` | EV-BIL-03의 `BIL_MANUAL_CHECK` | 컬럼 없음. `operator_id`가 비면 해제 | `REASSIGNED`·`RELEASED`면 이전 담당자(`previousAssigneeId`)의 기존 알림에 `markReason`을 달고 남은 팝업을 끝냄 |
 | `params.assignSeq` | EV-FOP-03 | `field_assignment.assignment_no` | 지자체·작업(`params.taskId`)·기사(`targetUserId`)마다 더 큰 값만 반영 |
 | `params.changeType` `ASSIGN`·`RELEASE`·`QUANTITY`·`DESTINATION` | EV-FOP-03 | `field_assignment.action`에 그대로 저장 | `DESTINATION`은 같은 기사의 목적지 변경이다. 업무·기사별 변경 순서를 유지하고 배정을 새로 만들지 않는다 |
 
@@ -1010,12 +1010,12 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 
 ### 5.3 알림 요청 이벤트
 
-모두 F-NTF-03 알림 저장 및 전송이 처리한다. 중복 기준은 공통으로 발신 서비스·알림 종류·원인 번호·대상이며 지역 발신 APP은 관할도 포함한다(`uq_send_request_app`·`role`·`operator`). 누락은 notification이 찾지 않는다. 발행자가 아웃박스로 같은 원인 번호를 다시 보내고, 유효 시각이 지나면 버린다.
+모두 F-NTF-03 알림 저장 및 전송이 처리한다. 발신 서비스·알림 종류·원인 번호·대상으로 중복을 거르고 지역 발신 APP은 관할도 포함한다(`uq_send_request_app`·`uq_send_request_role`). 청구 담당자 알림은 아래 EV-BIL-03의 업무 번호와 배정 변경 순서를 쓴다. 누락은 notification이 찾지 않는다. 발행자가 아웃박스로 같은 원인 번호를 다시 보내고, 유효 시각이 지나면 버린다.
 
 | 이벤트·원본 링크 | 발행 서비스 | 토픽 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|---|
 | [EV-RNT-07 알림 요청](../rental/Rent_API명세서.md#ev-rnt-07) | 지역 rental | `{tenantId}.rental.notification-requested` | 공통 항목, `targetUserId` 또는 `targetRoles`+`targetTenantId`, `params`(종류별. `RETURN_DONE`은 `params.lockReceivedAt`) | `causeId`(`{대여 번호}:{알림 종류}:{차수}`, 통신 장애는 `{지자체 번호}:{장애 시작 시각}`)와 대상. 순서 없음 | 시민 9종과 관리자 1종, 뒤늦은 대여 확정. `LATE_CONFIRMED`는 `validUntil`(반납 예정 시각)로만 끊고 rental에 다시 묻지 않음(D-RNT-150) |
-| [EV-BIL-03 알림 요청](../billing/Billing_API명세서.md#ev-bil-03) | billing | `central.billing.alert-requested` | 공통 항목, `target`, `targetUserId`, `assigneeId`, `assigneeVersion`, `assignSeq`, `assignAction`, `previousAssigneeId`, `params` | 시민 알림은 `causeId`와 대상. 청구 수동 확인은 업무 번호(`businessId`)·`assignSeq`·담당 계정(`uq_send_request_operator`)이고, 업무마다 더 큰 `assignSeq`만 반영 | 시민 9종(전달 수준 협의 4종 포함)과 청구 수동 확인의 배정·재배정·해제. 해제는 새 알림 없이 기존 알림 표시와 팝업 중단만. 담당 계정이나 배정 당시 버전이 빠진 배정은 보류(`billing_assignment.is_pending`) |
+| [EV-BIL-03 알림 요청](../billing/Billing_API명세서.md#ev-bil-03) | billing | `central.billing.alert-requested` | 공통 항목, `target`, `targetUserId`, `assigneeId`, `assigneeVersion`, `assignSeq`, `assignAction`, `previousAssigneeId`, `params` | 시민은 `alertType`·`causeId`·대상별 한 번. 청구 담당자는 `alertType`·`businessId`·`assignSeq`·`assigneeId`별 한 번(`uq_send_request_operator`). 배정 순서가 같아도 배정 알림과 미확정 안내를 구분 | 시민 9종(전달 수준 협의 4종 포함)과 청구 업무 배정·재배정·해제, 차액 환불 미확정 안내. 해제는 새 알림 없이 기존 알림 표시와 팝업 중단만. 담당 계정이나 배정 당시 버전이 빠진 배정은 보류(`billing_assignment.is_pending`) |
 | [EV-MIL-02 마일리지 적립·예산 알림 요청](../mileage/Mileage_API명세서.md#ev-mil-02) | mileage | `central.mileage.alert-requested` | 공통 항목, `targetUserId` 또는 `targetRoles`, `params.rentPaid`·`returnPaid`·`totalPaid`, `params.targetMonth`·`tenantId`·`exhaustSeq` | `causeId`(적립은 대여 번호, 배정 실패는 `ALLOCATION_FAILED:{연월}`, 소진은 `{연월}:{지자체 번호}:{소진 횟수}`)와 대상 | 시민 적립 1종(알림함만), 중앙 MASTER 예산 2종(웹 알림함만). 0P는 오지 않음 |
 | [EV-RPT-01 지자체 관리자 신규 신고 알림 요청](../report/Report_API명세서.md#ev-rpt-01) | 지역 report | `{tenantId}.report.new-report-alert-requested` | 공통 항목, `targetRoles`, `params.reportType`·`subType`·`isRidingAtReport`·`isLossInUse` | `causeId`(신고 번호)와 역할·지자체 | 관리자 2종. 팝업 여부는 `params`로 판정(아래 표). 대여 상태를 다시 묻지 않음 |
 | [EV-RPT-02 신고 답변 알림 요청](../report/Report_API명세서.md#ev-rpt-02) | 지역 report | `{tenantId}.report.reply-alert-requested` | 공통 항목, `targetUserId`, `params.changeKind`·`replySeq` | `causeId`(`{신고 번호}:{답변 차수}`)와 대상 | 시민 2종. `NEW`는 알림함과 푸시, `EDIT`는 알림함만 |
@@ -1034,7 +1034,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | 발행자 | `alertType` | 기능명세서의 유형 | 대상(`target_type`) | 전달 수준 | 발행자의 `priority` · `validUntil` |
 |---|---|---|---|---|---|
 | rental | RETURN_DONE | 시민 01 반납 완료. `params.lockReceivedAt`(잠금 결과 최초 수신 시각)이 NF-NTF-05의 시작 시각 | `APP` | 알림함 + 푸시 | URGENT · 보낸 뒤 1시간 |
-| rental | RETURN_DENIED | 시민 02 반납 불가 | `APP` | 알림함 + 푸시 | URGENT · 보낸 뒤 5분 |
+| rental | RETURN_DENIED | 시민 02 반납 불가. `params.denyReason`에 따라 반납 방법을 안내하고 `params.isSessionDiscarded`가 참이면 예비 경로 해제도 안내한다. 초과 요금 계산 기한은 [시민 02의 공통 문구](Notification_기능명세서.md#ntf-catalog)를 쓴다. | `APP` | 알림함 + 푸시 | URGENT · 보낸 뒤 5분 |
 | rental | LOCK_INCOMPLETE | 시민 03 잠금 미완료 | `APP` | 알림함 + 푸시 | URGENT · 보낸 뒤 5분 |
 | rental | DUE_SOON | 시민 04 반납 예정 15분 전 | `APP` | 알림함 + 푸시 | NORMAL · 반납 예정 시각 |
 | rental | OVERDUE_STARTED | 시민 05 연체 시작 | `APP` | 알림함 + 푸시 | NORMAL · 도난 전환 예정 시각 |
@@ -1044,8 +1044,8 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | rental | TENANT_STOPPED | 시민 09 운영 중지·종료 시 반납 안내 | `APP` | 알림함 + 푸시 | BULK · 72시간(안) |
 | rental | LATE_CONFIRMED | 뒤늦은 대여 확정(5.2 협의) | `APP` | 알림함 + 조건부 푸시(안) | URGENT · 반납 예정 시각 |
 | rental | COMM_OUTAGE | 관리자 05 지자체 통신 장애 | `WEB_ROLE` | 알림함 + 팝업 | NORMAL · 보낸 뒤 24시간 |
-| billing | BIL_CHARGE_CORRECTED | 시민 10 요금 정정 | `APP` | 알림함 + 푸시 | NORMAL · 24시간(안) |
-| billing | BIL_DIFF_REFUND_COMPLETED | 시민 11 차액 환불 완료 | `APP` | 알림함만 | NORMAL · 24시간(안) |
+| billing | BIL_CHARGE_CORRECTED | 시민 10 요금 정정. `causeId`는 `{rentalId}:{revision}`. 청구가 취소·감액을 반영하면 `params.beforeAmount`와 `params.afterAmount`를 안내한다. | `APP` | 알림함 + 푸시 | NORMAL · 24시간(안) |
+| billing | BIL_DIFF_REFUND_COMPLETED | 시민 11 차액 환불 완료. `causeId`는 환불 사유 번호. 청구가 환불 완료를 확인해 보낸 `params.refundAmount`를 안내한다. | `APP` | 알림함만 | NORMAL · 24시간(안) |
 | billing | BIL_TENANT_PAUSED | 시민 12 운영 중지 시 이용권 안내 | `APP` | 알림함 + 푸시 | BULK · 72시간(안) |
 | billing | BIL_TENANT_ENDED | 시민 13 운영 종료 시 이용권 안내 | `APP` | 알림함 + 푸시 | BULK · 72시간(안) |
 | billing | BIL_SUCCESSION_PASS_ISSUED | 시민 18 승계 대기 이용권 발급 | `APP` | 알림함. `params.isPeriodRunning`이 true면 푸시도 | NORMAL · 24시간(안) |
@@ -1055,7 +1055,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | billing | BIL_PASS_REFUND_COMPLETED | 일반 이용권 환불 완료(5.2 협의) | `APP` | 알림함만(안) | NORMAL · 24시간(안) |
 | billing | BIL_PASS_REFUND_FAILED | 일반 이용권 환불 최종 거절·실패(5.2 협의) | `APP` | 알림함 + 푸시(안) | NORMAL · 24시간(안) |
 | billing | BIL_MANUAL_CHECK | 청구 수동 확인(배정·재배정·해제) | `WEB_OPERATOR` | 지정 계정의 알림함 + 조건부 팝업. 해제는 새 알림 없음 | NORMAL · 24시간(안) |
-| billing | BIL_DIFF_REFUND_UNCONFIRMED | 청구 수동 확인(차액 환불 미확정 10회 초과) | `WEB_OPERATOR` | 지정 계정의 알림함 + 조건부 팝업 | NORMAL · 24시간(안) |
+| billing | BIL_DIFF_REFUND_UNCONFIRMED | 차액 환불 확인 10회 초과 후에도 미확정. 현재 활성 담당 계정의 배정 순서(`assignSeq`)를 쓰며 `assignAction`은 null. 해제·재배정된 이전 순서의 안내는 제외 | `WEB_OPERATOR` | 지정 계정의 알림함 + 조건부 팝업 | NORMAL · 24시간(안) |
 | mileage | MIL_EARNED | 시민 16 마일리지 적립 | `APP` | 알림함만 | NORMAL · 24시간(안) |
 | mileage | MIL_ALLOCATION_FAILED | 월 배정 실패(D-NTF-45) | `WEB_ROLE`(중앙 MASTER) | 알림함만 | NORMAL · 다음 달 1일 0시(안) |
 | mileage | MIL_BUDGET_EXHAUSTED | 월 예산 소진(D-NTF-45) | `WEB_ROLE`(중앙 MASTER) | 알림함만 | NORMAL · 다음 달 1일 0시(안) |
