@@ -1,6 +1,7 @@
 package com.moduta.station.application.station;
 
 import com.moduta.common.core.deployment.DeploymentNames;
+import com.moduta.station.application.beacon.RecoverInspections;
 import com.moduta.station.application.port.EventOutbox;
 import com.moduta.station.domain.station.Station;
 import com.moduta.station.domain.station.StationInfo;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -27,6 +29,7 @@ class StationChangeLog {
     private final DeploymentNames names;
     private final JsonMapper json;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     record State(String status, StationInfo info) {
         static State of(Station station) {
@@ -53,12 +56,14 @@ class StationChangeLog {
         writes.create(station, now);
         writes.recordChange(
                 station,
+                "ADMIN",
                 request.actor(),
                 "관리자 직접 등록",
                 now,
                 json.writeValueAsString(Map.of("after", State.of(station))),
                 request);
-        enqueue(station, now);
+        enqueue(station, now, "station-changed");
+        events.publishEvent(new RecoverInspections.Registered(station.getStationId()));
     }
 
     void update(Station station, State before, String actor, String reason, boolean sameSite, @Nullable Long pausedNo) {
@@ -71,15 +76,28 @@ class StationChangeLog {
             fields.put("emergencyPause", true);
             fields.put("appliedNo", pausedNo.longValue());
         }
-        writes.recordChange(station, actor, reason, now, json.writeValueAsString(fields), null);
-        enqueue(station, now);
+        writes.recordChange(station, "ADMIN", actor, reason, now, json.writeValueAsString(fields), null);
+        enqueue(station, now, "station-changed");
     }
 
     private OffsetDateTime timestamp() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.ofHours(9));
     }
 
-    private void enqueue(Station station, OffsetDateTime now) {
+    void beacons(Station station, String jobId, List<String> before, OffsetDateTime at) {
+        writes.recordChange(
+                station,
+                "IMPORT",
+                jobId,
+                "비콘 설치·철거",
+                at,
+                json.writeValueAsString(Map.of(
+                        "previousBeaconIds", before, "beaconIds", writes.installedBeacons(station.getStationId()))),
+                null);
+        enqueue(station, at, "station-changed-bulk");
+    }
+
+    private void enqueue(Station station, OffsetDateTime now, String topic) {
         StationInfo info = station.getInfo();
         String id = station.getStationId();
         var payload = new Changed(
@@ -95,6 +113,6 @@ class StationChangeLog {
                 info.rackCount(),
                 station.getStatus(),
                 writes.installedBeacons(id));
-        outbox.append("EV-STN-01", names.topic("station-changed"), id, payload, now.toInstant());
+        outbox.append("EV-STN-01", names.topic(topic), id, payload, now.toInstant());
     }
 }

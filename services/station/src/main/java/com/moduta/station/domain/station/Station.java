@@ -35,6 +35,11 @@ public class Station {
         return new Station(id, info);
     }
 
+    public void changeBeacons(boolean installed) {
+        if (installed && "WAIT_INSTALL".equals(status)) status = "OPERATING";
+        stationVersion++;
+    }
+
     public void checkVersion(long expected) {
         if (stationVersion != expected) throw new BusinessException(STN_VERSION_CONFLICT);
     }

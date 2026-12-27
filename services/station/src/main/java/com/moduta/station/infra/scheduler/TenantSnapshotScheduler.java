@@ -1,5 +1,6 @@
 package com.moduta.station.infra.scheduler;
 
+import com.moduta.station.application.beacon.RecoverInspections;
 import com.moduta.station.application.copy.ReconcileTenantSnapshot;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
@@ -12,9 +13,11 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class TenantSnapshotScheduler {
     private final ReconcileTenantSnapshot reconcile;
+    private final RecoverInspections inspections;
 
     @Scheduled(fixedDelayString = "P1D")
     public void run() {
         reconcile.execute(true);
+        inspections.execute(null);
     }
 }
