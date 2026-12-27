@@ -2178,4 +2178,4 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 **미실행 증명과 세션 종료** · [Rent API 1.3](../rental/Rent_API명세서.md#13-단말이-서명한-값), Rent D-RNT-165, Simulator D-SIM-28
 
 - **미실행 증명**의 `permitRef`는 발급한 허가값의 `permit.signature`를 그대로 쓴다(Base64 88자). Rental은 `requestId`, `deviceNonce`, `permitRef`가 모두 해당 허가값과 일치할 때만 증명으로 인정한다.
-- **세션 종료 응답**은 허가 토큰 없이 만든다. `purpose`는 `SESSION_END`, `requestId`는 세션을 만든 대여 요청 번호다. `issueNo`, `deviceNonce`, `ephemeralPublicKey`는 응답과 서명 대상에서 모두 뺀다. Rental은 `recentEvents[]`의 `SESSION_END` 사건에 담긴 `rentalId`로 어느 대여의 증거인지 확인한다.
+- **세션 종료 응답**은 허가 토큰 없이 만든다. `purpose`는 `SESSION_END`, `requestId`는 세션을 만든 허가값의 `requestId`다. 대여 승인으로 만든 세션이면 대여 요청 번호, 임시잠금 해제 승인으로 만든 세션이면 임시잠금 해제 요청 번호를 쓴다. `issueNo`, `deviceNonce`, `ephemeralPublicKey`는 응답과 서명 대상에서 모두 뺀다. Rental은 `recentEvents[]`의 `SESSION_END` 사건에 담긴 `rentalId`로 어느 대여의 증거인지 확인한다.
