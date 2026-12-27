@@ -22,6 +22,8 @@ class BikeConfiguration {
                 Map.of(
                         CommonError.INVALID_REQUEST, BIK_INVALID_REQUEST,
                         CommonError.INVALID_CURSOR, BIK_INVALID_CURSOR,
+                        CommonError.INTERNAL_AUTH_REQUIRED, BIK_INTERNAL_AUTH_REQUIRED,
+                        CommonError.CALLER_NOT_ALLOWED, BIK_ACCESS_DENIED,
                         CommonError.KEY_CONFLICT, BIK_KEY_CONFLICT,
                         CommonError.TENANT_MISMATCH, BIK_ACCESS_DENIED));
     }
