@@ -1220,7 +1220,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632504
 | 지역 station | Station F-STN-11 사본 대조용 조회 | [API-STN-15](../station/Station_API명세서.md#api-stn-15) 대여소 번호와 버전 목록 | F-SIM-11 자산 사본 반영 5단계. 지자체의 번호·버전 목록을 대여소 사본과 비교 | 위와 같음 |
 | 지역 station | Station F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) 대여소 사본 상세 일괄 조회 | 없거나 버전이 낮은 대여소만 200건씩 받아 EV-STN-01과 같게 반영 | 위와 같음 |
 
-- **단말 메시지의 경로.** 가상 단말은 CloudFront와 ALB를 거치지 않고 Gateway의 내부 주소로 `/device` 구역을 부릅니다. Gateway가 자전거 식별번호 앞자리로 지역 rental을 고르고 내용은 바꾸지 않습니다. 서명은 지역 rental이 확인합니다(Gateway D-GWY-15, Simulator D-SIM-16). 이 호출에는 로그인 정보와 `X-Internal-*`를 붙이지 않습니다. 실물 단말과 같은 요청이어야 하기 때문입니다.
+- **단말 메시지의 경로.** 가상 단말은 CloudFront와 ALB를 거치지 않고 Gateway의 내부 주소로 `/device` 구역을 부릅니다. 위 표의 경로는 `/api`를 뗀 표기이고, 내부 주소로 부를 때도 외부 요청처럼 `/api`를 붙입니다. 실제로 부르는 경로는 `/api/device/rental/bikes/{bikeNo}/events`와 `/api/device/rental/bikes/{bikeNo}/status-reports`입니다. `/api`가 없으면 Gateway가 404로 답하고 rental에 보내지 않습니다. Gateway는 `/api`를 떼고(Gateway D-GWY-13) 자전거 식별번호 앞자리로 지역 rental을 고르며, 내용은 바꾸지 않습니다. 서명은 지역 rental이 확인합니다(Gateway D-GWY-15, Simulator D-SIM-16). 이 호출에는 로그인 정보와 `X-Internal-*`를 붙이지 않습니다. 실물 단말과 같은 요청이어야 하기 때문입니다.
 - **중앙에서 지역을 부르는 방법.** bike·station 호출은 한 번에 한 지역씩 `X-Tenant-ID`로 지정하고 `X-Internal-Service: simulator`를 넣습니다. 대조할 지자체는 이벤트를 한 번이라도 받은 지자체입니다(`copy_sync`).
 - **단말 메시지에 싣는 값.** 필드 이름과 푼 뒤의 항목은 Rent API 명세서 1.3과 API-RNT-11·12가 원본입니다. simulator가 채우는 값과 simulator ERD의 대응은 아래와 같습니다. ERD와 이름이나 값이 다른 것은 보낼 때 rental의 이름과 값으로 바꿉니다.
 
