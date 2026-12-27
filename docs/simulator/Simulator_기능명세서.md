@@ -1282,7 +1282,7 @@ flowchart TD
 
 ### B.5 배포 위치(→ MSA 설계)
 - 다른 서비스처럼 서비스 하나로 배포한다(MSA D-MSA-13). payment → simulator 호출만 동기 깊이 예외(D-MSA-24)
-- rental로 보내는 단말 메시지는 Gateway의 /device를 거쳐 지역 rental에 간다. 같은 클러스터 안이라 Gateway의 내부 주소를 바로 부르고, 대상 지역은 Gateway가 자전거 식별번호 앞자리로 고른다(Gateway D-GWY-15, F-GWY-03 단말 메시지 보내기)
+- rental로 보내는 단말 메시지는 Gateway의 /device를 거쳐 지역 rental에 간다. 같은 클러스터 안이라 Gateway의 내부 주소를 바로 부르되 외부 요청처럼 경로 앞에 `/api`를 붙이고(Simulator API 명세서 3.5), 대상 지역은 Gateway가 자전거 식별번호 앞자리로 고른다(Gateway D-GWY-15, F-GWY-03 단말 메시지 보내기)
 
 <a id="sim-implementation" name="sim-implementation"></a>
 
