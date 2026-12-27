@@ -93,7 +93,11 @@ public class ApplyBeaconMapping {
         long added = edits.stream().filter(r -> r.action() == Action.INSTALL).count();
         long removed = edits.size() - added;
         if (("OPERATING".equals(station.getStatus()) || "PAUSED".equals(station.getStatus()))
-                && before.size() + added - removed < 1) return reject(rows, Outcome.STN_LAST_BEACON_REQUIRED);
+                && before.size() + added - removed < 1) {
+            // 이미 실패한 행은 원래 사유를 남기고, 마지막 비콘 보호로 취소된 철거만 바꾼다.
+            for (Row edit : edits) results.put(edit.beaconId(), Outcome.STN_LAST_BEACON_REQUIRED);
+            return results;
+        }
         var now = clock.instant().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.ofHours(9));
         for (Row row : edits) {
             if (row.action() == Action.INSTALL)

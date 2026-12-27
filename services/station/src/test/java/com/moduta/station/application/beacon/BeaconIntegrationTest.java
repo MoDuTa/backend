@@ -11,16 +11,19 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.number.BusinessNumbers;
+import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.station.application.port.EventOutbox;
 import com.moduta.station.application.station.ApplyBeaconMapping;
 import com.moduta.station.application.station.ApplyBeaconMapping.Row;
 import com.moduta.station.domain.StationErrorCode;
+import com.moduta.station.domain.station.StationRepository;
 import java.util.List;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -28,6 +31,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @IntegrationTest
 @SpringBootTest
@@ -39,6 +43,12 @@ class BeaconIntegrationTest {
     static final String LIST = "/admin/station/beacon-installations",
             GET = "/admin/station/stations/{id}/beacon-installations",
             CLOSE = "/admin/station/inspections/{id}/closures";
+
+    @Autowired
+    TransactionTemplate transaction;
+
+    @Autowired
+    StationRepository stations;
 
     @Autowired
     JdbcClient jdbc;
@@ -269,6 +279,99 @@ class BeaconIntegrationTest {
         assertThat(count("outbox_event")).isEqualTo(3);
     }
 
+    @Test
+    @DisplayName("F-STN-10 E2·E4 미등록 장치의 설치 오류와 마지막 비콘 철거 오류를 구분하고 기존 설치를 유지한다")
+    void preservesRowFailures() {
+        register("001-X");
+        mapping.execute(numbers.next(), A, List.of(new Row("001-X", INSTALL)));
+        receive.execute(event("19"));
+
+        var result = mapping.execute(numbers.next(), A, List.of(new Row("001-X", REMOVE), new Row("001-Z", INSTALL)));
+
+        assertThat(result)
+                .hasSize(2)
+                .containsEntry("001-X", STN_LAST_BEACON_REQUIRED)
+                .containsEntry("001-Z", STN_BEACON_UNAVAILABLE);
+        assertThat(jdbc.sql("select station_id from beacon where beacon_id='001-X' and removed_at is null")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(A);
+        assertThat(count("beacon where beacon_id='001-Z'")).isZero();
+        assertThat(count("beacon_inspection where status='OPEN'")).isOne();
+        assertThat(count("outbox_event where topic='001.station.station-changed-bulk'"))
+                .isOne();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"NO_ISSUE,true", "NO_ISSUE,false", "REPLACED,true", "REPLACED,false"})
+    @DisplayName("F-STN-04·08·10 접수와 수동 종료 또는 교체가 겹치면 처리 순서에 맞게 점검과 알림을 한 번씩 남긴다")
+    void receiveWhileClosing(String resolution, boolean receiveFirst) {
+        boolean replace = resolution.equals("REPLACED");
+        register("001-X");
+        mapping.execute(numbers.next(), A, List.of(new Row("001-X", INSTALL)));
+        if (replace) register("001-Y");
+        receive.execute(event("19"));
+        String original = id();
+        String incoming = event("20");
+
+        Runnable accept = () -> receive.execute(incoming);
+        Runnable finish = () -> {
+            if (replace) {
+                assertThat(mapping.execute(
+                                numbers.next(), A, List.of(new Row("001-X", REMOVE), new Row("001-Y", INSTALL))))
+                        .containsEntry("001-X", REMOVED)
+                        .containsEntry("001-Y", INSTALLED);
+            } else {
+                close.execute(original, resolution, "확인", ADMIN);
+            }
+        };
+        if (receiveFirst) runConcurrently(accept, finish);
+        else runConcurrently(finish, accept);
+
+        assertThat(jdbc.sql("select resolution from beacon_inspection where inspection_id=:id and status='CLOSED'")
+                        .param("id", original)
+                        .query(String.class)
+                        .single())
+                .isEqualTo(resolution);
+        // 수동 종료는 기존 건만, 교체는 그때까지 접수된 열린 건 모두를 닫는다.
+        boolean prior = jdbc.sql("select is_prior_open from beacon_inspection where inspection_date='2026-12-20'")
+                .query(Boolean.class)
+                .single();
+        assertThat(prior).isEqualTo(receiveFirst);
+        assertThat(count("beacon_inspection where inspection_date='2026-12-20' and "
+                        + (replace && receiveFirst ? "status='CLOSED' and resolution='REPLACED'" : "status='OPEN'")))
+                .isOne();
+        assertThat(count("outbox_event where event_type='EV-STN-02'")).isEqualTo(2);
+        assertThat(count("""
+                beacon_inspection i join outbox_event o on o.message_key=i.inspection_id
+                where o.event_type='EV-STN-02' and i.inspection_date='2026-12-20'
+                and (o.payload->'params'->>'hadOpenInspection')::boolean=i.is_prior_open
+                """)).isOne();
+    }
+
+    // 먼저 실행할 거래에 지점 잠금을 잡아 두고 양쪽 호출을 시작해 두 순서를 모두 검증한다.
+    private void runConcurrently(Runnable first, Runnable second) {
+        var locked = new CompletableFuture<Void>();
+        var ready = new CompletableFuture<Void>();
+        var calls = ConcurrentCalls.together(
+                () -> {
+                    transaction.executeWithoutResult(tx -> {
+                        assertThat(stations.lock(A)).isPresent();
+                        locked.complete(null);
+                        ready.orTimeout(10, TimeUnit.SECONDS).join();
+                        first.run();
+                    });
+                    return true;
+                },
+                () -> {
+                    locked.get(10, TimeUnit.SECONDS);
+                    ready.complete(null);
+                    second.run();
+                    return true;
+                });
+        for (var call : calls) assertThat(call.error()).isNull();
+    }
+
     private void register(String device) {
         mapping.execute(numbers.next(), null, List.of(new Row(device, REGISTER)));
     }
@@ -286,9 +389,8 @@ class BeaconIntegrationTest {
         receive.execute(event("20"));
         mapping.execute(numbers.next(), A, List.of(x));
         assertThat(count("beacon_inspection where status='OPEN'")).isEqualTo(2);
-        assertThat(mapping.execute(numbers.next(), A, List.of(new Row("001-X", REMOVE), new Row("001-Z", INSTALL)))
-                        .values())
-                .containsOnly(STN_LAST_BEACON_REQUIRED);
+        assertThat(mapping.execute(numbers.next(), A, List.of(new Row("001-X", REMOVE))))
+                .containsEntry("001-X", STN_LAST_BEACON_REQUIRED);
         mapping.execute(numbers.next(), A, List.of(new Row("001-X", REMOVE), new Row("001-Y", INSTALL)));
         assertThat(count("beacon_inspection where resolution='REPLACED'")).isEqualTo(2);
         assertThatThrownBy(() -> close.execute(id, "NO_ISSUE", "확인", ADMIN))
