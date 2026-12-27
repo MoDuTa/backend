@@ -18,7 +18,6 @@ import com.moduta.station.application.port.EventOutbox;
 import com.moduta.station.application.station.ApplyBeaconMapping;
 import com.moduta.station.application.station.ApplyBeaconMapping.Row;
 import com.moduta.station.domain.StationErrorCode;
-import com.moduta.station.domain.station.StationRepository;
 import java.util.List;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
@@ -46,9 +45,6 @@ class BeaconIntegrationTest {
 
     @Autowired
     TransactionTemplate transaction;
-
-    @Autowired
-    StationRepository stations;
 
     @Autowired
     JdbcClient jdbc;
@@ -325,8 +321,7 @@ class BeaconIntegrationTest {
                 close.execute(original, resolution, "확인", ADMIN);
             }
         };
-        if (receiveFirst) runConcurrently(accept, finish);
-        else runConcurrently(finish, accept);
+        runConcurrently(accept, finish, receiveFirst);
 
         assertThat(jdbc.sql("select resolution from beacon_inspection where inspection_id=:id and status='CLOSED'")
                         .param("id", original)
@@ -349,27 +344,49 @@ class BeaconIntegrationTest {
                 """)).isOne();
     }
 
-    // 먼저 실행할 거래에 지점 잠금을 잡아 두고 양쪽 호출을 시작해 두 순서를 모두 검증한다.
-    private void runConcurrently(Runnable first, Runnable second) {
-        var locked = new CompletableFuture<Void>();
-        var ready = new CompletableFuture<Void>();
+    private void runConcurrently(Runnable accept, Runnable finish, boolean receiveFirst) {
+        var locked = new CountDownLatch(1);
+        if (receiveFirst) {
+            // 접수는 REQUIRES_NEW이므로 접수 자체가 지점을 잠근 뒤 알림을 기록하는 시점에 기다린다.
+            doAnswer(invocation -> {
+                        waitForStationLock(locked);
+                        return invocation.callRealMethod();
+                    })
+                    .when(outbox)
+                    .append(eq("EV-STN-02"), anyString(), anyString(), any(), any());
+        }
         var calls = ConcurrentCalls.together(
                 () -> {
-                    transaction.executeWithoutResult(tx -> {
-                        assertThat(stations.lock(A)).isPresent();
-                        locked.complete(null);
-                        ready.orTimeout(10, TimeUnit.SECONDS).join();
-                        first.run();
-                    });
+                    if (receiveFirst) {
+                        accept.run();
+                    } else {
+                        // 수동 종료와 교체가 획득한 지점 잠금을 커밋 전까지 유지한다.
+                        transaction.executeWithoutResult(tx -> {
+                            finish.run();
+                            waitForStationLock(locked);
+                        });
+                    }
                     return true;
                 },
                 () -> {
-                    locked.get(10, TimeUnit.SECONDS);
-                    ready.complete(null);
-                    second.run();
+                    assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+                    if (receiveFirst) finish.run();
+                    else accept.run();
                     return true;
                 });
         for (var call : calls) assertThat(call.error()).isNull();
+    }
+
+    private void waitForStationLock(CountDownLatch locked) {
+        locked.countDown();
+        // 잠금을 보유한 연결에서 상대 거래가 실제로 이 연결을 기다리는지 확인한다.
+        org.awaitility.Awaitility.await()
+                .pollInSameThread()
+                .atMost(10, TimeUnit.SECONDS)
+                .until(() -> jdbc.sql("""
+                        SELECT EXISTS (SELECT FROM pg_locks
+                          WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                        """).query(Boolean.class).single());
     }
 
     private void register(String device) {
