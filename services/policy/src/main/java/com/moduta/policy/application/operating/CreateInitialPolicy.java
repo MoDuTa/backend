@@ -68,6 +68,7 @@ public class CreateInitialPolicy {
                 List.of(),
                 List.of(),
                 List.of(),
+                json.createObjectNode(),
                 rule,
                 json.createArrayNode());
         ledger.initial(tenantId, version, now);

@@ -9,10 +9,11 @@ import java.time.*;
 import java.util.*;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
-/** F-POL-07 변경안. 변경 전 값은 요청에서 신뢰하지 않고 저장된 정책에서 읽는다. */
+/** F-POL-07·08 변경안. 변경 전 값은 요청에서 신뢰하지 않고 저장된 정책에서 읽는다. */
 record OperatingChange(
         String action,
         String baseVersionId,
@@ -25,6 +26,7 @@ record OperatingChange(
         List<String> items,
         List<Integer> months,
         ObjectNode rule,
+        @Nullable ArrayNode products,
         Map<String, FollowUp> followUps) {
 
     static final ZoneOffset KST = ZoneOffset.ofHours(9);
@@ -48,7 +50,11 @@ record OperatingChange(
             @Nullable String kind,
             @Nullable OffsetDateTime at) {}
 
-    static OperatingChange parse(JsonNode input) {
+    boolean productChange() {
+        return products != null;
+    }
+
+    static OperatingChange parse(JsonNode input, boolean products) {
         String action = required(input, "action");
         require(Set.of("REGISTER", "ADD", "REPLACE", "CANCEL").contains(action));
         String base = required(input, "baseVersionId");
@@ -87,9 +93,29 @@ record OperatingChange(
                     List.of(),
                     List.of(),
                     NODES.objectNode(),
+                    products ? NODES.arrayNode() : null,
                     next);
         }
         require(at == null || kind != null);
+        if (products) {
+            var body = optional(input, "body");
+            var summary = optional(input, "summary");
+            require(at == null || (body != null && summary != null));
+            return new OperatingChange(
+                    action,
+                    base,
+                    order.asLong(),
+                    target,
+                    at,
+                    kind == null ? "GENERAL" : kind,
+                    Objects.requireNonNullElse(body, ""),
+                    Objects.requireNonNullElse(summary, ""),
+                    List.of("PRODUCTS"),
+                    List.of(),
+                    NODES.objectNode(),
+                    ProductChanges.parse(input.path("products")),
+                    next);
+        }
         var items = items(input.path("directChangeItems"), false);
         require(!items.isEmpty() || action.equals("REPLACE"));
         var months = months(input.path("directChangeMonths"));
@@ -108,6 +134,7 @@ record OperatingChange(
                 items,
                 months,
                 rule,
+                null,
                 next);
     }
 
@@ -170,7 +197,7 @@ record OperatingChange(
         return rule;
     }
 
-    private static void integer(JsonNode source, ObjectNode target, String key, int minimum, boolean nullable) {
+    static void integer(JsonNode source, ObjectNode target, String key, int minimum, boolean nullable) {
         var value = source.path(key);
         if (nullable && (value.isMissingNode() || value.isNull())) {
             target.putNull(key);
@@ -180,7 +207,7 @@ record OperatingChange(
         target.put(key, value.asInt());
     }
 
-    private static String required(JsonNode row, String field) {
+    static String required(JsonNode row, String field) {
         var value = optional(row, field);
         if (value == null) throw POL_INVALID_INPUT.failure();
         return value;
@@ -213,7 +240,7 @@ record OperatingChange(
         }
     }
 
-    private static void require(boolean valid) {
+    static void require(boolean valid) {
         if (!valid) throw POL_INVALID_INPUT.failure();
     }
 }

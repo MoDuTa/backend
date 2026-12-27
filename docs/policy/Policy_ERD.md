@@ -215,7 +215,7 @@ D-POL-01 · D-POL-04 · D-POL-05 · D-POL-06 · D-POL-11 · D-POL-12 · D-POL-13
 | `summary` | text | N | 없음 | 변경 요약 | 01·03·04·05·06·07·08·11 |
 | `registered_by` | varchar(40) | Y | 없음 | Account 등록자, 기본 정책은 시스템 | 05·06·07·08·11 |
 | `reservation_id` FK | varchar(40) | Y | 없음 | 예약 세대 묶음, 즉시 시행 시 생략 가능 | 05·06·07·08·13·14·16 |
-| `direct_changes` | jsonb | Y | 없음 | 재계산할 직접 변경 항목. 지자체 정책은 `directChangeItems`, 개별 요금·환불 등의 필드명 `directChangeFields`, 월별 변경 목록 `directChangeMonths`를 보관한다. 이전 기록에 개별 필드가 없으면 변경 전 일정과 비교해 구분한다. 휴무로 바꾸거나 설정을 해제한 달도 직접 바꾼 달에 포함한다 | 05·06·07·08·13·14·16 |
+| `direct_changes` | jsonb | Y | 없음 | 재계산할 직접 변경 항목. 지자체 정책은 `directChangeItems`, 개별 요금·환불 등의 필드명 `directChangeFields`, 월별 변경 목록 `directChangeMonths`, 상품 코드별로 직접 바꾼 필드 목록 `directProductFields`를 보관한다. 새 상품은 `productCode`를 포함한 전체 필드를 기록한다. 이전 기록에 개별 필드가 없으면 변경 전 일정과 비교해 구분한다. 휴무로 바꾸거나 설정을 해제한 달도 직접 바꾼 달에 포함한다 | 05·06·07·08·13·14·16 |
 | `previous_version_id` FK | varchar(40) | Y | 없음 | 교체·재계산 이전 원문 | 05·06·07·08·13·14·16 |
 | `effective_at` | timestamptz | N | 없음 | 시행 기준 | 01·02·03·04·05·06·07·08·09·10·11·13·14·16 |
 | `recorded_status` | varchar(32) | N | 없음 | 마지막 처리 상태, 현재 판정은 시간 기준 | 05·06·07·08·11·13·16 |

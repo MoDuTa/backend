@@ -13,7 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
-/** F-POL-07·11 운영 정책 버전과 변경 원장. 관할 잠금을 잡은 호출자의 트랜잭션에서 발행 대기까지 저장한다. */
+/** F-POL-07·08·11 운영 정책 버전과 변경 원장. 관할 잠금을 잡은 호출자의 트랜잭션에서 발행 대기까지 저장한다. */
 @Component
 @RequiredArgsConstructor
 public class OperatingLedger {
@@ -23,11 +23,12 @@ public class OperatingLedger {
     private final OperatingEvents events;
 
     public void initial(String tenantId, LocalVersion version, OffsetDateTime now) {
-        saveVersion(null, new Change(tenantId, version, "REGISTER", 1, numbers.next(), now), null);
+        saveVersion(null, new Change("", tenantId, version, "REGISTER", 1, numbers.next(), now), null);
     }
 
     public void save(
             CurrentUser actor,
+            String apiId,
             String tenantId,
             LocalVersion version,
             @Nullable LocalVersion previous,
@@ -35,7 +36,7 @@ public class OperatingLedger {
             long changeNo,
             OffsetDateTime now) {
         if ("CANCELLED".equals(outcome)) {
-            cancel(actor, new Change(tenantId, version, "CANCEL", changeNo, numbers.next(), now), null);
+            cancel(actor, new Change(apiId, tenantId, version, "CANCEL", changeNo, numbers.next(), now), null);
             return;
         }
         String action = switch (outcome) {
@@ -44,13 +45,13 @@ public class OperatingLedger {
             case "REPLACED" -> {
                 // D-POL-11. 같은 예약을 취소한 바로 다음 순서에 새 버전을 넣고 공지는 교체 한 번만 요청한다.
                 Change old = new Change(
-                        tenantId, Objects.requireNonNull(previous), "CANCEL", changeNo - 1, numbers.next(), now);
+                        apiId, tenantId, Objects.requireNonNull(previous), "CANCEL", changeNo - 1, numbers.next(), now);
                 cancel(actor, old, version.versionId());
                 yield "REPLACE";
             }
             default -> throw new IllegalArgumentException("저장할 수 없는 검토 결과입니다: " + outcome);
         };
-        saveVersion(actor, new Change(tenantId, version, action, changeNo, numbers.next(), now), previous);
+        saveVersion(actor, new Change(apiId, tenantId, version, action, changeNo, numbers.next(), now), previous);
     }
 
     private void saveVersion(@Nullable CurrentUser actor, Change change, @Nullable LocalVersion previous) {
@@ -95,7 +96,9 @@ public class OperatingLedger {
                 "directChangeMonths",
                 v.directChangeMonths(),
                 "directChangeFields",
-                v.directChangeFields()));
+                v.directChangeFields(),
+                "directProductFields",
+                v.productFields()));
         jdbc.sql("""
                 INSERT INTO document_version
                     (version_id, tenant_id, document_type, change_kind, body, summary, registered_by,
@@ -251,5 +254,12 @@ public class OperatingLedger {
         events.notice(change, action, previousId, tenantName);
     }
 
-    record Change(String tenantId, LocalVersion version, String action, long number, String id, OffsetDateTime at) {}
+    record Change(
+            String apiId,
+            String tenantId,
+            LocalVersion version,
+            String action,
+            long number,
+            String id,
+            OffsetDateTime at) {}
 }

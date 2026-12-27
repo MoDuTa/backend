@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** F-POL-07·11 지자체 정책 변경, 취소, 감사, 공지 요청을 원장과 함께 아웃박스에 넣는다. */
+/** F-POL-07·08·11 지자체 정책 변경, 취소, 감사, 공지 요청을 원장과 함께 아웃박스에 넣는다. */
 @Component
 @RequiredArgsConstructor
 class OperatingEvents {
@@ -91,7 +91,7 @@ class OperatingEvents {
         payload.put("actorRole", actor.role().name());
         TenantId membership = actor.tenantId();
         payload.put("actorTenantId", membership == null ? null : membership.value());
-        payload.put("apiId", "API-POL-13");
+        payload.put("apiId", change.apiId());
         payload.put("requestId", Objects.requireNonNullElse(LogContext.requestId(), change.id()));
         payload.put("documentType", "LOCAL");
         payload.put("tenantId", change.tenantId());

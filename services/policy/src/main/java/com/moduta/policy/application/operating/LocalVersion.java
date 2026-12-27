@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** F-POL-07 지자체 운영 정책과 해당 시점의 상품 구성 */
+/** F-POL-07·08 지자체 운영 정책과 해당 시점의 상품 구성 */
 record LocalVersion(
         String versionId,
         @Nullable String reservationId,
@@ -17,9 +17,10 @@ record LocalVersion(
         List<String> directChangeItems,
         List<Integer> directChangeMonths,
         List<String> directChangeFields,
+        ObjectNode productFields,
         ObjectNode rule,
         ArrayNode products) {
-    LocalVersion withFields(List<String> fields) {
+    LocalVersion withFields(List<String> fields, ObjectNode productFields) {
         return new LocalVersion(
                 versionId,
                 reservationId,
@@ -30,6 +31,7 @@ record LocalVersion(
                 directChangeItems,
                 directChangeMonths,
                 fields,
+                productFields,
                 rule,
                 products);
     }
