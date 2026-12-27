@@ -180,6 +180,60 @@ class ReceiveStatusReportTest {
         assertThat(fixture.count("anomaly")).isZero();
     }
 
+    @Test
+    @DisplayName("ERD 3.12 재부팅 전 상태 보고가 재부팅 뒤의 보고보다 늦게 오면 사건만 처리하고 새 값을 덮지 않는다")
+    void ignoresReportFromPreviousBoot() {
+        // 재부팅 전 보고는 09:00:00에 보내 09:00:08에, 재부팅 뒤 보고는 09:00:04에 보내 09:00:05에 온다
+        clock.advance(Duration.ofSeconds(5));
+        receiveStatusReport.execute(device.message(device.statusBody(4, 1_000, "LOCKED")));
+
+        clock.advance(Duration.ofSeconds(3));
+        TestEvent event = TestEvent.lockWithoutRental(1, 3, HOUR);
+        Map<String, Object> beforeReboot = device.statusBody(3, HOUR, "OPEN", event);
+        beforeReboot.put("batteryPercent", 10);
+        beforeReboot.put("gps", List.of(gps("37.5668", "126.9785", HOUR)));
+        ReceiveDeviceMessageResult result = receiveStatusReport.execute(device.message(beforeReboot, event));
+
+        assertThat(result.getAckSeq()).isEqualTo(1);
+        assertThat(fixture.count("device_event")).isOne();
+        assertThat(fixture.row("SELECT * FROM bike_last_seen"))
+                .containsEntry("is_locked", true)
+                .containsEntry("battery_percent", 80)
+                .containsEntry("last_latitude", null);
+        assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    @ParameterizedTest(name = "나중 보고의 부팅 번호 {0}")
+    @ValueSource(longs = {3, 4})
+    @DisplayName("ERD 3.12 나중에 보낸 보고는 기준점이 좁혀져 계산한 시각이 앞 보고보다 일러도 반영한다")
+    void appliesNewerReportWithEarlierTime(long bootNo) {
+        long elapsedMs = bootNo == 3 ? HOUR + 5_000 : 1_000;
+        // 09:00:00에 보낸 보고가 8초 늦게 와서 시각이 09:00:08로 계산된다
+        clock.advance(Duration.ofSeconds(8));
+        receiveStatusReport.execute(device.message(device.statusBody(3, HOUR, "OPEN")));
+        // 09:00:07.900에 보낸 사건 메시지가 바로 와서 기준점을 좁힌다
+        clock.advance(Duration.ofMillis(100));
+        receiveDeviceEvents.execute(device.eventReport(bootNo, elapsedMs + 2_900));
+        // 09:00:05에 보낸 보고가 마지막에 온다
+        clock.advance(Duration.ofMillis(100));
+        receiveStatusReport.execute(device.message(device.statusBody(bootNo, elapsedMs, "LOCKED")));
+
+        assertThat(fixture.row("SELECT * FROM bike_last_seen")).containsEntry("is_locked", true);
+    }
+
+    @Test
+    @DisplayName("ERD 3.12 단말을 바꾸면 부팅 번호가 앞 단말보다 작아도 새 단말의 보고를 반영한다")
+    void appliesReportFromReplacedDevice() {
+        receiveStatusReport.execute(device.message(device.statusBody(3, HOUR, "OPEN")));
+        TestDevice replacing = TestDevice.on(BIKE);
+        applyBikeChange.execute(replacing.assetReplacing(device, START.plusDays(1), 2));
+
+        clock.advance(Duration.ofMinutes(10));
+        receiveStatusReport.execute(replacing.message(replacing.statusBody(1, MINUTE, "LOCKED")));
+
+        assertThat(fixture.row("SELECT * FROM bike_last_seen")).containsEntry("is_locked", true);
+    }
+
     @ParameterizedTest(name = "사건 메시지를 {0}ms 뒤에 보냄")
     @ValueSource(longs = {0, 50})
     @DisplayName("F-RNT-16 3·4단계 거의 같은 때 보낸 사건 메시지가 먼저 반영돼도 상태 보고의 값과 무단 열림을 잃지 않는다")
@@ -191,7 +245,7 @@ class ReceiveStatusReportTest {
                 .containsEntry("is_locked", false)
                 .containsEntry("battery_percent", 80);
         // 수신 시각은 먼저 반영한 사건 메시지의 것보다 앞으로 되돌리지 않는다
-        assertThat(fixture.count("bike_last_seen WHERE lte_received_at >= status_reported_at"
+        assertThat(fixture.count("bike_last_seen WHERE lte_received_at = '2026-12-24T09:00:00+09:00'"
                         + " AND located_at = lte_received_at"))
                 .isOne();
         assertThat(fixture.row("SELECT * FROM anomaly")).containsEntry("anomaly_type", "UNAUTHORIZED_OPEN");

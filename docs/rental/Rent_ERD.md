@@ -838,7 +838,9 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `last_longitude` | numeric(10,7) | Y | 없음 | 마지막 위치(경도) | F-RNT-14·16·31 |
 | `located_at` | timestamptz | Y | 없음 | 마지막 위치 확인 시각. 신호 끊김과 자동 분실의 기준 | F-RNT-16·20·31 |
 | `lte_received_at` | timestamptz | Y | 없음 | 마지막 LTE 수신 시각. LTE 이상(25분)의 기준 | F-RNT-16·20 |
-| `status_reported_at` | timestamptz | Y | 없음 | 반영한 마지막 상태 보고를 단말이 보낸 시각. 먼저 보낸 상태 보고가 늦게 오면 가려냄 | F-RNT-16 |
+| `status_device_key` | bytea | Y | 없음 | 반영한 마지막 상태 보고를 보낸 단말의 공개키. 단말을 교체하면 부팅 번호가 다시 시작하므로 같은 키끼리만 순서를 비교함 | F-RNT-16 |
+| `status_boot_no` | bigint | Y | 없음 | 그 보고의 부팅 번호. 경과 시간과 함께 먼저 보낸 상태 보고가 늦게 오면 가려냄 | F-RNT-16 |
+| `status_elapsed_ms` | bigint | Y | 없음 | 그 보고의 부팅 후 경과 시간(ms) | F-RNT-16 |
 | `seen_beacon_id` | varchar(40) | Y | 없음 | 상태 보고에 담긴 자기 지자체 대표 비콘. 움직이면 단말이 지워 NULL로 옴 | F-RNT-09·16 |
 | `beacon_seen_at` | timestamptz | Y | 없음 | 그 비콘을 인식한 시각. 미회수가 된 뒤의 인식만 자동 발견에 씀(D-RNT-63) | F-RNT-09·16 |
 | `other_tenant_id` | varchar(3) | Y | 없음 | 다른 지자체 안내용 비콘의 지자체 번호 | F-RNT-09·16 |
@@ -854,12 +856,13 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | FK | `fk_seen_usage` | `bike_no → bike_usage(bike_no)` | 자전거 이용 정보 | D-RNT-110 |
 | CHECK | `ck_seen_position` | `(last_latitude IS NULL) = (last_longitude IS NULL) AND (last_latitude IS NULL OR (last_latitude BETWEEN -90 AND 90 AND last_longitude BETWEEN -180 AND 180))` | 위치는 한 쌍이고 범위 안 | D-RNT-29 |
 | CHECK | `ck_seen_beacon` | `(seen_beacon_id IS NULL) = (beacon_seen_at IS NULL) AND (other_tenant_id IS NULL) = (other_beacon_id IS NULL) AND (battery_percent IS NULL OR battery_percent BETWEEN 0 AND 100)` | 비콘과 인식 시각은 함께 있음 | D-RNT-63·65 |
+| CHECK | `ck_seen_status_order` | `(status_device_key IS NULL) = (status_boot_no IS NULL) AND (status_device_key IS NULL) = (status_elapsed_ms IS NULL)` | 단말과 순서는 함께 있음 | F-RNT-16 |
 | INDEX | `ix_seen_lte` | `(lte_received_at)` | 5분 주기 LTE 이상 확인과 통신 장애 판정 | F-RNT-20 |
 | INDEX | `ix_seen_located` | `(located_at)` | 신호 끊김과 자동 분실 확인 | F-RNT-20 |
 
 상태 보고 원문은 저장하지 않습니다. 초당 수백 건의 갱신이 이용 상태 행의 잠금과 부딪히지 않게 `bike_usage`와 나눴습니다(D-RNT-110, NF-RNT-10).
 
-`UPDATE … WHERE bike_no = ? AND (status_reported_at IS NULL OR status_reported_at < :보고 시각)`으로 늦게 온 앞 보고가 새 값을 덮지 않게 합니다. 보고 시각은 그 부팅의 기준점(3.17)의 늦은 쪽에 메시지의 경과 시간을 더한 값이고, `status_reported_at`에 이 값을 저장합니다. 받은 시각으로 비교하면 늦게 온 앞 보고를 가려내지 못합니다. `lte_received_at`과 `located_at`은 사건 메시지(API-RNT-11)와 상태 보고가 모두 단말이 보낸 시각으로 올리고 되돌리지 않습니다. 상태 보고의 순서를 `lte_received_at`으로 가리면, 거의 같은 때 보낸 사건 메시지가 먼저 반영됐을 때 상태 보고의 값을 잃습니다. `beacon_seen_at`은 비콘을 인식한 부팅의 기준점으로 계산한 이른 쪽이고, 그 부팅의 기준점이 없으면 `seen_beacon_id`와 함께 비웁니다.
+`UPDATE … WHERE bike_no = ? AND (status_device_key IS DISTINCT FROM :단말 키 OR (status_boot_no, status_elapsed_ms) < (:부팅 번호, :경과 시간))`으로 늦게 온 앞 보고가 새 값을 덮지 않게 합니다. 순서는 단말이 보고에 적은 부팅 번호와 경과 시간으로 가립니다. 받은 시각이나 기준점(3.17)으로 계산한 시각은 전송 지연만큼 늦을 수 있어, 재부팅 전후의 보고나 기준점이 좁혀지기 전후의 보고에서 앞뒤가 뒤집힙니다. 단말을 교체하면 부팅 번호가 다시 시작하므로 키가 다르면 비교하지 않고 반영합니다. 상태 보고의 값은 현재 키로 온 것만 반영하므로(D-RNT-186) 앞 단말의 보고가 새 단말의 값을 덮지 않습니다. `lte_received_at`과 `located_at`은 사건 메시지(API-RNT-11)와 상태 보고가 모두 단말이 보낸 시각으로 올리고 되돌리지 않습니다. 상태 보고의 순서를 `lte_received_at`으로 가리면, 거의 같은 때 보낸 사건 메시지가 먼저 반영됐을 때 상태 보고의 값을 잃습니다. `beacon_seen_at`은 비콘을 인식한 부팅의 기준점으로 계산한 이른 쪽이고, 그 부팅의 기준점이 없으면 `seen_beacon_id`와 함께 비웁니다.
 
 ### 3.13 bike_usage_history
 

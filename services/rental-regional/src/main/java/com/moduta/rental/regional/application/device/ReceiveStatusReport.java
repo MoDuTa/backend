@@ -58,7 +58,7 @@ public class ReceiveStatusReport {
         if (lastSeen.touchIfNewer(bikeNo, sentAt.to()) == 1) {
             lteFaults.releaseIfFaulty(bikeNo, message.receivedAt());
         }
-        if (lastSeen.updateStatusIfNewer(toSeen(message, report, sentAt)) == 0) {
+        if (lastSeen.updateStatusIfNewer(toSeen(message, report)) == 0) {
             return;
         }
         // 대여가 끝나기 전에 보낸 보고가 늦게 왔을 수 있어, 확실히 이용 상태가 바뀐 뒤일 때만 본다
@@ -67,13 +67,14 @@ public class ReceiveStatusReport {
         }
     }
 
-    private BikeSeen toSeen(DeviceMessage message, StatusReport report, TimeRange sentAt) {
+    private BikeSeen toSeen(DeviceMessage message, StatusReport report) {
         @Nullable SeenBeacon beacon = ownBeacon(report);
         @Nullable OffsetDateTime beaconSeenAt = beacon == null ? null : seenAt(message.key(), beacon);
         @Nullable BeaconId other = report.otherBeacon();
         return new BikeSeen(
                 message.bikeNo(),
-                sentAt.to(),
+                message.key(),
+                report.sentAt(),
                 position(report, beacon),
                 beacon == null || beaconSeenAt == null ? null : beacon.id().beaconId(),
                 beaconSeenAt,

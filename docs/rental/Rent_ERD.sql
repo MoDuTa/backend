@@ -416,7 +416,9 @@ CREATE TABLE bike_last_seen (
     last_longitude                      numeric(10,7),
     located_at                          timestamptz,
     lte_received_at                     timestamptz,
-    status_reported_at                  timestamptz,
+    status_device_key                   bytea,
+    status_boot_no                      bigint,
+    status_elapsed_ms                   bigint,
     seen_beacon_id                      varchar(40),
     beacon_seen_at                      timestamptz,
     other_tenant_id                     varchar(3),
@@ -433,7 +435,9 @@ COMMENT ON COLUMN bike_last_seen.last_latitude IS '마지막 위치(위도). GPS
 COMMENT ON COLUMN bike_last_seen.last_longitude IS '마지막 위치(경도) [F-RNT-14·16·31]';
 COMMENT ON COLUMN bike_last_seen.located_at IS '마지막 위치 확인 시각. 신호 끊김과 자동 분실의 기준 [F-RNT-16·20·31]';
 COMMENT ON COLUMN bike_last_seen.lte_received_at IS '마지막 LTE 수신 시각. LTE 이상(25분)의 기준 [F-RNT-16·20]';
-COMMENT ON COLUMN bike_last_seen.status_reported_at IS '반영한 마지막 상태 보고를 단말이 보낸 시각. 먼저 보낸 상태 보고가 늦게 오면 가려냄 [F-RNT-16]';
+COMMENT ON COLUMN bike_last_seen.status_device_key IS '반영한 마지막 상태 보고를 보낸 단말의 공개키. 단말을 교체하면 부팅 번호가 다시 시작하므로 같은 키끼리만 순서를 비교함 [F-RNT-16]';
+COMMENT ON COLUMN bike_last_seen.status_boot_no IS '그 보고의 부팅 번호. 경과 시간과 함께 먼저 보낸 상태 보고가 늦게 오면 가려냄 [F-RNT-16]';
+COMMENT ON COLUMN bike_last_seen.status_elapsed_ms IS '그 보고의 부팅 후 경과 시간(ms) [F-RNT-16]';
 COMMENT ON COLUMN bike_last_seen.seen_beacon_id IS '상태 보고에 담긴 자기 지자체 대표 비콘. 움직이면 단말이 지워 NULL로 옴 [F-RNT-09·16]';
 COMMENT ON COLUMN bike_last_seen.beacon_seen_at IS '그 비콘을 인식한 시각. 미회수가 된 뒤의 인식만 자동 발견에 씀(D-RNT-63) [F-RNT-09·16]';
 COMMENT ON COLUMN bike_last_seen.other_tenant_id IS '다른 지자체 안내용 비콘의 지자체 번호 [F-RNT-09·16]';
@@ -1212,6 +1216,10 @@ ALTER TABLE bike_last_seen
     ADD CONSTRAINT ck_seen_beacon CHECK (
         (seen_beacon_id IS NULL) = (beacon_seen_at IS NULL) AND (other_tenant_id IS NULL) = (other_beacon_id IS NULL) AND (battery_percent IS NULL OR battery_percent BETWEEN 0 AND 100)
     );  -- 비콘과 인식 시각은 함께 있음
+ALTER TABLE bike_last_seen
+    ADD CONSTRAINT ck_seen_status_order CHECK (
+        (status_device_key IS NULL) = (status_boot_no IS NULL) AND (status_device_key IS NULL) = (status_elapsed_ms IS NULL)
+    );  -- 단말과 순서는 함께 있음
 
 -- usage_restriction
 CREATE UNIQUE INDEX uq_restr_active ON usage_restriction (bike_no, reason_type, COALESCE(basis_id, ''))

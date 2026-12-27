@@ -34,7 +34,8 @@ public class BikeLastSeenRepository {
     /**
      * 상태 보고의 값을 모두 바꾼다. 비콘을 인식하지 못한 보고면 앞서 저장한 비콘을 지운다. 행이 있어야 하므로 {@link #touchIfNewer} 다음에 부른다.
      *
-     * <p>LTE 수신 시각이 아니라 상태 보고끼리의 순서로 가린다. 거의 같은 때 보낸 사건 메시지가 먼저 반영돼도 이 값들은 바꿔야 한다.
+     * <p>LTE 수신 시각이 아니라 상태 보고끼리의 순서로 가린다. 거의 같은 때 보낸 사건 메시지가 먼저 반영돼도 이 값들은 바꿔야 한다. 순서는 계산한 시각이 아니라 단말이 적은
+     * 부팅 번호와 경과 시간으로 본다. 계산한 시각은 전송 지연만큼 늦을 수 있어 앞뒤가 뒤집힌다.
      *
      * @return 더 늦게 보낸 상태 보고를 이미 반영했으면 0
      */
@@ -44,16 +45,20 @@ public class BikeLastSeenRepository {
                 UPDATE bike_last_seen
                 SET last_latitude = COALESCE(:latitude, last_latitude),
                     last_longitude = COALESCE(:longitude, last_longitude),
-                    status_reported_at = :reportedAt,
+                    status_device_key = :deviceKey, status_boot_no = :bootNo, status_elapsed_ms = :elapsedMs,
                     seen_beacon_id = :beaconId, beacon_seen_at = :beaconSeenAt,
                     other_tenant_id = :otherTenantId, other_beacon_id = :otherBeaconId,
                     is_locked = :isLocked, battery_percent = :batteryPercent
-                WHERE bike_no = :bikeNo AND (status_reported_at IS NULL OR status_reported_at < :reportedAt)
+                WHERE bike_no = :bikeNo
+                  AND (status_device_key IS DISTINCT FROM :deviceKey
+                       OR (status_boot_no, status_elapsed_ms) < (:bootNo, :elapsedMs))
                 """)
                 .param("bikeNo", bike.bikeNo())
                 .param("latitude", position == null ? null : position.latitude())
                 .param("longitude", position == null ? null : position.longitude())
-                .param("reportedAt", bike.reportedAt())
+                .param("deviceKey", bike.deviceKey().bytes())
+                .param("bootNo", bike.reportedAt().bootNo())
+                .param("elapsedMs", bike.reportedAt().elapsedMs())
                 .param("beaconId", bike.beaconId())
                 .param("beaconSeenAt", bike.beaconSeenAt())
                 .param("otherTenantId", bike.otherTenantId())
