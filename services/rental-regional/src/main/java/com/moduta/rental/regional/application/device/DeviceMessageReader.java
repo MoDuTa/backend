@@ -95,6 +95,7 @@ class DeviceMessageReader {
             DeviceEventType type = DeviceEventType.valueOf(fields.text("eventType", CODE));
             SignedFields content = fields.object("content");
             requireContent(type, content);
+            content.requireStorable();
             return new DeviceEvent(
                     eventSeq,
                     type,

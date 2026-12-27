@@ -290,6 +290,35 @@ class ReceiveStatusReportTest {
         assertThat(fixture.row("SELECT * FROM bike_last_seen")).containsEntry("is_locked", false);
     }
 
+    @ParameterizedTest(name = "재부팅 전 사건 메시지도 늦게 옴: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("F-RNT-16 4단계 재부팅 뒤의 메시지보다 늦게 온 재부팅 전 보고는 언제 보냈는지 몰라 무단 열림으로 보지 않는다")
+    void ignoresOpenFromPreviousBoot(boolean isEventLate) {
+        // 이용 상태는 08:30에 바뀌었다. 재부팅 전 보고는 그 전에 보냈지만 재부팅 뒤의 메시지보다 늦게 온다
+        fixture.jdbc()
+                .sql("UPDATE bike_usage SET state_changed_at = ?")
+                .param(START.minusMinutes(30))
+                .update();
+        receiveDeviceEvents.execute(device.eventReport(4, MINUTE, TestEvent.lockWithoutRental(2, 4, MINUTE)));
+        clock.advance(Duration.ofMinutes(1));
+        TestEvent event = TestEvent.lockWithoutRental(1, 3, HOUR);
+        if (isEventLate) {
+            receiveDeviceEvents.execute(device.eventReport(3, HOUR, event));
+        }
+
+        ReceiveDeviceMessageResult result =
+                receiveStatusReport.execute(device.message(device.statusBody(3, HOUR, "OPEN", event), event));
+
+        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(fixture.row("SELECT * FROM bike_last_seen")).containsEntry("is_locked", false);
+        assertThat(fixture.count("anomaly")).isZero();
+
+        // 아직 열려 있으면 재부팅 뒤의 보고로 남는다
+        clock.advance(Duration.ofMinutes(9));
+        receiveStatusReport.execute(device.message(device.statusBody(4, 11 * MINUTE, "OPEN")));
+        assertThat(fixture.row("SELECT * FROM anomaly")).containsEntry("anomaly_type", "UNAUTHORIZED_OPEN");
+    }
+
     @Test
     @DisplayName("F-RNT-16 6단계 상태 보고가 다시 오면 LTE 이상을 해제한다")
     void clearsLteFault() {

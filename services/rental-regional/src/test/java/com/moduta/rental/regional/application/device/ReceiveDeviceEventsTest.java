@@ -29,9 +29,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.util.RawValue;
 
 @CopyTest
 class ReceiveDeviceEventsTest {
@@ -565,6 +567,32 @@ class ReceiveDeviceEventsTest {
                 rented("LOCK_RESULT").withContent("gps", List.of(Map.of("latitude", 37.5665, "longitude", 126.978))));
         assertInvalidEvent(rented("LOCK_RESULT").withContent("gps", Collections.nCopies(6, GPS)));
         assertInvalidEvent(rented("SESSION_END").withContent("reason", "TIMEOUT"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "\"\\u0000\"",
+                "{\"list\": [\"a\\u0000b\"]}",
+                "{\"\\u0000\": 1}",
+                "\"\\ud800\"",
+                "\"\\udc00\\ud800\""
+            })
+    @DisplayName("API-RNT-11 사건 내용의 모르는 항목에 DB가 담지 못하는 문자가 있으면 400이고 아무것도 저장하지 않는다")
+    void rejectsUnstorableContent(String extra) {
+        assertInvalidEvent(TestEvent.lockWithoutRental(1, 3, HOUR).withContent("extra", new RawValue(extra)));
+    }
+
+    @Test
+    @DisplayName("API-RNT-11 사건 내용의 모르는 항목은 그대로 저장한다")
+    void keepsUnknownContent() {
+        String extra = "\"역슬래시 \\\\u0000 \\ud83d\\udeb2\"";
+
+        receiveDeviceEvents.execute(device.eventReport(
+                3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR).withContent("extra", new RawValue(extra))));
+
+        assertThat(fixture.row("SELECT content ->> 'extra' AS extra FROM device_event"))
+                .containsEntry("extra", "역슬래시 \\u0000 \ud83d\udeb2");
     }
 
     @Test

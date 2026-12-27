@@ -1,6 +1,7 @@
 package com.moduta.rental.regional.application.device;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -80,6 +81,13 @@ record SignedFields(JsonNode node) {
         }
     }
 
+    /** 원문을 DB에 담을 수 있는지 본다. {@code jsonb}는 NUL과 짝이 없는 서로게이트를 받지 않는다. 모르는 항목도 그대로 저장하므로 전체를 본다. */
+    void requireStorable() {
+        if (!isStorable(node)) {
+            throw new IllegalArgumentException("저장할 수 없는 문자가 있습니다");
+        }
+    }
+
     SignedFields object(String name) {
         JsonNode value = node.path(name);
         if (!value.isObject()) {
@@ -95,6 +103,16 @@ record SignedFields(JsonNode node) {
 
     List<SignedFields> objects(String name) {
         return array(name).valueStream().map(SignedFields::new).toList();
+    }
+
+    private static boolean isStorable(JsonNode value) {
+        return (!value.isString() || isStorable(value.stringValue()))
+                && value.propertyNames().stream().allMatch(SignedFields::isStorable)
+                && value.valueStream().allMatch(SignedFields::isStorable);
+    }
+
+    private static boolean isStorable(String text) {
+        return text.indexOf('\0') < 0 && StandardCharsets.UTF_8.newEncoder().canEncode(text);
     }
 
     private JsonNode array(String name) {

@@ -66,7 +66,7 @@ public class ReceiveStatusReport {
             return;
         }
         // 대여가 끝나기 전에 보낸 보고가 늦게 왔을 수 있어, 확실히 이용 상태가 바뀐 뒤일 때만 본다
-        if (report.isOpen() && usages.hadNoRental(bikeNo, sentAt.from())) {
+        if (isLatestBoot && report.isOpen() && usages.hadNoRental(bikeNo, sentAt.from())) {
             anomalies.leaveUnauthorizedOpen(message, sentAt);
         }
     }
