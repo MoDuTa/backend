@@ -1163,7 +1163,7 @@ Content-Type: application/json
 |---|---|---|---|---|
 | 200 | data.planVersion | integer | N | 계획 버전 |
 | 200 | data.planConfirmedAt | string | Y | 편성을 확정한 시각 |
-| 200 | data.departureAt | string | Y | 이번 배차 계산에 적용한 예정 출발 시각(ISO 8601). 세션의 `scheduledDepartureAt`이 있고 현재 시각이 그 시각 이전이며 현 세션에 `작업 중`·`완료` 방문이 없을 때만 해당 시각, 그 외에는 null(D-FOP-37) |
+| 200 | data.departureAt | string | Y | 직전 확정 계획(`planVersion`)의 `etaAt` 계산에 실제로 적용해 저장한 예정 출발 시각(ISO 8601, `driver_session.last_plan_departure_at`). 편성 시점에 세션의 `scheduledDepartureAt` 이전이고 현 세션에 `작업 중`·`완료` 방문이 없어 예정 출발 시각을 썼으면 해당 시각, 편성 시점의 현재 시각을 썼거나 확정 계획이 없으면 null(D-FOP-37) |
 | 200 | data.isForecastMissing | boolean | N | 예측 미수신이면 true |
 | 200 | data.normalLoad, data.brokenLoad | integer | N | 현재 적재량 |
 | 200 | data.visits[].visitId | string | N | 방문 번호 |
@@ -1175,7 +1175,7 @@ Content-Type: application/json
 | 200 | data.visits[].locationCheckedAt | string | Y | 그 위치를 확인한 시각 |
 | 200 | data.visits[].status | string | N | PLANNED 예정 작업, WORKING 작업 중 |
 | 200 | data.visits[].origin | string | N | AUTO 자동 추천, MANUAL 관리자 수동 배정 |
-| 200 | data.visits[].etaAt | string | Y | 도착 예정 시각. `departureAt`이 있으면 `departureAt`을, 없으면 현재 시각을 기준 시작 시각으로 계산(D-FOP-27·37) |
+| 200 | data.visits[].etaAt | string | Y | 도착 예정 시각. 직전 확정 계획 계산 시 `departureAt`이 있으면 `departureAt`을, null이면 편성 시점의 현재 시각을 기준 시작 시각으로 계산해 저장한 값(D-FOP-27·37) |
 | 200 | data.visits[].stock.availableCount | integer | Y | 대여소 정상 재고. 대여소 방문이 아니면 `stock`이 null |
 | 200 | data.visits[].stock.brokenCount | integer | Y | 대여소 고장 재고 |
 | 200 | data.visits[].stock.stockAsOf | string | Y | 재고 기준 시각 |

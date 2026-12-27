@@ -148,6 +148,7 @@ CREATE TABLE driver_session (
     status                              varchar(16) DEFAULT 'ACTIVE' NOT NULL,
     started_at                          timestamptz NOT NULL,
     scheduled_departure_at              timestamptz,
+    last_plan_departure_at              timestamptz,
     ended_at                            timestamptz,
     end_reason                          varchar(16),
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -161,6 +162,7 @@ COMMENT ON COLUMN driver_session.center_id IS '시작할 때의 소속 센터. �
 COMMENT ON COLUMN driver_session.status IS '세션 상태 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.started_at IS '업무 시작 시각 [F-FOP-04·05]';
 COMMENT ON COLUMN driver_session.scheduled_departure_at IS '업무 시작 시 [출발 시각 - 30분(안), 출발 시각] 구간에 해당할 때 배정된 예정 출발 시각. 구간 밖 시작이면 NULL [F-FOP-05·06·09·13]';
+COMMENT ON COLUMN driver_session.last_plan_departure_at IS '직전 확정 노선 편성(F-FOP-09)에서 이 세션의 eta_at 계산에 실제로 적용한 예정 출발 시각. 편성 시점의 현재 시각을 썼거나 확정 계획이 없으면 NULL [F-FOP-06·09]';
 COMMENT ON COLUMN driver_session.ended_at IS '종료 시각 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.end_reason IS '종료 사유 [F-FOP-05·10]';
 COMMENT ON COLUMN driver_session.created_at IS '생성 시각';
@@ -445,7 +447,7 @@ CREATE TABLE visit (
     CONSTRAINT pk_visit PRIMARY KEY (visit_id)
 );
 COMMENT ON TABLE visit IS '기사의 방문 한 번(대여소, 소속 센터, 대여소 밖 위치)';
-COMMENT ON COLUMN visit.visit_id IS '방문 번호. field-ops가 발급. EV-FOP-01의 메시지 키 [F-FOP-03·06~09·12]';
+COMMENT ON COLUMN visit.visit_id IS '방문 번호. field-ops가 발급. EV-FOP-01의 메시지 키 [F-FOP-03·06~09]';
 COMMENT ON COLUMN visit.driver_id IS '배송기사 번호 [F-FOP-03·06~09]';
 COMMENT ON COLUMN visit.session_id IS '이 방문이 속한 업무 세션 [F-FOP-05~09]';
 COMMENT ON COLUMN visit.center_id IS '편성한 센터 [F-FOP-03·09·13]';
@@ -461,12 +463,12 @@ COMMENT ON COLUMN visit.is_arrival_protected IS '도착 임박 보호(목적지 
 COMMENT ON COLUMN visit.eta_at IS '도착 예정 시각. 기준 시작 시각(세션의 scheduled_departure_at 이전이고 현 세션에 작업 중·완료 방문이 없으면 scheduled_departure_at, 그 외에는 현재 시각)에 직선 거리 × 1.3과 트럭 이동 속도, 앞 방문 순서, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간을 더해 계산(D-FOP-27·37). 계산할 수 없으면 NULL [F-FOP-09·13]';
 COMMENT ON COLUMN visit.plan_version IS '이 방문을 마지막으로 편성한 계획 버전 [F-FOP-06·09]';
 COMMENT ON COLUMN visit.started_at IS '첫 QR이 성공해 작업 중이 된 시각 [F-FOP-07·08]';
-COMMENT ON COLUMN visit.closed_at IS '완료·건너뜀·취소 시각. 완료면 EV-FOP-01의 완료 시각 [F-FOP-04·06~10·12]';
+COMMENT ON COLUMN visit.closed_at IS '완료·건너뜀·취소 시각. 완료면 EV-FOP-01의 완료 시각 [F-FOP-04·06~10]';
 COMMENT ON COLUMN visit.close_reason IS '취소·건너뜀·QR 없는 완료·운영 종료 마감 완료의 사유 코드 [F-FOP-03·06~10]';
 COMMENT ON COLUMN visit.skip_note IS '기사가 적은 건너뛰기 사유 [F-FOP-06]';
-COMMENT ON COLUMN visit.collected_qty IS '이 방문에서 확정한 정상 회수 대수. EV-FOP-01의 정상 수거 확정 대수(D-FOP-25) [F-FOP-04·07·12]';
-COMMENT ON COLUMN visit.deployed_qty IS '이 방문에서 확정한 정상 배치 대수(센터에서 실어 온 것 포함, 미배치 최초 거치 제외) [F-FOP-04·07·12]';
-COMMENT ON COLUMN visit.is_relocation_counted IS '완료 재배치 1건으로 세는 방문. EV-FOP-01을 보낸 방문 [F-FOP-04·07·12]';
+COMMENT ON COLUMN visit.collected_qty IS '이 방문에서 확정한 정상 회수 대수. EV-FOP-01의 정상 수거 확정 대수(D-FOP-25) [F-FOP-04·07]';
+COMMENT ON COLUMN visit.deployed_qty IS '이 방문에서 확정한 정상 배치 대수(센터에서 실어 온 것 포함, 미배치 최초 거치 제외) [F-FOP-04·07]';
+COMMENT ON COLUMN visit.is_relocation_counted IS '완료 재배치 1건으로 세는 방문. EV-FOP-01을 보낸 방문 [F-FOP-04·07]';
 COMMENT ON COLUMN visit.created_at IS '생성 시각';
 COMMENT ON COLUMN visit.updated_at IS '최종 변경 시각';
 
@@ -905,8 +907,8 @@ CREATE UNIQUE INDEX uq_dsess_active ON driver_session (driver_id)
     WHERE status = 'ACTIVE';  -- 기사당 활성 세션 하나. `driver.active_session_id` 조건과 함께 이중으로 막음
 ALTER TABLE driver_session
     ADD CONSTRAINT ck_dsess_departure CHECK (
-        scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at
-    );  -- 예정 출발 시각은 시작 시각 이상
+        (scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at) AND (last_plan_departure_at IS NULL OR last_plan_departure_at = scheduled_departure_at)
+    );  -- 예정 출발 시각은 시작 시각 이상이고, 계획 적용 출발 시각은 예정 출발 시각과 같거나 NULL
 ALTER TABLE driver_session
     ADD CONSTRAINT ck_dsess_status CHECK (
         status IN ('ACTIVE','ENDED') AND (status = 'ACTIVE') = (ended_at IS NULL) AND (ended_at IS NULL) = (end_reason IS NULL) AND (end_reason IS NULL OR end_reason IN ('DRIVER','TENANT_ENDED'))

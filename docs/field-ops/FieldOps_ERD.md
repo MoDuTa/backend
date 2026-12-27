@@ -442,6 +442,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오�
 | `status` | varchar(16) | N | 'ACTIVE' | 세션 상태 | F-FOP-05·10 |
 | `started_at` | timestamptz | N | 없음 | 업무 시작 시각 | F-FOP-04·05 |
 | `scheduled_departure_at` | timestamptz | Y | 없음 | 업무 시작 시 `[출발 시각 − 30분(안), 출발 시각]` 구간에 해당할 때 배정된 예정 출발 시각. 구간 밖 시작이면 NULL | F-FOP-05·06·09·13 |
+| `last_plan_departure_at` | timestamptz | Y | 없음 | 직전 확정 노선 편성(`F-FOP-09`)에서 이 세션의 `eta_at` 계산에 실제로 적용한 예정 출발 시각. 편성 시점의 현재 시각을 썼거나 확정 계획이 없으면 NULL(API-FOP-22 `departureAt`과 `etaAt` 기준 일치용) | F-FOP-06·09 |
 | `ended_at` | timestamptz | Y | 없음 | 종료 시각 | F-FOP-05·10 |
 | `end_reason` | varchar(16) | Y | 없음 | 종료 사유 | F-FOP-05·10 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -453,7 +454,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오�
 | FK | `fk_driver_session_driver` | `driver_id → driver(driver_id)` | 업무 세션 | D-FOP-02 |
 | UNIQUE | `uq_dsess_active` | `(driver_id) WHERE status = 'ACTIVE'` | 기사당 활성 세션 하나. `driver.active_session_id` 조건과 함께 이중으로 막음 | R-FOP-03, 0.5 |
 | CHECK | `ck_dsess_status` | `status IN ('ACTIVE','ENDED') AND (status = 'ACTIVE') = (ended_at IS NULL) AND (ended_at IS NULL) = (end_reason IS NULL) AND (end_reason IS NULL OR end_reason IN ('DRIVER','TENANT_ENDED'))` | 진행 중일 때만 종료 시각과 사유가 빔 | 0.3 |
-| CHECK | `ck_dsess_departure` | `scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at` | 예정 출발 시각은 시작 시각 이상 | D-FOP-37 |
+| CHECK | `ck_dsess_departure` | `(scheduled_departure_at IS NULL OR scheduled_departure_at >= started_at) AND (last_plan_departure_at IS NULL OR last_plan_departure_at = scheduled_departure_at)` | 예정 출발 시각은 시작 시각 이상이고, 계획 적용 출발 시각은 예정 출발 시각과 같거나 NULL | D-FOP-37 |
 | INDEX | `ix_dsess_driver` | `(driver_id, started_at)` | 기사별 이력과 당일 실적 | F-FOP-05·06 |
 
 종료는 `UPDATE driver_session SET status = 'ENDED' … WHERE session_id = ? AND status = 'ACTIVE'`와 `UPDATE driver SET active_session_id = NULL, last_latitude = NULL … WHERE active_session_id = :세션`을 한 트랜잭션에서 합니다. 종료 전에 `작업 중` 방문과 `처리 중` 스캔이 없는지 확인합니다(F-FOP-05 E2). 운영 종료의 일괄 종료는 이 확인 없이 닫습니다. 그때 남은 `작업 중` 방문은 취소하지 않고 시스템이 완료로 닫습니다(D-FOP-29, `visit`).
@@ -757,7 +758,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오�
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `visit_id` | varchar(40) | N | 없음 | 방문 번호. field-ops가 발급. EV-FOP-01의 메시지 키 | F-FOP-03·06~09·12 |
+| `visit_id` | varchar(40) | N | 없음 | 방문 번호. field-ops가 발급. EV-FOP-01의 메시지 키 | F-FOP-03·06~09 |
 | `driver_id` | varchar(40) | N | 없음 | 배송기사 번호 | F-FOP-03·06~09 |
 | `session_id` | varchar(40) | N | 없음 | 이 방문이 속한 업무 세션 | F-FOP-05~09 |
 | `center_id` | varchar(40) | N | 없음 | 편성한 센터 | F-FOP-03·09·13 |
@@ -773,12 +774,12 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오�
 | `eta_at` | timestamptz | Y | 없음 | 도착 예정 시각. 기준 시작 시각(세션의 `scheduled_departure_at` 이전이고 현 세션에 `작업 중`·`완료` 방문이 없으면 `scheduled_departure_at`, 그 외에는 현재 시각)에 직선 거리 × 1.3과 트럭 이동 속도, 앞 방문 순서, 진행 중인 작업의 잔여 시간, 앞 방문지의 상하차 시간을 더해 계산(D-FOP-27·37). 계산할 수 없으면 NULL | F-FOP-09·13 |
 | `plan_version` | bigint | N | 없음 | 이 방문을 마지막으로 편성한 계획 버전 | F-FOP-06·09 |
 | `started_at` | timestamptz | Y | 없음 | 첫 QR이 성공해 `작업 중`이 된 시각 | F-FOP-07·08 |
-| `closed_at` | timestamptz | Y | 없음 | 완료·건너뜀·취소 시각. 완료면 EV-FOP-01의 완료 시각 | F-FOP-04·06~10·12 |
+| `closed_at` | timestamptz | Y | 없음 | 완료·건너뜀·취소 시각. 완료면 EV-FOP-01의 완료 시각 | F-FOP-04·06~10 |
 | `close_reason` | varchar(30) | Y | 없음 | 취소·건너뜀·QR 없는 완료·운영 종료 마감 완료의 사유 코드 | F-FOP-03·06~10 |
 | `skip_note` | varchar(200) | Y | 없음 | 기사가 적은 건너뛰기 사유 | F-FOP-06 |
-| `collected_qty` | integer | N | 0 | 이 방문에서 확정한 정상 회수 대수. EV-FOP-01의 정상 수거 확정 대수(D-FOP-25) | F-FOP-04·07·12 |
-| `deployed_qty` | integer | N | 0 | 이 방문에서 확정한 정상 배치 대수(센터에서 실어 온 것 포함, 미배치 최초 거치 제외) | F-FOP-04·07·12 |
-| `is_relocation_counted` | boolean | N | false | 완료 재배치 1건으로 세는 방문. EV-FOP-01을 보낸 방문 | F-FOP-04·07·12 |
+| `collected_qty` | integer | N | 0 | 이 방문에서 확정한 정상 회수 대수. EV-FOP-01의 정상 수거 확정 대수(D-FOP-25) | F-FOP-04·07 |
+| `deployed_qty` | integer | N | 0 | 이 방문에서 확정한 정상 배치 대수(센터에서 실어 온 것 포함, 미배치 최초 거치 제외) | F-FOP-04·07 |
+| `is_relocation_counted` | boolean | N | false | 완료 재배치 1건으로 세는 방문. EV-FOP-01을 보낸 방문 | F-FOP-04·07 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -797,7 +798,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오�
 | INDEX | `ix_visit_route` | `(driver_id, visit_seq) WHERE status IN ('PLANNED','WORKING')` | 기사의 노선(버스 노선도) | F-FOP-06·09 |
 | INDEX | `ix_visit_station_open` | `(station_id) WHERE status IN ('PLANNED','WORKING')` | 대여소의 미완료 방문(작업 중 여부, 권역 변경 때 이관 대기) | F-FOP-01·09·13 |
 | INDEX | `ix_visit_center` | `(center_id, status)` | 센터의 방문 현황과 잔여 작업 수 | F-FOP-03·10 |
-| INDEX | `ix_visit_relocation` | `(closed_at) WHERE is_relocation_counted` | 날짜별 완료 재배치 건수와 완료 방문 목록 | F-FOP-04·12 |
+| INDEX | `ix_visit_relocation` | `(closed_at) WHERE is_relocation_counted` | 날짜별 완료 재배치 건수 조회 | F-FOP-04 |
 | INDEX | `ix_visit_driver_closed` | `(driver_id, closed_at)` | 기사별 이력과 업무 통계 | F-FOP-04·06 |
 
 **상태 전이는 조건을 건 갱신으로만 합니다.**
@@ -1132,7 +1133,7 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `singleton_id` | smallint | N | 1 | 지역 스키마 안의 단일 행 표시 | F-FOP-04·05·10·11·12 |
+| `singleton_id` | smallint | N | 1 | 지역 스키마 안의 단일 행 표시 | F-FOP-04·05·10·11 |
 | `current_status` | varchar(16) | N | 없음 | 적용 확정된 현재 상태 | F-FOP-05·10·11 |
 | `applied_no` | bigint | N | 없음 | 현재 적용 번호 | F-FOP-10·11 |
 | `applied_at` | timestamptz | N | 없음 | 현재 상태의 실제 적용 시각 | F-FOP-10·11 |
@@ -1323,7 +1324,7 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 
 ## 6. 보존과 삭제
 
-지역 스키마는 지자체를 철거할 때 통째로 없어집니다. 철거는 정리 조건 충족과 대조 마감(D-FOP-15) 뒤에 합니다. 아래 기간은 운영 중의 기준입니다.
+지역 스키마는 지자체를 철거할 때 통째로 없어집니다. 철거는 정리 조건 충족(F-FOP-10, 잔여 현장 작업 0건) 뒤에 합니다. 아래 기간은 운영 중의 기준입니다.
 
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
