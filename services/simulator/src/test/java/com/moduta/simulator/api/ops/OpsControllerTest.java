@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -27,6 +28,7 @@ import com.moduta.simulator.application.device.ListBeacons;
 import com.moduta.simulator.application.device.ListConsoleActions;
 import com.moduta.simulator.application.device.ListDevices;
 import com.moduta.simulator.application.device.LoadDeviceKeys;
+import com.moduta.simulator.application.device.OperateBike;
 import com.moduta.simulator.application.device.PlaceBikes;
 import com.moduta.simulator.application.device.PlaceTenantBikes;
 import com.moduta.simulator.application.device.ReplaceServerKeys;
@@ -39,6 +41,8 @@ import com.moduta.simulator.application.device.dto.GetReadinessResult;
 import com.moduta.simulator.application.device.dto.ListDevicesCommand;
 import com.moduta.simulator.application.device.dto.LoadDeviceKeysCommand;
 import com.moduta.simulator.application.device.dto.LoadDeviceKeysResult;
+import com.moduta.simulator.application.device.dto.OperateBikeCommand;
+import com.moduta.simulator.application.device.dto.OperateBikeResult;
 import com.moduta.simulator.application.device.dto.PlaceBikesCommand;
 import com.moduta.simulator.application.device.dto.PlaceBikesResult;
 import com.moduta.simulator.application.device.dto.PlaceTenantBikesResult;
@@ -50,8 +54,14 @@ import com.moduta.simulator.application.pg.dto.MockCancelRecordResult;
 import com.moduta.simulator.application.pg.dto.MockPaymentRecordResult;
 import com.moduta.simulator.config.SimulatorConfig;
 import com.moduta.simulator.domain.SimulatorErrorCode;
+import com.moduta.simulator.domain.device.BikeOperation;
+import com.moduta.simulator.domain.device.Destination;
+import com.moduta.simulator.domain.device.DestinationType;
 import com.moduta.simulator.domain.device.KeyFileError;
 import com.moduta.simulator.domain.device.KeyFileRejectedException;
+import com.moduta.simulator.domain.device.LocationType;
+import com.moduta.simulator.domain.device.LockOutcome;
+import com.moduta.simulator.domain.device.LockState;
 import com.moduta.simulator.domain.device.PlaceType;
 import com.moduta.simulator.domain.device.PlacementFailure;
 import java.nio.charset.StandardCharsets;
@@ -61,6 +71,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,11 +86,17 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 import tools.jackson.databind.json.JsonMapper;
 
-@WebMvcTest({OpsDeviceKeyController.class, OpsPlacementController.class, OpsStatusController.class})
+@WebMvcTest({
+    OpsDeviceKeyController.class,
+    OpsPlacementController.class,
+    OpsBikeOperationController.class,
+    OpsStatusController.class
+})
 @Import({SimulatorConfig.class, OpsDeviceApiMapperImpl.class, OpsMockTransactionApiMapperImpl.class})
 class OpsControllerTest {
 
     private static final String OPS = "/ops/simulator";
+    private static final String OPERATIONS = OPS + "/bikes/001-000123/operations";
     private static final String ROOT = "root-1";
     private static final OffsetDateTime UTC_TIME = OffsetDateTime.parse("2026-12-24T00:00:00Z");
     private static final String KOREAN_TIME = "2026-12-24T09:00:00+09:00";
@@ -98,6 +115,9 @@ class OpsControllerTest {
 
     @MockitoBean
     PlaceTenantBikes placeTenantBikes;
+
+    @MockitoBean
+    OperateBike operateBike;
 
     @MockitoBean
     ListDevices listDevices;
@@ -298,6 +318,80 @@ class OpsControllerTest {
         mvc.perform(json(post(OPS + "/bulk-placements"), "{\"tenantId\":\"0001\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("SIM_INVALID_REQUEST"));
+    }
+
+    @Test
+    @DisplayName("API-SIM-05 조작과 도착 위치를 넘기고 바뀐 상태를 한국 시각으로 답하며, 없는 값도 필드를 남긴다")
+    void operatesBike() throws Exception {
+        when(operateBike.execute(any()))
+                .thenReturn(OperateBikeResult.builder()
+                        .bikeNo("001-000123")
+                        .locationType(LocationType.MOVING)
+                        .arriveAt(UTC_TIME)
+                        .lockState(LockState.OPEN)
+                        .lockOutcome(LockOutcome.PENDING_ARRIVAL)
+                        .build());
+
+        mvc.perform(json(post(OPERATIONS), """
+                        {"operation":"MOVE_LOCK","destination":{"type":"POINT","latitude":37,"longitude":127.5},
+                         "travelSeconds":86400}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").value(aMapWithSize(9)))
+                .andExpect(jsonPath("$.data.bikeNo").value("001-000123"))
+                .andExpect(jsonPath("$.data.locationType").value("MOVING"))
+                .andExpect(jsonPath("$.data.stationId").value(nullValue()))
+                .andExpect(jsonPath("$.data.arriveAt").value(KOREAN_TIME))
+                .andExpect(jsonPath("$.data.lockState").value("OPEN"))
+                .andExpect(jsonPath("$.data.lockOutcome").value("PENDING_ARRIVAL"))
+                .andExpect(jsonPath("$.data.ownBeaconId").value(nullValue()));
+        mvc.perform(json(post(OPERATIONS), "{\"operation\":\"STOP\"}")).andExpect(status().isOk());
+
+        ArgumentCaptor<OperateBikeCommand> command = ArgumentCaptor.captor();
+        verify(operateBike, times(2)).execute(command.capture());
+        OperateBikeCommand moving = command.getAllValues().getFirst();
+        assertThat(moving.getOperatorId()).isEqualTo(ROOT);
+        assertThat(moving.getBikeNo()).isEqualTo("001-000123");
+        assertThat(moving.getOperation()).isEqualTo(BikeOperation.MOVE_LOCK);
+        assertThat(moving.getDestination()).isEqualTo(new Destination(DestinationType.POINT, null, 37.0, 127.5));
+        assertThat(moving.getTravelSeconds()).isEqualTo(86_400);
+        assertThat(command.getAllValues().getLast().getDestination()).isNull();
+        assertThat(command.getAllValues().getLast().getTravelSeconds()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{}",
+                "{\"operation\":\"UNLOCK\"}",
+                "{\"operation\":\"MOVE\",\"destination\":{}}",
+                "{\"operation\":\"MOVE\",\"destination\":{\"type\":\"WAREHOUSE\"}}",
+                "{\"operation\":\"MOVE\",\"destination\":{\"type\":\"POINT\",\"latitude\":-90.1,\"longitude\":127}}",
+                "{\"operation\":\"MOVE\",\"destination\":{\"type\":\"POINT\",\"latitude\":37,\"longitude\":180.1}}",
+                "{\"operation\":\"MOVE\",\"destination\":{\"type\":\"STATION\",\"stationId\":\"\"}}",
+                "{\"operation\":\"MOVE\",\"destination\":{\"type\":\"CENTER\"},\"travelSeconds\":-1}",
+                "{\"operation\":\"MOVE\",\"destination\":{\"type\":\"CENTER\"},\"travelSeconds\":86401}"
+            })
+    @DisplayName("API-SIM-05 형식이나 범위가 틀린 요청은 거절한다")
+    void rejectsWrongOperation(String body) throws Exception {
+        mvc.perform(json(post(OPERATIONS), body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("SIM_INVALID_REQUEST"));
+        mvc.perform(json(post(OPS + "/bikes/001-12/operations"), "{\"operation\":\"LOCK\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("SIM_INVALID_REQUEST"));
+
+        verifyNoInteractions(operateBike);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SIM_DEVICE_NOT_LINKED,404", "SIM_STATION_NOT_FOUND,404", "SIM_DEVICE_MOVING,409"})
+    @DisplayName("API-SIM-05 거절한 까닭을 명세의 상태와 오류 코드로 답한다")
+    void answersRejectedOperation(SimulatorErrorCode code, int status) throws Exception {
+        when(operateBike.execute(any())).thenThrow(new BusinessException(code));
+
+        mvc.perform(json(post(OPERATIONS), "{\"operation\":\"LOCK\"}"))
+                .andExpect(status().is(status))
+                .andExpect(jsonPath("$.code").value(code.name()));
     }
 
     @Test

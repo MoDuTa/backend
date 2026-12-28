@@ -2,16 +2,20 @@ package com.moduta.simulator.application.device;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.moduta.simulator.domain.device.BeaconSighting;
 import com.moduta.simulator.domain.device.DeviceEvent;
 import com.moduta.simulator.domain.device.DeviceEventType;
 import com.moduta.simulator.domain.device.DeviceSamples;
 import com.moduta.simulator.domain.device.Ed25519Keys;
+import com.moduta.simulator.domain.device.GpsPoint;
 import com.moduta.simulator.domain.device.LockState;
 import com.moduta.simulator.domain.device.PermitPurpose;
 import com.moduta.simulator.domain.device.SignedValue;
 import com.moduta.simulator.domain.device.TestRental;
+import com.moduta.simulator.domain.device.UnlockRecord;
 import com.moduta.simulator.domain.device.UnlockResult;
 import com.moduta.simulator.domain.device.VirtualDevice;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -136,6 +140,50 @@ class DeviceMessagesTest {
                 .isEqualTo(TestRental.openBytes(sample, BIKE_NO));
     }
 
+    @Test
+    @DisplayName("Rent API 명세서 1.3 잠금 결과 사건이 샘플과 같다")
+    void lockResult() {
+        assertSame(
+                "event.LOCK_RESULT",
+                DeviceMessages.event(
+                        45,
+                        DeviceEventType.LOCK_RESULT,
+                        RENTAL_ID,
+                        null,
+                        3,
+                        9_000_000L,
+                        DeviceMessages.lockResultContent(
+                                true,
+                                false,
+                                BeaconSighting.NONE,
+                                -60,
+                                List.of(
+                                        point("37.5651000", "126.9895000", "6.2", 9_000_000),
+                                        point("37.5651000", "126.9896000", "6.0", 9_001_000)))));
+    }
+
+    @Test
+    @DisplayName("API-RNT-12 상태 보고의 서명 대상이 샘플과 같다")
+    void statusReport() {
+        assertSame(
+                "statusReport",
+                DeviceMessages.statusReport(
+                        openDevice(),
+                        true,
+                        List.of(
+                                point("37.5665000", "126.9780000", "8.5", 7_740_000),
+                                point("37.5668000", "126.9785000", "7.9", 7_800_000)),
+                        List.of(new UnlockRecord(RENTAL_ID, true, UnlockResult.OPEN_CONFIRMED)),
+                        BeaconSighting.NONE,
+                        -60,
+                        List.of(),
+                        at(7_800_000)));
+    }
+
+    private static GpsPoint point(String latitude, String longitude, String errorM, long elapsedMs) {
+        return new GpsPoint(new BigDecimal(latitude), new BigDecimal(longitude), new BigDecimal(errorM), at(elapsedMs));
+    }
+
     private static ObjectNode sessionEnd() {
         return DeviceMessages.event(
                 46, DeviceEventType.SESSION_END, RENTAL_ID, null, 3, 9_060_000L, DeviceMessages.sessionEndContent());
@@ -157,11 +205,19 @@ class DeviceMessagesTest {
         return DeviceEvent.builder().eventSeq(eventSeq).signed(signed).build();
     }
 
+    private static VirtualDevice openDevice() {
+        return device(3, LockState.OPEN);
+    }
+
     private static VirtualDevice device(long bootNo) {
+        return device(bootNo, LockState.LOCKED);
+    }
+
+    private static VirtualDevice device(long bootNo, LockState lockState) {
         return VirtualDevice.builder()
                 .bikeNo(BIKE_NO)
                 .tenantId("001")
-                .lockState(LockState.LOCKED)
+                .lockState(lockState)
                 .bootNo(bootNo)
                 .bootedAt(BOOTED_AT)
                 .build();
