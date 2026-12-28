@@ -2264,10 +2264,21 @@ BEGIN
                statement_timestamp() >= opened + interval '3 years 30 days'
                OR (owner.first_login_completed_at IS NOT NULL
                    AND owner.first_login_completed_at >= opened + interval '3 years')
-               OR (owner.first_login_completed_at IS NULL AND (owner.was_first_login_pending
-                   OR owner.first_login_source IS NOT NULL
-                   OR EXISTS (SELECT 1 FROM transfer_request q WHERE q.origin_id = m.origin_id
-                              AND q.purpose = 'ACCOUNT' AND q.account_result = 'CREATED')))
+               OR (owner.first_login_completed_at IS NULL AND (
+                   owner.first_login_source IS NOT NULL
+                   OR ((owner.was_first_login_pending
+                        OR EXISTS (SELECT 1 FROM transfer_request q WHERE q.origin_id = m.origin_id
+                                   AND q.purpose = 'ACCOUNT' AND q.account_result = 'CREATED'))
+                       -- 실제 로그인 시각 대신 기한 내 정상 계정 연결을 입증하는 정정 성공만 인정한다.
+                       AND NOT EXISTS (
+                           SELECT 1 FROM transfer_request fixed
+                           JOIN transfer_request original ON original.request_id = fixed.previous_id
+                             AND original.origin_id = fixed.origin_id
+                             AND original.purpose = 'ACCOUNT' AND original.status = 'STORED'
+                           WHERE fixed.origin_id = m.origin_id AND fixed.purpose = 'ACCOUNT'
+                             AND fixed.status = 'STORED' AND fixed.account_result = 'LINKED'
+                             AND fixed.responded_at < opened + interval '3 years'
+                       ))))
            )) THEN
             RAISE EXCEPTION '권리 자료는 ACTIVE·첫 로그인 완료·기한 또는 기한 후 30일(안) 조건을 충족해야 합니다.' USING ERRCODE = '23514';
         END IF;
