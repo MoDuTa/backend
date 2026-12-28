@@ -509,7 +509,7 @@ COMMENT ON COLUMN member_origin.source_system_id IS '원천 시스템 [F-ITG-08�
 COMMENT ON COLUMN member_origin.legacy_member_id IS '앞자리 0을 보존한 원천 회원번호 [F-ITG-08·09·11·15]';
 COMMENT ON COLUMN member_origin.issue_seq IS '회원 발급 차수. 1~40자 문자열, 앞자리 0 유지, 미재사용 보장 시 NULL [F-ITG-08·09·11·15]';
 COMMENT ON COLUMN member_origin.user_id IS 'Account가 확인한 회원번호. 동일 계정에 여러 원천 회원 연결 가능. 첫 로그인 대기인 행만 EV-ACC-12의 previousUserId 또는 등록 재확인 응답으로 다른 회원번호로 바꿈(D-ITG-54) [F-ITG-09·10·11·15]';
-COMMENT ON COLUMN member_origin.is_first_login_pending IS 'API-ACC-62가 준 첫 로그인 대기 여부(isFirstLoginPending). 계정 결과 전에는 NULL. 참이면 권리 자료를 보내지 않음 [F-ITG-09·10·11·15]';
+COMMENT ON COLUMN member_origin.is_first_login_pending IS '가입 대기는 회원번호 없이 true, PASS 보류는 NULL, 정상 연결은 false. 종전 계정은 기존 값 유지 [F-ITG-09·10·11·15]';
 COMMENT ON COLUMN member_origin.first_login_confirmed_at IS '첫 로그인 완료 결과를 수신·검증한 시각. 실제 완료 시각 first_login_completed_at과 구분 [F-ITG-09·10·12·15]';
 COMMENT ON COLUMN member_origin.was_first_login_pending IS '첫 로그인 대기를 거친 적 있음. 최초 정상 계정 연결과 완료 근거 누락을 구분 [F-ITG-09·15]';
 COMMENT ON COLUMN member_origin.first_login_completed_at IS 'Account의 실제 첫 로그인 완료·인수 확정 시각. 통지 수신 시각으로 대체하지 않음 [F-ITG-09·15]';
@@ -651,7 +651,7 @@ COMMENT ON COLUMN transfer_request.responded_at IS '마지막 유효 응답 수�
 COMMENT ON COLUMN transfer_request.result_ref IS '저장 번호 또는 회원번호. 미저장 시 없음 [F-ITG-09·10·11·12·15]';
 COMMENT ON COLUMN transfer_request.first_request_ref IS '최초 요청 번호. 원본 중복에 대한 제공자의 연결 응답에서만 기록 [F-ITG-10·11·15]';
 COMMENT ON COLUMN transfer_request.result_hash IS '최초 결과 확인값 [F-ITG-09·10·11·15]';
-COMMENT ON COLUMN transfer_request.account_result IS '최초 계정 생성·연결 구분 [F-ITG-09·11·12]';
+COMMENT ON COLUMN transfer_request.account_result IS '계정 정상 접수 결과. WAITING 가입 대기, LINKED 연결, CREATED 종전 생성 기록 [F-ITG-09·11·12]';
 COMMENT ON COLUMN transfer_request.pass_result IS 'Billing이 준 최초 발급 상태 [F-ITG-10·11·12]';
 COMMENT ON COLUMN transfer_request.original_expires_at IS '만료 미발급(EXPIRED)으로 확정된 이용권의 원래 만료 시각. 본인 이관 진행 조회의 안내에만 씀. 그 밖에는 NULL [F-ITG-09·10]';
 COMMENT ON COLUMN transfer_request.close_reason IS '종료 요청(API-ACC-93) 사유. 개시 뒤 첫 로그인 전 철회만 REVOKED를 POST_OPEN_REVOKED로 변환 [F-ITG-09·15]';
@@ -1458,7 +1458,7 @@ ALTER TABLE member_origin
     ADD CONSTRAINT ck_origin_completion CHECK (first_login_completed_at IS NULL OR (isfinite(first_login_completed_at) AND is_first_login_pending IS FALSE)),
     ADD CONSTRAINT ck_origin_purge_check CHECK (NOT purge_login_verified OR login_checked_at IS NOT NULL),
     ADD CONSTRAINT ck_origin_first_login CHECK (
-        (is_first_login_pending IS NULL OR user_id IS NOT NULL)
+        (is_first_login_pending IS NOT FALSE OR user_id IS NOT NULL)
         AND ((first_login_confirmed_at IS NULL) = (first_login_source IS NULL))
         AND (first_login_confirmed_at IS NULL
             OR (isfinite(first_login_confirmed_at) AND is_first_login_pending IS FALSE))
@@ -1490,7 +1490,7 @@ ALTER TABLE migration_member
     ADD CONSTRAINT ck_member_hold CHECK ((status = 'HELD') = (hold_reason IS NOT NULL)),
     ADD CONSTRAINT ck_member_reason CHECK (hold_reason IN (
         'ITG_SCHEMA_INVALID', 'ITG_CLOSE_CHECK_FAILED', 'ITG_ACCOUNT_DEFERRED',
-        'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH',
+        'ITG_PASS_REQUIRED', 'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH',
         'ITG_BIRTH_DATE_INVALID', 'ITG_BIRTH_DATE_MISMATCH', 'ITG_IDENTITY_INCOMPLETE', 'ITG_MEMBER_CONFLICT', 'ITG_ACCOUNT_REPLY_MISSING',
         'ITG_MEMBER_CLOSE_REJECTED', 'ITG_FIRST_LOGIN_MISMATCH',
         'ITG_PRECHECK_INCOMPLETE', 'ITG_TRANSFER_BLOCKED', 'ITG_TRANSFER_CONFLICT',
@@ -1573,17 +1573,17 @@ CREATE INDEX ix_mitem_source ON migration_item (item_id);
 
 ALTER TABLE transfer_request
     ADD CONSTRAINT uq_tr_item_ref UNIQUE (request_id, item_id),
-    ADD CONSTRAINT ck_tr_hold_reason CHECK (status <> 'HELD' OR (reason_code IS NOT NULL AND reason_code IN (
+    ADD CONSTRAINT ck_tr_hold_reason CHECK ((reason_code IS DISTINCT FROM 'ITG_PASS_REQUIRED' OR purpose = 'ACCOUNT') AND (status <> 'HELD' OR (reason_code IS NOT NULL AND reason_code IN (
         'ITG_TRANSFER_BLOCKED', 'ITG_TRANSFER_CONFLICT', 'ITG_TRANSFER_TIMEOUT',
         'ITG_TERMS_UNSUPPORTED', 'ITG_RENTAL_COPY_PENDING', 'ITG_PASS_WITHDRAWAL_PENDING',
         'ITG_TRANSFER_RESULT_INVALID', 'ITG_COUNT_MISMATCH', 'ITG_RESULT_MISMATCH',
         'ITG_COMPARISON_PENDING', 'ITG_HANDOVER_PENDING', 'ITG_REQUEST_UNRECOVERABLE',
         'ITG_RECOVERY_STOPPED', 'ITG_RETRY_EXHAUSTED', 'ITG_WALLET_HELD',
-        'ITG_ACCOUNT_DEFERRED', 'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH',
+        'ITG_ACCOUNT_DEFERRED', 'ITG_PASS_REQUIRED', 'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH',
         'ITG_BIRTH_DATE_INVALID', 'ITG_BIRTH_DATE_MISMATCH', 'ITG_IDENTITY_INCOMPLETE', 'ITG_MEMBER_CONFLICT',
         'ITG_ACCOUNT_REPLY_MISSING', 'ITG_PRECHECK_INCOMPLETE',
         'ITG_MEMBER_CLOSE_REJECTED', 'ITG_FIRST_LOGIN_MISMATCH'
-    ))),
+    )))),
     ADD CONSTRAINT ck_tr_item CHECK ((purpose IN ('ACCOUNT', 'MEMBER_CLOSE')) = (item_id IS NULL)),
     ADD CONSTRAINT ck_tr_close CHECK (
         (purpose = 'MEMBER_CLOSE' AND close_reason IS NOT NULL AND (close_type IS NULL OR status = 'STORED'))
@@ -1624,7 +1624,8 @@ ALTER TABLE transfer_request
     ADD CONSTRAINT ck_tr_stored CHECK (
         status <> 'STORED'
         OR (purpose = 'MEMBER_CLOSE' AND close_type IS NOT NULL)
-        OR (purpose <> 'MEMBER_CLOSE' AND result_ref IS NOT NULL
+        OR (purpose = 'ACCOUNT' AND account_result IS NOT DISTINCT FROM 'WAITING' AND result_ref IS NULL)
+        OR (purpose <> 'MEMBER_CLOSE' AND account_result IS DISTINCT FROM 'WAITING' AND result_ref IS NOT NULL
             AND (purpose <> 'ACCOUNT' OR account_result IS NOT NULL)
             AND (purpose <> 'PASS' OR pass_result IS NOT NULL))
     ),
@@ -1644,7 +1645,7 @@ ALTER TABLE transfer_request
     ADD CONSTRAINT ck_transfer_request_status CHECK (status IN (
         'WAITING', 'PROCESSING', 'UNKNOWN', 'HELD', 'RETRY', 'STORED', 'REJECTED', 'ENDED'
     )),
-    ADD CONSTRAINT ck_transfer_request_account_result CHECK (account_result IN ('CREATED', 'LINKED')),
+    ADD CONSTRAINT ck_transfer_request_account_result CHECK (account_result IN ('CREATED', 'LINKED', 'WAITING')),
     ADD CONSTRAINT ck_transfer_request_pass_result CHECK (pass_result IN ('ISSUED', 'WAITING', 'EXPIRED')),
     ADD CONSTRAINT ck_transfer_request_original_expiry CHECK (
         original_expires_at IS NULL

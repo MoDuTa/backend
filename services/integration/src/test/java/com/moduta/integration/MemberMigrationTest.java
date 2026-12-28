@@ -25,6 +25,74 @@ class MemberMigrationTest {
     @Autowired
     TransactionTemplate tx;
 
+    private void unlinked(boolean waiting) {
+        var data = new MigrationFixtures(db);
+        data.tenant("1 day");
+        data.roster();
+        db.sql("""
+        INSERT INTO member_origin(origin_id,source_system_id,legacy_member_id,is_first_login_pending)
+        VALUES ('o','SOURCE','o',case when ? then true end)
+        """).param(waiting).update();
+        data.member("m", "roster", "o");
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 가입 대기는 회원번호 없이 정상 접수하고 연결 시 최초 번호를 확정한다")
+    void waitingLink() {
+        unlinked(true);
+        db.sql("""
+        INSERT INTO transfer_request(request_id,member_id,origin_id,purpose,request_hash,batch_key,attempt_no,
+        first_sent_at,status,account_result,responded_at,finalized_at)
+        VALUES ('req','m','o','ACCOUNT',repeat('b',64),'batch',1,now(),'STORED','WAITING',now(),now())
+        """).update();
+        assertThatThrownBy(() ->
+                        db.sql("UPDATE transfer_request SET result_ref='fake'").update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> db.sql("UPDATE transfer_request SET account_result='LINKED'")
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> db.sql("UPDATE member_origin SET is_first_login_pending=false")
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+        tx.executeWithoutResult(s -> {
+            db.sql(
+                            "UPDATE member_origin SET user_id='u',is_first_login_pending=false,first_login_source='EVENT',first_login_confirmed_at=now(),first_login_completed_at=now()")
+                    .update();
+            db.sql("UPDATE transfer_request SET account_result='LINKED',result_ref='u'")
+                    .update();
+        });
+        assertThatThrownBy(
+                        () -> db.sql("UPDATE member_origin SET user_id='other'").update())
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "ITG_PASS_REQUIRED",
+                "ITG_BIRTH_DATE_INVALID",
+                "ITG_BIRTH_DATE_MISMATCH",
+                "ITG_IDENTITY_INCOMPLETE"
+            })
+    @DisplayName("F-ITG-09 회원별 보류를 회원번호 없이 보존하고 원 요청 번호로 종료할 수 있다")
+    void heldWithoutUser(String reason) {
+        unlinked(false);
+        db.sql("UPDATE migration_member SET status='HELD',hold_reason=?")
+                .param(reason)
+                .update();
+        db.sql("""
+       INSERT INTO transfer_request(request_id,member_id,origin_id,purpose,request_hash,batch_key,attempt_no,
+       first_sent_at,status,reason_code,responded_at)
+       VALUES ('req','m','o','ACCOUNT',repeat('b',64),'batch',1,now(),'HELD',?,now())
+       """).param(reason).update();
+        assertThat(db.sql("""
+        INSERT INTO transfer_request(request_id,member_id,origin_id,account_request_id,purpose,request_hash,
+        close_reason,status,close_type,first_sent_at,attempt_no,responded_at,finalized_at)
+        VALUES ('close','m','o','req','MEMBER_CLOSE',repeat('c',64),'POST_OPEN_REVOKED','STORED',
+        'REQUEST_CLOSED',now(),1,now(),now())
+        """).update()).isOne();
+    }
+
     private MigrationFixtures setup(String since) {
         var data = new MigrationFixtures(db);
         data.tenant(since);
