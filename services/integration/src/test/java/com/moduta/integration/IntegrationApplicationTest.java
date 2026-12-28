@@ -225,7 +225,9 @@ class IntegrationApplicationTest {
         var ready = json.createObjectNode().set("data", state("READY", 2, 2));
         org.mockito.Mockito.when(tenant.status("001")).thenReturn(denied).thenReturn(ready);
         new com.moduta.integration.infra.LocalAssetInbox(noticeRoot.toString(), assets, permission, json).poll();
-        assertThat(count("exception_case where error_class='DENIED' and resolved_at is null"))
+        assertThat(
+                        count(
+                                "exception_case where error_class='ITG_INTAKE_DENIED' and notice_reason='DENIED' and resolved_at is null"))
                 .isOne();
         assertThat(count("asset_submission")).isZero();
         refusals.recheck();
@@ -238,6 +240,50 @@ class IntegrationApplicationTest {
         assertThat(count("asset_stage")).isOne();
         assertThat(count("exception_case where resolved_at is null")).isZero();
         org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(2)).status("001");
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 등록 불가와 상태 확인 실패, 저장소 장애를 구분한다")
+    void blockedOrUnavailable() throws Exception {
+        String body = notice();
+        var registered = json.createObjectNode().set("data", state("REGISTERED", 1, 1));
+        var ended = json.createObjectNode().set("data", state("ENDED", 2, 2));
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenReturn(registered)
+                .thenReturn(ended)
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"));
+        for (int i = 0; i < 2; i++)
+            send(body)
+                    .andExpect(status().isConflict())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                            .value("ITG_STATE_BLOCKED"));
+        send(body)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("ITG_STATE_UNAVAILABLE"));
+        java.nio.file.Files.delete(noticeRoot.resolve(prefix + "/V1/B1/manifest.json"));
+        send(body)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("ITG_UNAVAILABLE"));
+        assertThat(count("asset_submission")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ITG-01 정정본의 상태 확인 실패는 자료 정정 요청이 아니다")
+    void correctionPermissionFailure() {
+        prepare();
+        var node = (tools.jackson.databind.node.ObjectNode) json.readTree(json.writeValueAsBytes(manifest));
+        node.put("previousId", "old").put("correctionRef", "proof");
+        var correction = json.treeToValue(node, ReceiveAssets.Manifest.class);
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"));
+        assertThatThrownBy(() -> assets.execute(correction, prefix))
+                .isInstanceOf(org.springframework.web.client.ResourceAccessException.class);
+        assertThat(
+                        count(
+                                "exception_case where error_class='ITG_INTAKE_DENIED' and notice_reason='UNAVAILABLE' and not is_correction"))
+                .isOne();
     }
 
     private void prepare() {
@@ -590,7 +636,9 @@ class IntegrationApplicationTest {
         var restarted = new com.moduta.integration.infra.LocalAssetInbox(root.toString(), assets, permission, json);
         restarted.poll();
         assertThat(count("asset_submission")).isZero();
-        assertThat(count("exception_case where error_class='UNAVAILABLE' and target_kind='NOTICE'"))
+        assertThat(
+                        count(
+                                "exception_case where error_class='ITG_INTAKE_DENIED' and notice_reason='UNAVAILABLE' and target_kind='NOTICE'"))
                 .isOne();
         refusals.recheck();
         assertThat(count("asset_submission")).isZero();

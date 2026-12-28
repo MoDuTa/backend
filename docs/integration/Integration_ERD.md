@@ -238,6 +238,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | 테이블 | 뜻 | 기능명세서 0.2의 데이터 | 스키마 | 예상 건수 |
 |---|---|---|---|---|
 | `tenant_state` | 현재 지자체 상태와 적용 전 예약 | 후속 처리 기록·지역별 자료 설정 | `r001_integration` | 지역별 0~1건 |
+| `tenant_followup` | 실제 적용 후속 작업 예약 | 적용 번호·작업 종류 | `r001_integration` | 실제 적용별 작업당 1건 |
 | `source_config` | 승인된 기관·시스템·종류별 읽기 설정 한 판 | 지역별 자료 설정 | `r001_integration` | 원천별 규격 버전 수 |
 | `asset_submission` | 자산 종류별 완료 목록으로 접수한 등록 요청 | 제출 건 | `r001_integration` | 접수한 묶음·버전당 1건 |
 | `asset_stage` | 파일 하나의 검증 및 등록 단계 | 제출 건 | `r001_integration` | 제출당 1~2건 |
@@ -325,7 +326,9 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 
 #### 3.1.1 tenant_followup · 실제 적용 후속 작업
 
-지역 DB에서 `tenant_id`(지자체), `applied_no`(실제 적용 번호), `task`(작업 종류)를 기본 키로 사용한다. `reserved_at`은 예약 시각이고 `completed_at`은 완료 전까지 비어 있다. 적용 확정과 예약은 함께 커밋하며 예약의 등록·교체·취소만으로는 작업을 추가하지 않는다. 뒤늦은 적용 확정이 더 최신인 예정을 덮지 않는다.
+상태 적용 트랜잭션에서는 예약만 남긴다. 실행기는 미완료 예약을 3.25의 `recovery_task`에 TENANT·적용 번호·작업 종류로 한 번만 이관한다. 실행 선점·재시도는 복구 작업에서만 관리하며 예약의 `completed_at`은 업무 완료 후에 기록한다.
+
+지역은 스키마로 구분한다. `applied_no`(실제 적용 번호), `task`(작업 종류)를 기본 키로 사용한다. `reserved_at`은 예약 시각이고 `completed_at`은 완료 전까지 비어 있다. 적용 확정과 예약은 함께 커밋하며 예약의 등록·교체·취소만으로는 작업을 추가하지 않는다. 뒤늦은 적용 확정이 더 최신인 예정을 덮지 않는다.
 
 | 상태 | 예약 작업 |
 |---|---|
@@ -1147,6 +1150,8 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 
 ### 3.25 recovery_task
 
+`TENANT`의 `target_ref`는 적용 번호, `step_code`는 3.1.1의 작업 종류다. `uq_recovery_target`으로 중복 생성을 막고 실행기는 이 테이블의 선점 번호와 기한, 시도 횟수와 다음 실행 시각만 사용한다.
+
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `task_id` | varchar(40) | N | — | 복구 번호 | 02~12·14·15·16 |
@@ -1221,6 +1226,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `bundle_ref` | text | Y | — | 접수 전 거절의 업무 구분·기관·자료 묶음·버전 참조. 재통지 때 게시 기록과 대조(안) | 01·02·06·07·12·13·15 |
 | `input_hash` | varchar(64) | Y | — | 접수 전 자료 내용 확인값 | 01·06·07·13·15 |
 | `last_notice_at` | timestamptz | Y | — | 완료 목록의 마지막 통지 시각 | 01·06·07·15 |
+| `notice_reason` | varchar(24) | Y | — | ITG_INTAKE_DENIED 내부 사유. DENIED·STALE·WRONG_REGION 및 재확인 대상 UNAVAILABLE·INCOMPLETE·CONTRADICTION. 정정본도 is_correction=false | 01·15 |
 | `notice_expires_at` | timestamptz | Y | — | 자산 완료 목록 유효 기한. 접수 전 거절은 NOTICE / ASSET_PERMISSION으로 기록 | 01·15 |
 | `registration_allowed_at` | timestamptz | Y | — | 거절 후 등록 허용을 확인한 시각. 접수 성공 시에만 예외를 해결 처리 | 01·15 |
 | `line_no` | integer | Y | — | 회원·자산의 파일별 논리 레코드 번호. 헤더 포함 1부터, 파일 전체 오류는 NULL | 02·03·04·08~15 |

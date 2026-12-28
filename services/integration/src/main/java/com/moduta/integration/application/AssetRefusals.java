@@ -12,6 +12,14 @@ import tools.jackson.databind.JsonNode;
 @Service
 @RequiredArgsConstructor
 public class AssetRefusals {
+    static final class RegistrationBlocked extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+
+        RegistrationBlocked() {
+            super("현재 지자체 자산 접수 불가");
+        }
+    }
+
     private final AssetPermission permission;
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -19,7 +27,7 @@ public class AssetRefusals {
     private static final String WAITING = """
   target_kind='NOTICE' and stage_code='ASSET_PERMISSION' and resolved_at is null
   and registration_allowed_at is null and notice_expires_at>clock_timestamp()
-  and error_class in ('UNAVAILABLE','INCOMPLETE','CONTRADICTION')
+  and notice_reason in ('UNAVAILABLE','INCOMPLETE','CONTRADICTION')
  """;
 
     public long check(Manifest m, String fingerprint) {
@@ -38,6 +46,7 @@ public class AssetRefusals {
         if (reason != null) {
             if ("DENIED".equals(reason)) permission.apply(data);
             reject(m, fingerprint, reason);
+            if ("DENIED".equals(reason)) throw new RegistrationBlocked();
             throw new IllegalStateException("현재 지자체 자산 접수 불가");
         }
         long change = permission.apply(data);
@@ -127,13 +136,13 @@ public class AssetRefusals {
             lock(m);
             verifyFingerprint(m, fingerprint);
             jdbc.sql("""
-                insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,
+                insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,notice_reason,
                   action_status,bundle_ref,input_hash,last_notice_at,is_correction,opened_at,notice_expires_at)
-                select ?,'NOTICE',?,'ASSET_PERMISSION',?,?,'CHECKING',?,?,clock_timestamp(),?,clock_timestamp(),?
+                select ?,'NOTICE',?,'ASSET_PERMISSION',?,'ITG_INTAKE_DENIED',?,'CHECKING',?,?,clock_timestamp(),false,clock_timestamp(),?
                 where not exists (select 1 from asset_submission
                   where legacy_org_id=? and kind=? and bundle_id=? and source_version=?)
                 on conflict(target_kind,target_ref,stage_code,occurrence_key) where resolved_at is null
-                do update set error_class=excluded.error_class,last_notice_at=excluded.last_notice_at,registration_allowed_at=null
+                do update set error_class=excluded.error_class,notice_reason=excluded.notice_reason,is_correction=false,last_notice_at=excluded.last_notice_at,registration_allowed_at=null
                 where exception_case.input_hash=excluded.input_hash
                 """)
                     .params(
@@ -143,7 +152,6 @@ public class AssetRefusals {
                             reason,
                             bundle(m),
                             fingerprint,
-                            m.previousId() != null,
                             m.expiresAt(),
                             m.legacyOrgId(),
                             m.kind(),

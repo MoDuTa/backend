@@ -1468,7 +1468,7 @@ API-ITG-01·03·04의 errorClass에는 아래 분류 중 해당하는 값만 표
 
 - 201은 신규 접수로 `{"data":{"submissionId":"…","created":true}}`를 반환한다. 200은 동일 통지의 기존 번호와 `created=false`를 반환한다. 두 응답 모두 수신 확인이다. 이미 확정된 동일 요청은 파일과 Tenant를 다시 읽지 않는다.
 - 400은 잘못된 경로·확인값·목록·신규 접수 기한·승인 설정, 401은 인증 실패, 403은 호출 주체·관할 불일치, 409 ITG_NOTICE_CONFLICT는 같은 판의 내용 충돌이다.
-- 503 ITG_UNAVAILABLE은 저장소 또는 현재 등록 가능 여부를 확인할 수 없는 경우다. 응답이 유실되거나 일시 장애가 발생하면 게시자가 유효한 같은 통지를 다시 보낸다. 대체·철회·만료·운영 종료 시 중단한다. 상태 점검만으로 제출하지 않는다.
+- 등록 대기·운영 종료 등 명시적 등록 불가는 409 ITG_STATE_BLOCKED로 자동 재통지를 중지한다. 이후 허용이 확인된 유효 목록만 다시 알릴 수 있다. 저장소 장애는 503 ITG_UNAVAILABLE, Tenant 판정 실패는 503 ITG_STATE_UNAVAILABLE이다. 응답이 유실되거나 일시 장애가 발생하면 게시자가 유효한 같은 통지를 다시 보낸다. 대체·철회·만료·운영 종료 시 중단한다. 상태 점검만으로 제출하지 않는다.
 - 로컬 검증은 `local` 또는 `test` 프로필의 `moduta.assets.notice-root` 아래 상대 키를 읽는다. 같은 묶음에 폴링 수신기를 병행하지 않는다. 읽기 어댑터가 없으면 신규 접수를 503으로 거절한다.
 
 ## 4. 보내는 이벤트
@@ -1603,21 +1603,22 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 | --- | --- | --- | --- | --- |
-| ITG_INVALID_INPUT | 400 | 요청 항목의 형식과 필수값을 확인해 주세요. | API-ITG-01 (F-ITG-02 입력)<br>API-ITG-02·API-ITG-03 (F-ITG-12 입력)<br>API-ITG-04·API-ITG-05 (F-ITG-02 입력 / F-ITG-12 입력)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3)<br>API-ITG-07 (F-ITG-09 별도 조회 1·4)<br>API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회)<br>API-ITG-09 (F-ITG-02 입력 / F-ITG-12 입력) | 형식 수정 |
+| ITG_INVALID_INPUT | 400 | 요청 항목의 형식과 필수값을 확인해 주세요. | API-ITG-01 (F-ITG-02 입력)<br>API-ITG-02·API-ITG-03 (F-ITG-12 입력)<br>API-ITG-04·API-ITG-05 (F-ITG-02 입력 / F-ITG-12 입력)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3)<br>API-ITG-07 (F-ITG-09 별도 조회 1·4)<br>API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회)<br>API-ITG-09 (F-ITG-02 입력 / F-ITG-12 입력) | 형식 수정<br>API-ITG-12 (F-ITG-01) |
 | ITG_INVALID_CURSOR | 400 | 목록을 처음부터 다시 조회해 주세요. | API-ITG-01 (F-ITG-02 입력)<br>API-ITG-03 (F-ITG-12 입력)<br>API-ITG-05 (F-ITG-02 입력 / F-ITG-12 입력)<br>API-ITG-07 (F-ITG-09 별도 조회 1·4)<br>API-ITG-09 (F-ITG-02 입력 / F-ITG-12 입력) | 첫 페이지 조회 |
 | ITG_FORBIDDEN | 403 | 이 지역의 자료를 볼 권한이 없습니다. | API-ITG-01 (F-ITG-02 E1)<br>API-ITG-02·API-ITG-03 (F-ITG-12 E1)<br>API-ITG-04·API-ITG-05·API-ITG-06 (F-ITG-02 E1 / F-ITG-12 E1)<br>API-ITG-07 (F-ITG-09 별도 조회 1·4)<br>API-ITG-09 (F-ITG-02 E1 / F-ITG-12 E1) | 소속·역할 확인 |
 | ITG_NOT_FOUND | 404 | 확인할 수 있는 자료가 없습니다. | API-ITG-01 (F-ITG-02 E1)<br>API-ITG-02·API-ITG-03 (F-ITG-12 E1)<br>API-ITG-04·API-ITG-05·API-ITG-06 (F-ITG-02 E1 / F-ITG-12 E1) | 번호와 범위 확인 |
 | ITG_AMBIGUOUS_BUNDLE | 409 | 묶음을 한 건으로 지정해 주세요. | API-ITG-01 (F-ITG-02 입력)<br>API-ITG-02·API-ITG-03 (F-ITG-12 입력) | 기관·버전 등 추가 지정 |
-| ITG_UNAVAILABLE | 503 | 현재 처리 결과를 확인할 수 없습니다. | API-ITG-01 (F-ITG-02 A1)<br>API-ITG-02·API-ITG-03 (F-ITG-12 A1)<br>API-ITG-04·API-ITG-05 (F-ITG-02 A1 / F-ITG-12 A1)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3)<br>API-ITG-07 (F-ITG-09 별도 조회 4)<br>API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회)<br>API-ITG-09 (F-ITG-02 A1 / F-ITG-12 A1) | 조회 재시도, 등록은 같은 키·내용 유지 |
-| ITG_STATE_BLOCKED | 409 | 현재 지자체 상태에서는 이 업무를 처리할 수 없습니다. | API-ITG-02·API-ITG-03·API-ITG-04·API-ITG-05 (F-ITG-12 E1 · S1 E2)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E1 · S1 E2)<br>API-ITG-09 (F-ITG-12 E1 · S1 E2) | 허용 여부 재확인 |
-| ITG_STATE_UNAVAILABLE | 503 | 지자체 상태를 확인하지 못했습니다. | API-ITG-02·API-ITG-03·API-ITG-04·API-ITG-05 (F-ITG-12 E1 · S1 E1)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E1 · S1 E1)<br>API-ITG-09 (F-ITG-12 E1 · S1 E1) | 상태 복구 후 다시 요청 |
+| ITG_UNAVAILABLE | 503 | 현재 처리 결과를 확인할 수 없습니다. | API-ITG-01 (F-ITG-02 A1)<br>API-ITG-02·API-ITG-03 (F-ITG-12 A1)<br>API-ITG-04·API-ITG-05 (F-ITG-02 A1 / F-ITG-12 A1)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3)<br>API-ITG-07 (F-ITG-09 별도 조회 4)<br>API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회)<br>API-ITG-09 (F-ITG-02 A1 / F-ITG-12 A1) | 조회 재시도, 등록은 같은 키·내용 유지<br>API-ITG-12 (F-ITG-01) |
+| ITG_NOTICE_CONFLICT | 409 | 같은 판의 통지 내용이 다릅니다. | API-ITG-12 (F-ITG-01) |
+| ITG_STATE_BLOCKED | 409 | 현재 지자체 상태에서는 이 업무를 처리할 수 없습니다. | API-ITG-02·API-ITG-03·API-ITG-04·API-ITG-05 (F-ITG-12 E1 · S1 E2)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E1 · S1 E2)<br>API-ITG-09 (F-ITG-12 E1 · S1 E2) | 허용 여부 재확인<br>API-ITG-12 (F-ITG-01) |
+| ITG_STATE_UNAVAILABLE | 503 | 지자체 상태를 확인하지 못했습니다. | API-ITG-02·API-ITG-03·API-ITG-04·API-ITG-05 (F-ITG-12 E1 · S1 E1)<br>API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E1 · S1 E1)<br>API-ITG-09 (F-ITG-12 E1 · S1 E1) | 상태 복구 후 다시 요청<br>API-ITG-12 (F-ITG-01) |
 | ITG_EVIDENCE_INVALID | 400 | 이 예외와 관련된 유효한 근거를 지정해 주세요. | API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3) | 오류를 고친 새 요청 |
 | ITG_ACTION_BLOCKED | 409 | 현재 정정 근거를 받을 수 없는 상태입니다. | API-ITG-06 (F-ITG-02 E2 / F-ITG-12 E2·E3·E4) | 최신 상태와 다음 처리 시각 확인 |
 | ITG_KEY_CONFLICT | 409 | 같은 요청 키로 다른 내용을 제출할 수 없습니다. | API-ITG-06 (F-ITG-02 E3 / F-ITG-12 E3) | 기존 요청 확인 |
 | ITG_NO_ACTIVE_LINK | 404 | 조회 가능한 이관 내역이 없습니다. 기존 기관 공고에서 문의처를 확인해 주세요. | API-ITG-07 (F-ITG-09 별도 조회 3) | 연결 지역 확인 |
 | ITG_REGION_CLOSED | 409 | 지역 이관 조회가 종료되었습니다. 기존 기관 공고를 확인해 주세요. | API-ITG-07 (F-ITG-09 별도 조회 4) | 지역 재조회 중단 |
-| ITG_UNAUTHENTICATED_SERVICE | 401 | 내부 서비스 인증을 확인해 주세요. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회) | 인증 정보 점검 |
-| ITG_CALLER_DENIED | 403 | 호출 주체 또는 대상 지자체가 올바르지 않습니다. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회) | 호출 권한·주소 점검 |
+| ITG_UNAUTHENTICATED_SERVICE | 401 | 내부 서비스 인증을 확인해 주세요. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회) | 인증 정보 점검<br>API-ITG-12 (F-ITG-01) |
+| ITG_CALLER_DENIED | 403 | 호출 주체 또는 대상 지자체가 올바르지 않습니다. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회) | 호출 권한·주소 점검<br>API-ITG-12 (F-ITG-01) |
 | ITG_TENANT_NOT_ENDED | 409 | 운영 종료가 아직 적용되지 않았습니다. | API-ITG-10 (F-ITG-11 E6) | 종료 반영 확인 후 재조회 |
 | ITG_MIGRATION_SCOPE_MISMATCH | 409 | 종료 번호와 이관 범위를 확인해 주세요. | API-ITG-10 (F-ITG-11 E6) | 전환 보류 후 원래 범위 재확인 |
 
@@ -1635,7 +1636,7 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 
 | 코드 | 발생 조건 | 기능·예외 | 처리·재시도 |
 | --- | --- | --- | --- |
-| ITG_INTAKE_DENIED | 신규 접수 상태·소속 불일치 또는 확인 실패 | F-ITG-01 E1 | 제출 번호나 재시도 예약을 만들지 않고 사유만 보존합니다. 장애 해소 후 유효한 완료 목록 재통지를 새로 판정합니다. |
+| ITG_INTAKE_DENIED | 신규 접수 상태·소속 불일치 또는 확인 실패. API-ITG-04에는 이 공통 분류만 표시하며 notice_reason은 내부 점검 전용 | F-ITG-01 E1 | 제출 번호나 재시도 예약을 만들지 않고 사유만 보존합니다. 장애 해소 후 유효한 완료 목록 재통지를 새로 판정합니다. |
 | ITG_BUNDLE_INCOMPLETE | 누락·추가·변환 불일치 또는 미완성 | F-ITG-01 E2 | 누락을 재확인하고 내용 오류만 정정 대상으로 둡니다. |
 | ITG_INPUT_BLOCKED | 자산 파일 용량 초과 또는 발급 번호 대기 | F-ITG-01 E3 | 해당 파일을 표시합니다. 번호가 필요한 지점만 기다립니다. |
 | ITG_SUBMISSION_REPLAY | 동일 통지 또는 같은 판의 내용 충돌 | F-ITG-01 E4 | 동일 입력은 최초 번호를 유지합니다. 충돌은 거절하고 정정판은 이미 성공한 행을 제외합니다. |

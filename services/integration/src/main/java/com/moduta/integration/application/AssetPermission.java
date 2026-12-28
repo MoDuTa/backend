@@ -111,11 +111,11 @@ public class AssetPermission {
         };
         for (var task : tasks) {
             jdbc.sql("""
-                insert into tenant_followup(tenant_id,applied_no,task)
-                select ?,applied_no,? from tenant_state where singleton_id=1 and applied_no=?
+                insert into tenant_followup(applied_no,task)
+                select applied_no,? from tenant_state where singleton_id=1 and applied_no=?
                 and (migration_scope <> 'NONE' or ? not in ('PREPARE_POLICY','PREPARE_MEMBERS','RESUME_ACCOUNTS','TRANSFER_RIGHTS'))
                 on conflict do nothing
-                """).params(region(), task, applied, task).update();
+                """).params(task, applied, task).update();
         }
     }
 
