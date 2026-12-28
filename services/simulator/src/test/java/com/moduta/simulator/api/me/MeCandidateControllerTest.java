@@ -207,17 +207,30 @@ class MeCandidateControllerTest {
         verifyNoInteractions(respondToPermitToken, unlockWithPermit, handleSessionRequest);
     }
 
-    @Test
-    @DisplayName("API-SIM-13 후보 번호가 64자를 넘으면 SIM_INVALID_REQUEST다")
-    void rejectsLongCandidateId() throws Exception {
-        assertInvalid(mvc.perform(post(CANDIDATES + "/{candidateId}/permits", "c".repeat(65))
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"permit\":" + SIGNED + "}")
-                .with(citizen())));
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            quoteCharacter = '`',
+            value = {
+                "/permit-tokens | {\"permitToken\":" + SIGNED + "}",
+                "/permits | {\"permit\":" + SIGNED + "}",
+                "/session-requests | {\"requestType\":\"TEMP_UNLOCK\",\"rentalId\":\"" + RENTAL + "\",\"proof\":\""
+                        + PROOF + "\"}"
+            })
+    @DisplayName("API-SIM-13·14·15 후보 번호가 64자를 넘으면 SIM_INVALID_REQUEST이고 가상 단말에 전하지 않는다")
+    void rejectsLongCandidateId(String path, String body) throws Exception {
+        assertInvalid(send("c".repeat(65), path, body));
+
+        verifyNoInteractions(respondToPermitToken, unlockWithPermit, handleSessionRequest);
+        send("c".repeat(64), path, body).andExpect(status().isOk());
     }
 
     private ResultActions send(String path, String body) throws Exception {
-        return mvc.perform(post(CANDIDATES + "/c_1" + path)
+        return send("c_1", path, body);
+    }
+
+    private ResultActions send(String candidateId, String path, String body) throws Exception {
+        return mvc.perform(post(CANDIDATES + "/" + candidateId + path)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body)
                 .with(citizen()));

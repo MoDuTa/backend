@@ -28,7 +28,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-/** 요청은 Rent API 명세서 API-RNT-11의 예시처럼 공유 샘플의 서명을 그대로 보낸다. */
+/** 요청은 Rent API 명세서 API-RNT-11·12의 예시처럼 공유 샘플의 서명을 그대로 보낸다. */
 @IntegrationTest
 @SpringBootTest
 class RentalDeviceClientTest {
@@ -65,6 +65,24 @@ class RentalDeviceClientTest {
         assertThat(GATEWAY.getAllServeEvents().getFirst().getRequest().getAllHeaderKeys())
                 .noneMatch(name ->
                         name.toLowerCase(Locale.ROOT).startsWith("x-") || name.equalsIgnoreCase("Authorization"));
+    }
+
+    @Test
+    @DisplayName("API-RNT-12 상태 보고를 상태 보고 경로에 보내고 확인 순번을 받는다. 실을 사건이 없으면 빈 목록이다")
+    void sendsStatusReport() {
+        String path = "/api/device/rental/bikes/001-000123/status-reports";
+        GATEWAY.stubFor(post(urlEqualTo(path)).willReturn(okJson("{\"data\":{\"ackSeq\":43,\"discardedSeqs\":[]}}")));
+
+        assertThat(rental.sendStatusReport("001-000123", "KEY", DeviceSamples.signed("statusReport"), List.of()))
+                .isEqualTo(43);
+
+        GATEWAY.verify(postRequestedFor(urlEqualTo(path)).withRequestBody(equalToJson("""
+                {"deviceKey":"KEY","signedPayload":"%s","signature":"%s","events":[]}""".formatted(
+                        text("statusReport", "signedPayload"), text("statusReport", "signature")))));
+        GATEWAY.stubFor(post(anyUrl()).willReturn(aResponse().withStatus(503)));
+        assertThatExceptionOfType(RemoteCallException.class)
+                .isThrownBy(() ->
+                        rental.sendStatusReport("001-000123", "KEY", DeviceSamples.signed("statusReport"), List.of()));
     }
 
     @Test

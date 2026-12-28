@@ -1,6 +1,7 @@
 package com.moduta.simulator.domain.device;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -77,6 +78,33 @@ public class UnlockAttemptRepository {
                 })
                 .optional()
                 .orElse(null);
+    }
+
+    /**
+     * 상태 보고에 싣는 최근 요청의 해제 기록. 오래된 것부터다.
+     *
+     * <p>rental이 아직 확인하지 않은 해제는 오래됐어도 싣는다. 빠지면 rental이 실행하지 않은 것으로 볼 수 있다(Rent R-RNT-05).
+     */
+    public List<UnlockRecord> findRecent(String deviceId, OffsetDateTime issuedFrom) {
+        return jdbc.sql("""
+                SELECT u.request_id, u.status = 'EXECUTED' AS is_executed, u.result FROM unlock_attempt u
+                WHERE u.device_id = :deviceId
+                  AND (u.nonce_issued_at >= :issuedFrom
+                       OR EXISTS (
+                           SELECT 1 FROM pending_event p
+                           WHERE p.device_id = u.device_id AND p.event_seq IN (u.exec_event_seq, u.result_event_seq)))
+                ORDER BY u.nonce_issued_at, u.request_id
+                """)
+                .param("deviceId", deviceId)
+                .param("issuedFrom", issuedFrom)
+                .query((rs, row) -> {
+                    String result = rs.getString("result");
+                    return new UnlockRecord(
+                            rs.getString("request_id"),
+                            rs.getBoolean("is_executed"),
+                            result == null ? null : UnlockResult.valueOf(result));
+                })
+                .list();
     }
 
     /**

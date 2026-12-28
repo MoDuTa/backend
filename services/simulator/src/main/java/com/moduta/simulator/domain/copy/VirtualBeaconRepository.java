@@ -1,5 +1,7 @@
 package com.moduta.simulator.domain.copy;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +44,21 @@ public class VirtualBeaconRepository {
                 .update();
     }
 
+    /** 그 대여소에 설치되어 있고 꺼짐 재현이 켜지지 않은 비콘(S2 E1). 식별번호가 작은 것부터다. */
+    public List<BeaconStatus> findAudible(String stationId) {
+        return jdbc.sql("""
+                SELECT b.beacon_id, b.tenant_id, b.station_id, b.status FROM virtual_beacon b
+                WHERE b.station_id = :stationId AND b.status = 'INSTALLED'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM anomaly_setting a
+                      WHERE a.target_type = 'BEACON' AND a.target_id = b.beacon_id AND a.anomaly_type = 'BEACON_OFF')
+                ORDER BY b.beacon_id
+                """)
+                .param("stationId", stationId)
+                .query((rs, row) -> toStatus(rs))
+                .list();
+    }
+
     /** 고정 비콘 식별번호 순서로 읽는다(API-SIM-08). null인 조건은 보지 않는다. */
     public List<BeaconStatus> findStatuses(
             @Nullable String tenantId, @Nullable String stationId, @Nullable String afterBeaconId, int limit) {
@@ -57,11 +74,15 @@ public class VirtualBeaconRepository {
                 .param("stationId", stationId)
                 .param("after", afterBeaconId)
                 .param("limit", limit)
-                .query((rs, row) -> new BeaconStatus(
-                        rs.getString("beacon_id"),
-                        rs.getString("tenant_id"),
-                        rs.getString("station_id"),
-                        rs.getString("status")))
+                .query((rs, row) -> toStatus(rs))
                 .list();
+    }
+
+    private static BeaconStatus toStatus(ResultSet rs) throws SQLException {
+        return new BeaconStatus(
+                rs.getString("beacon_id"),
+                rs.getString("tenant_id"),
+                rs.getString("station_id"),
+                rs.getString("status"));
     }
 }

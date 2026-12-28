@@ -1,10 +1,14 @@
 package com.moduta.simulator.application.device;
 
+import com.moduta.simulator.domain.device.BeaconSighting;
 import com.moduta.simulator.domain.device.DeviceEvent;
 import com.moduta.simulator.domain.device.DeviceEventType;
+import com.moduta.simulator.domain.device.GpsPoint;
 import com.moduta.simulator.domain.device.LockState;
 import com.moduta.simulator.domain.device.PermitPurpose;
+import com.moduta.simulator.domain.device.SeenBeacon;
 import com.moduta.simulator.domain.device.SignedValue;
+import com.moduta.simulator.domain.device.UnlockRecord;
 import com.moduta.simulator.domain.device.UnlockResult;
 import com.moduta.simulator.domain.device.VirtualDevice;
 import java.time.OffsetDateTime;
@@ -23,6 +27,11 @@ final class DeviceMessages {
 
     /** 서비스의 JSON 설정이 바뀌어도 서명하는 바이트는 바뀌지 않게 따로 둔다. */
     private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    /** 가상 단말은 배터리가 줄지 않는다. */
+    private static final int BATTERY_PERCENT = 100;
+    /** 해제를 실행하지 않았거나 결과를 남기지 못한 요청의 결과 */
+    private static final String NO_RESULT = "NONE";
 
     private DeviceMessages() {}
 
@@ -75,8 +84,37 @@ final class DeviceMessages {
     /** API-RNT-11의 메시지 서명 대상 */
     static ObjectNode eventReport(VirtualDevice device, List<DeviceEvent> events, OffsetDateTime now) {
         ObjectNode node = bootTime(JSON.createObjectNode().put("bikeNo", device.getBikeNo()), device, now);
-        ArrayNode seqs = node.putArray("eventSeqs");
-        events.forEach(event -> seqs.add(event.getEventSeq()));
+        putEventSeqs(node, events);
+        return node;
+    }
+
+    /** API-RNT-12의 메시지 서명 대상 */
+    static ObjectNode statusReport(
+            VirtualDevice device,
+            boolean hasSession,
+            List<GpsPoint> gps,
+            List<UnlockRecord> unlockRecords,
+            BeaconSighting beacons,
+            int rssi,
+            List<DeviceEvent> events,
+            OffsetDateTime now) {
+        ObjectNode node = bootTime(JSON.createObjectNode().put("bikeNo", device.getBikeNo()), device, now)
+                .put("lockState", device.getLockState().name())
+                .put("hasSession", hasSession)
+                .put("batteryPercent", BATTERY_PERCENT);
+        ArrayNode points = node.putArray("gps");
+        gps.forEach(point -> points.add(position(point).put("elapsedMs", device.elapsedMsAt(point.measuredAt()))));
+        ArrayNode records = node.putArray("unlockRecords");
+        for (UnlockRecord unlockRecord : unlockRecords) {
+            UnlockResult result = unlockRecord.result();
+            records.addObject()
+                    .put("requestId", unlockRecord.requestId())
+                    .put("isExecuted", unlockRecord.isExecuted())
+                    .put("result", result == null ? NO_RESULT : result.name());
+        }
+        node.set("beacon", seenBeacon(beacons.own(), rssi, device));
+        node.set("otherBeacon", seenBeacon(beacons.other(), rssi, device));
+        putEventSeqs(node, events);
         return node;
     }
 
@@ -119,8 +157,47 @@ final class DeviceMessages {
         return JSON.createObjectNode().put("result", result.name());
     }
 
+    static ObjectNode lockResultContent(
+            boolean isLeverLocked, boolean isSessionDiscarded, BeaconSighting beacons, int rssi, List<GpsPoint> gps) {
+        ObjectNode node = JSON.createObjectNode()
+                .put("isLeverLocked", isLeverLocked)
+                .put("isSessionDiscarded", isSessionDiscarded);
+        node.set("beacon", beacon(beacons.own(), rssi));
+        node.set("otherBeacon", beacon(beacons.other(), rssi));
+        ArrayNode points = node.putArray("gps");
+        gps.forEach(point -> points.add(position(point)));
+        return node;
+    }
+
     static ObjectNode sessionEndContent() {
         return JSON.createObjectNode().put("reason", "APP_REQUEST");
+    }
+
+    private static void putEventSeqs(ObjectNode node, List<DeviceEvent> events) {
+        ArrayNode seqs = node.putArray("eventSeqs");
+        events.forEach(event -> seqs.add(event.getEventSeq()));
+    }
+
+    private static ObjectNode position(GpsPoint point) {
+        return JSON.createObjectNode()
+                .put("latitude", point.latitude().doubleValue())
+                .put("longitude", point.longitude().doubleValue())
+                .put("horizontalErrorM", point.horizontalErrorM().doubleValue());
+    }
+
+    private static @Nullable ObjectNode beacon(@Nullable SeenBeacon beacon, int rssi) {
+        return beacon == null
+                ? null
+                : JSON.createObjectNode()
+                        .put("tenantId", beacon.tenantId())
+                        .put("beaconId", beacon.beaconId())
+                        .put("rssi", rssi);
+    }
+
+    /** 상태 보고의 비콘에는 인식한 때도 담는다. 지금 부팅에서 인식한 것만 온다. */
+    private static @Nullable ObjectNode seenBeacon(@Nullable SeenBeacon seen, int rssi, VirtualDevice device) {
+        ObjectNode node = beacon(seen, rssi);
+        return seen == null || node == null ? null : bootTime(node, device, seen.seenAt());
     }
 
     private static ObjectNode responseHead(String purpose, VirtualDevice device, String requestId) {
