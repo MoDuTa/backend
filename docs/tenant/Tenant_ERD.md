@@ -226,7 +226,7 @@ D-TNT-02 · D-TNT-03 · D-TNT-04 · D-TNT-05 · D-TNT-18 · D-TNT-28 · D-TNT-29
 
 배포·철거 시도별 원본<br>
 F-TNT-01 · F-TNT-08 · F-TNT-12 · F-TNT-15 · F-TNT-16 · F-TNT-17 · F-TNT-19<br>
-D-TNT-33 · D-TNT-35 · D-TNT-40 · D-TNT-49
+D-TNT-33 · D-TNT-35 · D-TNT-40 · D-TNT-49 · D-TNT-58
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 뜻·단위·원본 | 사용 기능¹ |
 |---|---|---|---|---|---|
@@ -237,6 +237,8 @@ D-TNT-33 · D-TNT-35 · D-TNT-40 · D-TNT-49
 | `requested_at` | timestamptz | N | 없음 | 요청 생성 | 01·12·17 |
 | `checked_at` | timestamptz | Y | 없음 | 결과 확인 | 08·12·17 |
 | `failure_reason` | text | Y | 없음 | 실패 근거 | 08·12·17 |
+| `recovery_notified_at` | timestamptz | Y | 없음 | 해당 배포의 첫 장애 해소 통지 발생 시각. 실패보다 먼저 와도 보관 | 17 |
+| `cancel_requested_at` | timestamptz | Y | 없음 | 해당 배포의 첫 중단 요청 시각. 중단 회신 전에도 재배포 차단 | 17·19 |
 | `issuance_notice_at` | timestamptz | Y | 없음 | EV-TNT-05 최초 요청 시각. 작업과 발행 대기 행을 함께 저장 | 17 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
@@ -250,6 +252,7 @@ D-TNT-33 · D-TNT-35 · D-TNT-40 · D-TNT-49
 | FK | `fk_infrastructure_job_tenant` | `FOREIGN KEY (tenant_id) REFERENCES tenant (tenant_id) ON DELETE RESTRICT` | 소속 · 삭제 제한 | D 33 · 관계 제안 |
 | UNIQUE | `uq_infrastructure_job_scope` | `UNIQUE (tenant_id,job_id)` | 같은 지역의 작업 참조 | D 33 · 구현 제안 |
 | CHECK | `ck_infrastructure_job_result` | `CHECK ((status='WAITING')=(checked_at IS NULL) AND (status='FAILED')=(failure_reason IS NOT NULL))` | 같은 행의 값·상태 일관성 | D 33 · 검사식 제안 |
+| CHECK | `ck_infrastructure_job_deploy_only` | `CHECK (job_type='DEPLOY' OR (recovery_notified_at IS NULL AND cancel_requested_at IS NULL))` | 철거 작업에는 해소·중단 시각을 기록하지 않음 | D-TNT-58 |
 | CHECK | `ck_infrastructure_job_notice` | `CHECK (issuance_notice_at IS NULL OR (job_type='DEPLOY' AND status='COMPLETED' AND issuance_notice_at>=requested_at))` | trg_issue_notice가 현재 배포·등록 대기·미발급을 확인하고 최초 시각만 기록 | D-TNT-52 |
 | INDEX | `ix_infrastructure_job_waiting` | `(requested_at) WHERE status='WAITING'` | 미회신 작업 복구 | D 33 · 색인 제안 |
 
@@ -537,6 +540,7 @@ D-TNT-30 · D-TNT-46
 | `tenant_id` PK·FK | varchar(3) | N | 없음 | 대상 지역 | 19·20 |
 | `change_no` PK·FK | bigint | N | 없음 | 전파한 변경 번호 | 19·20 |
 | `event_id` | uuid | N | 없음 | 최초 발행 이벤트 | 19·20 |
+| `first_sent_at` | timestamptz | Y | 없음 | EV-TNT-02 최초 발행 성공 시각. 재전송해도 유지 | 20 |
 | `effective_at` | timestamptz | Y | 없음 | 적용 기준 시각 | 19·20 |
 | `ack_at` | timestamptz | Y | 없음 | EV-RNT-13 수신 | 19·20 |
 | `attempt_count` | integer | N | 0 | 재전송 횟수 | 20 |
@@ -680,6 +684,7 @@ D-TNT-02 · D-TNT-34
 | EV-ACC-07 | processed_event와 pending_preparation.tenant_id | 발급 결과 선도착 대조 후 준비 전환 한 번 |
 | EV-RNT-13 | status_delivery_ack(tenant_id, change_no) | 해당 변경의 미확인 건만 닫음 |
 | EV-TNT-04·05 | 최초 발생 시각부터 24시간 미만. 배포 안내는 tenant_id·job_id로 식별 | 발행 대기 행은 최초 한 번만 생성한다. 재전송은 기존 봉투와 기한을 유지한다 |
+| 배포 장애 해소와 실패 결과 | tenant_id, current_deployment_job_id, recovery_notified_at | F-TNT-17에서 지자체 행을 잠그고 둘 다 확인한 현재 실패 작업만 한 번 교체. 중단·종료·철거 차단 기록을 확인하고 이전 작업의 실패 근거와 해소 시각은 유지 |
 | 배포 결과 및 변경 API | 현재 job_id와 지자체, 화면 version | F-TNT-17의 이전 작업 무시. F-TNT-05·06·07·16은 기준 버전 충돌 거절 |
 | 이름 충돌 복구 | 발신 관할과 봉투를 대조하고 공통 처리기가 `processed_event`를 한 번 기록한다. `apply_name_conflict`는 같은 트랜잭션에서 지자체 행을 잠그고 원본을 확인한다. 철거 완료 기록도 같은 잠금을 쓴다. 기존 직접 호출용 `record_name_conflict`는 중복을 거른 뒤 같은 함수를 호출한다 | 종료·정리 후에도 철거 완료 전까지 허용. 현재 번호만 처리해 정보 번호만 증가. `CORRECT`·`NAME_ALERT` 결과별 outbox를 같은 트랜잭션에서 저장. `IGNORE`는 발행 없음 |
 

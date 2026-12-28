@@ -85,6 +85,8 @@ CREATE TABLE infrastructure_job (
   requested_at timestamptz NOT NULL,
   checked_at timestamptz,
   failure_reason text,
+  recovery_notified_at timestamptz,
+  cancel_requested_at timestamptz,
   issuance_notice_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -93,6 +95,7 @@ CREATE TABLE infrastructure_job (
   CONSTRAINT ck_infrastructure_job_job_type CHECK (job_type IN ('DEPLOY', 'TEARDOWN')),
   CONSTRAINT ck_infrastructure_job_status CHECK (status IN ('WAITING', 'FAILED', 'COMPLETED')),
   CONSTRAINT uq_infrastructure_job_scope UNIQUE (tenant_id,job_id),
+  CONSTRAINT ck_infrastructure_job_deploy_only CHECK (job_type='DEPLOY' OR (recovery_notified_at IS NULL AND cancel_requested_at IS NULL)),
   CONSTRAINT ck_infrastructure_job_notice CHECK (issuance_notice_at IS NULL OR (job_type='DEPLOY' AND status='COMPLETED' AND issuance_notice_at>=requested_at)),
   CONSTRAINT ck_infrastructure_job_result CHECK ((status='WAITING')=(checked_at IS NULL) AND (status='FAILED')=(failure_reason IS NOT NULL))
 );
@@ -105,6 +108,8 @@ COMMENT ON COLUMN infrastructure_job.status IS '결과';
 COMMENT ON COLUMN infrastructure_job.requested_at IS '요청 생성';
 COMMENT ON COLUMN infrastructure_job.checked_at IS '결과 확인';
 COMMENT ON COLUMN infrastructure_job.failure_reason IS '실패 근거';
+COMMENT ON COLUMN infrastructure_job.recovery_notified_at IS '해당 배포의 첫 장애 해소 통지 발생 시각. 실패보다 먼저 와도 보관';
+COMMENT ON COLUMN infrastructure_job.cancel_requested_at IS '해당 배포의 첫 중단 요청 시각. 중단 회신 전에도 재배포 차단';
 COMMENT ON COLUMN infrastructure_job.issuance_notice_at IS 'EV-TNT-05 최초 발송 요청 시각. 발송 재시도로 갱신하지 않음';
 COMMENT ON COLUMN infrastructure_job.created_at IS '생성 시각';
 COMMENT ON COLUMN infrastructure_job.updated_at IS '최종 변경 시각';
@@ -344,6 +349,7 @@ CREATE TABLE status_delivery_ack (
   tenant_id varchar(3) NOT NULL,
   change_no bigint NOT NULL,
   event_id uuid NOT NULL,
+  first_sent_at timestamptz,
   effective_at timestamptz,
   ack_at timestamptz,
   attempt_count integer NOT NULL DEFAULT 0,
@@ -361,6 +367,7 @@ COMMENT ON TABLE status_delivery_ack IS '지역 Rental 저장 확인 한 건 · 
 COMMENT ON COLUMN status_delivery_ack.tenant_id IS '대상 지역';
 COMMENT ON COLUMN status_delivery_ack.change_no IS '전파한 변경 번호';
 COMMENT ON COLUMN status_delivery_ack.event_id IS '최초 발행 이벤트';
+COMMENT ON COLUMN status_delivery_ack.first_sent_at IS 'EV-TNT-02 최초 발행 성공 시각';
 COMMENT ON COLUMN status_delivery_ack.effective_at IS '적용 기준 시각';
 COMMENT ON COLUMN status_delivery_ack.ack_at IS 'EV-RNT-13 수신';
 COMMENT ON COLUMN status_delivery_ack.attempt_count IS '재전송 횟수';

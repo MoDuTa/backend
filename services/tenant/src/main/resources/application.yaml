@@ -2,14 +2,29 @@ moduta:
   service-name: tenant
   scope: CENTRAL
   tenant:
+    # F-TNT-17 인프라와 이벤트 번호 대조 전 시험값
+    deployment-recovered-event-type: EV-INF-02
     # F-TNT-13, F-TNT-15 E3 연동 시험 기본값. 운영 수치는 인프라팀과 검증한다.
     status-refresh-interval: 1m
     status-ttl: 180s
     name-alert-validity: 24h
+    # F-TNT-20 연동 시험 기준
+    delivery-retry-interval: 1m
+    delivery-alert-delay: 5m
+  client:
+    groups:
+      account--drivers:
+        timeout: 5s
+      policy:
+        timeout: 5s
+      station:
+        timeout: 5s
+      integration:
+        timeout: 5s
   idempotency:
     enabled: true
   outbox:
-    topics: [created, deployment-requested, info-changed, ops-alert-requested]
+    topics: [created, deployment-requested, info-changed, ops-alert-requested, status-changed, alert-requested, master-issuable]
     enabled: true
   processed-event:
     enabled: true
