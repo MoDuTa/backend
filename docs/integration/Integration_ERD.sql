@@ -99,6 +99,7 @@ CREATE TABLE asset_submission (
     bundle_id                           varchar(40) NOT NULL,
     source_version                      varchar(40) NOT NULL,
     content_hash                        varchar(64) NOT NULL,
+    notice_hash                         varchar(64),
     accepted_at                         timestamptz NOT NULL,
     accepted_change_no                  bigint CHECK (accepted_change_no > 0),
     status                              varchar(24) DEFAULT 'RECEIVED' NOT NULL,
@@ -121,6 +122,7 @@ COMMENT ON COLUMN asset_submission.kind IS '제출 유형 [F-ITG-01·02·03·04�
 COMMENT ON COLUMN asset_submission.bundle_id IS '게시한 자료 묶음 번호 [F-ITG-01·02·06]';
 COMMENT ON COLUMN asset_submission.source_version IS '자료 버전 [F-ITG-01·02·03·06·13·15]';
 COMMENT ON COLUMN asset_submission.content_hash IS '원래 완료 목록의 내용 확인값 [F-ITG-01·03·06·15]';
+COMMENT ON COLUMN asset_submission.notice_hash IS 'API-ITG-12 최초 통지 확인값. 기존 로컬 접수는 비어 있음';
 COMMENT ON COLUMN asset_submission.accepted_at IS '접수 시각 [F-ITG-01·02]';
 COMMENT ON COLUMN asset_submission.accepted_change_no IS '접수 당시 Tenant 원본 최신 변경 번호. 도입 전 접수는 NULL [F-ITG-01]';
 COMMENT ON COLUMN asset_submission.status IS '제출 전체 상태 [F-ITG-01~06·13·14·15]';

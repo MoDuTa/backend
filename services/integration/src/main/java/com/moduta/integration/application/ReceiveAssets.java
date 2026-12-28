@@ -117,6 +117,12 @@ public class ReceiveAssets {
     }
 
     public String execute(Manifest m, String location) {
+        return execute(m, location, null).submissionId();
+    }
+
+    public record Receipt(String submissionId, boolean created) {}
+
+    Receipt execute(Manifest m, String location, @org.jspecify.annotations.Nullable String noticeHash) {
         validate(m, permission.region());
         String hash = digest(json.writeValueAsBytes(
                 m.files().stream().sorted(Comparator.comparing(FileEntry::kind)).toList()));
@@ -156,23 +162,28 @@ public class ReceiveAssets {
                             .single()) throw new IllegalArgumentException("정정 대상 불일치");
             String id = numbers.nextUuid().toString();
             int created = jdbc.sql("""
- insert into asset_submission(submission_id,config_id,legacy_org_id,kind,bundle_id,source_version,content_hash,accepted_at,accepted_change_no,previous_id,correction_ref)
- values(?,?,?,?,?,?,?,clock_timestamp(),?,?,?) on conflict(legacy_org_id,kind,bundle_id,source_version) do nothing
+ insert into asset_submission(submission_id,config_id,legacy_org_id,kind,bundle_id,source_version,content_hash,accepted_at,accepted_change_no,previous_id,correction_ref,notice_hash)
+ values(?,?,?,?,?,?,?,clock_timestamp(),?,?,?,?) on conflict(legacy_org_id,kind,bundle_id,source_version) do nothing
  """)
                     .params(id, config, m.legacyOrgId(), m.kind(), m.bundleId(), m.sourceVersion(), hash, change)
                     .param(m.previousId())
                     .param(m.correctionRef())
+                    .param(noticeHash)
                     .update();
             if (created == 0)
-                return jdbc.sql("""
- select submission_id from asset_submission where legacy_org_id=? and kind=? and bundle_id=? and source_version=? and content_hash=? and config_id=? and previous_id is not distinct from ? and correction_ref is not distinct from ?
+                return new Receipt(
+                        jdbc.sql("""
+ select submission_id from asset_submission where legacy_org_id=? and kind=? and bundle_id=? and source_version=? and content_hash=? and config_id=? and previous_id is not distinct from ? and correction_ref is not distinct from ? and (cast(? as varchar) is null or notice_hash=?)
  """)
-                        .params(m.legacyOrgId(), m.kind(), m.bundleId(), m.sourceVersion(), hash, config)
-                        .param(m.previousId())
-                        .param(m.correctionRef())
-                        .query(String.class)
-                        .optional()
-                        .orElseThrow(() -> new IllegalStateException("동일 판 내용 충돌"));
+                                .params(m.legacyOrgId(), m.kind(), m.bundleId(), m.sourceVersion(), hash, config)
+                                .param(m.previousId())
+                                .param(m.correctionRef())
+                                .param(noticeHash)
+                                .param(noticeHash)
+                                .query(String.class)
+                                .optional()
+                                .orElseThrow(() -> new IllegalStateException("동일 판 내용 충돌")),
+                        false);
             for (var file : m.files())
                 jdbc.sql("""
  insert into asset_stage(stage_id,submission_id,kind,file_ref,file_bytes,file_hash,row_count) values(?,?,?,?,?,?,?)
@@ -186,7 +197,7 @@ public class ReceiveAssets {
                                 file.sha256(),
                                 file.rows())
                         .update();
-            return id;
+            return new Receipt(id, true);
         }));
     }
 }

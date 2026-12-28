@@ -32,6 +32,7 @@
 | [API-ITG-09](#api-itg-09) | GET | `/admin/integration/import-records` | 지자체 MASTER | F-ITG-02 자산 등록 예외 확인과 정정 근거 등록 / F-ITG-12 회원 이관 예외 확인과 정정 근거 등록<br>관할 자료 목록 조회 | 없음 |
 | [API-ITG-10](#api-itg-10) | GET | `/internal/integration/migrations/handover-proofs` | 중앙 tenant | F-ITG-11 종료 확정본과 회원별 승계 결과 대조<br>철거 전 계정 인수 증빙·업무별 미확정 번호 조회 | 없음 |
 | [API-ITG-11](#api-itg-11) | GET | `/internal/integration/station-numbers` | 같은 지역 prediction | F-ITG-04 검증된 자산 반영과 결과 확정<br>대여소 공개 자료 번호 조회 | 없음 |
+| [API-ITG-12](#api-itg-12) | POST | `/internal/integration/asset-submissions` | 같은 지역 integration 자료 준비 작업 | F-ITG-01 자산 완료 목록 통지·재통지 | 기관·종류·묶음·판 |
 
 ### 1.1 HTTP 호출과 별도로 실행하는 작업
 
@@ -1090,7 +1091,7 @@ X-Tenant-ID: 001
 
 정정본은 새 판의 완료 목록에 이전 제출 번호 `previousId`와 정정 근거 참조 `correctionRef`를 함께 넣는다. 최초 제출은 둘 다 생략한다. 이전 제출의 기관·자산 종류·원천 시스템이 같아야 한다. 같은 판의 재통지에서 파일이나 정정 근거가 바뀌면 기존 제출을 덮어쓰지 않는다.
 
-**재통지 방식 제안([#92](https://github.com/MoDuTa/backend/issues/92))** · 자료 준비 작업은 게시 기록의 지역·기관·종류·묶음·판·기한과 확인값으로 대상을 대조하고, 등록 허용 회복 후 아직 유효하고 미접수인 원래 완료 목록 참조를 최초 통지 경로로 다시 보낸다. 새 S3 객체를 쓰거나 목록을 검색하지 않는다. 운영 환경에서 허용 회복을 전달할 인터페이스와 수신 확인 방식은 자료 준비 담당과 협의한다.
+**재통지([#92](https://github.com/MoDuTa/backend/issues/92))** · 최초 통지와 재통지 모두 [API-ITG-12](#api-itg-12)를 사용한다. 자료 준비 작업은 게시 기록으로 동일한 목록을 다시 알린다. 별도 허용 회복 통지나 S3 목록 검색, 원본 재게시가 필요하지 않다.
 
 지역 Integration은 기동 시와 5분마다 미해결 통지 중 기한 내 Tenant 무응답·판정 누락·모순 건이 있을 때만 원본 상태를 재확인한다. 점검 작업은 제출을 생성하지 않는다. 로컬에서는 동일 경로의 유효한 목록을 게시 기록 대신 사용한다. 재통지를 받으면 현재 허용 여부와 승인 설정을 다시 확인한다.
 
@@ -1448,6 +1449,27 @@ API-ITG-01·03·04의 errorClass에는 아래 분류 중 해당하는 값만 표
 | 401 | ITG_UNAUTHENTICATED_SERVICE | 내부 인증 누락·실패 | F-ITG-04 번호 조회 |
 | 403 | ITG_CALLER_DENIED | prediction 외 서비스 또는 지역 불일치 | F-ITG-04 번호 조회 |
 | 503 | ITG_UNAVAILABLE | 전체 조회 실패·대상 집합 불일치 | F-ITG-04 번호 조회 |
+
+<a id="api-itg-12"></a>
+### 3.7 API-ITG-12 자산 완료 목록 통지·재통지
+
+`POST /internal/integration/asset-submissions` · 공통 내부 인증을 통과한 같은 지역 `integration` 자료 준비 작업만 호출한다. 게시자의 쓰기 권한과 수신자의 읽기 권한은 분리한다.
+
+| 필수 JSON 필드 | 검증 기준 |
+| --- | --- |
+| tenantId | 배포 지역과 일치하는 문자열 |
+| legacyOrgId, sourceVersion, bundleId | 각각 영문·숫자·붙임표·밑줄 1~40자 |
+| kind | DATASET, BEACON, MAPPING 중 하나 |
+| manifestKey | `{tenantId}/assets/{kind 소문자}/{legacyOrgId}/{sourceVersion}/{bundleId}/manifest.json`과 정확히 일치하는 상대 키 |
+| manifestSha256 | 완료 목록 원문 바이트의 SHA-256 소문자 16진 64자 |
+| expiresAt | 오프셋 포함 ISO 8601 시각. 목록의 만료 시각과 같은 순간 |
+
+원문·인증 정보·임의 URL은 보내지 않는다. 신규 접수 전 목록과 파일 크기·확인값, 관할, 유효 기한, Tenant 상태, 승인 설정과 정정 근거를 확인한다. 지역 내 기관·종류·묶음·판을 한 번만 접수한다. 키와 목록 확인값, UTC 만료 시각의 조합을 제출과 함께 저장한다.
+
+- 201은 신규 접수로 `{"data":{"submissionId":"…","created":true}}`를 반환한다. 200은 동일 통지의 기존 번호와 `created=false`를 반환한다. 두 응답 모두 수신 확인이다. 이미 확정된 동일 요청은 파일과 Tenant를 다시 읽지 않는다.
+- 400은 잘못된 경로·확인값·목록·신규 접수 기한·승인 설정, 401은 인증 실패, 403은 호출 주체·관할 불일치, 409 ITG_NOTICE_CONFLICT는 같은 판의 내용 충돌이다.
+- 503 ITG_UNAVAILABLE은 저장소 또는 현재 등록 가능 여부를 확인할 수 없는 경우다. 응답이 유실되거나 일시 장애가 발생하면 게시자가 유효한 같은 통지를 다시 보낸다. 대체·철회·만료·운영 종료 시 중단한다. 상태 점검만으로 제출하지 않는다.
+- 로컬 검증은 `local` 또는 `test` 프로필의 `moduta.assets.notice-root` 아래 상대 키를 읽는다. 같은 묶음에 폴링 수신기를 병행하지 않는다. 읽기 어댑터가 없으면 신규 접수를 503으로 거절한다.
 
 ## 4. 보내는 이벤트
 

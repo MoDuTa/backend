@@ -380,6 +380,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `bundle_id` | varchar(40) | N | — | 게시한 자료 묶음 번호 | 01·02·06 |
 | `source_version` | varchar(40) | N | — | 자료 버전 | 01·02·03·06·13·15 |
 | `content_hash` | varchar(64) | N | — | 원래 완료 목록의 내용 확인값 | 01·03·06·15 |
+| `notice_hash` | varchar(64) | Y | — | API-ITG-12 키·목록 SHA-256·만료 시각의 확인값. 기존 로컬 접수는 NULL | 01 |
 | `accepted_at` | timestamptz | N | — | 접수 시각 | 01·02 |
 | `accepted_change_no` | bigint | Y | — | 접수 당시 Tenant 최신 변경 번호(양수). 도입 전 접수만 NULL | 01 |
 | `status` | varchar(24) | N | `RECEIVED` | 제출 전체 상태 | 01~06·13·14·15 |

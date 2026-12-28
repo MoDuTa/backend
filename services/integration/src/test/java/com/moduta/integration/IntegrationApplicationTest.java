@@ -1,9 +1,15 @@
 package com.moduta.integration;
 
+import static com.moduta.common.core.testing.TestNumbers.SEOUL;
+import static com.moduta.common.web.testing.TrustedRequests.fromService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.moduta.common.core.service.ServiceModule;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.integration.application.ReceiveAssets;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,6 +19,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 @IntegrationTest
 @SpringBootTest
+@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 class IntegrationApplicationTest {
 
     @Autowired
@@ -66,6 +73,92 @@ class IntegrationApplicationTest {
 
     @Autowired
     com.moduta.integration.infra.TenantStatusListener listener;
+
+    @Autowired
+    org.springframework.test.web.servlet.MockMvc mvc;
+
+    @org.junit.jupiter.api.io.TempDir
+    static java.nio.file.Path noticeRoot;
+
+    @org.springframework.test.context.DynamicPropertySource
+    static void noticeProperties(org.springframework.test.context.DynamicPropertyRegistry r) {
+        r.add("moduta.assets.notice-root", () -> noticeRoot.toString());
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request(String body) {
+        return post("/internal/integration/asset-submissions")
+                .contentType("application/json")
+                .content(body);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions send(String body) throws Exception {
+        return mvc.perform(request(body).with(fromService(ServiceModule.INTEGRATION, SEOUL)));
+    }
+
+    private String notice() throws Exception {
+        prepare();
+        String key = prefix + "/V1/B1/manifest.json";
+        var path = noticeRoot.resolve(key);
+        java.nio.file.Files.createDirectories(path.getParent());
+        byte[] csv = new byte[12];
+        java.nio.file.Files.write(path.resolveSibling("a.csv"), csv);
+        byte[] data = json.writeValueAsString(manifest)
+                .replace("a".repeat(64), ReceiveAssets.digest(csv))
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.write(path, data);
+        return json.writeValueAsString(new com.moduta.integration.application.AssetNotice.Notice(
+                "001", "SEOUL", "BEACON", "B1", "V1", key, ReceiveAssets.digest(data), manifest.expiresAt()));
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 응답 유실 후 원본과 Tenant 없이 같은 제출 번호 복구, 판 충돌 차단")
+    void noticeReplay() throws Exception {
+        String body = notice();
+        var first = send(body)
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        java.nio.file.Files.delete(noticeRoot.resolve(prefix + "/V1/B1/manifest.json"));
+        org.mockito.Mockito.reset(tenant);
+        var second =
+                send(body).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(second).at("/data/submissionId").asString())
+                .isEqualTo(jdbc.sql("select submission_id from asset_submission")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(json.readTree(first).at("/data/submissionId").asString());
+        send(body.replace("2099", "2098")).andExpect(status().isConflict());
+        org.mockito.Mockito.verifyNoInteractions(tenant);
+        assertThat(count("asset_stage")).isOne();
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 호출자·관할·경로·파일 검증")
+    void noticeDenied() throws Exception {
+        String body = notice();
+        mvc.perform(request(body)).andExpect(status().isUnauthorized());
+        mvc.perform(request(body).with(fromService(ServiceModule.BIKE, SEOUL))).andExpect(status().isForbidden());
+        send(body.replace("001", "002")).andExpect(status().isForbidden());
+        send(body.replace("/assets/", "/../")).andExpect(status().isBadRequest());
+        java.nio.file.Files.writeString(noticeRoot.resolve(prefix + "/V1/B1/a.csv"), "bad");
+        send(body).andExpect(status().isBadRequest());
+        assertThat(count("asset_submission")).isZero();
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 상태 조회 실패 후 게시자가 같은 목록을 재통지")
+    void noticeRecovery() throws Exception {
+        String body = notice();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.readTree(source));
+        send(body).andExpect(status().isServiceUnavailable());
+        assertThat(count("asset_submission")).isZero();
+        assertThat(count("exception_case")).isOne();
+        send(body).andExpect(status().isCreated());
+        assertThat(count("asset_submission")).isOne();
+    }
 
     private void prepare() {
         jdbc.sql("""
