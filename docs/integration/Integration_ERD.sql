@@ -2276,7 +2276,7 @@ BEGIN
                              AND original.origin_id = fixed.origin_id
                              AND original.purpose = 'ACCOUNT' AND original.status = 'STORED'
                            WHERE fixed.origin_id = m.origin_id AND fixed.purpose = 'ACCOUNT'
-                             AND fixed.status = 'STORED' AND fixed.account_result = 'LINKED'
+                             AND fixed.status = 'STORED' AND fixed.account_result IN ('CREATED', 'LINKED')
                              AND fixed.responded_at < opened + interval '3 years'
                        ))))
            )) THEN
