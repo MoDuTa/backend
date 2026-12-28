@@ -217,7 +217,7 @@ COMMENT ON COLUMN tenant_policy.last_policy_seq IS '마지막으로 반영한 �
 COMMENT ON COLUMN tenant_policy.policy_id IS '정책 번호. prediction의 값 [F-MIL-05]';
 COMMENT ON COLUMN tenant_policy.model_version IS '모델 버전 [F-MIL-05]';
 COMMENT ON COLUMN tenant_policy.forecast_at IS '예측 기준 시각 [F-MIL-05]';
-COMMENT ON COLUMN tenant_policy.valid_from IS '유효 구간의 시작(포함). prediction이 그 회차의 결과를 저장한 시각 [F-MIL-05]';
+COMMENT ON COLUMN tenant_policy.valid_from IS '유효 구간의 시작(포함). 그 회차의 예측 기준 시각. AI 응답이 늦었으면 prediction이 결과를 저장한 시각(Prediction D-PRD-19) [F-MIL-05]';
 COMMENT ON COLUMN tenant_policy.valid_to IS '유효 구간의 끝(제외) [F-MIL-05]';
 COMMENT ON COLUMN tenant_policy.station_count IS '그 정책에 든 대여소 수. 월 배정의 대여소 수 비율에 씀 [F-MIL-10]';
 COMMENT ON COLUMN tenant_policy.received_at IS '받은 시각 [F-MIL-05]';
@@ -254,7 +254,7 @@ COMMENT ON COLUMN station_target.station_id IS '대여소 번호. station의 값
 COMMENT ON COLUMN station_target.policy_id IS '정책 번호 [F-MIL-05]';
 COMMENT ON COLUMN station_target.policy_seq IS '정책 순번 [F-MIL-05·06]';
 COMMENT ON COLUMN station_target.model_version IS '모델 버전 [F-MIL-05]';
-COMMENT ON COLUMN station_target.valid_from IS '유효 구간의 시작(포함). 정책이면 prediction이 결과를 저장한 시각(Prediction D-PRD-19) [F-MIL-04·05·06]';
+COMMENT ON COLUMN station_target.valid_from IS '유효 구간의 시작(포함). 정책이면 그 회차의 예측 기준 시각. AI 응답이 늦었으면 prediction이 결과를 저장한 시각(Prediction D-PRD-19) [F-MIL-04·05·06]';
 COMMENT ON COLUMN station_target.valid_to IS '유효 구간의 끝(제외) [F-MIL-04·05·06]';
 COMMENT ON COLUMN station_target.ai_rent_amount IS 'AI 산정 대여 지급액(P). 안전 범위를 적용한 값. ''지급 안 함''·누락·최소 기준 미만은 0 [F-MIL-05·06]';
 COMMENT ON COLUMN station_target.ai_return_amount IS 'AI 산정 반납 지급액(P). 안전 범위를 적용한 값 [F-MIL-05·06]';
