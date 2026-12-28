@@ -856,6 +856,8 @@ D-ACC-03 · D-ACC-05 · D-ACC-07 · D-ACC-36 · D-ACC-66 · D-ACC-67
 | CHECK | `ck_tenant_followup_latest_no_range` | `CHECK (latest_no BETWEEN 0 AND 9007199254740991)` | 음수 차단 및 JSON 안전 범위 | 공통 규격 1·7.1 |
 | CHECK | `ck_tenant_followup_sequence` | `CHECK (latest_no>=applied_no)` | 같은 행의 값·상태 일관성 | D 03 · 검사식 제안 |
 
+<a id="acc-precheck-storage"></a>
+
 ### 3.13 migration_check
 
 기관 전체 확정본의 검사<br>
@@ -871,6 +873,7 @@ D-ACC-39 · D-ACC-41 · D-ACC-42
 | `closure_ref` | text | N | 없음 | 확정 명단 참조(거부 마감일의 확정 명단 또는 종료 시점 최종 자료) | 24·29 |
 | `status` | varchar(32) | N | 없음 | 전체 시스템 검사 상황 | 24·29·30 |
 | `snapshot_version` | varchar(40) | N | 없음 | Integration source_version 원문 | 24·29 |
+| `request_hash` | varchar(64) | Y | 없음 | 사전 검사 요청의 HMAC. 원본·목록 파기 후 동일 요청 재확인용. 종전 검사는 NULL | 24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 
@@ -890,6 +893,8 @@ D-ACC-39 · D-ACC-41 · D-ACC-42
 | status | CHECKING | 검사중 | F 24·29·30 · 저장 코드 제안 |
 | status | DONE | 검사완료 | F 24·29·30 · 저장 코드 제안 |
 | status | FAILED | 검사실패 | F 24·29·30 · 저장 코드 제안 |
+
+**사전 검사 재확인** · F-ACC-29 이관 회원 일괄 등록에서 `request_hash`는 지자체와 [API-ACC-61 이관 회원 사전 검사](Account_API명세서.md#acc-precheck-replay) 요청 전체의 HMAC이다. 회원별 `migration_match.member_ref_hash`는 객체 참조를, `migration_match.input_hash`는 참조와 내용 확인값을 대조한다. 같은 판의 검사 결과는 `migration_match.result`와 `migration_source`의 원천 회원 참조로 복원한다. 종전 검사의 대조값은 추정하지 않고 원본으로 다시 검사한 뒤 채운다.
 
 ### 3.14 migration_source
 
@@ -1130,6 +1135,8 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 3. `guard_migration_login()`이 일치 건의 완료 기록까지 확인한 뒤 같은 거래에서 회원 입력으로 프로필의 이전 버전 대조값만 최신 버전으로 바꾼다. 대전의 `migration_match`에는 불일치한 v1 대조값을 그대로 둔다. 어느 단계든 실패하면 모두 롤백한다.
 
 **첫 로그인 때 일부만 일치하는 경우**(D-ACC-84) · 각 유효 건을 다시 비교해 불일치한 원천의 최초·참조 요청에만 `hold_reason`과 `held_at`을 기록한다. `guard_first_login_exit()`은 개시한 지역에 유효한 일치 건이 있어야 정상 전환을 허용한다. 운영이 종료된 지역은 명단 검증이 아직 끝나지 않았어도 전환 판정에서 뺀다. 미분류 불일치·버전 오류·기존 `PHONE_INVALID` 보류는 전환을 막는다. 하나도 일치하지 않으면 프로필과 이관 건을 바꾸지 않는다. 열린 이관 건이 남아 있으면 첫 로그인 전 계정을 삭제할 수 없다.
+
+**미등록 불일치 정정** · F-ACC-29 이관 회원 일괄 등록 E8에서 새 판의 요청은 동일한 `tenant_id`·`migration_id`·`source_id`의 직전 보류 요청을 `previous_request_id`로 참조한다. 이름·생년월일 불일치로 미등록된 건만 대상이다. 직전 요청의 `hold_reason`·`held_at`을 비우고 새 원천 자료와 판정 결과를 한 거래에서 저장한다. 직전 요청의 최초 결과와 최초 사유는 보존한다.
 
 **종전 첫 로그인 통지와 정정** · 일치한 요청만 EV-ACC-12 이관 회원 첫 로그인 완료에 담고, 불일치한 요청은 EV-ACC-13 이관 건 보류 변경으로 알린다. 지자체·사유별 통지를 같은 거래의 아웃박스에 기록한다. 해당 건은 완료 통지·권리 전송·본인 조회·종료 안내에서 제외한다. API-ACC-62 이관 회원 등록 재확인은 `firstRequestId`를 함께 반환해 미등록 보류와 구분한다. 기관이 정정한 자료로 사전 검사를 다시 통과한 뒤 같은 원천과 회원에 대해 `previous_request_id`와 `original_request_id`를 갖는 새 요청을 먼저 등록한다. `registration_match()`가 정정 검사 결과를 사용하고 최초 입력과 결과는 유지한다. 같은 정정본의 새 요청 번호도 그 결과에 연결해 중복 해제하지 않는다. 현재 프로필과 일치해야 원천의 보류를 함께 해제한다. EV-ACC-13으로 해제를 알리고 정상 계정 연결처럼 처리한다. 첫 로그인 시각을 소급하지 않는다. 과거 번호 분리로 인한 `PHONE_INVALID`는 F-ACC-29 이관 회원 일괄 등록 E9의 번호 정정 절차를 유지한다.
 
@@ -1607,7 +1614,7 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 | migration_request | 지역 integration → Account | API-ACC-94 회원의 계정 요청 번호 조회 | 본인 이관 조회마다 한 번. `account_id`와 `tenant_id`가 일치하는 보류 없는 열린 등록 건만 조회 | 기존 본인 건이 있어도 대조한다. 소유자 변경은 API-ACC-62 이관 회원 등록의 재확인 결과로만 판단한다 |
 | migration_scope, guidance_member | 지역 integration → account → tenant | API-ACC-78 명단과 API-ACC-77 증빙 | 안내 버전·건수·검증 여부만 증빙과 별도 회신 | 인수와 명단은 서로 독립. 요청 번호를 시민에게 공개하지 않음 |
 | signup_proof | Policy 제시 목록 | F-POL-04·09 | 절차·목록·버전별 입력 | 동일 요청 결과 대조 |
-| migration_agency / migration_match | Integration 기관과 원천 회원 | F-ACC-29 사전 검사의 회원 자료 참조 | 기관·검사·원천과 입력 해시, 전화번호·이름·생년월일 대조값 및 각각의 키 버전 | 보관 만료는 account가 개시 + 3년으로 한 번만 정함. 미확정 인수 후 중앙 대조 |
+| migration_agency / migration_check / migration_match | Integration 기관과 원천 회원 | F-ACC-29 사전 검사의 회원 자료 참조 | 기관·검사·원천과 사전 검사 요청 대조값, 회원별 입력 해시, 전화번호·이름·생년월일 대조값 및 각각의 키 버전 | 보관 만료는 account가 개시 + 3년으로 한 번만 정함. 미확정 인수 후 중앙 대조 |
 | first_login_application | Policy 동의 결과 | F-POL-04·09 | 회원·절차·신청·제시 목록 | 증표 만료 후에도 최초 신청으로 대조 |
 | driver_stop_submission | FieldOps 처리 결과 | 기사 중지 요청 번호 | 기사와 최초 제출·관할 | 같은 번호 재확인. 재개는 중지 번호와 버전 모두 대조 |
 | audit_receipt | 인프라 감사 수집처 | EV-ACC-06 | 이벤트 ID와 확인 시각 | 미확인 재시도와 일일 대조, 보관·연결 제안 |

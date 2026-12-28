@@ -4423,7 +4423,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 - 확정 명단은 기존 기관이 이전을 거부한 회원만 뺀 전원이다(Integration D-ITG-47). 지자체별 자동·동의 선택과 `migrationMode`는 없앴다. 0명이면 호출하지 않는다. 정정본은 재검사하고 이미 등록한 건은 유지한다.
 - integration은 검사 결과에 포함된 회원을 등록 전에 보류한다. 사유 대응은 `DUPLICATE` → `PHONE_DUPLICATE`, `INVALID` → `PHONE_INVALID`, `BIRTH_DATE_INVALID` → `BIRTH_DATE_INVALID`(안), `CONFLICT` → `OWNER_CONFLICT`다. 이 회원은 API-ACC-62 묶음에서 빼며 등록 결과를 임의로 기록하지 않는다.
 - 최초 검사에서 기관과 이관 번호를 해당 지역에 연결한다. 인수 0건인 범위도 API-ACC-77에서 식별한다.
-- 보관 만료 시각은 받지 않는다. account가 그 지자체의 서비스 개시 시각(EV-TNT-02 활성 적용 확정의 `appliedAt`)에 3년을 더해 정한다(D-ACC-67). 최초 요청의 응답 유실·검사 중에는 같은 본문으로 다시 요청한다. 같은 기관·확정본 버전의 재요청에는 지금 상태를 답한다.
+- 보관 만료 시각은 받지 않는다. account가 그 지자체의 서비스 개시 시각(EV-TNT-02 활성 적용 확정의 `appliedAt`)에 3년을 더해 정한다(D-ACC-67). 최초 요청의 응답 유실·검사 중에는 같은 본문으로 다시 요청한다. 검사 완료 후에는 [동일 요청 재확인](#acc-precheck-replay) 기준을 적용한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -4444,6 +4444,14 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 - **기관 전체 사전 검사** · 설정한 버킷, `X-Tenant-ID`에 해당하는 `{tenantId}/account/members/` 경로와 목록 형식을 확인한다. 경로의 `ORG01`에서 기관을 추정하지 않는다. 전용 목록의 `legacyOrgId`·`sourceVersion`·원천 시스템 목록을 요청과 대조한다.
 - **원천 회원 대조** · 목록의 (`sourceSystemId`, `legacyMemberId`, `issueSeq`)마다 같은 묶음의 회원별 객체 키와 내용 확인값을 하나씩 대조한다. 객체 안의 원천 회원도 일치해야 한다. 중복·누락이나 판 불일치가 있으면 검사를 완료하지 않는다.
 
+<a id="acc-precheck-replay"></a>
+
+**검사 완료 후 동일 요청 재확인**
+
+- account는 `X-Tenant-ID`와 요청 본문 전체로 [사전 검사 요청 대조값](Account_ERD.md#acc-precheck-storage)을 만든다. `sourceSystemIds`는 정렬해 대조한다. `migration_check.request_hash`는 내부 저장값이며 요청·응답에 넣지 않는다.
+- 같은 지역·기관·판에 `DONE`과 대조값이 있으면 요청을 먼저 대조한다. 해당 지역의 준비 상태와 운영 종료 여부를 확인한 뒤에만 결과를 반환한다. 목록을 읽을 수 있으면 원천 회원 집합과 각 객체 참조·내용 확인값도 검사 당시 기록과 비교한다. 요청이나 목록이 달라지면 409 `ACC_MIGRATION_SCOPE_MISMATCH`로 거절하고 기존 결과를 유지한다.
+- 같은 요청이면 회원 파일을 다시 읽지 않는다. 목록까지 파기했어도 저장된 `checkId`·`DONE`·`sourceVersion`과 보류 회원·사유(`duplicates[]`)를 반환한다. 대조값이 없는 종전 검사는 목록과 회원 원본으로 다시 검사해야 한다. 필요한 자료를 읽을 수 없으면 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 답한다.
+
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.checkId | string | N | 검사 번호 |
@@ -4457,7 +4465,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 409 | ACC_MIGRATION_SCOPE_MISMATCH | 요청 지역·기관과 확정본의 공통 범위가 다름. 묶음 전체 거절 | F-ACC-29 E2 |
+| 409 | ACC_MIGRATION_SCOPE_MISMATCH | 요청 지역·기관이 확정본과 다르거나 같은 판에서 검사 요청·회원 목록이 달라짐. 묶음 전체 거절 | F-ACC-29 E2 |
 | 409 | ACC_TENANT_ENDED | 그 지자체의 운영 종료를 반영함. 새 검사·등록을 받지 않음 | F-ACC-29 P2 |
 | 503 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 자료를 잠시 읽을 수 없거나 이관 조건을 확인할 수 없음 | F-ACC-29 E6 |
 
@@ -4512,7 +4520,9 @@ Content-Type: application/json
 - **가입 대기** · 같은 번호의 정상 회원이 없거나 가입 중이면 `WAITING`으로 접수한다. 회원 번호는 null이고 재전송 대상이 아니다. 가입 확정 시 지역별 원천을 개별 판정한다. 대기에서 연결되면 EV-ACC-12에 최초 회원 번호를 담는다. 새 묶음 키로 재확인하면 `LINKED`, 회원 번호, 대기 false, 최초 연결 시각을 돌려준다.
 - **전화번호만 있는 경우** · 가입 순서와 관계없이 `HELD / PASS_REQUIRED`다. 고객센터가 PASS 본인확인과 원천의 권리 확인을 마친 뒤 해당 요청과 정상 회원에 한해 연결한다. 문자 인증, 이름·생년월일 자가 입력, 일반 재요청으로 해제하지 않는다. 확인 전에는 회원 번호·권리 자료·완료 통지를 제공하지 않는다.
 - **대조 실패** · 원천에 있는 이름이나 생년월일이 다르면 각각 `NAME_MISMATCH`·`BIRTH_DATE_MISMATCH`로 해당 건만 보류한다. 이름이 우선이다. 기존 회원에게 대조에 필요한 값이 없으면 `IDENTITY_INCOMPLETE`다. 종전 첫 로그인 전 계정에는 새 건을 덧붙이지 않는다.
-- `CHECK_MISMATCH`는 integration이 원본 정정이 필요하다고 확인할 때까지 EV-ITG-01 발송에서 제외한다. 미등록 불일치 건은 원본 정정과 기관 전체 재검사 후 기존 요청을 참조하는 새 요청으로 다시 판정한다.
+- `CHECK_MISMATCH`는 integration이 원본 정정이 필요하다고 확인할 때까지 EV-ITG-01 발송에서 제외한다.
+- **미등록 불일치 정정** · `HELD / NAME_MISMATCH` 또는 `HELD / BIRTH_DATE_MISMATCH`로 미등록된 회원은 새 판의 기관 전체 사전 검사를 통과한 뒤 새 `accountRequestId`로 요청한다. 같은 지자체·이관 번호·원천 회원의 직전 보류 요청 번호를 `previousRequestId`에 담고, 새 판의 `memberDataRef`를 보낸다. 이전 원본은 다시 읽지 않는다. 다시 보류되면 다음 정정은 직전 정정 요청 번호를 참조한다. 이미 연결된 건의 정정은 아래 등록 뒤 불일치 정정을 따른다.
+- **등록 전 만료** · 사전 검사 뒤 등록 전에 보관 기한이 지났으면 요청 범위와 회원별 참조를 대조한 뒤 회원 파일을 읽지 않고 `CLOSED / MIGRATION_CLOSED`를 반환한다. 원본 파기 뒤에도 같은 요청 번호·내용과 새 묶음 키로 재확인하면 같은 종료 결과를 받는다.
 - **권리 자료** · 지자체 서비스 개시와 정상 회원 연결이 모두 확인된 건만 전송한다. `WAITING`·`HELD`이면 보관하고, 누락된 통지는 API-ACC-94로 요청 번호를 찾은 뒤 새 묶음 키로 재확인한다. 탈퇴·운영 종료 여부도 확인한다.
 - integration은 지자체 개시 뒤 3년 만료로 **첫 로그인 대기 자료를 파기하기 직전**에 새 키로 재확인한다. account는 계정 잠금 뒤 소유자와 등록 상태를 다시 읽는다. 대기했던 건의 `firstLoginCompletedAt`이 만료 시각보다 이르면 기한 내 완료다. 두 시각이 같거나 완료가 더 늦으면 기한 내 완료가 아니다. 통지 수신·재확인 시각을 쓰지 않는다. 이전 버전의 통지 번호만 있고 완료 시각이 없으면 null로 답하고 기한 판정을 보류한다. 종료 건은 종료 사유를 따르고, 무응답·보류·참조 불일치나 완료 근거 누락을 미로그인으로 간주하지 않는다. 처음부터 정상 계정에 직접 연결된 건과 기한 내에 불일치를 정정해 정상 계정 연결로 재확인된 건은 이 파기 대상에서 제외한다. 이 확인으로 기한을 연장하거나 권리 전송을 자동 승인하지 않는다.
 - 회원이 번호 변경·계정 복구로 첫 로그인 전 계정의 이관 건을 넘겨받으면(F-ACC-32 A3·F-ACC-33, D-ACC-72, API-ACC-82·83·91) 같은 요청의 재확인에 `result`는 처음 값 그대로(`CREATED` 또는 `LINKED`), `userId`는 넘겨받은 회원 번호, `isFirstLoginPending = false`와 넘겨받기 확정 시각으로 답한다. integration은 그 건이 아직 첫 로그인 대기이면 저장한 회원 번호를 응답의 `userId`로 바꾸고 이어 간다. 닫은 계정의 회원 번호는 응답에 담지 않는다.
@@ -4533,7 +4543,7 @@ integration은 [API-ACC-61](#api-acc-61)의 `DONE`과 해당 판의 `sourceVersi
 | `WAITING`, `HELD / PASS_REQUIRED` | 회원 번호가 없어도 누락이 아니다. account가 대조 자료를 저장했으므로 결과 대조 직후 파기한다. 가입이나 고객센터 확인을 기다리지 않는다. |
 | 종전 `HELD / JOINING`, `HELD / WITHDRAWING`, `HELD / SOURCE_UNAVAILABLE` | 같은 원문으로 다시 판정할 회원의 객체와 필요한 대조 근거만 승인 기한 안에서 유지한다. 재판정 결과에 이 기준을 다시 적용한다. |
 | 무응답·503·결과 누락·성공에 필요한 회원 번호 누락 | 미확인 범위만 유지한다. 기존 요청 번호와 내용으로 재확인한 뒤 회원별 결과를 따른다. 등록 응답만 유실된 경우 account는 S3 원문을 다시 읽지 않는다. |
-| 사전 검사에서 등록 제외 또는 등록 시 불일치·거절 | 정정본으로만 재개할 건은 정정 필요가 확인되면 이전 원본을 즉시 파기한다. 정정본은 기관 전체를 다시 검사한다. |
+| 사전 검사에서 등록 제외 또는 등록 시 불일치·거절 | 정정본으로 재개할 건은 정정 필요가 확인되면 이전 원본을 즉시 파기한다. 새 판으로 기관 전체를 다시 검사한다. 사전 검사에서만 제외된 회원은 `previousRequestId`를 보내지 않는다. |
 | 참조·대조값 불일치 등 재판정 필요 여부가 불명확한 건 | `HELD`만으로 파기하지 않는다. 승인된 판과 참조를 확인해 같은 원문을 다시 읽어야 하는지 먼저 구분한다. |
 
 이 기준은 S3의 회원별 객체에 적용한다. account의 대조 자료와 integration의 권리 자료는 각각 기존 보관 기준을 따른다. 운영 종료 후 미확정 건은 재전송하지 않고 [API-ACC-63](#api-acc-63)으로 인계한다.
@@ -4552,7 +4562,7 @@ integration은 [API-ACC-61](#api-acc-61)의 `DONE`과 해당 판의 `sourceVersi
 | body | migrationRef | string | Y | 이관 번호 | 40자 이하 |
 | body | members[] | array | Y | 등록할 회원 | 1~500명 |
 | body | members[].accountRequestId | string | Y | 계정 요청 번호 | 40자 이하. integration 발급 |
-| body | members[].previousRequestId | string | N | 원본 정정 뒤 재개할 때 참조하는 기존 계정 요청 번호 | 기존 요청이 있고 미등록이 확인된 건, 또는 등록 뒤 보류된 건의 직전 성공 요청 번호(`NAME_MISMATCH`·`BIRTH_DATE_MISMATCH` 또는 종전 `PHONE_INVALID`). 사전 검사에서만 보류된 회원은 생략 |
+| body | members[].previousRequestId | string | N | 원본 정정 뒤 재개할 때 참조하는 기존 계정 요청 번호 | 미등록 불일치는 직전 보류 요청 번호, 등록 뒤 보류는 직전 성공 요청 번호(`NAME_MISMATCH`·`BIRTH_DATE_MISMATCH` 또는 종전 `PHONE_INVALID`). 사전 검사에서만 보류된 회원은 생략 |
 | body | members[].sourceSystemId | string | Y | 원천 시스템 식별값 | 40자 이하 |
 | body | members[].legacyMemberId | string | Y | 기존 회원번호 | 앞자리 0 보존 |
 | body | members[].issueSeq | string | N | 발급 차수 | 원천이 회원번호를 재사용하지 않는다고 보장할 때만 생략 |
@@ -4578,7 +4588,7 @@ integration은 [API-ACC-61](#api-acc-61)의 `DONE`과 해당 판의 `sourceVersi
 | HELD | SOURCE_UNCLEAR | 원천 시스템 식별값이나 필수 발급 차수가 불명확 | F-ACC-29 E2 |
 | HELD | DATA_REF_MISMATCH | 회원 자료 참조의 범위가 다르거나 같은 판의 다른 회원 객체를 가리킴 | F-ACC-29 E2 |
 | HELD | CHECK_MISMATCH | 사전 검사 때의 대조값과 다름. 정정 필요 여부 확인 전 알림 제외 | F-ACC-29 E2 |
-| HELD | REQUEST_CHANGED | 같은 계정 요청 번호의 업무 내용이 바뀜. 이미 등록한 계정은 바꾸지 않음. 회원별 객체 참조 불일치는 `DATA_REF_MISMATCH` | F-ACC-29 E2 |
+| HELD | REQUEST_CHANGED | 같은 계정 요청 번호의 업무 내용이 바뀌었거나 미등록 정정이 해당 회원의 직전 보류 요청을 참조하지 않음. 기존 결과는 유지. 회원별 객체 참조 불일치는 `DATA_REF_MISMATCH` | F-ACC-29 E2 |
 | HELD | OWNER_CONFLICT | 원본 소유자 충돌 | F-ACC-29 E2 |
 | HELD | NAME_MISMATCH | 같은 전화번호에서 비교한 이름이 다름. 이름과 생년월일이 모두 다르면 이 사유가 우선 | F-ACC-29 E8·E10 |
 | HELD | BIRTH_DATE_MISMATCH | 비교한 생년월일이 다름(연동안) | F-ACC-29 E8·E10 |
@@ -5701,7 +5711,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_SERVICE_NOT_OPENED | 409 | 아직 서비스 개시 전입니다. 개시 뒤에 이용해 주세요. | API-ACC-17 · F-ACC-30 E10 | 개시 뒤 |
 | ACC_FIRST_LOGIN_UNAVAILABLE | 409 | 첫 로그인을 진행할 수 없습니다. 로그인하거나 기존 기관에 문의해 주세요. | API-ACC-17~19 · F-ACC-30 E1 | 불가 |
 | ACC_KEY_CONFLICT | 409 | 같은 키에 다른 내용이 들어왔습니다. | API-ACC-62 · 공통 규격 3장 | 불가 |
-| ACC_MIGRATION_SCOPE_MISMATCH | 409 | 지역·기관·이관 범위 또는 종료 적용 번호가 확정본과 다릅니다. | API-ACC-61~63·77·78·93 · F-ACC-29 E2, F-ACC-29 P2·E7, F-ACC-23 E4 | 불가 |
+| ACC_MIGRATION_SCOPE_MISMATCH | 409 | 지역·기관·이관 범위 또는 종료 적용 번호가 확정본과 다르거나 같은 판의 검사 요청·회원 목록이 달라졌습니다. | API-ACC-61~63·77·78·93 · F-ACC-29 E2, F-ACC-29 P2·E7, F-ACC-23 E4 | 불가 |
 | ACC_GUIDANCE_CONFLICT | 409 | 안내 명단 건수·번호·버전을 확인해 주세요. | API-ACC-78 · F-ACC-23 E4 | 최신 명단 확인 뒤 새 버전 |
 | ACC_PASSWORD_SAME | 409 | 지금 비밀번호나 로그인 ID와 다른 비밀번호를 입력해 주세요. | API-ACC-14·20 · F-ACC-06 E3, F-ACC-07 E2 | 고친 뒤 |
 | ACC_PRECHECK_REQUIRED | 409 | 사전 검사를 먼저 끝내야 합니다. | API-ACC-62 · F-ACC-29 0. 사전 검사 | 검사 완료 뒤 |
