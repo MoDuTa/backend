@@ -1976,13 +1976,13 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 | validUntil | string | Y | Bike가 최초 경보 요청 시각에서 24시간 뒤로 고정. 이 시각부터 Notification은 발송하지 않으며 재전송으로 연장하지 않음 |
 | priority | string | Y | URGENT 긴급. 공통 설계 10.3의 `URGENT`·`NORMAL`·`BULK` 중 하나 |
 | causeId | string | Y | 같은 원인에 한 번만 부여한 UUIDv7 |
-| businessId | string | Y | 정비 번호, 식별번호 또는 입고 번호. 입고 번호 누락 시 원본 이벤트 번호 |
+| businessId | string | Y | 정비 번호, 식별번호 또는 입고 번호. 입고 번호가 없거나 UUIDv7 형식이 아니면 원본 이벤트 번호 |
 | params | object | Y | 경보 문구에 필요한 값만 포함 |
 | params.tenantId | string | Y | 처리 지역, 봉투와 동일 |
 | params.reasonType | string | 조건부 | 잘못된 해제·미등록 자전거 요청의 사유 코드 |
 | params.requestSeq | integer | 조건부 | 해당 요청의 지정 순번, 양의 정수 |
 
-같은 지역·경보 유형에서 정비 지연은 정비 번호, 점검 오류 두 종류는 자전거 식별번호·사유·지정 순번, 입고 오류는 입고 번호(없으면 원본 이벤트 번호)로 원인을 묶는다. 정비 완료 요청을 Rental이 사본에 없는 자전거로 거절한 `BIK_UNKNOWN_BIKE`와 400·409로 거절한 `BIK_REPAIR_DELAY`는 정비 번호로 묶는다(F-BIK-04 E7). 점검 오류 두 종류에만 params.reasonType과 params.requestSeq를 함께 넣는다. 재전송해도 원인 번호와 발송 기한을 바꾸지 않는다. 400·409는 1시간을 기다리지 않고 즉시 요청한다. 같은 정비 번호로 이미 지연 경보를 요청했으면 같은 유형의 경보를 추가하지 않는다(D-BIK-43).
+같은 지역·경보 유형에서 정비 지연은 정비 번호, 점검 오류 두 종류는 자전거 식별번호·사유·지정 순번, 입고 오류는 입고 번호(없거나 UUIDv7 형식이 아니면 원본 이벤트 번호)로 원인을 묶는다. 이벤트 봉투의 지자체가 관할과 다르면 같은 업무 번호라도 관할 내 입고 오류와 별도로 중복을 판정한다. 발행하는 업무 번호는 그대로 유지한다. 정비 완료 요청을 Rental이 사본에 없는 자전거로 거절한 `BIK_UNKNOWN_BIKE`와 400·409로 거절한 `BIK_REPAIR_DELAY`는 정비 번호로 묶는다(F-BIK-04 E7). 점검 오류 두 종류에만 params.reasonType과 params.requestSeq를 함께 넣는다. 재전송해도 원인 번호와 발송 기한을 바꾸지 않는다. 400·409는 1시간을 기다리지 않고 즉시 요청한다. 같은 정비 번호로 이미 지연 경보를 요청했으면 같은 유형의 경보를 추가하지 않는다(D-BIK-43).
 
 `URGENT`와 최초 요청 후 24시간은 Bike의 발신 기준이다. ROOT 운영 채널의 적용 여부는 부록에서 별도로 확인한다. [Notification 5.4 운영 경보 요청](../notification/Notification_API명세서.md#54-운영-경보-요청ev-com-01) 기준으로 ROOT 운영 채널에만 보낸다. 개인 명단과 개인정보를 담지 않으며 경보 발송을 기다리느라 업무 처리를 중단하지 않는다.
 

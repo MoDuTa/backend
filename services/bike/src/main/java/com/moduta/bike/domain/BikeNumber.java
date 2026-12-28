@@ -13,8 +13,12 @@ public final class BikeNumber {
 
     private BikeNumber() {}
 
+    public static boolean isRequestKey(String key) {
+        return UUID7.matcher(key).matches();
+    }
+
     public static void requireRequestKey(String key) {
-        if (!UUID7.matcher(key).matches()) throw new BusinessException(BIK_INVALID_REQUEST);
+        if (!isRequestKey(key)) throw new BusinessException(BIK_INVALID_REQUEST);
     }
 
     public static void requireRef(String ref, String tenant) {
