@@ -108,13 +108,13 @@ class SignupAccounts {
                 != 1) throw new PhoneConflict();
     }
 
-    String complete(String id, Instant now) {
+    String complete(String id, String phone, Instant now) {
         if (jdbc.sql(
                                 "UPDATE account SET status='ACTIVE',state_version=state_version+1,joined_at=? WHERE account_id=? AND status='JOINING'")
                         .params(Timestamp.from(now), id)
                         .update()
                 != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
-        migrations.onSignup(id, now);
+        migrations.onSignup(id, phone, now);
         String code = data.randomToken(24), codeId = numbers.next();
         long version = data.version("recovery");
         jdbc.sql("INSERT INTO recovery_code(code_id,account_id,code_hash,code_hash_version) VALUES (?,?,?,?)")

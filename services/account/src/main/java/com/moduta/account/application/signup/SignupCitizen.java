@@ -140,7 +140,7 @@ public class SignupCitizen {
                 if (!completed(app.id(), app.request())) throw ACC_SIGNUP_PROOF_INVALID.failure();
                 return app.completed(null);
             }
-            return app.completed(accounts.complete(app.id(), clock.instant()));
+            return app.completed(accounts.complete(app.id(), input.phone(), clock.instant()));
         });
     }
 

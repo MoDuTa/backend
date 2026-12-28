@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 class MigrationLinks {
     private final JdbcClient jdbc;
     private final Outbox outbox;
+    private final MigrationMatchKeys keys;
 
     record Completion(
             String userId,
@@ -34,38 +35,46 @@ class MigrationLinks {
             String businessId,
             Map<String, String> params) {}
 
-    record Candidate(String tenant, String request, String decision) {}
+    record Candidate(String tenant, String request, String check, String source) {}
 
     // 가입은 전국 프로필 하나에 대해 같은 번호로 검사된 건만 찾는다. 이후 모든 갱신과 이벤트는 지역 단위다.
-    void onSignup(String user, Instant now) {
+    void onSignup(String user, String phone, Instant now) {
         var candidates = jdbc.sql("""
-                SELECT r.tenant_id, r.request_id, migration_identity_result(p,m)
-                FROM citizen_profile p JOIN migration_match m ON m.phone_key=p.phone_key
-                    AND m.phone_key_version=p.phone_key_version AND m.result='CLEAR'
+                SELECT r.tenant_id, r.request_id, r.check_id, r.source_id
+                FROM migration_match m
                 JOIN migration_request r USING (tenant_id,check_id,source_id)
                 JOIN migration_source s USING (tenant_id,source_id)
                 JOIN migration_scope b USING (tenant_id,migration_id)
                 JOIN migration_agency g USING (tenant_id,legacy_org_id)
                 JOIN tenant_followup f USING (tenant_id)
-                WHERE p.account_id=? AND r.status='WAITING' AND NOT s.is_closed AND s.account_id IS NULL
+                WHERE m.phone_key IN (:phones) AND m.result='CLEAR' AND r.status='WAITING' AND NOT s.is_closed AND s.account_id IS NULL
                   AND f.ended_at IS NULL AND f.is_ready_confirmed
-                  AND (g.retention_until>? OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
+                  AND (g.retention_until>:now OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
                 ORDER BY r.tenant_id,r.source_id FOR UPDATE OF s,r FOR SHARE OF f,g
                 """)
-                .param(user)
-                .param(Timestamp.from(now))
-                .query((rs, n) -> new Candidate(rs.getString(1), rs.getString(2), rs.getString(3)))
+                .param("phones", keys.phoneKeys(phone))
+                .param("now", Timestamp.from(now))
+                .query((rs, n) -> new Candidate(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)))
                 .list();
         Map<String, List<String>> matched = new LinkedHashMap<>();
         for (var c : candidates) {
-            if ("MATCH".equals(c.decision())) {
+            var decision = keys.alignStored(c.tenant(), c.check(), c.source())
+                    ? jdbc.sql("""
+                    SELECT migration_identity_result(p,m) FROM citizen_profile p CROSS JOIN migration_match m
+                    WHERE p.account_id=? AND m.tenant_id=? AND m.check_id=? AND m.source_id=?
+                    """)
+                            .params(user, c.tenant(), c.check(), c.source())
+                            .query(String.class)
+                            .single()
+                    : "SOURCE_UNAVAILABLE";
+            if ("MATCH".equals(decision)) {
                 matched.computeIfAbsent(c.tenant(), k -> new ArrayList<>()).add(c.request());
             } else {
                 jdbc.sql("""
                     UPDATE migration_request SET status='HELD',hold_reason=?,held_at=?
                     WHERE tenant_id=? AND request_id=? AND status='WAITING'
                     """)
-                        .params(reason(c.decision()), Timestamp.from(now), c.tenant(), c.request())
+                        .params(reason(decision), Timestamp.from(now), c.tenant(), c.request())
                         .update();
             }
         }

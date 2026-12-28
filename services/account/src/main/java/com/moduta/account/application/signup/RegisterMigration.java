@@ -26,6 +26,7 @@ public class RegisterMigration {
     private final PrecheckMigration check;
     private final SignupPhones phones;
     private final MigrationLinks links;
+    private final MigrationMatchKeys keys;
     private final ConfirmMigrationPass support;
     private final PersonalData data;
     private final Clock clock;
@@ -94,6 +95,7 @@ public class RegisterMigration {
         if (replay.isPresent()) return json.convertValue(replay.get().body(), Result.class);
         var inputs = new ArrayList<Input>();
         var ids = new HashSet<String>();
+        var proofs = new ArrayList<ConfirmMigrationPass.Proof>();
         for (var member : c.members()) {
             require(member != null
                     && valid(member.accountRequestId())
@@ -101,10 +103,13 @@ public class RegisterMigration {
                     && valid(member.sourceSystemId())
                     && valid(member.legacyMemberId())
                     && member.memberDataRef() != null);
-            inputs.add(load(tenant, c, member));
+            inputs.add(load(tenant, c, member, proofs));
         }
         // 원문 읽기는 트랜잭션 밖에서 끝내고, 묶음 응답에는 기존 회원번호를 저장하지 않는다.
         var response = idem.execute("API-ACC-62", key, c, () -> {
+            proofs.stream()
+                    .sorted(Comparator.comparing(ConfirmMigrationPass.Proof::receipt))
+                    .forEach(support::apply);
             var byId = new HashMap<String, Outcome>();
             inputs.stream()
                     .sorted(Comparator.comparing(i -> i.file() == null
@@ -121,7 +126,7 @@ public class RegisterMigration {
         return json.convertValue(response.body(), Result.class);
     }
 
-    private Input load(String tenant, Command c, Member x) {
+    private Input load(String tenant, Command c, Member x, List<ConfirmMigrationPass.Proof> proofs) {
         var found = jdbc.sql("""
             SELECT m.check_id,m.source_id,m.input_hash,m.member_ref_hash,m.result,s.is_closed
             FROM migration_scope b JOIN migration_check c USING(tenant_id,legacy_org_id)
@@ -163,7 +168,8 @@ public class RegisterMigration {
                     });
         var existing = stored(tenant, c, x, found);
         if (existing.isPresent() && "PASS_REQUIRED".equals(existing.get().reason()) && !found.closed())
-            support.execute(tenant, x.accountRequestId());
+            Optional.ofNullable(support.read(tenant, x.accountRequestId(), found.checkId(), found.source()))
+                    .ifPresent(proofs::add);
         if (found.closed() || existing.isPresent()) return new Input(x, found, null, null);
         try {
             var file = files.member(tenant, x.memberDataRef());
@@ -177,7 +183,7 @@ public class RegisterMigration {
 
     private Optional<Outcome> stored(String tenant, Command c, Member x, Checked checked) {
         return jdbc.sql("""
-            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id
+            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id
             FROM migration_request WHERE tenant_id=? AND (request_id=? OR (source_id=? AND original_request_id IS NULL))
             ORDER BY (request_id=?) DESC,created_at DESC LIMIT 1
             """)
@@ -190,7 +196,16 @@ public class RegisterMigration {
                             || !Objects.equals(x.previousRequestId(), r.getString(9)))
                         return Outcome.held("REQUEST_CHANGED");
                     String first = x.accountRequestId().equals(r.getString(1)) ? null : r.getString(1);
-                    if (r.getString(8) != null) return Outcome.held(r.getString(8));
+                    if (r.getString(8) != null) {
+                        boolean accepted = "WAITING".equals(r.getString(10)) || "REGISTERED".equals(r.getString(5));
+                        return new Outcome(
+                                "HELD",
+                                null,
+                                null,
+                                null,
+                                r.getString(8),
+                                accepted ? Objects.toString(r.getString(11), r.getString(1)) : null);
+                    }
                     return switch (r.getString(5)) {
                         case "REGISTERED" ->
                             new Outcome(
@@ -219,6 +234,26 @@ public class RegisterMigration {
                 name = optional(member.name()),
                 birth = optional(member.birthDate());
         var key = phones.lock(phone);
+        var eligible = jdbc.sql("""
+            SELECT CASE WHEN s.is_closed OR f.ended_at IS NOT NULL OR g.retention_until<=clock_timestamp() THEN 'CLOSED'
+                   WHEN NOT f.is_ready_confirmed OR (g.retention_until IS NULL AND f.service_opened_at IS NOT NULL)
+                        THEN 'SOURCE_UNAVAILABLE'
+                   WHEN s.account_id IS NOT NULL THEN 'OWNER_CONFLICT'
+                   ELSE 'OPEN' END
+            FROM migration_source s JOIN migration_scope b USING(tenant_id)
+            JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
+            WHERE s.tenant_id=? AND s.source_id=? AND b.migration_id=? FOR UPDATE OF s FOR SHARE OF f,g
+            """)
+                .params(tenant, match.source(), command.migrationRef())
+                .query(String.class)
+                .single();
+        var existing = stored(tenant, command, x, match);
+        if (existing.isPresent()) return existing.get();
+        if ("CLOSED".equals(eligible)) return Outcome.closed();
+        if (!"OPEN".equals(eligible)) return Outcome.held(eligible);
+        if (x.previousRequestId() != null) return Outcome.held("REQUEST_CHANGED");
+        if (!keys.align(tenant, match.checkId(), match.source(), phone, name, birth))
+            return Outcome.held("SOURCE_UNAVAILABLE");
         var owner = jdbc.sql("""
             SELECT p.account_id,a.status,migration_identity_result(p,m)
             FROM citizen_profile p JOIN account a USING(account_id)
@@ -228,20 +263,6 @@ public class RegisterMigration {
                 .params(tenant, match.checkId(), match.source(), key.key())
                 .query((r, n) -> new Owner(r.getString(1), r.getString(2), r.getString(3)))
                 .optional();
-        var eligible = jdbc.sql("""
-            SELECT NOT s.is_closed AND s.account_id IS NULL AND f.is_ready_confirmed AND f.ended_at IS NULL
-                AND (g.retention_until>clock_timestamp() OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
-            FROM migration_source s JOIN migration_scope b USING(tenant_id)
-            JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
-            WHERE s.tenant_id=? AND s.source_id=? AND b.migration_id=? FOR UPDATE OF s FOR SHARE OF f,g
-            """)
-                .params(tenant, match.source(), command.migrationRef())
-                .query(Boolean.class)
-                .single();
-        var existing = stored(tenant, command, x, match);
-        if (existing.isPresent()) return existing.get();
-        if (!eligible) return Outcome.closed();
-        if (x.previousRequestId() != null) return Outcome.held("REQUEST_CHANGED");
         String reason = null, user = null;
         if (name == null && birth == null) reason = "PASS_REQUIRED";
         else if (owner.isPresent()) {
@@ -254,6 +275,8 @@ public class RegisterMigration {
         }
         var now = clock.instant();
         String source = match.source();
+        // BEFORE INSERT 트리거가 원천 소유자도 갱신하므로 번호 충돌 시 이 회원의 변경을 함께 취소한다.
+        jdbc.sql("SAVEPOINT migration_member").update();
         jdbc.sql("""
             UPDATE migration_source SET phone_cipher=?,name_cipher=?,birth_date_cipher=?
             WHERE tenant_id=? AND source_id=? AND account_id IS NULL AND NOT is_closed
@@ -265,10 +288,10 @@ public class RegisterMigration {
                 .param(source)
                 .update();
         String result = reason != null ? "HELD" : user == null ? "WAITING" : "LINKED";
-        jdbc.sql("""
+        int inserted = jdbc.sql("""
             INSERT INTO migration_request(tenant_id,request_id,migration_id,check_id,source_id,input_hash,
                 first_result,first_reason,status,account_id,final_result,hold_reason,held_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (request_id) DO NOTHING
             """)
                 .param(tenant)
                 .param(x.accountRequestId())
@@ -284,6 +307,9 @@ public class RegisterMigration {
                 .param(reason)
                 .param(reason == null ? null : Timestamp.from(now))
                 .update();
+        if (inserted == 0) jdbc.sql("ROLLBACK TO SAVEPOINT migration_member").update();
+        jdbc.sql("RELEASE SAVEPOINT migration_member").update();
+        if (inserted == 0) return Outcome.held("REQUEST_CHANGED");
         if (user != null) links.notifyOwner(user, x.accountRequestId(), now);
         return reason != null ? Outcome.held(reason) : new Outcome(result, user, user == null, null, null, null);
     }

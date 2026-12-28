@@ -43,6 +43,9 @@ public class PrecheckMigration {
 
     public record Result(String checkId, String status, String sourceVersion, List<Problem> duplicates) {}
 
+    record Fingerprint(
+            String system, String sourceKey, @Nullable String issue, String hash) {}
+
     record Row(
             MigrationFiles.Entry entry,
             MigrationFiles.Member member,
@@ -140,7 +143,7 @@ public class PrecheckMigration {
         if (jdbc.sql("""
             INSERT INTO migration_agency(tenant_id,legacy_org_id,retention_until)
             SELECT tenant_id,?,service_opened_at+interval '3 years' FROM tenant_followup
-            WHERE tenant_id=? AND is_ready_confirmed AND ended_at IS NULL
+            WHERE tenant_id=? AND is_ready_confirmed AND ended_at IS NULL FOR SHARE
             ON CONFLICT (tenant_id,legacy_org_id) DO UPDATE
             SET retention_until=coalesce(migration_agency.retention_until,excluded.retention_until)
             """).params(c.legacyOrgId(), tenant).update() != 1)
@@ -161,11 +164,25 @@ public class PrecheckMigration {
                 .optional()
                 .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
         var problems = new ArrayList<Problem>();
-        int previous = jdbc.sql("SELECT count(*) FROM migration_match WHERE tenant_id=? AND check_id=?")
+        var previous = new HashSet<>(jdbc.sql("""
+                SELECT s.source_system_id,s.legacy_member_key,s.issue_round,m.input_hash
+                FROM migration_match m JOIN migration_source s USING(tenant_id,source_id)
+                WHERE m.tenant_id=? AND m.check_id=?
+                """)
                 .params(tenant, check)
-                .query(Integer.class)
-                .single();
-        require(previous == 0 || previous == rows.size());
+                .query((r, n) -> new Fingerprint(r.getString(1), r.getString(2), r.getString(3), r.getString(4)))
+                .list());
+        if (!previous.isEmpty()) {
+            require(previous.size() == rows.size());
+            for (var row : rows) {
+                var e = row.entry();
+                require(previous.contains(new Fingerprint(
+                        e.sourceSystemId(),
+                        row.sourceKey(),
+                        e.issueSeq(),
+                        input(tenant, e.memberDataRef(), e.sha256()))));
+            }
+        }
         for (Row row : rows) {
             var e = row.entry();
             String verdict = row.problem() != null

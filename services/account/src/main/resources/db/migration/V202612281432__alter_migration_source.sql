@@ -1,5 +1,18 @@
 SET LOCAL lock_timeout = '5s';
 
+-- D-ACC-67. 개시 전 등록한 기관의 만료 시각은 최초 개시 적용과 같은 거래에서 한 번만 채운다.
+CREATE FUNCTION set_migration_retention() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  UPDATE migration_agency SET retention_until=NEW.service_opened_at+interval '3 years'
+  WHERE tenant_id=NEW.tenant_id AND retention_until IS NULL;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_migration_retention AFTER INSERT OR UPDATE OF service_opened_at ON tenant_followup
+  FOR EACH ROW WHEN (NEW.service_opened_at IS NOT NULL) EXECUTE FUNCTION set_migration_retention();
+
+UPDATE migration_agency g SET retention_until=f.service_opened_at+interval '3 years'
+FROM tenant_followup f WHERE g.tenant_id=f.tenant_id AND g.retention_until IS NULL AND f.service_opened_at IS NOT NULL;
+
 -- F-ACC-01 시민 전화번호 회원가입 · F-ACC-29 이관 회원 일괄 등록. 기존 원문을 추정하지 않는다.
 ALTER TABLE migration_source
   ADD COLUMN phone_cipher bytea,
