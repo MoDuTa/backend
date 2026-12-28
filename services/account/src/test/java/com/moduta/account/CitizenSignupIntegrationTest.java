@@ -67,6 +67,15 @@ class CitizenSignupIntegrationTest {
     @Autowired
     SignupCitizen signup;
 
+    @MockitoSpyBean
+    com.moduta.common.event.outbox.Outbox passOutbox;
+
+    @Autowired
+    ConfirmMigrationPass confirmMigrationPass;
+
+    @Autowired
+    com.moduta.account.infra.scheduler.MigrationPassScheduler passScheduler;
+
     @Autowired
     JdbcClient jdbc;
 
@@ -761,12 +770,14 @@ class CitizenSignupIntegrationTest {
                     .open(eq("migration_source"), anyString(), eq("phone_cipher"), any(byte[].class));
             var results = ConcurrentCalls.together(
                     () -> {
+                        confirmMigrationPass.execute("001");
                         assertThat(submitBatch("001", one))
                                 .extracting(RegisterMigration.Outcome::userId)
                                 .containsExactlyElementsOf(users);
                         return order.get();
                     },
                     () -> {
+                        confirmMigrationPass.execute("002");
                         assertThat(submitBatch("002", two))
                                 .extracting(RegisterMigration.Outcome::userId)
                                 .containsExactlyElementsOf(users);
@@ -839,6 +850,56 @@ class CitizenSignupIntegrationTest {
                                     .query(Integer.class)
                                     .single())
                             .isZero();
+                }
+                assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
+                if (subject.equals(id)) {
+                    // 유효한 서명도 다른 파일명으로 전달되면 처리하지 않는다.
+                    var wrongPath = path.resolveSibling(AccountInputs.digest("different-request") + ".jwt");
+                    Files.move(path, wrongPath);
+                    passScheduler.run();
+                    assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
+                    Files.move(wrongPath, path);
+                    // EV-ACC-12 기록 뒤 보안 알림 저장 실패 시 증빙 소비와 회원 연결까지 롤백한다.
+                    doThrow(new IllegalStateException("outbox unavailable"))
+                            .doCallRealMethod()
+                            .when(passOutbox)
+                            .add(argThat(event -> "account-security-changed".equals(event.topic())));
+                    passScheduler.run();
+                    assertThat(jdbc.sql(
+                                            "SELECT count(*) FROM migration_request WHERE status='HELD' AND hold_reason='PASS_REQUIRED' AND pass_receipt_id IS NULL AND account_id IS NULL")
+                                    .query(Integer.class)
+                                    .single())
+                            .isOne();
+                    assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                                    .query(Integer.class)
+                                    .single())
+                            .isZero();
+                    var calls = ConcurrentCalls.together(
+                            () -> {
+                                passScheduler.run();
+                                return true;
+                            },
+                            () -> {
+                                passScheduler.run();
+                                return true;
+                            });
+                    for (var call : calls) assertThat(call.error()).isNull();
+                    // Integration 재조회 전 이미 해당 지역에 연결 통지가 한 번 기록돼야 한다.
+                    assertThat(jdbc.sql("""
+                            SELECT payload->>'userId' FROM outbox_event
+                            WHERE event_type='EV-ACC-12' AND tenant_id='001'
+                              AND topic='central.account.first-login-completed-region-001'
+                              AND payload->'accountRequestIds'=jsonb_build_array('request-001'::text)
+                              AND payload->'passReceiptId' IS NULL AND payload->'proof' IS NULL
+                            """).query(String.class).list()).containsExactly(id);
+                    assertThat(jdbc.sql(
+                                            "SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-11' AND payload->>'targetUserId'=?")
+                                    .param(id)
+                                    .query(Integer.class)
+                                    .single())
+                            .isOne();
+                } else {
+                    passScheduler.run();
                 }
                 var result = submit("001", c);
                 if (subject.equals(id)) assertThat(result.userId()).isEqualTo(id);

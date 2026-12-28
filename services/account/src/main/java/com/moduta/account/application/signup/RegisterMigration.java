@@ -27,7 +27,6 @@ public class RegisterMigration {
     private final SignupPhones phones;
     private final MigrationLinks links;
     private final MigrationMatchKeys keys;
-    private final ConfirmMigrationPass support;
     private final PersonalData data;
     private final Clock clock;
     private final IdempotentExecutor idem;
@@ -95,7 +94,6 @@ public class RegisterMigration {
         if (replay.isPresent()) return json.convertValue(replay.get().body(), Result.class);
         var inputs = new ArrayList<Input>();
         var ids = new HashSet<String>();
-        var proofs = new ArrayList<ConfirmMigrationPass.Proof>();
         for (var member : c.members()) {
             require(member != null
                     && valid(member.accountRequestId())
@@ -103,15 +101,10 @@ public class RegisterMigration {
                     && valid(member.sourceSystemId())
                     && valid(member.legacyMemberId())
                     && member.memberDataRef() != null);
-            inputs.add(load(tenant, c, member, proofs));
+            inputs.add(load(tenant, c, member));
         }
         // 원문 읽기는 트랜잭션 밖에서 끝내고, 묶음 응답에는 기존 회원번호를 저장하지 않는다.
         var response = idem.execute("API-ACC-62", key, c, () -> {
-            proofs.stream()
-                    .sorted(Comparator.comparing(ConfirmMigrationPass.Proof::user)
-                            .thenComparing(ConfirmMigrationPass.Proof::receipt)
-                            .thenComparing(ConfirmMigrationPass.Proof::request))
-                    .forEach(support::apply);
             var byId = new HashMap<String, Outcome>();
             inputs.stream()
                     .sorted(Comparator.comparing((Input i) -> i.file() == null
@@ -129,7 +122,7 @@ public class RegisterMigration {
         return json.convertValue(response.body(), Result.class);
     }
 
-    private Input load(String tenant, Command c, Member x, List<ConfirmMigrationPass.Proof> proofs) {
+    private Input load(String tenant, Command c, Member x) {
         var found = jdbc.sql("""
             SELECT m.check_id,m.source_id,m.input_hash,m.member_ref_hash,m.result,
                 s.is_closed OR f.ended_at IS NOT NULL OR coalesce(g.retention_until<=clock_timestamp(),false)
@@ -172,9 +165,6 @@ public class RegisterMigration {
                         default -> Outcome.held("OWNER_CONFLICT");
                     });
         var existing = stored(tenant, c, x, found);
-        if (existing.isPresent() && "PASS_REQUIRED".equals(existing.get().reason()) && !found.closed())
-            Optional.ofNullable(support.read(tenant, x.accountRequestId(), found.checkId(), found.source()))
-                    .ifPresent(proofs::add);
         if (found.closed() || existing.isPresent()) return new Input(x, found, null, null);
         try {
             var file = files.member(tenant, x.memberDataRef());
