@@ -39,7 +39,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -80,10 +80,10 @@ class BudgetAndAllocationIntegrationTest {
     @Autowired
     SeedInitialPayoutRule seedInitialPayoutRule;
 
-    @MockitoBean
+    @MockitoSpyBean
     StationTargetRejudgePort stationTargetRejudgePort;
 
-    @MockitoBean
+    @MockitoSpyBean
     WaitingEarnProcessorPort waitingEarnProcessorPort;
 
     @BeforeEach

@@ -14,6 +14,7 @@ public enum MileageErrorCode implements ErrorCode {
     MIL_BUDGET_AMOUNT_INVALID(400, "금액을 0 이상의 정수로 입력해 주세요."),
     MIL_TARGET_MONTH_INVALID(400, "이번 달 예산만 조정할 수 있습니다."),
     MIL_FISCAL_YEAR_INVALID(400, "지난 회계연도의 총예산은 바꿀 수 없습니다."),
+    MIL_STATION_LIST_INVALID(400, "대여소는 한 지자체의 1~200곳(안)까지 조회할 수 있습니다."),
     MIL_FORBIDDEN(403, "권한이 없습니다."),
     MIL_RULE_CHANGED(409, "다른 저장이 먼저 반영됐습니다. 다시 조회해 주세요."),
     MIL_BUDGET_CHANGED(409, "다른 저장이 먼저 반영됐습니다. 다시 조회해 주세요."),
