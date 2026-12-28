@@ -96,6 +96,23 @@ public class TenantMonthBudget {
         return AdjustTransition.UNCHANGED;
     }
 
+    /**
+     * F-MIL-06 반납 완료 적립·잠재 지급액 누적 반영.
+     *
+     * @return 이번 반영으로 NORMAL에서 EXHAUSTED로 처음 전환되었으면 true
+     */
+    public boolean applyEarn(long paidDelta, long potentialDelta, int minPayout, Instant now) {
+        this.paidTotal += paidDelta;
+        this.potentialTotal += potentialDelta;
+        if (this.status == BudgetStatus.NORMAL && remaining() < minPayout) {
+            this.status = BudgetStatus.EXHAUSTED;
+            this.exhaustSeq += 1;
+            this.exhaustedAt = Objects.requireNonNull(now).truncatedTo(ChronoUnit.MICROS);
+            return true;
+        }
+        return false;
+    }
+
     public LocalDate targetMonth() {
         return id.getTargetMonth();
     }

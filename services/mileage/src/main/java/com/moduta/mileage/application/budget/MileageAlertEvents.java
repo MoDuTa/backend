@@ -15,8 +15,8 @@ import java.util.List;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
-/** F-MIL-02·10 예산 알림(EV-MIL-02) 및 운영 경보(EV-COM-01) 아웃박스 발행 도우미. */
-final class MileageAlertEvents {
+/** F-MIL-02·06·10 적립·예산 알림(EV-MIL-02) 및 운영 경보(EV-COM-01) 아웃박스 발행 도우미. */
+public final class MileageAlertEvents {
 
     static final String TOPIC_ALERT = "alert-requested";
     static final String TOPIC_OPS_ALERT = "ops-alert-requested";
@@ -25,6 +25,8 @@ final class MileageAlertEvents {
     private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
     private static final Duration OPS_VALID_DURATION = Duration.ofHours(24);
 
+    private static final EventType<EarnedAlertPayload> EV_MIL_02_EARNED =
+            new EventType<>("EV-MIL-02", 1, EarnedAlertPayload.class);
     private static final EventType<BudgetAlertPayload> EV_MIL_02 =
             new EventType<>("EV-MIL-02", 1, BudgetAlertPayload.class);
     private static final EventType<OpsAlertPayload> EV_COM_01 = new EventType<>("EV-COM-01", 1, OpsAlertPayload.class);
@@ -70,8 +72,8 @@ final class MileageAlertEvents {
         outbox.add(OutboxEvent.of(EV_COM_01, TOPIC_OPS_ALERT, causeId, payload).withOccurredAt(occurredAt));
     }
 
-    /** F-MIL-02 A2·F-MIL-10 7단계 지자체 월 예산 소진 중단 알림(EV-MIL-02 MIL_BUDGET_EXHAUSTED). */
-    static void publishBudgetExhausted(
+    /** F-MIL-02 A2·F-MIL-06 E1·F-MIL-10 7단계 지자체 월 예산 소진 중단 알림(EV-MIL-02 MIL_BUDGET_EXHAUSTED). */
+    public static void publishBudgetExhausted(
             Outbox outbox, String tenantId, LocalDate targetMonth, long remaining, int exhaustSeq, Instant occurredAt) {
         String monthText = MONTH_FMT.format(targetMonth);
         String causeId = monthText + ":" + tenantId + ":" + exhaustSeq;
@@ -99,9 +101,46 @@ final class MileageAlertEvents {
                 .withOccurredAt(occurredAt));
     }
 
+    /** F-MIL-06 6단계 대여 번호별 최초 1P 이상 적립 확정 알림(EV-MIL-02 MIL_EARNED). */
+    public static void publishEarned(
+            Outbox outbox,
+            String userId,
+            String tenantId,
+            String rentalId,
+            int rentPaid,
+            int returnPaid,
+            Instant occurredAt) {
+        int totalPaid = rentPaid + returnPaid;
+        OffsetDateTime occurredKst = occurredAt.atOffset(KST);
+        OffsetDateTime validUntil = occurredAt.plus(OPS_VALID_DURATION).atOffset(KST);
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("rentalId", rentalId);
+        params.put("tenantId", tenantId);
+        params.put("rentPaid", rentPaid);
+        params.put("returnPaid", returnPaid);
+        params.put("totalPaid", totalPaid);
+
+        EarnedAlertPayload payload = new EarnedAlertPayload(
+                "MIL_EARNED", "NORMAL", userId, occurredKst, validUntil, rentalId, rentalId, params);
+        outbox.add(OutboxEvent.of(EV_MIL_02_EARNED, TOPIC_ALERT, userId, payload)
+                .withTenant(new TenantId(tenantId))
+                .withOccurredAt(occurredAt));
+    }
+
     private static OffsetDateTime nextMonthStartKst(LocalDate targetMonth) {
         return targetMonth.plusMonths(1).atStartOfDay().atOffset(KST);
     }
+
+    record EarnedAlertPayload(
+            String alertType,
+            String priority,
+            String targetUserId,
+            OffsetDateTime occurredAt,
+            OffsetDateTime validUntil,
+            String causeId,
+            String businessId,
+            Map<String, Object> params) {}
 
     record BudgetAlertPayload(
             String alertType,

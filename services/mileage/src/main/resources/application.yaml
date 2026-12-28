@@ -9,6 +9,9 @@ spring:
 moduta:
   service-name: mileage
   scope: CENTRAL
+  tenants:
+    - "001"
+    - "002"
   outbox:
     enabled: true
     topics:
