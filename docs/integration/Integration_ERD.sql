@@ -100,6 +100,7 @@ CREATE TABLE asset_submission (
     source_version                      varchar(40) NOT NULL,
     content_hash                        varchar(64) NOT NULL,
     accepted_at                         timestamptz NOT NULL,
+    accepted_change_no                  bigint CHECK (accepted_change_no > 0),
     status                              varchar(24) DEFAULT 'RECEIVED' NOT NULL,
     job_id                              varchar(40),
     resume_seq                          bigint DEFAULT 0 NOT NULL,
@@ -121,6 +122,7 @@ COMMENT ON COLUMN asset_submission.bundle_id IS '게시한 자료 묶음 번호 
 COMMENT ON COLUMN asset_submission.source_version IS '자료 버전 [F-ITG-01·02·03·06·13·15]';
 COMMENT ON COLUMN asset_submission.content_hash IS '원래 완료 목록의 내용 확인값 [F-ITG-01·03·06·15]';
 COMMENT ON COLUMN asset_submission.accepted_at IS '접수 시각 [F-ITG-01·02]';
+COMMENT ON COLUMN asset_submission.accepted_change_no IS '접수 당시 Tenant 원본 최신 변경 번호. 도입 전 접수는 NULL [F-ITG-01]';
 COMMENT ON COLUMN asset_submission.status IS '제출 전체 상태 [F-ITG-01~06·13·14·15]';
 COMMENT ON COLUMN asset_submission.job_id IS '최초 등록 때 고정하는 단계 공통 작업 번호 [F-ITG-02·04·05·14·15]';
 COMMENT ON COLUMN asset_submission.resume_seq IS '최초 0, 제출을 재개할 때만 증가 [F-ITG-02·04·14·15]';
