@@ -41,26 +41,33 @@ public class RunMonthlyBudgetAllocation {
 
     /** 당월 자동 배정 계획 생성(미생성 시)과 미저장 지자체 저장을 실행하고, 이번에 새로 저장한 지자체 수를 돌려준다. */
     public int execute() {
-        LocalDate targetMonth = BudgetParsingSupport.currentKstMonth(databaseTime.now());
-        return executeForMonth(targetMonth);
-    }
-
-    int executeForMonth(LocalDate targetMonth) {
-        Boolean shouldSaveTenants = transactionTemplate.execute(status -> ensureMonthPlan(targetMonth));
-        if (!Boolean.TRUE.equals(shouldSaveTenants)) {
-            return 0;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            LocalDate targetMonth = BudgetParsingSupport.currentKstMonth(databaseTime.now());
+            PlanOutcome outcome = transactionTemplate.execute(status -> ensureMonthPlan(targetMonth));
+            if (outcome == PlanOutcome.MONTH_CHANGED) {
+                continue;
+            }
+            if (outcome != PlanOutcome.PLANNED) {
+                return 0;
+            }
+            return savePlannedTenantBudgets.saveAllUnsaved(targetMonth);
         }
-        return savePlannedTenantBudgets.saveAllUnsaved(targetMonth);
+        return 0;
     }
 
-    private boolean ensureMonthPlan(LocalDate targetMonth) {
-        Instant now = databaseTime.now();
+    private PlanOutcome ensureMonthPlan(LocalDate targetMonth) {
         int fiscalYear = targetMonth.getYear();
         AnnualBudget annual = budgetLedgerRepository.lockOrCreateAnnualBudget(fiscalYear);
+        Instant now = databaseTime.now();
+        if (!BudgetParsingSupport.currentKstMonth(now).equals(targetMonth)) {
+            return PlanOutcome.MONTH_CHANGED;
+        }
 
         Optional<MonthPlan> existingPlan = monthPlanRepository.findById(targetMonth);
         if (existingPlan.isPresent()) {
-            return existingPlan.get().getPlanStatus() == PlanStatus.PLANNED;
+            return existingPlan.get().getPlanStatus() == PlanStatus.PLANNED
+                    ? PlanOutcome.PLANNED
+                    : PlanOutcome.NO_BUDGET;
         }
 
         Long totalBudget = annual.getTotalBudget();
@@ -70,7 +77,7 @@ public class RunMonthlyBudgetAllocation {
                 MileageAlertEvents.publishAllocationFailed(outbox, targetMonth, now);
                 MileageAlertEvents.publishNoAnnualBudgetOpsAlert(outbox, targetMonth, now);
             }
-            return false;
+            return PlanOutcome.NO_BUDGET;
         }
 
         long yearPaid = budgetLedgerRepository.sumPaidTotalByFiscalYear(fiscalYear);
@@ -101,6 +108,12 @@ public class RunMonthlyBudgetAllocation {
                     item.potentialBasis(),
                     item.estimated()));
         }
-        return true;
+        return PlanOutcome.PLANNED;
+    }
+
+    private enum PlanOutcome {
+        PLANNED,
+        NO_BUDGET,
+        MONTH_CHANGED
     }
 }

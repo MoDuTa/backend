@@ -68,6 +68,9 @@ class SavePlannedTenantBudgets {
 
     private boolean saveOneTenant(LocalDate targetMonth, String tenantId, long plannedAmount) {
         Instant now = databaseTime.now();
+        if (!BudgetParsingSupport.currentKstMonth(now).equals(targetMonth)) {
+            return false;
+        }
         if (!budgetLedgerRepository.markPlanTenantSaved(targetMonth, tenantId, now)) {
             return false;
         }
