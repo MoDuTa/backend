@@ -1,7 +1,7 @@
 # 현장 작업(field-ops) 서비스 ERD
 
 - 서비스와 담당 · field-ops(현장 작업) / 규성(원 담당 예림)
-- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) (2026-12-24 개정) · F-FOP-01~13, D-FOP-01~37
+- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) (2026-12-28 개정) · F-FOP-01~13, D-FOP-01~37
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_field_ops` · 예시 `r001_field_ops` / DB 계정 `r001_field_ops_app`
 - 실행용 정의 · [FieldOps_ERD.sql](./FieldOps_ERD.sql). 지자체 001의 예시이고, 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -1157,7 +1157,7 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | CHECK | `ck_tenant_closure` | `(closure_applied_no IS NULL) = (closure_reflected_at IS NULL) AND (closure_applied_no IS NULL OR (current_status = 'ENDED' AND closure_applied_no <= applied_no))` | 종료 반영은 현재 상태가 운영 종료일 때만 | F-FOP-10 1단계 |
 | CHECK | `ck_tenant_cleanup` | `cleanup_done_at IS NULL OR closure_applied_no IS NOT NULL` | 정리 완료 시각은 종료를 반영한 뒤에만 | F-FOP-10 |
 
-지역 서비스라 `tenant_id` 컬럼이 없습니다. 예정은 `UPDATE … WHERE latest_change_no < :받은 번호`로, 적용 확정은 `UPDATE … WHERE applied_no < :받은 현재 적용 번호`로 따로 비교합니다. 최신 예정 뒤에 도착한 적용 확정도 빠지지 않고, `latest_change_no`는 `GREATEST`로만 올립니다(F-FOP-11 2단계). 판정값 컬럼은 두지 않습니다. field-ops에는 '적용 시각이 지난 예정'으로 막는 기능이 없고(공통 설계 8장), 업무 시작은 `current_status`가 `ACTIVE`일 때만 받습니다(F-FOP-05 E3, D-FOP-28).
+지역 서비스라 `tenant_id` 컬럼이 없습니다. 예정은 `UPDATE … WHERE latest_change_no < :받은 번호`로, 적용 확정은 `UPDATE … WHERE applied_no < :받은 현재 적용 번호`로 따로 비교합니다. 최신 예정 뒤에 도착한 적용 확정도 빠지지 않고, `latest_change_no`는 `GREATEST`로만 올립니다(F-FOP-11 2단계). 판정값 컬럼은 두지 않습니다. field-ops에는 '적용 시각이 지난 예정'으로 막는 기능이 없고(공통 설계 8장), 업무 시작은 `current_status`가 `READY` 또는 `ACTIVE`일 때만 받습니다(F-FOP-05 E3, D-FOP-28).
 
 **운영 종료 반영.** 적용 확정이고 상태가 운영 종료인 갱신이 1행일 때 세션 종료, 미완료 `예정 작업` 방문 취소, `작업 중` 방문의 완료 마감, `closure_handover` 생성을 하고 `closure_applied_no`를 씁니다. `처리 중` 스캔이 있는 `예정 작업` 방문은 바로 취소하지 않습니다. 그 스캔을 정리할 때, 확정이면 `WORKING`으로 바뀌어 아래와 같이 완료로 닫고 실패면 `CANCELED`로 바꿉니다(D-FOP-35). `작업 중` 방문은 취소하지 않습니다. 그 방문의 `처리 중` 스캔이 없으면 같은 트랜잭션에서, 있으면 마지막 스캔을 정리하는 트랜잭션에서 `UPDATE visit SET status = 'DONE', closed_at = now(), close_reason = 'TENANT_ENDED', is_relocation_counted = (collected_qty + deployed_qty >= 1 AND place_type = 'STATION') WHERE visit_id = ? AND status = 'WORKING'`이 1행일 때만 EV-FOP-01을 아웃박스에 넣습니다. 마지막 스캔은 rental의 즉시 응답으로도, 재확인이나 F-FOP-11의 30초 자동 확인으로도 정리될 수 있고 어느 쪽이든 방문을 닫습니다. 종료 반영과 스캔 정리는 방문 행을 먼저 잠근 뒤 남은 `처리 중` 스캔과 종료 반영 여부를 확인하므로, 동시에 실행돼도 나중에 잠근 쪽이 방문을 닫습니다. 닫기 전까지는 정리 확인의 잔여 방문으로 셉니다(D-FOP-29). 같은 이벤트가 다시 와도 0행입니다(F-FOP-10 E2). 정리 확인 응답의 '반영 완료'는 `closure_applied_no >= :받은 실제 종료 확정 번호`입니다.
 
