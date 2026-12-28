@@ -499,6 +499,33 @@ class BikeAdminIntegrationTest {
         assertThat(count("registration_block")).isOne();
     }
 
+    private ResultActions registerCenter(String payload) throws Exception {
+        return mvc.perform(post("/admin/bike/maintenance-centers")
+                .with(local())
+                .header("Idempotency-Key", KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload));
+    }
+
+    @Test
+    @DisplayName("F-BIK-05 E1 공통 키 만료 뒤 다른 본문을 거절해도 최초 등록은 그대로 재응답한다")
+    void centerConflictAfterExpiry() throws Exception {
+        String original = """
+                {"centerName":"서울","address":"역 앞","latitude":37.5,"longitude":127}
+                """;
+        var first = body(registerCenter(original).andExpect(status().isCreated()));
+        jdbc.sql("UPDATE idempotency_key SET expires_at=now()-interval '1 second'")
+                .update();
+        registerCenter(original.replace("서울", "대전"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BIK_KEY_CONFLICT"));
+        assertThat(body(registerCenter(original).andExpect(status().isCreated())))
+                .isEqualTo(first);
+        assertThat(count("maintenance_center")).isOne();
+        assertThat(count("center_change")).isOne();
+        assertThat(count("outbox_event")).isOne();
+    }
+
     @Test
     @DisplayName("F-BIK-05 정비센터 변경 뒤 최초 접수 재응답과 버전 충돌")
     void centerReplay() throws Exception {
