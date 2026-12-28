@@ -1,0 +1,11 @@
+package com.moduta.rental.regional.domain.anomaly;
+
+/** 이상 건의 종류(ERD 3.22). 구현한 기능이 남기는 종류부터 둔다. */
+public enum AnomalyType {
+    /** 무단 열림 */
+    UNAUTHORIZED_OPEN,
+    /** 서명 불일치 */
+    BAD_SIGNATURE,
+    /** 소속 오류 */
+    NOT_OWNED
+}

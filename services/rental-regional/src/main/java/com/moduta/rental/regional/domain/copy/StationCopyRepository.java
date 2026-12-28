@@ -1,8 +1,10 @@
 package com.moduta.rental.regional.domain.copy;
 
+import com.moduta.rental.regional.domain.device.Position;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -65,6 +67,18 @@ public class StationCopyRepository {
                 .param("beaconIds", beaconIds)
                 .update();
         return movedBeaconIds;
+    }
+
+    /** 비콘이 붙어 있는 대여소의 좌표. 모르는 비콘이면 비어 있다. */
+    public Optional<Position> findPositionByBeacon(String beaconId) {
+        return jdbc.sql("""
+                SELECT s.latitude, s.longitude
+                FROM station_beacon_copy b JOIN station_copy s ON s.station_id = b.station_id
+                WHERE b.beacon_id = :beaconId
+                """)
+                .param("beaconId", beaconId)
+                .query((rs, row) -> new Position(rs.getBigDecimal("latitude"), rs.getBigDecimal("longitude")))
+                .optional();
     }
 
     /** 사본에 있는 모든 대여소의 버전 */
