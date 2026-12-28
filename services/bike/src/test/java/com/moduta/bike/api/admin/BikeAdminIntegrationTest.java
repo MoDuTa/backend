@@ -588,7 +588,7 @@ select registration_hash=encode(sha256(convert_to('["001","API-BIK-11","서울",
     com.moduta.bike.infra.event.CenterIntakeListener intakes;
 
     @Test
-    @DisplayName("F-BIK-09 같은 입고 ID는 한 작업으로 보존하고 충돌 경보도 한 번만 발행")
+    @DisplayName("F-BIK-09 타 지역 경보 뒤에도 같은 입고 ID의 지역 내 작업과 충돌 경보를 각각 한 번만 생성")
     void intakeOnce() throws Exception {
         when(tenant.status()).thenReturn(source("READY", true, 1));
         String no = body(register(KEY, STANDARD).andExpect(status().isCreated()))
@@ -600,6 +600,17 @@ select registration_hash=encode(sha256(convert_to('["001","API-BIK-11","서울",
                 .param(KEY2)
                 .update();
         var time = java.time.OffsetDateTime.parse("2026-12-28T01:00:00Z");
+        var foreign = new com.moduta.common.event.EventEnvelope(
+                numbers.nextUuid(),
+                "EV-FOP-02",
+                1,
+                time,
+                "002",
+                json.createObjectNode().put("intakeId", KEY).put("tenantId", "002"));
+        intakes.handle(foreign);
+        intakes.handle(foreign);
+        assertThat(count("repair_task")).isZero();
+        assertThat(count("ops_alert")).isOne();
         for (int i : List.of(0, 0, 1, 1)) {
             var payload = json.createObjectNode()
                     .put("intakeId", KEY)
@@ -614,14 +625,10 @@ select registration_hash=encode(sha256(convert_to('["001","API-BIK-11","서울",
                         .query(Integer.class)
                         .single())
                 .isOne();
-        assertThat(jdbc.sql("select count(*) from ops_alert where alert_type='BAD_INTAKE'")
-                        .query(Integer.class)
-                        .single())
-                .isOne();
-        assertThat(jdbc.sql("select count(*) from outbox_event where event_type='EV-COM-01'")
-                        .query(Integer.class)
-                        .single())
-                .isOne();
+        assertThat(jdbc.sql("""
+                select a.source_key from ops_alert a join outbox_event o on o.event_id=a.outbox_event_id
+                where a.alert_type='BAD_INTAKE' and o.event_type='EV-COM-01'
+                """).query(String.class).list()).containsExactlyInAnyOrder("FOREIGN:" + KEY, KEY);
     }
 
     @Test
@@ -669,7 +676,7 @@ select registration_hash=encode(sha256(convert_to('["001","API-BIK-11","서울",
         assertThat(jdbc.sql("select source_key from ops_alert")
                         .query(String.class)
                         .single())
-                .isEqualTo(KEY);
+                .isEqualTo("FOREIGN:" + KEY);
         assertThat(jdbc.sql("select payload->>'businessId' from outbox_event where event_type='EV-COM-01'")
                         .query(String.class)
                         .single())

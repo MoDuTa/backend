@@ -88,7 +88,9 @@ public class ReceiveCenterIntake {
     private void alert(EventEnvelope event, String region) {
         String id = event.payload().path("intakeId").asString("");
         // 경보 저장과 발행에는 형식을 확인한 입고 번호 또는 봉투의 이벤트 번호만 사용한다.
-        String key = BikeNumber.isRequestKey(id) ? id : event.eventId().toString();
+        String businessId = BikeNumber.isRequestKey(id) ? id : event.eventId().toString();
+        // 다른 지자체의 통지가 같은 번호의 관할 지역 충돌 경보를 막지 않도록 저장 키만 분리한다.
+        String key = region.equals(event.tenantId()) ? businessId : "FOREIGN:" + businessId;
         jdbc.sql("select pg_advisory_xact_lock(hashtext(?))")
                 .param("BAD_INTAKE:" + key)
                 .query((r, i) -> true)
@@ -106,7 +108,7 @@ public class ReceiveCenterIntake {
                 now.plusHours(24).toString(),
                 "URGENT",
                 cause,
-                key,
+                businessId,
                 Map.of("tenantId", region));
         var eventId = outbox.add(OutboxEvent.of(ALERT, "ops-alert-requested", cause, alert));
         jdbc.sql("insert into ops_alert(alert_id,alert_type,source_key,outbox_event_id) values(?,'BAD_INTAKE',?,?)")
