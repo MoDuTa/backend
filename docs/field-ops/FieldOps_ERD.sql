@@ -8,7 +8,7 @@ BEGIN;
 
 -- 모두타   /   FieldOps · 현장 작업(지자체 001 예시)   /   r001_field_ops
 -- 기준  FieldOps_ERD.md · 공통 API·DB 규격 5·7·10장
--- 업무 28개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 29개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 같은 이름의 테이블이 이미 있으면 실패한다.
 
 CREATE SCHEMA IF NOT EXISTS r001_field_ops;
@@ -836,6 +836,28 @@ COMMENT ON COLUMN copy_sync.last_success_at IS '마지막으로 끝까지 마친
 COMMENT ON COLUMN copy_sync.created_at IS '생성 시각';
 COMMENT ON COLUMN copy_sync.updated_at IS '최종 변경 시각';
 
+-- 3.29  권역·기사 소속·재배치 출발 시간 변경 한 건의 감사 기록
+CREATE TABLE assignment_audit (
+    audit_id                            bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+    request_id                          text NOT NULL,
+    operator_id                         varchar(40) NOT NULL,
+    target_type                         varchar(16) NOT NULL,
+    target_id                           varchar(40) NOT NULL,
+    before_value                        jsonb NOT NULL,
+    after_value                         jsonb NOT NULL,
+    created_at                          timestamptz DEFAULT now() NOT NULL,
+    CONSTRAINT pk_assignment_audit PRIMARY KEY (audit_id)
+);
+COMMENT ON TABLE assignment_audit IS '권역·기사 소속·재배치 출발 시간 변경 한 건의 감사 기록';
+COMMENT ON COLUMN assignment_audit.audit_id IS '감사 기록 번호 [F-FOP-01·02·04]';
+COMMENT ON COLUMN assignment_audit.request_id IS '요청 추적 번호(X-Request-ID) [NF-FOP-03]';
+COMMENT ON COLUMN assignment_audit.operator_id IS '변경한 관리자 계정 번호 [F-FOP-01·02·04]';
+COMMENT ON COLUMN assignment_audit.target_type IS '변경 대상 구분 [F-FOP-01·02·04]';
+COMMENT ON COLUMN assignment_audit.target_id IS '변경 대상 번호(센터·기사·지자체 번호) [F-FOP-01·02·04]';
+COMMENT ON COLUMN assignment_audit.before_value IS '변경 전 값 스냅샷 [F-FOP-01·02·04]';
+COMMENT ON COLUMN assignment_audit.after_value IS '변경 후 값 스냅샷 [F-FOP-01·02·04]';
+COMMENT ON COLUMN assignment_audit.created_at IS '기록 시각';
+
 -- 02  유일 제약과 검사 제약
 
 -- center_copy
@@ -1165,6 +1187,12 @@ ALTER TABLE copy_sync
     ADD CONSTRAINT ck_csync_target CHECK (
         target IN ('STATION','CENTER','DRIVER','TENANT')
     );  -- 허용된 대상만 저장
+
+-- assignment_audit
+ALTER TABLE assignment_audit
+    ADD CONSTRAINT ck_assignment_audit_target_type CHECK (
+        target_type IN ('REGIONS','DRIVER','DEPARTURE_TIMES')
+    );  -- 허용된 감사 대상 구분만 저장
 
 -- 03  외래 키(같은 스키마 안에서만)
 
