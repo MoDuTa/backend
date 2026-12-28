@@ -593,9 +593,9 @@ Authorization: Bearer <access-token>
 
 <a id="api-mil-09" name="api-mil-09"></a>
 
-### 2.9 API-MIL-09 지자체 절감 효과용 마일리지 집계
+### 2.9 API-MIL-09 지자체 정책 효과용 마일리지 집계
 
-- GET `/admin/mileage/summary` · F-MIL-04 정책 효과 · 화면용 마일리지 조회(지자체 절감 효과) · D-MIL-01
+- GET `/admin/mileage/summary` · F-MIL-04 정책 효과 · 화면용 마일리지 조회(지자체 정책 효과) · D-MIL-01
 - 지자체 MASTER·GENERAL. 대상은 `X-User-Tenant-ID`의 소속 지자체로 고정하고 요청에 다른 지자체를 넣어도 쓰지 않습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
