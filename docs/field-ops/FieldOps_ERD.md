@@ -1,7 +1,7 @@
 # 현장 작업(field-ops) 서비스 ERD
 
 - 서비스와 담당 · field-ops(현장 작업) / 규성(원 담당 예림)
-- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) (2026-12-24 개정) · F-FOP-01~13, D-FOP-01~37
+- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) (2026-12-28 개정) · F-FOP-01~13, D-FOP-01~37
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_field_ops` · 예시 `r001_field_ops` / DB 계정 `r001_field_ops_app`
 - 실행용 정의 · [FieldOps_ERD.sql](./FieldOps_ERD.sql). 지자체 001의 예시이고, 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -1328,7 +1328,7 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
-| `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 업무 통계의 조회 기간이 최대 1년이고 현장 이력 추적을 위해 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 전 보존은 7장 | F-FOP-04, 부록 B.3 |
+| `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 업무 통계의 조회 기간이 최대 1년이고 현장 이력 추적을 위해 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 시 지역 DB와 함께 삭제하며, 철거 전에 따로 내보내는 것은 `intake`·`closure_handover` 증빙뿐임(D-FOP-23) | F-FOP-04, D-FOP-23, 부록 B.3 |
 | `intake`, `closure_handover` | 입고·인계 확정 시각부터 5년(안) | bike가 입고 번호를 증빙 참조로 남기므로 그 정비 작업이 남아 있는 동안 지우지 않음. 철거 전에 입고 번호를 키로 인프라 보관처에 내보냄(D-FOP-23). 보관처 연결 방식과 보존 연수는 인프라팀과 맞춤 | D-FOP-20, D-FOP-23 |
 | `driver_session`, `driver_stop_lock` | 종료·판정 시각부터 5년(안) | 기사 계정이 없어져도 기사 번호만 남음(이름은 `driver`에만 있음) | D-FOP-02·07 |
 | `driver`, `carried_bike` | 계속 둠 | 계정 사용 중지 뒤에도 적재량과 이력 연결을 위해 행을 둠. 위치는 세션 종료 때 비움. 이름은 account에서 계정이 지워지면 하루 한 번 대조에서 함께 비우는 것으로 잡음(7장) | NF-FOP-02, R-FOP-03 |
