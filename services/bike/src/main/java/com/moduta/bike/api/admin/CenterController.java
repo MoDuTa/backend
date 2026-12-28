@@ -1,6 +1,8 @@
 package com.moduta.bike.api.admin;
 
-import com.moduta.bike.application.MaintenanceCenters;
+import com.moduta.bike.application.ListCenters;
+import com.moduta.bike.application.RegisterCenter;
+import com.moduta.bike.application.UpdateCenter;
 import com.moduta.bike.domain.BikeSnapshots.Center;
 import com.moduta.common.core.idempotency.IdempotencyKey;
 import com.moduta.common.core.response.ApiResponse;
@@ -17,7 +19,9 @@ import tools.jackson.databind.JsonNode;
 @RequiredArgsConstructor
 public class CenterController {
     private final BikeAccess access;
-    private final MaintenanceCenters centers;
+    private final ListCenters listCenters;
+    private final RegisterCenter registerCenter;
+    private final UpdateCenter updateCenter;
 
     @GetMapping
     public PageResponse<Center> list(
@@ -26,19 +30,19 @@ public class CenterController {
             @RequestParam(required = false) @Nullable String cursor,
             @RequestParam(defaultValue = "20") int size) {
         access.local(user);
-        return centers.list(useStatus, cursor, size);
+        return listCenters.execute(useStatus, cursor, size);
     }
 
     @PostMapping
     public ResponseEntity<?> create(CurrentUser user, IdempotencyKey key, @RequestBody JsonNode body) {
         access.local(user);
-        var response = centers.register(key, body);
+        var response = registerCenter.execute(key, body);
         return ResponseEntity.status(response.status()).body(response.body());
     }
 
     @PatchMapping("/{centerId}")
     public ApiResponse<Center> update(CurrentUser user, @PathVariable String centerId, @RequestBody JsonNode body) {
         access.local(user);
-        return ApiResponse.of(centers.update(centerId, user.userId(), body));
+        return ApiResponse.of(updateCenter.execute(centerId, user.userId(), body));
     }
 }
