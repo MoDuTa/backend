@@ -1,5 +1,6 @@
 package com.moduta.simulator.application.device;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.application.device.dto.PlaceTenantBikesResult;
 import com.moduta.simulator.domain.action.ConsoleAction;
 import com.moduta.simulator.domain.action.ConsoleActionRepository;
@@ -12,8 +13,8 @@ import com.moduta.simulator.domain.device.PlacementFailure.Reason;
 import com.moduta.simulator.domain.device.StationSpace;
 import com.moduta.simulator.domain.device.VirtualDeviceRepository;
 import com.moduta.simulator.domain.device.VirtualLocationRepository;
-import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
@@ -31,12 +32,15 @@ public class PlaceTenantBikes {
     private final VirtualDeviceRepository devices;
     private final VirtualLocationRepository locations;
     private final ConsoleActionRepository actions;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     @Transactional
     public PlaceTenantBikesResult execute(String operatorId, String tenantId) {
         // 대여소를 모두 잡고 센다. 두 요청이 겹쳐도 거치대 수를 넘지 않는다
-        List<StationSpace> spaces = stations.lockOperating(tenantId, OffsetDateTime.now(clock));
+        List<String> stationIds = stations.lockOperating(tenantId);
+        // 대여소를 기다리는 사이 도착한 자전거도 세도록 잡은 뒤에 읽는다
+        OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
+        List<StationSpace> spaces = stations.findSpaces(stationIds, now);
         List<PlacementCandidate> candidates = devices.findCandidates(devices.lockInWarehouse(tenantId), true);
         List<String> placeable = candidates.stream()
                 .filter(PlacementCandidate::isPlaceable)
@@ -47,7 +51,6 @@ public class PlaceTenantBikes {
                 .map(candidate -> new PlacementFailure(candidate.bikeNo(), Reason.OPEN_OR_IN_SESSION))
                 .toList();
         Map<String, String> assigned = StationSpace.distribute(spaces, placeable);
-        OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
         int placed = locations.placeFromWarehouse(assigned, now);
         PlaceTenantBikesResult result = PlaceTenantBikesResult.builder()
                 .placedCount(placed)

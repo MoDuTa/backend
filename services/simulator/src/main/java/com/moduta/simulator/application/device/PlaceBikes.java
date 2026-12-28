@@ -1,6 +1,7 @@
 package com.moduta.simulator.application.device;
 
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.application.device.dto.PlaceBikesCommand;
 import com.moduta.simulator.application.device.dto.PlaceBikesResult;
 import com.moduta.simulator.domain.SimulatorErrorCode;
@@ -15,8 +16,8 @@ import com.moduta.simulator.domain.device.PlacementFailure;
 import com.moduta.simulator.domain.device.PlacementFailure.Reason;
 import com.moduta.simulator.domain.device.VirtualDeviceRepository;
 import com.moduta.simulator.domain.device.VirtualLocationRepository;
-import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,7 +41,7 @@ public class PlaceBikes {
     private final VirtualDeviceRepository devices;
     private final VirtualLocationRepository locations;
     private final ConsoleActionRepository actions;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     @Transactional
     public PlaceBikesResult execute(PlaceBikesCommand command) {
@@ -66,7 +67,7 @@ public class PlaceBikes {
                 placed.add(candidate);
             }
         }
-        OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
+        OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         locations.place(
                 placed.stream().map(PlacementCandidate::deviceId).toList(),
                 command.getPlaceType().getLocationType(),

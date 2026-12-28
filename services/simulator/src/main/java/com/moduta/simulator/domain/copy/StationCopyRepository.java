@@ -70,18 +70,22 @@ public class StationCopyRepository {
                 .list();
     }
 
-    /**
-     * 그 지자체의 운영 대여소를 모두 잡고 지금 놓인 수를 센다. 잡기 전에 세면 함께 놓는 요청의 결과를 놓친다. 도착 시각이 지난 단말은 아직 확정하지 않았어도 놓인
-     * 것으로 센다.
-     */
-    public List<StationSpace> lockOperating(String tenantId, OffsetDateTime now) {
-        List<String> stationIds =
-                jdbc.sql("""
+    /** 그 지자체의 운영 대여소를 번호순으로 모두 잡는다. */
+    public List<String> lockOperating(String tenantId) {
+        return jdbc.sql("""
                 SELECT station_id FROM station_copy
                 WHERE tenant_id = :tenantId AND status = 'OPERATING'
                 ORDER BY station_id
                 FOR UPDATE
                 """).param("tenantId", tenantId).query(String.class).list();
+    }
+
+    /**
+     * 대여소마다 지금 놓인 수를 센다. {@link #lockOperating}으로 잡은 뒤에 센다. 잡기 전에 세면 함께 놓는 요청의 결과를 놓친다.
+     *
+     * @param now 대여소를 잡은 뒤에 읽은 DB 시각. 도착 시각이 지난 단말은 아직 확정하지 않았어도 놓인 것으로 센다
+     */
+    public List<StationSpace> findSpaces(Collection<String> stationIds, OffsetDateTime now) {
         return jdbc.sql("""
                 SELECT s.station_id, s.capacity,
                        (SELECT count(*) FROM virtual_location l

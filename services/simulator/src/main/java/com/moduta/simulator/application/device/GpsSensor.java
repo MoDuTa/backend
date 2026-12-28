@@ -38,7 +38,7 @@ class GpsSensor {
         if (stoppedAt == null) {
             return List.of();
         }
-        // 놓기는 pod의 시계로 멈춘 시각을 남겨 잠근 시각보다 조금 늦을 수 있다
+        // DB를 바꿔 이어받으면 시각이 조금 뒤로 가서 멈춘 시각이 잠근 시각보다 늦을 수 있다
         OffsetDateTime from = stoppedAt.isBefore(lockedAt) ? stoppedAt : lockedAt;
         long last = Duration.between(from, lockedAt).toSeconds() + SECONDS_AFTER_LOCK;
         List<OffsetDateTime> times = LongStream.rangeClosed(Math.max(0, last - LOCK_POINTS + 1), last)

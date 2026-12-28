@@ -37,7 +37,7 @@ public class VirtualLocationRepository {
 
     /**
      * 지금 위도. {@code virtual_location l}과 그 대여소 {@code station_copy s}(LEFT JOIN), {@code :now}가 있는 조회에 넣는다. 이동 중이면 출발과 도착
-     * 사이를 지난 시간만큼 나눠 계산한다(R-SIM-03).
+     * 사이를 지난 시간만큼 나눠 계산하고, 대여소에 도착했으면 그 대여소의 지금 좌표다(R-SIM-03).
      */
     static final String LATITUDE_NOW = coordinateAt("latitude", "CAST(:now AS timestamptz)");
 
@@ -305,9 +305,11 @@ public class VirtualLocationRepository {
 
     private static String coordinateAt(String column, String time) {
         return """
-                ROUND(CASE l.location_type
-                    WHEN 'STATION' THEN s.%1$s
-                    WHEN 'MOVING' THEN l.move_from_%1$s + (l.move_to_%1$s - l.move_from_%1$s) * COALESCE(LEAST(1, GREATEST(0,
+                ROUND(CASE
+                    WHEN l.location_type = 'STATION' THEN s.%1$s
+                    WHEN l.location_type = 'MOVING' AND l.move_to_type = 'STATION' AND l.move_arrive_at <= %2$s
+                        THEN (SELECT a.%1$s FROM station_copy a WHERE a.station_id = l.move_to_station_id)
+                    WHEN l.location_type = 'MOVING' THEN l.move_from_%1$s + (l.move_to_%1$s - l.move_from_%1$s) * COALESCE(LEAST(1, GREATEST(0,
                         EXTRACT(EPOCH FROM %2$s - l.move_started_at)
                         / NULLIF(EXTRACT(EPOCH FROM l.move_arrive_at - l.move_started_at), 0))), 1)
                     ELSE l.%1$s END, 7)""".formatted(column, time);

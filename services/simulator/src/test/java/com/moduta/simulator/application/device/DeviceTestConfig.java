@@ -15,6 +15,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 가상 단말 시험이 함께 쓰는 시계와 자료 */
 @TestConfiguration(proxyBeanMethods = false)
@@ -46,6 +47,11 @@ public class DeviceTestConfig {
         return new AppFixture(devices, serverKeys, find, respond, unlock, handle);
     }
 
+    @Bean
+    HeldRows heldRows(JdbcClient jdbc, TransactionTemplate transaction) {
+        return new HeldRows(jdbc, transaction);
+    }
+
     public record DeviceFixture(
             JdbcClient jdbc, LoadDeviceKeys loadKeys, ApplyBikeChange bikeChange, ApplyStationChange stationChange) {
 
@@ -74,6 +80,12 @@ public class DeviceTestConfig {
 
         public void changeStation(String stationId, long version, int capacity, String status, String... beaconIds) {
             stationChange.execute(station(stationId, version, capacity, status, beaconIds));
+        }
+
+        /** 대여소의 좌표를 바꾼다. */
+        public void relocateStation(String stationId, long version, double latitude, double longitude) {
+            stationChange.execute(StationSnapshot.of(
+                    stationId, stationId.substring(0, 3), latitude, longitude, "OPERATING", 5, version, List.of()));
         }
 
         public static StationSnapshot station(

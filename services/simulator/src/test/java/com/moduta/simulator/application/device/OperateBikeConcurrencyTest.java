@@ -23,14 +23,10 @@ import com.moduta.simulator.domain.device.Destination;
 import com.moduta.simulator.domain.device.DestinationType;
 import com.moduta.simulator.domain.device.LockOutcome;
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.LockSupport;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -39,8 +35,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.transaction.support.TransactionTemplate;
 
 @IntegrationTest
 @SpringBootTest
@@ -59,7 +53,7 @@ class OperateBikeConcurrencyTest {
     HandleSessionRequest handleSessionRequest;
 
     @Autowired
-    TransactionTemplate transaction;
+    HeldRows rows;
 
     @Autowired
     AppFixture app;
@@ -134,22 +128,41 @@ class OperateBikeConcurrencyTest {
         operate(BikeOperation.MOVE, TO_STATION, 60);
         clock.moveTo(START.plusSeconds(60).toZonedDateTime());
 
-        Future<OperateBikeResult> moving = whileHolding(
+        Future<OperateBikeResult> moving = rows.whileHolding(
                 "SELECT 1 FROM station_copy WHERE station_id = '001-S1' FOR UPDATE",
                 () -> operate(BikeOperation.MOVE, new Destination(DestinationType.STATION, "001-S2", null, null), null),
-                () -> app.devices()
-                        .jdbc()
-                        .sql("SELECT 1 FROM station_copy WHERE station_id = '001-S2' FOR UPDATE")
-                        .query()
-                        .listOfRows());
+                () -> rows.hold("SELECT 1 FROM station_copy WHERE station_id = '001-S2' FOR UPDATE"));
 
         assertThat(moving.get(10, TimeUnit.SECONDS).getStationId()).isEqualTo("001-S2");
     }
 
     @Test
+    @DisplayName("ERD 3.2 옮길 곳이 없는 잠그기도 도착한 대여소를 단말보다 먼저 잡아, 놓기와 서로 기다리지 않는다")
+    void locksArrivedStationBeforeLocking() throws Exception {
+        waitsForStationWithoutDevice(() -> operate(BikeOperation.LOCK, null, null));
+    }
+
+    @Test
+    @DisplayName("ERD 3.2 1분 주기도 도착한 대여소를 단말보다 먼저 잡아, 놓기와 서로 기다리지 않는다")
+    void locksArrivedStationInSchedule() throws Exception {
+        waitsForStationWithoutDevice(() -> {
+            lockArrivedBikes.execute();
+            return null;
+        });
+    }
+
+    @Test
+    @DisplayName("ERD 3.2 앱 요청도 도착한 대여소를 단말보다 먼저 잡아, 놓기와 서로 기다리지 않는다")
+    void locksArrivedStationInAppRequest() throws Exception {
+        String candidate = app.candidate();
+        waitsForStationWithoutDevice(() -> handleSessionRequest.execute(
+                AppFixture.command(candidate, SESSION_END, RENTAL, proof(SESSION_KEY, SESSION_END, RENTAL, 1))));
+    }
+
+    @Test
     @DisplayName("F-SIM-03 E2 단말을 기다리는 사이 식별번호가 떨어졌으면 거절한다")
     void rejectsBikeUnlinkedWhileWaiting() throws Exception {
-        Future<OperateBikeResult> locking = whileHolding(
+        Future<OperateBikeResult> locking = rows.whileHolding(
                 "SELECT 1 FROM virtual_device FOR UPDATE",
                 () -> operate(BikeOperation.LOCK, null, null),
                 () -> app.devices().changeBike(BIKE, 2, null));
@@ -164,26 +177,18 @@ class OperateBikeConcurrencyTest {
         assertThat(app.devices().count("lock_result")).isZero();
     }
 
-    /** 한 트랜잭션이 행을 잡은 채 {@code call}이 그 트랜잭션을 기다리게 한 다음, 같은 트랜잭션에서 {@code then}을 하고 커밋한다. */
-    private Future<OperateBikeResult> whileHolding(String lockSql, Callable<OperateBikeResult> call, Runnable then) {
-        try (ExecutorService other = Executors.newSingleThreadExecutor()) {
-            return Objects.requireNonNull(transaction.execute(status -> {
-                JdbcClient jdbc = app.devices().jdbc();
-                jdbc.sql(lockSql).query().listOfRows();
-                Future<OperateBikeResult> result = other.submit(call);
-                long giveUpAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (jdbc.sql(
-                                        "SELECT count(*) FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))")
-                                .query(Integer.class)
-                                .single()
-                        == 0) {
-                    assertThat(System.nanoTime()).as("기다리는 요청이 없다").isLessThan(giveUpAt);
-                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
-                }
-                then.run();
-                return result;
-            }));
-        }
+    /** 일괄 놓기가 대여소를 잡은 사이에 온 요청이 단말을 먼저 잡지 않았는지, 이어서 단말을 잡아 확인한다. */
+    private void waitsForStationWithoutDevice(Callable<?> request) throws Exception {
+        operate(BikeOperation.MOVE_LOCK, TO_STATION, 60);
+        clock.moveTo(START.plusSeconds(60).toZonedDateTime());
+
+        Future<?> arriving = rows.whileHolding(
+                "SELECT 1 FROM station_copy WHERE station_id = '001-S1' FOR UPDATE",
+                request,
+                () -> rows.hold("SELECT 1 FROM virtual_device FOR UPDATE"));
+
+        arriving.get(10, TimeUnit.SECONDS);
+        assertThat(app.devices().count("lock_result")).isOne();
     }
 
     private OperateBikeResult operate(

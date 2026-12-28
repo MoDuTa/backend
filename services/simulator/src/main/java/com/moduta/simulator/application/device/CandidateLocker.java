@@ -5,7 +5,6 @@ import com.moduta.simulator.domain.anomaly.AnomalyType;
 import com.moduta.simulator.domain.device.CandidateIds;
 import com.moduta.simulator.domain.device.CandidateIds.Candidate;
 import com.moduta.simulator.domain.device.VirtualDevice;
-import com.moduta.simulator.domain.device.VirtualDeviceRepository;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -17,7 +16,6 @@ import org.springframework.stereotype.Component;
 class CandidateLocker {
 
     private final CandidateIds candidateIds;
-    private final VirtualDeviceRepository devices;
     private final AnomalySettingRepository anomalySettings;
     private final DeviceLocker deviceLocker;
 
@@ -32,7 +30,7 @@ class CandidateLocker {
         if (candidate == null) {
             return null;
         }
-        VirtualDevice device = devices.lockLinked(candidate.deviceId());
+        VirtualDevice device = deviceLocker.lockRow(candidate.deviceId());
         if (device == null) {
             return null;
         }

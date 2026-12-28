@@ -3,6 +3,7 @@ package com.moduta.simulator.application.device;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.application.device.LeverLocker.LeverLock;
 import com.moduta.simulator.domain.anomaly.AnomalySettingRepository;
+import com.moduta.simulator.domain.copy.StationCopyRepository;
 import com.moduta.simulator.domain.device.VirtualDevice;
 import com.moduta.simulator.domain.device.VirtualDeviceRepository;
 import com.moduta.simulator.domain.device.VirtualLocation;
@@ -10,6 +11,7 @@ import com.moduta.simulator.domain.device.VirtualLocationRepository;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -38,6 +40,7 @@ class DeviceLocker {
 
     private final VirtualDeviceRepository devices;
     private final VirtualLocationRepository locations;
+    private final StationCopyRepository stations;
     private final AnomalySettingRepository anomalySettings;
     private final LeverLocker levers;
     private final DatabaseTime databaseTime;
@@ -45,13 +48,25 @@ class DeviceLocker {
     /** 식별번호가 연결되지 않은 단말이면 null이다. */
     @Nullable
     SettledDevice lock(String deviceId) {
-        VirtualDevice device = devices.lockLinked(deviceId);
+        VirtualDevice device = lockRow(deviceId);
         return device == null
                 ? null
                 : settle(new LockedCandidate(device, false, anomalySettings.findDeviceAnomalies(deviceId)));
     }
 
-    /** 이미 잠근 단말에 도착을 반영한다. */
+    /**
+     * 단말 행만 잠근다. 도착을 확정하면 그 대여소의 외래 키도 잡으므로, 대여소로 가는 단말이면 대여소를 먼저 잡는다. 놓기와 순서가 같아야 서로 기다리지 않는다(ERD 3.2).
+     */
+    @Nullable
+    VirtualDevice lockRow(String deviceId) {
+        String arrivingId = locations.findMovingTo(deviceId);
+        if (arrivingId != null) {
+            stations.lockForPlacement(List.of(arrivingId));
+        }
+        return devices.lockLinked(deviceId);
+    }
+
+    /** {@link #lockRow}로 잠근 단말에 도착을 반영한다. */
     SettledDevice settle(LockedCandidate locked) {
         String deviceId = locked.device().getDeviceId();
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);

@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.moduta.common.core.testing.MovableClock;
@@ -16,6 +17,7 @@ import com.moduta.simulator.application.port.BikePort;
 import com.moduta.simulator.application.port.DeviceMessagePort;
 import com.moduta.simulator.application.port.StationPort;
 import com.moduta.simulator.application.port.VersionPage;
+import com.moduta.simulator.domain.device.TestKeys;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -56,6 +58,18 @@ class RemovedTenantTest {
 
     @Autowired
     ResendEvents resendEvents;
+
+    @Autowired
+    LockArrivedBikes lockArrivedBikes;
+
+    @Autowired
+    SendEvents sendEvents;
+
+    @Autowired
+    SendEventsBeforeUnlink sendEventsBeforeUnlink;
+
+    @Autowired
+    SendStatusReport sendStatusReport;
 
     @Autowired
     AppFixture app;
@@ -102,6 +116,51 @@ class RemovedTenantTest {
         verify(rental, never()).sendEvents(eq("002-000001"), any(), any(), any());
         verify(rental, never()).sendStatusReport(eq("002-000001"), any(), any(), any());
         assertThat(app.pendingEvents()).as("다시 넣으면 이어서 보낸다").hasSize(1);
+    }
+
+    @Test
+    @DisplayName("F-SIM-10 1단계 S1 배포 설정에서 뺀 지자체의 예약한 잠금은 하되 그 사건을 바로 보내지 않고 남겨 둔다")
+    void keepsReservedLockOfRemovedTenant() {
+        clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
+        String removed = fixture.linked("002-000001");
+        fixture.open(removed);
+        fixture.startMoving(removed);
+        clock.moveTo(DeviceTestConfig.START.plusMinutes(10).toZonedDateTime());
+
+        lockArrivedBikes.execute();
+        // 커밋한 뒤 바로 보내는 일(SendEventsScheduler)을 대신한다
+        assertThat(sendEvents.execute(removed)).isNull();
+
+        verifyNoInteractions(rental);
+        assertThat(fixture.device(removed)).containsEntry("lock_state", "LOCKED");
+        assertThat(app.pendingSeqs()).containsExactly(1L);
+    }
+
+    @Test
+    @DisplayName("F-SIM-11 E3 남은 지자체의 자산 변경으로 식별번호를 떼도, 배포 설정에서 뺀 지자체의 사건은 보내지 않고 남겨 둔다")
+    void doesNotSendBeforeUnlinkingFromRemovedTenant() {
+        clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
+        TestKeys keys = TestKeys.create();
+        fixture.load(keys);
+        fixture.changeBike("002-000001", 1, keys);
+        app.fillPending(fixture.deviceOf(keys), AppFixture.RENTAL, 1);
+
+        sendEventsBeforeUnlink.execute(DeviceFixture.bike("001-000001", 1, keys));
+
+        verifyNoInteractions(rental);
+        assertThat(app.pendingSeqs()).containsExactly(1L);
+    }
+
+    @Test
+    @DisplayName("F-SIM-10 2단계 집은 뒤 배포 설정에서 뺀 지자체의 자전거에 이어진 단말은 상태 보고를 보내지 않는다")
+    void doesNotReportAfterMovingToRemovedTenant() {
+        clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
+        String removed = fixture.linked("002-000001");
+
+        assertThat(sendStatusReport.execute(removed)).isNull();
+
+        verifyNoInteractions(rental);
+        assertThat(fixture.device(removed)).containsEntry("last_report_at", null);
     }
 
     private List<Map<String, Object>> removedSyncs() {

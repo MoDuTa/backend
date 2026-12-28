@@ -2,6 +2,7 @@ package com.moduta.simulator.application.device;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.response.PageSlice;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.web.page.CursorCodec;
 import com.moduta.simulator.application.device.dto.DeviceResult;
 import com.moduta.simulator.application.device.dto.ListDevicesCommand;
@@ -12,8 +13,7 @@ import com.moduta.simulator.domain.anomaly.AnomalySettingRepository;
 import com.moduta.simulator.domain.anomaly.AnomalyTargetType;
 import com.moduta.simulator.domain.device.DeviceStatus;
 import com.moduta.simulator.domain.device.VirtualDeviceRepository;
-import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -31,7 +31,7 @@ public class ListDevices {
     private final AnomalySettingRepository anomalies;
     private final CursorCodec cursors;
     private final DeviceResultMapper mapper;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
 
     /** 다음 쪽 키는 이미 커서로 바꾼 값이다. */
     @Transactional(readOnly = true)
@@ -46,7 +46,12 @@ public class ListDevices {
         @Nullable String after = cursors.decode(command.getCursor(), String.class, conditions);
         PageSlice<DeviceStatus, String> page = PageSlice.of(
                 devices.findStatuses(
-                        tenantId, bikeNo, stationId, after, command.getSize() + 1, OffsetDateTime.now(clock)),
+                        tenantId,
+                        bikeNo,
+                        stationId,
+                        after,
+                        command.getSize() + 1,
+                        databaseTime.now().atOffset(ZoneOffset.UTC)),
                 command.getSize(),
                 DeviceStatus::bikeNo);
         Map<String, List<AnomalySetting>> byDevice = anomalies

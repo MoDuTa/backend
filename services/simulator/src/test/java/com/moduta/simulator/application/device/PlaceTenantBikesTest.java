@@ -16,6 +16,8 @@ import com.moduta.simulator.domain.device.PlaceType;
 import com.moduta.simulator.domain.device.PlacementFailure;
 import com.moduta.simulator.domain.device.PlacementFailure.Reason;
 import java.util.List;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,9 @@ class PlaceTenantBikesTest {
 
     @Autowired
     DeviceFixture fixture;
+
+    @Autowired
+    HeldRows rows;
 
     @Test
     @DisplayName("F-SIM-02 A1 창고에 있는 자전거를 운영 대여소에만 거치대 수 안에서 고르게 놓고 나머지는 창고에 남긴다")
@@ -94,19 +99,31 @@ class PlaceTenantBikesTest {
     void countsArrivedBikes() {
         clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
         fixture.changeStation("001-S1", 1, 1, "OPERATING");
-        fixture.linked("001-000001");
-        operateBike.execute(OperateBikeCommand.builder()
-                .operatorId(DeviceTestConfig.ROOT)
-                .bikeNo("001-000001")
-                .operation(BikeOperation.MOVE)
-                .destination(new Destination(DestinationType.STATION, "001-S1", null, null))
-                .travelSeconds(60)
-                .build());
+        moveToStation("001-000001", "001-S1", 60);
         fixture.linked("001-000002");
         clock.moveTo(DeviceTestConfig.START.plusSeconds(60).toZonedDateTime());
 
         PlaceTenantBikesResult result = placeTenantBikes.execute(DeviceTestConfig.ROOT, "001");
 
+        assertThat(result.getPlacedCount()).isZero();
+        assertThat(result.getRemainingCount()).isOne();
+    }
+
+    @Test
+    @DisplayName("F-SIM-02 A1 ERD 3.2 대여소를 기다리는 사이 도착한 자전거도 놓인 수에 더해 거치대 수를 넘지 않는다")
+    void countsBikesArrivedWhileWaiting() throws Exception {
+        clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
+        fixture.changeStation("001-S1", 1, 1, "OPERATING");
+        moveToStation("001-000001", "001-S1", 60);
+        fixture.linked("001-000002");
+        clock.moveTo(DeviceTestConfig.START.plusSeconds(59).toZonedDateTime());
+
+        Future<PlaceTenantBikesResult> placing = rows.whileHolding(
+                "SELECT 1 FROM station_copy WHERE station_id = '001-S1' FOR UPDATE",
+                () -> placeTenantBikes.execute(DeviceTestConfig.ROOT, "001"),
+                () -> clock.moveTo(DeviceTestConfig.START.plusSeconds(60).toZonedDateTime()));
+
+        PlaceTenantBikesResult result = placing.get(10, TimeUnit.SECONDS);
         assertThat(result.getPlacedCount()).isZero();
         assertThat(result.getRemainingCount()).isOne();
     }
@@ -178,6 +195,17 @@ class PlaceTenantBikesTest {
         // 목록 놓기는 이미 놓인 자전거도 옮기므로 어느 쪽이 먼저든 모두 S2에 있다
         assertThat(placedAt("001-S2")).isEqualTo(4);
         assertThat(placedAt("001-S1")).isZero();
+    }
+
+    private void moveToStation(String bikeNo, String stationId, int travelSeconds) {
+        fixture.linked(bikeNo);
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(DeviceTestConfig.ROOT)
+                .bikeNo(bikeNo)
+                .operation(BikeOperation.MOVE)
+                .destination(new Destination(DestinationType.STATION, stationId, null, null))
+                .travelSeconds(travelSeconds)
+                .build());
     }
 
     private void linkBikes(int count) {

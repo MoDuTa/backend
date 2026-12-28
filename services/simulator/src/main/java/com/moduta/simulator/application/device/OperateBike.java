@@ -86,7 +86,7 @@ public class OperateBike {
      */
     private void lockStations(String deviceId, @Nullable String destinationId) {
         if (destinationId == null) {
-            // 도착한 대여소 하나만 잡게 되므로 순서가 엇갈리지 않는다
+            // 앞선 이동의 도착 대여소 하나뿐이라 단말을 잠글 때 먼저 잡는다
             return;
         }
         String arrivingId = locations.findMovingTo(deviceId);

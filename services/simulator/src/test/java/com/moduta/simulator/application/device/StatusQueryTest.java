@@ -144,6 +144,36 @@ class StatusQueryTest {
     }
 
     @Test
+    @DisplayName("R-SIM-03 이동하는 사이 대여소의 좌표가 바뀌었으면, 도착을 확정하기 전에도 확정한 뒤와 같은 지금 대여소 좌표를 답한다")
+    void showsCurrentStationCoordinates() {
+        fixture.changeStation("001-S1", 1, 5, "OPERATING");
+        fixture.linked("001-000001");
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(DeviceTestConfig.ROOT)
+                .bikeNo("001-000001")
+                .operation(BikeOperation.MOVE)
+                .destination(new Destination(DestinationType.STATION, "001-S1", null, null))
+                .travelSeconds(60)
+                .build());
+        fixture.relocateStation("001-S1", 2, 37.6, 127.1);
+        clock.moveTo(DeviceTestConfig.START.plusSeconds(60).toZonedDateTime());
+
+        DeviceResult arrived =
+                devices(null, "001-000001", null, null, 50).items().getFirst();
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(DeviceTestConfig.ROOT)
+                .bikeNo("001-000001")
+                .operation(BikeOperation.STOP)
+                .build());
+        DeviceResult settled =
+                devices(null, "001-000001", null, null, 50).items().getFirst();
+
+        assertThat(List.of(arrived, settled))
+                .extracting(DeviceResult::getLocationType, DeviceResult::getLatitude, DeviceResult::getLongitude)
+                .containsOnly(tuple("STATION", 37.6, 127.1));
+    }
+
+    @Test
     @DisplayName("API-SIM-07 이동 중인 단말은 지금 계산한 좌표를, 창고에 있는 단말은 빈 좌표를 답한다")
     void showsCurrentCoordinates() {
         fixture.startMoving(fixture.linked("001-000001"));

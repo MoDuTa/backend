@@ -1,5 +1,6 @@
 package com.moduta.simulator.application.device;
 
+import com.moduta.common.core.deployment.ModutaProperties;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.simulator.application.device.DeviceLocker.SettledDevice;
 import com.moduta.simulator.application.port.DeviceMessagePort;
@@ -58,6 +59,7 @@ public class SendStatusReport {
     private final DeviceSigner signer;
     private final BleProperties ble;
     private final DeviceMessagePort rental;
+    private final ModutaProperties deployment;
     private final TransactionTemplate transaction;
 
     /**
@@ -85,7 +87,7 @@ public class SendStatusReport {
         return null;
     }
 
-    /** 식별번호를 뗐거나 LTE 끊김 재현이면(E1) 비어 있다. LTE가 끊겨도 도착과 비콘 인식은 그대로 반영한다. */
+    /** 식별번호를 뗐거나 LTE 끊김 재현이거나(E1) 배포 설정에서 뺀 지자체면 비어 있다. LTE가 끊겨도 도착과 비콘 인식은 그대로 반영한다. */
     private Optional<Report> prepare(String deviceId) {
         SettledDevice settled = deviceLocker.lock(deviceId);
         if (settled == null) {
@@ -98,7 +100,8 @@ public class SendStatusReport {
         BeaconSighting recent = beacons.scan(device, location, now)
                 .orRecent(location.getRecentBeacons())
                 .seenSince(device.getBootedAt());
-        if (locked.has(AnomalyType.LTE_DOWN)) {
+        // 집은 뒤에 배포 설정에서 뺀 지자체의 자전거로 이어졌을 수 있다
+        if (locked.has(AnomalyType.LTE_DOWN) || !deployment.tenants().contains(device.getTenantId())) {
             return Optional.empty();
         }
         DeviceSession session = sessions.find(deviceId);
