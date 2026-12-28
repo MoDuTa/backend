@@ -61,10 +61,36 @@ class SignupAccounts {
 
     static final class PhoneConflict extends RuntimeException {}
 
-    void profile(String id, SignupPhones.Phone key, String phone, String name, Instant now) {
+    private String birthDateKey(String phone, String birthDate, long version) {
+        return data.digest("birth-date", version, "PHONE_BIRTH_DATE", phone, birthDate);
+    }
+
+    String pendingPasswordHash(String id, String phone, String birthDate) {
+        return jdbc.sql("""
+                SELECT password_hash, birth_date_key, birth_date_key_version
+                FROM account JOIN citizen_profile USING (account_id)
+                WHERE account_id=? AND status='JOINING' AND birth_date_key IS NOT NULL
+                """)
+                .param(id)
+                .query((r, n) -> {
+                    var key = birthDateKey(phone, birthDate, r.getLong("birth_date_key_version"));
+                    if (!key.equals(r.getString("birth_date_key"))) throw ACC_SIGNUP_PROOF_INVALID.failure();
+                    return r.getString("password_hash");
+                })
+                .optional()
+                .orElseThrow(ACC_SIGNUP_PROOF_INVALID::failure);
+    }
+
+    void profile(String id, SignupPhones.Phone key, String phone, String name, String birthDate, Instant now) {
         var v = data.version("identity");
-        if (jdbc.sql(
-                                "INSERT INTO citizen_profile(account_id,role_code,phone_key,phone_key_version,phone_cipher,verified_at,identity_key,identity_key_version,identity_key_source,name_cipher) VALUES (?,'CITIZEN',?,?,?,?,?,?,'PHONE_NAME',?) ON CONFLICT (phone_key) WHERE phone_key IS NOT NULL DO NOTHING")
+        long birthDateVersion = data.version("birth-date");
+        if (jdbc.sql("""
+                                INSERT INTO citizen_profile(account_id,role_code,phone_key,phone_key_version,phone_cipher,
+                                    verified_at,identity_key,identity_key_version,identity_key_source,name_cipher,
+                                    birth_date_key,birth_date_key_version,birth_date_cipher)
+                                VALUES (?,'CITIZEN',?,?,?,?,?,?,'PHONE_NAME',?,?,?,?)
+                                ON CONFLICT (phone_key) WHERE phone_key IS NOT NULL DO NOTHING
+                                """)
                         .params(
                                 id,
                                 key.key(),
@@ -73,7 +99,10 @@ class SignupAccounts {
                                 Timestamp.from(now),
                                 identity(phone, name, v),
                                 v,
-                                data.seal("citizen_profile", id, "name_cipher", name))
+                                data.seal("citizen_profile", id, "name_cipher", name),
+                                birthDateKey(phone, birthDate, birthDateVersion),
+                                birthDateVersion,
+                                data.seal("citizen_profile", id, "birth_date_cipher", birthDate))
                         .update()
                 != 1) throw new PhoneConflict();
     }

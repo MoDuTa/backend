@@ -10,6 +10,7 @@ import java.util.*;
 import javax.crypto.*;
 import javax.crypto.spec.*;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.bind.Bindable;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.core.env.Environment;
@@ -43,22 +44,26 @@ public class PersonalData {
                 .keySet();
     }
 
-    private byte[] key(String purpose, long version) {
+    private byte @Nullable [] configuredKey(String purpose, long version) {
         String value = env.getProperty("moduta.account.protection." + purpose + ".keys." + version);
-        if (value == null) throw ACC_TEMPORARY_UNAVAILABLE.failure();
-        byte[] b;
+        if (value == null) return null;
         try {
-            b = Base64.getDecoder().decode(value);
+            return Base64.getDecoder().decode(value);
         } catch (IllegalArgumentException e) {
-            throw ACC_TEMPORARY_UNAVAILABLE.failure();
+            return null;
         }
-        if (b.length != 32) throw ACC_TEMPORARY_UNAVAILABLE.failure();
-        for (String other : List.of("cipher", "phone", "identity", "recovery")) {
-            if (!other.equals(purpose)
-                    && value.equals(env.getProperty("moduta.account.protection." + other + ".keys." + version(other))))
-                throw ACC_TEMPORARY_UNAVAILABLE.failure();
+    }
+
+    private byte[] key(String purpose, long version) {
+        var bytes = configuredKey(purpose, version);
+        if (bytes == null || bytes.length != 32) throw ACC_TEMPORARY_UNAVAILABLE.failure();
+        for (String other : List.of("cipher", "phone", "identity", "birth-date", "recovery")) {
+            if (other.equals(purpose)) continue;
+            var active = configuredKey(other, version(other));
+            // Base64 패딩이 달라도 같은 키를 다른 용도로 쓰지 않는다.
+            if (active != null && MessageDigest.isEqual(bytes, active)) throw ACC_TEMPORARY_UNAVAILABLE.failure();
         }
-        return b;
+        return bytes;
     }
 
     private static byte[] encode(String... fields) throws IOException {
