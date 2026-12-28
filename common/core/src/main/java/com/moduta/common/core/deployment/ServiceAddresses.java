@@ -1,5 +1,6 @@
 package com.moduta.common.core.deployment;
 
+import com.moduta.common.core.service.ServiceModule;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
@@ -24,6 +25,9 @@ public final class ServiceAddresses {
     }
 
     public String baseUrl(DeploymentNames target) {
+        if (ServiceModule.INFRA.serviceName().equals(target.serviceName())) {
+            throw new IllegalStateException("infra는 호출 전용이라 서비스 주소가 없습니다");
+        }
         String address = target.address();
         return localPorts == null
                 ? "http://" + address + ":" + servicePort
