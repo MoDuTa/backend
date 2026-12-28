@@ -361,7 +361,34 @@ class TenantSyncAndCleanupIntegrationTest {
     }
 
     @Test
-    @DisplayName("F-RPT-08 일일 사본 대조는 실패(empty) 시 기존 사본을 유지하고, 정상 응답 시 더 큰 번호만 반영한다")
+    @DisplayName("F-RPT-08 사본 행이 없을 때 처음 받은 EV-TNT-02 APPLY로 행을 생성하고 2-pod 동시 수신에도 한 행만 저장한다")
+    void firstApplyCreatesSnapshotRowWhenAbsent() throws Exception {
+        assertThat(tenantSnapshotRepository.findSingleton()).isEmpty();
+
+        ObjectNode firstApply = json.createObjectNode()
+                .put("tenantId", "001")
+                .put("changeType", "APPLY")
+                .put("changeNo", 1)
+                .put("appliedNo", 1)
+                .put("operationStatus", "ACTIVE")
+                .put("appliedAt", T0.atOffset(KST).toString());
+        EventEnvelope event = new EventEnvelope(UUID.randomUUID(), "EV-TNT-02", 1, T0.atOffset(KST), "001", firstApply);
+
+        var outcomes = ConcurrentCalls.twice(() -> {
+            handler.onTenantStatusChanged(event);
+            return true;
+        });
+        assertThat(outcomes).allSatisfy(o -> assertThat(o.error()).isNull());
+
+        TenantSnapshot created = tenantSnapshotRepository.findSingleton().orElseThrow();
+        assertThat(created.getCurrentStatus()).isEqualTo(TenantStatus.ACTIVE);
+        assertThat(created.getAppliedNo()).isEqualTo(1L);
+        assertThat(created.getLatestChangeNo()).isEqualTo(1L);
+        assertThat(created.getReservationNo()).isNull();
+    }
+
+    @Test
+    @DisplayName("F-RPT-08 일일 사본 대조는 실패(empty) 시 기존 사본을 유지하고, 정상 응답 시 더 큰 번호만 반영하며 늦은 응답은 덮지 않는다")
     void dailyReconcilePreservesExistingOnFailureAndUpdatesOnNewer() {
         tenantSnapshotRepository.saveAndFlush(
                 TenantSnapshot.create(TenantStatus.ACTIVE, 10L, T0, T0, 10L, null, null, null));
@@ -379,5 +406,17 @@ class TenantSyncAndCleanupIntegrationTest {
         TenantSnapshot updated = tenantSnapshotRepository.findSingleton().orElseThrow();
         assertThat(updated.getCurrentStatus()).isEqualTo(TenantStatus.ENDED);
         assertThat(updated.getAppliedNo()).isEqualTo(15L);
+
+        // 늦게 온 오래된 API-TNT-29 응답(appliedNo=10, latestChangeNo=10)은 더 최신 사본(15)을 덮어쓰지 않는다
+        when(tenantPort.fetchStatus("001"))
+                .thenReturn(Optional.of(new TenantStatusSnapshot(
+                        TenantStatus.ACTIVE, 10L, T0, 10L, 10L, TenantStatus.PAUSED, T0.plusSeconds(60))));
+        assertThat(reconcileTenantSnapshot.execute()).isTrue();
+
+        TenantSnapshot afterStale = tenantSnapshotRepository.findSingleton().orElseThrow();
+        assertThat(afterStale.getCurrentStatus()).isEqualTo(TenantStatus.ENDED);
+        assertThat(afterStale.getAppliedNo()).isEqualTo(15L);
+        assertThat(afterStale.getLatestChangeNo()).isEqualTo(15L);
+        assertThat(afterStale.getReservationNo()).isNull();
     }
 }
