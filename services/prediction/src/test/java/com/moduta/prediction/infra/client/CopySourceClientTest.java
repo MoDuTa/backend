@@ -34,6 +34,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.web.client.RestClientException;
 
 /** 응답은 상대 API 명세서의 예시를 그대로 옮긴 것이다. */
 @IntegrationTest
@@ -130,6 +131,7 @@ class CopySourceClientTest {
                     "stationId":"001-      | "stationId":"002-
                     "stationVersion":7     | "stationVersion":0
                     "stationName":"가람역"  | "stationName":null
+                    "stationName":"가람역"  | "stationName":""
                     "changedAt":"2026-12-18T10:00:00+09:00" | "changedAt":null
                     "latitude":37.5665     | "latitude":97
                     "longitude":126.978    | "longitude":null
@@ -167,6 +169,15 @@ class CopySourceClientTest {
 
         assertThatExceptionOfType(RemoteCallException.class).isThrownBy(() -> stations.listVersions(null));
         assertThatIllegalArgumentException().isThrownBy(() -> tenants.getStatus());
+    }
+
+    @Test
+    @DisplayName("F-PRD-07 E1 값의 형식이 달라 응답 전체를 읽을 수 없으면 실패로 알린다")
+    void failsWithUnreadableAnswer() {
+        SOURCE.stubFor(post(urlPathEqualTo(SNAPSHOTS))
+                .willReturn(okJson(rows(STATION_ROW.replace("\"rackCount\":12", "\"rackCount\":\"많음\"")))));
+
+        assertThatExceptionOfType(RestClientException.class).isThrownBy(() -> stations.getSnapshots(List.of(STATION)));
     }
 
     private static String rows(String... rows) {

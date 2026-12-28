@@ -194,6 +194,21 @@ class PredictionEventHandlerTest {
     }
 
     @Test
+    @DisplayName("EV-FOP-01 수거만 하거나 배치만 한 방문도 남긴다. 둘의 합은 1 이상이다")
+    void recordsCollectionOnly() {
+        relocationHandler.handle(EventEnvelopes.of(
+                "EV-FOP-01",
+                "001",
+                RELOCATION_COMPLETED
+                        .replace("\"deployedQty\":4", "\"deployedQty\":0")
+                        .replace("\"collectedQty\":0", "\"collectedQty\":1")));
+
+        assertThat(rows.row("SELECT * FROM relocation_done"))
+                .containsEntry("deployed_qty", 0)
+                .containsEntry("collected_qty", 1);
+    }
+
+    @Test
     @DisplayName("EV-STN-01 대여소를 사본에 반영하고, 지자체 사본이 없으면 tenant에 한 번 물어 채운다(D-PRD-13)")
     void copiesStation() {
         stationHandler.handle(EventEnvelopes.of("EV-STN-01", "001", STATION_CHANGED));
@@ -301,6 +316,7 @@ class PredictionEventHandlerTest {
                     "visitId":"0193d4e7-1da0-7fa4-a501-f4c7b1632071" | "visitId":""
                     "stationId":"001-      | "stationId":"002-
                     "deployedQty":4        | "deployedQty":-1
+                    "deployedQty":4        | "deployedQty":0
                     "collectedQty":0       | "collectedQty":null
                     """)
     @DisplayName("EV-FOP-01 봉투와 지자체가 다르거나 계약과 다른 값이면 읽을 수 없는 이벤트로 넘긴다")
@@ -317,6 +333,7 @@ class PredictionEventHandlerTest {
                     "stationId":"001-      | "stationId":"002-
                     "stationVersion":7     | "stationVersion":0
                     "stationName":"가람역"  | "stationName":null
+                    "stationName":"가람역"  | "stationName":""
                     "latitude":37.5665     | "latitude":97
                     "rackCount":12         | "rackCount":0
                     "OPERATING"            | "OPEN"
@@ -342,6 +359,7 @@ class PredictionEventHandlerTest {
                     "appliedNo":3               | "appliedNo":null
                     "operationStatus":"ACTIVE"  | "operationStatus":"OPEN"
                     "targetStatus":"PAUSED"     | "targetStatus":null
+                    "targetStatus":"PAUSED"     | "targetStatus":"ACTIVE"
                     """)
     @DisplayName("EV-TNT-02 봉투와 지자체가 다르거나 변경 종류와 값이 맞지 않으면 반영하지 않고 읽을 수 없는 이벤트로 넘긴다")
     void rejectsWrongTenant(String from, String to) {

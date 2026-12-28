@@ -18,6 +18,8 @@ public class CopySyncRunRepository {
     /**
      * 그날의 다음 시도를 맡는다. 끝낸 대조가 있거나, 시작한 지 {@code retryAfter}가 지나지 않은 시도가 있으면 비어 있다.
      *
+     * <p>날짜가 바뀌는 때에 전날의 시도가 아직 돌고 있을 수 있어, 끝나지 않은 시도는 날짜와 관계없이 본다.
+     *
      * <p>대여소를 모두 맞췄어도 tenant가 응답하지 않아 지자체 사본이 아직 없으면 끝낸 것으로 보지 않는다(F-PRD-07 E4).
      */
     public Optional<CopySyncAttempt> claimNext(LocalDate syncDate, OffsetDateTime now, Duration retryAfter) {
@@ -29,6 +31,8 @@ public class CopySyncRunRepository {
                     WHERE started_at > :retryBefore
                        OR (result = 'SUCCEEDED'
                            AND (tenant_result <> 'NO_RESPONSE' OR EXISTS (SELECT 1 FROM tenant_snapshot)))) = 0
+                   AND NOT EXISTS (SELECT 1 FROM copy_sync_run
+                                   WHERE finished_at IS NULL AND started_at > :retryBefore)
                 ON CONFLICT (sync_date, attempt_no) DO NOTHING
                 RETURNING attempt_no
                 """)

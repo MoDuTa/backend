@@ -1162,7 +1162,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | F-PRD-05 예측 갱신 E9(담당 센터를 모르는 대여소) | 요청에서 빼고 `refresh_omission`에 `NO_CENTER`로 남김. EV-PRD-01에는 `false`·0. 남은 대여소가 하나도 없으면 예측 API를 부르지 않고 FAILED(`NO_CENTER`. 모두 재고 기록이 없어 빠졌으면 `NO_STOCK`). 지연·중단·경보는 E1·E2와 같음 |
 | F-PRD-05 예측 갱신 E10(경계 시각을 기다리는 동안 pod가 꺼짐) | 받은 결과를 버림. 다음 회차가 FAILED(`ABANDONED`)로 닫음. 이벤트 없음. 그 10분에는 유효한 정책이 없음 |
 | F-PRD-05 예측 갱신 1단계(지자체 상태가 대상 아님) | 회차를 SKIPPED(`TENANT_NOT_TARGET`)로 남김. 이벤트 없음 |
-| F-PRD-07 대여소 사본 대조 E1(station 무응답) | 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시. `copy_sync_run`에 FAILED |
+| F-PRD-07 대여소 사본 대조 E1(station 무응답, 읽을 수 없는 응답) | 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시. `copy_sync_run`에 FAILED |
 | F-PRD-07 대여소 사본 대조 E2(계약과 다른 값, 응답에 없는 대여소) | 그 대여소만 빼고 반영. `copy_sync_run`에 FAILED, 1시간(안) 뒤 다시 |
 | F-PRD-07 대여소 사본 대조 E3(대조하던 pod가 꺼짐) | 시작한 지 1시간(안)이 지나면 그 시도를 FAILED로 닫고 다음 시도 |
 | F-PRD-07 대여소 사본 대조 E4(지자체 사본이 없는데 tenant 무응답) | `copy_sync_run`에 `tenant_result = NO_RESPONSE`. 대여소 대조가 SUCCEEDED여도 1시간(안) 뒤 다시 |

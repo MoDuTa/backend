@@ -223,6 +223,29 @@ class ReconcileCopiesTest {
     }
 
     @Test
+    @DisplayName("F-PRD-07 날짜가 바뀌는 때에 전날 대조가 아직 돌고 있으면 새 날짜의 대조를 시작하지 않고, 끝난 뒤에 한다(D-PRD-12)")
+    void waitsForRunningAcrossDates() {
+        // 001은 02:01에 날짜가 바뀐다. 02:00에 시작한 전날 대조가 도는 동안 02:01에 다른 pod가 확인한다
+        clock.moveTo(START.withHour(2).toZonedDateTime());
+        when(stationPort.listVersions(null))
+                .thenAnswer(call -> {
+                    clock.advance(Duration.ofMinutes(1));
+                    reconcileCopies.execute();
+                    assertThat(rows.count("copy_sync_run")).isOne();
+                    return page(Map.of());
+                })
+                .thenReturn(page(Map.of()));
+
+        reconcileCopies.execute();
+        verify(stationPort, times(1)).listVersions(null);
+
+        clock.advance(Duration.ofMinutes(1));
+        reconcileCopies.execute();
+        assertThat(rows.texts("SELECT concat_ws(' ', sync_date, attempt_no, result) FROM copy_sync_run ORDER BY 1"))
+                .containsExactly("2026-12-28 1 SUCCEEDED", "2026-12-29 1 SUCCEEDED");
+    }
+
+    @Test
     @DisplayName("F-PRD-07 4단계 tenant가 응답하지 않으면 지금 사본을 그대로 쓰고 다음 날 맞춘다")
     void keepsTenantCopy() {
         applyTenantStatus.execute(tenant(3, "ACTIVE"));

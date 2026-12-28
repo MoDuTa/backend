@@ -45,6 +45,7 @@ public record StationSnapshot(
         String checkedId = LocalIds.requireStation(tenantId, stationId);
         long checkedVersion = requireVersion(version);
         if (name == null
+                || name.isBlank()
                 || changedAt == null
                 || latitude == null
                 || longitude == null

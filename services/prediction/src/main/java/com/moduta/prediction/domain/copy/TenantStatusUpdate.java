@@ -60,6 +60,9 @@ public final class TenantStatusUpdate {
             throw new IllegalArgumentException("지자체 상태의 예정이 계약과 다릅니다: " + reservationNo);
         }
         TenantStatus status = TenantStatus.valueOf(targetStatus);
+        if (status != TenantStatus.PAUSED && status != TenantStatus.ENDED) {
+            throw new IllegalArgumentException("예정 상태는 운영 중지나 운영 종료여야 합니다: " + targetStatus);
+        }
         return new TenantReservation<>(reservationNo, status, effectiveAt.toInstant(), isRefreshTarget(status));
     }
 

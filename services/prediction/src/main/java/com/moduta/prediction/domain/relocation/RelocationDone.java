@@ -27,7 +27,12 @@ public record RelocationDone(
             @Nullable Integer collectedQty) {
         String checkedId = LocalIds.require(visitId);
         String checkedStationId = LocalIds.requireStation(tenantId, stationId);
-        if (completedAt == null || deployedQty == null || deployedQty < 0 || collectedQty == null || collectedQty < 0) {
+        if (completedAt == null
+                || deployedQty == null
+                || deployedQty < 0
+                || collectedQty == null
+                || collectedQty < 0
+                || (deployedQty == 0 && collectedQty == 0)) {
             throw new IllegalArgumentException("재배치 완료의 값이 계약과 다릅니다: " + visitId);
         }
         return new RelocationDone(checkedId, checkedStationId, completedAt, deployedQty, collectedQty);
