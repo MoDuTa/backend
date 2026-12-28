@@ -30,7 +30,7 @@
 | F-PRD-03 재고·이용 기록 남기기 | EV-RNT-05·01·03, EV-FOP-01 수신 | 유일 제약으로 한 번만 저장합니다. 재고는 `(station_id, stock_seq)`, 이용 기록은 `(rental_id, usage_type)`, 재배치 완료 기록은 `(visit_id)`. 최신 재고는 차수가 더 클 때만 바꿉니다(5장) |
 | F-PRD-04 예측 대상 사본 반영 | EV-STN-01(보통·대량 토픽), EV-TNT-02 수신 | 대여소 버전, 현재 적용 번호, 최신 변경 번호를 조건으로 건 갱신. 같거나 작은 값은 바뀐 행이 0입니다(5장) |
 | F-PRD-05 예측 갱신 | 스케줄. 10분(안) 경계마다, 경계 2분 전에 시작하고 결과는 경계 시각에 저장(D-PRD-19). 08:30 회차는 08:28에 시작 | `refresh_run`에 예측 기준 시각을 먼저 넣은 pod만 field-ops와 예측 API를 부릅니다. 결과 저장과 이벤트 기록은 '진행 중'인 줄을 성공으로 바꾼 쪽만 같은 트랜잭션에서 합니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 규칙은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다(D-PRD-18). 경계 시각을 기다리는 동안에는 트랜잭션과 DB 연결을 잡지 않고, 잠금의 최대 시간은 다음 회차가 시작하기 전에 풀리게 둡니다. 7단계의 예측 오차는 `forecast_error`의 PK로 한 번만 남습니다 |
-| F-PRD-07 대여소 사본 대조 | 스케줄. 하루 1회 02:00(안)부터 지자체별로 시각을 나눔. station 무응답이면 1시간(안) 뒤 다시. 보존 기간이 지난 행 지우기를 같은 때에 얹음(ERD 6장) | `copy_sync_run`에 `(sync_date, attempt_no)`를 먼저 넣은 pod만 station·tenant를 부릅니다. 반영은 버전 조건을 건 갱신이라 두 번 돌아도 결과가 같습니다 |
+| F-PRD-07 대여소 사본 대조 | 스케줄. 하루 1회 02:00(안)부터 지자체별로 시각을 나눔. 1분마다 때가 됐는지 봄. 시작 시각의 설정 키는 `moduta.prediction.copy-sync.start-time`이고 지자체 번호를 60으로 나눈 나머지만큼 분을 늦춤. 끝내지 못하면 1시간(안) 뒤 다시(E1~E4). 보존 기간이 지난 행 지우기를 같은 때에 얹음(ERD 6장) | `copy_sync_run`에 `(sync_date, attempt_no)`를 먼저 넣은 pod만 station·tenant를 부릅니다. 반영은 버전 조건을 건 갱신이라 두 번 돌아도 결과가 같습니다. ShedLock은 1분마다 보는 주기에 맞춰 최소 30초, 최대 54초로 둡니다. 대조가 이보다 길어도 `copy_sync_run`이 겹치지 않게 합니다 |
 | F-PRD-08 AI팀 자료 내보내기 | 스케줄. 하루 1회 03:00(안). 대여소 기준정보 파일을 먼저 만들고 03:50(안)까지만 올림. 예측 오차 자료가 실패한 날짜는 다음 실행 때 최근 7일(안) 안의 것을 함께 다시 만듦 | `export_run`에 `(export_type, target_date)`를 먼저 넣은 pod만 그 자료·날짜를 만듭니다. 파일 이름이 지자체 번호와 날짜로 정해지고 덮어쓰므로 두 번 만들어도 같은 파일입니다(3.4, D-PRD-23) |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -649,7 +649,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632201
 | integration(같은 지역) | F-ITG-04 대여소 공개 자료 번호 조회 · [API-ITG-11](../integration/Integration_API명세서.md#api-itg-11) GET `/internal/integration/station-numbers` | [Integration API 명세서](../integration/Integration_API명세서.md) | F-PRD-08 AI팀 자료 내보내기 3단계(하루 한 번). 지역의 모든 대여소를 한 번에 받아 `stationNo`만 `station_copy.station_no`에 저장. 값이 바뀐 대여소만 고치고, `stationNo`가 null이거나 응답에 없는 대여소는 비움. 빈 목록은 정상 응답. `sourceSystemId`·`sourceStationId`는 쓰지 않음 | 무응답, 오류 응답, 잘못된 응답(다른 지역의 대여소 번호, 같은 대여소가 두 번, 필수 항목 누락)이면 저장한 번호를 하나도 고치지 않고 마지막 값으로 파일을 만듦(F-PRD-08 E3). 다음 날 다시 |
 | station(같은 지역) | F-STN-11 사본 대조용 조회 · [API-STN-15](../station/Station_API명세서.md#api-stn-15) 대여소 번호와 버전 목록 | [Station API 명세서](../station/Station_API명세서.md) | F-PRD-07 대여소 사본 대조 1단계. 번호·버전 목록을 커서로 나눠 받아 사본과 비교 | F-PRD-07 E1. 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
 | station(같은 지역) | F-STN-11 사본 대조용 조회 · [API-STN-16](../station/Station_API명세서.md#api-stn-16) 대여소 사본 상세 일괄 조회 | [Station API 명세서](../station/Station_API명세서.md) | F-PRD-07 대여소 사본 대조 3단계. 없거나 버전이 낮은 대여소만 500개 이하로 나눠 받음. `stationId`, `stationVersion`, `stationName`(→ `station_name`), `changedAt`(→ `changed_at`), `latitude`, `longitude`, `rackCount`, `status`를 씀. 이름과 변경 적용 시각은 EV-STN-01과 같은 원본에서 온 값이라 이벤트로 받았을 때와 같음(Station D-STN-34) | F-PRD-07 E1. 위와 같음 |
-| tenant(중앙) | F-TNT-14 지자체 최신 상태 확인 · [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) GET `/internal/tenant/tenants/{tenantId}/status` | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-PRD-07 대여소 사본 대조 4단계(하루 한 번). F-PRD-04 예측 대상 사본 반영 2단계(지자체 사본이 없는데 대여소 변경을 받았을 때 바로 한 번). 경로의 `tenantId`는 이 배포의 지자체 번호(`X-Tenant-ID`와 같은 값)이고 `reservationNo`는 보내지 않음. `operationStatus`, `appliedNo`, `appliedAt`, `latestChangeNo`, `reservation`을 씀(저장 컬럼은 아래 표) | 무응답과 503 `TNT_SOURCE_UNAVAILABLE`, 403·404 모두 지금 사본을 그대로 쓰고 다음 대조에서 다시. 사본이 없는 채면 예측 갱신은 대상 아님으로 건너뜀 |
+| tenant(중앙) | F-TNT-14 지자체 최신 상태 확인 · [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) GET `/internal/tenant/tenants/{tenantId}/status` | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-PRD-07 대여소 사본 대조 4단계(하루 한 번). F-PRD-04 예측 대상 사본 반영 2단계(지자체 사본이 없는데 대여소 변경을 받았을 때 바로 한 번). 경로의 `tenantId`는 이 배포의 지자체 번호(`X-Tenant-ID`와 같은 값)이고 `reservationNo`는 보내지 않음. `operationStatus`, `appliedNo`, `appliedAt`, `latestChangeNo`, `reservation`을 씀(저장 컬럼은 아래 표) | 무응답과 503 `TNT_SOURCE_UNAVAILABLE`, 403·404 모두 지금 사본을 그대로 쓰고 다음 대조에서 다시. 사본이 없는 채면 예측 갱신은 대상 아님으로 건너뛰므로, F-PRD-04는 10분(안) 뒤 받는 대여소 변경에서, F-PRD-07은 1시간(안) 뒤 다시 물음(F-PRD-07 E4) |
 
 API-FOP-40의 응답 필드는 field-ops의 이름 그대로 받고, 저장할 때 prediction ERD의 컬럼으로 옮깁니다. 값은 바꾸지 않습니다.
 
@@ -1121,7 +1121,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 
 ## 5. 받는 이벤트
 
-컨슈머 그룹은 `prediction-{지자체 번호}`(예: `prediction-001`)입니다. payload는 보내는 서비스의 명세서가 정합니다. rental, field-ops, station, tenant의 필드는 네 API 명세서의 이름입니다. `processed_event`는 쓰지 않고 업무 번호와 차수·버전으로 중복과 순서를 가립니다(ERD 5장). 자기 지자체가 아닌 이벤트는 저장 전에 버립니다.
+컨슈머 그룹은 `prediction-{지자체 번호}`(예: `prediction-001`)입니다. payload는 보내는 서비스의 명세서가 정합니다. rental, field-ops, station, tenant의 필드는 네 API 명세서의 이름입니다. `processed_event`는 쓰지 않고 업무 번호와 차수·버전으로 중복과 순서를 가립니다(ERD 5장). 자기 지자체가 아닌 이벤트는 저장 전에 버립니다. 필수 값이 없거나 범위를 벗어나는 등 계약과 다른 이벤트는 저장하지 않고 바로 실패 토픽으로 보냅니다. EV-TNT-02는 변경 종류와 값이 맞는지도 봅니다. 예정 등록·교체는 `reservation`이 있고 그 번호가 `changeNo`와 같아야 하고, 예정 취소는 `reservation`이 없어야 하고, 적용 확정은 `appliedNo`가 `changeNo`와 같아야 합니다. 어긋난 값을 반영하면 있던 예정이 지워지고 같은 번호로는 되살릴 수 없기 때문입니다.
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
@@ -1163,6 +1163,9 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | F-PRD-05 예측 갱신 E10(경계 시각을 기다리는 동안 pod가 꺼짐) | 받은 결과를 버림. 다음 회차가 FAILED(`ABANDONED`)로 닫음. 이벤트 없음. 그 10분에는 유효한 정책이 없음 |
 | F-PRD-05 예측 갱신 1단계(지자체 상태가 대상 아님) | 회차를 SKIPPED(`TENANT_NOT_TARGET`)로 남김. 이벤트 없음 |
 | F-PRD-07 대여소 사본 대조 E1(station 무응답) | 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시. `copy_sync_run`에 FAILED |
+| F-PRD-07 대여소 사본 대조 E2(계약과 다른 값, 응답에 없는 대여소) | 그 대여소만 빼고 반영. `copy_sync_run`에 FAILED, 1시간(안) 뒤 다시 |
+| F-PRD-07 대여소 사본 대조 E3(대조하던 pod가 꺼짐) | 시작한 지 1시간(안)이 지나면 그 시도를 FAILED로 닫고 다음 시도 |
+| F-PRD-07 대여소 사본 대조 E4(지자체 사본이 없는데 tenant 무응답) | `copy_sync_run`에 `tenant_result = NO_RESPONSE`. 대여소 대조가 SUCCEEDED여도 1시간(안) 뒤 다시 |
 | F-PRD-08 AI팀 자료 내보내기 E1(객체 보관처에 올리지 못함) | `export_run`에 FAILED. 바로 전날 치도 성공하지 못했으면 EV-COM-01(`PRD_EXPORT_FAILED`). 자료마다 하루 한 번. 예측 오차 자료는 다음 날 실행 때 최근 7일(안) 안의 실패한 날짜를 다시 만듦. 대여소 기준정보는 다시 만들지 않고 다음 날 파일에 담음. 예측 갱신과 조회에는 영향 없음 |
 | F-PRD-08 AI팀 자료 내보내기 E2(대상 날짜에 예측값 없음), 3단계(대여소 사본 변경 없음, 사본이 비어 있음) | 머리줄만 있는 파일을 올리고 SUCCEEDED. 대여소 기준정보 파일은 만들지 않고 NO_CHANGE |
 | F-PRD-08 AI팀 자료 내보내기 E3(integration 무응답·오류·잘못된 응답) | 저장한 대여소 공개 자료 번호를 고치지 않고 마지막 값으로 파일을 만듦. field-ops가 답하지 않으면 담당 센터도 마지막 값. `export_run`은 이 이유로 실패하지 않고, WARN 로그를 남김 |

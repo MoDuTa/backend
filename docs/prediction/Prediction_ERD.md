@@ -253,7 +253,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 구조는 billing·bike의 `tenant_snapshot`과 같고 판정값만 `is_refresh_target` 하나입니다. tenant가 주는 판정값 7개(Tenant R-TNT-01)에는 예측용이 없어 prediction이 현재 상태에서 계산해 넣습니다. 예정은 저장만 하고 판정에 쓰지 않으므로 예정 쪽 판정값은 두지 않습니다(F-PRD-04 2단계).
 
-현재 상태는 `UPDATE … WHERE applied_no < :받은 현재 적용 번호`로, 예정은 `UPDATE … WHERE latest_change_no < :받은 변경 번호`로 따로 바꿉니다. 적용 확정 이벤트 하나에 두 번호가 함께 오면 한 트랜잭션에서 예정과 `latest_change_no`를 먼저, 현재 상태와 `applied_no`를 나중에 바꿉니다. 순서를 바꾸면 `ck_tenant_status`의 `applied_no <= latest_change_no`에 걸립니다. 같은 번호나 작은 번호는 바뀐 행이 0입니다(F-PRD-04 E2). 하루 한 번 대조(F-PRD-07 4단계)도 같은 조건을 써서 늦게 온 응답이 앞선 값을 덮지 못합니다. 행이 없을 때 대여소 변경을 받으면 Tenant F-TNT-14로 한 번 물어 `INSERT … ON CONFLICT DO NOTHING`으로 만듭니다(D-PRD-13).
+현재 상태는 `UPDATE … WHERE applied_no < :받은 현재 적용 번호`로, 예정은 `UPDATE … WHERE latest_change_no < :받은 변경 번호`로 따로 바꿉니다. 적용 확정 이벤트 하나에 두 번호가 함께 오면 한 트랜잭션에서 예정과 `latest_change_no`를 먼저, 현재 상태와 `applied_no`를 나중에 바꿉니다. 순서를 바꾸면 `ck_tenant_status`의 `applied_no <= latest_change_no`에 걸립니다. 같은 번호나 작은 번호는 바뀐 행이 0입니다(F-PRD-04 E2). 하루 한 번 대조(F-PRD-07 4단계)도 같은 조건을 써서 늦게 온 응답이 앞선 값을 덮지 못합니다. 행이 없으면 적용 확정이 아니어도 받은 현재 상태와 두 번호로 첫 행을 만듭니다. 행이 없을 때 대여소 변경을 받으면 그 이벤트의 트랜잭션을 끝낸 뒤 Tenant F-TNT-14로 한 번 물어 같은 방법으로 만듭니다(D-PRD-13). 아직 행이 없을 때도 두 pod가 서로를 덮지 않게, 반영하는 트랜잭션은 이 표를 `LOCK TABLE … IN SHARE ROW EXCLUSIVE MODE`로 잠그고 읽은 뒤 한 문장으로 저장합니다. 읽는 쪽은 막지 않습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -268,7 +268,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `sync_date` | date | N | 없음 | 대조 날짜(한국 시간) | F-PRD-07 |
-| `attempt_no` | integer | N | 없음 | 그날의 시도 순번. station이 응답하지 않아 1시간(안) 뒤 다시 하면 2 | F-PRD-07 |
+| `attempt_no` | integer | N | 없음 | 그날의 시도 순번. 끝내지 못해 1시간(안) 뒤 다시 하면 2(F-PRD-07 E1~E4) | F-PRD-07 |
 | `started_at` | timestamptz | N | 없음 | 대조 시각 | F-PRD-07 |
 | `finished_at` | timestamptz | Y | 없음 | 끝난 시각. 진행 중이면 NULL | F-PRD-07 |
 | `result` | varchar(16) | Y | 없음 | 대여소 대조 결과. 진행 중이면 NULL | F-PRD-07 |
@@ -286,13 +286,15 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 대조 자체는 버전 조건을 건 갱신이라 두 번 돌아도 결과가 같습니다. 이 행은 station·tenant를 두 번 부르지 않게 하고 결과를 남기는 용도입니다.
 
+같은 날의 앞 시도 가운데 시작한 지 1시간(안)이 지나지 않은 것도, 성공한 것도 없을 때만 다음 순번을 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 성공했어도 `tenant_result`가 NO_RESPONSE이고 `tenant_snapshot`에 행이 없으면 성공으로 보지 않습니다(F-PRD-07 E4). 다음 시도를 넣을 때 시작한 지 1시간(안)이 지나도록 끝나지 않은 시도는 FAILED로 닫습니다. 끝내는 갱신은 `finished_at IS NULL`을 조건으로 걸어, 닫힌 시도가 뒤늦게 끝나도 결과를 바꾸지 못합니다(E3). 시각은 DB 시각으로 판정합니다. `sync_date`는 지자체별로 나눈 시작 시각이 지나야 그날이 되므로, 그 전까지는 전날의 대조를 이어서 다시 합니다.
+
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `result` | SUCCEEDED | 성공 | F-PRD-07 |
-| `result` | FAILED | 실패(station 무응답) | F-PRD-07 E1 |
+| `result` | FAILED | 실패(station 무응답·오류, 계약과 다른 값, 끝나지 않은 채 닫힘). `fixed_station_count`에는 그때까지 고친 수를 남김 | F-PRD-07 E1~E3 |
 | `tenant_result` | SAME | 사본과 같음 | F-PRD-07 4단계 |
 | `tenant_result` | FIXED | 사본을 고침 | F-PRD-07 4단계 |
-| `tenant_result` | NO_RESPONSE | tenant 무응답. 지금 사본을 그대로 씀 | F-PRD-07 4단계 |
+| `tenant_result` | NO_RESPONSE | tenant 무응답·오류, 계약과 다른 값. 지금 사본을 그대로 씀 | F-PRD-07 4단계, E4 |
 
 ### 3.4 station_stock
 
@@ -334,7 +336,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | INDEX | `ix_shist_station_time` | `(station_id, changed_at DESC)` | 구간 끝 시각의 실제 재고 찾기(R-PRD-07), 입력을 모으는 시각의 재고 찾기(F-PRD-05 3단계) | D-PRD-10 |
 | INDEX | `ix_shist_time` | `(changed_at)` | 보존 기간이 지난 행 지우기 | 0.5 |
 
-`INSERT … ON CONFLICT (station_id, stock_seq) DO NOTHING`. 표시가 있는 다시 보내기만 `DO UPDATE SET stock_count`로 받은 수량에 맞춥니다. 받은 이벤트 번호는 저장하지 않습니다. 다시 보내는 이벤트는 새 이벤트 번호로 오므로 중복 기준이 될 수 없습니다(Rent D-RNT-155).
+`INSERT … ON CONFLICT (station_id, stock_seq) DO NOTHING`. 표시가 있는 다시 보내기만 `DO UPDATE SET stock_count`로 받은 수량에 맞춥니다. 수량이 같으면 고치지 않아 1시간마다 온 이벤트가 행을 늘리거나 다시 쓰지 않습니다. 받은 이벤트 번호는 저장하지 않습니다. 다시 보내는 이벤트는 새 이벤트 번호로 오므로 중복 기준이 될 수 없습니다(Rent D-RNT-155).
 
 ### 3.6 usage_event
 
@@ -703,6 +705,7 @@ AI의 센터별 목록에는 예측을 지원하는 대여소만 옵니다. 응�
 | FK | `fk_ttst_truck_target` | `(center_id, plan_id, base_at) → truck_target(center_id, plan_id, base_at) ON DELETE CASCADE` | 목표와 함께 지움 | 부록 B.1 |
 | FK | `fk_ttst_relocation_plan_station` | `(center_id, plan_id, station_id) → relocation_plan_station(center_id, plan_id, station_id) ON DELETE CASCADE` | 그 계획에 재고 기준이 있는 대여소만 목표를 가짐 | F-PRD-05 5단계 |
 | CHECK | `ck_ttst_direction` | `direction IN ('DEPLOY','COLLECT','NONE') AND (direction = 'NONE') = (truck_target_stock IS NULL) AND (truck_target_stock IS NULL OR truck_target_stock >= 0)` | 배치·수거에는 목표 재고가 있고 '없음'에는 없음 | EV-PRD-03 |
+| INDEX | `ix_ttst_plan_station` | `(center_id, plan_id, station_id)` | 보존 기간이 지난 계획을 지울 때 함께 지울 목표 찾기. 없으면 계획의 대여소마다 센터의 목표 전체를 훑음 | 부록 B.1, 6장 |
 
 응답에서 빠졌거나 범위를 벗어난 대여소는 행을 만들지 않습니다. '없음'으로 채우지 않습니다(R-PRD-05). 목표 재고가 재고 기준 범위 안인지는 저장 전에 `relocation_plan_station`과 비교합니다.
 
@@ -918,14 +921,14 @@ prediction이 다른 서비스에 주는 값은 받는 쪽 ERD가 같은 길이�
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
 | `refresh_run`과 그 자식(`refresh_omission`, `ops_snapshot`, `ops_snapshot_station`, `relocation_plan`, `relocation_plan_station`, `truck_target`, `truck_target_station`, `mileage_policy`, `forecast`, `forecast_error`) | 예측 기준 시각부터 90일. 예측값과 예측 오차의 90일은 AI팀과 합의(D-PRD-10), 나머지는 같은 기간(안) | `refresh_run`의 오래된 행을 회차 단위로 지우면 자식이 함께 지워짐(ON DELETE CASCADE). `center_plan_state`가 가리키는 계획과 목표의 회차는 건너뜀(FK가 막음). 개인정보가 없어 탈퇴와 무관 | 0.5, 부록 B.3 |
-| `stock_history` | 바뀐 시각부터 90일(안) | 대여소마다 가장 큰 차수의 행은 남김. 오래 바뀌지 않은 대여소도 구간 끝의 실제 재고를 찾을 수 있어야 함 | 0.5, R-PRD-07 |
+| `stock_history` | 바뀐 시각부터 90일(안) | 대여소마다 90일(안)이 지난 행 가운데 가장 큰 차수의 행은 남김. 오래 바뀌지 않은 대여소도, 그러다 방금 바뀐 대여소도 구간 끝의 실제 재고를 찾을 수 있어야 함 | 0.5, R-PRD-07, D-PRD-38 |
 | `usage_event` | 일어난 시각부터 90일(안) | 대여 번호만 있고 회원 번호가 없어 탈퇴와 무관 | 0.5 |
 | `relocation_done` | 완료 시각부터 90일(안) | 방문 번호만 있고 기사 번호가 없음 | 0.5, D-PRD-24 |
 | `copy_sync_run`, `export_run` | 대조 날짜·대상 날짜부터 90일(안) | 날짜 조건으로 삭제. 객체 보관처에 올린 대여소 기준정보 파일은 자동으로 지우지 않음(D-PRD-23). 예측 오차 자료의 90일 삭제안은 7장 | 0.5 |
 | `station_copy`, `station_stock`, `tenant_snapshot`, `prediction_state`, `center_plan_state` | 계속 둠 | 폐쇄된 대여소의 사본도 남김(과거 기록의 대여소 번호를 풀기 위함). `center_plan_state`는 전체 계획이 성공할 때 계획을 받지 못한 센터의 행만 지움(3.17). 지역 철거 때 스키마째 정리 | D-PRD-12, 부록 B.3 |
 | `outbox_event` | 공통 규격 10장 | 공통 규격 10장 | 규격 10장, 부록 B.2 |
 
-지우는 일은 하루 한 번 사본 대조(F-PRD-07)와 같은 때에 얹습니다. 따로 주기 스케줄을 만들지 않습니다. 조건이 시각이라 두 pod가 함께 돌아도 결과가 같습니다.
+지우는 일은 하루 한 번 사본 대조(F-PRD-07 5단계)와 같은 때에 얹습니다. 따로 주기 스케줄을 만들지 않습니다. 표마다 따로 커밋하고 `refresh_run`은 회차마다 따로 지워, 하나가 실패해도 나머지는 지웁니다. 조건이 시각이라 두 pod가 함께 돌아도 결과가 같습니다.
 
 ## 7. 미정
 
