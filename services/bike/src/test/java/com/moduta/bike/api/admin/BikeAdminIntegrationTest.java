@@ -666,6 +666,14 @@ select registration_hash=encode(sha256(convert_to('["001","API-BIK-11","서울",
                 json.createObjectNode().put("intakeId", KEY).put("tenantId", "002")));
         assertThat(count("repair_task")).isZero();
         assertThat(count("ops_alert")).isOne();
+        assertThat(jdbc.sql("select source_key from ops_alert")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(KEY);
+        assertThat(jdbc.sql("select payload->>'businessId' from outbox_event where event_type='EV-COM-01'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(KEY);
         assertThat(jdbc.sql(
                                 "select right(payload->>'occurredAt',6)='+09:00' and right(payload->>'validUntil',6)='+09:00' from outbox_event where event_type='EV-COM-01'")
                         .query(Boolean.class)
@@ -702,5 +710,31 @@ select registration_hash=encode(sha256(convert_to('["001","API-BIK-11","서울",
                         .query(Boolean.class)
                         .single())
                 .isTrue();
+    }
+
+    @Test
+    @DisplayName("F-BIK-09 형식 오류 입고 번호는 경보와 발행 본문에서 제외하고 원본 이벤트별 한 번만 기록한다")
+    void invalidIntakeIdUsesEventId() {
+        var time = java.time.OffsetDateTime.parse("2026-12-28T01:00:00Z");
+        for (String invalid : List.of("invalid-input", KEY.replace("-7fa4-", "-4fa4-"), "", "x".repeat(41))) {
+            var eventId = numbers.nextUuid();
+            var payload = json.createObjectNode()
+                    .put("intakeId", invalid)
+                    .put("tenantId", "001")
+                    .put("centerId", KEY2);
+            var event = new com.moduta.common.event.EventEnvelope(eventId, "EV-FOP-02", 1, time, "001", payload);
+            intakes.handle(event);
+            intakes.handle(event);
+            String persisted =
+                    jdbc.sql("""
+                    select o.payload::text from ops_alert a join outbox_event o on o.event_id=a.outbox_event_id
+                    where a.source_key=? and o.event_type='EV-COM-01'
+                    """).param(eventId.toString()).query(String.class).single();
+            assertThat(json.readTree(persisted).path("businessId").asString()).isEqualTo(eventId.toString());
+            if (!invalid.isEmpty()) assertThat(persisted).doesNotContain(invalid);
+        }
+        assertThat(count("repair_task")).isZero();
+        assertThat(count("ops_alert")).isEqualTo(4);
+        assertThat(count("outbox_event")).isEqualTo(4);
     }
 }

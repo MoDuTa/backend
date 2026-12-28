@@ -87,7 +87,8 @@ public class ReceiveCenterIntake {
 
     private void alert(EventEnvelope event, String region) {
         String id = event.payload().path("intakeId").asString("");
-        String key = id.isBlank() || id.length() > 40 ? event.eventId().toString() : id;
+        // 경보 저장과 발행에는 형식을 확인한 입고 번호 또는 봉투의 이벤트 번호만 사용한다.
+        String key = BikeNumber.isRequestKey(id) ? id : event.eventId().toString();
         jdbc.sql("select pg_advisory_xact_lock(hashtext(?))")
                 .param("BAD_INTAKE:" + key)
                 .query((r, i) -> true)
