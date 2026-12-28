@@ -4,8 +4,11 @@ import static com.moduta.account.domain.AccountError.*;
 
 import java.nio.charset.StandardCharsets;
 import java.security.*;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.HexFormat;
 import java.util.Locale;
+import org.jspecify.annotations.Nullable;
 
 /** F-ACC-01 시민 가입, F-ACC-03 로그인, F-ACC-07 비밀번호 변경 공통 입력 */
 public final class AccountInputs {
@@ -16,6 +19,16 @@ public final class AccountInputs {
         String normal = value.replaceAll("[ -]", "").replaceFirst("^[+]8210", "010");
         if (!normal.matches("010[0-9]{8}")) throw ACC_INVALID_REQUEST.failure();
         return normal;
+    }
+
+    public static String birthDate(@Nullable String value) {
+        if (value == null || !value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") || value.startsWith("0000"))
+            throw ACC_INVALID_REQUEST.failure();
+        try {
+            return LocalDate.parse(value).toString();
+        } catch (DateTimeParseException e) {
+            throw ACC_INVALID_REQUEST.failure();
+        }
     }
 
     public static String login(String id) {

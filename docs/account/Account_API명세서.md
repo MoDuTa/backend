@@ -326,7 +326,7 @@ Content-Type: application/json
 | 409 | ACC_PHONE_UNAVAILABLE | 정상·탈퇴 처리 중 계정의 번호 또는 첫 로그인 전환 불가(불일치·개시 전 등). 같은 안내와 증표 무효 처리 | F-ACC-01 E1·A5~A7 |
 | 409 | ACC_SIGNUP_IN_PROGRESS | 다른 신청이 10분 이하 가입 처리 중 | F-ACC-01 E1 |
 | 409 | ACC_LOGIN_ID_TAKEN | 이미 쓰이는 아이디. 가입을 접수하지 않고 증표는 발급됨으로 둠. 다른 아이디로 다시 제출 | F-ACC-01 E7 |
-| 409 | ACC_SIGNUP_PROOF_INVALID | 전화번호 불일치, 발급됨 증표 만료·무효, 사용 중 증표의 입력 불일치, 완료 결과 조회 조건 미충족 | F-ACC-01 E4 |
+| 409 | ACC_SIGNUP_PROOF_INVALID | 전화번호 불일치, 발급됨 증표 만료·무효, 사용 중 증표의 입력 불일치(생년월일을 받기 전에 접수해 대조할 수 없는 신청 포함), 완료 결과 조회 조건 미충족 | F-ACC-01 E4 |
 | 409 | ACC_CONSENT_REJECTED | policy가 미저장 요청을 최종 거절(목록 만료, 필수 동의 누락, 대상·버전 불일치). 가입 처리 중 계정을 지우고 증표를 무효로 하며 EV-ACC-01을 남김. 새 증표와 새 제시 목록으로 다시 제출 | F-ACC-01 E6, S1 E2 |
 
 ```http

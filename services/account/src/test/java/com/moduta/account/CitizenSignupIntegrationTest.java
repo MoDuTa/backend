@@ -19,6 +19,7 @@ import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.error.*;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
+import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.user.CurrentUser;
 import java.time.*;
@@ -26,10 +27,13 @@ import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -39,6 +43,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 /** F-ACC-01 시민 전화번호 회원가입과 F-ACC-03·04·05 세션 */
 @IntegrationTest
@@ -87,7 +92,7 @@ class CitizenSignupIntegrationTest {
                     "moduta.account.protection.phone.keys." + version,
                     () -> Base64.getEncoder().encodeToString(nextKey));
         }
-        for (var purpose : List.of("phone", "identity", "cipher", "recovery")) {
+        for (var purpose : List.of("phone", "identity", "cipher", "birth-date", "recovery")) {
             byte[] key = new byte[32];
             new java.security.SecureRandom().nextBytes(key);
             registry.add(
@@ -96,6 +101,7 @@ class CitizenSignupIntegrationTest {
         }
     }
 
+    private static final String BIRTH_DATE = "2000-02-29";
     private static final String PHONE = "01000000001";
     private final String password = "New!1x" + UUID.randomUUID();
 
@@ -118,6 +124,7 @@ class CitizenSignupIntegrationTest {
                 "Demo001",
                 password,
                 "테스트",
+                BIRTH_DATE,
                 new SignupCitizen.Consent(
                         "PHONE",
                         Objects.requireNonNull(proof.flowId()),
@@ -340,7 +347,13 @@ class CitizenSignupIntegrationTest {
                     List.of(new PolicyClient.Choice("version", "TERMS_OF_SERVICE", true)));
             rejectSignup(
                     new SignupCitizen.Command(
-                            Objects.requireNonNull(first.signupProof()), PHONE, "Demo001", password, "테스트", consent),
+                            Objects.requireNonNull(first.signupProof()),
+                            PHONE,
+                            "Demo001",
+                            password,
+                            "테스트",
+                            BIRTH_DATE,
+                            consent),
                     ACC_SIGNUP_PROOF_INVALID);
             assertThat(signup.execute(latest).result()).isEqualTo("COMPLETED");
         });
@@ -362,6 +375,7 @@ class CitizenSignupIntegrationTest {
                     command.loginId(),
                     password,
                     command.name(),
+                    command.birthDate(),
                     command.consent());
             rejectSignup(other, ACC_SIGNUP_PROOF_INVALID);
             assertThat(signup.execute(command).result()).isEqualTo("COMPLETED");
@@ -573,9 +587,223 @@ class CitizenSignupIntegrationTest {
                 .isTrue();
     }
 
+    @Autowired
+    JsonMapper json;
+
+    @Autowired
+    MockMvc signupMvc;
+
+    private org.springframework.test.web.servlet.ResultActions submit(String body) throws Exception {
+        return signupMvc.perform(post("/account/signups/phone")
+                .with(fromGateway())
+                .contentType("application/json")
+                .content(body));
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 API-ACC-04 생년월일이 없거나 잘못되면 증표를 소비하거나 가입·동의를 기록하지 않는다")
+    void invalidBirthDate() throws Exception {
+        var body = json.valueToTree(request()).asObject();
+        body.remove("birthDate");
+        invalidSignup(body.toString());
+        body.putNull("birthDate");
+        invalidSignup(body.toString());
+        for (var date : List.of("", " ", "2000-2-29", "20000229", "2000/02/29", "1900-02-29", "2000-04-31")) {
+            body.put("birthDate", date);
+            invalidSignup(body.toString());
+        }
+        assertThat(jdbc.sql("SELECT status FROM signup_proof")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ISSUED");
+        assertThat(jdbc.sql("SELECT count(*) FROM account").query(Integer.class).single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM citizen_profile")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        verifyNoInteractions(policy);
+    }
+
+    private void invalidSignup(String body) throws Exception {
+        submit(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ACC_INVALID_REQUEST"));
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 API-ACC-04 윤일 가입 시 이름과 생년월일을 따로 대조하고 원문을 외부에 보내지 않는다")
+    void protectedBirthDate() throws Exception {
+        var command = request();
+        var body = json.valueToTree(command).asObject();
+        body.put("phone", "+82 10-0000-0001");
+        var response = submit(body.toString())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("COMPLETED"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertThat(response).doesNotContain(BIRTH_DATE, "birthDate");
+        assertThat(command.toString()).doesNotContain(BIRTH_DATE);
+        var sent = org.mockito.ArgumentCaptor.forClass(PolicyClient.Request.class);
+        verify(policy).record(sent.capture());
+        assertThat(json.writeValueAsString(sent.getValue())).doesNotContain(BIRTH_DATE, "birthDate");
+        assertThat(jdbc.sql("SELECT payload::text FROM outbox_event")
+                        .query(String.class)
+                        .list())
+                .allSatisfy(payload -> assertThat(payload).doesNotContain(BIRTH_DATE, "birthDate"));
+        var id = sent.getValue().accountId();
+        var profile = jdbc.sql("SELECT * FROM citizen_profile WHERE account_id=?")
+                .param(id)
+                .query()
+                .singleRow();
+        assertThat(profile.get("identity_key_source")).isEqualTo("PHONE_NAME");
+        assertThat(profile.get("identity_key")).isEqualTo(data.digest("identity", 1, "PHONE_NAME", PHONE, "테스트"));
+        assertThat(profile.get("birth_date_key_version")).isEqualTo(1L);
+        assertThat(profile.get("birth_date_key"))
+                .isEqualTo(data.digest("birth-date", 1, "PHONE_BIRTH_DATE", PHONE, BIRTH_DATE));
+        var cipher = (byte[]) profile.get("birth_date_cipher");
+        assertThat(data.open("citizen_profile", id, "birth_date_cipher", cipher))
+                .isEqualTo(BIRTH_DATE);
+        assertThatThrownBy(() -> data.open("citizen_profile", id, "name_cipher", cipher))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-01 A2·A3·E4 생년월일이 없던 신청은 사용 중일 때만 거절하고 완료 재조회는 유지한다")
+    void legacyApplication(boolean pending) {
+        if (pending)
+            doThrow(RemoteCallException.noResponse("policy", new java.io.IOException()))
+                    .when(policy)
+                    .record(any());
+        var command = request();
+        var first = signup.execute(command);
+        jdbc.sql("UPDATE citizen_profile SET birth_date_cipher=NULL, birth_date_key=NULL, birth_date_key_version=NULL")
+                .update();
+        if (pending) {
+            rejectSignup(command, ACC_SIGNUP_PROOF_INVALID);
+            assertThat(jdbc.sql("SELECT status FROM signup_proof")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("IN_USE");
+        } else {
+            var again = signup.execute(command);
+            assertThat(again.userId()).isNotNull().isEqualTo(first.userId());
+            assertThat(again.recoveryCode()).isNull();
+        }
+        verify(policy).record(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-01 생년월일 키가 없거나 이름 키와 같으면 가입을 취소하고 같은 증표로 다시 받을 수 있다")
+    void invalidBirthDateKey(boolean duplicate, @Autowired ConfigurableEnvironment env) throws Exception {
+        var command = request();
+        var config = new HashMap<String, Object>();
+        config.put("moduta.account.protection.birth-date.version", "2");
+        if (duplicate) {
+            String identity = env.getRequiredProperty("moduta.account.protection.identity.keys.1");
+            config.put("moduta.account.protection.birth-date.keys.2", identity.replace("=", ""));
+        }
+        var source = new MapPropertySource("birth-date-key-test", config);
+        env.getPropertySources().addFirst(source);
+        try {
+            submit(json.writeValueAsString(command))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("ACC_TEMPORARY_UNAVAILABLE"));
+            assertThat(jdbc.sql("SELECT count(*) FROM account")
+                            .query(Integer.class)
+                            .single())
+                    .isZero();
+            assertThat(jdbc.sql("SELECT status FROM signup_proof")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("ISSUED");
+            verifyNoInteractions(policy);
+        } finally {
+            env.getPropertySources().remove(source.getName());
+        }
+        assertThat(signup.execute(command).result()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 A2·A3 같은 가입을 동시에 제출해도 회원과 가입 요청을 하나만 만들고 복구 코드를 한 번만 준다")
+    void concurrentSignup() {
+        var command = request();
+        var results = ConcurrentCalls.twice(() -> signup.execute(command));
+        assertThat(results).allSatisfy(outcome -> {
+            assertThat(outcome.error()).isNull();
+            assertThat(outcome.value().result()).isEqualTo("COMPLETED");
+        });
+        var first = results.getFirst().value();
+        var second = results.getLast().value();
+        assertThat(first.userId()).isNotNull().isEqualTo(second.userId());
+        assertThat(first.signupRequestId()).isEqualTo(second.signupRequestId());
+        assertThat(results).filteredOn(r -> r.value().recoveryCode() != null).hasSize(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM citizen_profile")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 E4 만료된 발급 증표로는 가입을 시작하지 않는다")
+    void expiredProof() {
+        var command = request();
+        jdbc.sql("UPDATE signup_proof SET expires_at=now()-interval '1 second'").update();
+        rejectSignup(command, ACC_SIGNUP_PROOF_INVALID);
+        verifyNoInteractions(policy);
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 A3·E4 가입 완료 후 24시간이 지나면 재조회를 거절한다")
+    void completedProofExpires() {
+        var command = request();
+        signup.execute(command);
+        jdbc.sql("UPDATE account SET joined_at=now()-interval '24 hours'").update();
+        rejectSignup(command, ACC_SIGNUP_PROOF_INVALID);
+        verify(policy).record(any());
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 E1·E4 탈퇴 처리 중에는 완료 재조회와 같은 번호의 새 가입을 모두 거절한다")
+    void withdrawingMember() {
+        var command = request();
+        var id = Objects.requireNonNull(signup.execute(command).userId());
+        jdbc.sql("UPDATE account SET status='WITHDRAWING' WHERE account_id=?")
+                .param(id)
+                .update();
+        rejectSignup(command, ACC_SIGNUP_PROOF_INVALID);
+        var fresh = anotherProof(id);
+        rejectSignup(fresh, ACC_PHONE_UNAVAILABLE);
+        rejectSignup(fresh, ACC_SIGNUP_PROOF_INVALID);
+        verify(policy).record(any());
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 E7 아이디가 이미 쓰이면 생년월일을 저장하지 않고 증표를 유지한다")
+    void takenLoginId() {
+        var command = request();
+        jdbc.sql("""
+                INSERT INTO account(account_id,role_code,status,login_id,password_hash)
+                VALUES ('existing','CITIZEN','ACTIVE','demo001','$argon2id$v=19$fixture')
+                """).update();
+        rejectSignup(command, ACC_LOGIN_ID_TAKEN);
+        assertThat(jdbc.sql("SELECT status FROM signup_proof")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ISSUED");
+        assertThat(jdbc.sql("SELECT count(*) FROM citizen_profile")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        verifyNoInteractions(policy);
+    }
+
     @Test
     @DisplayName("F-ACC-01 동의 응답 유실 뒤 같은 요청을 이어가고 복구 코드는 한 번만 공개한다")
-    void pending() {
+    void pending() throws Exception {
         var command = request();
         doThrow(RemoteCallException.noResponse("policy", new java.io.IOException()))
                 .doAnswer(i -> {
@@ -591,6 +819,15 @@ class CitizenSignupIntegrationTest {
                 .isInstanceOfSatisfying(
                         BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(ACC_SIGNUP_IN_PROGRESS));
+        var changed = json.valueToTree(command).asObject();
+        changed.put("birthDate", "2000-02-28");
+        submit(changed.toString())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACC_SIGNUP_PROOF_INVALID"));
+        verify(policy).record(any());
+        assertThat(jdbc.sql("SELECT status FROM account").query(String.class).single())
+                .isEqualTo("JOINING");
+        doReturn(2L).when(data).version("birth-date");
         var next = signup.execute(command);
         assertThat(next.signupRequestId()).isEqualTo(first.signupRequestId());
         assertThat(next.recoveryCode()).isNotBlank();
@@ -845,7 +1082,8 @@ class CitizenSignupIntegrationTest {
     }
 
     private SignupCitizen.Command anotherName(SignupCitizen.Command request, String name) {
-        return new SignupCitizen.Command(request.signupProof(), PHONE, "demo002", password, name, request.consent());
+        return new SignupCitizen.Command(
+                request.signupProof(), PHONE, "demo002", password, name, request.birthDate(), request.consent());
     }
 
     @Test
@@ -859,6 +1097,11 @@ class CitizenSignupIntegrationTest {
                 .param(id)
                 .query(Long.class)
                 .single();
+        var otherDate = anotherProof(id);
+        rejectSignup(
+                new SignupCitizen.Command(
+                        otherDate.signupProof(), PHONE, "demo002", password, "테스트", "2000-02-28", otherDate.consent()),
+                ACC_PHONE_UNAVAILABLE);
         var same = anotherProof(id);
         availability.execute(PHONE);
         rejectSignup(same, ACC_PHONE_UNAVAILABLE);
@@ -896,7 +1139,7 @@ class CitizenSignupIntegrationTest {
                 flow,
                 "new-presentation",
                 List.of(new PolicyClient.Choice("version", "TERMS_OF_SERVICE", true)));
-        return new SignupCitizen.Command(proof, PHONE, "demo002", password, "테 스 트", consent);
+        return new SignupCitizen.Command(proof, PHONE, "demo002", password, "테 스 트", BIRTH_DATE, consent);
     }
 
     @Test
@@ -1069,7 +1312,7 @@ class CitizenSignupIntegrationTest {
     void existingDetachedAccount() {
         var member = signup.execute(request());
         jdbc.sql(
-                        "UPDATE citizen_profile SET phone_key=NULL,phone_key_version=NULL,phone_cipher=NULL,verified_at=NULL,identity_key=NULL,identity_key_version=NULL,identity_key_source=NULL,phone_detached_at=now() WHERE account_id=?")
+                        "UPDATE citizen_profile SET phone_key=NULL,phone_key_version=NULL,phone_cipher=NULL,verified_at=NULL,identity_key=NULL,identity_key_version=NULL,identity_key_source=NULL,birth_date_key=NULL,birth_date_key_version=NULL,phone_detached_at=now() WHERE account_id=?")
                 .param(Objects.requireNonNull(member.userId()))
                 .update();
         var result = login.execute(new LoginCitizen.Command("demo001", password, false));
