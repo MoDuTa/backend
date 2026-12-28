@@ -2,6 +2,7 @@ package com.moduta.policy.application.operating;
 
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.web.user.CurrentUser;
+import com.moduta.policy.application.notice.NoticeRequests;
 import com.moduta.policy.domain.PolicyError;
 import java.time.OffsetDateTime;
 import java.util.Map;
@@ -21,6 +22,7 @@ public class OperatingLedger {
     private final BusinessNumbers numbers;
     private final JsonMapper json;
     private final OperatingEvents events;
+    private final NoticeRequests notices;
 
     public void initial(String tenantId, LocalVersion version, OffsetDateTime now) {
         saveVersion(null, new Change("", tenantId, version, "REGISTER", 1, numbers.next(), now), null);
@@ -69,7 +71,7 @@ public class OperatingLedger {
         append(actor, change);
         events.changed(change, previousId);
         if (version.reservationId() != null && !recalculated) {
-            notice(change, "REPLACE".equals(change.action()) ? "REPLACE" : "PUBLISH", previousId);
+            notice(change, "REPLACE".equals(change.action()) ? "REPLACE" : "PUBLISH");
         }
     }
 
@@ -203,7 +205,7 @@ public class OperatingLedger {
         append(actor, change);
         events.cancelled(change, replacement);
         if (replacement == null) {
-            notice(change, "REMOVE", null);
+            notice(change, "REMOVE");
         }
     }
 
@@ -231,27 +233,14 @@ public class OperatingLedger {
                 .update();
     }
 
-    private void notice(Change change, String action, @Nullable String previousId) {
-        jdbc.sql("""
-                INSERT INTO notice_dispatch
-                    (change_id, tenant_id, reservation_id, version_id, change_no, action, first_requested_at, next_attempt_at)
-                VALUES (:id, :tenant, :reservation, :version, :number, :action, :now, :retry)
-                """)
-                .param("id", change.id())
-                .param("tenant", change.tenantId())
-                .param("reservation", change.version().reservationId())
-                .param("version", change.version().versionId())
-                .param("number", change.number())
-                .param("action", action)
-                .param("now", change.at())
-                .param("retry", change.at().plusMinutes(1))
-                .update();
-        String tenantName = jdbc.sql("SELECT tenant_name FROM tenant_snapshot WHERE tenant_id = :tenant")
-                .param("tenant", change.tenantId())
-                .query(String.class)
-                .optional()
-                .orElse(null);
-        events.notice(change, action, previousId, tenantName);
+    private void notice(Change change, String action) {
+        notices.request(
+                change.id(),
+                change.tenantId(),
+                Objects.requireNonNull(change.version().reservationId()),
+                change.version().versionId(),
+                change.number(),
+                action);
     }
 
     record Change(

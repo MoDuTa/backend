@@ -65,7 +65,7 @@
 | F-POL-13 시행 시각 도래 버전 기록 | 스케줄 1분 | `recorded_status = 'PLANNED'` 조건 갱신. 두 번 돌아도 결과가 같다. 이벤트를 보내지 않는다 | E1 다음 주기에 다시. E2 최신 유효 일정으로 다시 계산. `is_end_pending`인 지자체의 예약은 보류 |
 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기 | EV-ACC-04 수신, 만료 점검 스케줄 하루 1회(안) | `pk_withdrawal_cleanup`(탈퇴 요청 번호), `uq_withdrawal_cleanup_block`. 파기는 `status = 'SEPARATED'` 조건 갱신 | E1 완료 결과 유지. E2 다시 처리, 재가입한 새 회원 번호와 섞지 않음 |
 | F-POL-16 지자체 변경 반영과 정기 대조 | EV-TNT-02·03 수신, 하루 한 번 대조(tenant의 API-TNT-30·29), 종료 정보 누락·모순·예정 시각 경과 뒤 확정 불명일 때 즉시 확인 | `tenant_snapshot`의 `latest_no`·`applied_no`·`info_change_no`를 각각 더 클 때만 갱신. 예약 취소는 `cancelled_at IS NULL` 조건, 끝나면 `reconciled_at` 기록 | E1 완료한 취소는 반복하지 않음. E2 기존 자료 유지, 다음 대조. E3 `is_end_pending`으로 두고 미시행 예약 처리를 보류, 자동 복구 불가면 EV-COM-01(안) |
-| F-POL-05·07·08·16의 공지 완료 확인 | `notice_dispatch.next_attempt_at`이 된 미확인 요청 | `completed_at IS NULL` 조건 갱신과 `FOR UPDATE SKIP LOCKED`. 같은 업무 키로만 다시 보낸다 | 최초 요청 뒤 5분(안) 미확인이면 EV-COM-01 한 번. 시행 시각은 바뀌지 않음 |
+| F-POL-05·07·08·16의 공지 완료 확인 | 1분마다 DB 시각이 `notice_dispatch.next_attempt_at` 이상인 미확인 요청을 확인한다. 첫 요청과 재요청 때 다음 시각을 1분 뒤로 둔다 | `completed_at IS NULL` 조건 갱신과 `FOR UPDATE SKIP LOCKED`. 해당 요청의 다음 시각 갱신과 같은 업무 키의 EV-POL-04 아웃박스 저장을 한 트랜잭션에서 처리한다 | 최초 요청 뒤 5분(안) 미확인이면 EV-COM-01 한 번. 시행 시각은 바뀌지 않음 |
 | EV-POL-02 운영 감사 기록의 하루 한 번 대조(제안, 부록 B.2) | 하루 1회 | `audit_receipt.confirmed_at IS NULL`인 건만 같은 `eventId`로 다시 보낸다 | 수집처 연결 방식이 정해질 때까지 제안(7장) |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -2129,7 +2129,7 @@ Content-Type: application/json
 | removeReason | string | N | `REMOVE`의 사유. `CANCELLED` 예약 취소, `TENANT_ENDED` 운영 종료 |
 
 - 다른 예약의 새 공지가 먼저 도착해도 처리하지 않은 이전 예약의 내림을 놓치지 않도록 예약 번호마다 순서를 본다(부록 B.2).
-- 공지 완료 확인: notification이 작업을 마치면 [EV-NTF-01](../notification/Notification_API명세서.md#ev-ntf-01) 정책 공지 처리 회신으로 처리 결과를 회신한다(5장). 회신은 이 이벤트의 `reservationId`·`versionId`·`changeNo`·`noticeAction`을 그대로 돌려준다. 회신이 없으면 같은 업무 키로 새 `eventId`를 써서 다시 보낸다. 시행 시각은 회신과 무관하다(D-POL-05).
+- 공지 완료 확인: notification이 작업을 마치면 [EV-NTF-01](../notification/Notification_API명세서.md#ev-ntf-01) 정책 공지 처리 회신으로 처리 결과를 회신한다(5장). 회신은 이 이벤트의 `reservationId`·`versionId`·`changeNo`·`noticeAction`을 그대로 돌려준다. 회신이 없으면 같은 업무 키로 새 `eventId`를 써서 다시 보낸다. `occurredAt`은 최초 요청 시각을 유지하고, 공지 내용은 요청한 버전에서 읽는다. 지자체 이름은 전송 시점의 이름 사본을 쓴다. 시행 시각은 회신과 무관하다(D-POL-05).
 - `documentRef`는 API-POL-02의 원문 경로다. notification은 `tenantName`(지역만), `summary`, `changeKind`로 문안을 만들고, 완료된 요청이 다시 오면 게시 상태를 바꾸지 않고 최초 결과와 처리 시각을 다시 보낸다.
 
 ```json

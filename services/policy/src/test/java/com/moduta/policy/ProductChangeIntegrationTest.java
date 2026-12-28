@@ -12,6 +12,7 @@ import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.policy.application.notice.RetryNotices;
 import com.moduta.policy.application.operating.CreateInitialPolicy;
 import com.moduta.policy.application.operatingquery.ReadOperatingSnapshot;
 import com.moduta.policy.infra.client.TenantClient;
@@ -51,6 +52,9 @@ class ProductChangeIntegrationTest {
 
     @Autowired
     CreateInitialPolicy initial;
+
+    @Autowired
+    RetryNotices retry;
 
     @MockitoBean
     TenantClient tenant;
@@ -254,6 +258,19 @@ class ProductChangeIntegrationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("SELLING");
+    }
+
+    @Test
+    @DisplayName("F-POL-08 상품 변경 공지 회신 누락 시 상품을 다시 저장하거나 정책 사본을 재발행하지 않는다")
+    void retryProductNotice() throws Exception {
+        save("new", planned(1, 10, day(1200), week()));
+        int products = count("pass_product");
+        when(db.now()).thenReturn(now.plusMinutes(1).toInstant());
+        assertThat(retry.execute()).isOne();
+        assertThat(events("04", "changeNo")).containsExactly("2", "2");
+        assertThat(events("01", "changeNo")).containsExactly("2");
+        assertThat(events("02", "apiId")).containsExactly("API-POL-15");
+        assertThat(count("pass_product")).isEqualTo(products);
     }
 
     @ParameterizedTest
