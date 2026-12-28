@@ -30,6 +30,6 @@ public class TenantStatusListener {
         if (!permission.region().equals(event.payload().path("tenantId").asString("")))
             throw new MessageConversionException("EV-TNT-02 관할 불일치");
         var source = permission.fetch();
-        events.process(event, STATUS, ignored -> permission.apply(source));
+        events.process(event, STATUS, payload -> permission.reconcile(source, payload));
     }
 }

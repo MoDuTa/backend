@@ -88,6 +88,7 @@ public class LocalAssetInbox {
                 .resolve(m.sourceVersion())
                 .resolve(m.bundleId())
                 .equals(p.getParent())) throw new IllegalArgumentException("경로");
+        if (assets.waiting(m)) return;
         for (var file : m.files()) {
             Path f = p.resolveSibling(file.name());
             if (!Files.isRegularFile(f, LinkOption.NOFOLLOW_LINKS)

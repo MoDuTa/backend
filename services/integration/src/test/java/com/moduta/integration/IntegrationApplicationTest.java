@@ -1,9 +1,15 @@
 package com.moduta.integration;
 
+import static com.moduta.common.core.testing.TestNumbers.SEOUL;
+import static com.moduta.common.web.testing.TrustedRequests.fromService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.moduta.common.core.service.ServiceModule;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.integration.application.ReceiveAssets;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,6 +19,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 @IntegrationTest
 @SpringBootTest
+@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 class IntegrationApplicationTest {
 
     @Autowired
@@ -66,6 +73,262 @@ class IntegrationApplicationTest {
 
     @Autowired
     com.moduta.integration.infra.TenantStatusListener listener;
+
+    @Autowired
+    org.springframework.test.web.servlet.MockMvc mvc;
+
+    @org.junit.jupiter.api.io.TempDir
+    static java.nio.file.Path noticeRoot;
+
+    @org.springframework.test.context.DynamicPropertySource
+    static void noticeProperties(org.springframework.test.context.DynamicPropertyRegistry r) {
+        r.add("moduta.assets.notice-root", () -> noticeRoot.toString());
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request(String body) {
+        return post("/internal/integration/asset-submissions")
+                .contentType("application/json")
+                .content(body);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions send(String body) throws Exception {
+        return mvc.perform(request(body).with(fromService(ServiceModule.INTEGRATION, SEOUL)));
+    }
+
+    private String notice() throws Exception {
+        prepare();
+        String key = prefix + "/V1/B1/manifest.json";
+        var path = noticeRoot.resolve(key);
+        java.nio.file.Files.createDirectories(path.getParent());
+        byte[] csv = new byte[12];
+        java.nio.file.Files.write(path.resolveSibling("a.csv"), csv);
+        byte[] data = json.writeValueAsString(manifest)
+                .replace("a".repeat(64), ReceiveAssets.digest(csv))
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.write(path, data);
+        return json.writeValueAsString(new com.moduta.integration.application.AssetNotice.Notice(
+                "001", "SEOUL", "BEACON", "B1", "V1", key, ReceiveAssets.digest(data), manifest.expiresAt()));
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 응답 유실 후 원본과 Tenant 없이 같은 제출 번호 복구, 판 충돌 차단")
+    void noticeReplay() throws Exception {
+        String body = notice();
+        var first = send(body)
+                .andExpect(status().isCreated())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        java.nio.file.Files.delete(noticeRoot.resolve(prefix + "/V1/B1/manifest.json"));
+        org.mockito.Mockito.reset(tenant);
+        var second =
+                send(body).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(json.readTree(second).at("/data/submissionId").asString())
+                .isEqualTo(jdbc.sql("select submission_id from asset_submission")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(json.readTree(first).at("/data/submissionId").asString());
+        send(body.replace("2099", "2098")).andExpect(status().isConflict());
+        org.mockito.Mockito.verifyNoInteractions(tenant);
+        assertThat(count("asset_stage")).isOne();
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 호출자·관할·경로·파일 검증")
+    void noticeDenied() throws Exception {
+        String body = notice();
+        mvc.perform(request(body)).andExpect(status().isUnauthorized());
+        mvc.perform(request(body).with(fromService(ServiceModule.BIKE, SEOUL))).andExpect(status().isForbidden());
+        send(body.replace("001", "002")).andExpect(status().isForbidden());
+        send(body.replace("/assets/", "/../")).andExpect(status().isBadRequest());
+        java.nio.file.Files.writeString(noticeRoot.resolve(prefix + "/V1/B1/a.csv"), "bad");
+        send(body).andExpect(status().isBadRequest());
+        assertThat(count("asset_submission")).isZero();
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 상태 조회 실패 후 게시자가 같은 목록을 재통지")
+    void noticeRecovery() throws Exception {
+        String body = notice();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.readTree(source));
+        send(body).andExpect(status().isServiceUnavailable());
+        assertThat(count("asset_submission")).isZero();
+        assertThat(count("exception_case")).isOne();
+        send(body).andExpect(status().isCreated());
+        assertThat(count("asset_submission")).isOne();
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 거절 이후 파일 목록이 같아도 원문이 바뀌면 거절 기록을 유지하고 최초 통지만 접수")
+    void rejectedNoticeConflict() throws Exception {
+        String body = notice();
+        var path = noticeRoot.resolve(prefix + "/V1/B1/manifest.json");
+        byte[] original = java.nio.file.Files.readAllBytes(path);
+        byte[] changed = java.util.Arrays.copyOf(original, original.length + 1);
+        changed[original.length] = 32;
+        String altered = body.replace(ReceiveAssets.digest(original), ReceiveAssets.digest(changed));
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.readTree(source));
+        send(body).andExpect(status().isServiceUnavailable());
+        var fingerprint = jdbc.sql("select input_hash from exception_case where resolved_at is null")
+                .query(String.class)
+                .single();
+        java.nio.file.Files.write(path, changed);
+        send(altered).andExpect(status().isConflict());
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(1)).status("001");
+        assertThat(count("asset_submission")).isZero();
+        assertThat(jdbc.sql("select input_hash from exception_case where resolved_at is null")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(fingerprint);
+        java.nio.file.Files.write(path, original);
+        send(body).andExpect(status().isCreated());
+        assertThat(jdbc.sql("select notice_hash from asset_submission")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(fingerprint);
+        send(body).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 거절 뒤 만료 시각만 바뀌면 저장소 접근 전에 충돌을 반환한다")
+    void reviewExpiryConflict() throws Exception {
+        String body = notice();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.readTree(source));
+        send(body).andExpect(status().isServiceUnavailable());
+        String changed = body.replace("2099", "2098");
+        var file = noticeRoot.resolve(prefix + "/V1/B1/manifest.json");
+        var bytes = java.nio.file.Files.readAllBytes(file);
+        send(changed)
+                .andExpect(status().isConflict())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("ITG_NOTICE_CONFLICT"));
+        java.nio.file.Files.delete(file);
+        send(changed).andExpect(status().isConflict());
+        assertThat(count("exception_case where resolved_at is null")).isOne();
+        assertThat(count("asset_submission")).isZero();
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(1)).status("001");
+        java.nio.file.Files.write(file, bytes);
+        send(body).andExpect(status().isCreated());
+    }
+
+    @Test
+    @DisplayName("F-ITG-01 명시적 거절은 정기 점검 없이 수신기 재시작 후 동일 목록으로 접수한다")
+    void reviewDeniedRecovery() throws Exception {
+        notice();
+        var denied = json.createObjectNode().set("data", state("REGISTERED", 1, 1));
+        var ready = json.createObjectNode().set("data", state("READY", 2, 2));
+        org.mockito.Mockito.when(tenant.status("001")).thenReturn(denied).thenReturn(ready);
+        new com.moduta.integration.infra.LocalAssetInbox(noticeRoot.toString(), assets, permission, json).poll();
+        assertThat(
+                        count(
+                                "exception_case where error_class='ITG_INTAKE_DENIED' and notice_reason='DENIED' and resolved_at is null"))
+                .isOne();
+        assertThat(count("asset_submission")).isZero();
+        refusals.recheck();
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(1)).status("001");
+        var restarted =
+                new com.moduta.integration.infra.LocalAssetInbox(noticeRoot.toString(), assets, permission, json);
+        restarted.poll();
+        restarted.poll();
+        assertThat(count("asset_submission")).isOne();
+        assertThat(count("asset_stage")).isOne();
+        assertThat(count("exception_case where resolved_at is null")).isZero();
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(2)).status("001");
+    }
+
+    @Test
+    @DisplayName("API-ITG-12 등록 불가와 상태 확인 실패, 저장소 장애를 구분한다")
+    void blockedOrUnavailable() throws Exception {
+        String body = notice();
+        var registered = json.createObjectNode().set("data", state("REGISTERED", 1, 1));
+        var ended = json.createObjectNode().set("data", state("ENDED", 2, 2));
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenReturn(registered)
+                .thenReturn(ended)
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"));
+        for (int i = 0; i < 2; i++)
+            send(body)
+                    .andExpect(status().isConflict())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                            .value("ITG_STATE_BLOCKED"));
+        send(body)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("ITG_STATE_UNAVAILABLE"));
+        java.nio.file.Files.delete(noticeRoot.resolve(prefix + "/V1/B1/manifest.json"));
+        send(body)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("ITG_UNAVAILABLE"));
+        assertThat(count("asset_submission")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ITG-01 정정본의 상태 확인 실패는 자료 정정 요청이 아니다")
+    void correctionPermissionFailure() {
+        prepare();
+        var node = (tools.jackson.databind.node.ObjectNode) json.readTree(json.writeValueAsBytes(manifest));
+        node.put("previousId", "old").put("correctionRef", "proof");
+        var correction = json.treeToValue(node, ReceiveAssets.Manifest.class);
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"));
+        assertThatThrownBy(() -> assets.execute(correction, prefix))
+                .isInstanceOf(org.springframework.web.client.ResourceAccessException.class);
+        assertThat(
+                        count(
+                                "exception_case where error_class='ITG_INTAKE_DENIED' and notice_reason='UNAVAILABLE' and not is_correction"))
+                .isOne();
+    }
+
+    private com.moduta.common.event.EventEnvelope noticeEvent(String type, String status, int applied, int change) {
+        var payload = (tools.jackson.databind.node.ObjectNode) state(status, applied, change);
+        payload.put("changeNo", change).put("changeType", type);
+        payload.remove("latestChangeNo");
+        return new com.moduta.common.event.EventEnvelope(
+                java.util.UUID.randomUUID(),
+                "EV-TNT-02",
+                1,
+                java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC),
+                "001",
+                payload);
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 준비 확정이 활성 뒤 도착해도 적용별 예약을 보존하고 사본은 되돌리지 않는다")
+    void lateReadyEvent() {
+        var active = json.createObjectNode().set("data", state("ACTIVE", 4, 4));
+        org.mockito.Mockito.when(tenant.status("001")).thenReturn(active);
+        listener.handle(noticeEvent("SCHEDULE", "READY", 2, 3));
+        assertThat(count("tenant_followup where applied_no=2")).isZero();
+        var ready = noticeEvent("APPLY", "READY", 2, 2);
+        listener.handle(ready);
+        listener.handle(ready);
+        listener.handle(noticeEvent("APPLY", "READY", 2, 2));
+        assertThat(count("tenant_followup where applied_no=2")).isEqualTo(3);
+        assertThat(count("tenant_followup where applied_no=4")).isEqualTo(3);
+        assertThat(count("tenant_state where applied_no=4 and status='ACTIVE'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 구버전이 이미 저장한 종료 사본의 빠진 예약만 복구한다")
+    void repairEnded() {
+        var ended = state("ENDED", 5, 5);
+        permission.apply(ended);
+        jdbc.sql("delete from tenant_followup where task<>'STOP_REGISTRATION'").update();
+        jdbc.sql("update tenant_followup set completed_at=now()").update();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenReturn(json.createObjectNode().set("data", ended));
+        permission.refresh();
+        permission.refresh();
+        assertThat(count("tenant_followup where applied_no=5")).isEqualTo(3);
+        assertThat(count("tenant_followup where completed_at is not null")).isOne();
+    }
 
     private void prepare() {
         jdbc.sql("""
@@ -175,5 +438,272 @@ class IntegrationApplicationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("001/assets/beacon/SEOUL/V1/B1/a.csv");
+    }
+
+    @Autowired
+    com.moduta.integration.application.AssetRefusals refusals;
+
+    private int count(String table) {
+        return jdbc.sql("select count(*) from " + table).query(Integer.class).single();
+    }
+
+    private tools.jackson.databind.JsonNode state(String status, int applied, int change) {
+        var data = json.createObjectNode()
+                .put("tenantId", "001")
+                .put("operationStatus", status)
+                .put("appliedNo", applied)
+                .put("latestChangeNo", change)
+                .put("appliedAt", "2026-12-28T00:00:00Z")
+                .put("checkedAt", "2026-12-28T00:01:00Z");
+        data.putObject("flags")
+                .put(
+                        "isAssetRegistrationAllowed",
+                        !List.of("REGISTERED", "ENDED").contains(status));
+        return data;
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 예정 등록·교체·취소는 실행하지 않고 실제 준비·활성·중지·종료만 예약")
+    void transitions() {
+        permission.apply(state("REGISTERED", 1, 1));
+        assertThat(count("tenant_followup")).isZero();
+        permission.apply(state("READY", 2, 2));
+        for (int n : List.of(3, 4)) {
+            var data = json.createObjectNode().setAll((tools.jackson.databind.node.ObjectNode) state("READY", 2, n));
+            data.putObject("reservation")
+                    .put("reservationNo", n)
+                    .put("targetStatus", "ENDED")
+                    .put("effectiveAt", "2026-12-29T00:00:00Z")
+                    .putObject("flags");
+            permission.apply(data);
+        }
+        permission.apply(state("READY", 2, 5));
+        assertThat(count("tenant_followup")).isEqualTo(3);
+        permission.apply(state("ACTIVE", 6, 6));
+        permission.apply(state("PAUSED", 7, 7));
+        permission.apply(state("ACTIVE", 8, 8));
+        permission.apply(state("ENDED", 9, 9));
+        permission.apply(state("ENDED", 9, 9));
+        assertThat(count("tenant_followup")).isEqualTo(14);
+        assertThat(jdbc.sql("select task from tenant_followup where applied_no=7")
+                        .query(String.class)
+                        .list())
+                .containsExactlyInAnyOrder("PAUSE_POLICY", "PAUSE_MEMBERS");
+    }
+
+    @Autowired
+    org.flywaydb.core.Flyway flyway;
+
+    @Test
+    @DisplayName("F-ITG-05 두 번째 예약 실패 시 적용 번호와 첫 예약도 롤백")
+    void rollbackWork() {
+        permission.apply(state("REGISTERED", 1, 1));
+        var owner = JdbcClient.create(flyway.getConfiguration().getDataSource());
+        owner.sql(
+                        "alter table r001_integration.tenant_followup add constraint test_failure check(task <> 'PREPARE_POLICY')")
+                .update();
+        try {
+            assertThatThrownBy(() -> permission.apply(state("READY", 2, 2)))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            assertThat(jdbc.sql("select applied_no from tenant_state")
+                            .query(Long.class)
+                            .single())
+                    .isEqualTo(1);
+            assertThat(count("tenant_followup")).isZero();
+        } finally {
+            owner.sql("alter table r001_integration.tenant_followup drop constraint test_failure")
+                    .update();
+        }
+        permission.apply(state("READY", 2, 2));
+        assertThat(count("tenant_followup")).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 동일 적용 확정 동시 대조 시 작업별 한 번만 예약")
+    void concurrentWork() throws Exception {
+        var data = state("ACTIVE", 4, 4);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            var calls = java.util.stream.IntStream.range(0, 4)
+                    .mapToObj(i -> pool.submit(() -> permission.apply(data)))
+                    .toList();
+            for (var call : calls) assertThat(call.get()).isEqualTo(4);
+        }
+        assertThat(count("tenant_followup")).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("F-ITG-01 E1 재기동 뒤 상태만 재확인하고 동일 목록 재통지 시에만 접수")
+    void restartCheck() {
+        prepare();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.readTree(source));
+        assertThatThrownBy(() -> assets.execute(manifest, prefix))
+                .isInstanceOf(org.springframework.web.client.ResourceAccessException.class);
+        assertThat(assets.waiting(manifest)).isTrue();
+        var restarted = new com.moduta.integration.infra.TenantStatusSchedule(permission, refusals);
+        restarted.checkRejectedAssets();
+        restarted.checkRejectedAssets();
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(2)).status("001");
+        assertThat(assets.waiting(manifest)).isFalse();
+        assertThat(count("asset_submission")).isZero();
+        var id = assets.execute(manifest, prefix);
+        assertThat(count("exception_case where resolved_at is null")).isZero();
+        assertThat(assets.execute(manifest, prefix)).isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("F-ITG-01 E1 정상적인 접수 불가와 타 지역 거절은 재점검 대상에서 제외")
+    void noPolling() {
+        prepare();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenReturn(
+                        json.createObjectNode().set("data", state("REGISTERED", 1, 1)),
+                        json.readTree(source.replace("001", "002")));
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> assets.execute(manifest, prefix)).isInstanceOf(IllegalStateException.class);
+            refusals.recheck();
+        }
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(2)).status("001");
+        assertThat(count("asset_submission")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ITG-01 E1 판정 누락과 모순을 다시 확인하고 거절 중 같은 판 내용 변경 차단")
+    void flags() {
+        prepare();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenReturn(
+                        json.readTree(source.replace("isAssetRegistrationAllowed", "missing")),
+                        json.readTree(source.replace("true", "false")),
+                        json.readTree(source));
+        assertThatThrownBy(() -> assets.execute(manifest, prefix)).isInstanceOf(IllegalStateException.class);
+        refusals.recheck();
+        assertThat(assets.waiting(manifest)).isTrue();
+        refusals.recheck();
+        var changed = json.readValue(
+                json.writeValueAsString(manifest).replace("a".repeat(64), "b".repeat(64)),
+                com.moduta.integration.application.ReceiveAssets.Manifest.class);
+        assertThatThrownBy(() -> assets.execute(changed, prefix)).hasMessage("동일 판 내용 충돌");
+        assertThat(count("exception_case where resolved_at is null")).isOne();
+        assertThat(count("asset_submission")).isZero();
+    }
+
+    private com.moduta.integration.application.ReceiveAssets.Manifest correction(String previous, String reason) {
+        return new com.moduta.integration.application.ReceiveAssets.Manifest(
+                "001",
+                "CFG",
+                "SEOUL",
+                "SYS",
+                "V1",
+                "V1",
+                "BEACON",
+                "V2",
+                "B1",
+                manifest.expiresAt(),
+                manifest.files(),
+                previous,
+                reason);
+    }
+
+    @Test
+    @DisplayName("F-ITG-01 E4 정정 근거와 직전 제출을 검증하고 중복 통지에도 한 번만 저장")
+    void corrections() {
+        prepare();
+        String id = assets.execute(manifest, prefix);
+        assertThatThrownBy(() -> assets.execute(correction("unknown", "R1"), prefix))
+                .hasMessage("정정 대상 불일치");
+        assertThatThrownBy(() -> assets.execute(correction(id, ""), prefix)).hasMessage("정정 근거");
+        String next = assets.execute(correction(id, "R1"), prefix);
+        assertThat(assets.execute(correction(id, "R1"), prefix)).isEqualTo(next);
+        assertThatThrownBy(() -> assets.execute(correction(id, "R2"), prefix)).hasMessage("동일 판 내용 충돌");
+        assertThat(jdbc.sql("select previous_id from asset_submission where submission_id=? and correction_ref='R1'")
+                        .param(next)
+                        .query(String.class)
+                        .single())
+                .isEqualTo(id);
+        assertThat(count("asset_stage")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 더 최신인 예정 뒤 늦은 적용 확정은 예정과 별도로 한 번만 반영")
+    void lateConfirmation() {
+        var future = (tools.jackson.databind.node.ObjectNode) state("ACTIVE", 3, 7);
+        future.putObject("reservation")
+                .put("reservationNo", 7)
+                .put("targetStatus", "ENDED")
+                .put("effectiveAt", "2099-01-01T00:00:00Z")
+                .putObject("flags");
+        permission.apply(future);
+        for (int i = 0; i < 2; i++)
+            assertThat(permission.apply(state("PAUSED", 5, 5))).isEqualTo(-1);
+        assertThat(jdbc.sql(
+                                "select applied_no=5 and change_no=7 and reservation_no=7 and status='PAUSED' from tenant_state")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+        assertThat(count("tenant_followup where applied_no=5")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 EV-TNT-02와 원본 대조가 같은 확정을 받아도 한 번만 예약")
+    void eventAndRefresh() {
+        prepare();
+        var event = new com.moduta.common.event.EventEnvelope(
+                java.util.UUID.randomUUID(),
+                "EV-TNT-02",
+                1,
+                java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC),
+                "001",
+                ((tools.jackson.databind.node.ObjectNode) state("PAUSED", 3, 3))
+                        .put("changeType", "APPLY")
+                        .put("changeNo", 3));
+        listener.handle(event);
+        permission.refresh();
+        listener.handle(event);
+        assertThat(count("tenant_followup")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-ITG-01·15 로컬 수신기 재생성 뒤 허용 확인 전에는 제출하지 않고 재통지 한 번만 접수")
+    void inboxRecovery(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws java.io.IOException {
+        prepare();
+        var dir = java.nio.file.Files.createDirectories(root.resolve(prefix + "/V1/B1"));
+        byte[] bytes = new byte[12];
+        java.nio.file.Files.write(dir.resolve("a.csv"), bytes);
+        java.nio.file.Files.writeString(
+                dir.resolve("manifest.json"),
+                json.writeValueAsString(manifest)
+                        .replace("a".repeat(64), com.moduta.integration.application.ReceiveAssets.digest(bytes)));
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.readTree(source));
+        new com.moduta.integration.infra.LocalAssetInbox(root.toString(), assets, permission, json).poll();
+        var restarted = new com.moduta.integration.infra.LocalAssetInbox(root.toString(), assets, permission, json);
+        restarted.poll();
+        assertThat(count("asset_submission")).isZero();
+        assertThat(
+                        count(
+                                "exception_case where error_class='ITG_INTAKE_DENIED' and notice_reason='UNAVAILABLE' and target_kind='NOTICE'"))
+                .isOne();
+        refusals.recheck();
+        assertThat(count("asset_submission")).isZero();
+        restarted.poll();
+        restarted.poll();
+        assertThat(count("asset_submission")).isOne();
+        assertThat(count("exception_case where action_status='RESOLVED'")).isOne();
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(3)).status("001");
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 유효 기한이 지난 통지는 상태 재점검에서 제외")
+    void expiredRefusal() {
+        prepare();
+        org.mockito.Mockito.when(tenant.status("001")).thenReturn(json.readTree(source.replace("true", "false")));
+        assertThatThrownBy(() -> assets.execute(manifest, prefix)).isInstanceOf(IllegalStateException.class);
+        jdbc.sql("update exception_case set notice_expires_at=now()-interval '1 minute'")
+                .update();
+        refusals.recheck();
+        org.mockito.Mockito.verify(tenant).status("001");
     }
 }
