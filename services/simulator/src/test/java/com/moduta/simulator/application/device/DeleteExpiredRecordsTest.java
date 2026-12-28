@@ -137,6 +137,39 @@ class DeleteExpiredRecordsTest {
     }
 
     @Test
+    @DisplayName("ERD 6장 난수를 낸 지 하루가 지난 행은 난수만 냈거나 해제를 실행했거나 모두 지우고, 하루가 되지 않은 행은 남긴다")
+    void deletesOldUnlockAttempts() {
+        OffsetDateTime now = moveToStart();
+        String deviceId = fixture.linked("001-000001");
+        OffsetDateTime expired = now.minusDays(1).minusNanos(1000);
+        addUnlockAttempt(deviceId, "ISSUED_OLD", false, expired);
+        addUnlockAttempt(deviceId, "EXECUTED_OLD", true, expired);
+        addUnlockAttempt(deviceId, "ISSUED", false, now.minusDays(1));
+        addUnlockAttempt(deviceId, "EXECUTED", true, now.minusDays(1));
+
+        deleteExpiredRecords.execute();
+        deleteExpiredRecords.execute();
+
+        assertThat(all("SELECT request_id FROM unlock_attempt")).containsExactlyInAnyOrder("ISSUED", "EXECUTED");
+    }
+
+    @Test
+    @DisplayName("ERD 6장 F-SIM-07 A2 rental이 확인하지 않은 해제의 행은 하루가 지나도 남기고, 확인받으면 지운다")
+    void keepsUnlockAttemptUntilAcknowledged() {
+        OffsetDateTime now = moveToStart();
+        String deviceId = fixture.linked("001-000001");
+        addUnlockAttempt(deviceId, "WAITING", true, now.minusDays(2));
+        fixture.addPendingEvent(deviceId);
+
+        deleteExpiredRecords.execute();
+        assertThat(all("SELECT request_id FROM unlock_attempt")).containsExactly("WAITING");
+
+        fixture.jdbc().sql("DELETE FROM pending_event").update();
+        deleteExpiredRecords.execute();
+        assertThat(all("SELECT request_id FROM unlock_attempt")).isEmpty();
+    }
+
+    @Test
     @DisplayName("F-SIM-09 A3 세션이 끝났어도 하루가 지나지 않은 요청 기록은 남겨 처음 증거를 돌려줄 수 있게 한다")
     void keepsRecentSessionRequestAfterSessionEnds() {
         OffsetDateTime now = moveToStart();
@@ -194,5 +227,26 @@ class DeleteExpiredRecordsTest {
                 INSERT INTO console_action (operator_id, action_type, target_type, detail, acted_at)
                 VALUES (?, 'KEY_LOAD', 'NONE', '{}', ?)
                 """).param(operatorId).param(at).update();
+    }
+
+    private void addUnlockAttempt(String deviceId, String requestId, boolean isExecuted, OffsetDateTime issuedAt) {
+        fixture.jdbc()
+                .sql("""
+                INSERT INTO unlock_attempt
+                    (device_id, request_id, purpose, issue_no, nonce, ephemeral_private_key_enc, nonce_issued_at,
+                     nonce_expires_at, boot_no, status, rental_id, executed_at, exec_event_seq)
+                VALUES (:deviceId, :requestId, 'RENT', 1, :nonce, :key, :issuedAt, :issuedAt + interval '10 seconds', 1,
+                        :status, :rentalId, :executedAt, :eventSeq)
+                """)
+                .param("deviceId", deviceId)
+                .param("requestId", requestId)
+                .param("nonce", isExecuted ? null : new byte[16])
+                .param("key", isExecuted ? null : new byte[60])
+                .param("issuedAt", issuedAt)
+                .param("status", isExecuted ? "EXECUTED" : "ISSUED")
+                .param("rentalId", isExecuted ? "R1" : null)
+                .param("executedAt", isExecuted ? issuedAt.plusSeconds(1) : null)
+                .param("eventSeq", isExecuted ? 1 : null)
+                .update();
     }
 }

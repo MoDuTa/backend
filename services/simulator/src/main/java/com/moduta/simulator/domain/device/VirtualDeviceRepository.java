@@ -9,7 +9,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** 가상 단말의 적재, 식별번호 연결, 조회(ERD 3.1). 바꾸기 전에 단말 행을 단말 번호 순서로 잠근다. */
+/** 가상 단말의 적재, 식별번호 연결, 상태와 사건 순번, 조회(ERD 3.1). 바꾸기 전에 단말 행을 단말 번호 순서로 잠근다. */
 @Repository
 @RequiredArgsConstructor
 public class VirtualDeviceRepository {
@@ -140,6 +140,112 @@ public class VirtualDeviceRepository {
                     """).param("ids", array(chunk)).param("now", now).update();
         }
         return linked;
+    }
+
+    /** 그 자전거에 연결된 가상 단말. 없으면 null(F-SIM-06 E1) */
+    public @Nullable String findIdByBikeNo(String bikeNo) {
+        return jdbc.sql("SELECT device_id FROM virtual_device WHERE bike_no = :bikeNo")
+                .param("bikeNo", bikeNo)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+    }
+
+    /** 가상 단말을 잠그고 읽는다. 없거나 식별번호를 뗐으면 null이다. 한 단말의 변경은 이 잠금으로 차례가 정해진다. */
+    public @Nullable VirtualDevice lockLinked(String deviceId) {
+        return findLinked(deviceId, "FOR UPDATE");
+    }
+
+    /** 잠그지 않고 읽는다. 없거나 식별번호를 뗐으면 null이다. */
+    public @Nullable VirtualDevice findLinked(String deviceId) {
+        return findLinked(deviceId, "");
+    }
+
+    private @Nullable VirtualDevice findLinked(String deviceId, String lock) {
+        return jdbc.sql("""
+                SELECT device_id, public_key, private_key_enc, enc_key_id, bike_no, tenant_id, lock_state, boot_no, booted_at,
+                       last_event_seq
+                FROM virtual_device WHERE device_id = :deviceId AND bike_no IS NOT NULL
+                """ + lock)
+                .param("deviceId", deviceId)
+                .query((rs, row) -> VirtualDevice.builder()
+                        .deviceId(rs.getString("device_id"))
+                        .publicKey(rs.getBytes("public_key"))
+                        .privateKeyEnc(rs.getBytes("private_key_enc"))
+                        .encKeyId(rs.getString("enc_key_id"))
+                        .bikeNo(rs.getString("bike_no"))
+                        .tenantId(rs.getString("tenant_id"))
+                        .lockState(LockState.valueOf(rs.getString("lock_state")))
+                        .bootNo(rs.getLong("boot_no"))
+                        .bootedAt(rs.getObject("booted_at", OffsetDateTime.class))
+                        .lastEventSeq(rs.getLong("last_event_seq"))
+                        .build())
+                .optional()
+                .orElse(null);
+    }
+
+    public void open(String deviceId) {
+        jdbc.sql("UPDATE virtual_device SET lock_state = 'OPEN' WHERE device_id = :deviceId")
+                .param("deviceId", deviceId)
+                .update();
+    }
+
+    /** 붙인 순번을 올리고, 지금 보낸 것이 확인되지 않았을 때 다시 보낼 시각을 정한다. */
+    public void advanceEventSeq(String deviceId, long lastEventSeq, OffsetDateTime nextSendAt) {
+        jdbc.sql("""
+                UPDATE virtual_device SET last_event_seq = :lastEventSeq, next_event_send_at = :nextSendAt
+                WHERE device_id = :deviceId
+                """)
+                .param("lastEventSeq", lastEventSeq)
+                .param("nextSendAt", nextSendAt)
+                .param("deviceId", deviceId)
+                .update();
+    }
+
+    /**
+     * 더 큰 확인 순번만 받는다. 붙인 순번보다 크면 붙인 순번까지로 본다.
+     *
+     * @return 이미 받은 순번이거나 더 작으면 0
+     */
+    public int acknowledgeIfHigher(String deviceId, long ackSeq) {
+        return jdbc.sql("""
+                UPDATE virtual_device SET acked_seq = least(CAST(:ackSeq AS bigint), last_event_seq)
+                WHERE device_id = :deviceId AND acked_seq < least(CAST(:ackSeq AS bigint), last_event_seq)
+                """).param("ackSeq", ackSeq).param("deviceId", deviceId).update();
+    }
+
+    /** 남은 사건이 없으면 다시 보낼 시각을 비운다. */
+    public void stopSendingIfNothingPending(String deviceId) {
+        jdbc.sql("""
+                UPDATE virtual_device d SET next_event_send_at = NULL
+                WHERE d.device_id = :deviceId
+                  AND NOT EXISTS (SELECT 1 FROM pending_event p WHERE p.device_id = d.device_id)
+                """).param("deviceId", deviceId).update();
+    }
+
+    /**
+     * 사건을 다시 보낼 때가 된 단말을 오래된 순서로 집으면서 다음에 보낼 시각을 정한다. 다른 pod가 집고 있는 단말은 건너뛴다.
+     *
+     * @param now 재전송을 시작한 DB 시각
+     * @param nextSendAt {@code now}보다 뒤여야 한 번 도는 동안 같은 단말을 다시 집지 않는다
+     */
+    public List<String> claimDueForSend(OffsetDateTime now, OffsetDateTime nextSendAt, int limit) {
+        return jdbc.sql("""
+                WITH due AS MATERIALIZED (
+                    SELECT device_id FROM virtual_device
+                    WHERE next_event_send_at <= :now
+                    ORDER BY next_event_send_at
+                    LIMIT :limit
+                    FOR UPDATE SKIP LOCKED)
+                UPDATE virtual_device d SET next_event_send_at = :nextSendAt
+                FROM due WHERE d.device_id = due.device_id
+                RETURNING d.device_id
+                """)
+                .param("now", now)
+                .param("nextSendAt", nextSendAt)
+                .param("limit", limit)
+                .query(String.class)
+                .list();
     }
 
     /** 놓을 자전거의 가상 단말을 잠근다. 잠그는 사이 바뀐 값은 {@link #findCandidates}로 다시 읽는다. */

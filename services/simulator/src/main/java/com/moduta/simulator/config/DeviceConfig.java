@@ -1,6 +1,7 @@
 package com.moduta.simulator.config;
 
 import com.moduta.simulator.domain.copy.SyncSchedule;
+import com.moduta.simulator.domain.device.CandidateIds;
 import com.moduta.simulator.domain.device.DeviceSecretCipher;
 import com.moduta.simulator.infra.client.bike.BikeClient;
 import com.moduta.simulator.infra.client.station.StationClient;
@@ -9,9 +10,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.service.registry.ImportHttpServices;
 
-/** 가상 단말이 쓰는 암호화 키, 사본 대조 시각, 상대 서비스. */
+/** 가상 단말이 쓰는 암호화 키, 사본 대조 시각, 모의 BLE 값, 상대 서비스. */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({EncryptionProperties.class, CopySyncProperties.class})
+@EnableConfigurationProperties({EncryptionProperties.class, CopySyncProperties.class, BleProperties.class})
 @ImportHttpServices(group = "bike", types = BikeClient.class)
 @ImportHttpServices(group = "station", types = StationClient.class)
 public class DeviceConfig {
@@ -20,6 +21,11 @@ public class DeviceConfig {
     @Bean
     DeviceSecretCipher deviceSecretCipher(EncryptionProperties properties) {
         return new DeviceSecretCipher(properties.currentKeyId(), properties.keys());
+    }
+
+    @Bean
+    CandidateIds candidateIds(DeviceSecretCipher cipher) {
+        return new CandidateIds(cipher);
     }
 
     @Bean

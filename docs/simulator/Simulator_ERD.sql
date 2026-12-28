@@ -738,7 +738,7 @@ CREATE INDEX ix_vloc_station ON virtual_location (station_id)
 CREATE INDEX ix_vloc_arrival ON virtual_location (move_arrive_at)
     WHERE location_type = 'MOVING' AND is_lock_on_arrival;  -- 도착해서 잠가야 할 가상 단말 찾기
 CREATE INDEX ix_unlock_recent ON unlock_attempt (device_id, executed_at DESC)
-    WHERE status = 'EXECUTED';  -- 단말 응답과 상태 보고에 담을 최근 해제 실행 기록
+    WHERE status = 'EXECUTED';  -- 상태 보고에 담을 최근 해제 실행 기록
 CREATE INDEX ix_unlock_purge ON unlock_attempt (nonce_issued_at);  -- 하루 지난 행 지우기(6장)
 CREATE INDEX ix_sreq_purge ON session_request (executed_at);  -- 하루 지났고 유효한 세션이 없는 행 지우기(6장)
 CREATE INDEX ix_bike_fingerprint ON bike_copy (key_fingerprint)

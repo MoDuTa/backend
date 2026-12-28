@@ -1,17 +1,58 @@
 package com.moduta.simulator.domain.device;
 
 import java.security.GeneralSecurityException;
+import java.security.InvalidKeyException;
+import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.security.Signature;
+import java.security.SignatureException;
 import java.security.interfaces.EdECPrivateKey;
+import java.security.spec.EdECPrivateKeySpec;
+import java.security.spec.InvalidKeySpecException;
 import java.security.spec.NamedParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
+import java.util.HexFormat;
 
-/** 단말 키(Ed25519)의 짝을 확인한다. */
-final class Ed25519Keys {
+/** 단말 키(Ed25519)의 짝 확인, 단말의 서명, 서버 서명 확인. 서명은 JSON을 다시 만들지 않고 바이트 그대로 다룬다. */
+public final class Ed25519Keys {
+
+    private static final String ALGORITHM = "Ed25519";
+    /** 32바이트 공개키 앞에 붙이면 X.509 형식이 된다(RFC 8410). */
+    private static final byte[] X509_PREFIX = HexFormat.of().parseHex("302a300506032b6570032100");
 
     private Ed25519Keys() {}
+
+    public static SignedValue sign(byte[] privateKey, byte[] payload) {
+        try {
+            Signature signer = Signature.getInstance(ALGORITHM);
+            signer.initSign(KeyFactory.getInstance(ALGORITHM)
+                    .generatePrivate(new EdECPrivateKeySpec(NamedParameterSpec.ED25519, privateKey)));
+            signer.update(payload);
+            return new SignedValue(payload, signer.sign());
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("단말 서명을 만들지 못했습니다", e);
+        }
+    }
+
+    /** 이 공개키로 서명한 값인지. 키나 서명의 형식이 틀려도 아닌 것으로 본다. */
+    public static boolean hasSigned(byte[] publicKey, SignedValue value) {
+        try {
+            byte[] encoded = Arrays.copyOf(X509_PREFIX, X509_PREFIX.length + publicKey.length);
+            System.arraycopy(publicKey, 0, encoded, X509_PREFIX.length, publicKey.length);
+            Signature verifier = Signature.getInstance(ALGORITHM);
+            verifier.initVerify(KeyFactory.getInstance(ALGORITHM).generatePublic(new X509EncodedKeySpec(encoded)));
+            verifier.update(value.getPayload());
+            return verifier.verify(value.getSignature());
+        } catch (InvalidKeySpecException | InvalidKeyException | SignatureException e) {
+            return false;
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /**
      * 개인키에서 공개키를 계산한다.
@@ -21,7 +62,7 @@ final class Ed25519Keys {
      */
     static byte[] publicKeyOf(byte[] privateKey) {
         try {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("Ed25519");
+            KeyPairGenerator generator = KeyPairGenerator.getInstance(ALGORITHM);
             generator.initialize(NamedParameterSpec.ED25519, new FixedRandom(privateKey));
             KeyPair pair = generator.generateKeyPair();
             byte[] used = ((EdECPrivateKey) pair.getPrivate()).getBytes().orElseThrow();
