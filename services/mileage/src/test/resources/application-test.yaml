@@ -1,0 +1,4 @@
+# SchemaCleaner가 GENERATED ALWAYS AS IDENTITY(payout_rule.rule_seq) 시드 복원을 지원하지 않아 테스트 기동 시드만 비활성화한다.
+moduta:
+  mileage:
+    seed-on-startup: false
