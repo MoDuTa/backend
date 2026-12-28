@@ -30,7 +30,8 @@ public class ReceiveAssets {
             OffsetDateTime expiresAt,
             List<FileEntry> files,
             @org.jspecify.annotations.Nullable String previousId,
-            @org.jspecify.annotations.Nullable String correctionRef) {
+            @org.jspecify.annotations.Nullable String correctionRef)
+            implements AssetRefusals.Bundle {
         public Manifest(
                 String tenantId,
                 String configId,

@@ -82,11 +82,21 @@ public class AssetRefusals {
         }
     }
 
-    private String bundle(Manifest m) {
+    interface Bundle {
+        String legacyOrgId();
+
+        String kind();
+
+        String bundleId();
+
+        String sourceVersion();
+    }
+
+    private String bundle(Bundle m) {
         return String.join("/", m.legacyOrgId(), m.kind(), m.bundleId(), m.sourceVersion());
     }
 
-    private String key(Manifest m) {
+    private String key(Bundle m) {
         return ReceiveAssets.digest(bundle(m).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
@@ -98,14 +108,18 @@ public class AssetRefusals {
     }
 
     private void verifyFingerprint(Manifest m, String fingerprint) {
-        if (jdbc.sql("""
+        if (conflicts(m, fingerprint)) throw new IllegalStateException("동일 판 내용 충돌");
+    }
+
+    boolean conflicts(Bundle m, String fingerprint) {
+        return jdbc.sql("""
             select exists(select 1 from exception_case where target_kind='NOTICE' and target_ref=?
               and stage_code='ASSET_PERMISSION' and occurrence_key=? and resolved_at is null
               and input_hash is distinct from ?)
             """)
                 .params(m.bundleId(), key(m), fingerprint)
                 .query(Boolean.class)
-                .single()) throw new IllegalStateException("동일 판 내용 충돌");
+                .single();
     }
 
     private void reject(Manifest m, String fingerprint, String reason) {
@@ -140,10 +154,11 @@ public class AssetRefusals {
     }
 
     public boolean waiting(Manifest m) {
-        return jdbc.sql("""
-            select exists(select 1 from exception_case where target_kind='NOTICE' and target_ref=?
-            and stage_code='ASSET_PERMISSION' and occurrence_key=? and resolved_at is null and registration_allowed_at is null)
-            """).params(m.bundleId(), key(m)).query(Boolean.class).single();
+        return jdbc.sql("select exists(select 1 from exception_case where target_ref=? and occurrence_key=? and "
+                        + WAITING + ")")
+                .params(m.bundleId(), key(m))
+                .query(Boolean.class)
+                .single();
     }
 
     public void accepted(Manifest m, String fingerprint) {

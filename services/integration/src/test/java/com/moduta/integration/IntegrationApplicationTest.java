@@ -193,6 +193,53 @@ class IntegrationApplicationTest {
         send(body).andExpect(status().isOk());
     }
 
+    @Test
+    @DisplayName("API-ITG-12 거절 뒤 만료 시각만 바뀌면 저장소 접근 전에 충돌을 반환한다")
+    void reviewExpiryConflict() throws Exception {
+        String body = notice();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.readTree(source));
+        send(body).andExpect(status().isServiceUnavailable());
+        String changed = body.replace("2099", "2098");
+        var file = noticeRoot.resolve(prefix + "/V1/B1/manifest.json");
+        var bytes = java.nio.file.Files.readAllBytes(file);
+        send(changed)
+                .andExpect(status().isConflict())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("ITG_NOTICE_CONFLICT"));
+        java.nio.file.Files.delete(file);
+        send(changed).andExpect(status().isConflict());
+        assertThat(count("exception_case where resolved_at is null")).isOne();
+        assertThat(count("asset_submission")).isZero();
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(1)).status("001");
+        java.nio.file.Files.write(file, bytes);
+        send(body).andExpect(status().isCreated());
+    }
+
+    @Test
+    @DisplayName("F-ITG-01 명시적 거절은 정기 점검 없이 수신기 재시작 후 동일 목록으로 접수한다")
+    void reviewDeniedRecovery() throws Exception {
+        notice();
+        var denied = json.createObjectNode().set("data", state("REGISTERED", 1, 1));
+        var ready = json.createObjectNode().set("data", state("READY", 2, 2));
+        org.mockito.Mockito.when(tenant.status("001")).thenReturn(denied).thenReturn(ready);
+        new com.moduta.integration.infra.LocalAssetInbox(noticeRoot.toString(), assets, permission, json).poll();
+        assertThat(count("exception_case where error_class='DENIED' and resolved_at is null"))
+                .isOne();
+        assertThat(count("asset_submission")).isZero();
+        refusals.recheck();
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(1)).status("001");
+        var restarted =
+                new com.moduta.integration.infra.LocalAssetInbox(noticeRoot.toString(), assets, permission, json);
+        restarted.poll();
+        restarted.poll();
+        assertThat(count("asset_submission")).isOne();
+        assertThat(count("asset_stage")).isOne();
+        assertThat(count("exception_case where resolved_at is null")).isZero();
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(2)).status("001");
+    }
+
     private void prepare() {
         jdbc.sql("""
  insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused)

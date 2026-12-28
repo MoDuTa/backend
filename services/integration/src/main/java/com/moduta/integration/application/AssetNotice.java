@@ -21,7 +21,8 @@ public class AssetNotice {
             String sourceVersion,
             String manifestKey,
             String manifestSha256,
-            OffsetDateTime expiresAt) {}
+            OffsetDateTime expiresAt)
+            implements AssetRefusals.Bundle {}
 
     public interface Store {
         Manifest read(String key, String sha256) throws java.io.IOException;
@@ -40,6 +41,7 @@ public class AssetNotice {
 
     private final AssetPermission permission;
     private final ReceiveAssets assets;
+    private final AssetRefusals refusals;
     private final JdbcClient jdbc;
     private final org.springframework.beans.factory.ObjectProvider<Store> stores;
 
@@ -68,6 +70,7 @@ public class AssetNotice {
                 })
                 .optional();
         if (prior.isPresent()) return prior.get();
+        if (refusals.conflicts(n, hash)) throw new BusinessException(Failure.ITG_NOTICE_CONFLICT);
         if (!n.expiresAt().toInstant().isAfter(java.time.Instant.now()))
             throw new BusinessException(Failure.ITG_INVALID_INPUT);
         Store store = stores.getIfAvailable();
