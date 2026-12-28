@@ -824,6 +824,8 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 실패한 요청을 확정하지 않기로 하면 같은 행을 잡은 트랜잭션에서 이상 건을 넣고, `is_reoccupied`가 true면 자리 해제(EV-RNT-11, `isReoccupied = true`)도 아웃박스에 넣습니다. 자리 해제 복구(F-RNT-01 E1, API-RNT-46)도 같은 순서입니다. 모두 대여 요청 행을 먼저 잡으므로 확정과 해제가 겹쳐도 한쪽만 됩니다.
 
+`is_reoccupied`는 true로 바꾼 뒤 되돌리지 않습니다. true인 대여의 반납이면 반납 완료 알림(EV-RNT-07 `RETURN_DONE`)의 `lockReceivedAt`을 null로 보냅니다(D-RNT-139).
+
 대여 중 ↔ 임시잠금을 바꾸는 사건은 `state_device_key`가 같으면 `state_event_seq`보다 뒤일 때만 반영합니다. `state_device_key`가 그 자전거에 지금 달린 단말(`bike_copy.current_public_key`)인데 다른 단말의 사건이 오면 교체된 단말의 앞 사건이므로 반영하지 않고 `STALE`로 남깁니다(부록 B.1).
 
 이용 상태가 바뀌는 갱신은 같은 트랜잭션에서 `bike_usage_history` 한 건을 넣고, 대기 자전거 수가 바뀌면 `station_stock`의 그 대여소 행을 잠가 수량과 차수를 바꿉니다.
