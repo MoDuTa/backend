@@ -624,6 +624,23 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
                 .list();
     }
 
+    @Override
+    public CleanupCountsRow countCleanupCounts() {
+        return jdbc.sql("""
+                SELECT (SELECT COUNT(*)
+                          FROM report
+                         WHERE status IN ('RECEIVED', 'IN_PROGRESS')
+                           AND intake_status = 'CONFIRMED') AS open_report_count,
+                       (SELECT COUNT(*)
+                          FROM report
+                         WHERE intake_status = 'PENDING') AS pending_intake_count
+                """).query((rs, rowNum) -> mapCleanupCounts(rs)).single();
+    }
+
+    private static CleanupCountsRow mapCleanupCounts(ResultSet rs) throws SQLException {
+        return new CleanupCountsRow(rs.getLong("open_report_count"), rs.getLong("pending_intake_count"));
+    }
+
     private static AdminReportSummaryRow mapAdminSummary(ResultSet rs) throws SQLException {
         Timestamp closedAt = rs.getTimestamp("closed_at");
         return new AdminReportSummaryRow(

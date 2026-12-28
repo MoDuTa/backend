@@ -95,6 +95,8 @@ public interface ReportRepositoryCustom {
 
     List<String> findPendingIntakeReportIdsOlderThan(Instant cutoff10m);
 
+    CleanupCountsRow countCleanupCounts();
+
     record MyReportSummaryRow(
             String reportId,
             ReportType reportType,
@@ -188,4 +190,6 @@ public interface ReportRepositoryCustom {
     record ClosedReportRow(String reportId, String reporterId, ReportType reportType, String bikeNo) {}
 
     record TheftHoldRealertCandidateRow(String reportId, Instant receivedAt) {}
+
+    record CleanupCountsRow(long openReportCount, long pendingIntakeCount) {}
 }

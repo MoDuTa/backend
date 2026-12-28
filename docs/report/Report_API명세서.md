@@ -36,7 +36,7 @@
 |---|---|---|
 | F-RPT-07 회수 종결 결과 반영 | EV-FOP-02, EV-RNT-04, EV-BIK-03 수신 | `closure_event`의 유일 제약(입고 번호 / 자전거·변경 차수 / 자전거·제출 시각)에 `INSERT … ON CONFLICT DO NOTHING`. 들어간 쪽만 신고를 닫고 EV-RPT-04를 남긴다 |
 | F-RPT-08 지자체 운영 종료 반영 및 정리 확인 조회(상태 반영) | EV-TNT-02 수신 | `tenant_snapshot`을 더 큰 최신 변경 번호·현재 적용 번호일 때만 갱신한다 |
-| F-RPT-08 지자체 운영 종료 반영 및 정리 확인 조회(사본 대조) | 하루 한 번 Tenant F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)) 호출. API-RPT-15에서 종료 미반영으로 답한 뒤 한 번 더 | ShedLock으로 한 pod만 실행. 같은 조건부 갱신이라 잠금이 풀린 뒤 두 pod가 함께 돌아도 결과가 같다 |
+| F-RPT-08 지자체 운영 종료 반영 및 정리 확인 조회(사본 대조) | 하루 한 번 Tenant F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)) 호출. API-RPT-15에서 종료 미반영으로 답한 뒤 한 번 더 | ShedLock으로 한 pod만 실행. 같은 조건부 갱신이라 잠금이 풀린 뒤 두 pod가 함께 돌아도 결과가 같다. 하루 한 번 대조는 설정 `moduta.report.tenant-reconcile-cron`(기본 새벽 3시 15분(안))에 시작 |
 | F-RPT-09 도난 보류 신고 재알림 | 10분마다. 접수 후 24시간을 넘긴 미종결·보류 유지 건 | `report_notice`의 PK(신고 번호, 알림 종류). 먼저 넣은 pod만 EV-RPT-03을 남긴다(D-RPT-17). 스케줄은 ShedLock으로 한 pod만 실행 |
 | F-RPT-01 시민 신고 등록 · 접수 E4, F-RPT-03 신고 확인 · 처리 결정 · 답변 E3의 결과 재확인 | 같은 요청 고유값(API-RPT-01) 또는 같은 신고의 다음 결정 요청(API-RPT-06·10)이 올 때. 다시 시도가 없으면 F-RPT-09 도난 보류 신고 재알림의 10분 확인에서 저장 후 10분이 지난 `PENDING` 건을 같은 번호로 rental에 다시 보낸다(D-RPT-20). 따로 스케줄을 두지 않는다 | `intake_status = 'PENDING'`, `report_decision.status = 'PENDING'` 조건을 건 갱신이 1행일 때만 결과와 이벤트(EV-RPT-01·02·04)를 남긴다. 두 pod가 함께 불러도 rental이 같은 번호에 처음 결과를 답한다. 스케줄은 ShedLock으로 한 pod만 실행 |
 
