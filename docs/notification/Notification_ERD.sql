@@ -421,7 +421,7 @@ CREATE TABLE send_request (
 COMMENT ON CONSTRAINT ck_send_request_security ON send_request IS 'EV-ACC-11 · 본인 앱에 변경 종류만 전달. 인증·복구 자료 제외. LOGIN_ID_ADDED는 구버전 호환용';
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON send_request FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON CONSTRAINT ck_send_request_bike_ops ON send_request IS 'EV-COM-01 · 최초 요청 시각은 Bike validUntil에서 24시간을 뺀 값. 경보 조건 발생·수신 시각과 구분';
-COMMENT ON TABLE send_request IS '원인과 수신 범위별 최초 요청 · F-NTF-02, F-NTF-03, F-NTF-05 · D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-40 · D-NTF-43 · D-NTF-44 · D-NTF-45 · D-NTF-46 · D-NTF-47 · D-NTF-48';
+COMMENT ON TABLE send_request IS '원인과 수신 범위별 최초 요청 · F-NTF-02, F-NTF-03, F-NTF-05 · D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-39 · D-NTF-40 · D-NTF-43 · D-NTF-44 · D-NTF-45 · D-NTF-46 · D-NTF-47 · D-NTF-48';
 COMMENT ON COLUMN send_request.request_id IS '내부 요청 키';
 COMMENT ON COLUMN send_request.source_service IS '발신 서비스';
 COMMENT ON COLUMN send_request.kind IS '업무 알림 코드, 0.6 목록';
@@ -436,7 +436,7 @@ COMMENT ON COLUMN send_request.occurred_at IS '업무 발생';
 COMMENT ON COLUMN send_request.requested_at IS '최초 요청, 재전송으로 갱신 금지';
 COMMENT ON COLUMN send_request.priority IS '처리 우선순위';
 COMMENT ON COLUMN send_request.expires_at IS '저장·발송 기한, 기한 없는 유형만 비움';
-COMMENT ON COLUMN send_request.payload IS '최소 표시 변수와 사유. 보안 알림은 변경 종류만 저장. LOGIN_ID_ADDED는 구버전 호환용';
+COMMENT ON COLUMN send_request.payload IS '최소 표시 변수와 사유. RETURN_DONE은 params.lockReceivedAt(잠금 결과 최초 수신 시각)을 최상위 키 lockReceivedAt에 저장하고 재전송·복구 시 유지. 보안 알림은 변경 종류만 저장. LOGIN_ID_ADDED는 구버전 호환용';
 COMMENT ON COLUMN send_request.created_at IS '생성 시각';
 COMMENT ON COLUMN send_request.updated_at IS '최종 변경 시각';
 
