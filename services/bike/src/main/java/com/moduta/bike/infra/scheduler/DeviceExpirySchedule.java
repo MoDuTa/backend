@@ -13,7 +13,7 @@ public class DeviceExpirySchedule {
     private final ExpireBikeKeyBatch batch;
 
     @Scheduled(fixedDelayString = "PT10M")
-    @SchedulerLock(name = "F-BIK-03", lockAtMostFor = "9m")
+    @SchedulerLock(name = "F-BIK-03", lockAtMostFor = "9m", lockAtLeastFor = "1m")
     public void execute() {
         batch.execute();
     }
