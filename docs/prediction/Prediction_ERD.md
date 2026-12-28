@@ -395,6 +395,9 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | `last_policy_seq` | bigint | N | 0 | 마지막으로 발급한 정책 순번. 지자체 단위로 1씩 올림 | F-PRD-05 |
 | `is_full_plan_needed` | boolean | N | false | 다음 회차에 전체 계획을 다시 요청해야 하는지(F-PRD-05 E5·E6). 나머지 조건은 회차를 시작할 때 계산함(D-PRD-34) | F-PRD-05 |
 | `collect_started_at` | timestamptz | N | now() | 이용 기록을 모으기 시작한 시각. 구간 시작이 이보다 앞서면 그 구간의 건수는 0이 아니라 빈 값(null)으로 보냄(D-PRD-20). 소비 지연으로 비우는 것은 `refresh_run.is_usage_lagged`(D-PRD-27) | F-PRD-05 |
+| `first_fail_alerted_at` | timestamptz | Y | 없음 | 첫 성공 전의 실패가 이어져 운영 경보를 보낸 시각. 보낸 적이 없으면 NULL(D-PRD-36) | F-PRD-05 |
+| `ops_missing_since_base_at` | timestamptz | Y | 없음 | 요청한 모든 센터가 '현황 없음'인 상태가 시작된 회차의 예측 기준 시각. 그런 상태가 아니면 NULL(D-PRD-36) | F-PRD-05 |
+| `ops_missing_alerted_at` | timestamptz | Y | 없음 | 지금 이어지는 '현황 없음' 상태로 운영 경보를 보낸 시각. 보내지 않았으면 NULL(D-PRD-36) | F-PRD-05 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -404,12 +407,18 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | CHECK | `ck_pstate_singleton` | `singleton_id = 1` | 두 번째 행을 만들지 못함 | D-PRD-12 |
 | CHECK | `ck_pstate_status` | `(refresh_status IS NULL AND last_success_base_at IS NULL) OR (refresh_status IS NOT NULL AND refresh_status IN ('FRESH','DELAYED','STOPPED') AND last_success_base_at IS NOT NULL AND status_changed_at IS NOT NULL)` | 첫 성공 전에는 상태가 비고, 그 뒤에는 세 상태 중 하나 | 0.3 |
 | CHECK | `ck_pstate_seq` | `last_policy_seq >= 0` | 순번이 음수가 되지 않음 | R-PRD-05 |
+| CHECK | `ck_pstate_ops_alert` | `ops_missing_alerted_at IS NULL OR ops_missing_since_base_at IS NOT NULL` | 이어지는 상태가 있을 때만 경보를 보낸 시각이 있음 | D-PRD-36 |
 
 **정책 순번.** `UPDATE prediction_state SET last_policy_seq = last_policy_seq + 1 RETURNING last_policy_seq`를 회차 행에 순번을 적는 트랜잭션에서 실행합니다. 시퀀스와 달리 빈 번호가 생기지 않고, 회차를 잡은 pod만 실행하므로 경합이 없습니다(R-PRD-05).
 
 **전체 계획을 요청할지 정하는 법(D-PRD-34).** `is_full_plan_needed`는 전체 계획을 요청한 회차가 실패로 끝나거나(`ABANDONED` 포함) 계획 번호가 어긋난 센터가 있으면 회차를 끝내는 트랜잭션에서 참으로, 전체 계획 회차가 성공하면 거짓으로 바꿉니다. 아래에 하나라도 맞으면 전체 계획입니다. `is_full_plan_needed`가 참이거나, 예측 기준 시각이 2시간 경계이거나, 요청에 넣을 센터 가운데 예측 기준 시각에 유효한 계획(`center_plan_state` → `relocation_plan`)이 없는 센터가 있거나, 직전 전체 계획 회차에 `NO_OPS`·`STALE_OPS`로 남은 센터의 현황을 이번에 받았거나, 유효한 계획에서 재고 기준이 있는 대여소 가운데 `station_copy.center_id`가 다른 센터이거나 `rack_count`가 `max_stock`보다 작은 것이 있을 때입니다. 전체 계획이 성공하면 계획을 받지 못한 센터의 `center_plan_state` 행을 지우므로(3.17) 옛 계획은 이 조건에 걸리지 않습니다. '직전 전체 계획 회차'는 `status = 'SUCCEEDED' AND received_type = 'FULL_PLAN'`인 가장 최근 `refresh_run`입니다. 유효한 계획이 없는 센터라도 그 회차의 `refresh_omission`에 `CENTER_NOT_IN_RESPONSE`로 남아 있으면 세지 않고, 전체 목표 요청에서 그 센터와 담당 대여소를 뺍니다. 이렇게 뺀 대여소는 `refresh_run.omitted_station_count`에만 세고 `refresh_omission` 행은 남기지 않습니다. 까닭은 직전 전체 계획 회차의 행으로 압니다. 뺀 뒤 센터가 하나도 남지 않으면 전체 계획을 요청합니다.
 
 **상태 전환.** 성공은 한 트랜잭션에서 두 문장입니다. ① `UPDATE … SET refresh_status = 'FRESH', status_changed_at = now() WHERE refresh_status = 'STOPPED' AND last_success_base_at < :기준 시각`이 1행이면 중단에서 돌아온 것입니다. ② `UPDATE … SET refresh_status = 'FRESH', last_success_base_at = :기준 시각, status_changed_at = CASE WHEN refresh_status = 'FRESH' THEN status_changed_at ELSE now() END WHERE last_success_base_at IS NULL OR last_success_base_at < :기준 시각`. 실패는 `… SET refresh_status = 'DELAYED', status_changed_at = now() WHERE refresh_status = 'FRESH' AND last_success_base_at < :기준 시각`, 이어서 `… SET refresh_status = 'STOPPED', status_changed_at = now() WHERE refresh_status = 'DELAYED' AND last_success_base_at <= :기준 시각 - 갱신 중단 기준`. 중단으로 바꾼 갱신과 성공의 ①이 바뀐 행 1일 때만 같은 트랜잭션에서 운영 경보 요청(EV-COM-01)을 `outbox_event`에 넣으므로 경보는 한 번만 나갑니다(F-PRD-05 E2). 첫 성공 전의 실패는 상태를 만들지 않습니다(0.3).
+
+**첫 예측 실패와 운행 현황 없음의 경보(D-PRD-36).** 둘 다 회차를 끝내는 트랜잭션에서 판단하고, 바뀐 행이 1일 때만 EV-COM-01을 `outbox_event`에 넣습니다. 이 행이 없으면 회차를 시작할 때 `INSERT … ON CONFLICT DO NOTHING`으로 만들어 둡니다.
+
+- 첫 예측 실패: 회차를 실패로 바꾼 뒤(`ABANDONED`로 닫을 때 포함) `UPDATE … SET first_fail_alerted_at = now() WHERE refresh_status IS NULL AND first_fail_alerted_at IS NULL AND (SELECT min(base_at) FROM refresh_run WHERE status = 'FAILED') <= :기준 시각 - 갱신 중단 기준`. 09:10 회차부터 계속 실패하면 09:40 회차가 실패로 끝날 때 나갑니다. 건너뛴 회차(SKIPPED)는 세지 않습니다.
+- 운행 현황 없음: 성공한 회차의 요청에 넣은 센터가 모두 `NO_OPS`·`STALE_OPS`이고 `ai_scope`가 UNSUPPORTED가 아니면 `UPDATE … SET ops_missing_since_base_at = coalesce(ops_missing_since_base_at, :기준 시각)`을 하고, 이어서 `UPDATE … SET ops_missing_alerted_at = now() WHERE ops_missing_alerted_at IS NULL AND ops_missing_since_base_at <= :기준 시각 - 30분(안)`. 한 센터라도 현황을 받았거나, 예측 API를 부르지 않고 성공했거나, 미지원이거나, 건너뛴 회차면 두 컬럼을 NULL로 되돌립니다. 실패한 회차는 두 컬럼을 그대로 둡니다. 실패는 갱신 중단이나 첫 예측 실패의 경보가 맡습니다.
 
 갱신 중단 기준 30분(안) 같은 기준값은 이 표에 두지 않습니다(3장 머리의 '기준값을 두는 곳').
 
@@ -842,7 +851,9 @@ EV-PRD-01은 `refresh_run`의 회차 값과 이 표의 그 회차 행들로 만�
 | CHECK | `ck_exp_file` | `(status = 'SUCCEEDED') = (row_count IS NOT NULL AND object_key IS NOT NULL) AND (row_count IS NULL OR row_count >= 0) AND attempt_count >= 1` | 파일을 올린 실행에만 줄 수와 파일 이름이 있음 | F-PRD-08 4단계 |
 | INDEX | `ix_exp_retry` | `(target_date) WHERE status = 'FAILED'` | 다시 만들 예측 오차 자료의 날짜 찾기(F-PRD-08 1단계) | F-PRD-08 E1 |
 
-**잡는 방법.** `INSERT … ON CONFLICT DO NOTHING`이 1행인 pod만 그 자료·날짜를 만듭니다. 예측 오차 자료는 실패로 남은 최근 7일(안) 안의 날짜를 `UPDATE … SET status = 'RUNNING', started_at = now(), finished_at = NULL, attempt_count = attempt_count + 1 WHERE export_type = 'FORECAST_ERROR' AND status = 'FAILED'`의 바뀐 행이 1인 pod만 다시 만듭니다. 진행 중인 채 남은 행(실행이 죽음)도 다음 날 실행이 같은 방법으로 다시 잡습니다. 대여소 기준정보의 지난 날짜는 다시 만들지 않으므로, 진행 중인 채 남은 `STATION_MASTER` 행은 다음 날 실행이 `FAILED`로 닫기만 합니다(D-PRD-23). 올리기 직전에 마감(03:50, 안)이 지났는지 다시 보고, 지났으면 올리지 않고 `FAILED`로 끝냅니다(F-PRD-08 E4). 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다.
+**잡는 방법.** `INSERT … ON CONFLICT DO NOTHING`이 1행인 pod만 그 자료·날짜를 만듭니다. 예측 오차 자료는 실패로 남은 최근 7일(안) 안의 날짜를 `UPDATE … SET status = 'RUNNING', started_at = now(), finished_at = NULL, attempt_count = attempt_count + 1 WHERE export_type = 'FORECAST_ERROR' AND status = 'FAILED'`의 바뀐 행이 1인 pod만 다시 만듭니다. 진행 중인 채 남은 행(실행이 죽음)도 다음 날 실행이 같은 방법으로 다시 잡습니다. 대여소 기준정보의 지난 날짜는 다시 만들지 않으므로, 진행 중인 채 남은 `STATION_MASTER` 행은 다음 날 실행이 `FAILED`로 닫기만 합니다(D-PRD-23). 올리기 직전에 마감(03:50, 안)이 지났는지 다시 보고, 지났으면 올리지 않고 `FAILED`로 끝냅니다(F-PRD-08 E4). 예측 오차 자료는 오래된 날짜부터 만들고 이번 대상 날짜를 마지막에 만듭니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다.
+
+**이어지는 실패의 경보(D-PRD-36).** `UPDATE export_run SET status = 'FAILED', finished_at = now() WHERE export_type = ? AND target_date = ? AND status = 'RUNNING'`의 바뀐 행이 1이고, 같은 자료의 바로 전날(`target_date - 1`) 행이 `FAILED`나 `RUNNING`이면 같은 트랜잭션에서 EV-COM-01(`PRD_EXPORT_FAILED`)을 `outbox_event`에 넣습니다. 이번 대상 날짜와, 다음 날 실행이 `FAILED`로 닫는 `STATION_MASTER` 행에만 적용합니다. 다시 만들다 또 실패한 지난 날짜에는 보내지 않습니다. 실행이 날마다 죽어도 다음 날 닫을 때 알게 됩니다. 전날 행이 없으면(그날 실행하지 않음) 보내지 않습니다.
 
 **같은 파일.** 파일 이름이 자료 종류·지자체 번호·날짜로 정해지고 올릴 때 덮어씁니다. 예측 오차 자료는 `forecast`와 `forecast_error`에 저장된 값만 읽고 정렬 순서가 정해져 있어, 두 번 만들어도 같은 내용입니다(D-PRD-23).
 
@@ -885,7 +896,7 @@ prediction이 다른 서비스에 주는 값은 받는 쪽 ERD가 같은 길이�
 
 | 테이블 | 사용 여부 | 적용 업무 또는 대체 제약 |
 |---|---|---|
-| `outbox_event` | 사용 | EV-PRD-01·02·03과 EV-COM-01. `refresh_run`을 성공으로 바꾸는 조건부 갱신과 같은 트랜잭션에서 넣음. 메시지 키는 EV-PRD-01이 지자체 번호, EV-PRD-02·03이 센터 번호(부록 B.2). 실패한 회차는 넣지 않고 직전 결과를 다시 넣지도 않음(D-PRD-06) |
+| `outbox_event` | 사용 | EV-PRD-01·02·03과 EV-COM-01. `refresh_run`을 끝내는 조건부 갱신과 같은 트랜잭션에서 넣음. 내보내기 실패의 EV-COM-01은 `export_run`을 끝내는 갱신과 함께 넣음(3.21). 메시지 키는 EV-PRD-01이 지자체 번호, EV-PRD-02·03이 센터 번호(부록 B.2). 실패한 회차는 EV-COM-01 말고는 넣지 않고 직전 결과를 다시 넣지도 않음(D-PRD-06) |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호와 차수·버전으로 중복과 순서를 가림. 아래 표 참조 |
 | `idempotency_key` | 사용하지 않음 | 값을 바꾸는 API가 없음. F-PRD-01·02·06은 조회이고 나머지는 이벤트와 스케줄. 내보내기(F-PRD-08)는 `export_run`의 PK와 날짜로 고정한 파일 이름으로 한 번과 같게 함 |
 

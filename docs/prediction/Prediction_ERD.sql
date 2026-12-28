@@ -181,6 +181,9 @@ CREATE TABLE prediction_state (
     last_policy_seq                     bigint DEFAULT 0 NOT NULL,
     is_full_plan_needed                 boolean DEFAULT false NOT NULL,
     collect_started_at                  timestamptz DEFAULT now() NOT NULL,
+    first_fail_alerted_at               timestamptz,
+    ops_missing_since_base_at           timestamptz,
+    ops_missing_alerted_at              timestamptz,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_prediction_state PRIMARY KEY (singleton_id)
@@ -193,6 +196,9 @@ COMMENT ON COLUMN prediction_state.status_changed_at IS '상태가 마지막으�
 COMMENT ON COLUMN prediction_state.last_policy_seq IS '마지막으로 발급한 정책 순번. 지자체 단위로 1씩 올림 [F-PRD-05]';
 COMMENT ON COLUMN prediction_state.is_full_plan_needed IS '다음 회차에 전체 계획을 다시 요청해야 하는지(F-PRD-05 E5·E6). 나머지 조건은 회차를 시작할 때 계산함(D-PRD-34) [F-PRD-05]';
 COMMENT ON COLUMN prediction_state.collect_started_at IS '이용 기록을 모으기 시작한 시각. 구간 시작이 이보다 앞서면 그 구간의 건수는 0이 아니라 빈 값(null)으로 보냄(D-PRD-20). 소비 지연으로 비우는 것은 refresh_run.is_usage_lagged(D-PRD-27) [F-PRD-05]';
+COMMENT ON COLUMN prediction_state.first_fail_alerted_at IS '첫 성공 전의 실패가 이어져 운영 경보를 보낸 시각. 보낸 적이 없으면 NULL(D-PRD-36) [F-PRD-05]';
+COMMENT ON COLUMN prediction_state.ops_missing_since_base_at IS '요청한 모든 센터가 ''현황 없음''인 상태가 시작된 회차의 예측 기준 시각. 그런 상태가 아니면 NULL(D-PRD-36) [F-PRD-05]';
+COMMENT ON COLUMN prediction_state.ops_missing_alerted_at IS '지금 이어지는 ''현황 없음'' 상태로 운영 경보를 보낸 시각. 보내지 않았으면 NULL(D-PRD-36) [F-PRD-05]';
 COMMENT ON COLUMN prediction_state.created_at IS '생성 시각';
 COMMENT ON COLUMN prediction_state.updated_at IS '최종 변경 시각';
 
@@ -647,6 +653,10 @@ ALTER TABLE prediction_state
     ADD CONSTRAINT ck_pstate_seq CHECK (
         last_policy_seq >= 0
     );  -- 순번이 음수가 되지 않음
+ALTER TABLE prediction_state
+    ADD CONSTRAINT ck_pstate_ops_alert CHECK (
+        ops_missing_alerted_at IS NULL OR ops_missing_since_base_at IS NOT NULL
+    );  -- 이어지는 상태가 있을 때만 경보를 보낸 시각이 있음
 
 -- refresh_run
 ALTER TABLE refresh_run

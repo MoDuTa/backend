@@ -897,7 +897,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 
 ## 4. 보내는 이벤트
 
-공통 봉투와 규칙은 공통 규격 4.2·4.3을 따릅니다. 토픽의 `{tenantId}`는 이 배포의 지자체 번호이고 예시는 `001`입니다. 네 이벤트 모두 `refresh_run`을 끝내는 조건부 갱신과 같은 트랜잭션에서 `outbox_event`에 넣습니다. 실패한 회차는 아무것도 넣지 않고 직전 결과를 다시 넣지도 않습니다(D-PRD-06). 아웃박스의 재전송은 처음의 `eventId`와 본문을 그대로 씁니다.
+공통 봉투와 규칙은 공통 규격 4.2·4.3을 따릅니다. 토픽의 `{tenantId}`는 이 배포의 지자체 번호이고 예시는 `001`입니다. 네 이벤트 모두 `refresh_run`을 끝내는 조건부 갱신과 같은 트랜잭션에서 `outbox_event`에 넣습니다. 내보내기 실패의 EV-COM-01만 `export_run`을 끝내는 갱신과 함께 넣습니다. 실패한 회차는 EV-COM-01 말고는 아무것도 넣지 않고 직전 결과를 다시 넣지도 않습니다(D-PRD-06). 아웃박스의 재전송은 처음의 `eventId`와 본문을 그대로 씁니다.
 
 같은 회차의 EV-PRD-01·02·03은 같은 `policySeq`와 `policyId`를 가집니다. 받는 서비스는 저마다 적용 결과를 따로 기록합니다.
 
@@ -1072,24 +1072,28 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `{tenantId}.prediction.ops-alert-requested` | causeId | 1 | F-PRD-05 예측 갱신 E2(지자체 예측 상태가 중단이 될 때)와 6단계(중단에서 최신으로 돌아올 때). 각각 한 번 | notification(ROOT 운영 채널) |
+| `{tenantId}.prediction.ops-alert-requested` | causeId | 1 | F-PRD-05 예측 갱신 E2(지자체 예측 상태가 중단이 될 때, 첫 성공 전의 실패가 이어질 때), E8(모든 센터의 '현황 없음'이 이어질 때), 6단계(중단에서 최신으로 돌아올 때). F-PRD-08 AI팀 자료 내보내기 E1·E4(같은 자료가 이틀(안) 이어 실패) | notification(ROOT 운영 채널) |
 
 항목은 공통 설계 10.3의 여덟 가지이고 이름은 [Bike API 명세서 4.4](../bike/Bike_API명세서.md#ev-com-01)와 같게 맞췄습니다.
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
-| alertType | string | Y | PRD_REFRESH_STOPPED 예측 갱신 중단, PRD_REFRESH_RECOVERED 예측 갱신 복구 |
+| alertType | string | Y | PRD_REFRESH_STOPPED 예측 갱신 중단, PRD_REFRESH_RECOVERED 예측 갱신 복구, PRD_FIRST_REFRESH_FAILED 첫 예측 실패, PRD_OPS_STATUS_MISSING 모든 센터의 운행 현황 없음, PRD_EXPORT_FAILED AI팀 자료 내보내기 실패(D-PRD-36) |
 | target | string | Y | ROOT 고정 |
-| occurredAt | string | Y | 상태가 바뀐 시각. 실패는 예측 기준 시각 전에 정해질 수 있어 `businessId`보다 앞설 수 있음 |
-| validUntil | string | Y | 발송 유효 시각. 상태가 바뀐 시각에서 24시간(안) 뒤. 재전송으로 늘리지 않음 |
-| priority | string | Y | 급한 정도. PRD_REFRESH_STOPPED는 URGENT 즉시, PRD_REFRESH_RECOVERED는 NORMAL 보통 |
-| causeId | string | Y | 원인 번호. 상태 전환 한 번에 하나 만든 UUIDv7 |
-| businessId | string | Y | 상태를 바꾼 회차의 예측 기준 시각(ISO 8601 문자열). `refresh_run`의 키 |
+| occurredAt | string | Y | 상태가 바뀐 시각. 새 종류 셋은 경보 조건이 찬 회차나 내보내기를 끝낸 시각. 실패는 예측 기준 시각 전에 정해질 수 있어 `businessId`보다 앞설 수 있음 |
+| validUntil | string | Y | 발송 유효 시각. `occurredAt`에서 24시간(안) 뒤. 재전송으로 늘리지 않음 |
+| priority | string | Y | 급한 정도. PRD_REFRESH_STOPPED·PRD_FIRST_REFRESH_FAILED·PRD_OPS_STATUS_MISSING은 URGENT 즉시, PRD_REFRESH_RECOVERED·PRD_EXPORT_FAILED는 NORMAL 보통 |
+| causeId | string | Y | 원인 번호. 경보를 넣을 때마다 하나 만든 UUIDv7 |
+| businessId | string | Y | 상태를 바꾸거나 경보 조건이 찬 회차의 예측 기준 시각(ISO 8601 문자열). `refresh_run`의 키. PRD_EXPORT_FAILED는 `{자료 종류}:{대상 날짜}`(예: `STATION_MASTER:2026-12-28`), `export_run`의 키 |
 | params | object | Y | 문구에 필요한 값 |
 | params.tenantId | string | Y | 지자체 번호. 봉투와 같음 |
-| params.lastSuccessBaseAt | string | Y | 중단이면 마지막으로 성공한 예측 기준 시각, 복구면 이번에 성공한 예측 기준 시각 |
+| params.lastSuccessBaseAt | string | N | PRD_REFRESH_STOPPED·PRD_REFRESH_RECOVERED에만. 중단이면 마지막으로 성공한 예측 기준 시각, 복구면 이번에 성공한 예측 기준 시각 |
+| params.firstFailedBaseAt | string | N | PRD_FIRST_REFRESH_FAILED에만. 처음 실패한 회차의 예측 기준 시각 |
+| params.reason | string | N | PRD_FIRST_REFRESH_FAILED에만. 이번 회차의 실패 사유(`refresh_run.reason`. 예: `API_ERROR`, `NO_CENTER`) |
+| params.missingSinceBaseAt | string | N | PRD_OPS_STATUS_MISSING에만. 모든 센터가 '현황 없음'이 된 첫 회차의 예측 기준 시각 |
+| params.exportType, params.targetDate | string | N | PRD_EXPORT_FAILED에만. 자료 종류(FORECAST_ERROR, STATION_MASTER)와 대상 날짜(`YYYY-MM-DD`) |
 
-- 한 번만: `prediction_state`를 중단으로 바꾼 갱신과 중단에서 최신으로 돌린 갱신의 바뀐 행이 1일 때만 같은 트랜잭션에서 넣습니다(ERD 3.7). 지연, 첫 성공 전의 실패, AI 적용 범위 미지원은 경보를 내지 않습니다(R-PRD-06). 갱신 중단 기준은 시각이 아니라 예측 기준 시각끼리 비교하므로(이번 회차 − 마지막으로 성공한 회차 ≥ 30분(안)) 08:00 뒤로 계속 실패하면 08:30 회차가 실패로 끝날 때 한 번 냅니다
+- 한 번만: `prediction_state`를 중단으로 바꾼 갱신과 중단에서 최신으로 돌린 갱신의 바뀐 행이 1일 때만 같은 트랜잭션에서 넣습니다(ERD 3.8). 첫 예측 실패와 운행 현황 없음도 `prediction_state`에 경보를 보낸 시각을 남긴 갱신의 바뀐 행이 1일 때만 넣습니다. 내보내기 실패는 `export_run`을 실패로 바꾼 갱신의 바뀐 행이 1이고 바로 전날 치도 성공하지 못했을 때 넣으므로, 실패가 이어지면 자료마다 하루 한 번입니다(ERD 3.21). 지연과 AI 적용 범위 미지원은 경보를 내지 않습니다(R-PRD-06). 갱신 중단 기준은 시각이 아니라 예측 기준 시각끼리 비교하므로(이번 회차 − 마지막으로 성공한 회차 ≥ 30분(안)) 08:00 뒤로 계속 실패하면 08:30 회차가 실패로 끝날 때 한 번 냅니다
 
 ```json
 {
@@ -1147,21 +1151,21 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | F-PRD-03 재고·이용 기록 남기기 E1(사본에 없는 대여소) | 기록은 남기고 예측 대상에는 넣지 않음. EV-STN-01이 오면 대상이 됨 |
 | F-PRD-04 예측 대상 사본 반영 E1·E2(반영한 버전·번호 이하) | 무시. 조건을 건 갱신의 바뀐 행이 0 |
 | F-PRD-05 예측 갱신 E1(예측 API 무응답·오류·형식 오류) | 네트워크 오류·30초 무응답·500·503은 같은 요청 번호로 한 번 다시 시도. 그 밖의 오류와 형식 오류는 바로 실패. 회차를 FAILED(`API_TIMEOUT`·`API_ERROR`·`BAD_RESPONSE`)로 남기고 지연. 이벤트 없음. API-PRD-05의 `status`·`reason`으로 보임 |
-| F-PRD-05 예측 갱신 E2(갱신 중단 기준 지남) | 중단으로 두고 EV-COM-01(`PRD_REFRESH_STOPPED`) 한 번 |
+| F-PRD-05 예측 갱신 E2(갱신 중단 기준 지남) | 중단으로 두고 EV-COM-01(`PRD_REFRESH_STOPPED`) 한 번. 첫 성공 전이면 예측 상태는 만들지 않고 처음 실패한 회차에서 30분(안)이 지났을 때 EV-COM-01(`PRD_FIRST_REFRESH_FAILED`) 한 번 |
 | F-PRD-05 예측 갱신 E3(다른 pod가 이미 잡음, 앞 회차가 안 끝남) | 이미 잡힌 회차면 이번 실행을 끝냄. 끝나지 않은 앞 회차는 FAILED(`ABANDONED`)로 닫고 이번 회차는 진행. 닫힌 회차의 늦은 응답은 저장·발행하지 않음(D-PRD-18, 12/19 변경) |
 | F-PRD-05 예측 갱신 E4(예측 대상 대여소 없음) | 예측 API를 부르지 않고 SUCCEEDED(`NO_TARGET_STATION`). 이벤트 없음 |
 | F-PRD-05 예측 갱신 E5(2시간 경계에 전체 계획을 받지 못함) | 회차는 E1과 같이 FAILED. 다음 회차에 전체 계획을 다시 요청. 받으면 EV-PRD-02의 `validUntil`은 다음 정기 경계. 그동안 API-PRD-07은 NO_PLAN |
 | F-PRD-05 예측 갱신 E6(트럭 목표의 계획 번호 불일치) | 그 센터의 EV-PRD-03을 보내지 않고 누락(`PLAN_MISMATCH`)으로 남김. 다음 회차에 지자체 전체를 전체 계획으로 다시 요청. 회차는 `isPartial=true` |
 | F-PRD-05 예측 갱신 E7(응답에 없는 센터·대여소) | 센터가 없으면 그 센터의 이벤트 없음. 전체 목표 응답에서 정책을 적용하는 대여소가 없는 센터는 빠지는 것이 정상이라 세지 않음. 대여소가 없으면 `stations`에서 뺌. 마일리지 정책에 없으면 EV-PRD-01에 `false`·0으로 담음. 회차는 `isPartial=true` |
-| F-PRD-05 예측 갱신 E8('현황 없음'으로 보낸 센터) | 회차는 SUCCEEDED. 그 센터를 `refresh_omission`에 `NO_OPS`·`STALE_OPS`로 남기고 `noOpsCenterCount`에 셈. 그 센터의 대여소는 EV-PRD-01에 `false`·0, EV-PRD-02에는 `FORECAST_ONLY`, EV-PRD-03은 보내지 않음. 전체 계획 회차였으면 현황을 다시 받은 첫 회차에 전체 계획을 다시 요청 |
+| F-PRD-05 예측 갱신 E8('현황 없음'으로 보낸 센터) | 회차는 SUCCEEDED. 그 센터를 `refresh_omission`에 `NO_OPS`·`STALE_OPS`로 남기고 `noOpsCenterCount`에 셈. 그 센터의 대여소는 EV-PRD-01에 `false`·0, EV-PRD-02에는 `FORECAST_ONLY`, EV-PRD-03은 보내지 않음. 요청한 모든 센터가 이런 상태로 30분(안) 이어지면 EV-COM-01(`PRD_OPS_STATUS_MISSING`) 한 번. 전체 계획 회차였으면 현황을 다시 받은 첫 회차에 전체 계획을 다시 요청 |
 | F-PRD-05 예측 갱신 E9(담당 센터를 모르는 대여소) | 요청에서 빼고 `refresh_omission`에 `NO_CENTER`로 남김. EV-PRD-01에는 `false`·0. 남은 대여소가 하나도 없으면 예측 API를 부르지 않고 FAILED(`NO_CENTER`. 모두 재고 기록이 없어 빠졌으면 `NO_STOCK`). 지연·중단·경보는 E1·E2와 같음 |
 | F-PRD-05 예측 갱신 E10(경계 시각을 기다리는 동안 pod가 꺼짐) | 받은 결과를 버림. 다음 회차가 FAILED(`ABANDONED`)로 닫음. 이벤트 없음. 그 10분에는 유효한 정책이 없음 |
 | F-PRD-05 예측 갱신 1단계(지자체 상태가 대상 아님) | 회차를 SKIPPED(`TENANT_NOT_TARGET`)로 남김. 이벤트 없음 |
 | F-PRD-07 대여소 사본 대조 E1(station 무응답) | 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시. `copy_sync_run`에 FAILED |
-| F-PRD-08 AI팀 자료 내보내기 E1(객체 보관처에 올리지 못함) | `export_run`에 FAILED. 예측 오차 자료는 다음 날 실행 때 최근 7일(안) 안의 실패한 날짜를 다시 만듦. 대여소 기준정보는 다시 만들지 않고 다음 날 파일에 담음. 예측 갱신과 조회에는 영향 없음 |
+| F-PRD-08 AI팀 자료 내보내기 E1(객체 보관처에 올리지 못함) | `export_run`에 FAILED. 바로 전날 치도 성공하지 못했으면 EV-COM-01(`PRD_EXPORT_FAILED`). 예측 오차 자료는 다음 날 실행 때 최근 7일(안) 안의 실패한 날짜를 다시 만듦. 대여소 기준정보는 다시 만들지 않고 다음 날 파일에 담음. 예측 갱신과 조회에는 영향 없음 |
 | F-PRD-08 AI팀 자료 내보내기 E2(대상 날짜에 예측값 없음), 3단계(대여소 사본 변경 없음, 사본이 비어 있음) | 머리줄만 있는 파일을 올리고 SUCCEEDED. 대여소 기준정보 파일은 만들지 않고 NO_CHANGE |
 | F-PRD-08 AI팀 자료 내보내기 E3(integration 무응답·오류·잘못된 응답) | 저장한 대여소 공개 자료 번호를 고치지 않고 마지막 값으로 파일을 만듦. field-ops가 답하지 않으면 담당 센터도 마지막 값. `export_run`은 이 이유로 실패하지 않고, WARN 로그를 남김 |
-| F-PRD-08 AI팀 자료 내보내기 E4(03:50(안)까지 올리지 못함) | 올리지 않고 `export_run`에 FAILED. 다음 날 파일에 담음 |
+| F-PRD-08 AI팀 자료 내보내기 E4(03:50(안)까지 올리지 못함) | 올리지 않고 `export_run`에 FAILED. 경보는 E1과 같음. 다음 날 파일에 담음 |
 | Gateway의 거절 | 지자체 번호 누락·형식 오류 400, 없는 지자체 404 `GWY_TENANT_NOT_FOUND`, 철거된 지역 410 `GWY_TENANT_REMOVED`(Gateway D-GWY-14), 로그인 401, 역할 403, 요청 한도 429. 코드의 원본은 Gateway |
 
 ## 7. 미정
@@ -1174,4 +1178,4 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | 10분 경계 직후에 확정된 반납의 이벤트가 그 회차의 EV-PRD-01보다 먼저 처리될 때의 판정. 유효한 정책을 찾지 못해 적립 없음으로 굳지 않게 mileage가 잠시 뒤 다시 판정하는 방안을 제안함 | EV-PRD-01 | 창일(mileage) | Mileage 적립 판정 구현 때 |
 | 시민 지도 조회의 대여소 200곳(안) 상한과 조회 전용 POST. 앱이 station 지도 조회 결과를 나눠 보내야 함 | API-PRD-01 | 앱, 환우(station) | 지도 연동 시험 전 |
 | EV-PRD-01의 크기. 대여소 2,700곳이면 한 건이 수백 KB라 토픽의 최대 메시지 크기를 확인해야 함 | EV-PRD-01·02 | 인프라팀 | 부하 측정 전 |
-| 운영 경보의 발송 유효 시각 24시간(안). 종류 코드와 항목 이름은 notification이 그대로 읽음(Notification API 명세서 5.4) | EV-COM-01 | 규성, 한일(notification) | 장애 시험 전 |
+| 운영 경보의 발송 유효 시각 24시간(안). 종류 코드와 항목 이름은 notification이 그대로 읽음(Notification API 명세서 5.4). 12/28에 더한 세 종류(`PRD_FIRST_REFRESH_FAILED`, `PRD_OPS_STATUS_MISSING`, `PRD_EXPORT_FAILED`)를 그 목록에 반영해야 함 | EV-COM-01 | 규성, 한일(notification) | 장애 시험 전 |
