@@ -135,7 +135,7 @@ class OperatingQueryIntegrationTest {
     @Test
     @DisplayName("API-POL-02·11 공개 시간표와 관리자 시간표가 일치하고 판매 중지 상품은 관리자만 본다")
     void publicAndAdminHours() throws Exception {
-        when(tenant.status("001")).thenReturn(ApiResponse.of(new TenantClient.Status("001", "ACTIVE")));
+        when(tenant.status("001")).thenReturn(ApiResponse.of(TenantStatusFixture.current(json, "001", "ACTIVE")));
         var publicData = mvc.perform(get(PUBLIC, CURRENT).with(fromGateway()))
                 .andExpect(status().isOk())
                 .andExpect(
@@ -177,7 +177,7 @@ class OperatingQueryIntegrationTest {
     @Test
     @DisplayName("API-POL-02·11·19 월 휴무와 운영시간이 공개·관리자 상세와 현재·예정 사본에서 동일하다")
     void sameClosureAcrossViews() throws Exception {
-        when(tenant.status("001")).thenReturn(ApiResponse.of(new TenantClient.Status("001", "ACTIVE")));
+        when(tenant.status("001")).thenReturn(ApiResponse.of(TenantStatusFixture.current(json, "001", "ACTIVE")));
         String current = """
                 [{"month":1,"isClosed":true}]""";
         String planned = """
@@ -214,7 +214,7 @@ class OperatingQueryIntegrationTest {
     @Test
     @DisplayName("API-POL-02·19 취소된 예약의 휴무는 공개 원문과 복구 사본에서 제외한다")
     void cancelledClosureIsNotPublished() throws Exception {
-        when(tenant.status("001")).thenReturn(ApiResponse.of(new TenantClient.Status("001", "ACTIVE")));
+        when(tenant.status("001")).thenReturn(ApiResponse.of(TenantStatusFixture.current(json, "001", "ACTIVE")));
         setSeoulHours(CANCELLED, """
                 [{"month":12,"isClosed":true}]""");
         mvc.perform(get(PUBLIC, CANCELLED).with(fromGateway()))
@@ -236,7 +236,7 @@ class OperatingQueryIntegrationTest {
         addOtherPolicy();
         setSeoulHours(CURRENT, """
                 [{"month":1,"isClosed":true}]""");
-        when(tenant.status("002")).thenReturn(ApiResponse.of(new TenantClient.Status("002", "ACTIVE")));
+        when(tenant.status("002")).thenReturn(ApiResponse.of(TenantStatusFixture.current(json, "002", "ACTIVE")));
         var otherReader =
                 fromGateway().user(UserRole.TENANT_GENERAL, "other-reader").userTenant(DAEJEON);
         mvc.perform(get(PUBLIC, OTHER).with(fromGateway()))
@@ -261,7 +261,7 @@ class OperatingQueryIntegrationTest {
     @Test
     @DisplayName("F-POL-01 A1 취소된 원문에 월별 운영시간을 노출하지 않는다")
     void hidesCancelledHours() throws Exception {
-        when(tenant.status("001")).thenReturn(ApiResponse.of(new TenantClient.Status("001", "PAUSED")));
+        when(tenant.status("001")).thenReturn(ApiResponse.of(TenantStatusFixture.current(json, "001", "PAUSED")));
         mvc.perform(get(PUBLIC, CANCELLED).with(fromGateway()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("CANCELLED"))
@@ -283,7 +283,7 @@ class OperatingQueryIntegrationTest {
     @ValueSource(strings = {"REGISTERED", "READY"})
     @DisplayName("API-POL-02 F-POL-01 E1 등록 대기·준비 지자체의 원문과 시간표를 숨긴다")
     void hidesNotYetPublicHours(String state) throws Exception {
-        when(tenant.status("001")).thenReturn(ApiResponse.of(new TenantClient.Status("001", state)));
+        when(tenant.status("001")).thenReturn(ApiResponse.of(TenantStatusFixture.current(json, "001", state)));
         mvc.perform(get(PUBLIC, CURRENT).with(fromGateway()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("POL_DOCUMENT_NOT_PUBLIC"))

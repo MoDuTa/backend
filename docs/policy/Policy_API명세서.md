@@ -64,7 +64,7 @@
 | F-POL-12 미완료 가입 동의 정리 | EV-ACC-01 수신 | `consent_request`의 회원 단위 직렬화와 `status` 조건 갱신. `CLEARED`는 되돌리지 않는다(`guard_consent()`) | E1 기록이 없으면 `CLEARED` 행을 먼저 만든다. E2 전체 재처리. E3 지우지 않고 불일치만 기록 |
 | F-POL-13 시행 시각 도래 버전 기록 | 스케줄 1분 | `recorded_status = 'PLANNED'` 조건 갱신. 두 번 돌아도 결과가 같다. 이벤트를 보내지 않는다 | E1 다음 주기에 다시. E2 최신 유효 일정으로 다시 계산. `is_end_pending`인 지자체의 예약은 보류 |
 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기 | EV-ACC-04 수신, 만료 점검 스케줄 하루 1회(안) | `pk_withdrawal_cleanup`(탈퇴 요청 번호), `uq_withdrawal_cleanup_block`. 파기는 `status = 'SEPARATED'` 조건 갱신 | E1 완료 결과 유지. E2 다시 처리, 재가입한 새 회원 번호와 섞지 않음 |
-| F-POL-16 지자체 변경 반영과 정기 대조 | EV-TNT-02·03 수신, 하루 한 번 대조(tenant의 API-TNT-30·29, `moduta.policy.tenant-reconcile-cron`, 기본 한국 시각 03시), 공지 재처리 때 1분마다 종료 예정 시각 경과 확인, 종료 정보 누락·모순·예정 시각 경과 뒤 확정 불명일 때 즉시 확인 | `tenant_snapshot`의 `latest_no`·`applied_no`·`info_change_no`를 각각 더 클 때만 갱신. 예약 취소는 `cancelled_at IS NULL` 조건, 끝나면 `reconciled_at` 기록 | E1 완료한 취소는 반복하지 않음. E2 기존 자료 유지, 다음 대조. E3 `is_end_pending`으로 두고 미시행 예약 처리를 보류, 자동 복구 불가면 EV-COM-01(안) |
+| F-POL-16 지자체 변경 반영과 정기 대조 | EV-TNT-02·03 수신, 하루 한 번 대조(tenant의 API-TNT-30·29, `moduta.policy.tenant-reconcile-cron`, 기본 한국 시각 03시(안)), 공지 회신 확인 때 1분(안)마다 종료 예정 시각 경과·종료 대조 미완료 확인, 종료 정보 누락·모순·예정 시각 경과 뒤 확정 불명일 때 즉시 확인 | `tenant_snapshot`의 `latest_no`·`applied_no`·`info_change_no`를 각각 더 클 때만 갱신. 예약 취소는 `cancelled_at IS NULL` 조건, 끝나면 `reconciled_at` 기록 | E1 완료한 취소는 반복하지 않음. E2 기존 자료 유지, 다음 대조. E3 `is_end_pending`으로 두고 미시행 예약 처리를 보류, 자동 복구 불가면 EV-COM-01(안) |
 | F-POL-05·07·08·16의 공지 완료 확인 | 1분(안)마다 DB 시각으로 `notice_dispatch.next_attempt_at`에 도달한 미확인 요청을 찾는다. 같은 업무 키로 전송 대기 중인 건은 제외한다. 다음 확인 시각은 요청할 때마다 1분(안) 뒤로 둔다 | `completed_at IS NULL` 조건으로 갱신한다. 요청은 `FOR UPDATE`, 해당 문서는 `FOR SHARE`로 잠그고 경합하면 `SKIP LOCKED`로 건너뛴다. 해당 요청의 다음 시각 갱신과 같은 업무 키의 EV-POL-04 아웃박스 저장을 한 트랜잭션에서 처리한다 | 최초 요청 뒤 5분(안) 미확인이면 EV-COM-01 한 번. 시행 시각은 바뀌지 않음 |
 | EV-POL-02 운영 감사 기록의 하루 한 번 대조(제안, 부록 B.2) | 하루 1회 | `audit_receipt.confirmed_at IS NULL`인 건만 같은 `eventId`로 다시 보낸다 | 수집처 연결 방식이 정해질 때까지 제안(7장) |
 
@@ -75,7 +75,7 @@
 - 번호는 문자열이다. 버전·예약·목록·변경 번호는 policy가 발급한 소문자 UUIDv7 36자, 회원 번호와 가입 요청 번호·가입 절차 식별값은 account가 발급한 40자 이하 문자열, 지자체 번호는 `001`~`999`다. 상품 코드는 40자 이하, 상품 이름은 100자 이하다.
 - 시각은 ISO 8601 한국 시간대 표기, 금액은 원 단위 JSON 정수, 변경 순서는 JSON 정수다(공통 규격 1장). 응답 표의 NULL Y는 값이 없을 때 null을 보낸다는 뜻이다.
 - 모든 API에 6장의 공통 오류(400 `POL_INVALID_INPUT`, 403 `POL_FORBIDDEN`)가 더해진다. 401과 역할 불일치의 403은 Gateway가 답한다. 실패 응답은 `code`, `message`, `requestId`뿐이다(공통 규격 6장).
-- 지자체 상태가 필요한 공개 조회(API-POL-01~03)는 Redis의 상태·판정값을 참고하고, 값이 없거나 모순되거나 읽지 못할 때 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다(R-POL-05). API-POL-01·02는 종료 대조를 마치지 않은 지자체에서 Redis가 종료를 가리키거나 종료 예정 시각이 지났거나 종료 확인이 보류된 때도 한 번 확인한다. F-POL-16 지자체 변경 반영과 정기 대조로 해당 예약을 정정한 뒤 목록과 원문을 읽는다. 종료가 확인됐지만 실제 종료 시각 또는 적용 번호를 확인할 수 없으면 503 `POL_TENANT_STATUS_UNAVAILABLE`로 답한다. 공개 여부는 `operationStatus`(`REGISTERED`·`READY`면 숨김), 구매 가능은 `flags.isPurchaseAllowed`로 본다. 내부 API(API-POL-16~20)는 policy의 기록만으로 답하고 다른 서비스를 부르지 않는다(NF-POL-04).
+- 지자체 상태가 필요한 공개 조회(API-POL-01~03)는 Redis의 상태·판정값을 참고하고, 값이 없거나 모순되거나 읽지 못할 때 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다(R-POL-05). API-POL-01·02는 종료 대조를 마치지 않은 지자체에서 Redis가 종료를 가리키거나 종료 예정 시각이 지났거나 종료 확인이 보류된 때도 한 번 확인한다. F-POL-16 지자체 변경 반영과 정기 대조로 해당 예약을 정정한 뒤 목록과 원문을 읽는다. 원본 응답의 상태·판정값·최신 변경 번호·현재 적용 번호·적용 시각이 빠지거나 종료 상태에서 실제 종료 시각이 빠지면 503 `POL_TENANT_STATUS_UNAVAILABLE`로 답한다. 공개 여부는 `operationStatus`(`REGISTERED`·`READY`면 숨김), 구매 가능은 `flags.isPurchaseAllowed`로 본다. 내부 API(API-POL-16~20)는 policy의 기록만으로 답하고 다른 서비스를 부르지 않는다(NF-POL-04).
 
 **상태·코드 값**
 
@@ -162,7 +162,7 @@ EV-POL-01의 payload, API-POL-19의 버전, API-POL-02·11의 `rule`과 `product
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 404 | POL_DOCUMENT_NOT_PUBLIC | 지자체가 등록 대기·준비이거나 없는 번호. 원문을 숨김 | F-POL-01 E1 |
-| 503 | POL_TENANT_STATUS_UNAVAILABLE | 상태 또는 종료 판단에 필요한 실제 종료 시각·적용 번호 확인 실패 | F-POL-01 E2 |
+| 503 | POL_TENANT_STATUS_UNAVAILABLE | 지자체 상태 확인에 필요한 값 누락·모순 또는 원본 조회 실패(1장) | F-POL-01 E2 |
 
 ```http
 GET /policy/documents?documentType=LOCAL&tenantId=001&size=20 HTTP/1.1
@@ -226,7 +226,7 @@ GET /policy/documents?documentType=LOCAL&tenantId=001&size=20 HTTP/1.1
 | 200 | — | 취소된 버전. `status = CANCELLED`와 `currentVersionId` | F-POL-01 A1 |
 | 404 | POL_VERSION_NOT_FOUND | 없는 버전 | F-POL-01 기본 흐름 2 |
 | 404 | POL_DOCUMENT_NOT_PUBLIC | 그 버전의 지자체가 등록 대기·준비 | F-POL-01 E1 |
-| 503 | POL_TENANT_STATUS_UNAVAILABLE | 지자체 상태를 확인하지 못함 | F-POL-01 E2 |
+| 503 | POL_TENANT_STATUS_UNAVAILABLE | 지자체 상태 확인에 필요한 값 누락·모순 또는 원본 조회 실패(1장) | F-POL-01 E2 |
 
 ```http
 GET /policy/documents/0193d4e7-1da0-7fa4-a501-f4c7b1632011 HTTP/1.1

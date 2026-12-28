@@ -479,6 +479,55 @@ class TenantClosureIntegrationTest {
                 .andExpect(jsonPath("$.code").value("POL_TENANT_STATUS_UNAVAILABLE"));
     }
 
+    @Test
+    @DisplayName("F-POL-16 EV-TNT-02 적용 시각과 종료 시각이 다르면 실제 종료 시각을 기준으로 취소한다")
+    void eventUsesEndedAt() {
+        handler.handle(
+                event(applied(6, "ENDED").put("appliedAt", end.plusSeconds(2).toString())));
+        assertClosed();
+        verifyNoInteractions(tenant);
+    }
+
+    @Test
+    @DisplayName("F-POL-16 API-TNT-29 적용 시각과 종료 시각이 달라도 종료 시각부터 공개 이력을 정정한다")
+    void recoveryUsesEndedAt() throws Exception {
+        when(tenant.status("001"))
+                .thenReturn(ApiResponse.of(new TenantClient.Status(
+                        "001",
+                        "ENDED",
+                        flags("ENDED"),
+                        null,
+                        end.plusMinutes(5).toInstant(),
+                        6L,
+                        6L,
+                        end.plusSeconds(2).toInstant(),
+                        end.toInstant())));
+        assertPublic();
+        assertClosed();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"flags", "numbers", "appliedNo", "latestChangeNo"})
+    @DisplayName("F-POL-01 E2 API-TNT-29 필수 판정값이나 번호가 없으면 원문을 공개하거나 사본을 바꾸지 않는다")
+    void missingStatusFields(String missing) throws Exception {
+        var source = new TenantClient.Status(
+                "001",
+                "ACTIVE",
+                missing.equals("flags") ? null : flags("ACTIVE"),
+                null,
+                end.toInstant(),
+                missing.equals("numbers") || missing.equals("latestChangeNo") ? null : 5L,
+                missing.equals("numbers") || missing.equals("appliedNo") ? null : 4L,
+                end.minusDays(1).toInstant(),
+                null);
+        when(tenant.status("001")).thenReturn(ApiResponse.of(source));
+        mvc.perform(get(DETAIL).with(fromGateway()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("POL_TENANT_STATUS_UNAVAILABLE"));
+        assertThat(count("SELECT count(*) FROM tenant_snapshot WHERE tenant_id='001' AND latest_no=3 AND applied_no=3"))
+                .isOne();
+    }
+
     private int count(String sql) {
         return jdbc.sql(sql).query(Integer.class).single();
     }

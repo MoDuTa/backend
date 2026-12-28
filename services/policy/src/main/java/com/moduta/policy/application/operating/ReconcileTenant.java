@@ -62,22 +62,17 @@ public class ReconcileTenant {
             if (source == null || !id.equals(source.tenantId()) || source.operationStatus() == null)
                 throw POL_TENANT_STATUS_UNAVAILABLE.failure();
             TenantStatus status = TenantStatus.valueOf(source.operationStatus());
-            if (source.flags() != null && !TenantStatusCache.consistent(status, source.flags(), source.ending()))
+            if (source.flags() == null || !TenantStatusCache.consistent(status, source.flags(), source.ending()))
                 throw POL_TENANT_STATUS_UNAVAILABLE.failure();
             boolean ended = status == TenantStatus.ENDED;
             if (!ended && (source.endedAt() != null || local.pending())) throw POL_TENANT_STATUS_UNAVAILABLE.failure();
-            if (!ended
-                    && trigger == Trigger.PUBLIC
-                    && !local.due()
-                    && source.latestChangeNo() == null
-                    && source.appliedNo() == null) return status;
             long latest = number(source.latestChangeNo());
             long applied = number(source.appliedNo());
             if (ended
                     && (applied == 0
                             || latest < applied
                             || source.endedAt() == null
-                            || !source.endedAt().equals(source.appliedAt())
+                            || source.appliedAt() == null
                             || source.reservation() != null)) {
                 apply.execute(new Change(id, 0, 0, TenantStatus.ENDED, null, null), Mode.KEEP_END);
                 throw POL_TENANT_STATUS_UNAVAILABLE.failure();
