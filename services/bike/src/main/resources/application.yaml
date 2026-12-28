@@ -7,5 +7,7 @@ moduta:
     enabled: true
     topics:
       - asset-changed
+      - maintenance-center-changed
+      - ops-alert-requested
   processed-event:
     enabled: true

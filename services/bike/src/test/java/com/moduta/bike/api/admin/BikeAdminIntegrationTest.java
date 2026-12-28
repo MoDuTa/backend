@@ -498,4 +498,81 @@ class BikeAdminIntegrationTest {
         assertThat(count("outbox_event")).isZero();
         assertThat(count("registration_block")).isOne();
     }
+
+    @Test
+    @DisplayName("F-BIK-05 정비센터 변경 뒤 최초 접수 재응답과 버전 충돌")
+    void centerReplay() throws Exception {
+        String path = "/admin/bike/maintenance-centers";
+        String payload = """
+ {"centerName":"서울","address":"역 앞","latitude":37.5,"longitude":127}
+ """;
+        var first = body(mvc.perform(post(path)
+                        .with(local())
+                        .header("Idempotency-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated()));
+        String target = path + "/" + first.path("data").path("centerId").asString();
+        String change = """
+ {"expectedCenterVersion":1,"changeReason":"수리","useStatus":"DISABLED"}
+ """;
+        mvc.perform(patch(target)
+                        .with(local())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(change))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.centerVersion").value(2));
+        mvc.perform(patch(target)
+                        .with(local())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(change))
+                .andExpect(status().isConflict());
+        assertThat(body(mvc.perform(post(path)
+                                .with(local())
+                                .header("Idempotency-Key", KEY)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(payload))
+                        .andExpect(status().isCreated())))
+                .isEqualTo(first);
+    }
+
+    @Autowired
+    com.moduta.bike.infra.event.CenterIntakeListener intakes;
+
+    @Test
+    @DisplayName("F-BIK-09 같은 입고 ID는 한 작업으로 보존하고 충돌 경보도 한 번만 발행")
+    void intakeOnce() throws Exception {
+        when(tenant.status()).thenReturn(source("READY", true, 1));
+        String no = body(register(KEY, STANDARD).andExpect(status().isCreated()))
+                .path("data")
+                .path("bikeNo")
+                .asString();
+        jdbc.sql(
+                        "insert into maintenance_center(center_id,center_name,address,latitude,longitude) values(?,'센터','서울',37,127)")
+                .param(KEY2)
+                .update();
+        var time = java.time.OffsetDateTime.parse("2026-12-28T01:00:00Z");
+        for (int i : List.of(0, 0, 1, 1)) {
+            var payload = json.createObjectNode()
+                    .put("intakeId", KEY)
+                    .put("bikeNo", no)
+                    .put("tenantId", "001")
+                    .put("centerId", KEY2)
+                    .put("completedAt", time.plusHours(i).toString());
+            intakes.handle(new com.moduta.common.event.EventEnvelope(
+                    numbers.nextUuid(), "EV-FOP-02", 1, time, "001", payload));
+        }
+        assertThat(jdbc.sql("select count(*) from repair_task where task_status='READY'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("select count(*) from ops_alert where alert_type='BAD_INTAKE'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("select count(*) from outbox_event where event_type='EV-COM-01'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
 }

@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 @Getter
 @RequiredArgsConstructor
 public enum BikeError implements ErrorCode {
+    BIK_CENTER_CONFLICT(409, "정비센터 정보를 다시 조회해 주세요."),
     BIK_INVALID_REQUEST(400, "요청 항목과 형식을 확인해 주세요."),
     BIK_INVALID_BIKE_TYPE(400, "일반형 또는 전기형을 선택해 주세요."),
     BIK_INVALID_CURSOR(400, "첫 페이지부터 다시 조회해 주세요."),
