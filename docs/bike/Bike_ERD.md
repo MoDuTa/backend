@@ -450,7 +450,7 @@ erDiagram
 |---|---|---|---|---|---|
 | `alert_id` | varchar(40) | N | — | Notification에 보낼 고정 원인 번호 | 04·06·09 |
 | `alert_type` | varchar(24) | N | — | ROOT 경보 종류 | 04·06·09 |
-| `source_key` | text | N | — | 정비 번호, 입고 번호, 또는 자전거 식별번호와 사유·순번의 조합. 입고 번호 누락 시 원래 이벤트 ID | 04·06·09 |
+| `source_key` | text | N | — | 정비 번호 또는 자전거 식별번호와 사유·순번의 조합. 입고 오류는 유효한 UUIDv7 입고 번호를 쓰고, 누락·형식 오류 시 원본 이벤트 번호를 쓴다. 이벤트 봉투의 지자체가 관할과 다르면 선택한 번호 앞에 FOREIGN:을 붙여 저장한다. 발행하는 업무 번호에는 접두어를 붙이지 않는다. | 04·06·09 |
 | `invalid_seq` | bigint | Y | — | 근거 번호가 누락된 잘못된 미회수 해제 요청의 반영 순번 | 06 |
 | `outbox_event_id` | uuid | N | — | 최초 발행 기록을 찾는 참조 | 04·06·09 |
 | `sent_at` | timestamptz | Y | — | 경보 발행 확인 시각. 미발행이면 없음 | 04·06·09 |
@@ -498,7 +498,9 @@ erDiagram
 
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 | --- | --- | --- | --- |
-| 서로 다른 지자체에서 단말 번호나 공개키가 겹치면 어느 연결을 허용할 것인가? 중복·분실·탈취 이력은 누가 어떤 공통 원본으로 대조할 것인가? [Simulator ERD 7장](../simulator/Simulator_ERD.md#7-미정)에서 제시한 ‘자전거 식별번호가 작은 쪽만 연결’은 제안이다. | `device_binding`·`bike_import_row`, F-BIK-03·07, EV-BIK-01 | 단말 운영·Simulator·Rental | 여러 지자체에 단말을 배정하기 전 |
+| [#267](https://github.com/MoDuTa/backend/issues/267) 공통 배정 원장을 관리할 서비스와 담당자는 누구인가? 단말 번호와 교체 전후 공개키 지문으로 타 지역 사용 이력을 어떻게 대조할 것인가? [기능명세서 5.2](Bike_기능명세서.md#52-미정)와 [API별 판정안](Bike_API명세서.md#bike-device-region)을 따른다. | `device_binding`·`bike_import_row`·`bike_import_attempt`, F-BIK-03·07, EV-BIK-01 | Bike·Rental·Simulator·Integration | 여러 지자체에 단말을 배정하기 전 |
+
+**대조와 저장(안)** · 지역별 유일 제약만으로는 다른 지자체의 사용 이력을 알 수 없다. 직접 연결은 단말 번호와 지문을 대조한다. 파일 최초 연결은 `device_id`를 비워 두고 입력 공개키에서 계산한 지문으로 대조한다. 일괄 등록·재개 시 타 지역 사용이 확인되면 `REJECTED`, 자산 저장 전에 소속 확인만 실패하면 `FAILED`로 `bike_import_attempt`에 사유와 종료 시각을 남긴다. `HELD`는 종료 차단 이력 등 저장 근거가 미확정인 행에만 쓰고 새 재개 순번을 부여하지 않는다. [#281](https://github.com/MoDuTa/backend/issues/281)의 새 키 순번과 [Simulator ERD 7장](../simulator/Simulator_ERD.md#7-미정)의 중복 연결 기준은 합의 전이다.
 
 ## 부록. 후속 작업과 검증
 

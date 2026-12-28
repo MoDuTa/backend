@@ -449,7 +449,7 @@ CREATE TABLE ops_alert (
 COMMENT ON TABLE ops_alert IS '같은 업무 원인에 대한 최초 경보 요청 한 건';
 COMMENT ON COLUMN ops_alert.alert_id IS 'Notification에 보낼 고정 원인 번호 [F-BIK-04·06·09]';
 COMMENT ON COLUMN ops_alert.alert_type IS 'ROOT 경보 종류 [F-BIK-04·06·09]';
-COMMENT ON COLUMN ops_alert.source_key IS '정비 번호, 입고 번호, 또는 자전거 식별번호와 사유·순번의 조합. 입고 번호 누락 시 원래 이벤트 ID [F-BIK-04·06·09]';
+COMMENT ON COLUMN ops_alert.source_key IS '정비 번호 또는 자전거 식별번호와 사유·순번의 조합. 입고 오류는 유효한 UUIDv7 입고 번호를 쓰고, 누락·형식 오류 시 원본 이벤트 번호를 쓴다. 이벤트 봉투의 지자체가 관할과 다르면 선택한 번호 앞에 FOREIGN:을 붙여 저장한다. 발행하는 업무 번호에는 접두어를 붙이지 않는다. [F-BIK-04·06·09]';
 COMMENT ON COLUMN ops_alert.invalid_seq IS '근거 번호가 누락된 잘못된 미회수 해제 요청의 반영 순번 [F-BIK-06]';
 COMMENT ON COLUMN ops_alert.outbox_event_id IS '최초 발행 기록을 찾는 참조 [F-BIK-04·06·09]';
 COMMENT ON COLUMN ops_alert.sent_at IS '경보 발행 확인 시각. 미발행이면 없음 [F-BIK-04·06·09]';
