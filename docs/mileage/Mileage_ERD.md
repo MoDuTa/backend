@@ -1183,6 +1183,5 @@ mileage가 다른 서비스에 주는 번호는 이관 내역 번호와 정정 �
 | 종료 사유의 코드 목록. rental이 EV-RNT-03에 담는 값 그대로 30자로 저장함. mileage는 '반납'만 구분하면 됨 | `rental_earn.end_reason`, `first_end_reason` | 규성(rental ERD) | rental ERD 작성 때 |
 | Tenant F-TNT-18 실제 상태 변경 이력 제공의 호출자에 mileage를 넣고, 미완료 적립 대조가 끝날 때까지 이력을 유지하는지(기능명세서 5.2) | `tenant_status_history` | 한일(tenant) | tenant API 명세서 작성 때 |
 | `station_target`의 건수가 큼(대여소 수 × 하루 144회 × 30일). 날짜 단위 분할과 '지급 안 함' 행을 줄이는 방법은 부하를 재 본 뒤 정함 | `station_target`, `ix_target_lookup` | 규성 | 구현 중 |
-| 지급 기준의 첫 행(10P, 300P, 300P, 600P, 6,000P(안))을 배포 때 넣는 방법 | `payout_rule` | 규성 | 구현 전 |
 | 보존 기간 5년과 지우는 주기·실행 주체. billing·payment와 같은 값으로 잡음 | 6장 전체 | 규성, 인프라팀 | 구현 전 |
 | 예상 건수의 실제 숫자 | 2장, 색인 | 기획·운영 | 이용 규모 가정이 정해질 때 |

@@ -1,5 +1,6 @@
 package com.moduta.gateway.route;
 
+import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.response.ErrorResponse;
 import com.moduta.gateway.error.GatewayFailure;
 import com.moduta.gateway.limit.RequestLimits;
@@ -70,6 +71,8 @@ public class GatewayRouting {
                     var match = GatewayRules.resolve(routes, request.getMethod().name(), raw);
                     trace.matched(match);
                     Rule rule = match.rule();
+                    boolean currentSession = rule.id().equals("RT-GWY-89");
+                    if (currentSession) exchange.getResponse().getHeaders().setCacheControl(CacheControl.noStore());
                     String path = raw.substring(4);
                     int maxBytes = rule.bodyMb() * 1024 * 1024;
                     if (request.getHeaders().getContentLength() > maxBytes)
@@ -83,6 +86,9 @@ public class GatewayRouting {
                             .delayUntil(bytes -> limits.check(
                                     match, user.orElse(null), single(request, "CloudFront-Viewer-Address"), bytes))
                             .flatMap(bytes -> {
+                                if (currentSession) {
+                                    return writeJson(exchange.getResponse(), ApiResponse.of(Map.of("isValid", true)));
+                                }
                                 var target = destinations.resolve(
                                         rule, path, single(request, "X-Tenant-ID"), user.orElse(null));
                                 var verified = new VerifiedRequest(requestId, match, path, target, user.orElse(null));
@@ -123,10 +129,14 @@ public class GatewayRouting {
     private Mono<Void> error(ServerWebExchange exchange, GatewayFailure failure, String requestId) {
         var response = exchange.getResponse();
         response.setStatusCode(HttpStatusCode.valueOf(failure.getStatus()));
-        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         if (failure.getRetryAfter() > 0)
             response.getHeaders().set(HttpHeaders.RETRY_AFTER, Long.toString(failure.getRetryAfter()));
-        var bytes = json.writeValueAsBytes(new ErrorResponse(failure.getCode(), failure.clientMessage(), requestId));
+        return writeJson(response, new ErrorResponse(failure.getCode(), failure.clientMessage(), requestId));
+    }
+
+    private Mono<Void> writeJson(ServerHttpResponse response, Object body) {
+        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
+        var bytes = json.writeValueAsBytes(body);
         return response.writeWith(Mono.just(response.bufferFactory().wrap(bytes)));
     }
 }
