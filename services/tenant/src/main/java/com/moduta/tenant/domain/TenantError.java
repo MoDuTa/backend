@@ -6,6 +6,10 @@ import lombok.*;
 @Getter
 @RequiredArgsConstructor
 public enum TenantError implements ErrorCode {
+    TNT_REQUEST_NOT_FOUND(404, "요청을 찾을 수 없습니다."),
+    TNT_PENDING_REQUEST_EXISTS(409, "처리를 기다리는 요청이 이미 있습니다."),
+    TNT_STATUS_CHANGED(409, "처리하는 사이 상태가 바뀌었습니다. 새로 고쳐 확인해 주세요."),
+    TNT_REQUEST_ALREADY_HANDLED(409, "이미 처리된 요청입니다."),
     TNT_MANAGER_NAME_REJECTED(400, "담당자 이름을 확인해 주세요."),
     TNT_FORBIDDEN(403, "이 작업을 할 권한이 없습니다."),
     TNT_STATUS_NOT_ALLOWED(409, "지금 상태에서는 할 수 없는 작업입니다."),

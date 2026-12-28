@@ -6,10 +6,23 @@ moduta:
     status-refresh-interval: 1m
     status-ttl: 180s
     name-alert-validity: 24h
+    # F-TNT-20 연동 시험 기준
+    delivery-retry-interval: 1m
+    delivery-alert-delay: 5m
+  client:
+    groups:
+      account--drivers:
+        timeout: 5s
+      policy:
+        timeout: 5s
+      station:
+        timeout: 5s
+      integration:
+        timeout: 5s
   idempotency:
     enabled: true
   outbox:
-    topics: [created, deployment-requested, info-changed, ops-alert-requested]
+    topics: [created, deployment-requested, info-changed, ops-alert-requested, status-changed, alert-requested, master-issuable]
     enabled: true
   processed-event:
     enabled: true
