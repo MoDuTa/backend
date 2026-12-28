@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -19,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class PrecheckMigration {
     private final MigrationFiles files;
+    private final Environment environment;
     private final com.moduta.common.event.outbox.OutboxProperties topics;
     private final PersonalData data;
     private final JdbcClient jdbc;
@@ -78,6 +80,12 @@ public class PrecheckMigration {
         return value == null || value.isBlank() ? null : value.strip();
     }
 
+    // 새 상태를 처리할 수 있는 판의 배포를 먼저 확인한다. 접수를 꺼도 완료 결과와 기존 요청은 처리한다.
+    void requireIntake() {
+        if (!environment.getProperty("moduta.account.migration.intake-enabled", Boolean.class, false))
+            throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+    }
+
     public Result execute(String tenant, Command c) {
         require(valid(c.legacyOrgId())
                 && c.legacyOrgId().matches("[A-Z0-9_]+")
@@ -109,6 +117,7 @@ public class PrecheckMigration {
                 c.memberDataRef());
         var completed = completed(tenant, c, hash);
         if (completed.isPresent()) return completed.get();
+        requireIntake();
         var manifest = files.manifest(tenant, c.memberDataRef());
         var systems = validateManifest(c, manifest);
         var directory = c.memberDataRef().substring(0, c.memberDataRef().lastIndexOf('/') + 1);
@@ -160,6 +169,11 @@ public class PrecheckMigration {
                 .optional();
         if (id.isEmpty()) return Optional.empty();
         String check = id.get();
+        // 판의 요청 대조값만 채워진 종전 검사도 전체 목록과 회원 파일을 다시 검증한다.
+        if (jdbc.sql("""
+                SELECT EXISTS (SELECT FROM migration_match
+                    WHERE tenant_id=? AND check_id=? AND member_ref_hash IS NULL)
+                """).params(tenant, check).query(Boolean.class).single()) return Optional.empty();
         MigrationFiles.Manifest manifest = null;
         try {
             manifest = files.manifest(tenant, c.memberDataRef());
@@ -317,8 +331,10 @@ public class PrecheckMigration {
             require(jdbc.sql("""
                 INSERT INTO migration_match(check_id,tenant_id,source_id,phone_key,phone_key_version,
                     identity_key,identity_key_version,birth_date_key,birth_date_key_version,result,input_hash,member_ref_hash)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (check_id,source_id) DO UPDATE SET result=excluded.result
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (check_id,source_id) DO UPDATE
+                SET member_ref_hash=excluded.member_ref_hash
                 WHERE migration_match.input_hash=excluded.input_hash AND migration_match.result=excluded.result
+                  AND (migration_match.member_ref_hash IS NULL OR migration_match.member_ref_hash=excluded.member_ref_hash)
                 """)
                             .param(check)
                             .param(tenant)

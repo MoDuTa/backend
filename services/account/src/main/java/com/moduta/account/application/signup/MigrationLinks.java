@@ -80,11 +80,16 @@ class MigrationLinks {
         matched.forEach((tenant, requests) -> complete(tenant, user, requests, now, null));
     }
 
-    private record Pending(boolean expired, boolean retry) {}
+    private record Pending(String request, boolean expired, boolean retry) {}
 
-    void recheck(String tenant, String migration, RegisterMigration.Member member, RegisterMigration.Checked match) {
+    void recheck(
+            String tenant,
+            String migration,
+            RegisterMigration.Member member,
+            RegisterMigration.Checked match,
+            boolean retryOrdered) {
         var pending = jdbc.sql("""
-            SELECT coalesce(g.retention_until<=clock_timestamp(),false),
+            SELECT r.request_id, coalesce(g.retention_until<=clock_timestamp(),false),
                    r.first_result='WAITING' AND r.hold_reason='SOURCE_UNAVAILABLE' AND f.is_ready_confirmed
                     AND (f.service_opened_at IS NULL OR g.retention_until IS NOT NULL)
             FROM migration_request r JOIN migration_source s USING(tenant_id,source_id)
@@ -92,15 +97,18 @@ class MigrationLinks {
             JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
             WHERE r.tenant_id=? AND r.migration_id=? AND r.source_id=? AND r.check_id=?
                 AND r.previous_request_id IS NOT DISTINCT FROM ?
-                AND r.request_id=?
+                AND (r.request_id=? OR (g.retention_until<=clock_timestamp() AND r.original_request_id IS NULL
+                    AND NOT EXISTS (SELECT FROM migration_request other WHERE other.tenant_id=r.tenant_id AND other.request_id=?)
+                    AND NOT EXISTS (SELECT FROM migration_request next WHERE next.tenant_id=r.tenant_id
+                        AND next.source_id=r.source_id AND next.previous_request_id=r.request_id)))
                 AND (r.status='WAITING' OR (r.status='HELD' AND r.hold_reason IS NOT NULL))
                 AND NOT s.is_closed AND s.account_id IS NULL AND f.ended_at IS NULL
             FOR UPDATE OF s,r FOR SHARE OF f,g
             """)
                 .params(tenant, migration, match.source(), match.checkId())
                 .param(member.previousRequestId())
-                .param(member.accountRequestId())
-                .query((r, n) -> new Pending(r.getBoolean(1), r.getBoolean(2)))
+                .params(member.accountRequestId(), member.accountRequestId())
+                .query((r, n) -> new Pending(r.getString(1), r.getBoolean(2), r.getBoolean(3)))
                 .optional();
         if (pending.isEmpty()) return;
         var row = pending.get();
@@ -108,8 +116,8 @@ class MigrationLinks {
             jdbc.sql("""
                 UPDATE migration_request SET status='CLOSED',closed_at=clock_timestamp(),hold_reason=NULL,held_at=NULL
                 WHERE tenant_id=? AND request_id=? AND account_id IS NULL AND status IN ('WAITING','HELD')
-                """).params(tenant, member.accountRequestId()).update();
-        } else if (row.retry()) {
+                """).params(tenant, row.request()).update();
+        } else if (retryOrdered && row.retry() && row.request().equals(member.accountRequestId())) {
             retrySignup(tenant, member.accountRequestId(), match);
         }
     }
@@ -135,7 +143,8 @@ class MigrationLinks {
         if (owner.isEmpty()) return;
         var o = owner.get();
         if ("MATCH".equals(o.decision())) {
-            complete(tenant, o.id(), List.of(request), o.joinedAt(), null);
+            // 지역의 기한 판정에는 최초 가입 시각을, 본인 알림에는 실제 연결 확정 시각을 쓴다.
+            complete(tenant, o.id(), List.of(request), o.joinedAt(), null, clock.instant());
         } else if (mismatch(o.decision())) {
             holdSignup(tenant, request, o.decision(), clock.instant());
         }
@@ -172,13 +181,23 @@ class MigrationLinks {
     }
 
     void complete(String tenant, String user, List<String> requests, Instant now, @Nullable String receipt) {
+        complete(tenant, user, requests, now, receipt, now);
+    }
+
+    private void complete(
+            String tenant,
+            String user,
+            List<String> requests,
+            Instant completedAt,
+            @Nullable String receipt,
+            Instant alertAt) {
         var event = outbox.add(OutboxEvent.of(
                         new EventType<>("EV-ACC-12", 1, Completion.class),
                         "first-login-completed-region-" + tenant,
                         tenant + ":" + user,
-                        new Completion(user, now, requests, null))
+                        new Completion(user, completedAt, requests, null))
                 .withTenant(new TenantId(tenant))
-                .withOccurredAt(now));
+                .withOccurredAt(completedAt));
         for (String request : requests) {
             int rows = jdbc.sql("""
                  UPDATE migration_request SET status='REGISTERED',account_id=?,final_result='LINKED',
@@ -190,7 +209,7 @@ class MigrationLinks {
                  """)
                     .param(user)
                     .param(event)
-                    .param(Timestamp.from(now))
+                    .param(Timestamp.from(completedAt))
                     .param(receipt)
                     .param(tenant)
                     .param(request)
@@ -198,7 +217,7 @@ class MigrationLinks {
                     .param(receipt)
                     .update();
             if (rows != 1) throw new IllegalStateException("이관 대기 상태가 변경됐습니다.");
-            notifyOwner(user, request, now);
+            notifyOwner(user, request, alertAt);
         }
     }
 

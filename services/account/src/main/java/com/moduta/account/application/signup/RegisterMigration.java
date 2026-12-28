@@ -67,13 +67,26 @@ public class RegisterMigration {
 
     public record Result(List<Outcome> outcomes) {}
 
-    record Checked(String checkId, String source, String hash, String refHash, String verdict, boolean closed) {}
+    record Checked(
+            String checkId,
+            String source,
+            String hash,
+            String refHash,
+            String verdict,
+            boolean closed,
+            @Nullable String phoneKey,
+            long phoneVersion) {}
 
     record Input(
             Member member,
             Checked checked,
             MigrationFiles.@Nullable MemberFile file,
-            @Nullable Outcome rejected) {}
+            @Nullable Outcome rejected,
+            @Nullable String lockKey) {
+        Input(Member member, Checked checked, @Nullable Outcome rejected) {
+            this(member, checked, null, rejected, null);
+        }
+    }
 
     record Owner(String id, String status, String decision) {}
 
@@ -107,9 +120,7 @@ public class RegisterMigration {
         var response = idem.execute("API-ACC-62", key, c, () -> {
             var byId = new HashMap<String, Outcome>();
             inputs.stream()
-                    .sorted(Comparator.comparing((Input i) -> i.file() == null
-                                    ? ""
-                                    : AccountInputs.phone(i.file().member().phone()))
+                    .sorted(Comparator.comparing(Input::lockKey, Comparator.nullsFirst(Comparator.naturalOrder()))
                             .thenComparing(i -> i.checked().source()))
                     .forEach(i -> byId.put(i.member().accountRequestId(), register(tenant, c, i)));
             var result = new Result(inputs.stream()
@@ -125,7 +136,8 @@ public class RegisterMigration {
     private Input load(String tenant, Command c, Member x) {
         var found = jdbc.sql("""
             SELECT m.check_id,m.source_id,m.input_hash,m.member_ref_hash,m.result,
-                s.is_closed OR f.ended_at IS NOT NULL OR coalesce(g.retention_until<=clock_timestamp(),false)
+                s.is_closed OR f.ended_at IS NOT NULL OR coalesce(g.retention_until<=clock_timestamp(),false),
+                m.phone_key,m.phone_key_version
             FROM migration_scope b JOIN migration_check c USING(tenant_id,legacy_org_id)
             JOIN migration_match m USING(tenant_id,check_id) JOIN migration_source s USING(tenant_id,source_id)
             JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
@@ -148,31 +160,63 @@ public class RegisterMigration {
                         r.getString(3),
                         r.getString(4),
                         r.getString(5),
-                        r.getBoolean(6)))
+                        r.getBoolean(6),
+                        r.getString(7),
+                        r.getLong(8)))
                 .optional()
                 .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
         if (!AccountInputs.digest(x.memberDataRef()).equals(found.refHash()))
-            return new Input(x, found, null, Outcome.held("DATA_REF_MISMATCH"));
+            return new Input(x, found, Outcome.held("DATA_REF_MISMATCH"));
         if (!"CLEAR".equals(found.verdict()))
             return new Input(
                     x,
                     found,
-                    null,
                     switch (found.verdict()) {
                         case "DUPLICATE" -> Outcome.held("PHONE_DUPLICATE");
                         case "INVALID" -> new Outcome("REJECTED", null, null, null, "PHONE_INVALID", null);
                         case "BIRTH_DATE_INVALID" -> Outcome.held("BIRTH_DATE_INVALID");
                         default -> Outcome.held("OWNER_CONFLICT");
                     });
+        if (found.closed()) return new Input(x, found, null);
         var existing = stored(tenant, c, x, found);
-        if (found.closed() || existing.isPresent()) return new Input(x, found, null, null);
+        if (existing.isPresent()) {
+            // 재연결도 신규 등록과 같은 현재 번호 키 순서로 프로필을 잠근다.
+            String order = "SOURCE_UNAVAILABLE".equals(existing.get().reason())
+                            && x.accountRequestId().equals(existing.get().firstRequestId())
+                    ? retryLockKey(tenant, found)
+                    : null;
+            return new Input(x, found, null, null, order);
+        }
+        check.requireIntake();
         try {
             var file = files.member(tenant, x.memberDataRef());
             if (!check.input(tenant, x.memberDataRef(), file.checksum()).equals(found.hash()))
-                return new Input(x, found, null, Outcome.held("CHECK_MISMATCH"));
-            return new Input(x, found, file, null);
+                return new Input(x, found, Outcome.held("CHECK_MISMATCH"));
+            String order = data.digest(
+                    "phone",
+                    data.version("phone"),
+                    AccountInputs.phone(file.member().phone()));
+            return new Input(x, found, file, null, order);
         } catch (BusinessException ex) {
-            return new Input(x, found, null, Outcome.held("SOURCE_UNAVAILABLE"));
+            return new Input(x, found, Outcome.held("SOURCE_UNAVAILABLE"));
+        }
+    }
+
+    private @Nullable String retryLockKey(String tenant, Checked match) {
+        long version = data.version("phone");
+        if (match.phoneVersion() == version) return match.phoneKey();
+        var cipher =
+                jdbc.sql("""
+                SELECT phone_cipher FROM migration_source WHERE tenant_id=? AND source_id=?
+                  AND account_id IS NULL AND NOT is_closed AND phone_cipher IS NOT NULL
+                """).params(tenant, match.source()).query(byte[].class).optional();
+        if (cipher.isEmpty()) return null;
+        try {
+            String phone = data.open("migration_source", match.source(), "phone_cipher", cipher.get());
+            return data.digest("phone", version, phone);
+        } catch (BusinessException unavailable) {
+            // 순서를 확인하지 못한 건은 만료만 판정하고 다음 재확인까지 일시 보류를 유지한다.
+            return null;
         }
     }
 
@@ -234,7 +278,7 @@ public class RegisterMigration {
         var match = input.checked();
         if (input.file() == null) {
             // 묶음 키를 확보한 뒤에만 만료와 일시 보류를 재판정한다. 같은 키의 확정 응답은 그대로 재생한다.
-            links.recheck(tenant, command.migrationRef(), x, match);
+            links.recheck(tenant, command.migrationRef(), x, match, input.lockKey() != null);
             return stored(tenant, command, x, match).orElseGet(Outcome::closed);
         }
         var member = input.file().member();

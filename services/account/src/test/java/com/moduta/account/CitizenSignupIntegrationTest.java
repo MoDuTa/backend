@@ -131,6 +131,10 @@ class CitizenSignupIntegrationTest {
                 "migration-test",
                 Map.of("moduta.account.migration.root", bucket.toString(), "moduta.account.migration.bucket", "test"));
         environmentForMigration.getPropertySources().addFirst(properties);
+        environmentForMigration
+                .getPropertySources()
+                .addFirst(new MapPropertySource(
+                        "migration-intake", Map.of("moduta.account.migration.intake-enabled", true)));
         jdbc.sql("INSERT INTO tenant_followup(tenant_id,applied_no,latest_no,is_ready_confirmed) VALUES (?,1,1,true)")
                 .param(tenant)
                 .update();
@@ -188,6 +192,54 @@ class CitizenSignupIntegrationTest {
                 c.migrationRef(),
                 List.of("SYS"),
                 ref.substring(0, ref.indexOf("records/")) + "manifest.json");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 접수 중지 판은 신규 검사·등록을 거절하고 기존 대기 건의 가입 연결과 재확인을 이어 간다")
+    void resumeMigrationWithoutIntake() throws Exception {
+        var waiting = roster("001", "테스트", BIRTH_DATE);
+        var pending = roster("002", null, null);
+        assertThat(submit("001", waiting).result()).isEqualTo("WAITING");
+        Files.delete(memberFile(waiting));
+        environmentForMigration.getPropertySources().remove("migration-intake");
+        assertThatThrownBy(() -> rosterVersion("002", null, null, "v2", "new-request", null))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ACC_MIGRATION_SOURCE_UNAVAILABLE));
+        assertThatThrownBy(() -> submit("002", pending))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ACC_MIGRATION_SOURCE_UNAVAILABLE));
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_request")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(precheck.execute("001", precheckRequest(waiting)).status()).isEqualTo("DONE");
+        assertThat(submit("001", waiting).result()).isEqualTo("WAITING");
+        var id = signup.execute(request()).userId();
+        assertThat(submit("001", waiting).userId()).isEqualTo(id);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-29 E6 종전 검사에서 누락된 회원 참조는 원본과 목록을 모두 대조한 뒤에만 복구한다")
+    void restoreLegacyMemberReference(boolean missingRequestHash) throws Exception {
+        var c = roster("001", "테스트", null);
+        var request = precheckRequest(c);
+        var original = precheck.execute("001", request);
+        if (missingRequestHash)
+            jdbc.sql("UPDATE migration_check SET request_hash=NULL").update();
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=NULL").update();
+        var file = memberFile(c);
+        var content = Files.readString(file);
+        Files.delete(file);
+        assertThatThrownBy(() -> precheck.execute("001", request)).isInstanceOf(BusinessException.class);
+        assertThat(submit("001", c).reason()).isEqualTo("DATA_REF_MISMATCH");
+        Files.writeString(file, content);
+        assertThat(precheck.execute("001", request)).isEqualTo(original);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        Files.delete(file);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
     }
 
     @Test
@@ -488,6 +540,27 @@ class CitizenSignupIntegrationTest {
                 .isEqualTo(2);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-29 E6 같은 원천에 새 번호로 재요청해도 만료된 최초 대기·보류만 닫는다")
+    void expireOriginalRequest(boolean pass) throws Exception {
+        var c = roster("001", pass ? null : "테스트", null);
+        assertThat(submit("001", c).result()).isEqualTo(pass ? "HELD" : "WAITING");
+        Files.delete(memberFile(c));
+        jdbc.sql("UPDATE migration_agency SET retention_until=now()").update();
+        var ref = c.members().getFirst().memberDataRef();
+        var changed = batch(c, new RegisterMigration.Member("second", "SYS", "0001", null, ref, "wrong"));
+        assertThat(submit("001", changed).reason()).isEqualTo("REQUEST_CHANGED");
+        environmentForMigration.getPropertySources().remove("migration-intake");
+        var alias = batch(c, new RegisterMigration.Member("second", "SYS", "0001", null, ref, null));
+        assertThat(submit("001", alias).reason()).isEqualTo("MIGRATION_CLOSED");
+        assertThat(jdbc.sql("SELECT request_id FROM migration_request WHERE status='CLOSED'")
+                        .query(String.class)
+                        .list())
+                .containsExactly("request-001");
+        assertThat(submit("001", c).result()).isEqualTo("CLOSED");
+    }
+
     @Test
     @DisplayName("F-ACC-29 기한 전에 연결된 건은 만료 후에도 회원 번호와 최초 연결 시각을 유지한다")
     void completedMigrationRecheck() throws Exception {
@@ -543,6 +616,8 @@ class CitizenSignupIntegrationTest {
         assertThat(submit("001", c).reason()).isEqualTo("SOURCE_UNAVAILABLE");
         assertThat(signupHolds()).isEmpty();
         unavailable.set(false);
+        var recovered = Instant.now().plusSeconds(90000).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        doReturn(recovered).when(clock).instant();
         var outcomes = ConcurrentCalls.twice(() -> submit("001", c));
         for (var result : outcomes) {
             assertThat(result.error()).isNull();
@@ -563,8 +638,23 @@ class CitizenSignupIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isEqualTo(matches ? 1 : 0);
-        if (matches) assertThat(signupHolds()).isEmpty();
-        else assertThat(signupHolds()).containsExactly("001:request-001:NAME_MISMATCH");
+        if (matches) {
+            assertThat(jdbc.sql("""
+                    SELECT o.occurred_at=a.joined_at AND (o.payload->>'completedAt')::timestamptz=a.joined_at
+                    FROM outbox_event o JOIN account a ON a.account_id=o.payload->>'userId'
+                    WHERE event_type='EV-ACC-12'
+                    """).query(Boolean.class).single()).isTrue();
+            assertThat(jdbc.sql("""
+                    SELECT occurred_at=? AND (payload->>'occurredAt')::timestamptz=occurred_at
+                        AND (payload->>'validUntil')::timestamptz=occurred_at+interval '24 hours'
+                    FROM outbox_event WHERE event_type='EV-ACC-11' AND message_key='request-001'
+                    """)
+                            .param(java.sql.Timestamp.from(recovered))
+                            .query(Boolean.class)
+                            .single())
+                    .isTrue();
+            assertThat(signupHolds()).isEmpty();
+        } else assertThat(signupHolds()).containsExactly("001:request-001:NAME_MISMATCH");
     }
 
     @Test
@@ -766,6 +856,15 @@ class CitizenSignupIntegrationTest {
     }
 
     private RegisterMigration.Command passBatch(String tenant, List<String> numbers) throws Exception {
+        var c = migrationBatch(tenant, numbers, null);
+        assertThat(submitBatch(tenant, c))
+                .extracting(RegisterMigration.Outcome::reason)
+                .containsExactly("PASS_REQUIRED", "PASS_REQUIRED");
+        return c;
+    }
+
+    private RegisterMigration.Command migrationBatch(
+            String tenant, List<String> numbers, @org.jspecify.annotations.Nullable String name) throws Exception {
         roster(tenant, null, null);
         String folder = tenant + "/account/members/ORG/v2/B1/";
         Path dir = bucket.resolve(folder);
@@ -777,7 +876,7 @@ class CitizenSignupIntegrationTest {
             String path = "records/" + UUID.randomUUID() + ".json";
             String ref = "s3://test/" + folder + path;
             String body = migrationJson.writeValueAsString(
-                    new MigrationFiles.Member("SYS", legacy, null, numbers.get(i), null, null));
+                    new MigrationFiles.Member("SYS", legacy, null, numbers.get(i), name, null));
             Files.writeString(dir.resolve(path), body);
             entries.add(new MigrationFiles.Entry("SYS", legacy, null, ref, AccountInputs.digest(body)));
             members.add(new RegisterMigration.Member(tenant + "-" + i, "SYS", legacy, null, ref, null));
@@ -787,10 +886,79 @@ class CitizenSignupIntegrationTest {
                 migrationJson.writeValueAsString(new MigrationFiles.Manifest("ORG", "v2", List.of("SYS"), entries)));
         var c = new RegisterMigration.Command("ORG", "legacy", "close", Instant.now(), "v2", "batch", members);
         precheck.execute(tenant, precheckRequest(c));
-        assertThat(submitBatch(tenant, c))
-                .extracting(RegisterMigration.Outcome::reason)
-                .containsExactly("PASS_REQUIRED", "PASS_REQUIRED");
         return c;
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 두 지역에서 원천 순서가 반대여도 키 교체와 원본 파기 뒤 같은 회원 순서로 재연결한다")
+    void concurrentRegionalRechecks() throws Exception {
+        var numbers = List.of(PHONE, "01000000002");
+        for (var tenant : List.of("001", "002")) {
+            for (int i = 0; i < 2; i++) {
+                jdbc.sql("""
+                        INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key)
+                        VALUES(?,?,'SYS',?)
+                        """)
+                        .params(
+                                tenant + "-" + i,
+                                tenant,
+                                data.digest("migration", 1, "SOURCE", tenant, "SYS", "member-" + i))
+                        .update();
+            }
+        }
+        var first = migrationBatch("001", numbers, "테스트");
+        var second = migrationBatch("002", numbers.reversed(), "테스트");
+        assertThat(submitBatch("001", first))
+                .extracting(RegisterMigration.Outcome::result)
+                .containsExactly("WAITING", "WAITING");
+        assertThat(submitBatch("002", second))
+                .extracting(RegisterMigration.Outcome::result)
+                .containsExactly("WAITING", "WAITING");
+        for (var c : List.of(first, second)) {
+            for (var m : c.members())
+                Files.delete(bucket.resolve(m.memberDataRef().substring("s3://test/".length())));
+        }
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+        var unavailable = new java.util.concurrent.atomic.AtomicBoolean(true);
+        doAnswer(call -> {
+                    if (unavailable.get()) throw ACC_TEMPORARY_UNAVAILABLE.failure();
+                    return call.callRealMethod();
+                })
+                .when(data)
+                .open(eq("migration_source"), anyString(), eq("phone_cipher"), any(byte[].class));
+        var users = List.of(
+                signup.execute(request()).userId(),
+                signup.execute(signupCommand(
+                                numbers.getLast(),
+                                start.execute(numbers.getLast()).verificationId(),
+                                "Demo002"))
+                        .userId());
+        unavailable.set(false);
+        var order = ThreadLocal.withInitial(() -> new ArrayList<String>());
+        doAnswer(call -> {
+                    com.moduta.common.event.outbox.OutboxEvent<?> event = call.getArgument(0);
+                    order.get().add(event.messageKey().substring(4));
+                    return call.callRealMethod();
+                })
+                .when(outbox)
+                .add(argThat(event -> event.topic().startsWith("first-login-completed-region-")));
+        var results = ConcurrentCalls.together(
+                () -> {
+                    assertThat(submitBatch("001", first))
+                            .extracting(RegisterMigration.Outcome::userId)
+                            .containsExactlyElementsOf(users);
+                    return order.get();
+                },
+                () -> {
+                    assertThat(submitBatch("002", second))
+                            .extracting(RegisterMigration.Outcome::userId)
+                            .containsExactlyElementsOf(users.reversed());
+                    return order.get();
+                });
+        for (var result : results) assertThat(result.error()).isNull();
+        assertThat(results.getFirst().value())
+                .containsExactlyInAnyOrderElementsOf(users)
+                .isEqualTo(results.getLast().value());
     }
 
     @Test
@@ -876,6 +1044,7 @@ class CitizenSignupIntegrationTest {
         var c = roster("001", null, null);
         var id = signup.execute(request()).userId();
         assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
+        environmentForMigration.getPropertySources().remove("migration-intake");
         new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
         jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()").update();
         Files.delete(memberFile(c));
@@ -999,6 +1168,7 @@ class CitizenSignupIntegrationTest {
     @AfterEach
     void clearMigrationConfig() {
         environmentForMigration.getPropertySources().remove("migration-test");
+        environmentForMigration.getPropertySources().remove("migration-intake");
     }
 
     @Test
