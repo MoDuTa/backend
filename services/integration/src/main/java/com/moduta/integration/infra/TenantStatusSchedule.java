@@ -11,6 +11,13 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class TenantStatusSchedule {
     private final AssetPermission permission;
+    private final com.moduta.integration.application.AssetRefusals refusals;
+
+    @Scheduled(fixedDelayString = "PT5M")
+    @SchedulerLock(name = "F-ITG-15-asset-status", lockAtMostFor = "270s", lockAtLeastFor = "1m")
+    public void checkRejectedAssets() {
+        refusals.recheck();
+    }
 
     @Scheduled(fixedDelayString = "P1D")
     @SchedulerLock(name = "F-ITG-15", lockAtMostFor = "30m", lockAtLeastFor = "1m")

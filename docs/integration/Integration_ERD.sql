@@ -9,7 +9,7 @@ BEGIN;
 
 -- 모두타   /   Integration · 데이터 연동   /   r001_integration
 -- 기준  Integration_ERD.md · Integration 8505552, Policy·Tenant 6efeae5 및 Tenant e873209 기반 검토본 · 2026-12-20 회원 이관 방식 단일화 · 2026-12-21 사전 등록·첫 로그인 뒤 권리 반영 · 공통 API·DB 규격 5·7·10장
--- 업무 32개, 공통 2개. 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 33개, 공통 2개. 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 지역 001의 초기 설치 예시. 같은 이름의 테이블이 이미 있으면 실패한다.
 CREATE SCHEMA IF NOT EXISTS r001_integration;
 SET LOCAL search_path TO r001_integration;
@@ -2421,5 +2421,30 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON outbox_event
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON idempotency_key
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+
+
+-- 지역 전용 스키마에서 적용 확정별로 필요한 작업을 한 번만 예약한다.
+CREATE TABLE tenant_followup (
+    tenant_id varchar(3) NOT NULL,
+    applied_no bigint NOT NULL CHECK (applied_no > 0),
+    task varchar(40) NOT NULL,
+    reserved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    completed_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (tenant_id, applied_no, task)
+);
+CREATE TRIGGER trg_updated_at BEFORE UPDATE ON tenant_followup
+    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+COMMENT ON TABLE tenant_followup IS 'F-ITG-05 실제 적용 번호별 후속 처리 예약. 예정 변경은 제외';
+
+ALTER TABLE exception_case
+    ADD COLUMN notice_expires_at timestamptz,
+    ADD COLUMN registration_allowed_at timestamptz;
+COMMENT ON COLUMN exception_case.notice_expires_at IS '자산 완료 목록의 유효 기한 [F-ITG-01]';
+COMMENT ON COLUMN exception_case.registration_allowed_at IS '거절 후 Tenant의 등록 허용을 확인한 시각. 재통지나 접수 시각이 아님 [F-ITG-15]';
+CREATE INDEX ix_asset_notice_pending ON exception_case (notice_expires_at)
+    WHERE target_kind='NOTICE' AND stage_code='ASSET_PERMISSION'
+    AND resolved_at IS NULL AND registration_allowed_at IS NULL;
 
 COMMIT;

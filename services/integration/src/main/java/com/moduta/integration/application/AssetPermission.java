@@ -14,6 +14,7 @@ public class AssetPermission {
     private final com.moduta.integration.infra.TenantClient tenant;
     private final DeploymentNames deployment;
     private final JdbcClient jdbc;
+    private final org.springframework.transaction.support.TransactionTemplate tx;
 
     public String region() {
         return deployment.tenantId().orElseThrow().value();
@@ -24,10 +25,16 @@ public class AssetPermission {
     }
 
     public JsonNode fetch() {
-        return tenant.status(region()).path("data");
+        var response = tenant.status(region());
+        if (response == null) throw new org.springframework.web.client.ResourceAccessException("Tenant 응답 없음");
+        return response.path("data");
     }
 
     public long apply(JsonNode data) {
+        return tx.execute(ignored -> save(data));
+    }
+
+    private long save(JsonNode data) {
         if (!region().equals(data.path("tenantId").asString(""))) throw new IllegalStateException("관할 불일치");
         String status = data.path("operationStatus").asString("");
         var flags = data.path("flags");
@@ -37,6 +44,12 @@ public class AssetPermission {
         if (applied < 1
                 || change < applied
                 || !flags.path("isAssetRegistrationAllowed").isBoolean()) throw new IllegalStateException("지자체 원본 불완전");
+        var appliedAt = OffsetDateTime.parse(data.path("appliedAt").asString());
+        String opened = data.path("firstActivatedAt").asString("ACTIVE".equals(status) ? appliedAt.toString() : "");
+        var before = jdbc.sql("select applied_no from tenant_state where singleton_id=1 for update")
+                .query(Long.class)
+                .optional()
+                .orElse(0L);
         int saved = jdbc.sql("""
  insert into tenant_state(status,decision_flags,applied_no,applied_at,change_no,checked_at,service_opened_at,reservation_no,scheduled_status,scheduled_flags,scheduled_at)
  values(?,cast(? as jsonb),?,?,?,?,cast(nullif(?,'') as timestamptz),cast(nullif(?,'') as bigint),nullif(?,''),cast(nullif(?,'') as jsonb),cast(nullif(?,'') as timestamptz))
@@ -45,28 +58,65 @@ public class AssetPermission {
  service_opened_at=coalesce(tenant_state.service_opened_at,excluded.service_opened_at),
  reservation_no=excluded.reservation_no, scheduled_status=excluded.scheduled_status, scheduled_flags=excluded.scheduled_flags, scheduled_at=excluded.scheduled_at
  where tenant_state.status<>'ENDED' and tenant_state.change_no<=excluded.change_no and tenant_state.applied_no<=excluded.applied_no
+ and (tenant_state.applied_no<excluded.applied_no or tenant_state.status=excluded.status)
  and (tenant_state.checked_at is null or tenant_state.checked_at<=excluded.checked_at)
  """)
                 .params(
                         status,
                         flags.toString(),
                         applied,
-                        OffsetDateTime.parse(data.path("appliedAt").asString()),
+                        appliedAt,
                         change,
                         OffsetDateTime.parse(data.path("checkedAt").asString()),
-                        data.path("firstActivatedAt").asString(""),
+                        opened,
                         reservation.path("reservationNo").asString(""),
                         reservation.path("targetStatus").asString(""),
                         reservation.has("flags") ? reservation.path("flags").toString() : "",
                         reservation.path("effectiveAt").asString(""))
                 .update();
-        if (saved == 1) return change;
+        if (saved == 1) {
+            if (applied > before) reserve(status, applied);
+            return change;
+        }
+        // 최신 예정이 먼저 도착했어도 그보다 앞선 실제 적용 확정은 별도로 복구한다.
+        // 조회한 변경 번호가 이미 오래됐으므로 이 응답으로 신규 접수를 허용하지 않는다.
+        if (applied > before
+                && jdbc.sql("""
+            update tenant_state set status=?,decision_flags=cast(? as jsonb),applied_no=?,applied_at=?,
+              service_opened_at=coalesce(service_opened_at,cast(nullif(?,'') as timestamptz))
+            where singleton_id=1 and status<>'ENDED' and applied_no<? and change_no>?
+            """)
+                                .params(status, flags.toString(), applied, appliedAt, opened, applied, change)
+                                .update()
+                        == 1) {
+            reserve(status, applied);
+            return -1L;
+        }
         return jdbc.sql(
-                        "select change_no from tenant_state where singleton_id=1 and change_no=? and applied_no=? and status<>'ENDED'")
-                .params(change, applied)
+                        "select change_no from tenant_state where singleton_id=1 and change_no=? and applied_no=? and status=? and status<>'ENDED'")
+                .params(change, applied, status)
                 .query(Long.class)
                 .optional()
                 .orElse(-1L);
+    }
+
+    private void reserve(String status, long applied) {
+        var tasks = switch (status) {
+            case "REGISTERED" -> java.util.List.<String>of();
+            case "READY" -> java.util.List.of("CHECK_ASSETS", "PREPARE_POLICY", "PREPARE_MEMBERS");
+            case "ACTIVE" -> java.util.List.of("FILL_MISSING", "RESUME_ACCOUNTS", "TRANSFER_RIGHTS");
+            case "PAUSED" -> java.util.List.of("PAUSE_POLICY", "PAUSE_MEMBERS");
+            case "ENDED" -> java.util.List.of("STOP_REGISTRATION", "CHECK_SENT_ASSETS", "PURGE_MEMBER_BODIES");
+            default -> throw new IllegalStateException("지자체 원본 불완전");
+        };
+        for (var task : tasks) {
+            jdbc.sql("""
+                insert into tenant_followup(tenant_id,applied_no,task)
+                select ?,applied_no,? from tenant_state where singleton_id=1 and applied_no=?
+                and (migration_scope <> 'NONE' or ? not in ('PREPARE_POLICY','PREPARE_MEMBERS','RESUME_ACCOUNTS','TRANSFER_RIGHTS'))
+                on conflict do nothing
+                """).params(region(), task, applied, task).update();
+        }
     }
 
     public void lock(long change) {

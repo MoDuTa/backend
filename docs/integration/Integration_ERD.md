@@ -323,6 +323,20 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `scheduled_status` | `PAUSED` | 운영 중지 |
 | `scheduled_status` | `ENDED` | 운영 종료 |
 
+#### 3.1.1 tenant_followup · 실제 적용 후속 작업
+
+지역 DB에서 `tenant_id`(지자체), `applied_no`(실제 적용 번호), `task`(작업 종류)를 기본 키로 사용한다. `reserved_at`은 예약 시각이고 `completed_at`은 완료 전까지 비어 있다. 적용 확정과 예약은 함께 커밋하며 예약의 등록·교체·취소만으로는 작업을 추가하지 않는다. 뒤늦은 적용 확정이 더 최신인 예정을 덮지 않는다.
+
+| 상태 | 예약 작업 |
+|---|---|
+| REGISTERED | 없음 |
+| READY | 자산 확인, 정책 초안 준비, 회원 자료 준비 |
+| ACTIVE | 누락 보충, 계정 등록 재개, 권리 전송 조건 확인 |
+| PAUSED | 정책·회원 처리 중지. 자산 접수는 유지 |
+| ENDED | 등록 차단, 기발송 자산 결과 확인, 회원 임시 본문 파기 |
+
+전환 대상이 없으면 정책·회원 준비와 계정·권리 재개를 생략한다. 대상 미확인 시 예약은 실행 허가를 뜻하지 않는다. 실행자는 해당 작업의 선행 조건, 최신 상태와 기처리 결과를 다시 확인한다.
+
 ### 3.2 source_config
 
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
@@ -1206,6 +1220,8 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `bundle_ref` | text | Y | — | 접수 전 거절의 업무 구분·기관·자료 묶음·버전 참조. 재통지 때 게시 기록과 대조(안) | 01·02·06·07·12·13·15 |
 | `input_hash` | varchar(64) | Y | — | 접수 전 자료 내용 확인값 | 01·06·07·13·15 |
 | `last_notice_at` | timestamptz | Y | — | 완료 목록의 마지막 통지 시각 | 01·06·07·15 |
+| `notice_expires_at` | timestamptz | Y | — | 자산 완료 목록 유효 기한. 접수 전 거절은 NOTICE / ASSET_PERMISSION으로 기록 | 01·15 |
+| `registration_allowed_at` | timestamptz | Y | — | 거절 후 등록 허용을 확인한 시각. 접수 성공 시에만 예외를 해결 처리 | 01·15 |
 | `line_no` | integer | Y | — | 회원·자산의 파일별 논리 레코드 번호. 헤더 포함 1부터, 파일 전체 오류는 NULL | 02·03·04·08~15 |
 | `field_name` | text | Y | — | 잘못된 항목이나 열 이름. 헤더가 손상되면 열 번호 문자열 | 02·03·08~13·15 |
 | `is_correction` | boolean | N | — | 원본을 고쳐야 하는 예외인지 여부 | 02·12·15 |

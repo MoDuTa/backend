@@ -28,9 +28,45 @@ public class ReceiveAssets {
             String sourceVersion,
             String bundleId,
             OffsetDateTime expiresAt,
-            List<FileEntry> files) {}
+            List<FileEntry> files,
+            @org.jspecify.annotations.Nullable String previousId,
+            @org.jspecify.annotations.Nullable String correctionRef) {
+        public Manifest(
+                String tenantId,
+                String configId,
+                String legacyOrgId,
+                String sourceSystemId,
+                String formatVersion,
+                String mappingVersion,
+                String kind,
+                String sourceVersion,
+                String bundleId,
+                OffsetDateTime expiresAt,
+                List<FileEntry> files) {
+            this(
+                    tenantId,
+                    configId,
+                    legacyOrgId,
+                    sourceSystemId,
+                    formatVersion,
+                    mappingVersion,
+                    kind,
+                    sourceVersion,
+                    bundleId,
+                    expiresAt,
+                    files,
+                    null,
+                    null);
+        }
+    }
 
+    private final AssetRefusals refusals;
     private final JdbcClient jdbc;
+
+    public boolean waiting(Manifest m) {
+        return refusals.waiting(m);
+    }
+
     private final AssetPermission permission;
     private final BusinessNumbers numbers;
     private final TransactionTemplate tx;
@@ -56,6 +92,11 @@ public class ReceiveAssets {
                 m.formatVersion(),
                 m.mappingVersion()))
             if (!id.matches("[a-zA-Z0-9_-]{1,40}")) throw new IllegalArgumentException("자료 구분값");
+        if ((m.previousId() == null) != (m.correctionRef() == null)
+                || (m.previousId() != null
+                        && (!m.previousId().matches("[a-zA-Z0-9_-]{1,40}")
+                                || !Objects.requireNonNull(m.correctionRef()).matches("[a-zA-Z0-9_-]{1,120}"))))
+            throw new IllegalArgumentException("정정 근거");
         var needed = switch (m.kind()) {
             case "DATASET" -> Set.of("STATION", "BIKE");
             case "MAPPING", "BEACON" -> Set.of(m.kind());
@@ -79,7 +120,13 @@ public class ReceiveAssets {
         validate(m, permission.region());
         String hash = digest(json.writeValueAsBytes(
                 m.files().stream().sorted(Comparator.comparing(FileEntry::kind)).toList()));
-        long change = permission.refresh();
+        String fingerprint = digest(json.writeValueAsBytes(java.util.Arrays.asList(
+                hash,
+                m.configId(),
+                m.previousId(),
+                m.correctionRef(),
+                m.expiresAt().toInstant().toString())));
+        long change = refusals.check(m, fingerprint);
         return Objects.requireNonNull(tx.execute(s -> {
             permission.lock(change);
             var config = jdbc.sql("""
@@ -98,18 +145,31 @@ public class ReceiveAssets {
                     .query(String.class)
                     .optional()
                     .orElseThrow(() -> new IllegalArgumentException("승인 설정 없음"));
+            refusals.accepted(m, fingerprint);
+            if (m.previousId() != null
+                    && !jdbc.sql("""
+            select exists(select 1 from asset_submission prev join source_config cfg on prev.config_id=cfg.config_id
+              where prev.submission_id=? and prev.legacy_org_id=? and prev.kind=? and cfg.source_system_id=? and prev.source_version<>?)
+            """)
+                            .params(m.previousId(), m.legacyOrgId(), m.kind(), m.sourceSystemId(), m.sourceVersion())
+                            .query(Boolean.class)
+                            .single()) throw new IllegalArgumentException("정정 대상 불일치");
             String id = numbers.nextUuid().toString();
             int created = jdbc.sql("""
- insert into asset_submission(submission_id,config_id,legacy_org_id,kind,bundle_id,source_version,content_hash,accepted_at,accepted_change_no)
- values(?,?,?,?,?,?,?,clock_timestamp(),?) on conflict(legacy_org_id,kind,bundle_id,source_version) do nothing
+ insert into asset_submission(submission_id,config_id,legacy_org_id,kind,bundle_id,source_version,content_hash,accepted_at,accepted_change_no,previous_id,correction_ref)
+ values(?,?,?,?,?,?,?,clock_timestamp(),?,?,?) on conflict(legacy_org_id,kind,bundle_id,source_version) do nothing
  """)
                     .params(id, config, m.legacyOrgId(), m.kind(), m.bundleId(), m.sourceVersion(), hash, change)
+                    .param(m.previousId())
+                    .param(m.correctionRef())
                     .update();
             if (created == 0)
                 return jdbc.sql("""
- select submission_id from asset_submission where legacy_org_id=? and kind=? and bundle_id=? and source_version=? and content_hash=? and config_id=?
+ select submission_id from asset_submission where legacy_org_id=? and kind=? and bundle_id=? and source_version=? and content_hash=? and config_id=? and previous_id is not distinct from ? and correction_ref is not distinct from ?
  """)
                         .params(m.legacyOrgId(), m.kind(), m.bundleId(), m.sourceVersion(), hash, config)
+                        .param(m.previousId())
+                        .param(m.correctionRef())
                         .query(String.class)
                         .optional()
                         .orElseThrow(() -> new IllegalStateException("동일 판 내용 충돌"));
