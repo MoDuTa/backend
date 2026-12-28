@@ -2,7 +2,7 @@
 
 > [공통 규격](../공통_API·DB규격.md) 1~6장과 8·9장을 적용합니다. Gateway는 자기 업무 API와 DB가 없습니다. 그래서 이 문서의 본체는 API 목록이 아니라 **경로 목록**(1.5)입니다. 경로 목록은 서비스 17개의 API 명세서 1장에서 외부 API를 스크립트로 모두 뽑아 만들었고, 부록 A에 한 줄씩 대조했습니다.
 >
-> 라우트 규칙 88개 · 대조한 외부 API 304개(경로 315개) · Gateway 오류 코드 20개
+> 라우트 규칙 88개 · 대조한 외부 API 302개(경로 313개) · Gateway 오류 코드 20개
 
 - 담당 · 한일
 - 작성일 · 2026-12-19
@@ -194,7 +194,7 @@
 | <a id="rt-gwy-30" name="rt-gwy-30"></a>RT-GWY-30 | GET `/admin/mileage/**` | mileage(중앙) | 없음 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-MIL-09](../mileage/Mileage_API명세서.md#api-mil-09) |
 | <a id="rt-gwy-31" name="rt-gwy-31"></a>RT-GWY-31 | GET `/central/mileage/**` | mileage(중앙) | 없음 | 세션(일반) | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 없음 | [API-MIL-01](../mileage/Mileage_API명세서.md#api-mil-01), [API-MIL-03](../mileage/Mileage_API명세서.md#api-mil-03), [API-MIL-10](../mileage/Mileage_API명세서.md#api-mil-10) |
 | <a id="rt-gwy-32" name="rt-gwy-32"></a>RT-GWY-32 | PUT `/central/mileage/**` | mileage(중앙) | 없음 | 세션(일반) | `CENTRAL_MASTER` | 기준·예산 변경은 MASTER만(Mileage R-MIL-01) | [API-MIL-02](../mileage/Mileage_API명세서.md#api-mil-02), [API-MIL-04](../mileage/Mileage_API명세서.md#api-mil-04)·[05](../mileage/Mileage_API명세서.md#api-mil-05) |
-| <a id="rt-gwy-33" name="rt-gwy-33"></a>RT-GWY-33 | GET `/central/statistics/**` | statistics(중앙) | 없음 | 세션(일반) | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 없음 | [API-STT-01](../statistics/Statistics_API명세서.md#api-stt-01)·[02](../statistics/Statistics_API명세서.md#api-stt-02) |
+| <a id="rt-gwy-33" name="rt-gwy-33"></a>RT-GWY-33 | GET `/central/statistics/**` | statistics(중앙) | 없음 | 세션(일반) | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 없음 | [API-STT-01](../statistics/Statistics_API명세서.md#api-stt-01) |
 | <a id="rt-gwy-34" name="rt-gwy-34"></a>RT-GWY-34 | POST `/me/report/reports` | report(지역) | 헤더 | 세션(일반, 탈퇴 처리 중) | `CITIZEN` | 검증한 세션 종류를 `X-Session-Type`으로 붙임. 신고 유형은 report가 가림(D-GWY-18, Report D-RPT-16) | [API-RPT-01](../report/Report_API명세서.md#api-rpt-01) |
 | <a id="rt-gwy-35" name="rt-gwy-35"></a>RT-GWY-35 | GET `/me/report/reports`<br>GET `/me/report/reports/*` | report(지역) | 헤더 | 세션(일반) | `CITIZEN` | `X-Session-Type`을 붙임. 여러 지자체의 내역은 앱이 지자체마다 요청(Report D-RPT-14) | [API-RPT-02](../report/Report_API명세서.md#api-rpt-02)·[03](../report/Report_API명세서.md#api-rpt-03) |
 | <a id="rt-gwy-36" name="rt-gwy-36"></a>RT-GWY-36 | GET·POST·PUT `/admin/report/**` | report(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | `X-Session-Type`을 붙임 | [API-RPT-04](../report/Report_API명세서.md#api-rpt-04)~[07](../report/Report_API명세서.md#api-rpt-07) |
@@ -204,7 +204,7 @@
 | <a id="rt-gwy-40" name="rt-gwy-40"></a>RT-GWY-40 | GET `/admin/prediction/**` | prediction(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-PRD-02](../prediction/Prediction_API명세서.md#api-prd-02) |
 | <a id="rt-gwy-41" name="rt-gwy-41"></a>RT-GWY-41 | GET `/central/prediction/**` | prediction(지역) | 헤더 | 세션(일반) | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 화면에서 고른 한 지자체의 지역 prediction으로 보냄 | [API-PRD-03](../prediction/Prediction_API명세서.md#api-prd-03) |
 | <a id="rt-gwy-42" name="rt-gwy-42"></a>RT-GWY-42 | GET `/ops/prediction/**` | prediction(지역) | 헤더 | 세션(일반) | `ROOT` | `/ops` 가운데 지역으로 가는 경로는 이것뿐 | [API-PRD-04](../prediction/Prediction_API명세서.md#api-prd-04)~[06](../prediction/Prediction_API명세서.md#api-prd-06) |
-| <a id="rt-gwy-43" name="rt-gwy-43"></a>RT-GWY-43 | GET·POST·PUT·PATCH `/admin/field-ops/**` | field-ops(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-FOP-01](../field-ops/FieldOps_API명세서.md#api-fop-01)~[18](../field-ops/FieldOps_API명세서.md#api-fop-18) |
+| <a id="rt-gwy-43" name="rt-gwy-43"></a>RT-GWY-43 | GET·POST·PUT·PATCH `/admin/field-ops/**` | field-ops(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-FOP-01](../field-ops/FieldOps_API명세서.md#api-fop-01)~[13](../field-ops/FieldOps_API명세서.md#api-fop-13), [API-FOP-17](../field-ops/FieldOps_API명세서.md#api-fop-17)·[18](../field-ops/FieldOps_API명세서.md#api-fop-18), [API-FOP-41](../field-ops/FieldOps_API명세서.md#api-fop-41)·[42](../field-ops/FieldOps_API명세서.md#api-fop-42) |
 | <a id="rt-gwy-44" name="rt-gwy-44"></a>RT-GWY-44 | POST `/driver/field-ops/sessions/end`<br>GET `/driver/field-ops/route`<br>POST `/driver/field-ops/scans/dock`<br>POST `/driver/field-ops/visits/*/complete`<br>POST `/driver/field-ops/scans/center-intake` | field-ops(지역) | 헤더 = 소속 | 세션(일반, 중지 처리 중) | `DRIVER` | 맡은 작업을 마무리하는 요청이라 중지 처리 중에도 통과(D-GWY-10) | [API-FOP-21](../field-ops/FieldOps_API명세서.md#api-fop-21)·[22](../field-ops/FieldOps_API명세서.md#api-fop-22), [API-FOP-27](../field-ops/FieldOps_API명세서.md#api-fop-27), [API-FOP-29](../field-ops/FieldOps_API명세서.md#api-fop-29), [API-FOP-31](../field-ops/FieldOps_API명세서.md#api-fop-31) |
 | <a id="rt-gwy-45" name="rt-gwy-45"></a>RT-GWY-45 | POST `/driver/field-ops/sessions/start`<br>POST `/driver/field-ops/visits/*/skip`<br>POST `/driver/field-ops/scans/pickup`<br>POST `/driver/field-ops/scans/recover` | field-ops(지역) | 헤더 = 소속 | 세션(일반) | `DRIVER` | 업무 시작, 건너뛰기, 새 자전거를 싣는 스캔은 중지 처리 중에 막음(D-GWY-10) | [API-FOP-20](../field-ops/FieldOps_API명세서.md#api-fop-20), [API-FOP-24](../field-ops/FieldOps_API명세서.md#api-fop-24), [API-FOP-26](../field-ops/FieldOps_API명세서.md#api-fop-26), [API-FOP-30](../field-ops/FieldOps_API명세서.md#api-fop-30) |
 | <a id="rt-gwy-46" name="rt-gwy-46"></a>RT-GWY-46 | GET `/driver/field-ops/home`<br>PUT `/driver/field-ops/location`<br>GET `/driver/field-ops/history`<br>POST `/driver/field-ops/scans/fault-found`<br>POST `/driver/field-ops/visits/*/bikes/*/not-found` | field-ops(지역) | 헤더 = 소속 | 세션(일반, 중지 처리 중) | `DRIVER` | 조회와 맡은 작업의 마무리(작업 중 고장 발견, 미발견 보고)라 중지 처리 중에도 통과(D-GWY-10) | [API-FOP-19](../field-ops/FieldOps_API명세서.md#api-fop-19), [API-FOP-23](../field-ops/FieldOps_API명세서.md#api-fop-23), [API-FOP-25](../field-ops/FieldOps_API명세서.md#api-fop-25), [API-FOP-28](../field-ops/FieldOps_API명세서.md#api-fop-28), [API-FOP-32](../field-ops/FieldOps_API명세서.md#api-fop-32) |
@@ -448,7 +448,7 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 
 17개 API 명세서 1장의 외부 API(`/internal` 제외)를 스크립트로 모두 뽑아 1.5의 규칙에 대 보았습니다. 한 API가 경로 두 개를 가지면 두 줄입니다.
 
-12/21부터는 경로뿐 아니라 역할도 대조합니다(D-GWY-26). 저장소 맨 위에서 `python3 scripts/check-gateway-roles.py`로 돌리고, 어긋나거나 알아보지 못한 호출자 표현이 있으면 실패로 끝납니다. API 명세서 1장의 '호출자'를 역할 코드로 바꾼 것과 걸린 규칙의 '허용 역할'이 같아야 합니다. `/admin`·`/central`처럼 경로가 둘인 API는 그 구역의 역할만 비교하고, 공개·단말·'모든 역할' 경로는 비교하지 않습니다. 12/23 대조에서 경로 315개 중 비교 대상 274개가 모두 같습니다.
+12/21부터는 경로뿐 아니라 역할도 대조합니다(D-GWY-26). 저장소 맨 위에서 `python3 scripts/check-gateway-roles.py`로 돌리고, 어긋나거나 알아보지 못한 호출자 표현이 있으면 실패로 끝납니다. API 명세서 1장의 '호출자'를 역할 코드로 바꾼 것과 걸린 규칙의 '허용 역할'이 같아야 합니다. `/admin`·`/central`처럼 경로가 둘인 API는 그 구역의 역할만 비교하고, 공개·단말·'모든 역할' 경로는 비교하지 않습니다. 12/28 대조에서 경로 313개 중 비교 대상 272개가 모두 같습니다.
 
 | 서비스 | 외부 API 수 | 경로 수 | 걸린 규칙 수 |
 |---|---|---|---|
@@ -457,10 +457,10 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | payment | 6 | 6 | 4 |
 | settlement | 4 | 4 | 3 |
 | mileage | 10 | 10 | 5 |
-| statistics | 2 | 2 | 1 |
+| statistics | 1 | 1 | 1 |
 | report | 12 | 12 | 5 |
 | prediction | 6 | 6 | 4 |
-| field-ops | 34 | 34 | 5 |
+| field-ops | 33 | 33 | 5 |
 | simulator | 15 | 15 | 4 |
 | bike | 14 | 14 | 2 |
 | station | 10 | 10 | 2 |
@@ -469,7 +469,7 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | account | 77 | 77 | 15 |
 | policy | 17 | 17 | 5 |
 | notification | 14 | 14 | 5 |
-| 합계 | 304 | 315 | 88 |
+| 합계 | 302 | 313 | 88 |
 
 검사 결과: 어느 규칙에도 걸리지 않는 경로 0, 두 규칙에 걸리는 경로 0, 서로 겹치는 규칙 쌍 0, API가 하나도 걸리지 않는 규칙·패턴 0, 두 문서가 같은 메서드·경로를 쓰는 경우 0.
 
@@ -554,7 +554,6 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | [API-MIL-09](../mileage/Mileage_API명세서.md#api-mil-09) | GET | `/admin/mileage/summary` | [RT-GWY-30](#rt-gwy-30) |
 | [API-MIL-10](../mileage/Mileage_API명세서.md#api-mil-10) | GET | `/central/mileage/summary` | [RT-GWY-31](#rt-gwy-31) |
 | [API-STT-01](../statistics/Statistics_API명세서.md#api-stt-01) | GET | `/central/statistics/usage` | [RT-GWY-33](#rt-gwy-33) |
-| [API-STT-02](../statistics/Statistics_API명세서.md#api-stt-02) | GET | `/central/statistics/relocation-impact` | [RT-GWY-33](#rt-gwy-33) |
 | [API-RPT-01](../report/Report_API명세서.md#api-rpt-01) | POST | `/me/report/reports` | [RT-GWY-34](#rt-gwy-34) |
 | [API-RPT-02](../report/Report_API명세서.md#api-rpt-02) | GET | `/me/report/reports` | [RT-GWY-35](#rt-gwy-35) |
 | [API-RPT-03](../report/Report_API명세서.md#api-rpt-03) | GET | `/me/report/reports/{reportId}` | [RT-GWY-35](#rt-gwy-35) |
@@ -586,9 +585,6 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | [API-FOP-11](../field-ops/FieldOps_API명세서.md#api-fop-11) | POST | `/admin/field-ops/reassignments` | [RT-GWY-43](#rt-gwy-43) |
 | [API-FOP-12](../field-ops/FieldOps_API명세서.md#api-fop-12) | POST | `/admin/field-ops/outside-recoveries` | [RT-GWY-43](#rt-gwy-43) |
 | [API-FOP-13](../field-ops/FieldOps_API명세서.md#api-fop-13) | POST | `/admin/field-ops/offline-intakes` | [RT-GWY-43](#rt-gwy-43) |
-| [API-FOP-14](../field-ops/FieldOps_API명세서.md#api-fop-14) | GET | `/admin/field-ops/relocation-baselines` | [RT-GWY-43](#rt-gwy-43) |
-| [API-FOP-15](../field-ops/FieldOps_API명세서.md#api-fop-15) | POST | `/admin/field-ops/relocation-baselines` | [RT-GWY-43](#rt-gwy-43) |
-| [API-FOP-16](../field-ops/FieldOps_API명세서.md#api-fop-16) | GET | `/admin/field-ops/relocation-impact` | [RT-GWY-43](#rt-gwy-43) |
 | [API-FOP-17](../field-ops/FieldOps_API명세서.md#api-fop-17) | GET | `/admin/field-ops/work-stats` | [RT-GWY-43](#rt-gwy-43) |
 | [API-FOP-18](../field-ops/FieldOps_API명세서.md#api-fop-18) | GET | `/admin/field-ops/work-records` | [RT-GWY-43](#rt-gwy-43) |
 | [API-FOP-19](../field-ops/FieldOps_API명세서.md#api-fop-19) | GET | `/driver/field-ops/home` | [RT-GWY-46](#rt-gwy-46) |
@@ -607,6 +603,8 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | [API-FOP-32](../field-ops/FieldOps_API명세서.md#api-fop-32) | POST | `/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found` | [RT-GWY-46](#rt-gwy-46) |
 | [API-FOP-33](../field-ops/FieldOps_API명세서.md#api-fop-33) | GET | `/central/field-ops/handovers` | [RT-GWY-47](#rt-gwy-47) |
 | [API-FOP-34](../field-ops/FieldOps_API명세서.md#api-fop-34) | POST | `/central/field-ops/handovers` | [RT-GWY-47](#rt-gwy-47) |
+| [API-FOP-41](../field-ops/FieldOps_API명세서.md#api-fop-41) | GET | `/admin/field-ops/departure-times` | [RT-GWY-43](#rt-gwy-43) |
+| [API-FOP-42](../field-ops/FieldOps_API명세서.md#api-fop-42) | PUT | `/admin/field-ops/departure-times` | [RT-GWY-43](#rt-gwy-43) |
 | [API-SIM-01](../simulator/Simulator_API명세서.md#api-sim-01) | POST | `/ops/simulator/device-keys` | [RT-GWY-48](#rt-gwy-48) |
 | [API-SIM-02](../simulator/Simulator_API명세서.md#api-sim-02) | PUT | `/ops/simulator/server-keys` | [RT-GWY-49](#rt-gwy-49) |
 | [API-SIM-03](../simulator/Simulator_API명세서.md#api-sim-03) | POST | `/ops/simulator/placements` | [RT-GWY-49](#rt-gwy-49) |
