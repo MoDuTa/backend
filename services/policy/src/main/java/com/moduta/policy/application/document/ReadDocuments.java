@@ -28,10 +28,23 @@ public class ReadDocuments {
                 || !c.status().matches("ACTIVE|PLANNED|PAST|CANCELLED|")) throw POL_INVALID_INPUT.failure();
         if (!c.tenantId().isEmpty()) queries.visible(c.tenantId());
         var sql = VERSIONS + "SELECT (" + FIELDS + (c.admin() ? ADMIN : PUBLIC)
-                + ")::text FROM versions v WHERE coalesce(tenant_id,'')=? AND (? OR state<>'CANCELLED') AND (?='' OR state=?) AND (?='' OR (effective_at,change_no)<(SELECT effective_at,change_no FROM versions WHERE version_id=?)) ORDER BY effective_at DESC,change_no DESC LIMIT ?";
-        return jdbc.sql(sql)
+                + ")::text, closure_pending FROM versions v WHERE coalesce(tenant_id,'')=? AND (? OR state<>'CANCELLED') AND (?='' OR state=?) AND (?='' OR (effective_at,change_no)<(SELECT effective_at,change_no FROM versions WHERE version_id=?)) ORDER BY effective_at DESC,change_no DESC LIMIT ?";
+        var rows = jdbc.sql(sql)
                 .params(c.tenantId(), c.admin(), c.status(), c.status(), c.after(), c.after(), c.size() + 1)
-                .query((r, n) -> json.readTree(r.getString(1)))
+                .query((r, n) -> {
+                    if (!c.admin() && r.getBoolean("closure_pending")) throw POL_TENANT_STATUS_UNAVAILABLE.failure();
+                    return json.readTree(r.getString(1));
+                })
                 .list();
+        // 마지막 페이지에는 보류 상태를 확인할 문서 행이 없을 수 있다.
+        if (rows.isEmpty()
+                && !c.admin()
+                && !c.tenantId().isEmpty()
+                && jdbc.sql("""
+                SELECT EXISTS (SELECT FROM tenant_snapshot WHERE tenant_id=?
+                    AND (is_end_pending OR (ended_at IS NOT NULL AND reconciled_at IS NULL)))
+                """).param(c.tenantId()).query(Boolean.class).single())
+            throw POL_TENANT_STATUS_UNAVAILABLE.failure();
+        return rows;
     }
 }

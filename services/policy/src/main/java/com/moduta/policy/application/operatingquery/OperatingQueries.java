@@ -37,7 +37,9 @@ public final class OperatingQueries {
 
     public static final String VERSIONS = """
             WITH versions AS (
-              SELECT v.*, t.tenant_name, c.version_id AS current_id, CASE
+              SELECT v.*, t.tenant_name, c.version_id AS current_id,
+                t.is_end_pending OR (t.ended_at IS NOT NULL AND t.reconciled_at IS NULL) AS closure_pending,
+                CASE
                 WHEN v.cancelled_at IS NOT NULL THEN 'CANCELLED'
                 WHEN c.version_id=v.version_id THEN 'ACTIVE'
                 WHEN v.effective_at>statement_timestamp() THEN 'PLANNED'

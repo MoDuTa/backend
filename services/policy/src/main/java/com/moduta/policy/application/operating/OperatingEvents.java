@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** F-POL-07·08·11 지자체 정책 변경, 취소, 감사 기록을 원장과 함께 아웃박스에 넣는다. */
+/** F-POL-07·08·11·16 지자체 정책 변경, 취소, 감사 기록을 원장과 함께 아웃박스에 넣는다. */
 @Component
 @RequiredArgsConstructor
 class OperatingEvents {
@@ -45,17 +45,40 @@ class OperatingEvents {
     }
 
     void cancelled(Change change, @Nullable String replacement) {
+        var version = change.version();
+        cancelled(
+                change.tenantId(),
+                change.number(),
+                version.versionId(),
+                version.reservationId(),
+                version.effectiveAt(),
+                change.at(),
+                replacement,
+                null);
+    }
+
+    void cancelled(
+            String tenantId,
+            long number,
+            String version,
+            @Nullable String reservation,
+            OffsetDateTime effective,
+            OffsetDateTime at,
+            @Nullable String replacement,
+            @Nullable OffsetDateTime end) {
         ObjectNode payload = json.createObjectNode();
-        payload.put("tenantId", change.tenantId());
-        payload.put("changeNo", change.number());
-        payload.put("changeAction", replacement == null ? "CANCEL" : "REPLACE");
-        payload.put("versionId", change.version().versionId());
-        payload.put("reservationId", change.version().reservationId());
-        payload.put("effectiveAt", time(change.version().effectiveAt()));
-        payload.put("cancelledAt", time(change.at()));
+        payload.put("tenantId", tenantId);
+        payload.put("changeNo", number);
+        payload.put("changeAction", end != null ? "TERMINATE" : replacement == null ? "CANCEL" : "REPLACE");
+        payload.put("versionId", version);
+        payload.put("reservationId", reservation);
+        payload.put("effectiveAt", time(effective));
+        payload.put("cancelledAt", time(at));
         payload.put("replacedByVersionId", replacement);
-        payload.putNull("endedAt");
-        enqueue(change, CANCELLED, POLICY_TOPIC, payload);
+        payload.put("endedAt", end == null ? null : time(end));
+        outbox.add(OutboxEvent.of(CANCELLED, POLICY_TOPIC, tenantId, payload)
+                .withTenant(new TenantId(tenantId))
+                .withOccurredAt(at.toInstant()));
     }
 
     private void enqueue(Change change, EventType<ObjectNode> type, String topic, ObjectNode payload) {
