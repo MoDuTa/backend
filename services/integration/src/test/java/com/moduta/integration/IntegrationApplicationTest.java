@@ -541,7 +541,7 @@ class IntegrationApplicationTest {
         assertThatThrownBy(() -> assets.execute(manifest, prefix))
                 .isInstanceOf(org.springframework.web.client.ResourceAccessException.class);
         assertThat(assets.waiting(manifest)).isTrue();
-        var restarted = new com.moduta.integration.infra.TenantStatusSchedule(permission, refusals);
+        var restarted = new com.moduta.integration.infra.TenantStatusSchedule(permission, followups, refusals);
         restarted.checkRejectedAssets();
         restarted.checkRejectedAssets();
         org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(2)).status("001");
@@ -705,5 +705,41 @@ class IntegrationApplicationTest {
                 .update();
         refusals.recheck();
         org.mockito.Mockito.verify(tenant).status("001");
+    }
+
+    @Autowired
+    com.moduta.integration.application.RunTenantFollowups followups;
+
+    @Test
+    @DisplayName("F-ITG-05 준비 후 허용된 자산은 통지 대기만 해제하고 자동 접수하지 않는다")
+    void followupRechecksPermission() {
+        prepare();
+        var ready = state("READY", 2, 2);
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.createObjectNode().set("data", ready));
+        assertThatThrownBy(() -> assets.execute(manifest, prefix))
+                .isInstanceOf(org.springframework.web.client.ResourceAccessException.class);
+        assertThat(assets.waiting(manifest)).isTrue();
+        permission.apply(ready);
+        followups.execute();
+        assertThat(assets.waiting(manifest)).isFalse();
+        assertThat(count("asset_submission")).isZero();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ITG-14 종료 전 자산 작업 번호가 있으면 전송 대조를 완료로 간주하지 않는다")
+    void sentAssetsNeedReconciliation() {
+        prepare();
+        assets.execute(manifest, prefix);
+        jdbc.sql("update asset_submission set job_id='019b38ab-3ec1-7abc-a123-000000000073'")
+                .update();
+        permission.apply(state("ENDED", 4, 4));
+        followups.execute();
+        assertThat(count("recovery_task where step_code='CHECK_SENT_ASSETS' and status='PAUSED'"))
+                .isOne();
+        assertThat(count("tenant_followup where completed_at is not null")).isOne();
+        assertThatThrownBy(() -> permission.lock(4)).isInstanceOf(IllegalStateException.class);
     }
 }

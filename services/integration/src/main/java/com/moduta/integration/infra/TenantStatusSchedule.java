@@ -1,17 +1,26 @@
 package com.moduta.integration.infra;
 
 import com.moduta.integration.application.AssetPermission;
+import com.moduta.integration.application.AssetRefusals;
+import com.moduta.integration.application.RunTenantFollowups;
 import lombok.RequiredArgsConstructor;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** F-ITG-15 기동 시와 매일 한 번 지자체 원본 대조 */
+/** F-ITG-15 기동 및 5분 주기 후속 작업·거절 재확인, 일일 지자체 원본 대조 */
 @Component
 @RequiredArgsConstructor
 public class TenantStatusSchedule {
     private final AssetPermission permission;
-    private final com.moduta.integration.application.AssetRefusals refusals;
+    private final RunTenantFollowups followups;
+    private final AssetRefusals refusals;
+
+    // 두 Pod가 함께 실행해도 실제 선점은 recovery_task에서 한 번만 성공한다.
+    @Scheduled(fixedDelayString = "PT5M")
+    public void runFollowups() {
+        followups.execute();
+    }
 
     @Scheduled(fixedDelayString = "PT5M")
     @SchedulerLock(name = "F-ITG-15-asset-status", lockAtMostFor = "270s", lockAtLeastFor = "1m")
