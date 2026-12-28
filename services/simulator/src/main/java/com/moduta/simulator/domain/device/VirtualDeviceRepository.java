@@ -17,6 +17,12 @@ public class VirtualDeviceRepository {
     /** 한 문장에 담는 행 수. 11만 행을 한 문장에 담으면 메모리를 많이 쓴다. */
     private static final int CHUNK = 5_000;
 
+    /** 연결할 자전거가 지금 연결과 다른 단말인지. {@code virtual_device d}가 있는 조회에 넣는다. */
+    private static final String IS_MOVED = """
+                    d.bike_no IS NOT NULL AND d.bike_no IS DISTINCT FROM
+                        (SELECT min(b.bike_no) FROM bike_copy b WHERE b.key_fingerprint = d.key_fingerprint)
+                    """;
+
     private final JdbcClient jdbc;
 
     /** 이미 적재한 공개키 지문만 돌려준다. */
@@ -78,6 +84,22 @@ public class VirtualDeviceRepository {
     }
 
     /**
+     * {@link #unlinkMoved}가 뗄 단말 가운데 이미 도착했는데 예약한 잠금을 아직 하지 않은 것(F-SIM-11 E3).
+     *
+     * <p>단말 행을 잠근 뒤에 부른다.
+     */
+    public List<String> findMovedWithArrivedLock(List<String> deviceIds, OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT device_id FROM virtual_device d JOIN virtual_location l USING (device_id)
+                WHERE device_id = ANY(:ids) AND
+                """ + IS_MOVED + " AND " + VirtualLocationRepository.IS_ARRIVED_TO_LOCK)
+                .param("ids", array(deviceIds))
+                .param("now", now)
+                .query(String.class)
+                .list();
+    }
+
+    /**
      * 연결할 자전거가 지금 연결과 다른 단말에서 식별번호를 뗀다(D-SIM-19). 창고로 되돌리고 그 자전거의 세션·해제 기록·잠금 결과를 지운다. 미전송 사건은 남긴다.
      *
      * <p>단말 행을 잠근 뒤에 부른다.
@@ -85,15 +107,16 @@ public class VirtualDeviceRepository {
      * @return 뗀 단말 수
      */
     public int unlinkMoved(List<String> deviceIds) {
-        List<String> moved =
-                jdbc.sql("""
+        List<String> moved = jdbc.sql("""
                 UPDATE virtual_device d
                 SET bike_no = NULL, tenant_id = NULL, linked_at = NULL, next_event_send_at = NULL, next_report_at = NULL
-                WHERE d.device_id = ANY(:ids) AND d.bike_no IS NOT NULL
-                  AND d.bike_no IS DISTINCT FROM
-                      (SELECT min(b.bike_no) FROM bike_copy b WHERE b.key_fingerprint = d.key_fingerprint)
+                WHERE d.device_id = ANY(:ids) AND
+                """ + IS_MOVED + """
                 RETURNING d.device_id
-                """).param("ids", array(deviceIds)).query(String.class).list();
+                """)
+                .param("ids", array(deviceIds))
+                .query(String.class)
+                .list();
         if (moved.isEmpty()) {
             return 0;
         }

@@ -31,6 +31,8 @@ import org.springframework.stereotype.Service;
 /**
  * F-SIM-11 자산 사본 반영(5단계, E4). 하루 한 번 원본의 버전 목록과 비교해 놓친 이벤트를 채운다.
  *
+ * <p>예약한 잠금을 하지 못해 되돌린 자전거는 남기고 나머지를 모두 반영한 뒤, 그 지자체를 실패로 두어 1시간 뒤 다시 한다(E3).
+ *
  * <p>원본을 트랜잭션 밖에서 부른다. 받은 값은 이벤트와 같은 기능으로 한 건씩 반영하므로 도중에 멈추거나 두 pod가 함께 돌아도 결과가 같다.
  */
 @Slf4j
@@ -78,10 +80,14 @@ public class ReconcileCopies {
     private void reconcile(CopySync sync) {
         String tenantId = sync.tenantId();
         if (sync.source() == CopySource.BIKE) {
+            List<ArrivedLockPendingException> pending = new ArrayList<>();
             reconcile(
                     cursor -> bikePort.listVersions(tenantId, cursor),
                     bikes::findVersions,
-                    bikeNos -> bikePort.getSnapshots(tenantId, bikeNos).forEach(this::applyBike));
+                    bikeNos -> bikePort.getSnapshots(tenantId, bikeNos).forEach(bike -> applyBike(bike, pending)));
+            if (!pending.isEmpty()) {
+                throw new IllegalStateException("반영하지 못한 자전거 " + pending.size() + "대", pending.getFirst());
+            }
         } else {
             reconcile(
                     cursor -> stationPort.listVersions(tenantId, cursor),
@@ -90,9 +96,13 @@ public class ReconcileCopies {
         }
     }
 
-    private void applyBike(BikeSnapshot bike) {
+    private void applyBike(BikeSnapshot bike, List<ArrivedLockPendingException> pending) {
         sendEventsBeforeUnlink.execute(bike);
-        applyBikeChange.execute(bike);
+        try {
+            applyBikeChange.execute(bike);
+        } catch (ArrivedLockPendingException e) {
+            pending.add(e);
+        }
     }
 
     private void reconcile(

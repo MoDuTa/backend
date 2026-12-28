@@ -35,6 +35,10 @@ public class VirtualLocationRepository {
     /** 이동 기록과 최근 인식 비콘을 비우는 갱신. 옮긴 뒤에 옛 대여소의 비콘이 남지 않게 한다. */
     static final String CLEAR_MOVE_AND_BEACON = CLEAR_MOVE + "," + CLEAR_BEACON;
 
+    /** 도착 시각이 지났는데 예약한 잠금을 아직 하지 않았는지. {@code virtual_location}과 {@code :now}가 있는 조회에 넣는다. */
+    static final String IS_ARRIVED_TO_LOCK =
+            "location_type = 'MOVING' AND is_lock_on_arrival AND move_arrive_at <= :now";
+
     /**
      * 지금 위도. {@code virtual_location l}과 그 대여소 {@code station_copy s}(LEFT JOIN), {@code :now}가 있는 조회에 넣는다. 이동 중이면 출발과 도착
      * 사이를 지난 시간만큼 나눠 계산하고, 대여소에 도착했으면 그 대여소의 지금 좌표다(R-SIM-03).
@@ -234,9 +238,11 @@ public class VirtualLocationRepository {
     public List<String> findArrivedToLock(OffsetDateTime now) {
         return jdbc.sql("""
                 SELECT device_id FROM virtual_location
-                WHERE location_type = 'MOVING' AND is_lock_on_arrival AND move_arrive_at <= :now
-                ORDER BY move_arrive_at
-                """).param("now", now).query(String.class).list();
+                WHERE
+                """ + IS_ARRIVED_TO_LOCK + " ORDER BY move_arrive_at")
+                .param("now", now)
+                .query(String.class)
+                .list();
     }
 
     /** 이번에 인식한 비콘만 바꾼다. 인식하지 못한 쪽은 움직일 때까지 마지막 기록이 남는다(Bike R-BIK-04). */
