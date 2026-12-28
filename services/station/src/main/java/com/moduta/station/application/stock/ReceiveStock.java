@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
+/** F-STN-06 재고 변경 반영 */
 @Service
 @RequiredArgsConstructor
 public class ReceiveStock {
@@ -18,7 +19,7 @@ public class ReceiveStock {
     private final JsonMapper json;
     private final DeploymentNames names;
 
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void execute(String raw) {
         var e = json.readTree(raw);
         var p = e.path("payload");
@@ -56,17 +57,17 @@ public class ReceiveStock {
                 .query((r, i) -> new Stock(r.getLong(1), r.getInt(2), r.getBoolean(3)))
                 .optional();
         var old = row.orElse(new Stock(0, 0, false));
-        if (v == old.version() && resend && old.confirmed() && old.count() == n) {
-            jdbc.sql("update station_inventory set required_revision=null where station_id=? and required_revision<=?")
-                    .params(site, v)
+        if (v < old.version() || (v == old.version() && !resend && (old.count() == n || old.confirmed()))) {
+            jdbc.sql(
+                            "update deferred_event set status='SUPERSEDED',resolved_at=clock_timestamp() where event_id=? and event_type='EV-RNT-05' and status='PENDING' and failure_reason in ('MISSING','WRITE_FAILED')")
+                    .param(UUID.fromString(id))
                     .update();
             return;
         }
-        if (v < old.version() || (v == old.version() && !resend && (old.count() == n || old.confirmed()))) return;
         if (row.isEmpty() || (v == old.version() && !resend)) {
             jdbc.sql("""
  insert into deferred_event(event_id,event_type,reported_region,reported_station_id,stock_revision,event_body,previous_count,failure_reason)
- values(?,'EV-RNT-05',?,?,?,cast(? as jsonb),?,?) on conflict do nothing
+ values(?,'EV-RNT-05',?,?,?,cast(? as jsonb),case when ? then null else ? end,?) on conflict do nothing
  """)
                     .params(
                             UUID.fromString(id),
@@ -74,6 +75,7 @@ public class ReceiveStock {
                             site,
                             v,
                             raw,
+                            row.isEmpty(),
                             old.count(),
                             row.isEmpty() ? "MISSING" : "CONFLICT")
                     .update();
@@ -83,7 +85,12 @@ public class ReceiveStock {
                         .update();
             return;
         }
-        jdbc.sql("""
+        if (v == old.version() && n == old.count()) {
+            jdbc.sql(
+                            "update station_inventory set is_recounted=true,conflict_revision=null,required_revision=case when required_revision>? then required_revision end where station_id=?")
+                    .params(v, site)
+                    .update();
+        } else jdbc.sql("""
  update station_inventory set stock_revision=?,available_count=?,is_recounted=?,stock_changed_at=?,applied_at=clock_timestamp(),conflict_revision=null,
  required_revision=case when required_revision>? then required_revision end where station_id=?
  """).params(v, n, resend, changed, v, site).update();
@@ -112,12 +119,12 @@ public class ReceiveStock {
         }
         jdbc.sql("""
  insert into deferred_event(event_id,event_type,reported_region,reported_station_id,stock_revision,event_body,failure_reason,status,resolved_at)
- values(?,'EV-RNT-05',left(?,10),left(?,40),nullif(?,0),cast(? as jsonb),?,?,case when ? then clock_timestamp() end) on conflict do nothing
+ values(?,'EV-RNT-05',nullif(?,''),nullif(?,''),nullif(?,0),cast(? as jsonb),?,?,case when ? then clock_timestamp() end) on conflict do nothing
  """)
                 .params(
                         UUID.fromString(id),
-                        region,
-                        site,
+                        region.isBlank() || region.length() > 10 ? "" : region,
+                        site.isBlank() || site.length() > 40 ? "" : site,
                         v,
                         raw,
                         terminal ? "INVALID" : "WRITE_FAILED",

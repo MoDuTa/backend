@@ -1,7 +1,9 @@
 package com.moduta.station.api.open;
 
+import static com.moduta.common.core.service.ServiceModule.TENANT;
 import static com.moduta.common.core.testing.TestNumbers.DAEJEON;
 import static com.moduta.common.core.testing.TestNumbers.SEOUL;
+import static com.moduta.common.web.testing.TrustedRequests.fromService;
 import static com.moduta.station.domain.StationErrorCode.STN_MAP_UNAVAILABLE;
 import static com.moduta.station.domain.StationErrorCode.STN_TENANT_UNAVAILABLE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,6 +51,9 @@ class OpenStationIntegrationTest {
 
     @Autowired
     MockMvc mvc;
+
+    @Autowired
+    org.springframework.context.ApplicationEventPublisher publisher;
 
     @Autowired
     JdbcClient jdbc;
@@ -433,9 +438,13 @@ class OpenStationIntegrationTest {
     com.moduta.station.api.internal.ReadinessController checks;
 
     private void updateStock(int seq, int count, boolean resend) {
-        stock.execute("""
+        stock.execute(message(seq, count, resend));
+    }
+
+    private String message(int seq, int count, boolean resend) {
+        return """
  {"eventId":"0193d4e7-1da0-7fa4-a501-f4c7b163%04d","eventType":"EV-RNT-05","schemaVersion":1,"tenantId":"001","payload":{"stationId":"%s","stockSeq":%d,"availableCount":%d,"isResend":%s,"changedAt":"2026-12-28T00:00:00Z"}}
- """.formatted(seq * 100 + count * 2 + (resend ? 1 : 0), id(1), seq, count, resend));
+ """.formatted(seq * 100 + count * 2 + (resend ? 1 : 0), id(1), seq, count, resend);
     }
 
     @Test
@@ -479,6 +488,16 @@ class OpenStationIntegrationTest {
         jdbc.sql("insert into station_inventory(station_id,available_count,applied_at) values(?,0,now())")
                 .param(id(1))
                 .update();
+        assertThat(jdbc.sql("select previous_count is null from deferred_event")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+        transaction.executeWithoutResult(tx ->
+                publisher.publishEvent(new com.moduta.station.application.beacon.RecoverInspections.Registered(id(1))));
+        assertThat(jdbc.sql("select status from deferred_event")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("APPLIED");
         stock.defer("""
  {"eventId":"0193d4e7-1da0-7fa4-a501-f4c7b1639000","eventType":"EV-RNT-05","schemaVersion":1,"tenantId":"001","payload":{"stationId":"%s","stockSeq":4,"availableCount":2,"isResend":false,"changedAt":"2026-12-28T00:00:00Z"}}
  """.formatted(id(1)), false);
@@ -490,5 +509,66 @@ class OpenStationIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isZero();
+    }
+
+    @Autowired
+    com.moduta.station.application.stock.RecoverStock recover;
+
+    @Test
+    @DisplayName("F-STN-06 동일 수량 재전송은 두 시각을 보존하고 이전 차수 보류도 마감한다")
+    void sameStock() {
+        station(1, "시험역", "OPERATING", 1, 1);
+        jdbc.sql("insert into station_inventory(station_id,available_count,applied_at) values(?,0,now())")
+                .param(id(1))
+                .update();
+        updateStock(2, 4, false);
+        String sql = "select stock_changed_at,applied_at from station_inventory";
+        var before = jdbc.sql(sql).query().singleRow();
+        stock.execute(message(2, 4, true).replace("12-28", "12-29"));
+        assertThat(jdbc.sql(sql).query().singleRow()).isEqualTo(before);
+        stock.defer(message(1, 1, false), false);
+        stock.defer(message(2, 4, false), false);
+        recover.execute(null);
+        assertThat(jdbc.sql("select count(*) from deferred_event where status='SUPERSEDED'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-STN-06 E5 잘못된 원문은 반영 불가로 마감하고 검색값을 자르지 않는다")
+    void invalidStock() {
+        new com.moduta.station.infra.event.consume.StockHandler(stock)
+                .consume(message(1, 1, false)
+                        .replace("\"tenantId\":\"001\",", "")
+                        .replace(id(1), "x".repeat(41)));
+        assertThat(jdbc.sql(
+                                "select status from deferred_event where reported_region is null and reported_station_id is null and resolved_at is not null")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("UNPROCESSABLE");
+    }
+
+    @Test
+    @DisplayName("F-STN-06 저장 실패는 보류 기록 후 재시도를 위해 예외를 전달한다")
+    void failedStock() {
+        var receiver = org.mockito.Mockito.mock(com.moduta.station.application.stock.ReceiveStock.class);
+        var failure = new org.springframework.dao.DataAccessResourceFailureException("test");
+        org.mockito.Mockito.doThrow(failure).when(receiver).execute("test");
+        assertThatThrownBy(() -> new com.moduta.station.infra.event.consume.StockHandler(receiver).consume("test"))
+                .isSameAs(failure);
+        org.mockito.Mockito.verify(receiver).defer("test", false);
+    }
+
+    @Test
+    @DisplayName("API-STN-14 관할 집계와 타 지역 거절")
+    void readinessHttp() throws Exception {
+        var url = "/internal/station/readiness-checks";
+        mvc.perform(get(url).with(fromService(TENANT).tenant(SEOUL)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.operatingStationCount").value(0));
+        mvc.perform(get(url).with(fromService(TENANT).tenant(DAEJEON)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("STN_FORBIDDEN"));
     }
 }
