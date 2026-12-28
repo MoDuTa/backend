@@ -1,7 +1,7 @@
 # 통계(statistics) 서비스 ERD
 
 - 서비스와 담당 · statistics(통계) / 규성 (원 담당 예림)
-- 기준 · [통계 기능명세서](./Statistics_기능명세서.md) (2026-12-24 개정) · F-STT-01, F-STT-03~04, D-STT-01~21
+- 기준 · [통계 기능명세서](./Statistics_기능명세서.md) (2026-12-28 개정) · F-STT-01, F-STT-03~04, D-STT-01~21
 - 배포와 소유 범위 · 중앙 / 스키마 `central_statistics` / DB 계정 `central_statistics_app`
 - 실행용 정의 · [Statistics_ERD.sql](./Statistics_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -207,15 +207,15 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
-| PK | `pk_tenant_active_period` | `period_id` | 구간 하나 | D-STT-12 |
+| PK | `pk_tenant_active_period` | `period_id` | 구간 하나 | D-STT-06·14 |
 | FK | `fk_tenant_active_period_tenant_status_history` | `(tenant_id, opened_applied_no) → tenant_status_history(tenant_id, applied_no)` | 이력 없는 구간이 생기지 않음 | D-STT-14 |
 | UNIQUE | `uq_period_open` | `(tenant_id) WHERE end_date IS NULL` | 지자체당 열린 구간 하나. 활성 재통지로 다시 열지 않음 | D-STT-06 |
 | UNIQUE | `uq_period_opened` | `(tenant_id, opened_applied_no)` | 같은 적용 확정으로 구간을 두 번 열지 않음 | D-STT-06 |
 | CHECK | `ck_period_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
-| CHECK | `ck_period_range` | `(end_date IS NULL) = (closed_applied_no IS NULL) AND (end_date IS NULL OR end_date >= start_date) AND (closed_applied_no IS NULL OR closed_applied_no > opened_applied_no)` | 종료일과 닫은 번호는 함께 있고 시작보다 앞서지 않음 | D-STT-12 |
-| INDEX | `ix_period_tenant` | `(tenant_id, start_date)` | 지자체별 활성 구간 조회(F-STT-03) | D-STT-12 |
+| CHECK | `ck_period_range` | `(end_date IS NULL) = (closed_applied_no IS NULL) AND (end_date IS NULL OR end_date >= start_date) AND (closed_applied_no IS NULL OR closed_applied_no > opened_applied_no)` | 종료일과 닫은 번호는 함께 있고 시작보다 앞서지 않음 | D-STT-06·14 |
+| INDEX | `ix_period_tenant` | `(tenant_id, start_date)` | 지자체별 활성 구간 조회(F-STT-03) | D-STT-06·14 |
 
-닫을 때는 `UPDATE … SET end_date = ?, closed_applied_no = ? WHERE tenant_id = ? AND end_date IS NULL`입니다. 같은 날 중지와 재개가 반복되면 날짜가 겹치는 구간이 둘 생기므로, 활성 운영일은 구간의 날짜를 펼쳐 중복 없이 셉니다(R-STT-04). 그래서 구간끼리 겹치지 않게 하는 제약은 두지 않습니다.
+닫을 때는 `UPDATE … SET end_date = ?, closed_applied_no = ? WHERE tenant_id = ? AND end_date IS NULL`입니다. 같은 날 중지와 재개가 반복되면 날짜가 겹치는 구간이 둘 생길 수 있어 구간끼리 겹치지 않게 하는 제약은 두지 않습니다.
 
 ### 3.4 usage_daily
 

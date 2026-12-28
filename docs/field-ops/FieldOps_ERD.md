@@ -1328,8 +1328,8 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
-| `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 업무 통계의 조회 기간이 최대 1년이고 현장 이력 추적을 위해 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 전 보존은 7장 | F-FOP-04, 부록 B.3 |
-| `intake`, `closure_handover` | 입고·인계 확정 시각부터 5년(안) | bike가 입고 번호를 증빙 참조로 남기므로 그 정비 작업이 남아 있는 동안 지우지 않음. 철거 전에 입고 번호를 키로 인프라 보관처에 내보냄(D-FOP-23). 보관처 연결 방식과 보존 연수는 인프라팀과 맞춤 | D-FOP-20, D-FOP-23 |
+| `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 업무 통계의 조회 기간이 최대 1년이고 현장 이력 추적을 위해 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 전에 입고·인계 증빙(`intake`, `closure_handover`와 입고 번호가 있는 `scan`)만 따로 내보내고, 나머지는 지역 DB와 함께 삭제함(D-FOP-23) | F-FOP-04, D-FOP-23, 부록 B.3 |
+| `intake`, `closure_handover` | 입고·인계 확정 시각부터 5년(안) | bike가 입고 번호를 증빙 참조로 남기므로 그 정비 작업이 남아 있는 동안 지우지 않음. 철거 전에 입고 번호를 키로 관련 `scan`과 함께 인프라 보관처에 내보냄(D-FOP-23). 보관처 연결 방식과 보존 연수는 인프라팀과 맞춤 | D-FOP-20, D-FOP-23 |
 | `driver_session`, `driver_stop_lock` | 종료·판정 시각부터 5년(안) | 기사 계정이 없어져도 기사 번호만 남음(이름은 `driver`에만 있음) | D-FOP-02·07 |
 | `driver`, `carried_bike` | 계속 둠 | 계정 사용 중지 뒤에도 적재량과 이력 연결을 위해 행을 둠. 위치는 세션 종료 때 비움. 이름은 account에서 계정이 지워지면 하루 한 번 대조에서 함께 비우는 것으로 잡음(7장) | NF-FOP-02, R-FOP-03 |
 | `ai_plan`, `station_stock_basis` | 적용 시간대가 끝난 시각부터 7일(안) | 지금 유효한 계획(`center_state.current_ai_plan_id`)은 지우지 않음. 계획을 지우면 기준도 함께 지움 | D-FOP-13 |
