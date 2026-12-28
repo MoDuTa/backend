@@ -9,7 +9,6 @@ import java.time.*;
 import java.time.format.DateTimeParseException;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.*;
@@ -24,9 +23,6 @@ public class TenantLifecycleHandler {
     private final PrepareTenant prepare;
     private final RecordDeployment deployment;
     private final RetryDeployment retryDeployment;
-
-    @Value("${moduta.tenant.deployment-recovered-event-type}")
-    private String recoveryEventType;
 
     private final ConfirmStatusDelivery confirmation;
     private final DeploymentNames names;
@@ -57,12 +53,12 @@ public class TenantLifecycleHandler {
             @Payload EventEnvelope event,
             @Header(value = KafkaHeaders.RECEIVED_KEY, required = false) @Nullable String key) {
         if (key == null || !matches(event, key)) return;
-        events.process(event, new EventType<>(recoveryEventType, 1, JsonNode.class), p -> {
+        events.process(event, new EventType<>("EV-INF-02", 1, JsonNode.class), p -> {
             String job = text(p, "jobId");
             if (job == null || job.isBlank() || job.length() > 40)
                 throw new UnreadableEventException("장애 해소 통지의 작업 번호 오류");
             if (p.has("jobType") && !"DEPLOY".equals(text(p, "jobType"))) return;
-            retryDeployment.execute(key, job, event.occurredAt().toInstant());
+            retryDeployment.execute(key, job, at(p, "recoveredAt"));
         });
     }
 

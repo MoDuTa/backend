@@ -21,14 +21,14 @@ public class RetryDeployment {
     private final Outbox outbox;
 
     @Transactional
-    public void execute(String id, String resolvedJobId, Instant notifiedAt) {
+    public void execute(String id, String resolvedJobId, Instant recoveredAt) {
         var area = transitions.find(id, true).orElse(null);
         if (area == null || !resolvedJobId.equals(area.job())) return;
         if (jdbc.sql("""
             UPDATE infrastructure_job SET recovery_notified_at=?
             WHERE tenant_id=? AND job_id=? AND job_type='DEPLOY' AND status IN ('WAITING','FAILED')
               AND recovery_notified_at IS NULL
-            """).params(Timestamp.from(notifiedAt), id, resolvedJobId).update() == 1)
+            """).params(Timestamp.from(recoveredAt), id, resolvedJobId).update() == 1)
             retryIfRecovered(id, resolvedJobId);
     }
 

@@ -237,7 +237,7 @@ D-TNT-33 · D-TNT-35 · D-TNT-40 · D-TNT-49 · D-TNT-58
 | `requested_at` | timestamptz | N | 없음 | 요청 생성 | 01·12·17 |
 | `checked_at` | timestamptz | Y | 없음 | 결과 확인 | 08·12·17 |
 | `failure_reason` | text | Y | 없음 | 실패 근거 | 08·12·17 |
-| `recovery_notified_at` | timestamptz | Y | 없음 | 해당 배포의 첫 장애 해소 통지 발생 시각. 실패보다 먼저 와도 보관 | 17 |
+| `recovery_notified_at` | timestamptz | Y | 없음 | 해당 배포에서 처음 수신한 EV-INF-02의 장애 해소 시각(recoveredAt). 실패 결과보다 먼저 와도 보관 | 17 |
 | `cancel_requested_at` | timestamptz | Y | 없음 | 해당 배포의 첫 중단 요청 시각. 중단 회신 전에도 재배포 차단 | 17·19 |
 | `issuance_notice_at` | timestamptz | Y | 없음 | EV-TNT-05 최초 요청 시각. 작업과 발행 대기 행을 함께 저장 | 17 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |

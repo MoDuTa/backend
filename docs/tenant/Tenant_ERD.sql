@@ -108,7 +108,7 @@ COMMENT ON COLUMN infrastructure_job.status IS '결과';
 COMMENT ON COLUMN infrastructure_job.requested_at IS '요청 생성';
 COMMENT ON COLUMN infrastructure_job.checked_at IS '결과 확인';
 COMMENT ON COLUMN infrastructure_job.failure_reason IS '실패 근거';
-COMMENT ON COLUMN infrastructure_job.recovery_notified_at IS '해당 배포의 첫 장애 해소 통지 발생 시각. 실패보다 먼저 와도 보관';
+COMMENT ON COLUMN infrastructure_job.recovery_notified_at IS '해당 배포에서 처음 수신한 EV-INF-02의 장애 해소 시각(recoveredAt). 실패 결과보다 먼저 와도 보관';
 COMMENT ON COLUMN infrastructure_job.cancel_requested_at IS '해당 배포의 첫 중단 요청 시각. 중단 회신 전에도 재배포 차단';
 COMMENT ON COLUMN infrastructure_job.issuance_notice_at IS 'EV-TNT-05 최초 발송 요청 시각. 발송 재시도로 갱신하지 않음';
 COMMENT ON COLUMN infrastructure_job.created_at IS '생성 시각';

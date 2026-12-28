@@ -21,6 +21,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -277,8 +278,27 @@ class TenantActivationIntegrationTest {
         }
     }
 
+    private static final String RECOVERED_AT = "2026-12-28T03:59:45.123456+09:00";
+
     EventEnvelope recovery(String id, String jobId) {
-        return event("EV-INF-02", id, Map.of("tenantId", id, "jobId", jobId));
+        return event("EV-INF-02", id, Map.of("tenantId", id, "jobId", jobId, "recoveredAt", RECOVERED_AT));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "invalid"})
+    @DisplayName("F-TNT-17 E3 해소 시각이 누락되거나 잘못되면 봉투 시각으로 재배포하지 않는다")
+    void invalidRecoveryTime(String recoveredAt) {
+        events.deploy(deployment("001", job, false), "001");
+        var payload = new HashMap<>(Map.of("tenantId", "001", "jobId", job));
+        if (recoveredAt != null) payload.put("recoveredAt", recoveredAt);
+        var invalid = event("EV-INF-02", "001", payload);
+        assertThatThrownBy(() -> events.recovered(invalid, "001"))
+                .isInstanceOf(com.moduta.common.event.consume.UnreadableEventException.class)
+                .hasMessageContaining("recoveredAt");
+        assertThat(count("infrastructure_job WHERE status='FAILED' AND recovery_notified_at IS NULL"))
+                .isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-TNT-06'")).isOne();
     }
 
     @Test
@@ -294,13 +314,13 @@ class TenantActivationIntegrationTest {
                         1,
                         first.occurredAt().plusMinutes(2),
                         "001",
-                        first.payload()),
+                        json.valueToTree(Map.of("tenantId", "001", "jobId", job, "recoveredAt", WHEN))),
                 "001");
         assertThat(jdbc.sql("SELECT recovery_notified_at FROM infrastructure_job")
                         .query(OffsetDateTime.class)
                         .single()
                         .toInstant())
-                .isEqualTo(first.occurredAt().toInstant());
+                .isEqualTo(Instant.parse(RECOVERED_AT));
         assertThat(value("SELECT deployment_status FROM tenant")).isEqualTo("WAITING");
         assertThat(count("infrastructure_job")).isOne();
         events.deploy(deployment("001", job, false), "001");
