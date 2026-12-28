@@ -46,10 +46,10 @@
 
 | 기능 | 시작 조건·주기 | 복수 pod에서 한 번만 되게 하는 방법 | 예외 흐름 |
 |---|---|---|---|
-| S1 사건 기록 보내기 | 사건이 생기면 바로. 확인 순번을 받지 못하면 1분마다 다시 | `virtual_device.next_event_send_at`이 지난 단말을 `FOR UPDATE SKIP LOCKED`로 집으면서 1분 뒤로 미는 갱신. 다시 보낼 때는 50대씩(안) 함께 보내고, 한 대가 실패해도 나머지를 계속 보냄. 실행 잠금 이름은 `S1`. 같은 사건이 두 번 가도 rental이 (단말 공개키, 순번)으로 한 번만 처리 | E1 LTE 끊김 재현이면 보내지 않고 쌓아 둠. E2 rental 무응답이면 1분 뒤 다시 |
+| S1 사건 기록 보내기 | 사건이 생기면 바로. 확인 순번을 받지 못하면 1분마다 다시 | `virtual_device.next_event_send_at`이 지난 단말을 `FOR UPDATE SKIP LOCKED`로 집으면서 1분 뒤로 미는 갱신. 배포 설정의 지자체(`moduta.tenants`)만 집음. 다시 보낼 때는 50대씩(안) 함께 보내고, 한 대가 실패해도 나머지를 계속 보냄. 실행 잠금 이름은 `S1`. 같은 사건이 두 번 가도 rental이 (단말 공개키, 순번)으로 한 번만 처리 | E1 LTE 끊김 재현이면 보내지 않고 쌓아 둠. E2 rental 무응답이면 1분 뒤 다시 |
 | S2 비콘 인식 | F-SIM-03 가상 자전거 옮기기·잠그기 4단계, F-SIM-10 상태 보고 보내기 1단계 안에서 실행 | 가상 단말 행 잠금 안에서 실행 | E1 꺼짐 재현이 켜진 비콘은 인식하지 않음 |
-| F-SIM-10 상태 보고 보내기 | 1분마다 GPS 측정과 도착 확인, 10분마다 보고. 시작 시각은 단말마다 흩음 | `next_report_at`을 읽은 값일 때만 10분 뒤로 미는 갱신. 도착 뒤 잠금은 `virtual_location`의 도착 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계 실행 | E1 LTE 끊김 재현이면 보내지 않음. E2 GPS 없음·어긋남 재현을 보고에 반영. E3 rental 무응답이면 다음 주기에 최신값 |
-| F-SIM-11 자산 사본 반영(이벤트) | EV-BIK-01, EV-STN-01 수신([5장](#5-받는-이벤트)) | 사본의 버전이 더 클 때만 바꾸는 갱신. 연결과 해제는 공개키마다 다시 맞춰 두 자전거의 변경이 어느 순서로 와도 결과가 같음(D-SIM-38) | E1 맞는 가상 단말이 없으면 사본만 남김. E2 낮거나 같은 버전은 반영하지 않음. E3 이전 단말의 미전송 사건은 S1로 한 번 더 보내고 남으면 [API-SIM-09](#api-sim-09)의 `waitingPendingEventCount`에 보임 |
+| F-SIM-10 상태 보고 보내기 | 1분마다 GPS 측정과 도착 확인, 10분마다 보고. 시작 시각은 단말마다 흩음 | `next_report_at`이 지난 단말을 `FOR UPDATE SKIP LOCKED`로 집으면서 지금보다 뒤인 첫 10분 자리로 미는 갱신(D-SIM-42). 배포 설정의 지자체(`moduta.tenants`)만 집음. 100대씩(안) 함께 보내고, 한 대가 실패해도 나머지를 계속 보냄. 실행 잠금 이름은 `F-SIM-10`. 도착 뒤 잠금은 `virtual_location`의 도착 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계 실행 | E1 LTE 끊김 재현이면 보내지 않음. E2 GPS 없음·어긋남 재현을 보고에 반영. E3 rental 무응답이면 다음 주기에 최신값 |
+| F-SIM-11 자산 사본 반영(이벤트) | EV-BIK-01, EV-STN-01 수신([5장](#5-받는-이벤트)) | 사본의 버전이 더 클 때만 바꾸는 갱신. 연결과 해제는 공개키마다 다시 맞춰 두 자전거의 변경이 어느 순서로 와도 결과가 같음(D-SIM-38) | E1 맞는 가상 단말이 없으면 사본만 남김. E2 낮거나 같은 버전은 반영하지 않음. E3 이전 단말의 미전송 사건은 사본을 바꾸기 전에 트랜잭션 밖에서 S1로 한 번 더 보내고 남으면 [API-SIM-09](#api-sim-09)의 `waitingPendingEventCount`에 보임 |
 | F-SIM-11 자산 사본 반영(사본 대조) | 하루 1회, 02:00부터 지자체별로 시각을 나눔(안). 시작 시각은 설정 키로 바꿈(ERD 3.12). 1분마다 배포 설정의 지자체(`moduta.tenants`) 중 대조할 때가 된 곳을 찾고, 꺼져 있어 지나간 대조는 켜진 뒤 바로 함. 보존 기간이 지난 행 삭제도 여기에 얹음(ERD 6장) | `copy_sync.next_sync_at`을 읽은 값일 때만 다음 날로 미는 갱신. 두 번 돌아도 버전 비교라 결과가 같음 | E4 bike·station 무응답이면 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -290,11 +290,11 @@ Content-Type: application/json
 ### 2.5 API-SIM-05 가상 자전거 옮기기·잠그기
 <a id="api-sim-05" name="api-sim-05"></a>
 
-- POST `/ops/simulator/bikes/{bikeNo}/operations` · F-SIM-03 가상 자전거 옮기기·잠그기 · D-SIM-04, D-SIM-10, D-SIM-15, D-SIM-17, D-SIM-22, D-SIM-23
+- POST `/ops/simulator/bikes/{bikeNo}/operations` · F-SIM-03 가상 자전거 옮기기·잠그기 · D-SIM-04, D-SIM-10, D-SIM-15, D-SIM-17, D-SIM-22, D-SIM-23, D-SIM-41
 - 시민의 주행·반납과 배송기사의 운반을 대신합니다. 잠그면 S2 비콘 인식 뒤 잠금 결과를 S1 사건 기록 보내기로 rental에 보냅니다. 응답은 rental의 확인을 기다리지 않습니다. 이 API로 잠금을 풀 수는 없습니다.
 - 이동 시간을 준 `MOVE_LOCK`은 바로 응답하고, 도착 시각이 지나면 F-SIM-10 상태 보고 보내기의 1분 주기가 잠급니다(D-SIM-22). 잠금은 `lock_state`가 `OPEN`일 때만 바꾸는 갱신이라 같은 요청이 두 번 와도 잠금 결과는 한 번만 생깁니다.
-- 아직 도착하지 않은 이동 중의 가상 단말에 `MOVE`, `LOCK`, `MOVE_LOCK`이 다시 오면 409 `SIM_DEVICE_MOVING`으로 거절합니다(E4). 도착 시각이 지났으면 도착을 확정한 뒤 처리합니다.
-- `STOP`은 이동 중인 가상 단말을 지금 좌표에서 멈춥니다(A3). 출발 좌표와 도착 좌표를 지난 시간만큼 나눈 좌표를 넣어 가상 위치를 `STREET`(길 위)로 바꾸고, 도착 뒤 잠금 예약(`PENDING_ARRIVAL`)을 지웁니다. 잠금 상태는 바꾸지 않습니다. `location_type`이 `MOVING`이고 도착 시각이 읽은 값일 때만 바꾸는 갱신이라 두 번 와도 한 번만 멈춥니다. 이동 중이 아니면 아무것도 바꾸지 않고 지금 상태를 200으로 답합니다. 멈춘 자리에서 잠그려면 이어서 `LOCK`을 보냅니다(D-SIM-23).
+- 아직 도착하지 않은 이동 중의 가상 단말에 `MOVE`, `LOCK`, `MOVE_LOCK`이 다시 오면 409 `SIM_DEVICE_MOVING`으로 거절합니다(E4). 도착 시각이 지났으면 도착을 확정하고 예약한 잠금까지 한 뒤 처리합니다(D-SIM-41). 이때 온 조작이 `LOCK`이면 예약한 잠금의 결과를 `lockOutcome`으로 답하고 한 번 더 잠그지 않습니다.
+- `STOP`은 이동 중인 가상 단말을 지금 좌표에서 멈춥니다(A3). 출발 좌표와 도착 좌표를 지난 시간만큼 나눈 좌표를 넣어 가상 위치를 `STREET`(길 위)로 바꾸고, 도착 뒤 잠금 예약(`PENDING_ARRIVAL`)을 지웁니다. 잠금 상태는 바꾸지 않습니다. `location_type`이 `MOVING`이고 도착 시각이 읽은 값일 때만 바꾸는 갱신이라 두 번 와도 한 번만 멈춥니다. 이동 중이 아니면 아무것도 바꾸지 않고 지금 상태를 200으로 답하며 조작 기록도 남기지 않습니다. 멈춘 자리에서 잠그려면 이어서 `LOCK`을 보냅니다(D-SIM-23).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -302,8 +302,8 @@ Content-Type: application/json
 | body | operation | string | Y | `MOVE` 옮기기, `LOCK` 잠그기, `MOVE_LOCK` 옮긴 뒤 잠그기, `STOP` 지금 좌표에서 멈춤 | 네 값 중 하나 |
 | body | destination | object | 조건부 | 도착 위치 | `MOVE`, `MOVE_LOCK`일 때 필수. `LOCK`, `STOP`에는 주지 않음 |
 | body | destination.type | string | 조건부 | `STATION` 대여소, `POINT` 좌표(도착하면 길 위), `VEHICLE` 차량, `CENTER` 정비센터 | 네 값 중 하나 |
-| body | destination.stationId | string | 조건부 | 도착 대여소 번호 | `STATION`일 때 필수. 대여소 사본에 있어야 함 |
-| body | destination.latitude | number | 조건부 | 도착 위도 | `POINT`일 때 필수, `VEHICLE`·`CENTER`는 선택. −90~90 |
+| body | destination.stationId | string | 조건부 | 도착 대여소 번호 | `STATION`일 때 필수. 대여소 사본에 있어야 함. 다른 종류에는 주지 않음 |
+| body | destination.latitude | number | 조건부 | 도착 위도 | `POINT`일 때 필수, `VEHICLE`·`CENTER`는 선택(없으면 마지막 좌표). 창고에서 이동 시간을 주고 `VEHICLE`·`CENTER`로 옮길 때는 필수. `STATION`에는 주지 않음. −90~90 |
 | body | destination.longitude | number | 조건부 | 도착 경도 | 위도와 함께만. −180~180 |
 | body | travelSeconds | integer | N | 이동 시간(초). 없거나 0이면 바로 도착. `MOVE`, `MOVE_LOCK`에만 | 0~86,400(안) |
 
@@ -315,7 +315,7 @@ Content-Type: application/json
 | 200 | data.arriveAt | string | Y | 이동 중일 때의 도착 시각 |
 | 200 | data.lockState | string | N | `LOCKED` 잠김, `OPEN` 열림 |
 | 200 | data.lockOutcome | string | Y | 잠그기의 결과. `LOCKED` 잠그고 잠금 결과를 만듦. `HALF_LOCKED` 레버 덜 잠김 재현으로 열림 그대로 두고 '완전히 잠기지 않음' 잠금 결과를 만듦(A2). `ALREADY_LOCKED` 이미 잠겨 있어 잠그지 않고 잠금 결과도 만들지 않음(E1). `PENDING_ARRIVAL` 도착 뒤 잠글 예정. `MOVE`와 `STOP`이면 null(A1·A3) |
-| 200 | data.ownBeaconId | string | Y | 잠근 곳에서 인식한 자기 지자체 대표 비콘. 인식하지 못했으면 null |
+| 200 | data.ownBeaconId | string | Y | 이 요청에서 잠근 곳에서 인식한 자기 지자체 대표 비콘. 잠그지 않았거나 인식하지 못했으면 null |
 | 200 | data.otherBeaconTenantId | string | Y | 안내용 다른 지자체 대표 비콘의 지자체 번호 |
 | 200 | data.otherBeaconId | string | Y | 그 비콘의 고정 식별번호 |
 
@@ -324,7 +324,7 @@ Content-Type: application/json
 | 404 | SIM_DEVICE_NOT_LINKED | 그 식별번호가 연결된 가상 단말이 없음 | F-SIM-03 E2 |
 | 404 | SIM_STATION_NOT_FOUND | 도착 대여소가 대여소 사본에 없음 | F-SIM-03 E3 |
 | 409 | SIM_DEVICE_MOVING | 아직 도착하지 않은 이동 중의 단말에 `MOVE`·`LOCK`·`MOVE_LOCK`이 다시 옴. `STOP`으로 멈춘 뒤 하거나 도착한 뒤 다시 | F-SIM-03 E4 |
-| 400 | SIM_INVALID_REQUEST | 필수값 누락, 형식·범위가 틀림, `LOCK`·`STOP`에 도착 위치나 이동 시간을 줌 | F-SIM-03 입력 |
+| 400 | SIM_INVALID_REQUEST | 필수값 누락, 형식·범위가 틀림, `LOCK`·`STOP`에 도착 위치나 이동 시간을 줌, 도착 위치의 종류에 맞지 않는 대여소 번호나 좌표를 줌, 창고에서 좌표 없이 이동 시간을 주고 `VEHICLE`·`CENTER`로 옮김 | F-SIM-03 입력 |
 
 ```http
 POST /ops/simulator/bikes/001-000123/operations HTTP/1.1
@@ -452,7 +452,7 @@ Content-Type: application/json
 | 200 | data[].deviceId | string | N | 가상 단말 번호 |
 | 200 | data[].bikeNo | string | N | 자전거 식별번호 |
 | 200 | data[].tenantId | string | N | 지자체 번호 |
-| 200 | data[].locationType | string | N | 가상 위치. `WAREHOUSE`, `STATION`, `MOVING`, `VEHICLE`, `CENTER`, `STREET` |
+| 200 | data[].locationType | string | N | 가상 위치. `WAREHOUSE`, `STATION`, `MOVING`, `VEHICLE`, `CENTER`, `STREET`. 도착 시각이 지났으면 도착한 곳 |
 | 200 | data[].stationId | string | Y | 대여소에 있을 때의 대여소 번호 |
 | 200 | data[].latitude | number | Y | 지금 좌표의 위도. 창고면 null. 이동 중이면 계산한 값 |
 | 200 | data[].longitude | number | Y | 지금 좌표의 경도 |
@@ -1244,9 +1244,9 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632504
 | `SESSION_END`의 `content.reason` | `APP_REQUEST` 고정. 앱 요청으로 끝낸 것 한 가지뿐 | F-SIM-09 A1, D-SIM-28 |
 | API-RNT-12 상태 보고의 `bikeNo`, `bootNo`, `elapsedMs`, `lockState`, `hasSession` | 보고 시점의 값. `lockState`는 `LOCKED`, `OPEN` | F-SIM-10 2단계 |
 | 상태 보고의 `batteryPercent` | 100 고정(안) | 0.5 |
-| 상태 보고의 `gps[]` | 지난 10분의 1분 간격 좌표를 가상 위치에서 계산. 창고거나 GPS 없음 재현이면 빈 배열, GPS 어긋남 재현이면 어긋난 좌표 | F-SIM-10 1단계·E2 |
-| 상태 보고의 `unlockRecords[]`(`requestId`, `isExecuted`, `result`) | `unlock_attempt`의 최근 하루(안) 행. `status = EXECUTED`면 `isExecuted = true`, `result`가 비어 있으면 `NONE`으로 바꿔 실음 | D-SIM-17 |
-| 상태 보고의 `beacon`, `otherBeacon` | `virtual_location`의 최근 인식 비콘과 인식 당시의 부팅 번호·경과 시간. 움직이면 null | S2 4단계 |
+| 상태 보고의 `gps[]` | 지난 10분의 1분 간격 좌표를 가상 위치에서 계산. 그사이 위치가 바뀌었거나 재부팅했으면 그 뒤의 좌표만(안). 수평 오차는 8m(안). 창고거나 GPS 없음 재현이면 빈 배열, GPS 어긋남 재현이면 어긋난 좌표 | F-SIM-10 1단계·E2 |
+| 상태 보고의 `unlockRecords[]`(`requestId`, `isExecuted`, `result`) | `unlock_attempt`의 최근 하루(안) 행과, 해제 사건을 rental이 아직 확인하지 않은 행. `status = EXECUTED`면 `isExecuted = true`, `result`가 비어 있으면 `NONE`으로 바꿔 실음 | D-SIM-17 |
+| 상태 보고의 `beacon`, `otherBeacon` | `virtual_location`의 최근 인식 비콘과 인식 당시의 부팅 번호·경과 시간. 움직였거나, 인식한 뒤 재부팅했으면 null | S2 4단계 |
 | 상태 보고의 `eventSeqs[]`, `events[]` | 미전송 사건이 있을 때 | F-SIM-10 2단계 |
 | 응답의 `ackSeq` | 더 큰 값일 때만 `virtual_device.acked_seq`에 반영하고 그 순번까지 미전송 사건을 지움 | S1 3단계 |
 | 응답의 `discardedSeqs[]` | 쓰지 않음. 버려진 사건도 `ackSeq`가 넘어가면 지움 | Rent F-RNT-16 E1 |

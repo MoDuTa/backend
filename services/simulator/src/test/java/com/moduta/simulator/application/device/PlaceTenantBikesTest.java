@@ -2,11 +2,16 @@ package com.moduta.simulator.application.device;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.simulator.application.device.DeviceTestConfig.DeviceFixture;
+import com.moduta.simulator.application.device.dto.OperateBikeCommand;
 import com.moduta.simulator.application.device.dto.PlaceBikesCommand;
 import com.moduta.simulator.application.device.dto.PlaceTenantBikesResult;
+import com.moduta.simulator.domain.device.BikeOperation;
+import com.moduta.simulator.domain.device.Destination;
+import com.moduta.simulator.domain.device.DestinationType;
 import com.moduta.simulator.domain.device.PlaceType;
 import com.moduta.simulator.domain.device.PlacementFailure;
 import com.moduta.simulator.domain.device.PlacementFailure.Reason;
@@ -28,6 +33,12 @@ class PlaceTenantBikesTest {
 
     @Autowired
     PlaceBikes placeBikes;
+
+    @Autowired
+    OperateBike operateBike;
+
+    @Autowired
+    MovableClock clock;
 
     @Autowired
     DeviceFixture fixture;
@@ -76,6 +87,28 @@ class PlaceTenantBikesTest {
         assertThat(again.getPlacedCount()).isEqualTo(1);
         assertThat(again.getRemainingCount()).isEqualTo(1);
         assertThat(placedAt("001-S1")).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("F-SIM-02 A1 ERD 3.2 도착 시각이 지난 자전거는 아직 확정하지 않았어도 놓인 수에 더한다")
+    void countsArrivedBikes() {
+        clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
+        fixture.changeStation("001-S1", 1, 1, "OPERATING");
+        fixture.linked("001-000001");
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(DeviceTestConfig.ROOT)
+                .bikeNo("001-000001")
+                .operation(BikeOperation.MOVE)
+                .destination(new Destination(DestinationType.STATION, "001-S1", null, null))
+                .travelSeconds(60)
+                .build());
+        fixture.linked("001-000002");
+        clock.moveTo(DeviceTestConfig.START.plusSeconds(60).toZonedDateTime());
+
+        PlaceTenantBikesResult result = placeTenantBikes.execute(DeviceTestConfig.ROOT, "001");
+
+        assertThat(result.getPlacedCount()).isZero();
+        assertThat(result.getRemainingCount()).isOne();
     }
 
     @Test

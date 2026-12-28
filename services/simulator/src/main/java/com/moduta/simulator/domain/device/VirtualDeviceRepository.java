@@ -190,6 +190,18 @@ public class VirtualDeviceRepository {
                 .update();
     }
 
+    /**
+     * 열려 있을 때만 잠근다.
+     *
+     * @return 이미 잠겨 있으면 0
+     */
+    public int lockIfOpen(String deviceId) {
+        return jdbc.sql(
+                        "UPDATE virtual_device SET lock_state = 'LOCKED' WHERE device_id = :deviceId AND lock_state = 'OPEN'")
+                .param("deviceId", deviceId)
+                .update();
+    }
+
     /** 붙인 순번을 올리고, 지금 보낸 것이 확인되지 않았을 때 다시 보낼 시각을 정한다. */
     public void advanceEventSeq(String deviceId, long lastEventSeq, OffsetDateTime nextSendAt) {
         jdbc.sql("""
@@ -227,13 +239,15 @@ public class VirtualDeviceRepository {
      * 사건을 다시 보낼 때가 된 단말을 오래된 순서로 집으면서 다음에 보낼 시각을 정한다. 다른 pod가 집고 있는 단말은 건너뛴다.
      *
      * @param now 재전송을 시작한 DB 시각
+     * @param tenantIds 배포 설정의 지자체. 철거해 목록에서 뺀 지자체의 단말은 집지 않는다
      * @param nextSendAt {@code now}보다 뒤여야 한 번 도는 동안 같은 단말을 다시 집지 않는다
      */
-    public List<String> claimDueForSend(OffsetDateTime now, OffsetDateTime nextSendAt, int limit) {
+    public List<String> claimDueForSend(
+            Collection<String> tenantIds, OffsetDateTime now, OffsetDateTime nextSendAt, int limit) {
         return jdbc.sql("""
                 WITH due AS MATERIALIZED (
                     SELECT device_id FROM virtual_device
-                    WHERE next_event_send_at <= :now
+                    WHERE next_event_send_at <= :now AND tenant_id = ANY(:tenantIds)
                     ORDER BY next_event_send_at
                     LIMIT :limit
                     FOR UPDATE SKIP LOCKED)
@@ -241,9 +255,73 @@ public class VirtualDeviceRepository {
                 FROM due WHERE d.device_id = due.device_id
                 RETURNING d.device_id
                 """)
+                .param("tenantIds", array(tenantIds))
                 .param("now", now)
                 .param("nextSendAt", nextSendAt)
                 .param("limit", limit)
+                .query(String.class)
+                .list();
+    }
+
+    /**
+     * 상태 보고를 할 때가 된 단말을 오래된 순서로 집으면서 다음 보고 시각을 정한다. 다른 pod가 집고 있는 단말은 건너뛴다.
+     *
+     * <p>다음 시각은 원래 시각에 10분씩 더해 {@code now}보다 뒤인 첫 시각이다. 꺼져 있어 지나간 보고를 몰아서 하지 않고, 단말마다 흩어 둔 시각도
+     * 유지된다(D-SIM-42).
+     *
+     * @param tenantIds 배포 설정의 지자체. 철거해 목록에서 뺀 지자체의 단말은 집지 않는다
+     */
+    public List<String> claimDueForReport(Collection<String> tenantIds, OffsetDateTime now, int limit) {
+        return jdbc.sql("""
+                WITH due AS MATERIALIZED (
+                    SELECT device_id FROM virtual_device
+                    WHERE next_report_at <= :now AND tenant_id = ANY(:tenantIds)
+                    ORDER BY next_report_at
+                    LIMIT :limit
+                    FOR UPDATE SKIP LOCKED)
+                UPDATE virtual_device d
+                SET next_report_at = d.next_report_at
+                    + (floor(EXTRACT(EPOCH FROM CAST(:now AS timestamptz) - d.next_report_at) / 600) + 1) * interval '10 minutes'
+                FROM due WHERE d.device_id = due.device_id
+                RETURNING d.device_id
+                """)
+                .param("tenantIds", array(tenantIds))
+                .param("now", now)
+                .param("limit", limit)
+                .query(String.class)
+                .list();
+    }
+
+    /** rental이 받은 상태 보고의 시각을 남긴다. 늦게 온 응답이 더 새 시각을 되돌리지 않는다. */
+    public void recordReport(String deviceId, OffsetDateTime reportedAt) {
+        jdbc.sql("""
+                UPDATE virtual_device SET last_report_at = greatest(last_report_at, CAST(:reportedAt AS timestamptz))
+                WHERE device_id = :deviceId
+                """)
+                .param("reportedAt", reportedAt)
+                .param("deviceId", deviceId)
+                .update();
+    }
+
+    /**
+     * 이 자산 변경을 반영하면 지금 자전거에서 떼일 단말 가운데 미전송 사건이 남은 것(F-SIM-11 E3). 잠그지 않고 읽는다.
+     *
+     * <p>이미 반영한 변경이면 떼지 않으므로 빈 목록이다.
+     *
+     * @param fingerprint 그 자전거의 새 공개키 지문. 공개키가 비어 왔으면 null
+     */
+    public List<String> findUnlinkingWithEvents(String bikeNo, @Nullable String fingerprint, long bikeVersion) {
+        return jdbc.sql("""
+                SELECT d.device_id FROM virtual_device d
+                WHERE ((d.bike_no = :bikeNo AND d.key_fingerprint IS DISTINCT FROM CAST(:print AS text))
+                       OR (d.key_fingerprint = CAST(:print AS text) AND d.bike_no > :bikeNo))
+                  AND EXISTS (SELECT 1 FROM pending_event p WHERE p.device_id = d.device_id)
+                  AND NOT EXISTS (SELECT 1 FROM bike_copy b WHERE b.bike_no = :bikeNo AND b.bike_version >= :version)
+                ORDER BY d.device_id
+                """)
+                .param("bikeNo", bikeNo)
+                .param("print", fingerprint)
+                .param("version", bikeVersion)
                 .query(String.class)
                 .list();
     }
@@ -294,7 +372,10 @@ public class VirtualDeviceRepository {
                 .list();
     }
 
-    /** 식별번호가 연결된 가상 단말을 자전거 식별번호 순서로 읽는다(API-SIM-07). null인 조건은 보지 않는다. */
+    /**
+     * 식별번호가 연결된 가상 단말을 자전거 식별번호 순서로 읽는다(API-SIM-07). null인 조건은 보지 않는다. 도착 시각이 지난 단말은 아직 확정하지 않았어도 도착한 곳으로
+     * 읽는다.
+     */
     public List<DeviceStatus> findStatuses(
             @Nullable String tenantId,
             @Nullable String bikeNo,
@@ -303,7 +384,8 @@ public class VirtualDeviceRepository {
             int limit,
             OffsetDateTime now) {
         return jdbc.sql("""
-                SELECT d.device_id, d.bike_no, d.tenant_id, l.location_type, l.station_id, CAST(%s AS double precision) AS latitude,
+                SELECT d.device_id, d.bike_no, d.tenant_id, %s AS location_type, %s AS station_id,
+                       CAST(%s AS double precision) AS latitude,
                        CAST(%s AS double precision) AS longitude,
                        d.lock_state, d.acked_seq, d.last_report_at, d.key_fingerprint,
                        EXISTS (SELECT 1 FROM device_session s
@@ -315,11 +397,16 @@ public class VirtualDeviceRepository {
                 WHERE d.bike_no IS NOT NULL
                   AND (CAST(:tenantId AS text) IS NULL OR d.tenant_id = :tenantId)
                   AND (CAST(:bikeNo AS text) IS NULL OR d.bike_no = :bikeNo)
-                  AND (CAST(:stationId AS text) IS NULL OR (l.location_type = 'STATION' AND l.station_id = :stationId))
+                  AND (CAST(:stationId AS text) IS NULL OR %s = :stationId)
                   AND (CAST(:after AS text) IS NULL OR d.bike_no > :after)
                 ORDER BY d.bike_no
                 LIMIT :limit
-                """.formatted(VirtualLocationRepository.LATITUDE_NOW, VirtualLocationRepository.LONGITUDE_NOW))
+                """.formatted(
+                                VirtualLocationRepository.LOCATION_TYPE_NOW,
+                                VirtualLocationRepository.STATION_ID_NOW,
+                                VirtualLocationRepository.LATITUDE_NOW,
+                                VirtualLocationRepository.LONGITUDE_NOW,
+                                VirtualLocationRepository.STATION_ID_NOW))
                 .param("tenantId", tenantId)
                 .param("bikeNo", bikeNo)
                 .param("stationId", stationId)

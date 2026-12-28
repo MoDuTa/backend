@@ -3,9 +3,12 @@ package com.moduta.simulator.api.ops.mapper;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.simulator.api.ops.dto.BeaconResponse;
 import com.moduta.simulator.api.ops.dto.ConsoleActionResponse;
+import com.moduta.simulator.api.ops.dto.DestinationRequest;
 import com.moduta.simulator.api.ops.dto.DeviceResponse;
 import com.moduta.simulator.api.ops.dto.GetReadinessResponse;
 import com.moduta.simulator.api.ops.dto.LoadDeviceKeysResponse;
+import com.moduta.simulator.api.ops.dto.OperateBikeRequest;
+import com.moduta.simulator.api.ops.dto.OperateBikeResponse;
 import com.moduta.simulator.api.ops.dto.PlaceBikesRequest;
 import com.moduta.simulator.api.ops.dto.PlaceBikesResponse;
 import com.moduta.simulator.api.ops.dto.PlaceTenantBikesResponse;
@@ -18,12 +21,15 @@ import com.moduta.simulator.application.device.dto.ConsoleActionResult;
 import com.moduta.simulator.application.device.dto.DeviceResult;
 import com.moduta.simulator.application.device.dto.GetReadinessResult;
 import com.moduta.simulator.application.device.dto.LoadDeviceKeysResult;
+import com.moduta.simulator.application.device.dto.OperateBikeCommand;
+import com.moduta.simulator.application.device.dto.OperateBikeResult;
 import com.moduta.simulator.application.device.dto.PlaceBikesCommand;
 import com.moduta.simulator.application.device.dto.PlaceBikesResult;
 import com.moduta.simulator.application.device.dto.PlaceTenantBikesResult;
 import com.moduta.simulator.application.device.dto.ReplaceServerKeysCommand;
 import com.moduta.simulator.application.device.dto.ServerKeyResult;
 import com.moduta.simulator.domain.SimulatorErrorCode;
+import com.moduta.simulator.domain.device.Destination;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.LinkedHashMap;
@@ -35,7 +41,7 @@ import org.mapstruct.Mapper;
 import org.mapstruct.NullValueCheckStrategy;
 import org.mapstruct.NullValueMappingStrategy;
 
-/** API-SIM-01~04, 07~09, 11의 요청과 응답. */
+/** API-SIM-01~05, 07~09, 11의 요청과 응답. */
 @Mapper(
         nullValueMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT,
         nullValueCheckStrategy = NullValueCheckStrategy.ALWAYS)
@@ -52,6 +58,20 @@ public interface OpsDeviceApiMapper {
     PlaceBikesResponse toResponse(PlaceBikesResult result);
 
     PlaceTenantBikesResponse toResponse(PlaceTenantBikesResult result);
+
+    OperateBikeCommand toCommand(String operatorId, String bikeNo, OperateBikeRequest request);
+
+    OperateBikeResponse toResponse(OperateBikeResult result);
+
+    default @Nullable Destination toDestination(@Nullable DestinationRequest destination) {
+        return destination == null
+                ? null
+                : new Destination(
+                        Objects.requireNonNull(destination.getType()),
+                        destination.getStationId(),
+                        destination.getLatitude(),
+                        destination.getLongitude());
+    }
 
     DeviceResponse toResponse(DeviceResult result);
 

@@ -19,8 +19,13 @@ class CandidateLocker {
     private final CandidateIds candidateIds;
     private final VirtualDeviceRepository devices;
     private final AnomalySettingRepository anomalySettings;
+    private final DeviceLocker deviceLocker;
 
-    /** 답하지 않을 후보면 null이다. 없는 후보, 식별번호를 뗀 단말(R-SIM-01), BLE 응답 없음 재현, 재현이 꺼진 가짜 후보가 여기에 든다. */
+    /**
+     * 답하지 않을 후보면 null이다. 없는 후보, 식별번호를 뗀 단말(R-SIM-01), BLE 응답 없음 재현, 재현이 꺼진 가짜 후보가 여기에 든다.
+     *
+     * <p>이미 도착한 단말이면 예약한 잠금을 먼저 한다(D-SIM-41). 가짜 후보에 온 요청은 진짜 단말의 상태를 바꾸지 않는다(D-SIM-40).
+     */
     @Nullable
     LockedCandidate lock(String candidateId) {
         Candidate candidate = candidateIds.decode(candidateId);
@@ -36,6 +41,7 @@ class CandidateLocker {
                 || (candidate.isFake() && !anomalies.contains(AnomalyType.FAKE_CANDIDATE))) {
             return null;
         }
-        return new LockedCandidate(device, candidate.isFake(), anomalies);
+        LockedCandidate locked = new LockedCandidate(device, candidate.isFake(), anomalies);
+        return locked.isFake() ? locked : deviceLocker.settle(locked).locked();
     }
 }

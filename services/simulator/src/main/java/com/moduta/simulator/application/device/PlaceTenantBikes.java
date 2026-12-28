@@ -36,7 +36,7 @@ public class PlaceTenantBikes {
     @Transactional
     public PlaceTenantBikesResult execute(String operatorId, String tenantId) {
         // 대여소를 모두 잡고 센다. 두 요청이 겹쳐도 거치대 수를 넘지 않는다
-        List<StationSpace> spaces = stations.lockOperating(tenantId);
+        List<StationSpace> spaces = stations.lockOperating(tenantId, OffsetDateTime.now(clock));
         List<PlacementCandidate> candidates = devices.findCandidates(devices.lockInWarehouse(tenantId), true);
         List<String> placeable = candidates.stream()
                 .filter(PlacementCandidate::isPlaceable)

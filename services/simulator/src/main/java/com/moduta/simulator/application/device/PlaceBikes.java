@@ -47,7 +47,7 @@ public class PlaceBikes {
         checkPlace(command);
         @Nullable String stationId = command.getStationId();
         // 대여소를 단말보다 먼저 잡는다. 일괄 놓기와 순서가 같아야 서로 기다리지 않는다
-        if (stationId != null && !stations.lockForPlacement(stationId)) {
+        if (stationId != null && stations.lockForPlacement(List.of(stationId)).isEmpty()) {
             throw new BusinessException(SimulatorErrorCode.SIM_STATION_NOT_FOUND);
         }
         Set<String> bikeNos = new LinkedHashSet<>(command.getBikeNos());
@@ -69,7 +69,7 @@ public class PlaceBikes {
         OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
         locations.place(
                 placed.stream().map(PlacementCandidate::deviceId).toList(),
-                command.getPlaceType(),
+                command.getPlaceType().getLocationType(),
                 stationId,
                 command.getLatitude(),
                 command.getLongitude(),

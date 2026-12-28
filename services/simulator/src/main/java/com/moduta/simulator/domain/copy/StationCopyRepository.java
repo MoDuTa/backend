@@ -1,6 +1,7 @@
 package com.moduta.simulator.domain.copy;
 
 import com.moduta.simulator.domain.device.StationSpace;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -53,20 +54,27 @@ public class StationCopyRepository {
     }
 
     /**
-     * 놓을 대여소를 잡는다. 일괄 놓기가 놓인 수를 세는 동안에는 기다린다.
+     * 놓을 대여소를 번호순으로 잡는다. 일괄 놓기가 놓인 수를 세는 동안에는 기다린다.
      *
-     * @return 사본에 있는 대여소인지
+     * @return 사본에 있어서 잡은 대여소
      */
-    public boolean lockForPlacement(String stationId) {
-        return jdbc.sql("SELECT station_id FROM station_copy WHERE station_id = :stationId FOR KEY SHARE")
-                .param("stationId", stationId)
+    public List<String> lockForPlacement(Collection<String> stationIds) {
+        return jdbc.sql("""
+                SELECT station_id FROM station_copy
+                WHERE station_id = ANY(:stationIds)
+                ORDER BY station_id
+                FOR KEY SHARE
+                """)
+                .param("stationIds", stationIds.toArray(String[]::new))
                 .query(String.class)
-                .optional()
-                .isPresent();
+                .list();
     }
 
-    /** 그 지자체의 운영 대여소를 모두 잡고 지금 놓인 수를 센다. 잡기 전에 세면 함께 놓는 요청의 결과를 놓친다. */
-    public List<StationSpace> lockOperating(String tenantId) {
+    /**
+     * 그 지자체의 운영 대여소를 모두 잡고 지금 놓인 수를 센다. 잡기 전에 세면 함께 놓는 요청의 결과를 놓친다. 도착 시각이 지난 단말은 아직 확정하지 않았어도 놓인
+     * 것으로 센다.
+     */
+    public List<StationSpace> lockOperating(String tenantId, OffsetDateTime now) {
         List<String> stationIds =
                 jdbc.sql("""
                 SELECT station_id FROM station_copy
@@ -77,11 +85,16 @@ public class StationCopyRepository {
         return jdbc.sql("""
                 SELECT s.station_id, s.capacity,
                        (SELECT count(*) FROM virtual_location l
-                        WHERE l.location_type = 'STATION' AND l.station_id = s.station_id) AS placed_count
+                        WHERE l.location_type = 'STATION' AND l.station_id = s.station_id)
+                           + COALESCE(a.arrived_count, 0) AS placed_count
                 FROM station_copy s
+                LEFT JOIN (SELECT move_to_station_id, count(*) AS arrived_count FROM virtual_location
+                           WHERE location_type = 'MOVING' AND move_arrive_at <= :now
+                           GROUP BY move_to_station_id) a ON a.move_to_station_id = s.station_id
                 WHERE s.station_id = ANY(:stationIds) AND s.status = 'OPERATING'
                 """)
                 .param("stationIds", stationIds.toArray(String[]::new))
+                .param("now", now)
                 .query((rs, row) ->
                         new StationSpace(rs.getString("station_id"), rs.getInt("capacity"), rs.getInt("placed_count")))
                 .list();

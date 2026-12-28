@@ -5,6 +5,7 @@ import com.moduta.simulator.application.port.BikePort;
 import com.moduta.simulator.application.port.StationPort;
 import com.moduta.simulator.application.port.VersionPage;
 import com.moduta.simulator.domain.copy.BikeCopyRepository;
+import com.moduta.simulator.domain.copy.BikeSnapshot;
 import com.moduta.simulator.domain.copy.CopySource;
 import com.moduta.simulator.domain.copy.CopySync;
 import com.moduta.simulator.domain.copy.CopySyncRepository;
@@ -45,6 +46,7 @@ public class ReconcileCopies {
     private final StationCopyRepository stations;
     private final BikePort bikePort;
     private final StationPort stationPort;
+    private final SendEventsBeforeUnlink sendEventsBeforeUnlink;
     private final ApplyBikeChange applyBikeChange;
     private final ApplyStationChange applyStationChange;
     private final ModutaProperties deployment;
@@ -79,13 +81,18 @@ public class ReconcileCopies {
             reconcile(
                     cursor -> bikePort.listVersions(tenantId, cursor),
                     bikes::findVersions,
-                    bikeNos -> bikePort.getSnapshots(tenantId, bikeNos).forEach(applyBikeChange::execute));
+                    bikeNos -> bikePort.getSnapshots(tenantId, bikeNos).forEach(this::applyBike));
         } else {
             reconcile(
                     cursor -> stationPort.listVersions(tenantId, cursor),
                     stations::findVersions,
                     stationIds -> stationPort.getSnapshots(tenantId, stationIds).forEach(applyStationChange::execute));
         }
+    }
+
+    private void applyBike(BikeSnapshot bike) {
+        sendEventsBeforeUnlink.execute(bike);
+        applyBikeChange.execute(bike);
     }
 
     private void reconcile(

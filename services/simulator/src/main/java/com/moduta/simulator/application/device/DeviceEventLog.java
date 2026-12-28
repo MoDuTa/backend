@@ -22,10 +22,10 @@ class DeviceEventLog {
     /** 확인받지 못한 사건을 다시 보낼 때까지 기다리는 시간(S1 E2) */
     private static final int RESEND_MINUTES = 1;
 
-    /** 순번과 서명을 붙이기 전의 사건 */
+    /** 순번과 서명을 붙이기 전의 사건. 대여 없이 열린 단말을 잠갔으면 대여 번호가 없다. */
     record Draft(
             DeviceEventType eventType,
-            String rentalId,
+            @Nullable String rentalId,
             @Nullable String requestId,
             ObjectNode content) {}
 

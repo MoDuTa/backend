@@ -5,5 +5,9 @@ public enum ConsoleActionType {
     KEY_LOAD,
     COMMON_KEY_SET,
     PLACE,
-    PLACE_BULK
+    PLACE_BULK,
+    MOVE,
+    LOCK,
+    MOVE_LOCK,
+    STOP
 }
