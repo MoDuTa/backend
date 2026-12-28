@@ -10,6 +10,7 @@ import com.moduta.rental.regional.domain.rent.RentRequestRepository;
 import com.moduta.rental.regional.domain.templock.TempUnlockRequestRepository;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
@@ -36,13 +37,16 @@ class DeviceEventRecorder {
             if (event == null) {
                 anomalies.leaveBadEventSignature(message, received.eventSeq());
                 discardedSeqs.add(received.eventSeq());
-            } else if (!isOwned(message.bikeNo(), event)) {
+                continue;
+            }
+            Optional<String> bikeNo = findBikeNo(message, event);
+            if (bikeNo.isEmpty()) {
                 discardedSeqs.add(received.eventSeq());
-                if (event.eventSeq() > ackSeq && save(message, event, EventHandling.NOT_OWNED)) {
+                if (event.eventSeq() > ackSeq && save(message, message.bikeNo(), event, EventHandling.NOT_OWNED)) {
                     anomalies.leaveNotOwned(message, event);
                 }
             } else if (event.eventSeq() > ackSeq && !needsJudgement(event)) {
-                save(message, event, EventHandling.RECORDED);
+                save(message, bikeNo.get(), event, EventHandling.RECORDED);
             }
         }
         return ReceiveDeviceMessageResult.builder()
@@ -61,23 +65,28 @@ class DeviceEventRecorder {
         return event.rentalId() != null && event.type() != DeviceEventType.SESSION_END;
     }
 
-    /** 사건의 대여와 요청이 그 자전거의 것인지(부록 B.1 소속 확인) */
-    private boolean isOwned(String bikeNo, DeviceEvent event) {
+    /**
+     * 사건이 일어난 자전거. 소속이 맞지 않으면 비어 있다(부록 B.1 소속 확인).
+     *
+     * <p>단말을 다른 자전거로 옮긴 뒤 앞 자전거의 사건이 오면 메시지를 보낸 자전거와 다르다(D-RNT-189).
+     */
+    private Optional<String> findBikeNo(DeviceMessage message, DeviceEvent event) {
         @Nullable String rentalId = event.rentalId();
         @Nullable String requestId = event.requestId();
         if (rentalId == null) {
-            return true;
+            return Optional.of(message.bikeNo());
         }
-        return rentRequests.existsOnBike(rentalId, bikeNo)
-                && (requestId == null
+        return rentRequests
+                .findBikeNo(rentalId, message.bikeNo(), message.key())
+                .filter(bikeNo -> requestId == null
                         || requestId.equals(rentalId)
                         || tempUnlocks.existsForRental(requestId, rentalId));
     }
 
-    private boolean save(DeviceMessage message, DeviceEvent event, EventHandling handling) {
+    private boolean save(DeviceMessage message, String bikeNo, DeviceEvent event, EventHandling handling) {
         return deviceEvents.insertIfAbsent(
                         message.key(),
-                        message.bikeNo(),
+                        bikeNo,
                         event,
                         cursors.resolve(message.key(), event.time()),
                         handling,

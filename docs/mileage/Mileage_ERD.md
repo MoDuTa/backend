@@ -401,7 +401,7 @@ mileage가 발급하는 번호(기준 번호, 내역 번호, 이관 내역 번�
 | `policy_id` | varchar(40) | N | 없음 | 정책 번호. prediction의 값 | F-MIL-05 |
 | `model_version` | varchar(40) | N | 없음 | 모델 버전 | F-MIL-05 |
 | `forecast_at` | timestamptz | N | 없음 | 예측 기준 시각 | F-MIL-05 |
-| `valid_from` | timestamptz | N | 없음 | 유효 구간의 시작(포함). prediction이 그 회차의 결과를 저장한 시각 | F-MIL-05 |
+| `valid_from` | timestamptz | N | 없음 | 유효 구간의 시작(포함). 그 회차의 예측 기준 시각. AI 응답이 늦었으면 prediction이 결과를 저장한 시각(Prediction D-PRD-19) | F-MIL-05 |
 | `valid_to` | timestamptz | N | 없음 | 유효 구간의 끝(제외) | F-MIL-05 |
 | `station_count` | integer | N | 없음 | 그 정책에 든 대여소 수. 월 배정의 대여소 수 비율에 씀 | F-MIL-10 |
 | `received_at` | timestamptz | N | 없음 | 받은 시각 | F-MIL-05 |
@@ -426,7 +426,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `policy_id` | varchar(40) | N | 없음 | 정책 번호 | F-MIL-05 |
 | `policy_seq` | bigint | N | 없음 | 정책 순번 | F-MIL-05·06 |
 | `model_version` | varchar(40) | N | 없음 | 모델 버전 | F-MIL-05 |
-| `valid_from` | timestamptz | N | 없음 | 유효 구간의 시작(포함). 정책이면 prediction이 결과를 저장한 시각(Prediction D-PRD-19) | F-MIL-04·05·06 |
+| `valid_from` | timestamptz | N | 없음 | 유효 구간의 시작(포함). 정책이면 그 회차의 예측 기준 시각. AI 응답이 늦었으면 prediction이 결과를 저장한 시각(Prediction D-PRD-19) | F-MIL-04·05·06 |
 | `valid_to` | timestamptz | N | 없음 | 유효 구간의 끝(제외) | F-MIL-04·05·06 |
 | `ai_rent_amount` | integer | N | 없음 | AI 산정 대여 지급액(P). 안전 범위를 적용한 값. '지급 안 함'·누락·최소 기준 미만은 0 | F-MIL-05·06 |
 | `ai_return_amount` | integer | N | 없음 | AI 산정 반납 지급액(P). 안전 범위를 적용한 값 | F-MIL-05·06 |
@@ -451,7 +451,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | CHECK | `ck_target_cause` | `decide_cause IN ('POLICY','BUDGET_STOP','BUDGET_RESUME','TENANT_STOP','TENANT_RESUME') AND (decide_cause NOT IN ('BUDGET_STOP','TENANT_STOP') OR target_type = 'NONE')` | 허용된 계기만 저장. 소진 중단과 운영 중지·종료의 판정은 '없음' | D-MIL-10·21 |
 | INDEX | `ix_target_lookup` | `(tenant_id, station_id, valid_from DESC, target_seq DESC)` | 그 시각을 유효 구간에 담은 판정 찾기. 지도 조회와 적립 | D-MIL-25 |
 
-**현재 값 테이블을 따로 두지 않습니다.** 정책의 유효 구간은 prediction이 결과를 저장한 시각부터 다음 10분 경계까지라 이벤트는 구간이 시작된 직후에 오고, 직전 정책이 끝난 경계와 새 구간의 시작 사이에는 어느 정책에도 들지 않는 틈(보통 수십 초)이 있습니다. 새 정책이 오지 않으면 별도 스케줄 없이 '없음'이 돼야 합니다(D-MIL-25). 그래서 조회와 적립 모두 `valid_from <= :시각 AND :시각 < valid_to`인 행 중 `target_seq`가 가장 큰 것을 읽습니다. 없으면 대상이 아닙니다(D-MIL-17).
+**현재 값 테이블을 따로 두지 않습니다.** 정책의 유효 구간은 예측 기준 시각(10분 경계)부터 다음 10분 경계까지라 직전 정책과 이어지고, 이벤트는 구간이 시작된 직후에 옵니다. AI 응답이 늦었거나 실패한 회차에는 어느 정책에도 들지 않는 틈이 생깁니다. 새 정책이 오지 않으면 별도 스케줄 없이 '없음'이 돼야 합니다(D-MIL-25). 그래서 조회와 적립 모두 `valid_from <= :시각 AND :시각 < valid_to`인 행 중 `target_seq`가 가장 큰 것을 읽습니다. 없으면 대상이 아닙니다(D-MIL-17).
 
 적립(F-MIL-06)은 대상 구분이 아니라 `ai_rent_amount`와 `ai_return_amount`를 읽습니다. 같은 정책 순번의 행은 계기가 달라도 두 금액이 같습니다. 예산과 운영 상태는 적립할 때 `tenant_month_budget`과 `tenant_status_history`로 따로 확인합니다.
 
@@ -1183,6 +1183,5 @@ mileage가 다른 서비스에 주는 번호는 이관 내역 번호와 정정 �
 | 종료 사유의 코드 목록. rental이 EV-RNT-03에 담는 값 그대로 30자로 저장함. mileage는 '반납'만 구분하면 됨 | `rental_earn.end_reason`, `first_end_reason` | 규성(rental ERD) | rental ERD 작성 때 |
 | Tenant F-TNT-18 실제 상태 변경 이력 제공의 호출자에 mileage를 넣고, 미완료 적립 대조가 끝날 때까지 이력을 유지하는지(기능명세서 5.2) | `tenant_status_history` | 한일(tenant) | tenant API 명세서 작성 때 |
 | `station_target`의 건수가 큼(대여소 수 × 하루 144회 × 30일). 날짜 단위 분할과 '지급 안 함' 행을 줄이는 방법은 부하를 재 본 뒤 정함 | `station_target`, `ix_target_lookup` | 규성 | 구현 중 |
-| 지급 기준의 첫 행(10P, 300P, 300P, 600P, 6,000P(안))을 배포 때 넣는 방법 | `payout_rule` | 규성 | 구현 전 |
 | 보존 기간 5년과 지우는 주기·실행 주체. billing·payment와 같은 값으로 잡음 | 6장 전체 | 규성, 인프라팀 | 구현 전 |
 | 예상 건수의 실제 숫자 | 2장, 색인 | 기획·운영 | 이용 규모 가정이 정해질 때 |

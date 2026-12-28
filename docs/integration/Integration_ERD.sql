@@ -100,6 +100,7 @@ CREATE TABLE asset_submission (
     source_version                      varchar(40) NOT NULL,
     content_hash                        varchar(64) NOT NULL,
     accepted_at                         timestamptz NOT NULL,
+    accepted_change_no                  bigint CHECK (accepted_change_no > 0),
     status                              varchar(24) DEFAULT 'RECEIVED' NOT NULL,
     job_id                              varchar(40),
     resume_seq                          bigint DEFAULT 0 NOT NULL,
@@ -121,6 +122,7 @@ COMMENT ON COLUMN asset_submission.bundle_id IS '게시한 자료 묶음 번호 
 COMMENT ON COLUMN asset_submission.source_version IS '자료 버전 [F-ITG-01·02·03·06·13·15]';
 COMMENT ON COLUMN asset_submission.content_hash IS '원래 완료 목록의 내용 확인값 [F-ITG-01·03·06·15]';
 COMMENT ON COLUMN asset_submission.accepted_at IS '접수 시각 [F-ITG-01·02]';
+COMMENT ON COLUMN asset_submission.accepted_change_no IS '접수 당시 Tenant 원본 최신 변경 번호. 도입 전 접수는 NULL [F-ITG-01]';
 COMMENT ON COLUMN asset_submission.status IS '제출 전체 상태 [F-ITG-01~06·13·14·15]';
 COMMENT ON COLUMN asset_submission.job_id IS '최초 등록 때 고정하는 단계 공통 작업 번호 [F-ITG-02·04·05·14·15]';
 COMMENT ON COLUMN asset_submission.resume_seq IS '최초 0, 제출을 재개할 때만 증가 [F-ITG-02·04·14·15]';
@@ -688,7 +690,7 @@ COMMENT ON COLUMN temporary_record.request_id IS '요청을 준비했을 때만 
 COMMENT ON COLUMN temporary_record.account_ref IS 'Account 전용 회원 자료의 불투명 참조 [F-ITG-07·08·09·15]';
 COMMENT ON COLUMN temporary_record.minutes_per_use IS '이용권 1회 사용 시간(분) [F-ITG-08·10]';
 COMMENT ON COLUMN temporary_record.raw_balance IS '지갑 금액의 정밀도·단위 변환 전 문자열. 400.9도 그대로 유지 [F-ITG-08·10·11·15]';
-COMMENT ON COLUMN temporary_record.normalized_data IS '대조용 변환값. 비밀번호·전화번호·이름 원문 제외 [F-ITG-08·09·10·11·15]';
+COMMENT ON COLUMN temporary_record.normalized_data IS '대조용 변환값. 비밀번호·전화번호·이름·생년월일 원문 제외 [F-ITG-08·09·10·11·15]';
 COMMENT ON COLUMN temporary_record.request_data IS '해당 회원·항목의 고정 요청값. 일괄 전송 전체를 보관하지 않음 [F-ITG-09·10·11·15]';
 COMMENT ON COLUMN temporary_record.response_data IS '대조 전의 항목별 상세 응답 [F-ITG-09·10·11·12·15]';
 COMMENT ON COLUMN temporary_record.expires_at IS '보관 기한(최초 개시 + 3년, 설계 가정). 개시 전 NULL. 파기 전 확인·기한 후 처리(D-ITG-51·58)에도 이 기준 시각은 유지 [F-ITG-07~11·15]';
@@ -1488,7 +1490,8 @@ ALTER TABLE migration_member
     ADD CONSTRAINT ck_member_hold CHECK ((status = 'HELD') = (hold_reason IS NOT NULL)),
     ADD CONSTRAINT ck_member_reason CHECK (hold_reason IN (
         'ITG_SCHEMA_INVALID', 'ITG_CLOSE_CHECK_FAILED', 'ITG_ACCOUNT_DEFERRED',
-        'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH', 'ITG_MEMBER_CONFLICT', 'ITG_ACCOUNT_REPLY_MISSING',
+        'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH',
+        'ITG_BIRTH_DATE_INVALID', 'ITG_BIRTH_DATE_MISMATCH', 'ITG_IDENTITY_INCOMPLETE', 'ITG_MEMBER_CONFLICT', 'ITG_ACCOUNT_REPLY_MISSING',
         'ITG_MEMBER_CLOSE_REJECTED', 'ITG_FIRST_LOGIN_MISMATCH',
         'ITG_PRECHECK_INCOMPLETE', 'ITG_TRANSFER_BLOCKED', 'ITG_TRANSFER_CONFLICT',
         'ITG_TRANSFER_TIMEOUT', 'ITG_TRANSFER_RESULT_INVALID', 'ITG_COUNT_MISMATCH',
@@ -1576,7 +1579,8 @@ ALTER TABLE transfer_request
         'ITG_TRANSFER_RESULT_INVALID', 'ITG_COUNT_MISMATCH', 'ITG_RESULT_MISMATCH',
         'ITG_COMPARISON_PENDING', 'ITG_HANDOVER_PENDING', 'ITG_REQUEST_UNRECOVERABLE',
         'ITG_RECOVERY_STOPPED', 'ITG_RETRY_EXHAUSTED', 'ITG_WALLET_HELD',
-        'ITG_ACCOUNT_DEFERRED', 'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH', 'ITG_MEMBER_CONFLICT',
+        'ITG_ACCOUNT_DEFERRED', 'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH',
+        'ITG_BIRTH_DATE_INVALID', 'ITG_BIRTH_DATE_MISMATCH', 'ITG_IDENTITY_INCOMPLETE', 'ITG_MEMBER_CONFLICT',
         'ITG_ACCOUNT_REPLY_MISSING', 'ITG_PRECHECK_INCOMPLETE',
         'ITG_MEMBER_CLOSE_REJECTED', 'ITG_FIRST_LOGIN_MISMATCH'
     ))),
@@ -1815,7 +1819,8 @@ ALTER TABLE recovery_task
         'ITG_BUNDLE_MISMATCH', 'ITG_CLOSE_CHECK_FAILED', 'ITG_CLOSURE_PENDING',
         'ITG_COLLECTION_BLOCKED', 'ITG_COMPARISON_PENDING', 'ITG_CONVERSION_BLOCKED',
         'ITG_COUNT_MISMATCH', 'ITG_DEVICE_KEY_CONFLICT', 'ITG_DEVICE_KEY_REVOKED',
-        'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH', 'ITG_MEMBER_CLOSE_REJECTED', 'ITG_FIRST_LOGIN_MISMATCH',
+        'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH',
+        'ITG_BIRTH_DATE_INVALID', 'ITG_BIRTH_DATE_MISMATCH', 'ITG_IDENTITY_INCOMPLETE', 'ITG_MEMBER_CLOSE_REJECTED', 'ITG_FIRST_LOGIN_MISMATCH',
         'ITG_ESTIMATE_UNAVAILABLE', 'ITG_FILE_READ_FAILED',
         'ITG_HANDOVER_PENDING', 'ITG_INPUT_BLOCKED', 'ITG_INVALID_CSV',
         'ITG_JOB_CONTENT_CONFLICT', 'ITG_JOB_REGION_MISMATCH', 'ITG_MANIFEST_MISSING',
@@ -2239,7 +2244,8 @@ BEGIN
                    AND current_batch.phase = 'FINAL' AND current_batch.is_current
                    AND prior_batch.phase IN ('ROSTER','FINAL') AND prior_batch.status = 'VERIFIED'
                    AND prior_batch.revoked_at IS NULL
-                   AND held.status = 'HELD' AND held.hold_reason = 'ITG_PHONE_INVALID'
+                   AND held.status = 'HELD' AND held.hold_reason IN (
+                       'ITG_PHONE_INVALID', 'ITG_NAME_MISMATCH', 'ITG_BIRTH_DATE_MISMATCH')
                    AND q.purpose = 'ACCOUNT' AND q.status = 'STORED'
                    AND registration.legacy_org_id = current_batch.legacy_org_id
                    AND registration.migration_id <> current_batch.migration_id
@@ -2248,7 +2254,7 @@ BEGIN
                          WHERE later_q.origin_id = m.origin_id AND later_q.purpose = 'ACCOUNT'
                            AND later_q.previous_id = NEW.previous_id
                            AND later_q.status NOT IN ('REJECTED','ENDED')) THEN
-                RAISE EXCEPTION '등록 후 전화번호 정정은 PHONE_INVALID 근거·새 판·직전 성공 요청 참조가 필요합니다.' USING ERRCODE = '23514';
+                RAISE EXCEPTION '등록 후 정정은 종전 번호 오류 또는 이름·생년월일 불일치 보류 근거·새 판·직전 성공 요청 참조가 필요합니다.' USING ERRCODE = '23514';
             END IF;
         END IF;
     END IF;
@@ -2260,10 +2266,21 @@ BEGIN
                statement_timestamp() >= opened + interval '3 years 30 days'
                OR (owner.first_login_completed_at IS NOT NULL
                    AND owner.first_login_completed_at >= opened + interval '3 years')
-               OR (owner.first_login_completed_at IS NULL AND (owner.was_first_login_pending
-                   OR owner.first_login_source IS NOT NULL
-                   OR EXISTS (SELECT 1 FROM transfer_request q WHERE q.origin_id = m.origin_id
-                              AND q.purpose = 'ACCOUNT' AND q.account_result = 'CREATED')))
+               OR (owner.first_login_completed_at IS NULL AND (
+                   owner.first_login_source IS NOT NULL
+                   OR ((owner.was_first_login_pending
+                        OR EXISTS (SELECT 1 FROM transfer_request q WHERE q.origin_id = m.origin_id
+                                   AND q.purpose = 'ACCOUNT' AND q.account_result = 'CREATED'))
+                       -- 실제 로그인 시각 대신 기한 내 정상 계정 연결을 입증하는 정정 성공만 인정한다.
+                       AND NOT EXISTS (
+                           SELECT 1 FROM transfer_request fixed
+                           JOIN transfer_request original ON original.request_id = fixed.previous_id
+                             AND original.origin_id = fixed.origin_id
+                             AND original.purpose = 'ACCOUNT' AND original.status = 'STORED'
+                           WHERE fixed.origin_id = m.origin_id AND fixed.purpose = 'ACCOUNT'
+                             AND fixed.status = 'STORED' AND fixed.account_result IN ('CREATED', 'LINKED')
+                             AND fixed.responded_at < opened + interval '3 years'
+                       ))))
            )) THEN
             RAISE EXCEPTION '권리 자료는 ACTIVE·첫 로그인 완료·기한 또는 기한 후 30일(안) 조건을 충족해야 합니다.' USING ERRCODE = '23514';
         END IF;

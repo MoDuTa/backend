@@ -1,7 +1,9 @@
 package com.moduta.fieldops.config;
 
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_ACCESS_DENIED;
+import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_INTERNAL_AUTH_REQUIRED;
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_INVALID_INPUT;
+import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_TENANT_MISMATCH;
 
 import com.moduta.common.core.error.CommonError;
 import com.moduta.common.core.error.CommonErrorCodes;
@@ -15,11 +17,12 @@ import org.springframework.web.service.registry.ImportHttpServices;
 import tools.jackson.databind.cfg.CoercionAction;
 import tools.jackson.databind.cfg.CoercionInputShape;
 
-/** F-FOP-01·02·11 지역 내부 호출과 공통 오류 매핑. */
+/** F-FOP-01·02·05·11·13 지역 내부 호출과 공통 오류 매핑. */
 @Configuration(proxyBeanMethods = false)
 @ImportHttpServices(group = "station", types = StationHttpClient.class)
 @ImportHttpServices(group = "bike", types = BikeHttpClient.class)
 @ImportHttpServices(group = "account", types = AccountHttpClient.class)
+@ImportHttpServices(group = "tenant", types = TenantHttpClient.class)
 class FieldOpsConfiguration {
     @Bean
     CommonErrorCodes fieldOpsCodes() {
@@ -30,8 +33,10 @@ class FieldOpsConfiguration {
                         FOP_INVALID_INPUT,
                         CommonError.INVALID_CURSOR,
                         FOP_INVALID_INPUT,
+                        CommonError.INTERNAL_AUTH_REQUIRED,
+                        FOP_INTERNAL_AUTH_REQUIRED,
                         CommonError.TENANT_MISMATCH,
-                        FOP_ACCESS_DENIED,
+                        FOP_TENANT_MISMATCH,
                         CommonError.CALLER_NOT_ALLOWED,
                         FOP_ACCESS_DENIED));
     }

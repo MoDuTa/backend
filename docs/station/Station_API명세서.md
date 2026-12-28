@@ -1385,7 +1385,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632113
 | --- | --- | --- | --- |
 | 200 | — | 재고만 불확실하면 두 번째 값, 대상 집계 실패 시 둘 다 null | F-STN-07 E1 |
 | 무응답 | — | 항목별 제한 시간 초과, 확인 불가 | F-STN-07 E2 |
-| 403 | STN_REGION_MISMATCH | 대상 지역 불일치, 집계하지 않음 | F-STN-07 E3 |
+| 403 | STN_FORBIDDEN | 대상 지역 불일치, 집계하지 않음 | F-STN-07 E3 |
 
 **요청 예시**
 
@@ -1918,7 +1918,6 @@ Station이 반환하는 오류는 아래 형식이다. 400에서는 문제가 �
 | STN_SNAPSHOT_LIMIT | 400 | 대여소는 최대 500곳씩 요청해 주세요. | API-STN-16 F-STN-11 E3 | 500건 이하로 분할 |
 | STN_INTERNAL_AUTH_REQUIRED | 401 | 내부 호출 인증을 확인해 주세요. | API-STN-11~18 · 공통 규격 3장 | 내부 인증 복구 |
 | STN_FORBIDDEN | 403 | 이 지역에 대한 권한이 없습니다. | 공통 인증의 `X-Tenant-ID`와 배포 지역 대조, API-STN-04~18 권한 확인<br>API-STN-06 F-STN-02 E4<br>API-STN-07 F-STN-03 E2 · F-STN-03 E4 | 소속·권한 확인 |
-| STN_REGION_MISMATCH | 403 | 서비스 대상 지역이 다릅니다. | API-STN-14 활성화 점검의 대상 지역 불일치 · F-STN-07 E3 | 원래 지역과 대상 확인 |
 | STN_INSPECTION_NOT_FOUND | 404 | 해당 점검 건을 찾을 수 없습니다. | API-STN-09·API-STN-10 F-STN-04 E1 | 점검 번호와 관할 확인 |
 | STN_MAP_HIDDEN | 404 | 현재 지도에서 볼 수 없는 지역입니다. | API-STN-01·API-STN-02 F-STN-01 E1 | 지도용 목록 갱신 |
 | STN_PUBLIC_STATION_NOT_FOUND | 404 | 공개된 대여소를 찾을 수 없습니다. | API-STN-03 F-STN-01 E2 | 상세 숨김 후 목록 재조회 |

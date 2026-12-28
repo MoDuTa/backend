@@ -1,0 +1,132 @@
+package com.moduta.integration.application;
+
+import com.moduta.common.core.number.BusinessNumbers;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.OffsetDateTime;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+/** F-ITG-01 승인된 저장소 어댑터가 확인한 불변 파일 묶음을 한 번만 접수한다. */
+@Service
+@RequiredArgsConstructor
+public class ReceiveAssets {
+    public record FileEntry(String kind, String name, long bytes, int rows, String sha256) {}
+
+    public record Manifest(
+            String tenantId,
+            String configId,
+            String legacyOrgId,
+            String sourceSystemId,
+            String formatVersion,
+            String mappingVersion,
+            String kind,
+            String sourceVersion,
+            String bundleId,
+            OffsetDateTime expiresAt,
+            List<FileEntry> files) {}
+
+    private final JdbcClient jdbc;
+    private final AssetPermission permission;
+    private final BusinessNumbers numbers;
+    private final TransactionTemplate tx;
+    private final JsonMapper json;
+
+    public static String digest(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static void validate(Manifest m, String region) {
+        if (!region.equals(m.tenantId()) || !m.expiresAt().isAfter(OffsetDateTime.now(java.time.ZoneOffset.UTC)))
+            throw new IllegalArgumentException("다른 지역 또는 만료");
+        for (String id : List.of(
+                m.sourceVersion(),
+                m.bundleId(),
+                m.legacyOrgId(),
+                m.sourceSystemId(),
+                m.configId(),
+                m.formatVersion(),
+                m.mappingVersion()))
+            if (!id.matches("[a-zA-Z0-9_-]{1,40}")) throw new IllegalArgumentException("자료 구분값");
+        var needed = switch (m.kind()) {
+            case "DATASET" -> Set.of("STATION", "BIKE");
+            case "MAPPING", "BEACON" -> Set.of(m.kind());
+            default -> throw new IllegalArgumentException("자산 종류");
+        };
+        var seen = new HashSet<String>();
+        var names = new HashSet<String>();
+        for (var f : m.files()) {
+            if (!f.name().matches("[A-Za-z0-9_-]+[.]csv")
+                    || !names.add(f.name())
+                    || !seen.add(f.kind())
+                    || f.bytes() < 1
+                    || f.bytes() > 10000000
+                    || f.rows() < 1
+                    || !f.sha256().matches("[a-f0-9]{64}")) throw new IllegalArgumentException("파일 조건");
+        }
+        if (!seen.equals(needed)) throw new IllegalArgumentException("파일 묶음");
+    }
+
+    public String execute(Manifest m, String location) {
+        validate(m, permission.region());
+        String hash = digest(json.writeValueAsBytes(
+                m.files().stream().sorted(Comparator.comparing(FileEntry::kind)).toList()));
+        long change = permission.refresh();
+        return Objects.requireNonNull(tx.execute(s -> {
+            permission.lock(change);
+            var config = jdbc.sql("""
+ select config_id from source_config where config_id=? and legacy_org_id=? and source_system_id=? and data_kind=? and format_version=? and mapping_version=? and location_ref=?
+ and valid_from<=clock_timestamp() and (valid_until is null or valid_until>clock_timestamp()) and clock_timestamp()<? for share
+ """)
+                    .params(
+                            m.configId(),
+                            m.legacyOrgId(),
+                            m.sourceSystemId(),
+                            m.kind(),
+                            m.formatVersion(),
+                            m.mappingVersion(),
+                            location,
+                            m.expiresAt())
+                    .query(String.class)
+                    .optional()
+                    .orElseThrow(() -> new IllegalArgumentException("승인 설정 없음"));
+            String id = numbers.nextUuid().toString();
+            int created = jdbc.sql("""
+ insert into asset_submission(submission_id,config_id,legacy_org_id,kind,bundle_id,source_version,content_hash,accepted_at,accepted_change_no)
+ values(?,?,?,?,?,?,?,clock_timestamp(),?) on conflict(legacy_org_id,kind,bundle_id,source_version) do nothing
+ """)
+                    .params(id, config, m.legacyOrgId(), m.kind(), m.bundleId(), m.sourceVersion(), hash, change)
+                    .update();
+            if (created == 0)
+                return jdbc.sql("""
+ select submission_id from asset_submission where legacy_org_id=? and kind=? and bundle_id=? and source_version=? and content_hash=? and config_id=?
+ """)
+                        .params(m.legacyOrgId(), m.kind(), m.bundleId(), m.sourceVersion(), hash, config)
+                        .query(String.class)
+                        .optional()
+                        .orElseThrow(() -> new IllegalStateException("동일 판 내용 충돌"));
+            for (var file : m.files())
+                jdbc.sql("""
+ insert into asset_stage(stage_id,submission_id,kind,file_ref,file_bytes,file_hash,row_count) values(?,?,?,?,?,?,?)
+ """)
+                        .params(
+                                numbers.nextUuid().toString(),
+                                id,
+                                file.kind(),
+                                location + "/" + m.sourceVersion() + "/" + m.bundleId() + "/" + file.name(),
+                                file.bytes(),
+                                file.sha256(),
+                                file.rows())
+                        .update();
+            return id;
+        }));
+    }
+}

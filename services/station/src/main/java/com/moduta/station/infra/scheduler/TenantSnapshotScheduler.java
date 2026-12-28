@@ -13,11 +13,13 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class TenantSnapshotScheduler {
     private final ReconcileTenantSnapshot reconcile;
+    private final com.moduta.station.application.stock.RecoverStock stock;
     private final RecoverInspections inspections;
 
     @Scheduled(fixedDelayString = "P1D")
     public void run() {
         reconcile.execute(true);
         inspections.execute(null);
+        stock.execute(null);
     }
 }

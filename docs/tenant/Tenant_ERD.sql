@@ -85,6 +85,8 @@ CREATE TABLE infrastructure_job (
   requested_at timestamptz NOT NULL,
   checked_at timestamptz,
   failure_reason text,
+  recovery_notified_at timestamptz,
+  cancel_requested_at timestamptz,
   issuance_notice_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -93,6 +95,7 @@ CREATE TABLE infrastructure_job (
   CONSTRAINT ck_infrastructure_job_job_type CHECK (job_type IN ('DEPLOY', 'TEARDOWN')),
   CONSTRAINT ck_infrastructure_job_status CHECK (status IN ('WAITING', 'FAILED', 'COMPLETED')),
   CONSTRAINT uq_infrastructure_job_scope UNIQUE (tenant_id,job_id),
+  CONSTRAINT ck_infrastructure_job_deploy_only CHECK (job_type='DEPLOY' OR (recovery_notified_at IS NULL AND cancel_requested_at IS NULL)),
   CONSTRAINT ck_infrastructure_job_notice CHECK (issuance_notice_at IS NULL OR (job_type='DEPLOY' AND status='COMPLETED' AND issuance_notice_at>=requested_at)),
   CONSTRAINT ck_infrastructure_job_result CHECK ((status='WAITING')=(checked_at IS NULL) AND (status='FAILED')=(failure_reason IS NOT NULL))
 );
@@ -105,6 +108,8 @@ COMMENT ON COLUMN infrastructure_job.status IS '결과';
 COMMENT ON COLUMN infrastructure_job.requested_at IS '요청 생성';
 COMMENT ON COLUMN infrastructure_job.checked_at IS '결과 확인';
 COMMENT ON COLUMN infrastructure_job.failure_reason IS '실패 근거';
+COMMENT ON COLUMN infrastructure_job.recovery_notified_at IS '해당 배포에서 처음 수신한 EV-INF-02의 장애 해소 시각(recoveredAt). 실패 결과보다 먼저 와도 보관';
+COMMENT ON COLUMN infrastructure_job.cancel_requested_at IS '해당 배포의 첫 중단 요청 시각. 중단 회신 전에도 재배포 차단';
 COMMENT ON COLUMN infrastructure_job.issuance_notice_at IS 'EV-TNT-05 최초 발송 요청 시각. 발송 재시도로 갱신하지 않음';
 COMMENT ON COLUMN infrastructure_job.created_at IS '생성 시각';
 COMMENT ON COLUMN infrastructure_job.updated_at IS '최종 변경 시각';
@@ -344,6 +349,7 @@ CREATE TABLE status_delivery_ack (
   tenant_id varchar(3) NOT NULL,
   change_no bigint NOT NULL,
   event_id uuid NOT NULL,
+  first_sent_at timestamptz,
   effective_at timestamptz,
   ack_at timestamptz,
   attempt_count integer NOT NULL DEFAULT 0,
@@ -360,7 +366,8 @@ CREATE TRIGGER trg_stamp BEFORE UPDATE ON status_delivery_ack FOR EACH ROW EXECU
 COMMENT ON TABLE status_delivery_ack IS '지역 Rental 저장 확인 한 건 · F-TNT-19, F-TNT-20 · D-TNT-30 · D-TNT-46';
 COMMENT ON COLUMN status_delivery_ack.tenant_id IS '대상 지역';
 COMMENT ON COLUMN status_delivery_ack.change_no IS '전파한 변경 번호';
-COMMENT ON COLUMN status_delivery_ack.event_id IS '최초 발행 이벤트';
+COMMENT ON COLUMN status_delivery_ack.event_id IS '최초 발행 이벤트 · 저장 회신까지 원본 보존';
+COMMENT ON COLUMN status_delivery_ack.first_sent_at IS 'EV-TNT-02 최초 발행 성공 시각 · 운영 재전송 시에도 유지';
 COMMENT ON COLUMN status_delivery_ack.effective_at IS '적용 기준 시각';
 COMMENT ON COLUMN status_delivery_ack.ack_at IS 'EV-RNT-13 수신';
 COMMENT ON COLUMN status_delivery_ack.attempt_count IS '재전송 횟수';
@@ -553,6 +560,31 @@ END;
 $$;
 CREATE TRIGGER trg_issue_notice AFTER INSERT ON outbox_event FOR EACH ROW
   WHEN (NEW.event_type='EV-TNT-05') EXECUTE FUNCTION record_issuance_notice();
+
+-- F-TNT-20 지역 대여 사본 저장 확인. 운영 재전송도 sent_at을 비우므로 성공 시점에 기록한다.
+CREATE FUNCTION record_first_status_send() RETURNS trigger LANGUAGE plpgsql SET search_path=central_tenant,pg_catalog AS $$
+BEGIN
+  UPDATE status_delivery_ack SET first_sent_at=NEW.sent_at
+    WHERE tenant_id=NEW.tenant_id AND event_id=NEW.event_id AND first_sent_at IS NULL;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_first_status_send AFTER UPDATE OF sent_at ON outbox_event FOR EACH ROW
+  WHEN (NEW.event_type='EV-TNT-02' AND NEW.status='SENT' AND NEW.sent_at IS NOT NULL)
+  EXECUTE FUNCTION record_first_status_send();
+
+-- 공통 보관 기한이 지나도 같은 이벤트 번호와 본문으로 다시 보낼 수 있어야 한다.
+CREATE FUNCTION retain_unconfirmed_status() RETURNS trigger LANGUAGE plpgsql SET search_path=central_tenant,pg_catalog AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM status_delivery_ack
+             WHERE tenant_id=OLD.tenant_id AND event_id=OLD.event_id AND ack_at IS NULL)
+  THEN RETURN NULL; END IF;
+  RETURN OLD;
+END;
+$$;
+CREATE TRIGGER trg_retain_unconfirmed_status BEFORE DELETE ON outbox_event FOR EACH ROW
+  WHEN (OLD.event_type='EV-TNT-02' AND OLD.status='SENT')
+  EXECUTE FUNCTION retain_unconfirmed_status();
 
 CREATE FUNCTION keep_issuance_notice() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

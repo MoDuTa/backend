@@ -1,8 +1,8 @@
 # Gateway(gateway) API 명세서
 
-> [공통 규격](../공통_API·DB규격.md) 1~6장과 8·9장을 적용합니다. Gateway는 자기 업무 API와 DB가 없습니다. 그래서 이 문서의 본체는 API 목록이 아니라 **경로 목록**(1.5)입니다. 경로 목록은 서비스 17개의 API 명세서 1장에서 외부 API를 스크립트로 모두 뽑아 만들었고, 부록 A에 한 줄씩 대조했습니다.
+> [공통 규격](../공통_API·DB규격.md) 1~6장과 8·9장을 적용합니다. Gateway는 DB를 두지 않습니다. [관리자 웹 본인 세션 확인](#api-gwy-01)은 Gateway가 직접 답합니다. 이 API와 업무 서비스 17개의 외부 API를 **경로 목록**(1.5)에 넣고 부록 A에서 대조합니다.
 >
-> 라우트 규칙 88개 · 대조한 외부 API 302개(경로 313개) · Gateway 오류 코드 20개
+> 라우트 규칙 89개 · 대조한 외부 API 303개(경로 314개) · Gateway 오류 코드 20개
 
 - 담당 · 한일
 - 작성일 · 2026-12-19
@@ -30,7 +30,13 @@
 
 ## 1. 경로 목록
 
-기능명세서 부록 B.4는 "Gateway 경로 목록은 다른 서비스의 표에서 만든다"고 적습니다. 1.1~1.4는 모든 규칙에 함께 적용하는 기준이고, 1.5가 규칙 표입니다. 경로 목록에 없는 경로는 모두 거절합니다(R-GWY-01).
+1.1~1.4는 모든 규칙에 함께 적용하는 기준이고, 1.5가 규칙 표입니다. 경로 목록에 없는 경로는 모두 거절합니다(R-GWY-01).
+
+Gateway가 직접 제공하는 외부 API는 다음과 같습니다.
+
+| 번호 | 메서드 | 경로 | 호출자 | 기능 | 멱등성 |
+|---|---|---|---|---|---|
+| [API-GWY-01](#api-gwy-01) | GET | /me/gateway/sessions/current | ROOT, account 운영 담당자, 청구 운영 담당자, 중앙 MASTER·GENERAL, 지자체 MASTER·GENERAL | F-GWY-01 로그인이 필요한 요청 처리 A2 | 없음(조회) |
 
 ### 1.1 구역별 확인
 
@@ -250,6 +256,7 @@
 | <a id="rt-gwy-82" name="rt-gwy-82"></a>RT-GWY-82 | GET `/ops/account/manual-checks`<br>GET `/ops/account/manual-checks/*` | account(중앙) | 없음 | 세션(일반) | `ROOT`, `ACCOUNT_OPERATOR` | 수동 확인 건 목록·상세. 담당자에게는 account가 본인 배정 건만 답함 | [API-ACC-71](../account/Account_API명세서.md#api-acc-71)·[72](../account/Account_API명세서.md#api-acc-72) |
 | <a id="rt-gwy-84" name="rt-gwy-84"></a>RT-GWY-84 | POST `/account/signups/phone-verifications`<br>POST `/account/first-logins/verifications`<br>POST `/account/phone-verifications/checks` | account(중앙) | 없음 | 공개 | 없음 | 문자 확인·가입 증표·첫 로그인 확인값 발급. 결과 확인 한도만 적용(1.4) | [API-ACC-03](../account/Account_API명세서.md#api-acc-03), [API-ACC-17](../account/Account_API명세서.md#api-acc-17), [API-ACC-81](../account/Account_API명세서.md#api-acc-81) |
 | <a id="rt-gwy-85" name="rt-gwy-85"></a>RT-GWY-85 | POST `/account/signups/phone-checks`<br>POST `/account/password-resets`<br>POST `/account/recoveries`<br>POST `/account/login-id-lookups`<br>POST `/account/phone-registrations` | account(중앙) | 없음 | 공개 | 없음 | 가입 가능 확인·재설정 완료·계정 복구·아이디 찾기·번호가 떼인 계정의 새 번호 등록. 업무별 한도 적용(1.4). 새 번호 등록은 세션이 없는 계정의 요청이라 공개로 두고 번호 재인증 확인값은 account가 확인(D-GWY-27) | [API-ACC-01](../account/Account_API명세서.md#api-acc-01), [API-ACC-14](../account/Account_API명세서.md#api-acc-14), [API-ACC-83](../account/Account_API명세서.md#api-acc-83), [API-ACC-90](../account/Account_API명세서.md#api-acc-90), [API-ACC-91](../account/Account_API명세서.md#api-acc-91) |
+| <a id="rt-gwy-89" name="rt-gwy-89"></a>RT-GWY-89 | GET `/me/gateway/sessions/current` | gateway(중앙) | 없음 | 세션(일반) | `ROOT`, `ACCOUNT_OPERATOR`, `BILLING_OPERATOR`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL` | 관리자 웹 본인 세션 확인. 서비스 전달 없이 직접 응답(D-GWY-29) | [API-GWY-01](#api-gwy-01) |
 
 ### 1.6 제한된 세션이 통과하는 규칙
 
@@ -276,9 +283,27 @@ R-GWY-03의 표를 규칙 번호로 옮긴 것입니다(D-GWY-05·10).
 
 ## 2. 외부 API
 
-Gateway가 스스로 제공하는 업무 API는 없습니다. 바깥에서 보이는 것은 1.5의 경로와, 서비스로 보내기 전에 Gateway가 직접 답하는 오류 응답뿐입니다.
+<a id="api-gwy-01" name="api-gwy-01"></a>
+### 2.1 API-GWY-01 관리자 웹 본인 세션 확인
 
-### 2.1 Gateway가 직접 답하는 응답
+- GET `/api/me/gateway/sessions/current` · F-GWY-01 로그인이 필요한 요청 처리 A2 · [RT-GWY-89](#rt-gwy-89) · D-GWY-29
+- 요청은 `Authorization: Bearer <access-token>` 헤더가 필수입니다. 본문과 지자체 번호는 필요하지 않습니다.
+- 1장의 관리자 7개 역할이 일반 세션으로 요청하면 200 OK `{"data":{"isValid":true}}`로 답합니다. `data.isValid`는 필수 boolean입니다. 토큰·계정 번호·세션 번호는 돌려주지 않습니다. 성공·오류 응답 모두 `Cache-Control: no-store`를 보냅니다.
+- 요청마다 세션 사본을 확인합니다. 판정할 수 없을 때만 3장의 API-ACC-57 세션·계정 상태 확인을 한 번 호출합니다. 업무 서비스로 전달하지 않고 토큰을 재발급하거나 세션 절대 만료 시각을 연장하지 않습니다.
+
+| HTTP | 코드 | 관리자 웹 처리 |
+|---|---|---|
+| 401 | `GWY_TOKEN_EXPIRED` | 이 경우에만 토큰을 한 번 갱신한 뒤 다시 확인 |
+| 401 | `GWY_AUTH_REQUIRED`, `GWY_SESSION_ENDED` | 각각 인증 필요, 세션 종료로 처리 |
+| 403 | `GWY_FORBIDDEN` | 일반 세션의 시민·배송기사는 접근 차단 |
+| 403 | `GWY_WITHDRAWAL_IN_PROGRESS`, `GWY_DRIVER_STOP_IN_PROGRESS` | 탈퇴·중지 처리 중에는 1.6의 제한 사유가 역할 거절보다 우선 |
+| 403 | `GWY_PASSWORD_CHANGE_REQUIRED` | 최초 변경 제한 유지 |
+| 403 | `GWY_READY_CHECK_PENDING` | 지자체 MASTER 준비 대기 화면 유지 |
+| 503 | `GWY_SESSION_CHECK_UNAVAILABLE` | 원본에서 1초 안에 판정할 수 없는 경우 등을 포함. 웹 세션을 유지하고 화면 접근을 차단한 뒤 재시도 안내 |
+
+관리자 웹은 첫 진입·새로고침·탭 복귀 때와 활성 탭에서 60초마다 확인하고 인증이 필요한 업무 요청과 중복을 줄입니다. 준비 대기 중에는 이 확인을 멈추고 같은 세션으로 [API-TNT-02 소속 지자체 상세](../tenant/Tenant_API명세서.md#api-tnt-02)만 약 10초마다 조회합니다. 403 `GWY_READY_CHECK_PENDING`이면 계속 기다리고 200이면 진입합니다. 401 `GWY_SESSION_ENDED`이면 조회를 멈추고 세션 종료로 처리합니다.
+
+### 2.2 Gateway가 직접 답하는 오류 응답
 
 - 형식은 공통 규격 6장의 실패 응답(`code`, `message`, `requestId`)입니다. 다른 항목을 더하지 않습니다.
 - `message`는 화면에 보여 줄 안내이고, 앱은 `code`로 분기합니다. 서비스 안쪽의 내용(어느 서비스가 응답하지 않았는지, 세션이 왜 끝났는지)은 넣지 않습니다.
@@ -446,9 +471,9 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 
 ## 부록 A. 전수 대조
 
-17개 API 명세서 1장의 외부 API(`/internal` 제외)를 스크립트로 모두 뽑아 1.5의 규칙에 대 보았습니다. 한 API가 경로 두 개를 가지면 두 줄입니다.
+Gateway를 포함한 18개 API 명세서 1장의 외부 API(`/internal` 제외)를 스크립트로 모두 뽑아 1.5의 규칙에 대 보았습니다. 한 API가 경로 두 개를 가지면 두 줄입니다.
 
-12/21부터는 경로뿐 아니라 역할도 대조합니다(D-GWY-26). 저장소 맨 위에서 `python3 scripts/check-gateway-roles.py`로 돌리고, 어긋나거나 알아보지 못한 호출자 표현이 있으면 실패로 끝납니다. API 명세서 1장의 '호출자'를 역할 코드로 바꾼 것과 걸린 규칙의 '허용 역할'이 같아야 합니다. `/admin`·`/central`처럼 경로가 둘인 API는 그 구역의 역할만 비교하고, 공개·단말·'모든 역할' 경로는 비교하지 않습니다. 12/28 대조에서 경로 313개 중 비교 대상 272개가 모두 같습니다.
+12/21부터는 경로뿐 아니라 역할도 대조합니다(D-GWY-26). 저장소 맨 위에서 `python3 scripts/check-gateway-roles.py`로 돌리고, 어긋나거나 알아보지 못한 호출자 표현이 있으면 실패로 끝납니다. API 명세서 1장의 '호출자'를 역할 코드로 바꾼 것과 걸린 규칙의 '허용 역할'이 같아야 합니다. `/admin`·`/central`처럼 경로가 둘인 API는 그 구역의 역할만 비교하고, 공개·단말·'모든 역할' 경로는 비교하지 않습니다. 12/28 대조에서 경로 314개 중 비교 대상 273개가 모두 같습니다.
 
 | 서비스 | 외부 API 수 | 경로 수 | 걸린 규칙 수 |
 |---|---|---|---|
@@ -469,7 +494,8 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | account | 77 | 77 | 15 |
 | policy | 17 | 17 | 5 |
 | notification | 14 | 14 | 5 |
-| 합계 | 302 | 313 | 88 |
+| gateway | 1 | 1 | 1 |
+| 합계 | 303 | 314 | 89 |
 
 검사 결과: 어느 규칙에도 걸리지 않는 경로 0, 두 규칙에 걸리는 경로 0, 서로 겹치는 규칙 쌍 0, API가 하나도 걸리지 않는 규칙·패턴 0, 두 문서가 같은 메서드·경로를 쓰는 경우 0.
 
@@ -788,3 +814,4 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | [API-NTF-12](../notification/Notification_API명세서.md#api-ntf-12) | GET | `/me/notification/notices/{noticeId}` | [RT-GWY-88](#rt-gwy-88) |
 | [API-NTF-13](../notification/Notification_API명세서.md#api-ntf-13) | POST | `/central/notification/notices` | [RT-GWY-81](#rt-gwy-81) |
 | [API-NTF-14](../notification/Notification_API명세서.md#api-ntf-14) | DELETE | `/central/notification/notices/{noticeId}` | [RT-GWY-81](#rt-gwy-81) |
+| [API-GWY-01](#api-gwy-01) | GET | `/me/gateway/sessions/current` | [RT-GWY-89](#rt-gwy-89) |

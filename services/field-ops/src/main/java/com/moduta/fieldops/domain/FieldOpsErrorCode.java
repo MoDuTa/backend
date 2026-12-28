@@ -4,12 +4,14 @@ import com.moduta.common.core.error.ErrorCode;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
-/** F-FOP-01·02 관리자 요청 오류. */
+/** F-FOP-01~13 현장 작업 오류 코드. */
 @Getter
 @RequiredArgsConstructor
 public enum FieldOpsErrorCode implements ErrorCode {
     FOP_INVALID_INPUT(400, "요청 형식을 확인해 주세요."),
-    FOP_ACCESS_DENIED(403, "소속 지자체 관리자만 사용할 수 있습니다."),
+    FOP_INTERNAL_AUTH_REQUIRED(401, "내부 호출 인증이 필요합니다."),
+    FOP_ACCESS_DENIED(403, "이 작업을 할 권한이 없습니다."),
+    FOP_TENANT_MISMATCH(403, "이 지자체를 처리할 수 없습니다."),
     FOP_CENTER_NOT_FOUND(404, "센터를 찾을 수 없습니다."),
     FOP_CENTER_NOT_AVAILABLE(409, "사용 중지된 센터입니다."),
     FOP_REGION_DUPLICATED(409, "중복되거나 이미 배정된 권역입니다."),
@@ -17,7 +19,15 @@ public enum FieldOpsErrorCode implements ErrorCode {
     FOP_AREA_UNAVAILABLE(503, "관할 기준표를 확인할 수 없습니다. 다시 시도해 주세요."),
     FOP_DRIVER_NOT_FOUND(404, "기사를 찾을 수 없습니다."),
     FOP_DRIVER_NOT_ASSIGNABLE(409, "중지되었거나 중지 처리 중인 기사입니다."),
-    FOP_DRIVER_BUSY(409, "업무 종료와 적재 자전거 하차 후 변경해 주세요.");
+    FOP_DRIVER_BUSY(409, "업무 종료와 적재 자전거 하차 후 변경해 주세요."),
+    FOP_SESSION_NOT_FOUND(404, "업무 세션을 찾을 수 없습니다."),
+    FOP_CENTER_NOT_ASSIGNED(409, "소속 센터가 배정되지 않았습니다. 관리자에게 문의해 주세요."),
+    FOP_DRIVER_LOCKED(409, "계정 중지 처리 중이라 업무를 시작할 수 없습니다."),
+    FOP_TENANT_NOT_OPERATING(409, "준비 또는 운영 중인 지자체가 아닙니다."),
+    FOP_DEPARTURE_TIME_NOT_CONFIGURED(409, "지자체 재배치 출발 시간이 설정되지 않았습니다. 관리자에게 문의해 주세요."),
+    FOP_BEFORE_DEPARTURE_TIME(409, "당일 첫 재배치 출발 시각 30분 전 이전에는 업무를 시작할 수 없습니다."),
+    FOP_VISIT_NOT_COMPLETED(409, "작업 중인 대여소가 있습니다. 대여소 작업 완료를 먼저 눌러 주세요."),
+    FOP_SCAN_PENDING(409, "확인 중인 스캔이 있습니다. 잠시 뒤 다시 시도해 주세요.");
     private final int status;
     private final String message;
 }

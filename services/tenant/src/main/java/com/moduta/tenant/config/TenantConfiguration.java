@@ -10,6 +10,18 @@ import org.springframework.context.annotation.*;
 @org.springframework.web.service.registry.ImportHttpServices(
         group = "account",
         types = com.moduta.tenant.infra.client.MasterClient.class)
+@org.springframework.web.service.registry.ImportHttpServices(
+        group = "account--drivers",
+        types = com.moduta.tenant.infra.client.ReadinessClients.Drivers.class)
+@org.springframework.web.service.registry.ImportHttpServices(
+        group = "policy",
+        types = com.moduta.tenant.infra.client.ReadinessClients.Policy.class)
+@org.springframework.web.service.registry.ImportHttpServices(
+        group = "station",
+        types = com.moduta.tenant.infra.client.ReadinessClients.Station.class)
+@org.springframework.web.service.registry.ImportHttpServices(
+        group = "integration",
+        types = com.moduta.tenant.infra.client.ReadinessClients.Integration.class)
 @Configuration
 class TenantConfiguration {
     @Bean

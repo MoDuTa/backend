@@ -7,7 +7,9 @@ import com.moduta.rental.regional.domain.copy.BikeCopyRepository;
 import com.moduta.rental.regional.domain.device.DeviceCursor;
 import com.moduta.rental.regional.domain.device.DeviceCursorRepository;
 import com.moduta.rental.regional.domain.device.TimeRange;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,13 +35,15 @@ public class ReceiveDeviceEvents {
 
         DeviceCursor cursor =
                 cursors.lock(message.key(), message.bikeNo(), report.sentAt().bootNo());
-        TimeRange sentAt = cursors.refineAnchor(message.key(), report.sentAt(), message.receivedAt());
+        Optional<TimeRange> sentAt = cursors.refineAnchor(message.key(), cursor, report.sentAt(), message.receivedAt());
         ReceiveDeviceMessageResult result = recorder.record(message, cursor.ackSeq(), events);
-        // 재부팅 전에 보낸 메시지는 그 부팅의 기준점이 없으면 보낸 시각이 실제보다 늦게 계산된다
+        // 재부팅 전에 보낸 메시지는 언제 보냈는지 모를 수 있어 확인 시각에 쓰지 않는다
         if (cursor.isLatestBoot()
-                && bikes.lockIfCurrentKey(message.bikeNo(), message.key().bytes())
-                && lastSeen.touchIfNewer(message.bikeNo(), sentAt.to()) == 1) {
-            lteFaults.releaseIfFaulty(message.bikeNo(), sentAt.to(), message.receivedAt());
+                && bikes.lockIfCurrentKey(message.bikeNo(), message.key().bytes())) {
+            OffsetDateTime seenAt = sentAt.orElseThrow().to();
+            if (lastSeen.touchIfNewer(message.bikeNo(), seenAt) == 1) {
+                lteFaults.releaseIfFaulty(message.bikeNo(), seenAt, message.receivedAt());
+            }
         }
         return result;
     }

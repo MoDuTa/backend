@@ -498,4 +498,250 @@ class BikeAdminIntegrationTest {
         assertThat(count("outbox_event")).isZero();
         assertThat(count("registration_block")).isOne();
     }
+
+    private ResultActions registerCenter(String payload) throws Exception {
+        return mvc.perform(post("/admin/bike/maintenance-centers")
+                .with(local())
+                .header("Idempotency-Key", KEY)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(payload));
+    }
+
+    @Test
+    @DisplayName("F-BIK-05 E1 공통 키 만료 뒤 다른 본문을 거절해도 최초 등록은 그대로 재응답한다")
+    void centerConflictAfterExpiry() throws Exception {
+        String original = """
+                {"centerName":"서울","address":"역 앞","latitude":37.5,"longitude":127}
+                """;
+        var first = body(registerCenter(original).andExpect(status().isCreated()));
+        jdbc.sql("UPDATE idempotency_key SET expires_at=now()-interval '1 second'")
+                .update();
+        registerCenter(original.replace("서울", "대전"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BIK_KEY_CONFLICT"));
+        assertThat(body(registerCenter(original).andExpect(status().isCreated())))
+                .isEqualTo(first);
+        assertThat(count("maintenance_center")).isOne();
+        assertThat(count("center_change")).isOne();
+        assertThat(count("outbox_event")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-BIK-05 정비센터 변경 뒤 최초 접수 재응답과 버전 충돌")
+    void centerReplay() throws Exception {
+        String path = "/admin/bike/maintenance-centers";
+        String payload = """
+ {"centerName":"서울","address":"역 앞","latitude":37.5,"longitude":127}
+ """;
+        var first = body(mvc.perform(post(path)
+                        .with(local())
+                        .header("Idempotency-Key", KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(payload))
+                .andExpect(status().isCreated()));
+        String target = path + "/" + first.path("data").path("centerId").asString();
+        assertThat(jdbc.sql("""
+select registration_hash=encode(sha256(convert_to('["001","API-BIK-11","서울","역 앞","37.5000000","127.0000000"]','UTF8')),'hex') from center_change
+""").query(Boolean.class).single()).isTrue();
+        mvc.perform(patch(target)
+                        .with(local())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+{"expectedCenterVersion":1,"changeReason":"확인","useStatus":"ENABLED"}
+"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.centerVersion").value(1));
+        assertThat(count("center_change")).isOne();
+        assertThat(count("outbox_event")).isOne();
+        mvc.perform(patch(target)
+                        .with(local())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+{"expectedCenterVersion":1,"centerId":"other","changeReason":"수리","useStatus":"DISABLED"}
+"""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BIK_CENTER_CONFLICT"));
+        String change = """
+ {"expectedCenterVersion":1,"changeReason":"수리","useStatus":"DISABLED"}
+ """;
+        mvc.perform(patch(target)
+                        .with(local())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(change))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.centerVersion").value(2));
+        mvc.perform(patch(target)
+                        .with(local())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(change))
+                .andExpect(status().isConflict());
+        assertThat(body(mvc.perform(post(path)
+                                .with(local())
+                                .header("Idempotency-Key", KEY)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(payload))
+                        .andExpect(status().isCreated())))
+                .isEqualTo(first);
+    }
+
+    @Autowired
+    com.moduta.bike.infra.event.CenterIntakeListener intakes;
+
+    @Test
+    @DisplayName("F-BIK-09 타 지역 경보 뒤에도 같은 입고 ID의 지역 내 작업과 충돌 경보를 각각 한 번만 생성")
+    void intakeOnce() throws Exception {
+        when(tenant.status()).thenReturn(source("READY", true, 1));
+        String no = body(register(KEY, STANDARD).andExpect(status().isCreated()))
+                .path("data")
+                .path("bikeNo")
+                .asString();
+        jdbc.sql(
+                        "insert into maintenance_center(center_id,center_name,address,latitude,longitude) values(?,'센터','서울',37,127)")
+                .param(KEY2)
+                .update();
+        var time = java.time.OffsetDateTime.parse("2026-12-28T01:00:00Z");
+        var foreign = new com.moduta.common.event.EventEnvelope(
+                numbers.nextUuid(),
+                "EV-FOP-02",
+                1,
+                time,
+                "002",
+                json.createObjectNode().put("intakeId", KEY).put("tenantId", "002"));
+        intakes.handle(foreign);
+        intakes.handle(foreign);
+        assertThat(count("repair_task")).isZero();
+        assertThat(count("ops_alert")).isOne();
+        for (int i : List.of(0, 0, 1, 1)) {
+            var payload = json.createObjectNode()
+                    .put("intakeId", KEY)
+                    .put("bikeNo", no)
+                    .put("tenantId", "001")
+                    .put("centerId", KEY2)
+                    .put("completedAt", time.plusHours(i).toString());
+            intakes.handle(new com.moduta.common.event.EventEnvelope(
+                    numbers.nextUuid(), "EV-FOP-02", 1, time, "001", payload));
+        }
+        assertThat(jdbc.sql("select count(*) from repair_task where task_status='READY'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("""
+                select a.source_key from ops_alert a join outbox_event o on o.event_id=a.outbox_event_id
+                where a.alert_type='BAD_INTAKE' and o.event_type='EV-COM-01'
+                """).query(String.class).list()).containsExactlyInAnyOrder("FOREIGN:" + KEY, KEY);
+    }
+
+    @Test
+    @DisplayName("F-BIK-05 A2 빈 센터 목록과 상태 조건, 다음 쪽 조회")
+    void centerPages() throws Exception {
+        String url = "/admin/bike/maintenance-centers";
+        mvc.perform(get(url).with(local()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        for (String name : List.of("A", "B")) {
+            jdbc.sql(
+                            "insert into maintenance_center(center_id,center_name,address,latitude,longitude) values(?,?,'서울',37,127)")
+                    .params(numbers.nextUuid().toString(), name)
+                    .update();
+        }
+        mvc.perform(get(url).with(local()).param("useStatus", "DISABLED"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        var first = body(
+                mvc.perform(get(url).with(local()).param("useStatus", "ENABLED").param("size", "1"))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data[0].centerName").value("A")));
+        mvc.perform(get(url).with(local())
+                        .param("useStatus", "ENABLED")
+                        .param("size", "1")
+                        .param("cursor", first.path("page").path("nextCursor").asString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].centerName").value("B"))
+                .andExpect(jsonPath("$.page.nextCursor").isEmpty());
+    }
+
+    @Test
+    @DisplayName("F-BIK-09 다른 지자체 입고는 한국 시각 경보만 남긴다")
+    void foreignIntake() {
+        var time = java.time.OffsetDateTime.parse("2026-12-28T01:00:00Z");
+        intakes.handle(new com.moduta.common.event.EventEnvelope(
+                numbers.nextUuid(),
+                "EV-FOP-02",
+                1,
+                time,
+                "002",
+                json.createObjectNode().put("intakeId", KEY).put("tenantId", "002")));
+        assertThat(count("repair_task")).isZero();
+        assertThat(count("ops_alert")).isOne();
+        assertThat(jdbc.sql("select source_key from ops_alert")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("FOREIGN:" + KEY);
+        assertThat(jdbc.sql("select payload->>'businessId' from outbox_event where event_type='EV-COM-01'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(KEY);
+        assertThat(jdbc.sql(
+                                "select right(payload->>'occurredAt',6)='+09:00' and right(payload->>'validUntil',6)='+09:00' from outbox_event where event_type='EV-COM-01'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("F-BIK-09 운영 종료 뒤 도착한 입고는 증빙을 마감한다")
+    void closedIntake() throws Exception {
+        when(tenant.status()).thenReturn(source("READY", true, 1));
+        String no = body(register(KEY, STANDARD).andExpect(status().isCreated()))
+                .path("data")
+                .path("bikeNo")
+                .asString();
+        jdbc.sql(
+                        "insert into maintenance_center(center_id,center_name,address,latitude,longitude) values(?,'센터','서울',37,127)")
+                .param(KEY2)
+                .update();
+        var time = java.time.OffsetDateTime.parse("2026-12-28T01:00:00Z");
+
+        jdbc.sql(
+                        "insert into registration_block(singleton_id,end_applied_no,ended_at,blocked_at) values(1,7,now(),now())")
+                .update();
+        var payload = json.createObjectNode()
+                .put("intakeId", KEY)
+                .put("bikeNo", no)
+                .put("tenantId", "001")
+                .put("centerId", KEY2)
+                .put("completedAt", time.toString());
+        intakes.handle(
+                new com.moduta.common.event.EventEnvelope(numbers.nextUuid(), "EV-FOP-02", 1, time, "001", payload));
+        assertThat(jdbc.sql("select evidence_closed_at is not null and handover_ref=intake_id from repair_task")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("F-BIK-09 형식 오류 입고 번호는 경보와 발행 본문에서 제외하고 원본 이벤트별 한 번만 기록한다")
+    void invalidIntakeIdUsesEventId() {
+        var time = java.time.OffsetDateTime.parse("2026-12-28T01:00:00Z");
+        for (String invalid : List.of("invalid-input", KEY.replace("-7fa4-", "-4fa4-"), "", "x".repeat(41))) {
+            var eventId = numbers.nextUuid();
+            var payload = json.createObjectNode()
+                    .put("intakeId", invalid)
+                    .put("tenantId", "001")
+                    .put("centerId", KEY2);
+            var event = new com.moduta.common.event.EventEnvelope(eventId, "EV-FOP-02", 1, time, "001", payload);
+            intakes.handle(event);
+            intakes.handle(event);
+            String persisted =
+                    jdbc.sql("""
+                    select o.payload::text from ops_alert a join outbox_event o on o.event_id=a.outbox_event_id
+                    where a.source_key=? and o.event_type='EV-COM-01'
+                    """).param(eventId.toString()).query(String.class).single();
+            assertThat(json.readTree(persisted).path("businessId").asString()).isEqualTo(eventId.toString());
+            if (!invalid.isEmpty()) assertThat(persisted).doesNotContain(invalid);
+        }
+        assertThat(count("repair_task")).isZero();
+        assertThat(count("ops_alert")).isEqualTo(4);
+        assertThat(count("outbox_event")).isEqualTo(4);
+    }
 }

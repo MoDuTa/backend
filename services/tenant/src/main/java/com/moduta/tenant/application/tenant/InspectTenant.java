@@ -131,7 +131,7 @@ public class InspectTenant {
                     }
                     if (role == UserRole.TENANT_MASTER && (status.equals("READY") || status.equals("PAUSED"))) {
                         if (pending != null) actions.add("CANCEL_REQUEST");
-                        else if (target.isEmpty()) actions.addAll(List.of("PRECHECK", "SUBMIT_REQUEST"));
+                        else actions.addAll(List.of("PRECHECK", "SUBMIT_REQUEST"));
                     }
                     result.put("availableActions", actions);
                     return (Map<String, Object>) result;

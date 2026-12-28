@@ -48,7 +48,7 @@
 
 ### 1.2 요청과 응답의 공통 기준
 
-- 외부 요청은 Gateway가 로그인·역할·세션을 확인하고 신뢰 헤더(`X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Request-ID`)를 붙여 넘깁니다([Gateway 기능명세서](../gateway/Gateway_기능명세서.md) R-GWY-01·02). mileage는 본인 데이터인지와 R-MIL-01의 역할별 허용 작업을 다시 확인합니다. 역할 코드는 account의 `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL`, `CITIZEN`입니다
+- 외부 요청은 Gateway가 로그인·역할·세션을 확인하고 신뢰 헤더(`X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Request-ID`)를 붙여 넘깁니다([Gateway 기능명세서](../gateway/Gateway_기능명세서.md) R-GWY-01·02, D-GWY-26). API별 역할은 Gateway가 확인하고, mileage는 본인 데이터인지와 자료·본문을 봐야 아는 권한만 확인합니다. 역할 코드는 account의 `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL`, `CITIZEN`입니다
 - mileage는 중앙 서비스입니다. 대상 지자체는 `X-Tenant-ID`가 아니라 쿼리나 본문의 `tenantId`로 받습니다. 지자체 관리자의 조회(API-MIL-09)는 `X-User-Tenant-ID`로 고정합니다
 - 번호는 문자열입니다. 단건 포인트(`amount`, 한도, 지급액)는 JSON 정수, DB의 `bigint`에 해당하는 잔액·예산·누계·합계는 10진 문자열입니다(공통 규격 1장). 요청 차수·버전·순번은 JSON 정수입니다
 - 시각은 ISO 8601 한국 시간, 날짜는 `YYYY-MM-DD`, 대상 연월은 `YYYY-MM`, 회계연도는 정수 `YYYY`입니다. 날짜와 달은 한국 시간으로 나눕니다
@@ -497,7 +497,7 @@ Authorization: Bearer <access-token>
 | 200 | data[].targetType | string | N | NONE 없음, RENT 대여 시, RETURN 반납 시, BOTH 대여와 반납 |
 | 200 | data[].expectedRent | integer | N | 대여 예상 지급량(P). 대상이 아니면 0 |
 | 200 | data[].expectedReturn | integer | N | 반납 예상 지급량(P). 대상이 아니면 0 |
-| 200 | data[].validFrom | string | Y | 유효 구간의 시작(포함). 정책이면 prediction이 결과를 저장한 시각. 지금 유효한 판정이 없으면 null |
+| 200 | data[].validFrom | string | Y | 유효 구간의 시작(포함). 정책이면 그 회차의 예측 기준 시각이고, AI 응답이 늦었으면 prediction이 결과를 저장한 시각. 지금 유효한 판정이 없으면 null |
 | 200 | data[].validTo | string | Y | 유효 구간의 끝(제외). 이 시각부터는 다시 조회 |
 | 200 | data[].decidedAt | string | Y | 판정 시각 |
 
@@ -520,9 +520,9 @@ Content-Type: application/json
       "targetType": "RETURN",
       "expectedRent": 0,
       "expectedReturn": 100,
-      "validFrom": "2026-12-19T09:10:21+09:00",
+      "validFrom": "2026-12-19T09:10:00+09:00",
       "validTo": "2026-12-19T09:20:00+09:00",
-      "decidedAt": "2026-12-19T09:10:22+09:00"
+      "decidedAt": "2026-12-19T09:10:01+09:00"
     },
     {
       "stationId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632022",
@@ -1293,7 +1293,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-PRD-01 마일리지 정책](../prediction/Prediction_API명세서.md#ev-prd-01)<br>`{tenantId}.prediction.mileage-policy` | 지역 prediction | `tenantId`, `baseAt`, `policySeq`(지자체 단위로 한 값), `policyId`, `policyModelVersion`, `validFrom`(포함. prediction이 결과를 저장한 시각), `validUntil`(제외. 다음 10분 경계. `station_target.valid_to`로 저장), `stations[].stationId`, `stations[].isRentPaid`, `stations[].rentAmount`, `stations[].isReturnPaid`, `stations[].returnAmount` | 지자체마다 `tenant_policy.last_policy_seq`보다 큰 순번만 반영. 같거나 작으면 버림. 대여소별 판정은 `uq_target_decision` | F-MIL-05 마일리지 대상 대여소 판정. 빠진 회차는 채우지 않음. 유효 구간이 지나면 그 대여소는 '없음'이고 `validFrom` 전의 대여·반납에는 소급하지 않음(D-MIL-25). 금액은 제안 금액이고 1인 한도는 mileage가 적용(D-MIL-45). 운행 현황이 없어 AI가 정책을 보류한 대여소는 `false`·0으로 옴. 사본에 없는 지자체면 Tenant F-TNT-14 지자체 최신 상태 확인(API-TNT-29)을 한 번 부름 |
+| [EV-PRD-01 마일리지 정책](../prediction/Prediction_API명세서.md#ev-prd-01)<br>`{tenantId}.prediction.mileage-policy` | 지역 prediction | `tenantId`, `baseAt`, `policySeq`(지자체 단위로 한 값), `policyId`, `policyModelVersion`(정책을 적용하는 대여소가 없는 회차는 `NONE`(안)), `validFrom`(포함. 예측 기준 시각. AI 응답이 늦었으면 prediction이 결과를 저장한 시각), `validUntil`(제외. 다음 10분 경계. `station_target.valid_to`로 저장), `stations[].stationId`, `stations[].isRentPaid`, `stations[].rentAmount`, `stations[].isReturnPaid`, `stations[].returnAmount` | 지자체마다 `tenant_policy.last_policy_seq`보다 큰 순번만 반영. 같거나 작으면 버림. 대여소별 판정은 `uq_target_decision` | F-MIL-05 마일리지 대상 대여소 판정. 빠진 회차는 채우지 않음. 유효 구간이 지나면 그 대여소는 '없음'이고 `validFrom` 전의 대여·반납에는 소급하지 않음(D-MIL-25). 금액은 제안 금액이고 1인 한도는 mileage가 적용(D-MIL-45). 운행 현황이 없어 AI가 정책을 보류한 대여소는 `false`·0으로 옴. 사본에 없는 지자체면 Tenant F-TNT-14 지자체 최신 상태 확인(API-TNT-29)을 한 번 부름 |
 | [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02)<br>`central.tenant.status-changed` | tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `previousAppliedNo`, `operationStatus`, `flags.isRentalAllowed`, `appliedAt`, `reservation.reservationNo`, `reservation.targetStatus`, `reservation.effectiveAt`, `reservation.flags.isRentalAllowed`, `closedReservationNo`(확인·기록용. 반영 조건이 아님). `flags`의 나머지 여섯 값, `terminationType`, `endedAt`은 쓰지 않음. 저장하는 컬럼은 3.6의 대응표 | 예정은 `changeNo`가 사본의 `latest_change_no`보다 클 때만 `reservation`으로 통째로 바꾸고 null이면 지움. 현재 상태·판정값·`applied_no`는 `APPLY`이고 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 바꿈. `appliedNo`가 더 크지 않은 늦은 `APPLY`는 이력(`pk_tenant_status_history`)만 채우고 현재 상태를 되돌리지 않음. `APPLY`의 `previousAppliedNo`가 연속 확인 번호(`verified_applied_no`)와 이어지지 않으면 누락으로 표시(`is_history_gap`) | F-MIL-05 마일리지 대상 대여소 판정(`APPLY` 때만 대상 재판정, 판정 시각은 `appliedAt`), F-MIL-10 지자체 월 예산 자동 배정(배정 대상). 놓친 변경은 하루 한 번 Tenant F-TNT-14 지자체 최신 상태 확인(API-TNT-29)으로, 빠진 적용 이력은 Tenant F-TNT-18 실제 상태 변경 이력 제공(API-TNT-31)으로 채움 |
 | [EV-RNT-03 대여 종료](../rental/Rent_API명세서.md#ev-rnt-03)<br>`{tenantId}.rental.ride-ended` | 지역 rental | 봉투의 `tenantId`·`occurredAt`, `rentalId`, `userId`, `startedAt`, `rentStationId`, `dueAt`, `endedAt`, `returnStationId`, `endReason`(`RETURNED`만 적립 대상), `isLateReturn`, `isCorrection` | 대여 번호당 한 행(`pk_rental_earn`). 최초 종료와 정정을 따로 기록. 정정은 적립하지 않았던 대여만 한 번 다시 판정. 정정이 먼저 오면 정정 값으로 한 번 판정하고 늦은 최초 종료는 대조용 기록만 채움. 적립은 `uq_ledger_earn` | F-MIL-06 반납 완료 마일리지 적립. 빠진 이벤트는 F-MIL-12 적립 대조가 다음 날 Rent F-RNT-32 날짜별 대여 집계 조회(API-RNT-41)로 채움 |
 | [EV-PAY-01 결제 종료](../payment/Payment_API명세서.md#ev-pay-01)<br>`central.payment.payment-closed` | payment | `paymentId`, `userId`, `tenantId`, `status`(3.6의 대응표대로 저장), `closedAt`, `items[].mileageAmount`(합계가 사용 확정액), `mileageLastSeq` | `payment_mileage.is_closed`가 거짓일 때만 끝냄. 사용은 `uq_ledger_use`. 보류 호출보다 먼저 오면 끝난 결제로 기록해 늦은 보류를 거절. 마일리지 마지막 차수가 없는 결제는 보류를 요청한 적이 없어 넘김 | F-MIL-07 결제 마일리지 보류 · 확정 · 복구 1·2단계. 성공이면 마지막 차수의 보류를 사용 확정하고 앞 차수 보류를 풂. 아니면 해제(탈퇴 뒤면 소멸). 빠진 이벤트는 F-MIL-08 미종결 결제 보류 자동 대사가 보류 5분 뒤부터 Payment F-PAY-08 결제 상태 조회(API-PAY-09)로 채움 |
@@ -1306,7 +1306,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| MIL_INVALID_REQUEST | 400 | 입력 형식이 올바르지 않습니다. | API-MIL-08·11·15 · 공통 설계 6.3 | 입력을 고쳐 다시 |
+| MIL_INVALID_REQUEST | 400 | 입력 형식이 올바르지 않습니다. | API-MIL-01~05·08·11·15 · 공통 설계 6.3 | 입력을 고쳐 다시 |
 | MIL_PERIOD_INVALID | 400 | 조회 기간을 다시 선택해 주세요. | API-MIL-03 F-MIL-02 E2, API-MIL-06 F-MIL-03 E1, API-MIL-09·10 F-MIL-04 E1 | 기간을 고쳐 다시 |
 | MIL_RULE_RANGE_INVALID | 400 | 지급 기준의 허용 범위를 확인해 주세요. | API-MIL-02 F-MIL-01 E1 | 값을 고쳐 다시 |
 | MIL_BUDGET_AMOUNT_INVALID | 400 | 금액을 0 이상의 정수로 입력해 주세요. | API-MIL-04·05 F-MIL-02 E2 | 금액을 고쳐 다시 |

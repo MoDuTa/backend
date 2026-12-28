@@ -13,7 +13,6 @@ public enum StationErrorCode implements ErrorCode {
     STN_SNAPSHOT_LIMIT(400, "대여소는 최대 500곳씩 요청해 주세요."),
     STN_INVALID_AREA(400, "관할 자치구와 행정동 코드를 함께 확인해 주세요."),
     STN_FORBIDDEN(403, "해당 대여소를 관리할 권한이 없습니다."),
-    STN_REGION_MISMATCH(403, "서비스 대상 지역이 다릅니다."),
     STN_MAP_HIDDEN(404, "현재 지도에서 볼 수 없는 지역입니다."),
     STN_PUBLIC_STATION_NOT_FOUND(404, "공개된 대여소를 찾을 수 없습니다."),
     STN_STATION_NOT_FOUND(404, "해당 대여소를 찾을 수 없습니다."),

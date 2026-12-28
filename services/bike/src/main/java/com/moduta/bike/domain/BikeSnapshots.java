@@ -102,6 +102,7 @@ public class BikeSnapshots {
     }
 
     public List<Center> details(List<String> ids) {
+        if (ids.isEmpty()) return List.of();
         String tenant = deployment.tenantId().orElseThrow().value();
         Map<String, Center> found = new HashMap<>();
         jdbc.sql("""

@@ -19,6 +19,9 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -166,7 +169,13 @@ class GatewayRoutingIntegrationTest {
     @Test
     @DisplayName("F-GWY-02 공개 요청 처리에서 내부 경로와 위조 헤더를 차단하고 외부 접두어를 한 번 제거한다")
     void publicPaths() throws Exception {
-        assertThat(rules.rules()).hasSize(88);
+        assertThat(rules.rules())
+                .filteredOn(rule -> !rule.service().equals("gateway"))
+                .hasSize(88);
+        assertThat(rules.rules())
+                .filteredOn(rule -> rule.service().equals("gateway"))
+                .extracting(GatewayRules.Rule::id)
+                .containsExactly("RT-GWY-89");
         assertThat(send(request("/internal/account/signing-keys")).statusCode()).isEqualTo(404);
         assertThat(send(request("/tenant/tenants").POST(HttpRequest.BodyPublishers.noBody()))
                         .statusCode())
@@ -212,6 +221,212 @@ class GatewayRoutingIntegrationTest {
                 .set(key, SESSION.replace(SID, UUID.randomUUID().toString()))
                 .block();
         assertThat(send(request(url).header("Authorization", access)).body()).contains("GWY_SESSION_ENDED");
+    }
+
+    private static final String CURRENT = "/me/gateway/sessions/current";
+    private static final String SESSION_KEY = "account:session:" + USER;
+
+    private ObjectNode sessionFor(String role) {
+        var session = json.readValue(SESSION, ObjectNode.class).put("roleCode", role);
+        if (role.startsWith("TENANT_") || role.equals("DRIVER")) session.put("tenantId", "001");
+        if (role.equals("BILLING_OPERATOR")) session.put("loginStateVersion", 1);
+        return session;
+    }
+
+    private void assertCurrent(HttpRequest.Builder request, int status, String code) throws Exception {
+        assertCurrent(send(request), status, code);
+    }
+
+    private void assertCurrent(HttpResponse<String> response, int status, String code) {
+        assertThat(response.statusCode()).isEqualTo(status);
+        assertThat(response.headers().allValues("Cache-Control")).containsExactly("no-store");
+        assertThat(response.headers().allValues("Set-Cookie")).isEmpty();
+        assertThat(response.headers().allValues("Authorization")).isEmpty();
+        var body = json.readTree(response.body());
+        if (status == 200) {
+            assertThat(body).isEqualTo(json.readTree("{\"data\":{\"isValid\":true}}"));
+        } else {
+            assertThat(body.path("code").asString()).isEqualTo(code);
+            assertThat(body.propertyNames()).containsExactlyInAnyOrder("code", "message", "requestId");
+            assertThat(response.body()).doesNotContain(USER, SID, "Bearer ");
+        }
+        upstream.verify(0, anyRequestedFor(urlMatching("/(?!internal/account/(signing-keys|session-checks)$).*")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "ROOT",
+                "ACCOUNT_OPERATOR",
+                "BILLING_OPERATOR",
+                "CENTRAL_MASTER",
+                "CENTRAL_GENERAL",
+                "TENANT_MASTER",
+                "TENANT_GENERAL"
+            })
+    @DisplayName("F-GWY-01 A2 관리자 7개 역할은 토큰과 세션 절대 만료를 바꾸지 않고 본인 세션을 반복 확인한다")
+    void currentAdminSession(String role) throws Exception {
+        String snapshot = sessionFor(role).toString();
+        redis.opsForValue().set(SESSION_KEY, snapshot).block();
+        var current = request(CURRENT).header("Authorization", token(300));
+        assertCurrent(current, 200, "");
+        assertCurrent(current, 200, "");
+        assertThat(redis.opsForValue().get(SESSION_KEY).block()).isEqualTo(snapshot);
+        assertThat(checks()).isZero();
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 A2 E2 본인 세션 확인은 토큰 누락·서명 오류와 만료를 구분한다")
+    void currentTokenErrors() throws Exception {
+        assertCurrent(request(CURRENT), 401, "GWY_AUTH_REQUIRED");
+        String access = token(300);
+        int start = access.lastIndexOf('.') + 1;
+        String invalid =
+                access.substring(0, start) + (access.charAt(start) == 'A' ? 'B' : 'A') + access.substring(start + 1);
+        assertCurrent(request(CURRENT).header("Authorization", invalid), 401, "GWY_AUTH_REQUIRED");
+        assertCurrent(request(CURRENT).header("Authorization", token(-1)), 401, "GWY_TOKEN_EXPIRED");
+        assertThat(checks()).isZero();
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 A2 E3 다른 기기 로그인·로그아웃·계정 중지 후 같은 토큰을 즉시 거절한다")
+    void currentSessionEnded() throws Exception {
+        var current = request(CURRENT).header("Authorization", token(300));
+        var root = sessionFor("ROOT");
+        redis.opsForValue().set(SESSION_KEY, root.toString()).block();
+        assertCurrent(current, 200, "");
+        root.put("sessionId", UUID.randomUUID().toString()).put("sessionVersion", 4);
+        redis.opsForValue().set(SESSION_KEY, root.toString()).block();
+        assertCurrent(current, 401, "GWY_SESSION_ENDED");
+        for (String reason : List.of("SESSION_MISMATCH", "ACCOUNT_NOT_USABLE")) {
+            var blocked = Map.of("accountId", USER, "result", "BLOCKED", "blockReason", reason);
+            redis.opsForValue()
+                    .set(SESSION_KEY, json.writeValueAsString(blocked))
+                    .block();
+            assertCurrent(current, 401, "GWY_SESSION_ENDED");
+        }
+        assertThat(checks()).isZero();
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 A2 E5 본인 세션 확인은 시민과 배송기사, 최초 변경 제한과 준비 확인 대기를 구분한다")
+    void currentSessionForbidden() throws Exception {
+        var current = request(CURRENT).header("Authorization", token(300));
+        for (String role : List.of("CITIZEN", "DRIVER")) {
+            redis.opsForValue().set(SESSION_KEY, sessionFor(role).toString()).block();
+            assertCurrent(current, 403, "GWY_FORBIDDEN");
+        }
+        var master = sessionFor("TENANT_MASTER");
+        redis.opsForValue()
+                .set(
+                        SESSION_KEY,
+                        master.put("sessionType", "FIRST_CHANGE_RESTRICTED").toString())
+                .block();
+        assertCurrent(current, 403, "GWY_PASSWORD_CHANGE_REQUIRED");
+        redis.opsForValue()
+                .set(
+                        SESSION_KEY,
+                        master.put("sessionType", "READY_CHECK_PENDING").toString())
+                .block();
+        assertCurrent(current, 403, "GWY_READY_CHECK_PENDING");
+        assertThat(checks()).isZero();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "CITIZEN, WITHDRAWING, false, GWY_WITHDRAWAL_IN_PROGRESS",
+        "DRIVER, STOPPING, false, GWY_DRIVER_STOP_IN_PROGRESS",
+        "DRIVER, STOPPING, true, GWY_PASSWORD_CHANGE_REQUIRED"
+    })
+    @DisplayName("F-GWY-01 A2 E5 처리 중 제한이면 역할 거절보다 제한 사유가 우선한다")
+    void currentProcessingSession(String role, String status, boolean logoutOnly, String code) throws Exception {
+        var session = sessionFor(role)
+                .put("accountStatus", status)
+                .put("sessionType", "PROCESSING_RESTRICTED")
+                .put("isLogoutOnly", logoutOnly);
+        redis.opsForValue().set(SESSION_KEY, session.toString()).block();
+        assertCurrent(request(CURRENT).header("Authorization", token(300)), 403, code);
+        assertThat(checks()).isZero();
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E5·E3 준비 대기 중 API-TNT-02 소속 지자체 상세만 조회해도 세션 종료를 감지한다")
+    void pendingTenantSessionEnded() throws Exception {
+        var detail = request("/admin/tenant/tenants/001").header("Authorization", token(300));
+        var master = sessionFor("TENANT_MASTER").put("sessionType", "READY_CHECK_PENDING");
+        redis.opsForValue().set(SESSION_KEY, master.toString()).block();
+        var pending = send(detail);
+        assertThat(pending.statusCode()).isEqualTo(403);
+        assertThat(pending.body()).contains("GWY_READY_CHECK_PENDING");
+        redis.opsForValue()
+                .set(SESSION_KEY, master.put("sessionVersion", 4).toString())
+                .block();
+        var ended = send(detail);
+        assertThat(ended.statusCode()).isEqualTo(401);
+        assertThat(ended.body()).contains("GWY_SESSION_ENDED");
+        assertThat(checks()).isZero();
+        upstream.verify(0, getRequestedFor(urlEqualTo("/admin/tenant/tenants/001")));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 A1·A2 본인 세션 사본 누락·원본 확인 표시·Redis 읽기 오류마다 원본을 한 번씩 확인한다")
+    void currentSessionFallback() throws Exception {
+        var current = request(CURRENT).header("Authorization", token(300));
+        redis.delete(SESSION_KEY).block();
+        assertCurrent(current, 200, "");
+        assertThat(checks()).isOne();
+        var marker = sessionFor("ROOT").put("needsSourceCheck", true).put("result", "BLOCKED");
+        redis.opsForValue().set(SESSION_KEY, marker.toString()).block();
+        assertCurrent(current, 200, "");
+        assertThat(checks()).isEqualTo(2);
+        redis.delete(SESSION_KEY).block();
+        try {
+            // GET이 Redis WRONGTYPE 오류를 받도록 한다.
+            redis.opsForList().leftPush(SESSION_KEY, "wrong-type").block();
+            assertCurrent(current, 200, "");
+            assertThat(checks()).isEqualTo(3);
+        } finally {
+            redis.delete(SESSION_KEY).block();
+        }
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 A1·A2 사본이 없으면 같은 토큰의 동시 요청도 원본 판정을 공유하지 않는다")
+    void concurrentSessionChecks() throws Exception {
+        redis.delete(SESSION_KEY).block();
+        var current = request(CURRENT).header("Authorization", token(300)).build();
+        var stub = upstream.stubFor(post(urlEqualTo("/internal/account/session-checks"))
+                .atPriority(1)
+                .willReturn(okJson("{\"data\":" + SESSION + "}").withFixedDelay(200)));
+        try {
+            var first = CLIENT.sendAsync(current, HttpResponse.BodyHandlers.ofString());
+            var second = CLIENT.sendAsync(current, HttpResponse.BodyHandlers.ofString());
+            assertCurrent(first.join(), 200, "");
+            assertCurrent(second.join(), 200, "");
+            assertThat(checks()).isEqualTo(2);
+        } finally {
+            upstream.removeStub(stub);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"401,GWY_SESSION_ENDED", "503,GWY_SESSION_CHECK_UNAVAILABLE"})
+    @DisplayName("F-GWY-01 A1·A2 E3·E4 원본 차단은 종료로, 1초를 넘긴 정상 응답은 일시 장애로 답하고 재조회하지 않는다")
+    void currentSessionSourceErrors(int status, String code) throws Exception {
+        redis.delete(SESSION_KEY).block();
+        var blocked = Map.of("accountId", USER, "result", "BLOCKED", "blockReason", "SESSION_MISMATCH");
+        var response = status == 401
+                ? okJson(json.writeValueAsString(Map.of("data", blocked)))
+                : okJson("{\"data\":" + SESSION + "}").withFixedDelay(1500);
+        var stub = upstream.stubFor(post(urlEqualTo("/internal/account/session-checks"))
+                .atPriority(1)
+                .willReturn(response));
+        try {
+            assertCurrent(request(CURRENT).header("Authorization", token(300)), status, code);
+            assertThat(checks()).isOne();
+        } finally {
+            upstream.removeStub(stub);
+        }
     }
 
     private WebTestClient client(String user) throws Exception {
