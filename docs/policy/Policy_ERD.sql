@@ -57,7 +57,7 @@ CREATE TABLE document_version (
   summary text NOT NULL,
   registered_by varchar(40),
   reservation_id varchar(40),
-  direct_changes jsonb,
+  direct_changes jsonb, -- F-POL-08 상품별 직접 변경 필드는 directProductFields에 상품 코드별로 보관한다.
   previous_version_id varchar(40),
   effective_at timestamptz NOT NULL,
   recorded_status varchar(32) NOT NULL,
