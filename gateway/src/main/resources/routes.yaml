@@ -723,3 +723,10 @@ moduta:
         paths:
           - "GET /me/notification/notices"
           - "GET /me/notification/notices/*"
+      - id: RT-GWY-89
+        service: gateway
+        scope: CENTRAL
+        access: SESSION
+        roles: [ROOT, ACCOUNT_OPERATOR, BILLING_OPERATOR, CENTRAL_MASTER, CENTRAL_GENERAL, TENANT_MASTER, TENANT_GENERAL]
+        paths:
+          - "GET /me/gateway/sessions/current"

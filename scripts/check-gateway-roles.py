@@ -24,8 +24,6 @@ def read_apis():
     """API 명세서 1장 표에서 바깥 API(경로가 모두 /internal인 것 제외)를 읽는다. 칸 수가 틀린 줄도 돌려준다."""
     apis, broken = [], []
     for path in sorted(glob.glob('docs/*/*_API명세서.md')):
-        if path == GATEWAY:
-            continue
         header, inside = None, False
         for line in open(path, encoding='utf-8'):
             line = line.rstrip('\n')
