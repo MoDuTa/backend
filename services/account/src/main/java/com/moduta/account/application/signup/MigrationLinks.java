@@ -4,6 +4,7 @@ import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.*;
 import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,9 @@ class MigrationLinks {
     private final JdbcClient jdbc;
     private final Outbox outbox;
     private final MigrationMatchKeys keys;
+    private final Clock clock;
+
+    record SignupHold(String accountRequestId, String holdReason, Instant heldAt) {}
 
     record Completion(
             String userId,
@@ -70,12 +74,7 @@ class MigrationLinks {
             if ("MATCH".equals(decision)) {
                 matched.computeIfAbsent(c.tenant(), k -> new ArrayList<>()).add(c.request());
             } else {
-                jdbc.sql("""
-                    UPDATE migration_request SET status='HELD',hold_reason=?,held_at=?
-                    WHERE tenant_id=? AND request_id=? AND status='WAITING'
-                    """)
-                        .params(reason(decision), Timestamp.from(now), c.tenant(), c.request())
-                        .update();
+                holdSignup(c.tenant(), c.request(), reason(decision), now);
             }
         }
         matched.forEach((tenant, requests) -> complete(tenant, user, requests, now, null));
@@ -137,12 +136,35 @@ class MigrationLinks {
         var o = owner.get();
         if ("MATCH".equals(o.decision())) {
             complete(tenant, o.id(), List.of(request), o.joinedAt(), null);
-        } else if ("NAME_MISMATCH".equals(o.decision()) || "BIRTH_DATE_MISMATCH".equals(o.decision())) {
-            jdbc.sql("""
-                UPDATE migration_request SET hold_reason=? WHERE tenant_id=? AND request_id=?
-                  AND status='HELD' AND hold_reason='SOURCE_UNAVAILABLE'
-                """).params(o.decision(), tenant, request).update();
+        } else if (mismatch(o.decision())) {
+            holdSignup(tenant, request, o.decision(), clock.instant());
         }
+    }
+
+    private static boolean mismatch(String reason) {
+        return "NAME_MISMATCH".equals(reason) || "BIRTH_DATE_MISMATCH".equals(reason);
+    }
+
+    // F-ACC-29 E8. 미연결 원천의 소유자는 확인되지 않았다. 메시지 키와 본문 모두 회원 번호를 쓰지 않는다.
+    private void holdSignup(String tenant, String request, String reason, Instant now) {
+        var held = jdbc.sql("""
+                UPDATE migration_request SET status='HELD',hold_reason=?,held_at=?
+                WHERE tenant_id=? AND request_id=? AND account_id IS NULL AND first_result='WAITING'
+                  AND (status='WAITING' OR (status='HELD' AND hold_reason='SOURCE_UNAVAILABLE'))
+                RETURNING held_at
+                """)
+                .params(reason, Timestamp.from(now), tenant, request)
+                .query((row, n) -> row.getTimestamp(1).toInstant())
+                .optional();
+        if (held.isEmpty() || !mismatch(reason)) return;
+        var at = held.get();
+        outbox.add(OutboxEvent.of(
+                        new EventType<>("EV-ACC-14", 1, SignupHold.class),
+                        "first-login-completed-region-" + tenant,
+                        tenant + ":" + request,
+                        new SignupHold(request, reason, at))
+                .withTenant(new TenantId(tenant))
+                .withOccurredAt(at));
     }
 
     static String reason(String decision) {

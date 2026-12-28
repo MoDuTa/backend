@@ -68,7 +68,7 @@ class CitizenSignupIntegrationTest {
     SignupCitizen signup;
 
     @MockitoSpyBean
-    com.moduta.common.event.outbox.Outbox passOutbox;
+    com.moduta.common.event.outbox.Outbox outbox;
 
     @Autowired
     ConfirmMigrationPass confirmMigrationPass;
@@ -344,6 +344,7 @@ class CitizenSignupIntegrationTest {
         var retry = submit("002", second);
         assertThat(retry.reason()).isEqualTo("NAME_MISMATCH");
         assertThat(retry.firstRequestId()).isNull();
+        assertThat(signupHolds()).containsExactly("001:request-001:BIRTH_DATE_MISMATCH");
     }
 
     @Test
@@ -540,6 +541,7 @@ class CitizenSignupIntegrationTest {
         var id = signup.execute(request()).userId();
         assertThat(id).isNotNull();
         assertThat(submit("001", c).reason()).isEqualTo("SOURCE_UNAVAILABLE");
+        assertThat(signupHolds()).isEmpty();
         unavailable.set(false);
         var outcomes = ConcurrentCalls.twice(() -> submit("001", c));
         for (var result : outcomes) {
@@ -561,6 +563,8 @@ class CitizenSignupIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isEqualTo(matches ? 1 : 0);
+        if (matches) assertThat(signupHolds()).isEmpty();
+        else assertThat(signupHolds()).containsExactly("001:request-001:NAME_MISMATCH");
     }
 
     @Test
@@ -653,6 +657,7 @@ class CitizenSignupIntegrationTest {
         assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
         if (!existing) signup.execute(request());
         assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
+        assertThat(signupHolds()).isEmpty();
         assertThat(jdbc.sql("SELECT count(*) FROM migration_source WHERE account_id IS NOT NULL")
                         .query(Integer.class)
                         .single())
@@ -661,6 +666,78 @@ class CitizenSignupIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isZero();
+    }
+
+    private List<String> signupHolds() {
+        return jdbc.sql("""
+                SELECT tenant_id || ':' || (payload->>'accountRequestId') || ':' || (payload->>'holdReason')
+                FROM outbox_event WHERE event_type='EV-ACC-14'
+                ORDER BY tenant_id
+                """).query(String.class).list();
+    }
+
+    @Test
+    @DisplayName("F-ACC-01·29 가입 대기 두 지역 중 불일치한 지역에만 회원 번호 없이 보류를 한 번 알린다")
+    void signupMismatchNotification() throws Exception {
+        var first = roster("001", "테스트", BIRTH_DATE);
+        var second = roster("002", "테스트", "2001-02-28");
+        assertThat(submit("001", first).result()).isEqualTo("WAITING");
+        assertThat(submit("002", second).result()).isEqualTo("WAITING");
+        Files.delete(memberFile(second));
+        var command = request();
+        var id = signup.execute(command).userId();
+        assertThat(signup.execute(command).userId()).isEqualTo(id);
+        assertThat(submit("002", second).firstRequestId()).isEqualTo("request-002");
+        assertThat(submit("002", second).userId()).isNull();
+        assertThat(signupHolds()).containsExactly("002:request-002:BIRTH_DATE_MISMATCH");
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM outbox_event o JOIN migration_request r
+                  ON r.tenant_id=o.tenant_id AND r.request_id=o.payload->>'accountRequestId'
+                WHERE o.event_type='EV-ACC-14' AND o.schema_version=1
+                  AND o.topic='central.account.first-login-completed-region-002'
+                  AND o.message_key='002:request-002'
+                  AND o.payload - 'accountRequestId' - 'holdReason' - 'heldAt' = '{}'::jsonb
+                  AND (o.payload->>'heldAt')::timestamptz=r.held_at AND o.occurred_at=r.held_at
+                  AND r.status='HELD' AND r.account_id IS NULL
+                """).query(Integer.class).single()).isOne();
+        assertThat(jdbc.sql("SELECT tenant_id FROM outbox_event WHERE event_type IN ('EV-ACC-12','EV-ACC-13')")
+                        .query(String.class)
+                        .list())
+                .containsExactly("001");
+    }
+
+    @Test
+    @DisplayName("F-ACC-01·29 모든 지역이 불일치하면 만료되지 않은 대기 건에만 보류 사유를 알린다")
+    void signupHoldsExcludeExpired() throws Exception {
+        submit("001", roster("001", "다른이름", "2001-02-28"));
+        submit("002", roster("002", "테스트", "2001-02-28"));
+        jdbc.sql("UPDATE migration_agency SET retention_until=now() WHERE tenant_id='002'")
+                .update();
+        signup.execute(request());
+        assertThat(signupHolds()).containsExactly("001:request-001:NAME_MISMATCH");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type IN ('EV-ACC-12','EV-ACC-13')")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-01·29 가입 대기 불일치 통지를 저장하지 못하면 보류와 가입 확정을 함께 되돌린다")
+    void rollbackSignupHold() throws Exception {
+        var c = roster("001", "다른이름", BIRTH_DATE);
+        submit("001", c);
+        var command = request();
+        doThrow(new IllegalStateException("hold unavailable"))
+                .doCallRealMethod()
+                .when(outbox)
+                .add(argThat(e -> "EV-ACC-14".equals(e.type().code())));
+        assertThatThrownBy(() -> signup.execute(command))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("hold unavailable");
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        assertThat(signupHolds()).isEmpty();
+        assertThat(signup.execute(command).userId()).isNotNull();
+        assertThat(signupHolds()).containsExactly("001:request-001:NAME_MISMATCH");
     }
 
     @Test
@@ -862,7 +939,7 @@ class CitizenSignupIntegrationTest {
                     // EV-ACC-12 기록 뒤 보안 알림 저장 실패 시 증빙 소비와 회원 연결까지 롤백한다.
                     doThrow(new IllegalStateException("outbox unavailable"))
                             .doCallRealMethod()
-                            .when(passOutbox)
+                            .when(outbox)
                             .add(argThat(event -> "account-security-changed".equals(event.topic())));
                     passScheduler.run();
                     assertThat(jdbc.sql(
@@ -1014,6 +1091,7 @@ class CitizenSignupIntegrationTest {
             """).update();
         signup.execute(request());
         assertThat(submit("001", c).result()).isEqualTo("CLOSED");
+        assertThat(signupHolds()).isEmpty();
         assertThat(jdbc.sql("""
             SELECT count(*) FROM migration_source WHERE is_closed AND account_id IS NULL
                 AND phone_cipher IS NULL AND name_cipher IS NULL AND birth_date_cipher IS NULL
