@@ -137,7 +137,7 @@ erDiagram
 | 이동 중 좌표 | `virtual_location`의 출발·도착 좌표와 두 시각을 나눠 계산 | 같은 이유. 1분(안) 간격의 좌표를 언제든 다시 만들 수 있음 |
 | 상태 보고의 1분 간격 GPS | 보고를 만들 때 `virtual_location`에서 지난 10분의 좌표를 계산 | 가상 단말 전부가 1분마다 한 행씩 쓰면 쓰기만 늘고(NF-SIM-01) 계산한 값과 같음. 10분 안에 위치가 바뀌었으면 바뀐 뒤의 좌표만 담음(안) |
 | 상태 보고 자체 | 저장하지 않음. 마지막으로 받은 시각만 `virtual_device.last_report_at` | 응답이 없으면 다음 주기에 최신값을 새로 만들어 보냄(F-SIM-10 E3). 다시 보낼 원문이 필요 없음 |
-| 후보와 후보 번호(F-SIM-06) | 가상 단말 번호와 '가짜' 표시를 합쳐 만든 값 | 찾을 때마다 `virtual_device`와 `anomaly_setting`에서 다시 만들 수 있음. 가짜 후보는 요청 때마다 임시 키로 서명 |
+| 후보와 후보 번호(F-SIM-06) | 가상 단말 번호와 '가짜' 표시를 지금 쓰는 배포 비밀값으로 암호화한 값(AES-256-GCM, 3.1). `c_`와 Base64URL 60자. 표시까지 함께 암호화해 진짜와 가짜를 가릴 수 없고, 찾을 때마다 값이 다름 | 찾을 때마다 `virtual_device`와 `anomaly_setting`에서 다시 만들 수 있음. 가짜 후보는 요청 때마다 임시 키로 서명하고 테이블을 바꾸지 않음(D-SIM-40) |
 | 모의 신호 세기·모의 수신 세기 | 고정값(설정) | 모든 후보와 비콘이 같은 값. 순서는 가짜 후보가 앞, 비콘은 식별번호가 작은 순 |
 | 봉인된 사건 기록 | 요청 때 `pending_event`를 묶어 만듦 | 미전송 사건이 원본. 묶음은 서버 봉인 공개키로 언제든 다시 만들 수 있음 |
 | 임시 세션, 세션 교체 전 복구 자료 | 트랜잭션 | 허가값 확인부터 세션 교체까지가 한 트랜잭션이라 실패하면 이전 세션이 그대로 남음(3.3) |
@@ -215,9 +215,9 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 **단말 단위로 줄 세우는 방법.** 한 가상 단말에 오는 앱 요청, 콘솔 조작, 상태 보고, 자산 사본 반영은 먼저 이 행을 `SELECT … FOR UPDATE`로 잡고 같은 트랜잭션에서 잠금 상태·순번·세션·사건을 함께 바꿉니다(부록 B.1). pod 2개에 같은 단말의 요청이 동시에 와도 순번과 세션이 엇갈리지 않습니다. rental을 부르는 동안에는 이 잠금을 잡지 않습니다. 사건을 `pending_event`에 넣고 커밋한 뒤 보냅니다.
 
-**주기 일의 중복 방지.** ShedLock으로 한 pod만 실행하고(D-SIM-22), 잠금이 풀린 뒤를 위해 아래 조건을 그대로 둡니다. 상태 보고는 `UPDATE … SET next_report_at = 읽은 값 + 10분 WHERE device_id = ? AND next_report_at = 읽은 값`이 1행일 때만 보고를 만들어 보냅니다. 사건 재전송도 `next_event_send_at`을 같은 방식으로 1분 뒤로 밀고 보냅니다. 두 pod가 같은 단말을 집어도 한쪽만 보내고, 같은 사건이 두 번 가더라도 rental이 (단말 공개키, 순번)으로 한 번만 처리합니다(Rent 부록 B.1).
+**주기 일의 중복 방지.** ShedLock으로 한 pod만 실행하고(D-SIM-22), 잠금이 풀린 뒤를 위해 아래 조건을 그대로 둡니다. 상태 보고는 `UPDATE … SET next_report_at = 읽은 값 + 10분 WHERE device_id = ? AND next_report_at = 읽은 값`이 1행일 때만 보고를 만들어 보냅니다. 사건 재전송은 `next_event_send_at`이 지난 단말을 오래된 순서로 `FOR UPDATE SKIP LOCKED`로 집으면서 한 문장으로 다음 1분 주기보다 5초 앞의 시각으로 밀고 보냅니다. DB와 pod의 시계가 조금 달라도 다음 주기를 건너뛰지 않게 하기 위해서입니다. 재전송을 시작한 DB 시각 하나로 판정하므로 한 번 도는 동안 같은 단말을 두 번 집지 않습니다. 두 pod가 같은 단말을 집어도 한쪽만 보내고, 같은 사건이 두 번 가더라도 rental이 (단말 공개키, 순번)으로 한 번만 처리합니다(Rent 부록 B.1).
 
-**확인 순번 반영.** `UPDATE … SET acked_seq = ? WHERE device_id = ? AND acked_seq < ?`로 더 큰 값만 받고, 같은 트랜잭션에서 그 순번까지의 `pending_event`를 지웁니다. 늦게 도착한 작은 확인 순번은 0행으로 끝납니다. 남은 사건이 없으면 `next_event_send_at`을 비웁니다.
+**확인 순번 반영.** `UPDATE … SET acked_seq = ? WHERE device_id = ? AND acked_seq < ?`로 더 큰 값만 받고, 같은 트랜잭션에서 그 순번까지의 `pending_event`를 지웁니다. 늦게 도착한 작은 확인 순번은 0행으로 끝납니다. 남은 사건이 없으면 `next_event_send_at`을 비웁니다. 붙인 순번(`last_event_seq`)보다 큰 값은 붙인 순번까지로 봅니다(`ck_vdev_seq`). 허가값에 담긴 확인 순번은 잠금을 여는 트랜잭션에서만 반영합니다(D-SIM-40).
 
 **식별번호 연결과 해제(F-SIM-11, D-SIM-19).** 연결은 `UPDATE … SET bike_no = ?, tenant_id = ?, linked_at = now(), next_report_at = ? WHERE device_id = ? AND bike_no IS NULL`입니다. 해제는 식별번호·지자체 번호·연결 시각·두 '다음 시각'을 비우고, 같은 트랜잭션에서 `virtual_location`을 창고로 되돌리고 `device_session`, `unlock_attempt`, `session_request`를 지웁니다(안). 남은 `pending_event`는 지우지 않고 콘솔에 보입니다(F-SIM-11 E3). 단말 교체는 이전 단말 해제와 새 단말 연결을 한 트랜잭션에서 하고, `uq_vdev_bike`가 순서가 바뀐 처리를 막습니다. 현재 공개키가 비어 온 자전거는 해제만 합니다.
 
@@ -361,10 +361,10 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_unlock_issue_no` | `issue_no > 0` | 발급 번호는 양수(Rent ERD `permit_token`과 같음) | F-SIM-07 |
 | CHECK | `ck_unlock_exec` | `(status = 'EXECUTED') = (executed_at IS NOT NULL) AND (status = 'EXECUTED') = (rental_id IS NOT NULL) AND (status = 'EXECUTED') = (exec_event_seq IS NOT NULL)` | 해제를 실행한 행에만 실행 시각·대여 번호·사건 순번이 있음 | F-SIM-08 5단계 |
 | CHECK | `ck_unlock_result` | `(result IS NULL AND result_event_seq IS NULL) OR (result IS NOT NULL AND result_event_seq IS NOT NULL AND status = 'EXECUTED' AND result IN ('OPEN_CONFIRMED','SENSOR_ERROR'))` | 결과는 실행한 행에만 있고 두 값 중 하나 | F-SIM-08 6단계·E5 |
-| INDEX | `ix_unlock_recent` | `(device_id, executed_at DESC) WHERE status = 'EXECUTED'` | 단말 응답과 상태 보고에 담을 최근 해제 실행 기록 | D-SIM-17 |
+| INDEX | `ix_unlock_recent` | `(device_id, executed_at DESC) WHERE status = 'EXECUTED'` | 상태 보고에 담을 최근 해제 실행 기록. 단말 응답은 그 요청의 행을 기본키로 읽음(D-SIM-39) | D-SIM-17 |
 | INDEX | `ix_unlock_purge` | `(nonce_issued_at)` | 하루 지난 행 지우기(6장) | F-SIM-11 5단계 |
 
-**난수 다시 내기와 이미 실행한 요청(F-SIM-07 3단계·A2, D-SIM-31).** `INSERT … ON CONFLICT (device_id, request_id) DO UPDATE SET status = 'ISSUED', issue_no = …, nonce = …, … WHERE unlock_attempt.status <> 'EXECUTED'`로 난수를 냅니다. 0행이면 이미 해제를 실행한 요청이므로 행을 바꾸지 않고, 난수 없이 최근 해제 기록을 담아 답합니다. 해제 실행과 동시에 와도 행 잠금을 기다린 뒤 상태를 다시 보므로 실행 기록이 지워지지 않습니다. 최근 해제 기록은 `pending_event`에 남아 있으면 그 원문의 값을 쓰고, 확인 순번으로 지워졌으면 이 행의 순번·대여 번호·부팅 번호·결과로 만들며 난수는 null입니다. 경과 시간은 부팅 번호가 지금과 같으면 `executed_at`으로 계산하고, 다르면 null입니다.
+**난수 다시 내기와 이미 실행한 요청(F-SIM-07 3단계·A2, D-SIM-31).** `INSERT … ON CONFLICT (device_id, request_id) DO UPDATE SET status = 'ISSUED', issue_no = …, nonce = …, … WHERE unlock_attempt.status <> 'EXECUTED'`로 난수를 냅니다. 0행이면 이미 해제를 실행한 요청이므로 행을 바꾸지 않고, 난수 없이 최근 해제 기록을 담아 답합니다. 해제 실행과 동시에 와도 행 잠금을 기다린 뒤 상태를 다시 보므로 실행 기록이 지워지지 않습니다. 최근 해제 기록은 `pending_event`에 남아 있으면 그 원문의 값을 쓰고, 확인 순번으로 지워졌으면 이 행의 순번·대여 번호·부팅 번호·결과로 만들며 난수는 null입니다. 경과 시간은 부팅 번호가 지금과 같으면 `executed_at`으로 계산하고, 다르면 null입니다. 다른 요청의 기록은 담지 않습니다(D-SIM-39).
 
 **재부팅(F-SIM-04 A1).** `status = 'ISSUED'`인 행만 `DISCARDED`로 바꿉니다. `EXECUTED` 행은 그대로 둡니다.
 
@@ -447,7 +447,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_pevt_ref` | `(event_type IN ('UNLOCK_EXEC','UNLOCK_RESULT')) = (request_id IS NOT NULL) AND (event_type = 'LOCK_RESULT' OR rental_id IS NOT NULL)` | 해제 실행·결과에는 요청 번호가, 잠금 결과 말고는 대여 번호가 있음 | S1 입력 |
 | CHECK | `ck_pevt_sign` | `octet_length(signature) = 64 AND octet_length(signed_body) > 0` | 서명 길이 | Rent 부록 B.1 |
 
-순번은 `virtual_device` 행을 잡은 채 `last_event_seq + 1`로 붙이고 같은 트랜잭션에서 이 행을 넣습니다. 보내는 묶음은 `acked_seq`보다 큰 순번 전부를 순번 순으로 읽습니다. 봉인된 사건 기록(F-SIM-07 5단계)도 같은 행들을 묶어 만들고 저장하지 않습니다.
+순번은 `virtual_device` 행을 잡은 채 `last_event_seq + 1`로 붙이고 같은 트랜잭션에서 이 행을 넣습니다. 보내는 묶음은 남은 행을 순번 순으로 100건(안)까지 읽습니다(API-RNT-11의 한도). 확인 순번이 나아갔고 사건이 남았으면 이어서 보냅니다. 봉인된 사건 기록(F-SIM-07 5단계)은 남은 행 전부를 묶어 만들고 저장하지 않습니다.
 
 확인 순번을 받으면 `DELETE … WHERE device_id = ? AND event_seq <= ?`로 지웁니다(3.1). 허가값에 담긴 확인 순번(F-SIM-08 3단계)도 같은 방식입니다. 재부팅 재현은 이 행들을 지우지 않습니다(F-SIM-04 A1).
 
@@ -840,7 +840,7 @@ simulator에는 회원의 개인정보가 없습니다. 계정 번호는 ROOT의
 | `virtual_device`, `virtual_location` | 계속 둠 | 지우는 기능이 없음. 지자체가 철거돼도 가상 단말은 연결 대기로 남음 | D-SIM-16, D-SIM-19 |
 | `server_key` | 다음 단말 공통 설정 입력까지 | 지자체 단위 전체 교체라 새 목록에 없는 서명 공개키는 그때 지움. 지자체가 철거돼도 남으며 API-SIM-09에 `isConfigured = false`로 보임 | D-SIM-24·29 |
 | `device_session` | 세션을 버릴 때까지 | 잠금·세션 종료·세션 교체·식별번호 해제 때 지움 | D-SIM-18 |
-| `unlock_attempt` | 난수를 낸 시각부터 하루(안) | 하루 한 번 `ix_unlock_purge`로 지움. 만료된 난수와 임시 개인키도 이때 함께 지움. 상태 보고의 '최근 해제 실행 기록'은 그 안의 것만 담음 | D-SIM-17·30 |
+| `unlock_attempt` | 난수를 낸 시각부터 하루(안) | 하루 한 번 `ix_unlock_purge`로 찾아 지움. 해제 실행이나 결과 사건이 `pending_event`에 남은 행은 rental이 확인할 때까지 남김. 지우면 같은 요청이 다시 왔을 때 해제하지 않은 것처럼 답함(F-SIM-07 A2). 만료된 난수와 임시 개인키도 이때 함께 지움. 상태 보고의 '최근 해제 실행 기록'은 그 안의 것만 담음 | D-SIM-17·30 |
 | `session_request` | 실행한 시각부터 하루(안). 그 뒤에도 같은 단말과 대여의 유효한 세션이 있으면 그 세션이 끝나거나 만료될 때까지 | 하루 한 번 `ix_sreq_purge`로 찾아 지움(3.5). 식별번호를 뗄 때도 지움(안). 지운 뒤에 같은 요청 증명이 다시 오면 유효한 세션이 없어 실행되지 않음 | D-SIM-27 |
 | `pending_event` | 확인 순번을 받을 때까지 | 확인 순번까지 지움. 식별번호를 뗀 단말에 남은 것은 콘솔에 보이며 지우지 않음 | S1, F-SIM-11 E3 |
 | `lock_result`, `lock_gps_point` | 다음 잠금까지 | 다음 잠금 결과로 덮어씀. 식별번호를 뗄 때 지움(안) | D-SIM-12, D-SIM-15 |

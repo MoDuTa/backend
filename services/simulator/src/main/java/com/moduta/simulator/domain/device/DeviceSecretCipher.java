@@ -17,7 +17,12 @@ public final class DeviceSecretCipher {
 
     /** 암호문에 함께 묶는 값의 종류. 다른 종류의 자리에 옮겨 넣은 암호문은 풀리지 않는다. */
     public enum SecretType {
-        DEVICE_PRIVATE_KEY
+        DEVICE_PRIVATE_KEY,
+        EPHEMERAL_PRIVATE_KEY,
+        /** 잠금 결과의 검증 자료로 옮긴 세션 키도 이 종류다(ERD 3.1). */
+        SESSION_KEY,
+        /** 저장하지 않는 값. 앱에 주는 후보 번호다(ERD 2장). */
+        CANDIDATE
     }
 
     private static final Pattern KEY_ID = Pattern.compile("[a-z0-9]{1,20}");

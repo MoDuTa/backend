@@ -50,6 +50,7 @@ class AssetClientTest {
     static void regionPorts(DynamicPropertyRegistry registry) {
         registry.add("moduta.local.ports.bike.region-001", REGION_1::getPort);
         registry.add("moduta.local.ports.station.region-001", REGION_1::getPort);
+        registry.add("moduta.local.ports.gateway.central", REGION_1::getPort);
     }
 
     @Test

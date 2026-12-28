@@ -15,6 +15,13 @@ public interface AnomalySettingRepository extends Repository<AnomalySetting, Ano
     List<AnomalySetting> findByTargetTypeAndTargetIdInOrderByTurnedOnAtAscAnomalyTypeAsc(
             AnomalyTargetType targetType, Collection<String> targetIds);
 
+    /** 가상 단말에 켜진 재현 전부 */
+    default Set<AnomalyType> findDeviceAnomalies(String deviceId) {
+        return findByTargetTypeAndTargetId(AnomalyTargetType.DEVICE, deviceId).stream()
+                .map(AnomalySetting::getAnomalyType)
+                .collect(Collectors.toSet());
+    }
+
     /** 결제 시뮬레이터에 켜진 재현 전부. 한 요청 안에서 판정이 엇갈리지 않게 한 번에 읽는다. */
     default Set<AnomalyType> findPgAnomalies() {
         return findByTargetTypeAndTargetId(AnomalyTargetType.PG, AnomalySetting.PG_TARGET_ID).stream()

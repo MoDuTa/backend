@@ -35,6 +35,17 @@ public class DeviceTestConfig {
         return new DeviceFixture(jdbc, loadKeys, bikeChange, stationChange);
     }
 
+    @Bean
+    AppFixture appFixture(
+            DeviceFixture devices,
+            ReplaceServerKeys serverKeys,
+            FindCandidates find,
+            RespondToPermitToken respond,
+            UnlockWithPermit unlock,
+            HandleSessionRequest handle) {
+        return new AppFixture(devices, serverKeys, find, respond, unlock, handle);
+    }
+
     public record DeviceFixture(
             JdbcClient jdbc, LoadDeviceKeys loadKeys, ApplyBikeChange bikeChange, ApplyStationChange stationChange) {
 

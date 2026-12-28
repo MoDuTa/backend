@@ -3,6 +3,7 @@ package com.moduta.simulator.domain.serverkey;
 import java.sql.Array;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -39,6 +40,28 @@ public class ServerKeyRepository {
                 .param("sealKey", keys.getSealKey())
                 .param("operatorId", operatorId)
                 .update();
+    }
+
+    /** 그 지자체에 등록된 키 ID의 서명 공개키. 없으면 null(F-SIM-07 E1, F-SIM-08 E1) */
+    public byte @Nullable [] findSignKey(String tenantId, String keyId) {
+        return findKey(tenantId, "SIGN", keyId);
+    }
+
+    /** 그 지자체의 봉인 공개키. 서명 키와 함께 저장하므로 서명 키가 있으면 있다. */
+    public byte @Nullable [] findSealKey(String tenantId) {
+        return findKey(tenantId, "SEAL", "SEAL");
+    }
+
+    private byte @Nullable [] findKey(String tenantId, String keyUse, String keyId) {
+        return jdbc.sql("""
+                SELECT public_key FROM server_key WHERE tenant_id = :tenantId AND key_use = :keyUse AND key_id = :keyId
+                """)
+                .param("tenantId", tenantId)
+                .param("keyUse", keyUse)
+                .param("keyId", keyId)
+                .query((rs, row) -> rs.getBytes("public_key"))
+                .optional()
+                .orElse(null);
     }
 
     /** 키가 저장된 지자체마다 하나. 지자체 번호 순서다. */
