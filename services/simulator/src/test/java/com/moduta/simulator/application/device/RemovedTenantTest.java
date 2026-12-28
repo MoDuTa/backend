@@ -17,6 +17,7 @@ import com.moduta.simulator.application.port.BikePort;
 import com.moduta.simulator.application.port.DeviceMessagePort;
 import com.moduta.simulator.application.port.StationPort;
 import com.moduta.simulator.application.port.VersionPage;
+import com.moduta.simulator.domain.device.DueReport;
 import com.moduta.simulator.domain.device.TestKeys;
 import java.util.List;
 import java.util.Map;
@@ -157,7 +158,8 @@ class RemovedTenantTest {
         clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
         String removed = fixture.linked("002-000001");
 
-        assertThat(sendStatusReport.execute(removed)).isNull();
+        assertThat(sendStatusReport.execute(new DueReport(removed, "001-000001")))
+                .isNull();
 
         verifyNoInteractions(rental);
         assertThat(fixture.device(removed)).containsEntry("last_report_at", null);

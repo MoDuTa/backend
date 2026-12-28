@@ -36,12 +36,12 @@ public class PlaceTenantBikes {
 
     @Transactional
     public PlaceTenantBikesResult execute(String operatorId, String tenantId) {
-        // 대여소를 모두 잡고 센다. 두 요청이 겹쳐도 거치대 수를 넘지 않는다
+        // 대여소와 단말을 모두 잡고 센다. 두 요청이 겹쳐도 거치대 수를 넘지 않고, 기다리는 사이 도착한 자전거도 센다
         List<String> stationIds = stations.lockOperating(tenantId);
-        // 대여소를 기다리는 사이 도착한 자전거도 세도록 잡은 뒤에 읽는다
+        List<String> deviceIds = devices.lockInWarehouse(tenantId);
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         List<StationSpace> spaces = stations.findSpaces(stationIds, now);
-        List<PlacementCandidate> candidates = devices.findCandidates(devices.lockInWarehouse(tenantId), true);
+        List<PlacementCandidate> candidates = devices.findCandidates(deviceIds, true);
         List<String> placeable = candidates.stream()
                 .filter(PlacementCandidate::isPlaceable)
                 .map(PlacementCandidate::deviceId)

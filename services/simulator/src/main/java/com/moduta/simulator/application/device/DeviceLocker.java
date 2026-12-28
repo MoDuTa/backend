@@ -1,7 +1,9 @@
 package com.moduta.simulator.application.device;
 
+import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.application.device.LeverLocker.LeverLock;
+import com.moduta.simulator.domain.SimulatorErrorCode;
 import com.moduta.simulator.domain.anomaly.AnomalySettingRepository;
 import com.moduta.simulator.domain.copy.StationCopyRepository;
 import com.moduta.simulator.domain.device.VirtualDevice;
@@ -13,6 +15,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
@@ -48,22 +51,51 @@ class DeviceLocker {
     /** 식별번호가 연결되지 않은 단말이면 null이다. */
     @Nullable
     SettledDevice lock(String deviceId) {
-        VirtualDevice device = lockRow(deviceId);
+        return lock(deviceId, null);
+    }
+
+    /**
+     * 옮길 대여소까지 함께 잡는다.
+     *
+     * @param destinationId 옮길 대여소. 대여소로 옮기지 않으면 null
+     */
+    @Nullable
+    SettledDevice lock(String deviceId, @Nullable String destinationId) {
+        VirtualDevice device = lockRow(deviceId, destinationId);
         return device == null
                 ? null
                 : settle(new LockedCandidate(device, false, anomalySettings.findDeviceAnomalies(deviceId)));
     }
 
-    /**
-     * 단말 행만 잠근다. 도착을 확정하면 그 대여소의 외래 키도 잡으므로, 대여소로 가는 단말이면 대여소를 먼저 잡는다. 놓기와 순서가 같아야 서로 기다리지 않는다(ERD 3.2).
-     */
+    /** 단말 행만 잠근다. 도착은 {@link #settle}로 반영한다. */
     @Nullable
     VirtualDevice lockRow(String deviceId) {
-        String arrivingId = locations.findMovingTo(deviceId);
-        if (arrivingId != null) {
-            stations.lockForPlacement(List.of(arrivingId));
+        return lockRow(deviceId, null);
+    }
+
+    /**
+     * 대여소를 번호순으로 먼저 잡고 단말을 잠근다. 도착을 확정하면 그 대여소의 외래 키도 잡으므로 지금 가고 있는 대여소도 함께 잡는다. 놓기와 순서가 같아야 서로 기다리지
+     * 않는다(ERD 3.2).
+     *
+     * <p>기다리는 사이 다른 요청이 이동의 목적지를 바꿨으면 모두 놓고 다시 잡는다. 대여소를 더 잡으면 순서가 뒤바뀐다.
+     */
+    private @Nullable VirtualDevice lockRow(String deviceId, @Nullable String destinationId) {
+        devices.markLocks();
+        while (true) {
+            List<String> stationIds = Stream.of(locations.findMovingTo(deviceId), destinationId)
+                    .filter(Objects::nonNull)
+                    .toList();
+            List<String> locked = stationIds.isEmpty() ? List.of() : stations.lockForPlacement(stationIds);
+            if (destinationId != null && !locked.contains(destinationId)) {
+                throw new BusinessException(SimulatorErrorCode.SIM_STATION_NOT_FOUND);
+            }
+            VirtualDevice device = devices.lockLinked(deviceId);
+            String arrivingId = locations.findMovingTo(deviceId);
+            if (arrivingId == null || stationIds.contains(arrivingId)) {
+                return device;
+            }
+            devices.releaseLocks();
         }
-        return devices.lockLinked(deviceId);
     }
 
     /** {@link #lockRow}로 잠근 단말에 도착을 반영한다. */

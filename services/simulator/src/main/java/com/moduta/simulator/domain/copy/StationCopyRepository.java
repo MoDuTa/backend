@@ -83,7 +83,7 @@ public class StationCopyRepository {
     /**
      * 대여소마다 지금 놓인 수를 센다. {@link #lockOperating}으로 잡은 뒤에 센다. 잡기 전에 세면 함께 놓는 요청의 결과를 놓친다.
      *
-     * @param now 대여소를 잡은 뒤에 읽은 DB 시각. 도착 시각이 지난 단말은 아직 확정하지 않았어도 놓인 것으로 센다
+     * @param now 놓을 단말까지 잡은 뒤에 읽은 DB 시각. 도착 시각이 지난 단말은 아직 확정하지 않았어도 놓인 것으로 센다
      */
     public List<StationSpace> findSpaces(Collection<String> stationIds, OffsetDateTime now) {
         return jdbc.sql("""

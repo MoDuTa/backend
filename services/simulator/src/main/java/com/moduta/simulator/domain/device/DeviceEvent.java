@@ -15,6 +15,9 @@ public final class DeviceEvent {
 
     private final String deviceId;
     private final long eventSeq;
+    /** 사건이 생긴 때에 연결된 지자체. 이 지자체의 rental에만 보낸다(D-SIM-43). */
+    private final String tenantId;
+
     private final DeviceEventType eventType;
     private final @Nullable String rentalId;
     private final @Nullable String requestId;

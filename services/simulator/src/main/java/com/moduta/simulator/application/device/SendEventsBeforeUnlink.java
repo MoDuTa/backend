@@ -5,6 +5,7 @@ import com.moduta.simulator.domain.device.VirtualDeviceRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * F-SIM-11 자산 사본 반영(E3). 식별번호를 떼면 사건을 보낼 수 없으므로 떼기 전에 남은 사건을 한 번 더 보낸다.
@@ -18,11 +19,15 @@ import org.springframework.stereotype.Service;
 public class SendEventsBeforeUnlink {
 
     private final VirtualDeviceRepository devices;
+    private final DeviceLocker deviceLocker;
     private final SendEvents sendEvents;
+    private final TransactionTemplate transaction;
 
     public void execute(BikeSnapshot bike) {
-        for (String deviceId : devices.findUnlinkingWithEvents(bike.bikeNo(), bike.keyFingerprint(), bike.version())) {
+        for (String deviceId : devices.findUnlinking(bike.bikeNo(), bike.keyFingerprint(), bike.version())) {
             try {
+                // 식별번호를 떼면 예약도 지워진다. 이미 도착했으면 예약한 잠금을 먼저 한다
+                transaction.executeWithoutResult(status -> deviceLocker.lock(deviceId));
                 String failure = sendEvents.execute(deviceId);
                 if (failure != null) {
                     log.warn("식별번호를 떼기 전에 사건을 보내지 못했습니다. deviceId={} 까닭: {}", deviceId, failure);

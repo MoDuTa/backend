@@ -75,8 +75,7 @@ public class SendEvents {
             } catch (RemoteCallException e) {
                 return report.tenantId() + " " + e.getMessage();
             }
-            if (!Boolean.TRUE.equals(
-                    transaction.execute(status -> applyAck(deviceId, report.firstEventSeq(), ackSeq)))) {
+            if (!Boolean.TRUE.equals(transaction.execute(status -> applyAck(deviceId, report, ackSeq)))) {
                 return report.tenantId() + " rental의 확인 순번이 나아가지 않음";
             }
         }
@@ -95,7 +94,7 @@ public class SendEvents {
                 || anomalySettings.findDeviceAnomalies(deviceId).contains(AnomalyType.LTE_DOWN)) {
             return Optional.empty();
         }
-        List<DeviceEvent> events = pendingEvents.findOldest(deviceId, MAX_EVENTS);
+        List<DeviceEvent> events = pendingEvents.findOldest(deviceId, device.getTenantId(), MAX_EVENTS);
         if (events.isEmpty()) {
             return Optional.empty();
         }
@@ -114,9 +113,9 @@ public class SendEvents {
      *
      * @return 미전송 사건이 줄었는지. 다른 pod가 먼저 확인받아 지웠어도 줄어든 것이다
      */
-    private boolean applyAck(String deviceId, long firstEventSeq, long ackSeq) {
-        return eventLog.acknowledge(deviceId, ackSeq)
-                || pendingEvents.findOldest(deviceId, 1).stream()
-                        .noneMatch(event -> event.getEventSeq() == firstEventSeq);
+    private boolean applyAck(String deviceId, Report report, long ackSeq) {
+        return eventLog.acknowledge(deviceId, report.tenantId(), ackSeq)
+                || pendingEvents.findOldest(deviceId, report.tenantId(), 1).stream()
+                        .noneMatch(event -> event.getEventSeq() == report.firstEventSeq());
     }
 }

@@ -9,7 +9,6 @@ import com.moduta.simulator.domain.SimulatorErrorCode;
 import com.moduta.simulator.domain.action.ConsoleAction;
 import com.moduta.simulator.domain.action.ConsoleActionRepository;
 import com.moduta.simulator.domain.action.ConsoleTargetType;
-import com.moduta.simulator.domain.copy.StationCopyRepository;
 import com.moduta.simulator.domain.device.BeaconSighting;
 import com.moduta.simulator.domain.device.BikeOperation;
 import com.moduta.simulator.domain.device.Destination;
@@ -39,7 +38,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class OperateBike {
 
-    private final StationCopyRepository stations;
     private final VirtualDeviceRepository devices;
     private final VirtualLocationRepository locations;
     private final DeviceLocker deviceLocker;
@@ -54,8 +52,7 @@ public class OperateBike {
             throw new BusinessException(SimulatorErrorCode.SIM_DEVICE_NOT_LINKED);
         }
         Destination destination = command.getDestination();
-        lockStations(deviceId, destination == null ? null : destination.stationId());
-        SettledDevice settled = deviceLocker.lock(deviceId);
+        SettledDevice settled = deviceLocker.lock(deviceId, destination == null ? null : destination.stationId());
         if (settled == null || !settled.locked().device().getBikeNo().equals(command.getBikeNo())) {
             // 잠금을 기다리는 사이 식별번호를 떼거나 다른 자전거에 이었다
             throw new BusinessException(SimulatorErrorCode.SIM_DEVICE_NOT_LINKED);
@@ -78,23 +75,6 @@ public class OperateBike {
         }
         record(command, deviceId, lock, settled.now());
         return result(deviceId, lock);
-    }
-
-    /**
-     * 대여소를 단말보다 먼저 잡는다. 놓기와 순서가 같아야 서로 기다리지 않는다. 앞선 이동의 도착을 확정할 때 그 대여소의 외래 키도 잡으므로 함께 번호순으로 잡는다(ERD
-     * 3.2).
-     */
-    private void lockStations(String deviceId, @Nullable String destinationId) {
-        if (destinationId == null) {
-            // 앞선 이동의 도착 대여소 하나뿐이라 단말을 잠글 때 먼저 잡는다
-            return;
-        }
-        String arrivingId = locations.findMovingTo(deviceId);
-        List<String> locked = stations.lockForPlacement(
-                arrivingId == null ? List.of(destinationId) : List.of(arrivingId, destinationId));
-        if (!locked.contains(destinationId)) {
-            throw new BusinessException(SimulatorErrorCode.SIM_STATION_NOT_FOUND);
-        }
     }
 
     /** 옮긴다. 바로 도착하고 잠그기까지 있으면 이어서 잠근다. */

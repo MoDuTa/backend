@@ -1,6 +1,5 @@
 package com.moduta.simulator.application.device;
 
-import com.moduta.common.core.deployment.ModutaProperties;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.simulator.application.device.DeviceLocker.SettledDevice;
 import com.moduta.simulator.application.port.DeviceMessagePort;
@@ -10,6 +9,7 @@ import com.moduta.simulator.domain.device.BeaconSighting;
 import com.moduta.simulator.domain.device.DeviceEvent;
 import com.moduta.simulator.domain.device.DeviceSession;
 import com.moduta.simulator.domain.device.DeviceSessionRepository;
+import com.moduta.simulator.domain.device.DueReport;
 import com.moduta.simulator.domain.device.PendingEventRepository;
 import com.moduta.simulator.domain.device.SignedValue;
 import com.moduta.simulator.domain.device.UnlockAttemptRepository;
@@ -59,16 +59,17 @@ public class SendStatusReport {
     private final DeviceSigner signer;
     private final BleProperties ble;
     private final DeviceMessagePort rental;
-    private final ModutaProperties deployment;
     private final TransactionTemplate transaction;
 
     /**
      * 상태 보고를 한 번 보낸다.
      *
+     * @param due 보고할 때가 되어 집은 단말
      * @return 보내지 못한 지자체와 까닭. 보냈거나 보낼 것이 없었으면 null
      */
-    public @Nullable String execute(String deviceId) {
-        Optional<Report> prepared = Objects.requireNonNull(transaction.execute(status -> prepare(deviceId)));
+    public @Nullable String execute(DueReport due) {
+        String deviceId = due.deviceId();
+        Optional<Report> prepared = Objects.requireNonNull(transaction.execute(status -> prepare(due)));
         if (prepared.isEmpty()) {
             return null;
         }
@@ -81,14 +82,15 @@ public class SendStatusReport {
         }
         // 보내는 사이 식별번호를 뗐어도 반영한다. 순번은 자전거가 아니라 단말에 붙는다
         transaction.executeWithoutResult(status -> {
-            eventLog.acknowledge(deviceId, ackSeq);
+            eventLog.acknowledge(deviceId, report.tenantId(), ackSeq);
             devices.recordReport(deviceId, report.reportedAt());
         });
         return null;
     }
 
-    /** 식별번호를 뗐거나 LTE 끊김 재현이거나(E1) 배포 설정에서 뺀 지자체면 비어 있다. LTE가 끊겨도 도착과 비콘 인식은 그대로 반영한다. */
-    private Optional<Report> prepare(String deviceId) {
+    /** 식별번호를 뗐거나 다른 자전거에 이었거나 LTE 끊김 재현이면(E1) 비어 있다. LTE가 끊겨도 도착과 비콘 인식은 그대로 반영한다. */
+    private Optional<Report> prepare(DueReport due) {
+        String deviceId = due.deviceId();
         SettledDevice settled = deviceLocker.lock(deviceId);
         if (settled == null) {
             return Optional.empty();
@@ -100,12 +102,12 @@ public class SendStatusReport {
         BeaconSighting recent = beacons.scan(device, location, now)
                 .orRecent(location.getRecentBeacons())
                 .seenSince(device.getBootedAt());
-        // 집은 뒤에 배포 설정에서 뺀 지자체의 자전거로 이어졌을 수 있다
-        if (locked.has(AnomalyType.LTE_DOWN) || !deployment.tenants().contains(device.getTenantId())) {
+        // 집은 뒤에 이어진 자전거는 자기 차례에 보고한다. 배포 설정에서 뺀 지자체의 자전거일 수도 있다
+        if (locked.has(AnomalyType.LTE_DOWN) || !device.getBikeNo().equals(due.bikeNo())) {
             return Optional.empty();
         }
         DeviceSession session = sessions.find(deviceId);
-        List<DeviceEvent> events = pendingEvents.findOldest(deviceId, MAX_EVENTS);
+        List<DeviceEvent> events = pendingEvents.findOldest(deviceId, device.getTenantId(), MAX_EVENTS);
         byte[] body = DeviceMessages.bytes(DeviceMessages.statusReport(
                 device,
                 session != null && session.getSessionKeyEnc() != null,

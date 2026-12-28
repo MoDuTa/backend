@@ -2,6 +2,7 @@ package com.moduta.simulator.application.device;
 
 import com.moduta.common.core.deployment.ModutaProperties;
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.simulator.domain.device.DueReport;
 import com.moduta.simulator.domain.device.VirtualDeviceRepository;
 import java.time.Clock;
 import java.time.Duration;
@@ -52,7 +53,7 @@ public class SendDueStatusReports {
         Map<String, Integer> failures = new ConcurrentSkipListMap<>();
         int claimed = 0;
         while (clock.instant().isBefore(stopAt)) {
-            List<String> due = Objects.requireNonNull(
+            List<DueReport> due = Objects.requireNonNull(
                     transaction.execute(status -> devices.claimDueForReport(deployment.tenants(), now, BATCH)));
             if (due.isEmpty()) {
                 break;
@@ -67,11 +68,11 @@ public class SendDueStatusReports {
     }
 
     /** 모두 끝날 때까지 기다린다. */
-    private void sendAll(List<String> deviceIds, Map<String, Integer> failures) {
+    private void sendAll(List<DueReport> reports, Map<String, Integer> failures) {
         try (ExecutorService senders = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (String deviceId : deviceIds) {
+            for (DueReport due : reports) {
                 senders.execute(() -> {
-                    String failure = send(deviceId);
+                    String failure = send(due);
                     if (failure != null) {
                         failures.merge(failure, 1, Integer::sum);
                     }
@@ -80,11 +81,11 @@ public class SendDueStatusReports {
         }
     }
 
-    private @Nullable String send(String deviceId) {
+    private @Nullable String send(DueReport due) {
         try {
-            return sendStatusReport.execute(deviceId);
+            return sendStatusReport.execute(due);
         } catch (RuntimeException e) {
-            log.error("가상 단말의 상태 보고를 보내지 못했습니다. deviceId={}", deviceId, e);
+            log.error("가상 단말의 상태 보고를 보내지 못했습니다. deviceId={}", due.deviceId(), e);
             return e.getClass().getSimpleName();
         }
     }

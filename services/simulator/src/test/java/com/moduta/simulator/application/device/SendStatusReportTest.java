@@ -16,6 +16,7 @@ import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.simulator.application.port.DeviceMessagePort;
+import com.moduta.simulator.domain.device.DueReport;
 import com.moduta.simulator.domain.device.LocationType;
 import com.moduta.simulator.domain.device.SignedValue;
 import com.moduta.simulator.domain.device.TestRental;
@@ -87,7 +88,7 @@ class SendStatusReportTest {
             return 2L;
         });
 
-        assertThat(sendStatusReport.execute(deviceId)).isNull();
+        assertThat(sendStatusReport.execute(new DueReport(deviceId, BIKE))).isNull();
 
         ArgumentCaptor<String> deviceKey = ArgumentCaptor.captor();
         ArgumentCaptor<SignedValue> message = ArgumentCaptor.captor();
@@ -196,7 +197,7 @@ class SendStatusReportTest {
         app.devices().turnOn("DEVICE", deviceId, "LTE_DOWN");
         moveTo(600);
 
-        assertThat(sendStatusReport.execute(deviceId)).isNull();
+        assertThat(sendStatusReport.execute(new DueReport(deviceId, BIKE))).isNull();
 
         verify(rental, never()).sendStatusReport(any(), any(), any(), any());
         assertThat(app.pendingSeqs()).containsExactly(1L, 2L, 3L);
@@ -208,7 +209,7 @@ class SendStatusReportTest {
     void sendsAfterLteRecovers() {
         app.rent(RENTAL);
         app.devices().turnOn("DEVICE", deviceId, "LTE_DOWN");
-        assertThat(sendStatusReport.execute(deviceId)).isNull();
+        assertThat(sendStatusReport.execute(new DueReport(deviceId, BIKE))).isNull();
         verify(rental, never()).sendStatusReport(any(), any(), any(), any());
         app.devices().jdbc().sql("DELETE FROM anomaly_setting").update();
         when(rental.sendStatusReport(any(), any(), any(), any())).thenReturn(2L);
@@ -264,7 +265,9 @@ class SendStatusReportTest {
         when(rental.sendStatusReport(any(), any(), any(), any()))
                 .thenThrow(RemoteCallException.error("gateway", 503, null));
 
-        assertThat(sendStatusReport.execute(deviceId)).startsWith("001 ").contains("503");
+        assertThat(sendStatusReport.execute(new DueReport(deviceId, BIKE)))
+                .startsWith("001 ")
+                .contains("503");
 
         assertThat(app.pendingSeqs()).containsExactly(1L, 2L);
         assertThat(app.devices().device(deviceId)).containsEntry("last_report_at", null);
@@ -282,7 +285,7 @@ class SendStatusReportTest {
             return 1L;
         });
 
-        sendStatusReport.execute(deviceId);
+        sendStatusReport.execute(new DueReport(deviceId, BIKE));
 
         assertThat(lastReportAt()).isEqualTo(START.plusSeconds(1_200));
         assertThat(app.devices().device(deviceId)).containsEntry("acked_seq", 2L);
@@ -323,14 +326,24 @@ class SendStatusReportTest {
     void skipsUnlinkedDevice() {
         app.devices().changeBike(BIKE, 2, null);
 
-        assertThat(sendStatusReport.execute(deviceId)).isNull();
+        assertThat(sendStatusReport.execute(new DueReport(deviceId, BIKE))).isNull();
 
         verify(rental, never()).sendStatusReport(any(), any(), any(), any());
     }
 
+    @Test
+    @DisplayName("F-SIM-10 2단계 집은 뒤 다른 자전거에 이어진 단말은 새 자전거의 차례가 될 때까지 보고하지 않는다")
+    void skipsDeviceMovedToOtherBike() {
+        assertThat(sendStatusReport.execute(new DueReport(deviceId, "001-000999")))
+                .isNull();
+
+        verify(rental, never()).sendStatusReport(any(), any(), any(), any());
+        assertThat(app.devices().device(deviceId)).containsEntry("last_report_at", null);
+    }
+
     /** 한 번 보내고 마지막에 보낸 상태 보고를 푼다. */
     private JsonNode report() {
-        assertThat(sendStatusReport.execute(deviceId)).isNull();
+        assertThat(sendStatusReport.execute(new DueReport(deviceId, BIKE))).isNull();
         ArgumentCaptor<SignedValue> message = ArgumentCaptor.captor();
         verify(rental, atLeastOnce()).sendStatusReport(any(), any(), message.capture(), any());
         return TestRental.json(message.getValue());

@@ -69,7 +69,8 @@ public class RespondToPermitToken {
         }
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
         VirtualDevice device = candidate.device();
-        List<DeviceEvent> pending = pendingEvents.findOldest(device.getDeviceId(), Integer.MAX_VALUE);
+        List<DeviceEvent> pending =
+                pendingEvents.findOldest(device.getDeviceId(), device.getTenantId(), Integer.MAX_VALUE);
         ObjectNode response = respond(candidate, token, pending, now);
         return RespondToPermitTokenResult.builder()
                 .result(Outcome.OK)

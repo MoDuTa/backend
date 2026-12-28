@@ -118,7 +118,7 @@ public class VirtualDeviceRepository {
     /**
      * 연결 대기 단말에 같은 공개키의 자전거를 연결한다. 그런 자전거가 여럿이면 식별번호가 가장 작은 것이다(D-SIM-38).
      *
-     * <p>상태 보고가 한꺼번에 몰리지 않게 첫 보고 시각을 10분 안에서 흩어 정한다. 이전 연결 때 보내지 못한 사건이 남아 있으면 다시 보내게 한다.
+     * <p>상태 보고가 한꺼번에 몰리지 않게 첫 보고 시각을 10분 안에서 흩어 정한다. 이전 연결 때 보내지 못한 그 지자체의 사건이 남아 있으면 다시 보내게 한다.
      *
      * @return 연결한 단말 수
      */
@@ -130,7 +130,8 @@ public class VirtualDeviceRepository {
                     SET bike_no = t.bike_no, tenant_id = left(t.bike_no, 3), linked_at = :now,
                         next_report_at = CAST(:now AS timestamptz) + random() * interval '10 minutes',
                         next_event_send_at = CASE
-                            WHEN EXISTS (SELECT 1 FROM pending_event p WHERE p.device_id = d.device_id)
+                            WHEN EXISTS (SELECT 1 FROM pending_event p
+                                         WHERE p.device_id = d.device_id AND p.tenant_id = left(t.bike_no, 3))
                             THEN CAST(:now AS timestamptz) END
                     FROM (SELECT w.device_id, min(b.bike_no) AS bike_no
                           FROM virtual_device w JOIN bike_copy b ON b.key_fingerprint = w.key_fingerprint
@@ -149,6 +150,16 @@ public class VirtualDeviceRepository {
                 .query(String.class)
                 .optional()
                 .orElse(null);
+    }
+
+    /** 이 뒤로 잡는 행 잠금을 {@link #releaseLocks}로 놓을 수 있게 표시한다. */
+    public void markLocks() {
+        jdbc.sql("SAVEPOINT row_locks").update();
+    }
+
+    /** {@link #markLocks} 뒤에 잡은 행 잠금을 모두 놓는다. 그 뒤에 바꾼 값도 되돌아가므로 바꾸기 전에만 부른다. */
+    public void releaseLocks() {
+        jdbc.sql("ROLLBACK TO SAVEPOINT row_locks").update();
     }
 
     /** 가상 단말을 잠그고 읽는다. 없거나 식별번호를 뗐으면 null이다. 한 단말의 변경은 이 잠금으로 차례가 정해진다. */
@@ -226,12 +237,13 @@ public class VirtualDeviceRepository {
                 """).param("ackSeq", ackSeq).param("deviceId", deviceId).update();
     }
 
-    /** 남은 사건이 없으면 다시 보낼 시각을 비운다. */
+    /** 지금 지자체에 보낼 사건이 없으면 다시 보낼 시각을 비운다. */
     public void stopSendingIfNothingPending(String deviceId) {
         jdbc.sql("""
                 UPDATE virtual_device d SET next_event_send_at = NULL
                 WHERE d.device_id = :deviceId
-                  AND NOT EXISTS (SELECT 1 FROM pending_event p WHERE p.device_id = d.device_id)
+                  AND NOT EXISTS (SELECT 1 FROM pending_event p
+                                  WHERE p.device_id = d.device_id AND p.tenant_id = d.tenant_id)
                 """).param("deviceId", deviceId).update();
     }
 
@@ -271,7 +283,7 @@ public class VirtualDeviceRepository {
      *
      * @param tenantIds 배포 설정의 지자체. 철거해 목록에서 뺀 지자체의 단말은 집지 않는다
      */
-    public List<String> claimDueForReport(Collection<String> tenantIds, OffsetDateTime now, int limit) {
+    public List<DueReport> claimDueForReport(Collection<String> tenantIds, OffsetDateTime now, int limit) {
         return jdbc.sql("""
                 WITH due AS MATERIALIZED (
                     SELECT device_id FROM virtual_device
@@ -283,12 +295,12 @@ public class VirtualDeviceRepository {
                 SET next_report_at = d.next_report_at
                     + (floor(EXTRACT(EPOCH FROM CAST(:now AS timestamptz) - d.next_report_at) / 600) + 1) * interval '10 minutes'
                 FROM due WHERE d.device_id = due.device_id
-                RETURNING d.device_id
+                RETURNING d.device_id, d.bike_no
                 """)
                 .param("tenantIds", array(tenantIds))
                 .param("now", now)
                 .param("limit", limit)
-                .query(String.class)
+                .query((rs, row) -> new DueReport(rs.getString("device_id"), rs.getString("bike_no")))
                 .list();
     }
 
@@ -304,18 +316,17 @@ public class VirtualDeviceRepository {
     }
 
     /**
-     * 이 자산 변경을 반영하면 지금 자전거에서 떼일 단말 가운데 미전송 사건이 남은 것(F-SIM-11 E3). 잠그지 않고 읽는다.
+     * 이 자산 변경을 반영하면 지금 자전거에서 떼일 단말(F-SIM-11 E3). 잠그지 않고 읽는다.
      *
      * <p>이미 반영한 변경이면 떼지 않으므로 빈 목록이다.
      *
      * @param fingerprint 그 자전거의 새 공개키 지문. 공개키가 비어 왔으면 null
      */
-    public List<String> findUnlinkingWithEvents(String bikeNo, @Nullable String fingerprint, long bikeVersion) {
+    public List<String> findUnlinking(String bikeNo, @Nullable String fingerprint, long bikeVersion) {
         return jdbc.sql("""
                 SELECT d.device_id FROM virtual_device d
                 WHERE ((d.bike_no = :bikeNo AND d.key_fingerprint IS DISTINCT FROM CAST(:print AS text))
                        OR (d.key_fingerprint = CAST(:print AS text) AND d.bike_no > :bikeNo))
-                  AND EXISTS (SELECT 1 FROM pending_event p WHERE p.device_id = d.device_id)
                   AND NOT EXISTS (SELECT 1 FROM bike_copy b WHERE b.bike_no = :bikeNo AND b.bike_version >= :version)
                 ORDER BY d.device_id
                 """)

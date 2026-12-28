@@ -52,6 +52,7 @@ class DeviceEventLog {
             signed.add(DeviceEvent.builder()
                     .deviceId(device.getDeviceId())
                     .eventSeq(eventSeq)
+                    .tenantId(device.getTenantId())
                     .eventType(draft.eventType())
                     .rentalId(draft.rentalId())
                     .requestId(draft.requestId())
@@ -73,15 +74,19 @@ class DeviceEventLog {
     }
 
     /**
-     * rental이 확인한 순번까지 미전송 사건을 지운다.
+     * rental이 확인한 순번까지 그 지자체의 미전송 사건을 지운다.
      *
-     * @return 확인 순번이 나아갔는지. 늦게 온 작은 순번이면 아무것도 바꾸지 않는다
+     * <p>확인 순번은 지자체의 rental마다 따로 센다. 다른 지자체에서 더 큰 순번을 받은 뒤에 돌아왔을 수 있어, 마지막 확인 순번보다 작아도 지울 사건이 있으면 지운다.
+     *
+     * @param tenantId 확인한 rental의 지자체
+     * @return 확인 순번이 나아갔거나 사건을 지웠는지. 늦게 온 작은 순번이면 아무것도 바꾸지 않는다
      */
-    boolean acknowledge(String deviceId, long ackSeq) {
-        if (devices.acknowledgeIfHigher(deviceId, ackSeq) == 0) {
+    boolean acknowledge(String deviceId, String tenantId, long ackSeq) {
+        int advanced = devices.acknowledgeIfHigher(deviceId, ackSeq);
+        int deleted = pendingEvents.deleteUpTo(deviceId, tenantId, ackSeq);
+        if (advanced + deleted == 0) {
             return false;
         }
-        pendingEvents.deleteUpTo(deviceId, ackSeq);
         devices.stopSendingIfNothingPending(deviceId);
         return true;
     }

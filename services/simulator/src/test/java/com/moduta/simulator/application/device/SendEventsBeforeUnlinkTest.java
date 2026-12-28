@@ -19,7 +19,9 @@ import com.moduta.simulator.application.port.BikePort;
 import com.moduta.simulator.application.port.DeviceMessagePort;
 import com.moduta.simulator.application.port.StationPort;
 import com.moduta.simulator.application.port.VersionPage;
+import com.moduta.simulator.domain.device.SignedValue;
 import com.moduta.simulator.domain.device.TestKeys;
+import com.moduta.simulator.domain.device.TestRental;
 import com.moduta.simulator.infra.event.consume.BikeAssetChangedHandler;
 import java.util.Base64;
 import java.util.List;
@@ -28,6 +30,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -101,6 +104,30 @@ class SendEventsBeforeUnlinkTest {
         assertThat(app.devices().device(deviceId)).containsEntry("bike_no", null);
         assertThat(app.pendingSeqs()).containsExactly(1L);
         assertThat(getReadiness.execute().getWaitingPendingEventCount()).isOne();
+    }
+
+    @Test
+    @DisplayName("F-SIM-11 E3 D-SIM-41 도착해서 잠글 단말이면 예약한 잠금을 먼저 하고, 그 잠금 결과까지 보낸 뒤 식별번호를 뗀다")
+    void locksArrivedBeforeUnlink() {
+        app.devices().jdbc().sql("DELETE FROM pending_event").update();
+        app.devices().open(deviceId);
+        app.devices().startMoving(deviceId);
+        clock.moveTo(START.plusMinutes(10).toZonedDateTime());
+        when(rental.sendEvents(any(), any(), any(), any())).thenReturn(2L);
+
+        change(2, null);
+
+        ArgumentCaptor<List<SignedValue>> events = ArgumentCaptor.captor();
+        verify(rental).sendEvents(eq(BIKE), any(), any(), events.capture());
+        assertThat(events.getValue())
+                .singleElement()
+                .satisfies(event -> assertThat(
+                                TestRental.json(event).get("eventType").asString())
+                        .isEqualTo("LOCK_RESULT"));
+        assertThat(app.devices().device(deviceId))
+                .containsEntry("bike_no", null)
+                .containsEntry("lock_state", "LOCKED");
+        assertThat(app.pendingSeqs()).isEmpty();
     }
 
     @Test

@@ -183,9 +183,11 @@ public class DeviceTestConfig {
         public void addPendingEvent(String deviceId) {
             jdbc.sql("""
                     INSERT INTO pending_event
-                        (device_id, event_seq, event_type, rental_id, boot_no, elapsed_ms, signed_body, signature, occurred_at)
-                    VALUES (?, 1, 'SESSION_END', 'R1', 1, 0, '\\x01', ?, now())
-                    """).param(deviceId).param(new byte[64]).update();
+                        (device_id, event_seq, tenant_id, event_type, rental_id, boot_no, elapsed_ms, signed_body, signature,
+                         occurred_at)
+                    SELECT device_id, 1, tenant_id, 'SESSION_END', 'R1', 1, 0, '\\x01', ?, now()
+                    FROM virtual_device WHERE device_id = ?
+                    """).param(new byte[64]).param(deviceId).update();
         }
 
         public void turnOn(String targetType, String targetId, String anomalyType) {

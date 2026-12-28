@@ -21,18 +21,22 @@ record HeldRows(JdbcClient jdbc, TransactionTemplate transaction) {
             return Objects.requireNonNull(transaction.execute(status -> {
                 hold(lockSql);
                 Future<T> result = other.submit(call);
-                long giveUpAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-                while (jdbc.sql(
-                                        "SELECT count(*) FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))")
-                                .query(Integer.class)
-                                .single()
-                        == 0) {
-                    assertThat(System.nanoTime()).as("기다리는 요청이 없다").isLessThan(giveUpAt);
-                    LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
-                }
+                awaitWaiting(1);
                 then.run();
                 return result;
             }));
+        }
+    }
+
+    /** 잠금을 기다리는 요청이 {@code count}개가 될 때까지 기다린다. */
+    void awaitWaiting(int count) {
+        long giveUpAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (jdbc.sql("""
+                                SELECT count(*) FROM pg_stat_activity
+                                WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0
+                                """).query(Integer.class).single() < count) {
+            assertThat(System.nanoTime()).as("기다리는 요청이 모자란다").isLessThan(giveUpAt);
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
         }
     }
 

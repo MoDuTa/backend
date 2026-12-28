@@ -46,10 +46,10 @@
 
 | 기능 | 시작 조건·주기 | 복수 pod에서 한 번만 되게 하는 방법 | 예외 흐름 |
 |---|---|---|---|
-| S1 사건 기록 보내기 | 사건이 생기면 바로. 확인 순번을 받지 못하면 1분마다 다시 | `virtual_device.next_event_send_at`이 지난 단말을 `FOR UPDATE SKIP LOCKED`로 집으면서 1분 뒤로 미는 갱신. 배포 설정의 지자체(`moduta.tenants`)만 집고, 보내기 직전에 한 번 더 확인함. 다시 보낼 때는 50대씩(안) 함께 보내고, 한 대가 실패해도 나머지를 계속 보냄. 실행 잠금 이름은 `S1`. 같은 사건이 두 번 가도 rental이 (단말 공개키, 순번)으로 한 번만 처리 | E1 LTE 끊김 재현이면 보내지 않고 쌓아 둠. E2 rental 무응답이면 1분 뒤 다시 |
+| S1 사건 기록 보내기 | 사건이 생기면 바로. 확인 순번을 받지 못하면 1분마다 다시 | `virtual_device.next_event_send_at`이 지난 단말을 `FOR UPDATE SKIP LOCKED`로 집으면서 1분 뒤로 미는 갱신. 배포 설정의 지자체(`moduta.tenants`)만 집고, 보내기 직전에 한 번 더 확인함. 다시 보낼 때는 50대씩(안) 함께 보내고, 한 대가 실패해도 나머지를 계속 보냄. 실행 잠금 이름은 `S1`. 같은 사건이 두 번 가도 rental이 (단말 공개키, 순번)으로 한 번만 처리. 지금 연결된 지자체에서 생긴 사건만 보냄(D-SIM-43) | E1 LTE 끊김 재현이면 보내지 않고 쌓아 둠. E2 rental 무응답이면 1분 뒤 다시 |
 | S2 비콘 인식 | F-SIM-03 가상 자전거 옮기기·잠그기 4단계, F-SIM-10 상태 보고 보내기 1단계 안에서 실행 | 가상 단말 행 잠금 안에서 실행 | E1 꺼짐 재현이 켜진 비콘은 인식하지 않음 |
-| F-SIM-10 상태 보고 보내기 | 1분마다 GPS 측정과 도착 확인, 10분마다 보고. 시작 시각은 단말마다 흩음 | `next_report_at`이 지난 단말을 `FOR UPDATE SKIP LOCKED`로 집으면서 지금보다 뒤인 첫 10분 자리로 미는 갱신(D-SIM-42). 배포 설정의 지자체(`moduta.tenants`)만 집고, 보내기 직전에 한 번 더 확인함. 100대씩(안) 함께 보내고, 한 대가 실패해도 나머지를 계속 보냄. 실행 잠금 이름은 `F-SIM-10`. 도착 뒤 잠금은 `virtual_location`의 도착 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계 실행 | E1 LTE 끊김 재현이면 보내지 않음. E2 GPS 없음·어긋남 재현을 보고에 반영. E3 rental 무응답이면 다음 주기에 최신값 |
-| F-SIM-11 자산 사본 반영(이벤트) | EV-BIK-01, EV-STN-01 수신([5장](#5-받는-이벤트)) | 사본의 버전이 더 클 때만 바꾸는 갱신. 연결과 해제는 공개키마다 다시 맞춰 두 자전거의 변경이 어느 순서로 와도 결과가 같음(D-SIM-38) | E1 맞는 가상 단말이 없으면 사본만 남김. E2 낮거나 같은 버전은 반영하지 않음. E3 이전 단말의 미전송 사건은 사본을 바꾸기 전에 트랜잭션 밖에서 S1로 한 번 더 보내고 남으면 연결 대기일 때는 [API-SIM-09](#api-sim-09)의 `waitingPendingEventCount`, 다른 자전거에 바로 이어졌을 때는 [API-SIM-07](#api-sim-07)의 `pendingEventCount`에 보임. 이어진 뒤에는 새 자전거의 경로로 다시 보내고, 같은 지자체의 자전거면 rental이 앞 자전거의 대여로 받음(Rent D-RNT-189) |
+| F-SIM-10 상태 보고 보내기 | 1분마다 GPS 측정과 도착 확인, 10분마다 보고. 시작 시각은 단말마다 흩음 | `next_report_at`이 지난 단말을 `FOR UPDATE SKIP LOCKED`로 집으면서 지금보다 뒤인 첫 10분 자리로 미는 갱신(D-SIM-42). 배포 설정의 지자체(`moduta.tenants`)만 집고, 집을 때의 자전거에 그대로 이어져 있을 때만 보냄. 100대씩(안) 함께 보내고, 한 대가 실패해도 나머지를 계속 보냄. 실행 잠금 이름은 `F-SIM-10`. 도착 뒤 잠금은 `virtual_location`의 도착 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계 실행 | E1 LTE 끊김 재현이면 보내지 않음. E2 GPS 없음·어긋남 재현을 보고에 반영. E3 rental 무응답이면 다음 주기에 최신값 |
+| F-SIM-11 자산 사본 반영(이벤트) | EV-BIK-01, EV-STN-01 수신([5장](#5-받는-이벤트)) | 사본의 버전이 더 클 때만 바꾸는 갱신. 연결과 해제는 공개키마다 다시 맞춰 두 자전거의 변경이 어느 순서로 와도 결과가 같음(D-SIM-38) | E1 맞는 가상 단말이 없으면 사본만 남김. E2 낮거나 같은 버전은 반영하지 않음. E3 사본을 바꾸기 전에 트랜잭션 밖에서, 이전 단말이 이미 도착했으면 예약한 잠금을 하고 미전송 사건을 S1로 한 번 더 보냄. 그래도 남으면 연결 대기일 때는 [API-SIM-09](#api-sim-09)의 `waitingPendingEventCount`, 다른 자전거에 바로 이어졌을 때는 [API-SIM-07](#api-sim-07)의 `pendingEventCount`에 보임. 이어진 뒤에는 새 자전거의 경로로 다시 보내고, rental이 앞 자전거의 대여로 받음(Rent D-RNT-189). 다른 지자체의 자전거에 이어졌으면 보내지 않고 남겨 둠(D-SIM-43) |
 | F-SIM-11 자산 사본 반영(사본 대조) | 하루 1회, 02:00부터 지자체별로 시각을 나눔(안). 시작 시각은 설정 키로 바꿈(ERD 3.12). 1분마다 배포 설정의 지자체(`moduta.tenants`) 중 대조할 때가 된 곳을 찾고, 꺼져 있어 지나간 대조는 켜진 뒤 바로 함. 보존 기간이 지난 행 삭제도 여기에 얹음(ERD 6장) | `copy_sync.next_sync_at`을 읽은 값일 때만 다음 날로 미는 갱신. 두 번 돌아도 버전 비교라 결과가 같음 | E4 bike·station 무응답이면 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -458,7 +458,7 @@ Content-Type: application/json
 | 200 | data[].longitude | number | Y | 지금 좌표의 경도 |
 | 200 | data[].lockState | string | N | `LOCKED`, `OPEN` |
 | 200 | data[].hasSession | boolean | N | 세션 보유 |
-| 200 | data[].pendingEventCount | integer | N | 미전송 사건 수 |
+| 200 | data[].pendingEventCount | integer | N | 미전송 사건 수. 다른 지자체에서 생겨 보내지 않고 남겨 둔 사건도 셈(D-SIM-43) |
 | 200 | data[].ackedSeq | integer | N | 마지막 확인 순번 |
 | 200 | data[].lastReportAt | string | Y | rental이 마지막으로 받은 상태 보고의 시각 |
 | 200 | data[].anomalies | object[] | N | 켜진 이상 재현. `anomalyType`, `turnedOnAt` |
@@ -557,7 +557,7 @@ Authorization: Bearer <access-token>
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.waitingDeviceCount | integer | N | 연결 대기 가상 단말 수 |
-| 200 | data.waitingPendingEventCount | integer | N | 연결 대기 가상 단말에 남은 미전송 사건 수. 식별번호를 뗄 때 보내지 못한 것이고, 다시 연결되면 보냄(F-SIM-11 E3) |
+| 200 | data.waitingPendingEventCount | integer | N | 연결 대기 가상 단말에 남은 미전송 사건 수. 식별번호를 뗄 때 보내지 못한 것이고, 그 사건이 생긴 지자체의 자전거에 다시 연결되면 보냄(F-SIM-11 E3, D-SIM-43) |
 | 200 | data.linkedDeviceCount | integer | N | 식별번호가 연결된 가상 단말 수 |
 | 200 | data.serverKeys | object[] | N | 지자체별 단말 공통 설정. 배포 설정의 지자체 목록(`MODUTA_TENANTS`)과 키가 저장된 지자체를 합쳐 지자체마다 하나, 번호 순. 이벤트를 아직 받지 않았거나 키를 넣지 않은 지자체도 나옴(D-SIM-29) |
 | 200 | data.serverKeys[].tenantId | string | N | 지자체 번호 |

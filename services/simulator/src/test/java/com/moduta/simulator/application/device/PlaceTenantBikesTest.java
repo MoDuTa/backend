@@ -15,6 +15,7 @@ import com.moduta.simulator.domain.device.DestinationType;
 import com.moduta.simulator.domain.device.PlaceType;
 import com.moduta.simulator.domain.device.PlacementFailure;
 import com.moduta.simulator.domain.device.PlacementFailure.Reason;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -126,6 +127,28 @@ class PlaceTenantBikesTest {
         PlaceTenantBikesResult result = placing.get(10, TimeUnit.SECONDS);
         assertThat(result.getPlacedCount()).isZero();
         assertThat(result.getRemainingCount()).isOne();
+    }
+
+    @Test
+    @DisplayName("F-SIM-02 A1 ERD 3.2 창고의 단말을 기다리는 사이 도착한 자전거도 놓인 수에 더하고, 놓은 시각은 단말을 잡은 뒤다")
+    void countsBikesArrivedWhileWaitingForDevice() throws Exception {
+        clock.moveTo(DeviceTestConfig.START.toZonedDateTime());
+        fixture.changeStation("001-S1", 1, 2, "OPERATING");
+        moveToStation("001-000001", "001-S1", 60);
+        String waiting = fixture.linked("001-000002");
+        fixture.linked("001-000003");
+        clock.moveTo(DeviceTestConfig.START.plusSeconds(59).toZonedDateTime());
+
+        Future<PlaceTenantBikesResult> placing = rows.whileHolding(
+                "SELECT 1 FROM virtual_device WHERE bike_no = '001-000002' FOR UPDATE",
+                () -> placeTenantBikes.execute(DeviceTestConfig.ROOT, "001"),
+                () -> clock.moveTo(DeviceTestConfig.START.plusSeconds(60).toZonedDateTime()));
+
+        PlaceTenantBikesResult result = placing.get(10, TimeUnit.SECONDS);
+        assertThat(result.getPlacedCount()).isOne();
+        assertThat(result.getRemainingCount()).isOne();
+        assertThat(((Timestamp) fixture.location(waiting).get("stopped_at")).toInstant())
+                .isEqualTo(DeviceTestConfig.START.plusSeconds(60).toInstant());
     }
 
     @Test

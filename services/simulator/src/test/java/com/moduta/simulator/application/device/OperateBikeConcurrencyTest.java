@@ -17,6 +17,7 @@ import com.moduta.common.persistence.testing.ConcurrentCalls.Outcome;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.simulator.application.device.dto.OperateBikeCommand;
 import com.moduta.simulator.application.device.dto.OperateBikeResult;
+import com.moduta.simulator.application.device.dto.PlaceTenantBikesResult;
 import com.moduta.simulator.domain.SimulatorErrorCode;
 import com.moduta.simulator.domain.device.BikeOperation;
 import com.moduta.simulator.domain.device.Destination;
@@ -24,9 +25,13 @@ import com.moduta.simulator.domain.device.DestinationType;
 import com.moduta.simulator.domain.device.LockOutcome;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -48,6 +53,9 @@ class OperateBikeConcurrencyTest {
 
     @Autowired
     LockArrivedBikes lockArrivedBikes;
+
+    @Autowired
+    PlaceTenantBikes placeTenantBikes;
 
     @Autowired
     HandleSessionRequest handleSessionRequest;
@@ -134,6 +142,31 @@ class OperateBikeConcurrencyTest {
                 () -> rows.hold("SELECT 1 FROM station_copy WHERE station_id = '001-S2' FOR UPDATE"));
 
         assertThat(moving.get(10, TimeUnit.SECONDS).getStationId()).isEqualTo("001-S2");
+    }
+
+    @Test
+    @DisplayName("ERD 3.2 옮길 대여소를 기다리는 사이 앞선 이동의 목적지가 바뀌어도 대여소를 번호순으로 다시 잡아, 일괄 놓기와 서로 기다리지 않는다")
+    void locksStationsInOrderWhenDestinationChanges() throws Exception {
+        app.devices().changeStation("001-S2", 1, 10, "OPERATING");
+        try (ExecutorService others = Executors.newFixedThreadPool(2)) {
+            AtomicReference<Future<PlaceTenantBikesResult>> placing = new AtomicReference<>();
+
+            Future<OperateBikeResult> moving = rows.whileHolding(
+                    "SELECT 1 FROM station_copy WHERE station_id = '001-S2' FOR UPDATE",
+                    () -> operate(
+                            BikeOperation.MOVE, new Destination(DestinationType.STATION, "001-S2", null, null), null),
+                    () -> {
+                        CompletableFuture.runAsync(() -> operate(BikeOperation.MOVE, TO_STATION, 60), others)
+                                .join();
+                        clock.moveTo(START.plusSeconds(60).toZonedDateTime());
+                        // S1을 잡은 채 S2를 기다린다
+                        placing.set(others.submit(() -> placeTenantBikes.execute(ROOT, "001")));
+                        rows.awaitWaiting(2);
+                    });
+
+            assertThat(moving.get(10, TimeUnit.SECONDS).getStationId()).isEqualTo("001-S2");
+            assertThat(placing.get().get(10, TimeUnit.SECONDS).getPlacedCount()).isZero();
+        }
     }
 
     @Test

@@ -151,8 +151,9 @@ public record AppFixture(
         devices.jdbc()
                 .sql("""
                 INSERT INTO pending_event
-                    (device_id, event_seq, event_type, rental_id, boot_no, elapsed_ms, signed_body, signature, occurred_at)
-                SELECT :id, n, 'LOCK_RESULT', :rentalId, 1, 0,
+                    (device_id, event_seq, tenant_id, event_type, rental_id, boot_no, elapsed_ms, signed_body, signature,
+                     occurred_at)
+                SELECT :id, n, (SELECT tenant_id FROM virtual_device WHERE device_id = :id), 'LOCK_RESULT', :rentalId, 1, 0,
                        convert_to('{"eventSeq":' || n || ',"rentalId":"' || :rentalId || '"}', 'UTF8'), :signature, now()
                 FROM generate_series(1, :count) AS n
                 """)

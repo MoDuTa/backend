@@ -115,7 +115,7 @@ public class UnlockWithPermit {
             return result(Outcome.REJECTED);
         }
         // 새 사건을 붙이기 전에 반영한다. 허가값의 확인 순번이 방금 만든 사건까지 지우지 못한다
-        eventLog.acknowledge(deviceId, permit.getAckSeq());
+        eventLog.acknowledge(deviceId, candidate.device().getTenantId(), permit.getAckSeq());
         eventLog.append(events, now);
         sessions.replace(session(candidate.device(), permit, sessionKey, now));
         devices.open(deviceId);
