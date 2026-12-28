@@ -760,7 +760,10 @@ class TenantActivationIntegrationTest {
         jdbc.sql("UPDATE outbox_event SET status='FAILED' WHERE event_type='EV-TNT-02'")
                 .update();
         retry.execute();
+        jdbc.sql("UPDATE status_delivery_ack SET next_attempt_at=now()").update();
         retry.execute();
+        assertThat(count("outbox_event WHERE event_type='EV-TNT-02' AND status='FAILED'"))
+                .isOne();
         assertThat(count("outbox_event WHERE event_type='EV-COM-01'")).isOne();
     }
 
@@ -800,6 +803,70 @@ class TenantActivationIntegrationTest {
                                 "status_delivery_ack WHERE ack_at IS NOT NULL AND alerted_at IS NOT NULL AND next_attempt_at IS NULL"))
                 .isOne();
         assertThat(count("outbox_event WHERE event_type='EV-COM-01'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-TNT-20 E2 회신 행 잠금 대기 중 경보 기한이 지나면 경보하고 확인을 종료한다")
+    void blockedReceipt() throws Exception {
+        ready();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var pending = transaction.execute(status -> {
+                jdbc.sql("SELECT change_no FROM status_delivery_ack WHERE tenant_id='001' AND change_no=2 FOR UPDATE")
+                        .query(Long.class)
+                        .single();
+                var receipt = worker.submit(() -> events.saved(saved("001", 2), TOPIC, "001"));
+                org.awaitility.Awaitility.await()
+                        .pollInSameThread()
+                        .atMost(10, TimeUnit.SECONDS)
+                        .until(() -> jdbc.sql("""
+                                SELECT EXISTS (SELECT FROM pg_locks
+                                  WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                                """).query(Boolean.class).single());
+                // 잠금 대기 시작과 해제 사이에 기한이 오도록 최초 발행 시각을 맞춘다.
+                jdbc.sql("""
+                        UPDATE status_delivery_ack SET first_sent_at=clock_timestamp()-interval '5 minutes'
+                        WHERE tenant_id='001' AND change_no=2
+                        """).update();
+                return receipt;
+            });
+            Objects.requireNonNull(pending).get(15, TimeUnit.SECONDS);
+        }
+        assertThat(count("status_delivery_ack WHERE ack_at=alerted_at AND ack_at>=first_sent_at+interval '5 minutes'"))
+                .isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-COM-01'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-TNT-20 E2 첫 점검 전 운영 재전송에도 최초 성공 시각을 기준으로 한 번만 경보한다")
+    void resendBeforeReceipt(@Autowired com.moduta.common.event.outbox.Outbox outbox) {
+        ready();
+        jdbc.sql("UPDATE outbox_event SET status='SENT',sent_at=now()-interval '6 min' WHERE event_type='EV-TNT-02'")
+                .update();
+        var event = UUID.fromString(value("SELECT event_id::text FROM status_delivery_ack"));
+        String first = value("SELECT sent_at::text FROM outbox_event WHERE event_type='EV-TNT-02'");
+        transaction.executeWithoutResult(
+                status -> assertThat(outbox.resend(event)).isTrue());
+        assertThat(value("SELECT first_sent_at::text FROM status_delivery_ack")).isEqualTo(first);
+        jdbc.sql("UPDATE outbox_event SET status='SENT',sent_at=now() WHERE event_type='EV-TNT-02'")
+                .update();
+        retry.execute();
+        events.saved(saved("001", 2), TOPIC, "001");
+        assertThat(value("SELECT first_sent_at::text FROM status_delivery_ack")).isEqualTo(first);
+        assertThat(count("outbox_event WHERE event_type='EV-COM-01'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-TNT-20 보관 기한이 지나도 미회신 원본만 남기고 회신 후에는 정리한다")
+    void retainUntilReceipt() {
+        ready();
+        jdbc.sql("UPDATE outbox_event SET status='SENT',sent_at=now()-interval '8 days'")
+                .update();
+        String clean = "DELETE FROM outbox_event WHERE status='SENT' AND sent_at<now()-interval '7 days'";
+        jdbc.sql(clean).update();
+        assertThat(count("outbox_event")).isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-TNT-02'")).isOne();
+        events.saved(saved("001", 2), TOPIC, "001");
+        assertThat(jdbc.sql(clean).update()).isOne();
     }
 
     private void track(long change, String action, long reservation) {

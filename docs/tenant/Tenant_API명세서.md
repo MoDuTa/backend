@@ -31,7 +31,7 @@
 | 목록 | 관리자 목록은 커서 방식(`cursor`, `size` 기본 20·최대 100). 공개 목록과 내부 목록은 나누지 않고 전체를 한 번에 준다(지자체는 최대 999건) |
 | 작업 이력 | 상세 응답에 넣지 않고 따로 조회한다(API-TNT-03·16) |
 | 이벤트 토픽 | `central.tenant.created`, `central.tenant.status-changed`, `central.tenant.info-changed`, `central.tenant.alert-requested`, `central.tenant.master-issuable`, `central.tenant.ops-alert-requested` |
-| EV-TNT-02의 다시 보내기 | 같은 `eventId`와 같은 payload로 다시 발행한다. F-TNT-20 지역 대여 사본 저장 확인은 최초 전송 성공 시각을 재전송 전에 `status_delivery_ack.first_sent_at`에 보존한다. 연동 시험에서는 1분 간격으로 회신이 올 때까지 경보 뒤에도 재전송한다. 받는 쪽은 `changeNo`로 중복을 가린다 |
+| EV-TNT-02의 다시 보내기 | 같은 `eventId`와 같은 payload로 다시 발행한다. F-TNT-20 지역 대여 사본 저장 확인은 최초 전송 성공 시 `status_delivery_ack.first_sent_at`을 기록하고 회신까지 원본을 보존한다. 운영 재전송으로 경보 기한을 늦추지 않는다. 연동 시험에서는 1분 간격으로 회신이 올 때까지 경보 뒤에도 재전송한다. 받는 쪽은 `changeNo`로 중복을 가린다 |
 | 알림 요청의 필드 이름 | notification 문서 5.2가 기준으로 삼은 표현(`alertType`, `targetRoles` + `targetTenantId`, `occurredAt`, `validUntil`, `priority`, `causeId`, `businessId`, `params`). EV-COM-01만 `target = ROOT` |
 
 [API 목록](#1-api-목록) · [외부 API](#2-외부-api) · [내부 API](#3-내부-api) · [보내는 이벤트](#4-보내는-이벤트) · [받는 이벤트](#5-받는-이벤트) · [오류 코드 전체](#6-오류-코드-전체) · [미정](#7-미정)
@@ -2560,7 +2560,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 - `APPLY`의 `previousAppliedNo`가 사본의 현재 적용 번호와 다르면 실제 전이를 놓친 것이다. 현재 상태는 이 이벤트로 맞추고, 적용 이력이 필요한 서비스(statistics, mileage, field-ops)는 API-TNT-31로 빠진 구간을 채운다.
 - 대여(지역 rental)와 이용권 구매(billing)는 `reservation.effectiveAt`이 지난 예정으로도 막는다. 판정은 `reservation.flags.isRentalAllowed`, `reservation.flags.isPurchaseAllowed`로 한다.
 - `flags.isAssetRegistrationAllowed`는 상태표의 값이다. '적용 시각이 된 유효한 종료 예정'에 따른 등록 제한은 받는 쪽이 `reservation`(`targetStatus = ENDED`, `effectiveAt` 경과)으로 판정하거나 API-TNT-29로 확인한다.
-- 놓친 이벤트는 하루 한 번 API-TNT-29로 번호를 대조해 채운다. tenant는 주기적으로 다시 보내지 않는다.
+- 놓친 이벤트는 하루 한 번 API-TNT-29로 번호를 대조해 채운다. tenant는 지역 rental의 저장 회신이 없는 변경만 F-TNT-20 지역 대여 사본 저장 확인에 따라 같은 `eventId`와 내용으로 다시 보낸다.
 
 **발행 기준**
 

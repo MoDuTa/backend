@@ -49,17 +49,21 @@ public class RetryStatusDelivery {
             WHERE a.ack_at IS NULL
             """;
 
-    void beforeConfirmation(String id, long number) {
-        var now = time.now();
-        jdbc.sql(SELECT + " AND a.tenant_id=? AND a.change_no=? FOR UPDATE OF a")
+    Optional<Instant> beforeConfirmation(String id, long number) {
+        return jdbc.sql(SELECT + " AND a.tenant_id=? AND a.change_no=? FOR UPDATE OF a")
                 .params(id, number)
                 .query(ROW)
                 .optional()
-                .ifPresent(row -> process(row, now, true));
+                .map(row -> {
+                    Instant now = time.now();
+                    process(row, now, true);
+                    return now;
+                });
     }
 
     @Transactional
     public void execute() {
+        // SKIP LOCKED로 대기 중인 행은 건너뛰고 이번 점검의 기준 시각을 그대로 쓴다.
         Instant now = time.now();
         var rows = jdbc.sql(SELECT + """
             AND (a.next_attempt_at<=:now OR (a.alerted_at IS NULL AND
@@ -112,8 +116,8 @@ public class RetryStatusDelivery {
             transitions.warn(row.id, "TNT_COPY_ACK_MISSING", row.id + ":" + row.number, params);
         }
         jdbc.sql("""
-            UPDATE status_delivery_ack SET first_sent_at=?,attempt_count=?,next_attempt_at=?,
-              alerted_at=CASE WHEN ? THEN clock_timestamp() ELSE alerted_at END
+            UPDATE status_delivery_ack SET first_sent_at=coalesce(first_sent_at,?),attempt_count=?,next_attempt_at=?,
+              alerted_at=CASE WHEN ? THEN ? ELSE alerted_at END
             WHERE tenant_id=? AND change_no=? AND ack_at IS NULL
             """)
                 .param(row.first == null ? null : Timestamp.from(row.first))
@@ -121,6 +125,7 @@ public class RetryStatusDelivery {
                         attempts,
                         Timestamp.from(due || row.next == null ? now.plus(interval) : row.next),
                         alert,
+                        Timestamp.from(now),
                         row.id,
                         row.number)
                 .update();

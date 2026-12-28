@@ -539,8 +539,8 @@ D-TNT-30 · D-TNT-46
 |---|---|---|---|---|---|
 | `tenant_id` PK·FK | varchar(3) | N | 없음 | 대상 지역 | 19·20 |
 | `change_no` PK·FK | bigint | N | 없음 | 전파한 변경 번호 | 19·20 |
-| `event_id` | uuid | N | 없음 | 최초 발행 이벤트 | 19·20 |
-| `first_sent_at` | timestamptz | Y | 없음 | EV-TNT-02 최초 발행 성공 시각. 재전송해도 유지 | 20 |
+| `event_id` | uuid | N | 없음 | 최초 발행 이벤트 · 저장 회신까지 원본 보존 | 19·20 |
+| `first_sent_at` | timestamptz | Y | 없음 | EV-TNT-02 최초 발행 성공 시각 · 운영 재전송 시에도 유지 | 20 |
 | `effective_at` | timestamptz | Y | 없음 | 적용 기준 시각 | 19·20 |
 | `ack_at` | timestamptz | Y | 없음 | EV-RNT-13 수신 | 19·20 |
 | `attempt_count` | integer | N | 0 | 재전송 횟수 | 20 |
@@ -557,6 +557,8 @@ D-TNT-30 · D-TNT-46
 | CHECK | `ck_status_delivery_ack_attempt_count_range` | `CHECK (attempt_count >= 0)` | 음수 차단 | D 46 · 구현 제안 |
 | FK | `fk_status_delivery_ack_operation_history` | `FOREIGN KEY (tenant_id,change_no) REFERENCES operation_history (tenant_id,change_no) ON DELETE RESTRICT` | 전파 · 삭제 제한 | D 46 · 관계 제안 |
 | INDEX | `ix_status_delivery_ack_retry` | `(next_attempt_at) WHERE ack_at IS NULL` | 미회신 대상만 탐색 | D 46 · 색인 제안 |
+
+F-TNT-20 지역 대여 사본 저장 확인은 Tenant의 `outbox_event`에서 EV-TNT-02만 따로 처리한다. `trg_first_status_send`는 처음 발행에 성공할 때 `first_sent_at`을 채운다. `trg_retain_unconfirmed_status`는 지자체와 이벤트 번호가 일치하는 미회신 원본을 정리 대상에서 제외한다. 회신 후에는 공통 보관 기한에 따라 정리한다.
 
 ### 3.9 decommission_check_history
 
