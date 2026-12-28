@@ -140,7 +140,7 @@ public class SignupCitizen {
                 if (!completed(app.id(), app.request())) throw ACC_SIGNUP_PROOF_INVALID.failure();
                 return app.completed(null);
             }
-            return app.completed(accounts.complete(app.id(), clock.instant()));
+            return app.completed(accounts.complete(app.id(), input.phone(), clock.instant()));
         });
     }
 
@@ -157,7 +157,7 @@ public class SignupCitizen {
         try {
             result = tx.execute(s -> reserve(input, password, false));
         } catch (SignupAccounts.PhoneConflict conflict) {
-            // 이관 등록이 먼저 확정됐다. 임시 계정은 롤백하고 새 트랜잭션에서 증표와 점유를 재확인한다.
+            // 다른 계정이 먼저 번호를 점유했다. 임시 계정은 롤백하고 새 트랜잭션에서 증표와 점유를 재확인한다.
             result = tx.execute(s -> reserve(input, password, true));
         }
         // A4~A7: 번호 점유로 거절한 증표는 예외 응답 전에 무효 처리를 커밋한다.

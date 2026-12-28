@@ -1,0 +1,381 @@
+package com.moduta.account.application.signup;
+
+import static com.moduta.account.application.signup.PrecheckMigration.*;
+import static com.moduta.account.domain.AccountError.*;
+
+import com.moduta.account.domain.*;
+import com.moduta.account.infra.migration.MigrationFiles;
+import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.idempotency.IdempotencyKey;
+import com.moduta.common.persistence.idempotency.*;
+import java.sql.Timestamp;
+import java.time.*;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.json.JsonMapper;
+
+/** F-ACC-29 이관 회원 일괄 등록. 지역을 추가할 때마다 새 명단을 기존 전국 회원과 대조한다. */
+@Service
+@RequiredArgsConstructor
+public class RegisterMigration {
+    private final JdbcClient jdbc;
+    private final MigrationFiles files;
+    private final PrecheckMigration check;
+    private final SignupPhones phones;
+    private final MigrationLinks links;
+    private final MigrationMatchKeys keys;
+    private final PersonalData data;
+    private final Clock clock;
+    private final IdempotentExecutor idem;
+    private final JsonMapper json;
+
+    public record Member(
+            String accountRequestId,
+            String sourceSystemId,
+            String legacyMemberId,
+            @Nullable String issueSeq,
+            String memberDataRef,
+            @Nullable String previousRequestId) {}
+
+    public record Command(
+            String legacyOrgId,
+            String serviceName,
+            String closureRef,
+            Instant closureConfirmedAt,
+            String sourceVersion,
+            String migrationRef,
+            List<Member> members) {}
+
+    public record Outcome(
+            String result,
+            @Nullable String userId,
+            @Nullable Boolean isFirstLoginPending,
+            @Nullable Instant firstLoginCompletedAt,
+            @Nullable String reason,
+            @Nullable String firstRequestId) {
+        static Outcome held(String reason) {
+            return new Outcome("HELD", null, null, null, reason, null);
+        }
+
+        static Outcome closed() {
+            return new Outcome("CLOSED", null, null, null, "MIGRATION_CLOSED", null);
+        }
+    }
+
+    public record Result(List<Outcome> outcomes) {}
+
+    record Checked(
+            String checkId,
+            String source,
+            String hash,
+            String refHash,
+            String verdict,
+            boolean closed,
+            @Nullable String phoneKey,
+            long phoneVersion) {}
+
+    record Input(
+            Member member,
+            Checked checked,
+            MigrationFiles.@Nullable MemberFile file,
+            @Nullable Outcome rejected,
+            @Nullable String lockKey) {
+        Input(Member member, Checked checked, @Nullable Outcome rejected) {
+            this(member, checked, null, rejected, null);
+        }
+    }
+
+    record Owner(String id, String status, String decision) {}
+
+    public Result execute(IdempotencyKey key, Command c) {
+        require(key.tenantId() != null
+                && valid(c.legacyOrgId())
+                && valid(c.migrationRef())
+                && valid(c.sourceVersion())
+                && c.closureConfirmedAt() != null
+                && valid(c.closureRef())
+                && c.serviceName() != null
+                && !c.serviceName().isBlank()
+                && c.members() != null
+                && !c.members().isEmpty()
+                && c.members().size() <= 500);
+        String tenant = Objects.requireNonNull(key.tenantId()).value();
+        var replay = idem.find("API-ACC-62", key, c);
+        if (replay.isPresent()) return json.convertValue(replay.get().body(), Result.class);
+        var inputs = new ArrayList<Input>();
+        var ids = new HashSet<String>();
+        for (var member : c.members()) {
+            require(member != null
+                    && valid(member.accountRequestId())
+                    && ids.add(member.accountRequestId())
+                    && valid(member.sourceSystemId())
+                    && valid(member.legacyMemberId())
+                    && member.memberDataRef() != null);
+            inputs.add(load(tenant, c, member));
+        }
+        // 원문 읽기는 트랜잭션 밖에서 끝내고, 묶음 응답에는 기존 회원번호를 저장하지 않는다.
+        var response = idem.execute("API-ACC-62", key, c, () -> {
+            var byId = new HashMap<String, Outcome>();
+            inputs.stream()
+                    .sorted(Comparator.comparing(Input::lockKey, Comparator.nullsFirst(Comparator.naturalOrder()))
+                            .thenComparing(i -> i.checked().source()))
+                    .forEach(i -> byId.put(i.member().accountRequestId(), register(tenant, c, i)));
+            var result = new Result(inputs.stream()
+                    .map(i -> byId.get(i.member().accountRequestId()))
+                    .toList());
+            return result.outcomes().stream().anyMatch(o -> "HELD".equals(o.result()))
+                    ? IdempotentResponse.temporary(200, result)
+                    : IdempotentResponse.confirmed(200, result);
+        });
+        return json.convertValue(response.body(), Result.class);
+    }
+
+    private Input load(String tenant, Command c, Member x) {
+        var found = jdbc.sql("""
+            SELECT m.check_id,m.source_id,m.input_hash,m.member_ref_hash,m.result,
+                s.is_closed OR f.ended_at IS NOT NULL OR coalesce(g.retention_until<=clock_timestamp(),false),
+                m.phone_key,m.phone_key_version
+            FROM migration_scope b JOIN migration_check c USING(tenant_id,legacy_org_id)
+            JOIN migration_match m USING(tenant_id,check_id) JOIN migration_source s USING(tenant_id,source_id)
+            JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
+            WHERE b.tenant_id=? AND b.migration_id=? AND b.legacy_org_id=? AND c.status='DONE'
+            AND c.snapshot_version=? AND c.service_name=? AND c.closure_ref=?
+            AND s.source_system_id=? AND s.legacy_member_key=? AND s.issue_round IS NOT DISTINCT FROM ?
+            """)
+                .param(tenant)
+                .param(c.migrationRef())
+                .param(c.legacyOrgId())
+                .param(c.sourceVersion())
+                .param(c.serviceName())
+                .param(c.closureRef())
+                .param(x.sourceSystemId())
+                .param(check.sourceKey(tenant, x.sourceSystemId(), x.legacyMemberId()))
+                .param(x.issueSeq())
+                .query((r, n) -> new Checked(
+                        r.getString(1),
+                        r.getString(2),
+                        r.getString(3),
+                        r.getString(4),
+                        r.getString(5),
+                        r.getBoolean(6),
+                        r.getString(7),
+                        r.getLong(8)))
+                .optional()
+                .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
+        if (!AccountInputs.digest(x.memberDataRef()).equals(found.refHash()))
+            return new Input(x, found, Outcome.held("DATA_REF_MISMATCH"));
+        if (!"CLEAR".equals(found.verdict()))
+            return new Input(
+                    x,
+                    found,
+                    switch (found.verdict()) {
+                        case "DUPLICATE" -> Outcome.held("PHONE_DUPLICATE");
+                        case "INVALID" -> new Outcome("REJECTED", null, null, null, "PHONE_INVALID", null);
+                        case "BIRTH_DATE_INVALID" -> Outcome.held("BIRTH_DATE_INVALID");
+                        default -> Outcome.held("OWNER_CONFLICT");
+                    });
+        if (found.closed()) return new Input(x, found, null);
+        var existing = stored(tenant, c, x, found);
+        if (existing.isPresent()) {
+            // 재연결도 신규 등록과 같은 현재 번호 키 순서로 프로필을 잠근다.
+            String order = "SOURCE_UNAVAILABLE".equals(existing.get().reason())
+                            && x.accountRequestId().equals(existing.get().firstRequestId())
+                    ? retryLockKey(tenant, found)
+                    : null;
+            return new Input(x, found, null, null, order);
+        }
+        check.requireIntake();
+        try {
+            var file = files.member(tenant, x.memberDataRef());
+            if (!check.input(tenant, x.memberDataRef(), file.checksum()).equals(found.hash()))
+                return new Input(x, found, Outcome.held("CHECK_MISMATCH"));
+            String order = data.digest(
+                    "phone",
+                    data.version("phone"),
+                    AccountInputs.phone(file.member().phone()));
+            return new Input(x, found, file, null, order);
+        } catch (BusinessException ex) {
+            return new Input(x, found, Outcome.held("SOURCE_UNAVAILABLE"));
+        }
+    }
+
+    private @Nullable String retryLockKey(String tenant, Checked match) {
+        long version = data.version("phone");
+        if (match.phoneVersion() == version) return match.phoneKey();
+        var cipher =
+                jdbc.sql("""
+                SELECT phone_cipher FROM migration_source WHERE tenant_id=? AND source_id=?
+                  AND account_id IS NULL AND NOT is_closed AND phone_cipher IS NOT NULL
+                """).params(tenant, match.source()).query(byte[].class).optional();
+        if (cipher.isEmpty()) return null;
+        try {
+            String phone = data.open("migration_source", match.source(), "phone_cipher", cipher.get());
+            return data.digest("phone", version, phone);
+        } catch (BusinessException unavailable) {
+            // 순서를 확인하지 못한 건은 만료만 판정하고 다음 재확인까지 일시 보류를 유지한다.
+            return null;
+        }
+    }
+
+    private Optional<Outcome> stored(String tenant, Command c, Member x, Checked checked) {
+        return jdbc.sql("""
+            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id
+            FROM migration_request q
+            WHERE tenant_id=? AND (request_id=? OR (source_id=? AND original_request_id IS NULL
+                -- 미등록 불일치를 정정한 새 판은 직전 보류 대신 새 요청으로 판정한다.
+                AND NOT (request_id IS NOT DISTINCT FROM ? AND migration_id=? AND check_id<>?
+                    AND status='HELD' AND first_result='HELD' AND account_id IS NULL AND hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH'))
+                AND NOT EXISTS (SELECT FROM migration_request next
+                    WHERE next.tenant_id=q.tenant_id AND next.source_id=q.source_id AND next.previous_request_id=q.request_id)))
+            ORDER BY (request_id=?) DESC,created_at DESC LIMIT 1
+            """)
+                .params(tenant, x.accountRequestId(), checked.source())
+                .param(x.previousRequestId())
+                .params(c.migrationRef(), checked.checkId(), x.accountRequestId())
+                .query((r, n) -> {
+                    if (!checked.source().equals(r.getString(2))
+                            || !c.migrationRef().equals(r.getString(4))) return Outcome.held("REQUEST_CHANGED");
+                    if ("CLOSED".equals(r.getString(5))) return Outcome.closed();
+                    if (!checked.checkId().equals(r.getString(3))
+                            || !Objects.equals(x.previousRequestId(), r.getString(9)))
+                        return Outcome.held("REQUEST_CHANGED");
+                    String first = x.accountRequestId().equals(r.getString(1)) ? null : r.getString(1);
+                    if ("HELD".equals(r.getString(5)) && r.getString(8) == null) return Outcome.held("REQUEST_CHANGED");
+                    if (r.getString(8) != null) {
+                        boolean accepted = "WAITING".equals(r.getString(10)) || "REGISTERED".equals(r.getString(5));
+                        return new Outcome(
+                                "HELD",
+                                null,
+                                null,
+                                null,
+                                r.getString(8),
+                                accepted ? Objects.toString(r.getString(11), r.getString(1)) : null);
+                    }
+                    return switch (r.getString(5)) {
+                        case "REGISTERED" ->
+                            new Outcome(
+                                    "LINKED",
+                                    r.getString(6),
+                                    false,
+                                    r.getTimestamp(7) == null
+                                            ? null
+                                            : r.getTimestamp(7).toInstant(),
+                                    null,
+                                    first);
+                        case "WAITING" -> new Outcome("WAITING", null, true, null, null, first);
+                        default -> Outcome.held("OWNER_CONFLICT");
+                    };
+                })
+                .optional();
+    }
+
+    private Outcome register(String tenant, Command command, Input input) {
+        if (input.rejected() != null) return input.rejected();
+        var x = input.member();
+        var match = input.checked();
+        if (input.file() == null) {
+            // 묶음 키를 확보한 뒤에만 만료와 일시 보류를 재판정한다. 같은 키의 확정 응답은 그대로 재생한다.
+            links.recheck(tenant, command.migrationRef(), x, match, input.lockKey() != null);
+            return stored(tenant, command, x, match).orElseGet(Outcome::closed);
+        }
+        var member = input.file().member();
+        String phone = AccountInputs.phone(member.phone()),
+                name = optional(member.name()),
+                birth = optional(member.birthDate());
+        var key = phones.lock(phone);
+        var eligible = jdbc.sql("""
+            SELECT CASE WHEN s.is_closed OR f.ended_at IS NOT NULL OR g.retention_until<=clock_timestamp() THEN 'CLOSED'
+                   WHEN NOT f.is_ready_confirmed OR (g.retention_until IS NULL AND f.service_opened_at IS NOT NULL)
+                        THEN 'SOURCE_UNAVAILABLE'
+                   WHEN s.account_id IS NOT NULL THEN 'OWNER_CONFLICT'
+                   ELSE 'OPEN' END
+            FROM migration_source s JOIN migration_scope b USING(tenant_id)
+            JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
+            WHERE s.tenant_id=? AND s.source_id=? AND b.migration_id=? FOR UPDATE OF s FOR SHARE OF f,g
+            """)
+                .params(tenant, match.source(), command.migrationRef())
+                .query(String.class)
+                .single();
+        var existing = stored(tenant, command, x, match);
+        if (existing.isPresent()) return existing.get();
+        if ("CLOSED".equals(eligible)) return Outcome.closed();
+        if (!"OPEN".equals(eligible)) return Outcome.held(eligible);
+        if (!keys.align(tenant, match.checkId(), match.source(), phone, name, birth))
+            return Outcome.held("SOURCE_UNAVAILABLE");
+        var owner = jdbc.sql("""
+            SELECT p.account_id,a.status,migration_identity_result(p,m)
+            FROM citizen_profile p JOIN account a USING(account_id)
+            JOIN migration_match m ON m.tenant_id=? AND m.check_id=? AND m.source_id=?
+            WHERE p.phone_key=? AND a.role_code='CITIZEN' FOR UPDATE OF p,a
+            """)
+                .params(tenant, match.checkId(), match.source(), key.key())
+                .query((r, n) -> new Owner(r.getString(1), r.getString(2), r.getString(3)))
+                .optional();
+        String reason = null, user = null;
+        if (name == null && birth == null) reason = "PASS_REQUIRED";
+        else if (owner.isPresent()) {
+            var o = owner.get();
+            if ("WITHDRAWING".equals(o.status())) return Outcome.held("WITHDRAWING");
+            if ("ACTIVE".equals(o.status())) {
+                if ("MATCH".equals(o.decision())) user = o.id();
+                else reason = MigrationLinks.reason(o.decision());
+            } else if (!"JOINING".equals(o.status())) reason = "IDENTITY_INCOMPLETE";
+        }
+        var now = clock.instant();
+        String source = match.source();
+        // BEFORE INSERT 트리거가 원천 소유자도 갱신하므로 번호 충돌 시 이 회원의 변경을 함께 취소한다.
+        jdbc.sql("SAVEPOINT migration_member").update();
+        // 원 요청과 최초 사유는 보존한다. 새 요청 저장이 실패하면 기존 보류도 함께 복원한다.
+        if (x.previousRequestId() != null
+                && jdbc.sql("""
+                UPDATE migration_request SET hold_reason=NULL,held_at=NULL
+                WHERE tenant_id=? AND migration_id=? AND source_id=? AND request_id=? AND check_id<>?
+                    AND status='HELD' AND first_result='HELD' AND account_id IS NULL AND hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH')
+                """)
+                                .params(tenant, command.migrationRef(), source, x.previousRequestId(), match.checkId())
+                                .update()
+                        != 1) {
+            jdbc.sql("RELEASE SAVEPOINT migration_member").update();
+            return Outcome.held("REQUEST_CHANGED");
+        }
+        jdbc.sql("""
+            UPDATE migration_source SET phone_cipher=?,name_cipher=?,birth_date_cipher=?
+            WHERE tenant_id=? AND source_id=? AND account_id IS NULL AND NOT is_closed
+            """)
+                .param(data.seal("migration_source", source, "phone_cipher", phone))
+                .param(name == null ? null : data.seal("migration_source", source, "name_cipher", name))
+                .param(birth == null ? null : data.seal("migration_source", source, "birth_date_cipher", birth))
+                .param(tenant)
+                .param(source)
+                .update();
+        String result = reason != null ? "HELD" : user == null ? "WAITING" : "LINKED";
+        int inserted = jdbc.sql("""
+            INSERT INTO migration_request(tenant_id,request_id,migration_id,check_id,source_id,input_hash,
+                first_result,first_reason,status,account_id,final_result,hold_reason,held_at,previous_request_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (request_id) DO NOTHING
+            """)
+                .param(tenant)
+                .param(x.accountRequestId())
+                .param(command.migrationRef())
+                .param(match.checkId())
+                .param(source)
+                .param(match.hash())
+                .param(result)
+                .param(reason)
+                .param(user == null ? result : "REGISTERED")
+                .param(user)
+                .param(user == null ? null : "LINKED")
+                .param(reason)
+                .param(reason == null ? null : Timestamp.from(now))
+                .param(x.previousRequestId())
+                .update();
+        if (inserted == 0) jdbc.sql("ROLLBACK TO SAVEPOINT migration_member").update();
+        jdbc.sql("RELEASE SAVEPOINT migration_member").update();
+        if (inserted == 0) return Outcome.held("REQUEST_CHANGED");
+        if (user != null) links.notifyOwner(user, x.accountRequestId(), now);
+        return reason != null ? Outcome.held(reason) : new Outcome(result, user, user == null, null, null, null);
+    }
+}

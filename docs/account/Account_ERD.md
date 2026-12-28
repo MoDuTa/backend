@@ -866,6 +866,7 @@ D-ACC-39 · D-ACC-41 · D-ACC-42
 | `closure_ref` | text | N | 없음 | 확정 명단 참조(거부 마감일의 확정 명단 또는 종료 시점 최종 자료) | 24·29 |
 | `status` | varchar(32) | N | 없음 | 전체 시스템 검사 상황 | 24·29·30 |
 | `snapshot_version` | varchar(40) | N | 없음 | Integration source_version 원문 | 24·29 |
+| `request_hash` | varchar(64) | Y | 없음 | 사전 검사 요청의 HMAC. 원본·목록 파기 후 동일 요청 재확인용. 종전 검사는 NULL | 24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 

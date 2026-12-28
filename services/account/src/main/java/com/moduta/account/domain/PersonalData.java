@@ -57,7 +57,7 @@ public class PersonalData {
     private byte[] key(String purpose, long version) {
         var bytes = configuredKey(purpose, version);
         if (bytes == null || bytes.length != 32) throw ACC_TEMPORARY_UNAVAILABLE.failure();
-        for (String other : List.of("cipher", "phone", "identity", "birth-date", "recovery")) {
+        for (String other : List.of("cipher", "phone", "identity", "birth-date", "recovery", "migration")) {
             if (other.equals(purpose)) continue;
             var active = configuredKey(other, version(other));
             // Base64 패딩이 달라도 같은 키를 다른 용도로 쓰지 않는다.

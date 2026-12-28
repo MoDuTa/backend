@@ -564,6 +564,7 @@ CREATE TABLE migration_check (
   closure_ref text NOT NULL,
   status varchar(32) NOT NULL,
   snapshot_version varchar(40) NOT NULL,
+  request_hash varchar(64),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pk_migration_check PRIMARY KEY (check_id),
@@ -583,6 +584,7 @@ COMMENT ON COLUMN migration_check.service_name IS '기존 서비스명';
 COMMENT ON COLUMN migration_check.closure_ref IS '종료 확인 정보';
 COMMENT ON COLUMN migration_check.status IS '전체 시스템 검사 상황';
 COMMENT ON COLUMN migration_check.snapshot_version IS 'Integration source_version 원문';
+COMMENT ON COLUMN migration_check.request_hash IS '사전 검사 요청의 HMAC. 원본·목록 파기 후 동일 요청 재확인용. 종전 검사는 NULL';
 COMMENT ON COLUMN migration_check.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_check.updated_at IS '최종 변경 시각';
 COMMENT ON CONSTRAINT uq_migration_check_version ON migration_check IS 'D 39 · 구현 제안 · 기관과 버전별 검사 한 번';

@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 public final class AccountInputs {
     private AccountInputs() {}
 
-    public static String phone(String value) {
+    public static String phone(@Nullable String value) {
         if (value == null) throw ACC_INVALID_REQUEST.failure();
         String normal = value.replaceAll("[ -]", "").replaceFirst("^[+]8210", "010");
         if (!normal.matches("010[0-9]{8}")) throw ACC_INVALID_REQUEST.failure();
