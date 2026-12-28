@@ -1,12 +1,10 @@
 package com.moduta.mileage.application.rule;
 
-import static com.moduta.mileage.domain.MileageErrorCode.MIL_FORBIDDEN;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_INVALID_REQUEST;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_RULE_CHANGED;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.number.BusinessNumbers;
-import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.web.user.CurrentUser;
 import com.moduta.mileage.application.rule.dto.PayoutRuleResult;
@@ -32,9 +30,6 @@ public class UpdatePayoutRule {
 
     @Transactional
     public PayoutRuleResult execute(CurrentUser actor, UpdatePayoutRuleCommand command) {
-        if (actor.role() != UserRole.CENTRAL_MASTER) {
-            throw new BusinessException(MIL_FORBIDDEN);
-        }
         if (command.getMinPayout() == null
                 || command.getMaxPayout() == null
                 || command.getRideLimit() == null

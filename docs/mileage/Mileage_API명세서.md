@@ -48,7 +48,7 @@
 
 ### 1.2 요청과 응답의 공통 기준
 
-- 외부 요청은 Gateway가 로그인·역할·세션을 확인하고 신뢰 헤더(`X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Request-ID`)를 붙여 넘깁니다([Gateway 기능명세서](../gateway/Gateway_기능명세서.md) R-GWY-01·02). mileage는 본인 데이터인지와 R-MIL-01의 역할별 허용 작업을 다시 확인합니다. 역할 코드는 account의 `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL`, `CITIZEN`입니다
+- 외부 요청은 Gateway가 로그인·역할·세션을 확인하고 신뢰 헤더(`X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Request-ID`)를 붙여 넘깁니다([Gateway 기능명세서](../gateway/Gateway_기능명세서.md) R-GWY-01·02, D-GWY-26). API별 역할은 Gateway가 확인하고, mileage는 본인 데이터인지와 자료·본문을 봐야 아는 권한만 확인합니다. 역할 코드는 account의 `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL`, `CITIZEN`입니다
 - mileage는 중앙 서비스입니다. 대상 지자체는 `X-Tenant-ID`가 아니라 쿼리나 본문의 `tenantId`로 받습니다. 지자체 관리자의 조회(API-MIL-09)는 `X-User-Tenant-ID`로 고정합니다
 - 번호는 문자열입니다. 단건 포인트(`amount`, 한도, 지급액)는 JSON 정수, DB의 `bigint`에 해당하는 잔액·예산·누계·합계는 10진 문자열입니다(공통 규격 1장). 요청 차수·버전·순번은 JSON 정수입니다
 - 시각은 ISO 8601 한국 시간, 날짜는 `YYYY-MM-DD`, 대상 연월은 `YYYY-MM`, 회계연도는 정수 `YYYY`입니다. 날짜와 달은 한국 시간으로 나눕니다
@@ -1306,7 +1306,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| MIL_INVALID_REQUEST | 400 | 입력 형식이 올바르지 않습니다. | API-MIL-08·11·15 · 공통 설계 6.3 | 입력을 고쳐 다시 |
+| MIL_INVALID_REQUEST | 400 | 입력 형식이 올바르지 않습니다. | API-MIL-01~05·08·11·15 · 공통 설계 6.3 | 입력을 고쳐 다시 |
 | MIL_PERIOD_INVALID | 400 | 조회 기간을 다시 선택해 주세요. | API-MIL-03 F-MIL-02 E2, API-MIL-06 F-MIL-03 E1, API-MIL-09·10 F-MIL-04 E1 | 기간을 고쳐 다시 |
 | MIL_RULE_RANGE_INVALID | 400 | 지급 기준의 허용 범위를 확인해 주세요. | API-MIL-02 F-MIL-01 E1 | 값을 고쳐 다시 |
 | MIL_BUDGET_AMOUNT_INVALID | 400 | 금액을 0 이상의 정수로 입력해 주세요. | API-MIL-04·05 F-MIL-02 E2 | 금액을 고쳐 다시 |

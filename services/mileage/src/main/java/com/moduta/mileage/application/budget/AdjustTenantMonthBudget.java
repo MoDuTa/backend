@@ -3,13 +3,11 @@ package com.moduta.mileage.application.budget;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_BUDGET_BELOW_PAID;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_BUDGET_CHANGED;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_BUDGET_NOT_READY;
-import static com.moduta.mileage.domain.MileageErrorCode.MIL_FORBIDDEN;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_TARGET_MONTH_INVALID;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_TENANT_ENDED;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_UNALLOCATED_EXCEEDED;
 
 import com.moduta.common.core.error.BusinessException;
-import com.moduta.common.core.user.UserRole;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.tenant.TenantStatus;
@@ -65,9 +63,6 @@ public class AdjustTenantMonthBudget {
     private final StationTargetRejudgePort stationTargetRejudgePort;
 
     public AdjustTenantMonthBudgetResult execute(CurrentUser actor, AdjustTenantMonthBudgetCommand command) {
-        if (actor.role() != UserRole.CENTRAL_MASTER) {
-            throw new BusinessException(MIL_FORBIDDEN);
-        }
         String tenantId = BudgetParsingSupport.requireTenantId(command.getTenantId());
         LocalDate targetMonth = BudgetParsingSupport.parseYearMonth(command.getTargetMonth(), MIL_TARGET_MONTH_INVALID);
         long newAllocated = BudgetParsingSupport.parseRequiredNonNegativeLong(command.getAllocated());

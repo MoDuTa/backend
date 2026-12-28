@@ -33,7 +33,7 @@ final class MonthlyAllocationCalculator {
             totalStations += tenant.stationCount();
         }
 
-        // 지난달 월 배정 계획에 있고 예산 행이 존재하는 지자체 집계(잠재 지급액 0P 지자체도 기록 있음으로 인정, D-MIL-35)
+        // 지난달 월 배정 계획에 있고 예산 행이 존재하는 지자체 집계(잠재 지급액 0P 지자체도 기록 있음으로 인정, F-MIL-10 5단계·D-MIL-16)
         Map<String, PreviousMonthPotential> prevByTenant = new HashMap<>();
         long prevRecordPotentialSum = 0L;
         long prevRecordStationSum = 0L;

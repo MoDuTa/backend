@@ -33,10 +33,9 @@ public class CentralPayoutRuleController {
     /** API-MIL-01 지급 기준과 이력 조회. */
     @GetMapping
     public PayoutRulesResponse getPayoutRules(
-            CurrentUser actor,
             @RequestParam(required = false) @Nullable String cursor,
             @RequestParam(required = false) @Nullable Integer size) {
-        PayoutRuleListResult result = getPayoutRules.execute(actor, cursor, size);
+        PayoutRuleListResult result = getPayoutRules.execute(cursor, size);
         return new PayoutRulesResponse(
                 new PayoutRulesResponse.Data(
                         mapper.toResponse(result.getCurrent()), mapper.toResponses(result.getHistory())),

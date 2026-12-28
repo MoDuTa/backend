@@ -2,12 +2,10 @@ package com.moduta.mileage.application.budget;
 
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_BUDGET_CHANGED;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_FISCAL_YEAR_INVALID;
-import static com.moduta.mileage.domain.MileageErrorCode.MIL_FORBIDDEN;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_INVALID_REQUEST;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_UNALLOCATED_EXCEEDED;
 
 import com.moduta.common.core.error.BusinessException;
-import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.web.user.CurrentUser;
 import com.moduta.mileage.application.budget.MonthlyAllocationCalculator.PlannedTenantAllocation;
@@ -53,9 +51,6 @@ public class UpsertAnnualBudget {
     private final SavePlannedTenantBudgets savePlannedTenantBudgets;
 
     public UpsertAnnualBudgetResult execute(CurrentUser actor, UpsertAnnualBudgetCommand command) {
-        if (actor.role() != UserRole.CENTRAL_MASTER) {
-            throw new BusinessException(MIL_FORBIDDEN);
-        }
         if (command.getFiscalYear() == null) {
             throw new BusinessException(MIL_INVALID_REQUEST, "회계연도를 입력해 주세요.");
         }

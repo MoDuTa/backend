@@ -1,12 +1,9 @@
 package com.moduta.mileage.application.rule;
 
-import static com.moduta.mileage.domain.MileageErrorCode.MIL_FORBIDDEN;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_INVALID_REQUEST;
 
 import com.moduta.common.core.error.BusinessException;
-import com.moduta.common.core.user.UserRole;
 import com.moduta.common.web.page.CursorCodec;
-import com.moduta.common.web.user.CurrentUser;
 import com.moduta.mileage.application.rule.dto.PayoutRuleListResult;
 import com.moduta.mileage.application.rule.mapper.PayoutRuleMapper;
 import com.moduta.mileage.domain.rule.PayoutRule;
@@ -31,10 +28,7 @@ public class GetPayoutRules {
     private final CursorCodec cursorCodec;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public PayoutRuleListResult execute(CurrentUser actor, @Nullable String cursor, @Nullable Integer size) {
-        if (actor.role() != UserRole.CENTRAL_MASTER && actor.role() != UserRole.CENTRAL_GENERAL) {
-            throw new BusinessException(MIL_FORBIDDEN);
-        }
+    public PayoutRuleListResult execute(@Nullable String cursor, @Nullable Integer size) {
         int pageSize = resolveSize(size);
         Long beforeRuleSeq = null;
         if (cursor != null && !cursor.isBlank()) {

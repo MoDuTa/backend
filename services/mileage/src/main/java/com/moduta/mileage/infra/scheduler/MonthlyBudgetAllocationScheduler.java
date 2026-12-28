@@ -16,13 +16,13 @@ public class MonthlyBudgetAllocationScheduler {
     private final RunMonthlyBudgetAllocation runMonthlyBudgetAllocation;
 
     @Scheduled(cron = "${moduta.mileage.monthly-allocation-cron:0 0 0 1 * *}", zone = "Asia/Seoul")
-    @SchedulerLock(name = "F-MIL-10-monthly", lockAtMostFor = "10m", lockAtLeastFor = "10s")
+    @SchedulerLock(name = "F-MIL-10:monthly", lockAtMostFor = "30m", lockAtLeastFor = "1m")
     public void runOnFirstOfMonth() {
         runMonthlyBudgetAllocation.execute();
     }
 
     @Scheduled(fixedDelayString = "${moduta.mileage.allocation-backfill-delay:PT1M}")
-    @SchedulerLock(name = "F-MIL-10-backfill", lockAtMostFor = "5m", lockAtLeastFor = "10s")
+    @SchedulerLock(name = "F-MIL-10:backfill", lockAtMostFor = "54s", lockAtLeastFor = "30s")
     public void backfillUnsavedTenants() {
         runMonthlyBudgetAllocation.execute();
     }

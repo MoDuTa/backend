@@ -37,11 +37,10 @@ public class CentralBudgetController {
     /** API-MIL-03 예산 집행 현황 조회. */
     @GetMapping("/budgets")
     public ApiResponse<BudgetOverviewResponse> getBudgetOverview(
-            CurrentUser actor,
             @RequestParam(required = false) @Nullable String fromMonth,
             @RequestParam(required = false) @Nullable String toMonth,
             @RequestParam(required = false) @Nullable String tenantId) {
-        BudgetOverviewResult result = getBudgetOverview.execute(actor, fromMonth, toMonth, tenantId);
+        BudgetOverviewResult result = getBudgetOverview.execute(fromMonth, toMonth, tenantId);
         return ApiResponse.of(mapper.toOverviewResponse(result));
     }
 

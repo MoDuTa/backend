@@ -1,12 +1,9 @@
 package com.moduta.mileage.application.budget;
 
-import static com.moduta.mileage.domain.MileageErrorCode.MIL_FORBIDDEN;
 import static com.moduta.mileage.domain.MileageErrorCode.MIL_PERIOD_INVALID;
 
 import com.moduta.common.core.error.BusinessException;
-import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.DatabaseTime;
-import com.moduta.common.web.user.CurrentUser;
 import com.moduta.mileage.application.budget.dto.BudgetOverviewResult;
 import com.moduta.mileage.application.budget.dto.BudgetOverviewResult.AnnualSection;
 import com.moduta.mileage.application.budget.dto.BudgetOverviewResult.MigrationTotalSection;
@@ -49,13 +46,7 @@ public class GetBudgetOverview {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public BudgetOverviewResult execute(
-            CurrentUser actor,
-            @Nullable String fromMonthRaw,
-            @Nullable String toMonthRaw,
-            @Nullable String tenantIdRaw) {
-        if (actor.role() != UserRole.CENTRAL_MASTER && actor.role() != UserRole.CENTRAL_GENERAL) {
-            throw new BusinessException(MIL_FORBIDDEN);
-        }
+            @Nullable String fromMonthRaw, @Nullable String toMonthRaw, @Nullable String tenantIdRaw) {
         LocalDate fromMonth = BudgetParsingSupport.parseYearMonth(fromMonthRaw, MIL_PERIOD_INVALID);
         LocalDate toMonth = BudgetParsingSupport.parseYearMonth(toMonthRaw, MIL_PERIOD_INVALID);
         if (fromMonth.isAfter(toMonth) || fromMonth.getYear() != toMonth.getYear()) {

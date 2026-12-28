@@ -60,7 +60,7 @@ class MonthlyAllocationCalculatorTest {
     }
 
     @Test
-    @DisplayName("F-MIL-10 D-MIL-35 지난달 계획에 있었으나 잠재 지급액이 0P인 지자체는 추정하지 않고 잠재 지급 몫 0P로 유지한다")
+    @DisplayName("F-MIL-10 5단계 D-MIL-16 지난달 계획에 있었으나 잠재 지급액이 0P인 지자체는 추정하지 않고 잠재 지급 몫 0P로 유지한다")
     void plannedTenantWithZeroPotentialIsNotEstimated() {
         List<ActiveTenantStationCount> active = List.of(
                 new ActiveTenantStationCount("001", 50),

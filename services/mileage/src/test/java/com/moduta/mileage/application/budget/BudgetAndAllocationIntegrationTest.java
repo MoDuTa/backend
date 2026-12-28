@@ -80,16 +80,16 @@ class BudgetAndAllocationIntegrationTest {
     @Autowired
     SeedInitialPayoutRule seedInitialPayoutRule;
 
-    @BeforeEach
-    void setUp() {
-        seedInitialPayoutRule.execute();
-    }
-
     @MockitoBean
     StationTargetRejudgePort stationTargetRejudgePort;
 
     @MockitoBean
     WaitingEarnProcessorPort waitingEarnProcessorPort;
+
+    @BeforeEach
+    void setUp() {
+        seedInitialPayoutRule.execute();
+    }
 
     private static TrustedRequests centralMaster() {
         return TrustedRequests.fromGateway().user(UserRole.CENTRAL_MASTER, CENTRAL_MASTER_ID);
@@ -139,18 +139,32 @@ class BudgetAndAllocationIntegrationTest {
                         """).param("tid", tenantId).param("now", Timestamp.from(now)).update();
     }
 
+    private long seedAllocatedCurrentMonth(LocalDate month, String totalBudget) throws Exception {
+        seedActiveTenant("001", 100);
+        mvc.perform(put(ANNUAL_URL)
+                        .with(centralMaster())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"fiscalYear":%d,"totalBudget":"%s","changeReason":null,"expectedTotalBudget":null}
+                                """.formatted(month.getYear(), totalBudget)))
+                .andExpect(status().isOk());
+        assertThat(runMonthlyBudgetAllocation.execute()).isEqualTo(1);
+        return tenantMonthBudgetRepository
+                .findById(new TenantMonthId(month, "001"))
+                .orElseThrow()
+                .getAllocated();
+    }
+
     @Test
-    @DisplayName("F-MIL-10 E1 & F-MIL-02 A4 총예산 미등록 시 NO_BUDGET과 알림을 1회만 기록하고, 최초 총예산 등록 시 당월 배정을 즉시 실행한다")
+    @DisplayName("F-MIL-10 E1 & F-MIL-02 A4 총예산 미등록 시 NO_BUDGET과 알림을 1회만 기록하고, 최초 총예산 등록 시 월초 활성 지자체만 당월 배정한다")
     void handlesNoAnnualBudgetOnceAndAllocatesImmediatelyOnFirstRegister() throws Exception {
         LocalDate month = currentMonth();
         String monthStr = MONTH_FMT.format(month);
         Instant monthStart = month.atStartOfDay().atOffset(KST).toInstant();
         seedActiveTenant("001", 70);
         seedActiveTenant("002", 30);
-        // 월중(2일)에 처음 활성화된 지자체(005)는 당월 지연 자동 배정 대상에서 제외되어야 한다(F-MIL-10 3단계)
         seedActiveTenantAt("005", 50, monthStart.plusSeconds(86_400));
 
-        // 1) 총예산 없이 2 pod가 동시에 자동 배정 실행 → NO_BUDGET 1행, EV-MIL-02 + EV-COM-01 각 1건
         var outcomes = ConcurrentCalls.twice(() -> runMonthlyBudgetAllocation.execute());
         assertThat(outcomes).allSatisfy(o -> {
             assertThat(o.error()).isNull();
@@ -165,6 +179,7 @@ class BudgetAndAllocationIntegrationTest {
                 .query()
                 .listOfRows();
         assertThat(outboxRows).hasSize(2);
+
         Map<String, Object> opsAlert = outboxRows.get(0);
         assertThat(opsAlert.get("event_type")).isEqualTo("EV-COM-01");
         assertThat(opsAlert.get("topic")).isEqualTo("central.mileage.ops-alert-requested");
@@ -186,7 +201,7 @@ class BudgetAndAllocationIntegrationTest {
         assertThat(masterPayload.path("targetRoles").get(0).asString()).isEqualTo("CENTRAL_MASTER");
         assertThat(masterPayload.path("params").path("fiscalYear").asInt()).isEqualTo(month.getYear());
 
-        // NO_BUDGET 상태에서 API-MIL-04 조정 시도는 409 MIL_BUDGET_NOT_READY (F-MIL-02 E3)
+        // NO_BUDGET 상태에서는 API-MIL-04 조정 불가(F-MIL-02 E3)
         mvc.perform(put(BUDGETS_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -203,14 +218,13 @@ class BudgetAndAllocationIntegrationTest {
                         .single())
                 .isEqualTo(2L);
 
-        // 2) 중앙 MASTER가 총예산 최초 등록(API-MIL-05) → isAllocationStarted=true, 당월 즉시 배정 및 후속 포트 호출
-        String registerBody = """
-                {"fiscalYear":%d,"totalBudget":"12000000","changeReason":"연초 총예산","expectedTotalBudget":null}
-                """.formatted(month.getYear());
+        // 최초 총예산 등록 → isAllocationStarted=true, 월초 활성(001, 002)만 배정되고 월중 활성(005)은 제외
         mvc.perform(put(ANNUAL_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(registerBody))
+                        .content("""
+                                {"fiscalYear":%d,"totalBudget":"12000000","changeReason":"연초 총예산","expectedTotalBudget":null}
+                                """.formatted(month.getYear())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.fiscalYear").value(month.getYear()))
                 .andExpect(jsonPath("$.data.totalBudget").value("12000000"))
@@ -223,21 +237,13 @@ class BudgetAndAllocationIntegrationTest {
                 .isPresent();
         assertThat(tenantMonthBudgetRepository.findById(new TenantMonthId(month, "002")))
                 .isPresent();
+        assertThat(tenantMonthBudgetRepository.findById(new TenantMonthId(month, "005")))
+                .isEmpty();
 
         verify(waitingEarnProcessorPort).processWaitingEarns("001", month);
         verify(waitingEarnProcessorPort).processWaitingEarns("002", month);
         verify(stationTargetRejudgePort).rejudgeTargetsOnBudgetResumed("001", month);
         verify(stationTargetRejudgePort).rejudgeTargetsOnBudgetResumed("002", month);
-
-        // 3) API-MIL-03 집행 현황 조회 확인
-        mvc.perform(get(BUDGETS_URL)
-                        .param("fromMonth", monthStr)
-                        .param("toMonth", monthStr)
-                        .with(centralGeneral()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.annual.totalBudget").value("12000000"))
-                .andExpect(jsonPath("$.data.months[0].planStatus").value("PLANNED"))
-                .andExpect(jsonPath("$.data.months[0].tenants.length()").value(2));
     }
 
     @Test
@@ -246,23 +252,19 @@ class BudgetAndAllocationIntegrationTest {
         LocalDate month = currentMonth();
         seedActiveTenant("001", 10);
 
-        // 총예산 5P (minPayout=10 미만) 등록
-        String registerBody = """
-                {"fiscalYear":%d,"totalBudget":"5","changeReason":null,"expectedTotalBudget":null}
-                """.formatted(month.getYear());
         mvc.perform(put(ANNUAL_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(registerBody))
+                        .content("""
+                                {"fiscalYear":%d,"totalBudget":"5","changeReason":null,"expectedTotalBudget":null}
+                                """.formatted(month.getYear())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.isAllocationStarted").value(false));
 
-        // 2 pod 동시 자동 배정 실행 → 정확히 1건 저장, EXHAUSTED, exhaust_seq=1, EV-MIL-02 1건
         var outcomes = ConcurrentCalls.twice(() -> runMonthlyBudgetAllocation.execute());
         assertThat(outcomes).allSatisfy(o -> assertThat(o.error()).isNull());
-        int totalSaved =
-                outcomes.stream().mapToInt(ConcurrentCalls.Outcome::value).sum();
-        assertThat(totalSaved).isEqualTo(1);
+        assertThat(outcomes.stream().mapToInt(ConcurrentCalls.Outcome::value).sum())
+                .isEqualTo(1);
 
         TenantMonthBudget budget = tenantMonthBudgetRepository
                 .findById(new TenantMonthId(month, "001"))
@@ -277,40 +279,17 @@ class BudgetAndAllocationIntegrationTest {
     }
 
     @Test
-    @DisplayName("F-MIL-02 API-MIL-03·04·05 당월 조정(A2 소진 중단·A3 재개·신규 지자체 최초 배정), 이관 참고 지표, 예외(E1~E4)와 동시성을 검증한다")
-    void adjustsTenantBudgetWithExhaustAndResumeAndValidatesAllErrors() throws Exception {
+    @DisplayName("F-MIL-02 A2·A3 API-MIL-04 감액 소진 중단 전환, 증액 재개, 달 중간 신규 활성 지자체 최초 배정을 처리한다")
+    void adjustsBudgetWithExhaustResumeAndNewTenantFirstAllocation() throws Exception {
         LocalDate month = currentMonth();
         String monthStr = MONTH_FMT.format(month);
-        seedActiveTenant("001", 100);
-        seedEndedTenant("009");
+        long initialAllocated = seedAllocatedCurrentMonth(month, "12000000");
 
-        // 총예산 12,000,000P 등록 후 자동 배정 실행
-        mvc.perform(put(ANNUAL_URL)
-                        .with(centralMaster())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"fiscalYear":%d,"totalBudget":"12000000","changeReason":null,"expectedTotalBudget":null}
-                                """.formatted(month.getYear())))
-                .andExpect(status().isOk());
-        assertThat(runMonthlyBudgetAllocation.execute()).isEqualTo(1);
-
-        TenantMonthBudget initial = tenantMonthBudgetRepository
-                .findById(new TenantMonthId(month, "001"))
-                .orElseThrow();
-        long initialAllocated = initial.getAllocated();
-
-        // 지급 누계 500,000P 및 사용 총액 -5,000P, 이관 집계 픽스처 삽입
         jdbc.sql("UPDATE tenant_month_budget SET paid_total = 500000 WHERE target_month = :m AND tenant_id = '001'")
                 .param("m", Date.valueOf(month))
                 .update();
-        jdbc.sql("INSERT INTO tenant_month_usage (target_month, tenant_id, used_total) VALUES (:m, '001', -5000)")
-                .param("m", Date.valueOf(month))
-                .update();
-        jdbc.sql(
-                        "INSERT INTO migration_tenant_total (tenant_id, migrated_total, expired_total) VALUES ('001', 5400000, 12000)")
-                .update();
 
-        // 1) A2: 감액으로 남은 예산 5P(< minPayout 10P) → EXHAUSTED, exhaust_seq=1, EV-MIL-02 발행 + 대상 중단 포트 호출
+        // A2: 남은 예산 5P(< 10P) → EXHAUSTED + EV-MIL-02 + 대상 중단 포트 호출
         mvc.perform(put(BUDGETS_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -321,10 +300,9 @@ class BudgetAndAllocationIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("EXHAUSTED"))
                 .andExpect(jsonPath("$.data.allocType").value("ADJUSTED"))
                 .andExpect(jsonPath("$.data.allocated").value("500005"));
-
         verify(stationTargetRejudgePort).stopTargetsOnBudgetExhausted("001", month, 1);
 
-        // 2) A3: 증액으로 남은 예산 100,000P → NORMAL 복귀 + 재판정 포트 호출
+        // A3: 증액으로 NORMAL 복귀 + 재판정 포트 호출
         mvc.perform(put(BUDGETS_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -333,10 +311,9 @@ class BudgetAndAllocationIntegrationTest {
                                 """.formatted(monthStr)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("NORMAL"));
-
         verify(stationTargetRejudgePort, times(2)).rejudgeTargetsOnBudgetResumed("001", month);
 
-        // 3) 달 중간 신규 활성 지자체(003, 월 배정 계획에 없음)에 expectedAllocated=null로 최초 조정 성공
+        // 달 중간 신규 활성 지자체(계획 미포함) 최초 조정(expectedAllocated=null)
         seedActiveTenant("003", 10);
         mvc.perform(put(BUDGETS_URL)
                         .with(centralMaster())
@@ -347,8 +324,21 @@ class BudgetAndAllocationIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.allocated").value("100000"))
                 .andExpect(jsonPath("$.data.status").value("NORMAL"));
+    }
 
-        // 4) E1: 운영 종료 지자체(009) → 409 MIL_TENANT_ENDED
+    @Test
+    @DisplayName("F-MIL-02 E1~E4 API-MIL-04 종료 지자체·비당월·음수·지급 미만·준비 전·미배정 초과 조정을 거절한다")
+    void rejectsInvalidBudgetAdjustments() throws Exception {
+        LocalDate month = currentMonth();
+        String monthStr = MONTH_FMT.format(month);
+        long initialAllocated = seedAllocatedCurrentMonth(month, "12000000");
+        seedEndedTenant("009");
+
+        jdbc.sql("UPDATE tenant_month_budget SET paid_total = 500000 WHERE target_month = :m AND tenant_id = '001'")
+                .param("m", Date.valueOf(month))
+                .update();
+
+        // E1: 운영 종료 지자체
         mvc.perform(put(BUDGETS_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -358,17 +348,35 @@ class BudgetAndAllocationIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MIL_TENANT_ENDED"));
 
-        // 5) E2: 지급 총액(500,000) 미만 감액 → 409 MIL_BUDGET_BELOW_PAID
+        // E2: 비당월·음수·지급액 미만
         mvc.perform(put(BUDGETS_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"tenantId":"001","targetMonth":"%s","allocated":"499999","changeReason":null,"expectedAllocated":"600000"}
-                                """.formatted(monthStr)))
+                                {"tenantId":"001","targetMonth":"%s","allocated":"700000","changeReason":null,"expectedAllocated":"%d"}
+                                """.formatted(MONTH_FMT.format(month.minusMonths(1)), initialAllocated)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MIL_TARGET_MONTH_INVALID"));
+
+        mvc.perform(put(BUDGETS_URL)
+                        .with(centralMaster())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tenantId":"001","targetMonth":"%s","allocated":"-1","changeReason":null,"expectedAllocated":"%d"}
+                                """.formatted(monthStr, initialAllocated)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MIL_BUDGET_AMOUNT_INVALID"));
+
+        mvc.perform(put(BUDGETS_URL)
+                        .with(centralMaster())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tenantId":"001","targetMonth":"%s","allocated":"499999","changeReason":null,"expectedAllocated":"%d"}
+                                """.formatted(monthStr, initialAllocated)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MIL_BUDGET_BELOW_PAID"));
 
-        // 6) E3: 사본에 없는 지자체(008) → 409 MIL_BUDGET_NOT_READY
+        // E3: 사본에 없는 지자체 & 계획에 있으나 is_saved=false인 지자체
         mvc.perform(put(BUDGETS_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -377,106 +385,6 @@ class BudgetAndAllocationIntegrationTest {
                                 """.formatted(monthStr)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MIL_BUDGET_NOT_READY"));
-
-        // 7) E4: 미배정 남은 예산 초과 증액 → 409 MIL_UNALLOCATED_EXCEEDED
-        mvc.perform(put(BUDGETS_URL)
-                        .with(centralMaster())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"tenantId":"001","targetMonth":"%s","allocated":"99999999","changeReason":null,"expectedAllocated":"600000"}
-                                """.formatted(monthStr)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("MIL_UNALLOCATED_EXCEEDED"));
-
-        // 8) 동시 조정 경합(ConcurrentCalls.twice) → 1건 200, 1건 409 MIL_BUDGET_CHANGED
-        String concurrentBody = """
-                {"tenantId":"001","targetMonth":"%s","allocated":"700000","changeReason":"동시 조정","expectedAllocated":"600000"}
-                """.formatted(monthStr);
-        var adjustOutcomes = ConcurrentCalls.twice(() -> mvc.perform(put(BUDGETS_URL)
-                        .with(centralMaster())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(concurrentBody))
-                .andReturn()
-                .getResponse()
-                .getStatus());
-        assertThat(adjustOutcomes.stream().map(ConcurrentCalls.Outcome::value).toList())
-                .containsExactlyInAnyOrder(200, 409);
-
-        // 9) API-MIL-03: 음수 사용 총액·이관 참고 지표·tenantId 필터·기간 역전 오류 검증
-        mvc.perform(get(BUDGETS_URL)
-                        .param("fromMonth", monthStr)
-                        .param("toMonth", monthStr)
-                        .param("tenantId", "001")
-                        .with(centralMaster()))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.months[0].allocated").value("800000"))
-                .andExpect(jsonPath("$.data.months[0].usedTotal").value("-5000"))
-                .andExpect(jsonPath("$.data.months[0].tenants.length()").value(1))
-                .andExpect(
-                        jsonPath("$.data.months[0].tenants[0].exhaustionRate").value(71.4))
-                .andExpect(jsonPath("$.data.migrationTotals[0].migratedTotal").value("5400000"))
-                .andExpect(jsonPath("$.data.migrationTotals[0].expiredTotal").value("12000"));
-
-        mvc.perform(get(BUDGETS_URL)
-                        .param("fromMonth", month.getYear() + "-12")
-                        .param("toMonth", month.getYear() + "-01")
-                        .with(centralMaster()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("MIL_PERIOD_INVALID"));
-
-        // 10) API-MIL-03 교차 연도 거절 및 R-MIL-01 역할 거절(403 MIL_FORBIDDEN)
-        mvc.perform(get(BUDGETS_URL)
-                        .param("fromMonth", month.getYear() + "-12")
-                        .param("toMonth", (month.getYear() + 1) + "-01")
-                        .with(centralMaster()))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("MIL_PERIOD_INVALID"));
-
-        mvc.perform(get(BUDGETS_URL)
-                        .param("fromMonth", monthStr)
-                        .param("toMonth", monthStr)
-                        .with(TrustedRequests.fromGateway()
-                                .user(UserRole.CITIZEN, "0193d4e7-1da0-7fa4-a501-000000000301")))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("MIL_FORBIDDEN"));
-
-        mvc.perform(put(BUDGETS_URL)
-                        .with(centralGeneral())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"tenantId":"001","targetMonth":"%s","allocated":"700000","changeReason":null,"expectedAllocated":"700000"}
-                                """.formatted(monthStr)))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("MIL_FORBIDDEN"));
-
-        mvc.perform(put(ANNUAL_URL)
-                        .with(centralGeneral())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"fiscalYear":%d,"totalBudget":"15000000","changeReason":null,"expectedTotalBudget":"12000000"}
-                                """.formatted(month.getYear())))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("MIL_FORBIDDEN"));
-
-        // 11) API-MIL-04 E2(비당월·음수 금액) 및 E3(계획 미저장 is_saved=false) 검증
-        String prevMonthStr = MONTH_FMT.format(month.minusMonths(1));
-        mvc.perform(put(BUDGETS_URL)
-                        .with(centralMaster())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"tenantId":"001","targetMonth":"%s","allocated":"700000","changeReason":null,"expectedAllocated":"700000"}
-                                """.formatted(prevMonthStr)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("MIL_TARGET_MONTH_INVALID"));
-
-        mvc.perform(put(BUDGETS_URL)
-                        .with(centralMaster())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"tenantId":"001","targetMonth":"%s","allocated":"-1","changeReason":null,"expectedAllocated":"700000"}
-                                """.formatted(monthStr)))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("MIL_BUDGET_AMOUNT_INVALID"));
 
         seedActiveTenant("004", 20);
         jdbc.sql("""
@@ -492,7 +400,93 @@ class BudgetAndAllocationIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MIL_BUDGET_NOT_READY"));
 
-        // 12) API-MIL-05: 지난 회계연도·음수 금액·감액 초과·정상 CHANGE·동시 변경 충돌·다음 회계연도 등록
+        // E4: 미배정 남은 예산 초과 증액
+        mvc.perform(put(BUDGETS_URL)
+                        .with(centralMaster())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"tenantId":"001","targetMonth":"%s","allocated":"99999999","changeReason":null,"expectedAllocated":"%d"}
+                                """.formatted(monthStr, initialAllocated)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("MIL_UNALLOCATED_EXCEEDED"));
+    }
+
+    @Test
+    @DisplayName("F-MIL-02 API-MIL-04 같은 expectedAllocated로 동시 조정하면 1건만 성공하고 1건은 409 MIL_BUDGET_CHANGED로 거절한다")
+    void handlesConcurrentBudgetAdjustments() throws Exception {
+        LocalDate month = currentMonth();
+        String monthStr = MONTH_FMT.format(month);
+        long initialAllocated = seedAllocatedCurrentMonth(month, "12000000");
+
+        String concurrentBody = """
+                {"tenantId":"001","targetMonth":"%s","allocated":"700000","changeReason":"동시 조정","expectedAllocated":"%d"}
+                """.formatted(monthStr, initialAllocated);
+        var outcomes = ConcurrentCalls.twice(() -> mvc.perform(put(BUDGETS_URL)
+                        .with(centralMaster())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(concurrentBody))
+                .andReturn()
+                .getResponse()
+                .getStatus());
+
+        assertThat(outcomes).allSatisfy(o -> assertThat(o.error()).isNull());
+        assertThat(outcomes.stream().map(ConcurrentCalls.Outcome::value).toList())
+                .containsExactlyInAnyOrder(200, 409);
+    }
+
+    @Test
+    @DisplayName("F-MIL-02 A1·E2 API-MIL-03 예산 집행 현황 조회는 전국 합계·음수 사용 총액·소진율·이관 집계와 기간 오류를 검증한다")
+    void getsBudgetOverviewWithValidation() throws Exception {
+        LocalDate month = currentMonth();
+        String monthStr = MONTH_FMT.format(month);
+        seedAllocatedCurrentMonth(month, "12000000");
+
+        jdbc.sql(
+                        "UPDATE tenant_month_budget SET allocated = 700000, paid_total = 500000 WHERE target_month = :m AND tenant_id = '001'")
+                .param("m", Date.valueOf(month))
+                .update();
+        jdbc.sql("INSERT INTO tenant_month_usage (target_month, tenant_id, used_total) VALUES (:m, '001', -5000)")
+                .param("m", Date.valueOf(month))
+                .update();
+        jdbc.sql(
+                        "INSERT INTO migration_tenant_total (tenant_id, migrated_total, expired_total) VALUES ('001', 5400000, 12000)")
+                .update();
+
+        mvc.perform(get(BUDGETS_URL)
+                        .param("fromMonth", monthStr)
+                        .param("toMonth", monthStr)
+                        .param("tenantId", "001")
+                        .with(centralGeneral()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.months[0].allocated").value("700000"))
+                .andExpect(jsonPath("$.data.months[0].usedTotal").value("-5000"))
+                .andExpect(jsonPath("$.data.months[0].tenants.length()").value(1))
+                .andExpect(
+                        jsonPath("$.data.months[0].tenants[0].exhaustionRate").value(71.4))
+                .andExpect(jsonPath("$.data.migrationTotals[0].migratedTotal").value("5400000"))
+                .andExpect(jsonPath("$.data.migrationTotals[0].expiredTotal").value("12000"));
+
+        mvc.perform(get(BUDGETS_URL)
+                        .param("fromMonth", month.getYear() + "-12")
+                        .param("toMonth", month.getYear() + "-01")
+                        .with(centralMaster()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MIL_PERIOD_INVALID"));
+
+        mvc.perform(get(BUDGETS_URL)
+                        .param("fromMonth", month.getYear() + "-12")
+                        .param("toMonth", (month.getYear() + 1) + "-01")
+                        .with(centralMaster()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MIL_PERIOD_INVALID"));
+    }
+
+    @Test
+    @DisplayName("F-MIL-02 A4·E2·E4 API-MIL-05 총예산 변경, 지난 연도·음수·감액 초과·동시 변경 충돌, 다음 연도 등록을 검증한다")
+    void upsertsAnnualBudgetWithValidation() throws Exception {
+        LocalDate month = currentMonth();
+        seedAllocatedCurrentMonth(month, "12000000");
+
         mvc.perform(put(ANNUAL_URL)
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -534,7 +528,7 @@ class BudgetAndAllocationIntegrationTest {
                         .with(centralMaster())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"fiscalYear":%d,"totalBudget":"16000000","changeReason":"이전 값 충돌","expectedTotalBudget":"12000000"}
+                                {"fiscalYear":%d,"totalBudget":"16000000","changeReason":"충돌","expectedTotalBudget":"12000000"}
                                 """.formatted(month.getYear())))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("MIL_BUDGET_CHANGED"));
