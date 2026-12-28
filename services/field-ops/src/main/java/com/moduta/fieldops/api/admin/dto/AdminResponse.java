@@ -1,10 +1,11 @@
 package com.moduta.fieldops.api.admin.dto;
 
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
-/** F-FOP-01·02 센터·기사 관리 응답. */
+/** F-FOP-01·02·04 센터·기사·재배치 출발 시간 관리 응답. */
 public final class AdminResponse {
     private AdminResponse() {}
 
@@ -77,4 +78,11 @@ public final class AdminResponse {
 
     @lombok.Builder
     public record Assigned(String driverId, String centerId) {}
+
+    @lombok.Builder
+    public record DepartureTimes(
+            List<String> departureTimes,
+            boolean isConfigured,
+            @Nullable String updatedBy,
+            @Nullable OffsetDateTime updatedAt) {}
 }

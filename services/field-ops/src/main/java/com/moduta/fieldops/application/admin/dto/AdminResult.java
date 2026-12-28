@@ -2,10 +2,11 @@ package com.moduta.fieldops.application.admin.dto;
 
 import com.moduta.fieldops.domain.area.AreaTable.Region;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
-/** F-FOP-01·02 센터·기사 관리 조회 및 저장 결과. */
+/** F-FOP-01·02·04 센터·기사·재배치 출발 시간 조회 및 저장 결과. */
 public final class AdminResult {
     private AdminResult() {}
 
@@ -67,4 +68,10 @@ public final class AdminResult {
             int extraCapacity) {}
 
     public record Assigned(String driverId, String centerId) {}
+
+    public record DepartureTimes(
+            List<String> departureTimes,
+            boolean isConfigured,
+            @Nullable String updatedBy,
+            @Nullable OffsetDateTime updatedAt) {}
 }

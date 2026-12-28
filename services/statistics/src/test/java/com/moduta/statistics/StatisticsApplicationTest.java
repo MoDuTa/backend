@@ -24,6 +24,8 @@ class StatisticsApplicationTest {
                 .query(String.class)
                 .list();
 
-        assertThat(tables).contains("flyway_schema_history", "shedlock", "usage_daily");
+        assertThat(tables)
+                .contains("flyway_schema_history", "shedlock", "usage_daily")
+                .doesNotContain("relocation_daily", "reflected_visit", "relocation_standard");
     }
 }
