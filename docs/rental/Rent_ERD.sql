@@ -78,7 +78,7 @@ COMMENT ON TABLE rent_request IS '대여 요청. 첫 승인부터 대여 확정�
 COMMENT ON COLUMN rent_request.rent_request_id IS '대여 요청 번호. 대여가 확정되면 대여 번호와 같음 [F-RNT-01·02·05·08·19]';
 COMMENT ON COLUMN rent_request.user_id IS '회원 번호. 탈퇴 확정 때 NULL로 바꿈(D-RNT-35) [F-RNT-01·02·27]';
 COMMENT ON COLUMN rent_request.bike_no IS '자전거 식별번호 [F-RNT-01·08]';
-COMMENT ON COLUMN rent_request.device_key IS '첫 승인 때 서명을 확인한 단말 공개키(32바이트). 단말을 다른 자전거로 옮긴 뒤 온 이 대여의 사건을 알아보는 데 씀(D-RNT-189) [F-RNT-01·16]';
+COMMENT ON COLUMN rent_request.device_key IS '첫 승인 때 서명을 확인한 단말 공개키(32바이트). 단말을 다른 자전거로 옮긴 뒤 온 이 대여의 사건을 알아보고(D-RNT-189), 이 단말의 응답과 상태 보고만 미실행 증명으로 쓰는 데 씀(D-RNT-190) [F-RNT-01·16]';
 COMMENT ON COLUMN rent_request.station_id IS '승인 때 자전거가 있던 대여소. 확정되면 대여 대여소 [F-RNT-01]';
 COMMENT ON COLUMN rent_request.policy_version IS '운영 정책 버전 [F-RNT-01]';
 COMMENT ON COLUMN rent_request.pass_id IS '이용권 번호 [F-RNT-01]';
@@ -92,7 +92,7 @@ COMMENT ON COLUMN rent_request.attempt_deadline_at IS '시도 마감. 대여 요
 COMMENT ON COLUMN rent_request.escalated_at IS '관리자에게 이관한 시각 [F-RNT-08·19]';
 COMMENT ON COLUMN rent_request.decision_basis IS '확정·실패의 판정 근거 [F-RNT-02·08]';
 COMMENT ON COLUMN rent_request.fail_reason IS '실패 사유 [F-RNT-02]';
-COMMENT ON COLUMN rent_request.decided_at IS '확정 또는 실패한 시각. 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 [F-RNT-02·08]';
+COMMENT ON COLUMN rent_request.decided_at IS '확정 또는 실패한 시각. 실패면 자전거의 bike_usage.state_changed_at에도 같은 값을 넣음(D-RNT-152). 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 [F-RNT-02·08·16]';
 COMMENT ON COLUMN rent_request.decided_by IS '관리자가 처리했으면 그 계정 번호 [F-RNT-08]';
 COMMENT ON COLUMN rent_request.is_released_by_report IS '잠금 해제 실패 신고로 자리를 비웠는지 [F-RNT-05]';
 COMMENT ON COLUMN rent_request.is_reoccupied IS '신고나 실패 뒤 자리를 다시 잡았는지. 자리 해제에 그대로 담음 [F-RNT-05·33]';
@@ -405,7 +405,7 @@ COMMENT ON COLUMN bike_usage.is_long_unrecovered IS '장기 미회수 표시(D-R
 COMMENT ON COLUMN bike_usage.recovery_failed_at IS '회수 실패 신고 시각 [F-RNT-14·24]';
 COMMENT ON COLUMN bike_usage.long_change_seq IS '장기 미회수 변경 차수. EV-RNT-04의 중복 기준 [F-RNT-09·24]';
 COMMENT ON COLUMN bike_usage.long_resend_at IS '장기 미회수 Y를 다음에 다시 보낼 시각. N이 되면 NULL [F-RNT-09·24]';
-COMMENT ON COLUMN bike_usage.state_changed_at IS '이용 상태나 현재 대여소를 마지막으로 바꿔 저장한 시각. 늦은 미발견·회수 실패를 가리는 기준(D-RNT-122) [F-RNT-24·25]';
+COMMENT ON COLUMN bike_usage.state_changed_at IS '이용 상태나 현재 대여소를 마지막으로 바꿔 저장한 시각. 늦은 미발견·회수 실패를 가리고(D-RNT-122), 실패한 대여의 늦은 열림을 확정할지 정하는 기준(D-RNT-152) [F-RNT-16·24·25]';
 COMMENT ON COLUMN bike_usage.state_device_key IS '이용 상태 반영 순번의 단말 [F-RNT-16]';
 COMMENT ON COLUMN bike_usage.state_event_seq IS '이용 상태를 대여 중 ↔ 임시잠금으로 마지막으로 바꾼 사건 순번. 늦게 온 앞 사건은 상태를 되돌리지 않음(D-RNT-28) [F-RNT-16]';
 COMMENT ON COLUMN bike_usage.created_at IS '생성 시각';
@@ -726,7 +726,7 @@ COMMENT ON COLUMN anomaly.anomaly_type IS '종류 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.bike_no IS '자전거 식별번호 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.station_id IS '대여소 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.related_id IS '관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 [F-RNT-15]';
-COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 이상 건은 ''종류:자전거:날짜''(D-RNT-187) [F-RNT-15·16·22·30]';
+COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152) [F-RNT-15·16·22·30]';
 COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
@@ -1305,7 +1305,7 @@ ALTER TABLE external_request
 
 -- anomaly
 CREATE UNIQUE INDEX uq_anomaly_dedupe ON anomaly (dedupe_key)
-    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당
+    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_type CHECK (
         anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')
