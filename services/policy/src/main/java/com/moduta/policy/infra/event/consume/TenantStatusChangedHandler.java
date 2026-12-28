@@ -93,9 +93,9 @@ public class TenantStatusChangedHandler {
     }
 
     private static boolean incomplete(JsonNode p) {
-        var end = instant(p.path("endedAt"));
-        return end == null
-                || !end.equals(instant(p.path("appliedAt")))
+        // 취소 기준은 endedAt이다. Tenant 계약은 두 시각의 일치를 요구하지 않는다.
+        return instant(p.path("endedAt")) == null
+                || instant(p.path("appliedAt")) == null
                 || number(p.path("appliedNo")) == 0
                 || number(p.path("changeNo")) == 0
                 || number(p.path("appliedNo")) != number(p.path("changeNo"));

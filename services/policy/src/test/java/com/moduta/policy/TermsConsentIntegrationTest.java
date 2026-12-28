@@ -587,7 +587,7 @@ class TermsConsentIntegrationTest {
     void fallback() throws Exception {
         redis.delete(KEY);
         var url = "/policy/documents?documentType=LOCAL&tenantId=001";
-        when(tenant.status("001")).thenReturn(ApiResponse.of(new TenantClient.Status("001", "ACTIVE")));
+        when(tenant.status("001")).thenReturn(ApiResponse.of(TenantStatusFixture.current(json, "001", "ACTIVE")));
         mvc.perform(get(url).with(fromGateway())).andExpect(status().isOk());
         var invalid = List.of(
                 "{",
@@ -651,7 +651,7 @@ class TermsConsentIntegrationTest {
         var url = "/policy/documents?documentType=LOCAL&tenantId=001";
         redis.delete(KEY);
         when(tenant.status("001"))
-                .thenReturn(ApiResponse.of(new TenantClient.Status("002", "ACTIVE")))
+                .thenReturn(ApiResponse.of(TenantStatusFixture.current(json, "002", "ACTIVE")))
                 .thenThrow(RemoteCallException.error("tenant", 404, "TNT_TENANT_NOT_FOUND"));
         mvc.perform(get(url).with(fromGateway()))
                 .andExpect(status().isServiceUnavailable())
