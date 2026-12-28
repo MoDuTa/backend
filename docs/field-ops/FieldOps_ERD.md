@@ -9,7 +9,7 @@
 
 ## 1. 전체 그림
 
-테이블 28개를 여섯 묶음으로 봅니다.
+테이블 29개를 여섯 묶음으로 봅니다.
 
 | 묶음 | 테이블 | 다루는 기능 |
 |---|---|---|
@@ -18,7 +18,7 @@
 | AI 계획과 판단 | `center_state`, `ai_plan`, `station_stock_basis`, `truck_target`, `judgment_round`, `station_status`, `recovery_target` | 계획·목표 수신과 10분 판단(F-FOP-09), 현황 조회(F-FOP-03·06) |
 | 방문과 작업 | `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `skip_cooldown` | 노선 편성(F-FOP-09), 수동 재배정(F-FOP-03), 건너뛰기(F-FOP-06), 운행 현황(F-FOP-13) |
 | 스캔·입고·미발견 | `scan`, `intake`, `not_found_report` | QR 스캔(S1, F-FOP-07·08), 자동 확인(F-FOP-11), 오프라인 입고(F-FOP-03) |
-| 운영 종료·출발 시간·대조 | `tenant_snapshot`, `tenant_active_period`, `closure_handover`, `relocation_departure_time`, `copy_sync` | 운영 종료 정리(F-FOP-10), 재배치 출발 시간(F-FOP-04·05·09), 사본 대조(F-FOP-11) |
+| 운영 종료·출발 시간·감사·대조 | `tenant_snapshot`, `tenant_active_period`, `closure_handover`, `relocation_departure_time`, `copy_sync`, `assignment_audit` | 운영 종료 정리(F-FOP-10), 재배치 출발 시간(F-FOP-04·05·09), 관리자 변경 감사(F-FOP-01·02·04), 사본 대조(F-FOP-11) |
 
 ```mermaid
 erDiagram
@@ -189,6 +189,10 @@ erDiagram
     copy_sync {
         varchar target PK
     }
+    assignment_audit {
+        bigint audit_id PK
+        varchar target_type
+    }
 ```
 
 그림에는 PK, FK, 상태 컬럼만 넣었습니다. `driver.active_session_id`, `scan.session_id`·`task_id`, `visit.center_id`, `visit_task.center_id`, `truck_target.center_id`·`ai_plan_id`, `judgment_round.ai_plan_id`, `recovery_target.station_id`는 같은 스키마의 값이지만 FK를 걸지 않았습니다. 서로를 가리키는 순환이거나, 통째로 바꾸는 사본이거나, 가리키는 행이 보존 기간 뒤에 먼저 지워질 수 있어서입니다. 자전거 식별번호, 신고 번호, 중지 요청 번호, 관리자 계정 번호, AI 계획 번호와 정책 번호, 예약 번호는 다른 서비스의 값이라 FK 없이 값만 저장합니다(4장). `outbox_event`는 공통 테이블이라 그림에서 뺐습니다(5장).
@@ -225,6 +229,7 @@ erDiagram
 | `closure_handover` | 운영 종료 확정 때 트럭에 남아 있던 자전거 한 대의 인계 | 종료 인계 기록 | `r001_field_ops` | 종료 확정 때의 적재 대수. 기사 수 × 최대 15 |
 | `relocation_departure_time` | 지자체가 설정한 배송기사 재배치 작업 출발 시간 하나 | 재배치 출발 시간 | `r001_field_ops` | 지자체당 하루 출발 회차 수. 수 건 |
 | `copy_sync` | 하루 한 번 사본 대조의 대상별 진행 | 외부 사본 · 지자체 활성 기간 이력 | `r001_field_ops` | 4행 |
+| `assignment_audit` | 권역·기사 소속·재배치 출발 시간 변경 한 건의 감사 기록 | 관리자 변경 감사 기록 | `r001_field_ops` | 관리자 설정·배정 변경 건수 |
 
 실제 숫자는 지자체별 대여소·기사 수 가정이 정해지면 채웁니다(7장). 기능명세서 0.2의 추가 회수 가능량과 미배정 행정구역은 계산값이라 테이블이 없습니다.
 
@@ -1277,6 +1282,32 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | `target` | DRIVER | 배송기사 계정 사본(Account F-ACC-28) | D-FOP-07 |
 | `target` | TENANT | 지자체 현재 적용 번호와 적용 이력(Tenant F-TNT-14·18) | F-FOP-11 |
 
+### 3.29 assignment_audit
+
+| 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
+|---|---|---|---|---|---|
+| `audit_id` | bigint | N | GENERATED ALWAYS AS IDENTITY | 감사 기록 번호 | F-FOP-01·02·04 |
+| `request_id` | text | N | 없음 | 요청 추적 번호(`X-Request-ID`) | NF-FOP-03 |
+| `operator_id` | varchar(40) | N | 없음 | 변경한 관리자 계정 번호 | F-FOP-01·02·04 |
+| `target_type` | varchar(16) | N | 없음 | 변경 대상 구분 | F-FOP-01·02·04 |
+| `target_id` | varchar(40) | N | 없음 | 변경 대상 번호(권역은 센터 번호, 기사 소속은 기사 번호, 출발 시간은 지자체 번호) | F-FOP-01·02·04 |
+| `before_value` | jsonb | N | 없음 | 변경 전 값 스냅샷 | F-FOP-01·02·04 |
+| `after_value` | jsonb | N | 없음 | 변경 후 값 스냅샷 | F-FOP-01·02·04 |
+| `created_at` | timestamptz | N | now() | 기록 시각 | 공통 |
+
+| 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
+|---|---|---|---|---|
+| PK | `pk_assignment_audit` | `audit_id` | 변경 한 건당 감사 기록 하나 | NF-FOP-03 |
+| CHECK | `ck_assignment_audit_target_type` | `target_type IN ('REGIONS','DRIVER','DEPARTURE_TIMES')` | 허용된 감사 대상 구분만 저장 | NF-FOP-03, D-FOP-37 |
+
+권역 전체 교체(`F-FOP-01`), 기사 소속 센터 변경(`F-FOP-02`), 재배치 출발 시간 저장(`F-FOP-04`)이 커밋되는 같은 트랜잭션 안에서 추가 전용(append-only)으로 남깁니다(`updated_at` 없음). 저장이 거절되거나 롤백되면 감사 기록도 함께 롤백됩니다(NF-FOP-03).
+
+| 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
+|---|---|---|---|
+| `target_type` | REGIONS | 센터 담당 권역 전체 교체(`API-FOP-04`) | F-FOP-01, NF-FOP-03 |
+| `target_type` | DRIVER | 배송기사 소속 센터 배정·변경(`API-FOP-06`) | F-FOP-02, NF-FOP-03 |
+| `target_type` | DEPARTURE_TIMES | 재배치 작업 출발 시간 전체 교체(`API-FOP-42`) | F-FOP-04, D-FOP-37, NF-FOP-03 |
+
 ## 4. 다른 서비스의 사본
 
 | 사본 테이블 | 원본 서비스·ID | 수신 이벤트·초기 조회 | 버전 컬럼과 비교 범위 | 누락 대조 기능 |
@@ -1331,6 +1362,7 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 | `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 업무 통계의 조회 기간이 최대 1년이고 현장 이력 추적을 위해 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 전에 입고·인계 증빙(`intake`, `closure_handover`와 입고 번호가 있는 `scan`)만 따로 내보내고, 나머지는 지역 DB와 함께 삭제함(D-FOP-23) | F-FOP-04, D-FOP-23, 부록 B.3 |
 | `intake`, `closure_handover` | 입고·인계 확정 시각부터 5년(안) | bike가 입고 번호를 증빙 참조로 남기므로 그 정비 작업이 남아 있는 동안 지우지 않음. 철거 전에 입고 번호를 키로 관련 `scan`과 함께 인프라 보관처에 내보냄(D-FOP-23). 보관처 연결 방식과 보존 연수는 인프라팀과 맞춤 | D-FOP-20, D-FOP-23 |
 | `driver_session`, `driver_stop_lock` | 종료·판정 시각부터 5년(안) | 기사 계정이 없어져도 기사 번호만 남음(이름은 `driver`에만 있음) | D-FOP-02·07 |
+| `assignment_audit` | 기록 시각(`created_at`)부터 5년(안) | 관리자 설정·배정 변경 감사 추적용. 지역 스키마 철거 시 함께 삭제 | NF-FOP-03 |
 | `driver`, `carried_bike` | 계속 둠 | 계정 사용 중지 뒤에도 적재량과 이력 연결을 위해 행을 둠. 위치는 세션 종료 때 비움. 이름은 account에서 계정이 지워지면 하루 한 번 대조에서 함께 비우는 것으로 잡음(7장) | NF-FOP-02, R-FOP-03 |
 | `ai_plan`, `station_stock_basis` | 적용 시간대가 끝난 시각부터 7일(안) | 지금 유효한 계획(`center_state.current_ai_plan_id`)은 지우지 않음. 계획을 지우면 기준도 함께 지움 | D-FOP-13 |
 | `judgment_round` | 회차 시각부터 90일(안) | 1월 9일 실험의 비교와 적용 결과 추적에 쓰는 기간 | D-FOP-12 |

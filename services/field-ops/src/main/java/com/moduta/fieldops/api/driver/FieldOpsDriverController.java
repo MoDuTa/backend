@@ -11,6 +11,14 @@ import com.moduta.common.web.user.CurrentUser;
 import com.moduta.fieldops.api.driver.dto.DriverRequest;
 import com.moduta.fieldops.api.driver.dto.DriverResponse.*;
 import com.moduta.fieldops.api.driver.mapper.DriverApiMapper;
+import com.moduta.fieldops.application.route.CompleteVisit;
+import com.moduta.fieldops.application.route.GetDriverRoute;
+import com.moduta.fieldops.application.route.SkipVisit;
+import com.moduta.fieldops.application.route.UpdateDriverLocation;
+import com.moduta.fieldops.application.scan.ReportFaultFound;
+import com.moduta.fieldops.application.scan.ScanDock;
+import com.moduta.fieldops.application.scan.ScanPickup;
+import com.moduta.fieldops.application.scan.dto.ScanCommand;
 import com.moduta.fieldops.application.session.EndSession;
 import com.moduta.fieldops.application.session.GetDriverHome;
 import com.moduta.fieldops.application.session.StartSession;
@@ -22,8 +30,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-/** F-FOP-05 배송기사 홈 조회와 업무 세션 시작·종료. */
-@Tag(name = "Driver Field-Ops", description = "배송기사 홈 조회 및 업무 세션 관리 (F-FOP-05)")
+/** F-FOP-05·06·07 배송기사 홈·업무 세션·추천 동선·재배치 QR 스캔. */
+@Tag(name = "Driver Field-Ops", description = "배송기사 홈·업무 세션·추천 동선·재배치 QR 스캔 (F-FOP-05~07)")
 @RestController
 @RequestMapping("/driver/field-ops")
 @RequiredArgsConstructor
@@ -35,6 +43,13 @@ public class FieldOpsDriverController {
     private final GetDriverHome home;
     private final StartSession startSession;
     private final EndSession endSession;
+    private final GetDriverRoute route;
+    private final UpdateDriverLocation updateLocation;
+    private final SkipVisit skipVisit;
+    private final CompleteVisit completeVisit;
+    private final ScanPickup scanPickup;
+    private final ScanDock scanDock;
+    private final ReportFaultFound reportFaultFound;
 
     @Operation(summary = "API-FOP-19 홈 조회와 세션 복원", description = "활성 업무 세션, 소속 센터, 적재량, 당일 실적, 다음 추천 방문을 조회한다.")
     @GetMapping("/home")
@@ -65,6 +80,99 @@ public class FieldOpsDriverController {
             throw new BusinessException(FOP_INVALID_INPUT);
         }
         return ApiResponse.of(mapper.toResponse(endSession.execute(user.userId(), sessionId)));
+    }
+
+    @Operation(summary = "API-FOP-22 추천 동선과 지도", description = "최신 계획 버전의 미완료 방문 순서, 세부 작업, 대여소 재고·목표를 조회한다.")
+    @GetMapping("/route")
+    public ApiResponse<Route> route(CurrentUser user) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(route.execute(user.userId())));
+    }
+
+    @Operation(summary = "API-FOP-23 위치 갱신", description = "기사의 최신 GPS 위치를 덮어쓰고 현재 센터 계획 버전을 반환한다.")
+    @PutMapping("/location")
+    public ApiResponse<LocationUpdated> location(CurrentUser user, @RequestBody DriverRequest.Location request) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(
+                updateLocation.execute(user.userId(), request.latitude(), request.longitude(), request.measuredAt())));
+    }
+
+    @Operation(summary = "API-FOP-24 방문지 건너뛰기", description = "본인의 예정 대여소 방문을 건너뛰고 30분 재할당 제외와 재계산 요청을 기록한다.")
+    @PostMapping("/visits/{visitId}/skip")
+    public ApiResponse<Skipped> skip(
+            CurrentUser user, @PathVariable String visitId, @RequestBody DriverRequest.Skip request) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(skipVisit.execute(user.userId(), visitId, request.reason())));
+    }
+
+    @Operation(summary = "API-FOP-26 정상 회수와 센터 정상 상차 스캔", description = "대여소 정상 회수 또는 소속 센터 정상 상차 QR 스캔을 처리한다.")
+    @PostMapping("/scans/pickup")
+    public ApiResponse<Scan> pickup(CurrentUser user, @RequestBody DriverRequest.Scan request) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(scanPickup.execute(toScanCommand(user.userId(), request))));
+    }
+
+    @Operation(
+            summary = "API-FOP-27 정상 배치, 미배치 최초 거치, 센터 정상 하차 스캔",
+            description = "대여소 정상 배치, 미배치 최초 거치, 소속 센터 정상 하차 QR 스캔을 처리한다.")
+    @PostMapping("/scans/dock")
+    public ApiResponse<Scan> dock(CurrentUser user, @RequestBody DriverRequest.Scan request) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(scanDock.execute(toScanCommand(user.userId(), request))));
+    }
+
+    @Operation(summary = "API-FOP-28 작업 중 고장 발견", description = "재배치 작업 중 발견한 자전거 고장을 rental에 반영한다.")
+    @PostMapping("/scans/fault-found")
+    public ApiResponse<Scan> faultFound(CurrentUser user, @RequestBody DriverRequest.FaultFound request) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(reportFaultFound.execute(toFaultCommand(user.userId(), request))));
+    }
+
+    @Operation(
+            summary = "API-FOP-29 대여소 작업 완료와 센터 방문 완료",
+            description = "작업 중인 방문을 완료하고 대여소 정상 재배치 확정 건이면 EV-FOP-01을 기록한다.")
+    @PostMapping("/visits/{visitId}/complete")
+    public ApiResponse<Completed> complete(CurrentUser user, @PathVariable String visitId) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(completeVisit.execute(user.userId(), visitId)));
+    }
+
+    private static ScanCommand toScanCommand(String driverId, DriverRequest.Scan req) {
+        if (req.scanId() == null || req.scanType() == null || req.bikeNo() == null || req.scannedAt() == null) {
+            throw new BusinessException(FOP_INVALID_INPUT);
+        }
+        return new ScanCommand(
+                driverId,
+                req.scanId(),
+                req.scanType(),
+                req.bikeNo(),
+                req.visitId(),
+                req.stationId(),
+                req.centerId(),
+                null,
+                req.deviceLatitude(),
+                req.deviceLongitude(),
+                Boolean.TRUE.equals(req.isManualPlace()),
+                req.scannedAt());
+    }
+
+    private static ScanCommand toFaultCommand(String driverId, DriverRequest.FaultFound req) {
+        if (req.scanId() == null || req.scanType() == null || req.bikeNo() == null || req.scannedAt() == null) {
+            throw new BusinessException(FOP_INVALID_INPUT);
+        }
+        return new ScanCommand(
+                driverId,
+                req.scanId(),
+                req.scanType(),
+                req.bikeNo(),
+                req.visitId(),
+                req.stationId(),
+                req.centerId(),
+                req.faultNote(),
+                req.deviceLatitude(),
+                req.deviceLongitude(),
+                Boolean.TRUE.equals(req.isManualPlace()),
+                req.scannedAt());
     }
 
     private void authorize(CurrentUser user) {

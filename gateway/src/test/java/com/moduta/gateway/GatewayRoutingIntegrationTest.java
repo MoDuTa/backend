@@ -12,6 +12,7 @@ import com.moduta.gateway.session.VerifiedSession;
 import com.nimbusds.jose.*;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jwt.*;
+import java.io.IOException;
 import java.net.*;
 import java.net.http.*;
 import java.security.*;
@@ -24,8 +25,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.cloud.gateway.config.HttpClientCustomizer;
+import org.springframework.context.annotation.Bean;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.*;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import tools.jackson.databind.ObjectMapper;
@@ -40,6 +45,25 @@ class GatewayRoutingIntegrationTest {
     static final HttpClient CLIENT = HttpClient.newHttpClient();
     static KeyPair pair;
     static WireMockServer upstream;
+
+    private static final String DEPARTURE_TIMES = "/admin/field-ops/departure-times";
+    private static final String TIMES = "{\"departureTimes\":[\"09:00\",\"13:00\",\"17:00\"]}";
+    private static final Socket unavailable = new Socket();
+    private static final AtomicInteger attempts = new AtomicInteger();
+
+    @BeforeAll
+    static void reservePort() throws IOException {
+        // 다른 프로세스가 쓰지 못하도록 포트만 점유하고 연결은 받지 않는다.
+        unavailable.bind(new InetSocketAddress("localhost", 0));
+    }
+
+    @TestConfiguration
+    static class ConnectionProbe {
+        @Bean
+        HttpClientCustomizer countAttempts() {
+            return client -> client.doOnConnect(config -> attempts.incrementAndGet());
+        }
+    }
 
     private static int checks() {
         return upstream.findAll(postRequestedFor(urlEqualTo("/internal/account/session-checks")))
@@ -80,6 +104,8 @@ class GatewayRoutingIntegrationTest {
         props.add("moduta.local.ports[station.region-001]", upstream::port);
         props.add("moduta.local.ports[rental.region-001]", upstream::port);
         props.add("moduta.gateway.regions[003]", () -> "ACTIVE");
+        props.add("moduta.local.ports[field-ops.region-001]", upstream::port);
+        props.add("moduta.local.ports[field-ops.region-003]", unavailable::getLocalPort);
         props.add("moduta.local.ports[rental.region-003]", upstream::port);
         props.add("moduta.internal.token", () -> "test-gateway");
         props.add("moduta.gateway.limit-key", () -> UUID.randomUUID().toString());
@@ -91,7 +117,8 @@ class GatewayRoutingIntegrationTest {
     }
 
     @AfterAll
-    static void stop() {
+    static void stop() throws IOException {
+        unavailable.close();
         if (upstream != null) upstream.stop();
     }
 
@@ -630,6 +657,59 @@ class GatewayRoutingIntegrationTest {
         }
         assertThat(checks()).isZero();
         upstream.verify(2, postRequestedFor(urlEqualTo(path)));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E7 FieldOps 연결이 거절되면 한 번만 시도하고 503으로 답한다")
+    void departureTimesUnavailable() throws Exception {
+        attempts.set(0);
+        replaceDepartureTimes("003", TIMES, 503, "GWY_UPSTREAM_UNAVAILABLE");
+        assertThat(attempts.get()).isOne();
+        upstream.verify(0, putRequestedFor(urlEqualTo(DEPARTURE_TIMES)));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E7 FieldOps 응답이 10초를 넘기면 504로 답하고 출발 시간 교체를 다시 보내지 않는다")
+    void departureTimesTimeout() throws Exception {
+        var delayed =
+                upstream.stubFor(put(urlEqualTo(DEPARTURE_TIMES)).atPriority(1).willReturn(ok().withFixedDelay(12000)));
+        try {
+            long start = System.nanoTime();
+            replaceDepartureTimes("001", TIMES, 504, "GWY_UPSTREAM_TIMEOUT");
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThanOrEqualTo(Duration.ofSeconds(10));
+            upstream.verify(1, putRequestedFor(urlEqualTo(DEPARTURE_TIMES)));
+            assertThat(forwarded().getBodyAsString()).isEqualTo(TIMES);
+        } finally {
+            upstream.removeStub(delayed);
+        }
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E9 출발 시간 교체 본문이 1MB를 넘으면 413으로 거절하고 FieldOps에 전달하지 않는다")
+    void departureTimesTooLarge() throws Exception {
+        String oversized = TIMES + " ".repeat(1024 * 1024 + 1 - TIMES.length());
+        replaceDepartureTimes("001", oversized, 413, "GWY_BODY_TOO_LARGE");
+        upstream.verify(0, putRequestedFor(urlEqualTo(DEPARTURE_TIMES)));
+    }
+
+    private void replaceDepartureTimes(String tenant, String body, int status, String code) throws Exception {
+        var admin = sessionFor("TENANT_MASTER").put("tenantId", tenant);
+        redis.opsForValue().set(SESSION_KEY, admin.toString()).block();
+        client(USER)
+                .mutate()
+                .responseTimeout(Duration.ofSeconds(20))
+                .build()
+                .put()
+                .uri(DEPARTURE_TIMES)
+                .header("X-Tenant-ID", tenant)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(body)
+                .exchange()
+                .expectStatus()
+                .isEqualTo(status)
+                .expectBody()
+                .jsonPath("$.code")
+                .isEqualTo(code);
     }
 
     @Test

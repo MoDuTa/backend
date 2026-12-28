@@ -375,7 +375,7 @@ erDiagram
 | `rent_request_id` | varchar(40) | N | 없음 | 대여 요청 번호. 대여가 확정되면 대여 번호와 같음 | F-RNT-01·02·05·08·19 |
 | `user_id` | varchar(40) | Y | 없음 | 회원 번호. 탈퇴 확정 때 NULL로 바꿈(D-RNT-35) | F-RNT-01·02·27 |
 | `bike_no` | varchar(10) | N | 없음 | 자전거 식별번호 | F-RNT-01·08 |
-| `device_key` | bytea | N | 없음 | 첫 승인 때 서명을 확인한 단말 공개키(32바이트). 단말을 다른 자전거로 옮긴 뒤 온 이 대여의 사건을 알아보는 데 씀(D-RNT-189) | F-RNT-01·16 |
+| `device_key` | bytea | N | 없음 | 첫 승인 때 서명을 확인한 단말 공개키(32바이트). 단말을 다른 자전거로 옮긴 뒤 온 이 대여의 사건을 알아보고(D-RNT-189), 이 단말의 응답과 상태 보고만 미실행 증명으로 쓰는 데 씀(D-RNT-190) | F-RNT-01·16 |
 | `station_id` | varchar(40) | N | 없음 | 승인 때 자전거가 있던 대여소. 확정되면 대여 대여소 | F-RNT-01 |
 | `policy_version` | varchar(40) | N | 없음 | 운영 정책 버전 | F-RNT-01 |
 | `pass_id` | varchar(40) | N | 없음 | 이용권 번호 | F-RNT-01 |
@@ -389,10 +389,10 @@ erDiagram
 | `escalated_at` | timestamptz | Y | 없음 | 관리자에게 이관한 시각 | F-RNT-08·19 |
 | `decision_basis` | varchar(30) | Y | 없음 | 확정·실패의 판정 근거 | F-RNT-02·08 |
 | `fail_reason` | varchar(30) | Y | 없음 | 실패 사유 | F-RNT-02 |
-| `decided_at` | timestamptz | Y | 없음 | 확정 또는 실패한 시각. 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 | F-RNT-02·08 |
+| `decided_at` | timestamptz | Y | 없음 | 확정 또는 실패한 시각. 실패면 자전거의 `bike_usage.state_changed_at`에도 같은 값을 넣음(D-RNT-152). 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 | F-RNT-02·08·16 |
 | `decided_by` | varchar(40) | Y | 없음 | 관리자가 처리했으면 그 계정 번호 | F-RNT-08 |
 | `is_released_by_report` | boolean | N | false | 잠금 해제 실패 신고로 자리를 비웠는지 | F-RNT-05 |
-| `is_reoccupied` | boolean | N | false | 신고나 실패 뒤 자리를 다시 잡았는지. 자리 해제에 그대로 담음 | F-RNT-05·33 |
+| `is_reoccupied` | boolean | N | false | 신고나 실패 뒤 중앙에 자리 다시 잡기를 요청했는지. 부르기 전에 true로 저장하고 자리 해제에 그대로 담음(D-RNT-191) | F-RNT-05·08·16·33 |
 | `release_resent_at` | timestamptz | Y | 없음 | 자리 해제를 마지막으로 다시 보낸 시각. 1분(안)에 한 번으로 제한 | F-RNT-01·33 |
 | `session_key_enc` | bytea | Y | 없음 | 애플리케이션 키로 암호화한 세션 키. 해제 대기를 벗어나면 지움(D-RNT-40) | F-RNT-01 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -413,7 +413,7 @@ erDiagram
 | INDEX | `ix_request_user` | `(user_id, approved_at DESC)` | 번호 없는 대여 결과 확인과 신고 대상 찾기 | F-RNT-02·05 |
 | INDEX | `ix_request_escalated` | `(escalated_at) WHERE status = 'PENDING_UNLOCK' AND escalated_at IS NOT NULL` | 관리자의 결과 확인 중 목록 | F-RNT-08·15 |
 
-상태는 조건을 건 갱신으로만 바꿉니다. 확정은 `UPDATE rent_request SET status = 'CONFIRMED', … WHERE rent_request_id = ? AND status IN ('PENDING_UNLOCK','FAILED')`가 1건일 때만 `rental`을 넣고 대여 확정(EV-RNT-01)을 아웃박스에 넣습니다. 허가값을 발급할 때 `last_permit_at`도 `status = 'PENDING_UNLOCK'`일 때만 바꾸고, 0건이면 `permit_token`에도 허가값을 저장하지 않습니다(D-RNT-111). 이때 대여 요청을 다시 읽어 `CONFIRMED`면 확정으로, `FAILED`면 거절로 답합니다(D-RNT-173). 실패는 `status = 'PENDING_UNLOCK'`일 때만 바꾸고 같은 트랜잭션에서 자전거 선점을 풀고 자리 해제(EV-RNT-11)와 이용권 사용 표시 해제(EV-RNT-08)를 넣습니다. 1분 스케줄 두 개가 같은 요청을 잡아도 한쪽만 1건이 됩니다(D-RNT-140).
+상태는 조건을 건 갱신으로만 바꿉니다. 확정은 `UPDATE rent_request SET status = 'CONFIRMED', … WHERE rent_request_id = ? AND status IN ('PENDING_UNLOCK','FAILED')`가 1건일 때만 `rental`을 넣고 대여 확정(EV-RNT-01)을 아웃박스에 넣습니다. 실패한 요청이면 3.11의 자전거 갱신도 1건이어야 합니다(D-RNT-152). 허가값을 발급할 때 `last_permit_at`도 `status = 'PENDING_UNLOCK'`일 때만 바꾸고, 0건이면 `permit_token`에도 허가값을 저장하지 않습니다(D-RNT-111). 이때 대여 요청을 다시 읽어 `CONFIRMED`면 확정으로, `FAILED`면 거절로 답합니다(D-RNT-173). 실패는 `status = 'PENDING_UNLOCK'`일 때만 바꾸고 같은 트랜잭션에서 `decided_at`과 같은 값을 `bike_usage.state_changed_at`에 넣으며 자전거 선점을 풀고 자리 해제(EV-RNT-11)와 이용권 사용 표시 해제(EV-RNT-08)를 넣습니다. 1분 스케줄 두 개가 같은 요청을 잡아도 한쪽만 1건이 됩니다(D-RNT-140).
 
 판정 근거와 실패 사유의 코드 목록은 제안값입니다. API 명세서에서 응답 코드와 함께 확정합니다.
 
@@ -421,7 +421,7 @@ erDiagram
 |---|---|---|---|
 | `status` | PENDING_UNLOCK | 해제 대기 | 0.3 |
 | `status` | CONFIRMED | 대여 확정 | 0.3 |
-| `status` | FAILED | 실패. 늦은 열림 증거가 오면 대여 확정으로 바뀔 수 있음 | R-RNT-08, D-RNT-152 |
+| `status` | FAILED | 실패. 늦은 열림 증거가 왔을 때 실패 뒤 자전거의 상태와 대여소가 그대로이면 대여 확정으로 바뀔 수 있음 | R-RNT-08, D-RNT-152 |
 | `slot_result / pass_mark_result` | TAKEN / MARKED | 성공 | D-RNT-124 |
 | `slot_result / pass_mark_result` | REJECTED | 거절 | D-RNT-124 |
 | `decision_basis` | UNLOCK_EVIDENCE | 단말의 열림 증거(안) | R-RNT-08 |
@@ -794,7 +794,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `recovery_failed_at` | timestamptz | Y | 없음 | 회수 실패 신고 시각 | F-RNT-14·24 |
 | `long_change_seq` | bigint | N | 0 | 장기 미회수 변경 차수. EV-RNT-04의 중복 기준 | F-RNT-09·24 |
 | `long_resend_at` | timestamptz | Y | 없음 | 장기 미회수 Y를 다음에 다시 보낼 시각. N이 되면 NULL | F-RNT-09·24 |
-| `state_changed_at` | timestamptz | N | 없음 | 이용 상태나 현재 대여소를 마지막으로 바꿔 저장한 시각. 늦은 미발견·회수 실패를 가리는 기준(D-RNT-122) | F-RNT-24·25 |
+| `state_changed_at` | timestamptz | N | 없음 | 이용 상태나 현재 대여소를 마지막으로 바꿔 저장한 시각. 늦은 미발견·회수 실패를 가리고(D-RNT-122), 실패한 대여의 늦은 열림을 확정할지 정하는 기준(D-RNT-152) | F-RNT-16·24·25 |
 | `state_device_key` | bytea | Y | 없음 | 이용 상태 반영 순번의 단말 | F-RNT-16 |
 | `state_event_seq` | bigint | Y | 없음 | 이용 상태를 대여 중 ↔ 임시잠금으로 마지막으로 바꾼 사건 순번. 늦게 온 앞 사건은 상태를 되돌리지 않음(D-RNT-28) | F-RNT-16 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -813,6 +813,16 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | INDEX | `ix_usage_long_resend` | `(long_resend_at) WHERE long_resend_at IS NOT NULL` | 장기 미회수 다시 보내기 | EV-RNT-04 |
 
 모든 변경은 이용 상태를 조건에 넣은 갱신입니다. 선점은 `UPDATE bike_usage SET usage_status = 'RENT_PENDING', rent_request_id = ? WHERE bike_no = ? AND usage_status = 'IDLE'`이고, 현장 작업·미발견·발견·도난 전환·반납도 같습니다. 0건이면 현재 상태를 돌려주고 끝냅니다(D-RNT-33, 부록 B.1).
+
+실패한 대여의 늦은 열림은 `UPDATE bike_usage SET usage_status = 'RIDING', … WHERE bike_no = ? AND usage_status = 'IDLE' AND state_changed_at = :실패 시각`이 1건일 때만 확정합니다. 실패 시각은 `rent_request.decided_at`을 확정 시각으로 바꾸기 전에 읽은 값입니다. 0건이면 트랜잭션을 되돌린 뒤 대여 요청을 다시 읽습니다. 되돌리지 않고 읽으면 자기가 방금 쓴 확정이 보입니다. 다른 처리가 이미 확정했으면 그 결과를 쓰고, 여전히 실패면 이상 건(`OPEN_AFTER_FAIL`)만 남깁니다. 이 대여 요청의 `OPEN_AFTER_FAIL` 이상 건이 이미 있으면 중앙 자리를 다시 잡지 않고 확정하지 않습니다(3.22 `dedupe_key`). 앞뒤가 아니라 같은지로 비교해, DB 시계가 뒤로 가도 그사이의 변경을 놓치지 않습니다(D-RNT-152).
+
+중앙 자리를 다시 잡아 확정할 때는 트랜잭션을 둘로 나눕니다(D-RNT-191).
+
+1. 대여 요청 행을 `SELECT … FOR UPDATE`로 잡고 상태, 이상 건, 자전거 조건을 봅니다. 맞으면 `rent_request.is_reoccupied = true`로 바꾸고 커밋합니다.
+2. 트랜잭션 밖에서 API-RNT-49를 부릅니다. 응답이 없으면 여기서 멈추고, 열림 기록이 다시 오면 1부터 봅니다.
+3. 같은 행을 다시 잡고, 상태가 1에서 본 그대로이고 이상 건이 없을 때만 확정합니다. 그사이 관리자가 실패로 확정했으면 자리도 풀렸으므로 1부터 다시 봅니다.
+
+실패한 요청을 확정하지 않기로 하면 같은 행을 잡은 트랜잭션에서 이상 건을 넣고, `is_reoccupied`가 true면 자리 해제(EV-RNT-11, `isReoccupied = true`)도 아웃박스에 넣습니다. 자리 해제 복구(F-RNT-01 E1, API-RNT-46)도 같은 순서입니다. 모두 대여 요청 행을 먼저 잡으므로 확정과 해제가 겹쳐도 한쪽만 됩니다.
 
 대여 중 ↔ 임시잠금을 바꾸는 사건은 `state_device_key`가 같으면 `state_event_seq`보다 뒤일 때만 반영합니다. `state_device_key`가 그 자전거에 지금 달린 단말(`bike_copy.current_public_key`)인데 다른 단말의 사건이 오면 교체된 단말의 앞 사건이므로 반영하지 않고 `STALE`로 남깁니다(부록 B.1).
 
@@ -1194,7 +1204,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `bike_no` | varchar(10) | Y | 없음 | 자전거 식별번호 | F-RNT-15 |
 | `station_id` | varchar(40) | Y | 없음 | 대여소 | F-RNT-15 |
 | `related_id` | varchar(80) | Y | 없음 | 관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 | F-RNT-15 |
-| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 이상 건은 '종류:자전거:날짜'(D-RNT-187) | F-RNT-15·16·22·30 |
+| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152) | F-RNT-15·16·22·30 |
 | `evidence` | jsonb | N | 없음 | 근거 | F-RNT-15 |
 | `status` | varchar(10) | N | 'OPEN' | 처리 상태 | F-RNT-15 |
 | `closed_by` | varchar(40) | Y | 없음 | 처리한 관리자 계정 번호. 시스템이 닫았으면 'SYSTEM' | F-RNT-15·22 |
@@ -1206,7 +1216,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
 | PK | `pk_anomaly` | `anomaly_id` | 이상 건 하나 | F-RNT-15 |
-| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당 | D-RNT-74·98·187 |
+| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당 | D-RNT-74·98·152·187 |
 | CHECK | `ck_anomaly_type` | `anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')` | 0.3의 23가지 | 0.3 |
 | CHECK | `ck_anomaly_status` | `status IN ('OPEN','CLOSED') AND (status = 'CLOSED') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL)` | 닫은 건에 처리자와 시각이 있음 | F-RNT-15 |
 | INDEX | `ix_anomaly_open` | `(anomaly_type, occurred_at DESC) WHERE status = 'OPEN'` | 관리자 예외 목록 | F-RNT-15 |
@@ -1592,7 +1602,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_slot_withdraw` | `(slot_status = 'WITHDRAW_LOCKED') = (withdrawal_request_id IS NOT NULL) AND (withdrawal_request_id IS NULL) = (withdrawal_accepted_at IS NULL)` | 탈퇴 잠금일 때만 탈퇴 요청 번호가 있음 | D-RNT-72 |
 | CHECK | `ck_slot_tenant` | `tenant_id IS NULL OR tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 
-자리 잡기: 행이 없으면 먼저 `INSERT … ON CONFLICT DO NOTHING`으로 빈 자리를 만든 뒤 `UPDATE user_slot SET slot_status = 'OCCUPIED', tenant_id = ?, rent_request_id = ?, … WHERE user_id = ? AND slot_status = 'EMPTY' AND NOT EXISTS (그 회원의 막는 요금) AND NOT EXISTS (그 번호의 해제 기록)`. 0건이면 자리에 든 값을 읽어 같은 번호면 처음 결과를, 아니면 거절 사유를 돌려줍니다. 자리 다시 잡기는 요금과 해제 기록 조건 없이 `is_reoccupied = true`로 채웁니다.
+자리 잡기: 행이 없으면 먼저 `INSERT … ON CONFLICT DO NOTHING`으로 빈 자리를 만든 뒤 `UPDATE user_slot SET slot_status = 'OCCUPIED', tenant_id = ?, rent_request_id = ?, … WHERE user_id = ? AND slot_status = 'EMPTY' AND NOT EXISTS (그 회원의 막는 요금) AND NOT EXISTS (그 번호의 해제 기록)`. 0건이면 자리에 든 값을 읽어 같은 번호면 처음 결과를, 아니면 거절 사유를 돌려줍니다. 자리 다시 잡기는 요금을 보지 않고 `UPDATE user_slot SET slot_status = 'OCCUPIED', is_reoccupied = true, … WHERE user_id = ? AND (slot_status = 'EMPTY' OR rent_request_id = :번호) AND NOT EXISTS (그 번호의 재선점 해제 기록)`으로 채웁니다. 같은 번호가 들어 있을 때도 `is_reoccupied`를 true로 바꿔, 늦게 온 재선점 전 해제가 자리를 비우지 않게 합니다.
 
 자리 해제: `UPDATE … SET slot_status = 'EMPTY', … WHERE user_id = ? AND rent_request_id = :번호 AND is_reoccupied = :재선점 여부`. 0건이어도 `slot_release`에는 남깁니다. 탈퇴 잠금: `WHERE user_id = ? AND (slot_status = 'EMPTY' OR (slot_status = 'WITHDRAW_LOCKED' AND withdrawal_accepted_at < :접수 시각)) AND NOT EXISTS (그 회원의 막는 요금)`. 행이 없으면 자리 잡기처럼 빈 자리를 먼저 만듭니다.
 
@@ -1630,7 +1640,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 자리 해제(EV-RNT-11)는 `INSERT … ON CONFLICT DO NOTHING`이 1건일 때만 자리 비우기와 반영 대기 요금 등록을 합니다. 지역 rental이 유실을 의심해 다시 보낸 해제는 0건이라 아무것도 바꾸지 않습니다.
 
-자리 잡기는 `(대여 요청 번호, false)` 행이 있으면 거절합니다. 실패를 확정하고 보낸 해제가 자리 잡기보다 먼저 온 경우입니다(F-RNT-33 E2).
+자리 잡기는 `(대여 요청 번호, false)` 행이 있으면 거절합니다. 실패를 확정하고 보낸 해제가 자리 잡기보다 먼저 온 경우입니다(F-RNT-33 E2). 자리 다시 잡기는 `(대여 요청 번호, true)` 행이 있으면 거절합니다. 채우면 다시 온 해제가 0건이라 자리를 비울 수 없습니다(F-RNT-33 E8, D-RNT-191).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
