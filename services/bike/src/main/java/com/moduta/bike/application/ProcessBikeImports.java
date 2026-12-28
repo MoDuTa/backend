@@ -28,6 +28,14 @@ public class ProcessBikeImports {
     private final DeploymentNames deployment;
     private final DeviceChanges changes;
 
+    private static final class BlockCheckFailed extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        BlockCheckFailed(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
     private record Work(String job, int row, long seq) {}
 
     private record Input(String type, byte[] key) {}
@@ -56,7 +64,8 @@ public class ProcessBikeImports {
                             work.job,
                             work.row,
                             ex.getClass().getSimpleName());
-                    return;
+                    if (ex instanceof BlockCheckFailed
+                            || ex instanceof org.springframework.transaction.CannotCreateTransactionException) return;
                 }
             }
         }
@@ -71,7 +80,14 @@ public class ProcessBikeImports {
     }
 
     private void write(Work work) {
-        tenant.lockForRegistration();
+        boolean blocked;
+        try {
+            tenant.lockForRegistration();
+            blocked = tenant.blocked();
+        } catch (RuntimeException ex) {
+            // 차단 근거가 불명확하면 이번 회차 전체를 멈춘다. 행별 저장 오류는 해당 행만 보류한다.
+            throw new BlockCheckFailed(ex);
+        }
         var input = db.sql("""
  select bike_type,source_public_key from bike_import_attempt a join bike_import_row r using(job_id,row_no)
  where job_id=? and row_no=? and resume_seq=? and attempt_status in ('QUEUED','HELD') and r.bike_id is null
@@ -81,7 +97,7 @@ public class ProcessBikeImports {
                 .query((r, i) -> new Input(r.getString(1), r.getBytes(2)))
                 .optional();
         if (input.isEmpty()) return;
-        if (tenant.blocked()) {
+        if (blocked) {
             finish(work, "BLOCKED", "BIK_WRITE_BLOCKED");
             return;
         }

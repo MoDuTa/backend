@@ -12,6 +12,7 @@ import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.JsonNode;
@@ -54,7 +55,7 @@ public class BikeImportController {
     private static <T> T checked(java.util.function.Supplier<T> action) {
         try {
             return action.get();
-        } catch (DataAccessException e) {
+        } catch (DataAccessException | CannotCreateTransactionException e) {
             throw new BusinessException(BIK_IMPORT_UNAVAILABLE);
         }
     }

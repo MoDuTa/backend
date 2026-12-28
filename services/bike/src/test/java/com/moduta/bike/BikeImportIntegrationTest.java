@@ -35,10 +35,10 @@ class BikeImportIntegrationTest {
     @Autowired
     ProcessBikeImports worker;
 
-    @Autowired
+    @MockitoSpyBean
     ReadBikeImport read;
 
-    @MockitoBean
+    @Autowired
     BikeImportSchedule schedule;
 
     @MockitoSpyBean
@@ -167,5 +167,96 @@ class BikeImportIntegrationTest {
         assertThat(count("bike")).isOne();
         assertThat(count("device_binding")).isOne();
         assertThat(count("outbox_event where event_type='EV-BIK-01'")).isOne();
+    }
+
+    @MockitoBean
+    com.moduta.bike.application.port.TenantSource source;
+
+    @MockitoSpyBean
+    com.moduta.bike.domain.copy.TenantBikeRepository states;
+
+    @MockitoSpyBean
+    ReceiveBikeImport receive;
+
+    @Autowired
+    tools.jackson.databind.json.JsonMapper json;
+
+    @Test
+    @DisplayName("F-BIK-07 재기동 후 대조 실패와 오래된 원본은 대기하고 종료를 복원한 뒤 등록을 차단한다")
+    void restoreBeforeWriting() throws Exception {
+        send(batch(1, 1, 2, 1), 1).andExpect(status().isAccepted());
+        db.sql("""
+                insert into tenant_snapshot(current_status,is_registration_allowed,applied_no,applied_at,latest_change_no)
+                values('ACTIVE',true,3,now(),3)
+                """).update();
+        var stale = json.readTree("""
+                {"tenantId":"001","operationStatus":"ACTIVE","appliedNo":2,"latestChangeNo":2,
+                 "appliedAt":"2026-12-22T09:00:00Z","checkedAt":"2026-12-23T10:00:00Z",
+                 "flags":{"isAssetRegistrationAllowed":true}}
+                """);
+        var ended = json.readTree("""
+                {"tenantId":"001","operationStatus":"ENDED","appliedNo":4,"latestChangeNo":4,
+                 "appliedAt":"2026-12-23T09:00:00Z","checkedAt":"2026-12-23T10:00:00Z",
+                 "flags":{"isAssetRegistrationAllowed":false},"endedAt":"2026-12-23T09:00:00Z","terminationType":"NORMAL"}
+                """);
+        when(source.status()).thenThrow(new IllegalStateException("timeout")).thenReturn(stale, ended);
+        schedule.execute();
+        schedule.execute();
+        assertThat(count("bike_import_attempt where attempt_status='QUEUED'")).isOne();
+        schedule.execute();
+        verify(source, times(3)).status();
+        assertThat(count("registration_block")).isOne();
+        assertThat(count("bike_import_attempt where attempt_status='BLOCKED'")).isOne();
+        assertThat(count("bike")).isZero();
+        assertThat(count("device_binding")).isZero();
+        assertThat(count("outbox_event where event_type='EV-BIK-01'")).isZero();
+    }
+
+    @Test
+    @DisplayName("API-BIK-13·14·15 트랜잭션 시작 실패는 모두 503을 반환한다")
+    void unavailable() throws Exception {
+        var failure = new org.springframework.transaction.CannotCreateTransactionException("connection unavailable");
+        doThrow(failure).when(receive).execute(anyString(), anyString(), any(), anyBoolean());
+        doThrow(failure).when(read).execute(eq(JOB), isNull());
+        send(batch(1, 1, 2, 1), 1)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("BIK_IMPORT_UNAVAILABLE"));
+        resume(1, "\"B2\"")
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("BIK_IMPORT_UNAVAILABLE"));
+        mvc.perform(get(PATH + "/results").param("stage", "BIKE").with(fromService(INTEGRATION, SEOUL)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("BIK_IMPORT_UNAVAILABLE"));
+    }
+
+    @Test
+    @DisplayName("F-BIK-07 한 행 발송 기록 실패가 같은 회차의 다른 행을 막지 않는다")
+    void isolatedFailure() throws Exception {
+        send(batch(1, 2, 2, 1), 1).andExpect(status().isAccepted());
+        send(batch(2, 2, 3, 2), 2).andExpect(status().isAccepted());
+        doThrow(new IllegalStateException()).doCallRealMethod().when(events).imported(anyString(), any());
+        worker.execute();
+        assertThat(count("bike_import_attempt where attempt_status='HELD'")).isOne();
+        assertThat(count("bike_import_attempt where attempt_status='SUCCEEDED'"))
+                .isOne();
+        worker.execute();
+        assertThat(count("bike")).isEqualTo(2);
+        assertThat(count("device_binding")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-BIK-07 차단 이력을 읽지 못하면 같은 회차의 나머지 등록을 중지한다")
+    void stopOnUnknownBlock() throws Exception {
+        send(batch(1, 2, 2, 1), 1).andExpect(status().isAccepted());
+        send(batch(2, 2, 3, 2), 2).andExpect(status().isAccepted());
+        doThrow(new org.springframework.dao.DataAccessResourceFailureException("block"))
+                .doCallRealMethod()
+                .when(states)
+                .blocked();
+        worker.execute();
+        assertThat(count("bike")).isZero();
+        assertThat(count("bike_import_attempt where attempt_status='QUEUED'")).isOne();
+        worker.execute();
+        assertThat(count("bike")).isEqualTo(2);
     }
 }
