@@ -10,14 +10,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
+import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.policy.application.notice.RetryNotices;
 import com.moduta.policy.application.operating.CreateInitialPolicy;
 import com.moduta.policy.application.operatingquery.ReadOperatingSnapshot;
 import com.moduta.policy.infra.client.TenantClient;
+import com.moduta.policy.infra.event.consume.PolicyNoticeProcessedHandler;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -52,6 +56,12 @@ class OperatingChangeIntegrationTest {
 
     @Autowired
     CreateInitialPolicy initial;
+
+    @Autowired
+    RetryNotices retry;
+
+    @Autowired
+    PolicyNoticeProcessedHandler replies;
 
     @MockitoBean
     TenantClient tenant;
@@ -683,6 +693,92 @@ class OperatingChangeIntegrationTest {
             """).update();
         submit(SAVE, "many", form(1, 10, 6)).andExpect(jsonPath("$.code").value("POL_PRODUCT_CONFLICT"));
         assertThat(events()).isZero();
+    }
+
+    @Test
+    @DisplayName("F-POL-16 운영 종료로 내린 공지는 재요청 때 종료 사유를 유지하고 회신 후 중단한다")
+    void retryTermination() throws Exception {
+        var plan = save("start", form(1, 10, 6)).at("/results/0");
+        String version = plan.path("versionId").asString();
+        // 지자체 종료 처리에서 남긴 원장과 회신이 없는 내림 요청을 재현한다.
+        jdbc.sql("""
+                UPDATE document_version SET recorded_status='CANCELLED', cancelled_at=?, cancel_reason='TERMINATE'
+                WHERE tenant_id='001' AND version_id=?
+                """).param(now).param(version).update();
+        jdbc.sql("""
+                INSERT INTO policy_change(change_id,tenant_id,version_id,change_no,action)
+                VALUES ('end','001',?,3,'TERMINATE')
+                """).param(version).update();
+        jdbc.sql("""
+                INSERT INTO notice_dispatch(change_id,tenant_id,reservation_id,version_id,change_no,action,first_requested_at,next_attempt_at)
+                VALUES ('end','001',?,?,3,'REMOVE',?,?)
+                """)
+                .param(plan.path("reservationId").asString())
+                .param(version)
+                .param(now)
+                .param(now.plusMinutes(1))
+                .update();
+
+        NoticeOutbox.markSent(jdbc);
+        when(db.now()).thenReturn(now.plusMinutes(1).toInstant());
+        assertThat(retry.execute()).isEqualTo(2);
+        var payload = jdbc.sql("""
+                SELECT payload FROM outbox_event WHERE event_type='EV-POL-04' AND tenant_id='001'
+                  AND message_key='001' AND payload->>'noticeAction'='REMOVE'
+                """)
+                .query((rs, i) -> (ObjectNode) json.readTree(rs.getString(1)))
+                .single();
+        assertThat(payload.path("removeReason").asString()).isEqualTo("TENANT_ENDED");
+        assertThat(payload.path("effectiveAt").isNull()).isTrue();
+        payload.retain("reservationId", "versionId", "changeNo", "noticeAction", "tenantId");
+        payload.put("result", "DONE").put("processedAt", now.toString()).putNull("noticeId");
+        replies.handle(new EventEnvelope(UUID.randomUUID(), "EV-NTF-01", 1, now, "001", payload));
+        NoticeOutbox.markSent(jdbc);
+        when(db.now()).thenReturn(now.plusMinutes(2).toInstant());
+        assertThat(retry.execute()).isOne();
+        assertThat(jdbc.sql("SELECT action FROM notice_dispatch WHERE tenant_id='001' AND completed_at IS NULL")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PUBLISH");
+    }
+
+    @Test
+    @DisplayName("F-POL-07 지자체 이름이 바뀌면 재요청 제목에 최신 이름 사본을 사용하고 업무 키와 요약은 유지한다")
+    void renamedTenant() throws Exception {
+        save("start", form(1, 10, 6));
+        jdbc.sql("UPDATE tenant_snapshot SET tenant_name='새가람시', info_change_no=2 WHERE tenant_id='001'")
+                .update();
+        NoticeOutbox.markSent(jdbc);
+        when(db.now()).thenReturn(now.plusMinutes(1).toInstant());
+        assertThat(retry.execute()).isOne();
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM outbox_event
+                WHERE event_type='EV-POL-04' AND tenant_id='001'
+                GROUP BY payload - 'tenantName'
+                HAVING count(DISTINCT payload->>'tenantName')=2 AND bool_or(payload->>'tenantName'='새가람시')
+                """).query(Integer.class).single()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-POL-07 EV-POL-04 지역 공지 재요청은 지자체 키와 게시·교체·내림별 원문을 유지한다")
+    void retryLocalNotices() throws Exception {
+        var id = save("start", form(1, 10, 6)).at("/results/0/reservationId").asString();
+        save(
+                "move",
+                form(2, 15, 6)
+                        .put("action", "REPLACE")
+                        .put("targetReservationId", id)
+                        .put("summary", "변경한 일정"));
+        save("cancel", cancel(4, id));
+        NoticeOutbox.markSent(jdbc);
+        when(db.now()).thenReturn(now.plusMinutes(1).toInstant());
+        assertThat(retry.execute()).isEqualTo(3);
+        assertThat(jdbc.sql("""
+                SELECT payload->>'noticeAction' FROM outbox_event
+                WHERE event_type = 'EV-POL-04' AND tenant_id = '001' AND message_key = '001'
+                  AND payload->>'tenantId' = '001' AND payload->>'tenantName' = '가람시'
+                GROUP BY payload HAVING count(DISTINCT event_id) = 2
+                """).query(String.class).list()).containsExactlyInAnyOrder("PUBLISH", "REPLACE", "REMOVE");
     }
 
     @Test

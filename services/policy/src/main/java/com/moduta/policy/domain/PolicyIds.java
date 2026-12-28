@@ -9,7 +9,11 @@ public final class PolicyIds {
 
     private PolicyIds() {}
 
+    public static boolean isValid(String id) {
+        return UUID_V7.matcher(id).matches();
+    }
+
     public static void requireValid(String id) {
-        if (!UUID_V7.matcher(id).matches()) throw PolicyError.POL_INVALID_INPUT.failure();
+        if (!isValid(id)) throw PolicyError.POL_INVALID_INPUT.failure();
     }
 }

@@ -7,6 +7,7 @@ import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
+import com.moduta.policy.application.notice.NoticeRequests;
 import com.moduta.policy.application.terms.TermsChanges.Step;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Component;
 class TermsLedger {
     private final JdbcClient jdbc;
     private final Outbox outbox;
+    private final NoticeRequests notices;
     private final BusinessNumbers numbers;
 
     record Audit(
@@ -39,21 +41,6 @@ class TermsLedger {
             @Nullable String versionId,
             @Nullable String reservationId,
             @Nullable String deniedReason) {}
-
-    record Notice(
-            String documentType,
-            @Nullable String tenantId,
-            @Nullable String tenantName,
-            String reservationId,
-            String versionId,
-            long changeNo,
-            String noticeAction,
-            @Nullable String previousVersionId,
-            @Nullable Instant effectiveAt,
-            @Nullable String changeKind,
-            @Nullable String summary,
-            @Nullable String documentRef,
-            @Nullable String removeReason) {}
 
     void record(Step step, long no, String actor, Instant now) {
         var p = step.plan();
@@ -102,33 +89,6 @@ class TermsLedger {
                 null);
         outbox.add(OutboxEvent.of(new EventType<>("EV-POL-02", 1, Audit.class), "audit-recorded", actor, audit)
                 .withOccurredAt(now));
-        if (first) return;
-        jdbc.sql(
-                        "INSERT INTO notice_dispatch(change_id,reservation_id,version_id,change_no,action,first_requested_at,next_attempt_at) VALUES (?,?,?,?,?,?,?)")
-                .params(
-                        change,
-                        p.reservation(),
-                        p.version(),
-                        no,
-                        action,
-                        Timestamp.from(now),
-                        Timestamp.from(now.plusSeconds(60)))
-                .update();
-        var notice = new Notice(
-                "TERMS",
-                null,
-                null,
-                p.reservation(),
-                p.version(),
-                no,
-                action,
-                op.equals("REPLACE") ? step.previous() : null,
-                remove ? null : p.at(),
-                remove ? null : p.kind(),
-                remove ? null : p.summary(),
-                remove ? null : "/policy/documents/" + p.version(),
-                remove ? "CANCELLED" : null);
-        outbox.add(OutboxEvent.of(new EventType<>("EV-POL-04", 1, Notice.class), "notice-requested", "TERMS", notice)
-                .withOccurredAt(now));
+        if (!first) notices.request(change, null, p.reservation(), p.version(), no, action);
     }
 }

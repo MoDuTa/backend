@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-/** F-POL-07·08·11 지자체 정책 변경, 취소, 감사, 공지 요청을 원장과 함께 아웃박스에 넣는다. */
+/** F-POL-07·08·11 지자체 정책 변경, 취소, 감사 기록을 원장과 함께 아웃박스에 넣는다. */
 @Component
 @RequiredArgsConstructor
 class OperatingEvents {
@@ -26,7 +26,6 @@ class OperatingEvents {
     private static final EventType<ObjectNode> CHANGED = new EventType<>("EV-POL-01", 1, ObjectNode.class);
     private static final EventType<ObjectNode> AUDIT = new EventType<>("EV-POL-02", 1, ObjectNode.class);
     private static final EventType<ObjectNode> CANCELLED = new EventType<>("EV-POL-03", 1, ObjectNode.class);
-    private static final EventType<ObjectNode> NOTICE = new EventType<>("EV-POL-04", 1, ObjectNode.class);
 
     private final JsonMapper json;
     private final Outbox outbox;
@@ -57,26 +56,6 @@ class OperatingEvents {
         payload.put("replacedByVersionId", replacement);
         payload.putNull("endedAt");
         enqueue(change, CANCELLED, POLICY_TOPIC, payload);
-    }
-
-    void notice(Change change, String action, @Nullable String previousId, @Nullable String tenantName) {
-        LocalVersion version = change.version();
-        boolean remove = "REMOVE".equals(action);
-        ObjectNode payload = json.createObjectNode();
-        payload.put("documentType", "LOCAL");
-        payload.put("tenantId", change.tenantId());
-        payload.put("tenantName", tenantName);
-        payload.put("reservationId", version.reservationId());
-        payload.put("versionId", version.versionId());
-        payload.put("changeNo", change.number());
-        payload.put("noticeAction", action);
-        payload.put("previousVersionId", previousId);
-        payload.put("effectiveAt", remove ? null : time(version.effectiveAt()));
-        payload.put("changeKind", remove ? null : version.changeKind());
-        payload.put("summary", remove ? null : version.summary());
-        payload.put("documentRef", remove ? null : "/policy/documents/" + version.versionId());
-        payload.put("removeReason", remove ? "CANCELLED" : null);
-        enqueue(change, NOTICE, "notice-requested", payload);
     }
 
     private void enqueue(Change change, EventType<ObjectNode> type, String topic, ObjectNode payload) {
