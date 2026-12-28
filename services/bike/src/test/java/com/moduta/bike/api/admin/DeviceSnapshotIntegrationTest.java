@@ -353,7 +353,7 @@ class DeviceSnapshotIntegrationTest {
         assertThat(json.readTree(denial.andReturn().getResponse().getContentAsByteArray())
                         .path("message")
                         .asString())
-                .contains(expires.toString());
+                .isEqualTo(expires + "부터 일반 교체가 가능합니다.");
         conflict(send(B, id(), initial(1)), "BIK_BINDING_CONFLICT");
         age();
         assertThat(asset().path("previousPublicKey").isNull()).isTrue();
@@ -365,6 +365,34 @@ class DeviceSnapshotIntegrationTest {
         conflict(send(A, key, request), "BIK_PREVIOUS_KEY_ACTIVE");
         send(A, id(), request).andExpect(status().isOk());
         send(B, id(), initial(1)).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("F-BIK-03 만료 정각에 재교체하면 뒤늦은 정리가 새 이전 키를 지우거나 과거 사본을 발행하지 않는다")
+    void replaceAtExpiryBeforeCleanup() throws Exception {
+        var monday = OffsetDateTime.parse("2026-12-21T09:03:00+09:00");
+        doReturn(monday.minusHours(1).toInstant()).when(databaseTime).now();
+        var original = first();
+        doReturn(monday.toInstant()).when(databaseTime).now();
+        var saved = data(send(A, id(), replace(original, 2, "REPLACE")));
+        var deadline = OffsetDateTime.parse(saved.path("previousKeyExpiresAt").asString());
+        assertThat(deadline).isEqualTo(monday.plusDays(1));
+
+        doReturn(deadline.toInstant()).when(databaseTime).now();
+        assertThat(bindings.expiredBikes(deadline)).containsExactly(A);
+        send(A, id(), replace(current(), 3, "REPLACE")).andExpect(status().isOk());
+        var latest = asset();
+        assertThat(latest.path("currentPublicKey").asString()).isEqualTo(material(3));
+        assertThat(latest.path("previousPublicKey").asString()).isEqualTo(material(2));
+        assertThat(latest.path("bikeVersion").asInt()).isEqualTo(4);
+        assertThat(events()).isEqualTo(3);
+
+        doReturn(deadline.plusMinutes(7).toInstant()).when(databaseTime).now();
+        batch.execute();
+        // 재교체 전에 대상을 조회한 작업이 늦게 실행되는 경우도 확인한다.
+        expire.execute(A);
+        assertThat(asset()).isEqualTo(latest);
+        assertThat(events()).isEqualTo(3);
     }
 
     private void age() {
