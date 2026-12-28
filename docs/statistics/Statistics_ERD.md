@@ -199,7 +199,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | `period_id` | bigint | N | 자동 증가 | 이력 번호 | F-STT-03 |
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-03 |
 | `start_date` | date | N | 없음 | 활성 시작일(KST). 활성으로 바뀐 적용 시각의 날짜 | F-STT-03 |
-| `end_date` | date | Y | 없음 | 활성 종료일(KST). 운영 중지·종료로 바뀐 적용 시각의 날짜. 그날까지 활성 운영일로 셈. 지금 활성이면 NULL | F-STT-03 |
+| `end_date` | date | Y | 없음 | 활성 종료일(KST). 운영 중지·종료로 바뀐 적용 시각의 날짜. 지금 활성이면 NULL | F-STT-03 |
 | `opened_applied_no` | bigint | N | 없음 | 이 구간을 연 적용 번호 | F-STT-03·04 |
 | `closed_applied_no` | bigint | Y | 없음 | 이 구간을 닫은 적용 번호 | F-STT-03·04 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |

@@ -90,7 +90,7 @@ COMMENT ON TABLE tenant_active_period IS '지자체가 활성이던 구간 하�
 COMMENT ON COLUMN tenant_active_period.period_id IS '이력 번호 [F-STT-03]';
 COMMENT ON COLUMN tenant_active_period.tenant_id IS '지자체 번호 [F-STT-03]';
 COMMENT ON COLUMN tenant_active_period.start_date IS '활성 시작일(KST). 활성으로 바뀐 적용 시각의 날짜 [F-STT-03]';
-COMMENT ON COLUMN tenant_active_period.end_date IS '활성 종료일(KST). 운영 중지·종료로 바뀐 적용 시각의 날짜. 그날까지 활성 운영일로 셈. 지금 활성이면 NULL [F-STT-03]';
+COMMENT ON COLUMN tenant_active_period.end_date IS '활성 종료일(KST). 운영 중지·종료로 바뀐 적용 시각의 날짜. 지금 활성이면 NULL [F-STT-03]';
 COMMENT ON COLUMN tenant_active_period.opened_applied_no IS '이 구간을 연 적용 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_active_period.closed_applied_no IS '이 구간을 닫은 적용 번호 [F-STT-03·04]';
 COMMENT ON COLUMN tenant_active_period.created_at IS '생성 시각';
