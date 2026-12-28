@@ -15,6 +15,7 @@ import com.moduta.rental.regional.application.copy.ApplyStationChange;
 import com.moduta.rental.regional.application.copy.CopyTest;
 import com.moduta.rental.regional.application.copy.CopyTestConfig.CopyFixture;
 import com.moduta.rental.regional.application.device.TestDevice.TestEvent;
+import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageCommand;
 import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageResult;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import java.math.BigDecimal;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.util.RawValue;
 
 @CopyTest
 class ReceiveStatusReportTest {
@@ -90,6 +92,41 @@ class ReceiveStatusReportTest {
                         + " AND lte_received_at = located_at AND beacon_seen_at = '2026-12-24T08:58:50+09:00'"))
                 .isOne();
         assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    @Test
+    @DisplayName("API 명세서 1.3 장치 번호에 한글이 든 비콘도 자기 지자체와 다른 지자체 모두 저장한다")
+    void acceptsKoreanBeacon() {
+        String longest = "002-" + "나".repeat(36);
+        Map<String, Object> body = device.statusBody(3, HOUR, "LOCKED");
+        body.put("beacon", beacon("001", "001-가1", 3, HOUR));
+        body.put("otherBeacon", Map.of("tenantId", "002", "beaconId", longest, "rssi", -70));
+
+        receiveStatusReport.execute(device.message(body));
+
+        assertThat(fixture.row("SELECT * FROM bike_last_seen"))
+                .containsEntry("seen_beacon_id", "001-가1")
+                .containsEntry("other_beacon_id", longest);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "001-가 1",
+                "001-가\\u30001",
+                "001-1234567890123456789012345678901234567",
+                "001-",
+                "000-B017",
+                "B017",
+                "001-\\u0000",
+                "001-\\ud800"
+            })
+    @DisplayName("API 명세서 1.3 Station이 정한 형식이 아니거나 DB가 담지 못하는 비콘 번호면 400이다")
+    void rejectsInvalidBeaconId(String beaconId) {
+        RawValue raw = new RawValue("\"" + beaconId + "\"");
+        assertInvalid(
+                "beacon", Map.of("tenantId", "001", "beaconId", raw, "rssi", -55, "bootNo", 3, "elapsedMs", HOUR));
+        assertInvalid("otherBeacon", Map.of("tenantId", "002", "beaconId", raw, "rssi", -70));
     }
 
     @Test
@@ -329,6 +366,36 @@ class ReceiveStatusReportTest {
         assertThat(fixture.restriction(BIKE, 1))
                 .containsEntry("status", "CLEARED")
                 .containsEntry("clear_seq", 2L);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("D-RNT-188 보낸 지 25분이 지나 도착한 상태 보고는 사건만 처리하고, LTE 이상은 최신 보고가 와야 한 번 푼다")
+    void keepsLteFaultOnLateReport() {
+        fixture.placeIdle(BIKE, STATION);
+        fixture.setStock(STATION, 2, 5);
+        receiveStatusReport.execute(device.message(device.statusBody(3, HOUR, "LOCKED")));
+        fixture.restrict(BIKE, "LTE_FAULT", null, 1);
+
+        // 09:10에 보낸 보고가 10:00에 온다
+        clock.advance(Duration.ofHours(1));
+        TestEvent event = TestEvent.lockWithoutRental(1, 3, HOUR);
+        ReceiveDeviceMessageResult late = receiveStatusReport.execute(
+                device.message(device.statusBody(3, HOUR + 10 * MINUTE, "LOCKED", event), event));
+
+        assertThat(late.getAckSeq()).isEqualTo(1);
+        assertThat(fixture.count("bike_last_seen WHERE lte_received_at = '2026-12-24T09:10:00+09:00'"))
+                .isOne();
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "ACTIVE");
+        assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 2);
+        assertThat(OutboxEvents.all(fixture.jdbc())).isEmpty();
+
+        ReceiveDeviceMessageCommand latest = device.message(device.statusBody(3, 2 * HOUR, "LOCKED"));
+        receiveStatusReport.execute(latest);
+        receiveStatusReport.execute(latest);
+
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "CLEARED");
+        assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 3);
         assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10")).hasSize(1);
     }
 

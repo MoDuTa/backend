@@ -38,28 +38,46 @@ public class DeviceCursorRepository {
     }
 
     /**
-     * 받은 메시지로 그 부팅의 기준점을 좁히고, 메시지를 보낸 시각을 돌려준다.
+     * 받은 메시지로 그 부팅의 기준점을 바로잡고, 메시지를 보낸 시각을 돌려준다.
      *
-     * <p>전송 지연 상한보다 늦게 온 메시지가 낸 이른 쪽은 실제보다 늦다. 늦은 쪽을 넘는 값은 버린다.
+     * <p>가장 덜 늦게 온 메시지 하나의 범위를 쓴다. 범위를 서로 겹치면 전송 지연 상한보다 늦게 온 메시지 때문에 실제 시각이 범위를 벗어날 수 있다(D-RNT-185).
      */
-    public TimeRange narrowAnchor(DeviceKey key, DeviceTime sentAt, OffsetDateTime receivedAt) {
+    public TimeRange refineAnchor(DeviceKey key, DeviceTime sentAt, OffsetDateTime receivedAt) {
         TimeRange booted = TimeRange.bootedAt(receivedAt, sentAt.elapsedMs());
-        return jdbc.sql("""
+        TimeRange anchor = jdbc.sql("""
                 INSERT INTO device_boot_anchor AS a (device_key, boot_no, boot_from, boot_to)
                 VALUES (:key, :bootNo, :from, :to)
                 ON CONFLICT (device_key, boot_no) DO UPDATE
-                SET boot_to = LEAST(a.boot_to, EXCLUDED.boot_to),
-                    boot_from = GREATEST(
-                        CASE WHEN a.boot_from <= EXCLUDED.boot_to THEN a.boot_from END,
-                        CASE WHEN EXCLUDED.boot_from <= a.boot_to THEN EXCLUDED.boot_from END)
+                SET boot_from = LEAST(a.boot_from, EXCLUDED.boot_from),
+                    boot_to = LEAST(a.boot_to, EXCLUDED.boot_to)
                 RETURNING boot_from, boot_to
                 """)
                 .param("key", key.bytes())
                 .param("bootNo", sentAt.bootNo())
                 .param("from", booted.from())
                 .param("to", booted.to())
-                .query((rs, row) -> toRange(rs, sentAt))
+                .query((rs, row) -> toRange(rs))
                 .single();
+        if (anchor.to().isEqual(booted.to())) {
+            recalculateEvents(key, sentAt.bootNo(), anchor);
+        }
+        return anchor.plusMillis(sentAt.elapsedMs());
+    }
+
+    /** 앞선 기준점으로 계산해 둔 사건 시각을 다시 계산한다. 판정에 이미 쓴 사건은 그때의 시각을 남긴다(R-RNT-06). */
+    private void recalculateEvents(DeviceKey key, long bootNo, TimeRange anchor) {
+        jdbc.sql("""
+                UPDATE device_event
+                SET occurred_from = :from + elapsed_ms * interval '1 millisecond',
+                    occurred_to = :to + elapsed_ms * interval '1 millisecond'
+                WHERE device_key = :key AND boot_no = :bootNo AND handling <> 'APPLIED'
+                  AND occurred_to > :to + elapsed_ms * interval '1 millisecond'
+                """)
+                .param("key", key.bytes())
+                .param("bootNo", bootNo)
+                .param("from", anchor.from())
+                .param("to", anchor.to())
+                .update();
     }
 
     /** 단말의 시각을 서버 시각으로 계산한다. 그 부팅의 기준점이 없으면 비어 있다. */
@@ -69,7 +87,7 @@ public class DeviceCursorRepository {
                 """)
                 .param("key", key.bytes())
                 .param("bootNo", time.bootNo())
-                .query((rs, row) -> toRange(rs, time))
+                .query((rs, row) -> toRange(rs).plusMillis(time.elapsedMs()))
                 .optional();
     }
 
@@ -104,9 +122,8 @@ public class DeviceCursorRepository {
         return reached;
     }
 
-    private static TimeRange toRange(ResultSet rs, DeviceTime time) throws SQLException {
+    private static TimeRange toRange(ResultSet rs) throws SQLException {
         return new TimeRange(
-                        rs.getObject("boot_from", OffsetDateTime.class), rs.getObject("boot_to", OffsetDateTime.class))
-                .plusMillis(time.elapsedMs());
+                rs.getObject("boot_from", OffsetDateTime.class), rs.getObject("boot_to", OffsetDateTime.class));
     }
 }

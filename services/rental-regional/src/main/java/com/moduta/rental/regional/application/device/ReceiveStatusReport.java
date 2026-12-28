@@ -48,7 +48,7 @@ public class ReceiveStatusReport {
 
         DeviceCursor cursor =
                 cursors.lock(message.key(), message.bikeNo(), report.sentAt().bootNo());
-        TimeRange sentAt = cursors.narrowAnchor(message.key(), report.sentAt(), message.receivedAt());
+        TimeRange sentAt = cursors.refineAnchor(message.key(), report.sentAt(), message.receivedAt());
         ReceiveDeviceMessageResult result = recorder.record(message, cursor.ackSeq(), events);
         if (bikes.lockIfCurrentKey(message.bikeNo(), message.key().bytes())) {
             apply(message, report, sentAt, cursor.isLatestBoot());
@@ -60,7 +60,7 @@ public class ReceiveStatusReport {
         String bikeNo = message.bikeNo();
         // 재부팅 전에 보낸 메시지는 그 부팅의 기준점이 없으면 보낸 시각이 실제보다 늦게 계산된다
         if (isLatestBoot && lastSeen.touchIfNewer(bikeNo, sentAt.to()) == 1) {
-            lteFaults.releaseIfFaulty(bikeNo, message.receivedAt());
+            lteFaults.releaseIfFaulty(bikeNo, sentAt.to(), message.receivedAt());
         }
         if (lastSeen.updateStatusIfNewer(toSeen(message, report)) == 0) {
             return;

@@ -31,7 +31,10 @@ import tools.jackson.databind.json.JsonMapper;
 class DeviceMessageReader {
 
     private static final Pattern ID = Pattern.compile("[0-9A-Za-z-]{1,40}");
-    private static final Pattern BEACON_ID = Pattern.compile("\\p{Graph}{1,40}");
+    /** Station이 정한 고정 비콘 번호(Station API 명세서 1장). DB가 담지 못하는 문자만 더 막는다. */
+    private static final Pattern BEACON_ID =
+            Pattern.compile("(?!000)[0-9]{3}-[\\S&&[^\\x00\\p{Cs}]]{1,36}", Pattern.UNICODE_CHARACTER_CLASS);
+
     private static final Pattern CODE = Pattern.compile("[A-Z_]{1,30}");
     private static final Pattern TENANT_ID = Pattern.compile("[0-9]{3}");
     /** 한 번 켜진 단말이 넘을 수 없는 시간. 시각 계산이 DB가 담을 수 있는 범위를 벗어나지 않게 한다. */

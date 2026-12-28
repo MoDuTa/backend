@@ -98,25 +98,61 @@ class ReceiveDeviceEventsTest {
                 .isOne();
     }
 
-    @Test
-    @DisplayName("R-RNT-06 같은 부팅의 메시지가 더 오면 기준점을 좁히고, 상한보다 늦게 온 메시지로는 넓히지 않는다(D-RNT-185)")
-    void narrowsAnchor() {
-        // 부팅은 08:00:00. 첫 메시지는 4초, 다음은 1초, 마지막은 30초 늦게 왔다
-        send(Duration.ofSeconds(4), HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
-        assertAnchor("07:59:54", "08:00:04");
-        send(Duration.ofSeconds(61), HOUR + 60_000, TestEvent.lockWithoutRental(2, 3, HOUR));
-        assertAnchor("07:59:54", "08:00:01");
-        send(Duration.ofSeconds(150), HOUR + 120_000, TestEvent.lockWithoutRental(3, 3, HOUR));
-        assertAnchor("07:59:54", "08:00:01");
+    @ParameterizedTest(name = "지연 {0}초")
+    @CsvSource({
+        "'4,1,30', 07:59:51, 08:00:01",
+        "'5,14,1', 07:59:51, 08:00:01",
+        "'5,1,14', 07:59:51, 08:00:01",
+        "'5,14', 07:59:55, 08:00:05"
+    })
+    @DisplayName("R-RNT-06 같은 부팅의 메시지가 여러 개면 도착한 순서와 관계없이 가장 덜 늦게 온 메시지의 범위를 쓴다(D-RNT-185)")
+    void usesLeastDelayedMessage(String delays, String from, String to) {
+        // 부팅은 08:00:00이고 메시지는 09:00부터 1분 간격으로 보낸다
+        int sent = 0;
+        for (String delay : delays.split(",", -1)) {
+            Duration sentAfter = Duration.ofMinutes(sent);
+            send(
+                    sentAfter.plusSeconds(Long.parseLong(delay)),
+                    HOUR + sentAfter.toMillis(),
+                    TestEvent.lockWithoutRental(sent + 1, 3, HOUR));
+            sent++;
+        }
+
+        assertAnchor(from, to);
     }
 
     @Test
-    @DisplayName("R-RNT-06 첫 메시지가 상한보다 늦게 왔으면 다음 메시지로 앞뒤가 맞는 범위를 다시 잡는다(D-RNT-185)")
+    @DisplayName("R-RNT-06 첫 메시지가 상한보다 늦게 왔으면 다음 메시지로 기준점과 먼저 저장한 사건의 시각을 바로잡는다(D-RNT-185)")
     void replacesWrongAnchor() {
-        send(Duration.ofSeconds(60), HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+        TestEvent first = TestEvent.lockWithoutRental(1, 3, HOUR);
+        send(Duration.ofSeconds(60), HOUR, first);
         assertAnchor("08:00:50", "08:01:00");
-        send(Duration.ofSeconds(121), HOUR + 120_000, TestEvent.lockWithoutRental(2, 3, HOUR));
+        assertThat(eventTimes()).containsExactly("1 09:00:50~09:01:00");
+
+        send(Duration.ofSeconds(121), HOUR + 120_000, TestEvent.lockWithoutRental(2, 3, HOUR + 60_000));
         assertAnchor("07:59:51", "08:00:01");
+        assertThat(eventTimes()).containsExactly("1 08:59:51~09:00:01", "2 09:00:51~09:01:01");
+
+        // 첫 사건을 다시 받아도 그대로다
+        send(Duration.ofSeconds(181), HOUR + 180_000, first);
+        assertThat(eventTimes()).containsExactly("1 08:59:51~09:00:01", "2 09:00:51~09:01:01");
+        assertThat(fixture.row("SELECT * FROM device_cursor")).containsEntry("ack_seq", 2L);
+        assertThat(fixture.count("device_event WHERE event_seq = 1 AND received_at = '2026-12-24T09:01:00+09:00'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("R-RNT-06 기준점을 바로잡아도 판정에 이미 쓴 사건과 다른 부팅의 사건은 시각을 바꾸지 않는다")
+    void keepsJudgedEventTime() {
+        send(Duration.ofSeconds(60), HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+        send(Duration.ofSeconds(60), HOUR, TestEvent.lockWithoutRental(2, 2, HOUR));
+        fixture.jdbc()
+                .sql("UPDATE device_event SET handling = 'APPLIED' WHERE event_seq = 1")
+                .update();
+
+        send(Duration.ofSeconds(121), HOUR + 120_000, TestEvent.lockWithoutRental(3, 3, HOUR));
+
+        assertThat(eventTimes()).containsExactly("1 09:00:50~09:01:00", "2 -", "3 08:59:51~09:00:01");
     }
 
     @Test
@@ -310,6 +346,38 @@ class ReceiveDeviceEventsTest {
                 .isOne();
         assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "ACTIVE");
         assertThat(OutboxEvents.all(fixture.jdbc())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("D-RNT-188 보낸 지 25분이 지나 도착한 사건 메시지는 사건만 처리하고, LTE 이상은 최신 메시지가 와야 한 번 푼다")
+    void keepsLteFaultOnLateMessage() {
+        fixture.placeIdle(BIKE, STATION);
+        fixture.setStock(STATION, 2, 5);
+        receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
+        faultLte(1, 0);
+
+        // 09:10에 보낸 메시지가 25분 뒤인 09:35에 온다
+        clock.advance(Duration.ofMinutes(35));
+        long lateMs = HOUR + Duration.ofMinutes(10).toMillis();
+        ReceiveDeviceMessageResult late =
+                receiveDeviceEvents.execute(device.eventReport(3, lateMs, TestEvent.lockWithoutRental(2, 3, lateMs)));
+
+        assertThat(late.getAckSeq()).isEqualTo(2);
+        assertThat(fixture.count("bike_last_seen WHERE lte_received_at = '2026-12-24T09:10:00+09:00'"))
+                .isOne();
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "ACTIVE");
+        assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 2);
+        assertThat(OutboxEvents.all(fixture.jdbc())).isEmpty();
+
+        // 09:10:01에 보낸 메시지는 아직 25분이 지나지 않았다
+        ReceiveDeviceMessageCommand recent =
+                device.eventReport(3, lateMs + 1_000, TestEvent.lockWithoutRental(3, 3, lateMs));
+        receiveDeviceEvents.execute(recent);
+        receiveDeviceEvents.execute(recent);
+
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "CLEARED");
+        assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 3);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10")).hasSize(1);
     }
 
     @Test
@@ -615,6 +683,18 @@ class ReceiveDeviceEventsTest {
     }
 
     @Test
+    @DisplayName("API 명세서 1.3 장치 번호에 한글이 든 비콘도 Station이 정한 번호라 받는다")
+    void acceptsKoreanBeacon() {
+        TestEvent lock = TestEvent.lockWithoutRental(1, 3, HOUR)
+                .withContent("beacon", Map.of("tenantId", "001", "beaconId", "001-가1", "rssi", -55));
+
+        assertThat(receiveDeviceEvents
+                        .execute(device.eventReport(3, HOUR, lock))
+                        .getAckSeq())
+                .isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("API 명세서 1.3 비콘을 인식하지 못했고 GPS도 없는 잠금 결과는 받는다")
     void acceptsLockWithoutPosition() {
         TestEvent lock = TestEvent.lockWithoutRental(1, 3, HOUR)
@@ -691,6 +771,16 @@ class ReceiveDeviceEventsTest {
     private void send(Duration receivedAfter, long elapsedMs, TestEvent event) {
         clock.moveTo(START.plus(receivedAfter).toZonedDateTime());
         receiveDeviceEvents.execute(device.eventReport(3, elapsedMs, event));
+    }
+
+    /** 사건마다 '순번 이른 쪽~늦은 쪽'. 시각이 비어 있으면 '-' */
+    private List<String> eventTimes() {
+        return fixture.texts("""
+                SELECT event_seq || ' ' || COALESCE(
+                           to_char(occurred_from AT TIME ZONE 'Asia/Seoul', 'HH24:MI:SS') || '~'
+                           || to_char(occurred_to AT TIME ZONE 'Asia/Seoul', 'HH24:MI:SS'), '-')
+                FROM device_event ORDER BY event_seq
+                """);
     }
 
     private void assertAnchor(String from, String to) {
