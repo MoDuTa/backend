@@ -425,4 +425,70 @@ class OpenStationIntegrationTest {
                  "appliedNo":3,"latestChangeNo":3}
                 """.formatted(status, visible));
     }
+
+    @Autowired
+    com.moduta.station.application.stock.ReceiveStock stock;
+
+    @Autowired
+    com.moduta.station.api.internal.ReadinessController checks;
+
+    private void updateStock(int seq, int count, boolean resend) {
+        stock.execute("""
+ {"eventId":"0193d4e7-1da0-7fa4-a501-f4c7b163%04d","eventType":"EV-RNT-05","schemaVersion":1,"tenantId":"001","payload":{"stationId":"%s","stockSeq":%d,"availableCount":%d,"isResend":%s,"changedAt":"2026-12-28T00:00:00Z"}}
+ """.formatted(seq * 100 + count * 2 + (resend ? 1 : 0), id(1), seq, count, resend));
+    }
+
+    @Test
+    @DisplayName("F-STN-06·07 동일 차수 충돌과 재계산, 이전 차수 무시, 다른 지역 차단")
+    void reconcileCount() {
+        station(1, "테스트역", "OPERATING", 10, 10);
+        assertThat(checks.check("001").data().operatingStationCount()).isZero();
+        beacon(1);
+        assertThat(checks.check("001").data().availableStationCount()).isNull();
+        jdbc.sql("insert into station_inventory(station_id,available_count,applied_at) values(?,0,now())")
+                .param(id(1))
+                .update();
+        updateStock(2, 4, false);
+        updateStock(2, 4, false);
+        updateStock(1, 0, true);
+        assertThat(checks.check("001").data().availableStationCount()).isOne();
+        updateStock(2, 0, false);
+        assertThat(checks.check("001").data().availableStationCount()).isNull();
+        assertThat(jdbc.sql("select available_count from station_inventory")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(4);
+        updateStock(2, 3, true);
+        updateStock(2, 0, false);
+        assertThat(checks.check("001").data().availableStationCount()).isOne();
+        updateStock(3, 0, false);
+        assertThat(checks.check("001").data().availableStationCount()).isZero();
+        assertThatThrownBy(() -> checks.check("002")).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("F-STN-06 저장 실패 차수보다 낮은 값으로 복구하지 않고 미등록 지점의 원문은 보류한다")
+    void repairWatermark() {
+        updateStock(1, 1, false);
+        assertThat(jdbc.sql("select count(*) from deferred_event where status='PENDING'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        station(1, "시험역", "OPERATING", 1, 1);
+        beacon(1);
+        jdbc.sql("insert into station_inventory(station_id,available_count,applied_at) values(?,0,now())")
+                .param(id(1))
+                .update();
+        stock.defer("""
+ {"eventId":"0193d4e7-1da0-7fa4-a501-f4c7b1639000","eventType":"EV-RNT-05","schemaVersion":1,"tenantId":"001","payload":{"stationId":"%s","stockSeq":4,"availableCount":2,"isResend":false,"changedAt":"2026-12-28T00:00:00Z"}}
+ """.formatted(id(1)), false);
+        updateStock(3, 1, false);
+        assertThat(checks.check("001").data().availableStationCount()).isNull();
+        updateStock(5, 2, false);
+        assertThat(checks.check("001").data().availableStationCount()).isOne();
+        assertThat(jdbc.sql("select count(*) from deferred_event where status='PENDING'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
 }
