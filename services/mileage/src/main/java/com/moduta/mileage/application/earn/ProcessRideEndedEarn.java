@@ -55,6 +55,7 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
     private static final Logger log = LoggerFactory.getLogger(ProcessRideEndedEarn.class);
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     private static final long MIN_RIDE_SECONDS = 300L;
+    private static final long POLICY_ARRIVAL_GRACE_SECONDS = 60L;
     private static final String END_REASON_RETURNED = "RETURNED";
 
     private final TransactionTemplate transactionTemplate;
@@ -107,6 +108,10 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
     private Optional<PostTxExhaustion> handleIncomingInTx(Command command) {
         Instant now = databaseTime.now();
         LocalDate recordDate = command.eventOccurredAt().atOffset(KST).toLocalDate();
+        // ERD 3.12: returned_at·return_station_id는 반납(RETURNED)이 아닌 종료에서는 NULL로 저장한다
+        boolean returned = END_REASON_RETURNED.equals(command.endReason());
+        Instant effectiveReturnedAt = returned ? command.returnedAt() : null;
+        String effectiveReturnStationId = returned ? command.returnStationId() : null;
 
         boolean inserted = earnRepository.insertRentalEarnIfAbsent(new RentalEarnInsert(
                 command.rentalId(),
@@ -123,8 +128,8 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
                 command.lateReturn(),
                 command.rideStartedAt(),
                 command.rentStationId(),
-                command.returnedAt(),
-                command.returnStationId(),
+                effectiveReturnedAt,
+                effectiveReturnStationId,
                 command.dueAt()));
 
         RentalEarnRow row = earnRepository
@@ -161,8 +166,8 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
                 recordDate,
                 command.endReason(),
                 command.lateReturn(),
-                command.returnedAt(),
-                command.returnStationId());
+                effectiveReturnedAt,
+                effectiveReturnStationId);
         RentalEarnRow refreshed = earnRepository
                 .lockRentalEarn(command.rentalId())
                 .orElseThrow(() -> new IllegalStateException("rental_earn 행이 존재하지 않습니다: " + command.rentalId()));
@@ -236,6 +241,16 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
                 targetRepository.findValidTargetAt(row.tenantId(), row.rentStationId(), row.rideStartedAt());
         Optional<StationTargetAtTime> returnTargetOpt =
                 targetRepository.findValidTargetAt(row.tenantId(), returnStationId, returnedAt);
+
+        // 10분 경계 직후 반납이 새 정책(EV-PRD-01)보다 먼저 도착한 경우: 유예 시간(60초) 내에는 0P 확정 대신 재시도 예외로 롤백한다
+        if (returnTargetOpt.isEmpty()
+                && returnStatus.earnAllowed()
+                && now.isBefore(returnedAt.plusSeconds(POLICY_ARRIVAL_GRACE_SECONDS))) {
+            Optional<TargetRepository.TenantPolicyRow> latestPolicy = targetRepository.findTenantPolicy(row.tenantId());
+            if (latestPolicy.isEmpty() || !latestPolicy.get().validTo().isAfter(returnedAt)) {
+                throw new PolicyNotYetArrivedException(row.tenantId(), row.rentalId(), returnedAt);
+            }
+        }
 
         int rentAi = (rentStatus.earnAllowed() && rentTargetOpt.isPresent())
                 ? rentTargetOpt.get().aiRentAmount()
@@ -444,6 +459,17 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
     private record SideOutcome(int paid, @Nullable String zeroReason) {}
 
     private record PostTxExhaustion(String tenantId, LocalDate targetMonth, int exhaustSeq) {}
+
+    /** 10분 경계 직후 반납 시각을 담은 새 정책(EV-PRD-01)이 아직 도착하지 않아 Kafka 공통 재시도로 넘기기 위한 예외. */
+    public static final class PolicyNotYetArrivedException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        PolicyNotYetArrivedException(String tenantId, String rentalId, Instant returnedAt) {
+            super("반납 시각(%s)을 포함하는 최신 마일리지 정책이 아직 도착하지 않았습니다: tenantId=%s rentalId=%s"
+                    .formatted(returnedAt, tenantId, rentalId));
+        }
+    }
 
     public record Command(
             String tenantId,

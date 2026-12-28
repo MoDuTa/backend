@@ -1,6 +1,7 @@
 package com.moduta.mileage.application.earn;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
 import com.moduta.common.persistence.DatabaseTime;
@@ -263,7 +264,8 @@ class RideEndedEarnIntegrationTest {
         Instant now = databaseTime.now();
         seedActiveTenantAndPolicy(now, 10_000L, 100, 100);
 
-        // Case 1: 도난 전환(STOLEN) -> 0P(NOT_RETURN), 이후 정정(RETURNED) -> 200P 적립
+        // Case 1: 도난 전환(THEFT_CONVERTED, endedAt 전달되어도 returned_at은 NULL 저장) -> 0P(NOT_RETURN), 이후 정정(RETURNED) -> 200P
+        // 적립
         processRideEndedEarn.execute(new Command(
                 "001",
                 now,
@@ -272,12 +274,17 @@ class RideEndedEarnIntegrationTest {
                 now.minusSeconds(600),
                 STATION_RENT,
                 null,
-                null,
-                null,
-                "STOLEN",
+                now.minusSeconds(30),
+                STATION_RETURN,
+                "THEFT_CONVERTED",
                 false,
                 false));
         assertThat(earnRepository.findAccount(USER_A)).isEmpty();
+        assertThat(jdbc.sql("SELECT returned_at IS NULL FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_1)
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
 
         processRideEndedEarn.execute(new Command(
                 "001",
@@ -319,7 +326,7 @@ class RideEndedEarnIntegrationTest {
                 null,
                 null,
                 null,
-                "STOLEN",
+                "THEFT_CONVERTED",
                 false,
                 false));
 
@@ -329,7 +336,7 @@ class RideEndedEarnIntegrationTest {
                 .param("r", RENTAL_2)
                 .query(String.class)
                 .single();
-        assertThat(firstReason).isEqualTo("STOLEN");
+        assertThat(firstReason).isEqualTo("THEFT_CONVERTED");
     }
 
     @Test
@@ -435,8 +442,7 @@ class RideEndedEarnIntegrationTest {
         applyTenantStatusChanged.execute(new ApplyTenantStatusChanged.Command(
                 "001", "APPLY", 4L, 3L, 2L, TenantStatus.ACTIVE, true, now.minusSeconds(300), null, null, null, null));
 
-        // 3. 늦은 APPLY 2가 도착해 마지막 이력 누락(1, 3 -> 2 도착)을 해소해도 대기 적립이 재개된다
-        // (이미 앞 단계에서 3까지 복구되었으므로 새로운 지자체 "002"로 최초 정책 선저장 후 재개 검증)
+        // 3. 사본 없는 신규 지자체 "002"에 반납 먼저 도착 -> 최초 EV-PRD-01 정책 저장 커밋 후 대기 적립 재개
         LocalDate month2 = now.atOffset(KST).toLocalDate().withDayOfMonth(1);
         tenantMonthBudgetRepository.saveAndFlush(
                 TenantMonthBudget.create(month2, "002", 10_000L, AllocType.AUTO, 10, now));
@@ -516,10 +522,419 @@ class RideEndedEarnIntegrationTest {
                 true,
                 false));
 
+        // 탈퇴 회원 -> WITHDRAWN
+        String withdrawnUser = "0193d4e7-1da0-7fa4-a501-000000000299";
+        jdbc.sql("""
+                        INSERT INTO mileage_account (user_id, earned_balance, migrated_balance, held_earned, held_migrated, is_withdrawn, withdrawn_at)
+                        VALUES (:u, 0, 0, 0, 0, true, :w)
+                        """)
+                .param("u", withdrawnUser)
+                .param("w", java.sql.Timestamp.from(now.minusSeconds(3600)))
+                .update();
+        processRideEndedEarn.execute(new Command(
+                "001",
+                now,
+                RENTAL_3,
+                withdrawnUser,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now,
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false));
+        assertThat(jdbc.sql("SELECT skip_reason FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_3)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WITHDRAWN");
+        assertThat(earnRepository.findAccount(withdrawnUser).orElseThrow().earnedBalance())
+                .isZero();
+
         assertThat(earnRepository.findAccount(USER_A)).isEmpty();
         Integer outboxCount = jdbc.sql("SELECT COUNT(*) FROM outbox_event WHERE event_type = 'EV-MIL-02'")
                 .query(Integer.class)
                 .single();
         assertThat(outboxCount).isZero();
+    }
+
+    @Test
+    @DisplayName("F-MIL-06 10분 경계 직후 반납: 새 정책 도착 전 유예 60초 내에는 재시도 예외로 롤백하고, 정책 도착 후 정상 적립된다")
+    void retriesReturnAtTenMinuteBoundaryUntilNewPolicyArrives() {
+        Instant now = databaseTime.now();
+        LocalDate currentMonth = now.atOffset(KST).toLocalDate().withDayOfMonth(1);
+        tenantMonthBudgetRepository.saveAndFlush(
+                TenantMonthBudget.create(currentMonth, "001", 10_000L, AllocType.AUTO, 10, now));
+        applyTenantStatusChanged.execute(new ApplyTenantStatusChanged.Command(
+                "001",
+                "APPLY",
+                1L,
+                1L,
+                null,
+                TenantStatus.ACTIVE,
+                true,
+                now.minusSeconds(7200),
+                null,
+                null,
+                null,
+                null));
+
+        // 앞 정책은 now - 10초(경계)에 종료됨
+        Instant boundary = now.minusSeconds(10);
+        applyMileagePolicy.execute(new ApplyMileagePolicy.Command(
+                "001",
+                1L,
+                "pol-1",
+                "v1",
+                boundary.minusSeconds(600),
+                boundary.minusSeconds(600),
+                boundary,
+                List.of(new StationPolicyItem(STATION_RENT, false, BigDecimal.ZERO, false, BigDecimal.ZERO))));
+
+        // 경계 직후(boundary + 1초) 반납이 새 정책보다 먼저 도착 -> 유예 60초 이내라 PolicyNotYetArrivedException(롤백)
+        Command returnAfterBoundary = new Command(
+                "001",
+                now,
+                RENTAL_1,
+                USER_A,
+                boundary.minusSeconds(400),
+                STATION_RENT,
+                null,
+                boundary.plusSeconds(1),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false);
+        assertThatThrownBy(() -> processRideEndedEarn.execute(returnAfterBoundary))
+                .isInstanceOf(ProcessRideEndedEarn.PolicyNotYetArrivedException.class);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_1)
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+
+        // 새 정책(validFrom=boundary, validTo=boundary+600s) 도착 후 재시도 -> 100P 정상 적립
+        applyMileagePolicy.execute(new ApplyMileagePolicy.Command(
+                "001",
+                2L,
+                "pol-2",
+                "v1",
+                boundary,
+                boundary,
+                boundary.plusSeconds(600),
+                List.of(new StationPolicyItem(STATION_RETURN, false, BigDecimal.ZERO, true, BigDecimal.valueOf(100)))));
+        processRideEndedEarn.execute(returnAfterBoundary);
+        assertThat(earnRepository.findAccount(USER_A).orElseThrow().earnedBalance())
+                .isEqualTo(100L);
+
+        // 유예 60초가 지난 과거 경계 반납은 정책이 없어도 예외 없이 NO_TARGET 0P로 확정된다
+        Instant oldBoundary = now.minusSeconds(120);
+        processRideEndedEarn.execute(new Command(
+                "001",
+                now,
+                RENTAL_2,
+                USER_A,
+                oldBoundary.minusSeconds(600),
+                STATION_RENT,
+                null,
+                oldBoundary.plusSeconds(1),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false));
+        assertThat(jdbc.sql("SELECT return_zero_reason FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("NO_TARGET");
+    }
+
+    @Test
+    @DisplayName("F-MIL-06 하루(600P)·한 달(6,000P) 한도 및 같은 회원 두 대여 동시 처리 시 하루 한도를 넘지 않는다")
+    void enforcesDailyAndMonthlyLimitsIncludingConcurrentRentals() {
+        Instant now = databaseTime.now();
+        seedActiveTenantAndPolicy(now, 100_000L, 200, 200);
+
+        // 1. 하루 한도 600P: 이미 500P 적립된 상태에서 300P(1회 한도) 반납 -> 남은 100P만 적립, 다음 반납은 LIMIT 0P
+        LocalDate limitDate = now.minusSeconds(10).atOffset(KST).toLocalDate();
+        jdbc.sql("""
+                        INSERT INTO mileage_account (user_id, earned_balance, migrated_balance, held_earned, held_migrated, is_withdrawn)
+                        VALUES (:u, 500, 0, 0, 0, false)
+                        """).param("u", USER_A).update();
+        jdbc.sql("""
+                        INSERT INTO mileage_ledger (
+                            entry_id, user_id, tenant_id, entry_type, amount, earned_delta, migrated_delta,
+                            occurred_at, rental_id, earn_side, station_id, limit_date
+                        )
+                        VALUES (
+                            '0193d4e7-1da0-7fa4-a501-000000007001', :u, '001', 'EARN', 500, 500, 0,
+                            :occ, '001-0193d4e7-1da0-7fa4-a501-000000007001', 'RENT', :st, :ld
+                        )
+                        """)
+                .param("u", USER_A)
+                .param("occ", java.sql.Timestamp.from(now.minusSeconds(1800)))
+                .param("st", STATION_RENT)
+                .param("ld", java.sql.Date.valueOf(limitDate))
+                .update();
+
+        processRideEndedEarn.execute(new Command(
+                "001",
+                now,
+                RENTAL_1,
+                USER_A,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now.minusSeconds(10),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false));
+        assertThat(earnRepository.findAccount(USER_A).orElseThrow().earnedBalance())
+                .isEqualTo(600L);
+
+        processRideEndedEarn.execute(new Command(
+                "001",
+                now,
+                RENTAL_2,
+                USER_A,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now.minusSeconds(10),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false));
+        assertThat(earnRepository.findAccount(USER_A).orElseThrow().earnedBalance())
+                .isEqualTo(600L);
+        assertThat(jdbc.sql("SELECT rent_zero_reason FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("LIMIT");
+
+        // 2. 한 달 한도 6,000P: 이번 달 다른 날에 이미 5,950P 적립된 회원은 50P만 적립
+        String userMonthly = "0193d4e7-1da0-7fa4-a501-000000000202";
+        LocalDate otherDayInMonth = limitDate.getDayOfMonth() == 1 ? limitDate.plusDays(1) : limitDate.minusDays(1);
+        jdbc.sql("""
+                        INSERT INTO mileage_account (user_id, earned_balance, migrated_balance, held_earned, held_migrated, is_withdrawn)
+                        VALUES (:u, 5950, 0, 0, 0, false)
+                        """).param("u", userMonthly).update();
+        jdbc.sql("""
+                        INSERT INTO mileage_ledger (
+                            entry_id, user_id, tenant_id, entry_type, amount, earned_delta, migrated_delta,
+                            occurred_at, rental_id, earn_side, station_id, limit_date
+                        )
+                        VALUES (
+                            '0193d4e7-1da0-7fa4-a501-000000007002', :u, '001', 'EARN', 5950, 5950, 0,
+                            :occ, '001-0193d4e7-1da0-7fa4-a501-000000007002', 'RENT', :st, :ld
+                        )
+                        """)
+                .param("u", userMonthly)
+                .param("occ", java.sql.Timestamp.from(now.minusSeconds(1800)))
+                .param("st", STATION_RENT)
+                .param("ld", java.sql.Date.valueOf(otherDayInMonth))
+                .update();
+        processRideEndedEarn.execute(new Command(
+                "001",
+                now,
+                RENTAL_3,
+                userMonthly,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now.minusSeconds(10),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false));
+        assertThat(earnRepository.findAccount(userMonthly).orElseThrow().earnedBalance())
+                .isEqualTo(6_000L);
+
+        // 3. 같은 회원의 서로 다른 두 대여 동시 처리: 각각 300P + 300P = 600P, 기존 400P 상태에서 동시 처리해도 합계 600P 초과 불가
+        String userConcurrent = "0193d4e7-1da0-7fa4-a501-000000000203";
+        jdbc.sql("""
+                        INSERT INTO mileage_account (user_id, earned_balance, migrated_balance, held_earned, held_migrated, is_withdrawn)
+                        VALUES (:u, 400, 0, 0, 0, false)
+                        """).param("u", userConcurrent).update();
+        jdbc.sql("""
+                        INSERT INTO mileage_ledger (
+                            entry_id, user_id, tenant_id, entry_type, amount, earned_delta, migrated_delta,
+                            occurred_at, rental_id, earn_side, station_id, limit_date
+                        )
+                        VALUES (
+                            '0193d4e7-1da0-7fa4-a501-000000007003', :u, '001', 'EARN', 400, 400, 0,
+                            :occ, '001-0193d4e7-1da0-7fa4-a501-000000007003', 'RENT', :st, :ld
+                        )
+                        """)
+                .param("u", userConcurrent)
+                .param("occ", java.sql.Timestamp.from(now.minusSeconds(1800)))
+                .param("st", STATION_RENT)
+                .param("ld", java.sql.Date.valueOf(limitDate))
+                .update();
+
+        Command c1 = new Command(
+                "001",
+                now,
+                "001-0193d4e7-1da0-7fa4-a501-000000007011",
+                userConcurrent,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now.minusSeconds(10),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false);
+        Command c2 = new Command(
+                "001",
+                now,
+                "001-0193d4e7-1da0-7fa4-a501-000000007012",
+                userConcurrent,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now.minusSeconds(10),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false);
+        List<ConcurrentCalls.Outcome<String>> outcomes = ConcurrentCalls.together(
+                () -> {
+                    processRideEndedEarn.execute(c1);
+                    return "ok";
+                },
+                () -> {
+                    processRideEndedEarn.execute(c2);
+                    return "ok";
+                });
+        assertThat(outcomes).allSatisfy(o -> assertThat(o.error()).isNull());
+        assertThat(earnRepository.findAccount(userConcurrent).orElseThrow().earnedBalance())
+                .isEqualTo(600L);
+    }
+
+    @Test
+    @DisplayName("F-MIL-06 총예산 없는 달(NO_BUDGET)은 대기 없이 0P 확정, 대여 ACTIVE·반납 PAUSED는 반납만 TENANT_STOPPED 0P")
+    void handlesNoBudgetMonthAndReturnTimeTenantStopped() {
+        Instant now = databaseTime.now();
+        LocalDate currentMonth = now.atOffset(KST).toLocalDate().withDayOfMonth(1);
+
+        // 1. 총예산 없는 달(NO_BUDGET): F-MIL-10 실행으로 NO_BUDGET 기록 -> 대기 없이 NO_BUDGET 0P 확정
+        applyTenantStatusChanged.execute(new ApplyTenantStatusChanged.Command(
+                "001",
+                "APPLY",
+                1L,
+                1L,
+                null,
+                TenantStatus.ACTIVE,
+                true,
+                now.minusSeconds(7200),
+                null,
+                null,
+                null,
+                null));
+        runMonthlyBudgetAllocation.execute();
+        applyMileagePolicy.execute(new ApplyMileagePolicy.Command(
+                "001",
+                1L,
+                "pol-1",
+                "v1",
+                now.minusSeconds(3600),
+                now.minusSeconds(3600),
+                now.plusSeconds(3600),
+                List.of(
+                        new StationPolicyItem(STATION_RENT, true, BigDecimal.valueOf(100), false, BigDecimal.ZERO),
+                        new StationPolicyItem(STATION_RETURN, false, BigDecimal.ZERO, true, BigDecimal.valueOf(100)))));
+
+        processRideEndedEarn.execute(new Command(
+                "001",
+                now,
+                RENTAL_1,
+                USER_A,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now.minusSeconds(10),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false));
+        assertThat(jdbc.sql("SELECT status FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_1)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+        assertThat(jdbc.sql("SELECT rent_zero_reason FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_1)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("NO_BUDGET");
+
+        // 2. 예산 배정 후, 대여 시점(now - 600s) ACTIVE -> 반납 시점(now - 10s) PAUSED(now - 60s 적용)
+        tenantMonthBudgetRepository.saveAndFlush(
+                TenantMonthBudget.create(currentMonth, "001", 10_000L, AllocType.ADJUSTED, 10, now));
+        applyTenantStatusChanged.execute(new ApplyTenantStatusChanged.Command(
+                "001", "APPLY", 2L, 2L, 1L, TenantStatus.PAUSED, false, now.minusSeconds(60), null, null, null, null));
+
+        processRideEndedEarn.execute(new Command(
+                "001",
+                now,
+                RENTAL_2,
+                USER_A,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now.minusSeconds(10),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false));
+        assertThat(earnRepository.findAccount(USER_A).orElseThrow().earnedBalance())
+                .isEqualTo(100L);
+        assertThat(jdbc.sql("SELECT return_zero_reason FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("TENANT_STOPPED");
+    }
+
+    @Test
+    @DisplayName("F-MIL-05·06 늦은 APPLY 2가 마지막 누락(1, 3)을 해소하면 대기 적립이 자동 재개된다")
+    void lateApplyClosingLastGapResumesWaitingHistoryEarn() {
+        Instant now = databaseTime.now();
+        seedActiveTenantAndPolicy(now, 10_000L, 100, 0);
+
+        // APPLY 3 도착(2번 누락), API-TNT-31 무응답 -> historyGap = true
+        when(tenantPort.fetchStatusHistories("001", 1L)).thenReturn(Optional.empty());
+        applyTenantStatusChanged.execute(new ApplyTenantStatusChanged.Command(
+                "001", "APPLY", 3L, 3L, 2L, TenantStatus.ACTIVE, true, now.minusSeconds(300), null, null, null, null));
+
+        processRideEndedEarn.execute(new Command(
+                "001",
+                now,
+                RENTAL_1,
+                USER_A,
+                now.minusSeconds(600),
+                STATION_RENT,
+                null,
+                now.minusSeconds(10),
+                STATION_RETURN,
+                "RETURNED",
+                false,
+                false));
+        assertThat(jdbc.sql("SELECT is_waiting_history FROM rental_earn WHERE rental_id = :r")
+                        .param("r", RENTAL_1)
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+
+        // 늦은 APPLY 2가 도착해 1 -> 2 -> 3 연속 연결(historyGap=false, currentAdvanced=false) -> 대기 적립 재개!
+        applyTenantStatusChanged.execute(new ApplyTenantStatusChanged.Command(
+                "001", "APPLY", 2L, 2L, 1L, TenantStatus.ACTIVE, true, now.minusSeconds(1800), null, null, null, null));
+
+        assertThat(earnRepository.findAccount(USER_A).orElseThrow().earnedBalance())
+                .isEqualTo(100L);
     }
 }
