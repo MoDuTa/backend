@@ -4,7 +4,7 @@
 - 담당 최환우 · [PostgreSQL 테이블 생성 SQL](./Bike_ERD.sql)
 - 기준 [자전거 기능명세서](./Bike_기능명세서.md) · F-BIK-01~10, D-BIK-01~45
 - PostgreSQL 지역 스키마 `r{지자체 번호}_bike` · 예시 `r001_bike` · DB 계정 `r001_bike_app`
-- [공통 API·DB 규격](../공통_API·DB규격.md) 5·7·10장을 적용한다. 지자체 간 단말 대조는 7장, 후속 작업과 검증은 부록을 참조한다. 업무상 지자체 번호는 지역 스키마에서 식별하며 다른 지역과 조인하지 않는다.
+- [공통 API·DB 규격](../공통_API·DB규격.md) 5·7·10장을 적용한다. 단말 이전 시 검수 범위는 7장, 후속 작업과 검증은 부록을 참조한다. 업무상 지자체 번호는 지역 스키마에서 식별하며 다른 지역과 조인하지 않는다.
 
 ## 1. 전체 그림
 
@@ -498,9 +498,9 @@ erDiagram
 
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 | --- | --- | --- | --- |
-| [#267](https://github.com/MoDuTa/backend/issues/267) 공통 배정 원장을 관리할 서비스와 담당자는 누구인가? 단말 번호와 교체 전후 공개키 지문으로 타 지역 사용 이력을 어떻게 대조할 것인가? [기능명세서 5.2](Bike_기능명세서.md#52-미정)와 [API별 판정안](Bike_API명세서.md#bike-device-region)을 따른다. | `device_binding`·`bike_import_row`·`bike_import_attempt`, F-BIK-03·07, EV-BIK-01 | Bike·Rental·Simulator·Integration | 여러 지자체에 단말을 배정하기 전 |
+| [#267](https://github.com/MoDuTa/backend/issues/267) 시험용 단말 키를 파기한 뒤 Simulator DB를 재구축할 때 연관 데이터를 어느 범위까지 재생성할 것인가? | `device_binding`·자전거 사본·대여·정비 이력 | Bike·Rental·Simulator·Integration | 시험 환경 재구축 전 |
 
-**대조와 저장(안)** · 지역별 유일 제약만으로는 다른 지자체의 사용 이력을 알 수 없다. 직접 연결은 단말 번호와 지문을 대조한다. 파일 최초 연결은 `device_id`를 비워 두고 입력 공개키에서 계산한 지문으로 대조한다. 일괄 등록·재개 시 타 지역 사용이 확인되면 `REJECTED`, 자산 저장 전에 소속 확인만 실패하면 `FAILED`로 `bike_import_attempt`에 사유와 종료 시각을 남긴다. `HELD`는 종료 차단 이력 등 저장 근거가 미확정인 행에만 쓰고 새 재개 순번을 부여하지 않는다. [#281](https://github.com/MoDuTa/backend/issues/281)의 새 키 순번과 [Simulator ERD 7장](../simulator/Simulator_ERD.md#7-미정)의 중복 연결 기준은 합의 전이다.
+**지역 이동과 재참여** · [R-BIK-04](Bike_기능명세서.md#bike-device-move)에 따라 초기화한 실물 단말을 새 키로 연결할 수 있다. 지역별 유일 제약과 사고 공개키 지문 차단은 유지한다. 다른 지역의 사용·차단 이력은 알 수 없으며 배정 이력이나 소속 확인 결과를 저장하지 않는다.
 
 ## 부록. 후속 작업과 검증
 
