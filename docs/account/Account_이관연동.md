@@ -1,0 +1,29 @@
+# Account 회원 이관 연동
+
+[F-ACC-29 이관 회원 일괄 등록](Account_기능명세서.md#f-acc-29--이관-회원-일괄-등록)과 [API-ACC-61·62](Account_API명세서.md#api-acc-61)의 실행 조건이다. 전화번호·이름·생년월일은 Account 전용 자료에서만 읽는다. 원천과 고객센터의 파일 전달 방식은 연동 협의 전의 구현안이다.
+
+## 지자체 추가
+
+1. 해당 지역의 준비 확인이 `tenant_followup`에 반영됐는지 확인한다. 종료한 지역은 받지 않는다. 개시 시각이 정해지면 기관별 보관 기한은 개시 시각에서 3년이다.
+2. Account 두 Pod의 `moduta.outbox.topics`에 `first-login-completed-region-{tenantId}`를 실제 세 자리 번호로 추가한다. 기본 설정은 001·002다. [지역 통지 시험](Account_API명세서.md#acc-region-topics)으로 해당 지역에만 도달하는지 확인한다. 발행 목록에 없는 지역은 사전 검사에서 중단한다.
+3. 원천 시스템·기존 회원번호·발급 차수로 원천을 구분하고 기관 명단 전체를 사전 검사한다. 가입자와의 대조는 검사를 마친 회원을 API-ACC-62로 등록할 때 수행한다. 지역을 추가하는 것만으로 원천 자료를 읽지 않는다.
+4. `WAITING`은 회원 번호 없이 정상 접수된 결과다. 신규 가입자의 동의 기록이 확인될 때 연결한다. `LINKED`는 연결된 정상 회원이 있다. `HELD`는 회원별 사유를 확인한다. 권리 전송은 지역 서비스 개시와 연결 확인이 모두 끝난 뒤 시작한다.
+
+## 자료와 키
+
+- `moduta.account.migration.bucket`은 전용 버킷 이름, `moduta.account.migration.root`는 버킷을 읽기 전용으로 마운트한 경로다. HTTP 요청은 S3 참조만 전달한다. Account가 직접 네트워크로 객체를 내려받지 않는다. 경로와 원천 식별 규칙은 [Integration 원본 게시·조회안](../integration/Integration_API명세서.md#itg-s3-input)을 따른다.
+- `manifest.json`의 `legacyOrgId`, `sourceVersion`, `sourceSystemIds`는 사전 검사 요청과 같아야 한다. `members[]`는 `sourceSystemId`, `legacyMemberId`, `issueSeq`(생략 가능), `memberDataRef`, `sha256`(회원 파일 전체 바이트의 소문자 16진수)을 담는다. 같은 묶음의 `records/{UUID}.json`은 같은 원천 식별 세 항목과 `phone`, 선택 항목 `name`·`birthDate`를 담는다. 전화번호 외 두 항목이 모두 비어 있으면 PASS 확인 대상으로 분리한다.
+- 기존 암호화·전화번호·이름·생년월일 키 외에 `moduta.account.protection.migration.keys.1`을 별도 32바이트 키의 Base64로 Vault에서 주입한다. 원천 회원과 회원 파일 대조에 쓰므로 재기동·재배포 시 임의로 바꾸지 않는다. 검색 키 교체 시 [ERD의 교체 순서](Account_ERD.md#acc-storage-format)에 따라 열린 대기 건의 대조값도 함께 전환한다.
+- `citizen_profile.birth_date_cipher`와 두 생년월일 대조 열은 V202612280957에서 추가됐다. V202612281432는 원천과 검사·요청 자료를 확장한다. 종전 계정을 일괄 변환하거나 생년월일을 추정하지 않는다.
+
+## 고객센터 PASS 확인
+
+전화번호 단독 원천은 일반 가입 후에도 `PASS_REQUIRED`로 남는다. 상담원은 PASS 본인확인과 해당 과거 원천의 권리 확인을 별도로 마친다. 새 번호 소지 사실만으로 과거 이용권이나 마일리지를 넘길 수 없다.
+
+1. 고객센터가 서명한 확인 결과를 명단과 분리된 읽기 전용 `moduta.account.migration.support-inbox` 아래 `{tenantId}/{요청 번호의 SHA-256 소문자 16진수}.jwt`로 전달하는 방식이다. 발급 시스템에서 승인한 RSA 공개 JWK만 `moduta.account.migration.support-public-jwk`에 설정한다. 두 설정이 없으면 보류를 유지한다.
+2. RS256 서명과 발급자 `moduta-support`, 수신자 `account-migration`, 회원 번호 `sub`, 일회성 증빙 참조 `jti`, 발급·만료 시각 `iat`·`exp`, `tenantId`, `accountRequestId`, 두 확인 결과 `passVerified`·`ownershipVerified`를 검증한다. 확인 결과는 둘 다 true여야 한다. CI와 PASS 원문을 전달하지 않는다.
+3. 해당 원 요청을 API-ACC-62로 재확인하면 현재 인증 번호가 일치하는 정상 회원에게만 연결한다. 회원 번호가 다르거나 만료된 증빙, 재사용한 증빙으로는 연결하지 않는다. 해제와 EV-ACC-11·12 기록은 한 거래다. 고객센터 쪽 발급·전달과 재확인 호출 시점은 연동 전에 맞춘다.
+
+## 검증
+
+`CitizenSignupIntegrationTest`는 가상 회원 파일과 시험용 서명으로 등록 선행·가입 선행·가입 처리 중 등록, 보관 만료·철회·불일치, 고객센터 확인 전후와 지역별 아웃박스를 검증한다. 실제 버킷·PASS 사업자·Kafka 전달은 별도 연동 시험 대상이다.
