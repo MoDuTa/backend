@@ -128,9 +128,11 @@ public class RegisterMigration {
 
     private Input load(String tenant, Command c, Member x, List<ConfirmMigrationPass.Proof> proofs) {
         var found = jdbc.sql("""
-            SELECT m.check_id,m.source_id,m.input_hash,m.member_ref_hash,m.result,s.is_closed
+            SELECT m.check_id,m.source_id,m.input_hash,m.member_ref_hash,m.result,
+                s.is_closed OR f.ended_at IS NOT NULL OR coalesce(g.retention_until<=clock_timestamp(),false)
             FROM migration_scope b JOIN migration_check c USING(tenant_id,legacy_org_id)
             JOIN migration_match m USING(tenant_id,check_id) JOIN migration_source s USING(tenant_id,source_id)
+            JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
             WHERE b.tenant_id=? AND b.migration_id=? AND b.legacy_org_id=? AND c.status='DONE'
             AND c.snapshot_version=? AND c.service_name=? AND c.closure_ref=?
             AND s.source_system_id=? AND s.legacy_member_key=? AND s.issue_round IS NOT DISTINCT FROM ?
@@ -184,10 +186,18 @@ public class RegisterMigration {
     private Optional<Outcome> stored(String tenant, Command c, Member x, Checked checked) {
         return jdbc.sql("""
             SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id
-            FROM migration_request WHERE tenant_id=? AND (request_id=? OR (source_id=? AND original_request_id IS NULL))
+            FROM migration_request q
+            WHERE tenant_id=? AND (request_id=? OR (source_id=? AND original_request_id IS NULL
+                -- 미등록 불일치를 정정한 새 판은 직전 보류 대신 새 요청으로 판정한다.
+                AND NOT (request_id IS NOT DISTINCT FROM ? AND migration_id=? AND check_id<>?
+                    AND status='HELD' AND hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH'))
+                AND NOT EXISTS (SELECT FROM migration_request next
+                    WHERE next.tenant_id=q.tenant_id AND next.source_id=q.source_id AND next.previous_request_id=q.request_id)))
             ORDER BY (request_id=?) DESC,created_at DESC LIMIT 1
             """)
-                .params(tenant, x.accountRequestId(), checked.source(), x.accountRequestId())
+                .params(tenant, x.accountRequestId(), checked.source())
+                .param(x.previousRequestId())
+                .params(c.migrationRef(), checked.checkId(), x.accountRequestId())
                 .query((r, n) -> {
                     if (!checked.source().equals(r.getString(2))
                             || !c.migrationRef().equals(r.getString(4))) return Outcome.held("REQUEST_CHANGED");
@@ -196,6 +206,7 @@ public class RegisterMigration {
                             || !Objects.equals(x.previousRequestId(), r.getString(9)))
                         return Outcome.held("REQUEST_CHANGED");
                     String first = x.accountRequestId().equals(r.getString(1)) ? null : r.getString(1);
+                    if ("HELD".equals(r.getString(5)) && r.getString(8) == null) return Outcome.held("REQUEST_CHANGED");
                     if (r.getString(8) != null) {
                         boolean accepted = "WAITING".equals(r.getString(10)) || "REGISTERED".equals(r.getString(5));
                         return new Outcome(
@@ -251,7 +262,6 @@ public class RegisterMigration {
         if (existing.isPresent()) return existing.get();
         if ("CLOSED".equals(eligible)) return Outcome.closed();
         if (!"OPEN".equals(eligible)) return Outcome.held(eligible);
-        if (x.previousRequestId() != null) return Outcome.held("REQUEST_CHANGED");
         if (!keys.align(tenant, match.checkId(), match.source(), phone, name, birth))
             return Outcome.held("SOURCE_UNAVAILABLE");
         var owner = jdbc.sql("""
@@ -277,6 +287,19 @@ public class RegisterMigration {
         String source = match.source();
         // BEFORE INSERT 트리거가 원천 소유자도 갱신하므로 번호 충돌 시 이 회원의 변경을 함께 취소한다.
         jdbc.sql("SAVEPOINT migration_member").update();
+        // 원 요청과 최초 사유는 보존한다. 새 요청 저장이 실패하면 기존 보류도 함께 복원한다.
+        if (x.previousRequestId() != null
+                && jdbc.sql("""
+                UPDATE migration_request SET hold_reason=NULL,held_at=NULL
+                WHERE tenant_id=? AND migration_id=? AND source_id=? AND request_id=? AND check_id<>?
+                    AND status='HELD' AND account_id IS NULL AND hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH')
+                """)
+                                .params(tenant, command.migrationRef(), source, x.previousRequestId(), match.checkId())
+                                .update()
+                        != 1) {
+            jdbc.sql("RELEASE SAVEPOINT migration_member").update();
+            return Outcome.held("REQUEST_CHANGED");
+        }
         jdbc.sql("""
             UPDATE migration_source SET phone_cipher=?,name_cipher=?,birth_date_cipher=?
             WHERE tenant_id=? AND source_id=? AND account_id IS NULL AND NOT is_closed
@@ -290,8 +313,8 @@ public class RegisterMigration {
         String result = reason != null ? "HELD" : user == null ? "WAITING" : "LINKED";
         int inserted = jdbc.sql("""
             INSERT INTO migration_request(tenant_id,request_id,migration_id,check_id,source_id,input_hash,
-                first_result,first_reason,status,account_id,final_result,hold_reason,held_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (request_id) DO NOTHING
+                first_result,first_reason,status,account_id,final_result,hold_reason,held_at,previous_request_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (request_id) DO NOTHING
             """)
                 .param(tenant)
                 .param(x.accountRequestId())
@@ -306,6 +329,7 @@ public class RegisterMigration {
                 .param(user == null ? null : "LINKED")
                 .param(reason)
                 .param(reason == null ? null : Timestamp.from(now))
+                .param(x.previousRequestId())
                 .update();
         if (inserted == 0) jdbc.sql("ROLLBACK TO SAVEPOINT migration_member").update();
         jdbc.sql("RELEASE SAVEPOINT migration_member").update();

@@ -93,16 +93,24 @@ public class PrecheckMigration {
                 && c.sourceSystemIds().stream().allMatch(x -> valid(x) && x.matches("[A-Z0-9_]+")));
         if (!topics.topics().contains("first-login-completed-region-" + tenant))
             throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+        require(c.memberDataRef() != null && !c.memberDataRef().isBlank());
+        String hash = data.digest(
+                "migration",
+                1,
+                "PRECHECK",
+                tenant,
+                c.legacyOrgId(),
+                c.serviceName(),
+                c.closureRef(),
+                c.closureConfirmedAt().toString(),
+                c.sourceVersion(),
+                c.migrationRef(),
+                String.join(",", c.sourceSystemIds().stream().sorted().toList()),
+                c.memberDataRef());
+        var completed = completed(tenant, c, hash);
+        if (completed.isPresent()) return completed.get();
         var manifest = files.manifest(tenant, c.memberDataRef());
-        var systems = new HashSet<>(c.sourceSystemIds());
-        require(c.legacyOrgId().equals(manifest.legacyOrgId())
-                && c.sourceVersion().equals(manifest.sourceVersion())
-                && manifest.sourceSystemIds() != null
-                && systems.size() == c.sourceSystemIds().size()
-                && manifest.sourceSystemIds().size() == systems.size()
-                && systems.equals(new HashSet<>(manifest.sourceSystemIds()))
-                && manifest.members() != null
-                && !manifest.members().isEmpty());
+        var systems = validateManifest(c, manifest);
         var directory = c.memberDataRef().substring(0, c.memberDataRef().lastIndexOf('/') + 1);
         var seen = new HashSet<List<String>>();
         var counts = new HashMap<String, Integer>();
@@ -132,10 +140,94 @@ public class PrecheckMigration {
             rows.add(new Row(e, member, sourceKey(tenant, e.sourceSystemId(), e.legacyMemberId()), phone, problem));
         }
         rows.sort(Comparator.comparing(Row::sourceKey));
-        return tx.execute(s -> save(tenant, c, rows, counts));
+        return tx.execute(s -> save(tenant, c, rows, counts, hash));
     }
 
-    private Result save(String tenant, Command c, List<Row> rows, Map<String, Integer> counts) {
+    // 검사 결과는 저장한 판에만 재사용한다. 목록이 남아 있으면 회원·객체·내용의 교체도 검사한다.
+    private Optional<Result> completed(String tenant, Command c, String hash) {
+        var id = jdbc.sql("""
+                SELECT c.check_id,c.request_hash,f.is_ready_confirmed AND f.ended_at IS NULL
+                FROM migration_check c JOIN tenant_followup f USING(tenant_id)
+                WHERE c.tenant_id=? AND c.legacy_org_id=? AND c.snapshot_version=?
+                  AND c.status='DONE' AND c.request_hash IS NOT NULL
+                """)
+                .params(tenant, c.legacyOrgId(), c.sourceVersion())
+                .query((rs, n) -> {
+                    require(hash.equals(rs.getString(2)));
+                    if (!rs.getBoolean(3)) throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+                    return rs.getString(1);
+                })
+                .optional();
+        if (id.isEmpty()) return Optional.empty();
+        String check = id.get();
+        MigrationFiles.Manifest manifest = null;
+        try {
+            manifest = files.manifest(tenant, c.memberDataRef());
+        } catch (BusinessException ex) {
+            if (ex.getErrorCode() != ACC_MIGRATION_SOURCE_UNAVAILABLE) throw ex;
+        }
+        if (manifest != null) {
+            validateManifest(c, manifest);
+            var previous = fingerprints(tenant, check);
+            require(previous.size() == manifest.members().size());
+            for (var e : manifest.members()) {
+                require(e != null
+                        && valid(e.sourceSystemId())
+                        && valid(e.legacyMemberId())
+                        && e.memberDataRef() != null
+                        && e.sha256() != null
+                        && previous.remove(new Fingerprint(
+                                e.sourceSystemId(),
+                                sourceKey(tenant, e.sourceSystemId(), e.legacyMemberId()),
+                                e.issueSeq(),
+                                input(tenant, e.memberDataRef(), e.sha256()))));
+            }
+        }
+        var problems = jdbc.sql("""
+                SELECT s.source_system_id,s.source_id,s.legacy_member_cipher,s.issue_round,m.result
+                FROM migration_match m JOIN migration_source s USING(tenant_id,source_id)
+                WHERE m.tenant_id=? AND m.check_id=? AND m.result<>'CLEAR'
+                ORDER BY s.legacy_member_key
+                """)
+                .params(tenant, check)
+                .query((rs, n) -> {
+                    byte[] legacy = rs.getBytes(3);
+                    if (legacy == null) throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+                    return new Problem(
+                            rs.getString(1),
+                            data.open("migration_source", rs.getString(2), "legacy_member_cipher", legacy),
+                            rs.getString(4),
+                            rs.getString(5));
+                })
+                .list();
+        return Optional.of(new Result(check, "DONE", c.sourceVersion(), problems));
+    }
+
+    private static Set<String> validateManifest(Command c, MigrationFiles.Manifest manifest) {
+        var systems = new HashSet<>(c.sourceSystemIds());
+        require(c.legacyOrgId().equals(manifest.legacyOrgId())
+                && c.sourceVersion().equals(manifest.sourceVersion())
+                && manifest.sourceSystemIds() != null
+                && systems.size() == c.sourceSystemIds().size()
+                && manifest.sourceSystemIds().size() == systems.size()
+                && systems.equals(new HashSet<>(manifest.sourceSystemIds()))
+                && manifest.members() != null
+                && !manifest.members().isEmpty());
+        return systems;
+    }
+
+    private Set<Fingerprint> fingerprints(String tenant, String check) {
+        return new HashSet<>(jdbc.sql("""
+                SELECT s.source_system_id,s.legacy_member_key,s.issue_round,m.input_hash
+                FROM migration_match m JOIN migration_source s USING(tenant_id,source_id)
+                WHERE m.tenant_id=? AND m.check_id=?
+                """)
+                .params(tenant, check)
+                .query((r, n) -> new Fingerprint(r.getString(1), r.getString(2), r.getString(3), r.getString(4)))
+                .list());
+    }
+
+    private Result save(String tenant, Command c, List<Row> rows, Map<String, Integer> counts, String hash) {
         long v = jdbc.sql("SELECT key_version FROM phone_key_epoch FOR SHARE")
                 .query(Long.class)
                 .single();
@@ -154,24 +246,25 @@ public class PrecheckMigration {
             WHERE migration_scope.legacy_org_id=excluded.legacy_org_id
             """).params(tenant, c.migrationRef(), c.legacyOrgId()).update() == 1);
         var check = jdbc.sql("""
-            INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version)
-            VALUES (?,?,?,?,?,'DONE',?) ON CONFLICT (tenant_id,legacy_org_id,snapshot_version)
-            DO UPDATE SET status='DONE' WHERE migration_check.closure_ref=excluded.closure_ref
+            INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version,request_hash)
+            VALUES (?,?,?,?,?,'DONE',?,?) ON CONFLICT (tenant_id,legacy_org_id,snapshot_version)
+            DO UPDATE SET request_hash=excluded.request_hash WHERE migration_check.closure_ref=excluded.closure_ref
+            AND (migration_check.request_hash IS NULL OR migration_check.request_hash=excluded.request_hash)
             AND migration_check.service_name=excluded.service_name AND migration_check.status='DONE' RETURNING check_id
             """)
-                .params(numbers.next(), tenant, c.legacyOrgId(), c.serviceName(), c.closureRef(), c.sourceVersion())
+                .params(
+                        numbers.next(),
+                        tenant,
+                        c.legacyOrgId(),
+                        c.serviceName(),
+                        c.closureRef(),
+                        c.sourceVersion(),
+                        hash)
                 .query(String.class)
                 .optional()
                 .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
         var problems = new ArrayList<Problem>();
-        var previous = new HashSet<>(jdbc.sql("""
-                SELECT s.source_system_id,s.legacy_member_key,s.issue_round,m.input_hash
-                FROM migration_match m JOIN migration_source s USING(tenant_id,source_id)
-                WHERE m.tenant_id=? AND m.check_id=?
-                """)
-                .params(tenant, check)
-                .query((r, n) -> new Fingerprint(r.getString(1), r.getString(2), r.getString(3), r.getString(4)))
-                .list());
+        var previous = fingerprints(tenant, check);
         if (!previous.isEmpty()) {
             require(previous.size() == rows.size());
             for (var row : rows) {

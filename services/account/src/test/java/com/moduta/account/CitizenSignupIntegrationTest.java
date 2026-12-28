@@ -125,7 +125,18 @@ class CitizenSignupIntegrationTest {
         jdbc.sql("INSERT INTO tenant_followup(tenant_id,applied_no,latest_no,is_ready_confirmed) VALUES (?,1,1,true)")
                 .param(tenant)
                 .update();
-        String folder = tenant + "/account/members/ORG/v1/B1/";
+        return rosterVersion(tenant, name, birth, "v1", "request-" + tenant, null);
+    }
+
+    private RegisterMigration.Command rosterVersion(
+            String tenant,
+            String name,
+            String birth,
+            String version,
+            String requestId,
+            @org.jspecify.annotations.Nullable String prior)
+            throws Exception {
+        String folder = tenant + "/account/members/ORG/" + version + "/B1/";
         String prefix = "s3://test/" + folder;
         Path dir = Files.createDirectories(bucket.resolve(folder));
         Files.createDirectory(dir.resolve("records"));
@@ -134,22 +145,165 @@ class CitizenSignupIntegrationTest {
                 migrationJson.writeValueAsString(new MigrationFiles.Member("SYS", "0001", null, PHONE, name, birth));
         Files.writeString(dir.resolve(record), body);
         var entry = new MigrationFiles.Entry("SYS", "0001", null, prefix + record, AccountInputs.digest(body));
-        var manifest = new MigrationFiles.Manifest("ORG", "v1", List.of("SYS"), List.of(entry));
+        var manifest = new MigrationFiles.Manifest("ORG", version, List.of("SYS"), List.of(entry));
         Files.writeString(dir.resolve("manifest.json"), migrationJson.writeValueAsString(manifest));
         var time = Instant.now();
         var result = precheck.execute(
                 tenant,
                 new PrecheckMigration.Command(
-                        "ORG", "legacy", "close", time, "v1", "batch", List.of("SYS"), prefix + "manifest.json"));
+                        "ORG", "legacy", "close", time, version, "batch", List.of("SYS"), prefix + "manifest.json"));
         assertThat(result.duplicates()).isEmpty();
         return new RegisterMigration.Command(
                 "ORG",
                 "legacy",
                 "close",
                 time,
+                version,
+                "batch",
+                List.of(new RegisterMigration.Member(requestId, "SYS", "0001", null, prefix + record, prior)));
+    }
+
+    private Path memberFile(RegisterMigration.Command c) {
+        String ref = c.members().getFirst().memberDataRef();
+        return bucket.resolve(ref.substring("s3://test/".length()));
+    }
+
+    private PrecheckMigration.Command precheckRequest(RegisterMigration.Command c) {
+        String ref = c.members().getFirst().memberDataRef();
+        return new PrecheckMigration.Command(
+                c.legacyOrgId(),
+                c.serviceName(),
+                c.closureRef(),
+                c.closureConfirmedAt(),
+                c.sourceVersion(),
+                c.migrationRef(),
+                List.of("SYS"),
+                ref.substring(0, ref.indexOf("records/")) + "manifest.json");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E6 등록 전 만료 결과는 회원 원본을 파기한 뒤에도 종료로 재확인한다")
+    void expiredBeforeRegistration() throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        jdbc.sql("UPDATE migration_agency SET retention_until=now() WHERE tenant_id='001'")
+                .update();
+        var closed = submit("001", c);
+        assertThat(closed.result()).isEqualTo("CLOSED");
+        assertThat(closed.reason()).isEqualTo("MIGRATION_CLOSED");
+        Files.delete(memberFile(c));
+        assertThat(submit("001", c)).isEqualTo(closed);
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E6 회원 객체와 완료 목록을 차례로 파기해도 동일한 사전 검사 결과를 돌려준다")
+    void replayPrecheckAfterDisposal() throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var request = precheckRequest(c);
+        var done = precheck.execute("001", request);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        Files.delete(memberFile(c));
+        assertThat(precheck.execute("001", request)).isEqualTo(done);
+        Files.delete(memberFile(c).getParent().resolveSibling("manifest.json"));
+        assertThat(precheck.execute("001", request)).isEqualTo(done);
+        var changed = new PrecheckMigration.Command(
+                "ORG",
+                "legacy",
+                "close",
+                c.closureConfirmedAt(),
                 "v1",
                 "batch",
-                List.of(new RegisterMigration.Member("request-" + tenant, "SYS", "0001", null, prefix + record, null)));
+                List.of("SYS"),
+                request.memberDataRef().replace("/B1/", "/B2/"));
+        assertThatThrownBy(() -> precheck.execute("001", changed))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ACC_MIGRATION_SCOPE_MISMATCH));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-29 E8 불일치 원본 파기 후 같은 원천의 새 판과 직전 요청을 대조해 한 번만 연결한다")
+    void correctedAfterDisposal(boolean nameMismatch) throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = roster("001", nameMismatch ? "다른이름" : "테스트", nameMismatch ? BIRTH_DATE : "2001-02-28");
+        assertThat(submit("001", c).reason()).isEqualTo(nameMismatch ? "NAME_MISMATCH" : "BIRTH_DATE_MISMATCH");
+        Files.delete(memberFile(c));
+        var corrected = rosterVersion("001", "테스트", BIRTH_DATE, "v2", "request-new", "request-001");
+        var ref = corrected.members().getFirst().memberDataRef();
+        var wrong = batch(corrected, new RegisterMigration.Member("other", "SYS", "0001", null, ref, "other-request"));
+        assertThat(submit("001", wrong).reason()).isEqualTo("REQUEST_CHANGED");
+        var linked = submit("001", corrected);
+        assertThat(linked.result()).isEqualTo("LINKED");
+        assertThat(linked.userId()).isEqualTo(id);
+        Files.delete(memberFile(corrected));
+        assertThat(submit("001", corrected)).isEqualTo(linked);
+        assertThat(jdbc.sql("SELECT previous_request_id FROM migration_request WHERE request_id='request-new'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("request-001");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-11'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E1 파기한 판의 재조회에서도 사전 검사 보류 회원과 사유를 복원한다")
+    void replayProblemAfterDisposal() throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        Path dir = memberFile(c)
+                .getParent()
+                .getParent()
+                .getParent()
+                .resolveSibling("v2")
+                .resolve("B1");
+        Files.createDirectories(dir.resolve("records"));
+        var file = dir.resolve("records/" + UUID.randomUUID() + ".json");
+        String prefix = "s3://test/001/account/members/ORG/v2/B1/";
+        String body = migrationJson.writeValueAsString(
+                new MigrationFiles.Member("SYS", "0002", "3", PHONE, "테스트", "2025-02-29"));
+        Files.writeString(file, body);
+        var entry = new MigrationFiles.Entry(
+                "SYS", "0002", "3", prefix + "records/" + file.getFileName(), AccountInputs.digest(body));
+        var manifest = new MigrationFiles.Manifest("ORG", "v2", List.of("SYS"), List.of(entry));
+        Files.writeString(dir.resolve("manifest.json"), migrationJson.writeValueAsString(manifest));
+        var request = new PrecheckMigration.Command(
+                "ORG", "legacy", "close", Instant.now(), "v2", "batch", List.of("SYS"), prefix + "manifest.json");
+        var done = precheck.execute("001", request);
+        assertThat(done.duplicates())
+                .containsExactly(new PrecheckMigration.Problem("SYS", "0002", "3", "BIRTH_DATE_INVALID"));
+        Files.delete(file);
+        Files.delete(dir.resolve("manifest.json"));
+        assertThat(precheck.execute("001", request)).isEqualTo(done);
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E8 다른 지자체 요청으로는 정정하지 못하며 다시 불일치하면 직전 보류만 정정한다")
+    void correctOnlyLatestHold() throws Exception {
+        var id = signup.execute(request()).userId();
+        var first = roster("001", "다른이름", BIRTH_DATE);
+        var other = roster("002", "다른이름", BIRTH_DATE);
+        assertThat(submit("001", first).reason()).isEqualTo("NAME_MISMATCH");
+        assertThat(submit("002", other).reason()).isEqualTo("NAME_MISMATCH");
+        Files.delete(memberFile(first));
+        var second = rosterVersion("001", "테스트", "2001-02-28", "v2", "second", "request-001");
+        assertThat(submit("001", second).reason()).isEqualTo("BIRTH_DATE_MISMATCH");
+        Files.delete(memberFile(second));
+        var last = rosterVersion("001", "테스트", BIRTH_DATE, "v3", "last", "second");
+        for (String invalid : List.of("request-001", "request-002")) {
+            var changed = batch(
+                    last,
+                    new RegisterMigration.Member(
+                            "last",
+                            "SYS",
+                            "0001",
+                            null,
+                            last.members().getFirst().memberDataRef(),
+                            invalid));
+            assertThat(submit("001", changed).reason()).isEqualTo("REQUEST_CHANGED");
+        }
+        assertThat(submit("001", last).userId()).isEqualTo(id);
+        assertThat(submit("002", other).reason()).isEqualTo("NAME_MISMATCH");
     }
 
     @Autowired
@@ -391,6 +545,7 @@ class CitizenSignupIntegrationTest {
         assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
         new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
         jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()").update();
+        Files.delete(memberFile(c));
         var signing = new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).generate();
         var inbox = Files.createDirectories(bucket.resolve("support/001"));
         environmentForMigration
@@ -493,7 +648,10 @@ class CitizenSignupIntegrationTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.members[0].result").value("WAITING"))
                     .andExpect(jsonPath("$.data.members[0].userId").doesNotExist());
-            if (i == 0) signup.execute(request());
+            if (i == 0) {
+                Files.delete(memberFile(c));
+                signup.execute(request());
+            }
         }
         mvc.perform(post(url)
                         .with(caller.idempotencyKey("batch2"))
