@@ -81,6 +81,70 @@ class MigrationLinks {
         matched.forEach((tenant, requests) -> complete(tenant, user, requests, now, null));
     }
 
+    private record Pending(boolean expired, boolean retry) {}
+
+    void recheck(String tenant, String migration, RegisterMigration.Member member, RegisterMigration.Checked match) {
+        var pending = jdbc.sql("""
+            SELECT coalesce(g.retention_until<=clock_timestamp(),false),
+                   r.first_result='WAITING' AND r.hold_reason='SOURCE_UNAVAILABLE' AND f.is_ready_confirmed
+                    AND (f.service_opened_at IS NULL OR g.retention_until IS NOT NULL)
+            FROM migration_request r JOIN migration_source s USING(tenant_id,source_id)
+            JOIN migration_scope b USING(tenant_id,migration_id)
+            JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
+            WHERE r.tenant_id=? AND r.migration_id=? AND r.source_id=? AND r.check_id=?
+                AND r.previous_request_id IS NOT DISTINCT FROM ?
+                AND r.request_id=?
+                AND (r.status='WAITING' OR (r.status='HELD' AND r.hold_reason IS NOT NULL))
+                AND NOT s.is_closed AND s.account_id IS NULL AND f.ended_at IS NULL
+            FOR UPDATE OF s,r FOR SHARE OF f,g
+            """)
+                .params(tenant, migration, match.source(), match.checkId())
+                .param(member.previousRequestId())
+                .param(member.accountRequestId())
+                .query((r, n) -> new Pending(r.getBoolean(1), r.getBoolean(2)))
+                .optional();
+        if (pending.isEmpty()) return;
+        var row = pending.get();
+        if (row.expired()) {
+            jdbc.sql("""
+                UPDATE migration_request SET status='CLOSED',closed_at=clock_timestamp(),hold_reason=NULL,held_at=NULL
+                WHERE tenant_id=? AND request_id=? AND account_id IS NULL AND status IN ('WAITING','HELD')
+                """).params(tenant, member.accountRequestId()).update();
+        } else if (row.retry()) {
+            retrySignup(tenant, member.accountRequestId(), match);
+        }
+    }
+
+    private record RetryOwner(String id, Instant joinedAt, String decision) {}
+
+    private void retrySignup(String tenant, String request, RegisterMigration.Checked match) {
+        if (!keys.alignStored(tenant, match.checkId(), match.source())) return;
+        // 가입 때 held_at과 joined_at을 같은 시각으로 기록한다. 이후 번호를 넘겨받은 회원에게 연결하지 않는다.
+        var owner = jdbc.sql("""
+            SELECT a.account_id,a.joined_at,migration_identity_result(p,m)
+            FROM migration_request r JOIN migration_match m USING(tenant_id,check_id,source_id)
+            JOIN citizen_profile p ON p.phone_key=m.phone_key AND p.phone_key_version=m.phone_key_version
+            JOIN account a ON a.account_id=p.account_id
+            WHERE r.tenant_id=? AND r.request_id=? AND r.hold_reason='SOURCE_UNAVAILABLE'
+              AND a.role_code='CITIZEN' AND a.status='ACTIVE' AND a.joined_at=r.held_at AND p.verified_at<=a.joined_at
+            FOR UPDATE OF p,a
+            """)
+                .params(tenant, request)
+                .query((r, n) ->
+                        new RetryOwner(r.getString(1), r.getTimestamp(2).toInstant(), r.getString(3)))
+                .optional();
+        if (owner.isEmpty()) return;
+        var o = owner.get();
+        if ("MATCH".equals(o.decision())) {
+            complete(tenant, o.id(), List.of(request), o.joinedAt(), null);
+        } else if ("NAME_MISMATCH".equals(o.decision()) || "BIRTH_DATE_MISMATCH".equals(o.decision())) {
+            jdbc.sql("""
+                UPDATE migration_request SET hold_reason=? WHERE tenant_id=? AND request_id=?
+                  AND status='HELD' AND hold_reason='SOURCE_UNAVAILABLE'
+                """).params(o.decision(), tenant, request).update();
+        }
+    }
+
     static String reason(String decision) {
         return "UNVERIFIABLE".equals(decision) ? "IDENTITY_INCOMPLETE" : decision;
     }
@@ -98,7 +162,8 @@ class MigrationLinks {
                  UPDATE migration_request SET status='REGISTERED',account_id=?,final_result='LINKED',
                       first_login_event_id=?,first_login_completed_at=?,pass_receipt_id=?,hold_reason=NULL,held_at=NULL
                  WHERE tenant_id=? AND request_id=? AND account_id IS NULL
-                   AND ((status='WAITING' AND ?::text IS NULL) OR
+                   AND (((status='WAITING' OR (status='HELD' AND first_result='WAITING' AND hold_reason='SOURCE_UNAVAILABLE'))
+                       AND ?::text IS NULL) OR
                         (status='HELD' AND hold_reason='PASS_REQUIRED' AND ?::text IS NOT NULL))
                  """)
                     .param(user)

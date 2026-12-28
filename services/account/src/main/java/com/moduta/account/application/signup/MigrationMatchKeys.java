@@ -49,6 +49,9 @@ class MigrationMatchKeys {
                 birthVersion);
     }
 
+    private record ProfileVersions(
+            @Nullable Long name, @Nullable Long birth) {}
+
     boolean align(
             String tenant, String check, String source, String phone, @Nullable String name, @Nullable String birth) {
         var old = jdbc.sql("""
@@ -69,13 +72,27 @@ class MigrationMatchKeys {
         try {
             if (!old.equals(keys(phone, name, birth, old.phoneVersion(), old.nameVersion(), old.birthVersion())))
                 return false;
+            // 이름과 생년월일은 독립적으로 교체된다. 기존 프로필은 저장한 버전으로 대조한다.
+            long phoneVersion = data.version("phone");
+            var profile = name == null && birth == null
+                    ? Optional.<ProfileVersions>empty()
+                    : jdbc.sql("""
+                    SELECT identity_key_version,birth_date_key_version FROM citizen_profile
+                    WHERE phone_key=? AND phone_key_version=? AND verified_at IS NOT NULL FOR UPDATE
+                    """)
+                            .params(data.digest("phone", phoneVersion, phone), phoneVersion)
+                            .query((r, n) ->
+                                    new ProfileVersions(r.getObject(1, Long.class), r.getObject(2, Long.class)))
+                            .optional();
             var current = keys(
                     phone,
                     name,
                     birth,
-                    data.version("phone"),
-                    name == null ? null : data.version("identity"),
-                    birth == null ? null : data.version("birth-date"));
+                    phoneVersion,
+                    name == null ? null : profile.map(ProfileVersions::name).orElseGet(() -> data.version("identity")),
+                    birth == null
+                            ? null
+                            : profile.map(ProfileVersions::birth).orElseGet(() -> data.version("birth-date")));
             if (old.equals(current)) return true;
             return jdbc.sql("""
                 UPDATE migration_match SET phone_key=?,phone_key_version=?,identity_key=?,identity_key_version=?,

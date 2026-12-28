@@ -108,13 +108,16 @@ public class RegisterMigration {
         // 원문 읽기는 트랜잭션 밖에서 끝내고, 묶음 응답에는 기존 회원번호를 저장하지 않는다.
         var response = idem.execute("API-ACC-62", key, c, () -> {
             proofs.stream()
-                    .sorted(Comparator.comparing(ConfirmMigrationPass.Proof::receipt))
+                    .sorted(Comparator.comparing(ConfirmMigrationPass.Proof::user)
+                            .thenComparing(ConfirmMigrationPass.Proof::receipt)
+                            .thenComparing(ConfirmMigrationPass.Proof::request))
                     .forEach(support::apply);
             var byId = new HashMap<String, Outcome>();
             inputs.stream()
-                    .sorted(Comparator.comparing(i -> i.file() == null
-                            ? ""
-                            : AccountInputs.phone(i.file().member().phone())))
+                    .sorted(Comparator.comparing((Input i) -> i.file() == null
+                                    ? ""
+                                    : AccountInputs.phone(i.file().member().phone()))
+                            .thenComparing(i -> i.checked().source()))
                     .forEach(i -> byId.put(i.member().accountRequestId(), register(tenant, c, i)));
             var result = new Result(inputs.stream()
                     .map(i -> byId.get(i.member().accountRequestId()))
@@ -190,7 +193,7 @@ public class RegisterMigration {
             WHERE tenant_id=? AND (request_id=? OR (source_id=? AND original_request_id IS NULL
                 -- 미등록 불일치를 정정한 새 판은 직전 보류 대신 새 요청으로 판정한다.
                 AND NOT (request_id IS NOT DISTINCT FROM ? AND migration_id=? AND check_id<>?
-                    AND status='HELD' AND hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH'))
+                    AND status='HELD' AND first_result='HELD' AND account_id IS NULL AND hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH'))
                 AND NOT EXISTS (SELECT FROM migration_request next
                     WHERE next.tenant_id=q.tenant_id AND next.source_id=q.source_id AND next.previous_request_id=q.request_id)))
             ORDER BY (request_id=?) DESC,created_at DESC LIMIT 1
@@ -239,7 +242,11 @@ public class RegisterMigration {
         if (input.rejected() != null) return input.rejected();
         var x = input.member();
         var match = input.checked();
-        if (input.file() == null) return stored(tenant, command, x, match).orElseGet(Outcome::closed);
+        if (input.file() == null) {
+            // 묶음 키를 확보한 뒤에만 만료와 일시 보류를 재판정한다. 같은 키의 확정 응답은 그대로 재생한다.
+            links.recheck(tenant, command.migrationRef(), x, match);
+            return stored(tenant, command, x, match).orElseGet(Outcome::closed);
+        }
         var member = input.file().member();
         String phone = AccountInputs.phone(member.phone()),
                 name = optional(member.name()),
@@ -292,7 +299,7 @@ public class RegisterMigration {
                 && jdbc.sql("""
                 UPDATE migration_request SET hold_reason=NULL,held_at=NULL
                 WHERE tenant_id=? AND migration_id=? AND source_id=? AND request_id=? AND check_id<>?
-                    AND status='HELD' AND account_id IS NULL AND hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH')
+                    AND status='HELD' AND first_result='HELD' AND account_id IS NULL AND hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH')
                 """)
                                 .params(tenant, command.migrationRef(), source, x.previousRequestId(), match.checkId())
                                 .update()
