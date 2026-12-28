@@ -41,12 +41,19 @@ public class DeviceCursorRepository {
      * 받은 메시지로 그 부팅의 기준점을 바로잡고, 메시지를 보낸 시각을 돌려준다.
      *
      * <p>가장 덜 늦게 온 메시지 하나의 범위를 쓴다. 범위를 서로 겹치면 전송 지연 상한보다 늦게 온 메시지 때문에 실제 시각이 범위를 벗어날 수 있다(D-RNT-185).
+     *
+     * <p>재부팅 뒤의 메시지를 이미 받았으면 이미 있는 기준점만 바로잡는다. 얼마나 늦었는지 모르는 메시지로 기준점을 만들면 그 부팅의 사건 시각이 늦은 만큼 뒤로 잡힌다.
+     *
+     * @return 그 부팅의 기준점이 없으면 비어 있다. 최근 부팅의 메시지면 비어 있지 않다
      */
-    public TimeRange refineAnchor(DeviceKey key, DeviceTime sentAt, OffsetDateTime receivedAt) {
+    public Optional<TimeRange> refineAnchor(
+            DeviceKey key, DeviceCursor cursor, DeviceTime sentAt, OffsetDateTime receivedAt) {
         TimeRange booted = TimeRange.bootedAt(receivedAt, sentAt.elapsedMs());
-        TimeRange anchor = jdbc.sql("""
+        Optional<TimeRange> anchor = jdbc.sql("""
                 INSERT INTO device_boot_anchor AS a (device_key, boot_no, boot_from, boot_to)
-                VALUES (:key, :bootNo, :from, :to)
+                SELECT :key, :bootNo, :from, :to
+                WHERE :isLatestBoot
+                   OR EXISTS (SELECT 1 FROM device_boot_anchor WHERE device_key = :key AND boot_no = :bootNo)
                 ON CONFLICT (device_key, boot_no) DO UPDATE
                 SET boot_from = LEAST(a.boot_from, EXCLUDED.boot_from),
                     boot_to = LEAST(a.boot_to, EXCLUDED.boot_to)
@@ -56,12 +63,12 @@ public class DeviceCursorRepository {
                 .param("bootNo", sentAt.bootNo())
                 .param("from", booted.from())
                 .param("to", booted.to())
+                .param("isLatestBoot", cursor.isLatestBoot())
                 .query((rs, row) -> toRange(rs))
-                .single();
-        if (anchor.to().isEqual(booted.to())) {
-            recalculateEvents(key, sentAt.bootNo(), anchor);
-        }
-        return anchor.plusMillis(sentAt.elapsedMs());
+                .optional();
+        anchor.filter(refined -> refined.to().isEqual(booted.to()))
+                .ifPresent(refined -> recalculateEvents(key, sentAt.bootNo(), refined));
+        return anchor.map(known -> known.plusMillis(sentAt.elapsedMs()));
     }
 
     /** 앞선 기준점으로 계산해 둔 사건 시각을 다시 계산한다. 판정에 이미 쓴 사건은 그때의 시각을 남긴다(R-RNT-06). */

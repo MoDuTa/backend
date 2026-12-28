@@ -166,6 +166,38 @@ class ReceiveDeviceEventsTest {
     }
 
     @Test
+    @DisplayName("R-RNT-06 재부팅 뒤의 메시지보다 늦게 온 재부팅 전 메시지로는 기준점을 만들지 않고 사건 시각을 비워 둔다(D-RNT-185)")
+    void leavesUnknownTimeOfPreviousBoot() {
+        receiveDeviceEvents.execute(device.eventReport(4, 1_000));
+
+        // 재부팅 전에 보낸 두 메시지가 3시간 뒤에 온다
+        send(Duration.ofHours(3), HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+        ReceiveDeviceMessageResult result =
+                send(Duration.ofHours(3), HOUR + 1_000, TestEvent.lockWithoutRental(2, 3, HOUR + 1_000));
+
+        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(eventTimes()).containsExactly("1 -", "2 -");
+        assertThat(fixture.texts("SELECT boot_no::text FROM device_boot_anchor"))
+                .containsExactly("4");
+    }
+
+    @Test
+    @DisplayName("R-RNT-06 재부팅 전에 이미 받은 메시지가 있으면, 재부팅 뒤에 온 그 부팅의 메시지로도 기준점과 사건 시각을 바로잡는다(D-RNT-185)")
+    void refinesAnchorOfPreviousBoot() {
+        send(Duration.ofSeconds(60), HOUR, TestEvent.lockWithoutRental(1, 3, HOUR));
+        clock.moveTo(START.plusSeconds(120).toZonedDateTime());
+        receiveDeviceEvents.execute(device.eventReport(4, 1_000));
+
+        // 부팅 3에서 09:02:00에 보낸 메시지가 1초 만에 온다
+        send(Duration.ofSeconds(121), HOUR + 120_000, TestEvent.lockWithoutRental(2, 3, HOUR + 60_000));
+        assertThat(eventTimes()).containsExactly("1 08:59:51~09:00:01", "2 09:00:51~09:01:01");
+
+        // 더 늦게 온 메시지는 기준점을 뒤로 옮기지 않는다
+        send(Duration.ofHours(3), HOUR + 121_000, TestEvent.lockWithoutRental(3, 3, HOUR + 60_000));
+        assertThat(eventTimes()).containsExactly("1 08:59:51~09:00:01", "2 09:00:51~09:01:01", "3 09:00:51~09:01:01");
+    }
+
+    @Test
     @DisplayName("F-RNT-16 E3 몇 시간 뒤 늦게 도착한 사건도 저장하고, 시각은 도착 시각과 무관하게 계산한다")
     void acceptsLateEvent() {
         receiveDeviceEvents.execute(device.eventReport(3, HOUR, TestEvent.lockWithoutRental(1, 3, HOUR)));
@@ -267,6 +299,68 @@ class ReceiveDeviceEventsTest {
     }
 
     @Test
+    @DisplayName("D-RNT-189 단말을 옮긴 뒤 온 앞 자전거의 사건은 버리지 않고 그 대여의 자전거로 저장하며, 수신 시각은 새 자전거에만 남긴다")
+    void acceptsEventOfPreviousBike() {
+        fixture.addRental("001-R1", BIKE, device.publicKey(), "U1", "RIDING");
+        TestDevice moved = moveToOtherBike();
+
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(moved.eventReport(
+                3,
+                HOUR,
+                TestEvent.of(1, "SESSION_END", "001-R1", null, 3, HOUR - 2_000),
+                TestEvent.lockWithoutRental(2, 3, HOUR - 1_000)));
+
+        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(result.getDiscardedSeqs()).isEmpty();
+        assertThat(fixture.texts("SELECT event_seq || ' ' || bike_no || ' ' || handling FROM device_event ORDER BY 1"))
+                .containsExactly("1 " + BIKE + " RECORDED", "2 " + OTHER_BIKE + " RECORDED");
+        assertThat(fixture.texts("SELECT bike_no FROM bike_last_seen")).containsExactly(OTHER_BIKE);
+        assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    @Test
+    @DisplayName("D-RNT-189 단말을 옮긴 뒤 온 앞 자전거의 잠금 결과는 판정하기 전이라 확인해 주지 않을 뿐 버리지 않는다")
+    void holdsUnjudgedEventOfPreviousBike() {
+        fixture.addRental("001-R1", BIKE, device.publicKey(), "U1", "RIDING");
+        addTempUnlock("001-T1", "001-R1");
+        TestDevice moved = moveToOtherBike();
+
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(moved.eventReport(
+                3,
+                HOUR,
+                TestEvent.of(1, "UNLOCK_EXEC", "001-R1", "001-T1", 3, HOUR),
+                TestEvent.of(2, "LOCK_RESULT", "001-R1", null, 3, HOUR)));
+
+        assertThat(result.getAckSeq()).isZero();
+        assertThat(result.getDiscardedSeqs()).isEmpty();
+        assertThat(fixture.count("device_event")).isZero();
+        assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    @Test
+    @DisplayName("D-RNT-189 옮긴 단말이 보냈어도 다른 단말이 승인한 앞 자전거의 대여나 다른 대여의 요청 번호가 담긴 사건은 소속 오류로 버린다")
+    void discardsNotOwnedFromMovedDevice() {
+        fixture.addRental("001-R1", BIKE, device.publicKey(), "U1", "ENDED");
+        fixture.addRental("001-R2", BIKE, TestDevice.on(BIKE).publicKey(), "U2", "RIDING");
+        addTempUnlock("001-T2", "001-R2");
+        TestDevice moved = moveToOtherBike();
+
+        ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(moved.eventReport(
+                3,
+                HOUR,
+                TestEvent.of(1, "LOCK_RESULT", "001-R2", null, 3, HOUR),
+                TestEvent.of(2, "UNLOCK_EXEC", "001-R1", "001-T2", 3, HOUR)));
+
+        assertThat(result.getDiscardedSeqs()).containsExactly(1L, 2L);
+        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(fixture.texts("SELECT bike_no || ' ' || handling FROM device_event"))
+                .containsExactly(OTHER_BIKE + " NOT_OWNED", OTHER_BIKE + " NOT_OWNED");
+        assertThat(fixture.row("SELECT * FROM anomaly"))
+                .containsEntry("anomaly_type", "NOT_OWNED")
+                .containsEntry("bike_no", OTHER_BIKE);
+    }
+
+    @Test
     @DisplayName("D-RNT-75 세션 종료는 기록만 한다")
     void recordsSessionEnd() {
         fixture.addRental("001-R1", BIKE, "U1", "RIDING");
@@ -330,7 +424,7 @@ class ReceiveDeviceEventsTest {
     @Test
     @DisplayName("F-RNT-16 3·6단계 재부팅 전 사건 메시지가 늦게 오면 사건만 저장하고 수신 시각과 LTE 이상은 그대로 둔다")
     void ignoresMessageFromPreviousBoot() {
-        // 부팅 3의 기준점이 없어 받은 시각 09:00:08이 보낸 시각의 늦은 쪽이 된다
+        // 부팅 3의 기준점이 없어 09:00:08에 온 메시지를 언제 보냈는지 알 수 없다
         clock.advance(Duration.ofSeconds(5));
         receiveDeviceEvents.execute(device.eventReport(4, 1_000, TestEvent.lockWithoutRental(2, 4, 500)));
         faultLte(1, 0);
@@ -378,6 +472,19 @@ class ReceiveDeviceEventsTest {
         assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "CLEARED");
         assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 3);
         assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("D-RNT-188 기준점이 없는 부팅의 첫 메시지는 얼마나 늦었는지 알 수 없어, 늦게 왔어도 받은 때 보낸 것으로 보고 LTE 이상을 푼다")
+    void clearsLteFaultOnLateFirstMessage() {
+        faultLte(1, 0);
+
+        // 09:10에 보낸 메시지가 09:40에 온다
+        send(Duration.ofMinutes(40), HOUR + Duration.ofMinutes(10).toMillis());
+
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "CLEARED");
+        assertThat(fixture.count("bike_last_seen WHERE lte_received_at = '2026-12-24T09:40:00+09:00'"))
+                .isOne();
     }
 
     @Test
@@ -768,9 +875,17 @@ class ReceiveDeviceEventsTest {
     }
 
     /** 09:00을 0으로 볼 때 {@code receivedAfter}에 받은 메시지 */
-    private void send(Duration receivedAfter, long elapsedMs, TestEvent event) {
+    private ReceiveDeviceMessageResult send(Duration receivedAfter, long elapsedMs, TestEvent... events) {
         clock.moveTo(START.plus(receivedAfter).toZonedDateTime());
-        receiveDeviceEvents.execute(device.eventReport(3, elapsedMs, event));
+        return receiveDeviceEvents.execute(device.eventReport(3, elapsedMs, events));
+    }
+
+    /** 단말을 다른 자전거로 옮기고, 앞 자전거에는 새 단말을 단다. */
+    private TestDevice moveToOtherBike() {
+        applyBikeChange.execute(TestDevice.on(BIKE).asset(2));
+        TestDevice moved = device.movedTo(OTHER_BIKE);
+        applyBikeChange.execute(moved.asset(1));
+        return moved;
     }
 
     /** 사건마다 '순번 이른 쪽~늦은 쪽'. 시각이 비어 있으면 '-' */

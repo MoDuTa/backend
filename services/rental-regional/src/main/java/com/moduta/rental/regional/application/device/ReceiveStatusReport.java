@@ -48,25 +48,29 @@ public class ReceiveStatusReport {
 
         DeviceCursor cursor =
                 cursors.lock(message.key(), message.bikeNo(), report.sentAt().bootNo());
-        TimeRange sentAt = cursors.refineAnchor(message.key(), report.sentAt(), message.receivedAt());
+        // 재부팅 전에 보낸 보고는 언제 보냈는지 모를 수 있어 보낸 시각을 쓰지 않는다
+        @Nullable
+        TimeRange sentAt = cursors.refineAnchor(message.key(), cursor, report.sentAt(), message.receivedAt())
+                .filter(known -> cursor.isLatestBoot())
+                .orElse(null);
         ReceiveDeviceMessageResult result = recorder.record(message, cursor.ackSeq(), events);
         if (bikes.lockIfCurrentKey(message.bikeNo(), message.key().bytes())) {
-            apply(message, report, sentAt, cursor.isLatestBoot());
+            apply(message, report, sentAt);
         }
         return result;
     }
 
-    private void apply(DeviceMessage message, StatusReport report, TimeRange sentAt, boolean isLatestBoot) {
+    /** @param sentAt 보낸 시각. 재부팅 뒤의 메시지를 이미 받았으면 비어 있다 */
+    private void apply(DeviceMessage message, StatusReport report, @Nullable TimeRange sentAt) {
         String bikeNo = message.bikeNo();
-        // 재부팅 전에 보낸 메시지는 그 부팅의 기준점이 없으면 보낸 시각이 실제보다 늦게 계산된다
-        if (isLatestBoot && lastSeen.touchIfNewer(bikeNo, sentAt.to()) == 1) {
+        if (sentAt != null && lastSeen.touchIfNewer(bikeNo, sentAt.to()) == 1) {
             lteFaults.releaseIfFaulty(bikeNo, sentAt.to(), message.receivedAt());
         }
         if (lastSeen.updateStatusIfNewer(toSeen(message, report)) == 0) {
             return;
         }
         // 대여가 끝나기 전에 보낸 보고가 늦게 왔을 수 있어, 확실히 이용 상태가 바뀐 뒤일 때만 본다
-        if (isLatestBoot && report.isOpen() && usages.hadNoRental(bikeNo, sentAt.from())) {
+        if (sentAt != null && report.isOpen() && usages.hadNoRental(bikeNo, sentAt.from())) {
             anomalies.leaveUnauthorizedOpen(message, sentAt);
         }
     }

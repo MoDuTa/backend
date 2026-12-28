@@ -196,6 +196,33 @@ class ReceiveStatusReportTest {
                 .containsEntry("beacon_seen_at", null);
     }
 
+    @ParameterizedTest(name = "재부팅 전 메시지를 이미 받음: {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("R-RNT-06 재부팅 전 상태 보고가 늦게 왔을 때 그 부팅의 기준점이 없으면 비콘을 비우고, 있으면 인식한 시각으로 저장한다")
+    void readsBeaconOfPreviousBoot(boolean hasAnchor) {
+        if (hasAnchor) {
+            receiveDeviceEvents.execute(device.eventReport(3, HOUR));
+        }
+        receiveDeviceEvents.execute(device.eventReport(4, 1_000));
+
+        // 09:01에 비콘을 인식해 보낸 보고가 3시간 뒤에 온다
+        clock.advance(Duration.ofHours(3));
+        Map<String, Object> beforeReboot = device.statusBody(3, HOUR + MINUTE, "LOCKED");
+        beforeReboot.put("beacon", beacon("001", "001-B017", 3, HOUR + MINUTE));
+        receiveStatusReport.execute(device.message(beforeReboot));
+
+        assertThat(fixture.row("SELECT * FROM bike_last_seen"))
+                .containsEntry("is_locked", true)
+                .containsEntry("seen_beacon_id", hasAnchor ? "001-B017" : null);
+        assertThat(fixture.count(
+                        hasAnchor
+                                ? "bike_last_seen WHERE beacon_seen_at = '2026-12-24T09:00:50+09:00'"
+                                : "bike_last_seen WHERE beacon_seen_at IS NULL"))
+                .isOne();
+        assertThat(fixture.count("bike_last_seen WHERE lte_received_at = '2026-12-24T09:00:00+09:00'"))
+                .isOne();
+    }
+
     @Test
     @DisplayName("ERD 3.12 먼저 보낸 보고가 늦게 오거나 같은 보고가 다시 와도 새 값을 덮지 않는다")
     void ignoresOlderReport() {
@@ -411,6 +438,30 @@ class ReceiveStatusReportTest {
         assertThat(result.getAckSeq()).isEqualTo(2);
         assertThat(result.getDiscardedSeqs()).containsExactly(2L);
         assertThat(fixture.count("device_event")).isOne();
+    }
+
+    @Test
+    @DisplayName("D-RNT-189 옮긴 단말의 상태 보고에 앞 자전거의 사건이 실려도 위치와 잠금 상태는 새 자전거에만 반영한다")
+    void acceptsEventOfPreviousBike() {
+        String otherBike = "001-000002";
+        fixture.addRental("001-R1", BIKE, device.publicKey(), "U1", "RIDING");
+        TestDevice moved = device.movedTo(otherBike);
+        applyBikeChange.execute(TestDevice.on(BIKE).asset(2));
+        applyBikeChange.execute(moved.asset(1));
+        TestEvent event = TestEvent.of(1, "SESSION_END", "001-R1", null, 3, HOUR);
+
+        ReceiveDeviceMessageResult result =
+                receiveStatusReport.execute(moved.message(moved.statusBody(3, HOUR, "LOCKED", event), event));
+
+        assertThat(result.getAckSeq()).isEqualTo(1);
+        assertThat(result.getDiscardedSeqs()).isEmpty();
+        assertThat(fixture.row("SELECT * FROM device_event"))
+                .containsEntry("bike_no", BIKE)
+                .containsEntry("handling", "RECORDED");
+        assertThat(fixture.row("SELECT * FROM bike_last_seen"))
+                .containsEntry("bike_no", otherBike)
+                .containsEntry("is_locked", true);
+        assertThat(fixture.count("anomaly")).isZero();
     }
 
     @Test

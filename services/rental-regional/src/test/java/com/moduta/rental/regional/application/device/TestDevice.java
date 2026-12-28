@@ -35,6 +35,11 @@ record TestDevice(String bikeNo, String publicKey, PrivateKey privateKey) {
         }
     }
 
+    /** 다른 자전거로 옮겨 단 같은 단말 */
+    TestDevice movedTo(String newBikeNo) {
+        return new TestDevice(newBikeNo, publicKey, privateKey);
+    }
+
     /** 이 단말을 현재 키로 등록한 운영 중 자전거 */
     BikeSnapshot asset(long version) {
         return BikeSnapshot.of("001", bikeNo, version, "ACTIVE", publicKey, null, null, List.of());

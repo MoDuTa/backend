@@ -50,6 +50,7 @@ CREATE TABLE rent_request (
     rent_request_id                     varchar(40) NOT NULL,
     user_id                             varchar(40),
     bike_no                             varchar(10) NOT NULL,
+    device_key                          bytea NOT NULL,
     station_id                          varchar(40) NOT NULL,
     policy_version                      varchar(40) NOT NULL,
     pass_id                             varchar(40) NOT NULL,
@@ -77,6 +78,7 @@ COMMENT ON TABLE rent_request IS '대여 요청. 첫 승인부터 대여 확정�
 COMMENT ON COLUMN rent_request.rent_request_id IS '대여 요청 번호. 대여가 확정되면 대여 번호와 같음 [F-RNT-01·02·05·08·19]';
 COMMENT ON COLUMN rent_request.user_id IS '회원 번호. 탈퇴 확정 때 NULL로 바꿈(D-RNT-35) [F-RNT-01·02·27]';
 COMMENT ON COLUMN rent_request.bike_no IS '자전거 식별번호 [F-RNT-01·08]';
+COMMENT ON COLUMN rent_request.device_key IS '첫 승인 때 서명을 확인한 단말 공개키(32바이트). 단말을 다른 자전거로 옮긴 뒤 온 이 대여의 사건을 알아보는 데 씀(D-RNT-189) [F-RNT-01·16]';
 COMMENT ON COLUMN rent_request.station_id IS '승인 때 자전거가 있던 대여소. 확정되면 대여 대여소 [F-RNT-01]';
 COMMENT ON COLUMN rent_request.policy_version IS '운영 정책 버전 [F-RNT-01]';
 COMMENT ON COLUMN rent_request.pass_id IS '이용권 번호 [F-RNT-01]';
@@ -590,7 +592,7 @@ CREATE TABLE device_event (
 COMMENT ON TABLE device_event IS '단말 사건 기록';
 COMMENT ON COLUMN device_event.device_key IS '사건을 서명한 단말 공개키 [F-RNT-16]';
 COMMENT ON COLUMN device_event.event_seq IS '그 단말의 사건 순번 [F-RNT-16]';
-COMMENT ON COLUMN device_event.bike_no IS '자전거 식별번호 [F-RNT-16]';
+COMMENT ON COLUMN device_event.bike_no IS '사건이 일어난 자전거. 소속이 맞는 대여의 사건이면 그 대여의 자전거, 대여 번호가 없거나 소속 오류면 메시지를 보낸 자전거(D-RNT-189) [F-RNT-16]';
 COMMENT ON COLUMN device_event.event_type IS '사건 종류(해제 실행, 잠금 결과, 세션 키 해제, 세션 종료, 잠금 미완료 등). 단말 규격의 값 그대로 [F-RNT-03·04·16]';
 COMMENT ON COLUMN device_event.rental_id IS '사건에 담긴 대여 번호 [F-RNT-03·16]';
 COMMENT ON COLUMN device_event.request_id IS '사건에 담긴 요청 번호 [F-RNT-01·04·16]';
@@ -1062,6 +1064,10 @@ ALTER TABLE rent_request
     ADD CONSTRAINT ck_request_minutes CHECK (
         ride_minutes > 0
     );  -- 이용 시간은 양수
+ALTER TABLE rent_request
+    ADD CONSTRAINT ck_request_device_key CHECK (
+        octet_length(device_key) = 32
+    );  -- 키 길이
 
 -- permit_token
 CREATE UNIQUE INDEX uq_permit_nonce ON permit_token (request_id, device_nonce)
