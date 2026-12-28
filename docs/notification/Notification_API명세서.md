@@ -462,7 +462,7 @@ Authorization: Bearer <access-token>
 | 200 | data.tenantId | string | Y | 원인 지자체 번호 |
 | 200 | data.businessId | string | Y | 관련 업무의 번호. 없으면 본문만 보여 줌 |
 | 200 | data.noticeId | string | Y | 중요 운영 공지의 공지 번호. 있으면 API-NTF-12로 연결 |
-| 200 | data.params | object | N | 발행자가 보낸 문구용 값(`send_request.payload`). 없으면 빈 객체 |
+| 200 | data.params | object | N | `send_request.payload` 중 문구용 값만 반환. `RETURN_DONE`의 측정용 `lockReceivedAt`은 제외. 문구용 값이 없으면 빈 객체 |
 | 200 | data.linkStatus | string | N | `ACTIVE` 연결 가능, `RELEASED` 청구 배정이 해제됨, `REASSIGNED` 청구 배정이 다른 담당자로 바뀜, `NONE` 연결 업무 없음. `RELEASED`·`REASSIGNED`이면 변경 표시만 보여 주고 업무로 연결하지 않음 |
 | 200 | data.markReason | string | Y | 이력 표시(API-NTF-06과 같음) |
 
@@ -958,7 +958,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | 발송 유효 시각 | `validUntil` | `expires_at` | 저장 직전과 매 전송 직전에 비교. 이 시각과 같거나 지나면 중단 |
 | 급한 정도 | `priority` | `priority` | `URGENT`, `NORMAL`, `BULK`. 처리 우선순위에만 쓰고 푸시·팝업 여부와는 무관 |
 | 원인 번호 | `causeId` | `cause_id` | 발신 서비스·종류·대상과 함께 중복 기준(R-NTF-03). 청구 담당자 알림은 5.3의 업무 번호·배정 변경 순서 사용 |
-| 문구에 필요한 값 | `params` | `payload` | 제목·내용을 만들고 API-NTF-08의 `params`로 돌려줌 |
+| 문구에 필요한 값 | `params` | `payload` | 문구용 값만 제목·내용과 API-NTF-08의 `params`에 사용. `RETURN_DONE`의 `lockReceivedAt`은 지연 측정에만 사용(5.2) |
 | 업무 번호 | `businessId` | `business_ref` | API-NTF-06·08의 `businessId`. 청구 수동 확인은 업무별 배정 순서의 기준 |
 | (봉투) 발신 서비스 | 토픽의 서비스 이름 | `source_service` | `rental` → `RENTAL`, `field-ops` → `FIELD_OPS` |
 | (청구) 배정 변경 순서 | `assignSeq` | `assignment_no` | `billing_assignment.assignment_no`와 비교 |
@@ -1005,7 +1005,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | `alertType`에 서비스 접두어가 없음(`RETURN_DONE` 등 11개) | rental EV-RNT-07 | 발신 서비스와 함께 보므로 그대로 받음 | 없음(이름만 다름) |
 | 원인 번호가 UUIDv7이 아니라 업무값을 이은 문자열 | rental, billing, mileage, payment, field-ops, report(EV-RPT-02) | `cause_id`가 `text`라 그대로 받음. 길이는 200자 이하로 받음(안) | 없음 |
 | 전달 수단을 발행자가 지정(`params.channel` `INBOX`·`INBOX_PUSH`) | EV-RPT-04 | 그 값대로 전달(D-RPT-15) | 없음 |
-| 반납 완료 안내 지연(NF-NTF-05)의 시작 시각 | rental EV-RNT-07 `RETURN_DONE`의 `params.lockReceivedAt` | 잠금 결과 최초 수신 시각부터 알림함 저장 완료까지를 잼(D-NTF-39). payload의 `occurredAt`(반납 확정 시각)으로 재지 않음. 값이 없으면 측정에서 빼고 알림은 그대로 보냄(안) | 없음 |
+| 반납 완료 안내 지연(NF-NTF-05)의 시작 시각 | rental EV-RNT-07 `RETURN_DONE`의 `params.lockReceivedAt` | `send_request.payload`의 최상위 키 `lockReceivedAt`에 시간대가 포함된 ISO 8601 문자열을 그대로 저장. 재전송·복구 때도 최초 값을 유지. 같은 `request_id`의 `inbox_item.received_at`까지 측정(D-NTF-39). 반납 확정 시각(`occurredAt`)으로 대체하지 않음. 값이 없으면 측정에서 빼고 알림은 그대로 보냄(안) | 없음 |
 | 운영 경보의 메시지 키가 `paymentId` | payment EV-COM-01 | 키는 쓰지 않음. 중복은 원인 번호로 | 없음 |
 
 ### 5.3 알림 요청 이벤트

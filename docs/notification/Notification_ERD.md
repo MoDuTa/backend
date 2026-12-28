@@ -523,7 +523,7 @@ D-NTF-18 · D-NTF-41
 
 원인과 수신 범위별 최초 요청<br>
 F-NTF-02 · F-NTF-03 · F-NTF-05<br>
-D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-40 · D-NTF-43 · D-NTF-44 · D-NTF-45 · D-NTF-46 · D-NTF-47 · D-NTF-48
+D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-39 · D-NTF-40 · D-NTF-43 · D-NTF-44 · D-NTF-45 · D-NTF-46 · D-NTF-47 · D-NTF-48
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 뜻·단위·원본 | 사용 기능¹ |
 |---|---|---|---|---|---|
@@ -541,9 +541,11 @@ D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-40
 | `requested_at` | timestamptz | N | 없음 | 최초 요청, 재전송으로 갱신 금지 | 03·05 |
 | `priority` | varchar(32) | N | 없음 | 처리 우선순위 | 03·05 |
 | `expires_at` | timestamptz | Y | 없음 | 저장·발송 기한, 기한 없는 유형만 비움 | 03·05 |
-| `payload` | jsonb | N | 없음 | 최소 표시 변수와 사유. 보안 알림은 변경 종류만 저장. LOGIN_ID_ADDED는 구버전 호환용 | 02·03·05 |
+| `payload` | jsonb | N | 없음 | 최소 표시 변수와 사유. `RETURN_DONE`은 `params.lockReceivedAt`(잠금 결과 최초 수신 시각)을 최상위 키 `lockReceivedAt`에 저장하고 재전송·복구 시 유지. 보안 알림은 변경 종류만 저장. LOGIN_ID_ADDED는 구버전 호환용 | 02·03·05 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
+
+`source_service = 'RENTAL'`이고 `kind = 'RETURN_DONE'`인 요청은 `request_id`로 `inbox_item`과 연결한다. 반납 완료 안내 지연은 `inbox_item.received_at - (send_request.payload->>'lockReceivedAt')::timestamptz`로 계산한다(NF-NTF-05).
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
