@@ -64,11 +64,14 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         try {
-            LogContext.put(LogContext.REQUEST_ID, requestId(request));
+            String requestId = request.getHeader(ModutaHeaders.REQUEST_ID);
+            boolean validRequestId =
+                    requestId != null && REQUEST_ID.matcher(requestId).matches();
+            LogContext.put(LogContext.REQUEST_ID, validRequestId ? requestId : numbers.next());
             LogContext.put(LogContext.SERVICE, self.serviceName());
             self.tenantId().ifPresent(id -> LogContext.put(LogContext.TENANT_ID, id.value()));
 
-            CommonError rejection = authenticate(request);
+            CommonError rejection = authenticate(request, validRequestId);
             if (rejection != null) {
                 errors.write(response, rejection);
                 return;
@@ -80,7 +83,7 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
     }
 
     /** 통과하면 null을, 아니면 거절 이유를 돌려준다. */
-    private @Nullable CommonError authenticate(HttpServletRequest request) {
+    private @Nullable CommonError authenticate(HttpServletRequest request, boolean validRequestId) {
         String serviceName = request.getHeader(ModutaHeaders.INTERNAL_SERVICE);
         String token = request.getHeader(ModutaHeaders.INTERNAL_TOKEN);
         if (serviceName == null || token == null) {
@@ -100,6 +103,16 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
             // 지역 서비스는 지자체 번호로 토큰을 찾으므로, 번호의 형식이 틀리면 여기서 걸린다
             log.warn("내부 토큰이 맞지 않는 요청을 거절했습니다: 지자체 번호 형식 {}", isTenantIdMalformed ? "틀림" : "정상");
             return CommonError.INTERNAL_AUTH_REQUIRED;
+        }
+        // 인프라 작업은 요청 번호를 직접 보내야 하며 중앙 tenant의 내부 조회만 부를 수 있다.
+        // 개별 조회 권한은 InternalCallInterceptor가 @AllowedCallers로 확인한다.
+        if (caller.module() == ServiceModule.INFRA
+                && (!ServiceModule.TENANT.serviceName().equals(self.serviceName())
+                        || !"GET".equals(request.getMethod())
+                        || !path(request).startsWith("/internal/")
+                        || request.getHeader(ModutaHeaders.TENANT_ID) != null
+                        || !validRequestId)) {
+            return CommonError.CALLER_NOT_ALLOWED;
         }
         if (isTenantIdMalformed) {
             log.warn("지자체 번호의 형식이 틀린 요청을 거절했습니다: caller={}", caller.names().address());
@@ -150,11 +163,6 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
     private static @Nullable TenantId tenantId(HttpServletRequest request) {
         String value = request.getHeader(ModutaHeaders.TENANT_ID);
         return value == null ? null : new TenantId(value);
-    }
-
-    private String requestId(HttpServletRequest request) {
-        String value = request.getHeader(ModutaHeaders.REQUEST_ID);
-        return value != null && REQUEST_ID.matcher(value).matches() ? value : numbers.next();
     }
 
     /** 컨테이너가 {@code ..}와 인코딩을 푼 경로. 원문 주소로 비교하면 예외 경로를 흉내 낼 수 있다. */
