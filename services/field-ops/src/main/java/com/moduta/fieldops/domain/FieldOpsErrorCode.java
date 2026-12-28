@@ -24,6 +24,7 @@ public enum FieldOpsErrorCode implements ErrorCode {
     FOP_CENTER_NOT_ASSIGNED(409, "소속 센터가 배정되지 않았습니다. 관리자에게 문의해 주세요."),
     FOP_DRIVER_LOCKED(409, "계정 중지 처리 중이라 업무를 시작할 수 없습니다."),
     FOP_TENANT_NOT_OPERATING(409, "준비 또는 운영 중인 지자체가 아닙니다."),
+    FOP_DEPARTURE_TIME_INVALID(400, "재배치 출발 시간은 중복 없이 HH:mm 형식으로 1개 이상 입력해 주세요."),
     FOP_DEPARTURE_TIME_NOT_CONFIGURED(409, "지자체 재배치 출발 시간이 설정되지 않았습니다. 관리자에게 문의해 주세요."),
     FOP_BEFORE_DEPARTURE_TIME(409, "당일 첫 재배치 출발 시각 30분 전 이전에는 업무를 시작할 수 없습니다."),
     FOP_VISIT_NOT_COMPLETED(409, "작업 중인 대여소가 있습니다. 대여소 작업 완료를 먼저 눌러 주세요."),
