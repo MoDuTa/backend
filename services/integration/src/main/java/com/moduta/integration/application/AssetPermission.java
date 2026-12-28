@@ -1,26 +1,17 @@
 package com.moduta.integration.application;
 
 import com.moduta.common.core.deployment.DeploymentNames;
-import com.moduta.common.event.EventEnvelope;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.kafka.annotation.KafkaListener;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.service.annotation.GetExchange;
 import tools.jackson.databind.JsonNode;
 
+/** F-ITG-01·05 원본 대조와 접수 직전 허용 여부 확인 */
 @Service
 @RequiredArgsConstructor
 public class AssetPermission {
-    public interface Tenant {
-        @GetExchange("/internal/tenant/tenants/{tenantId}/status")
-        JsonNode status(@PathVariable String tenantId);
-    }
-
-    private final Tenant tenant;
+    private final com.moduta.integration.infra.TenantClient tenant;
     private final DeploymentNames deployment;
     private final JdbcClient jdbc;
 
@@ -28,21 +19,15 @@ public class AssetPermission {
         return deployment.tenantId().orElseThrow().value();
     }
 
-    @KafkaListener(topics = "central.tenant.status-changed", groupId = "#{@deploymentNames.consumerGroup()}")
-    public void handle(EventEnvelope event) {
-        if ("EV-TNT-02".equals(event.eventType())
-                && event.schemaVersion() == 1
-                && region().equals(event.tenantId())
-                && region().equals(event.payload().path("tenantId").asString(""))) refresh();
-    }
-
-    @Scheduled(fixedDelay = 300000, initialDelay = 3000)
-    public void reconcile() {
-        refresh();
-    }
-
     public long refresh() {
-        var data = tenant.status(region()).path("data");
+        return apply(fetch());
+    }
+
+    public JsonNode fetch() {
+        return tenant.status(region()).path("data");
+    }
+
+    public long apply(JsonNode data) {
         if (!region().equals(data.path("tenantId").asString(""))) throw new IllegalStateException("관할 불일치");
         String status = data.path("operationStatus").asString("");
         var flags = data.path("flags");
@@ -75,7 +60,13 @@ public class AssetPermission {
                         reservation.has("flags") ? reservation.path("flags").toString() : "",
                         reservation.path("effectiveAt").asString(""))
                 .update();
-        return saved == 1 ? change : -1;
+        if (saved == 1) return change;
+        return jdbc.sql(
+                        "select change_no from tenant_state where singleton_id=1 and change_no=? and applied_no=? and status<>'ENDED'")
+                .params(change, applied)
+                .query(Long.class)
+                .optional()
+                .orElse(-1L);
     }
 
     public void lock(long change) {

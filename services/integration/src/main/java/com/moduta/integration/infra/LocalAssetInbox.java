@@ -47,7 +47,30 @@ public class LocalAssetInbox {
                 try {
                     accept(p);
                 } catch (IOException | RuntimeException e) {
-                    log.warn("자산 접수 보류 ({})", e.getClass().getSimpleName());
+                    String bundle = p.getNameCount() > 1
+                            ? p.getName(p.getNameCount() - 2).toString()
+                            : "";
+                    String reason = switch (String.valueOf(e.getMessage())) {
+                        case "목록 크기",
+                                "경로",
+                                "자료 불일치",
+                                "다른 지역 또는 만료",
+                                "자료 구분값",
+                                "자산 종류",
+                                "파일 조건",
+                                "파일 묶음",
+                                "승인 설정 없음",
+                                "동일 판 내용 충돌",
+                                "관할 불일치",
+                                "지자체 원본 불완전",
+                                "현재 지자체 자산 접수 불가" -> e.getMessage();
+                        default -> e instanceof IOException ? "파일 읽기 실패" : "목록 해석 또는 접수 처리 실패";
+                    };
+                    log.warn(
+                            "자산 접수 보류 묶음={} 사유={} ({})",
+                            bundle.matches("[a-zA-Z0-9_-]{1,40}") ? bundle : "형식 오류",
+                            reason,
+                            e.getClass().getSimpleName());
                 }
             });
         }
@@ -60,7 +83,7 @@ public class LocalAssetInbox {
         if (fingerprint.equals(handled.get(p))) return;
         Manifest m = json.readValue(body, Manifest.class);
         ReceiveAssets.validate(m, permission.region());
-        String prefix = m.tenantId() + "/assets/" + m.legacyOrgId() + "/" + m.kind();
+        String prefix = m.tenantId() + "/assets/" + m.kind().toLowerCase(java.util.Locale.ROOT) + "/" + m.legacyOrgId();
         if (!root.resolve(prefix)
                 .resolve(m.sourceVersion())
                 .resolve(m.bundleId())
