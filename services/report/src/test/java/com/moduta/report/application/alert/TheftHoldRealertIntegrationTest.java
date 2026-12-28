@@ -6,12 +6,15 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 import com.moduta.common.core.user.UserRole;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.tenant.TenantStatus;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.report.application.port.RentalPort;
 import com.moduta.report.application.port.RentalPort.RentalDecisionOutcome;
 import com.moduta.report.application.port.RentalPort.RentalIntakeOutcome;
+import com.moduta.report.domain.closure.ClosureEvent;
+import com.moduta.report.domain.closure.ClosureEventRepository;
 import com.moduta.report.domain.copy.TenantSnapshot;
 import com.moduta.report.domain.copy.TenantSnapshotRepository;
 import com.moduta.report.domain.report.CloseReason;
@@ -25,11 +28,13 @@ import com.moduta.report.domain.report.ReportDecisionRepository;
 import com.moduta.report.domain.report.ReportRepository;
 import com.moduta.report.domain.report.ReportStatus;
 import com.moduta.report.domain.report.ReportSubType;
+import com.moduta.report.domain.report.SiteResult;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -67,10 +72,16 @@ class TheftHoldRealertIntegrationTest {
     TenantSnapshotRepository tenantSnapshotRepository;
 
     @Autowired
+    ClosureEventRepository closureEventRepository;
+
+    @Autowired
     JdbcClient jdbc;
 
     @Autowired
     JsonMapper json;
+
+    @MockitoBean
+    DatabaseTime databaseTime;
 
     @MockitoBean
     Clock clock;
@@ -80,6 +91,7 @@ class TheftHoldRealertIntegrationTest {
 
     @BeforeEach
     void fixClock() {
+        when(databaseTime.now()).thenReturn(FIXED_NOW);
         when(clock.instant()).thenReturn(FIXED_NOW);
     }
 
@@ -281,5 +293,183 @@ class TheftHoldRealertIntegrationTest {
                 .query(Integer.class)
                 .single();
         assertThat(ev2).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("설계 4.7 pod 시계가 2시간 빨라도 DB 시각(DatabaseTime)이 기한 전이면 재알림과 10분 재확인을 조기 실행하지 않는다")
+    void ignoresFastPodClockWhenCheckingDeadlines() {
+        // DB 시각은 FIXED_NOW, pod Clock은 2시간 앞선 상태
+        when(clock.instant()).thenReturn(FIXED_NOW.plus(Duration.ofHours(2)));
+
+        // DB 기준 23시간 59분 경과 도난 보류 신고 + 9분 경과 PENDING 접수 + 9분 경과 PENDING 결정
+        saveTheftHoldReport(
+                "rpt-skew-hold",
+                "001-r-skew",
+                FIXED_NOW.minus(Duration.ofHours(23).plusMinutes(59)));
+        reportRepository.saveAndFlush(Report.createBreakdown(
+                "rpt-skew-intake",
+                "key-skew-in",
+                CITIZEN_1,
+                ReportSubType.BRAKE,
+                "001-000777",
+                "브레이크 고장입니다.",
+                FIXED_NOW.minus(Duration.ofMinutes(9))));
+
+        Report decReport = saveTheftHoldReport("rpt-skew-dec", "001-r-skewd", FIXED_NOW.minus(Duration.ofHours(1)));
+        decReport.markCorrectionPending();
+        reportRepository.saveAndFlush(decReport);
+        decisionRepository.saveAndFlush(ReportDecision.createPendingForRental(
+                "dec-skew",
+                "rpt-skew-dec",
+                DecisionKind.CORRECTION,
+                HandlingMethod.RETURN_CORRECTION,
+                "001-st-1",
+                null,
+                null,
+                null,
+                null,
+                null,
+                ADMIN_1,
+                UserRole.TENANT_MASTER,
+                "req-skew",
+                FIXED_NOW.minus(Duration.ofMinutes(9)),
+                ReportStatus.RECEIVED));
+
+        assertThat(sendTheftHoldRealerts.execute()).isZero();
+        assertThat(recheckPendingIntakes.execute()).isZero();
+        assertThat(recheckPendingDecisions.execute()).isZero();
+    }
+
+    @Test
+    @DisplayName("F-RPT-09·D-RPT-20 재확인으로 늦게 확정된 고장 신고가 기존 입고 사건에 해당하면 즉시 CLOSED되고 closed_count가 증가한다")
+    void lateConfirmedIntakeByRecheckClosesAndIncrementsClosureCount() {
+        Instant receivedAt = FIXED_NOW.minus(Duration.ofMinutes(15));
+        reportRepository.saveAndFlush(Report.createBreakdown(
+                "rpt-late-close",
+                "key-late-close",
+                CITIZEN_1,
+                ReportSubType.BRAKE,
+                "001-000801",
+                "브레이크 고장입니다.",
+                receivedAt));
+        ClosureEvent savedEvent = closureEventRepository.saveAndFlush(ClosureEvent.forIntakeDone(
+                "001-000801", receivedAt.plusSeconds(30), "intake-late-801", "center-1", UUID.randomUUID()));
+
+        when(rentalPort.reportBreakdown(eq("001-000801"), eq("rpt-late-close"), eq(ReportSubType.BRAKE), any()))
+                .thenReturn(RentalIntakeOutcome.confirmed("INSPECTION_REQUESTED", "001-000801", false, false));
+
+        assertThat(recheckPendingIntakes.execute()).isEqualTo(1);
+
+        Report refreshed = reportRepository.findById("rpt-late-close").orElseThrow();
+        assertThat(refreshed.getIntakeStatus()).isEqualTo(IntakeStatus.CONFIRMED);
+        assertThat(refreshed.getStatus()).isEqualTo(ReportStatus.CLOSED);
+        assertThat(refreshed.getCloseReason()).isEqualTo(CloseReason.INTAKE_DONE);
+
+        Integer closedCount = jdbc.sql("SELECT closed_count FROM closure_event WHERE closure_event_id = :id")
+                .param("id", savedEvent.getClosureEventId())
+                .query(Integer.class)
+                .single();
+        assertThat(closedCount).isEqualTo(1);
+
+        Integer ev1 = jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type = 'EV-RPT-01'")
+                .query(Integer.class)
+                .single();
+        Integer ev4 = jdbc.sql(
+                        "SELECT count(*) FROM outbox_event WHERE event_type = 'EV-RPT-04' AND payload->'params'->>'channel' = 'INBOX'")
+                .query(Integer.class)
+                .single();
+        assertThat(ev1).isEqualTo(1);
+        assertThat(ev4).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("F-RPT-09 기본 5번 SITE_CHECK 재확인 수락 및 무응답(UNAVAILABLE) 시 PENDING 유지·이벤트 미발행을 검증한다")
+    void rechecksSiteCheckDecisionAndKeepsPendingOnUnavailable() {
+        Instant oldTime = FIXED_NOW.minus(Duration.ofMinutes(15));
+
+        // 1) SITE_CHECK(NOT_FOUND) 재확인 → ACCEPTED (CLOSED)
+        reportRepository.saveAndFlush(Report.createLossNotInUse(
+                "rpt-sc-acc",
+                "key-sc-acc",
+                CITIZEN_1,
+                "001-000901",
+                "자전거가 보이지 않습니다.",
+                oldTime.minus(Duration.ofHours(1))));
+        decisionRepository.saveAndFlush(ReportDecision.createPendingForRental(
+                "dec-sc-acc",
+                "rpt-sc-acc",
+                DecisionKind.SITE_CHECK,
+                null,
+                null,
+                SiteResult.NOT_FOUND,
+                oldTime.minus(Duration.ofMinutes(5)),
+                null,
+                "미발견",
+                null,
+                ADMIN_1,
+                UserRole.TENANT_GENERAL,
+                "req-sc-acc",
+                oldTime,
+                ReportStatus.RECEIVED));
+
+        // 2) 무응답(UNAVAILABLE) → PENDING 유지, check_count 증가, EV-RPT-02 미발행
+        reportRepository.saveAndFlush(Report.createLossNotInUse(
+                "rpt-sc-unav",
+                "key-sc-unav",
+                CITIZEN_1,
+                "001-000902",
+                "자전거가 보이지 않습니다.",
+                oldTime.minus(Duration.ofHours(1))));
+        decisionRepository.saveAndFlush(ReportDecision.createPendingForRental(
+                "dec-sc-unav",
+                "rpt-sc-unav",
+                DecisionKind.SITE_CHECK,
+                null,
+                null,
+                SiteResult.NOT_FOUND,
+                oldTime.minus(Duration.ofMinutes(5)),
+                null,
+                "미발견",
+                "현장 미발견 처리되었습니다.",
+                ADMIN_1,
+                UserRole.TENANT_GENERAL,
+                "req-sc-unav",
+                oldTime,
+                ReportStatus.RECEIVED));
+
+        when(rentalPort.submitSiteCheck(
+                        eq("001-000901"),
+                        eq("rpt-sc-acc"),
+                        eq("dec-sc-acc"),
+                        eq(SiteResult.NOT_FOUND),
+                        any(),
+                        eq(null)))
+                .thenReturn(RentalDecisionOutcome.accepted("LOST_SET", null));
+        when(rentalPort.submitSiteCheck(
+                        eq("001-000902"),
+                        eq("rpt-sc-unav"),
+                        eq("dec-sc-unav"),
+                        eq(SiteResult.NOT_FOUND),
+                        any(),
+                        eq(null)))
+                .thenReturn(RentalDecisionOutcome.unavailable());
+
+        assertThat(recheckPendingDecisions.execute()).isEqualTo(1);
+
+        assertThat(reportRepository.findById("rpt-sc-acc").orElseThrow().getStatus())
+                .isEqualTo(ReportStatus.CLOSED);
+        assertThat(decisionRepository.findById("dec-sc-acc").orElseThrow().getStatus())
+                .isEqualTo(DecisionStatus.ACCEPTED);
+
+        ReportDecision stillPending = decisionRepository.findById("dec-sc-unav").orElseThrow();
+        assertThat(stillPending.getStatus()).isEqualTo(DecisionStatus.PENDING);
+        assertThat(stillPending.getCheckCount()).isEqualTo(1);
+        assertThat(reportRepository.findById("rpt-sc-unav").orElseThrow().getStatus())
+                .isEqualTo(ReportStatus.RECEIVED);
+
+        Integer ev2 = jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type = 'EV-RPT-02'")
+                .query(Integer.class)
+                .single();
+        assertThat(ev2).isZero();
     }
 }

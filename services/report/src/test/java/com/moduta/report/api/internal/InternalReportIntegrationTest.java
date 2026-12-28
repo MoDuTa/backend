@@ -58,7 +58,7 @@ class InternalReportIntegrationTest {
     @Test
     @DisplayName("F-RPT-06 API-RPT-13 회수 필요 신고 목록은 CONFIRMED·IN_PROGRESS·RECOVERY_NEEDED만 오름차순 커서 페이징하고 내용은 100자로 요약한다")
     void listRecoveryTargetsFiltersAndPaginates() throws Exception {
-        String longContent = "가".repeat(120);
+        String longContent = "가".repeat(99) + "🚲고장";
         saveRecoveryNeeded("rpt-rec-a", "001-000101", longContent);
         saveRecoveryNeeded("rpt-rec-b", "001-000102", "페달 고장입니다.");
         saveRecoveryNeeded("rpt-rec-c", "001-000103", "잠금 고장입니다.");
@@ -69,12 +69,12 @@ class InternalReportIntegrationTest {
         received.confirmIntake("INSPECTION_REQUESTED", "001-000104", false, false, NOW);
         reportRepository.saveAndFlush(received);
 
-        // 1페이지(size=2) → rpt-rec-a(100자 요약), rpt-rec-b + nextCursor
+        // 1페이지(size=2) → rpt-rec-a(코드 포인트 100자 요약, 이모지 서로게이트 보존), rpt-rec-b + nextCursor
         MvcResult page1 = mvc.perform(get(TARGETS_URL).param("size", "2").with(fromFieldOps()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(2))
                 .andExpect(jsonPath("$.data[0].reportId").value("rpt-rec-a"))
-                .andExpect(jsonPath("$.data[0].contentSummary").value("가".repeat(100)))
+                .andExpect(jsonPath("$.data[0].contentSummary").value("가".repeat(99) + "🚲"))
                 .andExpect(jsonPath("$.data[1].reportId").value("rpt-rec-b"))
                 .andExpect(jsonPath("$.page.nextCursor").isNotEmpty())
                 .andReturn();

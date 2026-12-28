@@ -1,9 +1,9 @@
 package com.moduta.report.application.alert;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.report.application.port.RentalPort;
 import com.moduta.report.application.port.RentalPort.RentalIntakeOutcome;
 import com.moduta.report.application.port.ReportEventPort;
-import com.moduta.report.domain.closure.ClosureCause;
 import com.moduta.report.domain.closure.ClosureEvent;
 import com.moduta.report.domain.closure.ClosureEventRepository;
 import com.moduta.report.domain.copy.TenantSnapshot;
@@ -17,7 +17,6 @@ import com.moduta.report.domain.report.ReportNoticeRepository;
 import com.moduta.report.domain.report.ReportRepository;
 import com.moduta.report.domain.report.ReportSubType;
 import com.moduta.report.domain.report.ReportType;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -44,11 +43,11 @@ public class RecheckPendingIntakes {
     private final TenantSnapshotRepository tenantSnapshotRepository;
     private final RentalPort rentalPort;
     private final ReportEventPort reportEventPort;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
     private final TransactionTemplate transactionTemplate;
 
     public int execute() {
-        Instant cutoff = clock.instant().truncatedTo(ChronoUnit.MICROS).minus(RECHECK_AGE);
+        Instant cutoff = databaseTime.now().truncatedTo(ChronoUnit.MICROS).minus(RECHECK_AGE);
         List<String> pendingIds = reportRepository.findPendingIntakeReportIdsOlderThan(cutoff);
 
         int resolved = 0;
@@ -127,7 +126,7 @@ public class RecheckPendingIntakes {
 
     private boolean finalizeInTransaction(Report pending, RentalIntakeOutcome outcome) {
         String reportId = pending.getReportId();
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        Instant now = databaseTime.now().truncatedTo(ChronoUnit.MICROS);
 
         if (outcome.kind() == RentalPort.Kind.CONFIRMED) {
             String bikeNo = outcome.bikeNo() != null ? outcome.bikeNo() : pending.getBikeNo();
@@ -198,10 +197,12 @@ public class RecheckPendingIntakes {
         List<ClosureEvent> events = closureEventRepository.findByBikeNoAndBasisAtGreaterThanEqualOrderByBasisAtAsc(
                 bikeNo, report.getReceivedAt());
         for (ClosureEvent event : events) {
-            if (appliesToReport(event, report)) {
+            if (event.appliesTo(report)) {
                 CloseReason reason = event.getCause().toCloseReason();
-                report.closeByEvent(reason, Objects.requireNonNull(event.getClosureEventId()), event.getBasisAt());
+                long closureEventId = Objects.requireNonNull(event.getClosureEventId());
+                report.closeByEvent(reason, closureEventId, event.getBasisAt());
                 reportRepository.save(report);
+                closureEventRepository.incrementClosedCount(closureEventId);
                 UUID closeEventId = reportEventPort.publishCloseNotice(
                         report.getReportId(),
                         report.getReporterId(),
@@ -221,18 +222,5 @@ public class RecheckPendingIntakes {
                 return;
             }
         }
-    }
-
-    private static boolean appliesToReport(ClosureEvent event, Report report) {
-        ClosureCause cause = event.getCause();
-        if (cause == ClosureCause.INTAKE_DONE) {
-            return !event.getBasisAt().isBefore(report.getReceivedAt());
-        }
-        if (cause == ClosureCause.LONG_UNRECOVERED) {
-            return event.getBasisAt().isAfter(report.getReceivedAt());
-        }
-        return cause == ClosureCause.BREAKDOWN_CLEARED
-                && report.getReportType() == ReportType.BREAKDOWN
-                && event.getBasisAt().isAfter(report.getReceivedAt());
     }
 }

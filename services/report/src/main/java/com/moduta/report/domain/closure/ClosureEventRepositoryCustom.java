@@ -15,4 +15,6 @@ public interface ClosureEventRepositoryCustom {
     Optional<Long> insertBreakdownClearedIfAbsent(String bikeNo, Instant submittedAt, UUID sourceEventId);
 
     void updateClosedCount(long closureEventId, int closedCount);
+
+    void incrementClosedCount(long closureEventId);
 }

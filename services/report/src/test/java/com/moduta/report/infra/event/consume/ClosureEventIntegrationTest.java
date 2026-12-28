@@ -70,11 +70,12 @@ class ClosureEventIntegrationTest {
                 .put("completedAt", BASIS.atOffset(KST).toString());
         EventEnvelope event = new EventEnvelope(UUID.randomUUID(), "EV-FOP-02", 1, BASIS.atOffset(KST), "001", payload);
 
-        // 2 pod 동시 수신 → 1회만 반영
-        ConcurrentCalls.twice(() -> {
+        // 2 pod 동시 수신 → 두 호출 모두 예외 없이 완료되고 1회만 반영
+        var outcomes = ConcurrentCalls.twice(() -> {
             handler.onCenterIntakeCompleted(event);
             return true;
         });
+        assertThat(outcomes).allSatisfy(o -> assertThat(o.error()).isNull());
 
         // 기준 시각 이후 신고는 입고 완료가 기준 시각보다 이전이므로 닫히지 않음
         ObjectNode payloadAfter = json.createObjectNode()

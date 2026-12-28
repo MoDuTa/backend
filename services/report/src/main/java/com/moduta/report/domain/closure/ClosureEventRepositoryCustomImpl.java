@@ -74,4 +74,13 @@ public class ClosureEventRepositoryCustomImpl implements ClosureEventRepositoryC
                 .param("closureEventId", closureEventId)
                 .update();
     }
+
+    @Override
+    public void incrementClosedCount(long closureEventId) {
+        jdbc.sql("""
+                UPDATE closure_event
+                   SET closed_count = closed_count + 1
+                 WHERE closure_event_id = :closureEventId
+                """).param("closureEventId", closureEventId).update();
+    }
 }

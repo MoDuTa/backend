@@ -67,9 +67,10 @@ public class ListRecoveryTargets {
         if (content == null) {
             return "";
         }
-        return content.length() <= CONTENT_SUMMARY_MAX_LENGTH
-                ? content
-                : content.substring(0, CONTENT_SUMMARY_MAX_LENGTH);
+        if (content.codePointCount(0, content.length()) <= CONTENT_SUMMARY_MAX_LENGTH) {
+            return content;
+        }
+        return content.substring(0, content.offsetByCodePoints(0, CONTENT_SUMMARY_MAX_LENGTH));
     }
 
     private static int resolveSize(@Nullable Integer size) {

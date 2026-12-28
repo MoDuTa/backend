@@ -1,5 +1,6 @@
 package com.moduta.report.application.alert;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.report.application.port.RentalPort;
 import com.moduta.report.application.port.RentalPort.DecisionOutcomeKind;
 import com.moduta.report.application.port.RentalPort.RentalDecisionOutcome;
@@ -15,7 +16,6 @@ import com.moduta.report.domain.report.ReportReplyRepository;
 import com.moduta.report.domain.report.ReportRepository;
 import com.moduta.report.domain.report.ReportRepositoryCustom.ReportDecisionApplyRow;
 import com.moduta.report.domain.report.ReportStatus;
-import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -38,11 +38,11 @@ public class RecheckPendingDecisions {
     private final ReportReplyRepository replyRepository;
     private final RentalPort rentalPort;
     private final ReportEventPort reportEventPort;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
     private final TransactionTemplate transactionTemplate;
 
     public int execute() {
-        Instant cutoff = clock.instant().truncatedTo(ChronoUnit.MICROS).minus(RecheckPendingIntakes.RECHECK_AGE);
+        Instant cutoff = databaseTime.now().truncatedTo(ChronoUnit.MICROS).minus(RecheckPendingIntakes.RECHECK_AGE);
         List<String> pendingDecisionIds = decisionRepository.findPendingDecisionIdsOlderThan(cutoff);
 
         int resolved = 0;
@@ -101,7 +101,7 @@ public class RecheckPendingDecisions {
             Report reportSnapshot, ReportDecision pending, RentalDecisionOutcome outcome) {
         String reportId = reportSnapshot.getReportId();
         String decisionId = pending.getDecisionId();
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        Instant now = databaseTime.now().truncatedTo(ChronoUnit.MICROS);
 
         if (outcome.kind() == DecisionOutcomeKind.UNAVAILABLE) {
             decisionRepository.incrementCheckCountIfPending(decisionId, 1);

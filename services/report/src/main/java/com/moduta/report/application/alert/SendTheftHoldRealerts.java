@@ -1,5 +1,6 @@
 package com.moduta.report.application.alert;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.report.application.port.ReportEventPort;
 import com.moduta.report.domain.copy.TenantSnapshot;
 import com.moduta.report.domain.copy.TenantSnapshotRepository;
@@ -11,7 +12,6 @@ import com.moduta.report.domain.report.ReportNoticeId;
 import com.moduta.report.domain.report.ReportNoticeRepository;
 import com.moduta.report.domain.report.ReportRepository;
 import com.moduta.report.domain.report.ReportRepositoryCustom.TheftHoldRealertCandidateRow;
-import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -31,11 +31,11 @@ public class SendTheftHoldRealerts {
     private final ReportNoticeRepository noticeRepository;
     private final TenantSnapshotRepository tenantSnapshotRepository;
     private final ReportEventPort reportEventPort;
-    private final Clock clock;
+    private final DatabaseTime databaseTime;
     private final TransactionTemplate transactionTemplate;
 
     public int execute() {
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        Instant now = databaseTime.now().truncatedTo(ChronoUnit.MICROS);
         Instant cutoff24h = now.minus(Report.LONG_UNPROCESSED_THRESHOLD);
         List<TheftHoldRealertCandidateRow> candidates = reportRepository.findTheftHoldRealertCandidates(cutoff24h);
 
@@ -65,7 +65,7 @@ public class SendTheftHoldRealerts {
             return false;
         }
 
-        Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+        Instant now = databaseTime.now().truncatedTo(ChronoUnit.MICROS);
         if (!now.isAfter(report.getReceivedAt().plus(Report.LONG_UNPROCESSED_THRESHOLD))) {
             return false;
         }
