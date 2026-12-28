@@ -75,6 +75,12 @@ public class ChangePassword {
             if (!termination.prepare(before)) throw ACC_SESSION_SYNC_FAILED.failure();
         }
         tx.executeWithoutResult(s -> {
+            if (before.changeRequired() && "TENANT_MASTER".equals(before.roleCode())) {
+                jdbc.sql("SELECT tenant_id FROM tenant_followup WHERE tenant_id=? FOR UPDATE")
+                        .param(before.tenantId())
+                        .query(String.class)
+                        .single();
+            }
             var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
             var now = clock.instant();
             if (state.credentialVersion() != before.credentialVersion()
@@ -114,11 +120,15 @@ public class ChangePassword {
                                 new Changed(tenant, id, now))
                         .withTenant(new TenantId(tenant))
                         .withOccurredAt(now);
-                outbox.add(event);
-                jdbc.sql(
-                                "UPDATE tenant_followup SET pending_work=coalesce(pending_work,'{}'::jsonb)||jsonb_build_object('masterAccountId',?::text,'changedAt',?::timestamptz) WHERE tenant_id=? AND NOT is_ready_confirmed")
-                        .params(id, java.sql.Timestamp.from(now), tenant)
-                        .update();
+                var eventId = outbox.add(event);
+                // 공통 아웃박스 보존 기간이 지나도 준비 대기 중에는 원래 봉투를 재전송할 수 있어야 한다.
+                jdbc.sql("""
+                    UPDATE tenant_followup f SET pending_work=coalesce(f.pending_work,'{}'::jsonb)||
+                        jsonb_build_object('masterAccountId',?::text,'changedAt',o.occurred_at,
+                           'eventId',o.event_id,'topic',o.topic,'payload',o.payload,'attempts',0)
+                    FROM outbox_event o WHERE o.event_id=? AND f.tenant_id=? AND o.tenant_id=f.tenant_id
+                      AND NOT f.is_ready_confirmed AND f.ended_at IS NULL
+                    """).params(id, eventId, tenant).update();
             }
             audit.changed("PASSWORD_CHANGED", id, state.roleCode(), id, state.tenantId(), now);
         });

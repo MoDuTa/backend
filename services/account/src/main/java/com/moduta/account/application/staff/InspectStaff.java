@@ -19,14 +19,14 @@ public class InspectStaff {
 
     // 현재 중지와 마지막 요청이 같은 시점의 계정 상태를 가리켜야 한다.
     private static final String STOP_FIELDS = """
-            , d.stop_id, d.status AS stop_status, d.created_at AS requested_at, d.resumed_at, d.result_reason, d.load_count,
+            , d.stop_id, d.status AS stop_status, d.created_at AS requested_at, d.confirmed_reason, d.result_reason, d.load_count,
               (SELECT s.stop_id FROM driver_stop_request s
                  WHERE s.tenant_id=a.tenant_id AND s.driver_id=a.account_id
                    AND s.status='CONFIRMED' AND s.resumed_at IS NULL) AS current_stop
             """;
     private static final String LAST_STOP = """
             LEFT JOIN LATERAL (
-                SELECT stop_id, status, created_at, resumed_at, result_reason, load_count
+                SELECT stop_id, status, created_at, confirmed_reason, result_reason, load_count
                 FROM driver_stop_request
                 WHERE tenant_id=a.tenant_id AND driver_id=a.account_id
                 ORDER BY created_at DESC, stop_id DESC LIMIT 1
