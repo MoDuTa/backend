@@ -416,7 +416,7 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | GWY_SESSION_ENDED | 401 | 다시 로그인해 주세요. | F-GWY-01 E3 | 로그인 뒤 다시 |
 | GWY_FORBIDDEN | 403 | 권한이 없습니다. | F-GWY-01 E5 | 안 함 |
 | GWY_PASSWORD_CHANGE_REQUIRED | 403 | 비밀번호를 먼저 바꿔 주세요. | F-GWY-01 E5 | 비밀번호 변경 뒤 다시 |
-| GWY_READY_CHECK_PENDING | 403 | 준비 확인을 기다리고 있습니다. | F-GWY-01 E5 | 준비 전환 뒤 다시 로그인 |
+| GWY_READY_CHECK_PENDING | 403 | 준비 확인을 기다리고 있습니다. | F-GWY-01 E5 | Account의 준비 전환 확인 뒤 같은 세션으로 다시 요청 |
 | GWY_WITHDRAWAL_IN_PROGRESS | 403 | 탈퇴를 처리하고 있어 이용할 수 없습니다. | F-GWY-01 E5 | 안 함 |
 | GWY_DRIVER_STOP_IN_PROGRESS | 403 | 계정 중지를 처리하고 있어 맡은 작업을 마무리하는 일만 할 수 있습니다. | F-GWY-01 E5 | 안 함 |
 | GWY_ACCOUNT_STATUS_VERSION_MISSING | 403 | 다시 로그인해 주세요. | F-GWY-01 7단계 | 로그인 뒤 다시 |
