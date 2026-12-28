@@ -26,6 +26,8 @@ CREATE TABLE station_copy (
     station_version                     bigint NOT NULL,
     station_name                        text,
     changed_at                          timestamptz DEFAULT now() NOT NULL,
+    center_id                           varchar(40),
+    station_no                          text,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_station_copy PRIMARY KEY (station_id)
@@ -39,6 +41,8 @@ COMMENT ON COLUMN station_copy.status IS '대여소 운영 상태. 운영만 예
 COMMENT ON COLUMN station_copy.station_version IS '반영한 대여소 버전 [F-PRD-04·07]';
 COMMENT ON COLUMN station_copy.station_name IS '대여소 이름 원문. station 원본(text)과 같은 길이로 두고 자르지 않음(Station D-STN-34). 대여소 기준정보 파일에만 씀. EV-STN-01과 API-STN-16의 stationName [F-PRD-04·07·08]';
 COMMENT ON COLUMN station_copy.changed_at IS '이 버전의 변경 적용 시각. EV-STN-01과 API-STN-16의 changedAt [F-PRD-04·07·08]';
+COMMENT ON COLUMN station_copy.center_id IS '담당 센터 번호. field-ops가 정함. API-FOP-40의 센터별 담당 대여소 목록으로 맞추고, 모르면 NULL(D-PRD-33) [F-PRD-01·05·08]';
+COMMENT ON COLUMN station_copy.station_no IS '대여소 공개 자료 번호. API-ITG-11의 stationNo. 확인된 번호가 없으면 NULL. 대여소 기준정보 파일에만 씀(D-PRD-23) [F-PRD-08]';
 COMMENT ON COLUMN station_copy.created_at IS '생성 시각';
 COMMENT ON COLUMN station_copy.updated_at IS '최종 변경 시각';
 
@@ -187,7 +191,7 @@ COMMENT ON COLUMN prediction_state.refresh_status IS '지자체 예측 상태. �
 COMMENT ON COLUMN prediction_state.last_success_base_at IS '마지막으로 성공한 예측 기준 시각. 시민 지도의 마지막 갱신 시각 [F-PRD-01·05·06]';
 COMMENT ON COLUMN prediction_state.status_changed_at IS '상태가 마지막으로 바뀐 시각 [F-PRD-02·05]';
 COMMENT ON COLUMN prediction_state.last_policy_seq IS '마지막으로 발급한 정책 순번. 지자체 단위로 1씩 올림 [F-PRD-05]';
-COMMENT ON COLUMN prediction_state.is_full_plan_needed IS '다음 회차에 전체 계획을 다시 요청해야 하는지(F-PRD-05 E5·E6) [F-PRD-05]';
+COMMENT ON COLUMN prediction_state.is_full_plan_needed IS '다음 회차에 전체 계획을 다시 요청해야 하는지(F-PRD-05 E5·E6). 나머지 조건은 회차를 시작할 때 계산함(D-PRD-34) [F-PRD-05]';
 COMMENT ON COLUMN prediction_state.collect_started_at IS '이용 기록을 모으기 시작한 시각. 구간 시작이 이보다 앞서면 그 구간의 건수는 0이 아니라 빈 값(null)으로 보냄(D-PRD-20). 소비 지연으로 비우는 것은 refresh_run.is_usage_lagged(D-PRD-27) [F-PRD-05]';
 COMMENT ON COLUMN prediction_state.created_at IS '생성 시각';
 COMMENT ON COLUMN prediction_state.updated_at IS '최종 변경 시각';
@@ -233,27 +237,27 @@ COMMENT ON COLUMN refresh_run.reason IS '실패·건너뜀 사유, 또는 호출
 COMMENT ON COLUMN refresh_run.request_id IS '요청 번호. prediction이 발급(UUIDv7). 다시 시도해도 같은 값. 예측 API를 부르지 않은 회차는 NULL [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.policy_seq IS '정책 순번. 회차마다 하나. 다시 시도해도 같은 값 [F-PRD-02·05·06]';
 COMMENT ON COLUMN refresh_run.request_type IS '요청 종류 [F-PRD-02·05]';
-COMMENT ON COLUMN refresh_run.snapshot_at IS '갱신 입력의 현황 시각. 예측 기준 시각과 같음(D-PRD-19) [F-PRD-05]';
+COMMENT ON COLUMN refresh_run.snapshot_at IS '입력을 모으는 시각. 재고와 이용 건수를 센 끝(제외). 예측 기준 시각 2분 전(D-PRD-19) [F-PRD-05]';
 COMMENT ON COLUMN refresh_run.attempt_count IS '예측 API를 부른 횟수. 2면 다시 시도한 회차 [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.response_ms IS '마지막 호출의 응답 시간(밀리초) [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.received_type IS '받은 계획 종류. 복구 응답도 전체 계획(D-PRD-17) [F-PRD-02·05]';
-COMMENT ON COLUMN refresh_run.is_partial IS '일부 센터나 대여소를 버리고 유효한 부분만 저장·발행했는지(F-PRD-05 E5~E7) [F-PRD-02·05]';
+COMMENT ON COLUMN refresh_run.is_partial IS '일부 센터나 대여소를 버리고 유효한 부분만 저장·발행했는지(F-PRD-05 E6·E7) [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.ai_scope IS '이 회차의 AI 적용 범위. 정책 지원 대여소가 하나라도 있으면 예측과 정책 [F-PRD-01·02·05]';
 COMMENT ON COLUMN refresh_run.policy_id IS '정책 번호. AI가 준 값. 같은 회차의 세 이벤트가 함께 가짐 [F-PRD-01·05·06]';
-COMMENT ON COLUMN refresh_run.policy_model_version IS '정책 모델 버전 [F-PRD-02·05]';
+COMMENT ON COLUMN refresh_run.policy_model_version IS '정책 모델 버전. 정책을 적용하는 대여소가 없는 회차는 NULL이고 이벤트에는 NONE(안)을 담음(D-PRD-35) [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.forecast_model_version IS '예측 모델 버전 [F-PRD-02·05]';
-COMMENT ON COLUMN refresh_run.policy_valid_from IS '마일리지 정책 유효 구간의 시작(포함). 결과를 저장한 시각이고 소급하지 않음(D-PRD-19) [F-PRD-01·05]';
+COMMENT ON COLUMN refresh_run.policy_valid_from IS '마일리지 정책 유효 구간의 시작(포함). 예측 기준 시각. 응답을 그 뒤에 받았으면 결과를 저장한 시각이고 소급하지 않음(D-PRD-19) [F-PRD-01·05]';
 COMMENT ON COLUMN refresh_run.policy_valid_until IS '마일리지 정책 유효 구간의 끝(제외). 다음 10분(안) 경계 [F-PRD-01·05]';
 COMMENT ON COLUMN refresh_run.input_station_count IS '갱신 입력에 넣은 대여소 수 [F-PRD-02·05]';
-COMMENT ON COLUMN refresh_run.omitted_station_count IS '재고 기록이 없어 입력에서 뺀 대여소 수 [F-PRD-02·05]';
+COMMENT ON COLUMN refresh_run.omitted_station_count IS '입력에서 뺀 대여소 수. 재고 기록이나 담당 센터가 없는 대여소와, 전체 목표 회차에 계획이 없는 센터의 대여소(D-PRD-33·34) [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.no_ops_center_count IS '''현황 없음''으로 보낸 센터 수 [F-PRD-02·05]';
-COMMENT ON COLUMN refresh_run.is_usage_lagged IS '이용 이벤트(EV-RNT-01·03) 소비가 예측 기준 시각까지 따라오지 못해 모든 대여소의 직전 10·30·60분 건수를 빈 값(null)으로 보낸 회차인지(D-PRD-27) [F-PRD-02·05]';
+COMMENT ON COLUMN refresh_run.is_usage_lagged IS '이용 이벤트(EV-RNT-01·03) 소비가 입력을 모으는 시각까지 따라오지 못해 모든 대여소의 직전 10·30·60분 건수를 빈 값(null)으로 보낸 회차인지(D-PRD-27) [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.forecast_station_count IS '예측값을 받은 대여소 수 [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.plan_station_count IS '방향이 배치·수거인 작업안이 있는 대여소 수 [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.pay_station_count IS '대여나 반납 지급이 켜진 대여소 수 [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.state_after IS '이 회차가 끝난 뒤의 지자체 예측 상태 [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.is_state_changed IS '이 회차에서 지자체 예측 상태가 바뀌었는지. 바뀐 시각은 finished_at [F-PRD-02·05]';
-COMMENT ON COLUMN refresh_run.started_at IS '회차를 잡은 시각 [F-PRD-02·05]';
+COMMENT ON COLUMN refresh_run.started_at IS '회차를 잡은 시각. 예측 기준 시각 2분 전(D-PRD-19) [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.finished_at IS '끝난 시각. 진행 중이면 NULL [F-PRD-02·05]';
 COMMENT ON COLUMN refresh_run.created_at IS '생성 시각';
 COMMENT ON COLUMN refresh_run.updated_at IS '최종 변경 시각';
@@ -300,13 +304,13 @@ COMMENT ON TABLE ops_snapshot IS '회차마다 field-ops가 답한 센터 한 �
 COMMENT ON COLUMN ops_snapshot.center_id IS '센터 번호. bike의 정비센터 번호를 field-ops와 함께 씀 [F-PRD-05]';
 COMMENT ON COLUMN ops_snapshot.base_at IS '이 현황을 쓴 회차의 예측 기준 시각 [F-PRD-05]';
 COMMENT ON COLUMN ops_snapshot.snapshot_at IS 'field-ops가 답한 현황 시각 [F-PRD-05]';
-COMMENT ON COLUMN ops_snapshot.is_stale IS '현황 시각이 유효 시간(10분, 안)보다 오래돼 ''현황 없음''으로 보냈는지 [F-PRD-05]';
+COMMENT ON COLUMN ops_snapshot.is_stale IS '현황 시각이 유효 시간 밖이라 ''현황 없음''으로 보냈는지. 예측 기준 시각보다 10분(안) 이상 앞서거나 그보다 늦으면 참 [F-PRD-05]';
 COMMENT ON COLUMN ops_snapshot.fieldops_plan_version IS 'field-ops의 계획 버전 [F-PRD-05]';
 COMMENT ON COLUMN ops_snapshot.active_vehicle_count IS '업무 중 차량 수 [F-PRD-05]';
 COMMENT ON COLUMN ops_snapshot.normal_load IS '정상 적재량 합계 [F-PRD-05]';
 COMMENT ON COLUMN ops_snapshot.broken_load IS '고장 적재량 합계 [F-PRD-05]';
-COMMENT ON COLUMN ops_snapshot.free_capacity IS '남은 적재 공간 합계. field-ops가 계산한 값 그대로. 수동 회수로 실을 예정인 대수는 빠져 있음 [F-PRD-05]';
-COMMENT ON COLUMN ops_snapshot.manual_recovery_vehicle_count IS '업무 중 차량 가운데 대여소 밖 수동 회수 방문이 남아 자동 노선에 바로 쓸 수 없는 차량 수(FieldOps D-FOP-26) [F-PRD-05]';
+COMMENT ON COLUMN ops_snapshot.free_capacity IS '남은 적재 공간 합계. field-ops가 계산한 값 그대로. 수동 회수로 실을 예정인 대수는 빠져 있음. 음수면 AI에는 0으로 보냄 [F-PRD-05]';
+COMMENT ON COLUMN ops_snapshot.manual_recovery_vehicle_count IS '업무 중 차량 가운데 대여소 밖 수동 회수 방문이 남아 자동 노선에 바로 쓸 수 없는 차량 수(FieldOps D-FOP-26). AI에는 보내지 않음(D-PRD-21) [F-PRD-05]';
 COMMENT ON COLUMN ops_snapshot.created_at IS '생성 시각';
 COMMENT ON COLUMN ops_snapshot.updated_at IS '최종 변경 시각';
 
@@ -405,7 +409,7 @@ COMMENT ON TABLE truck_target IS 'AI가 준 센터 한 곳의 한 회차 트럭 
 COMMENT ON COLUMN truck_target.center_id IS '센터 번호 [F-PRD-05·06]';
 COMMENT ON COLUMN truck_target.base_at IS '이 목표를 받은 회차의 예측 기준 시각. 정책 순번은 회차 행에 있음 [F-PRD-05·06]';
 COMMENT ON COLUMN truck_target.plan_id IS '이 목표가 속한 계획 번호 [F-PRD-05·06]';
-COMMENT ON COLUMN truck_target.valid_from IS '유효 구간의 시작(포함). 결과를 저장한 시각(D-PRD-19) [F-PRD-05·06]';
+COMMENT ON COLUMN truck_target.valid_from IS '유효 구간의 시작(포함). 예측 기준 시각. 응답을 그 뒤에 받았으면 결과를 저장한 시각(D-PRD-19) [F-PRD-05·06]';
 COMMENT ON COLUMN truck_target.valid_until IS '유효 구간의 끝(제외). 다음 10분(안) 경계 [F-PRD-05·06]';
 COMMENT ON COLUMN truck_target.created_at IS '생성 시각';
 COMMENT ON COLUMN truck_target.updated_at IS '최종 변경 시각';
@@ -492,7 +496,7 @@ CREATE TABLE forecast (
 COMMENT ON TABLE forecast IS '한 회차의 대여소·구간 하나에 대한 예측값';
 COMMENT ON COLUMN forecast.base_at IS '예측 기준 시각. 예측 모델 버전은 회차 행에 있음 [F-PRD-01·02·05]';
 COMMENT ON COLUMN forecast.station_id IS '대여소 번호 [F-PRD-01·02·05]';
-COMMENT ON COLUMN forecast.horizon_min IS '구간(분). 30·60, 전체 계획 회차에는 120도(안) [F-PRD-01·02·05]';
+COMMENT ON COLUMN forecast.horizon_min IS '구간(분). 30·60, 전체 계획 회차에는 120도 [F-PRD-01·02·05]';
 COMMENT ON COLUMN forecast.horizon_end_at IS '구간이 끝나는 시각. 기준 시각 + 구간 [F-PRD-05]';
 COMMENT ON COLUMN forecast.expected_rent IS '기준 시각부터 구간 끝까지의 누적 예측 대여량 [F-PRD-01·05]';
 COMMENT ON COLUMN forecast.expected_return IS '누적 예측 반납량 [F-PRD-01·05]';
@@ -558,11 +562,11 @@ COMMENT ON TABLE export_run IS 'AI팀 자료 내보내기의 자료 종류·날�
 COMMENT ON COLUMN export_run.export_type IS '자료 종류 [F-PRD-08]';
 COMMENT ON COLUMN export_run.target_date IS '대상 날짜(한국 날짜). 예측 오차 자료는 예측 기준 시각의 날짜, 대여소 기준정보 파일은 내보낸 날짜 [F-PRD-08]';
 COMMENT ON COLUMN export_run.status IS '실행 상태 [F-PRD-08]';
-COMMENT ON COLUMN export_run.started_at IS '실행을 잡은 시각. 대여소 기준정보 파일은 이 시각 뒤에 바뀐 사본이 있으면 다음에 다시 만듦 [F-PRD-08]';
+COMMENT ON COLUMN export_run.started_at IS '실행을 잡은 시각. 대여소 기준정보 파일은 이 시각 10분(안) 전부터 바뀐 사본이 있으면 다음 날 다시 만듦 [F-PRD-08]';
 COMMENT ON COLUMN export_run.finished_at IS '끝난 시각. 진행 중이면 NULL [F-PRD-08]';
 COMMENT ON COLUMN export_run.row_count IS '파일의 줄 수(머리줄 제외). 파일을 올린 실행에만 있음 [F-PRD-08]';
-COMMENT ON COLUMN export_run.object_key IS '올린 파일의 이름(보관처 안의 경로). 지자체 번호와 날짜로 고정(안) [F-PRD-08]';
-COMMENT ON COLUMN export_run.attempt_count IS '이 날짜를 만든 횟수. 실패한 날짜를 다시 만들면 1 오름 [F-PRD-08]';
+COMMENT ON COLUMN export_run.object_key IS '올린 파일의 이름(보관처 안의 경로). 지자체 번호와 날짜로 고정 [F-PRD-08]';
+COMMENT ON COLUMN export_run.attempt_count IS '이 날짜를 만든 횟수. 예측 오차 자료의 실패한 날짜를 다시 만들면 1 오름 [F-PRD-08]';
 COMMENT ON COLUMN export_run.created_at IS '생성 시각';
 COMMENT ON COLUMN export_run.updated_at IS '최종 변경 시각';
 
@@ -659,7 +663,7 @@ ALTER TABLE refresh_run
     );  -- 허용된 상태만 저장하고 진행 중일 때만 종료 시각이 빔
 ALTER TABLE refresh_run
     ADD CONSTRAINT ck_run_reason CHECK (
-        (status = 'RUNNING' AND reason IS NULL) OR (status = 'SUCCEEDED' AND (reason IS NULL OR reason = 'NO_TARGET_STATION')) OR (status = 'FAILED' AND reason IS NOT NULL AND reason IN ('API_TIMEOUT','API_ERROR','BAD_RESPONSE','ABANDONED')) OR (status = 'SKIPPED' AND reason IS NOT NULL AND reason = 'TENANT_NOT_TARGET')
+        (status = 'RUNNING' AND reason IS NULL) OR (status = 'SUCCEEDED' AND (reason IS NULL OR reason = 'NO_TARGET_STATION')) OR (status = 'FAILED' AND reason IS NOT NULL AND reason IN ('API_TIMEOUT','API_ERROR','BAD_RESPONSE','ABANDONED','NO_CENTER','NO_STOCK')) OR (status = 'SKIPPED' AND reason IS NOT NULL AND reason = 'TENANT_NOT_TARGET')
     );  -- 상태마다 허용된 사유만 저장. 실패와 건너뜀에는 사유가 있음
 ALTER TABLE refresh_run
     ADD CONSTRAINT ck_run_request CHECK (
@@ -693,7 +697,7 @@ CREATE UNIQUE INDEX uq_omit_center ON refresh_omission (base_at, reason, center_
     WHERE station_id IS NULL;  -- 같은 회차·사유·센터는 한 번만 남김
 ALTER TABLE refresh_omission
     ADD CONSTRAINT ck_omit_reason CHECK (
-        (stage = 'INPUT' AND reason IN ('NO_STOCK','NO_OPS','STALE_OPS')) OR (stage = 'RESPONSE' AND reason IN ('BAD_STANDARD','BAD_TARGET','DUPLICATE','NOT_IN_RESPONSE','CENTER_NOT_IN_RESPONSE','PLAN_MISMATCH'))
+        (stage = 'INPUT' AND reason IN ('NO_STOCK','NO_CENTER','NO_OPS','STALE_OPS')) OR (stage = 'RESPONSE' AND reason IN ('BAD_STANDARD','BAD_TARGET','DUPLICATE','NOT_IN_RESPONSE','CENTER_NOT_IN_RESPONSE','PLAN_MISMATCH'))
     );  -- 단계마다 허용된 사유만 저장
 ALTER TABLE refresh_omission
     ADD CONSTRAINT ck_omit_target CHECK (
