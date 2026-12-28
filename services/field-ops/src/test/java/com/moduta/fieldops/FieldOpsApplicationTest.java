@@ -24,6 +24,8 @@ class FieldOpsApplicationTest {
                 .query(String.class)
                 .list();
 
-        assertThat(tables).contains("flyway_schema_history", "shedlock", "visit");
+        assertThat(tables)
+                .contains("flyway_schema_history", "shedlock", "visit", "relocation_departure_time")
+                .doesNotContain("relocation_baseline");
     }
 }

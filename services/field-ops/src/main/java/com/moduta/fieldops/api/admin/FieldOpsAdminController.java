@@ -17,7 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.*;
 
-/** F-FOP-01·02 지자체 관리자 센터 권역과 기사 소속 관리. */
+/** F-FOP-01·02·04 지자체 관리자 센터 권역, 기사 소속, 재배치 출발 시간 관리. */
 @RestController
 @RequestMapping("/admin/field-ops")
 @RequiredArgsConstructor
@@ -30,6 +30,8 @@ public class FieldOpsAdminController {
     private final ReplaceRegions replace;
     private final ListDrivers drivers;
     private final AssignDriver assign;
+    private final GetDepartureTimes departureTimes;
+    private final ReplaceDepartureTimes replaceDepartureTimes;
 
     @GetMapping("/centers")
     public PageResponse<Summary> centers(CurrentUser user, @RequestParam(required = false) @Nullable String useStatus) {
@@ -85,6 +87,22 @@ public class FieldOpsAdminController {
         authorize(user);
         if (driverId.isBlank() || driverId.length() > 40) throw new BusinessException(FOP_INVALID_INPUT);
         return ApiResponse.of(mapper.toResponse(assign.execute(driverId, center(request.centerId()), user.userId())));
+    }
+
+    /** API-FOP-41 재배치 출발 시간 조회. */
+    @GetMapping("/departure-times")
+    public ApiResponse<DepartureTimes> departureTimes(CurrentUser user) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(departureTimes.execute()));
+    }
+
+    /** API-FOP-42 재배치 출발 시간 설정·수정. */
+    @PutMapping("/departure-times")
+    public ApiResponse<DepartureTimes> replaceDepartureTimes(
+            CurrentUser user, @RequestBody AdminRequest.DepartureTimes request) {
+        authorize(user);
+        return ApiResponse.of(
+                mapper.toResponse(replaceDepartureTimes.execute(request.departureTimes(), user.userId())));
     }
 
     private void authorize(CurrentUser user) {
