@@ -39,10 +39,12 @@
 
 전화번호 단독 원천은 일반 가입 후에도 `PASS_REQUIRED`로 남는다. 상담원은 PASS 본인확인과 해당 과거 원천의 권리 확인을 별도로 마친다. 새 번호 소지 사실만으로 과거 이용권이나 마일리지를 넘길 수 없다.
 
-1. 고객센터가 서명한 확인 결과를 명단과 분리된 읽기 전용 `moduta.account.migration.support-inbox` 아래 `{tenantId}/{요청 번호의 SHA-256 소문자 16진수}.jwt`로 전달하는 방식이다. 발급 시스템에서 승인한 RSA 공개 JWK만 `moduta.account.migration.support-public-jwk`에 설정한다. 두 설정이 없으면 보류를 유지한다.
+1. 고객센터가 서명한 확인 결과를 명단과 분리된 읽기 전용 `moduta.account.migration.support-inbox` 아래 `{tenantId}/{요청 번호의 SHA-256 소문자 16진수}.jwt`로 전달하는 방식이다. 발급 시스템에서 승인한 RSA 공개 JWK만 `moduta.account.migration.support-public-jwk`에 설정한다. 수신함이나 공개키 중 하나라도 없으면 보류를 유지한다.
 2. RS256 서명과 발급자 `moduta-support`, 수신자 `account-migration`, 회원 번호 `sub`, 일회성 증빙 참조 `jti`, 발급·만료 시각 `iat`·`exp`, `tenantId`, `accountRequestId`, 두 확인 결과 `passVerified`·`ownershipVerified`를 검증한다. 확인 결과는 둘 다 true여야 한다. CI와 PASS 원문을 전달하지 않는다.
-3. 해당 원 요청을 API-ACC-62로 재확인하면 현재 인증 번호가 일치하는 정상 회원에게만 연결한다. 회원 번호가 다르거나 만료된 증빙, 재사용한 증빙으로는 연결하지 않는다. 해제와 EV-ACC-11·12 기록은 한 거래다. 고객센터 쪽 발급·전달과 재확인 호출 시점은 연동 전에 맞춘다.
+3. Account가 수신함을 직접 확인한다. `moduta.scheduler.enabled=false`이면 자동 처리가 중단된다. 고객센터는 완성된 파일만 게시하고 두 Pod에서 같은 파일을 읽을 수 있게 한다. Account는 경로와 서명된 지역·요청 번호를 대조하고, 원 요청이 아직 `HELD / PASS_REQUIRED`이며 현재 인증 번호가 일치하는 정상 회원일 때만 연결한다. 철회·종료·만료, 회원 불일치, 증빙 재사용은 연결하지 않는다.
+4. 증빙 한 건마다 보류 해제, 회원 연결, 일회성 증빙 참조 저장, EV-ACC-11과 해당 지역 EV-ACC-12 아웃박스 기록을 한 거래로 처리한다. 같은 증빙을 다시 읽어도 통지를 추가하지 않는다. 처리 중 장애가 나면 다음 실행에서 유효한 증빙을 다시 확인한다. 발급·전달 방식과 만료 파일 회수는 고객센터와 연동 전에 맞춘다.
+5. Integration은 고객센터 완료 통지를 따로 받거나 API-ACC-62를 먼저 호출할 필요가 없다. EV-ACC-12의 지역과 계정 요청 번호를 대조해 회원 번호를 채운다. 통지를 놓치면 본인 이관 진행 조회 때 API-ACC-94로 연결된 요청 번호를 찾고, 원래 요청 번호·내용·`memberDataRef`와 새 `Idempotency-Key`로 API-ACC-62를 재확인한다. 지자체 서비스 개시와 정상 회원 연결이 모두 확인된 뒤에만 권리 자료를 전송한다.
 
 ## 검증
 
-`CitizenSignupIntegrationTest`는 가상 회원 파일과 시험용 서명으로 등록 선행·가입 선행·가입 처리 중 등록, 보관 만료·철회·불일치, 고객센터 확인 전후와 지역별 아웃박스를 검증한다. 실제 버킷·PASS 사업자·Kafka 전달은 별도 연동 시험 대상이다.
+`CitizenSignupIntegrationTest`는 가상 회원 파일과 시험용 서명으로 등록 선행·가입 선행·가입 처리 중 등록, 보관 만료·철회·불일치, 등록 재호출만으로는 PASS 보류가 풀리지 않는지, 두 Pod가 같은 증빙을 처리해도 한 번만 연결하는지, 아웃박스 기록 실패 시 연결도 함께 취소되는지 검증한다. 실제 버킷·PASS 사업자·Kafka 전달은 별도 연동 시험 대상이다.
