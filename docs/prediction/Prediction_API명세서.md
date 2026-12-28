@@ -3,7 +3,7 @@
 > [공통 규격](../공통_API·DB규격.md) 1~6장과 8장을 적용합니다. 외부 API 6개 · 내부 API 1개 · 보내는 이벤트 4개 · 받는 이벤트 6개
 
 - 담당 · 최규성 · 작성일 2026-12-19 · 초안
-- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) 0.6·부록 B.4 / 커밋 `e24e18a` / [예측 ERD](./Prediction_ERD.md) · [SQL](./Prediction_ERD.sql) · F-PRD-01~08, D-PRD-01~35. AI팀 답변(12/19 빈 값·현황 없는 센터·내보내기 파일, 12/24·12/28 입력과 적용 시각·인증·담당 센터·공개 자료 번호)과 AI팀 서버의 요청·응답 검증 코드(ai-backend `371ebac`)를 반영했습니다
+- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) 0.6·부록 B.4 / 커밋 `e24e18a` / [예측 ERD](./Prediction_ERD.md) · [SQL](./Prediction_ERD.sql) · F-PRD-01~08, D-PRD-01~36. AI팀 답변(12/19 빈 값·현황 없는 센터·내보내기 파일, 12/24·12/28 입력과 적용 시각·인증·담당 센터·공개 자료 번호)과 AI팀 서버의 요청·응답 검증 코드(ai-backend `371ebac`)를 반영했습니다
 - 경로 · 외부 `/prediction/...`, `/admin/prediction/...`, `/central/prediction/...`, `/ops/prediction/...`, 내부 `/internal/prediction/...`. Gateway가 `/api`를 뗀 뒤의 경로입니다. 지역 서비스라 모든 요청은 대상 지자체 번호(`X-Tenant-ID`)로 그 지역의 prediction에 옵니다
 - 이 문서에서 정한 구현 기준 · 경로와 필드 이름, 시민 지도 조회를 조회 전용 POST로 받는 것과 대여소 200곳(안) 상한, 관리자 조회의 커서 페이지와 크기, 포화도 단계·예측 불가 사유·계획 상태의 영문 코드, 조회 기간의 형식(시작 포함·끝 제외), 토픽 이름, 운영 경보의 종류 코드와 발송 유효 시각 24시간(안), EV-PRD-01에서 정책 순번을 회차 단위 한 값으로 담는 것, 정책 모델 버전이 없는 회차의 값 `NONE`(4.1), AI팀에 내보내는 두 파일의 값 표기(3.4). "(안)"은 기능명세서와 같은 뜻입니다
 
@@ -645,7 +645,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632201
 
 | 제공 서비스 | 기능 번호와 이름 | 상대 문서 | 쓰는 목적 | 무응답 처리 |
 |---|---|---|---|---|
-| field-ops(같은 지역) | F-FOP-13 운행 현황 제공 · [API-FOP-40](../field-ops/FieldOps_API명세서.md#api-fop-40) GET `/internal/field-ops/operation-status` | [FieldOps API 명세서](../field-ops/FieldOps_API명세서.md) | F-PRD-05 예측 갱신 2단계. 회차마다 한 번 `centerId`를 비워 지자체의 모든 센터를 받아 `ops_snapshot`·`ops_snapshot_station`에 저장(필드 대응은 아래 표). 센터별 `stations[]`의 대여소 번호로 `station_copy.center_id`도 맞춤(D-PRD-33). 확정된 계획이 없는 센터는 오류가 아니라 차량 수·적재량·잔량 0으로 오고(F-FOP-13 E2) 받은 대로 저장. 이 센터는 '현황 있음'이고 운행 중인 차량이 0대인 것으로 AI에 보냄(D-PRD-21). F-PRD-08 AI팀 자료 내보내기 3단계도 하루 한 번 불러 `station_copy.center_id`만 맞춤 | 무응답과 오류 응답(`FOP_TENANT_MISMATCH` 등) 모두 그 회차의 모든 센터를, 응답에 없는 센터, `statusAt`이 비어 있거나 예측 기준 시각보다 10분(안) 이상 앞섰거나 그보다 늦은 센터, 값이 규칙에 어긋난 센터(음수, `manualRecoveryTruckCount`가 `workingTruckCount`보다 큼, 같은 대여소가 두 번 있거나 다른 센터의 목록에도 있음. `freeCapacity`의 음수는 해당하지 않음)는 그 센터만 0대로 바꾸지 않고 '현황 없음'으로 표시해 예측 API를 부름(R-PRD-05). AI가 그 센터의 마일리지 정책과 트럭 정책을 보류함(F-PRD-05 E8). 응답을 받지 못했거나 값이 어긋난 센터의 담당 센터는 마지막 값을 씀. 다시 부르지 않고 다음 회차에 새로 받음 |
+| field-ops(같은 지역) | F-FOP-13 운행 현황 제공 · [API-FOP-40](../field-ops/FieldOps_API명세서.md#api-fop-40) GET `/internal/field-ops/operation-status` | [FieldOps API 명세서](../field-ops/FieldOps_API명세서.md) | F-PRD-05 예측 갱신 2단계. 회차마다 한 번 `centerId`를 비워 지자체의 모든 센터를 받아 `ops_snapshot`·`ops_snapshot_station`에 저장(필드 대응은 아래 표). 센터별 `stations[]`의 대여소 번호로 `station_copy.center_id`도 맞춤(D-PRD-33). 확정된 계획이 없는 센터는 오류가 아니라 대여소별 잔량은 0, 다음 도착 예정 시각은 null로 옴. 차량 수·적재량·남은 적재 공간은 계획과 관계없이 실제 값이고 업무 중 기사가 0명이면 0임(F-FOP-13 E2). 받은 대로 저장하고 '현황 있음'으로 AI에 보냄(D-PRD-21). F-PRD-08 AI팀 자료 내보내기 3단계도 하루 한 번 불러 `station_copy.center_id`만 맞춤 | 무응답과 오류 응답(`FOP_TENANT_MISMATCH` 등) 모두 그 회차의 모든 센터를, 응답에 없는 센터, `statusAt`이 비어 있거나 예측 기준 시각보다 10분(안) 이상 앞섰거나 그보다 늦은 센터, 값이 규칙에 어긋난 센터(음수, `manualRecoveryTruckCount`가 `workingTruckCount`보다 큼, 같은 대여소가 두 번 있거나 다른 센터의 목록에도 있음. `freeCapacity`의 음수는 해당하지 않음)는 그 센터만 0대로 바꾸지 않고 '현황 없음'으로 표시해 예측 API를 부름(R-PRD-05). AI가 그 센터의 마일리지 정책과 트럭 정책을 보류함(F-PRD-05 E8). 응답을 받지 못했거나 값이 어긋난 센터의 담당 센터는 마지막 값을 씀. 다시 부르지 않고 다음 회차에 새로 받음 |
 | integration(같은 지역) | F-ITG-04 대여소 공개 자료 번호 조회 · [API-ITG-11](../integration/Integration_API명세서.md#api-itg-11) GET `/internal/integration/station-numbers` | [Integration API 명세서](../integration/Integration_API명세서.md) | F-PRD-08 AI팀 자료 내보내기 3단계(하루 한 번). 지역의 모든 대여소를 한 번에 받아 `stationNo`만 `station_copy.station_no`에 저장. 값이 바뀐 대여소만 고치고, `stationNo`가 null이거나 응답에 없는 대여소는 비움. 빈 목록은 정상 응답. `sourceSystemId`·`sourceStationId`는 쓰지 않음 | 무응답, 오류 응답, 잘못된 응답(다른 지역의 대여소 번호, 같은 대여소가 두 번, 필수 항목 누락)이면 저장한 번호를 하나도 고치지 않고 마지막 값으로 파일을 만듦(F-PRD-08 E3). 다음 날 다시 |
 | station(같은 지역) | F-STN-11 사본 대조용 조회 · [API-STN-15](../station/Station_API명세서.md#api-stn-15) 대여소 번호와 버전 목록 | [Station API 명세서](../station/Station_API명세서.md) | F-PRD-07 대여소 사본 대조 1단계. 번호·버전 목록을 커서로 나눠 받아 사본과 비교 | F-PRD-07 E1. 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
 | station(같은 지역) | F-STN-11 사본 대조용 조회 · [API-STN-16](../station/Station_API명세서.md#api-stn-16) 대여소 사본 상세 일괄 조회 | [Station API 명세서](../station/Station_API명세서.md) | F-PRD-07 대여소 사본 대조 3단계. 없거나 버전이 낮은 대여소만 500개 이하로 나눠 받음. `stationId`, `stationVersion`, `stationName`(→ `station_name`), `changedAt`(→ `changed_at`), `latitude`, `longitude`, `rackCount`, `status`를 씀. 이름과 변경 적용 시각은 EV-STN-01과 같은 원본에서 온 값이라 이벤트로 받았을 때와 같음(Station D-STN-34) | F-PRD-07 E1. 위와 같음 |
@@ -713,7 +713,7 @@ tenant의 판정값(`flags`, `reservation.flags`)에는 예측용이 없어 쓰�
 | stations | object[] | N | 예측 대상 대여소. 재고 기록이나 담당 센터가 없는 대여소와, 전체 목표 요청에서 계획이 없는 센터의 대여소는 뺌. 같은 대여소를 두 번 담지 않음 | |
 | stations[].stationId | string | N | 대여소 번호 | `station_copy.station_id` |
 | stations[].centerId | string | N | 담당 센터 번호. `centers[]`에 있어야 함 | `station_copy.center_id` |
-| stations[].operating | boolean | N | 운영 여부. 예측 대상 대여소만 보내므로 항상 `true` | `station_copy.status` |
+| stations[].operating | boolean | N | 운영 여부. 예측 대상 대여소만 보내므로 항상 `true`(R-PRD-01) | `station_copy.status` |
 | stations[].snapshotAt | string | N | 관측 시각. 입력을 모으는 시각(`baseTime` 2분 전). `baseTime`보다 늦을 수 없음 | `refresh_run.snapshot_at` |
 | stations[].capacity | integer | N | 거치대 수. 1 이상 | `station_copy.rack_count` |
 | stations[].normalInventory | integer | N | 입력을 모으는 시각의 정상 재고. 0 이상 | `station_stock`, `stock_history`(ERD 3.4) |
@@ -984,6 +984,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 
 - 재고 기준이 범위를 벗어난 대여소, 미지원 대여소, 응답에 없는 대여소는 `stations`에 넣지 않습니다(누락). 재고 기준은 맞고 초기 목표만 범위를 벗어난 대여소는 `direction`을 null로 담습니다. 누락과 null을 `NONE`으로 바꿔 보내지 않습니다(D-PRD-17). field-ops는 누락·null을 작업 취소의 근거로 쓰지 않고 기존 규칙으로 판단합니다
 - AI 적용 범위가 예측만인 센터는 모든 대여소가 `FORECAST_ONLY`이고 방향·목표가 없습니다
+- 전체 계획 응답에 없는 센터에는 이 이벤트를 보내지 않고, 앞서 보낸 계획이 무효라고 따로 알리지도 않습니다. field-ops는 이미 받은 재고 기준을 `validUntil` 전까지 기존 규칙에 쓰고(FieldOps F-FOP-09 E4), 그 뒤에는 API-PRD-07로 한 번 물어 `NO_PLAN`이면 새 일반 작업을 보류합니다(F-FOP-09 E5). prediction은 그 센터의 계획을 바로 지우므로, `validUntil` 전에 API-PRD-07을 불러도 `NO_PLAN`입니다(D-PRD-34)
 - 전체 계획 회차에 '현황 없음'이던 센터도 AI가 트럭 정책을 보류해 모든 대여소가 `FORECAST_ONLY`로 갑니다. 이 센터는 현황을 다시 받은 첫 회차에 전체 계획을 다시 요청해 EV-PRD-02를 한 번 더 보냅니다(F-PRD-05 E8, D-PRD-21)
 - 순서: 메시지 키는 센터 번호이지만 계획과 목표는 토픽이 다르고 회차마다 따로 저장하므로 도착 순서는 보장하지 않습니다(공통 규격 4.3의 7번). field-ops는 센터마다 더 큰 `policySeq`만 반영하고, 지금 유효한 계획 번호와 다른 목표는 반영하지 않습니다(FieldOps F-FOP-09 E1). 놓친 계획은 prediction이 다시 보내지 않고 field-ops가 API-PRD-07로 한 번 받아 갑니다(D-PRD-14)
 
@@ -1093,7 +1094,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | params.missingSinceBaseAt | string | N | PRD_OPS_STATUS_MISSING에만. 모든 센터가 '현황 없음'이 된 첫 회차의 예측 기준 시각 |
 | params.exportType, params.targetDate | string | N | PRD_EXPORT_FAILED에만. 자료 종류(FORECAST_ERROR, STATION_MASTER)와 대상 날짜(`YYYY-MM-DD`) |
 
-- 한 번만: `prediction_state`를 중단으로 바꾼 갱신과 중단에서 최신으로 돌린 갱신의 바뀐 행이 1일 때만 같은 트랜잭션에서 넣습니다(ERD 3.8). 첫 예측 실패와 운행 현황 없음도 `prediction_state`에 경보를 보낸 시각을 남긴 갱신의 바뀐 행이 1일 때만 넣습니다. 내보내기 실패는 `export_run`을 실패로 바꾼 갱신의 바뀐 행이 1이고 바로 전날 치도 성공하지 못했을 때 넣으므로, 실패가 이어지면 자료마다 하루 한 번입니다(ERD 3.21). 지연과 AI 적용 범위 미지원은 경보를 내지 않습니다(R-PRD-06). 갱신 중단 기준은 시각이 아니라 예측 기준 시각끼리 비교하므로(이번 회차 − 마지막으로 성공한 회차 ≥ 30분(안)) 08:00 뒤로 계속 실패하면 08:30 회차가 실패로 끝날 때 한 번 냅니다
+- 한 번만: `prediction_state`를 중단으로 바꾼 갱신과 중단에서 최신으로 돌린 갱신의 바뀐 행이 1일 때만 같은 트랜잭션에서 넣습니다(ERD 3.8). 첫 예측 실패와 운행 현황 없음도 `prediction_state`에 경보를 보낸 시각을 남긴 갱신의 바뀐 행이 1일 때만 넣습니다. 내보내기 실패는 `export_run`을 실패로 바꾼 갱신의 바뀐 행이 1이고, 바로 전날 치도 성공하지 못했고, `prediction_state`에 그 자료의 경보를 보낸 날을 오늘로 바꾼 갱신의 바뀐 행이 1일 때만 넣습니다. 그래서 같은 날 두 날짜가 실패로 끝나도 자료마다 하루 한 번입니다(ERD 3.21). 지연과 AI 적용 범위 미지원은 경보를 내지 않습니다(R-PRD-06). 갱신 중단 기준은 시각이 아니라 예측 기준 시각끼리 비교하므로(이번 회차 − 마지막으로 성공한 회차 ≥ 30분(안)) 08:00 뒤로 계속 실패하면 08:30 회차가 실패로 끝날 때 한 번 냅니다
 
 ```json
 {
@@ -1156,13 +1157,13 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | F-PRD-05 예측 갱신 E4(예측 대상 대여소 없음) | 예측 API를 부르지 않고 SUCCEEDED(`NO_TARGET_STATION`). 이벤트 없음 |
 | F-PRD-05 예측 갱신 E5(2시간 경계에 전체 계획을 받지 못함) | 회차는 E1과 같이 FAILED. 다음 회차에 전체 계획을 다시 요청. 받으면 EV-PRD-02의 `validUntil`은 다음 정기 경계. 그동안 API-PRD-07은 NO_PLAN |
 | F-PRD-05 예측 갱신 E6(트럭 목표의 계획 번호 불일치) | 그 센터의 EV-PRD-03을 보내지 않고 누락(`PLAN_MISMATCH`)으로 남김. 다음 회차에 지자체 전체를 전체 계획으로 다시 요청. 회차는 `isPartial=true` |
-| F-PRD-05 예측 갱신 E7(응답에 없는 센터·대여소) | 센터가 없으면 그 센터의 이벤트 없음. 전체 목표 응답에서 정책을 적용하는 대여소가 없는 센터는 빠지는 것이 정상이라 세지 않음. 대여소가 없으면 `stations`에서 뺌. 마일리지 정책에 없으면 EV-PRD-01에 `false`·0으로 담음. 회차는 `isPartial=true` |
+| F-PRD-05 예측 갱신 E7(응답에 없는 센터·대여소) | 센터가 없으면 그 센터의 이벤트 없음. field-ops는 이미 받은 재고 기준을 적용 구간이 끝날 때까지 기존 규칙에 씀(D-PRD-34). 전체 목표 응답에서 정책을 적용하는 대여소가 없는 센터는 빠지는 것이 정상이라 세지 않음. 대여소가 없으면 `stations`에서 뺌. 마일리지 정책에 없으면 EV-PRD-01에 `false`·0으로 담음. 회차는 `isPartial=true` |
 | F-PRD-05 예측 갱신 E8('현황 없음'으로 보낸 센터) | 회차는 SUCCEEDED. 그 센터를 `refresh_omission`에 `NO_OPS`·`STALE_OPS`로 남기고 `noOpsCenterCount`에 셈. 그 센터의 대여소는 EV-PRD-01에 `false`·0, EV-PRD-02에는 `FORECAST_ONLY`, EV-PRD-03은 보내지 않음. 요청한 모든 센터가 이런 상태로 30분(안) 이어지면 EV-COM-01(`PRD_OPS_STATUS_MISSING`) 한 번. 전체 계획 회차였으면 현황을 다시 받은 첫 회차에 전체 계획을 다시 요청 |
 | F-PRD-05 예측 갱신 E9(담당 센터를 모르는 대여소) | 요청에서 빼고 `refresh_omission`에 `NO_CENTER`로 남김. EV-PRD-01에는 `false`·0. 남은 대여소가 하나도 없으면 예측 API를 부르지 않고 FAILED(`NO_CENTER`. 모두 재고 기록이 없어 빠졌으면 `NO_STOCK`). 지연·중단·경보는 E1·E2와 같음 |
 | F-PRD-05 예측 갱신 E10(경계 시각을 기다리는 동안 pod가 꺼짐) | 받은 결과를 버림. 다음 회차가 FAILED(`ABANDONED`)로 닫음. 이벤트 없음. 그 10분에는 유효한 정책이 없음 |
 | F-PRD-05 예측 갱신 1단계(지자체 상태가 대상 아님) | 회차를 SKIPPED(`TENANT_NOT_TARGET`)로 남김. 이벤트 없음 |
 | F-PRD-07 대여소 사본 대조 E1(station 무응답) | 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시. `copy_sync_run`에 FAILED |
-| F-PRD-08 AI팀 자료 내보내기 E1(객체 보관처에 올리지 못함) | `export_run`에 FAILED. 바로 전날 치도 성공하지 못했으면 EV-COM-01(`PRD_EXPORT_FAILED`). 예측 오차 자료는 다음 날 실행 때 최근 7일(안) 안의 실패한 날짜를 다시 만듦. 대여소 기준정보는 다시 만들지 않고 다음 날 파일에 담음. 예측 갱신과 조회에는 영향 없음 |
+| F-PRD-08 AI팀 자료 내보내기 E1(객체 보관처에 올리지 못함) | `export_run`에 FAILED. 바로 전날 치도 성공하지 못했으면 EV-COM-01(`PRD_EXPORT_FAILED`). 자료마다 하루 한 번. 예측 오차 자료는 다음 날 실행 때 최근 7일(안) 안의 실패한 날짜를 다시 만듦. 대여소 기준정보는 다시 만들지 않고 다음 날 파일에 담음. 예측 갱신과 조회에는 영향 없음 |
 | F-PRD-08 AI팀 자료 내보내기 E2(대상 날짜에 예측값 없음), 3단계(대여소 사본 변경 없음, 사본이 비어 있음) | 머리줄만 있는 파일을 올리고 SUCCEEDED. 대여소 기준정보 파일은 만들지 않고 NO_CHANGE |
 | F-PRD-08 AI팀 자료 내보내기 E3(integration 무응답·오류·잘못된 응답) | 저장한 대여소 공개 자료 번호를 고치지 않고 마지막 값으로 파일을 만듦. field-ops가 답하지 않으면 담당 센터도 마지막 값. `export_run`은 이 이유로 실패하지 않고, WARN 로그를 남김 |
 | F-PRD-08 AI팀 자료 내보내기 E4(03:50(안)까지 올리지 못함) | 올리지 않고 `export_run`에 FAILED. 경보는 E1과 같음. 다음 날 파일에 담음 |

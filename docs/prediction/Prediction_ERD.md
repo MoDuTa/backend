@@ -1,7 +1,7 @@
 # 예측(prediction) 서비스 ERD
 
 - 서비스와 담당 · prediction(예측) / 규성
-- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) `fd5501d`에 D-PRD-18 변경과 D-PRD-19~35를 더한 것 · F-PRD-01~08, D-PRD-01~35
+- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) `fd5501d`에 D-PRD-18 변경과 D-PRD-19~36을 더한 것 · F-PRD-01~08, D-PRD-01~36
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_prediction`, 예시 `r001_prediction` / DB 계정 `r001_prediction_app`
 - 실행용 정의 · [Prediction_ERD.sql](./Prediction_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다. 지자체 001용 예시이고, 다른 지역에는 스키마 이름의 세 자리 번호만 바꿔 똑같이 적용합니다
 
@@ -398,6 +398,8 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | `first_fail_alerted_at` | timestamptz | Y | 없음 | 첫 성공 전의 실패가 이어져 운영 경보를 보낸 시각. 보낸 적이 없으면 NULL(D-PRD-36) | F-PRD-05 |
 | `ops_missing_since_base_at` | timestamptz | Y | 없음 | 요청한 모든 센터가 '현황 없음'인 상태가 시작된 회차의 예측 기준 시각. 그런 상태가 아니면 NULL(D-PRD-36) | F-PRD-05 |
 | `ops_missing_alerted_at` | timestamptz | Y | 없음 | 지금 이어지는 '현황 없음' 상태로 운영 경보를 보낸 시각. 보내지 않았으면 NULL(D-PRD-36) | F-PRD-05 |
+| `forecast_error_alert_date` | date | Y | 없음 | 예측 오차 자료의 내보내기 실패로 운영 경보를 마지막으로 보낸 날(한국 날짜). 보낸 적이 없으면 NULL(D-PRD-36) | F-PRD-08 |
+| `station_master_alert_date` | date | Y | 없음 | 대여소 기준정보 파일의 내보내기 실패로 운영 경보를 마지막으로 보낸 날(한국 날짜). 보낸 적이 없으면 NULL(D-PRD-36) | F-PRD-08 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -729,7 +731,7 @@ AI의 센터별 목록에는 예측을 지원하는 대여소만 옵니다. 응�
 | FK | `fk_cps_truck_target` | `(center_id, plan_id, target_base_at) → truck_target(center_id, plan_id, base_at)` | 가리키는 목표는 같은 계획의 것. 다른 계획의 목표를 가리킬 수 없음 | F-PRD-05 E6 |
 | CHECK | `ck_cps_seq` | `last_policy_seq >= 1` | 순번의 범위 | R-PRD-05 |
 
-**바꾸는 방법.** 전체 계획을 받으면 `INSERT … ON CONFLICT (center_id) DO UPDATE SET plan_id = …, target_base_at = NULL, last_policy_seq = … WHERE center_plan_state.last_policy_seq < EXCLUDED.last_policy_seq`. 같은 트랜잭션에서 이번 회차에 계획을 저장하지 않은 센터의 행은 지웁니다(D-PRD-34). 남겨 두면 담당 센터가 바뀐 대여소의 재고 기준이 두 센터의 계획에서 나옵니다. 닫힌 회차의 늦은 응답은 저장하지 않으므로(3.9) 지운 행이 옛 계획으로 되살아나지 않습니다. 전체 목표를 받으면 `UPDATE … SET target_base_at = :기준 시각, last_policy_seq = :순번 WHERE center_id = ? AND plan_id = :목표의 계획 번호 AND last_policy_seq < :순번`. 순번이 낮은 응답은 바뀐 행이 0이라 최신 결과를 덮지 못합니다(R-PRD-05). 대여소별 값을 이 표에 복사하지 않고 가리키기만 하므로 10분마다 대여소 수만큼 행을 고치지 않습니다.
+**바꾸는 방법.** 전체 계획을 받으면 `INSERT … ON CONFLICT (center_id) DO UPDATE SET plan_id = …, target_base_at = NULL, last_policy_seq = … WHERE center_plan_state.last_policy_seq < EXCLUDED.last_policy_seq`. 같은 트랜잭션에서 이번 회차에 계획을 저장하지 않은 센터의 행은 지웁니다(D-PRD-34). field-ops에는 알리지 않고, field-ops는 이미 받은 재고 기준을 적용 구간이 끝날 때까지 씁니다. 남겨 두면 담당 센터가 바뀐 대여소의 재고 기준이 두 센터의 계획에서 나옵니다. 닫힌 회차의 늦은 응답은 저장하지 않으므로(3.9) 지운 행이 옛 계획으로 되살아나지 않습니다. 전체 목표를 받으면 `UPDATE … SET target_base_at = :기준 시각, last_policy_seq = :순번 WHERE center_id = ? AND plan_id = :목표의 계획 번호 AND last_policy_seq < :순번`. 순번이 낮은 응답은 바뀐 행이 0이라 최신 결과를 덮지 못합니다(R-PRD-05). 대여소별 값을 이 표에 복사하지 않고 가리키기만 하므로 10분마다 대여소 수만큼 행을 고치지 않습니다.
 
 **F-PRD-06이 답하는 값.** 이 행 → `relocation_plan`(적용 구간) → `relocation_plan_station`(적용 구분, 최소·적정·최대) → `truck_target_station`(가장 최근 방향·목표)을 이어 읽습니다. `target_base_at`이 NULL이면 계획의 초기 방향·목표와 초기 목표 유효 시각을 답합니다. 정책 적용 대여소인데 가리키는 목표에 행이 없으면 '목표 누락'입니다. 적용 구간이 지났으면 '계획 없음'으로 답합니다(F-PRD-06 2단계).
 
@@ -853,7 +855,7 @@ EV-PRD-01은 `refresh_run`의 회차 값과 이 표의 그 회차 행들로 만�
 
 **잡는 방법.** `INSERT … ON CONFLICT DO NOTHING`이 1행인 pod만 그 자료·날짜를 만듭니다. 예측 오차 자료는 실패로 남은 최근 7일(안) 안의 날짜를 `UPDATE … SET status = 'RUNNING', started_at = now(), finished_at = NULL, attempt_count = attempt_count + 1 WHERE export_type = 'FORECAST_ERROR' AND status = 'FAILED'`의 바뀐 행이 1인 pod만 다시 만듭니다. 진행 중인 채 남은 행(실행이 죽음)도 다음 날 실행이 같은 방법으로 다시 잡습니다. 대여소 기준정보의 지난 날짜는 다시 만들지 않으므로, 진행 중인 채 남은 `STATION_MASTER` 행은 다음 날 실행이 `FAILED`로 닫기만 합니다(D-PRD-23). 올리기 직전에 마감(03:50, 안)이 지났는지 다시 보고, 지났으면 올리지 않고 `FAILED`로 끝냅니다(F-PRD-08 E4). 예측 오차 자료는 오래된 날짜부터 만들고 이번 대상 날짜를 마지막에 만듭니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다.
 
-**이어지는 실패의 경보(D-PRD-36).** `UPDATE export_run SET status = 'FAILED', finished_at = now() WHERE export_type = ? AND target_date = ? AND status = 'RUNNING'`의 바뀐 행이 1이고, 같은 자료의 바로 전날(`target_date - 1`) 행이 `FAILED`나 `RUNNING`이면 같은 트랜잭션에서 EV-COM-01(`PRD_EXPORT_FAILED`)을 `outbox_event`에 넣습니다. 이번 대상 날짜와, 다음 날 실행이 `FAILED`로 닫는 `STATION_MASTER` 행에만 적용합니다. 다시 만들다 또 실패한 지난 날짜에는 보내지 않습니다. 실행이 날마다 죽어도 다음 날 닫을 때 알게 됩니다. 전날 행이 없으면(그날 실행하지 않음) 보내지 않습니다.
+**이어지는 실패의 경보(D-PRD-36).** `UPDATE export_run SET status = 'FAILED', finished_at = now() WHERE export_type = ? AND target_date = ? AND status = 'RUNNING'`의 바뀐 행이 1이고, 같은 자료의 바로 전날(`target_date - 1`) 행이 `FAILED`나 `RUNNING`이면 같은 트랜잭션에서 보낸 날을 남깁니다. `STATION_MASTER`는 `UPDATE prediction_state SET station_master_alert_date = :오늘 WHERE station_master_alert_date IS NULL OR station_master_alert_date < :오늘`이고, `FORECAST_ERROR`는 `forecast_error_alert_date`에 같은 문장을 씁니다. 이 갱신의 바뀐 행도 1일 때만 EV-COM-01(`PRD_EXPORT_FAILED`)을 `outbox_event`에 넣습니다. `:오늘`은 대상 날짜가 아니라 실행하는 날(한국 날짜)입니다. 그래서 끝나지 않은 전날 행을 닫으면서 보낸 날에는 이번 대상이 또 실패해도 보내지 않습니다. 아직 예측을 시작하지 않은 지자체는 `prediction_state`에 행이 없을 수 있으므로, 내보내기를 시작할 때도 `INSERT … ON CONFLICT DO NOTHING`으로 만들어 둡니다(3.8). 이 경보는 이번 대상 날짜와, 다음 날 실행이 `FAILED`로 닫는 `STATION_MASTER` 행에만 적용합니다. 다시 만들다 또 실패한 지난 날짜에는 보내지 않습니다. 실행이 날마다 죽어도 다음 날 닫을 때 알게 됩니다. 전날 행이 없으면(그날 실행하지 않음) 보내지 않습니다.
 
 **같은 파일.** 파일 이름이 자료 종류·지자체 번호·날짜로 정해지고 올릴 때 덮어씁니다. 예측 오차 자료는 `forecast`와 `forecast_error`에 저장된 값만 읽고 정렬 순서가 정해져 있어, 두 번 만들어도 같은 내용입니다(D-PRD-23).
 

@@ -184,6 +184,8 @@ CREATE TABLE prediction_state (
     first_fail_alerted_at               timestamptz,
     ops_missing_since_base_at           timestamptz,
     ops_missing_alerted_at              timestamptz,
+    forecast_error_alert_date           date,
+    station_master_alert_date           date,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_prediction_state PRIMARY KEY (singleton_id)
@@ -199,6 +201,8 @@ COMMENT ON COLUMN prediction_state.collect_started_at IS '이용 기록을 모�
 COMMENT ON COLUMN prediction_state.first_fail_alerted_at IS '첫 성공 전의 실패가 이어져 운영 경보를 보낸 시각. 보낸 적이 없으면 NULL(D-PRD-36) [F-PRD-05]';
 COMMENT ON COLUMN prediction_state.ops_missing_since_base_at IS '요청한 모든 센터가 ''현황 없음''인 상태가 시작된 회차의 예측 기준 시각. 그런 상태가 아니면 NULL(D-PRD-36) [F-PRD-05]';
 COMMENT ON COLUMN prediction_state.ops_missing_alerted_at IS '지금 이어지는 ''현황 없음'' 상태로 운영 경보를 보낸 시각. 보내지 않았으면 NULL(D-PRD-36) [F-PRD-05]';
+COMMENT ON COLUMN prediction_state.forecast_error_alert_date IS '예측 오차 자료의 내보내기 실패로 운영 경보를 마지막으로 보낸 날(한국 날짜). 보낸 적이 없으면 NULL(D-PRD-36) [F-PRD-08]';
+COMMENT ON COLUMN prediction_state.station_master_alert_date IS '대여소 기준정보 파일의 내보내기 실패로 운영 경보를 마지막으로 보낸 날(한국 날짜). 보낸 적이 없으면 NULL(D-PRD-36) [F-PRD-08]';
 COMMENT ON COLUMN prediction_state.created_at IS '생성 시각';
 COMMENT ON COLUMN prediction_state.updated_at IS '최종 변경 시각';
 
