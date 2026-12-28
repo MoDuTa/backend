@@ -126,12 +126,14 @@ public class ReceiveAssets {
         validate(m, permission.region());
         String hash = digest(json.writeValueAsBytes(
                 m.files().stream().sorted(Comparator.comparing(FileEntry::kind)).toList()));
-        String fingerprint = digest(json.writeValueAsBytes(java.util.Arrays.asList(
-                hash,
-                m.configId(),
-                m.previousId(),
-                m.correctionRef(),
-                m.expiresAt().toInstant().toString())));
+        String fingerprint = noticeHash != null
+                ? noticeHash
+                : digest(json.writeValueAsBytes(java.util.Arrays.asList(
+                        hash,
+                        m.configId(),
+                        m.previousId(),
+                        m.correctionRef(),
+                        m.expiresAt().toInstant().toString())));
         long change = refusals.check(m, fingerprint);
         return Objects.requireNonNull(tx.execute(s -> {
             permission.lock(change);

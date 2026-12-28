@@ -23,6 +23,7 @@ public class AssetRefusals {
  """;
 
     public long check(Manifest m, String fingerprint) {
+        verifyFingerprint(m, fingerprint);
         JsonNode data;
         try {
             data = permission.fetch();
@@ -96,9 +97,21 @@ public class AssetRefusals {
                 .single();
     }
 
+    private void verifyFingerprint(Manifest m, String fingerprint) {
+        if (jdbc.sql("""
+            select exists(select 1 from exception_case where target_kind='NOTICE' and target_ref=?
+              and stage_code='ASSET_PERMISSION' and occurrence_key=? and resolved_at is null
+              and input_hash is distinct from ?)
+            """)
+                .params(m.bundleId(), key(m), fingerprint)
+                .query(Boolean.class)
+                .single()) throw new IllegalStateException("동일 판 내용 충돌");
+    }
+
     private void reject(Manifest m, String fingerprint, String reason) {
         tx.executeWithoutResult(ignored -> {
             lock(m);
+            verifyFingerprint(m, fingerprint);
             jdbc.sql("""
                 insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,
                   action_status,bundle_ref,input_hash,last_notice_at,is_correction,opened_at,notice_expires_at)

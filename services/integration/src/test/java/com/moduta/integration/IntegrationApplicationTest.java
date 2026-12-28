@@ -160,6 +160,39 @@ class IntegrationApplicationTest {
         assertThat(count("asset_submission")).isOne();
     }
 
+    @Test
+    @DisplayName("API-ITG-12 거절 이후 파일 목록이 같아도 원문이 바뀌면 거절 기록을 유지하고 최초 통지만 접수")
+    void rejectedNoticeConflict() throws Exception {
+        String body = notice();
+        var path = noticeRoot.resolve(prefix + "/V1/B1/manifest.json");
+        byte[] original = java.nio.file.Files.readAllBytes(path);
+        byte[] changed = java.util.Arrays.copyOf(original, original.length + 1);
+        changed[original.length] = 32;
+        String altered = body.replace(ReceiveAssets.digest(original), ReceiveAssets.digest(changed));
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenReturn(json.readTree(source));
+        send(body).andExpect(status().isServiceUnavailable());
+        var fingerprint = jdbc.sql("select input_hash from exception_case where resolved_at is null")
+                .query(String.class)
+                .single();
+        java.nio.file.Files.write(path, changed);
+        send(altered).andExpect(status().isConflict());
+        org.mockito.Mockito.verify(tenant, org.mockito.Mockito.times(1)).status("001");
+        assertThat(count("asset_submission")).isZero();
+        assertThat(jdbc.sql("select input_hash from exception_case where resolved_at is null")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(fingerprint);
+        java.nio.file.Files.write(path, original);
+        send(body).andExpect(status().isCreated());
+        assertThat(jdbc.sql("select notice_hash from asset_submission")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(fingerprint);
+        send(body).andExpect(status().isOk());
+    }
+
     private void prepare() {
         jdbc.sql("""
  insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused)
