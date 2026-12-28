@@ -46,7 +46,7 @@
 
 | 기능 | 시작 조건·주기 | 복수 pod에서 한 번만 되게 하는 방법 | 예외 흐름 |
 |---|---|---|---|
-| S1 사건 기록 보내기 | 사건이 생기면 바로. 확인 순번을 받지 못하면 1분마다 다시 | `virtual_device.next_event_send_at`을 읽은 값일 때만 1분 뒤로 미는 갱신. 같은 사건이 두 번 가도 rental이 (단말 공개키, 순번)으로 한 번만 처리 | E1 LTE 끊김 재현이면 보내지 않고 쌓아 둠. E2 rental 무응답이면 1분 뒤 다시 |
+| S1 사건 기록 보내기 | 사건이 생기면 바로. 확인 순번을 받지 못하면 1분마다 다시 | `virtual_device.next_event_send_at`이 지난 단말을 `FOR UPDATE SKIP LOCKED`로 집으면서 1분 뒤로 미는 갱신. 다시 보낼 때는 50대씩(안) 함께 보내고, 한 대가 실패해도 나머지를 계속 보냄. 실행 잠금 이름은 `S1`. 같은 사건이 두 번 가도 rental이 (단말 공개키, 순번)으로 한 번만 처리 | E1 LTE 끊김 재현이면 보내지 않고 쌓아 둠. E2 rental 무응답이면 1분 뒤 다시 |
 | S2 비콘 인식 | F-SIM-03 가상 자전거 옮기기·잠그기 4단계, F-SIM-10 상태 보고 보내기 1단계 안에서 실행 | 가상 단말 행 잠금 안에서 실행 | E1 꺼짐 재현이 켜진 비콘은 인식하지 않음 |
 | F-SIM-10 상태 보고 보내기 | 1분마다 GPS 측정과 도착 확인, 10분마다 보고. 시작 시각은 단말마다 흩음 | `next_report_at`을 읽은 값일 때만 10분 뒤로 미는 갱신. 도착 뒤 잠금은 `virtual_location`의 도착 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계 실행 | E1 LTE 끊김 재현이면 보내지 않음. E2 GPS 없음·어긋남 재현을 보고에 반영. E3 rental 무응답이면 다음 주기에 최신값 |
 | F-SIM-11 자산 사본 반영(이벤트) | EV-BIK-01, EV-STN-01 수신([5장](#5-받는-이벤트)) | 사본의 버전이 더 클 때만 바꾸는 갱신. 연결과 해제는 공개키마다 다시 맞춰 두 자전거의 변경이 어느 순서로 와도 결과가 같음(D-SIM-38) | E1 맞는 가상 단말이 없으면 사본만 남김. E2 낮거나 같은 버전은 반영하지 않음. E3 이전 단말의 미전송 사건은 S1로 한 번 더 보내고 남으면 [API-SIM-09](#api-sim-09)의 `waitingPendingEventCount`에 보임 |
@@ -722,7 +722,8 @@ Authorization: Bearer <access-token>
 
 - GET `/me/simulator/candidates` · F-SIM-06 근처 단말 찾기 · D-SIM-02
 - 앱의 BLE 광고 검색을 대신합니다. 시민과 배송기사가 부릅니다. 앱 사용자의 위치는 보지 않습니다. 가상 단말의 상태는 바뀌지 않습니다.
-- `candidateId`는 불투명 문자열이고 앱은 해석하지 않습니다. 진짜와 가짜 후보를 번호로 가릴 수 없게 만듭니다. 앱은 `order` 순서로 API-SIM-13~15에 이 값을 담습니다.
+- `candidateId`는 불투명 문자열이고 앱은 해석하지 않습니다. 진짜와 가짜 후보를 번호로 가릴 수 없게 만듭니다. 앱은 `order` 순서로 API-SIM-13~15에 이 값을 담습니다. 번호는 저장하지 않고 가상 단말 번호를 암호화해 만듭니다(ERD 2장). 배포 비밀값을 바꾸면 이전 번호는 없는 후보가 되고 앱이 다시 찾습니다.
+- `rssi`는 모든 후보가 같은 고정값입니다. 설정 `moduta.simulator.ble.rssi`(기본 -60)(안)로 바꿉니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -758,6 +759,8 @@ Authorization: Bearer <access-token>
 - POST `/me/simulator/candidates/{candidateId}/permit-tokens` · F-SIM-07 단말 응답 주기 · D-SIM-02, D-SIM-05, D-SIM-31, Rent D-RNT-81
 - 앱이 rental에서 받은 허가 토큰을 후보에 보내고 서명된 단말 응답을 받습니다. 시민과 배송기사가 부릅니다. 대여 요청·임시잠금 해제 용도면 단말 난수(10초)와 단말 임시 키(D-SIM-30)가 생기고, 해제를 실행하지 않은 같은 요청 번호로 다시 오면 이전 난수와 임시 키를 버립니다. 상태 확인 용도면 난수를 내지 않습니다(A1).
 - 이미 해제를 실행한 요청 번호로 다시 오면 `OK`로 답하되 난수와 임시 키를 내지 않고, 그 요청의 해제 실행과 결과를 `recentEvents[]`에 담습니다(A2, D-SIM-31). `issueNo`는 이번에 받은 허가 토큰의 값입니다. 앱은 이 응답도 그대로 rental에 보냅니다.
+- `recentEvents[]`에는 지금 답하는 요청의 사건만 담습니다. 이미 해제를 실행한 요청이 아니면 빈 배열입니다. 다른 대여의 사건은 이 응답에 평문으로 싣지 않고, rental이 아직 확인하지 않았으면 `sealedRecords`로만 전달합니다(D-SIM-39).
+- 가짜 후보는 허가 토큰을 같은 방식으로 확인하고 다른 키로 서명해 답합니다. 진짜 가상 단말의 난수와 해제 기록은 바꾸지 않고 `sealedRecords`는 null입니다(D-SIM-40). 서명 불일치 재현은 단말 응답의 서명만 다른 키로 하고 `sealedRecords`의 서명은 원래 키로 합니다(D-SIM-25).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -815,6 +818,7 @@ Content-Type: application/json
 - POST `/me/simulator/candidates/{candidateId}/permits` · F-SIM-08 허가값으로 잠금 풀기 · D-SIM-05, D-SIM-18
 - 앱이 rental에서 받은 허가값을 전달하면 가상 단말이 확인하고 잠금을 풉니다. 시민만 부릅니다. 해제 실행과 해제 결과는 S1 사건 기록 보내기로 rental에도 갑니다. 응답은 rental의 확인을 기다리지 않습니다.
 - 단말 난수는 한 번만 실행됩니다. 같은 허가값이 두 pod에 동시에 와도 한쪽만 잠금을 엽니다. 이미 실행한 허가값이 다시 오면 `REJECTED`이고 저장한 해제 결과를 다시 돌려주지 않습니다(E6, D-SIM-26). 첫 응답을 놓친 앱은 단말 응답(API-SIM-13)의 최근 해제 기록으로 확인합니다(Rent F-RNT-01 A1). 그 결과는 상태 보고의 최근 해제 실행 기록으로도 rental에 전달됩니다.
+- 확인은 서명·식별번호·용도(E1), 단말 난수와 기한(E2·E6), 세션 키(E7), 해제 안 됨 재현(E4) 순서입니다. 허가값의 `ackSeq`는 잠금을 여는 트랜잭션에서만 반영하므로, `OK`가 아니면 미전송 사건도 그대로입니다(D-SIM-40). 미실행 증명은 서명 불일치 재현 중에도 원래 키로 서명합니다(D-SIM-25).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -825,7 +829,7 @@ Content-Type: application/json
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | `OK` 잠금을 풀고 해제 결과를 줌. 해제 센서 오류 재현이면 `OK`이고 해제 결과의 내용이 센서 오류임(E5). `REJECTED` 서명·식별번호·용도가 맞지 않거나(E1) 세션 키를 풀 수 없어(E7) 잠금을 풀지 않음, 단말 난수를 확인할 수 없어 증명 없이 거절(E2), 또는 이미 실행한 허가값(E6). `NOT_EXECUTED` 단말 난수가 10초를 지나 풀지 않았고 미실행 증명을 줌(E2). `NO_RESPONSE` BLE 응답 없음 재현(E3), 해제 안 됨 재현으로 이전 세션을 그대로 두고 답하지 않음(E4), 없는 후보나 식별번호를 뗀 가상 단말 |
+| 200 | data.result | string | N | `OK` 잠금을 풀고 해제 결과를 줌. 해제 센서 오류 재현이면 `OK`이고 해제 결과의 내용이 센서 오류임(E5). `REJECTED` 서명·식별번호·용도가 맞지 않거나(E1) 세션 키를 풀 수 없어(E7) 잠금을 풀지 않음, 단말 난수를 확인할 수 없어 증명 없이 거절(E2), 또는 이미 실행한 허가값(E6). `NOT_EXECUTED` 단말 난수가 10초를 지나 풀지 않았고 미실행 증명을 줌(E2). `NO_RESPONSE` BLE 응답 없음 재현이나 가짜 후보(E3), 해제 안 됨 재현으로 이전 세션을 그대로 두고 답하지 않음(E4), 없는 후보나 식별번호를 뗀 가상 단말 |
 | 200 | data.unlockResult | object | Y | 서명된 해제 결과 사건(`UNLOCK_RESULT`, `content.result`가 `OPEN_CONFIRMED` 열림 확인 또는 `SENSOR_ERROR` 센서 오류). `OK`일 때만. `signedPayload`, `signature` |
 | 200 | data.notExecutedProof | object | Y | 요청 번호·허가값과 그 단말 난수에 묶인 서명된 미실행 증명. `NOT_EXECUTED`일 때만. `signedPayload`, `signature`. 푼 항목은 Rent API 명세서 1.3(`purpose`, `bikeNo`, `requestId`, `deviceNonce`, `permitRef`, `bootNo`, `elapsedMs`)이고, `permitRef`는 요청으로 받은 `permit.signature`의 Base64 문자열 그대로(88자)임(D-SIM-28). 앱은 rental에 `kind = NOT_EXECUTED_PROOF`로 전달하고 Rent F-RNT-01 A1로 감 |
 
@@ -864,7 +868,8 @@ Content-Type: application/json
 
 - POST `/me/simulator/candidates/{candidateId}/session-requests` · F-SIM-09 세션 키 요청 처리 · D-SIM-12, D-SIM-18, D-SIM-27, D-SIM-28
 - 앱이 세션 키로 임시잠금 해제, 세션 종료(A1), 잠금 결과 받기(A2)를 요청합니다. 시민만 부릅니다. 해제와 세션 종료는 지금 유효한 세션 키로만, 잠금 결과 받기는 그 마지막 잠금에 묶인 키로만 받아 줍니다.
-- 이미 열린 단말의 임시잠금 해제, 이미 버린 세션의 종료는 조건이 맞지 않아 다시 실행되지 않습니다. 잠금 결과 받기는 상태를 바꾸지 않아 몇 번이든 같은 값을 줍니다.
+- 이미 열린 단말의 임시잠금 해제는 `REJECTED`(E3), 이미 버린 세션의 종료는 `NO_SESSION`(E1)이고 요청을 기록하지 않습니다(D-SIM-40). 잠금 결과 받기는 상태를 바꾸지 않아 몇 번이든 같은 값을 줍니다.
+- 임시잠금 해제와 세션 종료는 이미 기록한 요청(A3), 세션 없음(E1), 대여 번호와 증명(E3), 세션 유효 시간(E2), 이미 열린 단말(E3) 순서로 확인합니다.
 - **요청 증명 `proof`의 계산(D-SIM-27).** 앱은 새 요청마다 보안 난수 `N` 16바이트를 만들고 아래대로 계산합니다. `K`는 그 세션의 `sessionKey`(API-RNT-03·08)를 Base64로 푼 바이트, `rentalId`는 대여 번호(API-RNT-03 응답의 `rentRequestId`와 같은 값이고 허가값의 `rentalId`. API-RNT-08로 다시 허가받아도 임시잠금 해제 요청 번호로 바꾸지 않음), `LF`는 한 바이트 `0x0A`, `||`는 바이트 연결입니다. HMAC-SHA-256의 32바이트 결과를 그대로 쓰므로 `proof`는 48바이트를 표준 Base64로 적은 64자입니다. 세션 키는 요청에 싣지 않습니다.
 
 ```text
@@ -886,7 +891,7 @@ proof = Base64(N || tag)
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | `OK` 처리하고 증거를 줌. 해제 센서 오류 재현이면 `OK`이고 임시잠금 해제 사건의 내용이 센서 오류임(E5). `NO_SESSION` 세션 없음(재부팅으로 버린 경우 포함). 앱은 Rent F-RNT-04 A1 예비 경로로 감(E1). `SESSION_EXPIRED` 세션 유효 시간이 지나 해제를 거부(E2). `REJECTED` 증명이 세션 키와 맞지 않음, 이미 쓴 난수가 다른 요청 종류나 다른 태그로 다시 옴, 잠금 결과 받기에 맞는 마지막 잠금 결과가 없음(E3). `NO_RESPONSE` BLE 응답 없음 재현(E4), 없는 후보나 식별번호를 뗀 가상 단말 |
+| 200 | data.result | string | N | `OK` 처리하고 증거를 줌. 해제 센서 오류 재현이면 `OK`이고 임시잠금 해제 사건의 내용이 센서 오류임(E5). `NO_SESSION` 세션 없음(재부팅으로 버린 경우 포함). 앱은 Rent F-RNT-04 A1 예비 경로로 감(E1). `SESSION_EXPIRED` 세션 유효 시간이 지나 해제를 거부(E2). `REJECTED` 증명이 세션 키와 맞지 않음, 이미 쓴 난수가 다른 요청 종류나 다른 태그로 다시 옴, 잠금 결과 받기에 맞는 마지막 잠금 결과가 없음, 이미 열린 단말의 임시잠금 해제(E3). `NO_RESPONSE` BLE 응답 없음 재현이나 가짜 후보(E4), 없는 후보나 식별번호를 뗀 가상 단말 |
 | 200 | data.evidenceType | string | Y | `OK`일 때 준 증거. `TEMP_UNLOCK` 임시잠금 해제 사건, `SESSION_END` 세션 종료 증거, `LOCK_RESULT` 마지막 잠금 결과 |
 | 200 | data.evidenceKind | string | Y | 앱이 API-RNT-04에 전달할 때의 `kind`. 임시잠금 해제 사건과 잠금 결과는 `EVENT`, 세션 종료 증거는 `DEVICE_RESPONSE` |
 | 200 | data.evidence | object | Y | 서명된 증거. `signedPayload`, `signature`. 잠금 결과는 rental에 보낸 것과 같은 바이트. 같은 `proof`가 다시 오면 처음 준 것과 같은 바이트. 세션 종료 증거를 푼 항목에는 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없음 |
@@ -1213,7 +1218,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632504
 
 | 제공 서비스 | 기능 | 상대 문서·API 번호 | 쓰는 목적 | 무응답 처리 |
 |---|---|---|---|---|
-| 지역 rental(Gateway의 `/device`를 거침) | Rent F-RNT-16 단말 메시지 수신 | [API-RNT-11](../rental/Rent_API명세서.md#api-rnt-11) 단말 사건 기록 수신<br>POST `/device/rental/bikes/{bikeNo}/events` | S1 사건 기록 보내기. 미전송 사건을 순번 순으로 한 번에 100건(안)까지 보내고, 응답의 `ackSeq`까지 지움 | 미전송 사건으로 두고 1분 뒤 다시(S1 E2). 401 `RNT_DEVICE_SIGNATURE_INVALID`, 404 `RNT_BIKE_NOT_FOUND`, Gateway의 410도 확인 순번을 받지 못한 것이라 같게 다시 보냄 |
+| 지역 rental(Gateway의 `/device`를 거침) | Rent F-RNT-16 단말 메시지 수신 | [API-RNT-11](../rental/Rent_API명세서.md#api-rnt-11) 단말 사건 기록 수신<br>POST `/device/rental/bikes/{bikeNo}/events` | S1 사건 기록 보내기. 미전송 사건을 순번 순으로 한 번에 100건(안)까지 보내고, 응답의 `ackSeq`까지 지움. 확인 순번이 나아갔고 사건이 남았으면 바로 이어서 보냄 | 3초(안)를 기다려 답이 없으면 미전송 사건으로 두고 1분 뒤 다시(S1 E2). 401 `RNT_DEVICE_SIGNATURE_INVALID`, 404 `RNT_BIKE_NOT_FOUND`, Gateway의 410도 확인 순번을 받지 못한 것이라 같게 다시 보냄 |
 | 지역 rental(Gateway의 `/device`를 거침) | Rent F-RNT-16 단말 메시지 수신 | [API-RNT-12](../rental/Rent_API명세서.md#api-rnt-12) 단말 상태 보고 수신<br>POST `/device/rental/bikes/{bikeNo}/status-reports` | F-SIM-10 상태 보고 보내기. 미전송 사건이 있으면 `events`에 함께 실음. 응답의 `ackSeq`까지 지움 | 다시 보내지 않고 다음 10분 주기에 최신값(F-SIM-10 E3). 오류 응답도 같음 |
 | 지역 bike | Bike F-BIK-08 사본 대조용 조회 | [API-BIK-16](../bike/Bike_API명세서.md#api-bik-16) 자전거 식별번호·버전 목록 | F-SIM-11 자산 사본 반영 5단계. 지자체의 번호·버전 목록을 자전거 사본과 비교 | 그 지자체는 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시(F-SIM-11 E4) |
 | 지역 bike | Bike F-BIK-08 사본 대조용 조회 | [API-BIK-17](../bike/Bike_API명세서.md#api-bik-17) 지정한 자전거 사본 대조 | 없거나 버전이 낮은 자전거만 200건씩 받아 EV-BIK-01과 같게 반영 | 위와 같음 |

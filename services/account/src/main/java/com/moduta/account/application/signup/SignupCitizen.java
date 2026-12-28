@@ -34,7 +34,13 @@ public class SignupCitizen {
     public record Consent(String flowType, String flowId, String presentationId, List<PolicyClient.Choice> choices) {}
 
     public record Command(
-            String signupProof, String phone, String loginId, String password, String name, Consent consent) {
+            String signupProof,
+            String phone,
+            String loginId,
+            String password,
+            String name,
+            @Nullable String birthDate,
+            Consent consent) {
         @Override
         public String toString() {
             return "Signup[redacted]";
@@ -58,7 +64,8 @@ public class SignupCitizen {
         }
     }
 
-    record Input(String proof, String phone, String login, String name, String hash, Consent consent) {
+    record Input(
+            String proof, String phone, String login, String name, String birthDate, String hash, Consent consent) {
         @Override
         public String toString() {
             return "Signup[redacted]";
@@ -68,6 +75,7 @@ public class SignupCitizen {
     private Input validate(Command c) {
         String phone = AccountInputs.phone(c.phone()), login = AccountInputs.login(c.loginId());
         AccountInputs.password(c.password());
+        String birthDate = AccountInputs.birthDate(c.birthDate());
         var consent = c.consent();
         if (c.signupProof() == null
                 || c.signupProof().isBlank()
@@ -89,8 +97,9 @@ public class SignupCitizen {
                     || x.itemCode().isBlank()
                     || x.isAgreed() == null) throw ACC_INVALID_REQUEST.failure();
         var name = c.name().strip();
+        // 완료 증표의 기존 해시는 유지한다. 사용 중인 신청의 생년월일은 프로필의 별도 HMAC으로 확인한다.
         String hash = AccountInputs.digest(json.writeValueAsString(List.of(login, name, consent)));
-        return new Input(AccountInputs.digest(c.signupProof()), phone, login, name, hash, consent);
+        return new Input(AccountInputs.digest(c.signupProof()), phone, login, name, birthDate, hash, consent);
     }
 
     public Result execute(Command command) {
@@ -185,13 +194,9 @@ public class SignupCitizen {
             var app = existing.get();
             if (app.done()) {
                 if (!completed(app.id(), app.request())) throw ACC_SIGNUP_PROOF_INVALID.failure();
-            } else if (!passwords.matches(
-                    password,
-                    jdbc.sql("SELECT password_hash FROM account WHERE account_id=? AND status='JOINING'")
-                            .param(app.id())
-                            .query(String.class)
-                            .optional()
-                            .orElseThrow(ACC_SIGNUP_PROOF_INVALID::failure))) throw ACC_SIGNUP_PROOF_INVALID.failure();
+            } else if (!passwords.matches(password, accounts.pendingPasswordHash(app.id(), i.phone(), i.birthDate()))) {
+                throw ACC_SIGNUP_PROOF_INVALID.failure();
+            }
             return existing;
         }
         var owner = phones.owner(phone, now);
@@ -215,7 +220,7 @@ public class SignupCitizen {
                         .params(id, i.login(), passwords.hash(password))
                         .update()
                 != 1) throw ACC_LOGIN_ID_TAKEN.failure();
-        accounts.profile(id, phone, i.phone(), i.name(), now);
+        accounts.profile(id, phone, i.phone(), i.name(), i.birthDate(), now);
         jdbc.sql(
                         "UPDATE signup_proof SET status='IN_USE',account_id=?,signup_request_id=?,presentation_id=?,input_hash=?,selection=?::jsonb WHERE proof_hash=?")
                 .params(

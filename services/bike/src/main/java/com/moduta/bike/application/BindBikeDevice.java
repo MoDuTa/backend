@@ -57,8 +57,7 @@ public class BindBikeDevice {
                     if (slot.keyState().equals("PREVIOUS")) {
                         var expiry =
                                 Objects.requireNonNull(slot.expiresAt()).withOffsetSameInstant(ZoneOffset.ofHours(9));
-                        throw new BusinessException(
-                                BIK_PREVIOUS_KEY_ACTIVE, "직전 키 만료 시각 " + expiry + " 이후에 교체할 수 있습니다.");
+                        throw new BusinessException(BIK_PREVIOUS_KEY_ACTIVE, expiry + "부터 일반 교체가 가능합니다.");
                     }
                 }
             }

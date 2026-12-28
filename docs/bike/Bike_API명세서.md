@@ -2047,7 +2047,7 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 | BIK_BINDING_CONFLICT | 409 | 최신 단말 연결을 확인해 주세요. | API-BIK-07 F-BIK-03 E1<br>API-BIK-20 F-BIK-03 E1 | 최신 정보로 새 요청 |
 | BIK_KEY_REVOKED | 409 | 사용이 중단된 공개키입니다. | API-BIK-07 F-BIK-03 E1 | 새 공개키로 새 요청 |
 | BIK_SETUP_FAILED | 409 | 단말에 식별번호를 다시 설정해 주세요. | API-BIK-07 F-BIK-03 E2 | 일반 설정은 같은 키로 재시도. 분실·탈취 시 새 키로 API-BIK-20 호출 |
-| BIK_PREVIOUS_KEY_ACTIVE | 409 | 이전 키 만료 시각부터 다시 교체할 수 있습니다. | API-BIK-07 F-BIK-03 E4 | 메시지에 표시한 만료 시각 이후 새 키 |
+| BIK_PREVIOUS_KEY_ACTIVE | 409 | 이전 키 만료 시각부터 다시 교체할 수 있습니다. | API-BIK-07 F-BIK-03 E4 | 메시지에 표시한 만료 시각부터 새 키 |
 | BIK_TASK_MISMATCH | 409 | 선택한 작업의 자전거와 센터를 확인해 주세요. | API-BIK-09 F-BIK-04 E1 | 작업 재확인 |
 | BIK_SUBMISSION_CONFLICT | 409 | 기존 제출 내용과 작업 상태를 확인해 주세요. | API-BIK-09 F-BIK-04 E5 | API-BIK-21 재조회. E7 확인 번호 불일치도 자동 재제출 금지 |
 | BIK_INVALID_SELECTION | 409 | 최신 점검 사유를 다시 선택해 주세요. | API-BIK-09 F-BIK-04 E6 | 전체 거절, 목록 재조회 후 새 제출 |
@@ -2104,6 +2104,7 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 | --- | --- | --- | --- |
+| API-BIK-07 성공은 단말 연결 저장을 뜻한다. 관리자는 가동을 재개하기 전에 EV-BIK-01 자전거 자산 변경 이벤트의 발행 완료를 어디에서 어떻게 확인할 것인가? | API-BIK-07, EV-BIK-01 | 운영·관리자 웹 | 미정 |
 | 서로 다른 지자체에서 단말 번호나 공개키가 겹치면 어느 연결을 허용할 것인가? 중복·분실·탈취 이력은 누가 어떤 공통 원본으로 대조할 것인가? [Simulator ERD 7장](../simulator/Simulator_ERD.md#7-미정)에서 제시한 ‘자전거 식별번호가 작은 쪽만 연결’은 제안이다. | API-BIK-07·13·14·20, EV-BIK-01 | 단말 운영·Simulator·Rental | 여러 지자체에 단말을 배정하기 전 |
 
 ## 부록. 후속 작업과 검증
