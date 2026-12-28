@@ -68,6 +68,9 @@ class GatewayContractTest {
             }
         }
         assertThat(documented).isNotEmpty().isEqualTo(rules.keySet()).isEqualTo(used);
+        assertThat(rules.get("RT-GWY-07").timeoutSeconds())
+                .as("F-GWY-03 단말 메시지 응답 대기(초)")
+                .isEqualTo(10);
     }
 
     @Test
