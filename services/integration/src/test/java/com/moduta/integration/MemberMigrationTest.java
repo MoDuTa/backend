@@ -86,11 +86,50 @@ class MemberMigrationTest {
        VALUES ('req','m','o','ACCOUNT',repeat('b',64),'batch',1,now(),'HELD',?,now())
        """).param(reason).update();
         assertThat(db.sql("""
+        INSERT INTO recovery_task(task_id,target_kind,target_ref,step_code,status,reason_code)
+        VALUES ('task','MEMBER','m','ACCOUNT','PAUSED',?)
+        """).param(reason).update()).isOne();
+        assertThat(db.sql("""
         INSERT INTO transfer_request(request_id,member_id,origin_id,account_request_id,purpose,request_hash,
         close_reason,status,close_type,first_sent_at,attempt_no,responded_at,finalized_at)
         VALUES ('close','m','o','req','MEMBER_CLOSE',repeat('c',64),'POST_OPEN_REVOKED','STORED',
         'REQUEST_CLOSED',now(),1,now(),now())
         """).update()).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 PASS 보류는 최초 연결 통지에서만 회원번호를 채운다")
+    void passFirstLink() {
+        unlinked(false);
+        db.sql("UPDATE migration_member SET status='HELD',hold_reason='ITG_PASS_REQUIRED'")
+                .update();
+        db.sql("""
+        INSERT INTO transfer_request(request_id,member_id,origin_id,purpose,request_hash,batch_key,attempt_no,
+        first_sent_at,status,reason_code,responded_at)
+        VALUES ('req','m','o','ACCOUNT',repeat('b',64),'batch',1,now(),'HELD','ITG_PASS_REQUIRED',now())
+        """).update();
+        tx.executeWithoutResult(s -> {
+            assertThat(db.sql("""
+          UPDATE member_origin SET user_id='u',is_first_login_pending=false,first_login_source='EVENT',
+          first_login_confirmed_at=now(),first_login_completed_at=now()
+          WHERE user_id IS NULL AND terminated_at IS NULL AND origin_id IN
+           (select origin_id from transfer_request where request_id='req' and reason_code='ITG_PASS_REQUIRED')
+          """).update()).isOne();
+            assertThat(db.sql(
+                                    "UPDATE transfer_request SET status='STORED',reason_code=NULL,account_result='LINKED',result_ref='u',finalized_at=now() WHERE request_id='req'")
+                            .update())
+                    .isOne();
+            assertThat(db.sql("UPDATE migration_member SET status='KEEPING',hold_reason=NULL WHERE member_id='m'")
+                            .update())
+                    .isOne();
+        });
+        assertThat(db.sql("SELECT user_id FROM member_origin WHERE first_login_source='EVENT'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("u");
+        assertThatThrownBy(
+                        () -> db.sql("UPDATE member_origin SET user_id='other'").update())
+                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     private MigrationFixtures setup(String since) {

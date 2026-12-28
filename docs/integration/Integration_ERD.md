@@ -8,7 +8,7 @@
 
 ## 1. 전체 그림
 
-회원 이관 방식은 하나다. 기존 기관이 종료 전에 회원에게 이전 사실과 거부 방법을 알리고, 거부한 회원을 거부 마감일의 마감 명단(`ROSTER`)에서, 그 뒤 거부·철회·탈퇴한 회원과 그 회원의 이용권·대여·지갑 자료를 종료 확정본(`FINAL`)에서 뺀다. Integration은 마감 명단의 전원을 지자체 준비 상태에서 Account에 미리 등록하고, 종료 확정본으로 마감 뒤 가입한 회원을 추가 등록하며 빠진 회원을 종료 요청(`MEMBER_CLOSE`)으로 닫는다(D-ITG-49). 이용권·마일리지·완료 대여 이력은 서비스 개시(`tenant_state.service_opened_at`) 뒤 첫 로그인 대기가 아닌 회원 것만 보내고(D-ITG-50), 개시 뒤 3년(가정)이 되면 기한 내 첫 로그인 여부를 다시 확인해 파기 또는 후속 처리를 결정한다(D-ITG-51·58). 회원의 수락 여부나 그 시각은 받지 않는다. `migration_member`에는 종료 확정본 뒤 정정본 REVOKED로 확인한 철회 시각을 두고 해당 건을 WITHDRAWN으로 종료한다. Account는 원천별로 정상 연결·가입 대기·PASS 보류 등을 구분한다. 원본에 있는 이름·생년월일의 대조가 불가능하거나 불일치하거나 가입·탈퇴 처리 중이면 해당 회원만 보류한다.
+회원 이관 방식은 하나다. 기존 기관이 종료 전에 회원에게 이전 사실과 거부 방법을 알리고, 거부한 회원을 거부 마감일의 마감 명단(`ROSTER`)에서, 그 뒤 거부·철회·탈퇴한 회원과 그 회원의 이용권·대여·지갑 자료를 종료 확정본(`FINAL`)에서 뺀다. Integration은 마감 명단의 전원을 지자체 준비 상태에서 Account에 미리 등록하고, 종료 확정본으로 마감 뒤 가입한 회원을 추가 등록하며 빠진 회원을 종료 요청(`MEMBER_CLOSE`)으로 닫는다(D-ITG-49). 이용권·마일리지·완료 대여 이력은 서비스 개시(`tenant_state.service_opened_at`) 뒤 첫 로그인 대기가 아닌 회원 것만 보내고(D-ITG-50), 개시 뒤 3년(가정)이 되면 기한 내 첫 로그인 여부를 다시 확인해 파기 또는 후속 처리를 결정한다(D-ITG-51·58). 회원의 수락 여부나 그 시각은 받지 않는다. `migration_member`에는 종료 확정본 뒤 정정본 REVOKED로 확인한 철회 시각을 두고 해당 건을 WITHDRAWN으로 종료한다. Account는 원천별로 정상 연결·가입 대기·PASS 보류 등을 구분한다. 원본에 있는 이름·생년월일의 대조가 불가능하거나 불일치하거나 탈퇴 처리 중이면 해당 회원만 보류한다. 가입 중은 WAITING으로 정상 접수한다.
 
 자산 등록은 `asset_submission`에서 파일·행·시도별로 확인한다. 회원 이관은 `migration`에서 원천 회원과 승계 항목, 저장 요청을 따라간다. 같은 원본이 다른 파일로 다시 도착할 수 있어 원본 식별 기록과 파일별 검증 결과를 구분했다. 정책 초안은 `policy_delivery`에 지역별 전달 차수와 접수 근거만 남긴다.
 
@@ -1163,7 +1163,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `migration_item`·`transfer_request`의 HELD 공통 | TRANSFER_BLOCKED, TRANSFER_CONFLICT, TRANSFER_TIMEOUT, TERMS_UNSUPPORTED, RENTAL_COPY_PENDING, PASS_WITHDRAWAL_PENDING, TRANSFER_RESULT_INVALID, COUNT_MISMATCH, RESULT_MISMATCH, COMPARISON_PENDING, HANDOVER_PENDING, REQUEST_UNRECOVERABLE, RECOVERY_STOPPED, RETRY_EXHAUSTED, WALLET_HELD |
 | `migration_item`의 HELD 추가 | SCHEMA_INVALID, CLOSE_CHECK_FAILED, RENTAL_MAPPING_UNKNOWN, MEMBER_CONFLICT |
 | `transfer_request`의 HELD 추가 | ACCOUNT_DEFERRED, PHONE_INVALID, NAME_MISMATCH, BIRTH_DATE_INVALID, BIRTH_DATE_MISMATCH, IDENTITY_INCOMPLETE, MEMBER_CONFLICT, ACCOUNT_REPLY_MISSING, PRECHECK_INCOMPLETE, MEMBER_CLOSE_REJECTED, FIRST_LOGIN_MISMATCH |
-| `recovery_task`의 PAUSED | API 6.2의 작업 사유 중 신규 접수 거절(INTAKE_DENIED)·무시한 통지(CHANGE_IGNORED)를 제외한 코드. 원인이 남은 작업에만 사용 |
+| `recovery_task`의 PAUSED | API 6.2의 작업 사유 중 신규 접수 거절(INTAKE_DENIED)·무시한 통지(CHANGE_IGNORED)를 제외한 코드. 원인이 남은 작업에만 사용. ITG_PASS_REQUIRED는 기존 작업을 멈출 때만 사용하며 고객센터 상태를 조회하는 새 작업은 만들지 않는다 |
 
 | 조건 | 다음 처리 |
 |---|---|
