@@ -345,8 +345,8 @@ Content-Type: application/json
     "flowId": "0193d4e7-1da0-7fa4-a501-f4c7b1632101",
     "presentationId": "0193d4e7-1da0-7fa4-a501-f4c7b1632102",
     "choices": [
-      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632151", "itemCode": "TERMS_REQUIRED", "isAgreed": true },
-      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632152", "itemCode": "PRIVACY_REQUIRED", "isAgreed": true }
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632151", "itemCode": "TERMS_OF_SERVICE", "isAgreed": true },
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632152", "itemCode": "LOCAL_POLICY", "isAgreed": true }
     ]
   }
 }
@@ -939,8 +939,8 @@ Content-Type: application/json
     "flowId": "0193d4e7-1da0-7fa4-a501-f4c7b1632121",
     "presentationId": "0193d4e7-1da0-7fa4-a501-f4c7b1632122",
     "choices": [
-      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632151", "itemCode": "TERMS_REQUIRED", "isAgreed": true },
-      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632152", "itemCode": "PRIVACY_REQUIRED", "isAgreed": true }
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632151", "itemCode": "TERMS_OF_SERVICE", "isAgreed": true },
+      { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632152", "itemCode": "LOCAL_POLICY", "isAgreed": true }
     ]
   }
 }
