@@ -1195,6 +1195,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 404 | FOP_DRIVER_NOT_FOUND | 사본에 없는 기사 | F-FOP-11 2단계 |
+| 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음(비활성 세션 위치 수집 차단) | NF-FOP-02 |
 
 ```http
 GET /driver/field-ops/route HTTP/1.1
@@ -1264,6 +1265,7 @@ X-Tenant-ID: 001
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 404 | FOP_DRIVER_NOT_FOUND | 사본에 없는 기사 | F-FOP-11 2단계 |
+| 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음(비활성 세션 위치 수집 차단) | NF-FOP-02 |
 
 ```http
 PUT /driver/field-ops/location HTTP/1.1
@@ -1300,7 +1302,7 @@ Content-Type: application/json
 |---|---|---|---|
 | 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음 | F-FOP-06 사전 조건 |
 | 404 | FOP_VISIT_NOT_FOUND | 없거나 본인 배정이 아닌 방문 | F-FOP-06 E1 |
-| 409 | FOP_VISIT_NOT_PLANNED | 이미 `작업 중`·`완료`·`취소`된 방문. 방문 순서를 새로 고침 | F-FOP-06 E1 |
+| 409 | FOP_VISIT_NOT_PLANNED | 이미 `작업 중`·`완료`·`취소`된 방문이거나 대여소(`STATION`) 방문이 아님. 방문 순서를 새로 고침 | F-FOP-06 E1 |
 | 409 | FOP_SCAN_PENDING | 이 방문에 `처리 중` 스캔이 남음 | F-FOP-06 E1, D-FOP-35 |
 
 ```http
@@ -1418,7 +1420,7 @@ X-Tenant-ID: 001
 | 200 | data.status | string | N | CONFIRMED 확정, PROCESSING 처리 중(결과 미확정. 성공으로 표시하지 않음), FAILED 실패 |
 | 200 | data.failCode | string | Y | 실패 사유. 실패일 때만 |
 | 200 | data.rentalStationStatus | string | Y | `STATION_NOT_OPERATING`일 때 rental이 `stationStatus`로 답한 대여소 운영 상태(WAIT_INSTALL, PAUSED, CLOSED). rental 사본에 없는 대여소는 WAIT_INSTALL |
-| 200 | data.loadType | string | Y | 확정 뒤 이 자전거의 적재 구분. NORMAL, BROKEN. 적재와 무관하면 null |
+| 200 | data.loadType | string | Y | 확정 뒤 이 자전거의 적재 구분. NORMAL, BROKEN. 미확정(`PROCESSING`)·실패(`FAILED`)이거나 적재와 무관하면 null |
 | 200 | data.isInspection | boolean | N | 수거 응답이 점검이어서 고장 적재로 실었으면 true. 정상 재배치 실적에서 뺌 |
 | 200 | data.isReclassified | boolean | N | 점검 거절로 정상 적재를 고장으로 바꿨으면 true |
 | 200 | data.visitId | string | Y | 방문 번호 |
@@ -1444,6 +1446,7 @@ X-Tenant-ID: 001
 | 409 | FOP_VISIT_CANCELED | 첫 QR 전에 10분 재계산으로 취소된 방문. 다음 목적지로 이동 | S1 E2, F-FOP-07 E1 |
 | 409 | FOP_OTHER_VISIT_WORKING | 다른 대여소의 `작업 중` 방문이 완료되지 않음. 그 방문을 완료한 뒤 스캔 | S1 E2, F-FOP-07 E2 |
 | 409 | FOP_LOAD_LIMIT_EXCEEDED | 정상 + 고장 + 처리 중이 15대를 넘음 | S1 E2, F-FOP-07 E2 |
+| 409 | FOP_CENTER_MISMATCH | 소속 센터가 아닌 곳에서 CENTER_LOAD | F-FOP-07 A1 |
 | 409 | FOP_BIKE_SCAN_PENDING | 같은 자전거의 다른 스캔이 `처리 중` | S1 E2(중복 위험) |
 | 409 | FOP_SCAN_KEY_CONFLICT | 같은 `scanId`로 다른 내용을 보냄 | S1 E2(중복 위험) |
 | 200 | (응답 값) status=FAILED | rental이 미반영 실패로 답함. `failCode`로 구분 | S1 E3, F-FOP-07 E1·E4 |
@@ -1531,7 +1534,7 @@ Content-Type: application/json
     "status": "FAILED",
     "failCode": "STATION_NOT_OPERATING",
     "rentalStationStatus": "PAUSED",
-    "loadType": "NORMAL",
+    "loadType": null,
     "isInspection": false,
     "isReclassified": false,
     "visitId": "0193d4e7-1da0-7fa4-a501-f4c7b1632071",
@@ -2504,7 +2507,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | FOP_BEFORE_DEPARTURE_TIME | 409 | 당일 첫 재배치 출발 시각 30분 전 이전에는 업무를 시작할 수 없습니다. | API-FOP-20 F-FOP-05 E4·D-FOP-37 | 업무 시작 가능 시각 뒤 |
 | FOP_VISIT_NOT_COMPLETED | 409 | 작업 중인 대여소가 있습니다. 대여소 작업 완료를 먼저 눌러 주세요. | API-FOP-21 F-FOP-05 E2 | 완료 뒤 |
 | FOP_SCAN_PENDING | 409 | 확인 중인 스캔이 있습니다. 잠시 뒤 다시 시도해 주세요. | API-FOP-11 F-FOP-03 E1 · API-FOP-21 F-FOP-05 E2 · API-FOP-24 F-FOP-06 E1 · API-FOP-29 F-FOP-07 E3 | 스캔 확정 뒤 |
-| FOP_SESSION_NOT_ACTIVE | 409 | 업무 시작 뒤에 할 수 있습니다. | API-FOP-24 · API-FOP-26·27·28·30·31 S1 E2 · API-FOP-32 | 업무 시작 뒤 |
+| FOP_SESSION_NOT_ACTIVE | 409 | 업무 시작 뒤에 할 수 있습니다. | API-FOP-23·24 · API-FOP-26·27·28·30·31 S1 E2 · API-FOP-32 | 업무 시작 뒤 |
 | FOP_VISIT_NOT_PLANNED | 409 | 건너뛸 수 없는 방문입니다. 방문 순서를 새로 고쳐 주세요. | API-FOP-24 F-FOP-06 E1 | 새로 고침 뒤 |
 | FOP_VISIT_CANCELED | 409 | 취소된 대여소입니다. 다음 목적지로 이동해 주세요. | API-FOP-26·27 S1 E2·F-FOP-07 E1 · API-FOP-30 F-FOP-08 E1 | 안 함 |
 | FOP_OTHER_VISIT_WORKING | 409 | 이전 대여소 작업이 완료되었나요? 완료한 뒤 스캔해 주세요. | API-FOP-26·27 S1 E2·F-FOP-07 E2 · API-FOP-30·31 F-FOP-08 E1 | 이전 방문 완료 뒤 |
@@ -2512,7 +2515,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | FOP_SCAN_KEY_CONFLICT | 409 | 스캔 정보가 맞지 않습니다. 다시 스캔해 주세요. | API-FOP-26·27·28·30·31 S1 E2 | 새 스캔으로 |
 | FOP_BROKEN_BIKE_NOT_DEPLOYABLE | 409 | 고장 자전거는 대여소에 배치할 수 없습니다. 센터에 하차해 주세요. | API-FOP-27 F-FOP-07 E2 | 안 함 |
 | FOP_BIKE_NOT_CARRIED | 409 | 싣고 있는 자전거가 아닙니다. | API-FOP-27 F-FOP-07 기본 흐름 2 · API-FOP-31 F-FOP-08 E2 | 안 함 |
-| FOP_CENTER_MISMATCH | 409 | 소속 센터에서만 할 수 있습니다. | API-FOP-27 F-FOP-07 A1 · API-FOP-31 F-FOP-08 E2 | 안 함 |
+| FOP_CENTER_MISMATCH | 409 | 소속 센터에서만 할 수 있습니다. | API-FOP-26·27 F-FOP-07 A1 · API-FOP-31 F-FOP-08 E2 | 안 함 |
 | FOP_VISIT_NOT_WORKING | 409 | 작업 중인 방문이 아닙니다. | API-FOP-29 | 새로 고침 뒤 |
 | FOP_BIKE_ALREADY_RECOVERED | 409 | 이미 회수한 자전거입니다. | API-FOP-32 F-FOP-08 E3 | 안 함 |
 | FOP_CLOSURE_NOT_APPLIED | 409 | 운영 종료가 확정된 지자체만 처리할 수 있습니다. | API-FOP-33·34 F-FOP-10 E3 | 적용 확정 뒤 |

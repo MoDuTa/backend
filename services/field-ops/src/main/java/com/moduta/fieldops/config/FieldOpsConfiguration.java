@@ -17,12 +17,13 @@ import org.springframework.web.service.registry.ImportHttpServices;
 import tools.jackson.databind.cfg.CoercionAction;
 import tools.jackson.databind.cfg.CoercionInputShape;
 
-/** F-FOP-01·02·05·11·13 지역 내부 호출과 공통 오류 매핑. */
+/** F-FOP-01·02·05·06·07·11·13 지역 내부 호출과 공통 오류 매핑. */
 @Configuration(proxyBeanMethods = false)
 @ImportHttpServices(group = "station", types = StationHttpClient.class)
 @ImportHttpServices(group = "bike", types = BikeHttpClient.class)
 @ImportHttpServices(group = "account", types = AccountHttpClient.class)
 @ImportHttpServices(group = "tenant", types = TenantHttpClient.class)
+@ImportHttpServices(group = "rental-regional", types = RentalHttpClient.class)
 class FieldOpsConfiguration {
     @Bean
     CommonErrorCodes fieldOpsCodes() {
