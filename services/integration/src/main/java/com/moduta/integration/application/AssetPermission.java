@@ -34,6 +34,29 @@ public class AssetPermission {
         return tx.execute(ignored -> save(data));
     }
 
+    private record Applied(long number, String status) {}
+
+    public void reconcile(JsonNode data, JsonNode event) {
+        tx.executeWithoutResult(ignored -> {
+            save(data);
+            if (!"APPLY".equals(event.path("changeType").asString(""))) return;
+            long number = event.path("appliedNo").asLong(-1);
+            String status = event.path("operationStatus").asString("");
+            if (number < 1 || event.path("changeNo").asLong(-1) != number)
+                throw new IllegalStateException("적용 확정 번호 불일치");
+            var current = stored().orElseThrow();
+            if (number > current.number() || (number == current.number() && !status.equals(current.status())))
+                throw new IllegalStateException("적용 확정과 지자체 사본 불일치");
+            if (number < current.number()) reserve(status, number);
+        });
+    }
+
+    private java.util.Optional<Applied> stored() {
+        return jdbc.sql("select applied_no,status from tenant_state where singleton_id=1 for update")
+                .query((rs, row) -> new Applied(rs.getLong(1), rs.getString(2)))
+                .optional();
+    }
+
     private long save(JsonNode data) {
         if (!region().equals(data.path("tenantId").asString(""))) throw new IllegalStateException("관할 불일치");
         String status = data.path("operationStatus").asString("");
@@ -46,10 +69,10 @@ public class AssetPermission {
                 || !flags.path("isAssetRegistrationAllowed").isBoolean()) throw new IllegalStateException("지자체 원본 불완전");
         var appliedAt = OffsetDateTime.parse(data.path("appliedAt").asString());
         String opened = data.path("firstActivatedAt").asString("ACTIVE".equals(status) ? appliedAt.toString() : "");
-        var before = jdbc.sql("select applied_no from tenant_state where singleton_id=1 for update")
-                .query(Long.class)
-                .optional()
-                .orElse(0L);
+        var prior = stored();
+        // 구버전 사본을 교체하기 전 종료 상태까지 포함해 빠진 작업만 복구한다.
+        prior.ifPresent(previous -> reserve(previous.status(), previous.number()));
+        long before = prior.map(Applied::number).orElse(0L);
         int saved = jdbc.sql("""
  insert into tenant_state(status,decision_flags,applied_no,applied_at,change_no,checked_at,service_opened_at,reservation_no,scheduled_status,scheduled_flags,scheduled_at)
  values(?,cast(? as jsonb),?,?,?,?,cast(nullif(?,'') as timestamptz),cast(nullif(?,'') as bigint),nullif(?,''),cast(nullif(?,'') as jsonb),cast(nullif(?,'') as timestamptz))
@@ -112,10 +135,10 @@ public class AssetPermission {
         for (var task : tasks) {
             jdbc.sql("""
                 insert into tenant_followup(applied_no,task)
-                select applied_no,? from tenant_state where singleton_id=1 and applied_no=?
+                select ?,? from tenant_state where singleton_id=1 and applied_no>=?
                 and (migration_scope <> 'NONE' or ? not in ('PREPARE_POLICY','PREPARE_MEMBERS','RESUME_ACCOUNTS','TRANSFER_RIGHTS'))
                 on conflict do nothing
-                """).params(task, applied, task).update();
+                """).params(applied, task, applied, task).update();
         }
     }
 

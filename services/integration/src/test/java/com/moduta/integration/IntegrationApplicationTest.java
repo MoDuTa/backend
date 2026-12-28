@@ -286,6 +286,50 @@ class IntegrationApplicationTest {
                 .isOne();
     }
 
+    private com.moduta.common.event.EventEnvelope noticeEvent(String type, String status, int applied, int change) {
+        var payload = (tools.jackson.databind.node.ObjectNode) state(status, applied, change);
+        payload.put("changeNo", change).put("changeType", type);
+        payload.remove("latestChangeNo");
+        return new com.moduta.common.event.EventEnvelope(
+                java.util.UUID.randomUUID(),
+                "EV-TNT-02",
+                1,
+                java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC),
+                "001",
+                payload);
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 준비 확정이 활성 뒤 도착해도 적용별 예약을 보존하고 사본은 되돌리지 않는다")
+    void lateReadyEvent() {
+        var active = json.createObjectNode().set("data", state("ACTIVE", 4, 4));
+        org.mockito.Mockito.when(tenant.status("001")).thenReturn(active);
+        listener.handle(noticeEvent("SCHEDULE", "READY", 2, 3));
+        assertThat(count("tenant_followup where applied_no=2")).isZero();
+        var ready = noticeEvent("APPLY", "READY", 2, 2);
+        listener.handle(ready);
+        listener.handle(ready);
+        listener.handle(noticeEvent("APPLY", "READY", 2, 2));
+        assertThat(count("tenant_followup where applied_no=2")).isEqualTo(3);
+        assertThat(count("tenant_followup where applied_no=4")).isEqualTo(3);
+        assertThat(count("tenant_state where applied_no=4 and status='ACTIVE'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 구버전이 이미 저장한 종료 사본의 빠진 예약만 복구한다")
+    void repairEnded() {
+        var ended = state("ENDED", 5, 5);
+        permission.apply(ended);
+        jdbc.sql("delete from tenant_followup where task<>'STOP_REGISTRATION'").update();
+        jdbc.sql("update tenant_followup set completed_at=now()").update();
+        org.mockito.Mockito.when(tenant.status("001"))
+                .thenReturn(json.createObjectNode().set("data", ended));
+        permission.refresh();
+        permission.refresh();
+        assertThat(count("tenant_followup where applied_no=5")).isEqualTo(3);
+        assertThat(count("tenant_followup where completed_at is not null")).isOne();
+    }
+
     private void prepare() {
         jdbc.sql("""
  insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused)
@@ -611,7 +655,9 @@ class IntegrationApplicationTest {
                 1,
                 java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC),
                 "001",
-                json.createObjectNode().put("tenantId", "001"));
+                ((tools.jackson.databind.node.ObjectNode) state("PAUSED", 3, 3))
+                        .put("changeType", "APPLY")
+                        .put("changeNo", 3));
         listener.handle(event);
         permission.refresh();
         listener.handle(event);
