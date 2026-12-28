@@ -64,7 +64,7 @@
 | F-POL-12 미완료 가입 동의 정리 | EV-ACC-01 수신 | `consent_request`의 회원 단위 직렬화와 `status` 조건 갱신. `CLEARED`는 되돌리지 않는다(`guard_consent()`) | E1 기록이 없으면 `CLEARED` 행을 먼저 만든다. E2 전체 재처리. E3 지우지 않고 불일치만 기록 |
 | F-POL-13 시행 시각 도래 버전 기록 | 스케줄 1분 | `recorded_status = 'PLANNED'` 조건 갱신. 두 번 돌아도 결과가 같다. 이벤트를 보내지 않는다 | E1 다음 주기에 다시. E2 최신 유효 일정으로 다시 계산. `is_end_pending`인 지자체의 예약은 보류 |
 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기 | EV-ACC-04 수신, 만료 점검 스케줄 하루 1회(안) | `pk_withdrawal_cleanup`(탈퇴 요청 번호), `uq_withdrawal_cleanup_block`. 파기는 `status = 'SEPARATED'` 조건 갱신 | E1 완료 결과 유지. E2 다시 처리, 재가입한 새 회원 번호와 섞지 않음 |
-| F-POL-16 지자체 변경 반영과 정기 대조 | EV-TNT-02·03 수신, 하루 한 번 대조(tenant의 API-TNT-30·29), 종료 정보 누락·모순·예정 시각 경과 뒤 확정 불명일 때 즉시 확인 | `tenant_snapshot`의 `latest_no`·`applied_no`·`info_change_no`를 각각 더 클 때만 갱신. 예약 취소는 `cancelled_at IS NULL` 조건, 끝나면 `reconciled_at` 기록 | E1 완료한 취소는 반복하지 않음. E2 기존 자료 유지, 다음 대조. E3 `is_end_pending`으로 두고 미시행 예약 처리를 보류, 자동 복구 불가면 EV-COM-01(안) |
+| F-POL-16 지자체 변경 반영과 정기 대조 | EV-TNT-02·03 수신, 하루 한 번 대조(tenant의 API-TNT-30·29, `moduta.policy.tenant-reconcile-cron`, 기본 한국 시각 03시), 공지 재처리 때 1분마다 종료 예정 시각 경과 확인, 종료 정보 누락·모순·예정 시각 경과 뒤 확정 불명일 때 즉시 확인 | `tenant_snapshot`의 `latest_no`·`applied_no`·`info_change_no`를 각각 더 클 때만 갱신. 예약 취소는 `cancelled_at IS NULL` 조건, 끝나면 `reconciled_at` 기록 | E1 완료한 취소는 반복하지 않음. E2 기존 자료 유지, 다음 대조. E3 `is_end_pending`으로 두고 미시행 예약 처리를 보류, 자동 복구 불가면 EV-COM-01(안) |
 | F-POL-05·07·08·16의 공지 완료 확인 | 1분(안)마다 DB 시각으로 `notice_dispatch.next_attempt_at`에 도달한 미확인 요청을 찾는다. 같은 업무 키로 전송 대기 중인 건은 제외한다. 다음 확인 시각은 요청할 때마다 1분(안) 뒤로 둔다 | `completed_at IS NULL` 조건으로 갱신한다. 요청은 `FOR UPDATE`, 해당 문서는 `FOR SHARE`로 잠그고 경합하면 `SKIP LOCKED`로 건너뛴다. 해당 요청의 다음 시각 갱신과 같은 업무 키의 EV-POL-04 아웃박스 저장을 한 트랜잭션에서 처리한다 | 최초 요청 뒤 5분(안) 미확인이면 EV-COM-01 한 번. 시행 시각은 바뀌지 않음 |
 | EV-POL-02 운영 감사 기록의 하루 한 번 대조(제안, 부록 B.2) | 하루 1회 | `audit_receipt.confirmed_at IS NULL`인 건만 같은 `eventId`로 다시 보낸다 | 수집처 연결 방식이 정해질 때까지 제안(7장) |
 
@@ -75,7 +75,7 @@
 - 번호는 문자열이다. 버전·예약·목록·변경 번호는 policy가 발급한 소문자 UUIDv7 36자, 회원 번호와 가입 요청 번호·가입 절차 식별값은 account가 발급한 40자 이하 문자열, 지자체 번호는 `001`~`999`다. 상품 코드는 40자 이하, 상품 이름은 100자 이하다.
 - 시각은 ISO 8601 한국 시간대 표기, 금액은 원 단위 JSON 정수, 변경 순서는 JSON 정수다(공통 규격 1장). 응답 표의 NULL Y는 값이 없을 때 null을 보낸다는 뜻이다.
 - 모든 API에 6장의 공통 오류(400 `POL_INVALID_INPUT`, 403 `POL_FORBIDDEN`)가 더해진다. 401과 역할 불일치의 403은 Gateway가 답한다. 실패 응답은 `code`, `message`, `requestId`뿐이다(공통 규격 6장).
-- 지자체 상태가 필요한 공개 조회(API-POL-01~03)는 Redis의 상태·판정값을 참고하고, 값이 없거나 모순되거나 읽지 못할 때만 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다(R-POL-05). 공개 여부는 `operationStatus`(`REGISTERED`·`READY`면 숨김), 구매 가능은 `flags.isPurchaseAllowed`로 본다. 내부 API(API-POL-16~20)는 policy의 기록만으로 답하고 다른 서비스를 부르지 않는다(NF-POL-04).
+- 지자체 상태가 필요한 공개 조회(API-POL-01~03)는 Redis의 상태·판정값을 참고하고, 값이 없거나 모순되거나 읽지 못할 때 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다(R-POL-05). API-POL-01·02는 종료 대조를 마치지 않은 지자체에서 Redis가 종료를 가리키거나 종료 예정 시각이 지났거나 종료 확인이 보류된 때도 한 번 확인한다. F-POL-16 지자체 변경 반영과 정기 대조로 해당 예약을 정정한 뒤 목록과 원문을 읽는다. 종료가 확인됐지만 실제 종료 시각 또는 적용 번호를 확인할 수 없으면 503 `POL_TENANT_STATUS_UNAVAILABLE`로 답한다. 공개 여부는 `operationStatus`(`REGISTERED`·`READY`면 숨김), 구매 가능은 `flags.isPurchaseAllowed`로 본다. 내부 API(API-POL-16~20)는 policy의 기록만으로 답하고 다른 서비스를 부르지 않는다(NF-POL-04).
 
 **상태·코드 값**
 
@@ -162,7 +162,7 @@ EV-POL-01의 payload, API-POL-19의 버전, API-POL-02·11의 `rule`과 `product
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 404 | POL_DOCUMENT_NOT_PUBLIC | 지자체가 등록 대기·준비이거나 없는 번호. 원문을 숨김 | F-POL-01 E1 |
-| 503 | POL_TENANT_STATUS_UNAVAILABLE | Redis와 tenant 모두에서 상태를 확인하지 못함. 공개 여부를 단정하지 않음 | F-POL-01 E2 |
+| 503 | POL_TENANT_STATUS_UNAVAILABLE | 상태 또는 종료 판단에 필요한 실제 종료 시각·적용 번호 확인 실패 | F-POL-01 E2 |
 
 ```http
 GET /policy/documents?documentType=LOCAL&tenantId=001&size=20 HTTP/1.1
@@ -1764,7 +1764,7 @@ X-Tenant-ID: 001
 | 200 | — | 현재 버전이 없으면 `currentVersion = null` | F-POL-14 E1 |
 | 403 | POL_TENANT_MISMATCH | 경로의 지자체가 `X-Tenant-ID`와 다름 | F-POL-14 제공 범위 |
 | 404 | POL_TENANT_NOT_FOUND | 정책 이력이 없는 지자체 | F-POL-14 E1 |
-| 503 | POL_SNAPSHOT_UNAVAILABLE | 원본 확인 실패. 부분 응답을 주지 않음. 호출자는 기존 사본 보존 | F-POL-14 E1 |
+| 503 | POL_SNAPSHOT_UNAVAILABLE | 원본 확인 실패 또는 종료 확정 후 실제 종료 시각 확인·예약 정정 미완료. 부분 응답을 주지 않음. 호출자는 기존 사본 보존 | F-POL-14 E1 |
 | 200 | — | 대조 중 더 최신 이벤트를 반영한 호출자는 `lastChangeNo` 비교로 이 응답을 버림 | F-POL-14 E2 |
 
 ```http
@@ -1915,7 +1915,7 @@ Content-Type: application/json
 
 | 제공 서비스 | 기능 번호와 이름 | 상대 문서 링크 | 쓰는 목적 | 무응답 처리 |
 |---|---|---|---|---|
-| tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` | API-POL-01~03에서 Redis 값이 없거나 모순·장애일 때 한 번 확인(F-POL-01·02). `operationStatus`로 공개 여부를, `flags.isPurchaseAllowed`로 `isPurchasable`을 정함. `reservationNo` 조회 인자는 쓰지 않음. 404 `TNT_TENANT_NOT_FOUND`는 API-POL-01·02에서 `POL_DOCUMENT_NOT_PUBLIC`, API-POL-03에서 `POL_TENANT_NOT_FOUND` | 무응답·503 `TNT_SOURCE_UNAVAILABLE`·403이면 503 `POL_TENANT_STATUS_UNAVAILABLE`. 공개·구매 여부를 단정하지 않음 |
+| tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` | API-POL-01~03에서 Redis 값이 없거나 모순·장애일 때 한 번 확인(F-POL-01·02). API-POL-01·02의 종료 누락 확인은 1장의 기준을 따름. `operationStatus`로 공개 여부를, `flags.isPurchaseAllowed`로 `isPurchasable`을 정함. `reservationNo` 조회 인자는 쓰지 않음. 404 `TNT_TENANT_NOT_FOUND`는 API-POL-01·02에서 `POL_DOCUMENT_NOT_PUBLIC`, API-POL-03에서 `POL_TENANT_NOT_FOUND` | 무응답·503 `TNT_SOURCE_UNAVAILABLE`·403이면 503 `POL_TENANT_STATUS_UNAVAILABLE`. 공개·구매 여부를 단정하지 않음 |
 | tenant | F-TNT-14 지자체 최신 상태 확인 | 위와 같음 | API-POL-12~15에서 요청마다 한 번(F-POL-07·08). `operationStatus`가 `READY`·`ACTIVE`·`PAUSED`이고 `flags.isPolicySaveAllowed`가 true면 저장 가능, `READY`면 바로 시행. `REGISTERED`·`ENDED`이거나 404 `TNT_TENANT_NOT_FOUND`면 409 `POL_TENANT_NOT_SAVABLE`. 상태와 `flags`가 어긋나면 확인 불가로 봄 | 무응답·503 `TNT_SOURCE_UNAVAILABLE`·403이면 저장하지 않고 503 `POL_TENANT_STATUS_UNAVAILABLE`. 기존 구성 유지 |
 | tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) | API-POL-22에서만 확정 직전 한 번. `READY`, `flags.isPolicySaveAllowed=true`, `appliedNo`가 초안의 준비 적용 번호와 일치해야 함 | 무응답·모순은 503, 저장 금지는 409. 신규 시행과 배포 없음 |
 | tenant | F-TNT-10 지자체 선택 목록·지도용 목록 · policy용 활성 전체 조회(tenant D-TNT-50(안)) | [API-TNT-32](../tenant/Tenant_API명세서.md#api-tnt-32) `GET /internal/tenant/selectable-tenants` | API-POL-04에서 활성 지자체 전체를 한 번에(F-POL-04). `totalCount`, `tenants[].tenantId`·`tenantName`. `totalCount`가 중복 없는 `tenantId` 수나 `tenants`의 건수와 다르면 완전한 목록으로 보지 않음. 0건은 정상(약관만 제시) | 무응답·503 `TNT_SOURCE_UNAVAILABLE`·403·건수 불일치면 목록을 발급하지 않고 503 `POL_PRESENTATION_UNAVAILABLE` |
@@ -2211,7 +2211,7 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 | 이벤트·원본 링크 | 발행 서비스 · 토픽 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
 | [EV-TNT-01](../tenant/Tenant_API명세서.md#ev-tnt-01) 지자체 생성 | tenant · `central.tenant.created` | `tenantId`, `tenantName`, `infoChangeNo`, `operationStatus`, `flags`, `appliedNo`, `latestChangeNo`, `appliedAt` | 지자체당 최초 버전 한 건(`uq_document_version_initial`). 종료 기록이 있는 번호는 만들지 않음. `tenant_snapshot`은 번호가 더 클 때만 갱신 | F-POL-11 신규 지자체 기본 정책 생성. 누락은 F-POL-16의 하루 한 번 대조에서 정책 이력이 없는 등록 대기·준비 번호만 복구 |
-| [EV-TNT-02](../tenant/Tenant_API명세서.md#ev-tnt-02) 지자체 상태 변경 | tenant · `central.tenant.status-changed` | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `operationStatus`, `appliedAt`, `endedAt`, `reservation.reservationNo`·`targetStatus`·`effectiveAt`, `closedReservationNo` | `changeNo`는 `tenant_snapshot.latest_no`와, `appliedNo`는 `applied_no`와 각각 비교해 더 클 때만 갱신. 더 큰 예약 번호만으로 빠진 `APPLY`를 건너뛰지 않음 | F-POL-16 지자체 변경 반영과 정기 대조. `APPLY`가 아니면 예정만 갱신. `operationStatus = ENDED`인 `APPLY`면 `endedAt` 이후의 예약을 취소하고 EV-POL-03·04. 누락은 하루 한 번 API-TNT-29 대조, 이상 시 즉시 확인 |
+| [EV-TNT-02](../tenant/Tenant_API명세서.md#ev-tnt-02) 지자체 상태 변경 | tenant · `central.tenant.status-changed` | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `operationStatus`, `appliedAt`, `endedAt`, `reservation.reservationNo`·`targetStatus`·`effectiveAt`, `closedReservationNo` | `changeNo`는 `tenant_snapshot.latest_no`와, `appliedNo`는 `applied_no`와 각각 비교해 더 클 때만 갱신. 더 큰 예약 번호만으로 빠진 `APPLY`를 건너뛰지 않음 | F-POL-16 지자체 변경 반영과 정기 대조. `APPLY`가 아니면 예정만 갱신. `operationStatus = ENDED`인 `APPLY`면 시행 시각이 `endedAt`과 같거나 늦은 예약을 취소하고 EV-POL-03·04. 누락은 하루 한 번 API-TNT-29 대조, 이상 시 즉시 확인 |
 | [EV-TNT-03](../tenant/Tenant_API명세서.md#ev-tnt-03) 지자체 이름 등 기본 정보 변경 | tenant · `central.tenant.info-changed` | `tenantId`, `tenantName`, `infoChangeNo` | `tenant_snapshot.info_change_no`보다 클 때만. 정정 표시 필드 없이 정보 변경 번호만 비교 | F-POL-16 흐름 2 이름 사본 갱신. 누락은 하루 한 번 API-TNT-30 대조 |
 | [EV-ACC-01](../account/Account_API명세서.md#ev-acc-01) 가입 동의 정리 요청 | account · `central.account.signup-consent-cleanup-requested` | `userId`(API-POL-16의 `accountId`와 같은 값. `consent_request.account_id`와 대조), `signupRequestId`. `flowType`·`reason`은 기록에만 남김 | `consent_request`의 가입 요청 번호 + 회원 번호. 이미 `CLEARED`면 그대로 | F-POL-12 미완료 가입 동의 정리. 기록보다 먼저 오면 `CLEARED`를 먼저 남김. 회원이 다르면 지우지 않고 불일치 기록. 누락 복구는 공통 재시도와 DLQ 재처리 |
 | [EV-ACC-04](../account/Account_API명세서.md#ev-acc-04) 탈퇴 확정 | account · `central.account.withdrawal-confirmed`(공통 토픽만. 지역 토픽은 읽지 않음) | `userId`(policy의 `accountId`), `withdrawalRequestId`, `confirmedAt` | `withdrawalRequestId`(`pk_withdrawal_cleanup`)와 회원 대조값(`uq_withdrawal_cleanup_block`). 다시 와도 한 번 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기. 그 뒤의 API-POL-16은 `POL_MEMBER_WITHDRAWN`. 누락 복구는 공통 재시도와 DLQ 재처리 |

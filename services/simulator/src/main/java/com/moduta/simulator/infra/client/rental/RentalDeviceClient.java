@@ -16,4 +16,10 @@ public interface RentalDeviceClient {
     @Nullable
     ApiResponse<@Nullable DeviceEventsClientResponse> sendEvents(
             @PathVariable String bikeNo, @RequestBody DeviceEventsClientRequest request);
+
+    /** API-RNT-12. 요청과 응답의 겉모양이 API-RNT-11과 같다. */
+    @PostExchange("/api/device/rental/bikes/{bikeNo}/status-reports")
+    @Nullable
+    ApiResponse<@Nullable DeviceEventsClientResponse> sendStatusReport(
+            @PathVariable String bikeNo, @RequestBody DeviceEventsClientRequest request);
 }

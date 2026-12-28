@@ -215,11 +215,11 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 **단말 단위로 줄 세우는 방법.** 한 가상 단말에 오는 앱 요청, 콘솔 조작, 상태 보고, 자산 사본 반영은 먼저 이 행을 `SELECT … FOR UPDATE`로 잡고 같은 트랜잭션에서 잠금 상태·순번·세션·사건을 함께 바꿉니다(부록 B.1). pod 2개에 같은 단말의 요청이 동시에 와도 순번과 세션이 엇갈리지 않습니다. rental을 부르는 동안에는 이 잠금을 잡지 않습니다. 사건을 `pending_event`에 넣고 커밋한 뒤 보냅니다.
 
-**주기 일의 중복 방지.** ShedLock으로 한 pod만 실행하고(D-SIM-22), 잠금이 풀린 뒤를 위해 아래 조건을 그대로 둡니다. 상태 보고는 `UPDATE … SET next_report_at = 읽은 값 + 10분 WHERE device_id = ? AND next_report_at = 읽은 값`이 1행일 때만 보고를 만들어 보냅니다. 사건 재전송은 `next_event_send_at`이 지난 단말을 오래된 순서로 `FOR UPDATE SKIP LOCKED`로 집으면서 한 문장으로 다음 1분 주기보다 5초 앞의 시각으로 밀고 보냅니다. DB와 pod의 시계가 조금 달라도 다음 주기를 건너뛰지 않게 하기 위해서입니다. 재전송을 시작한 DB 시각 하나로 판정하므로 한 번 도는 동안 같은 단말을 두 번 집지 않습니다. 두 pod가 같은 단말을 집어도 한쪽만 보내고, 같은 사건이 두 번 가더라도 rental이 (단말 공개키, 순번)으로 한 번만 처리합니다(Rent 부록 B.1).
+**주기 일의 중복 방지.** ShedLock으로 한 pod만 실행하고(D-SIM-22), 잠금이 풀린 뒤를 위해 아래 조건을 그대로 둡니다. 상태 보고와 사건 재전송은 배포 설정 `moduta.tenants`에 있는 지자체의 단말만 집습니다. 사건은 남기고 바로 보낼 때와 식별번호를 떼기 전에 보낼 때도 있으므로 보내기 직전에 지금 연결된 지자체를 한 번 더 확인합니다. 상태 보고는 집을 때의 자전거에 그대로 이어져 있을 때만 보냅니다. 집은 뒤에 이어진 자전거는 자기 차례에 보고합니다. 철거해 목록에서 뺀 지자체의 단말은 연결과 미전송 사건을 그대로 두고 보내지 않으며, 다시 넣으면 이어서 보냅니다. 예약한 도착 뒤 잠금은 그대로 하고 그 사건도 남겨 둡니다. 상태 보고는 `next_report_at`이 지난 단말을 오래된 순서로 `FOR UPDATE SKIP LOCKED`로 집으면서, 한 문장으로 읽은 값에 10분씩 더해 지금보다 뒤인 첫 시각으로 밀고 보냅니다. 10분만 더하면 밤새 꺼져 있던 환경이 켜진 뒤 밀린 횟수만큼 1분마다 보고합니다(D-SIM-42). 사건 재전송은 `next_event_send_at`이 지난 단말을 오래된 순서로 `FOR UPDATE SKIP LOCKED`로 집으면서 한 문장으로 다음 1분 주기보다 5초 앞의 시각으로 밀고 보냅니다. DB와 pod의 시계가 조금 달라도 다음 주기를 건너뛰지 않게 하기 위해서입니다. 재전송을 시작한 DB 시각 하나로 판정하므로 한 번 도는 동안 같은 단말을 두 번 집지 않습니다. 두 pod가 같은 단말을 집어도 한쪽만 보내고, 같은 사건이 두 번 가더라도 rental이 (단말 공개키, 순번)으로 한 번만 처리합니다(Rent 부록 B.1).
 
-**확인 순번 반영.** `UPDATE … SET acked_seq = ? WHERE device_id = ? AND acked_seq < ?`로 더 큰 값만 받고, 같은 트랜잭션에서 그 순번까지의 `pending_event`를 지웁니다. 늦게 도착한 작은 확인 순번은 0행으로 끝납니다. 남은 사건이 없으면 `next_event_send_at`을 비웁니다. 붙인 순번(`last_event_seq`)보다 큰 값은 붙인 순번까지로 봅니다(`ck_vdev_seq`). 허가값에 담긴 확인 순번은 잠금을 여는 트랜잭션에서만 반영합니다(D-SIM-40).
+**확인 순번 반영.** `UPDATE … SET acked_seq = ? WHERE device_id = ? AND acked_seq < ?`로 더 큰 값만 받고, 같은 트랜잭션에서 확인한 지자체의 `pending_event`를 그 순번까지 지웁니다. 늦게 도착한 작은 확인 순번은 둘 다 0행으로 끝납니다. 확인 순번은 지자체의 rental마다 따로 세므로, 다른 지자체에서 더 큰 순번을 받고 돌아온 단말이면 `acked_seq`보다 작은 순번으로도 사건을 지웁니다. 지금 지자체에 보낼 사건이 없으면 `next_event_send_at`을 비웁니다. 붙인 순번(`last_event_seq`)보다 큰 값은 붙인 순번까지로 봅니다(`ck_vdev_seq`). 허가값에 담긴 확인 순번은 잠금을 여는 트랜잭션에서만 반영합니다(D-SIM-40).
 
-**식별번호 연결과 해제(F-SIM-11, D-SIM-19).** 연결은 `UPDATE … SET bike_no = ?, tenant_id = ?, linked_at = now(), next_report_at = ? WHERE device_id = ? AND bike_no IS NULL`입니다. 해제는 식별번호·지자체 번호·연결 시각·두 '다음 시각'을 비우고, 같은 트랜잭션에서 `virtual_location`을 창고로 되돌리고 `device_session`, `unlock_attempt`, `session_request`를 지웁니다(안). 남은 `pending_event`는 지우지 않고 콘솔에 보입니다(F-SIM-11 E3). 단말 교체는 이전 단말 해제와 새 단말 연결을 한 트랜잭션에서 하고, `uq_vdev_bike`가 순서가 바뀐 처리를 막습니다. 현재 공개키가 비어 온 자전거는 해제만 합니다.
+**식별번호 연결과 해제(F-SIM-11, D-SIM-19).** 연결은 `UPDATE … SET bike_no = ?, tenant_id = ?, linked_at = now(), next_report_at = ? WHERE device_id = ? AND bike_no IS NULL`입니다. 해제는 식별번호·지자체 번호·연결 시각·두 '다음 시각'을 비우고, 같은 트랜잭션에서 `virtual_location`을 창고로 되돌리고 `device_session`, `unlock_attempt`, `session_request`를 지웁니다(안). 떼기 전에 이 트랜잭션 밖에서, 이미 도착한 단말이면 예약한 잠금을 하고 남은 `pending_event`를 한 번 더 보냅니다. 그래도 남은 것은 지우지 않고 콘솔에 보입니다(F-SIM-11 E3). 단말 행을 잠근 뒤에 뗄 단말 가운데 `is_lock_on_arrival`이고 `move_arrive_at`이 지난 것이 남아 있으면 떼지 않고 이 트랜잭션을 되돌립니다. 예약한 잠금이 실패했거나 보내는 사이 도착한 것이라, 떼면 잠금 결과를 만들 수 없습니다. 사본의 버전도 그대로라 이벤트 재시도와 사본 대조가 처음부터 다시 합니다. 남은 사건은 그 사건이 생긴 지자체의 자전거에 이어졌을 때만 다시 보냅니다(D-SIM-43). 단말 교체는 이전 단말 해제와 새 단말 연결을 한 트랜잭션에서 하고, `uq_vdev_bike`가 순서가 바뀐 처리를 막습니다. 현재 공개키가 비어 온 자전거는 해제만 합니다.
 
 연결할 자전거는 이벤트가 온 자전거가 아니라 자전거 사본에서 정합니다(D-SIM-38). 자전거의 지문이 바뀌면 바뀌기 전 지문과 새 지문의 가상 단말 행을 `device_id` 순서로 `FOR UPDATE`로 잡고, 잡은 뒤에 지문마다 `bike_copy`에서 식별번호가 가장 작은 자전거를 다시 읽습니다. 그 자전거와 지금 연결이 다르면 모두 떼고 나서 연결합니다. 잡기 전에 읽으면 함께 커밋한 다른 자전거의 변경을 놓칩니다. 예를 들어 단말을 자전거 A에서 B로 옮길 때 B의 변경이 먼저 오면 A에 연결된 채로 두었다가, A의 변경이 오면 떼면서 B에 연결합니다.
 
@@ -282,15 +282,15 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | INDEX | `ix_vloc_station` | `(station_id) WHERE location_type = 'STATION'` | 대여소에 놓인 가상 자전거 수. 일괄 놓기의 거치대 수 확인 | D-SIM-11 |
 | INDEX | `ix_vloc_arrival` | `(move_arrive_at) WHERE location_type = 'MOVING' AND is_lock_on_arrival` | 도착해서 잠가야 할 가상 단말 찾기 | D-SIM-22 |
 
-**도착 확정.** 이동 시간이 지나면 도착한 것으로 계산합니다. 행을 바꾸는 것은 그 단말에 다음 요청이 오거나 상태 보고를 만들 때이고, `UPDATE … WHERE device_id = ? AND location_type = 'MOVING' AND move_arrive_at = 읽은 값`으로 한 번만 바꿉니다. 도착 위치가 좌표(`POINT`)면 `STREET`로 바꾸며 도착 좌표를 `latitude`·`longitude`에 옮깁니다. 도착 뒤 잠가야 하는 단말(`is_lock_on_arrival`)은 F-SIM-10의 1분 주기가 `ix_vloc_arrival`로 찾아 같은 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계를 실행합니다. 주기를 새로 만들지 않습니다(D-SIM-22).
+**도착 확정.** 이동 시간이 지나면 도착한 것으로 계산합니다. 단말 조회(API-SIM-07)와 일괄 놓기의 놓인 수도 도착 시각이 지난 행을 도착한 곳에 있는 것으로 봅니다. 대여소에 도착했으면 좌표도 출발할 때 적어 둔 도착 좌표가 아니라 그 대여소의 지금 좌표입니다. 행을 바꾸는 것은 그 단말에 다음 조작이나 앱 요청이 오거나 상태 보고를 만들 때이고, `UPDATE … WHERE device_id = ? AND location_type = 'MOVING' AND move_arrive_at = 읽은 값`으로 한 번만 바꿉니다. 도착 위치가 좌표(`POINT`)면 `STREET`로 바꾸며 도착 좌표를 `latitude`·`longitude`에 옮깁니다. 도착 뒤 잠가야 하는 단말(`is_lock_on_arrival`)은 F-SIM-10의 1분 주기가 `ix_vloc_arrival`로 찾아 같은 조건부 갱신이 1행일 때만 F-SIM-03 3~6단계를 실행합니다. 주기를 새로 만들지 않습니다(D-SIM-22). 주기보다 조작, 앱 요청, 상태 보고가 먼저 와도 도착을 확정한 쪽이 같은 트랜잭션에서 잠금까지 합니다. `stopped_at`은 도착 시각, `lock_result.locked_at`은 실제로 잠근 시각입니다(D-SIM-41).
 
-**지금 좌표에서 멈춤(F-SIM-03 A3).** `UPDATE … SET location_type = 'STREET', latitude = :지금 좌표, longitude = :지금 좌표, stopped_at = now(), is_lock_on_arrival = false, 이동 컬럼은 모두 NULL WHERE device_id = ? AND location_type = 'MOVING' AND move_arrive_at = 읽은 값`. 지금 좌표는 출발·도착 좌표를 지난 시간만큼 나눠 계산합니다. 바뀐 행이 0이면 이미 멈췄거나 도착한 것이라 아무것도 하지 않습니다. 아직 도착하지 않은 이동 중의 행에 옮기기·잠그기가 오면 바꾸지 않고 거절합니다(D-SIM-23).
+**지금 좌표에서 멈춤(F-SIM-03 A3).** `UPDATE … SET location_type = 'STREET', latitude = :지금 좌표, longitude = :지금 좌표, stopped_at = now(), is_lock_on_arrival = false, 이동 컬럼은 모두 NULL WHERE device_id = ? AND location_type = 'MOVING' AND move_arrive_at = 읽은 값`. 지금 좌표는 출발·도착 좌표를 지난 시간만큼 나눠 계산합니다. 바뀐 행이 0이면 이미 멈췄거나 도착한 것이라 아무것도 하지 않습니다. 도착 시각이 지났으면 멈추지 않고 도착을 확정합니다(D-SIM-41). 아직 도착하지 않은 이동 중의 행에 옮기기·잠그기가 오면 바꾸지 않고 거절합니다(D-SIM-23).
 
 **움직이기 시작하면** 최근 인식 비콘 다섯 컬럼과 `stopped_at`을 같은 갱신에서 비웁니다(R-SIM-03). `ck_vloc_beacon`이 대여소를 떠난 행에 비콘이 남는 것을 막습니다.
 
-**일괄 놓기의 거치대 수(F-SIM-02 A1).** 대여소마다 `station_copy` 행을 `FOR UPDATE`로 잡고 `ix_vloc_station`으로 지금 놓인 수를 센 뒤 남는 만큼만 놓습니다. 두 ROOT가 같은 지자체를 동시에 놓아도 거치대 수를 넘지 않습니다. 놓기는 `UPDATE … WHERE device_id = ? AND location_type = 'WAREHOUSE'`가 1행일 때만 센 것으로 칩니다. 지금 놓인 수가 가장 적은 대여소부터(같으면 번호순) 한 대씩 나눕니다.
+**일괄 놓기의 거치대 수(F-SIM-02 A1).** 대여소마다 `station_copy` 행을 `FOR UPDATE`로 잡고 창고의 단말 행까지 잡은 다음에 DB 시각을 읽어, 도착 시각이 지난 단말까지 `ix_vloc_station`으로 지금 놓인 수를 센 뒤 남는 만큼만 놓습니다. 단말을 잡기 전에 세면 기다리는 사이 도착한 자전거를 빠뜨립니다. 두 ROOT가 같은 지자체를 동시에 놓아도 거치대 수를 넘지 않습니다. 놓기는 `UPDATE … WHERE device_id = ? AND location_type = 'WAREHOUSE'`가 1행일 때만 센 것으로 칩니다. 지금 놓인 수가 가장 적은 대여소부터(같으면 번호순) 한 대씩 나눕니다.
 
-**놓기의 잠금 순서.** 대여소 행을 먼저, 가상 단말 행을 `device_id` 순서로 나중에 잡습니다. 자전거 목록 놓기는 대여소 행을 `FOR KEY SHARE`로 잡아 일괄 놓기가 수를 세는 동안 끼어들지 못합니다. 잠금을 기다리는 사이 위치나 세션이 바뀔 수 있으므로 잡은 뒤에 다시 읽어 판정합니다.
+**놓기의 잠금 순서.** 대여소 행을 먼저, 가상 단말 행을 `device_id` 순서로 나중에 잡습니다. 자전거 목록 놓기와 대여소로 옮기기(F-SIM-03)는 대여소 행을 `FOR KEY SHARE`로 잡아 일괄 놓기가 수를 세는 동안 끼어들지 못합니다. 도착을 확정하면 그 대여소의 외래 키도 잡으므로, 대여소로 가는 단말을 잠그는 조작, 앱 요청, 상태 보고, 1분 주기는 모두 도착 대여소를 `FOR KEY SHARE`로 먼저 잡습니다. 옮기기는 새 도착 대여소와 함께 번호순으로 잡습니다. 기다리는 사이 다른 요청이 목적지를 바꿨으면 대여소를 더 잡지 않고, 저장점(`SAVEPOINT`)으로 되돌려 모두 놓은 뒤 처음부터 다시 잡습니다. 더 잡으면 번호 순서가 뒤바뀌어 일괄 놓기와 서로 기다립니다. 잠금을 기다리는 사이 위치나 세션이 바뀔 수 있으므로 잡은 뒤에 다시 읽어 판정합니다.
 
 1분마다 재는 GPS와 이동 중 좌표는 이 행에서 계산할 수 있어 저장하지 않습니다(2장 '테이블로 만들지 않은 것'). 최근 인식 비콘은 잠글 때와 상태 보고를 만들 때 S2를 실행해 갱신합니다.
 
@@ -428,6 +428,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 |---|---|---|---|---|---|
 | `device_id` | varchar(40) | N | 없음 | 가상 단말 번호 | F-SIM-03·04·05·07~11 |
 | `event_seq` | bigint | N | 없음 | 사건 순번. 단말마다 1부터 | F-SIM-03·08·09 |
+| `tenant_id` | varchar(3) | N | 없음 | 사건이 생긴 때에 연결된 지자체 번호. 이 지자체의 rental에만 보냄(D-SIM-43) | F-SIM-03·07~11 |
 | `event_type` | varchar(16) | N | 없음 | 사건 종류 | F-SIM-03·08·09 |
 | `rental_id` | varchar(40) | Y | 없음 | 대여 번호. 대여 없이 잠근 잠금 결과는 NULL | F-SIM-03·08·09 |
 | `request_id` | varchar(40) | Y | 없음 | 요청 번호. 해제 실행·해제 결과에만 | F-SIM-08 |
@@ -443,13 +444,14 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 |---|---|---|---|---|
 | PK | `pk_pending_event` | `device_id, event_seq` | 단말 안에서 순번이 겹치지 않음. rental의 중복 기준 (단말 공개키, 순번)과 같은 단위 | S1 1단계 |
 | FK | `fk_pending_event_virtual_device` | `device_id → virtual_device(device_id)` | 사건을 만든 단말 | S1 |
+| CHECK | `ck_pevt_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | D-SIM-43 |
 | CHECK | `ck_pevt_type` | `event_seq >= 1 AND boot_no >= 1 AND elapsed_ms >= 0 AND event_type IN ('UNLOCK_EXEC','UNLOCK_RESULT','TEMP_UNLOCK','LOCK_RESULT','SESSION_END')` | 사건 종류 다섯 가지만 저장 | S1 입력 |
 | CHECK | `ck_pevt_ref` | `(event_type IN ('UNLOCK_EXEC','UNLOCK_RESULT')) = (request_id IS NOT NULL) AND (event_type = 'LOCK_RESULT' OR rental_id IS NOT NULL)` | 해제 실행·결과에는 요청 번호가, 잠금 결과 말고는 대여 번호가 있음 | S1 입력 |
 | CHECK | `ck_pevt_sign` | `octet_length(signature) = 64 AND octet_length(signed_body) > 0` | 서명 길이 | Rent 부록 B.1 |
 
-순번은 `virtual_device` 행을 잡은 채 `last_event_seq + 1`로 붙이고 같은 트랜잭션에서 이 행을 넣습니다. 보내는 묶음은 남은 행을 순번 순으로 100건(안)까지 읽습니다(API-RNT-11의 한도). 확인 순번이 나아갔고 사건이 남았으면 이어서 보냅니다. 봉인된 사건 기록(F-SIM-07 5단계)은 남은 행 전부를 묶어 만들고 저장하지 않습니다.
+순번은 `virtual_device` 행을 잡은 채 `last_event_seq + 1`로 붙이고 같은 트랜잭션에서 이 행을 넣습니다. 보내는 묶음은 지금 연결된 지자체에서 생긴 행만 순번 순으로 100건(안)까지 읽습니다(API-RNT-11의 한도, D-SIM-43). 확인 순번이 나아갔고 사건이 남았으면 이어서 보냅니다. 봉인된 사건 기록(F-SIM-07 5단계)은 지금 연결된 지자체에서 생긴 행 전부를 묶어 만들고 저장하지 않습니다.
 
-확인 순번을 받으면 `DELETE … WHERE device_id = ? AND event_seq <= ?`로 지웁니다(3.1). 허가값에 담긴 확인 순번(F-SIM-08 3단계)도 같은 방식입니다. 재부팅 재현은 이 행들을 지우지 않습니다(F-SIM-04 A1).
+확인 순번을 받으면 `DELETE … WHERE device_id = ? AND tenant_id = ? AND event_seq <= ?`로 지웁니다(3.1). 허가값에 담긴 확인 순번(F-SIM-08 3단계)도 같은 방식입니다. 재부팅 재현은 이 행들을 지우지 않습니다(F-SIM-04 A1).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -510,7 +512,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_lgps_seq` | `point_seq BETWEEN 1 AND 5` | 최근 최대 5개 | D-SIM-15, Rent D-RNT-49 |
 | CHECK | `ck_lgps_coord` | `latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180 AND h_accuracy_m >= 0` | 좌표 범위와 오차 | 규격 7.1 |
 
-멈춘 시각(`virtual_location.stopped_at`)부터 잠근 뒤 3초까지 1초에 하나씩 잰 것으로 계산해, 최근 5개까지 잰 만큼만 넣습니다. 멈추자마자 잠그면 4개 이하입니다(Bike 부록 B.1). GPS 없음 재현이면 한 행도 넣지 않아 빈 목록이 됩니다. GPS 어긋남 재현이면 수평 오차 50m(안) 이하인 위치를 3개 이상, 가운데 위치가 대여소에서 100m(안)를 넘게 넣습니다(R-SIM-06). 창고에서 잠그면 좌표가 없어 빈 목록입니다.
+멈춘 시각(`virtual_location.stopped_at`)부터 잠근 뒤 3초까지 1초에 하나씩 잰 것으로 계산해, 최근 5개까지 잰 만큼만 넣습니다. 멈추자마자 잠그면 4개 이하입니다(Bike 부록 B.1). GPS 없음 재현이면 한 행도 넣지 않아 빈 목록이 됩니다. 수평 오차는 8m(안)입니다. GPS 어긋남 재현이면 모든 위치를 약 150m(안) 옮겨 수평 오차 50m(안) 이하인 위치를 3개 이상, 가운데 위치가 대여소에서 100m(안)를 넘게 넣습니다(R-SIM-06). 창고에서 잠그면 좌표가 없어 빈 목록입니다.
 
 ### 3.9 bike_copy
 
@@ -842,7 +844,7 @@ simulator에는 회원의 개인정보가 없습니다. 계정 번호는 ROOT의
 | `device_session` | 세션을 버릴 때까지 | 잠금·세션 종료·세션 교체·식별번호 해제 때 지움 | D-SIM-18 |
 | `unlock_attempt` | 난수를 낸 시각부터 하루(안) | 하루 한 번 `ix_unlock_purge`로 찾아 지움. 해제 실행이나 결과 사건이 `pending_event`에 남은 행은 rental이 확인할 때까지 남김. 지우면 같은 요청이 다시 왔을 때 해제하지 않은 것처럼 답함(F-SIM-07 A2). 만료된 난수와 임시 개인키도 이때 함께 지움. 상태 보고의 '최근 해제 실행 기록'은 그 안의 것만 담음 | D-SIM-17·30 |
 | `session_request` | 실행한 시각부터 하루(안). 그 뒤에도 같은 단말과 대여의 유효한 세션이 있으면 그 세션이 끝나거나 만료될 때까지 | 하루 한 번 `ix_sreq_purge`로 찾아 지움(3.5). 식별번호를 뗄 때도 지움(안). 지운 뒤에 같은 요청 증명이 다시 오면 유효한 세션이 없어 실행되지 않음 | D-SIM-27 |
-| `pending_event` | 확인 순번을 받을 때까지 | 확인 순번까지 지움. 식별번호를 뗀 단말에 남은 것은 콘솔에 보이며 지우지 않음 | S1, F-SIM-11 E3 |
+| `pending_event` | 확인 순번을 받을 때까지 | 확인 순번까지 지움. 식별번호를 뗀 단말과 다른 지자체의 자전거로 이어진 단말에 남은 것은 콘솔에 보이며 지우지 않음(D-SIM-43) | S1, F-SIM-11 E3 |
 | `lock_result`, `lock_gps_point` | 다음 잠금까지 | 다음 잠금 결과로 덮어씀. 식별번호를 뗄 때 지움(안) | D-SIM-12, D-SIM-15 |
 | `bike_copy`, `station_copy`, `virtual_beacon`, `copy_sync` | 계속 둠 | 원본에서 없어지지 않는 값. 철거된 비콘과 폐쇄된 대여소도 남김. 지자체가 철거돼도 남기고 사본 대조만 멈춤(3.12) | D-SIM-14, D-SIM-20 |
 | `anomaly_setting` | 끌 때까지 | 끄면 지움 | F-SIM-04 |
@@ -856,6 +858,7 @@ simulator에는 회원의 개인정보가 없습니다. 계정 번호는 ROOT의
 |---|---|---|---|
 | 단말 키 파일의 형식(기능명세서 5.2). 파일은 저장하지 않아 테이블에는 영향 없음 | F-SIM-01 요청 | 데이터셋을 만드는 쪽 | API 명세서 작성 때 |
 | 같은 공개키를 가리키는 자전거가 둘일 때(지자체 간 중복). 식별번호가 작은 쪽만 연결하는 것으로 잡음. bike는 지자체 안에서만 중복을 막음 | `bike_copy`, `virtual_device` | 환우(bike) | 여러 지자체에 단말을 배정하기 전 |
-| 식별번호를 뗄 때 세션·해제 기록·잠금 결과를 지우는 것(안)과, 10분 안에 위치가 바뀐 경우 상태 보고에 바뀐 뒤 좌표만 담는 것(안) | `device_session`, `unlock_attempt`, `session_request`, `lock_result`, F-SIM-10 | 규성 | 구현 전 |
+| 식별번호를 뗄 때 세션·해제 기록·잠금 결과를 지우는 것(안)과, 10분 안에 위치가 바뀐 경우 상태 보고에 바뀐 뒤 좌표만 담는 것(안). 둘 다 적힌 대로 구현함 | `device_session`, `unlock_attempt`, `session_request`, `lock_result`, F-SIM-10 | 규성 | 구현 전 |
 | 보존 기간(하루, 90일, 1년)과 예상 건수의 실제 숫자 | 6장, 2장 | 규성, 기획·운영 | 가상 도시 데이터셋의 크기가 정해질 때 |
 | 단말 키 파일의 최대 크기. 10,000,000바이트(11만 1천 행) 적재가 개발 PC에서 40초 걸렸고 그중 30초가 키 짝 계산임. 배포 환경의 CPU가 더 느리면 Gateway의 응답 대기 60초를 넘길 수 있음. 넘겨도 적재는 끝나며, 다시 올리면 전부 겹침으로 거절됨. 파일을 나눠 올리면 됨 | `virtual_device`, API-SIM-01 | 규성 | 가상 도시 데이터셋의 크기가 정해질 때 |
+| 상태 보고를 보낼 수 있는 단말 수. 100대 묶음이 모두 끝나야 다음 묶음을 집으므로, 한 지역이 응답하지 않으면 묶음마다 3초를 기다려 1분에 약 1,500대가 한계임. 단말이 1만 5천 대를 넘으면 그동안 다른 지자체의 보고도 10분을 넘겨 늦어짐. 넘을 것 같으면 지자체별로 묶거나 동시 전송 수만 제한 | F-SIM-10 | 규성 | 가상 도시 데이터셋의 크기가 정해질 때 |

@@ -38,7 +38,9 @@ public class ReadOperatingSnapshot {
                 'currentVersion',(SELECT item FROM versions WHERE is_current),
                 'plannedVersions',coalesce((SELECT jsonb_agg(item ORDER BY effective_at) FROM versions
                     WHERE NOT is_current),'[]'::jsonb)),
-                EXISTS (SELECT FROM versions WHERE item IS NULL OR (item->>'changeNo')::bigint>h.last_no) AS incomplete
+                EXISTS (SELECT FROM tenant_snapshot t WHERE t.tenant_id=h.tenant_id AND
+                       (t.is_end_pending OR (t.ended_at IS NOT NULL AND t.reconciled_at IS NULL)))
+                OR EXISTS (SELECT FROM versions WHERE item IS NULL OR (item->>'changeNo')::bigint>h.last_no) AS incomplete
             FROM history h
             """.formatted(RULE_SQL, time("d.effective_at"), PRODUCTS_SQL, time("statement_timestamp()"));
 

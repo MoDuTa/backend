@@ -2,6 +2,7 @@ package com.moduta.simulator.application.device;
 
 import static com.moduta.simulator.application.device.AppFixture.RENTAL;
 import static com.moduta.simulator.application.device.AppFixture.proof;
+import static com.moduta.simulator.application.device.DeviceTestConfig.ROOT;
 import static com.moduta.simulator.application.device.DeviceTestConfig.START;
 import static com.moduta.simulator.domain.device.SessionRequestType.SESSION_END;
 import static com.moduta.simulator.domain.device.TestRental.SESSION_KEY;
@@ -11,12 +12,21 @@ import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.simulator.application.device.dto.HandleSessionRequestResult;
+import com.moduta.simulator.application.device.dto.ListDevicesCommand;
+import com.moduta.simulator.application.device.dto.OperateBikeCommand;
+import com.moduta.simulator.application.device.dto.PlaceBikesCommand;
 import com.moduta.simulator.application.device.dto.UnlockWithPermitResult;
+import com.moduta.simulator.domain.device.BikeOperation;
+import com.moduta.simulator.domain.device.Destination;
+import com.moduta.simulator.domain.device.DestinationType;
+import com.moduta.simulator.domain.device.PlaceType;
 import com.moduta.simulator.domain.device.SignedValue;
 import com.moduta.simulator.domain.device.TestRental;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -43,6 +53,18 @@ class DeviceDatabaseTimeTest {
 
     @Autowired
     AppFixture app;
+
+    @Autowired
+    OperateBike operateBike;
+
+    @Autowired
+    PlaceTenantBikes placeTenantBikes;
+
+    @Autowired
+    PlaceBikes placeBikes;
+
+    @Autowired
+    ListDevices listDevices;
 
     @Autowired
     MovableClock podClock;
@@ -72,6 +94,53 @@ class DeviceDatabaseTimeTest {
         assertThat(endSession()).isEqualTo(HandleSessionRequestResult.Outcome.SESSION_EXPIRED);
         moveTo(rentedAt.plusSeconds(TestRental.VALID_SECONDS), podSkew);
         assertThat(endSession()).isEqualTo(HandleSessionRequestResult.Outcome.OK);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PT10M", "PT-10M"})
+    @DisplayName("F-SIM-02 F-SIM-05 pod의 시계가 빠르거나 늦어도 이동을 마쳤는지와 멈춘 시각을 DB 시각으로 정한다")
+    void judgesArrivalByDatabaseTime(Duration podSkew) {
+        moveTo(START, podSkew);
+        app.devices().changeStation("001-S1", 1, 1, "OPERATING");
+        app.devices().linked("001-000001");
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(ROOT)
+                .bikeNo("001-000001")
+                .operation(BikeOperation.MOVE)
+                .destination(new Destination(DestinationType.STATION, "001-S1", null, null))
+                .travelSeconds(60)
+                .build());
+        String waiting = app.devices().linked("001-000002");
+
+        moveTo(START.plusSeconds(59), podSkew);
+        assertThat(locationType("001-000001")).isEqualTo("MOVING");
+        moveTo(START.plusSeconds(60), podSkew);
+        assertThat(locationType("001-000001")).isEqualTo("STATION");
+        assertThat(placeTenantBikes.execute(ROOT, "001").getPlacedCount()).isZero();
+
+        app.devices().changeStation("001-S1", 2, 2, "OPERATING");
+        assertThat(placeTenantBikes.execute(ROOT, "001").getPlacedCount()).isOne();
+        assertThat(stoppedAt(waiting)).isEqualTo(START.plusSeconds(60).toInstant());
+
+        moveTo(START.plusSeconds(90), podSkew);
+        placeBikes.execute(PlaceBikesCommand.builder()
+                .operatorId(ROOT)
+                .bikeNos(List.of("001-000002"))
+                .placeType(PlaceType.CENTER)
+                .build());
+        assertThat(stoppedAt(waiting)).isEqualTo(START.plusSeconds(90).toInstant());
+    }
+
+    private String locationType(String bikeNo) {
+        return listDevices
+                .execute(ListDevicesCommand.builder().bikeNo(bikeNo).size(1).build())
+                .items()
+                .getFirst()
+                .getLocationType();
+    }
+
+    private Instant stoppedAt(String deviceId) {
+        return ((Timestamp) app.devices().location(deviceId).get("stopped_at")).toInstant();
     }
 
     private HandleSessionRequestResult.Outcome endSession() {

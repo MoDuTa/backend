@@ -202,6 +202,7 @@ COMMENT ON COLUMN session_request.updated_at IS '최종 변경 시각';
 CREATE TABLE pending_event (
     device_id                           varchar(40) NOT NULL,
     event_seq                           bigint NOT NULL,
+    tenant_id                           varchar(3) NOT NULL,
     event_type                          varchar(16) NOT NULL,
     rental_id                           varchar(40),
     request_id                          varchar(40),
@@ -217,6 +218,7 @@ CREATE TABLE pending_event (
 COMMENT ON TABLE pending_event IS 'rental의 확인 순번을 아직 받지 못한 사건 기록';
 COMMENT ON COLUMN pending_event.device_id IS '가상 단말 번호 [F-SIM-03·04·05·07~11]';
 COMMENT ON COLUMN pending_event.event_seq IS '사건 순번. 단말마다 1부터 [F-SIM-03·08·09]';
+COMMENT ON COLUMN pending_event.tenant_id IS '사건이 생긴 때에 연결된 지자체 번호. 이 지자체의 rental에만 보냄 [F-SIM-03·07~11]';
 COMMENT ON COLUMN pending_event.event_type IS '사건 종류 [F-SIM-03·08·09]';
 COMMENT ON COLUMN pending_event.rental_id IS '대여 번호. 대여 없이 잠근 잠금 결과는 NULL [F-SIM-03·08·09]';
 COMMENT ON COLUMN pending_event.request_id IS '요청 번호. 해제 실행·해제 결과에만 [F-SIM-08]';
@@ -579,6 +581,10 @@ ALTER TABLE session_request
     );  -- 서명 길이
 
 -- pending_event
+ALTER TABLE pending_event
+    ADD CONSTRAINT ck_pevt_tenant CHECK (
+        tenant_id ~ '^[0-9]{3}$'
+    );  -- 지자체 번호 형식
 ALTER TABLE pending_event
     ADD CONSTRAINT ck_pevt_type CHECK (
         event_seq >= 1 AND boot_no >= 1 AND elapsed_ms >= 0 AND event_type IN ('UNLOCK_EXEC','UNLOCK_RESULT','TEMP_UNLOCK','LOCK_RESULT','SESSION_END')

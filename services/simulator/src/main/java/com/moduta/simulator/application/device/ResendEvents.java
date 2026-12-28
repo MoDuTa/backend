@@ -1,5 +1,6 @@
 package com.moduta.simulator.application.device;
 
+import com.moduta.common.core.deployment.ModutaProperties;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.domain.device.VirtualDeviceRepository;
 import java.time.Clock;
@@ -38,6 +39,7 @@ public class ResendEvents {
 
     private final VirtualDeviceRepository devices;
     private final SendEvents sendEvents;
+    private final ModutaProperties deployment;
     private final DatabaseTime databaseTime;
     private final Clock clock;
     private final TransactionTemplate transaction;
@@ -58,8 +60,8 @@ public class ResendEvents {
         Map<String, Integer> failures = new ConcurrentSkipListMap<>();
         int resent = 0;
         while (clock.instant().isBefore(stopAt)) {
-            List<String> due = Objects.requireNonNull(
-                    transaction.execute(status -> devices.claimDueForSend(now, nextSendAt, BATCH)));
+            List<String> due = Objects.requireNonNull(transaction.execute(
+                    status -> devices.claimDueForSend(deployment.tenants(), now, nextSendAt, BATCH)));
             if (due.isEmpty()) {
                 break;
             }

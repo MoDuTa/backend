@@ -18,11 +18,15 @@ import com.moduta.simulator.application.device.dto.GetReadinessResult;
 import com.moduta.simulator.application.device.dto.ListBeaconsCommand;
 import com.moduta.simulator.application.device.dto.ListConsoleActionsCommand;
 import com.moduta.simulator.application.device.dto.ListDevicesCommand;
+import com.moduta.simulator.application.device.dto.OperateBikeCommand;
 import com.moduta.simulator.application.device.dto.PlaceBikesCommand;
 import com.moduta.simulator.application.device.dto.ReplaceServerKeysCommand;
 import com.moduta.simulator.application.device.dto.ServerKeyResult;
 import com.moduta.simulator.domain.SimulatorErrorCode;
 import com.moduta.simulator.domain.action.ConsoleTargetType;
+import com.moduta.simulator.domain.device.BikeOperation;
+import com.moduta.simulator.domain.device.Destination;
+import com.moduta.simulator.domain.device.DestinationType;
 import com.moduta.simulator.domain.device.PlaceType;
 import com.moduta.simulator.domain.device.TestKeys;
 import java.time.Duration;
@@ -56,6 +60,9 @@ class StatusQueryTest {
 
     @Autowired
     PlaceBikes placeBikes;
+
+    @Autowired
+    OperateBike operateBike;
 
     @Autowired
     ReplaceServerKeys replaceServerKeys;
@@ -102,6 +109,68 @@ class StatusQueryTest {
         assertThat(device.getAnomalies())
                 .extracting(AnomalyResult::getAnomalyType)
                 .containsExactly("BLE_NO_RESPONSE");
+    }
+
+    @Test
+    @DisplayName("ERD 3.2 도착 시각이 지났으면 아직 확정하지 않았어도 도착한 곳으로 답하고, 대여소로 찾아도 나온다")
+    void showsArrivedDevice() {
+        fixture.changeStation("001-S1", 1, 5, "OPERATING");
+        fixture.linked("001-000001");
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(DeviceTestConfig.ROOT)
+                .bikeNo("001-000001")
+                .operation(BikeOperation.MOVE)
+                .destination(new Destination(DestinationType.STATION, "001-S1", null, null))
+                .travelSeconds(60)
+                .build());
+        fixture.startMoving(fixture.linked("001-000002"));
+        clock.moveTo(DeviceTestConfig.START.plusSeconds(59).toZonedDateTime());
+        assertThat(devices(null, null, "001-S1", null, 50).items()).isEmpty();
+
+        clock.moveTo(DeviceTestConfig.START.plusMinutes(10).toZonedDateTime());
+
+        assertThat(devices(null, null, "001-S1", null, 50).items())
+                .singleElement()
+                .satisfies(device -> {
+                    assertThat(device.getLocationType()).isEqualTo("STATION");
+                    assertThat(device.getStationId()).isEqualTo("001-S1");
+                    assertThat(device.getLatitude()).isEqualTo(37.5665);
+                });
+        assertThat(devices(null, "001-000002", null, null, 50)
+                        .items()
+                        .getFirst()
+                        .getLocationType())
+                .isEqualTo("STREET");
+    }
+
+    @Test
+    @DisplayName("R-SIM-03 이동하는 사이 대여소의 좌표가 바뀌었으면, 도착을 확정하기 전에도 확정한 뒤와 같은 지금 대여소 좌표를 답한다")
+    void showsCurrentStationCoordinates() {
+        fixture.changeStation("001-S1", 1, 5, "OPERATING");
+        fixture.linked("001-000001");
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(DeviceTestConfig.ROOT)
+                .bikeNo("001-000001")
+                .operation(BikeOperation.MOVE)
+                .destination(new Destination(DestinationType.STATION, "001-S1", null, null))
+                .travelSeconds(60)
+                .build());
+        fixture.relocateStation("001-S1", 2, 37.6, 127.1);
+        clock.moveTo(DeviceTestConfig.START.plusSeconds(60).toZonedDateTime());
+
+        DeviceResult arrived =
+                devices(null, "001-000001", null, null, 50).items().getFirst();
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(DeviceTestConfig.ROOT)
+                .bikeNo("001-000001")
+                .operation(BikeOperation.STOP)
+                .build());
+        DeviceResult settled =
+                devices(null, "001-000001", null, null, 50).items().getFirst();
+
+        assertThat(List.of(arrived, settled))
+                .extracting(DeviceResult::getLocationType, DeviceResult::getLatitude, DeviceResult::getLongitude)
+                .containsOnly(tuple("STATION", 37.6, 127.1));
     }
 
     @Test

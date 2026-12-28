@@ -8,14 +8,29 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.service.annotation.GetExchange;
 import tools.jackson.databind.JsonNode;
 
-/** F-POL-01 공개 문서, F-POL-04 가입 제시 목록, F-POL-07 정책 저장 직전 최신 상태 */
+/** F-POL-01 공개 문서, F-POL-04 가입 제시 목록, F-POL-07 정책 저장 직전 최신 상태, F-POL-16 종료 대조 */
 public interface TenantClient {
     record Selection(int totalCount, List<Local> tenants, Instant checkedAt) {}
 
     record Local(String tenantId, String tenantName) {}
 
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
-    record Reservation(String targetStatus, Instant effectiveAt) {}
+    record Reservation(
+            String targetStatus,
+            Instant effectiveAt,
+            @Nullable Long reservationNo) {
+        public Reservation(String targetStatus, Instant effectiveAt) {
+            this(targetStatus, effectiveAt, null);
+        }
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    record Directory(int totalCount, List<Entry> tenants) {}
+
+    record Entry(String tenantId, String tenantName, long infoChangeNo) {}
+
+    @GetExchange("/internal/tenant/tenants")
+    ApiResponse<Directory> directory();
 
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     record Status(
@@ -23,7 +38,20 @@ public interface TenantClient {
             String operationStatus,
             @Nullable JsonNode flags,
             @Nullable Reservation reservation,
-            @Nullable Instant checkedAt) {
+            @Nullable Instant checkedAt,
+            @Nullable Long latestChangeNo,
+            @Nullable Long appliedNo,
+            @Nullable Instant appliedAt,
+            @Nullable Instant endedAt) {
+        public Status(
+                String tenantId,
+                String operationStatus,
+                @Nullable JsonNode flags,
+                @Nullable Reservation reservation,
+                @Nullable Instant checkedAt) {
+            this(tenantId, operationStatus, flags, reservation, checkedAt, null, null, null, null);
+        }
+
         public Status(String tenantId, String operationStatus, @Nullable JsonNode flags) {
             this(tenantId, operationStatus, flags, null, null);
         }

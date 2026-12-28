@@ -1,5 +1,6 @@
 package com.moduta.simulator.application.device;
 
+import com.moduta.common.core.deployment.ModutaProperties;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.application.port.DeviceMessagePort;
@@ -52,6 +53,7 @@ public class SendEvents {
     private final DeviceEventLog eventLog;
     private final DeviceSigner signer;
     private final DeviceMessagePort rental;
+    private final ModutaProperties deployment;
     private final DatabaseTime databaseTime;
     private final TransactionTemplate transaction;
 
@@ -73,21 +75,26 @@ public class SendEvents {
             } catch (RemoteCallException e) {
                 return report.tenantId() + " " + e.getMessage();
             }
-            if (!Boolean.TRUE.equals(
-                    transaction.execute(status -> applyAck(deviceId, report.firstEventSeq(), ackSeq)))) {
+            if (!Boolean.TRUE.equals(transaction.execute(status -> applyAck(deviceId, report, ackSeq)))) {
                 return report.tenantId() + " rental의 확인 순번이 나아가지 않음";
             }
         }
         return null;
     }
 
-    /** 보낼 것이 없으면 비어 있다. 상태를 바꾸지 않으므로 단말 행을 잠그지 않는다. */
+    /**
+     * 보낼 것이 없으면 비어 있다. 상태를 바꾸지 않으므로 단말 행을 잠그지 않는다.
+     *
+     * <p>배포 설정에서 뺀 지자체의 단말은 사건을 남겨 두고 보내지 않는다. 1분 주기 말고도 바로 보내기와 식별번호를 떼기 전 보내기가 있어 여기서 확인한다.
+     */
     private Optional<Report> prepare(String deviceId) {
         VirtualDevice device = devices.findLinked(deviceId);
-        if (device == null || anomalySettings.findDeviceAnomalies(deviceId).contains(AnomalyType.LTE_DOWN)) {
+        if (device == null
+                || !deployment.tenants().contains(device.getTenantId())
+                || anomalySettings.findDeviceAnomalies(deviceId).contains(AnomalyType.LTE_DOWN)) {
             return Optional.empty();
         }
-        List<DeviceEvent> events = pendingEvents.findOldest(deviceId, MAX_EVENTS);
+        List<DeviceEvent> events = pendingEvents.findOldest(deviceId, device.getTenantId(), MAX_EVENTS);
         if (events.isEmpty()) {
             return Optional.empty();
         }
@@ -106,9 +113,9 @@ public class SendEvents {
      *
      * @return 미전송 사건이 줄었는지. 다른 pod가 먼저 확인받아 지웠어도 줄어든 것이다
      */
-    private boolean applyAck(String deviceId, long firstEventSeq, long ackSeq) {
-        return eventLog.acknowledge(deviceId, ackSeq)
-                || pendingEvents.findOldest(deviceId, 1).stream()
-                        .noneMatch(event -> event.getEventSeq() == firstEventSeq);
+    private boolean applyAck(String deviceId, Report report, long ackSeq) {
+        return eventLog.acknowledge(deviceId, report.tenantId(), ackSeq)
+                || pendingEvents.findOldest(deviceId, report.tenantId(), 1).stream()
+                        .noneMatch(event -> event.getEventSeq() == report.firstEventSeq());
     }
 }
