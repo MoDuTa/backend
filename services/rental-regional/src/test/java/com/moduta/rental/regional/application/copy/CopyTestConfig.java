@@ -141,15 +141,23 @@ public class CopyTestConfig {
 
         /** 대여 한 건. {@code status}가 ENDED면 반납으로 끝난 대여다. */
         public void addRental(String rentalId, String bikeNo, @Nullable String userId, String status) {
+            addRental(rentalId, bikeNo, KEY, userId, status);
+        }
+
+        /** @param deviceKey 대여를 승인한 단말의 공개키 */
+        public void addRental(
+                String rentalId, String bikeNo, String deviceKey, @Nullable String userId, String status) {
             jdbc.sql("""
                     INSERT INTO rent_request
-                        (rent_request_id, user_id, bike_no, station_id, policy_version, pass_id, ride_minutes, status,
-                         approved_at, decision_basis, decided_at)
-                    VALUES (:id, :userId, :bikeNo, '001-S1', 'P1', 'PASS', 60, 'CONFIRMED', :now, 'DEVICE_EVENT', :now)
+                        (rent_request_id, user_id, bike_no, device_key, station_id, policy_version, pass_id,
+                         ride_minutes, status, approved_at, decision_basis, decided_at)
+                    VALUES (:id, :userId, :bikeNo, decode(:deviceKey, 'base64'), '001-S1', 'P1', 'PASS',
+                            60, 'CONFIRMED', :now, 'DEVICE_EVENT', :now)
                     """)
                     .param("id", rentalId)
                     .param("userId", userId)
                     .param("bikeNo", bikeNo)
+                    .param("deviceKey", deviceKey)
                     .param("now", START)
                     .update();
             boolean isEnded = status.equals("ENDED");

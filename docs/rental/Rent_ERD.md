@@ -375,6 +375,7 @@ erDiagram
 | `rent_request_id` | varchar(40) | N | 없음 | 대여 요청 번호. 대여가 확정되면 대여 번호와 같음 | F-RNT-01·02·05·08·19 |
 | `user_id` | varchar(40) | Y | 없음 | 회원 번호. 탈퇴 확정 때 NULL로 바꿈(D-RNT-35) | F-RNT-01·02·27 |
 | `bike_no` | varchar(10) | N | 없음 | 자전거 식별번호 | F-RNT-01·08 |
+| `device_key` | bytea | N | 없음 | 첫 승인 때 서명을 확인한 단말 공개키(32바이트). 단말을 다른 자전거로 옮긴 뒤 온 이 대여의 사건을 알아보는 데 씀(D-RNT-189) | F-RNT-01·16 |
 | `station_id` | varchar(40) | N | 없음 | 승인 때 자전거가 있던 대여소. 확정되면 대여 대여소 | F-RNT-01 |
 | `policy_version` | varchar(40) | N | 없음 | 운영 정책 버전 | F-RNT-01 |
 | `pass_id` | varchar(40) | N | 없음 | 이용권 번호 | F-RNT-01 |
@@ -407,6 +408,7 @@ erDiagram
 | CHECK | `ck_request_permit` | `last_permit_at IS NULL OR (slot_result IS NOT NULL AND slot_result = 'TAKEN' AND pass_mark_result IS NOT NULL AND pass_mark_result = 'MARKED')` | 두 결과가 기록되기 전에는 허가값을 발급하지 않음 | D-RNT-03 |
 | CHECK | `ck_request_key` | `status = 'PENDING_UNLOCK' OR session_key_enc IS NULL` | 해제 대기를 벗어나면 세션 키가 없음 | D-RNT-40 |
 | CHECK | `ck_request_minutes` | `ride_minutes > 0` | 이용 시간은 양수 | D-RNT-76 |
+| CHECK | `ck_request_device_key` | `octet_length(device_key) = 32` | 키 길이 | D-RNT-189 |
 | INDEX | `ix_request_deadline` | `(attempt_deadline_at) WHERE status = 'PENDING_UNLOCK'` | 1분 주기로 마감에서 10초(안)가 지난, 허가값 없는 해제 대기 찾기 | F-RNT-19, D-RNT-111 |
 | INDEX | `ix_request_user` | `(user_id, approved_at DESC)` | 번호 없는 대여 결과 확인과 신고 대상 찾기 | F-RNT-02·05 |
 | INDEX | `ix_request_escalated` | `(escalated_at) WHERE status = 'PENDING_UNLOCK' AND escalated_at IS NOT NULL` | 관리자의 결과 확인 중 목록 | F-RNT-08·15 |
@@ -812,6 +814,8 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 모든 변경은 이용 상태를 조건에 넣은 갱신입니다. 선점은 `UPDATE bike_usage SET usage_status = 'RENT_PENDING', rent_request_id = ? WHERE bike_no = ? AND usage_status = 'IDLE'`이고, 현장 작업·미발견·발견·도난 전환·반납도 같습니다. 0건이면 현재 상태를 돌려주고 끝냅니다(D-RNT-33, 부록 B.1).
 
+대여 중 ↔ 임시잠금을 바꾸는 사건은 `state_device_key`가 같으면 `state_event_seq`보다 뒤일 때만 반영합니다. `state_device_key`가 그 자전거에 지금 달린 단말(`bike_copy.current_public_key`)인데 다른 단말의 사건이 오면 교체된 단말의 앞 사건이므로 반영하지 않고 `STALE`로 남깁니다(부록 B.1).
+
 이용 상태가 바뀌는 갱신은 같은 트랜잭션에서 `bike_usage_history` 한 건을 넣고, 대기 자전거 수가 바뀌면 `station_stock`의 그 대여소 행을 잠가 수량과 차수를 바꿉니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
@@ -864,7 +868,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 상태 보고 원문은 저장하지 않습니다. 초당 수백 건의 갱신이 이용 상태 행의 잠금과 부딪히지 않게 `bike_usage`와 나눴습니다(D-RNT-110, NF-RNT-10).
 
-`UPDATE … WHERE bike_no = ? AND (status_device_key IS DISTINCT FROM :단말 키 OR (status_boot_no, status_elapsed_ms) < (:부팅 번호, :경과 시간))`으로 늦게 온 앞 보고가 새 값을 덮지 않게 합니다. 순서는 단말이 보고에 적은 부팅 번호와 경과 시간으로 가립니다. 받은 시각이나 기준점(3.17)으로 계산한 시각은 전송 지연만큼 늦을 수 있어, 재부팅 전후의 보고나 기준점이 좁혀지기 전후의 보고에서 앞뒤가 뒤집힙니다. 단말을 교체하면 부팅 번호가 다시 시작하므로 키가 다르면 비교하지 않고 반영합니다. 상태 보고의 값은 현재 키로 온 것만 반영하고(D-RNT-186) 현재 키인지는 `bike_copy` 행을 잠그고 보므로(3.10) 앞 단말의 보고가 새 단말의 값을 덮지 않습니다. `lte_received_at`과 `located_at`은 사건 메시지(API-RNT-11)와 상태 보고가 모두 단말이 보낸 시각으로 올리고 되돌리지 않습니다. 부팅 번호가 `device_cursor.last_boot_no`보다 작은 메시지로는 올리지 않습니다. 재부팅 전 메시지가 늦게 왔을 때 그 부팅의 기준점이 없으면 보낸 시각이 실제보다 늦게 계산되기 때문입니다. 상태 보고의 순서를 `lte_received_at`으로 가리면, 거의 같은 때 보낸 사건 메시지가 먼저 반영됐을 때 상태 보고의 값을 잃습니다. `beacon_seen_at`은 비콘을 인식한 부팅의 기준점으로 계산한 이른 쪽이고, 그 부팅의 기준점이 없으면 `seen_beacon_id`와 함께 비웁니다.
+`UPDATE … WHERE bike_no = ? AND (status_device_key IS DISTINCT FROM :단말 키 OR (status_boot_no, status_elapsed_ms) < (:부팅 번호, :경과 시간))`으로 늦게 온 앞 보고가 새 값을 덮지 않게 합니다. 순서는 단말이 보고에 적은 부팅 번호와 경과 시간으로 가립니다. 받은 시각이나 기준점(3.17)으로 계산한 시각은 전송 지연만큼 늦을 수 있어, 재부팅 전후의 보고나 기준점이 좁혀지기 전후의 보고에서 앞뒤가 뒤집힙니다. 단말을 교체하면 부팅 번호가 다시 시작하므로 키가 다르면 비교하지 않고 반영합니다. 상태 보고의 값은 현재 키로 온 것만 반영하고(D-RNT-186) 현재 키인지는 `bike_copy` 행을 잠그고 보므로(3.10) 앞 단말의 보고가 새 단말의 값을 덮지 않습니다. `lte_received_at`과 `located_at`은 사건 메시지(API-RNT-11)와 상태 보고가 모두 단말이 보낸 시각으로 올리고 되돌리지 않습니다. 부팅 번호가 `device_cursor.last_boot_no`보다 작은 메시지로는 올리지 않습니다. 재부팅 전 메시지가 늦게 왔을 때 그 부팅의 기준점이 없으면 보낸 시각을 알 수 없기 때문입니다(3.17). 상태 보고의 순서를 `lte_received_at`으로 가리면, 거의 같은 때 보낸 사건 메시지가 먼저 반영됐을 때 상태 보고의 값을 잃습니다. `beacon_seen_at`은 비콘을 인식한 부팅의 기준점으로 계산한 이른 쪽이고, 그 부팅의 기준점이 없으면 `seen_beacon_id`와 함께 비웁니다.
 
 ### 3.13 bike_usage_history
 
@@ -1000,6 +1004,8 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 메시지 하나의 범위는 `받은 시각 − 경과 시간 − 전송 지연 상한(10초(안))`부터 `받은 시각 − 경과 시간`까지입니다. 같은 부팅의 메시지가 여러 개면 가장 덜 늦게 온 메시지의 범위를 씁니다(D-RNT-185). 그래서 `boot_from`과 `boot_to`를 모두 `LEAST(…)`로 바꾸며, 도착한 순서와 관계없이 결과가 같습니다. 사건의 시각은 이 범위에 경과 시간을 더해 구합니다. 범위가 바뀌면 같은 단말·부팅의 `device_event`도 다시 계산합니다(3.18). 최근 부팅의 기준점은 사건 원문을 지운 뒤에도 둡니다.
 
+메시지의 부팅 번호가 `device_cursor.last_boot_no`보다 작으면 이미 있는 행만 바꾸고 새로 넣지 않습니다. 재부팅 뒤에 온 늦은 메시지라 얼마나 늦었는지 알 수 없고, 새로 넣으면 그 부팅의 사건과 비콘 인식 시각이 늦은 만큼 뒤로 잡힙니다(D-RNT-185).
+
 승인 때의 단말 응답으로 얻는 이른 쪽(허가 토큰 발급 시각)은 확실한 값이라 뒤에 온 LTE 메시지로 되돌리면 안 됩니다. 이 값은 승인을 구현할 때 `boot_from`과 다른 컬럼에 둡니다.
 
 ### 3.18 device_event
@@ -1008,7 +1014,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 |---|---|---|---|---|---|
 | `device_key` | bytea | N | 없음 | 사건을 서명한 단말 공개키 | F-RNT-16 |
 | `event_seq` | bigint | N | 없음 | 그 단말의 사건 순번 | F-RNT-16 |
-| `bike_no` | varchar(10) | N | 없음 | 자전거 식별번호 | F-RNT-16 |
+| `bike_no` | varchar(10) | N | 없음 | 사건이 일어난 자전거. 소속이 맞는 대여의 사건이면 그 대여의 자전거, 대여 번호가 없거나 소속 오류면 메시지를 보낸 자전거(D-RNT-189) | F-RNT-16 |
 | `event_type` | varchar(30) | N | 없음 | 사건 종류(해제 실행, 잠금 결과, 세션 키 해제, 세션 종료, 잠금 미완료 등). 단말 규격의 값 그대로 | F-RNT-03·04·16 |
 | `rental_id` | varchar(40) | Y | 없음 | 사건에 담긴 대여 번호 | F-RNT-03·16 |
 | `request_id` | varchar(40) | Y | 없음 | 사건에 담긴 요청 번호 | F-RNT-01·04·16 |
@@ -1047,7 +1053,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `handling` | APPLIED | 상태나 판정에 반영 | F-RNT-16 |
 | `handling` | RECORDED | 기록만 함(세션 종료 증거 등) | D-RNT-75 |
 | `handling` | STALE | 이용 상태 반영 순번보다 앞이라 상태를 바꾸지 않음 | D-RNT-28 |
-| `handling` | NOT_OWNED | 대여·요청 번호가 그 자전거의 것이 아님. 이상 건(소속 오류) | 부록 B.1 |
+| `handling` | NOT_OWNED | 대여·요청 번호가 그 자전거의 것도 그 단말이 승인한 것도 아님. 이상 건(소속 오류) | 부록 B.1, D-RNT-189 |
 
 ### 3.19 signature_mismatch_report
 
