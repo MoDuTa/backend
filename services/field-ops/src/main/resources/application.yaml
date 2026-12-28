@@ -4,4 +4,5 @@ moduta:
   outbox:
     enabled: true
     topics:
+      - relocation-completed
       - work-alert-requested

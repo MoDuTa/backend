@@ -6,7 +6,7 @@ import java.util.List;
 import lombok.Builder;
 import org.jspecify.annotations.Nullable;
 
-/** F-FOP-05 배송기사 홈·업무 세션 응답. */
+/** F-FOP-05·06·07 배송기사 응답 DTO. */
 public final class DriverResponse {
     private DriverResponse() {}
 
@@ -66,4 +66,89 @@ public final class DriverResponse {
             int releasedVisitCount,
             int normalLoad,
             int brokenLoad) {}
+
+    @Builder
+    public record VisitStock(
+            @Nullable Integer availableCount,
+            @Nullable Integer brokenCount,
+            @Nullable OffsetDateTime stockAsOf,
+            @Nullable Integer minQty,
+            @Nullable Integer targetQty,
+            @Nullable Integer maxQty,
+            @Nullable Integer targetStock) {}
+
+    @Builder
+    public record TaskBike(String bikeNo, @Nullable String reportSummary, String status) {}
+
+    @Builder
+    public record VisitTask(
+            String taskId,
+            String workType,
+            int assignedQty,
+            int doneQty,
+            @Nullable String appliedRule,
+            List<TaskBike> bikes) {}
+
+    @Builder
+    public record RouteVisit(
+            String visitId,
+            int visitSeq,
+            String placeType,
+            @Nullable String stationId,
+            @Nullable String centerId,
+            @Nullable BigDecimal targetLatitude,
+            @Nullable BigDecimal targetLongitude,
+            @Nullable OffsetDateTime locationCheckedAt,
+            String status,
+            String origin,
+            @Nullable OffsetDateTime etaAt,
+            @Nullable VisitStock stock,
+            List<VisitTask> tasks) {}
+
+    @Builder
+    public record Route(
+            long planVersion,
+            @Nullable OffsetDateTime planConfirmedAt,
+            @Nullable OffsetDateTime departureAt,
+            boolean isForecastMissing,
+            int normalLoad,
+            int brokenLoad,
+            List<RouteVisit> visits) {}
+
+    @Builder
+    public record LocationUpdated(
+            OffsetDateTime gpsUpdatedAt, @Nullable Long planVersion) {}
+
+    @Builder
+    public record Skipped(String visitId, String status, OffsetDateTime cooldownExpiresAt) {}
+
+    @Builder
+    public record Completed(
+            String visitId,
+            String status,
+            OffsetDateTime closedAt,
+            int collectedQty,
+            int deployedQty,
+            boolean isRelocationCounted,
+            int normalLoad,
+            int brokenLoad) {}
+
+    @Builder
+    public record Scan(
+            String scanId,
+            String scanType,
+            String bikeNo,
+            String status,
+            @Nullable String failCode,
+            @Nullable String rentalStationStatus,
+            @Nullable String loadType,
+            boolean isInspection,
+            boolean isReclassified,
+            @Nullable String visitId,
+            @Nullable String visitStatus,
+            @Nullable String intakeId,
+            int normalLoad,
+            int brokenLoad,
+            int extraCapacity,
+            @Nullable OffsetDateTime settledAt) {}
 }
