@@ -24,6 +24,8 @@ import com.moduta.payment.domain.PaymentErrorCode;
 import com.moduta.payment.domain.payment.MockCard;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
@@ -80,15 +82,41 @@ class RequestPaymentApprovalConcurrencyTest {
                 .isEqualTo(fixture.payment(paymentId).get("request_seq"));
     }
 
+    /** 취소가 할 일이 적어 거의 늘 먼저 끝난다. 승인이 먼저인 때는 다음 시험이 본다. */
     @RepeatedTest(20)
-    @DisplayName("F-PAY-02 승인과 취소가 함께 오면 하나로만 끝난다. 취소로 끝난 결제에는 카드 승인을 보내지 않는다")
-    void approvesOrCancels() {
+    @DisplayName("F-PAY-02 승인 요청과 취소가 함께 오면 하나로만 끝난다. 취소로 끝난 결제에는 카드 승인을 보내지 않는다")
+    void acceptsOrCancels() {
         String paymentId = fixture.addPending(4000);
 
         List<Outcome<MyPaymentResult>> outcomes = ConcurrentCalls.together(
                 () -> requestPaymentApproval.execute(approval(paymentId, 0, MockCard.APPROVE)),
                 () -> cancelPayment.execute(paymentId, "U1"));
 
+        endedOnce(paymentId, outcomes);
+    }
+
+    @RepeatedTest(20)
+    @DisplayName("F-PAY-02 E2 승인 중으로 바꾸는 순간에 취소가 와도 하나로만 끝난다. 카드 승인을 보낸 결제를 취소로 덮지 않는다")
+    void startsApprovalOrCancels() {
+        String paymentId = fixture.addPending(4000);
+        CountDownLatch held = new CountDownLatch(1);
+        when(mileage.hold(anyString(), anyLong(), anyString(), anyString(), anyInt()))
+                .thenAnswer(call -> {
+                    held.countDown();
+                    return MileageHoldResult.HELD;
+                });
+
+        List<Outcome<MyPaymentResult>> outcomes = ConcurrentCalls.together(
+                () -> requestPaymentApproval.execute(approval(paymentId, 1000, MockCard.APPROVE)), () -> {
+                    assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+                    return cancelPayment.execute(paymentId, "U1");
+                });
+
+        endedOnce(paymentId, outcomes);
+    }
+
+    /** 승인 요청(앞)과 취소(뒤) 가운데 어느 쪽이 먼저였든 지켜야 하는 것. */
+    private void endedOnce(String paymentId, List<Outcome<MyPaymentResult>> outcomes) {
         String status = (String) fixture.payment(paymentId).get("status");
         assertThat(status).isIn("SUCCEEDED", "CANCELED");
         assertThat(outcomes.getFirst().error()).isNull();

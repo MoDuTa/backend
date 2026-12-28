@@ -8,7 +8,11 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
-/** 결제. 번호를 직접 정하는 엔티티라 {@code save}는 열지 않는다. */
+/**
+ * 결제. 번호를 직접 정하는 엔티티라 {@code save}는 열지 않는다.
+ *
+ * <p>회원 번호로 찾는 조회에는 지자체를 넣지 않는다. 시민은 소속 지자체가 없고 여러 지자체에서 결제하므로 본인인지로만 거른다(R-PAY-05).
+ */
 public interface PaymentRepository extends Repository<Payment, String>, PaymentRepositoryCustom {
 
     /** 같은 원 업무의 결제. 원 업무 번호는 지자체를 통틀어 하나뿐이라 지자체와 회원은 찾은 다음에 비교한다. */

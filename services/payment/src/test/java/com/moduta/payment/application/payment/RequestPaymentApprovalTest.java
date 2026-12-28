@@ -404,6 +404,23 @@ class RequestPaymentApprovalTest {
     }
 
     @Test
+    @DisplayName("F-PAY-02 E2 카드 승인의 답을 기다리는 사이 취소하면 취소만 거절하고, 답이 오면 승인대로 성공으로 끝낸다")
+    void rejectsCancelWhileWaitingApproval() {
+        String paymentId = fixture.addPending(4000);
+        when(simulator.requestApproval(anyString(), anyInt(), any())).thenAnswer(call -> {
+            assertThatExceptionOfType(BusinessException.class)
+                    .isThrownBy(() -> cancelPayment.execute(paymentId, "U1"))
+                    .satisfies(e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PAY_APPROVAL_IN_PROGRESS));
+            return CardApprovalResult.APPROVED;
+        });
+
+        MyPaymentResult result = requestPaymentApproval.execute(approval(paymentId, 0, MockCard.APPROVE));
+
+        assertThat(result.getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(onlyEvent().payload().get("status").asString()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
     @DisplayName("R-PAY-03 카드 승인의 답보다 F-PAY-07이 먼저 끝냈으면 그 결과를 바꾸지 않고 이벤트도 더 보내지 않는다")
     void keepsClosedResult() {
         String paymentId = fixture.addPending(4000);
