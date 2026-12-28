@@ -35,4 +35,6 @@ public interface AdminApiMapper {
     AdminResponse.Driver toResponse(AdminResult.Driver value);
 
     AdminResponse.Assigned toResponse(AdminResult.Assigned value);
+
+    AdminResponse.DepartureTimes toResponse(AdminResult.DepartureTimes value);
 }

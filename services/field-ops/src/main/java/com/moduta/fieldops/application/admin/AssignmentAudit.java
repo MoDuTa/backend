@@ -9,7 +9,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
-/** F-FOP-01·02 변경 전후 값과 요청 추적 번호를 업무와 함께 기록한다. */
+/** F-FOP-01·02·04 변경 전후 값과 요청 추적 번호를 업무와 함께 기록한다. */
 @Component
 @RequiredArgsConstructor
 class AssignmentAudit {
