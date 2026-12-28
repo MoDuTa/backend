@@ -21,6 +21,7 @@ class SignupAccounts {
     private final JdbcClient jdbc;
     private final PersonalData data;
     private final LoginAudit audit;
+    private final MigrationLinks migrations;
     private final Outbox outbox;
     private final BusinessNumbers numbers;
 
@@ -113,6 +114,7 @@ class SignupAccounts {
                         .params(Timestamp.from(now), id)
                         .update()
                 != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
+        migrations.onSignup(id, now);
         String code = data.randomToken(24), codeId = numbers.next();
         long version = data.version("recovery");
         jdbc.sql("INSERT INTO recovery_code(code_id,account_id,code_hash,code_hash_version) VALUES (?,?,?,?)")

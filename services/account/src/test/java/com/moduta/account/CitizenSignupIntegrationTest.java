@@ -13,15 +13,19 @@ import com.moduta.account.application.session.*;
 import com.moduta.account.application.session.dto.LoginAdminCommand;
 import com.moduta.account.application.signup.*;
 import com.moduta.account.application.staff.IssueTenantMaster;
+import com.moduta.account.domain.AccountInputs;
 import com.moduta.account.infra.client.*;
 import com.moduta.account.infra.credential.PasswordVerifier;
+import com.moduta.account.infra.migration.MigrationFiles;
 import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.error.*;
+import com.moduta.common.core.idempotency.*;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.user.CurrentUser;
+import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -92,13 +96,311 @@ class CitizenSignupIntegrationTest {
                     "moduta.account.protection.phone.keys." + version,
                     () -> Base64.getEncoder().encodeToString(nextKey));
         }
-        for (var purpose : List.of("phone", "identity", "cipher", "birth-date", "recovery")) {
+        for (var purpose : List.of("phone", "identity", "cipher", "birth-date", "recovery", "migration")) {
             byte[] key = new byte[32];
             new java.security.SecureRandom().nextBytes(key);
             registry.add(
                     "moduta.account.protection." + purpose + ".keys.1",
                     () -> Base64.getEncoder().encodeToString(key));
         }
+    }
+
+    @Autowired
+    PrecheckMigration precheck;
+
+    @Autowired
+    RegisterMigration register;
+
+    @Autowired
+    JsonMapper migrationJson;
+
+    @org.junit.jupiter.api.io.TempDir
+    Path bucket;
+
+    private RegisterMigration.Command roster(String tenant, String name, String birth) throws Exception {
+        var properties = new MapPropertySource(
+                "migration-test",
+                Map.of("moduta.account.migration.root", bucket.toString(), "moduta.account.migration.bucket", "test"));
+        environmentForMigration.getPropertySources().addFirst(properties);
+        jdbc.sql("INSERT INTO tenant_followup(tenant_id,applied_no,latest_no,is_ready_confirmed) VALUES (?,1,1,true)")
+                .param(tenant)
+                .update();
+        String folder = tenant + "/account/members/ORG/v1/B1/";
+        String prefix = "s3://test/" + folder;
+        Path dir = Files.createDirectories(bucket.resolve(folder));
+        Files.createDirectory(dir.resolve("records"));
+        String record = "records/" + UUID.randomUUID() + ".json";
+        String body =
+                migrationJson.writeValueAsString(new MigrationFiles.Member("SYS", "0001", null, PHONE, name, birth));
+        Files.writeString(dir.resolve(record), body);
+        var entry = new MigrationFiles.Entry("SYS", "0001", null, prefix + record, AccountInputs.digest(body));
+        var manifest = new MigrationFiles.Manifest("ORG", "v1", List.of("SYS"), List.of(entry));
+        Files.writeString(dir.resolve("manifest.json"), migrationJson.writeValueAsString(manifest));
+        var time = Instant.now();
+        var result = precheck.execute(
+                tenant,
+                new PrecheckMigration.Command(
+                        "ORG", "legacy", "close", time, "v1", "batch", List.of("SYS"), prefix + "manifest.json"));
+        assertThat(result.duplicates()).isEmpty();
+        return new RegisterMigration.Command(
+                "ORG",
+                "legacy",
+                "close",
+                time,
+                "v1",
+                "batch",
+                List.of(new RegisterMigration.Member("request-" + tenant, "SYS", "0001", null, prefix + record, null)));
+    }
+
+    @Autowired
+    ConfigurableEnvironment environmentForMigration;
+
+    private RegisterMigration.Outcome submit(String tenant, RegisterMigration.Command c) {
+        return register.execute(
+                        IdempotencyKey.of(
+                                UUID.randomUUID().toString(),
+                                new RequestActor(RequestActor.Type.SERVICE, tenant + ".integration"),
+                                new TenantId(tenant),
+                                Map.of()),
+                        c)
+                .outcomes()
+                .getFirst();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29·01 계정 없이 대기하다 가입이 완료되면 지역별 일치 건만 한 번 연결한다")
+    void waitingBeforeSignup() throws Exception {
+        var first = roster("001", "테 스 트", null);
+        assertThat(submit("001", first).result()).isEqualTo("WAITING");
+        var second = roster("002", null, BIRTH_DATE);
+        assertThat(submit("002", second).userId()).isNull();
+        assertThat(jdbc.sql("SELECT count(*) FROM account WHERE role_code='CITIZEN'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        var command = request();
+        var id = signup.execute(command).userId();
+        assertThat(signup.execute(command).userId()).isEqualTo(id);
+        assertThat(submit("001", first).userId()).isEqualTo(id);
+        assertThat(submit("002", second).firstLoginCompletedAt()).isNotNull();
+        assertThat(jdbc.sql("""
+            SELECT tenant_id FROM outbox_event WHERE event_type='EV-ACC-12'
+            AND topic='central.account.first-login-completed-region-'||tenant_id
+            AND payload->>'userId'=? AND payload->'accountRequestIds'=jsonb_build_array('request-'||tenant_id)
+            """).param(id).query(String.class).list()).containsExactlyInAnyOrder("001", "002");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 신규 지역 등록 시 기존 회원을 대조하고 중복 요청은 알림을 반복하지 않는다")
+    void existingBeforeRoster() throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = roster("001", "테스트", BIRTH_DATE);
+        assertThat(submit("001", c).userId()).isEqualTo(id);
+        assertThat(submit("001", c).result()).isEqualTo("LINKED");
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM migration_source WHERE account_id=? AND phone_cipher IS NOT NULL
+            AND name_cipher IS NOT NULL AND birth_date_cipher IS NOT NULL
+            """).param(id).query(Integer.class).single()).isOne();
+        assertThat(jdbc.sql("SELECT event_type FROM outbox_event WHERE event_type IN ('EV-ACC-11','EV-ACC-12')")
+                        .query(String.class)
+                        .list())
+                .containsExactly("EV-ACC-11");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-29 전화번호만 있으면 가입 순서와 관계없이 고객센터 PASS 확인 전까지 연결하지 않는다")
+    void phoneOnly(boolean existing) throws Exception {
+        if (existing) signup.execute(request());
+        var c = roster("001", " ", null);
+        assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
+        if (!existing) signup.execute(request());
+        assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_source WHERE account_id IS NOT NULL")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type IN ('EV-ACC-11','EV-ACC-12')")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-01·29 생년월일 불일치는 해당 지역만 보류하고 이름 불일치는 우선 판정한다")
+    void partialMatch() throws Exception {
+        var first = roster("001", "테스트", "2001-02-28");
+        submit("001", first);
+        var second = roster("002", "다른이름", "2001-02-28");
+        signup.execute(request());
+        assertThat(submit("001", first).reason()).isEqualTo("BIRTH_DATE_MISMATCH");
+        assertThat(submit("002", second).reason()).isEqualTo("NAME_MISMATCH");
+    }
+
+    @Test
+    @DisplayName("F-ACC-01·29 보관 기한이 지난 지역은 제외하고 다른 지역의 일치 건만 연결한다")
+    void expiredWaitingSource() throws Exception {
+        submit("001", roster("001", "테스트", null));
+        submit("002", roster("002", "테스트", null));
+        jdbc.sql("UPDATE migration_agency SET retention_until=now() WHERE tenant_id='001'")
+                .update();
+        signup.execute(request());
+        assertThat(jdbc.sql("SELECT tenant_id FROM migration_request WHERE account_id IS NOT NULL")
+                        .query(String.class)
+                        .list())
+                .containsExactly("002");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 A2 고객센터 서명·회원·요청이 모두 일치하는 PASS 확인만 한 번 반영한다")
+    void supportProof() throws Exception {
+        var c = roster("001", null, null);
+        var id = signup.execute(request()).userId();
+        assertThat(submit("001", c).reason()).isEqualTo("PASS_REQUIRED");
+        var signing = new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).generate();
+        var inbox = Files.createDirectories(bucket.resolve("support/001"));
+        environmentForMigration
+                .getPropertySources()
+                .addFirst(new MapPropertySource(
+                        "migration-support-test",
+                        Map.of(
+                                "moduta.account.migration.support-inbox",
+                                        inbox.getParent().toString(),
+                                "moduta.account.migration.support-public-jwk",
+                                        signing.toPublicJWK().toJSONString())));
+        try {
+            var path = inbox.resolve(AccountInputs.digest("request-001") + ".jwt");
+            for (String subject : List.of("unrelated", Objects.requireNonNull(id))) {
+                var claims = new com.nimbusds.jwt.JWTClaimsSet.Builder()
+                        .issuer("moduta-support")
+                        .audience("account-migration")
+                        .subject(subject)
+                        .jwtID("receipt-1")
+                        .issueTime(Date.from(Instant.now()))
+                        .expirationTime(Date.from(Instant.now().plusSeconds(180)))
+                        .claim("tenantId", "001")
+                        .claim("accountRequestId", "request-001")
+                        .claim("passVerified", true)
+                        .claim("ownershipVerified", true)
+                        .build();
+                var proof = new com.nimbusds.jwt.SignedJWT(
+                        new com.nimbusds.jose.JWSHeader(com.nimbusds.jose.JWSAlgorithm.RS256), claims);
+                proof.sign(new com.nimbusds.jose.crypto.RSASSASigner(signing));
+                Files.writeString(path, proof.serialize());
+                var result = submit("001", c);
+                if (subject.equals(id)) assertThat(result.userId()).isEqualTo(id);
+                else assertThat(result.reason()).isEqualTo("PASS_REQUIRED");
+            }
+            assertThat(submit("001", c).result()).isEqualTo("LINKED");
+            assertThat(jdbc.sql("SELECT pass_receipt_id FROM migration_request")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("receipt-1");
+            assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                            .query(Integer.class)
+                            .single())
+                    .isOne();
+        } finally {
+            environmentForMigration.getPropertySources().remove("migration-support-test");
+        }
+    }
+
+    @AfterEach
+    void clearMigrationConfig() {
+        environmentForMigration.getPropertySources().remove("migration-test");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 API-ACC-61·62 지역별 검증 후 같은 키는 가입 대기 응답을 유지하고 새 키로만 최신 연결을 조회한다")
+    void migrationApi(@Autowired MockMvc mvc) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var caller = fromService(com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("001"));
+        var pre = new PrecheckMigration.Command(
+                c.legacyOrgId(),
+                c.serviceName(),
+                c.closureRef(),
+                c.closureConfirmedAt(),
+                c.sourceVersion(),
+                c.migrationRef(),
+                List.of("SYS"),
+                "s3://test/001/account/members/ORG/v1/B1/manifest.json");
+        mvc.perform(post("/internal/account/migrations/prechecks")
+                        .with(caller)
+                        .contentType("application/json")
+                        .content(migrationJson.writeValueAsBytes(pre)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DONE"));
+        String url = "/internal/account/migrations/members";
+        var body = migrationJson.writeValueAsBytes(c);
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url)
+                            .with(caller.idempotencyKey("batch1"))
+                            .contentType("application/json")
+                            .content(body))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.members[0].result").value("WAITING"))
+                    .andExpect(jsonPath("$.data.members[0].userId").doesNotExist());
+            if (i == 0) signup.execute(request());
+        }
+        mvc.perform(post(url)
+                        .with(caller.idempotencyKey("batch2"))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members[0].result").value("LINKED"))
+                .andExpect(jsonPath("$.data.members[0].userId").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("F-ACC-01·29 동의 미확정 중 들어온 신규 지역은 회원 번호를 받지 않고 가입 재개 후 연결된다")
+    void migrationDuringConsent() throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var command = request();
+        doThrow(RemoteCallException.noResponse("policy", new java.io.IOException()))
+                .doAnswer(i -> {
+                    PolicyClient.Request r = i.getArgument(0);
+                    return ApiResponse.of(
+                            new PolicyClient.Recorded(r.signupRequestId(), r.accountId(), "RECORDED", Instant.now()));
+                })
+                .when(policy)
+                .record(any());
+        assertThat(signup.execute(command).result()).isEqualTo("PENDING");
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        var id = signup.execute(command).userId();
+        assertThat(submit("001", c).userId()).isEqualTo(id);
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 전화번호 단독 보류를 증빙 없이 DB에서 바로 연결할 수 없다")
+    void passRequiredByDatabase() throws Exception {
+        String id = signup.execute(request()).userId();
+        submit("001", roster("001", null, null));
+        assertThatThrownBy(() -> jdbc.sql("""
+            UPDATE migration_request SET status='REGISTERED',account_id=?,final_result='LINKED',
+                hold_reason=NULL,held_at=NULL WHERE tenant_id='001'
+            """).param(id).update())
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(jdbc.sql("SELECT hold_reason FROM migration_request")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PASS_REQUIRED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 철회한 미연결 원천은 암호문을 지우고 이후 가입으로 다시 열리지 않는다")
+    void closedBeforeSignup() throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        submit("001", c);
+        jdbc.sql("""
+            UPDATE migration_request SET status='CLOSED',closed_at=now(),close_type='REQUEST_CLOSED',
+                close_reason='REVOKED' WHERE tenant_id='001'
+            """).update();
+        signup.execute(request());
+        assertThat(submit("001", c).result()).isEqualTo("CLOSED");
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM migration_source WHERE is_closed AND account_id IS NULL
+                AND phone_cipher IS NULL AND name_cipher IS NULL AND birth_date_cipher IS NULL
+            """).query(Integer.class).single()).isOne();
     }
 
     private static final String BIRTH_DATE = "2000-02-29";
