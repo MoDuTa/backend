@@ -2548,7 +2548,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632912
 | 200 | data.items[].startedAt | string | N | 대여 시작 시각(정정이어도 원래 시작 시각) |
 | 200 | data.items[].rentStationId | string | N | 대여를 시작한 대여소 |
 | 200 | data.items[].dueAt | string | N | 반납 예정 시각 |
-| 200 | data.items[].endedAt | string | N | 종료(반납 확정) 시각 |
+| 200 | data.items[].endedAt | string | N | 종료 시각(S3). 반납이면 잠근 시각 |
 | 200 | data.items[].returnStationId | string | Y | 반납 대여소 |
 | 200 | data.items[].endReason | string | N | 종료 사유(1.2) |
 | 200 | data.items[].isLateReturn | boolean | N | 늦은 반납 표시 |
@@ -3434,7 +3434,7 @@ EV-RNT-06은 없는 번호입니다.
 | startedAt | string | Y | 대여 시작 시각 |
 | rentStationId | string | Y | 대여를 시작한 대여소 |
 | dueAt | string | Y | 반납 예정 시각 |
-| endedAt | string | Y | 종료(반납 확정) 시각 |
+| endedAt | string | Y | 종료 시각(S3). 반납이면 잠근 시각 |
 | returnStationId | string | N | 반납 대여소. 반납이 아니면 null |
 | endReason | string | Y | 종료 사유. `RETURNED`, `ADMIN_RETURN`, `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_CLOSED` |
 | isLateReturn | boolean | Y | 늦은 반납 표시. 실제 종료 시각이 반납 예정 시각 + 유예시간을 넘기면 참. 초과 요금이 0원이어도 같음(D-RNT-133) |
@@ -3548,7 +3548,7 @@ EV-RNT-06은 없는 번호입니다.
 | targetUserId | string | 조건 | 수신 대상 이용자. 이용자 알림일 때 |
 | targetTenantId | string | 조건 | 수신 대상 지자체. `COMM_OUTAGE`일 때 |
 | targetRoles | string[] | 조건 | `COMM_OUTAGE`일 때 `TENANT_MASTER`, `TENANT_GENERAL`(account 역할 코드). `targetTenantId`와 함께 보냄. 계정으로 푸는 일은 notification이 함 |
-| occurredAt | string | Y | 업무 발생 시각 |
+| occurredAt | string | Y | 업무 발생 시각. `RETURN_DONE`이면 반납 확정 시각(반납 판정을 마친 시각, `lock_judgement.judged_at`). 잠근 시각은 `params.endedAt`에 담음 |
 | validUntil | string | Y | 발송 유효 시각 |
 | priority | string | Y | 급한 정도. `URGENT` 즉시, `NORMAL` 보통, `BULK` 대량 |
 | causeId | string | Y | 원인 번호. `{대여 번호}:{알림 종류}:{차수}`, 지자체 통신 장애는 `{지자체 번호}:{장애 시작 시각}`. 100자 이하 |
@@ -3557,7 +3557,7 @@ EV-RNT-06은 없는 번호입니다.
 
 | `alertType` | 보내는 때 | `priority` | `validUntil` | `params` |
 |---|---|---|---|---|
-| RETURN_DONE 반납 완료 | 반납 확정 | URGENT | 보낸 뒤 1시간 | `returnStationId`, `endedAt`, `feeAmount`(미확정이면 null), `lockReceivedAt`(string, 잠금 결과를 처음 받은 시각. notification이 알림 지연 측정의 시작 시각으로 씀) |
+| RETURN_DONE 반납 완료 | 반납 판정으로 대여를 끝냄(F-RNT-03 5단계). 관리자 반납 보정에는 보내지 않음(F-RNT-07. 관리자가 공개 답변을 쓰면 report가 EV-RPT-02로 알림) | URGENT | 보낸 뒤 1시간 | `returnStationId`, `endedAt`(종료 시각. 잠근 시각), `feeAmount`(미확정이면 null), `lockReceivedAt`(string, 반납을 확정한 잠금 결과를 처음 받은 시각. 그 사건의 `device_event.received_at`이라 저장한 뒤 같은 사건이 다시 와도 바뀌지 않음. 확정을 미뤄 저장하지 않은 사건(F-RNT-16 E6)이면 다시 받아 저장한 때의 수신 시각. 앞서 반납 불가가 된 잠금의 시각은 담지 않음. notification이 알림 지연 측정의 시작 시각으로 씀) |
 | RETURN_DENIED 반납 불가 | 반납 불가 판정 | URGENT | 보낸 뒤 5분 | `denyReason`(API-RNT-04의 값), `isSessionDiscarded` |
 | LOCK_INCOMPLETE 잠금 미완료 | 레버가 덜 잠김 | URGENT | 보낸 뒤 5분 | `bikeNo` |
 | DUE_SOON 종료 15분 전 | 반납 예정 15분 전 | NORMAL | 반납 예정 시각 | `dueAt` |
@@ -3579,7 +3579,7 @@ EV-RNT-06은 없는 번호입니다.
   "payload": {
     "alertType": "RETURN_DONE",
     "targetUserId": "0193d4e7-1da0-7fa4-a501-f4c7b1632040",
-    "occurredAt": "2026-12-19T15:20:40+09:00",
+    "occurredAt": "2026-12-19T15:20:45+09:00",
     "validUntil": "2026-12-19T16:20:45+09:00",
     "priority": "URGENT",
     "causeId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001:RETURN_DONE:1",
@@ -3588,7 +3588,7 @@ EV-RNT-06은 없는 번호입니다.
       "returnStationId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632102",
       "endedAt": "2026-12-19T15:20:40+09:00",
       "feeAmount": 1000,
-      "lockReceivedAt": "2026-12-19T15:20:38+09:00"
+      "lockReceivedAt": "2026-12-19T15:20:42+09:00"
     }
   }
 }
