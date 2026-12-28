@@ -85,9 +85,11 @@ public class RunMonthlyBudgetAllocation {
         monthPlanRepository.saveAndFlush(MonthPlan.planned(
                 targetMonth, remainingBudget, remainingMonths, nationalLimit, latestRule.getRuleId(), now));
 
+        Instant monthStart =
+                targetMonth.atStartOfDay().atOffset(BudgetParsingSupport.KST).toInstant();
         List<PlannedTenantAllocation> allocations = MonthlyAllocationCalculator.calculate(
                 nationalLimit,
-                budgetLedgerRepository.findActiveTenantsWithStationCount(),
+                budgetLedgerRepository.findActiveTenantsWithStationCount(monthStart),
                 budgetLedgerRepository.findPreviousMonthPlannedPotentials(targetMonth.minusMonths(1)));
 
         for (PlannedTenantAllocation item : allocations) {

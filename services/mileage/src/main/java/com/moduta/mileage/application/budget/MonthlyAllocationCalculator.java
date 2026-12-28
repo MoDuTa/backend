@@ -71,8 +71,7 @@ final class MonthlyAllocationCalculator {
 
         boolean usePotentialRatio = hasPreviousRecords && totalPotentialBasis.signum() > 0;
         BigInteger limitBig = BigInteger.valueOf(nationalLimit);
-        BigInteger tenPercentPool = limitBig.multiply(TEN).divide(HUNDRED);
-        BigInteger ninetyPercentPool = limitBig.multiply(NINETY).divide(HUNDRED);
+        BigInteger totalStationsBig = BigInteger.valueOf(totalStations);
 
         List<PlannedTenantAllocation> results = new ArrayList<>(entries.size());
         for (BasisEntry entry : entries) {
@@ -84,20 +83,23 @@ final class MonthlyAllocationCalculator {
                 planned = totalStations == 0L
                         ? 0L
                         : limitBig.multiply(BigInteger.valueOf(entry.stationCount()))
-                                .divide(BigInteger.valueOf(totalStations))
+                                .divide(totalStationsBig)
                                 .longValueExact();
-            } else {
-                long stationShare = totalStations == 0L
-                        ? 0L
-                        : tenPercentPool
-                                .multiply(BigInteger.valueOf(entry.stationCount()))
-                                .divide(BigInteger.valueOf(totalStations))
-                                .longValueExact();
-                long potentialShare = ninetyPercentPool
+            } else if (totalStations == 0L) {
+                planned = limitBig.multiply(NINETY)
                         .multiply(BigInteger.valueOf(entry.potentialBasis()))
-                        .divide(totalPotentialBasis)
+                        .divide(HUNDRED.multiply(totalPotentialBasis))
                         .longValueExact();
-                planned = stationShare + potentialShare;
+            } else {
+                // 대여소 몫(10%)과 잠재 지급액 몫(90%)을 정확한 유리수로 합산한 뒤 최종 배정액에서 1P 미만만 한 번 버린다.
+                BigInteger stationTerm =
+                        TEN.multiply(BigInteger.valueOf(entry.stationCount())).multiply(totalPotentialBasis);
+                BigInteger potentialTerm = NINETY.multiply(BigInteger.valueOf(entry.potentialBasis()))
+                        .multiply(totalStationsBig);
+                BigInteger denominator = HUNDRED.multiply(totalStationsBig).multiply(totalPotentialBasis);
+                planned = limitBig.multiply(stationTerm.add(potentialTerm))
+                        .divide(denominator)
+                        .longValueExact();
             }
             results.add(new PlannedTenantAllocation(
                     entry.tenantId(), planned, entry.stationCount(), entry.potentialBasis(), entry.estimated()));

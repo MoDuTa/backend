@@ -92,13 +92,20 @@ public class AdjustTenantMonthBudget {
             long newAllocated,
             @Nullable Long expectedAllocated,
             @Nullable String changeReason) {
+        int fiscalYear = targetMonth.getYear();
+        if (fiscalYear < 2000 || fiscalYear > 2999) {
+            throw new BusinessException(MIL_TARGET_MONTH_INVALID);
+        }
+
+        // 1) 회계연도 총예산 행 잠금을 먼저 잡은 뒤 DB 시각으로 당월 여부를 검증한다(월말 경계 경합 방지).
+        AnnualBudget annual = budgetLedgerRepository.lockOrCreateAnnualBudget(fiscalYear);
         Instant now = databaseTime.now();
         LocalDate currentMonth = BudgetParsingSupport.currentKstMonth(now);
         if (!targetMonth.equals(currentMonth)) {
             throw new BusinessException(MIL_TARGET_MONTH_INVALID);
         }
 
-        // 1) 지자체 상태 사본 확인(tenant 미호출, D-MIL-19)
+        // 2) 지자체 상태 사본 확인(tenant 미호출, D-MIL-19)
         String tenantStatusText = budgetLedgerRepository
                 .findTenantSnapshotStatus(tenantId)
                 .orElseThrow(() -> new BusinessException(MIL_BUDGET_NOT_READY));
@@ -106,9 +113,6 @@ public class AdjustTenantMonthBudget {
             throw new BusinessException(MIL_TENANT_ENDED);
         }
 
-        // 2) 회계연도 총예산 행 잠금
-        int fiscalYear = targetMonth.getYear();
-        AnnualBudget annual = budgetLedgerRepository.lockOrCreateAnnualBudget(fiscalYear);
         Long totalBudget = annual.getTotalBudget();
         if (totalBudget == null) {
             throw new BusinessException(MIL_BUDGET_NOT_READY);

@@ -15,6 +15,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** F-MIL-01 마일리지 지급 기준과 변경 이력 조회(API-MIL-01). */
@@ -29,7 +30,7 @@ public class GetPayoutRules {
     private final PayoutRuleMapper mapper;
     private final CursorCodec cursorCodec;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PayoutRuleListResult execute(CurrentUser actor, @Nullable String cursor, @Nullable Integer size) {
         if (actor.role() != UserRole.CENTRAL_MASTER && actor.role() != UserRole.CENTRAL_GENERAL) {
             throw new BusinessException(MIL_FORBIDDEN);

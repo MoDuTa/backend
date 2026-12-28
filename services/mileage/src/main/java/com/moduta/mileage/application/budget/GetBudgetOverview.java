@@ -35,6 +35,7 @@ import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** F-MIL-02 마일리지 총예산·지자체 월 예산 집행 현황 조회(API-MIL-03). */
@@ -46,7 +47,7 @@ public class GetBudgetOverview {
     private final BudgetLedgerRepository budgetLedgerRepository;
     private final DatabaseTime databaseTime;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public BudgetOverviewResult execute(
             CurrentUser actor,
             @Nullable String fromMonthRaw,

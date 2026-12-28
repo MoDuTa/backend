@@ -20,7 +20,7 @@ public interface BudgetLedgerRepository {
 
     Optional<String> findTenantSnapshotStatus(String tenantId);
 
-    List<ActiveTenantStationCount> findActiveTenantsWithStationCount();
+    List<ActiveTenantStationCount> findActiveTenantsWithStationCount(Instant asOf);
 
     List<PreviousMonthPotential> findPreviousMonthPlannedPotentials(LocalDate previousMonth);
 

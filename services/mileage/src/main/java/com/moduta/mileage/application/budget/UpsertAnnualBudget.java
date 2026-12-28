@@ -83,14 +83,18 @@ public class UpsertAnnualBudget {
             long newTotalBudget,
             @Nullable Long expectedTotalBudget,
             @Nullable String changeReason) {
-        Instant now = databaseTime.now();
-        LocalDate currentMonth = BudgetParsingSupport.currentKstMonth(now);
-        int currentYear = currentMonth.getYear();
-        if (fiscalYear < currentYear || fiscalYear > 2999) {
+        if (fiscalYear < 2000 || fiscalYear > 2999) {
             throw new BusinessException(MIL_FISCAL_YEAR_INVALID);
         }
 
+        // 잠금을 획득한 뒤 DB 기준 시각을 읽어 연말·새해 경계 경합을 방지한다.
         AnnualBudget annual = budgetLedgerRepository.lockOrCreateAnnualBudget(fiscalYear);
+        Instant now = databaseTime.now();
+        LocalDate currentMonth = BudgetParsingSupport.currentKstMonth(now);
+        int currentYear = currentMonth.getYear();
+        if (fiscalYear < currentYear) {
+            throw new BusinessException(MIL_FISCAL_YEAR_INVALID);
+        }
         Long currentTotalBudget = annual.getTotalBudget();
         if (!Objects.equals(expectedTotalBudget, currentTotalBudget)) {
             throw new BusinessException(MIL_BUDGET_CHANGED);
@@ -169,9 +173,11 @@ public class UpsertAnnualBudget {
         plan.transitionToPlanned(remainingBudget, remainingMonths, nationalLimit, latestRule.getRuleId(), now);
         monthPlanRepository.saveAndFlush(plan);
 
+        Instant monthStart =
+                targetMonth.atStartOfDay().atOffset(BudgetParsingSupport.KST).toInstant();
         List<PlannedTenantAllocation> allocations = MonthlyAllocationCalculator.calculate(
                 nationalLimit,
-                budgetLedgerRepository.findActiveTenantsWithStationCount(),
+                budgetLedgerRepository.findActiveTenantsWithStationCount(monthStart),
                 budgetLedgerRepository.findPreviousMonthPlannedPotentials(targetMonth.minusMonths(1)));
 
         long totalPlanned = 0L;

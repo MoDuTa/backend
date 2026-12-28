@@ -92,14 +92,25 @@ class BudgetLedgerRepositoryImpl implements BudgetLedgerRepository {
     }
 
     @Override
-    public List<ActiveTenantStationCount> findActiveTenantsWithStationCount() {
+    public List<ActiveTenantStationCount> findActiveTenantsWithStationCount(Instant asOf) {
         return jdbc.sql("""
+                        WITH hist AS (
+                            SELECT DISTINCT ON (tenant_id) tenant_id, status
+                            FROM tenant_status_history
+                            WHERE applied_at <= :asOf
+                            ORDER BY tenant_id, applied_no DESC
+                        )
                         SELECT ts.tenant_id, COALESCE(tp.station_count, 0) AS station_count
                         FROM tenant_snapshot ts
+                        LEFT JOIN hist h ON h.tenant_id = ts.tenant_id
                         LEFT JOIN tenant_policy tp ON tp.tenant_id = ts.tenant_id
-                        WHERE ts.current_status = 'ACTIVE'
+                        WHERE (h.tenant_id IS NOT NULL AND h.status = 'ACTIVE')
+                           OR (h.tenant_id IS NULL AND ts.current_status = 'ACTIVE' AND ts.applied_at <= :asOf)
                         ORDER BY ts.tenant_id ASC
-                        """).query(BudgetLedgerRepositoryImpl::mapActiveTenant).list();
+                        """)
+                .param("asOf", Timestamp.from(asOf))
+                .query(BudgetLedgerRepositoryImpl::mapActiveTenant)
+                .list();
     }
 
     @Override

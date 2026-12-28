@@ -81,4 +81,15 @@ class MonthlyAllocationCalculatorTest {
         assertThat(t3.estimated()).isTrue();
         assertThat(t3.potentialBasis()).isEqualTo(500_000L);
     }
+
+    @Test
+    @DisplayName("F-MIL-10 단일 지자체는 10%·90% 합산 뒤 최종 배정액에서 한 번만 버려 101P가 손실 없이 101P로 배정된다")
+    void singleTenantPreservesExactLimitWithoutIntermediateTruncation() {
+        List<ActiveTenantStationCount> active = List.of(new ActiveTenantStationCount("001", 1));
+        List<PreviousMonthPotential> prev = List.of(new PreviousMonthPotential("001", 1, 1L));
+
+        List<PlannedTenantAllocation> result = MonthlyAllocationCalculator.calculate(101L, active, prev);
+        assertThat(result).hasSize(1);
+        assertThat(result.getFirst().plannedAmount()).isEqualTo(101L);
+    }
 }

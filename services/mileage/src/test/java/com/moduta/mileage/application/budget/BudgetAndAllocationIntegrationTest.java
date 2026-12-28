@@ -104,12 +104,20 @@ class BudgetAndAllocationIntegrationTest {
     }
 
     private void seedActiveTenant(String tenantId, int stationCount) {
+        Instant monthStart = currentMonth().atStartOfDay().atOffset(KST).toInstant();
+        seedActiveTenantAt(tenantId, stationCount, monthStart.minusSeconds(60));
+    }
+
+    private void seedActiveTenantAt(String tenantId, int stationCount, Instant appliedAt) {
         Instant now = databaseTime.now();
         jdbc.sql("""
                         INSERT INTO tenant_snapshot (tenant_id, current_status, is_earn_allowed, applied_no, applied_at, latest_change_no)
-                        VALUES (:tid, 'ACTIVE', true, 1, :now, 1)
+                        VALUES (:tid, 'ACTIVE', true, 1, :appliedAt, 1)
                         ON CONFLICT (tenant_id) DO NOTHING
-                        """).param("tid", tenantId).param("now", Timestamp.from(now)).update();
+                        """)
+                .param("tid", tenantId)
+                .param("appliedAt", Timestamp.from(appliedAt))
+                .update();
         jdbc.sql("""
                         INSERT INTO tenant_policy (tenant_id, last_policy_seq, policy_id, model_version, forecast_at, valid_from, valid_to, station_count, received_at)
                         VALUES (:tid, 1, 'pol-1', 'v1', :now, :now, :validTo, :cnt, :now)
@@ -136,8 +144,11 @@ class BudgetAndAllocationIntegrationTest {
     void handlesNoAnnualBudgetOnceAndAllocatesImmediatelyOnFirstRegister() throws Exception {
         LocalDate month = currentMonth();
         String monthStr = MONTH_FMT.format(month);
+        Instant monthStart = month.atStartOfDay().atOffset(KST).toInstant();
         seedActiveTenant("001", 70);
         seedActiveTenant("002", 30);
+        // 월중(2일)에 처음 활성화된 지자체(005)는 당월 지연 자동 배정 대상에서 제외되어야 한다(F-MIL-10 3단계)
+        seedActiveTenantAt("005", 50, monthStart.plusSeconds(86_400));
 
         // 1) 총예산 없이 2 pod가 동시에 자동 배정 실행 → NO_BUDGET 1행, EV-MIL-02 + EV-COM-01 각 1건
         var outcomes = ConcurrentCalls.twice(() -> runMonthlyBudgetAllocation.execute());
