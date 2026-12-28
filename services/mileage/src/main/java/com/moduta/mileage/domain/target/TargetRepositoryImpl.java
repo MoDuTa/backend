@@ -77,6 +77,20 @@ class TargetRepositoryImpl implements TargetRepository {
     }
 
     @Override
+    public Optional<TenantPolicyRow> lockTenantPolicy(String tenantId) {
+        return jdbc.sql("""
+                        SELECT tenant_id, last_policy_seq, policy_id, model_version,
+                               forecast_at, valid_from, valid_to, station_count
+                        FROM tenant_policy
+                        WHERE tenant_id = :tid
+                        FOR UPDATE
+                        """)
+                .param("tid", tenantId)
+                .query(TargetRepositoryImpl::mapTenantPolicy)
+                .optional();
+    }
+
+    @Override
     public void insertStationTargetIfAbsent(StationTargetInsert row) {
         jdbc.sql("""
                         INSERT INTO station_target (

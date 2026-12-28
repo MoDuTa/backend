@@ -26,6 +26,9 @@ public interface TargetRepository {
 
     Optional<TenantPolicyRow> findTenantPolicy(String tenantId);
 
+    /** 재판정과 정책 저장을 직렬화하기 위해 tenant_policy 행을 FOR UPDATE로 잠그고 조회한다. */
+    Optional<TenantPolicyRow> lockTenantPolicy(String tenantId);
+
     void insertStationTargetIfAbsent(StationTargetInsert row);
 
     /** 최신 정책(policy_seq)에서 각 대여소의 원본 POLICY 판정 행을 조회한다(예산/지자체 상태 변경 시 일괄 재판정 기준). */

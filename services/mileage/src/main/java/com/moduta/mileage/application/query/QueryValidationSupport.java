@@ -18,6 +18,7 @@ final class QueryValidationSupport {
     static final ZoneOffset KST = ZoneOffset.ofHours(9);
     static final long MAX_SUMMARY_DAYS = 366L;
 
+    private static final Pattern DATE_PATTERN = Pattern.compile("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
     private static final Pattern TENANT_ID_PATTERN = Pattern.compile("^[0-9]{3}$");
     private static final Pattern RENTAL_ID_PATTERN =
             Pattern.compile("^[0-9]{3}-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
@@ -28,8 +29,12 @@ final class QueryValidationSupport {
         if (raw == null || raw.isBlank()) {
             return null;
         }
+        String trimmed = raw.strip();
+        if (!DATE_PATTERN.matcher(trimmed).matches()) {
+            throw new BusinessException(MIL_INVALID_REQUEST, "날짜 형식이 올바르지 않습니다(YYYY-MM-DD).");
+        }
         try {
-            return LocalDate.parse(raw.strip());
+            return LocalDate.parse(trimmed);
         } catch (DateTimeParseException e) {
             throw new BusinessException(MIL_INVALID_REQUEST, "날짜 형식이 올바르지 않습니다(YYYY-MM-DD).");
         }
@@ -39,8 +44,12 @@ final class QueryValidationSupport {
         if (raw == null || raw.isBlank()) {
             throw new BusinessException(MIL_INVALID_REQUEST, "조회 시작일과 종료일은 필수입니다.");
         }
+        String trimmed = raw.strip();
+        if (!DATE_PATTERN.matcher(trimmed).matches()) {
+            throw new BusinessException(MIL_INVALID_REQUEST, "날짜 형식이 올바르지 않습니다(YYYY-MM-DD).");
+        }
         try {
-            return LocalDate.parse(raw.strip());
+            return LocalDate.parse(trimmed);
         } catch (DateTimeParseException e) {
             throw new BusinessException(MIL_INVALID_REQUEST, "날짜 형식이 올바르지 않습니다(YYYY-MM-DD).");
         }

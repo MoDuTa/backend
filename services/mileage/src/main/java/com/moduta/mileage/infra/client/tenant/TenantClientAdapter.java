@@ -163,7 +163,14 @@ class TenantClientAdapter implements TenantPort {
                 return Optional.empty();
             }
             JsonNode prevNode = item.path("previousAppliedNo");
-            Long prevAppliedNo = prevNode.isIntegralNumber() ? prevNode.asLong() : null;
+            Long prevAppliedNo;
+            if (prevNode.isMissingNode() || prevNode.isNull()) {
+                prevAppliedNo = null;
+            } else if (prevNode.isIntegralNumber()) {
+                prevAppliedNo = prevNode.asLong();
+            } else {
+                return Optional.empty();
+            }
             items.add(new TenantHistoryItem(
                     appliedNoNode.asLong(), prevAppliedNo, status, status == TenantStatus.ACTIVE, appliedAt));
         }

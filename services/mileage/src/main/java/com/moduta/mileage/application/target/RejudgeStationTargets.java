@@ -54,6 +54,11 @@ public class RejudgeStationTargets implements StationTargetRejudgePort {
             Instant now = databaseTime.now();
             Optional<TenantMonthBudget> budgetOpt =
                     tenantMonthBudgetRepository.findById(new TenantMonthId(targetMonth, tenantId));
+            // 지연된 재개 후속 처리가 이미 소진 상태인 예산을 만나면 다음 재개의 중복 키를 선점하지 않고 건너뛴다
+            if (budgetOpt.isPresent()
+                    && budgetOpt.get().getStatus() == com.moduta.mileage.domain.budget.BudgetStatus.EXHAUSTED) {
+                return;
+            }
             long causeNo = budgetOpt.map(b -> (long) b.getExhaustSeq()).orElse(0L);
             rejudgeInternal(tenantId, targetMonth, DecideCause.BUDGET_RESUME, causeNo, now);
         });
@@ -81,7 +86,8 @@ public class RejudgeStationTargets implements StationTargetRejudgePort {
 
     private void rejudgeInternal(
             String tenantId, LocalDate targetMonth, DecideCause cause, long causeNo, Instant decidedAt) {
-        Optional<TenantPolicyRow> policyOpt = targetRepository.findTenantPolicy(tenantId);
+        // tenant_policy 행을 잠가 정책 저장(EV-PRD-01)과 재판정을 직렬화한다(예산 행은 잠그지 않음, D-MIL-21)
+        Optional<TenantPolicyRow> policyOpt = targetRepository.lockTenantPolicy(tenantId);
         if (policyOpt.isEmpty()) {
             return;
         }
@@ -101,8 +107,13 @@ public class RejudgeStationTargets implements StationTargetRejudgePort {
                 .orElseThrow(() -> new IllegalStateException("초기 마일리지 지급 기준이 존재하지 않습니다."));
 
         for (PolicyStationBaseline baseline : baselines) {
-            Decision decision = TargetDecisionSupport.decide(
-                    baseline.aiRentAmount(), baseline.aiReturnAmount(), latestRule, snapshot, budget);
+            // F-MIL-05 2단계: 재판정 시에도 최신 지급 기준의 안전 범위(최소·최대 상한)를 다시 적용한다
+            int effectiveAiRent = TargetDecisionSupport.applySafetyBounds(
+                    baseline.aiRentAmount() > 0, java.math.BigDecimal.valueOf(baseline.aiRentAmount()), latestRule);
+            int effectiveAiReturn = TargetDecisionSupport.applySafetyBounds(
+                    baseline.aiReturnAmount() > 0, java.math.BigDecimal.valueOf(baseline.aiReturnAmount()), latestRule);
+            Decision decision =
+                    TargetDecisionSupport.decide(effectiveAiRent, effectiveAiReturn, latestRule, snapshot, budget);
             // D-MIL-21 경합 시(소진 중단 직후 증액 재개 등) ck_target_cause 제약 위반을 방지한다
             DecideCause effectiveCause = resolveEffectiveCause(cause, decision.targetType());
             targetRepository.insertStationTargetIfAbsent(new StationTargetInsert(
@@ -113,8 +124,8 @@ public class RejudgeStationTargets implements StationTargetRejudgePort {
                     baseline.modelVersion(),
                     baseline.validFrom(),
                     baseline.validTo(),
-                    baseline.aiRentAmount(),
-                    baseline.aiReturnAmount(),
+                    effectiveAiRent,
+                    effectiveAiReturn,
                     latestRule.getRuleId(),
                     decision.targetType(),
                     decision.expectedRent(),

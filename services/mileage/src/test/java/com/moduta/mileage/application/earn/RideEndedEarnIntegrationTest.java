@@ -242,10 +242,11 @@ class RideEndedEarnIntegrationTest {
                 false,
                 false);
 
-        ConcurrentCalls.twice(() -> {
+        List<ConcurrentCalls.Outcome<String>> outcomes = ConcurrentCalls.twice(() -> {
             processRideEndedEarn.execute(cmd);
             return "ok";
         });
+        assertThat(outcomes).allSatisfy(outcome -> assertThat(outcome.error()).isNull());
 
         assertThat(earnRepository.findAccount(USER_A).orElseThrow().earnedBalance())
                 .isEqualTo(150L);
@@ -434,8 +435,50 @@ class RideEndedEarnIntegrationTest {
         applyTenantStatusChanged.execute(new ApplyTenantStatusChanged.Command(
                 "001", "APPLY", 4L, 3L, 2L, TenantStatus.ACTIVE, true, now.minusSeconds(300), null, null, null, null));
 
+        // 3. 늦은 APPLY 2가 도착해 마지막 이력 누락(1, 3 -> 2 도착)을 해소해도 대기 적립이 재개된다
+        // (이미 앞 단계에서 3까지 복구되었으므로 새로운 지자체 "002"로 최초 정책 선저장 후 재개 검증)
+        LocalDate month2 = now.atOffset(KST).toLocalDate().withDayOfMonth(1);
+        tenantMonthBudgetRepository.saveAndFlush(
+                TenantMonthBudget.create(month2, "002", 10_000L, AllocType.AUTO, 10, now));
+        String station2Rent = "002-0193d4e7-1da0-7fa4-a501-000000000011";
+        String station2Ret = "002-0193d4e7-1da0-7fa4-a501-000000000012";
+        String rentalT2 = "002-0193d4e7-1da0-7fa4-a501-000000001099";
+        // 사본 없는 상태에서 반납 먼저 도착 -> WAITING(is_waiting_history=true)
+        processRideEndedEarn.execute(new Command(
+                "002",
+                now,
+                rentalT2,
+                USER_A,
+                now.minusSeconds(600),
+                station2Rent,
+                null,
+                now.minusSeconds(10),
+                station2Ret,
+                "RETURNED",
+                false,
+                false));
+        // 이후 최초 EV-PRD-01 도착 -> API-TNT-29/31로 사본·이력 채운 뒤, 정책 저장 커밋 후 대기 적립 재개 -> +100P = 300P!
+        when(tenantPort.fetchStatus("002"))
+                .thenReturn(Optional.of(new com.moduta.mileage.application.port.TenantPort.TenantStatusSnapshot(
+                        TenantStatus.ACTIVE, true, 1L, now.minusSeconds(7200), 1L, null, null, null, null)));
+        when(tenantPort.fetchStatusHistories("002", null))
+                .thenReturn(Optional.of(new TenantHistoryPage(
+                        List.of(new TenantHistoryItem(1L, null, TenantStatus.ACTIVE, true, now.minusSeconds(7200))),
+                        true,
+                        null,
+                        null)));
+        applyMileagePolicy.execute(new ApplyMileagePolicy.Command(
+                "002",
+                1L,
+                "pol-002-1",
+                "v1",
+                now.minusSeconds(3600),
+                now.minusSeconds(3600),
+                now.plusSeconds(3600),
+                List.of(new StationPolicyItem(station2Rent, true, BigDecimal.valueOf(100), false, BigDecimal.ZERO))));
+
         assertThat(earnRepository.findAccount(USER_A).orElseThrow().earnedBalance())
-                .isEqualTo(200L);
+                .isEqualTo(300L);
     }
 
     @Test

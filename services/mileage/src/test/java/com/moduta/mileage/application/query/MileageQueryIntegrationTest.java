@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.moduta.common.core.deployment.TenantId;
+import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.tenant.TenantStatus;
@@ -31,7 +32,11 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
@@ -41,7 +46,21 @@ import tools.jackson.databind.json.JsonMapper;
 @IntegrationTest
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(MileageQueryIntegrationTest.FixedNoonClockConfig.class)
 class MileageQueryIntegrationTest {
+
+    // KST 자정 경계 오실패 방지를 위해 KST 정오로 테스트 시계를 고정한다
+    private static final MovableClock FIXED_CLOCK = MovableClock.at("2026-12-19T12:00:00");
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class FixedNoonClockConfig {
+
+        @Bean
+        @Primary
+        DatabaseTime fixedDatabaseTime() {
+            return FIXED_CLOCK::instant;
+        }
+    }
 
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     private static final String CITIZEN_A = "0193d4e7-1da0-7fa4-a501-000000000301";
@@ -287,5 +306,13 @@ class MileageQueryIntegrationTest {
                         .with(TrustedRequests.fromGateway().user(UserRole.CENTRAL_GENERAL, CENTRAL_ADMIN)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("MIL_PERIOD_INVALID"));
+
+        // 확장 연도(+999999999-12-31) -> 400 MIL_INVALID_REQUEST (500 DateTimeException 방지)
+        mvc.perform(get("/central/mileage/summary")
+                        .param("from", "+999999999-12-31")
+                        .param("to", "+999999999-12-31")
+                        .with(TrustedRequests.fromGateway().user(UserRole.CENTRAL_GENERAL, CENTRAL_ADMIN)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MIL_INVALID_REQUEST"));
     }
 }

@@ -243,7 +243,7 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
         int returnAi = (returnStatus.earnAllowed() && returnTargetOpt.isPresent())
                 ? returnTargetOpt.get().aiReturnAmount()
                 : 0;
-        int potentialAmount = Math.min(rentAi + returnAi, rule.getRideLimit());
+        int potentialAmount = (int) Math.min((long) rentAi + returnAi, rule.getRideLimit());
 
         LocalDate limitDate = returnedAt.atOffset(KST).toLocalDate();
         LocalDate limitMonthFirst = limitDate.withDayOfMonth(1);

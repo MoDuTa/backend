@@ -4,6 +4,7 @@ import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.mileage.application.port.StationTargetRejudgePort;
 import com.moduta.mileage.application.port.TenantPort;
 import com.moduta.mileage.application.port.TenantPort.TenantStatusSnapshot;
+import com.moduta.mileage.application.port.WaitingEarnProcessorPort;
 import com.moduta.mileage.domain.copy.TenantSnapshotRepository;
 import com.moduta.mileage.domain.copy.TenantSnapshotRepository.HistoryVerification;
 import com.moduta.mileage.domain.copy.TenantSnapshotRepository.TenantSnapshotRow;
@@ -34,6 +35,7 @@ public class ReconcileTenantSnapshots {
     private final TenantSnapshotRepository snapshotRepository;
     private final RecoverTenantStatusHistory recoverTenantStatusHistory;
     private final StationTargetRejudgePort rejudgeStationTargets;
+    private final WaitingEarnProcessorPort waitingEarnProcessorPort;
     private final TransactionTemplate transactionTemplate;
     private final DatabaseTime databaseTime;
     private final List<String> configuredTenants;
@@ -43,6 +45,7 @@ public class ReconcileTenantSnapshots {
             TenantSnapshotRepository snapshotRepository,
             RecoverTenantStatusHistory recoverTenantStatusHistory,
             StationTargetRejudgePort rejudgeStationTargets,
+            WaitingEarnProcessorPort waitingEarnProcessorPort,
             TransactionTemplate transactionTemplate,
             DatabaseTime databaseTime,
             @Value("${moduta.tenants:}") List<String> configuredTenants) {
@@ -50,6 +53,7 @@ public class ReconcileTenantSnapshots {
         this.snapshotRepository = snapshotRepository;
         this.recoverTenantStatusHistory = recoverTenantStatusHistory;
         this.rejudgeStationTargets = rejudgeStationTargets;
+        this.waitingEarnProcessorPort = waitingEarnProcessorPort;
         this.transactionTemplate = transactionTemplate;
         this.databaseTime = databaseTime;
         this.configuredTenants = List.copyOf(configuredTenants);
@@ -112,6 +116,13 @@ public class ReconcileTenantSnapshots {
         }
         if (outcome.historyGap()) {
             recoverTenantStatusHistory.execute(tenantId);
+        } else {
+            // 이력 복구 후 적립 재개만 실패해 남은 is_waiting_history=true 건도 다음 대조에서 이어서 처리한다
+            try {
+                waitingEarnProcessorPort.processWaitingHistory(tenantId);
+            } catch (RuntimeException e) {
+                log.warn("F-MIL-05 일일 대조 이력 대기 적립 재개 실패 tenantId={}: {}", tenantId, e.getMessage());
+            }
         }
         if (outcome.currentAdvanced()) {
             rejudgeStationTargets.rejudgeOnTenantApply(tenantId, snap.appliedNo(), snap.appliedAt());

@@ -35,11 +35,21 @@ public class RecoverTenantStatusHistory {
     private final WaitingEarnProcessorPort waitingEarnProcessorPort;
 
     /**
-     * 지자체의 verified_applied_no 이후 실제 상태 변경 이력을 API-TNT-31로 조회해 채운다.
+     * 지자체의 verified_applied_no 이후 실제 상태 변경 이력을 API-TNT-31로 조회해 채우고, 이력 대기 적립을 재개한다.
      *
      * @return 호출 결과 이력 누락이 해소된 상태(historyGap == false)이면 true
      */
     public boolean execute(String tenantId) {
+        return execute(tenantId, true);
+    }
+
+    /**
+     * 지자체의 verified_applied_no 이후 실제 상태 변경 이력을 API-TNT-31로 조회해 채운다.
+     *
+     * @param resumeWaitingHistory true면 이력 복구 직후 이력 대기 적립을 재개한다. 최초 정책 저장 전 사본 초기화에서는 false로 호출한다.
+     * @return 호출 결과 이력 누락이 해소된 상태(historyGap == false)이면 true
+     */
+    public boolean execute(String tenantId, boolean resumeWaitingHistory) {
         Optional<TenantSnapshotRow> initial = snapshotRepository.findByTenantId(tenantId);
         if (initial.isEmpty()) {
             return false;
@@ -88,7 +98,7 @@ public class RecoverTenantStatusHistory {
             afterAppliedNo = nextAfter;
         }
 
-        if (anySaved || gapCleared) {
+        if (resumeWaitingHistory && (anySaved || gapCleared)) {
             try {
                 waitingEarnProcessorPort.processWaitingHistory(tenantId);
             } catch (RuntimeException e) {

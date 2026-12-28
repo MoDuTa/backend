@@ -187,11 +187,35 @@ class TenantClientWireMockTest {
     }
 
     @Test
-    @DisplayName("API-TNT-31 503 오류 시 빈 Optional을 반환한다")
+    @DisplayName("API-TNT-31 503 오류 또는 previousAppliedNo 타입 오류 시 빈 Optional을 반환한다")
     void returnsEmptyOnHistoryError() {
         wireMock.stubFor(get(urlEqualTo("/internal/tenant/tenants/001/status-histories"))
                 .willReturn(aResponse().withStatus(503)));
-
         assertThat(adapter.fetchStatusHistories("001", null)).isEmpty();
+
+        // previousAppliedNo가 문자열 "2"인 형식 오류는 등록 이력(null)으로 취급하지 않고 페이지 전체 거절
+        wireMock.stubFor(get(urlEqualTo("/internal/tenant/tenants/002/status-histories"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": {
+                                    "tenantId": "002",
+                                    "isComplete": true,
+                                    "incompleteAfterAppliedNo": null,
+                                    "nextAfterAppliedNo": null,
+                                    "histories": [
+                                      {
+                                        "appliedNo": 3,
+                                        "previousAppliedNo": "2",
+                                        "operationStatus": "ACTIVE",
+                                        "appliedAt": "2026-12-19T09:00:00+09:00"
+                                      }
+                                    ]
+                                  }
+                                }
+                                """)));
+        assertThat(adapter.fetchStatusHistories("002", null)).isEmpty();
     }
 }
