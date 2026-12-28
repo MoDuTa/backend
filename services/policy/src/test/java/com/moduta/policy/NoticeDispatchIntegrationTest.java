@@ -105,6 +105,7 @@ class NoticeDispatchIntegrationTest {
         when(time.now()).thenReturn(original.first().plusSeconds(60));
         assertThat(retry.execute()).isOne();
         assertThat(retry.execute()).isZero();
+        NoticeOutbox.markSent(jdbc);
         when(time.now()).thenReturn(original.first().plusSeconds(360));
         assertThat(retry.execute()).isOne();
         var sent = requests();
@@ -131,6 +132,7 @@ class NoticeDispatchIntegrationTest {
     @Test
     @DisplayName("EV-NTF-01 역순·중복 회신과 같은 작업의 새 봉투가 최초 처리 시각을 덮지 않는다")
     void duplicateAndReversed() {
+        NoticeOutbox.markSent(jdbc);
         var removed = reply(2, "DONE");
         handler.handle(removed);
         handler.handle(removed);
@@ -183,6 +185,7 @@ class NoticeDispatchIntegrationTest {
     @Test
     @DisplayName("D-POL-20 두 작업기가 동시에 실행해도 미회신만 한 번씩 발행하고 완료된 내림은 다시 보내지 않는다")
     void simultaneous() {
+        NoticeOutbox.markSent(jdbc);
         var replies = ConcurrentCalls.twice(() -> {
             handler.handle(reply(2, "DONE"));
             return true;
@@ -198,6 +201,7 @@ class NoticeDispatchIntegrationTest {
     @Test
     @DisplayName("D-POL-20 회신을 반영 중인 행은 건너뛰고 다른 작업을 재전송한다")
     void lockedReply() {
+        NoticeOutbox.markSent(jdbc);
         transaction.executeWithoutResult(status -> {
             jdbc.sql("UPDATE notice_dispatch SET completed_at = ? WHERE action='PUBLISH'")
                     .param(PROCESSED)
@@ -214,6 +218,7 @@ class NoticeDispatchIntegrationTest {
     @Test
     @DisplayName("D-POL-20 아웃박스 저장 실패 시 재시도 시각과 앞선 발행을 함께 되돌린다")
     void rollback() {
+        NoticeOutbox.markSent(jdbc);
         doCallRealMethod()
                 .doThrow(new IllegalStateException("저장 실패"))
                 .when(outbox)
@@ -227,6 +232,7 @@ class NoticeDispatchIntegrationTest {
     @Test
     @DisplayName("D-POL-20 같은 시각에 기한이 된 101건은 한 회차에 각각 한 번씩 재요청한다")
     void moreThanOneBatch() {
+        NoticeOutbox.markSent(jdbc);
         jdbc.sql("""
                 INSERT INTO reservation_scope(reservation_id)
                 SELECT '0193d4e7-1da0-7fa4-a501-' || lpad(i::text,12,'0') FROM generate_series(5,102) i
@@ -259,6 +265,47 @@ class NoticeDispatchIntegrationTest {
         assertThat(requests()).hasSize(104);
         assertThat(count("notice_dispatch WHERE next_attempt_at=first_requested_at+interval '2 minutes'"))
                 .isEqualTo(101);
+    }
+
+    @Test
+    @DisplayName("D-POL-20 Kafka 전송 대기 중에는 복제하지 않고 같은 예약에서 발송된 작업만 재요청한다")
+    void pendingDelivery() {
+        assertThat(retry.execute()).isZero();
+        when(time.now()).thenReturn(PROCESSED.plusMinutes(10).toInstant());
+        assertThat(retry.execute()).isZero();
+        assertThat(requests()).hasSize(3);
+
+        jdbc.sql("""
+                UPDATE outbox_event SET status='SENT', next_attempt_at=NULL, sent_at=now()
+                WHERE event_type='EV-POL-04' AND payload->>'noticeAction'='PUBLISH'
+                """).update();
+        assertThat(retry.execute()).isOne();
+        when(time.now()).thenReturn(PROCESSED.plusMinutes(20).toInstant());
+        assertThat(retry.execute()).isZero();
+        assertThat(requests())
+                .extracting(r -> r.payload().path("noticeAction").asString())
+                .containsExactly("PUBLISH", "PUBLISH", "REPLACE", "REMOVE");
+    }
+
+    @Test
+    @DisplayName("D-POL-20 정책 저장이 잠근 문서를 기다리지 않고 다른 버전을 재전송한 뒤 다음 회차에 복구한다")
+    void lockedDocument() {
+        NoticeOutbox.markSent(jdbc);
+        transaction.executeWithoutResult(tx -> {
+            jdbc.sql("SELECT version_id FROM document_version WHERE tenant_id IS NULL AND change_no=3 FOR UPDATE")
+                    .query(String.class)
+                    .single();
+            var runs = ConcurrentCalls.twice(() -> transaction.execute(status -> {
+                jdbc.sql("SET LOCAL lock_timeout = '1s'").update();
+                return retry.execute();
+            }));
+            assertThat(runs).allSatisfy(r -> assertThat(r.error()).isNull());
+            assertThat(requests())
+                    .extracting(r -> r.payload().path("noticeAction").asString())
+                    .containsExactly("PUBLISH", "PUBLISH", "REPLACE", "REMOVE");
+        });
+        assertThat(retry.execute()).isEqualTo(2);
+        assertThat(requests()).hasSize(6);
     }
 
     private List<Request> requests() {

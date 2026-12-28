@@ -265,6 +265,7 @@ class ProductChangeIntegrationTest {
     void retryProductNotice() throws Exception {
         save("new", planned(1, 10, day(1200), week()));
         int products = count("pass_product");
+        NoticeOutbox.markSent(jdbc);
         when(db.now()).thenReturn(now.plusMinutes(1).toInstant());
         assertThat(retry.execute()).isOne();
         assertThat(events("04", "changeNo")).containsExactly("2", "2");

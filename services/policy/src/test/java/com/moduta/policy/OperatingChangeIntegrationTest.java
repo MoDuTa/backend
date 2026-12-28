@@ -719,6 +719,7 @@ class OperatingChangeIntegrationTest {
                 .param(now.plusMinutes(1))
                 .update();
 
+        NoticeOutbox.markSent(jdbc);
         when(db.now()).thenReturn(now.plusMinutes(1).toInstant());
         assertThat(retry.execute()).isEqualTo(2);
         var payload = jdbc.sql("""
@@ -732,6 +733,7 @@ class OperatingChangeIntegrationTest {
         payload.retain("reservationId", "versionId", "changeNo", "noticeAction", "tenantId");
         payload.put("result", "DONE").put("processedAt", now.toString()).putNull("noticeId");
         replies.handle(new EventEnvelope(UUID.randomUUID(), "EV-NTF-01", 1, now, "001", payload));
+        NoticeOutbox.markSent(jdbc);
         when(db.now()).thenReturn(now.plusMinutes(2).toInstant());
         assertThat(retry.execute()).isOne();
         assertThat(jdbc.sql("SELECT action FROM notice_dispatch WHERE tenant_id='001' AND completed_at IS NULL")
@@ -746,6 +748,7 @@ class OperatingChangeIntegrationTest {
         save("start", form(1, 10, 6));
         jdbc.sql("UPDATE tenant_snapshot SET tenant_name='새가람시', info_change_no=2 WHERE tenant_id='001'")
                 .update();
+        NoticeOutbox.markSent(jdbc);
         when(db.now()).thenReturn(now.plusMinutes(1).toInstant());
         assertThat(retry.execute()).isOne();
         assertThat(jdbc.sql("""
@@ -767,6 +770,7 @@ class OperatingChangeIntegrationTest {
                         .put("targetReservationId", id)
                         .put("summary", "변경한 일정"));
         save("cancel", cancel(4, id));
+        NoticeOutbox.markSent(jdbc);
         when(db.now()).thenReturn(now.plusMinutes(1).toInstant());
         assertThat(retry.execute()).isEqualTo(3);
         assertThat(jdbc.sql("""

@@ -24,7 +24,7 @@
 | 취소된 버전의 열람 | 200으로 취소 상태와 현재 버전 번호만 주고 원문은 주지 않는다(안) |
 | 이벤트 토픽 | EV-POL-01과 EV-POL-03은 한 토픽(`central.policy.local-policy-changed`)에 싣고 `eventType`으로 구분한다(12/19 확정). 지자체 안에서 변경 순서대로 도착하게 하기 위해서다 |
 | 변경 순서 | 지자체마다 1부터 1씩 오르고, 모든 순서가 EV-POL-01 또는 EV-POL-03 한 건에 대응한다. 교체는 종전 버전의 취소(n)와 새 버전(n + 1)에 순서를 따로 준다(12/19 확정) |
-| 공지 요청의 재전송 | 같은 업무 키(예약·버전·변경 순서·작업)에 새 `eventId`로 보낸다. 받는 쪽이 이미 끝낸 요청이면 결과만 다시 회신한다 |
+| 공지 요청의 재전송 | 전송 대기 중인 요청은 공통 발송기에 맡긴다. 그 외 미확인 요청은 같은 업무 키(예약·버전·변경 순서·작업)에 새 `eventId`로 보낸다. 받는 쪽이 이미 끝낸 요청이면 결과만 다시 회신한다 |
 | 목록 페이지 | 커서 방식, `size` 기본 20·최대 100. 지자체 수만큼만 나오는 내부 대조 목록은 페이지를 두지 않는다 |
 
 [API 목록](#1-api-목록) · [외부 API](#2-외부-api) · [내부 API](#3-내부-api) · [보내는 이벤트](#4-보내는-이벤트) · [받는 이벤트](#5-받는-이벤트) · [오류 코드 전체](#6-오류-코드-전체) · [미정](#7-미정)
@@ -65,7 +65,7 @@
 | F-POL-13 시행 시각 도래 버전 기록 | 스케줄 1분 | `recorded_status = 'PLANNED'` 조건 갱신. 두 번 돌아도 결과가 같다. 이벤트를 보내지 않는다 | E1 다음 주기에 다시. E2 최신 유효 일정으로 다시 계산. `is_end_pending`인 지자체의 예약은 보류 |
 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기 | EV-ACC-04 수신, 만료 점검 스케줄 하루 1회(안) | `pk_withdrawal_cleanup`(탈퇴 요청 번호), `uq_withdrawal_cleanup_block`. 파기는 `status = 'SEPARATED'` 조건 갱신 | E1 완료 결과 유지. E2 다시 처리, 재가입한 새 회원 번호와 섞지 않음 |
 | F-POL-16 지자체 변경 반영과 정기 대조 | EV-TNT-02·03 수신, 하루 한 번 대조(tenant의 API-TNT-30·29), 종료 정보 누락·모순·예정 시각 경과 뒤 확정 불명일 때 즉시 확인 | `tenant_snapshot`의 `latest_no`·`applied_no`·`info_change_no`를 각각 더 클 때만 갱신. 예약 취소는 `cancelled_at IS NULL` 조건, 끝나면 `reconciled_at` 기록 | E1 완료한 취소는 반복하지 않음. E2 기존 자료 유지, 다음 대조. E3 `is_end_pending`으로 두고 미시행 예약 처리를 보류, 자동 복구 불가면 EV-COM-01(안) |
-| F-POL-05·07·08·16의 공지 완료 확인 | 1분마다 DB 시각이 `notice_dispatch.next_attempt_at` 이상인 미확인 요청을 확인한다. 첫 요청과 재요청 때 다음 시각을 1분 뒤로 둔다 | `completed_at IS NULL` 조건 갱신과 `FOR UPDATE SKIP LOCKED`. 해당 요청의 다음 시각 갱신과 같은 업무 키의 EV-POL-04 아웃박스 저장을 한 트랜잭션에서 처리한다 | 최초 요청 뒤 5분(안) 미확인이면 EV-COM-01 한 번. 시행 시각은 바뀌지 않음 |
+| F-POL-05·07·08·16의 공지 완료 확인 | 1분(안)마다 DB 시각으로 `notice_dispatch.next_attempt_at`에 도달한 미확인 요청을 찾는다. 같은 업무 키로 전송 대기 중인 건은 제외한다. 다음 확인 시각은 요청할 때마다 1분(안) 뒤로 둔다 | `completed_at IS NULL` 조건으로 갱신한다. 요청은 `FOR UPDATE`, 해당 문서는 `FOR SHARE`로 잠그고 경합하면 `SKIP LOCKED`로 건너뛴다. 해당 요청의 다음 시각 갱신과 같은 업무 키의 EV-POL-04 아웃박스 저장을 한 트랜잭션에서 처리한다 | 최초 요청 뒤 5분(안) 미확인이면 EV-COM-01 한 번. 시행 시각은 바뀌지 않음 |
 | EV-POL-02 운영 감사 기록의 하루 한 번 대조(제안, 부록 B.2) | 하루 1회 | `audit_receipt.confirmed_at IS NULL`인 건만 같은 `eventId`로 다시 보낸다 | 수집처 연결 방식이 정해질 때까지 제안(7장) |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -2129,7 +2129,7 @@ Content-Type: application/json
 | removeReason | string | N | `REMOVE`의 사유. `CANCELLED` 예약 취소, `TENANT_ENDED` 운영 종료 |
 
 - 다른 예약의 새 공지가 먼저 도착해도 처리하지 않은 이전 예약의 내림을 놓치지 않도록 예약 번호마다 순서를 본다(부록 B.2).
-- 공지 완료 확인: notification이 작업을 마치면 [EV-NTF-01](../notification/Notification_API명세서.md#ev-ntf-01) 정책 공지 처리 회신으로 처리 결과를 회신한다(5장). 회신은 이 이벤트의 `reservationId`·`versionId`·`changeNo`·`noticeAction`을 그대로 돌려준다. 회신이 없으면 같은 업무 키로 새 `eventId`를 써서 다시 보낸다. `occurredAt`은 최초 요청 시각을 유지하고, 공지 내용은 요청한 버전에서 읽는다. 지자체 이름은 전송 시점의 이름 사본을 쓴다. 시행 시각은 회신과 무관하다(D-POL-05).
+- 공지 완료 확인: notification이 작업을 마치면 [EV-NTF-01](../notification/Notification_API명세서.md#ev-ntf-01) 정책 공지 처리 회신으로 처리 결과를 회신한다(5장). 회신은 이 이벤트의 `reservationId`·`versionId`·`changeNo`·`noticeAction`을 그대로 돌려준다. 회신이 없으면 같은 업무 키로 새 `eventId`를 써서 다시 보낸다. 같은 업무 키의 EV-POL-04가 아웃박스에서 `PENDING`이면 새 요청을 넣지 않고 다음 회차에 다시 확인한다. `occurredAt`은 최초 요청 시각을 유지하고, 공지 내용은 요청한 버전에서 읽는다. 지자체 이름은 전송 시점의 이름 사본을 쓴다. 시행 시각은 회신과 무관하다(D-POL-05).
 - `documentRef`는 API-POL-02의 원문 경로다. notification은 `tenantName`(지역만), `summary`, `changeKind`로 문안을 만들고, 완료된 요청이 다시 오면 게시 상태를 바꾸지 않고 최초 결과와 처리 시각을 다시 보낸다.
 
 ```json
@@ -2215,7 +2215,7 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 | [EV-TNT-03](../tenant/Tenant_API명세서.md#ev-tnt-03) 지자체 이름 등 기본 정보 변경 | tenant · `central.tenant.info-changed` | `tenantId`, `tenantName`, `infoChangeNo` | `tenant_snapshot.info_change_no`보다 클 때만. 정정 표시 필드 없이 정보 변경 번호만 비교 | F-POL-16 흐름 2 이름 사본 갱신. 누락은 하루 한 번 API-TNT-30 대조 |
 | [EV-ACC-01](../account/Account_API명세서.md#ev-acc-01) 가입 동의 정리 요청 | account · `central.account.signup-consent-cleanup-requested` | `userId`(API-POL-16의 `accountId`와 같은 값. `consent_request.account_id`와 대조), `signupRequestId`. `flowType`·`reason`은 기록에만 남김 | `consent_request`의 가입 요청 번호 + 회원 번호. 이미 `CLEARED`면 그대로 | F-POL-12 미완료 가입 동의 정리. 기록보다 먼저 오면 `CLEARED`를 먼저 남김. 회원이 다르면 지우지 않고 불일치 기록. 누락 복구는 공통 재시도와 DLQ 재처리 |
 | [EV-ACC-04](../account/Account_API명세서.md#ev-acc-04) 탈퇴 확정 | account · `central.account.withdrawal-confirmed`(공통 토픽만. 지역 토픽은 읽지 않음) | `userId`(policy의 `accountId`), `withdrawalRequestId`, `confirmedAt` | `withdrawalRequestId`(`pk_withdrawal_cleanup`)와 회원 대조값(`uq_withdrawal_cleanup_block`). 다시 와도 한 번 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기. 그 뒤의 API-POL-16은 `POL_MEMBER_WITHDRAWN`. 누락 복구는 공통 재시도와 DLQ 재처리 |
-| [EV-NTF-01](../notification/Notification_API명세서.md#ev-ntf-01) 정책 공지 처리 회신 | notification · `central.notification.policy-notice-processed` | `reservationId`, `versionId`, `changeNo`, `noticeAction`(EV-POL-04에 보낸 값 그대로), `result`(`DONE`·`IGNORED`), `processedAt` | `notice_dispatch`의 예약 + 버전 + 변경 순서 + 작업. `completed_at`이 비어 있을 때만 `processedAt`을 기록. `DONE`·`IGNORED` 모두 그 요청을 닫음 | F-POL-05·07·08·16의 공지 완료 확인. 회신이 없으면 같은 업무 키의 EV-POL-04를 다시 보냄. 5분(안) 미확인이면 EV-COM-01. `tenantId`·`noticeId`는 쓰지 않음 |
+| [EV-NTF-01](../notification/Notification_API명세서.md#ev-ntf-01) 정책 공지 처리 회신 | notification · `central.notification.policy-notice-processed` | `reservationId`, `versionId`, `changeNo`, `noticeAction`(EV-POL-04에 보낸 값 그대로), `result`(`DONE`·`IGNORED`), `processedAt` | `notice_dispatch`의 예약 + 버전 + 변경 순서 + 작업. `completed_at`이 비어 있을 때만 `processedAt`을 기록. `DONE`·`IGNORED` 모두 그 요청을 닫음 | F-POL-05·07·08·16의 공지 완료 확인. 회신이 없고 같은 업무 키로 전송 대기 중인 EV-POL-04가 없으면 다시 보냄. 5분(안) 미확인이면 EV-COM-01. `tenantId`·`noticeId`는 쓰지 않음 |
 
 ## 6. 오류 코드 전체
 

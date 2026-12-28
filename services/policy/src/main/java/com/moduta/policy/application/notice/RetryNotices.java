@@ -35,12 +35,26 @@ public class RetryNotices {
     }
 
     private int retryBatch(Instant cutoff) {
+        // guard_scope도 문서에 공유 잠금을 건다. 정책 저장이 잡은 문서는 트리거에서 기다리기 전에 건너뛴다.
         var pending = jdbc.sql("""
                 WITH due AS (
-                    SELECT change_id, tenant_id FROM notice_dispatch
-                    WHERE completed_at IS NULL AND next_attempt_at <= :now
-                    ORDER BY next_attempt_at, change_no, change_id LIMIT :limit
-                    FOR UPDATE SKIP LOCKED
+                    SELECT n.change_id, n.tenant_id
+                    FROM notice_dispatch n
+                    JOIN document_version d ON d.version_id = n.version_id
+                        AND d.tenant_id IS NOT DISTINCT FROM n.tenant_id
+                    WHERE n.completed_at IS NULL AND n.next_attempt_at <= :now
+                      AND NOT EXISTS (
+                          SELECT 1 FROM outbox_event o
+                          WHERE o.status = 'PENDING' AND o.event_type = 'EV-POL-04'
+                            AND o.tenant_id IS NOT DISTINCT FROM n.tenant_id
+                            AND o.payload->>'reservationId' = n.reservation_id
+                            AND o.payload->>'versionId' = n.version_id
+                            AND o.payload->>'changeNo' = n.change_no::text
+                            AND o.payload->>'noticeAction' = n.action
+                      )
+                    ORDER BY n.next_attempt_at, n.change_no, n.change_id LIMIT :limit
+                    FOR UPDATE OF n SKIP LOCKED
+                    FOR SHARE OF d SKIP LOCKED
                 )
                 UPDATE notice_dispatch n SET next_attempt_at = :next
                 FROM due
