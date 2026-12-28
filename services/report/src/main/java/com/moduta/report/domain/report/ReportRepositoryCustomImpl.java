@@ -513,6 +513,117 @@ public class ReportRepositoryCustomImpl implements ReportRepositoryCustom {
                 .optional();
     }
 
+    @Override
+    public List<RecoveryTargetRow> findRecoveryTargets(@Nullable String cursorReportId, int limit) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT r.report_id,
+                       r.bike_no,
+                       r.report_type,
+                       r.sub_type,
+                       r.content,
+                       r.received_at
+                  FROM report r
+                 WHERE r.intake_status = 'CONFIRMED'
+                   AND r.status = 'IN_PROGRESS'
+                   AND r.final_decision = 'RECOVERY_NEEDED'
+                   AND r.bike_no IS NOT NULL
+                """);
+        if (cursorReportId != null) {
+            sql.append(" AND r.report_id > :cursorReportId");
+        }
+        sql.append(" ORDER BY r.report_id ASC LIMIT :limit");
+
+        JdbcClient.StatementSpec spec = jdbc.sql(sql.toString());
+        if (cursorReportId != null) {
+            spec = spec.param("cursorReportId", cursorReportId);
+        }
+        return spec.param("limit", limit)
+                .query((rs, rowNum) -> new RecoveryTargetRow(
+                        rs.getString("report_id"),
+                        rs.getString("bike_no"),
+                        ReportType.valueOf(rs.getString("report_type")),
+                        parseEnum(rs.getString("sub_type"), ReportSubType.class),
+                        rs.getString("content"),
+                        rs.getTimestamp("received_at").toInstant()))
+                .list();
+    }
+
+    @Override
+    public List<ClosedReportRow> closeOpenReportsByEvent(
+            String bikeNo,
+            List<ReportType> targetTypes,
+            Instant basisAt,
+            boolean inclusiveBasisAt,
+            CloseReason closeReason,
+            long closureEventId) {
+        String op = inclusiveBasisAt ? "<=" : "<";
+        List<String> typeNames = targetTypes.stream().map(Enum::name).toList();
+        return jdbc.sql("""
+                UPDATE report
+                   SET status = 'CLOSED',
+                       close_reason = :closeReason,
+                       closed_at = :basisAt,
+                       closure_event_id = :closureEventId,
+                       version = version + 1
+                 WHERE bike_no = :bikeNo
+                   AND report_type IN (:targetTypes)
+                   AND status IN ('RECEIVED', 'IN_PROGRESS')
+                   AND intake_status = 'CONFIRMED'
+                   AND received_at %s :basisAt
+                RETURNING report_id, reporter_id, report_type, bike_no
+                """.formatted(op))
+                .param("closeReason", closeReason.name())
+                .param("basisAt", Timestamp.from(basisAt))
+                .param("closureEventId", closureEventId)
+                .param("bikeNo", bikeNo)
+                .param("targetTypes", typeNames)
+                .query((rs, rowNum) -> new ClosedReportRow(
+                        rs.getString("report_id"),
+                        rs.getString("reporter_id"),
+                        ReportType.valueOf(rs.getString("report_type")),
+                        rs.getString("bike_no")))
+                .list();
+    }
+
+    @Override
+    public List<TheftHoldRealertCandidateRow> findTheftHoldRealertCandidates(Instant cutoff24h) {
+        return jdbc.sql("""
+                SELECT r.report_id, r.received_at
+                  FROM report r
+                 WHERE r.is_theft_hold = true
+                   AND r.hold_released_at IS NULL
+                   AND r.status IN ('RECEIVED', 'IN_PROGRESS')
+                   AND r.intake_status = 'CONFIRMED'
+                   AND r.received_at < :cutoff24h
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM report_notice n
+                        WHERE n.report_id = r.report_id
+                          AND n.notice_type = 'THEFT_HOLD_REALERT'
+                   )
+                 ORDER BY r.received_at ASC
+                """)
+                .param("cutoff24h", Timestamp.from(cutoff24h))
+                .query((rs, rowNum) -> new TheftHoldRealertCandidateRow(
+                        rs.getString("report_id"),
+                        rs.getTimestamp("received_at").toInstant()))
+                .list();
+    }
+
+    @Override
+    public List<String> findPendingIntakeReportIdsOlderThan(Instant cutoff10m) {
+        return jdbc.sql("""
+                SELECT report_id
+                  FROM report
+                 WHERE intake_status = 'PENDING'
+                   AND received_at <= :cutoff10m
+                 ORDER BY received_at ASC
+                """)
+                .param("cutoff10m", Timestamp.from(cutoff10m))
+                .query(String.class)
+                .list();
+    }
+
     private static AdminReportSummaryRow mapAdminSummary(ResultSet rs) throws SQLException {
         Timestamp closedAt = rs.getTimestamp("closed_at");
         return new AdminReportSummaryRow(

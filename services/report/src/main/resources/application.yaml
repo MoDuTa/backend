@@ -6,4 +6,5 @@ moduta:
     topics:
       - new-report-alert-requested
       - reply-alert-requested
+      - theft-hold-realert-requested
       - close-notice-requested

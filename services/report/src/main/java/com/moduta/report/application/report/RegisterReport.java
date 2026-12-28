@@ -18,7 +18,6 @@ import com.moduta.report.application.port.RentalPort.RentalIntakeOutcome;
 import com.moduta.report.application.port.ReportEventPort;
 import com.moduta.report.application.report.dto.RegisterReportCommand;
 import com.moduta.report.application.report.dto.RegisterReportResult;
-import com.moduta.report.domain.closure.ClosureCause;
 import com.moduta.report.domain.closure.ClosureEvent;
 import com.moduta.report.domain.closure.ClosureEventRepository;
 import com.moduta.report.domain.copy.TenantSnapshot;
@@ -285,10 +284,12 @@ public class RegisterReport {
         List<ClosureEvent> events = closureEventRepository.findByBikeNoAndBasisAtGreaterThanEqualOrderByBasisAtAsc(
                 bikeNo, report.getReceivedAt());
         for (ClosureEvent event : events) {
-            if (appliesToReport(event, report)) {
+            if (event.appliesTo(report)) {
                 CloseReason reason = event.getCause().toCloseReason();
-                report.closeByEvent(reason, Objects.requireNonNull(event.getClosureEventId()), event.getBasisAt());
+                long closureEventId = Objects.requireNonNull(event.getClosureEventId());
+                report.closeByEvent(reason, closureEventId, event.getBasisAt());
                 reportRepository.save(report);
+                closureEventRepository.incrementClosedCount(closureEventId);
                 UUID eventId = reportEventPort.publishCloseNotice(
                         report.getReportId(),
                         report.getReporterId(),
@@ -301,19 +302,6 @@ public class RegisterReport {
                 return;
             }
         }
-    }
-
-    private static boolean appliesToReport(ClosureEvent event, Report report) {
-        ClosureCause cause = event.getCause();
-        if (cause == ClosureCause.INTAKE_DONE) {
-            return !event.getBasisAt().isBefore(report.getReceivedAt());
-        }
-        if (cause == ClosureCause.LONG_UNRECOVERED) {
-            return event.getBasisAt().isAfter(report.getReceivedAt());
-        }
-        return cause == ClosureCause.BREAKDOWN_CLEARED
-                && report.getReportType() == ReportType.BREAKDOWN
-                && event.getBasisAt().isAfter(report.getReceivedAt());
     }
 
     private static void validateSession(RegisterReportCommand command) {

@@ -114,4 +114,17 @@ public class ClosureEvent {
         }
         this.closedCount = count;
     }
+
+    /** F-RPT-01·07·09 뒤늦게 접수 확정된 신고가 이 종결 사건의 대상인지 판정한다. */
+    public boolean appliesTo(com.moduta.report.domain.report.Report report) {
+        if (this.cause == ClosureCause.INTAKE_DONE) {
+            return !this.basisAt.isBefore(report.getReceivedAt());
+        }
+        if (this.cause == ClosureCause.LONG_UNRECOVERED) {
+            return this.basisAt.isAfter(report.getReceivedAt());
+        }
+        return this.cause == ClosureCause.BREAKDOWN_CLEARED
+                && report.getReportType() == com.moduta.report.domain.report.ReportType.BREAKDOWN
+                && this.basisAt.isAfter(report.getReceivedAt());
+    }
 }

@@ -1,9 +1,10 @@
 package com.moduta.report.domain.report;
 
 import java.time.Instant;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 
-/** F-RPT-03 처리 결정 조건부 상태 전이 쿼리 확장. */
+/** F-RPT-03·09 처리 결정 조건부 상태 전이 및 미확정 결정 조회 확장. */
 public interface ReportDecisionRepositoryCustom {
 
     int acceptDecisionIfPending(
@@ -23,4 +24,6 @@ public interface ReportDecisionRepositoryCustom {
             Instant resolvedAt);
 
     int incrementCheckCountIfPending(String decisionId, int checkDelta);
+
+    List<String> findPendingDecisionIdsOlderThan(Instant cutoff10m);
 }
