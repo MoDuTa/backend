@@ -68,6 +68,8 @@ class ListMemberRequestsIntegrationTest {
                 .update();
         jdbc.sql("UPDATE migration_request SET hold_reason='NAME_MISMATCH',held_at=now() WHERE request_id='req-001A'")
                 .update();
+        assertThat(requests.execute("001", OWNER).accountRequestIds()).containsExactly("req-001B");
+
         jdbc.sql("UPDATE migration_request SET status='CLOSED',closed_at=now() WHERE request_id='req-001B'")
                 .update();
         assertEmpty(OWNER);
@@ -86,6 +88,18 @@ class ListMemberRequestsIntegrationTest {
         assertEmpty(MEMBER);
         assertEmpty("0193d4e7-1da0-7fa4-a501-f4c7b1632005");
         assertEmpty("0193d4e7-1da0-7fa4-a501-f4c7b1632006");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 P4 API-ACC-94 열린 등록 건이 남아 있어도 탈퇴 회원에게는 빈 목록을 반환한다")
+    void withdrawnOwner() {
+        assertThat(requests.execute("001", OWNER).accountRequestIds()).containsExactly("req-001A", "req-001B");
+
+        // 탈퇴 처리와 별개로 조회 자체의 차단 조건을 검증하기 위해 계정 상태만 바꾼다.
+        jdbc.sql("UPDATE account SET status='WITHDRAWN', withdrawn_at=now() WHERE account_id=?")
+                .param(OWNER)
+                .update();
+        assertEmpty(OWNER);
     }
 
     private void assertEmpty(String user) {
