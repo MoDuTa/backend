@@ -45,10 +45,14 @@ class BikeRestrictions {
         changes.changed(no, now);
     }
 
-    void cleared(String no, OffsetDateTime submitted) {
+    void cleared(String submission, String no, OffsetDateTime submitted) {
         var data = json.createObjectNode().put("bikeNo", no).put("submittedAt", submitted.toString());
-        outbox.add(OutboxEvent.of(
+        var event = outbox.add(OutboxEvent.of(
                 new EventType<JsonNode>("EV-BIK-03", 1, JsonNode.class), "breakdown-report-cleared", no, data));
+        db.sql(
+                        "update repair_submission set cleared_event_id=?,next_clear_at=submitted_at+interval '10 minutes' where submission_id=?")
+                .params(event, submission)
+                .update();
     }
 
     void alert(String type, String ref, @Nullable String reason, long seq, boolean missing) {

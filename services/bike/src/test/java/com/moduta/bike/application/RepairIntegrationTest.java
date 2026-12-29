@@ -21,6 +21,9 @@ class RepairIntegrationTest {
     BikeRestrictions ops;
 
     @Autowired
+    RedeliverClear redeliver;
+
+    @Autowired
     BikeWriteRepository repo;
 
     @Autowired
@@ -135,6 +138,31 @@ class RepairIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
+        var submitted = ops.db
+                .sql("select submitted_at from repair_submission where cleared_event_id is not null")
+                .query(java.time.OffsetDateTime.class)
+                .single();
+        String original = ops.db
+                .sql("select event_id::text||payload::text from outbox_event where event_type='EV-BIK-03'")
+                .query(String.class)
+                .single();
+        for (int minutes : new int[] {10, 60, 1440, 2880, 4320}) {
+            var due = submitted.plusMinutes(minutes);
+            assertThat(redeliver.execute(due.minusSeconds(1))).isZero();
+            ops.db
+                    .sql("update outbox_event set status='SENT',sent_at=now() where event_type='EV-BIK-03'")
+                    .update();
+            var a = java.util.concurrent.CompletableFuture.supplyAsync(() -> redeliver.execute(due));
+            var b = java.util.concurrent.CompletableFuture.supplyAsync(() -> redeliver.execute(due));
+            assertThat(a.join() + b.join()).isOne();
+            assertThat(ops.db
+                            .sql(
+                                    "select event_id::text||payload::text from outbox_event where event_type='EV-BIK-03' and status='PENDING'")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo(original);
+        }
+        assertThat(redeliver.execute(submitted.plusDays(4))).isZero();
         verify(rental).complete(eq(no), anyString(), any());
     }
 

@@ -260,6 +260,13 @@ CREATE TABLE repair_submission (
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_repair_submission PRIMARY KEY (submission_id)
 );
+ALTER TABLE repair_submission
+    ADD COLUMN cleared_event_id uuid,
+    ADD COLUMN next_clear_at timestamptz,
+    ADD CONSTRAINT ck_repair_clear_due CHECK (next_clear_at IS NULL OR cleared_event_id IS NOT NULL);
+CREATE INDEX ix_repair_clear_due ON repair_submission(next_clear_at) WHERE next_clear_at IS NOT NULL;
+COMMENT ON COLUMN repair_submission.cleared_event_id IS 'EV-BIK-03 최초 아웃박스 이벤트 번호 [D-BIK-34]';
+COMMENT ON COLUMN repair_submission.next_clear_at IS '최초 제출 기준 다음 재전달 시각. 미대상 또는 완료 시 NULL [D-BIK-34]';
 COMMENT ON TABLE repair_submission IS '관리자의 정비 결과 제출 한 번과 최초 응답';
 COMMENT ON COLUMN repair_submission.submission_id IS '정비 제출 번호. 동일한 재시도는 한 건 [F-BIK-04]';
 COMMENT ON COLUMN repair_submission.intake_id IS '센터 정비 작업의 입고 번호 [F-BIK-04]';
