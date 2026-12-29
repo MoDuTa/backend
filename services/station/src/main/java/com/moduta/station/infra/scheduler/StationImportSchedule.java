@@ -18,17 +18,17 @@ public class StationImportSchedule {
     private final ProcessStationImports process;
 
     @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "F-STN-05-import", lockAtMostFor = "PT10M")
-    @Scheduled(fixedDelayString = "PT10S")
+    @Scheduled(fixedDelayString = "PT10S", initialDelayString = "${moduta.station.import-start-delay:PT10S}")
     public void execute() {
+        if (!snapshots.hasReconciledStatus()) {
+            reconcile.execute(false);
+            if (!snapshots.hasReconciledStatus()) return;
+        }
         var jobs = db.sql(
                         "select job_id from import_attempt where status in ('READY','RUNNING','HELD') order by updated_at limit 20")
                 .query(String.class)
                 .list();
         if (jobs.isEmpty()) return;
-        if (!snapshots.hasReconciledStatus()) {
-            reconcile.execute(false);
-            if (!snapshots.hasReconciledStatus()) return;
-        }
         for (String id : jobs) {
             try {
                 process.execute(id);

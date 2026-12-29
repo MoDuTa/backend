@@ -59,7 +59,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** F-STN-02 관리자 대여소 조회와 정보·운영 상태 변경, F-STN-03 관리자 대여소 신규 등록. */
 @IntegrationTest
-@SpringBootTest
+@SpringBootTest(properties = "moduta.station.import-start-delay=PT1H")
 @AutoConfigureMockMvc
 class AdminStationWriteIntegrationTest {
     @TestConfiguration(proxyBeanMethods = false)
@@ -1119,5 +1119,18 @@ class AdminStationWriteIntegrationTest {
         process.execute(KEY);
         assertThat(jdbc.sql("select count(*) from station").query(Integer.class).single())
                 .isOne();
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.moduta.station.infra.scheduler.StationImportSchedule importSchedule;
+
+    @org.junit.jupiter.api.Test
+    void reconcileEmptyQueue() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        snapshots.requireReconciliation();
+        assertThat(snapshots.hasReconciledStatus()).isFalse();
+        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        importSchedule.execute();
+        assertThat(snapshots.hasReconciledStatus()).isTrue();
     }
 }
