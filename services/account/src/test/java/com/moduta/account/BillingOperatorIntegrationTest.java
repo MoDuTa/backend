@@ -133,7 +133,7 @@ class BillingOperatorIntegrationTest extends StaffIntegrationSupport {
     }
 
     @Test
-    @DisplayName("API-ACC-64 기본 100건과 임시 상한 1,000건을 실제 조회에 적용한다")
+    @DisplayName("API-ACC-64 기본 100건과 최대 1,000건을 실제 조회에 적용한다")
     void pageSizes() throws Exception {
         jdbc.sql("""
             INSERT INTO account(account_id,role_code,login_id,status)
