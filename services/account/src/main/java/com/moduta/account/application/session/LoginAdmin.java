@@ -3,8 +3,12 @@ package com.moduta.account.application.session;
 import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.session.dto.*;
+import com.moduta.account.domain.SessionState;
+import com.moduta.account.domain.SessionStore;
+import com.moduta.common.core.error.BusinessException;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 /** F-ACC-03 로그인. 재시도마다 세션 버전을 원본에서 다시 읽고 마지막으로 반환할 세션을 대조한다. */
@@ -22,7 +26,7 @@ public class LoginAdmin {
     }
 
     LoginAdminResult issue(
-            com.moduta.account.domain.SessionStore.Credential verified,
+            SessionStore.Credential verified,
             boolean autoLogin,
             @org.jspecify.annotations.Nullable Long expectedSession) {
         for (int attempt = 0; attempt < 3; attempt++) {
@@ -33,13 +37,7 @@ public class LoginAdmin {
             if (!sessions.replace(verified, before, issued.session(), autoLogin)) continue;
             var sid = issued.session().sessionId();
             long version = before.sessionVersion() + 1;
-            var checked = check.execute(CheckSessionCommand.builder()
-                    .accountId(verified.accountId())
-                    .sessionId(sid)
-                    .sessionVersion(version)
-                    .build());
-            if (!"VALID".equals(checked.getResult())) throw ACC_SESSION_NOT_ISSUED.failure();
-            var result = sessions.confirm(verified, sid, version);
+            var result = confirm(verified, sid, version);
             String type = Objects.requireNonNull(result.sessionType());
             tokens.checkBeforeReturn();
             return LoginAdminResult.builder()
@@ -55,5 +53,23 @@ public class LoginAdmin {
                     .build();
         }
         throw ACC_SESSION_SYNC_FAILED.failure();
+    }
+
+    // S2 E1. 원본 확인을 마치지 못한 세션은 로그인 결과로 반환하지 않는다.
+    private SessionState.Snapshot confirm(SessionStore.Credential verified, String sid, long version) {
+        try {
+            var checked = check.execute(CheckSessionCommand.builder()
+                    .accountId(verified.accountId())
+                    .sessionId(sid)
+                    .sessionVersion(version)
+                    .build());
+            if (!"VALID".equals(checked.getResult())) throw ACC_SESSION_NOT_ISSUED.failure();
+            return sessions.confirm(verified, sid, version);
+        } catch (BusinessException ex) {
+            if (ex.getErrorCode() != ACC_SESSION_CHECK_UNAVAILABLE) throw ex;
+            throw ACC_SESSION_NOT_ISSUED.failure();
+        } catch (DataAccessException ex) {
+            throw ACC_SESSION_NOT_ISSUED.failure();
+        }
     }
 }

@@ -66,7 +66,15 @@ public class ChangePassword {
                             .equals(before.check(user.sessionId(), user.sessionVersion(), clock.instant())
                                     .result())) throw ACC_CREDENTIAL_CHANGED.failure();
             if (before.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
-            if (!termination.prepare(before)) throw ACC_SESSION_SYNC_FAILED.failure();
+            if (!termination.prepare(before)) {
+                // 검증 중 재로그인이 먼저 끝났다면 새 세션의 확정 사본이 변경 준비를 막는다.
+                var latest = store.find(id, false).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
+                if (latest.credentialVersion() != before.credentialVersion()
+                        || !"VALID"
+                                .equals(latest.check(user.sessionId(), user.sessionVersion(), clock.instant())
+                                        .result())) throw ACC_CREDENTIAL_CHANGED.failure();
+                throw ACC_SESSION_SYNC_FAILED.failure();
+            }
         }
         tx.executeWithoutResult(s -> {
             boolean masterChange = before.changeRequired() && "TENANT_MASTER".equals(before.roleCode());
