@@ -91,7 +91,7 @@
 | [API-RNT-51](#api-rnt-51) | 중앙 | POST | `/internal/rental-history/withdrawal-locks` | account | F-RNT-27 탈퇴 잠금 | 회원 번호 + 탈퇴 요청 번호 |
 | [API-RNT-52](#api-rnt-52) | 중앙 | POST | `/internal/rental-history/handovers/{prevTenantId}/rides` | 지역 rental(운영 작업) | F-RNT-34 중앙 이용 내역 반영(중앙)(철거 전 상세 보존) | 대여 번호 또는 이력 번호(같은 번호는 합침. 1.2의 예외) |
 | [API-RNT-53](#api-rnt-53) | 중앙 | POST | `/internal/rental-history/handovers/{prevTenantId}/verifications` | 지역 rental(운영 작업) | F-RNT-34 중앙 이용 내역 반영(중앙)(인수 검증 기록) | 이전 지자체 번호 + 종료 적용 번호 + 검증 차수 |
-| [API-RNT-54](#api-rnt-54) | 중앙 | POST | `/internal/rental-history/handovers/{prevTenantId}/switches` | 지역 rental(운영 작업) | F-RNT-34 중앙 이용 내역 반영(중앙)(조회 전환 기록) | 이전 지자체 번호 + 종료 적용 번호 + 검증 차수 + `action` |
+| [API-RNT-54](#api-rnt-54) | 중앙 | POST | `/internal/rental-history/handovers/{prevTenantId}/switches` | 지역 rental(운영 작업) | F-RNT-34 중앙 이용 내역 반영(중앙)(조회 전환 기록) | 이전 지자체 번호 + 종료 적용 번호 + 검증 차수 + `action`(1.2의 예외) |
 
 ### 1.1 HTTP 요청이 없는 기능
 
@@ -120,7 +120,7 @@
 - 지역 rental의 시민 요청은 자전거 식별번호·대여 요청 번호·대여 번호의 앞 3자리로 대상 지자체가 정해집니다(D-RNT-68). 경로의 번호 앞자리가 `X-Tenant-ID`와 다르면 `RNT_TENANT_MISMATCH`로 거절합니다.
 - `/central/rental/...`은 중앙 관리자가 고른 지자체의 지역 rental로 갑니다. 여러 지자체를 함께 보려면 화면이 지자체마다 요청해 모읍니다. 조합 API를 두지 않습니다(D-RNT-145).
 - 내부 API는 `X-Internal-Service`, `X-Internal-Token`, `X-Request-ID`가 필수이고, 지역 rental을 부를 때는 `X-Tenant-ID`도 필수입니다. 아래 요청 표에는 적지 않습니다. 인증 실패는 401 `RNT_INTERNAL_AUTH_REQUIRED`, 허용하지 않은 호출 서비스나 다른 지자체는 403 `RNT_ACCESS_DENIED`입니다.
-- 데이터를 바꾸는 내부 API는 `Idempotency-Key` 헤더에 1장 목록의 업무 번호와 같은 값을 넣습니다. rental은 본문의 업무 번호로 중복을 판정하고, 같은 번호가 같은 내용으로 다시 오면 처음 결과를 돌려줍니다. 같은 번호인데 내용이 다르면 409 `RNT_REQUEST_CONFLICT`입니다. 고정하는 것은 확정된 결과(성공, 최종 거절)뿐이고, '나중에 다시'에 해당하는 응답(503, 이 문서에서 '다시 판정'이라고 적은 것)은 같은 번호로 다시 오면 그때 상태로 다시 판정합니다(공통 규격 3장). API-RNT-52는 예외로, 다시 온 건을 거절하지 않고 합칩니다.
+- 데이터를 바꾸는 내부 API는 `Idempotency-Key` 헤더에 1장 목록의 업무 번호와 같은 값을 넣습니다. rental은 본문의 업무 번호로 중복을 판정하고, 같은 번호가 같은 내용으로 다시 오면 처음 결과를 돌려줍니다. 같은 번호인데 내용이 다르면 409 `RNT_REQUEST_CONFLICT`입니다. 고정하는 것은 확정된 결과(성공, 최종 거절)뿐이고, '나중에 다시'에 해당하는 응답(503, 이 문서에서 '다시 판정'이라고 적은 것)은 같은 번호로 다시 오면 그때 상태로 다시 판정합니다(공통 규격 3장). 예외는 두 개입니다. API-RNT-52는 다시 온 건을 거절하지 않고 합칩니다. API-RNT-54는 처음 결과가 아니라 그 차수의 지금 상태로 답합니다.
 - 제한 시간은 3초입니다. 지역 rental이 첫 승인에서 중앙 rental을 부르는 API-RNT-48은 1초(안)입니다(0.5).
 - ID는 문자열, 금액은 정수(원), 차수·순번·버전은 JSON 정수, 시각은 ISO 8601 한국 시간대입니다. 대여 요청 번호(= 대여 번호), 임시잠금 해제 요청 번호, 이관 대여의 이력 번호는 `{지자체 번호}-{UUIDv7}` 40자입니다.
 - 상태와 코드 값은 Rent ERD의 값입니다. 자주 쓰는 값은 아래와 같습니다.
@@ -3112,7 +3112,7 @@ Content-Type: application/json
 - 호출: 지역 rental의 운영 작업(정리 완료 뒤 담당자가 실행. 스케줄이 아님). 무응답: 같은 묶음을 다시 보냅니다. 중앙은 같은 번호의 재전송을 합치고 최신 차수를 유지합니다. 1.2의 '처음 결과를 돌려줌'과 409 `RNT_REQUEST_CONFLICT`는 적용하지 않습니다. 다시 온 건도 그때의 탈퇴 상태로 회원 연결을 다시 판정하고, `userId`가 빠지는 등 내용이 달라져도 거절하지 않습니다.
 - 기존 지자체 번호와 대여 번호 또는 이력 번호를 기준으로 중앙에 빠진 목록과 상세를 받습니다. 보존으로 대여 종료·청구·적립 이벤트를 다시 보내지 않습니다. 원본의 보존 만료 시각을 그대로 받아 기한을 늘리지 않습니다.
 - 운영 종료와 정리 완료는 지역 rental이 부르기 전에 자기 지자체 상태 사본으로 확인합니다. 중앙은 지자체 상태를 갖고 있지 않아 확인하지 않습니다(D-RNT-200).
-- `userId`가 있으면 중앙의 빈 회원 번호를 채웁니다. `userId`가 없거나 중앙에서 탈퇴가 확정된 회원이면 회원 연결 없이 저장하고 `unlinked_at`을 채웁니다. 중앙에 회원 번호가 남아 있어도 비웁니다. 이미 `unlinked_at`이 있는 건은 `userId`가 와도 다시 연결하지 않습니다. 그래서 탈퇴가 확정된 회원의 개인 내역을 다시 만들지 않습니다(F-RNT-27 탈퇴 확정 반영 3단계, D-RNT-202).
+- `userId`가 있으면 중앙의 빈 회원 번호를 채웁니다. `userId`가 없거나 중앙에서 탈퇴가 확정된 회원이면 회원 연결 없이 저장하고 `unlinked_at`을 채웁니다. 중앙에 회원 번호가 남아 있어도 비웁니다. 이미 `unlinked_at`이 있는 건은 `userId`가 와도 다시 연결하지 않습니다. 탈퇴 확정(EV-ACC-04)과 겹쳐도 같도록 회원마다 차례로 처리합니다([Rent ERD](Rent_ERD.md) 3.40). 그래서 탈퇴가 확정된 회원의 개인 내역을 다시 만들지 않습니다(F-RNT-27 탈퇴 확정 반영 3단계, D-RNT-202).
 - 이용 내역이 0건이면 부르지 않고 바로 API-RNT-53을 부릅니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -3235,7 +3235,7 @@ Content-Type: application/json
 ### 3.27 API-RNT-54 조회 전환 기록
 
 - POST `/internal/rental-history/handovers/{prevTenantId}/switches` · F-RNT-34 중앙 이용 내역 반영(중앙)(철거 전 상세 보존 5단계) · D-RNT-153·163·203, Gateway D-GWY-19
-- 호출: 지역 rental의 운영 작업(담당자가 두 Gateway에 지역 전달 차단 설정을 배포하기 전). 무응답: 다시 보냅니다. `SWITCH`는 그 차수로 지금 전환돼 있으면 같은 결과를 돌려주고, 그사이 무효로 했으면 409로 거절합니다. `INVALIDATE`는 이미 무효인 차수여도 200과 처음 무효로 한 시각을 돌려줍니다.
+- 호출: 지역 rental의 운영 작업(담당자가 두 Gateway에 지역 전달 차단 설정을 배포하기 전). 무응답: 다시 보냅니다. `SWITCH`는 그 차수로 지금 전환돼 있으면 같은 결과를 돌려주고, 그사이 무효로 했으면 409로 거절합니다. `INVALIDATE`는 이미 무효인 차수여도 200과 처음 무효로 한 시각을 돌려줍니다. 요청한 차수만 바꾸므로, 늦게 다시 와도 새 차수의 전환에는 영향이 없습니다.
 - 지자체마다 유효한 전환은 하나뿐입니다. 되돌린 뒤에는 새 차수로만 다시 전환합니다.
 - 통과한 검증이 있을 때만 그 이전 지자체 번호의 상세 조회(API-RNT-25~27)를 엽니다. 목록(API-RNT-24)의 `detailSource`도 이때부터 `CENTRAL`입니다. Gateway의 전달 전환은 배포 설정이며 이 API가 바꾸지 않습니다. 순서는 이 기록이 먼저이고 Gateway 설정 배포가 나중입니다. 그 사이에는 지역 경로(API-RNT-10)와 중앙 경로(API-RNT-25)가 모두 답합니다. 되돌릴 때는 Gateway 설정을 먼저 복구하고, 두 Gateway의 복구를 모두 확인한 뒤에만 `INVALIDATE`를 보냅니다. 복구는 Gateway마다 지역 rental이 상세 요청을 실제로 처리하는지로 확인하고, 시민이 볼 상세가 없으면 지역 rental이 답한 404 `RNT_RIDE_NOT_FOUND`로 확인합니다(D-RNT-163).
 - 이용 내역이 0건이어도 통과한 검증 차수로 전환을 기록합니다. 지역 rental을 배포한 적이 없는 지자체는 부르지 않습니다(D-RNT-163).
@@ -3254,7 +3254,7 @@ Content-Type: application/json
 |---|---|---|---|---|
 | 200 | data.prevTenantId | string | N | 이전 지자체 번호 |
 | 200 | data.isSwitched | boolean | N | 요청한 차수로 지금 전환돼 있는지 |
-| 200 | data.switchedAt | string | Y | 전환 시각 |
+| 200 | data.switchedAt | string | Y | 전환 시각. 전환하지 않았거나 무효로 했으면 null |
 | 200 | data.invalidatedAt | string | Y | 검증을 무효로 한 시각 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -3914,7 +3914,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | [EV-RNT-12](#ev-rnt-12) 이관 대여 저장 | 지역 rental | `historyId`, `userId`, `tenantId`(봉투), `bikeNo`, 대여소, 시각, `endReason`, `legacyFee`, `legacyFeeUnit` | `pk_ride_history`(이력 번호) | F-RNT-34 3단계. 구분 표시 없이 한 건을 만듦. 탈퇴 확정 뒤에 온 것은 넣지 않음(E3). 누락: 위와 같음 |
 | EV-BIL-01 요금 처리 결과 · [Billing API 명세서 4.1](../billing/Billing_API명세서.md) `central.billing.charge-processed` | billing(중앙) | `rentalId`, `revision`, `userId`, `result` | 대여 번호별 반영 차수 비교 | F-RNT-33 쓰임 6. 반영 완료면 어느 차수든 그 대여의 반영 대기 요금을 풀고 반영 차수를 기록. 최종 거절은 풀지도 걸지도 않음. 모르는 대여 번호는 반영한 차수만 기록(E6). 누락: 지역 rental이 EV-RNT-02를 다시 보내면 billing이 결과를 다시 알림(Billing F-BIL-17 대여 요금 확정과 미납 등록) |
 | [EV-ACC-03 탈퇴 취소](../account/Account_API명세서.md#ev-acc-03) · `central.account.withdrawal-canceled` | account(중앙) | `userId`, `withdrawalRequestId` | 기록된 탈퇴 요청 번호와 같을 때만 해제. 잠금보다 먼저 와도 해제된 요청 번호로 기록 | F-RNT-27 탈퇴 잠금(해제). 누락: 공통 재시도와 DLQ 재처리 |
-| [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account(중앙) | `userId`, `withdrawalRequestId`, `confirmedAt` | 회원 번호 + 탈퇴 요청 번호. `withdrawal_lock.status`가 `LOCKED`일 때만 `CONFIRMED`로 | F-RNT-27 탈퇴 잠금(탈퇴 완료: 잠금을 보존 기간까지 유지), F-RNT-34 E3(중앙 이용 내역과 보존 상세의 본인 조회 연결을 끊음). 그 뒤 도착한 이벤트나 철거 전 복사로 개인 내역을 다시 만들지 않음 |
+| [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account(중앙) | `userId`, `withdrawalRequestId`, `confirmedAt` | 회원 번호 + 탈퇴 요청 번호. `withdrawal_lock.status`가 `LOCKED`일 때만 `CONFIRMED`로 | F-RNT-27 탈퇴 잠금(탈퇴 완료: 잠금을 보존 기간까지 유지), F-RNT-34 E3(중앙 이용 내역과 보존 상세의 본인 조회 연결을 끊음). 그 뒤 도착한 이벤트나 철거 전 복사로 개인 내역을 다시 만들지 않음. 동시에 와도 같도록 회원마다 차례로 처리(ERD 3.40, D-RNT-202) |
 
 ## 6. 오류 코드
 
@@ -3968,7 +3968,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_SLOT_OCCUPIED_BY_OTHER | 409 | 이용자가 다른 대여를 하고 있어 대여 확정을 할 수 없습니다 | API-RNT-21 · F-RNT-08 E2 | 실패 확정으로 |
 | RNT_BIKE_NOT_UNRECOVERED | 409 | 미회수 자전거가 아닙니다 | API-RNT-22 · F-RNT-09 E1 | 안 함 |
 | RNT_TENANT_ENDED | 409 | 운영 종료한 지자체에서는 할 수 없습니다 | API-RNT-22 · F-RNT-09 사전 조건 | 안 함 |
-| RNT_DETAIL_NOT_SWITCHED | 409 | 상세를 지금 볼 수 없습니다. 잠시 후 다시 시도해 주세요 | API-RNT-25~27 · F-RNT-11 E2, F-RNT-34 철거 전 5단계 | 잠시 후 목록을 다시 읽어 `detailSource`대로(D-RNT-163) |
+| RNT_DETAIL_NOT_SWITCHED | 409 | 상세를 지금 볼 수 없습니다. 잠시 후 다시 시도해 주세요 | API-RNT-25~27 · F-RNT-11 E2, F-RNT-34 철거 전 5단계 | 잠시 후 목록을 다시 읽어 `detailSource`대로. 지역 rental을 배포한 적이 없다고 따로 확인된 지자체는 계속 이 코드로 답하므로 다시 시도하지 않음(D-RNT-163) |
 | RNT_REQUEST_CONFLICT | 409 | 같은 번호로 다른 내용이 왔습니다 | API-RNT-28~38·53 · 1.2 / API-RNT-44 · F-RNT-35 E1 | 안 함 |
 | RNT_HANDOVER_NOT_READY | 409 | 이미 기록한 검증과 종료 적용 번호가 다릅니다 | API-RNT-52·53 · F-RNT-34 철거 전 1단계 | 안 함. 담당자가 번호와 환경을 확인 |
 | RNT_HANDOVER_SWITCHED | 409 | 이미 조회를 전환했습니다 | API-RNT-52·54 · F-RNT-34 철거 전 5단계 | 전환을 되돌린 뒤 |
