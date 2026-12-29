@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import tools.jackson.databind.JsonNode;
 
 @IntegrationTest
 @SpringBootTest
@@ -25,6 +26,326 @@ class IntegrationApplicationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.moduta.integration.infra.StationAssetGateway station;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.moduta.integration.infra.BikeAssetGateway bike;
+
+    @Autowired
+    com.moduta.integration.application.ApplyAssets applyAssets;
+
+    @Autowired
+    com.moduta.integration.application.ResumeAssets resumeAssets;
+
+    private String prepareBeacon() {
+        prepare();
+        String id = assets.execute(manifest, prefix);
+        jdbc.sql("update asset_submission set status='READY' where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql(
+                        "insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status) select 'r',stage_id,2,'001-B1','{}','VALID' from asset_stage where submission_id=?")
+                .param(id)
+                .update();
+        return id;
+    }
+
+    private void tick(String id) {
+        jdbc.sql("update asset_submission set next_attempt_at=null where submission_id=?")
+                .param(id)
+                .update();
+        applyAssets.execute(id);
+    }
+
+    private String state(String id) {
+        return jdbc.sql("select status from asset_submission where submission_id=?")
+                .param(id)
+                .query(String.class)
+                .single();
+    }
+
+    private void replies(java.util.concurrent.atomic.AtomicInteger step) {
+        org.mockito.Mockito.when(station.results(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.eq("BEACON"),
+                        org.mockito.ArgumentMatchers.isNull()))
+                .thenAnswer(call -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                                    .isActualTransactionActive())
+                            .isFalse();
+                    var root = json.createObjectNode();
+                    root.putObject("page").putNull("nextCursor");
+                    var data = root.putObject("data")
+                            .put("jobId", (String) call.getArgument(0))
+                            .put("stage", "BEACON")
+                            .put("writesBlocked", false);
+                    int n = step.get();
+                    if (n == 0) data.put("status", "NOT_RECEIVED");
+                    else {
+                        data.put("status", "COMPLETED")
+                                .put("lastResumeSeq", n == 3 ? 1 : 0)
+                                .put("completedCount", 1);
+                        var row = data.putArray("rows")
+                                .addObject()
+                                .put("rowNo", 2)
+                                .put("sourceKey", n == 4 ? "001-WRONG" : "001-B1")
+                                .put("resumeSeq", n == 3 ? 1 : 0);
+                        if (n == 2) row.put("status", "FAILED").put("failureReason", "STN_BEACON_UNAVAILABLE");
+                        else row.put("status", "SUCCEEDED").put("beaconStatus", "UNINSTALLED");
+                    }
+                    return root;
+                });
+    }
+
+    @Test
+    @DisplayName("응답 유실 후 결과가 일치할 때만 완료하고 재전송하지 않는다")
+    void lostAck() {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        org.mockito.Mockito.when(station.send(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new IllegalStateException("응답 유실"));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        step.set(4);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        assertThat(state(id)).isEqualTo("APPLYING");
+        step.set(1);
+        tick(id);
+        assertThat(state(id)).isEqualTo("COMPLETE");
+        org.mockito.Mockito.verify(station)
+                .send(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.eq("batches"),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verifyNoInteractions(bike);
+    }
+
+    @Test
+    @DisplayName("등록 실패는 정정 근거와 같은 키로만 재개하고 예외를 닫는다")
+    void resumeFailed() {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        org.mockito.Mockito.when(station.send(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                                    .isActualTransactionActive())
+                            .isFalse();
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .put("jobId", (String) call.getArgument(0))
+                            .put("stage", "BEACON")
+                            .put("accepted", true)
+                            .put("batchNo", 1)
+                            .put("resumeSeq", 1);
+                    return root;
+                });
+        tick(id);
+        step.set(2);
+        tick(id);
+        assertThat(state(id)).isEqualTo("HELD");
+        String stage =
+                jdbc.sql("select stage_id from asset_stage").query(String.class).single();
+        jdbc.sql(
+                        "update tenant_state set decision_flags=jsonb_set(decision_flags,'{isAssetRegistrationAllowed}','false')")
+                .update();
+        assertThatThrownBy(() -> resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(state(id)).isEqualTo("HELD");
+        jdbc.sql(
+                        "update tenant_state set decision_flags=jsonb_set(decision_flags,'{isAssetRegistrationAllowed}','true')")
+                .update();
+        assertThatThrownBy(() -> resumeAssets.execute(id, stage, java.util.Set.of("001-X"), "proof"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof"))
+                .isOne();
+        tick(id);
+        step.set(3);
+        tick(id);
+        assertThat(state(id)).isEqualTo("COMPLETE");
+        assertThat(jdbc.sql("select action_status from exception_case where target_ref='r'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("RESOLVED");
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 재개 시 등록 성공 및 영구 차단 제외와 같은 대여소 행 집합 보존")
+    void resumeSelection() {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        org.mockito.Mockito.when(station.send(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                                    .isActualTransactionActive())
+                            .isFalse();
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .put("jobId", (String) call.getArgument(0))
+                            .put("stage", "BEACON")
+                            .put("accepted", true)
+                            .put("batchNo", 1)
+                            .put("resumeSeq", 1);
+                    return root;
+                });
+        tick(id);
+        step.set(2);
+        tick(id);
+        String stage =
+                jdbc.sql("select stage_id from asset_stage").query(String.class).single();
+        jdbc.sql("""
+insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status,batch_id,result_seq,checked_at,assigned_id,reason_code)
+select 's',stage_id,3,'done','{}'::jsonb,'SUCCESS',batch_id,0,now(),'done',null from asset_row where row_id='r'
+union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),null,'BIK_ROW_KEY_REVOKED' from asset_row where row_id='r'
+""").update();
+        for (String key : java.util.List.of("done", "revoked"))
+            assertThatThrownBy(() -> resumeAssets.execute(id, stage, java.util.Set.of(key), "proof"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        jdbc.sql(
+                        "update asset_row set validated_data=jsonb_build_object('stationId','one'),reason_code='BIK_ROW_KEY_CONFLICT' where status='FAILED'")
+                .update();
+        assertThatThrownBy(() -> resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(resumeAssets.execute(id, stage, java.util.Set.of("001-B1", "revoked"), "proof"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("대여소 결과 확정 후에만 자전거를 전송하고 두 발급 번호를 연결한다")
+    void stationsBeforeBikes() {
+        prepare();
+        jdbc.sql(
+                        "insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused) values('S','SEOUL','SYS','DATASET','V1','V1','001/assets/dataset/SEOUL',now()-interval '1 day',false)")
+                .update();
+        var request = new ReceiveAssets.Manifest(
+                "001",
+                "S",
+                "SEOUL",
+                "SYS",
+                "V1",
+                "V1",
+                "DATASET",
+                "V1",
+                "DATA",
+                java.time.OffsetDateTime.parse("2099-01-01T00:00:00Z"),
+                List.of(
+                        new ReceiveAssets.FileEntry("STATION", "station.csv", 12, 1, "a".repeat(64)),
+                        new ReceiveAssets.FileEntry("BIKE", "bike.csv", 12, 1, "b".repeat(64))));
+        String id = assets.execute(request, "001/assets/dataset/SEOUL");
+        jdbc.sql("update asset_submission set status='READY' where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql("""
+ insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status)
+ select kind,stage_id,2,kind,case when kind='STATION' then '{"latitude":"37","longitude":"127","rackCount":"2","stationName":"00102. 서울역","sourceStationId":"STATION","address":"서울","districtCode":"11110","adminDongCode":"1111051500"}'::jsonb
+ else '{"bikeType":"일반형","devicePublicKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="}'::jsonb end,'VALID' from asset_stage where submission_id=?
+ """).param(id).update();
+        var sent = new java.util.HashSet<String>();
+        org.mockito.stubbing.Answer<JsonNode> read = call -> {
+            String stage = call.getArgument(1);
+            var root = json.createObjectNode();
+            root.putObject("page").putNull("nextCursor");
+            var data = root.putObject("data")
+                    .put("jobId", (String) call.getArgument(0))
+                    .put("stage", stage)
+                    .put("writesBlocked", false);
+            if (!sent.contains(stage)) data.put("status", "NOT_RECEIVED");
+            else
+                data.put("status", "COMPLETED")
+                        .put("lastResumeSeq", 0)
+                        .put("completedCount", 1)
+                        .putArray("rows")
+                        .addObject()
+                        .put("rowNo", 2)
+                        .put("sourceKey", stage)
+                        .put("resumeSeq", 0)
+                        .put("status", "SUCCEEDED")
+                        .put(
+                                stage.equals("BIKE") ? "bikeNo" : "stationId",
+                                stage.equals("BIKE") ? "001-000001" : "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001");
+            return root;
+        };
+        org.mockito.stubbing.Answer<JsonNode> send = call -> {
+            JsonNode body = call.getArgument(3);
+            String stage = body.path("stage").asString();
+            if (stage.equals("BIKE"))
+                assertThat(body.path("rows").get(0).path("bikeType").asString()).isEqualTo("STANDARD");
+            sent.add(stage);
+            var root = json.createObjectNode();
+            root.putObject("data")
+                    .put("jobId", (String) call.getArgument(0))
+                    .put("stage", stage)
+                    .put("accepted", true)
+                    .put("batchNo", 1);
+            return root;
+        };
+        org.mockito.Mockito.when(station.results(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.eq("STATION"),
+                        org.mockito.ArgumentMatchers.isNull()))
+                .thenAnswer(read);
+        org.mockito.Mockito.when(bike.results(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.eq("BIKE"),
+                        org.mockito.ArgumentMatchers.isNull()))
+                .thenAnswer(read);
+        org.mockito.Mockito.when(station.send(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(send);
+        org.mockito.Mockito.when(bike.send(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(send);
+        tick(id);
+        tick(id);
+        org.mockito.Mockito.verifyNoInteractions(bike);
+        tick(id);
+        tick(id);
+        assertThat(state(id)).isEqualTo("COMPLETE");
+        var snapshot = new com.moduta.integration.application.StationNumbers(jdbc, permission).execute();
+        assertThat(snapshot.stations()).hasSize(1);
+        assertThat(snapshot.stations().getFirst().stationNo()).isEqualTo("102");
+        assertThat(jdbc.sql("select count(*) from asset_identity")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+        checkRevisions();
+    }
+
+    @Test
+    @DisplayName("같은 지역 Prediction만 공개 번호의 빈 스냅샷을 받을 수 있다")
+    void stationNumbersScope() throws Exception {
+        String path = "/internal/integration/station-numbers";
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)
+                        .with(fromService(ServiceModule.PREDICTION, SEOUL)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stations").isEmpty());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)
+                        .with(fromService(ServiceModule.BIKE, SEOUL)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ITG_CALLER_DENIED"));
+    }
 
     @Test
     @DisplayName("자기 스키마에 테이블을 만들고 뜬다")
@@ -752,6 +1073,36 @@ class IntegrationApplicationTest {
                 .isOne();
         assertThat(count("tenant_followup where completed_at is not null")).isOne();
         assertThatThrownBy(() -> permission.lock(4)).isInstanceOf(IllegalStateException.class);
+    }
+
+    private void checkRevisions() {
+        var numbers = new com.moduta.integration.application.StationNumbers(jdbc, permission);
+        jdbc.sql(
+                        "insert into conversion(conversion_id,bundle_id,source_version,config_id,source_ref,as_of,region_ref,mapping_version,status) values('c','bundle','v1','S','original',now(),'region','1','READY')")
+                .update();
+        jdbc.sql("""
+ insert into converted_field(field_id,conversion_id,line_no,field_name,source_ref,converted_value,disposition,station_identity_id,effective_at,approved_at)
+ select 'rev','c',1,'stationNo','original','777','EXISTING',identity_id,now()-interval '1 day',now()-interval '1 day' from asset_identity where asset_kind='STATION'
+ """).update();
+        jdbc.sql("update converted_field set effective_at=now()+interval '1 day' where field_id='rev'")
+                .update();
+        assertThat(numbers.execute().stations().getFirst().stationNo()).isEqualTo("102");
+        jdbc.sql("update converted_field set effective_at=now()-interval '1 day' where field_id='rev'")
+                .update();
+        assertThat(numbers.execute().stations().getFirst().stationNo()).isEqualTo("777");
+        jdbc.sql("""
+ insert into asset_row(row_id,stage_id,batch_id,line_no,source_key,validated_data,status,assigned_id,result_seq,checked_at)
+ select 'dup',stage_id,batch_id,3,'dup',jsonb_build_object('sourceStationId','dup','stationName','777. 중복'),status,'001-0193d4e7-1da0-7fa4-a501-f4c7b1632002',result_seq,checked_at from asset_row where row_id='STATION'
+ """).update();
+        jdbc.sql("""
+ insert into asset_identity(identity_id,source_system_id,asset_kind,legacy_asset_id,moduta_asset_id,valid_from,mapping_version,evidence_ref,row_id)
+ select 'dup',source_system_id,'STATION','dup','001-0193d4e7-1da0-7fa4-a501-f4c7b1632002',now(),mapping_version,'dup','dup' from asset_identity where asset_kind='STATION'
+ """).update();
+        assertThat(numbers.execute().stations())
+                .hasSize(2)
+                .allSatisfy(r -> assertThat(r.stationNo()).isNull());
+        jdbc.sql("update asset_identity set valid_until=clock_timestamp() where identity_id='dup'")
+                .update();
     }
 
     @Autowired

@@ -186,6 +186,42 @@ COMMENT ON COLUMN staff_contact.purge_at IS '승인된 파기 예정';
 COMMENT ON COLUMN staff_contact.created_at IS '생성 시각';
 COMMENT ON COLUMN staff_contact.updated_at IS '최종 변경 시각';
 
+CREATE TABLE social_ticket (
+  ticket_hash varchar(64) NOT NULL,
+  purpose varchar(32) NOT NULL,
+  provider varchar(32) NOT NULL,
+  account_id varchar(40),
+  session_id varchar(40),
+  subject_key varchar(64),
+  linked_at timestamptz,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pk_social_ticket PRIMARY KEY (ticket_hash),
+  CONSTRAINT fk_social_ticket_account FOREIGN KEY (account_id) REFERENCES account (account_id) ON DELETE RESTRICT,
+  CONSTRAINT ck_social_ticket_provider CHECK (provider IN ('KAKAO','NAVER')),
+  CONSTRAINT ck_social_ticket_binding CHECK (
+    (purpose='LOGIN' AND account_id IS NULL AND session_id IS NULL AND subject_key IS NULL AND linked_at IS NULL)
+    OR (purpose='LINK' AND account_id IS NOT NULL AND session_id IS NOT NULL AND subject_key IS NULL AND linked_at IS NULL)
+    OR (purpose IN ('WITHDRAWAL','PROOF') AND account_id IS NOT NULL AND session_id IS NOT NULL AND subject_key IS NOT NULL AND linked_at IS NOT NULL)
+    OR (purpose='UNLINK' AND account_id IS NOT NULL AND session_id IS NULL AND subject_key IS NOT NULL AND linked_at IS NULL))
+);
+CREATE TRIGGER trg_stamp BEFORE UPDATE ON social_ticket FOR EACH ROW EXECUTE FUNCTION stamp_update();
+CREATE INDEX ix_social_ticket_expiry ON social_ticket (expires_at);
+CREATE INDEX ix_social_ticket_owner ON social_ticket (account_id,provider) WHERE account_id IS NOT NULL;
+CREATE INDEX ix_social_ticket_unlink ON social_ticket (provider,subject_key,created_at) WHERE purpose='UNLINK';
+COMMENT ON TABLE social_ticket IS '소셜 인가·탈퇴 재인증 증표와 해제 기록 · F-ACC-02·27 · D-ACC-12·35';
+COMMENT ON COLUMN social_ticket.ticket_hash IS '인가 번호 또는 증표의 검증값. 해제 기록은 임의 키';
+COMMENT ON COLUMN social_ticket.purpose IS 'LOGIN·LINK·WITHDRAWAL 인가, PROOF 탈퇴 증표, UNLINK 해제 기록';
+COMMENT ON COLUMN social_ticket.provider IS 'KAKAO 또는 NAVER';
+COMMENT ON COLUMN social_ticket.account_id IS '연결·해제·탈퇴 재인증 본인';
+COMMENT ON COLUMN social_ticket.session_id IS '인가를 시작한 일반 세션';
+COMMENT ON COLUMN social_ticket.subject_key IS '제공자 회원 고유번호의 대조값';
+COMMENT ON COLUMN social_ticket.linked_at IS '탈퇴 재인증 대상 연결의 생성 시각';
+COMMENT ON COLUMN social_ticket.expires_at IS '발급 또는 해제 후 5분';
+COMMENT ON COLUMN social_ticket.created_at IS '인가 시작·증표 발급 또는 해제 시각';
+COMMENT ON COLUMN social_ticket.updated_at IS '최종 변경 시각';
+
 CREATE TABLE social_link (
   provider varchar(32) NOT NULL,
   subject_key varchar(64) NOT NULL,
@@ -586,6 +622,7 @@ CREATE TABLE migration_check (
   closure_ref text NOT NULL,
   status varchar(32) NOT NULL,
   snapshot_version varchar(40) NOT NULL,
+  migration_id varchar(40),
   request_hash varchar(64),
   is_replay_purged boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -606,6 +643,7 @@ COMMENT ON COLUMN migration_check.legacy_org_id IS 'Integration 기관 코드';
 COMMENT ON COLUMN migration_check.service_name IS '기존 서비스명';
 COMMENT ON COLUMN migration_check.closure_ref IS '종료 확인 정보';
 COMMENT ON COLUMN migration_check.status IS '전체 시스템 검사 상황';
+COMMENT ON COLUMN migration_check.migration_id IS 'API-ACC-61에서 검사한 이관 번호. 종전 검사에서 확인하지 못한 경우 NULL';
 COMMENT ON COLUMN migration_check.snapshot_version IS 'Integration source_version 원문';
 COMMENT ON COLUMN migration_check.is_replay_purged IS '회원 대조값 파기로 전체 결과 재현 불가. 검사 완료 상태와 다른 원천의 유효성은 유지';
 COMMENT ON COLUMN migration_check.request_hash IS '사전 검사 요청의 HMAC. 원본·목록 파기 후 동일 요청 재확인용. 종전 검사는 NULL';
