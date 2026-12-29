@@ -20,6 +20,7 @@ import com.moduta.payment.application.port.MileagePort;
 import com.moduta.payment.application.port.SimulatorPort;
 import com.moduta.payment.domain.payment.MockCard;
 import java.time.Duration;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,9 @@ class ExpirePaymentsTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    Flyway flyway;
 
     @Autowired
     PaymentFixture fixture;
@@ -144,6 +148,29 @@ class ExpirePaymentsTest {
                 .containsExactly("EXPIRED");
     }
 
+    @Test
+    @DisplayName("F-PAY-07 1단계 만료하지 못한 결제가 100건 쌓여 앞자리를 차지해도 같은 회차에 나머지를 만료한다")
+    void continuesPastFailures() {
+        jdbc.sql("""
+                        INSERT INTO payment
+                            (payment_id, source_type, source_id, tenant_id, user_id, amount, card_amount, status, expires_at)
+                        SELECT CASE WHEN n > 100 THEN 'P' ELSE 'BAD' END || n, 'PASS_PURCHASE', 'S' || n, '001',
+                               'U1', 1000, 1000, 'PENDING',
+                               TIMESTAMPTZ '2026-12-19 10:00:00+09' + n * INTERVAL '1 millisecond'
+                        FROM generate_series(1, 250) n
+                        """).update();
+        clock.advance(Duration.ofSeconds(20));
+
+        rejectingHistoryOfBadPayments(expirePayments::execute);
+
+        assertThat(jdbc.sql("SELECT payment_id FROM payment WHERE status = 'PENDING'")
+                        .query(String.class)
+                        .list())
+                .hasSize(100)
+                .allMatch(paymentId -> paymentId.startsWith("BAD"));
+        assertThat(fixture.closedEvents()).hasSize(150);
+    }
+
     @RepeatedTest(5)
     @DisplayName("NF-PAY-02 두 pod가 함께 만료해도 이력과 EV-PAY-01은 하나씩만 남는다")
     void expiresOnce() {
@@ -158,6 +185,28 @@ class ExpirePaymentsTest {
 
         assertThat(fixture.closedEvents()).hasSize(1);
         assertThat(fixture.histories(paymentId)).hasSize(2);
+    }
+
+    /** 번호가 BAD로 시작하는 결제는 이력을 저장하지 못해 만료가 되돌아간다. */
+    private void rejectingHistoryOfBadPayments(Runnable work) {
+        JdbcClient owner = JdbcClient.create(flyway.getConfiguration().getDataSource());
+        owner.sql("""
+                        CREATE FUNCTION central_payment.reject_bad_history() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            RAISE EXCEPTION 'rejected by test';
+                        END $$
+                        """).update();
+        owner.sql("""
+                        CREATE TRIGGER trg_reject_bad BEFORE INSERT ON central_payment.status_history
+                        FOR EACH ROW WHEN (NEW.target_id LIKE 'BAD%')
+                        EXECUTE FUNCTION central_payment.reject_bad_history()
+                        """).update();
+        try {
+            work.run();
+        } finally {
+            owner.sql("DROP FUNCTION central_payment.reject_bad_history() CASCADE")
+                    .update();
+        }
     }
 
     private void hold(MileageHoldResult result) {

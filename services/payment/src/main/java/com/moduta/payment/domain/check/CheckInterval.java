@@ -17,11 +17,20 @@ public final class CheckInterval {
     private CheckInterval() {}
 
     /**
-     * 다음 확인까지의 시간. 10회까지는 1분, 그 뒤 한 번은 10분, 그다음부터 1시간이다.
+     * 다음 확인 시각. 아직 알리지 않았으면 결과를 모른 지 20분이 되는 때를 넘기지 않는다. 경보는 확인할 때 보내므로, 20분 직전에 간격이 10분으로
+     * 늘면 경보가 30분까지 늦어진다.
      *
      * @param checkCount 방금 한 확인까지 센 횟수
+     * @param unresolvedSince 결과를 모르기 시작한 시각
      */
-    public static Duration after(int checkCount) {
+    public static OffsetDateTime nextCheckAt(int checkCount, OffsetDateTime unresolvedSince, OffsetDateTime checkedAt) {
+        OffsetDateTime next = checkedAt.plus(after(checkCount));
+        OffsetDateTime alertAt = unresolvedSince.plus(ALERT_AFTER);
+        return !needsAlert(checkCount, unresolvedSince, checkedAt) && next.isAfter(alertAt) ? alertAt : next;
+    }
+
+    /** 다음 확인까지의 시간. 10회까지는 1분, 그 뒤 한 번은 10분, 그다음부터 1시간이다. */
+    static Duration after(int checkCount) {
         if (checkCount < ALERT_THRESHOLD) {
             return SETTLED;
         }

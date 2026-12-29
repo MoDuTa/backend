@@ -52,7 +52,7 @@ class RefundCancellation {
         transaction.executeWithoutResult(status -> {
             int checkCount = refund.getCheckCount() + 1;
             OffsetDateTime checkedAt = now.get();
-            if (refunds.postpone(refund, checkedAt.plus(CheckInterval.after(checkCount))) == 1
+            if (refunds.postpone(refund, CheckInterval.nextCheckAt(checkCount, refund.getAcceptedAt(), checkedAt)) == 1
                     && CheckInterval.needsAlert(checkCount, refund.getAcceptedAt(), checkedAt)
                     && refunds.markAlerted(refund, checkedAt) == 1) {
                 alerts.requestOpsAlert(new OpsAlert(

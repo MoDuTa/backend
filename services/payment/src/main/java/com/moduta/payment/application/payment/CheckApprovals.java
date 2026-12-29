@@ -109,7 +109,7 @@ public class CheckApprovals {
         transaction.executeWithoutResult(status -> {
             int checkCount = payment.getCheckCount() + 1;
             OffsetDateTime checkedAt = now.get();
-            OffsetDateTime nextCheckAt = checkedAt.plus(CheckInterval.after(checkCount));
+            OffsetDateTime nextCheckAt = CheckInterval.nextCheckAt(checkCount, payment.unresolvedSince(), checkedAt);
             int changed = payment.isApproving()
                     ? payments.postponeCheck(payment, nextCheckAt)
                     : payments.postponeLateCheck(payment, nextCheckAt);

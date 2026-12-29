@@ -36,18 +36,23 @@ public interface PaymentRepository extends Repository<Payment, String>, PaymentR
     /** mileage의 보류 대사용. 여러 지자체의 결제를 함께 묻는다(API-PAY-09). */
     List<Payment> findByPaymentIdIn(Collection<String> paymentIds);
 
-    /** 이 시각까지 유효했던 결제 대기. 모든 지자체에서 번갈아 고른다(D-PAY-13). */
+    /**
+     * 이 시각까지 유효했던 결제 대기. 모든 지자체에서 번갈아 고른다(D-PAY-13).
+     *
+     * @param excluded 이번 회차에 만료하지 못해 다시 고르지 않을 결제 번호
+     */
     @NativeQuery("""
             SELECT p.*
             FROM payment p
             JOIN (SELECT payment_id,
                          row_number() OVER (PARTITION BY tenant_id ORDER BY expires_at, payment_id) AS turn
                   FROM payment
-                  WHERE status = 'PENDING' AND expires_at <= :expiredBy) due ON due.payment_id = p.payment_id
+                  WHERE status = 'PENDING' AND expires_at <= :expiredBy AND payment_id <> ALL(:excluded)
+                 ) due ON due.payment_id = p.payment_id
             ORDER BY due.turn, p.expires_at, p.payment_id
             LIMIT :limit
             """)
-    List<Payment> findExpired(OffsetDateTime expiredBy, int limit);
+    List<Payment> findExpired(OffsetDateTime expiredBy, String[] excluded, int limit);
 
     /** 거래를 조회할 시각이 된 승인 중 결제와 거래 없음으로 끝낸 결제. 모든 지자체에서 번갈아 고른다(D-PAY-13). */
     @NativeQuery("""

@@ -27,6 +27,7 @@ import com.moduta.payment.domain.payment.Payment;
 import com.moduta.payment.domain.payment.PaymentRepository;
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -196,6 +197,29 @@ class CheckApprovalsTest {
     }
 
     @Test
+    @DisplayName("D-PAY-13 답이 10초씩 늦어 10번째 확인이 20분 직전에 끝나도 승인을 요청한 뒤 21분 안에 알린다")
+    void alertsInTimeWhenTenthCheckIsJustBefore() {
+        approveWithoutAnswer("S1", "001");
+        when(simulator.findApproval(anyString())).thenAnswer(call -> {
+            clock.advance(Duration.ofSeconds(10));
+            return ApprovalLookupResult.UNKNOWN;
+        });
+
+        for (int minute = 1; minute <= 40; minute++) {
+            clock.moveTo(START.plusMinutes(minute).toZonedDateTime());
+            checkApprovals.execute();
+        }
+
+        assertThat(alerts())
+                .singleElement()
+                .satisfies(alert -> assertThat(Duration.between(
+                                START,
+                                OffsetDateTime.parse(
+                                        alert.payload().get("occurredAt").asString())))
+                        .isBetween(Duration.ofMinutes(20), Duration.ofMinutes(21)));
+    }
+
+    @Test
     @DisplayName("D-PAY-13·25 거래 없음으로 끝낸 결제의 20분은 승인을 요청한 때가 아니라 재조회를 시작한 때부터 센다")
     void countsLateCheckFromItsStart() {
         String paymentId = failWithoutTransaction();
@@ -308,7 +332,7 @@ class CheckApprovalsTest {
         assertThat(payments.findDueChecks(START.plusMinutes(1), 2))
                 .extracting(Payment::getTenantId)
                 .containsExactlyInAnyOrder("001", "002");
-        assertThat(payments.findExpired(START.plusMinutes(3), 2))
+        assertThat(payments.findExpired(START.plusMinutes(3), new String[0], 2))
                 .extracting(Payment::getTenantId)
                 .containsExactlyInAnyOrder("001", "002");
     }

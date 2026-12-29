@@ -8,6 +8,7 @@ import com.moduta.payment.domain.payment.Payment;
 import com.moduta.payment.domain.payment.PaymentRepository;
 import com.moduta.payment.domain.payment.PaymentStatus;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -27,13 +28,13 @@ public class ExpirePayments {
     public void execute() {
         CheckRounds.Round round = rounds.start();
         OffsetDateTime expiredBy = round.startedAt().minus(Payment.EXPIRY_GRACE);
+        // 만료하지 못한 결제는 결제 대기로 남는다. 이번 회차에서는 빼고 나머지를 이어 가며, 다음 회차에 다시 고른다
+        List<String> failed = new ArrayList<>();
         List<Payment> expired;
-        boolean allDone;
         do {
-            expired = payments.findExpired(expiredBy, CheckRounds.LIMIT);
-            // 만료하지 못한 결제는 결제 대기로 남아 다음 회차에 다시 고른다
-            allDone = round.run(expired, this::expire, payment -> {});
-        } while (allDone && expired.size() == CheckRounds.LIMIT);
+            expired = payments.findExpired(expiredBy, failed.toArray(String[]::new), CheckRounds.LIMIT);
+            round.run(expired, this::expire, payment -> failed.add(payment.getPaymentId()));
+        } while (expired.size() == CheckRounds.LIMIT && !round.isOver());
     }
 
     private void expire(Payment payment) {

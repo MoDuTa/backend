@@ -45,7 +45,7 @@ class AbnormalCancellation {
         transaction.executeWithoutResult(status -> {
             int checkCount = cancel.getCheckCount() + 1;
             OffsetDateTime checkedAt = now.get();
-            if (cancels.postpone(cancel, checkedAt.plus(CheckInterval.after(checkCount))) == 1
+            if (cancels.postpone(cancel, CheckInterval.nextCheckAt(checkCount, cancel.getDetectedAt(), checkedAt)) == 1
                     && CheckInterval.needsAlert(checkCount, cancel.getDetectedAt(), checkedAt)
                     && cancels.markAlerted(cancel, checkedAt) == 1) {
                 alert(OpsAlertType.PAY_ABNORMAL_CANCEL_UNRESOLVED, cancel, checkedAt, Map.of("checkCount", checkCount));

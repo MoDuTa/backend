@@ -41,14 +41,15 @@ public class CheckRounds {
             return startedAt;
         }
 
-        private boolean isOver() {
+        /** 이 회차에 쓸 시간이 지났는지. 지났으면 새 건을 시작하지 않는다. */
+        public boolean isOver() {
             return !now.get().isBefore(endsAt);
         }
 
         /**
          * 한 건씩 처리한다. 한 건에서 예외가 나도 나머지를 계속하고, 시간이 다 되면 남은 건을 다음 회차로 넘긴다.
          *
-         * @param onError 예외가 난 건을 뒤로 미루는 일. 같은 건이 회차마다 앞자리를 차지하지 않게 한다
+         * @param onError 예외가 난 건을 뒤로 미루거나 빼는 일. 같은 건이 앞자리를 차지해 나머지를 막지 않게 한다
          * @return 예외 없이 모두 처리했으면 true
          */
         public <T> boolean run(List<T> due, Consumer<T> work, Consumer<T> onError) {
