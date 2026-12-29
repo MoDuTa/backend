@@ -457,4 +457,55 @@ class TransferRightsTest {
                         .single())
                 .isEqualTo(expected);
     }
+
+    @Test
+    @DisplayName("R-BIL-08 이용권 종료 뒤에도 미확정 요청을 복구하고 다음 이용권을 전송한다")
+    void lostPassAfterExpiry() {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        item(
+                "PASS",
+                "{\"passStatus\":\"ACTIVE\",\"productName\":\"정기\",\"minutesPerUse\":\"60\",\"validDays\":\"30\",\"used\":\"false\"}");
+        db.sql(
+                        "insert into item_origin(item_id,origin_id,kind,legacy_org_id,source_system_id,source_item_id,first_hash) values('next','user','PASS','ORG','SOURCE','Z',repeat('b',64))")
+                .update();
+        db.sql(
+                        "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status) values('next','PASS',3,'member','next','WAITING')")
+                .update();
+        db.sql(
+                        "insert into temporary_record(record_id,file_id,line_no,member_id,import_item_id,normalized_data) select 'next','PASS',3,'member','next',normalized_data from temporary_record where record_id='PASS'")
+                .update();
+
+        db.sql("""
+update temporary_record set normalized_data=normalized_data || jsonb_build_object('used','true','startedAt',now()-interval '1 day','expiresAt',now()+interval '1 second') where record_id='PASS'
+""").update();
+        var calls = new java.util.ArrayList<String>();
+        when(billing.send(anyString(), any())).thenAnswer(i -> {
+            String request = i.getArgument(0);
+            calls.add(request);
+            if (calls.size() == 1) throw new IllegalStateException("timeout");
+            var root = json.createObjectNode();
+            root.putObject("data")
+                    .put("successionRequestId", request)
+                    .put("outcome", "STORED")
+                    .put("initialState", calls.size() == 2 ? "EXPIRED" : "WAITING")
+                    .put("successionId", "pass" + calls.size());
+            return root;
+        });
+        transfer.execute("user");
+        assertThat(calls).hasSize(1);
+        db.sql("update transfer_request set updated_at=now()-interval '5 minutes' where purpose='PASS'")
+                .update();
+        db.sql("update temporary_record set expires_at=now()-interval '1 second' where record_id='PASS'")
+                .update();
+        transfer.execute("user");
+        transfer.execute("user");
+        assertThat(calls).hasSize(3);
+        assertThat(calls.get(1)).isEqualTo(calls.getFirst());
+        assertThat(calls.get(2)).isNotEqualTo(calls.getFirst());
+        assertThat(db.sql("select count(*) from migration_item where status='CONFIRMED'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+    }
 }

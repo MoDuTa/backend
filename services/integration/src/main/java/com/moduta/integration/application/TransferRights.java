@@ -72,7 +72,7 @@ public class TransferRights {
  and m.status in ('KEEPING','APPLYING','COMPARING') and m.transfer_refused_at is null
  and o.user_id is not null and o.is_first_login_pending is false and o.terminated_at is null
  and not exists(select 1 from transfer_request prior where prior.item_id=i.item_id and prior.first_sent_at is not null and prior.status<>'STORED' and
- (clock_timestamp()>=coalesce(t.expires_at,member_deadline(o.origin_id,s.service_opened_at)) or
+ (clock_timestamp()>=coalesce(case when a.kind<>'PASS' then t.expires_at end,member_deadline(o.origin_id,s.service_opened_at)) or
  (prior.status='RETRY' and prior.reason_code='ITG_RENTAL_COPY_PENDING' and prior.responded_at+interval '5 minutes'>clock_timestamp()) or
  (prior.status='UNKNOWN' and prior.updated_at+case prior.attempt_no when 1 then interval '1 second' when 2 then interval '5 seconds' when 3 then interval '30 seconds' else case when prior.attempt_no>10 then interval '1 hour' else interval '5 minutes' end end>clock_timestamp())))
  and (a.kind<>'PASS' or not exists(select from transfer_request p join member_origin po using(origin_id)
