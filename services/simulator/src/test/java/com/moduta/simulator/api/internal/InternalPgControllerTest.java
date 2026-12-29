@@ -189,6 +189,16 @@ class InternalPgControllerTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"123", "1.5", "true"})
+    @DisplayName("API-SIM-16·17 결제·환불 번호에 숫자나 불리언이 오면 문자열로 바꿔 받지 않고 400")
+    void rejectsNumberThatIsNotString(String value) throws Exception {
+        rejected(postJson("/approvals", APPROVAL.replace("\"P1\"", value)), 400, "SIM_INVALID_REQUEST");
+        rejected(postJson("/cancellations", CANCELLATION.replace("\"R1\"", value)), 400, "SIM_INVALID_REQUEST");
+        rejected(postJson("/cancellations", CANCELLATION.replace("\"P1\"", value)), 400, "SIM_INVALID_REQUEST");
+        verifyNoInteractions(approvePayment, cancelPayment);
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"/approvals/", "/cancellations/"})
     @DisplayName("API-SIM-18·19 번호가 40자를 넘으면 400")
     void rejectsLongNumber(String path) throws Exception {
