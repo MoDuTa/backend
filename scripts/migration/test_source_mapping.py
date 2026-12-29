@@ -72,10 +72,18 @@ class MappingTest(unittest.TestCase):
         rental = dict(fareKrw="0", legacyRentalId="r"*80, bikeNo="B", rentStationId="S", returnStationId="T",
                       startedAt="2026-01-01T00:00Z", endedAt="2026-01-02T00:00Z", endReason="RETURNED")
         self.assertEqual("r"*80, run("RENTAL", **rental)["legacyRentalId"])
-        with self.assertRaises(ValueError):
-            run("RENTAL", **{k:v for k,v in rental.items() if k!="fareKrw"})
-        for bad in [dict(fareKrw=""), dict(bikeRetired="true"), dict(stationRemoved="true"),
-                    dict(bikeRetired="TRUE"),dict(stationRemoved="Y"),dict(returned="unknown"),dict(endReason="X"), dict(fareKrw="-1"), dict(fareKrw="0.1"),
+        missing = run("RENTAL", **{k:v for k,v in rental.items() if k!="fareKrw"})
+        self.assertNotIn("legacyFee", missing)
+        self.assertNotIn("legacyFeeUnit", missing)
+        self.assertEqual(missing, run("RENTAL", **dict(rental, fareKrw=" ")))
+        for flag in ("bikeRetired", "stationRemoved"):
+            self.assertEqual("true", run("RENTAL", **dict(rental, **{flag:"true"}))[flag])
+        no_station = run("RENTAL", **dict(rental, returnStationId=""))
+        self.assertNotIn("returnStationId", no_station)
+        self.assertEqual("true", no_station["returned"])
+        self.assertEqual("0", no_station["legacyFee"])
+        self.assertEqual("false", run("RENTAL", **dict(rental, returned="false"))["returned"])
+        for bad in [dict(bikeRetired="TRUE"),dict(stationRemoved="Y"),dict(returned="unknown"),dict(endReason="X"), dict(fareKrw="-1"), dict(fareKrw="0.1"),
                     dict(legacyRentalId="r"*81), dict(startedAt="2026-01-03T00:00Z"),
                     dict(endedAt="2026-01-02T00:00")]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
