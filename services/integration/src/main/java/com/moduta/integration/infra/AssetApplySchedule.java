@@ -14,6 +14,7 @@ public class AssetApplySchedule {
     private final JdbcClient db;
     private final ApplyAssets apply;
 
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "F-ITG-04-apply", lockAtMostFor = "PT10M")
     @Scheduled(fixedDelayString = "PT30S")
     public void execute() {
         for (var id : db.sql(

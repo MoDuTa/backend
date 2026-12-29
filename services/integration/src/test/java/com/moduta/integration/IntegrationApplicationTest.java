@@ -181,6 +181,52 @@ class IntegrationApplicationTest {
     }
 
     @Test
+    @DisplayName("F-ITG-04 재개 시 등록 성공 및 영구 차단 제외와 같은 대여소 행 집합 보존")
+    void resumeSelection() {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        org.mockito.Mockito.when(station.send(
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                                    .isActualTransactionActive())
+                            .isFalse();
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .put("jobId", (String) call.getArgument(0))
+                            .put("stage", "BEACON")
+                            .put("accepted", true)
+                            .put("batchNo", 1)
+                            .put("resumeSeq", 1);
+                    return root;
+                });
+        tick(id);
+        step.set(2);
+        tick(id);
+        String stage =
+                jdbc.sql("select stage_id from asset_stage").query(String.class).single();
+        jdbc.sql("""
+insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status,batch_id,result_seq,checked_at,assigned_id,reason_code)
+select 's',stage_id,3,'done','{}'::jsonb,'SUCCESS',batch_id,0,now(),'done',null from asset_row where row_id='r'
+union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),null,'BIK_ROW_KEY_REVOKED' from asset_row where row_id='r'
+""").update();
+        for (String key : java.util.List.of("done", "revoked"))
+            assertThatThrownBy(() -> resumeAssets.execute(id, stage, java.util.Set.of(key), "proof"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        jdbc.sql(
+                        "update asset_row set validated_data=jsonb_build_object('stationId','one'),reason_code='BIK_ROW_KEY_CONFLICT' where status='FAILED'")
+                .update();
+        assertThatThrownBy(() -> resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(resumeAssets.execute(id, stage, java.util.Set.of("001-B1", "revoked"), "proof"))
+                .isOne();
+    }
+
+    @Test
     @DisplayName("대여소 결과 확정 후에만 자전거를 전송하고 두 발급 번호를 연결한다")
     void stationsBeforeBikes() {
         prepare();
@@ -284,6 +330,7 @@ class IntegrationApplicationTest {
                         .query(Integer.class)
                         .single())
                 .isEqualTo(2);
+        checkRevisions();
     }
 
     @Test
@@ -1026,5 +1073,35 @@ class IntegrationApplicationTest {
                 .isOne();
         assertThat(count("tenant_followup where completed_at is not null")).isOne();
         assertThatThrownBy(() -> permission.lock(4)).isInstanceOf(IllegalStateException.class);
+    }
+
+    private void checkRevisions() {
+        var numbers = new com.moduta.integration.application.StationNumbers(jdbc, permission);
+        jdbc.sql(
+                        "insert into conversion(conversion_id,bundle_id,source_version,config_id,source_ref,as_of,region_ref,mapping_version,status) values('c','bundle','v1','S','original',now(),'region','1','READY')")
+                .update();
+        jdbc.sql("""
+ insert into converted_field(field_id,conversion_id,line_no,field_name,source_ref,converted_value,disposition,station_identity_id,effective_at,approved_at)
+ select 'rev','c',1,'stationNo','original','777','EXISTING',identity_id,now()-interval '1 day',now()-interval '1 day' from asset_identity where asset_kind='STATION'
+ """).update();
+        jdbc.sql("update converted_field set effective_at=now()+interval '1 day' where field_id='rev'")
+                .update();
+        assertThat(numbers.execute().stations().getFirst().stationNo()).isEqualTo("102");
+        jdbc.sql("update converted_field set effective_at=now()-interval '1 day' where field_id='rev'")
+                .update();
+        assertThat(numbers.execute().stations().getFirst().stationNo()).isEqualTo("777");
+        jdbc.sql("""
+ insert into asset_row(row_id,stage_id,batch_id,line_no,source_key,validated_data,status,assigned_id,result_seq,checked_at)
+ select 'dup',stage_id,batch_id,3,'dup',jsonb_build_object('sourceStationId','dup','stationName','777. 중복'),status,'001-0193d4e7-1da0-7fa4-a501-f4c7b1632002',result_seq,checked_at from asset_row where row_id='STATION'
+ """).update();
+        jdbc.sql("""
+ insert into asset_identity(identity_id,source_system_id,asset_kind,legacy_asset_id,moduta_asset_id,valid_from,mapping_version,evidence_ref,row_id)
+ select 'dup',source_system_id,'STATION','dup','001-0193d4e7-1da0-7fa4-a501-f4c7b1632002',now(),mapping_version,'dup','dup' from asset_identity where asset_kind='STATION'
+ """).update();
+        assertThat(numbers.execute().stations())
+                .hasSize(2)
+                .allSatisfy(r -> assertThat(r.stationNo()).isNull());
+        jdbc.sql("update asset_identity set valid_until=clock_timestamp() where identity_id='dup'")
+                .update();
     }
 }

@@ -270,6 +270,7 @@ public class ApplyAssets {
         String assigned = isAsset
                 ? result.path(w.kind.equals("BIKE") ? "bikeNo" : "stationId").asString("")
                 : row.key;
+        if (w.kind.equals("BIKE") && status.equals("REJECTED")) status = "FAILED";
         boolean success = status.equals("SUCCEEDED");
         require(success
                 || status.equals("FAILED")
@@ -315,9 +316,20 @@ public class ApplyAssets {
             require(!reason.isBlank() && reason.length() <= 40);
             db.sql("""
  insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,line_no,is_correction,opened_at)
- values(?,'ROW',?,'F-ITG-04',?,?,?,'NEEDED','SERVICE_RECORD',?,false,clock_timestamp()) on conflict do nothing
+ values(?,'ROW',?,'F-ITG-04',?,?,?,'NEEDED',?,?,false,clock_timestamp()) on conflict do nothing
  """)
-                    .params(numbers.nextUuid().toString(), row.id, reason, reason, w.kind, row.line)
+                    .params(
+                            numbers.nextUuid().toString(),
+                            row.id,
+                            reason,
+                            switch (reason) {
+                                case "BIK_ROW_KEY_REVOKED" -> "ITG_DEVICE_KEY_REVOKED";
+                                case "BIK_PUBLIC_KEY_CONFLICT", "BIK_ROW_KEY_CONFLICT" -> "ITG_DEVICE_KEY_CONFLICT";
+                                default -> w.kind.equals("BIKE") ? "ITG_ASSET_STALLED" : "ITG_STATION_ROW_FAILED";
+                            },
+                            w.kind,
+                            reason.equals("BIK_ROW_KEY_REVOKED") ? "SOURCE_VERSION" : "SERVICE_RECORD",
+                            row.line)
                     .update();
         }
         db.sql("""
