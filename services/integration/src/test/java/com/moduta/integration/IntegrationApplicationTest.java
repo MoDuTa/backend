@@ -1217,4 +1217,62 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                         .single())
                 .isEqualTo("READY");
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"BLOCKED", "NOT_RECEIVED"})
+    @DisplayName("F-ITG-14 실제 종료와 단계 미등록이 확인된 경우에만 보낸 행을 확정하고 조회를 멈춘다")
+    void unregisteredStage(String status) {
+        String id = prepareBeacon();
+        jdbc.sql("update asset_submission set job_id='job',status='APPLYING' where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql("update asset_stage set row_count=2,batch_count=2 where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql(
+                        "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select 'sent',stage_id,1,1,repeat('a',64),now() from asset_stage where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql("update asset_row set status='PENDING',batch_id='sent' where row_id='r'")
+                .update();
+        jdbc.sql(
+                        "insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status) select 'notSent',stage_id,3,'001-B2','{}','VALID' from asset_stage where submission_id=?")
+                .param(id)
+                .update();
+        var reply = json.createObjectNode();
+        reply.putObject("page").putNull("nextCursor");
+        var data = reply.putObject("data")
+                .put("jobId", "job")
+                .put("stage", "BEACON")
+                .put("status", status)
+                .put("writesBlocked", true)
+                .put("completedCount", 0)
+                .put("stageNotRegistered", true)
+                .put("inFlightWrites", 0);
+        data.putArray("rows");
+        data.putArray("missingBatchNos").add(2);
+        if (status.equals("BLOCKED")) data.put("lastResumeSeq", 0);
+        org.mockito.Mockito.when(station.results("job", "BEACON", null)).thenReturn(reply);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        jdbc.sql("update tenant_state set status='ENDED'").update();
+        data.putNull("inFlightWrites");
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        data.put("inFlightWrites", 1);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        data.put("inFlightWrites", 0).put("stageNotRegistered", false);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("asset_row where status='NOT_REGISTERED'")).isZero();
+        data.put("stageNotRegistered", true);
+        tick(id);
+        tick(id);
+        assertThat(state(id)).isEqualTo("HELD");
+        assertThat(count("asset_row where row_id='r' and status='NOT_REGISTERED' and final_proof='job'"))
+                .isOne();
+        assertThat(count("asset_row where row_id='notSent' and status='VALID' and final_proof is null"))
+                .isOne();
+        assertThat(count("asset_stage where status='FINISHED' and confirmed_rows=1 and next_check_at is null"))
+                .isOne();
+        assertThat(count("asset_batch where accepted_at is not null")).isZero();
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.times(5)).results("job", "BEACON", null);
+    }
 }

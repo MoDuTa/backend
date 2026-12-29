@@ -154,6 +154,31 @@ public class ApplyAssets {
         var page = read(w, null);
         var data = page.path("data");
         String status = data.path("status").asString("");
+        if (Set.of("BLOCKED", "NOT_RECEIVED").contains(status)
+                && data.path("stageNotRegistered").isBoolean()
+                && data.path("stageNotRegistered").asBoolean()
+                && data.path("rows").isArray()
+                && data.path("rows").size() == 0) {
+            var writes = data.path("inFlightWrites");
+            var completed = data.path("completedCount");
+            var seq = data.path("lastResumeSeq");
+            require(data.path("writesBlocked").isBoolean()
+                    && data.path("writesBlocked").asBoolean()
+                    && writes.isIntegralNumber()
+                    && writes.canConvertToInt()
+                    && writes.asInt() == 0
+                    && completed.isIntegralNumber()
+                    && completed.canConvertToInt()
+                    && completed.asInt() == 0
+                    && (!data.hasNonNull("lastResumeSeq")
+                            || (seq.isIntegralNumber()
+                                    && seq.canConvertToLong()
+                                    && seq.asLong() >= 0
+                                    && seq.asLong() <= w.seq))
+                    && page.path("page").path("nextCursor").isNull());
+            tx.executeWithoutResult(t -> confirmUnregistered(w));
+            return;
+        }
         if (status.equals("NOT_RECEIVED") || status.equals("RECEIVING")) {
             require(!data.path("writesBlocked").asBoolean(true) && w.seq == 0);
             int total = (w.count + 4999) / 5000;
@@ -377,5 +402,35 @@ public class ApplyAssets {
                         "update asset_resume set accepted_at=coalesce(accepted_at,clock_timestamp()) where stage_id=? and resume_seq=?")
                 .params(w.stage, w.seq)
                 .update();
+    }
+
+    /** F-ITG-14 원본에서 단계 전체 미등록을 확인한 경우에도 전송 이력이 있는 행만 확정한다. */
+    private void confirmUnregistered(Work w) {
+        require(db.sql("select status='ENDED' from tenant_state where singleton_id=1 for share")
+                .query(Boolean.class)
+                .optional()
+                .orElse(false));
+        lock(w);
+        require(!db.sql("select exists(select from asset_row where stage_id=? and status='SUCCESS')")
+                .param(w.stage)
+                .query(Boolean.class)
+                .single());
+        String reason = w.kind.equals("BIKE") ? "BIK_WRITE_BLOCKED" : "STN_WRITE_BLOCKED";
+        db.sql("""
+update asset_row r set status='NOT_REGISTERED',reason_code=?,final_proof=?,checked_at=clock_timestamp(),result_seq=?
+from asset_batch b where b.stage_id=? and b.stage_id=r.stage_id and b.batch_id=r.batch_id and b.sent_at is not null
+and r.status in ('PENDING','UNKNOWN')
+""").params(reason, w.job, w.seq, w.stage).update();
+        db.sql("""
+update asset_stage set status='FINISHED',next_check_at=null,last_checked_at=clock_timestamp(),
+confirmed_rows=(select count(*) from asset_row where stage_id=? and status in ('SUCCESS','FAILED','NOT_REGISTERED'))
+where stage_id=?
+""").params(w.stage, w.stage).update();
+        db.sql("""
+update asset_submission a set status=case when exists(
+ select from asset_stage s join asset_row r using(stage_id) join asset_batch b using(stage_id,batch_id)
+ where s.submission_id=a.submission_id and s.status<>'FINISHED' and b.sent_at is not null and r.status in ('PENDING','UNKNOWN'))
+ then 'APPLYING' else 'HELD' end,next_attempt_at=null where submission_id=?
+""").param(w.id).update();
     }
 }
