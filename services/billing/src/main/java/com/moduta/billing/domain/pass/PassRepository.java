@@ -1,12 +1,14 @@
 package com.moduta.billing.domain.pass;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.jpa.repository.NativeQuery;
 import org.springframework.data.repository.Repository;
 
 /** 이용권 */
-public interface PassRepository extends Repository<Pass, String> {
+public interface PassRepository extends Repository<Pass, String>, PassRepositoryCustom {
 
     Optional<Pass> findById(String passId);
 
@@ -25,4 +27,12 @@ public interface PassRepository extends Repository<Pass, String> {
             LIMIT 1
             """)
     Optional<Pass> findForRental(String userId, String tenantId, OffsetDateTime now);
+
+    /** 만료 전 발급과 환불 중 이용권. 지자체마다 한 장이라 한 번에 읽는다. 지자체를 정하지 않으면 전국이다. */
+    @NativeQuery("""
+            SELECT * FROM pass
+            WHERE user_id = :userId AND (CAST(:tenantId AS varchar) IS NULL OR tenant_id = :tenantId)
+              AND (status = 'REFUNDING' OR (status = 'ISSUED' AND (expires_at IS NULL OR expires_at > :now)))
+            """)
+    List<Pass> findHeld(String userId, @Nullable String tenantId, OffsetDateTime now);
 }

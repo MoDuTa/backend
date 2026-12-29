@@ -696,7 +696,7 @@ COMMENT ON COLUMN external_request.request_type IS '요청 종류 [F-RNT-07·21�
 COMMENT ON COLUMN external_request.request_id IS '요청의 번호. 종류마다 다름 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.bike_no IS '대상 자전거 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.observed_at IS '현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) [F-RNT-07·24·25]';
-COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있음(D-RNT-178) [F-RNT-07]';
+COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업에도 넣음(D-RNT-195) [F-RNT-07·24]';
 COMMENT ON COLUMN external_request.result_code IS '확정한 결과 코드. 거절이면 거절 사유 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.result IS '처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.processed_at IS '처리 시각 [F-RNT-07·21·24·25]';
@@ -726,7 +726,7 @@ COMMENT ON COLUMN anomaly.anomaly_type IS '종류 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.bike_no IS '자전거 식별번호 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.station_id IS '대여소 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.related_id IS '관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 [F-RNT-15]';
-COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152) [F-RNT-15·16·22·30]';
+COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193) [F-RNT-15·16·22·30]';
 COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
@@ -1305,7 +1305,7 @@ ALTER TABLE external_request
 
 -- anomaly
 CREATE UNIQUE INDEX uq_anomaly_dedupe ON anomaly (dedupe_key)
-    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당
+    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_type CHECK (
         anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')

@@ -2,6 +2,7 @@ package com.moduta.integration.application;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 
+/** F-ITG-11 회원 종료와 임시 자료 파기 */
 final class EndMemberRecords {
     private EndMemberRecords() {}
 

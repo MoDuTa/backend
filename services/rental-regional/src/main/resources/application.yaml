@@ -12,6 +12,7 @@ moduta:
   outbox:
     enabled: true
     topics:
+      - long-unrecovered-changed
       - station-stock-changed
       - tenant-status-saved
       - notification-requested

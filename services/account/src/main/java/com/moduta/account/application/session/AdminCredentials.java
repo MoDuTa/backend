@@ -24,6 +24,10 @@ public class AdminCredentials {
         return verify(store.admin(loginId), password);
     }
 
+    SessionStore.Credential verifyDriver(String loginId, String password) {
+        return verify(store.driver(loginId), password);
+    }
+
     SessionStore.Credential verifyCitizen(String loginId, String password) {
         return verify(store.citizen(loginId), password);
     }

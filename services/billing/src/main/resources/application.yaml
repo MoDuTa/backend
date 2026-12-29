@@ -11,3 +11,6 @@ moduta:
   scope: CENTRAL
   outbox:
     enabled: true
+    topics:
+      - alert-requested
+      - ops-alert-requested
