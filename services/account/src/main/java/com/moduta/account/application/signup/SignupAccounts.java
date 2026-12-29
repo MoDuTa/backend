@@ -119,12 +119,16 @@ class SignupAccounts {
                 .optional()
                 .orElseThrow(ACC_SIGNUP_PROOF_INVALID::failure);
         migrations.onSignup(id, phone, now);
+        return issueRecoveryCode(id, now, "SIGNUP_COMPLETED");
+    }
+
+    String issueRecoveryCode(String id, Instant now, String action) {
         String code = data.randomToken(24), codeId = numbers.next();
         long version = data.version("recovery");
         jdbc.sql("INSERT INTO recovery_code(code_id,account_id,code_hash,code_hash_version) VALUES (?,?,?,?)")
                 .params(codeId, id, data.digest("recovery", version, id, codeId, code), version)
                 .update();
-        audit.changed("SIGNUP_COMPLETED", id, "CITIZEN", id, null, now);
+        audit.changed(action, id, "CITIZEN", id, null, now);
         return code;
     }
 }

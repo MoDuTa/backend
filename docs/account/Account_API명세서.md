@@ -348,7 +348,8 @@ Content-Type: application/json
 
 ### 2.4 API-ACC-04 전화번호 회원가입
 
-- POST `/account/signups/phone` · F-ACC-01 시민 전화번호 회원가입(4~6단계, A1~A7) · S1 가입 확정 · R-ACC-03·05·15 · D-ACC-61·62·63·82·83
+- POST `/account/signups/phone` · F-ACC-01 시민 전화번호 회원가입(4~6단계, A1~A7) · S1 가입 확정 · R-ACC-03·05·15 · D-ACC-61·62·63·82·83·92
+- 증표 상태를 확인하기 전에 `birthDate`를 검증한다. 누락·형식 오류·존재하지 않는 날짜·한국 시간 기준 미래 날짜는 400 `ACC_INVALID_REQUEST`로 거절한다(F-ACC-01 E8). 증표 상태는 그대로 두고 계정·프로필 생성과 [API-POL-16](../policy/Policy_API명세서.md#api-pol-16) 호출은 하지 않는다.
 - 증표 상태로 갈린다. 발급됨이면 번호 점유를 확인(10분 넘은 가입 처리 중 계정은 정리하고 EV-ACC-01), 사용 중이면 생년월일을 포함한 처음 입력과 같을 때 기존 가입 요청 번호로 동의 확인을 이어 가고(F-ACC-01 A2), 사용 완료면 완료 뒤 24시간 안에 회원 번호만 다시 준다(F-ACC-01 A3).
 - 이관 원본·사전 검사·가입 대기·미연결 보류는 번호를 점유하지 않는다. 동의 기록을 확인해 가입을 확정할 때 번호를 잠그고 모든 지자체의 유효한 대기 건을 [회원별 대조표](#api-acc-61)로 판정한다. 기간을 수신한 기한 내 일치 건만 같은 거래에서 연결하고 EV-ACC-11·12를 남긴다. 미수신 건은 일반 가입을 막지 않고 [API-ACC-96](#api-acc-96) 수신 뒤 재대조한다. 이름·생년월일 불일치로 보류하는 대기 건은 지역별로 [EV-ACC-14](#ev-acc-14)를 남긴다. 불일치·PASS 보류는 가입 결과에 노출하지 않는다. 아이디 중복은 증표를 무효로 하지 않는다.
 - **종전 계정의 이관 첫 로그인 전환**(D-ACC-83) · `FIRST_LOGIN` 계정의 번호면 [API-ACC-17](#api-acc-17)과 같이 제출한 이름·생년월일을 건별로 대조한다. 개시한 지역의 유효한 일치 건이 하나라도 있으면 가입 증표를 무효(`INVALID`)로 바꾸고 같은 거래에서 새 첫 로그인 확인값을 발급한다. `FIRST_LOGIN` 신청이 이미 있으면 그 신청의 `flowId`를 유지하고 신청이 없을 때만 새로 발급한다. 200 `FIRST_LOGIN_REQUIRED`로 답하며 계정은 새로 만들지 않는다. `PHONE` 제시 목록·선택과 제출한 아이디·비밀번호는 폐기한다. `PHONE` 동의를 저장하지 않는다.
@@ -365,7 +366,7 @@ Content-Type: application/json
 | body | loginId | string | Y | 시민 아이디 | 1.2의 형식. 소문자로 바꿔 저장 |
 | body | password | string | Y | 비밀번호 | 1.2의 형식 |
 | body | name | string | Y | 이름 | 2~30자. 본인 대조값(`PHONE_NAME`)을 만드는 데 씀 |
-| body | birthDate | string | Y | 생년월일 | `YYYY-MM-DD`. 전화번호와 함께 생년월일 대조값을 만듦 |
+| body | birthDate | string | Y | 생년월일 | `YYYY-MM-DD` 형식의 실제 날짜. 요청 검증 시 한국 시간 기준 오늘까지 허용. 전화번호와 함께 생년월일 대조값을 만듦 |
 | body | consent.flowType | string | Y | 절차 유형 | `PHONE` |
 | body | consent.flowId | string | Y | 가입 절차 식별값 | 증표와 함께 받은 값. 앱이 [API-POL-04](../policy/Policy_API명세서.md#api-pol-04)로 목록을 받을 때도 이 값을 씀 |
 | body | consent.presentationId | string | Y | 제시 목록 번호 | API-POL-04가 준 값 |
@@ -939,7 +940,7 @@ Content-Type: application/json
 | body | phone | string | Y | 전화번호 | 국내 휴대전화 |
 | body | verificationId | string | Y | 같은 목적의 인증 요청 번호 | 발급받은 UUID |
 | body | name | string | Y | 이름 | 2~30자. 공백을 모두 지운 뒤 대조. 정상 전환 때 이 이름을 저장 |
-| body | birthDate | string | Y | 생년월일 | `YYYY-MM-DD`. 이관 원본에 값이 없어도 필수. 정상 전환 때 시민이 입력한 값을 암호화해 저장 |
+| body | birthDate | string | Y | 생년월일 | `YYYY-MM-DD` 형식의 실제 날짜로 한국 시간 기준 오늘까지 허용. 이관 원본에 값이 없어도 필수. 정상 전환 때 시민이 입력한 값을 암호화해 저장 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -1031,7 +1032,7 @@ Content-Type: application/json
 
 - POST `/account/first-logins/completions` · F-ACC-30 이관 회원 첫 로그인(5~6단계, A2, P1) · R-ACC-13·14 · D-ACC-61·66·78·79·80·82~84
 - 인증·승인과 현재 상태, 아이디가 이미 쓰이는지를 다시 확인하고 API-ACC-04 또는 API-ACC-17에서 확인값에 묶은 이름·생년월일과 아이디·비밀번호를 저장해 같은 회원 번호를 정상으로 바꾼다. 정상 전환일이 가입일이다. 같은 트랜잭션에서 아래 기준으로 이번에 완료한 등록 건만 [EV-ACC-12](#ev-acc-12)(안)에 담아 지역별로 한 건씩 남기고 해당 건의 `firstLoginCompletedAt`에 같은 완료 시각을 저장한다. 토큰과 이관 자료는 주지 않는다. 로그인은 API-ACC-08로 한다.
-- [API-ACC-93](#api-acc-93) 개시 뒤 철회와 같은 계정 행을 잠근 뒤 유효한 대상과 승인 상태를 다시 확인한다. 철회가 먼저 커밋됐으면 해당 건을 제외하고, 개시한 지역에 유효한 일치 건이 하나도 없으면 409 `ACC_FIRST_LOGIN_UNAVAILABLE`로 끝낸다. 이전 동의 승인만으로 계정이나 연결을 복구하지 않는다.
+- [API-ACC-93](#api-acc-93) 개시 뒤 철회와 같은 계정 행을 잠근 뒤 유효한 대상과 승인 상태를 다시 확인한다. 철회가 먼저 커밋됐으면 해당 건을 제외하고, 개시한 지역에 유효한 일치 건이 하나도 없으면 409 `ACC_FIRST_LOGIN_UNAVAILABLE`로 끝낸다. 이전 동의 승인만으로 계정이나 연결을 복구하지 않는다. API-ACC-18·19는 계정과 확인값을 함께 파기한 뒤에도 서버 서명과 발급 시각으로 유효기간 안의 확인값이면 `ACC_FIRST_LOGIN_UNAVAILABLE`, 서명이 틀렸거나 만료됐으면 `ACC_FIRST_LOGIN_PROOF_INVALID`로 구분한다.
 - **등록 건별 판정**(D-ACC-80) · 계정 잠금 뒤 서버에서 정상 전환 시각을 한 번 정한다. 로그인 허용 판정과 등록 건별 완료 판정, 가입 시각, `firstLoginCompletedAt`, EV-ACC-12의 `completedAt`에 같은 값을 쓴다. 확정 이후 저장하는 동안 기한이 지나도 다시 시각을 구하지 않는다. 로그인 허용에는 개시된 지역의 유효한 일치 건이 하나 이상 필요하다. 완료 대상은 지자체·기관별로 따로 고른다. 보관 만료 시각과 같거나 늦은 미완료 건은 정리 작업 전이어도 만료로 닫고 완료 시각·통지 번호를 기록하지 않는다. 운영 종료·보류 건은 제외하고, 개시 뒤 만료 시각 누락은 개시 전으로 간주하지 않는다. 기간 미수신 건은 완료·통지에서 제외한다. 기간을 수신한 개시 전 지역의 일치 건도 완료 통지에 포함하되 권리 전송은 개시 뒤에 한다.
 - **부분 일치**(D-ACC-84) · 확정 시각에 유효한 건을 다시 대조한다. 키 교체 뒤에도 [항목별 대조 키 선택](Account_ERD.md#acc-first-login-key-versions)에 따라 이전 버전으로 확인한 불일치를 보류한다. 버전이 달라 확인할 수 없는 건은 불일치로 처리하지 않는다. 일치 건만 완료하고, 나머지 불일치 건은 같은 거래에서 `NAME_MISMATCH` 또는 `BIRTH_DATE_MISMATCH`로 보류한다. 해당 건에는 완료 시각을 기록하지 않고 [EV-ACC-13](#ev-acc-13)(안)을 남긴다. [API-ACC-62](#api-acc-62)에서 보류 해제를 확인하기 전에는 본인 이관 내역과 권리 전송에서 제외한다. 개시한 지역의 유효한 일치 건이 하나도 남지 않으면 정상 전환·부분 보류·통지를 모두 하지 않는다.
 
@@ -3743,7 +3744,7 @@ Content-Type: application/json
 - POST `/account/phone-verifications/checks` · 공개 · F-ACC-06·30·32·33·36
 - 요청 본문은 verificationId, flowId 항목을 사용한다.
 - 성공 시 result(PENDING·VERIFIED·CODE_UNUSABLE), expiresAt 항목을 반환한다.
-- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다. RESET과 FIND_ID는 verificationId 자체가 절차 식별값이다. flowId는 생략할 수 있다. 문자 확인 전에 다른 UUID를 flowId로 제출하면 근거 불일치로 세고 5회째 무효화한다. 교체·소비·무효화한 요청은 CODE_UNUSABLE, 없는 요청과 만료는 ACC_CODE_NOT_VERIFIED로 답한다.
+- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다. RESET, FIND_ID, FIRST_LOGIN은 verificationId 자체가 절차 식별값이다. flowId는 생략할 수 있다. 문자 확인 전에 다른 UUID를 flowId로 제출하면 근거 불일치로 세고 5회째 무효화한다. 교체·소비·무효화한 요청은 CODE_UNUSABLE, 없는 요청과 만료는 ACC_CODE_NOT_VERIFIED로 답한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -4701,7 +4702,7 @@ integration은 [API-ACC-61](#api-acc-61)의 `DONE`과 해당 판의 `sourceVersi
 | 200 | data.members[].issueSeq | string | Y | 요청의 값 그대로. 생략했으면 null |
 | 200 | data.members[].result | string | N | `WAITING` 가입 대기(기간 미수신 포함), `LINKED` 연결, `HELD` 보류, `REJECTED` 거절, `CLOSED` 종료. `CREATED`는 종전 계정 생성 기록 전용 |
 | 200 | data.members[].userId | string | Y | 연결한 회원 번호. WAITING·HELD·REJECTED·CLOSED는 null. 종전 CREATED는 당시 회원 번호 유지 |
-| 200 | data.members[].isFirstLoginPending | boolean | Y | WAITING은 true, 정상 회원 LINKED는 false, 보류·거절·종료는 null. 종전 계정에는 기존 첫 로그인 대기 여부 적용 |
+| 200 | data.members[].isFirstLoginPending | boolean | Y | WAITING은 true, 정상 회원 LINKED는 false, 보류·거절·종료는 null. 종전 계정은 정상 전환 전이거나 해당 건이 보관 기간 미수신으로 완료에서 제외됐으면 true. 다른 지역의 완료로 대기를 풀지 않음 |
 | 200 | data.members[].firstLoginCompletedAt | string | Y | ISO 8601. 첫 로그인 대기를 마친 건의 최초 EV-ACC-12 `completedAt`. 가입 완료·고객센터 확인으로 연결하거나 종전 정상 전환 또는 번호 변경으로 넘겨받기를 확정한 시각이다. 대기 중, 정상 계정에 직접 연결된 건(등록 뒤 불일치 정정 포함, 대기 false), 보류·거절·종료, 과거 완료 시각 미상은 null |
 | 200 | data.members[].firstAcceptedAt | string | Y | ISO 8601 시간대 포함. 최초 가입 대기 접수 시각. 대기 이력 없음·근거 미확인·요청 불일치 시 null |
 | 200 | data.members[].reason | string | Y | 보류·거절·종료 사유(아래 표) |
