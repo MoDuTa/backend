@@ -276,6 +276,7 @@ class OpsControllerTest {
                 "{\"bikeNos\":[\"001-000001\"]}",
                 "{\"bikeNos\":[\"001-000001\"],\"placeType\":\"MOVING\"}",
                 "{\"bikeNos\":[\"001-000001\"],\"placeType\":0}",
+                "{\"bikeNos\":[\"001-000001\"],\"placeType\":\"STATION\",\"stationId\":1}",
                 "{\"bikeNos\":[\"001-000001\"],\"placeType\":\"CENTER\",\"latitude\":90.1,\"longitude\":127}"
             })
     @DisplayName("API-SIM-03 형식이 틀린 요청은 거절한다")
