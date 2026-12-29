@@ -59,7 +59,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** F-STN-02 관리자 대여소 조회와 정보·운영 상태 변경, F-STN-03 관리자 대여소 신규 등록. */
 @IntegrationTest
-@SpringBootTest
+@SpringBootTest(properties = "moduta.station.import-start-delay=PT1H")
 @AutoConfigureMockMvc
 class AdminStationWriteIntegrationTest {
     @TestConfiguration(proxyBeanMethods = false)
@@ -962,5 +962,223 @@ class AdminStationWriteIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isZero();
+    }
+
+    @Autowired
+    com.moduta.station.application.station.ReceiveStationImport receive;
+
+    @Autowired
+    com.moduta.station.application.station.ProcessStationImports process;
+
+    @Autowired
+    com.moduta.station.application.station.ReadStationImport results;
+
+    private ObjectNode batch(int n, int total, String stage) {
+        return json.createObjectNode()
+                .put("stage", stage)
+                .put("submissionId", ADMIN)
+                .put("batchNo", n)
+                .put("batchCount", total);
+    }
+
+    private ObjectNode site(int line, String name, double latitude) {
+        return ((ObjectNode) json.readTree(REGISTRATION))
+                .put("stationName", name)
+                .put("latitude", latitude)
+                .put("sourceKey", "00" + line)
+                .put("rowNo", line);
+    }
+
+    @Test
+    @DisplayName("묶음 누락 대기 후 같은 이름과 좌표가 모두 일치한 경우만 거절하고 성공 번호를 보존한다")
+    void bulk() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        when(tenant.status(null)).thenThrow(new IllegalStateException("offline"));
+        var first = batch(1, 2, "STATION");
+        first.putArray("rows").add(site(2, "중앙", 37.5)).add(site(3, "중앙", 37.6));
+        receive.execute(KEY, KEY + ":STATION:batch:1", first, false);
+        assertThat(results.execute(KEY, "STATION", null).data().missingBatchNos())
+                .containsExactly(2);
+        var second = batch(2, 2, "STATION");
+        second.putArray("rows").add(site(4, "서쪽", 37.5)).add(site(5, "중앙", 37.5));
+        receive.execute(KEY, KEY + ":STATION:batch:2", second, false);
+        process.execute(KEY);
+        var data = results.execute(KEY, "STATION", null).data();
+        assertThat(data.status()).isEqualTo("COMPLETED");
+        assertThat(data.completedCount()).isEqualTo(4);
+        assertThat(jdbc.sql("select count(*) from outbox_event where topic='001.station.station-changed-bulk'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
+        assertThat(data.rows().getLast().failureReason()).isEqualTo("STN_STATION_DUPLICATE");
+        assertThat(jdbc.sql("select count(*) from station_inventory")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
+        receive.execute(KEY, KEY + ":STATION:batch:1", first, false);
+        assertThat(results.execute(KEY, "STATION", null).data()).isEqualTo(data);
+        var resume = json.createObjectNode().put("stage", "STATION").put("resumeSeq", 1);
+        resume.putArray("sourceKeys").add("002").add("005");
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":STATION:resume:1", resume, true))
+                .isInstanceOf(BusinessException.class);
+        resume.putArray("sourceKeys").add("005");
+        receive.execute(KEY, KEY + ":STATION:resume:2", resume.put("resumeSeq", 2), true);
+        process.execute(KEY);
+        var retried = results.execute(KEY, "STATION", null).data();
+        assertThat(retried.rows().getFirst()).isEqualTo(data.rows().getFirst());
+        assertThat(retried.rows().getLast().resumeSeq()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("비콘 등록은 지역별로 판단하고 묶음 내용 변경을 차단한다")
+    void bulkBeacons() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        var input = batch(1, 1, "BEACON");
+        var rows = input.putArray("rows");
+        rows.addObject().put("sourceKey", "001-A").put("rowNo", 2);
+        rows.addObject().put("sourceKey", "002-B").put("rowNo", 3);
+        receive.execute(KEY, KEY + ":BEACON:batch:1", input, false);
+        process.execute(KEY);
+        var data = results.execute(KEY, "BEACON", null).data();
+        assertThat(data.rows().getFirst().beaconStatus()).isEqualTo("UNINSTALLED");
+        assertThat(data.rows().getLast().failureReason()).isEqualTo("STN_BEACON_REGION_MISMATCH");
+        rows.addObject().put("sourceKey", "001-C").put("rowNo", 4);
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":BEACON:batch:1", input, false))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("설치와 철거가 다른 묶음이어도 마지막 비콘 교체를 한 번에 반영한다")
+    void replaceAcrossBatches() throws Exception {
+        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        String siteId = registeredId();
+        jdbc.sql("insert into beacon(beacon_id,station_id,installed_at) values('001-OLD',?,now())")
+                .param(siteId)
+                .update();
+        jdbc.sql("insert into beacon(beacon_id) values('001-NEW')").update();
+        jdbc.sql("update station set status='OPERATING' where station_id=?")
+                .param(siteId)
+                .update();
+        var first = batch(1, 2, "MAPPING");
+        first.putArray("rows")
+                .addObject()
+                .put("sourceKey", "001-OLD")
+                .put("rowNo", 2)
+                .put("stationId", siteId)
+                .put("action", "REMOVE");
+        var second = batch(2, 2, "MAPPING");
+        second.putArray("rows")
+                .addObject()
+                .put("sourceKey", "001-NEW")
+                .put("rowNo", 3)
+                .put("stationId", siteId)
+                .put("action", "INSTALL");
+        receive.execute(KEY, KEY + ":MAPPING:batch:1", first, false);
+        receive.execute(KEY, KEY + ":MAPPING:batch:2", second, false);
+        process.execute(KEY);
+        var output = results.execute(KEY, "MAPPING", null).data().rows();
+        assertThat(output.getFirst().beaconStatus()).isEqualTo("REMOVED");
+        assertThat(output.getLast().beaconStatus()).isEqualTo("INSTALLED");
+    }
+
+    @Test
+    @DisplayName("F-STN-05 E2 운영 종료 확정 후 미등록 처리")
+    void endedImport() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        var input = batch(1, 1, "STATION");
+        input.putArray("rows").add(site(2, "서쪽", 37.5));
+        receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
+        var ended = (ObjectNode) tenantStatus("ENDED", 6);
+        ended.put("endedAt", "2026-12-19T11:00:04+09:00");
+        ((ObjectNode) ended.path("flags")).put("isAssetRegistrationAllowed", false);
+        snapshots.execute(() -> ended);
+        process.execute(KEY);
+        var data = results.execute(KEY, "STATION", null).data();
+        assertThat(data.status()).isEqualTo("BLOCKED");
+        assertThat(data.stageNotRegistered()).isTrue();
+        assertThat(jdbc.sql("select status from import_result")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("NOT_REGISTERED");
+    }
+
+    @Test
+    @DisplayName("F-STN-12 사본이 없으면 접수하지 않고 대조 전에는 처리하지 않는다")
+    void pauseWhenUnverified() {
+        var input = batch(1, 1, "STATION");
+        input.putArray("rows").add(site(2, "서쪽", 37.5));
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":STATION:batch:1", input, false))
+                .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
+        snapshots.requireReconciliation();
+        process.execute(KEY);
+        assertThat(jdbc.sql("select count(*) from station").query(Integer.class).single())
+                .isZero();
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        process.execute(KEY);
+        assertThat(jdbc.sql("select count(*) from station").query(Integer.class).single())
+                .isOne();
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    com.moduta.station.infra.scheduler.StationImportSchedule importSchedule;
+
+    @org.junit.jupiter.api.Test
+    void reconcileEmptyQueue() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        snapshots.requireReconciliation();
+        assertThat(snapshots.hasReconciledStatus()).isFalse();
+        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        importSchedule.execute();
+        assertThat(snapshots.hasReconciledStatus()).isTrue();
+    }
+
+    @Test
+    void incompleteEnd() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        var input = batch(1, 2, "STATION");
+        input.putArray("rows").add(site(2, "West", 37.5));
+        receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
+        var ended = (ObjectNode) tenantStatus("ENDED", 6);
+        ended.put("endedAt", "2026-12-19T11:00:04+09:00");
+        ((ObjectNode) ended.path("flags")).put("isAssetRegistrationAllowed", false);
+        snapshots.execute(() -> ended);
+        var data = results.execute(KEY, "STATION", null).data();
+        assertThat(data.status()).isEqualTo("BLOCKED");
+        assertThat(data.missingBatchNos()).containsExactly(2);
+    }
+
+    @Test
+    void boundedBatch() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        var input = batch(1, 5001, "STATION");
+        input.putArray("rows").add(site(2, "West", 37.5));
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":STATION:batch:1", input, false))
+                .isInstanceOf(BusinessException.class);
+        input.put("batchCount", 5000);
+        receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
+        assertThat(results.execute(KEY, "STATION", null).data().missingBatchNos())
+                .hasSize(4999);
+        jdbc.sql("update import_job set batch_count=5001 where job_id=?")
+                .param(KEY)
+                .update();
+        assertThatThrownBy(() -> results.execute(KEY, "STATION", null)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void beaconCodePoints() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        var input = batch(1, 1, "BEACON");
+        var row = input.putArray("rows").addObject().put("rowNo", 2);
+        String ch = Character.toString(0x20000);
+        row.put("sourceKey", "001-" + ch.repeat(37));
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":BEACON:batch:1", input, false))
+                .isInstanceOf(BusinessException.class);
+        row.put("sourceKey", "001-" + ch.repeat(36));
+        receive.execute(KEY, KEY + ":BEACON:batch:1", input, false);
+        process.execute(KEY);
+        assertThat(results.execute(KEY, "BEACON", null).data().rows().getFirst().beaconStatus())
+                .isEqualTo("UNINSTALLED");
     }
 }
