@@ -86,9 +86,15 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
         raise ValueError("허용하지 않는 지역 자료")
     result = {mapping[k]: v.strip() for k, v in row.items() if v.strip()}
     if kind == "WALLET" and not result.get("legacyWalletId") and result.get("legacyMemberId"):
-        result["legacyWalletId"] = result["sourceRecordId"] = result["legacyMemberId"]
-    if kind == "RENTAL" and (not result.get("fareKrw") or any(result.get(k) == "true" for k in ("bikeRetired", "stationRemoved"))):
-        raise ValueError("대여 이관 제외")
+        result["legacyWalletId"] = result["legacyMemberId"]
+        result.setdefault("sourceRecordId", result["legacyMemberId"])
+    if kind == "RENTAL":
+        for k in ("bikeRetired", "stationRemoved", "returned"):
+            if k in result and result[k] not in {"true", "false"}:
+                raise ValueError("대여 확인값 형식")
+        if ("fareKrw" in mapping.values() and "fareKrw" not in result) or any(
+                result.get(k) == "true" for k in ("bikeRetired", "stationRemoved")):
+            raise ValueError("대여 이관 제외")
     if not number_reused and not result.get("issueSeq"):
         result.pop("issueSeq", None)
     if not all(result.get(k) for k in COLUMNS[kind] if k != "issueSeq" or number_reused):
@@ -108,7 +114,12 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
         paid = datetime.fromisoformat(result["paidAt"].replace("Z", "+00:00"))
         if not paid.tzinfo or not re.fullmatch(r"[0-9]+", result["paidAmount"]):
             raise ValueError("결제 시각 또는 금액")
-        if "REFUND" in result["paymentStatus"] or "refundedAt" in result or "refundAmount" in result:
+        status = result["paymentStatus"]
+        if status not in {"PAID", "REFUNDED", "PARTIALLY_REFUNDED"}:
+            raise ValueError("결제 상태 미확정")
+        if status == "PAID" and ("refundedAt" in result or "refundAmount" in result):
+            raise ValueError("결제 상태와 환불 정보 불일치")
+        if status != "PAID":
             refund = datetime.fromisoformat(result.get("refundedAt", "").replace("Z", "+00:00"))
             if (not refund.tzinfo or refund < paid or not re.fullmatch(r"[0-9]+", result.get("refundAmount", ""))
                     or int(result["refundAmount"]) > int(result["paidAmount"])):

@@ -72,7 +72,8 @@ class MappingTest(unittest.TestCase):
         rental = dict(fareKrw="0", legacyRentalId="r"*80, bikeNo="B", rentStationId="S", returnStationId="T",
                       startedAt="2026-01-01T00:00Z", endedAt="2026-01-02T00:00Z", endReason="RETURNED")
         self.assertEqual("r"*80, run("RENTAL", **rental)["legacyRentalId"])
-        for bad in [dict(endReason="X"), dict(fareKrw="-1"), dict(fareKrw="0.1"),
+        for bad in [dict(fareKrw=""), dict(bikeRetired="true"), dict(stationRemoved="true"),
+                    dict(bikeRetired="TRUE"),dict(stationRemoved="Y"),dict(returned="unknown"),dict(endReason="X"), dict(fareKrw="-1"), dict(fareKrw="0.1"),
                     dict(legacyRentalId="r"*81), dict(startedAt="2026-01-03T00:00Z"),
                     dict(endedAt="2026-01-02T00:00")]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -101,6 +102,16 @@ class MappingTest(unittest.TestCase):
         pay = dict(base, paidAt="2026-12-01T02:00Z", paidAmount="100", legacyPassId="P", productName="권",
                    paymentMethod="CARD", paymentStatus="REFUNDED", refundedAt="2026-12-02T02:00Z", refundAmount="100")
         self.assertEqual(standardize("PAYMENT", pay, {k:k for k in pay}, ""), pay)
+        for bad in [dict(paidAt="2026-12-01T02:00"),dict(paidAmount="1.1"),
+                    dict(refundedAt="2026-11-01T02:00Z"),dict(refundAmount="101"),
+                    dict(refundedAt="2026-12-02T02:00"),dict(refundAmount="1.5")]:
+            with self.subTest(bad=bad),self.assertRaises(ValueError):
+                standardize("PAYMENT",dict(pay,**bad),{k:k for k in pay},"")
+        for status in ("환불","PARTIAL_CANCEL","FAILED","PENDING","REFUNDED","PARTIALLY_REFUNDED"):
+            row=dict(pay,paymentStatus=status)
+            del row["refundAmount"],row["refundedAt"]
+            with self.subTest(status=status),self.assertRaises(ValueError):
+                standardize("PAYMENT",row,{k:k for k in row},"")
         for k in pay:
             with self.subTest(field=k), self.assertRaises(ValueError):
                 standardize("PAYMENT", dict(pay, **{k:""}), {k:k for k in pay}, "")
