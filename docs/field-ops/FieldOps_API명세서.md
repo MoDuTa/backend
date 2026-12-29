@@ -728,7 +728,7 @@ X-Tenant-ID: 001
 | 409 | FOP_DRIVER_NOT_WORKING | 대상 기사가 다른 센터이거나 `비활성` | F-FOP-03 E1 |
 | 409 | FOP_LOAD_LIMIT_EXCEEDED | 대상 기사의 적재 한도(15대)를 넘음 | F-FOP-03 E1 |
 | 409 | FOP_VISIT_WORKING_PROTECTED | 이미 `작업 중`인 방문의 작업을 바꾸려 함 | F-FOP-03 E1 |
-| 409 | FOP_SCAN_PENDING | 그 방문에 `처리 중` 스캔이 남음 | F-FOP-03 E1, D-FOP-35 |
+| 409 | FOP_SCAN_PENDING | 그 방문에 `처리 중` 스캔이나 미발견 보고가 남음 | F-FOP-03 E1, D-FOP-35 |
 | 409 | FOP_REPORT_NOT_ASSIGNABLE | report가 `isEligible` false로 답함(신고 없음, 처리 중 아님, 회수 필요 결정 아님) 또는 신고의 자전거가 요청과 다름 | F-FOP-03 E2 |
 | 503 | FOP_REPORT_UNAVAILABLE | report 응답 없음. 배정하지 않음 | F-FOP-03 E2 |
 | 409 | FOP_TASK_CHANGED | 읽은 순서 뒤에 배정이 바뀌었거나 계획 버전이 겹침. 다시 조회 후 시도 | F-FOP-09 E3, NF-FOP-06 |
@@ -1779,7 +1779,7 @@ Content-Type: application/json
 
 - POST `/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found` · F-FOP-08 (같은 기능, A1) · D-FOP-06·18
 - 배정된 대여소나 대여소 밖 현장에서 회수 대상 자전거를 찾지 못했을 때 자전거마다 보낸다. 미발견 기록을 `처리 중`으로 먼저 저장하고 Rent F-RNT-24 현장 작업 반영(회수 실패 신고, API-RNT-36)에 미발견 번호를 보고 번호 `failureReportId`로 보낸다. rental이 장기 미회수 표시 Y를 반영하면 `장기 미회수 반영 완료`로 바꾸고 같은 트랜잭션에서 관리자 참고 알림(EV-FOP-03)을 기록한다. 그 자전거를 방문의 회수 목록에서 빼고, 남은 작업이 없으면 방문을 닫은 뒤 재최적화를 요청한다.
-- `Idempotency-Key`를 미발견 기록에 저장한다. 같은 기사의 같은 키는 미발견 번호를 새로 만들지 않고 저장된 결과를 답하며, `PROCESSING`이면 rental에 같은 번호로 한 번 다시 확인한다. 최초 요청 키를 잃어 새 키로 다시 요청하더라도 같은 기사·방문·자전거에 `PROCESSING` 보고가 남아 있으면 새 번호를 만들지 않고 저장된 미발견 번호와 보고 시각으로 rental을 다시 확인한다. 30초 자동 확인의 대상이 아니다.
+- `Idempotency-Key`를 미발견 기록과 요청 키 매핑(`not_found_request_key`)에 저장한다. 같은 기사의 같은 키는 미발견 번호를 새로 만들지 않고 저장된 결과를 답하며, `PROCESSING`이면 rental에 같은 번호로 한 번 다시 확인한다. 최초 요청 키를 잃어 새 키로 다시 요청하더라도 같은 기사·방문·자전거에 `PROCESSING` 보고가 남아 있으면 새 번호를 만들지 않고 복구 키도 같은 미발견 번호에 연결해 저장한 뒤 저장된 미발견 번호와 보고 시각으로 rental을 다시 확인한다. 따라서 원래 키와 복구 키 모두 재전송 시 저장된 결과를 답하고 키별 내용 충돌을 검증한다. 30초 자동 확인의 대상이 아니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|

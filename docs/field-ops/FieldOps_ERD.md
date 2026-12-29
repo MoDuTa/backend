@@ -9,7 +9,7 @@
 
 ## 1. 전체 그림
 
-테이블 29개를 여섯 묶음으로 봅니다.
+테이블 30개를 여섯 묶음으로 봅니다.
 
 | 묶음 | 테이블 | 다루는 기능 |
 |---|---|---|
@@ -17,7 +17,7 @@
 | 배송기사 | `driver`, `driver_session`, `driver_stop_lock`, `carried_bike` | 소속(F-FOP-02), 업무 세션(F-FOP-05), 중지 잠금(F-FOP-10), 적재(F-FOP-07·08) |
 | AI 계획과 판단 | `center_state`, `ai_plan`, `station_stock_basis`, `truck_target`, `judgment_round`, `station_status`, `recovery_target` | 계획·목표 수신과 10분 판단(F-FOP-09), 현황 조회(F-FOP-03·06) |
 | 방문과 작업 | `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `skip_cooldown` | 노선 편성(F-FOP-09), 수동 재배정(F-FOP-03), 건너뛰기(F-FOP-06), 운행 현황(F-FOP-13) |
-| 스캔·입고·미발견 | `scan`, `intake`, `not_found_report` | QR 스캔(S1, F-FOP-07·08), 자동 확인(F-FOP-11), 오프라인 입고(F-FOP-03) |
+| 스캔·입고·미발견 | `scan`, `intake`, `not_found_report`, `not_found_request_key` | QR 스캔(S1, F-FOP-07·08), 자동 확인(F-FOP-11), 오프라인 입고(F-FOP-03) |
 | 운영 종료·출발 시간·감사·대조 | `tenant_snapshot`, `tenant_active_period`, `closure_handover`, `relocation_departure_time`, `copy_sync`, `assignment_audit` | 운영 종료 정리(F-FOP-10), 재배치 출발 시간(F-FOP-04·05·09), 관리자 변경 감사(F-FOP-01·02·04), 사본 대조(F-FOP-11) |
 
 ```mermaid
@@ -54,6 +54,8 @@ erDiagram
     driver ||--o{ not_found_report : "기사의 보고"
     visit ||--o{ not_found_report : "방문의 보고"
     task_bike ||--o{ not_found_report : "대상 자전거"
+    not_found_report ||--o{ not_found_request_key : "요청 키 매핑"
+    driver ||--o{ not_found_request_key : "기사의 요청 키"
     tenant_snapshot ||--o{ tenant_active_period : "활성 기간"
     driver ||--o{ closure_handover : "기사의 잔여 자전거"
     center_copy ||--o{ closure_handover : "인계 센터"
@@ -168,6 +170,11 @@ erDiagram
         varchar bike_no FK
         varchar status
     }
+    not_found_request_key {
+        varchar driver_id PK, FK
+        varchar request_key PK
+        varchar not_found_id FK
+    }
     tenant_snapshot {
         smallint singleton_id PK
     }
@@ -224,6 +231,7 @@ erDiagram
 | `intake` | 정비센터 입고 한 건(입고 번호) | QR 작업 이력 · 운반 자전거(센터 하차), 종료 인계 기록(입고 번호) | `r001_field_ops` | 고장·신고 회수 대수 |
 | `scan` | QR 스캔 한 건 | QR 작업 이력 · 운반 자전거 | `r001_field_ops` | 기사 수 × 하루 수백 건 |
 | `not_found_report` | 자전거별 현장 미발견 보고 한 건 | 회수 미발견 기록 | `r001_field_ops` | 회수 대상의 일부. 하루 수 건 |
+| `not_found_request_key` | 미발견 보고 요청 고유값(최초 키·복구 키) 매핑 | 회수 미발견 기록 | `r001_field_ops` | 미발견 보고 건수 × 1~2 |
 | `tenant_snapshot` | 이 지역의 지자체 상태 사본과 종료 반영·정리 기록 | 외부 사본 · 지자체 활성 기간 이력(종료 반영 여부) | `r001_field_ops` | 1행 |
 | `tenant_active_period` | 지자체가 실제로 활성이던 기간 하나 | 외부 사본 · 지자체 활성 기간 이력 | `r001_field_ops` | 활성으로 바뀐 횟수. 수 건 |
 | `closure_handover` | 운영 종료 확정 때 트럭에 남아 있던 자전거 한 대의 인계 | 종료 인계 기록 | `r001_field_ops` | 종료 확정 때의 적재 대수. 기사 수 × 최대 15 |
@@ -1126,7 +1134,7 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | CHECK | `ck_nf_status` | `bike_no ~ '^[0-9]{3}-[0-9]{6}$' AND status IN ('PROCESSING','REFLECTED','FAILED') AND (status = 'PROCESSING') = (settled_at IS NULL) AND (status = 'FAILED') = (fail_code IS NOT NULL) AND char_length(memo) >= 5` | 허용된 값. 정리한 보고에만 정리 시각이, 실패에만 사유가 있음. 메모는 5자 이상 | 0.3, 부록 B.4 |
 | INDEX | `ix_nf_reported` | `(reported_at)` | 미발견 보고 이력 조회 | F-FOP-03 |
 
-선저장할 때 그 자전거의 `처리 중` 스캔이 없고 `task_bike`가 `PENDING`인지 확인합니다(F-FOP-08 E3). 반영 완료는 `UPDATE not_found_report SET status = 'REFLECTED' … WHERE not_found_id = ? AND status = 'PROCESSING'`이 1행일 때만 같은 트랜잭션에서 `task_bike`를 `NOT_FOUND`로 바꾸고 관리자 참고 알림(EV-FOP-03)을 아웃박스에 넣습니다. 응답이 없으면 같은 미발견 번호로 한 번 다시 부르고, 그래도 모르면 `처리 중`으로 두고 기사가 다시 시도합니다(F-FOP-08 E4). 최초 요청 키를 잃어 새 요청 고유값으로 다시 보내더라도 같은 기사·방문·자전거에 `처리 중` 보고가 남아 있으면 기존 미발견 번호와 보고 시각으로 rental을 다시 확인합니다. 30초 자동 확인의 대상이 아닙니다.
+선저장할 때 그 자전거의 `처리 중` 스캔이 없고 `task_bike`가 `PENDING`인지 확인합니다(F-FOP-08 E3). 반영 완료는 `UPDATE not_found_report SET status = 'REFLECTED' … WHERE not_found_id = ? AND status = 'PROCESSING'`이 1행일 때만 같은 트랜잭션에서 `task_bike`를 `NOT_FOUND`로 바꾸고 관리자 참고 알림(EV-FOP-03)을 아웃박스에 넣습니다. 응답이 없으면 같은 미발견 번호로 한 번 다시 부르고, 그래도 모르면 `처리 중`으로 두고 기사가 다시 시도합니다(F-FOP-08 E4). 최초 요청 키를 잃어 새 요청 고유값으로 다시 보내더라도 같은 기사·방문·자전거에 `처리 중` 보고가 남아 있으면 복구 키도 `not_found_request_key`에 연결해 저장한 뒤 기존 미발견 번호와 보고 시각으로 rental을 다시 확인합니다. 30초 자동 확인의 대상이 아닙니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -1308,6 +1316,28 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | `target_type` | DRIVER | 배송기사 소속 센터 배정·변경(`API-FOP-06`) | F-FOP-02, NF-FOP-03 |
 | `target_type` | DEPARTURE_TIMES | 재배치 작업 출발 시간 전체 교체(`API-FOP-42`) | F-FOP-04, D-FOP-37, NF-FOP-03 |
 
+### 3.30 not_found_request_key
+
+| 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
+|---|---|---|---|---|---|
+| `driver_id` | varchar(40) | N | 없음 | 배송기사 번호 | F-FOP-08 |
+| `request_key` | varchar(80) | N | 없음 | 기사 앱이 보낸 요청 고유값(최초 요청 또는 `PROCESSING` 복구 요청) | F-FOP-08 |
+| `not_found_id` | varchar(40) | N | 없음 | 연결된 미발견 번호 | F-FOP-08 |
+| `visit_id` | varchar(40) | N | 없음 | 그 요청 고유값으로 보낸 방문 번호(내용 충돌 판정용) | F-FOP-08 |
+| `bike_no` | varchar(10) | N | 없음 | 그 요청 고유값으로 보낸 자전거 식별번호(내용 충돌 판정용) | F-FOP-08 |
+| `memo` | varchar(300) | N | 없음 | 그 요청 고유값으로 보낸 미발견 메모(내용 충돌 판정용) | F-FOP-08 |
+| `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
+
+| 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
+|---|---|---|---|---|
+| PK | `pk_not_found_request_key` | `(driver_id, request_key)` | 기사별 요청 고유값은 하나의 미발견 보고에만 연결 | F-FOP-08 E4 |
+| FK | `fk_nf_req_key_report` | `not_found_id → not_found_report(not_found_id) ON DELETE CASCADE` | 연결된 미발견 보고 | F-FOP-08 |
+| FK | `fk_nf_req_key_driver` | `driver_id → driver(driver_id)` | 기사의 요청 키 | F-FOP-08 |
+| CHECK | `ck_nf_req_key_value` | `char_length(request_key) >= 1 AND bike_no ~ '^[0-9]{3}-[0-9]{6}$' AND char_length(memo) >= 5` | 빈 키·잘못된 번호·짧은 메모 차단 | F-FOP-08 |
+| INDEX | `ix_nf_req_key_report` | `(not_found_id)` | 미발견 보고별 연결 키 조회 | F-FOP-08 |
+
+최초 요청 키와 키 유실 복구 시 사용한 새 키를 모두 같은 `not_found_id`에 연결해 두는 추가 전용(append-only) 매핑입니다(`updated_at` 없음). 복구 응답이 유실돼 새 키나 원래 키로 재전송하더라도 저장된 결과를 그대로 답하고, 각 키로 보낸 `(visit_id, bike_no, memo)`가 다르면 `FOP_IDEMPOTENCY_CONFLICT`를 반환합니다(API-FOP-32).
+
 ## 4. 다른 서비스의 사본
 
 | 사본 테이블 | 원본 서비스·ID | 수신 이벤트·초기 조회 | 버전 컬럼과 비교 범위 | 누락 대조 기능 |
@@ -1340,7 +1370,7 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 |---|---|---|
 | `outbox_event` | 사용 | EV-FOP-01~03. 업무 변경과 같은 트랜잭션에서 넣음. `tenant_id`에는 이 지역의 지자체 번호를 넣음. EV-FOP-01은 방문 완료 갱신, EV-FOP-02는 입고 확정 갱신, EV-FOP-03은 `task_assignment_change` 행 또는 미발견 반영 완료 갱신과 함께 넣어 한 번만 생김 |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호와 버전으로 중복과 순서를 가림(아래 표) |
-| `idempotency_key` | 사용하지 않음 | 요청 고유값을 업무 테이블에 저장하거나 업무 번호·읽은 값으로 막음. 스캔은 `pk_scan`, 미발견 보고는 `uq_nf_request`, 오프라인 입고는 `uq_intake_request`, 수동 재배정과 수동 회수 배정은 `visit_task.assign_seq` 조건과 `uq_tbike_pending`, 건너뛰기·작업 완료·업무 시작·종료는 상태 조건, 중지 잠금은 `pk_driver_stop_lock`, 종료 인계는 `pk_closure_handover`, 권역·소속·출발 시간 저장은 같은 값을 다시 저장해도 결과가 같음 |
+| `idempotency_key` | 사용하지 않음 | 요청 고유값을 업무 테이블에 저장하거나 업무 번호·읽은 값으로 막음. 스캔은 `pk_scan`, 미발견 보고는 `uq_nf_request`·`pk_not_found_request_key`, 오프라인 입고는 `uq_intake_request`, 수동 재배정과 수동 회수 배정은 `visit_task.assign_seq` 조건과 `uq_tbike_pending`, 건너뛰기·작업 완료·업무 시작·종료는 상태 조건, 중지 잠금은 `pk_driver_stop_lock`, 종료 인계는 `pk_closure_handover`, 권역·소속·출발 시간 저장은 같은 값을 다시 저장해도 결과가 같음 |
 
 받는 이벤트마다 중복과 순서 역전을 가리는 기준입니다.
 
@@ -1359,7 +1389,7 @@ field-ops가 다른 서비스에 주는 번호는 받는 쪽이 같은 길이로
 
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
-| `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 업무 통계의 조회 기간이 최대 1년이고 현장 이력 추적을 위해 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 전에 입고·인계 증빙(`intake`, `closure_handover`와 입고 번호가 있는 `scan`)만 따로 내보내고, 나머지는 지역 DB와 함께 삭제함(D-FOP-23) | F-FOP-04, D-FOP-23, 부록 B.3 |
+| `scan`, `visit`, `visit_task`, `task_bike`, `task_assignment_change`, `not_found_report`, `not_found_request_key` | 방문이 끝난 시각(스캔은 정리 시각)부터 5년(안) | 업무 통계의 조회 기간이 최대 1년이고 현장 이력 추적을 위해 그보다 길게 둠. 스캔의 단말 GPS는 1년(안) 뒤 NULL로 지움. 철거 전에 입고·인계 증빙(`intake`, `closure_handover`와 입고 번호가 있는 `scan`)만 따로 내보내고, 나머지는 지역 DB와 함께 삭제함(D-FOP-23) | F-FOP-04, D-FOP-23, 부록 B.3 |
 | `intake`, `closure_handover` | 입고·인계 확정 시각부터 5년(안) | bike가 입고 번호를 증빙 참조로 남기므로 그 정비 작업이 남아 있는 동안 지우지 않음. 철거 전에 입고 번호를 키로 관련 `scan`과 함께 인프라 보관처에 내보냄(D-FOP-23). 보관처 연결 방식과 보존 연수는 인프라팀과 맞춤 | D-FOP-20, D-FOP-23 |
 | `driver_session`, `driver_stop_lock` | 종료·판정 시각부터 5년(안) | 기사 계정이 없어져도 기사 번호만 남음(이름은 `driver`에만 있음) | D-FOP-02·07 |
 | `assignment_audit` | 기록 시각(`created_at`)부터 5년(안) | 관리자 설정·배정 변경 감사 추적용. 지역 스키마 철거 시 함께 삭제 | NF-FOP-03 |

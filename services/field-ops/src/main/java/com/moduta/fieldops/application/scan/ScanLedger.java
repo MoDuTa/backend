@@ -19,8 +19,6 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.fieldops.application.port.CenterIntakeEvents;
-import com.moduta.fieldops.application.port.RelocationEvents;
-import com.moduta.fieldops.application.port.RelocationEvents.Completed;
 import com.moduta.fieldops.application.port.RentalScanPort.FaultReply;
 import com.moduta.fieldops.application.port.RentalScanPort.IntakeReply;
 import com.moduta.fieldops.application.port.RentalScanPort.ScanReply;
@@ -67,8 +65,8 @@ public class ScanLedger {
     private final DeploymentNames names;
     private final DatabaseTime dbTime;
     private final BusinessNumbers numbers;
-    private final RelocationEvents relocationEvents;
     private final CenterIntakeEvents centerIntakeEvents;
+    private final VisitDeferredClosure visitDeferredClosure;
 
     public record PendingScan(
             String scanId,
@@ -612,6 +610,7 @@ public class ScanLedger {
                     .param("intakeId", intakeId)
                     .update();
 
+            boolean recalcAlreadyRequested = false;
             if (confirmed && intakeUpdated == 1) {
                 centerIntakeEvents.record(
                         new CenterIntakeEvents.Completed(intakeId, scan.bikeNo(), centerId, settledAt));
@@ -633,33 +632,13 @@ public class ScanLedger {
                     if (visit != null) {
                         startVisitIfPlanned(visit, settledAt);
                         incrementTaskDone(scan.taskId());
-                        int remainingBrokenLoad = jdbc.sql("select broken_load from driver where driver_id = ?")
-                                .param(scan.driverId())
-                                .query(Integer.class)
-                                .single();
-                        boolean hasPending = hasRemainingPendingScan(visit.visitId());
-                        if (remainingBrokenLoad == 0 && !hasPending) {
-                            int closed = jdbc.sql("""
-                                    update visit
-                                       set status = 'DONE',
-                                           started_at = coalesce(started_at, :settledAt),
-                                           closed_at = :settledAt,
-                                           is_relocation_counted = false
-                                     where visit_id = :visitId
-                                       and status in ('PLANNED', 'WORKING')
-                                    """)
-                                    .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                                    .param("visitId", visit.visitId())
-                                    .update();
-                            if (closed == 1) {
-                                closeOpenVisitTasks(visit.visitId(), settledAt);
-                            }
-                        }
                         requestRecalc(visit.centerId());
+                        recalcAlreadyRequested = true;
                     }
                 }
             }
-            closeVisitIfTenantEnded(visit, settledAt);
+            visitDeferredClosure.apply(
+                    visit == null ? null : visit.visitId(), scan.driverId(), settledAt, recalcAlreadyRequested);
         }
 
         return currentResult(scanId, initial.driverId());
@@ -731,7 +710,7 @@ public class ScanLedger {
                     syncClosureHandoverBroken(scan.bikeNo());
                 }
             }
-            closeVisitIfTenantEnded(visit, settledAt);
+            visitDeferredClosure.apply(visit == null ? null : visit.visitId(), scan.driverId(), settledAt, false);
         }
 
         return currentResult(scanId, initial.driverId());
@@ -955,32 +934,13 @@ public class ScanLedger {
                 } else if ("STATION_NOT_OPERATING".equals(failCode)
                         && "NORMAL_DEPLOY".equals(scan.scanType())
                         && visit != null) {
-                    // F-FOP-07 E5, D-FOP-35: 미착수 PLANNED 방문만 취소하고 재계산을 요청한다.
-                    // 처리 중 스캔뿐 아니라 처리 중 미발견 보고가 남아 있어도 방문 취소를 보류한다.
-                    int canceled = jdbc.sql("""
-                            update visit
-                               set status = 'CANCELED',
-                                   closed_at = :settledAt,
-                                   close_reason = 'STATION_CLOSED'
-                             where visit_id = :visitId
-                               and status = 'PLANNED'
-                               and not exists (
-                                   select 1 from scan s where s.visit_id = visit.visit_id and s.status = 'PROCESSING'
-                               )
-                               and not exists (
-                                   select 1
-                                     from not_found_report nf
-                                    where nf.visit_id = visit.visit_id
-                                      and nf.status = 'PROCESSING'
-                               )
-                            """)
-                            .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                            .param("visitId", visit.visitId())
-                            .update();
-                    if (canceled == 1) {
-                        cancelVisitTasks(visit.visitId(), settledAt);
+                    // F-FOP-07 E5, D-FOP-35: 미확정 스캔·미발견 보고가 없으면 아래 공통 마감에서 PLANNED 방문을 취소한다.
+                    // 보류되는 경우에도 센터 재계산은 1회 요청한다.
+                    boolean closedNow = visitDeferredClosure.apply(visit.visitId(), scan.driverId(), settledAt, false);
+                    if (!closedNow) {
+                        requestRecalc(visit.centerId());
                     }
-                    requestRecalc(visit.centerId());
+                    return;
                 }
             }
             case "FIRST_DOCK" -> {
@@ -989,7 +949,7 @@ public class ScanLedger {
             default -> {}
         }
 
-        closeVisitIfTenantEnded(visit, settledAt);
+        visitDeferredClosure.apply(visit == null ? null : visit.visitId(), scan.driverId(), settledAt, false);
     }
 
     private void startVisitIfPlanned(VisitRow visit, OffsetDateTime settledAt) {
@@ -1037,100 +997,6 @@ public class ScanLedger {
                 .param("closedAt", closedAt, Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("visitId", visitId)
                 .update();
-    }
-
-    private void cancelVisitTasks(String visitId, OffsetDateTime closedAt) {
-        jdbc.sql("""
-                with tasks as (
-                    update visit_task
-                       set status = 'CANCELED',
-                           closed_at = :closedAt
-                     where visit_id = :visitId and status = 'OPEN'
-                    returning task_id
-                )
-                update task_bike
-                   set status = 'RELEASED',
-                       closed_at = :closedAt
-                  from tasks
-                 where task_bike.task_id = tasks.task_id
-                   and task_bike.status = 'PENDING'
-                """)
-                .param("closedAt", closedAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                .param("visitId", visitId)
-                .update();
-    }
-
-    private boolean hasRemainingPendingScan(String visitId) {
-        return jdbc.sql("""
-                select exists (
-                    select 1
-                      from scan
-                     where visit_id = :visitId and status = 'PROCESSING'
-                ) or exists (
-                    select 1
-                      from not_found_report
-                     where visit_id = :visitId and status = 'PROCESSING'
-                )
-                """).param("visitId", visitId).query(Boolean.class).single();
-    }
-
-    private void closeVisitIfTenantEnded(@Nullable VisitRow lockedVisit, OffsetDateTime settledAt) {
-        if (lockedVisit == null || findClosureAppliedNo() == null) {
-            return;
-        }
-        if (hasRemainingPendingScan(lockedVisit.visitId())) {
-            return;
-        }
-        VisitRow fresh = jdbc.sql("""
-                select visit_id, center_id, place_type, station_id, status, collected_qty, deployed_qty
-                  from visit
-                 where visit_id = ?
-                """)
-                .param(lockedVisit.visitId())
-                .query(VisitRow.class)
-                .optional()
-                .orElse(null);
-        if (fresh == null) {
-            return;
-        }
-        if ("WORKING".equals(fresh.status())) {
-            boolean counted = "STATION".equals(fresh.placeType()) && (fresh.collectedQty() + fresh.deployedQty() >= 1);
-            int closed = jdbc.sql("""
-                    update visit
-                       set status = 'DONE',
-                           closed_at = :closedAt,
-                           close_reason = 'TENANT_ENDED',
-                           is_relocation_counted = :counted
-                     where visit_id = :visitId
-                       and status = 'WORKING'
-                    """)
-                    .param("closedAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                    .param("counted", counted)
-                    .param("visitId", fresh.visitId())
-                    .update();
-            if (closed == 1) {
-                closeOpenVisitTasks(fresh.visitId(), settledAt);
-                if (counted && fresh.stationId() != null) {
-                    relocationEvents.record(new Completed(
-                            fresh.visitId(), fresh.stationId(), settledAt, fresh.deployedQty(), fresh.collectedQty()));
-                }
-            }
-        } else if ("PLANNED".equals(fresh.status())) {
-            int canceled = jdbc.sql("""
-                    update visit
-                       set status = 'CANCELED',
-                           closed_at = :closedAt,
-                           close_reason = 'TENANT_ENDED'
-                     where visit_id = :visitId
-                       and status = 'PLANNED'
-                    """)
-                    .param("closedAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                    .param("visitId", fresh.visitId())
-                    .update();
-            if (canceled == 1) {
-                cancelVisitTasks(fresh.visitId(), settledAt);
-            }
-        }
     }
 
     private void requestRecalc(String centerId) {

@@ -23,6 +23,7 @@ public class RetryStationTransfers {
                     or exists (
                         select 1 from visit v where v.station_id=s.station_id and v.status='PLANNED'
                         and not exists (select 1 from scan q where q.visit_id=v.visit_id and q.status='PROCESSING')
+                        and not exists (select 1 from not_found_report nf where nf.visit_id=v.visit_id and nf.status='PROCESSING')
                     )
                 )
                 order by s.station_id for update of s skip locked
