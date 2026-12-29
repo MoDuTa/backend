@@ -2,6 +2,7 @@ package com.moduta.integration.application;
 
 import static com.moduta.integration.application.TenantRecoveryQueue.Outcome.*;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.integration.application.TenantRecoveryQueue.Claim;
 import com.moduta.integration.application.TenantRecoveryQueue.Outcome;
 import java.util.Objects;
@@ -65,8 +66,10 @@ public class RunTenantFollowups {
                     claim.id(),
                     claim.generation(),
                     failure.getClass().getSimpleName());
-            var outcome =
-                    failure instanceof org.springframework.web.client.ResourceAccessException ? NO_RESPONSE : RETRY;
+            // F-ITG-15 5단계는 연속 무응답만 센다. HTTP 5xx는 응답을 받았으므로 재시도만 한다.
+            boolean noResponse = failure instanceof org.springframework.web.client.ResourceAccessException
+                    || (failure instanceof RemoteCallException remote && remote.isNoResponse());
+            var outcome = noResponse ? NO_RESPONSE : RETRY;
             tx.executeWithoutResult(s -> {
                 if (queue.owns(claim)) queue.finish(claim, outcome);
             });

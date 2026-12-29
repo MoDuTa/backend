@@ -151,9 +151,13 @@ class IntegrationApplicationTest {
     void noticeRecovery() throws Exception {
         String body = notice();
         org.mockito.Mockito.when(tenant.status("001"))
-                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenThrow(com.moduta.common.core.error.RemoteCallException.noResponse(
+                        "tenant", new java.io.IOException()))
                 .thenReturn(json.readTree(source));
-        send(body).andExpect(status().isServiceUnavailable());
+        send(body)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code")
+                        .value("ITG_STATE_UNAVAILABLE"));
         assertThat(count("asset_submission")).isZero();
         assertThat(count("exception_case")).isOne();
         send(body).andExpect(status().isCreated());

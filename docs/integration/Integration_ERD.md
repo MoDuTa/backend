@@ -1154,7 +1154,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 
 `TENANT`의 `target_ref`는 적용 번호, `step_code`는 3.1.1의 작업 종류다. `uq_recovery_target`으로 중복 생성을 막고 실행기는 선점 번호와 기한을 확인하고 `next_attempt_at`이 된 작업만 재시도한다. 최초 실패 후 1초·5초·30초, 이후 5분 간격으로 총 10회 재시도한다. 조건 대기는 5분 뒤 재확인하며 실패 횟수에 더하지 않는다.
 
-Tenant 원본의 연속 무응답은 `timeout_count`로 세고 응답이 돌아오면 초기화한다. 최초 요청과 추가 10회가 모두 무응답이면 `ITG_RETRY_EXHAUSTED`를 기록한다. 같은 트랜잭션에서 작업 번호(`task_id`)·단계·오류 분류(`ITG_STATE_UNAVAILABLE`)별로 `alert_request`와 EV-COM-01을 한 번만 저장한다. ROOT 경보는 최초 요청 후 24시간까지 유효하다. 경보 후에도 지자체 상태는 5분 간격으로 재확인한다.
+Tenant 원본의 연결 실패·시간 초과 등 연속 무응답은 `timeout_count`로 센다. HTTP 응답을 받으면 초기화한다. 503 등 5xx 응답은 재시도하되 연속 무응답 경보에는 포함하지 않는다(F-ITG-15 5단계). 최초 요청과 추가 10회가 모두 무응답이면 `ITG_RETRY_EXHAUSTED`를 기록한다. 같은 트랜잭션에서 작업 번호(`task_id`)·단계·오류 분류(`ITG_STATE_UNAVAILABLE`)별로 `alert_request`와 EV-COM-01을 한 번만 저장한다. ROOT 경보는 최초 요청 후 24시간까지 유효하다. 경보 후에도 지자체 상태는 5분 간격으로 재확인한다.
 
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
 |---|---|---|---|---|---|

@@ -1,5 +1,6 @@
 package com.moduta.integration.application;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.integration.application.ReceiveAssets.Manifest;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,10 @@ public class AssetRefusals {
         JsonNode data;
         try {
             data = permission.fetch();
+        } catch (RemoteCallException ex) {
+            Integer status = ex.getStatus();
+            reject(m, fingerprint, status != null && status >= 400 && status < 500 ? "DENIED" : "UNAVAILABLE");
+            throw ex;
         } catch (org.springframework.web.client.HttpClientErrorException ex) {
             reject(m, fingerprint, "DENIED");
             throw ex;
