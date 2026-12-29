@@ -3,7 +3,6 @@ package com.moduta.mileage.application.port;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /** F-MIL-12 지역 rental 내부 API(API-RNT-41 날짜별 대여 목록) 호출 포트. */
@@ -17,10 +16,38 @@ public interface RegionalRentalPort {
      * @param date 조회 날짜(KST)
      * @param cursor 이전 페이지 nextCursor(첫 페이지는 null)
      * @param size 페이지 크기(1~1000)
-     * @return 무응답·503·계약 위반이면 empty
+     * @return 성공(OK), 실제 무응답·503(UNAVAILABLE), 그 밖의 오류·계약 위반(FAILED)
      */
-    Optional<DailyRentalsPage> fetchDailyRentals(
-            String tenantId, String usage, LocalDate date, @Nullable String cursor, int size);
+    FetchResult fetchDailyRentals(String tenantId, String usage, LocalDate date, @Nullable String cursor, int size);
+
+    enum FetchStatus {
+        OK,
+        UNAVAILABLE,
+        FAILED
+    }
+
+    record FetchResult(FetchStatus status, @Nullable DailyRentalsPage page) {
+
+        public static FetchResult ok(DailyRentalsPage page) {
+            return new FetchResult(FetchStatus.OK, page);
+        }
+
+        public static FetchResult unavailable() {
+            return new FetchResult(FetchStatus.UNAVAILABLE, null);
+        }
+
+        public static FetchResult failed() {
+            return new FetchResult(FetchStatus.FAILED, null);
+        }
+
+        public boolean isOk() {
+            return status == FetchStatus.OK && page != null;
+        }
+
+        public boolean isUnavailable() {
+            return status == FetchStatus.UNAVAILABLE;
+        }
+    }
 
     record DailyRentalsPage(
             String tenantId,

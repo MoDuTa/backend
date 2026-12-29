@@ -9,7 +9,6 @@ import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -19,37 +18,45 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.JsonNode;
 
-/** F-MIL-12 지역 rental 내부 API(API-RNT-41) 호출 어댑터. 무응답·503·형식 오류 시 empty를 반환한다. */
+/**
+ * F-MIL-12 지역 rental 내부 API(API-RNT-41) 호출 어댑터.
+ *
+ * <p>연결 실패·타임아웃·503은 {@link FetchStatus#UNAVAILABLE}(실제 무응답)로,
+ * 4xx·기타 5xx·응답 형식 오류는 {@link FetchStatus#FAILED}(해당 날짜만 보류)로 구분해 반환한다.
+ */
 @Component
 @RequiredArgsConstructor
 class RegionalRentalClientAdapter implements RegionalRentalPort {
 
     private static final Logger log = LoggerFactory.getLogger(RegionalRentalClientAdapter.class);
+    private static final int HTTP_SERVICE_UNAVAILABLE = 503;
 
     private final RegionalRentalClient client;
 
     @Override
-    public Optional<DailyRentalsPage> fetchDailyRentals(
+    public FetchResult fetchDailyRentals(
             String tenantId, String usage, LocalDate date, @Nullable String cursor, int size) {
         try {
             JsonNode root = client.getDailyRentals(tenantId, usage, date.toString(), cursor, size);
             if (root == null || !root.path("data").isObject()) {
                 log.warn("API-RNT-41 응답 data가 비어 있습니다 tenantId={} usage={} date={}", tenantId, usage, date);
-                return Optional.empty();
+                return FetchResult.failed();
             }
             JsonNode data = root.path("data");
             if (!tenantId.equals(textOrNull(data, "tenantId"))) {
-                return Optional.empty();
+                log.warn("API-RNT-41 응답 tenantId 불일치 tenantId={} usage={} date={}", tenantId, usage, date);
+                return FetchResult.failed();
             }
             JsonNode countNode = data.path("totalCount");
             JsonNode closedNode = data.path("isReconClosed");
             JsonNode itemsNode = data.path("items");
             if (!countNode.isIntegralNumber() || !closedNode.isBoolean() || !itemsNode.isArray()) {
-                return Optional.empty();
+                log.warn("API-RNT-41 응답 필수 필드 형식 오류 tenantId={} usage={} date={}", tenantId, usage, date);
+                return FetchResult.failed();
             }
             int totalCount = countNode.asInt();
             if (totalCount < 0) {
-                return Optional.empty();
+                return FetchResult.failed();
             }
             boolean reconClosed = closedNode.asBoolean();
             JsonNode closedDateNode = data.path("reconClosedDate");
@@ -59,17 +66,18 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
             } else {
                 reconClosedDate = parseLocalDate(closedDateNode);
                 if (reconClosedDate == null) {
-                    return Optional.empty();
+                    return FetchResult.failed();
                 }
             }
             if (reconClosed && reconClosedDate == null) {
-                return Optional.empty();
+                log.warn("API-RNT-41 isReconClosed=true이나 reconClosedDate가 없습니다 tenantId={} date={}", tenantId, date);
+                return FetchResult.failed();
             }
 
             List<DailyRentalItem> items = new ArrayList<>(itemsNode.size());
             for (JsonNode node : itemsNode) {
                 if (!node.isObject()) {
-                    return Optional.empty();
+                    return FetchResult.failed();
                 }
                 String rentalId = textOrNull(node, "rentalId");
                 String userId = textOrNull(node, "userId");
@@ -77,12 +85,12 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
                 String rentStationId = textOrNull(node, "rentStationId");
                 Instant dueAt = parseOptionalInstant(node.path("dueAt"));
                 if (node.has("dueAt") && !node.path("dueAt").isNull() && dueAt == null) {
-                    return Optional.empty();
+                    return FetchResult.failed();
                 }
                 Instant endedAt = parseInstant(node.path("endedAt"));
                 String returnStationId = nullableText(node.path("returnStationId"));
                 if (node.has("returnStationId") && !node.path("returnStationId").isNull() && returnStationId == null) {
-                    return Optional.empty();
+                    return FetchResult.failed();
                 }
                 String endReason = textOrNull(node, "endReason");
                 JsonNode lateNode = node.path("isLateReturn");
@@ -97,7 +105,8 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
                         || !lateNode.isBoolean()
                         || !corrNode.isBoolean()
                         || (!noChargeNode.isMissingNode() && !noChargeNode.isNull() && !noChargeNode.isBoolean())) {
-                    return Optional.empty();
+                    log.warn("API-RNT-41 items 항목 형식 오류 tenantId={} usage={} date={}", tenantId, usage, date);
+                    return FetchResult.failed();
                 }
                 items.add(new DailyRentalItem(
                         rentalId,
@@ -115,7 +124,7 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
 
             JsonNode pageNode = root.path("page");
             if (!pageNode.isObject()) {
-                return Optional.empty();
+                return FetchResult.failed();
             }
             JsonNode nextCursorNode = pageNode.path("nextCursor");
             String nextCursor;
@@ -124,12 +133,13 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
             } else if (nextCursorNode.isString() && !nextCursorNode.asString().isBlank()) {
                 nextCursor = nextCursorNode.asString();
             } else {
-                return Optional.empty();
+                log.warn("API-RNT-41 nextCursor 형식 오류 tenantId={} usage={} date={}", tenantId, usage, date);
+                return FetchResult.failed();
             }
             int appliedSize = pageNode.path("size").isIntegralNumber()
                     ? pageNode.path("size").asInt()
                     : size;
-            return Optional.of(new DailyRentalsPage(
+            return FetchResult.ok(new DailyRentalsPage(
                     tenantId, totalCount, reconClosed, reconClosedDate, List.copyOf(items), nextCursor, appliedSize));
         } catch (RemoteCallException e) {
             log.warn(
@@ -139,10 +149,13 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
                     date,
                     e.getStatus(),
                     e.getCode());
-            return Optional.empty();
-        } catch (RestClientException | HttpMessageConversionException e) {
-            log.warn("API-RNT-41 통신 실패 tenantId={} usage={} date={}: {}", tenantId, usage, date, e.getMessage());
-            return Optional.empty();
+            return e.getStatus() == HTTP_SERVICE_UNAVAILABLE ? FetchResult.unavailable() : FetchResult.failed();
+        } catch (HttpMessageConversionException e) {
+            log.warn("API-RNT-41 응답 파싱 실패 tenantId={} usage={} date={}: {}", tenantId, usage, date, e.getMessage());
+            return FetchResult.failed();
+        } catch (RestClientException e) {
+            log.warn("API-RNT-41 무응답·통신 실패 tenantId={} usage={} date={}: {}", tenantId, usage, date, e.getMessage());
+            return FetchResult.unavailable();
         }
     }
 

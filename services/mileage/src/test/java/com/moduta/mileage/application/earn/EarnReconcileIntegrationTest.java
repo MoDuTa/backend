@@ -20,6 +20,7 @@ import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.mileage.application.port.RegionalRentalPort;
 import com.moduta.mileage.application.port.RegionalRentalPort.DailyRentalItem;
 import com.moduta.mileage.application.port.RegionalRentalPort.DailyRentalsPage;
+import com.moduta.mileage.application.port.RegionalRentalPort.FetchResult;
 import com.moduta.mileage.application.port.TenantPort;
 import com.moduta.mileage.application.port.TenantPort.TenantStatusSnapshot;
 import com.moduta.mileage.application.rule.SeedInitialPayoutRule;
@@ -214,10 +215,10 @@ class EarnReconcileIntegrationTest {
                 .thenReturn(Optional.of(new TenantStatusSnapshot(
                         TenantStatus.ACTIVE, true, 1L, yStart.minusSeconds(3600), 1L, null, null, null, null)));
         when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("FIRST_END"), eq(yesterday), isNull(), anyInt()))
-                .thenReturn(Optional.of(new DailyRentalsPage(
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
                         "001", 2, false, null, List.of(existingFirstItem, missingFirstItem), null, 1000)));
         when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("CORRECTED"), eq(yesterday), isNull(), anyInt()))
-                .thenReturn(Optional.of(new DailyRentalsPage("001", 1, false, null, List.of(corrItem), null, 1000)));
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("001", 1, false, null, List.of(corrItem), null, 1000)));
 
         int succeeded = reconcileDailyEarns.execute();
         assertThat(succeeded).isEqualTo(1);
@@ -404,7 +405,7 @@ class EarnReconcileIntegrationTest {
                         null,
                         null)));
         when(regionalRentalPort.fetchDailyRentals(eq("001"), anyString(), eq(yesterday), isNull(), anyInt()))
-                .thenReturn(Optional.of(new DailyRentalsPage("001", 0, true, yesterday, List.of(), null, 1000)));
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("001", 0, true, yesterday, List.of(), null, 1000)));
 
         reconcileDailyEarns.execute();
 
@@ -455,7 +456,7 @@ class EarnReconcileIntegrationTest {
 
         when(tenantPort.fetchStatus("002")).thenReturn(Optional.empty());
         when(regionalRentalPort.fetchDailyRentals(eq("002"), anyString(), any(), any(), anyInt()))
-                .thenReturn(Optional.empty());
+                .thenReturn(FetchResult.unavailable());
 
         reconcileDailyEarns.execute();
 
@@ -506,10 +507,12 @@ class EarnReconcileIntegrationTest {
                 .param("nowTs", Timestamp.from(now.minusSeconds(86400 * 2L)))
                 .update();
 
-        when(tenantPort.fetchStatus("003")).thenReturn(Optional.empty());
+        when(tenantPort.fetchStatus("003"))
+                .thenReturn(Optional.of(new TenantStatusSnapshot(
+                        TenantStatus.ACTIVE, true, 1L, now.minusSeconds(86400 * 5L), 1L, null, null, null, null)));
         // 2일 전은 정상 완료(0건)
         when(regionalRentalPort.fetchDailyRentals(eq("003"), anyString(), eq(twoDaysAgo), isNull(), anyInt()))
-                .thenReturn(Optional.of(new DailyRentalsPage("003", 0, false, null, List.of(), null, 1000)));
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("003", 0, false, null, List.of(), null, 1000)));
         // 어제는 1페이지에 nextCursor가 있으나 2페이지 호출 실패
         Instant yStart = yesterday.atTime(9, 0).toInstant(KST);
         Instant yEnd = yesterday.atTime(9, 15).toInstant(KST);
@@ -526,12 +529,12 @@ class EarnReconcileIntegrationTest {
                 false,
                 false);
         when(regionalRentalPort.fetchDailyRentals(eq("003"), eq("FIRST_END"), eq(yesterday), isNull(), anyInt()))
-                .thenReturn(Optional.of(
+                .thenReturn(FetchResult.ok(
                         new DailyRentalsPage("003", 2, false, null, List.of(page1Item), "cursor-p2", 1000)));
         when(regionalRentalPort.fetchDailyRentals(eq("003"), eq("FIRST_END"), eq(yesterday), eq("cursor-p2"), anyInt()))
-                .thenReturn(Optional.empty());
+                .thenReturn(FetchResult.unavailable());
         when(regionalRentalPort.fetchDailyRentals(eq("003"), eq("CORRECTED"), eq(yesterday), isNull(), anyInt()))
-                .thenReturn(Optional.of(new DailyRentalsPage("003", 0, false, null, List.of(), null, 1000)));
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("003", 0, false, null, List.of(), null, 1000)));
 
         reconcileDailyEarns.execute();
 
@@ -553,5 +556,322 @@ class EarnReconcileIntegrationTest {
         // 연속 완료일은 PENDING 전날인 twoDaysAgo까지만 전진
         assertThat(earnReconcileRepository.findTenant("003").orElseThrow().lastDoneDate())
                 .isEqualTo(twoDaysAgo);
+    }
+
+    @Test
+    @DisplayName("F-MIL-12 E1 날짜 단위 실패: 특정 날짜 400·계약 오류(FAILED)는 그 날짜만 PENDING 유지하고 이후 날짜를 계속 대조한다")
+    void continuesNextDateWhenSingleDateFails() {
+        Instant now = databaseTime.now();
+        LocalDate yesterday = now.atOffset(KST).toLocalDate().minusDays(1);
+        LocalDate twoDaysAgo = yesterday.minusDays(1);
+        LocalDate threeDaysAgo = yesterday.minusDays(2);
+        Instant yStart = yesterday.atTime(10, 0).toInstant(KST);
+        Instant yEnd = yesterday.atTime(10, 20).toInstant(KST);
+        seedActiveTenantWithBudgetAndTargets(
+                "004", now.minusSeconds(86400 * 5L), yStart.minusSeconds(60), yEnd.plusSeconds(300));
+
+        jdbc.sql("INSERT INTO earn_reconcile_tenant (tenant_id, status, last_done_date) VALUES ('004', 'ACTIVE', :d3)")
+                .param("d3", Date.valueOf(threeDaysAgo))
+                .update();
+        jdbc.sql("""
+                        INSERT INTO earn_reconcile_day (
+                            tenant_id, target_date, status, first_count, first_local_count,
+                            correction_count, correction_local_count, filled_count, is_history_checked, completed_at
+                        )
+                        VALUES ('004', :d3, 'DONE', 0, 0, 0, 0, 0, true, :nowTs)
+                        """)
+                .param("d3", Date.valueOf(threeDaysAgo))
+                .param("nowTs", Timestamp.from(now.minusSeconds(86400 * 2L)))
+                .update();
+
+        when(tenantPort.fetchStatus("004"))
+                .thenReturn(Optional.of(new TenantStatusSnapshot(
+                        TenantStatus.ACTIVE, true, 1L, now.minusSeconds(86400 * 5L), 1L, null, null, null, null)));
+        // 2일 전만 FAILED(400·형식 오류)
+        when(regionalRentalPort.fetchDailyRentals(eq("004"), anyString(), eq(twoDaysAgo), isNull(), anyInt()))
+                .thenReturn(FetchResult.failed());
+        // 어제는 정상 응답 + 누락 1건 존재
+        DailyRentalItem item = new DailyRentalItem(
+                "004-rnt-y1",
+                USER_1,
+                yStart,
+                ST_1,
+                yStart.plusSeconds(3600),
+                yEnd,
+                ST_2,
+                "RETURNED",
+                false,
+                false,
+                false);
+        when(regionalRentalPort.fetchDailyRentals(eq("004"), eq("FIRST_END"), eq(yesterday), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("004", 1, false, null, List.of(item), null, 1000)));
+        when(regionalRentalPort.fetchDailyRentals(eq("004"), eq("CORRECTED"), eq(yesterday), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("004", 0, false, null, List.of(), null, 1000)));
+
+        reconcileDailyEarns.execute();
+
+        assertThat(jdbc.sql("SELECT status FROM earn_reconcile_day WHERE tenant_id = '004' AND target_date = :d")
+                        .param("d", Date.valueOf(twoDaysAgo))
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PENDING");
+        assertThat(jdbc.sql("SELECT status FROM earn_reconcile_day WHERE tenant_id = '004' AND target_date = :d")
+                        .param("d", Date.valueOf(yesterday))
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+        assertThat(jdbc.sql("SELECT earned_balance FROM mileage_account WHERE user_id = :uid")
+                        .param("uid", USER_1)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(250L);
+        assertThat(earnReconcileRepository.findTenant("004").orElseThrow().noResponseDays())
+                .isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("F-MIL-12 1단계·4단계: tenant 무응답(checked_at 미갱신)이면 rental 마감 표시가 와도 DONE·CLOSED로 마감하지 않는다")
+    void doesNotCloseWhenTenantUnresponsive() {
+        Instant now = databaseTime.now();
+        LocalDate yesterday = now.atOffset(KST).toLocalDate().minusDays(1);
+        // checked_at을 이틀 전(어제 종료 전)으로 시드
+        Instant twoDaysAgoTs = now.minusSeconds(86400 * 2L);
+        seedActiveTenantWithBudgetAndTargets("005", twoDaysAgoTs, twoDaysAgoTs, now);
+
+        when(tenantPort.fetchStatus("005")).thenReturn(Optional.empty());
+        when(regionalRentalPort.fetchDailyRentals(eq("005"), anyString(), eq(yesterday), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("005", 0, true, yesterday, List.of(), null, 1000)));
+
+        reconcileDailyEarns.execute();
+
+        assertThat(jdbc.sql("SELECT status FROM earn_reconcile_day WHERE tenant_id = '005' AND target_date = :d")
+                        .param("d", Date.valueOf(yesterday))
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PENDING");
+        assertThat(jdbc.sql(
+                                "SELECT is_history_checked FROM earn_reconcile_day WHERE tenant_id = '005' AND target_date = :d")
+                        .param("d", Date.valueOf(yesterday))
+                        .query(Boolean.class)
+                        .single())
+                .isFalse();
+        assertThat(earnReconcileRepository.findTenant("005").orElseThrow().status())
+                .isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("F-MIL-12 3단계 D-MIL-03 보완 적립: 예산 부족 LIMITED, 한도 0P LIMITED, 한도 일부 보완, 배정 저장 전 보류")
+    void enforcesDMil03BudgetLimitsAndDefersAllocationPendingOnRecheck() {
+        Instant now = databaseTime.now();
+        LocalDate yesterday = now.atOffset(KST).toLocalDate().minusDays(1);
+        LocalDate currentMonth = now.atOffset(KST).toLocalDate().withDayOfMonth(1);
+        Instant t10 = yesterday.atTime(10, 0).toInstant(KST);
+        Instant t11 = yesterday.atTime(11, 0).toInstant(KST);
+        Instant t12 = yesterday.atTime(12, 0).toInstant(KST);
+
+        seedActiveTenantWithBudgetAndTargets(
+                "006", t10.minusSeconds(3600), t10.minusSeconds(3600), t12.plusSeconds(3600));
+        // ST_1만 100P 대상(ST_2는 0P로 정리해 RENT 100P 단일 케이스를 명확히 검증)
+        jdbc.sql("DELETE FROM station_target WHERE tenant_id = '006' AND station_id = :st2")
+                .param("st2", ST_2)
+                .update();
+
+        // 초기 PAUSED(applied_no=2) 상태로 오판된 4건 생성
+        jdbc.sql("""
+                        INSERT INTO tenant_status_history (
+                            tenant_id, applied_no, previous_applied_no, status, is_earn_allowed, applied_at, source
+                        )
+                        VALUES ('006', 2, 1, 'PAUSED', false, :t10, 'EVENT')
+                        """).param("t10", Timestamp.from(t10)).update();
+
+        String uBudgetShort = "0193d4e7-1da0-7fa4-a501-000000000701";
+        String uLimitZero = "0193d4e7-1da0-7fa4-a501-000000000702";
+        String uPartial = "0193d4e7-1da0-7fa4-a501-000000000703";
+        String uPendingAlloc = "0193d4e7-1da0-7fa4-a501-000000000704";
+
+        for (String[] pair : new String[][] {
+            {"006-rnt-bshort", uBudgetShort},
+            {"006-rnt-lzero", uLimitZero},
+            {"006-rnt-partial", uPartial}
+        }) {
+            processRideEndedEarn.execute(new ProcessRideEndedEarn.Command(
+                    "006",
+                    t11.plusSeconds(600),
+                    pair[0],
+                    pair[1],
+                    t11,
+                    ST_1,
+                    t12,
+                    t11.plusSeconds(600),
+                    ST_2,
+                    "RETURNED",
+                    false,
+                    false));
+        }
+
+        // uBudgetShort: 하루 누적 550P (남은 한도 50P), 예산 80P (< AI 100P) → D-MIL-03 기준 0P(LIMITED)
+        jdbc.sql("""
+                        INSERT INTO mileage_ledger (
+                            entry_id, user_id, entry_type, tenant_id, amount, earned_delta, migrated_delta,
+                            occurred_at, rental_id, earn_side, station_id, limit_date
+                        )
+                        VALUES
+                            ('ent-bshort-1', :u1, 'EARN', '006', 550, 550, 0, :ts, '006-prior-1', 'RENT', :st1, :ld),
+                            ('ent-lzero-1', :u2, 'EARN', '006', 600, 600, 0, :ts, '006-prior-2', 'RENT', :st1, :ld),
+                            ('ent-partial-1', :u3, 'EARN', '006', 550, 550, 0, :ts, '006-prior-3', 'RENT', :st1, :ld)
+                        """)
+                .param("u1", uBudgetShort)
+                .param("u2", uLimitZero)
+                .param("u3", uPartial)
+                .param("ts", Timestamp.from(t10))
+                .param("st1", ST_1)
+                .param("ld", Date.valueOf(yesterday))
+                .update();
+
+        // 이력 복구: applied_no=3 ACTIVE
+        jdbc.sql("""
+                        INSERT INTO tenant_status_history (
+                            tenant_id, applied_no, previous_applied_no, status, is_earn_allowed, applied_at, source
+                        )
+                        VALUES ('006', 3, 2, 'ACTIVE', true, :t1030, 'LOOKUP')
+                        """).param("t1030", Timestamp.from(t10.plusSeconds(1800))).update();
+
+        // 1) 예산 80P (< AI 100P)로 설정 후 uBudgetShort만 먼저 테스트하기 위해 uPartial은 잠시 제외하고 실행
+        jdbc.sql(
+                        "UPDATE tenant_month_budget SET allocated = 80, paid_total = 0 WHERE target_month = :m AND tenant_id = '006'")
+                .param("m", Date.valueOf(currentMonth))
+                .update();
+        // uPartial은 나중에 테스트할 수 있도록 rental_earn 상태를 일단 보류하지 않고, 3건 중 uBudgetShort·uLimitZero 검증
+        // (uPartial도 예산 80P < 100P라 LIMITED가 되므로 uPartial은 예산 200P로 올린 뒤 별도 건으로 검증)
+        jdbc.sql("DELETE FROM rental_earn WHERE rental_id = '006-rnt-partial'").update();
+
+        recheckRecoveredEarns.execute("006");
+
+        // uBudgetShort: 남은 한도 50P <= 남은 예산 80P이지만 AI 산정액 100P > 80P이므로 D-MIL-03에 따라 LIMITED(0P)
+        assertThat(jdbc.sql("SELECT result FROM earn_recheck WHERE rental_id = '006-rnt-bshort' AND earn_side = 'RENT'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("LIMITED");
+        // uLimitZero: 일 한도 600P 이미 소진 → LIMITED(0P)
+        assertThat(jdbc.sql("SELECT result FROM earn_recheck WHERE rental_id = '006-rnt-lzero' AND earn_side = 'RENT'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("LIMITED");
+
+        // 2) 남은 예산 200P (>= AI 100P), uPartial 남은 일 한도 50P → 50P 일부 보완(SUPPLEMENTED)
+        jdbc.sql(
+                        "UPDATE tenant_month_budget SET allocated = 200, paid_total = 0 WHERE target_month = :m AND tenant_id = '006'")
+                .param("m", Date.valueOf(currentMonth))
+                .update();
+        jdbc.sql("DELETE FROM tenant_status_history WHERE tenant_id = '006' AND applied_no = 3")
+                .update();
+        processRideEndedEarn.execute(new ProcessRideEndedEarn.Command(
+                "006",
+                t11.plusSeconds(600),
+                "006-rnt-partial",
+                uPartial,
+                t11,
+                ST_1,
+                t12,
+                t11.plusSeconds(600),
+                ST_2,
+                "RETURNED",
+                false,
+                false));
+        jdbc.sql("""
+                        INSERT INTO tenant_status_history (
+                            tenant_id, applied_no, previous_applied_no, status, is_earn_allowed, applied_at, source
+                        )
+                        VALUES ('006', 3, 2, 'ACTIVE', true, :t1030, 'LOOKUP')
+                        """).param("t1030", Timestamp.from(t10.plusSeconds(1800))).update();
+
+        recheckRecoveredEarns.execute("006");
+
+        assertThat(jdbc.sql(
+                                "SELECT result FROM earn_recheck WHERE rental_id = '006-rnt-partial' AND earn_side = 'RENT'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("SUPPLEMENTED");
+        assertThat(jdbc.sql(
+                                "SELECT supplement_amount FROM earn_recheck WHERE rental_id = '006-rnt-partial' AND earn_side = 'RENT'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(50);
+
+        // 3) 배정 저장 전(tenant_month_budget 없음 + month_plan 없음): LIMITED로 닫지 않고 earn_recheck 미생성 보류
+        jdbc.sql("DELETE FROM tenant_status_history WHERE tenant_id = '006' AND applied_no = 3")
+                .update();
+        processRideEndedEarn.execute(new ProcessRideEndedEarn.Command(
+                "006",
+                t11.plusSeconds(600),
+                "006-rnt-palloc",
+                uPendingAlloc,
+                t11,
+                ST_1,
+                t12,
+                t11.plusSeconds(600),
+                ST_2,
+                "RETURNED",
+                false,
+                false));
+        jdbc.sql("DELETE FROM tenant_month_budget WHERE target_month = :m AND tenant_id = '006'")
+                .param("m", Date.valueOf(currentMonth))
+                .update();
+        jdbc.sql("""
+                        INSERT INTO tenant_status_history (
+                            tenant_id, applied_no, previous_applied_no, status, is_earn_allowed, applied_at, source
+                        )
+                        VALUES ('006', 3, 2, 'ACTIVE', true, :t1030, 'LOOKUP')
+                        """).param("t1030", Timestamp.from(t10.plusSeconds(1800))).update();
+
+        recheckRecoveredEarns.execute("006");
+
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM earn_recheck WHERE rental_id = '006-rnt-palloc'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("F-MIL-12 30일 초과 누락일 백필: 모든 누락일 행을 만들고 1회 최대 30일만 처리하며 잔여 PENDING이 있으면 CLOSED 금지")
+    void createsAllMissedDaysOver30AndCapsRunWithoutPrematureClose() {
+        Instant now = databaseTime.now();
+        LocalDate yesterday = now.atOffset(KST).toLocalDate().minusDays(1);
+        LocalDate thirtySixDaysAgo = yesterday.minusDays(35);
+        seedActiveTenantWithBudgetAndTargets("007", now.minusSeconds(86400 * 40L), now.minusSeconds(86400 * 40L), now);
+
+        jdbc.sql("INSERT INTO earn_reconcile_tenant (tenant_id, status, last_done_date) VALUES ('007', 'ACTIVE', :d)")
+                .param("d", Date.valueOf(thirtySixDaysAgo))
+                .update();
+        jdbc.sql("""
+                        INSERT INTO earn_reconcile_day (
+                            tenant_id, target_date, status, first_count, first_local_count,
+                            correction_count, correction_local_count, filled_count, is_history_checked, completed_at
+                        )
+                        VALUES ('007', :d, 'DONE', 0, 0, 0, 0, 0, true, :nowTs)
+                        """)
+                .param("d", Date.valueOf(thirtySixDaysAgo))
+                .param("nowTs", Timestamp.from(now.minusSeconds(86400 * 35L)))
+                .update();
+
+        when(tenantPort.fetchStatus("007"))
+                .thenReturn(Optional.of(new TenantStatusSnapshot(
+                        TenantStatus.ACTIVE, true, 1L, now.minusSeconds(86400 * 40L), 1L, null, null, null, null)));
+        when(regionalRentalPort.fetchDailyRentals(eq("007"), anyString(), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("007", 0, true, yesterday, List.of(), null, 1000)));
+
+        reconcileDailyEarns.execute();
+
+        // 35일 누락 행이 모두 생성되어 총 36행(기존 1 + 누락 35), 1회차에 30일만 DONE 처리, 5일은 PENDING 유지
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM earn_reconcile_day WHERE tenant_id = '007'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(36);
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM earn_reconcile_day WHERE tenant_id = '007' AND status = 'PENDING'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(5);
+        assertThat(earnReconcileRepository.findTenant("007").orElseThrow().status())
+                .isEqualTo("ACTIVE");
     }
 }

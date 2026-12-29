@@ -295,7 +295,8 @@ public class RecheckRecoveredEarns {
         int diff = rejudgedAmount - paidBefore;
         int personalLimit = Math.min(remainingRide, Math.min(remainingDaily, remainingMonthly));
         int candidate = Math.min(diff, Math.max(0, personalLimit));
-        int supplement = (candidate > 0 && budgetNormal && remainingBudget >= candidate) ? candidate : 0;
+        // D-MIL-03: 남은 예산이 해당 건의 AI 산정 지급액(diff) 미만이면 부분 적립 없이 0P(LIMITED)
+        int supplement = (candidate > 0 && budgetNormal && remainingBudget >= diff) ? candidate : 0;
 
         if (supplement <= 0) {
             earnReconcileRepository.insertRecheckIfAbsent(new EarnRecheckInsert(

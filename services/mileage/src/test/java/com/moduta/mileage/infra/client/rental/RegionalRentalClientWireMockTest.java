@@ -10,9 +10,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.mileage.application.port.RegionalRentalPort.DailyRentalsPage;
+import com.moduta.mileage.application.port.RegionalRentalPort.FetchResult;
+import com.moduta.mileage.application.port.RegionalRentalPort.FetchStatus;
 import java.net.http.HttpClient;
 import java.time.LocalDate;
-import java.util.Optional;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -110,11 +111,11 @@ class RegionalRentalClientWireMockTest {
                                 }
                                 """)));
 
-        Optional<DailyRentalsPage> pageOpt =
-                adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 18), null, 1000);
+        FetchResult result = adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 18), null, 1000);
 
-        assertThat(pageOpt).isPresent();
-        DailyRentalsPage page = pageOpt.get();
+        assertThat(result.isOk()).isTrue();
+        DailyRentalsPage page = result.page();
+        assertThat(page).isNotNull();
         assertThat(page.totalCount()).isEqualTo(2);
         assertThat(page.reconClosed()).isTrue();
         assertThat(page.reconClosedDate()).isEqualTo(LocalDate.of(2026, 12, 18));
@@ -125,8 +126,8 @@ class RegionalRentalClientWireMockTest {
     }
 
     @Test
-    @DisplayName("API-RNT-41 예외: 503·지자체 불일치·숫자 nextCursor·마감일 누락은 empty를 반환한다")
-    void returnsEmptyOn503OrContractViolation() {
+    @DisplayName("API-RNT-41 예외: 503은 UNAVAILABLE, 400·숫자 nextCursor·마감일 누락은 FAILED로 구분한다")
+    void distinguishesUnavailableFromFailed() {
         wireMock.stubFor(get(urlPathEqualTo("/internal/rental/daily-rentals"))
                 .withQueryParam("date", equalTo("2026-12-18"))
                 .willReturn(aResponse()
@@ -134,10 +135,23 @@ class RegionalRentalClientWireMockTest {
                         .withHeader("Content-Type", "application/json")
                         .withBody("{\"code\":\"RNT_TEMPORARILY_UNAVAILABLE\"}")));
 
-        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 18), null, 1000))
-                .isEmpty();
+        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 18), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.UNAVAILABLE);
 
-        // 숫자 nextCursor는 계약 위반으로 거부
+        // 400 응답은 실제 무응답이 아닌 날짜 단위 실패(FAILED)
+        wireMock.stubFor(get(urlPathEqualTo("/internal/rental/daily-rentals"))
+                .withQueryParam("date", equalTo("2026-12-17"))
+                .willReturn(aResponse()
+                        .withStatus(400)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":\"RNT_INVALID_REQUEST\"}")));
+
+        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 17), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.FAILED);
+
+        // 숫자 nextCursor는 계약 위반(FAILED)
         wireMock.stubFor(get(urlPathEqualTo("/internal/rental/daily-rentals"))
                 .withQueryParam("date", equalTo("2026-12-19"))
                 .willReturn(aResponse()
@@ -156,10 +170,11 @@ class RegionalRentalClientWireMockTest {
                                 }
                                 """)));
 
-        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 19), null, 1000))
-                .isEmpty();
+        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 19), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.FAILED);
 
-        // isReconClosed=true인데 reconClosedDate가 null이면 계약 위반으로 거부
+        // isReconClosed=true인데 reconClosedDate가 null이면 계약 위반(FAILED)
         wireMock.stubFor(get(urlPathEqualTo("/internal/rental/daily-rentals"))
                 .withQueryParam("date", equalTo("2026-12-20"))
                 .willReturn(aResponse()
@@ -178,7 +193,8 @@ class RegionalRentalClientWireMockTest {
                                 }
                                 """)));
 
-        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 20), null, 1000))
-                .isEmpty();
+        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 20), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.FAILED);
     }
 }

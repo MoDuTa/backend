@@ -393,10 +393,17 @@ class EarnReconcileRepositoryImpl implements EarnReconcileRepository {
     @Override
     public List<String> findDoneRentalsWithHistoryMismatch(String tenantId) {
         return jdbc.sql("""
+                        WITH changed_window AS (
+                            SELECT MIN(h.applied_at) AS min_applied_at
+                            FROM tenant_status_history h
+                            WHERE h.tenant_id = :tid
+                              AND h.previous_applied_no IS NOT NULL
+                        )
                         SELECT r.rental_id
                         FROM rental_earn r
+                        CROSS JOIN changed_window cw
                         LEFT JOIN LATERAL (
-                            SELECT h.applied_no
+                            SELECT h.applied_no, h.is_earn_allowed
                             FROM tenant_status_history h
                             WHERE h.tenant_id = r.tenant_id
                               AND h.applied_at <= r.ride_started_at
@@ -404,7 +411,7 @@ class EarnReconcileRepositoryImpl implements EarnReconcileRepository {
                             LIMIT 1
                         ) rh ON true
                         LEFT JOIN LATERAL (
-                            SELECT h.applied_no
+                            SELECT h.applied_no, h.is_earn_allowed
                             FROM tenant_status_history h
                             WHERE h.tenant_id = r.tenant_id
                               AND h.applied_at <= r.returned_at
@@ -412,6 +419,8 @@ class EarnReconcileRepositoryImpl implements EarnReconcileRepository {
                             LIMIT 1
                         ) reth ON true
                         WHERE r.tenant_id = :tid
+                          AND cw.min_applied_at IS NOT NULL
+                          AND (r.ride_started_at >= cw.min_applied_at OR r.returned_at >= cw.min_applied_at)
                           AND r.status = 'DONE'
                           AND r.skip_reason IS NULL
                           AND r.end_reason = 'RETURNED'
@@ -420,6 +429,10 @@ class EarnReconcileRepositoryImpl implements EarnReconcileRepository {
                           AND (
                               (rh.applied_no IS NOT NULL
                                AND r.rent_applied_no IS DISTINCT FROM rh.applied_no
+                               AND (
+                                   (r.rent_zero_reason = 'TENANT_STOPPED' AND rh.is_earn_allowed)
+                                   OR (COALESCE(r.rent_paid, 0) > 0 AND NOT rh.is_earn_allowed)
+                               )
                                AND NOT EXISTS (
                                    SELECT 1 FROM earn_recheck ec
                                    WHERE ec.tenant_id = r.tenant_id
@@ -430,6 +443,10 @@ class EarnReconcileRepositoryImpl implements EarnReconcileRepository {
                               OR
                               (reth.applied_no IS NOT NULL
                                AND r.return_applied_no IS DISTINCT FROM reth.applied_no
+                               AND (
+                                   (r.return_zero_reason = 'TENANT_STOPPED' AND reth.is_earn_allowed)
+                                   OR (COALESCE(r.return_paid, 0) > 0 AND NOT reth.is_earn_allowed)
+                               )
                                AND NOT EXISTS (
                                    SELECT 1 FROM earn_recheck ec
                                    WHERE ec.tenant_id = r.tenant_id
