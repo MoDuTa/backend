@@ -40,14 +40,14 @@
 | 기능 | 처리 | 주기·시작 조건 | 복수 pod에서 한 번만 되게 하는 방법 |
 |---|---|---|---|
 | F-PAY-06 결제 환불 | 4~5단계 카드 취소 요청과 결과 반영 | API-PAY-08에 응답한 뒤 별도 작업으로 바로 실행 | `refund.status = 'PROCESSING'` 조건 갱신. 취소 요청의 멱등 키는 환불 번호 |
-| F-PAY-07 미결 결제·환불 확인 | 1단계 만료 | 1분마다. `status = 'PENDING'`이고 `expires_at`이 지난 결제 | `status = 'PENDING' AND request_seq = 읽은 값` 조건 갱신이 1행일 때만 EV-PAY-01 기록 |
+| F-PAY-07 미결 결제·환불 확인 | 1단계 만료 | 1분마다. `status = 'PENDING'`이고 `expires_at`이 10초(안) 넘게 지난 결제(D-PAY-25) | `status = 'PENDING' AND request_seq = 읽은 값` 조건 갱신이 1행일 때만 EV-PAY-01 기록 |
 | F-PAY-07 미결 결제·환불 확인 | 2단계 승인 확인 | 1분마다. `next_check_at`이 된 승인 중 결제. 10회까지 1분, 그 뒤 10분, 그다음부터 1시간(안) | `status = 'APPROVING'` 조건 갱신이 1행일 때만 EV-PAY-01 기록 |
 | F-PAY-07 미결 결제·환불 확인 | 3·4단계 취소 요청과 취소 확인 | 1분마다. `next_check_at`이 된 처리 중 환불. 접수 뒤 1분이 지나도록 취소를 요청하지 않았으면 요청, 요청했으면 거래 조회 | `status = 'PROCESSING'` 조건 갱신이 1행일 때만 EV-PAY-02·03 기록과 환불 누계 차감 |
-| F-PAY-07 미결 결제·환불 확인 | E2 늦은 승인 재조회와 이상 취소 | `late_check_at`(거래 없음으로 끝낸 뒤 10분(안))이 된 결제를 한 번 조회. 승인이 확인되면 이상 취소를 만들고 3·4단계와 같은 간격으로 취소 요청·확인 | `abnormal_cancel`의 PK(결제 번호)로 한 건만 생성. `result = 'PENDING'` 조건 갱신이 1행일 때만 EV-COM-01 기록. 발견해 기록한 때에는 보내지 않고 결과를 확정한 이 갱신에서 한 번 보냄(D-PAY-22) |
-| F-PAY-07 미결 결제·환불 확인 | E1 미결 운영 경보 요청 | 확인 횟수가 10회를 넘은 결제·환불·이상 취소 | `ops_alerted_at IS NULL` 조건 갱신이 1행일 때만 EV-COM-01 기록(D-PAY-13·20) |
+| F-PAY-07 미결 결제·환불 확인 | E2 늦은 승인 재조회와 이상 취소 | `late_check_at`(거래 없음으로 끝낸 뒤 10분(안))이 된 결제를 한 번 조회. 응답이 없으면 `check_count`를 이어 세어 2단계와 같은 간격으로 다시 조회(D-PAY-25). 승인이 확인되면 이상 취소를 만들고 3·4단계와 같은 간격으로 취소 요청·확인 | `abnormal_cancel`의 PK(결제 번호)로 한 건만 생성. `result = 'PENDING'` 조건 갱신이 1행일 때만 EV-COM-01 기록. 발견해 기록한 때에는 보내지 않고 결과를 확정한 이 갱신에서 한 번 보냄(D-PAY-22) |
+| F-PAY-07 미결 결제·환불 확인 | E1 미결 운영 경보 요청 | 확인 횟수가 10회를 넘은 승인 중 결제·처리 중 환불·결과를 모르는 이상 취소와, 재조회에 응답이 없는 거래 없음 결제(D-PAY-25) | `ops_alerted_at IS NULL` 조건 갱신이 1행일 때만 EV-COM-01 기록(D-PAY-13·20) |
 | 이벤트 발행 | 아웃박스의 EV-PAY-01·02·03, EV-COM-01 발송 | 공통 규격 4.3·10장 | `FOR UPDATE SKIP LOCKED`로 같은 줄을 집지 않음 |
 
-만료 처리와 거래 조회는 따로 돕니다. 한 번에 처리할 건은 지자체별로 번갈아 고르고, 한 건의 실패는 다른 건을 막지 않습니다(D-PAY-13).
+만료 처리와 거래 조회는 따로 돕니다. 한 번에 처리할 건은 지자체별로 번갈아 고르고, 한 건의 실패는 다른 건을 막지 않습니다(D-PAY-13). 스케줄은 만료, 결제의 거래 조회(2단계와 늦은 승인 재조회), 취소 요청·확인(3·4단계와 이상 취소) 셋입니다. 거래 조회와 취소 확인은 한 회차에 최대 100건(안)을 고르고, 시작한 뒤 30초(안)가 지나면 새 건을 시작하지 않습니다(D-PAY-25).
 
 ### 1.2 요청과 응답의 공통 기준
 
@@ -1165,7 +1165,7 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 
 | alertType | 보내는 때 | businessId | 한 번만 보내는 기준 | 근거 |
 |---|---|---|---|---|
-| PAY_PAYMENT_UNRESOLVED | 승인 중 결제의 확인이 10회를 넘음 | 결제 번호 | `payment.ops_alerted_at` | F-PAY-07 E1, D-PAY-13 |
+| PAY_PAYMENT_UNRESOLVED | 승인 중 결제의 확인이 10회를 넘음. 거래 없음으로 끝낸 결제의 재조회가 응답을 받지 못한 채 10회를 넘은 때도 같음(D-PAY-25) | 결제 번호 | `payment.ops_alerted_at` | F-PAY-07 E1, D-PAY-13 |
 | PAY_REFUND_UNRESOLVED | 처리 중 환불의 확인이 10회를 넘음 | 환불 번호 | `refund.ops_alerted_at` | F-PAY-07 E1, D-PAY-13 |
 | PAY_ABNORMAL_CANCEL_UNRESOLVED | 결과를 모르는 이상 취소의 확인이 10회를 넘음 | 결제 번호 | `abnormal_cancel.ops_alerted_at` | F-PAY-07 E1, D-PAY-20 |
 | PAY_ABNORMAL_CANCELED | 끝난 결제의 늦은 승인을 전체 취소함. 취소 결과를 확정한 때 | 결제 번호 | `abnormal_cancel.result`를 CANCELED로 바꾼 갱신 | F-PAY-07 E2, D-PAY-04·22 |

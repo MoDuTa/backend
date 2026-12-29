@@ -101,9 +101,9 @@ erDiagram
 | `expires_at` | timestamptz | N | 없음 | 유효 시각. 생성 시각 + 결제 화면 유효시간(3분) | F-PAY-01·02·05·07 |
 | `approval_requested_at` | timestamptz | Y | 없음 | 결제 시뮬레이터에 승인을 요청한 시각. 승인 중으로 바꾸는 갱신에서 함께 기록. 거래 없음 확정 대기시간의 기준 | F-PAY-01·07 |
 | `closed_at` | timestamptz | Y | 없음 | 종료 시각. 월 대사의 기준(D-PAY-03) | F-PAY-05·07·09 |
-| `check_count` | integer | N | 0 | 거래 조회 확인 횟수 | F-PAY-07 |
+| `check_count` | integer | N | 0 | 거래 조회 확인 횟수. 거래 없음으로 끝낸 뒤의 재조회도 이어서 셈(D-PAY-25) | F-PAY-07 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 승인 중일 때만 값이 있음 | F-PAY-07 |
-| `late_check_at` | timestamptz | Y | 없음 | 거래 없음으로 실패를 확정한 결제를 한 번 더 조회할 시각. 조회를 마치면 NULL | F-PAY-07 |
+| `late_check_at` | timestamptz | Y | 없음 | 거래 없음으로 실패를 확정한 결제를 한 번 더 조회할 시각. 응답이 없으면 다음 재조회 시각으로 미루고, 조회를 마치면 NULL | F-PAY-07 |
 | `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-PAY-07 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |

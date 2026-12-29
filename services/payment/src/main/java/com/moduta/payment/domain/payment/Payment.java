@@ -1,5 +1,6 @@
 package com.moduta.payment.domain.payment;
 
+import com.moduta.payment.domain.check.CheckInterval;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -20,8 +21,11 @@ public class Payment {
     /** 결제 화면 유효시간(기능명세서 0.5) */
     private static final Duration SCREEN_VALIDITY = Duration.ofMinutes(3);
 
-    /** 승인을 요청한 뒤 F-PAY-07이 처음 거래를 조회하기까지의 시간 */
-    private static final Duration FIRST_CHECK_DELAY = Duration.ofMinutes(1);
+    /** 유효 시각 직전에 받은 승인 요청이 mileage의 답을 기다리는 동안 만료로 끝내지 않는 시간(D-PAY-25) */
+    public static final Duration EXPIRY_GRACE = Duration.ofSeconds(10);
+
+    /** 거래 없음으로 끝낸 결제를 한 번 더 조회하기까지의 시간 */
+    public static final Duration LATE_CHECK_DELAY = Duration.ofMinutes(10);
 
     @Id
     private String paymentId;
@@ -60,6 +64,12 @@ public class Payment {
 
     /** F-PAY-07이 거래를 조회할 시각. 승인 중일 때만 있다. */
     private @Nullable OffsetDateTime nextCheckAt;
+
+    /** 거래 없음으로 끝낸 결제에 늦은 승인이 있는지 조회할 시각. 조회를 마치면 null */
+    private @Nullable OffsetDateTime lateCheckAt;
+
+    /** 거래를 조회한 횟수. 거래 없음으로 끝낸 뒤의 재조회도 이어서 센다. */
+    private int checkCount;
 
     private Payment(
             String paymentId,
@@ -100,8 +110,21 @@ public class Payment {
         return status == PaymentStatus.PENDING;
     }
 
+    public boolean isApproving() {
+        return status == PaymentStatus.APPROVING;
+    }
+
     public boolean isClosed() {
         return status.isClosed();
+    }
+
+    /**
+     * 거래 조회에 거래가 없다는 답을 믿고 실패로 끝내도 되는지(R-PAY-03). 승인을 요청한 직후에는 거래가 아직 보이지 않을 수 있다.
+     *
+     * @param checkedAt 거래를 조회하기 시작한 시각
+     */
+    public boolean isNoTransactionSettledAt(OffsetDateTime checkedAt) {
+        return approvalRequestedAt != null && !checkedAt.isBefore(approvalRequestedAt.plus(CheckInterval.SETTLED));
     }
 
     /** 유효 시각이 되면 승인 요청을 받지 않는다. */
@@ -141,7 +164,7 @@ public class Payment {
         require(PaymentStatus.PENDING);
         status = PaymentStatus.APPROVING;
         approvalRequestedAt = now;
-        nextCheckAt = now.plus(FIRST_CHECK_DELAY);
+        nextCheckAt = now.plus(CheckInterval.SETTLED);
     }
 
     /** 카드 결제액이 없으면 결제 대기에서, 있으면 승인 중에서 성공으로 끝낸다. */
