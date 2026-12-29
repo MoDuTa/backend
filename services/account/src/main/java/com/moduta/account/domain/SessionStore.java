@@ -46,7 +46,7 @@ public class SessionStore {
 
     public Optional<SessionState> find(String id, boolean lock) {
         return jdbc.sql("""
-                SELECT a.*, s.session_id, s.absolute_expires_at, s.login_state_version, t.is_ready_confirmed
+                SELECT a.*, s.session_id, s.absolute_expires_at, s.login_state_version, t.is_ready_confirmed,t.ended_at AS tenant_ended
                 FROM account a LEFT JOIN login_session s ON s.account_id=a.account_id AND s.session_version=a.session_version
                 LEFT JOIN tenant_followup t ON t.tenant_id=a.tenant_id WHERE a.account_id=?
                 """ + (lock ? " FOR UPDATE OF a" : ""))
@@ -55,8 +55,8 @@ public class SessionStore {
                         .accountId(r.getString("account_id"))
                         .roleCode(r.getString("role_code"))
                         .tenantId(r.getString("tenant_id"))
-                        .status(r.getString("status"))
-                        .stopReason(r.getString("stop_reason"))
+                        .status(r.getTimestamp("tenant_ended") == null ? r.getString("status") : "STOPPED")
+                        .stopReason(r.getTimestamp("tenant_ended") == null ? r.getString("stop_reason") : "TERMINATED")
                         .changeRequired(r.getBoolean("is_change_required"))
                         .temporaryExpiresAt(time(r, "temporary_expires_at"))
                         .ready(r.getBoolean("is_ready_confirmed"))

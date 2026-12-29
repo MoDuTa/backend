@@ -378,7 +378,7 @@ mileage가 발급하는 번호(기준 번호, 내역 번호, 이관 내역 번�
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `target_month` | date | N | 없음 | 대상 연월. 사용은 사용 확정 시각, 환불은 환불 완료 시각의 달(KST) | F-MIL-02·04·07·11 |
+| `target_month` | date | N | 없음 | 대상 연월. 사용은 payment의 결제 종료 시각, 환불은 환불 완료 시각의 달(KST) | F-MIL-02·04·07·11 |
 | `tenant_id` | varchar(3) | N | 없음 | 결제 지자체 번호 | F-MIL-02·04·07·11 |
 | `used_total` | bigint | N | 0 | 사용 총액(P). 사용 확정에서 더하고 환불 완료에서 뺌. 지난달 결제의 환불이 몰리면 음수가 될 수 있음 | F-MIL-02·04·07·11 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -832,7 +832,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `pay_result` | varchar(10) | Y | 없음 | 결제 결과 | F-MIL-07·08 |
 | `final_seq` | bigint | Y | 없음 | 결제 성공에 담긴 마일리지 마지막 차수 | F-MIL-07·08 |
 | `closed_by` | varchar(10) | Y | 없음 | 무엇으로 끝났는지 | F-MIL-07·08 |
-| `closed_at` | timestamptz | Y | 없음 | 끝난 것을 반영한 시각 | F-MIL-07·08 |
+| `closed_at` | timestamptz | Y | 없음 | payment의 결제 종료 시각(응답에 없으면 반영 시각) | F-MIL-07·08 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -1155,7 +1155,7 @@ mileage가 다른 서비스에 주는 번호는 이관 내역 번호와 정정 �
 | EV-TNT-02 지자체 상태 변경 | 예정은 `latest_change_no`, 적용 확정은 `applied_no` 비교. 이력은 `pk_tenant_status_history` | 늦은 적용 확정은 이력만 채우고 현재 상태를 되돌리지 않음. 빠진 구간은 `verified_applied_no`로 감지 |
 | EV-RNT-03 대여 종료 | `pk_rental_earn`과 `first_received_at`·`is_correction_applied` 조건. 적립은 `uq_ledger_earn` | 정정이 최초보다 먼저 와도 정정 값으로 한 번만 판정(F-MIL-06 1단계) |
 | EV-PAY-01 결제 종료 | `payment_mileage.is_closed` 조건을 건 갱신. 사용은 `uq_ledger_use` | 보류 호출보다 먼저 오면 끝난 결제로 먼저 기록해 늦은 보류를 거절. 보류의 앞뒤는 `latest_seq`와 마지막 차수 |
-| EV-PAY-02 환불 완료 | `uq_ledger_refund`(환불 사유 번호) | 환불끼리는 순서와 무관. 탈퇴 확정과의 앞뒤는 회원 계정 행 잠금과 `is_withdrawn` |
+| EV-PAY-02 환불 완료 | `uq_ledger_refund`(환불 사유 번호) | 환불끼리는 순서와 무관. 탈퇴 확정과의 앞뒤는 회원 계정 행 잠금과 `is_withdrawn`. 원 결제의 `USE` 원장이 아직 없으면 확정하지 않고 예외로 재시도에 넘겨 `EV-PAY-01` 확정 뒤 분담을 계산 |
 | EV-ACC-04 탈퇴 확정 | `mileage_account.is_withdrawn` 조건을 건 갱신. `uq_ledger_withdrawal` | 이관 저장·정정과는 회원 계정 행 잠금으로 줄 세움(D-MIL-36) |
 
 ## 6. 보존과 삭제

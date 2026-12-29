@@ -944,4 +944,21 @@ class GatewayRoutingIntegrationTest {
                 .isEqualTo(401);
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(3)).until(() -> timer.count() > before);
     }
+
+    @Test
+    @DisplayName("F-GWY-01 F-ACC-23 API-TNT-02 준비 확인 전 403에서 같은 토큰으로 확인 후 200으로 전환한다")
+    void sameMasterSessionAfterReady() throws Exception {
+        var detail = request("/admin/tenant/tenants/001").header("Authorization", token(300));
+        var master = sessionFor("TENANT_MASTER").put("sessionType", "READY_CHECK_PENDING");
+        redis.opsForValue().set(SESSION_KEY, master.toString()).block();
+        var waiting = send(detail);
+        assertThat(waiting.statusCode()).isEqualTo(403);
+        assertThat(waiting.body()).contains("GWY_READY_CHECK_PENDING");
+        redis.opsForValue()
+                .set(SESSION_KEY, master.put("sessionType", "NORMAL").toString())
+                .block();
+        assertThat(send(detail).statusCode()).isEqualTo(200);
+        upstream.verify(1, getRequestedFor(urlEqualTo("/admin/tenant/tenants/001")));
+        assertThat(checks()).isZero();
+    }
 }

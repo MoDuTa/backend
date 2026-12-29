@@ -1,5 +1,6 @@
 package com.moduta.integration.application;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.integration.application.ReceiveAssets.Manifest;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,10 @@ public class AssetRefusals {
         JsonNode data;
         try {
             data = permission.fetch();
+        } catch (RemoteCallException ex) {
+            Integer status = ex.getStatus();
+            reject(m, fingerprint, status != null && status >= 400 && status < 500 ? "DENIED" : "UNAVAILABLE");
+            throw ex;
         } catch (org.springframework.web.client.HttpClientErrorException ex) {
             reject(m, fingerprint, "DENIED");
             throw ex;
@@ -57,7 +62,8 @@ public class AssetRefusals {
         return change;
     }
 
-    private @org.jspecify.annotations.Nullable String reason(JsonNode data) {
+    @org.jspecify.annotations.Nullable
+    String reason(JsonNode data) {
         if (data.path("tenantId").asString("").isBlank()) return "INCOMPLETE";
         if (!permission.region().equals(data.path("tenantId").asString(""))) return "WRONG_REGION";
         var flag = data.path("flags").path("isAssetRegistrationAllowed");
@@ -189,10 +195,12 @@ public class AssetRefusals {
         if (reason != null && !"DENIED".equals(reason)) return;
         long change = permission.apply(data);
         if (reason != null || change < 0) return;
-        tx.executeWithoutResult(ignored -> {
-            permission.lock(change);
-            jdbc.sql("update exception_case set registration_allowed_at=clock_timestamp() where " + WAITING)
-                    .update();
-        });
+        tx.executeWithoutResult(ignored -> recordRecovery(change));
+    }
+
+    void recordRecovery(long change) {
+        permission.lock(change);
+        jdbc.sql("update exception_case set registration_allowed_at=clock_timestamp() where " + WAITING)
+                .update();
     }
 }

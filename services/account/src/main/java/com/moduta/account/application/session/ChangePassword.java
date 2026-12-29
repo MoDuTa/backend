@@ -4,15 +4,11 @@ import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.port.*;
 import com.moduta.account.application.session.dto.LoginAdminResult;
+import com.moduta.account.application.staff.MasterPasswordNotice;
 import com.moduta.account.domain.*;
-import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.error.BusinessException;
-import com.moduta.common.event.EventType;
-import com.moduta.common.event.outbox.Outbox;
-import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.common.web.user.CurrentUser;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +29,7 @@ public class ChangePassword {
     private final SessionTermination termination;
     private final LoginAdmin issuer;
     private final LoginAudit audit;
-    private final Outbox outbox;
+    private final MasterPasswordNotice notices;
     private final TransactionTemplate tx;
 
     public record Command(String currentPassword, String newPassword) {
@@ -44,8 +40,6 @@ public class ChangePassword {
     }
 
     public record Result(String result, @Nullable LoginAdminResult session) {}
-
-    record Changed(String tenantId, String accountId, Instant changedAt) {}
 
     public Result execute(CurrentUser user, Command c) {
         if (c.currentPassword() == null
@@ -75,6 +69,13 @@ public class ChangePassword {
             if (!termination.prepare(before)) throw ACC_SESSION_SYNC_FAILED.failure();
         }
         tx.executeWithoutResult(s -> {
+            boolean masterChange = before.changeRequired() && "TENANT_MASTER".equals(before.roleCode());
+            if (masterChange) {
+                jdbc.sql("SELECT tenant_id FROM tenant_followup WHERE tenant_id=? FOR UPDATE")
+                        .param(before.tenantId())
+                        .query(String.class)
+                        .single();
+            }
             var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
             var now = clock.instant();
             if (state.credentialVersion() != before.credentialVersion()
@@ -105,21 +106,7 @@ public class ChangePassword {
                                 "UPDATE phone_challenge SET invalidated_at=clock_timestamp(),message_cipher=NULL WHERE account_id=? AND purpose='RESET' AND used_at IS NULL AND invalidated_at IS NULL")
                         .param(id)
                         .update();
-            if (state.changeRequired() && "TENANT_MASTER".equals(state.roleCode())) {
-                var tenant = Objects.requireNonNull(state.tenantId());
-                var event = OutboxEvent.of(
-                                new EventType<>("EV-ACC-07", 1, Changed.class),
-                                "tenant-master-password-changed",
-                                tenant,
-                                new Changed(tenant, id, now))
-                        .withTenant(new TenantId(tenant))
-                        .withOccurredAt(now);
-                outbox.add(event);
-                jdbc.sql(
-                                "UPDATE tenant_followup SET pending_work=coalesce(pending_work,'{}'::jsonb)||jsonb_build_object('masterAccountId',?::text,'changedAt',?::timestamptz) WHERE tenant_id=? AND NOT is_ready_confirmed")
-                        .params(id, java.sql.Timestamp.from(now), tenant)
-                        .update();
-            }
+            if (masterChange) notices.changed(Objects.requireNonNull(state.tenantId()), id, now);
             audit.changed("PASSWORD_CHANGED", id, state.roleCode(), id, state.tenantId(), now);
         });
         if (!before.changeRequired()) return new Result("CHANGED", null);
