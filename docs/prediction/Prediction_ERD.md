@@ -291,7 +291,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `result` | SUCCEEDED | 성공 | F-PRD-07 |
-| `result` | FAILED | 실패(station 무응답·오류, 계약과 다른 값, 끝나지 않은 채 닫힘). `fixed_station_count`에는 그때까지 고친 수를 남김 | F-PRD-07 E1~E3 |
+| `result` | FAILED | 실패(station 무응답·오류, 계약과 다른 값, 목록에서 본 버전에 이르지 못한 대여소가 있음, 끝나지 않은 채 닫힘). `fixed_station_count`에는 그때까지 고친 수를 남김 | F-PRD-07 E1~E3 |
 | `tenant_result` | SAME | 사본과 같음 | F-PRD-07 4단계 |
 | `tenant_result` | FIXED | 사본을 고침 | F-PRD-07 4단계 |
 | `tenant_result` | NO_RESPONSE | tenant 무응답·오류, 계약과 다른 값. 지금 사본을 그대로 씀 | F-PRD-07 4단계, E4 |

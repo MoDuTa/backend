@@ -89,23 +89,27 @@ public class ReconcileCopies {
         int fixedCount = 0;
         try {
             VersionPage source = readAllVersions();
-            int skippedCount = source.rejectedCount();
             List<String> stale = findStale(source.versions());
             for (int from = 0; from < stale.size(); from += SNAPSHOT_COUNT) {
                 List<String> part = stale.subList(from, Math.min(stale.size(), from + SNAPSHOT_COUNT));
-                Set<String> missing = new HashSet<>(part);
+                Set<String> requested = Set.copyOf(part);
                 for (StationSnapshot station : stationPort.getSnapshots(part)) {
-                    missing.remove(station.stationId());
-                    if (applyStationChange.execute(station)) {
+                    if (!requested.contains(station.stationId())) {
+                        log.warn("묻지 않은 대여소가 station의 응답에 있어 반영하지 않습니다: {}", station.stationId());
+                    } else if (applyStationChange.execute(station)) {
                         fixedCount++;
                     }
                 }
-                skippedCount += missing.size();
             }
-            if (skippedCount == 0) {
+            // 응답이 아니라 사본을 다시 본다. 대조하는 사이 이벤트로 목록의 버전 이상이 된 대여소는 맞춘 것이다
+            int behindCount = findStale(source.versions()).size();
+            if (source.rejectedCount() == 0 && behindCount == 0) {
                 return new StationSync(true, fixedCount);
             }
-            log.warn("대여소 {}곳은 station이 준 값이 계약과 다르거나 빠져 있어 나머지만 반영하고 1시간 뒤 다시 합니다", skippedCount);
+            log.warn(
+                    "station의 버전 목록에서 계약과 다른 {}건을 뺐고, 대여소 {}곳은 목록의 버전까지 맞추지 못했습니다. 1시간 뒤 다시 합니다",
+                    source.rejectedCount(),
+                    behindCount);
         } catch (RuntimeException e) {
             log.warn("대여소 사본 대조 실패. 지금 사본을 그대로 쓰고 1시간 뒤 다시 합니다", e);
         }

@@ -189,6 +189,68 @@ class ReconcileCopiesTest {
     }
 
     @Test
+    @DisplayName("F-PRD-07 E2 상세 응답이 목록에서 본 버전보다 낮으면 받은 값은 반영하되 실패로 남기고, 1시간 뒤에 다시 한다")
+    void failsBelowListedVersion() {
+        applyStationChange.execute(station(STATION, 3, "WAIT_INSTALL"));
+        when(stationPort.listVersions(null)).thenReturn(page(Map.of(STATION, 7L)));
+        when(stationPort.getSnapshots(List.of(STATION)))
+                .thenReturn(List.of(station(STATION, 5, "OPERATING")))
+                .thenReturn(List.of(station(STATION, 7, "PAUSED")));
+
+        reconcileCopies.execute();
+        assertThat(rows.row("SELECT * FROM station_copy")).containsEntry("station_version", 5L);
+        assertThat(attempts()).containsExactly("2026-12-29 1 FAILED 1 FIXED");
+
+        clock.advance(Duration.ofHours(1));
+        reconcileCopies.execute();
+        assertThat(rows.row("SELECT * FROM station_copy")).containsEntry("station_version", 7L);
+        assertThat(attempts()).containsExactly("2026-12-29 1 FAILED 1 FIXED", "2026-12-29 2 SUCCEEDED 1 SAME");
+    }
+
+    @Test
+    @DisplayName("F-PRD-07 E2 요청하지 않은 대여소가 응답에 있으면 반영하지 않는다")
+    void ignoresUnrequested() {
+        applyStationChange.execute(station("001-S2", 2, "OPERATING"));
+        when(stationPort.listVersions(null)).thenReturn(page(Map.of("001-S1", 1L, "001-S2", 2L)));
+        when(stationPort.getSnapshots(List.of("001-S1")))
+                .thenReturn(List.of(
+                        station("001-S1", 1, "OPERATING"),
+                        station("001-S2", 9, "CLOSED"),
+                        station("001-S3", 1, "OPERATING")));
+
+        reconcileCopies.execute();
+
+        assertThat(rows.texts("SELECT station_id || ':' || station_version FROM station_copy ORDER BY 1"))
+                .containsExactly("001-S1:1", "001-S2:2");
+        assertThat(attempts()).containsExactly("2026-12-29 1 SUCCEEDED 1 FIXED");
+    }
+
+    @Test
+    @DisplayName("F-PRD-07 3단계 대조하는 사이 이벤트로 목록의 버전 이상이 되었으면, 상세 응답이 낮거나 빠져 있어도 맞춘 것으로 본다")
+    void acceptsVersionFromEvent() {
+        when(stationPort.listVersions(null))
+                .thenReturn(page(Map.of(STATION, 7L)))
+                .thenReturn(page(Map.of(STATION, 9L)));
+        when(stationPort.getSnapshots(List.of(STATION)))
+                .thenAnswer(call -> {
+                    applyStationChange.execute(station(STATION, 8, "PAUSED"));
+                    return List.of(station(STATION, 5, "OPERATING"));
+                })
+                .thenAnswer(call -> {
+                    applyStationChange.execute(station(STATION, 9, "OPERATING"));
+                    return List.of();
+                });
+
+        reconcileCopies.execute();
+        assertThat(rows.row("SELECT * FROM station_copy")).containsEntry("station_version", 8L);
+        clock.advance(Duration.ofDays(1));
+        reconcileCopies.execute();
+
+        assertThat(rows.row("SELECT * FROM station_copy")).containsEntry("station_version", 9L);
+        assertThat(attempts()).containsExactly("2026-12-29 1 SUCCEEDED 0 FIXED", "2026-12-30 1 SUCCEEDED 0 SAME");
+    }
+
+    @Test
     @DisplayName("F-PRD-07 E3 대조하던 pod가 꺼지면 1시간 뒤 그 시도를 실패로 닫고 다시 한다")
     void closesAbandoned() {
         // 예외 처리도 돌지 못하고 끝나는 것을 대신한다
