@@ -1,0 +1,113 @@
+"""자료 준비 단계의 공개 열·합성 자료 매핑. 기관 실자료는 별도 대응표 승인이 필요하다."""
+import csv
+import re
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+KST = timezone(timedelta(hours=9))
+TRIPS = {
+    "seoul_api": ("RENT_DT", "RTN_DT", "RENT_ID", "RTN_ID", "BIKE_ID"),
+    "seoul_csv": ("대여일시", "반납일시", "대여대여소번호", "반납대여소번호", "자전거번호"),
+    "daejeon_csv": ("대여일시", "반납일시", "대여_대여소ID", "반납_대여소ID", "자전거번호"),
+}
+IDENTITY = ("sourceSystemId", "legacyMemberId", "issueSeq")
+COLUMNS = {
+    "MEMBER": (*IDENTITY, "memberDataRef"),
+    "PASS": (*IDENTITY, "legacyPassId", "productName", "minutesPerUse", "validDays", "passStatus", "used"),
+    "RENTAL": (*IDENTITY, "legacyRentalId", "bikeNo", "rentStationId", "returnStationId",
+               "startedAt", "endedAt", "endReason"),
+    "WALLET": (*IDENTITY, "legacyWalletId", "sourceRecordId", "balancePoint"),
+    "DROPPED": (*IDENTITY, "closeReason"),
+}
+
+
+def station_number(tenant, source_id, name, *, matched):
+    """사용자 표시명 변경과 무관하게 최초 수집 근거로만 공개 번호를 계산한다."""
+    if not matched or not source_id.strip():
+        return None
+    if tenant == "001":
+        m = re.match(r"^\s*0*([1-9][0-9]*)\s*\.", name)
+        return m.group(1) if m else None
+    if tenant == "002":
+        return source_id.strip()
+    raise ValueError("공개 번호 대응표 미승인")
+
+
+def rows(stream, *, compact=False):
+    reader = csv.reader(stream, strict=True)
+    header = next(reader, [])
+    if header:
+        header[0] = header[0].removeprefix("\ufeff")
+    if compact:
+        header = [re.sub(r"\s+", "", key) for key in header]
+    if not header or len(set(header)) != len(header) or not all(header):
+        raise ValueError("열 이름 중복 또는 누락")
+    for line, values in enumerate(reader, 2):
+        if len(values) != len(header) or any("\0" in v for v in values):
+            raise ValueError(f"{line}행 형식 확인")
+        yield dict(zip(header, values))
+
+
+def public_trips(stream, source, *, timezone_confirmed):
+    """공개 기록은 참고용이다. 대여·회원 ID나 요금을 생성하지 않는다."""
+    if not timezone_confirmed:
+        raise ValueError("시간대 확인 필요")
+    start, end, out_id, in_id, bike = TRIPS[source]
+    for row in rows(stream, compact=source == "seoul_csv"):
+        stamps = [datetime.fromisoformat(row[k].strip()) for k in (start, end)]
+        if any(t.tzinfo and t.utcoffset() != timedelta(hours=9) for t in stamps):
+            raise ValueError("시간대 불일치")
+        a, b = [t.replace(tzinfo=KST) for t in stamps]
+        if b < a or not row[out_id].strip() or not row[in_id].strip():
+            raise ValueError("대여 구간 확인 필요")
+        yield dict(startedAt=a.isoformat(), endedAt=b.isoformat(),
+                   rentStationRef=row[out_id].strip(), returnStationRef=row[in_id].strip(),
+                   bikeRef=row.get(bike, "").strip() or None, disposition="REFERENCE")
+
+
+def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
+    """원천 열 이름은 기관별 설정에서 가져온다. 지역 자료에 계정 원문을 섞지 않는다."""
+    allowed = set(COLUMNS[kind]) | {"RENTAL": {"fareKrw"}, "WALLET": {"walletSeq"},
+                                    "PASS": {"startedAt", "expiresAt"}}.get(kind, set())
+    if set(row) != set(mapping) or len(set(mapping.values())) != len(mapping):
+        raise ValueError("미승인 열 또는 중복 매핑")
+    if not set(mapping.values()) <= allowed:
+        raise ValueError("허용하지 않는 지역 자료")
+    result = {mapping[k]: v.strip() for k, v in row.items()}
+    if not number_reused and not result.get("issueSeq"):
+        result.pop("issueSeq", None)
+    if not all(result.get(k) for k in COLUMNS[kind] if k != "issueSeq" or number_reused):
+        raise ValueError("필수값 누락")
+    if kind == "PASS":
+        if result["passStatus"] not in {"ACTIVE", "EXPIRED", "CANCELED", "REFUNDED"} or result["used"] not in {"true", "false"}:
+            raise ValueError("이용권 상태")
+        for field in ("minutesPerUse", "validDays"):
+            if not re.fullmatch(r"[0-9]+", result[field]) or not 0 < int(result[field]) <= 2147483647:
+                raise ValueError("이용권 단위")
+    if kind == "RENTAL" or (kind == "PASS" and result["used"] == "true"):
+        start = datetime.fromisoformat(result.get("startedAt", "").replace("Z", "+00:00"))
+        end = datetime.fromisoformat(result.get("endedAt" if kind == "RENTAL" else "expiresAt", "").replace("Z", "+00:00"))
+        if not start.tzinfo or not end.tzinfo or start > end or (kind == "PASS" and start == end):
+            raise ValueError("사용 시각")
+    if kind == "MEMBER":
+        ref = result["memberDataRef"]
+        if not account_prefix.endswith("/") or not re.fullmatch(
+                re.escape(account_prefix) + r"records/[A-Za-z0-9_-]+\.json", ref):
+            raise ValueError("계정 자료 판 불일치")
+    if kind == "DROPPED" and result["closeReason"] not in {"REFUSED", "REVOKED", "LEGACY_LEFT"}:
+        raise ValueError("종료 사유")
+    if kind == "WALLET":
+        points = result.pop("balancePoint")
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]{1,4})?", points):
+            raise ValueError("지갑 단위")
+        result.update(sourceAmount=str(Decimal(points)), walletUnit="POINT")
+    if kind == "RENTAL":
+        if len(result["legacyRentalId"]) > 80 or result["endReason"] not in {
+                "RETURNED", "ADMIN_RETURN", "THEFT_CONVERTED", "THEFT_REPORTED", "ADMIN_CLOSED"}:
+            raise ValueError("대여 이력 번호 또는 종료 사유")
+        fee = result.pop("fareKrw", "")
+        if fee:
+            if not re.fullmatch(r"[0-9]+", fee):
+                raise ValueError("요금 단위")
+            result.update(legacyFee=fee, legacyFeeUnit="KRW")
+    return result
