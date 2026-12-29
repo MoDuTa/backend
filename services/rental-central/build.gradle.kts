@@ -9,4 +9,5 @@ dependencies {
     implementation(projects.common.persistence)
 
     testImplementation(projects.common.testSupport)
+    testImplementation(testFixtures(projects.common.event))
 }

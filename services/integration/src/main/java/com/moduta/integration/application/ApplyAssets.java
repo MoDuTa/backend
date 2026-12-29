@@ -1,0 +1,381 @@
+package com.moduta.integration.application;
+
+import com.moduta.common.core.number.BusinessNumbers;
+import com.moduta.integration.infra.*;
+import java.time.OffsetDateTime;
+import java.util.*;
+import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** F-ITG-04. 저장된 요청을 고정한 뒤 원본 서비스의 결과부터 조회한다. */
+@Service
+@RequiredArgsConstructor
+public class ApplyAssets {
+    private final JdbcClient db;
+    private final TransactionTemplate tx;
+    private final AssetPermission permission;
+    private final BusinessNumbers numbers;
+    private final JsonMapper json;
+    private final StationAssetGateway station;
+    private final BikeAssetGateway bike;
+
+    private record Work(String id, String job, String stage, String kind, int count, long seq, OffsetDateTime lease) {}
+
+    private record Input(String id, int line, String key, JsonNode values, String status, long seq, String issued) {}
+
+    private static void require(boolean ok) {
+        if (!ok) throw new IllegalStateException("원본 등록 결과 대조 보류");
+    }
+
+    public void execute(String id) {
+        var claim = Objects.requireNonNull(tx.execute(t -> claim(id)));
+        if (claim.isEmpty()) return;
+        var w = claim.get();
+        try {
+            process(w);
+        } finally {
+            db.sql(
+                            "update asset_submission set next_attempt_at=clock_timestamp()+interval '30 seconds' where submission_id=? and status='APPLYING' and next_attempt_at=?")
+                    .params(id, w.lease)
+                    .update();
+        }
+    }
+
+    private Optional<Work> claim(String id) {
+        var lease = db.sql("""
+ update asset_submission set status='APPLYING',job_id=coalesce(job_id,?),next_attempt_at=clock_timestamp()+interval '5 minutes'
+ where submission_id=? and status in ('READY','APPLYING') and (next_attempt_at is null or next_attempt_at<=now()) returning next_attempt_at
+ """)
+                .params(numbers.nextUuid().toString(), id)
+                .query(OffsetDateTime.class)
+                .optional();
+        if (lease.isEmpty()) return Optional.empty();
+        var work = db.sql("""
+ select job_id,stage_id,s.kind,s.row_count,coalesce(last_seq,0) from asset_submission a join asset_stage s using(submission_id)
+ where submission_id=? and s.status not in ('SKIPPED','FINISHED') order by (s.kind='BIKE'),s.kind limit 1
+ """)
+                .param(id)
+                .query((r, i) -> new Work(
+                        id, r.getString(1), r.getString(2), r.getString(3), r.getInt(4), r.getLong(5), lease.get()))
+                .single();
+        require(work.count > 0);
+        return Optional.of(work);
+    }
+
+    private void lock(Work w) {
+        require(db.sql(
+                        "select submission_id from asset_submission where submission_id=? and next_attempt_at=? and status='APPLYING' for update")
+                .params(w.id, w.lease)
+                .query(String.class)
+                .optional()
+                .isPresent());
+    }
+
+    private List<Input> inputs(Work w) {
+        var rows = db.sql("""
+ select row_id,line_no,source_key,validated_data::text,status,coalesce(result_seq,0),coalesce(assigned_id,'') from asset_row where stage_id=? order by line_no
+ """)
+                .param(w.stage)
+                .query((r, i) -> new Input(
+                        r.getString(1),
+                        r.getInt(2),
+                        r.getString(3),
+                        json.readTree(r.getString(4)),
+                        r.getString(5),
+                        r.getLong(6),
+                        r.getString(7)))
+                .list();
+        require(rows.size() == w.count);
+        return rows;
+    }
+
+    private JsonNode batch(Work w, List<Input> inputs, int n, int total) {
+        var body = json.createObjectNode()
+                .put("submissionId", w.id)
+                .put("stage", w.kind)
+                .put("batchNo", n)
+                .put("batchCount", total);
+        var rows = body.putArray("rows");
+        for (var row : inputs) {
+            var fields = row.values;
+            var out = rows.addObject().put("rowNo", row.line).put("sourceKey", row.key);
+            switch (w.kind) {
+                case "STATION" -> {
+                    for (var key : List.of(
+                            "stationName", "address", "districtCode", "adminDongCode", "operatingHours", "closedDays"))
+                        if (!fields.path(key).asString("").isBlank())
+                            out.put(key, fields.path(key).asString());
+                    for (var key : List.of("latitude", "longitude"))
+                        out.put(key, new java.math.BigDecimal(fields.path(key).asString()));
+                    out.put(
+                            "rackCount",
+                            Integer.parseInt(fields.path("rackCount").asString()));
+                }
+                case "MAPPING" ->
+                    out.put("stationId", fields.path("stationId").asString())
+                            .put(
+                                    "action",
+                                    switch (fields.path("action").asString()) {
+                                        case "설치" -> "INSTALL";
+                                        case "철거" -> "REMOVE";
+                                        default -> throw new IllegalStateException("매핑 확인");
+                                    });
+                case "BIKE" ->
+                    out.put("devicePublicKey", fields.path("devicePublicKey").asString())
+                            .put(
+                                    "bikeType",
+                                    switch (fields.path("bikeType").asString()) {
+                                        case "일반형" -> "STANDARD";
+                                        case "전기형" -> "ELECTRIC";
+                                        default -> throw new IllegalStateException("종류 확인");
+                                    });
+                case "BEACON" -> {}
+                default -> throw new IllegalStateException("단계 확인");
+            }
+        }
+        return body;
+    }
+
+    private JsonNode read(Work w, @Nullable String cursor) {
+        var page = w.kind.equals("BIKE") ? bike.results(w.job, w.kind, cursor) : station.results(w.job, w.kind, cursor);
+        var data = page.path("data");
+        require(w.job.equals(data.path("jobId").asString(""))
+                && w.kind.equals(data.path("stage").asString("")));
+        return page;
+    }
+
+    private void process(Work w) {
+        var rows = inputs(w);
+        var page = read(w, null);
+        var data = page.path("data");
+        String status = data.path("status").asString("");
+        if (status.equals("NOT_RECEIVED") || status.equals("RECEIVING")) {
+            require(!data.path("writesBlocked").asBoolean(true) && w.seq == 0);
+            int total = (w.count + 4999) / 5000;
+            Set<Integer> missing = new TreeSet<>();
+            if (status.equals("NOT_RECEIVED")) for (int n = 1; n <= total; n++) missing.add(n);
+            else
+                for (var value : data.path("missingBatchNos")) {
+                    int n = value.asInt(-1);
+                    require(n > 0 && n <= total && missing.add(n));
+                }
+            require(!missing.isEmpty());
+            long change = permission.refresh();
+            for (int n : missing) {
+                var chunk = rows.subList((n - 1) * 5000, Math.min(n * 5000, w.count));
+                var body = batch(w, chunk, n, total);
+                String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
+                tx.executeWithoutResult(t -> {
+                    permission.lock(change);
+                    lock(w);
+                    String batchId = db.sql("""
+ insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) values(?,?,?,?,?,clock_timestamp())
+ on conflict(stage_id,batch_no) do update set sent_at=asset_batch.sent_at where asset_batch.payload_hash=excluded.payload_hash and asset_batch.accepted_at is null returning batch_id
+ """)
+                            .params(numbers.nextUuid().toString(), w.stage, n, chunk.size(), hash)
+                            .query(String.class)
+                            .single();
+                    require(db.sql(
+                                            "update asset_row set batch_id=?,status='PENDING' where stage_id=? and line_no between ? and ? and status in ('VALID','PENDING')")
+                                    .params(batchId, w.stage, chunk.getFirst().line, chunk.getLast().line)
+                                    .update()
+                            == chunk.size());
+                    db.sql(
+                                    "update asset_stage set status='SENDING',batch_count=?,next_check_at=clock_timestamp()+interval '30 seconds' where stage_id=?")
+                            .params(total, w.stage)
+                            .update();
+                });
+                String key = w.job + ":" + w.kind + ":batch:" + n;
+                var ack = (w.kind.equals("BIKE")
+                                ? bike.send(w.job, "batches", key, body)
+                                : station.send(w.job, "batches", key, body))
+                        .path("data");
+                require(w.job.equals(ack.path("jobId").asString(""))
+                        && w.kind.equals(ack.path("stage").asString(""))
+                        && ack.path("batchNo").asInt(-1) == n
+                        && ack.path("accepted").asBoolean(false));
+                db.sql(
+                                "update asset_batch set accepted_at=coalesce(accepted_at,clock_timestamp()) where stage_id=? and batch_no=?")
+                        .params(w.stage, n)
+                        .update();
+            }
+            return;
+        }
+        long seq = data.path("lastResumeSeq").asLong(-1);
+        if (seq < w.seq) {
+            resume(w, rows);
+            return;
+        }
+        require(seq == w.seq);
+        if (status.equals("PROCESSING")) return;
+        require(status.equals("COMPLETED") || status.equals("BLOCKED"));
+        boolean blocked = status.equals("BLOCKED");
+        if (blocked)
+            require(data.path("writesBlocked").asBoolean(false)
+                    && data.path("inFlightWrites").asInt(-1) == 0);
+        var results = new ArrayList<JsonNode>();
+        Set<String> seen = new HashSet<>();
+        while (true) {
+            data = page.path("data");
+            require(data.path("lastResumeSeq").asLong(-1) == seq
+                    && status.equals(data.path("status").asString(""))
+                    && data.path("rows").isArray()
+                    && data.path("rows").size() <= 5000);
+            for (var result : data.path("rows")) {
+                require(results.size() < rows.size());
+                var original = rows.get(results.size());
+                require(result.path("rowNo").asInt(-1) == original.line
+                        && original.key.equals(result.path("sourceKey").asString("")));
+                long value = result.path("resumeSeq").asLong(-1);
+                require(value >= original.seq && value <= seq);
+                results.add(result);
+            }
+            require(page.path("page").has("nextCursor"));
+            String cursor = page.path("page").path("nextCursor").asString("");
+            if (cursor.isEmpty()) break;
+            require(seen.add(cursor)
+                    && results.size() < rows.size()
+                    && data.path("rows").size() > 0);
+            page = read(w, cursor);
+        }
+        require(results.size() == rows.size() && data.path("completedCount").asLong(-1) == rows.size());
+        tx.executeWithoutResult(t -> {
+            lock(w);
+            for (int i = 0; i < rows.size(); i++) save(w, rows.get(i), results.get(i), blocked);
+            db.sql("update asset_batch set accepted_at=coalesce(accepted_at,clock_timestamp()) where stage_id=?")
+                    .param(w.stage)
+                    .update();
+            db.sql(
+                            "update asset_stage set status='FINISHED',last_seq=?,confirmed_rows=row_count,next_check_at=null,last_checked_at=clock_timestamp() where stage_id=?")
+                    .params(seq, w.stage)
+                    .update();
+            db.sql("""
+ update asset_submission a set status=case when exists(select from asset_stage s where s.submission_id=a.submission_id and s.status not in ('SKIPPED','FINISHED')) then 'APPLYING'
+ when exists(select from asset_stage s join asset_row using(stage_id) where s.submission_id=a.submission_id and asset_row.status<>'SUCCESS') then 'HELD' else 'COMPLETE' end,next_attempt_at=null where submission_id=?
+ """).param(w.id).update();
+        });
+    }
+
+    private void save(Work w, Input row, JsonNode result, boolean blocked) {
+        String status = result.path("status").asString("");
+        long seq = result.path("resumeSeq").asLong(-1);
+        String reason = result.path("failureReason").asString("");
+        String beacon = result.path("beaconStatus").asString("");
+        boolean isAsset = Set.of("BIKE", "STATION").contains(w.kind);
+        String assigned = isAsset
+                ? result.path(w.kind.equals("BIKE") ? "bikeNo" : "stationId").asString("")
+                : row.key;
+        if (w.kind.equals("BIKE") && status.equals("REJECTED")) status = "FAILED";
+        boolean success = status.equals("SUCCEEDED");
+        require(success
+                || status.equals("FAILED")
+                || (blocked
+                        && status.equals("NOT_REGISTERED")
+                        && result.path("notRegistered").asBoolean(false)));
+        if (row.status.equals("SUCCESS")) {
+            require(success && assigned.equals(row.issued) && seq == row.seq);
+            return;
+        }
+        if (w.seq > 0) {
+            boolean selected = db.sql(
+                            "select exists(select from asset_resume join asset_resume_row using(resume_id,stage_id) where stage_id=? and resume_seq=? and row_id=?)")
+                    .params(w.stage, w.seq, row.id)
+                    .query(Boolean.class)
+                    .single();
+            require(seq == (selected ? w.seq : row.seq));
+            if (selected)
+                db.sql(
+                                "update asset_resume_row set result_code=?,confirmed_at=clock_timestamp() where row_id=? and resume_id=(select resume_id from asset_resume where stage_id=? and resume_seq=?)")
+                        .params(success ? "SUCCESS" : status, row.id, w.stage, w.seq)
+                        .update();
+        }
+        if (success) {
+            require(reason.isBlank());
+            if (isAsset) {
+                require(assigned.matches(permission.region()
+                        + (w.kind.equals("BIKE")
+                                ? "-(?!000000)[0-9]{6}"
+                                : "-[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")));
+                db.sql("""
+ insert into asset_identity(identity_id,row_id,source_system_id,asset_kind,legacy_asset_id,moduta_asset_id,valid_from,mapping_version,evidence_ref)
+ select ?,?,c.source_system_id,?,?,?,a.accepted_at,c.mapping_version,a.submission_id from asset_submission a join source_config c using(config_id) where submission_id=?
+ """)
+                        .params(numbers.nextUuid().toString(), row.id, w.kind, row.key, assigned, w.id)
+                        .update();
+            } else require(Set.of("INSTALLED", "UNINSTALLED", "REMOVED").contains(beacon));
+            db.sql(
+                            "update exception_case set action_status='RESOLVED',required_evidence=null,resolved_at=clock_timestamp() where target_kind='ROW' and target_ref=? and stage_code='F-ITG-04' and resolved_at is null")
+                    .param(row.id)
+                    .update();
+        } else {
+            require(!reason.isBlank() && reason.length() <= 40);
+            db.sql("""
+ insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,line_no,is_correction,opened_at)
+ values(?,'ROW',?,'F-ITG-04',?,?,?,'NEEDED',?,?,false,clock_timestamp()) on conflict do nothing
+ """)
+                    .params(
+                            numbers.nextUuid().toString(),
+                            row.id,
+                            reason,
+                            switch (reason) {
+                                case "BIK_ROW_KEY_REVOKED" -> "ITG_DEVICE_KEY_REVOKED";
+                                case "BIK_PUBLIC_KEY_CONFLICT", "BIK_ROW_KEY_CONFLICT" -> "ITG_DEVICE_KEY_CONFLICT";
+                                default -> w.kind.equals("BIKE") ? "ITG_ASSET_STALLED" : "ITG_STATION_ROW_FAILED";
+                            },
+                            w.kind,
+                            reason.equals("BIK_ROW_KEY_REVOKED") ? "SOURCE_VERSION" : "SERVICE_RECORD",
+                            row.line)
+                    .update();
+        }
+        db.sql("""
+ update asset_row set status=?,assigned_id=?,beacon_status=?,result_seq=?,reason_code=?,checked_at=clock_timestamp(),final_proof=? where row_id=?
+ """)
+                .param(success ? "SUCCESS" : status)
+                .param(success ? assigned : null)
+                .param(success && !isAsset ? beacon : null)
+                .param(seq)
+                .param(success ? null : reason)
+                .param(blocked ? w.job : null)
+                .param(row.id)
+                .update();
+    }
+
+    private void resume(Work w, List<Input> rows) {
+        require(w.seq > 0);
+        List<String> keys =
+                db.sql("""
+ select source_key from asset_resume join asset_resume_row using(stage_id,resume_id) join asset_row using(stage_id,row_id)
+ where stage_id=? and resume_seq=? and rejected_at is null order by line_no
+ """).params(w.stage, w.seq).query(String.class).list();
+        require(!keys.isEmpty() && keys.size() <= rows.size());
+        var body = json.createObjectNode().put("stage", w.kind).put("resumeSeq", w.seq);
+        body.set("sourceKeys", json.valueToTree(keys));
+        long change = permission.refresh();
+        tx.executeWithoutResult(t -> {
+            permission.lock(change);
+            lock(w);
+            db.sql(
+                            "update asset_resume set requested_at=coalesce(requested_at,clock_timestamp()) where stage_id=? and resume_seq=?")
+                    .params(w.stage, w.seq)
+                    .update();
+        });
+        String key = w.job + ":" + w.kind + ":resume:" + w.seq;
+        var reply = (w.kind.equals("BIKE")
+                        ? bike.send(w.job, "resumptions", key, body)
+                        : station.send(w.job, "resumptions", key, body))
+                .path("data");
+        require(reply.path("accepted").asBoolean(false)
+                && reply.path("resumeSeq").asLong(-1) == w.seq
+                && reply.path("jobId").asString("").equals(w.job)
+                && reply.path("stage").asString("").equals(w.kind));
+        db.sql(
+                        "update asset_resume set accepted_at=coalesce(accepted_at,clock_timestamp()) where stage_id=? and resume_seq=?")
+                .params(w.stage, w.seq)
+                .update();
+    }
+}

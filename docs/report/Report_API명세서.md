@@ -77,7 +77,7 @@
 
 - POST `/me/report/reports` · F-RPT-01 시민 신고 등록 · 접수 · D-RPT-01·07·08·09·13·15·16·18·20·22·23
 - 시민 본인만 쓴다. 탈퇴 처리 중 세션(`X-Session-Type = PROCESSING_RESTRICTED`)은 `USAGE_RETURN` + `RETURN_ISSUE`만 등록할 수 있다(D-RPT-16, Gateway RT-GWY-34). `X-Session-Type`이 없거나 `NORMAL`·`PROCESSING_RESTRICTED`가 아니면 거절한다.
-- 대상 지자체는 `X-Tenant-ID`다. 기타 문의는 시민이 고른 담당 지자체, 그 밖의 유형은 자전거 식별번호·대여 번호·대여 요청 번호의 앞 3자리와 같아야 한다.
+- 대상 지자체는 `X-Tenant-ID`다. 기타 문의는 시민이 고른 담당 지자체, 그 밖의 유형은 자전거 식별번호·대여 번호·대여 요청 번호·잠근 대여소 번호의 앞 3자리와 같아야 한다.
 - `Idempotency-Key`는 시민 앱이 만든 요청 고유값이고 `(신고자, 요청 고유값)`으로 신고 하나만 남는다(`uq_report_request`). 같은 키가 다시 오면 새로 만들지 않고 기존 신고의 지금 결과를 답한다. 기존 신고가 확인 중이면 같은 신고 번호로 rental에 다시 확인한다. 같은 키가 다시 오지 않아도 F-RPT-09 도난 보류 신고 재알림의 10분 확인이 같은 신고 번호로 확인한다(D-RPT-20). 만료 기간은 없다.
 - 고장은 bike를 부르지 않고 신고를 저장한 뒤 rental의 API-RNT-32(F-RNT-25 고장 신고·미발견·위치 정정 반영)를 부른다. 이용·반납 문제는 API-RNT-28(F-RNT-05 잠금 해제 실패 신고 반영) 또는 API-RNT-29(F-RNT-06 반납 확인 실패 신고 반영), 대여 번호가 있는 분실(이용 중 분실)은 API-RNT-31(F-RNT-21 대여자 도난 신고 반영)을 부른다. 기타 문의와 대여 번호 없는 분실(비이용 중 분실)은 rental을 부르지 않고 바로 확정한다. rental은 업무 거절을 200의 `result = REJECTED`와 `rejectCode`로 답하고, report가 그것을 아래 오류 코드로 바꿔 시민에게 답한다(3.4).
 - 접수가 확정될 때 EV-RPT-01을 한 번 남긴다.
@@ -97,7 +97,7 @@
 | body | content | string | 조건부 | 신고 내용 | USAGE_RETURN은 선택, 그 밖에는 필수. 5~500자(D-RPT-22) |
 | body | locationLat | number | 조건부 | 신고 위치 위도 | RETURN_ISSUE에 필수, UNLOCK_FAIL은 선택. 다른 유형은 보내지 않음. -90~90 |
 | body | locationLng | number | 조건부 | 신고 위치 경도 | locationLat과 함께. -180~180 |
-| body | lockedStationId | string | N | 잠근 대여소 | RETURN_ISSUE에만. 있는 대여소인지는 rental이 판정 |
+| body | lockedStationId | string | N | 잠근 대여소 | RETURN_ISSUE에만. 앞 3자리가 `X-Tenant-ID`와 일치. 있는 대여소인지는 rental이 판정 |
 | body | sessionEndEvidence | object | N | 세션 종료 증거 원문 | RETURN_ISSUE에만. 받은 그대로 rental에 전달 |
 
 **응답**
@@ -127,7 +127,7 @@
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | RPT_INVALID_INPUT | 필수 항목 누락, 유형에 없는 항목, 형식·길이 오류 | F-RPT-01 E1 |
-| 400 | RPT_TENANT_MISMATCH | 자전거 식별번호·대여 번호·대여 요청 번호의 지자체가 `X-Tenant-ID`와 다름 | F-RPT-01 E1 |
+| 400 | RPT_TENANT_MISMATCH | 자전거 식별번호·대여 번호·대여 요청 번호·잠근 대여소 번호의 지자체가 `X-Tenant-ID`와 다름 | F-RPT-01 E1 |
 | 403 | RPT_SESSION_TYPE_INVALID | `X-Session-Type` 누락 또는 `NORMAL`·`PROCESSING_RESTRICTED`가 아닌 값 | F-RPT-01 E1 |
 | 403 | RPT_WITHDRAWING_NOT_ALLOWED | 탈퇴 처리 중 세션(`PROCESSING_RESTRICTED`)이 반납 확인 실패가 아닌 신고를 등록 | F-RPT-01 E1 |
 | 403 | RPT_REPORTER_MISMATCH | rental이 `NOT_OWNER`(신고자가 그 대여·대여 요청의 이용자가 아님)로 거절 | F-RPT-01 E1 |

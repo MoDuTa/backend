@@ -12,8 +12,8 @@ INSERT INTO migration_scope (tenant_id, migration_id, legacy_org_id)
 SELECT tenant_id, 'batch', legacy_org_id FROM migration_agency;
 INSERT INTO migration_check (check_id, tenant_id, legacy_org_id, service_name, closure_ref, status, snapshot_version)
 SELECT tenant_id, tenant_id, legacy_org_id, 'legacy', tenant_id, 'DONE', '1' FROM migration_agency;
-INSERT INTO migration_source (source_id, tenant_id, source_system_id, legacy_member_key)
-SELECT tenant_id, tenant_id, 'SYS', repeat('c',64) FROM migration_agency;
+INSERT INTO migration_source (source_id, tenant_id, source_system_id, legacy_member_key,retention_years,retention_final_id,retention_previous_id,retention_source_version)
+SELECT tenant_id, tenant_id, 'SYS', repeat('c',64),3,'f1','roster','v1' FROM migration_agency;
 INSERT INTO migration_match (check_id, source_id, tenant_id, phone_key, phone_key_version,
                              identity_key, identity_key_version, result, input_hash)
 SELECT tenant_id, tenant_id, tenant_id, repeat('a',64), 1, repeat('b',64), 1, 'CLEAR', repeat('d',64)

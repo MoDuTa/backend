@@ -166,6 +166,17 @@ public class StageMembers {
                     .orElseThrow(() -> new IllegalStateException("원천 설정 확인 필요"));
             require(f.rows.stream().allMatch(row -> system.equals(row.owner.sourceSystemId)));
         }
+        if ("FINAL".equals(in.phase)
+                && in.correction != null
+                && db.sql("""
+select b.migration_id from migration b where b.migration_id=? and b.legacy_org_id=? and b.phase='FINAL' and b.is_current and b.status='VERIFIED'
+and b.phone_checked_at is null and exists(select from migration_member m where m.migration_id=b.migration_id and m.status not in ('ENDED','COMPLETED'))
+for update
+""")
+                        .params(Objects.requireNonNull(in.previous), in.org)
+                        .query(String.class)
+                        .optional()
+                        .isPresent()) throw new IllegalStateException("ITG_PRECHECK_INCOMPLETE");
         String id = next();
         boolean prep = in.phase.equals("PRELIMINARY"), last = in.phase.equals("FINAL");
         db.sql(
@@ -305,16 +316,21 @@ public class StageMembers {
         require(itemKey(kind, v).length() <= 80);
         switch (kind) {
             case "PAYMENT" -> {
-                for (String k : List.of("legacyPassId", "productName", "paymentMethod", "paymentStatus")) field(v, k);
+                if (v.containsKey("legacyPassId"))
+                    require(v.getOrDefault("legacyPassId", "").length() <= 80);
+                require(field(v, "productName").length() <= 100);
+                for (String k : List.of("productName", "paymentMethod", "paymentStatus")) field(v, k);
                 var paid = OffsetDateTime.parse(field(v, "paidAt"));
-                require(field(v, "paidAmount").matches("[0-9]+"));
+                require(field(v, "paidAmount").matches("[0-9]+")
+                        && new java.math.BigInteger(field(v, "paidAmount")).signum() > 0);
                 require(Set.of("PAID", "REFUNDED", "PARTIALLY_REFUNDED").contains(field(v, "paymentStatus")));
                 if (!"PAID".equals(v.get("paymentStatus"))
                         || v.containsKey("refundAmount")
                         || v.containsKey("refundedAt")) {
                     require(!"PAID".equals(v.get("paymentStatus")));
                     require(!OffsetDateTime.parse(field(v, "refundedAt")).isBefore(paid));
-                    require(field(v, "refundAmount").matches("[0-9]+")
+                    require(new java.math.BigInteger(field(v, "refundAmount")).signum() > 0
+                            && field(v, "refundAmount").matches("[0-9]+")
                             && new java.math.BigInteger(field(v, "refundAmount"))
                                             .compareTo(new java.math.BigInteger(field(v, "paidAmount")))
                                     <= 0);
@@ -419,8 +435,14 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                 line++;
                 var o = row.owner;
                 var values = new TreeMap<>(row.values);
-                for (String optional : List.of("walletSeq", "startedAt", "expiresAt", "refundedAt", "refundAmount"))
-                    if (values.getOrDefault(optional, "").isBlank()) values.remove(optional);
+                for (String optional : List.of(
+                        "walletSeq",
+                        "startedAt",
+                        "expiresAt",
+                        "refundedAt",
+                        "refundAmount",
+                        "legacyFee",
+                        "legacyFeeUnit")) if (values.getOrDefault(optional, "").isBlank()) values.remove(optional);
                 if (f.kind.equals("WALLET")
                         && values.getOrDefault("legacyWalletId", "").isBlank()) {
                     values.put("legacyWalletId", o.legacyMemberId);

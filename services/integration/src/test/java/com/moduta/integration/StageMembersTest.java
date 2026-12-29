@@ -355,6 +355,10 @@ class StageMembersTest {
         assertThat(service.execute(bad).reason()).isEqualTo("ITG_BUNDLE_MISMATCH");
         var first = service.execute(input("FINAL", "v2", prior, 0, false));
         var next = change(input("FINAL", "v3", first.migrationId(), 0, false), 2, "fix");
+        assertThatThrownBy(() -> service.execute(next))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("ITG_PRECHECK_INCOMPLETE");
+        markChecked(first.migrationId());
         var result = service.execute(next);
         assertThat(result.status()).isEqualTo("VERIFIED");
         var ordered = new TreeMap<String, String>(Comparator.reverseOrder());
@@ -495,6 +499,7 @@ class StageMembersTest {
     @Test
     void correctedWallet() {
         var v = service.execute(input("FINAL", "v2", roster(), 0, false));
+        markChecked(v.migrationId());
         var x = change(input("FINAL", "v3", v.migrationId(), 0, false), 2, "correction");
         var b = new TreeMap<>(x.files().get(4).rows().getFirst().values());
         b.put("sourceAmount", "350");
@@ -505,5 +510,49 @@ class StageMembersTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
+    }
+
+    private void markChecked(String id) {
+        db.sql(
+                        "update migration set precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id=? and is_current")
+                .param(id)
+                .update();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "1,0,0,WAITING",
+        "1,1,0,EXCLUDED",
+        "1,1,1,WAITING",
+        "5,0,1,WAITING",
+        "5,1,1,EXCLUDED",
+        "0,0,blank,EXCLUDED"
+    })
+    @DisplayName("F-ITG-08 D-RNT-198 한국 날짜 1년·5년 경계와 빈 요금")
+    void rentalAge(int years, int days, String fee, String status) {
+        var in = input("FINAL", "v2", roster(), 0, false);
+        var row = new TreeMap<>(in.files().get(3).rows().getFirst().values());
+        var end = db.sql("select (service_opened_at at time zone 'Asia/Seoul')::date from tenant_state")
+                .query(java.time.LocalDate.class)
+                .single()
+                .minusYears(years)
+                .minusDays(days)
+                .atStartOfDay(java.time.ZoneId.of("Asia/Seoul"))
+                .toOffsetDateTime();
+        row.put("startedAt", end.minusHours(1).toString());
+        row.put("endedAt", end.toString());
+        row.put("legacyFee", fee.equals("blank") ? " " : fee);
+        if (fee.equals("blank")) row.put("legacyFeeUnit", "");
+        rows(in, 3, new Entry(owner, row));
+        service.execute(in);
+        assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='RENTAL'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(status);
+        if (fee.equals("blank"))
+            assertThat(db.sql("select count(*) from migration_item where reason_code='MISSING_FARE'")
+                            .query(Integer.class)
+                            .single())
+                    .isOne();
     }
 }

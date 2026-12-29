@@ -58,10 +58,7 @@ public class FindLoginId {
     public Result execute(Command command) {
         String phone = AccountInputs.phone(command.phone());
         String id = CheckLookupPhone.requestId(command.verificationId());
-        if (command.name() == null || !command.name().strip().matches("[^\\p{Cntrl}]{2,30}"))
-            throw ACC_INVALID_REQUEST.failure();
-        String name = command.name().replaceAll("(?U)\\s+", "");
-        if (name.isEmpty()) throw ACC_INVALID_REQUEST.failure();
+        String name = AccountInputs.identityName(command.name());
         String birth = AccountInputs.birthDate(command.birthDate());
         var result = tx.<Optional<Result>>execute(s -> {
             var current = phones.lock(phone);
@@ -134,7 +131,8 @@ public class FindLoginId {
             WHERE r.account_id=? AND r.status='REGISTERED' AND r.original_request_id IS NULL
               AND r.hold_reason IS NULL AND r.first_login_completed_at IS NULL AND NOT s.is_closed
               AND m.result='CLEAR' AND c.status='DONE' AND f.ended_at IS NULL AND f.is_ready_confirmed
-              AND (g.retention_until>clock_timestamp() OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
+              AND migration_link_allowed(f.service_opened_at,s.retention_years,clock_timestamp())
+                  AND (g.retention_until>clock_timestamp() OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
               AND (m.identity_key IS NOT NULL OR m.birth_date_key IS NOT NULL)
             """)
                 .param(account)
