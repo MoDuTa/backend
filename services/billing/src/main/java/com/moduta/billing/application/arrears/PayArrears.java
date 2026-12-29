@@ -75,8 +75,7 @@ public class PayArrears {
     private Accepted accept(PayArrearsCommand command) {
         members.insertIfAbsent(command.getUserId());
         members.findByIdForUpdate(command.getUserId());
-        Optional<ArrearsPayment> first =
-                payments.findByUserIdAndRequestKey(command.getUserId(), command.getRequestKey());
+        Optional<ArrearsPayment> first = payments.findByRequestKey(command.getUserId(), command.getRequestKey());
         if (first.isPresent()) {
             return new Accepted(requireSameRequest(first.get(), command), false);
         }
@@ -85,9 +84,13 @@ public class PayArrears {
                 .map(Arrears::getActiveRequestId)
                 .filter(Objects::nonNull)
                 .findFirst();
-        return activeId.isPresent()
-                ? new Accepted(requireSameTargets(activeId.get(), targets), false)
-                : new Accepted(create(command, targets), true);
+        if (activeId.isEmpty()) {
+            return new Accepted(create(command, targets), true);
+        }
+        requireSameTargets(activeId.get(), targets);
+        // 이 시도가 끝난 뒤 같은 요청이 다시 와도 새 결제를 만들지 않고 이 시도의 결과를 답한다
+        payments.linkRequestKey(activeId.get(), command.getUserId(), command.getRequestKey());
+        return new Accepted(activeId.get(), false);
     }
 
     /** 고른 것 가운데 하나라도 낼 수 없으면 거절한다(E1). 다른 회원의 미납인지는 드러내지 않는다. */
@@ -95,10 +98,8 @@ public class PayArrears {
         @Nullable List<String> arrearsIds = command.getArrearsIds();
         List<Arrears> targets = arrearsIds == null
                 ? arrears.findUnpaid(command.getUserId(), command.getTenantId())
-                : arrears.findAllByIds(arrearsIds);
-        boolean isAllPayable =
-                targets.stream().allMatch(target -> target.isPayableBy(command.getUserId(), command.getTenantId()));
-        if (targets.isEmpty() || !isAllPayable || (arrearsIds != null && targets.size() != arrearsIds.size())) {
+                : arrears.findUnpaidIn(command.getUserId(), command.getTenantId(), arrearsIds);
+        if (targets.isEmpty() || (arrearsIds != null && targets.size() != arrearsIds.size())) {
             throw new BusinessException(BillingErrorCode.BIL_ARREARS_INVALID_TARGET);
         }
         return targets;
@@ -127,13 +128,12 @@ public class PayArrears {
         return first.getRequestId();
     }
 
-    /** 결제 중인 시도 하나의 대상 전체와 같으면 그 시도를 이어서 안내하고(A1), 일부만 겹치면 거절한다(E2). */
-    private String requireSameTargets(String activeId, List<Arrears> targets) {
+    /** 결제 중인 시도 하나의 대상 전체와 같아야 그 시도를 이어서 안내한다(A1). 일부만 겹치면 거절한다(E2). */
+    private void requireSameTargets(String activeId, List<Arrears> targets) {
         Set<String> targetIds = targets.stream().map(Arrears::getArrearsId).collect(Collectors.toSet());
         if (!findTargetIds(activeId).equals(targetIds)) {
             throw new BusinessException(BillingErrorCode.BIL_ARREARS_PAYMENT_IN_PROGRESS);
         }
-        return activeId;
     }
 
     private Set<String> findTargetIds(String requestId) {

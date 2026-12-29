@@ -12,6 +12,8 @@ public interface PassRepositoryCustom {
     /**
      * 사용이 확정된 대여로 유효 대여 횟수와 유효기간을 다시 정한다(R-BIL-03, D-BIL-15). 하나도 없으면 사용 전으로 돌아간다.
      *
+     * <p>만료된 이용권이 다시 유효해지면 그사이 산 이용권과 함께 가진다(D-BIL-01).
+     *
      * <p>만료 시각이 고정된 승계 이용권은 횟수만 바꾼다(D-BIL-30). 회원 행을 먼저 잡는다.
      */
     void refreshPeriod(String passId);

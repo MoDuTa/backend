@@ -42,6 +42,15 @@ class ArrearsPaymentRepositoryCustomImpl implements ArrearsPaymentRepositoryCust
     }
 
     @Override
+    public void linkRequestKey(String requestId, String userId, String requestKey) {
+        jdbc.sql("INSERT INTO arrears_payment_key (user_id, request_key, request_id) VALUES (?, ?, ?)")
+                .param(userId)
+                .param(requestKey)
+                .param(requestId)
+                .update();
+    }
+
+    @Override
     public int savePaymentIdIfAwaiting(String requestId, String paymentId, OffsetDateTime nextCheckAt) {
         return jdbc.sql("""
                 UPDATE arrears_payment SET payment_id = :paymentId, next_check_at = :nextCheckAt

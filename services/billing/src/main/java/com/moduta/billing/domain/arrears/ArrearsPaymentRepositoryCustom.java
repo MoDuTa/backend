@@ -14,6 +14,9 @@ public interface ArrearsPaymentRepositoryCustom {
      */
     void insert(ArrearsPayment payment, List<Arrears> targets);
 
+    /** 진행 중인 요청을 안내받은 다른 요청의 고유값을 그 요청에 연결한다(ERD 3.25). 회원 행을 먼저 잡는다. */
+    void linkRequestKey(String requestId, String userId, String requestKey);
+
     /** 결제 번호를 받았다. 결제 결과가 먼저 반영됐으면 0 */
     int savePaymentIdIfAwaiting(String requestId, String paymentId, OffsetDateTime nextCheckAt);
 

@@ -72,6 +72,24 @@ class PayArrearsConcurrencyTest {
     }
 
     @RepeatedTest(10)
+    @DisplayName("F-BIL-06 A1 대상이 같은 두 요청이 함께 와도 시도는 하나이고, 두 고유값 모두 나중에 그 시도를 받는다")
+    void linksBothKeys() {
+        List<Outcome<ArrearsPaymentResult>> outcomes = ConcurrentCalls.together(
+                () -> payArrears.execute(command("K1", "001", null)),
+                () -> payArrears.execute(command("K2", "001", null)));
+
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        String requestId =
+                fixture.texts("SELECT request_id FROM arrears_payment").getFirst();
+        jdbc.sql("UPDATE arrears SET active_request_id = NULL").update();
+        for (String requestKey : List.of("K1", "K2")) {
+            assertThat(payArrears.execute(command(requestKey, "001", null)).getArrearsPaymentId())
+                    .isEqualTo(requestId);
+        }
+        assertThat(fixture.count("arrears_payment")).isOne();
+    }
+
+    @RepeatedTest(10)
     @DisplayName("F-BIL-06 E2 일부가 겹치는 두 납부가 함께 오면 미납 하나는 결제 하나에만 들어간다")
     void claimsOnce() {
         List<Outcome<ArrearsPaymentResult>> outcomes = ConcurrentCalls.together(

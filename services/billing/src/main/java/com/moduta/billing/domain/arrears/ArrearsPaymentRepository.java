@@ -4,6 +4,7 @@ import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.NativeQuery;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
@@ -12,7 +13,15 @@ public interface ArrearsPaymentRepository extends Repository<ArrearsPayment, Str
 
     Optional<ArrearsPayment> findById(String requestId);
 
-    Optional<ArrearsPayment> findByUserIdAndRequestKey(String userId, String requestKey);
+    /** 그 고유값으로 만들었거나 안내받은 요청(F-BIL-06 A1). 회원 행을 잡으면 하나뿐이다. */
+    @NativeQuery("""
+            SELECT * FROM arrears_payment
+            WHERE user_id = :userId
+              AND (request_key = :requestKey
+                   OR request_id = (SELECT request_id FROM arrears_payment_key
+                                    WHERE user_id = :userId AND request_key = :requestKey))
+            """)
+    Optional<ArrearsPayment> findByRequestKey(String userId, String requestKey);
 
     /** 결제 결과를 반영하는 동안 '확인 중' 안내 표시가 바뀌지 않게 잡는다. 회원 행을 먼저 잡는다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

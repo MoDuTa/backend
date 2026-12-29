@@ -62,9 +62,4 @@ public class Arrears {
         arrears.status = ArrearsStatus.UNPAID;
         return arrears;
     }
-
-    /** 그 회원이 그 지자체에 낼 수 있는 미납인지 */
-    public boolean isPayableBy(String otherUserId, String otherTenantId) {
-        return status == ArrearsStatus.UNPAID && userId.equals(otherUserId) && tenantId.equals(otherTenantId);
-    }
 }

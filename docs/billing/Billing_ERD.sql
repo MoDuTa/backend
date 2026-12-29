@@ -8,7 +8,7 @@ BEGIN;
 
 -- 모두타   /   Billing · 청구   /   central_billing
 -- 기준  Billing_ERD.md · 공통 API·DB 규격 5·7·10장
--- 업무 24개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 25개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 같은 이름의 테이블이 이미 있으면 실패한다.
 
 CREATE SCHEMA IF NOT EXISTS central_billing;
@@ -792,6 +792,22 @@ COMMENT ON COLUMN policy_sync.retry_at IS 'policy가 응답하지 않아 복구�
 COMMENT ON COLUMN policy_sync.created_at IS '생성 시각';
 COMMENT ON COLUMN policy_sync.updated_at IS '최종 변경 시각';
 
+-- 3.25  진행 중인 미납 결제 요청을 안내받은 다른 요청의 고유값
+CREATE TABLE arrears_payment_key (
+    user_id                             varchar(40) NOT NULL,
+    request_key                         varchar(80) NOT NULL,
+    request_id                          varchar(40) NOT NULL,
+    created_at                          timestamptz DEFAULT now() NOT NULL,
+    updated_at                          timestamptz DEFAULT now() NOT NULL,
+    CONSTRAINT pk_arrears_payment_key PRIMARY KEY (user_id, request_key)
+);
+COMMENT ON TABLE arrears_payment_key IS '진행 중인 미납 결제 요청을 안내받은 다른 요청의 고유값';
+COMMENT ON COLUMN arrears_payment_key.user_id IS '회원 번호 [F-BIL-06]';
+COMMENT ON COLUMN arrears_payment_key.request_key IS '진행 중인 시도를 안내받은 요청의 고유값 [F-BIL-06]';
+COMMENT ON COLUMN arrears_payment_key.request_id IS '안내한 미납 결제 요청 번호 [F-BIL-06]';
+COMMENT ON COLUMN arrears_payment_key.created_at IS '생성 시각';
+COMMENT ON COLUMN arrears_payment_key.updated_at IS '최종 변경 시각';
+
 -- 02  유일 제약과 검사 제약
 
 -- member
@@ -1230,6 +1246,9 @@ ALTER TABLE arrears_payment_item
 ALTER TABLE arrears_payment_item
     ADD CONSTRAINT fk_arrears_payment_item_arrears FOREIGN KEY (arrears_id)
     REFERENCES arrears (arrears_id);  -- 없는 미납을 결제하지 않음
+ALTER TABLE arrears_payment_key
+    ADD CONSTRAINT fk_arrears_payment_key_arrears_payment FOREIGN KEY (request_id)
+    REFERENCES arrears_payment (request_id);  -- 요청 없이 고유값만 남지 않음
 ALTER TABLE charge_correction
     ADD CONSTRAINT fk_charge_correction_charge_revision FOREIGN KEY (rental_id, revision)
     REFERENCES charge_revision (rental_id, revision);  -- 받은 차수의 정정만 기록
@@ -1277,6 +1296,7 @@ CREATE INDEX ix_apay_user ON arrears_payment (user_id, requested_at DESC);  -- �
 CREATE INDEX ix_apay_check ON arrears_payment (next_check_at)
     WHERE status = 'CHECKING';  -- 미결 결제 확인 대상
 CREATE INDEX ix_apitem_arrears ON arrears_payment_item (arrears_id);  -- 미납의 납부 시도 이력
+CREATE INDEX ix_apkey_request ON arrears_payment_key (request_id);  -- 요청에 연결된 고유값 찾기
 CREATE INDEX ix_corr_open ON charge_correction (user_id)
     WHERE status IN ('REFUND_WAIT','MANUAL');  -- 탈퇴 전 진행 중 차액 환불 확인(F-BIL-13 E1)
 CREATE INDEX ix_corr_arrears ON charge_correction (arrears_id);  -- 미납의 정정 이력
@@ -1384,6 +1404,8 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON policy_copy
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON pass_product
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON policy_sync
+    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER trg_updated_at BEFORE UPDATE ON arrears_payment_key
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON outbox_event
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

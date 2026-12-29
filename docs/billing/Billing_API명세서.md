@@ -324,7 +324,7 @@ Authorization: Bearer <access-token>
 | 200 | data.canPurchase | boolean | N | 이용권 구매 진입 가능 여부 |
 | 200 | data.canRide | boolean | N | 이용권 사용(대여 진입) 가능 여부 |
 | 200 | data.blockReasons | string[] | N | 제한 사유 코드(1.2). 없으면 빈 배열 |
-| 200 | data.passId | string | Y | 그 지자체의 지금 이용권 번호 |
+| 200 | data.passId | string | Y | 그 지자체의 지금 이용권 번호. 유효한 이용권이 여러 장이면 대여에 먼저 쓸 것(D-BIL-59) |
 | 200 | data.displayStatus | string | Y | 그 이용권의 화면 상태. 이용권이 없으면 null |
 | 200 | data.expiresAt | string | Y | 만료 시각 |
 | 200 | data.pendingOrderId | string | Y | 결제 대기 구매 주문 번호 |
@@ -497,7 +497,8 @@ Authorization: Bearer <access-token>
 - 시민 본인. 일반 세션과 처리 중 제한 세션에서 씁니다. 지자체 상태를 보지 않으므로 운영 중지·종료·정리 완료 뒤에도 받습니다. 대상과 건별 금액을 확정해 미납 결제 요청을 먼저 저장하고, 그 번호를 원 업무 번호로, 미납 번호를 원 업무 항목 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다.
 - 같은 `Idempotency-Key`와 같은 입력이거나, 진행 중 시도의 전체 대상과 일치하면 기존 시도를 200으로 답합니다(F-BIL-06 A1). 결제 번호를 아직 받지 못한 시도면 같은 번호로 결제 생성을 다시 부릅니다.
 - 같은 고유값으로 `arrearsIds`를 생략하면 지자체만 같아도 같은 입력으로 봅니다. 그사이 미납이 달라져도 처음 시도를 답하기 위해서입니다.
-- 다른 고유값으로 진행 중 시도를 안내받은 요청은 그 고유값을 저장하지 않습니다. 그 시도가 끝난 뒤 같은 고유값으로 다시 오면 새 납부 요청으로 봅니다. 납부가 끝난 미납은 F-BIL-06 E1로 거절하므로 두 번 내지 않습니다.
+- 다른 고유값으로 진행 중 시도를 안내받은 요청은 그 고유값도 그 시도에 연결해 둡니다(`arrears_payment_key`). 그 시도가 끝난 뒤 같은 고유값과 같은 입력으로 다시 오면 그 시도의 지금 상태를 200으로 답하고, 다른 입력이면 409 `BIL_KEY_CONFLICT`입니다. 결제가 끝나 다시 내려면 앱이 새 고유값을 보냅니다.
+- 오류로 거절한 요청의 고유값은 저장하지 않습니다. 같은 고유값으로 다시 오면 그때의 상태로 다시 확인합니다.
 - 겹친 항목(F-BIL-06 E2)은 오류 응답에 담지 않습니다. 앱이 API-BIL-06을 다시 조회해 `activeArrearsPaymentId`가 있는 건으로 보여 줍니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1220,7 +1221,7 @@ Authorization: Bearer <access-token>
 | 200 | data.isEligible | boolean | N | 대여 자격이 있는지 |
 | 200 | data.rejectReason | string | Y | 불가 사유. `ARREARS` 전국 미납, `WITHDRAWAL_IN_PROGRESS` 탈퇴 처리 중, `PASS_NOT_FOUND` 이용권 없음, `PASS_EXPIRED` 이용권 만료, `PASS_REFUNDING` 환불 중 |
 | 200 | data.unpaidTotal | string | Y | 전국 미납 합계(원). `ARREARS`일 때만 |
-| 200 | data.passId | string | Y | 쓸 이용권 번호. 자격이 있을 때만. rental은 이 값을 API-BIL-21과 EV-RNT-01·02·08의 `passId`에 그대로 씀 |
+| 200 | data.passId | string | Y | 쓸 이용권 번호. 자격이 있을 때만. 유효한 이용권이 여러 장이면 먼저 쓸 것 하나(D-BIL-59). rental은 이 값을 API-BIL-21과 EV-RNT-01·02·08의 `passId`에 그대로 씀 |
 | 200 | data.rideMinutes | integer | Y | 1회 이용 시간(분) |
 | 200 | data.displayStatus | string | Y | `UNUSED` 사용 전, `VALID` 유효 |
 | 200 | data.expiresAt | string | Y | 만료 시각. 사용 전이면 null |

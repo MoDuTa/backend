@@ -146,9 +146,10 @@ class PayArrearsTest {
     }
 
     @Test
-    @DisplayName("API-BIL-07 진행 중인 시도를 안내받은 요청은 저장하지 않아, 그 시도가 끝난 뒤 다시 오면 새 납부로 본다")
-    void treatsGuidedKeyAsNew() {
+    @DisplayName("F-BIL-06 A1 진행 중인 시도를 안내받은 요청이 그 시도가 끝난 뒤 다시 와도 새 결제를 만들지 않고 그 시도의 결과를 답한다")
+    void answersGuidedAgain() {
         fixture.addArrearsPayment("Q1", "U1", "001", "PAY-0", false, "A1", "A2");
+        assertThat(pay("K2", null).getArrearsPaymentId()).isEqualTo("Q1");
         assertThat(pay("K2", null).getArrearsPaymentId()).isEqualTo("Q1");
         jdbc.sql("UPDATE arrears SET active_request_id = NULL").update();
         jdbc.sql("""
@@ -156,10 +157,19 @@ class PayArrearsTest {
                        next_check_at = NULL
                 """).update();
 
-        ArrearsPaymentResult next = pay("K2", null);
+        fixture.addArrears("A5", "U1", "001", 900);
 
+        ArrearsPaymentResult again = pay("K2", null);
+
+        assertThat(again.isCreated()).isFalse();
+        assertThat(again.getArrearsPaymentId()).isEqualTo("Q1");
+        assertThat(again.getStatus()).isEqualTo("ENDED");
+        assertThat(again.getEndReason()).isEqualTo("PAYMENT_NOT_COMPLETED");
+        assertThat(pay("K2", List.of("A2", "A1")).getArrearsPaymentId()).isEqualTo("Q1");
+        verify(payments, never()).createForArrears(any(), any(), any(), any());
+        ArrearsPaymentResult next = pay("K3", null);
         assertThat(next.isCreated()).isTrue();
-        assertThat(next.getArrearsPaymentId()).isNotEqualTo("Q1");
+        assertThat(next.getTotalAmount()).isEqualTo(5_900);
     }
 
     @Test
@@ -218,6 +228,27 @@ class PayArrearsTest {
 
         rejected(command("K1", "001", List.of("A1", "A2")), BillingErrorCode.BIL_KEY_CONFLICT);
         rejected(command("K1", "002", null), BillingErrorCode.BIL_KEY_CONFLICT);
+    }
+
+    @Test
+    @DisplayName("API-BIL-07 진행 중인 시도를 안내받은 고유값에 다른 지자체나 다른 미납을 담아도 거절한다")
+    void rejectsGuidedKeyConflict() {
+        fixture.addArrearsPayment("Q1", "U1", "001", "PAY-0", false, "A1");
+        assertThat(pay("K2", List.of("A1")).getArrearsPaymentId()).isEqualTo("Q1");
+
+        rejected(command("K2", "001", List.of("A2")), BillingErrorCode.BIL_KEY_CONFLICT);
+        rejected(command("K2", "002", null), BillingErrorCode.BIL_KEY_CONFLICT);
+        assertThat(fixture.count("arrears_payment")).isOne();
+    }
+
+    @Test
+    @DisplayName("API-BIL-07 거절한 요청의 고유값은 남기지 않아, 같은 고유값으로 다시 오면 그때의 상태로 확인한다")
+    void forgetsRejectedKey() {
+        fixture.addArrearsPayment("Q1", "U1", "001", "PAY-0", false, "A1");
+        rejected(command("K2", "001", null), BillingErrorCode.BIL_ARREARS_PAYMENT_IN_PROGRESS);
+
+        assertThat(fixture.count("arrears_payment_key")).isZero();
+        assertThat(pay("K2", List.of("A2")).isCreated()).isTrue();
     }
 
     @Test

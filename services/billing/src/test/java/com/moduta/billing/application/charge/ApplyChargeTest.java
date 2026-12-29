@@ -7,7 +7,11 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import com.moduta.billing.BillingTest;
 import com.moduta.billing.BillingTestConfig.BillingFixture;
 import com.moduta.billing.application.charge.dto.ApplyChargeCommand;
+import com.moduta.billing.application.pass.ApplyPaymentResult;
+import com.moduta.billing.application.pass.CheckPurchaseEligibility;
+import com.moduta.billing.application.pass.CheckRentalEligibility;
 import com.moduta.billing.application.pass.ConfirmPassUsage;
+import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.application.pass.dto.ConfirmPassUsageCommand;
 import com.moduta.billing.domain.UnprocessableEventException;
 import com.moduta.common.core.testing.MovableClock;
@@ -37,6 +41,15 @@ class ApplyChargeTest {
 
     @Autowired
     ConfirmPassUsage confirmPassUsage;
+
+    @Autowired
+    ApplyPaymentResult applyPaymentResult;
+
+    @Autowired
+    CheckRentalEligibility rentalEligibility;
+
+    @Autowired
+    CheckPurchaseEligibility purchaseEligibility;
 
     @Autowired
     BillingFixture fixture;
@@ -135,6 +148,50 @@ class ApplyChargeTest {
                 .containsEntry("started_at", null)
                 .containsEntry("expires_at", null);
         assertThat(fixture.row("SELECT * FROM rental_charge")).containsEntry("is_no_charge_end", true);
+    }
+
+    @Test
+    @DisplayName("F-BIL-17 2단계·D-BIL-01 만료된 뒤 새 이용권을 샀어도 요금 없이 끝나면 사용 전으로 돌리고, 쓰던 새 이용권 다음에 쓴다")
+    void restoresBesideNewPass() {
+        fixture.addTenant("001", "ACTIVE");
+        fixture.addPolicy("001", 12, 30_000, true);
+        confirm("R1");
+        clock.advance(Duration.ofHours(25));
+        fixture.addPass("P2", "U1", "001", "ISSUED", START.plusHours(48), START.plusHours(24));
+
+        applyCharge.execute(charge("R1", 1, 0).isNoCharge(true).build());
+
+        assertThat(fixture.row("SELECT * FROM pass WHERE pass_id = 'P1'"))
+                .containsEntry("status", "ISSUED")
+                .containsEntry("valid_use_count", 0)
+                .containsEntry("expires_at", null);
+        assertThat(rentalEligibility.execute("U1", "001").getPassId()).isEqualTo("P2");
+        assertThat(purchaseBlockReasons()).containsExactly("PASS_OWNED");
+        clock.advance(Duration.ofHours(24));
+        assertThat(rentalEligibility.execute("U1", "001").getPassId()).isEqualTo("P1");
+        assertThat(purchaseBlockReasons()).containsExactly("PASS_OWNED");
+    }
+
+    @Test
+    @DisplayName("F-BIL-17 2단계·D-BIL-01 만료된 뒤 새 이용권을 결제하는 중에 요금 없이 끝나도, 결제에 성공하면 두 장을 모두 쓴다")
+    void restoresBesidePendingOrder() {
+        confirm("R1");
+        clock.advance(Duration.ofHours(25));
+        fixture.addPendingOrder("O1", "U1", "001", "PAY-1", false);
+
+        applyCharge.execute(charge("R1", 1, 0).isNoCharge(true).build());
+        applyPaymentResult.execute(ApplyPaymentResultCommand.of(
+                "PAY-1",
+                "O1",
+                "U1",
+                "001",
+                "SUCCEEDED",
+                START.plusHours(25),
+                List.of(new ApplyPaymentResultCommand.Item("ITEM-1", "PASS", "O1", 30_000))));
+
+        assertThat(fixture.row("SELECT count(*) AS held FROM pass WHERE status = 'ISSUED' AND expires_at IS NULL"))
+                .containsEntry("held", 2L);
+        assertThat(rentalEligibility.execute("U1", "001").getPassId()).isEqualTo("P1");
     }
 
     @Test
@@ -297,6 +354,10 @@ class ApplyChargeTest {
                 .amount(amount)
                 .endReason("RETURNED")
                 .startedAt(START);
+    }
+
+    private List<String> purchaseBlockReasons() {
+        return purchaseEligibility.execute("U1", "001", "PASS_30D").getBlockReasons();
     }
 
     private void confirm(String rental) {

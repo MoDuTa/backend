@@ -27,9 +27,13 @@ public interface ArrearsRepository extends Repository<Arrears, String>, ArrearsR
             """)
     UnpaidTotal sumUnpaidOfTenant(String tenantId);
 
-    /** 고른 미납을 오래된 것부터 읽는다. 다른 회원의 것도 나오므로 부른 쪽이 가린다. */
-    @Query("SELECT a FROM Arrears a WHERE a.arrearsId IN :arrearsIds ORDER BY a.occurredAt, a.arrearsId")
-    List<Arrears> findAllByIds(Collection<String> arrearsIds);
+    /** 고른 것 가운데 한 지자체의 본인 미납을 오래된 것부터 읽는다. 납부·취소됐거나 남의 것이면 빠지므로 개수로 가린다. */
+    @Query("""
+            SELECT a FROM Arrears a
+            WHERE a.userId = :userId AND a.tenantId = :tenantId AND a.status = UNPAID AND a.arrearsId IN :arrearsIds
+            ORDER BY a.occurredAt, a.arrearsId
+            """)
+    List<Arrears> findUnpaidIn(String userId, String tenantId, Collection<String> arrearsIds);
 
     /** 한 지자체의 본인 미납 전체를 오래된 것부터 읽는다. */
     @Query("""

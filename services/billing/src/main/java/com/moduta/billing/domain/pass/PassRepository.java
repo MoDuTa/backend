@@ -23,6 +23,8 @@ public interface PassRepository extends Repository<Pass, String>, PassRepository
     /**
      * 그 지자체에서 대여에 쓸 이용권, 없으면 못 쓰는 사유가 될 이용권. 만료 전 발급, 환불 중, 만료 순서로 하나만 고른다(D-BIL-59).
      *
+     * <p>만료 전 발급이 여러 장이면(D-BIL-01) 먼저 만료될 것을 쓰고, 모두 사용 전이면 먼저 발급한 것을 쓴다.
+     *
      * <p>환불·소멸된 이용권만 있으면 비어 있다.
      */
     @NativeQuery("""
@@ -31,12 +33,14 @@ public interface PassRepository extends Repository<Pass, String>, PassRepository
             ORDER BY CASE WHEN status = 'REFUNDING' THEN 1
                           WHEN expires_at IS NULL OR expires_at > :now THEN 0
                           ELSE 2 END,
+                     CASE WHEN expires_at > :now THEN expires_at END,
+                     CASE WHEN expires_at IS NULL THEN issued_at END,
                      issued_at DESC, pass_id
             LIMIT 1
             """)
     Optional<Pass> findForRental(String userId, String tenantId, OffsetDateTime now);
 
-    /** 만료 전 발급과 환불 중 이용권. 지자체마다 한 장이라 한 번에 읽는다. 지자체를 정하지 않으면 전국이다. */
+    /** 만료 전 발급과 환불 중 이용권. 지자체마다 많아야 몇 장이라 한 번에 읽는다. 지자체를 정하지 않으면 전국이다. */
     @NativeQuery("""
             SELECT * FROM pass
             WHERE user_id = :userId AND (CAST(:tenantId AS varchar) IS NULL OR tenant_id = :tenantId)
