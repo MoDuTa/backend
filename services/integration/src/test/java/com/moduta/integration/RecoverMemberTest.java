@@ -15,8 +15,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
+@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 @SpringBootTest(
         properties = {
+            "moduta.migration.organization-name.ORG=Seoul",
+            "moduta.migration.progress-until.ORG=2099-01-01T00:00:00Z",
             "moduta.migration.guidance-expiry.ORG=2099-01-01T00:00:00Z",
             "moduta.migration.guidance-renewal.ORG.roster.5.2=2099-01-01T00:00:00Z"
         })
@@ -771,5 +774,211 @@ class RecoverMemberTest {
                 .update();
         assertThat(notices.send("final")).isTrue();
         assertThat(sizes).containsExactly(100, 1, 1, 1);
+    }
+
+    @Test
+    @DisplayName("D-ITG-59 본인 조회 501건은 500명과 한 명으로 나누고 중복 번호는 한 번만 확인한다")
+    void citizenBatches() {
+        seed(501);
+        var response = json.createObjectNode();
+        var ids = response.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds");
+        db.sql("select request_id from transfer_request where request_id like 'x%'")
+                .query(String.class)
+                .list()
+                .forEach(ids::add);
+        ids.add(ids.path(0).asString());
+        when(client.requests("user")).thenReturn(response);
+        var sizes = new java.util.ArrayList<Integer>();
+        var keys = new java.util.HashSet<String>();
+        when(client.members(anyString(), any()))
+                .thenAnswer(i -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                                    .isActualTransactionActive())
+                            .isFalse();
+                    JsonNode body = i.getArgument(1);
+                    sizes.add(body.path("members").size());
+                    keys.add(i.getArgument(0));
+                    return replies(body);
+                });
+        recover.executeForUser("user");
+        assertThat(sizes).containsExactly(500, 1);
+        assertThat(keys).hasSize(2);
+        verify(client).requests("user");
+    }
+
+    @Test
+    @DisplayName("D-ITG-59 뒤섞인 응답에서 누락·중복·다른 소유자를 제외하고 정상 회원만 연결한다")
+    void partialLookup() {
+        seed(5);
+        var response = json.createObjectNode();
+        var ids = response.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds");
+        var requests = db.sql("select request_id from transfer_request where request_id like 'x%' order by request_id")
+                .query(String.class)
+                .list();
+        requests.forEach(ids::add);
+        when(client.requests("user")).thenReturn(response);
+        var result = json.createObjectNode();
+        var rows = result.putObject("data").putArray("members");
+        for (int n : new int[] {4, 3, 2, 1, 1}) {
+            var id = requests.get(n);
+            rows.addObject()
+                    .put("accountRequestId", id)
+                    .put("sourceSystemId", "SOURCE")
+                    .put("legacyMemberId", n == 2 ? "wrong" : id)
+                    .put("result", "LINKED")
+                    .put("userId", n == 3 ? "other" : "user")
+                    .put("firstLoginCompletedAt", "2026-12-01T00:00:00Z")
+                    .put("isFirstLoginPending", false);
+        }
+        when(client.members(anyString(), any())).thenReturn(result);
+        recover.executeForUser("user");
+        assertThat(db.sql("select origin_id from member_origin where user_id is not null")
+                        .query(String.class)
+                        .list())
+                .containsExactly(requests.get(4));
+    }
+
+    @Autowired
+    org.springframework.test.web.servlet.MockMvc mvc;
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder progress() {
+        return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/me/integration/migrations")
+                .with(com.moduta.common.web.testing.TrustedRequests.fromGateway()
+                        .tenant(new com.moduta.common.core.deployment.TenantId("001"))
+                        .user(com.moduta.common.core.user.UserRole.CITIZEN, "user"));
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 누락 복구 뒤 빈 목록과 Account 장애에서도 저장된 내역 유지")
+    void progressLookup() throws Exception {
+        var list = json.createObjectNode();
+        list.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds")
+                .add("r");
+        var empty = list.deepCopy();
+        ((tools.jackson.databind.node.ObjectNode) empty.path("data")).putArray("accountRequestIds");
+        when(client.requests("user"))
+                .thenReturn(list)
+                .thenReturn(empty)
+                .thenThrow(com.moduta.common.core.error.RemoteCallException.noResponse(
+                        "account", new java.io.IOException()));
+        var result = response("LINKED", "");
+        ((tools.jackson.databind.node.ObjectNode)
+                        result.path("data").path("members").path(0))
+                .put("userId", "user")
+                .put("isFirstLoginPending", false)
+                .putNull("firstLoginCompletedAt");
+        when(client.members(anyString(), any())).thenReturn(result);
+        for (int i = 0; i < 3; i++)
+            mvc.perform(progress())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                            .isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                                    "$.data[0].organizationName")
+                            .value("Seoul"));
+        verify(client, times(3)).requests("user");
+        verify(client).members(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 다른 지역·회원 응답과 검색 조건은 연결 근거가 되지 않는다")
+    void invalidLookup() throws Exception {
+        var wrong = json.createObjectNode();
+        wrong.putObject("data")
+                .put("userId", "other")
+                .put("tenantId", "002")
+                .putArray("accountRequestIds")
+                .add("r");
+        when(client.requests("user")).thenReturn(wrong);
+        mvc.perform(progress().param("userId", "other"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                        .isBadRequest());
+        mvc.perform(progress())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                        .isNotFound());
+        verify(client).requests("user");
+        verify(client, never()).members(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 기존 연결이 있어도 누락을 확인하고 재조회 때 새 키로 재시도한다")
+    void coexist() throws Exception {
+        var f = new MigrationFixtures(db);
+        f.origin("user", false);
+        f.member("existing", "roster", "user");
+        f.register("existing", "user", "LINKED");
+        db.sql("update transfer_request set result_ref='user' where request_id='existing'")
+                .update();
+        var list = json.createObjectNode();
+        list.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds")
+                .add("existing")
+                .add("r");
+        when(client.requests("user")).thenReturn(list);
+        var keys = new java.util.HashSet<String>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            keys.add(i.getArgument(0));
+            JsonNode body = i.getArgument(1);
+            assertThat(body.path("members").size()).isOne();
+            assertThat(body.path("members").path(0).path("accountRequestId").asString())
+                    .isEqualTo("r");
+            if (keys.size() == 1) throw new org.springframework.web.client.ResourceAccessException("timeout");
+            var result = response("LINKED", "");
+            ((tools.jackson.databind.node.ObjectNode)
+                            result.path("data").path("members").path(0))
+                    .put("userId", "user")
+                    .put("isFirstLoginPending", false)
+                    .putNull("firstLoginCompletedAt");
+            return result;
+        });
+        for (int n = 1; n <= 2; n++)
+            mvc.perform(progress())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                            .isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                                    "$.data.length()")
+                            .value(n));
+        assertThat(keys).hasSize(2);
+        verify(client, times(2)).requests("user");
+    }
+
+    @Test
+    @DisplayName("D-ITG-59 기존 대기와 누락을 합치고 등록 헤더가 다른 요청은 별도 처리한다")
+    void distinctHeaders() {
+        seed(2);
+        var ids = db.sql("select request_id from transfer_request where request_id like 'x%' order by request_id")
+                .query(String.class)
+                .list();
+        db.sql("update member_origin set user_id='user',is_first_login_pending=true where origin_id='o'")
+                .update();
+        db.sql(
+                        "update temporary_record set request_data=jsonb_set(request_data,'{0,serviceName}',to_jsonb('different'::text)) where request_id=?")
+                .param(ids.getFirst())
+                .update();
+        var list = json.createObjectNode();
+        var requests = list.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds");
+        ids.forEach(requests::add);
+        when(client.requests("user")).thenReturn(list);
+        var sizes = new java.util.HashMap<String, Integer>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(1);
+            sizes.put(body.path("serviceName").asString(), body.path("members").size());
+            return replies(body);
+        });
+        recover.executeForUser("user");
+        assertThat(sizes).containsEntry("service", 2).containsEntry("different", 1);
     }
 }
