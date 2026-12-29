@@ -393,7 +393,7 @@ class TransferRightsTest {
         }
     }
 
-    @org.junit.jupiter.api.DisplayName("대여 이력의 요금 누락과 1년·5년 경계를 판정하고 마지막 제외 건을 정리한다")
+    @org.junit.jupiter.api.DisplayName("D-RNT-198 대여 이력의 요금 누락과 1년·5년 경계를 판정하고 마지막 제외 건을 정리한다")
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({
         "2022-01-01,0,OLD_RENTAL",
