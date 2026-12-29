@@ -4519,6 +4519,7 @@ Content-Type: application/json
 - 호출은 지역 integration(F-ITG-09, 재시도는 F-ITG-15 미처리 작업 점검과 자동 복구)에서 한 번에 최대 500명씩 한다. 응답이 없거나 `LINKED` 응답에 회원 번호가 빠진 회원만 같은 계정 요청 번호·같은 내용으로 다시 보낸다(F-ACC-29 E5). 운영 종료가 확정되면 다시 보내지 않고 API-ACC-63으로 넘긴다.
 - `Idempotency-Key`는 전송 묶음에 붙인다. 통신 실패로 **같은 전송**을 다시 시도하면 키와 본문을 유지하고, 확정 응답은 그대로 반환한다. `HELD` 등 미확정 결과는 고정하지 않는다. 같은 키로 본문을 바꾸면 409 `ACC_KEY_CONFLICT`다.
 - **최신 상태 재확인**(통지 누락, 본인 조회, 미로그인 자료 파기 직전)과 일부 회원만 다시 묶는 전송에는 매번 새 키를 쓴다. 회원별 `accountRequestId`·원천 회원 참조·등록 내용은 유지한다. 최초 접수 결과를 보존하고 현재 소유자·대기 여부·완료 시각·보류·종료를 저장 기록에서 확인한다. 같은 등록을 다시 만들거나 완료 통지를 재발행하지 않는다. 저장 결과를 재확인할 때도 최초 `memberDataRef`를 그대로 보낸다. account는 사전 검사 때 저장한 객체 참조 해시로 대조한다. 다른 객체를 가리키면 S3 원문 파기 뒤에도 `HELD / DATA_REF_MISMATCH`로 답하고 최초 결과는 유지한다.
+- **종료 요청 대조** · 등록 범위와 원천 회원, 회원 자료 참조가 검증된 회원별 보류·거절도 요청 번호와 대조 근거를 남긴다. 대조할 수 없는 입력으로 기존 요청을 덮어쓰지 않는다. 회원 자료 참조 해시를 기록하지 않던 종전 건은 종료한 범위와 원천만 확인하며 등록을 재개하지 않는다. API-ACC-93으로 종료한 원천은 새 묶음 키로 확인할 때 `CLOSED / ORG_EXCLUDED`로 답한다.
 - **회원별 참조 검증** · 등록·재판정 때 `memberDataRef`가 사전 검사한 원천 회원의 객체와 일치해야 한다. 아래 예시의 `000124`와 `000125`가 같은 판에서 참조만 맞바꾸면 두 건 모두 `HELD / DATA_REF_MISMATCH`다. 계정을 생성하거나 연결하지 않는다. 원천 회원은 일치하지만 검사한 내용이 달라졌다면 `CHECK_MISMATCH`다.
 - 회원마다 따로 판정하고, 모든 결과에 이번 계정 요청 번호와 원천 회원 참조를 그대로 돌려준다(발급 차수 생략 여부 포함). integration은 순서에 관계없이 두 값으로 대조한다. 같은 원천 회원·소유자·내용이면 요청 번호가 달라도 처음 결과에 연결한다. 이름·생년월일을 계정에 복사하거나 기존 비밀번호를 받지 않는다.
 - **신규 등록** · 지자체가 추가되어 검사한 명단을 받을 때마다 원천과 내용을 확인하고 전화번호·이름·생년월일을 `migration_source`에 암호화한다. 신규 계정이나 전화번호 점유를 만들지 않는다. 정상 회원의 인증 번호와 원천에 있는 이름·생년월일이 모두 일치하면 `LINKED`로 연결하고 EV-ACC-11을 남긴다. 보관 기한이 지나거나 종료된 건은 제외한다.
@@ -4968,6 +4969,7 @@ Content-Type: application/json
 
 - POST `/internal/account/migrations/member-closures` · F-ACC-29 이관 회원 일괄 등록(A1) · R-ACC-13·14 · D-ACC-70·79·81
 - 호출: 지역 integration. 등록 때의 지자체·기관·이관 번호와 회원별 계정 요청 번호·원천 회원 참조를 대조한다. 한 번에 1~100건. 무응답이면 같은 본문으로 재시도한다. 이미 같은 요청으로 닫은 건은 계정 파기 후에도 저장한 종료 결과를 먼저 답한다.
+- 같은 등록 범위·요청 번호에 원천 참조가 다르거나 최초 종료 사유가 다르면 해당 회원만 `REJECTED / REF_MISMATCH`로 답한다. 등록 근거가 없거나 이미 닫혀 최초 종료 유형을 확인할 수 없으면 `REJECTED / NOT_FOUND`로 답한다. 보류·거절에서는 `closeType`과 `closedAt`을 모두 null로 돌려준다.
 - 첫 종료 때 함께 닫는 요청마다 `closeType`과 `closedAt`을 같은 트랜잭션에 저장한다. 등록 범위·요청 번호·원천 참조·종료 사유가 같은 재요청에는 현재 계정 유무나 다른 건의 종료 결과로 다시 판정하지 않는다. 예를 들어 서울 연결만 닫은 뒤 대전의 마지막 건을 닫아 계정을 파기해도, 서울 재요청에는 `CLOSED / LINK_CLOSED`와 서울의 최초 종료 시각을 반환한다.
 - **기존 서비스 종료 전 제외** · 거부·철회·기존 서비스 탈퇴로 종료 확정본에서 빠진 회원을 보낸다. 개시 뒤 늦게 도착한 동일 요청에도 이 기준을 적용한다. 첫 로그인 전 계정이고 전체 지자체·기관·이관 범위에 다른 열린 이관 건이 없으면 계정과 그 건의 이관 기록·미완료 신청을 파기하고 비식별 종료 기록만 남긴다(`ACCOUNT_PURGED`). 정상 계정에 연결된 건, 이미 첫 로그인을 마친 계정의 건, 다른 열린 건이 남은 첫 로그인 전 계정의 건은 연결 기록만 종료하고 계정은 그대로 둔다(`LINK_CLOSED`). 보류·거절로 계정이 없는 건은 그 건만 종료한다(`REQUEST_CLOSED`).
 - **개시 뒤 철회** · `POST_OPEN_REVOKED`는 지자체의 최초 개시 적용이 확인되고 아직 미연결 대기·보류 상태이거나 종전 첫 로그인 전 계정일 때만 처리한다. 회원 번호가 없는 건은 REQUEST_CLOSED로 끝낸다. 계정과 원천·등록 건을 순서대로 잠근 뒤 다시 판정한다. 같은 원천의 최초 요청과 그에 연결된 중복 요청을 함께 종료한다. 전 지자체·기관·이관에 다른 열린 건(보류 포함)이 남으면 `LINK_CLOSED`, 없으면 계정과 미완료 신청까지 파기하고 `ACCOUNT_PURGED`다. 탈퇴 처리 중이면 기존 `HELD / WITHDRAWING`을 따른다.
@@ -4996,7 +4998,7 @@ Content-Type: application/json
 | 200 | data.members[].issueSeq | string | Y | 요청의 값 그대로. 생략했으면 null |
 | 200 | data.members[].result | string | N | `CLOSED` 종료함(이미 종료한 건 포함), `HELD` 보류, `REJECTED` 거절 |
 | 200 | data.members[].closeType | string | Y | `ACCOUNT_PURGED` 첫 로그인 전 계정까지 파기, `LINK_CLOSED` 연결 기록만 종료, `REQUEST_CLOSED` 계정 없이 건만 종료. `CLOSED`일 때만. 해당 요청의 최초 종료 유형 |
-| 200 | data.members[].reason | string | Y | `HELD`면 `WITHDRAWING`(탈퇴 처리 중. 결과가 난 뒤 같은 요청으로 다시), `REJECTED`면 `REF_MISMATCH`(원천 참조 불일치)·`NOT_FOUND`(등록 건 없음) 또는 개시 뒤 철회의 `SERVICE_NOT_STARTED`(개시 미확인)·`NOT_FIRST_LOGIN_PENDING`(첫 로그인 완료·정상 계정 연결 등 대기 대상 아님) |
+| 200 | data.members[].reason | string | Y | `HELD`면 `WITHDRAWING`(탈퇴 처리 중. 결과가 난 뒤 같은 요청으로 다시), `REJECTED`면 `REF_MISMATCH`(원천 참조 또는 최초 종료 사유 불일치)·`NOT_FOUND`(등록 건 없음 또는 최초 종료 유형 미상) 또는 개시 뒤 철회의 `SERVICE_NOT_STARTED`(개시 미확인)·`NOT_FIRST_LOGIN_PENDING`(첫 로그인 완료·정상 계정 연결 등 대기 대상 아님) |
 | 200 | data.members[].closedAt | string | Y | 해당 요청의 최초 종료 시각. `CLOSED`일 때만 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -5040,6 +5042,29 @@ Content-Type: application/json
         "closeType": "ACCOUNT_PURGED",
         "reason": null,
         "closedAt": "2026-12-28T09:00:00+09:00"
+      }
+    ]
+  }
+}
+```
+
+위 응답을 받지 못해 09:05에 같은 본문을 보내도 `ACCOUNT_PURGED`와 최초 시각 `2026-12-28T09:00:00+09:00`을 반환한다. 서울 연결만 먼저 닫은 뒤 대전의 마지막 이관 건을 닫았다면 서울 재요청의 유형은 계속 `LINK_CLOSED`다.
+
+탈퇴 처리 중인 회원의 응답 예시(HTTP 200). 탈퇴 결과가 나온 뒤 같은 번호와 사유로 다시 요청한다.
+
+```json
+{
+  "data": {
+    "members": [
+      {
+        "accountRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632602",
+        "sourceSystemId": "SYS_A",
+        "legacyMemberId": "000125",
+        "issueSeq": null,
+        "result": "HELD",
+        "closeType": null,
+        "reason": "WITHDRAWING",
+        "closedAt": null
       }
     ]
   }
@@ -5159,14 +5184,14 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.account.signup-consent-cleanup-requested` | signupRequestId | 1 | 가입 신청이 최종 거절됐을 때(S1 E2, F-ACC-30 E6), 10분 넘은 가입 처리 중 계정을 정리할 때(F-ACC-01 A1), F-ACC-24 미완료 가입·만료 자료 정리. 신청마다 한 번 | policy(F-POL-12 미완료 가입 동의 정리) |
+| `central.account.signup-consent-cleanup-requested` | signupRequestId | 1 | 가입 신청이 최종 거절됐을 때(S1 E2, F-ACC-30 E6), 10분 넘은 가입 처리 중 계정을 정리할 때(F-ACC-01 A1), F-ACC-24 미완료 가입·만료 자료 정리, F-ACC-29 이관 회원 일괄 등록 A1에서 마지막 건과 함께 진행 중이거나 승인된 첫 로그인 동의 파기. 신청마다 한 번 | policy(F-POL-12 미완료 가입 동의 정리) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
 | userId | string | Y | 회원 번호. policy의 API-POL-16에서는 `accountId`로 보낸 값 |
 | signupRequestId | string | Y | 가입 요청 번호 |
 | flowType | string | Y | 절차 유형. `PHONE`, `FIRST_LOGIN` |
-| reason | string | Y | `REJECTED` 최종 거절, `STALE` 10분 넘은 미완료 신청 정리, `CLEANUP` 정각 정리 |
+| reason | string | Y | `REJECTED` 최종 거절, `STALE` 10분 넘은 미완료 신청 정리, `CLEANUP` 정각 정리 또는 이관 계정 파기 |
 
 ```json
 {
@@ -5707,6 +5732,8 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 ## 6. 오류 코드 전체
 
 코드는 `ACC_{사유}`다. 공통 오류 두 가지(`ACC_INVALID_REQUEST`, `ACC_TEMPORARY_UNAVAILABLE`)는 모든 API가 쓰고, 표에는 본문에 적은 API만 넣었다. 로그인하지 않음(401), 역할·구역·제한 세션 거절(403), 요청 수 제한(429)은 Gateway가 `GWY_` 코드로 답한다([Gateway API 명세서](../gateway/Gateway_API명세서.md) 6장).
+
+표의 `ACC_BATCH_LIMIT_EXCEEDED`는 [API-ACC-93 이관 회원 종료 요청](#api-acc-93)에도 적용한다. 100건을 초과하면 HTTP 400으로 거절하므로 100건 이하로 나눠 다시 보낸다.
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|

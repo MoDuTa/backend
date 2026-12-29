@@ -97,6 +97,22 @@ erDiagram
     }
     migration_check ||--o{ migration_match : "검사"
     migration_source ||--o{ migration_match : "검사대상"
+    migration_receipt {
+        varchar request_id PK
+        varchar tenant_id FK
+        varchar migration_id FK
+        varchar source_id FK
+        varchar check_id FK
+        varchar member_ref_hash
+        varchar first_result
+        text first_reason
+        varchar close_reason
+        varchar close_type
+        timestamptz closed_at
+    }
+    migration_scope ||..o{ migration_receipt : "등록범위"
+    migration_check ||..o{ migration_receipt : "검사판"
+    migration_source ||..o{ migration_receipt : "원천"
     migration_request {
         varchar request_id PK
         varchar tenant_id FK
@@ -223,6 +239,9 @@ erDiagram
 | migration_request | migration_request | 0..N | 0..1 | 비식별 | `tenant_id,original_request_id,source_id,account_id,final_result` → `tenant_id,request_id,source_id,account_id,final_result` | 최초결과 |
 | migration_request | migration_guidance | 0..1 | 1 | 식별 | `tenant_id,request_id` → `tenant_id,request_id` | 종료안내 |
 | migration_agency | migration_scope | 0..N | 1 | 비식별 | `tenant_id,legacy_org_id` → `tenant_id,legacy_org_id` | 승인 기관 |
+| migration_scope | migration_receipt | 0..N | 1 | 비식별 | `tenant_id,migration_id` → `tenant_id,migration_id` | 최초 등록 범위 |
+| migration_source | migration_receipt | 0..N | 1 | 비식별 | `tenant_id,source_id` → `tenant_id,source_id` | 원천별 중복 요청 |
+| migration_check | migration_receipt | 0..N | 1 | 비식별 | `tenant_id,check_id` → `tenant_id,check_id` | 사전 검사 판 |
 | migration_scope | migration_request | 0..N | 1 | 비식별 | `tenant_id,migration_id` → `tenant_id,migration_id` | 인수 0건인 범위도 유지 |
 | migration_request | guidance_member | 0..1 | 1 | 식별 | `tenant_id,migration_id,request_id` → `tenant_id,migration_id,request_id` | 동일 범위에서 연결 확인한 요청 |
 | citizen_profile | recovery_code | 0..N | 1 | 비식별 | `account_id` → `account_id` | 복구 수단 |
@@ -256,6 +275,7 @@ erDiagram
 | `migration_check` | 기관 전체 확정본의 검사 | 기관별사전검사 | central_account | 기관별 확정본 수 |
 | `migration_source` | 원천 회원의 고유 참조 | 기관별사전검사·회원이관건 | central_account | 대조 중인 회원 수 |
 | `migration_match` | 원천별 중복 검사 | 기관별사전검사 | central_account | 확정본별 회원 수 |
+| `migration_receipt` | 검증된 등록 요청 번호 하나 | 회원이관건 | central_account | 중복·보류·거절 포함 등록 요청 수 |
 | `migration_request` | 회원별 반영·인수 기록 | 회원이관건·이관지역·종료안내 | central_account | 반영 요청 번호 수 |
 | `migration_guidance` | 연결된 미완료 이관의 최소 안내 제안 | 이관지역·종료안내 | central_account | 기한 내 미완료 수 |
 | `cleanup_run` | 정리·복구 회차 제안 | 지자체후속처리기록·가입증표 | central_account | 정리 회차 수 |
@@ -303,7 +323,7 @@ erDiagram
 | [F-ACC-26](Account_기능명세서.md#f-acc-26--시민-탈퇴-결과-재확인) | 시민 탈퇴 결과 재확인 | account, citizen_profile, social_link, withdrawal_request, withdrawal_replay, migration_source, migration_request, cleanup_run, audit_receipt, session_sync, withdrawal_attempt, manual_check |
 | [F-ACC-27](Account_기능명세서.md#f-acc-27--시민-소셜-계정-연결) | 시민 소셜 계정 연결 | account, social_link, login_session, audit_receipt, outbox_event |
 | [F-ACC-28](Account_기능명세서.md#f-acc-28--배송기사-사본-대조용-조회) | 배송기사 사본 대조용 조회 | account, staff_contact, driver_stop_request, session_sync |
-| [F-ACC-29](Account_기능명세서.md#f-acc-29--이관-회원-일괄-등록) | 이관 회원 일괄 등록 | account, citizen_profile, migration_check, migration_source, migration_match, migration_request, migration_guidance, migration_agency, migration_scope, guidance_member, phone_key_epoch |
+| [F-ACC-29](Account_기능명세서.md#f-acc-29--이관-회원-일괄-등록) | 이관 회원 일괄 등록 | account, citizen_profile, migration_check, migration_source, migration_match, migration_receipt, migration_request, migration_guidance, migration_agency, migration_scope, guidance_member, phone_key_epoch, first_login_application, signup_proof, phone_challenge |
 | [F-ACC-30](Account_기능명세서.md#f-acc-30--이관-회원-첫-로그인) | 이관 회원 첫 로그인 | account, citizen_profile, phone_challenge, recovery_code, signup_proof, migration_check, migration_source, migration_request, audit_receipt, session_sync, first_login_application, phone_key_epoch, migration_match |
 | [F-ACC-31](Account_기능명세서.md#f-acc-31--수동-확인-건-조회배정) | 수동 확인 건 조회·배정 | account, withdrawal_request, driver_stop_request, manual_check, audit_receipt |
 | F-ACC-32 | 전화번호 변경 | citizen_profile, phone_challenge, signup_proof, login_session, migration_request, audit_receipt, phone_key_epoch, account, migration_source, migration_match, first_login_application, session_sync |
@@ -1402,7 +1422,7 @@ D-ACC-39 · D-ACC-42 · D-ACC-67
 |---|---|---|---|---|---|
 | `tenant_id` PK | varchar(3) | N | 없음 | 원래 지자체 | 24·29 |
 | `legacy_org_id` PK | varchar(40) | N | 없음 | 기존 기관 | 24·29 |
-| `retention_until` | timestamptz | Y | 없음 | 보관 만료 시각. 그 지자체의 서비스 개시 시각(`tenant_followup.service_opened_at`) + 3년. 개시 전에는 NULL이고 한 번 정하면 바꾸지 않음(`protect_input()`) | 23·24·29 |
+| `retention_until` | timestamptz | Y | 없음 | 보관 만료 시각. 그 지자체의 서비스 개시 시각(`tenant_followup.service_opened_at`) + 3년. 개시 전에는 NULL. 최초 개시 반영 때 `trg_migration_retention`이 미설정 기한을 채우고 한 번 정한 값은 바꾸지 않음(`protect_input()`) | 23·24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 
@@ -1604,6 +1624,26 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 | CHECK | `ck_phone_key_epoch_purpose` | `CHECK (purpose='PHONE')` | 검색 용도 고정 | D-ACC-77 |
 | UNIQUE | `uq_phone_key_epoch_single` | `UNIQUE (purpose)` | 두 Pod가 동시에 다른 버전으로 쓰지 못하도록 한 행만 허용 | D-ACC-77 |
 
+### 3.32 migration_receipt
+
+F-ACC-29 이관 회원 일괄 등록에서 범위·원천·회원 자료 참조가 검증된 요청이다. 가입 대기·연결은 `migration_request`로만 판정한다. 같은 원천의 다른 요청 번호와 일시 보류·거절도 API-ACC-93으로 종료할 수 있다. 개인정보 원문과 회원 번호를 두지 않는다.
+
+| 컬럼 | 타입 | NULL | 기본값 | 뜻 | 기능 |
+|---|---|---|---|---|---|
+| `request_id` | varchar(40) | N | 없음 | 중복과 보류·거절을 포함한 계정 요청 번호 | 29 |
+| `tenant_id` | varchar(3) | N | 없음 | 등록 지자체 | 29 |
+| `migration_id` | varchar(40) | N | 없음 | 등록 당시 이관 번호 | 29 |
+| `source_id` | varchar(40) | N | 없음 | 비식별 원천 회원 참조 | 29 |
+| `check_id` | varchar(40) | N | 없음 | 최초 요청의 사전 검사 번호 | 29 |
+| `member_ref_hash` | varchar(64) | N | 없음 | 회원 자료 참조의 SHA-256. 원문 파기 뒤 재확인에 사용 | 29 |
+| `first_result` | varchar(32) | N | 없음 | 최초 응답 결과. 일시 보류는 재판정 가능 | 29 |
+| `first_reason` | text, | Y | 없음 | 최초 보류·거절 사유 | 29 |
+| `close_reason` | varchar(24), | Y | 없음 | API-ACC-93 최초 종료 사유 | 29 |
+| `close_type` | varchar(16), | Y | 없음 | API-ACC-93 최초 종료 유형 | 29 |
+| `closed_at` | timestamptz, | Y | 없음 | API-ACC-93 최초 종료 시각 | 29 |
+
+`pk_migration_receipt`는 요청 번호 하나다. 등록 범위·원천·검사와의 세 외래 키는 지자체를 함께 대조하고 삭제를 제한한다. `ix_migration_receipt_source`는 지자체와 원천으로 함께 닫을 요청을 찾는다. `ck_migration_receipt_closure`는 사유·유형·시각이 모두 비거나 모두 채워지도록 한다. 종료 전인 행만 갱신하고 API-ACC-93 재시도에서는 최초 결과를 읽는다(D-ACC-81).
+
 ## 4. 다른 서비스의 사본
 
 | 저장 위치 | 원본·ID | 수신·초기 조회 | 비교 기준 | 복구 |
@@ -1650,7 +1690,7 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 |---|---|---|---|
 | `phone_key_epoch` 및 대조값 버전 | 전국 현재 버전 한 행, 개별 버전은 대상 값과 같은 기한 | 활성 버전은 거래로 교체한다. 이전 키 폐기는 잔여 참조와 복원 대상 검증 후 진행한다. | D-ACC-77 |
 | 시민 프로필·소셜·세션·가입 자료 · citizen_profile, social_link, login_session, phone_challenge, signup_proof | 탈퇴 확정 즉시, 미완료 일반 가입 24시간 정리 | 이름·생년월일 암호문과 대조값·버전, 로그인 자료, 인증·세션과 임시 자격 삭제 후 탈퇴 표식 유지. 첫 로그인 전 계정은 보관 만료(지자체 서비스 개시 + 3년) 대조. 전화번호가 떼인 정상 계정은 정리 대상이 아니고 탈퇴 절차로만 닫음(D-ACC-69) | D-ACC-20·27·42·67·69 |
-| 회원 이관·안내·중복 근거 · migration_source, migration_agency, migration_guidance, migration_request, migration_match, migration_check | 지자체 서비스 개시 + 3년(`migration_agency.retention_until`). 개시 전에는 만료 없음 | 파기 직전 재확인에는 건별 완료 시각을 반환한다. API-ACC-93은 요청 건만, 운영 종료 시에는 명단 검증을 마친 해당 범위의 미연결 대기·보류 및 종전 첫 로그인 전 등록 건을 닫고 원천의 세 암호문 제거. 전체 열린 건이 0건인 첫 로그인 전 계정만 파기하고 비식별 종료 기록 유지. 탈퇴 때 지역별 요청 번호 확정 후 개인정보·대조 근거 제거. 안내 만료 후 기관 공고와 로그인 후 일반 공지로 보완(협의 제안) | D-ACC-42~45·49·67·70·73 |
+| 회원 이관·안내·중복 근거 · migration_source, migration_agency, migration_guidance, migration_request, migration_receipt, migration_match, migration_check | 지자체 서비스 개시 + 3년(`migration_agency.retention_until`). 개시 전에는 만료 없음 | 파기 직전 재확인에는 건별 완료 시각을 반환한다. API-ACC-93은 요청 건만, 운영 종료 시에는 명단 검증을 마친 해당 범위의 미연결 대기·보류 및 종전 첫 로그인 전 등록 건을 닫고 원천의 세 암호문 제거. 전체 열린 건이 0건인 첫 로그인 전 계정만 파기하고 비식별 종료 기록 유지. 탈퇴 때 지역별 요청 번호 확정 후 개인정보·대조 근거 제거. 안내 만료 후 기관 공고와 로그인 후 일반 공지로 보완(협의 제안) | D-ACC-42~45·49·67·70·73 |
 | 직원·복구·감사 · staff_contact, staff_request, cleanup_run, audit_receipt | 현재 담당자는 유지, 그 외 기간 미정 | 종료·교체 연락처만 승인 후 파기. ROOT 복구는 별도 운영 절차 | D-ACC-15·18·24 |
 | 탈퇴·기사 요청과 결과 증표 · withdrawal_request, driver_stop_request | 증표 24시간은 제안, 기록 기한 미정 | 증표 조회 차단과 업무 증빙 보존을 분리 | D-ACC-17·29·47 |
 | session_sync / used_refresh | 반영 재확인 완료와 토큰 검증 만료를 각각 적용 | 원래 세션 제거 후에도 재처리 근거 유지. 만료 해시와 검증 완료 작업만 잠금 후 삭제 | D-ACC-34·36 |
