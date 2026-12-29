@@ -47,14 +47,15 @@ public class LoginCitizen {
         if (c.password() == null || c.password().isBlank() || c.password().length() > 64 || c.isAutoLogin() == null)
             throw ACC_INVALID_REQUEST.failure();
         var verified = credentials.verifyCitizen(AccountInputs.login(c.loginId()), c.password());
+        return login(verified, c.isAutoLogin(), () -> {});
+    }
+
+    // F-ACC-02 시민 소셜 로그인도 번호 재인증 확인값과 S2를 공유한다.
+    Result login(SessionStore.Credential verified, boolean autoLogin, Runnable checkUnderLock) {
         var pending = tx.execute(s -> {
             var state = sessions.state(verified, true);
-            if (jdbc.sql(
-                            "SELECT phone_key IS NOT NULL AND verified_at IS NOT NULL FROM citizen_profile WHERE account_id=?")
-                    .param(state.accountId())
-                    .query(Boolean.class)
-                    .optional()
-                    .orElseThrow(ACC_LOGIN_FAILED::failure)) return Optional.<Result>empty();
+            checkUnderLock.run();
+            if (hasPhone(state.accountId())) return Optional.<Result>empty();
             var proof = data.randomToken(32);
             var end = clock.instant().plusSeconds(600);
             jdbc.sql(
@@ -71,7 +72,22 @@ public class LoginCitizen {
                     .update();
             return Optional.of(new Result("PHONE_REQUIRED", null, proof, end));
         });
-        return pending.orElseGet(
-                () -> new Result("LOGGED_IN", issuer.issue(verified, c.isAutoLogin(), null), null, null));
+        return pending.orElseGet(() -> new Result(
+                "LOGGED_IN",
+                issuer.issue(verified, autoLogin, null, () -> {
+                    checkUnderLock.run();
+                    if (!hasPhone(verified.accountId())) throw ACC_SESSION_NOT_ISSUED.failure();
+                }),
+                null,
+                null));
+    }
+
+    private boolean hasPhone(String accountId) {
+        return jdbc.sql(
+                        "SELECT phone_key IS NOT NULL AND verified_at IS NOT NULL FROM citizen_profile WHERE account_id=?")
+                .param(accountId)
+                .query(Boolean.class)
+                .optional()
+                .orElseThrow(ACC_LOGIN_FAILED::failure);
     }
 }

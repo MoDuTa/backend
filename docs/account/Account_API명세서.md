@@ -495,7 +495,7 @@ Content-Type: application/json
 |---|---|---|---|---|
 | 200 | data.result | string | N | `LOGGED_IN` 로그인 완료, `NOT_LINKED` 미연결, `PHONE_REQUIRED` 번호 등록 필요 |
 | 200 | data.session | object | Y | 1.2의 로그인 응답. `LOGGED_IN`일 때만 |
-| 200 | data.rephoneProof | string | Y | 번호 재인증 확인값. `PHONE_REQUIRED`일 때만. 10분(안), 1회 |
+| 200 | data.rephoneProof | string | Y | 번호 재인증 확인값. `PHONE_REQUIRED`일 때만. 10분 미만, 1회 |
 | 200 | data.rephoneProofExpiresAt | string | Y | 확인값 만료 시각 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -545,7 +545,7 @@ Content-Type: application/json
 |---|---|---|---|---|
 | 200 | data.result | string | N | `LOGGED_IN` 로그인, `PHONE_REQUIRED` 전화번호가 떼여 새 번호 인증이 필요(F-ACC-03 A2) |
 | 200 | data.session | object | Y | 1.2의 로그인 응답. `LOGGED_IN`일 때만 |
-| 200 | data.rephoneProof | string | Y | 번호 재인증 확인값. `PHONE_REQUIRED`일 때만. 10분(안), 1회 |
+| 200 | data.rephoneProof | string | Y | 번호 재인증 확인값. `PHONE_REQUIRED`일 때만. 10분 미만, 1회 |
 | 200 | data.rephoneProofExpiresAt | string | Y | 확인값 만료 시각 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -1207,6 +1207,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632902
 |---|---|---|---|
 | 403 | ACC_RECENT_LOGIN_REQUIRED | 로그인한 지 10분이 지남. 다시 로그인한 뒤 연결 | F-ACC-27 E2 |
 | 409 | ACC_ACCOUNT_NOT_ACTIVE | 계정이 정상이 아님(탈퇴 처리 중 등) | F-ACC-27 E2 |
+| 503 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 제공자 설정을 읽지 못함 | F-ACC-27 E1 |
 | 409 | ACC_SOCIAL_LINK_EXISTS | 본인 계정의 같은 제공자에 이미 연결이 있음 | F-ACC-27 E3 |
 
 ```http
@@ -4106,7 +4107,7 @@ Content-Type: application/json
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| body | rephoneProof | string | Y | 번호 재인증 확인값 | 발급 후 10분 미만(안), 1회. 그 계정의 번호가 아직 비어 있어야 함 |
+| body | rephoneProof | string | Y | 번호 재인증 확인값 | 발급 후 10분 미만, 1회. 그 계정의 번호가 아직 비어 있어야 함 |
 | body | newPhone | string | Y | 새 휴대전화 | 국내 휴대전화(010) |
 | body | verificationId | string | Y | CHANGE 목적의 인증 요청 번호 | 이 확인값에 묶인 요청 |
 
@@ -5917,7 +5918,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
 | ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
-| ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·23~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
+| ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·22~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
 | ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
 | ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
 
@@ -5964,6 +5965,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 - 앱 제안. 신규 인증·복구 화면의 일회용 코드 표시, 아이디 입력과 아이디 찾기 화면, `PHONE_REQUIRED` 응답 뒤의 번호 등록 화면, 등록된 번호의 기존 로그인·이관 첫 로그인·아이디 찾기·고객센터 공통 안내 화면을 맞춘다.
 - 12/21에 원천 소유 확인(공개 API 하나, 내부 대조 API 하나, 완료 이벤트 하나)을 없앴다(D-ACC-65). 없앤 번호는 다시 쓰지 않는다.
 - 소셜 가입 API-ACC-07, 아이디·비밀번호 사후 등록 API-ACC-92와 해당 기능 F-ACC-37의 번호는 재사용하지 않는다. 배송기사 정보 수정 API-ACC-37은 유지한다.
+- F-ACC-02 시민 소셜 로그인·F-ACC-27 시민 소셜 계정 연결은 제공자 앱의 선택 개인정보 동의를 끄고 회원 고유번호만 사용한다. 인가 요청마다 PKCE(S256)를 적용한다. 네이버는 [로그인 가이드 3.5](https://developers.naver.com/docs/login/devguide/devguide.md)에 따라 /oauth2 경로와 openid 범위로 요청하고 접근 토큰으로 회원 고유번호만 조회한다. ID 토큰은 사용하거나 보관하지 않는다. 카카오는 [토큰 정보 조회](https://developers.kakao.com/docs/ko/kakaologin/rest-api)로 회원번호를 확인한다. 검증값은 Account가 요청 번호·제공자와 전용 키로 생성하며 앱에는 보내지 않는다. 두 제공자 각각 `moduta.account.social.{kakao,naver}` 아래에 `client-id`, `client-secret`, 등록된 `redirect-uri`를 설정한다. 외부 인증정보와 별도로 전용 검색 키 `moduta.account.protection.social.keys.1`을 두고 양쪽 pod에서 같은 키를 쓴다. 기존 연결 대조값을 전환하지 않고 키를 교체하지 않는다.
 - 적용 전 소셜 전용 회원 수를 확인한다. 대상이 있으면 기존 회원 번호·권리·소셜 연결을 보존하며 자격 등록을 마친 뒤 새 제약을 적용한다. Notification이 SOCIAL_UNLINKED를 적재하는지 검증한 뒤 해제 기능과 EV-ACC-11 발행을 활성화한다.
 - 등록 완료 후 보류되지 않은 첫 로그인 전 회원의 원본 정정은 현재 API-ACC-62의 허용 범위 밖이다. API-ACC-93의 종료 처리를 정정으로 사용하지 않는다. 담당자 협의는 Account 기능명세서 5.2를 따른다.
 
@@ -5983,7 +5985,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | [회귀 시험] 복구 요건을 충족하고 이관 건이 모두 만료되면 `RECOVERED`와 `isMigrationLinked = false`를 반환한다. 이관 완료 통지와 연결 알림은 0건이며 복구 보안 알림은 유지한다. | API-ACC-83, EV-ACC-11·12 | account | API 구현 PR |
 | [회귀 시험] 서울은 만료 시각과 같거나 지났지만 아직 등록 상태이고 대전은 유효할 때, 첫 로그인과 번호 변경 각각 대전만 완료 시각·EV-ACC-12를 남긴다. 서울은 재확인 시 `CLOSED / MIGRATION_CLOSED`다. 개시 전 건은 별도 통지하고 권리 전송은 대기한다. | API-ACC-19·62·82·83·91, EV-ACC-12 | account | API 구현 PR |
 | [회귀 시험] 서울 `LINK_CLOSED` → 대전 `ACCOUNT_PURGED` → 서울 재요청에서 서울의 최초 유형·시각이 같고 계정이 재생성되지 않는다. | API-ACC-93 | account | API 구현 PR |
-| [안] 시민 아이디 형식(영문 소문자로 시작하는 영문 소문자·숫자 5~20자)과 번호 재인증 확인값 유효 10분 | API-ACC-04·06·08·19·91 | 규성, 앱 | 앱 연동 전 |
+| [안] 시민 아이디 형식(영문 소문자로 시작하는 영문 소문자·숫자 5~20자) | API-ACC-04·08·19 | 규성, 앱 | 앱 연동 전 |
 | [안] 번호 변경으로 이관 건을 넘겨받을 때(F-ACC-32 A3, D-ACC-72)의 EV-ACC-12 `previousUserId`와 API-ACC-82·83·91 응답의 `isMigrationLinked` 이름. | API-ACC-62·82·83·91, EV-ACC-12 | 환우 님(integration), 앱 | 이관 연동 시험 전 |
 | [협의 제안] 개인 안내를 볼 수 없는 시민의 문의처는 기존 기관이 공고하고 로그인 후 일반 공지로 보완할지 | API-ACC-78, API-NTF-11·12 | 기존 기관·integration·notification | 종료 안내 전 |
 | EV-ACC-11에 더한 `SOCIAL_UNLINKED`의 문구와 `MIGRATION_LINKED`의 알림함 전용 채널 제안(D-NTF-51) | EV-ACC-11 | 한일 님(notification) | 알림 문구 확정 때 |
