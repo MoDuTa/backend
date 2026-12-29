@@ -8,6 +8,7 @@ moduta:
     topics:
       - asset-changed
       - asset-changed-bulk
+      - breakdown-report-cleared
       - maintenance-center-changed
       - ops-alert-requested
   processed-event:

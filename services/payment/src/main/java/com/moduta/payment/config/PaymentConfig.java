@@ -21,6 +21,7 @@ public class PaymentConfig {
                 ServiceModule.PAYMENT,
                 Map.of(
                         CommonError.INVALID_REQUEST, PaymentErrorCode.PAY_INVALID_INPUT,
+                        CommonError.INVALID_CURSOR, PaymentErrorCode.PAY_CURSOR_INVALID,
                         CommonError.CALLER_NOT_ALLOWED, PaymentErrorCode.PAY_INTERNAL_FORBIDDEN));
     }
 
