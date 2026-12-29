@@ -117,9 +117,13 @@ public class CompleteVisit {
                 select exists (
                     select 1
                       from scan
-                     where visit_id = ? and status = 'PROCESSING'
+                     where visit_id = :visitId and status = 'PROCESSING'
+                ) or exists (
+                    select 1
+                      from not_found_report
+                     where visit_id = :visitId and status = 'PROCESSING'
                 )
-                """).param(visitId).query(Boolean.class).single();
+                """).param("visitId", visitId).query(Boolean.class).single();
         if (hasPendingScan) {
             throw new BusinessException(FOP_SCAN_PENDING);
         }

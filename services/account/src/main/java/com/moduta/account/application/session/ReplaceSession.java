@@ -38,7 +38,8 @@ public class ReplaceSession {
             SessionStore.Credential credential,
             SessionState before,
             SessionStore.Replacement replacement,
-            boolean autoLogin) {
+            boolean autoLogin,
+            Runnable checkUnderLock) {
         try {
             if (!cache.prepare(before.accountId(), before.recordNo() + 1)) return false;
         } catch (DataAccessException ex) {
@@ -48,6 +49,7 @@ public class ReplaceSession {
             var locked = state(credential, true);
             if (locked.recordNo() != before.recordNo() || locked.sessionVersion() != before.sessionVersion())
                 return false;
+            checkUnderLock.run();
             termination.ended(locked, clock.instant(), "NEW_LOGIN");
             if (autoLogin) store.replace(locked, replacement, true);
             else store.replace(locked, replacement);

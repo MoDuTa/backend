@@ -60,9 +60,9 @@
 | F-FOP-09 2시간 정기 작업 업데이트 · 10분 실시간 재고·점검 자전거·신고 비교 · OR-Tools 최적화 | EV-PRD-02 수신(2시간 경계(안)), EV-PRD-03 수신(10분(안)) | `center_state.last_policy_seq`가 받은 정책 순번보다 작을 때만 반영. 판단은 `judgment_round`의 (센터 번호, 회차)를 먼저 넣은 쪽만 진행(D-FOP-13) | E1 같거나 오래된 순번·다른 계획의 목표·끝난 유효 구간은 버림. E6 다른 pod가 잡은 회차는 끝냄. E7 `정책 미적용` 대여소는 재고 기준만 저장 |
 | F-FOP-09 (같은 기능) · 수신 마감 | 스케줄. 10분 경계 + 2분(안). prediction이 경계 시각에 입력을 모아 AI를 부르므로 목표는 경계 뒤 수십 초~1분 남짓에 온다(Prediction D-PRD-19) | 같은 `judgment_round` 유일 제약. 이번 회차의 이벤트가 온 센터와 모두 `정책 미적용`인 센터는 건너뜀 | E4 기존 규칙으로 판단하고 `LEGACY_RULE`·`TARGET_LATE`로 기록. E5 재고 기준이 없으면 Prediction F-PRD-06 계획 최신 상태 제공을 한 번 묻고, 없으면 `HOLD`·`BASIS_MISSING`. 지자체 재배치 출발 시간이 미설정(0개)이면 자동 배차를 보류하고 `HOLD`·`DEPARTURE_TIME_MISSING`으로 기록(D-FOP-37) |
 | F-FOP-09 (같은 기능) · 계기별 재계산 | API-FOP-20·21·24·29·42의 성공, 스캔의 거치 거절 취소(API-FOP-27) | `center_state.recalc_requested_seq`만 올리고, 편성 저장은 `plan_version` 조건을 건 갱신이 1행일 때만 | E2 업무 중 기사가 없으면 미배정(`NO_DRIVER`). E3 조회·계산 실패나 계획 버전 충돌이면 기존 계획 유지. 놓친 요청은 다음 10분 판단이 반영 |
-| F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 · 운영 종료 반영 | EV-TNT-02 수신(`changeType`이 `APPLY`이고 `operationStatus`가 `ENDED`) | `tenant_snapshot.applied_no`가 받은 현재 적용 번호보다 작을 때만 세션 종료·`예정 작업` 방문 취소·`closure_handover` 생성. `처리 중` 스캔이 있는 `예정 작업` 방문은 그 스캔을 정리할 때 닫음(D-FOP-35). 종료 반영 뒤 확정된 수거도 `closure_handover`에 넣음. `작업 중` 방문은 취소하지 않고, 미확정 스캔이 없으면 같은 트랜잭션에서, 있으면 마지막 스캔이 정리될 때(즉시 응답, 재확인, 30초 자동 확인 모두) `status = 'WORKING'` 조건을 건 갱신으로 완료로 닫고 EV-FOP-01을 넣음(D-FOP-29) | E2 이미 처리한 이벤트는 0행. E3 예정 등록·교체·취소는 사본의 예정과 하차 안내만 바꿈. E4 정리 확인에서 놓친 것을 알면 Tenant F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))으로 채움 |
+| F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 · 운영 종료 반영 | EV-TNT-02 수신(`changeType`이 `APPLY`이고 `operationStatus`가 `ENDED`) | `tenant_snapshot.applied_no`가 받은 현재 적용 번호보다 작을 때만 세션 종료·`예정 작업` 방문 취소·`closure_handover` 생성(`driver` → `visit` → `tenant_snapshot` 순서로 잠금). `처리 중` 스캔이 있는 `예정 작업` 방문은 그 스캔을 정리할 때 닫음(D-FOP-35). 종료 반영 뒤 확정된 수거도 `closure_handover`에 넣고, 반대로 지연 확정된 거치·센터 하차·센터 입고는 `WAITING` 인계 행을 삭제하며, 점검 거절·고장 발견으로 고장 재분류되면 `WAITING` 인계 행의 `load_type`을 `BROKEN`으로 맞추고 `action`·`unload_request_id`를 비움. `작업 중` 방문은 취소하지 않고, 미확정 스캔이 없으면 같은 트랜잭션에서, 있으면 마지막 스캔이 정리될 때(즉시 응답, 재확인, 30초 자동 확인 모두) `status = 'WORKING'` 조건을 건 갱신으로 완료로 닫고 EV-FOP-01을 넣음(D-FOP-29) | E2 이미 처리한 이벤트는 0행. E3 예정 등록·교체·취소는 사본의 예정과 하차 안내만 바꿈. E4 정리 확인에서 놓친 것을 알면 Tenant F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))으로 채움 |
 | F-FOP-10 (같은 기능) · 기사 재개 반영 | EV-ACC-05 수신 | `driver.account_version`이 받은 버전보다 작고, 받은 `lastResumedStopRequestId`(마지막으로 재개한 중지 요청 번호)가 `stop_request_id`와 같을 때만 잠금 해제 | E2 버전이 오래됐거나 번호가 다르면 잠금을 그대로 둠 |
-| F-FOP-11 미확정 QR 스캔 자동 확인 및 기준 사본 동기화 · 30초 자동 확인 | 스케줄. 30초 주기, 생성 뒤 15초(안)가 지난 `처리 중` 스캔 최대 100건(안) | `scan.status = 'PROCESSING'` 조건을 건 갱신이 1행인 pod만 적재량·방문·이벤트를 반영(D-FOP-14). rental은 같은 스캔 고유값에 처음 결과를 답함 | E1 rental 장애면 그 건만 `처리 중`으로 두고 다음 주기에 다시 |
+| F-FOP-11 미확정 QR 스캔 자동 확인 및 기준 사본 동기화 · 30초 자동 확인 | 스케줄. 30초 주기, 생성 뒤 15초(안)가 지난 `처리 중` 스캔 최대 100건(안) | `scan.status = 'PROCESSING'` 조건을 건 갱신이 1행인 pod만 적재량·방문·이벤트와 운영 종료 뒤 `closure_handover` 등록·`WAITING` 행 삭제·`load_type` 동기화를 반영(D-FOP-14·29). rental은 같은 스캔 고유값에 처음 결과를 답함 | E1 rental 장애면 그 건만 `처리 중`으로 두고 다음 주기에 다시 |
 | F-FOP-11 (같은 기능) · 사본 반영 | EV-STN-01, EV-BIK-02, EV-ACC-05, EV-TNT-02 수신 | 사본마다 버전이 더 큰 것만 반영(5장) | E2 같거나 오래된 버전은 덮어쓰지 않음 |
 | F-FOP-11 (같은 기능) · 하루 한 번 사본 대조 | 스케줄. 하루 1회. 대여소·정비센터·배송기사·지자체를 같은 실행에서 대조(D-FOP-17) | `copy_sync.last_run_on`을 오늘로 바꾸는 갱신이 1행인 pod만 대조. 두 번 돌아도 버전 비교로 결과가 같음 | E3 응답이 없으면 기존 사본을 두고 `resume_cursor`의 구간부터 다시 |
 | EV-FOP-01~03 발행 | 업무 변경과 같은 트랜잭션의 `outbox_event` | `FOR UPDATE SKIP LOCKED`(공통 규격 10장) | 공통 규격 4.3의 재시도와 실패 토픽 |
@@ -728,7 +728,7 @@ X-Tenant-ID: 001
 | 409 | FOP_DRIVER_NOT_WORKING | 대상 기사가 다른 센터이거나 `비활성` | F-FOP-03 E1 |
 | 409 | FOP_LOAD_LIMIT_EXCEEDED | 대상 기사의 적재 한도(15대)를 넘음 | F-FOP-03 E1 |
 | 409 | FOP_VISIT_WORKING_PROTECTED | 이미 `작업 중`인 방문의 작업을 바꾸려 함 | F-FOP-03 E1 |
-| 409 | FOP_SCAN_PENDING | 그 방문에 `처리 중` 스캔이 남음 | F-FOP-03 E1, D-FOP-35 |
+| 409 | FOP_SCAN_PENDING | 그 방문에 `처리 중` 스캔이나 미발견 보고가 남음 | F-FOP-03 E1, D-FOP-35 |
 | 409 | FOP_REPORT_NOT_ASSIGNABLE | report가 `isEligible` false로 답함(신고 없음, 처리 중 아님, 회수 필요 결정 아님) 또는 신고의 자전거가 요청과 다름 | F-FOP-03 E2 |
 | 503 | FOP_REPORT_UNAVAILABLE | report 응답 없음. 배정하지 않음 | F-FOP-03 E2 |
 | 409 | FOP_TASK_CHANGED | 읽은 순서 뒤에 배정이 바뀌었거나 계획 버전이 겹침. 다시 조회 후 시도 | F-FOP-09 E3, NF-FOP-06 |
@@ -1125,7 +1125,7 @@ Content-Type: application/json
 |---|---|---|---|
 | 404 | FOP_SESSION_NOT_FOUND | 본인의 세션이 아님 | F-FOP-05 입력 |
 | 409 | FOP_VISIT_NOT_COMPLETED | `대여소 작업 완료`를 누르지 않은 `작업 중` 방문이 남음 | F-FOP-05 E2 |
-| 409 | FOP_SCAN_PENDING | 응답 확인 중인 `처리 중` 스캔이 남음 | F-FOP-05 E2 |
+| 409 | FOP_SCAN_PENDING | 응답 확인 중인 `처리 중` 스캔이나 미발견 보고가 남음 | F-FOP-05 E2 |
 
 ```http
 POST /driver/field-ops/sessions/end HTTP/1.1
@@ -1302,7 +1302,7 @@ Content-Type: application/json
 | 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음 | F-FOP-06 사전 조건 |
 | 404 | FOP_VISIT_NOT_FOUND | 없거나 본인 배정이 아닌 방문 | F-FOP-06 E1 |
 | 409 | FOP_VISIT_NOT_PLANNED | 이미 `작업 중`·`완료`·`취소`된 방문이거나 대여소(`STATION`) 방문이 아님. 방문 순서를 새로 고침 | F-FOP-06 E1 |
-| 409 | FOP_SCAN_PENDING | 이 방문에 `처리 중` 스캔이 남음 | F-FOP-06 E1, D-FOP-35 |
+| 409 | FOP_SCAN_PENDING | 이 방문에 `처리 중` 스캔이나 미발견 보고가 남음 | F-FOP-06 E1, D-FOP-35 |
 
 ```http
 POST /driver/field-ops/visits/0193d4e7-1da0-7fa4-a501-f4c7b1632071/skip HTTP/1.1
@@ -1420,7 +1420,7 @@ X-Tenant-ID: 001
 | 200 | data.failCode | string | Y | 실패 사유. 실패일 때만 |
 | 200 | data.rentalStationStatus | string | Y | `STATION_NOT_OPERATING`일 때 rental이 `stationStatus`로 답한 대여소 운영 상태(WAIT_INSTALL, PAUSED, CLOSED). rental 사본에 없는 대여소는 WAIT_INSTALL |
 | 200 | data.loadType | string | Y | 확정 뒤 이 자전거의 적재 구분. NORMAL, BROKEN. 미확정(`PROCESSING`)·실패(`FAILED`)이거나 적재와 무관하면 null |
-| 200 | data.isInspection | boolean | N | 수거 응답이 점검이어서 고장 적재로 실었으면 true. 정상 재배치 실적에서 뺌 |
+| 200 | data.isInspection | boolean | N | 수거·회수 응답이 점검이면 true. 정상 수거가 점검이면 고장 적재로 싣고 정상 재배치 실적에서 뺌 |
 | 200 | data.isReclassified | boolean | N | 점검 거절로 정상 적재를 고장으로 바꿨으면 true |
 | 200 | data.visitId | string | Y | 방문 번호 |
 | 200 | data.visitStatus | string | Y | 스캔 뒤 방문 상태. 첫 QR이 확정되면 WORKING, 거치 거절로 취소했으면 CANCELED |
@@ -1504,7 +1504,7 @@ Content-Type: application/json
 | 403 | FOP_BIKE_OTHER_TENANT | 다른 지자체의 자전거 | F-FOP-07 E1 |
 | 404 | FOP_VISIT_NOT_FOUND | 본인의 방문이 아니거나 대여소·센터가 방문과 다름 | F-FOP-07 E1 |
 | 409 | FOP_VISIT_CANCELED | 첫 QR 전에 취소된 방문 | S1 E2, F-FOP-07 E1 |
-| 409 | FOP_OTHER_VISIT_WORKING | 다른 대여소의 `작업 중` 방문이 완료되지 않았거나 다른 방문에 `처리 중` 스캔이 남아 있음 | S1 E2, F-FOP-07 E2 |
+| 409 | FOP_OTHER_VISIT_WORKING | 다른 대여소의 `작업 중` 방문이 완료되지 않았거나 다른 방문에 `처리 중` 스캔이 남아 있음(FIRST_DOCK은 같은 대여소의 `처리 중` 스캔은 막지 않음) | S1 E2, F-FOP-07 E2 |
 | 409 | FOP_BROKEN_BIKE_NOT_DEPLOYABLE | 고장으로 실린 자전거를 일반 대여소에 배치(NORMAL_DEPLOY·FIRST_DOCK)하려 함. 센터 하차를 안내 | F-FOP-07 E2 |
 | 409 | FOP_BIKE_NOT_CARRIED | NORMAL_DEPLOY·CENTER_UNLOAD인데 본인이 실은 정상 자전거가 아님 | F-FOP-07 기본 흐름 2, R-FOP-03 |
 | 409 | FOP_CENTER_MISMATCH | 소속 센터가 아닌 곳에서 CENTER_UNLOAD | F-FOP-07 A1 |
@@ -1629,7 +1629,7 @@ Content-Type: application/json
 |---|---|---|---|
 | 404 | FOP_VISIT_NOT_FOUND | 없거나 본인 배정이 아닌 방문 | F-FOP-07 입력 |
 | 409 | FOP_VISIT_NOT_WORKING | `작업 중`이 아닌 방문(첫 QR 전이거나 취소·건너뜀) | F-FOP-07 기본 흐름 4 |
-| 409 | FOP_SCAN_PENDING | 이 방문에 `처리 중` 스캔이 남음. 스캔 확정 뒤 다시 | F-FOP-07 E3 |
+| 409 | FOP_SCAN_PENDING | 이 방문에 `처리 중` 스캔이나 미발견 보고가 남음. 확정 뒤 다시 | F-FOP-07 E3 |
 
 ```http
 POST /driver/field-ops/visits/0193d4e7-1da0-7fa4-a501-f4c7b1632071/complete HTTP/1.1
@@ -1675,7 +1675,7 @@ X-Tenant-ID: 001
 | 409 | FOP_VISIT_CANCELED | 첫 QR 전에 취소된 방문 | S1 E2, F-FOP-08 E1 |
 | 409 | FOP_OTHER_VISIT_WORKING | 다른 대여소의 `작업 중` 방문이 완료되지 않음 | S1 E2, F-FOP-08 E1 |
 | 409 | FOP_LOAD_LIMIT_EXCEEDED | 정상 + 고장 + 처리 중이 15대를 넘음 | S1 E2, F-FOP-08 E1 |
-| 409 | FOP_BIKE_SCAN_PENDING | 같은 자전거의 다른 스캔이 `처리 중` | S1 E2(중복 위험) |
+| 409 | FOP_BIKE_SCAN_PENDING | 같은 자전거의 다른 스캔이나 미발견 보고가 `처리 중` | S1 E2(중복 위험) |
 | 409 | FOP_SCAN_KEY_CONFLICT | 같은 `scanId`로 다른 내용을 보냄 | S1 E2(중복 위험) |
 | 200 | (응답 값) status=FAILED | 회수할 수 없는 이용 상태(대여 중·임시잠금·정비 중) 등 rental의 미반영 실패 | F-FOP-08 E1, S1 E3 |
 | 200 | (응답 값) status=PROCESSING | rental 응답 없음 | S1 E3 |
@@ -1730,6 +1730,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | FOP_INVALID_INPUT | 형식 오류이거나 DIRECT_INTAKE인데 트럭에 실려 있는 자전거(트럭 적재 자전거는 CENTER_INTAKE 사용) | F-FOP-08 A3 |
 | 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음 | S1 E2 |
 | 403 | FOP_BIKE_OTHER_TENANT | 다른 지자체의 자전거 | F-FOP-08 E1 |
 | 409 | FOP_CENTER_MISMATCH | 소속 지자체의 센터가 아니거나 기사의 소속 센터가 아님 | F-FOP-08 E2 |
@@ -1778,7 +1779,7 @@ Content-Type: application/json
 
 - POST `/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found` · F-FOP-08 (같은 기능, A1) · D-FOP-06·18
 - 배정된 대여소나 대여소 밖 현장에서 회수 대상 자전거를 찾지 못했을 때 자전거마다 보낸다. 미발견 기록을 `처리 중`으로 먼저 저장하고 Rent F-RNT-24 현장 작업 반영(회수 실패 신고, API-RNT-36)에 미발견 번호를 보고 번호 `failureReportId`로 보낸다. rental이 장기 미회수 표시 Y를 반영하면 `장기 미회수 반영 완료`로 바꾸고 같은 트랜잭션에서 관리자 참고 알림(EV-FOP-03)을 기록한다. 그 자전거를 방문의 회수 목록에서 빼고, 남은 작업이 없으면 방문을 닫은 뒤 재최적화를 요청한다.
-- `Idempotency-Key`를 미발견 기록에 저장한다. 같은 기사의 같은 키는 미발견 번호를 새로 만들지 않고 저장된 결과를 답하며, `PROCESSING`이면 rental에 같은 번호로 한 번 다시 확인한다. 30초 자동 확인의 대상이 아니다.
+- `Idempotency-Key`를 미발견 기록과 요청 키 매핑(`not_found_request_key`)에 저장한다. 같은 기사의 같은 키는 미발견 번호를 새로 만들지 않고 저장된 결과를 답하며, `PROCESSING`이면 rental에 같은 번호로 한 번 다시 확인한다. 최초 요청 키를 잃어 새 키로 다시 요청하더라도 같은 기사·방문·자전거에 `PROCESSING` 보고가 남아 있으면 새 번호를 만들지 않고 복구 키도 같은 미발견 번호에 연결해 저장한 뒤 저장된 미발견 번호와 보고 시각으로 rental을 다시 확인한다. 따라서 원래 키와 복구 키 모두 재전송 시 저장된 결과를 답하고 키별 내용 충돌을 검증한다. 30초 자동 확인의 대상이 아니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1802,7 +1803,7 @@ Content-Type: application/json
 | 404 | FOP_VISIT_NOT_FOUND | 없거나 본인 배정이 아닌 방문 | F-FOP-08 입력 |
 | 404 | FOP_TASK_BIKE_NOT_FOUND | 그 방문의 회수 대상 자전거가 아님 | F-FOP-08 입력 |
 | 409 | FOP_BIKE_ALREADY_RECOVERED | 이미 회수 스캔을 마친 자전거 | F-FOP-08 E3 |
-| 409 | FOP_BIKE_SCAN_PENDING | 그 자전거의 `처리 중` 스캔이 남음 | F-FOP-08 E3 |
+| 409 | FOP_BIKE_SCAN_PENDING | 그 자전거의 `처리 중` 스캔이나 다른 방문·기사의 `처리 중` 미발견 보고가 남음 | F-FOP-08 E3 |
 | 409 | FOP_IDEMPOTENCY_CONFLICT | 같은 키로 다른 내용을 보냄 | 공통 규격 3장 |
 | 200 | (응답 값) status=FAILED | rental이 미반영 실패로 답함. 다시 시도 안내 | F-FOP-08 E4 |
 | 200 | (응답 값) status=PROCESSING | rental 응답 없음. 한 번 다시 확인한 뒤에도 모르면 미확정으로 둠 | F-FOP-08 E4 |
@@ -1900,7 +1901,7 @@ X-Tenant-ID: 001
 
 - POST `/central/field-ops/handovers` · F-FOP-10 (같은 기능, 제공 범위 '종료 후 인계 확인', 흐름 2~4) · D-FOP-09·17·20
 - 중앙 MASTER가 남은 자전거 한 대의 센터 인계 증빙을 확인한다. field-ops는 확인자와 시각을 기록한 뒤 Rent F-RNT-24 현장 작업 반영으로 정상 자전거는 센터 하차, 고장 자전거는 먼저 발급한 입고 번호로 정비센터 입고를 요청한다. 정상 자전거의 하차가 점검으로 거절되면 고장 입고로 바꾼다. 입고가 확정되면 같은 입고 번호로 EV-FOP-02를 한 번 기록한다. 증빙과 rental 반영이 모두 확인된 자전거만 적재 목록에서 뺀다.
-- 멱등 기준은 종료 확정 번호와 자전거 식별번호다. `DONE`인 건은 저장된 결과를 답한다. `PROCESSING`(응답 유실)인 건은 같은 작업 번호·입고 번호로 다시 확인한다. `WAITING`이고 rental이 최종 거절한 건은 원인을 바로잡은 뒤 다시 보내면 새 작업 번호·입고 번호로 요청한다(E5, D-FOP-36).
+- 멱등 기준은 종료 확정 번호와 자전거 식별번호다. 그 자전거에 `처리 중` 스캔이 남아 있으면 스캔이 정리될 때까지 인계 확인을 받지 않는다(`FOP_BIKE_SCAN_PENDING`). `DONE`인 건은 저장된 결과를 답한다. `PROCESSING`(응답 유실)인 건은 같은 작업 번호·입고 번호로 다시 확인한다. `WAITING`이고 rental이 최종 거절한 건은 원인을 바로잡은 뒤 다시 보내면 새 작업 번호·입고 번호로 요청한다(E5, D-FOP-36).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1926,6 +1927,7 @@ X-Tenant-ID: 001
 | 409 | FOP_CLOSURE_NOT_APPLIED | 운영 종료가 적용 확정되지 않았거나 종료 확정 번호가 사본과 다름 | F-FOP-10 E3, 제공 범위 기준 |
 | 404 | FOP_HANDOVER_NOT_FOUND | 그 종료 확정 번호의 잔여 목록에 없는 자전거 | F-FOP-10 제공 범위 기준 |
 | 404 | FOP_CENTER_NOT_FOUND | 이 지자체의 센터가 아님 | F-FOP-10 제공 범위 기준 |
+| 409 | FOP_BIKE_SCAN_PENDING | 그 자전거의 `처리 중` 스캔이 남아 있음. 스캔이 정리된 뒤 다시 확인 | F-FOP-10 흐름 2 |
 | 400 | FOP_EVIDENCE_REQUIRED | 인계 증빙이 비어 있음 | F-FOP-10 E5 |
 | 200 | (응답 값) status=PROCESSING·WAITING | 상태 불일치나 응답 유실. 잔여로 유지 | F-FOP-10 E5 |
 
@@ -2512,7 +2514,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | FOP_VISIT_NOT_PLANNED | 409 | 건너뛸 수 없는 방문입니다. 방문 순서를 새로 고쳐 주세요. | API-FOP-24 F-FOP-06 E1 | 새로 고침 뒤 |
 | FOP_VISIT_CANCELED | 409 | 취소된 대여소입니다. 다음 목적지로 이동해 주세요. | API-FOP-26·27 S1 E2·F-FOP-07 E1 · API-FOP-30 F-FOP-08 E1 | 안 함 |
 | FOP_OTHER_VISIT_WORKING | 409 | 이전 대여소 작업이 완료되었나요? 완료한 뒤 스캔해 주세요. | API-FOP-26·27 S1 E2·F-FOP-07 E2 · API-FOP-30·31 F-FOP-08 E1 | 이전 방문 완료 뒤 |
-| FOP_BIKE_SCAN_PENDING | 409 | 이 자전거의 스캔을 확인하고 있습니다. | API-FOP-26·27·28·30·31 S1 E2 · API-FOP-32 F-FOP-08 E3 | 확정 뒤 |
+| FOP_BIKE_SCAN_PENDING | 409 | 이 자전거의 스캔을 확인하고 있습니다. | API-FOP-26·27·28·30·31 S1 E2 · API-FOP-32 F-FOP-08 E3 · API-FOP-34 F-FOP-10 | 확정 뒤 |
 | FOP_SCAN_KEY_CONFLICT | 409 | 스캔 정보가 맞지 않습니다. 다시 스캔해 주세요. | API-FOP-26·27·28·30·31 S1 E2 | 새 스캔으로 |
 | FOP_BROKEN_BIKE_NOT_DEPLOYABLE | 409 | 고장 자전거는 대여소에 배치할 수 없습니다. 센터에 하차해 주세요. | API-FOP-27 F-FOP-07 E2 | 안 함 |
 | FOP_BIKE_NOT_CARRIED | 409 | 싣고 있는 자전거가 아닙니다. | API-FOP-27 F-FOP-07 기본 흐름 2 · API-FOP-31 F-FOP-08 E2 | 안 함 |

@@ -27,6 +27,21 @@ class MigrationRequestTest {
     TransactionTemplate transaction;
 
     @Test
+    @DisplayName("F-ACC-24·29 한국 시각 2월 29일 개시는 1년·3년 뒤 2월 28일 같은 시각부터 차단한다")
+    void retentionBoundary() {
+        assertThat(jdbc.sql("""
+            WITH input AS (SELECT timestamptz '2024-02-29 00:01:02+09' AS opened),
+                 deadlines AS (SELECT opened,migration_deadline(opened,1) AS one_year,migration_deadline(opened,3) AS three_years FROM input)
+            SELECT one_year=timestamptz '2025-02-28 00:01:02+09' AND three_years=timestamptz '2027-02-28 00:01:02+09'
+              AND migration_link_allowed(opened,1,one_year-interval '1 microsecond')
+              AND NOT migration_link_allowed(opened,1,one_year)
+              AND migration_link_allowed(opened,3,one_year) AND NOT migration_link_allowed(opened,3,three_years)
+              AND NOT migration_link_allowed(opened,NULL,opened) AND migration_link_allowed(NULL,1,opened)
+            FROM deadlines
+            """).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
     @DisplayName("F-ACC-02 시민 소셜 로그인은 가입 증표와 전화번호 인증을 만들 수 없고 정상 시민은 자체 자격이 필요하다")
     void socialIsNotASignupFlow() {
         assertThatThrownBy(() -> jdbc.sql(

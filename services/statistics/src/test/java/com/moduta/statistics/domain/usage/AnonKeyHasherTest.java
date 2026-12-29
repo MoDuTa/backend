@@ -26,13 +26,11 @@ class AnonKeyHasherTest {
     }
 
     @Test
-    @DisplayName("D-STT-07 솔트가 없거나 32바이트 Base64가 아니면 해시 생성을 차단한다")
+    @DisplayName("D-STT-07 솔트가 없거나 32바이트 Base64가 아니면 생성 시점에 즉시 실패한다")
     void rejectsMissingOrInvalidSalt() {
-        assertThatThrownBy(() -> new AnonKeyHasher(null).hash("user-001")).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> new AnonKeyHasher("   ").hash("user-001")).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> new AnonKeyHasher("c2hvcnQ=").hash("user-001"))
-                .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> new AnonKeyHasher("not-base64!!!").hash("user-001"))
-                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new AnonKeyHasher(null)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new AnonKeyHasher("   ")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new AnonKeyHasher("c2hvcnQ=")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new AnonKeyHasher("not-base64!!!")).isInstanceOf(IllegalStateException.class);
     }
 }

@@ -16,8 +16,12 @@ import com.moduta.fieldops.application.route.GetDriverRoute;
 import com.moduta.fieldops.application.route.SkipVisit;
 import com.moduta.fieldops.application.route.UpdateDriverLocation;
 import com.moduta.fieldops.application.scan.ReportFaultFound;
+import com.moduta.fieldops.application.scan.ReportNotFound;
+import com.moduta.fieldops.application.scan.ScanCenterIntake;
 import com.moduta.fieldops.application.scan.ScanDock;
 import com.moduta.fieldops.application.scan.ScanPickup;
+import com.moduta.fieldops.application.scan.ScanRecover;
+import com.moduta.fieldops.application.scan.dto.NotFoundCommand;
 import com.moduta.fieldops.application.scan.dto.ScanCommand;
 import com.moduta.fieldops.application.session.EndSession;
 import com.moduta.fieldops.application.session.GetDriverHome;
@@ -30,8 +34,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-/** F-FOP-05·06·07 배송기사 홈·업무 세션·추천 동선·재배치 QR 스캔. */
-@Tag(name = "Driver Field-Ops", description = "배송기사 홈·업무 세션·추천 동선·재배치 QR 스캔 (F-FOP-05~07)")
+/** F-FOP-05·06·07·08 배송기사 홈·업무 세션·추천 동선·재배치·회수 QR 스캔. */
+@Tag(name = "Driver Field-Ops", description = "배송기사 홈·업무 세션·추천 동선·재배치·회수 QR 스캔 (F-FOP-05~08)")
 @RestController
 @RequestMapping("/driver/field-ops")
 @RequiredArgsConstructor
@@ -50,6 +54,9 @@ public class FieldOpsDriverController {
     private final ScanPickup scanPickup;
     private final ScanDock scanDock;
     private final ReportFaultFound reportFaultFound;
+    private final ScanRecover scanRecover;
+    private final ScanCenterIntake scanCenterIntake;
+    private final ReportNotFound reportNotFound;
 
     @Operation(summary = "API-FOP-19 홈 조회와 세션 복원", description = "활성 업무 세션, 소속 센터, 적재량, 당일 실적, 다음 추천 방문을 조회한다.")
     @GetMapping("/home")
@@ -135,6 +142,40 @@ public class FieldOpsDriverController {
     public ApiResponse<Completed> complete(CurrentUser user, @PathVariable String visitId) {
         authorize(user);
         return ApiResponse.of(mapper.toResponse(completeVisit.execute(user.userId(), visitId)));
+    }
+
+    @Operation(summary = "API-FOP-30 고장·신고 회수 스캔", description = "대여소 또는 대여소 밖 수동 배정 위치의 회수 대상 자전거를 QR 스캔해 적재한다.")
+    @PostMapping("/scans/recover")
+    public ApiResponse<Scan> recover(CurrentUser user, @RequestBody DriverRequest.Scan request) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(scanRecover.execute(toScanCommand(user.userId(), request))));
+    }
+
+    @Operation(
+            summary = "API-FOP-31 소속 센터 하차(고장 입고)와 센터 직접 입고 스캔",
+            description = "본인 트럭의 고장 자전거 하차 또는 소속 센터 미배치 점검 자전거 직접 입고를 처리하고 EV-FOP-02를 기록한다.")
+    @PostMapping("/scans/center-intake")
+    public ApiResponse<Scan> centerIntake(CurrentUser user, @RequestBody DriverRequest.Scan request) {
+        authorize(user);
+        return ApiResponse.of(mapper.toResponse(scanCenterIntake.execute(toScanCommand(user.userId(), request))));
+    }
+
+    @Operation(
+            summary = "API-FOP-32 자전거별 미발견 보고",
+            description = "배정된 현장에서 회수 대상 자전거를 찾지 못했을 때 장기 미회수 전환을 요청하고 관리자 참고 알림(EV-FOP-03)을 기록한다.")
+    @PostMapping("/visits/{visitId}/bikes/{bikeNo}/not-found")
+    public ApiResponse<NotFound> notFound(
+            CurrentUser user,
+            @RequestHeader(value = "Idempotency-Key", required = false) @Nullable String idempotencyKey,
+            @PathVariable String visitId,
+            @PathVariable String bikeNo,
+            @RequestBody DriverRequest.NotFound request) {
+        authorize(user);
+        if (idempotencyKey == null || request.memo() == null) {
+            throw new BusinessException(FOP_INVALID_INPUT);
+        }
+        return ApiResponse.of(mapper.toResponse(reportNotFound.execute(
+                new NotFoundCommand(user.userId(), idempotencyKey, visitId, bikeNo, request.memo()))));
     }
 
     private static ScanCommand toScanCommand(String driverId, DriverRequest.Scan req) {

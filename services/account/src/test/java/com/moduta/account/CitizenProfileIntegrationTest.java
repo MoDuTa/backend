@@ -252,8 +252,8 @@ class CitizenProfileIntegrationTest {
             VALUES ('second','001',?,'다온자전거','ref','DONE','1')
             """).param(org).update();
         jdbc.sql("""
-            INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key)
-            VALUES ('second','001','OTHER',repeat('e',64))
+            INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key,retention_years,retention_final_id,retention_previous_id,retention_source_version)
+            VALUES ('second','001','OTHER',repeat('e',64),3,'f1','roster','v1')
             """).update();
         jdbc.sql("""
             INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_version,identity_key,identity_key_version,result,input_hash)
