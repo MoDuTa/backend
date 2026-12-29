@@ -171,12 +171,12 @@ erDiagram
 
 그림에는 PK, FK, 상태 컬럼만 넣었습니다. 대여 요청·대여·신고·이관 대여는 자전거와 대여소를 번호로만 가리키고 FK를 걸지 않습니다. 사본이 늦게 오거나 다시 맞춰지는 동안에도 대여 기록이 막히지 않아야 하기 때문입니다. FK는 rental이 직접 만드는 행 사이(대여 요청 → 대여 → 요금·종료 기록)와 사본 안(대여소 → 비콘)에만 있습니다.
 
-### 1.2 중앙 rental · 테이블 8개
+### 1.2 중앙 rental · 테이블 9개
 
 | 묶음 | 테이블 | 다루는 기능 |
 |---|---|---|
 | 자리와 요금 | `user_slot`, `slot_release`, `rental_fee_state`, `withdrawal_lock` | 이용자 선점 자리와 반영 대기 요금(F-RNT-33), 탈퇴 잠금(F-RNT-27) |
-| 이용 내역 | `ride_history`, `ride_fee_history`, `ride_report_history`, `handover_verification` | 중앙 이용 내역과 철거 전 보존(F-RNT-34), 이용 내역 조회(F-RNT-11) |
+| 이용 내역 | `ride_history`, `ride_fee_history`, `ride_report_history`, `handover_verification`, `handover_digest` | 중앙 이용 내역과 철거 전 보존(F-RNT-34), 이용 내역 조회(F-RNT-11) |
 
 ```mermaid
 erDiagram
@@ -213,6 +213,13 @@ erDiagram
         varchar prev_tenant_id PK
         bigint end_applied_no PK
         integer verify_round PK
+    }
+    handover_digest {
+        varchar prev_tenant_id PK
+        bigint end_applied_no PK
+        integer verify_round PK
+        timestamptz base_at PK
+        varchar ride_id PK
     }
 ```
 
@@ -270,6 +277,7 @@ erDiagram
 | `ride_fee_history` | 철거 전 보존으로 넘겨받은 차수별 요금 정정 이력 | 중앙 이용 내역(요금 정정 이력) | `central_rental` | 철거한 지자체의 대여 수 × 평균 차수 |
 | `ride_report_history` | 철거 전 보존으로 넘겨받은 이용자 신고와 처리 결과 | 중앙 이용 내역(신고와 처리 결과) | `central_rental` | 철거한 지자체의 신고 수 |
 | `handover_verification` | 철거 전 상세 인수의 검증 기록 | 철거 전 인수 검증 | `central_rental` | 철거한 지자체 수 × 검증 차수 |
+| `handover_digest` | 인수 검증에서 나눠 받은 원본의 번호와 최종 차수 | 철거 전 인수 검증(나눠 받은 원본의 번호와 최종 차수) | `central_rental` | 검증 중인 지자체의 대여 수. 대조를 확정하면 0 |
 
 실제 숫자는 이용 규모 가정이 정해지면 채웁니다(7장).
 
@@ -1886,11 +1894,51 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 그 지자체에 `end_applied_no`가 다른 행이 이미 있으면 보존과 검증을 거절합니다(`RNT_HANDOVER_NOT_READY`, D-RNT-200).
 
+**대조의 확정(D-RNT-208~210).** 마지막 묶음은 아래 순서로 처리합니다.
+
+1. 마지막 묶음도 `handover_digest`(3.44)에 넣고 커밋합니다.
+2. 새 트랜잭션을 REPEATABLE READ로 엽니다. 기본값(READ COMMITTED)은 문장마다 다른 시점을 보므로, 건수와 조회 결과 사이에 탈퇴가 끼어들 수 있습니다.
+3. 그 차수가 그사이 확정됐는지 이 트랜잭션에서 다시 확인합니다. 확정됐으면 이미 확정한 차수로 다시 온 요청과 같게 답합니다. 이 확인이 없으면 앞 요청이 확정하면서 묶음을 지운 뒤라, 4번에서 묶음이 빠진 것으로 잘못 봅니다. 확정되지 않았는데 그 지자체에 `switched_at`이 있는 행이 있으면 되돌리고 `RNT_HANDOVER_SWITCHED`로 거절합니다(D-RNT-210).
+4. 요청과 `base_at`이 같은 `handover_digest`의 행을 셉니다. `source_count`와 다르면 되돌리고 400으로 답합니다. 넣어 둔 묶음은 그대로 둡니다.
+5. `ride_history`와 대조하고 권한별 조회를 실행한 뒤 이 테이블에 한 행을 넣습니다. 그다음 같은 트랜잭션에서 그 차수의 `handover_digest` 행을 `base_at`과 상관없이 모두 지웁니다. 먼저 지우거나 `ON CONFLICT DO NOTHING`으로 넣으면, 확정이 겹쳤을 때 늦은 쪽이 6번이 아니라 직렬화 오류(40001)로 끝납니다. 조회가 DB 오류로 끊기면 이 트랜잭션에는 아무것도 남길 수 없으므로, 확정하지 않고 5xx로 답합니다.
+6. 같은 차수의 확정이 겹치면 늦은 쪽이 `pk_handover_verification`에 걸립니다. 되돌린 뒤 저장된 행을 읽어, 이미 확정한 차수로 다시 온 요청과 같게 답합니다.
+
+이미 확정한 차수로 다시 오면 `base_at`과 `source_count`를 비교합니다. `missing_count`와 `mismatch_count`에 해당하는 번호는 저장하지 않으므로 돌려주지 않습니다.
+
+이 대조를 위한 색인은 더하지 않습니다. `ix_ride_tenant`는 상세를 넘겨받은 행만 담고 있어 쓸 수 없지만, `tenant_id` 조건에 `ride_id`의 범위(`{지자체 번호}-00000000-0000-0000-0000-000000000000`부터 `{지자체 번호}-ffffffff-ffff-ffff-ffff-ffffffffffff`까지)를 함께 걸면 `pk_ride_history`로 그 지자체의 행만 읽을 수 있습니다. PostgreSQL 16에 대여 400만 건을 넣고 한 지자체의 100만 건을 대조하는 데 2.2초가 걸렸습니다(12/29).
+
 검증 뒤 원본이 바뀌면 앞 차수에 `invalidated_at`을 채우고 다음 차수로 다시 검증합니다. 회원 탈퇴와 대여가 1년이 지난 것은 원본이 바뀐 것으로 보지 않습니다. 회원과 연결된 행이 하나도 남지 않았을 때만 다시 검증합니다(D-RNT-203). 전환한 지자체의 상세 조회는 `ride_history`의 `is_detail_preserved` 행으로 답합니다.
 
 무효로 할 때는 `UPDATE handover_verification SET invalidated_at = now(), switched_at = NULL WHERE prev_tenant_id = ? AND end_applied_no = ? AND verify_round = ? AND is_passed AND invalidated_at IS NULL` 한 문장으로 바꿉니다. 전환한 차수에 `invalidated_at`만 넣으면 `ck_verify_pass`에 걸립니다. 0건이면 그 차수를 읽어, 이미 무효면 처음 무효로 한 시각을 돌려줍니다. 다른 차수의 행은 바꾸지 않습니다.
 
+조회 전환은 `UPDATE handover_verification v SET switched_at = now() WHERE v.prev_tenant_id = ? AND v.end_applied_no = ? AND v.verify_round = ? AND v.is_passed AND v.invalidated_at IS NULL AND v.switched_at IS NULL AND NOT EXISTS (SELECT 1 FROM handover_verification o WHERE o.prev_tenant_id = v.prev_tenant_id AND (o.verify_round > v.verify_round OR o.invalidated_at >= v.base_at))` 한 문장으로 기록합니다. 더 큰 차수가 있거나, 마지막으로 무효로 한 시각까지 읽은 원본이면 0건입니다(D-RNT-210). 전환과 겹쳐 새 차수가 확정돼도, 되돌린 뒤에는 이 조건에 걸려 그 차수로 전환되지 않습니다. 0건이면 그 차수를 읽어, 이미 전환돼 있으면 저장된 시각을 돌려주고 아니면 거절합니다.
+
 tenant·인프라 담당자에게는 이 행의 건수와 결과만 전달합니다(F-RNT-34 철거 전 4단계).
+
+### 3.44 handover_digest
+
+| 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
+|---|---|---|---|---|---|
+| `prev_tenant_id` | varchar(3) | N | 없음 | 이전 지자체 번호 | F-RNT-34 |
+| `end_applied_no` | bigint | N | 없음 | 운영 종료의 적용 번호 | F-RNT-34 |
+| `verify_round` | integer | N | 없음 | 검증 차수 | F-RNT-34 |
+| `base_at` | timestamptz | N | 없음 | 원본을 읽은 기준 시각. 원본을 다시 읽으면 바뀜 | F-RNT-34 |
+| `ride_id` | varchar(40) | N | 없음 | 대여 번호 또는 이관 대여의 이력 번호 | F-RNT-34 |
+| `fee_revision` | integer | N | 없음 | 원본의 최종 차수. 이관 대여와 미확정은 0 | F-RNT-34 |
+| `created_at` | timestamptz | N | now() | 생성 시각. 남은 행을 지우는 기준 | 공통 |
+| `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
+
+| 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
+|---|---|---|---|---|
+| PK | `pk_handover_digest` | `prev_tenant_id, end_applied_no, verify_round, base_at, ride_id` | 같은 묶음이 다시 와도 한 번만 넣음. 원본을 다시 읽어 보낸 묶음과 섞이지 않음 | D-RNT-208 |
+| CHECK | `ck_digest_values` | `verify_round >= 1 AND fee_revision >= 0` | 값의 범위 | D-RNT-208 |
+| CHECK | `ck_digest_ride` | `left(ride_id, 3) = prev_tenant_id` | 번호 앞자리와 지자체 번호가 같음 | D-RNT-68 |
+| CHECK | `ck_digest_tenant` | `prev_tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
+
+마지막 묶음까지 모으는 동안에만 쓰는 테이블입니다. 회원 번호와 요금은 담지 않습니다. 묶음은 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 이미 확정한 차수의 묶음과, 조회를 전환한 동안 온 새 차수의 묶음은 넣지 않습니다.
+
+확정(3.43)이 그 차수의 행을 모두 지우므로 보통은 비어 있습니다. 남는 것은 확정하지 않고 멈춘 차수의 묶음과, 확정과 겹쳐 늦게 커밋된 묶음입니다. 둘 다 다시 쓰지 않으며 정리 배치가 지웁니다(6장).
+
 ## 4. 다른 서비스의 사본
 
 | 사본 테이블 | 원본 서비스·ID | 수신 이벤트·초기 조회 | 버전 컬럼과 비교 범위 | 누락 대조 기능 |
@@ -1953,6 +2001,7 @@ rental이 다른 서비스에 주는 값
 | 중앙 `slot_release`, `rental_fee_state` | 해제·반영 시각부터 1년(안). 막는 요금이 남은 행은 기간과 관계없이 둠 | 탈퇴 확정 때 `slot_release`는 그 회원의 행을 모두 삭제. `rental_fee_state`는 `user_id`를 NULL로 바꾸고 막기를 푼 뒤 보존 만료까지 둠 | D-RNT-126·206 |
 | 중앙 `ride_history`, `ride_fee_history`, `ride_report_history` | 종료 시각부터 5년(안). 철거 전 보존분은 원본의 남은 기간을 승계(`retention_until`) | 탈퇴 확정 때 `user_id`를 NULL로 바꾸고 보존 만료까지 둠. 시민에게는 1년이 지나면 요금이 1원 이상인 것만 5년까지 보여 주므로(D-RNT-197), 이 기간을 줄이면 표시 기간도 함께 고침 | D-RNT-153·197 |
 | 중앙 `handover_verification` | 계속 둠 | 철거 증빙 | D-RNT-153 |
+| 중앙 `handover_digest` | 대조를 확정할 때 그 차수의 행을 모두 삭제. 확정하지 않고 남은 행은 `created_at`부터 1일(안) 뒤 삭제 | 회원 번호가 없어 탈퇴 처리는 없음 | D-RNT-208 |
 | `outbox_event` | 공통 규격 10장 | 공통 규격 10장 | 규격 10장 |
 
 **90일이 지나도 남기는 단말 기록(D-RNT-110).** 대여가 아래 가운데 하나면 그 대여의 잠금 해제·세션 종료 기록을 지우지 않습니다. 해제 기록이 먼저 지워지면 신고 처리(F-RNT-07)가 다시 타기 전의 잠금 시각으로 대여를 끝냅니다. 조건이 풀리면 다음 정리 배치가 지웁니다. 새 스케줄은 두지 않습니다.
