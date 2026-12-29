@@ -22,6 +22,7 @@ public class RunTenantFollowups {
     private final TenantRecoveryQueue queue;
     private final AssetPermission permission;
     private final AssetRefusals refusals;
+    private final EndPendingMembers pending;
 
     public void execute() {
         tx.executeWithoutResult(s -> queue.transfer());
@@ -97,6 +98,7 @@ public class RunTenantFollowups {
                 // 접수는 같은 사본을 잠그고 검사한다. 종료 사본이 확정되어야 차단이 성립한다.
                 case "STOP_REGISTRATION" -> state.allowed ? WAIT_CONDITION : DONE;
                 case "CHECK_SENT_ASSETS" -> checkSentAssets();
+                case "PURGE_MEMBER_BODIES" -> closePending(state.applied);
                 default -> UNSUPPORTED;
             };
         }
@@ -116,6 +118,30 @@ public class RunTenantFollowups {
                 "PAUSED".equals(state.status) && state.applied == claim.applied() ? UNSUPPORTED : SUPERSEDED;
             default -> UNSUPPORTED;
         };
+    }
+
+    /** D-ITG-55. 회원번호 없는 가입 대기·불일치 보류는 안내 대상이 아니다. */
+    private Outcome closePending(long applied) {
+        int connected = pending.closeConnected(applied);
+        var origins = db.sql("""
+ select o.origin_id from member_origin o
+ where o.user_id is null and o.terminated_at is null
+ and exists(select from transfer_request q where q.origin_id=o.origin_id and q.purpose='ACCOUNT'
+ and q.status='STORED' and q.account_result='WAITING')
+ and not exists(select from transfer_request q where q.origin_id=o.origin_id
+ and (q.purpose<>'ACCOUNT' or q.status<>'STORED' or q.account_result is distinct from 'WAITING'))
+ and exists(select from migration_member m join migration b using(migration_id) where b.is_current and b.status='VERIFIED' and b.revoked_at is null and m.origin_id=o.origin_id and
+ ((o.is_first_login_pending and m.status in ('KEEPING','WAITING')) or (o.is_first_login_pending is null and m.status='HELD' and m.hold_reason in ('ITG_NAME_MISMATCH','ITG_BIRTH_DATE_MISMATCH'))))
+ order by o.origin_id for update of o
+ """).query(String.class).list();
+        for (String origin : origins) EndMemberRecords.end(db, origin, "TENANT_ENDED");
+        // 종전 계정 안내, 미확정 요청 인계 등 나머지 처리의 완료를 대신 확정하지 않는다.
+        if ((origins.isEmpty() && connected == 0)
+                || db.sql(
+                                "select exists(select from migration_member where status not in ('ENDED','COMPLETED')) or exists(select from temporary_record)")
+                        .query(Boolean.class)
+                        .single()) return UNSUPPORTED;
+        return DONE;
     }
 
     private Outcome checkSentAssets() {
