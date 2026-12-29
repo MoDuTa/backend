@@ -27,4 +27,37 @@ class PaymentItemRepositoryCustomImpl implements PaymentItemRepositoryCustom {
                     .update();
         }
     }
+
+    @Override
+    public int reserveRefund(PaymentItem item, int cardCancelAmount, int mileageRestoreAmount) {
+        return jdbc.sql("""
+                UPDATE payment_item
+                SET refunded_card_amount = refunded_card_amount + :card,
+                    refunded_mileage_amount = refunded_mileage_amount + :mileage
+                WHERE payment_item_id = :paymentItemId AND tenant_id = :tenantId
+                  AND refunded_card_amount = :readCard AND refunded_mileage_amount = :readMileage
+                """)
+                .param("card", cardCancelAmount)
+                .param("mileage", mileageRestoreAmount)
+                .param("paymentItemId", item.getPaymentItemId())
+                .param("tenantId", item.getTenantId())
+                .param("readCard", item.getRefundedCardAmount())
+                .param("readMileage", item.getRefundedMileageAmount())
+                .update();
+    }
+
+    @Override
+    public void releaseRefund(String paymentItemId, String tenantId, int cardCancelAmount, int mileageRestoreAmount) {
+        jdbc.sql("""
+                UPDATE payment_item
+                SET refunded_card_amount = refunded_card_amount - :card,
+                    refunded_mileage_amount = refunded_mileage_amount - :mileage
+                WHERE payment_item_id = :paymentItemId AND tenant_id = :tenantId
+                """)
+                .param("card", cardCancelAmount)
+                .param("mileage", mileageRestoreAmount)
+                .param("paymentItemId", paymentItemId)
+                .param("tenantId", tenantId)
+                .update();
+    }
 }

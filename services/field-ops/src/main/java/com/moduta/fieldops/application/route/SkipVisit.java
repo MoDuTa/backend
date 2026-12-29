@@ -108,6 +108,9 @@ public class SkipVisit {
                    and not exists (
                        select 1 from scan s where s.visit_id = visit.visit_id and s.status = 'PROCESSING'
                    )
+                   and not exists (
+                       select 1 from not_found_report nf where nf.visit_id = visit.visit_id and nf.status = 'PROCESSING'
+                   )
                 """)
                 .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
                 .param("reason", trimmedReason)

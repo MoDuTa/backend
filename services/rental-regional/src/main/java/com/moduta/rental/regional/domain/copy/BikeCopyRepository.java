@@ -99,6 +99,14 @@ public class BikeCopyRepository {
                 .isPresent();
     }
 
+    /** 사본에 있는 자전거인지. 운영 상태는 보지 않는다. */
+    public boolean exists(String bikeNo) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM bike_copy WHERE bike_no = :bikeNo)")
+                .param("bikeNo", bikeNo)
+                .query(Boolean.class)
+                .single();
+    }
+
     /** 사본에 있는 모든 자전거의 버전 */
     public Map<String, Long> findVersions() {
         Map<String, Long> versions = new HashMap<>();

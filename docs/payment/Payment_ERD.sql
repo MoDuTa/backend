@@ -59,10 +59,10 @@ COMMENT ON COLUMN payment.fail_reason IS '실패 사유. 실패일 때만 값이
 COMMENT ON COLUMN payment.expires_at IS '유효 시각. 생성 시각 + 결제 화면 유효시간(3분) [F-PAY-01·02·05·07]';
 COMMENT ON COLUMN payment.approval_requested_at IS '결제 시뮬레이터에 승인을 요청한 시각. 승인 중으로 바꾸는 갱신에서 함께 기록. 거래 없음 확정 대기시간의 기준 [F-PAY-01·07]';
 COMMENT ON COLUMN payment.closed_at IS '종료 시각. 월 대사의 기준(D-PAY-03) [F-PAY-05·07·09]';
-COMMENT ON COLUMN payment.check_count IS '거래 조회 확인 횟수 [F-PAY-07]';
+COMMENT ON COLUMN payment.check_count IS '거래 조회 확인 횟수. 거래 없음으로 끝낸 뒤의 재조회도 이어서 셈 [F-PAY-07]';
 COMMENT ON COLUMN payment.next_check_at IS '다음 확인 시각. 승인 중일 때만 값이 있음 [F-PAY-07]';
-COMMENT ON COLUMN payment.late_check_at IS '거래 없음으로 실패를 확정한 결제를 한 번 더 조회할 시각. 조회를 마치면 NULL [F-PAY-07]';
-COMMENT ON COLUMN payment.ops_alerted_at IS '확인 10회를 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-PAY-07]';
+COMMENT ON COLUMN payment.late_check_at IS '거래 없음으로 실패를 확정한 결제를 한 번 더 조회할 시각. 응답이 없으면 다음 재조회 시각으로 미루고, 조회를 마치면 NULL [F-PAY-07]';
+COMMENT ON COLUMN payment.ops_alerted_at IS '확인 10회나 20분을 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-PAY-07]';
 COMMENT ON COLUMN payment.created_at IS '생성 시각';
 COMMENT ON COLUMN payment.updated_at IS '최종 변경 시각';
 
@@ -142,7 +142,7 @@ COMMENT ON COLUMN refund.completed_at IS '완료 시각. 카드 취소가 확정
 COMMENT ON COLUMN refund.failed_at IS '실패로 확정한 시각 [F-PAY-06·07]';
 COMMENT ON COLUMN refund.check_count IS '거래 조회 확인 횟수 [F-PAY-07]';
 COMMENT ON COLUMN refund.next_check_at IS '다음 확인 시각. 처리 중일 때만 값이 있음. 접수할 때는 접수 시각 + 1분 [F-PAY-07]';
-COMMENT ON COLUMN refund.ops_alerted_at IS '확인 10회를 넘겨 운영 경보 요청을 보낸 시각 [F-PAY-07]';
+COMMENT ON COLUMN refund.ops_alerted_at IS '확인 10회나 20분을 넘겨 운영 경보 요청을 보낸 시각 [F-PAY-07]';
 COMMENT ON COLUMN refund.created_at IS '생성 시각';
 COMMENT ON COLUMN refund.updated_at IS '최종 변경 시각';
 
@@ -176,7 +176,7 @@ COMMENT ON COLUMN abnormal_cancel.result_at IS '결과를 확정한 시각 [F-PA
 COMMENT ON COLUMN abnormal_cancel.decline_reason IS '취소 거절 사유. 결과가 거절일 때만 있고 받지 못했으면 NULL. 거절 경보의 본문에 담음(D-PAY-21) [F-PAY-07]';
 COMMENT ON COLUMN abnormal_cancel.check_count IS '확인 횟수 [F-PAY-07]';
 COMMENT ON COLUMN abnormal_cancel.next_check_at IS '다음 확인 시각. 결과가 PENDING일 때만 값이 있음 [F-PAY-07]';
-COMMENT ON COLUMN abnormal_cancel.ops_alerted_at IS '결과를 모른 채 확인 10회를 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시(D-PAY-20) [F-PAY-07]';
+COMMENT ON COLUMN abnormal_cancel.ops_alerted_at IS '결과를 모른 채 확인 10회나 20분을 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시(D-PAY-20) [F-PAY-07]';
 COMMENT ON COLUMN abnormal_cancel.created_at IS '생성 시각';
 COMMENT ON COLUMN abnormal_cancel.updated_at IS '최종 변경 시각';
 

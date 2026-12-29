@@ -8,7 +8,7 @@ BEGIN;
 
 -- 모두타   /   FieldOps · 현장 작업(지자체 001 예시)   /   r001_field_ops
 -- 기준  FieldOps_ERD.md · 공통 API·DB 규격 5·7·10장
--- 업무 29개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 30개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 같은 이름의 테이블이 이미 있으면 실패한다.
 
 CREATE SCHEMA IF NOT EXISTS r001_field_ops;
@@ -858,6 +858,26 @@ COMMENT ON COLUMN assignment_audit.before_value IS '변경 전 값 스냅샷 [F-
 COMMENT ON COLUMN assignment_audit.after_value IS '변경 후 값 스냅샷 [F-FOP-01·02·04]';
 COMMENT ON COLUMN assignment_audit.created_at IS '기록 시각';
 
+-- 3.30  미발견 보고 요청 고유값(최초 키·복구 키) 매핑
+CREATE TABLE not_found_request_key (
+    driver_id                           varchar(40) NOT NULL,
+    request_key                         varchar(80) NOT NULL,
+    not_found_id                        varchar(40) NOT NULL,
+    visit_id                            varchar(40) NOT NULL,
+    bike_no                             varchar(10) NOT NULL,
+    memo                                varchar(300) NOT NULL,
+    created_at                          timestamptz DEFAULT now() NOT NULL,
+    CONSTRAINT pk_not_found_request_key PRIMARY KEY (driver_id, request_key)
+);
+COMMENT ON TABLE not_found_request_key IS '미발견 보고 요청 고유값(최초 키·복구 키) 매핑';
+COMMENT ON COLUMN not_found_request_key.driver_id IS '배송기사 번호 [F-FOP-08]';
+COMMENT ON COLUMN not_found_request_key.request_key IS '기사 앱이 보낸 요청 고유값(최초 요청 또는 PROCESSING 복구 요청) [F-FOP-08]';
+COMMENT ON COLUMN not_found_request_key.not_found_id IS '연결된 미발견 번호 [F-FOP-08]';
+COMMENT ON COLUMN not_found_request_key.visit_id IS '그 요청 고유값으로 보낸 방문 번호(내용 충돌 판정용) [F-FOP-08]';
+COMMENT ON COLUMN not_found_request_key.bike_no IS '그 요청 고유값으로 보낸 자전거 식별번호(내용 충돌 판정용) [F-FOP-08]';
+COMMENT ON COLUMN not_found_request_key.memo IS '그 요청 고유값으로 보낸 미발견 메모(내용 충돌 판정용) [F-FOP-08]';
+COMMENT ON COLUMN not_found_request_key.created_at IS '생성 시각';
+
 -- 02  유일 제약과 검사 제약
 
 -- center_copy
@@ -1194,6 +1214,14 @@ ALTER TABLE assignment_audit
         target_type IN ('REGIONS','DRIVER','DEPARTURE_TIMES')
     );  -- 허용된 감사 대상 구분만 저장
 
+-- not_found_request_key
+ALTER TABLE not_found_request_key
+    ADD CONSTRAINT ck_nf_req_key_value CHECK (
+        char_length(request_key) >= 1
+        AND bike_no ~ '^[0-9]{3}-[0-9]{6}$'
+        AND char_length(memo) >= 5
+    );  -- 빈 키·잘못된 번호·짧은 메모 차단
+
 -- 03  외래 키(같은 스키마 안에서만)
 
 ALTER TABLE center_region
@@ -1292,6 +1320,12 @@ ALTER TABLE not_found_report
 ALTER TABLE not_found_report
     ADD CONSTRAINT fk_not_found_report_task_bike FOREIGN KEY (task_id, bike_no)
     REFERENCES task_bike (task_id, bike_no);  -- 대상 자전거
+ALTER TABLE not_found_request_key
+    ADD CONSTRAINT fk_nf_req_key_report FOREIGN KEY (not_found_id)
+    REFERENCES not_found_report (not_found_id) ON DELETE CASCADE;  -- 연결된 미발견 보고
+ALTER TABLE not_found_request_key
+    ADD CONSTRAINT fk_nf_req_key_driver FOREIGN KEY (driver_id)
+    REFERENCES driver (driver_id);  -- 기사의 요청 키
 ALTER TABLE tenant_active_period
     ADD CONSTRAINT fk_tenant_active_period_tenant_snapshot FOREIGN KEY (singleton_id)
     REFERENCES tenant_snapshot (singleton_id);  -- 활성 기간
@@ -1343,6 +1377,7 @@ CREATE INDEX ix_scan_driver ON scan (driver_id, scanned_at);  -- 기사별 이�
 CREATE INDEX ix_scan_visit ON scan (visit_id);  -- 방문의 스캔과 남은 미확정 스캔 확인
 CREATE INDEX ix_scan_bike ON scan (bike_no, scanned_at);  -- 자전거의 스캔 이력
 CREATE INDEX ix_nf_reported ON not_found_report (reported_at);  -- 미발견 보고 이력 조회
+CREATE INDEX ix_nf_req_key_report ON not_found_request_key (not_found_id);  -- 미발견 보고별 연결 키 조회
 CREATE INDEX ix_hand_open ON closure_handover (closure_applied_no)
     WHERE status <> 'DONE';  -- 인계 미확인 또는 미반영 자전거 수
 
