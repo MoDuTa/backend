@@ -220,6 +220,7 @@ Content-Type: application/json
 | 200 | data.migrationTotals[].tenantId | string | N | 옮겨 온 지자체 번호 |
 | 200 | data.migrationTotals[].migratedTotal | string | N | 이관 가용 누적액(P) |
 | 200 | data.migrationTotals[].expiredTotal | string | N | 이관 소멸 총액(P) |
+| 200 | data.migratedUnusedTotal | string | N | 전국 이관 미사용 잔액 합계(P, 결제 보류 중인 이관분 포함). 조회 조건의 `tenantId`와 무관한 전국 참고 지표(D-MIL-49) |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -270,7 +271,8 @@ Authorization: Bearer <access-token>
     ],
     "migrationTotals": [
       { "tenantId": "001", "migratedTotal": "5400000", "expiredTotal": "12000" }
-    ]
+    ],
+    "migratedUnusedTotal": "4120000"
   }
 }
 ```

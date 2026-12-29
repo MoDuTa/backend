@@ -747,7 +747,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | CHECK | `ck_acct_balance` | `earned_balance >= 0 AND migrated_balance >= 0 AND held_earned >= 0 AND held_migrated >= 0 AND held_earned <= earned_balance AND held_migrated <= migrated_balance` | 잔액이 음수가 되지 않고 보류액이 잔액을 넘지 않음. 사용 가능 잔액이 음수가 되지 않음 | NF-MIL-04, D-MIL-30 |
 | CHECK | `ck_acct_withdrawn` | `is_withdrawn = (withdrawn_at IS NOT NULL) AND (NOT is_withdrawn OR (earned_balance = held_earned AND migrated_balance = held_migrated))` | 탈퇴한 회원에게는 결제 보류분 말고 남은 잔액이 없음 | D-MIL-08 |
 
-총 잔액은 `earned_balance + migrated_balance`, 결제 보류액은 `held_earned + held_migrated`, 사용 가능 잔액은 둘의 차로 계산합니다. 차감할 수 있는 이관 가용 잔액은 `migrated_balance − held_migrated`입니다(F-MIL-13 3단계).
+총 잔액은 `earned_balance + migrated_balance`, 결제 보류액은 `held_earned + held_migrated`, 사용 가능 잔액은 둘의 차로 계산합니다. 차감할 수 있는 이관 가용 잔액은 `migrated_balance − held_migrated`입니다(F-MIL-13 3단계). `F-MIL-02` 예산 조회의 전국 이관 미사용 잔액 합계(`migratedUnusedTotal`)는 별도 누계 테이블을 두지 않고 조회 시 `SUM(migrated_balance)`로 합산합니다(D-MIL-49).
 
 **회원 단위로 줄 세우는 방법.** 잔액을 바꾸는 처리(적립, 결제 보류·확정·해제, 환불 복구, 이관 저장·정정, 탈퇴 소멸)는 먼저 이 행을 `SELECT … FOR UPDATE`로 잡고 조건을 다시 읽은 뒤 같은 트랜잭션에서 원장과 함께 저장합니다(부록 B.1). 행이 없으면 `INSERT … ON CONFLICT DO NOTHING`으로 만든 뒤 잡습니다. 이관 저장과 탈퇴 확정이 동시에 와도 한 줄로 처리돼, 확정 전에 저장된 이관은 함께 소멸하고 뒤에 온 이관은 거절됩니다(D-MIL-36).
 
