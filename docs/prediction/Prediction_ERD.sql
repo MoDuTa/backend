@@ -89,7 +89,7 @@ CREATE TABLE copy_sync_run (
 );
 COMMENT ON TABLE copy_sync_run IS '하루 한 번 사본 대조의 실행 한 번';
 COMMENT ON COLUMN copy_sync_run.sync_date IS '대조 날짜(한국 시간) [F-PRD-07]';
-COMMENT ON COLUMN copy_sync_run.attempt_no IS '그날의 시도 순번. station이 응답하지 않아 1시간(안) 뒤 다시 하면 2 [F-PRD-07]';
+COMMENT ON COLUMN copy_sync_run.attempt_no IS '그날의 시도 순번. 끝내지 못해 1시간(안) 뒤 다시 하면 2 [F-PRD-07]';
 COMMENT ON COLUMN copy_sync_run.started_at IS '대조 시각 [F-PRD-07]';
 COMMENT ON COLUMN copy_sync_run.finished_at IS '끝난 시각. 진행 중이면 NULL [F-PRD-07]';
 COMMENT ON COLUMN copy_sync_run.result IS '대여소 대조 결과. 진행 중이면 NULL [F-PRD-07]';
@@ -864,6 +864,7 @@ CREATE INDEX ix_run_running ON refresh_run (base_at)
 CREATE INDEX ix_opsst_pending ON ops_snapshot_station (station_id, base_at)
     WHERE pending_deploy_qty > 0 OR pending_collect_qty > 0;  -- 예측 오차의 구간에 미완료 배치·수거가 있었는지 확인(R-PRD-07)
 CREATE INDEX ix_plst_station ON relocation_plan_station (station_id);  -- 대여소 번호로 지금 유효한 재고 기준 찾기(F-PRD-01 포화도 단계)
+CREATE INDEX ix_ttst_plan_station ON truck_target_station (center_id, plan_id, station_id);  -- 보존 기간이 지난 계획을 지울 때 함께 지울 목표 찾기(ERD 6장)
 CREATE INDEX ix_mpol_station ON mileage_policy (station_id, base_at DESC);  -- 대여소의 지금 유효한 정책 조회, 예측 오차의 구간에 지급이 켜져 있었는지 확인(R-PRD-07)
 CREATE INDEX ix_fc_due ON forecast (horizon_end_at);  -- 구간이 끝난 예측값 고르기(F-PRD-05 7단계)
 CREATE INDEX ix_fcerr_station ON forecast_error (station_id, base_at);  -- 한 대여소의 오차 조회
