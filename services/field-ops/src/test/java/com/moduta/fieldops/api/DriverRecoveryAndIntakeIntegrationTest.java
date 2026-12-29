@@ -2392,6 +2392,147 @@ class DriverRecoveryAndIntakeIntegrationTest {
                 .isEqualTo(1);
     }
 
+    @Test
+    @DisplayName(
+            "D-FOP-35 회귀: 운영 종료 반영 뒤 다른 작업이 남은 PLANNED 방문은 미발견 보고 확정 시 DONE/TENANT_ENDED, 실패 시 CANCELED/TENANT_ENDED로 마감한다")
+    void tenantEndedPlannedVisitWithOtherTaskClosesDoneOnReflectedNotFoundAndCanceledOnFailedNotFound()
+            throws Exception {
+        // Case 1: 정상 배치 작업이 함께 있는 PLANNED 방문에서 운영 종료 뒤 미발견 보고가 APPLIED 확정 -> DONE / TENANT_ENDED
+        activateSession(DRIVER_1, SESSION_1, CENTER_A);
+        insertStationVisit(VISIT_STATION, DRIVER_1, SESSION_1, CENTER_A, STATION_1, 1, "PLANNED");
+        String deployTask1 = "0193d4e7-1da0-7fa4-a501-f4c7b1632086";
+        insertTask(deployTask1, CENTER_A, STATION_1, "NORMAL_DEPLOY", VISIT_STATION, "OPEN", 2, 0, 3, "AUTO");
+        insertTask(TASK_RECOVER, CENTER_A, STATION_1, "BROKEN_RECOVER", VISIT_STATION, "OPEN", 1, 0, 2, "AUTO");
+        insertTaskBike(TASK_RECOVER, BIKE_1, REPORT_1, "고장 신고", "PENDING");
+
+        when(rentalClient.reportRecoveryFailure(eq(BIKE_1), any(), any(RecoveryFailureBody.class)))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"failureReportId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"UNRECOVERED","unrecoveredReason":"RECOVERY_FAIL","currentStationId":null,"isLongUnrecovered":true}}
+                        """.formatted(inv.<String>getArgument(1))));
+
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
+                        .with(driver(DRIVER_1))
+                        .header("Idempotency-Key", "nf-tenant-ended-reflected")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memo\":\"운영 종료 전 미발견 보고 선저장\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PROCESSING"));
+
+        // Case 2: 같은 조건에서 실패(REJECTED) 시 CANCELED / TENANT_ENDED로 마감할 두 번째 방문도 함께 준비
+        insertStationVisit(VISIT_STATION_2, DRIVER_1, SESSION_1, CENTER_A, STATION_2, 2, "PLANNED");
+        String deployTask2 = "0193d4e7-1da0-7fa4-a501-f4c7b1632087";
+        String recoverTask2 = "0193d4e7-1da0-7fa4-a501-f4c7b1632088";
+        insertTask(deployTask2, CENTER_A, STATION_2, "NORMAL_DEPLOY", VISIT_STATION_2, "OPEN", 1, 0, 3, "AUTO");
+        insertTask(recoverTask2, CENTER_A, STATION_2, "BROKEN_RECOVER", VISIT_STATION_2, "OPEN", 1, 0, 2, "AUTO");
+        insertTaskBike(recoverTask2, BIKE_2, REPORT_1, "고장 신고 2", "PENDING");
+
+        when(rentalClient.reportRecoveryFailure(eq(BIKE_2), any(), any(RecoveryFailureBody.class)))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"failureReportId":"%s","result":"REJECTED","rejectCode":"STATE_MISMATCH","isFinal":true,"usageStatus":"RENTED","unrecoveredReason":null,"currentStationId":null,"isLongUnrecovered":false}}
+                        """.formatted(inv.<String>getArgument(1))));
+
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION_2, BIKE_2)
+                        .with(driver(DRIVER_1))
+                        .header("Idempotency-Key", "nf-tenant-ended-failed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memo\":\"운영 종료 전 실패 예정 미발견 보고\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PROCESSING"));
+
+        // 운영 종료 및 세션 종료 반영(두 방문은 PROCESSING 미발견 보고 때문에 PLANNED 유지)
+        jdbc.sql("""
+                update tenant_snapshot
+                   set current_status = 'ENDED',
+                       applied_no = 5,
+                       latest_change_no = 5,
+                       closure_applied_no = 5,
+                       closure_reflected_at = now()
+                 where singleton_id = 1
+                """).update();
+        jdbc.sql(
+                        "update driver_session set status = 'ENDED', ended_at = now(), end_reason = 'TENANT_ENDED' where session_id = ?")
+                .param(SESSION_1)
+                .update();
+        jdbc.sql("update driver set active_session_id = null where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+
+        // 1) APPLIED 확정 -> DONE / TENANT_ENDED, 남은 NORMAL_DEPLOY 작업 DONE, EV-FOP-03 1건, EV-FOP-01 0건
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
+                        .with(driver(DRIVER_1))
+                        .header("Idempotency-Key", "nf-tenant-ended-reflected")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memo\":\"운영 종료 전 미발견 보고 선저장\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REFLECTED"))
+                .andExpect(jsonPath("$.data.isVisitClosed").value(true));
+
+        assertThat(jdbc.sql("select status from visit where visit_id = ?")
+                        .param(VISIT_STATION)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+        assertThat(jdbc.sql("select close_reason from visit where visit_id = ?")
+                        .param(VISIT_STATION)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("TENANT_ENDED");
+        assertThat(jdbc.sql("select status from task_bike where task_id = ? and bike_no = ?")
+                        .params(TASK_RECOVER, BIKE_1)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("NOT_FOUND");
+        assertThat(jdbc.sql("select status from visit_task where task_id = ?")
+                        .param(deployTask1)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+        assertThat(jdbc.sql("select count(*) from outbox_event where event_type = 'EV-FOP-03'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+        assertThat(jdbc.sql("select count(*) from outbox_event where event_type = 'EV-FOP-01'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+
+        // 2) REJECTED 실패 -> CANCELED / TENANT_ENDED, 작업 CANCELED, task_bike RELEASED
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION_2, BIKE_2)
+                        .with(driver(DRIVER_1))
+                        .header("Idempotency-Key", "nf-tenant-ended-failed")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memo\":\"운영 종료 전 실패 예정 미발견 보고\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.failCode").value("STATE_MISMATCH"))
+                .andExpect(jsonPath("$.data.isVisitClosed").value(true));
+
+        assertThat(jdbc.sql("select status from visit where visit_id = ?")
+                        .param(VISIT_STATION_2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
+        assertThat(jdbc.sql("select close_reason from visit where visit_id = ?")
+                        .param(VISIT_STATION_2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("TENANT_ENDED");
+        assertThat(jdbc.sql("select status from visit_task where task_id = ?")
+                        .param(deployTask2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
+        assertThat(jdbc.sql("select status from task_bike where task_id = ? and bike_no = ?")
+                        .params(recoverTask2, BIKE_2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("RELEASED");
+    }
+
     private <T> List<T> runConcurrently(Callable<T> first, Callable<T> second) throws Exception {
         var pool = Executors.newFixedThreadPool(2);
         var ready = new CountDownLatch(2);

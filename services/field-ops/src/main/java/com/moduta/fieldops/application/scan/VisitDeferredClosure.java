@@ -136,7 +136,7 @@ class VisitDeferredClosure {
         if (closureAppliedNo == null) {
             return false;
         }
-        if ("WORKING".equals(fresh.status())) {
+        if ("WORKING".equals(fresh.status()) || hasReflectedNotFound(fresh.visitId())) {
             boolean counted = "STATION".equals(fresh.placeType()) && (fresh.collectedQty() + fresh.deployedQty() >= 1);
             int closed = jdbc.sql("""
                     update visit
@@ -145,7 +145,7 @@ class VisitDeferredClosure {
                            close_reason = 'TENANT_ENDED',
                            is_relocation_counted = :counted
                      where visit_id = :visitId
-                       and status = 'WORKING'
+                       and status in ('PLANNED', 'WORKING')
                     """)
                     .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
                     .param("counted", counted)
@@ -177,6 +177,17 @@ class VisitDeferredClosure {
             }
         }
         return false;
+    }
+
+    private boolean hasReflectedNotFound(String visitId) {
+        return jdbc.sql("""
+                select exists (
+                    select 1
+                      from not_found_report
+                     where visit_id = :visitId
+                       and status = 'REFLECTED'
+                )
+                """).param("visitId", visitId).query(Boolean.class).single();
     }
 
     private boolean hasConfirmedCenterIntake(String visitId) {
