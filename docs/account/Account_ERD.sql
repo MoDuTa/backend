@@ -273,7 +273,7 @@ COMMENT ON COLUMN phone_challenge.purpose IS '인증 목적(SIGNUP, RESET, FIRST
 COMMENT ON COLUMN phone_challenge.account_id IS '기존 계정';
 COMMENT ON COLUMN phone_challenge.credential_version IS '해당 계정의 자격 버전';
 COMMENT ON COLUMN phone_challenge.binding_hash IS '흐름·기기·대상 또는 원천 요청 결합값';
-COMMENT ON COLUMN phone_challenge.message_cipher IS '문자 본문 암호문. FIND_ID는 발신 번호도 함께 암호화하고 확인·무효화·만료 시 제거';
+COMMENT ON COLUMN phone_challenge.message_cipher IS '문자 본문 암호문. FIND_ID와 RESET은 발신 번호도 함께 암호화하고 확인·무효화·만료 시 제거';
 COMMENT ON COLUMN phone_challenge.attempt_count IS '실패 횟수';
 COMMENT ON COLUMN phone_challenge.expires_at IS '요청 5분 후';
 COMMENT ON COLUMN phone_challenge.verified_at IS '일치 응답';

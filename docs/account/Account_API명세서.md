@@ -806,7 +806,7 @@ Content-Type: application/json
 ### 2.14 API-ACC-14 비밀번호 재설정
 
 - POST `/account/password-resets` · F-ACC-06 시민 비밀번호 재설정(2~5단계) · R-ACC-04·15 · D-ACC-58·62·82
-- 등록 번호의 문자 확인과 이름·생년월일 일치로 본인을 확인한다. 소셜 재인증이나 복구 코드는 받지 않는다. 문자 확인이 끝나지 않았으면 API-ACC-81에서 먼저 확인한다. 아이디와 비밀번호가 있는 정상 계정만 자격을 바꾸고 세션·갱신 수단을 폐기한다(세션마다 EV-ACC-02, 보안 알림 EV-ACC-11).
+- 등록 번호의 문자 확인과 이름·생년월일 일치로 본인을 확인한다. 소셜 재인증이나 복구 코드는 받지 않는다. 문자 확인이 끝나지 않았으면 API-ACC-81에서 먼저 확인한다. 아이디와 비밀번호가 있는 정상 계정만 자격을 바꾸고 세션·갱신 수단을 폐기한다(세션마다 EV-ACC-02, 감사 기록 EV-ACC-06, 보안 알림 EV-ACC-11).
 - 공백을 모두 지운 이름과 생년월일을 각각 등록된 대조값과 확인한다. 하나라도 다르거나 기존 회원의 생년월일이 아직 없으면 거절한다. 등록 번호·비밀번호·세션은 유지한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -825,7 +825,8 @@ Content-Type: application/json
 |---|---|---|---|
 | 400 | ACC_CODE_NOT_VERIFIED | 번호 미확인·만료, 이름·생년월일 불일치, 기존 생년월일 미등록, 대상 아님. 구분 없이 같은 안내 | F-ACC-06 E2 |
 | 409 | ACC_PASSWORD_SAME | 새 비밀번호가 지금 비밀번호와 같음. 인증 요청을 소비하지 않음 | F-ACC-06 E3 |
-| 409 | ACC_RESET_FAILED | 번호를 받은 뒤 계정 상태나 비밀번호가 바뀌었거나 확인하지 못함. 번호·비밀번호·세션은 그대로 | F-ACC-06 E5 |
+| 409 | ACC_RESET_FAILED | 인증 요청 발급 뒤 계정 상태나 자격이 바뀌었거나 확인하지 못함. 번호·비밀번호·세션은 그대로 | F-ACC-06 E5 |
+| 503 | ACC_SESSION_SYNC_FAILED | 세션 종료 준비 실패. 인증 요청과 기존 세션은 그대로 | D-ACC-36 |
 
 ```http
 POST /account/password-resets HTTP/1.1
@@ -3728,7 +3729,7 @@ Content-Type: application/json
 - POST `/account/phone-verifications/checks` · 공개 · F-ACC-06·30·32·33·36
 - 요청 본문은 verificationId, flowId 항목을 사용한다.
 - 성공 시 result(PENDING·VERIFIED·CODE_UNUSABLE), expiresAt 항목을 반환한다.
-- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다. FIND_ID는 verificationId 자체가 절차 식별값이다. flowId는 생략할 수 있다. 문자 확인 전에 다른 UUID를 flowId로 제출하면 근거 불일치로 세고 5회째 무효화한다. 교체·소비·무효화한 요청은 CODE_UNUSABLE, 없는 요청과 만료는 ACC_CODE_NOT_VERIFIED로 답한다.
+- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다. RESET과 FIND_ID는 verificationId 자체가 절차 식별값이다. flowId는 생략할 수 있다. 문자 확인 전에 다른 UUID를 flowId로 제출하면 근거 불일치로 세고 5회째 무효화한다. 교체·소비·무효화한 요청은 CODE_UNUSABLE, 없는 요청과 만료는 ACC_CODE_NOT_VERIFIED로 답한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3737,7 +3738,7 @@ Content-Type: application/json
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | PENDING·VERIFIED·CODE_UNUSABLE. Octomo 제한·장애 시 PENDING으로 유지하고 남은 기한 안에서 간격을 두고 재확인(F-ACC-36 E3, R-ACC-04) |
+| 200 | data.result | string | N | PENDING·VERIFIED·CODE_UNUSABLE. Octomo 제한·장애 시 PENDING으로 유지하고 남은 기한 안에서 간격을 두고 재확인(F-ACC-06 E4, F-ACC-36 E3, R-ACC-04) |
 | 200 | data.expiresAt | string | N | 사용 종료 시각 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -5915,7 +5916,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 503 | 이관 자료를 읽을 수 없습니다. | API-ACC-61·62 · F-ACC-29 E6 | 같은 요청으로 |
 | ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
-| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
+| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·23~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
 | ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
 | ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |

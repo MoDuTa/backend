@@ -612,7 +612,7 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36
 | `account_id` FK | varchar(40) | Y | 없음 | 기존 계정 | 01·06·24·30·32·33·36 |
 | `credential_version` | bigint | Y | 없음 | 해당 계정의 자격 버전 | 01·06·24·30·32·33·36 |
 | `binding_hash` | varchar(64) | N | 없음 | 흐름·기기·대상 또는 원천 요청 결합값 | 01·06·24·30·32·33·36 |
-| `message_cipher` | bytea | Y | 없음 | 문자 본문 암호문. FIND_ID는 발신 번호도 함께 암호화하고 확인·무효화·만료 시 제거 | 01·06·24·30·32·33·36 |
+| `message_cipher` | bytea | Y | 없음 | 문자 본문 암호문. FIND_ID와 RESET은 발신 번호도 함께 암호화하고 확인·무효화·만료 시 제거 | 01·06·24·30·32·33·36 |
 | `attempt_count` | integer | N | 0 | 실패 횟수 | 01·06·24·30·32·33·36 |
 | `expires_at` | timestamptz | N | 없음 | 요청 5분 후 | 01·06·24·30·32·33·36 |
 | `verified_at` | timestamptz | Y | 없음 | 일치 응답 | 01·06·24·30·32·33·36 |
