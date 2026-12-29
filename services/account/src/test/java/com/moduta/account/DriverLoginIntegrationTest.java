@@ -14,6 +14,7 @@ import com.moduta.account.application.staff.IssueDriver;
 import com.moduta.account.application.staff.StaffActor;
 import com.moduta.account.domain.AccountError;
 import com.moduta.account.domain.SessionState;
+import com.moduta.account.domain.SessionStore;
 import com.nimbusds.jwt.SignedJWT;
 import java.time.Instant;
 import java.util.Map;
@@ -381,6 +382,64 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
                 .andExpect(jsonPath("$.code").value("ACC_TEMP_PASSWORD_EXPIRED"));
         check(limited).andExpect(jsonPath("$.data.sessionType").value("FIRST_CHANGE_RESTRICTED"));
         assertThat(events("EV-ACC-02")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-07 비밀번호 변경 E3 중지 처리 중인 같은 세션이 Redis에 먼저 반영되면 첫 요청부터 로그아웃만 허용한다")
+    void stoppingDuringChange(@Autowired SessionStore sessions) throws Exception {
+        temporaryPassword();
+        var limited = actor(data(login(LOGIN, password)));
+        var original = passwordHash();
+        doAnswer(invocation -> {
+                    jdbc.sql("UPDATE account SET status='STOPPING',record_no=record_no+1 WHERE account_id=?")
+                            .param(driver)
+                            .update();
+                    var stopping = sessions.find(driver, false).orElseThrow();
+                    var snapshot = stopping.check(limited.sessionId(), limited.sessionVersion(), Instant.now());
+                    assertThat(replica.publish(snapshot)).isEqualTo(SessionReplica.Write.APPLIED);
+                    var prepared = (boolean) invocation.callRealMethod();
+                    assertThat(prepared).isFalse();
+                    return prepared;
+                })
+                .when(replica)
+                .prepare(eq(driver), anyLong());
+
+        change(limited, password, "New1!" + password)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACC_LOGOUT_ONLY"));
+        assertThat(passwordHash()).isEqualTo(original);
+        check(limited)
+                .andExpect(jsonPath("$.data.result").value("VALID"))
+                .andExpect(jsonPath("$.data.sessionType").value("PROCESSING_RESTRICTED"))
+                .andExpect(jsonPath("$.data.isLogoutOnly").value(true));
+        assertThat(events("EV-ACC-02")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-07 비밀번호 변경 D-ACC-36 최초 변경 확정 전 Redis 연결 실패 시 임시 비밀번호와 제한 세션을 유지한다")
+    void syncFailedDuringChange() throws Exception {
+        temporaryPassword();
+        var limited = actor(data(login(LOGIN, password)));
+        var original = passwordHash();
+        doThrow(new RedisConnectionFailureException("unavailable"))
+                .when(replica)
+                .prepare(eq(driver), anyLong());
+
+        change(limited, password, "New1!" + password)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("ACC_SESSION_SYNC_FAILED"));
+        assertThat(passwordHash()).isEqualTo(original);
+        check(limited)
+                .andExpect(jsonPath("$.data.result").value("VALID"))
+                .andExpect(jsonPath("$.data.sessionType").value("FIRST_CHANGE_RESTRICTED"));
+        assertThat(events("EV-ACC-02")).isZero();
+    }
+
+    private String passwordHash() {
+        return jdbc.sql("SELECT password_hash FROM account WHERE account_id=?")
+                .param(driver)
+                .query(String.class)
+                .single();
     }
 
     @Test
