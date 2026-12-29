@@ -29,7 +29,13 @@ public class StageMembers {
             String legacyMemberId,
             @Nullable String issueSeq) {}
 
-    public record Entry(Owner owner, Map<String, String> values) {}
+    public record Entry(Owner owner, Map<String, String> values) {
+        public Entry {
+            var canonical = new TreeMap<String, String>();
+            canonical.putAll(values);
+            values = Collections.unmodifiableMap(canonical);
+        }
+    }
 
     public record File(
             String kind,
@@ -118,7 +124,9 @@ public class StageMembers {
     }
 
     private String digest(Object data) {
-        return ReceiveAssets.digest(json.writeValueAsBytes(data));
+        return ReceiveAssets.digest(json.writer()
+                .with(tools.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                .writeValueAsBytes(data));
     }
 
     @Transactional
@@ -243,12 +251,10 @@ public class StageMembers {
             files.add(file.kind);
             for (var row : file.rows) {
                 var o = row.owner;
-                if (Set.of("PAYMENT", "RENTAL").contains(file.kind) && o.legacyMemberId.isBlank()) continue;
-                require(systems.stream()
-                        .anyMatch(s -> s.getKey().equals(o.sourceSystemId) && (!s.getValue() || o.issueSeq != null)));
-                if (o.issueSeq != null) require(!o.issueSeq.isBlank() && o.issueSeq.length() <= 40);
                 var v = row.values;
                 require(Objects.requireNonNull(COLUMNS.get(file.kind)).containsAll(v.keySet()));
+                if (Set.of("PAYMENT", "RENTAL").contains(file.kind) && o.legacyMemberId.isBlank()) continue;
+                require(systems.stream().anyMatch(entry -> entry.getKey().equals(o.sourceSystemId)));
                 switch (file.kind) {
                     case "MEMBER" -> {
                         String ref = field(v, "memberDataRef");
@@ -302,9 +308,11 @@ public class StageMembers {
                 for (String k : List.of("legacyPassId", "productName", "paymentMethod", "paymentStatus")) field(v, k);
                 var paid = OffsetDateTime.parse(field(v, "paidAt"));
                 require(field(v, "paidAmount").matches("[0-9]+"));
-                if (field(v, "paymentStatus").contains("REFUND")
+                require(Set.of("PAID", "REFUNDED", "PARTIALLY_REFUNDED").contains(field(v, "paymentStatus")));
+                if (!"PAID".equals(v.get("paymentStatus"))
                         || v.containsKey("refundAmount")
                         || v.containsKey("refundedAt")) {
+                    require(!"PAID".equals(v.get("paymentStatus")));
                     require(!OffsetDateTime.parse(field(v, "refundedAt")).isBefore(paid));
                     require(field(v, "refundAmount").matches("[0-9]+")
                             && new java.math.BigInteger(field(v, "refundAmount"))
@@ -316,6 +324,7 @@ public class StageMembers {
                 require(field(v, "walletUnit").equals("POINT")
                         && field(v, "sourceAmount").matches("[0-9]+([.][0-9]{1,4})?"));
                 field(v, "sourceRecordId");
+                if (v.containsKey("walletSeq")) require(field(v, "walletSeq").length() <= 40);
             }
             case "RENTAL" -> {
                 require(!OffsetDateTime.parse(field(v, "endedAt"))
@@ -329,7 +338,10 @@ public class StageMembers {
                         .contains(field(v, "endReason")));
                 field(v, "bikeNo");
                 field(v, "rentStationId");
-                field(v, "returnStationId");
+                require(Set.of("true", "false").contains(field(v, "returned")));
+                if ("true".equals(v.get("returned"))) field(v, "returnStationId");
+                for (String k : List.of("bikeRetired", "stationRemoved"))
+                    if (v.containsKey(k)) require(Set.of("true", "false").contains(field(v, k)));
             }
             case "PASS" -> {
                 require(Integer.parseInt(field(v, "minutesPerUse")) > 0 && Integer.parseInt(field(v, "validDays")) > 0);
@@ -375,6 +387,11 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
 
     private void store(Input in, String id) {
         Set<String> seen = new HashSet<>();
+        var reused = new HashSet<>(db.sql(
+                        "select source_system_id from source_config where legacy_org_id=? and data_kind='MEMBER' and is_number_reused and valid_from<=now() and (valid_until is null or valid_until>now())")
+                .param(in.org)
+                .query(String.class)
+                .list());
         Map<Owner, Member> members = new HashMap<>();
         for (var f : in.files.stream()
                 .sorted(Comparator.comparing(a -> !a.kind.equals("MEMBER")))
@@ -407,10 +424,15 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                 if (f.kind.equals("WALLET")
                         && values.getOrDefault("legacyWalletId", "").isBlank()) {
                     values.put("legacyWalletId", o.legacyMemberId);
-                    values.put("sourceRecordId", o.legacyMemberId);
+                    if (values.getOrDefault("sourceRecordId", "").isBlank())
+                        values.put("sourceRecordId", o.legacyMemberId);
                 }
-                if (Set.of("PAYMENT", "RENTAL").contains(f.kind) && o.legacyMemberId.isBlank()) continue;
-                if (o.legacyMemberId.isBlank() || o.legacyMemberId.length() > 80) {
+
+                if (o.legacyMemberId.isBlank()
+                        || o.legacyMemberId.length() > 80
+                        || (o.issueSeq == null
+                                ? reused.contains(o.sourceSystemId)
+                                : o.issueSeq.isBlank() || o.issueSeq.length() > 40)) {
                     issue(id, fid, f.kind, line, "ITG_SCHEMA_INVALID");
                     continue;
                 }
@@ -429,7 +451,12 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                             .param(o.issueSeq)
                             .query(String.class)
                             .optional();
-                    if (originId.isEmpty()) {
+                    if (originId.isEmpty()
+                            || db.sql(
+                                            "select exists(select from migration_member where origin_id=? and (transfer_refused_at is not null or refusal_received_at is not null))")
+                                    .param(originId.get())
+                                    .query(Boolean.class)
+                                    .single()) {
                         issue(id, fid, f.kind, line, "ITG_MEMBER_CONFLICT");
                         continue;
                     }
@@ -451,6 +478,18 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                                     json.writeValueAsString(Map.of("manifest", in.accountManifest)))
                             .update();
                 } else if (f.kind.equals("DROPPED")) {
+                    if ("REFUSED".equals(values.get("closeReason"))) {
+                        db.sql("""
+ update migration_member m set status='HELD',hold_reason='ITG_TRANSFER_BLOCKED',refusal_received_at=now()
+ from member_origin o where m.origin_id=o.origin_id and m.migration_id=? and o.source_system_id=? and o.legacy_member_id=? and o.issue_seq is not distinct from ? and m.status not in ('ENDED','COMPLETED') and m.transfer_refused_at is null
+ """)
+                                .param(in.previous)
+                                .param(o.sourceSystemId)
+                                .param(o.legacyMemberId)
+                                .param(o.issueSeq)
+                                .update();
+                    }
+
                     db.sql(
                                     "insert into temporary_record(record_id,file_id,line_no,normalized_data) values(?,?,?,cast(? as jsonb))")
                             .params(next(), fid, line, json.writeValueAsString(row))
@@ -461,35 +500,19 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                         issue(id, fid, f.kind, line, "ITG_MEMBER_CONFLICT");
                         continue;
                     }
-                    if (f.kind.equals("RENTAL")
-                            && (List.of(
-                                                    "bikeNo",
-                                                    "rentStationId",
-                                                    "returnStationId",
-                                                    "startedAt",
-                                                    "endedAt",
-                                                    "legacyFee")
-                                            .stream()
-                                            .anyMatch(k ->
-                                                    values.getOrDefault(k, "").isBlank())
-                                    || "true".equals(values.get("bikeRetired"))
-                                    || "true".equals(values.get("stationRemoved")))) continue;
-                    if (f.kind.equals("PAYMENT")
-                            && values.getOrDefault("legacyPaymentId", "").isBlank())
-                        values.put("legacyPaymentId", digest(List.of(f.contentHash, line)));
                     try {
                         validateItem(f.kind, values);
                     } catch (IllegalArgumentException | java.time.DateTimeException e) {
                         issue(id, fid, f.kind, line, "ITG_SCHEMA_INVALID");
                         continue;
                     }
-                    if (f.kind.equals("RENTAL")
+                    boolean outdated = f.kind.equals("RENTAL")
                             && "0".equals(values.get("additionalFee"))
                             && db.sql(
                                             "select coalesce(cast(? as timestamptz)<service_opened_at-interval '1 year',false) from tenant_state where singleton_id=1")
                                     .param(field(values, "endedAt"))
                                     .query(Boolean.class)
-                                    .single()) continue;
+                                    .single();
 
                     String key = itemKey(f.kind, values);
                     String hash = digest(new TreeMap<>(values));
@@ -522,15 +545,36 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                         continue;
                     }
                     var item = foundItem.get();
-                    if (!seen.add(item)) {
+                    boolean same = db.sql("select first_hash=? from item_origin where item_id=?")
+                            .params(hash, item)
+                            .query(Boolean.class)
+                            .single();
+                    boolean first = seen.add(item);
+                    if (!same) {
+                        db.sql(
+                                        "update migration_item set status='HELD',reason_code='ITG_TRANSFER_CONFLICT' where item_id=? and member_id=? and status in ('WAITING','EXCLUDED')")
+                                .params(item, member.id)
+                                .update();
+                        if (first)
+                            db.sql(
+                                            "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_TRANSFER_CONFLICT')")
+                                    .params(next(), fid, line, member.id, item)
+                                    .update();
                         issue(id, fid, f.kind, line, "ITG_MEMBER_CONFLICT");
                         continue;
                     }
-                    String exclusion = f.kind.equals("PASS") && !"ACTIVE".equals(values.get("passStatus"))
-                            ? "INACTIVE_PASS"
-                            : f.kind.equals("RENTAL") && "false".equals(values.get("returned"))
-                                    ? "CLOSED_WITHOUT_RETURN"
-                                    : "";
+                    if (!first) continue;
+                    String exclusion = outdated
+                            ? "OLD_RENTAL"
+                            : "true".equals(values.get("bikeRetired"))
+                                    ? "RETIRED_BIKE"
+                                    : "true".equals(values.get("stationRemoved"))
+                                            ? "REMOVED_STATION"
+                                            : f.kind.equals("PASS") && !"ACTIVE".equals(values.get("passStatus"))
+                                                    ? "INACTIVE_PASS"
+                                                    : f.kind.equals("RENTAL") && "false".equals(values.get("returned"))
+                                                            ? "CLOSED_WITHOUT_RETURN"
+                                                            : "";
                     String importId = next();
                     if (!exclusion.isEmpty()) {
                         db.sql(
@@ -556,6 +600,19 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                             .update();
                 }
             }
+            if (memberFile)
+                db.sql("update migration_file set invalid_rows=?,eligible_rows=actual_rows-? where file_id=?")
+                        .params(
+                                f.count
+                                        - (int) f.rows.stream()
+                                                .filter(r -> members.containsKey(r.owner))
+                                                .count(),
+                                f.count
+                                        - (int) f.rows.stream()
+                                                .filter(r -> members.containsKey(r.owner))
+                                                .count(),
+                                fid)
+                        .update();
         }
     }
 }

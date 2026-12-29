@@ -93,6 +93,8 @@ class StageMembersTest {
                                     "2026-01-01T02:00:00Z",
                                     "endReason",
                                     "RETURNED",
+                                    "returned",
+                                    "true",
                                     "legacyFee",
                                     "100",
                                     "legacyFeeUnit",
@@ -135,7 +137,7 @@ class StageMembersTest {
     }
 
     @Test
-    @DisplayName("준비본과 개인정보 혼입 파일은 회원·거래를 저장하지 않는다")
+    @DisplayName("F-ITG-07 준비본과 개인정보 혼입 파일은 회원·거래를 저장하지 않는다")
     void privacy() {
         assertThat(service.execute(input("PRELIMINARY", "v0", "", 0, false)).status())
                 .isEqualTo("PREPARED");
@@ -148,7 +150,7 @@ class StageMembersTest {
     }
 
     @Test
-    @DisplayName("진행 중 거래를 보류하고 종료 판을 다시 받아도 같은 회원과 권리를 한 번만 임시 저장한다")
+    @DisplayName("F-ITG-08 진행 중 거래를 보류하고 종료 판을 다시 받아도 같은 회원과 권리를 한 번만 임시 저장한다")
     void finalVersion() {
         var roster = service.execute(input("ROSTER", "v1", "", 0, false));
         assertThat(roster.status()).isEqualTo("VERIFIED");
@@ -219,6 +221,8 @@ class StageMembersTest {
         var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
         var in = input("FINAL", "v2", prior, 0, false);
         var paid = Map.of(
+                "legacyPaymentId",
+                "pay",
                 "paidAt",
                 "2026-01-01T00:00:00Z",
                 "paidAmount",
@@ -308,5 +312,181 @@ class StageMembersTest {
                         .query(Integer.class)
                         .single())
                 .isEqualTo(2);
+    }
+
+    private Input change(Input x, int closing, String correction) {
+        return new Input(
+                x.config(),
+                x.org(),
+                x.phase(),
+                x.version(),
+                x.bundle(),
+                x.scope(),
+                x.cutoff(),
+                x.closure(),
+                x.closed(),
+                closing,
+                x.excluded(),
+                x.openTrades(),
+                x.previous(),
+                correction,
+                x.accountManifest(),
+                x.files());
+    }
+
+    private void rows(Input in, int index, Entry... entries) {
+        var f = in.files().get(index);
+        in.files().set(index, new File(f.kind(), f.objectRef(), f.contentHash(), entries.length, List.of(entries)));
+    }
+
+    private String roster() {
+        return service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+    }
+
+    @Test
+    @DisplayName("F-ITG-08 마감 집계와 누락 사유 대조 및 정정본 중복 접수")
+    void revisions() {
+        var prior = roster();
+        assertThat(service.execute(change(input("FINAL", "x", prior, 0, false), 3, null))
+                        .reason())
+                .isEqualTo("ITG_BUNDLE_MISMATCH");
+        var bad = input("FINAL", "b", prior, 0, false);
+        rows(bad, 1, new Entry(owner, Map.of("closeReason", "REFUSED")));
+        assertThat(service.execute(bad).reason()).isEqualTo("ITG_BUNDLE_MISMATCH");
+        var first = service.execute(input("FINAL", "v2", prior, 0, false));
+        var next = change(input("FINAL", "v3", first.migrationId(), 0, false), 2, "fix");
+        var result = service.execute(next);
+        assertThat(result.status()).isEqualTo("VERIFIED");
+        var ordered = new TreeMap<String, String>(Comparator.reverseOrder());
+        ordered.putAll(next.files().get(3).rows().getFirst().values());
+        rows(next, 3, new Entry(owner, ordered));
+        assertThat(service.execute(next)).isEqualTo(result);
+    }
+
+    @Test
+    @DisplayName("F-ITG-08 무요금 대여는 유지하고 미반납은 사전 제외하며 확인 불가 행만 보류")
+    void rentalCases() {
+        var in = input("FINAL", "v2", roster(), 0, false);
+        var a = new TreeMap<>(in.files().get(3).rows().getFirst().values());
+        a.remove("legacyFee");
+        a.remove("legacyFeeUnit");
+        var b = new TreeMap<>(a);
+        b.remove("returnStationId");
+        b.put("legacyRentalId", "B");
+        b.put("returned", "false");
+        b.put("endReason", "THEFT_REPORTED");
+        var c = new TreeMap<>(b);
+        c.put("returned", "true");
+        c.put("legacyRentalId", "C");
+        var d = new TreeMap<>(a);
+        d.remove("returned");
+        d.put("legacyRentalId", "D");
+        rows(in, 3, new Entry(owner, a), new Entry(owner, b), new Entry(owner, c), new Entry(owner, d));
+        service.execute(in);
+        assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='RENTAL'")
+                        .query(String.class)
+                        .list())
+                .containsExactlyInAnyOrder("WAITING", "EXCLUDED");
+        assertThat(db.sql("select count(*) from exception_case where file_kind='RENTAL'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("R-ITG-05 지갑 중복 충돌과 잘못된 발급 차수 격리")
+    void duplicates() {
+        var in = input("FINAL", "v2", roster(), 0, false);
+        var a = in.files().get(4).rows().getFirst();
+        var b = new TreeMap<>(a.values());
+        b.put("sourceAmount", "500");
+        var c = new TreeMap<>(b);
+        c.put("walletSeq", "1".repeat(41));
+        rows(in, 4, a, a, new Entry(owner, b), new Entry(owner, c));
+        service.execute(in);
+        assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='WALLET'")
+                        .query(String.class)
+                        .list())
+                .containsExactly("HELD");
+        assertThat(db.sql("select count(*) from exception_case where file_kind='WALLET'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-ITG-08 발급 차수 오류의 회원별 보류와 파일 집계")
+    void badSeq() {
+        var v = input("ROSTER", "v1", "", 0, false);
+        rows(
+                v,
+                0,
+                new Entry(
+                        new Owner("SOURCE", "0001", "a".repeat(41)),
+                        v.files().getFirst().rows().getFirst().values()));
+        assertThat(service.execute(v).status()).isEqualTo("VERIFIED");
+        assertThat(db.sql("select invalid_rows from migration_file where eligible_rows=0")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-08 번호 없는 결제 보류와 소유자 없는 행의 개인정보 열 검사")
+    void missingPayment() {
+        var prev = roster();
+        var x = input("FINAL", "v2", prev, 0, false);
+        var f = new File(
+                "PAYMENT",
+                "s3://demo-bucket/001/members/final/ORG/v2/B/pay.csv",
+                "f".repeat(64),
+                1,
+                List.of(new Entry(new Owner("SOURCE", "", "01"), Map.of("phone", "bad"))));
+        x.files().add(f);
+        assertThat(service.execute(x).status()).isEqualTo("HELD");
+        var y = input("FINAL", "v3", prev, 0, false);
+        y.files()
+                .add(new File(
+                        "PAYMENT",
+                        f.objectRef().replace("v2", "v3"),
+                        "b".repeat(64),
+                        1,
+                        List.of(new Entry(
+                                owner,
+                                Map.of(
+                                        "paidAt",
+                                        "2026-01-01T00:00Z",
+                                        "paidAmount",
+                                        "10",
+                                        "paymentStatus",
+                                        "PAID",
+                                        "legacyPassId",
+                                        "P",
+                                        "productName",
+                                        "권",
+                                        "paymentMethod",
+                                        "CARD")))));
+        assertThat(service.execute(y).status()).isEqualTo("VERIFIED");
+        assertThat(db.sql("select count(*) from exception_case where file_kind='PAYMENT'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-08 이전 거부 회원은 정정판에서 다시 접수하지 않는다")
+    void refused() {
+        var prev = roster();
+        var x = input("FINAL", "v2", prev, 0, false);
+        for (int index : new int[] {0, 2, 3, 4}) rows(x, index);
+        rows(x, 1, new Entry(owner, Map.of("closeReason", "REFUSED")));
+        var first = service.execute(change(x, 1, null));
+        assertThat(first.status()).isEqualTo("VERIFIED");
+        var y = change(input("FINAL", "v3", first.migrationId(), 0, false), 2, "correction");
+        service.execute(y);
+        assertThat(db.sql("select count(*) from migration_member where status='STAGED'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
     }
 }
