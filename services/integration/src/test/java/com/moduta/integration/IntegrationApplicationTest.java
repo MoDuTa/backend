@@ -4,6 +4,10 @@ import static com.moduta.common.core.testing.TestNumbers.SEOUL;
 import static com.moduta.common.web.testing.TrustedRequests.fromService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -16,7 +20,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.ResourceAccessException;
 import tools.jackson.databind.JsonNode;
 
 @IntegrationTest
@@ -97,6 +104,151 @@ class IntegrationApplicationTest {
                     }
                     return root;
                 });
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E3 최초 요청과 열 번의 재시도 후 결과만 대조한다")
+    void exhaustedAssets() {
+        String id = prepareBeacon();
+        when(station.results(anyString(), anyString(), isNull())).thenThrow(new ResourceAccessException("timeout"));
+        for (int delay : new int[] {1, 5, 30, 300, 300, 300, 300, 300, 300, 300, 3600}) {
+            assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+            assertThat(jdbc.sql(
+                                    "select extract(epoch from next_attempt_at-clock_timestamp())::int from asset_submission where submission_id=?")
+                            .param(id)
+                            .query(Integer.class)
+                            .single())
+                    .isBetween(delay - 3, delay);
+        }
+        assertThat(state(id)).isEqualTo("HELD");
+        assertThat(count("alert_request where kind='EXHAUSTED'")).isOne();
+        org.mockito.Mockito.reset(station);
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        due(id);
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
+        assertThat(state(id)).isEqualTo("HELD");
+    }
+
+    private void due(String id) {
+        jdbc.sql("update asset_submission set next_attempt_at=now()-interval '1 second' where submission_id=?")
+                .param(id)
+                .update();
+        applyAssets.execute(id);
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E6 정체 경보는 한 번 발행하고 조회를 유지한다")
+    void stalledAssets() {
+        String id = prepareBeacon();
+        when(station.results(anyString(), anyString(), isNull())).thenAnswer(i -> {
+            var root = json.createObjectNode();
+            root.putObject("data")
+                    .put("jobId", (String) i.getArgument(0))
+                    .put("stage", "BEACON")
+                    .put("status", "PROCESSING")
+                    .put("completedCount", 0)
+                    .put("lastResumeSeq", 0);
+            return root;
+        });
+        tick(id);
+        assertThat(count("alert_request")).isZero();
+        jdbc.sql("update asset_stage set progress_at=now()-interval '61 minutes'")
+                .update();
+        tick(id);
+        tick(id);
+        assertThat(count("alert_request where kind='STALLED' and error_class='ITG_ASSET_STALLED'"))
+                .isOne();
+        assertThat(state(id)).isEqualTo("APPLYING");
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E5 내용 충돌이면 같은 작업 전송을 중단한다")
+    void conflictAssets() {
+        String id = prepareBeacon();
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        when(station.send(anyString(), anyString(), anyString(), any()))
+                .thenThrow(new HttpClientErrorException(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(HttpClientErrorException.class);
+        tick(id);
+        assertThat(state(id)).isEqualTo("HELD");
+        assertThat(count("exception_case where error_class='ITG_JOB_CONTENT_CONFLICT'"))
+                .isOne();
+        org.mockito.Mockito.verify(station).send(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 재개 409는 거절 순번을 저장하고 원본을 다시 대조한다")
+    void rejectedResume() {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        when(station.send(anyString(), anyString(), anyString(), any()))
+                .thenThrow(new ResourceAccessException("lost"))
+                .thenThrow(new HttpClientErrorException(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        step.set(2);
+        tick(id);
+        String stage =
+                jdbc.sql("select stage_id from asset_stage").query(String.class).single();
+        resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof");
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(HttpClientErrorException.class);
+        assertThat(count("asset_resume where rejected_at is not null and accepted_at is null"))
+                .isOne();
+        step.set(1);
+        due(id);
+        assertThat(state(id)).isEqualTo("COMPLETE");
+        assertThat(count("asset_row where status='SUCCESS' and result_seq=0")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E5 보관한 묶음의 내용 확인값이 다르면 전송하지 않는다")
+    void localContentConflict() {
+        String id = prepareBeacon();
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        jdbc.sql(
+                        "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select 'old',stage_id,1,1,repeat('a',64),now() from asset_stage where submission_id=?")
+                .param(id)
+                .update();
+        tick(id);
+        assertThat(state(id)).isEqualTo("HELD");
+        assertThat(count("asset_batch where batch_id='old' and payload_hash=repeat('a',64)"))
+                .isOne();
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 운영 종료로 등록이 차단된 행은 정체와 구분한다")
+    void blockedReason() {
+        String id = prepareBeacon();
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        when(station.send(anyString(), anyString(), anyString(), any())).thenThrow(new ResourceAccessException("lost"));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        org.mockito.Mockito.reset(station);
+        when(station.results(anyString(), anyString(), isNull())).thenAnswer(i -> {
+            var root = json.createObjectNode();
+            root.putObject("page").putNull("nextCursor");
+            root.putObject("data")
+                    .put("jobId", (String) i.getArgument(0))
+                    .put("stage", "BEACON")
+                    .put("status", "BLOCKED")
+                    .put("completedCount", 1)
+                    .put("lastResumeSeq", 0)
+                    .put("writesBlocked", true)
+                    .put("inFlightWrites", 0)
+                    .putArray("rows")
+                    .addObject()
+                    .put("rowNo", 2)
+                    .put("sourceKey", "001-B1")
+                    .put("resumeSeq", 0)
+                    .put("status", "NOT_REGISTERED")
+                    .put("notRegistered", true)
+                    .put("failureReason", "STN_WRITE_BLOCKED");
+            return root;
+        });
+        tick(id);
+        assertThat(count("exception_case where error_class='ITG_ASSET_PAUSED'")).isOne();
     }
 
     @Test

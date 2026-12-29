@@ -32,27 +32,39 @@ class TenantRecoveryAlerts {
             Map<String, String> params) {}
 
     void exhausted(TenantRecoveryQueue.Claim claim) {
+        request("EXHAUSTED", claim.id(), claim.step(), ERROR);
+    }
+
+    void asset(String job, String stage, boolean stalled) {
+        request(
+                stalled ? "STALLED" : "EXHAUSTED",
+                job,
+                stage,
+                stalled ? "ITG_ASSET_STALLED" : "ITG_ASSET_REPLY_MISSING");
+    }
+
+    private void request(String kind, String work, String step, String error) {
         String cause = ids.nextUuid().toString();
         db.sql("""
                 insert into alert_request(cause_id,kind,work_ref,step_code,error_class,occurred_at,requested_at,valid_until)
-                values(?,'EXHAUSTED',?,?,?,statement_timestamp(),statement_timestamp(),statement_timestamp()+interval '24 hours')
+                values(?,?,?,?,?,statement_timestamp(),statement_timestamp(),statement_timestamp()+interval '24 hours')
                 on conflict (kind,work_ref,step_code,error_class) where kind in ('STALLED','EXHAUSTED') do nothing
                 returning requested_at
                 """)
-                .params(cause, claim.id(), claim.step(), ERROR)
+                .params(cause, kind, work, step, error)
                 .query(OffsetDateTime.class)
                 .optional()
                 .ifPresent(time -> {
                     var at = time.withOffsetSameInstant(ZoneOffset.ofHours(9));
                     var alert = new Alert(
-                            "ITG_RETRY_EXHAUSTED",
+                            kind.equals("STALLED") ? "ITG_ASSET_STALLED" : "ITG_RETRY_EXHAUSTED",
                             "ROOT",
                             "URGENT",
                             at,
                             at.plusHours(24),
                             cause,
-                            claim.id(),
-                            Map.of("errorClass", ERROR));
+                            work,
+                            Map.of("errorClass", error));
                     outbox.add(OutboxEvent.of(EVENT, "ops-alert-requested", cause, alert)
                             .withOccurredAt(at.toInstant()));
                 });

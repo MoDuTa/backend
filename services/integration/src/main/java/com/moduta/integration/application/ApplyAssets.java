@@ -9,6 +9,8 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -17,6 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 public class ApplyAssets {
     private final JdbcClient db;
+    private final TenantRecoveryAlerts alerts;
     private final TransactionTemplate tx;
     private final AssetPermission permission;
     private final BusinessNumbers numbers;
@@ -24,7 +27,15 @@ public class ApplyAssets {
     private final StationAssetGateway station;
     private final BikeAssetGateway bike;
 
-    private record Work(String id, String job, String stage, String kind, int count, long seq, OffsetDateTime lease) {}
+    private record Work(
+            String id,
+            String job,
+            String stage,
+            String kind,
+            int count,
+            long seq,
+            boolean readOnly,
+            OffsetDateTime lease) {}
 
     private record Input(String id, int line, String key, JsonNode values, String status, long seq, String issued) {}
 
@@ -38,30 +49,131 @@ public class ApplyAssets {
         var w = claim.get();
         try {
             process(w);
+            if (!w.readOnly)
+                db.sql(
+                                "update asset_stage set timeout_count=0 where stage_id=? and timeout_count>0 and exists(select from asset_submission where submission_id=? and next_attempt_at=?)")
+                        .params(w.stage, w.id, w.lease)
+                        .update();
         } finally {
             db.sql(
-                            "update asset_submission set next_attempt_at=clock_timestamp()+interval '30 seconds' where submission_id=? and status='APPLYING' and next_attempt_at=?")
+                            "update asset_submission set next_attempt_at=clock_timestamp()+case when status='HELD' then interval '1 hour' else interval '30 seconds' end where submission_id=? and status in ('APPLYING','HELD') and next_attempt_at=?")
                     .params(id, w.lease)
                     .update();
         }
     }
 
+    private JsonNode send(Work w, String operation, String key, JsonNode body) {
+        return exchange(
+                w,
+                true,
+                () -> w.kind.equals("BIKE")
+                        ? bike.send(w.job, operation, key, body)
+                        : station.send(w.job, operation, key, body));
+    }
+
+    // Tenant 판정 장애는 Station·Bike의 등록 무응답과 구분한다.
+    private JsonNode exchange(Work w, boolean writing, java.util.function.Supplier<JsonNode> call) {
+        try {
+            return call.get();
+        } catch (RestClientException ex) {
+            if (!w.readOnly)
+                tx.executeWithoutResult(t -> {
+                    lock(w);
+                    if (writing
+                            && ex instanceof RestClientResponseException response
+                            && response.getStatusCode().value() == 409) conflict(w);
+                    else retry(w);
+                });
+            throw ex;
+        }
+    }
+
+    private void conflict(Work w) {
+        boolean rejected = w.seq > 0
+                && db.sql(
+                                        "update asset_resume set rejected_at=clock_timestamp() where stage_id=? and resume_seq=? and requested_at is not null and accepted_at is null and rejected_at is null")
+                                .params(w.stage, w.seq)
+                                .update()
+                        == 1;
+        if (rejected) {
+            db.sql(
+                            "update asset_stage set last_seq=coalesce((select max(resume_seq) from asset_resume where stage_id=? and rejected_at is null and resume_seq<?),0) where stage_id=?")
+                    .params(w.stage, w.seq, w.stage)
+                    .update();
+        } else {
+            db.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,is_correction,opened_at)
+values(?,'SUBMISSION',?,'F-ITG-04',?,'ITG_JOB_CONTENT_CONFLICT',?,'NEEDED','SERVICE_RECORD',false,clock_timestamp()) on conflict do nothing
+""")
+                    .params(numbers.nextUuid().toString(), w.id, w.stage, w.kind)
+                    .update();
+        }
+        db.sql(
+                        "update asset_submission set status='HELD',next_attempt_at=case when ? then clock_timestamp() end where submission_id=?")
+                .params(rejected, w.id)
+                .update();
+    }
+
+    private void retry(Work w) {
+        int count = db.sql(
+                        "update asset_stage set timeout_count=timeout_count+1 where stage_id=? returning timeout_count")
+                .param(w.stage)
+                .query(Integer.class)
+                .single();
+        boolean exhausted = count >= 11;
+        int seconds = switch (count) {
+            case 1 -> 1;
+            case 2 -> 5;
+            case 3 -> 30;
+            default -> exhausted ? 3600 : 300;
+        };
+        db.sql(
+                        "update asset_submission set status=case when ? then 'HELD' else 'APPLYING' end,next_attempt_at=clock_timestamp()+make_interval(secs=>?) where submission_id=?")
+                .params(exhausted, seconds, w.id)
+                .update();
+        if (exhausted) alerts.asset(w.job, w.kind, false);
+    }
+
+    private void progress(Work w, JsonNode data) {
+        var count = data.path("completedCount");
+        require(count.isIntegralNumber() && count.canConvertToInt() && count.asInt() >= 0 && count.asInt() <= w.count);
+        tx.executeWithoutResult(t -> {
+            lock(w);
+            boolean stalled = db.sql("""
+update asset_stage set progress_at=case when progress_at is null or confirmed_rows<? then clock_timestamp() else progress_at end,
+confirmed_rows=greatest(confirmed_rows,?),last_checked_at=clock_timestamp()
+where stage_id=? returning progress_at<=clock_timestamp()-interval '1 hour'
+""")
+                    .params(count.asInt(), count.asInt(), w.stage)
+                    .query(Boolean.class)
+                    .single();
+            if (stalled) alerts.asset(w.job, w.kind, true);
+        });
+    }
+
     private Optional<Work> claim(String id) {
         var lease = db.sql("""
- update asset_submission set status='APPLYING',job_id=coalesce(job_id,?),next_attempt_at=clock_timestamp()+interval '5 minutes'
- where submission_id=? and status in ('READY','APPLYING') and (next_attempt_at is null or next_attempt_at<=now()) returning next_attempt_at
+ update asset_submission set status=case when status='HELD' then 'HELD' else 'APPLYING' end,job_id=coalesce(job_id,?),next_attempt_at=clock_timestamp()+interval '5 minutes'
+ where submission_id=? and (status in ('READY','APPLYING') or (status='HELD' and next_attempt_at is not null)) and (next_attempt_at is null or next_attempt_at<=now()) returning next_attempt_at
  """)
                 .params(numbers.nextUuid().toString(), id)
                 .query(OffsetDateTime.class)
                 .optional();
         if (lease.isEmpty()) return Optional.empty();
         var work = db.sql("""
- select job_id,stage_id,s.kind,s.row_count,coalesce(last_seq,0) from asset_submission a join asset_stage s using(submission_id)
+ select job_id,stage_id,s.kind,s.row_count,coalesce(last_seq,0),a.status='HELD' from asset_submission a join asset_stage s using(submission_id)
  where submission_id=? and s.status not in ('SKIPPED','FINISHED') order by (s.kind='BIKE'),s.kind limit 1
  """)
                 .param(id)
                 .query((r, i) -> new Work(
-                        id, r.getString(1), r.getString(2), r.getString(3), r.getInt(4), r.getLong(5), lease.get()))
+                        id,
+                        r.getString(1),
+                        r.getString(2),
+                        r.getString(3),
+                        r.getInt(4),
+                        r.getLong(5),
+                        r.getBoolean(6),
+                        lease.get()))
                 .single();
         require(work.count > 0);
         return Optional.of(work);
@@ -69,7 +181,7 @@ public class ApplyAssets {
 
     private void lock(Work w) {
         require(db.sql(
-                        "select submission_id from asset_submission where submission_id=? and next_attempt_at=? and status='APPLYING' for update")
+                        "select submission_id from asset_submission where submission_id=? and next_attempt_at=? and status in ('APPLYING','HELD') for update")
                 .params(w.id, w.lease)
                 .query(String.class)
                 .optional()
@@ -142,7 +254,12 @@ public class ApplyAssets {
     }
 
     private JsonNode read(Work w, @Nullable String cursor) {
-        var page = w.kind.equals("BIKE") ? bike.results(w.job, w.kind, cursor) : station.results(w.job, w.kind, cursor);
+        var page = exchange(
+                w,
+                false,
+                () -> w.kind.equals("BIKE")
+                        ? bike.results(w.job, w.kind, cursor)
+                        : station.results(w.job, w.kind, cursor));
         var data = page.path("data");
         require(w.job.equals(data.path("jobId").asString(""))
                 && w.kind.equals(data.path("stage").asString("")));
@@ -155,6 +272,7 @@ public class ApplyAssets {
         var data = page.path("data");
         String status = data.path("status").asString("");
         if (status.equals("NOT_RECEIVED") || status.equals("RECEIVING")) {
+            if (w.readOnly) return;
             require(!data.path("writesBlocked").asBoolean(true) && w.seq == 0);
             int total = (w.count + 4999) / 5000;
             Set<Integer> missing = new TreeSet<>();
@@ -170,31 +288,34 @@ public class ApplyAssets {
                 var chunk = rows.subList((n - 1) * 5000, Math.min(n * 5000, w.count));
                 var body = batch(w, chunk, n, total);
                 String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
-                tx.executeWithoutResult(t -> {
+                boolean prepared = Boolean.TRUE.equals(tx.execute(t -> {
                     permission.lock(change);
                     lock(w);
-                    String batchId = db.sql("""
+                    var batchId = db.sql("""
  insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) values(?,?,?,?,?,clock_timestamp())
  on conflict(stage_id,batch_no) do update set sent_at=asset_batch.sent_at where asset_batch.payload_hash=excluded.payload_hash and asset_batch.accepted_at is null returning batch_id
  """)
                             .params(numbers.nextUuid().toString(), w.stage, n, chunk.size(), hash)
                             .query(String.class)
-                            .single();
+                            .optional();
+                    if (batchId.isEmpty()) {
+                        conflict(w);
+                        return false;
+                    }
                     require(db.sql(
                                             "update asset_row set batch_id=?,status='PENDING' where stage_id=? and line_no between ? and ? and status in ('VALID','PENDING')")
-                                    .params(batchId, w.stage, chunk.getFirst().line, chunk.getLast().line)
+                                    .params(batchId.get(), w.stage, chunk.getFirst().line, chunk.getLast().line)
                                     .update()
                             == chunk.size());
                     db.sql(
                                     "update asset_stage set status='SENDING',batch_count=?,next_check_at=clock_timestamp()+interval '30 seconds' where stage_id=?")
                             .params(total, w.stage)
                             .update();
-                });
+                    return true;
+                }));
+                if (!prepared) return;
                 String key = w.job + ":" + w.kind + ":batch:" + n;
-                var ack = (w.kind.equals("BIKE")
-                                ? bike.send(w.job, "batches", key, body)
-                                : station.send(w.job, "batches", key, body))
-                        .path("data");
+                var ack = send(w, "batches", key, body).path("data");
                 require(w.job.equals(ack.path("jobId").asString(""))
                         && w.kind.equals(ack.path("stage").asString(""))
                         && ack.path("batchNo").asInt(-1) == n
@@ -208,11 +329,14 @@ public class ApplyAssets {
         }
         long seq = data.path("lastResumeSeq").asLong(-1);
         if (seq < w.seq) {
-            resume(w, rows);
+            if (!w.readOnly) resume(w, rows);
             return;
         }
         require(seq == w.seq);
-        if (status.equals("PROCESSING")) return;
+        if (status.equals("PROCESSING")) {
+            progress(w, data);
+            return;
+        }
         require(status.equals("COMPLETED") || status.equals("BLOCKED"));
         boolean blocked = status.equals("BLOCKED");
         if (blocked)
@@ -251,7 +375,7 @@ public class ApplyAssets {
                     .param(w.stage)
                     .update();
             db.sql(
-                            "update asset_stage set status='FINISHED',last_seq=?,confirmed_rows=row_count,next_check_at=null,last_checked_at=clock_timestamp() where stage_id=?")
+                            "update asset_stage set status='FINISHED',timeout_count=0,last_seq=?,confirmed_rows=row_count,next_check_at=null,last_checked_at=clock_timestamp() where stage_id=?")
                     .params(seq, w.stage)
                     .update();
             db.sql("""
@@ -323,6 +447,7 @@ public class ApplyAssets {
                             row.id,
                             reason,
                             switch (reason) {
+                                case "STN_WRITE_BLOCKED", "BIK_WRITE_BLOCKED" -> "ITG_ASSET_PAUSED";
                                 case "BIK_ROW_KEY_REVOKED" -> "ITG_DEVICE_KEY_REVOKED";
                                 case "BIK_PUBLIC_KEY_CONFLICT", "BIK_ROW_KEY_CONFLICT" -> "ITG_DEVICE_KEY_CONFLICT";
                                 default -> w.kind.equals("BIKE") ? "ITG_ASSET_STALLED" : "ITG_STATION_ROW_FAILED";
@@ -365,10 +490,7 @@ public class ApplyAssets {
                     .update();
         });
         String key = w.job + ":" + w.kind + ":resume:" + w.seq;
-        var reply = (w.kind.equals("BIKE")
-                        ? bike.send(w.job, "resumptions", key, body)
-                        : station.send(w.job, "resumptions", key, body))
-                .path("data");
+        var reply = send(w, "resumptions", key, body).path("data");
         require(reply.path("accepted").asBoolean(false)
                 && reply.path("resumeSeq").asLong(-1) == w.seq
                 && reply.path("jobId").asString("").equals(w.job)
