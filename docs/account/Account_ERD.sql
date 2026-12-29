@@ -833,7 +833,7 @@ COMMENT ON COLUMN migration_request.handover_ref IS '중앙 인수 근거';
 COMMENT ON COLUMN migration_request.received_at IS '인수 확인 시각';
 COMMENT ON COLUMN migration_request.last_checked_at IS '지역 Integration이 마지막으로 확인한 시각';
 COMMENT ON COLUMN migration_request.unresolved_reason IS 'API-ACC-63 인수 요청의 미확정 사유';
-COMMENT ON COLUMN migration_request.stored_result IS '인수 당시 저장 결과. NONE은 등록 기록 없음. 인수 여부는 인수 근거로 판단';
+COMMENT ON COLUMN migration_request.stored_result IS '인수 당시 저장 결과. 중복 접수는 원천과 검사 판이 일치하는 원 등록의 현재 결과, NONE은 등록 기록 없음';
 COMMENT ON COLUMN migration_request.final_result IS '보류 해제 후에도 돌려줄 확정값';
 COMMENT ON COLUMN migration_request.original_request_id IS '다른 요청에서 이미 확정된 최초 결과 참조, 정정 전 번호와 구분';
 COMMENT ON COLUMN migration_request.hold_reason IS '현재 보류 사유. 전화번호 단독은 PASS_REQUIRED, 대조 불일치·불가 또는 종전 번호 오류는 별도 보류';
@@ -1568,6 +1568,46 @@ LANGUAGE sql IMMUTABLE AS $$
    ELSE 'MATCH' END
 $$;
 
+-- F-ACC-29 P2. 접수만 남은 번호는 원천·검사 판을 검증한 뒤 원 등록의 현재 결과를 읽는다.
+-- 인수 전용 행은 등록·연결·만료 처리에 참여하지 않는다.
+CREATE FUNCTION migration_handover_result(p_tenant text, p_migration text, p_request text)
+RETURNS text LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $$
+ SELECT CASE
+   WHEN r.handover_ref IS NOT NULL THEN r.stored_result
+   WHEN r.status='CLOSED' OR h.closed_at IS NOT NULL THEN 'CLOSED'
+   WHEN r.request_id IS NULL AND h.request_id IS NULL THEN 'NONE'
+   WHEN r.request_id IS NOT NULL AND h.request_id IS NOT NULL AND
+        (r.source_id,r.check_id) IS DISTINCT FROM (h.source_id,h.check_id) THEN 'HELD'
+   WHEN c.status IS DISTINCT FROM 'DONE' OR m.source_id IS NULL
+        OR (c.migration_id IS NOT NULL AND c.migration_id<>p_migration)
+        OR (h.request_id IS NOT NULL AND h.member_ref_hash IS DISTINCT FROM m.member_ref_hash)
+        OR (r.request_id IS NOT NULL AND r.input_hash IS DISTINCT FROM m.input_hash) THEN 'HELD'
+   WHEN r.request_id IS NOT NULL THEN
+        CASE WHEN r.status='HELD' OR r.hold_reason IS NOT NULL THEN 'HELD'
+             ELSE coalesce(r.final_result,r.first_result) END
+   WHEN h.first_result='REJECTED' THEN 'REJECTED'
+   WHEN original.status='CLOSED' THEN 'CLOSED'
+   WHEN original.status='WAITING' THEN 'WAITING'
+   WHEN original.status='REGISTERED' AND original.hold_reason IS NULL THEN original.final_result
+   ELSE 'HELD' END
+ FROM migration_scope s
+ LEFT JOIN migration_request r ON r.tenant_id=s.tenant_id AND r.migration_id=s.migration_id AND r.request_id=p_request
+ LEFT JOIN migration_receipt h ON h.tenant_id=s.tenant_id AND h.migration_id=s.migration_id AND h.request_id=p_request
+ LEFT JOIN migration_check c ON c.tenant_id=s.tenant_id AND c.legacy_org_id=s.legacy_org_id
+      AND c.check_id=coalesce(r.check_id,h.check_id)
+ LEFT JOIN migration_match m ON m.tenant_id=c.tenant_id AND m.check_id=c.check_id
+      AND m.source_id=coalesce(r.source_id,h.source_id)
+ LEFT JOIN LATERAL (
+   SELECT q.status,q.hold_reason,q.final_result
+   FROM migration_request q
+   WHERE r.request_id IS NULL AND q.tenant_id=s.tenant_id AND q.migration_id=s.migration_id
+     AND q.source_id=h.source_id AND q.check_id=h.check_id AND q.input_hash=m.input_hash
+     AND q.status<>'RECEIVED'
+   ORDER BY q.created_at DESC,q.request_id LIMIT 1
+ ) original ON true
+ WHERE s.tenant_id=p_tenant AND s.migration_id=p_migration
+$$;
+
 CREATE FUNCTION guard_migration() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 DECLARE src migration_source%ROWTYPE; moved boolean := false; prev_owner varchar(40);
 BEGIN
@@ -1629,9 +1669,7 @@ BEGIN
       IS DISTINCT FROM (OLD.tenant_id,OLD.migration_id,OLD.request_id,OLD.handover_ref,OLD.received_at,OLD.last_checked_at,OLD.unresolved_reason,OLD.stored_result)
    THEN RAISE EXCEPTION 'immutable handover receipt' USING ERRCODE='23514'; END IF;
  ELSIF NEW.handover_ref IS NOT NULL THEN
-   IF NEW.stored_result IS DISTINCT FROM (CASE WHEN NEW.status='CLOSED' THEN 'CLOSED'
-         WHEN NEW.first_result='UNKNOWN' THEN 'NONE'
-         WHEN NEW.status='HELD' THEN 'HELD' ELSE coalesce(NEW.final_result,NEW.first_result) END)
+   IF NEW.stored_result IS DISTINCT FROM migration_handover_result(NEW.tenant_id,NEW.migration_id,NEW.request_id)
    THEN RAISE EXCEPTION 'invalid stored result' USING ERRCODE='23514'; END IF;
  END IF;
  -- 종료 건의 파기 갱신: 검사 번호·대조값·회원 번호를 비우는 것만 허용하고 원천·소유자 대조는 다시 하지 않는다.
