@@ -121,6 +121,36 @@ class PurchasePassConcurrencyTest {
     }
 
     @Test
+    @DisplayName("API-BIL-02 응답을 만드는 사이 결제가 성공으로 끝나도 완료된 주문에만 이용권 번호를 준다")
+    void answersOrderAndPassTogether() {
+        purchasePass.execute(command("K1", 12).build());
+        String orderId =
+                (String) fixture.row("SELECT order_id FROM purchase_order").get("order_id");
+        CountDownLatch isPassLocked = new CountDownLatch(1);
+
+        List<Outcome<PurchasePassResult>> outcomes = ConcurrentCalls.together(
+                () -> {
+                    isPassLocked.await();
+                    return purchasePass.execute(command("K1", 12).build());
+                },
+                () -> transaction.execute(tx -> {
+                    // 이용권을 읽으려는 응답을 세워 두고 그사이 결제 결과를 반영한다
+                    jdbc.sql("LOCK TABLE pass IN ACCESS EXCLUSIVE MODE").update();
+                    isPassLocked.countDown();
+                    waitUntilSomeoneIsBlocked();
+                    applyPaymentResult.execute(ApplyPaymentResultTest.succeeded(orderId));
+                    return null;
+                }));
+
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        PurchasePassResult answered = Objects.requireNonNull(outcomes.getFirst().value());
+        assertThat(answered.getPassId() != null)
+                .as("상태 %s, 이용권 %s", answered.getStatus(), answered.getPassId())
+                .isEqualTo("COMPLETED".equals(answered.getStatus()));
+        assertThat(fixture.count("pass")).isOne();
+    }
+
+    @Test
     @DisplayName("F-BIL-02 3단계 결제 결과가 먼저 반영된 뒤에 늦게 온 결제 생성의 답은 완료된 주문을 바꾸지 않는다")
     void keepsResultAgainstLateAnswer() {
         for (PaymentPort.Creation late :

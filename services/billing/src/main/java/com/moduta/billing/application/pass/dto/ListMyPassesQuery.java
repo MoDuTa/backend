@@ -17,6 +17,6 @@ public class ListMyPassesQuery {
     private final @Nullable String tenantId;
 
     private final MyPassScope scope;
-    private final @Nullable MyPassPosition after;
+    private final @Nullable MyPassCursor after;
     private final int size;
 }

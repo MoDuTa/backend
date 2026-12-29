@@ -46,10 +46,11 @@ public class FillMissingTenantCopy {
         }
     }
 
+    /** 시각은 등록할 차례가 온 뒤에 읽는다. 먼저 읽어 두면 겹친 요청이 등록한 시각이 더 앞서 보여 둘 다 묻는다. */
     private boolean claim(String tenantId) {
-        Instant now = clock.instant();
         AtomicBoolean isClaimed = new AtomicBoolean();
         askedAt.compute(tenantId, (id, last) -> {
+            Instant now = clock.instant();
             if (isRecent(last, now)) {
                 return last;
             }

@@ -11,6 +11,14 @@ public interface PurchaseOrderRepository extends Repository<PurchaseOrder, Strin
 
     Optional<PurchaseOrder> findById(String orderId);
 
+    /** 주문과 이용권을 한 번에 읽는다. 따로 읽으면 그사이 결제가 끝났을 때 결제 대기인 주문에 이용권이 붙는다. */
+    @Query("""
+            SELECT new com.moduta.billing.domain.pass.OrderWithPass(o, p.passId)
+            FROM PurchaseOrder o LEFT JOIN Pass p ON p.orderId = o.orderId
+            WHERE o.orderId = :orderId
+            """)
+    Optional<OrderWithPass> findWithPass(String orderId);
+
     /** 결제 결과를 반영하는 동안 '확인 중' 안내 표시가 바뀌지 않게 잡는다. 회원 행을 먼저 잡는다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT o FROM PurchaseOrder o WHERE o.orderId = :orderId")

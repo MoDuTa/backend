@@ -11,7 +11,7 @@ import com.moduta.billing.application.pass.GetPassGuide;
 import com.moduta.billing.application.pass.ListMyPasses;
 import com.moduta.billing.application.pass.PurchasePass;
 import com.moduta.billing.application.pass.dto.ListMyPassesQuery;
-import com.moduta.billing.application.pass.dto.MyPassPosition;
+import com.moduta.billing.application.pass.dto.MyPassCursor;
 import com.moduta.billing.application.pass.dto.MyPassResult;
 import com.moduta.billing.application.pass.dto.MyPassScope;
 import com.moduta.billing.application.pass.dto.PurchasePassResult;
@@ -82,8 +82,8 @@ public class MePassController {
             @RequestParam(required = false) @Nullable String cursor,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             CurrentUser user) {
-        @Nullable MyPassPosition after = cursors.decode(cursor, MyPassPosition.class, tenantId, scope);
-        PageSlice<MyPassResult, MyPassPosition> page = listMyPasses.execute(ListMyPassesQuery.builder()
+        @Nullable MyPassCursor after = cursors.decode(cursor, MyPassCursor.class, tenantId, scope);
+        PageSlice<MyPassResult, MyPassCursor> page = listMyPasses.execute(ListMyPassesQuery.builder()
                 .userId(user.userId())
                 .tenantId(tenantId)
                 .scope(scope)

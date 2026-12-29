@@ -234,7 +234,7 @@ Content-Type: application/json
 ### 2.3 API-BIL-03 내 이용권 목록
 
 - GET `/me/billing/passes` · F-BIL-03 내 이용권 목록 및 선택 지자체 상태 조회 · D-BIL-02·11
-- 시민 본인, 일반 세션. 보유 중(유효·사용 전·사용 불가·환불 중)을 먼저, 각 상태 안에서 최근 발급순으로 줍니다. 승계 대기는 보유 중 아래에 `entryType = SUCCESSION_WAITING`으로 함께 줍니다. 화면 상태와 환불 가능 여부·예상액은 조회 시각으로 계산합니다.
+- 시민 본인, 일반 세션. 보유 중(유효·사용 전·사용 불가·환불 중)을 먼저, 각 상태 안에서 최근 발급순으로 줍니다. 승계 대기는 보유 중 아래에 `entryType = SUCCESSION_WAITING`으로 함께 줍니다. 화면 상태와 환불 가능 여부·예상액은 조회 시각으로 계산합니다. 다만 커서로 이어 받는 쪽의 화면 상태는 첫 쪽을 조회한 시각으로 계산합니다. 쪽을 넘기는 사이 만료된 이용권이 보유 중과 지난 이용권에 두 번 나오지 않게 하기 위해서입니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1609,7 +1609,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 
 | payment가 답하는 값 | billing이 저장·응답하는 값 |
 |---|---|
-| API-PAY-07 `status = PENDING` | 구매 주문 `PENDING`, 미납 결제 요청 `CHECKING`. `paymentId`와 `items[].paymentItemId`를 저장 |
+| API-PAY-07 `status = PENDING` | 구매 주문 `PENDING`, 미납 결제 요청 `CHECKING`. `paymentId`만 저장. `items[].paymentItemId`는 결제가 성공해 이용권을 발급하거나 미납을 납부 완료로 바꿀 때 이용권과 미납에 저장 |
 | API-PAY-07 `status = SUCCEEDED`(재호출 응답) | EV-PAY-01의 성공과 같게 F-BIL-18 결제 종료와 청구 반영으로 처리. 구매 주문 `COMPLETED`, 미납 결제 요청 `APPLIED` |
 | API-PAY-07 `status = FAILED`·`CANCELED`·`EXPIRED`(재호출 응답) | 구매 주문 `CANCELED`(`cancelReason = PAYMENT_NOT_COMPLETED`), 미납 결제 요청 `ENDED`(`endReason = PAYMENT_NOT_COMPLETED`) |
 | API-PAY-07 409 `PAY_SOURCE_CONFLICT`, 400 `PAY_AMOUNT_NOT_POSITIVE`·`PAY_INVALID_INPUT` | 결제 생성의 명시적 거절(F-BIL-02 E2, F-BIL-06 E3). 구매 주문 `CANCELED`, 미납 결제 요청 `ENDED`, 사유 `PAYMENT_CREATE_REJECTED` |

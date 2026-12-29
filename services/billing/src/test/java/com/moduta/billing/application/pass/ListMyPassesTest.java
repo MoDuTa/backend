@@ -6,10 +6,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.moduta.billing.BillingTest;
 import com.moduta.billing.BillingTestConfig.BillingFixture;
 import com.moduta.billing.application.pass.dto.ListMyPassesQuery;
-import com.moduta.billing.application.pass.dto.MyPassPosition;
+import com.moduta.billing.application.pass.dto.MyPassCursor;
 import com.moduta.billing.application.pass.dto.MyPassResult;
 import com.moduta.billing.application.pass.dto.MyPassScope;
 import com.moduta.common.core.response.PageSlice;
+import com.moduta.common.core.testing.MovableClock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +31,9 @@ class ListMyPassesTest {
 
     @Autowired
     BillingFixture fixture;
+
+    @Autowired
+    MovableClock clock;
 
     @Autowired
     JdbcClient jdbc;
@@ -63,9 +68,9 @@ class ListMyPassesTest {
     void pages(int size) {
         addPassesOfEveryStatus();
         List<String> seen = new ArrayList<>();
-        @Nullable MyPassPosition after = null;
+        @Nullable MyPassCursor after = null;
         do {
-            PageSlice<MyPassResult, MyPassPosition> page =
+            PageSlice<MyPassResult, MyPassCursor> page =
                     listMyPasses.execute(query(MyPassScope.ALL, null, after, size));
             assertThat(page.items()).hasSizeLessThanOrEqualTo(size);
             page.items().forEach(pass -> seen.add(idOf(pass)));
@@ -84,6 +89,32 @@ class ListMyPassesTest {
                         "VOID",
                         "EXPIRED",
                         "REFUNDED");
+    }
+
+    @Test
+    @DisplayName("API-BIL-03 쪽을 넘기는 사이 만료된 이용권은 첫 쪽을 조회한 때의 상태로 한 번만 주고, 환불 여부는 지금으로 판정한다")
+    void keepsStatusAcrossPages() {
+        addPassesOfEveryStatus();
+        PageSlice<MyPassResult, MyPassCursor> first = listMyPasses.execute(query(MyPassScope.ALL, null, null, 1));
+        assertThat(first.items()).extracting(ListMyPassesTest::idOf).containsExactly("VALID-2");
+
+        clock.advance(Duration.ofHours(3));
+        PageSlice<MyPassResult, MyPassCursor> second =
+                listMyPasses.execute(query(MyPassScope.ALL, null, first.nextKey(), 1));
+        assertThat(second.items()).singleElement().satisfies(pass -> {
+            assertThat(pass.getPassId()).isEqualTo("VALID-1");
+            assertThat(pass.getDisplayStatus()).isEqualTo("VALID");
+            assertThat(pass.getRefundBlockReason()).isEqualTo("EXPIRED");
+        });
+        assertThat(listMyPasses
+                        .execute(query(MyPassScope.ALL, null, second.nextKey(), 100))
+                        .items())
+                .extracting(ListMyPassesTest::idOf)
+                .containsExactly("UNUSED", "STOPPED", "REFUNDING", "S1", "S2", "VOID", "EXPIRED", "REFUNDED");
+
+        assertThat(ids(MyPassScope.PAST, null))
+                .as("처음부터 다시 조회하면 지난 이용권이다")
+                .containsExactly("VALID-2", "VALID-1", "VOID", "EXPIRED", "REFUNDED");
     }
 
     @Test
@@ -319,7 +350,7 @@ class ListMyPassesTest {
     }
 
     private static ListMyPassesQuery query(
-            MyPassScope scope, @Nullable String tenantId, @Nullable MyPassPosition after, int size) {
+            MyPassScope scope, @Nullable String tenantId, @Nullable MyPassCursor after, int size) {
         return ListMyPassesQuery.builder()
                 .userId("U1")
                 .tenantId(tenantId)

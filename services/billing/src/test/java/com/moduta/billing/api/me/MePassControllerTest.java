@@ -19,6 +19,7 @@ import com.moduta.billing.application.pass.GetPassGuide;
 import com.moduta.billing.application.pass.ListMyPasses;
 import com.moduta.billing.application.pass.PurchasePass;
 import com.moduta.billing.application.pass.dto.ListMyPassesQuery;
+import com.moduta.billing.application.pass.dto.MyPassCursor;
 import com.moduta.billing.application.pass.dto.MyPassPosition;
 import com.moduta.billing.application.pass.dto.MyPassResult;
 import com.moduta.billing.application.pass.dto.MyPassScope;
@@ -32,7 +33,10 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.response.PageSlice;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.web.testing.TrustedRequests;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -238,6 +242,7 @@ class MePassControllerTest {
     @DisplayName("API-BIL-03 이용권을 명세의 필드와 한국 시각으로 답하고, 커서로 다음 쪽을 잇는다")
     void lists() throws Exception {
         MyPassPosition position = new MyPassPosition(1, OffsetDateTime.parse("2026-12-19T01:00:05Z"), "P1");
+        MyPassCursor next = new MyPassCursor(Instant.parse("2026-12-19T03:00:00.123456Z"), position);
         MyPassResult pass = MyPassResult.builder()
                 .position(position)
                 .entryType("PASS")
@@ -263,7 +268,7 @@ class MePassControllerTest {
                         .refundRule("FULL")
                         .build())
                 .build();
-        when(listMyPasses.execute(any())).thenReturn(PageSlice.of(List.of(pass, pass), 1, MyPassResult::getPosition));
+        when(listMyPasses.execute(any())).thenReturn(PageSlice.of(List.of(pass, pass), 1, row -> next));
 
         String body = mvc.perform(citizen(get(PASSES).param("scope", "HOLDING").param("size", "1")))
                 .andExpect(status().isOk())
@@ -287,6 +292,15 @@ class MePassControllerTest {
         // 조건이 다른 목록의 커서는 받지 않는다
         mvc.perform(citizen(get(PASSES).param("scope", "PAST").param("cursor", cursor)))
                 .andExpect(status().isBadRequest());
+        // 첫 쪽을 조회한 시각이 빠진 커서도 받지 않는다
+        String broken = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8)
+                .replace("listedAt", "unknown");
+        mvc.perform(citizen(get(PASSES)
+                        .param("scope", "HOLDING")
+                        .param(
+                                "cursor",
+                                Base64.getUrlEncoder().encodeToString(broken.getBytes(StandardCharsets.UTF_8)))))
+                .andExpect(status().isBadRequest());
 
         ArgumentCaptor<ListMyPassesQuery> query = ArgumentCaptor.captor();
         verify(listMyPasses, times(2)).execute(query.capture());
@@ -295,7 +309,7 @@ class MePassControllerTest {
                 .isEqualTo(ListMyPassesQuery.builder()
                         .userId("U1")
                         .scope(MyPassScope.HOLDING)
-                        .after(position)
+                        .after(next)
                         .size(1)
                         .build());
     }
@@ -303,7 +317,7 @@ class MePassControllerTest {
     @Test
     @DisplayName("API-BIL-03 조건을 주지 않으면 전국의 전체를 20건씩 주고, 형식이 다르면 400이다")
     void listsByDefault() throws Exception {
-        when(listMyPasses.execute(any())).thenReturn(PageSlice.of(List.of(), 20, MyPassResult::getPosition));
+        when(listMyPasses.execute(any())).thenReturn(new PageSlice<>(List.of(), null, 20));
         mvc.perform(citizen(get(PASSES)))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""

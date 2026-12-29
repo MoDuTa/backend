@@ -1,6 +1,7 @@
 package com.moduta.billing.application.pass;
 
 import com.moduta.billing.application.pass.dto.ListMyPassesQuery;
+import com.moduta.billing.application.pass.dto.MyPassCursor;
 import com.moduta.billing.application.pass.dto.MyPassPosition;
 import com.moduta.billing.application.pass.dto.MyPassResult;
 import com.moduta.billing.application.pass.dto.MyPassScope;
@@ -43,6 +44,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * F-BIL-03 내 이용권 목록 및 선택 지자체 상태 조회. 화면 상태와 예상 환불액은 저장하지 않고 조회 시각으로 계산한다.
+ * 이어 받는 쪽의 화면 상태만 첫 쪽을 조회한 시각을 쓴다.
  *
  * <p>보유 중과 승계 대기는 지자체마다 몇 건뿐이라 모두 읽어 정렬하고, 계속 쌓이는 지난 이용권만 한 쪽씩 읽는다.
  */
@@ -61,34 +63,38 @@ public class ListMyPasses {
     private final DatabaseTime databaseTime;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public PageSlice<MyPassResult, MyPassPosition> execute(ListMyPassesQuery query) {
+    public PageSlice<MyPassResult, MyPassCursor> execute(ListMyPassesQuery query) {
         Instant now = databaseTime.now();
+        @Nullable MyPassCursor cursor = query.getAfter();
+        Instant listedAt = cursor == null ? now : cursor.listedAt();
+        @Nullable MyPassPosition after = cursor == null ? null : cursor.position();
         int limit = query.getSize() + 1;
         List<Row> rows = new ArrayList<>();
         if (query.getScope() != MyPassScope.PAST) {
-            findHolding(query, now).stream()
-                    .filter(row -> query.getAfter() == null || row.position().compareTo(query.getAfter()) > 0)
+            findHolding(query, listedAt).stream()
+                    .filter(row -> after == null || row.position().compareTo(after) > 0)
                     .sorted((one, other) -> one.position().compareTo(other.position()))
                     .limit(limit)
                     .forEach(rows::add);
         }
         if (query.getScope() != MyPassScope.HOLDING && rows.size() < limit) {
-            rows.addAll(findPast(query, now, limit - rows.size()));
+            rows.addAll(findPast(query, after, listedAt, limit - rows.size()));
         }
-        PageSlice<Row, MyPassPosition> page = PageSlice.of(rows, query.getSize(), Row::position);
+        PageSlice<Row, MyPassCursor> page =
+                PageSlice.of(rows, query.getSize(), row -> new MyPassCursor(listedAt, row.position()));
         Details details = readDetails(query.getUserId(), page.items());
         return page.map(row -> toResult(row, details, now));
     }
 
-    private List<Row> findHolding(ListMyPassesQuery query, Instant now) {
-        List<Pass> held = passes.findHeld(query.getUserId(), query.getTenantId(), now.atOffset(ZoneOffset.UTC));
+    private List<Row> findHolding(ListMyPassesQuery query, Instant listedAt) {
+        List<Pass> held = passes.findHeld(query.getUserId(), query.getTenantId(), listedAt.atOffset(ZoneOffset.UTC));
         List<SuccessionWaiting> waiting = successions.findWaiting(query.getUserId(), query.getTenantId());
         boolean hasUnpaid = hasUnpaid(query.getUserId());
         Map<String, TenantSnapshot> tenants = findTenants(held.stream().map(Pass::getTenantId));
         List<Row> rows = new ArrayList<>();
         for (Pass pass : held) {
-            List<BlockReason> reasons = findRestrictions(hasUnpaid, tenants.get(pass.getTenantId()), now);
-            PassDisplayStatus displayStatus = pass.findDisplayStatus(!reasons.isEmpty(), now);
+            List<BlockReason> reasons = findRestrictions(hasUnpaid, tenants.get(pass.getTenantId()), listedAt);
+            PassDisplayStatus displayStatus = pass.findDisplayStatus(!reasons.isEmpty(), listedAt);
             rows.add(new Row(
                     MyPassPosition.of(displayStatus, pass.getIssuedAt(), pass.getPassId()),
                     displayStatus,
@@ -108,14 +114,13 @@ public class ListMyPasses {
         return rows;
     }
 
-    private List<Row> findPast(ListMyPassesQuery query, Instant now, int limit) {
-        @Nullable MyPassPosition after = query.getAfter();
+    private List<Row> findPast(ListMyPassesQuery query, @Nullable MyPassPosition after, Instant listedAt, int limit) {
         @Nullable
         IssuedPosition position = after == null || !after.isPast() ? null : new IssuedPosition(after.at(), after.id());
-        OffsetDateTime at = now.atOffset(ZoneOffset.UTC);
+        OffsetDateTime at = listedAt.atOffset(ZoneOffset.UTC);
         return passes.findPast(query.getUserId(), query.getTenantId(), at, position, limit).stream()
                 .map(pass -> {
-                    PassDisplayStatus displayStatus = pass.findDisplayStatus(false, now);
+                    PassDisplayStatus displayStatus = pass.findDisplayStatus(false, listedAt);
                     return new Row(
                             MyPassPosition.of(displayStatus, pass.getIssuedAt(), pass.getPassId()),
                             displayStatus,

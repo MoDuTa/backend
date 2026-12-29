@@ -10,6 +10,7 @@ import com.moduta.billing.domain.copy.PassProduct;
 import com.moduta.billing.domain.copy.PolicyCopyRepository;
 import com.moduta.billing.domain.member.MemberRepository;
 import com.moduta.billing.domain.pass.BlockReason;
+import com.moduta.billing.domain.pass.OrderWithPass;
 import com.moduta.billing.domain.pass.Pass;
 import com.moduta.billing.domain.pass.PassRepository;
 import com.moduta.billing.domain.pass.PurchaseOrder;
@@ -61,10 +62,9 @@ public class PurchasePass {
         }
         LogContext.businessId(orderId);
         requestPayment(orderId);
-        return transaction.execute(status -> mapper.toOrdered(
-                orders.findById(orderId).orElseThrow(),
-                new PurchaseResultMapper.Issuance(
-                        passes.findPassIdByOrderId(orderId).orElse(null), accepted.isCreated())));
+        OrderWithPass ordered = orders.findWithPass(orderId).orElseThrow();
+        return mapper.toOrdered(
+                ordered.order(), new PurchaseResultMapper.Issuance(ordered.passId(), accepted.isCreated()));
     }
 
     /** 답을 받지 못했거나 받은 답을 저장하지 못했으면, 이번 요청이 오류로 끝나더라도 응답과 따로 다시 요청하게 한다(E3). */

@@ -5,17 +5,12 @@ import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.jpa.repository.NativeQuery;
-import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
 /** 이용권 */
 public interface PassRepository extends Repository<Pass, String>, PassRepositoryCustom {
 
     Optional<Pass> findById(String passId);
-
-    /** 주문으로 발급한 이용권의 번호 */
-    @Query("SELECT p.passId FROM Pass p WHERE p.orderId = :orderId")
-    Optional<String> findPassIdByOrderId(String orderId);
 
     /**
      * 그 지자체에서 대여에 쓸 이용권, 없으면 못 쓰는 사유가 될 이용권. 만료 전 발급, 환불 중, 만료 순서로 하나만 고른다(D-BIL-59).

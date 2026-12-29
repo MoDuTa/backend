@@ -2,6 +2,8 @@ package com.moduta.billing.application.copy;
 
 import static com.moduta.billing.BillingTestConfig.START;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -14,6 +16,7 @@ import com.moduta.billing.domain.copy.TenantStatusUpdate;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.testing.MovableClock;
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,6 +77,29 @@ class FillMissingTenantCopyTest {
         fillMissingTenantCopy.execute("001");
         verify(tenantPort, times(2)).findStatus("001");
         assertThat(fixture.count("tenant_snapshot")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-BIL-22 4단계·D-BIL-61 같은 지자체의 요청 둘이 겹쳐, 시각을 읽은 순서와 등록하는 순서가 엇갈려도 한 번만 묻는다")
+    void asksOnceWhenOverlapped() throws InterruptedException {
+        Clock overlapping = mock(Clock.class);
+        fillMissingTenantCopy = new FillMissingTenantCopy(tenantPort, applyTenantStatus, overlapping);
+        Thread later = new Thread(() -> fillMissingTenantCopy.execute("001"));
+        when(tenantPort.findStatus("001")).thenReturn(Optional.empty());
+        when(overlapping.instant())
+                .thenAnswer(call -> {
+                    // 먼저 시각을 읽은 쪽이 멈춘 사이 나중 요청이 끝나거나, 먼저 온 쪽을 기다린다
+                    later.start();
+                    await().until(() ->
+                            later.getState() == Thread.State.TERMINATED || later.getState() == Thread.State.BLOCKED);
+                    return START.toInstant();
+                })
+                .thenReturn(START.toInstant().plusMillis(1));
+
+        fillMissingTenantCopy.execute("001");
+        later.join();
+
+        verify(tenantPort, times(1)).findStatus("001");
     }
 
     @Test
