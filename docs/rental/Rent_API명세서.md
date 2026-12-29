@@ -881,10 +881,11 @@ Content-Type: application/json
 
 - GET `/admin/rental/rentals` · `/central/rental/rentals` · F-RNT-12 대여·반납 내역 조회 · R-RNT-13, D-RNT-145
 - 조회 전환 뒤의 이전 지자체 번호는 API-RNT-26이 답합니다.
+- 이관 대여도 `status`가 `ENDED`인 대여로 함께 줍니다. 구분하는 표시는 없습니다(D-RNT-215).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| query | from | string | N | 기간 시작(대여 시작 날짜, KST) | `YYYY-MM-DD`. 없으면 `to`까지 7일(안). `to`가 2026-12-29면 2026-12-23부터 |
+| query | from | string | N | 기간 시작(대여 시작 날짜, KST) | `YYYY-MM-DD`. 없으면 `to`까지 7일(안). `to`가 2026-12-29면 2026-12-23부터. 진행 중인 대여만 거를 때(`status`가 `RIDING`·`OVERDUE`이거나 `usageStatus`를 보냄)는 7일을 적용하지 않고 시작 날짜와 관계없이 모두 찾음 |
 | query | to | string | N | 기간 끝 | `YYYY-MM-DD`. 없으면 오늘. `from` 이상 |
 | query | stationId | string | N | 대여 또는 반납 대여소 | 그 지자체의 대여소 |
 | query | endReason | string | N | 종료 사유 | 1.2의 값 |
@@ -895,19 +896,19 @@ Content-Type: application/json
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data[].rentalId | string | N | 대여 번호 |
+| 200 | data[].rentalId | string | N | 대여 번호. 이관 대여는 이력 번호 |
 | 200 | data[].bikeNo | string | N | 자전거 식별번호 |
 | 200 | data[].userMasked | string | Y | 이용자(가린 값). 탈퇴 확정으로 연결을 끊었으면 null |
 | 200 | data[].status | string | N | 대여 상태 |
 | 200 | data[].usageStatus | string | Y | 진행 중일 때 자전거 이용 상태 |
 | 200 | data[].startedAt | string | N | 시작 시각 |
-| 200 | data[].dueAt | string | N | 반납 예정 시각 |
+| 200 | data[].dueAt | string | Y | 반납 예정 시각. 이관 대여는 원본에 없어 null |
 | 200 | data[].endedAt | string | Y | 종료 시각 |
 | 200 | data[].rentStationId | string | N | 대여 대여소 |
 | 200 | data[].returnStationId | string | Y | 반납 대여소 |
 | 200 | data[].endReason | string | Y | 종료 사유 |
-| 200 | data[].feeRevision | integer | N | 마지막 확정 차수. 0이면 미확정 |
-| 200 | data[].feeAmount | integer | Y | 가장 최근 확정 요금(원) |
+| 200 | data[].feeRevision | integer | N | 마지막 확정 차수. 0이면 미확정. 이관 대여는 확정 차수가 없어 0 |
+| 200 | data[].feeAmount | integer | Y | 가장 최근 확정 요금(원). 이관 대여는 기존 서비스의 요금 |
 | 200 | page | object | N | `nextCursor`, `size` |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -950,16 +951,17 @@ X-Tenant-ID: 001
 
 - GET `/admin/rental/rentals/{rentalId}` · `/central/rental/rentals/{rentalId}` · F-RNT-12 대여·반납 내역 조회 · R-RNT-13, D-RNT-179
 - API-RNT-13의 항목에 요금 정정 이력과 신고·처리 결과, 신고를 처리할 때 볼 자료(`lastLock`, `hasSessionEndEvidence`, `correctionEnd`)를 붙입니다. 자료가 없어도 신고 처리는 제출할 수 있습니다. 최종 판정은 제출한 순간 API-RNT-30이 합니다.
+- 이관 대여는 `fees`와 `reports`가 빈 배열이고 `isTheftHold`와 `isFeePending`은 거짓입니다. `dueAt`, `isLateReturn`, `lastLock`, `hasSessionEndEvidence`, `correctionEnd`는 null입니다(D-RNT-215).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| path | rentalId | string | Y | 대여 번호 | 그 지자체의 대여 |
+| path | rentalId | string | Y | 대여 번호 또는 이력 번호 | 그 지자체의 대여 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.(API-RNT-13의 항목) | — | — | 목록과 같은 필드 |
 | 200 | data.isTheftHold | boolean | N | 도난 보류 여부 |
-| 200 | data.isLateReturn | boolean | Y | 늦은 반납 표시. 종료 전에는 null |
+| 200 | data.isLateReturn | boolean | Y | 늦은 반납 표시. 종료 전과 이관 대여는 null |
 | 200 | data.isFeePending | boolean | N | 요금 항목이 없어 첫 확정을 미룬 대여(S3 E1) |
 | 200 | data.lastLock | object | Y | 이 대여의 마지막 잠금 판정. 잠금 판정이 없으면 null |
 | 200 | data.lastLock.lockedAt | string | N | 잠근 시각 |
@@ -985,7 +987,7 @@ X-Tenant-ID: 001
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 403 | RNT_ACCESS_DENIED | 범위 밖 지자체 | F-RNT-12 E1 |
-| 404 | RNT_RENTAL_NOT_FOUND | 그 지자체에 없는 대여 번호 | 입력 검증 |
+| 404 | RNT_RENTAL_NOT_FOUND | 그 지자체에 없는 번호 | 입력 검증 |
 
 ```http
 GET /central/rental/rentals/001-0193d4e7-1da0-7fa4-a501-f4c7b1632001 HTTP/1.1

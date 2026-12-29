@@ -17,19 +17,34 @@ import org.springframework.stereotype.Repository;
 public class RentalQueryRepository {
 
     private static final String SELECT = """
-            SELECT r.*, left(r.user_id, 4) || '****' || right(r.user_id, 4) AS user_masked,
-                   u.usage_status, f.amount AS fee_amount
+            SELECT r.rental_id, r.bike_no, left(r.user_id, 4) || '****' || right(r.user_id, 4) AS user_masked,
+                   r.status, u.usage_status, r.started_at, r.due_at, r.ended_at, r.rent_station_id,
+                   r.return_station_id, r.end_reason, r.fee_revision, f.amount AS fee_amount, r.is_theft_hold,
+                   r.is_late_return, r.is_fee_pending, r.theft_converted_at
             FROM rental r
             LEFT JOIN bike_usage u ON u.bike_no = r.bike_no AND u.rental_id = r.rental_id AND r.status <> 'ENDED'
             LEFT JOIN rental_fee f ON f.rental_id = r.rental_id AND f.revision = r.fee_revision
             """;
 
+    /** 이관 대여를 끝난 대여의 모양으로 읽는다. 컬럼의 순서는 {@link #SELECT}와 같다. */
+    private static final String SELECT_MIGRATED = """
+            SELECT m.history_id AS rental_id, m.bike_no,
+                   left(m.user_id, 4) || '****' || right(m.user_id, 4) AS user_masked,
+                   'ENDED' AS status, CAST(NULL AS varchar) AS usage_status, m.started_at,
+                   CAST(NULL AS timestamptz) AS due_at, m.ended_at, m.rent_station_id,
+                   m.return_station_id, m.end_reason, 0 AS fee_revision, m.legacy_fee AS fee_amount,
+                   false AS is_theft_hold, CAST(NULL AS boolean) AS is_late_return, false AS is_fee_pending,
+                   CAST(NULL AS timestamptz) AS theft_converted_at
+            FROM migrated_rental m
+            """;
+
     private final JdbcClient jdbc;
 
-    /** 시작 시각의 역순으로 읽는다. */
+    /** 대여와 이관 대여를 함께 시작 시각의 역순으로 읽는다. */
     public List<RentalRecord> find(RentalFilter filter, @Nullable RentalKey after, int limit) {
-        return jdbc.sql(SELECT + """
-                WHERE r.started_at >= :startsAt AND r.started_at < :endsBefore
+        return jdbc.sql("(" + SELECT + """
+                WHERE (CAST(:startsAt AS timestamptz) IS NULL OR r.started_at >= :startsAt)
+                  AND r.started_at < :endsBefore
                   AND (CAST(:stationId AS varchar) IS NULL
                        OR r.rent_station_id = :stationId OR r.return_station_id = :stationId)
                   AND (CAST(:endReason AS varchar) IS NULL OR r.end_reason = :endReason)
@@ -37,10 +52,23 @@ public class RentalQueryRepository {
                   AND (CAST(:usageStatus AS varchar) IS NULL OR u.usage_status = :usageStatus)
                   AND (CAST(:afterAt AS timestamptz) IS NULL OR (r.started_at, r.rental_id) < (:afterAt, :afterId))
                 ORDER BY r.started_at DESC, r.rental_id DESC
+                LIMIT :limit)
+                UNION ALL
+                (""" + SELECT_MIGRATED + """
+                WHERE (CAST(:status AS varchar) IS NULL OR :status = 'ENDED') AND CAST(:usageStatus AS varchar) IS NULL
+                  AND (CAST(:startsAt AS timestamptz) IS NULL OR m.started_at >= :startsAt)
+                  AND m.started_at < :endsBefore
+                  AND (CAST(:stationId AS varchar) IS NULL
+                       OR m.rent_station_id = :stationId OR m.return_station_id = :stationId)
+                  AND (CAST(:endReason AS varchar) IS NULL OR m.end_reason = :endReason)
+                  AND (CAST(:afterAt AS timestamptz) IS NULL OR (m.started_at, m.history_id) < (:afterAt, :afterId))
+                ORDER BY m.started_at DESC, m.history_id DESC
+                LIMIT :limit)
+                ORDER BY started_at DESC, rental_id DESC
                 LIMIT :limit
                 """)
-                .param("startsAt", filter.period().startsAt())
-                .param("endsBefore", filter.period().endsBefore())
+                .param("startsAt", filter.startsAt())
+                .param("endsBefore", filter.endsBefore())
                 .param("stationId", filter.stationId())
                 .param("endReason", nameOf(filter.endReason()))
                 .param("status", nameOf(filter.status()))
@@ -55,6 +83,13 @@ public class RentalQueryRepository {
     public Optional<RentalRecord> find(String rentalId) {
         return jdbc.sql(SELECT + "WHERE r.rental_id = :rentalId")
                 .param("rentalId", rentalId)
+                .query(RentalQueryRepository::toRental)
+                .optional();
+    }
+
+    public Optional<RentalRecord> findMigrated(String historyId) {
+        return jdbc.sql(SELECT_MIGRATED + "WHERE m.history_id = :historyId")
+                .param("historyId", historyId)
                 .query(RentalQueryRepository::toRental)
                 .optional();
     }

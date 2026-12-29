@@ -98,6 +98,116 @@ class ListRentalsTest {
 
     @ParameterizedTest
     @CsvSource({
+        "OVERDUE,,,,1",
+        "RIDING,,,,1",
+        ",TEMP_LOCKED,,,1",
+        "OVERDUE,,,2026-12-10,1",
+        "OVERDUE,,,2026-12-09,0",
+        "OVERDUE,,2026-12-11,,0",
+        ",,,,0",
+        "ENDED,,,,0"
+    })
+    @DisplayName("API-RNT-13 시작 날짜 없이 진행 중인 대여만 거르면 7일보다 전에 시작한 대여도 준다")
+    void findsOldOpenRentals(
+            @Nullable RentalStatus status,
+            @Nullable UsageStatus usageStatus,
+            @Nullable LocalDate from,
+            @Nullable LocalDate to,
+            int count) {
+        fixture.addRiding("001-R1", BIKE, USER, "2026-12-10T14:00:00");
+        fixture.setOverdue("001-R1");
+        fixture.addRiding("001-R2", OTHER_BIKE, OTHER_USER, "2026-12-10T14:00:00");
+        fixture.setUsage(OTHER_BIKE, "TEMP_LOCKED", "001-R2");
+        fixture.addMigrated("001-M1", USER, "2026-12-10T15:00:00");
+
+        assertThat(list(command()
+                                .status(status)
+                                .usageStatus(usageStatus)
+                                .from(from)
+                                .to(to))
+                        .items())
+                .hasSize(count);
+    }
+
+    @Test
+    @DisplayName("D-RNT-215 이관 대여도 끝난 대여로 시작 시각의 순서에 함께 주고, 반납 예정 시각은 비우고 기존 서비스의 요금을 준다")
+    void listsMigratedRentals() {
+        fixture.addEnded("001-R1", BIKE, USER, "2026-12-20T14:00:00", "2026-12-20T15:20:00");
+        fixture.addMigrated("001-M1", USER, "2026-12-21T15:00:00");
+        fixture.addMigrated("001-M2", null, "2026-12-22T15:00:00");
+        fixture.addRiding("001-R2", BIKE, OTHER_USER, "2026-12-24T08:00:00");
+
+        List<RentalRecord> rentals = list(command()).items();
+
+        assertThat(rentals)
+                .extracting(RentalRecord::getRentalId)
+                .containsExactly("001-R2", "001-M2", "001-M1", "001-R1");
+        assertThat(rentals.get(1).getUserMasked()).isNull();
+        RentalRecord migrated = rentals.get(2);
+        assertThat(migrated.getUserMasked()).isEqualTo("0193****2040");
+        assertThat(migrated.getStatus()).isEqualTo(RentalStatus.ENDED);
+        assertThat(migrated.getUsageStatus()).isNull();
+        assertThat(migrated.getStartedAt()).isAtSameInstantAs(time("2026-12-21T14:00:00"));
+        assertThat(migrated.getDueAt()).isNull();
+        assertThat(migrated.getEndedAt()).isAtSameInstantAs(time("2026-12-21T15:00:00"));
+        assertThat(migrated.getRentStationId()).isEqualTo("001-S1");
+        assertThat(migrated.getReturnStationId()).isEqualTo("001-S2");
+        assertThat(migrated.getEndReason()).isEqualTo(EndReason.RETURNED);
+        assertThat(migrated.getFeeRevision()).isZero();
+        assertThat(migrated.getFeeAmount()).isEqualTo(1500);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        ",,,,1",
+        "001-S1,,,,1",
+        "001-S2,,,,1",
+        "001-S9,,,,0",
+        ",RETURNED,,,1",
+        ",THEFT_CONVERTED,,,0",
+        ",,ENDED,,1",
+        ",,RIDING,,0",
+        ",,OVERDUE,,0",
+        ",,,RIDING,0",
+        ",,,TEMP_LOCKED,0"
+    })
+    @DisplayName("D-RNT-215 이관 대여도 대여소, 종료 사유, 대여 상태로 거르고 진행 중인 대여만 거르면 빠진다")
+    void filtersMigratedRentals(
+            @Nullable String stationId,
+            @Nullable EndReason endReason,
+            @Nullable RentalStatus status,
+            @Nullable UsageStatus usageStatus,
+            int count) {
+        fixture.addMigrated("001-M1", USER, "2026-12-21T15:00:00");
+        fixture.addMigrated("001-M2", USER, "2026-12-17T15:00:00");
+
+        assertThat(list(command()
+                                .stationId(stationId)
+                                .endReason(endReason)
+                                .status(status)
+                                .usageStatus(usageStatus))
+                        .items())
+                .hasSize(count);
+    }
+
+    @Test
+    @DisplayName("D-RNT-215 대여와 이관 대여가 같은 시각에 시작했어도 빠지거나 겹치지 않고 다음 쪽으로 이어진다")
+    void pagesWithMigratedRentals() {
+        fixture.addEnded("001-R1", BIKE, USER, "2026-12-21T14:00:00", "2026-12-21T15:20:00");
+        fixture.addMigrated("001-M1", USER, "2026-12-21T15:00:00");
+        fixture.addMigrated("001-S1", USER, "2026-12-21T15:00:00");
+        fixture.addMigrated("001-M0", USER, "2026-12-20T15:00:00");
+
+        ListRentalsResult first = list(command().size(2));
+        ListRentalsResult second = list(command().size(2).cursor(first.nextCursor()));
+
+        assertThat(first.items()).extracting(RentalRecord::getRentalId).containsExactly("001-S1", "001-R1");
+        assertThat(second.items()).extracting(RentalRecord::getRentalId).containsExactly("001-M1", "001-M0");
+        assertThat(second.nextCursor()).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
         ",,,,4",
         "001-S1,,,,4",
         "001-S2,,,,1",

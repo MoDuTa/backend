@@ -1570,6 +1570,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_mig_values` | `(legacy_fee IS NULL) = (legacy_fee_unit IS NULL) AND (legacy_fee IS NULL OR legacy_fee >= 0) AND (legacy_fee_unit IS NULL OR legacy_fee_unit = 'KRW') AND ended_at >= started_at` | 요금과 단위는 함께 있고 단위는 KRW뿐이며 반납이 대여보다 뒤 | F-RNT-35, D-RNT-166 |
 | CHECK | `ck_mig_reason` | `end_reason IN ('RETURNED','ADMIN_RETURN','THEFT_CONVERTED','THEFT_REPORTED','ADMIN_CLOSED')` | 허용된 종료 사유 | 0.3 |
 | INDEX | `ix_mig_user` | `(user_id, started_at DESC)` | 지역 상세 조회 | F-RNT-11 |
+| INDEX | `ix_mig_started` | `(started_at DESC)` | 관리자 대여·반납 내역 | F-RNT-12, D-RNT-215 |
 
 대여 요청·대여와 따로 둡니다. 자전거 이용 상태, 재고, 대여 확정·요금 확정·대여 종료 이벤트와 날짜별 집계에 잡히지 않습니다. 저장한 트랜잭션에서 이관 대여 저장(EV-RNT-12)만 아웃박스에 넣습니다.
 

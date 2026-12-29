@@ -41,8 +41,19 @@ public class GetRental {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public GetRentalResult execute(String rentalId) {
-        RentalRecord rental =
-                rentals.find(rentalId).orElseThrow(() -> new BusinessException(RentalErrorCode.RNT_RENTAL_NOT_FOUND));
+        return rentals.find(rentalId)
+                .map(this::toResult)
+                .or(() -> rentals.findMigrated(rentalId).map(GetRental::toMigratedResult))
+                .orElseThrow(() -> new BusinessException(RentalErrorCode.RNT_RENTAL_NOT_FOUND));
+    }
+
+    /** 이관 대여는 확정 차수, 신고, 단말 기록이 없다(D-RNT-215). */
+    private static GetRentalResult toMigratedResult(RentalRecord rental) {
+        return new GetRentalResult(rental, List.of(), List.of(), null, null, null);
+    }
+
+    private GetRentalResult toResult(RentalRecord rental) {
+        String rentalId = rental.getRentalId();
         List<UserReport> reports = userReports.findByRental(rentalId);
         // 같은 대상에 처리 전 신고는 하나뿐이다
         Optional<UserReport> received =

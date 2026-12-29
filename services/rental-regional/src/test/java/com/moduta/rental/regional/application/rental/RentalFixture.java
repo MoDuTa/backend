@@ -51,6 +51,12 @@ record RentalFixture(JdbcClient jdbc) {
                 .update();
     }
 
+    void setOverdue(String rentalId) {
+        jdbc.sql("UPDATE rental SET status = 'OVERDUE' WHERE rental_id = ?")
+                .param(rentalId)
+                .update();
+    }
+
     /** 반납으로 끝난 대여. 요금은 아직 확정하지 않았다. */
     void addEnded(String rentalId, String bikeNo, @Nullable String userId, String startedAt, String endedAt) {
         addRental(rentalId, bikeNo, userId, startedAt);
@@ -210,7 +216,8 @@ record RentalFixture(JdbcClient jdbc) {
                 .update();
     }
 
-    void addMigrated(String historyId, String userId, String endedAt) {
+    /** 1시간 동안 탄 이관 대여 */
+    void addMigrated(String historyId, @Nullable String userId, String endedAt) {
         jdbc.sql("""
                 INSERT INTO migrated_rental
                     (history_id, legacy_org_id, legacy_rental_id, user_id, bike_no, rent_station_id, return_station_id,

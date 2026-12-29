@@ -23,12 +23,14 @@ public class RentalRecord {
     private final @Nullable UsageStatus usageStatus;
 
     private final OffsetDateTime startedAt;
-    private final OffsetDateTime dueAt;
+    /** 이관 대여는 없다 */
+    private final @Nullable OffsetDateTime dueAt;
+
     private final @Nullable OffsetDateTime endedAt;
     private final String rentStationId;
     private final @Nullable String returnStationId;
     private final @Nullable EndReason endReason;
-    /** 0이면 미확정이다 */
+    /** 요금 미확정과 이관 대여는 0이다 */
     private final int feeRevision;
 
     private final @Nullable Integer feeAmount;

@@ -173,6 +173,31 @@ class AdminRentalControllerTest {
     }
 
     @Test
+    @DisplayName("D-RNT-215 이관 대여는 반납 예정 시각과 늦은 반납 표시를 null로 답한다")
+    void answersMigratedRental() throws Exception {
+        RentalRecord migrated = rental().status(RentalStatus.ENDED)
+                .dueAt(null)
+                .endedAt(ENDED_AT)
+                .returnStationId(RETURN_STATION)
+                .endReason(EndReason.RETURNED)
+                .feeAmount(1000)
+                .build();
+        when(listRentals.execute(any())).thenReturn(new ListRentalsResult(List.of(migrated), null, 20));
+        when(getRental.execute(RENTAL))
+                .thenReturn(new GetRentalResult(migrated, List.of(), List.of(), null, null, null));
+
+        send("admin", "")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].dueAt").value((Object) null))
+                .andExpect(jsonPath("$.data[0].feeRevision").value(0));
+        send("admin", "/" + RENTAL)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.dueAt").value((Object) null))
+                .andExpect(jsonPath("$.data.isLateReturn").value((Object) null))
+                .andExpect(jsonPath("$.data.hasSessionEndEvidence").value((Object) null));
+    }
+
+    @Test
     @DisplayName("API-RNT-14 없는 대여 번호면 404로 답한다")
     void answersNotFound() throws Exception {
         when(getRental.execute(any())).thenThrow(new BusinessException(RentalErrorCode.RNT_RENTAL_NOT_FOUND));

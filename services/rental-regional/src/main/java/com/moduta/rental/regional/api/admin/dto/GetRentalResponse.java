@@ -20,7 +20,7 @@ public class GetRentalResponse {
     private final String status;
     private final @Nullable String usageStatus;
     private final OffsetDateTime startedAt;
-    private final OffsetDateTime dueAt;
+    private final @Nullable OffsetDateTime dueAt;
     private final @Nullable OffsetDateTime endedAt;
     private final String rentStationId;
     private final @Nullable String returnStationId;

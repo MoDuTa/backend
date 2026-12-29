@@ -113,6 +113,26 @@ class GetRentalTest {
     }
 
     @Test
+    @DisplayName("D-RNT-215 이관 대여는 1년이 지나도 보이고 원본에 없는 값과 신고를 처리할 때 볼 자료를 비운다")
+    void getsMigratedRental() {
+        fixture.addMigrated("001-M1", USER, "2025-11-20T15:00:00");
+
+        GetRentalResult result = getRental.execute("001-M1");
+
+        assertThat(result.rental().getRentalId()).isEqualTo("001-M1");
+        assertThat(result.rental().getFeeAmount()).isEqualTo(1500);
+        assertThat(result.rental().getDueAt()).isNull();
+        assertThat(result.rental().getLateReturn()).isNull();
+        assertThat(result.rental().isTheftHold()).isFalse();
+        assertThat(result.rental().isFeePending()).isFalse();
+        assertThat(result.fees()).isEmpty();
+        assertThat(result.reports()).isEmpty();
+        assertThat(result.lastLock()).isNull();
+        assertThat(result.hasSessionEndEvidence()).isNull();
+        assertThat(result.correctionEnd()).isNull();
+    }
+
+    @Test
     @DisplayName("API-RNT-14 그 지자체에 없는 대여 번호면 404로 답한다")
     void rejectsUnknown() {
         assertThatExceptionOfType(BusinessException.class)

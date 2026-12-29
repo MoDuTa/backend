@@ -14,6 +14,7 @@ import com.moduta.rental.regional.domain.rental.RentalFilter;
 import com.moduta.rental.regional.domain.rental.RentalKey;
 import com.moduta.rental.regional.domain.rental.RentalQueryRepository;
 import com.moduta.rental.regional.domain.rental.RentalRecord;
+import com.moduta.rental.regional.domain.rental.RentalStatus;
 import java.time.Period;
 import java.time.ZoneId;
 import java.util.regex.Pattern;
@@ -22,7 +23,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** F-RNT-12 대여·반납 내역 조회(목록). 진행 중인 대여와 끝난 대여를 시작 시각의 역순으로 준다. */
+/** F-RNT-12 대여·반납 내역 조회(목록). 진행 중인 대여와 끝난 대여, 이관 대여를 시작 시각의 역순으로 준다. */
 @Service
 @RequiredArgsConstructor
 public class ListRentals {
@@ -64,7 +65,8 @@ public class ListRentals {
         PageSlice<RentalRecord, RentalKey> page = PageSlice.of(
                 rentals.find(
                         new RentalFilter(
-                                period,
+                                command.getFrom() == null && isOpenOnly(command) ? null : period.startsAt(),
+                                period.endsBefore(),
                                 command.getStationId(),
                                 command.getEndReason(),
                                 command.getStatus(),
@@ -74,6 +76,13 @@ public class ListRentals {
                 command.getSize(),
                 rental -> new RentalKey(rental.getStartedAt(), rental.getRentalId()));
         return new ListRentalsResult(page.items(), cursors.encode(page.nextKey(), conditions), page.size());
+    }
+
+    /** 진행 중인 대여만 찾는지. 신고 처리를 기다리는 대여는 기본 기간보다 오래 진행 중일 수 있어 기본 기간을 적용하지 않는다. */
+    private static boolean isOpenOnly(ListRentalsCommand command) {
+        return command.getUsageStatus() != null
+                || command.getStatus() == RentalStatus.RIDING
+                || command.getStatus() == RentalStatus.OVERDUE;
     }
 
     /** 대여에 묶인 자전거의 이용 상태는 대여 중과 임시잠금뿐이다. */

@@ -1528,6 +1528,7 @@ CREATE INDEX ix_outage_started ON comm_outage (started_at DESC);  -- 장애 기�
 CREATE INDEX ix_beacon_station ON station_beacon_copy (station_id);  -- 대여소의 비콘 목록
 CREATE INDEX ix_policy_effective ON policy_copy (effective_at DESC, change_seq DESC);  -- 현재 버전 찾기
 CREATE INDEX ix_mig_user ON migrated_rental (user_id, started_at DESC);  -- 지역 상세 조회
+CREATE INDEX ix_mig_started ON migrated_rental (started_at DESC);  -- 관리자 대여·반납 내역
 CREATE INDEX ix_migreq_history ON migration_request (history_id);  -- 이관 대여에 연결된 번호
 CREATE INDEX ix_wdone_pending ON withdrawal_done (confirmed_at)
     WHERE cleaned_at IS NULL;  -- 정리하다 멈춘 건 이어 하기
