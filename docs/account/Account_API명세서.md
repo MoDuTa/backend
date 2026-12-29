@@ -129,7 +129,7 @@ account pod는 2개다. 행 단위 조건 갱신과 유일 제약으로 한 번�
 - 번호는 문자열(UUIDv7, 36자), 버전·순번·건수는 정수, 시각은 `+09:00`을 붙인 ISO 8601이다. 지자체 번호는 3자리 문자열이다.
 - 로그인이 필요한 구역(`/me`, `/admin`, `/central`, `/ops`)은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Version`, `X-Request-ID`만 믿는다. 본문에 다른 계정·지자체를 넣어도 쓰지 않는다. 세션 종류별 통과 여부는 Gateway가 판정하고([Gateway API 명세서](../gateway/Gateway_API명세서.md) 1.5·1.6), account는 대상의 관할과 상태를 다시 확인한다.
 - 공개 경로는 Gateway가 세션을 검사하지 않는다. 로그인·소셜 인가(RT-GWY-63·64)는 IP마다 1분 30회, 비밀번호 로그인은 IP와 로그인 식별자(시민은 아이디) 조합마다 1분 5회도 적용한다. API-ACC-11·12의 본문 토큰은 account가 직접 검증한다.
-- [Gateway 1.4](../gateway/Gateway_API명세서.md#14-요청-한도-응답-대기-본문-크기)에 따라 문자 확인 시작(02·13·16·80)은 IP마다 10분 30회, IP와 정규화 번호 조합마다 10분 5회로 제한한다. 문자 결과 확인(03·17·81)은 별도로 IP마다 10분 30회다. 01·14·83은 업무별로 IP마다 10분 30회, IP와 대상 조합마다 10분 5회다. account는 확인 시작 시 번호·목적별 60초 간격과 한국 날짜 기준 하루 10회, 확인 시 실제 불일치 5회 제한을 적용한다.
+- [Gateway 1.4](../gateway/Gateway_API명세서.md#14-요청-한도-응답-대기-본문-크기)에 따라 문자 확인 시작(02·13·16·80·89)은 IP마다 10분 30회, IP와 정규화 번호 조합마다 10분 5회로 제한한다. 문자 결과 확인(03·17·81)은 별도로 IP마다 10분 30회다. 01·14·83·90은 업무별로 IP마다 10분 30회, IP와 대상 조합마다 10분 5회다. account는 확인 시작 시 번호·목적별 60초 간격과 한국 날짜 기준 하루 10회, 확인 시 실제 불일치 5회 제한을 적용한다.
 - Gateway가 세션과 권한을 확인한 뒤 API-ACC-20 비밀번호 변경, API-ACC-26 탈퇴 신청, API-ACC-86 기존 수단 재인증, API-ACC-95 소셜 계정 연결 해제 요청을 회원 번호별로 합산해 1분 5회(안)로 제한한다. 수단·제공자·IP·세션이 바뀌어도 성공·실패를 모두 센다. 초과 시 429 `GWY_RATE_LIMITED`와 `Retry-After`(초), 카운터 장애 시 503 `GWY_LIMIT_UNAVAILABLE`을 반환하고 Account로 전달하지 않는다.
 - 한도 초과는 429와 `Retry-After`, 한도 카운터 장애는 503으로 전달 전에 차단한다. RT-GWY-67의 20은 모든 역할의 일반·최초 변경 제한 세션에 허용한다. RT-GWY-68의 26·76·82·84·86·95는 일반 세션의 시민 본인만 호출한다. 89는 RT-GWY-65, 90·91은 RT-GWY-85를 적용한다. 로그인 한도는 RT-GWY-63의 아이디 기준이다.
 - 역할 코드는 ERD의 `CITIZEN`, `ROOT`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL`, `DRIVER`, `BILLING_OPERATOR`, `ACCOUNT_OPERATOR`(account 운영 담당자, D-ACC-50)다. 계정 상태 코드는 `FIRST_LOGIN`(첫 로그인 전), `JOINING`(가입 처리 중), `ACTIVE`(정상·사용), `WITHDRAWING`(탈퇴 처리 중), `WITHDRAWN`(탈퇴), `STOPPING`(중지 처리 중), `STOPPED`(사용 중지)이고 중지 사유는 `ADMIN`(관리자 중지), `TERMINATED`(운영 종료)다.
@@ -3658,7 +3658,7 @@ Content-Type: application/json
 - POST `/account/phone-verifications/checks` · 공개 · F-ACC-06·30·32·33·36
 - 요청 본문은 verificationId, flowId 항목을 사용한다.
 - 성공 시 result(PENDING·VERIFIED·CODE_UNUSABLE), expiresAt 항목을 반환한다.
-- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다.
+- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다. FIND_ID는 verificationId 자체가 절차 식별값이다. flowId는 생략할 수 있다. 문자 확인 전에 다른 UUID를 flowId로 제출하면 근거 불일치로 세고 5회째 무효화한다. 교체·소비·무효화한 요청은 CODE_UNUSABLE, 없는 요청과 만료는 ACC_CODE_NOT_VERIFIED로 답한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3684,6 +3684,19 @@ Content-Type: application/json
 
 ```json
 {"data":{"result":"PENDING","expiresAt":"2026-12-19T10:05:00+09:00"}}
+```
+
+F-ACC-36 시민 아이디 찾기에서는 [API-ACC-89](#api-acc-89)의 번호만 보낸다. 아래는 가상 요청과 응답이다. `PENDING`이면 기한 안에 다시 확인하고, `VERIFIED`일 때만 [API-ACC-90](#api-acc-90)으로 진행한다. `CODE_UNUSABLE`이면 새 인증이 필요하다.
+
+```http
+POST /account/phone-verifications/checks HTTP/1.1
+Content-Type: application/json
+
+{"verificationId":"0193d4e7-1da0-7fa4-a501-f4c7b1632331"}
+```
+
+```json
+{"data":{"result":"VERIFIED","expiresAt":"2026-12-21T10:05:00+09:00"}}
 ```
 
 <a id="api-acc-82" name="api-acc-82"></a>
@@ -3936,7 +3949,7 @@ Content-Type: application/json
 #### API-ACC-89 아이디 찾기 문자 확인 시작
 
 - POST `/account/login-id-lookups/challenges` · 공개 · F-ACC-36 시민 아이디 찾기(1단계) · R-ACC-04·12 · D-ACC-64
-- FIND_ID 문자 확인을 시작한다. 계정 유무와 관계없이 같은 형식으로 응답한다. 문자 확인은 API-ACC-81에서 한다.
+- FIND_ID 문자 확인을 시작한다. 계정 유무와 관계없이 같은 형식으로 응답한다. 문자 확인은 API-ACC-81에서 한다. 발신 번호와 본문은 함께 암호화한다. 확인·교체 시 즉시 지우고 만료 시에는 사용을 차단하고 조회 또는 F-ACC-24 정리 때 지운다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3970,7 +3983,7 @@ Content-Type: application/json
 #### API-ACC-90 아이디 찾기
 
 - POST `/account/login-id-lookups` · 공개 · F-ACC-36 시민 아이디 찾기(2~4단계, A2) · R-ACC-15 · D-ACC-62·64·82
-- 문자 확인을 마친 번호의 정상 계정과 공백을 제거한 이름·생년월일이 모두 일치하면 아이디 전체를 알려 준다. 인증 요청을 한 번 소비하고 감사 기록(EV-ACC-06)을 남긴다. 불일치하거나 기존 회원의 생년월일이 아직 없으면 아이디를 주지 않는다. 번호·계정·자격·세션은 유지한다.
+- 문자 확인을 마친 번호의 정상 계정과 공백을 제거한 이름·생년월일이 모두 일치하면 아이디 전체를 알려 준다. 발급 당시의 번호·회원·자격 버전을 다시 확인한다. 문자 확인 후 본인 대조는 결과와 무관하게 한 번만 허용하고 FOUND일 때만 같은 거래에서 감사 기록(EV-ACC-06 `LOGIN_ID_LOOKUP`)을 남긴다. 개인정보 확인 장애는 503 `ACC_TEMPORARY_UNAVAILABLE`로 답하고 소비하지 않는다. 불일치하거나 기존 회원의 생년월일이 아직 없으면 아이디를 주지 않는다. 번호·계정·자격·세션은 유지한다.
 - 첫 로그인 전 계정에는 아이디가 없다. [API-ACC-61](#api-acc-61)의 기준으로 유효한 이관 건 하나 이상과 일치하면 첫 로그인만 안내한다. 첫 로그인 확인값은 발급하지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -3998,6 +4011,18 @@ Content-Type: application/json
 
 ```json
 {"data":{"result":"FOUND","loginId":"modu2026"}}
+```
+
+본인 확인 실패 응답 예시(400). 앱에서는 계정 유무와 불일치 항목을 구분하지 않는다.
+
+```json
+{"code":"ACC_CODE_NOT_VERIFIED","message":"일치하는 계정이 없습니다.","requestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632332"}
+```
+
+첫 로그인 전 계정의 응답 예시
+
+```json
+{"data":{"result":"FIRST_LOGIN_REQUIRED","loginId":null}}
 ```
 
 <a id="api-acc-91" name="api-acc-91"></a>
@@ -5344,12 +5369,12 @@ field-ops는 `lastResumedStopRequestId`가 저장한 잠금 번호와 같을 때
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.account.audit-recorded` | auditId | 1 | 로그인·로그아웃·재사용 탐지, 번호 변경·계정 복구·복구 코드 재발급, 비밀번호 변경·재설정, 가입·첫 로그인 전환, 탈퇴 접수·확정·원복, 계정 발급·중지·재개·교체·재발급, 관리자·배송기사 계정 조회, 이용자 최소 정보 조회, 수동 운영, 이관 등록. 변경마다 한 번 | 인프라 통합 수집처 |
+| `central.account.audit-recorded` | auditId | 1 | 로그인·로그아웃·재사용 탐지, 시민 아이디 안내, 번호 변경·계정 복구·복구 코드 재발급, 비밀번호 변경·재설정, 가입·첫 로그인 전환, 탈퇴 접수·확정·원복, 계정 발급·중지·재개·교체·재발급, 관리자·배송기사 계정 조회, 이용자 최소 정보 조회, 수동 운영, 이관 등록. 변경마다 한 번 | 인프라 통합 수집처 |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
 | auditId | string | Y | 감사 기록 번호. `audit_receipt`로 발행과 저장 결과를 하루 한 번 대조(제안) |
-| action | string | Y | 행위 코드. `LOGIN`, `LOGOUT`, `TOKEN_REUSE_DETECTED`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `SIGNUP_COMPLETED`, `FIRST_LOGIN_COMPLETED`, `SOCIAL_LINKED`, `SOCIAL_UNLINKED`, `WITHDRAWAL_ACCEPTED`, `WITHDRAWAL_CONFIRMED`, `WITHDRAWAL_RESTORED`, `WITHDRAWAL_CONFIRM_REPLAYED`, `MANUAL_CHECK_OPENED`(확정 통지 충돌 건 등록), `MANUAL_CHECK_ASSIGNED`(배정·재배정·해제), `MANUAL_CHECK_RECHECKED`(담당자의 재확인 실행), `ACCOUNT_ISSUED`, `ACCOUNT_STOPPED`, `ACCOUNT_RESUMED`, `ACCOUNT_REPLACED`, `PASSWORD_REISSUED`, `DRIVER_UPDATED`, `STAFF_LOOKUP`(관리자·배송기사 계정 조회. 검색어·이름·연락처는 기록하지 않음), `USER_LOOKUP`, `MIGRATION_REGISTERED`, `TENANT_END_APPLIED` |
+| action | string | Y | 행위 코드. `LOGIN`, `LOGOUT`, `TOKEN_REUSE_DETECTED`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `SIGNUP_COMPLETED`, `FIRST_LOGIN_COMPLETED`, `SOCIAL_LINKED`, `SOCIAL_UNLINKED`, `WITHDRAWAL_ACCEPTED`, `WITHDRAWAL_CONFIRMED`, `WITHDRAWAL_RESTORED`, `WITHDRAWAL_CONFIRM_REPLAYED`, `MANUAL_CHECK_OPENED`(확정 통지 충돌 건 등록), `MANUAL_CHECK_ASSIGNED`(배정·재배정·해제), `MANUAL_CHECK_RECHECKED`(담당자의 재확인 실행), `ACCOUNT_ISSUED`, `ACCOUNT_STOPPED`, `ACCOUNT_RESUMED`, `ACCOUNT_REPLACED`, `PASSWORD_REISSUED`, `DRIVER_UPDATED`, `STAFF_LOOKUP`(관리자·배송기사 계정 조회. 검색어·이름·연락처는 기록하지 않음), `USER_LOOKUP`, `LOGIN_ID_LOOKUP`(F-ACC-36 시민 아이디 안내 성공. 아이디와 본인 확인 입력값 제외), `MIGRATION_REGISTERED`, `TENANT_END_APPLIED` |
 | actorType | string | Y | `USER`, `SERVICE`, `SYSTEM` |
 | actorId | string | Y | 수행한 계정 번호나 서비스 식별자(`central.tenant`, `001.integration`) |
 | actorRole | string | N | 수행자의 역할 코드 |
@@ -5711,7 +5736,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
 | ACC_BATCH_LIMIT_EXCEEDED | 400 | 한 번에 보낼 수 있는 수를 넘었습니다. | API-ACC-62·63 · 입력 검증 | 나눠서 |
-| ACC_CODE_NOT_VERIFIED | 400 | 인증 근거를 확인할 수 없습니다. | API-ACC-14·80~84·86~88·90·91 · 아이디 찾기 API-ACC-90은 F-ACC-36 E2 | 다시 확인 |
+| ACC_CODE_NOT_VERIFIED | 400 | 인증 근거를 확인할 수 없습니다. API-ACC-90은 ‘일치하는 계정이 없습니다.’로 안내 | API-ACC-14·80~84·86~88·90·91 · 아이디 찾기 API-ACC-90은 F-ACC-36 E2 | 다시 확인 |
 | ACC_CONSENT_REQUIRED | 400 | 탈퇴 동의와 소멸 동의가 필요합니다. | API-ACC-26 · F-ACC-09 E1 | 고친 뒤 |
 | ACC_INVALID_REQUEST | 400 | 입력값을 확인해 주세요. | API-ACC-03·15·19·26·28·34·44·46·55·66·71·80~84·86~88·94·95 · 입력 검증, F-ACC-09·10 E4(안), F-ACC-30 E7, F-ACC-18 E1 | 고친 뒤 |
 | ACC_LOOKUP_LIMIT_EXCEEDED | 400 | 한 번에 조회할 수 있는 수를 넘었습니다. | API-ACC-42 · F-ACC-21 E1 | 나눠서 |
