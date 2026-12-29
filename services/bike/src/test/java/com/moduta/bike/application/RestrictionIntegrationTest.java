@@ -53,11 +53,15 @@ class RestrictionIntegrationTest {
     }
 
     @Test
-    @DisplayName("같거나 더 작은 순번은 자전거 버전을 올리지 않는다")
+    @DisplayName("F-BIK-06 같거나 더 작은 순번은 자전거 버전을 올리지 않는다")
     void ordering() {
         assign("FIELD_FAULT", 2);
+        int before = count("outbox_event");
+
         assign("FIELD_FAULT", 1);
         assign("FIELD_FAULT", 2);
+        assertThat(count("outbox_event")).isEqualTo(before + 1);
+
         assertThat(ops.db
                         .sql("select bike_version from bike where bike_no=?")
                         .param(no)
@@ -67,7 +71,7 @@ class RestrictionIntegrationTest {
     }
 
     @Test
-    @DisplayName("단말 확인 해제와 늦은 지정이 섞여도 점검 사유를 지우지 않는다")
+    @DisplayName("F-BIK-06 단말 확인 해제와 늦은 지정이 섞여도 점검 사유를 지우지 않는다")
     void clearDevice() {
         assign("LTE_FAULT", 1);
         assign("FIELD_FAULT", 1);
@@ -91,5 +95,94 @@ class RestrictionIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
+    }
+
+    int count(String table) {
+        return ops.db.sql("select count(*) from " + table).query(Integer.class).single();
+    }
+
+    void change(String type, String action, int seq, String basis, String time) {
+        restrict.execute(ops.json
+                .createObjectNode()
+                .put("bikeNo", no)
+                .put("reasonType", type)
+                .put("action", action)
+                .put("basisId", basis)
+                .put("setSeq", seq)
+                .put("occurredAt", time));
+    }
+
+    @Test
+    @DisplayName("F-BIK-06 지정 시각 보존과 LTE 선해제 이력")
+    void history() {
+        var now = ops.changes.now();
+        change("LTE_FAULT", "CLEAR", 2, "", now.toString());
+        assertThat(count("reason_change where outcome='SEQ_ONLY'")).isOne();
+        change("FIELD_FAULT", "SET", 1, "", "2026-01-01T00:00:00Z");
+        assign("FIELD_FAULT", 2);
+        assertThat(count("bike_reason where assigned_at='2026-01-01T00:00:00Z'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-BIK-06 E2 미회수 근거별 순번과 잘못된 해제 경보 중복 방지")
+    void basis() {
+        var time = ops.changes.now().toString();
+        String a = ops.id(), b = ops.id();
+        change("UNRECOVERED", "CLEAR", 2, a, time);
+        change("UNRECOVERED", "SET", 1, a, time);
+        change("UNRECOVERED", "CLEAR", 2, a, time);
+        change("UNRECOVERED", "SET", 1, b, time);
+        assign("BAD_SIGNATURE", 1);
+        for (int i = 0; i < 2; i++) {
+            change("BAD_SIGNATURE", "CLEAR", 2, "", time);
+            change("UNRECOVERED", "CLEAR", 3, "", time);
+        }
+        assertThat(count("bike_reason where reason_state='ACTIVE'")).isEqualTo(2);
+        assertThat(count("ops_alert where alert_type='INVALID_RELEASE'")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-BIK-06 E3 입고 전 신고와 입고 시각 신고 구분")
+    void boundary() {
+        ops.db
+                .sql(
+                        "update repair_task set received_at='2026-01-01T00:00:00Z',task_status='COMPLETED',completed_at=now()")
+                .update();
+        change("FIELD_FAULT", "SET", 1, "", "2025-12-31T23:59:59Z");
+        assertThat(count("reason_change where outcome='SEQ_ONLY'")).isOne();
+        change("FIELD_FAULT", "SET", 2, "", "2026-01-01T00:00:00Z");
+        assertThat(count("bike_reason where reason_state='ACTIVE'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-BIK-06 E4 미등록 경보 중복 방지")
+    void unknown() {
+        no = ops.region() + "-999999";
+        assign("FIELD_FAULT", 1);
+        assign("FIELD_FAULT", 1);
+        assertThat(count("ops_alert where alert_type='UNKNOWN_BIKE'")).isOne();
+    }
+
+    @Autowired
+    com.moduta.bike.infra.event.RestrictionListener listener;
+
+    @Test
+    @DisplayName("F-BIK-06 같은 이벤트 ID의 재통지도 현재 사본을 재발행한다")
+    void replayEvent() {
+        var now = java.time.OffsetDateTime.now();
+        var data = ops.json
+                .createObjectNode()
+                .put("bikeNo", no)
+                .put("reasonType", "FIELD_FAULT")
+                .put("action", "SET")
+                .put("setSeq", 1)
+                .put("occurredAt", now.toString());
+        var event = new com.moduta.common.event.EventEnvelope(
+                java.util.UUID.randomUUID(), "EV-RNT-10", 1, now, ops.region(), data);
+        listener.handle(event);
+        int before = count("outbox_event");
+        listener.handle(event);
+        assertThat(count("outbox_event")).isEqualTo(before + 1);
     }
 }

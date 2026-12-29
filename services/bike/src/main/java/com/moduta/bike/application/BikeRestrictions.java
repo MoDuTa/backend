@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+/** F-BIK-06 점검·단말 확인 사유 적용. */
 @Component
 @RequiredArgsConstructor
 class BikeRestrictions {

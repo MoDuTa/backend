@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
+/** F-BIK-06 점검·단말 확인 사유 적용. */
 @Service
 @RequiredArgsConstructor
 public class ApplyRestriction {
@@ -75,8 +76,10 @@ public class ApplyRestriction {
             if (stale || Set.of("CORRECTED", "RELEASED_FIRST").contains(old.state)) outcome = "SEQ_ONLY";
             else state = "ACTIVE";
         } else if (unrecovered) state = old.seq == 0 ? "RELEASED_FIRST" : "CORRECTED";
-        else if (type.equals("LTE_FAULT")) state = "INACTIVE";
-        else {
+        else if (type.equals("LTE_FAULT")) {
+            if (old.seq == 0) outcome = "SEQ_ONLY";
+            state = "INACTIVE";
+        } else {
             outcome = "INVALID_RELEASE";
             ops.alert("INVALID_RELEASE", no, type, seq, false);
         }
@@ -85,7 +88,7 @@ public class ApplyRestriction {
  insert into bike_reason(reason_id,bike_id,reason_type,basis_id,last_seq,reason_state,assigned_at)
  values(?,?,?,nullif(?,''),?,?,case when ?='ACTIVE' then cast(? as timestamptz) end)
  on conflict(reason_id) do update set last_seq=excluded.last_seq,reason_state=excluded.reason_state,
- assigned_at=case when ?='APPLIED' then excluded.assigned_at else bike_reason.assigned_at end
+ assigned_at=case when bike_reason.reason_state='ACTIVE' and excluded.reason_state='ACTIVE' then bike_reason.assigned_at when ?='APPLIED' then excluded.assigned_at else bike_reason.assigned_at end
  """)
                 .params(old.id, bike, type, basis, seq, state, state, at, outcome)
                 .update();
