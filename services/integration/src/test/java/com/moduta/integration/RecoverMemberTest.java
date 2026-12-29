@@ -686,6 +686,90 @@ class RecoverMemberTest {
                 })
                 .thenReturn(response("HELD", "UNKNOWN"));
         assertThat(notices.send("final")).isTrue();
+        assertThat(notices.send("final")).isTrue();
+        verify(client).retentions(any());
+    }
+
+    @Test
+    void missingVersion() {
+        var f = new MigrationFixtures(db);
+        f.batch("first", "roster", "FINAL");
+        f.member("fm", "first", "o");
+        db.sql("update migration set status='VERIFIED' where migration_id='first'")
+                .update();
+        db.sql(
+                        "update migration set is_current=false,status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='first'")
+                .update();
+        f.batch("later", "first", "FINAL");
+        f.member("lm", "later", "o");
+        db.sql(
+                        "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='later'")
+                .update();
+        var sent = new java.util.ArrayList<String>();
+        when(client.retentions(any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(0);
+            var id = body.path("finalId").asString();
+            sent.add(id);
+            if (sent.size() == 1) return response("HELD", "SOURCE_UNAVAILABLE");
+            if (id.equals("later")) return response("REJECTED", "ALREADY_LINKED");
+            var answer = response("APPLIED", "");
+            var row = (tools.jackson.databind.node.ObjectNode)
+                    answer.path("data").path("members").path(0);
+            row.remove("reason");
+            row.put("previousId", "roster")
+                    .put("sourceVersion", id)
+                    .put("finalId", id)
+                    .put("retentionYears", 1);
+            return answer;
+        });
+        assertThat(notices.send("later")).isFalse();
+        assertThat(notices.send("later")).isTrue();
+        notices.send("later");
+        assertThat(sent).containsExactly("first", "first", "later");
+    }
+
+    @Test
+    void independentRetentionBatches() {
+        seed(100);
+        var f = new MigrationFixtures(db);
+        f.batch("final", "roster", "FINAL");
+        db.sql("insert into member_origin(origin_id,source_system_id,legacy_member_id) values('late','SOURCE','late')")
+                .update();
+        db.sql(
+                        "insert into migration_member(member_id,migration_id,origin_id,status) select 'f'||origin_id,'final',origin_id,'KEEPING' from member_origin")
+                .update();
+        db.sql(
+                        "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='final'")
+                .update();
+        var sizes = new java.util.ArrayList<Integer>();
+        when(client.retentions(any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(0);
+            sizes.add(body.path("members").size());
+            var result = json.createObjectNode();
+            var rows = result.putObject("data").putArray("members");
+            for (var m : body.path("members")) {
+                var reply = rows.insertObject(0)
+                        .put("accountRequestId", m.path("accountRequestId").asString())
+                        .put("legacyMemberId", m.path("legacyMemberId").asString())
+                        .put("sourceSystemId", "SOURCE");
+                if (m.path("accountRequestId").asString().equals("r") && sizes.size() == 1)
+                    reply.put("result", "HELD").put("reason", "SOURCE_UNAVAILABLE");
+                else
+                    reply.put("result", "APPLIED")
+                            .put("previousId", "roster")
+                            .put("sourceVersion", "final")
+                            .put("finalId", "final")
+                            .put("retentionYears", 1);
+            }
+            return result;
+        });
         assertThat(notices.send("final")).isFalse();
+        assertThat(sizes).containsExactly(100, 1);
+        assertThat(notices.send("final")).isTrue();
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,purpose,request_hash,status,first_sent_at,attempt_no,batch_key,responded_at,account_result,finalized_at) values('late','flate','late','ACCOUNT',repeat('a',64),'STORED',now(),1,'late',now(),'WAITING',now())")
+                .update();
+        assertThat(notices.send("final")).isTrue();
+        assertThat(sizes).containsExactly(100, 1, 1, 1);
     }
 }

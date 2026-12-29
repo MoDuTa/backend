@@ -65,16 +65,12 @@ public class MemberExpirySchedule {
     @SchedulerLock(name = "F-ITG-15-retention", lockAtMostFor = "PT1H")
     public void notifyRetention() {
         var pending = db.sql(
-                        "select migration_id from migration where is_current and phase='FINAL' and status='VERIFIED' and revoked_at is null and phone_checked_at is not null and retention_notified_at is null order by verified_at")
+                        "select migration_id from migration where is_current and phase='FINAL' and status='VERIFIED' and revoked_at is null and phone_checked_at is not null order by verified_at")
                 .query(String.class)
                 .list();
         for (var id : pending) {
             try {
-                if (notices.send(id))
-                    db.sql(
-                                    "update migration set retention_notified_at=clock_timestamp() where migration_id=? and is_current and status='VERIFIED' and revoked_at is null and retention_notified_at is null")
-                            .param(id)
-                            .update();
+                if (!notices.send(id)) log.warn("Account retention reconciliation pending");
             } catch (RuntimeException e) {
                 log.warn("Account retention notice deferred: {}", e.getClass().getSimpleName());
             }
