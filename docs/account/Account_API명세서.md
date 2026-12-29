@@ -737,8 +737,9 @@ Content-Type: application/json
 
 - POST `/account/logouts` · F-ACC-05 로그아웃(A1, A2 포함) · R-ACC-06
 - 공개 구역이다. account가 제출된 토큰의 진위·용도·역할과 세션 번호·버전을 검증하고, 원래 세션이 현재 세션과 같을 때만 끝낸다. 제한 세션도 이 경로로 로그아웃한다. 토큰을 새로 주지 않는다.
-- Access 토큰이 유효하면 `accessToken`, 만료됐으면 같은 세션의 현재 `refreshToken` 하나를 보낸다(F-ACC-05 A1). 시민·배송기사면 EV-ACC-02를 한 번 남긴다.
-- 이미 끝난 세션(F-ACC-05 A2), 검증할 수 없는 자격, 이미 교체된 리프레시 토큰은 세션을 건드리지 않고 `NOT_CURRENT`로 답한다. 기기는 어느 결과든 로그인 정보를 지운다.
+- Access 토큰이 유효하면 `accessToken`, 만료됐으면 같은 세션의 현재 `refreshToken` 하나를 보낸다(F-ACC-05 A1).
+- 이번 요청으로 세션을 끝내면 `ENDED`로 답한다. 종료 기록에 실패한 뒤 같은 자격으로 재시도해 종료에 성공한 경우도 같다(F-ACC-05 E1). 시민·배송기사의 EV-ACC-02는 실제로 종료할 때만 한 번 기록한다.
+- 종료 성공 응답을 잃어 같은 자격으로 다시 요청하면 이미 끝난 세션이므로 `NOT_CURRENT`로 답한다(F-ACC-05 A2). 다른 로그인·만료로 끝난 세션, 검증할 수 없는 자격, 이미 교체된 리프레시 토큰도 같은 결과다. 이때 세션을 변경하거나 EV-ACC-02를 기록하지 않는다. 기기는 `ENDED`와 `NOT_CURRENT` 어느 쪽을 받아도 로그인 정보를 지운다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -747,7 +748,7 @@ Content-Type: application/json
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | `ENDED` 종료함(같은 세션의 재요청 포함), `NOT_CURRENT` 현재 세션이 아니거나 자격을 검증할 수 없어 건드리지 않음(F-ACC-05 A2, F-ACC-05 E1) |
+| 200 | data.result | string | N | `ENDED` 이번 요청으로 세션을 종료함(종료 기록 실패 후 재시도 성공 포함). `NOT_CURRENT` 이미 종료됐거나 현재 세션과 일치하지 않거나 자격을 검증할 수 없어 세션을 변경하지 않음 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -6046,7 +6047,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | F-ACC-01 A4 | API-ACC-04 | `result = FIRST_LOGIN_REQUIRED` · 새 확인값과 `FIRST_LOGIN` 절차로 전환 |
 | F-ACC-02 A1 | API-ACC-06 | `result = NOT_LINKED` · 연결 없이 일반 로그인 안내 |
 | F-ACC-02 A8, F-ACC-03 A2 | API-ACC-06·08 | `result = PHONE_REQUIRED` |
-| F-ACC-05 A2·E1 | API-ACC-12 | `result = NOT_CURRENT` |
+| F-ACC-05 A2·E1 | API-ACC-12 | 이미 종료됐거나 자격이 유효하지 않으면 `result = NOT_CURRENT`. 종료 기록 실패 후 재시도해 종료하면 `result = ENDED` |
 | F-ACC-06 A1·E4 | API-ACC-13 | `accepted = true`(같은 안내) |
 | F-ACC-36 A2 | API-ACC-90 | `result = FIRST_LOGIN_REQUIRED` |
 | F-ACC-10 E1·E3 | API-ACC-15 | `status = NOT_RECEIVED`·`EXPIRED` |
