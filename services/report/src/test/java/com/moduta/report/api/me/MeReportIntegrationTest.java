@@ -748,4 +748,72 @@ class MeReportIntegrationTest {
                 .single();
         assertThat(inboxCloseCount).isEqualTo(3);
     }
+
+    @Test
+    @DisplayName("F-RPT-01 E1 반납 확인 실패 신고의 잠근 대여소 번호(lockedStationId) 지자체·형식 검증을 확인한다")
+    void validatesLockedStationIdTenantPrefixAndFormatOnReturnIssue() throws Exception {
+        // E1: 다른 지자체 lockedStationId → 400 RPT_TENANT_MISMATCH
+        mvc.perform(post(REPORTS_URL)
+                        .with(citizen(USER_1, "NORMAL").idempotencyKey("key-locked-station-mismatch"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reportType":"USAGE_RETURN",
+                                  "subType":"RETURN_ISSUE",
+                                  "rentalId":"001-rental-locked-1",
+                                  "locationLat":37.5665,
+                                  "locationLng":126.978,
+                                  "lockedStationId":"002-0193d4e7-1da0-7fa4-a501-f4c7b1632020"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("RPT_TENANT_MISMATCH"));
+
+        // E1: 형식 오류 lockedStationId → 400 RPT_INVALID_INPUT
+        mvc.perform(post(REPORTS_URL)
+                        .with(citizen(USER_1, "NORMAL").idempotencyKey("key-locked-station-invalid"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reportType":"USAGE_RETURN",
+                                  "subType":"RETURN_ISSUE",
+                                  "rentalId":"001-rental-locked-2",
+                                  "locationLat":37.5665,
+                                  "locationLng":126.978,
+                                  "lockedStationId":"INVALID-STATION"
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("RPT_INVALID_INPUT"));
+
+        // 정상: 같은 지자체 lockedStationId → 201 Created
+        when(rentalPort.reportReturnFailure(
+                        any(),
+                        eq(USER_1),
+                        any(),
+                        eq("001-rental-locked-3"),
+                        any(),
+                        any(),
+                        eq("001-0193d4e7-1da0-7fa4-a501-f4c7b1632020"),
+                        any(),
+                        any()))
+                .thenReturn(RentalIntakeOutcome.confirmed("THEFT_HOLD", "001-000777", true, true));
+
+        mvc.perform(post(REPORTS_URL)
+                        .with(citizen(USER_1, "NORMAL").idempotencyKey("key-locked-station-ok"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "reportType":"USAGE_RETURN",
+                                  "subType":"RETURN_ISSUE",
+                                  "rentalId":"001-rental-locked-3",
+                                  "locationLat":37.5665,
+                                  "locationLng":126.978,
+                                  "lockedStationId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632020"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.intakeStatus").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.bikeNo").value("001-000777"));
+    }
 }

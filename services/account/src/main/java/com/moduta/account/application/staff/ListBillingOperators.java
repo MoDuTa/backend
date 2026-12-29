@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ListBillingOperators {
-    // API-ACC-64 상한은 Billing과 합의하기 전까지 제안값을 적용한다.
+    // API-ACC-64에서 Billing과 합의한 쪽 크기 상한이다.
     private static final int MAX_SIZE = 1000;
     private final JdbcClient jdbc;
 

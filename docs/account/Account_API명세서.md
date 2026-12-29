@@ -1089,6 +1089,7 @@ Content-Type: application/json
 | 403 | ACC_TEMP_PASSWORD_EXPIRED | 임시 비밀번호 만료 | F-ACC-07 E3 |
 | 403 | ACC_LOGOUT_ONLY | 최초 변경 전 기사가 중지 처리 중이 됨. 로그아웃만 가능 | F-ACC-07 E3 |
 | 409 | ACC_CREDENTIAL_CHANGED | 확정 전에 세션·자격 증명이 교체·종료됐거나 변경 권한을 잃음. 기존 비밀번호와 세션은 그대로 | F-ACC-07 E5 |
+| 503 | ACC_SESSION_SYNC_FAILED | 최초 변경 확정 전에 기존 세션의 변경 준비 실패. 임시 비밀번호와 제한 세션은 그대로 | D-ACC-36 |
 
 ```http
 PUT /me/account/password HTTP/1.1
@@ -4923,7 +4924,7 @@ Content-Type: application/json
 | header | X-Internal-Service | string | Y | 호출자 | `billing` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
-| query | size | integer | N | 쪽 크기 | 기본 100, 최소 1, 최대 1,000(안, 합의 전까지 임시 적용) |
+| query | size | integer | N | 쪽 크기 | 기본 100, 최소 1, 최대 1,000 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -6028,7 +6029,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 503 | 이관 자료를 읽을 수 없습니다. | API-ACC-61·62 · F-ACC-29 E6 | 같은 요청으로 |
 | ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
-| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
+| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·20·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·22~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
 | ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
 | ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
@@ -6084,7 +6085,6 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| [billing과 맞출 것] 쪽 크기 상한 1,000건(안)을 확정한다. | API-ACC-64 청구 담당자 상태 목록 | billing | 일일 대조 연동 전 |
 | [integration과 맞출 것] WAITING의 빈 회원 번호, PASS_REQUIRED 보류, 가입·고객센터 확인 후 최초 회원 번호 수신과 재확인 | API-ACC-62·63·94, EV-ACC-12 | integration | 연동 전 |
 | [연동안] 가입·첫 로그인·비밀번호 재설정·아이디 찾기의 `birthDate`, 가입 전환 응답의 `nextStep`과 `FIRST_LOGIN` 목록 발급·기존 신청 재개, 첫 로그인 공통 불일치 오류를 맞춘다 | API-ACC-04·14·17~19·90, API-POL-04·16 | 앱, policy, gateway | 가입 연동 시험 전 |
 | [연동안] 전화번호 열과 회원별 선택 항목, `BIRTH_DATE_INVALID`·`BIRTH_DATE_MISMATCH`·`IDENTITY_INCOMPLETE` 사유, 등록 뒤 보류의 `firstRequestId`·정정·통지·조회 제외·전송 재개 조건을 맞춘다. 관리자에게는 오류 분류만 알린다 | API-ACC-61·62·94, EV-ACC-12·13, EV-ITG-01 | 환우 님(integration), notification | 이관 연동 시험 전 |
