@@ -115,4 +115,31 @@ class StationNumberRevisionTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(number("10:00")).contains("old");
     }
+
+    @Autowired
+    com.moduta.integration.application.ConvertStations convert;
+
+    @Test
+    @DisplayName("같은 원본을 두 번 확인해도 변환 번호와 기등록 제외 근거가 한 번만 저장된다")
+    void conversion() {
+        var source = new com.moduta.integration.application.ConvertStations.Source(
+                "config",
+                "file",
+                "v2",
+                "bundle2",
+                java.time.OffsetDateTime.parse("2026-01-01T00:00:00Z"),
+                "approved",
+                "1");
+        var rows = java.util.List.of(new com.moduta.integration.application.PublicStations.Input(
+                "1100000000", "SEOUL", java.util.Map.of("stationId", "one"), java.util.Map.of(), false));
+        var result = convert.execute(source, rows, java.util.Set.of());
+        assertThat(result.status()).isEqualTo("NO_NEW");
+        assertThat(convert.execute(source, rows, java.util.Set.of()).conversionId())
+                .isEqualTo(result.conversionId());
+        assertThat(db.sql("select disposition from converted_field where conversion_id=?")
+                        .param(result.conversionId())
+                        .query(String.class)
+                        .single())
+                .isEqualTo("EXISTING");
+    }
 }

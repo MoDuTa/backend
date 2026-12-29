@@ -753,4 +753,55 @@ class IntegrationApplicationTest {
         assertThat(count("tenant_followup where completed_at is not null")).isOne();
         assertThatThrownBy(() -> permission.lock(4)).isInstanceOf(IllegalStateException.class);
     }
+
+    @Autowired
+    com.moduta.integration.application.ValidateAssets validator;
+
+    @Test
+    @DisplayName("접수한 비콘의 검증 결과와 반영 대기를 같이 저장하고 중복 검증을 건너뛴다")
+    void validated() throws Exception {
+        prepare();
+        String id = assets.execute(manifest, prefix);
+        byte[] file = "beaconId\n001-B1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        jdbc.sql("update asset_stage set file_hash=?,file_bytes=? where submission_id=?")
+                .params(ReceiveAssets.digest(file), file.length, id)
+                .update();
+        validator.execute(id, (ref, length) -> file, java.util.Set.of());
+        validator.execute(
+                id,
+                (ref, length) -> {
+                    throw new AssertionError();
+                },
+                java.util.Set.of());
+        assertThat(jdbc.sql("select status from asset_submission where submission_id=?")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("READY");
+        assertThat(jdbc.sql("select source_key from asset_row")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("001-B1");
+    }
+
+    @Test
+    @DisplayName("손상된 자료는 검증 실패하고 잘못된 입력은 저장하지 않는다")
+    void rejectedFile() throws Exception {
+        prepare();
+        String id = assets.execute(manifest, prefix);
+        byte[] file = "beaconId\n002-B1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        jdbc.sql("update asset_stage set file_hash=?,file_bytes=? where submission_id=?")
+                .params(ReceiveAssets.digest(file), file.length, id)
+                .update();
+        validator.execute(id, (ref, length) -> file, java.util.Set.of());
+        assertThat(jdbc.sql("select status from asset_submission where submission_id=?")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("INVALID");
+        assertThat(jdbc.sql("select reason_code from asset_row where validated_data is null")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("REGION");
+    }
 }
