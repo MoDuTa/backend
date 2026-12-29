@@ -16,17 +16,16 @@ public final class AnonKeyHasher {
 
     private static final String ALGORITHM = "HmacSHA256";
     private static final int REQUIRED_SALT_BYTES = 32;
+    private static final String INVALID_SALT_MESSAGE =
+            "익명 키 솔트(moduta.statistics.anon-key-salt)가 32바이트 Base64로 설정되지 않았습니다.";
 
-    private final byte @Nullable [] salt;
+    private final byte[] salt;
 
     public AnonKeyHasher(@Nullable String encodedSalt) {
         this.salt = decodeSalt(encodedSalt);
     }
 
     public byte[] hash(String userId) {
-        if (salt == null) {
-            throw new IllegalStateException("익명 키 솔트(moduta.statistics.anon-key-salt)가 32바이트 Base64로 설정되지 않았습니다.");
-        }
         if (userId.isBlank()) {
             throw new IllegalArgumentException("이용자 식별자가 비어 있습니다.");
         }
@@ -39,15 +38,18 @@ public final class AnonKeyHasher {
         }
     }
 
-    private static byte @Nullable [] decodeSalt(@Nullable String encodedSalt) {
+    private static byte[] decodeSalt(@Nullable String encodedSalt) {
         if (encodedSalt == null || encodedSalt.isBlank()) {
-            return null;
+            throw new IllegalStateException(INVALID_SALT_MESSAGE);
         }
         try {
             byte[] decoded = Base64.getDecoder().decode(encodedSalt.trim());
-            return decoded.length == REQUIRED_SALT_BYTES ? decoded : null;
+            if (decoded.length != REQUIRED_SALT_BYTES) {
+                throw new IllegalStateException(INVALID_SALT_MESSAGE);
+            }
+            return decoded;
         } catch (IllegalArgumentException e) {
-            return null;
+            throw new IllegalStateException(INVALID_SALT_MESSAGE);
         }
     }
 }
