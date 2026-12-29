@@ -35,7 +35,7 @@ COMMENT ON COLUMN user_slot.user_id IS '회원 번호 [F-RNT-27·33]';
 COMMENT ON COLUMN user_slot.slot_status IS '자리 상태 [F-RNT-27·33]';
 COMMENT ON COLUMN user_slot.tenant_id IS '자리를 차지한 지자체 번호 [F-RNT-10·33]';
 COMMENT ON COLUMN user_slot.rent_request_id IS '자리를 차지한 대여 요청 번호(= 대여 번호) [F-RNT-10·33]';
-COMMENT ON COLUMN user_slot.slot_seq IS '자리를 잡은 자리 차수. 첫 자리 잡기는 0. 이보다 앞 차수의 해제는 자리를 비우지 않음(D-RNT-208) [F-RNT-33]';
+COMMENT ON COLUMN user_slot.slot_seq IS '자리를 잡은 자리 차수. 첫 자리 잡기는 0. 이보다 앞 차수의 해제는 자리를 비우지 않음(D-RNT-211) [F-RNT-33]';
 COMMENT ON COLUMN user_slot.occupied_at IS '자리에 들어온 시각 [F-RNT-33]';
 COMMENT ON COLUMN user_slot.withdrawal_request_id IS '자리를 잠근 탈퇴 요청 번호 [F-RNT-27]';
 COMMENT ON COLUMN user_slot.withdrawal_accepted_at IS '그 탈퇴의 접수 시각. 더 이른 접수의 잠금만 덮음 [F-RNT-27]';
@@ -59,7 +59,7 @@ CREATE TABLE slot_release (
 );
 COMMENT ON TABLE slot_release IS '해제한 대여 요청 번호와 해제 이력';
 COMMENT ON COLUMN slot_release.rent_request_id IS '해제한 대여 요청 번호 [F-RNT-33]';
-COMMENT ON COLUMN slot_release.slot_seq IS '해제의 자리 차수. 이 차수까지 잡은 자리를 비움(D-RNT-208) [F-RNT-33]';
+COMMENT ON COLUMN slot_release.slot_seq IS '해제의 자리 차수. 이 차수까지 잡은 자리를 비움(D-RNT-211) [F-RNT-33]';
 COMMENT ON COLUMN slot_release.user_id IS '회원 번호 [F-RNT-33]';
 COMMENT ON COLUMN slot_release.tenant_id IS '지자체 번호 [F-RNT-33]';
 COMMENT ON COLUMN slot_release.release_reason IS '해제 사유 [F-RNT-33]';

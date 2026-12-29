@@ -14,7 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
-/** D-RNT-208 자리 차수. 자리 다시 잡기를 요청했는지로 저장한 대여 요청이 있는 DB에 새 판을 적용한다. */
+/** D-RNT-211 자리 차수. 자리 다시 잡기를 요청했는지로 저장한 대여 요청이 있는 DB에 새 판을 적용한다. */
 @IntegrationTest
 @SpringBootTest
 class SlotSeqUpgradeTest {
@@ -29,7 +29,7 @@ class SlotSeqUpgradeTest {
     String password;
 
     @Test
-    @DisplayName("D-RNT-208 자리 다시 잡기를 요청한 대여 요청은 차수 1, 나머지는 0이 된다")
+    @DisplayName("D-RNT-211 자리 다시 잡기를 요청한 대여 요청은 차수 1, 나머지는 0이 된다")
     void upgrade() throws Exception {
         // 공통 도우미(#172)가 생기기 전까지 같은 시험 컨테이너의 별도 DB에서만 적용한다
         String upgradeUrl = url.replaceFirst("/moduta(?=[?]|$)", "/rental_regional_slot_seq_test");

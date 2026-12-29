@@ -332,7 +332,7 @@ erDiagram
 
 1. 유일 제약. 같은 단말 사건, 같은 신고·스캔, 같은 알림, 같은 차수가 두 번 들어가지 않게 합니다. `INSERT … ON CONFLICT DO NOTHING`이 1건일 때만 다음 일을 합니다.
 2. 조건을 건 갱신. `UPDATE … WHERE 번호 = ? AND status = 이전 상태`처럼 읽은 값을 조건에 넣고, 바뀐 행이 1일 때만 같은 트랜잭션에서 이벤트와 알림을 넣습니다. 두 pod의 스케줄이 같은 대여를 잡아도 한쪽만 1건이 됩니다.
-3. 행 잠금. 대여소별 재고의 수량과 차수는 `station_stock` 행을 잡고 바꿉니다(D-RNT-107). 신고 처리 결정은 대여, 자전거, 신고 행을 잡고 판정합니다(D-RNT-178, 3.21). 잠금 결과의 반영과 요금 미확정 대여의 첫 확정은 대여 행을 잡고 판정합니다(D-RNT-181, 3.4). 중앙의 자리 잡기, 다시 잡기, 해제는 `user_slot` 행을 잡고 해제 기록을 확인합니다(D-RNT-208, 3.36).
+3. 행 잠금. 대여소별 재고의 수량과 차수는 `station_stock` 행을 잡고 바꿉니다(D-RNT-107). 신고 처리 결정은 대여, 자전거, 신고 행을 잡고 판정합니다(D-RNT-178, 3.21). 잠금 결과의 반영과 요금 미확정 대여의 첫 확정은 대여 행을 잡고 판정합니다(D-RNT-181, 3.4). 중앙의 자리 잡기, 다시 잡기, 해제는 `user_slot` 행을 잡고 해제 기록을 확인합니다(D-RNT-211, 3.36).
 
 ### 지역 rental
 
@@ -392,7 +392,7 @@ erDiagram
 | `decided_at` | timestamptz | Y | 없음 | 확정 또는 실패한 시각. 실패면 자전거의 `bike_usage.state_changed_at`에도 같은 값을 넣음(D-RNT-152). 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 | F-RNT-02·08·16 |
 | `decided_by` | varchar(40) | Y | 없음 | 관리자가 처리했으면 그 계정 번호 | F-RNT-08 |
 | `is_released_by_report` | boolean | N | false | 잠금 해제 실패 신고로 자리를 비웠는지 | F-RNT-05 |
-| `slot_seq` | integer | N | 0 | 자리 차수. 자리 다시 잡기를 부르기 전과 대여 확정 전의 자리 해제마다 1씩 올리고 그 값을 함께 보냄. 확정 뒤에는 바꾸지 않음(D-RNT-208) | F-RNT-01·02·05·08·16·19·33 |
+| `slot_seq` | integer | N | 0 | 자리 차수. 자리 다시 잡기를 부르기 전과 대여 확정 전의 자리 해제마다 1씩 올리고 그 값을 함께 보냄. 확정 뒤에는 바꾸지 않음(D-RNT-211) | F-RNT-01·02·05·08·16·19·33 |
 | `release_resent_at` | timestamptz | Y | 없음 | 자리 해제를 마지막으로 다시 보낸 시각. 1분(안)에 한 번으로 제한 | F-RNT-01·33 |
 | `session_key_enc` | bytea | Y | 없음 | 애플리케이션 키로 암호화한 세션 키. 해제 대기를 벗어나면 지움(D-RNT-40) | F-RNT-01 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -409,7 +409,7 @@ erDiagram
 | CHECK | `ck_request_key` | `status = 'PENDING_UNLOCK' OR session_key_enc IS NULL` | 해제 대기를 벗어나면 세션 키가 없음 | D-RNT-40 |
 | CHECK | `ck_request_minutes` | `ride_minutes > 0` | 이용 시간은 양수 | D-RNT-76 |
 | CHECK | `ck_request_device_key` | `octet_length(device_key) = 32` | 키 길이 | D-RNT-189 |
-| CHECK | `ck_request_slot_seq` | `slot_seq >= 0` | 첫 자리 잡기가 0이고 그 뒤로 커지기만 함 | D-RNT-208 |
+| CHECK | `ck_request_slot_seq` | `slot_seq >= 0` | 첫 자리 잡기가 0이고 그 뒤로 커지기만 함 | D-RNT-211 |
 | INDEX | `ix_request_deadline` | `(attempt_deadline_at) WHERE status = 'PENDING_UNLOCK'` | 1분 주기로 마감에서 10초(안)가 지난, 허가값 없는 해제 대기 찾기 | F-RNT-19, D-RNT-111 |
 | INDEX | `ix_request_user` | `(user_id, approved_at DESC)` | 번호 없는 대여 결과 확인과 신고 대상 찾기 | F-RNT-02·05 |
 | INDEX | `ix_request_escalated` | `(escalated_at) WHERE status = 'PENDING_UNLOCK' AND escalated_at IS NOT NULL` | 관리자의 결과 확인 중 목록 | F-RNT-08·15 |
@@ -418,7 +418,7 @@ erDiagram
 
 단말 응답이나 상태 보고로 미실행을 증명해(R-RNT-05 2번·3번) 실패로 바꿀 때는 대여 요청 행을 `SELECT … FOR UPDATE`로 잡은 뒤, 센서 오류나 열림 증거를 이미 받았는지 먼저 봅니다. `dedupe_key`가 `SENSOR_ERROR:{대여 요청 번호}`나 `OPEN_AFTER_FAIL:{대여 요청 번호}`인 이상 건이 있으면(닫힌 건 포함) 바꾸지 않고 해제 대기로 둡니다(D-RNT-192). 상태 보고는 원문을 저장하지 않으므로 `device_event`로는 알 수 없습니다. `slot_seq`로도 보지 않습니다. 관리자의 대여 확정(F-RNT-08)과 신고도 이 값을 바꾸고, 확정을 미룬 열림 증거는 단말이 확인을 받을 때까지 지우지 않아 보고에 계속 실립니다. 이 두 이상 건을 넣을 때도 대여 요청 행을 먼저 잡습니다.
 
-관리자가 대여로 확정할 때(F-RNT-08)는 `is_released_by_report`가 true인 요청만 중앙 자리를 다시 잡고, 3.11의 두 트랜잭션과 표를 그대로 씁니다. 두 트랜잭션 모두 행을 잡은 뒤 `OPEN_AFTER_FAIL:{대여 요청 번호}` 이상 건이 있으면(닫힌 건 포함) 확정하지 않습니다(F-RNT-08 E3, D-RNT-199). `user_id`가 NULL이면 중앙을 부르지 않고 거절합니다(E2). 중앙이 자리를 주지 않아 거절할 때는 이상 건을 넣지 않고 자리 해제만 넣습니다. 이상 건을 넣으면 자리가 빈 뒤의 확정과 뒤에 처음 온 열림 증거가 막힙니다. 자리 해제를 넣지 않으면, 앞서 응답이 없던 호출이 다른 대여가 끝난 뒤에 처리돼 자리를 채울 수 있습니다(D-RNT-208).
+관리자가 대여로 확정할 때(F-RNT-08)는 `is_released_by_report`가 true인 요청만 중앙 자리를 다시 잡고, 3.11의 두 트랜잭션과 표를 그대로 씁니다. 두 트랜잭션 모두 행을 잡은 뒤 `OPEN_AFTER_FAIL:{대여 요청 번호}` 이상 건이 있으면(닫힌 건 포함) 확정하지 않습니다(F-RNT-08 E3, D-RNT-199). `user_id`가 NULL이면 중앙을 부르지 않고 거절합니다(E2). 중앙이 자리를 주지 않아 거절할 때는 이상 건을 넣지 않고 자리 해제만 넣습니다. 이상 건을 넣으면 자리가 빈 뒤의 확정과 뒤에 처음 온 열림 증거가 막힙니다. 자리 해제를 넣지 않으면, 앞서 응답이 없던 호출이 다른 대여가 끝난 뒤에 처리돼 자리를 채울 수 있습니다(D-RNT-211).
 
 `user_id`가 NULL인 요청을 실패로 바꿀 때는 자리 해제(EV-RNT-11)를 넣지 않고, 이용권 사용 표시 해제(EV-RNT-08)는 `userId`를 비워 넣습니다(D-RNT-199).
 
@@ -823,7 +823,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 실패한 대여의 늦은 열림은 `UPDATE bike_usage SET usage_status = 'RIDING', … WHERE bike_no = ? AND usage_status = 'IDLE' AND state_changed_at = :실패 시각`이 1건일 때만 확정합니다. 실패 시각은 `rent_request.decided_at`을 확정 시각으로 바꾸기 전에 읽은 값입니다. 0건이면 트랜잭션을 되돌린 뒤 대여 요청을 다시 읽습니다. 되돌리지 않고 읽으면 자기가 방금 쓴 확정이 보입니다. 다른 처리가 이미 확정했으면 그 결과를 쓰고, 여전히 실패면 이상 건(`OPEN_AFTER_FAIL`)과 자리 해제만 남깁니다. 이 대여 요청의 `OPEN_AFTER_FAIL` 이상 건이 이미 있으면 중앙 자리를 다시 잡지 않고 확정하지 않습니다(3.22 `dedupe_key`). 앞뒤가 아니라 같은지로 비교해, DB 시계가 뒤로 가도 그사이의 변경을 놓치지 않습니다(D-RNT-152).
 
-중앙 자리를 다시 잡아 확정할 때는 트랜잭션을 둘로 나눕니다(D-RNT-191·208).
+중앙 자리를 다시 잡아 확정할 때는 트랜잭션을 둘로 나눕니다(D-RNT-191·211).
 
 1. 대여 요청 행을 `SELECT … FOR UPDATE`로 잡고 상태, 이상 건, 자전거 조건을 봅니다. 맞으면 `rent_request.slot_seq`를 1 올리고 커밋합니다. 올린 값과 이때의 상태를 3에서 씁니다.
 2. 트랜잭션 밖에서 올린 값을 `slotSeq`에 담아 API-RNT-49를 부릅니다. 응답이 없어도 3으로 갑니다.
@@ -832,15 +832,16 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | 3에서 읽은 대여 요청 | 중앙의 답 | 처리 |
 |---|---|---|
 | 이미 `CONFIRMED` | 무엇이든 | 그 결과를 씁니다. 관리자의 대여 확정이면 F-RNT-08 E1입니다. 자리 해제를 넣지 않습니다. 확정한 쪽의 차수가 더 뒤라 자리는 그 대여의 것입니다 |
+| 관리자의 대여 확정인데 `FAILED` | 무엇이든 | F-RNT-08 E1로 답합니다. 실패를 확정한 쪽이 더 뒤 차수로 해제를 넣었으므로 더 넣지 않습니다 |
 | `OPEN_AFTER_FAIL` 이상 건이 있음 | 무엇이든 | 확정하지 않습니다. 관리자의 대여 확정이면 F-RNT-08 E3입니다. 이상 건을 남긴 쪽이 더 뒤 차수로 해제를 넣었으므로 더 넣지 않습니다 |
-| 상태나 `slot_seq`가 1에서 저장한 것과 다름 | 무엇이든 | 이번 답을 버리고 1부터 한 번 다시 봅니다. 두 번째에도 다르면 확정을 미룹니다. 나중에 바꾼 쪽이 더 뒤 차수로 자리를 잡거나 해제하므로 자리 해제를 넣지 않습니다. 관리자의 대여 확정은 `FAILED`면 다시 보지 않고 F-RNT-08 E1입니다(F-RNT-16 E10, F-RNT-08 E5) |
+| 상태나 `slot_seq`가 1에서 저장한 것과 다름 | 무엇이든 | 이번 답을 버리고 1부터 한 번 다시 봅니다. 두 번째에도 다르면 확정을 미룹니다. 나중에 바꾼 쪽이 더 뒤 차수로 자리를 잡거나 해제하므로 자리 해제를 넣지 않습니다.(F-RNT-16 E10, F-RNT-08 E5) |
 | 1과 같음 | `TAKEN` | 확정합니다. 실패한 요청이면 위의 자전거 갱신도 1건이어야 합니다 |
 | 1과 같음 | `SLOT_OCCUPIED`, `WITHDRAW_LOCKED` | 열림 증거면 이상 건과 자리 해제를 넣습니다(F-RNT-16 E5·E9). 관리자의 대여 확정이면 자리 해제만 넣고 거절합니다(F-RNT-08 E2) |
 | 1과 같음 | 응답 없음, `ALREADY_RELEASED` | 자리 해제를 넣고 확정을 미룹니다(F-RNT-16 E6, F-RNT-08 E4) |
 
 확정을 미룰 때는 그 사건을 `device_event`에 넣지 않습니다. 앱이 전달한 증거면 `DEFERRED`로 답합니다(D-RNT-194). 열림 기록이 다시 오면 1부터 봅니다.
 
-대여가 확정되지 않은 요청의 자리 해제(EV-RNT-11)는 모두 대여 요청 행을 잡은 트랜잭션에서 `slot_seq`를 1 올리고 그 값을 담아 넣습니다. 실패 확정, 신고(F-RNT-05), 위 표의 해제, 유실 복구가 해당합니다. 확정된 뒤에는 `slot_seq`를 올리지 않습니다. 대여 종료의 해제와 그것을 다시 보낸 것이 같은 값이어야 중앙이 요금을 한 번만 등록하고, 확정한 자리가 어느 차수인지 달라지지 않습니다(D-RNT-208).
+대여가 확정되지 않은 요청의 자리 해제(EV-RNT-11)는 모두 대여 요청 행을 잡은 트랜잭션에서 `slot_seq`를 1 올리고 그 값을 담아 넣습니다. 실패 확정, 신고(F-RNT-05), 위 표의 해제, 유실 복구가 해당합니다. 확정된 뒤에는 `slot_seq`를 올리지 않습니다. 대여 종료의 해제와 그것을 다시 보낸 것이 같은 값이어야 중앙이 요금을 한 번만 등록하고, 확정한 자리가 어느 차수인지 달라지지 않습니다(D-RNT-211).
 
 실패한 요청이나 신고로 자리를 비운 해제 대기 요청을 확정하지 않고 이상 건만 남기기로 하면, 자리를 다시 잡으려 한 적이 없어도 같은 행을 잡은 트랜잭션에서 이상 건과 자리 해제(EV-RNT-11)를 넣습니다. 해제 대기 요청의 해제 사유는 `REPORT_RELEASED`입니다. 탈퇴 확정으로 `user_id`가 NULL이면 이상 건만 넣고 자리 해제는 넣지 않습니다(D-RNT-199). 자리 해제 복구(F-RNT-01 E1, API-RNT-46)도 행을 먼저 잡고 상태를 봅니다. 끝난 대여면 `slot_seq`를 그대로, 실패했거나 신고로 자리를 비운 해제 대기 요청이면 1 올려 넣고, 이상 건은 넣지 않습니다. 진행 중인 대여와 신고하지 않은 해제 대기 요청이면 넣지 않습니다. 모두 대여 요청 행을 먼저 잡으므로 확정과 해제가 겹쳐도 한쪽만 됩니다.
 
@@ -1622,7 +1623,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `slot_status` | varchar(16) | N | 'EMPTY' | 자리 상태 | F-RNT-27·33 |
 | `tenant_id` | varchar(3) | Y | 없음 | 자리를 차지한 지자체 번호 | F-RNT-10·33 |
 | `rent_request_id` | varchar(40) | Y | 없음 | 자리를 차지한 대여 요청 번호(= 대여 번호) | F-RNT-10·33 |
-| `slot_seq` | integer | N | 0 | 자리를 잡은 자리 차수. 첫 자리 잡기는 0. 이보다 앞 차수의 해제는 자리를 비우지 않음(D-RNT-208) | F-RNT-33 |
+| `slot_seq` | integer | N | 0 | 자리를 잡은 자리 차수. 첫 자리 잡기는 0. 이보다 앞 차수의 해제는 자리를 비우지 않음(D-RNT-211) | F-RNT-33 |
 | `occupied_at` | timestamptz | Y | 없음 | 자리에 들어온 시각 | F-RNT-33 |
 | `withdrawal_request_id` | varchar(40) | Y | 없음 | 자리를 잠근 탈퇴 요청 번호 | F-RNT-27 |
 | `withdrawal_accepted_at` | timestamptz | Y | 없음 | 그 탈퇴의 접수 시각. 더 이른 접수의 잠금만 덮음 | F-RNT-27 |
@@ -1634,11 +1635,11 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | PK | `pk_user_slot` | `user_id` | 이용자당 한 행. 자리 잡기·해제·탈퇴 잠금이 모두 이 행의 조건부 갱신 | NF-RNT-03, 부록 B.1 |
 | UNIQUE | `uq_slot_request` | `(rent_request_id) WHERE rent_request_id IS NOT NULL` | 대여 요청 하나가 두 자리를 차지하지 않음 | D-RNT-123 |
 | CHECK | `ck_slot_status` | `slot_status IN ('EMPTY','OCCUPIED','WITHDRAW_LOCKED')` | 허용된 상태만 저장 | 0.3 |
-| CHECK | `ck_slot_occupied` | `(slot_status = 'OCCUPIED') = (rent_request_id IS NOT NULL) AND num_nonnulls(tenant_id, rent_request_id, occupied_at) IN (0, 3) AND slot_seq >= 0 AND (slot_status = 'OCCUPIED' OR slot_seq = 0)` | 대여 요청·대여가 차지했을 때만 지자체, 번호, 차수가 있음 | D-RNT-131·208 |
+| CHECK | `ck_slot_occupied` | `(slot_status = 'OCCUPIED') = (rent_request_id IS NOT NULL) AND num_nonnulls(tenant_id, rent_request_id, occupied_at) IN (0, 3) AND slot_seq >= 0 AND (slot_status = 'OCCUPIED' OR slot_seq = 0)` | 대여 요청·대여가 차지했을 때만 지자체, 번호, 차수가 있음 | D-RNT-131·211 |
 | CHECK | `ck_slot_withdraw` | `(slot_status = 'WITHDRAW_LOCKED') = (withdrawal_request_id IS NOT NULL) AND (withdrawal_request_id IS NULL) = (withdrawal_accepted_at IS NULL)` | 탈퇴 잠금일 때만 탈퇴 요청 번호가 있음 | D-RNT-72 |
 | CHECK | `ck_slot_tenant` | `tenant_id IS NULL OR tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 
-자리 잡기, 다시 잡기, 해제는 모두 `INSERT … ON CONFLICT DO NOTHING`으로 행을 만들고 `SELECT … FOR UPDATE`로 그 행을 잡은 뒤, **다음 문장에서** 해제 기록과 막는 요금을 확인합니다(D-RNT-208). 한 문장에서 잠금을 기다리며 함께 확인하면, READ COMMITTED에서는 기다리는 동안 커밋된 `slot_release` 행이 보이지 않습니다. 그러면 방금 해제한 번호로 자리를 채우고, 해제 기록이 이미 있어 다시 보낸 해제도 그 자리를 비우지 못합니다(PostgreSQL 16에서 확인).
+자리 잡기, 다시 잡기, 해제는 모두 `INSERT … ON CONFLICT DO NOTHING`으로 행을 만들고 `SELECT … FOR UPDATE`로 그 행을 잡은 뒤, **다음 문장에서** 해제 기록과 막는 요금을 확인합니다(D-RNT-211). 한 문장에서 잠금을 기다리며 함께 확인하면, READ COMMITTED에서는 기다리는 동안 커밋된 `slot_release` 행이 보이지 않습니다. 그러면 방금 해제한 번호로 자리를 채우고, 해제 기록이 이미 있어 다시 보낸 해제도 그 자리를 비우지 못합니다(PostgreSQL 16에서 확인).
 
 자리 잡기: `UPDATE user_slot SET slot_status = 'OCCUPIED', tenant_id = ?, rent_request_id = ?, … WHERE user_id = ? AND slot_status = 'EMPTY' AND NOT EXISTS (그 회원의 막는 요금) AND NOT EXISTS (그 번호의 해제 기록)`. 0건이면 자리에 든 값을 읽어 같은 번호면 처음 결과를, 아니면 거절 사유를 돌려줍니다. 자리 다시 잡기는 요금을 보지 않고 `UPDATE user_slot SET slot_status = 'OCCUPIED', slot_seq = GREATEST(slot_seq, :차수), … WHERE user_id = ? AND (slot_status = 'EMPTY' OR rent_request_id = :번호) AND NOT EXISTS (그 번호의 slot_seq >= :차수인 해제 기록)`으로 채웁니다. 같은 번호가 들어 있을 때도 차수를 올려, 늦게 온 앞 차수의 해제가 자리를 비우지 않게 합니다.
 
@@ -1657,7 +1658,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `rent_request_id` | varchar(40) | N | 없음 | 해제한 대여 요청 번호 | F-RNT-33 |
-| `slot_seq` | integer | N | 없음 | 해제의 자리 차수. 이 차수까지 잡은 자리를 비움(D-RNT-208) | F-RNT-33 |
+| `slot_seq` | integer | N | 없음 | 해제의 자리 차수. 이 차수까지 잡은 자리를 비움(D-RNT-211) | F-RNT-33 |
 | `user_id` | varchar(40) | N | 없음 | 회원 번호 | F-RNT-33 |
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-RNT-33 |
 | `release_reason` | varchar(20) | N | 없음 | 해제 사유 | F-RNT-33 |
@@ -1670,16 +1671,16 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
-| PK | `pk_slot_release` | `rent_request_id, slot_seq` | 같은 해제가 다시 와도 한 건. 차수가 다른 해제는 따로 처리 | D-RNT-126·132·208 |
+| PK | `pk_slot_release` | `rent_request_id, slot_seq` | 같은 해제가 다시 와도 한 건. 차수가 다른 해제는 따로 처리 | D-RNT-126·132·211 |
 | CHECK | `ck_release_reason` | `release_reason IN ('RENTAL_ENDED','REQUEST_FAILED','REPORT_RELEASED')` | 허용된 해제 사유 | EV-RNT-11 |
 | CHECK | `ck_release_fee` | `(fee_revision IS NULL) = (fee_amount IS NULL) AND (fee_revision IS NULL OR (fee_revision >= 1 AND fee_amount >= 0 AND release_reason = 'RENTAL_ENDED'))` | 요금과 차수는 함께 있고 대여 종료에만 | D-RNT-125 |
-| CHECK | `ck_release_seq` | `slot_seq >= 0` | 차수의 범위 | D-RNT-208 |
+| CHECK | `ck_release_seq` | `slot_seq >= 0` | 차수의 범위 | D-RNT-211 |
 | CHECK | `ck_release_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | INDEX | `ix_release_user` | `(user_id, released_at DESC)` | 이용자의 해제 이력 | F-RNT-33 |
 
 자리 해제(EV-RNT-11)는 `user_slot` 행을 잡은 뒤(3.36) `INSERT … ON CONFLICT DO NOTHING`이 1건일 때만 자리 비우기와 반영 대기 요금 등록을 합니다. 끝난 대여의 해제를 다시 보낸 것은 차수가 같아 0건이고 아무것도 바꾸지 않습니다. 실패했거나 신고로 비운 대여 요청의 해제를 다시 보낸 것은 차수가 올라 1건이지만, 요금이 없고 그 번호가 자리에 없으면 기록만 남습니다.
 
-자리 잡기는 그 대여 요청 번호의 행이 하나라도 있으면 거절합니다. 실패를 확정하고 보낸 해제가 자리 잡기보다 먼저 온 경우입니다(F-RNT-33 E2). 자리 다시 잡기는 그 번호의 `slot_seq`가 요청한 차수 이상인 행이 있으면 거절합니다. 응답이 없던 호출이 뒤 차수의 해제보다 늦게 처리된 경우입니다. 채우면 그 해제는 이미 처리했으므로 자리를 비울 수 없습니다(F-RNT-33 E8, D-RNT-208).
+자리 잡기는 그 대여 요청 번호의 행이 하나라도 있으면 거절합니다. 실패를 확정하고 보낸 해제가 자리 잡기보다 먼저 온 경우입니다(F-RNT-33 E2). 자리 다시 잡기는 그 번호의 `slot_seq`가 요청한 차수 이상인 행이 있으면 거절합니다. 응답이 없던 호출이 뒤 차수의 해제보다 늦게 처리된 경우입니다. 채우면 그 해제는 이미 처리했으므로 자리를 비울 수 없습니다(F-RNT-33 E8, D-RNT-211).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

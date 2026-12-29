@@ -95,7 +95,7 @@ COMMENT ON COLUMN rent_request.fail_reason IS '실패 사유 [F-RNT-02]';
 COMMENT ON COLUMN rent_request.decided_at IS '확정 또는 실패한 시각. 실패면 자전거의 bike_usage.state_changed_at에도 같은 값을 넣음(D-RNT-152). 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 [F-RNT-02·08·16]';
 COMMENT ON COLUMN rent_request.decided_by IS '관리자가 처리했으면 그 계정 번호 [F-RNT-08]';
 COMMENT ON COLUMN rent_request.is_released_by_report IS '잠금 해제 실패 신고로 자리를 비웠는지 [F-RNT-05]';
-COMMENT ON COLUMN rent_request.slot_seq IS '자리 차수. 자리 다시 잡기를 부르기 전과 대여 확정 전의 자리 해제마다 1씩 올리고 그 값을 함께 보냄. 확정 뒤에는 바꾸지 않음(D-RNT-208) [F-RNT-01·02·05·08·16·19·33]';
+COMMENT ON COLUMN rent_request.slot_seq IS '자리 차수. 자리 다시 잡기를 부르기 전과 대여 확정 전의 자리 해제마다 1씩 올리고 그 값을 함께 보냄. 확정 뒤에는 바꾸지 않음(D-RNT-211) [F-RNT-01·02·05·08·16·19·33]';
 COMMENT ON COLUMN rent_request.release_resent_at IS '자리 해제를 마지막으로 다시 보낸 시각. 1분(안)에 한 번으로 제한 [F-RNT-01·33]';
 COMMENT ON COLUMN rent_request.session_key_enc IS '애플리케이션 키로 암호화한 세션 키. 해제 대기를 벗어나면 지움(D-RNT-40) [F-RNT-01]';
 COMMENT ON COLUMN rent_request.created_at IS '생성 시각';
