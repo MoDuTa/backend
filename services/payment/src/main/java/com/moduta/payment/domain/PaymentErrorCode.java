@@ -11,6 +11,8 @@ public enum PaymentErrorCode implements ErrorCode {
     PAY_INVALID_INPUT(400, "입력 값을 확인해 주세요."),
     PAY_MILEAGE_EXCEEDS_AMOUNT(400, "마일리지 사용액이 결제 금액보다 큽니다."),
     PAY_MOCK_CARD_REQUIRED(400, "결제할 카드를 골라 주세요."),
+    PAY_PERIOD_INVALID(400, "조회 기간을 확인해 주세요."),
+    PAY_CURSOR_INVALID(400, "처음부터 다시 조회해 주세요."),
     PAY_TOO_MANY_IDS(400, "한 번에 조회할 수 있는 건수를 넘었습니다."),
     PAY_AMOUNT_NOT_POSITIVE(400, "결제 금액은 0원보다 커야 합니다."),
     PAY_INTERNAL_FORBIDDEN(403, "이 API를 부를 수 없는 서비스입니다."),
