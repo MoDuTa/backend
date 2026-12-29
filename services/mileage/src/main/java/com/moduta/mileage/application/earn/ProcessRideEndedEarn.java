@@ -107,7 +107,10 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
 
     private Optional<PostTxExhaustion> handleIncomingInTx(Command command) {
         Instant now = databaseTime.now();
-        LocalDate recordDate = command.eventOccurredAt().atOffset(KST).toLocalDate();
+        LocalDate recordDate = command.recordDate() != null
+                ? command.recordDate()
+                : command.eventOccurredAt().atOffset(KST).toLocalDate();
+        boolean reconcileSource = "RECONCILE".equals(command.source());
         // ERD 3.12: returned_at·return_station_id는 반납(RETURNED)이 아닌 종료에서는 NULL로 저장한다
         boolean returned = END_REASON_RETURNED.equals(command.endReason());
         Instant effectiveReturnedAt = returned ? command.returnedAt() : null;
@@ -118,7 +121,7 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
                 command.tenantId(),
                 command.userId(),
                 now,
-                "EVENT",
+                command.source(),
                 command.correction() ? null : now,
                 command.correction() ? null : recordDate,
                 command.correction() ? null : command.endReason(),
@@ -144,12 +147,17 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
             // 정정이 먼저 온 뒤 늦게 도착한 최초 종료: 대조용 최초 기록만 채우고 재판정하지 않는다
             if (row.firstReceivedAt() == null) {
                 earnRepository.fillLateFirstMetadata(command.rentalId(), now, recordDate, command.endReason());
+            } else if (reconcileSource && !recordDate.equals(row.firstRecordDate())) {
+                earnRepository.alignFirstRecordDate(command.rentalId(), recordDate);
             }
             return Optional.empty();
         }
 
-        // 정정 재전송: 이미 정정을 받았으면 무시한다
+        // 정정 재전송: 이미 정정을 받았으면 무시한다(대조에서 온 경우 자정 경계 날짜만 보정)
         if (row.correctionReceivedAt() != null || row.correctionApplied()) {
+            if (reconcileSource && !recordDate.equals(row.correctionRecordDate())) {
+                earnRepository.alignCorrectionRecordDate(command.rentalId(), recordDate);
+            }
             return Optional.empty();
         }
         int existingPaid =
@@ -483,5 +491,38 @@ public class ProcessRideEndedEarn implements WaitingEarnProcessorPort {
             @Nullable String returnStationId,
             String endReason,
             boolean lateReturn,
-            boolean correction) {}
+            boolean correction,
+            String source,
+            @Nullable LocalDate recordDate) {
+
+        public Command(
+                String tenantId,
+                Instant eventOccurredAt,
+                String rentalId,
+                String userId,
+                Instant rideStartedAt,
+                String rentStationId,
+                @Nullable Instant dueAt,
+                @Nullable Instant returnedAt,
+                @Nullable String returnStationId,
+                String endReason,
+                boolean lateReturn,
+                boolean correction) {
+            this(
+                    tenantId,
+                    eventOccurredAt,
+                    rentalId,
+                    userId,
+                    rideStartedAt,
+                    rentStationId,
+                    dueAt,
+                    returnedAt,
+                    returnStationId,
+                    endReason,
+                    lateReturn,
+                    correction,
+                    "EVENT",
+                    null);
+        }
+    }
 }
