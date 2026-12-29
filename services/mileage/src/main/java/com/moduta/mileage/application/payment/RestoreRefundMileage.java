@@ -46,20 +46,15 @@ public class RestoreRefundMileage {
                     : Outcome.AMOUNT_CONFLICT;
         }
 
-        // R-MIL-04: 원 결제 적립분 한도 내에서 적립 먼저, 나머지를 이관으로 배분
-        Optional<UseBreakdown> useBreakdownOpt = repository.findUseBreakdown(command.paymentId());
-        int earnedRestore;
-        int migratedRestore;
-        if (useBreakdownOpt.isPresent()) {
-            int alreadyRestoredEarned = repository.sumRestoredEarnedByPayment(command.paymentId());
-            int remainingEarnedCap = Math.max(0, useBreakdownOpt.get().earnedUsed() - alreadyRestoredEarned);
-            earnedRestore = Math.min(command.mileageRestoreAmount(), remainingEarnedCap);
-            migratedRestore = command.mileageRestoreAmount() - earnedRestore;
-        } else {
-            // 원 결제 USE 원장이 아직 없거나 확인 불가한 경우 전액 적립분으로 보수적 배분
-            earnedRestore = command.mileageRestoreAmount();
-            migratedRestore = 0;
-        }
+        // R-MIL-04·D-MIL-28: 원 결제 USE 원장이 아직 없으면(EV-PAY-02가 EV-PAY-01보다 먼저 도착)
+        // 출처 분담을 확정하지 않고 예외를 던져 재시도로 넘긴다
+        UseBreakdown useBreakdown = repository
+                .findUseBreakdown(command.paymentId())
+                .orElseThrow(() -> new PaymentUseNotConfirmedException(command.paymentId(), command.refundReasonId()));
+        int alreadyRestoredEarned = repository.sumRestoredEarnedByPayment(command.paymentId());
+        int remainingEarnedCap = Math.max(0, useBreakdown.earnedUsed() - alreadyRestoredEarned);
+        int earnedRestore = Math.min(command.mileageRestoreAmount(), remainingEarnedCap);
+        int migratedRestore = command.mileageRestoreAmount() - earnedRestore;
 
         Instant now = databaseTime.now();
         LocalDate usageMonth = command.completedAt().atOffset(KST).toLocalDate().withDayOfMonth(1);
@@ -104,6 +99,16 @@ public class RestoreRefundMileage {
         repository.addRefundRestoreToAccount(command.userId(), earnedRestore, migratedRestore);
         repository.addTenantMonthUsage(usageMonth, command.tenantId(), -command.mileageRestoreAmount());
         return Outcome.APPLIED;
+    }
+
+    /** 원 결제의 USE 원장이 아직 확정되지 않아 환불 출처 분담을 재시도로 넘기기 위한 예외. */
+    public static final class PaymentUseNotConfirmedException extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        PaymentUseNotConfirmedException(String paymentId, String refundReasonId) {
+            super("원 결제의 사용 확정(USE) 원장이 아직 없습니다: paymentId=%s refundReasonId=%s".formatted(paymentId, refundReasonId));
+        }
     }
 
     public enum Outcome {

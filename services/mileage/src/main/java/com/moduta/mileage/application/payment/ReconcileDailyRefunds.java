@@ -40,6 +40,7 @@ public class ReconcileDailyRefunds {
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     private static final int PAGE_SIZE = 1000;
     private static final int MAX_PAGES = 1000;
+    private static final int MAX_BACKFILL_DAYS = 30;
     private static final Duration RETRY_DELAY = Duration.ofMinutes(5);
 
     private final TenantSnapshotRepository snapshotRepository;
@@ -83,7 +84,18 @@ public class ReconcileDailyRefunds {
         }
         transactionTemplate.executeWithoutResult(status -> {
             for (String tenantId : tenantIds) {
-                repository.upsertRefundReconcilePendingIfAbsent(tenantId, yesterdayKst);
+                // 03:00 실행을 놓친 날도 빠지지 않도록 마지막 대조일 다음 날부터 전날까지 모두 등록한다
+                LocalDate startDate = repository
+                        .findMaxRefundReconcileDate(tenantId)
+                        .map(last -> last.plusDays(1))
+                        .orElse(yesterdayKst);
+                LocalDate floorDate = yesterdayKst.minusDays(MAX_BACKFILL_DAYS - 1L);
+                if (startDate.isBefore(floorDate)) {
+                    startDate = floorDate;
+                }
+                for (LocalDate d = startDate; !d.isAfter(yesterdayKst); d = d.plusDays(1)) {
+                    repository.upsertRefundReconcilePendingIfAbsent(tenantId, d);
+                }
             }
         });
 
@@ -122,7 +134,7 @@ public class ReconcileDailyRefunds {
         // 1. 트랜잭션 밖에서 API-PAY-13 하루 환불 합계 조회
         Optional<DailyRefundSummary> summaryOpt = paymentPort.fetchDailyRefundSummary(tenantId, targetDate);
         if (summaryOpt.isEmpty()) {
-            scheduleRetry(tenantId, targetDate);
+            scheduleRetry(tenantId, targetDate, 0);
             return false;
         }
         DailyRefundSummary paymentSummary = summaryOpt.get();
@@ -144,36 +156,61 @@ public class ReconcileDailyRefunds {
         // 2. 합계가 다르면 트랜잭션 밖에서 API-PAY-14 목록을 커서로 이어 받아 누락분 보충
         int filled = 0;
         boolean amountConflict = false;
+        boolean reachedEnd = false;
         String cursor = null;
         for (int pageIndex = 0; pageIndex < MAX_PAGES; pageIndex++) {
             Optional<DailyRefundPage> pageOpt = paymentPort.fetchDailyRefunds(tenantId, targetDate, cursor, PAGE_SIZE);
             if (pageOpt.isEmpty()) {
-                scheduleRetry(tenantId, targetDate);
+                scheduleRetry(tenantId, targetDate, filled);
                 return false;
             }
             DailyRefundPage page = pageOpt.get();
             for (DailyRefundItem item : page.items()) {
-                Outcome outcome = restoreRefundMileage.execute(new RestoreRefundMileage.Command(
-                        item.paymentId(),
-                        item.refundReasonId(),
-                        item.userId(),
-                        item.tenantId(),
-                        item.mileageRestoreAmount(),
-                        item.completedAt()));
-                if (outcome == Outcome.APPLIED) {
-                    filled++;
-                } else if (outcome == Outcome.AMOUNT_CONFLICT) {
-                    amountConflict = true;
+                try {
+                    Outcome outcome = restoreRefundMileage.execute(new RestoreRefundMileage.Command(
+                            item.paymentId(),
+                            item.refundReasonId(),
+                            item.userId(),
+                            item.tenantId(),
+                            item.mileageRestoreAmount(),
+                            item.completedAt()));
+                    if (outcome == Outcome.APPLIED) {
+                        filled++;
+                    } else if (outcome == Outcome.AMOUNT_CONFLICT) {
+                        amountConflict = true;
+                    }
+                } catch (RestoreRefundMileage.PaymentUseNotConfirmedException e) {
+                    // 원 결제 USE 원장 미확정 건은 일시적 지연이므로 보충 건수를 보존하고 재시도 예약한다
+                    log.warn(
+                            "F-MIL-11 환불 보충 보류(USE 미확정) paymentId={} refundReasonId={}",
+                            item.paymentId(),
+                            item.refundReasonId());
+                    scheduleRetry(tenantId, targetDate, filled);
+                    return false;
                 }
             }
             String nextCursor = page.nextCursor();
-            if (nextCursor == null || nextCursor.equals(cursor)) {
+            if (nextCursor == null) {
+                reachedEnd = true;
                 break;
+            }
+            if (nextCursor.equals(cursor)) {
+                // 반복 커서는 조회 오류로 간주해 MISMATCH로 종결하지 않고 재시도한다
+                log.warn(
+                        "F-MIL-11 API-PAY-14 반복 커서 감지 tenantId={} date={} cursor={}", tenantId, targetDate, nextCursor);
+                scheduleRetry(tenantId, targetDate, filled);
+                return false;
             }
             cursor = nextCursor;
         }
+        if (!reachedEnd) {
+            // MAX_PAGES 도달로 목록을 끝까지 받지 못한 경우 MISMATCH로 종결하지 않고 재시도한다
+            log.warn("F-MIL-11 API-PAY-14 페이지 한도({}) 도달 tenantId={} date={}", MAX_PAGES, tenantId, targetDate);
+            scheduleRetry(tenantId, targetDate, filled);
+            return false;
+        }
 
-        // 3. 보충 후 다시 합계 비교
+        // 3. 정상적으로 마지막 페이지를 확인한 뒤 합계 비교
         LocalRefundSummary localAfter = repository.summarizeLocalRefunds(tenantId, dayStart, nextDayStart);
         final int filledFinal = filled;
         if (!amountConflict && matches(paymentSummary, localAfter)) {
@@ -216,9 +253,9 @@ public class ReconcileDailyRefunds {
         return false;
     }
 
-    private void scheduleRetry(String tenantId, LocalDate targetDate) {
+    private void scheduleRetry(String tenantId, LocalDate targetDate, int filledDelta) {
         transactionTemplate.executeWithoutResult(status -> repository.scheduleRefundReconcileRetry(
-                tenantId, targetDate, databaseTime.now().plus(RETRY_DELAY)));
+                tenantId, targetDate, filledDelta, databaseTime.now().plus(RETRY_DELAY)));
     }
 
     private static boolean matches(DailyRefundSummary payment, LocalRefundSummary local) {

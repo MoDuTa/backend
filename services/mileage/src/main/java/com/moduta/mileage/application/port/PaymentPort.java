@@ -23,7 +23,7 @@ public interface PaymentPort {
             boolean found,
             @Nullable String status,
             @Nullable Instant closedAt,
-            @Nullable Integer mileageLastSeq) {}
+            @Nullable Long mileageLastSeq) {}
 
     record DailyRefundSummary(String tenantId, LocalDate date, int refundCount, long mileageRestoreAmountTotal) {}
 

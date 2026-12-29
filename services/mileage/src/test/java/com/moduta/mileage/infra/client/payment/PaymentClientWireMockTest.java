@@ -110,7 +110,7 @@ class PaymentClientWireMockTest {
         assertThat(result.get()).hasSize(2);
         assertThat(result.get().get(0).found()).isTrue();
         assertThat(result.get().get(0).status()).isEqualTo("SUCCEEDED");
-        assertThat(result.get().get(0).mileageLastSeq()).isEqualTo(2);
+        assertThat(result.get().get(0).mileageLastSeq()).isEqualTo(2L);
         assertThat(result.get().get(0).closedAt()).isEqualTo(Instant.parse("2026-12-19T01:00:00Z"));
         assertThat(result.get().get(1).found()).isFalse();
 
@@ -182,5 +182,19 @@ class PaymentClientWireMockTest {
         assertThat(page.get().items()).hasSize(1);
         assertThat(page.get().items().getFirst().refundReasonId()).isEqualTo("ref-1");
         assertThat(page.get().items().getFirst().mileageRestoreAmount()).isEqualTo(300);
+
+        // nextCursor가 숫자 등 잘못된 타입이면 마지막 페이지(null)로 취급하지 않고 empty 반환
+        wireMock.stubFor(get(urlEqualTo("/internal/payment/daily-refunds?tenantId=002&date=2026-12-18&size=1000"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": [],
+                                  "page": { "nextCursor": 12345, "size": 1000 }
+                                }
+                                """)));
+        assertThat(adapter.fetchDailyRefunds("002", LocalDate.of(2026, 12, 18), null, 1000))
+                .isEmpty();
     }
 }

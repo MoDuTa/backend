@@ -1,6 +1,7 @@
 package com.moduta.mileage.application.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -326,14 +327,17 @@ class PaymentHoldAndRefundIntegrationTest {
                         .single())
                 .isEqualTo(100L);
 
-        // 2. 탈퇴 후 환불 150P 도착 -> 잔액 0 유지, EXPIRE(REFUND) 원장 + annual_budget +150
+        // 2. 탈퇴 후 과거 성공 결제(PAY_2: 적립 100 + 이관 50 사용 확정) 환불 150P 도착 -> 잔액 0 유지,
+        // EXPIRE(REFUND) 원장 + annual_budget +100(적립분만) + migration_tenant_total +50(이관분)
+        paymentHoldRepository.insertUseLedgerIfAbsent(
+                "0193d4e7-1da0-7fa4-a501-000000009101", USER_1, "001", 150, 100, 50, now.minusSeconds(300), PAY_2);
         restoreRefundMileage.execute(
                 new RestoreRefundMileage.Command(PAY_2, "ref-withdrawn-1", USER_1, "001", 150, now));
         assertThat(jdbc.sql("SELECT expired_earned_total FROM annual_budget WHERE fiscal_year = :y")
                         .param("y", fiscalYear)
                         .query(Long.class)
                         .single())
-                .isEqualTo(350L);
+                .isEqualTo(300L);
         assertThat(jdbc.sql("SELECT earned_balance FROM mileage_account WHERE user_id = :u")
                         .param("u", USER_1)
                         .query(Long.class)
@@ -358,9 +362,9 @@ class PaymentHoldAndRefundIntegrationTest {
 
         when(paymentPort.queryPaymentStatuses(anyList()))
                 .thenReturn(Optional.of(List.of(
-                        new PaymentStatusItem(PAY_1, true, "SUCCEEDED", now, 1),
+                        new PaymentStatusItem(PAY_1, true, "SUCCEEDED", now, 1L),
                         new PaymentStatusItem(PAY_2, false, null, null, null),
-                        new PaymentStatusItem(PAY_3, true, "PENDING", null, 1))));
+                        new PaymentStatusItem(PAY_3, true, "PENDING", null, 1L))));
 
         int processed = reconcileOpenPaymentHolds.execute();
 
@@ -389,6 +393,9 @@ class PaymentHoldAndRefundIntegrationTest {
         LocalDate yesterday = now.atOffset(KST).toLocalDate().minusDays(1);
         Instant refundAt = yesterday.atTime(12, 0).atOffset(KST).toInstant();
         seedAccount(USER_1, 1000L, 0L, false, now);
+        // 원 결제 PAY_1 USE 원장 시드(적립 300P 사용 확정)
+        paymentHoldRepository.insertUseLedgerIfAbsent(
+                "0193d4e7-1da0-7fa4-a501-000000009102", USER_1, "001", 300, 300, 0, refundAt.minusSeconds(600), PAY_1);
 
         // 지자체 001: 누락 1건(300P)을 API-PAY-14로 채워 DONE
         when(paymentPort.fetchDailyRefundSummary("001", yesterday))
@@ -556,8 +563,10 @@ class PaymentHoldAndRefundIntegrationTest {
                 .isTrue();
 
         // retry_at 도달 후 재시도: 001에 기존 300P 환불이 있는데 payment가 같은 refundReasonId로 400P 응답 -> 금액 충돌 MISMATCH!
+        paymentHoldRepository.insertUseLedgerIfAbsent(
+                "0193d4e7-1da0-7fa4-a501-000000009103", USER_1, "001", 400, 400, 0, refundAt.minusSeconds(600), PAY_2);
         restoreRefundMileage.execute(
-                new RestoreRefundMileage.Command(PAY_1, "ref-conflict-1", USER_1, "001", 300, refundAt));
+                new RestoreRefundMileage.Command(PAY_2, "ref-conflict-1", USER_1, "001", 300, refundAt));
         jdbc.sql("UPDATE refund_reconcile SET retry_at = :past WHERE tenant_id = '001' AND target_date = :d")
                 .param("past", Timestamp.from(now.minusSeconds(10)))
                 .param("d", java.sql.Date.valueOf(yesterday))
@@ -566,7 +575,7 @@ class PaymentHoldAndRefundIntegrationTest {
                 .thenReturn(Optional.of(new DailyRefundSummary("001", yesterday, 1, 400L)));
         when(paymentPort.fetchDailyRefunds("001", yesterday, null, 1000))
                 .thenReturn(Optional.of(new DailyRefundPage(
-                        List.of(new DailyRefundItem("ref-conflict-1", PAY_1, USER_1, "001", 400, refundAt)),
+                        List.of(new DailyRefundItem("ref-conflict-1", PAY_2, USER_1, "001", 400, refundAt)),
                         null,
                         1000)));
 
@@ -582,5 +591,132 @@ class PaymentHoldAndRefundIntegrationTest {
                         .query(Long.class)
                         .single())
                 .isEqualTo(1300L);
+    }
+
+    @Test
+    @DisplayName("F-MIL-07 환불 선도착(USE 원장 미확정) 시 재시도 예외로 보류하고, 결제 확정 후 이관·적립 분담이 정확히 복구된다")
+    void defersRefundUntilUseLedgerConfirmedAndRestoresExactMigratedSplit() {
+        Instant now = databaseTime.now();
+        // 이관 500P만 보유한 회원이 500P 보류
+        seedAccount(USER_1, 0L, 500L, false, now);
+        reservePaymentMileage.execute(PAY_1 + ":1", new ReservePaymentMileage.Command(PAY_1, 1L, USER_1, "001", 500));
+
+        // EV-PAY-02가 EV-PAY-01보다 먼저 도착 -> PaymentUseNotConfirmedException으로 롤백(적립분 오배분 방지)
+        RestoreRefundMileage.Command refundCmd =
+                new RestoreRefundMileage.Command(PAY_1, "ref-early-1", USER_1, "001", 500, now);
+        assertThatThrownBy(() -> restoreRefundMileage.execute(refundCmd))
+                .isInstanceOf(RestoreRefundMileage.PaymentUseNotConfirmedException.class);
+
+        // EV-PAY-01 SUCCEEDED 도착(이관 500P 사용 확정) 후 환불 재시도 -> 적립 0P, 이관 500P 정확히 복구
+        closePaymentMileage.execute(
+                new ClosePaymentMileage.Command(PAY_1, USER_1, "001", "SUCCEEDED", now, 1L, "EVENT"));
+        assertThat(restoreRefundMileage.execute(refundCmd)).isEqualTo(RestoreRefundMileage.Outcome.APPLIED);
+
+        assertThat(jdbc.sql("SELECT earned_balance FROM mileage_account WHERE user_id = :u")
+                        .param("u", USER_1)
+                        .query(Long.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT migrated_balance FROM mileage_account WHERE user_id = :u")
+                        .param("u", USER_1)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(500L);
+    }
+
+    @Test
+    @DisplayName("F-MIL-07·11 추가 회귀: 월 교차 사용 총액, 중복 이벤트, 탈퇴 회원 보류 성공 확정, mileageLastSeq=null 스킵, 누락일 백필")
+    void coversCrossMonthUsageDuplicateEventsWithdrawnSuccessNullSeqAndMissedDayBackfill() {
+        Instant jan = LocalDate.of(2026, 1, 15).atTime(12, 0).atOffset(KST).toInstant();
+        Instant feb = LocalDate.of(2026, 2, 10).atTime(12, 0).atOffset(KST).toInstant();
+        seedAccount(USER_1, 800L, 0L, false, jan);
+
+        // 1. 1월 결제 500P 확정 + 중복 EV-PAY-01 재전달 -> 1월 used_total = +500 (1회만 반영)
+        reservePaymentMileage.execute(PAY_1 + ":1", new ReservePaymentMileage.Command(PAY_1, 1L, USER_1, "001", 500));
+        closePaymentMileage.execute(
+                new ClosePaymentMileage.Command(PAY_1, USER_1, "001", "SUCCEEDED", jan, 1L, "EVENT"));
+        closePaymentMileage.execute(
+                new ClosePaymentMileage.Command(PAY_1, USER_1, "001", "SUCCEEDED", jan, 1L, "EVENT"));
+
+        // 2월 환불 300P + 중복 EV-PAY-02 재전달 -> 2월 used_total = -300 (1회만 반영)
+        restoreRefundMileage.execute(new RestoreRefundMileage.Command(PAY_1, "ref-feb-1", USER_1, "001", 300, feb));
+        restoreRefundMileage.execute(new RestoreRefundMileage.Command(PAY_1, "ref-feb-1", USER_1, "001", 300, feb));
+
+        assertThat(jdbc.sql(
+                                "SELECT used_total FROM tenant_month_usage WHERE target_month = DATE '2026-01-01' AND tenant_id = '001'")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(500L);
+        assertThat(jdbc.sql(
+                                "SELECT used_total FROM tenant_month_usage WHERE target_month = DATE '2026-02-01' AND tenant_id = '001'")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(-300L);
+
+        // 2. mileageLastSeq == null인 EV-PAY-01은 payment_mileage를 만들지 않고 스킵
+        closePaymentMileage.execute(
+                new ClosePaymentMileage.Command(PAY_2, USER_1, "001", "SUCCEEDED", jan, null, "EVENT"));
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM payment_mileage WHERE payment_id = :p")
+                        .param("p", PAY_2)
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+
+        // 3. 탈퇴 회원의 기존 보류가 결제 성공(SUCCEEDED)으로 확정 -> 사용 확정(USE), 소멸 미발생
+        String withdrawnSuccessUser = "0193d4e7-1da0-7fa4-a501-000000000499";
+        seedAccount(withdrawnSuccessUser, 300L, 0L, false, jan);
+        reservePaymentMileage.execute(
+                PAY_3 + ":1", new ReservePaymentMileage.Command(PAY_3, 1L, withdrawnSuccessUser, "001", 300));
+        jdbc.sql("UPDATE mileage_account SET is_withdrawn = true, withdrawn_at = :w WHERE user_id = :u")
+                .param("w", Timestamp.from(jan))
+                .param("u", withdrawnSuccessUser)
+                .update();
+        closePaymentMileage.execute(
+                new ClosePaymentMileage.Command(PAY_3, withdrawnSuccessUser, "001", "SUCCEEDED", jan, 1L, "EVENT"));
+        assertThat(jdbc.sql("SELECT status FROM payment_hold WHERE payment_id = :p AND request_seq = 1")
+                        .param("p", PAY_3)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CONFIRMED");
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM mileage_ledger WHERE payment_id = :p AND entry_type = 'USE'")
+                        .param("p", PAY_3)
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+
+        // 4. F-MIL-11 누락일 백필: 3일 전까지만 DONE인 상태에서 execute() 호출 -> 2일 전·1일 전 모두 등록·대조
+        Instant now = databaseTime.now();
+        LocalDate yesterday = now.atOffset(KST).toLocalDate().minusDays(1);
+        LocalDate twoDaysAgo = yesterday.minusDays(1);
+        LocalDate threeDaysAgo = yesterday.minusDays(2);
+        jdbc.sql("""
+                        INSERT INTO refund_reconcile (
+                            tenant_id, target_date, status, payment_count, payment_sum, local_count, local_sum,
+                            filled_count, completed_at
+                        )
+                        VALUES ('001', :d, 'DONE', 0, 0, 0, 0, 0, :now)
+                        """)
+                .param("d", java.sql.Date.valueOf(threeDaysAgo))
+                .param("now", Timestamp.from(now))
+                .update();
+        when(paymentPort.fetchDailyRefundSummary("001", twoDaysAgo))
+                .thenReturn(Optional.of(new DailyRefundSummary("001", twoDaysAgo, 0, 0L)));
+        when(paymentPort.fetchDailyRefundSummary("001", yesterday))
+                .thenReturn(Optional.of(new DailyRefundSummary("001", yesterday, 0, 0L)));
+        when(paymentPort.fetchDailyRefundSummary("002", yesterday))
+                .thenReturn(Optional.of(new DailyRefundSummary("002", yesterday, 0, 0L)));
+
+        reconcileDailyRefunds.execute();
+
+        assertThat(jdbc.sql("SELECT status FROM refund_reconcile WHERE tenant_id = '001' AND target_date = :d")
+                        .param("d", java.sql.Date.valueOf(twoDaysAgo))
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+        assertThat(jdbc.sql("SELECT status FROM refund_reconcile WHERE tenant_id = '001' AND target_date = :d")
+                        .param("d", java.sql.Date.valueOf(yesterday))
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
     }
 }

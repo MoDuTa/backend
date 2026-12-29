@@ -47,7 +47,7 @@ public interface PaymentHoldRepository {
 
     void releaseHold(String paymentId, long requestSeq, String closeCause, Instant closedAt);
 
-    void bumpNextCheck(String paymentId, long requestSeq, Instant nextCheckAt);
+    void bumpNextCheck(String paymentId, long requestSeq, int expectedCheckCount, Instant nextCheckAt);
 
     /** F-MIL-08: 보류 중이며 next_check_at <= now인 건을 지자체별 라운드로빈으로 최대 limit건 조회한다. */
     List<DueHoldRow> findDueHeldPaymentsRoundRobin(Instant now, int limit);
@@ -121,11 +121,13 @@ public interface PaymentHoldRepository {
 
     LocalRefundSummary summarizeLocalRefunds(String tenantId, Instant fromInclusive, Instant toExclusive);
 
+    Optional<LocalDate> findMaxRefundReconcileDate(String tenantId);
+
     void upsertRefundReconcilePendingIfAbsent(String tenantId, LocalDate targetDate);
 
     List<PendingRefundReconcileRow> findPendingRefundReconciles(Instant now);
 
-    void scheduleRefundReconcileRetry(String tenantId, LocalDate targetDate, Instant retryAt);
+    void scheduleRefundReconcileRetry(String tenantId, LocalDate targetDate, int filledDelta, Instant retryAt);
 
     void markRefundReconcileDone(
             String tenantId,

@@ -233,7 +233,8 @@ class PaymentHoldRepositoryImpl implements PaymentHoldRepository {
     }
 
     @Override
-    public void bumpNextCheck(String paymentId, long requestSeq, Instant nextCheckAt) {
+    public void bumpNextCheck(String paymentId, long requestSeq, int expectedCheckCount, Instant nextCheckAt) {
+        // ERD 3.19: ShedLock 해제 후 겹친 실행이 확인 횟수를 두 번 올리지 않도록 check_count 조건을 함께 건다
         jdbc.sql("""
                         UPDATE payment_hold
                         SET check_count = check_count + 1,
@@ -241,10 +242,12 @@ class PaymentHoldRepositoryImpl implements PaymentHoldRepository {
                         WHERE payment_id = :pid
                           AND request_seq = :seq
                           AND status = 'HELD'
+                          AND check_count = :expectedCount
                         """)
                 .param("nextCheckAt", Timestamp.from(nextCheckAt))
                 .param("pid", paymentId)
                 .param("seq", requestSeq)
+                .param("expectedCount", expectedCheckCount)
                 .update();
     }
 
@@ -581,6 +584,8 @@ class PaymentHoldRepositoryImpl implements PaymentHoldRepository {
         }
         shares[0] += (migratedExpiredAmount - distributed);
 
+        // 기관 집계 행 잠금 순서를 tenant_id 오름차순으로 고정해 동시 종결 교착을 방지한다
+        java.util.Map<String, Long> tenantShares = new java.util.TreeMap<>();
         for (int i = 0; i < rows.size(); i++) {
             if (shares[i] <= 0L) {
                 continue;
@@ -596,12 +601,18 @@ class PaymentHoldRepositoryImpl implements PaymentHoldRepository {
                     .param("share", shares[i])
                     .param("mid", row.migrationId())
                     .update();
+            tenantShares.merge(row.tenantId(), shares[i], Long::sum);
+        }
+        for (java.util.Map.Entry<String, Long> entry : tenantShares.entrySet()) {
             jdbc.sql("""
                             INSERT INTO migration_tenant_total (tenant_id, migrated_total, expired_total)
                             VALUES (:tid, 0, :share)
                             ON CONFLICT (tenant_id) DO UPDATE
                             SET expired_total = migration_tenant_total.expired_total + EXCLUDED.expired_total
-                            """).param("tid", row.tenantId()).param("share", shares[i]).update();
+                            """)
+                    .param("tid", entry.getKey())
+                    .param("share", entry.getValue())
+                    .update();
         }
     }
 
@@ -621,6 +632,20 @@ class PaymentHoldRepositoryImpl implements PaymentHoldRepository {
                 .param("toTs", Timestamp.from(toExclusive))
                 .query(PaymentHoldRepositoryImpl::mapLocalRefundSummary)
                 .single();
+    }
+
+    @Override
+    public Optional<LocalDate> findMaxRefundReconcileDate(String tenantId) {
+        return jdbc.sql("""
+                        SELECT target_date
+                        FROM refund_reconcile
+                        WHERE tenant_id = :tid
+                        ORDER BY target_date DESC
+                        LIMIT 1
+                        """)
+                .param("tid", tenantId)
+                .query((rs, i) -> rs.getDate("target_date").toLocalDate())
+                .optional();
     }
 
     @Override
@@ -650,14 +675,16 @@ class PaymentHoldRepositoryImpl implements PaymentHoldRepository {
     }
 
     @Override
-    public void scheduleRefundReconcileRetry(String tenantId, LocalDate targetDate, Instant retryAt) {
+    public void scheduleRefundReconcileRetry(String tenantId, LocalDate targetDate, int filledDelta, Instant retryAt) {
         jdbc.sql("""
                         UPDATE refund_reconcile
-                        SET retry_at = :retryAt
+                        SET filled_count = filled_count + :filled,
+                            retry_at = :retryAt
                         WHERE tenant_id = :tid
                           AND target_date = :date
                           AND status = 'PENDING'
                         """)
+                .param("filled", filledDelta)
                 .param("retryAt", Timestamp.from(retryAt))
                 .param("tid", tenantId)
                 .param("date", Date.valueOf(targetDate))

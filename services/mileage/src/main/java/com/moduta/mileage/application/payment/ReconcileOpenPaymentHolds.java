@@ -53,7 +53,10 @@ public class ReconcileOpenPaymentHolds {
             transactionTemplate.executeWithoutResult(tx -> {
                 for (DueHoldRow due : dueHolds) {
                     repository.bumpNextCheck(
-                            due.paymentId(), due.requestSeq(), retryBase.plus(backoffDelay(due.checkCount())));
+                            due.paymentId(),
+                            due.requestSeq(),
+                            due.checkCount(),
+                            retryBase.plus(backoffDelay(due.checkCount())));
                 }
             });
             return 0;
@@ -68,6 +71,8 @@ public class ReconcileOpenPaymentHolds {
         for (DueHoldRow due : dueHolds) {
             PaymentStatusItem statusItem = byPaymentId.get(due.paymentId());
             if (statusItem == null) {
+                // 응답 누락 건도 백오프를 적용해 다음 100건 조회 용량을 독점하지 않도록 한다
+                bumpHoldBackoffSafely(due);
                 continue;
             }
             try {
@@ -86,8 +91,8 @@ public class ReconcileOpenPaymentHolds {
                 String status = statusItem.status();
                 if (status == null || "PENDING".equals(status) || "APPROVING".equals(status)) {
                     Instant nextCheckAt = databaseTime.now().plus(backoffDelay(due.checkCount()));
-                    transactionTemplate.executeWithoutResult(
-                            tx -> repository.bumpNextCheck(due.paymentId(), due.requestSeq(), nextCheckAt));
+                    transactionTemplate.executeWithoutResult(tx ->
+                            repository.bumpNextCheck(due.paymentId(), due.requestSeq(), due.checkCount(), nextCheckAt));
                     processed++;
                     continue;
                 }
@@ -97,16 +102,25 @@ public class ReconcileOpenPaymentHolds {
                         due.tenantId(),
                         status,
                         statusItem.closedAt() != null ? statusItem.closedAt() : databaseTime.now(),
-                        statusItem.mileageLastSeq() == null
-                                ? null
-                                : statusItem.mileageLastSeq().longValue(),
+                        statusItem.mileageLastSeq(),
                         "RECONCILE"));
                 processed++;
             } catch (RuntimeException e) {
                 log.warn("F-MIL-08 미종결 결제 보류 대사 반영 실패 paymentId={}: {}", due.paymentId(), e.getMessage());
+                bumpHoldBackoffSafely(due);
             }
         }
         return processed;
+    }
+
+    private void bumpHoldBackoffSafely(DueHoldRow due) {
+        try {
+            Instant nextCheckAt = databaseTime.now().plus(backoffDelay(due.checkCount()));
+            transactionTemplate.executeWithoutResult(
+                    tx -> repository.bumpNextCheck(due.paymentId(), due.requestSeq(), due.checkCount(), nextCheckAt));
+        } catch (RuntimeException e) {
+            log.warn("F-MIL-08 보류 백오프 예약 실패 paymentId={}: {}", due.paymentId(), e.getMessage());
+        }
     }
 
     /** F-MIL-08 3단계 백오프: 1회차 1분 → 2회차 5분 → 3회차 이후 10분. */

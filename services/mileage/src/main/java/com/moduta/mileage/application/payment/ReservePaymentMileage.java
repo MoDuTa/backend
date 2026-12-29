@@ -60,8 +60,6 @@ public class ReservePaymentMileage {
     }
 
     private TxOutcome executeInTx(ValidatedCommand command) {
-        Instant now = databaseTime.now();
-
         // 잠금 순서 1: mileage_account
         MileageAccountRow account = repository.lockOrCreateAccount(command.userId());
 
@@ -71,6 +69,9 @@ public class ReservePaymentMileage {
         PaymentMileageRow pm = repository
                 .lockPaymentMileage(command.paymentId())
                 .orElseThrow(() -> new IllegalStateException("payment_mileage 행이 없습니다: " + command.paymentId()));
+
+        // DatabaseTime 계약: 행 잠금을 획득한 뒤에 현재 시각을 읽어 잠금 대기 시간이 보류 기한에 섞이지 않게 한다
+        Instant now = databaseTime.now();
 
         // E2: 이미 끝난 결제면 차수·재시도 여부와 무관하게 409 MIL_PAYMENT_CLOSED
         if (pm.closed()) {

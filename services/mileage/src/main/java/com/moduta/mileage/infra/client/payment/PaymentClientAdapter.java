@@ -54,11 +54,11 @@ class PaymentClientAdapter implements PaymentPort {
                     return Optional.empty();
                 }
                 JsonNode seqNode = node.path("mileageLastSeq");
-                Integer lastSeq;
+                Long lastSeq;
                 if (seqNode.isMissingNode() || seqNode.isNull()) {
                     lastSeq = null;
                 } else if (seqNode.isIntegralNumber()) {
-                    lastSeq = seqNode.asInt();
+                    lastSeq = seqNode.asLong();
                 } else {
                     return Optional.empty();
                 }
@@ -150,7 +150,18 @@ class PaymentClientAdapter implements PaymentPort {
                         refundReasonId, paymentId, userId, itemTenantId, restoreAmount, completedAt));
             }
             JsonNode pageNode = root.path("page");
-            String nextCursor = textOrNull(pageNode, "nextCursor");
+            if (!pageNode.isObject()) {
+                return Optional.empty();
+            }
+            JsonNode nextCursorNode = pageNode.path("nextCursor");
+            String nextCursor;
+            if (nextCursorNode.isMissingNode() || nextCursorNode.isNull()) {
+                nextCursor = null;
+            } else if (nextCursorNode.isString() && !nextCursorNode.asString().isBlank()) {
+                nextCursor = nextCursorNode.asString();
+            } else {
+                return Optional.empty();
+            }
             int appliedSize = pageNode.path("size").isIntegralNumber()
                     ? pageNode.path("size").asInt()
                     : size;
