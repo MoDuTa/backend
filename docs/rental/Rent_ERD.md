@@ -1913,7 +1913,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 조회 전환은 `UPDATE handover_verification v SET switched_at = now() WHERE v.prev_tenant_id = ? AND v.end_applied_no = ? AND v.verify_round = ? AND v.is_passed AND v.invalidated_at IS NULL AND v.switched_at IS NULL AND NOT EXISTS (SELECT 1 FROM handover_verification o WHERE o.prev_tenant_id = v.prev_tenant_id AND (o.verify_round > v.verify_round OR o.invalidated_at >= v.base_at))` 한 문장으로 기록합니다. 더 큰 차수가 있거나, 마지막으로 무효로 한 시각까지 읽은 원본이면 0건입니다(D-RNT-210). 전환과 겹쳐 새 차수가 확정돼도, 되돌린 뒤에는 이 조건에 걸려 그 차수로 전환되지 않습니다. 0건이면 그 차수를 읽어, 이미 전환돼 있으면 저장된 시각을 돌려주고 아니면 거절합니다.
 
-tenant·인프라 담당자에게는 이 행의 건수와 결과만 전달합니다(F-RNT-34 철거 전 4단계).
+tenant는 이 행을 [API-RNT-55](Rent_API명세서.md#api-rnt-55)로 읽습니다. `verified_by`는 주지 않습니다. 같은 응답의 `hasLinkedRides`와 `hasViewableRides`는 저장하지 않고 요청할 때 `ride_history`에서 읽습니다(D-RNT-212). 인프라 담당자에게는 이 행의 건수와 결과만 전달합니다(F-RNT-34 철거 전 4단계).
 
 ### 3.44 handover_digest
 
