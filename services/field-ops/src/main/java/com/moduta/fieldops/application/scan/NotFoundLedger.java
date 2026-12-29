@@ -12,8 +12,6 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.fieldops.application.port.NotFoundAlerts;
-import com.moduta.fieldops.application.port.RelocationEvents;
-import com.moduta.fieldops.application.port.RelocationEvents.Completed;
 import com.moduta.fieldops.application.port.RentalScanPort.RecoveryFailureReply;
 import com.moduta.fieldops.application.scan.dto.NotFoundCommand;
 import com.moduta.fieldops.application.scan.dto.NotFoundResult;
@@ -39,7 +37,6 @@ public class NotFoundLedger {
     private final DatabaseTime dbTime;
     private final BusinessNumbers numbers;
     private final NotFoundAlerts notFoundAlerts;
-    private final RelocationEvents relocationEvents;
     private final VisitDeferredClosure visitDeferredClosure;
 
     public record PendingNotFound(
@@ -99,7 +96,8 @@ public class NotFoundLedger {
             throw new BusinessException(FOP_INVALID_INPUT);
         }
         String trimmedMemo = cmd.memo().trim();
-        if (trimmedMemo.length() < 5 || trimmedMemo.length() > 300) {
+        int memoLength = trimmedMemo.codePointCount(0, trimmedMemo.length());
+        if (memoLength < 5 || memoLength > 300) {
             throw new BusinessException(FOP_INVALID_INPUT);
         }
     }
@@ -313,52 +311,11 @@ public class NotFoundLedger {
                         .update();
 
                 if (visit != null && ("PLANNED".equals(visit.status()) || "WORKING".equals(visit.status()))) {
-                    boolean hasRemainingWork = jdbc.sql("""
-                            select exists (
-                                select 1 from visit_task where visit_id = :visitId and status = 'OPEN'
-                            ) or exists (
-                                select 1 from scan where visit_id = :visitId and status = 'PROCESSING'
-                            ) or exists (
-                                select 1 from not_found_report where visit_id = :visitId and status = 'PROCESSING'
-                            )
-                            """)
-                            .param("visitId", visit.visitId())
-                            .query(Boolean.class)
-                            .single();
-                    boolean deferredStationClosed = "PLANNED".equals(visit.status())
-                            && visitDeferredClosure.hasDeferredStationClosed(visit.visitId());
-                    if (!hasRemainingWork && !deferredStationClosed) {
-                        String closeReason = visit.startedAt() == null ? "ALL_NOT_FOUND" : null;
-                        boolean counted = "STATION".equals(visit.placeType())
-                                && (visit.collectedQty() + visit.deployedQty() >= 1);
-                        int closed = jdbc.sql("""
-                                update visit
-                                   set status = 'DONE',
-                                       closed_at = :settledAt,
-                                       close_reason = :closeReason,
-                                       is_relocation_counted = :counted
-                                 where visit_id = :visitId
-                                   and status in ('PLANNED', 'WORKING')
-                                """)
-                                .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                                .param("closeReason", closeReason, Types.VARCHAR)
-                                .param("counted", counted)
-                                .param("visitId", visit.visitId())
-                                .update();
-                        if (closed == 1 && counted && visit.stationId() != null) {
-                            relocationEvents.record(new Completed(
-                                    visit.visitId(),
-                                    visit.stationId(),
-                                    settledAt,
-                                    visit.deployedQty(),
-                                    visit.collectedQty()));
-                        }
-                    }
                     requestRecalc(visit.centerId());
                 }
             }
 
-            // 처리 중 미발견 보고 때문에 보류됐던 STATION_CLOSED 취소와 운영 종료 마감을 이어서 처리한다.
+            // 방문 완료(ALL_NOT_FOUND), 보류된 STATION_CLOSED 취소, 운영 종료(TENANT_ENDED) 마감을 공통 우선순위로 처리한다.
             boolean recalcAlreadyRequested = reflected
                     && visit != null
                     && ("PLANNED".equals(visit.status()) || "WORKING".equals(visit.status()));

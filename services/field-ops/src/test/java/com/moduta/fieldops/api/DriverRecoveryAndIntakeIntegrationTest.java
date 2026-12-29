@@ -2533,6 +2533,232 @@ class DriverRecoveryAndIntakeIntegrationTest {
                 .isEqualTo("RELEASED");
     }
 
+    @Test
+    @DisplayName(
+            "D-FOP-35 회귀: 운영 종료 전에 이미 확정된 미발견 보고가 있더라도 종료 시점 처리 중이던 회수 스캔이 실패하면 PLANNED 방문은 CANCELED/TENANT_ENDED로 마감한다")
+    void preClosureReflectedNotFoundDoesNotPreventCancelWhenPostClosureRecoverScanFails() throws Exception {
+        activateSession(DRIVER_1, SESSION_1, CENTER_A);
+        insertStationVisit(VISIT_STATION, DRIVER_1, SESSION_1, CENTER_A, STATION_1, 1, "PLANNED");
+        insertTask(TASK_RECOVER, CENTER_A, STATION_1, "BROKEN_RECOVER", VISIT_STATION, "OPEN", 2, 0, 2, "AUTO");
+        insertTaskBike(TASK_RECOVER, BIKE_1, REPORT_1, "고장 신고 1", "PENDING");
+        insertTaskBike(TASK_RECOVER, BIKE_2, REPORT_1, "고장 신고 2", "PENDING");
+
+        // 1) 운영 종료 전에 자전거 A 미발견 보고 먼저 확정(REFLECTED)
+        when(rentalClient.reportRecoveryFailure(eq(BIKE_1), any(), any(RecoveryFailureBody.class)))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"failureReportId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"UNRECOVERED","unrecoveredReason":"RECOVERY_FAIL","currentStationId":null,"isLongUnrecovered":true}}
+                        """.formatted(inv.<String>getArgument(1))));
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
+                        .with(driver(DRIVER_1))
+                        .header("Idempotency-Key", "nf-pre-closure-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memo\":\"운영 종료 전 확정된 미발견 보고\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REFLECTED"))
+                .andExpect(jsonPath("$.data.isVisitClosed").value(false));
+
+        // 2) 자전거 B 회수 스캔 무응답 -> PROCESSING 유지
+        when(rentalClient.applyScan(eq(BIKE_2), eq(SCAN_1), any(ScanBody.class)))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenReturn(json.readTree("""
+                        {"data":{"scanId":"%s","result":"REJECTED","rejectCode":"STATE_MISMATCH","isFinal":true,"usageStatus":"RENTED","currentStationId":null,"isInspection":false,"isFirstDock":false,"stationStatus":null}}
+                        """.formatted(SCAN_1)));
+        mvc.perform(post("/driver/field-ops/scans/recover")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_1,
+                                "scanType", "RECOVER",
+                                "bikeNo", BIKE_2,
+                                "visitId", VISIT_STATION,
+                                "stationId", STATION_1,
+                                "scannedAt", "2026-12-19T14:30:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PROCESSING"));
+
+        // 3) 지자체 운영 종료 반영(이 시점에 처리 중 미발견 보고는 없고 B의 회수 스캔만 PROCESSING)
+        jdbc.sql("""
+                update tenant_snapshot
+                   set current_status = 'ENDED',
+                       applied_no = 5,
+                       latest_change_no = 5,
+                       closure_applied_no = 5,
+                       closure_reflected_at = now()
+                 where singleton_id = 1
+                """).update();
+        jdbc.sql(
+                        "update driver_session set status = 'ENDED', ended_at = now(), end_reason = 'TENANT_ENDED' where session_id = ?")
+                .param(SESSION_1)
+                .update();
+        jdbc.sql("update driver set active_session_id = null where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+
+        // 4) B 회수 스캔 실패 -> 이전 미발견 확정 이력과 무관하게 PLANNED 방문은 CANCELED / TENANT_ENDED
+        mvc.perform(post("/driver/field-ops/scans/recover")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_1,
+                                "scanType", "RECOVER",
+                                "bikeNo", BIKE_2,
+                                "visitId", VISIT_STATION,
+                                "stationId", STATION_1,
+                                "scannedAt", "2026-12-19T14:30:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.visitStatus").value("CANCELED"));
+
+        assertThat(jdbc.sql("select close_reason from visit where visit_id = ?")
+                        .param(VISIT_STATION)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("TENANT_ENDED");
+        assertThat(jdbc.sql("select status from visit_task where task_id = ?")
+                        .param(TASK_RECOVER)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
+        assertThat(jdbc.sql("select status from task_bike where task_id = ? and bike_no = ?")
+                        .params(TASK_RECOVER, BIKE_2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("RELEASED");
+    }
+
+    @Test
+    @DisplayName("F-FOP-08 A1 · D-FOP-29·35 회귀: 이모지 메모 문자 수 검증, 보류 미발견 완료 재판정 및 운영 종료 시 TENANT_ENDED 사유 우선순위를 보장한다")
+    void memoCodePointValidationDeferredNotFoundDoneAndTenantEndedPriority() throws Exception {
+        activateSession(DRIVER_1, SESSION_1, CENTER_A);
+        jdbc.sql("update driver set normal_load = 1, broken_load = 1 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        insertCarriedBike(BIKE_2, DRIVER_1, "NORMAL");
+        insertCarriedBike(BIKE_3, DRIVER_1, "BROKEN");
+        insertStationVisit(VISIT_STATION, DRIVER_1, SESSION_1, CENTER_A, STATION_1, 1, "PLANNED");
+        insertTask(TASK_RECOVER, CENTER_A, STATION_1, "BROKEN_RECOVER", VISIT_STATION, "OPEN", 1, 0, 2, "AUTO");
+        insertTaskBike(TASK_RECOVER, BIKE_1, REPORT_1, "고장 신고", "PENDING");
+
+        // 1) UTF-16 length=5이지만 Unicode 문자 수(char_length)=3인 이모지 메모는 DB CHECK 전에 400 FOP_INVALID_INPUT으로 거절
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
+                        .with(driver(DRIVER_1))
+                        .header("Idempotency-Key", "nf-emoji-short")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memo\":\"\uD83D\uDE00\uD83D\uDE00가\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("FOP_INVALID_INPUT"));
+
+        // 2) 활성 테넌트에서 미발견 확정 시 다른 비계획 스캔 PROCESSING으로 보류된 방문 완료가 스캔 실패 뒤 DONE/ALL_NOT_FOUND로 재판정
+        when(rentalClient.applyScan(eq(BIKE_2), eq(SCAN_1), any(ScanBody.class)))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenReturn(json.readTree("""
+                        {"data":{"scanId":"%s","result":"REJECTED","rejectCode":"STATE_MISMATCH","isFinal":true,"usageStatus":"RENTED","currentStationId":null,"isInspection":false,"isFirstDock":false,"stationStatus":null}}
+                        """.formatted(SCAN_1)));
+        mvc.perform(post("/driver/field-ops/scans/dock")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_1,
+                                "scanType", "NORMAL_DEPLOY",
+                                "bikeNo", BIKE_2,
+                                "visitId", VISIT_STATION,
+                                "stationId", STATION_1,
+                                "scannedAt", "2026-12-19T14:30:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PROCESSING"));
+
+        when(rentalClient.reportRecoveryFailure(eq(BIKE_1), any(), any(RecoveryFailureBody.class)))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"failureReportId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"UNRECOVERED","unrecoveredReason":"RECOVERY_FAIL","currentStationId":null,"isLongUnrecovered":true}}
+                        """.formatted(inv.<String>getArgument(1))));
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
+                        .with(driver(DRIVER_1))
+                        .header("Idempotency-Key", "nf-deferred-done")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memo\":\"현장에서 자전거를 찾지 못했습니다\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REFLECTED"))
+                .andExpect(jsonPath("$.data.isVisitClosed").value(false));
+
+        mvc.perform(post("/driver/field-ops/scans/dock")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_1,
+                                "scanType", "NORMAL_DEPLOY",
+                                "bikeNo", BIKE_2,
+                                "visitId", VISIT_STATION,
+                                "stationId", STATION_1,
+                                "scannedAt", "2026-12-19T14:30:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.visitStatus").value("DONE"));
+        assertThat(jdbc.sql("select close_reason from visit where visit_id = ?")
+                        .param(VISIT_STATION)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ALL_NOT_FOUND");
+
+        // 3) 운영 종료가 반영된 WORKING 센터 방문은 마지막 CENTER_INTAKE 확정 시 DONE/TENANT_ENDED로 사유를 기록한다
+        insertCenterVisit(VISIT_CENTER, DRIVER_1, SESSION_1, CENTER_A, 2, "WORKING");
+        when(rentalClient.applyCenterIntake(eq(BIKE_3), any(), any(CenterIntakeBody.class)))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"intakeId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"IN_REPAIR"}}
+                        """.formatted(inv.<String>getArgument(1))));
+        mvc.perform(post("/driver/field-ops/scans/center-intake")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_2,
+                                "scanType", "CENTER_INTAKE",
+                                "bikeNo", BIKE_3,
+                                "visitId", VISIT_CENTER,
+                                "centerId", CENTER_A,
+                                "scannedAt", "2026-12-19T15:10:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PROCESSING"));
+
+        jdbc.sql("""
+                update tenant_snapshot
+                   set current_status = 'ENDED',
+                       applied_no = 5,
+                       latest_change_no = 5,
+                       closure_applied_no = 5,
+                       closure_reflected_at = now()
+                 where singleton_id = 1
+                """).update();
+        jdbc.sql(
+                        "update driver_session set status = 'ENDED', ended_at = now(), end_reason = 'TENANT_ENDED' where session_id = ?")
+                .param(SESSION_1)
+                .update();
+        jdbc.sql("update driver set active_session_id = null where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+
+        mvc.perform(post("/driver/field-ops/scans/center-intake")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_2,
+                                "scanType", "CENTER_INTAKE",
+                                "bikeNo", BIKE_3,
+                                "visitId", VISIT_CENTER,
+                                "centerId", CENTER_A,
+                                "scannedAt", "2026-12-19T15:10:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.visitStatus").value("DONE"));
+        assertThat(jdbc.sql("select close_reason from visit where visit_id = ?")
+                        .param(VISIT_CENTER)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("TENANT_ENDED");
+    }
+
     private <T> List<T> runConcurrently(Callable<T> first, Callable<T> second) throws Exception {
         var pool = Executors.newFixedThreadPool(2);
         var ready = new CountDownLatch(2);
