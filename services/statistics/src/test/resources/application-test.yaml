@@ -1,0 +1,4 @@
+moduta:
+  statistics:
+    # 테스트 전용 고정 32바이트 Base64 솔트(SHA-256 길이 32바이트).
+    anon-key-salt: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
