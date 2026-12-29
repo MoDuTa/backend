@@ -364,7 +364,7 @@ class StageMembersTest {
     }
 
     @Test
-    @DisplayName("F-ITG-08 무요금 대여는 유지하고 미반납은 사전 제외하며 확인 불가 행만 보류")
+    @DisplayName("F-ITG-08 요금 누락과 미반납은 사전 제외하며 확인 불가 행만 보류")
     void rentalCases() {
         var in = input("FINAL", "v2", roster(), 0, false);
         var a = new TreeMap<>(in.files().get(3).rows().getFirst().values());
@@ -378,6 +378,8 @@ class StageMembersTest {
         var c = new TreeMap<>(b);
         c.put("returned", "true");
         c.put("legacyRentalId", "C");
+        c.put("legacyFee", "0");
+        c.put("legacyFeeUnit", "KRW");
         var d = new TreeMap<>(a);
         d.remove("returned");
         d.put("legacyRentalId", "D");
@@ -386,7 +388,7 @@ class StageMembersTest {
         assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='RENTAL'")
                         .query(String.class)
                         .list())
-                .containsExactlyInAnyOrder("WAITING", "EXCLUDED");
+                .containsExactlyInAnyOrder("EXCLUDED", "EXCLUDED", "HELD");
         assertThat(db.sql("select count(*) from exception_case where file_kind='RENTAL'")
                         .query(Integer.class)
                         .single())
@@ -488,5 +490,20 @@ class StageMembersTest {
                         .query(Integer.class)
                         .single())
                 .isZero();
+    }
+
+    @Test
+    void correctedWallet() {
+        var v = service.execute(input("FINAL", "v2", roster(), 0, false));
+        var x = change(input("FINAL", "v3", v.migrationId(), 0, false), 2, "correction");
+        var b = new TreeMap<>(x.files().get(4).rows().getFirst().values());
+        b.put("sourceAmount", "350");
+        rows(x, 4, new Entry(owner, b));
+        assertThat(service.execute(x).status()).isEqualTo("VERIFIED");
+        assertThat(db.sql(
+                                "select count(*) from temporary_record t join migration_item i using(import_item_id) where i.status='WAITING' and t.normalized_data->>'sourceAmount'='350'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
     }
 }

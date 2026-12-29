@@ -97,7 +97,7 @@
 | `closeReason` (빠진 회원 사유 목록 `DROPPED`, 형식은 안) | [Account 종료 요청](../account/Account_API명세서.md#api-acc-93)의 `closeReason` | 기준 판에만 있고 이번 판에 없는 회원별로 원천 회원 참조와 사유 하나(`REFUSED` 이전 거부·`REVOKED` 철회·`LEGACY_LEFT` 기존 서비스 탈퇴)를 적는다. 이름·전화번호·생년월일·권리 자료는 제외한다. 두 판의 누락 회원과 사유 목록이 다르면 그 판을 보류한다. 개시 뒤 첫 로그인 전 철회만 Account 호출 시 `REVOKED`를 `POST_OPEN_REVOKED`로 바꾼다. 개시 전 요청의 재전송은 원래 사유를 유지한다. |
 | 거래별 `legacyMemberId` | 소유 회원을 찾아 모두타 `userId`로 연결 | 시연에서 해당 범위의 회원이 한 명일 때만 연결한다. 원천이나 발급 차수에 따라 여러 후보가 나오면 보류한다. |
 | `legacyPassId` | Billing `sourcePassId` | 지자체·원천 시스템·원 이용권 번호로 중복을 확인한다. 실제 승계에는 상품명·사용 여부·1회 이용 시간·유효기간·상태와 사용 중인 이용권의 시작·만료 시각도 필요하다. |
-| `legacyRentalId`, `fareKrw` | Rental `legacyRentalId`, `legacyFee`·`legacyFeeUnit` | 지자체·기존 기관·원 대여 번호로 대조한다. 요금은 0원 이상 정수와 `KRW`를 함께 쓴다. 원본에 요금이 없으면 두 항목 모두 생략한다. |
+| `legacyRentalId`, `fareKrw` | Rental `legacyRentalId`, `legacyFee`·`legacyFeeUnit` | 지자체·기존 기관·원 대여 번호로 대조한다. 요금은 0원 이상 정수와 `KRW`를 함께 쓴다. 요금이 없으면 이관하지 않는다. 개시일과 반납일을 한국 날짜로 비교해 5년 초과는 제외하고 1년 초과 5년 이하는 저장 요금이 1원 이상인 건만 보낸다. 추가 요금은 판정에 쓰지 않는다. |
 | `legacyWalletId`, `balancePoint` | Mileage `walletId`, `sourceAmount`·`walletUnit` | 종료 시점의 유효 잔액만 지갑별로 한 번 합산한다. 0 이상, 소수 4자리 이하의 십진 문자열과 `POINT`를 쓴다. 실제 저장에는 원본 기록 번호와 지갑 발급 차수 등도 확인한다. |
 
 이관 방식은 하나이고 회원의 수락 여부나 그 시각 열은 받지 않는다. 준비본, 등록 근거가 되는 마감 명단, 권리 자료를 확정하는 종료 확정본을 구분한다.

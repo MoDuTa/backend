@@ -339,7 +339,7 @@ public class StageMembers {
                 field(v, "bikeNo");
                 field(v, "rentStationId");
                 require(Set.of("true", "false").contains(field(v, "returned")));
-                if ("true".equals(v.get("returned"))) field(v, "returnStationId");
+
                 for (String k : List.of("bikeRetired", "stationRemoved"))
                     if (v.containsKey(k)) require(Set.of("true", "false").contains(field(v, k)));
             }
@@ -386,7 +386,7 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
     private record Member(String id, String origin) {}
 
     private void store(Input in, String id) {
-        Set<String> seen = new HashSet<>();
+        Map<String, String> seen = new java.util.HashMap<>();
         var reused = new HashSet<>(db.sql(
                         "select source_system_id from source_config where legacy_org_id=? and data_kind='MEMBER' and is_number_reused and valid_from<=now() and (valid_until is null or valid_until>now())")
                 .param(in.org)
@@ -506,14 +506,20 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                         issue(id, fid, f.kind, line, "ITG_SCHEMA_INVALID");
                         continue;
                     }
-                    boolean outdated = f.kind.equals("RENTAL")
-                            && "0".equals(values.get("additionalFee"))
-                            && db.sql(
-                                            "select coalesce(cast(? as timestamptz)<service_opened_at-interval '1 year',false) from tenant_state where singleton_id=1")
-                                    .param(field(values, "endedAt"))
+                    boolean rental = f.kind.equals("RENTAL");
+                    boolean missingFare = rental && !values.containsKey("legacyFee");
+                    boolean missingStation = rental
+                            && "true".equals(values.get("returned"))
+                            && values.getOrDefault("returnStationId", "").isBlank();
+                    boolean outdated = rental
+                            && !missingFare
+                            && db.sql("""
+select coalesce(returned_on < (opened - interval '5 years')::date or (returned_on < (opened - interval '1 year')::date and ?),false)
+from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returned_on,(service_opened_at at time zone 'Asia/Seoul')::date opened from tenant_state where singleton_id=1) dates
+""")
+                                    .params(field(values, "legacyFee").matches("0+"), field(values, "endedAt"))
                                     .query(Boolean.class)
                                     .single();
-
                     String key = itemKey(f.kind, values);
                     String hash = digest(new TreeMap<>(values));
                     db.sql("""
@@ -545,37 +551,41 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                         continue;
                     }
                     var item = foundItem.get();
-                    boolean same = db.sql("select first_hash=? from item_origin where item_id=?")
-                            .params(hash, item)
-                            .query(Boolean.class)
-                            .single();
-                    boolean first = seen.add(item);
-                    if (!same) {
+                    String prior = seen.putIfAbsent(item, hash);
+                    boolean first = prior == null;
+                    if (!first && !hash.equals(prior)) {
                         db.sql(
                                         "update migration_item set status='HELD',reason_code='ITG_TRANSFER_CONFLICT' where item_id=? and member_id=? and status in ('WAITING','EXCLUDED')")
                                 .params(item, member.id)
                                 .update();
-                        if (first)
-                            db.sql(
-                                            "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_TRANSFER_CONFLICT')")
-                                    .params(next(), fid, line, member.id, item)
-                                    .update();
                         issue(id, fid, f.kind, line, "ITG_MEMBER_CONFLICT");
                         continue;
                     }
                     if (!first) continue;
-                    String exclusion = outdated
-                            ? "OLD_RENTAL"
-                            : "true".equals(values.get("bikeRetired"))
-                                    ? "RETIRED_BIKE"
-                                    : "true".equals(values.get("stationRemoved"))
-                                            ? "REMOVED_STATION"
-                                            : f.kind.equals("PASS") && !"ACTIVE".equals(values.get("passStatus"))
-                                                    ? "INACTIVE_PASS"
-                                                    : f.kind.equals("RENTAL") && "false".equals(values.get("returned"))
-                                                            ? "CLOSED_WITHOUT_RETURN"
-                                                            : "";
+                    String exclusion = missingFare
+                            ? "MISSING_FARE"
+                            : outdated
+                                    ? "OLD_RENTAL"
+                                    : "true".equals(values.get("bikeRetired"))
+                                            ? "RETIRED_BIKE"
+                                            : "true".equals(values.get("stationRemoved"))
+                                                    ? "REMOVED_STATION"
+                                                    : f.kind.equals("PASS")
+                                                                    && !"ACTIVE".equals(values.get("passStatus"))
+                                                            ? "INACTIVE_PASS"
+                                                            : f.kind.equals("RENTAL")
+                                                                            && "false".equals(values.get("returned"))
+                                                                    ? "CLOSED_WITHOUT_RETURN"
+                                                                    : "";
                     String importId = next();
+                    if (missingStation && !missingFare) {
+                        db.sql(
+                                        "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_RENTAL_MAPPING_UNKNOWN')")
+                                .params(importId, fid, line, member.id, item)
+                                .update();
+                        issue(id, fid, f.kind, line, "ITG_RENTAL_MAPPING_UNKNOWN");
+                        continue;
+                    }
                     if (!exclusion.isEmpty()) {
                         db.sql(
                                         "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'EXCLUDED',?)")
