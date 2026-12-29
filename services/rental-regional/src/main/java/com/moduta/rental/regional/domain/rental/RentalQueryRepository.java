@@ -43,7 +43,7 @@ public class RentalQueryRepository {
     /** 대여와 이관 대여를 함께 시작 시각의 역순으로 읽는다. */
     public List<RentalRecord> find(RentalFilter filter, @Nullable RentalKey after, int limit) {
         return jdbc.sql("(" + SELECT + """
-                WHERE (CAST(:startsAt AS timestamptz) IS NULL OR r.started_at >= :startsAt)
+                WHERE r.started_at >= coalesce(CAST(:startsAt AS timestamptz), '-infinity')
                   AND r.started_at < :endsBefore
                   AND (CAST(:stationId AS varchar) IS NULL
                        OR r.rent_station_id = :stationId OR r.return_station_id = :stationId)
@@ -56,7 +56,7 @@ public class RentalQueryRepository {
                 UNION ALL
                 (""" + SELECT_MIGRATED + """
                 WHERE (CAST(:status AS varchar) IS NULL OR :status = 'ENDED') AND CAST(:usageStatus AS varchar) IS NULL
-                  AND (CAST(:startsAt AS timestamptz) IS NULL OR m.started_at >= :startsAt)
+                  AND m.started_at >= coalesce(CAST(:startsAt AS timestamptz), '-infinity')
                   AND m.started_at < :endsBefore
                   AND (CAST(:stationId AS varchar) IS NULL
                        OR m.rent_station_id = :stationId OR m.return_station_id = :stationId)
