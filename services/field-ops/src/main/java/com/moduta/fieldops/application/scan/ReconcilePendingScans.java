@@ -4,6 +4,8 @@ import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.fieldops.application.port.RentalScanPort;
 import com.moduta.fieldops.application.port.RentalScanPort.FaultCall;
 import com.moduta.fieldops.application.port.RentalScanPort.FaultReply;
+import com.moduta.fieldops.application.port.RentalScanPort.IntakeCall;
+import com.moduta.fieldops.application.port.RentalScanPort.IntakeReply;
 import com.moduta.fieldops.application.port.RentalScanPort.ScanCall;
 import com.moduta.fieldops.application.port.RentalScanPort.ScanReply;
 import com.moduta.fieldops.application.scan.ScanLedger.PendingScan;
@@ -57,6 +59,25 @@ public class ReconcilePendingScans {
                             settledCount++;
                         }
                     }
+                } else if ("CENTER_INTAKE".equals(pending.scanType()) || "DIRECT_INTAKE".equals(pending.scanType())) {
+                    IntakeReply reply = rental.applyCenterIntake(
+                            new IntakeCall(
+                                    pending.bikeNo(),
+                                    Objects.requireNonNull(pending.intakeId()),
+                                    tenantId,
+                                    Objects.requireNonNull(pending.centerId()),
+                                    pending.scannedAt()),
+                            false);
+                    if (reply == null) {
+                        transaction.executeWithoutResult(
+                                tx -> ledger.readUnsettled(pending.scanId(), pending.driverId(), true));
+                    } else {
+                        var result = Objects.requireNonNull(
+                                transaction.execute(tx -> ledger.settleIntake(pending.scanId(), reply, true)));
+                        if (!"PROCESSING".equals(result.status())) {
+                            settledCount++;
+                        }
+                    }
                 } else {
                     ScanReply reply = rental.applyScan(
                             new ScanCall(
@@ -94,7 +115,7 @@ public class ReconcilePendingScans {
         return switch (scanType) {
             case "NORMAL_COLLECT" -> "COLLECT";
             case "NORMAL_DEPLOY", "FIRST_DOCK" -> "DOCK";
-            case "CENTER_LOAD", "CENTER_UNLOAD" -> scanType;
+            case "RECOVER", "CENTER_LOAD", "CENTER_UNLOAD" -> scanType;
             default -> throw new IllegalArgumentException("지원하지 않는 스캔 구분: " + scanType);
         };
     }

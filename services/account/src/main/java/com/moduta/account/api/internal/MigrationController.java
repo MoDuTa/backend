@@ -17,6 +17,21 @@ import org.springframework.web.bind.annotation.*;
 public class MigrationController {
     private final PrecheckMigration precheck;
     private final RegisterMigration register;
+    private final CloseMigration close;
+
+    private final ApplyMigrationRetention retention;
+
+    @PostMapping("/member-retentions")
+    public ApiResponse<ApplyMigrationRetention.Result> retentions(
+            @RequestHeader("X-Tenant-ID") String tenant, @RequestBody ApplyMigrationRetention.Command command) {
+        return ApiResponse.of(retention.execute(tenant, command));
+    }
+
+    @PostMapping("/member-closures")
+    public ApiResponse<CloseMigration.Result> closures(
+            @RequestHeader("X-Tenant-ID") String tenant, @RequestBody CloseMigration.Command command) {
+        return ApiResponse.of(close.execute(tenant, command));
+    }
 
     @PostMapping("/prechecks")
     public ApiResponse<PrecheckMigration.Result> prechecks(
@@ -40,6 +55,7 @@ public class MigrationController {
             row.put("reason", o.reason());
             row.put("userId", o.userId());
             row.put("firstRequestId", o.firstRequestId());
+            row.put("firstAcceptedAt", o.firstAcceptedAt());
             row.put("isFirstLoginPending", o.isFirstLoginPending());
             row.put("firstLoginCompletedAt", o.firstLoginCompletedAt());
             members.add(row);

@@ -1,5 +1,6 @@
 package com.moduta.billing;
 
+import com.moduta.billing.application.port.PaymentPort;
 import com.moduta.billing.application.port.PolicyPort;
 import com.moduta.billing.application.port.TenantPort;
 import com.moduta.common.testsupport.IntegrationTest;
@@ -17,7 +18,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @SpringBootTest
 @Import(BillingTestConfig.class)
 @ExtendWith(BillingTestConfig.ClockReset.class)
-@MockitoBean(types = {PolicyPort.class, TenantPort.class})
+@MockitoBean(types = {PaymentPort.class, PolicyPort.class, TenantPort.class})
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface BillingTest {}

@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * 관리자가 볼 이상 건.
  *
+ * @param stationId 관련 대여소
  * @param relatedId 관련 번호(대여 번호 등)
  * @param dedupeKey 한 번만 남겨야 하는 이상 건의 키
  * @param evidence 근거. 종류마다 항목이 다르다
@@ -15,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 public record Anomaly(
         AnomalyType type,
         String bikeNo,
+        @Nullable String stationId,
         @Nullable String relatedId,
         String dedupeKey,
         Map<String, Object> evidence,
@@ -31,6 +33,6 @@ public record Anomaly(
             OffsetDateTime occurredAt) {
         String dedupeKey = "%s:%s:%s"
                 .formatted(type, bikeNo, occurredAt.atZoneSameInstant(KOREA).toLocalDate());
-        return new Anomaly(type, bikeNo, relatedId, dedupeKey, evidence, occurredAt);
+        return new Anomaly(type, bikeNo, null, relatedId, dedupeKey, evidence, occurredAt);
     }
 }

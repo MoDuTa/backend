@@ -1,5 +1,7 @@
 package com.moduta.account.application.signup;
 
+import static com.moduta.account.domain.AccountError.ACC_TEMPORARY_UNAVAILABLE;
+
 import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.*;
@@ -18,8 +20,10 @@ import org.springframework.stereotype.Component;
 class MigrationLinks {
     private final JdbcClient jdbc;
     private final Outbox outbox;
+    private final AccountSecurityNotice notices;
     private final MigrationMatchKeys keys;
     private final Clock clock;
+    private final CloseMigration close;
 
     record SignupHold(String accountRequestId, String holdReason, Instant heldAt) {}
 
@@ -28,16 +32,6 @@ class MigrationLinks {
             Instant completedAt,
             List<String> accountRequestIds,
             @Nullable String previousUserId) {}
-
-    record Alert(
-            String alertType,
-            String targetUserId,
-            Instant occurredAt,
-            Instant validUntil,
-            String priority,
-            String causeId,
-            String businessId,
-            Map<String, String> params) {}
 
     record Candidate(String tenant, String request, String check, String source) {}
 
@@ -53,6 +47,7 @@ class MigrationLinks {
                 JOIN tenant_followup f USING (tenant_id)
                 WHERE m.phone_key IN (:phones) AND m.result='CLEAR' AND r.status='WAITING' AND NOT s.is_closed AND s.account_id IS NULL
                   AND f.ended_at IS NULL AND f.is_ready_confirmed
+                  AND migration_link_allowed(f.service_opened_at,s.retention_years,clock_timestamp())
                   AND (g.retention_until>:now OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
                 ORDER BY r.tenant_id,r.source_id FOR UPDATE OF s,r FOR SHARE OF f,g
                 """)
@@ -80,7 +75,53 @@ class MigrationLinks {
         matched.forEach((tenant, requests) -> complete(tenant, user, requests, now, null));
     }
 
-    private record Pending(String request, boolean expired, boolean retry) {}
+    void afterRetention(String tenant, String source) {
+        var waiting = jdbc.sql("""
+            SELECT r.request_id,r.check_id FROM migration_request r JOIN migration_source s USING(tenant_id,source_id)
+            JOIN tenant_followup f USING(tenant_id)
+            WHERE r.tenant_id=? AND r.source_id=? AND r.status='WAITING' AND NOT s.is_closed
+                AND f.ended_at IS NULL AND f.is_ready_confirmed
+                AND migration_link_allowed(f.service_opened_at,s.retention_years,clock_timestamp())
+            FOR UPDATE OF r
+            """)
+                .params(tenant, source)
+                .query((r, n) -> new Candidate(tenant, r.getString(1), r.getString(2), source))
+                .list();
+        for (var row : waiting) {
+            if (!keys.alignStored(tenant, row.check(), source)) throw ACC_TEMPORARY_UNAVAILABLE.failure();
+            record Owner(String id, String decision) {}
+            var owner = jdbc.sql("""
+                SELECT a.account_id,migration_identity_result(p,m)
+                FROM migration_match m JOIN citizen_profile p ON p.phone_key=m.phone_key AND p.phone_key_version=m.phone_key_version
+                JOIN account a ON a.account_id=p.account_id
+                WHERE m.tenant_id=? AND m.check_id=? AND m.source_id=? AND a.role_code='CITIZEN' AND a.status='ACTIVE'
+                FOR UPDATE OF p,a
+                """)
+                    .params(tenant, row.check(), source)
+                    .query((r, n) -> new Owner(r.getString(1), r.getString(2)))
+                    .optional();
+            // 계정·원천 잠금 대기 중에 기한이 지날 수 있다. 가입 시각을 소급하는 장애 복구와 구분한다.
+            var decision = jdbc.sql("""
+                SELECT d.at FROM migration_source s JOIN tenant_followup f USING(tenant_id)
+                CROSS JOIN (SELECT clock_timestamp() AS at) d
+                WHERE s.tenant_id=? AND s.source_id=? AND f.ended_at IS NULL
+                  AND migration_link_allowed(f.service_opened_at,s.retention_years,d.at)
+                """)
+                    .params(tenant, source)
+                    .query((r, n) -> r.getTimestamp(1).toInstant())
+                    .optional();
+            if (decision.isEmpty()) {
+                close.expire(tenant, source);
+                return;
+            }
+            if (owner.isEmpty()) continue;
+            var o = owner.get();
+            if ("MATCH".equals(o.decision())) complete(tenant, o.id(), List.of(row.request()), decision.get(), null);
+            else holdSignup(tenant, row.request(), reason(o.decision()), decision.get());
+        }
+    }
+
+    private record Pending(String request, boolean expired, boolean retry, boolean memberExpired) {}
 
     void recheck(
             String tenant,
@@ -89,15 +130,17 @@ class MigrationLinks {
             RegisterMigration.Checked match,
             boolean retryOrdered) {
         var pending = jdbc.sql("""
-            SELECT r.request_id, coalesce(g.retention_until<=clock_timestamp(),false),
+            SELECT r.request_id, coalesce((s.retention_years IS NOT NULL AND f.service_opened_at IS NULL AND g.retention_until<=clock_timestamp()),false),
                    r.first_result='WAITING' AND r.hold_reason='SOURCE_UNAVAILABLE' AND f.is_ready_confirmed
                     AND (f.service_opened_at IS NULL OR g.retention_until IS NOT NULL)
+                    AND migration_link_allowed(f.service_opened_at,s.retention_years,clock_timestamp()),
+                   migration_deadline(f.service_opened_at,s.retention_years)<=clock_timestamp()
             FROM migration_request r JOIN migration_source s USING(tenant_id,source_id)
             JOIN migration_scope b USING(tenant_id,migration_id)
             JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
             WHERE r.tenant_id=? AND r.migration_id=? AND r.source_id=? AND r.check_id=?
                 AND r.previous_request_id IS NOT DISTINCT FROM ?
-                AND (r.request_id=? OR (g.retention_until<=clock_timestamp() AND r.original_request_id IS NULL
+                AND (r.request_id=? OR (((s.retention_years IS NOT NULL AND f.service_opened_at IS NULL AND g.retention_until<=clock_timestamp()) OR migration_deadline(f.service_opened_at,s.retention_years)<=clock_timestamp()) AND r.original_request_id IS NULL
                     AND NOT EXISTS (SELECT FROM migration_request other WHERE other.tenant_id=r.tenant_id AND other.request_id=?)
                     AND NOT EXISTS (SELECT FROM migration_request next WHERE next.tenant_id=r.tenant_id
                         AND next.source_id=r.source_id AND next.previous_request_id=r.request_id)))
@@ -108,11 +151,13 @@ class MigrationLinks {
                 .params(tenant, migration, match.source(), match.checkId())
                 .param(member.previousRequestId())
                 .params(member.accountRequestId(), member.accountRequestId())
-                .query((r, n) -> new Pending(r.getString(1), r.getBoolean(2), r.getBoolean(3)))
+                .query((r, n) -> new Pending(r.getString(1), r.getBoolean(2), r.getBoolean(3), r.getBoolean(4)))
                 .optional();
         if (pending.isEmpty()) return;
         var row = pending.get();
-        if (row.expired()) {
+        if (row.memberExpired()) {
+            close.expire(tenant, match.source());
+        } else if (row.expired()) {
             jdbc.sql("""
                 UPDATE migration_request SET status='CLOSED',closed_at=clock_timestamp(),hold_reason=NULL,held_at=NULL
                 WHERE tenant_id=? AND request_id=? AND account_id IS NULL AND status IN ('WAITING','HELD')
@@ -222,19 +267,6 @@ class MigrationLinks {
     }
 
     void notifyOwner(String user, String request, Instant now) {
-        outbox.add(OutboxEvent.of(
-                        new EventType<>("EV-ACC-11", 1, Alert.class),
-                        "account-security-changed",
-                        request,
-                        new Alert(
-                                "ACCOUNT_SECURITY",
-                                user,
-                                now,
-                                now.plusSeconds(86400),
-                                "NORMAL",
-                                request,
-                                request,
-                                Map.of("action", "MIGRATION_LINKED")))
-                .withOccurredAt(now));
+        notices.notifyOwner(user, request, now, "MIGRATION_LINKED");
     }
 }

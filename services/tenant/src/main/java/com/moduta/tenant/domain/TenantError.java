@@ -6,6 +6,11 @@ import lombok.*;
 @Getter
 @RequiredArgsConstructor
 public enum TenantError implements ErrorCode {
+    TNT_DOCUMENT_REQUIRED(400, "공문 문서번호와 접수일을 입력해 주세요."),
+    TNT_CONFIRM_TEXT_MISMATCH(400, "확인 문구가 지자체 번호와 다릅니다."),
+    TNT_EFFECTIVE_AT_TOO_EARLY(409, "적용 시각이 너무 이릅니다. 가능한 첫 시각 이후로 지정해 주세요."),
+    TNT_RESERVATION_CONFLICT(409, "예정이 이미 있거나 대상 예정이 바뀌었습니다."),
+    TNT_RESERVATION_ALREADY_DUE(409, "적용 시각이 이미 되어 바꿀 수 없습니다."),
     TNT_REQUEST_NOT_FOUND(404, "요청을 찾을 수 없습니다."),
     TNT_PENDING_REQUEST_EXISTS(409, "처리를 기다리는 요청이 이미 있습니다."),
     TNT_STATUS_CHANGED(409, "처리하는 사이 상태가 바뀌었습니다. 새로 고쳐 확인해 주세요."),

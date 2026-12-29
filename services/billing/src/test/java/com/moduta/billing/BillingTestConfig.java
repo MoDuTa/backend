@@ -147,6 +147,82 @@ public class BillingTestConfig {
                     .update();
         }
 
+        /** 이름이 가람시인 지자체. 운영 상태는 {@code START}보다 한 달 앞서 적용됐다. */
+        public void addTenant(String tenantId, String status) {
+            jdbc.sql("""
+                    INSERT INTO tenant_snapshot
+                        (tenant_id, tenant_name, info_change_no, current_status, is_purchase_allowed, applied_no,
+                         applied_at, latest_change_no)
+                    VALUES (:tenantId, '가람시', 1, :status, :status = 'ACTIVE', 3, :appliedAt, 3)
+                    """)
+                    .param("tenantId", tenantId)
+                    .param("status", status)
+                    .param("appliedAt", START.minusMonths(1))
+                    .update();
+        }
+
+        /** 아직 확정되지 않은 다음 운영 상태 */
+        public void schedule(String tenantId, String status, OffsetDateTime scheduledAt) {
+            jdbc.sql("""
+                    UPDATE tenant_snapshot
+                    SET reservation_no = 4, scheduled_status = :status, scheduled_at = :scheduledAt,
+                        is_scheduled_purchase_allowed = (:status = 'ACTIVE'), latest_change_no = 4
+                    WHERE tenant_id = :tenantId
+                    """)
+                    .param("tenantId", tenantId)
+                    .param("status", status)
+                    .param("scheduledAt", scheduledAt)
+                    .update();
+        }
+
+        /** 30일권 하나를 파는 정책 버전. 변경 순서가 클수록 늦게 시행됐다. */
+        public void addPolicy(String tenantId, long changeSeq, int price, boolean isOnSale) {
+            String version = "V" + changeSeq;
+            jdbc.sql("""
+                    INSERT INTO policy_copy
+                        (tenant_id, policy_version, change_seq, effective_at, refund_window_days, partial_refund)
+                    VALUES (:tenantId, :version, :changeSeq, :effectiveAt, 7, 'PRORATED')
+                    """)
+                    .param("tenantId", tenantId)
+                    .param("version", version)
+                    .param("changeSeq", changeSeq)
+                    .param("effectiveAt", START.minusDays(100).plusDays(changeSeq))
+                    .update();
+            jdbc.sql("""
+                    INSERT INTO pass_product
+                        (tenant_id, policy_version, product_id, product_name, price, ride_minutes, valid_days, is_on_sale)
+                    VALUES (:tenantId, :version, 'PASS_30D', '30일권', :price, 60, 30, :isOnSale)
+                    """)
+                    .param("tenantId", tenantId)
+                    .param("version", version)
+                    .param("price", price)
+                    .param("isOnSale", isOnSale)
+                    .update();
+        }
+
+        /** 30일권 3만 원의 결제 대기 주문. 요청 고유값은 {@code K-주문 번호}다. */
+        public void addPendingOrder(
+                String orderId, String userId, String tenantId, @Nullable String paymentId, boolean isDelayGuided) {
+            jdbc.sql("INSERT INTO member (user_id) VALUES (?) ON CONFLICT DO NOTHING")
+                    .param(userId)
+                    .update();
+            jdbc.sql("""
+                    INSERT INTO purchase_order
+                        (order_id, user_id, tenant_id, request_key, product_id, product_name, policy_version,
+                         confirmed_change_seq, price, ride_minutes, valid_days, refund_window_days, partial_refund,
+                         status, payment_id, is_delay_guided, requested_at, next_check_at)
+                    VALUES (:orderId, :userId, :tenantId, 'K-' || :orderId, 'PASS_30D', '30일권', 'V12', 12, 30000, 60,
+                            30, 7, 'PRORATED', 'PENDING', :paymentId, :isDelayGuided, :now, :now)
+                    """)
+                    .param("orderId", orderId)
+                    .param("userId", userId)
+                    .param("tenantId", tenantId)
+                    .param("paymentId", paymentId)
+                    .param("isDelayGuided", isDelayGuided)
+                    .param("now", START)
+                    .update();
+        }
+
         public Map<String, Object> row(String sql) {
             return jdbc.sql(sql).query().singleRow();
         }

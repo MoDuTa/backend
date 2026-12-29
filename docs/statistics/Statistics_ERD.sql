@@ -128,7 +128,7 @@ CREATE TABLE daily_user (
 COMMENT ON TABLE daily_user IS '그날 그 지자체를 실제로 이용한 익명 키 하나';
 COMMENT ON COLUMN daily_user.tenant_id IS '지자체 번호 [F-STT-01·03·04]';
 COMMENT ON COLUMN daily_user.use_date IS '대여 시작 날짜(KST) [F-STT-01·03·04]';
-COMMENT ON COLUMN daily_user.anon_key IS '단방향 해시 익명 키 32바이트. 전국 공통 고정 솔트로 만든 HMAC-SHA-256(안). 이용자 번호는 저장하지 않음 [F-STT-01·03·04]';
+COMMENT ON COLUMN daily_user.anon_key IS '단방향 해시 익명 키 32바이트. 전국 공통 고정 솔트로 만든 HMAC-SHA-256. 이용자 번호는 저장하지 않음 [F-STT-01·03·04]';
 COMMENT ON COLUMN daily_user.created_at IS '생성 시각';
 COMMENT ON COLUMN daily_user.updated_at IS '최종 변경 시각';
 

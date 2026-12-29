@@ -8,6 +8,15 @@ import lombok.RequiredArgsConstructor;
 @Getter
 @RequiredArgsConstructor
 public enum BikeError implements ErrorCode {
+    BIK_IMPORT_CONFLICT(409, "기존 묶음 또는 재개 요청과 다릅니다."),
+    BIK_IMPORT_BLOCKED(409, "운영 종료로 등록이 차단됐습니다."),
+    BIK_BATCH_TOO_LARGE(400, "5,000행 이하로 요청해 주세요."),
+    BIK_IMPORT_UNAVAILABLE(503, "등록 상태를 확인할 수 없습니다."),
+    BIK_RESUME_UNAVAILABLE(409, "재개할 수 없는 행입니다."),
+    BIK_RESULT_CHANGED(409, "결과가 변경됐습니다. 처음부터 조회해 주세요."),
+    BIK_TASK_MISMATCH(409, "정비 작업 정보를 확인해 주세요."),
+    BIK_SUBMISSION_CONFLICT(409, "제출 번호와 처리 상태를 확인해 주세요."),
+    BIK_INVALID_SELECTION(409, "점검 사유를 다시 확인해 주세요."),
     BIK_CENTER_CONFLICT(409, "정비센터 정보를 다시 조회해 주세요."),
     BIK_INVALID_REQUEST(400, "요청 항목과 형식을 확인해 주세요."),
     BIK_INVALID_BIKE_TYPE(400, "일반형 또는 전기형을 선택해 주세요."),

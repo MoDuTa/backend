@@ -761,9 +761,9 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `user_id` | varchar(40) | N | 없음 | 회원 번호 | F-MIL-03·04·06·07·09·13 |
 | `entry_type` | varchar(16) | N | 없음 | 구분 | F-MIL-03·04·06·07·09·13 |
 | `tenant_id` | varchar(3) | Y | 없음 | 지자체 번호. 적립은 대여 지자체, 사용·환불은 결제 지자체, 이관은 옮겨 온 지자체. 탈퇴 소멸은 NULL | F-MIL-02·03·04·06·07·13 |
-| `amount` | integer | N | 없음 | 변동 포인트(P). 더하면 양수, 빼면 음수 | F-MIL-03·04·06·07·09·13 |
-| `earned_delta` | integer | N | 없음 | 그 가운데 적립분(P) | F-MIL-06·07·09 |
-| `migrated_delta` | integer | N | 없음 | 그 가운데 이관분(P) | F-MIL-07·09·13 |
+| `amount` | bigint | N | 없음 | 변동 포인트(P). 더하면 양수, 빼면 음수 | F-MIL-03·04·06·07·09·13 |
+| `earned_delta` | bigint | N | 없음 | 그 가운데 적립분(P) | F-MIL-06·07·09 |
+| `migrated_delta` | bigint | N | 없음 | 그 가운데 이관분(P) | F-MIL-07·09·13 |
 | `occurred_at` | timestamptz | N | 없음 | 발생 시각 | F-MIL-03·04·06·07·09·13 |
 | `rental_id` | varchar(40) | Y | 없음 | 대여 번호. 적립에만 | F-MIL-03·04·06 |
 | `earn_side` | varchar(8) | Y | 없음 | 대여 건인지 반납 건인지. 적립에만 | F-MIL-04·06 |

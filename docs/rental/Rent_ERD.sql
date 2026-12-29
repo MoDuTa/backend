@@ -67,7 +67,7 @@ CREATE TABLE rent_request (
     decided_at                          timestamptz,
     decided_by                          varchar(40),
     is_released_by_report               boolean DEFAULT false NOT NULL,
-    is_reoccupied                       boolean DEFAULT false NOT NULL,
+    slot_seq                            integer DEFAULT 0 NOT NULL,
     release_resent_at                   timestamptz,
     session_key_enc                     bytea,
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -95,7 +95,7 @@ COMMENT ON COLUMN rent_request.fail_reason IS '실패 사유 [F-RNT-02]';
 COMMENT ON COLUMN rent_request.decided_at IS '확정 또는 실패한 시각. 실패면 자전거의 bike_usage.state_changed_at에도 같은 값을 넣음(D-RNT-152). 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 [F-RNT-02·08·16]';
 COMMENT ON COLUMN rent_request.decided_by IS '관리자가 처리했으면 그 계정 번호 [F-RNT-08]';
 COMMENT ON COLUMN rent_request.is_released_by_report IS '잠금 해제 실패 신고로 자리를 비웠는지 [F-RNT-05]';
-COMMENT ON COLUMN rent_request.is_reoccupied IS '신고나 실패 뒤 중앙에 자리 다시 잡기를 요청했는지. 부르기 전에 true로 저장하고 자리 해제에 그대로 담음(D-RNT-191) [F-RNT-05·08·16·33]';
+COMMENT ON COLUMN rent_request.slot_seq IS '자리 차수. 자리 다시 잡기를 부르기 전과 대여 확정 전의 자리 해제마다 1씩 올리고 그 값을 함께 보냄. 확정 뒤에는 바꾸지 않음(D-RNT-211) [F-RNT-01·02·05·08·16·19·33]';
 COMMENT ON COLUMN rent_request.release_resent_at IS '자리 해제를 마지막으로 다시 보낸 시각. 1분(안)에 한 번으로 제한 [F-RNT-01·33]';
 COMMENT ON COLUMN rent_request.session_key_enc IS '애플리케이션 키로 암호화한 세션 키. 해제 대기를 벗어나면 지움(D-RNT-40) [F-RNT-01]';
 COMMENT ON COLUMN rent_request.created_at IS '생성 시각';
@@ -696,7 +696,7 @@ COMMENT ON COLUMN external_request.request_type IS '요청 종류 [F-RNT-07·21�
 COMMENT ON COLUMN external_request.request_id IS '요청의 번호. 종류마다 다름 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.bike_no IS '대상 자전거 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.observed_at IS '현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) [F-RNT-07·24·25]';
-COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있음(D-RNT-178) [F-RNT-07]';
+COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업에도 넣음(D-RNT-195) [F-RNT-07·24]';
 COMMENT ON COLUMN external_request.result_code IS '확정한 결과 코드. 거절이면 거절 사유 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.result IS '처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 [F-RNT-07·21·24·25]';
 COMMENT ON COLUMN external_request.processed_at IS '처리 시각 [F-RNT-07·21·24·25]';
@@ -726,7 +726,7 @@ COMMENT ON COLUMN anomaly.anomaly_type IS '종류 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.bike_no IS '자전거 식별번호 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.station_id IS '대여소 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.related_id IS '관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 [F-RNT-15]';
-COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152) [F-RNT-15·16·22·30]';
+COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193) [F-RNT-15·16·22·30]';
 COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
@@ -1068,6 +1068,10 @@ ALTER TABLE rent_request
     ADD CONSTRAINT ck_request_device_key CHECK (
         octet_length(device_key) = 32
     );  -- 키 길이
+ALTER TABLE rent_request
+    ADD CONSTRAINT ck_request_slot_seq CHECK (
+        slot_seq >= 0
+    );  -- 첫 자리 잡기가 0이고 그 뒤로 커지기만 함
 
 -- permit_token
 CREATE UNIQUE INDEX uq_permit_nonce ON permit_token (request_id, device_nonce)
@@ -1305,7 +1309,7 @@ ALTER TABLE external_request
 
 -- anomaly
 CREATE UNIQUE INDEX uq_anomaly_dedupe ON anomaly (dedupe_key)
-    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당
+    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_type CHECK (
         anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')
@@ -1447,6 +1451,7 @@ ALTER TABLE migration_request
 
 -- 04  색인
 
+CREATE INDEX ix_ticket_user ON rent_ticket (user_id);  -- 탈퇴 확정 때 그 회원의 시도권 모두 지우기(D-RNT-206)
 CREATE INDEX ix_ticket_issued ON rent_ticket (issued_at)
     WHERE status <> 'USED';  -- 하루 한 번 정리 배치
 CREATE INDEX ix_request_deadline ON rent_request (attempt_deadline_at)
@@ -1462,6 +1467,8 @@ CREATE INDEX ix_rental_overdue ON rental (due_at)
 CREATE INDEX ix_rental_user ON rental (user_id, started_at DESC);  -- 지역 상세 조회와 신고 대상 찾기
 CREATE INDEX ix_rental_started ON rental (started_at DESC);  -- 관리자 대여·반납 내역
 CREATE INDEX ix_rental_bike ON rental (bike_no, started_at DESC);  -- 자전거별 대여 내역과 소속 확인
+CREATE INDEX ix_rental_remaining ON rental (rental_id)
+    WHERE status <> 'ENDED' OR fee_revision = 0 OR end_reason = 'THEFT_CONVERTED';  -- 정리 전 남은 대여 수
 CREATE INDEX ix_fee_resend ON rental_fee (next_send_at)
     WHERE billing_result IS NULL;  -- 1분 주기로 다시 보낼 차수 찾기(한 번에 500건(안))
 CREATE INDEX ix_fee_unsettled ON rental_fee (rental_id)
@@ -1507,6 +1514,7 @@ CREATE INDEX ix_sigrep_bike ON signature_mismatch_report (bike_no, reported_at)
 CREATE INDEX ix_sigrep_user ON signature_mismatch_report (user_id, reported_at);  -- 한 이용자가 24시간에 보고한 자전거 수
 CREATE INDEX ix_report_open ON user_report (reported_at)
     WHERE status = 'RECEIVED';  -- 처리 전 신고 목록과 정리 전 남은 수
+CREATE INDEX ix_report_user ON user_report (user_id);  -- 탈퇴 확정 때 그 회원의 신고에서 회원 번호 지우기(D-RNT-35)
 CREATE INDEX ix_report_user_release ON user_report (user_id, reported_at)
     WHERE is_slot_released;  -- 24시간 3회 제한 집계
 CREATE INDEX ix_extreq_bike ON external_request (bike_no, processed_at DESC);  -- 자전거의 현장 작업 이력

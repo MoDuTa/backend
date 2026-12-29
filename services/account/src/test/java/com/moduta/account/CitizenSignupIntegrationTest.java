@@ -127,6 +127,11 @@ class CitizenSignupIntegrationTest {
     Path bucket;
 
     private RegisterMigration.Command roster(String tenant, String name, String birth) throws Exception {
+        return roster(tenant, name, birth, true);
+    }
+
+    private RegisterMigration.Command roster(String tenant, String name, String birth, boolean period)
+            throws Exception {
         var properties = new MapPropertySource(
                 "migration-test",
                 Map.of("moduta.account.migration.root", bucket.toString(), "moduta.account.migration.bucket", "test"));
@@ -138,7 +143,7 @@ class CitizenSignupIntegrationTest {
         jdbc.sql("INSERT INTO tenant_followup(tenant_id,applied_no,latest_no,is_ready_confirmed) VALUES (?,1,1,true)")
                 .param(tenant)
                 .update();
-        return rosterVersion(tenant, name, birth, "v1", "request-" + tenant, null);
+        return rosterVersion(tenant, name, birth, "v1", "request-" + tenant, null, "batch", period);
     }
 
     private RegisterMigration.Command rosterVersion(
@@ -148,6 +153,19 @@ class CitizenSignupIntegrationTest {
             String version,
             String requestId,
             @org.jspecify.annotations.Nullable String prior)
+            throws Exception {
+        return rosterVersion(tenant, name, birth, version, requestId, prior, "batch", true);
+    }
+
+    private RegisterMigration.Command rosterVersion(
+            String tenant,
+            String name,
+            String birth,
+            String version,
+            String requestId,
+            @org.jspecify.annotations.Nullable String prior,
+            String migration,
+            boolean period)
             throws Exception {
         String folder = tenant + "/account/members/ORG/" + version + "/B1/";
         String prefix = "s3://test/" + folder;
@@ -164,16 +182,26 @@ class CitizenSignupIntegrationTest {
         var result = precheck.execute(
                 tenant,
                 new PrecheckMigration.Command(
-                        "ORG", "legacy", "close", time, version, "batch", List.of("SYS"), prefix + "manifest.json"));
+                        "ORG", "legacy", "close", time, version, migration, List.of("SYS"), prefix + "manifest.json"));
         assertThat(result.duplicates()).isEmpty();
+        if (period) seedKnownRetention(tenant);
         return new RegisterMigration.Command(
                 "ORG",
                 "legacy",
                 "close",
                 time,
                 version,
-                "batch",
+                migration,
                 List.of(new RegisterMigration.Member(requestId, "SYS", "0001", null, prefix + record, prior)));
+    }
+
+    // 기존 시나리오는 기간 수신을 마친 원천에서 시작한다. 미수신 흐름은 별도 시험한다.
+    private void seedKnownRetention(String tenant) {
+        jdbc.sql("""
+            UPDATE migration_source SET retention_years=3,retention_final_id='f1',
+                retention_previous_id='roster',retention_source_version='final-v1'
+            WHERE tenant_id=? AND retention_years IS NULL AND NOT is_closed
+            """).param(tenant).update();
     }
 
     private Path memberFile(RegisterMigration.Command c) {
@@ -886,6 +914,7 @@ class CitizenSignupIntegrationTest {
                 migrationJson.writeValueAsString(new MigrationFiles.Manifest("ORG", "v2", List.of("SYS"), entries)));
         var c = new RegisterMigration.Command("ORG", "legacy", "close", Instant.now(), "v2", "batch", members);
         precheck.execute(tenant, precheckRequest(c));
+        seedKnownRetention(tenant);
         return c;
     }
 
@@ -1172,6 +1201,535 @@ class CitizenSignupIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-29 API-ACC-62·93 다른 번호로 대기 건을 재확인한 뒤 중복 번호로 종료하고 두 번호 모두 최초 결과를 받는다")
+    void closeViaAlias(@Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var ref = c.members().getFirst().memberDataRef();
+        var alias = batch(c, new RegisterMigration.Member("alias", "SYS", "0001", null, ref, null));
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        assertThat(submit("001", alias).firstRequestId()).isEqualTo("request-001");
+        var command = new CloseMigration.Command(
+                "ORG", "batch", List.of(closure("alias", "REFUSED"), closure("request-001", "REFUSED")));
+        var rows = close.execute("001", command).members();
+        assertThat(rows).extracting(CloseMigration.Reply::closeType).containsOnly("REQUEST_CLOSED");
+        assertThat(rows.getFirst().closedAt())
+                .isNotNull()
+                .isEqualTo(rows.getLast().closedAt());
+        assertThat(close.execute("001", command).members()).isEqualTo(rows);
+        assertThat(submit("001", alias).reason()).isEqualTo("ORG_EXCLUDED");
+        assertThat(submit("001", c).reason()).isEqualTo("ORG_EXCLUDED");
+        var wrong = batch(c, new RegisterMigration.Member("alias", "SYS", "0001", null, "changed", null));
+        assertThat(submit("001", wrong).reason()).isEqualTo("DATA_REF_MISMATCH");
+        var other = roster("002", "테스트", BIRTH_DATE);
+        assertThat(submit("002", other).result()).isEqualTo("WAITING");
+        var conflict = batch(c, new RegisterMigration.Member("request-002", "SYS", "0001", null, ref, null));
+        assertThat(submit("001", conflict).reason()).isEqualTo("REQUEST_CHANGED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SOURCE_UNAVAILABLE", "CHECK_MISMATCH"})
+    @DisplayName("F-ACC-29 A1 회원 자료 참조가 맞으면 원본 유실·대조 불일치 보류도 추가 등록 없이 닫는다")
+    void closeTemporaryHold(String reason, @Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var path = memberFile(c);
+        if ("SOURCE_UNAVAILABLE".equals(reason)) Files.delete(path);
+        else Files.writeString(path, Files.readString(path) + " ");
+        assertThat(submit("001", c).reason()).isEqualTo(reason);
+        var reply = close.execute(
+                        "001", new CloseMigration.Command("ORG", "batch", List.of(closure("request-001", "REVOKED"))))
+                .members()
+                .getFirst();
+        assertThat(reply.closeType()).isEqualTo("REQUEST_CLOSED");
+        assertThat(submit("001", c).reason()).isEqualTo("ORG_EXCLUDED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 A1·E6 대기 중 만료된 중복 요청은 종료 사유를 기관 제외로 바꾸지 않는다")
+    void alreadyExpired(@Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var alias = batch(
+                c,
+                new RegisterMigration.Member(
+                        "alias", "SYS", "0001", null, c.members().getFirst().memberDataRef(), null));
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        assertThat(submit("001", alias).result()).isEqualTo("WAITING");
+        jdbc.sql("UPDATE migration_agency SET retention_until=now()").update();
+        assertThat(submit("001", c).reason()).isEqualTo("MIGRATION_CLOSED");
+        var reply = close.execute(
+                        "001", new CloseMigration.Command("ORG", "batch", List.of(closure("alias", "REFUSED"))))
+                .members()
+                .getFirst();
+        assertThat(reply.reason()).isEqualTo("NOT_FOUND");
+        assertThat(submit("001", c).reason()).isEqualTo("MIGRATION_CLOSED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 A1·E4 등록 때부터 탈퇴 처리 중인 회원은 탈퇴 원복을 확인한 뒤 요청만 닫는다")
+    void closeWithdrawalHold(@Autowired CloseMigration close) throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = roster("001", "테스트", BIRTH_DATE);
+        jdbc.sql("UPDATE account SET status='WITHDRAWING' WHERE account_id=?")
+                .param(id)
+                .update();
+        assertThat(submit("001", c).reason()).isEqualTo("WITHDRAWING");
+        var command = new CloseMigration.Command("ORG", "batch", List.of(closure("request-001", "REFUSED")));
+        assertThat(close.execute("001", command).members().getFirst().reason()).isEqualTo("WITHDRAWING");
+        jdbc.sql("UPDATE account SET status='ACTIVE' WHERE account_id=?")
+                .param(id)
+                .update();
+        assertThat(close.execute("001", command).members().getFirst().closeType())
+                .isEqualTo("REQUEST_CLOSED");
+    }
+
+    @Autowired
+    ApplyMigrationRetention retention;
+
+    private void verifyFinal(String id) throws Exception {
+        rosterVersion("001", "테스트", BIRTH_DATE, "version-" + id, "request-001", null, id, false);
+    }
+
+    private ApplyMigrationRetention.Command period(String id, String previous, int years) {
+        return new ApplyMigrationRetention.Command(
+                "ORG",
+                "batch",
+                "version-" + id,
+                id,
+                previous,
+                List.of(new ApplyMigrationRetention.Member("request-001", "SYS", "0001", null, years)));
+    }
+
+    private ApplyMigrationRetention.Reply periodResult(String id, String previous, int years) {
+        return retention.execute("001", period(id, previous, years)).members().getFirst();
+    }
+
+    private CloseMigration.Reply expire(CloseMigration close) {
+        return close.execute(
+                        "001",
+                        new CloseMigration.Command(
+                                "ORG", "batch", List.of(closure("request-001", "RETENTION_EXPIRED"))))
+                .members()
+                .getFirst();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-29 P5 기간 수신 전 가입 순서와 관계없이 대기하고 수신 때 한 번 연결한다")
+    void retentionAfterSignup(boolean active, @Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        if (active) signup.execute(request());
+        var first = submit("001", c);
+        assertThat(first.result()).isEqualTo("WAITING");
+        assertThat(first.firstAcceptedAt()).isNotNull();
+        if (!active) signup.execute(request());
+        Files.delete(memberFile(c));
+        var alias = batch(
+                c,
+                new RegisterMigration.Member(
+                        "alias", "SYS", "0001", null, c.members().getFirst().memberDataRef(), null));
+        assertThat(submit("001", alias).firstAcceptedAt()).isEqualTo(first.firstAcceptedAt());
+        assertThat(submit("001", c)).isEqualTo(first);
+        assertThat(expire(close).reason()).isEqualTo("SERVICE_NOT_STARTED");
+        verifyFinal("f1");
+        Instant beforeReceipt = jdbc.sql("SELECT clock_timestamp()")
+                .query((r, n) -> r.getTimestamp(1).toInstant())
+                .single();
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("UNCHANGED");
+        assertThat(periodResult("f2", "f1", 3).reason()).isEqualTo("ALREADY_LINKED");
+        var linked = submit("001", c);
+        assertThat(linked.result()).isEqualTo("LINKED");
+        assertThat(linked.firstAcceptedAt()).isEqualTo(first.firstAcceptedAt());
+        assertThat(linked.firstLoginCompletedAt()).isAfterOrEqualTo(beforeReceipt);
+        assertThat(jdbc.sql("""
+            SELECT (payload->>'completedAt')::timestamptz FROM outbox_event WHERE event_type='EV-ACC-12'
+            """).query((r, n) -> r.getTimestamp(1).toInstant()).single())
+                .isEqualTo(linked.firstLoginCompletedAt());
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '2 years'")
+                .update();
+        assertThat(expire(close).reason()).isEqualTo("NOT_FIRST_LOGIN_PENDING");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 API-ACC-96 확정본 누락·충돌을 거절하고 3년에서 1년으로 정정하면 즉시 파기한다")
+    void retentionCorrection(@Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        var waiting = submit("001", c);
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '2 years'")
+                .update();
+        assertThat(expire(close).reason()).isEqualTo("RETENTION_UNKNOWN");
+        assertThat(periodResult("f1", "batch", 3).reason()).isEqualTo("VERSION_NOT_READY");
+        verifyFinal("f1");
+        verifyFinal("f2");
+        var swapped = new ApplyMigrationRetention.Command(
+                "ORG",
+                "batch",
+                "version-f1",
+                "f2",
+                "batch",
+                period("f1", "batch", 3).members());
+        assertThat(retention.execute("001", swapped).members().getFirst().reason())
+                .isEqualTo("VERSION_NOT_READY");
+        assertThat(periodResult("f2", "f1", 1).reason()).isEqualTo("PREVIOUS_MISMATCH");
+        assertThat(periodResult("f1", "batch", 3).result()).isEqualTo("APPLIED");
+        assertThat(periodResult("f1", "batch", 1).reason()).isEqualTo("VERSION_CONFLICT");
+        assertThat(expire(close).reason()).isEqualTo("RETENTION_NOT_EXPIRED");
+        assertThat(submit("001", c)).isEqualTo(waiting);
+        assertThat(periodResult("f2", "f1", 1).result()).isEqualTo("APPLIED");
+        assertThat(periodResult("f2", "f1", 1).result()).isEqualTo("UNCHANGED");
+        assertThat(periodResult("f3", "f2", 3).reason()).isEqualTo("ALREADY_CLOSED");
+        var result = expire(close);
+        assertThat(result.closeType()).isEqualTo("REQUEST_CLOSED");
+        assertThat(expire(close)).isEqualTo(result);
+        assertThat(submit("001", c).reason()).isEqualTo("MIGRATION_CLOSED");
+        assertThat(submit("001", c).firstAcceptedAt()).isEqualTo(waiting.firstAcceptedAt());
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_match")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("""
+            SELECT is_closed AND legacy_member_cipher IS NULL AND phone_cipher IS NULL AND name_cipher IS NULL
+              AND birth_date_cipher IS NULL AND check_id IS NULL AND input_hash IS NULL
+            FROM migration_source JOIN migration_request USING(tenant_id,source_id)
+            """).query(Boolean.class).single()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 3})
+    @DisplayName("F-ACC-24·29 PASS 보류는 기간 수신만으로 풀리지 않고 자체 만료와 요청 종료의 결과가 같다")
+    void retentionSweep(int years, @Autowired CloseMigration close, @Autowired ExpireMigrations sweep)
+            throws Exception {
+        var c = roster("001", null, null, false);
+        var held = submit("001", c);
+        assertThat(held.reason()).isEqualTo("PASS_REQUIRED");
+        assertThat(held.firstAcceptedAt()).isNull();
+        verifyFinal("f1");
+        assertThat(periodResult("f1", "batch", years).result()).isEqualTo("APPLIED");
+        assertThat(submit("001", c)).isEqualTo(held);
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '4 years'")
+                .update();
+        if (years == 1) assertThat(expire(close).result()).isEqualTo("CLOSED");
+        else sweep.execute();
+        var first = expire(close);
+        assertThat(first.result()).isEqualTo("CLOSED");
+        assertThat(first.closedAt()).isNotNull();
+        sweep.execute();
+        assertThat(expire(close)).isEqualTo(first);
+        assertThat(submit("001", c).reason()).isEqualTo("MIGRATION_CLOSED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 개시 3년 경과만으로 기간 미수신 대기 건을 닫지 않는다")
+    void retentionUnknown(@Autowired CloseMigration close, @Autowired ExpireMigrations sweep) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        var first = submit("001", c);
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '4 years'")
+                .update();
+        sweep.execute();
+        assertThat(submit("001", c)).isEqualTo(first);
+        assertThat(expire(close).reason()).isEqualTo("RETENTION_UNKNOWN");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 API-ACC-62 대기 중 1년 경계가 지나면 가입을 연결하지 않고 재확인에서 최초 종료를 남긴다")
+    void retentionRecheck(@Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        var first = submit("001", c);
+        verifyFinal("f1");
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 year'")
+                .update();
+        signup.execute(request());
+        var closed = submit("001", c);
+        assertThat(closed.reason()).isEqualTo("MIGRATION_CLOSED");
+        assertThat(closed.firstAcceptedAt()).isEqualTo(first.firstAcceptedAt());
+        assertThat(expire(close).closeType()).isEqualTo("REQUEST_CLOSED");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E6 회원 대조값을 일부 파기한 판은 목록 유무와 무관하게 409로 답하고 다른 회원의 대기는 유지한다")
+    void retentionPurgedReplay(@Autowired CloseMigration close, @Autowired MockMvc mvc) throws Exception {
+        var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var original = submitBatch("001", c);
+        var command = precheckRequest(c);
+        var check = precheck.execute("001", command);
+        var caller = fromService(com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("001"));
+        var member = new CloseMigration.Member("001-0", "SYS", "member-0", null, "REFUSED");
+        assertThat(close.execute("001", new CloseMigration.Command("ORG", "batch", List.of(member)))
+                        .members()
+                        .getFirst()
+                        .result())
+                .isEqualTo("CLOSED");
+        jdbc.sql("UPDATE migration_check SET migration_id=NULL WHERE tenant_id='001' AND check_id=?")
+                .param(check.checkId())
+                .update();
+        var manifest = memberFile(c).getParent().resolveSibling("manifest.json");
+        for (var remove : List.of(false, true)) {
+            if (remove) Files.delete(manifest);
+            mvc.perform(post("/internal/account/migrations/prechecks")
+                            .with(caller)
+                            .contentType("application/json")
+                            .content(migrationJson.writeValueAsBytes(command)))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("ACC_MIGRATION_REPLAY_PURGED"))
+                    .andExpect(jsonPath("$.data.duplicates").doesNotExist());
+        }
+        assertThat(jdbc.sql("""
+            SELECT status='DONE' AND is_replay_purged AND migration_id='batch' AND
+                (SELECT count(*) FROM migration_match m WHERE m.tenant_id=c.tenant_id AND m.check_id=c.check_id)=1
+            FROM migration_check c WHERE tenant_id='001' AND check_id=?
+            """).param(check.checkId()).query(Boolean.class).single())
+                .isTrue();
+        assertThat(submit("001", batch(c, c.members().getLast()))).isEqualTo(original.getLast());
+        assertThat(submit("001", batch(c, c.members().getFirst())).reason()).isEqualTo("ORG_EXCLUDED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-24 운영 종료 뒤 안내 명단 검증이 지연돼도 기한이 된 대기 건은 자체 파기한다")
+    void retentionAfterTenantEnd(@Autowired CloseMigration close, @Autowired ExpireMigrations sweep) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        submit("001", c);
+        verifyFinal("f1");
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+        jdbc.sql("""
+            UPDATE tenant_followup SET service_opened_at=now()-interval '2 years',
+                ended_at=now()-interval '18 months' WHERE tenant_id='001'
+            """).update();
+        assertThatThrownBy(() -> expire(close))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_TENANT_ENDED));
+        sweep.execute();
+        sweep.execute();
+        assertThat(jdbc.sql("""
+            SELECT r.close_reason='RETENTION_EXPIRED' AND r.close_type='REQUEST_CLOSED'
+              AND h.closed_at=r.closed_at AND s.is_closed AND s.phone_cipher IS NULL
+              AND r.input_hash IS NULL AND r.check_id IS NULL
+            FROM migration_request r JOIN migration_receipt h USING(tenant_id,source_id,request_id)
+            JOIN migration_source s USING(tenant_id,source_id) WHERE r.tenant_id='001' AND r.request_id='request-001'
+            """).query(Boolean.class).single()).isTrue();
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_match WHERE tenant_id='001'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 P5 기한 뒤 처음 받은 기간은 기존 가입 시각으로 소급하지 않고 즉시 닫는다")
+    void retentionLateFirstPeriod(@Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        var first = submit("001", c);
+        signup.execute(request());
+        verifyFinal("f1");
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 year' WHERE tenant_id='001'")
+                .update();
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+        assertThat(expire(close).closeType()).isEqualTo("REQUEST_CLOSED");
+        var ended = submit("001", c);
+        assertThat(ended.reason()).isEqualTo("MIGRATION_CLOSED");
+        assertThat(ended.firstAcceptedAt()).isEqualTo(first.firstAcceptedAt());
+        assertThat(ended.firstLoginCompletedAt()).isNull();
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 P5 종전 확정본은 이관 번호를 추정하지 않고 같은 사전 검사 재확인 뒤 반영한다")
+    void retentionLegacyCheck() throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        submit("001", c);
+        var finalVersion = rosterVersion("001", "테스트", BIRTH_DATE, "version-f1", "request-001", null, "f1", false);
+        jdbc.sql("UPDATE migration_check SET migration_id=NULL WHERE tenant_id='001' AND snapshot_version='version-f1'")
+                .update();
+        assertThat(periodResult("f1", "batch", 1).reason()).isEqualTo("VERSION_NOT_READY");
+        Files.delete(memberFile(finalVersion));
+        assertThat(precheck.execute("001", precheckRequest(finalVersion)).status())
+                .isEqualTo("DONE");
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 API-ACC-96 지역·호출자·중복·연수를 검증하고 성공한 회원의 판과 기간만 돌려준다")
+    void retentionApi(@Autowired MockMvc mvc) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        submit("001", c);
+        verifyFinal("f1");
+        var url = "/internal/account/migrations/member-retentions";
+        var caller = fromService(com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("001"));
+        var command = period("f1", "batch", 1);
+        var body = migrationJson.writeValueAsBytes(command);
+        mvc.perform(post(url)
+                        .with(fromService(com.moduta.common.core.service.ServiceModule.TENANT))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(url)
+                        .with(fromService(
+                                com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("002")))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isConflict());
+        var m = command.members().getFirst();
+        for (var invalid : List.of(
+                period("f1", "batch", 2),
+                period("f1", "f1", 1),
+                new ApplyMigrationRetention.Command("ORG", "batch", "version-f1", "f1", "batch", List.of(m, m)))) {
+            mvc.perform(post(url)
+                            .with(caller)
+                            .contentType("application/json")
+                            .content(migrationJson.writeValueAsBytes(invalid)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("ACC_INVALID_REQUEST"));
+        }
+        mvc.perform(post(url).with(caller).contentType("application/json").content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members[0].result").value("APPLIED"))
+                .andExpect(jsonPath("$.data.members[0].sourceVersion").value("version-f1"))
+                .andExpect(jsonPath("$.data.members[0].finalId").value("f1"))
+                .andExpect(jsonPath("$.data.members[0].previousId").value("batch"))
+                .andExpect(jsonPath("$.data.members[0].retentionYears").value(1));
+    }
+
+    private CloseMigration.Member closure(String id, String reason) {
+        return new CloseMigration.Member(id, "SYS", "0001", null, reason);
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 API-ACC-93 관할·호출자·건수와 묶음 범위를 확인하고 요청 키 없이 회원별 결과를 재현한다")
+    void migrationClosures(@Autowired MockMvc mvc) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        Files.delete(memberFile(c));
+        String url = "/internal/account/migrations/member-closures";
+        var caller = fromService(com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("001"));
+        var m = closure("request-001", "LEGACY_LEFT");
+        var rows = new ArrayList<CloseMigration.Member>();
+        rows.add(m);
+        rows.add(new CloseMigration.Member(m.accountRequestId(), "SYS", "0002", null, "LEGACY_LEFT"));
+        for (int i = 2; i < 100; i++) rows.add(closure("absent-" + i, "REFUSED"));
+        var command = new CloseMigration.Command("ORG", "batch", rows);
+        var body = migrationJson.writeValueAsBytes(command);
+        mvc.perform(post(url).contentType("application/json").content(body)).andExpect(status().is4xxClientError());
+        mvc.perform(post(url)
+                        .with(fromService(com.moduta.common.core.service.ServiceModule.TENANT))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(url)
+                        .with(fromService(
+                                com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("002")))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACC_MIGRATION_SCOPE_MISMATCH"));
+        mvc.perform(post(url)
+                        .with(caller)
+                        .contentType("application/json")
+                        .content(
+                                migrationJson.writeValueAsBytes(new CloseMigration.Command("ORG", "batch", List.of()))))
+                .andExpect(status().isBadRequest());
+        rows.add(m);
+        mvc.perform(post(url)
+                        .with(caller)
+                        .contentType("application/json")
+                        .content(migrationJson.writeValueAsBytes(command)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ACC_BATCH_LIMIT_EXCEEDED"));
+        mvc.perform(post(url)
+                        .with(caller)
+                        .contentType("application/json")
+                        .content(migrationJson.writeValueAsBytes(
+                                new CloseMigration.Command("wrong", "batch", List.of(m)))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACC_MIGRATION_SCOPE_MISMATCH"));
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        String first = null;
+        for (int i = 0; i < 2; i++) {
+            var result = mvc.perform(post(url)
+                            .with(caller)
+                            .contentType("application/json")
+                            .content(body))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.members.length()").value(100))
+                    .andExpect(jsonPath("$.data.members[0].result").value("CLOSED"))
+                    .andExpect(jsonPath("$.data.members[0].closeType").value("REQUEST_CLOSED"))
+                    .andExpect(jsonPath("$.data.members[0].closedAt").isNotEmpty())
+                    .andExpect(jsonPath("$.data.members[0].accountRequestId").value("request-001"))
+                    .andExpect(jsonPath("$.data.members[0].issueSeq").hasJsonPath())
+                    .andExpect(jsonPath("$.data.members[1].reason").value("REF_MISMATCH"))
+                    .andExpect(jsonPath("$.data.members[1].closedAt").hasJsonPath())
+                    .andExpect(jsonPath("$.data.members[2].reason").value("NOT_FOUND"))
+                    .andReturn()
+                    .getResponse()
+                    .getContentAsString();
+            if (first == null) first = result;
+            else
+                assertThat(migrationJson.readTree(result).get("data"))
+                        .isEqualTo(migrationJson.readTree(first).get("data"));
+        }
+        assertThat(submit("001", c).reason()).isEqualTo("ORG_EXCLUDED");
+        signup.execute(request());
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INVALID", "BIRTH_DATE_INVALID", "DUPLICATE"})
+    @DisplayName("F-ACC-29 A1·E1 사전 검사에서 보류·거절된 회원은 검증된 등록 요청 번호로만 닫을 수 있다")
+    void closeRegistrationProblem(String verdict, @Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        jdbc.sql("UPDATE migration_match SET result=? WHERE tenant_id='001'")
+                .param(verdict)
+                .update();
+        var wrong = batch(c, new RegisterMigration.Member("wrong", "SYS", "0001", null, "wrong-ref", null));
+        assertThat(submit("001", wrong).reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(submit("001", c).result()).isEqualTo("INVALID".equals(verdict) ? "REJECTED" : "HELD");
+        var rows = close.execute(
+                        "001",
+                        new CloseMigration.Command(
+                                "ORG",
+                                "batch",
+                                List.of(closure("wrong", "REFUSED"), closure("request-001", "REFUSED"))))
+                .members();
+        assertThat(rows.getFirst().reason()).isEqualTo("NOT_FOUND");
+        assertThat(rows.getLast().closeType()).isEqualTo("REQUEST_CLOSED");
+        assertThat(submit("001", c).reason()).isEqualTo("ORG_EXCLUDED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 A1 개시 뒤 PASS 보류는 요청만 닫고 정상 회원에게 직접 연결한 건은 유지한다")
+    void revokeAfterOpen(@Autowired CloseMigration close) throws Exception {
+        signup.execute(request());
+        var held = roster("001", null, null);
+        var linked = roster("002", "테스트", BIRTH_DATE);
+        assertThat(submit("001", held).reason()).isEqualTo("PASS_REQUIRED");
+        assertThat(submit("002", linked).result()).isEqualTo("LINKED");
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()").update();
+        for (String tenant : List.of("001", "002")) {
+            var row = close.execute(
+                            tenant,
+                            new CloseMigration.Command(
+                                    "ORG", "batch", List.of(closure("request-" + tenant, "POST_OPEN_REVOKED"))))
+                    .members()
+                    .getFirst();
+            if ("001".equals(tenant)) assertThat(row.closeType()).isEqualTo("REQUEST_CLOSED");
+            else assertThat(row.reason()).isEqualTo("NOT_FIRST_LOGIN_PENDING");
+        }
+        assertThat(submit("002", linked).result()).isEqualTo("LINKED");
+    }
+
+    @Test
     @DisplayName("F-ACC-29 API-ACC-61·62 지역별 검증 후 같은 키는 가입 대기 응답을 유지하고 새 키로만 최신 연결을 조회한다")
     void migrationApi(@Autowired MockMvc mvc) throws Exception {
         var c = roster("001", "테스트", BIRTH_DATE);
@@ -1200,6 +1758,7 @@ class CitizenSignupIntegrationTest {
                             .content(body))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.members[0].result").value("WAITING"))
+                    .andExpect(jsonPath("$.data.members[0].firstAcceptedAt").isNotEmpty())
                     .andExpect(jsonPath("$.data.members[0].userId").doesNotExist());
             if (i == 0) {
                 Files.delete(memberFile(c));
@@ -2055,6 +2614,89 @@ class CitizenSignupIntegrationTest {
     @MockitoSpyBean
     LoginAudit audit;
 
+    @Test
+    @DisplayName("F-ACC-04 E4·F-ACC-05 로그아웃 재발급 응답을 잃어도 유효한 원래 Access 토큰으로 세션을 종료한다")
+    void logoutWithOriginalAccessAfterLostRefreshResponse(@Autowired MockMvc mvc) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var session = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, false))
+                .session());
+        var current = jdbc.sql("SELECT session_id FROM login_session WHERE account_id=?")
+                .param(id);
+        String sessionId = current.query(String.class).single();
+        tokens.execute(session.getRefreshToken());
+
+        mvc.perform(post("/account/logouts")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content("""
+                                {"accessToken":"%s"}
+                                """.formatted(session.getAccessToken())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("ENDED"));
+
+        assertThat(current.query(String.class).optional()).isEmpty();
+        assertThat(jdbc.sql(
+                                "SELECT payload->>'sessionId' FROM outbox_event WHERE event_type='EV-ACC-02' AND message_key=?")
+                        .param(id)
+                        .query(String.class)
+                        .list())
+                .containsExactly(sessionId);
+    }
+
+    enum NonCurrentLogout {
+        EXPIRED_SESSION,
+        UNVERIFIABLE_ACCESS,
+        REPLACED_REFRESH
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonCurrentLogout.class)
+    @DisplayName("F-ACC-05 로그아웃 A2·E1 자연 만료·자격 검증 불가·교체 전 토큰에는 세션 변경과 종료 통지 없이 NOT_CURRENT로 답한다")
+    void logoutWithoutCurrentCredential(NonCurrentLogout scenario, @Autowired MockMvc mvc) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var session = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, false))
+                .session());
+        String refresh = session.getRefreshToken();
+        String body = switch (scenario) {
+            case EXPIRED_SESSION -> {
+                assertThat(jdbc.sql("""
+                        UPDATE login_session SET login_at=now()-interval '25 hours',
+                            absolute_expires_at=now()-interval '1 hour' WHERE account_id=?
+                        """).param(id).update()).isOne();
+                yield """
+                        {"refreshToken":"%s"}
+                        """.formatted(refresh);
+            }
+            case UNVERIFIABLE_ACCESS -> """
+                    {"accessToken":"invalid-access-token"}
+                    """;
+            case REPLACED_REFRESH -> {
+                tokens.execute(refresh);
+                yield """
+                        {"refreshToken":"%s"}
+                        """.formatted(refresh);
+            }
+        };
+        var current = jdbc.sql("SELECT * FROM login_session WHERE account_id=?").param(id);
+        var before = current.query().singleRow();
+
+        mvc.perform(post("/account/logouts")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("NOT_CURRENT"))
+                .andExpect(jsonPath("$.data.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.data.refreshToken").doesNotExist());
+
+        assertThat(current.query().singleRow()).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-02' AND message_key=?")
+                        .param(id)
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
     enum LogoutFailure {
         REDIS,
         AUDIT_WRITE
@@ -2165,6 +2807,40 @@ class CitizenSignupIntegrationTest {
                 .isEqualTo("LOGGED_IN");
     }
 
+    @Autowired
+    com.moduta.account.infra.event.consume.TenantChangeHandler tenantChanges;
+
+    @Autowired
+    org.springframework.data.redis.core.StringRedisTemplate sessionRedis;
+
+    // F-ACC-23 최초 변경으로 받은 로그인과 토큰 버전은 준비 전환 뒤에도 그대로다.
+    private void verifySameMasterSession(String accountId) {
+        var key = "account:session:" + accountId;
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM tenant_followup f JOIN outbox_event o ON o.tenant_id=f.tenant_id
+                WHERE o.event_type='EV-ACC-07' AND o.event_id::text=f.pending_work->>'eventId'
+                AND o.payload->>'accountId'=f.pending_work->>'masterAccountId'
+                """).query(Integer.class).single()).isOne();
+        var before = json.readTree(sessionRedis.opsForValue().get(key));
+        assertThat(before.path("sessionType").asString()).isEqualTo("READY_CHECK_PENDING");
+        var at = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC);
+        var payload = json.createObjectNode()
+                .put("tenantId", "001")
+                .put("changeType", "APPLY")
+                .put("changeNo", 2)
+                .put("appliedNo", 2)
+                .put("previousAppliedNo", 1)
+                .put("operationStatus", "READY")
+                .put("appliedAt", at.toString());
+        payload.putObject("flags").put("isAccountManageAllowed", true);
+        tenantChanges.handle(
+                new com.moduta.common.event.EventEnvelope(UUID.randomUUID(), "EV-TNT-02", 1, at, "001", payload));
+        var after = json.readTree(sessionRedis.opsForValue().get(key));
+        assertThat(after.path("sessionType").asString()).isEqualTo("NORMAL");
+        assertThat(after.path("sessionId")).isEqualTo(before.path("sessionId"));
+        assertThat(after.path("sessionVersion")).isEqualTo(before.path("sessionVersion"));
+    }
+
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     @DisplayName("F-ACC-07 비밀번호 변경 A1·E4 최초 변경 뒤 새 세션 발급 실패 시 변경을 유지하고 재로그인을 안내한다")
@@ -2207,16 +2883,24 @@ class CitizenSignupIntegrationTest {
         if (failIssue) {
             assertThat(result.result()).isEqualTo("CHANGED_LOGIN_REQUIRED");
             assertThat(result.session()).isNull();
-            assertThat(admin.execute(LoginAdminCommand.builder()
-                                    .loginId(master.loginId())
-                                    .password(next)
-                                    .build())
-                            .getSessionType())
-                    .isEqualTo("READY_CHECK_PENDING");
+            var pending = admin.execute(LoginAdminCommand.builder()
+                    .loginId(master.loginId())
+                    .password(next)
+                    .build());
+            assertThat(pending.getSessionType()).isEqualTo("READY_CHECK_PENDING");
+            var refreshed = json.valueToTree(tokens.execute(pending.getRefreshToken()));
+            assertThat(refreshed.path("sessionType").asString()).isEqualTo("READY_CHECK_PENDING");
+            assertThat(logout.execute(new LogoutSession.Logout(
+                            refreshed.path("accessToken").asString(), null)))
+                    .isEqualTo("ENDED");
         } else {
             assertThat(result.result()).isEqualTo("CHANGED");
             assertThat(Objects.requireNonNull(result.session()).getSessionType())
                     .isEqualTo("READY_CHECK_PENDING");
+            verifySameMasterSession(master.accountId());
+            assertThat(logout.execute(new LogoutSession.Logout(
+                            Objects.requireNonNull(result.session()).getAccessToken(), null)))
+                    .isEqualTo("ENDED");
         }
         assertThat(logout.execute(new LogoutSession.Logout(original.getAccessToken(), null)))
                 .isEqualTo("NOT_CURRENT");

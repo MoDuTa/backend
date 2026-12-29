@@ -18,13 +18,16 @@ public class AnomalyRepository {
     /** 같은 키의 이상 건이 이미 있으면 넣지 않는다. */
     public void insertIfAbsent(Anomaly anomaly) {
         jdbc.sql("""
-                INSERT INTO anomaly (anomaly_id, anomaly_type, bike_no, related_id, dedupe_key, evidence, occurred_at)
-                VALUES (:anomalyId, :type, :bikeNo, :relatedId, :dedupeKey, CAST(:evidence AS jsonb), :occurredAt)
+                INSERT INTO anomaly
+                    (anomaly_id, anomaly_type, bike_no, station_id, related_id, dedupe_key, evidence, occurred_at)
+                VALUES (:anomalyId, :type, :bikeNo, :stationId, :relatedId, :dedupeKey, CAST(:evidence AS jsonb),
+                        :occurredAt)
                 ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
                 """)
                 .param("anomalyId", numbers.next())
                 .param("type", anomaly.type().name())
                 .param("bikeNo", anomaly.bikeNo())
+                .param("stationId", anomaly.stationId())
                 .param("relatedId", anomaly.relatedId())
                 .param("dedupeKey", anomaly.dedupeKey())
                 .param("evidence", json.writeValueAsString(anomaly.evidence()))
