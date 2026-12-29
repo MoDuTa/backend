@@ -20,6 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(
         properties = {
             "moduta.migration.registration-start-delay=PT1H",
+            "moduta.migration.registration-enabled=true",
             "moduta.migration.service-name.ORG.roster=서울",
             "moduta.migration.service-name.ORG.final=서울"
         })
@@ -390,6 +391,15 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
         });
         if (before) {
             dispatch.execute();
+            assertThat(db.sql(
+                                    "select count(*) from migration_member where member_id='oldMember' and end_reason='WITHDRAWN' and transfer_refused_at is not null")
+                            .query(Integer.class)
+                            .single())
+                    .isOne();
+            assertThat(db.sql("select count(*) from temporary_record where member_id is not null")
+                            .query(Integer.class)
+                            .single())
+                    .isZero();
             assertThat(db.sql("select status from transfer_request where purpose='MEMBER_CLOSE'")
                             .query(String.class)
                             .single())
@@ -498,6 +508,82 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
                         .query(String.class)
                         .single())
                 .isEqualTo("WAITING");
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 모두타 탈퇴 종료는 이관 철회 시각을 기록하지 않는다")
+    void accountWithdrawal() {
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            var result = reply(i.getArgument(1), "CLOSED");
+            ((tools.jackson.databind.node.ObjectNode)
+                            result.path("data").path("members").path(0))
+                    .put("reason", "WITHDRAWN");
+            return result;
+        });
+        dispatch.execute();
+        assertThat(db.sql(
+                                "select count(*) from migration_member where end_reason='WITHDRAWN' and transfer_refused_at is null")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"lost", "WITHDRAWING", "SOURCE_UNAVAILABLE"})
+    @DisplayName("F-ITG-15 판 교체 후 최초 요청과 현재 회원 결과")
+    void previousRegistration(String reason) {
+        var keys = new java.util.ArrayList<String>();
+        var bodies = new java.util.ArrayList<JsonNode>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            keys.add(i.getArgument(0));
+            JsonNode body = i.getArgument(1);
+            bodies.add(body);
+            if (keys.size() > 1) return reply(body, "WAITING");
+            if (reason.equals("lost")) throw new IllegalStateException("timeout");
+            var held = reply(body, "HELD");
+            ((tools.jackson.databind.node.ObjectNode)
+                            held.path("data").path("members").path(0))
+                    .put("reason", reason);
+            return held;
+        });
+        dispatch.execute();
+        new MigrationFixtures(db).batch("final", "roster", "FINAL");
+        db.sql(
+                        "insert into migration_member(member_id,migration_id,origin_id,status) values('current','final','o','STAGED')")
+                .update();
+        db.sql(
+                        "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values('extra','final','ORG','config','MEMBER','extra',repeat('b',64),1)")
+                .update();
+        db.sql(
+                        "insert into temporary_record(record_id,file_id,line_no,member_id,account_ref,normalized_data) values('new','extra',2,'current','new-ref',jsonb_build_object('manifest','newManifest'))")
+                .update();
+        when(client.check(any())).thenReturn(json.readTree("""
+{"data":{"status":"DONE","sourceVersion":"final","duplicates":[]}}
+"""));
+        dispatch.execute();
+        dispatch.execute();
+        assertThat(keys).hasSize(2).containsOnly(keys.getFirst());
+        assertThat(bodies).containsOnly(bodies.getFirst());
+        assertThat(db.sql("select status from migration_member where member_id='current'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("KEEPING");
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 운영 통지 검증 전에는 등록하지 않는다")
+    void disabled() {
+        var env = new org.springframework.mock.env.MockEnvironment();
+        db.sql(
+                        "update temporary_record set normalized_data=normalized_data||jsonb_build_object('serviceName','City Bike')")
+                .update();
+        new com.moduta.integration.infra.MemberRegistrationSchedule(
+                        db,
+                        service,
+                        org.mockito.Mockito.mock(com.moduta.integration.application.CloseDroppedMembers.class),
+                        env)
+                .execute();
+        verifyNoInteractions(client);
     }
 
     @Test

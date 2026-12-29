@@ -157,9 +157,14 @@ public class RegisterMembers {
     private List<Batch> plan(String migration, ObjectNode head, List<Candidate> members) {
         lock(migration);
         Map<String, List<Request>> grouped = new LinkedHashMap<>();
+        Map<String, ObjectNode> headers = new HashMap<>();
         String key = id();
         int size = 0;
         for (var row : members) {
+            db.sql(
+                            "update migration_member set status='REGISTERING',hold_reason=null where member_id=? and status='HELD' and hold_reason='ITG_ACCOUNT_DEFERRED' and exists(select from transfer_request where origin_id=? and purpose='ACCOUNT' and status='HELD' and reason_code='ITG_ACCOUNT_DEFERRED')")
+                    .params(row.member, row.origin)
+                    .update();
             String state = db.sql("select status from migration_member where member_id=? for update")
                     .param(row.member)
                     .query(String.class)
@@ -170,6 +175,37 @@ public class RegisterMembers {
                     .param(row.origin)
                     .query((r, i) -> List.of(r.getString(1), r.getString(2), r.getString(3), r.getString(4)))
                     .optional();
+            if (old.isPresent()
+                    && (old.get().get(2).equals("PROCESSING")
+                            || old.get().get(2).equals("HELD"))) {
+                var prior = old.get();
+                var saved =
+                        db.sql("""
+select t.request_data::text from transfer_request q join temporary_record t on t.request_id=q.request_id
+where q.request_id=? and t.request_data is not null and (q.status='PROCESSING' or (q.status='HELD' and q.reason_code='ITG_ACCOUNT_DEFERRED'))
+and not exists(select from transfer_request x where x.origin_id=q.origin_id and x.purpose='MEMBER_CLOSE')
+for update of q
+""").param(prior.getFirst()).query(String.class).optional();
+                if (saved.isPresent()) {
+                    var pair = json.readTree(saved.get());
+                    var body = pair.path(1);
+                    require(owner(body).equals(row.owner)
+                            && prior.getFirst()
+                                    .equals(body.path("accountRequestId").asString("")));
+                    headers.put(prior.get(1), (ObjectNode) pair.path(0));
+                    db.sql(
+                                    "update transfer_request set status='PROCESSING',responded_at=null,reason_code=null,attempt_no=attempt_no+1 where request_id=?")
+                            .param(prior.getFirst())
+                            .update();
+                    db.sql(
+                                    "update migration_member set status='REGISTERING',hold_reason=null where member_id in (?,?) and status in ('STAGED','HELD','REGISTERING')")
+                            .params(row.member, prior.get(3))
+                            .update();
+                    grouped.computeIfAbsent(prior.get(1), k -> new ArrayList<>())
+                            .add(new Request(prior.getFirst(), row, body));
+                    continue;
+                }
+            }
             if (old.isPresent() && !old.get().get(3).equals(row.member)) {
                 int inherited = db.sql(
                                 "update migration_member n set status='HELD',hold_reason=p.hold_reason from migration_member p where p.member_id=? and p.origin_id=n.origin_id and p.status='HELD' and n.member_id=?")
@@ -212,7 +248,7 @@ public class RegisterMembers {
         }
         List<Batch> batches = new ArrayList<>();
         grouped.forEach((k, list) -> {
-            var body = head.deepCopy();
+            var body = headers.getOrDefault(k, head).deepCopy();
             body.set(
                     "members", json.valueToTree(list.stream().map(Request::body).toList()));
             String sending = k;
@@ -316,10 +352,12 @@ public class RegisterMembers {
                                 .params(user, pending, req.row.origin, user)
                                 .update()
                         == 1);
-            db.sql("update migration_member set status=?,hold_reason=? where member_id=? and status='REGISTERING'")
+            db.sql(
+                            "update migration_member set status=?,hold_reason=? where (member_id=? or member_id=(select member_id from transfer_request where request_id=?)) and status='REGISTERING'")
                     .param(success ? "KEEPING" : "HELD")
                     .param(success ? null : reason)
                     .param(req.row.member)
+                    .param(req.id)
                     .update();
         }
     }

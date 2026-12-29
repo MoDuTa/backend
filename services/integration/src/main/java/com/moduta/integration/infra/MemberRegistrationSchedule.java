@@ -26,9 +26,9 @@ public class MemberRegistrationSchedule {
     @SchedulerLock(name = "F-ITG-09-registration", lockAtMostFor = "PT1H")
     public void execute() {
         var work = db.sql("""
- select b.migration_id,b.legacy_org_id,b.source_version,b.phase='FINAL' and exists(
- select from migration_file f join temporary_record t using(file_id) where f.migration_id=b.migration_id and f.kind='DROPPED'),
- exists(select from migration_member m where m.migration_id=b.migration_id and m.status in ('STAGED','REGISTERING'))
+ select b.migration_id,b.legacy_org_id,b.source_version,b.phase='FINAL' and (exists(
+ select from migration_file f join temporary_record t using(file_id) where f.migration_id=b.migration_id and f.kind='DROPPED') or exists(select from transfer_request where purpose='MEMBER_CLOSE' and status in ('PROCESSING','HELD'))),
+ exists(select from migration_member m where m.migration_id=b.migration_id and (m.status in ('STAGED','REGISTERING') or (m.status='HELD' and m.hold_reason='ITG_ACCOUNT_DEFERRED')))
  from migration b join tenant_state s on s.singleton_id=1
  where b.is_current and b.status='VERIFIED' and b.revoked_at is null and s.status in ('READY','ACTIVE')
  and b.phase in ('ROSTER','FINAL') and (b.phase='FINAL' or not exists(
@@ -46,7 +46,9 @@ public class MemberRegistrationSchedule {
                     log.warn("회원 종료 재확인 필요 판={} 유형={}", w.id, e.getClass().getSimpleName());
                 }
             }
-            if (!w.registration) continue;
+            if (!w.registration
+                    || !environment.getProperty("moduta.migration.registration-enabled", Boolean.class, false))
+                continue;
             var names = db.sql("""
 select distinct t.normalized_data->>'serviceName' from temporary_record t join migration_member m using(member_id)
 join migration_file f using(file_id) where m.migration_id=? and f.kind='MEMBER' and t.normalized_data->>'serviceName' is not null limit 2
