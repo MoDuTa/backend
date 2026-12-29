@@ -156,7 +156,7 @@ COMMENT ON COLUMN reason_change.reason_id IS '순번을 판단한 사유 [F-BIK-
 COMMENT ON COLUMN reason_change.applied_seq IS '지정·해제 순번. 정비라면 해제 당시의 반영 순번 [F-BIK-04·06]';
 COMMENT ON COLUMN reason_change.source_kind IS 'Rental 요청 또는 정비 제출 [F-BIK-04·06]';
 COMMENT ON COLUMN reason_change.action_code IS '해당 시점에 받은 동작 [F-BIK-04·06]';
-COMMENT ON COLUMN reason_change.origin_ref IS '원본 요청의 신고·스캔·대여 등 근거 번호 [F-BIK-06]';
+COMMENT ON COLUMN reason_change.origin_ref IS '미회수 전환에만 받는 대여 번호, 결정 이력 번호 또는 보고 번호 [F-BIK-06]';
 COMMENT ON COLUMN reason_change.occurred_at IS 'Rental이 지정한 발생 시각 또는 정비 처리 시각 [F-BIK-04·06]';
 COMMENT ON COLUMN reason_change.outcome IS '사유 처리 결과 [F-BIK-04·06]';
 COMMENT ON COLUMN reason_change.state_after IS '처리한 순번에서의 실제 사유 상태 [F-BIK-04·06]';
