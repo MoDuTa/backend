@@ -101,7 +101,7 @@ class MappingTest(unittest.TestCase):
         wallet = dict(base, balancePoint="50")
         result = standardize("WALLET", wallet, {k:k for k in wallet}, "")
         self.assertEqual((result["legacyWalletId"], result["sourceRecordId"]), ("0001", "0001"))
-        pay = dict(base, paidAt="2026-12-01T02:00Z", paidAmount="100", legacyPassId="P", productName="권",
+        pay = dict(base, legacyPaymentId="Q", paidAt="2026-12-01T02:00Z", paidAmount="100", legacyPassId="P", productName="권",
                    paymentMethod="CARD", paymentStatus="REFUNDED", refundedAt="2026-12-02T02:00Z", refundAmount="100")
         self.assertEqual(standardize("PAYMENT", pay, {k:k for k in pay}, ""), pay)
         paid = dict(pay, paymentStatus="PAID", paidAmount="1.1")
@@ -119,6 +119,22 @@ class MappingTest(unittest.TestCase):
             del row["refundAmount"],row["refundedAt"]
             with self.subTest(status=status),self.assertRaises(ValueError):
                 standardize("PAYMENT",row,{k:k for k in row},"")
-        for k in pay:
+        for k in pay.keys() - {"legacyPassId"}:
             with self.subTest(field=k), self.assertRaises(ValueError):
                 standardize("PAYMENT", dict(pay, **{k:""}), {k:k for k in pay}, "")
+
+
+class PaymentMappingTest(unittest.TestCase):
+    def test_completed_payment_without_pass(self):
+        row = dict(sourceSystemId="SYS", legacyMemberId="0001", issueSeq="1",
+                   legacyPaymentId="0"*80, paidAt="2026-12-01T00:00:00Z", paidAmount="1",
+                   productName="권"*100, paymentMethod="CARD", paymentStatus="PAID")
+        def convert(data):
+            return standardize("PAYMENT", data, {k:k for k in data}, "")
+        self.assertEqual(convert(row),row)
+        self.assertEqual(convert(dict(row,legacyPassId=" ")),row)
+        for change in (dict(paidAmount="0"),dict(legacyPaymentId=""),dict(legacyPaymentId="X"*81),
+                       dict(legacyPassId="P"*81),dict(productName="권"*101),
+                       dict(paymentStatus="REFUNDED",refundAmount="0",refundedAt=row["paidAt"])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                convert(dict(row,**change))
