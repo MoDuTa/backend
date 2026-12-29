@@ -25,8 +25,8 @@ final class EndMemberRecords {
                 .param(origin)
                 .update();
         db.sql(
-                        "update migration_member set status='ENDED',ended_at=clock_timestamp(),end_reason=?,hold_reason=null where origin_id=? and status not in ('ENDED','COMPLETED')")
-                .params(reason, origin)
+                        "update migration_member set status='ENDED',ended_at=statement_timestamp(),transfer_refused_at=case when ?='WITHDRAWN' then coalesce(transfer_refused_at,statement_timestamp()) else transfer_refused_at end,end_reason=?,hold_reason=null where origin_id=? and status not in ('ENDED','COMPLETED')")
+                .params(reason, reason, origin)
                 .update();
         db.sql(
                         "update member_origin set terminated_at=clock_timestamp(),user_id=null,is_first_login_pending=null,first_login_source=null,first_login_completed_at=null,first_login_confirmed_at=null,account_hold_changed_at=null where origin_id=? and terminated_at is null")
