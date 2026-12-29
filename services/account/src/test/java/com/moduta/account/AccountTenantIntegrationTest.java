@@ -18,12 +18,9 @@ import com.moduta.common.core.user.UserRole;
 import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.web.user.CurrentUser;
-import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -49,12 +46,11 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
     @Autowired
     PersonalData data;
 
-    private static final String KEY = UUID.randomUUID().toString();
     private static final String TIME = "2026-12-20T09:00:00+09:00";
 
     @DynamicPropertySource
     static void billingKey(DynamicPropertyRegistry r) {
-        r.add("moduta.account.user-verify-key", () -> KEY);
+        r.add("moduta.account.user-verify-key", () -> BillingTokenFixture.KEY);
     }
 
     private ObjectNode change(String state, long latest, long applied) {
@@ -663,12 +659,7 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
     }
 
     private String sign(String tenant, List<String> ids, Instant expiry) throws Exception {
-        var b64 = Base64.getUrlEncoder().withoutPadding();
-        String input = b64.encodeToString(
-                json.writeValueAsBytes(Map.of("userIds", ids, "expiresAt", expiry.toString(), "tenantId", tenant)));
-        var mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(KEY.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-        return input + "." + b64.encodeToString(mac.doFinal(input.getBytes(StandardCharsets.US_ASCII)));
+        return new BillingTokenFixture(json).sign(tenant, ids, expiry);
     }
 
     private ResultActions lookup(StaffActor actor, String token, List<String> ids) throws Exception {
@@ -735,6 +726,13 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("ACC_LOOKUP_LIMIT_EXCEEDED"));
         assertThat(events("EV-ACC-06")).isEqualTo(9);
+        assertThat(jdbc.sql("""
+                        SELECT payload->>'result' FROM outbox_event
+                        WHERE event_type='EV-ACC-06' AND payload->>'action'='USER_LOOKUP'
+                        """).query(String.class).list())
+                .containsOnlyOnce("SUCCESS")
+                .containsOnly("SUCCESS", "REJECTED")
+                .hasSize(9);
         assertThat(value("SELECT string_agg(payload::text,',') FROM outbox_event"))
                 .doesNotContain("김이용", token);
     }

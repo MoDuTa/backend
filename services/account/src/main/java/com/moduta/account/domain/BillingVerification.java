@@ -14,6 +14,9 @@ import tools.jackson.databind.json.JsonMapper;
 /** F-ACC-21 지자체 이용자 최소 정보 제공. Billing이 보낸 첫 부분을 다시 직렬화하지 않는다. */
 @Component
 public class BillingVerification {
+    private static final Duration TOKEN_LIFETIME = Duration.ofMinutes(5);
+    private static final Duration CLOCK_SKEW = Duration.ofSeconds(30);
+
     private final JsonMapper json;
     private final byte[] key;
 
@@ -40,7 +43,9 @@ public class BillingVerification {
                     || !payload.path("userIds").isArray()) return false;
             var expires =
                     OffsetDateTime.parse(payload.path("expiresAt").asString("")).toInstant();
-            if (!expires.isAfter(now) || expires.isAfter(now.plusSeconds(300))) return false;
+            // 시계 차이는 미래 상한에만 반영하고, 서명된 만료 시각부터는 즉시 거절한다.
+            Instant latestExpiry = now.plus(TOKEN_LIFETIME).plus(CLOCK_SKEW);
+            if (!expires.isAfter(now) || expires.isAfter(latestExpiry)) return false;
             Set<String> ids = new HashSet<>();
             for (var item : payload.path("userIds")) {
                 if (!item.isString()) return false;

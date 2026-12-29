@@ -108,12 +108,16 @@ class SignupAccounts {
                 != 1) throw new PhoneConflict();
     }
 
-    String complete(String id, String phone, Instant now) {
-        if (jdbc.sql(
-                                "UPDATE account SET status='ACTIVE',state_version=state_version+1,joined_at=? WHERE account_id=? AND status='JOINING'")
-                        .params(Timestamp.from(now), id)
-                        .update()
-                != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
+    String complete(String id, String phone) {
+        // 가입과 같은 거래에서 연결하는 대기 건은 DB의 기한 판정과 동일한 시계를 쓴다.
+        var now = jdbc.sql("""
+                UPDATE account SET status='ACTIVE',state_version=state_version+1,joined_at=clock_timestamp()
+                WHERE account_id=? AND status='JOINING' RETURNING joined_at
+                """)
+                .param(id)
+                .query((row, n) -> row.getTimestamp(1).toInstant())
+                .optional()
+                .orElseThrow(ACC_SIGNUP_PROOF_INVALID::failure);
         migrations.onSignup(id, phone, now);
         String code = data.randomToken(24), codeId = numbers.next();
         long version = data.version("recovery");
