@@ -1,6 +1,7 @@
 package com.moduta.integration.infra;
 
 import com.moduta.integration.application.RecoverMember;
+import com.moduta.integration.application.WaitingChecks;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Component;
 public class MemberExpirySchedule {
     private final JdbcClient db;
     private final RecoverMember recovery;
+    private final WaitingChecks waiting;
 
     @Scheduled(cron = "0 30 2 * * *", zone = "Asia/Seoul")
     @SchedulerLock(name = "F-ITG-15-expiry", lockAtMostFor = "PT6H")
@@ -47,12 +49,6 @@ public class MemberExpirySchedule {
         var day = now.toLocalTime().isBefore(java.time.LocalTime.of(2, 30))
                 ? now.toLocalDate().minusDays(1)
                 : now.toLocalDate();
-        for (String id : recovery.dueWaiting(day)) {
-            try {
-                recovery.checkWaiting(id);
-            } catch (RuntimeException e) {
-                log.warn("가입 대기 재확인 보류 유형={}", e.getClass().getSimpleName());
-            }
-        }
+        waiting.execute(day);
     }
 }

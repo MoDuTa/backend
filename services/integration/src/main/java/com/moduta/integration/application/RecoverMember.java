@@ -2,7 +2,6 @@ package com.moduta.integration.application;
 
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.integration.infra.MigrationAccountClient;
-import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -24,7 +23,7 @@ public class RecoverMember {
     private final TransactionTemplate tx;
     private final JsonMapper json;
 
-    private record Check(String request, String origin, String key, JsonNode original, OffsetDateTime version) {}
+    record Check(String request, String origin, String key, JsonNode original, OffsetDateTime version) {}
 
     private record Context(String user, OffsetDateTime version, boolean expired, boolean linked) {}
 
@@ -88,44 +87,11 @@ public class RecoverMember {
     }
 
     private Result verify(String request, @Nullable String user) {
-        return verify(request, user, false);
-    }
-
-    // 가장 최근의 해당 그룹 점검일과 마지막 정상 대조를 비교하므로 재기동 때 빠진 그룹도 찾는다.
-    public List<String> dueWaiting(LocalDate day) {
-        return db.sql("""
- with due as (
- select q.request_id,q.origin_id,q.finalized_at,q.waiting_checked_at,
- cast(:day as date)-mod(mod(hashtext(q.request_id)::bigint,7)*(-1)+14+(cast(:day as date)-date '1970-01-01'),7)::int as due_day
- from transfer_request q where q.purpose='ACCOUNT' and q.status='STORED' and q.account_result='WAITING'
- and (q.account_check_until is null or q.account_check_until<=now())
- )
- select d.request_id from due d join member_origin o using(origin_id)
- join tenant_state s on s.singleton_id=1
- where d.finalized_at+interval '24 hours'<=least(now(),(d.due_day+time '02:30') at time zone 'Asia/Seoul')
- and (d.waiting_checked_at is null or (d.waiting_checked_at at time zone 'Asia/Seoul')::date<d.due_day)
- and o.terminated_at is null and o.user_id is null and o.is_first_login_pending is true
- and s.status in ('READY','ACTIVE') and (s.service_opened_at is null or now()<s.service_opened_at+interval '3 years')
- and not coalesce(s.scheduled_status in ('PAUSED','ENDED') and s.scheduled_at<=now(),false)
- and exists(select from migration_member m join migration b using(migration_id)
- where m.origin_id=o.origin_id and b.is_current and b.revoked_at is null and b.status='VERIFIED'
- and m.status in ('KEEPING','WAITING') and m.transfer_refused_at is null)
- and not exists(select from migration_member h where h.origin_id=o.origin_id and (h.status='HELD' or h.transfer_refused_at is not null))
- and not exists(select from transfer_request x where x.origin_id=o.origin_id and x.purpose='MEMBER_CLOSE')
- order by d.due_day,d.request_id
- """).param("day", day).query(String.class).list();
-    }
-
-    public Result checkWaiting(String id) {
-        return verify(id, null, true);
-    }
-
-    private Result verify(String request, @Nullable String user, boolean daily) {
-        var claim = Objects.requireNonNull(tx.execute(t -> claim(request, user, daily)));
+        var claim = Objects.requireNonNull(tx.execute(t -> claim(request, user)));
         if (claim.isEmpty()) return Result.DEFERRED;
         var c = claim.get();
         try {
-            return fetchResult(c, user, daily);
+            return fetchResult(c, user);
         } finally {
             db.sql("update transfer_request set account_check_until=null where request_id=? and batch_key=?")
                     .params(c.request, c.key)
@@ -133,7 +99,7 @@ public class RecoverMember {
         }
     }
 
-    private Result fetchResult(Check c, @Nullable String user, boolean daily) {
+    private Result fetchResult(Check c, @Nullable String user) {
         var body = json.createObjectNode();
         c.original.path(0).properties().forEach(e -> body.set(e.getKey(), e.getValue()));
         body.putArray("members").add(c.original.path(1));
@@ -150,22 +116,10 @@ public class RecoverMember {
             if (!row.path(field)
                     .asString("")
                     .equals(c.original.path(1).path(field).asString(""))) return Result.DEFERRED;
-        return Objects.requireNonNull(tx.execute(t -> {
-            var result = finish(c, row, user);
-            if (daily
-                    && (result == Result.LINKED
-                            || "WAITING".equals(row.path("result").asString(""))
-                            || "HELD".equals(row.path("result").asString("")))) {
-                db.sql(
-                                "update transfer_request set waiting_checked_at=clock_timestamp() where request_id=? and batch_key=?")
-                        .params(c.request, c.key)
-                        .update();
-            }
-            return result;
-        }));
+        return Objects.requireNonNull(tx.execute(t -> finish(c, row, user)));
     }
 
-    private Optional<Check> claim(String request, @Nullable String user, boolean daily) {
+    private Optional<Check> claim(String request, @Nullable String user) {
         var origin = db.sql(
                         "select origin_id from transfer_request where request_id=? and purpose='ACCOUNT' and first_sent_at is not null and status in ('STORED','HELD','REJECTED','UNKNOWN','PROCESSING')")
                 .param(request)
@@ -173,19 +127,7 @@ public class RecoverMember {
                 .optional();
         if (origin.isEmpty()) return Optional.empty();
         var state = lock(origin.get());
-        if (state.isEmpty() || state.get().linked || (user == null && !daily && !state.get().expired))
-            return Optional.empty();
-        if (daily
-                && (state.get().expired
-                        || !state.get().user.isEmpty()
-                        || !db.sql("""
- select exists(select from tenant_state t join member_origin o on o.origin_id=? join transfer_request q using(origin_id)
- where t.status in ('READY','ACTIVE') and o.is_first_login_pending and q.request_id=? and q.status='STORED' and q.account_result='WAITING'
- and q.finalized_at<=now()-interval '24 hours' and not exists(select from migration_member m where m.origin_id=o.origin_id and (m.status='HELD' or m.transfer_refused_at is not null)))
- """)
-                                .params(origin.get(), request)
-                                .query(Boolean.class)
-                                .single())) return Optional.empty();
+        if (state.isEmpty() || state.get().linked || (user == null && !state.get().expired)) return Optional.empty();
         var stored = db.sql(
                         "select request_data::text from temporary_record where request_id=? and request_data is not null")
                 .param(request)
@@ -202,7 +144,7 @@ public class RecoverMember {
                         .params(key, request)
                         .update()
                 != 1) return Optional.empty();
-        if (user == null && !daily)
+        if (user == null)
             db.sql(
                             "update member_origin set purge_check_started_at=coalesce(purge_check_started_at,clock_timestamp()),purge_login_verified=false where origin_id=?")
                     .param(origin.get())
@@ -211,7 +153,7 @@ public class RecoverMember {
                 request, origin.get(), key, original, lock(origin.get()).orElseThrow().version));
     }
 
-    private Result finish(Check c, JsonNode row, @Nullable String user) {
+    Result finish(Check c, JsonNode row, @Nullable String user) {
         var current = lock(c.origin);
         if (current.isEmpty()
                 || current.get().linked

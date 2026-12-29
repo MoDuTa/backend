@@ -16,12 +16,16 @@ import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
 @SpringBootTest(properties = "moduta.migration.guidance-expiry.ORG=2099-01-01T00:00:00Z")
+@org.springframework.context.annotation.Import(RecoverMemberTest.LockConfig.class)
 class RecoverMemberTest {
     @Autowired
     JdbcClient db;
 
     @Autowired
     RecoverMember recover;
+
+    @Autowired
+    WaitingChecks waiting;
 
     @Autowired
     ConfirmWithdrawal withdraw;
@@ -52,7 +56,7 @@ class RecoverMemberTest {
                 .update();
         db.sql("""
  insert into temporary_record(record_id,file_id,line_no,member_id,request_id,account_ref,request_data)
- values('t','f',2,'m','r','ref','[{"migrationRef":"roster"},{"accountRequestId":"r","sourceSystemId":"SOURCE","legacyMemberId":"001","memberDataRef":"ref"}]')
+ values('t','f',2,'m','r','ref','[{"migrationRef":"roster","serviceName":"service","legacyOrgId":"ORG","sourceVersion":"roster","closureRef":"closure","closureConfirmedAt":"2026-01-01T00:00:00Z"},{"accountRequestId":"r","sourceSystemId":"SOURCE","legacyMemberId":"001","memberDataRef":"ref"}]')
  """).update();
     }
 
@@ -217,29 +221,29 @@ class RecoverMemberTest {
     void dailyGroup() {
         var day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
         db.sql("update member_origin set is_first_login_pending=true").update();
-        assertThat(recover.dueWaiting(day)).isEmpty();
+        assertThat(waiting.dueWaiting(day)).isEmpty();
         db.sql(
                         "update transfer_request set first_sent_at=now()-interval '10 days',responded_at=now()-interval '10 days',finalized_at=now()-interval '10 days'")
                 .update();
-        assertThat(recover.dueWaiting(day)).containsExactly("r");
+        assertThat(waiting.dueWaiting(day)).containsExactly("r");
         when(client.members(anyString(), any())).thenAnswer(i -> {
-            assertThat(recover.dueWaiting(day)).isEmpty();
-            assertThat(recover.checkWaiting("r")).isEqualTo(RecoverMember.Result.DEFERRED);
+            assertThat(waiting.dueWaiting(day)).isEmpty();
+            waiting.execute(day);
             return response("HELD", "SOURCE_UNAVAILABLE");
         });
-        recover.checkWaiting("r");
+        waiting.execute(day);
         verify(client).members(anyString(), any());
-        assertThat(recover.dueWaiting(day)).isEmpty();
+        assertThat(waiting.dueWaiting(day)).isEmpty();
         assertThat(db.sql("select status from migration_member")
                         .query(String.class)
                         .single())
                 .isEqualTo("KEEPING");
         db.sql("update transfer_request set waiting_checked_at=now()-interval '8 days'")
                 .update();
-        assertThat(recover.dueWaiting(day)).containsExactly("r");
+        assertThat(waiting.dueWaiting(day)).containsExactly("r");
         opened();
-        assertThat(recover.dueWaiting(day)).isEmpty();
-        assertThat(recover.checkWaiting("r")).isEqualTo(RecoverMember.Result.DEFERRED);
+        assertThat(waiting.dueWaiting(day)).isEmpty();
+        waiting.execute(day);
         verifyNoMoreInteractions(client);
     }
 
@@ -270,5 +274,202 @@ class RecoverMemberTest {
                         .single())
                 .isEqualTo("r");
         verifyNoInteractions(client);
+    }
+
+    private final java.time.LocalDate day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+
+    private void seed(int count) {
+        seed(count, day);
+    }
+
+    private void seed(int count, java.time.LocalDate group) {
+        db.sql("""
+ insert into member_origin(origin_id,source_system_id,legacy_member_id,is_first_login_pending)
+ select 'x'||n,'SOURCE','x'||n,true from generate_series(1,20000) n
+ where mod(mod(hashtext('x'||n)::bigint,7)+7,7)=mod(cast(? as date)-date '1970-01-01',7) limit ?
+ """).params(group, count).update();
+        db.sql(
+                        "insert into migration_member(member_id,migration_id,origin_id,status) select origin_id,'roster',origin_id,'KEEPING' from member_origin where origin_id like 'x%' and origin_id not in (select origin_id from migration_member)")
+                .update();
+        db.sql("""
+ insert into transfer_request(request_id,member_id,origin_id,purpose,request_hash,status,first_sent_at,attempt_no,batch_key,responded_at,account_result,finalized_at)
+ select member_id,member_id,origin_id,'ACCOUNT',repeat('a',64),'STORED',now()-interval '10 days',1,'initial',now()-interval '10 days','WAITING',now()-interval '10 days' from migration_member where member_id like 'x%' and member_id not in (select member_id from temporary_record where member_id is not null)
+ """).update();
+        db.sql("""
+ insert into temporary_record(record_id,file_id,line_no,member_id,request_id,account_ref,request_data)
+ select member_id,'f',row_number() over()+(select max(line_no) from temporary_record),member_id,member_id,member_id,jsonb_build_array((select request_data->0 from temporary_record where record_id='t'),
+ jsonb_build_object('accountRequestId',member_id,'sourceSystemId','SOURCE','legacyMemberId',member_id,'memberDataRef',member_id))
+ from migration_member where member_id like 'x%' and member_id not in (select member_id from temporary_record where member_id is not null)
+ """).update();
+    }
+
+    private JsonNode replies(JsonNode body) {
+        var root = json.createObjectNode();
+        var rows = root.putObject("data").putArray("members");
+        for (var m : body.path("members")) {
+            var id = m.path("accountRequestId").asString();
+            rows.insertObject(0)
+                    .put("accountRequestId", id)
+                    .put("legacyMemberId", id)
+                    .put("sourceSystemId", "SOURCE")
+                    .put("result", "WAITING")
+                    .put("isFirstLoginPending", true);
+        }
+        return root;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {500, 501})
+    void batchLimit(int count) throws Exception {
+        seed(count);
+        var keys = new java.util.HashSet<String>();
+        var sizes = new java.util.ArrayList<Integer>();
+        var seen = new java.util.HashSet<String>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            assertThat(
+                            org.springframework.transaction.support.TransactionSynchronizationManager
+                                    .isActualTransactionActive())
+                    .isFalse();
+            assertThat(keys.add(i.getArgument(0))).isTrue();
+            JsonNode body = i.getArgument(1);
+            sizes.add(body.path("members").size());
+            for (var m : body.path("members"))
+                assertThat(seen.add(m.path("accountRequestId").asString())).isTrue();
+            if (count == 500) {
+                try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                    pool.submit(() -> waiting.execute(day)).get(10, java.util.concurrent.TimeUnit.SECONDS);
+                }
+            }
+            return replies(body);
+        });
+        waiting.execute(day);
+        assertThat(sizes).isEqualTo(count == 500 ? java.util.List.of(500) : java.util.List.of(500, 1));
+        assertThat(seen).hasSize(count);
+        assertThat(waiting.dueWaiting(day)).isEmpty();
+    }
+
+    @Test
+    void partialResults() {
+        seed(8);
+        var ids = waiting.dueWaiting(day);
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            var result = replies(i.getArgument(1));
+            var rows =
+                    (tools.jackson.databind.node.ArrayNode) result.path("data").path("members");
+            rows.remove(7);
+            rows.add(rows.path(6));
+            ((tools.jackson.databind.node.ObjectNode) rows.path(5)).put("legacyMemberId", "other");
+            for (int k = 0; k < 5; k++) {
+                var row = (tools.jackson.databind.node.ObjectNode) rows.path(k);
+                row.put("result", "LINKED")
+                        .put("userId", "u" + row.path("accountRequestId").asString())
+                        .put("isFirstLoginPending", false)
+                        .put("firstLoginCompletedAt", k == 4 ? "bad" : "2026-12-01T00:00:00Z");
+            }
+            db.sql(
+                            "update member_origin set user_id='winner',is_first_login_pending=false,first_login_completed_at=now() where origin_id=?")
+                    .param(ids.get(4))
+                    .update();
+            db.sql("update migration_member set status='HELD',hold_reason='ITG_PASS_REQUIRED' where member_id=?")
+                    .param(ids.get(5))
+                    .update();
+            withdraw.execute(json.readTree(
+                    "{\"userId\":\"withdrawn\",\"withdrawalRequestId\":\"w\",\"confirmedAt\":\"2026-12-01T00:00:00Z\",\"accountRequestIds\":[\""
+                            + ids.get(6) + "\"]}"));
+            return result;
+        });
+        waiting.execute(day);
+        assertThat(waiting.dueWaiting(day)).containsExactlyElementsOf(ids.subList(0, 4));
+        assertThat(db.sql("select user_id from member_origin where user_id is not null and user_id<>'withdrawn'")
+                        .query(String.class)
+                        .list())
+                .containsExactlyInAnyOrder("winner", "u" + ids.getLast());
+    }
+
+    @Test
+    void isolationAndRetry() {
+        seed(5);
+        var ids = waiting.dueWaiting(day);
+        db.sql(
+                        "update temporary_record set request_data=jsonb_set(request_data,'{0,serviceName}',to_jsonb('other'::text)) where request_id=?")
+                .param(ids.get(0))
+                .update();
+        db.sql(
+                        "update temporary_record set request_data=jsonb_set(request_data,'{0,legacyOrgId}',to_jsonb('OTHER'::text)) where request_id=?")
+                .param(ids.get(1))
+                .update();
+        db.sql(
+                        "update temporary_record set request_data=jsonb_set(request_data,'{0,sourceVersion}',to_jsonb('old'::text)) where request_id=?")
+                .param(ids.get(2))
+                .update();
+        db.sql(
+                        "update temporary_record set request_data=jsonb_set(request_data,'{1,memberDataRef}',to_jsonb('s3://bucket/002/account/members'::text)),account_ref='s3://bucket/002/account/members' where request_id=?")
+                .param(ids.get(3))
+                .update();
+        when(client.members(anyString(), any()))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("timeout"))
+                .thenAnswer(i -> {
+                    JsonNode body = i.getArgument(1);
+                    assertThat(body.path("members").size()).isOne();
+                    return replies(body);
+                });
+        waiting.execute(day);
+        assertThat(waiting.dueWaiting(day)).containsExactly(ids.getFirst());
+        waiting.execute(day);
+        assertThat(waiting.dueWaiting(day)).isEmpty();
+        verify(client, times(3)).members(anyString(), any());
+    }
+
+    @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods = false)
+    @net.javacrumbs.shedlock.spring.annotation.EnableSchedulerLock(defaultLockAtMostFor = "PT6H")
+    static class LockConfig {
+        @org.springframework.context.annotation.Bean
+        net.javacrumbs.shedlock.core.LockProvider lockProvider(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+            return new net.javacrumbs.shedlock.provider.jdbctemplate.JdbcTemplateLockProvider(
+                    net.javacrumbs.shedlock.provider.jdbctemplate.JdbcTemplateLockProvider.Configuration.builder()
+                            .withJdbcTemplate(jdbc)
+                            .usingDbTime()
+                            .build());
+        }
+    }
+
+    @Autowired
+    com.moduta.integration.infra.MemberExpirySchedule schedule;
+
+    @Test
+    void catchUpAndScheduledRunShareRegionLock() {
+        seed(501);
+        var sizes = new java.util.concurrent.CopyOnWriteArrayList<Integer>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(1);
+            sizes.add(body.path("members").size());
+            if (sizes.size() == 1) {
+                try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                    pool.submit(schedule::execute).get(10, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                assertThat(sizes).containsExactly(500);
+            }
+            return replies(body);
+        });
+        schedule.catchUp();
+        assertThat(sizes).containsExactly(500, 1);
+        verify(client, times(2)).members(anyString(), any());
+    }
+
+    @Test
+    void missingGroupFirst() {
+        seed(1, day.minusDays(2));
+        var missed = waiting.dueWaiting(day).getFirst();
+        seed(1);
+        var order = new java.util.ArrayList<String>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(1);
+            assertThat(body.path("members").size()).isOne();
+            order.add(body.path("members").path(0).path("accountRequestId").asString());
+            return replies(body);
+        });
+        waiting.execute(day);
+        waiting.execute(day);
+        assertThat(order).hasSize(2).doesNotHaveDuplicates().startsWith(missed);
     }
 }
