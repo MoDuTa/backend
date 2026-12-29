@@ -1754,7 +1754,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_ride_fee` | `(fee_revision IS NULL OR fee_revision >= 1) AND (fee_amount IS NULL OR fee_amount >= 0) AND (legacy_fee_unit IS NULL OR (fee_amount IS NOT NULL AND fee_revision IS NULL)) AND (fee_revision IS NULL OR fee_amount IS NOT NULL)` | 차수가 있으면 요금이 있고, 이관 대여의 요금에는 차수가 없음 | D-RNT-129 |
 | CHECK | `ck_ride_id` | `left(ride_id, 3) = tenant_id` | 번호 앞자리와 지자체 번호가 같음 | D-RNT-68 |
 | CHECK | `ck_ride_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
-| INDEX | `ix_ride_user` | `(user_id, started_at DESC) WHERE is_end_received` | 시민의 이용 내역 목록(기본 3개월, 최대 1년, 20건(안)씩) | F-RNT-11, D-RNT-38 |
+| INDEX | `ix_ride_user` | `(user_id, started_at DESC) WHERE is_end_received` | 시민의 이용 내역 목록(기본 3개월, 한 번에 최대 1년, 20건(안)씩) | F-RNT-11, D-RNT-38 |
 | INDEX | `ix_ride_tenant` | `(tenant_id, started_at DESC) WHERE is_detail_preserved` | 철거된 지자체의 관리자 대여·반납 내역 조회 | F-RNT-12, D-RNT-59 |
 | INDEX | `ix_ride_retention` | `(retention_until) WHERE retention_until IS NOT NULL` | 보존 만료 정리 | D-RNT-153 |
 
@@ -1785,6 +1785,8 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | 탈퇴 확정(EV-ACC-04) | `user_slot` 행을 `SELECT … FOR UPDATE`로 잡은 뒤 `withdrawal_lock`과 `ride_history`를 바꿈 |
 
 나중에 잡은 쪽은 앞 트랜잭션이 커밋한 결과를 봅니다. 잠금을 잡은 뒤의 조회와 갱신은 별도 문장이어야 하고, 격리 수준은 기본값(READ COMMITTED)입니다. `FOR KEY SHARE`는 자리 잡기와 해제의 갱신을 막지 않으므로, 보존하는 동안에도 그 회원은 다른 지역에서 대여할 수 있습니다.
+
+종료한 지 1년이 지났다고 행을 지우거나 값을 비우지 않습니다. 시민 목록에서 1년이 지난 대여는 `fee_amount`가 1 이상이고 `ended_at`부터 5년이 지나지 않은 행만 조회 조건으로 고르고, 자전거·대여소·종료 사유는 응답에서 비웁니다. 1년이 지나지 않은 대여에는 이 조건을 걸지 않습니다(D-RNT-197).
 
 ### 3.41 ride_fee_history
 
@@ -1930,7 +1932,7 @@ rental이 다른 서비스에 주는 값
 | `withdrawal_done` | 탈퇴 확정 뒤 이용자 데이터 보존 기간 | — | D-RNT-35 |
 | 중앙 `user_slot`, `withdrawal_lock` | 탈퇴 확정 뒤 이용자 데이터 보존 기간 | 탈퇴 잠금은 보존 기간까지 유지 | D-RNT-35 |
 | 중앙 `slot_release`, `rental_fee_state` | 해제·반영 시각부터 1년(안). 막는 요금이 남은 행은 기간과 관계없이 둠 | — | D-RNT-126 |
-| 중앙 `ride_history`, `ride_fee_history`, `ride_report_history` | 종료 시각부터 5년(안). 철거 전 보존분은 원본의 남은 기간을 승계(`retention_until`) | 탈퇴 확정 때 `user_id`를 NULL로 바꾸고 보존 만료까지 둠 | D-RNT-153 |
+| 중앙 `ride_history`, `ride_fee_history`, `ride_report_history` | 종료 시각부터 5년(안). 철거 전 보존분은 원본의 남은 기간을 승계(`retention_until`) | 탈퇴 확정 때 `user_id`를 NULL로 바꾸고 보존 만료까지 둠. 시민에게는 1년이 지나면 요금이 1원 이상인 것만 5년까지 보여 주므로(D-RNT-197), 이 기간을 줄이면 표시 기간도 함께 고침 | D-RNT-153·197 |
 | 중앙 `handover_verification` | 계속 둠 | 철거 증빙 | D-RNT-153 |
 | `outbox_event` | 공통 규격 10장 | 공통 규격 10장 | 규격 10장 |
 

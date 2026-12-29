@@ -371,7 +371,7 @@ CREATE INDEX ix_feestate_user ON rental_fee_state (user_id)
 CREATE INDEX ix_wlock_confirmed ON withdrawal_lock (user_id)
     WHERE status = 'CONFIRMED';  -- 탈퇴가 확정된 회원인지 확인. 그 뒤의 이관 대여 저장을 넣지 않음
 CREATE INDEX ix_ride_user ON ride_history (user_id, started_at DESC)
-    WHERE is_end_received;  -- 시민의 이용 내역 목록(기본 3개월, 최대 1년, 20건(안)씩)
+    WHERE is_end_received;  -- 시민의 이용 내역 목록(기본 3개월, 한 번에 최대 1년, 20건(안)씩)
 CREATE INDEX ix_ride_tenant ON ride_history (tenant_id, started_at DESC)
     WHERE is_detail_preserved;  -- 철거된 지자체의 관리자 대여·반납 내역 조회
 CREATE INDEX ix_ride_retention ON ride_history (retention_until)
