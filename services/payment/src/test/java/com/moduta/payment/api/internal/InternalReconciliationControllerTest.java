@@ -298,7 +298,6 @@ class InternalReconciliationControllerTest {
     }
 
     private static void rejected(ResultActions response, int status, String code) throws Exception {
-        response.andExpect(status().is(status))
-                .andExpect(jsonPath("$.code").value(code));
+        response.andExpect(status().is(status)).andExpect(jsonPath("$.code").value(code));
     }
 }
