@@ -392,4 +392,19 @@ class TransferRightsTest {
             verify(billing).send(anyString(), any());
         }
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"2022-01-01,0", "2019-01-01,100"})
+    void oldRental(String day, String fee) {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at='2026-01-01T00:00Z'")
+                .update();
+        item("RENTAL", """
+{"bikeNo":"001-000001","rentStationId":"start","returnStationId":"end","startedAt":"2018-01-01T00:00:00Z","endedAt":"%sT01:00:00Z","endReason":"RETURNED","legacyFee":"%s","legacyFeeUnit":"KRW"}
+""".formatted(day, fee));
+        transfer.execute("user");
+        assertThat(db.sql("select count(*) from migration_item where status='EXCLUDED' and reason_code='OLD_RENTAL'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
 }

@@ -204,6 +204,23 @@ public class TransferRights {
                 .params(item.item, item.kind)
                 .query(String.class)
                 .optional();
+        if (old.isEmpty() && item.kind.equals("RENTAL")) {
+            String fee = item.values.path("legacyFee").asString("");
+            boolean missing = fee.isBlank();
+            if (missing
+                    || db.sql("""
+select returned_on < (opened - interval '5 years')::date or (returned_on < (opened - interval '1 year')::date and ?)
+from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returned_on,(service_opened_at at time zone 'Asia/Seoul')::date opened from tenant_state where singleton_id=1) dates
+""")
+                            .params(fee.matches("0+"), value(item.values, "endedAt"))
+                            .query(Boolean.class)
+                            .single()) {
+                db.sql("update migration_item set status='EXCLUDED',reason_code=? where import_item_id=?")
+                        .params(missing ? "MISSING_FARE" : "OLD_RENTAL", id)
+                        .update();
+                return Optional.empty();
+            }
+        }
         String request = old.orElseGet(() -> numbers.nextUuid().toString());
         JsonNode body = payload(item, request);
         String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
