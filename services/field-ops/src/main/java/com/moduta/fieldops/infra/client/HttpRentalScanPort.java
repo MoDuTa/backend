@@ -2,7 +2,9 @@ package com.moduta.fieldops.infra.client;
 
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.fieldops.application.port.RentalScanPort;
+import com.moduta.fieldops.infra.client.RentalHttpClient.CenterIntakeBody;
 import com.moduta.fieldops.infra.client.RentalHttpClient.FaultBody;
+import com.moduta.fieldops.infra.client.RentalHttpClient.RecoveryFailureBody;
 import com.moduta.fieldops.infra.client.RentalHttpClient.ScanBody;
 import java.time.ZoneOffset;
 import java.util.function.Supplier;
@@ -12,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
-/** F-FOP-07·11 지역 rental 현장 작업 반영(API-RNT-34·37) 구현. */
+/** F-FOP-07·08·11 지역 rental 현장 작업 반영(API-RNT-34·35·36·37) 구현. */
 @Component
 @RequiredArgsConstructor
 @Slf4j
@@ -50,6 +52,52 @@ class HttpRentalScanPort implements RentalScanPort {
     }
 
     @Override
+    public @Nullable IntakeReply applyCenterIntake(IntakeCall call, boolean retryOnce) {
+        var body = new CenterIntakeBody(
+                call.intakeId(),
+                call.taskTenantId(),
+                call.centerId(),
+                call.intakeAt().withOffsetSameInstant(KST).toString());
+        JsonNode data = invoke(
+                "API-RNT-35",
+                call.intakeId(),
+                () -> client.applyCenterIntake(call.bikeNo(), call.intakeId(), body),
+                retryOnce);
+        if (data == null) {
+            return null;
+        }
+        String result = text(data, "result");
+        if (result == null) {
+            log.error("rental API-RNT-35 응답에 result가 없습니다 intakeId={}", call.intakeId());
+            return null;
+        }
+        return new IntakeReply(result, text(data, "rejectCode"));
+    }
+
+    @Override
+    public @Nullable RecoveryFailureReply reportRecoveryFailure(RecoveryFailureCall call, boolean retryOnce) {
+        var body = new RecoveryFailureBody(
+                call.failureReportId(),
+                call.taskId(),
+                call.taskTenantId(),
+                call.reportedAt().withOffsetSameInstant(KST).toString());
+        JsonNode data = invoke(
+                "API-RNT-36",
+                call.failureReportId(),
+                () -> client.reportRecoveryFailure(call.bikeNo(), call.failureReportId(), body),
+                retryOnce);
+        if (data == null) {
+            return null;
+        }
+        String result = text(data, "result");
+        if (result == null) {
+            log.error("rental API-RNT-36 응답에 result가 없습니다 failureReportId={}", call.failureReportId());
+            return null;
+        }
+        return new RecoveryFailureReply(result, text(data, "rejectCode"));
+    }
+
+    @Override
     public @Nullable FaultReply reportFault(FaultCall call, boolean retryOnce) {
         var body = new FaultBody(
                 call.scanId(),
@@ -71,13 +119,13 @@ class HttpRentalScanPort implements RentalScanPort {
     }
 
     private @Nullable JsonNode invoke(
-            String apiName, String scanId, Supplier<@Nullable JsonNode> call, boolean retryOnce) {
+            String apiName, String requestKey, Supplier<@Nullable JsonNode> call, boolean retryOnce) {
         int maxAttempts = retryOnce ? 2 : 1;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
                 JsonNode response = call.get();
                 if (response == null || !response.path("data").isObject()) {
-                    log.warn("rental {} 응답 형식 오류 scanId={} attempt={}", apiName, scanId, attempt);
+                    log.warn("rental {} 응답 형식 오류 key={} attempt={}", apiName, requestKey, attempt);
                     if (attempt >= maxAttempts) {
                         return null;
                     }
@@ -89,22 +137,22 @@ class HttpRentalScanPort implements RentalScanPort {
                 if (status != null && status >= 400 && status < 500) {
                     // API 명세서 3.4: 400 RNT_INVALID_REQUEST, 409 RNT_REQUEST_CONFLICT는 처리 중 유지 후 오류 기록
                     log.error(
-                            "rental {} 4xx 응답으로 스캔 처리 중 유지 scanId={} status={} code={}",
+                            "rental {} 4xx 응답으로 처리 중 유지 key={} status={} code={}",
                             apiName,
-                            scanId,
+                            requestKey,
                             status,
                             ex.getCode());
                     return null;
                 }
-                log.warn("rental {} 무응답·일시 오류 scanId={} attempt={} status={}", apiName, scanId, attempt, status);
+                log.warn("rental {} 무응답·일시 오류 key={} attempt={} status={}", apiName, requestKey, attempt, status);
                 if (attempt >= maxAttempts) {
                     return null;
                 }
             } catch (RuntimeException ex) {
                 log.warn(
-                        "rental {} 호출 예외 scanId={} attempt={} type={}",
+                        "rental {} 호출 예외 key={} attempt={} type={}",
                         apiName,
-                        scanId,
+                        requestKey,
                         attempt,
                         ex.getClass().getSimpleName());
                 if (attempt >= maxAttempts) {

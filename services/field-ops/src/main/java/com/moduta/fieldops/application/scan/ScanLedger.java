@@ -10,15 +10,19 @@ import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_LOAD_LIMIT_EXCEED
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_OTHER_VISIT_WORKING;
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_SCAN_KEY_CONFLICT;
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_SESSION_NOT_ACTIVE;
+import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_TASK_BIKE_NOT_FOUND;
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_VISIT_CANCELED;
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_VISIT_NOT_FOUND;
 
 import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.fieldops.application.port.CenterIntakeEvents;
 import com.moduta.fieldops.application.port.RelocationEvents;
 import com.moduta.fieldops.application.port.RelocationEvents.Completed;
 import com.moduta.fieldops.application.port.RentalScanPort.FaultReply;
+import com.moduta.fieldops.application.port.RentalScanPort.IntakeReply;
 import com.moduta.fieldops.application.port.RentalScanPort.ScanReply;
 import com.moduta.fieldops.application.scan.dto.ScanCommand;
 import com.moduta.fieldops.application.scan.dto.ScanResult;
@@ -36,7 +40,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/** S1·F-FOP-07·F-FOP-11 QR 스캔 선저장·멱등 검증·조건부 정리 원장. */
+/** S1·F-FOP-07·F-FOP-08·F-FOP-11 QR 스캔 선저장·멱등 검증·조건부 정리 원장. */
 @Component
 @RequiredArgsConstructor
 public class ScanLedger {
@@ -48,13 +52,23 @@ public class ScanLedger {
     private static final BigDecimal MAX_LAT = BigDecimal.valueOf(90);
     private static final BigDecimal MIN_LON = BigDecimal.valueOf(-180);
     private static final BigDecimal MAX_LON = BigDecimal.valueOf(180);
-    private static final Set<String> SUPPORTED_RECONCILE_TYPES =
-            Set.of("NORMAL_COLLECT", "NORMAL_DEPLOY", "FIRST_DOCK", "CENTER_LOAD", "CENTER_UNLOAD", "FAULT_FOUND");
+    private static final Set<String> SUPPORTED_RECONCILE_TYPES = Set.of(
+            "NORMAL_COLLECT",
+            "NORMAL_DEPLOY",
+            "FIRST_DOCK",
+            "RECOVER",
+            "CENTER_LOAD",
+            "CENTER_UNLOAD",
+            "CENTER_INTAKE",
+            "DIRECT_INTAKE",
+            "FAULT_FOUND");
 
     private final JdbcClient jdbc;
     private final DeploymentNames names;
     private final DatabaseTime dbTime;
+    private final BusinessNumbers numbers;
     private final RelocationEvents relocationEvents;
+    private final CenterIntakeEvents centerIntakeEvents;
 
     public record PendingScan(
             String scanId,
@@ -65,6 +79,7 @@ public class ScanLedger {
             @Nullable String taskId,
             @Nullable String stationId,
             @Nullable String centerId,
+            @Nullable String intakeId,
             @Nullable String faultNote,
             OffsetDateTime scannedAt) {}
 
@@ -157,8 +172,18 @@ public class ScanLedger {
                     throw new BusinessException(FOP_INVALID_INPUT);
                 }
             }
-            case "CENTER_LOAD", "CENTER_UNLOAD" -> {
+            case "RECOVER" -> {
+                if (isBlank(cmd.visitId()) || cmd.centerId() != null) {
+                    throw new BusinessException(FOP_INVALID_INPUT);
+                }
+            }
+            case "CENTER_LOAD", "CENTER_UNLOAD", "CENTER_INTAKE" -> {
                 if (isBlank(cmd.visitId()) || isBlank(cmd.centerId()) || cmd.stationId() != null) {
+                    throw new BusinessException(FOP_INVALID_INPUT);
+                }
+            }
+            case "DIRECT_INTAKE" -> {
+                if (cmd.visitId() != null || isBlank(cmd.centerId()) || cmd.stationId() != null) {
                     throw new BusinessException(FOP_INVALID_INPUT);
                 }
             }
@@ -175,7 +200,7 @@ public class ScanLedger {
         }
     }
 
-    /** Tx1: 멱등 키 확인, 선저장 전 검증, 적재 선점, PROCESSING 스캔 삽입. */
+    /** Tx1: 멱등 키 확인, 선저장 전 검증, 적재 선점, 입고 번호 선발급, PROCESSING 스캔 삽입. */
     public Prepared prepare(ScanCommand cmd) {
         String normalizedFaultNote =
                 cmd.faultNote() == null ? null : cmd.faultNote().trim();
@@ -200,7 +225,10 @@ public class ScanLedger {
             throw new BusinessException(FOP_SESSION_NOT_ACTIVE);
         }
 
-        if (("CENTER_LOAD".equals(cmd.scanType()) || "CENTER_UNLOAD".equals(cmd.scanType()))
+        if (("CENTER_LOAD".equals(cmd.scanType())
+                        || "CENTER_UNLOAD".equals(cmd.scanType())
+                        || "CENTER_INTAKE".equals(cmd.scanType())
+                        || "DIRECT_INTAKE".equals(cmd.scanType()))
                 && !Objects.equals(driver.centerId(), cmd.centerId())) {
             throw new BusinessException(FOP_CENTER_MISMATCH);
         }
@@ -265,33 +293,44 @@ public class ScanLedger {
                 throw new BusinessException(FOP_OTHER_VISIT_WORKING);
             }
             // 미배치 최초 거치는 트럭에 실려 있는 자전거(carried_bike)에 허용하지 않는다(F-FOP-07 A1-1).
-            CarriedRow carried = jdbc.sql("""
-                    select driver_id, load_type
-                      from carried_bike
-                     where bike_no = ?
-                    """)
-                    .param(cmd.bikeNo())
-                    .query(CarriedRow.class)
-                    .optional()
-                    .orElse(null);
+            CarriedRow carried = findCarriedBike(cmd.bikeNo());
             if (carried != null) {
                 if ("BROKEN".equals(carried.loadType())) {
                     throw new BusinessException(FOP_BROKEN_BIKE_NOT_DEPLOYABLE);
                 }
                 throw new BusinessException(FOP_INVALID_INPUT);
             }
+        } else if ("DIRECT_INTAKE".equals(cmd.scanType())) {
+            boolean otherWorking = jdbc.sql("""
+                    select exists (
+                        select 1
+                          from visit
+                         where driver_id = :driverId
+                           and status = 'WORKING'
+                           and place_type <> 'CENTER'
+                    ) or exists (
+                        select 1
+                          from scan
+                         where driver_id = :driverId
+                           and status = 'PROCESSING'
+                           and visit_id is not null
+                           and center_id is null
+                    )
+                    """)
+                    .param("driverId", cmd.driverId())
+                    .query(Boolean.class)
+                    .single();
+            if (otherWorking) {
+                throw new BusinessException(FOP_OTHER_VISIT_WORKING);
+            }
+            // API-RNT-35는 운송 중과 미배치(점검)를 구분하지 않으므로 트럭 적재 자전거는 DIRECT_INTAKE를 선차단한다.
+            if (findCarriedBike(cmd.bikeNo()) != null) {
+                throw new BusinessException(FOP_INVALID_INPUT);
+            }
         }
 
         if ("NORMAL_DEPLOY".equals(cmd.scanType()) || "CENTER_UNLOAD".equals(cmd.scanType())) {
-            CarriedRow carried = jdbc.sql("""
-                    select driver_id, load_type
-                      from carried_bike
-                     where bike_no = ?
-                    """)
-                    .param(cmd.bikeNo())
-                    .query(CarriedRow.class)
-                    .optional()
-                    .orElse(null);
+            CarriedRow carried = findCarriedBike(cmd.bikeNo());
             if (carried == null || !cmd.driverId().equals(carried.driverId())) {
                 throw new BusinessException(FOP_BIKE_NOT_CARRIED);
             }
@@ -301,6 +340,16 @@ public class ScanLedger {
                 }
                 throw new BusinessException(FOP_BIKE_NOT_CARRIED);
             }
+        } else if ("CENTER_INTAKE".equals(cmd.scanType())) {
+            CarriedRow carried = findCarriedBike(cmd.bikeNo());
+            if (carried == null || !cmd.driverId().equals(carried.driverId()) || !"BROKEN".equals(carried.loadType())) {
+                throw new BusinessException(FOP_BIKE_NOT_CARRIED);
+            }
+        }
+
+        String taskId = resolveTaskId(cmd);
+        if ("RECOVER".equals(cmd.scanType()) && taskId == null) {
+            throw new BusinessException(FOP_TASK_BIKE_NOT_FOUND);
         }
 
         boolean bikePending =
@@ -314,8 +363,37 @@ public class ScanLedger {
         if (bikePending) {
             throw new BusinessException(FOP_BIKE_SCAN_PENDING);
         }
+        if ("RECOVER".equals(cmd.scanType())) {
+            boolean notFoundPending =
+                    jdbc.sql("""
+                    select exists (
+                        select 1
+                          from not_found_report
+                         where bike_no = ? and status = 'PROCESSING'
+                    )
+                    """).param(cmd.bikeNo()).query(Boolean.class).single();
+            if (notFoundPending) {
+                throw new BusinessException(FOP_BIKE_SCAN_PENDING);
+            }
+        }
+        boolean isIntake = "CENTER_INTAKE".equals(cmd.scanType()) || "DIRECT_INTAKE".equals(cmd.scanType());
+        if (isIntake) {
+            boolean intakePending =
+                    jdbc.sql("""
+                    select exists (
+                        select 1
+                          from intake
+                         where bike_no = ? and status = 'PROCESSING'
+                    )
+                    """).param(cmd.bikeNo()).query(Boolean.class).single();
+            if (intakePending) {
+                throw new BusinessException(FOP_BIKE_SCAN_PENDING);
+            }
+        }
 
-        boolean reservesLoad = "NORMAL_COLLECT".equals(cmd.scanType()) || "CENTER_LOAD".equals(cmd.scanType());
+        boolean reservesLoad = "NORMAL_COLLECT".equals(cmd.scanType())
+                || "CENTER_LOAD".equals(cmd.scanType())
+                || "RECOVER".equals(cmd.scanType());
         if (reservesLoad) {
             int reserved = jdbc.sql("""
                     update driver
@@ -328,17 +406,39 @@ public class ScanLedger {
             }
         }
 
-        String taskId = resolveTaskId(cmd);
+        String intakeId = null;
+        if (isIntake) {
+            intakeId = numbers.next();
+            String source = "CENTER_INTAKE".equals(cmd.scanType()) ? "DRIVER_UNLOAD" : "DIRECT";
+            try {
+                jdbc.sql("""
+                        insert into intake(intake_id, bike_no, center_id, source, status, driver_id)
+                        values (:intakeId, :bikeNo, :centerId, :source, 'PROCESSING', :driverId)
+                        """)
+                        .param("intakeId", intakeId)
+                        .param("bikeNo", cmd.bikeNo())
+                        .param("centerId", cmd.centerId())
+                        .param("source", source)
+                        .param("driverId", cmd.driverId())
+                        .update();
+            } catch (DataIntegrityViolationException ex) {
+                if (rootMessage(ex).contains("uq_intake_processing")) {
+                    throw new BusinessException(FOP_BIKE_SCAN_PENDING);
+                }
+                throw ex;
+            }
+        }
+
         OffsetDateTime scannedKst = cmd.scannedAt().withOffsetSameInstant(KST);
         try {
             jdbc.sql("""
                     insert into scan(
                         scan_id, driver_id, session_id, bike_no, scan_type, status,
-                        visit_id, task_id, station_id, center_id, fault_note,
+                        visit_id, task_id, station_id, center_id, intake_id, fault_note,
                         device_latitude, device_longitude, is_manual_place, scanned_at
                     ) values (
                         :scanId, :driverId, :sessionId, :bikeNo, :scanType, 'PROCESSING',
-                        :visitId, :taskId, :stationId, :centerId, :faultNote,
+                        :visitId, :taskId, :stationId, :centerId, :intakeId, :faultNote,
                         :lat, :lon, :manualPlace, :scannedAt
                     )
                     """)
@@ -351,6 +451,7 @@ public class ScanLedger {
                     .param("taskId", taskId, Types.VARCHAR)
                     .param("stationId", cmd.stationId(), Types.VARCHAR)
                     .param("centerId", cmd.centerId(), Types.VARCHAR)
+                    .param("intakeId", intakeId, Types.VARCHAR)
                     .param("faultNote", normalizedFaultNote, Types.VARCHAR)
                     .param("lat", cmd.deviceLatitude(), Types.NUMERIC)
                     .param("lon", cmd.deviceLongitude(), Types.NUMERIC)
@@ -377,6 +478,7 @@ public class ScanLedger {
                 taskId,
                 cmd.stationId(),
                 cmd.centerId(),
+                intakeId,
                 normalizedFaultNote,
                 scannedKst));
     }
@@ -397,7 +499,9 @@ public class ScanLedger {
         boolean confirmed = "APPLIED".equals(reply.result());
         String newStatus = confirmed ? "CONFIRMED" : "FAILED";
         String failCode = confirmed ? null : (reply.rejectCode() != null ? reply.rejectCode() : "REJECTED");
-        boolean isInspection = ("NORMAL_COLLECT".equals(scan.scanType()) && confirmed && reply.isInspection())
+        boolean isInspection = (("NORMAL_COLLECT".equals(scan.scanType()) || "RECOVER".equals(scan.scanType()))
+                        && confirmed
+                        && reply.isInspection())
                 || (!confirmed && "INSPECTION".equals(failCode));
         String loadType = null;
         if (confirmed) {
@@ -405,6 +509,8 @@ public class ScanLedger {
                 loadType = reply.isInspection() ? "BROKEN" : "NORMAL";
             } else if ("CENTER_LOAD".equals(scan.scanType())) {
                 loadType = "NORMAL";
+            } else if ("RECOVER".equals(scan.scanType())) {
+                loadType = "BROKEN";
             }
         }
         String rentalStationStatus = null;
@@ -441,6 +547,109 @@ public class ScanLedger {
         return currentResult(scanId, initial.driverId());
     }
 
+    /** Tx2: API-RNT-35 정비센터 입고 응답을 조건부 갱신으로 1회만 반영하고 EV-FOP-02를 기록한다. */
+    public ScanResult settleIntake(String scanId, IntakeReply reply, boolean incrementCheckCount) {
+        ScanRow initial = requireScan(scanId);
+        // 전역 잠금 순서: driver -> visit
+        var driver = requireLockedDriver(initial.driverId());
+        VisitRow visit = initial.visitId() == null ? null : lockVisit(initial.visitId(), initial.driverId());
+        ScanRow scan = requireScan(scanId);
+
+        if (!"PROCESSING".equals(scan.status())) {
+            return toScanResult(scan, driver, visit == null ? null : visit.status());
+        }
+
+        OffsetDateTime settledAt = dbTime.now().atOffset(KST);
+        boolean confirmed = "APPLIED".equals(reply.result());
+        String newStatus = confirmed ? "CONFIRMED" : "FAILED";
+        String failCode = confirmed ? null : (reply.rejectCode() != null ? reply.rejectCode() : "REJECTED");
+
+        int updated = jdbc.sql("""
+                update scan
+                   set status = :status,
+                       settled_at = :settledAt,
+                       fail_code = :failCode,
+                       check_count = check_count + :checkDelta
+                 where scan_id = :scanId
+                   and status = 'PROCESSING'
+                """)
+                .param("status", newStatus)
+                .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("failCode", failCode, Types.VARCHAR)
+                .param("checkDelta", incrementCheckCount ? 1 : 0)
+                .param("scanId", scanId)
+                .update();
+
+        if (updated == 1) {
+            String intakeId = Objects.requireNonNull(scan.intakeId());
+            String centerId = Objects.requireNonNull(scan.centerId());
+            int intakeUpdated = jdbc.sql("""
+                    update intake
+                       set status = :status,
+                           completed_at = :completedAt,
+                           fail_code = :failCode
+                     where intake_id = :intakeId
+                       and status = 'PROCESSING'
+                    """)
+                    .param("status", newStatus)
+                    .param("completedAt", confirmed ? settledAt : null, Types.TIMESTAMP_WITH_TIMEZONE)
+                    .param("failCode", failCode, Types.VARCHAR)
+                    .param("intakeId", intakeId)
+                    .update();
+
+            if (confirmed && intakeUpdated == 1) {
+                centerIntakeEvents.record(
+                        new CenterIntakeEvents.Completed(intakeId, scan.bikeNo(), centerId, settledAt));
+                if ("CENTER_INTAKE".equals(scan.scanType())) {
+                    int deleted = jdbc.sql("""
+                            delete from carried_bike
+                             where bike_no = :bikeNo and driver_id = :driverId
+                            """)
+                            .param("bikeNo", scan.bikeNo())
+                            .param("driverId", scan.driverId())
+                            .update();
+                    if (deleted == 1) {
+                        jdbc.sql("update driver set broken_load = broken_load - 1 where driver_id = ?")
+                                .param(scan.driverId())
+                                .update();
+                    }
+                    deleteWaitingClosureHandover(scan.bikeNo());
+
+                    if (visit != null) {
+                        startVisitIfPlanned(visit, settledAt);
+                        incrementTaskDone(scan.taskId());
+                        int remainingBrokenLoad = jdbc.sql("select broken_load from driver where driver_id = ?")
+                                .param(scan.driverId())
+                                .query(Integer.class)
+                                .single();
+                        boolean hasPending = hasRemainingPendingScan(visit.visitId());
+                        if (remainingBrokenLoad == 0 && !hasPending) {
+                            int closed = jdbc.sql("""
+                                    update visit
+                                       set status = 'DONE',
+                                           started_at = coalesce(started_at, :settledAt),
+                                           closed_at = :settledAt,
+                                           is_relocation_counted = false
+                                     where visit_id = :visitId
+                                       and status in ('PLANNED', 'WORKING')
+                                    """)
+                                    .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                                    .param("visitId", visit.visitId())
+                                    .update();
+                            if (closed == 1) {
+                                closeOpenVisitTasks(visit.visitId(), settledAt);
+                            }
+                        }
+                        requestRecalc(visit.centerId());
+                    }
+                }
+            }
+            closeVisitIfTenantEnded(visit, settledAt);
+        }
+
+        return currentResult(scanId, initial.driverId());
+    }
+
     /** Tx2: API-RNT-37 작업 중 고장 발견 응답을 조건부 갱신으로 1회만 반영한다. */
     public ScanResult settleFault(String scanId, FaultReply reply, boolean incrementCheckCount) {
         ScanRow initial = requireScan(scanId);
@@ -459,15 +668,7 @@ public class ScanLedger {
 
         String loadType = null;
         if (confirmed) {
-            CarriedRow carried = jdbc.sql("""
-                    select driver_id, load_type
-                      from carried_bike
-                     where bike_no = ?
-                    """)
-                    .param(scan.bikeNo())
-                    .query(CarriedRow.class)
-                    .optional()
-                    .orElse(null);
+            CarriedRow carried = findCarriedBike(scan.bikeNo());
             if (carried != null && scan.driverId().equals(carried.driverId())) {
                 loadType = "BROKEN";
             }
@@ -538,7 +739,7 @@ public class ScanLedger {
         OffsetDateTime cutoff = dbTime.now().minusSeconds(minAgeSeconds).atOffset(KST);
         return jdbc.sql("""
                 select scan_id, driver_id, scan_type, bike_no, visit_id, task_id,
-                       station_id, center_id, fault_note, scanned_at
+                       station_id, center_id, intake_id, fault_note, scanned_at
                   from scan
                  where status = 'PROCESSING'
                    and created_at <= :cutoff
@@ -558,6 +759,7 @@ public class ScanLedger {
                         rs.getString("task_id"),
                         rs.getString("station_id"),
                         rs.getString("center_id"),
+                        rs.getString("intake_id"),
                         rs.getString("fault_note"),
                         rs.getObject("scanned_at", OffsetDateTime.class).withOffsetSameInstant(KST)))
                 .list();
@@ -609,19 +811,74 @@ public class ScanLedger {
                     }
 
                     // D-FOP-29: 운영 종료 반영 뒤 확정된 수거·상차는 인계 목록에도 넣는다.
-                    Long closureAppliedNo = findClosureAppliedNo();
-                    if (closureAppliedNo != null) {
+                    insertClosureHandoverIfEnded(scan.bikeNo(), scan.driverId(), broken ? "BROKEN" : "NORMAL");
+                } else {
+                    jdbc.sql("update driver set pending_load = pending_load - 1 where driver_id = ?")
+                            .param(scan.driverId())
+                            .update();
+                }
+            }
+            case "RECOVER" -> {
+                if (confirmed) {
+                    jdbc.sql("""
+                            update driver
+                               set pending_load = pending_load - 1,
+                                   broken_load = broken_load + 1
+                             where driver_id = :driverId
+                            """).param("driverId", scan.driverId()).update();
+
+                    jdbc.sql("""
+                            insert into carried_bike(bike_no, driver_id, load_type, loaded_scan_id, loaded_at)
+                            values (:bikeNo, :driverId, 'BROKEN', :scanId, :loadedAt)
+                            """)
+                            .param("bikeNo", scan.bikeNo())
+                            .param("driverId", scan.driverId())
+                            .param("scanId", scan.scanId())
+                            .param("loadedAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                            .update();
+
+                    if (scan.taskId() != null) {
                         jdbc.sql("""
-                                insert into closure_handover(closure_applied_no, bike_no, driver_id, load_type, status)
-                                values (:closureNo, :bikeNo, :driverId, :loadType, 'WAITING')
-                                on conflict (closure_applied_no, bike_no) do nothing
+                                update task_bike
+                                   set status = 'RECOVERED',
+                                       closed_at = :settledAt
+                                 where task_id = :taskId
+                                   and bike_no = :bikeNo
+                                   and status = 'PENDING'
                                 """)
-                                .param("closureNo", closureAppliedNo)
+                                .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                                .param("taskId", scan.taskId())
                                 .param("bikeNo", scan.bikeNo())
-                                .param("driverId", scan.driverId())
-                                .param("loadType", broken ? "BROKEN" : "NORMAL")
                                 .update();
+                        incrementTaskDone(scan.taskId());
                     }
+
+                    if (visit != null) {
+                        if ("OUTSIDE".equals(visit.placeType())) {
+                            int closed = jdbc.sql("""
+                                    update visit
+                                       set status = 'DONE',
+                                           started_at = coalesce(started_at, :settledAt),
+                                           closed_at = :settledAt,
+                                           close_reason = 'MANUAL_RECOVERED',
+                                           is_relocation_counted = false
+                                     where visit_id = :visitId
+                                       and status in ('PLANNED', 'WORKING')
+                                    """)
+                                    .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                                    .param("visitId", visit.visitId())
+                                    .update();
+                            if (closed == 1) {
+                                closeOpenVisitTasks(visit.visitId(), settledAt);
+                                requestRecalc(visit.centerId());
+                            }
+                        } else {
+                            startVisitIfPlanned(visit, settledAt);
+                        }
+                    }
+
+                    // D-FOP-29: 운영 종료 반영 뒤 확정된 고장 회수는 인계 목록에도 넣는다.
+                    insertClosureHandoverIfEnded(scan.bikeNo(), scan.driverId(), "BROKEN");
                 } else {
                     jdbc.sql("update driver set pending_load = pending_load - 1 where driver_id = ?")
                             .param(scan.driverId())
@@ -739,6 +996,27 @@ public class ScanLedger {
                 """).param(taskId).update();
     }
 
+    private void closeOpenVisitTasks(String visitId, OffsetDateTime closedAt) {
+        jdbc.sql("""
+                with closed_tasks as (
+                    update visit_task
+                       set status = 'DONE',
+                           closed_at = :closedAt
+                     where visit_id = :visitId and status = 'OPEN'
+                    returning task_id
+                )
+                update task_bike
+                   set status = 'RELEASED',
+                       closed_at = :closedAt
+                  from closed_tasks
+                 where task_bike.task_id = closed_tasks.task_id
+                   and task_bike.status = 'PENDING'
+                """)
+                .param("closedAt", closedAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("visitId", visitId)
+                .update();
+    }
+
     private void cancelVisitTasks(String visitId, OffsetDateTime closedAt) {
         jdbc.sql("""
                 with tasks as (
@@ -760,19 +1038,21 @@ public class ScanLedger {
                 .update();
     }
 
-    private void closeVisitIfTenantEnded(@Nullable VisitRow lockedVisit, OffsetDateTime settledAt) {
-        if (lockedVisit == null || findClosureAppliedNo() == null) {
-            return;
-        }
-        boolean hasRemainingPending =
-                jdbc.sql("""
+    private boolean hasRemainingPendingScan(String visitId) {
+        return jdbc.sql("""
                 select exists (
                     select 1
                       from scan
                      where visit_id = ? and status = 'PROCESSING'
                 )
-                """).param(lockedVisit.visitId()).query(Boolean.class).single();
-        if (hasRemainingPending) {
+                """).param(visitId).query(Boolean.class).single();
+    }
+
+    private void closeVisitIfTenantEnded(@Nullable VisitRow lockedVisit, OffsetDateTime settledAt) {
+        if (lockedVisit == null || findClosureAppliedNo() == null) {
+            return;
+        }
+        if (hasRemainingPendingScan(lockedVisit.visitId())) {
             return;
         }
         VisitRow fresh = jdbc.sql("""
@@ -803,24 +1083,7 @@ public class ScanLedger {
                     .param("visitId", fresh.visitId())
                     .update();
             if (closed == 1) {
-                jdbc.sql("""
-                        with closed_tasks as (
-                            update visit_task
-                               set status = 'DONE',
-                                   closed_at = :closedAt
-                             where visit_id = :visitId and status = 'OPEN'
-                            returning task_id
-                        )
-                        update task_bike
-                           set status = 'RELEASED',
-                               closed_at = :closedAt
-                          from closed_tasks
-                         where task_bike.task_id = closed_tasks.task_id
-                           and task_bike.status = 'PENDING'
-                        """)
-                        .param("closedAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                        .param("visitId", fresh.visitId())
-                        .update();
+                closeOpenVisitTasks(fresh.visitId(), settledAt);
                 if (counted && fresh.stationId() != null) {
                     relocationEvents.record(new Completed(
                             fresh.visitId(), fresh.stationId(), settledAt, fresh.deployedQty(), fresh.collectedQty()));
@@ -851,6 +1114,23 @@ public class ScanLedger {
                 on conflict (center_id) do update
                    set recalc_requested_seq = center_state.recalc_requested_seq + 1
                 """).param("centerId", centerId).update();
+    }
+
+    private void insertClosureHandoverIfEnded(String bikeNo, String driverId, String loadType) {
+        Long closureAppliedNo = findClosureAppliedNo();
+        if (closureAppliedNo == null) {
+            return;
+        }
+        jdbc.sql("""
+                insert into closure_handover(closure_applied_no, bike_no, driver_id, load_type, status)
+                values (:closureNo, :bikeNo, :driverId, :loadType, 'WAITING')
+                on conflict (closure_applied_no, bike_no) do nothing
+                """)
+                .param("closureNo", closureAppliedNo)
+                .param("bikeNo", bikeNo)
+                .param("driverId", driverId)
+                .param("loadType", loadType)
+                .update();
     }
 
     private void deleteWaitingClosureHandover(String bikeNo) {
@@ -900,6 +1180,14 @@ public class ScanLedger {
                 .orElse(null);
     }
 
+    private @Nullable CarriedRow findCarriedBike(String bikeNo) {
+        return jdbc.sql("""
+                select driver_id, load_type
+                  from carried_bike
+                 where bike_no = ?
+                """).param(bikeNo).query(CarriedRow.class).optional().orElse(null);
+    }
+
     private static String rootMessage(Throwable ex) {
         Throwable cursor = ex;
         while (cursor.getCause() != null) {
@@ -921,7 +1209,20 @@ public class ScanLedger {
                     throw new BusinessException(FOP_VISIT_NOT_FOUND);
                 }
             }
-            case "CENTER_LOAD", "CENTER_UNLOAD" -> {
+            case "RECOVER" -> {
+                if ("STATION".equals(visit.placeType())) {
+                    if (!Objects.equals(visit.stationId(), cmd.stationId())) {
+                        throw new BusinessException(FOP_VISIT_NOT_FOUND);
+                    }
+                } else if ("OUTSIDE".equals(visit.placeType())) {
+                    if (cmd.stationId() != null) {
+                        throw new BusinessException(FOP_VISIT_NOT_FOUND);
+                    }
+                } else {
+                    throw new BusinessException(FOP_VISIT_NOT_FOUND);
+                }
+            }
+            case "CENTER_LOAD", "CENTER_UNLOAD", "CENTER_INTAKE" -> {
                 if (!"CENTER".equals(visit.placeType()) || !Objects.equals(visit.centerId(), cmd.centerId())) {
                     throw new BusinessException(FOP_VISIT_NOT_FOUND);
                 }
@@ -955,6 +1256,38 @@ public class ScanLedger {
                     """)
                         .param("visitId", cmd.visitId())
                         .param("workType", cmd.scanType())
+                        .query(String.class)
+                        .optional()
+                        .orElse(null);
+            case "CENTER_INTAKE" ->
+                jdbc.sql("""
+                    select task_id
+                      from visit_task
+                     where visit_id = :visitId
+                       and work_type = 'CENTER_UNLOAD'
+                       and status = 'OPEN'
+                     order by priority asc, task_id asc
+                     limit 1
+                    """)
+                        .param("visitId", cmd.visitId())
+                        .query(String.class)
+                        .optional()
+                        .orElse(null);
+            case "RECOVER" ->
+                jdbc.sql("""
+                    select vt.task_id
+                      from visit_task vt
+                      join task_bike tb on tb.task_id = vt.task_id
+                     where vt.visit_id = :visitId
+                       and vt.work_type = 'BROKEN_RECOVER'
+                       and vt.status = 'OPEN'
+                       and tb.bike_no = :bikeNo
+                       and tb.status = 'PENDING'
+                     order by vt.priority asc, vt.task_id asc
+                     limit 1
+                    """)
+                        .param("visitId", cmd.visitId())
+                        .param("bikeNo", cmd.bikeNo())
                         .query(String.class)
                         .optional()
                         .orElse(null);
@@ -1092,6 +1425,7 @@ public class ScanLedger {
                 row.taskId(),
                 row.stationId(),
                 row.centerId(),
+                row.intakeId(),
                 row.faultNote(),
                 row.scannedAt());
     }

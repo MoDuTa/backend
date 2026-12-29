@@ -116,9 +116,13 @@ public class EndSession {
                 select exists (
                     select 1
                       from scan
-                     where driver_id = ? and status = 'PROCESSING'
+                     where driver_id = :driverId and status = 'PROCESSING'
+                ) or exists (
+                    select 1
+                      from not_found_report
+                     where driver_id = :driverId and status = 'PROCESSING'
                 )
-                """).param(driverId).query(Boolean.class).single();
+                """).param("driverId", driverId).query(Boolean.class).single();
         if (hasPendingScan) {
             throw new BusinessException(FOP_SCAN_PENDING);
         }

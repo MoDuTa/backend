@@ -5,4 +5,5 @@ moduta:
     enabled: true
     topics:
       - relocation-completed
+      - center-intake-completed
       - work-alert-requested
