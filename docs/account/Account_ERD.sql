@@ -1749,6 +1749,7 @@ CREATE TRIGGER trg_request_owner BEFORE INSERT OR UPDATE ON migration_request FO
 CREATE FUNCTION guard_migration_login() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 DECLARE
  owner_joined_at timestamptz;
+ waiting boolean := TG_OP='UPDATE' AND OLD.status='WAITING';
  handoff boolean := TG_OP='UPDATE' AND OLD.status='REGISTERED' AND NEW.status='REGISTERED'
                     AND OLD.account_id IS DISTINCT FROM NEW.account_id;
 BEGIN
@@ -1789,18 +1790,25 @@ BEGIN
                   WHERE p.account_id=NEW.account_id AND (migration_identity_result(p,m)='MATCH'
                     OR (NEW.pass_receipt_id IS NOT NULL AND migration_identity_result(p,m)='PASS_REQUIRED')))
    THEN RAISE EXCEPTION 'completion requires identity match' USING ERRCODE='23514'; END IF;
-   IF NOT handoff AND NEW.pass_receipt_id IS NULL AND NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
-      -- P5 기간 수신 뒤 처음 연결하는 대기 건만 해당 거래에서 정한 실제 시각을 허용한다.
-      -- 가입 당시 장애로 HELD가 된 건은 가입 확정 시각을 유지한다.
-      AND NOT (TG_OP='UPDATE' AND OLD.status='WAITING' AND OLD.first_result='WAITING'
-               AND OLD.account_id IS NULL AND owner_joined_at IS NOT NULL
-               AND NEW.first_login_completed_at>=greatest(owner_joined_at,OLD.created_at,transaction_timestamp())
-               AND NEW.first_login_completed_at<=clock_timestamp())
-   THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
+   IF waiting THEN
+     -- P5. 가입 시각과 같더라도 이번 연결 거래에서 확정한 시각인지 확인한다.
+     IF owner_joined_at IS NULL OR OLD.account_id IS NOT NULL OR NEW.pass_receipt_id IS NOT NULL
+        OR NEW.first_login_completed_at<greatest(owner_joined_at,OLD.created_at,transaction_timestamp())
+        OR NEW.first_login_completed_at>clock_timestamp()
+     THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
+   ELSIF TG_OP='UPDATE' AND OLD.status='HELD' AND OLD.hold_reason='SOURCE_UNAVAILABLE' THEN
+     -- 가입 당시 원천 확인 장애만 당시 보류 시각과 일치하는 가입 확정 시각으로 복구한다.
+     IF OLD.held_at IS DISTINCT FROM owner_joined_at OR NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
+     THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
+   ELSIF NOT handoff AND NEW.pass_receipt_id IS NULL AND NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
+   THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514';
+   END IF;
    -- 계정 활성화와 별개로 원천 회원의 기간 수신과 기한을 확인한다.
    PERFORM 1 FROM migration_source m
      JOIN tenant_followup f USING(tenant_id)
      WHERE m.tenant_id=NEW.tenant_id AND m.source_id=NEW.source_id AND NOT m.is_closed
+       -- 같은 거래가 만료 전에 시작해도 기간을 반영한 원천의 갱신 시각보다 앞설 수 없다.
+       AND (NOT waiting OR NEW.first_login_completed_at>=m.updated_at)
        AND f.ended_at IS NULL AND migration_link_allowed(f.service_opened_at,m.retention_years,
              NEW.first_login_completed_at)
      FOR SHARE OF m,f;

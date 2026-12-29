@@ -43,7 +43,48 @@ INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_ver
 VALUES ('c','other','014',repeat('b',64),1,'CLEAR',repeat('f',64));
 UPDATE migration_source SET legacy_member_cipher=decode('01'||repeat('cc',48),'hex') WHERE source_id='s';
 
+-- P5. 개시 2년 뒤 처음 기간을 받는다. 가입은 개시 6개월 뒤, 1년 만료 전이었다.
+SAVEPOINT late_retention;
+INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key,phone_cipher,name_cipher)
+VALUES ('late','014','SYS',repeat('1',64),decode('01'||repeat('aa',48),'hex'),decode('01'||repeat('bb',48),'hex'));
+INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_version,identity_key,identity_key_version,result,input_hash)
+VALUES ('c','late','014',repeat('2',64),1,repeat('3',64),1,'CLEAR',repeat('4',64));
+INSERT INTO migration_request(request_id,tenant_id,migration_id,check_id,source_id,input_hash,first_result,status,created_at)
+VALUES ('late','014','original','c','late',repeat('4',64),'WAITING','WAITING',now()-interval '2 years');
+INSERT INTO account(account_id,role_code,status,login_id,password_hash,joined_at)
+VALUES ('early','CITIZEN','ACTIVE','early01','$argon2id$v=19$fixture',now()-interval '18 months');
+INSERT INTO citizen_profile(account_id,role_code,phone_key,phone_key_version,phone_cipher,
+  verified_at,identity_key,identity_key_version,identity_key_source)
+VALUES ('early','CITIZEN',repeat('2',64),1,decode('01'||repeat('aa',48),'hex'),
+  now()-interval '18 months',repeat('3',64),1,'PHONE_NAME');
+UPDATE migration_source SET retention_years=1,retention_final_id='final1',retention_previous_id='original',
+  retention_source_version='v1' WHERE source_id='late';
 DO $$
+BEGIN
+  BEGIN
+    UPDATE migration_request SET status='REGISTERED',final_result='LINKED',account_id='early',
+      first_login_event_id=gen_random_uuid(),first_login_completed_at=(SELECT joined_at FROM account WHERE account_id='early')
+      WHERE request_id='late';
+    RAISE EXCEPTION 'accepted expired waiting link using past signup time';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM <> 'first login time mismatch' THEN RAISE; END IF;
+  END;
+  BEGIN
+    UPDATE migration_request SET status='REGISTERED',final_result='LINKED',account_id='early',
+      first_login_event_id=gen_random_uuid(),first_login_completed_at=clock_timestamp() WHERE request_id='late';
+    RAISE EXCEPTION 'accepted expired waiting link using current time';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM <> 'ineligible migration completion' THEN RAISE; END IF;
+  END;
+  IF NOT EXISTS (SELECT FROM migration_request WHERE request_id='late' AND status='WAITING'
+      AND first_login_event_id IS NULL AND first_login_completed_at IS NULL AND account_id IS NULL)
+  THEN RAISE EXCEPTION 'failed link left completion evidence'; END IF;
+END $$;
+ROLLBACK TO SAVEPOINT late_retention;
+RELEASE SAVEPOINT late_retention;
+
+DO $$
+DECLARE linked_at timestamptz;
 BEGIN
   BEGIN
     UPDATE migration_source SET retention_years=1 WHERE source_id='s';
@@ -90,9 +131,37 @@ BEGIN
     EXCEPTION WHEN check_violation THEN
       IF SQLERRM <> 'first login time mismatch' THEN RAISE; END IF;
     END;
+    BEGIN
+      UPDATE migration_request SET status='HELD',hold_reason='SOURCE_UNAVAILABLE',held_at=now()-interval '1 hour'
+        WHERE request_id='r';
+      UPDATE migration_request SET status='REGISTERED',final_result='LINKED',account_id='active',
+        first_login_event_id=gen_random_uuid(),first_login_completed_at=now()-interval '1 hour',hold_reason=NULL,held_at=NULL
+        WHERE request_id='r';
+      IF NOT EXISTS (SELECT FROM migration_request WHERE request_id='r' AND first_login_completed_at=now()-interval '1 hour')
+      THEN RAISE EXCEPTION 'signup retry lost its original time'; END IF;
+      RAISE SQLSTATE 'Z0012';
+    EXCEPTION WHEN SQLSTATE 'Z0012' THEN NULL; END;
+    -- 같은 거래 안에서도 기간을 반영하기 전 시각으로 소급할 수 없다.
+    BEGIN
+      UPDATE migration_request SET status='REGISTERED',final_result='LINKED',account_id='active',
+        first_login_event_id=gen_random_uuid(),first_login_completed_at=transaction_timestamp() WHERE request_id='r';
+      RAISE EXCEPTION 'accepted time preceding the retention update';
+    EXCEPTION WHEN check_violation THEN
+      IF SQLERRM <> 'ineligible migration completion' THEN RAISE; END IF;
+    END;
+    -- 기간을 미리 받은 뒤 가입과 동시에 연결하면 두 시각이 같아도 된다.
+    BEGIN
+      linked_at := clock_timestamp();
+      UPDATE account SET joined_at=linked_at WHERE account_id='active';
+      UPDATE migration_request SET status='REGISTERED',final_result='LINKED',account_id='active',
+        first_login_event_id=gen_random_uuid(),first_login_completed_at=linked_at WHERE request_id='r';
+      IF NOT FOUND THEN RAISE EXCEPTION 'missing link at signup'; END IF;
+      RAISE SQLSTATE 'Z0013';
+    EXCEPTION WHEN SQLSTATE 'Z0013' THEN NULL; END;
+    linked_at := clock_timestamp();
     UPDATE migration_request SET status='REGISTERED',final_result='LINKED',account_id='active',
-      first_login_event_id=gen_random_uuid(),first_login_completed_at=now() WHERE request_id='r';
-    IF NOT EXISTS (SELECT FROM migration_request WHERE request_id='r' AND first_login_completed_at=now())
+      first_login_event_id=gen_random_uuid(),first_login_completed_at=linked_at WHERE request_id='r';
+    IF NOT EXISTS (SELECT FROM migration_request WHERE request_id='r' AND first_login_completed_at=linked_at)
     THEN RAISE EXCEPTION 'late connection lost its decision time'; END IF;
     RAISE SQLSTATE 'Z0011';
   EXCEPTION WHEN SQLSTATE 'Z0011' THEN NULL; END;
