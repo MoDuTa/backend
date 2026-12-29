@@ -1,0 +1,1591 @@
+principal,resource_type,pattern_type,name,operations,status
+account.central,GROUP,PREFIXED,account-central,Read,confirmed
+account.central,TOPIC,LITERAL,central.account.account-security-changed,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.alert-requested,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.audit-recorded,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.billing-operator-status-changed,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.driver-status-changed,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.first-login-completed-region-001,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.first-login-completed-region-002,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.ops-alert-requested,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.session-ended,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.tenant-master-password-changed,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.withdrawal-canceled,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.withdrawal-confirmed,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Create Write,proposed
+account.central,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Create Write,proposed
+account.central,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+account.central,TOPIC,LITERAL,central.tenant.status-changed.account-central.dlt,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.tenant.status-changed.account-central.retry-1000,Create Write Read,confirmed
+account.central,TOPIC,LITERAL,central.tenant.status-changed.account-central.retry-30000,Create Write Read,confirmed
+account.central,TOPIC,LITERAL,central.tenant.status-changed.account-central.retry-300000,Create Write Read,confirmed
+account.central,TOPIC,LITERAL,central.tenant.status-changed.account-central.retry-5000,Create Write Read,confirmed
+bike.region-001,GROUP,PREFIXED,bike-001,Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.bike.asset-changed,Create Write,confirmed
+bike.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk,Create Write,confirmed
+bike.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared,Create Write,confirmed
+bike.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed,Create Write,confirmed
+bike.region-001,TOPIC,LITERAL,001.bike.ops-alert-requested,Create Write,confirmed
+bike.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed,Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.bike-001.dlt,Create Write,confirmed
+bike.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.bike-001.retry-1000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.bike-001.retry-30000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.bike-001.retry-300000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.bike-001.retry-5000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested,Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested.bike-001.dlt,Create Write,confirmed
+bike.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested.bike-001.retry-1000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested.bike-001.retry-30000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested.bike-001.retry-300000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested.bike-001.retry-5000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+bike.region-001,TOPIC,LITERAL,central.tenant.status-changed.bike-001.dlt,Create Write,confirmed
+bike.region-001,TOPIC,LITERAL,central.tenant.status-changed.bike-001.retry-1000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,central.tenant.status-changed.bike-001.retry-30000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,central.tenant.status-changed.bike-001.retry-300000,Create Write Read,confirmed
+bike.region-001,TOPIC,LITERAL,central.tenant.status-changed.bike-001.retry-5000,Create Write Read,confirmed
+bike.region-002,GROUP,PREFIXED,bike-002,Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.bike.asset-changed,Create Write,confirmed
+bike.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk,Create Write,confirmed
+bike.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared,Create Write,confirmed
+bike.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed,Create Write,confirmed
+bike.region-002,TOPIC,LITERAL,002.bike.ops-alert-requested,Create Write,confirmed
+bike.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed,Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.bike-002.dlt,Create Write,confirmed
+bike.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.bike-002.retry-1000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.bike-002.retry-30000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.bike-002.retry-300000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.bike-002.retry-5000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested,Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested.bike-002.dlt,Create Write,confirmed
+bike.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested.bike-002.retry-1000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested.bike-002.retry-30000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested.bike-002.retry-300000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested.bike-002.retry-5000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+bike.region-002,TOPIC,LITERAL,central.tenant.status-changed.bike-002.dlt,Create Write,confirmed
+bike.region-002,TOPIC,LITERAL,central.tenant.status-changed.bike-002.retry-1000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,central.tenant.status-changed.bike-002.retry-30000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,central.tenant.status-changed.bike-002.retry-300000,Create Write Read,confirmed
+bike.region-002,TOPIC,LITERAL,central.tenant.status-changed.bike-002.retry-5000,Create Write Read,confirmed
+billing.central,GROUP,PREFIXED,billing-central,Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.fee-confirmed,Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.fee-confirmed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,001.rental.fee-confirmed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.fee-confirmed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.fee-confirmed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.fee-confirmed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.pass-mark-released,Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.pass-mark-released.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,001.rental.pass-mark-released.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.pass-mark-released.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.pass-mark-released.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.pass-mark-released.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.rent-confirmed,Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.rent-confirmed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,001.rental.rent-confirmed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.rent-confirmed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.rent-confirmed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,001.rental.rent-confirmed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.fee-confirmed,Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.fee-confirmed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,002.rental.fee-confirmed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.fee-confirmed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.fee-confirmed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.fee-confirmed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.pass-mark-released,Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.pass-mark-released.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,002.rental.pass-mark-released.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.pass-mark-released.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.pass-mark-released.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.pass-mark-released.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.rent-confirmed,Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.rent-confirmed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,002.rental.rent-confirmed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.rent-confirmed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.rent-confirmed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,002.rental.rent-confirmed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.billing-operator-status-changed,Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-canceled,Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-canceled.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-canceled.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-canceled.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-canceled.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-canceled.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-confirmed,Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.billing.alert-requested,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.billing.charge-processed,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.billing.ops-alert-requested,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.payment.payment-closed,Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.payment-closed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.payment.payment-closed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.payment-closed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.payment-closed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.payment-closed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-completed,Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-completed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-completed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-completed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-completed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-completed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-failed,Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-failed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-failed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-failed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-failed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.payment.refund-failed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.policy.local-policy-changed,Read,confirmed
+billing.central,TOPIC,LITERAL,central.policy.local-policy-changed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.policy.local-policy-changed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.policy.local-policy-changed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.policy.local-policy-changed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.policy.local-policy-changed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.info-changed,Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.info-changed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.info-changed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.info-changed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.info-changed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.info-changed.billing-central.retry-5000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.status-changed.billing-central.dlt,Create Write,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.status-changed.billing-central.retry-1000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.status-changed.billing-central.retry-30000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.status-changed.billing-central.retry-300000,Create Write Read,confirmed
+billing.central,TOPIC,LITERAL,central.tenant.status-changed.billing-central.retry-5000,Create Write Read,confirmed
+field-ops.region-001,GROUP,PREFIXED,field-ops-001,Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed,Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed.field-ops-001.dlt,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed.field-ops-001.retry-1000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed.field-ops-001.retry-30000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed.field-ops-001.retry-300000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed.field-ops-001.retry-5000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.field-ops.work-alert-requested,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.relocation-plan,Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.relocation-plan.field-ops-001.dlt,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.relocation-plan.field-ops-001.retry-1000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.relocation-plan.field-ops-001.retry-30000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.relocation-plan.field-ops-001.retry-300000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.relocation-plan.field-ops-001.retry-5000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.truck-targets,Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.truck-targets.field-ops-001.dlt,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.truck-targets.field-ops-001.retry-1000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.truck-targets.field-ops-001.retry-30000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.truck-targets.field-ops-001.retry-300000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.prediction.truck-targets.field-ops-001.retry-5000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed,Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed-bulk,Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.field-ops-001.dlt,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.field-ops-001.retry-1000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.field-ops-001.retry-30000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.field-ops-001.retry-300000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.field-ops-001.retry-5000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed.field-ops-001.dlt,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed.field-ops-001.retry-1000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed.field-ops-001.retry-30000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed.field-ops-001.retry-300000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,001.station.station-changed.field-ops-001.retry-5000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.account.driver-status-changed,Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-001.dlt,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-001.retry-1000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-001.retry-30000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-001.retry-300000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-001.retry-5000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.tenant.status-changed.field-ops-001.dlt,Create Write,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.tenant.status-changed.field-ops-001.retry-1000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.tenant.status-changed.field-ops-001.retry-30000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.tenant.status-changed.field-ops-001.retry-300000,Create Write Read,confirmed
+field-ops.region-001,TOPIC,LITERAL,central.tenant.status-changed.field-ops-001.retry-5000,Create Write Read,confirmed
+field-ops.region-002,GROUP,PREFIXED,field-ops-002,Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed,Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed.field-ops-002.dlt,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed.field-ops-002.retry-1000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed.field-ops-002.retry-30000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed.field-ops-002.retry-300000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed.field-ops-002.retry-5000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.field-ops.work-alert-requested,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.relocation-plan,Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.relocation-plan.field-ops-002.dlt,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.relocation-plan.field-ops-002.retry-1000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.relocation-plan.field-ops-002.retry-30000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.relocation-plan.field-ops-002.retry-300000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.relocation-plan.field-ops-002.retry-5000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.truck-targets,Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.truck-targets.field-ops-002.dlt,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.truck-targets.field-ops-002.retry-1000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.truck-targets.field-ops-002.retry-30000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.truck-targets.field-ops-002.retry-300000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.prediction.truck-targets.field-ops-002.retry-5000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed,Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed-bulk,Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.field-ops-002.dlt,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.field-ops-002.retry-1000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.field-ops-002.retry-30000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.field-ops-002.retry-300000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.field-ops-002.retry-5000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed.field-ops-002.dlt,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed.field-ops-002.retry-1000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed.field-ops-002.retry-30000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed.field-ops-002.retry-300000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,002.station.station-changed.field-ops-002.retry-5000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.account.driver-status-changed,Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-002.dlt,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-002.retry-1000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-002.retry-30000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-002.retry-300000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-002.retry-5000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.tenant.status-changed.field-ops-002.dlt,Create Write,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.tenant.status-changed.field-ops-002.retry-1000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.tenant.status-changed.field-ops-002.retry-30000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.tenant.status-changed.field-ops-002.retry-300000,Create Write Read,confirmed
+field-ops.region-002,TOPIC,LITERAL,central.tenant.status-changed.field-ops-002.retry-5000,Create Write Read,confirmed
+infra.central,GROUP,LITERAL,infra-central,Read,confirmed
+infra.central,TOPIC,LITERAL,central.infra.deployment-cancel-result,Create Write,confirmed
+infra.central,TOPIC,LITERAL,central.infra.deployment-recovered,Create Write,confirmed
+infra.central,TOPIC,LITERAL,central.infra.deployment-result,Create Write,confirmed
+infra.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated,Create Write,confirmed
+infra.central,TOPIC,LITERAL,central.infra.gateway-routes-verified,Create Write,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-cancel-requested,Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-cancel-requested.infra-central.dlt,Create Write,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-cancel-requested.infra-central.retry-1000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-cancel-requested.infra-central.retry-30000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-cancel-requested.infra-central.retry-300000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-cancel-requested.infra-central.retry-5000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-requested,Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-requested.infra-central.dlt,Create Write,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-requested.infra-central.retry-1000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-requested.infra-central.retry-30000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-requested.infra-central.retry-300000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-requested.infra-central.retry-5000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested,Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested.infra-central.dlt,Create Write,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested.infra-central.retry-1000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested.infra-central.retry-30000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested.infra-central.retry-300000,Create Write Read,confirmed
+infra.central,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested.infra-central.retry-5000,Create Write Read,confirmed
+integration.region-001,GROUP,PREFIXED,integration-001,Read,confirmed
+integration.region-001,TOPIC,LITERAL,001.integration.ops-alert-requested,Create Write,confirmed
+integration.region-001,TOPIC,LITERAL,001.integration.source-correction-requested,Create Write,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001,Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.dlt,Create Write,proposed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-1000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-30000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-300000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-5000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled,Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.dlt,Create Write,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.retry-1000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.retry-30000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.retry-300000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.retry-5000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.dlt,Create Write,proposed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-1000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-30000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-300000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-5000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-001.dlt,Create Write,confirmed
+integration.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-001.retry-1000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-001.retry-30000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-001.retry-300000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-001.retry-5000,Create Write Read,confirmed
+integration.region-002,GROUP,PREFIXED,integration-002,Read,confirmed
+integration.region-002,TOPIC,LITERAL,002.integration.ops-alert-requested,Create Write,confirmed
+integration.region-002,TOPIC,LITERAL,002.integration.source-correction-requested,Create Write,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002,Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.dlt,Create Write,proposed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-1000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-30000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-300000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-5000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled,Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.dlt,Create Write,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.retry-1000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.retry-30000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.retry-300000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.retry-5000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.dlt,Create Write,proposed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-1000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-30000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-300000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-5000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.tenant.status-changed.integration-002.dlt,Create Write,confirmed
+integration.region-002,TOPIC,LITERAL,central.tenant.status-changed.integration-002.retry-1000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.tenant.status-changed.integration-002.retry-30000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.tenant.status-changed.integration-002.retry-300000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.tenant.status-changed.integration-002.retry-5000,Create Write Read,confirmed
+kafka-replay.central,GROUP,LITERAL,account-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,billing-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,mileage-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,notification-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,policy-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,rental-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,settlement-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,simulator-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,statistics-central-dlt-replay,Read,confirmed
+kafka-replay.central,GROUP,LITERAL,tenant-central-dlt-replay,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.bike.asset-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.bike.asset-changed-bulk,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.bike.asset-changed-bulk.simulator-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.bike.asset-changed.simulator-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.bike.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.bike.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.field-ops.work-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.field-ops.work-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.integration.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.integration.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.integration.source-correction-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.integration.source-correction-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.prediction.mileage-policy,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.prediction.mileage-policy.mileage-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.prediction.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.prediction.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.fee-confirmed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.fee-confirmed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.fee-confirmed.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.migrated-ride-saved,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.migrated-ride-saved.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.notification-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.notification-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.pass-mark-released,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.pass-mark-released.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.rent-confirmed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.rent-confirmed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.ride-ended,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.ride-ended.mileage-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.ride-ended.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.ride-ended.statistics-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.tenant-status-saved,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.tenant-status-saved.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.user-slot-released,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.rental.user-slot-released.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.report.close-notice-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.report.close-notice-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.report.new-report-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.report.new-report-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.report.reply-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.report.reply-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.report.theft-hold-realert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.report.theft-hold-realert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.station.beacon-inspection-received,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.station.beacon-inspection-received.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.station.station-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.station.station-changed-bulk,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.station.station-changed-bulk.simulator-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.station.station-changed.simulator-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.station.tenant-name-conflict,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,001.station.tenant-name-conflict.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.bike.asset-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.bike.asset-changed-bulk,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.bike.asset-changed-bulk.simulator-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.bike.asset-changed.simulator-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.bike.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.bike.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.field-ops.work-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.field-ops.work-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.integration.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.integration.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.integration.source-correction-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.integration.source-correction-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.prediction.mileage-policy,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.prediction.mileage-policy.mileage-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.prediction.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.prediction.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.fee-confirmed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.fee-confirmed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.fee-confirmed.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.migrated-ride-saved,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.migrated-ride-saved.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.notification-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.notification-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.pass-mark-released,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.pass-mark-released.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.rent-confirmed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.rent-confirmed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.ride-ended,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.ride-ended.mileage-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.ride-ended.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.ride-ended.statistics-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.tenant-status-saved,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.tenant-status-saved.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.user-slot-released,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.rental.user-slot-released.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.report.close-notice-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.report.close-notice-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.report.new-report-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.report.new-report-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.report.reply-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.report.reply-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.report.theft-hold-realert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.report.theft-hold-realert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.station.beacon-inspection-received,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.station.beacon-inspection-received.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.station.station-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.station.station-changed-bulk,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.station.station-changed-bulk.simulator-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.station.station-changed.simulator-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.station.tenant-name-conflict,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,002.station.tenant-name-conflict.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.account-security-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.account-security-changed.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.billing-operator-status-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.session-ended,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.session-ended.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested.policy-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.tenant-master-password-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.tenant-master-password-changed.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-canceled,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-canceled.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-canceled.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-confirmed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.mileage-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.policy-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.billing.alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.billing.alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.billing.charge-processed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.billing.charge-processed.rental-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.billing.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.billing.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.deployment-cancel-result,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.deployment-cancel-result.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.deployment-recovered,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.deployment-recovered.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.deployment-result,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.deployment-result.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.gateway-routes-verified,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.infra.gateway-routes-verified.tenant-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.mileage.alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.mileage.alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.mileage.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.mileage.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.notification.policy-notice-processed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.notification.policy-notice-processed.policy-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.payment-closed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.payment-closed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.payment-closed.mileage-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.payment-closed.settlement-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.refund-completed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.refund-completed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.refund-completed.mileage-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.refund-completed.settlement-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.refund-failed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.payment.refund-failed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.policy.local-policy-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.policy.local-policy-changed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.policy.notice-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.policy.notice-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.policy.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.policy.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.settlement.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.settlement.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.created,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.created.policy-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.created.statistics-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.info-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.info-changed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.info-changed.policy-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.info-changed.statistics-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.master-issuable,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.master-issuable.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.ops-alert-requested,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.ops-alert-requested.notification-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.status-changed,Write,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.status-changed.account-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.status-changed.billing-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.status-changed.mileage-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.status-changed.policy-central.dlt,Read,confirmed
+kafka-replay.central,TOPIC,LITERAL,central.tenant.status-changed.statistics-central.dlt,Read,confirmed
+kafka-replay.infra-ops,GROUP,LITERAL,infra-central-dlt-replay,Read,confirmed
+kafka-replay.infra-ops,TOPIC,LITERAL,central.tenant.deployment-cancel-requested,Write,confirmed
+kafka-replay.infra-ops,TOPIC,LITERAL,central.tenant.deployment-cancel-requested.infra-central.dlt,Read,confirmed
+kafka-replay.infra-ops,TOPIC,LITERAL,central.tenant.deployment-requested,Write,confirmed
+kafka-replay.infra-ops,TOPIC,LITERAL,central.tenant.deployment-requested.infra-central.dlt,Read,confirmed
+kafka-replay.infra-ops,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested,Write,confirmed
+kafka-replay.infra-ops,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested.infra-central.dlt,Read,confirmed
+kafka-replay.region-001,GROUP,LITERAL,bike-001-dlt-replay,Read,confirmed
+kafka-replay.region-001,GROUP,LITERAL,field-ops-001-dlt-replay,Read,confirmed
+kafka-replay.region-001,GROUP,LITERAL,integration-001-dlt-replay,Read,confirmed
+kafka-replay.region-001,GROUP,LITERAL,prediction-001-dlt-replay,Read,confirmed
+kafka-replay.region-001,GROUP,LITERAL,rental-001-dlt-replay,Read,confirmed
+kafka-replay.region-001,GROUP,LITERAL,report-001-dlt-replay,Read,confirmed
+kafka-replay.region-001,GROUP,LITERAL,station-001-dlt-replay,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.bike.asset-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk.rental-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.bike.asset-changed.rental-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared.report-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.bike.maintenance-center-changed.field-ops-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.bike-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.report-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed.prediction-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.prediction.relocation-plan,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.prediction.relocation-plan.field-ops-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.prediction.truck-targets,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.prediction.truck-targets.field-ops-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed.station-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested.bike-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed.report-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.rent-confirmed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.rent-confirmed.prediction-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.ride-ended,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.ride-ended.prediction-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.station-stock-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.prediction-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.station-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed-bulk,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.field-ops-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.prediction-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.rental-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed.field-ops-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed.prediction-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed.rental-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.driver-status-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001,Write,proposed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.dlt,Read,proposed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Write,proposed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.dlt,Read,proposed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.billing.charge-processed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.billing.charge-processed.rental-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.policy.local-policy-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.policy.local-policy-changed.rental-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.info-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.info-changed.station-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.status-changed,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.status-changed.bike-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.status-changed.field-ops-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.status-changed.prediction-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.status-changed.rental-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.status-changed.report-001.dlt,Read,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.tenant.status-changed.station-001.dlt,Read,confirmed
+kafka-replay.region-002,GROUP,LITERAL,bike-002-dlt-replay,Read,confirmed
+kafka-replay.region-002,GROUP,LITERAL,field-ops-002-dlt-replay,Read,confirmed
+kafka-replay.region-002,GROUP,LITERAL,integration-002-dlt-replay,Read,confirmed
+kafka-replay.region-002,GROUP,LITERAL,prediction-002-dlt-replay,Read,confirmed
+kafka-replay.region-002,GROUP,LITERAL,rental-002-dlt-replay,Read,confirmed
+kafka-replay.region-002,GROUP,LITERAL,report-002-dlt-replay,Read,confirmed
+kafka-replay.region-002,GROUP,LITERAL,station-002-dlt-replay,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.bike.asset-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk.rental-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.bike.asset-changed.rental-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared.report-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.bike.maintenance-center-changed.field-ops-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.bike-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.report-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed.prediction-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.prediction.relocation-plan,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.prediction.relocation-plan.field-ops-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.prediction.truck-targets,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.prediction.truck-targets.field-ops-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed.station-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested.bike-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed.report-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.rent-confirmed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.rent-confirmed.prediction-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.ride-ended,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.ride-ended.prediction-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.station-stock-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.prediction-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.station-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed-bulk,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.field-ops-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.prediction-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.rental-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed.field-ops-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed.prediction-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed.rental-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.driver-status-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002,Write,proposed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.dlt,Read,proposed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Write,proposed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.dlt,Read,proposed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.billing.charge-processed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.billing.charge-processed.rental-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.policy.local-policy-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.policy.local-policy-changed.rental-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.info-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.info-changed.station-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.status-changed,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.status-changed.bike-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.status-changed.field-ops-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.status-changed.integration-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.status-changed.prediction-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.status-changed.rental-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.status-changed.report-002.dlt,Read,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.tenant.status-changed.station-002.dlt,Read,confirmed
+mileage.central,GROUP,PREFIXED,mileage-central,Read,confirmed
+mileage.central,TOPIC,LITERAL,001.prediction.mileage-policy,Read,confirmed
+mileage.central,TOPIC,LITERAL,001.prediction.mileage-policy.mileage-central.dlt,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,001.prediction.mileage-policy.mileage-central.retry-1000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,001.prediction.mileage-policy.mileage-central.retry-30000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,001.prediction.mileage-policy.mileage-central.retry-300000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,001.prediction.mileage-policy.mileage-central.retry-5000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,001.rental.ride-ended,Read,confirmed
+mileage.central,TOPIC,LITERAL,001.rental.ride-ended.mileage-central.dlt,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,001.rental.ride-ended.mileage-central.retry-1000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,001.rental.ride-ended.mileage-central.retry-30000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,001.rental.ride-ended.mileage-central.retry-300000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,001.rental.ride-ended.mileage-central.retry-5000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,002.prediction.mileage-policy,Read,confirmed
+mileage.central,TOPIC,LITERAL,002.prediction.mileage-policy.mileage-central.dlt,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,002.prediction.mileage-policy.mileage-central.retry-1000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,002.prediction.mileage-policy.mileage-central.retry-30000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,002.prediction.mileage-policy.mileage-central.retry-300000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,002.prediction.mileage-policy.mileage-central.retry-5000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,002.rental.ride-ended,Read,confirmed
+mileage.central,TOPIC,LITERAL,002.rental.ride-ended.mileage-central.dlt,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,002.rental.ride-ended.mileage-central.retry-1000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,002.rental.ride-ended.mileage-central.retry-30000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,002.rental.ride-ended.mileage-central.retry-300000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,002.rental.ride-ended.mileage-central.retry-5000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.account.withdrawal-confirmed,Read,confirmed
+mileage.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.mileage-central.dlt,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.mileage-central.retry-1000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.mileage-central.retry-30000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.mileage-central.retry-300000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.mileage-central.retry-5000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.mileage.alert-requested,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,central.mileage.ops-alert-requested,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.payment-closed,Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.payment-closed.mileage-central.dlt,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.payment-closed.mileage-central.retry-1000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.payment-closed.mileage-central.retry-30000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.payment-closed.mileage-central.retry-300000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.payment-closed.mileage-central.retry-5000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.refund-completed,Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.refund-completed.mileage-central.dlt,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.refund-completed.mileage-central.retry-1000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.refund-completed.mileage-central.retry-30000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.refund-completed.mileage-central.retry-300000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.payment.refund-completed.mileage-central.retry-5000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+mileage.central,TOPIC,LITERAL,central.tenant.status-changed.mileage-central.dlt,Create Write,confirmed
+mileage.central,TOPIC,LITERAL,central.tenant.status-changed.mileage-central.retry-1000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.tenant.status-changed.mileage-central.retry-30000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.tenant.status-changed.mileage-central.retry-300000,Create Write Read,confirmed
+mileage.central,TOPIC,LITERAL,central.tenant.status-changed.mileage-central.retry-5000,Create Write Read,confirmed
+notification.central,GROUP,PREFIXED,notification-central,Read,confirmed
+notification.central,TOPIC,LITERAL,001.bike.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.bike.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.bike.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.bike.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.bike.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.bike.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.field-ops.work-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.field-ops.work-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.field-ops.work-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.field-ops.work-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.field-ops.work-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.field-ops.work-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.integration.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.source-correction-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.source-correction-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.integration.source-correction-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.source-correction-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.source-correction-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.integration.source-correction-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.prediction.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.prediction.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.prediction.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.prediction.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.prediction.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.prediction.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.notification-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.notification-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.rental.notification-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.notification-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.notification-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.notification-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.rental.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.rental.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.close-notice-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.close-notice-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.report.close-notice-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.close-notice-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.close-notice-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.close-notice-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.new-report-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.new-report-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.report.new-report-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.new-report-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.new-report-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.new-report-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.reply-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.reply-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.report.reply-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.reply-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.reply-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.reply-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.theft-hold-realert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.theft-hold-realert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.report.theft-hold-realert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.theft-hold-realert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.theft-hold-realert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.report.theft-hold-realert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.station.beacon-inspection-received,Read,confirmed
+notification.central,TOPIC,LITERAL,001.station.beacon-inspection-received.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,001.station.beacon-inspection-received.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.station.beacon-inspection-received.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.station.beacon-inspection-received.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,001.station.beacon-inspection-received.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.bike.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.bike.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.bike.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.bike.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.bike.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.bike.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.field-ops.work-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.field-ops.work-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.field-ops.work-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.field-ops.work-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.field-ops.work-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.field-ops.work-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.integration.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.source-correction-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.source-correction-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.integration.source-correction-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.source-correction-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.source-correction-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.integration.source-correction-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.prediction.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.prediction.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.prediction.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.prediction.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.prediction.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.prediction.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.notification-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.notification-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.rental.notification-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.notification-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.notification-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.notification-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.rental.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.rental.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.close-notice-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.close-notice-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.report.close-notice-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.close-notice-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.close-notice-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.close-notice-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.new-report-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.new-report-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.report.new-report-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.new-report-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.new-report-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.new-report-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.reply-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.reply-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.report.reply-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.reply-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.reply-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.reply-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.theft-hold-realert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.theft-hold-realert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.report.theft-hold-realert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.theft-hold-realert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.theft-hold-realert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.report.theft-hold-realert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.station.beacon-inspection-received,Read,confirmed
+notification.central,TOPIC,LITERAL,002.station.beacon-inspection-received.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,002.station.beacon-inspection-received.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.station.beacon-inspection-received.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.station.beacon-inspection-received.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,002.station.beacon-inspection-received.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.account-security-changed,Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.account-security-changed.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.account.account-security-changed.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.account-security-changed.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.account-security-changed.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.account-security-changed.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.account.alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.billing-operator-status-changed,Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.billing-operator-status-changed.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.account.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.session-ended,Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.session-ended.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.account.session-ended.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.session-ended.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.session-ended.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.session-ended.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.withdrawal-confirmed,Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.billing.alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.billing.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.billing.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.mileage.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.notification.notice-audience-requested,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.notification.policy-notice-processed,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.payment.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.payment.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.payment.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.payment.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.payment.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.payment.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.notice-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.notice-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.policy.notice-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.notice-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.notice-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.notice-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.policy.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.policy.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.settlement.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.settlement.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.settlement.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.settlement.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.settlement.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.settlement.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.master-issuable,Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.master-issuable.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.master-issuable.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.master-issuable.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.master-issuable.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.master-issuable.notification-central.retry-5000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.ops-alert-requested,Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.ops-alert-requested.notification-central.dlt,Create Write,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.ops-alert-requested.notification-central.retry-1000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.ops-alert-requested.notification-central.retry-30000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.ops-alert-requested.notification-central.retry-300000,Create Write Read,confirmed
+notification.central,TOPIC,LITERAL,central.tenant.ops-alert-requested.notification-central.retry-5000,Create Write Read,confirmed
+payment.central,TOPIC,LITERAL,central.payment.ops-alert-requested,Create Write,confirmed
+payment.central,TOPIC,LITERAL,central.payment.payment-closed,Create Write,confirmed
+payment.central,TOPIC,LITERAL,central.payment.refund-completed,Create Write,confirmed
+payment.central,TOPIC,LITERAL,central.payment.refund-failed,Create Write,confirmed
+policy.central,GROUP,PREFIXED,policy-central,Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested,Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested.policy-central.dlt,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested.policy-central.retry-1000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested.policy-central.retry-30000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested.policy-central.retry-300000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested.policy-central.retry-5000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.withdrawal-confirmed,Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.policy-central.dlt,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.policy-central.retry-1000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.policy-central.retry-30000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.policy-central.retry-300000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.policy-central.retry-5000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.notification.policy-notice-processed,Read,confirmed
+policy.central,TOPIC,LITERAL,central.notification.policy-notice-processed.policy-central.dlt,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.notification.policy-notice-processed.policy-central.retry-1000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.notification.policy-notice-processed.policy-central.retry-30000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.notification.policy-notice-processed.policy-central.retry-300000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.notification.policy-notice-processed.policy-central.retry-5000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.policy.audit-recorded,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.policy.local-policy-changed,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.policy.notice-requested,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.policy.ops-alert-requested,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.created,Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.created.policy-central.dlt,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.created.policy-central.retry-1000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.created.policy-central.retry-30000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.created.policy-central.retry-300000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.created.policy-central.retry-5000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.info-changed,Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.info-changed.policy-central.dlt,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.info-changed.policy-central.retry-1000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.info-changed.policy-central.retry-30000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.info-changed.policy-central.retry-300000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.info-changed.policy-central.retry-5000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.status-changed.policy-central.dlt,Create Write,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.status-changed.policy-central.retry-1000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.status-changed.policy-central.retry-30000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.status-changed.policy-central.retry-300000,Create Write Read,confirmed
+policy.central,TOPIC,LITERAL,central.tenant.status-changed.policy-central.retry-5000,Create Write Read,confirmed
+prediction.region-001,GROUP,PREFIXED,prediction-001,Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed,Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed.prediction-001.dlt,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed.prediction-001.retry-1000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed.prediction-001.retry-30000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed.prediction-001.retry-300000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.field-ops.relocation-completed.prediction-001.retry-5000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.prediction.mileage-policy,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.prediction.ops-alert-requested,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.prediction.relocation-plan,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.prediction.truck-targets,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.rent-confirmed,Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.rent-confirmed.prediction-001.dlt,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.rent-confirmed.prediction-001.retry-1000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.rent-confirmed.prediction-001.retry-30000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.rent-confirmed.prediction-001.retry-300000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.rent-confirmed.prediction-001.retry-5000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.ride-ended,Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.ride-ended.prediction-001.dlt,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.ride-ended.prediction-001.retry-1000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.ride-ended.prediction-001.retry-30000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.ride-ended.prediction-001.retry-300000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.ride-ended.prediction-001.retry-5000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.station-stock-changed,Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.prediction-001.dlt,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.prediction-001.retry-1000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.prediction-001.retry-30000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.prediction-001.retry-300000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.prediction-001.retry-5000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed,Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed-bulk,Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.prediction-001.dlt,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.prediction-001.retry-1000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.prediction-001.retry-30000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.prediction-001.retry-300000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.prediction-001.retry-5000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed.prediction-001.dlt,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed.prediction-001.retry-1000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed.prediction-001.retry-30000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed.prediction-001.retry-300000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,001.station.station-changed.prediction-001.retry-5000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+prediction.region-001,TOPIC,LITERAL,central.tenant.status-changed.prediction-001.dlt,Create Write,confirmed
+prediction.region-001,TOPIC,LITERAL,central.tenant.status-changed.prediction-001.retry-1000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,central.tenant.status-changed.prediction-001.retry-30000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,central.tenant.status-changed.prediction-001.retry-300000,Create Write Read,confirmed
+prediction.region-001,TOPIC,LITERAL,central.tenant.status-changed.prediction-001.retry-5000,Create Write Read,confirmed
+prediction.region-002,GROUP,PREFIXED,prediction-002,Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed,Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed.prediction-002.dlt,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed.prediction-002.retry-1000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed.prediction-002.retry-30000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed.prediction-002.retry-300000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.field-ops.relocation-completed.prediction-002.retry-5000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.prediction.mileage-policy,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.prediction.ops-alert-requested,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.prediction.relocation-plan,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.prediction.truck-targets,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.rent-confirmed,Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.rent-confirmed.prediction-002.dlt,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.rent-confirmed.prediction-002.retry-1000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.rent-confirmed.prediction-002.retry-30000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.rent-confirmed.prediction-002.retry-300000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.rent-confirmed.prediction-002.retry-5000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.ride-ended,Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.ride-ended.prediction-002.dlt,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.ride-ended.prediction-002.retry-1000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.ride-ended.prediction-002.retry-30000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.ride-ended.prediction-002.retry-300000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.ride-ended.prediction-002.retry-5000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.station-stock-changed,Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.prediction-002.dlt,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.prediction-002.retry-1000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.prediction-002.retry-30000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.prediction-002.retry-300000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.prediction-002.retry-5000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed,Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed-bulk,Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.prediction-002.dlt,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.prediction-002.retry-1000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.prediction-002.retry-30000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.prediction-002.retry-300000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.prediction-002.retry-5000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed.prediction-002.dlt,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed.prediction-002.retry-1000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed.prediction-002.retry-30000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed.prediction-002.retry-300000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,002.station.station-changed.prediction-002.retry-5000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+prediction.region-002,TOPIC,LITERAL,central.tenant.status-changed.prediction-002.dlt,Create Write,confirmed
+prediction.region-002,TOPIC,LITERAL,central.tenant.status-changed.prediction-002.retry-1000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,central.tenant.status-changed.prediction-002.retry-30000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,central.tenant.status-changed.prediction-002.retry-300000,Create Write Read,confirmed
+prediction.region-002,TOPIC,LITERAL,central.tenant.status-changed.prediction-002.retry-5000,Create Write Read,confirmed
+rental.central,GROUP,PREFIXED,rental-central,Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.fee-confirmed,Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.fee-confirmed.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,001.rental.fee-confirmed.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.fee-confirmed.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.fee-confirmed.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.fee-confirmed.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.migrated-ride-saved,Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.migrated-ride-saved.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,001.rental.migrated-ride-saved.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.migrated-ride-saved.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.migrated-ride-saved.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.migrated-ride-saved.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.ride-ended,Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.ride-ended.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,001.rental.ride-ended.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.ride-ended.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.ride-ended.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.ride-ended.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.user-slot-released,Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.user-slot-released.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,001.rental.user-slot-released.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.user-slot-released.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.user-slot-released.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,001.rental.user-slot-released.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.fee-confirmed,Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.fee-confirmed.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,002.rental.fee-confirmed.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.fee-confirmed.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.fee-confirmed.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.fee-confirmed.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.migrated-ride-saved,Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.migrated-ride-saved.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,002.rental.migrated-ride-saved.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.migrated-ride-saved.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.migrated-ride-saved.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.migrated-ride-saved.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.ride-ended,Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.ride-ended.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,002.rental.ride-ended.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.ride-ended.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.ride-ended.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.ride-ended.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.user-slot-released,Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.user-slot-released.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,002.rental.user-slot-released.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.user-slot-released.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.user-slot-released.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,002.rental.user-slot-released.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-canceled,Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-canceled.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-canceled.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-canceled.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-canceled.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-canceled.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-confirmed,Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-central.retry-5000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.billing.charge-processed,Read,confirmed
+rental.central,TOPIC,LITERAL,central.billing.charge-processed.rental-central.dlt,Create Write,confirmed
+rental.central,TOPIC,LITERAL,central.billing.charge-processed.rental-central.retry-1000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.billing.charge-processed.rental-central.retry-30000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.billing.charge-processed.rental-central.retry-300000,Create Write Read,confirmed
+rental.central,TOPIC,LITERAL,central.billing.charge-processed.rental-central.retry-5000,Create Write Read,confirmed
+rental.region-001,GROUP,PREFIXED,rental-001,Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed,Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk,Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk.rental-001.dlt,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk.rental-001.retry-1000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk.rental-001.retry-30000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk.rental-001.retry-300000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed-bulk.rental-001.retry-5000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed.rental-001.dlt,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed.rental-001.retry-1000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed.rental-001.retry-30000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed.rental-001.retry-300000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.bike.asset-changed.rental-001.retry-5000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.bike-restriction-requested,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.fee-confirmed,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.migrated-ride-saved,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.notification-requested,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.ops-alert-requested,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.pass-mark-released,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.rent-confirmed,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.ride-ended,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.station-stock-changed,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.tenant-status-saved,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.rental.user-slot-released,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed,Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed-bulk,Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.rental-001.dlt,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.rental-001.retry-1000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.rental-001.retry-30000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.rental-001.retry-300000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed-bulk.rental-001.retry-5000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed.rental-001.dlt,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed.rental-001.retry-1000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed.rental-001.retry-30000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed.rental-001.retry-300000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,001.station.station-changed.rental-001.retry-5000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed,Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-001.dlt,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-001.retry-1000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-001.retry-30000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-001.retry-300000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-001.retry-5000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.billing.charge-processed,Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.billing.charge-processed.rental-001.dlt,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,central.billing.charge-processed.rental-001.retry-1000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.billing.charge-processed.rental-001.retry-30000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.billing.charge-processed.rental-001.retry-300000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.billing.charge-processed.rental-001.retry-5000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.policy.local-policy-changed,Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.policy.local-policy-changed.rental-001.dlt,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,central.policy.local-policy-changed.rental-001.retry-1000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.policy.local-policy-changed.rental-001.retry-30000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.policy.local-policy-changed.rental-001.retry-300000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.policy.local-policy-changed.rental-001.retry-5000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.tenant.status-changed.rental-001.dlt,Create Write,confirmed
+rental.region-001,TOPIC,LITERAL,central.tenant.status-changed.rental-001.retry-1000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.tenant.status-changed.rental-001.retry-30000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.tenant.status-changed.rental-001.retry-300000,Create Write Read,confirmed
+rental.region-001,TOPIC,LITERAL,central.tenant.status-changed.rental-001.retry-5000,Create Write Read,confirmed
+rental.region-002,GROUP,PREFIXED,rental-002,Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed,Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk,Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk.rental-002.dlt,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk.rental-002.retry-1000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk.rental-002.retry-30000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk.rental-002.retry-300000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed-bulk.rental-002.retry-5000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed.rental-002.dlt,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed.rental-002.retry-1000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed.rental-002.retry-30000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed.rental-002.retry-300000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.bike.asset-changed.rental-002.retry-5000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.bike-restriction-requested,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.fee-confirmed,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.migrated-ride-saved,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.notification-requested,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.ops-alert-requested,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.pass-mark-released,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.rent-confirmed,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.ride-ended,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.station-stock-changed,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.tenant-status-saved,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.rental.user-slot-released,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed,Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed-bulk,Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.rental-002.dlt,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.rental-002.retry-1000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.rental-002.retry-30000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.rental-002.retry-300000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed-bulk.rental-002.retry-5000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed.rental-002.dlt,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed.rental-002.retry-1000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed.rental-002.retry-30000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed.rental-002.retry-300000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,002.station.station-changed.rental-002.retry-5000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed,Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-002.dlt,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-002.retry-1000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-002.retry-30000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-002.retry-300000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-002.retry-5000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.billing.charge-processed,Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.billing.charge-processed.rental-002.dlt,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,central.billing.charge-processed.rental-002.retry-1000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.billing.charge-processed.rental-002.retry-30000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.billing.charge-processed.rental-002.retry-300000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.billing.charge-processed.rental-002.retry-5000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.policy.local-policy-changed,Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.policy.local-policy-changed.rental-002.dlt,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,central.policy.local-policy-changed.rental-002.retry-1000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.policy.local-policy-changed.rental-002.retry-30000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.policy.local-policy-changed.rental-002.retry-300000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.policy.local-policy-changed.rental-002.retry-5000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.tenant.status-changed.rental-002.dlt,Create Write,confirmed
+rental.region-002,TOPIC,LITERAL,central.tenant.status-changed.rental-002.retry-1000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.tenant.status-changed.rental-002.retry-30000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.tenant.status-changed.rental-002.retry-300000,Create Write Read,confirmed
+rental.region-002,TOPIC,LITERAL,central.tenant.status-changed.rental-002.retry-5000,Create Write Read,confirmed
+report.region-001,GROUP,PREFIXED,report-001,Read,confirmed
+report.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared,Read,confirmed
+report.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared.report-001.dlt,Create Write,confirmed
+report.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared.report-001.retry-1000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared.report-001.retry-30000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared.report-001.retry-300000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.bike.breakdown-report-cleared.report-001.retry-5000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed,Read,confirmed
+report.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.report-001.dlt,Create Write,confirmed
+report.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.report-001.retry-1000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.report-001.retry-30000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.report-001.retry-300000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.field-ops.center-intake-completed.report-001.retry-5000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed,Read,confirmed
+report.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed.report-001.dlt,Create Write,confirmed
+report.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed.report-001.retry-1000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed.report-001.retry-30000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed.report-001.retry-300000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.rental.long-unrecovered-changed.report-001.retry-5000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,001.report.close-notice-requested,Create Write,confirmed
+report.region-001,TOPIC,LITERAL,001.report.new-report-alert-requested,Create Write,confirmed
+report.region-001,TOPIC,LITERAL,001.report.reply-alert-requested,Create Write,confirmed
+report.region-001,TOPIC,LITERAL,001.report.theft-hold-realert-requested,Create Write,confirmed
+report.region-001,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+report.region-001,TOPIC,LITERAL,central.tenant.status-changed.report-001.dlt,Create Write,confirmed
+report.region-001,TOPIC,LITERAL,central.tenant.status-changed.report-001.retry-1000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,central.tenant.status-changed.report-001.retry-30000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,central.tenant.status-changed.report-001.retry-300000,Create Write Read,confirmed
+report.region-001,TOPIC,LITERAL,central.tenant.status-changed.report-001.retry-5000,Create Write Read,confirmed
+report.region-002,GROUP,PREFIXED,report-002,Read,confirmed
+report.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared,Read,confirmed
+report.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared.report-002.dlt,Create Write,confirmed
+report.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared.report-002.retry-1000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared.report-002.retry-30000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared.report-002.retry-300000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.bike.breakdown-report-cleared.report-002.retry-5000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed,Read,confirmed
+report.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.report-002.dlt,Create Write,confirmed
+report.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.report-002.retry-1000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.report-002.retry-30000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.report-002.retry-300000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.field-ops.center-intake-completed.report-002.retry-5000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed,Read,confirmed
+report.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed.report-002.dlt,Create Write,confirmed
+report.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed.report-002.retry-1000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed.report-002.retry-30000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed.report-002.retry-300000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.rental.long-unrecovered-changed.report-002.retry-5000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,002.report.close-notice-requested,Create Write,confirmed
+report.region-002,TOPIC,LITERAL,002.report.new-report-alert-requested,Create Write,confirmed
+report.region-002,TOPIC,LITERAL,002.report.reply-alert-requested,Create Write,confirmed
+report.region-002,TOPIC,LITERAL,002.report.theft-hold-realert-requested,Create Write,confirmed
+report.region-002,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+report.region-002,TOPIC,LITERAL,central.tenant.status-changed.report-002.dlt,Create Write,confirmed
+report.region-002,TOPIC,LITERAL,central.tenant.status-changed.report-002.retry-1000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,central.tenant.status-changed.report-002.retry-30000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,central.tenant.status-changed.report-002.retry-300000,Create Write Read,confirmed
+report.region-002,TOPIC,LITERAL,central.tenant.status-changed.report-002.retry-5000,Create Write Read,confirmed
+settlement.central,GROUP,PREFIXED,settlement-central,Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.payment-closed,Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.payment-closed.settlement-central.dlt,Create Write,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.payment-closed.settlement-central.retry-1000,Create Write Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.payment-closed.settlement-central.retry-30000,Create Write Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.payment-closed.settlement-central.retry-300000,Create Write Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.payment-closed.settlement-central.retry-5000,Create Write Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.refund-completed,Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.refund-completed.settlement-central.dlt,Create Write,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.refund-completed.settlement-central.retry-1000,Create Write Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.refund-completed.settlement-central.retry-30000,Create Write Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.refund-completed.settlement-central.retry-300000,Create Write Read,confirmed
+settlement.central,TOPIC,LITERAL,central.payment.refund-completed.settlement-central.retry-5000,Create Write Read,confirmed
+settlement.central,TOPIC,LITERAL,central.settlement.ops-alert-requested,Create Write,confirmed
+simulator.central,GROUP,PREFIXED,simulator-central,Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed,Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed-bulk,Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed-bulk.simulator-central.dlt,Create Write,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed-bulk.simulator-central.retry-1000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed-bulk.simulator-central.retry-30000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed-bulk.simulator-central.retry-300000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed-bulk.simulator-central.retry-5000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed.simulator-central.dlt,Create Write,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed.simulator-central.retry-1000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed.simulator-central.retry-30000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed.simulator-central.retry-300000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.bike.asset-changed.simulator-central.retry-5000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed,Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed-bulk,Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed-bulk.simulator-central.dlt,Create Write,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed-bulk.simulator-central.retry-1000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed-bulk.simulator-central.retry-30000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed-bulk.simulator-central.retry-300000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed-bulk.simulator-central.retry-5000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed.simulator-central.dlt,Create Write,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed.simulator-central.retry-1000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed.simulator-central.retry-30000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed.simulator-central.retry-300000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,001.station.station-changed.simulator-central.retry-5000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed,Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed-bulk,Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed-bulk.simulator-central.dlt,Create Write,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed-bulk.simulator-central.retry-1000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed-bulk.simulator-central.retry-30000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed-bulk.simulator-central.retry-300000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed-bulk.simulator-central.retry-5000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed.simulator-central.dlt,Create Write,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed.simulator-central.retry-1000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed.simulator-central.retry-30000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed.simulator-central.retry-300000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.bike.asset-changed.simulator-central.retry-5000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed,Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed-bulk,Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed-bulk.simulator-central.dlt,Create Write,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed-bulk.simulator-central.retry-1000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed-bulk.simulator-central.retry-30000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed-bulk.simulator-central.retry-300000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed-bulk.simulator-central.retry-5000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed.simulator-central.dlt,Create Write,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed.simulator-central.retry-1000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed.simulator-central.retry-30000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed.simulator-central.retry-300000,Create Write Read,confirmed
+simulator.central,TOPIC,LITERAL,002.station.station-changed.simulator-central.retry-5000,Create Write Read,confirmed
+station.region-001,GROUP,PREFIXED,station-001,Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed,Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed.station-001.dlt,Create Write,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed.station-001.retry-1000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed.station-001.retry-30000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed.station-001.retry-300000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.beacon-check-needed.station-001.retry-5000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.station-stock-changed,Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.station-001.dlt,Create Write,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.station-001.retry-1000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.station-001.retry-30000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.station-001.retry-300000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,001.rental.station-stock-changed.station-001.retry-5000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,001.station.beacon-inspection-received,Create Write,confirmed
+station.region-001,TOPIC,LITERAL,001.station.station-changed,Create Write,confirmed
+station.region-001,TOPIC,LITERAL,001.station.station-changed-bulk,Create Write,confirmed
+station.region-001,TOPIC,LITERAL,001.station.tenant-name-conflict,Create Write,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.info-changed,Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.info-changed.station-001.dlt,Create Write,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.info-changed.station-001.retry-1000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.info-changed.station-001.retry-30000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.info-changed.station-001.retry-300000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.info-changed.station-001.retry-5000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.status-changed.station-001.dlt,Create Write,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.status-changed.station-001.retry-1000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.status-changed.station-001.retry-30000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.status-changed.station-001.retry-300000,Create Write Read,confirmed
+station.region-001,TOPIC,LITERAL,central.tenant.status-changed.station-001.retry-5000,Create Write Read,confirmed
+station.region-002,GROUP,PREFIXED,station-002,Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed,Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed.station-002.dlt,Create Write,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed.station-002.retry-1000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed.station-002.retry-30000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed.station-002.retry-300000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.beacon-check-needed.station-002.retry-5000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.station-stock-changed,Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.station-002.dlt,Create Write,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.station-002.retry-1000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.station-002.retry-30000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.station-002.retry-300000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,002.rental.station-stock-changed.station-002.retry-5000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,002.station.beacon-inspection-received,Create Write,confirmed
+station.region-002,TOPIC,LITERAL,002.station.station-changed,Create Write,confirmed
+station.region-002,TOPIC,LITERAL,002.station.station-changed-bulk,Create Write,confirmed
+station.region-002,TOPIC,LITERAL,002.station.tenant-name-conflict,Create Write,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.info-changed,Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.info-changed.station-002.dlt,Create Write,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.info-changed.station-002.retry-1000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.info-changed.station-002.retry-30000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.info-changed.station-002.retry-300000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.info-changed.station-002.retry-5000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.status-changed.station-002.dlt,Create Write,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.status-changed.station-002.retry-1000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.status-changed.station-002.retry-30000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.status-changed.station-002.retry-300000,Create Write Read,confirmed
+station.region-002,TOPIC,LITERAL,central.tenant.status-changed.station-002.retry-5000,Create Write Read,confirmed
+statistics.central,GROUP,PREFIXED,statistics-central,Read,confirmed
+statistics.central,TOPIC,LITERAL,001.rental.ride-ended,Read,confirmed
+statistics.central,TOPIC,LITERAL,001.rental.ride-ended.statistics-central.dlt,Create Write,confirmed
+statistics.central,TOPIC,LITERAL,001.rental.ride-ended.statistics-central.retry-1000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,001.rental.ride-ended.statistics-central.retry-30000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,001.rental.ride-ended.statistics-central.retry-300000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,001.rental.ride-ended.statistics-central.retry-5000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,002.rental.ride-ended,Read,confirmed
+statistics.central,TOPIC,LITERAL,002.rental.ride-ended.statistics-central.dlt,Create Write,confirmed
+statistics.central,TOPIC,LITERAL,002.rental.ride-ended.statistics-central.retry-1000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,002.rental.ride-ended.statistics-central.retry-30000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,002.rental.ride-ended.statistics-central.retry-300000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,002.rental.ride-ended.statistics-central.retry-5000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.created,Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.created.statistics-central.dlt,Create Write,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.created.statistics-central.retry-1000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.created.statistics-central.retry-30000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.created.statistics-central.retry-300000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.created.statistics-central.retry-5000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.info-changed,Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.info-changed.statistics-central.dlt,Create Write,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.info-changed.statistics-central.retry-1000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.info-changed.statistics-central.retry-30000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.info-changed.statistics-central.retry-300000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.info-changed.statistics-central.retry-5000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.status-changed.statistics-central.dlt,Create Write,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.status-changed.statistics-central.retry-1000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.status-changed.statistics-central.retry-30000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.status-changed.statistics-central.retry-300000,Create Write Read,confirmed
+statistics.central,TOPIC,LITERAL,central.tenant.status-changed.statistics-central.retry-5000,Create Write Read,confirmed
+tenant.central,GROUP,PREFIXED,tenant-central,Read,confirmed
+tenant.central,TOPIC,LITERAL,001.rental.tenant-status-saved,Read,confirmed
+tenant.central,TOPIC,LITERAL,001.rental.tenant-status-saved.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,001.rental.tenant-status-saved.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,001.rental.tenant-status-saved.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,001.rental.tenant-status-saved.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,001.rental.tenant-status-saved.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,001.station.tenant-name-conflict,Read,confirmed
+tenant.central,TOPIC,LITERAL,001.station.tenant-name-conflict.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,001.station.tenant-name-conflict.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,001.station.tenant-name-conflict.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,001.station.tenant-name-conflict.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,001.station.tenant-name-conflict.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,002.rental.tenant-status-saved,Read,confirmed
+tenant.central,TOPIC,LITERAL,002.rental.tenant-status-saved.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,002.rental.tenant-status-saved.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,002.rental.tenant-status-saved.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,002.rental.tenant-status-saved.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,002.rental.tenant-status-saved.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,002.station.tenant-name-conflict,Read,confirmed
+tenant.central,TOPIC,LITERAL,002.station.tenant-name-conflict.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,002.station.tenant-name-conflict.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,002.station.tenant-name-conflict.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,002.station.tenant-name-conflict.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,002.station.tenant-name-conflict.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.account.tenant-master-password-changed,Read,confirmed
+tenant.central,TOPIC,LITERAL,central.account.tenant-master-password-changed.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.account.tenant-master-password-changed.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.account.tenant-master-password-changed.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.account.tenant-master-password-changed.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.account.tenant-master-password-changed.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-cancel-result,Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-cancel-result.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-cancel-result.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-cancel-result.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-cancel-result.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-cancel-result.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-recovered,Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-recovered.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-recovered.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-recovered.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-recovered.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-recovered.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-result,Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-result.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-result.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-result.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-result.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.deployment-result.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated,Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-invalidated.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-verified,Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-verified.tenant-central.dlt,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-verified.tenant-central.retry-1000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-verified.tenant-central.retry-30000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-verified.tenant-central.retry-300000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.infra.gateway-routes-verified.tenant-central.retry-5000,Create Write Read,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.alert-requested,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.created,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.deployment-cancel-requested,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.deployment-requested,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.info-changed,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.master-issuable,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.ops-alert-requested,Create Write,confirmed
+tenant.central,TOPIC,LITERAL,central.tenant.status-changed,Create Write,confirmed
