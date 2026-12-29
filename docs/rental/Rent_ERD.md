@@ -1712,7 +1712,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_wlock_status` | `status IN ('LOCKED','RELEASED','CONFIRMED') AND (status = 'LOCKED') = (closed_at IS NULL) AND (status = 'RELEASED' OR accepted_at IS NOT NULL)` | 걸려 있을 때만 종료 시각이 빔 | D-RNT-72 |
 | INDEX | `ix_wlock_confirmed` | `(user_id) WHERE status = 'CONFIRMED'` | 탈퇴가 확정된 회원인지 확인. 그 뒤의 이관 대여 저장을 넣지 않음 | F-RNT-34 E3 |
 
-잠금은 이 행을 넣고 같은 트랜잭션에서 `user_slot`을 탈퇴 잠금으로 바꿉니다. 자리 갱신이 0건(대여 중이거나 막는 요금이 있음)이면 되돌리고 거절합니다. 해제는 `status = 'LOCKED'` 조건으로 바꾸고 자리를 비웁니다.
+탈퇴 확정은 `user_slot` 행을 먼저 잡고 `status = 'LOCKED'` 조건으로 바꿉니다(3.40의 순서). 잠금은 이 행을 넣고 같은 트랜잭션에서 `user_slot`을 탈퇴 잠금으로 바꿉니다. 자리 갱신이 0건(대여 중이거나 막는 요금이 있음)이면 되돌리고 거절합니다. 해제는 `status = 'LOCKED'` 조건으로 바꾸고 자리를 비웁니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -1739,7 +1739,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `fee_revision` | integer | Y | 없음 | 반영한 확정 차수. 요금 미확정이면 NULL | F-RNT-11·34 |
 | `fee_amount` | integer | Y | 없음 | 확정 요금(원). 이관 대여는 기존 서비스의 요금 | F-RNT-11·34 |
 | `legacy_fee_unit` | varchar(10) | Y | 없음 | 이관 대여의 기존 요금 단위. 지역 rental이 `KRW`만 받아 저장한 값을 그대로 옮김(D-RNT-166). 화면에는 구분 없이 보여 줌(D-RNT-129) | F-RNT-11·34 |
-| `is_end_received` | boolean | N | false | 대여 종료나 이관 대여 저장을 받았는지. 요금만 먼저 온 행은 거짓이고 목록에 보이지 않음 | F-RNT-34 |
+| `is_end_received` | boolean | N | false | 대여 종료, 이관 대여 저장, 철거 전 상세 보존 가운데 하나로 내역을 받았는지. 요금만 먼저 온 행은 거짓이고 목록에 보이지 않음 | F-RNT-34 |
 | `is_detail_preserved` | boolean | N | false | 철거 전 상세 보존으로 지역의 상세를 넘겨받았는지 | F-RNT-34 |
 | `retention_until` | timestamptz | Y | 없음 | 원본에서 승계한 보존 만료 시각. 복사나 재전송으로 늘리지 않음(D-RNT-153) | F-RNT-34 |
 | `unlinked_at` | timestamptz | Y | 없음 | 탈퇴 확정으로 본인 조회 연결을 끊은 시각 | F-RNT-34 |
@@ -1762,9 +1762,29 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 요금 확정·정정(EV-RNT-02): `INSERT … ON CONFLICT DO UPDATE SET fee_revision = …, fee_amount = …, end_reason = …, ended_at = …, return_station_id = … WHERE ride_history.fee_revision IS NULL OR ride_history.fee_revision < EXCLUDED.fee_revision`. 대여 종료보다 먼저 오면 요금만 든 행이 생깁니다(E2). `user_id`는 바꾸지 않으므로, 탈퇴로 연결을 끊은 행은 끊긴 채로 요금만 바뀝니다(D-RNT-184).
 
-철거 전 보존도 같은 키로 합칩니다. 최신 차수를 유지하고 `is_detail_preserved`와 대여소 이름, 비어 있던 반납 예정 시각, 보존 만료 시각을 채웁니다. 이벤트는 다시 보내지 않습니다.
+철거 전 보존도 같은 키로 합칩니다. 최신 차수를 유지하고 `is_detail_preserved`와 대여소 이름, 비어 있던 반납 예정 시각, 보존 만료 시각을 채웁니다. 새로 넣는 행과 요금만 먼저 받은 행은 내역 값도 채우고 `is_end_received`를 참으로 둡니다. 거짓이면 시민의 이용 내역 목록에 나오지 않습니다. 이관 대여와 미확정의 차수 0은 NULL로 저장합니다(`ck_ride_fee`). 이벤트는 다시 보내지 않습니다.
+
+철거 전 보존의 회원 연결(D-RNT-202)은 아래와 같습니다. 이 뒤에는 `user_id`가 있거나 `unlinked_at`이 있습니다. 둘 다 NULL인 행은 요금만 먼저 받고 아직 보존하지 않은 것이라, 인수 검증(3.43)에서 불일치로 셉니다.
+
+| 받은 회원 번호 | `unlinked_at` | 처리 |
+|---|---|---|
+| 있음. 탈퇴가 확정되지 않음 | NULL | `user_id`가 NULL이면 채움 |
+| 있음. 탈퇴가 확정됨(`withdrawal_lock.status = 'CONFIRMED'`) | NULL | `user_id`가 남아 있어도 NULL로 바꾸고 `unlinked_at`에 저장 시각을 넣음 |
+| 없음 | NULL | 위와 같음. 지역은 탈퇴 확정 때만 회원 번호를 지우므로 탈퇴로 봄 |
+| 상관없음 | 있음 | 둘 다 그대로 둠. 다시 연결하지 않음 |
+
+대여 종료(EV-RNT-03)도 탈퇴가 확정된 회원의 것이면 `user_id`를 NULL로 두고 `unlinked_at`에 저장 시각을 넣습니다. 이관 대여 저장(EV-RNT-12)은 넣지 않습니다(F-RNT-34 E3).
 
 탈퇴 확정(EV-ACC-04)은 그 회원의 행에서 `user_id`를 NULL로 바꾸고 `unlinked_at`을 채웁니다. 행은 보존 만료까지 남습니다.
+
+**회원 번호 저장과 탈퇴 확정의 순서(D-RNT-202).** 둘이 겹치면 저장은 탈퇴 확정을 보지 못하고 탈퇴 확정은 새 행을 보지 못해, 탈퇴한 회원의 번호가 남을 수 있습니다. 탈퇴 확정이 인수 검증보다 늦게 커밋되면 인수 검증도 이 행을 찾지 못합니다. 그래서 회원마다 한 행인 `user_slot`을 먼저 잠가 차례로 처리합니다.
+
+| 처리 | 순서 |
+|---|---|
+| `user_id`를 넣는 처리(철거 전 보존, EV-RNT-03, EV-RNT-12) | `user_slot` 행을 `SELECT … FOR KEY SHARE`로 잡은 뒤 `withdrawal_lock`에서 탈퇴 확정을 확인하고 저장. 행이 없으면 자리 잡기(3.36)처럼 빈 자리를 먼저 만듦. 한 묶음에 회원이 여럿이면 회원 번호 순서로 잡음 |
+| 탈퇴 확정(EV-ACC-04) | `user_slot` 행을 `SELECT … FOR UPDATE`로 잡은 뒤 `withdrawal_lock`과 `ride_history`를 바꿈 |
+
+나중에 잡은 쪽은 앞 트랜잭션이 커밋한 결과를 봅니다. 잠금을 잡은 뒤의 조회와 갱신은 별도 문장이어야 하고, 격리 수준은 기본값(READ COMMITTED)입니다. `FOR KEY SHARE`는 자리 잡기와 해제의 갱신을 막지 않으므로, 보존하는 동안에도 그 회원은 다른 지역에서 대여할 수 있습니다.
 
 종료한 지 1년이 지났다고 행을 지우거나 값을 비우지 않습니다. 시민 목록에서 1년이 지난 대여는 `fee_amount`가 1 이상이고 `ended_at`부터 5년이 지나지 않은 행만 조회 조건으로 고르고, 자전거·대여소·종료 사유는 응답에서 비웁니다. 1년이 지나지 않은 대여에는 이 조건을 걸지 않습니다(D-RNT-197).
 
@@ -1823,12 +1843,12 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `source_count` | integer | N | 없음 | 원본 건수 | F-RNT-34 |
 | `received_count` | integer | N | 없음 | 인수한 건수 | F-RNT-34 |
 | `missing_count` | integer | N | 없음 | 누락 수 | F-RNT-34 |
-| `mismatch_count` | integer | N | 없음 | 번호·최종 차수·상세 불일치 수 | F-RNT-34 |
+| `mismatch_count` | integer | N | 없음 | 불일치 수. 최종 차수가 다른 건, 원본에 없는데 중앙에 있는 건, 회원 연결이 맞지 않는 건(D-RNT-202) | F-RNT-34 |
 | `query_results` | jsonb | N | 없음 | 권한별 조회 결과(시민 본인, 지자체 관리자, 중앙 관리자마다 조회 건수와 성공 여부, D-RNT-162). 개인정보를 담지 않음 | F-RNT-34 |
 | `verified_at` | timestamptz | N | 없음 | 검증 시각 | F-RNT-34 |
 | `verified_by` | varchar(40) | N | 없음 | 검증한 담당자 계정 번호 | F-RNT-34 |
 | `is_passed` | boolean | N | 없음 | 일치와 조회 성공을 모두 확인했는지 | F-RNT-34 |
-| `invalidated_at` | timestamptz | Y | 없음 | 검증 뒤 원본이 바뀌어 무효로 한 시각 | F-RNT-34 |
+| `invalidated_at` | timestamptz | Y | 없음 | 검증을 무효로 한 시각. 원본이 바뀌었거나 회원과 연결된 건이 하나도 남지 않았을 때(D-RNT-203) | F-RNT-34 |
 | `switched_at` | timestamptz | Y | 없음 | 이 검증으로 조회처를 중앙으로 전환한 시각 | F-RNT-11·34 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
@@ -1836,12 +1856,20 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
 | PK | `pk_handover_verification` | `prev_tenant_id, end_applied_no, verify_round` | 종료 적용 번호와 검증 차수별 한 건 | D-RNT-153 |
-| UNIQUE | `uq_verify_switched` | `(prev_tenant_id) WHERE switched_at IS NOT NULL` | 지자체의 조회 전환은 한 번 | D-RNT-138 |
+| UNIQUE | `uq_verify_switched` | `(prev_tenant_id) WHERE switched_at IS NOT NULL` | 지자체마다 유효한 전환은 하나 | D-RNT-138 |
 | CHECK | `ck_verify_counts` | `verify_round >= 1 AND source_count >= 0 AND received_count >= 0 AND missing_count >= 0 AND mismatch_count >= 0` | 음수 금지 | D-RNT-153 |
 | CHECK | `ck_verify_pass` | `(NOT is_passed OR (missing_count = 0 AND mismatch_count = 0 AND source_count = received_count)) AND (switched_at IS NULL OR (is_passed AND invalidated_at IS NULL))` | 통과는 누락·불일치가 0일 때만, 전환은 유효한 통과 검증으로만 | D-RNT-153 |
 | CHECK | `ck_verify_tenant` | `prev_tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 
-검증 뒤 원본이 바뀌면 앞 차수에 `invalidated_at`을 채우고 다음 차수로 다시 검증합니다. 전환한 지자체의 상세 조회는 `ride_history`의 `is_detail_preserved` 행으로 답합니다.
+`received_count`는 `is_detail_preserved`와 상관없이 그 지자체 번호의 `ride_history` 행을 모두 셉니다. `missing_count`는 원본에 있는데 행이 없거나 `is_detail_preserved`가 거짓인 건입니다. `mismatch_count`는 최종 차수가 다른 건(중앙의 NULL은 0으로 비교), 원본에 없는데 중앙에 있는 건, `user_id`와 `unlinked_at`이 모두 NULL인 건, `user_id`가 탈퇴가 확정된 회원(`withdrawal_lock.status = 'CONFIRMED'`)인 건입니다. 이용 내역이 0건이어도 한 행을 남깁니다(D-RNT-202).
+
+`query_results`는 중앙이 마지막 묶음에서 직접 실행한 결과이고 [API-RNT-53](Rent_API명세서.md#api-rnt-53) 응답의 `queryResults`와 같은 모양입니다. 1년이 지난 대여의 표시 기준을 적용하지 않고 조회한 건수입니다(D-RNT-201). `is_passed`가 참이고 `source_count`가 1 이상인데 시민의 `checkedCount`가 0이면, `verified_at`에 회원과 연결된 건이 하나도 없고 그 이유가 모두 탈퇴라는 뜻입니다.
+
+그 지자체에 `end_applied_no`가 다른 행이 이미 있으면 보존과 검증을 거절합니다(`RNT_HANDOVER_NOT_READY`, D-RNT-200).
+
+검증 뒤 원본이 바뀌면 앞 차수에 `invalidated_at`을 채우고 다음 차수로 다시 검증합니다. 회원 탈퇴와 대여가 1년이 지난 것은 원본이 바뀐 것으로 보지 않습니다. 회원과 연결된 행이 하나도 남지 않았을 때만 다시 검증합니다(D-RNT-203). 전환한 지자체의 상세 조회는 `ride_history`의 `is_detail_preserved` 행으로 답합니다.
+
+무효로 할 때는 `UPDATE handover_verification SET invalidated_at = now(), switched_at = NULL WHERE prev_tenant_id = ? AND end_applied_no = ? AND verify_round = ? AND is_passed AND invalidated_at IS NULL` 한 문장으로 바꿉니다. 전환한 차수에 `invalidated_at`만 넣으면 `ck_verify_pass`에 걸립니다. 0건이면 그 차수를 읽어, 이미 무효면 처음 무효로 한 시각을 돌려줍니다. 다른 차수의 행은 바꾸지 않습니다.
 
 tenant·인프라 담당자에게는 이 행의 건수와 결과만 전달합니다(F-RNT-34 철거 전 4단계).
 ## 4. 다른 서비스의 사본
