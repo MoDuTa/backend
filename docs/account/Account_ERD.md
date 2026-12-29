@@ -513,6 +513,7 @@ D-ACC-04 · D-ACC-11 · D-ACC-15
 | FK | `fk_staff_contact_account_2` | `FOREIGN KEY (tenant_id,account_id) REFERENCES account (tenant_id,account_id) ON DELETE RESTRICT` | 관할 · 삭제 제한 | D 04 · 관계 제안 |
 | CHECK | `ck_staff_contact_area` | `CHECK ((role_code IN ('TENANT_MASTER','TENANT_GENERAL','DRIVER'))=(tenant_id IS NOT NULL))` | 같은 행의 값·상태 일관성 | D 04 · 검사식 제안 |
 | UNIQUE INDEX | `uq_staff_contact_current` | `(account_id) WHERE ended_at IS NULL` | 현재 담당 한 명 | D 04 · 색인 제안 |
+| INDEX | `ix_staff_contact_latest` | `(account_id, contact_id DESC)` | 교체·종료 이력을 포함해 계정별 마지막 담당자 한 명 조회 | D-ACC-88 · F-ACC-12·15 |
 
 | 컬럼 | 저장 코드 | 한글 의미 | 근거 |
 |---|---|---|---|
@@ -1724,3 +1725,19 @@ F-ACC-29 이관 회원 일괄 등록에서 범위·원천·회원 자료 참조�
 | [제안] 공통 설계 10.4로 확정된 타 지역 탈퇴 정보 접근 차단을 위한 지역별 토픽 권한 설정과 검증 방법 | F-ACC-29·EV-ACC-04 | 인프라팀 | 연동 시험 전 |
 | [제안] Redis 재시도 간격·복구 시험 환경. 필드명과 원본 확인 표시가 있을 때 요청별 조회는 확정 | session_sync, F-ACC-20, D-GWY-24 | 인프라 | 장애 시험 전 |
 | [제안] 운영 계정 권한과 운영 경보 키. 수동 처리 배정은 `manual_check`로 확정(D-ACC-52) | 계정 관할 테이블·운영 경보 | 인프라·운영·Notification | 운영 배포 전 |
+
+### 마지막 담당자 조회 색인 검증 (#368, 12/29)
+
+F-ACC-12 관리자 계정 조회와 F-ACC-15 배송기사 계정 조회에 `ix_staff_contact_latest`를 사용한다. 현직만 담는 `uq_staff_contact_current`는 그대로 두어 중복 등록을 막는다. 마지막 행이 열람 대상인지 판정하는 조건은 바꾸지 않는다(D-ACC-88).
+
+PostgreSQL 16.16에서 지자체 50곳에 각각 기사 100명과 MASTER 한 명을 두었다. 각 MASTER의 이전 담당자 한 명을 추가하고 050의 운영을 종료했다(담당자 5,100행). `VACUUM ANALYZE` 후 복제한 두 DB에서 색인 유무만 달리했다. `StaffRow.SELECT`와 `FROM`에 `ListStaff`의 최신 발급순 조건을 적용했다(이름 검색 없음, size 100, LIMIT 101). 두 목록 모두 반환한 값과 순서가 같았다.
+
+| SQL | 색인 전 → 후 실행 시간 | 전체 shared hit | 담당자 조회 계획 또는 쓰기 비용 |
+|---|---|---|---|
+| API-ACC-34 · 001 기사 100명 | 39.444 → 0.659 ms | 13,505 → 305 | Seq Scan과 정렬 100회 → Index Scan 100회 |
+| API-ACC-44 · 중앙 GENERAL이 보는 지자체 MASTER 50명 | 22.405 → 0.497 ms | 6,802 → 202 | Seq Scan과 정렬 50회 → Index Scan 50회 |
+| 새 기사 연락처 100건 일괄 INSERT | 7.104 → 7.472 ms | 655 → 845 | WAL 41,267 → 50,962 바이트 |
+
+`EXPLAIN (ANALYZE, BUFFERS)`로 두 번 예열한 뒤 11회 중 실행 시간이 중앙값인 계획을 기록했다. INSERT는 미리 만든 계정에 대해 매회 롤백하고 WAL도 측정했다. 색인 352 KiB와 추가 쓰기 비용이 들지만 목록에서 계정마다 담당자 전체를 읽고 정렬하는 비용이 사라져 채택했다. 실행 시간은 로컬 DB 기준이다.
+
+같은 합성 데이터에 새 마이그레이션을 적용하기 전후로 별도 측정한 `psql` 응답 시간 중앙값은 기사 47.605 → 1.815 ms, MASTER 30.041 → 1.740 ms였다. 로컬 빌드 완료 후 두 번 예열하고 11회 측정했다. HTTP 처리와 복호화 시간은 포함하지 않는다.
