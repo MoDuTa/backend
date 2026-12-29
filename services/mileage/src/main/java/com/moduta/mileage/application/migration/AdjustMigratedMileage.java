@@ -427,7 +427,7 @@ public class AdjustMigratedMileage {
                 linkedRow.migrationId(),
                 linkedRow.userId(),
                 "LINKED",
-                null,
+                target.rejectReason(),
                 target.requestId(),
                 target.outcome(),
                 migration.appliedVersion(),

@@ -48,9 +48,9 @@ public class ExpireWithdrawnMileage {
             migrationRepository.insertWithdrawalExpireLedgerIfAbsent(
                     businessNumbers.next(),
                     command.userId(),
-                    Math.toIntExact(totalExpired),
-                    Math.toIntExact(expiredEarned),
-                    Math.toIntExact(expiredMigrated),
+                    totalExpired,
+                    expiredEarned,
+                    expiredMigrated,
                     command.confirmedAt());
         }
 

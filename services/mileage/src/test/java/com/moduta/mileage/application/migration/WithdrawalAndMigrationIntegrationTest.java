@@ -1,17 +1,21 @@
 package com.moduta.mileage.application.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.moduta.common.core.deployment.TenantId;
+import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.service.ServiceModule;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
+import com.moduta.common.persistence.testing.ConcurrentCalls.Outcome;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.mileage.application.withdrawal.ExpireWithdrawnMileage;
+import com.moduta.mileage.domain.MileageErrorCode;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -52,6 +56,9 @@ class WithdrawalAndMigrationIntegrationTest {
 
     @Autowired
     StoreMigratedMileage storeMigratedMileage;
+
+    @Autowired
+    AdjustMigratedMileage adjustMigratedMileage;
 
     private String storeBody(
             String reqId, String tenantId, String userId, String walletId, String sourceAmount, String walletUnit) {
@@ -748,13 +755,14 @@ class WithdrawalAndMigrationIntegrationTest {
                                 "200",
                                 null)));
 
+        assertThat(originOutcomes).allSatisfy(o -> assertThat(o.error()).isNull());
         List<String> outcomes =
                 originOutcomes.stream().map(o -> o.value().outcome()).sorted().toList();
         assertThat(outcomes).containsExactly("REJECTED", "STORED");
 
         // 2) 동일 회원의 이관 저장과 탈퇴 확정 동시 실행(교착 없이 직렬화, 최종 잔액 0)
         String raceUser = "0193d4e7-1da0-7fa4-a501-000000009033";
-        ConcurrentCalls.together(
+        List<Outcome<String>> raceOutcomes = ConcurrentCalls.together(
                 () -> {
                     expireWithdrawnMileage.execute(new ExpireWithdrawnMileage.Command(raceUser, confirmedAt));
                     return "WITHDRAWN";
@@ -783,6 +791,10 @@ class WithdrawalAndMigrationIntegrationTest {
                                         null))
                         .outcome());
 
+        assertThat(raceOutcomes).allSatisfy(o -> assertThat(o.error()).isNull());
+        assertThat(raceOutcomes.get(0).value()).isEqualTo("WITHDRAWN");
+        assertThat(raceOutcomes.get(1).value()).isIn("STORED", "REJECTED");
+
         assertThat(jdbc.sql("SELECT migrated_balance FROM mileage_account WHERE user_id = :uid")
                         .param("uid", raceUser)
                         .query(Long.class)
@@ -790,6 +802,189 @@ class WithdrawalAndMigrationIntegrationTest {
                 .isEqualTo(0L);
         assertThat(jdbc.sql("SELECT is_withdrawn FROM mileage_account WHERE user_id = :uid")
                         .param("uid", raceUser)
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("API-MIL-13 LINKED 정정 대상이 탈퇴로 REJECTED(WITHDRAWN)되면 같은 LINKED 재요청도 rejectReason을 반환한다")
+    void linkedAdjustmentReturnsTargetRejectReasonAfterWithdrawal() {
+        String userId = "0193d4e7-1da0-7fa4-a501-000000009041";
+        Instant confirmedAt = Instant.parse("2026-07-01T00:00:00Z");
+
+        var stored = storeMigratedMileage.execute(
+                "001",
+                "req-link-store-1",
+                new StoreMigratedMileage.Command(
+                        "req-link-store-1",
+                        "001",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-l1",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-l1",
+                        userId,
+                        "acc-l1",
+                        "rec-l1",
+                        "W-LINK-1",
+                        null,
+                        "POINT",
+                        "1000",
+                        null));
+        // 결제 보류 800P로 이관 가용 잔액을 200P로 만들어 감액 500P 정정이 HELD되도록 함
+        jdbc.sql("UPDATE mileage_account SET held_migrated = 800 WHERE user_id = :uid")
+                .param("uid", userId)
+                .update();
+
+        var held = adjustMigratedMileage.execute(
+                "001",
+                "adj-link-a",
+                stored.migrationId(),
+                new AdjustMigratedMileage.Command(
+                        "adj-link-a", "001", "SEOUL_FACILITIES", userId, 1L, "v1", "500", "POINT", "감액"));
+        assertThat(held.outcome()).isEqualTo("HELD");
+
+        var linked = adjustMigratedMileage.execute(
+                "001",
+                "adj-link-b",
+                stored.migrationId(),
+                new AdjustMigratedMileage.Command(
+                        "adj-link-b", "001", "SEOUL_FACILITIES", userId, 1L, "v1", "500", "POINT", "감액"));
+        assertThat(linked.outcome()).isEqualTo("LINKED");
+        assertThat(linked.linkedOutcome()).isEqualTo("HELD");
+        assertThat(linked.rejectReason()).isNull();
+
+        expireWithdrawnMileage.execute(new ExpireWithdrawnMileage.Command(userId, confirmedAt.plusSeconds(60)));
+
+        var replayed = adjustMigratedMileage.execute(
+                "001",
+                "adj-link-b",
+                stored.migrationId(),
+                new AdjustMigratedMileage.Command(
+                        "adj-link-b", "001", "SEOUL_FACILITIES", userId, 1L, "v1", "500", "POINT", "감액"));
+        assertThat(replayed.outcome()).isEqualTo("LINKED");
+        assertThat(replayed.linkedOutcome()).isEqualTo("REJECTED");
+        assertThat(replayed.rejectReason()).isEqualTo("WITHDRAWN");
+    }
+
+    @Test
+    @DisplayName("F-MIL-13 E2 큰 지수 금액 입력(1e2147483647)은 400 MIL_MIGRATION_INPUT_INVALID로 거절하고 0e2147483647은 0P로 허용한다")
+    void rejectsHugeExponentAndAllowsZeroExponent() {
+        String userId = "0193d4e7-1da0-7fa4-a501-000000009042";
+        Instant confirmedAt = Instant.parse("2026-07-02T00:00:00Z");
+
+        assertThatThrownBy(() -> storeMigratedMileage.execute(
+                        "001",
+                        "req-huge-exp-1",
+                        new StoreMigratedMileage.Command(
+                                "req-huge-exp-1",
+                                "001",
+                                "SEOUL_FACILITIES",
+                                "TTAREUNGI",
+                                "cls-e1",
+                                confirmedAt,
+                                "v0",
+                                0L,
+                                "mig-e1",
+                                userId,
+                                "acc-e1",
+                                "rec-e1",
+                                "W-EXP-1",
+                                null,
+                                "POINT",
+                                "1e2147483647",
+                                null)))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(MileageErrorCode.MIL_MIGRATION_INPUT_INVALID);
+
+        var zeroExp = storeMigratedMileage.execute(
+                "001",
+                "req-zero-exp-1",
+                new StoreMigratedMileage.Command(
+                        "req-zero-exp-1",
+                        "001",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-e2",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-e2",
+                        userId,
+                        "acc-e2",
+                        "rec-e2",
+                        "W-EXP-2",
+                        null,
+                        "POINT",
+                        "0e2147483647",
+                        null));
+        assertThat(zeroExp.outcome()).isEqualTo("STORED");
+        assertThat(zeroExp.initialPoints()).isZero();
+    }
+
+    @Test
+    @DisplayName("F-MIL-09 다중 지갑 누적 잔액이 Integer.MAX_VALUE를 넘어도 int 오버플로 없이 탈퇴 소멸 원장을 기록한다")
+    void expiresCumulativeBalanceExceedingIntMax() {
+        String userId = "0193d4e7-1da0-7fa4-a501-000000009043";
+        Instant confirmedAt = Instant.parse("2026-07-03T00:00:00Z");
+
+        storeMigratedMileage.execute(
+                "001",
+                "req-big-1",
+                new StoreMigratedMileage.Command(
+                        "req-big-1",
+                        "001",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-b1",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-b1",
+                        userId,
+                        "acc-b1",
+                        "rec-b1",
+                        "W-BIG-1",
+                        null,
+                        "POINT",
+                        String.valueOf(Integer.MAX_VALUE),
+                        null));
+        storeMigratedMileage.execute(
+                "001",
+                "req-big-2",
+                new StoreMigratedMileage.Command(
+                        "req-big-2",
+                        "001",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-b2",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-b2",
+                        userId,
+                        "acc-b2",
+                        "rec-b2",
+                        "W-BIG-2",
+                        null,
+                        "POINT",
+                        "1",
+                        null));
+
+        expireWithdrawnMileage.execute(new ExpireWithdrawnMileage.Command(userId, confirmedAt.plusSeconds(10)));
+
+        long expected = (long) Integer.MAX_VALUE + 1L;
+        assertThat(jdbc.sql("SELECT amount FROM mileage_ledger WHERE user_id = :uid AND expire_cause = 'WITHDRAWAL'")
+                        .param("uid", userId)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(-expected);
+        assertThat(jdbc.sql("SELECT is_withdrawn FROM mileage_account WHERE user_id = :uid")
+                        .param("uid", userId)
                         .query(Boolean.class)
                         .single())
                 .isTrue();

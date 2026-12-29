@@ -18,9 +18,9 @@ public interface MigrationRepository {
     boolean insertWithdrawalExpireLedgerIfAbsent(
             String entryId,
             String userId,
-            int totalExpired,
-            int earnedExpired,
-            int migratedExpired,
+            long totalExpired,
+            long earnedExpired,
+            long migratedExpired,
             Instant occurredAt);
 
     boolean insertMigrateLedgerIfAbsent(

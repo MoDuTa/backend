@@ -88,6 +88,13 @@ final class MigrationValidationSupport {
         if (parsed.signum() < 0 || parsed.scale() > 4) {
             throw new BusinessException(MIL_MIGRATION_INPUT_INVALID, fieldName + "은(는) 0 이상 소수 4자리 이하이어야 합니다.");
         }
+        if (parsed.signum() == 0) {
+            return BigDecimal.ZERO;
+        }
+        long integerDigits = (long) parsed.precision() - parsed.scale();
+        if (integerDigits > 10L) {
+            throw new BusinessException(MIL_MIGRATION_INPUT_INVALID, fieldName + "이(가) 허용 범위를 넘습니다.");
+        }
         BigDecimal truncated = parsed.setScale(0, RoundingMode.DOWN);
         if (truncated.compareTo(MAX_POINTS) > 0) {
             throw new BusinessException(MIL_MIGRATION_INPUT_INVALID, fieldName + "이(가) 허용 범위를 넘습니다.");
