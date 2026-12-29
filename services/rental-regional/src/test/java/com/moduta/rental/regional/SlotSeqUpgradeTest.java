@@ -19,7 +19,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 @SpringBootTest
 class SlotSeqUpgradeTest {
 
-    private static final String PREVIOUS_VERSION = "202612291321";
+    private static final String PREVIOUS_VERSION = "202612291440";
     private static final String TARGET_VERSION = "202612291613";
 
     @Value("${spring.flyway.url}")

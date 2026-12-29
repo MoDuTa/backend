@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum RentalErrorCode implements ErrorCode {
     RNT_INVALID_REQUEST(400, "입력값을 확인해 주세요"),
+    RNT_TOO_MANY_ITEMS(400, "번호는 한 번에 100개까지입니다"),
     RNT_DEVICE_SIGNATURE_INVALID(401, "단말 서명이 맞지 않습니다"),
     RNT_ACCESS_DENIED(403, "권한이 없습니다"),
     RNT_BIKE_NOT_FOUND(404, "자전거 번호를 다시 확인해 주세요"),

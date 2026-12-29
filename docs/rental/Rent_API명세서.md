@@ -2723,7 +2723,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632915
 
 - POST `/internal/rental/migrated-rentals` · F-RNT-35 이관된 과거 대여 저장(과거 대여 저장) · D-RNT-129·130·147·157·158·166·198
 - 호출: 같은 지역 integration(Integration F-ITG-10 이용권·마일리지 승계와 대여 이력 저장, F-ITG-15 미처리 작업 점검과 자동 복구). 지자체 서비스 개시 뒤 회원 단위로 옵니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 개시 뒤 3년(보관 기한)에 걸쳐 흩어져 옵니다. 보관 기한 전에 첫 로그인을 마친 회원과 처음부터 정상 계정에 연결된 회원 것은 기한 뒤 30일(안) 안에도 올 수 있습니다(Integration D-ITG-50·51·58). 무응답: integration이 같은 반영 요청 번호로 다시 보냄. 철거 전까지 결과를 확인하지 못한 건은 다시 보내지 않고 API-RNT-45로만 대조합니다(D-RNT-149).
-- 판정 순서: ① 호출 권한·지자체·필수값 ② 반영 요청 번호와 원본(지자체 + 기존 기관 식별값 + 기존 대여 번호) 대조. 내용 충돌은 E1 ③ 같은 내용으로 이미 확정된 건은 탈퇴 뒤에도 처음 결과를 돌려주고 EV-RNT-12를 다시 보내지 않음 ④ 확정 결과가 없는 건만 탈퇴 확정 여부를 봄. 탈퇴가 확정됐으면 저장하지 않고 반영 요청 번호와 거절 사유만 남김 ⑤ 이력 번호를 발급해 저장하고 EV-RNT-12를 보냄.
+- 판정 순서: ① 호출 권한·지자체·필수값 ② 반영 요청 번호와 원본(지자체 + 기존 기관 식별값 + 기존 대여 번호) 대조. 내용 충돌은 E1 ③ 같은 내용으로 이미 확정된 건은 탈퇴 뒤에도 처음 결과를 돌려주고 EV-RNT-12를 다시 보내지 않음 ④ 확정 결과가 없는 건만 탈퇴 확정 여부를 봄. 탈퇴가 확정됐으면 저장하지 않고 반영 요청 번호와 거절 사유만 남김 ⑤ 자전거와 대여소가 사본에 없으면 보류로 답함(E3) ⑥ 이력 번호를 발급해 저장하고 EV-RNT-12를 보냄.
 - 자전거 이용 상태, 이용자 선점 자리, 대여소별 재고를 바꾸지 않고 EV-RNT-01·02·03을 보내지 않습니다.
 - 어떤 대여를 옮기는지는 F-RNT-35의 이전 범위를 따릅니다. 거르는 일은 이전 단계에서 하고, 이 API는 `endedAt`과 `legacyFee`로 범위를 확인하지 않습니다(D-RNT-198).
 
@@ -2750,7 +2750,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632915
 | 200 | data.rejectReason | string | Y | `REJECTED`일 때 `WITHDRAWN` 탈퇴 확정(D-RNT-158) |
 | 200 | data.heldFields | string[] | Y | `HELD`일 때 사본에 없는 항목. `BIKE`, `RENT_STATION`, `RETURN_STATION` |
 | 200 | data.historyId | string | Y | 이력 번호(`{지자체 번호}-{UUIDv7}`). `SAVED`·`LINKED`일 때 |
-| 200 | data.saved | object | Y | 저장한 값. 요청의 `userId`부터 `legacyFeeUnit`까지와 `savedAt` |
+| 200 | data.saved | object | Y | 저장한 값. 요청의 `userId`부터 `legacyFeeUnit`까지와 `savedAt`(처음 저장한 시각). `SAVED`·`LINKED`일 때. 탈퇴 확정으로 저장된 회원 번호를 지운 뒤에 같은 요청이 다시 와도 `userId`는 요청의 값으로 돌려줌 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -3093,9 +3093,9 @@ Content-Type: application/json
 
 ### 3.24 API-RNT-51 탈퇴 잠금
 
-- POST `/internal/rental-history/withdrawal-locks` · F-RNT-27 탈퇴 잠금(잠금) · D-RNT-35·72
+- POST `/internal/rental-history/withdrawal-locks` · F-RNT-27 탈퇴 잠금(잠금) · D-RNT-35·72·204·205
 - 호출: account([API-ACC-26](../account/Account_API명세서.md#api-acc-26), Account F-ACC-09 시민 회원 탈퇴). 무응답: account가 탈퇴 처리를 미루고 같은 탈퇴 요청 번호로 다시 요청합니다.
-- 이용자 선점 자리가 비어 있고 반영 대기 요금이 없으면 탈퇴 잠금을 걸고 탈퇴 요청 번호와 접수 시각을 기록합니다. 나중에 접수한 새 탈퇴 요청이 오면 앞 잠금을 새 요청의 잠금으로 바꿉니다. 같은 요청 번호로 다시 오면 기존 결과를 돌려줍니다.
+- 이용자 선점 자리가 비어 있고 반영 대기 요금이 없으면 탈퇴 잠금을 걸고 탈퇴 요청 번호와 접수 시각을 기록합니다. 나중에 접수한 새 탈퇴 요청이 오면 앞 잠금을 해제로 닫고 새 요청의 잠금으로 바꿉니다(D-RNT-205). 같은 요청 번호로 다시 오면 기존 결과를 돌려줍니다. 이때 `lockedAt`은 처음 잠근 시각입니다.
 - 해제(EV-ACC-03)와 탈퇴 완료(EV-ACC-04)는 이벤트로 받습니다(5장).
 - account는 `REJECTED`를 `isFinal` 값과 관계없이 그 탈퇴 요청의 최종 거절로 처리합니다. `rejectCode`를 탈퇴 거절 사유 범주로 옮기고 탈퇴를 원복합니다(Account API 명세서 3.11).
 
@@ -3114,10 +3114,9 @@ Content-Type: application/json
 
 | `rejectCode` | 발생 조건 | 예외 흐름 |
 |---|---|---|
-| REQUEST_IN_PROGRESS | 진행 중 대여 요청이 있음 | F-RNT-27 E1 |
-| RENTAL_IN_PROGRESS | 진행 중 대여가 있음 | F-RNT-27 E1 |
+| RENTAL_IN_PROGRESS | 진행 중 대여 요청이나 대여가 있음. 중앙 rental은 둘을 구분하지 못하므로 하나로 답함(D-RNT-204) | F-RNT-27 E1 |
 | FEE_PENDING | 반영 대기 요금이 있음 | F-RNT-27 E1 |
-| ALREADY_RELEASED | 이미 해제된 탈퇴 요청 번호로 늦게 온 잠금. 다른 탈퇴 요청의 잠금에는 영향 없음 | F-RNT-27 E2 |
+| ALREADY_RELEASED | 이미 끝난 탈퇴 요청의 늦은 잠금. 해제된 요청 번호이거나, 나중에 접수한 다른 탈퇴 요청이 이미 기록된 요청(D-RNT-205). 다른 탈퇴 요청의 잠금에는 영향 없음 | F-RNT-27 E2 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -3128,7 +3127,7 @@ POST /internal/rental-history/withdrawal-locks HTTP/1.1
 X-Internal-Service: account
 X-Internal-Token: <token>
 X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632923
-Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632701
+Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632040:0193d4e7-1da0-7fa4-a501-f4c7b1632701
 Content-Type: application/json
 
 {"userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632040","withdrawalRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632701","requestedAt":"2026-12-19T18:00:00+09:00"}
@@ -3940,19 +3939,19 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | [EV-POL-01 지자체 운영 정책 버전 전달](../policy/Policy_API명세서.md#ev-pol-01) · `central.policy.local-policy-changed` | policy(중앙) | `tenantId`, `changeNo`, `changeAction`(`REGISTER`, `RECALCULATE`, `REPLACE`), `versionId`, `effectiveAt`, `chargeUnitMinutes`·`unitFee`·`graceMinutes`(함께 null일 수 있음), `feeCap`, `theftHours`, `lossHours`. 봉투의 `tenantId`가 자기 지자체인 것만 | `changeNo`가 `policy_sync.last_change_seq` + 1일 때 반영. 같거나 작으면 버림. 건너뛰었으면 API-POL-19로 통째로 바꿈. 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 그 버전의 행을 받은 값으로 바꿈 | F-RNT-26 사본 갱신·대조. 시행 예정 버전도 미리 저장. 누락: 1시간마다(안) [API-POL-18](../policy/Policy_API명세서.md#api-pol-18)로 대조하고 [API-POL-19](../policy/Policy_API명세서.md#api-pol-19)로 복구, 현재 버전이 없어 대여를 거절했으면 바로 |
 | [EV-POL-03 지자체 정책 예약 취소](../policy/Policy_API명세서.md#ev-pol-03) · `central.policy.local-policy-changed` | policy(중앙) | `tenantId`, `changeNo`, `changeAction`(`CANCEL`, `REPLACE`, `TERMINATE`), `versionId`. 봉투의 `tenantId`가 자기 지자체인 것만 | 위와 같음 | F-RNT-26 사본 갱신·대조. `versionId`의 버전만 사본에서 뺌. `TERMINATE`(운영 종료)는 시행 시각이 이미 지난 버전이어도 시행 여부와 무관하게 뺌. 이미 확정한 요금은 다시 계산하지 않음. 진행 중인 대여의 요금 확정에도 지장이 없음(요금 항목은 대여 시작 때 `rental` 행에 복사해 고정하고 확정 때 사본을 다시 읽지 않음. R-RNT-10, D-RNT-93, Rent ERD 3.28·6장). 누락 복구도 같음 |
 | [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · `central.tenant.status-changed` | tenant(중앙) | `tenantId`, `changeType`(`SCHEDULE`, `REPLACE`, `CANCEL`, `APPLY`), `changeNo`, `appliedNo`, `appliedAt`, `operationStatus`(`REGISTERED`, `READY`, `ACTIVE`, `PAUSED`, `ENDED`), `flags.isRentalAllowed`, `reservation`(`reservationNo`, `targetStatus`, `effectiveAt`, `flags.isRentalAllowed`. 없으면 null), `closedReservationNo`(확인·기록용. 반영 조건이 아님). 봉투의 `tenantId`가 자기 지자체인 것만 | 예정은 `changeNo`가 사본의 `latest_change_no`보다 클 때만, 현재 상태는 `APPLY`의 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 반영. 다음 예정보다 늦게 온 `APPLY`는 현재 상태만 바꾸고 예정은 둠(E6). 둘 다 아니면 사본을 두고 저장 회신만 다시 보냄(E1). `APPLY`가 예정보다 먼저 와도 그대로 반영(E4) | F-RNT-28 지자체 상태 변경 반영. 저장한 트랜잭션에서 EV-RNT-13. 현재 상태와 판정값은 `APPLY`일 때만 바꾸고 나머지는 예정만 `reservation`으로 통째로 바꿈(null이면 지움). `APPLY`로 운영 중지·종료가 되면 EV-RNT-07 `TENANT_STOPPED`. 누락: tenant가 회신이 없는 번호를 다시 보냄, 하루 1회 [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)로 대조, 적용 시각 5분(안) 뒤 한 번 물음 |
-| [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account(중앙) | `userId`, `withdrawalRequestId`, `confirmedAt` | 회원 번호 + 탈퇴 요청 번호(`pk_withdrawal_done`). 다시 와도 한 번 | F-RNT-27 탈퇴 잠금(탈퇴 확정 반영 2단계). 그 회원의 대여 요청·대여·이관 대여·신고 자료에서 본인 조회 연결을 끊고 불필요한 개인정보를 지움. 그 뒤의 이관 대여 저장은 `WITHDRAWN`으로 거절. 누락: 공통 재시도와 DLQ 재처리 |
+| [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account(중앙) | `userId`, `withdrawalRequestId`, `confirmedAt` | 회원 번호 + 탈퇴 요청 번호(`pk_withdrawal_done`). 다시 와도 한 번 | F-RNT-27 탈퇴 잠금(탈퇴 확정 반영 2단계). 그 회원의 대여 요청·대여·이관 대여·신고 자료에서 본인 조회 연결을 끊고 대여 시도권 등 불필요한 개인정보를 지움(D-RNT-206). 그 뒤의 이관 대여 저장은 `WITHDRAWN`으로 거절. 누락: 공통 재시도와 DLQ 재처리 |
 
 ### 중앙 rental(소비자 그룹 `rental-central`)
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-RNT-11](#ev-rnt-11) 이용자 선점 자리 해제 | 지역 rental | `userId`, `tenantId`(봉투), `rentRequestId`, `releaseReason`, `slotSeq`, `feeRevision`, `feeAmount` | `pk_slot_release`(대여 요청 번호 + 자리 차수). 같은 해제가 다시 와도 결과가 같음. 해제보다 뒤 차수로 다시 잡은 자리는 비우지 않음(E9) | F-RNT-33 쓰임 4. 그 번호가 자리에 있으면 비움. 없으면 자리는 두고 해제한 번호로 기록(E4). 차수 1·0원 초과·미반영이면 반영 대기 요금 등록(반영한 차수가 이미 있으면 두지 않음, E5). 누락: 막힌 이용자가 다시 시도할 때 지역 rental이 다시 보냄(D-RNT-132) |
-| [EV-RNT-02](#ev-rnt-02) 요금 확정·정정 | 지역 rental | `rentalId`, `userId`(탈퇴 확정으로 회원 번호를 지운 대여는 null), `feeRevision`, `amount`, `endReason`, `endedAt`, `returnStationId` | 대여 번호별 더 큰 차수만 반영 | F-RNT-33 쓰임 5(차수 1이고 0원 초과이며 반영 전이면 반영 대기 요금. `userId`가 null이면 두지 않음. 차수 2 이상은 새로 두지도 바꾸지도 않음), F-RNT-34 2단계(중앙 이용 내역의 요금·종료 사유·종료 시각·반납 대여소). 대여 종료보다 먼저 오면 요금만 적어 두고 합침(E2). 누락: 지역 rental의 다시 보내기(F-RNT-22 E3) |
-| [EV-RNT-03](#ev-rnt-03) 대여 종료 | 지역 rental | `rentalId`, `userId`, `tenantId`(봉투), `bikeNo`, `startedAt`, `dueAt`, `endedAt`, `rentStationId`, `returnStationId`, `endReason` | `pk_ride_history`(대여 번호). 같은 대여 번호가 다시 오면 무시(E1). 정정 표시가 붙은 것은 요금 확정·정정(EV-RNT-02)으로 반영하므로 새로 만들지 않음 | F-RNT-34 1단계. 탈퇴가 확정된 이용자의 건은 개인 내역으로 만들지 않음(E3). 누락: 공통 재시도와 DLQ 재처리, 철거 전에는 API-RNT-52의 보존에서 채움 |
+| [EV-RNT-11](#ev-rnt-11) 이용자 선점 자리 해제 | 지역 rental | `userId`, `tenantId`(봉투), `rentRequestId`, `releaseReason`, `slotSeq`, `feeRevision`, `feeAmount` | `pk_slot_release`(대여 요청 번호 + 자리 차수). 같은 해제가 다시 와도 결과가 같음. 해제보다 뒤 차수로 다시 잡은 자리는 비우지 않음(E9) | F-RNT-33 쓰임 4. 그 번호가 자리에 있으면 비움. 없으면 자리는 두고 해제한 번호로 기록(E4). 차수 1·0원 초과·미반영이면 반영 대기 요금 등록(반영한 차수가 이미 있으면 두지 않음, E5). 탈퇴가 확정된 이용자면 기록도 등록도 하지 않음(D-RNT-206). 누락: 막힌 이용자가 다시 시도할 때 지역 rental이 다시 보냄(D-RNT-132) |
+| [EV-RNT-02](#ev-rnt-02) 요금 확정·정정 | 지역 rental | `rentalId`, `userId`(탈퇴 확정으로 회원 번호를 지운 대여는 null), `feeRevision`, `amount`, `endReason`, `endedAt`, `returnStationId` | 대여 번호별 더 큰 차수만 반영 | F-RNT-33 쓰임 5(차수 1이고 0원 초과이며 반영 전이면 반영 대기 요금. `userId`가 null이거나 탈퇴가 확정된 이용자면 두지 않음. 차수 2 이상은 새로 두지도 바꾸지도 않음), F-RNT-34 2단계(중앙 이용 내역의 요금·종료 사유·종료 시각·반납 대여소). 대여 종료보다 먼저 오면 요금만 적어 두고 합침(E2). 누락: 지역 rental의 다시 보내기(F-RNT-22 E3) |
+| [EV-RNT-03](#ev-rnt-03) 대여 종료 | 지역 rental | `rentalId`, `userId`, `tenantId`(봉투), `bikeNo`, `startedAt`, `dueAt`, `endedAt`, `rentStationId`, `returnStationId`, `endReason`, `isCorrection` | `pk_ride_history`(대여 번호). 같은 대여 번호가 다시 오면 무시(E1). 정정 표시가 붙은 것은 요금 확정·정정(EV-RNT-02)으로 반영하므로 새로 만들지 않음 | F-RNT-34 1단계. 요금 확정이 먼저 왔으면 그 종료 사유·종료 시각·반납 대여소를 유지(E2). 탈퇴가 확정된 이용자의 건은 회원 번호 없이 저장하고 연결을 끊은 시각을 남김(E3, D-RNT-206). 누락: 공통 재시도와 DLQ 재처리, 철거 전에는 API-RNT-52의 보존에서 채움 |
 | [EV-RNT-12](#ev-rnt-12) 이관 대여 저장 | 지역 rental | `historyId`, `userId`, `tenantId`(봉투), `bikeNo`, 대여소, 시각, `endReason`, `legacyFee`, `legacyFeeUnit` | `pk_ride_history`(이력 번호) | F-RNT-34 3단계. 구분 표시 없이 한 건을 만듦. 탈퇴 확정 뒤에 온 것은 넣지 않음(E3). 누락: 위와 같음 |
 | EV-BIL-01 요금 처리 결과 · [Billing API 명세서 4.1](../billing/Billing_API명세서.md) `central.billing.charge-processed` | billing(중앙) | `rentalId`, `revision`, `userId`, `result` | 대여 번호별 반영 차수 비교 | F-RNT-33 쓰임 6. 반영 완료면 어느 차수든 그 대여의 반영 대기 요금을 풀고 반영 차수를 기록. 최종 거절은 풀지도 걸지도 않음. 모르는 대여 번호는 반영한 차수만 기록(E6). 누락: 지역 rental이 EV-RNT-02를 다시 보내면 billing이 결과를 다시 알림(Billing F-BIL-17 대여 요금 확정과 미납 등록) |
-| [EV-ACC-03 탈퇴 취소](../account/Account_API명세서.md#ev-acc-03) · `central.account.withdrawal-canceled` | account(중앙) | `userId`, `withdrawalRequestId` | 기록된 탈퇴 요청 번호와 같을 때만 해제. 잠금보다 먼저 와도 해제된 요청 번호로 기록 | F-RNT-27 탈퇴 잠금(해제). 누락: 공통 재시도와 DLQ 재처리 |
-| [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account(중앙) | `userId`, `withdrawalRequestId`, `confirmedAt` | 회원 번호 + 탈퇴 요청 번호. `withdrawal_lock.status`가 `LOCKED`일 때만 `CONFIRMED`로 | F-RNT-27 탈퇴 잠금(탈퇴 완료: 잠금을 보존 기간까지 유지), F-RNT-34 E3(중앙 이용 내역과 보존 상세의 본인 조회 연결을 끊음). 그 뒤 도착한 이벤트나 철거 전 복사로 개인 내역을 다시 만들지 않음. 동시에 와도 같도록 회원마다 차례로 처리(ERD 3.40, D-RNT-202) |
+| [EV-ACC-03 탈퇴 취소](../account/Account_API명세서.md#ev-acc-03) · `central.account.withdrawal-canceled` | account(중앙) | `userId`, `withdrawalRequestId` | 기록된 탈퇴 요청 번호와 같을 때만 해제. 잠금보다 먼저 와도 해제된 요청 번호로 기록. 이미 해제됐거나 확정된 번호면 무시 | F-RNT-27 탈퇴 잠금(해제). 누락: 공통 재시도와 DLQ 재처리 |
+| [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account(중앙) | `userId`, `withdrawalRequestId`, `confirmedAt` | 회원 번호 + 탈퇴 요청 번호. `withdrawal_lock.status`가 `LOCKED`일 때만 `CONFIRMED`로. 이미 `CONFIRMED`면 무시하고, 행이 없거나 `RELEASED`면 오류로 처리해 재시도 뒤 DLQ로 보냄(D-RNT-207) | F-RNT-27 탈퇴 잠금(탈퇴 완료: 잠금을 보존 기간까지 유지), F-RNT-34 E3(중앙 이용 내역과 보존 상세의 본인 조회 연결을 끊음). 그 뒤 도착한 이벤트나 철거 전 복사로 개인 내역을 다시 만들지 않음. 동시에 와도 같도록 회원마다 차례로 처리(ERD 3.40, D-RNT-202) |
 
 ## 6. 오류 코드
 
@@ -4046,9 +4045,8 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | SLOT_OCCUPIED | 자리에 다른 대여 요청·대여가 있음 | API-RNT-48 · F-RNT-33 E1 / API-RNT-49 · F-RNT-33 E3 | 예 |
 | WITHDRAW_LOCKED | 탈퇴 잠금 | API-RNT-48 · F-RNT-33 E1 / API-RNT-49 · F-RNT-33 E3 | 예 |
 | FEE_PENDING | 반영 대기 요금이 있음 | API-RNT-48 · F-RNT-33 E1 / API-RNT-51 · F-RNT-27 E1 | API-RNT-48은 예, API-RNT-51은 아니오 |
-| ALREADY_RELEASED | 이미 해제한 번호 | API-RNT-48 · F-RNT-33 E2 / API-RNT-49 · F-RNT-33 E8 / API-RNT-51 · F-RNT-27 E2 | 예 |
-| REQUEST_IN_PROGRESS | 진행 중 대여 요청이 있음 | API-RNT-51 · F-RNT-27 E1 | 아니오 |
-| RENTAL_IN_PROGRESS | 진행 중 대여가 있음 | API-RNT-51 · F-RNT-27 E1 | 아니오 |
+| ALREADY_RELEASED | 이미 해제한 번호. API-RNT-51에서는 나중에 접수한 다른 탈퇴 요청이 이미 기록된 요청도 포함(D-RNT-205) | API-RNT-48 · F-RNT-33 E2 / API-RNT-49 · F-RNT-33 E8 / API-RNT-51 · F-RNT-27 E2 | 예 |
+| RENTAL_IN_PROGRESS | 진행 중 대여 요청이나 대여가 있음(D-RNT-204) | API-RNT-51 · F-RNT-27 E1 | 아니오 |
 
 ### 6.3 오류 응답을 만들지 않는 예외 흐름
 

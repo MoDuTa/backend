@@ -174,5 +174,22 @@ class StatisticsEventHandlersTest {
                 """);
         assertThatThrownBy(() -> tenantStatusChangedHandler.handle(badTenantStatus))
                 .isInstanceOf(UnreadableEventException.class);
+
+        EventEnvelope unreadablePayload = EventEnvelopes.of("EV-RNT-03", "001", """
+                {
+                  "rentalId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+                  "userId": "SENSITIVE-USER-ID-999",
+                  "startedAt": "NOT-A-DATE-SENSITIVE-VALUE",
+                  "isNoCharge": false,
+                  "isCorrection": false
+                }
+                """);
+        assertThatThrownBy(() -> rideEndedHandler.handle(unreadablePayload))
+                .isInstanceOf(UnreadableEventException.class)
+                .hasNoCause()
+                .message()
+                .contains("EV-RNT-03")
+                .doesNotContain("NOT-A-DATE-SENSITIVE-VALUE")
+                .doesNotContain("SENSITIVE-USER-ID-999");
     }
 }
