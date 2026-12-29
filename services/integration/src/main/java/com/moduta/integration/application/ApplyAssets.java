@@ -147,6 +147,10 @@ values(?,'SUBMISSION',?,'F-ITG-04',?,?,?,'NEEDED','SERVICE_RECORD',false,clock_t
     }
 
     private void retry(Work w) {
+        if (db.sql("""
+update asset_submission set next_attempt_at=clock_timestamp()+interval '1 hour'
+where submission_id=? and exists(select from tenant_state where singleton_id=1 and status='ENDED')
+""").param(w.id).update() == 1) return;
         int count = db.sql(
                         "update asset_stage set timeout_count=timeout_count+1 where stage_id=? returning timeout_count")
                 .param(w.stage)
@@ -164,6 +168,41 @@ values(?,'SUBMISSION',?,'F-ITG-04',?,?,?,'NEEDED','SERVICE_RECORD',false,clock_t
                 .params(exhausted, seconds, w.id)
                 .update();
         if (exhausted) alerts.asset(w.job, w.kind, false);
+    }
+
+    /** F-ITG-15 무응답 보류만 해제한다. 다음 실행에서 다시 조회한 뒤 여전히 미접수인 묶음만 보낸다. */
+    private void requeueMissing(Work w, Set<Integer> missing) {
+        if (!db.sql(
+                        "select exists(select from asset_stage s join tenant_state t on t.singleton_id=1 where s.stage_id=? and s.timeout_count>=11 and t.status<>'ENDED')")
+                .param(w.stage)
+                .query(Boolean.class)
+                .single()) return;
+        long change = permission.refresh();
+        tx.executeWithoutResult(t -> {
+            permission.lock(change);
+            lock(w);
+            if (db.sql("""
+select exists(select from asset_batch where stage_id=:stage and batch_no in (:missing) and accepted_at is not null)
+or exists(select from asset_row where stage_id=:stage and status in ('SUCCESS','NOT_REGISTERED','FAILED'))
+or exists(select from exception_case where target_kind='SUBMISSION' and target_ref=:id and error_class in ('ITG_JOB_CONTENT_CONFLICT','ITG_ASSET_PAUSED') and resolved_at is null)
+""")
+                    .param("stage", w.stage)
+                    .param("id", w.id)
+                    .param("missing", missing)
+                    .query(Boolean.class)
+                    .single()) return;
+            if (db.sql(
+                                    "update asset_stage set timeout_count=0,next_check_at=clock_timestamp() where stage_id=? and timeout_count>=11 and status not in ('FINISHED','SKIPPED')")
+                            .param(w.stage)
+                            .update()
+                    == 1) {
+                require(db.sql(
+                                        "update asset_submission set status='APPLYING',next_attempt_at=clock_timestamp() where submission_id=? and status='HELD' and job_id=?")
+                                .params(w.id, w.job)
+                                .update()
+                        == 1);
+            }
+        });
     }
 
     private void progress(Work w, JsonNode data) {
@@ -304,17 +343,23 @@ where stage_id=? returning progress_at<=clock_timestamp()-interval '1 hour'
         var data = page.path("data");
         String status = data.path("status").asString("");
         if (status.equals("NOT_RECEIVED") || status.equals("RECEIVING")) {
-            if (w.readOnly) return;
-            require(!data.path("writesBlocked").asBoolean(true) && w.seq == 0);
+            if (!data.path("writesBlocked").isBoolean()
+                    || data.path("writesBlocked").asBoolean()
+                    || w.seq != 0) return;
             int total = (w.count + 4999) / 5000;
             Set<Integer> missing = new TreeSet<>();
             if (status.equals("NOT_RECEIVED")) for (int n = 1; n <= total; n++) missing.add(n);
             else
                 for (var value : data.path("missingBatchNos")) {
+                    require(value.isIntegralNumber() && value.canConvertToInt());
                     int n = value.asInt(-1);
                     require(n > 0 && n <= total && missing.add(n));
                 }
             require(!missing.isEmpty());
+            if (w.readOnly) {
+                requeueMissing(w, missing);
+                return;
+            }
             long change = permission.refresh();
             for (int n : missing) {
                 var chunk = rows.subList((n - 1) * 5000, Math.min(n * 5000, w.count));

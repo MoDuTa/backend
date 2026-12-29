@@ -126,7 +126,56 @@ class IntegrationApplicationTest {
         due(id);
         org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
                 .send(anyString(), anyString(), anyString(), any());
+        assertThat(state(id)).isEqualTo("APPLYING");
+        String job = jdbc.sql("select job_id from asset_submission")
+                .query(String.class)
+                .single();
+        when(station.send(anyString(), anyString(), anyString(), any())).thenAnswer(i -> {
+            var ack = json.createObjectNode();
+            ack.putObject("data")
+                    .put("jobId", job)
+                    .put("stage", "BEACON")
+                    .put("batchNo", 1)
+                    .put("accepted", true);
+            return ack;
+        });
+        applyAssets.execute(id);
+        applyAssets.execute(id);
+        org.mockito.Mockito.verify(station)
+                .send(
+                        org.mockito.ArgumentMatchers.eq(job),
+                        org.mockito.ArgumentMatchers.eq("batches"),
+                        org.mockito.ArgumentMatchers.eq(job + ":BEACON:batch:1"),
+                        any());
+        assertThat(count("asset_stage where timeout_count=0")).isOne();
+        assertThat(count("alert_request where kind='EXHAUSTED'")).isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ENDED", "blocked", "missing", "other", "accepted"})
+    @DisplayName("F-ITG-15 종료·차단·불명확·다른 보류·기존 접수와 모순이면 자동 재개하지 않는다")
+    void keepHeld(String reason) {
+        String id = prepareBeacon();
+        jdbc.sql("update asset_submission set status='HELD',job_id='job'").update();
+        if (!reason.equals("other"))
+            jdbc.sql("update asset_stage set timeout_count=11").update();
+        if (reason.equals("ENDED"))
+            jdbc.sql("update tenant_state set status='ENDED'").update();
+        if (reason.equals("accepted"))
+            jdbc.sql(
+                            "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at,accepted_at) select 'old',stage_id,1,1,repeat('a',64),now(),now() from asset_stage")
+                    .update();
+        var page = json.createObjectNode();
+        var data = page.putObject("data")
+                .put("jobId", "job")
+                .put("stage", "BEACON")
+                .put("status", "NOT_RECEIVED");
+        if (!reason.equals("missing")) data.put("writesBlocked", reason.equals("blocked"));
+        when(station.results(anyString(), anyString(), isNull())).thenReturn(page);
+        due(id);
         assertThat(state(id)).isEqualTo("HELD");
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
     }
 
     private void due(String id) {
