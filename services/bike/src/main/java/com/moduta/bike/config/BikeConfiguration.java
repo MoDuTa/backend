@@ -14,6 +14,7 @@ import org.springframework.web.service.registry.ImportHttpServices;
 /** F-BIK-01·02·10 공통 오류 매핑과 Tenant 내부 호출. */
 @Configuration(proxyBeanMethods = false)
 @ImportHttpServices(group = "tenant", types = TenantHttpClient.class)
+@ImportHttpServices(group = "rental-regional", types = com.moduta.bike.infra.client.RepairClient.class)
 class BikeConfiguration {
     @Bean
     CommonErrorCodes bikeErrorCodes() {
