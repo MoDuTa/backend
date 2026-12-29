@@ -1051,6 +1051,7 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 
 - POST `/internal/payment/migrated-payments` · F-PAY-10 기존 서비스 결제 저장 · D-PAY-26·27·28·29
 - 부르는 서비스 · 지역 integration. 회원이 모두타 계정에 연결된 뒤 기존 서비스의 결제를 한 건씩 보냅니다. 기존 서비스에서 완료된 결제만 보내고 결제 상태는 보내지 않습니다. payment는 저장만 하고 이벤트를 보내지 않습니다.
+- 보내지 않는 결제 · 기능명세서 F-PAY-10의 받는 범위를 따릅니다. 환불했지만 환불 시각이나 환불 금액을 모르는 결제도 보내지 않습니다. 환불 정보만 빼고 보내면 payment는 환불한 결제인지 알 수 없어 `SAVED`로 답하고, 나중에 환불 정보를 넣어 다시 보내도 409라 고칠 수 없습니다.
 - 멱등 키는 반영 요청 번호입니다(`uq_migpay_request`). 원본(`tenantId`, `sourceSystemId`, `legacyPaymentId`)으로도 중복을 막습니다(`uq_migpay_origin`). 결과는 200 응답의 `outcome`으로 답하고, 위에서부터 처음 맞는 줄을 씁니다. 내용은 반영 요청 번호를 뺀 모든 값입니다(ERD 3.6 `content_hash`).
 
 | 순서 | 경우 | 답 |
@@ -1062,7 +1063,7 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 | 5 | 처음 온 결제인데 결제 시각과 환불 시각 중 늦은 때부터 5년이 지남 | `REJECTED`, `rejectReason = RETENTION_EXPIRED`. 저장하지 않음 |
 | 6 | 처음 온 결제 | 저장하고 `SAVED` |
 
-- 무응답일 때 · integration은 같은 반영 요청 번호와 같은 내용으로 다시 부릅니다. 이미 저장했으면 보관 기간이 지났어도 그 건을 지우기 전까지는 처음 결과를 답합니다. 다시 보내지 않아야 할 때(운영 종료 뒤)는 API-PAY-16으로 확인합니다.
+- 무응답일 때 · integration은 같은 반영 요청 번호와 같은 내용으로 다시 부릅니다. 이미 저장했으면 보관 기간이 지났어도 그 건을 지우기 전까지는 처음 결과를 답합니다. 다시 보내지 않아야 할 때(운영 종료 뒤, 보관 기간이 지난 뒤)는 API-PAY-16으로 확인합니다.
 - 탈퇴가 확정된 회원의 결제가 늦게 와도 저장합니다. payment는 탈퇴 확정을 받지 않습니다(D-PAY-10·28).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1083,7 +1084,7 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 | body | closedAtPrecision | string | Y | 결제 시각의 정밀도 | SECOND 또는 DATE |
 | body | legacyMethod | string | Y | 지자체가 적은 결제 수단 | 1~40자 |
 | body | methodType | string | Y | 기존 결제 수단의 공통 분류 | 영문 대문자·숫자·밑줄 1~20자. 값 목록은 미정(7장) |
-| body | refundCompletedAt | string | 조건부 | 환불 시각 | 환불한 결제만. 아래 두 값과 함께 있거나 함께 없음. 결제 시각보다 빠르지 않음. 둘 중 하나라도 정밀도가 `DATE`면 한국 날짜로 비교하고 같은 날은 받음 |
+| body | refundCompletedAt | string | 조건부 | 환불 시각 | 환불한 결제면 필수. 아래 두 값과 함께 있거나 함께 없음. 결제 시각보다 빠르지 않음. 둘 중 하나라도 정밀도가 `DATE`면 한국 날짜로 비교하고 같은 날은 받음 |
 | body | refundCompletedAtPrecision | string | 조건부(안) | 환불 시각의 정밀도 | SECOND 또는 DATE. `DATE`면 `refundCompletedAt`은 한국 시간 0시 |
 | body | refundAmount | integer | 조건부 | 환불 금액(원) | 1 이상 `amount` 이하 |
 
@@ -1183,7 +1184,7 @@ Content-Type: application/json
 
 - POST `/internal/payment/migrated-payments/result-queries` · F-PAY-10 기존 서비스 결제 저장(저장 결과 조회) · D-PAY-27·28
 - 부르는 서비스 · 지역 integration. 보관 기한이 지난 뒤 다시 보내기 전에 먼저 확인할 때(Integration D-ITG-58)와, 운영 종료 뒤 다시 보내지 않고 확인만 할 때 씁니다. 중앙 tenant가 철거 전 확인(Tenant F-TNT-12 정리 확인)에서 부르는 것은 확인이 필요합니다(기능명세서 5.2). 아무것도 저장하지 않고 회원 자료를 받지 않습니다. 번호 목록이 길어 POST로 받습니다.
-- `NONE`은 조회한 때에 이 지자체의 그 번호로 저장된 것이 없다는 뜻입니다. API-PAY-15가 `LINKED`나 `REJECTED`로 답한 번호, 다른 지자체의 번호, 보관 기간이 끝나 지운 건도 `NONE`입니다. `LINKED`로 답을 받은 건은 응답의 `firstReflectRequestId`로 묻습니다. 먼저 보낸 요청이 조회한 뒤에 저장될 수도 있습니다.
+- `NONE`은 조회한 때에 이 지자체의 그 번호로 저장된 것이 없다는 뜻입니다. API-PAY-15가 `LINKED`나 `REJECTED`로 답한 번호, 다른 지자체의 번호, 보관 기간이 끝나 지운 건도 `NONE`입니다. `LINKED`로 답을 받은 건은 응답의 `firstReflectRequestId`로 묻습니다. 먼저 보낸 요청이 조회한 뒤에 저장될 수도 있습니다. 다만 보관 기간이 지난 결제는 늦게 도착해도 거절되므로, `NONE`이면 미확정으로 남기지 않고 보관 기간이 지난 것으로 마감합니다(D-PAY-28).
 - 무응답일 때 · 같은 조회를 다시 부릅니다. payment에 남는 것이 없습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1518,7 +1519,7 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | `isFound = false` | API-PAY-09 200 | payment에 없는 결제 번호 | F-PAY-08 E1 | mileage가 그 보류를 해제 |
 | `outcome = LINKED` | API-PAY-15 200 | 같은 원본을 다른 반영 요청 번호로 이미 저장함 | F-PAY-10 A2 | 처음 건의 결제 번호를 씀. 결과 조회는 `firstReflectRequestId`로 |
 | `outcome = REJECTED`, `rejectReason = RETENTION_EXPIRED` | API-PAY-15 200 | 처음 온 결제인데 보관 기간이 지남 | F-PAY-10 E3 | 다시 보내지 않음. 최종 거절 |
-| `outcome = NONE` | API-PAY-16 200 | 이 지자체의 그 번호로 저장된 것이 없음 | F-PAY-10 제공 범위 | 전송이 허용되는 동안에는 같은 번호와 같은 내용으로 다시 보냄. 운영 종료 뒤에는 늦게 저장될 수 있으므로 미확정으로 인계 |
+| `outcome = NONE` | API-PAY-16 200 | 이 지자체의 그 번호로 저장된 것이 없음 | F-PAY-10 제공 범위 | 보관 기간이 지난 결제면 다시 보내지 않고 마감. 그 밖에는 전송이 허용되는 동안 같은 번호와 같은 내용으로 다시 보냄. 운영 종료 뒤에는 늦게 저장될 수 있으므로 미확정으로 인계 |
 
 ## 7. 미정
 
@@ -1526,7 +1527,7 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 |---|---|---|---|
 | 외부 목록의 기본 20건·최대 100건(안), 대조 목록 1,000건(안), 결제 상태 조회와 기존 서비스 결제 저장 결과 조회 100건(안) | API-PAY-03·04·05·09·12·14·16 | 규성 | 부하 측정 뒤 |
 | `methodType`의 값 목록. 정해지기 전에는 형식만 확인하고 받은 값을 그대로 저장함 | API-PAY-03·15·16 | 규성, 환우(integration) | 지자체 자료의 결제 수단 목록을 받은 뒤 |
-| `sourcePassId`를 선택값으로 두는 것(안), `refundCompletedAtPrecision`을 더하는 것(안) | API-PAY-15·16 | 규성, 환우(integration) | #427 구현 전 |
+| `sourcePassId`를 선택값으로 두는 것(안), `refundCompletedAtPrecision`을 더하는 것(안), 환불 시각이나 환불 금액이 없는 환불한 결제를 옮기지 않는 것(안) | API-PAY-15·16 | 규성, 환우(integration) | #427 구현 전 |
 | 철거 전 확인에서 tenant가 저장 결과를 조회할지 | API-PAY-16의 호출자 | 한일(tenant), 환우(integration) | #427 구현 전 |
 
 ## 부록. 기능명세서 대조
