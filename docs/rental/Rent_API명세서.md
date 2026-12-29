@@ -3361,7 +3361,7 @@ Content-Type: application/json
 | 무효로 함 | false | true | null | 시각 |
 | 검증 기록 없음 | false | null | null | null |
 
-`hasLinkedRides`와 `hasViewableRides`는 아래처럼 읽습니다.
+`hasLinkedRides`와 `hasViewableRides`는 아래처럼 읽습니다. 이 표는 `endAppliedNo`가 확인하려는 종료 적용 번호와 같고 `isSwitched`가 참일 때만 씁니다. 이때 `isPassed`는 참이고 `invalidatedAt`은 null입니다. Gateway 검증 증빙과 대조할 때는 `verifyRound`도 같아야 합니다. 조건에 맞지 않으면 두 값이 모두 거짓이어도 0건이나 전원 탈퇴로 보지 않고, 이 기록으로 철거를 승인하지 않습니다.
 
 | `hasLinkedRides` | `hasViewableRides` | 뜻 | 검증과 전환 |
 |---|---|---|---|
