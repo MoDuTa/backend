@@ -133,7 +133,7 @@ class PaymentMappingTest(unittest.TestCase):
             return standardize("PAYMENT", data, {k:k for k in data}, "")
         self.assertEqual(convert(row),row)
         self.assertEqual(convert(dict(row,legacyPassId=" ")),row)
-        for change in (dict(paidAmount="0"),dict(legacyPaymentId=""),dict(legacyPaymentId="X"*81),
+        for change in (dict(paidAt="2026-04-24"),dict(paidAmount="0"),dict(legacyPaymentId=""),dict(legacyPaymentId="X"*81),
                        dict(legacyPassId="P"*81),dict(productName="권"*101),
                        dict(paymentStatus="REFUNDED",refundAmount="0",refundedAt=row["paidAt"])):
             with self.subTest(change=change), self.assertRaises(ValueError):
