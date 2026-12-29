@@ -25,11 +25,27 @@ public class WaitingChecks {
     private final BusinessNumbers numbers;
     private final JsonMapper json;
     private final AssetPermission permission;
+
+    @org.springframework.beans.factory.annotation.Value("${moduta.migration.expiry-hour:2}")
+    private int hour = 2;
+
+    @org.springframework.beans.factory.annotation.Value("${moduta.migration.expiry-minute:30}")
+    private int minute = 30;
+
+    public java.time.LocalTime cutoff() {
+        return java.time.LocalTime.of(hour, minute);
+    }
+
+    public void retryDue() {
+        var now = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Seoul"));
+        execute(now.toLocalTime().isBefore(cutoff()) ? now.toLocalDate().minusDays(1) : now.toLocalDate(), true);
+    }
+
     private static final int LIMIT = 500;
 
     // 마지막 그룹 점검일을 계산해 기동 때 놓친 날짜부터 보충한다.
     private static final String QUERY = """
- select q.request_id,o.origin_id,o.updated_at,r.request_data::text as original,d.due_day
+ select q.request_id,o.origin_id,o.updated_at,r.request_data::text as original,d.due_day,q.waiting_retry_hash,q.batch_key
  from transfer_request q join member_origin o using(origin_id)
  join migration_member m on m.member_id=q.member_id and m.origin_id=o.origin_id
  join migration b on b.migration_id=m.migration_id
@@ -39,11 +55,13 @@ public class WaitingChecks {
  +(cast(:day as date)-date '1970-01-01'),7)::int as due_day) d
  where q.purpose='ACCOUNT' and q.status='STORED' and q.account_result='WAITING'
  and q.first_sent_at is not null
- and q.finalized_at+interval '24 hours'<=least(now(),(d.due_day+time '02:30') at time zone 'Asia/Seoul')
- and (q.waiting_checked_at is null or (q.waiting_checked_at at time zone 'Asia/Seoul')::date<d.due_day)
+ and ((coalesce(q.account_received_at,q.finalized_at)+interval '24 hours'<=least(now(),(d.due_day+cast(:cutoff as time)) at time zone 'Asia/Seoul')
+ and (q.waiting_checked_at is null or (q.waiting_checked_at at time zone 'Asia/Seoul')::date<d.due_day))
+ or exists(select from temporary_record exp join migration_member em using(member_id)
+ where em.origin_id=o.origin_id and exp.expires_at<=now() and exp.import_item_id is not null and exp.request_id is null))
  and o.terminated_at is null and o.user_id is null and o.is_first_login_pending is true
  and s.status in ('READY','ACTIVE') and jsonb_exists(s.scope_org_ids,b.legacy_org_id)
- and (s.service_opened_at is null or now()<s.service_opened_at+interval '3 years')
+ and (s.service_opened_at is null or now()<member_deadline(o.origin_id,s.service_opened_at))
  and not coalesce(s.scheduled_status in ('PAUSED','ENDED') and s.scheduled_at<=now(),false)
  and b.is_current and b.revoked_at is null and b.status='VERIFIED'
  and m.status in ('KEEPING','WAITING') and m.transfer_refused_at is null
@@ -64,34 +82,51 @@ public class WaitingChecks {
  and r.request_data->1->>'memberDataRef'=r.account_ref
  and (r.account_ref not like 's3://%' or split_part(r.account_ref,'/',4)=:region)
  """;
-    private static final String FREE = " and (q.account_check_until is null or q.account_check_until<=now()) ";
+    private static final String FREE =
+            " and (q.waiting_retry_at is null or q.waiting_retry_at<=now()) and (q.account_check_until is null or q.account_check_until<=now()) ";
     private static final String LOCK = " order by o.origin_id for update of o,q,m for share of b,s,r ";
 
-    private record Scope(LocalDate due, JsonNode header) {}
+    private record Scope(
+            LocalDate due,
+            JsonNode header,
+            @org.jspecify.annotations.Nullable String hash,
+            @org.jspecify.annotations.Nullable String key) {}
 
     private record Candidate(String id, Scope scope) {}
 
     private JdbcClient.StatementSpec query(String suffix, LocalDate day) {
-        return db.sql(QUERY + suffix).param("day", day).param("region", permission.region());
+        return db.sql(QUERY + suffix)
+                .param("cutoff", cutoff())
+                .param("day", day)
+                .param("region", permission.region());
     }
 
-    private List<Candidate> candidates(LocalDate day) {
-        return query(FREE + " order by d.due_day,q.request_id", day)
+    private List<Candidate> candidates(LocalDate day, boolean retry) {
+        return query(
+                        FREE + (retry ? " and q.waiting_retry_at is not null " : "")
+                                + " order by d.due_day,q.request_id",
+                        day)
                 .query((rs, n) -> new Candidate(
                         rs.getString(1),
                         new Scope(
                                 rs.getObject(5, LocalDate.class),
-                                json.readTree(rs.getString(4)).path(0))))
+                                json.readTree(rs.getString(4)).path(0),
+                                rs.getString(6),
+                                rs.getString(6) == null ? null : rs.getString(7))))
                 .list();
     }
 
     public List<String> dueWaiting(LocalDate day) {
-        return candidates(day).stream().map(Candidate::id).toList();
+        return candidates(day, false).stream().map(Candidate::id).toList();
     }
 
     public void execute(LocalDate day) {
+        execute(day, false);
+    }
+
+    private void execute(LocalDate day, boolean retry) {
         Map<Scope, List<String>> groups = new LinkedHashMap<>();
-        for (var c : candidates(day)) {
+        for (var c : candidates(day, retry)) {
             var header = c.scope.header;
             if (header.size() != 6
                     || List.of(
@@ -144,14 +179,45 @@ public class WaitingChecks {
 
     private void send(LocalDate day, Scope scope, List<String> ids) {
         String key = numbers.nextUuid().toString();
-        var checks = Objects.requireNonNull(tx.execute(t -> claim(day, scope, ids, key)));
+        if (scope.hash != null && scope.key != null) {
+            var candidate = json.createObjectNode();
+            scope.header.properties().forEach(e -> candidate.set(e.getKey(), e.getValue()));
+            var members = candidate.putArray("members");
+            query(FREE + " and q.request_id in (:ids) order by o.origin_id", day)
+                    .param("ids", ids)
+                    .query((rs, i) -> json.readTree(rs.getString(4)).path(1))
+                    .list()
+                    .forEach(members::add);
+            if (scope.hash.equals(ReceiveAssets.digest(json.writeValueAsBytes(candidate)))) key = scope.key;
+        }
+        final String claimKey = key;
+        var checks = Objects.requireNonNull(tx.execute(t -> claim(day, scope, ids, claimKey)));
         if (checks.isEmpty()) return;
         try {
             var body = json.createObjectNode();
             scope.header.properties().forEach(e -> body.set(e.getKey(), e.getValue()));
             var members = body.putArray("members");
             checks.forEach(c -> members.add(c.original().path(1)));
-            var reply = client.members(key, body).path("data").path("members");
+            String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
+            if (key.equals(scope.key) && !hash.equals(scope.hash)) return;
+            JsonNode reply;
+            try {
+                reply = client.members(key, body).path("data").path("members");
+            } catch (org.springframework.web.client.ResourceAccessException
+                    | com.moduta.common.core.error.RemoteCallException e) {
+                if (e instanceof com.moduta.common.core.error.RemoteCallException remote
+                        && !remote.isNoResponse()
+                        && !java.util.Objects.equals(remote.getStatus(), 503)) throw e;
+                db.sql("""
+ update transfer_request set waiting_retry_at=clock_timestamp()+case waiting_retry_count when 0 then interval '1 second' when 1 then interval '5 seconds' when 2 then interval '30 seconds' when 3 then interval '5 minutes' else interval '1 day' end,
+ waiting_retry_hash=?,waiting_retry_count=waiting_retry_count+1 where batch_key=? and account_check_until is not null
+ """).params(hash, key).update();
+                throw e;
+            }
+            db.sql(
+                            "update transfer_request set waiting_retry_at=null,waiting_retry_count=0,waiting_retry_hash=null where batch_key=? and waiting_retry_at is not null")
+                    .param(key)
+                    .update();
             if (!reply.isArray()) return;
             Map<String, JsonNode> rows = new HashMap<>();
             for (var row : reply)
@@ -192,6 +258,10 @@ public class WaitingChecks {
                 .orElse(false)) return;
         String status = row.path("result").asString("");
         String reason = row.path("reason").asString("");
+        if (status.equals("CLOSED") && reason.equals("WITHDRAWN")) {
+            recovery.finish(c, row, null);
+            return;
+        }
         if (status.equals("LINKED") || status.equals("CREATED")) {
             if (!row.path("userId").isString()
                     || !reason.isEmpty()
@@ -217,6 +287,18 @@ public class WaitingChecks {
             } else if (!status.equals("WAITING")
                     || !reason.isEmpty()
                     || !row.path("isFirstLoginPending").asBoolean(false)) return;
+        }
+        if (status.equals("WAITING")) {
+            db.sql("""
+with expired as (
+ update migration_item i set status='ENDED',reason_code='RETENTION_EXPIRED'
+ from temporary_record r join migration_member m using(member_id)
+ where i.import_item_id=r.import_item_id and m.origin_id=? and r.request_id is null
+ and r.expires_at<=now() and i.status in ('WAITING','HELD')
+ and not exists(select from transfer_request q where q.item_id=i.item_id and first_sent_at is not null)
+ returning i.import_item_id)
+delete from temporary_record r using expired e where r.import_item_id=e.import_item_id
+""").param(c.origin()).update();
         }
         db.sql("update transfer_request set waiting_checked_at=clock_timestamp() where request_id=? and batch_key=?")
                 .params(c.request(), c.key())

@@ -123,15 +123,16 @@ public class RunTenantFollowups {
     /** D-ITG-55. 회원번호 없는 가입 대기·불일치 보류는 안내 대상이 아니다. */
     private Outcome closePending(long applied) {
         int connected = pending.closeConnected(applied);
+        if (connected < 0) return WAIT_CONDITION;
         var origins = db.sql("""
  select o.origin_id from member_origin o
  where o.user_id is null and o.terminated_at is null
  and exists(select from transfer_request q where q.origin_id=o.origin_id and q.purpose='ACCOUNT'
  and q.status='STORED' and q.account_result='WAITING')
  and not exists(select from transfer_request q where q.origin_id=o.origin_id
- and (q.purpose<>'ACCOUNT' or q.status<>'STORED' or q.account_result is distinct from 'WAITING'))
+ and (q.purpose<>'ACCOUNT' or (q.status not in ('REJECTED','ENDED') and (q.status<>'STORED' or q.account_result is distinct from 'WAITING'))))
  and exists(select from migration_member m join migration b using(migration_id) where b.is_current and b.status='VERIFIED' and b.revoked_at is null and m.origin_id=o.origin_id and
- ((o.is_first_login_pending and m.status in ('KEEPING','WAITING')) or (o.is_first_login_pending is null and m.status='HELD' and m.hold_reason in ('ITG_NAME_MISMATCH','ITG_BIRTH_DATE_MISMATCH'))))
+ ((o.is_first_login_pending and m.status in ('KEEPING','WAITING')) or (o.is_first_login_pending is not false and m.status='HELD' and m.hold_reason in ('ITG_NAME_MISMATCH','ITG_BIRTH_DATE_MISMATCH','ITG_PASS_REQUIRED'))))
  order by o.origin_id for update of o
  """).query(String.class).list();
         for (String origin : origins) EndMemberRecords.end(db, origin, "TENANT_ENDED");

@@ -17,12 +17,14 @@ public class MemberExpirySchedule {
     private final RecoverMember recovery;
     private final WaitingChecks waiting;
 
-    @Scheduled(cron = "0 30 2 * * *", zone = "Asia/Seoul")
+    @Scheduled(
+            cron = "0 ${moduta.migration.expiry-minute:30} ${moduta.migration.expiry-hour:2} * * *",
+            zone = "Asia/Seoul")
     @SchedulerLock(name = "F-ITG-15-expiry", lockAtMostFor = "PT6H")
     public void execute() {
         var ids = db.sql("""
  select o.origin_id from member_origin o join tenant_state t on t.singleton_id=1
- where t.status<>'ENDED' and t.service_opened_at+interval '3 years'<=now()
+ where t.status<>'ENDED' and member_deadline(o.origin_id,t.service_opened_at)<=now()
  and o.terminated_at is null and o.is_first_login_pending is not false
  and exists(select from migration_member m where m.origin_id=o.origin_id and m.status not in ('ENDED','COMPLETED'))
  order by o.origin_id
@@ -38,17 +40,22 @@ public class MemberExpirySchedule {
         checkWaiting();
     }
 
-    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    @Scheduled(initialDelayString = "PT5S")
     @SchedulerLock(name = "F-ITG-15-expiry", lockAtMostFor = "PT6H")
     public void catchUp() {
-        checkWaiting();
+        execute();
     }
 
     private void checkWaiting() {
         var now = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Seoul"));
-        var day = now.toLocalTime().isBefore(java.time.LocalTime.of(2, 30))
-                ? now.toLocalDate().minusDays(1)
-                : now.toLocalDate();
+        var day =
+                now.toLocalTime().isBefore(waiting.cutoff()) ? now.toLocalDate().minusDays(1) : now.toLocalDate();
         waiting.execute(day);
+    }
+
+    @Scheduled(fixedDelayString = "PT5S", initialDelayString = "PT15S")
+    @SchedulerLock(name = "F-ITG-15-expiry", lockAtMostFor = "PT6H")
+    public void retryWaiting() {
+        waiting.retryDue();
     }
 }

@@ -37,7 +37,7 @@ public class RecoverMember {
 
     private Optional<Context> lock(String origin) {
         return db.sql("""
- select coalesce(user_id,''),updated_at,coalesce(clock_timestamp()>=service_opened_at+interval '3 years',false),is_first_login_pending is false
+ select coalesce(user_id,''),updated_at,coalesce(clock_timestamp()>=member_deadline(o.origin_id,service_opened_at),false),is_first_login_pending is false
  from member_origin o cross join (select service_opened_at from tenant_state where singleton_id=1 and status<>'ENDED') t
  where o.origin_id=? and terminated_at is null and exists(select from migration_member m where m.origin_id=o.origin_id and m.status not in ('ENDED','COMPLETED'))
  and not exists(select from transfer_request q where q.origin_id=o.origin_id and q.purpose='MEMBER_CLOSE' and q.status<>'REJECTED')
@@ -53,7 +53,7 @@ public class RecoverMember {
         var state = Objects.requireNonNull(tx.execute(t -> lock(origin)));
         if (state.isEmpty() || !state.get().expired || state.get().linked) return Result.PRESERVED;
         var ids = db.sql(
-                        "select request_id from transfer_request where origin_id=? and purpose='ACCOUNT' and first_sent_at is not null order by first_sent_at desc")
+                        "select request_id from transfer_request where origin_id=? and purpose='ACCOUNT' and first_sent_at is not null order by first_sent_at desc,request_id desc limit 1")
                 .param(origin)
                 .query(String.class)
                 .list();
@@ -71,7 +71,8 @@ public class RecoverMember {
                                 .single()) return Result.DEFERRED;
                 return expire(origin);
             }));
-        if (ids.size() != 1) return Result.DEFERRED;
+
+        if (oneYear(origin)) return closeExpired(origin, ids.getFirst());
         return verify(ids.getFirst(), null);
     }
 
@@ -199,23 +200,44 @@ public class RecoverMember {
                     || (user == null && !current.get().user.isBlank() && !linked.equals(current.get().user)))
                 return Result.DEFERRED;
             String at = row.path("firstLoginCompletedAt").asString("");
-            if (at.isBlank()) return Result.DEFERRED;
-            var completed = OffsetDateTime.parse(at);
-            int saved =
-                    db.sql("""
- update member_origin set user_id=?,is_first_login_pending=false,first_login_completed_at=?,first_login_confirmed_at=clock_timestamp(),first_login_source='RECHECK',login_checked_at=clock_timestamp(),purge_login_verified=false
- where origin_id=? and exists(select from tenant_state where singleton_id=1 and (service_opened_at is null or ?<service_opened_at+interval '3 years'))
- """).params(linked, completed, c.origin, completed).update();
+            boolean direct = at.isBlank()
+                    && !row.hasNonNull("firstLoginCompletedAt")
+                    && status.equals("LINKED")
+                    && db.sql("select not was_first_login_pending from member_origin where origin_id=?")
+                            .param(c.origin)
+                            .query(Boolean.class)
+                            .single();
+            if (at.isBlank() && !direct) return Result.DEFERRED;
+            var completed = direct ? null : OffsetDateTime.parse(at);
+            int saved = db.sql("""
+ update member_origin o set user_id=?,is_first_login_pending=false,first_login_completed_at=?,first_login_confirmed_at=case when ? then null else clock_timestamp() end,first_login_source=case when ? then null else 'RECHECK' end,login_checked_at=clock_timestamp(),purge_login_verified=false
+ where origin_id=? and exists(select from tenant_state where singleton_id=1 and (service_opened_at is null or ? or cast(? as timestamptz)<member_deadline(o.origin_id,service_opened_at)))
+ """)
+                    .param(linked)
+                    .param(completed)
+                    .param(direct)
+                    .param(direct)
+                    .param(c.origin)
+                    .param(direct)
+                    .param(completed)
+                    .update();
             if (saved == 0) return Result.DEFERRED;
             db.sql(
                             "update transfer_request set status='STORED',result_ref=?,account_result=?,reason_code=null,responded_at=clock_timestamp(),finalized_at=coalesce(finalized_at,clock_timestamp()) where request_id=?")
                     .params(linked, status, c.request)
                     .update();
             db.sql(
-                            "update migration_member set status='KEEPING',hold_reason=null where origin_id=? and status='HELD' and hold_reason in ('ITG_PASS_REQUIRED','ITG_ACCOUNT_DEFERRED','ITG_ACCOUNT_REPLY_MISSING')")
+                            "update migration_member set status='KEEPING',hold_reason=null where origin_id=? and (status='REGISTERING' or (status='HELD' and hold_reason in ('ITG_PASS_REQUIRED','ITG_ACCOUNT_DEFERRED','ITG_ACCOUNT_REPLY_MISSING')))")
                     .param(c.origin)
                     .update();
             return Result.LINKED;
+        }
+        if (status.equals("CLOSED")
+                && reason.equals("WITHDRAWN")
+                && !row.hasNonNull("userId")
+                && !row.hasNonNull("firstLoginCompletedAt")) {
+            EndMemberRecords.end(db, c.origin, "WITHDRAWN");
+            return Result.EXPIRED;
         }
         if (user != null || !current.get().expired || !linked.isEmpty() || row.hasNonNull("firstLoginCompletedAt"))
             return Result.DEFERRED;
@@ -235,5 +257,65 @@ public class RecoverMember {
                 .update();
         EndMemberRecords.end(db, origin, "RETENTION_EXPIRED");
         return Result.EXPIRED;
+    }
+
+    private boolean oneYear(String origin) {
+        return db.sql(
+                        "select member_deadline(?,service_opened_at)=service_opened_at+interval '1 year' from tenant_state where singleton_id=1")
+                .param(origin)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
+    }
+
+    private Result closeExpired(String origin, String request) {
+        var claimed = Objects.requireNonNull(tx.execute(t -> claim(request, null)));
+        if (claimed.isEmpty()) return Result.DEFERRED;
+        var c = claimed.get();
+        try {
+            var header = c.original.path(0);
+            var member = c.original.path(1);
+            var body = json.createObjectNode();
+            for (String k : List.of("legacyOrgId", "migrationRef")) {
+                if (header.path(k).asString("").isBlank()) return Result.DEFERRED;
+                body.set(k, header.path(k));
+            }
+            var row = body.putArray("members").addObject().put("closeReason", "RETENTION_EXPIRED");
+            for (String k : List.of("accountRequestId", "sourceSystemId", "legacyMemberId", "issueSeq")) {
+                if (!member.hasNonNull(k) && k.equals("issueSeq")) continue;
+                if (member.path(k).asString("").isBlank()) return Result.DEFERRED;
+                row.set(k, member.path(k));
+            }
+            var replies = client.close(body).path("data").path("members");
+            if (!replies.isArray() || replies.size() != 1) return Result.DEFERRED;
+            var reply = replies.path(0);
+            for (String k : List.of("accountRequestId", "sourceSystemId", "legacyMemberId", "issueSeq"))
+                if (!row.path(k).asString("").equals(reply.path(k).asString(""))) return Result.DEFERRED;
+            if (!"CLOSED".equals(reply.path("result").asString(""))
+                    || !Set.of("ACCOUNT_PURGED", "LINK_CLOSED", "REQUEST_CLOSED")
+                            .contains(reply.path("closeType").asString(""))) return Result.DEFERRED;
+            var closedAt = OffsetDateTime.parse(reply.path("closedAt").asString());
+            return Objects.requireNonNull(tx.execute(t -> {
+                var current = lock(origin);
+                if (current.isEmpty()
+                        || current.get().linked
+                        || !current.get().expired
+                        || !current.get().version.isEqual(c.version)
+                        || !oneYear(origin)) return Result.PRESERVED;
+                if (!db.sql("""
+select exists(select from transfer_request q join tenant_state s on s.singleton_id=1 where q.request_id=? and q.batch_key=?
+ and cast(? as timestamptz) between member_deadline(q.origin_id,s.service_opened_at) and clock_timestamp()
+ and not exists(select from transfer_request x where x.origin_id=q.origin_id and x.purpose='ACCOUNT' and x.first_sent_at>q.first_sent_at))
+""")
+                        .params(request, c.key, closedAt)
+                        .query(Boolean.class)
+                        .single()) return Result.DEFERRED;
+                return expire(origin);
+            }));
+        } finally {
+            db.sql("update transfer_request set account_check_until=null where request_id=? and batch_key=?")
+                    .params(request, c.key)
+                    .update();
+        }
     }
 }

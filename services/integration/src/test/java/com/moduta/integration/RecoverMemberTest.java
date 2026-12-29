@@ -85,7 +85,7 @@ class RecoverMemberTest {
     }
 
     @Test
-    @DisplayName("기한 전 무호출, 무응답·보류 시 유지, 기한 종료 확인 직후 한 번만 파기")
+    @DisplayName("F-ITG-15 기한 전 무호출, 무응답·보류 시 유지, 기한 종료 확인 직후 한 번만 파기")
     void expiry() {
         assertThat(recover.execute("o")).isEqualTo(RecoverMember.Result.PRESERVED);
         verifyNoInteractions(client);
@@ -104,7 +104,7 @@ class RecoverMemberTest {
     }
 
     @Test
-    @DisplayName("응답 대기 중 회원 연결이 확정되면 늦은 만료 응답은 무시한다")
+    @DisplayName("F-ITG-15 응답 대기 중 회원 연결이 확정되면 늦은 만료 응답은 무시한다")
     void race() {
         opened();
         when(client.members(anyString(), any())).thenAnswer(i -> {
@@ -118,7 +118,7 @@ class RecoverMemberTest {
     }
 
     @Test
-    @DisplayName("본인 조회에서 원래 요청과 새 묶음 키로 누락된 연결을 복구한다")
+    @DisplayName("F-ITG-15 본인 조회에서 원래 요청과 새 묶음 키로 누락된 연결을 복구한다")
     void lookup() {
         when(client.requests("user"))
                 .thenReturn(json.readTree(
@@ -141,12 +141,16 @@ class RecoverMemberTest {
     }
 
     @Test
-    @DisplayName("회원번호가 아직 없는 탈퇴 통지의 요청 번호를 대조하고 중복 종료하지 않는다")
+    @DisplayName("F-ITG-15 회원번호가 아직 없는 탈퇴 통지의 요청 번호를 대조하고 중복 종료하지 않는다")
     void withdrawal() {
         var notice = json.readTree(
                 "{\"userId\":\"user\",\"withdrawalRequestId\":\"w\",\"confirmedAt\":\"2026-12-01T00:00:00Z\",\"accountRequestIds\":[\"r\"]}");
         withdraw.execute(notice);
         withdraw.execute(notice);
+        assertThat(db.sql("select end_reason from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WITHDRAWN");
         assertThat(remaining()).isZero();
         assertThat(db.sql("select count(*) from withdrawal_notice")
                         .query(Integer.class)
@@ -155,7 +159,7 @@ class RecoverMemberTest {
     }
 
     @Test
-    @DisplayName("파기 대조에서 최초 요청이 다른 보류는 반영하지 않고 일치한 가입 보류만 유지한다")
+    @DisplayName("F-ITG-15 파기 대조에서 최초 요청이 다른 보류는 반영하지 않고 일치한 가입 보류만 유지한다")
     void mismatchBeforePurge() {
         opened();
         var reply = response("HELD", "BIRTH_DATE_MISMATCH");
@@ -183,7 +187,7 @@ class RecoverMemberTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(
             strings = {"ITG_NAME_MISMATCH", "ITG_BIRTH_DATE_MISMATCH", "WAITING"})
-    @DisplayName("운영 종료에서 미연결 가입 대기와 불일치 보류는 안내 없이 한 번만 닫는다")
+    @DisplayName("F-ITG-15 운영 종료에서 미연결 가입 대기와 불일치 보류는 안내 없이 한 번만 닫는다")
     void ended(String reason) {
         if (reason.equals("WAITING"))
             db.sql("update member_origin set is_first_login_pending=true").update();
@@ -217,7 +221,7 @@ class RecoverMemberTest {
     }
 
     @Test
-    @DisplayName("미연결 가입 대기는 하루 뒤 고정 그룹으로 대조하고 재기동 중복과 만료 후 재호출을 막는다")
+    @DisplayName("F-ITG-15 미연결 가입 대기는 하루 뒤 고정 그룹으로 대조하고 재기동 중복과 만료 후 재호출을 막는다")
     void dailyGroup() {
         var day = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
         db.sql("update member_origin set is_first_login_pending=true").update();
@@ -251,7 +255,7 @@ class RecoverMemberTest {
     EndPendingMembers pending;
 
     @Test
-    @DisplayName("연결된 첫 로그인 대기 회원은 종료 전에 안내 명단에 등록하고 범위마다 한 번 집계한다")
+    @DisplayName("F-ITG-15 연결된 첫 로그인 대기 회원은 종료 전에 안내 명단에 등록하고 범위마다 한 번 집계한다")
     void connectedEnd() {
         db.sql("update member_origin set user_id='linked',is_first_login_pending=true")
                 .update();
@@ -349,6 +353,7 @@ class RecoverMemberTest {
     }
 
     @Test
+    @DisplayName("F-ITG-15 partialResults")
     void partialResults() {
         seed(8);
         var ids = waiting.dueWaiting(day);
@@ -387,6 +392,7 @@ class RecoverMemberTest {
     }
 
     @Test
+    @DisplayName("F-ITG-15 isolationAndRetry")
     void isolationAndRetry() {
         seed(5);
         var ids = waiting.dueWaiting(day);
@@ -414,10 +420,20 @@ class RecoverMemberTest {
                     return replies(body);
                 });
         waiting.execute(day);
+        assertThat(db.sql("select count(*) from transfer_request where waiting_retry_at is not null")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        var priorKey = db.sql("select batch_key from transfer_request where waiting_retry_at is not null")
+                .query(String.class)
+                .single();
+        db.sql("update transfer_request set waiting_retry_at=now() where waiting_retry_at is not null")
+                .update();
         assertThat(waiting.dueWaiting(day)).containsExactly(ids.getFirst());
         waiting.execute(day);
         assertThat(waiting.dueWaiting(day)).isEmpty();
         verify(client, times(3)).members(anyString(), any());
+        verify(client, times(2)).members(eq(priorKey), any());
     }
 
     @org.springframework.boot.test.context.TestConfiguration(proxyBeanMethods = false)
@@ -437,6 +453,7 @@ class RecoverMemberTest {
     com.moduta.integration.infra.MemberExpirySchedule schedule;
 
     @Test
+    @DisplayName("F-ITG-15 catchUpAndScheduledRunShareRegionLock")
     void catchUpAndScheduledRunShareRegionLock() {
         seed(501);
         var sizes = new java.util.concurrent.CopyOnWriteArrayList<Integer>();
@@ -457,6 +474,7 @@ class RecoverMemberTest {
     }
 
     @Test
+    @DisplayName("F-ITG-15 missingGroupFirst")
     void missingGroupFirst() {
         seed(1, day.minusDays(2));
         var missed = waiting.dueWaiting(day).getFirst();
@@ -471,5 +489,119 @@ class RecoverMemberTest {
         waiting.execute(day);
         waiting.execute(day);
         assertThat(order).hasSize(2).doesNotHaveDuplicates().startsWith(missed);
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 정상 계정 직접 연결의 응답 유실 복구")
+    void directLink() {
+        db.sql("update migration_member set status='REGISTERING'").update();
+        when(client.requests("user"))
+                .thenReturn(json.readTree(
+                        "{\"data\":{\"tenantId\":\"001\",\"userId\":\"user\",\"accountRequestIds\":[\"r\"]}}"));
+        var reply = response("LINKED", "");
+        ((tools.jackson.databind.node.ObjectNode)
+                        reply.path("data").path("members").path(0))
+                .put("userId", "user")
+                .put("isFirstLoginPending", false)
+                .putNull("firstLoginCompletedAt");
+        when(client.members(anyString(), any())).thenReturn(reply);
+        recover.executeForUser("user");
+        assertThat(db.sql("select status from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("KEEPING");
+        assertThat(db.sql("select user_id from member_origin")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("user");
+    }
+
+    @Autowired
+    RetentionNotice notices;
+
+    @Test
+    @DisplayName("D-ITG-51 1년 대상 보관 연수 전달 및 만료 보류 후 종료 대조")
+    void oneYear() {
+        var f = new MigrationFixtures(db);
+        f.batch("final", "roster", "FINAL");
+        f.member("fm", "final", "o");
+        db.sql("update migration set status='VERIFIED' where migration_id='final'")
+                .update();
+        assertThat(notices.send(
+                        "final",
+                        v -> v.previousRef() != null
+                                && v.members().equals(java.util.List.of(new RetentionNotice.Period("r", 1)))))
+                .isTrue();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '1 year 1 day'")
+                .update();
+        assertThat(db.sql(
+                                "select expires_at=service_opened_at+interval '1 year' from temporary_record cross join tenant_state")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+        var answer = response("CLOSED", "");
+        var row = (tools.jackson.databind.node.ObjectNode)
+                answer.path("data").path("members").path(0);
+        row.put("closeType", "REQUEST_CLOSED")
+                .put("closedAt", java.time.OffsetDateTime.now().toString());
+        when(client.close(any())).thenReturn(response("HELD", "WITHDRAWING")).thenAnswer(i -> {
+            JsonNode body = i.getArgument(0);
+            assertThat(body.path("members").path(0).path("closeReason").asString())
+                    .isEqualTo("RETENTION_EXPIRED");
+            return answer;
+        });
+        assertThat(recover.execute("o")).isEqualTo(RecoverMember.Result.DEFERRED);
+        assertThat(remaining()).isOne();
+        assertThat(recover.execute("o")).isEqualTo(RecoverMember.Result.EXPIRED);
+        assertThat(remaining()).isZero();
+        assertThat(recover.execute("o")).isEqualTo(RecoverMember.Result.PRESERVED);
+        verify(client, times(2)).close(any());
+    }
+
+    @Test
+    @DisplayName("D-ITG-51 지갑 회원은 3년 유지하고 대여만 1년 뒤 확인 후 파기")
+    void walletRetention() {
+        var f = new MigrationFixtures(db);
+        f.batch("final", "roster", "FINAL");
+        f.member("fm", "final", "o");
+        db.sql("update member_origin set is_first_login_pending=true").update();
+        for (String kind : java.util.List.of("WALLET", "RENTAL")) {
+            db.sql(
+                            "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values(?,'final','ORG','config',?,?,repeat('a',64),1)")
+                    .params(kind, kind, kind)
+                    .update();
+            db.sql(
+                            "insert into item_origin(item_id,origin_id,kind,legacy_org_id,source_system_id,source_item_id,wallet_unit,first_hash) values(?,'o',?,'ORG','SOURCE',?,case when ?='WALLET' then 'POINT' end,repeat('b',64))")
+                    .params(kind, kind, kind, kind)
+                    .update();
+            db.sql(
+                            "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status) values(?,?,2,'fm',?,'WAITING')")
+                    .params(kind, kind, kind)
+                    .update();
+            db.sql(
+                            "insert into temporary_record(record_id,file_id,line_no,member_id,import_item_id,normalized_data) values(?,?,2,'fm',?,'{}')")
+                    .params(kind, kind, kind)
+                    .update();
+        }
+        db.sql("update migration set status='VERIFIED' where migration_id='final'")
+                .update();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '1 year 1 day'")
+                .update();
+        assertThat(db.sql("select retention_years from migration_member where member_id='fm'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
+        assertThat(recover.execute("o")).isEqualTo(RecoverMember.Result.PRESERVED);
+        var answer = response("WAITING", "");
+        ((tools.jackson.databind.node.ObjectNode)
+                        answer.path("data").path("members").path(0))
+                .put("isFirstLoginPending", true);
+        when(client.members(anyString(), any())).thenReturn(answer);
+        waiting.execute(day);
+        assertThat(db.sql("select record_id from temporary_record")
+                        .query(String.class)
+                        .list())
+                .containsExactlyInAnyOrder("t", "WALLET");
+        verify(client, never()).close(any());
     }
 }

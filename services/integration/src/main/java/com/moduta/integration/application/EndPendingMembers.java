@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** D-ITG-55. 종료 확정 뒤 안내 대상의 원래 요청 번호를 먼저 보존한다. */
+@lombok.extern.slf4j.Slf4j
 @Component
 @RequiredArgsConstructor
 public class EndPendingMembers {
@@ -43,7 +44,13 @@ public class EndPendingMembers {
         Set<String> closed = new HashSet<>();
         for (var member : members) {
             String deadline = environment.getProperty("moduta.migration.guidance-expiry." + member.org, "");
-            if (!deadline.isBlank()) {
+            OffsetDateTime parsed = null;
+            try {
+                if (!deadline.isBlank()) parsed = OffsetDateTime.parse(deadline);
+            } catch (java.time.format.DateTimeParseException ignored) {
+                log.warn("안내 기한 형식 확인 필요 기관={}", member.org);
+            }
+            if (parsed != null) {
                 db.sql("""
  insert into guidance_list(legacy_org_id,migration_ref,end_applied_no,list_version,total_count,request_key,expires_at)
  select ?,?,?,1,0,?,cast(? as timestamptz) where cast(? as timestamptz)>clock_timestamp()
@@ -54,8 +61,8 @@ public class EndPendingMembers {
                                 member.migration,
                                 applied,
                                 numbers.nextUuid().toString(),
-                                OffsetDateTime.parse(deadline),
-                                OffsetDateTime.parse(deadline))
+                                parsed,
+                                parsed)
                         .update();
             }
             var version = db.sql("""
@@ -65,7 +72,10 @@ public class EndPendingMembers {
                     .params(member.org, member.migration, applied)
                     .query(Long.class)
                     .optional();
-            if (version.isEmpty()) continue;
+            if (version.isEmpty()) {
+                log.warn("안내 기한 미확정, 설정 후 재확인 기관={}", member.org);
+                return -1;
+            }
             int added = db.sql(
                             "insert into guidance_member(legacy_org_id,migration_ref,list_version,account_request_id) values(?,?,?,?) on conflict do nothing")
                     .params(member.org, member.migration, version.get(), member.request)

@@ -37,6 +37,6 @@ public class ConfirmWithdrawal {
                 .params(user, data.path("accountRequestIds").toString())
                 .query(String.class)
                 .list();
-        for (var origin : origins) EndMemberRecords.end(db, origin, "MEMBER_CLOSED");
+        for (var origin : origins) EndMemberRecords.end(db, origin, "WITHDRAWN");
     }
 }
