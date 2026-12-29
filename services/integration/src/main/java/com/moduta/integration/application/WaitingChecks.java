@@ -289,6 +289,7 @@ public class WaitingChecks {
                     || !row.path("isFirstLoginPending").asBoolean(false)) return;
         }
         if (status.equals("WAITING")) {
+            recovery.accepted(c, row);
             db.sql("""
 with expired as (
  update migration_item i set status='ENDED',reason_code='RETENTION_EXPIRED'

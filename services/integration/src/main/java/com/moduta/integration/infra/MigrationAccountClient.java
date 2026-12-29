@@ -14,6 +14,9 @@ public interface MigrationAccountClient {
     @PostExchange("/internal/account/migrations/member-closures")
     JsonNode close(@RequestBody JsonNode body);
 
+    @PostExchange("/internal/account/migrations/member-retentions")
+    JsonNode retentions(@RequestBody JsonNode body);
+
     @GetExchange("/internal/account/migrations/member-requests")
     JsonNode requests(@RequestParam String userId);
 }

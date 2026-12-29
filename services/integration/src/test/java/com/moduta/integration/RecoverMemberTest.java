@@ -15,7 +15,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
-@SpringBootTest(properties = "moduta.migration.guidance-expiry.ORG=2099-01-01T00:00:00Z")
+@SpringBootTest(
+        properties = {
+            "moduta.migration.guidance-expiry.ORG=2099-01-01T00:00:00Z",
+            "moduta.migration.guidance-renewal.ORG.roster.5.2=2099-01-01T00:00:00Z"
+        })
 @org.springframework.context.annotation.Import(RecoverMemberTest.LockConfig.class)
 class RecoverMemberTest {
     @Autowired
@@ -37,7 +41,7 @@ class RecoverMemberTest {
     MigrationAccountClient client;
 
     @BeforeEach
-    void setup() {
+    void setup(org.junit.jupiter.api.TestInfo info) {
         db.sql("""
  insert into tenant_state(status,decision_flags,applied_no,applied_at,change_no,migration_scope,scope_ref,scope_org_ids,scope_confirmed_at)
  values('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
@@ -48,6 +52,13 @@ class RecoverMemberTest {
         db.sql("insert into member_origin(origin_id,source_system_id,legacy_member_id) values('o','SOURCE','001')")
                 .update();
         f.member("m", "roster", "o");
+        if (info.getTestMethod().orElseThrow().getName().equals("conflictingHistory")) {
+            f.batch("other", "roster", "FINAL");
+            f.member("otherMember", "other", "o");
+            db.sql(
+                            "insert into transfer_request(request_id,member_id,origin_id,purpose,request_hash,status,first_sent_at,attempt_no,batch_key,responded_at,finalized_at) values('older','otherMember','o','ACCOUNT',repeat('b',64),'ENDED',now()-interval '1 hour',1,'older',now(),now())")
+                    .update();
+        }
         db.sql(
                         "insert into transfer_request(request_id,member_id,origin_id,purpose,request_hash,status,first_sent_at,attempt_no,batch_key,responded_at,account_result,finalized_at) values('r','m','o','ACCOUNT',repeat('a',64),'STORED',now(),1,'initial',now(),'WAITING',now())")
                 .update();
@@ -227,7 +238,7 @@ class RecoverMemberTest {
         db.sql("update member_origin set is_first_login_pending=true").update();
         assertThat(waiting.dueWaiting(day)).isEmpty();
         db.sql(
-                        "update transfer_request set first_sent_at=now()-interval '10 days',responded_at=now()-interval '10 days',finalized_at=now()-interval '10 days'")
+                        "update transfer_request set first_sent_at=now()-interval '10 days',responded_at=now()-interval '10 days',account_received_at=now()-interval '10 days',finalized_at=now()")
                 .update();
         assertThat(waiting.dueWaiting(day)).containsExactly("r");
         when(client.members(anyString(), any())).thenAnswer(i -> {
@@ -527,11 +538,6 @@ class RecoverMemberTest {
         f.member("fm", "final", "o");
         db.sql("update migration set status='VERIFIED' where migration_id='final'")
                 .update();
-        assertThat(notices.send(
-                        "final",
-                        v -> v.previousRef() != null
-                                && v.members().equals(java.util.List.of(new RetentionNotice.Period("r", 1)))))
-                .isTrue();
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '1 year 1 day'")
                 .update();
         assertThat(db.sql(
@@ -603,5 +609,83 @@ class RecoverMemberTest {
                         .list())
                 .containsExactlyInAnyOrder("t", "WALLET");
         verify(client, never()).close(any());
+    }
+
+    @Test
+    void approvedRenewal() {
+        db.sql(
+                        "insert into guidance_list(legacy_org_id,migration_ref,end_applied_no,list_version,total_count,request_key,created_at,expires_at) values('ORG','roster',1,5,0,'old',now()-interval '2 days',now()-interval '1 day')")
+                .update();
+        db.sql(
+                        "insert into guidance_member(legacy_org_id,migration_ref,list_version,account_request_id) values('ORG','roster',5,'r')")
+                .update();
+        connectedEnd();
+        assertThat(db.sql("select list_version from guidance_list")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(6L);
+    }
+
+    @Test
+    void conflictingHistory() {
+
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '4 years'")
+                .update();
+        assertThat(recover.execute("o")).isEqualTo(RecoverMember.Result.DEFERRED);
+        assertThat(remaining()).isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void restoreBeforeExpiry(boolean direct) {
+        var f = new MigrationFixtures(db);
+        f.batch("final", "roster", "FINAL");
+        f.member("fm", "final", "o");
+        db.sql("update migration set status='VERIFIED' where migration_id='final'")
+                .update();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '1 year 1 day'")
+                .update();
+        when(client.close(any())).thenReturn(response("REJECTED", "NOT_FIRST_LOGIN_PENDING"));
+        var reply = response("LINKED", "");
+        var row = (tools.jackson.databind.node.ObjectNode)
+                reply.path("data").path("members").path(0);
+        row.put("userId", "user").put("isFirstLoginPending", false);
+        if (!direct)
+            row.put(
+                    "firstLoginCompletedAt",
+                    java.time.OffsetDateTime.now().minusDays(2).toString());
+        when(client.members(anyString(), any())).thenReturn(reply);
+        assertThat(recover.execute("o")).isEqualTo(RecoverMember.Result.LINKED);
+        assertThat(remaining()).isOne();
+    }
+
+    @Test
+    void retentionContract() {
+        var f = new MigrationFixtures(db);
+        f.batch("final", "roster", "FINAL");
+        f.member("fm", "final", "o");
+        db.sql(
+                        "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='final'")
+                .update();
+        when(client.retentions(any()))
+                .thenAnswer(i -> {
+                    JsonNode body = i.getArgument(0);
+                    assertThat(body.path("migrationRef").asString()).isEqualTo("roster");
+                    assertThat(body.path("finalId").asString()).isEqualTo("final");
+                    var reply = response("APPLIED", "");
+                    ((tools.jackson.databind.node.ObjectNode)
+                                    reply.path("data").path("members").path(0))
+                            .remove("reason");
+                    ((tools.jackson.databind.node.ObjectNode)
+                                    reply.path("data").path("members").path(0))
+                            .put("finalId", "final")
+                            .put("previousId", "roster")
+                            .put("sourceVersion", "final")
+                            .put("retentionYears", 1);
+                    return reply;
+                })
+                .thenReturn(response("HELD", "UNKNOWN"));
+        assertThat(notices.send("final")).isTrue();
+        assertThat(notices.send("final")).isFalse();
     }
 }

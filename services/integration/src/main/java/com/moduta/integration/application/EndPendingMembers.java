@@ -72,6 +72,7 @@ public class EndPendingMembers {
                     .params(member.org, member.migration, applied)
                     .query(Long.class)
                     .optional();
+            if (version.isEmpty()) version = renew(member, applied);
             if (version.isEmpty()) {
                 log.warn("안내 기한 미확정, 설정 후 재확인 기관={}", member.org);
                 return -1;
@@ -95,5 +96,54 @@ public class EndPendingMembers {
  select count(distinct m.origin_id) from migration_member m join migration b using(migration_id)
  where b.legacy_org_id=? and b.migration_id=? and m.status='ENDED' and m.end_reason='TENANT_ENDED'
  """).params(org, migration).query(Long.class).single();
+    }
+
+    private java.util.Optional<Long> renew(Member m, long applied) {
+        var old = db.sql("select list_version from guidance_list where legacy_org_id=? and migration_ref=? for update")
+                .params(m.org, m.migration)
+                .query(Long.class)
+                .optional();
+        if (old.isEmpty()) return old;
+        String approval = environment.getProperty(
+                "moduta.migration.guidance-renewal." + m.org + "." + m.migration + "." + old.get() + "." + applied, "");
+        if (approval.isBlank()) return java.util.Optional.empty();
+        OffsetDateTime expiry;
+        try {
+            expiry = OffsetDateTime.parse(approval);
+        } catch (java.time.format.DateTimeParseException e) {
+            return java.util.Optional.empty();
+        }
+        if (!db.sql("select cast(? as timestamptz)>clock_timestamp()")
+                .param(expiry)
+                .query(Boolean.class)
+                .single()) return java.util.Optional.empty();
+        // The approval covers the old version and target end number. Keep all prior guidance references.
+        var previous = db.sql(
+                        "delete from guidance_member where legacy_org_id=? and migration_ref=? and list_version=? returning account_request_id")
+                .params(m.org, m.migration, old.get())
+                .query(String.class)
+                .list();
+        long version = db.sql("""
+update guidance_list set list_version=list_version+1,request_key=?,end_applied_no=?,expires_at=?,verified_at=null,total_count=?,updated_at=clock_timestamp()
+where legacy_org_id=? and migration_ref=? and list_version=? and cast(? as timestamptz)>clock_timestamp()
+returning list_version
+""")
+                .params(
+                        numbers.nextUuid().toString(),
+                        applied,
+                        expiry,
+                        previous.size(),
+                        m.org,
+                        m.migration,
+                        old.get(),
+                        expiry)
+                .query(Long.class)
+                .single();
+        for (var request : previous)
+            db.sql(
+                            "insert into guidance_member(legacy_org_id,migration_ref,list_version,account_request_id) values(?,?,?,?)")
+                    .params(m.org, m.migration, version, request)
+                    .update();
+        return java.util.Optional.of(version);
     }
 }
