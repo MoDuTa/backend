@@ -1,0 +1,189 @@
+package com.moduta.mileage.infra.client.rental;
+
+import com.moduta.common.core.error.RemoteCallException;
+import com.moduta.mileage.application.port.RegionalRentalPort;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.converter.HttpMessageConversionException;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClientException;
+import tools.jackson.databind.JsonNode;
+
+/** F-MIL-12 지역 rental 내부 API(API-RNT-41) 호출 어댑터. 무응답·503·형식 오류 시 empty를 반환한다. */
+@Component
+@RequiredArgsConstructor
+class RegionalRentalClientAdapter implements RegionalRentalPort {
+
+    private static final Logger log = LoggerFactory.getLogger(RegionalRentalClientAdapter.class);
+
+    private final RegionalRentalClient client;
+
+    @Override
+    public Optional<DailyRentalsPage> fetchDailyRentals(
+            String tenantId, String usage, LocalDate date, @Nullable String cursor, int size) {
+        try {
+            JsonNode root = client.getDailyRentals(tenantId, usage, date.toString(), cursor, size);
+            if (root == null || !root.path("data").isObject()) {
+                log.warn("API-RNT-41 응답 data가 비어 있습니다 tenantId={} usage={} date={}", tenantId, usage, date);
+                return Optional.empty();
+            }
+            JsonNode data = root.path("data");
+            if (!tenantId.equals(textOrNull(data, "tenantId"))) {
+                return Optional.empty();
+            }
+            JsonNode countNode = data.path("totalCount");
+            JsonNode closedNode = data.path("isReconClosed");
+            JsonNode itemsNode = data.path("items");
+            if (!countNode.isIntegralNumber() || !closedNode.isBoolean() || !itemsNode.isArray()) {
+                return Optional.empty();
+            }
+            int totalCount = countNode.asInt();
+            if (totalCount < 0) {
+                return Optional.empty();
+            }
+            boolean reconClosed = closedNode.asBoolean();
+            JsonNode closedDateNode = data.path("reconClosedDate");
+            LocalDate reconClosedDate;
+            if (closedDateNode.isMissingNode() || closedDateNode.isNull()) {
+                reconClosedDate = null;
+            } else {
+                reconClosedDate = parseLocalDate(closedDateNode);
+                if (reconClosedDate == null) {
+                    return Optional.empty();
+                }
+            }
+            if (reconClosed && reconClosedDate == null) {
+                return Optional.empty();
+            }
+
+            List<DailyRentalItem> items = new ArrayList<>(itemsNode.size());
+            for (JsonNode node : itemsNode) {
+                if (!node.isObject()) {
+                    return Optional.empty();
+                }
+                String rentalId = textOrNull(node, "rentalId");
+                String userId = textOrNull(node, "userId");
+                Instant startedAt = parseInstant(node.path("startedAt"));
+                String rentStationId = textOrNull(node, "rentStationId");
+                Instant dueAt = parseOptionalInstant(node.path("dueAt"));
+                if (node.has("dueAt") && !node.path("dueAt").isNull() && dueAt == null) {
+                    return Optional.empty();
+                }
+                Instant endedAt = parseInstant(node.path("endedAt"));
+                String returnStationId = nullableText(node.path("returnStationId"));
+                if (node.has("returnStationId") && !node.path("returnStationId").isNull() && returnStationId == null) {
+                    return Optional.empty();
+                }
+                String endReason = textOrNull(node, "endReason");
+                JsonNode lateNode = node.path("isLateReturn");
+                JsonNode noChargeNode = node.path("isNoCharge");
+                JsonNode corrNode = node.path("isCorrection");
+                if (rentalId == null
+                        || userId == null
+                        || startedAt == null
+                        || rentStationId == null
+                        || endedAt == null
+                        || endReason == null
+                        || !lateNode.isBoolean()
+                        || !corrNode.isBoolean()
+                        || (!noChargeNode.isMissingNode() && !noChargeNode.isNull() && !noChargeNode.isBoolean())) {
+                    return Optional.empty();
+                }
+                items.add(new DailyRentalItem(
+                        rentalId,
+                        userId,
+                        startedAt,
+                        rentStationId,
+                        dueAt,
+                        endedAt,
+                        returnStationId,
+                        endReason,
+                        lateNode.asBoolean(),
+                        noChargeNode.isBoolean() && noChargeNode.asBoolean(),
+                        corrNode.asBoolean()));
+            }
+
+            JsonNode pageNode = root.path("page");
+            if (!pageNode.isObject()) {
+                return Optional.empty();
+            }
+            JsonNode nextCursorNode = pageNode.path("nextCursor");
+            String nextCursor;
+            if (nextCursorNode.isMissingNode() || nextCursorNode.isNull()) {
+                nextCursor = null;
+            } else if (nextCursorNode.isString() && !nextCursorNode.asString().isBlank()) {
+                nextCursor = nextCursorNode.asString();
+            } else {
+                return Optional.empty();
+            }
+            int appliedSize = pageNode.path("size").isIntegralNumber()
+                    ? pageNode.path("size").asInt()
+                    : size;
+            return Optional.of(new DailyRentalsPage(
+                    tenantId, totalCount, reconClosed, reconClosedDate, List.copyOf(items), nextCursor, appliedSize));
+        } catch (RemoteCallException e) {
+            log.warn(
+                    "API-RNT-41 조회 실패 tenantId={} usage={} date={} status={} code={}",
+                    tenantId,
+                    usage,
+                    date,
+                    e.getStatus(),
+                    e.getCode());
+            return Optional.empty();
+        } catch (RestClientException | HttpMessageConversionException e) {
+            log.warn("API-RNT-41 통신 실패 tenantId={} usage={} date={}: {}", tenantId, usage, date, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    private static @Nullable String textOrNull(JsonNode node, String field) {
+        JsonNode value = node.path(field);
+        return value.isString() && !value.asString().isBlank() ? value.asString() : null;
+    }
+
+    private static @Nullable String nullableText(JsonNode node) {
+        if (node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        return node.isString() && !node.asString().isBlank() ? node.asString() : null;
+    }
+
+    private static @Nullable LocalDate parseLocalDate(JsonNode node) {
+        if (!node.isString() || node.asString().isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(node.asString());
+        } catch (DateTimeException e) {
+            return null;
+        }
+    }
+
+    private static @Nullable Instant parseInstant(JsonNode node) {
+        if (!node.isString() || node.asString().isBlank()) {
+            return null;
+        }
+        try {
+            return OffsetDateTime.parse(node.asString()).toInstant().truncatedTo(ChronoUnit.MICROS);
+        } catch (DateTimeException e) {
+            return null;
+        }
+    }
+
+    private static @Nullable Instant parseOptionalInstant(JsonNode node) {
+        if (node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        return parseInstant(node);
+    }
+}

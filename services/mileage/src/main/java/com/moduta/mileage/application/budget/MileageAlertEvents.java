@@ -102,6 +102,25 @@ public final class MileageAlertEvents {
                 .withOccurredAt(occurredAt));
     }
 
+    /** F-MIL-12 E2 운영 종료 지자체 7일 연속 무응답 제외 운영 경보(EV-COM-01 MIL_EARN_RECONCILE_EXCLUDED). */
+    public static void publishEarnReconcileExcluded(
+            Outbox outbox, String tenantId, int noResponseDays, @Nullable LocalDate lastDoneDate, Instant occurredAt) {
+        String causeId = "EARN_RECONCILE_EXCLUDED:" + tenantId;
+        OffsetDateTime occurredKst = occurredAt.atOffset(KST);
+        OffsetDateTime validUntil = occurredAt.plus(OPS_VALID_DURATION).atOffset(KST);
+
+        Map<String, @Nullable Object> params = new LinkedHashMap<>();
+        params.put("tenantId", tenantId);
+        params.put("noResponseDays", noResponseDays);
+        params.put("lastDoneDate", lastDoneDate == null ? null : lastDoneDate.toString());
+
+        OpsAlertPayload payload = new OpsAlertPayload(
+                "MIL_EARN_RECONCILE_EXCLUDED", "ROOT", "URGENT", occurredKst, validUntil, causeId, causeId, params);
+        outbox.add(OutboxEvent.of(EV_COM_01, TOPIC_OPS_ALERT, causeId, payload)
+                .withTenant(new TenantId(tenantId))
+                .withOccurredAt(occurredAt));
+    }
+
     /** F-MIL-02 A2·F-MIL-06 E1·F-MIL-10 7단계 지자체 월 예산 소진 중단 알림(EV-MIL-02 MIL_BUDGET_EXHAUSTED). */
     public static void publishBudgetExhausted(
             Outbox outbox, String tenantId, LocalDate targetMonth, long remaining, int exhaustSeq, Instant occurredAt) {
@@ -191,5 +210,5 @@ public final class MileageAlertEvents {
             OffsetDateTime validUntil,
             String causeId,
             String businessId,
-            Map<String, Object> params) {}
+            Map<String, @Nullable Object> params) {}
 }

@@ -64,9 +64,13 @@ class EarnRepositoryImpl implements EarnRepository {
     public Optional<RentalEarnRow> lockRentalEarn(String rentalId) {
         return jdbc.sql("""
                         SELECT rental_id, tenant_id, user_id, status, is_waiting_budget, is_waiting_history,
-                               received_at, first_received_at, correction_received_at, is_correction_applied,
+                               received_at, first_received_at, first_record_date,
+                               correction_received_at, correction_record_date, is_correction_applied,
                                end_reason, is_late_return, ride_started_at, rent_station_id,
-                               returned_at, return_station_id, rent_paid, return_paid, is_notified
+                               returned_at, return_station_id, skip_reason,
+                               rent_applied_no, rent_ai_amount, rent_paid, rent_zero_reason,
+                               return_applied_no, return_ai_amount, return_paid, return_zero_reason,
+                               is_notified
                         FROM rental_earn
                         WHERE rental_id = :rentalId
                         FOR UPDATE
@@ -134,6 +138,34 @@ class EarnRepositoryImpl implements EarnRepository {
                           AND correction_received_at IS NULL
                         """)
                 .param("corrReceivedAt", Timestamp.from(correctionReceivedAt))
+                .param("corrRecordDate", Date.valueOf(correctionRecordDate))
+                .param("rentalId", rentalId)
+                .update();
+    }
+
+    @Override
+    public void alignFirstRecordDate(String rentalId, LocalDate firstRecordDate) {
+        jdbc.sql("""
+                        UPDATE rental_earn
+                        SET first_record_date = :firstRecordDate
+                        WHERE rental_id = :rentalId
+                          AND first_received_at IS NOT NULL
+                          AND first_record_date IS DISTINCT FROM :firstRecordDate
+                        """)
+                .param("firstRecordDate", Date.valueOf(firstRecordDate))
+                .param("rentalId", rentalId)
+                .update();
+    }
+
+    @Override
+    public void alignCorrectionRecordDate(String rentalId, LocalDate correctionRecordDate) {
+        jdbc.sql("""
+                        UPDATE rental_earn
+                        SET correction_record_date = :corrRecordDate
+                        WHERE rental_id = :rentalId
+                          AND correction_received_at IS NOT NULL
+                          AND correction_record_date IS DISTINCT FROM :corrRecordDate
+                        """)
                 .param("corrRecordDate", Date.valueOf(correctionRecordDate))
                 .param("rentalId", rentalId)
                 .update();
@@ -349,6 +381,85 @@ class EarnRepositoryImpl implements EarnRepository {
     }
 
     @Override
+    public boolean insertRecheckEarnLedgerIfAbsent(
+            String entryId,
+            String userId,
+            String tenantId,
+            int amount,
+            Instant occurredAt,
+            String rentalId,
+            EarnSide earnSide,
+            String stationId,
+            LocalDate limitDate,
+            long recheckAppliedNo) {
+        int inserted = jdbc.sql("""
+                        INSERT INTO mileage_ledger (
+                            entry_id, user_id, entry_type, tenant_id, amount, earned_delta, migrated_delta,
+                            occurred_at, rental_id, earn_side, station_id, limit_date, recheck_applied_no
+                        )
+                        VALUES (
+                            :entryId, :uid, 'EARN', :tid, :amount, :amount, 0,
+                            :occurredAt, :rentalId, :earnSide, :stationId, :limitDate, :recheckAppliedNo
+                        )
+                        ON CONFLICT (rental_id, earn_side, recheck_applied_no) WHERE recheck_applied_no IS NOT NULL
+                        DO NOTHING
+                        """)
+                .param("entryId", entryId)
+                .param("uid", userId)
+                .param("tid", tenantId)
+                .param("amount", amount)
+                .param("occurredAt", Timestamp.from(occurredAt))
+                .param("rentalId", rentalId)
+                .param("earnSide", earnSide.name())
+                .param("stationId", stationId)
+                .param("limitDate", Date.valueOf(limitDate))
+                .param("recheckAppliedNo", recheckAppliedNo)
+                .update();
+        return inserted == 1;
+    }
+
+    @Override
+    public void applySupplementToRentalEarn(
+            String rentalId, EarnSide earnSide, long appliedNo, int rejudgedAmount, int newPaid) {
+        if (earnSide == EarnSide.RENT) {
+            jdbc.sql("""
+                            UPDATE rental_earn
+                            SET rent_applied_no = :appliedNo,
+                                rent_ai_amount = GREATEST(COALESCE(rent_ai_amount, 0), :rejudgedAmount),
+                                rent_paid = :newPaid,
+                                rent_zero_reason = NULL
+                            WHERE rental_id = :rentalId
+                            """)
+                    .param("appliedNo", appliedNo)
+                    .param("rejudgedAmount", rejudgedAmount)
+                    .param("newPaid", newPaid)
+                    .param("rentalId", rentalId)
+                    .update();
+        } else {
+            jdbc.sql("""
+                            UPDATE rental_earn
+                            SET return_applied_no = :appliedNo,
+                                return_ai_amount = GREATEST(COALESCE(return_ai_amount, 0), :rejudgedAmount),
+                                return_paid = :newPaid,
+                                return_zero_reason = NULL
+                            WHERE rental_id = :rentalId
+                            """)
+                    .param("appliedNo", appliedNo)
+                    .param("rejudgedAmount", rejudgedAmount)
+                    .param("newPaid", newPaid)
+                    .param("rentalId", rentalId)
+                    .update();
+        }
+    }
+
+    @Override
+    public void markNotified(String rentalId) {
+        jdbc.sql("UPDATE rental_earn SET is_notified = true WHERE rental_id = :rentalId AND NOT is_notified")
+                .param("rentalId", rentalId)
+                .update();
+    }
+
+    @Override
     public List<LedgerEntryRow> findMyLedgerEntries(
             String userId,
             @Nullable Instant fromInclusive,
@@ -472,7 +583,9 @@ class EarnRepositoryImpl implements EarnRepository {
 
     private static RentalEarnRow mapRentalEarnRow(ResultSet rs, int rowNum) throws SQLException {
         Timestamp firstTs = rs.getTimestamp("first_received_at");
+        Date firstDate = rs.getDate("first_record_date");
         Timestamp corrTs = rs.getTimestamp("correction_received_at");
+        Date corrDate = rs.getDate("correction_record_date");
         Timestamp retTs = rs.getTimestamp("returned_at");
         return new RentalEarnRow(
                 rs.getString("rental_id"),
@@ -483,7 +596,9 @@ class EarnRepositoryImpl implements EarnRepository {
                 rs.getBoolean("is_waiting_history"),
                 rs.getTimestamp("received_at").toInstant(),
                 firstTs == null ? null : firstTs.toInstant(),
+                firstDate == null ? null : firstDate.toLocalDate(),
                 corrTs == null ? null : corrTs.toInstant(),
+                corrDate == null ? null : corrDate.toLocalDate(),
                 rs.getBoolean("is_correction_applied"),
                 rs.getString("end_reason"),
                 rs.getBoolean("is_late_return"),
@@ -491,8 +606,15 @@ class EarnRepositoryImpl implements EarnRepository {
                 rs.getString("rent_station_id"),
                 retTs == null ? null : retTs.toInstant(),
                 rs.getString("return_station_id"),
+                rs.getString("skip_reason"),
+                (Long) rs.getObject("rent_applied_no"),
+                (Integer) rs.getObject("rent_ai_amount"),
                 (Integer) rs.getObject("rent_paid"),
+                rs.getString("rent_zero_reason"),
+                (Long) rs.getObject("return_applied_no"),
+                (Integer) rs.getObject("return_ai_amount"),
                 (Integer) rs.getObject("return_paid"),
+                rs.getString("return_zero_reason"),
                 rs.getBoolean("is_notified"));
     }
 
