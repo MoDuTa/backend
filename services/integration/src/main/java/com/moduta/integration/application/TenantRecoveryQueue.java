@@ -101,6 +101,8 @@ class TenantRecoveryQueue {
                 .params(status, status, result == Outcome.RETRY ? 1 : 0, status, claim.id, claim.generation)
                 .update();
         if (saved != 1) throw new ExpiredClaim();
+        // 조건만 다시 확인한 경우에는 실제 재시도 이력을 쌓지 않는다.
+        if (result == Outcome.WAIT_CONDITION) return;
         if (result == Outcome.DONE) {
             int completed = db.sql("""
                 update tenant_followup set completed_at=clock_timestamp()

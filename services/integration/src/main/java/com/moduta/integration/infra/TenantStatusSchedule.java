@@ -16,8 +16,9 @@ public class TenantStatusSchedule {
     private final RunTenantFollowups followups;
     private final AssetRefusals refusals;
 
-    // 두 Pod가 함께 실행해도 실제 선점은 recovery_task에서 한 번만 성공한다.
+    // 주기 실행은 한 Pod에 맡기고 잠금 만료 후에는 작업별 선점 번호로 중복 처리를 막는다.
     @Scheduled(fixedDelayString = "PT5M")
+    @SchedulerLock(name = "F-ITG-15-tenant-followup", lockAtMostFor = "270s", lockAtLeastFor = "1m")
     public void runFollowups() {
         followups.execute();
     }

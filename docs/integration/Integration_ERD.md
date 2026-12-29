@@ -1275,7 +1275,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 
 - **PK**: `history_id`
 - **FK**: `task_id → recovery_task.task_id`, `exception_id → exception_case.exception_id`
-- **유일 제약**: `uq_history_action (action_ref)`. 서버에서 발급하며 HTTP 키와 구분한다. 같은 자동 실행 차수 또는 관리자 요청의 결과는 한 건이다. 별개의 재시도는 새 이력이다(D-ITG-05·23).
+- **유일 제약**: `uq_history_action (action_ref)`. 서버에서 발급하며 HTTP 키와 구분한다. 같은 자동 실행 차수 또는 관리자 요청의 결과는 한 건이다. 별개의 재시도는 새 이력이다(D-ITG-05·23). 지자체 후속 작업에서 실행 조건만 재확인한 대기(WAIT_CONDITION)는 재시도가 아니므로 이력을 추가하지 않는다.
 - **유일 제약**: `uq_history_evidence (exception_id, evidence_type, evidence_ref) WHERE actor_id IS NOT NULL`. API-ITG-06의 호출 키가 달라지거나 만료돼도 같은 예외의 같은 근거에는 최초 이력과 접수 시각을 반환한다. 예외 행을 잠그고 최초 접수 이력·현재 조치 상태·확인 예약을 함께 저장한다. 후속 결과는 별도 이력이다(D-ITG-41).
 - **검사 제약**: task_id와 exception_id 중 최소 하나는 필수다. MASTER 조치는 예외와 근거가 필요하다. 증빙 원문 대신 승인된 참조만 저장한다.
 - **값 목록**: 관리자 사유와 근거는 SOURCE_CORRECTED·SOURCE_VERSION(정정판), CONFLICT_RESOLVED·SERVICE_RECORD(조치 기록), FUNDS_RELEASED·BALANCE_CHANGE(차감 여건 변경)로 짝을 고정한다. 승인 참조는 1~40자다. 예외 이력의 `result_code`는 RECEIVED(관리자 접수), CHECKING(확인 중), HELD(재보류), RESOLVED(해결), ENDED(종료)다. 자동 실행에는 관리자 사유가 없다(D-ITG-41).
@@ -1452,6 +1452,8 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
+| 미구현 업무 도입 시 자동 재개되지 않는 작업을 어떻게 재개할까? TENANT 작업 중 PAUSED이고 마지막 `recovery_history.result_code`가 UNSUPPORTED인 건만 대상으로 현재 적용 번호·실행 조건·미완료 여부를 재검증한 뒤 재예약한다. 충돌·전송 자격 소멸을 뜻하는 ITG_RECOVERY_STOPPED만으로 판단하지 않는다. | recovery_task, recovery_history, tenant_followup | Integration·운영 | 각 업무 도입 전 |
+| B.1의 1·5·30초 재시도와 한도 초과 시 ROOT 경보를 어떻게 연결할까? F-ITG-15 5단계 경보 연동 시 함께 구현한다. | recovery_task, recovery_history, ROOT 경보 | Integration·알림 | 후속 작업 운영 적용 전 |
 | 철회 정정본 제공 기한과 기존 기관 접수 종료 뒤 철회 접수 창구·본인 확인·전달 절차는? REVOKED 정정본·반영분 유지·미전송분 파기·처리 종료는 확정이다. | `migration_member` · D-ITG-47 | 기존 기관·Account·승계 서비스 | 회원 자료 수집 전 |
 | 종료 확정본의 빠진 회원 사유 목록(`DROPPED`)을 어떤 형식으로 받을까? 등록 응답을 잃은 회원이 빠졌을 때 종료 요청의 `NOT_FOUND`는 어떻게 닫을까? | `migration_file`, `transfer_request` · API-ACC-93 | 기존 기관·Account | 회원 자료 수집 전 |
 | Account 최신 EV-ACC-12·13 및 API-ACC-62·93·94의 통합 시험은? 필드·경로는 제공자 원본을 따른다. | `member_origin` · EV-ACC-12·13, API-ACC-62 | Account·인프라 | 실자료 연동 전 |

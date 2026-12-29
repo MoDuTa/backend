@@ -96,8 +96,7 @@ public class RunTenantFollowups {
                 yield UNSUPPORTED;
             }
             case "PREPARE_POLICY", "PREPARE_MEMBERS", "RESUME_ACCOUNTS", "TRANSFER_RIGHTS" -> {
-                if ("NONE".equals(state.scope)) yield SUPERSEDED;
-                if ("UNKNOWN".equals(state.scope) || "PAUSED".equals(state.status)) yield WAIT_CONDITION;
+                if (!"REQUIRED".equals(state.scope) || "PAUSED".equals(state.status)) yield WAIT_CONDITION;
                 yield UNSUPPORTED;
             }
             case "PAUSE_POLICY", "PAUSE_MEMBERS" ->
