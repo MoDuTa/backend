@@ -9,6 +9,10 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,9 +32,21 @@ public class TenantSnapshotRepository {
                 .update();
         return jdbc.sql("SELECT * FROM tenant_snapshot WHERE tenant_id = ? FOR UPDATE")
                 .param(tenantId)
-                .query((rs, row) ->
-                        new TenantStatusCopy<>(rs.getLong("latest_change_no"), applied(rs), reservation(rs)))
+                .query((rs, row) -> status(rs))
                 .single();
+    }
+
+    /** 판정에 쓸 사본. 잠그지 않으므로 바꾸는 쪽은 {@link #lockStatus}를 쓴다. */
+    public Optional<TenantSnapshot> find(String tenantId) {
+        return findAll(Set.of(tenantId)).stream().findFirst();
+    }
+
+    public List<TenantSnapshot> findAll(Collection<String> tenantIds) {
+        return jdbc.sql("SELECT * FROM tenant_snapshot WHERE tenant_id = ANY(:tenantIds)")
+                .param("tenantIds", tenantIds.toArray(String[]::new))
+                .query((rs, row) ->
+                        new TenantSnapshot(rs.getString("tenant_id"), rs.getString("tenant_name"), status(rs)))
+                .list();
     }
 
     public void saveStatus(String tenantId, TenantStatusCopy<Boolean> copy) {
@@ -75,6 +91,10 @@ public class TenantSnapshotRepository {
                 .param("name", name.name())
                 .param("infoChangeNo", name.infoChangeNo())
                 .update();
+    }
+
+    private static TenantStatusCopy<Boolean> status(ResultSet rs) throws SQLException {
+        return new TenantStatusCopy<>(rs.getLong("latest_change_no"), applied(rs), reservation(rs));
     }
 
     private static @Nullable AppliedTenantStatus<Boolean> applied(ResultSet rs) throws SQLException {
