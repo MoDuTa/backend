@@ -919,6 +919,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `local_sum` | bigint | Y | 없음 | mileage의 복구액 합계(P) | F-MIL-11 |
 | `filled_count` | integer | N | 0 | 대조로 채운 건수 | F-MIL-11 |
 | `retry_at` | timestamptz | Y | 없음 | payment가 응답하지 않아 다시 물을 시각 | F-MIL-11 |
+| `delay_alerted_at` | timestamptz | Y | 없음 | 대조가 1시간 넘게 끝나지 않아 지연 운영 경보를 요청한 시각 | F-MIL-11 |
 | `alerted_at` | timestamptz | Y | 없음 | 풀리지 않는 차이로 운영 경보를 요청한 시각 | F-MIL-11 |
 | `completed_at` | timestamptz | Y | 없음 | 대조를 끝낸 시각 | F-MIL-11 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -931,7 +932,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | CHECK | `ck_rrec_status` | `filled_count >= 0 AND ((status = 'PENDING' AND completed_at IS NULL AND alerted_at IS NULL) OR (status = 'DONE' AND completed_at IS NOT NULL AND alerted_at IS NULL AND payment_count IS NOT NULL AND local_count IS NOT NULL AND payment_count = local_count AND payment_sum IS NOT NULL AND local_sum IS NOT NULL AND payment_sum = local_sum) OR (status = 'MISMATCH' AND completed_at IS NULL AND alerted_at IS NOT NULL))` | 건수와 합계가 모두 맞아야 끝남. 풀리지 않는 차이에는 경보 시각이 있음 | D-MIL-22 |
 | INDEX | `ix_rrec_open` | `(target_date) WHERE status = 'PENDING'` | 끝내지 못한 지자체·날짜를 다시 대조 | F-MIL-11 E1 |
 
-빠진 환불은 `uq_ledger_refund` 때문에 한 번만 들어가므로 두 pod가 같은 지자체·날짜를 함께 처리해도 결과가 같습니다. `UPDATE … SET status = 'MISMATCH', alerted_at = now() WHERE … AND status = 'PENDING'`이 1행일 때만 EV-COM-01을 아웃박스에 넣습니다.
+빠진 환불은 `uq_ledger_refund` 때문에 한 번만 들어가므로 두 pod가 같은 지자체·날짜를 함께 처리해도 결과가 같습니다. `UPDATE … SET status = 'MISMATCH', alerted_at = now() WHERE … AND status = 'PENDING'`이 1행일 때만 불일치 EV-COM-01을, `UPDATE … SET delay_alerted_at = now() WHERE … AND status = 'PENDING' AND delay_alerted_at IS NULL AND created_at <= :cutoff`가 1행일 때만 지연 EV-COM-01을 아웃박스에 넣습니다(D-MIL-48).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

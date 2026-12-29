@@ -129,6 +129,9 @@ public interface PaymentHoldRepository {
 
     void scheduleRefundReconcileRetry(String tenantId, LocalDate targetDate, int filledDelta, Instant retryAt);
 
+    Optional<Instant> markRefundReconcileDelayAlertedIfDue(
+            String tenantId, LocalDate targetDate, Instant createdAtCutoff, Instant alertedAt);
+
     void markRefundReconcileDone(
             String tenantId,
             LocalDate targetDate,

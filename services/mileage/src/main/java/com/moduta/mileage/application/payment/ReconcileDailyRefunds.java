@@ -42,6 +42,7 @@ public class ReconcileDailyRefunds {
     private static final int MAX_PAGES = 1000;
     private static final int MAX_BACKFILL_DAYS = 30;
     private static final Duration RETRY_DELAY = Duration.ofMinutes(5);
+    private static final Duration DELAY_ALERT_THRESHOLD = Duration.ofHours(1);
 
     private final TenantSnapshotRepository snapshotRepository;
     private final PaymentHoldRepository repository;
@@ -254,8 +255,19 @@ public class ReconcileDailyRefunds {
     }
 
     private void scheduleRetry(String tenantId, LocalDate targetDate, int filledDelta) {
-        transactionTemplate.executeWithoutResult(status -> repository.scheduleRefundReconcileRetry(
-                tenantId, targetDate, filledDelta, databaseTime.now().plus(RETRY_DELAY)));
+        transactionTemplate.executeWithoutResult(status -> {
+            Instant now = databaseTime.now();
+            repository.scheduleRefundReconcileRetry(tenantId, targetDate, filledDelta, now.plus(RETRY_DELAY));
+            repository
+                    .markRefundReconcileDelayAlertedIfDue(tenantId, targetDate, now.minus(DELAY_ALERT_THRESHOLD), now)
+                    .ifPresent(createdAt -> {
+                        long delayedMinutes = Math.max(
+                                DELAY_ALERT_THRESHOLD.toMinutes(),
+                                Duration.between(createdAt, now).toMinutes());
+                        MileageAlertEvents.publishRefundReconcileDelayed(
+                                outbox, tenantId, targetDate, delayedMinutes, now);
+                    });
+        });
     }
 
     private static boolean matches(DailyRefundSummary payment, LocalRefundSummary local) {

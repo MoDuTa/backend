@@ -697,6 +697,27 @@ class PaymentHoldRepositoryImpl implements PaymentHoldRepository {
     }
 
     @Override
+    public Optional<Instant> markRefundReconcileDelayAlertedIfDue(
+            String tenantId, LocalDate targetDate, Instant createdAtCutoff, Instant alertedAt) {
+        return jdbc.sql("""
+                        UPDATE refund_reconcile
+                        SET delay_alerted_at = :alertedAt
+                        WHERE tenant_id = :tid
+                          AND target_date = :date
+                          AND status = 'PENDING'
+                          AND delay_alerted_at IS NULL
+                          AND created_at <= :cutoff
+                        RETURNING created_at
+                        """)
+                .param("alertedAt", Timestamp.from(alertedAt))
+                .param("tid", tenantId)
+                .param("date", Date.valueOf(targetDate))
+                .param("cutoff", Timestamp.from(createdAtCutoff))
+                .query((rs, rowNum) -> rs.getTimestamp("created_at").toInstant())
+                .optional();
+    }
+
+    @Override
     public void markRefundReconcileDone(
             String tenantId,
             LocalDate targetDate,

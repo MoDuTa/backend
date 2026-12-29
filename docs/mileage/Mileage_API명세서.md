@@ -43,7 +43,7 @@
 | F-MIL-08 미종결 결제 보류 자동 대사 | 1분마다. 보류 뒤 5분이 지나고 다음 확인 시각이 된 건을 지자체별로 번갈아 최대 100건(안) | 끝내기는 `payment_mileage.is_closed` 조건 갱신. 미루기는 `check_count = 읽은 값` 조건 갱신 |
 | F-MIL-09 회원 탈퇴 마일리지 소멸 | EV-ACC-04 수신 | 회원 계정 행 잠금 뒤 `NOT is_withdrawn` 조건 갱신, `uq_ledger_withdrawal` |
 | F-MIL-10 지자체 월 예산 자동 배정 | 매월 1일 00:00 KST, 빠진 곳 채우기 1분마다, 총예산 등록(API-MIL-05) | 계획은 `pk_month_plan`에 `ON CONFLICT DO NOTHING`. 지자체별 저장은 `NOT is_saved` 조건 갱신과 `pk_tenant_month_budget` |
-| F-MIL-11 환불 복구 대조 | 매일 03:00 KST(안). 실패한 지자체는 5분(안) 뒤 다시 | `pk_refund_reconcile`, 빠진 환불은 `uq_ledger_refund`, 경보는 `status = 'PENDING'` 조건 갱신이 1행일 때만 |
+| F-MIL-11 환불 복구 대조 | 매일 03:00 KST(안). 실패한 지자체는 5분(안) 뒤 다시 | `pk_refund_reconcile`, 빠진 환불은 `uq_ledger_refund`, 불일치 경보는 `status = 'PENDING'` 조건 갱신이 1행일 때만(E2), 지연 경보는 `delay_alerted_at IS NULL` 조건 갱신이 1행일 때만(E1) |
 | F-MIL-12 적립 대조 | 매일 03:30 KST(안). 지자체마다 시각을 나눔 | `pk_earn_reconcile_day`, 빠진 대여 종료는 `pk_rental_earn`, 보완은 `pk_earn_recheck`, 마감·제외는 `status = 'ACTIVE'` 조건 갱신 |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -1229,17 +1229,18 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.mileage.ops-alert-requested` | `causeId` | 1 | 아래 세 가지 | notification(ROOT 운영 채널) |
+| `central.mileage.ops-alert-requested` | `causeId` | 1 | 아래 네 가지 | notification(ROOT 운영 채널) |
 
 | alertType | 발행 시점 | 한 번만 보내는 기준 | causeId |
 |---|---|---|---|
 | MIL_NO_ANNUAL_BUDGET | 그 회계연도 총예산이 없어 그달을 배정하지 않음(F-MIL-10 지자체 월 예산 자동 배정 E1). EV-MIL-02의 배정 실패와 따로 보냄 | `month_plan`의 NO_BUDGET 행을 넣은 때 | `NO_ANNUAL_BUDGET:{대상 연월}` |
+| MIL_REFUND_RECONCILE_DELAYED | 환불 대조가 payment 무응답 등으로 시작 시각(`refund_reconcile.created_at`)부터 1시간이 지나도 끝나지 않음(F-MIL-11 환불 복구 대조 E1, D-MIL-48). 5분 재시도는 계속 | `refund_reconcile.delay_alerted_at`을 NULL에서 채운 때 | `REFUND_RECONCILE_DELAYED:{지자체 번호}:{날짜}` |
 | MIL_REFUND_MISMATCH | 환불 대조에서 채운 뒤에도 건수·합계가 다르거나 같은 환불 사유 번호인데 금액이 다름(F-MIL-11 환불 복구 대조 E2). 잔액은 바꾸지 않음 | `refund_reconcile.status`를 MISMATCH로 바꾼 때 | `REFUND_MISMATCH:{지자체 번호}:{날짜}` |
 | MIL_EARN_RECONCILE_EXCLUDED | 운영 종료가 적용 확정된 지자체가 대조 마감 표시 없이 7일(안) 연속 응답하지 않아 적립 대조 대상에서 뺌(F-MIL-12 적립 대조 E2) | `earn_reconcile_tenant.status`를 EXCLUDED로 바꾼 때 | `EARN_RECONCILE_EXCLUDED:{지자체 번호}` |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
-| alertType | string | Y | 위 세 값 |
+| alertType | string | Y | 위 네 값 |
 | target | string | Y | ROOT 고정 |
 | priority | string | Y | URGENT 즉시 |
 | occurredAt | string | Y | 경보 조건을 확인한 시각 |
@@ -1249,7 +1250,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 | params | object | Y | 경보 문구에 필요한 값. 회원 번호와 개별 내역은 넣지 않음 |
 | params.tenantId | string | 조건부 | 환불 대조와 적립 대조 경보의 지자체 번호 |
 | params.targetMonth | string | 조건부 | MIL_NO_ANNUAL_BUDGET. 대상 연월 |
-| params.targetDate | string | 조건부 | MIL_REFUND_MISMATCH. 환불 완료 날짜 |
+| params.targetDate | string | 조건부 | MIL_REFUND_MISMATCH·MIL_REFUND_RECONCILE_DELAYED. 환불 완료 날짜 |
+| params.delayedMinutes | integer | 조건부 | MIL_REFUND_RECONCILE_DELAYED. 대조 시작 시각부터 경과한 분 |
 | params.paymentCount | integer | 조건부 | MIL_REFUND_MISMATCH. payment가 답한 환불 건수 |
 | params.paymentSum | string | 조건부 | MIL_REFUND_MISMATCH. payment가 답한 마일리지 복구액 합계(P) |
 | params.localCount | integer | 조건부 | MIL_REFUND_MISMATCH. mileage의 환불 복구 건수 |
@@ -1347,6 +1349,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 | F-MIL-10 지자체 월 예산 자동 배정 E1(총예산 없음) | EV-MIL-02 MIL_ALLOCATION_FAILED와 EV-COM-01 MIL_NO_ANNUAL_BUDGET. API-MIL-03의 `planStatus` NO_BUDGET |
 | F-MIL-10 지자체 월 예산 자동 배정 E2(이미 배정함) | 다시 배정하지 않음. 응답 없음 |
 | F-MIL-11 환불 복구 대조 E1 | 3.6의 무응답 처리 |
+| F-MIL-11 환불 복구 대조 E1(1시간 경과) | EV-COM-01 MIL_REFUND_RECONCILE_DELAYED |
 | F-MIL-11 환불 복구 대조 E2 | EV-COM-01 MIL_REFUND_MISMATCH |
 | F-MIL-12 적립 대조 E1 | 3.6의 무응답 처리 |
 | F-MIL-12 적립 대조 E2 | EV-COM-01 MIL_EARN_RECONCILE_EXCLUDED. API-MIL-15의 `scopeStatus` NO_RESPONSE |
