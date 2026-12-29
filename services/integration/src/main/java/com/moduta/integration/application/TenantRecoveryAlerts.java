@@ -32,6 +32,10 @@ class TenantRecoveryAlerts {
             Map<String, String> params) {}
 
     void exhausted(TenantRecoveryQueue.Claim claim) {
+        exhausted(claim.id(), claim.step(), ERROR);
+    }
+
+    void exhausted(String work, String step, String error) {
         String cause = ids.nextUuid().toString();
         db.sql("""
                 insert into alert_request(cause_id,kind,work_ref,step_code,error_class,occurred_at,requested_at,valid_until)
@@ -39,7 +43,7 @@ class TenantRecoveryAlerts {
                 on conflict (kind,work_ref,step_code,error_class) where kind in ('STALLED','EXHAUSTED') do nothing
                 returning requested_at
                 """)
-                .params(cause, claim.id(), claim.step(), ERROR)
+                .params(cause, work, step, error)
                 .query(OffsetDateTime.class)
                 .optional()
                 .ifPresent(time -> {
@@ -51,8 +55,8 @@ class TenantRecoveryAlerts {
                             at,
                             at.plusHours(24),
                             cause,
-                            claim.id(),
-                            Map.of("errorClass", ERROR));
+                            work,
+                            Map.of("errorClass", error));
                     outbox.add(OutboxEvent.of(EVENT, "ops-alert-requested", cause, alert)
                             .withOccurredAt(at.toInstant()));
                 });
