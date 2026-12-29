@@ -3987,7 +3987,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_SLOT_REQUEST_IN_PROGRESS | 409 | 결과 확인 중인 대여 요청이 있습니다. 안 풀렸으면 신고해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 결과가 정해진 뒤 |
 | RNT_SLOT_RENTAL_IN_PROGRESS | 409 | 이용 중인 대여가 있습니다. 먼저 반납해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 반납 뒤 |
 | RNT_SLOT_OCCUPIED_OTHER_TENANT | 409 | 다른 지역에서 진행 중인 대여가 있습니다 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 그 대여가 끝난 뒤 |
-| RNT_RETURN_PROCESSING | 409 | 반납 처리 중입니다. 잠시 후 다시 시도해 주세요 | API-RNT-01 · F-RNT-01 E1(D-RNT-131) | 잠시 후 |
+| RNT_RETURN_PROCESSING | 409 | 이전 대여를 정리하고 있습니다. 잠시 후 다시 시도해 주세요 | API-RNT-01 · F-RNT-01 E1(D-RNT-131) | 잠시 후 |
 | RNT_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴 처리 중에는 대여할 수 없습니다 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 안 함 |
 | RNT_FEE_PENDING | 409 | 요금 반영 대기 중입니다. 잠시 후 다시 시도해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 2번) | 잠시 후 |
 | RNT_BIKE_NOT_AVAILABLE | 409 | 대여할 수 없는 자전거입니다. 다른 자전거를 이용해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E5(R-RNT-01 3번) | 다른 자전거로 |
