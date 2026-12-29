@@ -26,6 +26,7 @@ public enum AccountError implements ErrorCode {
     ACC_SIGNUP_PROOF_INVALID(409, "가입 인증이 만료됐거나 입력이 처음과 다릅니다. 인증부터 다시 해 주세요."),
     ACC_TENANT_ENDED(409, "운영이 종료된 지자체입니다."),
     ACC_WITHDRAWAL_IN_PROGRESS(409, "탈퇴를 처리하고 있습니다. 결과를 확인해 주세요."),
+    ACC_CODE_NOT_VERIFIED(400, "인증 근거를 확인할 수 없습니다."),
     ACC_CODE_RESEND_LIMITED(429, "아직 다시 인증을 요청할 수 없습니다."),
 
     ACC_ROLE_NOT_ISSUABLE(403, "발급할 수 없는 역할입니다."),

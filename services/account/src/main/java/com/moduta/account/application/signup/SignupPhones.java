@@ -39,23 +39,24 @@ class SignupPhones {
 
     // 교체 전 발급한 요청도 발급 당시 검색 키로 대조한다(D-ACC-77).
     List<String> keysSince(String number, Phone current, Instant since) {
-        return keysSince(number, current, since, Set.of());
+        return challengeKeys(number, current, since, "SIGNUP", Set.of());
     }
 
     // 문자 요청과 인증 사이에 키가 바뀌면 증표에만 쓰인 버전은 phone_challenge에 없다.
     List<String> proofKeys(String number, Phone current, Instant since) {
-        return keysSince(number, current, since, current.version() > 1 ? data.phoneKeyVersions() : Set.of());
+        return challengeKeys(
+                number, current, since, "SIGNUP", current.version() > 1 ? data.phoneKeyVersions() : Set.of());
     }
 
-    private List<String> keysSince(String number, Phone current, Instant since, Set<Long> proofVersions) {
+    List<String> challengeKeys(String number, Phone current, Instant since, String purpose, Set<Long> proofVersions) {
         var keys = new ArrayList<String>();
         keys.add(current.key());
         if (current.version() > 1) {
             var previous = jdbc.sql("""
                     SELECT DISTINCT phone_key_version FROM phone_challenge
-                    WHERE purpose='SIGNUP' AND created_at>=? AND phone_key_version<?
+                    WHERE purpose=? AND created_at>=? AND phone_key_version<?
                     """)
-                    .params(java.sql.Timestamp.from(since), current.version())
+                    .params(purpose, java.sql.Timestamp.from(since), current.version())
                     .query(Long.class)
                     .list();
             var versions = new HashSet<>(previous);
