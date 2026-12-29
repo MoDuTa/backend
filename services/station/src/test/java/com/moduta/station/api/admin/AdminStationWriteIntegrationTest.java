@@ -1133,4 +1133,52 @@ class AdminStationWriteIntegrationTest {
         importSchedule.execute();
         assertThat(snapshots.hasReconciledStatus()).isTrue();
     }
+
+    @Test
+    void incompleteEnd() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        var input = batch(1, 2, "STATION");
+        input.putArray("rows").add(site(2, "West", 37.5));
+        receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
+        var ended = (ObjectNode) tenantStatus("ENDED", 6);
+        ended.put("endedAt", "2026-12-19T11:00:04+09:00");
+        ((ObjectNode) ended.path("flags")).put("isAssetRegistrationAllowed", false);
+        snapshots.execute(() -> ended);
+        var data = results.execute(KEY, "STATION", null).data();
+        assertThat(data.status()).isEqualTo("BLOCKED");
+        assertThat(data.missingBatchNos()).containsExactly(2);
+    }
+
+    @Test
+    void boundedBatch() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        var input = batch(1, 5001, "STATION");
+        input.putArray("rows").add(site(2, "West", 37.5));
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":STATION:batch:1", input, false))
+                .isInstanceOf(BusinessException.class);
+        input.put("batchCount", 5000);
+        receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
+        assertThat(results.execute(KEY, "STATION", null).data().missingBatchNos())
+                .hasSize(4999);
+        jdbc.sql("update import_job set batch_count=5001 where job_id=?")
+                .param(KEY)
+                .update();
+        assertThatThrownBy(() -> results.execute(KEY, "STATION", null)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void beaconCodePoints() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        var input = batch(1, 1, "BEACON");
+        var row = input.putArray("rows").addObject().put("rowNo", 2);
+        String ch = Character.toString(0x20000);
+        row.put("sourceKey", "001-" + ch.repeat(37));
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":BEACON:batch:1", input, false))
+                .isInstanceOf(BusinessException.class);
+        row.put("sourceKey", "001-" + ch.repeat(36));
+        receive.execute(KEY, KEY + ":BEACON:batch:1", input, false);
+        process.execute(KEY);
+        assertThat(results.execute(KEY, "BEACON", null).data().rows().getFirst().beaconStatus())
+                .isEqualTo("UNINSTALLED");
+    }
 }

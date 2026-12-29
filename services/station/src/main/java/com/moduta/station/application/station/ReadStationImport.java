@@ -87,6 +87,8 @@ public class ReadStationImport {
         Object[] filter = {"API-STN-13", deployment.tenantId().orElseThrow().value(), job, stage};
         var after = cursors.decode(cursor, Position.class, filter);
         if (after != null && after.seq != info.seq) throw new BusinessException(STN_RESULT_CURSOR_CHANGED);
+        if (info.total < 1 || info.total > ReceiveStationImport.MAX_BATCHES)
+            throw new BusinessException(STN_IMPORT_CONFLICT);
         var missing = db.sql(
                         "select n from generate_series(1,?) n where not exists(select from import_batch where job_id=? and batch_no=n) order by n")
                 .params(info.total, job)
@@ -94,7 +96,8 @@ public class ReadStationImport {
                 .list();
         String status = switch (info.status) {
             case "FINISHED" -> "COMPLETED";
-            case "RECEIVING", "BLOCKED" -> info.status;
+            case "RECEIVING" -> blocked ? "BLOCKED" : info.status;
+            case "BLOCKED" -> info.status;
             default -> "PROCESSING";
         };
         long count = db.sql("select count(*) " + LATEST + " and t.finished_at is not null")

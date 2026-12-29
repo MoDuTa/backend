@@ -16,6 +16,12 @@ import tools.jackson.databind.JsonNode;
 @Service
 @RequiredArgsConstructor
 public class ReceiveStationImport {
+    static final int MAX_BATCHES = 5000;
+
+    static boolean validBeacon(String id) {
+        return id.matches("(?!000)[0-9]{3}-(?U)\\S{1,36}");
+    }
+
     private final JdbcClient db;
     private final com.moduta.station.application.copy.ApplyTenantSnapshot snapshotCheck;
     private final TransactionTemplate tx;
@@ -79,6 +85,7 @@ public class ReceiveStationImport {
         if (!resume)
             check(body.path("batchCount").isIntegralNumber()
                     && body.path("batchCount").canConvertToInt()
+                    && count <= MAX_BATCHES
                     && count >= seq
                     && StationIds.isRequestKey(submission));
         for (var r : rows) {
@@ -89,7 +96,7 @@ public class ReceiveStationImport {
                     && source.equals(source.strip())
                     && !source.contains("\0")
                     && source.getBytes(StandardCharsets.UTF_8).length <= 2048);
-            if (!stage.equals("STATION")) check(source.matches("(?!000)[0-9]{3}-(?U)\\S{1,36}"));
+            if (!stage.equals("STATION")) check(validBeacon(source));
             if (!keys.add(source)) {
                 check(!resume);
                 throw conflict();
