@@ -1195,7 +1195,6 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 404 | FOP_DRIVER_NOT_FOUND | 사본에 없는 기사 | F-FOP-11 2단계 |
-| 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음(비활성 세션 위치 수집 차단) | NF-FOP-02 |
 
 ```http
 GET /driver/field-ops/route HTTP/1.1
@@ -1444,7 +1443,7 @@ X-Tenant-ID: 001
 | 403 | FOP_BIKE_OTHER_TENANT | 다른 지자체의 자전거 | F-FOP-07 E1 |
 | 404 | FOP_VISIT_NOT_FOUND | 본인의 방문이 아니거나 대여소·센터가 방문과 다름 | F-FOP-07 E1 |
 | 409 | FOP_VISIT_CANCELED | 첫 QR 전에 10분 재계산으로 취소된 방문. 다음 목적지로 이동 | S1 E2, F-FOP-07 E1 |
-| 409 | FOP_OTHER_VISIT_WORKING | 다른 대여소의 `작업 중` 방문이 완료되지 않음. 그 방문을 완료한 뒤 스캔 | S1 E2, F-FOP-07 E2 |
+| 409 | FOP_OTHER_VISIT_WORKING | 다른 대여소의 `작업 중` 방문이 완료되지 않았거나 다른 방문에 `처리 중` 스캔이 남아 있음. 그 방문을 완료·확정한 뒤 스캔 | S1 E2, F-FOP-07 E2 |
 | 409 | FOP_LOAD_LIMIT_EXCEEDED | 정상 + 고장 + 처리 중이 15대를 넘음 | S1 E2, F-FOP-07 E2 |
 | 409 | FOP_CENTER_MISMATCH | 소속 센터가 아닌 곳에서 CENTER_LOAD | F-FOP-07 A1 |
 | 409 | FOP_BIKE_SCAN_PENDING | 같은 자전거의 다른 스캔이 `처리 중` | S1 E2(중복 위험) |
@@ -1500,12 +1499,13 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | FOP_INVALID_INPUT | 입력 형식 오류이거나 이미 트럭에 실려 있는 정상 자전거를 FIRST_DOCK으로 스캔 | F-FOP-07 A1-1 |
 | 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음 | S1 E2 |
 | 403 | FOP_BIKE_OTHER_TENANT | 다른 지자체의 자전거 | F-FOP-07 E1 |
 | 404 | FOP_VISIT_NOT_FOUND | 본인의 방문이 아니거나 대여소·센터가 방문과 다름 | F-FOP-07 E1 |
 | 409 | FOP_VISIT_CANCELED | 첫 QR 전에 취소된 방문 | S1 E2, F-FOP-07 E1 |
-| 409 | FOP_OTHER_VISIT_WORKING | 다른 대여소의 `작업 중` 방문이 완료되지 않음 | S1 E2, F-FOP-07 E2 |
-| 409 | FOP_BROKEN_BIKE_NOT_DEPLOYABLE | 고장으로 실린 자전거를 일반 대여소에 배치하려 함. 센터 하차를 안내 | F-FOP-07 E2 |
+| 409 | FOP_OTHER_VISIT_WORKING | 다른 대여소의 `작업 중` 방문이 완료되지 않았거나 다른 방문에 `처리 중` 스캔이 남아 있음 | S1 E2, F-FOP-07 E2 |
+| 409 | FOP_BROKEN_BIKE_NOT_DEPLOYABLE | 고장으로 실린 자전거를 일반 대여소에 배치(NORMAL_DEPLOY·FIRST_DOCK)하려 함. 센터 하차를 안내 | F-FOP-07 E2 |
 | 409 | FOP_BIKE_NOT_CARRIED | NORMAL_DEPLOY·CENTER_UNLOAD인데 본인이 실은 정상 자전거가 아님 | F-FOP-07 기본 흐름 2, R-FOP-03 |
 | 409 | FOP_CENTER_MISMATCH | 소속 센터가 아닌 곳에서 CENTER_UNLOAD | F-FOP-07 A1 |
 | 409 | FOP_BIKE_SCAN_PENDING | 같은 자전거의 다른 스캔이 `처리 중` | S1 E2(중복 위험) |
@@ -1566,6 +1566,7 @@ Content-Type: application/json
 |---|---|---|---|
 | 409 | FOP_SESSION_NOT_ACTIVE | `업무 중` 세션이 없음 | S1 E2 |
 | 403 | FOP_BIKE_OTHER_TENANT | 다른 지자체의 자전거 | F-FOP-07 E1 |
+| 404 | FOP_VISIT_NOT_FOUND | `visitId`를 보냈으나 본인 방문이 아니거나 대여소·센터가 방문과 다름 | F-FOP-07 E1 |
 | 409 | FOP_BIKE_SCAN_PENDING | 같은 자전거의 다른 스캔이 `처리 중` | S1 E2(중복 위험) |
 | 409 | FOP_SCAN_KEY_CONFLICT | 같은 `scanId`로 다른 내용을 보냄 | S1 E2(중복 위험) |
 | 200 | (응답 값) status=FAILED | rental이 미반영 실패로 답함. 기록을 취소 | F-FOP-07 A2-1, S1 E3 |
@@ -2483,7 +2484,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632906
 | FOP_CENTER_NOT_FOUND | 404 | 센터를 찾을 수 없습니다. | API-FOP-02·04 F-FOP-01 E1 · API-FOP-06 F-FOP-02 E1 · API-FOP-07·08 · API-FOP-13 F-FOP-03 E3 · API-FOP-34 · API-FOP-40 F-FOP-13 E1 | 안 함 |
 | FOP_DRIVER_NOT_FOUND | 404 | 배송기사를 찾을 수 없습니다. | API-FOP-06 F-FOP-02 E1 · API-FOP-08 · API-FOP-19·22·23 · API-FOP-35 | 사본 반영 뒤 다시 |
 | FOP_TASK_NOT_FOUND | 404 | 작업을 찾을 수 없습니다. | API-FOP-11 | 목록을 새로 고침 |
-| FOP_VISIT_NOT_FOUND | 404 | 방문을 찾을 수 없습니다. | API-FOP-24 F-FOP-06 E1 · API-FOP-26·27 F-FOP-07 E1 · API-FOP-29 · API-FOP-30 F-FOP-08 E1 · API-FOP-32 | 동선을 새로 고침 |
+| FOP_VISIT_NOT_FOUND | 404 | 방문을 찾을 수 없습니다. | API-FOP-24 F-FOP-06 E1 · API-FOP-26·27·28 F-FOP-07 E1 · API-FOP-29 · API-FOP-30 F-FOP-08 E1 · API-FOP-32 | 동선을 새로 고침 |
 | FOP_TASK_BIKE_NOT_FOUND | 404 | 이 방문의 회수 대상 자전거가 아닙니다. | API-FOP-30 F-FOP-08 E1·A2 · API-FOP-32 | 안 함 |
 | FOP_SESSION_NOT_FOUND | 404 | 업무 세션을 찾을 수 없습니다. | API-FOP-21 | 홈을 새로 고침 |
 | FOP_HANDOVER_NOT_FOUND | 404 | 인계 대상 자전거가 아닙니다. | API-FOP-34 | 목록을 새로 고침 |

@@ -1,4 +1,4 @@
-package com.moduta.fieldops.domain.scan;
+package com.moduta.fieldops.application.scan;
 
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_BIKE_NOT_CARRIED;
 import static com.moduta.fieldops.domain.FieldOpsErrorCode.FOP_BIKE_OTHER_TENANT;
@@ -512,6 +512,7 @@ public class ScanLedger {
                                    broken_load = broken_load + 1
                              where driver_id = :driverId
                             """).param("driverId", scan.driverId()).update();
+                    syncClosureHandoverBroken(scan.bikeNo());
                 }
             }
             closeVisitIfTenantEnded(visit, settledAt);
@@ -650,6 +651,9 @@ public class ScanLedger {
                             incrementTaskDone(scan.taskId());
                         }
                     }
+
+                    // 운영 종료 반영 뒤 지연 확정된 거치·센터 하차는 WAITING 인계 행을 정리한다(ERD 3.26).
+                    deleteWaitingClosureHandover(scan.bikeNo());
                 } else if ("INSPECTION".equals(failCode)) {
                     // F-FOP-07 E4: 트럭에 실려 있으면 정상 적재를 고장으로 1회만 전환(총량 유지).
                     int reclassified = jdbc.sql("""
@@ -674,6 +678,7 @@ public class ScanLedger {
                         jdbc.sql("update scan set is_reclassified = true where scan_id = ?")
                                 .param(scan.scanId())
                                 .update();
+                        syncClosureHandoverBroken(scan.bikeNo());
                     }
                 } else if ("STATION_NOT_OPERATING".equals(failCode)
                         && "NORMAL_DEPLOY".equals(scan.scanType())
@@ -846,6 +851,40 @@ public class ScanLedger {
                 on conflict (center_id) do update
                    set recalc_requested_seq = center_state.recalc_requested_seq + 1
                 """).param("centerId", centerId).update();
+    }
+
+    private void deleteWaitingClosureHandover(String bikeNo) {
+        Long closureAppliedNo = findClosureAppliedNo();
+        if (closureAppliedNo == null) {
+            return;
+        }
+        jdbc.sql("""
+                delete from closure_handover
+                 where closure_applied_no = :closureNo
+                   and bike_no = :bikeNo
+                   and status = 'WAITING'
+                """)
+                .param("closureNo", closureAppliedNo)
+                .param("bikeNo", bikeNo)
+                .update();
+    }
+
+    private void syncClosureHandoverBroken(String bikeNo) {
+        Long closureAppliedNo = findClosureAppliedNo();
+        if (closureAppliedNo == null) {
+            return;
+        }
+        jdbc.sql("""
+                update closure_handover
+                   set load_type = 'BROKEN'
+                 where closure_applied_no = :closureNo
+                   and bike_no = :bikeNo
+                   and status = 'WAITING'
+                   and load_type = 'NORMAL'
+                """)
+                .param("closureNo", closureAppliedNo)
+                .param("bikeNo", bikeNo)
+                .update();
     }
 
     private @Nullable Long findClosureAppliedNo() {
