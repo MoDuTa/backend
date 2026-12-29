@@ -538,6 +538,7 @@ CREATE TABLE driver_stop_request (
   result_reason varchar(32),
   load_count integer,
   sent_at timestamptz,
+  pending_response_at timestamptz,
   resumed_at timestamptz,
   resume_version bigint,
   next_check_at timestamptz,
@@ -573,6 +574,7 @@ COMMENT ON COLUMN driver_stop_request.reason IS '관리자 중지 사유';
 COMMENT ON COLUMN driver_stop_request.confirmed_reason IS '중지 확정 당시 사유. 현장 승인 ADMIN, 운영 종료로 먼저 확정하면 TERMINATED';
 COMMENT ON COLUMN driver_stop_request.result_reason IS '거절로 원복된 경우 API-FOP-35 rejectCode';
 COMMENT ON COLUMN driver_stop_request.sent_at IS 'FieldOps 최초 전달';
+COMMENT ON COLUMN driver_stop_request.pending_response_at IS 'API-ACC-40에서 처음 처리 중 응답을 결정한 시각. 뒤늦은 거절 안내 기준';
 COMMENT ON COLUMN driver_stop_request.resumed_at IS '재개된 요청';
 COMMENT ON COLUMN driver_stop_request.resume_version IS '재개 당시 계정 버전';
 COMMENT ON COLUMN driver_stop_request.next_check_at IS '다음 재확인';

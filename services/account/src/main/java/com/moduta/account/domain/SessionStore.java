@@ -64,13 +64,22 @@ public class SessionStore {
     }
 
     public Optional<SessionState> find(String id, boolean lock) {
-        return jdbc.sql("""
+        return find(id, null, lock);
+    }
+
+    public Optional<SessionState> findDriver(String tenant, String id, boolean lock) {
+        return find(id, tenant, lock);
+    }
+
+    private Optional<SessionState> find(String id, @Nullable String driverTenant, boolean lock) {
+        String scope = driverTenant == null ? "" : " AND a.tenant_id=:tenant AND a.role_code='DRIVER'";
+        var query = jdbc.sql("""
                 SELECT a.*, s.session_id, s.absolute_expires_at, s.login_state_version, t.is_ready_confirmed,t.ended_at AS tenant_ended
                 FROM account a LEFT JOIN login_session s ON s.account_id=a.account_id AND s.session_version=a.session_version
-                LEFT JOIN tenant_followup t ON t.tenant_id=a.tenant_id WHERE a.account_id=?
-                """ + (lock ? " FOR UPDATE OF a" : ""))
-                .param(id)
-                .query((r, n) -> SessionState.builder()
+                LEFT JOIN tenant_followup t ON t.tenant_id=a.tenant_id WHERE a.account_id=:id
+                """ + scope + (lock ? " FOR UPDATE OF a" : "")).param("id", id);
+        if (driverTenant != null) query.param("tenant", driverTenant);
+        return query.query((r, n) -> SessionState.builder()
                         .accountId(r.getString("account_id"))
                         .roleCode(r.getString("role_code"))
                         .tenantId(r.getString("tenant_id"))

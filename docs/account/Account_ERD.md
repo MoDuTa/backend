@@ -830,6 +830,7 @@ D-ACC-08 · D-ACC-16 · D-ACC-29 · D-ACC-37 · D-ACC-48
 | `result_reason` | varchar(32) | Y | 없음 | 중지 거절로 원복 시 API-FOP-35의 rejectCode | 15·17·25 |
 | `load_count` | integer | Y | 없음 | `LOADED`로 거절됐을 때 API-FOP-35가 답한 적재 대수. 재조회와 뒤늦은 거절 통지(EV-ACC-09)에 같은 값을 답함 | 15·17·25 |
 | `sent_at` | timestamptz | Y | 없음 | FieldOps 최초 전달 | 17·25 |
+| `pending_response_at` | timestamptz | Y | 없음 | API-ACC-40에서 처음 처리 중 응답을 결정한 시각. 뒤늦은 거절 안내 기준 | 17·25 |
 | `resumed_at` | timestamptz | Y | 없음 | 재개된 요청 | 16·23·28 |
 | `resume_version` | bigint | Y | 없음 | 재개 당시 계정 버전 | 16·23·28 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 재확인 | 17·25 |
