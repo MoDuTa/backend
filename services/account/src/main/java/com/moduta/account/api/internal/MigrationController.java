@@ -17,6 +17,13 @@ import org.springframework.web.bind.annotation.*;
 public class MigrationController {
     private final PrecheckMigration precheck;
     private final RegisterMigration register;
+    private final CloseMigration close;
+
+    @PostMapping("/member-closures")
+    public ApiResponse<CloseMigration.Result> closures(
+            @RequestHeader("X-Tenant-ID") String tenant, @RequestBody CloseMigration.Command command) {
+        return ApiResponse.of(close.execute(tenant, command));
+    }
 
     @PostMapping("/prechecks")
     public ApiResponse<PrecheckMigration.Result> prechecks(

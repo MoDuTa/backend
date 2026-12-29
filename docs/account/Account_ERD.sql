@@ -266,7 +266,7 @@ CREATE TABLE phone_challenge (
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON phone_challenge FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE phone_challenge IS 'Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36';
-COMMENT ON COLUMN phone_challenge.challenge_id IS '인증 요청 번호 verificationId';
+COMMENT ON COLUMN phone_challenge.challenge_id IS '인증 요청 번호 verificationId. 첫 로그인 전 계정 파기 시 한도 집계용 임의 번호로 교체';
 COMMENT ON COLUMN phone_challenge.phone_key IS '정규화 전화번호 검색값';
 COMMENT ON COLUMN phone_challenge.phone_key_version IS '발급 당시 검색 키 버전. 유효 기간과 한도 대조에 사용';
 COMMENT ON COLUMN phone_challenge.purpose IS '인증 목적(SIGNUP, RESET, FIRST_LOGIN, CHANGE, RECOVERY, FIND_ID)';
@@ -285,11 +285,28 @@ CREATE INDEX ix_phone_challenge_quota ON phone_challenge (phone_key_version,phon
 COMMENT ON INDEX ix_phone_challenge_quota IS '시도 제한';
 
 -- 확정한 인증 근거는 재사용할 수 없다. 앱의 조건부 갱신과 함께 사용한다.
-CREATE FUNCTION guard_phone_secret() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION guard_phone_secret() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 BEGIN
   IF TG_TABLE_NAME='recovery_code' THEN
     IF OLD.code_hash IS NULL OR NEW.code_hash IS NOT NULL OR (NEW.account_id,NEW.code_id) IS DISTINCT FROM (OLD.account_id,OLD.code_id)
     THEN RAISE EXCEPTION 'recovery code is single-use' USING ERRCODE='23514'; END IF;
+  ELSIF OLD.account_id IS NOT NULL AND NEW.account_id IS NULL THEN
+    -- F-ACC-29 A1. 마지막 이관 건과 프로필을 정리한 첫 로그인 전 계정만 한도 기록으로 전환한다.
+    IF NOT EXISTS (SELECT FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN' AND role_code='CITIZEN')
+       OR EXISTS (SELECT FROM citizen_profile WHERE account_id=OLD.account_id)
+       OR EXISTS (SELECT FROM migration_request WHERE account_id=OLD.account_id AND status<>'CLOSED')
+    THEN RAISE EXCEPTION 'invalid challenge detachment' USING ERRCODE='23514'; END IF;
+    -- 사용·무효화 여부와 관계없이 원래 번호 검색값·버전·목적·발급 시각으로만 집계한다.
+    NEW:=OLD;
+    NEW.challenge_id:=gen_random_uuid()::text;
+    NEW.account_id:=NULL;
+    NEW.credential_version:=NULL;
+    NEW.binding_hash:='';
+    NEW.message_cipher:=NULL;
+    NEW.attempt_count:=0;
+    NEW.verified_at:=NULL;
+    NEW.used_at:=NULL;
+    NEW.invalidated_at:=clock_timestamp();
   ELSE
     IF (NEW.challenge_id,NEW.phone_key,NEW.phone_key_version,NEW.purpose,NEW.account_id,NEW.credential_version,NEW.binding_hash,NEW.expires_at)
        IS DISTINCT FROM (OLD.challenge_id,OLD.phone_key,OLD.phone_key_version,OLD.purpose,OLD.account_id,OLD.credential_version,OLD.binding_hash,OLD.expires_at)
@@ -1034,6 +1051,16 @@ COMMENT ON COLUMN migration_agency.retention_until IS '보관 만료 시각. 그
 COMMENT ON COLUMN migration_agency.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_agency.updated_at IS '최종 변경 시각';
 
+-- D-ACC-67. 개시 전 등록한 기관의 만료 시각은 최초 개시 적용과 같은 거래에서 한 번만 채운다.
+CREATE FUNCTION set_migration_retention() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  UPDATE migration_agency SET retention_until=NEW.service_opened_at+interval '3 years'
+  WHERE tenant_id=NEW.tenant_id AND retention_until IS NULL;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_migration_retention AFTER INSERT OR UPDATE OF service_opened_at ON tenant_followup
+  FOR EACH ROW WHEN (NEW.service_opened_at IS NOT NULL) EXECUTE FUNCTION set_migration_retention();
+
 CREATE TABLE migration_scope (
   tenant_id varchar(3) NOT NULL,
   migration_id varchar(40) NOT NULL,
@@ -1082,6 +1109,40 @@ COMMENT ON COLUMN guidance_member.request_id IS '본인 연결을 확인한 계�
 COMMENT ON COLUMN guidance_member.created_at IS '생성 시각';
 COMMENT ON COLUMN guidance_member.updated_at IS '최종 변경 시각';
 ALTER TABLE migration_request ADD CONSTRAINT fk_migration_request_migration_scope FOREIGN KEY (tenant_id,migration_id) REFERENCES migration_scope (tenant_id,migration_id) ON DELETE RESTRICT;
+
+CREATE TABLE migration_receipt (
+  request_id varchar(40) NOT NULL,
+  tenant_id varchar(3) NOT NULL,
+  migration_id varchar(40) NOT NULL,
+  source_id varchar(40) NOT NULL,
+  check_id varchar(40) NOT NULL,
+  member_ref_hash varchar(64) NOT NULL,
+  first_result varchar(32) NOT NULL,
+  first_reason text,
+  close_reason varchar(24),
+  close_type varchar(16),
+  closed_at timestamptz,
+  CONSTRAINT pk_migration_receipt PRIMARY KEY (request_id),
+  CONSTRAINT fk_migration_receipt_scope FOREIGN KEY (tenant_id,migration_id) REFERENCES migration_scope (tenant_id,migration_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_migration_receipt_source FOREIGN KEY (tenant_id,source_id) REFERENCES migration_source (tenant_id,source_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_migration_receipt_check FOREIGN KEY (tenant_id,check_id) REFERENCES migration_check (tenant_id,check_id) ON DELETE RESTRICT,
+  CONSTRAINT ck_migration_receipt_closure CHECK (num_nonnulls(close_reason,close_type,closed_at)=0 OR
+    (num_nonnulls(close_reason,close_type,closed_at)=3 AND close_reason IN ('REFUSED','REVOKED','LEGACY_LEFT','POST_OPEN_REVOKED')
+    AND close_type IN ('REQUEST_CLOSED','LINK_CLOSED','ACCOUNT_PURGED')))
+);
+CREATE INDEX ix_migration_receipt_source ON migration_receipt (tenant_id,source_id);
+COMMENT ON TABLE migration_receipt IS 'F-ACC-29 이관 회원 일괄 등록 시 검증한 요청별 대조 근거와 최초 종료 결과';
+COMMENT ON COLUMN migration_receipt.request_id IS '중복과 보류·거절을 포함한 계정 요청 번호';
+COMMENT ON COLUMN migration_receipt.tenant_id IS '등록 지자체';
+COMMENT ON COLUMN migration_receipt.migration_id IS '등록 당시 이관 번호';
+COMMENT ON COLUMN migration_receipt.source_id IS '비식별 원천 회원 참조';
+COMMENT ON COLUMN migration_receipt.check_id IS '최초 요청의 사전 검사 번호';
+COMMENT ON COLUMN migration_receipt.member_ref_hash IS '회원 자료 참조의 SHA-256. 원문 파기 뒤 재확인에 사용';
+COMMENT ON COLUMN migration_receipt.first_result IS '최초 응답 결과. 일시 보류는 재판정 가능';
+COMMENT ON COLUMN migration_receipt.first_reason IS '최초 보류·거절 사유';
+COMMENT ON COLUMN migration_receipt.close_reason IS 'API-ACC-93 최초 종료 사유';
+COMMENT ON COLUMN migration_receipt.close_type IS 'API-ACC-93 최초 종료 유형';
+COMMENT ON COLUMN migration_receipt.closed_at IS 'API-ACC-93 최초 종료 시각';
 
 CREATE TABLE first_login_application (
   signup_request_id varchar(40) NOT NULL,
