@@ -5,12 +5,20 @@ import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.jpa.repository.NativeQuery;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
 /** 이용권 */
 public interface PassRepository extends Repository<Pass, String>, PassRepositoryCustom {
 
     Optional<Pass> findById(String passId);
+
+    /** 회원 행을 잡으려고 주인만 먼저 읽는다. 상태는 잡은 뒤에 읽는다. */
+    @Query(
+            "SELECT new com.moduta.billing.domain.pass.PassOwner(p.userId, p.tenantId) FROM Pass p WHERE p.passId = :passId")
+    Optional<PassOwner> findOwner(String passId);
+
+    boolean existsByUserIdAndTenantIdAndIssueType(String userId, String tenantId, PassIssueType issueType);
 
     /**
      * 그 지자체에서 대여에 쓸 이용권, 없으면 못 쓰는 사유가 될 이용권. 만료 전 발급, 환불 중, 만료 순서로 하나만 고른다(D-BIL-59).

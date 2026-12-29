@@ -54,7 +54,7 @@
 | F-BIL-02 이용권 구매 및 발급 · F-BIL-06 미납 요금 납부의 결제 생성 다시 부르기 | 결제 생성 응답이 없을 때 1초 → 2초 → 4초(안) 간격으로 같은 번호로 | payment가 같은 원 업무 번호에 같은 결제를 답함. billing은 `payment_id`가 빈 행에만 저장 | F-BIL-02 E3, F-BIL-06 E4. 그래도 받지 못하면 F-BIL-21로 이어짐 |
 | F-BIL-12 도난 요금 정정과 차액 환불 요청 | EV-RNT-02의 다음 확정 차수 수신, 보관한 정정이 있는 미납 결제의 종료 | `pk_charge_revision`, `rental_charge.applied_revision` 조건 갱신 | F-BIL-12 E1 보관(EV-BIL-01 미발행). F-BIL-12 E2·E3 최종 거절을 EV-BIL-01 `REJECTED`로 발행하고 `CORRECTION_REJECTED` 확인 건과 EV-COM-01 한 번 |
 | F-BIL-14 이용권 상품 사본 갱신 | EV-POL-01·03 수신, 하루 한 번 대조, policy 무응답이면 1시간(안) 뒤 재시도. 10분(안)마다 `policy_sync`를 보고 행이 없거나, `retry_at`이 됐거나, `retry_at` 없이 `synced_at`(마지막 전체 대조)에서 하루가 지난 지자체가 있으면 전체를 대조. `retry_at`이 아직 되지 않은 지자체는 이때도, 이벤트를 받아도 복구하지 않음. 행이 하나도 없을 때 API-POL-18이 답하지 않으면 다음 10분(안)에 다시 | 지자체의 `policy_sync` 행 잠금과 `last_change_seq` 비교 | F-BIL-14 E1 미반영 상품은 API-BIL-01·02에서 `PRODUCT_NOT_SYNCED`. F-BIL-14 E2 기존 사본 유지 |
-| F-BIL-15 이용권 사용 표시 해제 | EV-RNT-08 수신, 하루 한 번 오래 남은 사용 표시 확인 | `pk_pass_usage`와 이전 상태 조건. 하루 한 번 경보는 기준일을 원인 번호로 써서 notification이 한 건으로 봄 | F-BIL-15 E1 확정 뒤에 온 해제는 무시 |
+| F-BIL-15 이용권 사용 표시 해제 | EV-RNT-08 수신, 하루 한 번 오래 남은 사용 표시 확인 | `pk_pass_usage`와 이전 상태 조건. 하루 한 번 경보는 설정 `moduta.billing.stale-usage-cron`의 시각(기본 오전 9시(안))에 보내고, 기준일을 원인 번호로 써서 notification이 한 건으로 봄 | F-BIL-15 E1 확정 뒤에 온 해제는 무시 |
 | F-BIL-16 대여 확정과 이용권 유효기간 시작 | EV-RNT-01 수신 | `pk_pass_usage`, `uq_usage_rental`, 이전 상태 조건 | F-BIL-16 E1 해제된 요청도 유효 사용으로 기록. F-BIL-16 E2 환불 중이면 확정 보관, 환불됨이면 `REFUNDED_PASS_RIDE` 기록 |
 | F-BIL-17 대여 요금 확정과 미납 등록 | EV-RNT-02 수신 | `pk_charge_revision`, `uq_arrears_rental`, `applied_revision` 조건 갱신 | F-BIL-17 E1 저장한 결과의 EV-BIL-01만 다시 발행(보관 중이면 미발행), 같은 차수의 내용 불일치는 `CHARGE_CONFLICT` 확인 건과 EV-COM-01. F-BIL-17 E2 EV-BIL-01 지연 중에는 rental의 반영 대기 유지 |
 | F-BIL-18 결제 종료와 청구 반영 | EV-PAY-01 수신 또는 F-BIL-21의 최종 응답 확인 | 주문·미납 결제 요청의 `status` 조건 갱신, `uq_pass_order` | F-BIL-18 E1 종료된 시도의 성공·대상 금액 불일치는 `LATE_SUCCESS`·`RESULT_MISMATCH` 확인 건(배정 대상)과 EV-COM-01 한 번 |
@@ -496,6 +496,8 @@ Authorization: Bearer <access-token>
 - POST `/me/billing/arrears-payments` · F-BIL-06 미납 요금 납부 · D-BIL-03·04·24·47·57
 - 시민 본인. 일반 세션과 처리 중 제한 세션에서 씁니다. 지자체 상태를 보지 않으므로 운영 중지·종료·정리 완료 뒤에도 받습니다. 대상과 건별 금액을 확정해 미납 결제 요청을 먼저 저장하고, 그 번호를 원 업무 번호로, 미납 번호를 원 업무 항목 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다.
 - 같은 `Idempotency-Key`와 같은 입력이거나, 진행 중 시도의 전체 대상과 일치하면 기존 시도를 200으로 답합니다(F-BIL-06 A1). 결제 번호를 아직 받지 못한 시도면 같은 번호로 결제 생성을 다시 부릅니다.
+- 같은 고유값으로 `arrearsIds`를 생략하면 지자체만 같아도 같은 입력으로 봅니다. 그사이 미납이 달라져도 처음 시도를 답하기 위해서입니다.
+- 다른 고유값으로 진행 중 시도를 안내받은 요청은 그 고유값을 저장하지 않습니다. 그 시도가 끝난 뒤 같은 고유값으로 다시 오면 새 납부 요청으로 봅니다. 납부가 끝난 미납은 F-BIL-06 E1로 거절하므로 두 번 내지 않습니다.
 - 겹친 항목(F-BIL-06 E2)은 오류 응답에 담지 않습니다. 앱이 API-BIL-06을 다시 조회해 `activeArrearsPaymentId`가 있는 건으로 보여 줍니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -699,7 +701,8 @@ Authorization: Bearer <access-token>
 ### 2.11 API-BIL-11 지자체 이용자별 미납 조회
 
 - GET `/admin/billing/arrears-users` · F-BIL-09 지자체 이용자 미납 현황과 미수금 조회 · D-BIL-08
-- 지자체 MASTER·GENERAL. `X-User-Tenant-ID`의 소속 지자체만 집계합니다. 응답에 이용자 확인값을 붙이고, 화면은 이용자 표시 정보를 받을 때 이 값을 account(Account F-ACC-21 지자체 이용자 최소 정보 제공)에 그대로 넘깁니다. 확인값은 지자체 번호, 응답한 회원 번호 목록, 만료 시각(5분)을 billing이 서명한 값입니다. F-BIL-09에는 예외 흐름이 없습니다.
+- 지자체 MASTER·GENERAL. `X-User-Tenant-ID`의 소속 지자체만 집계합니다. 응답에 이용자 확인값을 붙이고, 화면은 이용자 표시 정보를 받을 때 이 값을 account(Account F-ACC-21 지자체 이용자 최소 정보 제공)에 그대로 넘깁니다. 확인값은 지자체 번호, 응답한 회원 번호 목록, 만료 시각을 billing이 서명한 값이고 요청한 관리자 계정은 담지 않습니다(D-BIL-62). F-BIL-09에는 예외 흐름이 없습니다.
+- 확인값의 형식은 [API-ACC-42](../account/Account_API명세서.md#api-acc-42)를 따릅니다. billing은 발급 시각에 5분을 더해 만료 시각을 정하고 여유를 더하지 않습니다. account는 두 서비스의 시계 차이를 고려해 만료까지 330초(5분 + 여유 30초) 남은 값까지 받습니다. 서명 키는 `moduta.billing.user-verify-key`로 받고, 값이 없으면 API-BIL-11·12만 500으로 실패합니다. 확인할 수 없는 값을 답하지 않기 위해서입니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -721,7 +724,7 @@ Authorization: Bearer <access-token>
 | 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
 | 200 | page.size | integer | N | 적용한 쪽 크기 |
 
-이 API에는 고유 오류가 없습니다. `userId`로 찾은 회원이 그 지자체 이용 이력이 없으면 `data.users`가 빈 배열입니다.
+이용자는 회원 번호 순서로 줍니다. 쪽을 넘기는 동안 미납이 바뀌어도 순서가 그대로라 빠지는 이용자가 없습니다. 이 API에는 고유 오류가 없습니다. `userId`로 찾은 회원이 그 지자체 이용 이력이 없으면 `data.users`가 빈 배열입니다.
 
 ```http
 GET /admin/billing/arrears-users?status=UNPAID&size=20 HTTP/1.1
@@ -752,7 +755,7 @@ Authorization: Bearer <access-token>
 ### 2.12 API-BIL-12 회원의 미납 건별 상세(지자체 관리자)
 
 - GET `/admin/billing/arrears-users/{userId}` · F-BIL-09 지자체 이용자 미납 현황과 미수금 조회 · D-BIL-08
-- 지자체 MASTER·GENERAL. 선택한 회원의 소속 지자체 미납만 건별로 줍니다. 다른 지자체의 미납과 전국 합계는 주지 않습니다. 이 응답에도 그 회원 한 명의 이용자 확인값을 붙입니다.
+- 지자체 MASTER·GENERAL. 선택한 회원의 소속 지자체 미납만 건별로 줍니다. 다른 지자체의 미납과 전국 합계는 주지 않습니다. 이 응답에도 그 회원 한 명의 이용자 확인값을 붙입니다. 형식과 만료 시각은 API-BIL-11과 같습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -771,7 +774,7 @@ Authorization: Bearer <access-token>
 | 200 | data.items[].amount | integer | N | 현재 확정액(원) |
 | 200 | data.items[].status | string | N | `UNPAID`, `PAID`, `CANCELED` |
 | 200 | data.userVerifyToken | string | N | 이용자 확인값 |
-| 200 | data.userVerifyExpiresAt | string | N | 확인값 만료 시각 |
+| 200 | data.userVerifyExpiresAt | string | N | 확인값 만료 시각(발급 뒤 5분) |
 | 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
 | 200 | page.size | integer | N | 적용한 쪽 크기 |
 
@@ -1621,7 +1624,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 
 ## 4. 보내는 이벤트
 
-봉투는 공통 규격 4.2를 따릅니다. 업무 기록과 같은 트랜잭션에서 아웃박스에 남기고, EV-BIL-01과 알림(EV-BIL-03·EV-COM-01)은 발행을 나눠 돌립니다(D-BIL-27). 봉투의 `eventType`은 이벤트 번호(`EV-BIL-01`, `EV-BIL-03`, `EV-COM-01`)이고 `tenantId`는 업무 자원이 속한 지자체 번호입니다.
+봉투는 공통 규격 4.2를 따릅니다. 업무 기록과 같은 트랜잭션에서 아웃박스에 남기고, EV-BIL-01과 알림(EV-BIL-03·EV-COM-01)은 발행을 나눠 돌립니다(D-BIL-27). 봉투의 `eventType`은 이벤트 번호(`EV-BIL-01`, `EV-BIL-03`, `EV-COM-01`)이고 `tenantId`는 업무 자원이 속한 지자체 번호입니다. 운영 경보 가운데 여러 지자체의 건을 하나로 묶은 것(`BIL_USAGE_MARK_STALE`)과 지자체에 속하지 않는 회원 단위 건은 null입니다.
 
 <a id="ev-bil-01"></a>
 
@@ -1760,7 +1763,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | BIL_CHECK_OVERDUE | F-BIL-21 미결 결제·환불 상태 확인 E2(확인 10회 초과) | 대상 번호(구매 주문 번호, 미납 결제 요청 번호, 환불 시도 번호, 환불 사유 번호) |
 | BIL_USAGE_MARK_STALE | F-BIL-15 이용권 사용 표시 해제의 하루 한 번 확인에서 24시간(안) 넘게 남은 사용 표시가 있을 때 | `usage-stale:{기준일}` |
 
-`BIL_PAYMENT_RESULT_MISMATCH`의 `params`는 `caseType`(확인 건의 종류)과 `targetType`(확인 건의 대상 종류. 구매 주문이면 `ORDER`)입니다.
+`BIL_PAYMENT_RESULT_MISMATCH`의 `params`는 `caseType`(확인 건의 종류)과 `targetType`(확인 건의 대상 종류. 구매 주문이면 `ORDER`, 미납 결제 요청이면 `ARREARS_PAYMENT`)입니다. `BIL_CHARGE_CONFLICT`의 `businessId`는 대여 번호이고 `params`는 `rentalId`와 `revision`입니다. `BIL_USAGE_MARK_STALE`의 `businessId`는 `causeId`와 같고 `params`는 `usageCount`(남은 사용 표시 수)와 `tenantIds`(그 사용 표시가 있는 지자체 번호)입니다.
 
 ROOT 경보로 청구 처리 권한이 생기지 않습니다. 배정 대상 건은 EV-BIL-03으로 따로 알립니다.
 
@@ -1879,7 +1882,6 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 |---|---|---|---|
 | 전달 수준이 (안)인 알림 네 가지(`BIL_PAYMENT_SUCCEEDED`·`BIL_PAYMENT_FAILED`·`BIL_PASS_REFUND_COMPLETED`·`BIL_PASS_REFUND_FAILED`). 알림함·푸시 구분은 notification이 `alertType`으로 정하고 이 문서의 '전달' 열은 요청하는 수준 | EV-BIL-03 | 한일 님(notification) | 수신 구현 전 |
 | 알림 발송 유효 시각. 보통 24시간(안), 운영 중지·종료 안내 72시간(안), 운영 경보 24시간(안) | EV-BIL-03, EV-COM-01 | 한일 님(notification), 기획·운영 | 발송 시험 전 |
-| 이용자 확인값의 형식. [API-ACC-42](../account/Account_API명세서.md#api-acc-42)의 안(`base64url(payload).base64url(HMAC-SHA256 서명)`, payload는 `tenantId`·`userIds`·`expiresAt`)을 따름. 서명 키는 billing과 account의 비밀값 경로에 같은 값으로 둠(12/24, [디렉터리 설계](../백엔드_디렉터리_설계.md) 7.5). 확인값 5분은 기능명세서 5.2에도 남아 있음 | API-BIL-11·12 | 한일 님(account) | 배포 설계 때 |
 | 승계 요청의 필드 이름과 `sourceStatus` 네 값. 기능명세서는 '상태, 취소·환불 여부'를 따로 적고 ERD는 `source_status` 하나로 받음. 지원하지 않는 조건을 받는 `unsupportedConditions`는 ERD에 저장 컬럼이 없음 | API-BIL-24 | 환우 님(integration) | Integration API 명세서 다음 개정 |
 | 승계 응답의 `HELD`(보류)와 `firstSuccessionRequestId`를 integration `closure_review`가 그대로 받는지(기능명세서 5.2) | API-BIL-24·25 | 환우 님(integration) | Integration API 명세서 다음 개정 |
 | 배정할 담당 계정 목록(API-BIL-26)에 표시할 이름. billing의 담당 계정 사본에는 계정 번호·상태·버전만 있어 계정 번호만 답함. 이름을 보이려면 EV-ACC-08과 API-ACC-64에 표시 이름을 더해야 함 | API-BIL-26 | 한일 님(account) | 운영 도구 화면 설계 때 |

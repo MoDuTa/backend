@@ -1,6 +1,7 @@
 package com.moduta.billing.application.port;
 
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
+import java.util.List;
 
 /** 결제를 만들고 결과를 알려 주는 payment. */
 public interface PaymentPort {
@@ -11,6 +12,17 @@ public interface PaymentPort {
      * <p>응답이 없거나 계약과 다르면 예외를 던지지 않고 {@link Unconfirmed}를 돌려준다.
      */
     Creation createForPass(String orderId, String userId, String tenantId, int amount);
+
+    /**
+     * 미납 납부의 결제를 만든다(API-PAY-07). 다시 부르는 것과 답을 모를 때는 {@link #createForPass}와 같다.
+     *
+     * @param requestId 미납 결제 요청 번호
+     * @param items 담은 미납. 요청할 때 정한 순서대로 준다
+     */
+    Creation createForArrears(String requestId, String userId, String tenantId, List<ArrearsItem> items);
+
+    /** 미납 하나와 낼 금액(원) */
+    record ArrearsItem(String arrearsId, int amount) {}
 
     /** 결제 생성을 요청한 결과 */
     sealed interface Creation permits Created, Closed, Rejected, Unconfirmed {}
