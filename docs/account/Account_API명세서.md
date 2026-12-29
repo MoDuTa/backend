@@ -1089,6 +1089,7 @@ Content-Type: application/json
 | 403 | ACC_TEMP_PASSWORD_EXPIRED | 임시 비밀번호 만료 | F-ACC-07 E3 |
 | 403 | ACC_LOGOUT_ONLY | 최초 변경 전 기사가 중지 처리 중이 됨. 로그아웃만 가능 | F-ACC-07 E3 |
 | 409 | ACC_CREDENTIAL_CHANGED | 확정 전에 세션·자격 증명이 교체·종료됐거나 변경 권한을 잃음. 기존 비밀번호와 세션은 그대로 | F-ACC-07 E5 |
+| 503 | ACC_SESSION_SYNC_FAILED | 최초 변경 확정 전에 기존 세션의 변경 준비 실패. 임시 비밀번호와 제한 세션은 그대로 | D-ACC-36 |
 
 ```http
 PUT /me/account/password HTTP/1.1
@@ -6027,7 +6028,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 503 | 이관 자료를 읽을 수 없습니다. | API-ACC-61·62 · F-ACC-29 E6 | 같은 요청으로 |
 | ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
-| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
+| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·20·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·23~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
 | ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
 | ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
