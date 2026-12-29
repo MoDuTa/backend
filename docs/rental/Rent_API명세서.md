@@ -2155,8 +2155,8 @@ Content-Type: application/json
 | body | scanType | string | Y | `COLLECT` 수거, `RECOVER` 회수, `DOCK` 거치, `CENTER_LOAD` 센터 상차, `CENTER_UNLOAD` 센터 하차 | 값 목록 |
 | body | taskId | string | N | 작업 번호 | 40자 이하. 작업 없이 하는 호출(미배치 최초 거치, 오프라인 입고의 앞 단계, 종료 인계의 정상 하차)은 보내지 않음 |
 | body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음 |
-| body | stationId | string | 조건 | 수거 대여소 또는 거치 대여소 | `COLLECT`·`DOCK`일 때 필수 |
-| body | centerId | string | 조건 | 정비센터 번호 | `CENTER_LOAD`·`CENTER_UNLOAD`일 때 필수 |
+| body | stationId | string | 조건 | 수거 대여소 또는 거치 대여소 | `COLLECT`·`DOCK`일 때 필수. 보내면 공백만으로는 안 됨 |
+| body | centerId | string | 조건 | 정비센터 번호 | `CENTER_LOAD`·`CENTER_UNLOAD`일 때 필수. 보내면 공백만으로는 안 됨 |
 | body | scannedAt | string | Y | 스캔 시각 | ISO 8601 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -2369,7 +2369,7 @@ Content-Type: application/json
 
 - POST `/internal/rental/bikes/{bikeNo}/repair-completions` · F-RNT-24 현장 작업 반영(센터 정비 완료) · D-RNT-44·108
 - 호출: 같은 지역 bike([Bike API-BIK-09](../bike/Bike_API명세서.md#api-bik-09)의 정비 완료 처리, Bike F-BIK-04 센터 정비 완료). 무응답: bike가 같은 정비 번호로 다시 부름.
-- 사본의 자전거 버전이 받은 버전 이상이고 요청한 사용 제한이 없고 정비 중이면 미배치로 바꿉니다. 대여소 지정은 거치 스캔으로 합니다. LTE 이상을 뺀 사용 제한을 닫습니다(D-RNT-193).
+- 사본의 자전거 버전이 받은 버전 이상이고 요청한 사용 제한이 없고 정비 중이면 미배치로 바꿉니다. 대여소 지정은 거치 스캔으로 합니다. LTE 이상을 뺀 사용 제한을 닫습니다(D-RNT-196).
 - 정비 중인지, 사본의 버전, 요청한 사용 제한 순서로 봅니다. 정비 중이 아니면 다시 불러도 결과가 같기 때문입니다.
 - `KEY_PENDING`·`LIMIT_PENDING`·`CONFLICT`는 확정 결과가 아니라 저장하지 않습니다(`isFinal = false`). bike가 같은 정비 번호로 다시 부르면 그때 상태로 다시 판정합니다.
 - `BIKE_NOT_REGISTERED`와 `NOT_IN_MAINTENANCE`는 확정 결과입니다(`isFinal = true`). `BIKE_NOT_REGISTERED`를 받은 bike는 다시 부르지 않고 운영 경보(EV-COM-01 `BIK_UNKNOWN_BIKE`)를 요청한 뒤 정비 작업을 정비 대기로 돌립니다. 400·409도 bike가 다시 부르지 않고 운영 경보로 넘겨 사람이 확인합니다(D-RNT-159, Bike D-BIK-43).

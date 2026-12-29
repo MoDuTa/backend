@@ -198,6 +198,24 @@ class InternalFieldWorkControllerTest {
         assertInvalid(sendFromFieldOps("/scans", SCAN.replace(pair[0], pair[1])));
     }
 
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "/scans|\"stationId\":\"001-S1\"|\"stationId\":\" \"",
+                "/scans|\"DOCK\",\"taskId\":\"T1\",\"taskTenantId\":\"001\",\"stationId\":\"001-S1\"|\"CENTER_LOAD\",\"taskTenantId\":\"001\",\"centerId\":\" \"",
+                "/scans|\"DOCK\",\"taskId\":\"T1\",\"taskTenantId\":\"001\",\"stationId\":\"001-S1\"|\"CENTER_UNLOAD\",\"taskTenantId\":\"001\",\"centerId\":\"\\t\"",
+                "/scans|\"taskId\":\"T1\"|\"taskId\":\" \"",
+                "/field-faults|\"taskId\":\"T1\"|\"taskId\":\" \""
+            })
+    @DisplayName("API-RNT-34·37 대여소, 정비센터, 작업 번호가 공백뿐이면 400이고 반영하지 않는다")
+    void rejectsBlank(String path, String from, String to) throws Exception {
+        String body = path.equals("/scans") ? SCAN : FAULT;
+        assertThat(body).contains(from);
+
+        assertInvalid(sendFromFieldOps(path, body.replace(from, to)));
+    }
+
     @Test
     @DisplayName("API-RNT-34 수거에 대여소가 없으면 400이다")
     void requiresCollectStation() throws Exception {

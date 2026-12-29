@@ -24,7 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class GetFieldStatus {
 
-    /** 부르는 쪽의 제한 시간 3초(API 명세서 1.2) 안에 답한다 */
+    /** 부르는 쪽의 제한 시간 3초(API 명세서 1.2) 안에 답하려고 둔다. DB 연결을 얻은 뒤부터 잰다 */
     private static final int TIMEOUT_SECONDS = 2;
 
     private final FieldStatusRepository fieldStatus;

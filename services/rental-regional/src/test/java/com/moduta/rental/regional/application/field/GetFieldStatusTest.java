@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -157,14 +158,14 @@ class GetFieldStatusTest {
         CountDownLatch isLocked = new CountDownLatch(1);
         CountDownLatch isAnswered = new CountDownLatch(1);
         try (ExecutorService other = Executors.newSingleThreadExecutor()) {
-            other.execute(() -> transaction.execute(tx -> {
+            Future<?> lock = other.submit(() -> transaction.execute(tx -> {
                 fixture.jdbc()
                         .sql("LOCK TABLE bike_usage IN ACCESS EXCLUSIVE MODE")
                         .update();
                 isLocked.countDown();
                 return await(isAnswered);
             }));
-            isLocked.await();
+            assertThat(isLocked.await(5, TimeUnit.SECONDS)).isTrue();
             Instant startedAt = Instant.now();
 
             assertThatThrownBy(() -> getFieldStatus.execute())
@@ -173,6 +174,7 @@ class GetFieldStatusTest {
                             e -> assertThat(e.getErrorCode()).isEqualTo(RentalErrorCode.RNT_TEMPORARILY_UNAVAILABLE));
             assertThat(Duration.between(startedAt, Instant.now())).isLessThan(Duration.ofSeconds(3));
             isAnswered.countDown();
+            lock.get(5, TimeUnit.SECONDS);
         }
     }
 

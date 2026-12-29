@@ -5,6 +5,7 @@ import com.moduta.rental.regional.application.field.dto.ScanType;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.OffsetDateTime;
 import lombok.AccessLevel;
@@ -24,16 +25,19 @@ public class ApplyScanRequest implements TenantScopedRequest {
     @NotNull
     private @Nullable ScanType scanType;
 
-    @Size(min = 1, max = 40)
+    @Pattern(regexp = "(?s).*\\S.*")
+    @Size(max = 40)
     private @Nullable String taskId;
 
     @NotBlank
     private @Nullable String taskTenantId;
 
-    @Size(min = 1, max = 40)
+    @Pattern(regexp = "(?s).*\\S.*")
+    @Size(max = 40)
     private @Nullable String stationId;
 
-    @Size(min = 1, max = 40)
+    @Pattern(regexp = "(?s).*\\S.*")
+    @Size(max = 40)
     private @Nullable String centerId;
 
     @NotNull

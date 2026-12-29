@@ -9,6 +9,7 @@ import static com.moduta.rental.regional.application.copy.CopyTestConfig.station
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -29,9 +30,11 @@ import com.moduta.rental.regional.application.port.SnapshotBatch;
 import com.moduta.rental.regional.application.port.StationPort;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.bike.UsageStatus;
+import com.moduta.rental.regional.domain.copy.StationCopyRepository;
 import com.moduta.rental.regional.domain.request.RejectCode;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -41,6 +44,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 @CopyTest
 class ApplyScanTest {
@@ -61,6 +65,9 @@ class ApplyScanTest {
 
     @Autowired
     StationPort stationPort;
+
+    @MockitoSpyBean
+    StationCopyRepository stations;
 
     @Autowired
     MovableClock clock;
@@ -329,6 +336,20 @@ class ApplyScanTest {
     }
 
     @Test
+    @DisplayName("F-RNT-24 E3 판정하는 사이에 대여소 사본이 바뀌어도 거절을 판정한 운영 상태로 답한다")
+    void answersJudgedStationStatus() {
+        FieldSetup.place(fixture.jdbc(), "IN_TRANSIT");
+        doReturn(Optional.of("PAUSED"), Optional.of("OPERATING")).when(stations).findStatus("001-S2");
+        when(stationPort.getSnapshots(List.of("001-S2"))).thenReturn(new SnapshotBatch<>(List.of(), 0));
+
+        ApplyScanResult result = applyScan.execute(scan("S1", ScanType.DOCK, "001-S2"));
+
+        assertThat(result.rejectCode()).isEqualTo(RejectCode.STATION_NOT_OPERATING);
+        assertThat(result.stationStatus()).isEqualTo("PAUSED");
+        verify(stationPort, timeout(5000)).getSnapshots(List.of("001-S2"));
+    }
+
+    @Test
     @DisplayName("F-RNT-24 E9 운영하지 않는 대여소이기도 하면 대여소 사유로 답한다")
     void prefersStationReason() {
         FieldSetup.place(fixture.jdbc(), "UNPLACED");
@@ -377,7 +398,7 @@ class ApplyScanTest {
 
     @ParameterizedTest
     @EnumSource
-    @DisplayName("D-RNT-192 같은 번호가 다른 내용으로 오면 거절하고 처음 결과를 유지한다")
+    @DisplayName("D-RNT-195 같은 번호가 다른 내용으로 오면 거절하고 처음 결과를 유지한다")
     void rejectsDifferentContent(Difference difference) {
         FieldSetup.place(fixture.jdbc(), "IDLE");
         ApplyScanResult first = applyScan.execute(scan("S1", ScanType.COLLECT, STATION));

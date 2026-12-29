@@ -24,7 +24,7 @@ class ExternalRequestTest {
     }
 
     @Test
-    @DisplayName("D-RNT-192 부르는 쪽이 DB에 저장하며 반올림한 시각과 시간대만 다른 시각은 같은 내용으로 본다")
+    @DisplayName("D-RNT-195 부르는 쪽이 DB에 저장하며 반올림한 시각과 시간대만 다른 시각은 같은 내용으로 본다")
     void ignoresRounding() {
         String sent = hash(OffsetDateTime.parse("2026-12-19T10:00:00.123456700+09:00"));
 

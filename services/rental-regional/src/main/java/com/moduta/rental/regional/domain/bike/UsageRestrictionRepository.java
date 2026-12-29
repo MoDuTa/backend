@@ -81,7 +81,7 @@ public class UsageRestrictionRepository {
                 .single();
     }
 
-    /** 센터 정비를 마친 자전거의 지정을 닫는다. LTE 이상은 통신이 회복돼야 풀리므로 남긴다(D-RNT-193). */
+    /** 센터 정비를 마친 자전거의 지정을 닫는다. LTE 이상은 통신이 회복돼야 풀리므로 남긴다(D-RNT-196). */
     public void closeByRepair(String bikeNo, OffsetDateTime now) {
         jdbc.sql("""
                 UPDATE usage_restriction SET status = 'CLEARED', cleared_at = :now, next_send_at = NULL

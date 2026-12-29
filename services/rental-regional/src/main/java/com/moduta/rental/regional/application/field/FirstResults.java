@@ -10,7 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 같은 번호로 다시 온 요청에 처음 결과를 돌려준다(D-RNT-192). 자전거를 잠근 뒤에 부른다. */
+/** 같은 번호로 다시 온 요청에 처음 결과를 돌려준다(D-RNT-195). 자전거를 잠근 뒤에 부른다. */
 @Component
 @RequiredArgsConstructor
 class FirstResults {
@@ -29,12 +29,13 @@ class FirstResults {
     }
 
     /**
-     * 확정한 결과를 업무 변경과 함께 남긴다.
+     * 확정한 결과를 업무 변경과 함께 남긴다. 사본에 없는 자전거는 잠글 행이 없어 같은 요청이 먼저 저장했을 수 있다. 그 결과가 이 결과와 같으면 그대로 둔다.
      *
-     * @throws BusinessException 다른 자전거로 온 같은 번호의 요청이 먼저 저장했을 때. 이 요청의 변경을 모두 되돌리고, 다시 오면 저장된 결과와 대조한다
+     * @throws BusinessException 같은 번호의 요청이 먼저 저장했는데 내용이나 결과가 다를 때. 이 요청의 변경을 모두 되돌린다. 결과만 다르면 다시 올 때 처음 결과를 돌려준다
      */
     void save(ExternalRequest request, String resultCode, Object result, OffsetDateTime now) {
-        if (requests.insertIfAbsent(request, resultCode, json.writeValueAsString(result), now) == 0) {
+        if (requests.insertIfAbsent(request, resultCode, json.writeValueAsString(result), now) == 0
+                && find(request, result.getClass()).filter(result::equals).isEmpty()) {
             throw new BusinessException(RentalErrorCode.RNT_TEMPORARILY_UNAVAILABLE);
         }
     }

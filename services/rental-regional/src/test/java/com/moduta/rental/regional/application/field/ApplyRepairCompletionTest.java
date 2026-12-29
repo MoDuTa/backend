@@ -41,7 +41,7 @@ class ApplyRepairCompletionTest {
     }
 
     @Test
-    @DisplayName("F-RNT-24 센터 정비 완료: 정비 중인 자전거를 미배치로 바꾸고 사용 제한을 닫는다. LTE 이상은 남긴다(D-RNT-193)")
+    @DisplayName("F-RNT-24 센터 정비 완료: 정비 중인 자전거를 미배치로 바꾸고 사용 제한을 닫는다. LTE 이상은 남긴다(D-RNT-196)")
     void completes() {
         FieldSetup.restrict(fixture.jdbc(), "FIELD_FAULT", 2, 2);
         FieldSetup.restrict(fixture.jdbc(), "LTE_FAULT", 1, 1);

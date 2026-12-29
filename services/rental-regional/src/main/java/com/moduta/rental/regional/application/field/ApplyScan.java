@@ -4,6 +4,7 @@ import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.copy.dto.SyncBlockedCopyCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyScanCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyScanResult;
+import com.moduta.rental.regional.application.field.dto.ScanType;
 import com.moduta.rental.regional.application.port.LongUnrecoveredEventPort;
 import com.moduta.rental.regional.domain.bike.BikeUsage;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
@@ -75,9 +76,11 @@ public class ApplyScan {
     }
 
     private ApplyScanResult apply(ApplyScanCommand command, FieldBike bike, OffsetDateTime now) {
-        RejectCode rejectCode = check(command, bike);
+        // 판정과 응답이 같은 값을 쓰도록 한 번만 읽는다. 대여소 사본은 잠그지 않아 그사이 바뀔 수 있다
+        String stationStatus = command.getScanType() == ScanType.DOCK ? stationStatus(stationIdOf(command)) : null;
+        RejectCode rejectCode = check(command, bike, stationStatus);
         if (rejectCode != null) {
-            return reject(command, bike, rejectCode);
+            return reject(command, bike, rejectCode, stationStatus);
         }
         return switch (command.getScanType()) {
             case COLLECT -> move(command, bike, UsageStatus.IN_TRANSIT, UsageCause.COLLECT, now);
@@ -89,7 +92,7 @@ public class ApplyScan {
     }
 
     /** 반영할 수 없는 이유를 하나만 고른다. 거치는 점검 → 대여소 → 단말 순이다(E3·E8·E9). */
-    private @Nullable RejectCode check(ApplyScanCommand command, FieldBike bike) {
+    private @Nullable RejectCode check(ApplyScanCommand command, FieldBike bike, @Nullable String stationStatus) {
         UsageStatus status = bike.usage().status();
         return switch (command.getScanType()) {
             case COLLECT -> {
@@ -106,18 +109,20 @@ public class ApplyScan {
                 if (status != UsageStatus.IN_TRANSIT && status != UsageStatus.UNPLACED) {
                     yield RejectCode.STATE_MISMATCH;
                 }
-                yield bike.isInspection() ? RejectCode.INSPECTION : checkDock(stationIdOf(command), bike);
+                yield bike.isInspection()
+                        ? RejectCode.INSPECTION
+                        : checkDock(stationIdOf(command), stationStatus, bike);
             }
             case CENTER_LOAD -> checkCenter(bike, UsageStatus.UNPLACED);
             case CENTER_UNLOAD -> checkCenter(bike, UsageStatus.IN_TRANSIT);
         };
     }
 
-    private @Nullable RejectCode checkDock(String stationId, FieldBike bike) {
+    private @Nullable RejectCode checkDock(String stationId, @Nullable String stationStatus, FieldBike bike) {
         if (!bikes.isLocal(stationId)) {
             return RejectCode.STATION_OTHER_TENANT;
         }
-        if (!stationStatus(stationId).equals("OPERATING")) {
+        if (!"OPERATING".equals(stationStatus)) {
             return RejectCode.STATION_NOT_OPERATING;
         }
         return bike.copy().hasPublicKey() ? null : RejectCode.DEVICE_UNLINKED;
@@ -151,10 +156,9 @@ public class ApplyScan {
                 .build();
     }
 
-    private ApplyScanResult reject(ApplyScanCommand command, FieldBike bike, RejectCode rejectCode) {
-        String stationStatus = null;
+    private ApplyScanResult reject(
+            ApplyScanCommand command, FieldBike bike, RejectCode rejectCode, @Nullable String stationStatus) {
         if (rejectCode == RejectCode.STATION_NOT_OPERATING) {
-            stationStatus = stationStatus(stationIdOf(command));
             afterCommit.publishEvent(SyncBlockedCopyCommand.station(stationIdOf(command)));
         } else if (rejectCode == RejectCode.DEVICE_UNLINKED) {
             afterCommit.publishEvent(SyncBlockedCopyCommand.bike(command.getBikeNo()));
@@ -165,7 +169,7 @@ public class ApplyScan {
                 .usageStatus(bike.usage().status())
                 .currentStationId(bike.usage().currentStationId())
                 .isInspection(bike.isInspection())
-                .stationStatus(stationStatus)
+                .stationStatus(rejectCode == RejectCode.STATION_NOT_OPERATING ? stationStatus : null)
                 .build();
     }
 

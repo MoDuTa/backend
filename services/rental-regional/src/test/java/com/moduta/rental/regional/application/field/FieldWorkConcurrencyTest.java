@@ -15,6 +15,7 @@ import com.moduta.rental.regional.application.copy.ApplyStationChange;
 import com.moduta.rental.regional.application.copy.CopyTest;
 import com.moduta.rental.regional.application.copy.CopyTestConfig.CopyFixture;
 import com.moduta.rental.regional.application.field.dto.ApplyCenterIntakeCommand;
+import com.moduta.rental.regional.application.field.dto.ApplyCenterIntakeResult;
 import com.moduta.rental.regional.application.field.dto.ApplyFieldFaultCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyRecoveryFailureCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyRepairCompletionCommand;
@@ -89,6 +90,23 @@ class FieldWorkConcurrencyTest {
         assertThat(outcomes.getFirst().value()).isEqualTo(outcomes.getLast().value());
         assertThat(outcomes.getFirst().value().rejectCode()).isNull();
         assertStock(2, 1);
+    }
+
+    @RepeatedTest(10)
+    @DisplayName("F-RNT-24 E5 사본에 없는 자전거의 같은 입고가 함께 와도 둘 다 처음 거절을 받는다")
+    void rejectsUnregisteredOnce() {
+        var outcomes = ConcurrentCalls.twice(() -> applyCenterIntake.execute(ApplyCenterIntakeCommand.builder()
+                .bikeNo(OTHER_BIKE)
+                .intakeId("I1")
+                .centerId("C1")
+                .intakeAt(START)
+                .build()));
+
+        assertThat(outcomes).extracting(outcome -> outcome.error()).containsOnlyNulls();
+        assertThat(outcomes)
+                .extracting(outcome -> outcome.value())
+                .containsOnly(new ApplyCenterIntakeResult("I1", RejectCode.BIKE_NOT_REGISTERED, null));
+        assertThat(fixture.count("external_request")).isOne();
     }
 
     @RepeatedTest(10)
@@ -189,7 +207,7 @@ class FieldWorkConcurrencyTest {
     }
 
     @RepeatedTest(10)
-    @DisplayName("D-RNT-192 같은 번호가 다른 자전거로 함께 오면 한 대만 옮기고, 다른 쪽은 되돌려 나중에 다시 묻게 하거나 거절한다")
+    @DisplayName("D-RNT-195 같은 번호가 다른 자전거로 함께 오면 한 대만 옮기고 다른 쪽은 되돌려 거절한다")
     void appliesOneBike() {
         applyBikeChange.execute(bike(OTHER_BIKE, 1, "ACTIVE"));
         FieldSetup.place(fixture.jdbc(), BIKE, "IDLE", STATION);
@@ -204,7 +222,7 @@ class FieldWorkConcurrencyTest {
                 .filteredOn(outcome -> outcome.error() != null)
                 .singleElement()
                 .satisfies(outcome -> assertThat(((BusinessException) outcome.error()).getErrorCode())
-                        .isIn(RentalErrorCode.RNT_TEMPORARILY_UNAVAILABLE, RentalErrorCode.RNT_REQUEST_CONFLICT));
+                        .isEqualTo(RentalErrorCode.RNT_REQUEST_CONFLICT));
         assertThat(fixture.count("bike_usage WHERE usage_status = 'IN_TRANSIT'"))
                 .isOne();
         assertStock(2, 1);
