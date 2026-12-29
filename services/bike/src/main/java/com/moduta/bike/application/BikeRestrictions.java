@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+/** F-BIK-04 자전거 정비 처리. */
 @Component
 @RequiredArgsConstructor
 class BikeRestrictions {

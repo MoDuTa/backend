@@ -2,9 +2,9 @@ package com.moduta.bike.application;
 
 import static com.moduta.bike.domain.BikeError.*;
 
+import com.moduta.bike.application.port.CompleteRepair;
 import com.moduta.bike.domain.*;
 import com.moduta.bike.domain.copy.TenantBikeRepository;
-import com.moduta.bike.infra.client.RepairClient;
 import com.moduta.common.core.error.*;
 import java.time.*;
 import java.util.*;
@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
+/** F-BIK-04 자전거 정비 처리. */
 @Service
 @RequiredArgsConstructor
 public class SubmitRepair {
@@ -22,7 +23,7 @@ public class SubmitRepair {
     private final BikeWriteRepository bikes;
     private final TenantBikeRepository tenant;
     private final TransactionTemplate tx;
-    private final RepairClient rental;
+    private final CompleteRepair rental;
 
     public record Selection(String reasonType, @Nullable String basisId, long appliedSeq) {}
 
@@ -109,7 +110,7 @@ public class SubmitRepair {
             selected.add(db.sql("""
  select b.reason_id,b.last_seq=? and b.reason_state='ACTIVE' from bike_reason b join reason_change c using(reason_id)
  where b.bike_id=? and b.reason_type=? and coalesce(b.basis_id,'')=? and c.applied_seq=? and c.source_kind='RENTAL'
- and c.action_code='ASSIGN' and c.state_after='ACTIVE' and b.reason_state in ('ACTIVE','CORRECTED')
+ and c.state_after='ACTIVE' and b.reason_state in ('ACTIVE','CORRECTED')
  """)
                     .params(s.appliedSeq, bike, s.reasonType, Objects.toString(s.basisId, ""), s.appliedSeq)
                     .query((r, i) -> new Selected(r.getString(1), s.appliedSeq, r.getBoolean(2)))
@@ -249,7 +250,7 @@ public class SubmitRepair {
     private void send(Attempt a) {
         String response = "NO_REPLY";
         try {
-            var data = rental.complete(a.no, a.repair, new RepairClient.Body(a.repair, a.version))
+            var data = rental.complete(a.no, a.repair, new CompleteRepair.Body(a.repair, a.version))
                     .path("data");
             String code = data.path("rejectCode").asString("");
             if (data.path("isFinal").isBoolean()) {
@@ -312,7 +313,6 @@ public class SubmitRepair {
                 .update();
     }
 
-    @org.springframework.scheduling.annotation.Scheduled(fixedDelayString = "PT1S")
     public void retry() {
         var ids = ops.db
                 .sql(
@@ -350,6 +350,10 @@ public class SubmitRepair {
             finish(id, bike, no, "PARTIAL", null);
             return null;
         }
+        if (attempt.isPresent())
+            db.sql("update repair_submission set retry_reason='NO_REPLY' where submission_id=?")
+                    .param(id)
+                    .update();
         return attempt.orElse(null);
     }
 }

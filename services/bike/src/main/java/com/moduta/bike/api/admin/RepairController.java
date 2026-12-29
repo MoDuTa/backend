@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+/** F-BIK-04 자전거 정비 처리. */
 @RestController
 @RequestMapping("/admin/bike/repair-tasks")
 @RequiredArgsConstructor

@@ -89,7 +89,7 @@ class RepairIntegrationTest {
     }
 
     @Test
-    @DisplayName("점검 사유 일부 해제 후 남은 사유를 해결하고 재전송해도 한 번만 반영한다")
+    @DisplayName("F-BIK-04 점검 사유 일부 해제 후 남은 사유를 해결하고 재전송해도 한 번만 반영한다")
     void partial() {
         assign("BREAKDOWN_REPORT", 1);
         assign("FIELD_FAULT", 1);
@@ -139,7 +139,7 @@ class RepairIntegrationTest {
     }
 
     @Test
-    @DisplayName("미래 순번과 단말 확인 사유는 제출할 수 없다")
+    @DisplayName("F-BIK-04 미래 순번과 단말 확인 사유는 제출할 수 없다")
     void invalid() {
         assign("LTE_FAULT", 1);
         assertThatThrownBy(() -> submit.execute(intake, actor, request("LTE_FAULT")))
@@ -151,7 +151,7 @@ class RepairIntegrationTest {
     }
 
     @Test
-    @DisplayName("응답 유실 뒤 같은 정비 번호로 확인하고 새 사유는 유지한다")
+    @DisplayName("F-BIK-04 응답 유실 뒤 같은 정비 번호로 확인하고 새 사유는 유지한다")
     void replay() {
         assign("FIELD_FAULT", 1);
         when(rental.complete(eq(no), anyString(), any()))
@@ -173,7 +173,7 @@ class RepairIntegrationTest {
     }
 
     @Test
-    @DisplayName("미등록 거절 이후 관리자 확인 번호가 있어야 재제출한다")
+    @DisplayName("F-BIK-04 미등록 거절 이후 관리자 확인 번호가 있어야 재제출한다")
     void reviewed() {
         assign("FIELD_FAULT", 1);
         when(rental.complete(eq(no), anyString(), any()))
@@ -189,5 +189,76 @@ class RepairIntegrationTest {
         var next = new SubmitRepair.Request(ops.id(), req.submissionId(), no, center, "재확인", req.resolvedReasons());
         assertThat(submit.execute(intake, actor, next).path("status").asString())
                 .isEqualTo("COMPLETED");
+    }
+
+    private tools.jackson.databind.JsonNode reject(String code, boolean last) {
+        var result = ops.json.createObjectNode();
+        result.putObject("data")
+                .put("result", "REJECTED")
+                .put("rejectCode", code)
+                .put("isFinal", last);
+        return result;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @DisplayName("F-BIK-04 E3 재요청 직전 새 사유와 미응답 복구 구분")
+    void pending(boolean extra) {
+        assign("FIELD_FAULT", 1);
+        when(rental.complete(eq(no), anyString(), any()))
+                .thenReturn(reject(extra ? "KEY_PENDING" : "LIMIT_PENDING", false))
+                .thenAnswer(i -> {
+                    assertThat(ops.db
+                                    .sql("select retry_reason from repair_submission")
+                                    .query(String.class)
+                                    .single())
+                            .isEqualTo("NO_REPLY");
+                    var r = ops.json.createObjectNode();
+                    r.putObject("data").put("result", "APPLIED").put("isFinal", true);
+                    return r;
+                });
+        var req = request("FIELD_FAULT");
+        var first = submit.execute(intake, actor, req);
+        if (extra) assign("BAD_SIGNATURE", 1);
+        ops.db.sql("update repair_submission set next_retry_at=now()").update();
+        submit.retry();
+        assertThat(submit.execute(intake, actor, req).path("status").asString())
+                .isEqualTo(extra ? "PARTIAL" : "COMPLETED");
+        verify(rental, times(extra ? 1 : 2))
+                .complete(eq(no), eq(first.path("repairNo").asString()), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @DisplayName("F-BIK-04 E4 운영 종료 증빙 마감과 재제출")
+    void rejected(boolean ended) {
+        assign("FIELD_FAULT", 1);
+        when(rental.complete(eq(no), anyString(), any())).thenAnswer(i -> {
+            if (ended)
+                ops.db
+                        .sql(
+                                "insert into tenant_snapshot(current_status,is_registration_allowed,applied_no,applied_at,latest_change_no) values('ENDED',false,5,now(),5)")
+                        .update();
+            if (ended)
+                ops.db
+                        .sql(
+                                "insert into registration_block(singleton_id,end_applied_no,ended_at,blocked_at) values(1,5,now(),now())")
+                        .update();
+            return reject("NOT_IN_MAINTENANCE", true);
+        });
+        assertThat(submit.execute(intake, actor, request("FIELD_FAULT"))
+                        .path("status")
+                        .asString())
+                .isEqualTo("REJECTED");
+        assertThat(ops.db
+                        .sql("select evidence_closed_at is not null from repair_task")
+                        .query(Boolean.class)
+                        .single())
+                .isEqualTo(ended);
+        if (!ended)
+            assertThat(submit.execute(intake, actor, request("FIELD_FAULT"))
+                            .path("status")
+                            .asString())
+                    .isEqualTo("REJECTED");
     }
 }
