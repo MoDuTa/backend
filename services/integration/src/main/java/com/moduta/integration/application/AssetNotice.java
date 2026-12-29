@@ -89,7 +89,7 @@ public class AssetNotice {
             return assets.execute(m, prefix, hash);
         } catch (AssetRefusals.RegistrationBlocked e) {
             throw new BusinessException(Failure.ITG_STATE_BLOCKED);
-        } catch (org.springframework.web.client.RestClientException e) {
+        } catch (RemoteCallException | org.springframework.web.client.RestClientException e) {
             throw new BusinessException(Failure.ITG_STATE_UNAVAILABLE);
         } catch (java.io.IOException e) {
             throw new BusinessException(Failure.ITG_UNAVAILABLE);
