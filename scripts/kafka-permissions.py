@@ -25,6 +25,7 @@ CENTRAL = {'account', 'billing', 'mileage', 'notification', 'payment', 'policy',
            'statistics', 'tenant', 'infra'}
 REGIONAL = {'bike', 'field-ops', 'integration', 'prediction', 'rental', 'report', 'station'}
 NUMBER = '{번호}'
+STRING = r'"(?:\\.|[^"\\])*"'
 # 표의 상태 → (보내는 쪽, 받는 쪽)
 STATUSES = {'': ('confirmed', 'confirmed'), '안': ('proposed', 'proposed'), '받기만 안': ('confirmed', 'proposed')}
 
@@ -127,12 +128,46 @@ def code_topics():
         module = path.split('/')[1]
         unit = module.removesuffix('-regional').removesuffix('-central') + (
             '.region' if module_is_regional(module) else '.central')
-        names = [f'{NUMBER}.{s}.{t}' for s, t in re.findall(r"regionTopics\.of\('([^']+)',\s*'([^']+)'\)", text)]
-        names += re.findall(r'"(central\.[a-z-]+\.[a-z0-9-]+)"', text)
-        if not names:
-            sys.exit(f'받는 토픽을 읽지 못했습니다: {path}')
-        received |= {(name, unit) for name in names}
+        received |= {(name, unit) for name in listener_topics(path, text)}
     return sent, received
+
+
+def listener_topics(path, text):
+    """@KafkaListener마다 받는 토픽을 읽는다. 읽지 못한 선언이 하나라도 있으면 멈춘다."""
+    # 주석에 적힌 @KafkaListener는 선언이 아니다
+    text = re.sub(rf'({STRING})|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or ' ', text, flags=re.S)
+    names = []
+    for start in re.finditer(r'@KafkaListener\b', text):
+        line = f'{path}: {" ".join(text[start.start():start.start() + 160].split())}'
+        arguments = re.compile(rf'\s*\(((?:{STRING}|[^"()])*)\)').match(text, start.end())
+        found = arguments and re.search(rf'\btopics\s*=\s*(\{{(?:{STRING}|[^"{{}}])*\}}|(?:{STRING}|[^",])+)',
+                                        arguments.group(1))
+        if not found:
+            sys.exit(f'받는 토픽을 읽지 못했습니다: {line}')
+        values = [value[1:-1] for value in re.findall(STRING, found.group(1))]
+        for constant in re.sub(STRING, ' ', found.group(1)).strip('{} \n').replace(',', ' ').split():
+            value = re.search(rf'\bString\s+{re.escape(constant)}\s*=\s*({STRING})\s*;', text)
+            if not value:
+                sys.exit(f'받는 토픽의 상수 {constant}를 같은 파일에서 찾지 못했습니다: {line}')
+            values.append(value.group(1)[1:-1])
+        for value in values:
+            name = topic_name(value)
+            if not name:
+                sys.exit(f'받는 토픽 {value}를 읽지 못했습니다: {line}')
+            names.append(name)
+    return names
+
+
+def topic_name(value):
+    """@KafkaListener에 적은 문자열을 표의 토픽 이름으로 바꾼다. 모르는 모양이면 None."""
+    regional = re.fullmatch(r"#\{@regionTopics\.of\('([a-z-]+)',\s*'([a-z0-9-]+)'\)\}", value)
+    if regional:
+        return f'{NUMBER}.{regional.group(1)}.{regional.group(2)}'
+    # 중앙이 지역마다 나눠 보내는 토픽. 받는 쪽은 끝에 자기 지자체 번호를 붙인다
+    own = re.fullmatch(r'(central\.[a-z-]+\.[a-z0-9-]+-region-)#\{@deploymentNames\.tenantId\(\)[^{}]*\}', value)
+    if own:
+        return own.group(1) + NUMBER
+    return value if re.fullmatch(r'central\.[a-z-]+\.[a-z0-9-]*[a-z0-9]', value) else None
 
 
 def module_is_regional(module):
@@ -157,13 +192,20 @@ def check(topics, expected):
     return 1 if problems else 0
 
 
+def tenant_numbers(value):
+    numbers = value.split(',')
+    if not all(re.fullmatch(r'[0-9]{3}', n) for n in numbers) or len(set(numbers)) != len(numbers):
+        raise argparse.ArgumentTypeError(f'숫자 세 자리를 겹치지 않게 쉼표로만 나눠 적습니다: {value!r}')
+    return numbers
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--tenants', default='001,002')
+    parser.add_argument('--tenants', type=tenant_numbers, default='001,002')
     parser.add_argument('--check', action='store_true')
     arguments = parser.parse_args()
     topics = read_topics()
-    result = to_csv(expand(topics, arguments.tenants.split(',')))
+    result = to_csv(expand(topics, arguments.tenants))
     if arguments.check:
         return check(topics, result)
     sys.stdout.write(result)
