@@ -295,6 +295,15 @@ public class RegisterMembers {
                     .param(batch.key)
                     .update();
             if (stored == 0) continue;
+            if (result.equals("WAITING") && answer.hasNonNull("firstAcceptedAt")) {
+                db.sql(
+                                "update transfer_request set account_received_at=coalesce(account_received_at,?) where request_id=?")
+                        .params(
+                                OffsetDateTime.parse(
+                                        answer.path("firstAcceptedAt").asString()),
+                                req.id)
+                        .update();
+            }
             if (result.equals("WAITING"))
                 require(db.sql(
                                         "update member_origin set is_first_login_pending=true where origin_id=? and terminated_at is null and user_id is null")

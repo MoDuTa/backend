@@ -37,9 +37,14 @@ class RegisterMembersTest {
     MigrationAccountClient client;
 
     @BeforeEach
-    void setup() {
+    void setup(org.junit.jupiter.api.TestInfo info) {
         var f = new MigrationFixtures(db);
-        f.tenant("1 day");
+        if (info.getTestMethod().orElseThrow().getName().equals("revoke"))
+            db.sql("""
+INSERT INTO tenant_state(status,decision_flags,applied_no,applied_at,change_no,migration_scope,scope_ref,scope_org_ids,scope_confirmed_at)
+VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
+""").update();
+        else f.tenant("1 day");
         f.source();
         f.roster();
         db.sql(
@@ -71,7 +76,8 @@ class RegisterMembersTest {
                     .put("sourceSystemId", row.path("sourceSystemId").asString())
                     .put("legacyMemberId", row.path("legacyMemberId").asString())
                     .put("accountRequestId", row.path("accountRequestId").asString());
-            if (result.equals("WAITING")) item.put("isFirstLoginPending", true);
+            if (result.equals("WAITING"))
+                item.put("isFirstLoginPending", true).put("firstAcceptedAt", "2026-12-20T00:00:00Z");
             if (result.equals("HELD")) item.put("reason", "PASS_REQUIRED");
             if (result.equals("CLOSED"))
                 item.put("closeType", "REQUEST_CLOSED").put("closedAt", "2026-12-29T00:01:02Z");
@@ -329,5 +335,59 @@ class RegisterMembersTest {
         });
         service.execute("roster", "서울");
         verify(client).members(anyString(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @DisplayName("F-ITG-09 개시 경계에서 최초 종료 사유를 유지하고 개시 후 연결 계정의 이관만 종료한다")
+    void revoke(boolean before) {
+        when(client.members(anyString(), any())).thenAnswer(i -> reply(i.getArgument(1), "WAITING"));
+        service.execute("roster", "서울");
+        assertThat(db.sql("select count(*) from transfer_request where account_received_at='2026-12-20T00:00Z'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        var f = new MigrationFixtures(db);
+        f.batch("old", "roster", "FINAL");
+        f.member("oldMember", "old", "o");
+        db.sql("update migration set is_current=false where migration_id='old'").update();
+        f.batch("final", "old", "FINAL");
+        db.sql(
+                        "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values('d','final','ORG','config','DROPPED','drop',repeat('b',64),1)")
+                .update();
+        db.sql(
+                        "insert into temporary_record(record_id,file_id,line_no,normalized_data) values('d','d',2,'{\"owner\":{\"sourceSystemId\":\"SOURCE\",\"legacyMemberId\":\"0001\"},\"values\":{\"closeReason\":\"REVOKED\"}}')")
+                .update();
+
+        if (!before)
+            db.sql("update tenant_state set service_opened_at=now(),status='ACTIVE'")
+                    .update();
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        when(client.close(any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(0);
+            assertThat(body.path("members").path(0).path("closeReason").asString())
+                    .isEqualTo(before ? "REVOKED" : "POST_OPEN_REVOKED");
+            if (before && count.incrementAndGet() == 1) throw new IllegalStateException("timeout");
+            var answer = reply(body, before ? "CLOSED" : "REJECTED");
+            if (!before)
+                ((tools.jackson.databind.node.ObjectNode)
+                                answer.path("data").path("members").path(0))
+                        .put("reason", "NOT_FIRST_LOGIN_PENDING");
+            return answer;
+        });
+        if (before) {
+            assertThatThrownBy(() -> close.execute("final")).isInstanceOf(IllegalStateException.class);
+            db.sql("update tenant_state set service_opened_at=now(),status='ACTIVE'")
+                    .update();
+        }
+        close.execute("final");
+        assertThat(db.sql("select end_reason from migration_member where member_id='oldMember'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(before ? "MEMBER_CLOSED" : "WITHDRAWN");
+        assertThat(db.sql("select count(*) from temporary_record where member_id is not null")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
     }
 }

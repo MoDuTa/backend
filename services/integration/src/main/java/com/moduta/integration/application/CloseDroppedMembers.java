@@ -32,7 +32,7 @@ public class CloseDroppedMembers {
 
     public void execute(String migration) {
         var dropped = db.sql("""
- select m.member_id,m.origin_id,coalesce(q.request_id,''),b.legacy_org_id,o.source_system_id,o.legacy_member_id,coalesce(o.issue_seq,''),case when t.normalized_data->'values'->>'closeReason'='REVOKED' and exists(select from migration prev join tenant_state s on s.singleton_id=1 where prev.migration_id=b.previous_id and prev.phase='FINAL' and s.service_opened_at<=now()) then 'POST_OPEN_REVOKED' else t.normalized_data->'values'->>'closeReason' end,coalesce(original.migration_id,'')
+ select m.member_id,m.origin_id,coalesce(q.request_id,''),b.legacy_org_id,o.source_system_id,o.legacy_member_id,coalesce(o.issue_seq,''),coalesce((select x.close_reason from transfer_request x where x.origin_id=m.origin_id and x.account_request_id=q.request_id and x.purpose='MEMBER_CLOSE' order by x.first_sent_at desc limit 1),case when t.normalized_data->'values'->>'closeReason'='REVOKED' and exists(select from migration prev join tenant_state s on s.singleton_id=1 where prev.migration_id=b.previous_id and prev.phase='FINAL' and s.service_opened_at<=now()) then 'POST_OPEN_REVOKED' else t.normalized_data->'values'->>'closeReason' end),coalesce(original.migration_id,'')
  from migration b join migration_file f on f.migration_id=b.migration_id and f.kind='DROPPED' join temporary_record t on t.file_id=f.file_id
  join migration_member m on m.migration_id=b.previous_id join member_origin o on o.origin_id=m.origin_id
  left join lateral (select request_id,member_id from transfer_request where origin_id=m.origin_id and purpose='ACCOUNT' and first_sent_at is not null order by (status='STORED') desc, first_sent_at desc,request_id limit 1) q on true
@@ -118,7 +118,18 @@ public class CloseDroppedMembers {
                                     .params(closedAt, type, active.get())
                                     .update()
                             == 1) end(d);
-                } else if (answer.path("result").asString("").equals("REJECTED"))
+                } else if (outcome.equals("REJECTED")
+                        && d.reason.equals("POST_OPEN_REVOKED")
+                        && "NOT_FIRST_LOGIN_PENDING"
+                                .equals(answer.path("reason").asString(""))) {
+                    if (db.sql(
+                                            "update transfer_request set status='REJECTED',reason_code='ITG_TRANSFER_BLOCKED',responded_at=clock_timestamp(),finalized_at=clock_timestamp() where request_id=? and status='PROCESSING'")
+                                    .param(active.get())
+                                    .update()
+                            == 1) end(d);
+                } else if (outcome.equals("REJECTED")
+                        && Set.of("REF_MISMATCH", "NOT_FOUND")
+                                .contains(answer.path("reason").asString("")))
                     db.sql(
                                     "update transfer_request set status='HELD',responded_at=clock_timestamp(),reason_code='ITG_MEMBER_CLOSE_REJECTED' where request_id=? and status='PROCESSING'")
                             .param(active.get())
