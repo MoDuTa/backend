@@ -3351,6 +3351,7 @@ flowchart TD
     WaitFirst -.->|"권리 자료 파기 직전"| Latest["새 묶음 키로 등록 결과·완료 시각 재확인"]:::post
     WaitFirst -.->|"가입 대기 최초 접수 24시간 경과·만료 전"| Latest
     Latest -->|"기한 내 완료·전송 조건 충족"| SEND
+    Latest -->|"가입 대기 뒤 이름·생년월일 불일치 확정"| SignupHeld
     Latest -->|"등록 뒤 보류"| E10
     Latest -->|"정정 해제·개시 뒤"| SEND
     Latest -->|"기한 전 대기 유지(가입 대기 뒤 HELD / SOURCE_UNAVAILABLE 포함)"| WaitFirst
