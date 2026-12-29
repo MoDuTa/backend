@@ -1898,7 +1898,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 1. 마지막 묶음도 `handover_digest`(3.44)에 넣고 커밋합니다.
 2. 새 트랜잭션을 REPEATABLE READ로 엽니다. 기본값(READ COMMITTED)은 문장마다 다른 시점을 보므로, 건수와 조회 결과 사이에 탈퇴가 끼어들 수 있습니다.
-3. 그 차수가 그사이 확정됐는지 이 트랜잭션에서 다시 확인합니다. 확정됐으면 이미 확정한 차수로 다시 온 요청과 같게 답합니다. 이 확인이 없으면 앞 요청이 확정하면서 묶음을 지운 뒤라, 4번에서 묶음이 빠진 것으로 잘못 봅니다.
+3. 그 차수가 그사이 확정됐는지 이 트랜잭션에서 다시 확인합니다. 확정됐으면 이미 확정한 차수로 다시 온 요청과 같게 답합니다. 이 확인이 없으면 앞 요청이 확정하면서 묶음을 지운 뒤라, 4번에서 묶음이 빠진 것으로 잘못 봅니다. 확정되지 않았는데 그 지자체에 `switched_at`이 있는 행이 있으면 되돌리고 `RNT_HANDOVER_SWITCHED`로 거절합니다(D-RNT-210).
 4. 요청과 `base_at`이 같은 `handover_digest`의 행을 셉니다. `source_count`와 다르면 되돌리고 400으로 답합니다. 넣어 둔 묶음은 그대로 둡니다.
 5. `ride_history`와 대조하고 권한별 조회를 실행한 뒤 이 테이블에 한 행을 넣습니다. 그다음 같은 트랜잭션에서 그 차수의 `handover_digest` 행을 `base_at`과 상관없이 모두 지웁니다. 먼저 지우거나 `ON CONFLICT DO NOTHING`으로 넣으면, 확정이 겹쳤을 때 늦은 쪽이 6번이 아니라 직렬화 오류(40001)로 끝납니다. 조회가 DB 오류로 끊기면 이 트랜잭션에는 아무것도 남길 수 없으므로, 확정하지 않고 5xx로 답합니다.
 6. 같은 차수의 확정이 겹치면 늦은 쪽이 `pk_handover_verification`에 걸립니다. 되돌린 뒤 저장된 행을 읽어, 이미 확정한 차수로 다시 온 요청과 같게 답합니다.
@@ -1911,7 +1911,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 무효로 할 때는 `UPDATE handover_verification SET invalidated_at = now(), switched_at = NULL WHERE prev_tenant_id = ? AND end_applied_no = ? AND verify_round = ? AND is_passed AND invalidated_at IS NULL` 한 문장으로 바꿉니다. 전환한 차수에 `invalidated_at`만 넣으면 `ck_verify_pass`에 걸립니다. 0건이면 그 차수를 읽어, 이미 무효면 처음 무효로 한 시각을 돌려줍니다. 다른 차수의 행은 바꾸지 않습니다.
 
-조회 전환은 그 지자체의 가장 큰 차수로만 합니다. `switched_at`은 `is_passed AND invalidated_at IS NULL`이고 `verify_round`가 더 큰 행이 없을 때만 채웁니다(D-RNT-210).
+조회 전환은 `UPDATE handover_verification v SET switched_at = now() WHERE v.prev_tenant_id = ? AND v.end_applied_no = ? AND v.verify_round = ? AND v.is_passed AND v.invalidated_at IS NULL AND v.switched_at IS NULL AND NOT EXISTS (SELECT 1 FROM handover_verification o WHERE o.prev_tenant_id = v.prev_tenant_id AND (o.verify_round > v.verify_round OR o.invalidated_at >= v.base_at))` 한 문장으로 기록합니다. 더 큰 차수가 있거나, 마지막으로 무효로 한 시각까지 읽은 원본이면 0건입니다(D-RNT-210). 전환과 겹쳐 새 차수가 확정돼도, 되돌린 뒤에는 이 조건에 걸려 그 차수로 전환되지 않습니다. 0건이면 그 차수를 읽어, 이미 전환돼 있으면 저장된 시각을 돌려주고 아니면 거절합니다.
 
 tenant·인프라 담당자에게는 이 행의 건수와 결과만 전달합니다(F-RNT-34 철거 전 4단계).
 
@@ -1935,7 +1935,7 @@ tenant·인프라 담당자에게는 이 행의 건수와 결과만 전달합니
 | CHECK | `ck_digest_ride` | `left(ride_id, 3) = prev_tenant_id` | 번호 앞자리와 지자체 번호가 같음 | D-RNT-68 |
 | CHECK | `ck_digest_tenant` | `prev_tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 
-마지막 묶음까지 모으는 동안에만 쓰는 테이블입니다. 회원 번호와 요금은 담지 않습니다. 묶음은 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 이미 확정한 차수의 묶음은 넣지 않습니다.
+마지막 묶음까지 모으는 동안에만 쓰는 테이블입니다. 회원 번호와 요금은 담지 않습니다. 묶음은 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 이미 확정한 차수의 묶음과, 조회를 전환한 동안 온 새 차수의 묶음은 넣지 않습니다.
 
 확정(3.43)이 그 차수의 행을 모두 지우므로 보통은 비어 있습니다. 남는 것은 확정하지 않고 멈춘 차수의 묶음과, 확정과 겹쳐 늦게 커밋된 묶음입니다. 둘 다 다시 쓰지 않으며 정리 배치가 지웁니다(6장).
 
