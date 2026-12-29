@@ -4903,13 +4903,14 @@ Content-Type: application/json
 - GET `/internal/account/billing-operators` · 기능명세서 0.6 '청구 담당자 상태 목록 제공'(F-ACC-11 관리자 계정 발급·F-ACC-13 관리자 계정 변경의 상태 대조용. 기능 번호 없음) · 공통 설계 10.1
 - 호출: billing(Billing F-BIL-21 미결 결제·환불 상태 확인의 하루 한 번 대조). 무응답: billing은 사본을 지우지 않고, 확인하지 못한 계정의 수동 처리를 막은 채 다음 대조에서 다시 부른다.
 - 모든 청구 운영 담당자 계정의 번호·상태·계정 상태 버전을 준다. [EV-ACC-08](#ev-acc-08)을 놓친 경우의 복구용이다. 받는 쪽은 계정마다 더 큰 버전만 반영한다. 중지 처리 중이 없는 역할이라 상태는 두 값뿐이다.
+- 계정 번호 오름차순으로 조회한다. 다음 쪽은 앞 쪽의 마지막 계정 번호 다음부터 시작한다. 빈 목록과 마지막 쪽은 `page.nextCursor`가 null이다. `page.size`는 적용한 쪽 크기다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | header | X-Internal-Service | string | Y | 호출자 | `billing` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
-| query | size | integer | N | 쪽 크기 | 기본 100, 최대 1,000(안) |
+| query | size | integer | N | 쪽 크기 | 기본 100, 최소 1, 최대 1,000(안, 합의 전까지 임시 적용) |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -4921,6 +4922,9 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | `size`가 정수가 아니거나 범위를 벗어남 | 입력 수정 |
+| 400 | ACC_INVALID_CURSOR | 잘못된 커서 또는 다른 목록의 커서 | 첫 쪽부터 다시 조회 |
+| 401 | ACC_INTERNAL_AUTH_REQUIRED | 내부 인증 누락·실패 | 공통 예외 |
 | 403 | ACC_CALLER_NOT_ALLOWED | 허용되지 않은 서비스의 호출 | 공통 예외 |
 
 ```http
@@ -5836,11 +5840,13 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_BATCH_LIMIT_EXCEEDED | 400 | 한 번에 보낼 수 있는 수를 넘었습니다. | API-ACC-62·63 · 입력 검증 | 나눠서 |
 | ACC_CODE_NOT_VERIFIED | 400 | 인증 근거를 확인할 수 없습니다. API-ACC-90은 ‘일치하는 계정이 없습니다.’로 안내 | API-ACC-14·80~84·86~88·90·91 · 아이디 찾기 API-ACC-90은 F-ACC-36 E2 | 다시 확인 |
 | ACC_CONSENT_REQUIRED | 400 | 탈퇴 동의와 소멸 동의가 필요합니다. | API-ACC-26 · F-ACC-09 E1 | 고친 뒤 |
-| ACC_INVALID_REQUEST | 400 | 입력값을 확인해 주세요. | API-ACC-03·15·19·26·28·34·44·46·55·66·71·80~84·86~88·94·95 · 입력 검증, F-ACC-09·10 E4(안), F-ACC-30 E7, F-ACC-18 E1 | 고친 뒤 |
+| ACC_INVALID_CURSOR | 400 | 목록을 처음부터 다시 조회해 주세요. | API-ACC-64 · 커서 검증 | 처음부터 |
+| ACC_INVALID_REQUEST | 400 | 입력값을 확인해 주세요. | API-ACC-03·15·19·26·28·34·44·46·55·64·66·71·80~84·86~88·94·95 · 입력 검증, F-ACC-09·10 E4(안), F-ACC-30 E7, F-ACC-18 E1 | 고친 뒤 |
 | ACC_LOOKUP_LIMIT_EXCEEDED | 400 | 한 번에 조회할 수 있는 수를 넘었습니다. | API-ACC-42 · F-ACC-21 E1 | 나눠서 |
 | ACC_MANAGER_NAME_INVALID | 400 | 담당자 이름을 확인해 주세요. | API-ACC-55 · F-ACC-18 E1 | 고친 뒤 |
 | ACC_PASSWORD_MISMATCH | 400 | 현재 비밀번호가 맞지 않습니다. | API-ACC-20·26·95 · F-ACC-07 E1, F-ACC-09 E1, F-ACC-27 E7 | 가능 |
 | ACC_SOCIAL_AUTH_INVALID | 400 | 소셜 인증을 처음부터 다시 진행해 주세요. | API-ACC-06·23·25 · F-ACC-02 E1, F-ACC-27 E1 | 처음부터 |
+| ACC_INTERNAL_AUTH_REQUIRED | 401 | 내부 인증이 필요합니다. | API-ACC-64 · 공통 내부 인증 | 인증 후 |
 | ACC_LOGIN_FAILED | 401 | 아이디 또는 비밀번호를 확인해 주세요. | API-ACC-08~10 · F-ACC-03 E1 | 가능 |
 | ACC_TOKEN_INVALID | 401 | 다시 로그인해 주세요. | API-ACC-11 · F-ACC-04 E1 | 다시 로그인 |
 | ACC_TOKEN_REUSED | 401 | 보안을 위해 로그아웃됐습니다. 다시 로그인해 주세요. | API-ACC-11 · F-ACC-04 E2 | 다시 로그인 |
@@ -5963,6 +5969,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
+| [billing과 맞출 것] 쪽 크기 상한 1,000건(안)을 확정한다. | API-ACC-64 청구 담당자 상태 목록 | billing | 일일 대조 연동 전 |
 | [integration과 맞출 것] WAITING의 빈 회원 번호, PASS_REQUIRED 보류, 가입·고객센터 확인 후 최초 회원 번호 수신과 재확인 | API-ACC-62·63·94, EV-ACC-12 | integration | 연동 전 |
 | [연동안] 가입·첫 로그인·비밀번호 재설정·아이디 찾기의 `birthDate`, 가입 전환 응답의 `nextStep`과 `FIRST_LOGIN` 목록 발급·기존 신청 재개, 첫 로그인 공통 불일치 오류를 맞춘다 | API-ACC-04·14·17~19·90, API-POL-04·16 | 앱, policy, gateway | 가입 연동 시험 전 |
 | [연동안] 전화번호 열과 회원별 선택 항목, `BIRTH_DATE_INVALID`·`BIRTH_DATE_MISMATCH`·`IDENTITY_INCOMPLETE` 사유, 등록 뒤 보류의 `firstRequestId`·정정·통지·조회 제외·전송 재개 조건을 맞춘다. 관리자에게는 오류 분류만 알린다 | API-ACC-61·62·94, EV-ACC-12·13, EV-ITG-01 | 환우 님(integration), notification | 이관 연동 시험 전 |
