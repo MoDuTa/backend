@@ -429,6 +429,129 @@ COMMENT ON COLUMN decommission_check_history.checked_at IS '검증 완료';
 COMMENT ON COLUMN decommission_check_history.created_at IS '생성 시각';
 COMMENT ON COLUMN decommission_check_history.updated_at IS '최종 변경 시각';
 
+-- #259 연동 설계. 기존 배포에는 #246·261·262에서 새 Flyway로 적용한다.
+CREATE TABLE deployment_cancel_request (
+  request_event_id uuid NOT NULL CONSTRAINT pk_deployment_cancel_request PRIMARY KEY,
+  job_id varchar(40) NOT NULL REFERENCES infrastructure_job (job_id) ON DELETE RESTRICT,
+  requested_at timestamptz NOT NULL,
+  result varchar(32),
+  failure_reason text,
+  checked_at timestamptz,
+  CONSTRAINT ck_cancel_outcome CHECK (
+    (result IS NULL AND failure_reason IS NULL AND checked_at IS NULL)
+    OR (result IS NOT NULL AND result IN ('CANCELLED','ALREADY_COMPLETED','ALREADY_FAILED','CANCEL_FAILED')
+        AND checked_at IS NOT NULL))
+);
+CREATE INDEX ix_cancel_job ON deployment_cancel_request (job_id,requested_at);
+COMMENT ON TABLE deployment_cancel_request IS '배포 중단 요청과 최초 결과 · F-TNT-19 운영 중지·종료 예정 적용 · D-TNT-59';
+COMMENT ON COLUMN deployment_cancel_request.request_event_id IS 'EV-TNT-07의 eventId';
+COMMENT ON COLUMN deployment_cancel_request.job_id IS '대상 배포 작업';
+COMMENT ON COLUMN deployment_cancel_request.requested_at IS '해당 중단 요청 시각';
+COMMENT ON COLUMN deployment_cancel_request.result IS '최초 중단 결과';
+COMMENT ON COLUMN deployment_cancel_request.failure_reason IS '최초 중단 결과의 사유';
+COMMENT ON COLUMN deployment_cancel_request.checked_at IS '최초 결과 확인 시각';
+
+-- 검증 완료 이벤트에는 공개된 결과 7개만 허용한다. 시각 형식과 실제 관측은 수신 단계에서 대조한다.
+CREATE FUNCTION valid_gateway_result(r jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT AS $$
+  SELECT jsonb_typeof(r)='object'
+    AND jsonb_typeof(r->'podUid')='string' AND r->>'podUid' ~ '^[^[:space:]]+$'
+    AND jsonb_typeof(r->'configVersion')='string' AND r->>'configVersion' ~ '^[^[:space:]]+$'
+    AND jsonb_typeof(r->'checkedAt')='string' AND btrim(r->>'checkedAt')<>''
+    AND r - ARRAY['podUid','configVersion','checkedAt']::text[] =
+      '{"regionalDetailStatus":410,"regionalForwardCount":0,"centralDetailStatus":200,"otherTenantsPassed":true}'::jsonb
+$$;
+
+CREATE TABLE gateway_evidence (
+  gateway_check_id bigint GENERATED ALWAYS AS IDENTITY NOT NULL CONSTRAINT pk_gateway_evidence PRIMARY KEY,
+  history_id bigint NOT NULL REFERENCES status_history (history_id) ON DELETE RESTRICT,
+  verify_round bigint NOT NULL,
+  evidence_id text NOT NULL,
+  gateway_results jsonb,
+  verified_at timestamptz,
+  invalidation_reason varchar(32),
+  invalidated_at timestamptz,
+  CONSTRAINT uq_gateway_evidence UNIQUE (history_id,evidence_id),
+  CONSTRAINT ck_gateway_scope CHECK (verify_round BETWEEN 1 AND 9007199254740991 AND btrim(evidence_id)<>''),
+  CONSTRAINT ck_gateway_invalidation CHECK (
+    (invalidated_at IS NULL)=(invalidation_reason IS NULL)
+    AND (invalidation_reason IS NULL OR invalidation_reason IN ('CONFIG_CHANGED','ROLLBACK','POD_REPLACED'))),
+  CONSTRAINT ck_gateway_results CHECK (
+    (verified_at IS NOT NULL OR invalidated_at IS NOT NULL)
+    AND (verified_at IS NULL)=(gateway_results IS NULL)
+    AND (gateway_results IS NULL OR (
+      jsonb_typeof(gateway_results)='array' AND jsonb_array_length(gateway_results)=2
+      AND valid_gateway_result(gateway_results->0) IS TRUE
+      AND valid_gateway_result(gateway_results->1) IS TRUE
+      AND gateway_results #>> '{0,configVersion}' = gateway_results #>> '{1,configVersion}'
+      AND gateway_results #>> '{0,podUid}' <> gateway_results #>> '{1,podUid}')))
+);
+COMMENT ON TABLE gateway_evidence IS 'Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60';
+COMMENT ON COLUMN gateway_evidence.gateway_check_id IS '증빙 행 번호';
+COMMENT ON COLUMN gateway_evidence.history_id IS '실제 종료 적용 이력';
+COMMENT ON COLUMN gateway_evidence.verify_round IS '중앙 인수 검증 차수';
+COMMENT ON COLUMN gateway_evidence.evidence_id IS '인프라 증빙 번호';
+COMMENT ON COLUMN gateway_evidence.gateway_results IS '두 Pod의 검증 결과';
+COMMENT ON COLUMN gateway_evidence.verified_at IS '인프라 최종 확인 시각';
+COMMENT ON COLUMN gateway_evidence.invalidation_reason IS '증빙 무효화 사유';
+COMMENT ON COLUMN gateway_evidence.invalidated_at IS '증빙 무효화 시각';
+
+CREATE TABLE teardown_approval (
+  approval_id bigint GENERATED ALWAYS AS IDENTITY NOT NULL CONSTRAINT pk_teardown_approval PRIMARY KEY,
+  job_id varchar(40) NOT NULL REFERENCES infrastructure_job (job_id) ON DELETE RESTRICT,
+  gateway_check_id bigint NOT NULL REFERENCES gateway_evidence (gateway_check_id) ON DELETE RESTRICT,
+  approved_at timestamptz NOT NULL,
+  CONSTRAINT uq_teardown_approval_evidence UNIQUE (gateway_check_id)
+);
+CREATE INDEX ix_teardown_approval_latest ON teardown_approval (job_id,approval_id DESC);
+-- 발급한 번호는 다시 사용하지 않는다. 동일 종료 건의 재승인은 같은 작업 안에서만 한다.
+CREATE UNIQUE INDEX uq_teardown_once ON infrastructure_job (tenant_id) WHERE job_type='TEARDOWN';
+COMMENT ON TABLE teardown_approval IS '철거 승인 이력 · F-TNT-12 정리 확인 · D-TNT-60';
+COMMENT ON COLUMN teardown_approval.approval_id IS '승인 순번';
+COMMENT ON COLUMN teardown_approval.job_id IS '동일 종료 건의 철거 작업';
+COMMENT ON COLUMN teardown_approval.gateway_check_id IS '승인한 검증 증빙';
+COMMENT ON COLUMN teardown_approval.approved_at IS 'Tenant 승인 시각';
+
+-- 중단 결과와 무효화는 한 번만 확정한다. 원본 이벤트의 식별자를 바꾸지 않는다.
+CREATE FUNCTION guard_infra_record() RETURNS trigger LANGUAGE plpgsql
+SET search_path=central_tenant,pg_catalog AS $$
+BEGIN
+  IF TG_TABLE_NAME='deployment_cancel_request' THEN
+    IF TG_OP='UPDATE' AND (OLD.result IS NOT NULL OR
+        (NEW.request_event_id,NEW.job_id,NEW.requested_at) IS DISTINCT FROM
+        (OLD.request_event_id,OLD.job_id,OLD.requested_at))
+    THEN RAISE EXCEPTION 'immutable cancellation' USING ERRCODE='23514'; END IF;
+    IF NOT EXISTS (SELECT FROM infrastructure_job WHERE job_id=NEW.job_id AND job_type='DEPLOY')
+    THEN RAISE EXCEPTION 'expected deployment' USING ERRCODE='23514'; END IF;
+  ELSIF TG_TABLE_NAME='gateway_evidence' THEN
+    IF TG_OP='UPDATE' AND (OLD.invalidated_at IS NOT NULL OR NEW.invalidated_at IS NULL OR
+        (NEW.gateway_check_id,NEW.history_id,NEW.verify_round,NEW.evidence_id,NEW.gateway_results,NEW.verified_at)
+        IS DISTINCT FROM
+        (OLD.gateway_check_id,OLD.history_id,OLD.verify_round,OLD.evidence_id,OLD.gateway_results,OLD.verified_at))
+    THEN RAISE EXCEPTION 'immutable evidence' USING ERRCODE='23514'; END IF;
+    IF NOT EXISTS (SELECT FROM status_history WHERE history_id=NEW.history_id AND operation_status='ENDED')
+    THEN RAISE EXCEPTION 'expected termination' USING ERRCODE='23514'; END IF;
+  ELSE
+    IF TG_OP='UPDATE' OR NOT EXISTS (
+      SELECT FROM infrastructure_job j JOIN tenant t USING (tenant_id)
+      JOIN status_history h ON h.tenant_id=t.tenant_id AND h.applied_no=t.applied_status_change_no
+      JOIN gateway_evidence e ON e.history_id=h.history_id
+      WHERE j.job_id=NEW.job_id AND j.job_type='TEARDOWN' AND j.status='WAITING'
+        AND t.operation_status='ENDED' AND t.cleanup_completed_at IS NOT NULL
+        AND e.gateway_check_id=NEW.gateway_check_id AND e.verified_at IS NOT NULL AND e.invalidated_at IS NULL
+      FOR SHARE OF j,t,e)
+    THEN RAISE EXCEPTION 'expected current teardown and valid evidence' USING ERRCODE='23514'; END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_guard_cancel BEFORE INSERT OR UPDATE ON deployment_cancel_request
+  FOR EACH ROW EXECUTE FUNCTION guard_infra_record();
+CREATE TRIGGER trg_guard_evidence BEFORE INSERT OR UPDATE ON gateway_evidence
+  FOR EACH ROW EXECUTE FUNCTION guard_infra_record();
+CREATE TRIGGER trg_guard_approval BEFORE INSERT OR UPDATE ON teardown_approval
+  FOR EACH ROW EXECUTE FUNCTION guard_infra_record();
+
 CREATE TABLE pending_preparation (
   tenant_id varchar(3) NOT NULL,
   event_id uuid NOT NULL,
