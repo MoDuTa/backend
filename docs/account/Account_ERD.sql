@@ -1,3 +1,4 @@
+-- D-ACC-67·81·91. 원천별 보관 연수와 검증 판, 자체 만료·요청 종료 결과를 함께 관리한다.
 -- D-ACC-85·86. 신규 이관 자료는 회원가입과 별개로 저장한다. FIRST_LOGIN은 전환 전 자료에만 사용한다.
 -- Account / 861705c + 연동 합의 + 12/21 시민 아이디·본인 대조값·이관 방식 변경(D-ACC-61~71) + 12/22 번호 변경 때 이관 건 넘겨받기(D-ACC-72) / PostgreSQL
 -- 87bd811 기준 D-ACC-75~77. Account에서 암호화·검증하고 DB에는 키 자료를 넣지 않는다.
@@ -572,7 +573,7 @@ COMMENT ON COLUMN tenant_followup.applied_no IS '마지막 적용 확정 번호'
 COMMENT ON COLUMN tenant_followup.latest_no IS '예약 포함 최신 번호';
 COMMENT ON COLUMN tenant_followup.is_ready_confirmed IS '준비 전환 확인';
 COMMENT ON COLUMN tenant_followup.ended_at IS '실제 종료 시각';
-COMMENT ON COLUMN tenant_followup.service_opened_at IS '서비스 개시 시각. 첫 활성 적용 확정(EV-TNT-02)의 적용 시각을 한 번만 기록. 이관 첫 로그인 허용과 보관 만료(개시 + 3년)의 기준';
+COMMENT ON COLUMN tenant_followup.service_opened_at IS '서비스 개시 시각. 첫 활성 적용 확정(EV-TNT-02)의 적용 시각을 한 번만 기록. 이관 첫 로그인 허용과 회원별 보관 만료(개시 + 1년 또는 3년)의 기준';
 COMMENT ON COLUMN tenant_followup.pending_work IS '미처리 후속 업무 참조';
 COMMENT ON COLUMN tenant_followup.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_followup.updated_at IS '최종 변경 시각';
@@ -586,6 +587,7 @@ CREATE TABLE migration_check (
   status varchar(32) NOT NULL,
   snapshot_version varchar(40) NOT NULL,
   request_hash varchar(64),
+  is_replay_purged boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pk_migration_check PRIMARY KEY (check_id),
@@ -605,6 +607,7 @@ COMMENT ON COLUMN migration_check.service_name IS '기존 서비스명';
 COMMENT ON COLUMN migration_check.closure_ref IS '종료 확인 정보';
 COMMENT ON COLUMN migration_check.status IS '전체 시스템 검사 상황';
 COMMENT ON COLUMN migration_check.snapshot_version IS 'Integration source_version 원문';
+COMMENT ON COLUMN migration_check.is_replay_purged IS '회원 대조값 파기로 전체 결과 재현 불가. 검사 완료 상태와 다른 원천의 유효성은 유지';
 COMMENT ON COLUMN migration_check.request_hash IS '사전 검사 요청의 HMAC. 원본·목록 파기 후 동일 요청 재확인용. 종전 검사는 NULL';
 COMMENT ON COLUMN migration_check.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_check.updated_at IS '최종 변경 시각';
@@ -625,6 +628,15 @@ CREATE TABLE migration_source (
   phone_cipher bytea,
   name_cipher bytea,
   birth_date_cipher bytea,
+  retention_years integer,
+  retention_final_id varchar(40),
+  retention_previous_id varchar(40),
+  retention_source_version varchar(40),
+  CONSTRAINT ck_migration_source_retention CHECK (
+    num_nonnulls(retention_years,retention_final_id,retention_previous_id,retention_source_version) IN (0,4)
+    AND retention_years IN (1,3) AND retention_final_id<>retention_previous_id
+    AND btrim(retention_final_id)<>'' AND btrim(retention_previous_id)<>''
+    AND btrim(retention_source_version)<>''),
   CONSTRAINT ck_migration_source_phone_cipher CHECK (phone_cipher IS NULL OR (octet_length(phone_cipher)>37 AND substring(phone_cipher from 1 for 1)=decode('01','hex'))),
   CONSTRAINT ck_migration_source_name_cipher CHECK (name_cipher IS NULL OR (octet_length(name_cipher)>37 AND substring(name_cipher from 1 for 1)=decode('01','hex'))),
   CONSTRAINT ck_migration_source_birth_date_cipher CHECK (birth_date_cipher IS NULL OR (octet_length(birth_date_cipher)>37 AND substring(birth_date_cipher from 1 for 1)=decode('01','hex'))),
@@ -638,6 +650,10 @@ CREATE TABLE migration_source (
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON migration_source FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE migration_source IS '원천 회원의 고유 참조 · F-ACC-08, F-ACC-09, F-ACC-23, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43';
+COMMENT ON COLUMN migration_source.retention_years IS '원천 회원별 보관 연수(1 또는 3). 미수신은 NULL, 연결·만료 판정 보류';
+COMMENT ON COLUMN migration_source.retention_final_id IS '보관 기간을 반영한 최신 종료 확정본 이관 번호(finalId)';
+COMMENT ON COLUMN migration_source.retention_previous_id IS '해당 확정본의 직전 이관 번호(previousId). 최초는 마감 명단, 이후는 직전 확정본';
+COMMENT ON COLUMN migration_source.retention_source_version IS '기간 산정에 사용한 종료 확정본 버전. 등록 판과 다를 수 있음, 미수신은 NULL';
 COMMENT ON COLUMN migration_source.birth_date_cipher IS '기관 회원 생년월일 암호문. 미제공·종전 자료·파기 후 NULL';
 COMMENT ON COLUMN migration_source.name_cipher IS '기관 회원 이름 암호문. 미제공·종전 자료·파기 후 NULL';
 COMMENT ON COLUMN migration_source.phone_cipher IS '기관 정규화 전화번호 암호문. 사전 검사·종전 자료·파기 후 NULL';
@@ -756,7 +772,7 @@ CREATE TABLE migration_request (
   CONSTRAINT ck_migration_request_close_type CHECK (
     close_type IS NULL OR (status='CLOSED' AND close_reason IS NOT NULL AND close_reason<>'TENANT_ENDED'
       AND close_type IN ('LINK_CLOSED', 'ACCOUNT_PURGED', 'REQUEST_CLOSED'))),
-  CONSTRAINT ck_migration_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'POST_OPEN_REVOKED', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED')),
+  CONSTRAINT ck_migration_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'POST_OPEN_REVOKED', 'RETENTION_EXPIRED', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED')),
   CONSTRAINT ck_migration_request_first_login CHECK ((first_login_event_id IS NULL OR final_result IS NOT NULL) AND (first_login_completed_at IS NULL OR first_login_event_id IS NOT NULL))
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON migration_request FOR EACH ROW EXECUTE FUNCTION stamp_update();
@@ -784,11 +800,11 @@ COMMENT ON COLUMN migration_request.final_result IS '보류 해제 후에도 돌
 COMMENT ON COLUMN migration_request.original_request_id IS '다른 요청에서 이미 확정된 최초 결과 참조, 정정 전 번호와 구분';
 COMMENT ON COLUMN migration_request.hold_reason IS '현재 보류 사유. 전화번호 단독은 PASS_REQUIRED, 대조 불일치·불가 또는 종전 번호 오류는 별도 보류';
 COMMENT ON COLUMN migration_request.held_at IS '보류 시작 시각. 해제·종료 시 NULL';
-COMMENT ON COLUMN migration_request.close_type IS 'API-ACC-93 최초 종료 유형. 계정 파기 뒤에도 closed_at과 함께 유지한다. 다른 종료와 기존 유형 미상은 NULL(D-ACC-81)';
-COMMENT ON COLUMN migration_request.close_reason IS 'API-ACC-93 종료 요청의 사유(REFUSED·REVOKED·LEGACY_LEFT·POST_OPEN_REVOKED), 또는 지자체 운영 종료 때 첫 로그인 전 계정의 건을 닫은 표시(TENANT_ENDED, D-ACC-73). 그 밖의 종료(탈퇴 확정·보관 만료)는 NULL';
+COMMENT ON COLUMN migration_request.close_type IS 'API-ACC-93과 자체 만료의 최초 종료 유형. 계정 파기 뒤에도 closed_at과 함께 유지한다. 다른 종료와 기존 유형 미상은 NULL(D-ACC-81)';
+COMMENT ON COLUMN migration_request.close_reason IS 'API-ACC-93 종료 요청의 사유(REFUSED·REVOKED·LEGACY_LEFT·POST_OPEN_REVOKED·RETENTION_EXPIRED, 자체 만료 포함), 또는 지자체 운영 종료 때 첫 로그인 전 계정의 건을 닫은 표시(TENANT_ENDED, D-ACC-73). 그 밖의 종료(탈퇴 확정·종전 사유 미상)는 NULL';
 COMMENT ON COLUMN migration_request.first_login_event_id IS '가입·PASS 확인으로 연결하거나 종전 첫 로그인·넘겨받기 때 발행한 EV-ACC-12 번호';
 COMMENT ON COLUMN migration_request.first_login_completed_at IS 'EV-ACC-12 최초 completedAt. 대기 중이거나 처음부터 정상 회원에 연결하면 NULL';
-COMMENT ON COLUMN migration_request.created_at IS '생성 시각';
+COMMENT ON COLUMN migration_request.created_at IS '생성 시각. 원천별 최초 WAITING 요청의 값은 API-ACC-62 firstAcceptedAt으로 유지';
 COMMENT ON COLUMN migration_request.updated_at IS '최종 변경 시각';
 COMMENT ON CONSTRAINT uq_migration_request_area ON migration_request IS 'D 39 · 구현 제안 · 정정·안내 지역 일치';
 COMMENT ON CONSTRAINT uq_migration_request_confirmed ON migration_request IS 'D 41 · 구현 제안 · 동일 원천의 결과만 재사용';
@@ -1044,17 +1060,30 @@ CREATE TABLE migration_agency (
   CONSTRAINT ck_migration_agency_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON migration_agency FOR EACH ROW EXECUTE FUNCTION stamp_update();
-COMMENT ON TABLE migration_agency IS '이관 기관과 보관 만료 시각 · F-ACC-24, F-ACC-29 · D-ACC-39 · D-ACC-42';
+COMMENT ON TABLE migration_agency IS '이관 기관과 최장 보관 기한 · F-ACC-24, F-ACC-29 · D-ACC-39 · D-ACC-42';
 COMMENT ON COLUMN migration_agency.tenant_id IS '원래 지자체';
 COMMENT ON COLUMN migration_agency.legacy_org_id IS '기존 기관';
-COMMENT ON COLUMN migration_agency.retention_until IS '보관 만료 시각. 그 지자체의 서비스 개시 시각 + 3년(D-ACC-67). 개시 전에는 NULL이고 한 번 정하면 바꾸지 않음';
+COMMENT ON COLUMN migration_agency.retention_until IS '기관 최장 기한. 회원별 보관 연수를 대신하지 않는다. 그 지자체의 서비스 개시 시각 + 3년(D-ACC-67). 개시 전에는 NULL이고 한 번 정하면 바꾸지 않음';
 COMMENT ON COLUMN migration_agency.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_agency.updated_at IS '최종 변경 시각';
 
--- D-ACC-67. 개시 전 등록한 기관의 만료 시각은 최초 개시 적용과 같은 거래에서 한 번만 채운다.
+-- 실제 개시 시각을 한국 시각으로 환산해 달력 연수를 더한다. 개시 전·기간 미수신이면 NULL.
+CREATE FUNCTION migration_deadline(opened_at timestamptz, years_to_keep integer)
+RETURNS timestamptz LANGUAGE sql STABLE STRICT AS $$
+  SELECT ((opened_at AT TIME ZONE 'Asia/Seoul') + make_interval(years => years_to_keep))
+         AT TIME ZONE 'Asia/Seoul'
+$$;
+
+CREATE FUNCTION migration_link_allowed(opened_at timestamptz, years_to_keep integer, decision_at timestamptz)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $$
+  SELECT years_to_keep IS NOT NULL AND decision_at IS NOT NULL
+     AND (opened_at IS NULL OR decision_at < migration_deadline(opened_at,years_to_keep))
+$$;
+
+-- D-ACC-67. 개시 전 등록한 기관의 최장 만료 시각은 최초 개시 적용과 같은 거래에서 한 번만 채운다.
 CREATE FUNCTION set_migration_retention() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 BEGIN
-  UPDATE migration_agency SET retention_until=NEW.service_opened_at+interval '3 years'
+  UPDATE migration_agency SET retention_until=migration_deadline(NEW.service_opened_at,3)
   WHERE tenant_id=NEW.tenant_id AND retention_until IS NULL;
   RETURN NEW;
 END $$;
@@ -1127,7 +1156,7 @@ CREATE TABLE migration_receipt (
   CONSTRAINT fk_migration_receipt_source FOREIGN KEY (tenant_id,source_id) REFERENCES migration_source (tenant_id,source_id) ON DELETE RESTRICT,
   CONSTRAINT fk_migration_receipt_check FOREIGN KEY (tenant_id,check_id) REFERENCES migration_check (tenant_id,check_id) ON DELETE RESTRICT,
   CONSTRAINT ck_migration_receipt_closure CHECK (num_nonnulls(close_reason,close_type,closed_at)=0 OR
-    (num_nonnulls(close_reason,close_type,closed_at)=3 AND close_reason IN ('REFUSED','REVOKED','LEGACY_LEFT','POST_OPEN_REVOKED')
+    (num_nonnulls(close_reason,close_type,closed_at)=3 AND close_reason IN ('REFUSED','REVOKED','LEGACY_LEFT','POST_OPEN_REVOKED','RETENTION_EXPIRED')
     AND close_type IN ('REQUEST_CLOSED','LINK_CLOSED','ACCOUNT_PURGED')))
 );
 CREATE INDEX ix_migration_receipt_source ON migration_receipt (tenant_id,source_id);
@@ -1140,9 +1169,19 @@ COMMENT ON COLUMN migration_receipt.check_id IS '최초 요청의 사전 검사 
 COMMENT ON COLUMN migration_receipt.member_ref_hash IS '회원 자료 참조의 SHA-256. 원문 파기 뒤 재확인에 사용';
 COMMENT ON COLUMN migration_receipt.first_result IS '최초 응답 결과. 일시 보류는 재판정 가능';
 COMMENT ON COLUMN migration_receipt.first_reason IS '최초 보류·거절 사유';
-COMMENT ON COLUMN migration_receipt.close_reason IS 'API-ACC-93 최초 종료 사유';
-COMMENT ON COLUMN migration_receipt.close_type IS 'API-ACC-93 최초 종료 유형';
-COMMENT ON COLUMN migration_receipt.closed_at IS 'API-ACC-93 최초 종료 시각';
+COMMENT ON COLUMN migration_receipt.close_reason IS 'API-ACC-93과 자체 만료의 최초 종료 사유';
+COMMENT ON COLUMN migration_receipt.close_type IS 'API-ACC-93과 자체 만료의 최초 종료 유형';
+COMMENT ON COLUMN migration_receipt.closed_at IS 'API-ACC-93과 자체 만료의 최초 종료 시각';
+
+CREATE FUNCTION protect_migration_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.closed_at IS NOT NULL AND (OLD.close_reason,OLD.close_type,OLD.closed_at)
+      IS DISTINCT FROM (NEW.close_reason,NEW.close_type,NEW.closed_at)
+  THEN RAISE EXCEPTION 'immutable receipt closure' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_receipt_closure BEFORE UPDATE ON migration_receipt
+ FOR EACH ROW EXECUTE FUNCTION protect_migration_receipt();
 
 CREATE TABLE first_login_application (
   signup_request_id varchar(40) NOT NULL,
@@ -1371,7 +1410,7 @@ COMMENT ON INDEX ix_used_refresh_expiry IS 'D 34 · 색인 제안 · 만료 정�
 CREATE UNIQUE INDEX uq_withdrawal_attempt_claim ON withdrawal_attempt (withdrawal_id,service) WHERE result='CLAIMED';
 COMMENT ON INDEX uq_withdrawal_attempt_claim IS 'D 25·32 · 부록 B.1 · 동시 선점 방지';
 CREATE INDEX ix_migration_agency_retention ON migration_agency (retention_until);
-COMMENT ON INDEX ix_migration_agency_retention IS 'D 42 · 색인 제안 · 만료 검토';
+COMMENT ON INDEX ix_migration_agency_retention IS 'D 42 · 색인 제안 · 기관 최장 기한 검토';
 CREATE UNIQUE INDEX uq_first_login_application_active ON first_login_application (account_id) WHERE status IN ('IN_PROGRESS','APPROVED');
 COMMENT ON INDEX uq_first_login_application_active IS 'D 40 · 색인 제안 · 회원별 미종료 동의 한 건';
 CREATE UNIQUE INDEX uq_manual_check_open ON manual_check (kind,(coalesce(withdrawal_id,stop_id))) WHERE status='OPEN';
@@ -1385,13 +1424,15 @@ CREATE INDEX ix_outbox_pending ON outbox_event (next_attempt_at) WHERE status='P
 CREATE FUNCTION protect_input() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 BEGIN
   IF TG_TABLE_NAME='migration_agency' THEN
-    -- 보관 만료 시각은 서비스 개시 때 한 번만 정한다.
+    -- 기관 최장 기한은 서비스 개시 때 한 번만 정한다.
     IF OLD.retention_until IS NULL OR NEW.retention_until IS NOT DISTINCT FROM OLD.retention_until THEN RETURN NEW; END IF;
   ELSIF TG_TABLE_NAME='driver_stop_request' THEN
     IF (NEW.driver_id,NEW.tenant_id,NEW.reason,NEW.actor_id,NEW.first_deadline) IS NOT DISTINCT FROM
        (OLD.driver_id,OLD.tenant_id,OLD.reason,OLD.actor_id,OLD.first_deadline) THEN RETURN NEW; END IF;
   ELSIF TG_TABLE_NAME='migration_request' THEN
     -- 종료 건은 대조값을 비울 수 있다(파기). 행은 남겨 같은 원천의 늦은 재반영을 막는다.
+    IF OLD.created_at IS DISTINCT FROM NEW.created_at
+    THEN RAISE EXCEPTION 'immutable registration time' USING ERRCODE='23514'; END IF;
     IF (OLD.check_id,OLD.source_id,OLD.previous_request_id) IS DISTINCT FROM (NEW.check_id,NEW.source_id,NEW.previous_request_id)
        AND NOT (OLD.status='CLOSED' AND NEW.status='CLOSED' AND NEW.check_id IS NULL AND OLD.source_id IS NOT DISTINCT FROM NEW.source_id)
        AND OLD.check_id IS NOT NULL THEN RAISE EXCEPTION 'original request changed' USING ERRCODE='23514'; END IF;
@@ -1493,6 +1534,17 @@ CREATE FUNCTION guard_migration() RETURNS trigger LANGUAGE plpgsql SET search_pa
 DECLARE src migration_source%ROWTYPE; moved boolean := false; prev_owner varchar(40);
 BEGIN
  IF TG_TABLE_NAME='migration_source' THEN
+   -- API-ACC-96: 동일 입력은 그대로 두고 새 판만 반영한다. 종료 뒤에도 마지막 판을 보존한다.
+   IF (OLD.retention_final_id,OLD.retention_previous_id,OLD.retention_source_version,OLD.retention_years) IS DISTINCT FROM
+      (NEW.retention_final_id,NEW.retention_previous_id,NEW.retention_source_version,NEW.retention_years) THEN
+     IF OLD.is_closed OR NEW.is_closed OR NEW.retention_final_id IS NULL
+        OR (OLD.retention_final_id IS NOT NULL AND NEW.retention_previous_id IS DISTINCT FROM OLD.retention_final_id)
+        OR NEW.retention_final_id IN (OLD.retention_final_id,OLD.retention_previous_id)
+        OR NEW.retention_source_version=OLD.retention_source_version
+        OR (OLD.account_id IS NOT NULL AND NOT EXISTS (
+          SELECT FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN'))
+     THEN RAISE EXCEPTION 'invalid retention predecessor' USING ERRCODE='23514'; END IF;
+   END IF;
    IF NEW.is_closed THEN
      NEW.phone_cipher := NULL;
      NEW.name_cipher := NULL;
@@ -1649,7 +1701,7 @@ BEGIN
        JOIN citizen_profile p ON p.account_id=NEW.account_id AND p.phone_key_version=m.phone_key_version AND p.phone_key=m.phone_key
        JOIN account a ON a.account_id=p.account_id
        JOIN migration_check c ON c.check_id=m.check_id AND c.tenant_id=m.tenant_id
-       JOIN migration_agency g ON (g.tenant_id,g.legacy_org_id)=(c.tenant_id,c.legacy_org_id)
+       JOIN tenant_followup f ON f.tenant_id=c.tenant_id
        WHERE m.tenant_id=NEW.tenant_id AND m.check_id=NEW.check_id AND m.source_id=NEW.source_id AND m.result='CLEAR'
          AND c.status='DONE' AND (
            (a.status='ACTIVE' AND (NEW.final_result='LINKED' OR NEW.original_request_id IS NOT NULL)
@@ -1665,7 +1717,8 @@ BEGIN
                     (x.identity_key,x.identity_key_version)<>(m.identity_key,m.identity_key_version))
                  OR (x.birth_date_key IS NOT NULL AND m.birth_date_key IS NOT NULL AND
                     (x.birth_date_key,x.birth_date_key_version)<>(m.birth_date_key,m.birth_date_key_version))))))
-         AND (g.retention_until IS NULL OR g.retention_until>coalesce(NEW.first_login_completed_at,clock_timestamp())) FOR UPDATE OF p,a;
+         AND f.ended_at IS NULL AND migration_link_allowed(f.service_opened_at,src.retention_years,
+               coalesce(NEW.first_login_completed_at,clock_timestamp())) FOR UPDATE OF p,a FOR SHARE OF f;
      IF NOT FOUND THEN RAISE EXCEPTION 'identity match required' USING ERRCODE='23514'; END IF;
    END IF;
    IF NEW.status='REGISTERED' AND EXISTS (SELECT FROM migration_match
@@ -1696,6 +1749,7 @@ CREATE TRIGGER trg_request_owner BEFORE INSERT OR UPDATE ON migration_request FO
 CREATE FUNCTION guard_migration_login() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 DECLARE
  owner_joined_at timestamptz;
+ waiting boolean := TG_OP='UPDATE' AND OLD.status='WAITING';
  handoff boolean := TG_OP='UPDATE' AND OLD.status='REGISTERED' AND NEW.status='REGISTERED'
                     AND OLD.account_id IS DISTINCT FROM NEW.account_id;
 BEGIN
@@ -1708,8 +1762,8 @@ BEGIN
    THEN RAISE EXCEPTION 'closed migration' USING ERRCODE='23514'; END IF;
    RETURN NEW;
  END IF;
- -- 이전 판에서 이미 닫힌 건은 위에서 보존한다. 신규 API-ACC-93 종료만 유형을 요구한다.
- IF NEW.close_reason IN ('REFUSED','REVOKED','LEGACY_LEFT','POST_OPEN_REVOKED') THEN
+ -- 이전 판에서 이미 닫힌 건은 위에서 보존한다. 자체 만료와 신규 API-ACC-93 종료에 유형을 요구한다.
+ IF NEW.close_reason IN ('REFUSED','REVOKED','LEGACY_LEFT','POST_OPEN_REVOKED','RETENTION_EXPIRED') THEN
    IF NEW.close_type IS NULL OR (NEW.close_type='REQUEST_CLOSED')<>(NEW.account_id IS NULL)
       OR (NEW.close_reason='POST_OPEN_REVOKED' AND NEW.close_type='REQUEST_CLOSED' AND OLD.status NOT IN ('WAITING','HELD'))
    THEN RAISE EXCEPTION 'invalid migration closure type' USING ERRCODE='23514'; END IF;
@@ -1736,20 +1790,31 @@ BEGIN
                   WHERE p.account_id=NEW.account_id AND (migration_identity_result(p,m)='MATCH'
                     OR (NEW.pass_receipt_id IS NOT NULL AND migration_identity_result(p,m)='PASS_REQUIRED')))
    THEN RAISE EXCEPTION 'completion requires identity match' USING ERRCODE='23514'; END IF;
-   IF NOT handoff AND NEW.pass_receipt_id IS NULL AND NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
-   THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
-   -- 계정 활성화와 별개로 이 요청의 기관 기한을 확인한다. 개시 전에는 기한이 없다.
-   PERFORM 1 FROM migration_scope s
-     JOIN migration_agency g USING(tenant_id,legacy_org_id)
+   IF waiting THEN
+     -- P5. 가입 시각과 같더라도 이번 연결 거래에서 확정한 시각인지 확인한다.
+     IF owner_joined_at IS NULL OR OLD.account_id IS NOT NULL OR NEW.pass_receipt_id IS NOT NULL
+        OR NEW.first_login_completed_at<greatest(owner_joined_at,OLD.created_at,transaction_timestamp())
+        OR NEW.first_login_completed_at>clock_timestamp()
+     THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
+   ELSIF TG_OP='UPDATE' AND OLD.status='HELD' AND OLD.hold_reason='SOURCE_UNAVAILABLE' THEN
+     -- 가입 당시 원천 확인 장애만 당시 보류 시각과 일치하는 가입 확정 시각으로 복구한다.
+     IF OLD.held_at IS DISTINCT FROM owner_joined_at OR NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
+     THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
+   ELSIF NOT handoff AND NEW.pass_receipt_id IS NULL AND NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
+   THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514';
+   END IF;
+   -- 계정 활성화와 별개로 원천 회원의 기간 수신과 기한을 확인한다.
+   PERFORM 1 FROM migration_source m
      JOIN tenant_followup f USING(tenant_id)
-     WHERE s.tenant_id=NEW.tenant_id AND s.migration_id=NEW.migration_id
-       AND f.ended_at IS NULL
-       AND (NEW.first_login_completed_at<g.retention_until
-            OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
-     FOR SHARE OF g,f;
+     WHERE m.tenant_id=NEW.tenant_id AND m.source_id=NEW.source_id AND NOT m.is_closed
+       -- 같은 거래가 만료 전에 시작해도 기간을 반영한 원천의 갱신 시각보다 앞설 수 없다.
+       AND (NOT waiting OR NEW.first_login_completed_at>=m.updated_at)
+       AND f.ended_at IS NULL AND migration_link_allowed(f.service_opened_at,m.retention_years,
+             NEW.first_login_completed_at)
+     FOR SHARE OF m,f;
    IF NOT FOUND THEN RAISE EXCEPTION 'ineligible migration completion' USING ERRCODE='23514'; END IF;
  END IF;
- IF NEW.close_reason='POST_OPEN_REVOKED' THEN
+ IF NEW.close_reason IN ('POST_OPEN_REVOKED','RETENTION_EXPIRED') THEN
    IF TG_OP<>'UPDATE' OR OLD.status NOT IN ('REGISTERED','WAITING','HELD') OR NEW.status<>'CLOSED'
       OR OLD.first_login_event_id IS NOT NULL OR NEW.first_login_event_id IS NOT NULL
    THEN RAISE EXCEPTION 'expected pending registration' USING ERRCODE='23514'; END IF;
@@ -1757,14 +1822,68 @@ BEGIN
      PERFORM 1 FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN' FOR UPDATE;
      IF NOT FOUND THEN RAISE EXCEPTION 'not pending first login' USING ERRCODE='23514'; END IF;
    END IF;
-   PERFORM 1 FROM tenant_followup WHERE tenant_id=OLD.tenant_id
-     AND service_opened_at IS NOT NULL AND ended_at IS NULL FOR SHARE;
-   IF NOT FOUND THEN RAISE EXCEPTION 'expected opened tenant' USING ERRCODE='23514'; END IF;
+   IF NEW.close_reason='POST_OPEN_REVOKED' THEN
+     PERFORM 1 FROM tenant_followup WHERE tenant_id=OLD.tenant_id
+       AND service_opened_at IS NOT NULL AND ended_at IS NULL FOR SHARE;
+     IF NOT FOUND THEN RAISE EXCEPTION 'expected opened tenant' USING ERRCODE='23514'; END IF;
+   ELSE
+     -- 운영 종료 후 안내 명단 검증이 지연돼도 실제 개시부터 계산한 회원별 기한은 연장하지 않는다.
+     IF NEW.closed_at>clock_timestamp() OR NEW.source_id IS DISTINCT FROM OLD.source_id
+        OR NEW.account_id IS DISTINCT FROM OLD.account_id
+     THEN RAISE EXCEPTION 'invalid expiry closure' USING ERRCODE='23514'; END IF;
+     PERFORM 1 FROM migration_source m JOIN tenant_followup f USING(tenant_id)
+       WHERE m.tenant_id=OLD.tenant_id AND m.source_id=OLD.source_id
+         AND f.service_opened_at IS NOT NULL AND NEW.closed_at>=migration_deadline(f.service_opened_at,m.retention_years)
+       FOR SHARE OF m,f;
+     IF NOT FOUND THEN RAISE EXCEPTION 'retention not expired' USING ERRCODE='23514'; END IF;
+   END IF;
  END IF;
  RETURN NEW;
 END $$;
 CREATE TRIGGER trg_migration_login BEFORE INSERT OR UPDATE ON migration_request
  FOR EACH ROW EXECUTE FUNCTION guard_migration_login();
+
+-- F-ACC-29 A1·F-ACC-24. 원천 잠금 아래 최초·중복 종료 결과를 남긴 뒤 회원별 비교값을 지운다.
+-- S3 파일 파기와 달리 회원별 대조 행을 지운 판은 API-ACC-61 전체 결과를 재현할 수 없다.
+CREATE FUNCTION mark_migration_replay_purged() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  UPDATE migration_check c SET is_replay_purged=true
+    WHERE NOT c.is_replay_purged AND EXISTS (
+      SELECT FROM removed_matches m WHERE m.tenant_id=c.tenant_id AND m.check_id=c.check_id);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER trg_migration_replay_purged AFTER DELETE ON migration_match
+  REFERENCING OLD TABLE AS removed_matches FOR EACH STATEMENT EXECUTE FUNCTION mark_migration_replay_purged();
+
+CREATE FUNCTION purge_unlinked_migration() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM migration_source s
+    WHERE s.tenant_id=NEW.tenant_id AND s.source_id=NEW.source_id AND s.is_closed
+      AND (s.account_id IS NULL OR EXISTS (
+        SELECT FROM account a WHERE a.account_id=s.account_id AND a.status='FIRST_LOGIN'))
+    FOR UPDATE OF s;
+  IF NOT FOUND OR EXISTS (
+    SELECT FROM migration_request r WHERE r.tenant_id=NEW.tenant_id AND r.source_id=NEW.source_id
+      AND (r.status<>'CLOSED' OR r.first_login_event_id IS NOT NULL))
+    OR EXISTS (SELECT FROM migration_receipt h WHERE h.tenant_id=NEW.tenant_id
+      AND h.source_id=NEW.source_id AND h.closed_at IS NULL)
+  THEN RETURN NEW; END IF;
+
+  -- 종료 결과는 보존한다. 검사 판을 참조하는 외래 키부터 해제한다.
+  UPDATE migration_request SET check_id=NULL,input_hash=NULL
+    WHERE tenant_id=NEW.tenant_id AND source_id=NEW.source_id AND status='CLOSED'
+      AND (check_id IS NOT NULL OR input_hash IS NOT NULL);
+  UPDATE migration_source SET legacy_member_cipher=NULL
+    WHERE tenant_id=NEW.tenant_id AND source_id=NEW.source_id AND legacy_member_cipher IS NOT NULL;
+  DELETE FROM migration_match WHERE tenant_id=NEW.tenant_id AND source_id=NEW.source_id;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_purge_closed_request AFTER UPDATE OF closed_at ON migration_request
+  FOR EACH ROW WHEN (OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL AND NEW.close_type IS NOT NULL)
+  EXECUTE FUNCTION purge_unlinked_migration();
+CREATE TRIGGER trg_purge_closed_receipt AFTER UPDATE OF closed_at ON migration_receipt
+  FOR EACH ROW WHEN (OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL)
+  EXECUTE FUNCTION purge_unlinked_migration();
 
 CREATE FUNCTION guard_first_login_exit() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 BEGIN
@@ -1788,11 +1907,10 @@ BEGIN
  END IF;
  IF NEW.status='ACTIVE' AND NOT EXISTS (
    SELECT FROM migration_request r JOIN tenant_followup f USING(tenant_id)
-   JOIN migration_scope s USING(tenant_id,migration_id)
-   JOIN migration_agency g USING(tenant_id,legacy_org_id)
+   JOIN migration_source m USING(tenant_id,source_id)
    WHERE r.account_id=OLD.account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
      AND f.service_opened_at<=NEW.joined_at AND f.ended_at IS NULL
-     AND NEW.joined_at<g.retention_until)
+     AND migration_link_allowed(f.service_opened_at,m.retention_years,NEW.joined_at))
  THEN RAISE EXCEPTION 'no eligible first login registration' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $$;
@@ -2030,11 +2148,11 @@ END $$;
 
 -- API-ACC-21. 기관 승인된 안내만 별도로 등록한다. 철회 시 해당 안내 행을 즉시 제거한다.
 CREATE VIEW visible_migration_notice AS
-SELECT r.account_id,g.org_name,g.reason,g.ended_at,g.contact,least(g.expires_at,a.retention_until) AS expires_at
+SELECT r.account_id,g.org_name,g.reason,g.ended_at,g.contact,least(g.expires_at,migration_deadline(f.service_opened_at,src.retention_years)) AS expires_at
 FROM migration_scope s JOIN guidance_member m USING(tenant_id,migration_id)
 JOIN migration_request r USING(tenant_id,migration_id,request_id)
 JOIN migration_guidance g ON g.request_id=r.request_id AND g.tenant_id=s.tenant_id AND g.legacy_org_id=s.legacy_org_id
-JOIN migration_agency a ON a.tenant_id=s.tenant_id AND a.legacy_org_id=s.legacy_org_id
+JOIN migration_source src ON src.tenant_id=r.tenant_id AND src.source_id=r.source_id
 JOIN tenant_followup f ON f.tenant_id=s.tenant_id AND f.applied_no=s.end_applied_no AND f.ended_at=g.ended_at
 JOIN account c ON c.account_id=r.account_id
 WHERE s.list_status='VERIFIED' AND r.hold_reason IS NULL AND (r.status='REGISTERED' OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED')) AND c.status<>'WITHDRAWN'
@@ -2043,6 +2161,7 @@ WHERE s.list_status='VERIFIED' AND r.hold_reason IS NULL AND (r.status='REGISTER
     SELECT FROM citizen_profile p JOIN migration_match mm ON mm.tenant_id=r.tenant_id
       AND mm.check_id=r.check_id AND mm.source_id=r.source_id
     WHERE p.account_id=r.account_id AND migration_identity_result(p,mm)='MATCH'))
-  AND statement_timestamp()<g.expires_at AND (a.retention_until IS NULL OR statement_timestamp()<a.retention_until);
+  AND statement_timestamp()<g.expires_at
+  AND migration_link_allowed(f.service_opened_at,src.retention_years,statement_timestamp());
 
 RESET search_path;
