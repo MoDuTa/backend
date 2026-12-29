@@ -526,6 +526,7 @@ COMMENT ON COLUMN member_origin.updated_at IS '마지막 변경 시각';
 
 -- 3.15  한 자료 판의 원천 회원 한 명과 처리 상태
 CREATE TABLE migration_member (
+    retention_years smallint CHECK (retention_years IN (1,3)),
     member_id                           varchar(40) NOT NULL,
     migration_id                        varchar(40) NOT NULL,
     origin_id                           varchar(40) NOT NULL,
@@ -609,6 +610,9 @@ COMMENT ON COLUMN migration_item.updated_at IS '마지막 변경 시각';
 
 -- 3.18  계정 등록·권리 저장·정정의 회원별 또는 항목별 요청과 최초 결과
 CREATE TABLE transfer_request (
+    account_check_until timestamptz,
+    waiting_checked_at timestamptz,
+    CONSTRAINT ck_account_check_target CHECK (purpose='ACCOUNT' OR (account_check_until IS NULL AND waiting_checked_at IS NULL)),
     request_id                          varchar(40) NOT NULL,
     member_id                           varchar(40) NOT NULL,
     origin_id                           varchar(40) NOT NULL,
@@ -695,7 +699,7 @@ COMMENT ON COLUMN temporary_record.raw_balance IS '지갑 금액의 정밀도·�
 COMMENT ON COLUMN temporary_record.normalized_data IS '대조용 변환값. 비밀번호·전화번호·이름·생년월일 원문 제외 [F-ITG-08·09·10·11·15]';
 COMMENT ON COLUMN temporary_record.request_data IS '해당 회원·항목의 고정 요청값. 일괄 전송 전체를 보관하지 않음 [F-ITG-09·10·11·15]';
 COMMENT ON COLUMN temporary_record.response_data IS '대조 전의 항목별 상세 응답 [F-ITG-09·10·11·12·15]';
-COMMENT ON COLUMN temporary_record.expires_at IS '보관 기한(최초 개시 + 3년, 설계 가정). 개시 전 NULL. 파기 전 확인·기한 후 처리(D-ITG-51·58)에도 이 기준 시각은 유지 [F-ITG-07~11·15]';
+COMMENT ON COLUMN temporary_record.expires_at IS '자료별 보관 기한(D-ITG-51). 개시 전 NULL. 파기 전 확인·기한 후 처리(D-ITG-51·58)에도 이 기준 시각은 유지 [F-ITG-07~11·15]';
 COMMENT ON COLUMN temporary_record.created_at IS '최초 생성 시각';
 COMMENT ON COLUMN temporary_record.updated_at IS '마지막 변경 시각';
 
@@ -1591,7 +1595,7 @@ ALTER TABLE transfer_request
         (purpose = 'MEMBER_CLOSE' AND close_reason IS NOT NULL AND (close_type IS NULL OR status = 'STORED'))
         OR (purpose <> 'MEMBER_CLOSE' AND close_reason IS NULL AND close_type IS NULL)
     ),
-    ADD CONSTRAINT ck_transfer_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'POST_OPEN_REVOKED')),
+    ADD CONSTRAINT ck_transfer_request_close_reason CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'POST_OPEN_REVOKED', 'RETENTION_EXPIRED')),
     ADD CONSTRAINT ck_transfer_request_close_type CHECK (close_type IN ('ACCOUNT_PURGED', 'LINK_CLOSED', 'REQUEST_CLOSED')),
     ADD CONSTRAINT ck_tr_previous CHECK (previous_id <> request_id),
     ADD CONSTRAINT ck_tr_account CHECK (
@@ -2127,6 +2131,44 @@ CREATE TRIGGER trg_final_scope BEFORE INSERT OR UPDATE OF phase, status, legacy_
     FOR EACH ROW EXECUTE FUNCTION guard_final_scope();
 
 -- 마감 명단과 확정본의 회원 행은 모두 이관 대상이다. 입력이 잘못된 행은 파일·행 번호로 보류하고 회원 기록에 넣지 않는다.
+CREATE FUNCTION member_deadline(origin_key text, opened timestamptz) RETURNS timestamptz
+LANGUAGE sql STABLE SET search_path = pg_catalog, r001_integration, pg_temp AS $deadline$
+ SELECT opened + make_interval(years => coalesce(max(m.retention_years),3)::int)
+ FROM migration_member m JOIN migration b USING(migration_id)
+ WHERE m.origin_id=origin_key AND b.phase='FINAL' AND b.is_current AND b.status='VERIFIED' AND b.revoked_at IS NULL;
+$deadline$;
+
+CREATE FUNCTION refresh_retention() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, r001_integration, pg_temp AS $retention$
+DECLARE opened timestamptz;
+BEGIN
+ SELECT service_opened_at INTO opened FROM tenant_state WHERE singleton_id=1;
+ IF TG_TABLE_NAME='migration' THEN
+ UPDATE migration_member m SET retention_years=CASE WHEN EXISTS(
+ SELECT FROM migration_item i JOIN item_origin a USING(item_id)
+ LEFT JOIN temporary_record r USING(import_item_id)
+ WHERE i.member_id=m.member_id AND i.status NOT IN ('ENDED','EXCLUDED') AND
+ (a.kind IN ('PAYMENT','WALLET') OR (a.kind='PASS' AND r.normalized_data->>'used'='false'
+ AND nullif(r.normalized_data->>'expiresAt','') IS NULL))) THEN 3 ELSE 1 END
+ WHERE m.migration_id=NEW.migration_id AND m.retention_years IS NULL;
+ END IF;
+ UPDATE temporary_record r SET expires_at=CASE
+ WHEN f.kind='PASS' AND nullif(r.normalized_data->>'expiresAt','') IS NOT NULL THEN (r.normalized_data->>'expiresAt')::timestamptz
+ WHEN f.kind='RENTAL' THEN opened + interval '1 year'
+ WHEN f.kind IN ('PAYMENT','WALLET','PASS') THEN opened + interval '3 years'
+ ELSE member_deadline(m.origin_id,opened) END
+ FROM migration_file f,migration_member m
+ WHERE r.file_id=f.file_id AND r.member_id=m.member_id AND m.status NOT IN ('COMPLETED','ENDED')
+ AND (r.expires_at IS NULL OR f.kind='MEMBER');
+ RETURN NEW;
+END;
+$retention$;
+CREATE TRIGGER set_retention_final AFTER UPDATE OF is_current,status ON migration
+ FOR EACH ROW WHEN (NEW.phase='FINAL' AND NEW.is_current AND NEW.status='VERIFIED' AND NEW.revoked_at IS NULL)
+ EXECUTE FUNCTION refresh_retention();
+CREATE TRIGGER set_retention_open AFTER INSERT OR UPDATE OF service_opened_at ON tenant_state
+ FOR EACH ROW WHEN (NEW.service_opened_at IS NOT NULL) EXECUTE FUNCTION refresh_retention();
+
 CREATE FUNCTION guard_member_basis() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, r001_integration, pg_temp AS $basis$
 DECLARE
@@ -2147,7 +2189,7 @@ BEGIN
     -- D-ITG-51. 만료 전 응답이나 전날의 미확정 결과로는 파기할 수 없다.
     IF NEW.end_reason = 'RETENTION_EXPIRED'
        AND (TG_OP = 'INSERT' OR OLD.end_reason IS DISTINCT FROM 'RETENTION_EXPIRED') THEN
-        SELECT service_opened_at + interval '3 years' INTO expires_at
+        SELECT member_deadline(NEW.origin_id,service_opened_at) INTO expires_at
             FROM tenant_state WHERE singleton_id = 1 FOR SHARE;
         SELECT * INTO owner FROM member_origin WHERE origin_id = NEW.origin_id FOR SHARE;
         IF NOT FOUND OR expires_at IS NULL OR owner.purge_login_verified IS NOT TRUE
@@ -2221,7 +2263,7 @@ BEGIN
     END IF;
     -- 30일(안) 후속 처리는 권리 자료에만 적용한다. 종료 요청은 별도다.
     IF NEW.purpose = 'ACCOUNT' AND opened IS NOT NULL
-       AND statement_timestamp() >= opened + interval '3 years' THEN
+       AND statement_timestamp() >= member_deadline(m.origin_id,opened) THEN
         RAISE EXCEPTION '보관 기한부터 계정 신규 등록·정정·재시도는 허용되지 않습니다.' USING ERRCODE = '23514';
     END IF;
     -- 원천 행 잠금으로 정정 요청과 소유자 변경을 직렬화한다.
@@ -2265,10 +2307,10 @@ BEGIN
     IF NEW.purpose NOT IN ('ACCOUNT', 'MEMBER_CLOSE') THEN
         IF operation_status IS DISTINCT FROM 'ACTIVE' OR opened IS NULL
            OR owner.user_id IS NULL OR owner.is_first_login_pending IS DISTINCT FROM FALSE
-           OR (statement_timestamp() >= opened + interval '3 years' AND (
-               statement_timestamp() >= opened + interval '3 years 30 days'
+           OR (statement_timestamp() >= member_deadline(m.origin_id,opened) AND (
+               statement_timestamp() >= member_deadline(m.origin_id,opened) + interval '30 days'
                OR (owner.first_login_completed_at IS NOT NULL
-                   AND owner.first_login_completed_at >= opened + interval '3 years')
+                   AND owner.first_login_completed_at >= member_deadline(m.origin_id,opened))
                OR (owner.first_login_completed_at IS NULL AND (
                    owner.first_login_source IS NOT NULL
                    OR ((owner.was_first_login_pending
@@ -2282,7 +2324,7 @@ BEGIN
                              AND original.purpose = 'ACCOUNT' AND original.status = 'STORED'
                            WHERE fixed.origin_id = m.origin_id AND fixed.purpose = 'ACCOUNT'
                              AND fixed.status = 'STORED' AND fixed.account_result IN ('CREATED', 'LINKED')
-                             AND fixed.responded_at < opened + interval '3 years'
+                             AND fixed.responded_at < member_deadline(m.origin_id,opened)
                        ))))
            )) THEN
             RAISE EXCEPTION '권리 자료는 ACTIVE·첫 로그인 완료·기한 또는 기한 후 30일(안) 조건을 충족해야 합니다.' USING ERRCODE = '23514';
@@ -2452,3 +2494,11 @@ CREATE INDEX ix_asset_notice_pending ON exception_case (notice_expires_at)
     AND resolved_at IS NULL AND registration_allowed_at IS NULL;
 
 COMMIT;
+
+ALTER TABLE transfer_request
+ ADD COLUMN waiting_retry_at timestamptz,
+ ADD COLUMN waiting_retry_hash varchar(64),
+ ADD COLUMN waiting_retry_count integer NOT NULL DEFAULT 0,
+ ADD COLUMN account_received_at timestamptz,
+ ADD CONSTRAINT ck_waiting_retry CHECK (waiting_retry_count>=0 AND ((waiting_retry_at IS NULL AND waiting_retry_hash IS NULL AND waiting_retry_count=0) OR (purpose='ACCOUNT' AND waiting_retry_at IS NOT NULL AND waiting_retry_hash IS NOT NULL AND waiting_retry_count>0)));
+CREATE INDEX ix_waiting_retry ON transfer_request(waiting_retry_at) WHERE waiting_retry_at IS NOT NULL;
