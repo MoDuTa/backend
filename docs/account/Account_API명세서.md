@@ -4851,7 +4851,7 @@ Content-Type: application/json
 - POST `/internal/account/migrations/handovers` · F-ACC-29 이관 회원 일괄 등록(P2 운영 종료 후 중앙 인수) · D-ACC-49, 공통 설계 10.4
 - 호출: 지역 integration(Integration F-ITG-11 철거 전 결과 확인). 운영 종료가 확정된 뒤, 이미 보냈지만 결과를 확인하지 못한 계정 등록 건의 근거만 넘긴다. 전화번호·원문·상세 응답은 받지 않는다. 무응답·증빙 누락·충돌·알 수 없는 결과는 인수 미확인으로 남기고 integration이 같은 본문으로 다시 보낸다. 계정 요청 번호 유일 제약이라 다시 받아도 같은 답이다.
 - account는 원래 지자체·기관의 이관 기록에서 계정 요청 번호에 연결해 둔 원천 회원 참조를 대조해 인수 시점의 저장 결과와 종료 여부를 고정해 답한다. 새 계정 생성·연결·후속 전송을 하지 않는다. 기록이 없거나 불명·처리 중·참조 불일치면 미확정으로 받아 중앙에서 추적한다. 이용권·대여·마일리지의 저장 결과 조회와는 별개다.
-- 요청당 1~100건, 미확정 사유 3종과 가입 대기를 포함한 저장 결과 7종을 사용한다(D-ACC-49). 요청 번호별로 `isTakenOver=true`와 `handoverRef`·`receivedAt`을 함께 확인한다. `storedResult=NONE`이어도 인수는 완료될 수 있다. 계정 등록 성공이나 이관 완료를 뜻하지 않는다. 동일 요청 재전송에는 최초 인수 증빙과 당시 저장 결과를 반환한다.
+- 요청당 1~100건, 미확정 사유 3종과 가입 대기를 포함한 저장 결과 7종을 사용한다(D-ACC-49). 요청 번호별로 `isTakenOver=true`와 `handoverRef`·`receivedAt`을 함께 확인한다. `storedResult=NONE`이어도 인수는 완료될 수 있다. 계정 등록 성공이나 이관 완료를 뜻하지 않는다. 동일 요청 재전송에는 최초 인수 증빙과 당시 저장 결과를 반환한다. 접수 기록만 있는 중복 요청은 같은 원천·검사 판의 원 등록 결과를 인수 시점에 고정한다. 원천 대조가 어긋나면 연결 성공으로 답하지 않고 미확정으로 추적한다.
 - tenant의 검증은 [API-ACC-77](#api-acc-77), 미완료 회원 안내는 [API-ACC-78](#api-acc-78)로 분리한다. API-ACC-21의 개인 안내는 최신 명단 미검증·기한 도달·철회·탈퇴 확정 시 앱에 남은 안내까지 숨긴다. 철거·재전송으로 연장하지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -4876,6 +4876,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 빈 목록, 필수값 누락·형식 오류, 같은 묶음의 계정 요청 번호 중복 | F-ACC-29 P2 |
 | 400 | ACC_BATCH_LIMIT_EXCEEDED | 인계 대상 100건 초과 | F-ACC-29 P2 |
 | 409 | ACC_TENANT_NOT_ENDED | 그 지자체의 운영 종료가 반영되지 않음. 운영 중에는 API-ACC-62의 재요청을 씀 | F-ACC-29 P2 |
 | 409 | ACC_MIGRATION_SCOPE_MISMATCH | 지자체·기관·이관 번호가 이관 기록과 다름 | F-ACC-29 P2 |
@@ -5957,7 +5958,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_CODE_NOT_VERIFIED | 400 | 인증 근거를 확인할 수 없습니다. API-ACC-90은 ‘일치하는 계정이 없습니다.’로 안내 | API-ACC-14·80~84·86~88·90·91 · 아이디 찾기 API-ACC-90은 F-ACC-36 E2 | 다시 확인 |
 | ACC_CONSENT_REQUIRED | 400 | 탈퇴 동의와 소멸 동의가 필요합니다. | API-ACC-26 · F-ACC-09 E1 | 고친 뒤 |
 | ACC_INVALID_CURSOR | 400 | 목록을 처음부터 다시 조회해 주세요. | API-ACC-64 · 커서 검증 | 처음부터 |
-| ACC_INVALID_REQUEST | 400 | 입력값을 확인해 주세요. | API-ACC-03·15·19·26·28·34·44·46·55·64·66·71·80~84·86~88·94·95 · 입력 검증, F-ACC-09·10 E4(안), F-ACC-30 E7, F-ACC-18 E1 | 고친 뒤 |
+| ACC_INVALID_REQUEST | 400 | 입력값을 확인해 주세요. | API-ACC-03·15·19·26·28·34·44·46·55·63·64·66·71·80~84·86~88·94·95 · 입력 검증, F-ACC-09·10 E4(안), F-ACC-30 E7, F-ACC-18 E1 | 고친 뒤 |
 | ACC_LOOKUP_LIMIT_EXCEEDED | 400 | 한 번에 조회할 수 있는 수를 넘었습니다. | API-ACC-42 · F-ACC-21 E1 | 나눠서 |
 | ACC_MANAGER_NAME_INVALID | 400 | 담당자 이름을 확인해 주세요. | API-ACC-55 · F-ACC-18 E1 | 고친 뒤 |
 | ACC_PASSWORD_MISMATCH | 400 | 현재 비밀번호가 맞지 않습니다. | API-ACC-20·26·95 · F-ACC-07 E1, F-ACC-09 E1, F-ACC-27 E7 | 가능 |

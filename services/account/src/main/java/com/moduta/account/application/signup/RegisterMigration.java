@@ -138,6 +138,7 @@ public class RegisterMigration {
         }
         // 원문 읽기는 트랜잭션 밖에서 끝내고, 묶음 응답에는 기존 회원번호를 저장하지 않는다.
         var response = idem.execute("API-ACC-62", key, c, () -> {
+            lockRequestIds(jdbc, ids);
             var byId = new HashMap<String, Outcome>();
             inputs.stream()
                     .sorted(Comparator.comparing(Input::lockKey, Comparator.nullsFirst(Comparator.naturalOrder()))
@@ -169,6 +170,16 @@ public class RegisterMigration {
                     : IdempotentResponse.confirmed(200, result);
         });
         return json.convertValue(response.body(), Result.class);
+    }
+
+    // API-ACC-62·63은 같은 전국 요청 번호를 서로 다른 표에 먼저 기록할 수 있다.
+    // 원천을 잠그기 전에 두 경로 모두 같은 순서로 선점하고, 다음 문장에서 상대의 커밋을 확인한다.
+    static void lockRequestIds(JdbcClient jdbc, Collection<String> ids) {
+        jdbc.sql("""
+            SELECT pg_advisory_xact_lock(2963,k)
+            FROM (SELECT DISTINCT hashtext(id) k FROM unnest(ARRAY[:ids]::text[]) AS t(id)) keys
+            ORDER BY k
+            """).param("ids", ids).query().listOfRows();
     }
 
     private Input load(String tenant, Command c, Member x) {
