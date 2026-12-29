@@ -363,6 +363,35 @@ class ReflectTenantSyncTest {
                 .isEqualTo(2L);
     }
 
+    @Test
+    @DisplayName("F-STT-03 3단계: PAUSED 이후 늦게 도착한 ACTIVE 이벤트도 현재 상태를 되돌리지 않고 목록 포함(is_listed)을 켠다")
+    void marksListedWhenLateActiveArrivesAfterHigherAppliedStatus() {
+        when(tenantHistoryPort.fetchStatusHistories("006", 0L)).thenReturn(Optional.empty());
+
+        // PAUSED(appliedNo=4)가 먼저 도착 -> current_status=PAUSED, is_listed=false
+        reflectTenantStatusChanged.execute(applyCmd("006", 4, 3, TenantStatus.PAUSED, "2026-12-10T01:00:00Z"));
+        assertThat(jdbc.sql("SELECT is_listed FROM tenant_snapshot WHERE tenant_id = '006'")
+                        .query(Boolean.class)
+                        .single())
+                .isFalse();
+
+        // 뒤늦게 ACTIVE(appliedNo=3) 도착 -> 현재 상태(PAUSED, 4)는 유지하면서 is_listed=true 반영
+        reflectTenantStatusChanged.execute(applyCmd("006", 3, 2, TenantStatus.ACTIVE, "2026-12-05T01:00:00Z"));
+
+        assertThat(jdbc.sql("SELECT current_status FROM tenant_snapshot WHERE tenant_id = '006'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PAUSED");
+        assertThat(jdbc.sql("SELECT applied_no FROM tenant_snapshot WHERE tenant_id = '006'")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(4L);
+        assertThat(jdbc.sql("SELECT is_listed FROM tenant_snapshot WHERE tenant_id = '006'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+    }
+
     private static ReflectTenantStatusChangedCommand applyCmd(
             String tenantId, long appliedNo, long prevAppliedNo, TenantStatus status, String isoInstant) {
         return ReflectTenantStatusChangedCommand.builder()

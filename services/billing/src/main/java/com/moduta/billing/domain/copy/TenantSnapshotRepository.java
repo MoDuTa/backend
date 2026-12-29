@@ -9,6 +9,10 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,9 +32,28 @@ public class TenantSnapshotRepository {
                 .update();
         return jdbc.sql("SELECT * FROM tenant_snapshot WHERE tenant_id = ? FOR UPDATE")
                 .param(tenantId)
-                .query((rs, row) ->
-                        new TenantStatusCopy<>(rs.getLong("latest_change_no"), applied(rs), reservation(rs)))
+                .query((rs, row) -> status(rs))
                 .single();
+    }
+
+    /** 판정에 쓸 사본. 잠그지 않으므로 바꾸는 쪽은 {@link #lockStatus}를 쓴다. */
+    public Optional<TenantSnapshot> find(String tenantId) {
+        return findAll(Set.of(tenantId)).stream().findFirst();
+    }
+
+    /** 커밋할 때까지 다른 쪽이 바꾸지 못하게 잡고 읽는다. 읽는 쪽끼리는 기다리지 않는다. */
+    public Optional<TenantSnapshot> findForShare(String tenantId) {
+        return jdbc.sql("SELECT * FROM tenant_snapshot WHERE tenant_id = ? FOR SHARE")
+                .param(tenantId)
+                .query((rs, row) -> snapshot(rs))
+                .optional();
+    }
+
+    public List<TenantSnapshot> findAll(Collection<String> tenantIds) {
+        return jdbc.sql("SELECT * FROM tenant_snapshot WHERE tenant_id = ANY(:tenantIds)")
+                .param("tenantIds", tenantIds.toArray(String[]::new))
+                .query((rs, row) -> snapshot(rs))
+                .list();
     }
 
     public void saveStatus(String tenantId, TenantStatusCopy<Boolean> copy) {
@@ -75,6 +98,14 @@ public class TenantSnapshotRepository {
                 .param("name", name.name())
                 .param("infoChangeNo", name.infoChangeNo())
                 .update();
+    }
+
+    private static TenantSnapshot snapshot(ResultSet rs) throws SQLException {
+        return new TenantSnapshot(rs.getString("tenant_id"), rs.getString("tenant_name"), status(rs));
+    }
+
+    private static TenantStatusCopy<Boolean> status(ResultSet rs) throws SQLException {
+        return new TenantStatusCopy<>(rs.getLong("latest_change_no"), applied(rs), reservation(rs));
     }
 
     private static @Nullable AppliedTenantStatus<Boolean> applied(ResultSet rs) throws SQLException {

@@ -2,9 +2,9 @@
 
 > [공통 규격](../공통_API·DB규격.md) 1~6장과 8장을 적용한다. 지자체 상태를 주고받는 기준은 [공통 설계](../공통_설계문서.md) 8장과 10장이다.
 >
-> 외부 API 28개 · 내부 API 5개 · 보내는 이벤트 8개(공통 경보 포함) · 받는 이벤트 6개 · 오류 코드 23개
+> 외부 API 28개 · 내부 API 6개 · 보내는 이벤트 9개(공통 경보 포함) · 받는 이벤트 8개 · 오류 코드 23개
 >
-> 후속 구현인 배포 유효성 조회와 배포 중단 요청·결과를 포함한다.
+> API-TNT-33·34와 중단·경로 검증·철거 결과 재요청은 합의한 계약이다. 실제 구현·권한 적용·실연동 시험은 별도다.
 
 - 담당 · 한일
 - 작성일 · 2026-12-19
@@ -74,7 +74,8 @@
 | [API-TNT-30](#api-tnt-30) | GET | `/internal/tenant/tenants` | policy, statistics, billing, 지역 station | F-TNT-15 지자체 기본 정보 목록 조회 | 없음 |
 | [API-TNT-31](#api-tnt-31) | GET | `/internal/tenant/tenants/{tenantId}/status-histories` | statistics, mileage, 지역 field-ops | F-TNT-18 실제 상태 변경 이력 제공 | 없음 |
 | [API-TNT-32](#api-tnt-32) | GET | `/internal/tenant/selectable-tenants` | policy | F-TNT-10 지자체 선택 목록·지도용 목록 · policy용 활성 전체 조회 | 없음 |
-| [배포 유효성 확인](#deployment-eligibility) (후속 구현) | GET | `/internal/tenant/tenants/{tenantId}/deployment-jobs/{jobId}/eligibility` | infra | F-TNT-17 지역 서비스 배포 결과 반영 · 실행 전 확인 | 없음 |
+| [API-TNT-33](#api-tnt-33) | GET | `/internal/tenant/tenants/{tenantId}/deployment-jobs/{jobId}/eligibility` | infra | F-TNT-17 지역 서비스 배포 결과 반영 · 실행 직전 확인 | 없음 |
+| [API-TNT-34](#api-tnt-34) | GET | `/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval` | infra | F-TNT-12 정리 확인 · 철거 직전 확인 | 없음 |
 
 ### 1.1 HTTP 요청이 없는 기능
 
@@ -83,7 +84,7 @@
 | 기능 | 시작 계기·주기 | 복수 pod에서 한 번만 되게 하는 방법 | 예외 흐름의 처리 |
 |---|---|---|---|
 | F-TNT-11 준비 전환 | EV-ACC-07 수신 | `processed_event`와 지자체 행의 조건부 갱신(`operation_status = 'REGISTERED'`이고 배포 완료일 때만). 보류는 `pk_pending_preparation`, `uq_pending_preparation_event` | E1 배포 완료를 확인할 수 없으면 `pending_preparation`에 두고 F-TNT-17 지역 서비스 배포 결과 반영에서 다시 검사(안). E2 등록 대기가 아니면 반영하지 않음. E3 없는 번호는 반영하지 않고 EV-COM-01 `TNT_UNKNOWN_TENANT_EVENT` |
-| F-TNT-12 정리 확인 | F-TNT-19 운영 중지·종료 예정 적용의 등록 취소 확정 때 즉시, 그 밖은 매일 02:00 | `operation_status = 'ENDED'`이고 `cleanup_completed_at IS NULL`인 행만 조건부 갱신. 두 pod가 함께 물어도 세 서비스의 조회는 읽기 전용이고 완료 기록은 한 번만 됨 | E1 남은 업무가 있으면 보류하고 다음 날 다시. E2 종료 미반영(0건 포함)이면 보류. 해당 서비스가 API-TNT-29로 사본을 맞춤. E3 무응답·오류·필수 값 누락이면 그 번호만 보류 |
+| F-TNT-12 정리 확인 | F-TNT-19 운영 중지·종료 예정 적용의 등록 취소 확정 때 즉시, 그 밖은 기본 매일 02:00(KST). 마감 증빙은 완료된 건을 별도 시각에 재조회 | `operation_status = 'ENDED'`이고 `cleanup_completed_at IS NULL`인 행만 조건부 갱신. 두 pod가 함께 물어도 세 서비스의 조회는 읽기 전용이고 완료 기록은 한 번만 됨 | E1 남은 업무가 있으면 보류하고 다음 날 다시. E2 종료 미반영(0건 포함)이면 보류. 해당 서비스가 API-TNT-29로 사본을 맞춤. E3 무응답·오류·필수 값 누락이면 그 번호만 보류 |
 | F-TNT-12 철거 검증 | 정리 완료 뒤 경로 전환 전, 증빙 변경·실패 복구 시 재검증 | 3.5에서 계정 인수·안내 명단을 각각 대조하고 미확정 이관 결과 3종을 직접 조회해 증빙 저장. 기존 정리 완료 시각 유지 | 검증이 하나라도 불완전하면 해당 지역 경로 전환·철거 보류 |
 | F-TNT-13 Redis 지자체 상태 갱신·복구 | 등록·상태 변경·지도 노출 변경 직후 그 지자체, 1분(안)마다 전체 | Redis 값에 `latestChangeNo`와 `appliedNo`를 함께 쓰고 더 큰 번호일 때만 덮음. 전체 갱신은 일괄 삭제 없이 누락·불일치를 복구. 원본과 같은 값은 만료 시간만 갱신(7장 제안) | E1 실패하면 제한된 횟수만 다시 하고 다음 전체 갱신에서 복구. E2 일부 지역만 실패하면 나머지는 계속. E3 오래된 변경의 재시도는 적용하지 않음. 이벤트와 알림을 다시 내지 않음 |
 | F-TNT-17 지역 서비스 배포 결과 반영 | [EV-INF-01](#ev-inf-01)의 배포 결과(`DEPLOY`) 수신. 철거 결과(`TEARDOWN`)는 F-TNT-12 정리 확인의 철거 기록에 [EV-INF-01](#ev-inf-01)의 대조 기준으로 반영. [장애 해소 통지](#deployment-recovered)도 같은 작업에 따로 기록. 실제 재배포는 Tenant가 새 `jobId`로 [EV-TNT-06](#ev-tnt-06)을 요청 | `infrastructure_job`의 `status = 'WAITING'` 조건부 갱신과 `tenant.current_deployment_job_id` 대조. 발급 가능 알림은 원인 번호 `{tenantId}:{jobId}`로 한 번 | E1 없는 번호·다른 번호·과거 작업은 반영하지 않음. E2 운영 종료 뒤의 성공 통지는 발급과 알림을 막음. E3 하나라도 실패하면 실패 사유를 남기고 발급 보류. E4 알림만 실패하면 완료 기록 유지 |
@@ -122,6 +123,7 @@
 | `X-Tenant-ID` | 지역 서비스만 Y | 호출한 지역의 지자체 번호. 경로·쿼리의 지자체와 다르면 403 `TNT_TENANT_SCOPE_DENIED` |
 | `X-Request-ID` | Y | 추적 번호 |
 
+- `infra`는 [API-TNT-33·34](#api-tnt-33)만 호출할 수 있고, 지자체 헤더를 보내면 거절한다.
 - 허용하지 않은 서비스이거나 내부 인증에 실패하면 403 `TNT_CALLER_DENIED`다.
 - tenant는 내부 API 안에서 다른 서비스를 부르지 않고 원본 DB만 읽는다. Redis도 읽지 않는다.
 
@@ -2100,7 +2102,7 @@ Content-Type: application/json
 
 ## 3. 내부 API
 
-Gateway에 열지 않는다. 헤더와 권한은 [1.2](#12-헤더와-권한)를 따른다. 네 API 모두 원본 DB만 읽고 다른 서비스와 Redis를 부르지 않는다. 호출자의 기본 제한 시간은 3초다(공통 규격 3장).
+Gateway에 열지 않는다. 헤더와 권한은 [1.2](#12-헤더와-권한)를 따른다. API-TNT-29~34는 원본 DB만 읽고 다른 서비스와 Redis를 부르지 않는다. 호출자의 기본 제한 시간은 3초다(공통 규격 3장).
 
 <a id="api-tnt-29" name="api-tnt-29"></a>
 
@@ -2405,7 +2407,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 
 - 정리 확인의 세 조회는 종료 적용 번호를 함께 보내 '종료 반영'을 확인한다. 미반영이면 0건이어도 통과로 보지 않는다(F-TNT-12 E2).
 - 등록 취소(준비 이력 없는 종료)는 세 조회를 하지 않는다(F-TNT-12).
-- 철거 전 마감 대조 증빙의 두 조회(API-STT-03, API-MIL-15)는 정리 완료 뒤에 한다(D-TNT-51). 중앙 rental의 이전 번호 상세 조회 검증은 받아 올 API가 아직 없다([7장](#7-미정)).
+- API-STT-03·API-MIL-15는 정리 완료 뒤 실제 완료일을 기준으로 조회한다(D-TNT-51). 정리 확인(`moduta.tenant.cleanup-check-cron`)과 증빙 재조회(`moduta.tenant.cutoff-verification-cron`)를 분리한다. 후자는 정리 완료 시각을 갱신하지 않는다. 중앙 상세 인수와 전환은 지역 rental 운영 작업이 [API-RNT-53](../rental/Rent_API명세서.md#api-rnt-53)·[54](../rental/Rent_API명세서.md#api-rnt-54)로 기록한다. 전환 뒤 실제 조회 결과는 [EV-INF-04](#gateway-evidence)로 대조한다.
 - F-TNT-12에서 tenant가 계정 증빙 제공자 integration과 account를 각각 직접 조회한다. 공통 내부 인증과 추적 번호, `X-Internal-Service: tenant`, 원래 `X-Tenant-ID`와 `endAppliedNo`(실제 종료 적용 번호)를 사용한다. 3초 무응답·부분 응답·종료 번호 불일치는 보류한다. 제공자는 자체 기록만 읽는다. [API-ACC-63](../account/Account_API명세서.md#api-acc-63) 인수와 [API-ACC-78](../account/Account_API명세서.md#api-acc-78) 명단 전송은 integration이 수행한다.
 - 양쪽의 지역·종료 번호·기관과 이관 범위(`legacyOrgId`, `migrationRef`) 집합을 확인한다. 각 범위에서 `totalCount`(10진 문자열), 배열 길이와 중복 없는 `accountRequestId` 집합이 같아야 한다. 인수 0건도 양쪽 모두 명시한 `"0"`과 빈 배열이 필요하다. 이관 자체가 없는 경우는 두 곳 모두 범위 없음이 확인되어야 한다.
 - 각 번호의 `handoverRef`와 `receivedAt`이 일치하고 지역 `lookupVerifiedAt`이 인수 시각 이상이어야 한다. account에서만 `isTakenOver=true`와 해당 인수 증빙의 `storedResult`(CREATED·LINKED·HELD·REJECTED·CLOSED·NONE)를 확인한다. NONE도 증빙이 맞으면 통과하되 등록·이관 성공에서 제외한다.
@@ -2436,12 +2438,92 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 - 배포·철거 요청은 [EV-TNT-06](#ev-tnt-06), 결과는 [EV-INF-01](#ev-inf-01)로 주고받는다. [장애 해소](#deployment-recovered)와 [배포 중단](#deployment-cancellation)은 각각 별도 이벤트다. 실행 전에는 [배포 유효성](#deployment-eligibility)을 확인한다.
 
 <a id="deployment-eligibility" name="deployment-eligibility"></a>
-### 3.6 배포 유효성 확인 (후속 구현)
+<a id="api-tnt-33"></a>
+
+### 3.6 API-TNT-33 배포 유효성 확인 (F-TNT-17 지역 서비스 배포 결과 반영)
 
 - GET `/internal/tenant/tenants/{tenantId}/deployment-jobs/{jobId}/eligibility` · 인프라 전용. 배포 실행과 재시도 직전에 매번 조회한다.
-- 공통 내부 인증을 사용한다. 호출자는 `X-Internal-Service: infra`, 배포 단위는 `infra.central`이다. 인증 주체 등록은 7장에서 다룬다.
-- 응답에서 대조하는 값은 `data.tenantId`(지자체 번호), `data.currentJobId`(현재 작업 번호), `data.isExecutable`(실행 가능 여부)다. 현재 지자체와 요청 작업이 일치하고 결과 대기 중인 배포(`DEPLOY`, `WAITING`)이며 중단·등록 취소·운영 종료·철거 대상이 아닐 때만 true다.
-- 인프라는 두 번호가 모두 일치하고 실행 가능하며 자체 중단·철거 차단 기록도 없을 때만 실행한다. 무응답·오류·불완전한 응답이면 보류하고 다시 확인한다. 조회 직후의 중단도 반영하도록 실제 GitOps 변경 반영까지 지자체별로 배포·중단·철거 순서를 제어한다.
+- **API-TNT-33·34 공통** · [공통 API·DB 규격 3.2](../공통_API·DB규격.md#32-규칙)에 따라 `infra-ops`의 `infra-deployer`만 `tenant.central:8080`으로 호출한다. 두 GET에만 `@AllowedCallers(INFRA)`를 적용한다. 인증 단위는 `infra.central`이다. `X-Internal-Service: infra`, `X-Internal-Token`, `X-Request-ID`(영숫자·점·밑줄·콜론·하이픈 1~80자)가 필수다. `X-Tenant-ID`는 보내지 않는다.
+- 요청 본문·쿼리는 없다. 경로의 `tenantId`는 세 자리 문자열(001~999), `jobId`는 EV-TNT-06의 해당 작업 번호다. HTTP 200은 최상위 `data`만 담고 아래 예시의 **키를 모두 유지**한다. 두 번호는 요청값이고 `checkedAt`은 이번 판정 시각(ISO 8601, `+09:00`)이다. 업무상 거절도 200이며 판정은 JSON 불리언, 허용 시 `reasonCode`는 null이다.
+
+| 두 GET의 오류·예외 | 인프라 처리 |
+|---|---|
+| 403 `TNT_CALLER_DENIED` 인증 실패·권한 위반, 요청 번호 누락·오류 또는 지자체 헤더 동봉 | 보류하고 인증·호출 설정 복구 후 새로 확인 |
+| 404 `TNT_TENANT_NOT_FOUND` 미등록 지자체 | 보류하고 지자체와 작업 정보 확인 |
+| DB 조회 장애 등 5xx, 통신 오류, 시간 초과 | 작업 없음으로 간주하지 않고 보류. 3초를 넘긴 성공도 폐기 |
+| 필드 누락·추가, 잘못된 타입·식별자·시각, 미등록 사유 | 실행하지 않고 원인 확인 |
+
+응답 제한은 3초이며 한 요청 안의 자동 재시도는 0회다. 조건 해소 후 별도 요청으로 현재 상태를 다시 조회한다. 이전 성공 응답을 재사용하지 않는다. Kafka 재시도와 EV-TNT-08은 별도 절차다.
+
+**배포 판정** · 지자체와 현재 작업을 같은 시점에 읽는다. 현재 `DEPLOY`·`WAITING`이고 중단·등록 취소·운영 종료·철거 대상이 아닐 때만 허용한다. `jobStatus`는 보내지 않는다. 아래 순서에서 처음 해당하는 사유 하나를 반환한다.
+
+| 순위 | `isExecutable=false`의 사유 | 조건 |
+|---|---|---|
+| 1 | `JOB_MISMATCH` | 등록된 지자체에 현재 배포 작업이 없거나 요청과 다름. 없으면 `currentJobId=null`, 있으면 해당 지자체의 현재 작업 번호만 표시 |
+| 2 | `JOB_NOT_WAITING` | 현재 배포 작업이 결과 대기 상태가 아님 |
+| 3 | `TENANT_ENDED` | 등록 취소·운영 종료 또는 철거 대상. 유효한 종료 예정 시각이 지났으면 적용 처리 전에도 차단 |
+| 4 | `DEPLOYMENT_CANCELLED` | 해당 배포 중단 요청 또는 중단 기록 |
+
+```json
+{
+  "data": {
+    "tenantId": "001",
+    "jobId": "0193d4e7-1da0-7fa4-a501-f4c7b1632502",
+    "currentJobId": "0193d4e7-1da0-7fa4-a501-f4c7b1632502",
+    "isExecutable": true,
+    "reasonCode": null,
+    "checkedAt": "2027-01-06T10:00:00+09:00"
+  }
+}
+```
+
+등록된 지자체에 현재 배포 작업이 없는 예시다.
+
+```json
+{"data":{"tenantId":"001","jobId":"0193d4e7-1da0-7fa4-a501-f4c7b1632502","currentJobId":null,"isExecutable":false,"reasonCode":"JOB_MISMATCH","checkedAt":"2027-01-06T10:01:00+09:00"}}
+```
+
+인프라는 요청 대상과 두 작업 번호가 일치하고 `isExecutable=true`, 사유 null이며 자체 차단 기록이 없을 때만 실행한다. 두 GET 모두 `JOB_MISMATCH`이면 이전 작업을 중단하고 다른 작업으로 바꿔 실행하지 않는다. 나머지 거절은 보류한다. 배포 중단은 해당 작업, 철거 요청은 해당 지자체 전체의 배포를 차단한다. 철거 실패·완료 후에도 차단을 유지하며 조회 뒤 중단도 반영하도록 GitOps 변경까지 같은 지자체의 작업 순서를 제어한다.
+
+<a id="api-tnt-34"></a>
+
+### 3.7 API-TNT-34 철거 승인 확인 (F-TNT-12 정리 확인)
+
+GET `/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval` · 삭제 직전마다 [공통 호출·오류 기준](#api-tnt-33)을 적용한다. 조회 자체는 승인하거나 새 작업을 만들지 않는다.
+
+```json
+{
+  "data": {
+    "tenantId": "001",
+    "jobId": "0193d4e7-1da0-7fa4-a501-f4c7b1632503",
+    "isApproved": true,
+    "evidenceId": "evidence-example-001",
+    "endAppliedNo": 5,
+    "verifyRound": 2,
+    "reasonCode": null,
+    "checkedAt": "2027-01-15T15:00:00+09:00"
+  }
+}
+```
+
+`endAppliedNo`와 `verifyRound`는 실제 종료 적용 번호와 검증 차수(정수), `evidenceId`는 승인한 증빙 번호(문자열)다. **모든 미승인 응답에서 세 키의 값은 명시적 null**이다. 아래 순서에서 처음 해당하는 사유 하나를 반환한다.
+
+| 순위 | `isApproved=false`의 사유 | 조건 |
+|---|---|---|
+| 1 | `JOB_MISMATCH` | 해당 지자체의 현재 철거 작업과 불일치 |
+| 2 | `JOB_NOT_WAITING` | 현재 작업이 완료·실패 등 결과 대기가 아닌 상태 |
+| 3 | `REAPPROVAL_REQUIRED` | 새 유효 증빙이 있으나 이 작업에 명시적으로 재승인하지 않음 |
+| 4 | `EVIDENCE_INVALIDATED` | 승인 근거가 무효화됐고 대체 증빙이 없음 |
+| 5 | `EVIDENCE_MISSING` | 철거 건의 검증 증빙 자체가 없음 |
+| 6 | `TEARDOWN_CONDITIONS_NOT_MET` | 정리·마감 대조·인계·보존·중앙 전환 등 다른 선행 조건 미충족 |
+
+```json
+{"data":{"tenantId":"001","jobId":"0193d4e7-1da0-7fa4-a501-f4c7b1632503","isApproved":false,"evidenceId":null,"endAppliedNo":null,"verifyRound":null,"reasonCode":"EVIDENCE_INVALIDATED","checkedAt":"2027-01-15T15:01:00+09:00"}}
+```
+
+인프라는 대상과 작업 일치, 명시적 승인과 사유 null, 최신 유효 증빙의 세 값 및 실제 두 Pod의 UID·설정 버전을 모두 확인한다. 무효화 통지 실패·실제 상태 확인 불가 시 삭제를 보류한다. 삭제 전 증빙 무효화로 보류한 작업은 기존 `jobId`와 `WAITING`을 유지한다. 재검증 후 Tenant가 새 증빙으로 재승인한 뒤 새 GET을 거친다.
+
+**철거 실패 확정** · 현재 철거 작업에 [EV-INF-01](#ev-inf-01)의 `FAILED`를 반영한 뒤에는 새 증빙이 있어도 `JOB_NOT_WAITING`으로 거절한다. 최초 결과를 유지하고 추가 삭제를 보류한다. 인프라 담당자가 실제 자원과 작업 이력을 대조한다. [EV-TNT-08](#ev-tnt-08)은 결과만 재요청하므로 실패 복구에 쓰지 않는다.
 
 ## 4. 보내는 이벤트
 
@@ -2455,7 +2537,8 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 | [EV-TNT-04](#ev-tnt-04) | 관리자 알림 요청 | `central.tenant.alert-requested` | causeId | notification |
 | [EV-TNT-05](#ev-tnt-05) | 지자체 MASTER 발급 가능(내부 채택 · 공통 설계 제안) | `central.tenant.master-issuable` | causeId | notification |
 | [EV-TNT-06](#ev-tnt-06) | 지역 서비스 배포·철거 요청 | `central.tenant.deployment-requested` | tenantId | 인프라 |
-| [배포 중단 요청](#deployment-cancellation) (후속 구현) | 등록 취소 시 배포 중단 | 원문 대조 예정 | tenantId | 인프라 |
+| [EV-TNT-07](#deployment-cancellation) | 배포 중단 요청 | `central.tenant.deployment-cancel-requested` | tenantId | 인프라 |
+| [EV-TNT-08](#ev-tnt-08) | 철거 결과 재전송 요청 | `central.tenant.deployment-result-resend-requested` | tenantId | 인프라 |
 | [EV-COM-01](#ev-com-01) | 운영 경보 요청 | `central.tenant.ops-alert-requested` | causeId | notification(ROOT 운영 채널) |
 
 <a id="ev-tnt-01" name="ev-tnt-01"></a>
@@ -2828,7 +2911,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.tenant.deployment-requested` | tenantId | 1 | F-TNT-01 지자체 등록 또는 F-TNT-17 지역 서비스 배포 결과 반영 E3에서 새 배포 작업을 저장할 때(`DEPLOY`). 철거 요청(`TEARDOWN`)의 발행 시점은 [7장](#7-미정) | 인프라 |
+| `central.tenant.deployment-requested` | tenantId | 1 | F-TNT-01 지자체 등록 또는 F-TNT-17 지역 서비스 배포 결과 반영 E3에서 새 배포 작업을 저장할 때(`DEPLOY`). F-TNT-12 정리 확인의 최초 철거 승인 시 작업과 함께 저장(`TEARDOWN`) | 인프라 |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -2860,24 +2943,67 @@ Tenant는 재배포 직전에 지자체 행을 잠그고 등록 대기이며 중
 ```
 
 <a id="deployment-cancellation" name="deployment-cancellation"></a>
-### 4.8 배포 중단 요청 (F-TNT-19 운영 중지·종료 예정 적용, 후속 구현)
+### 4.8 EV-TNT-07 배포 중단 요청 (F-TNT-19 운영 중지·종료 예정 적용)
+
+`central.tenant.deployment-cancel-requested` · 버전 1 · 키 `tenantId` · 필수 payload는 `tenantId`, `jobId`, `requestedAt`(요청 시각)이다.
 
 등록 취소 시 원래 `tenantId`와 배포 `jobId`를 지정한다. 중단 요청·결과와 장애 해소 통지는 공통 Kafka 봉투와 `tenantId` 키를 사용한다. 중단 요청의 `eventId`는 같은 요청을 재전송할 때 유지하고 중단 실패 후 별도 요청을 만들 때 새로 발급한다. 첫 요청 시각은 해당 작업의 `cancel_requested_at`에 기록한다. 중단 결과가 불명확해도 재배포를 막는다.
 
-인프라는 중단 요청이 배포 요청보다 먼저 와도 차단 기록을 유지한다. 같은 요청이면 이전 결과를 회신한다. 실제 중단을 확인한 뒤에만 `CANCELLED`를 회신한다. 배포 결과가 이미 확정됐다면 같은 작업 번호와 결과의 EV-INF-01도 재전송한다. 중단만으로 기존 자원을 삭제하지 않는다.
+실행 전 차단 또는 실제 중단을 확인한 뒤에만 `CANCELLED`로 회신한다. 인프라는 배포 요청보다 먼저 온 중단도 유지한다. 같은 요청에는 최초 결과·사유·확인 시각을 그대로 회신한다. 배포 결과가 확정됐다면 EV-INF-01도 별도 재전송한다. 중단만으로 기존 자원을 삭제하지 않는다.
+
+<a id="ev-tnt-08"></a>
+
+### 4.9 EV-TNT-08 철거 결과 재전송 요청 (F-TNT-12 정리 확인)
+
+`central.tenant.deployment-result-resend-requested` · 버전 1 · 키 `tenantId` · 필수 payload는 `tenantId`, 기존 대기 작업의 `jobId`, `jobType=TEARDOWN`, `requestedAt`이다. 동일 요청은 봉투의 `eventId`로 구별한다. 인프라는 진행 중이면 완료 후 회신하고, 결과가 있으면 최초 결과·사유·확인 시각으로 EV-INF-01만 재전송한다. 이력 없음·불명확은 담당자가 실자원과 대조한다. 철거를 반복하거나 결과를 추정하지 않는다.
 
 ## 5. 받는 이벤트
 
-payload의 원본은 발행 서비스의 문서다. 여기서는 쓰는 필드와 처리만 적는다. 컨슈머 그룹은 `tenant-central`이다. 처리와 `processed_event` 기록을 한 트랜잭션에 한다.
+payload의 원본은 발행 서비스의 문서다. 여기서는 쓰는 필드와 처리만 적는다. EV-INF-01~05는 [인프라 토픽 목록](https://github.com/MoDuTa/infra/blob/develop/docs/tenant-topics.md)의 버전 1이다. 키·봉투·payload의 지자체 번호가 같아야 한다. 컨슈머 그룹은 `tenant-central`이다. 처리와 `processed_event` 기록을 한 트랜잭션에 한다.
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
 | [EV-ACC-07 지자체 MASTER 최초 비밀번호 변경](../account/Account_API명세서.md#ev-acc-07) · `central.account.tenant-master-password-changed` | account | `tenantId`, `changedAt`(`accountId`는 쓰지 않음) | account는 같은 `eventId`와 payload로 다시 보낸다. `processed_event`에는 전환을 마쳤거나 보류로 저장한 때만 남기므로 실패한 수신은 다시 처리된다. 지자체가 등록 대기일 때만 전환하므로 다시 받아도 한 번. 배포 미확인이면 `pending_preparation`에 지자체마다 한 건(`changed_at` = `changedAt`) | F-TNT-11 준비 전환. 준비로 바꾸고 EV-TNT-02 `APPLY`를 낸다. 놓치면 account가 F-ACC-23에서 API-TNT-29로 등록 대기를 확인하고 다시 보낸다 |
-| <a id="ev-inf-01" name="ev-inf-01"></a>EV-INF-01 배포·철거 결과. 토픽 `central.infra.deployment-result`, 메시지 키 `tenantId`(12/22 인프라팀과 정함) | 인프라 | `tenantId`, `jobId`, `jobType`(`DEPLOY` 배포, `TEARDOWN` 철거), `result`(`COMPLETED` 완료, `FAILED` 실패), `failureReason`(완료면 null), `checkedAt`(확인 시각) | `infrastructure_job`에서 `tenantId`·`jobId`·`jobType`이 모두 맞는 작업을 찾고 `WAITING`일 때만 결과 반영. `DEPLOY`는 `tenant.current_deployment_job_id`, `TEARDOWN`은 `decommission_check_history.job_id`와도 대조하고, 다르면 반영하지 않음. 새 이벤트 번호로 다시 와도 `jobId`로 한 번만 반영 | F-TNT-17 지역 서비스 배포 결과 반영, F-TNT-12 정리 확인의 철거 기록. 배포 결과 전달만 실패하면 인프라가 기존 `jobId`와 저장한 결과로 EV-INF-01만 재전송. 배포를 반복하거나 새 작업을 만들지 않음 |
+| <a id="ev-inf-01" name="ev-inf-01"></a>EV-INF-01 배포·철거 결과. 토픽 `central.infra.deployment-result`, 메시지 키 `tenantId`(12/22 인프라팀과 정함) | 인프라 | `tenantId`, `jobId`, `jobType`(`DEPLOY` 배포, `TEARDOWN` 철거), `result`(`COMPLETED` 완료, `FAILED` 실패), `failureReason`(완료면 null, 실패면 비어 있지 않은 사유), `checkedAt`(확인 시각) | `infrastructure_job`에서 `tenantId`·`jobId`·`jobType`이 모두 맞는 작업을 찾고 `WAITING`일 때만 결과 반영. `DEPLOY`는 `tenant.current_deployment_job_id`, `TEARDOWN`은 `decommission_check_history.job_id`와도 대조하고, 다르면 반영하지 않음. 새 이벤트 번호로 다시 와도 `jobId`로 한 번만 반영 | F-TNT-17 지역 서비스 배포 결과 반영, F-TNT-12 정리 확인의 철거 기록. 배포 결과 전달만 실패하면 인프라가 기존 `jobId`와 저장한 결과로 EV-INF-01만 재전송. 배포를 반복하거나 새 작업을 만들지 않음 |
 | <a id="deployment-recovered" name="deployment-recovered"></a>EV-INF-02 배포 장애 해소 · `central.infra.deployment-recovered` | 인프라 | 메시지 키·봉투와 같은 `tenantId`, 대상 배포의 `jobId`, `recoveredAt`(필수, 장애 해소 시각, ISO 8601 `+09:00`) | 지자체 행을 잠그고 현재 `DEPLOY`의 `WAITING`·`FAILED`에서만 첫 통지의 `payload.recoveredAt`을 `recovery_notified_at`에 기록한다. 해소 시각 누락·형식 오류는 거절하며 봉투의 `occurredAt`으로 대체하지 않는다. 다른 작업·관할·완료 건은 무시한다 | F-TNT-17 지역 서비스 배포 결과 반영 E3. 먼저 오면 그대로 대기하고 실패 결과 도착 시 재검사한다. 실패가 먼저면 해소 통지 시 재검사한다. 두 경우 모두 [EV-TNT-06](#ev-tnt-06)의 조건을 적용한다 |
-| [배포 중단 결과](#deployment-cancellation) (후속 구현) | 인프라 | `tenantId`, `jobId`, `requestEventId`(중단 요청의 공통 `eventId`), 중단 결과 | 세 번호를 대조한다. 이전 요청의 늦은 회신으로 새 요청 결과를 바꾸지 않는다 | F-TNT-19 운영 중지·종료 예정 적용 E4. 실패·미확인 시에도 종료·정리 완료를 유지한다. 중단 결과로 배포·철거 결과를 대신하지 않는다 |
+| EV-INF-03 배포 중단 결과 · `central.infra.deployment-cancel-result` | 인프라 | `tenantId`, `jobId`, `requestEventId`(EV-TNT-07의 eventId), `result`, `failureReason`, `checkedAt` | 세 번호별 최초 결과만 기록. `CANCELLED`, `ALREADY_COMPLETED`, `ALREADY_FAILED`, `CANCEL_FAILED` | F-TNT-19 E4. 늦은 회신은 다른 시도나 배포 결과를 바꾸지 않음 |
+| EV-INF-04 Gateway 경로 검증 완료 · `central.infra.gateway-routes-verified` | infra-deployer | `tenantId`, `endAppliedNo`, `verifyRound`, `gatewayResults`, `evidenceId`, `verifiedAt` | 현재 종료 건·차수 및 [두 Pod 결과](#gateway-evidence)를 대조 | F-TNT-12 정리 확인. 무효화 선도착·불일치 시 사용 금지 |
+| EV-INF-05 Gateway 경로 검증 무효화 · `central.infra.gateway-routes-invalidated` | infra-deployer | `tenantId`, `endAppliedNo`, `verifyRound`, `evidenceId`, `reason`, `invalidatedAt` | `CONFIG_CHANGED`·`ROLLBACK`·`POD_REPLACED` | F-TNT-12 정리 확인. 해당 증빙만 무효화 |
 | [EV-RNT-13 지자체 상태 저장 회신](../rental/Rent_API명세서.md#ev-rnt-13) | 지역 rental | 봉투 `tenantId`, `savedChangeNo`, `savedAt` | `status_delivery_ack`(지자체, 상태 변경 번호). `ack_at IS NULL`일 때만 기록. 추적하지 않는 번호와 과거 회신은 그 번호 밖을 바꾸지 않음 | F-TNT-20 지역 대여 사본 저장 확인. 회신이 없으면 같은 EV-TNT-02를 다시 보내고 기한이 지나면 EV-COM-01 |
 | [EV-STN-03 지자체 이름 사본 충돌 통지](../station/Station_API명세서.md#ev-stn-03) | 지역 station | 봉투 `eventId`·`tenantId`, payload `tenantId`, `infoChangeNo`(충돌 당시 번호) | `processed_event`와 `info_change_no = 충돌 당시 번호` 조건부 갱신. 봉투와 payload의 지자체가 다르거나 철거한 번호면 버림 | F-TNT-15 지자체 기본 정보 목록 조회 E3. 최초 충돌에만 정보 변경 번호를 1 올려 EV-TNT-03 정정본을 한 번 낸다. 재발하면 EV-COM-01 |
+
+<a id="gateway-evidence"></a>
+
+**Gateway 증빙 대조** · 시각은 모두 ISO 8601 한국 시간대(`+09:00`)다. `verifiedAt`은 인프라 담당자의 최종 확인 시각이다. `gatewayResults`는 [개별 검증](../gateway/Gateway_API명세서.md#gateway-checks)을 마친 두 항목이다.
+
+| 필수 필드 | 형식과 통과 조건 |
+|---|---|
+| `podUid`, `configVersion` | 서로 다른 두 UID와 양쪽에 동일하게 적용된 승인 설정 버전(모두 공백 없는 문자열). 현재 대상·설정을 독립적으로 대조할 수 없으면 보류 |
+| `regionalDetailStatus`, `regionalForwardCount`, `centralDetailStatus` | 정수 410, 0, 200. 같은 시민·이용 내역으로 대조 |
+| `otherTenantsPassed`, `checkedAt` | 다른 지자체 실제 처리와 혼입 없음 확인 후 true, 개별 확인 시각은 최종 확인 시각 이하 |
+
+담당자·승인 시각·설정·요청별 응답과 전달 기록은 인프라가 증빙 번호별로 관리한다. Tenant는 원본 저장소를 직접 읽지 않는다. 현재 종료 적용 번호는 tenant의 실제 종료 이력, 인수 검증 차수와 전환 여부는 지역 rental 운영 작업이 확인한 API-RNT-53·54 기록, 대상 Pod와 설정은 인프라의 독립 관측·승인 근거와 대조한다. EV-INF-04 자체를 대조 원본으로 사용하지 않는다. 최신 원본을 확인할 수 없거나 일치하지 않으면 승인하지 않는다. EV-INF-05를 먼저 받으면 무효화 기록을 남긴다. 이미 무효화한 증빙은 늦은 EV-INF-04로 복원하지 않는다.
+
+**인프라 연동 검증 사례**
+
+| 입력 순서 | 기대 결과 |
+|---|---|
+| 배포 A의 중단 요청 X 실패 → A 완료 → X 재수신 | 최초 `CANCEL_FAILED`와 사유·시각 유지. 완료는 EV-INF-01로 별도 전달 |
+| 중단 또는 철거 후 과거 배포 도착 | 차단 상태 유지. 자원 생성 0건 |
+| 한 Pod의 지역 전달 1건 또는 타 지역 검증 실패 | 철거 요청 보류 |
+| 증빙 P 무효화 → P 완료 → 새 증빙 Q 확인 | P는 무효. Q에는 P의 무효화를 적용하지 않음 |
+| 최초 승인 뒤 P 무효화 → Q 확인 → 동일 작업 재승인 | `EVIDENCE_INVALIDATED` → `REAPPROVAL_REQUIRED` → 전체 조건 충족 시 새 조회로 승인 |
+| 배포 재시도 직전 중단·철거 접수 또는 종료 예정 시각 경과 후 지연된 배포 | 기존 허용 폐기. 신청 시각이 아닌 실행 시점에 대조해 차단 |
+| 등록 지역의 작업 없음 / 미등록 / DB 조회 실패 | 각각 200·JOB_MISMATCH와 현재 작업 null / 404 / 5xx. 타 지자체의 작업 번호는 미노출 |
+| 두 GET에서 403·5xx·통신 실패 또는 3초가 지나 성공 | 자동 재시도 0회. 원인 해소 뒤 새 GET 전까지 실행 보류 |
+| 응답 키 누락·추가, 문자열 형태의 불리언, 번호 불일치, 미정의 사유 | 이전 성공과 관계없이 실행 보류 |
+| 배포 작업 불일치와 중단 동시 발생 / 철거 작업 완료와 무효화 동시 발생 | 각각 JOB_MISMATCH / JOB_NOT_WAITING. 두 표의 우선순위대로 판정하고 철거 사유 6종 모두 증빙 세 키를 null로 유지 |
+| 중단 재시도 Y 이후 X의 지연 회신 | X의 최초 결과를 유지하고 Y의 결과에 영향 없음 |
+| 두 항목의 UID 중복·설정 버전 불일치·과거 차수·무효화 통지 실패 | 증빙을 승인 근거로 사용하지 않고 철거 보류 |
+| 이용 내역 0건 또는 지역 rental 미배포로 실제 상세 검증 불가 | 인수 건수 0을 중앙 상세 200으로 간주하지 않고 보류 |
+| EV-TNT-08 수신 시 철거 진행 중 / 이력 불명 | 완료 후 최초 결과 회신 / 담당자 실자원 대조. 재실행 금지 |
+| 철거 실패 확정 → 새 증빙 도착 → 같은 작업 승인 조회 | `FAILED` 유지. `isApproved=false`, `JOB_NOT_WAITING`, 증빙 세 필드 null. 재승인·재실행 없음 |
+| 철거 결과 유실 → EV-TNT-08 → 같은 결과 두 번 | 삭제 재실행 0회, 현재 대기 작업에 한 번 반영 |
 
 **F-TNT-17 지역 서비스 배포 결과 반영 검증 기준**
 
@@ -2904,8 +3030,8 @@ payload의 원본은 발행 서비스의 문서다. 여기서는 쓰는 필드�
 | TNT_MANAGER_NAME_REJECTED | 400 | 담당자 이름을 확인해 주세요. | API-TNT-18 · F-TNT-16 E2 | 이름을 고쳐 다시 |
 | TNT_FORBIDDEN | 403 | 이 작업을 할 권한이 없습니다. | API-TNT-04~06·09~13·17·18·21~28 · R-TNT-03 | 불가 |
 | TNT_TENANT_SCOPE_DENIED | 403 | 소속 지자체의 정보만 볼 수 있습니다. | API-TNT-02~06·08~11 · F-TNT-08 E1, F-TNT-09 E1 / API-TNT-29~31 · F-TNT-14 E1, F-TNT-15 E1, F-TNT-18 E1 | 불가 |
-| TNT_CALLER_DENIED | 403 | (내부) 허용하지 않은 호출입니다. | API-TNT-29~32 | 불가 |
-| TNT_TENANT_NOT_FOUND | 404 | 지자체를 찾을 수 없습니다. | API-TNT-02~05·09~11·15~18·23~29·31 · R-TNT-06 | 번호 확인 |
+| TNT_CALLER_DENIED | 403 | (내부) 허용하지 않은 호출입니다. | API-TNT-29~34 | 불가 |
+| TNT_TENANT_NOT_FOUND | 404 | 지자체를 찾을 수 없습니다. | API-TNT-02~05·09~11·15~18·23~29·31·33·34 · R-TNT-06 | 번호 확인 |
 | TNT_REQUEST_NOT_FOUND | 404 | 요청을 찾을 수 없습니다. | API-TNT-06·08·20~22 · R-TNT-06 | 번호 확인 |
 | TNT_STATUS_NOT_ALLOWED | 409 | 지금 상태에서는 할 수 없는 작업입니다. | API-TNT-04·05 · F-TNT-03 E1 / API-TNT-09~11·23~25 · F-TNT-05 E1 / API-TNT-26~28 · F-TNT-06 E1 / API-TNT-17 · F-TNT-07 E1 | 상태를 확인한 뒤 |
 | TNT_PENDING_REQUEST_EXISTS | 409 | 처리를 기다리는 요청이 이미 있습니다. | API-TNT-04·05 · F-TNT-03 E2 | 기존 요청 처리 뒤 |
@@ -2945,16 +3071,18 @@ F-TNT-10 E2(policy의 처리)·E3(앱의 처리), F-TNT-11 E1~E3, F-TNT-12 E1~E3
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| [제안] 지역 증빙 조회 번호·경로, API-ACC-77과 공통 응답 형식·대량 분할, 최종 확인 기록, 중앙 rental 이전 번호 상세 조회 검증(D-RNT-153) | 3.5, `decommission_check_history` | integration·account·인프라팀·중앙 rental | 철거 절차 확정 때 |
+| [제안] 지역 증빙 조회 번호·경로, API-ACC-77과 공통 응답 형식·대량 분할, 운영 주체 간 인수 자료 전달 세부 절차 | 3.5, `decommission_check_history` | integration·account·인프라팀·중앙 rental | 철거 절차 확정 때 |
 | [제안] 업무별 미확정 목록 전달 경로·버전·건수, ‘미전송 종료’ 건수를 받는 항목(D-TNT-56), 조회당 최대 100건, 증빙 보존 기한과 접근 권한 | [3.5 직접 조회](#tnt-migration-readback), API-BIL-25·MIL-14·RNT-45 | integration·billing·mileage·지역 rental·인프라팀 | 철거 시험 전 |
 | [integration과 맞출 것] 계정 사전 등록 결과를 모두 받기 전에는 `ROSTER_ONLY`가 아니라 `REGISTERING`을 답하는지와 두 사유 값 이름(안)의 확정. 요구 수준(제출 직전 `READY` 또는 `CHECKING`·`ROSTER_ONLY`, 수락 직전 `READY`), 중앙 MASTER의 수락으로만 개시하고 자동 개시를 두지 않는 것은 확정이다(D-TNT-54). 22:00·04:00 수치는 안 | API-TNT-04·05·08·20·21, API-ITG-08 | integration | 전환 연동 시험 전 |
 | [연동 시험] 하루 한 번 `firstActivatedAt`으로 빈 개시 시각만 복구하고 재개 시각으로 대체하지 않는지 검증(제공·복구 기준은 D-TNT-55 확정) | API-TNT-29, EV-TNT-02 | account, integration | 두 서비스의 사본 반영 때 |
 | [제안] 정책 정정본이 policy에 도달하기 전 준비 완료 보류, 동시 변경 시 원본 차수 대조 필요 여부. API-ITG-08의 기존 응답은 유지 | API-TNT-04·05·08·20·21, API-POL-17 | integration·공통 설계 | 전환 연동 시험 전 |
 | [인프라팀 협의 제안] ROOT 긴급 경보의 기본 채널 장애 판정·보조 채널 전환·중복 방지 | EV-COM-01 | notification·인프라팀 | 운영 전 |
-| 인프라 연동: 철거 요청의 발행 시점, 같은 지자체의 배포 요청과 철거 요청이 바뀐 순서로 도착할 때의 판정 기준. 요청을 아웃박스로 보내므로 `isDeploymentRequested`와 F-TNT-01 E2를 없앨지 | API-TNT-13, F-TNT-12·17·19, 4.7, 5장 | 한일, 인프라팀 | 인프라 연동 설계 때 |
-| [#243](https://github.com/MoDuTa/backend/issues/243)에서 EV-INF-02를 포함한 전용 Kafka 계정의 발행·구독 권한을 대조한다. | [배포 장애 해소](#deployment-recovered) | 한일, 규성, 인프라팀 | 실연동 전 |
-| 중단 요청·결과의 두 토픽명과 결과 코드 4종의 원문을 대조한다. 중단 시각과 개별 중단 시도·결과 기록을 구분한다. 철거 결과 재요청 방식도 협의한다. | [배포 중단 요청](#deployment-cancellation) | 한일, 인프라팀 | [#246](https://github.com/MoDuTa/backend/issues/246) 구현 전 |
-| 공통 호출자 `infra` 등록과 전체 응답·오류 계약을 확인한다. 인프라팀은 별도 내부 토큰을 발급하고 기존 공통 검증 해시 목록에 추가한다([#243](https://github.com/MoDuTa/backend/issues/243)). | [배포 유효성 확인](#deployment-eligibility) | 한일, 규성, 인프라팀 | [#245](https://github.com/MoDuTa/backend/issues/245) 구현 전 |
+| API-TNT-13의 `isDeploymentRequested`와 F-TNT-01 E2 유지 여부 | API-TNT-13 | 한일, 인프라팀 | 실연동 전 |
+| [PR #300](https://github.com/MoDuTa/backend/pull/300)에서 호출자 등록과 공통 이벤트 목록을 반영했다. 전용 토큰·검증 해시 배포와 Kafka 권한 적용, 실제 재시도 그룹 이름, 두 GET의 구현·실연동은 별도다. | 3.6·3.7, 공통 설계 10장 | 한일, 규성, 인프라팀 | 배포 작업 활성화 전 |
+| 철거 실패 확정 후 실제 삭제 범위에 따른 복구 절차와 지연된 최초 결과의 구분 방법 | 3.7·5장 | 한일, 인프라팀 | 복구 절차 적용 전 |
+| 인수 검증 차수·전환 기록 및 승인 설정의 독립 대조 자료 전달 방식, 지역 rental 미배포·이용 내역 0건의 대체 증빙. 합의 전에는 필수 검증을 생략하지 않는다. | 3.7·5장 | 한일, rental, 인프라팀 | 철거 시험 전 |
+| EV-INF-03의 `failureReason` 키는 유지한다. 인프라 모의 기준은 CANCELLED·ALREADY_COMPLETED면 null, CANCEL_FAILED면 사유 필수, ALREADY_FAILED면 이전 사유 또는 null이다. 운영 전 대조한다. | 4.8·5장 | 한일, 인프라팀 | #246 |
+| 별도 재조회 간격·횟수, 서버 시계 오차와 철거 결과 재요청 대기 시간. 증빙 원본의 전용 비공개 S3는 제안이며 저장 주체·접근 권한·보존 기간 및 통신 범위 협의가 남았다. | 3.6·3.7·4.9·5장 | 한일, 인프라팀 | 실연동 및 철거 시간 측정 후 |
 | [제안] `tenant:status:{지자체 번호}`는 마지막 저장 또는 만료 시간 갱신부터 180초 후 만료한다. 쓰기는 tenant만 한다. 새 값을 쓸 때 만료 시간도 함께 설정한다. 정기 대조 때는 두 번호와 값이 원본과 여전히 일치하는지 확인하고 만료 시간만 갱신하는 과정을 한 번에 처리한다. 누락 시 이전 재시도 값으로 채우지 않고 원본의 최신 상태를 읽어 복구한다. | F-TNT-13 Redis 지자체 상태 갱신·복구, [API-TNT-29 지자체 최신 상태 확인](#api-tnt-29) | 환우 님(station·integration), 한일 님(tenant·policy), 인프라팀 | Redis 연동 시험 전 |
 | 최소 대기 미달의 '가능한 첫 시각'을 `details.earliestEffectiveAt`으로 주는 것. 공통 규격 6장의 실패 응답에 없는 항목이다 | API-TNT-09·10·23·24·26·27 | 규성 | 이 문서 검토 때 |
 | [제안] 중앙 MASTER는 공문 근거를 남겨 양쪽 중지 예정을 교체·취소하고 지자체 MASTER는 소속 지역의 지자체 등록 건에 한정한다. 예약 번호와 기준 버전을 대조한다 | API-TNT-10·11·24·25 | 기획·운영 | 권한 확정 전 |

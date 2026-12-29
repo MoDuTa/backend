@@ -25,6 +25,10 @@ public class ReplaceSession {
     SessionState state(SessionStore.Credential credential, boolean lock) {
         var state = store.find(credential.accountId(), lock).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
         if (credential.version() != state.credentialVersion()) throw ACC_CREDENTIAL_CHANGED.failure();
+        if (credential.driverTenantId() != null
+                && (!"DRIVER".equals(state.roleCode())
+                        || !credential.driverTenantId().equals(state.tenantId())))
+            throw ACC_CREDENTIAL_CHANGED.failure();
         if (state.status().equals("WITHDRAWING")) throw ACC_WITHDRAWAL_IN_PROGRESS.failure();
         state.requireLogin(clock.instant());
         return state;
@@ -34,7 +38,8 @@ public class ReplaceSession {
             SessionStore.Credential credential,
             SessionState before,
             SessionStore.Replacement replacement,
-            boolean autoLogin) {
+            boolean autoLogin,
+            Runnable checkUnderLock) {
         try {
             if (!cache.prepare(before.accountId(), before.recordNo() + 1)) return false;
         } catch (DataAccessException ex) {
@@ -44,6 +49,7 @@ public class ReplaceSession {
             var locked = state(credential, true);
             if (locked.recordNo() != before.recordNo() || locked.sessionVersion() != before.sessionVersion())
                 return false;
+            checkUnderLock.run();
             termination.ended(locked, clock.instant(), "NEW_LOGIN");
             if (autoLogin) store.replace(locked, replacement, true);
             else store.replace(locked, replacement);

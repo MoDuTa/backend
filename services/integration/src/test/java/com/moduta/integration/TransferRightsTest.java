@@ -393,18 +393,68 @@ class TransferRightsTest {
         }
     }
 
+    @org.junit.jupiter.api.DisplayName("대여 이력의 요금 누락과 1년·5년 경계를 판정하고 마지막 제외 건을 정리한다")
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"2022-01-01,0", "2019-01-01,100"})
-    void oldRental(String day, String fee) {
+    @org.junit.jupiter.params.provider.CsvSource({
+        "2022-01-01,0,OLD_RENTAL",
+        "2019-01-01,100,OLD_RENTAL",
+        "2025-01-01,0,SEND",
+        "2024-12-31,1,SEND",
+        "2021-01-01,1,SEND",
+        "2025-01-01,'',MISSING_FARE"
+    })
+    void oldRental(String day, String fee, String expected) {
         db.sql("update tenant_state set status='ACTIVE',service_opened_at='2026-01-01T00:00Z'")
                 .update();
         item("RENTAL", """
 {"bikeNo":"001-000001","rentStationId":"start","returnStationId":"end","startedAt":"2018-01-01T00:00:00Z","endedAt":"%sT01:00:00Z","endReason":"RETURNED","legacyFee":"%s","legacyFeeUnit":"KRW"}
 """.formatted(day, fee));
+        when(rental.send(anyString(), any())).thenThrow(new IllegalStateException("timeout"));
         transfer.execute("user");
-        assertThat(db.sql("select count(*) from migration_item where status='EXCLUDED' and reason_code='OLD_RENTAL'")
+        if (expected.equals("SEND")) {
+            verify(rental).send(anyString(), any());
+            return;
+        }
+        assertThat(db.sql("select reason_code from migration_item where status='EXCLUDED'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(expected);
+        assertThat(db.sql("select status from migration_member where member_id='member'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("COMPLETED");
+        assertThat(db.sql("select count(*) from temporary_record where import_item_id='RENTAL'")
                         .query(Integer.class)
                         .single())
-                .isOne();
+                .isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"22.995,CONFIRMED", "100,HELD"})
+    void storedCorrection(String amount, String expected) {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        wallet();
+        when(mileage.send(anyString(), any()))
+                .thenThrow(new IllegalStateException("timeout"))
+                .thenAnswer(i -> amount(i.getArgument(0), 22));
+        transfer.execute("user");
+        db.sql("update transfer_request set updated_at=now()-interval '5 minutes' where purpose='WALLET'")
+                .update();
+        db.sql(
+                        "update temporary_record set normalized_data=jsonb_set(normalized_data,'{sourceAmount}',to_jsonb('10'::text)) where import_item_id='WALLET'")
+                .update();
+        transfer.execute("user");
+        db.sql("update migration_item set status='WAITING',reason_code=null where import_item_id='WALLET'")
+                .update();
+        db.sql(
+                        "update temporary_record set normalized_data=jsonb_set(normalized_data,'{sourceAmount}',to_jsonb(cast(? as text))) where import_item_id='WALLET'")
+                .param(amount)
+                .update();
+        transfer.execute("user");
+        assertThat(db.sql("select status from migration_item where import_item_id='WALLET'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(expected);
     }
 }

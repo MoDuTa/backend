@@ -876,7 +876,9 @@ public class ScanLedger {
         }
         jdbc.sql("""
                 update closure_handover
-                   set load_type = 'BROKEN'
+                   set load_type = 'BROKEN',
+                       action = null,
+                       unload_request_id = null
                  where closure_applied_no = :closureNo
                    and bike_no = :bikeNo
                    and status = 'WAITING'

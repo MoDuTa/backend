@@ -72,14 +72,14 @@ public class TransferRights {
  and m.status in ('KEEPING','APPLYING','COMPARING') and m.transfer_refused_at is null
  and o.user_id is not null and o.is_first_login_pending is false and o.terminated_at is null
  and not exists(select 1 from transfer_request prior where prior.item_id=i.item_id and prior.first_sent_at is not null and prior.status<>'STORED' and
- (clock_timestamp()>=coalesce(t.expires_at,s.service_opened_at+interval '3 years') or
+ (clock_timestamp()>=coalesce(t.expires_at,member_deadline(o.origin_id,s.service_opened_at)) or
  (prior.status='RETRY' and prior.reason_code='ITG_RENTAL_COPY_PENDING' and prior.responded_at+interval '5 minutes'>clock_timestamp()) or
  (prior.status='UNKNOWN' and prior.updated_at+case prior.attempt_no when 1 then interval '1 second' when 2 then interval '5 seconds' when 3 then interval '30 seconds' else case when prior.attempt_no>10 then interval '1 hour' else interval '5 minutes' end end>clock_timestamp())))
  and (a.kind<>'PASS' or not exists(select from transfer_request p join member_origin po using(origin_id)
  where po.user_id=o.user_id and p.purpose='PASS' and p.item_id<>i.item_id and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')))
  and (a.kind<>'PAYMENT' or ?) and s.status='ACTIVE' and s.service_opened_at<=clock_timestamp()
- and clock_timestamp()<s.service_opened_at+interval '3 years 30 days'
- and (clock_timestamp()<s.service_opened_at+interval '3 years' or o.first_login_completed_at<s.service_opened_at+interval '3 years'
+ and clock_timestamp()<member_deadline(o.origin_id,s.service_opened_at)+interval '30 days'
+ and (clock_timestamp()<member_deadline(o.origin_id,s.service_opened_at) or o.first_login_completed_at<member_deadline(o.origin_id,s.service_opened_at)
  or (o.first_login_completed_at is null and not o.was_first_login_pending and o.first_login_source is null and q.account_result='LINKED'))
  and not exists(select from transfer_request x where x.origin_id=o.origin_id and x.purpose='MEMBER_CLOSE' and x.status<>'REJECTED')
  """;
@@ -218,6 +218,7 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                 db.sql("update migration_item set status='EXCLUDED',reason_code=? where import_item_id=?")
                         .params(missing ? "MISSING_FARE" : "OLD_RENTAL", id)
                         .update();
+                finishItem(item);
                 return Optional.empty();
             }
         }
@@ -249,12 +250,8 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
             }
             if (prior.equals("STORED")) {
                 if (item.kind.equals("WALLET")
-                        && !db.sql("select first_hash=? from item_origin where item_id=?")
-                                .params(
-                                        ReceiveAssets.digest(json.writeValueAsBytes(new TreeMap<>(json.convertValue(
-                                                item.values,
-                                                new tools.jackson.core.type.TypeReference<Map<String, String>>() {})))),
-                                        item.item)
+                        && !db.sql("select exists(select from wallet_progress where sent_hash=? and item_id=?)")
+                                .params(walletHash(item.values), item.item)
                                 .query(Boolean.class)
                                 .single()) {
                     db.sql(
@@ -512,8 +509,8 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                 == 0) return;
         if (w.item.kind.equals("WALLET"))
             db.sql(
-                            "insert into wallet_progress(item_id,first_request_id,verified_version,accepted_version,applied_version) values(?,?,0,0,0)")
-                    .params(w.item.item, w.id)
+                            "insert into wallet_progress(item_id,first_request_id,verified_version,accepted_version,applied_version,sent_hash) values(?,?,0,0,0,?)")
+                    .params(w.item.item, w.id, walletHash(w.body))
                     .update();
         if (w.item.kind.equals("WALLET")
                 && (!w.item.values.path("sourceAmount").equals(w.body.path("sourceAmount"))
@@ -530,12 +527,21 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
         db.sql("update migration_item set status='CONFIRMED',compared_at=clock_timestamp() where import_item_id=?")
                 .param(item.id)
                 .update();
+        finishItem(item);
+    }
+
+    private String walletHash(JsonNode body) {
+        return ReceiveAssets.digest(
+                json.writeValueAsBytes(List.of(value(body, "sourceRecordId"), value(body, "sourceAmount"))));
+    }
+
+    private void finishItem(Item item) {
         db.sql("delete from temporary_record where import_item_id=?")
                 .param(item.id)
                 .update();
         db.sql("""
  update migration_member m set status='COMPLETED',compared_at=clock_timestamp()
- where m.member_id=? and m.status in ('KEEPING','APPLYING') and not exists(select from migration_item i where i.member_id=m.member_id and i.status not in ('CONFIRMED','EXCLUDED'))
+ where m.member_id=? and m.status in ('KEEPING','APPLYING','COMPARING') and not exists(select from migration_item i where i.member_id=m.member_id and i.status not in ('CONFIRMED','EXCLUDED'))
  """).param(item.member).update();
     }
 }

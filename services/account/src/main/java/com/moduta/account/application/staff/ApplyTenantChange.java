@@ -27,7 +27,7 @@ public class ApplyTenantChange {
                     .params(Timestamp.from(c.first()), id)
                     .update();
             jdbc.sql("""
-            UPDATE migration_agency g SET retention_until=f.service_opened_at+interval '3 years'
+            UPDATE migration_agency g SET retention_until=migration_deadline(f.service_opened_at,3)
             FROM tenant_followup f WHERE g.tenant_id=? AND f.tenant_id=g.tenant_id AND g.retention_until IS NULL
             """).param(id).update();
         }

@@ -9,16 +9,22 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum BillingErrorCode implements ErrorCode {
     BIL_INVALID_INPUT(400, "요청 값을 확인해 주세요."),
+    BIL_TENANT_REQUIRED(400, "지자체를 선택해 주세요."),
     BIL_FORBIDDEN(403, "권한이 없습니다."),
     BIL_INTERNAL_FORBIDDEN(403, "허용하지 않은 내부 호출입니다."),
     BIL_USAGE_NOT_FOUND(404, "사용 기록이 없습니다."),
     BIL_KEY_CONFLICT(409, "같은 요청 번호에 다른 내용이 들어왔습니다."),
     BIL_WITHDRAWAL_IN_PROGRESS(409, "탈퇴 처리 중에는 이용할 수 없습니다."),
     BIL_ARREARS_RESTRICTED(409, "미납 요금을 납부한 뒤 이용할 수 있습니다."),
+    BIL_PASS_ALREADY_OWNED(409, "이미 이용권이 있습니다."),
+    BIL_ORDER_PENDING(409, "진행 중인 구매가 있습니다."),
+    BIL_PRODUCT_NOT_AVAILABLE(409, "지금 살 수 없는 상품입니다."),
+    BIL_TENANT_NOT_PURCHASABLE(409, "이 지자체에서는 지금 이용권을 살 수 없습니다."),
     BIL_USAGE_RELEASED(409, "이미 해제된 대여 요청입니다."),
     BIL_PASS_NOT_USABLE(409, "쓸 수 있는 이용권이 없습니다."),
     BIL_PASS_EXPIRED(409, "이용권이 만료됐습니다."),
-    BIL_PASS_REFUNDING(409, "환불 중인 이용권입니다.");
+    BIL_PASS_REFUNDING(409, "환불 중인 이용권입니다."),
+    BIL_TENANT_COPY_MISSING(503, "잠시 후 다시 시도해 주세요.");
 
     private final int status;
     private final String message;

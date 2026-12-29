@@ -46,9 +46,9 @@ public class CloseMigration {
             @Nullable String reason,
             @Nullable Instant closedAt) {}
 
-    private record Scope(boolean opened, boolean ended) {}
+    record Scope(boolean opened, boolean ended) {}
 
-    private record Source(
+    record Source(
             String id,
             @Nullable String owner,
             String system,
@@ -67,17 +67,8 @@ public class CloseMigration {
     @Transactional
     public Result execute(String tenant, Command c) {
         validate(c);
-        var scope = jdbc.sql("""
-                SELECT f.service_opened_at IS NOT NULL,f.ended_at IS NOT NULL
-                FROM migration_scope b JOIN tenant_followup f USING(tenant_id)
-                WHERE b.tenant_id=? AND b.migration_id=? AND b.legacy_org_id=? FOR SHARE OF f,b
-                """)
-                .params(tenant, c.migrationRef(), c.legacyOrgId())
-                .query((rs, n) -> new Scope(rs.getBoolean(1), rs.getBoolean(2)))
-                .optional()
-                .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
-        if (scope.ended()) throw ACC_TENANT_ENDED.failure();
         var ids = c.members().stream().map(Member::accountRequestId).toList();
+        var scope = scope(tenant, c.legacyOrgId(), c.migrationRef(), ids);
         var sources = lockSources(tenant, ids);
         var requests = new HashMap<String, Request>();
         if (!sources.isEmpty()) {
@@ -108,20 +99,6 @@ public class CloseMigration {
                         .forEach(r -> requests.putIfAbsent(r.id(), r));
             }
         }
-        // 요청 번호는 전국 유일하다. 타 관할의 원천·회원 정보는 읽지 않고 범위 위반만 판정한다.
-        boolean mismatch = jdbc.sql("""
-                SELECT EXISTS (
-                    SELECT FROM migration_request WHERE request_id IN (:ids)
-                        AND (tenant_id,migration_id)<>(:tenant,:migration)
-                    UNION ALL SELECT FROM migration_receipt WHERE request_id IN (:ids)
-                        AND (tenant_id,migration_id)<>(:tenant,:migration))
-                """)
-                .param("ids", ids)
-                .param("tenant", tenant)
-                .param("migration", c.migrationRef())
-                .query(Boolean.class)
-                .single();
-        if (mismatch) throw ACC_MIGRATION_SCOPE_MISMATCH.failure();
         var replies = new ArrayList<Reply>();
         for (var member : c.members()) {
             var request = requests.get(member.accountRequestId());
@@ -142,6 +119,34 @@ public class CloseMigration {
         return new Result(replies);
     }
 
+    Scope scope(String tenant, String org, String migration, List<String> ids) {
+        var scope = jdbc.sql("""
+                SELECT f.service_opened_at IS NOT NULL,f.ended_at IS NOT NULL
+                FROM migration_scope b JOIN tenant_followup f USING(tenant_id)
+                WHERE b.tenant_id=? AND b.migration_id=? AND b.legacy_org_id=? FOR SHARE OF f,b
+                """)
+                .params(tenant, migration, org)
+                .query((rs, n) -> new Scope(rs.getBoolean(1), rs.getBoolean(2)))
+                .optional()
+                .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
+        if (scope.ended()) throw ACC_TENANT_ENDED.failure();
+        // 요청 번호는 전국 유일하다. 타 관할의 원천·회원 정보는 읽지 않고 범위 위반만 판정한다.
+        boolean mismatch = jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT FROM migration_request WHERE request_id IN (:ids)
+                        AND (tenant_id,migration_id)<>(:tenant,:migration)
+                    UNION ALL SELECT FROM migration_receipt WHERE request_id IN (:ids)
+                        AND (tenant_id,migration_id)<>(:tenant,:migration))
+                """)
+                .param("ids", ids)
+                .param("tenant", tenant)
+                .param("migration", migration)
+                .query(Boolean.class)
+                .single();
+        if (mismatch) throw ACC_MIGRATION_SCOPE_MISMATCH.failure();
+        return scope;
+    }
+
     private static void validate(Command c) {
         if (c.members() == null || c.members().isEmpty() || !valid(c.legacyOrgId()) || !valid(c.migrationRef()))
             throw ACC_INVALID_REQUEST.failure();
@@ -153,13 +158,13 @@ public class CloseMigration {
                     || !valid(m.legacyMemberId())
                     || (m.issueSeq() != null && !valid(m.issueSeq()))
                     || m.closeReason() == null
-                    || !Set.of("REFUSED", "REVOKED", "LEGACY_LEFT", "POST_OPEN_REVOKED")
+                    || !Set.of("REFUSED", "REVOKED", "LEGACY_LEFT", "POST_OPEN_REVOKED", "RETENTION_EXPIRED")
                             .contains(m.closeReason())) throw ACC_INVALID_REQUEST.failure();
         }
     }
 
     // F-ACC-30·32와 같은 순서로 잠근다. 기다리는 동안 가입·넘겨받기가 끝나면 새 소유자로 다시 시작한다.
-    private Map<String, Source> lockSources(String tenant, List<String> ids) {
+    Map<String, Source> lockSources(String tenant, List<String> ids) {
         while (true) {
             jdbc.sql("SAVEPOINT migration_owners").update();
             var owners = jdbc.sql("""
@@ -212,7 +217,8 @@ public class CloseMigration {
         if ("WITHDRAWING".equals(status) || (owner == null && withdrawalPending(tenant, source.id())))
             return reply(member, "HELD", null, "WITHDRAWING", null);
         boolean pending = "FIRST_LOGIN".equals(status);
-        if ("POST_OPEN_REVOKED".equals(member.closeReason())) {
+        boolean expiry = "RETENTION_EXPIRED".equals(member.closeReason());
+        if (expiry || "POST_OPEN_REVOKED".equals(member.closeReason())) {
             if (!scope.opened()) return reject(member, "SERVICE_NOT_STARTED");
             if ((owner != null && !pending)
                     || (owner == null
@@ -220,6 +226,63 @@ public class CloseMigration {
                                     .equals(Objects.requireNonNull(requests.get(member.accountRequestId()))
                                             .status()))) return reject(member, "NOT_FIRST_LOGIN_PENDING");
         }
+        if (expiry) {
+            var outcome = expire(tenant, source.id(), requests);
+            if ("RETENTION_UNKNOWN".equals(outcome)) return reply(member, "HELD", null, outcome, null);
+            if (outcome != null) return reject(member, outcome);
+        } else {
+            finish(
+                    tenant,
+                    source.id(),
+                    owner,
+                    pending,
+                    member.closeReason(),
+                    clock.instant().truncatedTo(ChronoUnit.MICROS),
+                    requests);
+        }
+        return replay(member, Objects.requireNonNull(requests.get(member.accountRequestId())));
+    }
+
+    // 호출자는 계정(있는 경우)과 원천을 잠근다. 점검 후보를 고른 뒤 기간이 정정되거나 연결될 수 있다.
+    boolean expire(String tenant, String source) {
+        return expire(tenant, source, new HashMap<>()) == null;
+    }
+
+    private @Nullable String expire(String tenant, String source, Map<String, Request> requests) {
+        record Deadline(@Nullable String owner, boolean known, boolean due, Instant now) {}
+        var state = jdbc.sql("""
+            SELECT s.account_id,s.retention_years IS NOT NULL,
+                clock_timestamp()>=migration_deadline(f.service_opened_at,s.retention_years),clock_timestamp()
+            FROM migration_source s JOIN tenant_followup f USING(tenant_id)
+            LEFT JOIN account a ON s.account_id=a.account_id
+            WHERE s.tenant_id=? AND s.source_id=? AND NOT s.is_closed AND f.service_opened_at IS NOT NULL
+                AND (s.account_id IS NULL OR a.status='FIRST_LOGIN')
+            FOR UPDATE OF s FOR SHARE OF f
+            """)
+                .params(tenant, source)
+                .query((rs, n) -> new Deadline(
+                        rs.getString(1),
+                        rs.getBoolean(2),
+                        rs.getBoolean(3),
+                        rs.getTimestamp(4).toInstant()))
+                .optional();
+        if (state.isEmpty()) return "NOT_FIRST_LOGIN_PENDING";
+        var row = state.get();
+        if (!row.known()) return "RETENTION_UNKNOWN";
+        if (!row.due()) return "RETENTION_NOT_EXPIRED";
+        if (row.owner() == null && withdrawalPending(tenant, source)) return "WITHDRAWING";
+        finish(tenant, source, row.owner(), row.owner() != null, "RETENTION_EXPIRED", row.now(), requests);
+        return null;
+    }
+
+    private void finish(
+            String tenant,
+            String source,
+            @Nullable String owner,
+            boolean pending,
+            String reason,
+            Instant time,
+            Map<String, Request> requests) {
         // 계정의 마지막 건인지는 지역과 기관을 가리지 않고, 보류 중인 등록도 포함해 판정한다.
         boolean purge = pending
                 && !jdbc.sql("""
@@ -227,10 +290,9 @@ public class CloseMigration {
                     AND (tenant_id,source_id) IS DISTINCT FROM (?,?))
                 """)
                         .param(owner)
-                        .params(tenant, source.id())
+                        .params(tenant, source)
                         .query(Boolean.class)
                         .single();
-        var time = clock.instant().truncatedTo(ChronoUnit.MICROS);
         String type = purge ? "ACCOUNT_PURGED" : "LINK_CLOSED";
         var closed = jdbc.sql("""
                 UPDATE migration_request SET status='CLOSED',close_reason=?,closed_at=?,
@@ -239,14 +301,13 @@ public class CloseMigration {
                 WHERE tenant_id=? AND source_id=? AND status IN ('REGISTERED','WAITING','HELD')
                 RETURNING request_id,close_type
                 """)
-                .params(member.closeReason(), Timestamp.from(time), type, tenant, source.id())
-                .query((rs, n) -> new Request(
-                        rs.getString(1), source.id(), "CLOSED", member.closeReason(), rs.getString(2), time))
+                .params(reason, Timestamp.from(time), type, tenant, source)
+                .query((rs, n) -> new Request(rs.getString(1), source, "CLOSED", reason, rs.getString(2), time))
                 .list();
         closed.forEach(r -> requests.put(r.id(), r));
         if (closed.isEmpty()) {
             jdbc.sql("UPDATE migration_source SET is_closed=true WHERE tenant_id=? AND source_id=? AND NOT is_closed")
-                    .params(tenant, source.id())
+                    .params(tenant, source)
                     .update();
         }
         jdbc.sql("""
@@ -256,18 +317,11 @@ public class CloseMigration {
                 WHERE x.tenant_id=? AND x.source_id=? AND x.closed_at IS NULL
                 RETURNING request_id,close_type
                 """)
-                .params(
-                        member.closeReason(),
-                        Timestamp.from(time),
-                        owner == null ? "REQUEST_CLOSED" : type,
-                        tenant,
-                        source.id())
-                .query((rs, n) -> new Request(
-                        rs.getString(1), source.id(), "CLOSED", member.closeReason(), rs.getString(2), time))
+                .params(reason, Timestamp.from(time), owner == null ? "REQUEST_CLOSED" : type, tenant, source)
+                .query((rs, n) -> new Request(rs.getString(1), source, "CLOSED", reason, rs.getString(2), time))
                 .list()
                 .forEach(r -> requests.put(r.id(), r));
         if (purge && owner != null) purgeAccount(owner, time);
-        return replay(member, Objects.requireNonNull(requests.get(member.accountRequestId())));
     }
 
     // 등록 응답이 WITHDRAWING이면 아직 원천에 소유자가 없다. 검증한 검사 판의 번호로 탈퇴 진행 여부만 확인한다.

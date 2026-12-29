@@ -70,7 +70,7 @@
 
 - 목록의 `page.size`는 이번 응답에 적용한 상한입니다. 커서는 payment가 발급한 불투명 문자열이고 같은 API와 같은 조회 조건에서만 다시 씁니다. 첫 요청에는 커서를 생략하고, 마지막이면 `page.nextCursor`가 null입니다.
 - 실패 응답은 공통 규격 6장의 형식입니다. 로그인하지 않음(401), 역할이나 소속이 맞지 않음(403)은 Gateway가 먼저 거절합니다(공통 설계 6.3). payment가 일시 장애로 처리하지 못하면 503 `PAY_SERVICE_UNAVAILABLE`로 답하고, 아래 표에는 다시 적지 않습니다.
-- `isMock`은 모의 거래 표시입니다. 결제는 결제 시뮬레이터에 승인을 요청한 결제(카드 결제액이 0원보다 큼), 환불은 카드 취소액이 0원보다 큰 환불이 true입니다. 마일리지로만 낸 결제와 환불은 false입니다(부록 A 모의 거래).
+- `isMock`은 모의 거래 표시입니다. 결제는 카드 결제액이 0원보다 큰 결제, 환불은 카드 취소액이 0원보다 큰 환불이 true입니다. 승인을 요청하기 전이거나 요청하지 않고 취소·만료로 끝난 결제도 카드 결제액만 보고 정합니다. 마일리지로만 낸 결제와 환불은 false입니다(부록 A 모의 거래).
 
 ## 2. 외부 API
 
@@ -279,8 +279,8 @@ Authorization: Bearer <access-token>
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| query | from | string | Y | 조회 시작일 | `YYYY-MM-DD` |
-| query | to | string | Y | 조회 종료일(그날 포함) | `YYYY-MM-DD`. from 이상, from부터 12개월 이내 |
+| query | from | string | Y | 조회 시작일(생성 시각 기준) | `YYYY-MM-DD` |
+| query | to | string | Y | 조회 종료일(그날 포함) | `YYYY-MM-DD`. from 이상. from과 to를 포함해 12개월 이내(예: 2026-01-01~2026-12-31) |
 | query | status | string | N | 결제 상태 | 1.2의 결제 상태 값 |
 | query | sourceType | string | N | 원 업무 종류 | PASS_PURCHASE 또는 ARREARS_PAYMENT |
 | query | cursor | string | N | 이어 받을 위치 | 이전 응답의 `page.nextCursor` |
@@ -307,7 +307,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | PAY_PERIOD_INVALID | 기간이 없음, 형식이 틀림, from이 to보다 늦음, 12개월을 넘음 | F-PAY-04 입력 · 공통 설계 6.3 |
-| 400 | PAY_INVALID_INPUT | status·sourceType이 허용 값이 아님 | 공통 설계 6.3 |
+| 400 | PAY_INVALID_INPUT | status·sourceType이 허용 값이 아님, size 범위 밖 | 공통 설계 6.3 |
 | 400 | PAY_CURSOR_INVALID | 커서가 이 조회 조건의 것이 아님 | 공통 설계 6.3 |
 
 ```http
@@ -347,7 +347,7 @@ Authorization: Bearer <access-token>
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | query | from | string | Y | 조회 시작일(접수 시각 기준) | `YYYY-MM-DD` |
-| query | to | string | Y | 조회 종료일(그날 포함) | `YYYY-MM-DD`. from 이상, from부터 12개월 이내 |
+| query | to | string | Y | 조회 종료일(그날 포함) | `YYYY-MM-DD`. from 이상. from과 to를 포함해 12개월 이내(예: 2026-01-01~2026-12-31) |
 | query | cursor | string | N | 이어 받을 위치 | 이전 응답의 `page.nextCursor` |
 | query | size | integer | N | 한 번에 받을 건수 | 1~100, 기본 20(안) |
 
@@ -370,6 +370,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | PAY_PERIOD_INVALID | 기간이 없음, 형식이 틀림, from이 to보다 늦음, 12개월을 넘음 | F-PAY-04 입력 · 공통 설계 6.3 |
+| 400 | PAY_INVALID_INPUT | size 범위 밖 | 공통 설계 6.3 |
 | 400 | PAY_CURSOR_INVALID | 커서가 이 조회 조건의 것이 아님 | 공통 설계 6.3 |
 
 ```http
