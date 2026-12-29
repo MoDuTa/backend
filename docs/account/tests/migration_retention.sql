@@ -72,6 +72,31 @@ BEGIN
     RAISE EXCEPTION 'accepted missing predecessor';
   EXCEPTION WHEN check_violation THEN NULL; END;
 
+  -- 과거 가입 시각과 기간을 뒤늦게 수신한 실제 연결 시각은 다르다. 시험 뒤 원천을 복원한다.
+  BEGIN
+    INSERT INTO account(account_id,role_code,status,login_id,password_hash,joined_at)
+      VALUES ('active','CITIZEN','ACTIVE','active01','$argon2id$v=19$fixture',now()-interval '1 hour');
+    INSERT INTO citizen_profile(account_id,role_code,phone_key,phone_key_version,phone_cipher,
+      verified_at,identity_key,identity_key_version,identity_key_source)
+      VALUES ('active','CITIZEN',repeat('b',64),1,decode('01'||repeat('aa',48),'hex'),
+        now()-interval '1 hour',repeat('c',64),1,'PHONE_NAME');
+    BEGIN
+      UPDATE migration_request SET status='HELD',hold_reason='SOURCE_UNAVAILABLE',held_at=now()-interval '1 hour'
+        WHERE request_id='r';
+      UPDATE migration_request SET status='REGISTERED',final_result='LINKED',account_id='active',
+        first_login_event_id=gen_random_uuid(),first_login_completed_at=now(),hold_reason=NULL,held_at=NULL
+        WHERE request_id='r';
+      RAISE EXCEPTION 'accepted late time for signup retry';
+    EXCEPTION WHEN check_violation THEN
+      IF SQLERRM <> 'first login time mismatch' THEN RAISE; END IF;
+    END;
+    UPDATE migration_request SET status='REGISTERED',final_result='LINKED',account_id='active',
+      first_login_event_id=gen_random_uuid(),first_login_completed_at=now() WHERE request_id='r';
+    IF NOT EXISTS (SELECT FROM migration_request WHERE request_id='r' AND first_login_completed_at=now())
+    THEN RAISE EXCEPTION 'late connection lost its decision time'; END IF;
+    RAISE SQLSTATE 'Z0011';
+  EXCEPTION WHEN SQLSTATE 'Z0011' THEN NULL; END;
+
   -- 최신 정정판에서 1년으로 단축했다. 최초 개시 뒤 이미 2년이므로 즉시 닫는다.
   UPDATE migration_source SET retention_years=1,retention_final_id='final2',retention_previous_id='final1',
     retention_source_version='v2' WHERE source_id='s';
@@ -80,6 +105,15 @@ BEGIN
       retention_source_version='v1' WHERE source_id='s';
     RAISE EXCEPTION 'accepted stale final';
   EXCEPTION WHEN check_violation THEN NULL; END;
+  -- 운영이 끝났으나 안내 명단은 검증되지 않았다. 철회와 달리 만료는 진행한다.
+  UPDATE tenant_followup SET ended_at=now()-interval '1 day' WHERE tenant_id='014';
+  BEGIN
+    UPDATE migration_request SET status='CLOSED',close_reason='POST_OPEN_REVOKED',
+      close_type='REQUEST_CLOSED',closed_at=now() WHERE request_id='r';
+    RAISE EXCEPTION 'accepted revocation after termination';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM <> 'expected opened tenant' THEN RAISE; END IF;
+  END;
   UPDATE migration_request SET status='CLOSED',close_reason='RETENTION_EXPIRED',
     close_type='REQUEST_CLOSED',closed_at=now() WHERE request_id='r';
   UPDATE migration_receipt SET close_reason='RETENTION_EXPIRED',close_type='REQUEST_CLOSED',closed_at=now()
@@ -102,13 +136,17 @@ BEGIN
 END $$;
 DO $$
 BEGIN
-  IF EXISTS (SELECT FROM migration_match WHERE tenant_id='014' AND source_id='s')
+  IF NOT EXISTS (SELECT FROM migration_check WHERE tenant_id='014' AND check_id='c'
+        AND status='DONE' AND is_replay_purged)
+    OR EXISTS (SELECT FROM migration_match WHERE tenant_id='014' AND source_id='s')
     OR NOT EXISTS (SELECT FROM migration_match WHERE tenant_id='014' AND source_id='other')
     OR NOT EXISTS (SELECT FROM migration_request WHERE request_id='r' AND check_id IS NULL
         AND input_hash IS NULL AND created_at=now() AND first_result='WAITING')
     OR EXISTS (SELECT FROM migration_source WHERE source_id='s' AND legacy_member_cipher IS NOT NULL)
   THEN RAISE EXCEPTION 'expected isolated purge and stable waiting time'; END IF;
 END $$;
+-- 다음 독립 시나리오를 위해 운영 중인 시험 지역으로 되돌린다.
+UPDATE tenant_followup SET ended_at=NULL WHERE tenant_id='014';
 -- 계정 없이 개시 뒤 철회한 회원은 별도의 접수 증빙이 없어도 대조값을 파기한다.
 UPDATE migration_source SET phone_cipher=decode('01'||repeat('aa',48),'hex') WHERE source_id='other';
 INSERT INTO migration_request(request_id,tenant_id,migration_id,check_id,source_id,input_hash,

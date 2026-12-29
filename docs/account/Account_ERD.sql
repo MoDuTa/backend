@@ -587,6 +587,7 @@ CREATE TABLE migration_check (
   status varchar(32) NOT NULL,
   snapshot_version varchar(40) NOT NULL,
   request_hash varchar(64),
+  is_replay_purged boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT pk_migration_check PRIMARY KEY (check_id),
@@ -606,6 +607,7 @@ COMMENT ON COLUMN migration_check.service_name IS '기존 서비스명';
 COMMENT ON COLUMN migration_check.closure_ref IS '종료 확인 정보';
 COMMENT ON COLUMN migration_check.status IS '전체 시스템 검사 상황';
 COMMENT ON COLUMN migration_check.snapshot_version IS 'Integration source_version 원문';
+COMMENT ON COLUMN migration_check.is_replay_purged IS '회원 대조값 파기로 전체 결과 재현 불가. 검사 완료 상태와 다른 원천의 유효성은 유지';
 COMMENT ON COLUMN migration_check.request_hash IS '사전 검사 요청의 HMAC. 원본·목록 파기 후 동일 요청 재확인용. 종전 검사는 NULL';
 COMMENT ON COLUMN migration_check.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_check.updated_at IS '최종 변경 시각';
@@ -1788,6 +1790,12 @@ BEGIN
                     OR (NEW.pass_receipt_id IS NOT NULL AND migration_identity_result(p,m)='PASS_REQUIRED')))
    THEN RAISE EXCEPTION 'completion requires identity match' USING ERRCODE='23514'; END IF;
    IF NOT handoff AND NEW.pass_receipt_id IS NULL AND NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
+      -- P5 기간 수신 뒤 처음 연결하는 대기 건만 해당 거래에서 정한 실제 시각을 허용한다.
+      -- 가입 당시 장애로 HELD가 된 건은 가입 확정 시각을 유지한다.
+      AND NOT (TG_OP='UPDATE' AND OLD.status='WAITING' AND OLD.first_result='WAITING'
+               AND OLD.account_id IS NULL AND owner_joined_at IS NOT NULL
+               AND NEW.first_login_completed_at>=greatest(owner_joined_at,OLD.created_at,transaction_timestamp())
+               AND NEW.first_login_completed_at<=clock_timestamp())
    THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
    -- 계정 활성화와 별개로 원천 회원의 기간 수신과 기한을 확인한다.
    PERFORM 1 FROM migration_source m
@@ -1806,16 +1814,18 @@ BEGIN
      PERFORM 1 FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN' FOR UPDATE;
      IF NOT FOUND THEN RAISE EXCEPTION 'not pending first login' USING ERRCODE='23514'; END IF;
    END IF;
-   PERFORM 1 FROM tenant_followup WHERE tenant_id=OLD.tenant_id
-     AND service_opened_at IS NOT NULL AND ended_at IS NULL FOR SHARE;
-   IF NOT FOUND THEN RAISE EXCEPTION 'expected opened tenant' USING ERRCODE='23514'; END IF;
-   IF NEW.close_reason='RETENTION_EXPIRED' THEN
+   IF NEW.close_reason='POST_OPEN_REVOKED' THEN
+     PERFORM 1 FROM tenant_followup WHERE tenant_id=OLD.tenant_id
+       AND service_opened_at IS NOT NULL AND ended_at IS NULL FOR SHARE;
+     IF NOT FOUND THEN RAISE EXCEPTION 'expected opened tenant' USING ERRCODE='23514'; END IF;
+   ELSE
+     -- 운영 종료 후 안내 명단 검증이 지연돼도 실제 개시부터 계산한 회원별 기한은 연장하지 않는다.
      IF NEW.closed_at>clock_timestamp() OR NEW.source_id IS DISTINCT FROM OLD.source_id
         OR NEW.account_id IS DISTINCT FROM OLD.account_id
      THEN RAISE EXCEPTION 'invalid expiry closure' USING ERRCODE='23514'; END IF;
      PERFORM 1 FROM migration_source m JOIN tenant_followup f USING(tenant_id)
        WHERE m.tenant_id=OLD.tenant_id AND m.source_id=OLD.source_id
-         AND NEW.closed_at>=migration_deadline(f.service_opened_at,m.retention_years)
+         AND f.service_opened_at IS NOT NULL AND NEW.closed_at>=migration_deadline(f.service_opened_at,m.retention_years)
        FOR SHARE OF m,f;
      IF NOT FOUND THEN RAISE EXCEPTION 'retention not expired' USING ERRCODE='23514'; END IF;
    END IF;
@@ -1826,6 +1836,17 @@ CREATE TRIGGER trg_migration_login BEFORE INSERT OR UPDATE ON migration_request
  FOR EACH ROW EXECUTE FUNCTION guard_migration_login();
 
 -- F-ACC-29 A1·F-ACC-24. 원천 잠금 아래 최초·중복 종료 결과를 남긴 뒤 회원별 비교값을 지운다.
+-- S3 파일 파기와 달리 회원별 대조 행을 지운 판은 API-ACC-61 전체 결과를 재현할 수 없다.
+CREATE FUNCTION mark_migration_replay_purged() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  UPDATE migration_check c SET is_replay_purged=true
+    WHERE NOT c.is_replay_purged AND EXISTS (
+      SELECT FROM removed_matches m WHERE m.tenant_id=c.tenant_id AND m.check_id=c.check_id);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER trg_migration_replay_purged AFTER DELETE ON migration_match
+  REFERENCING OLD TABLE AS removed_matches FOR EACH STATEMENT EXECUTE FUNCTION mark_migration_replay_purged();
+
 CREATE FUNCTION purge_unlinked_migration() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 BEGIN
   PERFORM 1 FROM migration_source s

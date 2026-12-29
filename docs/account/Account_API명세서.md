@@ -4504,7 +4504,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 
 [신규 접수 중지](Account_이관연동.md#acc-intake) 중에는 저장한 대조값으로 확인할 수 있는 완료 결과만 재조회한다. 새 검사나 원본 재검사가 필요하면 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 답한다.
 
-- 한 검사 안에서 동일 버전으로 전화번호 중복을 대조한다. 검사 도중 키가 바뀌어도 일부만 새 버전으로 비교하지 않는다. 검사 전체를 확인할 수 없으면 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 보류하고 같은 판을 다시 확인한다.
+- 한 검사 안에서 동일 버전으로 전화번호 중복을 대조한다. 검사 도중 키가 바뀌어도 일부만 새 버전으로 비교하지 않는다. 검사 중 일시 장애로 전체를 확인할 수 없으면 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 보류하고 같은 판을 다시 확인한다.
 
 - POST `/internal/account/migrations/prechecks` · F-ACC-29 이관 회원 일괄 등록(0. 사전 검사) · R-ACC-13·14·15 · D-ACC-41(확정)·62·65·67·82
 - 호출: 지역 integration(Integration F-ITG-09 이관 대상 회원 계정 등록·연결). 기존 기관이 거부 마감일(기존 서비스 종료 7일 전(안))에 확정한 명단을 지자체가 준비 상태일 때 미리 받고, 거부 마감 뒤 새로 가입한 회원은 종료 시점 최종 자료를 새 확정본 버전으로 받는다. 무응답: integration은 그 기관의 분할 전송을 멈추고, 최초 요청의 응답만 잃었으면 같은 본문으로 다시 보낸다.
@@ -4549,7 +4549,9 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 **검사 완료 후 동일 요청 재확인**
 
 - account는 `X-Tenant-ID`와 요청 본문 전체로 [사전 검사 요청 대조값](Account_ERD.md#acc-precheck-storage)을 만든다. `sourceSystemIds`는 정렬해 대조한다. `migration_check.request_hash`는 내부 저장값이며 요청·응답에 넣지 않는다.
-- 같은 지역·기관·판에 `DONE`과 대조값이 있으면 요청을 먼저 대조한다. 해당 지역의 준비 상태와 운영 종료 여부를 확인한 뒤에만 결과를 반환한다. 목록을 읽을 수 있으면 원천 회원 집합과 각 객체 참조·내용 확인값도 검사 당시 기록과 비교한다. 요청이나 목록이 달라지면 409 `ACC_MIGRATION_SCOPE_MISMATCH`로 거절하고 기존 결과를 유지한다.
+- 같은 지역·기관·판에 `DONE`과 대조값이 있으면 요청을 먼저 대조한다. 해당 지역의 준비 상태와 운영 종료 여부를 확인한 뒤에만 결과를 반환한다. 회원별 대조 행이 모두 남아 있고 목록을 읽을 수 있으면 원천 회원 집합과 각 객체 참조·내용 확인값도 검사 당시 기록과 비교한다. 요청이나 목록이 달라지면 409 `ACC_MIGRATION_SCOPE_MISMATCH`로 거절하고 기존 결과를 유지한다.
+- **회원 대조값 파기 뒤 재확인(연동안)** · 요청 범위와 요청 대조값을 먼저 확인한다. 파기 표시와 보류 명단은 같은 시점의 자료로 읽는다. 같은 요청이라도 종료한 회원의 대조 행을 하나라도 지운 판은 목록 유무와 관계없이 409 `ACC_MIGRATION_REPLAY_PURGED`로 답한다. 남은 행만으로 `DONE`이나 빈 보류 명단을 돌려주지 않는다. 파기한 회원의 원본을 다시 읽거나 대조값을 복원하지 않는다. 검사 판의 기존 완료 상태와 다른 회원의 등록·기간 반영 근거는 유지한다.
+- integration은 이 409에 같은 판을 자동 재시도하지 않는다. 이미 확정한 검사 번호·판과 보류 결과는 유지한다. 확정 결과가 없으면 해당 판에 의존하는 신규 등록과 원본 파기를 보류하고 운영 확인을 요청한다. 기존 요청의 결과는 [API-ACC-62](#api-acc-62)에서 재확인한다.
 - 요청과 모든 회원의 참조 대조값이 있고 같은 요청이면 회원 파일을 다시 읽지 않는다. 목록까지 파기했어도 저장된 `checkId`·`DONE`·`sourceVersion`과 보류 회원·사유(`duplicates[]`)를 반환한다. 종전 검사의 요청 대조값이나 회원별 참조 대조값이 하나라도 없으면 목록과 회원 원본을 모두 다시 검사한다. 회원 집합·객체 참조·내용과 검사 결과가 일치할 때만 비어 있는 값을 채운다. 필요한 자료를 읽을 수 없으면 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 답한다.
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -4565,6 +4567,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 409 | ACC_MIGRATION_REPLAY_PURGED | 회원 대조값 파기로 전체 검사 결과 재현 불가(연동안). 기존 확정 결과 유지 | F-ACC-29 E6 |
 | 409 | ACC_MIGRATION_SCOPE_MISMATCH | 요청 지역·기관이 확정본과 다르거나 같은 판에서 검사 요청·회원 목록이 달라짐. 묶음 전체 거절 | F-ACC-29 E2 |
 | 409 | ACC_TENANT_ENDED | 그 지자체의 운영 종료를 반영함. 새 검사·등록을 받지 않음 | F-ACC-29 P2 |
 | 503 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 자료를 잠시 읽을 수 없거나 이관 조건을 확인할 수 없음 | F-ACC-29 E6 |
@@ -5819,7 +5822,7 @@ ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배
 
 ### 4.12 EV-ACC-12 이관 회원 첫 로그인 완료 (안)
 
-가입 당시 원천 확인 장애로 보류했다가 최초 요청을 재확인해 연결하면 `completedAt`과 API-ACC-62의 `firstLoginCompletedAt`은 가입 확정 시각을 유지한다. 본인에게 보내는 [EV-ACC-11](#ev-acc-11)의 알림 시각은 실제 연결 확정 시각이다.
+기간을 뒤늦게 받아 대기 건을 처음 연결하면 실제 연결 확정 시각으로 만료를 판정한다. 이 시각을 `completedAt`과 API-ACC-62의 `firstLoginCompletedAt`에 기록한다. 가입 당시 원천 확인 장애로 보류했다가 최초 요청을 재확인해 연결하면 `completedAt`과 API-ACC-62의 `firstLoginCompletedAt`은 가입 확정 시각을 유지한다. 본인에게 보내는 [EV-ACC-11](#ev-acc-11)의 알림 시각은 실제 연결 확정 시각이다.
 
 신규 이관 건은 F-ACC-01 시민 전화번호 회원가입 확정, F-ACC-29 이관 회원 일괄 등록 A2의 고객센터 PASS 확인 또는 P5의 기간 수신 후 재대조로 처음 연결할 때 보낸다. 고객센터 확인 건은 integration의 등록 재호출 없이 account가 직접 연결하고 같은 거래에서 완료 통지를 기록한다. 증빙과 그 참조는 통지에 담지 않는다. `previousUserId`는 null이다. integration은 해당 지자체의 요청 번호로 대기·PASS 보류 건에 회원 번호를 처음 채운다. 이미 회원 번호가 다르게 확정된 건은 덮어쓰지 않는다.
 
@@ -6020,6 +6023,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_WITHDRAWAL_NOT_CONFIRMED | 409 | 확정되지 않은 탈퇴 요청입니다. | API-ACC-73 · F-ACC-31 E5 | 불가 |
 | ACC_WITHDRAWAL_RECEIPT_EXPIRED | 409 | 확인 기간이 지났습니다. 탈퇴를 새로 신청해 주세요. | API-ACC-26 · F-ACC-09 E2 | 새 증표로 |
 | ACC_CODE_RESEND_LIMITED | 429 | 아직 다시 인증을 요청할 수 없습니다. | API-ACC-02·13·16·80·89 · F-ACC-01 E2, F-ACC-06 E1, F-ACC-30 E2, R-ACC-12, F-ACC-36 E1 | Retry-After 뒤 |
+| ACC_MIGRATION_REPLAY_PURGED | 409 | 회원 대조값이 파기되어 전체 검사 결과를 재현할 수 없습니다(연동안). | API-ACC-61 · F-ACC-29 E6 | 불가 |
 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 503 | 이관 자료를 읽을 수 없습니다. | API-ACC-61·62 · F-ACC-29 E6 | 같은 요청으로 |
 | ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
@@ -6101,6 +6105,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | [연동 시험] 첫 로그인 부분 불일치 건에는 EV-ACC-13 `HELD`만 보낸다. 정정 후 조건을 충족하면 `RELEASED`를 한 번 보내고, 같은 정정 요청에 해제나 EV-ACC-12를 다시 발행하지 않는다 | API-ACC-19·62, EV-ACC-12·13 | account·integration | 이관 연동 시험 전 |
 | [연동 시험] [지역별 토픽](#acc-region-topics)의 두 Pod 발행과 서울·대전 양방향 구독·재전송, 타 지역·기존 공용 토픽 접근 차단을 확인한다(D-ACC-51) | EV-ACC-04·12·13·14 | 환우 님(integration), 한일 님, 인프라팀 | 운영 이관 대상의 계정 사전 검사 전 |
 | [제안] 철거 뒤 탈퇴 통지 대상이 없고 미발행·재전송 건이 모두 해소됐음을 확인한 뒤 발행 목록과 쓰기 권한을 함께 제거한다. 대상·잔여 건의 확인 방법과 제거 시점을 협의한다 | EV-ACC-04·12·13·14 | integration·인프라팀 | 철거 전 |
+| [integration과 맞출 것] 회원 대조값 파기 뒤 `ACC_MIGRATION_REPLAY_PURGED` 처리와 기존 확정 결과 유지·미확정 건 보류 | API-ACC-61 | 환우 님(integration) | 이관 연동 시험 전 |
 | [integration과 맞출 것] [회원별 S3 원본 파기 기준](#acc-source-disposal)에 따른 파기 담당·승인 기한·결과 확인 방법을 [#92](https://github.com/MoDuTa/backend/issues/92)에서 협의한다 | API-ACC-61·62 | account·integration·인프라 | 실자료 수령 전 |
 | [제안] 세션 사본은 절대 만료까지, 원본 확인 표시·만료 시각 없는 차단 기록은 24시간. 키 누락 시 원본 확인과 gateway의 세션 쓰기 거부를 시험한다 | API-ACC-57 | gateway·인프라팀 | Redis 연동 시험 전 |
 | [제안] 기관별 전량 조회·명단 전달 경로, 대량 분할 시 전체 묶음 수·순번·묶음별 멱등 키와 전량 검증, 인프라 최종 확인 기록 | API-ACC-77·78, F-TNT-12 | tenant·integration·인프라팀 | 철거 전 인계 시험 전 |
