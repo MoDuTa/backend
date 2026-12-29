@@ -989,4 +989,250 @@ class WithdrawalAndMigrationIntegrationTest {
                         .single())
                 .isTrue();
     }
+
+    @Test
+    @DisplayName("F-MIL-09 세 지갑 대용량 누적(2*Integer.MAX_VALUE+6) 소멸 시 비율 계산에서 long 오버플로가 나지 않는다")
+    void expiresThreeLargeWalletsWithoutLongOverflow() {
+        String userId = "0193d4e7-1da0-7fa4-a501-000000009044";
+        Instant confirmedAt = Instant.parse("2026-07-04T00:00:00Z");
+
+        storeMigratedMileage.execute(
+                "001",
+                "req-ovf-1",
+                new StoreMigratedMileage.Command(
+                        "req-ovf-1",
+                        "001",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-o1",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-o1",
+                        userId,
+                        "acc-o1",
+                        "rec-o1",
+                        "W-OVF-1",
+                        null,
+                        "POINT",
+                        String.valueOf(Integer.MAX_VALUE),
+                        null));
+        storeMigratedMileage.execute(
+                "001",
+                "req-ovf-2",
+                new StoreMigratedMileage.Command(
+                        "req-ovf-2",
+                        "001",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-o2",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-o2",
+                        userId,
+                        "acc-o2",
+                        "rec-o2",
+                        "W-OVF-2",
+                        null,
+                        "POINT",
+                        String.valueOf(Integer.MAX_VALUE),
+                        null));
+        storeMigratedMileage.execute(
+                "002",
+                "req-ovf-3",
+                new StoreMigratedMileage.Command(
+                        "req-ovf-3",
+                        "002",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-o3",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-o3",
+                        userId,
+                        "acc-o3",
+                        "rec-o3",
+                        "W-OVF-3",
+                        null,
+                        "POINT",
+                        "6",
+                        null));
+
+        expireWithdrawnMileage.execute(new ExpireWithdrawnMileage.Command(userId, confirmedAt.plusSeconds(10)));
+
+        long expectedTotal = (long) Integer.MAX_VALUE * 2L + 6L;
+        assertThat(jdbc.sql("SELECT amount FROM mileage_ledger WHERE user_id = :uid AND expire_cause = 'WITHDRAWAL'")
+                        .param("uid", userId)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(-expectedTotal);
+        assertThat(jdbc.sql("SELECT expired_amount FROM migration WHERE user_id = :uid AND wallet_id = 'W-OVF-1'")
+                        .param("uid", userId)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(Integer.MAX_VALUE);
+        assertThat(jdbc.sql("SELECT expired_amount FROM migration WHERE user_id = :uid AND wallet_id = 'W-OVF-2'")
+                        .param("uid", userId)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(Integer.MAX_VALUE);
+        assertThat(jdbc.sql("SELECT expired_amount FROM migration WHERE user_id = :uid AND wallet_id = 'W-OVF-3'")
+                        .param("uid", userId)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(6L);
+    }
+
+    @Test
+    @DisplayName("F-MIL-09 D-MIL-43 끝수 배분: 100P를 333:667로 나누면 1P 끝수가 가장 최근 저장 기록에 배분된다")
+    void distributesRemainderToMostRecentPositiveMigration() {
+        String userId = "0193d4e7-1da0-7fa4-a501-000000009045";
+        Instant confirmedAt = Instant.parse("2026-07-05T00:00:00Z");
+
+        var older = storeMigratedMileage.execute(
+                "001",
+                "req-rem-1",
+                new StoreMigratedMileage.Command(
+                        "req-rem-1",
+                        "001",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-r1",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-r1",
+                        userId,
+                        "acc-r1",
+                        "rec-r1",
+                        "W-REM-1",
+                        null,
+                        "POINT",
+                        "667",
+                        null));
+        var newer = storeMigratedMileage.execute(
+                "002",
+                "req-rem-2",
+                new StoreMigratedMileage.Command(
+                        "req-rem-2",
+                        "002",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-r2",
+                        confirmedAt,
+                        "v0",
+                        0L,
+                        "mig-r2",
+                        userId,
+                        "acc-r2",
+                        "rec-r2",
+                        "W-REM-2",
+                        null,
+                        "POINT",
+                        "333",
+                        null));
+
+        // 저장 시각 순서를 명시적으로 고정해 newer가 가장 최근 저장 기록이 되도록 설정
+        jdbc.sql("UPDATE migration SET stored_at = :t WHERE migration_id = :id")
+                .param("t", java.sql.Timestamp.from(confirmedAt.minusSeconds(10)))
+                .param("id", older.migrationId())
+                .update();
+        jdbc.sql("UPDATE migration SET stored_at = :t WHERE migration_id = :id")
+                .param("t", java.sql.Timestamp.from(confirmedAt))
+                .param("id", newer.migrationId())
+                .update();
+
+        // 이관 가용 잔액을 100P로 설정 → 667/1000=66P, 333/1000=33P, 끝수 1P는 newer(002)로 배분 → 66P / 34P
+        jdbc.sql("UPDATE mileage_account SET migrated_balance = 100, held_migrated = 0 WHERE user_id = :uid")
+                .param("uid", userId)
+                .update();
+
+        expireWithdrawnMileage.execute(new ExpireWithdrawnMileage.Command(userId, confirmedAt.plusSeconds(10)));
+
+        assertThat(jdbc.sql("SELECT expired_amount FROM migration WHERE migration_id = :id")
+                        .param("id", older.migrationId())
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(66L);
+        assertThat(jdbc.sql("SELECT expired_amount FROM migration WHERE migration_id = :id")
+                        .param("id", newer.migrationId())
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(34L);
+    }
+
+    @Test
+    @DisplayName("F-MIL-09 E1: 잔액 0P이고 보류 정정이 남은 회원 탈퇴 시 원장 없이 보류 정정을 DB 현재 시각으로 WITHDRAWN 마감한다")
+    void rejectsHeldAdjustmentOnZeroBalanceWithdrawalWithDbCurrentTime() {
+        String userId = "0193d4e7-1da0-7fa4-a501-000000009046";
+        Instant baseTime = databaseTime.now();
+
+        var stored = storeMigratedMileage.execute(
+                "001",
+                "req-zheld-1",
+                new StoreMigratedMileage.Command(
+                        "req-zheld-1",
+                        "001",
+                        "SEOUL_FACILITIES",
+                        "TTAREUNGI",
+                        "cls-zh",
+                        baseTime,
+                        "v0",
+                        0L,
+                        "mig-zh",
+                        userId,
+                        "acc-zh",
+                        "rec-zh",
+                        "W-ZHELD-1",
+                        null,
+                        "POINT",
+                        "500",
+                        null));
+
+        // 가용 이관 잔액을 0P로 만든 뒤 감액 정정 요청 → HELD 보류
+        jdbc.sql("UPDATE mileage_account SET migrated_balance = 0, held_migrated = 0 WHERE user_id = :uid")
+                .param("uid", userId)
+                .update();
+        var held = adjustMigratedMileage.execute(
+                "001",
+                "adj-zheld-1",
+                stored.migrationId(),
+                new AdjustMigratedMileage.Command(
+                        "adj-zheld-1", "001", "SEOUL_FACILITIES", userId, 1L, "v1", "100", "POINT", "잔액 0P 보류"));
+        assertThat(held.outcome()).isEqualTo("HELD");
+
+        Instant createdAt = jdbc.sql("SELECT created_at FROM migration_adjustment WHERE request_id = 'adj-zheld-1'")
+                .query(java.sql.Timestamp.class)
+                .single()
+                .toInstant();
+
+        // 탈퇴 확정 시각이 보류 접수 시각보다 10초 빠르더라도 decided_at은 DB 현재 시각으로 기록되어야 한다
+        expireWithdrawnMileage.execute(new ExpireWithdrawnMileage.Command(userId, createdAt.minusSeconds(10)));
+
+        assertThat(jdbc.sql("SELECT is_withdrawn FROM mileage_account WHERE user_id = :uid")
+                        .param("uid", userId)
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM mileage_ledger WHERE user_id = :uid AND expire_cause = 'WITHDRAWAL'")
+                        .param("uid", userId)
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT outcome FROM migration_adjustment WHERE request_id = 'adj-zheld-1'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("REJECTED");
+        assertThat(jdbc.sql("SELECT reject_reason FROM migration_adjustment WHERE request_id = 'adj-zheld-1'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WITHDRAWN");
+        Instant decidedAt = jdbc.sql("SELECT decided_at FROM migration_adjustment WHERE request_id = 'adj-zheld-1'")
+                .query(java.sql.Timestamp.class)
+                .single()
+                .toInstant();
+        assertThat(decidedAt).isAfterOrEqualTo(createdAt);
+    }
 }

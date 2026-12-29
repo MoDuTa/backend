@@ -1,9 +1,11 @@
 package com.moduta.mileage.application.withdrawal;
 
 import com.moduta.common.core.number.BusinessNumbers;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.mileage.domain.migration.MigrationRepository;
 import com.moduta.mileage.domain.migration.MigrationRepository.AccountRow;
 import com.moduta.mileage.domain.migration.MigrationRepository.MigrationRow;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -27,6 +29,7 @@ public class ExpireWithdrawnMileage {
 
     private final MigrationRepository migrationRepository;
     private final BusinessNumbers businessNumbers;
+    private final DatabaseTime databaseTime;
 
     @Transactional
     public void execute(Command command) {
@@ -78,8 +81,8 @@ public class ExpireWithdrawnMileage {
             }
         }
 
-        // F-MIL-09 3단계·E1: 잔액이 0P여도 잔액 부족 보류 정정을 같은 트랜잭션에서 WITHDRAWN 거절 확정
-        migrationRepository.rejectAllHeldAdjustmentsOnWithdrawal(command.userId(), command.confirmedAt());
+        // F-MIL-09 3단계·E1: 잔액이 0P여도 잔액 부족 보류 정정을 같은 트랜잭션에서 WITHDRAWN 거절 확정(ERD 3.23: 확정 시각은 DB 현재 시각)
+        migrationRepository.rejectAllHeldAdjustmentsOnWithdrawal(command.userId(), databaseTime.now());
     }
 
     private static long[] computeProportionalShares(List<MigrationRow> migrations, long expiredMigrated) {
@@ -102,10 +105,15 @@ public class ExpireWithdrawnMileage {
             return shares;
         }
         long distributed = 0L;
+        BigInteger expiredBig = BigInteger.valueOf(expiredMigrated);
+        BigInteger totalBig = BigInteger.valueOf(totalPoints);
         for (int i = 0; i < migrations.size(); i++) {
             int pts = migrations.get(i).currentPoints();
             if (pts > 0) {
-                shares[i] = (expiredMigrated * pts) / totalPoints;
+                shares[i] = expiredBig
+                        .multiply(BigInteger.valueOf(pts))
+                        .divide(totalBig)
+                        .longValueExact();
                 distributed += shares[i];
             }
         }
