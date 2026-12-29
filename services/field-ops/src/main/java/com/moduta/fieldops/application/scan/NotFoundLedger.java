@@ -132,6 +132,12 @@ public class NotFoundLedger {
             throw new BusinessException(FOP_VISIT_NOT_FOUND);
         }
 
+        // 최초 Idempotency-Key를 잃어도 같은 기사·방문·자전거에 PROCESSING 보고가 남아 있으면 기존 미발견 번호로 재확인한다.
+        NotFoundRow ownProcessing = findOwnProcessing(cmd.driverId(), cmd.visitId(), cmd.bikeNo());
+        if (ownProcessing != null) {
+            return Prepared.needsCall(toPending(ownProcessing));
+        }
+
         TargetBikeRow target = jdbc.sql("""
                 select tb.task_id, tb.report_id, tb.status as bike_status, vt.status as task_status
                   from visit_task vt
@@ -248,93 +254,97 @@ public class NotFoundLedger {
                 .param("notFoundId", notFoundId)
                 .update();
 
-        if (updated == 1 && reflected) {
-            jdbc.sql("""
-                    update task_bike
-                       set status = 'NOT_FOUND',
-                           closed_at = :settledAt
-                     where task_id = :taskId
-                       and bike_no = :bikeNo
-                       and status = 'PENDING'
-                    """)
-                    .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                    .param("taskId", row.taskId())
-                    .param("bikeNo", row.bikeNo())
-                    .update();
-
-            notFoundAlerts.record(new NotFoundAlerts.NotFound(
-                    row.notFoundId(),
-                    row.visitId(),
-                    row.driverId(),
-                    row.bikeNo(),
-                    row.reportId(),
-                    settledAt,
-                    settledAt.plusHours(ALERT_VALID_HOURS)));
-
-            jdbc.sql("""
-                    update visit_task
-                       set status = case when visit_id is not null then 'DONE' else 'CANCELED' end,
-                           closed_at = :settledAt
-                     where task_id = :taskId
-                       and status = 'OPEN'
-                       and not exists (
-                           select 1
-                             from task_bike tb
-                            where tb.task_id = visit_task.task_id
-                              and tb.status = 'PENDING'
-                       )
-                    """)
-                    .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                    .param("taskId", row.taskId())
-                    .update();
-
-            if (visit != null && ("PLANNED".equals(visit.status()) || "WORKING".equals(visit.status()))) {
-                boolean hasRemainingWork = jdbc.sql("""
-                        select exists (
-                            select 1 from visit_task where visit_id = :visitId and status = 'OPEN'
-                        ) or exists (
-                            select 1 from scan where visit_id = :visitId and status = 'PROCESSING'
-                        ) or exists (
-                            select 1 from not_found_report where visit_id = :visitId and status = 'PROCESSING'
-                        )
+        if (updated == 1) {
+            if (reflected) {
+                int bikeUpdated = jdbc.sql("""
+                        update task_bike
+                           set status = 'NOT_FOUND',
+                               closed_at = :settledAt
+                         where task_id = :taskId
+                           and bike_no = :bikeNo
+                           and status = 'PENDING'
                         """)
-                        .param("visitId", visit.visitId())
-                        .query(Boolean.class)
-                        .single();
-                if (!hasRemainingWork) {
-                    String closeReason = visit.startedAt() == null ? "ALL_NOT_FOUND" : null;
-                    boolean counted =
-                            "STATION".equals(visit.placeType()) && (visit.collectedQty() + visit.deployedQty() >= 1);
-                    int closed = jdbc.sql("""
-                            update visit
-                               set status = 'DONE',
-                                   closed_at = :settledAt,
-                                   close_reason = :closeReason,
-                                   is_relocation_counted = :counted
-                             where visit_id = :visitId
-                               and status in ('PLANNED', 'WORKING')
-                            """)
-                            .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
-                            .param("closeReason", closeReason, Types.VARCHAR)
-                            .param("counted", counted)
-                            .param("visitId", visit.visitId())
-                            .update();
-                    if (closed == 1 && counted && visit.stationId() != null) {
-                        relocationEvents.record(new Completed(
-                                visit.visitId(),
-                                visit.stationId(),
-                                settledAt,
-                                visit.deployedQty(),
-                                visit.collectedQty()));
-                    }
+                        .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .param("taskId", row.taskId())
+                        .param("bikeNo", row.bikeNo())
+                        .update();
+                if (bikeUpdated != 1) {
+                    throw new IllegalStateException(
+                            "미발견 반영 대상 자전거가 PENDING 상태가 아닙니다: taskId=" + row.taskId() + ", bikeNo=" + row.bikeNo());
                 }
+
+                notFoundAlerts.record(new NotFoundAlerts.NotFound(
+                        row.notFoundId(),
+                        row.visitId(),
+                        row.driverId(),
+                        row.bikeNo(),
+                        row.reportId(),
+                        settledAt,
+                        settledAt.plusHours(ALERT_VALID_HOURS)));
+
                 jdbc.sql("""
-                        insert into center_state(center_id, recalc_requested_seq)
-                        values (:centerId, 1)
-                        on conflict (center_id) do update
-                           set recalc_requested_seq = center_state.recalc_requested_seq + 1
-                        """).param("centerId", visit.centerId()).update();
+                        update visit_task
+                           set status = case when visit_id is not null then 'DONE' else 'CANCELED' end,
+                               closed_at = :settledAt
+                         where task_id = :taskId
+                           and status = 'OPEN'
+                           and not exists (
+                               select 1
+                                 from task_bike tb
+                                where tb.task_id = visit_task.task_id
+                                  and tb.status = 'PENDING'
+                           )
+                        """)
+                        .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .param("taskId", row.taskId())
+                        .update();
+
+                if (visit != null && ("PLANNED".equals(visit.status()) || "WORKING".equals(visit.status()))) {
+                    boolean hasRemainingWork = jdbc.sql("""
+                            select exists (
+                                select 1 from visit_task where visit_id = :visitId and status = 'OPEN'
+                            ) or exists (
+                                select 1 from scan where visit_id = :visitId and status = 'PROCESSING'
+                            ) or exists (
+                                select 1 from not_found_report where visit_id = :visitId and status = 'PROCESSING'
+                            )
+                            """)
+                            .param("visitId", visit.visitId())
+                            .query(Boolean.class)
+                            .single();
+                    if (!hasRemainingWork) {
+                        String closeReason = visit.startedAt() == null ? "ALL_NOT_FOUND" : null;
+                        boolean counted = "STATION".equals(visit.placeType())
+                                && (visit.collectedQty() + visit.deployedQty() >= 1);
+                        int closed = jdbc.sql("""
+                                update visit
+                                   set status = 'DONE',
+                                       closed_at = :settledAt,
+                                       close_reason = :closeReason,
+                                       is_relocation_counted = :counted
+                                 where visit_id = :visitId
+                                   and status in ('PLANNED', 'WORKING')
+                                """)
+                                .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                                .param("closeReason", closeReason, Types.VARCHAR)
+                                .param("counted", counted)
+                                .param("visitId", visit.visitId())
+                                .update();
+                        if (closed == 1 && counted && visit.stationId() != null) {
+                            relocationEvents.record(new Completed(
+                                    visit.visitId(),
+                                    visit.stationId(),
+                                    settledAt,
+                                    visit.deployedQty(),
+                                    visit.collectedQty()));
+                        }
+                    }
+                    requestRecalc(visit.centerId());
+                }
             }
+
+            // 처리 중 미발견 보고 때문에 보류됐던 STATION_CLOSED 취소와 운영 종료 마감을 이어서 처리한다.
+            applyDeferredVisitClosure(visit, settledAt);
         }
 
         NotFoundRow latest = requireById(notFoundId);
@@ -381,6 +391,204 @@ public class NotFoundLedger {
                             rs.getInt("deployed_qty"),
                             started == null ? null : started.withOffsetSameInstant(KST));
                 })
+                .optional()
+                .orElse(null);
+    }
+
+    private void applyDeferredVisitClosure(@Nullable VisitRow lockedVisit, OffsetDateTime settledAt) {
+        if (lockedVisit == null) {
+            return;
+        }
+        boolean hasRemainingPending = jdbc.sql("""
+                select exists (
+                    select 1 from scan where visit_id = :visitId and status = 'PROCESSING'
+                ) or exists (
+                    select 1 from not_found_report where visit_id = :visitId and status = 'PROCESSING'
+                )
+                """)
+                .param("visitId", lockedVisit.visitId())
+                .query(Boolean.class)
+                .single();
+        if (hasRemainingPending) {
+            return;
+        }
+
+        VisitRow fresh = jdbc.sql("""
+                select visit_id, center_id, place_type, station_id, status, collected_qty, deployed_qty, started_at
+                  from visit
+                 where visit_id = ?
+                """)
+                .param(lockedVisit.visitId())
+                .query((rs, idx) -> {
+                    OffsetDateTime started = rs.getObject("started_at", OffsetDateTime.class);
+                    return new VisitRow(
+                            rs.getString("visit_id"),
+                            rs.getString("center_id"),
+                            rs.getString("place_type"),
+                            rs.getString("station_id"),
+                            rs.getString("status"),
+                            rs.getInt("collected_qty"),
+                            rs.getInt("deployed_qty"),
+                            started == null ? null : started.withOffsetSameInstant(KST));
+                })
+                .optional()
+                .orElse(null);
+        if (fresh == null || !("PLANNED".equals(fresh.status()) || "WORKING".equals(fresh.status()))) {
+            return;
+        }
+
+        if ("PLANNED".equals(fresh.status())) {
+            boolean hasDeferredStationClosed = jdbc.sql("""
+                    select exists (
+                        select 1
+                          from scan
+                         where visit_id = :visitId
+                           and scan_type = 'NORMAL_DEPLOY'
+                           and status = 'FAILED'
+                           and fail_code = 'STATION_NOT_OPERATING'
+                    )
+                    """)
+                    .param("visitId", fresh.visitId())
+                    .query(Boolean.class)
+                    .single();
+            if (hasDeferredStationClosed) {
+                int canceled = jdbc.sql("""
+                        update visit
+                           set status = 'CANCELED',
+                               closed_at = :settledAt,
+                               close_reason = 'STATION_CLOSED'
+                         where visit_id = :visitId
+                           and status = 'PLANNED'
+                        """)
+                        .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .param("visitId", fresh.visitId())
+                        .update();
+                if (canceled == 1) {
+                    cancelVisitTasks(fresh.visitId(), settledAt);
+                    requestRecalc(fresh.centerId());
+                }
+                return;
+            }
+        }
+
+        Long closureAppliedNo = jdbc.sql("""
+                select closure_applied_no
+                  from tenant_snapshot
+                 where singleton_id = 1
+                   for share
+                """)
+                .query((rs, idx) -> rs.getObject("closure_applied_no", Long.class))
+                .optional()
+                .orElse(null);
+        if (closureAppliedNo == null) {
+            return;
+        }
+        if ("WORKING".equals(fresh.status())) {
+            boolean counted = "STATION".equals(fresh.placeType()) && (fresh.collectedQty() + fresh.deployedQty() >= 1);
+            int closed = jdbc.sql("""
+                    update visit
+                       set status = 'DONE',
+                           closed_at = :settledAt,
+                           close_reason = 'TENANT_ENDED',
+                           is_relocation_counted = :counted
+                     where visit_id = :visitId
+                       and status = 'WORKING'
+                    """)
+                    .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                    .param("counted", counted)
+                    .param("visitId", fresh.visitId())
+                    .update();
+            if (closed == 1) {
+                closeOpenVisitTasks(fresh.visitId(), settledAt);
+                if (counted && fresh.stationId() != null) {
+                    relocationEvents.record(new Completed(
+                            fresh.visitId(), fresh.stationId(), settledAt, fresh.deployedQty(), fresh.collectedQty()));
+                }
+            }
+        } else if ("PLANNED".equals(fresh.status())) {
+            int canceled = jdbc.sql("""
+                    update visit
+                       set status = 'CANCELED',
+                           closed_at = :settledAt,
+                           close_reason = 'TENANT_ENDED'
+                     where visit_id = :visitId
+                       and status = 'PLANNED'
+                    """)
+                    .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                    .param("visitId", fresh.visitId())
+                    .update();
+            if (canceled == 1) {
+                cancelVisitTasks(fresh.visitId(), settledAt);
+            }
+        }
+    }
+
+    private void closeOpenVisitTasks(String visitId, OffsetDateTime closedAt) {
+        jdbc.sql("""
+                with closed_tasks as (
+                    update visit_task
+                       set status = 'DONE',
+                           closed_at = :closedAt
+                     where visit_id = :visitId and status = 'OPEN'
+                    returning task_id
+                )
+                update task_bike
+                   set status = 'RELEASED',
+                       closed_at = :closedAt
+                  from closed_tasks
+                 where task_bike.task_id = closed_tasks.task_id
+                   and task_bike.status = 'PENDING'
+                """)
+                .param("closedAt", closedAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("visitId", visitId)
+                .update();
+    }
+
+    private void cancelVisitTasks(String visitId, OffsetDateTime closedAt) {
+        jdbc.sql("""
+                with tasks as (
+                    update visit_task
+                       set status = 'CANCELED',
+                           closed_at = :closedAt
+                     where visit_id = :visitId and status = 'OPEN'
+                    returning task_id
+                )
+                update task_bike
+                   set status = 'RELEASED',
+                       closed_at = :closedAt
+                  from tasks
+                 where task_bike.task_id = tasks.task_id
+                   and task_bike.status = 'PENDING'
+                """)
+                .param("closedAt", closedAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("visitId", visitId)
+                .update();
+    }
+
+    private void requestRecalc(String centerId) {
+        jdbc.sql("""
+                insert into center_state(center_id, recalc_requested_seq)
+                values (:centerId, 1)
+                on conflict (center_id) do update
+                   set recalc_requested_seq = center_state.recalc_requested_seq + 1
+                """).param("centerId", centerId).update();
+    }
+
+    private @Nullable NotFoundRow findOwnProcessing(String driverId, String visitId, String bikeNo) {
+        return jdbc.sql("""
+                select not_found_id, request_key, driver_id, visit_id, task_id,
+                       bike_no, report_id, memo, reported_at, status, fail_code
+                  from not_found_report
+                 where driver_id = :driverId
+                   and visit_id = :visitId
+                   and bike_no = :bikeNo
+                   and status = 'PROCESSING'
+                 limit 1
+                """)
+                .param("driverId", driverId)
+                .param("visitId", visitId)
+                .param("bikeNo", bikeNo)
+                .query(this::mapRow)
                 .optional()
                 .orElse(null);
     }

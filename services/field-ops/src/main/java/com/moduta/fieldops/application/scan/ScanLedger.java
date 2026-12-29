@@ -469,6 +469,21 @@ public class ScanLedger {
             throw ex;
         }
 
+        // uq_scan_bike_processing 선점 직후 적재 여부를 재검증해 타 기사 회수 확정과의 TOCTOU 경합을 차단한다.
+        if ("DIRECT_INTAKE".equals(cmd.scanType())) {
+            if (findCarriedBike(cmd.bikeNo()) != null) {
+                throw new BusinessException(FOP_INVALID_INPUT);
+            }
+        } else if ("FIRST_DOCK".equals(cmd.scanType())) {
+            CarriedRow carriedAfterClaim = findCarriedBike(cmd.bikeNo());
+            if (carriedAfterClaim != null) {
+                if ("BROKEN".equals(carriedAfterClaim.loadType())) {
+                    throw new BusinessException(FOP_BROKEN_BIKE_NOT_DEPLOYABLE);
+                }
+                throw new BusinessException(FOP_INVALID_INPUT);
+            }
+        }
+
         return Prepared.needsCall(new PendingScan(
                 cmd.scanId(),
                 cmd.driverId(),
@@ -941,6 +956,7 @@ public class ScanLedger {
                         && "NORMAL_DEPLOY".equals(scan.scanType())
                         && visit != null) {
                     // F-FOP-07 E5, D-FOP-35: 미착수 PLANNED 방문만 취소하고 재계산을 요청한다.
+                    // 처리 중 스캔뿐 아니라 처리 중 미발견 보고가 남아 있어도 방문 취소를 보류한다.
                     int canceled = jdbc.sql("""
                             update visit
                                set status = 'CANCELED',
@@ -950,6 +966,12 @@ public class ScanLedger {
                                and status = 'PLANNED'
                                and not exists (
                                    select 1 from scan s where s.visit_id = visit.visit_id and s.status = 'PROCESSING'
+                               )
+                               and not exists (
+                                   select 1
+                                     from not_found_report nf
+                                    where nf.visit_id = visit.visit_id
+                                      and nf.status = 'PROCESSING'
                                )
                             """)
                             .param("settledAt", settledAt, Types.TIMESTAMP_WITH_TIMEZONE)
@@ -1043,9 +1065,13 @@ public class ScanLedger {
                 select exists (
                     select 1
                       from scan
-                     where visit_id = ? and status = 'PROCESSING'
+                     where visit_id = :visitId and status = 'PROCESSING'
+                ) or exists (
+                    select 1
+                      from not_found_report
+                     where visit_id = :visitId and status = 'PROCESSING'
                 )
-                """).param(visitId).query(Boolean.class).single();
+                """).param("visitId", visitId).query(Boolean.class).single();
     }
 
     private void closeVisitIfTenantEnded(@Nullable VisitRow lockedVisit, OffsetDateTime settledAt) {

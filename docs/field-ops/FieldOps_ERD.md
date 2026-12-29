@@ -1040,7 +1040,7 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | `center_id` | varchar(40) | Y | 없음 | 스캔한 센터 | F-FOP-07·08 |
 | `intake_id` | varchar(40) | Y | 없음 | 센터 입고 스캔이 먼저 발급한 입고 번호 | F-FOP-08·11 |
 | `load_type` | varchar(8) | Y | 없음 | 확정한 뒤 이 자전거의 적재 구분. 적재가 바뀌지 않는 스캔은 NULL | F-FOP-07·08 |
-| `is_inspection` | boolean | N | false | 점검 자전거였는지(수거 응답의 점검, 거치·센터 상하차의 점검 거절) | F-FOP-07·11 |
+| `is_inspection` | boolean | N | false | 점검 자전거였는지(수거·회수 응답의 점검, 거치·센터 상하차의 점검 거절) | F-FOP-07·08·11 |
 | `is_reclassified` | boolean | N | false | 이 스캔으로 정상 적재를 고장으로 바꿨는지. 스캔당 한 번 | F-FOP-07·11 |
 | `fail_code` | varchar(30) | Y | 없음 | 실패 사유 코드. rental의 거절 사유 | F-FOP-07·08·11 |
 | `rental_station_status` | varchar(24) | Y | 없음 | 운영하지 않는 대여소 거절 때 rental이 준 대여소 운영 상태 | F-FOP-07 |
@@ -1126,7 +1126,7 @@ EV-FOP-03은 이 행 하나에 한 건입니다. 행과 아웃박스를 같은 �
 | CHECK | `ck_nf_status` | `bike_no ~ '^[0-9]{3}-[0-9]{6}$' AND status IN ('PROCESSING','REFLECTED','FAILED') AND (status = 'PROCESSING') = (settled_at IS NULL) AND (status = 'FAILED') = (fail_code IS NOT NULL) AND char_length(memo) >= 5` | 허용된 값. 정리한 보고에만 정리 시각이, 실패에만 사유가 있음. 메모는 5자 이상 | 0.3, 부록 B.4 |
 | INDEX | `ix_nf_reported` | `(reported_at)` | 미발견 보고 이력 조회 | F-FOP-03 |
 
-선저장할 때 그 자전거의 `처리 중` 스캔이 없고 `task_bike`가 `PENDING`인지 확인합니다(F-FOP-08 E3). 반영 완료는 `UPDATE not_found_report SET status = 'REFLECTED' … WHERE not_found_id = ? AND status = 'PROCESSING'`이 1행일 때만 같은 트랜잭션에서 `task_bike`를 `NOT_FOUND`로 바꾸고 관리자 참고 알림(EV-FOP-03)을 아웃박스에 넣습니다. 응답이 없으면 같은 미발견 번호로 한 번 다시 부르고, 그래도 모르면 `처리 중`으로 두고 기사가 같은 요청 고유값으로 다시 시도합니다(F-FOP-08 E4). 30초 자동 확인의 대상이 아닙니다.
+선저장할 때 그 자전거의 `처리 중` 스캔이 없고 `task_bike`가 `PENDING`인지 확인합니다(F-FOP-08 E3). 반영 완료는 `UPDATE not_found_report SET status = 'REFLECTED' … WHERE not_found_id = ? AND status = 'PROCESSING'`이 1행일 때만 같은 트랜잭션에서 `task_bike`를 `NOT_FOUND`로 바꾸고 관리자 참고 알림(EV-FOP-03)을 아웃박스에 넣습니다. 응답이 없으면 같은 미발견 번호로 한 번 다시 부르고, 그래도 모르면 `처리 중`으로 두고 기사가 다시 시도합니다(F-FOP-08 E4). 최초 요청 키를 잃어 새 요청 고유값으로 다시 보내더라도 같은 기사·방문·자전거에 `처리 중` 보고가 남아 있으면 기존 미발견 번호와 보고 시각으로 rental을 다시 확인합니다. 30초 자동 확인의 대상이 아닙니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

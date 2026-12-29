@@ -1483,7 +1483,7 @@ class DriverRecoveryAndIntakeIntegrationTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("FOP_VISIT_NOT_FOUND"));
 
-        // API-FOP-32 같은 자전거에 다른 키의 PROCESSING 미발견 보고 존재 -> FOP_BIKE_SCAN_PENDING
+        // API-FOP-32 PROCESSING 미발견 보고 잔존 중 건너뛰기·완료·업무 종료 차단(FOP_SCAN_PENDING)
         insertStationVisit(VISIT_STATION, DRIVER_1, SESSION_1, CENTER_A, STATION_1, 1, "PLANNED");
         insertTask(TASK_RECOVER, CENTER_A, STATION_1, "BROKEN_RECOVER", VISIT_STATION, "OPEN", 1, 0, 2, "AUTO");
         insertTaskBike(TASK_RECOVER, BIKE_1, REPORT_1, "신고", "PENDING");
@@ -1491,13 +1491,6 @@ class DriverRecoveryAndIntakeIntegrationTest {
                 insert into not_found_report(not_found_id, request_key, driver_id, visit_id, task_id, bike_no, memo, reported_at, status)
                 values ('0193d4e7-1da0-7fa4-a501-f4c7b1632902', 'nf-other-key', ?, ?, ?, ?, '먼저 진행 중인 미발견 보고', now(), 'PROCESSING')
                 """).params(DRIVER_1, VISIT_STATION, TASK_RECOVER, BIKE_1).update();
-        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
-                        .with(driver(DRIVER_1))
-                        .header("Idempotency-Key", "nf-second-key")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"memo\":\"다른 키로 동일 자전거 미발견 시도\"}"))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("FOP_BIKE_SCAN_PENDING"));
 
         // PROCESSING 미발견 보고 잔존 중 건너뛰기·완료·업무 종료 차단(FOP_SCAN_PENDING)
         mvc.perform(post("/driver/field-ops/visits/{visitId}/skip", VISIT_STATION)
@@ -1524,6 +1517,7 @@ class DriverRecoveryAndIntakeIntegrationTest {
                 .update();
 
         // 미배정(visit_id IS NULL) 전환된 작업이어도 미발견 재확인 확정 시 ck_task_closed 위반 없이 CANCELED 마감
+        // 최초 요청 키를 잃어 새 키(nf-second-key)와 다른 메모로 다시 요청해도 기존 notFoundId로 재확인해 복구된다.
         jdbc.sql("update visit_task set visit_id = null where task_id = ?")
                 .param(TASK_RECOVER)
                 .update();
@@ -1534,11 +1528,16 @@ class DriverRecoveryAndIntakeIntegrationTest {
                         """));
         mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
                         .with(driver(DRIVER_1))
-                        .header("Idempotency-Key", "nf-other-key")
+                        .header("Idempotency-Key", "nf-second-key")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"memo\":\"먼저 진행 중인 미발견 보고\"}"))
+                        .content("{\"memo\":\"앱 재시작 후 새 키로 다시 보고합니다\"}"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.notFoundId").value("0193d4e7-1da0-7fa4-a501-f4c7b1632902"))
                 .andExpect(jsonPath("$.data.status").value("REFLECTED"));
+        assertThat(jdbc.sql("select count(*) from not_found_report")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
         assertThat(jdbc.sql("select status from visit_task where task_id = ?")
                         .param(TASK_RECOVER)
                         .query(String.class)
@@ -1581,6 +1580,179 @@ class DriverRecoveryAndIntakeIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("F-FOP-08 A3 · D-FOP-19 동시성: 서로 다른 기사의 회수 확정과 직접 입고가 겹쳐도 트럭 적재 자전거가 직접 입고되지 않는다")
+    void crossDriverRecoverAndDirectIntakeRacePreventsGhostCarriedBike() throws Exception {
+        activateSession(DRIVER_1, SESSION_1, CENTER_A);
+        activateSession(DRIVER_2, "0193d4e7-1da0-7fa4-a501-f4c7b1632102", CENTER_A);
+        insertOutsideVisit(VISIT_OUTSIDE, DRIVER_1, SESSION_1, CENTER_A, 1, "PLANNED");
+        insertTask(TASK_RECOVER, CENTER_A, null, "BROKEN_RECOVER", VISIT_OUTSIDE, "OPEN", 1, 0, 2, "MANUAL");
+        insertTaskBike(TASK_RECOVER, BIKE_1, REPORT_1, "신고", "PENDING");
+
+        when(rentalClient.applyScan(eq(BIKE_1), eq(SCAN_1), any(ScanBody.class)))
+                .thenReturn(json.readTree("""
+                        {"data":{"scanId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"IN_TRANSIT","currentStationId":null,"isInspection":false,"isFirstDock":false,"stationStatus":null}}
+                        """.formatted(SCAN_1)));
+        when(rentalClient.applyCenterIntake(eq(BIKE_1), any(), any(CenterIntakeBody.class)))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"intakeId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"IN_REPAIR"}}
+                        """.formatted(inv.<String>getArgument(1))));
+
+        List<Integer> statuses = runConcurrently(
+                () -> mvc.perform(post("/driver/field-ops/scans/recover")
+                                .with(driver(DRIVER_1))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json.writeValueAsString(Map.of(
+                                        "scanId", SCAN_1,
+                                        "scanType", "RECOVER",
+                                        "bikeNo", BIKE_1,
+                                        "visitId", VISIT_OUTSIDE,
+                                        "scannedAt", "2026-12-19T14:29:00+09:00"))))
+                        .andReturn()
+                        .getResponse()
+                        .getStatus(),
+                () -> mvc.perform(post("/driver/field-ops/scans/center-intake")
+                                .with(driver(DRIVER_2))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(json.writeValueAsString(Map.of(
+                                        "scanId", SCAN_2,
+                                        "scanType", "DIRECT_INTAKE",
+                                        "bikeNo", BIKE_1,
+                                        "centerId", CENTER_A,
+                                        "scannedAt", "2026-12-19T14:29:01+09:00"))))
+                        .andReturn()
+                        .getResponse()
+                        .getStatus());
+
+        int recoverStatus = statuses.get(0);
+        int directStatus = statuses.get(1);
+        int carriedCount = jdbc.sql("select count(*) from carried_bike where bike_no = ?")
+                .param(BIKE_1)
+                .query(Integer.class)
+                .single();
+        int evFop02Count = jdbc.sql("select count(*) from outbox_event where event_type = 'EV-FOP-02'")
+                .query(Integer.class)
+                .single();
+
+        // 두 요청이 동시에 확정되어 트럭에 실린 자전거가 직접 입고되는 상태는 절대 허용되지 않는다.
+        assertThat(carriedCount == 1 && evFop02Count == 1).isFalse();
+        if (recoverStatus == 200) {
+            assertThat(directStatus).isIn(400, 409);
+            assertThat(carriedCount).isEqualTo(1);
+            assertThat(evFop02Count).isZero();
+        } else {
+            assertThat(directStatus).isEqualTo(200);
+            assertThat(recoverStatus).isEqualTo(409);
+            assertThat(carriedCount).isZero();
+            assertThat(evFop02Count).isEqualTo(1);
+        }
+    }
+
+    @Test
+    @DisplayName(
+            "F-FOP-08 A1 · ERD 3.18 회귀: 미발견 PROCESSING 중 정상 배치가 STATION_NOT_OPERATING으로 거절돼도 방문 취소를 보류하고 미발견 정리 뒤 이어서 취소한다")
+    void notFoundProcessingBlocksStationNotOperatingCancelThenCompletesDeferredCancel() throws Exception {
+        activateSession(DRIVER_1, SESSION_1, CENTER_A);
+        jdbc.sql("update driver set normal_load = 1, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        insertCarriedBike(BIKE_2, DRIVER_1, "NORMAL");
+        insertStationVisit(VISIT_STATION, DRIVER_1, SESSION_1, CENTER_A, STATION_1, 1, "PLANNED");
+        String deployTaskId = "0193d4e7-1da0-7fa4-a501-f4c7b1632089";
+        insertTask(deployTaskId, CENTER_A, STATION_1, "NORMAL_DEPLOY", VISIT_STATION, "OPEN", 1, 0, 3, "AUTO");
+        insertTask(TASK_RECOVER, CENTER_A, STATION_1, "BROKEN_RECOVER", VISIT_STATION, "OPEN", 1, 0, 2, "AUTO");
+        insertTaskBike(TASK_RECOVER, BIKE_1, REPORT_1, "고장 신고", "PENDING");
+
+        // 1) 미발견 보고 무응답 -> PROCESSING 유지
+        when(rentalClient.reportRecoveryFailure(eq(BIKE_1), any(), any(RecoveryFailureBody.class)))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenThrow(RemoteCallException.error("rental-regional", 504, "TIMEOUT"))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"failureReportId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"UNRECOVERED","unrecoveredReason":"RECOVERY_FAIL","currentStationId":null,"isLongUnrecovered":true}}
+                        """.formatted(inv.<String>getArgument(1))));
+        String pendingResp = mvc.perform(
+                        post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
+                                .with(driver(DRIVER_1))
+                                .header("Idempotency-Key", "nf-station-closed-key")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"memo\":\"대여소에 고장 자전거가 보이지 않습니다\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PROCESSING"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String notFoundId =
+                json.readTree(pendingResp).path("data").path("notFoundId").asString();
+
+        // 2) 같은 방문의 정상 배치가 STATION_NOT_OPERATING으로 거절 -> 미발견 PROCESSING 때문에 방문 취소 보류, task_bike=PENDING 유지
+        when(rentalClient.applyScan(eq(BIKE_2), eq(SCAN_1), any(ScanBody.class)))
+                .thenReturn(json.readTree("""
+                        {"data":{"scanId":"%s","result":"REJECTED","rejectCode":"STATION_NOT_OPERATING","isFinal":true,"usageStatus":"IN_TRANSIT","currentStationId":null,"isInspection":false,"isFirstDock":false,"stationStatus":"PAUSED"}}
+                        """.formatted(SCAN_1)));
+        mvc.perform(post("/driver/field-ops/scans/dock")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_1,
+                                "scanType", "NORMAL_DEPLOY",
+                                "bikeNo", BIKE_2,
+                                "visitId", VISIT_STATION,
+                                "stationId", STATION_1,
+                                "scannedAt", "2026-12-19T14:32:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("FAILED"))
+                .andExpect(jsonPath("$.data.failCode").value("STATION_NOT_OPERATING"))
+                .andExpect(jsonPath("$.data.visitStatus").value("PLANNED"));
+
+        assertThat(jdbc.sql("select status from visit where visit_id = ?")
+                        .param(VISIT_STATION)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PLANNED");
+        assertThat(jdbc.sql("select status from task_bike where task_id = ? and bike_no = ?")
+                        .params(TASK_RECOVER, BIKE_1)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PENDING");
+
+        // 3) 미발견 보고 재시도로 APPLIED 확정 -> task_bike=NOT_FOUND, EV-FOP-03 1건, 보류됐던 STATION_CLOSED 방문 취소 완료
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/bikes/{bikeNo}/not-found", VISIT_STATION, BIKE_1)
+                        .with(driver(DRIVER_1))
+                        .header("Idempotency-Key", "nf-station-closed-key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"memo\":\"대여소에 고장 자전거가 보이지 않습니다\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.notFoundId").value(notFoundId))
+                .andExpect(jsonPath("$.data.status").value("REFLECTED"))
+                .andExpect(jsonPath("$.data.isVisitClosed").value(true));
+
+        assertThat(jdbc.sql("select status from task_bike where task_id = ? and bike_no = ?")
+                        .params(TASK_RECOVER, BIKE_1)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("NOT_FOUND");
+        assertThat(jdbc.sql("select count(*) from outbox_event where event_type = 'EV-FOP-03' and message_key = ?")
+                        .param(notFoundId)
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+        assertThat(jdbc.sql("select status from visit where visit_id = ?")
+                        .param(VISIT_STATION)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
+        assertThat(jdbc.sql("select close_reason from visit where visit_id = ?")
+                        .param(VISIT_STATION)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("STATION_CLOSED");
+        assertThat(jdbc.sql("select status from visit_task where task_id = ?")
+                        .param(deployTaskId)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
     }
 
     private <T> List<T> runConcurrently(Callable<T> first, Callable<T> second) throws Exception {
