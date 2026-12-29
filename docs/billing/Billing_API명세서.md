@@ -163,7 +163,7 @@ Authorization: Bearer <access-token>
 
 ### 2.2 API-BIL-02 이용권 구매 요청
 
-- POST `/me/billing/orders` · F-BIL-02 이용권 구매 및 발급 · D-BIL-01·03·04·19·22·24·38·57·61
+- POST `/me/billing/orders` · F-BIL-02 이용권 구매 및 발급 · D-BIL-01·03·04·19·22·24·38·47·57·61
 - 시민 본인, 일반 세션. 회원 행을 잡고 자격을 다시 확인한 뒤 구매 주문을 결제 대기로 먼저 저장하고, 구매 주문 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다. 앱은 받은 `paymentId`로 payment에 승인을 요청합니다. 최종 결과는 EV-PAY-01로 반영되고 API-BIL-10에서 확인합니다.
 - 같은 `Idempotency-Key`와 같은 입력이면 원 주문의 지금 상태를 200으로 답합니다(F-BIL-02 A1). 결제 번호를 아직 받지 못한 주문이면 같은 주문 번호로 결제 생성을 다시 부릅니다. 취소된 주문 뒤에 다시 사려면 새 키를 씁니다.
 - 조건 변경(F-BIL-02 E1의 뒷부분)은 새 조건을 돌려줘야 하므로 오류가 아니라 200 응답의 `result = TERMS_CHANGED`로 답합니다. `confirmedChangeSeq`가 지금 시행 중인 정책 버전의 `changeSeq`와 다르면 그 상품의 조건이 그대로여도 이렇게 답합니다. 앱은 `currentTerms`를 보여 주고 확인받은 뒤 새 `changeSeq`로 다시 요청합니다(D-BIL-19). 주문이 남지 않으므로 같은 `Idempotency-Key`를 써도 됩니다.
@@ -493,7 +493,7 @@ Authorization: Bearer <access-token>
 
 ### 2.7 API-BIL-07 미납 요금 납부 요청
 
-- POST `/me/billing/arrears-payments` · F-BIL-06 미납 요금 납부 · D-BIL-03·04·24·57
+- POST `/me/billing/arrears-payments` · F-BIL-06 미납 요금 납부 · D-BIL-03·04·24·47·57
 - 시민 본인. 일반 세션과 처리 중 제한 세션에서 씁니다. 지자체 상태를 보지 않으므로 운영 중지·종료·정리 완료 뒤에도 받습니다. 대상과 건별 금액을 확정해 미납 결제 요청을 먼저 저장하고, 그 번호를 원 업무 번호로, 미납 번호를 원 업무 항목 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다.
 - 같은 `Idempotency-Key`와 같은 입력이거나, 진행 중 시도의 전체 대상과 일치하면 기존 시도를 200으로 답합니다(F-BIL-06 A1). 결제 번호를 아직 받지 못한 시도면 같은 번호로 결제 생성을 다시 부릅니다.
 - 겹친 항목(F-BIL-06 E2)은 오류 응답에 담지 않습니다. 앱이 API-BIL-06을 다시 조회해 `activeArrearsPaymentId`가 있는 건으로 보여 줍니다.
@@ -1695,7 +1695,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | BIL_CHARGE_CORRECTED | F-BIL-12 도난 요금 정정과 차액 환불 요청에서 정정 취소·감액을 반영했을 때. 금액이 그대로인 정정과 탈퇴가 확정된 회원의 정정(`rental_charge.is_user_withdrawn`이 참이거나 탈퇴 요청이 `CONFIRMED`)은 보내지 않음(D-BIL-60) | `{rentalId}:{revision}` | 알림함과 푸시 | rentalId, beforeAmount, afterAmount, refundAmount |
 | BIL_DIFF_REFUND_COMPLETED | F-BIL-19 환불 결과 반영에서 차액 환불 완료. 탈퇴가 확정된 회원에게는 보내지 않음(판단은 위와 같음, D-BIL-60) | 환불 사유 번호 | 알림함만 | rentalId, refundAmount, cardCancelAmount, mileageRestoreAmount |
 | BIL_PAYMENT_SUCCEEDED | F-BIL-18 결제 종료와 청구 반영에서 확인 중으로 안내했던 결제의 최종 성공. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType, passId 또는 paidArrearsCount |
-| BIL_PAYMENT_FAILED | F-BIL-18에서 확인 중으로 안내했던 결제의 최종 실패. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType |
+| BIL_PAYMENT_FAILED | F-BIL-18에서 확인 중으로 안내했던 결제의 최종 실패, F-BIL-02 E2·F-BIL-06 E3에서 확인 중으로 안내한 뒤 결제 생성이 거절됨. 시도마다 한 번 | 결제 번호. 결제 생성이 거절됐으면 구매 주문 번호 또는 미납 결제 요청 번호 | 알림함과 푸시 | sourceType |
 | BIL_PASS_REFUND_COMPLETED | F-BIL-19에서 일반 이용권 환불 완료. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함만 | passId, amount, cardCancelAmount, mileageRestoreAmount |
 | BIL_PASS_REFUND_FAILED | F-BIL-19에서 처리 중으로 안내한 뒤의 최종 거절·실패. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함과 푸시 | passId, failReason |
 | BIL_TENANT_PAUSED | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림에서 운영 중지 적용 확정, F-BIL-18에서 운영 중지 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId |

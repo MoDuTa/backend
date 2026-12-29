@@ -21,6 +21,7 @@ import com.moduta.billing.domain.BillingErrorCode;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.event.testing.OutboxEvents;
 import java.sql.Timestamp;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,9 @@ class PurchasePassTest {
 
     @Autowired
     PurchasePass purchasePass;
+
+    @Autowired
+    RequestOrderPayment requestOrderPayment;
 
     @Autowired
     ApplyPaymentResult applyPaymentResult;
@@ -289,8 +293,41 @@ class PurchasePassTest {
         assertThat(fixture.row("SELECT * FROM purchase_order"))
                 .containsEntry("closed_at", Timestamp.from(START.toInstant()))
                 .containsEntry("next_check_at", null);
+        // 화면에서 바로 안 거절은 알리지 않는다
+        assertThat(OutboxEvents.all(jdbc)).isEmpty();
         answer(call -> new PaymentPort.Created("PAY-2"));
         assertThat(purchasePass.execute(command("K2", 12).build()).getStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    @DisplayName("F-BIL-02 E2·D-BIL-47 확인 중으로 안내한 주문이 다시 요청에서 거절되면 취소하면서 주문 번호로 결제 실패를 한 번 알린다")
+    void alertsRejectionAfterGuide() {
+        answer(call -> new PaymentPort.Unconfirmed());
+        String orderId = orderId(purchasePass.execute(command("K1", 12).build()));
+        assertThat(OutboxEvents.all(jdbc)).isEmpty();
+        answer(call -> new PaymentPort.Rejected());
+
+        assertThat(requestOrderPayment.execute(orderId)).isTrue();
+        requestOrderPayment.execute(orderId);
+
+        assertThat(fixture.row("SELECT * FROM purchase_order"))
+                .containsEntry("status", "CANCELED")
+                .containsEntry("cancel_reason", "PAYMENT_CREATE_REJECTED");
+        List<OutboxEvents.Saved> alerts = OutboxEvents.all(jdbc);
+        assertThat(alerts).hasSize(1);
+        OutboxEvents.Saved alert = alerts.getFirst();
+        assertThat(alert.eventType()).isEqualTo("EV-BIL-03");
+        assertThat(alert.topic()).isEqualTo("central.billing.alert-requested");
+        assertThat(alert.messageKey()).isEqualTo("U1");
+        assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_PAYMENT_FAILED");
+        assertThat(alert.payload().get("target").asString()).isEqualTo("USER");
+        assertThat(alert.payload().get("targetUserId").asString()).isEqualTo("U1");
+        assertThat(alert.payload().get("causeId").asString()).isEqualTo(orderId);
+        assertThat(alert.payload().get("businessId").asString()).isEqualTo(orderId);
+        assertThat(alert.payload().get("validUntil").asString()).isEqualTo("2026-12-25T09:00:00+09:00");
+        assertThat(alert.payload().get("params").get("sourceType").asString()).isEqualTo("PASS_PURCHASE");
+        assertThat(purchasePass.execute(command("K1", 12).build()).getCancelReason())
+                .isEqualTo("PAYMENT_CREATE_REJECTED");
     }
 
     @Test

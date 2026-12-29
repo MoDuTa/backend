@@ -1,6 +1,7 @@
 package com.moduta.billing.domain.pass;
 
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -91,15 +92,17 @@ class PurchaseOrderRepositoryCustomImpl implements PurchaseOrderRepositoryCustom
     }
 
     @Override
-    public int cancelRejectedIfAwaiting(String orderId, OffsetDateTime closedAt) {
+    public Optional<Boolean> cancelRejectedIfAwaiting(String orderId, OffsetDateTime closedAt) {
         return jdbc.sql("""
                 UPDATE purchase_order
                 SET status = 'CANCELED', cancel_reason = :reason, closed_at = :closedAt, next_check_at = NULL
                 WHERE order_id = :orderId AND status = 'PENDING' AND payment_id IS NULL
+                RETURNING is_delay_guided
                 """)
                 .param("orderId", orderId)
                 .param("reason", OrderCancelReason.PAYMENT_CREATE_REJECTED.name())
                 .param("closedAt", closedAt)
-                .update();
+                .query(Boolean.class)
+                .optional();
     }
 }

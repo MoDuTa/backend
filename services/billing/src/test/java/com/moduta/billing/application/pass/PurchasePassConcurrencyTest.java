@@ -168,6 +168,26 @@ class PurchasePassConcurrencyTest {
     }
 
     @Test
+    @DisplayName("F-BIL-02 E2·D-BIL-47 거절의 답을 기다리는 동안 다른 요청이 확인 중으로 안내했어도 취소를 알린다")
+    void alertsRejectionGuidedMeanwhile() {
+        fixture.addPendingOrder("O1", "U1", "001", null, false);
+        when(payments.createForPass(any(), any(), any(), anyInt()))
+                .thenAnswer(call -> {
+                    requestOrderPayment.execute("O1");
+                    return new PaymentPort.Rejected();
+                })
+                .thenReturn(new PaymentPort.Unconfirmed());
+
+        requestOrderPayment.execute("O1");
+
+        assertThat(fixture.row("SELECT * FROM purchase_order")).containsEntry("status", "CANCELED");
+        assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-03"))
+                .singleElement()
+                .satisfies(alert ->
+                        assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_PAYMENT_FAILED"));
+    }
+
+    @Test
     @DisplayName("F-BIL-18 1단계·D-BIL-20 발급하는 동안 운영 중지가 적용돼도 그 회원의 안내가 빠지지 않는다")
     void alertsWhenPausedTogether() {
         fixture.addPendingOrder("O1", "U1", "001", "PAY-1", false);
