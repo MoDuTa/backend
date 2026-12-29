@@ -17,6 +17,7 @@ COLUMNS = {
     "RENTAL": (*IDENTITY, "legacyRentalId", "bikeNo", "rentStationId", "returnStationId",
                "startedAt", "endedAt", "endReason"),
     "WALLET": (*IDENTITY, "legacyWalletId", "sourceRecordId", "balancePoint"),
+    "PAYMENT": (*IDENTITY, "paidAt", "paidAmount", "legacyPassId", "productName", "paymentMethod", "paymentStatus"),
     "DROPPED": (*IDENTITY, "closeReason"),
 }
 
@@ -53,27 +54,41 @@ def public_trips(stream, source, *, timezone_confirmed):
     if not timezone_confirmed:
         raise ValueError("시간대 확인 필요")
     start, end, out_id, in_id, bike = TRIPS[source]
+    validated = []
     for row in rows(stream, compact=source == "seoul_csv"):
-        stamps = [datetime.fromisoformat(row[k].strip()) for k in (start, end)]
-        if any(t.tzinfo and t.utcoffset() != timedelta(hours=9) for t in stamps):
-            raise ValueError("시간대 불일치")
-        a, b = [t.replace(tzinfo=KST) for t in stamps]
-        if b < a or not row[out_id].strip() or not row[in_id].strip():
-            raise ValueError("대여 구간 확인 필요")
-        yield dict(startedAt=a.isoformat(), endedAt=b.isoformat(),
-                   rentStationRef=row[out_id].strip(), returnStationRef=row[in_id].strip(),
-                   bikeRef=row.get(bike, "").strip() or None, disposition="REFERENCE")
+        if not {start, end, out_id, in_id} <= row.keys():
+            raise ValueError("필수 열 누락")
+        try:
+            stamps = [datetime.fromisoformat(row[k].strip()) for k in (start, end)]
+            if any(t.tzinfo and t.utcoffset() != timedelta(hours=9) for t in stamps):
+                raise ValueError("시간대 불일치")
+            a, b = [t.replace(tzinfo=KST) for t in stamps]
+            if b < a or not row[out_id].strip() or not row[in_id].strip():
+                raise ValueError("대여 구간 확인 필요")
+            validated.append(dict(startedAt=a.isoformat(), endedAt=b.isoformat(),
+                       rentStationRef=row[out_id].strip(), returnStationRef=row[in_id].strip(),
+                       bikeRef=row.get(bike, "").strip() or None, disposition="REFERENCE"))
+        except ValueError:
+            validated.append(dict(line=len(validated)+2, disposition="HELD", reason="대여 구간 또는 시각 확인 필요"))
+    if not validated:
+        raise ValueError("공개 기록 없음")
+    yield from validated
 
 
 def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
     """원천 열 이름은 기관별 설정에서 가져온다. 지역 자료에 계정 원문을 섞지 않는다."""
-    allowed = set(COLUMNS[kind]) | {"RENTAL": {"fareKrw"}, "WALLET": {"walletSeq"},
-                                    "PASS": {"startedAt", "expiresAt"}}.get(kind, set())
+    # RENTAL 자전거·대여소 번호는 자료 준비 단계에서 모두타 번호로 변환한 뒤 입력한다.
+    allowed = set(COLUMNS[kind]) | {"PAYMENT": {"refundedAt","refundAmount","legacyPaymentId"}, "RENTAL": {"fareKrw","returned","bikeRetired","stationRemoved","additionalFee"}, "WALLET": {"walletSeq"},
+                                    "PASS": {"startedAt", "expiresAt", "unsupportedConditions"}}.get(kind, set())
     if set(row) != set(mapping) or len(set(mapping.values())) != len(mapping):
         raise ValueError("미승인 열 또는 중복 매핑")
     if not set(mapping.values()) <= allowed:
         raise ValueError("허용하지 않는 지역 자료")
-    result = {mapping[k]: v.strip() for k, v in row.items()}
+    result = {mapping[k]: v.strip() for k, v in row.items() if v.strip()}
+    if kind == "WALLET" and not result.get("legacyWalletId") and result.get("legacyMemberId"):
+        result["legacyWalletId"] = result["sourceRecordId"] = result["legacyMemberId"]
+    if kind == "RENTAL" and (not result.get("fareKrw") or any(result.get(k) == "true" for k in ("bikeRetired", "stationRemoved"))):
+        raise ValueError("대여 이관 제외")
     if not number_reused and not result.get("issueSeq"):
         result.pop("issueSeq", None)
     if not all(result.get(k) for k in COLUMNS[kind] if k != "issueSeq" or number_reused):
@@ -89,10 +104,19 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
         end = datetime.fromisoformat(result.get("endedAt" if kind == "RENTAL" else "expiresAt", "").replace("Z", "+00:00"))
         if not start.tzinfo or not end.tzinfo or start > end or (kind == "PASS" and start == end):
             raise ValueError("사용 시각")
+    if kind == "PAYMENT":
+        paid = datetime.fromisoformat(result["paidAt"].replace("Z", "+00:00"))
+        if not paid.tzinfo or not re.fullmatch(r"[0-9]+", result["paidAmount"]):
+            raise ValueError("결제 시각 또는 금액")
+        if "REFUND" in result["paymentStatus"] or "refundedAt" in result or "refundAmount" in result:
+            refund = datetime.fromisoformat(result.get("refundedAt", "").replace("Z", "+00:00"))
+            if (not refund.tzinfo or refund < paid or not re.fullmatch(r"[0-9]+", result.get("refundAmount", ""))
+                    or int(result["refundAmount"]) > int(result["paidAmount"])):
+                raise ValueError("환불 시각 또는 금액")
     if kind == "MEMBER":
         ref = result["memberDataRef"]
         if not account_prefix.endswith("/") or not re.fullmatch(
-                re.escape(account_prefix) + r"records/[A-Za-z0-9_-]+\.json", ref):
+                re.escape(account_prefix) + r"records/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\.json", ref):
             raise ValueError("계정 자료 판 불일치")
     if kind == "DROPPED" and result["closeReason"] not in {"REFUSED", "REVOKED", "LEGACY_LEFT"}:
         raise ValueError("종료 사유")
@@ -111,3 +135,22 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
                 raise ValueError("요금 단위")
             result.update(legacyFee=fee, legacyFeeUnit="KRW")
     return result
+
+
+def archive_copy(kind, source, destination):
+    """대조용 원본과 분리해 보관할 표준 자산 열만 기록한다."""
+    columns = {
+        "STATION": ("sourceStationId", "stationName", "address", "latitude", "longitude",
+                    "districtCode", "adminDongCode", "rackCount", "operatingHours", "closedDays"),
+        "BIKE": ("sourceBikeId", "bikeType", "devicePublicKey"),
+    }[kind]
+    records = list(rows(source))
+    if not records or source is destination:
+        raise ValueError("빈 파일 또는 원본 덮어쓰기")
+    fields = [k for k in columns if k in records[0]]
+    if columns[0] not in fields or any(not row[columns[0]].strip() for row in records):
+        raise ValueError("자산 식별값 누락")
+    writer = csv.DictWriter(destination, fields, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(records)
+    return len(records)
