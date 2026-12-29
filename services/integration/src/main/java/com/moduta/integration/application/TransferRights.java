@@ -73,7 +73,10 @@ public class TransferRights {
  and o.user_id is not null and o.is_first_login_pending is false and o.terminated_at is null
  and not exists(select 1 from transfer_request prior where prior.item_id=i.item_id and prior.first_sent_at is not null and prior.status<>'STORED' and
  (clock_timestamp()>=coalesce(t.expires_at,s.service_opened_at+interval '3 years') or
+ (prior.status='RETRY' and prior.reason_code='ITG_RENTAL_COPY_PENDING' and prior.responded_at+interval '5 minutes'>clock_timestamp()) or
  (prior.status='UNKNOWN' and prior.updated_at+case prior.attempt_no when 1 then interval '1 second' when 2 then interval '5 seconds' when 3 then interval '30 seconds' else case when prior.attempt_no>10 then interval '1 hour' else interval '5 minutes' end end>clock_timestamp())))
+ and (a.kind<>'PASS' or not exists(select from transfer_request p join member_origin po using(origin_id)
+ where po.user_id=o.user_id and p.purpose='PASS' and p.item_id<>i.item_id and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')))
  and (a.kind<>'PAYMENT' or ?) and s.status='ACTIVE' and s.service_opened_at<=clock_timestamp()
  and clock_timestamp()<s.service_opened_at+interval '3 years 30 days'
  and (clock_timestamp()<s.service_opened_at+interval '3 years' or o.first_login_completed_at<s.service_opened_at+interval '3 years'
@@ -120,7 +123,10 @@ public class TransferRights {
                         && !remote.isNoResponse()
                         && Objects.requireNonNull(remote.getStatus()) < 500) {
                     String code = Objects.toString(remote.getCode(), "");
-                    String reason = code.contains("CONFLICT") || code.contains("MISMATCH")
+                    String reason = (w.item.kind.equals("WALLET")
+                                            && Integer.valueOf(400).equals(remote.getStatus()))
+                                    || code.contains("CONFLICT")
+                                    || code.contains("MISMATCH")
                             ? "ITG_TRANSFER_CONFLICT"
                             : code.contains("TERMS") ? "ITG_TERMS_UNSUPPORTED" : "ITG_TRANSFER_BLOCKED";
                     tx.executeWithoutResult(t -> stop(w, reason, false));
@@ -132,7 +138,7 @@ public class TransferRights {
                                     .params(w.id, w.attempt)
                                     .update()
                             == 1) {
-                        if (w.attempt == 11) alerts.exhausted(w.id, w.item.kind, "ITG_TRANSFER_UNAVAILABLE");
+                        if (w.attempt == 11) alerts.exhausted(w.id, w.item.kind, "ITG_TRANSFER_TIMEOUT");
                         db.sql("update migration_item set status='RETRY' where import_item_id=?")
                                 .param(id)
                                 .update();
@@ -217,6 +223,13 @@ public class TransferRights {
                     .param(request)
                     .query(String.class)
                     .single();
+            if (prior.equals("HELD")) {
+                db.sql(
+                                "update migration_item set status='HELD',reason_code=coalesce((select reason_code from transfer_request where request_id=?),'ITG_TRANSFER_BLOCKED') where import_item_id=?")
+                        .params(request, id)
+                        .update();
+                return Optional.empty();
+            }
             if (prior.equals("STORED")) {
                 if (item.kind.equals("WALLET")
                         && !db.sql("select first_hash=? from item_origin where item_id=?")
@@ -416,7 +429,8 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
 
     private void hold(Transfer w, JsonNode data) {
         String outcome = data.path("outcome").asString("");
-        String reason = data.path("reason").asString(outcome);
+        String reason = data.path(outcome.equals("HELD") ? "holdReason" : "rejectReason")
+                .asString(data.path("reason").asString(outcome));
         String key = switch (w.item.kind) {
             case "PASS" -> "successionRequestId";
             case "RENTAL" -> "reflectRequestId";
@@ -484,6 +498,14 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                             "insert into wallet_progress(item_id,first_request_id,verified_version,accepted_version,applied_version) values(?,?,0,0,0)")
                     .params(w.item.item, w.id)
                     .update();
+        if (w.item.kind.equals("WALLET")
+                && (!w.item.values.path("sourceAmount").equals(w.body.path("sourceAmount"))
+                        || !w.item.values.path("sourceRecordId").equals(w.body.path("sourceRecordId")))) {
+            db.sql("update migration_item set status='HELD',reason_code='ITG_WALLET_HELD' where import_item_id=?")
+                    .param(w.item.id)
+                    .update();
+            return;
+        }
         confirm(w.item);
     }
 

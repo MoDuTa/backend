@@ -251,6 +251,12 @@ class TransferRightsTest {
                 .query(String.class)
                 .single();
         transfer.execute("user");
+        verify(rental).send(eq(request), any());
+        assertThat(transfer.pendingUsers()).isEmpty();
+        db.sql(
+                        "update transfer_request set responded_at=now()-interval '6 minutes',first_sent_at=now()-interval '7 minutes' where purpose='RENTAL'")
+                .update();
+        transfer.execute("user");
         verify(rental, times(2)).send(eq(request), any());
     }
 
@@ -325,5 +331,65 @@ class TransferRightsTest {
                 .update();
         transfer.execute("user");
         verify(mileage, times(1)).send(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 이전 금액의 응답을 복구해도 정정 금액을 지우지 않는다")
+    void correctedAfterTimeout() {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        wallet();
+        when(mileage.send(anyString(), any()))
+                .thenThrow(new IllegalStateException("timeout"))
+                .thenAnswer(i -> amount(i.getArgument(0), 22));
+        transfer.execute("user");
+        db.sql("update transfer_request set updated_at=now()-interval '5 minutes' where purpose='WALLET'")
+                .update();
+        db.sql(
+                        "update temporary_record set normalized_data=jsonb_set(normalized_data,'{sourceAmount}',to_jsonb('10'::text)) where import_item_id='WALLET'")
+                .update();
+        transfer.execute("user");
+        assertThat(db.sql("select reason_code from migration_item where status='HELD'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ITG_WALLET_HELD");
+        assertThat(db.sql("select normalized_data->>'sourceAmount' from temporary_record where import_item_id='WALLET'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("10");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "HELD,holdReason,UNSUPPORTED_CONDITION,ITG_TERMS_UNSUPPORTED",
+        "REJECTED,rejectReason,OWNED_BY_OTHER,ITG_TRANSFER_CONFLICT"
+    })
+    @DisplayName("F-ITG-10 응답별 사유 필드로 보류를 분류한다")
+    void holdFields(String outcome, String field, String reason, String expected) {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        item(
+                "PASS",
+                "{\"passStatus\":\"ACTIVE\",\"productName\":\"정기\",\"minutesPerUse\":\"60\",\"validDays\":\"30\",\"used\":\"false\"}");
+        when(billing.send(anyString(), any())).thenAnswer(i -> {
+            var root = json.createObjectNode();
+            root.putObject("data")
+                    .put("successionRequestId", (String) i.getArgument(0))
+                    .put("outcome", outcome)
+                    .put(field, reason);
+            return root;
+        });
+        transfer.execute("user");
+        assertThat(db.sql("select reason_code from migration_item")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(expected);
+        if (outcome.equals("HELD")) {
+            db.sql("update migration_item set status='WAITING',reason_code=null")
+                    .update();
+            transfer.execute("user");
+            assertThat(transfer.pendingUsers()).isEmpty();
+            verify(billing).send(anyString(), any());
+        }
     }
 }
