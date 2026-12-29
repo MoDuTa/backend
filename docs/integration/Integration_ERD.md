@@ -820,7 +820,11 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **미등록 오판 방지** · 등록 성공·인수·종료 이력, 진행 중인 전송이나 결과 미확정 등 상충하는 근거가 없어야 한다. `user_id IS NULL`, `hold_reason`이나 새 판의 미전송 정정 요청만으로 판단하지 않는다. 종전 정책에서 등록 뒤 보류된 `HELD / PHONE_INVALID`는 미등록 근거에서 제외한다.
 - **파기 전 재확인(D-ITG-51)** · 기존 하루 한 번 작업에서 등록 결과 미확정·첫 로그인 대기·가입 대기 뒤 불일치 보류 건의 실제 전송 요청만 새 묶음 키로 API-ACC-62에서 재확인한다. 가입 대기 뒤 불일치 보류는 대기 값이 NULL이어도 최초 `WAITING` 이력과 현재 보류 사유로 찾는다. 만료 시 `CLOSED / MIGRATION_CLOSED`를 확인해야 미연결 만료로 파기할 수 있다. 미전송 요청에는 키를 부여하지 않으며, 전송 여부가 불분명하면 파기를 유예한다. 원천 회원 참조·계정 요청 번호·현재 소유자·대기·종료 여부와 첫 로그인 완료 시각을 검증한다. 기한 내 완료는 D-ITG-58로 넘기고 종료 건은 해당 사유를 따른다. 무응답·판정할 수 없는 보류·참조 불일치·완료 근거 누락은 파기를 유예해 다음 날 다시 확인한다. 최초 확인 불가부터 7일(안)을 넘기면 ROOT에 한 번 알리고 계속 확인한다. 운영 중지 중 전송 금지와 기한 뒤 계정 재시도 금지의 예외이며 운영 종료 뒤에는 재호출하지 않는다.
 - **보관 기한 만료** · F-ITG-15의 하루 한 번 대조가 `service_opened_at + 3년`이 지난 지역에서 첫 로그인 대기(`ix_origin_pending`), 등록 결과 미확정, 미등록 확정 보류·미전송 회원을 점검한다. 기한 도래 후 파기 직전에 `member_origin`을 잠그고 근거를 다시 대조한다. 기한 내 미로그인 또는 미등록을 확인하면 `purge_login_verified`를 참으로 두고 `login_checked_at`에 이번 대조 시각을 기록한다. 같은 트랜잭션에서 복구 예약을 취소하고 미전송 계정 요청은 시도 순번과 빈 묶음 키를 유지한 채 `ENDED`와 `finalized_at`을 기록한다. 임시 자료를 지우고 `hold_reason`을 비운 뒤 `ENDED`·`RETENTION_EXPIRED`로 닫는다. `guard_member_basis`는 개시 전, 3년 전, 기한 내 로그인 완료 회원과 최신 파기 확인 근거가 없는 회원에 이 사유를 쓰지 못하게 한다. 종료되지 않은 행만 조건을 걸어 닫으므로 두 Pod가 함께 돌아도 결과가 같다(D-ITG-51).
-- **운영 종료 때의 미전송 종료** · 운영 종료가 적용 확정되면 3년을 기다리지 않는다(D-ITG-55). 첫 로그인 대기(`member_origin.is_first_login_pending`이 참)인 회원을 골라 먼저 안내 명단(`guidance_list`·`guidance_member`)에 계정 요청 번호를 남기고, 그 뒤 임시 자료를 지우며 `ENDED`·`TENANT_ENDED`로 닫는다. 권리 저장 요청(`transfer_request`의 `PASS`·`RENTAL`·`WALLET`)을 만든 적이 없으므로 `pending_list`에 넣지 않는다. 미전송 종료 수는 `end_reason = TENANT_ENDED`이고 그 원천의 대기 값이 참인 회원 수로 센다. 새 컬럼은 없고, 종료되지 않은 행만 조건을 걸어 닫으므로 다시 실행해도 결과가 같다.
+- **운영 종료 때의 미전송 종료(D-ITG-55)** · 종료 적용 확정 시 원천을 잠그고 현재 검증 판에서 아직 닫히지 않았으며 권리 요청(`PASS`·`RENTAL`·`WALLET`)을 보낸 적이 없는 건만 다시 확인한다. 다음 두 조건 중 하나를 만족해야 한다.
+  1. `member_origin.is_first_login_pending IS TRUE`. 회원번호 없는 가입 대기와 종전 번호 오류 보류도 포함한다.
+  2. `user_id IS NULL`, `is_first_login_pending IS NULL`이고 같은 원천에 최초 `ACCOUNT` 요청의 `status=STORED`·`account_result=WAITING` 이력이 있으며 현재 `migration_member.status=HELD`, `hold_reason`이 `ITG_NAME_MISMATCH` 또는 `ITG_BIRTH_DATE_MISMATCH`다. 최초 등록 때부터 불일치한 건은 제외한다.
+- 위 대상 중 연결이 확인된 회원만 파기 전에 `guidance_list`·`guidance_member`에 계정 요청 번호를 남긴다. 회원번호 없는 가입 대기와 불일치 보류는 안내 명단에 넣지 않는다. 두 조건의 대상 모두 임시 자료를 파기하고 `status=ENDED`, `end_reason=TENANT_ENDED`, `ended_at`을 기록하며 `hold_reason`은 NULL로 비운다(`ck_member_hold`). `pending_list`와 계정 인수에는 넣지 않는다.
+- 미전송 종료 수는 해당 지역·기관·이관 범위에서 `status=ENDED`이고 `end_reason=TENANT_ENDED`인 원천을 `origin_id`별 한 번만 센다. 종료 뒤 대기 값이나 지운 보류 사유로 다시 거르지 않는다. 재실행 시 닫힌 건은 바꾸지 않는다.
 
 **값 목록**
 
@@ -1415,7 +1419,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `tenant_state`의 운영 상태·예약·서비스 개시 시각 | Tenant | EV-TNT-02 | `change_no`, `applied_no` | F-ITG-05·15에서 F-TNT-14로 누락·모순 복구 및 하루 한 번 대조. 같은 대조에서 보관 기한이 지난 미로그인 회원 자료를 파기 |
 | `member_origin`의 첫 로그인 대기·완료 확인 | Account | EV-ACC-12(안) | 별도 버전 없음. 회원번호와 계정 요청 번호로 대조하고 대기인 행만 바꿈. `previousUserId`가 오면 그 번호로 저장된 대기 행의 회원번호도 함께 바꿈(D-ITG-54) | F-ITG-09 P1. 놓친 통지는 본인 조회 때 API-ACC-62 재확인. 주기 작업 없음 |
 | `member_origin.account_hold_changed_at`과 회원 보류 | Account | EV-ACC-13(안) | 부분 불일치와 종전 보류의 통지·재전송·정정 후 해제만 원래 `changedAt`이 저장한 값보다 늦을 때 반영 | F-ITG-09·12·15. 놓친 통지는 같은 계정 요청의 API-ACC-62 재확인 응답으로 복구(D-ITG-57) |
-| `migration_member`의 가입 대기 뒤 불일치 보류 | Account | EV-ACC-14(안) | 별도 버전 없음. 지역·계정 요청 번호로 최초 가입 대기와 같은 원천인지 확인하고 열린 미연결 건만 보류 | F-ITG-09 P2·F-ITG-12·F-ITG-15. 등록 응답 전 도착·누락 시 저장한 요청 번호·본문과 새 묶음 키로 API-ACC-62를 재확인한다(D-ITG-64). |
+| `migration_member`의 가입 대기 뒤 불일치 보류 | Account | EV-ACC-14(안) | 별도 버전 없음. 지역·계정 요청 번호로 최초 가입 대기와 같은 원천인지 확인하고 열린 미연결 건만 보류 | F-ITG-09 P2·F-ITG-12·F-ITG-15. 등록 응답 전 도착·누락 시(통지 없이 남은 미연결 가입 대기는 기존 일일 점검에서 분할 대조) 저장한 요청 번호·본문과 새 묶음 키로 API-ACC-62를 재확인한다(D-ITG-64). |
 | `withdrawal_notice` | Account | EV-ACC-03·04 | 별도 버전 없음. `withdrawal_id`와 `kind`로 대조 | F-ITG-09·10·15의 계정 결과·이용권 거절 대조. 탈퇴 확정 우선 |
 
 Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 증빙으로만 사용한다. Billing의 현재 발급 상태, Rental의 현재 재고, Mileage의 현재 잔액은 동기화하지 않는다. 운영 종료 전후의 결과 재확인은 F-ITG-11·14를 따른다.
