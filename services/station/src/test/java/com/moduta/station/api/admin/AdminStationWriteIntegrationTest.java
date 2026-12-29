@@ -992,7 +992,7 @@ class AdminStationWriteIntegrationTest {
     @Test
     @DisplayName("묶음 누락 대기 후 같은 이름과 좌표가 모두 일치한 경우만 거절하고 성공 번호를 보존한다")
     void bulk() {
-        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        when(tenant.status(null)).thenThrow(new IllegalStateException("offline"));
         var first = batch(1, 2, "STATION");
         first.putArray("rows").add(site(2, "중앙", 37.5)).add(site(3, "중앙", 37.6));
         receive.execute(KEY, KEY + ":STATION:batch:1", first, false);
@@ -1005,6 +1005,10 @@ class AdminStationWriteIntegrationTest {
         var data = results.execute(KEY, "STATION", null).data();
         assertThat(data.status()).isEqualTo("COMPLETED");
         assertThat(data.completedCount()).isEqualTo(4);
+        assertThat(jdbc.sql("select count(*) from outbox_event where topic='001.station.station-changed-bulk'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
         assertThat(data.rows().getLast().failureReason()).isEqualTo("STN_STATION_DUPLICATE");
         assertThat(jdbc.sql("select count(*) from station_inventory")
                         .query(Integer.class)
@@ -1027,7 +1031,7 @@ class AdminStationWriteIntegrationTest {
     @Test
     @DisplayName("비콘 등록은 지역별로 판단하고 묶음 내용 변경을 차단한다")
     void bulkBeacons() {
-        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
         var input = batch(1, 1, "BEACON");
         var rows = input.putArray("rows");
         rows.addObject().put("sourceKey", "001-A").put("rowNo", 2);
@@ -1074,5 +1078,25 @@ class AdminStationWriteIntegrationTest {
         var output = results.execute(KEY, "MAPPING", null).data().rows();
         assertThat(output.getFirst().beaconStatus()).isEqualTo("REMOVED");
         assertThat(output.getLast().beaconStatus()).isEqualTo("INSTALLED");
+    }
+
+    @Test
+    @DisplayName("F-STN-05 E2 운영 종료 확정 후 미등록 처리")
+    void endedImport() {
+        var input = batch(1, 1, "STATION");
+        input.putArray("rows").add(site(2, "서쪽", 37.5));
+        receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
+        var ended = (ObjectNode) tenantStatus("ENDED", 6);
+        ended.put("endedAt", "2026-12-19T11:00:04+09:00");
+        ((ObjectNode) ended.path("flags")).put("isAssetRegistrationAllowed", false);
+        snapshots.execute(() -> ended);
+        process.execute(KEY);
+        var data = results.execute(KEY, "STATION", null).data();
+        assertThat(data.status()).isEqualTo("BLOCKED");
+        assertThat(data.stageNotRegistered()).isTrue();
+        assertThat(jdbc.sql("select status from import_result")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("NOT_REGISTERED");
     }
 }

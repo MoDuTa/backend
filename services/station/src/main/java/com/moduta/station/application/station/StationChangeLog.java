@@ -62,7 +62,7 @@ class StationChangeLog {
                 now,
                 json.writeValueAsString(Map.of("after", State.of(station))),
                 null);
-        enqueue(station, now, "station-changed");
+        enqueue(station, now, "station-changed-bulk");
         events.publishEvent(new RecoverInspections.Registered(station.getStationId()));
     }
 

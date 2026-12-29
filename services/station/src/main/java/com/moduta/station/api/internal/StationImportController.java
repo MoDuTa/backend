@@ -16,6 +16,7 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 import tools.jackson.databind.JsonNode;
 
+/** F-STN-05·10 대여소와 비콘 일괄 등록. */
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/internal/station/import-jobs/{jobId}")

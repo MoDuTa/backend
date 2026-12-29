@@ -12,12 +12,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
+/** F-STN-05·10 대여소와 비콘 일괄 등록. */
 @Service
 @RequiredArgsConstructor
 public class ReceiveStationImport {
     private final JdbcClient db;
     private final TransactionTemplate tx;
-    private final StationTenantGuard guard;
+    private final com.moduta.station.domain.copy.TenantSnapshotRepository tenant;
 
     private static BusinessException conflict() {
         return new BusinessException(STN_IMPORT_CONFLICT);
@@ -88,7 +89,10 @@ public class ReceiveStationImport {
                     && !source.contains("\0")
                     && source.getBytes(StandardCharsets.UTF_8).length <= 2048);
             if (!stage.equals("STATION")) check(source.matches("(?!000)[0-9]{3}-(?U)\\S{1,36}"));
-            if (!keys.add(source)) throw conflict();
+            if (!keys.add(source)) {
+                check(!resume);
+                throw conflict();
+            }
             if (resume) continue;
             var line = r.path("rowNo");
             check(line.isIntegralNumber() && line.canConvertToInt() && line.asInt() >= 2);
@@ -105,6 +109,10 @@ public class ReceiveStationImport {
                         "rackCount",
                         "operatingHours",
                         "closedDays"));
+                check(r.path("districtCode").asString("").matches("[0-9]{5}")
+                        && r.path("adminDongCode").asString("").matches("[0-9]{10}"));
+                for (var column : r)
+                    if (column.isString()) check(!column.asString().contains("\0"));
                 info(r);
             }
             if (stage.equals("MAPPING")) {
@@ -124,9 +132,11 @@ public class ReceiveStationImport {
         boolean accepted;
         if (previous.isPresent()) accepted = previous.get();
         else {
-            var approval = guard.registration();
+
             accepted = Objects.requireNonNull(tx.execute(t -> {
-                guard.lockForRegistration(approval);
+                var actual = tenant.lockStatus().snapshot().current();
+                if (actual != null && actual.status().equals("ENDED"))
+                    throw new BusinessException(STN_REGISTRATION_BLOCKED);
                 db.sql("select pg_advisory_xact_lock(hashtext(?))")
                         .param(job)
                         .query((r, i) -> true)
@@ -154,19 +164,12 @@ public class ReceiveStationImport {
                 db.sql("insert into import_batch(job_id,batch_no,body_hash,received_at) values(?,?,?,now())")
                         .params(job, (int) seq, hash)
                         .update();
-                for (var r : rows) {
-                    if (db.sql(
-                                            "insert into import_row(job_id,batch_no,row_no,source_key,target_station_id,action,source_fields) values(?,?,?,?,?,?,cast(? as jsonb)) on conflict do nothing")
-                                    .param(job)
-                                    .param((int) seq)
-                                    .param(r.path("rowNo").asInt())
-                                    .param(r.path("sourceKey").asString())
-                                    .param(r.path("stationId").asString(null))
-                                    .param(r.path("action").asString(null))
-                                    .param(stage.equals("STATION") ? r.toString() : null)
-                                    .update()
-                            != 1) throw conflict();
-                }
+                if (db.sql("""
+insert into import_row(job_id,batch_no,row_no,source_key,target_station_id,action,source_fields)
+select ?,?,(item->>'rowNo')::int,item->>'sourceKey',item->>'stationId',item->>'action',case when ?='STATION' then item end
+from jsonb_array_elements(cast(? as jsonb)) item on conflict do nothing
+""").params(job, (int) seq, stage, rows.toString()).update() != rows.size())
+                    throw conflict();
                 if (db.sql("select count(*) from import_batch where job_id=?")
                                 .param(job)
                                 .query(Integer.class)

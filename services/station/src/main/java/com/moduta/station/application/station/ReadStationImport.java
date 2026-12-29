@@ -13,6 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 
+/** F-STN-05·10 대여소와 비콘 일괄 등록. */
 @Service
 @RequiredArgsConstructor
 public class ReadStationImport {

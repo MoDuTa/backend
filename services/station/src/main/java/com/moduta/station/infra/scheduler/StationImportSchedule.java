@@ -1,18 +1,21 @@
-package com.moduta.station.application.station;
+package com.moduta.station.infra.scheduler;
 
+import com.moduta.station.application.station.ProcessStationImports;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+/** F-STN-05·10 일괄 등록 작업 실행 주기. */
 @Component
 @RequiredArgsConstructor
 @Slf4j
-class StationImportSchedule {
+public class StationImportSchedule {
     private final JdbcClient db;
     private final ProcessStationImports process;
 
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "F-STN-05-import", lockAtMostFor = "PT10M")
     @Scheduled(fixedDelayString = "PT10S")
     public void execute() {
         for (String id : db.sql(

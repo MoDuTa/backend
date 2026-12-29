@@ -14,13 +14,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+/** F-STN-05·10 대여소와 비콘 일괄 등록. */
 @Service
 @RequiredArgsConstructor
 public class ProcessStationImports {
     private final JdbcClient db;
     private final TransactionTemplate tx;
     private final DeploymentNames names;
-    private final StationTenantGuard guard;
+
     private final TenantSnapshotRepository tenant;
     private final BusinessNumbers numbers;
     private final StationChangeLog history;
@@ -49,10 +50,11 @@ public class ProcessStationImports {
             });
             return;
         }
-        var approved = guard.registration();
+
         for (int i = 0; i < 100; i++) {
             Boolean more = tx.execute(t -> {
-                guard.lockForRegistration(approved);
+                var actual = tenant.lockStatus().snapshot().current();
+                if (actual != null && actual.status().equals("ENDED")) return false;
                 var current = db.sql(
                                 "select resume_seq from import_attempt where job_id=? and status in ('READY','RUNNING','HELD') for update skip locked")
                         .param(job)
@@ -96,7 +98,13 @@ public class ProcessStationImports {
                                 "update import_attempt set status=?,ended_at=case when ?='FINISHED' then clock_timestamp() end where job_id=? and resume_seq=?")
                         .params(status, status, job, seq)
                         .update();
-                return status.equals("RUNNING");
+                return status.equals("RUNNING")
+                        || (status.equals("HELD")
+                                && db.sql(
+                                                "select status<>'HELD' from import_result where job_id=? and row_no=? and resume_seq=?")
+                                        .params(job, first.line, seq)
+                                        .query(Boolean.class)
+                                        .single());
             });
             if (!Boolean.TRUE.equals(more)) break;
         }
