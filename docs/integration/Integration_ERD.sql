@@ -544,6 +544,10 @@ CREATE TABLE migration_member (
     CONSTRAINT pk_migration_member PRIMARY KEY (member_id)
 );
 COMMENT ON TABLE migration_member IS '한 자료 판의 원천 회원 한 명과 처리 상태';
+COMMENT ON COLUMN migration_member.retention_years IS '확정본 기준 회원별 보관 연수(1 또는 3) [F-ITG-09·15]';
+COMMENT ON COLUMN migration_member.retention_request_id IS '전달 결과를 확인한 계정 등록 요청 번호 [F-ITG-09·15]';
+COMMENT ON COLUMN migration_member.retention_result IS 'API-ACC-96 회원별 처리 결과 [F-ITG-09·15]';
+COMMENT ON COLUMN migration_member.retention_notified_at IS '보관 연수 전달 결과 확인 시각 [F-ITG-09·15]';
 COMMENT ON COLUMN migration_member.member_id IS '이관 안의 회원 처리 번호 [F-ITG-08~12·15]';
 COMMENT ON COLUMN migration_member.migration_id IS '소속 판 [F-ITG-05·08~12·15]';
 COMMENT ON COLUMN migration_member.origin_id IS '원천 회원 [F-ITG-08~12·15]';

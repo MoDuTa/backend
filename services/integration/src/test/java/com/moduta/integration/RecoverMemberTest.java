@@ -692,6 +692,7 @@ class RecoverMemberTest {
     }
 
     @Test
+    @DisplayName("F-ITG-15 API-ACC-96 정정본에서 처음 등록한 회원은 등록 판부터 전달한다")
     void lateRegistration() {
         var f = new MigrationFixtures(db);
         f.batch("first", "roster", "FINAL");
@@ -713,7 +714,15 @@ class RecoverMemberTest {
             JsonNode body = i.getArgument(0);
             assertThat(body.path("finalId").asString()).isEqualTo("later");
             assertThat(body.path("previousId").asString()).isEqualTo("first");
-            return response("REJECTED", "ALREADY_LINKED");
+            var result = response("APPLIED", "");
+            var row = (tools.jackson.databind.node.ObjectNode)
+                    result.path("data").path("members").path(0);
+            row.remove("reason");
+            row.put("finalId", "later")
+                    .put("previousId", "first")
+                    .put("sourceVersion", "later")
+                    .put("retentionYears", 1);
+            return result;
         });
         assertThat(notices.send("later")).isTrue();
         assertThat(notices.send("later")).isTrue();
