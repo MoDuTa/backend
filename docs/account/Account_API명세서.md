@@ -1125,7 +1125,10 @@ Content-Type: application/json
 ### 2.21 API-ACC-21 내 정보 조회
 
 - GET `/me/account` · F-ACC-08 시민 내 정보 조회 · R-ACC-01·10·14
-- 정상 계정의 시민 본인. 이관 회원에게는 본인과 연결한 기존 기관·서비스명과 지자체 번호만 더 준다(안). 앱은 이 지자체 번호로 지역 integration의 [API-ITG-07](../integration/Integration_API명세서.md) 본인 이관 진행 조회를 부른다. 가입 동의 이력은 앱이 policy에서 따로 받는다.
+- 정상 계정의 시민 본인. 이관 회원에게는 본인과 연결한 기존 기관·서비스명과 지자체 번호만 더 준다. 앱은 이 지자체 번호로 지역 integration의 [API-ITG-07](../integration/Integration_API명세서.md) 본인 이관 진행 조회를 부른다. 가입 동의 이력은 앱이 policy에서 따로 받는다.
+- `migrationSources[].orgName`은 Account 설정 `moduta.account.migration.agencies[]`에서 `tenant-id`와 `legacy-org-id`가 모두 일치하는 승인 표시명(`org-name`)을 쓴다. `serviceName`은 해당 기관의 사전 검사에서 가져온다. 계정 등록 요청의 기관 식별값을 화면에 보내지 않는다.
+- 이관 정보만 읽지 못하거나 조회 대상의 표시명을 확인할 수 없으면 200과 함께 두 배열을 비우고 `isMigrationInfoAvailable=false`로 답한다. 앱은 저장한 안내를 숨기고 지역 호출 없이 이관 영역만 다시 조회한다. 정상 조회에서 대상이 없으면 두 배열은 비고 값은 `true`다.
+- 개인 종료 안내의 승인 범위·기한과 최신 검증 명단의 본인 대조를 확인하기 전까지 `migrationNotices`는 빈 배열이다. 이 경우에도 유효한 다른 지역의 진행 조회는 유지한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1149,6 +1152,8 @@ Content-Type: application/json
 |---|---|---|---|
 | 503 | ACC_TEMPORARY_UNAVAILABLE | 계정 원본을 확인할 수 없음. 이전 결과를 대신 주지 않음 | F-ACC-08 E1 |
 
+앱은 일반 시민 세션으로 `GET /api/me/account`를 호출한다. 회원 번호를 보내지 않는다. 아래는 Gateway가 전달한 요청과 가상 회원의 응답 예시다.
+
 ```http
 GET /me/account HTTP/1.1
 X-User-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
@@ -1168,13 +1173,15 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632902
     "joinedAt": "2026-12-19T10:03:00+09:00",
     "loginMethods": { "hasPassword": true, "isKakaoLinked": false, "isNaverLinked": false },
     "migrationSources": [
-      { "tenantId": "001", "orgName": "서울시설공단", "serviceName": "따릉이" }
+      { "tenantId": "001", "orgName": "가람공단", "serviceName": "가람자전거" }
     ],
     "migrationNotices": [],
     "isMigrationInfoAvailable": true
   }
 }
 ```
+
+**앱 연동 확인** · 같은 지자체에 기관이 두 곳이면 목록에는 둘 다 남기고 지역 조회는 한 번만 한다. 운영 중지는 유지하고, 종료가 확정되거나 기한이 지난 기관과 본인 연결 보류 건은 뺀다. 503이면 이전 회원 정보를 표시하지 않는다. 가입 동의 이력과 이관 진행 상세는 각각 Policy와 Integration에서 따로 조회한다.
 
 <a id="api-acc-22" name="api-acc-22"></a>
 
