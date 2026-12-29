@@ -31,6 +31,11 @@ public class ConvertStations {
 
     @Transactional
     public Result execute(Source src, List<PublicStations.Input> inputs, Set<String> approved) {
+        if (db.sql(
+                        "select singleton_id from tenant_state where singleton_id=1 and status in ('READY','ACTIVE') and decision_flags->>'isAssetRegistrationAllowed'='true' and not coalesce(scheduled_status in ('PAUSED','ENDED') and scheduled_at<=now(),false) for share")
+                .query(Integer.class)
+                .optional()
+                .isEmpty()) throw new IllegalStateException("지자체 등록 허용 확인 필요");
         if (inputs.isEmpty() || src.reference.isBlank() || src.regionRef.isBlank())
             throw new IllegalArgumentException("원본 확인");
         String system = db.sql("""
@@ -41,15 +46,28 @@ public class ConvertStations {
                 .query(String.class)
                 .optional()
                 .orElseThrow(() -> new IllegalArgumentException("미승인 자료"));
+        db.sql("select pg_advisory_xact_lock(hashtext(?))")
+                .param(src.reference)
+                .query((r, i) -> true)
+                .single();
+        var previous = db.sql("""
+select c.conversion_id,c.status,f.converted_value from conversion c join converted_field f using(conversion_id)
+where c.config_id=? and c.source_ref=? and c.as_of=? and c.mapping_version=? and c.bundle_id=? and c.source_version=? and c.region_ref=? and f.field_name='conversionSnapshot'
+""")
+                .params(src.config, src.reference, src.observed, src.mapping, src.bundle, src.version, src.regionRef)
+                .query((r, i) -> new Result(
+                        r.getString(1), r.getString(2), json.readValue(r.getString(3), PublicStations.Output.class)))
+                .optional();
+        if (previous.isPresent()) return previous.get();
         Map<String, String> registered = new HashMap<>();
         db.sql("""
- select legacy_asset_id,moduta_asset_id from asset_identity where source_system_id=? and asset_kind='STATION' and valid_from<=? and (valid_until is null or valid_until>?)
+ select legacy_asset_id,moduta_asset_id from asset_identity where source_system_id=? and asset_kind='STATION' and valid_from<=now() and (valid_until is null or valid_until>now())
  """)
-                .params(system, src.observed, src.observed)
+                .param(system)
                 .query((r, i) -> Map.entry(r.getString(1), r.getString(2)))
                 .list()
                 .forEach(e -> {
-                    if (registered.put(e.getKey(), e.getValue()) != null) throw new IllegalStateException("원본 연결 중복");
+                    registered.merge(e.getKey(), e.getValue(), (a, b) -> "");
                 });
         var output = PublicStations.convert(permission.region(), inputs, approved, registered);
         var states =
@@ -101,18 +119,39 @@ public class ConvertStations {
                 case "REGISTERED" -> "EXISTING";
                 default -> decision.state();
             };
-            db.sql("""
- insert into converted_field(field_id,conversion_id,line_no,field_name,source_ref,disposition,explanation)
- values(?,?,?,'station',?,?,?)
- """)
-                    .params(
-                            numbers.nextUuid().toString(),
-                            id,
-                            decision.row(),
-                            src.reference,
-                            disposition,
-                            json.writeValueAsString(decision.issues()))
-                    .update();
+            var fields = new TreeSet<>(decision.values().keySet());
+            fields.addAll(decision.original().keySet());
+            if (fields.isEmpty()) fields.add("station");
+            if (decision.row() == 1) fields.add("conversionSnapshot");
+            if (decision.state().equals("READY")) fields.add("stationNo");
+            for (String field : fields) {
+                String original = decision.original().get(field),
+                        value = decision.values().get(field);
+                String ref = src.reference;
+                if (field.equals("conversionSnapshot")) value = json.writeValueAsString(output);
+                else if (field.equals("stationNo")) {
+                    original = decision.original()
+                            .getOrDefault(permission.region().equals("001") ? "stationName" : "sourceStationId", "");
+                    var match = java.util.regex.Pattern.compile("^0*([1-9][0-9]*)\\s*\\.")
+                            .matcher(original);
+                    value = permission.region().equals("002") ? original : match.find() ? match.group(1) : null;
+                } else if ((original == null || original.isBlank()) && value != null) ref = src.regionRef;
+                db.sql("""
+insert into converted_field(field_id,conversion_id,line_no,field_name,source_ref,source_value,converted_value,disposition,explanation)
+values(?,?,?,?,?,?,?,?,?)
+""")
+                        .param(numbers.nextUuid().toString())
+                        .param(id)
+                        .param(decision.row())
+                        .param(field)
+                        .param(ref)
+                        .param(original)
+                        .param(value)
+                        .param(disposition)
+                        .param(json.writeValueAsString(
+                                Map.of("mappingVersion", src.mapping, "issues", decision.issues())))
+                        .update();
+            }
         }
         return new Result(id, status, output);
     }

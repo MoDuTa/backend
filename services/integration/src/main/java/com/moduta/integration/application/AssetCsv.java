@@ -47,7 +47,14 @@ public final class AssetCsv {
         };
         if (records.isEmpty()) return failure("HEADER");
         var header = records.getFirst();
-        if (!header.containsAll(required)
+        if (!header.containsAll(required))
+            return new Report(
+                    List.of(),
+                    required.stream()
+                            .filter(h -> !header.contains(h))
+                            .map(h -> new Problem(1, h, "HEADER"))
+                            .toList());
+        if (header.isEmpty()
                 || new HashSet<>(header).size() != header.size()
                 || header.stream()
                         .anyMatch(
@@ -116,11 +123,11 @@ public final class AssetCsv {
                     }
                 }
                 default -> {
-                    if (!id.matches(java.util.regex.Pattern.quote(region) + "-(?U)\\S{1,36}"))
+                    if (!id.matches("(?!000)[0-9]{3}" + "-(?U)\\S{1,36}"))
                         errors.add(new Problem(line, "beaconId", "REGION"));
                     if (kind.equals("MAPPING")) {
                         if (!data.getOrDefault("stationId", "")
-                                .matches(java.util.regex.Pattern.quote(region)
+                                .matches("(?!000)[0-9]{3}"
                                         + "-[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"))
                             errors.add(new Problem(line, "stationId", "STATION"));
                         if (!Set.of("설치", "철거").contains(data.getOrDefault("action", "")))

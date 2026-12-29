@@ -15,7 +15,7 @@ class AssetCsvTest {
     }
 
     @Test
-    @DisplayName("공개 자료 보완 전에는 일부 후보도 제출하지 않고 참고 자료와 기등록 건은 제외한다")
+    @DisplayName("F-ITG-03 공개 자료 보완 전에는 일부 후보도 제출하지 않고 참고 자료와 기등록 건은 제외한다")
     void convert() {
         var complete = new PublicStations.Input(
                 "1100000000",
@@ -47,7 +47,7 @@ class AssetCsvTest {
     }
 
     @Test
-    @DisplayName("번호 앞자리·BOM·열 순서·길이 경계와 공개키 중복")
+    @DisplayName("F-ITG-03 번호 앞자리·BOM·열 순서·길이 경계와 공개키 중복")
     void bikes() {
         String key = Base64.getEncoder().encodeToString(new byte[32]);
         String header = "\uFEFFbikeType,devicePublicKey,sourceBikeId\r\n";
@@ -60,10 +60,10 @@ class AssetCsvTest {
     }
 
     @Test
-    @DisplayName("타 지역·잘못된 인코딩·개인키·따옴표·중복 열을 거절한다")
+    @DisplayName("F-ITG-03 지역 번호 형식·잘못된 인코딩·개인키·따옴표·중복 열을 거절한다")
     void fail() {
         for (String csv : List.of(
-                "beaconId\n002-B1",
+                "beaconId\n000-B1",
                 "beaconId,private_key\n001-B,secret",
                 "beaconId\n\"001-B",
                 "beaconId,beaconId\n001-B,001-C",
@@ -72,5 +72,28 @@ class AssetCsvTest {
         assertThat(AssetCsv.validate(new byte[] {(byte) 255}, "BIKE", "001", AREAS, 1)
                         .problems())
                 .isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("F-ITG-03 타 지역 거절은 Station에서 행 단위로 판정")
+    void mixed() {
+        assertThat(read("beaconId\n001-A\n002-B", "BEACON", 2).problems()).isEmpty();
+        assertThat(read("beaconId,stationId,action\n002-A,002-0193d4e7-1da0-7fa4-a501-f4c7b1632601,설치", "MAPPING", 1)
+                        .problems())
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("F-ITG-03 같은 위치의 비콘 교체를 허용하고 같은 비콘 반복을 차단한다")
+    void mapping() {
+        String h = "beaconId,stationId,action\n", s = ",001-0193d4e7-1da0-7fa4-a501-f4c7b1632001,";
+        assertThat(read(h + "001-B1" + s + "철거\n001-B2" + s + "설치", "MAPPING", 2)
+                        .problems())
+                .isEmpty();
+        assertThat(read(h + "001-B1" + s + "철거\n001-B1" + s + "설치", "MAPPING", 2)
+                        .problems())
+                .isNotEmpty();
+        assertThat(read("beaconId,action\n001-B1,설치", "MAPPING", 1).problems())
+                .contains(new AssetCsv.Problem(1, "stationId", "HEADER"));
     }
 }

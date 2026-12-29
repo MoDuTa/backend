@@ -49,53 +49,77 @@ public class ValidateAssets {
                 reports.put(s.id, AssetCsv.validate(bytes, s.kind, permission.region(), areas, s.rows));
             }
         } catch (IOException e) {
-            db.sql(
-                            "update asset_submission set read_failures=read_failures+1 where submission_id=? and next_attempt_at=? and status='VALIDATING'")
-                    .params(id, lease.get())
-                    .update();
+            failed(id, lease.get(), true);
             throw e;
         }
         boolean valid = reports.values().stream().allMatch(r -> r.problems().isEmpty());
-        tx.executeWithoutResult(t -> {
-            if (db.sql(
-                                    "update asset_submission set status=?,next_attempt_at=null where submission_id=? and status='VALIDATING' and next_attempt_at=?")
-                            .params(valid ? "READY" : "INVALID", id, lease.get())
-                            .update()
-                    != 1) return;
-            reports.forEach((stage, report) -> {
-                if (valid) {
-                    for (var row : report.rows()) {
-                        String key = row.values().get("devicePublicKey");
-                        db.sql(
-                                        "insert into asset_row(row_id,stage_id,line_no,source_key,device_key_hash,validated_data,status) values(?,?,?,?,?,cast(? as jsonb),'VALID')")
-                                .param(numbers.nextUuid().toString())
-                                .param(stage)
-                                .param(row.line())
-                                .param(row.key())
-                                .param(
-                                        key == null
-                                                ? null
-                                                : ReceiveAssets.digest(
-                                                        Base64.getDecoder().decode(key)))
-                                .param(json.writeValueAsString(row.values()))
-                                .update();
+        try {
+            tx.executeWithoutResult(t -> {
+                if (db.sql(
+                                        "update asset_submission set status=?,next_attempt_at=null where submission_id=? and status='VALIDATING' and next_attempt_at=?")
+                                .params(valid ? "READY" : "INVALID", id, lease.get())
+                                .update()
+                        != 1) return;
+                reports.forEach((stage, report) -> {
+                    if (valid) {
+                        for (var row : report.rows()) {
+                            String key = row.values().get("devicePublicKey");
+                            db.sql(
+                                            "insert into asset_row(row_id,stage_id,line_no,source_key,device_key_hash,validated_data,status) values(?,?,?,?,?,cast(? as jsonb),'VALID')")
+                                    .param(numbers.nextUuid().toString())
+                                    .param(stage)
+                                    .param(row.line())
+                                    .param(row.key())
+                                    .param(
+                                            key == null
+                                                    ? null
+                                                    : ReceiveAssets.digest(
+                                                            Base64.getDecoder().decode(key)))
+                                    .param(json.writeValueAsString(row.values()))
+                                    .update();
+                        }
+                    } else {
+                        String kind = stages.stream()
+                                .filter(v -> v.id.equals(stage))
+                                .findFirst()
+                                .orElseThrow()
+                                .kind;
+                        Set<Integer> invalid = new HashSet<>();
+                        for (var issue : report.problems()) {
+                            if (issue.line() > 1 && invalid.add(issue.line()))
+                                db.sql(
+                                                "insert into asset_row(row_id,stage_id,line_no,status,reason_code) values(?,?,?,'INVALID',?)")
+                                        .params(numbers.nextUuid().toString(), stage, issue.line(), issue.reason())
+                                        .update();
+                            db.sql(
+                                            "insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,line_no,field_name,action_status,required_evidence,is_correction,opened_at) values(?,'SUBMISSION',?,?,?,'ITG_SCHEMA_INVALID',?,?,?,'NEEDED','SOURCE_VERSION',false,clock_timestamp()) on conflict do nothing")
+                                    .params(
+                                            numbers.nextUuid().toString(),
+                                            id,
+                                            issue.reason(),
+                                            ReceiveAssets.digest(json.writeValueAsBytes(List.of(stage, issue))),
+                                            kind,
+                                            issue.line(),
+                                            issue.column())
+                                    .update();
+                        }
                     }
-                } else {
-                    Map<Integer, List<AssetCsv.Problem>> issues = new TreeMap<>();
-                    for (var issue : report.problems())
-                        issues.computeIfAbsent(Math.max(2, issue.line()), k -> new ArrayList<>())
-                                .add(issue);
-                    issues.forEach((line, problems) -> db.sql(
-                                    "insert into asset_row(row_id,stage_id,line_no,status,reason_code,final_proof) values(?,?,?,'INVALID',?,?)")
-                            .params(
-                                    numbers.nextUuid().toString(),
-                                    stage,
-                                    line,
-                                    problems.getFirst().reason(),
-                                    json.writeValueAsString(problems))
-                            .update());
-                }
+                });
             });
-        });
+
+        } catch (org.springframework.dao.DataAccessException e) {
+            failed(id, lease.get(), false);
+            throw e;
+        }
+    }
+
+    private void failed(String id, OffsetDateTime lease, boolean read) {
+        String column = read ? "read_failures" : "save_failures";
+        db.sql("""
+ update asset_submission set cnt=cnt+1,
+ status=case when cnt>=10 then 'HELD' else 'VALIDATING' end,
+ next_attempt_at=case when cnt<10 then clock_timestamp()+case cnt when 0 then interval '1 second' when 1 then interval '5 seconds' when 2 then interval '30 seconds' else interval '5 minutes' end end
+ where submission_id=? and next_attempt_at=? and status='VALIDATING'
+ """.replace("cnt", column)).params(id, lease).update();
     }
 }

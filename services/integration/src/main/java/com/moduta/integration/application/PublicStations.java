@@ -15,7 +15,12 @@ public final class PublicStations {
             Map<String, String> confirmed,
             boolean referenceOnly) {}
 
-    public record Decision(int row, String state, List<String> issues) {}
+    public record Decision(
+            int row, String state, List<String> issues, Map<String, String> original, Map<String, String> values) {
+        public Decision(int row, String state, List<String> issues) {
+            this(row, state, issues, Map.of(), Map.of());
+        }
+    }
 
     public record Output(List<Decision> decisions, String csv) {}
 
@@ -65,13 +70,30 @@ public final class PublicStations {
                 decisions.add(new Decision(index, "INCOMPLETE", List.of("sourceStationId")));
                 continue;
             }
-            if (registered.containsKey(id)) {
-                decisions.add(new Decision(index, "REGISTERED", List.of(registered.get(id))));
+            var original = Map.copyOf(data);
+            if ("".equals(registered.get(id))) {
+                decisions.add(new Decision(index, "INCOMPLETE", List.of("sourceStationId"), original, Map.of()));
                 continue;
             }
+            if (registered.containsKey(id)) {
+                decisions.add(new Decision(
+                        index,
+                        "REGISTERED",
+                        List.of(registered.get(id)),
+                        original,
+                        Map.of("sourceStationId", registered.get(id))));
+                continue;
+            }
+            var conflicts = new ArrayList<String>();
             input.confirmed.forEach((k, v) -> {
-                if (!k.equals("sourceStationId")) data.put(k, v.strip());
+                if (!header.contains(k) || v.isBlank()) return;
+                if (data.getOrDefault(k, "").isBlank()) data.put(k, v.strip());
+                else if (!v.strip().equals(data.get(k))) conflicts.add(k);
             });
+            if (!conflicts.isEmpty()) {
+                decisions.add(new Decision(index, "INCOMPLETE", conflicts, original, data));
+                continue;
+            }
             String line = header.stream()
                             .map(k -> "\"" + data.getOrDefault(k, "").replace("\"", "\"\"") + "\"")
                             .collect(Collectors.joining(","))
@@ -89,10 +111,12 @@ public final class PublicStations {
                         check.problems().stream()
                                 .map(AssetCsv.Problem::column)
                                 .distinct()
-                                .toList()));
+                                .toList(),
+                        original,
+                        data));
                 continue;
             }
-            decisions.add(new Decision(index, "READY", List.of()));
+            decisions.add(new Decision(index, "READY", List.of(), original, data));
             csv.append(line);
         }
         boolean ok = decisions.stream().noneMatch(d -> d.state.equals("INCOMPLETE"))

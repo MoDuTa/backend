@@ -789,7 +789,7 @@ class IntegrationApplicationTest {
     void rejectedFile() throws Exception {
         prepare();
         String id = assets.execute(manifest, prefix);
-        byte[] file = "beaconId\n002-B1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] file = "beaconId\n000-B1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         jdbc.sql("update asset_stage set file_hash=?,file_bytes=? where submission_id=?")
                 .params(ReceiveAssets.digest(file), file.length, id)
                 .update();
@@ -803,5 +803,62 @@ class IntegrationApplicationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("REGION");
+    }
+
+    @Test
+    @DisplayName("F-ITG-03 파일 읽기 재시도 한도")
+    void retryLimit() throws Exception {
+        prepare();
+        String id = assets.execute(manifest, prefix);
+        for (int i = 0; i < 11; i++) {
+            jdbc.sql("update asset_submission set next_attempt_at=now() where submission_id=?")
+                    .param(id)
+                    .update();
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    java.io.IOException.class,
+                    () -> validator.execute(
+                            id,
+                            (r, l) -> {
+                                throw new java.io.IOException();
+                            },
+                            java.util.Set.of()));
+        }
+        assertThat(jdbc.sql("select status from asset_submission where read_failures=11 and next_attempt_at is null")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("HELD");
+        validator.execute(
+                id,
+                (r, l) -> {
+                    throw new AssertionError();
+                },
+                java.util.Set.of());
+    }
+
+    @Test
+    @DisplayName("F-ITG-03 재선점한 검증만 저장하고 이전 실행의 늦은 오류는 무시한다")
+    void lateRead() throws Exception {
+        prepare();
+        String id = assets.execute(manifest, prefix);
+        byte[] file = "beaconId\n001-B1".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        jdbc.sql("update asset_stage set file_hash=?,file_bytes=? where submission_id=?")
+                .params(ReceiveAssets.digest(file), file.length, id)
+                .update();
+        org.junit.jupiter.api.Assertions.assertThrows(
+                java.io.IOException.class,
+                () -> validator.execute(
+                        id,
+                        (ref, len) -> {
+                            jdbc.sql("update asset_submission set next_attempt_at=now() where submission_id=?")
+                                    .param(id)
+                                    .update();
+                            validator.execute(id, (r, l) -> file, java.util.Set.of());
+                            throw new java.io.IOException();
+                        },
+                        java.util.Set.of()));
+        assertThat(jdbc.sql("select status from asset_submission where read_failures=0")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("READY");
     }
 }

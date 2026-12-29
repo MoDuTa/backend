@@ -132,11 +132,21 @@ class StationNumberRevisionTest {
                 "1");
         var rows = java.util.List.of(new com.moduta.integration.application.PublicStations.Input(
                 "1100000000", "SEOUL", java.util.Map.of("stationId", "one"), java.util.Map.of(), false));
+        db.sql("update asset_identity set valid_from=now()-interval '1 day' where legacy_asset_id='one'")
+                .update();
+        assertThatThrownBy(() -> convert.execute(source, rows, java.util.Set.of()))
+                .isInstanceOf(IllegalStateException.class);
+        db.sql(
+                        "insert into tenant_state(status,decision_flags,applied_no,applied_at,change_no,checked_at) values('READY',jsonb_build_object('isAssetRegistrationAllowed',true),1,now(),1,now())")
+                .update();
         var result = convert.execute(source, rows, java.util.Set.of());
         assertThat(result.status()).isEqualTo("NO_NEW");
+        db.sql("update asset_identity set valid_until=now() where legacy_asset_id='one'")
+                .update();
         assertThat(convert.execute(source, rows, java.util.Set.of()).conversionId())
                 .isEqualTo(result.conversionId());
-        assertThat(db.sql("select disposition from converted_field where conversion_id=?")
+        assertThat(db.sql(
+                                "select disposition from converted_field where conversion_id=? and field_name='sourceStationId' and source_value='one' and converted_value is not null")
                         .param(result.conversionId())
                         .query(String.class)
                         .single())
