@@ -32,6 +32,8 @@ class VisitDeferredClosure {
     private record TenantClosureRow(
             @Nullable Long closureAppliedNo, @Nullable OffsetDateTime closureReflectedAt) {}
 
+    private record DriverLoadRow(int normalLoad, int brokenLoad) {}
+
     boolean hasRemainingPending(String visitId) {
         return jdbc.sql("""
                 select exists (
@@ -166,13 +168,15 @@ class VisitDeferredClosure {
             return false;
         }
 
-        // 3) API-FOP-31: 센터 방문에 확정된 CENTER_INTAKE가 있고 고장 적재가 0이면 자동 완료 재판정
+        // 3) API-FOP-31 · D-FOP-38: 센터 방문에 확정된 CENTER_INTAKE가 있고 고장·정상 적재가 모두 0이면 자동 완료 재판정
         if ("CENTER".equals(fresh.placeType()) && hasConfirmedCenterIntake(fresh.visitId())) {
-            int remainingBrokenLoad = jdbc.sql("select broken_load from driver where driver_id = ?")
-                    .param(driverId)
-                    .query(Integer.class)
-                    .single();
-            if (remainingBrokenLoad == 0) {
+            DriverLoadRow driverLoad =
+                    jdbc.sql("""
+                            select normal_load, broken_load
+                              from driver
+                             where driver_id = ?
+                            """).param(driverId).query(DriverLoadRow.class).single();
+            if (driverLoad.brokenLoad() == 0 && driverLoad.normalLoad() == 0) {
                 int closed = jdbc.sql("""
                         update visit
                            set status = 'DONE',
