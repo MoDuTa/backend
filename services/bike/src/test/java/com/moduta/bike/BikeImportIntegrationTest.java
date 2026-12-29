@@ -78,6 +78,76 @@ class BikeImportIntegrationTest {
         return db.sql("select count(*) from " + table).query(Integer.class).single();
     }
 
+    private void conflictingRows() throws Exception {
+        send(batch(1, 2, 2, 1), 1).andExpect(status().isAccepted());
+        send(batch(2, 2, 3, 1), 2).andExpect(status().isAccepted());
+        worker.execute();
+        assertThat(read.execute(JOB, null).data().rows().getLast().failureReason())
+                .isEqualTo("BIK_PUBLIC_KEY_CONFLICT");
+    }
+
+    @Test
+    @DisplayName("F-BIK-07 직전 키 만료 후 충돌 행만 재개하면 등록에 성공한다")
+    void resumeAfterExpiry() throws Exception {
+        conflictingRows();
+        db.sql("""
+                update device_binding set key_state='PREVIOUS', bound_at=now()-interval '2 days',
+                unbound_at=now()-interval '24 hours', expires_at=now()
+                """).update();
+        resume(1, "\"B3\"").andExpect(status().isAccepted());
+        worker.execute();
+        assertThat(read.execute(JOB, null).data().rows().getLast().status()).isEqualTo("SUCCEEDED");
+        assertThat(count("bike")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-BIK-07 분실로 폐기한 키는 재개해도 등록하지 않는다")
+    void revokedKey() throws Exception {
+        conflictingRows();
+        db.sql("""
+                update device_binding set key_state='RETIRED', public_key=null, unbound_at=now(),
+                revoked_at=now(), revocation_reason='LOST'
+                """).update();
+        resume(1, "\"B3\"").andExpect(status().isAccepted());
+        worker.execute();
+        assertThat(read.execute(JOB, null).data().rows().getLast().failureReason())
+                .isEqualTo("BIK_ROW_KEY_REVOKED");
+        assertThat(count("bike")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-BIK-07 5천 행 경계에서 페이지를 나누고 대량 재개 후 이전 커서를 거절한다")
+    void changedCursor() throws Exception {
+        var rows = new StringJoiner(",");
+        var refs = new StringJoiner(",");
+        for (int n = 2; n <= 5001; n++) {
+            String body = batch(1, 2, n, 1);
+            rows.add(body.substring(body.indexOf('[') + 1, body.lastIndexOf(']')));
+            refs.add("\"B" + n + "\"");
+        }
+        String first = batch(1, 2, 2, 1);
+        send(first.substring(0, first.indexOf('[') + 1) + rows + "]}", 1).andExpect(status().isAccepted());
+        send(batch(2, 2, 5002, 1), 2).andExpect(status().isAccepted());
+        db.sql("""
+                update bike_import_attempt set attempt_status='FAILED', started_at=now(),
+                finished_at=now(), failure_reason='BIK_PUBLIC_KEY_CONFLICT'
+                """).update();
+        var page = read.execute(JOB, null);
+        assertThat(page.data().rows()).hasSize(5000);
+        var cursor = page.page().nextCursor();
+        assertThat(read.execute(JOB, cursor).data().rows())
+                .extracting(ReadBikeImport.Row::rowNo)
+                .containsExactly(5002);
+        resume(1, refs.toString()).andExpect(status().isAccepted());
+        assertThat(count("bike_import_attempt where resume_seq=1")).isEqualTo(5000);
+        mvc.perform(get(PATH + "/results")
+                        .param("stage", "BIKE")
+                        .param("cursor", cursor)
+                        .with(fromService(INTEGRATION, SEOUL)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("BIK_RESULT_CHANGED"));
+    }
+
     @Test
     @DisplayName("F-BIK-07 묶음 누락과 재전송, 다른 내용 거절 및 중복 키 재개")
     void batches() throws Exception {

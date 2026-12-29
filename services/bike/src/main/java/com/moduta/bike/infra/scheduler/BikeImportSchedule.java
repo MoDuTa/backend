@@ -6,6 +6,7 @@ import com.moduta.bike.domain.copy.TenantBikeRepository;
 import com.moduta.common.tenant.TenantStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -20,6 +21,7 @@ public class BikeImportSchedule {
     private boolean restored;
 
     @Scheduled(fixedDelayString = "${bike.import.delay:PT2S}")
+    @SchedulerLock(name = "F-BIK-07", lockAtMostFor = "5m", lockAtLeastFor = "0s")
     public void execute() {
         if (restore()) imports.execute();
     }

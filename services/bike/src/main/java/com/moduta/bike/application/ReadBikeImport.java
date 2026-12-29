@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+/** F-BIK-07 재개 순번에 맞춰 등록 결과를 페이지 단위로 조회한다. */
 @Service
 @RequiredArgsConstructor
 public class ReadBikeImport {

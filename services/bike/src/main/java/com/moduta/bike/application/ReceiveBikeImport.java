@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
+/** F-BIK-07 묶음 접수와 실패 행 재개를 작업별로 직렬화한다. */
 @Service
 @RequiredArgsConstructor
 public class ReceiveBikeImport {
@@ -151,13 +152,16 @@ public class ReceiveBikeImport {
             db.sql("insert into bike_import_batch(job_id,batch_no,content_hash,row_count) values(?,?,?,?)")
                     .params(job, batch, signature, inputs.size())
                     .update();
-            for (var r : inputs) {
-                same(db.sql(
-                                        "insert into bike_import_row(job_id,row_no,batch_no,source_bike_ref,bike_type,source_public_key) values(?,?,?,?,?,?) on conflict do nothing")
-                                .params(job, r.no, batch, r.source, r.type, r.key)
-                                .update()
-                        == 1);
-            }
+            // 최대 5,000행을 한 번에 전송하고 하나라도 충돌하면 묶음 전체를 롤백한다.
+            var values = String.join(",", Collections.nCopies(inputs.size(), "(?,?,?,?,?,?)"));
+            var params = new ArrayList<Object>(inputs.size() * 6);
+            for (var r : inputs) Collections.addAll(params, job, r.no, batch, r.source, r.type, r.key);
+            same(db.sql(
+                                    "insert into bike_import_row(job_id,row_no,batch_no,source_bike_ref,bike_type,source_public_key) values "
+                                            + values + " on conflict do nothing")
+                            .params(params)
+                            .update()
+                    == inputs.size());
             if (complete(job, total))
                 db.sql(
                                 "insert into bike_import_attempt(job_id,row_no,resume_seq) select job_id,row_no,0 from bike_import_row where job_id=?")
@@ -195,13 +199,19 @@ public class ReceiveBikeImport {
         } else {
             allowed();
             resumable(complete(job, state.total));
-            for (String ref : keys) {
-                resumable(db.sql("""
- insert into bike_import_attempt(job_id,row_no,resume_seq)
- select job_id,row_no,? from bike_import_row r where job_id=? and source_bike_ref=? and bike_id is null
- and (select attempt_status from bike_import_attempt a where a.job_id=r.job_id and a.row_no=r.row_no order by resume_seq desc limit 1) in ('FAILED','REJECTED')
- """).params(seq, job, ref).update() == 1);
-            }
+            resumable(db.sql("""
+                    insert into bike_import_attempt(job_id,row_no,resume_seq)
+                    select job_id,row_no,:seq from bike_import_row r
+                    where job_id=:job and source_bike_ref in (:refs) and bike_id is null
+                    and (select attempt_status from bike_import_attempt a
+                         where a.job_id=r.job_id and a.row_no=r.row_no
+                         order by resume_seq desc limit 1) in ('FAILED','REJECTED')
+                    """)
+                            .param("seq", seq)
+                            .param("job", job)
+                            .param("refs", keys)
+                            .update()
+                    == keys.size());
             db.sql("update bike_import_job set last_resume_seq=?,updated_at=now() where job_id=?")
                     .params(seq, job)
                     .update();

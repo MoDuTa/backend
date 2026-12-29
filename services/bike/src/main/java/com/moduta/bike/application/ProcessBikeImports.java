@@ -15,6 +15,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+/** F-BIK-07 접수가 끝난 작업의 대기 행을 처리하고 행별 결과를 기록한다. */
 @Service
 @Slf4j
 @RequiredArgsConstructor
