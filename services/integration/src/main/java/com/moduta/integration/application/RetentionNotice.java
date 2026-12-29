@@ -34,7 +34,7 @@ select migration_id,previous_id,legacy_org_id,0 depth from migration where migra
 union all
 select b.migration_id,b.previous_id,b.legacy_org_id,c.depth+1 from chain c join migration b on b.migration_id=c.previous_id and b.legacy_org_id=c.legacy_org_id
 where b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null
-) select migration_id from chain order by depth desc
+) select c.migration_id from chain c join migration v using(migration_id) where v.precheck_failed_at is null order by depth desc
 """).param(id).query(String.class).list();
         boolean complete = !versions.isEmpty();
         for (var version : versions) complete = sendVersion(version, id) && complete;
@@ -43,14 +43,23 @@ where b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null
 
     private boolean sendVersion(String id, String current) {
         var targets = db.sql("""
-select b.legacy_org_id,r.migration_id,b.source_version,b.previous_id,q.request_id,o.source_system_id,o.legacy_member_id,o.issue_seq,m.retention_years
+select b.legacy_org_id,r.migration_id,b.source_version,anchor.migration_id,q.request_id,o.source_system_id,o.legacy_member_id,o.issue_seq,m.retention_years
 from migration b join migration_member m using(migration_id) join member_origin o using(origin_id)
 join migration_member active on active.origin_id=m.origin_id and active.migration_id=?
 join migration latest on latest.migration_id=active.migration_id and latest.is_current and latest.revoked_at is null and latest.status='VERIFIED'
 join transfer_request q on q.origin_id=o.origin_id and q.purpose='ACCOUNT' and q.first_sent_at is not null and q.status in ('STORED','HELD')
 join migration_member r on r.member_id=q.member_id
 join migration registration on registration.migration_id=r.migration_id and registration.legacy_org_id=b.legacy_org_id
-left join migration_member prior on prior.origin_id=m.origin_id and prior.migration_id=b.previous_id
+join lateral (
+ with recursive ancestors as (
+ select migration_id,previous_id,precheck_failed_at from migration where migration_id=b.previous_id and legacy_org_id=b.legacy_org_id
+ union
+ select p.migration_id,p.previous_id,p.precheck_failed_at from ancestors x join migration p on p.migration_id=x.previous_id
+ where x.precheck_failed_at is not null and p.legacy_org_id=b.legacy_org_id
+ )
+ select migration_id from ancestors where precheck_failed_at is null
+) anchor on true
+left join migration_member prior on prior.origin_id=m.origin_id and prior.migration_id=anchor.migration_id
 left join migration prev on prev.migration_id=prior.migration_id
 where b.migration_id=? and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null and b.phone_checked_at is not null
 and active.status<>'ENDED' and active.transfer_refused_at is null and o.terminated_at is null

@@ -170,7 +170,7 @@ public class StageMembers {
                 && in.correction != null
                 && db.sql("""
 select b.migration_id from migration b where b.migration_id=? and b.legacy_org_id=? and b.phase='FINAL' and b.is_current and b.status='VERIFIED'
-and b.phone_checked_at is null and exists(select from migration_member m where m.migration_id=b.migration_id and m.status not in ('ENDED','COMPLETED'))
+and b.phone_checked_at is null and b.precheck_failed_at is null and exists(select from migration_member m where m.migration_id=b.migration_id and m.status not in ('ENDED','COMPLETED'))
 for update
 """)
                         .params(Objects.requireNonNull(in.previous), in.org)
@@ -442,6 +442,7 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                         "refundedAt",
                         "refundAmount",
                         "legacyFee",
+                        "legacyPassId",
                         "legacyFeeUnit")) if (values.getOrDefault(optional, "").isBlank()) values.remove(optional);
                 if (f.kind.equals("WALLET")
                         && values.getOrDefault("legacyWalletId", "").isBlank()) {

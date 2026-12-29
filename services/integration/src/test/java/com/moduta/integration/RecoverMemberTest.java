@@ -662,7 +662,11 @@ class RecoverMemberTest {
     @Test
     void retentionContract() {
         var f = new MigrationFixtures(db);
-        f.batch("final", "roster", "FINAL");
+        f.batch("failed", "roster", "FINAL");
+        db.sql(
+                        "update migration set is_current=false,precheck_started_at=now(),precheck_failed_at=now() where migration_id='failed'")
+                .update();
+        f.batch("final", "failed", "FINAL");
         f.member("fm", "final", "o");
         db.sql(
                         "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='final'")
@@ -671,6 +675,7 @@ class RecoverMemberTest {
                 .thenAnswer(i -> {
                     JsonNode body = i.getArgument(0);
                     assertThat(body.path("migrationRef").asString()).isEqualTo("roster");
+                    assertThat(body.path("previousId").asString()).isEqualTo("roster");
                     assertThat(body.path("finalId").asString()).isEqualTo("final");
                     var reply = response("APPLIED", "");
                     ((tools.jackson.databind.node.ObjectNode)

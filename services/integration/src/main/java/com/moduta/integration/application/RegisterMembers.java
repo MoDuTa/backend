@@ -75,7 +75,7 @@ public class RegisterMembers {
                 .query(Boolean.class)
                 .single());
         require(db.sql(
-                        "select is_current and status='VERIFIED' and revoked_at is null from migration where migration_id=? for update")
+                        "select is_current and status='VERIFIED' and revoked_at is null and precheck_failed_at is null from migration where migration_id=? for update")
                 .param(migration)
                 .query(Boolean.class)
                 .single());
@@ -115,7 +115,19 @@ public class RegisterMembers {
                             .distinct()
                             .sorted()
                             .toList()));
-            var data = client.check(body).path("data");
+            JsonNode data;
+            try {
+                data = client.check(body).path("data");
+            } catch (com.moduta.common.core.error.RemoteCallException ex) {
+                if (Integer.valueOf(409).equals(ex.getStatus()) && ex.hasCode("ACC_MIGRATION_SCOPE_MISMATCH"))
+                    failPrecheck(migration);
+                throw ex;
+            }
+            if ("FAILED".equals(data.path("status").asString(""))
+                    && data.path("sourceVersion").equals(head.path("sourceVersion"))) {
+                failPrecheck(migration);
+                return;
+            }
             if ("CHECKING".equals(data.path("status").asString(""))) return;
             require("DONE".equals(data.path("status").asString(""))
                     && data.path("sourceVersion").equals(head.path("sourceVersion"))
@@ -322,5 +334,13 @@ public class RegisterMembers {
                     .param(req.row.member)
                     .update();
         }
+    }
+
+    private void failPrecheck(String migration) {
+        tx.executeWithoutResult(t -> db.sql("""
+update migration set precheck_failed_at=clock_timestamp()
+where migration_id=? and is_current and status='VERIFIED' and phase='FINAL' and revoked_at is null
+and phone_checked_at is null and precheck_failed_at is null
+""").param(migration).update());
     }
 }

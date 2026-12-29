@@ -15,6 +15,15 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 @IntegrationTest
 @SpringBootTest(properties = "moduta.migration.bucket=demo-bucket")
 class StageMembersTest {
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    com.moduta.integration.infra.MigrationAccountClient client;
+
+    @Autowired
+    com.moduta.integration.application.RegisterMembers register;
+
+    @Autowired
+    tools.jackson.databind.json.JsonMapper json;
+
     @Autowired
     JdbcClient db;
 
@@ -237,22 +246,46 @@ class StageMembersTest {
                 "P");
         var refund = new TreeMap<>(paid);
         refund.put("paymentStatus", "REFUNDED");
+        var zero = new TreeMap<>(paid);
+        zero.put("legacyPaymentId", "zero");
+        zero.put("paidAmount", "0");
+        var zeroRefund = new TreeMap<>(refund);
+        zeroRefund.put("legacyPaymentId", "zeroRefund");
+        zeroRefund.put("refundedAt", "2026-01-02T00:00:00Z");
+        zeroRefund.put("refundAmount", "0");
+        var absent = new TreeMap<>(paid);
+        absent.put("legacyPaymentId", "absent");
+        absent.remove("legacyPassId");
+        var blank = new TreeMap<>(absent);
+        blank.put("legacyPaymentId", "blank");
+        blank.put("legacyPassId", " ");
         in.files()
                 .add(new File(
                         "PAYMENT",
                         "s3://demo-bucket/001/members/final/ORG/v2/B/pay.csv",
                         "b".repeat(64),
-                        2,
-                        List.of(new Entry(owner, paid), new Entry(owner, refund))));
+                        6,
+                        List.of(
+                                new Entry(owner, paid),
+                                new Entry(owner, refund),
+                                new Entry(owner, zero),
+                                new Entry(owner, zeroRefund),
+                                new Entry(owner, absent),
+                                new Entry(owner, blank))));
         assertThat(service.execute(in).status()).isEqualTo("VERIFIED");
         assertThat(db.sql("select count(*) from item_origin where kind='PAYMENT'")
                         .query(Integer.class)
                         .single())
-                .isOne();
+                .isEqualTo(3);
         assertThat(db.sql("select count(*) from exception_case where file_kind='PAYMENT'")
                         .query(Integer.class)
                         .single())
-                .isOne();
+                .isEqualTo(3);
+        assertThat(db.sql(
+                                "select count(*) from temporary_record t join migration_item i using(import_item_id) where i.status='WAITING' and normalized_data->>'legacyPaymentId' in ('absent','blank') and not jsonb_exists(normalized_data,'legacyPassId')")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
     }
 
     @Test
@@ -554,5 +587,32 @@ class StageMembersTest {
                             .query(Integer.class)
                             .single())
                     .isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"FAILED", "409", "503", "CHECKING", "STALE"})
+    @DisplayName("F-ITG-08 확정 실패 판만 정정본을 허용한다")
+    void failedPrecheck(String result) {
+        var id = service.execute(input("FINAL", "v2", roster(), 0, false)).migrationId();
+        var next = change(input("FINAL", "v3", id, 0, false), 2, "fix");
+        var check = org.mockito.Mockito.when(client.check(org.mockito.ArgumentMatchers.any()));
+        if (result.equals("409") || result.equals("503")) {
+            check.thenThrow(com.moduta.common.core.error.RemoteCallException.error(
+                    "account", Integer.parseInt(result), "ACC_MIGRATION_SCOPE_MISMATCH"));
+            assertThatThrownBy(() -> register.execute(id, "demo"))
+                    .isInstanceOf(com.moduta.common.core.error.RemoteCallException.class);
+        } else {
+            var root = json.createObjectNode();
+            root.putObject("data")
+                    .put("sourceVersion", result.equals("STALE") ? "v1" : "v2")
+                    .put("status", result.equals("STALE") ? "FAILED" : result);
+            check.thenReturn(root);
+            if (result.equals("STALE"))
+                assertThatThrownBy(() -> register.execute(id, "demo")).isInstanceOf(IllegalStateException.class);
+            else register.execute(id, "demo");
+        }
+        if (result.equals("409") || result.equals("FAILED"))
+            assertThat(service.execute(next).status()).isEqualTo("VERIFIED");
+        else assertThatThrownBy(() -> service.execute(next)).hasMessage("ITG_PRECHECK_INCOMPLETE");
     }
 }
