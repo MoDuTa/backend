@@ -527,6 +527,9 @@ COMMENT ON COLUMN member_origin.updated_at IS '마지막 변경 시각';
 -- 3.15  한 자료 판의 원천 회원 한 명과 처리 상태
 CREATE TABLE migration_member (
     retention_years smallint CHECK (retention_years IN (1,3)),
+    retention_request_id varchar(40),
+    retention_result varchar(24) CHECK (retention_result IN ('APPLIED','UNCHANGED','ALREADY_LINKED','ALREADY_CLOSED')),
+    retention_notified_at timestamptz,
     member_id                           varchar(40) NOT NULL,
     migration_id                        varchar(40) NOT NULL,
     origin_id                           varchar(40) NOT NULL,

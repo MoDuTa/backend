@@ -796,6 +796,9 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `migration_id` | varchar(40) | N | — | 소속 판 | 05·08~12·15 |
 | `origin_id` | varchar(40) | N | — | 원천 회원 | 08~12·15 |
 | `retention_years` | smallint | Y | — | 확정본 기준 1년 또는 3년. 미판정 시 NULL | 09·15 |
+| `retention_request_id` | varchar(40) | Y | — | 이 판의 보관 기간 전달 결과를 확인한 Account 회원 등록 요청 번호 | 09·15 |
+| `retention_result` | varchar(24) | Y | — | API-ACC-96 결과(APPLIED, UNCHANGED, ALREADY_LINKED, ALREADY_CLOSED) | 09·15 |
+| `retention_notified_at` | timestamptz | Y | — | 전달 결과 확인 시각 | 09·15 |
 | `transfer_refused_at` | timestamptz | Y | — | 종료 확정본 뒤 정정본의 `REVOKED`를 확인해 신규 전송을 멈춘 시각. Integration이 기록 | 09~12·15 |
 | `status` | varchar(24) | N | — | 처리 상태 | 05·08~12·15 |
 | `hold_reason` | varchar(40) | Y | — | 사전 검사·등록 단계의 회원별 오류 분류. 시민 응답에는 허용한 문구만 사용 | 08~12·15 |

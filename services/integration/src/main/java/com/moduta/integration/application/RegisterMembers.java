@@ -160,7 +160,8 @@ public class RegisterMembers {
         String key = id();
         int size = 0;
         for (var row : members) {
-            String state = db.sql("select status from migration_member where member_id=? for update")
+            String state = db.sql(
+                            "select case when t.service_opened_at is null or clock_timestamp()<member_deadline(m.origin_id,t.service_opened_at) then m.status else 'EXPIRED' end from migration_member m cross join tenant_state t where t.singleton_id=1 and m.member_id=? for update of m")
                     .param(row.member)
                     .query(String.class)
                     .single();

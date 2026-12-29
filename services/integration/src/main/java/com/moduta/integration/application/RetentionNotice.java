@@ -43,6 +43,11 @@ where b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null
 
     private boolean sendVersion(String id, String current) {
         var targets = db.sql("""
+with recursive eligible(migration_id,previous_id) as (
+ select migration_id,previous_id from migration where migration_id=?
+ union
+ select p.migration_id,p.previous_id from migration p join eligible e on p.migration_id=e.previous_id
+)
 select b.legacy_org_id,r.migration_id,b.source_version,b.previous_id,q.request_id,o.source_system_id,o.legacy_member_id,o.issue_seq,m.retention_years
 from migration b join migration_member m using(migration_id) join member_origin o using(origin_id)
 join migration_member active on active.origin_id=m.origin_id and active.migration_id=?
@@ -50,6 +55,7 @@ join migration latest on latest.migration_id=active.migration_id and latest.is_c
 join transfer_request q on q.origin_id=o.origin_id and q.purpose='ACCOUNT' and q.first_sent_at is not null and q.status in ('STORED','HELD')
 join migration_member r on r.member_id=q.member_id
 join migration registration on registration.migration_id=r.migration_id and registration.legacy_org_id=b.legacy_org_id
+join eligible on eligible.migration_id=registration.migration_id
 left join migration_member prior on prior.origin_id=m.origin_id and prior.migration_id=b.previous_id
 left join migration prev on prev.migration_id=prior.migration_id
 where b.migration_id=? and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null and b.phone_checked_at is not null
@@ -59,7 +65,7 @@ and (prev.phase is distinct from 'FINAL' or prior.retention_request_id=q.request
 and not exists(select from migration_member done where done.origin_id=m.origin_id and done.retention_request_id=q.request_id and done.retention_result in ('ALREADY_LINKED','ALREADY_CLOSED'))
 order by r.migration_id,q.request_id
 """)
-                .params(current, id)
+                .params(id, current, id)
                 .query((r, i) -> new Target(
                         r.getString(1),
                         r.getString(2),
