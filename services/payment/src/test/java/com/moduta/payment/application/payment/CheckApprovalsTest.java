@@ -171,6 +171,51 @@ class CheckApprovalsTest {
         assertThat(alert.payload().get("params").has("refundId")).isFalse();
     }
 
+    @Test
+    @DisplayName("D-PAY-13 확인을 몇 번 못 했어도 승인을 요청한 뒤 20분이 지나면 한 번만 알린다")
+    void alertsAfterTwentyMinutes() {
+        String paymentId = approveWithoutAnswer("S1", "001");
+        lookup(ApprovalLookupResult.UNKNOWN);
+
+        clock.advance(Duration.ofMinutes(18));
+        checkApprovals.execute();
+        clock.advance(Duration.ofSeconds(119));
+        checkApprovals.execute();
+        assertThat(alerts()).isEmpty();
+
+        clock.advance(Duration.ofMinutes(1));
+        checkApprovals.execute();
+        clock.advance(Duration.ofMinutes(1));
+        checkApprovals.execute();
+
+        assertThat(alerts()).singleElement().satisfies(alert -> {
+            assertThat(alert.payload().get("causeId").asString()).isEqualTo("PAY_PAYMENT_UNRESOLVED:" + paymentId);
+            assertThat(alert.payload().get("params").get("checkCount").asInt()).isEqualTo(3);
+        });
+        assertThat(fixture.payment(paymentId)).containsEntry("status", "APPROVING");
+    }
+
+    @Test
+    @DisplayName("D-PAY-13·25 거래 없음으로 끝낸 결제의 20분은 승인을 요청한 때가 아니라 재조회를 시작한 때부터 센다")
+    void countsLateCheckFromItsStart() {
+        String paymentId = failWithoutTransaction();
+        lookup(ApprovalLookupResult.UNKNOWN);
+
+        clock.advance(Duration.ofMinutes(28));
+        checkApprovals.execute();
+        clock.advance(Duration.ofSeconds(119));
+        checkApprovals.execute();
+        assertThat(alerts()).isEmpty();
+
+        clock.advance(Duration.ofMinutes(1));
+        checkApprovals.execute();
+        assertThat(alerts())
+                .singleElement()
+                .satisfies(alert -> assertThat(alert.payload().get("causeId").asString())
+                        .isEqualTo("PAY_PAYMENT_UNRESOLVED:" + paymentId));
+        assertThat(fixture.payment(paymentId)).containsEntry("status", "FAILED");
+    }
+
     @ParameterizedTest
     @EnumSource(
             value = ApprovalLookupResult.class,

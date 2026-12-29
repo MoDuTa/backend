@@ -104,7 +104,7 @@ public class CheckApprovals {
         });
     }
 
-    /** 5단계. 결과를 몰라 다음 확인 시각을 정하고, 10회를 넘었으면 ROOT에 한 번 알린다(E1, E3). */
+    /** 5단계. 결과를 몰라 다음 확인 시각을 정하고, 10회나 20분을 넘었으면 ROOT에 한 번 알린다(E1, E3). */
     private void postpone(Payment payment) {
         transaction.executeWithoutResult(status -> {
             int checkCount = payment.getCheckCount() + 1;
@@ -114,7 +114,7 @@ public class CheckApprovals {
                     ? payments.postponeCheck(payment, nextCheckAt)
                     : payments.postponeLateCheck(payment, nextCheckAt);
             if (changed == 1
-                    && CheckInterval.isOverThreshold(checkCount)
+                    && CheckInterval.needsAlert(checkCount, payment.unresolvedSince(), checkedAt)
                     && payments.markAlerted(payment, checkedAt) == 1) {
                 alerts.requestOpsAlert(new OpsAlert(
                         OpsAlertType.PAY_PAYMENT_UNRESOLVED,

@@ -165,6 +165,24 @@ class CheckAbnormalCancelsTest {
     }
 
     @Test
+    @DisplayName("D-PAY-20 확인을 몇 번 못 했어도 늦은 승인을 발견한 뒤 20분이 지나면 알린다")
+    void alertsAfterTwentyMinutes() {
+        when(simulator.requestCancel(anyString(), anyString(), anyInt())).thenReturn(CardCancelResult.UNKNOWN);
+        when(simulator.findCancel(cancelId())).thenReturn(CardCancelResult.UNKNOWN);
+
+        clock.advance(Duration.ofSeconds(1199));
+        checkCardCancels.execute();
+        assertThat(alerts()).isEmpty();
+
+        clock.advance(Duration.ofMinutes(1));
+        checkCardCancels.execute();
+        assertThat(alerts())
+                .singleElement()
+                .satisfies(alert -> assertThat(alert.payload().get("alertType").asString())
+                        .isEqualTo("PAY_ABNORMAL_CANCEL_UNRESOLVED"));
+    }
+
+    @Test
     @DisplayName("F-PAY-07 E2 답을 받지 못한 취소의 기록이 없으면 1분 뒤 같은 번호로 다시 요청한다")
     void requestsAgainWhenNotFound() {
         when(simulator.requestCancel(anyString(), anyString(), anyInt()))

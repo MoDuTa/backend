@@ -104,7 +104,7 @@ erDiagram
 | `check_count` | integer | N | 0 | 거래 조회 확인 횟수. 거래 없음으로 끝낸 뒤의 재조회도 이어서 셈(D-PAY-25) | F-PAY-07 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 승인 중일 때만 값이 있음 | F-PAY-07 |
 | `late_check_at` | timestamptz | Y | 없음 | 거래 없음으로 실패를 확정한 결제를 한 번 더 조회할 시각. 응답이 없으면 다음 재조회 시각으로 미루고, 조회를 마치면 NULL | F-PAY-07 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-PAY-07 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-PAY-07 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -221,7 +221,7 @@ erDiagram
 | `failed_at` | timestamptz | Y | 없음 | 실패로 확정한 시각 | F-PAY-06·07 |
 | `check_count` | integer | N | 0 | 거래 조회 확인 횟수 | F-PAY-07 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 처리 중일 때만 값이 있음. 접수할 때는 접수 시각 + 1분 | F-PAY-07 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 운영 경보 요청을 보낸 시각 | F-PAY-07 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 운영 경보 요청을 보낸 시각 | F-PAY-07 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -272,7 +272,7 @@ erDiagram
 | `decline_reason` | varchar(20) | Y | 없음 | 취소 거절 사유. 결과가 거절일 때만 있고 받지 못했으면 NULL. 거절 경보의 본문에 담음(D-PAY-21) | F-PAY-07 |
 | `check_count` | integer | N | 0 | 확인 횟수 | F-PAY-07 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 PENDING일 때만 값이 있음 | F-PAY-07 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 결과를 모른 채 확인 10회를 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시(D-PAY-20) | F-PAY-07 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 결과를 모른 채 확인 10회나 20분을 넘겨 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시(D-PAY-20) | F-PAY-07 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 

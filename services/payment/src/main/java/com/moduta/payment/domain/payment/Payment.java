@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -125,6 +126,13 @@ public class Payment {
      */
     public boolean isNoTransactionSettledAt(OffsetDateTime checkedAt) {
         return approvalRequestedAt != null && !checkedAt.isBefore(approvalRequestedAt.plus(CheckInterval.SETTLED));
+    }
+
+    /** 거래를 조회해도 결과를 모르기 시작한 시각. 거래 없음으로 끝낸 결제는 다시 조회하기로 한 때부터 센다(D-PAY-13). */
+    public OffsetDateTime unresolvedSince() {
+        return isApproving()
+                ? Objects.requireNonNull(approvalRequestedAt)
+                : Objects.requireNonNull(closedAt).plus(LATE_CHECK_DELAY);
     }
 
     /** 유효 시각이 되면 승인 요청을 받지 않는다. */

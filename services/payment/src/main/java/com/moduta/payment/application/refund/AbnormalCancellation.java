@@ -40,13 +40,13 @@ class AbnormalCancellation {
         flow.check(cardCancel, at -> markRequested(cancel, at)).ifPresent(result -> apply(cancel, result));
     }
 
-    /** 결과를 몰라 다음 확인 시각을 정하고, 10회를 넘었으면 ROOT에 한 번 알린다(F-PAY-07 E1, D-PAY-20). */
+    /** 결과를 몰라 다음 확인 시각을 정하고, 10회나 20분을 넘었으면 ROOT에 한 번 알린다(F-PAY-07 E1, D-PAY-20). */
     void postpone(AbnormalCancel cancel) {
         transaction.executeWithoutResult(status -> {
             int checkCount = cancel.getCheckCount() + 1;
             OffsetDateTime checkedAt = now.get();
             if (cancels.postpone(cancel, checkedAt.plus(CheckInterval.after(checkCount))) == 1
-                    && CheckInterval.isOverThreshold(checkCount)
+                    && CheckInterval.needsAlert(checkCount, cancel.getDetectedAt(), checkedAt)
                     && cancels.markAlerted(cancel, checkedAt) == 1) {
                 alert(OpsAlertType.PAY_ABNORMAL_CANCEL_UNRESOLVED, cancel, checkedAt, Map.of("checkCount", checkCount));
             }

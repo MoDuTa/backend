@@ -194,6 +194,34 @@ class CheckCardCancelsTest {
     }
 
     @Test
+    @DisplayName("D-PAY-13 환불 30건이 밀리고 한 건에 10초씩 답이 없어도 접수한 뒤 21분 안에 첫 경보를 보내고, 환불마다 한 번만 알린다")
+    void alertsInTimeWithBacklog() {
+        for (int i = 1; i <= 30; i++) {
+            requestWithoutAnswer("R" + i, fixture.addSucceeded("S" + i, 0, 1000));
+        }
+        when(simulator.findCancel(anyString())).thenAnswer(call -> {
+            clock.advance(Duration.ofSeconds(10));
+            return CardCancelResult.UNKNOWN;
+        });
+
+        for (int minute = 1; minute <= 32; minute++) {
+            clock.moveTo(START.plusMinutes(minute).toZonedDateTime());
+            checkCardCancels.execute();
+            if (minute == 19) {
+                assertThat(fixture.events("EV-COM-01")).isEmpty();
+            }
+            if (minute == 20) {
+                assertThat(fixture.events("EV-COM-01")).isNotEmpty();
+            }
+        }
+
+        assertThat(fixture.events("EV-COM-01"))
+                .hasSize(30)
+                .extracting(alert -> alert.payload().get("businessId").asString())
+                .doesNotHaveDuplicates();
+    }
+
+    @Test
     @DisplayName("D-PAY-13 환불 하나에서 예외가 나도 나머지를 확정하고, 그 환불은 다음 확인 시각으로 미룬다")
     void isolatesFailure() {
         String broken = requestWithoutAnswer("R1", fixture.addSucceeded("S1", 0, 1000));

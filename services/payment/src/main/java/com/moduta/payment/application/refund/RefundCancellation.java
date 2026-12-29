@@ -47,13 +47,13 @@ class RefundCancellation {
         });
     }
 
-    /** 결과를 몰라 다음 확인 시각을 정하고, 10회를 넘었으면 ROOT에 한 번 알린다(F-PAY-07 E1, E3). */
+    /** 결과를 몰라 다음 확인 시각을 정하고, 10회나 20분을 넘었으면 ROOT에 한 번 알린다(F-PAY-07 E1, E3). */
     void postpone(Refund refund) {
         transaction.executeWithoutResult(status -> {
             int checkCount = refund.getCheckCount() + 1;
             OffsetDateTime checkedAt = now.get();
             if (refunds.postpone(refund, checkedAt.plus(CheckInterval.after(checkCount))) == 1
-                    && CheckInterval.isOverThreshold(checkCount)
+                    && CheckInterval.needsAlert(checkCount, refund.getAcceptedAt(), checkedAt)
                     && refunds.markAlerted(refund, checkedAt) == 1) {
                 alerts.requestOpsAlert(new OpsAlert(
                         OpsAlertType.PAY_REFUND_UNRESOLVED,
