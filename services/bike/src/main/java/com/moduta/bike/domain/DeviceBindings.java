@@ -37,6 +37,10 @@ public class DeviceBindings {
 
     // 만료 키가 다른 자전거에서 넘어올 때 교차 잠금을 피하도록 같은 순서로 획득한다.
     public List<Bike> lockOwners(Change request) {
+        return lockOwners(request.bikeNo(), request.devicePublicKey());
+    }
+
+    public List<Bike> lockOwners(String bikeNo, String publicKey) {
         return jdbc.sql("""
             SELECT bike_id,bike_no FROM bike
             WHERE bike_no=:no OR bike_id IN (
@@ -44,8 +48,8 @@ public class DeviceBindings {
                 AND key_fingerprint=encode(sha256(decode(:key,'base64')),'hex'))
             ORDER BY bike_id FOR UPDATE
             """)
-                .param("no", request.bikeNo())
-                .param("key", request.devicePublicKey())
+                .param("no", bikeNo)
+                .param("key", publicKey)
                 .query(Bike.class)
                 .list();
     }
@@ -59,21 +63,23 @@ public class DeviceBindings {
     }
 
     public void requireAvailable(Change request, String id) {
-        var occupied = jdbc.sql("""
-            SELECT incident_at IS NOT NULL OR coalesce(revocation_reason IN ('LOST','STOLEN'),false)
-              FROM device_binding
-             WHERE key_fingerprint=encode(sha256(decode(:key,'base64')),'hex')
-               AND (key_state IN ('CURRENT','PREVIOUS','HELD') OR incident_at IS NOT NULL OR revocation_reason IN ('LOST','STOLEN'))
-            """)
-                .param("key", request.devicePublicKey())
-                .query(Boolean.class)
-                .optional();
-        if (occupied.isPresent()) throw new BusinessException(occupied.get() ? BIK_KEY_REVOKED : BIK_BINDING_CONFLICT);
+        requireKey(request.devicePublicKey());
         if (jdbc.sql(
                         "SELECT EXISTS (SELECT FROM device_binding WHERE device_id=? AND key_state='CURRENT' AND bike_id<>?)")
                 .params(request.deviceId(), id)
                 .query(Boolean.class)
                 .single()) throw new BusinessException(BIK_BINDING_CONFLICT);
+    }
+
+    public void requireKey(String publicKey) {
+        var occupied =
+                jdbc.sql("""
+            SELECT incident_at IS NOT NULL OR coalesce(revocation_reason IN ('LOST','STOLEN'),false)
+              FROM device_binding
+             WHERE key_fingerprint=encode(sha256(decode(:key,'base64')),'hex')
+               AND (key_state IN ('CURRENT','PREVIOUS','HELD') OR incident_at IS NOT NULL OR revocation_reason IN ('LOST','STOLEN'))
+            """).param("key", publicKey).query(Boolean.class).optional();
+        if (occupied.isPresent()) throw new BusinessException(occupied.get() ? BIK_KEY_REVOKED : BIK_BINDING_CONFLICT);
     }
 
     public void insert(Change c, String bindingId, String id, String actor, OffsetDateTime now) {
