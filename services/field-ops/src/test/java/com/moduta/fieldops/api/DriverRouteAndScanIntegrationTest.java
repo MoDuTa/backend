@@ -1660,6 +1660,137 @@ class DriverRouteAndScanIntegrationTest {
         assertThat(outcomes).containsExactlyInAnyOrder("200", "FOP_SCAN_KEY_CONFLICT");
     }
 
+    @Test
+    @DisplayName("ERD 3.26 · D-FOP-29: 운영 종료 반영 뒤 지연 확정된 거치·센터 하차는 WAITING 인계 행만 삭제하고 PROCESSING 행은 유지한다")
+    void reconcileDelayedDockAndUnloadDeletesWaitingClosureHandoverButPreservesProcessing() {
+        jdbc.sql("""
+                update tenant_snapshot
+                   set current_status = 'ENDED',
+                       applied_no = 5,
+                       latest_change_no = 5,
+                       closure_applied_no = 5,
+                       closure_reflected_at = now()
+                 where singleton_id = 1
+                """).update();
+        jdbc.sql("update driver set normal_load = 2, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        String session2 = "0193d4e7-1da0-7fa4-a501-f4c7b1632102";
+        activateSession(DRIVER_2, session2, CENTER_A);
+        jdbc.sql("update driver set normal_load = 1, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_2)
+                .update();
+
+        insertStationVisit(VISIT_1, DRIVER_1, SESSION_1, CENTER_A, STATION_1, 1, "WORKING");
+        insertCenterVisit(VISIT_CENTER, DRIVER_2, session2, CENTER_A, 1, "PLANNED");
+        insertCarriedBike(BIKE_1, DRIVER_1, "NORMAL");
+        insertCarriedBike(BIKE_2, DRIVER_2, "NORMAL");
+        insertCarriedBike(BIKE_3, DRIVER_1, "NORMAL");
+
+        // BIKE_1·BIKE_2는 WAITING 인계 행, BIKE_3는 중앙 MASTER가 이미 PROCESSING 중인 인계 행
+        jdbc.sql("""
+                insert into closure_handover(closure_applied_no, bike_no, driver_id, load_type, status)
+                values (5, ?, ?, 'NORMAL', 'WAITING'),
+                       (5, ?, ?, 'NORMAL', 'WAITING')
+                """).params(BIKE_1, DRIVER_1, BIKE_2, DRIVER_2).update();
+        jdbc.sql("""
+                insert into closure_handover(
+                    closure_applied_no, bike_no, driver_id, load_type, status,
+                    center_id, evidence_memo, confirmed_by, confirmed_at, action, unload_request_id)
+                values (5, ?, ?, 'NORMAL', 'PROCESSING', ?, '현장 인계 확인', 'central-master-1', now(), 'UNLOAD', 'unload-req-1')
+                """).params(BIKE_3, DRIVER_1, CENTER_A).update();
+
+        insertPendingScan(SCAN_1, DRIVER_1, SESSION_1, BIKE_1, "NORMAL_DEPLOY", VISIT_1, STATION_1, null);
+        insertPendingScan(SCAN_2, DRIVER_2, session2, BIKE_2, "CENTER_UNLOAD", VISIT_CENTER, null, CENTER_A);
+        insertPendingScan(SCAN_3, DRIVER_1, SESSION_1, BIKE_3, "NORMAL_DEPLOY", VISIT_1, STATION_1, null);
+        jdbc.sql("update scan set created_at = now() - interval '20 seconds' where scan_id in (?, ?, ?)")
+                .params(SCAN_1, SCAN_2, SCAN_3)
+                .update();
+
+        when(rentalClient.applyScan(eq(BIKE_1), eq(SCAN_1), any(ScanBody.class)))
+                .thenReturn(rentalApplied(SCAN_1, false));
+        when(rentalClient.applyScan(eq(BIKE_2), eq(SCAN_2), any(ScanBody.class)))
+                .thenReturn(rentalApplied(SCAN_2, false));
+        when(rentalClient.applyScan(eq(BIKE_3), eq(SCAN_3), any(ScanBody.class)))
+                .thenReturn(rentalApplied(SCAN_3, false));
+
+        assertThat(reconcilePendingScans.execute()).isEqualTo(3);
+
+        // WAITING 인계 행(BIKE_1, BIKE_2)은 삭제, PROCESSING 인계 행(BIKE_3)은 보존
+        assertThat(jdbc.sql("select count(*) from closure_handover where closure_applied_no = 5 and bike_no in (?, ?)")
+                        .params(BIKE_1, BIKE_2)
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("select status from closure_handover where closure_applied_no = 5 and bike_no = ?")
+                        .param(BIKE_3)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PROCESSING");
+
+        // 마지막 스캔 정리로 VISIT_1이 DONE(TENANT_ENDED)으로 닫히고 EV-FOP-01이 1회 발행된다
+        assertThat(jdbc.sql("select status from visit where visit_id = ?")
+                        .param(VISIT_1)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+        assertThat(jdbc.sql("select count(*) from outbox_event where event_type = 'EV-FOP-01' and message_key = ?")
+                        .param(VISIT_1)
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ERD 3.26: 운영 종료 반영 뒤 지연 점검 거절·고장 발견으로 고장 재분류되면 WAITING 인계 행의 load_type도 BROKEN으로 맞춘다")
+    void reconcileDelayedReclassificationSyncsWaitingClosureHandoverToBroken() {
+        jdbc.sql("""
+                update tenant_snapshot
+                   set current_status = 'ENDED',
+                       applied_no = 5,
+                       latest_change_no = 5,
+                       closure_applied_no = 5,
+                       closure_reflected_at = now()
+                 where singleton_id = 1
+                """).update();
+
+        insertStationVisit(VISIT_1, DRIVER_1, SESSION_1, CENTER_A, STATION_1, 1, "PLANNED");
+        insertCarriedBike(BIKE_1, DRIVER_1, "NORMAL");
+        insertCarriedBike(BIKE_2, DRIVER_1, "NORMAL");
+        jdbc.sql("""
+                insert into closure_handover(closure_applied_no, bike_no, driver_id, load_type, status)
+                values (5, ?, ?, 'NORMAL', 'WAITING'),
+                       (5, ?, ?, 'NORMAL', 'WAITING')
+                """).params(BIKE_1, DRIVER_1, BIKE_2, DRIVER_1).update();
+
+        insertPendingScan(SCAN_1, DRIVER_1, SESSION_1, BIKE_1, "NORMAL_DEPLOY", VISIT_1, STATION_1, null);
+        jdbc.sql("""
+                insert into scan(scan_id, driver_id, session_id, bike_no, scan_type, status, fault_note, scanned_at, created_at)
+                values (?, ?, ?, ?, 'FAULT_FOUND', 'PROCESSING', '프레임 손상', now(), now() - interval '20 seconds')
+                """).params(SCAN_2, DRIVER_1, SESSION_1, BIKE_2).update();
+        jdbc.sql("update scan set created_at = now() - interval '20 seconds' where scan_id = ?")
+                .param(SCAN_1)
+                .update();
+
+        when(rentalClient.applyScan(eq(BIKE_1), eq(SCAN_1), any(ScanBody.class)))
+                .thenReturn(rentalRejected(SCAN_1, "INSPECTION", null));
+        when(rentalClient.reportFault(eq(BIKE_2), eq(SCAN_2), any(FaultBody.class)))
+                .thenReturn(rentalFaultApplied(SCAN_2));
+
+        assertThat(reconcilePendingScans.execute()).isEqualTo(2);
+
+        assertThat(jdbc.sql("select load_type from closure_handover where closure_applied_no = 5 and bike_no = ?")
+                        .param(BIKE_1)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("BROKEN");
+        assertThat(jdbc.sql("select load_type from closure_handover where closure_applied_no = 5 and bike_no = ?")
+                        .param(BIKE_2)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("BROKEN");
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

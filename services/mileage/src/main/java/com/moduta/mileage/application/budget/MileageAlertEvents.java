@@ -72,6 +72,36 @@ public final class MileageAlertEvents {
         outbox.add(OutboxEvent.of(EV_COM_01, TOPIC_OPS_ALERT, causeId, payload).withOccurredAt(occurredAt));
     }
 
+    /** F-MIL-11 E2 환불 복구 대조 불일치 운영 경보(EV-COM-01 MIL_REFUND_MISMATCH). */
+    public static void publishRefundMismatch(
+            Outbox outbox,
+            String tenantId,
+            LocalDate targetDate,
+            int paymentCount,
+            long paymentSum,
+            int localCount,
+            long localSum,
+            Instant occurredAt) {
+        String dateText = targetDate.toString();
+        String causeId = "REFUND_MISMATCH:" + tenantId + ":" + dateText;
+        OffsetDateTime occurredKst = occurredAt.atOffset(KST);
+        OffsetDateTime validUntil = occurredAt.plus(OPS_VALID_DURATION).atOffset(KST);
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("tenantId", tenantId);
+        params.put("targetDate", dateText);
+        params.put("paymentCount", paymentCount);
+        params.put("paymentSum", Long.toString(paymentSum));
+        params.put("localCount", localCount);
+        params.put("localSum", Long.toString(localSum));
+
+        OpsAlertPayload payload = new OpsAlertPayload(
+                "MIL_REFUND_MISMATCH", "ROOT", "URGENT", occurredKst, validUntil, causeId, causeId, params);
+        outbox.add(OutboxEvent.of(EV_COM_01, TOPIC_OPS_ALERT, causeId, payload)
+                .withTenant(new TenantId(tenantId))
+                .withOccurredAt(occurredAt));
+    }
+
     /** F-MIL-02 A2·F-MIL-06 E1·F-MIL-10 7단계 지자체 월 예산 소진 중단 알림(EV-MIL-02 MIL_BUDGET_EXHAUSTED). */
     public static void publishBudgetExhausted(
             Outbox outbox, String tenantId, LocalDate targetMonth, long remaining, int exhaustSeq, Instant occurredAt) {

@@ -1,5 +1,23 @@
+# 금액에 소수나 문자열, 코드에 순서 번호가 오면 바꿔서 받지 않고 거절한다.
+spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true
+
 moduta:
   service-name: payment
   scope: CENTRAL
   outbox:
     enabled: true
+    topics:
+      - payment-closed
+  client:
+    groups:
+      # 카드 승인의 응답 대기(D-PAY-11). mileage는 기본값 3초를 쓴다.
+      simulator:
+        timeout: 10s
