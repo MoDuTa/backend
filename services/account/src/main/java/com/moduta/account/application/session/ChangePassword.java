@@ -75,12 +75,17 @@ public class ChangePassword {
             if (!termination.prepare(before)) throw ACC_SESSION_SYNC_FAILED.failure();
         }
         tx.executeWithoutResult(s -> {
-            if (before.changeRequired() && "TENANT_MASTER".equals(before.roleCode())) {
-                jdbc.sql("SELECT tenant_id FROM tenant_followup WHERE tenant_id=? FOR UPDATE")
-                        .param(before.tenantId())
-                        .query(String.class)
-                        .single();
-            }
+            // 재발급 후에도 해당 지자체에서 처음 만든 통지와 재시도 횟수를 유지한다.
+            boolean notifyTenant = before.changeRequired()
+                    && "TENANT_MASTER".equals(before.roleCode())
+                    && jdbc.sql("""
+                        SELECT NOT is_ready_confirmed AND ended_at IS NULL
+                          AND pending_work->>'masterAccountId' IS NULL AND pending_work->>'ready' IS NULL
+                        FROM tenant_followup WHERE tenant_id=? FOR UPDATE
+                        """)
+                            .param(before.tenantId())
+                            .query(Boolean.class)
+                            .single();
             var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
             var now = clock.instant();
             if (state.credentialVersion() != before.credentialVersion()
@@ -111,7 +116,7 @@ public class ChangePassword {
                                 "UPDATE phone_challenge SET invalidated_at=clock_timestamp(),message_cipher=NULL WHERE account_id=? AND purpose='RESET' AND used_at IS NULL AND invalidated_at IS NULL")
                         .param(id)
                         .update();
-            if (state.changeRequired() && "TENANT_MASTER".equals(state.roleCode())) {
+            if (notifyTenant) {
                 var tenant = Objects.requireNonNull(state.tenantId());
                 var event = OutboxEvent.of(
                                 new EventType<>("EV-ACC-07", 1, Changed.class),

@@ -32,19 +32,25 @@ public class LookupUsers {
 
     public record Result(List<User> users) {}
 
+    private record Outcome(
+            @Nullable Result result, @Nullable AccountError error) {}
+
     public Result execute(StaffActor actor, String token, List<String> ids) {
         var result = tx.execute(status -> {
             String tenant = actor.tenantId();
             boolean allowed =
                     tenant != null && Set.of("TENANT_MASTER", "TENANT_GENERAL").contains(actor.role());
-            if (allowed) access.require(actor, "TENANT_MASTER", "TENANT_GENERAL");
+            if (allowed && !access.isCurrent(actor)) {
+                events.userLookup(actor, false, time.now());
+                return new Outcome(null, ACC_REQUESTER_INVALID);
+            }
             var now = time.now();
             if (!allowed
                     || ids.isEmpty()
                     || ids.size() > 100
                     || !proof.permits(token, Objects.requireNonNull(tenant), ids, now)) {
                 events.userLookup(actor, false, now);
-                return Optional.<Result>empty();
+                return new Outcome(null, ids.size() > 100 ? ACC_LOOKUP_LIMIT_EXCEEDED : ACC_USER_LOOKUP_DENIED);
             }
             var users = jdbc.sql("""
             SELECT a.account_id,a.status,p.name_cipher FROM account a LEFT JOIN citizen_profile p USING(account_id)
@@ -65,13 +71,14 @@ public class LookupUsers {
                     .list();
             if (users.size() != new HashSet<>(ids).size()) {
                 events.userLookup(actor, false, now);
-                return Optional.<Result>empty();
+                return new Outcome(null, ACC_USER_LOOKUP_DENIED);
             }
             events.userLookup(actor, true, now);
-            return Optional.of(new Result(users));
+            return new Outcome(new Result(users), null);
         });
-        if (result == null || result.isEmpty())
-            throw (ids.size() > 100 ? ACC_LOOKUP_LIMIT_EXCEEDED : ACC_USER_LOOKUP_DENIED).failure();
-        return result.get();
+        // 거절 감사가 커밋된 뒤에만 오류로 응답한다.
+        var error = Objects.requireNonNull(result).error();
+        if (error != null) throw error.failure();
+        return Objects.requireNonNull(result.result());
     }
 }

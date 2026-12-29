@@ -34,15 +34,24 @@ public class FinishTenantChange {
             AND stop_reason IS DISTINCT FROM 'TERMINATED'
             """;
 
-    public void execute(String tenant) {
-        var closing = jdbc.sql("""
+    public void execute(String tenant, boolean manual) {
+        if (manual) {
+            if (jdbc.sql("""
+                UPDATE tenant_followup SET pending_work=pending_work-'manualRetryNo'
+                WHERE tenant_id=? AND ended_at IS NOT NULL AND pending_work->>'closing'='true'
+                  AND pending_work->>'alerted'='true' AND (pending_work->>'attempts')::int>=10
+                  AND pending_work->>'manualRetryNo'=applied_no::text
+                """).param(tenant).update() == 0) return;
+        } else {
+            var closing = jdbc.sql("""
             SELECT ended_at IS NOT NULL FROM tenant_followup WHERE tenant_id=? AND pending_work->>'alerted' IS NULL AND
             (pending_work->>'ready'='true' OR pending_work->>'closing'='true')
             """).param(tenant).query(Boolean.class).optional();
-        if (closing.isEmpty()) return;
-        if (!closing.get()) {
-            confirmReady(tenant);
-            return;
+            if (closing.isEmpty()) return;
+            if (!closing.get()) {
+                confirmReady(tenant);
+                return;
+            }
         }
         for (var id : jdbc.sql("SELECT account_id " + REMAINING + " ORDER BY account_id")
                 .param(tenant)
@@ -96,7 +105,18 @@ public class FinishTenantChange {
     private void stop(String tenant, String id) {
         var before = sessions.find(id, false).orElseThrow();
         if (!tenant.equals(before.tenantId())) return;
-        if (before.sessionId() != null && !cache.prepare(id, before.recordNo() + 1)) return;
+        if (before.sessionId() != null) {
+            try {
+                if (!cache.prepare(id, before.recordNo() + 1)) {
+                    publish(id);
+                    return;
+                }
+            } catch (org.springframework.dao.DataAccessException e) {
+                // 원본은 이미 종료 상태다. 사본 쓰기도 실패하면 DB의 RESTRICT 작업이 남는다.
+                publish(id);
+                return;
+            }
+        }
         tx.executeWithoutResult(status -> {
             var ended = jdbc.sql(
                             "SELECT ended_at FROM tenant_followup WHERE tenant_id=? AND ended_at IS NOT NULL FOR SHARE")

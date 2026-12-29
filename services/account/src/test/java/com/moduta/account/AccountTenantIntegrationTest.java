@@ -6,14 +6,18 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.moduta.account.application.session.*;
+import com.moduta.account.application.session.dto.LoginAdminCommand;
 import com.moduta.account.application.staff.*;
 import com.moduta.account.domain.*;
 import com.moduta.account.infra.event.consume.TenantChangeHandler;
 import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.service.ServiceModule;
+import com.moduta.common.core.user.UserRole;
 import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.consume.UnreadableEventException;
+import com.moduta.common.web.user.CurrentUser;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
@@ -248,6 +252,35 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
     @Autowired
     SessionStore sessions;
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-23 B.1 이벤트와 일일 대조 모두 종료 확정 전 관할 세션에만 원본 확인 표시를 남긴다")
+    void prepareBeforeClosure(boolean daily) {
+        var local = staff("TENANT_MASTER", "001", "관리자");
+        var other = staff("DRIVER", "002", "다른지역");
+        var seen = new java.util.concurrent.atomic.AtomicBoolean();
+        doAnswer(call -> {
+                    if (!seen.getAndSet(true)) {
+                        assertThat(value("SELECT (ended_at IS NULL)::text FROM tenant_followup WHERE tenant_id='001'"))
+                                .isEqualTo("true");
+                        assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                                        .isActualTransactionActive())
+                                .isFalse();
+                    }
+                    return call.callRealMethod();
+                })
+                .when(replica)
+                .prepare(eq(local.id()), anyLong());
+        var ended = change("ENDED", 5, 5);
+        if (daily) {
+            doReturn(ApiResponse.of(ended)).when(tenant).latest("001");
+            reconcile.execute(true);
+        } else handler.handle(event(ended));
+        assertThat(seen).isTrue();
+        verify(replica, never()).prepare(eq(other.id()), anyLong());
+        assertThat(value("SELECT status FROM account WHERE tenant_id='001'")).isEqualTo("STOPPED");
+    }
+
     @Test
     @DisplayName("F-ACC-23 E2 F-ACC-20 Redis 표시 실패로 운영 경보가 나도 기존 접근은 차단 사본으로 복구한다")
     void blockOnCacheRecovery() {
@@ -261,12 +294,38 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
                 .when(replica)
                 .prepare(eq(master.id()), anyLong());
         handler.handle(event(change("ENDED", 5, 5)));
+        assertThat(json.readTree(redis.opsForValue().get(key)).path("result").asString())
+                .isEqualTo("BLOCKED");
         for (int i = 0; i < 10; i++) reconcile.execute(false);
         assertThat(events("EV-COM-01")).isOne();
         sync.execute();
         assertThat(json.readTree(redis.opsForValue().get(key)).path("result").asString())
                 .isEqualTo("BLOCKED");
         assertThat(value("SELECT count(*) FROM login_session")).isEqualTo("1");
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 B.1 Redis 표시와 사본 쓰기가 모두 실패하면 DB 원본으로 차단하고 F-ACC-20이 복구한다")
+    void redisUnavailableAtClosure() {
+        var master = staff("TENANT_MASTER", "001", "담당자");
+        replica.publish(sessions.find(master.id(), false).orElseThrow().current(Instant.now()));
+        var failure = new org.springframework.data.redis.RedisConnectionFailureException("unavailable");
+        doThrow(failure).when(replica).prepare(eq(master.id()), anyLong());
+        doThrow(failure).when(replica).publish(any());
+        handler.handle(event(change("ENDED", 5, 5)));
+        assertThat(sessions.find(master.id(), false)
+                        .orElseThrow()
+                        .current(Instant.now())
+                        .result())
+                .isEqualTo("BLOCKED");
+        assertThat(value("SELECT operation FROM session_sync WHERE applied_at IS NULL"))
+                .isEqualTo("RESTRICT");
+        doCallRealMethod().when(replica).publish(any());
+        sync.execute();
+        assertThat(json.readTree(redis.opsForValue().get("account:session:" + master.id()))
+                        .path("result")
+                        .asString())
+                .isEqualTo("BLOCKED");
     }
 
     @Test
@@ -303,6 +362,84 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
         assertThat(events("EV-COM-01")).isOne();
         assertThat(value("SELECT (ended_at IS NOT NULL)::text FROM tenant_followup"))
                 .isEqualTo("true");
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 E2 경보 후 실제 종료 번호에 대한 운영 요청은 한 번만 소비하고 재실패해도 자동 처리를 열지 않는다")
+    void manualRetry() throws Exception {
+        var driver = staff("DRIVER", "001", "기사");
+        jdbc.sql("UPDATE staff_contact SET phone_cipher=NULL").update();
+        var end = event(change("ENDED", 5, 5));
+        handler.handle(end);
+        for (int i = 0; i < 10; i++) reconcile.execute(false);
+        assertThat(events("EV-COM-01")).isOne();
+        String request =
+                "UPDATE tenant_followup SET pending_work=pending_work||jsonb_build_object('manualRetryNo',?::bigint) WHERE tenant_id='001'";
+        jdbc.sql(request).param(5).update();
+        reconcile.execute(false);
+        assertThat(value("SELECT (pending_work->>'manualRetryNo' IS NULL)::text FROM tenant_followup"))
+                .isEqualTo("true");
+        contacts.replace(driver.id(), "DRIVER", "001", "복구기사", "01000000001", Instant.now());
+        jdbc.sql(request).param(4).update();
+        reconcile.execute(false);
+        reconcile.execute(true);
+        handler.handle(end);
+        assertThat(events("EV-ACC-06")).isZero();
+        jdbc.sql(request).param(5).update();
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> reconcile.execute(false));
+            var b = pool.submit(() -> reconcile.execute(false));
+            a.get(20, TimeUnit.SECONDS);
+            b.get(20, TimeUnit.SECONDS);
+        }
+        assertThat(value("SELECT (pending_work IS NULL)::text FROM tenant_followup"))
+                .isEqualTo("true");
+        assertThat(value("SELECT stop_reason FROM account")).isEqualTo("TERMINATED");
+        assertThat(events("EV-COM-01")).isOne();
+        assertThat(events("EV-ACC-02")).isOne();
+        assertThat(events("EV-ACC-05")).isOne();
+        assertThat(events("EV-ACC-06")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-07 A1 F-ACC-23 준비 대기 중 재발급으로 최초 통지와 복구 횟수를 덮지 않는다")
+    void reissuedMaster(
+            @Autowired ReissueStaffPassword reissue, @Autowired LoginAdmin admin, @Autowired ChangePassword passwords) {
+        var central = staff("CENTRAL_MASTER", null, "중앙");
+        var master = staff("TENANT_MASTER", "001", "담당자");
+        jdbc.sql("UPDATE tenant_followup SET is_ready_confirmed=false").update();
+        String pending = null;
+        for (int i = 0; i < 2; i++) {
+            var issued = reissue.execute(
+                    central,
+                    ReissueStaffPassword.Scope.CENTRAL,
+                    master.id(),
+                    new ReissueStaffPassword.Command(id(), "REISSUE", null, "비밀번호 분실로 재발급"));
+            var login = admin.execute(LoginAdminCommand.builder()
+                    .loginId(issued.loginId())
+                    .password(issued.temporaryPassword())
+                    .build());
+            var user = jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
+                    .param(master.id())
+                    .query((r, n) -> new CurrentUser(
+                            master.id(),
+                            UserRole.TENANT_MASTER,
+                            new TenantId("001"),
+                            r.getString(1),
+                            r.getLong(2),
+                            login.getSessionType(),
+                            null,
+                            null))
+                    .single();
+            passwords.execute(
+                    user, new ChangePassword.Command(issued.temporaryPassword(), "Next!2x" + UUID.randomUUID()));
+            if (i == 0) {
+                reconcile.execute(false);
+                pending = value("SELECT pending_work::text FROM tenant_followup");
+            }
+        }
+        assertThat(events("EV-ACC-07")).isOne();
+        assertThat(value("SELECT pending_work::text FROM tenant_followup")).isEqualTo(pending);
     }
 
     @Test
@@ -400,6 +537,25 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
     }
 
     @Test
+    @DisplayName("F-ACC-21 E1 Gateway 통과 뒤 세션이 종료돼도 거절 감사만 한 건 남긴다")
+    void invalidatedLookup() throws Exception {
+        var actor = staff("TENANT_GENERAL", "001", "관리자");
+        var ids = List.of(id());
+        var token = sign("001", ids, Instant.now().plusSeconds(240));
+        jdbc.sql("DELETE FROM login_session WHERE account_id=?")
+                .param(actor.id())
+                .update();
+        lookup(actor, token, ids)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACC_REQUESTER_INVALID"))
+                .andExpect(jsonPath("$.data").doesNotHaveJsonPath());
+        assertThat(events("EV-ACC-06")).isOne();
+        assertThat(value("SELECT payload::text FROM outbox_event WHERE event_type='EV-ACC-06'"))
+                .contains("USER_LOOKUP", "REJECTED", actor.id())
+                .doesNotContain(token, ids.getFirst());
+    }
+
+    @Test
     @DisplayName("F-ACC-21 E1 회원별 최소 정보와 감사, 서명·만료·지역·역할·대상·한도 위반은 전체 거절")
     void users() throws Exception {
         var actor = staff("TENANT_GENERAL", "001", "관리자");
@@ -443,8 +599,19 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-23 E3 일일 대조는 빠른 재시도 소진 뒤 등록 대기 원본에만 최초 통지를 재전송한다")
+    void dailyPending(boolean legacy) {
+        checkPending(legacy, true);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     @DisplayName("F-ACC-23 E3 원본 무응답에는 대기, 등록 대기만 같은 EV-ACC-07 재전송, 준비는 같은 세션으로 복구한다")
     void pending(boolean legacy) {
+        checkPending(legacy, false);
+    }
+
+    private void checkPending(boolean legacy, boolean daily) {
         var master = staff("TENANT_MASTER", "001", "관리자");
         UUID original = UUID.randomUUID();
         jdbc.sql("""
@@ -458,13 +625,19 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
             UPDATE tenant_followup SET pending_work=(pending_work-'eventId')||jsonb_build_object(
              'changedAt',(SELECT occurred_at FROM outbox_event WHERE event_id=?))
             """).param(original).update();
+        if (daily) {
+            for (int i = 0; i < 10; i++) reconcile.execute(false);
+            verify(tenant, times(10)).latest("001");
+            reconcile.execute(false);
+            verify(tenant, times(10)).latest("001");
+        }
         var payload = value("SELECT payload::text FROM outbox_event");
         doThrow(new org.springframework.web.client.RestClientException("unavailable"))
                 .doReturn(ApiResponse.of(change("REGISTERED", 1, 1)))
                 .doReturn(ApiResponse.of(change("READY", 2, 2)))
                 .when(tenant)
                 .latest("001");
-        reconcile.execute(false);
+        reconcile.execute(daily);
         assertThat(value("SELECT status FROM outbox_event")).isEqualTo("SENT");
         assertThat(value("SELECT is_ready_confirmed::text FROM tenant_followup"))
                 .isEqualTo("false");
@@ -478,10 +651,10 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
                     .param(original)
                     .update();
         }
-        reconcile.execute(false);
+        reconcile.execute(daily);
         assertThat(value("SELECT event_id||':'||status FROM outbox_event")).isEqualTo(original + ":PENDING");
         assertThat(value("SELECT payload::text FROM outbox_event")).isEqualTo(payload);
-        reconcile.execute(false);
+        reconcile.execute(daily);
         assertThat(value("SELECT (is_ready_confirmed AND pending_work IS NULL)::text FROM tenant_followup"))
                 .isEqualTo("true");
         assertThat(value("SELECT session_id FROM login_session")).isEqualTo(master.sessionId());
