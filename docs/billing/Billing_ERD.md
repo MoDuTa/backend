@@ -418,7 +418,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_usage_pass` | `(pass_id, status)` | 이용권의 유효 대여 수와 진행 중 사용 표시 확인 | R-BIL-04·05 |
 | INDEX | `ix_usage_stale` | `(marked_at) WHERE status = 'MARKED'` | 24시간 넘게 남은 사용 표시 찾기(하루 한 번) | D-BIL-28 |
 
-**상태를 바꾸는 방법.** `INSERT … ON CONFLICT (rent_request_id) DO NOTHING` 뒤에 `UPDATE … WHERE rent_request_id = ? AND status IN (허용된 이전 상태)`. 해제가 사용 표시보다 먼저 오면 `RELEASED` 행이 먼저 생기므로 늦게 온 사용 표시는 넣지 못하고 거절됩니다(F-BIL-11 E1). 사용 확정 뒤에 온 해제는 이전 상태 조건에 맞지 않아 무시됩니다(D-BIL-29). 탈퇴 확정으로 회원 번호를 지운 대여 요청의 해제는 EV-RNT-08의 `userId`가 null입니다. 이때 `INSERT`의 `user_id`에는 `passId`로 찾은 `pass.user_id`를 넣습니다. `user_id`가 NOT NULL이라 그대로 넣으면 이미 있는 사용 표시도 해제하지 못하기 때문입니다(Rent D-RNT-197).
+**상태를 바꾸는 방법.** `INSERT … ON CONFLICT (rent_request_id) DO NOTHING` 뒤에 `UPDATE … WHERE rent_request_id = ? AND status IN (허용된 이전 상태)`. 해제가 사용 표시보다 먼저 오면 `RELEASED` 행이 먼저 생기므로 늦게 온 사용 표시는 넣지 못하고 거절됩니다(F-BIL-11 E1). 사용 확정 뒤에 온 해제는 이전 상태 조건에 맞지 않아 무시됩니다(D-BIL-29). 탈퇴 확정으로 회원 번호를 지운 대여 요청의 해제는 EV-RNT-08의 `userId`가 null입니다. 이때 `INSERT`의 `user_id`에는 `passId`로 찾은 `pass.user_id`를 넣습니다. `user_id`가 NOT NULL이라 그대로 넣으면 이미 있는 사용 표시도 해제하지 못하기 때문입니다(Rent D-RNT-199).
 
 환불 중인 이용권의 대여 확정은 상태를 바꾸지 않고 `rental_id`, `ride_started_at`, `is_confirm_held = true`만 넣어 둡니다. 환불이 거절되면 `USED`로 바꾸고, 환불이 확정되면 보관 표시를 지우고 `ops_case`에 남깁니다(F-BIL-19 1·3단계).
 
