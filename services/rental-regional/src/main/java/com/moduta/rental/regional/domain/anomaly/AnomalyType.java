@@ -7,5 +7,7 @@ public enum AnomalyType {
     /** 서명 불일치 */
     BAD_SIGNATURE,
     /** 소속 오류 */
-    NOT_OWNED
+    NOT_OWNED,
+    /** 회수 실패 */
+    RECOVERY_FAIL
 }
