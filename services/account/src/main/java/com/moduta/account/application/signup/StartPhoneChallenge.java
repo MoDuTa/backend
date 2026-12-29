@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** F-ACC-01 가입 문자 확인 시작, F-ACC-36 시민 아이디 찾기 문자 발급 */
+/** F-ACC-01 가입 문자 확인 시작, F-ACC-06 시민 비밀번호 재설정, F-ACC-36 시민 아이디 찾기 문자 발급 */
 @Service
 @RequiredArgsConstructor
 public class StartPhoneChallenge {
@@ -52,10 +52,15 @@ public class StartPhoneChallenge {
 
     enum Purpose {
         SIGNUP,
+        RESET,
         FIND_ID
     }
 
-    private record Subject(String accountId, long version) {}
+    private record Subject(String accountId, long version, long state) {}
+
+    static String resetBinding(String id, String key, String account, long version, long state) {
+        return AccountInputs.digest("RESET/" + id + "/" + key + "/" + account + "/" + version + "/" + state);
+    }
 
     public Challenge execute(String value) {
         return issue(value, Purpose.SIGNUP);
@@ -96,23 +101,28 @@ public class StartPhoneChallenge {
                     .single();
             var next = window.today() >= 10 && midnight.isAfter(window.next()) ? midnight : window.next();
             if (now.isBefore(next)) throw new ResendLimitedException(Duration.between(now, next));
+            // F-ACC-07과 같이 계정을 먼저 잠그고 이전 인증을 무효화한다.
+            // 가입 처리 중인 임시 계정은 정리될 수 있으므로 FK를 남기지 않는다.
+            var subject = purpose != Purpose.SIGNUP
+                    ? jdbc.sql("""
+                    SELECT a.account_id,a.credential_version,a.state_version FROM account a JOIN citizen_profile p USING(account_id)
+                    WHERE p.phone_key=? AND a.role_code='CITIZEN'
+                      AND ((?='FIND_ID' AND a.status IN ('ACTIVE','FIRST_LOGIN'))
+                        OR (?='RESET' AND a.status='ACTIVE' AND p.verified_at IS NOT NULL
+                            AND a.login_id IS NOT NULL AND a.password_hash IS NOT NULL))
+                    FOR UPDATE OF a,p
+                    """)
+                            .params(phone.key(), purpose.name(), purpose.name())
+                            .query((r, n) -> new Subject(r.getString(1), r.getLong(2), r.getLong(3)))
+                            .optional()
+                            .orElse(null)
+                    : null;
             jdbc.sql(
                             "UPDATE phone_challenge SET invalidated_at=:now,message_cipher=NULL WHERE phone_key IN (:keys) AND purpose=:purpose AND invalidated_at IS NULL AND used_at IS NULL")
                     .param("purpose", purpose.name())
                     .param("keys", keys)
                     .param("now", Timestamp.from(now))
                     .update();
-            // 가입 처리 중인 임시 계정은 정리될 수 있으므로 FK를 남기지 않는다.
-            var subject = purpose == Purpose.FIND_ID
-                    ? jdbc.sql("""
-                    SELECT a.account_id,a.credential_version FROM account a JOIN citizen_profile p USING(account_id)
-                    WHERE p.phone_key=? AND a.status IN ('ACTIVE','FIRST_LOGIN') FOR UPDATE OF a,p
-                    """)
-                            .param(phone.key())
-                            .query((r, n) -> new Subject(r.getString(1), r.getLong(2)))
-                            .optional()
-                            .orElse(null)
-                    : null;
             var id = numbers.next();
             var message = "MoDuTa " + data.randomToken(18);
             var end = now.plus(CHALLENGE_LIFETIME);
@@ -124,12 +134,16 @@ public class StartPhoneChallenge {
                     .param(purpose.name())
                     .param(subject == null ? null : subject.accountId())
                     .param(subject == null ? null : subject.version())
-                    .param(AccountInputs.digest(purpose.name() + "/" + id + "/" + phone.key()))
+                    .param(
+                            purpose == Purpose.RESET && subject != null
+                                    ? resetBinding(
+                                            id, phone.key(), subject.accountId(), subject.version(), subject.state())
+                                    : AccountInputs.digest(purpose.name() + "/" + id + "/" + phone.key()))
                     .param(data.seal(
                             "phone_challenge",
                             id,
                             "message_cipher",
-                            purpose == Purpose.FIND_ID ? normal + "\n" + message : message))
+                            purpose != Purpose.SIGNUP ? normal + "\n" + message : message))
                     .param(Timestamp.from(end))
                     .param(Timestamp.from(now))
                     .update();

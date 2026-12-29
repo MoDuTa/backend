@@ -7,6 +7,7 @@ import com.moduta.common.core.error.CommonError;
 import com.moduta.common.core.error.CommonErrorCodes;
 import com.moduta.common.core.service.ServiceModule;
 import com.moduta.mileage.infra.client.payment.PaymentClient;
+import com.moduta.mileage.infra.client.rental.RegionalRentalClient;
 import com.moduta.mileage.infra.client.tenant.TenantClient;
 import java.util.Map;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
@@ -20,6 +21,7 @@ import tools.jackson.databind.cfg.CoercionInputShape;
 @Configuration(proxyBeanMethods = false)
 @ImportHttpServices(group = "tenant", types = TenantClient.class)
 @ImportHttpServices(group = "payment", types = PaymentClient.class)
+@ImportHttpServices(group = "rental-regional", types = RegionalRentalClient.class)
 public class MileageConfiguration {
 
     @Bean

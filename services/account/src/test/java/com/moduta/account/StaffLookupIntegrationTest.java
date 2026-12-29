@@ -1,6 +1,7 @@
 package com.moduta.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -12,6 +13,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -34,6 +36,26 @@ class StaffLookupIntegrationTest extends StaffIntegrationSupport {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ACC_ACCOUNT_NOT_FOUND"))
                 .andExpect(jsonPath("$.data").doesNotHaveJsonPath());
+    }
+
+    @Test
+    @DisplayName("F-ACC-12·15 D-ACC-88 마지막 담당자 색인은 종료 이력까지 포함하고 현직 중복은 계속 차단한다")
+    void latestContactIndexPreservesCurrentUniqueness() {
+        assertThat(jdbc.sql("""
+                SELECT pg_get_indexdef(indexrelid, 1, true), pg_get_indexdef(indexrelid, 2, true)
+                FROM pg_index
+                WHERE indrelid='staff_contact'::regclass AND indexrelid='ix_staff_contact_latest'::regclass
+                  AND indisvalid AND NOT indisunique AND indpred IS NULL AND indnkeyatts=2
+                  AND pg_index_column_has_property(indexrelid, 2, 'desc')
+                """)
+                        .query((rs, row) -> List.of(rs.getString(1), rs.getString(2)))
+                        .single())
+                .containsExactly("account_id", "contact_id");
+
+        var master = staff("TENANT_MASTER", "001", "현직담당");
+        assertThatThrownBy(() -> contacts.add(master.id(), master.role(), "001", "중복담당", null))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("uq_staff_contact_current");
     }
 
     @Test
@@ -298,9 +320,14 @@ class StaffLookupIntegrationTest extends StaffIntegrationSupport {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("ACC_INVALID_REQUEST"));
         }
-        read(master, MASTERS + "/01").andExpect(status().isBadRequest());
+        read(master, MASTERS + "/01")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ACC_INVALID_REQUEST"));
         read(master, CENTRAL + "/" + "a".repeat(36)).andExpect(status().isBadRequest());
         var local = staff("TENANT_MASTER", "001", "관리자");
+        read(local, LOCAL + "?status=STOPPING")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ACC_INVALID_REQUEST"));
         read(local, DRIVERS + "?status=FIRST_LOGIN").andExpect(status().isBadRequest());
     }
 }

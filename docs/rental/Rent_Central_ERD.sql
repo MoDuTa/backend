@@ -157,7 +157,7 @@ COMMENT ON COLUMN ride_history.end_reason IS '종료 사유. 최신 차수의 �
 COMMENT ON COLUMN ride_history.fee_revision IS '반영한 확정 차수. 요금 미확정이면 NULL [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.fee_amount IS '확정 요금(원). 이관 대여는 기존 서비스의 요금 [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.legacy_fee_unit IS '이관 대여의 기존 요금 단위. 지역 rental이 KRW만 받아 저장한 값을 그대로 옮김(D-RNT-166). 화면에는 구분 없이 보여 줌(D-RNT-129) [F-RNT-11·34]';
-COMMENT ON COLUMN ride_history.is_end_received IS '대여 종료나 이관 대여 저장을 받았는지. 요금만 먼저 온 행은 거짓이고 목록에 보이지 않음 [F-RNT-34]';
+COMMENT ON COLUMN ride_history.is_end_received IS '대여 종료, 이관 대여 저장, 철거 전 상세 보존 가운데 하나로 내역을 받았는지. 요금만 먼저 온 행은 거짓이고 목록에 보이지 않음 [F-RNT-34]';
 COMMENT ON COLUMN ride_history.is_detail_preserved IS '철거 전 상세 보존으로 지역의 상세를 넘겨받았는지 [F-RNT-34]';
 COMMENT ON COLUMN ride_history.retention_until IS '원본에서 승계한 보존 만료 시각. 복사나 재전송으로 늘리지 않음(D-RNT-153) [F-RNT-34]';
 COMMENT ON COLUMN ride_history.unlinked_at IS '탈퇴 확정으로 본인 조회 연결을 끊은 시각 [F-RNT-34]';
@@ -242,12 +242,12 @@ COMMENT ON COLUMN handover_verification.base_at IS '원본을 읽은 기준 시�
 COMMENT ON COLUMN handover_verification.source_count IS '원본 건수 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.received_count IS '인수한 건수 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.missing_count IS '누락 수 [F-RNT-34]';
-COMMENT ON COLUMN handover_verification.mismatch_count IS '번호·최종 차수·상세 불일치 수 [F-RNT-34]';
+COMMENT ON COLUMN handover_verification.mismatch_count IS '불일치 수. 최종 차수가 다른 건, 원본에 없는데 중앙에 있는 건, 회원 연결이 맞지 않는 건(D-RNT-202) [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.query_results IS '권한별 조회 결과(시민 본인, 지자체 관리자, 중앙 관리자마다 조회 건수와 성공 여부, D-RNT-162). 개인정보를 담지 않음 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.verified_at IS '검증 시각 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.verified_by IS '검증한 담당자 계정 번호 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.is_passed IS '일치와 조회 성공을 모두 확인했는지 [F-RNT-34]';
-COMMENT ON COLUMN handover_verification.invalidated_at IS '검증 뒤 원본이 바뀌어 무효로 한 시각 [F-RNT-34]';
+COMMENT ON COLUMN handover_verification.invalidated_at IS '검증을 무효로 한 시각. 원본이 바뀌었거나 회원과 연결된 건이 하나도 남지 않았을 때(D-RNT-203) [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.switched_at IS '이 검증으로 조회처를 중앙으로 전환한 시각 [F-RNT-11·34]';
 COMMENT ON COLUMN handover_verification.created_at IS '생성 시각';
 COMMENT ON COLUMN handover_verification.updated_at IS '최종 변경 시각';
@@ -340,7 +340,7 @@ ALTER TABLE ride_fee_history
 
 -- handover_verification
 CREATE UNIQUE INDEX uq_verify_switched ON handover_verification (prev_tenant_id)
-    WHERE switched_at IS NOT NULL;  -- 지자체의 조회 전환은 한 번
+    WHERE switched_at IS NOT NULL;  -- 지자체마다 유효한 전환은 하나
 ALTER TABLE handover_verification
     ADD CONSTRAINT ck_verify_counts CHECK (
         verify_round >= 1 AND source_count >= 0 AND received_count >= 0 AND missing_count >= 0 AND mismatch_count >= 0
@@ -371,7 +371,7 @@ CREATE INDEX ix_feestate_user ON rental_fee_state (user_id)
 CREATE INDEX ix_wlock_confirmed ON withdrawal_lock (user_id)
     WHERE status = 'CONFIRMED';  -- 탈퇴가 확정된 회원인지 확인. 그 뒤의 이관 대여 저장을 넣지 않음
 CREATE INDEX ix_ride_user ON ride_history (user_id, started_at DESC)
-    WHERE is_end_received;  -- 시민의 이용 내역 목록(기본 3개월, 최대 1년, 20건(안)씩)
+    WHERE is_end_received;  -- 시민의 이용 내역 목록(기본 3개월, 한 번에 최대 1년, 20건(안)씩)
 CREATE INDEX ix_ride_tenant ON ride_history (tenant_id, started_at DESC)
     WHERE is_detail_preserved;  -- 철거된 지자체의 관리자 대여·반납 내역 조회
 CREATE INDEX ix_ride_retention ON ride_history (retention_until)

@@ -24,7 +24,7 @@ class TenantSnapshotRepositoryImpl implements TenantSnapshotRepository {
     public Optional<TenantSnapshotRow> findByTenantId(String tenantId) {
         return jdbc.sql("""
                         SELECT tenant_id, current_status, is_earn_allowed, applied_no, applied_at,
-                               latest_change_no, verified_applied_no, is_history_gap
+                               latest_change_no, verified_applied_no, is_history_gap, checked_at
                         FROM tenant_snapshot
                         WHERE tenant_id = :tid
                         """)
@@ -37,7 +37,7 @@ class TenantSnapshotRepositoryImpl implements TenantSnapshotRepository {
     public Optional<TenantSnapshotRow> lockByTenantId(String tenantId) {
         return jdbc.sql("""
                         SELECT tenant_id, current_status, is_earn_allowed, applied_no, applied_at,
-                               latest_change_no, verified_applied_no, is_history_gap
+                               latest_change_no, verified_applied_no, is_history_gap, checked_at
                         FROM tenant_snapshot
                         WHERE tenant_id = :tid
                         FOR UPDATE
@@ -255,6 +255,7 @@ class TenantSnapshotRepositoryImpl implements TenantSnapshotRepository {
         Timestamp appliedAtTs = rs.getTimestamp("applied_at");
         Long latestChangeNo = (Long) rs.getObject("latest_change_no");
         Long verifiedAppliedNo = (Long) rs.getObject("verified_applied_no");
+        Timestamp checkedAtTs = rs.getTimestamp("checked_at");
         return new TenantSnapshotRow(
                 rs.getString("tenant_id"),
                 statusText == null ? null : TenantStatus.valueOf(statusText),
@@ -263,7 +264,8 @@ class TenantSnapshotRepositoryImpl implements TenantSnapshotRepository {
                 appliedAtTs == null ? null : appliedAtTs.toInstant(),
                 latestChangeNo,
                 verifiedAppliedNo,
-                rs.getBoolean("is_history_gap"));
+                rs.getBoolean("is_history_gap"),
+                checkedAtTs == null ? null : checkedAtTs.toInstant());
     }
 
     private static HistoryLink mapHistoryLink(ResultSet rs, int rowNum) throws SQLException {

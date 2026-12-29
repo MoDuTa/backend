@@ -422,6 +422,8 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 
 환불 중인 이용권의 대여 확정은 상태를 바꾸지 않고 `rental_id`, `ride_started_at`, `is_confirm_held = true`만 넣어 둡니다. 환불이 거절되면 `USED`로 바꾸고, 환불이 확정되면 보관 표시를 지우고 `ops_case`에 남깁니다(F-BIL-19 1·3단계).
 
+진행 중 대여와 해제 대기(R-BIL-04)는 그 이용권에 `MARKED` 행이 있거나, `USED`인데 `rental_id`가 같은 `rental_charge` 행이 아직 없는 행이 있는 것으로 봅니다.
+
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `status` | MARKED | 사용 표시 | 0.3 |
@@ -1119,7 +1121,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 
 | 사본 테이블 | 원본 서비스·ID | 수신 이벤트·초기 조회 | 버전 컬럼과 비교 범위 | 누락 대조 기능 |
 |---|---|---|---|---|
-| `tenant_snapshot` | tenant · 지자체 번호 | EV-TNT-02 지자체 상태 변경, EV-TNT-03 지자체 정보 변경. 사본에 없는 지자체의 구매 요청을 받으면 그 지자체만 Tenant F-TNT-14로 한 번 조회 | 상태는 `latest_change_no`(예정 포함)와 `applied_no`(적용 확정), 이름은 `info_change_no`. 지자체마다 더 큰 값만 반영 | F-BIL-22 4단계. 하루 한 번 Tenant F-TNT-14·15 |
+| `tenant_snapshot` | tenant · 지자체 번호 | EV-TNT-02 지자체 상태 변경, EV-TNT-03 지자체 정보 변경. 사본에 없는 지자체의 구매 가능 여부 확인·구매 요청·선택 지자체 안내를 받으면 그 지자체만 Tenant F-TNT-14로 한 번 조회 | 상태는 `latest_change_no`(예정 포함)와 `applied_no`(적용 확정), 이름은 `info_change_no`. 지자체마다 더 큰 값만 반영 | F-BIL-22 4단계. 하루 한 번 Tenant F-TNT-14·15 |
 | `policy_copy`, `pass_product`, `policy_sync` | policy · 지자체 정책 버전, 상품 번호 | EV-POL-01 지자체 운영 정책 새 버전, EV-POL-03 예약 취소 | `policy_sync.last_change_seq`. 지자체마다 더 큰 변경 순서만 반영 | F-BIL-14 3·4단계. 하루 한 번 Policy F-POL-14로 마지막 변경 순서를 비교하고 다른 지자체만 통째로 교체 |
 | `billing_operator` | account · 계정 번호 | EV-ACC-08 청구 운영 담당자 계정 상태 변경 | `state_version`. 계정마다 더 큰 값만 반영 | F-BIL-21. 하루 한 번 account의 담당 계정 목록과 대조 |
 

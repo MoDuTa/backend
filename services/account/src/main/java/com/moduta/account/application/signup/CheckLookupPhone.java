@@ -13,7 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** F-ACC-36 시민 아이디 찾기 문자 확인. 조회 전후에 같은 요청이 유효한지 확인한다. */
+/** F-ACC-06 시민 비밀번호 재설정, F-ACC-36 시민 아이디 찾기 문자 확인. 조회 전후에 같은 요청이 유효한지 확인한다. */
 @Service
 @RequiredArgsConstructor
 public class CheckLookupPhone {
@@ -67,8 +67,10 @@ public class CheckLookupPhone {
                 .split("\n", 2);
         if (parts.length != 2
                 || !data.digest("phone", request.version(), parts[0]).equals(request.key())
-                || !AccountInputs.digest("FIND_ID/" + id + "/" + request.key()).equals(request.binding()))
-            throw ACC_TEMPORARY_UNAVAILABLE.failure();
+                // RESET의 회원·상태·자격 결합값은 문자 확인 결과에 노출하지 않고 API-ACC-14에서 대조한다.
+                || (request.purpose().equals("FIND_ID")
+                        && !AccountInputs.digest("FIND_ID/" + id + "/" + request.key())
+                                .equals(request.binding()))) throw ACC_TEMPORARY_UNAVAILABLE.failure();
         boolean arrived = octomo.arrived(parts[0], parts[1]);
         var result = tx.<Optional<Result>>execute(s -> {
             var current = load(id);
@@ -76,9 +78,11 @@ public class CheckLookupPhone {
             if (!arrived || current.unusable() || current.verified()) return Optional.of(status(current));
             int count = jdbc.sql("""
                 UPDATE phone_challenge SET verified_at=clock_timestamp(),message_cipher=NULL
-                WHERE challenge_id=? AND purpose='FIND_ID' AND binding_hash=? AND used_at IS NULL
+                WHERE challenge_id=? AND purpose=? AND binding_hash=? AND used_at IS NULL
                 AND verified_at IS NULL AND invalidated_at IS NULL AND expires_at>clock_timestamp()
-                """).params(id, request.binding()).update();
+                """)
+                    .params(id, request.purpose(), request.binding())
+                    .update();
             return count == 1 ? Optional.of(new Result("VERIFIED", current.expiresAt())) : Optional.empty();
         });
         return result.orElseThrow(ACC_CODE_NOT_VERIFIED::failure);
@@ -108,7 +112,7 @@ public class CheckLookupPhone {
                 .optional()
                 .orElse(null);
         if (row == null) return null;
-        if (!row.purpose().equals("FIND_ID")) throw ACC_INVALID_REQUEST.failure();
+        if (!row.purpose().equals("FIND_ID") && !row.purpose().equals("RESET")) throw ACC_INVALID_REQUEST.failure();
         if (!row.expired()) return row;
         if (!row.unusable())
             jdbc.sql("UPDATE phone_challenge SET invalidated_at=clock_timestamp() WHERE challenge_id=?")

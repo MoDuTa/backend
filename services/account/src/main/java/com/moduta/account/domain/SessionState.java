@@ -48,6 +48,7 @@ public record SessionState(
     }
 
     public void requireLogin(Instant now) {
+        if (status.equals("STOPPING")) throw ACC_DRIVER_STOP_IN_PROGRESS.failure();
         if (status.equals("STOPPED"))
             throw ("TERMINATED".equals(stopReason) ? ACC_TENANT_TERMINATED : ACC_ACCOUNT_STOPPED).failure();
         if (!status.equals("ACTIVE")) throw ACC_SESSION_NOT_ISSUED.failure();
