@@ -1320,6 +1320,9 @@ COMMENT ON INDEX uq_account_root IS 'D 26 · 단일 계정 제약 제안 · 중�
 COMMENT ON INDEX ix_account_list IS 'D 15 · 색인 제안 · 관할 관리자·기사 조회';
 CREATE UNIQUE INDEX uq_staff_contact_current ON staff_contact (account_id) WHERE ended_at IS NULL;
 COMMENT ON INDEX uq_staff_contact_current IS 'D 04 · 색인 제안 · 현재 담당 한 명';
+-- D-ACC-88 · F-ACC-12 관리자 계정 조회, F-ACC-15 배송기사 계정 조회
+CREATE INDEX ix_staff_contact_latest ON staff_contact (account_id, contact_id DESC);
+COMMENT ON INDEX ix_staff_contact_latest IS 'D-ACC-88 · 교체·종료 이력을 포함한 계정별 마지막 담당자 조회';
 CREATE UNIQUE INDEX uq_staff_request_issue ON staff_request (function_code,actor_id,coalesce(tenant_id,'000'),request_id) WHERE function_code IN ('F-ACC-11','F-ACC-14','F-ACC-18');
 CREATE UNIQUE INDEX uq_staff_request_change ON staff_request (function_code,actor_id,request_id) WHERE function_code IN ('F-ACC-13','F-ACC-16');
 COMMENT ON INDEX uq_staff_request_issue IS 'D 02·03·11 · S4 · 부록 B.1 · 발급자와 발급 관할에서 요청 중복 방지';
