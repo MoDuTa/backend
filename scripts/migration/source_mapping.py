@@ -92,7 +92,7 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
         for k in ("bikeRetired", "stationRemoved", "returned"):
             if k in result and result[k] not in {"true", "false"}:
                 raise ValueError("대여 확인값 형식")
-        if ("fareKrw" in mapping.values() and "fareKrw" not in result) or any(
+        if "fareKrw" not in result or any(
                 result.get(k) == "true" for k in ("bikeRetired", "stationRemoved")):
             raise ValueError("대여 이관 제외")
     if not number_reused and not result.get("issueSeq"):

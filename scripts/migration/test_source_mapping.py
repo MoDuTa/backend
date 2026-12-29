@@ -72,6 +72,8 @@ class MappingTest(unittest.TestCase):
         rental = dict(fareKrw="0", legacyRentalId="r"*80, bikeNo="B", rentStationId="S", returnStationId="T",
                       startedAt="2026-01-01T00:00Z", endedAt="2026-01-02T00:00Z", endReason="RETURNED")
         self.assertEqual("r"*80, run("RENTAL", **rental)["legacyRentalId"])
+        with self.assertRaises(ValueError):
+            run("RENTAL", **{k:v for k,v in rental.items() if k!="fareKrw"})
         for bad in [dict(fareKrw=""), dict(bikeRetired="true"), dict(stationRemoved="true"),
                     dict(bikeRetired="TRUE"),dict(stationRemoved="Y"),dict(returned="unknown"),dict(endReason="X"), dict(fareKrw="-1"), dict(fareKrw="0.1"),
                     dict(legacyRentalId="r"*81), dict(startedAt="2026-01-03T00:00Z"),
@@ -102,6 +104,11 @@ class MappingTest(unittest.TestCase):
         pay = dict(base, paidAt="2026-12-01T02:00Z", paidAmount="100", legacyPassId="P", productName="권",
                    paymentMethod="CARD", paymentStatus="REFUNDED", refundedAt="2026-12-02T02:00Z", refundAmount="100")
         self.assertEqual(standardize("PAYMENT", pay, {k:k for k in pay}, ""), pay)
+        paid = dict(pay, paymentStatus="PAID", paidAmount="1.1")
+        del paid["refundedAt"], paid["refundAmount"]
+        for invalid in (paid,dict(pay,paymentStatus="FAILED"),dict(pay,paymentStatus="PAID")):
+            with self.subTest(status=invalid["paymentStatus"]), self.assertRaises(ValueError):
+                standardize("PAYMENT",invalid,{k:k for k in invalid},"")
         for bad in [dict(paidAt="2026-12-01T02:00"),dict(paidAmount="1.1"),
                     dict(refundedAt="2026-11-01T02:00Z"),dict(refundAmount="101"),
                     dict(refundedAt="2026-12-02T02:00"),dict(refundAmount="1.5")]:
