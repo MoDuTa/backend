@@ -358,6 +358,7 @@ erDiagram
 | UNIQUE | `uq_ticket_user_valid` | `(user_id) WHERE status = 'VALID'` | 이용자당 유효한 시도권 하나. 새 사전 조회는 앞의 것을 무효로 바꾼 뒤 넣음 | D-RNT-02 |
 | CHECK | `ck_ticket_status` | `status IN ('VALID','USED','VOID')` | 허용된 상태만 저장 | 0.3 |
 | CHECK | `ck_ticket_minutes` | `ride_minutes > 0` | 이용 시간은 양수 | D-RNT-76 |
+| INDEX | `ix_ticket_user` | `(user_id)` | 탈퇴 확정 때 그 회원의 시도권 모두 지우기 | D-RNT-206 |
 | INDEX | `ix_ticket_issued` | `(issued_at) WHERE status <> 'USED'` | 하루 한 번 정리 배치 | 부록 B.3 |
 
 첫 승인은 `UPDATE rent_ticket SET status = 'USED' WHERE rent_request_id = ? AND status = 'VALID' AND issued_at > :승인 요청을 받은 시각 - interval '60 seconds'`, `rent_request` 넣기, `bike_usage` 선점을 한 트랜잭션으로 합니다. 트랜잭션 시작 시각인 `now()`로 비교하면 마감 전에 받은 승인도 거절될 수 있어 쓰지 않습니다(R-RNT-03). 하나라도 바뀐 행이 0이면 모두 되돌립니다(부록 B.1).
@@ -367,6 +368,8 @@ erDiagram
 | `status` | VALID | 유효 | 0.3 |
 | `status` | USED | 사용됨. 첫 승인에서 대여 요청이 된 것 | F-RNT-01 |
 | `status` | VOID | 무효. 같은 이용자의 새 사전 조회가 덮어씀 | D-RNT-02 |
+
+탈퇴 확정(EV-ACC-04) 때는 그 회원의 행을 상태와 상관없이 지웁니다(D-RNT-206). `user_id`가 필수이고 사용된 행의 번호가 대여 번호라, 남겨 두면 회원 번호를 지운 대여를 다시 회원과 이을 수 있습니다.
 
 ### 3.2 rent_request
 
@@ -517,6 +520,7 @@ erDiagram
 | INDEX | `ix_rental_user` | `(user_id, started_at DESC)` | 지역 상세 조회와 신고 대상 찾기 | F-RNT-06·11 |
 | INDEX | `ix_rental_started` | `(started_at DESC)` | 관리자 대여·반납 내역 | F-RNT-12 |
 | INDEX | `ix_rental_bike` | `(bike_no, started_at DESC)` | 자전거별 대여 내역과 소속 확인 | F-RNT-12·16 |
+| INDEX | `ix_rental_remaining` | `(rental_id) WHERE status <> 'ENDED' OR fee_revision = 0 OR end_reason = 'THEFT_CONVERTED'` | 정리 전 남은 대여 수. 없으면 운영을 마친 지자체의 대여 전체를 읽어 tenant의 응답 제한 3초를 넘길 수 있음 | F-RNT-29 |
 
 연체 전환은 `UPDATE rental SET status = 'OVERDUE' WHERE rental_id = ? AND status = 'RIDING' AND due_at <= now()`, 도난 전환은 `… SET status = 'ENDED', end_reason = 'THEFT_CONVERTED', … WHERE rental_id = ? AND status = 'OVERDUE' AND NOT is_theft_hold`입니다. 1건이 바뀐 pod만 같은 트랜잭션에서 요금 차수, 자전거 이용 상태, 사용 제한, 이벤트와 알림을 넣습니다(D-RNT-140).
 
@@ -1135,6 +1139,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_report_status` | `status IN ('RECEIVED','FIXED','CLOSED') AND (status = 'RECEIVED') = (resolved_at IS NULL) AND (status = 'RECEIVED') = (resolution IS NULL) AND (resolution IS NULL OR resolution IN ('RETURN_FIX','NO_CHARGE_END','END_AND_CHECK','NO_FIX','SYSTEM_CLOSED'))` | 처리된 신고에만 처리 방식과 시각이 있음 | D-RNT-31 |
 | CHECK | `ck_report_position` | `(latitude IS NULL) = (longitude IS NULL) AND (latitude IS NULL OR (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)) AND (report_type <> 'RETURN_FAIL' OR latitude IS NOT NULL)` | 위치는 한 쌍이고 범위 안. 반납 확인 실패는 필수 | 결정 기록 2장 묶음 3 |
 | INDEX | `ix_report_open` | `(reported_at) WHERE status = 'RECEIVED'` | 처리 전 신고 목록과 정리 전 남은 수 | F-RNT-15·29 |
+| INDEX | `ix_report_user` | `(user_id)` | 탈퇴 확정 때 그 회원의 신고에서 회원 번호 지우기 | D-RNT-35 |
 | INDEX | `ix_report_user_release` | `(user_id, reported_at) WHERE is_slot_released` | 24시간 3회 제한 집계 | D-RNT-78 |
 
 처리는 `UPDATE user_report SET status = ?, resolution = ?, decision_id = ?, … WHERE report_id = ? AND status = 'RECEIVED'`가 1건일 때만 대여 보정, 요금 정정, 도난 보류 해제를 같은 트랜잭션에서 합니다. 거절하면 이 행은 바꾸지 않고, 수락과 거절의 처음 응답은 `external_request`에 결정 이력 번호로 남깁니다(D-RNT-178). 다시 결정하면 번호가 달라 옛 거절이 돌아오지 않습니다(D-RNT-119).
@@ -1563,6 +1568,10 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 저장 결과 조회는 이 테이블을 번호 목록으로 읽습니다. 행이 없을 때만 '없음'입니다(D-RNT-149). 내용 충돌(E1)과 보류(E3)는 확정 결과가 아니라서 남기지 않습니다.
 
+두 테이블의 해시는 같은 값으로 만듭니다. 회원 번호, 기존 기관 식별값, 기존 대여 번호, 자전거, 출발 대여소, 반납 대여소, 대여 시각, 반납 시각, 종료 사유, 기존 요금, 요금 단위를 이 순서로 줄바꿈(LF)으로 이어 만든 SHA-256의 16진 소문자 64자입니다. 없는 값은 빈 값이고, 시각은 UTC로 바꿔 마이크로초로 반올림합니다(D-RNT-195와 같음). 반영 요청 번호는 넣지 않습니다. 넣으면 같은 원본이 다른 번호로 왔을 때 내용이 다르다고 봅니다.
+
+내용이 같은 요청은 회원 번호도 같아 3.35의 회원별 잠금에서 차례로 처리됩니다. 그래서 같은 번호나 같은 원본이 동시에 와 행을 넣지 못했으면 내용이 다른 것이고, E1로 거절합니다.
+
 확정 결과를 찾는 것이 탈퇴 판정보다 먼저입니다. 행이 있으면 탈퇴한 회원의 요청이라도 처음 결과를 그대로 돌려줍니다(D-RNT-147).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
@@ -1588,9 +1597,9 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | PK | `pk_withdrawal_done` | `user_id, withdrawal_request_id` | 같은 탈퇴 확정은 한 번만 처리 | D-RNT-35 |
 | INDEX | `ix_wdone_pending` | `(confirmed_at) WHERE cleaned_at IS NULL` | 정리하다 멈춘 건 이어 하기 | D-RNT-35 |
 
-탈퇴 확정을 받으면 이 행을 넣고 같은 트랜잭션에서 그 회원의 `user_id`를 NULL로 바꿉니다(`rent_request`, `rental`, `user_report`, `signature_mismatch_report`, `migrated_rental`). 대여와 요금 기록은 보존 기간까지 남습니다.
+탈퇴 확정을 받으면 이 행을 넣고 같은 트랜잭션에서 그 회원의 `user_id`를 NULL로 바꾸고(`rent_request`, `rental`, `user_report`, `signature_mismatch_report`, `migrated_rental`) `rent_ticket`의 행을 지웁니다(D-RNT-206). 대여와 요금 기록은 보존 기간까지 남습니다. 이미 있는 행이면 아무것도 하지 않습니다.
 
-이관 대여 저장(F-RNT-35)은 확정 결과가 없는 요청에만 이 테이블에서 회원이 탈퇴했는지 확인합니다. 회원 번호만 남기는 것이라 개인정보 정리와 부딪히지 않습니다.
+이관 대여 저장(F-RNT-35)은 확정 결과가 없는 요청에만 이 테이블에서 회원이 탈퇴했는지 확인합니다. 지역에는 회원마다 하나인 행이 없으므로, 저장과 탈퇴 확정은 먼저 회원 번호로 트랜잭션 advisory 잠금(`pg_advisory_xact_lock`)을 잡아 차례로 처리합니다. 잡지 않으면 동시에 온 저장이 확정을 못 본 채 회원 번호를 남길 수 있습니다. 회원 번호만 남기는 것이라 개인정보 정리와 부딪히지 않습니다.
 
 ### 중앙 rental
 
@@ -1712,12 +1721,12 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_wlock_status` | `status IN ('LOCKED','RELEASED','CONFIRMED') AND (status = 'LOCKED') = (closed_at IS NULL) AND (status = 'RELEASED' OR accepted_at IS NOT NULL)` | 걸려 있을 때만 종료 시각이 빔 | D-RNT-72 |
 | INDEX | `ix_wlock_confirmed` | `(user_id) WHERE status = 'CONFIRMED'` | 탈퇴가 확정된 회원인지 확인. 그 뒤의 이관 대여 저장을 넣지 않음 | F-RNT-34 E3 |
 
-잠금은 이 행을 넣고 같은 트랜잭션에서 `user_slot`을 탈퇴 잠금으로 바꿉니다. 자리 갱신이 0건(대여 중이거나 막는 요금이 있음)이면 되돌리고 거절합니다. 해제는 `status = 'LOCKED'` 조건으로 바꾸고 자리를 비웁니다.
+잠금·해제·확정은 먼저 그 회원의 `user_slot` 행을 잠가(없으면 비어 있음으로 넣은 뒤) 차례로 처리합니다. 대여 중이거나 막는 요금이 있으면 아무 행도 바꾸지 않고 거절합니다. 잠글 때는 이 행을 넣고 같은 트랜잭션에서 자리를 탈퇴 잠금으로 바꿉니다. 그 회원의 다른 행 가운데 `accepted_at`이 같거나 더 늦은 것이 있으면 이미 끝난 요청으로 거절하고, 없으면 앞 요청의 `LOCKED` 행을 `RELEASED`로 닫고 바꿉니다(D-RNT-205). 해제는 `status = 'LOCKED'` 조건으로 바꾸고 자리를 비웁니다. 확정할 `LOCKED` 행이 없으면 되돌리고 오류로 끝냅니다(D-RNT-207).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `status` | LOCKED | 잠금 | F-RNT-27 |
-| `status` | RELEASED | 해제(EV-ACC-03). 해제가 먼저 오면 이 값으로 먼저 넣음 | D-RNT-72 |
+| `status` | RELEASED | 해제(EV-ACC-03). 해제가 먼저 오면 이 값으로 먼저 넣음. 나중에 접수한 새 요청이 잠글 때 앞 요청도 이 값으로 닫음 | D-RNT-72·205 |
 | `status` | CONFIRMED | 탈퇴 확정(EV-ACC-04). 자리의 잠금은 보존 기간까지 유지 | D-RNT-35 |
 
 ### 3.40 ride_history
@@ -1758,13 +1767,13 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | INDEX | `ix_ride_tenant` | `(tenant_id, started_at DESC) WHERE is_detail_preserved` | 철거된 지자체의 관리자 대여·반납 내역 조회 | F-RNT-12, D-RNT-59 |
 | INDEX | `ix_ride_retention` | `(retention_until) WHERE retention_until IS NOT NULL` | 보존 만료 정리 | D-RNT-153 |
 
-대여 종료(EV-RNT-03): `INSERT … ON CONFLICT (ride_id) DO UPDATE SET (내역 값) … WHERE NOT ride_history.is_end_received`. 먼저 받은 요금 값은 건드리지 않습니다. '정정' 표시가 있는 재전송도 같은 문장이라 새로 만들지 않습니다.
+대여 종료(EV-RNT-03): `INSERT … ON CONFLICT (ride_id) DO UPDATE SET (내역 값) … WHERE NOT ride_history.is_end_received`. 먼저 받은 요금 값은 건드리지 않고, `fee_revision`이 있으면 종료 사유·종료 시각·반납 대여소도 먼저 받은 값을 둡니다. '정정' 표시가 있는 재전송도 같은 문장이라 새로 만들지 않습니다.
 
 요금 확정·정정(EV-RNT-02): `INSERT … ON CONFLICT DO UPDATE SET fee_revision = …, fee_amount = …, end_reason = …, ended_at = …, return_station_id = … WHERE ride_history.fee_revision IS NULL OR ride_history.fee_revision < EXCLUDED.fee_revision`. 대여 종료보다 먼저 오면 요금만 든 행이 생깁니다(E2). `user_id`는 바꾸지 않으므로, 탈퇴로 연결을 끊은 행은 끊긴 채로 요금만 바뀝니다(D-RNT-184).
 
 철거 전 보존도 같은 키로 합칩니다. 최신 차수를 유지하고 `is_detail_preserved`와 대여소 이름, 비어 있던 반납 예정 시각, 보존 만료 시각을 채웁니다. 이벤트는 다시 보내지 않습니다.
 
-탈퇴 확정(EV-ACC-04)은 그 회원의 행에서 `user_id`를 NULL로 바꾸고 `unlinked_at`을 채웁니다. 행은 보존 만료까지 남습니다.
+탈퇴 확정(EV-ACC-04)은 그 회원의 행에서 `user_id`를 NULL로 바꾸고 `unlinked_at`을 채웁니다. 행은 보존 만료까지 남습니다. 그 뒤에 온 대여 종료는 `user_id`를 NULL로, `unlinked_at`을 저장한 시각으로 넣고(D-RNT-206), 이관 대여 저장은 넣지 않습니다. 대여 종료와 이관 대여 저장도 그 회원의 `user_slot` 행을 먼저 잠그고(없으면 비어 있음으로 넣은 뒤) 탈퇴가 확정됐는지 봅니다. 잠그지 않으면 동시에 온 탈퇴 확정이 새 행을 못 봐 회원 번호가 남을 수 있습니다.
 
 ### 3.41 ride_fee_history
 
@@ -1885,7 +1894,7 @@ rental이 다른 서비스에 주는 값
 
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
-| `rent_ticket` | 사용됨은 대여 요청과 함께. 무효·만료는 발급 1일 뒤 삭제 | — | 부록 B.3 |
+| `rent_ticket` | 사용됨은 대여 요청과 함께. 무효·만료는 발급 1일 뒤 삭제 | 탈퇴 확정 때 그 회원의 행을 모두 삭제 | 부록 B.3, D-RNT-206 |
 | `permit_token` | 대여 요청이 끝나고 30일 | — | 부록 B.3 |
 | `rent_request`, `rental`, `rental_fee`, `rental_end_record`, `notice_sent`, `temp_unlock_request`, `lock_judgement`, `user_report` | 대여 종료 시각부터 5년(안). billing·payment와 같은 값 | 탈퇴 확정 때 `user_id`를 NULL로 바꾸고 행은 둠. 철거 전에 중앙 `ride_history`로 상세를 넘김 | D-RNT-35·153 |
 | `bike_copy`, `bike_usage`, `bike_last_seen`, `usage_restriction`, `restriction_seq` | 자전거 자산이 남는 동안 | 풀린 사용 제한은 풀린 시각부터 1년 | 부록 B.3 |

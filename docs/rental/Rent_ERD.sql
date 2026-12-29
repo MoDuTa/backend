@@ -1447,6 +1447,7 @@ ALTER TABLE migration_request
 
 -- 04  색인
 
+CREATE INDEX ix_ticket_user ON rent_ticket (user_id);  -- 탈퇴 확정 때 그 회원의 시도권 모두 지우기(D-RNT-206)
 CREATE INDEX ix_ticket_issued ON rent_ticket (issued_at)
     WHERE status <> 'USED';  -- 하루 한 번 정리 배치
 CREATE INDEX ix_request_deadline ON rent_request (attempt_deadline_at)
@@ -1462,6 +1463,8 @@ CREATE INDEX ix_rental_overdue ON rental (due_at)
 CREATE INDEX ix_rental_user ON rental (user_id, started_at DESC);  -- 지역 상세 조회와 신고 대상 찾기
 CREATE INDEX ix_rental_started ON rental (started_at DESC);  -- 관리자 대여·반납 내역
 CREATE INDEX ix_rental_bike ON rental (bike_no, started_at DESC);  -- 자전거별 대여 내역과 소속 확인
+CREATE INDEX ix_rental_remaining ON rental (rental_id)
+    WHERE status <> 'ENDED' OR fee_revision = 0 OR end_reason = 'THEFT_CONVERTED';  -- 정리 전 남은 대여 수
 CREATE INDEX ix_fee_resend ON rental_fee (next_send_at)
     WHERE billing_result IS NULL;  -- 1분 주기로 다시 보낼 차수 찾기(한 번에 500건(안))
 CREATE INDEX ix_fee_unsettled ON rental_fee (rental_id)
@@ -1507,6 +1510,7 @@ CREATE INDEX ix_sigrep_bike ON signature_mismatch_report (bike_no, reported_at)
 CREATE INDEX ix_sigrep_user ON signature_mismatch_report (user_id, reported_at);  -- 한 이용자가 24시간에 보고한 자전거 수
 CREATE INDEX ix_report_open ON user_report (reported_at)
     WHERE status = 'RECEIVED';  -- 처리 전 신고 목록과 정리 전 남은 수
+CREATE INDEX ix_report_user ON user_report (user_id);  -- 탈퇴 확정 때 그 회원의 신고에서 회원 번호 지우기(D-RNT-35)
 CREATE INDEX ix_report_user_release ON user_report (user_id, reported_at)
     WHERE is_slot_released;  -- 24시간 3회 제한 집계
 CREATE INDEX ix_extreq_bike ON external_request (bike_no, processed_at DESC);  -- 자전거의 현장 작업 이력
