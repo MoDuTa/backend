@@ -60,13 +60,23 @@ public class PurchasePass {
             return Objects.requireNonNull(accepted.termsChanged());
         }
         LogContext.businessId(orderId);
-        if (!requestOrderPayment.execute(orderId)) {
-            events.publishEvent(new RequestOrderPayment.Unconfirmed(orderId));
-        }
+        requestPayment(orderId);
         return transaction.execute(status -> mapper.toOrdered(
                 orders.findById(orderId).orElseThrow(),
                 new PurchaseResultMapper.Issuance(
                         passes.findPassIdByOrderId(orderId).orElse(null), accepted.isCreated())));
+    }
+
+    /** 답을 받지 못했거나 받은 답을 저장하지 못했으면, 이번 요청이 오류로 끝나더라도 응답과 따로 다시 요청하게 한다(E3). */
+    private void requestPayment(String orderId) {
+        boolean isConfirmed = false;
+        try {
+            isConfirmed = requestOrderPayment.execute(orderId);
+        } finally {
+            if (!isConfirmed) {
+                events.publishEvent(new RequestOrderPayment.Unconfirmed(orderId));
+            }
+        }
     }
 
     /**

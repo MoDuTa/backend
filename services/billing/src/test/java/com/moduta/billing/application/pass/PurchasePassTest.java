@@ -19,11 +19,14 @@ import com.moduta.billing.application.pass.dto.PurchasePassResult;
 import com.moduta.billing.application.port.PaymentPort;
 import com.moduta.billing.domain.BillingErrorCode;
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.event.testing.OutboxEvents;
 import java.sql.Timestamp;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -43,6 +46,9 @@ class PurchasePassTest {
 
     @Autowired
     BillingFixture fixture;
+
+    @Autowired
+    JdbcClient jdbc;
 
     @Autowired
     ApplicationEvents events;
@@ -306,6 +312,23 @@ class PurchasePassTest {
     }
 
     @Test
+    @DisplayName("F-BIL-02 E3 결제는 만들어졌는데 결제 번호를 저장하지 못해도 주문은 남고, 응답과 따로 다시 요청하게 한다")
+    void retriesWhenAnswerIsNotSaved() {
+        fixture.addPendingOrder("O2", "U2", "001", "PAY-1", false);
+
+        assertThatExceptionOfType(DataIntegrityViolationException.class)
+                .isThrownBy(() -> purchasePass.execute(command("K1", 12).build()));
+
+        String orderId = fixture.texts("SELECT order_id FROM purchase_order WHERE user_id = 'U1'")
+                .getFirst();
+        assertThat(fixture.row("SELECT * FROM purchase_order WHERE user_id = 'U1'"))
+                .containsEntry("status", "PENDING")
+                .containsEntry("payment_id", null);
+        assertThat(events.stream(RequestOrderPayment.Unconfirmed.class))
+                .containsExactly(new RequestOrderPayment.Unconfirmed(orderId));
+    }
+
+    @Test
     @DisplayName("F-BIL-02 E4 지금 살 수 없는 지자체거나 적용 시각이 지난 예정이 구매 불가면 거절한다")
     void rejectsRestrictedTenant() {
         fixture.addTenant("002", "PAUSED");
@@ -342,6 +365,25 @@ class PurchasePassTest {
         assertThat(result.getPaymentId()).isEqualTo("PAY-1");
         assertThat(result.getPassId())
                 .isEqualTo(fixture.texts("SELECT pass_id FROM pass").getFirst());
+    }
+
+    @Test
+    @DisplayName("F-BIL-18 E1·5단계 결제 생성이 답한 끝난 결제가 주문과 다르면 확인 중으로 안내하고, 뒤에 맞는 성공이 오면 알린다")
+    void guidesMismatchedClosedPayment() {
+        answer(orderId -> new PaymentPort.Closed(ApplyPaymentResultTest.succeeded(orderId, 29_999)));
+
+        PurchasePassResult result = purchasePass.execute(command("K1", 12).build());
+
+        assertThat(result.getStatus()).isEqualTo("PENDING");
+        assertThat(result.getIsDelayGuided()).isTrue();
+        assertThat(fixture.row("SELECT * FROM purchase_order")).containsEntry("is_delay_guided", true);
+        assertThat(fixture.row("SELECT * FROM ops_case")).containsEntry("case_type", "RESULT_MISMATCH");
+
+        applyPaymentResult.execute(ApplyPaymentResultTest.succeeded(orderId(result)));
+        assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-03"))
+                .singleElement()
+                .satisfies(alert ->
+                        assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_PAYMENT_SUCCEEDED"));
     }
 
     static PurchasePassCommand.PurchasePassCommandBuilder command(String requestKey, long confirmedChangeSeq) {

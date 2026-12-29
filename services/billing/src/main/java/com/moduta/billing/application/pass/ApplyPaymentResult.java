@@ -142,9 +142,14 @@ public class ApplyPaymentResult {
         openCase(isPaid ? OpsCaseType.LATE_SUCCESS : OpsCaseType.RESULT_MISMATCH, result, order);
     }
 
-    /** 운영 중지·종료가 이미 적용된 지자체의 이용권을 받은 회원에게 알린다. F-BIL-22의 알림과 합쳐 한 번이다(D-BIL-20). */
+    /**
+     * 운영 중지·종료가 이미 적용된 지자체의 이용권을 받은 회원에게 알린다. F-BIL-22의 알림과 합쳐 한 번이다(D-BIL-20).
+     *
+     * <p>발급을 커밋할 때까지 중지·종료가 적용되지 못하게 잡는다. 그사이 적용되면 보유자를 찾는 F-BIL-22에도 이 이용권이 보이지 않아 안내가 빠진다.
+     */
     private void alertStoppedTenant(Pass pass, OffsetDateTime now) {
-        @Nullable TenantSnapshot tenant = snapshots.find(pass.getTenantId()).orElse(null);
+        @Nullable
+        TenantSnapshot tenant = snapshots.findForShare(pass.getTenantId()).orElse(null);
         @Nullable AppliedTenantStatus<Boolean> stopped = tenant == null ? null : tenant.findStopped();
         if (tenant == null
                 || stopped == null

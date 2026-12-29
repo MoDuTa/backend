@@ -59,7 +59,11 @@ public class RequestOrderPayment {
                         order.getOrderId(),
                         created.paymentId(),
                         order.getRequestedAt().plus(FIRST_CHECK_DELAY));
-            case PaymentPort.Closed closed -> applyPaymentResult.execute(closed.result());
+            case PaymentPort.Closed closed -> {
+                applyPaymentResult.execute(closed.result());
+                // 맞지 않는 결과라 반영하지 않았으면 시민은 확인 중으로 안내받는다. 반영했으면 바뀌는 주문이 없다
+                orders.markDelayGuidedIfAwaiting(order.getOrderId());
+            }
             case PaymentPort.Rejected rejected -> orders.cancelRejectedIfAwaiting(order.getOrderId(), now());
             case PaymentPort.Unconfirmed unconfirmed -> orders.markDelayGuidedIfAwaiting(order.getOrderId());
         }

@@ -1698,8 +1698,8 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | BIL_PAYMENT_FAILED | F-BIL-18에서 확인 중으로 안내했던 결제의 최종 실패. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType |
 | BIL_PASS_REFUND_COMPLETED | F-BIL-19에서 일반 이용권 환불 완료. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함만 | passId, amount, cardCancelAmount, mileageRestoreAmount |
 | BIL_PASS_REFUND_FAILED | F-BIL-19에서 처리 중으로 안내한 뒤의 최종 거절·실패. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함과 푸시 | passId, failReason |
-| BIL_TENANT_PAUSED | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림에서 운영 중지 적용 확정, F-BIL-18에서 운영 중지 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName, passId |
-| BIL_TENANT_ENDED | F-BIL-22에서 운영 종료 적용 확정, F-BIL-18에서 운영 종료 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName, passId |
+| BIL_TENANT_PAUSED | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림에서 운영 중지 적용 확정, F-BIL-18에서 운영 중지 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId |
+| BIL_TENANT_ENDED | F-BIL-22에서 운영 종료 적용 확정, F-BIL-18에서 운영 종료 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId |
 | BIL_SUCCESSION_PASS_ISSUED | F-BIL-23 이용권 승계의 승계 대기 발급(P1) | 승계 저장 번호 | 유효기간 진행 중이면 알림함과 푸시, 아니면 알림함만 | passId, isPeriodRunning, expiresAt |
 | BIL_MANUAL_CHECK | F-BIL-21 미결 결제·환불 상태 확인에서 배정·재배정·해제(API-BIL-15, 담당 계정 중지에 따른 해제) | 원인 번호 | 배정 계정의 웹 알림함과 팝업 | caseType |
 | BIL_DIFF_REFUND_UNCONFIRMED | F-BIL-21 E2에서 차액 환불 미확정이 10회를 넘었을 때 활성 배정 계정에 한 번 | 원인 번호 | 배정 계정의 웹 알림함과 팝업 | caseType, refundReasonId |
@@ -1759,6 +1759,8 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | BIL_WITHDRAWAL_CONFLICT | F-BIL-20 회원 탈퇴 취소와 확정 E1 | 확인 건의 원인 번호 |
 | BIL_CHECK_OVERDUE | F-BIL-21 미결 결제·환불 상태 확인 E2(확인 10회 초과) | 대상 번호(구매 주문 번호, 미납 결제 요청 번호, 환불 시도 번호, 환불 사유 번호) |
 | BIL_USAGE_MARK_STALE | F-BIL-15 이용권 사용 표시 해제의 하루 한 번 확인에서 24시간(안) 넘게 남은 사용 표시가 있을 때 | `usage-stale:{기준일}` |
+
+`BIL_PAYMENT_RESULT_MISMATCH`의 `params`는 `caseType`(확인 건의 종류)과 `targetType`(확인 건의 대상 종류. 구매 주문이면 `ORDER`)입니다.
 
 ROOT 경보로 청구 처리 권한이 생기지 않습니다. 배정 대상 건은 EV-BIL-03으로 따로 알립니다.
 

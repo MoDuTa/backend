@@ -94,6 +94,20 @@ class RetryOrderPaymentRunnerTest {
     }
 
     @Test
+    @DisplayName("F-BIL-02 E3 다시 요청하는 주문이 1,000건이면 새 주문은 받지 않고, 줄어들면 다시 받는다")
+    void limitsOrders() {
+        when(requestOrderPayment.execute(any())).thenReturn(true);
+        for (int number = 0; number <= 1_000; number++) {
+            runner.onUnconfirmed(new RequestOrderPayment.Unconfirmed("O" + number));
+        }
+        assertThat(waiting).hasSize(1_000);
+        runAll();
+
+        runner.onUnconfirmed(new RequestOrderPayment.Unconfirmed("O1000"));
+        assertThat(waiting).hasSize(1);
+    }
+
+    @Test
     @DisplayName("F-BIL-02 E3 앱에서 알린 주문을 1초 뒤에 따로 도는 스레드가 다시 요청한다")
     void listensInApplication() {
         when(requestOrderPayment.execute("O1")).thenReturn(true);

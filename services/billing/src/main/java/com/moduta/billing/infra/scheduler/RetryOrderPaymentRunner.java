@@ -51,7 +51,9 @@ public class RetryOrderPaymentRunner {
     /** payment가 오래 멈춰 쌓이면 새 주문은 다시 요청하지 않는다. 주문은 저장되어 있다. */
     @EventListener
     public void onUnconfirmed(RequestOrderPayment.Unconfirmed order) {
-        if (retrying.size() < MAX_ORDERS && retrying.add(order.orderId())) {
+        if (retrying.size() >= MAX_ORDERS) {
+            log.warn("결제 생성을 다시 요청할 주문이 밀려 받지 않았습니다. 주문은 결제 대기로 남습니다. orderId={}", order.orderId());
+        } else if (retrying.add(order.orderId())) {
             schedule(order.orderId(), 0);
         }
     }
@@ -59,6 +61,7 @@ public class RetryOrderPaymentRunner {
     private void schedule(String orderId, int attempt) {
         if (attempt >= DELAYS.size()) {
             retrying.remove(orderId);
+            log.warn("결제 생성을 {}번 다시 요청해도 답을 받지 못했습니다. 주문은 결제 대기로 남습니다. orderId={}", DELAYS.size(), orderId);
             return;
         }
         var unused = retries.schedule(

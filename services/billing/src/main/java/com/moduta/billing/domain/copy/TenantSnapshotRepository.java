@@ -41,11 +41,18 @@ public class TenantSnapshotRepository {
         return findAll(Set.of(tenantId)).stream().findFirst();
     }
 
+    /** 커밋할 때까지 다른 쪽이 바꾸지 못하게 잡고 읽는다. 읽는 쪽끼리는 기다리지 않는다. */
+    public Optional<TenantSnapshot> findForShare(String tenantId) {
+        return jdbc.sql("SELECT * FROM tenant_snapshot WHERE tenant_id = ? FOR SHARE")
+                .param(tenantId)
+                .query((rs, row) -> snapshot(rs))
+                .optional();
+    }
+
     public List<TenantSnapshot> findAll(Collection<String> tenantIds) {
         return jdbc.sql("SELECT * FROM tenant_snapshot WHERE tenant_id = ANY(:tenantIds)")
                 .param("tenantIds", tenantIds.toArray(String[]::new))
-                .query((rs, row) ->
-                        new TenantSnapshot(rs.getString("tenant_id"), rs.getString("tenant_name"), status(rs)))
+                .query((rs, row) -> snapshot(rs))
                 .list();
     }
 
@@ -91,6 +98,10 @@ public class TenantSnapshotRepository {
                 .param("name", name.name())
                 .param("infoChangeNo", name.infoChangeNo())
                 .update();
+    }
+
+    private static TenantSnapshot snapshot(ResultSet rs) throws SQLException {
+        return new TenantSnapshot(rs.getString("tenant_id"), rs.getString("tenant_name"), status(rs));
     }
 
     private static TenantStatusCopy<Boolean> status(ResultSet rs) throws SQLException {

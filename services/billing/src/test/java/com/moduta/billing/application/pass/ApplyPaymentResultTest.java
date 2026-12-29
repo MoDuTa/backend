@@ -230,6 +230,25 @@ class ApplyPaymentResultTest {
         assertThat(alert.payload().toString()).doesNotContain("U1", "30000");
     }
 
+    @Test
+    @DisplayName("F-BIL-18 E1 결제 생성이 거절돼 결제 번호 없이 취소한 주문에 성공이 와도 발급하지 않고 확인할 건으로 남긴다")
+    void holdsSuccessAfterRejection() {
+        fixture.addPendingOrder("O1", "U1", "001", null, false);
+        jdbc.sql(
+                        "UPDATE purchase_order SET status = 'CANCELED', cancel_reason = 'PAYMENT_CREATE_REJECTED', closed_at = ?")
+                .param(START)
+                .update();
+
+        applyPaymentResult.execute(succeeded("O1"));
+
+        assertThat(fixture.row("SELECT * FROM purchase_order"))
+                .containsEntry("status", "CANCELED")
+                .containsEntry("payment_id", null);
+        assertThat(fixture.count("pass")).isZero();
+        assertThat(fixture.row("SELECT * FROM ops_case")).containsEntry("case_type", "LATE_SUCCESS");
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(1);
+    }
+
     static Stream<ApplyPaymentResultCommand> mismatches() {
         return Stream.of(
                 result("PAY-9", "O1", "U1", "001", "SUCCEEDED", item("PASS", "O1", 30_000)),
@@ -297,6 +316,10 @@ class ApplyPaymentResultTest {
 
     static ApplyPaymentResultCommand succeeded(String orderId) {
         return closed(orderId, "SUCCEEDED");
+    }
+
+    static ApplyPaymentResultCommand succeeded(String orderId, int amount) {
+        return result("PAY-1", orderId, "U1", "001", "SUCCEEDED", item("PASS", orderId, amount));
     }
 
     /** 회원 U1이 지자체 001에서 산 30일권의 결제 PAY-1이 끝난 결과 */
