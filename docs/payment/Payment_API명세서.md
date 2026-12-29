@@ -1,14 +1,14 @@
 # 결제(payment) 서비스 API 명세서
 
-> **결제 승인·취소, 환불 접수, 결제·환불 내역, 대조 자료**
+> **결제 승인·취소, 환불 접수, 결제·환불 내역, 대조 자료, 기존 서비스 결제 저장**
 >
-> 외부 API 6개 · 내부 API 8개 · 보내는 이벤트 4개 · 받는 이벤트 0개
+> 외부 API 6개 · 내부 API 10개 · 보내는 이벤트 4개 · 받는 이벤트 0개
 
 - 담당 · 최규성 · 작성일 2026-12-19 · 초안
 - 기준 · [Payment 기능명세서](./Payment_기능명세서.md) 0.6·부록 B.4 · [Payment ERD](./Payment_ERD.md) · [SQL](./Payment_ERD.sql) · 기준 커밋 `e24e18a`
 - 적용 · [공통 API·DB 규격](../공통_API·DB규격.md) 1~6장과 8장, [공통 설계](../공통_설계문서.md) 6~8·10장
 - 경로 · Gateway가 외부 요청에서 `/api`를 뗀 뒤의 서비스 경로입니다. payment는 중앙 서비스라 내부 호출 주소는 `http://payment.central`입니다
-- 이 문서에서 정한 구현 기준 · 경로와 필드 이름, 오류 코드, 승인 요청의 마일리지 거절·무응답을 200 응답의 `pendingReason`으로 답하는 것(mileage의 거절 코드별 처리는 3.9), 본인 결제가 아닐 때 404로 답하는 것, 목록의 커서 방식과 크기, 월 항목 목록을 `recordType`으로 나눠 받는 것, 내부 변경 API에서 `Idempotency-Key` 헤더 대신 업무 번호로 중복을 막는 것(ERD 5장), 토픽 이름, EV-COM-01의 경보 종류·원인 번호 형식·유효 시각 24시간(안). 계약에 영향이 큰 것은 7장에 적었습니다
+- 이 문서에서 정한 구현 기준 · 경로와 필드 이름, 오류 코드, 승인 요청의 마일리지 거절·무응답을 200 응답의 `pendingReason`으로 답하는 것(mileage의 거절 코드별 처리는 3.9), 본인 결제가 아닐 때 404로 답하는 것, 목록의 커서 방식과 크기, 월 항목 목록을 `recordType`으로 나눠 받는 것, API-PAY-07·08에서 `Idempotency-Key` 헤더 대신 업무 번호로 중복을 막는 것(ERD 5장), 토픽 이름, EV-COM-01의 경보 종류·원인 번호 형식·유효 시각 24시간(안). 계약에 영향이 큰 것은 7장에 적었습니다
 
 "(안)"은 작성자 제안값입니다. 업무 규칙은 기능명세서의 번호로 가리키고 여기에 다시 쓰지 않습니다.
 
@@ -32,6 +32,8 @@
 | API-PAY-12 | GET | `/internal/payment/monthly-records` | settlement | F-PAY-09 월 대사·환불 대조 자료 제공<br>월 항목 목록 | 없음 |
 | API-PAY-13 | GET | `/internal/payment/daily-refund-summaries` | mileage | F-PAY-09 월 대사·환불 대조 자료 제공<br>하루 환불 합계 | 없음 |
 | API-PAY-14 | GET | `/internal/payment/daily-refunds` | mileage | F-PAY-09 월 대사·환불 대조 자료 제공<br>하루 환불 목록 | 없음 |
+| API-PAY-15 | POST | `/internal/payment/migrated-payments` | integration | F-PAY-10 기존 서비스 결제 저장 | 반영 요청 번호. 지자체 번호 + 기존 시스템 식별값 + 기존 결제 번호로도 막음 |
+| API-PAY-16 | POST | `/internal/payment/migrated-payments/result-queries` | integration, tenant(확인 필요) | F-PAY-10 기존 서비스 결제 저장<br>저장 결과 조회 | 없음 · 조회 전용 |
 
 ### 1.1 HTTP 요청이 없는 처리와 스케줄
 
@@ -62,11 +64,14 @@
 |---|---|---|
 | status(결제) | PENDING / APPROVING / SUCCEEDED / FAILED / CANCELED / EXPIRED | 결제 대기 / 승인 중 / 성공 / 실패 / 사용자 취소 / 만료 |
 | status(환불) | PROCESSING / COMPLETED / FAILED | 처리 중 / 완료 / 실패 |
-| sourceType | PASS_PURCHASE / ARREARS_PAYMENT | 이용권 구매 / 미납 결제 |
+| sourceType | PASS_PURCHASE / ARREARS_PAYMENT / MIGRATED | 이용권 구매 / 미납 결제 / 기존 서비스 결제. `MIGRATED`는 API-PAY-03의 응답에만 있음 |
 | itemType | PASS / ARREARS | 이용권 / 미납 납부 |
 | failReason(환불) | CANCEL_DECLINED | 결제 시뮬레이터가 취소를 거절 |
 | declineReason(환불) | NOT_APPROVED / OVER_AMOUNT / ANOMALY | 취소 거절 사유. 승인되지 않았거나 기록이 없는 결제 / 취소 누계가 승인액을 넘음 / 취소 거절 재현. 결제 시뮬레이터가 준 값 그대로(D-PAY-21) |
 | mockCard | APPROVE / DECLINE / NO_RESPONSE_APPROVE / NO_RESPONSE_DECLINE / UNREACHABLE / LATE_APPROVE | 모의 카드 여섯 종류(Simulator R-SIM-04, D-SIM-21) |
+| closedAtPrecision, completedAtPrecision(환불), refundCompletedAtPrecision | SECOND / DATE | 기존 서비스 결제의 원본 시각이 초까지 있음 / 날짜까지만 있음. `DATE`면 시각은 그날 한국 시간 0시 |
+| methodType | 20자 이하의 영문 대문자·숫자·밑줄(예: `CARD`) | 기존 결제 수단의 공통 분류. 값 목록은 미정(7장) |
+| outcome | SAVED / LINKED / REJECTED / NONE | 저장함 / 같은 원본이라 처음 건으로 답함 / 최종 거절 / 저장한 것이 없음. API-PAY-15는 앞의 셋, API-PAY-16은 `SAVED`와 `NONE`만 |
 
 - 목록의 `page.size`는 이번 응답에 적용한 상한입니다. 커서는 payment가 발급한 불투명 문자열이고 같은 API와 같은 조회 조건에서만 다시 씁니다. 첫 요청에는 커서를 생략하고, 마지막이면 `page.nextCursor`가 null입니다.
 - 실패 응답은 공통 규격 6장의 형식입니다. 로그인하지 않음(401), 역할이나 소속이 맞지 않음(403)은 Gateway가 먼저 거절합니다(공통 설계 6.3). payment가 일시 장애로 처리하지 못하면 503 `PAY_SERVICE_UNAVAILABLE`로 답하고, 아래 표에는 다시 적지 않습니다.
@@ -174,9 +179,16 @@ Authorization: Bearer <access-token>
 
 ### 2.3 API-PAY-03 내 결제·환불 내역 조회
 
-- GET `/me/payment/payments` · F-PAY-03 내 결제·환불 내역 조회 · D-PAY-08
-- 시민 본인의 결제를 생성 시각의 최신순으로 돌려주고, 결제마다 그 결제의 환불을 함께 담습니다. 환불은 접수 시각과 관계없이 원 결제에 붙습니다.
+- GET `/me/payment/payments` · F-PAY-03 내 결제·환불 내역 조회 · D-PAY-08·23·26·29
+- 시민 본인의 결제를 최신순으로 돌려주고, 결제마다 그 결제의 환불을 함께 담습니다. 환불은 접수 시각과 관계없이 원 결제에 붙습니다.
 - 이용권 이름과 미납 내용은 응답에 없습니다. 앱이 `sourceId`(원 업무 번호)나 `paymentId`로 Billing API-BIL-10(F-BIL-08 결제별 청구 반영 결과 조회)을 불러 `productName`을 받고(발급 전이거나 실패한 구매도 답함), 미납 납부 항목은 `sourceItemId`(미납 번호)로 Billing API-BIL-06(F-BIL-05 내 미납 내역 조회)을 불러 조합합니다([Billing API 명세서](../billing/Billing_API명세서.md) 2.10·2.6). payment는 billing을 부르지 않습니다(D-PAY-23). 지자체 이름은 앱이 가진 지자체 목록에서 `tenantId`로 찾습니다.
+- 지자체가 모두타로 옮겨 오기 전의 기존 서비스 결제도 함께 담습니다(D-PAY-26·29). `sourceType`이 `MIGRATED`이면 기존 서비스 결제이고, 값이 아래처럼 다릅니다.
+  - `productName`에 상품 이름이 있습니다. 앱은 Billing을 부르지 않습니다. 원 업무가 없어 `sourceId`는 null, `items`는 빈 배열입니다.
+  - 카드와 마일리지로 나눈 금액을 알 수 없어 `cardAmount`, `mileageAmount`, `refunds[].cardCancelAmount`, `refunds[].mileageRestoreAmount`가 null입니다. 0원으로 보여 주지 않습니다.
+  - `status`는 늘 `SUCCEEDED`입니다. 환불한 결제면 `refunds`에 한 건이 있고 그 `status`는 `COMPLETED`입니다. 환불 번호와 항목 번호가 없어 `refunds[].refundId`, `refunds[].paymentItemId`는 null입니다.
+  - `createdAt`은 `closedAt`과, `refunds[].acceptedAt`은 `refunds[].completedAt`과 같은 값입니다. `closedAtPrecision`이나 `refunds[].completedAtPrecision`이 `DATE`면 날짜만 보여 줍니다.
+  - 이 `paymentId`로 API-PAY-06을 부르면 404입니다. 목록의 값이 전부입니다.
+- 조회 기간(`from`, `to`)과 순서는 모두타 결제는 `createdAt`, 기존 서비스 결제는 `closedAt`을 씁니다. 두 값의 최신순이고, 같으면 결제 번호의 내림차순입니다. 커서에는 마지막 줄의 이 시각과 결제 번호를 담습니다. 기간을 넣지 않으면 최근 3개월만 답하므로, 그보다 오래된 기존 서비스 결제는 앱이 `from`을 앞당겨야 나옵니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -189,31 +201,36 @@ Authorization: Bearer <access-token>
 |---|---|---|---|---|
 | 200 | data | object[] | N | 결제 목록. 없으면 빈 배열 |
 | 200 | data[].paymentId | string | N | 결제 번호 |
-| 200 | data[].sourceType | string | N | 원 업무 종류 |
-| 200 | data[].sourceId | string | N | 원 업무 번호 |
+| 200 | data[].sourceType | string | N | 원 업무 종류. 기존 서비스 결제는 `MIGRATED` |
+| 200 | data[].sourceId | string | Y | 원 업무 번호. 기존 서비스 결제는 null |
+| 200 | data[].productName | string | Y | 상품 이름. 기존 서비스 결제만. 모두타 결제는 null이고 앱이 Billing에서 받음 |
 | 200 | data[].tenantId | string | N | 지자체 번호 |
 | 200 | data[].amount | integer | N | 결제 금액(원) |
-| 200 | data[].cardAmount | integer | N | 카드 결제액(원) |
-| 200 | data[].mileageAmount | integer | N | 마일리지 사용액(P) |
+| 200 | data[].cardAmount | integer | Y | 카드 결제액(원). 기존 서비스 결제는 null |
+| 200 | data[].mileageAmount | integer | Y | 마일리지 사용액(P). 기존 서비스 결제는 null |
+| 200 | data[].legacyMethod | string | Y | 지자체가 적은 결제 수단. 기존 서비스 결제만 |
+| 200 | data[].methodType | string | Y | 기존 결제 수단의 공통 분류. 기존 서비스 결제만 |
 | 200 | data[].status | string | N | 결제 상태 |
-| 200 | data[].isMock | boolean | N | 모의 거래 표시 |
-| 200 | data[].createdAt | string | N | 결제 생성 시각 |
-| 200 | data[].closedAt | string | Y | 종료 시각. 화면의 결제 일시는 이 값, 없으면 생성 시각 |
-| 200 | data[].items | object[] | N | 결제 항목. 저장한 순서 |
+| 200 | data[].isMock | boolean | N | 모의 거래 표시. 기존 서비스 결제는 false |
+| 200 | data[].createdAt | string | N | 결제 생성 시각. 기존 서비스 결제는 `closedAt`과 같은 값 |
+| 200 | data[].closedAt | string | Y | 종료 시각. 화면의 결제 일시는 이 값, 없으면 생성 시각. 기존 서비스 결제는 결제 시각이고 늘 있음 |
+| 200 | data[].closedAtPrecision | string | Y | `closedAt`의 정밀도. 기존 서비스 결제만 |
+| 200 | data[].items | object[] | N | 결제 항목. 저장한 순서. 기존 서비스 결제는 빈 배열 |
 | 200 | data[].items[].paymentItemId | string | N | 항목 번호 |
 | 200 | data[].items[].itemType | string | N | 항목 종류 |
 | 200 | data[].items[].sourceItemId | string | N | 원 업무 항목 번호 |
 | 200 | data[].items[].amount | integer | N | 항목 금액(원) |
 | 200 | data[].refunds | object[] | N | 이 결제의 환불. 접수 시각 최신순. 없으면 빈 배열 |
-| 200 | data[].refunds[].refundId | string | N | 환불 번호 |
-| 200 | data[].refunds[].paymentItemId | string | N | 환불한 항목 번호 |
+| 200 | data[].refunds[].refundId | string | Y | 환불 번호. 기존 서비스 결제는 null |
+| 200 | data[].refunds[].paymentItemId | string | Y | 환불한 항목 번호. 기존 서비스 결제는 null |
 | 200 | data[].refunds[].amount | integer | N | 환불 금액(원) |
-| 200 | data[].refunds[].cardCancelAmount | integer | N | 카드 취소액(원) |
-| 200 | data[].refunds[].mileageRestoreAmount | integer | N | 마일리지 복구액(P) |
+| 200 | data[].refunds[].cardCancelAmount | integer | Y | 카드 취소액(원). 기존 서비스 결제는 null |
+| 200 | data[].refunds[].mileageRestoreAmount | integer | Y | 마일리지 복구액(P). 기존 서비스 결제는 null |
 | 200 | data[].refunds[].status | string | N | 환불 상태 |
-| 200 | data[].refunds[].isMock | boolean | N | 모의 거래 표시 |
-| 200 | data[].refunds[].acceptedAt | string | N | 접수 시각 |
+| 200 | data[].refunds[].isMock | boolean | N | 모의 거래 표시. 기존 서비스 결제는 false |
+| 200 | data[].refunds[].acceptedAt | string | N | 접수 시각. 기존 서비스 결제는 `completedAt`과 같은 값 |
 | 200 | data[].refunds[].completedAt | string | Y | 완료 시각. 화면의 환불 일시는 이 값, 없으면 접수 시각 |
+| 200 | data[].refunds[].completedAtPrecision | string | Y | `completedAt`의 정밀도. 기존 서비스 결제만 |
 | 200 | page.nextCursor | string | Y | 다음 위치. 더 없으면 null |
 | 200 | page.size | integer | N | 적용한 상한 |
 
@@ -223,7 +240,7 @@ Authorization: Bearer <access-token>
 | 400 | PAY_CURSOR_INVALID | 커서가 이 조회 조건의 것이 아님 | 공통 설계 6.3 |
 
 ```http
-GET /me/payment/payments?from=2026-10-01&to=2026-12-19&size=20 HTTP/1.1
+GET /me/payment/payments?from=2026-04-01&to=2026-12-19&size=20 HTTP/1.1
 Authorization: Bearer <access-token>
 ```
 
@@ -234,14 +251,18 @@ Authorization: Bearer <access-token>
       "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632001",
       "sourceType": "PASS_PURCHASE",
       "sourceId": "0193d4e7-1da0-7fa4-a501-f4c7b1632002",
+      "productName": null,
       "tenantId": "001",
       "amount": 3000,
       "cardAmount": 2100,
       "mileageAmount": 900,
+      "legacyMethod": null,
+      "methodType": null,
       "status": "SUCCEEDED",
       "isMock": true,
       "createdAt": "2026-12-01T10:00:00+09:00",
       "closedAt": "2026-12-01T10:01:12+09:00",
+      "closedAtPrecision": null,
       "items": [
         {
           "paymentItemId": "0193d4e7-1da0-7fa4-a501-f4c7b1632003",
@@ -260,7 +281,40 @@ Authorization: Bearer <access-token>
           "status": "COMPLETED",
           "isMock": true,
           "acceptedAt": "2026-12-05T09:00:00+09:00",
-          "completedAt": "2026-12-05T09:00:03+09:00"
+          "completedAt": "2026-12-05T09:00:03+09:00",
+          "completedAtPrecision": null
+        }
+      ]
+    },
+    {
+      "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632703",
+      "sourceType": "MIGRATED",
+      "sourceId": null,
+      "productName": "정기권 365일(2시간)",
+      "tenantId": "001",
+      "amount": 40000,
+      "cardAmount": null,
+      "mileageAmount": null,
+      "legacyMethod": "CARD",
+      "methodType": "CARD",
+      "status": "SUCCEEDED",
+      "isMock": false,
+      "createdAt": "2026-04-24T02:05:15+09:00",
+      "closedAt": "2026-04-24T02:05:15+09:00",
+      "closedAtPrecision": "SECOND",
+      "items": [],
+      "refunds": [
+        {
+          "refundId": null,
+          "paymentItemId": null,
+          "amount": 10000,
+          "cardCancelAmount": null,
+          "mileageRestoreAmount": null,
+          "status": "COMPLETED",
+          "isMock": false,
+          "acceptedAt": "2026-05-02T00:00:00+09:00",
+          "completedAt": "2026-05-02T00:00:00+09:00",
+          "completedAtPrecision": "DATE"
         }
       ]
     }
@@ -447,6 +501,7 @@ Authorization: Bearer <access-token>
 - 부르는 서비스는 `X-Internal-Service`와 `X-Internal-Token`을 넣습니다(공통 규격 3장). 인증이 없거나 틀리면 401 `PAY_INTERNAL_AUTH_REQUIRED`, 그 API에 허용되지 않은 서비스면 403 `PAY_INTERNAL_FORBIDDEN`으로 거절합니다. 아래 표에는 이 두 오류를 다시 적지 않습니다.
 - payment는 이 요청들 안에서 다른 서비스를 부르지 않습니다. 환불의 카드 취소도 응답한 뒤 별도 작업에서 합니다(부록 B.5).
 - 변경 API(API-PAY-07·08)는 `Idempotency-Key` 헤더를 쓰지 않고 본문의 업무 번호로 중복을 막습니다. 유일 제약 `uq_payment_source`, `uq_refund_reason`이 지키므로 키 보관 기간이 지난 재요청에도 한 건만 남습니다(ERD 5장, 공통 규격 3장 4번의 예외). 같은 번호의 재요청에는 처음 결과가 아니라 **그 건의 현재 상태**를 돌려줍니다. billing은 응답을 잃었거나 결과를 확인할 때 같은 번호와 같은 입력으로 다시 부릅니다(Billing D-BIL-04·24).
+- 기존 서비스 결제 저장(API-PAY-15)은 공통 규격 3.2대로 `Idempotency-Key` 헤더를 받습니다. 값은 본문의 반영 요청 번호와 같아야 합니다. 저장한 건은 바뀌지 않으므로 재요청에는 처음 결과를 답합니다. 지역 서비스가 부르므로 `X-Tenant-ID`도 받습니다.
 - 조회 API(API-PAY-09~14)는 지자체 하나씩 묻습니다. 한 지자체의 응답이 늦거나 실패해도 다른 지자체의 대사는 진행됩니다(D-PAY-15).
 
 <a id="api-pay-07" name="api-pay-07"></a>
@@ -990,6 +1045,216 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 | API-SIM-19 | 200 `result = NOT_FOUND` | 취소 요청 뒤 1분이 지났으면 같은 번호로 API-SIM-17을 다시 요청. 지나지 않았으면 다음 확인 시각에 다시 | R-PAY-03, F-PAY-07 4단계 |
 | 전체 | 무응답(simulator가 15초 뒤 본문 없는 503으로 닫음, Simulator D-SIM-35), 5xx | 상태를 그대로 두고 확인 횟수를 늘려 다음 확인 시각에 다시 | F-PAY-07 E3 |
 
+<a id="api-pay-15" name="api-pay-15"></a>
+
+### 3.10 API-PAY-15 기존 서비스 결제 저장
+
+- POST `/internal/payment/migrated-payments` · F-PAY-10 기존 서비스 결제 저장 · D-PAY-26·27·28·29
+- 부르는 서비스 · 지역 integration. 회원이 모두타 계정에 연결된 뒤 기존 서비스의 결제를 한 건씩 보냅니다. 기존 서비스에서 완료된 결제만 보내고 결제 상태는 보내지 않습니다. payment는 저장만 하고 이벤트를 보내지 않습니다.
+- 멱등 키는 반영 요청 번호입니다(`uq_migpay_request`). 원본(`tenantId`, `sourceSystemId`, `legacyPaymentId`)으로도 중복을 막습니다(`uq_migpay_origin`). 결과는 200 응답의 `outcome`으로 답하고, 위에서부터 처음 맞는 줄을 씁니다. 내용은 반영 요청 번호를 뺀 모든 값입니다(ERD 3.6 `content_hash`).
+
+| 순서 | 경우 | 답 |
+|---|---|---|
+| 1 | 같은 반영 요청 번호가 있고 내용이 같음 | 처음 결과 그대로 `SAVED` |
+| 2 | 같은 반영 요청 번호가 있고 내용이 다름 | 409 `PAY_MIGRATED_PAYMENT_CONFLICT` |
+| 3 | 같은 원본이 있고 내용이 같음 | `LINKED`. 처음 건의 결제 번호, 반영 요청 번호, 저장한 값. 새 번호는 저장하지 않음 |
+| 4 | 같은 원본이 있고 내용이 다름 | 409 `PAY_MIGRATED_PAYMENT_CONFLICT` |
+| 5 | 처음 온 결제인데 결제 시각과 환불 시각 중 늦은 때부터 5년이 지남 | `REJECTED`, `rejectReason = RETENTION_EXPIRED`. 저장하지 않음 |
+| 6 | 처음 온 결제 | 저장하고 `SAVED` |
+
+- 무응답일 때 · integration은 같은 반영 요청 번호와 같은 내용으로 다시 부릅니다. 이미 저장했으면 보관 기간이 지났어도 그 건을 지우기 전까지는 처음 결과를 답합니다. 다시 보내지 않아야 할 때(운영 종료 뒤)는 API-PAY-16으로 확인합니다.
+- 탈퇴가 확정된 회원의 결제가 늦게 와도 저장합니다. payment는 탈퇴 확정을 받지 않습니다(D-PAY-10·28).
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `integration` |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Tenant-ID | string | Y | 호출한 지역의 지자체 번호 | 숫자 3자리 |
+| header | Idempotency-Key | string | Y | 반영 요청 번호 | 본문의 `reflectRequestId`와 같음 |
+| body | reflectRequestId | string | Y | 반영 요청 번호 | integration이 발급, UUIDv7 |
+| body | userId | string | Y | 모두타 회원 번호 | 40자 이하 |
+| body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음 |
+| body | sourceSystemId | string | Y | 기존 시스템 식별값. API-BIL-24의 `sourceSystemId`와 같은 값 | 영문 대문자·숫자·밑줄 1~40자 |
+| body | legacyPaymentId | string | Y | 기존 결제 번호 | 1~80자 |
+| body | sourcePassId | string | N(안) | 기존 이용권 번호 | 1~80자 |
+| body | productName | string | Y | 상품 이름 | 1~100자 |
+| body | amount | integer | Y | 실제로 낸 금액(원) | 1 이상 |
+| body | closedAt | string | Y | 결제 시각 | ISO 8601. `closedAtPrecision`이 `DATE`면 한국 시간 0시 |
+| body | closedAtPrecision | string | Y | 결제 시각의 정밀도 | SECOND 또는 DATE |
+| body | legacyMethod | string | Y | 지자체가 적은 결제 수단 | 1~40자 |
+| body | methodType | string | Y | 기존 결제 수단의 공통 분류 | 영문 대문자·숫자·밑줄 1~20자. 값 목록은 미정(7장) |
+| body | refundCompletedAt | string | 조건부 | 환불 시각 | 환불한 결제만. 아래 두 값과 함께 있거나 함께 없음. 결제 시각보다 빠르지 않음. 둘 중 하나라도 정밀도가 `DATE`면 한국 날짜로 비교하고 같은 날은 받음 |
+| body | refundCompletedAtPrecision | string | 조건부(안) | 환불 시각의 정밀도 | SECOND 또는 DATE. `DATE`면 `refundCompletedAt`은 한국 시간 0시 |
+| body | refundAmount | integer | 조건부 | 환불 금액(원) | 1 이상 `amount` 이하 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.reflectRequestId | string | N | 요청한 반영 요청 번호 |
+| 200 | data.outcome | string | N | `SAVED`, `LINKED`, `REJECTED` |
+| 200 | data.rejectReason | string | Y | 최종 거절 사유. `RETENTION_EXPIRED` 보관 기간이 지남. `REJECTED`만 |
+| 200 | data.paymentId | string | Y | 결제 번호. `LINKED`면 처음 저장한 건의 번호. `REJECTED`면 null |
+| 200 | data.firstReflectRequestId | string | Y | 처음 저장한 건의 반영 요청 번호. `LINKED`만 |
+| 200 | data.saved | object | Y | 저장한 값. `REJECTED`면 null |
+| 200 | data.saved.* | — | — | 요청 본문에서 `reflectRequestId`를 뺀 모든 필드. 받지 않은 값은 null |
+| 200 | data.saved.savedAt | string | N | 저장한 시각 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | PAY_INVALID_INPUT | 필수값이 없거나 형식이 틀림, 정밀도가 `DATE`인데 한국 시간 0시가 아님, 환불의 세 값이 일부만 있음, 환불 금액이 결제 금액보다 큼, 환불 시각이 결제 시각보다 빠름 | F-PAY-10 기본 흐름 1 |
+| 400 | PAY_IDEMPOTENCY_KEY_MISMATCH | `Idempotency-Key`가 없거나 `reflectRequestId`와 다름 | 공통 규격 3.2 |
+| 403 | PAY_TENANT_MISMATCH | `tenantId`가 `X-Tenant-ID`와 다름 | F-PAY-10 E1 |
+| 409 | PAY_MIGRATED_PAYMENT_CONFLICT | 같은 반영 요청 번호이거나 같은 원본인데 내용이 다름. 저장한 건은 바꾸지 않음 | F-PAY-10 E2 |
+| 200 | — | 처음 온 결제인데 보관 기간이 지남. `outcome = REJECTED` | F-PAY-10 E3 |
+
+```http
+POST /internal/payment/migrated-payments HTTP/1.1
+X-Internal-Service: integration
+X-Internal-Token: <internal-token>
+X-Tenant-ID: 001
+Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632701
+Content-Type: application/json
+
+{
+  "reflectRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+  "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632005",
+  "tenantId": "001",
+  "sourceSystemId": "SYS_0001",
+  "legacyPaymentId": "701572",
+  "sourcePassId": "T00001572",
+  "productName": "정기권 365일(2시간)",
+  "amount": 40000,
+  "closedAt": "2026-04-24T02:05:15+09:00",
+  "closedAtPrecision": "SECOND",
+  "legacyMethod": "CARD",
+  "methodType": "CARD",
+  "refundCompletedAt": "2026-05-02T00:00:00+09:00",
+  "refundCompletedAtPrecision": "DATE",
+  "refundAmount": 10000
+}
+```
+
+```json
+{
+  "data": {
+    "reflectRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+    "outcome": "SAVED",
+    "rejectReason": null,
+    "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632703",
+    "firstReflectRequestId": null,
+    "saved": {
+      "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632005",
+      "tenantId": "001",
+      "sourceSystemId": "SYS_0001",
+      "legacyPaymentId": "701572",
+      "sourcePassId": "T00001572",
+      "productName": "정기권 365일(2시간)",
+      "amount": 40000,
+      "closedAt": "2026-04-24T02:05:15+09:00",
+      "closedAtPrecision": "SECOND",
+      "legacyMethod": "CARD",
+      "methodType": "CARD",
+      "refundCompletedAt": "2026-05-02T00:00:00+09:00",
+      "refundCompletedAtPrecision": "DATE",
+      "refundAmount": 10000,
+      "savedAt": "2026-12-19T02:00:00+09:00"
+    }
+  }
+}
+```
+
+같은 원본이 다른 반영 요청 번호(`…2702`)로 오면 `outcome`은 `LINKED`, `paymentId`와 `saved`는 위와 같고 `firstReflectRequestId`는 `…2701`입니다. 보관 기간이 지난 결제의 응답은 아래와 같습니다.
+
+```json
+{
+  "data": {
+    "reflectRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632704",
+    "outcome": "REJECTED",
+    "rejectReason": "RETENTION_EXPIRED",
+    "paymentId": null,
+    "firstReflectRequestId": null,
+    "saved": null
+  }
+}
+```
+
+<a id="api-pay-16" name="api-pay-16"></a>
+
+### 3.11 API-PAY-16 기존 서비스 결제 저장 결과 조회
+
+- POST `/internal/payment/migrated-payments/result-queries` · F-PAY-10 기존 서비스 결제 저장(저장 결과 조회) · D-PAY-27·28
+- 부르는 서비스 · 지역 integration. 보관 기한이 지난 뒤 다시 보내기 전에 먼저 확인할 때(Integration D-ITG-58)와, 운영 종료 뒤 다시 보내지 않고 확인만 할 때 씁니다. 중앙 tenant가 철거 전 확인(Tenant F-TNT-12 정리 확인)에서 부르는 것은 확인이 필요합니다(기능명세서 5.2). 아무것도 저장하지 않고 회원 자료를 받지 않습니다. 번호 목록이 길어 POST로 받습니다.
+- `NONE`은 조회한 때에 이 지자체의 그 번호로 저장된 것이 없다는 뜻입니다. API-PAY-15가 `LINKED`나 `REJECTED`로 답한 번호, 다른 지자체의 번호, 보관 기간이 끝나 지운 건도 `NONE`입니다. `LINKED`로 답을 받은 건은 응답의 `firstReflectRequestId`로 묻습니다. 먼저 보낸 요청이 조회한 뒤에 저장될 수도 있습니다.
+- 무응답일 때 · 같은 조회를 다시 부릅니다. payment에 남는 것이 없습니다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| header | X-Internal-Service | string | Y | 호출자 | `integration`. `tenant`는 확인 필요 |
+| header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
+| header | X-Tenant-ID | string | Y | 확인할 지자체 번호. integration은 자기 지역 | 숫자 3자리 |
+| body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음 |
+| body | reflectRequestIds | string[] | Y | 반영 요청 번호 목록 | 1~100개(안), 중복 없음 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.items | object[] | N | 물어본 번호마다 한 줄. 요청한 순서 |
+| 200 | data.items[].reflectRequestId | string | N | 물어본 반영 요청 번호 |
+| 200 | data.items[].outcome | string | N | `SAVED` 또는 `NONE` |
+| 200 | data.items[].paymentId | string | Y | 결제 번호. `SAVED`만 |
+| 200 | data.items[].saved | object | Y | 저장한 값(API-PAY-15의 `saved`). `SAVED`만 |
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | PAY_INVALID_INPUT | 형식이 틀림, 목록이 비어 있음, 번호가 겹침 | 공통 설계 6.3 |
+| 400 | PAY_TOO_MANY_IDS | 100개(안)를 넘음 | F-PAY-10 제공 범위 |
+| 403 | PAY_TENANT_MISMATCH | `tenantId`가 `X-Tenant-ID`와 다름 | F-PAY-10 E1 |
+
+```http
+POST /internal/payment/migrated-payments/result-queries HTTP/1.1
+X-Internal-Service: integration
+X-Internal-Token: <internal-token>
+X-Tenant-ID: 001
+Content-Type: application/json
+
+{"tenantId":"001","reflectRequestIds":["0193d4e7-1da0-7fa4-a501-f4c7b1632701","0193d4e7-1da0-7fa4-a501-f4c7b1632704"]}
+```
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "reflectRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632701",
+        "outcome": "SAVED",
+        "paymentId": "0193d4e7-1da0-7fa4-a501-f4c7b1632703",
+        "saved": {
+          "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632005",
+          "tenantId": "001",
+          "sourceSystemId": "SYS_0001",
+          "legacyPaymentId": "701572",
+          "sourcePassId": "T00001572",
+          "productName": "정기권 365일(2시간)",
+          "amount": 40000,
+          "closedAt": "2026-04-24T02:05:15+09:00",
+          "closedAtPrecision": "SECOND",
+          "legacyMethod": "CARD",
+          "methodType": "CARD",
+          "refundCompletedAt": "2026-05-02T00:00:00+09:00",
+          "refundCompletedAtPrecision": "DATE",
+          "refundAmount": 10000,
+          "savedAt": "2026-12-19T02:00:00+09:00"
+        }
+      },
+      {
+        "reflectRequestId": "0193d4e7-1da0-7fa4-a501-f4c7b1632704",
+        "outcome": "NONE",
+        "paymentId": null,
+        "saved": null
+      }
+    ]
+  }
+}
+```
+
 ## 4. 보내는 이벤트
 
 공통 규격 4.2의 봉투를 씁니다. 봉투의 `tenantId`는 그 결제의 지자체 번호입니다. 모두 상태 변경과 같은 트랜잭션에서 아웃박스에 넣고(ERD 5장), 재전송은 처음의 `eventId`와 본문을 그대로 씁니다. 필드는 추가만 합니다. 메시지 키는 결제 번호라 한 결제의 종료와 환불 이벤트가 같은 파티션에 들어갑니다(부록 B.2).
@@ -1222,10 +1487,12 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | PAY_MOCK_CARD_REQUIRED | 400 | 결제할 카드를 골라 주세요. | API-PAY-01 · F-PAY-01 입력 | 모의 카드를 넣어 다시 |
 | PAY_PERIOD_INVALID | 400 | 조회 기간을 확인해 주세요. | API-PAY-03·04·05·10~14 · F-PAY-03·04 입력 | 고쳐서 다시 |
 | PAY_CURSOR_INVALID | 400 | 처음부터 다시 조회해 주세요. | API-PAY-03·04·05·12·14 · 공통 설계 6.3 | 커서 없이 첫 페이지부터 |
-| PAY_TOO_MANY_IDS | 400 | 한 번에 조회할 수 있는 건수를 넘었습니다. | API-PAY-09 · F-PAY-08 제공 범위 | 100건(안) 이하로 나눠 다시 |
+| PAY_TOO_MANY_IDS | 400 | 한 번에 조회할 수 있는 건수를 넘었습니다. | API-PAY-09 · F-PAY-08 제공 범위, API-PAY-16 · F-PAY-10 제공 범위 | 100건(안) 이하로 나눠 다시 |
 | PAY_AMOUNT_NOT_POSITIVE | 400 | 결제 금액은 0원보다 커야 합니다. | API-PAY-07 · F-PAY-05 E2 | 하지 않음. 무료 이용권은 billing이 바로 발급 |
-| PAY_INTERNAL_AUTH_REQUIRED | 401 | 내부 인증이 필요합니다. | API-PAY-07~14 · 공통 규격 3장 | 인증 정보 확인 |
-| PAY_INTERNAL_FORBIDDEN | 403 | 이 API를 부를 수 없는 서비스입니다. | API-PAY-07~14 · R-PAY-05 | 하지 않음 |
+| PAY_IDEMPOTENCY_KEY_MISMATCH | 400 | 요청 번호가 맞지 않습니다. | API-PAY-15 · 공통 규격 3.2 | 헤더와 본문의 번호를 맞춰 다시 |
+| PAY_INTERNAL_AUTH_REQUIRED | 401 | 내부 인증이 필요합니다. | API-PAY-07~16 · 공통 규격 3장 | 인증 정보 확인 |
+| PAY_INTERNAL_FORBIDDEN | 403 | 이 API를 부를 수 없는 서비스입니다. | API-PAY-07~16 · R-PAY-05 | 하지 않음 |
+| PAY_TENANT_MISMATCH | 403 | 요청한 지자체가 맞지 않습니다. | API-PAY-15·16 · F-PAY-10 E1 | 하지 않음. 지자체 번호 확인 |
 | PAY_PAYMENT_NOT_FOUND | 404 | 결제를 찾을 수 없습니다. | API-PAY-01 · F-PAY-01 E1, API-PAY-02 · F-PAY-02 E1, API-PAY-06 · F-PAY-08 E1, API-PAY-08 · F-PAY-06 E1 | 번호 확인 |
 | PAY_PAYMENT_ITEM_NOT_FOUND | 404 | 결제 항목을 찾을 수 없습니다. | API-PAY-08 · F-PAY-06 E1 | 하지 않음. 최종 거절 |
 | PAY_PAYMENT_EXPIRED | 409 | 결제 시간이 지났습니다. 처음부터 다시 진행해 주세요. | API-PAY-01 · F-PAY-01 E1 | 하지 않음. billing에서 구매나 미납 결제를 다시 시작 |
@@ -1234,6 +1501,7 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | PAY_PAYMENT_NOT_SUCCEEDED | 409 | 성공한 결제만 환불할 수 있습니다. | API-PAY-08 · F-PAY-06 E1 | 하지 않음. 최종 거절 |
 | PAY_REFUND_EXCEEDS_BALANCE | 409 | 환불할 수 있는 금액을 넘었습니다. | API-PAY-08 · F-PAY-06 E1 | 하지 않음. 최종 거절. 처리 중인 환불이 실패로 확정된 뒤에는 새 환불 사유 번호로 가능 |
 | PAY_REFUND_REASON_CONFLICT | 409 | 이전 환불 요청과 내용이 다릅니다. | API-PAY-08 · F-PAY-06 E1 | 하지 않음. 최종 거절 |
+| PAY_MIGRATED_PAYMENT_CONFLICT | 409 | 이미 저장한 내용과 다릅니다. | API-PAY-15 · F-PAY-10 E2 | 하지 않음. integration이 보류하고 원본을 확인 |
 | PAY_SERVICE_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 전체 · payment의 일시 장애 | 같은 번호·같은 입력으로 다시 |
 
 **정상 응답의 값으로 답하는 예외**
@@ -1248,12 +1516,18 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | `status = FAILED`, `failReason = CANCEL_DECLINED`, `declineReason` | EV-PAY-03, API-PAY-08 재요청 200 | 결제 시뮬레이터가 취소를 거절. 취소 거절 사유를 함께 담음 | F-PAY-06 E2 | billing이 이용권 '환불 중'을 풀거나 차액 환불을 수동 확인 필요로 둠 |
 | `status = PROCESSING` | API-PAY-08 201·200 | 카드 취소 결과를 아직 모름 | F-PAY-06 E3 | EV-PAY-02·03을 기다리거나 같은 환불 사유 번호로 다시 확인 |
 | `isFound = false` | API-PAY-09 200 | payment에 없는 결제 번호 | F-PAY-08 E1 | mileage가 그 보류를 해제 |
+| `outcome = LINKED` | API-PAY-15 200 | 같은 원본을 다른 반영 요청 번호로 이미 저장함 | F-PAY-10 A2 | 처음 건의 결제 번호를 씀. 결과 조회는 `firstReflectRequestId`로 |
+| `outcome = REJECTED`, `rejectReason = RETENTION_EXPIRED` | API-PAY-15 200 | 처음 온 결제인데 보관 기간이 지남 | F-PAY-10 E3 | 다시 보내지 않음. 최종 거절 |
+| `outcome = NONE` | API-PAY-16 200 | 이 지자체의 그 번호로 저장된 것이 없음 | F-PAY-10 제공 범위 | 전송이 허용되는 동안에는 같은 번호와 같은 내용으로 다시 보냄. 운영 종료 뒤에는 늦게 저장될 수 있으므로 미확정으로 인계 |
 
 ## 7. 미정
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| 외부 목록의 기본 20건·최대 100건(안), 대조 목록 1,000건(안), 결제 상태 조회 100건(안) | API-PAY-03·04·05·09·12·14 | 규성 | 부하 측정 뒤 |
+| 외부 목록의 기본 20건·최대 100건(안), 대조 목록 1,000건(안), 결제 상태 조회와 기존 서비스 결제 저장 결과 조회 100건(안) | API-PAY-03·04·05·09·12·14·16 | 규성 | 부하 측정 뒤 |
+| `methodType`의 값 목록. 정해지기 전에는 형식만 확인하고 받은 값을 그대로 저장함 | API-PAY-03·15·16 | 규성, 환우(integration) | 지자체 자료의 결제 수단 목록을 받은 뒤 |
+| `sourcePassId`를 선택값으로 두는 것(안), `refundCompletedAtPrecision`을 더하는 것(안) | API-PAY-15·16 | 규성, 환우(integration) | #427 구현 전 |
+| 철거 전 확인에서 tenant가 저장 결과를 조회할지 | API-PAY-16의 호출자 | 한일(tenant), 환우(integration) | #427 구현 전 |
 
 ## 부록. 기능명세서 대조
 
@@ -1270,10 +1544,12 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | B.4 F-PAY-07 스케줄: 미결 결제·환불 확인 | 1.1 |
 | B.4 F-PAY-08 결제 상태 조회(내부 여러 건·시민 한 건) | API-PAY-09(내부 여러 건), API-PAY-06(시민 한 건) |
 | B.4 F-PAY-09 내부: 거래가 있는 지자체 목록, 월 합계, 월 항목 목록, 하루 환불 합계·목록 | API-PAY-10, 11, 12, 13·14 |
+| B.4 F-PAY-10 내부: 기존 서비스 결제 저장, 저장 결과 조회 | API-PAY-15, 16 |
 | 0.6 보내는 이벤트 EV-PAY-01, EV-PAY-02, EV-PAY-03, EV-COM-01 | 4.1, 4.2, 4.3, 4.4 |
 | 0.6 받는 이벤트 없음 | 5장 |
 | 0.6 묻는 것: mileage 결제 보류, 결제 시뮬레이터 승인, 부분·전체 취소, 거래 조회 | 3.9의 API-MIL-11, API-SIM-16, API-SIM-17, API-SIM-18·19 |
 | 0.6 답하는 것: billing 결제 만들기, billing 환불 접수, mileage 결제 상태, settlement·mileage 대조 자료 | API-PAY-07, 08, 09, 10~14 |
+| 0.6 답하는 것: integration 기존 서비스 결제 저장과 저장 결과 조회, tenant(확인 필요) 저장 결과 조회 | API-PAY-15, 16 |
 
 **기능 카드의 예외 흐름**
 
@@ -1296,3 +1572,6 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | F-PAY-07 E2 | 1.1, EV-COM-01 `PAY_ABNORMAL_CANCELED`, `PAY_ABNORMAL_CANCEL_REJECTED` |
 | F-PAY-07 E3 | 1.1, 3.9 거래 조회의 무응답 처리 |
 | F-PAY-08 E1 | API-PAY-09 200 `isFound = false`, API-PAY-06 PAY_PAYMENT_NOT_FOUND |
+| F-PAY-10 E1 | PAY_TENANT_MISMATCH |
+| F-PAY-10 E2 | PAY_MIGRATED_PAYMENT_CONFLICT |
+| F-PAY-10 E3 | API-PAY-15 200 `outcome = REJECTED`, `rejectReason = RETENTION_EXPIRED` |
