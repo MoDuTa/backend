@@ -71,30 +71,36 @@ public class RecheckRecoveredEarns {
     private final DatabaseTime databaseTime;
     private final StationTargetRejudgePort stationTargetRejudgePort;
 
-    /** 지자체의 적용 이력 불일치 DONE 대여 건을 재판정하고 처리한 대여 건수를 돌려준다. */
-    public int execute(String tenantId) {
+    /** 지자체의 적용 이력 불일치 DONE 대여 건을 재판정하고 처리 건수와 미완료(보류·실패) 여부를 돌려준다. */
+    public RecheckSummary execute(String tenantId) {
         List<String> rentalIds = earnReconcileRepository.findDoneRentalsWithHistoryMismatch(tenantId);
         int processed = 0;
+        boolean hasUnfinished = false;
         for (String rentalId : rentalIds) {
             try {
-                Optional<PostTxExhaustion> exhaustion =
-                        transactionTemplate.execute(status -> recheckOneInTx(tenantId, rentalId));
+                TxOutcome outcome = transactionTemplate.execute(status -> recheckOneInTx(tenantId, rentalId));
                 processed++;
-                if (exhaustion != null) {
-                    exhaustion.ifPresent(this::notifyExhaustedAfterCommit);
+                if (outcome != null) {
+                    if (outcome.deferred()) {
+                        hasUnfinished = true;
+                    }
+                    if (outcome.exhaustion() != null) {
+                        notifyExhaustedAfterCommit(outcome.exhaustion());
+                    }
                 }
             } catch (RuntimeException e) {
+                hasUnfinished = true;
                 log.warn("F-MIL-12 이력 복구 재판정 실패 tenantId={} rentalId={}: {}", tenantId, rentalId, e.getMessage());
             }
         }
-        return processed;
+        return new RecheckSummary(processed, hasUnfinished);
     }
 
-    private Optional<PostTxExhaustion> recheckOneInTx(String tenantId, String rentalId) {
+    private TxOutcome recheckOneInTx(String tenantId, String rentalId) {
         // 잠금 순서 1: rental_earn
         Optional<RentalEarnRow> rowOpt = earnRepository.lockRentalEarn(rentalId);
         if (rowOpt.isEmpty()) {
-            return Optional.empty();
+            return TxOutcome.done(null);
         }
         RentalEarnRow row = rowOpt.get();
         if (!"DONE".equals(row.status())
@@ -104,7 +110,7 @@ public class RecheckRecoveredEarns {
                 || row.returnedAt() == null
                 || row.returnStationId() == null
                 || Duration.between(row.rideStartedAt(), row.returnedAt()).toSeconds() < MIN_RIDE_SECONDS) {
-            return Optional.empty();
+            return TxOutcome.done(null);
         }
 
         // 잠금 순서 2: mileage_account
@@ -141,6 +147,7 @@ public class RecheckRecoveredEarns {
         int totalSupplement = 0;
         int newRentPaid = rentPaidBefore;
         int newReturnPaid = returnPaidBefore;
+        boolean deferred = false;
 
         // 대여 건(RENT) 먼저 재판정
         if (rentStatusOpt.isPresent()) {
@@ -151,7 +158,7 @@ public class RecheckRecoveredEarns {
                 int rejudged = (actualRent.earnAllowed() && targetOpt.isPresent())
                         ? targetOpt.get().aiRentAmount()
                         : 0;
-                int supplement = processSideRecheck(
+                SideRecheckOutcome rentOutcome = processSideRecheck(
                         row,
                         account,
                         EarnSide.RENT,
@@ -168,6 +175,10 @@ public class RecheckRecoveredEarns {
                         remainingBudget,
                         allocationPending,
                         now);
+                if (rentOutcome.deferred()) {
+                    deferred = true;
+                }
+                int supplement = rentOutcome.supplement();
                 if (supplement > 0) {
                     totalSupplement += supplement;
                     newRentPaid += supplement;
@@ -188,7 +199,7 @@ public class RecheckRecoveredEarns {
                 int rejudged = (actualReturn.earnAllowed() && targetOpt.isPresent())
                         ? targetOpt.get().aiReturnAmount()
                         : 0;
-                int supplement = processSideRecheck(
+                SideRecheckOutcome returnOutcome = processSideRecheck(
                         row,
                         account,
                         EarnSide.RETURN,
@@ -205,6 +216,10 @@ public class RecheckRecoveredEarns {
                         remainingBudget,
                         allocationPending,
                         now);
+                if (returnOutcome.deferred()) {
+                    deferred = true;
+                }
+                int supplement = returnOutcome.supplement();
                 if (supplement > 0) {
                     totalSupplement += supplement;
                     newReturnPaid += supplement;
@@ -213,7 +228,7 @@ public class RecheckRecoveredEarns {
         }
 
         if (totalSupplement <= 0) {
-            return Optional.empty();
+            return new TxOutcome(deferred, null);
         }
 
         earnRepository.addEarnedBalance(row.userId(), totalSupplement);
@@ -235,7 +250,7 @@ public class RecheckRecoveredEarns {
             earnRepository.markNotified(rentalId);
         }
 
-        return Optional.ofNullable(postTxExhaustion);
+        return new TxOutcome(deferred, postTxExhaustion);
     }
 
     private boolean shouldCheckSide(
@@ -246,7 +261,7 @@ public class RecheckRecoveredEarns {
         return !earnReconcileRepository.existsRecheck(tenantId, rentalId, side, actualAppliedNo);
     }
 
-    private int processSideRecheck(
+    private SideRecheckOutcome processSideRecheck(
             RentalEarnRow row,
             MileageAccountRow account,
             EarnSide side,
@@ -277,19 +292,19 @@ public class RecheckRecoveredEarns {
                     null,
                     ZERO_REASON_TENANT_STOPPED,
                     now));
-            return 0;
+            return SideRecheckOutcome.none();
         }
 
         // 누락 지급: 당시 운영 상태 오류(TENANT_STOPPED)로 빠진 금액만 보완한다(예산·한도 제외 건 제외, 탈퇴 제외)
         if (rejudgedAmount <= paidBefore
                 || !ZERO_REASON_TENANT_STOPPED.equals(zeroReasonBefore)
                 || account.withdrawn()) {
-            return 0;
+            return SideRecheckOutcome.none();
         }
 
-        // 처리 월 배정 저장 전이면 LIMITED로 영구 종결하지 않고 다음 대조에서 재시도한다
+        // 처리 월 배정 저장 전이면 LIMITED로 영구 종결하지 않고 다음 대조에서 재시도한다(마감 차단)
         if (allocationPending) {
-            return 0;
+            return SideRecheckOutcome.deferredOutcome();
         }
 
         int diff = rejudgedAmount - paidBefore;
@@ -311,7 +326,7 @@ public class RecheckRecoveredEarns {
                     null,
                     null,
                     now));
-            return 0;
+            return SideRecheckOutcome.none();
         }
 
         String entryId = businessNumbers.next();
@@ -328,7 +343,7 @@ public class RecheckRecoveredEarns {
                 null,
                 now));
         if (!inserted) {
-            return 0;
+            return SideRecheckOutcome.none();
         }
 
         earnRepository.insertRecheckEarnLedgerIfAbsent(
@@ -344,7 +359,7 @@ public class RecheckRecoveredEarns {
                 actualStatus.appliedNo());
         earnRepository.applySupplementToRentalEarn(
                 row.rentalId(), side, actualStatus.appliedNo(), rejudgedAmount, paidBefore + supplement);
-        return supplement;
+        return new SideRecheckOutcome(supplement, false);
     }
 
     private boolean isAllocationPendingForTenant(LocalDate currentMonth, String tenantId) {
@@ -370,6 +385,24 @@ public class RecheckRecoveredEarns {
                     exhaustion.tenantId(),
                     exhaustion.targetMonth(),
                     e.getMessage());
+        }
+    }
+
+    public record RecheckSummary(int processedCount, boolean hasUnfinished) {}
+
+    private record SideRecheckOutcome(int supplement, boolean deferred) {
+        static SideRecheckOutcome none() {
+            return new SideRecheckOutcome(0, false);
+        }
+
+        static SideRecheckOutcome deferredOutcome() {
+            return new SideRecheckOutcome(0, true);
+        }
+    }
+
+    private record TxOutcome(boolean deferred, @Nullable PostTxExhaustion exhaustion) {
+        static TxOutcome done(@Nullable PostTxExhaustion exhaustion) {
+            return new TxOutcome(false, exhaustion);
         }
     }
 

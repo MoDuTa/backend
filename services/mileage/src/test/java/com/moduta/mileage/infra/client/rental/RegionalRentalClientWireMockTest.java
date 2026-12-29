@@ -196,5 +196,29 @@ class RegionalRentalClientWireMockTest {
         assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 20), null, 1000)
                         .status())
                 .isEqualTo(FetchStatus.FAILED);
+
+        // HTTP 200 잘못된 JSON은 응답 변환 실패(FAILED)
+        wireMock.stubFor(get(urlPathEqualTo("/internal/rental/daily-rentals"))
+                .withQueryParam("date", equalTo("2026-12-21"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{invalid-json")));
+
+        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 21), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.FAILED);
+
+        // HTTP 200 text/plain은 지원하지 않는 Content-Type(FAILED)
+        wireMock.stubFor(get(urlPathEqualTo("/internal/rental/daily-rentals"))
+                .withQueryParam("date", equalTo("2026-12-22"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "text/plain")
+                        .withBody("plain text error")));
+
+        assertThat(adapter.fetchDailyRentals("001", "FIRST_END", LocalDate.of(2026, 12, 22), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.FAILED);
     }
 }

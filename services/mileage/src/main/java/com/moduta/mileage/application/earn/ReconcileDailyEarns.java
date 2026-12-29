@@ -128,15 +128,19 @@ public class ReconcileDailyEarns {
 
         TenantSnapshotRow snapshot = snapshotRepository.findByTenantId(tenantId).orElse(null);
         boolean historyReady = snapshot != null && !snapshot.historyGap();
+        boolean recheckComplete = false;
 
         // 3단계(적용 이력 복구 대조): 이력이 연속 확보된 상태면 대기 재개 및 DONE 재판정 실행
         if (historyReady) {
+            boolean waitingResumeOk = true;
             try {
                 waitingEarnProcessorPort.processWaitingHistory(tenantId);
             } catch (RuntimeException e) {
+                waitingResumeOk = false;
                 log.warn("F-MIL-12 이력 대기 적립 재개 실패 tenantId={}: {}", tenantId, e.getMessage());
             }
-            recheckRecoveredEarns.execute(tenantId);
+            RecheckRecoveredEarns.RecheckSummary recheckSummary = recheckRecoveredEarns.execute(tenantId);
+            recheckComplete = waitingResumeOk && !recheckSummary.hasUnfinished();
         }
 
         // E2: 실제 무응답 카운트 및 7일 연속 무응답 시 EXCLUDED + EV-COM-01
@@ -145,8 +149,10 @@ public class ReconcileDailyEarns {
             return false;
         }
 
-        // 4단계: 마감 날짜까지 대조 완료 확인 후 CLOSED 전환
-        tryCloseTenant(tenantId, contiguousLastDone, snapshot);
+        // 4단계: 마감 날짜까지 대조 및 이력 복구 재판정 완료 확인 후 CLOSED 전환
+        if (recheckComplete) {
+            tryCloseTenant(tenantId, contiguousLastDone, snapshot);
+        }
         return true;
     }
 
@@ -166,18 +172,22 @@ public class ReconcileDailyEarns {
         // 1) 최초 종료(FIRST_END) 조회 및 누락 채우기
         UsageReconcileResult firstResult = reconcileUsage(tenantId, targetDate, USAGE_FIRST_END, false);
         if (firstResult.unavailable()) {
+            persistPartialProgress(tenantId, targetDate, firstResult, null);
             return DayOutcome.UNAVAILABLE;
         }
         if (firstResult.failed()) {
+            persistPartialProgress(tenantId, targetDate, firstResult, null);
             return DayOutcome.FAILED;
         }
 
         // 2) 정정 재전송(CORRECTED) 조회 및 미처리 정정 채우기
         UsageReconcileResult corrResult = reconcileUsage(tenantId, targetDate, USAGE_CORRECTED, true);
         if (corrResult.unavailable()) {
+            persistPartialProgress(tenantId, targetDate, firstResult, corrResult);
             return DayOutcome.UNAVAILABLE;
         }
         if (corrResult.failed()) {
+            persistPartialProgress(tenantId, targetDate, firstResult, corrResult);
             return DayOutcome.FAILED;
         }
 
@@ -226,6 +236,44 @@ public class ReconcileDailyEarns {
         return DayOutcome.RESPONDED;
     }
 
+    /**
+     * 후속 페이지·후속 usage가 실패하거나 FAILED(4xx·형식 오류) 응답을 받았을 때도
+     * 이미 수신한 응답 사실(no_response_days=0), 마감일, 부분 보완 건수를 보존한다.
+     */
+    private void persistPartialProgress(
+            String tenantId,
+            LocalDate targetDate,
+            UsageReconcileResult firstResult,
+            @Nullable UsageReconcileResult corrResult) {
+        boolean anyResponded = firstResult.responded() || (corrResult != null && corrResult.responded());
+        if (!anyResponded) {
+            return;
+        }
+        LocalDate receivedCloseDate = firstResult.reconClosedDate() != null
+                ? firstResult.reconClosedDate()
+                : (corrResult == null ? null : corrResult.reconClosedDate());
+        int totalFilled = firstResult.filledCount() + (corrResult == null ? 0 : corrResult.filledCount());
+
+        transactionTemplate.executeWithoutResult(status -> {
+            earnReconcileRepository.recordResponseAndCloseDate(tenantId, receivedCloseDate);
+            if (receivedCloseDate != null) {
+                ensureTargetDays(tenantId, receivedCloseDate);
+                earnReconcileRepository.insertDayIfAbsent(tenantId, receivedCloseDate);
+            }
+            if (firstResult.hasCounts() || (corrResult != null && corrResult.hasCounts()) || totalFilled > 0) {
+                earnReconcileRepository.updateDayProgress(
+                        tenantId,
+                        targetDate,
+                        firstResult.hasCounts() ? firstResult.remoteCount() : null,
+                        firstResult.hasCounts() ? firstResult.localCount() : null,
+                        (corrResult != null && corrResult.hasCounts()) ? corrResult.remoteCount() : null,
+                        (corrResult != null && corrResult.hasCounts()) ? corrResult.localCount() : null,
+                        totalFilled,
+                        false);
+            }
+        });
+    }
+
     private UsageReconcileResult reconcileUsage(
             String tenantId, LocalDate targetDate, String usage, boolean correction) {
         FetchResult firstFetch = regionalRentalPort.fetchDailyRentals(tenantId, usage, targetDate, null, PAGE_SIZE);
@@ -247,7 +295,8 @@ public class ReconcileDailyEarns {
         // CORRECTED: 정정이 1건 이상 있으면(최초 종료 건수가 같아도) 목록을 끝까지 받아 확인(F-MIL-12 2단계)
         boolean needScan = correction ? (remoteCount > 0) : (localBefore != remoteCount);
         if (!needScan) {
-            return new UsageReconcileResult(false, false, true, remoteCount, localBefore, 0, reconClosedDate);
+            return new UsageReconcileResult(
+                    true, true, false, false, true, remoteCount, localBefore, 0, reconClosedDate);
         }
 
         boolean paginationComplete = false;
@@ -305,13 +354,15 @@ public class ReconcileDailyEarns {
             FetchResult nextFetch =
                     regionalRentalPort.fetchDailyRentals(tenantId, usage, targetDate, nextCursor, PAGE_SIZE);
             if (!nextFetch.isOk() || nextFetch.page() == null) {
-                // 중간 페이지 실패: 이미 처리된 건은 유지하고 날짜는 PENDING으로 남김(E1)
+                // 중간 페이지 실패: 이미 처리된 건수·마감일을 보존하면서 UNAVAILABLE/FAILED 분류를 호출자에게 전달한다
                 int localAfterPartial = correction
                         ? earnReconcileRepository.countCorrectionByDate(tenantId, targetDate)
                         : earnReconcileRepository.countFirstByDate(tenantId, targetDate);
                 return new UsageReconcileResult(
-                        false,
-                        false,
+                        true,
+                        true,
+                        nextFetch.isUnavailable(),
+                        !nextFetch.isUnavailable(),
                         false,
                         remoteCount,
                         localAfterPartial,
@@ -325,6 +376,8 @@ public class ReconcileDailyEarns {
                 ? earnReconcileRepository.countCorrectionByDate(tenantId, targetDate)
                 : earnReconcileRepository.countFirstByDate(tenantId, targetDate);
         return new UsageReconcileResult(
+                true,
+                true,
                 false,
                 false,
                 paginationComplete,
@@ -416,6 +469,8 @@ public class ReconcileDailyEarns {
     }
 
     private record UsageReconcileResult(
+            boolean responded,
+            boolean hasCounts,
             boolean unavailable,
             boolean failed,
             boolean paginationComplete,
@@ -425,11 +480,11 @@ public class ReconcileDailyEarns {
             @Nullable LocalDate reconClosedDate) {
 
         static UsageReconcileResult unavailableResult() {
-            return new UsageReconcileResult(true, false, false, 0, 0, 0, null);
+            return new UsageReconcileResult(false, false, true, false, false, 0, 0, 0, null);
         }
 
         static UsageReconcileResult failedResult() {
-            return new UsageReconcileResult(false, true, false, 0, 0, 0, null);
+            return new UsageReconcileResult(true, false, false, true, false, 0, 0, 0, null);
         }
     }
 }

@@ -16,6 +16,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.converter.HttpMessageConversionException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.UnknownContentTypeException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -153,13 +155,33 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
             return (status == null || status == HTTP_SERVICE_UNAVAILABLE)
                     ? FetchResult.unavailable()
                     : FetchResult.failed();
-        } catch (HttpMessageConversionException e) {
-            log.warn("API-RNT-41 응답 파싱 실패 tenantId={} usage={} date={}: {}", tenantId, usage, date, e.getMessage());
+        } catch (HttpMessageConversionException | UnknownContentTypeException e) {
+            log.warn(
+                    "API-RNT-41 응답 파싱·콘텐츠 타입 오류 tenantId={} usage={} date={}: {}",
+                    tenantId,
+                    usage,
+                    date,
+                    e.getMessage());
             return FetchResult.failed();
         } catch (RestClientException e) {
+            if (isResponseConversionError(e)) {
+                log.warn("API-RNT-41 응답 변환 실패 tenantId={} usage={} date={}: {}", tenantId, usage, date, e.getMessage());
+                return FetchResult.failed();
+            }
             log.warn("API-RNT-41 무응답·통신 실패 tenantId={} usage={} date={}: {}", tenantId, usage, date, e.getMessage());
             return FetchResult.unavailable();
         }
+    }
+
+    private static boolean isResponseConversionError(Throwable throwable) {
+        Throwable cursor = throwable;
+        while (cursor != null) {
+            if (cursor instanceof HttpMessageConversionException || cursor instanceof JacksonException) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
     }
 
     private static @Nullable String textOrNull(JsonNode node, String field) {
