@@ -1144,7 +1144,7 @@ mileage가 다른 서비스에 주는 번호는 이관 내역 번호와 정정 �
 
 | 테이블 | 사용 여부 | 적용 업무 또는 대체 제약 |
 |---|---|---|
-| `outbox_event` | 사용 | EV-MIL-02(적립, 배정 실패, 소진)와 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. 한 번만 넣는 기준은 적립이 `rental_earn.is_notified`, 배정 실패가 `month_plan`의 `NO_BUDGET` 행 삽입, 소진이 `tenant_month_budget.exhaust_seq`, 운영 경보가 `refund_reconcile`과 `earn_reconcile_tenant`의 상태 전환 |
+| `outbox_event` | 사용 | EV-MIL-02(적립, 배정 실패, 소진)와 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. 한 번만 넣는 기준은 적립이 `rental_earn.is_notified`, 배정 실패가 `month_plan`의 `NO_BUDGET` 행 삽입, 소진이 `tenant_month_budget.exhaust_seq`, 운영 경보가 `refund_reconcile`·`earn_reconcile_tenant`의 상태 전환과 `refund_reconcile.delay_alerted_at` 갱신 |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호와 순번·상태로 중복과 순서를 가림(아래 표) |
 | `idempotency_key` | 사용하지 않음 | 내부 호출은 업무 번호로 막음. 결제 보류는 `pk_payment_hold`(결제 번호 + 요청 차수), 이관 저장은 `pk_migration_request`와 `uq_mig_origin`, 정정은 `pk_migration_adjustment`와 `uq_madj_version`. 잔액 부족 보류처럼 다시 판정할 결과는 업무 테이블의 상태(`HELD`)로 둠(규격 3장 4번, 10장). 관리자의 기준·예산 저장은 읽은 값을 조건에 넣은 갱신으로 겹침을 막음 |
 

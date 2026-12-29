@@ -113,6 +113,8 @@ public class ReconcileDailyRefunds {
         int doneCount = 0;
         for (PendingRefundReconcileRow row : pendingRows) {
             try {
+                // D-MIL-48: 1시간 경과 PENDING 건은 이번 회차가 성공하거나 중간 예외가 나도 경보가 누락되지 않게 먼저 점검한다
+                publishDelayAlertIfDue(row.tenantId(), row.targetDate());
                 if (reconcileOne(row.tenantId(), row.targetDate())) {
                     doneCount++;
                 }
@@ -254,20 +256,30 @@ public class ReconcileDailyRefunds {
         return false;
     }
 
+    private void publishDelayAlertIfDue(String tenantId, LocalDate targetDate) {
+        transactionTemplate.executeWithoutResult(status -> {
+            Instant now = databaseTime.now();
+            publishDelayAlertIfDueInTx(tenantId, targetDate, now);
+        });
+    }
+
     private void scheduleRetry(String tenantId, LocalDate targetDate, int filledDelta) {
         transactionTemplate.executeWithoutResult(status -> {
             Instant now = databaseTime.now();
             repository.scheduleRefundReconcileRetry(tenantId, targetDate, filledDelta, now.plus(RETRY_DELAY));
-            repository
-                    .markRefundReconcileDelayAlertedIfDue(tenantId, targetDate, now.minus(DELAY_ALERT_THRESHOLD), now)
-                    .ifPresent(createdAt -> {
-                        long delayedMinutes = Math.max(
-                                DELAY_ALERT_THRESHOLD.toMinutes(),
-                                Duration.between(createdAt, now).toMinutes());
-                        MileageAlertEvents.publishRefundReconcileDelayed(
-                                outbox, tenantId, targetDate, delayedMinutes, now);
-                    });
+            publishDelayAlertIfDueInTx(tenantId, targetDate, now);
         });
+    }
+
+    private void publishDelayAlertIfDueInTx(String tenantId, LocalDate targetDate, Instant now) {
+        repository
+                .markRefundReconcileDelayAlertedIfDue(tenantId, targetDate, now.minus(DELAY_ALERT_THRESHOLD), now)
+                .ifPresent(createdAt -> {
+                    long delayedMinutes = Math.max(
+                            DELAY_ALERT_THRESHOLD.toMinutes(),
+                            Duration.between(createdAt, now).toMinutes());
+                    MileageAlertEvents.publishRefundReconcileDelayed(outbox, tenantId, targetDate, delayedMinutes, now);
+                });
     }
 
     private static boolean matches(DailyRefundSummary payment, LocalRefundSummary local) {
