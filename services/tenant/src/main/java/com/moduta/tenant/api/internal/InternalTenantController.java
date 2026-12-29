@@ -11,6 +11,7 @@ import com.moduta.tenant.application.tenant.*;
 import com.moduta.tenant.application.tenant.dto.*;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
+import java.time.OffsetDateTime;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 public class InternalTenantController {
     private final ListTenantOptions options;
     private final GetTenantStatus status;
+    private final ListStatusHistory history;
     private final ListTenantInfo info;
     private final InternalTenantApiMapper mapper;
     private final Clock clock;
@@ -66,6 +68,19 @@ public class InternalTenantController {
             @RequestParam(required = false) @Nullable String tenantId, HttpServletRequest request) {
         return ApiResponse.of(mapper.toResponse(info.execute(scope(request, tenantId))));
     }
+    // API-TNT-31 실제 상태 변경 이력 제공
+    @GetMapping("/tenants/{tenantId}/status-histories")
+    @AllowedCallers({STATISTICS, MILEAGE, FIELD_OPS})
+    public ApiResponse<ListStatusHistory.Result> histories(
+            @PathVariable String tenantId,
+            @RequestParam(required = false) @Nullable Long afterAppliedNo,
+            @RequestParam(required = false) @Nullable OffsetDateTime from,
+            @RequestParam(required = false) @Nullable OffsetDateTime to,
+            HttpServletRequest request) {
+        scope(request, tenantId);
+        return ApiResponse.of(history.execute(tenantId, afterAppliedNo, from, to));
+    }
+
     // API-TNT-32 policy용 활성 전체 조회
     @GetMapping("/selectable-tenants")
     @AllowedCallers(POLICY)

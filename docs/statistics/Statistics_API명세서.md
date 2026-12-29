@@ -35,7 +35,7 @@ API-STT-03은 철거 전 확인(Tenant F-TNT-12 정리 확인)이 '마감 날짜
 
 ### 1.2 요청과 응답의 공통 기준
 
-- 외부 API는 Gateway가 로그인과 역할을 확인하고 `X-User-ID`, `X-User-Role`, `X-Session-ID`, `X-Request-ID`를 붙여 넘긴다. statistics는 역할이 중앙 MASTER 또는 중앙 GENERAL인지 다시 확인한다(R-STT-01). 중앙 업무라 `X-Tenant-ID`로 대상을 정하지 않고, 지자체를 고를 때는 쿼리 `tenantId`를 쓴다.
+- 외부 API는 Gateway가 로그인과 역할(중앙 MASTER·중앙 GENERAL, R-STT-01, RT-GWY-33)을 확인하고 `X-User-ID`, `X-User-Role`, `X-Session-ID`, `X-Request-ID`를 붙여 넘긴다. 서비스는 내부 토큰만 검증하고 역할을 다시 확인하지 않는다(Gateway D-GWY-26). 중앙 업무라 `X-Tenant-ID`로 대상을 정하지 않고, 지자체를 고를 때는 쿼리 `tenantId`를 쓴다.
 - 조회할 때 다른 서비스를 부르지 않는다(0.6). 모든 값은 자기 DB의 사전 집계와 사본에서 구한다. Redis를 쓰지 않는다(부록 B.3).
 - 응답에는 지자체별·전국 합계 수치만 담는다. 이용자 번호, 익명 키, 개별 대여 번호는 어떤 응답에도 넣지 않는다(R-STT-02).
 - 날짜는 한국 기준 `YYYY-MM-DD`, 시각은 ISO 8601 한국 시간대다. 건수·대수·인원·일수는 JSON 정수, 증감률(%)은 JSON number다(공통 규격 1장).
@@ -123,9 +123,8 @@ API-STT-03은 철거 전 확인(Tenant F-TNT-12 정리 확인)이 '마감 날짜
 |---|---|---|---|
 | 400 | STT_INVALID_PERIOD | 시작일이 종료일보다 늦음, 최대 1년 초과, 종료일이 오늘(KST)보다 미래 | F-STT-01 E1 |
 | 400 | STT_INVALID_INPUT | 날짜·`unit`·`period`·`tenantId` 형식 오류, `period`와 날짜를 함께 주거나 둘 다 없음 | F-STT-01 입력 · 공통 설계 6.3 |
-| 403 | STT_FORBIDDEN | 역할이 중앙 MASTER·중앙 GENERAL이 아님 | R-STT-01 · 공통 설계 6.3 |
 
-2년 보관 기간 경과와 직전 실적 0건은 오류가 아니라 200의 `null`과 사유 코드로 답한다(F-STT-01 기본 흐름 3).
+로그인 실패(401)와 중앙 역할 위반(403)은 Gateway(RT-GWY-33)가 거절한다. 2년 보관 기간 경과와 직전 실적 0건은 오류가 아니라 200의 `null`과 사유 코드로 답한다(F-STT-01 기본 흐름 3).
 
 **요청 예시**
 
@@ -335,7 +334,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 | [EV-RNT-03 대여 종료](../rental/Rent_API명세서.md#ev-rnt-03) · 토픽 `{tenantId}.rental.ride-ended` | 지역 rental | 봉투의 `tenantId`, `rentalId`, `userId`(받자마자 익명 키로 바꾸고 버림), `startedAt`, `isNoCharge`, `isCorrection`. `bikeNo`, `rentStationId`, `dueAt`, `endedAt`, `returnStationId`, `endReason`, `isLateReturn`은 읽지 않음 | `rentalId` 유일 제약(`pk_reflected_rental`). 일일 대조가 먼저 넣은 번호도 같은 제약에 걸림. `isCorrection`이 참인 것은 버림. 순서와 무관 | F-STT-03 통계 사전 집계 반영 1단계. 누락과 사후 미이용 정정은 F-STT-04 일 1회 실제 기록 대조 · 보정이 API-RNT-40·41·42로 맞춤 |
 | [EV-TNT-01 지자체 생성](../tenant/Tenant_API명세서.md#ev-tnt-01) · 토픽 `central.tenant.created` | tenant | `tenantId`, `tenantName`, `infoChangeNo`, `operationStatus`(`REGISTERED`), `appliedNo`(1), `latestChangeNo`, `appliedAt`. `flags`는 읽지 않음 | `tenantId`(`pk_tenant_snapshot`). 먼저 온 상태·이름을 덮지 않음. 이름은 `infoChangeNo`, 상태는 `appliedNo`·`latestChangeNo`가 사본보다 클 때만 채움 | F-STT-03 통계 사전 집계 반영 2단계. 등록의 첫 적용 이력(`appliedNo`, `appliedAt`)을 이 이벤트로 만듦. 누락은 F-STT-04가 Tenant F-TNT-15(API-TNT-30) 목록으로 찾고 첫 이력은 API-TNT-31로 채움 |
 | [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · 토픽 `central.tenant.status-changed` | tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `previousAppliedNo`, `operationStatus`, `appliedAt`, `reservation.reservationNo`·`targetStatus`·`effectiveAt`, `closedReservationNo`. `flags`, `reservation.flags`, `terminationType`, `endedAt`은 읽지 않음 | 예정 한 건은 `changeNo`가 사본의 `latest_change_no`보다 클 때만 `reservation`으로 통째로 바꿈(null이면 지움). 현재 상태는 `APPLY`이고 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 바꿈. 활성 기간은 `APPLY`일 때만 바꾸고, 활성 기간은 `previousAppliedNo`가 연속 이력 확인 번호와 같을 때만 나아감(D-STT-13) | F-STT-03 통계 사전 집계 반영 3단계. `previousAppliedNo`가 이어지지 않으면 바로 Tenant F-TNT-18(API-TNT-31), 하루 대조는 F-STT-04가 Tenant F-TNT-14·15(API-TNT-29·30)로 |
-| [EV-TNT-03 지자체 이름 등 기본 정보 변경](../tenant/Tenant_API명세서.md#ev-tnt-03) · 토픽 `central.tenant.info-changed` | tenant | `tenantId`, `tenantName`, `infoChangeNo`. `changedFields`, `isCorrection`은 읽지 않음 | `infoChangeNo`가 더 클 때만 반영. `changeNo`와 따로 비교 | F-STT-03 통계 사전 집계 반영 4단계. 누락은 F-STT-04가 Tenant F-TNT-15(API-TNT-30)로 대조 |
+| [EV-TNT-03 지자체 이름 등 기본 정보 변경](../tenant/Tenant_API명세서.md#ev-tnt-03) · 토픽 `central.tenant.info-changed` | tenant | `tenantId`, `tenantName`, `infoChangeNo`. `changedFields`는 읽지 않음 | `infoChangeNo`가 더 클 때만 반영. `changeNo`와 따로 비교 | F-STT-03 통계 사전 집계 반영 4단계. 누락은 F-STT-04가 Tenant F-TNT-15(API-TNT-30)로 대조 |
 
 - 받은 필드를 저장하는 컬럼은 3.2의 '받은 값과 저장하는 컬럼' 표와 같다(API-RNT-41의 항목이 이벤트와 같은 이름이다).
 - 일일 대조가 재구성 중인 지자체·날짜의 EV-RNT-03은 반영하지 않고 실패로 돌려 공통 재시도(공통 규격 4.3의 6번)로 다시 받는다. 따로 저장하지 않는다. 재구성 중 표시는 10분(안) 뒤 만료되고, 만료된 표시는 다음 이벤트가 풀고 그 날짜를 다음 일일 대조 대상으로 남긴다(F-STT-03 E3, D-STT-16).
@@ -349,7 +348,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 |---|---|---|---|---|
 | STT_INVALID_PERIOD | 400 | 조회 기간은 최대 1년, 오늘까지 입력할 수 있습니다. | API-STT-01 F-STT-01 E1 | 기간을 고쳐 다시 |
 | STT_INVALID_INPUT | 400 | 입력 형식이 올바르지 않습니다. | API-STT-01·03 공통 설계 6.3 | 입력을 고쳐 다시 |
-| STT_FORBIDDEN | 403 | 조회 권한이 없습니다. | API-STT-01 R-STT-01, API-STT-03 공통 규격 3장 | 하지 않음 |
+| STT_FORBIDDEN | 403 | 조회 권한이 없습니다. | API-STT-03 공통 규격 3장 | 하지 않음 |
 | STT_TENANT_NOT_FOUND | 404 | 지자체를 찾을 수 없습니다. | API-STT-03 | 번호 확인 |
 
 로그인 실패(401), 경로 권한(403), 요청 한도(429)는 Gateway가 답하고 코드의 원본은 Gateway가 관리한다.

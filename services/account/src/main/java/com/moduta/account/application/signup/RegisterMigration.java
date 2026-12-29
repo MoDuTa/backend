@@ -60,6 +60,10 @@ public class RegisterMigration {
             return new Outcome("HELD", null, null, null, reason, null);
         }
 
+        static Outcome excluded() {
+            return new Outcome("CLOSED", null, null, null, "ORG_EXCLUDED", null);
+        }
+
         static Outcome closed() {
             return new Outcome("CLOSED", null, null, null, "MIGRATION_CLOSED", null);
         }
@@ -71,7 +75,7 @@ public class RegisterMigration {
             String checkId,
             String source,
             String hash,
-            String refHash,
+            @Nullable String refHash,
             String verdict,
             boolean closed,
             @Nullable String phoneKey,
@@ -135,14 +139,28 @@ public class RegisterMigration {
 
     private Input load(String tenant, Command c, Member x) {
         var found = jdbc.sql("""
-            SELECT m.check_id,m.source_id,m.input_hash,m.member_ref_hash,m.result,
+            SELECT c.check_id,s.source_id,coalesce(m.input_hash,''),coalesce(m.member_ref_hash,proof.member_ref_hash),
+                CASE WHEN s.is_closed AND EXISTS (
+                    SELECT FROM migration_request r WHERE r.tenant_id=b.tenant_id AND r.source_id=s.source_id
+                     AND r.close_type IS NOT NULL
+                    UNION ALL SELECT FROM migration_receipt r WHERE r.tenant_id=b.tenant_id AND r.source_id=s.source_id
+                     AND r.close_type IS NOT NULL) THEN 'ORG_EXCLUDED' ELSE m.result END,
                 s.is_closed OR f.ended_at IS NOT NULL OR coalesce(g.retention_until<=clock_timestamp(),false),
                 m.phone_key,m.phone_key_version
             FROM migration_scope b JOIN migration_check c USING(tenant_id,legacy_org_id)
-            JOIN migration_match m USING(tenant_id,check_id) JOIN migration_source s USING(tenant_id,source_id)
+            JOIN migration_source s USING(tenant_id)
             JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
+            LEFT JOIN migration_match m ON m.tenant_id=b.tenant_id AND m.check_id=c.check_id AND m.source_id=s.source_id
+            LEFT JOIN LATERAL (
+                SELECT member_ref_hash FROM migration_receipt r WHERE r.tenant_id=b.tenant_id AND r.source_id=s.source_id
+                  AND r.check_id=c.check_id AND r.migration_id=b.migration_id AND r.close_type IS NOT NULL LIMIT 1
+            ) proof ON s.is_closed
             WHERE b.tenant_id=? AND b.migration_id=? AND b.legacy_org_id=? AND c.status='DONE'
             AND c.snapshot_version=? AND c.service_name=? AND c.closure_ref=?
+            AND (m.source_id IS NOT NULL OR proof.member_ref_hash IS NOT NULL OR
+                 (s.is_closed AND EXISTS (SELECT FROM migration_request old
+                    WHERE old.tenant_id=b.tenant_id AND old.source_id=s.source_id AND old.migration_id=b.migration_id
+                    AND old.close_type IS NOT NULL AND old.check_id IS NULL)))
             AND s.source_system_id=? AND s.legacy_member_key=? AND s.issue_round IS NOT DISTINCT FROM ?
             """)
                 .param(tenant)
@@ -165,8 +183,28 @@ public class RegisterMigration {
                         r.getLong(8)))
                 .optional()
                 .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
-        if (!AccountInputs.digest(x.memberDataRef()).equals(found.refHash()))
+        boolean excluded = "ORG_EXCLUDED".equals(found.verdict());
+        if (!(excluded && found.refHash() == null)
+                && !AccountInputs.digest(x.memberDataRef()).equals(found.refHash()))
             return new Input(x, found, Outcome.held("DATA_REF_MISMATCH"));
+        if (excluded) {
+            boolean changed = jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT FROM migration_request WHERE request_id=:id
+                      AND (tenant_id,migration_id,source_id) IS DISTINCT FROM (:tenant,:migration,:source)
+                    UNION ALL SELECT FROM migration_receipt WHERE request_id=:id
+                      AND (tenant_id,migration_id,source_id,check_id) IS DISTINCT FROM (:tenant,:migration,:source,:check))
+                """)
+                    .param("id", x.accountRequestId())
+                    .param("tenant", tenant)
+                    .param("migration", c.migrationRef())
+                    .param("source", found.source())
+                    .param("check", found.checkId())
+                    .query(Boolean.class)
+                    .single();
+            return new Input(x, found, changed ? Outcome.held("REQUEST_CHANGED") : Outcome.excluded());
+        }
+        if (found.closed()) return new Input(x, found, null);
         if (!"CLEAR".equals(found.verdict()))
             return new Input(
                     x,
@@ -177,7 +215,6 @@ public class RegisterMigration {
                         case "BIRTH_DATE_INVALID" -> Outcome.held("BIRTH_DATE_INVALID");
                         default -> Outcome.held("OWNER_CONFLICT");
                     });
-        if (found.closed()) return new Input(x, found, null);
         var existing = stored(tenant, c, x, found);
         if (existing.isPresent()) {
             // 재연결도 신규 등록과 같은 현재 번호 키 순서로 프로필을 잠근다.
@@ -222,7 +259,7 @@ public class RegisterMigration {
 
     private Optional<Outcome> stored(String tenant, Command c, Member x, Checked checked) {
         return jdbc.sql("""
-            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id
+            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id,close_type
             FROM migration_request q
             WHERE tenant_id=? AND (request_id=? OR (source_id=? AND original_request_id IS NULL
                 -- 미등록 불일치를 정정한 새 판은 직전 보류 대신 새 요청으로 판정한다.
@@ -238,7 +275,8 @@ public class RegisterMigration {
                 .query((r, n) -> {
                     if (!checked.source().equals(r.getString(2))
                             || !c.migrationRef().equals(r.getString(4))) return Outcome.held("REQUEST_CHANGED");
-                    if ("CLOSED".equals(r.getString(5))) return Outcome.closed();
+                    if ("CLOSED".equals(r.getString(5)))
+                        return r.getString(12) == null ? Outcome.closed() : Outcome.excluded();
                     if (!checked.checkId().equals(r.getString(3))
                             || !Objects.equals(x.previousRequestId(), r.getString(9)))
                         return Outcome.held("REQUEST_CHANGED");
@@ -272,7 +310,67 @@ public class RegisterMigration {
                 .optional();
     }
 
+    // 같은 원천의 다른 요청 번호와 일시 보류도 종료에 쓴다. 접수·연결 여부는 migration_request로만 정한다.
     private Outcome register(String tenant, Command command, Input input) {
+        var m = input.member();
+        var match = input.checked();
+        if (input.rejected() != null
+                && ("DATA_REF_MISMATCH".equals(input.rejected().reason())
+                        || "REQUEST_CHANGED".equals(input.rejected().reason())
+                        || "CLOSED".equals(input.rejected().result()))) return input.rejected();
+        jdbc.sql("SAVEPOINT registration_receipt").update();
+        var outcome = apply(tenant, command, input);
+        if ("MIGRATION_CLOSED".equals(outcome.reason()) && excluded(tenant, match.source())) {
+            outcome = Outcome.excluded();
+        } else if (!"CLOSED".equals(outcome.result()) && !"REQUEST_CHANGED".equals(outcome.reason())) {
+            // 일시 보류 또는 중복 응답 직전에 철회가 확정되었으면 닫힌 원천을 다시 기록하지 않는다.
+            var closed = jdbc.sql("""
+                    SELECT is_closed FROM migration_source WHERE tenant_id=? AND source_id=? FOR UPDATE
+                    """)
+                    .params(tenant, match.source())
+                    .query(Boolean.class)
+                    .single();
+            if (closed) {
+                outcome = excluded(tenant, match.source()) ? Outcome.excluded() : Outcome.closed();
+            } else if (!remember(tenant, command, m, match, outcome)) {
+                jdbc.sql("ROLLBACK TO SAVEPOINT registration_receipt").update();
+                outcome = Outcome.held("REQUEST_CHANGED");
+            }
+        }
+        jdbc.sql("RELEASE SAVEPOINT registration_receipt").update();
+        return outcome;
+    }
+
+    private boolean excluded(String tenant, String source) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT FROM migration_receipt WHERE tenant_id=? AND source_id=? AND close_type IS NOT NULL
+                UNION ALL SELECT FROM migration_request WHERE tenant_id=? AND source_id=? AND close_type IS NOT NULL)
+                """)
+                .params(tenant, source, tenant, source)
+                .query(Boolean.class)
+                .single();
+    }
+
+    private boolean remember(String tenant, Command command, Member m, Checked match, Outcome outcome) {
+        return jdbc.sql("""
+                INSERT INTO migration_receipt AS receipt (tenant_id,request_id,migration_id,source_id,check_id,member_ref_hash,first_result,first_reason)
+                SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (
+                    SELECT FROM migration_request WHERE request_id=? AND (tenant_id,migration_id,source_id,check_id)
+                      IS DISTINCT FROM (?,?,?,?))
+                ON CONFLICT (request_id) DO UPDATE SET request_id=excluded.request_id
+                WHERE (receipt.tenant_id,receipt.migration_id,receipt.source_id,receipt.check_id,receipt.member_ref_hash)
+                    =(excluded.tenant_id,excluded.migration_id,excluded.source_id,excluded.check_id,excluded.member_ref_hash)
+                """)
+                        .params(tenant, m.accountRequestId(), command.migrationRef(), match.source(), match.checkId())
+                        .param(match.refHash())
+                        .param(outcome.result())
+                        .param(outcome.reason())
+                        .params(m.accountRequestId(), tenant, command.migrationRef(), match.source(), match.checkId())
+                        .update()
+                == 1;
+    }
+
+    private Outcome apply(String tenant, Command command, Input input) {
         if (input.rejected() != null) return input.rejected();
         var x = input.member();
         var match = input.checked();

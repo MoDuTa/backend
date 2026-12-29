@@ -70,12 +70,12 @@ class TenantTransitions {
     record Reservation(
             long reservationNo, String targetStatus, OffsetDateTime effectiveAt, Map<String, Boolean> flags) {}
 
-    record Applied(
+    record StatusChange(
             String tenantId,
             String changeType,
             long changeNo,
             long appliedNo,
-            long previousAppliedNo,
+            @Nullable Long previousAppliedNo,
             String operationStatus,
             Map<String, Boolean> flags,
             OffsetDateTime appliedAt,
@@ -84,7 +84,7 @@ class TenantTransitions {
             @Nullable Reservation reservation,
             @Nullable Long closedReservationNo) {}
 
-    Applied apply(
+    StatusChange apply(
             Area area,
             @Nullable String request,
             @Nullable String actor,
@@ -132,7 +132,7 @@ class TenantTransitions {
                         GetTenantStatus.appliedFlags(r.getString(2), !preparing)))
                 .optional()
                 .orElse(null);
-        var applied = new Applied(
+        var applied = new StatusChange(
                 id,
                 "APPLY",
                 change,
@@ -145,8 +145,15 @@ class TenantTransitions {
                 null,
                 reservation,
                 null);
-        var event =
-                outbox.add(OutboxEvent.of(new EventType<>("EV-TNT-02", 1, Applied.class), "status-changed", id, applied)
+        publish(applied, now);
+        return applied;
+    }
+
+    void publish(StatusChange applied, Instant now) {
+        String id = applied.tenantId();
+        long change = applied.changeNo();
+        var event = outbox.add(
+                OutboxEvent.of(new EventType<>("EV-TNT-02", 1, StatusChange.class), "status-changed", id, applied)
                         .withTenant(new TenantId(id))
                         .withOccurredAt(now));
         jdbc.sql("""
@@ -156,7 +163,6 @@ class TenantTransitions {
                 .params(id, change, event, Timestamp.from(now.plus(interval)))
                 .update();
         changes.publishEvent(new RefreshTenantStatus.Changed(id));
-        return applied;
     }
 
     record Notice(
