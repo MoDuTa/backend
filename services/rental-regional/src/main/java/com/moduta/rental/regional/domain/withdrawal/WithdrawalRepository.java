@@ -49,13 +49,14 @@ public class WithdrawalRepository {
 
     /** 대여, 요금, 신고 기록은 두고 회원 번호만 지운다. 시도권은 대여 번호로 회원을 다시 이을 수 있어 지운다(D-RNT-206). */
     public void unlink(String userId) {
+        // 시도권을 먼저 지운다. 진행 중인 승인은 시도권을 바꾼 뒤 대여 요청을 넣으므로, 여기서 그 승인을 기다려야 아래에서 새 대여 요청이 보인다
+        jdbc.sql("DELETE FROM rent_ticket WHERE user_id = :userId")
+                .param("userId", userId)
+                .update();
         for (String table : LINKED_TABLES) {
             jdbc.sql("UPDATE " + table + " SET user_id = NULL WHERE user_id = :userId")
                     .param("userId", userId)
                     .update();
         }
-        jdbc.sql("DELETE FROM rent_ticket WHERE user_id = :userId")
-                .param("userId", userId)
-                .update();
     }
 }

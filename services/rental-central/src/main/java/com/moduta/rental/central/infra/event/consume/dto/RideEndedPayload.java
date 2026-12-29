@@ -20,4 +20,5 @@ public class RideEndedPayload {
     private @Nullable OffsetDateTime endedAt;
     private @Nullable String returnStationId;
     private @Nullable EndReason endReason;
+    private @Nullable Boolean isCorrection;
 }

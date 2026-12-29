@@ -22,7 +22,14 @@ public class RideEndedHandler {
 
     @KafkaListener(topics = "#{@regionTopics.of('rental', 'ride-ended')}")
     public void handle(EventEnvelope event) {
-        events.process(event, TYPE, payload -> recordRideEnd.execute(toRide(new PayloadFields(event), payload)));
+        events.process(event, TYPE, payload -> {
+            PayloadFields fields = new PayloadFields(event);
+            EndedRide ride = toRide(fields, payload);
+            // 정정은 최초 종료보다 먼저 와도 내역을 만들지 않는다. 바뀐 내용은 EV-RNT-02가 반영한다(D-RNT-102)
+            if (!fields.require(payload.getIsCorrection(), "isCorrection")) {
+                recordRideEnd.execute(ride);
+            }
+        });
     }
 
     private static EndedRide toRide(PayloadFields fields, RideEndedPayload payload) {

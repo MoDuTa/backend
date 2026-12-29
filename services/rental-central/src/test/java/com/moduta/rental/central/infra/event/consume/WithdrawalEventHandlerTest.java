@@ -104,6 +104,36 @@ class WithdrawalEventHandlerTest {
     }
 
     @Test
+    @DisplayName("EV-ACC-04 그 회원의 자리 해제 이력을 지우고, 요금 기록은 회원 번호만 지우며 막던 요금은 푼다(D-RNT-206)")
+    void unlinksReleasesAndFees() {
+        fixture.addRelease(SEOUL_RIDE, USER);
+        fixture.addRelease(OTHER_USER_RIDE, OTHER_USER);
+        lock(REQUEST, REQUESTED_AT);
+        // 요금 항목이 없어 미뤘던 첫 확정은 탈퇴를 잠근 뒤에도 올 수 있다
+        fixture.addBlockingFee(USER);
+
+        confirmedHandler.handle(confirmed(REQUEST));
+
+        assertThat(fixture.row("SELECT * FROM slot_release")).containsEntry("user_id", OTHER_USER);
+        assertThat(fixture.row("SELECT * FROM rental_fee_state"))
+                .containsEntry("user_id", null)
+                .containsEntry("is_blocking", false)
+                .containsEntry("first_amount", 1000)
+                .doesNotContainEntry("cleared_at", null);
+    }
+
+    @Test
+    @DisplayName("ERD 3.39 회원 번호와 대여 번호가 함께 있는 테이블을 빠짐없이 정리한다. 새 테이블이 생기면 정리 대상에 더해야 한다")
+    void coversEveryLinkedTable() {
+        assertThat(fixture.jdbc().sql("""
+                                SELECT table_name FROM information_schema.columns
+                                WHERE table_schema = current_schema() AND column_name = 'user_id'
+                                  AND table_name NOT IN ('user_slot', 'withdrawal_lock')
+                                """).query(String.class).list())
+                .containsExactlyInAnyOrder("ride_history", "slot_release", "rental_fee_state");
+    }
+
+    @Test
     @DisplayName("EV-ACC-03 확정된 뒤에 온 같은 번호의 취소는 무시한다")
     void ignoresCancelAfterConfirm() {
         lock(REQUEST, REQUESTED_AT);

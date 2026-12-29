@@ -29,6 +29,15 @@ public record CentralFixture(JdbcClient jdbc) {
                 """).param(userId).update();
     }
 
+    /** 대여 종료로 자리를 비운 기록 */
+    public void addRelease(String rentRequestId, String userId) {
+        jdbc.sql("""
+                INSERT INTO slot_release
+                    (rent_request_id, is_reoccupied, user_id, tenant_id, release_reason, was_occupied, released_at)
+                VALUES (:id, false, :userId, left(:id, 3), 'RENTAL_ENDED', true, now())
+                """).param("id", rentRequestId).param("userId", userId).update();
+    }
+
     /** 종료를 받은 이용 내역 */
     public void addRide(String rideId, @Nullable String userId) {
         jdbc.sql("""

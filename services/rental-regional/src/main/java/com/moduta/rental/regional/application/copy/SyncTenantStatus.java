@@ -1,7 +1,13 @@
 package com.moduta.rental.regional.application.copy;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.copy.dto.SyncTenantStatusCommand;
 import com.moduta.rental.regional.application.port.TenantPort;
+import com.moduta.rental.regional.domain.copy.CopyReconcileLogRepository;
+import com.moduta.rental.regional.domain.copy.CopyTarget;
+import com.moduta.rental.regional.domain.copy.ReconcileSchedule;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,13 +24,24 @@ public class SyncTenantStatus {
 
     private final TenantPort tenantPort;
     private final ApplyTenantStatus applyTenantStatus;
+    private final CopyReconcileLogRepository logs;
+    private final ReconcileSchedule schedule;
+    private final DatabaseTime databaseTime;
 
-    /** tenant가 응답하지 않으면 지금 사본을 그대로 둔다. 하루 한 번 대조나 다음 정리 확인이 맞춘다. */
+    /** tenant가 응답하지 않으면 지금 사본을 그대로 두고, 그날의 대조를 다시 열어 {@link ReconcileCopies}가 이어서 하게 한다(E2·E4). */
     public void execute(SyncTenantStatusCommand command) {
         try {
-            applyTenantStatus.execute(tenantPort.getStatus(null));
+            boolean isChanged = applyTenantStatus.execute(tenantPort.getStatus(null));
+            OffsetDateTime now = now();
+            logs.finishIfOpen(schedule.current(CopyTarget.TENANT, now), isChanged ? 1 : 0, now);
         } catch (RuntimeException e) {
             log.warn("정리 확인에 쓸 지자체 상태를 tenant에서 받지 못했습니다: 종료 확정 번호 {}", command.endAppliedNo(), e);
+            OffsetDateTime now = now();
+            logs.reopenIfFinished(schedule.current(CopyTarget.TENANT, now), now);
         }
+    }
+
+    private OffsetDateTime now() {
+        return databaseTime.now().atOffset(ZoneOffset.UTC);
     }
 }

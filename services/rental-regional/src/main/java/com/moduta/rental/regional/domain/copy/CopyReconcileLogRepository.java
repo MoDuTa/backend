@@ -41,6 +41,20 @@ public class CopyReconcileLogRepository {
                 """, slot, now).param("changedCount", changedCount).update();
     }
 
+    /**
+     * 끝난 자리를 다시 연다. 정해진 때가 아닌 대조가 실패했을 때, 정해진 대조와 같은 간격으로 다시 하고 경보하게 한다.
+     *
+     * <p>처음 실패한 시각이 {@code now}가 된다. 아직 끝나지 않은 자리는 그 시각을 지키려고 바꾸지 않는다.
+     */
+    public int reopenIfFinished(ReconcileSlot slot, OffsetDateTime now) {
+        return bind("""
+                UPDATE copy_reconcile_log
+                SET finished_at = NULL, changed_count = NULL, started_at = :now, created_at = :now
+                WHERE target_type = :targetType AND reconcile_date = :reconcileDate AND slot_no = :slotNo
+                  AND finished_at IS NOT NULL
+                """, slot, now).update();
+    }
+
     /** 그 대상의 대조를 한 번이라도 끝냈는지 */
     public boolean hasFinished(CopyTarget target) {
         return jdbc.sql("""

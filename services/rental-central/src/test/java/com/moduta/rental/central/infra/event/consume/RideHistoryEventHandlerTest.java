@@ -114,6 +114,20 @@ class RideHistoryEventHandlerTest {
     }
 
     @Test
+    @DisplayName("F-RNT-34 E1 정정 표시가 있는 대여 종료가 먼저 와도 내역을 만들지 않고, 뒤에 온 최초 종료로 만든다(D-RNT-102)")
+    void ignoresCorrectionBeforeEnd() {
+        endedHandler.handle(ended(RIDE_ENDED.replace("\"isCorrection\":false", "\"isCorrection\":true")));
+        assertThat(fixture.count("ride_history")).isZero();
+
+        endedHandler.handle(ended(THEFT_ENDED));
+        assertThat(fixture.ride(RIDE)).containsEntry("end_reason", "THEFT_CONVERTED");
+
+        // 바뀐 종료 내용은 정정한 요금과 함께 온다
+        feeHandler.handle(fee(FEE_CONFIRMED.replace("\"feeRevision\":1", "\"feeRevision\":2")));
+        assertThat(fixture.ride(RIDE)).containsEntry("end_reason", "RETURNED").containsEntry("fee_revision", 2);
+    }
+
+    @Test
     @DisplayName("F-RNT-34 2단계 더 큰 차수만 요금과 종료 내용을 바꾼다")
     void appliesNewerFeeOnly() {
         endedHandler.handle(ended(THEFT_ENDED));
@@ -216,7 +230,17 @@ class RideHistoryEventHandlerTest {
 
     @ParameterizedTest
     @ValueSource(
-            strings = {"rentalId", "userId", "bikeNo", "rentStationId", "startedAt", "dueAt", "endedAt", "endReason"})
+            strings = {
+                "rentalId",
+                "userId",
+                "bikeNo",
+                "rentStationId",
+                "startedAt",
+                "dueAt",
+                "endedAt",
+                "endReason",
+                "isCorrection"
+            })
     @DisplayName("EV-RNT-03 필수값이 없으면 다시 시도하지 않고 실패 토픽으로 보낸다")
     void rejectsMissingField(String field) {
         assertUnreadable(() -> endedHandler.handle(ended(RIDE_ENDED.replace("\"" + field + "\"", "\"unknown\""))));
