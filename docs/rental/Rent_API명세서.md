@@ -712,11 +712,12 @@ X-Tenant-ID: 001
 
 ### 2.10 API-RNT-10 이용 내역 상세(조회 전환 전)
 
-- GET `/me/rental/rides/{rideId}` · F-RNT-11 이용 내역 조회(3단계) · D-RNT-128·129
+- GET `/me/rental/rides/{rideId}` · F-RNT-11 이용 내역 조회(3단계) · D-RNT-128·129·197
 - 목록(API-RNT-24)의 `detailSource`가 `REGION`인 건의 상세입니다. 조회 전환 뒤에는 Gateway가 지역으로 보내지 않고 API-RNT-25가 답합니다. 응답 필드는 API-RNT-25와 같습니다.
 - Gateway는 `X-Tenant-ID`만 확인해 지역을 고르고 `rideId`의 앞자리를 대조하지 않습니다. `rideId` 앞 3자리가 `X-Tenant-ID`와 같은지와 로그인한 본인의 건인지는 rental이 확인합니다(D-RNT-164).
 - 이관 대여는 이력 번호로 조회하고 다른 대여와 구분하는 표시를 주지 않습니다. 신고와 처리 결과는 없습니다. 결제 상태는 billing, 적립 마일리지는 mileage에서 앱이 따로 가져옵니다.
 - 상세 조회처가 응답하지 않으면(E2) 앱은 목록만 보여 줍니다.
+- 1년이 지난 대여(API-RNT-24와 같은 기준)의 상세는 요금이 있어도 열지 않고 404 `RNT_RIDE_NOT_FOUND`로 답합니다(E3, D-RNT-197).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -745,7 +746,7 @@ X-Tenant-ID: 001
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 403 | RNT_TENANT_MISMATCH | `rideId` 앞 3자리가 `X-Tenant-ID`와 다름 | 1.2, D-RNT-164 |
-| 404 | RNT_RIDE_NOT_FOUND | 본인의 종료된 대여·이관 대여가 아님 | F-RNT-11 3단계(본인 확인) |
+| 404 | RNT_RIDE_NOT_FOUND | 본인의 종료된 대여·이관 대여가 아니거나, 1년이 지난 대여임 | F-RNT-11 3단계(본인 확인), E3 |
 
 ```http
 GET /me/rental/rides/001-0193d4e7-1da0-7fa4-a501-f4c7b1632001 HTTP/1.1
@@ -1496,14 +1497,16 @@ Authorization: Bearer <access-token>
 
 ### 2.24 API-RNT-24 이용 내역 목록
 
-- GET `/me/rental-history/rides` · F-RNT-11 이용 내역 조회(1~2단계) · D-RNT-38·59·128·129
-- 중앙 이용 내역에서 본인의 종료된 대여와 이관 대여를 종료 시각 역순으로 줍니다. 이관 대여를 구분하는 표시는 없습니다. 첫 로그인이 늦어 늦게 저장된 이관 대여도 같은 기간 규칙을 따르고 예외를 두지 않습니다(D-RNT-129). 운영 종료·철거 뒤에도 이 목록은 그대로 보입니다.
-- `detailSource`가 `REGION`이면 상세를 지역 rental(API-RNT-10), `CENTRAL`이면 중앙 rental(API-RNT-25)에 `X-Tenant-ID`로 그 건의 지자체 번호를 넣어 요청합니다. Gateway도 같은 기준(배포 설정의 조회 전환 여부)으로 보냅니다(Gateway D-GWY-16·19).
+- GET `/me/rental-history/rides` · F-RNT-11 이용 내역 조회(1~2단계) · D-RNT-38·59·128·129·197
+- 중앙 이용 내역에서 본인의 종료된 대여와 이관 대여를 종료 시각 역순으로 줍니다. 이관 대여를 구분하는 표시는 없습니다. 첫 로그인이 늦어 늦게 저장된 이관 대여도 같은 조회 기간과 표시 기준을 따르고 예외를 두지 않습니다(D-RNT-129). 운영 종료·철거 뒤에도 이 목록은 그대로 보입니다.
+- 최대 1년은 한 번에 조회하는 길이입니다. `from`과 `to`를 함께 앞으로 옮기면 1년보다 오래된 대여도 조회할 수 있습니다(D-RNT-38). `to`만 옮기면 `from`이 오늘부터 3개월 전으로 정해져 거절될 수 있으므로 두 값을 함께 보냅니다.
+- 1년이 지난 대여는 가장 최근 확정 요금(이관 대여는 기존 서비스의 요금)이 1원 이상인 것만 종료 시각부터 5년까지 줍니다. 종료 날짜(KST)가 오늘의 1년 전보다 앞이면 1년이 지난 대여입니다. `bikeNo`, `rentStationId`, `returnStationId`, `endReason`, `detailSource`는 null입니다. 조회 조건에서 거르므로 빠지는 건은 페이지 크기에 들지 않습니다(D-RNT-197).
+- `detailSource`가 `REGION`이면 상세를 지역 rental(API-RNT-10), `CENTRAL`이면 중앙 rental(API-RNT-25)에 `X-Tenant-ID`로 그 건의 지자체 번호를 넣어 요청합니다. Gateway도 같은 기준(배포 설정의 조회 전환 여부)으로 보냅니다(Gateway D-GWY-16·19). null이면 상세가 없는 건이므로 앱은 상세 버튼을 숨깁니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | query | from | string | N | 기간 시작(종료 날짜, KST) | `YYYY-MM-DD`. 없으면 오늘부터 3개월 전 |
-| query | to | string | N | 기간 끝 | `from` 이상. 기간은 최대 1년 |
+| query | to | string | N | 기간 끝(종료 날짜, KST) | `YYYY-MM-DD`. 없으면 오늘. `from` 이상이고 `from`의 1년 뒤 같은 날짜까지(2025-12-29부터면 2026-12-29까지) |
 | query | cursor | string | N | 다음 위치 | |
 | query | size | integer | N | 페이지 크기 | 1~100, 기본 20(안) |
 
@@ -1511,21 +1514,21 @@ Authorization: Bearer <access-token>
 |---|---|---|---|---|
 | 200 | data[].rideId | string | N | 대여 번호 또는 이력 번호 |
 | 200 | data[].tenantId | string | N | 지자체 번호. 철거 뒤에는 이전 지자체 번호 |
-| 200 | data[].bikeNo | string | N | 자전거 식별번호 |
+| 200 | data[].bikeNo | string | Y | 자전거 식별번호. 1년이 지난 대여는 null |
 | 200 | data[].startedAt | string | N | 시작 시각 |
 | 200 | data[].endedAt | string | N | 종료 시각 |
-| 200 | data[].rentStationId | string | N | 대여 대여소 |
-| 200 | data[].returnStationId | string | Y | 반납 대여소 |
-| 200 | data[].endReason | string | N | 종료 사유 |
-| 200 | data[].feeAmount | integer | Y | 가장 최근 확정 요금(원). 미확정이면 null |
+| 200 | data[].rentStationId | string | Y | 대여 대여소. 1년이 지난 대여는 null |
+| 200 | data[].returnStationId | string | Y | 반납 대여소. 반납이 아니거나 1년이 지난 대여는 null |
+| 200 | data[].endReason | string | Y | 종료 사유. 1년이 지난 대여는 null |
+| 200 | data[].feeAmount | integer | Y | 가장 최근 확정 요금(원). 미확정이면 null. 1년이 지난 대여는 항상 1 이상 |
 | 200 | data[].legacyFeeUnit | string | Y | 이관 대여의 기존 요금 단위 |
-| 200 | data[].detailSource | string | N | 상세 조회처. `REGION` 지역 rental, `CENTRAL` 중앙 rental(조회 전환 뒤) |
+| 200 | data[].detailSource | string | Y | 상세 조회처. `REGION` 지역 rental, `CENTRAL` 중앙 rental(조회 전환 뒤). 1년이 지난 대여는 상세가 없어 null |
 | 200 | page | object | N | `nextCursor`, `size` |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | RNT_PERIOD_TOO_LONG | 기간이 1년을 넘음 | F-RNT-11 E1 |
-| 400 | RNT_INVALID_REQUEST | 날짜 형식 오류 | 입력 검증 |
+| 400 | RNT_PERIOD_TOO_LONG | `to`가 `from`의 1년 뒤 같은 날짜보다 뒤 | F-RNT-11 E1 |
+| 400 | RNT_INVALID_REQUEST | 날짜 형식 오류, `to`가 `from`보다 앞 | 입력 검증 |
 
 ```http
 GET /me/rental-history/rides?from=2026-10-01&to=2026-12-19&size=1 HTTP/1.1
@@ -1553,13 +1556,37 @@ Authorization: Bearer <access-token>
 }
 ```
 
+1년이 지난 대여는 같은 형식에서 아래처럼 옵니다. 2026-12-19에 `from=2025-01-01&to=2025-12-01`로 조회한 예입니다.
+
+```json
+{
+  "data": [
+    {
+      "rideId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632610",
+      "tenantId": "001",
+      "bikeNo": null,
+      "startedAt": "2025-11-02T09:00:00+09:00",
+      "endedAt": "2025-11-02T09:40:00+09:00",
+      "rentStationId": null,
+      "returnStationId": null,
+      "endReason": null,
+      "feeAmount": 1000,
+      "legacyFeeUnit": "KRW",
+      "detailSource": null
+    }
+  ],
+  "page": {"nextCursor": null, "size": 20}
+}
+```
+
 <a id="api-rnt-25" name="api-rnt-25"></a>
 
 ### 2.25 API-RNT-25 이용 내역 상세(조회 전환 후)
 
-- GET `/me/rental-history/rides/{rideId}` · F-RNT-11 이용 내역 조회(3단계) · F-RNT-34 철거 전 상세 보존과 조회 전환, D-RNT-59·128·138·153
+- GET `/me/rental-history/rides/{rideId}` · F-RNT-11 이용 내역 조회(3단계) · F-RNT-34 철거 전 상세 보존과 조회 전환, D-RNT-59·128·138·153·197
 - 조회를 전환한 이전 지자체 번호의 건을 보존본으로 답합니다. `X-Tenant-ID`에는 이전 지자체 번호가 옵니다. 재등록된 같은 번호의 지자체와 합치지 않습니다.
 - 응답은 API-RNT-10과 같고, 철거 뒤 station에 물을 수 없어 대여소 이름 두 항목을 더합니다(D-RNT-162). 보존용 정정 이력과 구분해 가장 최근 확정 요금만 줍니다.
+- 1년이 지난 대여는 API-RNT-10과 같이 404로 답합니다. 보존본은 그대로 두고 관리자 조회(API-RNT-26·27)도 바뀌지 않습니다(D-RNT-197).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1573,7 +1600,7 @@ Authorization: Bearer <access-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 404 | RNT_RIDE_NOT_FOUND | 본인의 건이 아니거나 없음. 탈퇴 확정으로 연결을 끊은 건 포함 | F-RNT-11 3단계(본인 확인) |
+| 404 | RNT_RIDE_NOT_FOUND | 본인의 건이 아니거나 없음. 탈퇴 확정으로 연결을 끊은 건과 1년이 지난 대여 포함 | F-RNT-11 3단계(본인 확인), E3 |
 | 409 | RNT_DETAIL_NOT_SWITCHED | 그 지자체는 아직 조회를 전환하지 않음. Gateway 설정과 중앙의 전환 기록이 어긋난 동안에만 생기는 일시 오류로, 앱은 '잠시 후 다시'로 안내하고 목록(API-RNT-24)을 다시 읽어 `detailSource`대로 요청함(D-RNT-163) | F-RNT-11 E2 |
 
 ```http
@@ -2686,10 +2713,11 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632915
 
 ### 3.17 API-RNT-44 이관 대여 저장
 
-- POST `/internal/rental/migrated-rentals` · F-RNT-35 이관된 과거 대여 저장(과거 대여 저장) · D-RNT-129·130·147·157·158·166
+- POST `/internal/rental/migrated-rentals` · F-RNT-35 이관된 과거 대여 저장(과거 대여 저장) · D-RNT-129·130·147·157·158·166·198
 - 호출: 같은 지역 integration(Integration F-ITG-10 이용권·마일리지 승계와 대여 이력 저장, F-ITG-15 미처리 작업 점검과 자동 복구). 지자체 서비스 개시 뒤 회원 단위로 옵니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 개시 뒤 3년(보관 기한)에 걸쳐 흩어져 옵니다. 보관 기한 전에 첫 로그인을 마친 회원과 처음부터 정상 계정에 연결된 회원 것은 기한 뒤 30일(안) 안에도 올 수 있습니다(Integration D-ITG-50·51·58). 무응답: integration이 같은 반영 요청 번호로 다시 보냄. 철거 전까지 결과를 확인하지 못한 건은 다시 보내지 않고 API-RNT-45로만 대조합니다(D-RNT-149).
 - 판정 순서: ① 호출 권한·지자체·필수값 ② 반영 요청 번호와 원본(지자체 + 기존 기관 식별값 + 기존 대여 번호) 대조. 내용 충돌은 E1 ③ 같은 내용으로 이미 확정된 건은 탈퇴 뒤에도 처음 결과를 돌려주고 EV-RNT-12를 다시 보내지 않음 ④ 확정 결과가 없는 건만 탈퇴 확정 여부를 봄. 탈퇴가 확정됐으면 저장하지 않고 반영 요청 번호와 거절 사유만 남김 ⑤ 자전거와 대여소가 사본에 없으면 보류로 답함(E3) ⑥ 이력 번호를 발급해 저장하고 EV-RNT-12를 보냄.
 - 자전거 이용 상태, 이용자 선점 자리, 대여소별 재고를 바꾸지 않고 EV-RNT-01·02·03을 보내지 않습니다.
+- 어떤 대여를 옮기는지는 F-RNT-35의 이전 범위를 따릅니다. 거르는 일은 이전 단계에서 하고, 이 API는 `endedAt`과 `legacyFee`로 범위를 확인하지 않습니다(D-RNT-198).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3906,7 +3934,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
 | RNT_INVALID_REQUEST | 400 | 입력값을 확인해 주세요 | 모든 API · 입력 검증 | 고친 뒤 |
-| RNT_PERIOD_TOO_LONG | 400 | 조회 기간은 1년까지입니다 | API-RNT-24 · F-RNT-11 E1 | 기간을 줄여서 |
+| RNT_PERIOD_TOO_LONG | 400 | 한 번에 1년까지 조회할 수 있습니다 | API-RNT-24 · F-RNT-11 E1 | 기간을 줄여서 |
 | RNT_TOO_MANY_ITEMS | 400 | 번호는 한 번에 100개(안)까지입니다 | API-RNT-45 · F-RNT-35 저장 결과 조회 | 나눠서 |
 | RNT_DEVICE_RESPONSE_INVALID | 400 | 자전거 응답을 확인하지 못했습니다. 다시 시도해 주세요 | API-RNT-03 · F-RNT-01 E9 / API-RNT-08 · F-RNT-04 E6 | `attemptDeadlineAt` 전이면, 첫 승인과 API-RNT-08은 같은 허가 토큰으로 단말 응답을 다시 받아. 대여를 다시 승인한 것이면 허가 토큰을 다시 받아(API-RNT-02) |
 | RNT_DEVICE_SIGNATURE_INVALID | 401 | 단말 서명이 맞지 않습니다 | API-RNT-11·12 · F-RNT-16 E1 | 안 함. 단말은 주기대로 다시 보냄 |
@@ -3918,7 +3946,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_RENT_REQUEST_NOT_FOUND | 404 | 대여 요청을 찾을 수 없습니다. QR부터 다시 해 주세요 | API-RNT-02·03·21 · 입력 검증 / API-RNT-46 · F-RNT-33 E7 | 안 함 |
 | RNT_RENTAL_NOT_FOUND | 404 | 대여를 찾을 수 없습니다 | API-RNT-07·14 · 입력 검증 | 안 함 |
 | RNT_UNLOCK_REQUEST_NOT_FOUND | 404 | 임시잠금 해제 요청을 찾을 수 없습니다 | API-RNT-08 | 시도권부터 다시(API-RNT-07) |
-| RNT_RIDE_NOT_FOUND | 404 | 이용 내역을 찾을 수 없습니다 | API-RNT-10·25·27 · F-RNT-11 3단계 | 안 함 |
+| RNT_RIDE_NOT_FOUND | 404 | 이용 내역을 찾을 수 없습니다 | API-RNT-10·25·27 · F-RNT-11 3단계 / API-RNT-10·25 · F-RNT-11 E3 | 안 함 |
 | RNT_ANOMALY_NOT_FOUND | 404 | 이상 건을 찾을 수 없습니다 | API-RNT-19·20 | 안 함 |
 | RNT_REPORT_NOT_FOUND | 404 | 신고를 찾을 수 없습니다 | API-RNT-30 | 안 함 |
 | RNT_STATION_NOT_FOUND | 404 | 대여소를 찾을 수 없습니다 | API-RNT-22 | 안 함 |
