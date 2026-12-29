@@ -29,6 +29,10 @@ public enum AccountError implements ErrorCode {
     ACC_CODE_RESEND_LIMITED(429, "아직 다시 인증을 요청할 수 없습니다."),
 
     ACC_ROLE_NOT_ISSUABLE(403, "발급할 수 없는 역할입니다."),
+    ACC_LOOKUP_LIMIT_EXCEEDED(400, "한 번에 조회할 수 있는 수를 넘었습니다."),
+    ACC_USER_LOOKUP_DENIED(403, "이용자 정보를 볼 수 없습니다."),
+    ACC_DRIVER_NOT_FOUND(404, "그 지자체의 배송기사가 아닙니다."),
+    ACC_TENANT_NOT_FOUND(404, "지자체를 찾을 수 없습니다."),
     ACC_ACCOUNT_NOT_FOUND(404, "대상을 찾을 수 없습니다."),
     ACC_ACCOUNT_TERMINATED(409, "운영 종료로 중지된 계정입니다."),
     ACC_BILLING_OPERATOR_REPLACE_DENIED(409, "청구 운영 담당자는 교체할 수 없습니다. 새 계정을 발급해 주세요."),
