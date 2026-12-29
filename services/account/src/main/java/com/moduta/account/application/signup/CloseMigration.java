@@ -266,7 +266,7 @@ public class CloseMigration {
                         rs.getString(1), source.id(), "CLOSED", member.closeReason(), rs.getString(2), time))
                 .list()
                 .forEach(r -> requests.put(r.id(), r));
-        if (purge && owner != null) purgeAccount(owner);
+        if (purge && owner != null) purgeAccount(owner, time);
         return replay(member, Objects.requireNonNull(requests.get(member.accountRequestId())));
     }
 
@@ -295,7 +295,7 @@ public class CloseMigration {
                 .update();
     }
 
-    private void purgeAccount(String owner) {
+    private void purgeAccount(String owner, Instant time) {
         record Owned(String tenant, String source) {}
         var sources = jdbc.sql("""
                 SELECT tenant_id,source_id FROM migration_source WHERE account_id=? AND is_closed
@@ -306,7 +306,6 @@ public class CloseMigration {
                 .list();
         for (var s : sources) eraseSource(s.tenant(), s.source());
         jdbc.sql("DELETE FROM signup_proof WHERE account_id=?").param(owner).update();
-        jdbc.sql("DELETE FROM phone_challenge WHERE account_id=?").param(owner).update();
         var applications = jdbc.sql("""
                 DELETE FROM first_login_application WHERE account_id=? RETURNING signup_request_id,status
                 """)
@@ -322,6 +321,13 @@ public class CloseMigration {
                         new SignupAccounts.Cleanup(owner, application.getKey(), "FIRST_LOGIN", "CLEANUP")));
         }
         jdbc.sql("DELETE FROM citizen_profile WHERE account_id=?").param(owner).update();
+        // 프로필이 사라진 첫 로그인 전 계정만 trg_phone_secret이 한도 전용 기록으로 바꾼다.
+        jdbc.sql("DELETE FROM phone_challenge WHERE account_id=? AND " + ExpireDetachedChallenges.EXPIRED)
+                .params(owner, Timestamp.from(time), Timestamp.from(time))
+                .update();
+        jdbc.sql("UPDATE phone_challenge SET account_id=NULL WHERE account_id=?")
+                .param(owner)
+                .update();
         if (jdbc.sql("DELETE FROM account WHERE account_id=? AND role_code='CITIZEN' AND status='FIRST_LOGIN'")
                         .param(owner)
                         .update()

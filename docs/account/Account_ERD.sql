@@ -266,7 +266,7 @@ CREATE TABLE phone_challenge (
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON phone_challenge FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE phone_challenge IS 'Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36';
-COMMENT ON COLUMN phone_challenge.challenge_id IS '인증 요청 번호 verificationId';
+COMMENT ON COLUMN phone_challenge.challenge_id IS '인증 요청 번호 verificationId. 첫 로그인 전 계정 파기 시 한도 집계용 임의 번호로 교체';
 COMMENT ON COLUMN phone_challenge.phone_key IS '정규화 전화번호 검색값';
 COMMENT ON COLUMN phone_challenge.phone_key_version IS '발급 당시 검색 키 버전. 유효 기간과 한도 대조에 사용';
 COMMENT ON COLUMN phone_challenge.purpose IS '인증 목적(SIGNUP, RESET, FIRST_LOGIN, CHANGE, RECOVERY, FIND_ID)';
@@ -285,11 +285,28 @@ CREATE INDEX ix_phone_challenge_quota ON phone_challenge (phone_key_version,phon
 COMMENT ON INDEX ix_phone_challenge_quota IS '시도 제한';
 
 -- 확정한 인증 근거는 재사용할 수 없다. 앱의 조건부 갱신과 함께 사용한다.
-CREATE FUNCTION guard_phone_secret() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION guard_phone_secret() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 BEGIN
   IF TG_TABLE_NAME='recovery_code' THEN
     IF OLD.code_hash IS NULL OR NEW.code_hash IS NOT NULL OR (NEW.account_id,NEW.code_id) IS DISTINCT FROM (OLD.account_id,OLD.code_id)
     THEN RAISE EXCEPTION 'recovery code is single-use' USING ERRCODE='23514'; END IF;
+  ELSIF OLD.account_id IS NOT NULL AND NEW.account_id IS NULL THEN
+    -- F-ACC-29 A1. 마지막 이관 건과 프로필을 정리한 첫 로그인 전 계정만 한도 기록으로 전환한다.
+    IF NOT EXISTS (SELECT FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN' AND role_code='CITIZEN')
+       OR EXISTS (SELECT FROM citizen_profile WHERE account_id=OLD.account_id)
+       OR EXISTS (SELECT FROM migration_request WHERE account_id=OLD.account_id AND status<>'CLOSED')
+    THEN RAISE EXCEPTION 'invalid challenge detachment' USING ERRCODE='23514'; END IF;
+    -- 사용·무효화 여부와 관계없이 원래 번호 검색값·버전·목적·발급 시각으로만 집계한다.
+    NEW:=OLD;
+    NEW.challenge_id:=gen_random_uuid()::text;
+    NEW.account_id:=NULL;
+    NEW.credential_version:=NULL;
+    NEW.binding_hash:='';
+    NEW.message_cipher:=NULL;
+    NEW.attempt_count:=0;
+    NEW.verified_at:=NULL;
+    NEW.used_at:=NULL;
+    NEW.invalidated_at:=clock_timestamp();
   ELSE
     IF (NEW.challenge_id,NEW.phone_key,NEW.phone_key_version,NEW.purpose,NEW.account_id,NEW.credential_version,NEW.binding_hash,NEW.expires_at)
        IS DISTINCT FROM (OLD.challenge_id,OLD.phone_key,OLD.phone_key_version,OLD.purpose,OLD.account_id,OLD.credential_version,OLD.binding_hash,OLD.expires_at)

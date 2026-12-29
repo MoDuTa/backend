@@ -604,7 +604,7 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36
 
 | 컬럼 | 형식 | NULL | 기본값 | 의미 | 관련 기능 |
 |---|---|---|---|---|---|
-| `challenge_id` PK | varchar(40) | N | 없음 | 인증 요청 번호 verificationId | 01·06·24·30·32·33·36 |
+| `challenge_id` PK | varchar(40) | N | 없음 | 인증 요청 번호 verificationId. 첫 로그인 전 계정 파기 시 한도 집계용 임의 번호로 교체 | 01·06·24·30·32·33·36 |
 | `phone_key` | varchar(64) | N | 없음 | 정규화 전화번호 검색값 | 01·06·24·30·32·33·36 |
 | `phone_key_version` | bigint | N | 없음 | 발급 당시 검색 키 버전. 유효 기간과 한도 대조에 사용 | 01·06·24·30·32·33·36 |
 | `purpose` | varchar(32) | N | 없음 | 인증 목적(SIGNUP, RESET, FIRST_LOGIN, CHANGE, RECOVERY, FIND_ID) | 01·06·24·30·32·33·36 |
@@ -632,6 +632,8 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36
 | INDEX | `ix_phone_challenge_quota` | `(phone_key_version,phone_key,purpose,created_at)` | 시도 제한 | F-ACC-01·06·24·30·32·33·36 |
 
 trg_challenge_epoch는 발급 시 현재 검색 버전만 허용한다. 인증 목적·기한·대상·검색값과 버전·결합값은 발급 후 고정한다. trg_phone_secret은 실패 5회와 만료 뒤 소비, 사용·무효화 후 재사용을 차단하며 확인·무효화 때 본문을 비운다.
+
+F-ACC-29 A1에서 마지막 이관 건과 프로필을 정리한 첫 로그인 전 계정을 파기할 때만 대상 연결을 끊는다. 한도 기간이 지난 행은 삭제한다. 남은 행은 인증 요청 번호를 임의 번호로 바꾸고 계정·자격 버전·본문·시도 및 확인·사용 기록을 지운다. `binding_hash`는 빈 문자열로 바꾸고 무효화해 재사용을 막는다. 번호 검색값·버전·목적·발급 시각으로만 한도를 계산한다. 한국 날짜가 바뀌고 발급 후 60초도 지난 행은 F-ACC-24에서 정리한다.
 
 ### 3.7 signup_proof
 

@@ -8,7 +8,10 @@ import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.idempotency.*;
 import com.moduta.common.testsupport.IntegrationTest;
+import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
@@ -19,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -34,6 +38,9 @@ class CloseMigrationIntegrationTest {
 
     @Autowired
     TransactionTemplate tx;
+
+    @MockitoSpyBean
+    Clock clock;
 
     @MockitoBean
     PrecheckMigration precheck;
@@ -109,6 +116,102 @@ class CloseMigrationIntegrationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("consent");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 10})
+    @DisplayName("F-ACC-29 A1·F-ACC-36 마지막 건 파기 전후로 아이디 찾기 재발급 시각과 한국 날짜별 횟수가 같다")
+    void preserveLookupQuota(int count) {
+        var now = Instant.parse("2026-12-29T03:00:00Z");
+        doReturn(now).when(clock).instant();
+        issueLookup(now.minusSeconds(20), count);
+        issueLookup(now.minusSeconds(86400), 1);
+        assertThat(revoke("001").closeType()).isEqualTo("LINK_CLOSED");
+        var before = lookupQuota(now);
+        assertThat(before)
+                .isEqualTo(new Quota(count, count == 10 ? Instant.parse("2026-12-29T15:00:00Z") : now.plusSeconds(40)));
+        assertThat(revoke("002").closeType()).isEqualTo("ACCOUNT_PURGED");
+        assertThat(lookupQuota(now)).isEqualTo(before);
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM phone_challenge WHERE account_id IS NULL AND credential_version IS NULL
+                  AND binding_hash='' AND message_cipher IS NULL AND invalidated_at IS NOT NULL
+                  AND used_at IS NULL AND verified_at IS NULL AND attempt_count=0
+                  AND challenge_id NOT LIKE 'original-%'
+                """).query(Integer.class).single()).isEqualTo(count);
+        assertThat(jdbc.sql("SELECT count(*) FROM phone_challenge")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(count);
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 A1 한국 자정 전에 발급한 문자는 날짜가 바뀌어도 60초 대기가 끝나기 전까지 남는다")
+    void preserveLookupAcrossMidnight(@Autowired ExpireDetachedChallenges expire) {
+        var now = Instant.parse("2026-12-29T15:00:10Z");
+        doReturn(now).when(clock).instant();
+        issueLookup(now.minusSeconds(20), 1);
+        revoke("001");
+        revoke("002");
+        expire.execute();
+        assertThat(lookupQuota(now)).isEqualTo(new Quota(0, now.plusSeconds(40)));
+        doReturn(now.plusSeconds(40)).when(clock).instant();
+        expire.execute();
+        expire.execute();
+        assertThat(jdbc.sql("SELECT count(*) FROM phone_challenge")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 A1 다른 열린 건이 남으면 인증 대상 분리를 거절한다")
+    void rejectPrematureDetachment() {
+        issueLookup(clock.instant(), 1);
+        revoke("001");
+        assertThatThrownBy(() -> jdbc.sql("UPDATE phone_challenge SET account_id=NULL WHERE account_id='pending'")
+                        .update())
+                .hasStackTraceContaining("invalid challenge detachment");
+        assertThat(jdbc.sql("SELECT message_cipher IS NOT NULL FROM phone_challenge WHERE account_id='pending'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+    }
+
+    private void issueLookup(Instant latest, int count) {
+        jdbc.sql("""
+                INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,account_id,
+                    credential_version,binding_hash,message_cipher,created_at,expires_at,invalidated_at,verified_at,used_at)
+                SELECT 'original-' || issued,repeat('a',64),1,'FIND_ID','pending',0,repeat('b',64),
+                    CASE WHEN i=0 THEN decode('01'||repeat('00',37),'hex') END,issued,issued+interval '5 minutes',
+                    CASE WHEN i>1 THEN issued END,CASE WHEN i=1 THEN issued END,CASE WHEN i=1 THEN issued END
+                FROM (SELECT i,cast(? AS timestamptz) - i * interval '1 minute' AS issued
+                      FROM generate_series(0,?) i) s
+                """).params(Timestamp.from(latest), count - 1).update();
+    }
+
+    private record Quota(int today, Instant next) {}
+
+    private Quota lookupQuota(Instant now) {
+        var zone = ZoneId.of("Asia/Seoul");
+        var today = now.atZone(zone).toLocalDate();
+        var start = today.atStartOfDay(zone).toInstant();
+        var midnight = today.plusDays(1).atStartOfDay(zone).toInstant();
+        return jdbc.sql("""
+                SELECT count(*) FILTER (WHERE created_at>=?),coalesce(max(created_at)+interval '60 seconds',?)
+                FROM phone_challenge WHERE phone_key=repeat('a',64) AND phone_key_version=1 AND purpose='FIND_ID'
+                  AND created_at>=least(cast(? AS timestamptz),cast(? AS timestamptz))
+                """)
+                .params(
+                        Timestamp.from(start),
+                        Timestamp.from(now),
+                        Timestamp.from(start),
+                        Timestamp.from(now.minusSeconds(60)))
+                .query((rs, n) -> {
+                    var next = rs.getTimestamp(2).toInstant();
+                    int total = rs.getInt(1);
+                    return new Quota(total, total >= 10 && midnight.isAfter(next) ? midnight : next);
+                })
+                .single();
     }
 
     @ParameterizedTest
