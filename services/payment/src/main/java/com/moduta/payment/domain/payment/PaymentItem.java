@@ -4,6 +4,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
+import java.util.Objects;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -35,6 +36,12 @@ public class PaymentItem {
 
     private @Nullable Integer cardAmount;
 
+    /** 처리 중과 완료 환불의 카드 취소액 누계(D-PAY-17) */
+    private int refundedCardAmount;
+
+    /** 처리 중과 완료 환불의 마일리지 복구액 누계(D-PAY-17) */
+    private int refundedMileageAmount;
+
     private PaymentItem(
             String paymentItemId, Payment payment, int itemSeq, ItemType itemType, String sourceItemId, int amount) {
         this.paymentItemId = paymentItemId;
@@ -49,6 +56,24 @@ public class PaymentItem {
     public static PaymentItem create(
             String paymentItemId, Payment payment, int itemSeq, ItemType itemType, String sourceItemId, int amount) {
         return new PaymentItem(paymentItemId, payment, itemSeq, itemType, sourceItemId, amount);
+    }
+
+    /** 나눈 뒤의 마일리지 사용액. 성공한 결제의 항목은 늘 나뉘어 있다. */
+    public int getSplitMileage() {
+        return Objects.requireNonNull(mileageAmount);
+    }
+
+    public int getRefundableCard() {
+        return Objects.requireNonNull(cardAmount) - refundedCardAmount;
+    }
+
+    public int getRefundableMileage() {
+        return getSplitMileage() - refundedMileageAmount;
+    }
+
+    /** 환불 가능 잔액. 처리 중인 환불도 뺀다. */
+    public int getRefundableAmount() {
+        return getRefundableCard() + getRefundableMileage();
     }
 
     /** 이 항목의 마일리지 사용액을 정한다. 나머지가 카드 결제액이다. */
