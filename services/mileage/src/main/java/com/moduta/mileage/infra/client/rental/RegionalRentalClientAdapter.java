@@ -149,7 +149,10 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
                     date,
                     e.getStatus(),
                     e.getCode());
-            return e.getStatus() == HTTP_SERVICE_UNAVAILABLE ? FetchResult.unavailable() : FetchResult.failed();
+            Integer status = e.getStatus();
+            return (status == null || status == HTTP_SERVICE_UNAVAILABLE)
+                    ? FetchResult.unavailable()
+                    : FetchResult.failed();
         } catch (HttpMessageConversionException e) {
             log.warn("API-RNT-41 응답 파싱 실패 tenantId={} usage={} date={}: {}", tenantId, usage, date, e.getMessage());
             return FetchResult.failed();
