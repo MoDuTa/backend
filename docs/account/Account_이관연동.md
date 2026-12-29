@@ -45,7 +45,7 @@
 
 **정정 예시** · 마감 명단 `M1`에 등록한 건은 `migrationRef=M1`을 유지한다. 최초 종료 확정본은 `finalId=M2`·`previousId=M1`, 다음 정정은 `finalId=M3`·`previousId=M2`다. `M2`에서 추가 등록한 건은 `migrationRef=M2`다. 기간이 바뀌지 않은 대기·보류 건도 판마다 전달한다.
 
-**가입 대기 재대조** · [API-ACC-62 이관 회원 등록](Account_API명세서.md#api-acc-62)의 `data.members[].firstAcceptedAt`은 최초 가입 대기 접수 시각이다. 아직 `WAITING`이고 이 시각부터 24시간이 지났으면 기존 점검에서 같은 회원 입력과 새 묶음 키로 재확인한다. 시각이 null이면 수신 시각으로 추정하지 않는다. 만료 여부는 실제 개시 시각과 회원별 기간으로 먼저 판단한다.
+**가입 대기 재대조** · [API-ACC-62 이관 회원 등록](Account_API명세서.md#api-acc-62)의 `data.members[].firstAcceptedAt`은 최초 가입 대기 접수 시각이다. 최초 `WAITING` 접수 후 24시간이 지난 미연결 대기 건은 기존 일일 점검에서 재확인한다. 회원별 요청 번호와 내용은 유지하고 새 묶음 키를 쓴다. 여전히 `WAITING`이거나 가입 확정 때 원천 확인 장애로 `HELD / SOURCE_UNAVAILABLE`이 된 건만 다음 대조에서도 확인한다. 시각이 null이면 수신 시각으로 추정하지 않는다. 만료 여부는 실제 개시 시각과 회원별 기간으로 먼저 판단한다.
 
 **1년 만료** · 일일 점검에서 미연결 건을 [API-ACC-93 이관 회원 종료 요청](Account_API명세서.md#api-acc-93)으로 보낸다. 등록 때와 같은 요청 번호와 원천 참조에 `closeReason`을 `RETENTION_EXPIRED`로 지정한다. account가 먼저 닫았어도 최초 `closeType`·`closedAt`을 돌려준다. 대조한 건의 `CLOSED` 확인 후에만 임시 자료를 파기한다. 무응답·보류·거절은 파기하지 않고 재확인한다.
 

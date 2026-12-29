@@ -858,7 +858,7 @@ Content-Type: application/json
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.status | string | N | `PENDING` 처리 중, `CONFIRMED` 확정, `RESTORED` 거절 원복, `NOT_RECEIVED` 접수되지 않음(증표 발급 뒤 24시간 미만, F-ACC-10 E1), `EXPIRED` 확인 기간 경과(F-ACC-10 E3) |
-| 200 | data.rejectCategory | string | Y | 거절 사유 범주. `RESTORED`일 때만. API-ACC-26의 표 |
+| 200 | data.rejectCategory | string | Y | `RESTORED`일 때만 저장된 거절 사유 범주를 그대로 반환한다. 기존 기록의 `REQUEST_IN_PROGRESS`도 포함한다([API-ACC-26](#api-acc-26)) |
 | 200 | data.canResubmit | boolean | N | 같은 증표로 다시 신청할 수 있는지. `NOT_RECEIVED`일 때만 true |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -1372,7 +1372,7 @@ Content-Type: application/json
 
 ### 2.26 API-ACC-26 탈퇴 신청
 
-- POST `/me/account/withdrawals` · F-ACC-09 시민 회원 탈퇴 · S3 탈퇴 잠금 확인 · R-ACC-06·07·13 · D-ACC-33·45
+- POST `/me/account/withdrawals` · F-ACC-09 시민 회원 탈퇴 · S3 탈퇴 잠금 확인 · R-ACC-06·07·13 · D-ACC-25·33·45
 - 1.2에 따라 Gateway가 API-ACC-20·26·86·95를 회원별로 합산한다. 한도 초과(429) 또는 카운터 장애(503) 시 Account에 전달되지 않는다. 비밀번호와 소셜 재인증 모두 신청 시 합산한다. 탈퇴 결과 조회(API-ACC-15)와 증표 발급(API-ACC-76)은 이 한도에서 제외한다.
 - 앱이 신청 전에 [API-ACC-76](#api-acc-76)으로 탈퇴 결과 확인 증표를 받아 저장하고 billing·mileage에서 잔여 자산을 직접 조회해 보여 준다. 자산을 조회하지 못하면 앱이 제출을 보류한다(F-ACC-09 E3, 서버 응답 없음).
 - account는 증표의 무결성과 본인 귀속을 확인한 후 같은 증표의 기존 접수를 먼저 대조한다. 있으면 본인 확인·동의를 다시 보지 않고 그 요청의 상태만 답한다(F-ACC-09 A1). 없을 때만 증표당 한 건을 접수해 탈퇴 요청 번호를 한 번 발급하고 계정을 `WITHDRAWING`으로 바꾼다. 기존 세션은 처리 중 제한 세션이 된다.
@@ -1399,11 +1399,12 @@ Content-Type: application/json
 
 | `rejectCategory` | 뜻 | 근거 | 시민 안내 |
 |---|---|---|---|
-| REQUEST_IN_PROGRESS | 대여 요청 진행 중 | API-RNT-51 `rejectCode` `REQUEST_IN_PROGRESS` | 대여 요청 결과를 확인한 뒤 다시 신청 |
-| RENTAL_IN_PROGRESS | 대여 중 | API-RNT-51 `RENTAL_IN_PROGRESS` | 반납을 완료한 뒤 다시 신청 |
-| FEE_PENDING | 요금 반영 대기 | API-RNT-51 `FEE_PENDING` | 요금 처리가 끝난 뒤 다시 신청 |
+| RENTAL_IN_PROGRESS | 대여 요청 또는 대여 진행 중 | API-RNT-51 `rejectCode` `RENTAL_IN_PROGRESS`(대여 승인 대기와 대여 중 공통, D-RNT-204) | 진행 중인 대여 요청이나 대여가 끝난 뒤 다시 신청해 주세요 |
+| FEE_PENDING | 요금 반영 대기 | API-RNT-51 `rejectCode` `FEE_PENDING` | 요금 처리가 끝난 뒤 다시 신청해 주세요 |
 | PAYMENT_ARREARS | 결제·미납 정리 필요 | API-BIL-23 `blocks[].reason` `ARREARS`, `ORDER_PENDING`, `ARREARS_PAYMENT_CHECKING` | 결제 결과 확인·미납 납부 뒤 다시 신청 |
 | REFUND_IN_PROGRESS | 환불 처리 중 | API-BIL-23 `PASS_REFUND_CHECKING`, `DIFF_REFUND_OPEN` | 환불이 끝난 뒤 다시 신청 |
+
+`REQUEST_IN_PROGRESS`(대여 요청 진행 중)는 기존 기록에만 남겨 둔다. 같은 증표로 기존 접수를 확인하거나 [API-ACC-15](#api-acc-15)로 결과를 조회하면 저장된 값을 그대로 반환하고 “대여 요청 결과를 확인한 뒤 다시 신청해 주세요”로 안내한다. 새 신청과 미확정 건의 재확인에는 위 표를 적용한다.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -4628,9 +4629,9 @@ Content-Type: application/json
 - 회원마다 따로 판정하고, 모든 결과에 이번 계정 요청 번호와 원천 회원 참조를 그대로 돌려준다(발급 차수 생략 여부 포함). integration은 순서에 관계없이 두 값으로 대조한다. 같은 원천 회원·소유자·내용이면 요청 번호가 달라도 처음 결과에 연결한다. 이름·생년월일을 계정에 복사하거나 기존 비밀번호를 받지 않는다.
 - **기간 미수신** · [API-ACC-96 이관 회원 보관 기간 일괄 반영](#api-acc-96)은 이 API의 요청 본문·최초 결과를 바꾸지 않는다. 기간 확인 전 일치 건은 `WAITING`으로 접수하고 PASS 등 기존 보류 사유는 유지한다. 기간 수신 후 저장 자료로 다시 대조한다. 연결 시각이 회원별 만료 시각과 같거나 늦으면 연결하지 않는다. 기간 미수신 건은 기존 등록 번호로 재확인하고 기간을 임의로 정하지 않는다.
 - **신규 등록** · 지자체가 추가되어 검사한 명단을 받을 때마다 원천과 내용을 확인하고 전화번호·이름·생년월일을 `migration_source`에 암호화한다. 신규 계정이나 전화번호 점유를 만들지 않는다. 기간을 수신했고 정상 회원의 인증 번호와 원천에 있는 이름·생년월일이 모두 일치하면 `LINKED`로 연결하고 EV-ACC-11을 남긴다. 보관 기한이 지나거나 종료된 건은 제외한다.
-- **가입 대기** · 같은 번호의 정상 회원이 없거나 가입 중이면 `WAITING`으로 접수한다. 회원 번호는 null이고 재전송 대상이 아니다. 가입 확정 시 지역별 원천을 개별 판정한다. 대기에서 연결되면 EV-ACC-12에 최초 회원 번호를 담는다. 새 묶음 키로 재확인하면 `LINKED`, 회원 번호, 대기 false, 최초 연결 시각을 돌려준다.
+- **가입 대기** · 같은 번호의 정상 회원이 없거나 가입 중이면 `WAITING`으로 접수한다. 회원 번호는 null이다. 접수가 끝났으므로 신규 등록 요청을 재전송하지 않는다. 가입 확정 시 지역별 원천을 개별 판정한다. 대기에서 연결되면 EV-ACC-12에 최초 회원 번호를 담는다. 새 묶음 키로 재확인하면 `LINKED`, 회원 번호, 대기 false, 최초 연결 시각을 돌려준다.
 - **가입 대기 최초 접수 시각** · `firstAcceptedAt`은 해당 원천의 최초 `WAITING` 요청을 account가 저장한 시각이다. 최초 응답에서 `firstRequestId`가 null이어도 해당 시각은 반환한다. 같은 요청의 재시도, 새 묶음 키 재확인, 중복 요청과 기간 정정으로 바꾸지 않는다. 대기 뒤 보류·연결·종료도 최초 대기 근거가 있으면 원래 시각을 반환한다. 처음부터 직접 연결·PASS 보류·미등록 거절 등 가입 대기를 거치지 않았거나 최초 근거를 확인할 수 없으면 null이다. 요청 범위·원천 참조가 불일치하면 노출하지 않는다.
-- integration은 현재 `WAITING`이고 `firstAcceptedAt`부터 24시간 이상 지난 건만 기존 가입 대기 점검에서 재대조한다. 회원별 입력은 유지하고 새 `Idempotency-Key`를 쓴다. `firstLoginCompletedAt`은 연결 완료 시각이고 보관 기한의 기준은 지자체 최초 개시 시각이다. 미확인 시각을 응답 수신 시각으로 채우지 않는다.
+- **가입 대기 재대조** · integration은 최초 `WAITING` 접수 시각(`firstAcceptedAt`)부터 24시간 이상 지난 미연결 대기 건을 [기존 일일 점검](../integration/Integration_API명세서.md#itg-signup-hold)에서 재확인한다. 결과가 `WAITING`이거나 가입 확정 때 원천을 확인하지 못해 `HELD / SOURCE_UNAVAILABLE`이면 가입 대기를 유지하고 다음 대조에서 다시 확인한다. 그 밖의 보류·연결·종료 건은 제외한다. 회원별 `accountRequestId`와 입력 내용은 유지하고 새 `Idempotency-Key`를 쓴다. `firstLoginCompletedAt`은 연결 완료 시각이고 보관 기한의 기준은 지자체 최초 개시 시각이다. 미확인 시각을 응답 수신 시각으로 채우지 않는다.
 - **가입 대기 뒤 불일치** · 가입 확정 또는 일시 장애 복구 후 대조에서 불일치가 확정되면 [EV-ACC-14](#ev-acc-14)를 보낸다. 재확인 응답은 `HELD`와 해당 사유, 최초 접수 번호 `firstRequestId`를 담는다. 회원 번호·대기 여부·완료 시각은 null이다. 미등록 불일치 정정 대상에서 제외한다.
 - **전화번호만 있는 경우** · 가입 순서와 관계없이 `HELD / PASS_REQUIRED`다. 고객센터가 PASS 본인확인과 원천의 권리 확인을 마치고 서명 증빙을 전달하고 기간 수신·기한 내 조건을 충족하면 account가 직접 검증하고 해당 요청과 정상 회원만 연결한다. integration은 [EV-ACC-12](#ev-acc-12)로 연결을 확인한다. API-ACC-62는 증빙을 읽거나 PASS 보류를 해제하지 않는다. 문자 인증이나 이름·생년월일 자가 입력으로도 해제하지 않는다. 확인 전에는 회원 번호·권리 자료·완료 통지를 제공하지 않는다.
 - **대조 실패** · 원천에 있는 이름이나 생년월일이 다르면 각각 `NAME_MISMATCH`·`BIRTH_DATE_MISMATCH`로 해당 건만 보류한다. 이름이 우선이다. 기존 회원에게 대조에 필요한 값이 없으면 `IDENTITY_INCOMPLETE`다. 종전 첫 로그인 전 계정에는 새 건을 덧붙이지 않는다.
@@ -5360,7 +5361,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 
 | 제공 서비스 | 기능 번호와 이름 | 상대 문서 링크 | 쓰는 목적 | 무응답 처리 |
 |---|---|---|---|---|
-| 중앙 rental | F-RNT-27 탈퇴 잠금 | [API-RNT-51](../rental/Rent_API명세서.md#api-rnt-51) | 탈퇴 접수 때 첫 번째 잠금 확인(API-ACC-26, F-ACC-26). `userId`, `withdrawalRequestId`, 접수 시각을 `requestedAt`으로 보냄. `Idempotency-Key`는 billing과 같은 `{회원 번호}:{탈퇴 요청 번호}`. `result = REJECTED`면 `isFinal` 값과 관계없이 이 탈퇴 요청을 거절로 끝내고 `rejectCode`를 사유 범주로 옮김. `ALREADY_RELEASED`는 이미 원복한 요청의 늦은 호출이라 시민에게 보이지 않음 | 탈퇴 처리 중 유지(S3 E2). F-ACC-26이 같은 탈퇴 요청 번호로 다시 확인 |
+| 중앙 rental | F-RNT-27 탈퇴 잠금 | [API-RNT-51](../rental/Rent_API명세서.md#api-rnt-51) | 탈퇴 접수 때 첫 번째 잠금 확인(API-ACC-26, F-ACC-26). `userId`, `withdrawalRequestId`, 접수 시각을 `requestedAt`으로 보냄. `Idempotency-Key`는 billing과 같은 `{회원 번호}:{탈퇴 요청 번호}`. `result = REJECTED`면 `isFinal` 값과 관계없이 이 탈퇴 요청을 거절로 끝내고 `RENTAL_IN_PROGRESS`와 `FEE_PENDING`을 각각 [API-ACC-26](#api-acc-26)의 같은 이름의 사유로 기록함. `ALREADY_RELEASED`는 이미 원복한 요청의 늦은 호출이라 시민에게 보이지 않음 | 탈퇴 처리 중 유지(S3 E2). F-ACC-26이 같은 탈퇴 요청 번호로 다시 확인 |
 | billing | F-BIL-13 회원 탈퇴 전 청구 확인 | [API-BIL-23](../billing/Billing_API명세서.md#api-bil-23) | rental이 잠근 뒤 두 번째 잠금 확인. `userId`, `withdrawalRequestId`, 접수 시각을 `acceptedAt`으로 보냄. `Idempotency-Key`는 `{회원 번호}:{탈퇴 요청 번호}`. `LOCKED`면 확정, `BLOCKED`면 `blocks[].reason`을 사유 범주로 옮겨 원복. `NOT_LOCKED`(취소·확정·교체된 요청)는 account 원본과 다르면 미확정으로 두고 수동 확인 대상(안) | billing이 잠갔을 수 있으므로 같은 번호로 다시 확인. 원복하면 EV-ACC-03으로 해제 |
 | 지역 field-ops | F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 | [API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35) | 기사 중지 전 잠금 확인(API-ACC-40, F-ACC-25). 경로의 `driverId`, `X-Tenant-ID`, `stopRequestId`, `requestType = LOCK_CHECK`. `LOCKED`면 확정, `REJECTED`면 원복하고 응답의 `rejectCode`(`ON_DUTY`·`LOADED`·`OTHER_LOCK`)를 그대로 `rejectReason`에 옮김(`loadCount`는 `LOADED`일 때만 함께 저장하고 `activeSessionCount`로 사유를 유도하지 않음), `RELEASED`는 이미 재개로 풀린 요청이라 결과를 바꾸지 않음. 404 `FOP_DRIVER_NOT_FOUND`·409 `FOP_STOP_REQUEST_CONFLICT`는 미확정으로 두고 수동 확인 대상 | 중지 처리 중 유지, 승인된 잠금을 풀지 않음(S5 E1). F-ACC-25가 같은 중지 요청 번호로 다시 확인 |
 | policy | F-POL-09 가입 필수 동의 기록 | [API-POL-16](../policy/Policy_API명세서.md#api-pol-16) `POST /internal/policy/signup-consents` | 신규 가입 확정(API-ACC-04, 첫 로그인 전환은 제외), 이관 첫 로그인 동의(API-ACC-18), F-ACC-24의 미확정 결과 재확인. 본문은 policy의 이름으로 보냄: `flowType`, `flowId`, `presentationId`, `signupRequestId`, `accountId`(account의 회원 번호 `userId`), `choices[]{versionId,itemCode,isAgreed}`. `Idempotency-Key` 없음(`signupRequestId` 유일). 200 `status = RECORDED`면 승인. 409 `POL_PRESENTATION_EXPIRED`·`POL_PRESENTATION_MISMATCH`·`POL_REQUIRED_NOT_AGREED`는 최종 거절(`ACC_CONSENT_REJECTED`, EV-ACC-01 발행), `POL_CONSENT_INPUT_CONFLICT`는 `ACC_CONSENT_INPUT_CONFLICT`. `POL_CONSENT_CLEARED`(이미 정리한 신청)와 `POL_MEMBER_WITHDRAWN`(탈퇴 확정 회원)은 그 신청을 끝내고 `ACC_CONSENT_REJECTED`로 답하며 EV-ACC-01은 다시 보내지 않음 | 3초. 무응답과 503 `POL_CONSENT_UNCONFIRMED`는 승인·거절을 추정하지 않고 가입 처리 중 유지. 같은 본문으로 다시 확인(S1 E1) |
