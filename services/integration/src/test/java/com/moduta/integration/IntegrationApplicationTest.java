@@ -826,7 +826,12 @@ class IntegrationApplicationTest {
         assertThat(jdbc.sql("select status from asset_submission where read_failures=11 and next_attempt_at is null")
                         .query(String.class)
                         .single())
-                .isEqualTo("HELD");
+                .isEqualTo("INVALID");
+        assertThat(jdbc.sql("select error_class from exception_case where target_ref=?")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ITG_FILE_READ_FAILED");
         validator.execute(
                 id,
                 (r, l) -> {

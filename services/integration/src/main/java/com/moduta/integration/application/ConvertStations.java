@@ -31,11 +31,10 @@ public class ConvertStations {
 
     @Transactional
     public Result execute(Source src, List<PublicStations.Input> inputs, Set<String> approved) {
-        if (db.sql(
-                        "select singleton_id from tenant_state where singleton_id=1 and status in ('READY','ACTIVE') and decision_flags->>'isAssetRegistrationAllowed'='true' and not coalesce(scheduled_status in ('PAUSED','ENDED') and scheduled_at<=now(),false) for share")
-                .query(Integer.class)
+        permission.lock(db.sql("select change_no from tenant_state where singleton_id=1 for update")
+                .query(Long.class)
                 .optional()
-                .isEmpty()) throw new IllegalStateException("지자체 등록 허용 확인 필요");
+                .orElseThrow(() -> new IllegalStateException("지자체 등록 허용 확인 필요")));
         if (inputs.isEmpty() || src.reference.isBlank() || src.regionRef.isBlank())
             throw new IllegalArgumentException("원본 확인");
         String system = db.sql("""

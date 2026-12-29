@@ -115,11 +115,27 @@ public class ValidateAssets {
 
     private void failed(String id, OffsetDateTime lease, boolean read) {
         String column = read ? "read_failures" : "save_failures";
-        db.sql("""
+        tx.executeWithoutResult(t -> {
+            boolean exhausted = db.sql("""
  update asset_submission set cnt=cnt+1,
- status=case when cnt>=10 then 'HELD' else 'VALIDATING' end,
+ status=case when cnt>=10 then 'INVALID' else 'VALIDATING' end,
  next_attempt_at=case when cnt<10 then clock_timestamp()+case cnt when 0 then interval '1 second' when 1 then interval '5 seconds' when 2 then interval '30 seconds' else interval '5 minutes' end end
  where submission_id=? and next_attempt_at=? and status='VALIDATING'
- """.replace("cnt", column)).params(id, lease).update();
+  returning status='INVALID'
+ """.replace("cnt", column))
+                    .params(id, lease)
+                    .query(Boolean.class)
+                    .optional()
+                    .orElse(false);
+            if (exhausted)
+                db.sql(
+                                "insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,action_status,required_evidence,is_correction,opened_at) values(?,'SUBMISSION',?,'VALIDATION',?,?,'NEEDED','SERVICE_RECORD',false,now()) on conflict do nothing")
+                        .params(
+                                numbers.nextUuid().toString(),
+                                id,
+                                column,
+                                read ? "ITG_FILE_READ_FAILED" : "ITG_VALIDATION_WRITE_UNKNOWN")
+                        .update();
+        });
     }
 }

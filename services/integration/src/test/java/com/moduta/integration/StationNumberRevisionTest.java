@@ -137,11 +137,14 @@ class StationNumberRevisionTest {
         assertThatThrownBy(() -> convert.execute(source, rows, java.util.Set.of()))
                 .isInstanceOf(IllegalStateException.class);
         db.sql(
-                        "insert into tenant_state(status,decision_flags,applied_no,applied_at,change_no,checked_at) values('READY',jsonb_build_object('isAssetRegistrationAllowed',true),1,now(),1,now())")
+                        "insert into tenant_state(status,decision_flags,applied_no,applied_at,change_no,checked_at) values('PAUSED',jsonb_build_object('isAssetRegistrationAllowed',true),1,now(),1,now())")
                 .update();
         var result = convert.execute(source, rows, java.util.Set.of());
         assertThat(result.status()).isEqualTo("NO_NEW");
         db.sql("update asset_identity set valid_until=now() where legacy_asset_id='one'")
+                .update();
+        db.sql(
+                        "update tenant_state set status='ACTIVE',scheduled_status='PAUSED',scheduled_at=now()-interval '1 hour',reservation_no=2,change_no=2,scheduled_flags=decision_flags")
                 .update();
         assertThat(convert.execute(source, rows, java.util.Set.of()).conversionId())
                 .isEqualTo(result.conversionId());
