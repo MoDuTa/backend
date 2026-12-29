@@ -1068,7 +1068,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | `received_at` | timestamptz | Y | 없음 | 인수 확인 시각 | 23·24·29 |
 | `last_checked_at` | timestamptz | Y | 없음 | 지역의 마지막 확인 시각 | 29 |
 | `unresolved_reason` | varchar(24) | Y | 없음 | 인수 요청의 미확정 사유 | 29 |
-| `stored_result` | varchar(16) | Y | 없음 | 인수 당시 저장 결과 | 29 |
+| `stored_result` | varchar(16) | Y | 없음 | 인수 당시 저장 결과. 중복 접수는 원천과 검사 판이 일치하는 원 등록의 현재 결과, NONE은 등록 기록 없음 | 29 |
 | `final_result` FK | varchar(32) | Y | 없음 | 보류 해제 후에도 돌려줄 확정값 | 24·29 |
 | `original_request_id` FK | varchar(40) | Y | 없음 | 다른 요청에서 이미 확정된 최초 결과 참조, 정정 전 번호와 구분 | 24·29 |
 | `hold_reason` | varchar(24) | Y | 없음 | 현재 보류 사유. 전화번호 단독은 PASS_REQUIRED, 대조 불일치·불가 또는 종전 번호 오류는 별도 보류 | 01·24·29 |
@@ -1706,7 +1706,7 @@ F-ACC-02 시민 소셜 로그인, F-ACC-27 시민 소셜 계정 연결 · D-ACC-
 | tenant_followup | Tenant 번호 | EV-TNT-02 적용 확정 및 F-TNT-14 | 최신·현재 적용 번호 분리. 첫 활성 적용 확정의 적용 시각은 서비스 개시 시각으로 한 번만 기록. 하루 한 번 API-TNT-29의 `firstActivatedAt`으로 누락값만 복구(D-TNT-55) | 하루 한 번 및 이상 시 재조회 |
 | migration_check / migration_source | 지역 Integration 원천 | F-ACC-29 기관 전체 확정본 | 원래 지역·시스템·회원 대조값·발급 차수 | 기존 요청 번호 재조회 또는 중앙 인수 |
 | migration_source | 지역 Integration의 검증 완료 종료 확정본 | API-ACC-96 이관 회원 보관 기간 일괄 반영 | 원천별 현재·직전 이관 번호와 버전·연수 | 미수신은 연결 보류, 기존 번호로 재전송 |
-| migration_request | Integration → Account → Tenant 증빙 | API-ACC-63 입력 1~100건 | `request_id`별 인수 여부는 `handover_ref` 유무로 판단. 인수 시 참조 번호·시각·사유·마지막 확인 시각·저장 결과 고정 | `guard_migration`은 최초 결과를 사용하고 종료면 CLOSED, 기록 없으면 UNKNOWN을 NONE으로 반환. NONE은 인수 후에도 미확정으로 추적 |
+| migration_request | Integration → Account → Tenant 증빙 | API-ACC-63 입력 1~100건 | `request_id`별 인수 여부는 `handover_ref` 유무로 판단. 인수 시 참조 번호·시각·사유·마지막 확인 시각·저장 결과 고정 | `guard_migration`은 종료면 CLOSED, 등록·접수 기록이 없으면 NONE으로 검증한다. 접수만 있는 번호는 RECEIVED 행에 회원·원천을 새로 연결하지 않고 `migration_handover_result`로 같은 원천·검사 판의 원 등록 결과 또는 접수 기록의 보류·거절·종료 결과를 확인한다. NONE은 인수 후에도 미확정으로 추적 |
 | migration_request | 지역 integration → Account | API-ACC-94 회원의 계정 요청 번호 조회 | 본인 이관 조회마다 한 번. `account_id`와 `tenant_id`가 일치하는 보류 없는 열린 등록 건만 조회 | 기존 본인 건이 있어도 대조한다. 소유자 변경은 API-ACC-62 이관 회원 등록의 재확인 결과로만 판단한다 |
 | migration_scope, guidance_member | 지역 integration → account → tenant | API-ACC-78 명단과 API-ACC-77 증빙 | 안내 버전·건수·검증 여부만 증빙과 별도 회신 | 인수와 명단은 서로 독립. 요청 번호를 시민에게 공개하지 않음 |
 | signup_proof | Policy 제시 목록 | F-POL-04·09 | 절차·목록·버전별 입력 | 동일 요청 결과 대조 |

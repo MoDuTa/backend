@@ -34,6 +34,7 @@ public enum AccountError implements ErrorCode {
     ACC_PASSWORD_SAME(409, "지금 비밀번호나 로그인 ID와 다른 비밀번호를 입력해 주세요."),
     ACC_SIGNUP_IN_PROGRESS(409, "가입이 진행 중입니다. 잠시 후 다시 시도해 주세요."),
     ACC_SIGNUP_PROOF_INVALID(409, "가입 인증이 만료됐거나 입력이 처음과 다릅니다. 인증부터 다시 해 주세요."),
+    ACC_TENANT_NOT_ENDED(409, "운영 종료가 반영되지 않은 지자체입니다."),
     ACC_TENANT_ENDED(409, "운영이 종료된 지자체입니다."),
     ACC_WITHDRAWAL_IN_PROGRESS(409, "탈퇴를 처리하고 있습니다. 결과를 확인해 주세요."),
     ACC_CODE_NOT_VERIFIED(400, "인증 근거를 확인할 수 없습니다."),
