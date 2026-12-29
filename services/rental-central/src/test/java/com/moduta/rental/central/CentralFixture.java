@@ -33,8 +33,8 @@ public record CentralFixture(JdbcClient jdbc) {
     public void addRelease(String rentRequestId, String userId) {
         jdbc.sql("""
                 INSERT INTO slot_release
-                    (rent_request_id, is_reoccupied, user_id, tenant_id, release_reason, was_occupied, released_at)
-                VALUES (:id, false, :userId, left(:id, 3), 'RENTAL_ENDED', true, now())
+                    (rent_request_id, slot_seq, user_id, tenant_id, release_reason, was_occupied, released_at)
+                VALUES (:id, 0, :userId, left(:id, 3), 'RENTAL_ENDED', true, now())
                 """).param("id", rentRequestId).param("userId", userId).update();
     }
 
