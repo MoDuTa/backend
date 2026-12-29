@@ -66,6 +66,88 @@ class TenantFollowupIntegrationTest {
         });
     }
 
+    private void isolateCheck() {
+        ready();
+        tx.executeWithoutResult(s -> queue.transfer());
+        db.sql("update recovery_task set next_attempt_at=now()+interval '1 day' where step_code<>'CHECK_ASSETS'")
+                .update();
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 최초 무응답과 추가 10회 후에만 ROOT 경보를 요청하고 같은 장애의 기한을 연장하지 않는다")
+    void exhausted() {
+        isolateCheck();
+        doReturn(null).when(tenant).status("001");
+        runner.execute();
+        for (int failure = 1; failure <= 11; failure++) {
+            int delay = switch (failure) {
+                case 1 -> 1;
+                case 2 -> 5;
+                case 3 -> 30;
+                default -> 300;
+            };
+            assertThat(db.sql("""
+                    select extract(epoch from (next_attempt_at - max(h.occurred_at)))
+                    from recovery_task t join recovery_history h using(task_id)
+                    where t.timeout_count=? and t.status='WAITING' group by next_attempt_at
+                    """).param(failure).query(Double.class).single()).isCloseTo(delay, within(0.9));
+            if (failure < 11) {
+                assertThat(count("alert_request")).isZero();
+                assertThat(count("outbox_event")).isZero();
+                db.sql("update recovery_task set next_attempt_at=now() where step_code='CHECK_ASSETS'")
+                        .update();
+                runner.retryDue();
+            }
+        }
+        assertThat(count("recovery_task where reason_code='ITG_RETRY_EXHAUSTED' and attempts=11"))
+                .isOne();
+        assertThat(count("""
+                alert_request a join outbox_event e on e.message_key=a.cause_id
+                where a.kind='EXHAUSTED' and a.step_code='CHECK_ASSETS'
+                and e.event_type='EV-COM-01' and e.topic='001.integration.ops-alert-requested'
+                and e.payload->>'target'='ROOT' and e.payload->>'priority'='URGENT'
+                and e.payload->>'alertType'='ITG_RETRY_EXHAUSTED'
+                and e.payload->>'causeId'=a.cause_id and e.payload->>'businessId'=a.work_ref
+                and e.payload->'params'->>'errorClass'='ITG_STATE_UNAVAILABLE'
+                and (e.payload->>'validUntil')::timestamptz=a.requested_at+interval '24 hours'
+                """)).isOne();
+        var deadline = db.sql("select valid_until::text from alert_request")
+                .query(String.class)
+                .single();
+        db.sql("update recovery_task set next_attempt_at=now(),timeout_count=10 where step_code='CHECK_ASSETS'")
+                .update();
+        runner.retryDue();
+        assertThat(count("outbox_event")).isOne();
+        assertThat(db.sql("select valid_until::text from alert_request")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(deadline);
+        ready();
+        db.sql("update recovery_task set next_attempt_at=now() where step_code='CHECK_ASSETS'")
+                .update();
+        runner.retryDue();
+        assertThat(count("recovery_task where status='PAUSED' and timeout_count=0"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 한도 도달 기록이 롤백되면 경보와 발송 예약도 남지 않는다")
+    void alertRollback() {
+        isolateCheck();
+        db.sql("update recovery_task set timeout_count=10, attempts=10 where step_code='CHECK_ASSETS'")
+                .update();
+        var claim = queue.claim().orElseThrow();
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> {
+                    queue.finish(claim, TenantRecoveryQueue.Outcome.NO_RESPONSE);
+                    assertThat(count("outbox_event")).isOne();
+                    throw new IllegalStateException("rollback");
+                }))
+                .hasMessage("rollback");
+        assertThat(count("alert_request")).isZero();
+        assertThat(count("outbox_event")).isZero();
+        assertThat(count("recovery_task where timeout_count=10")).isOne();
+    }
+
     @Test
     @DisplayName("F-ITG-05·15 대상 없음과 미확정은 재시도 이력 없이 대기하고 대상 확정 후 다시 판정한다")
     void scopeCanChange() {
@@ -141,10 +223,14 @@ class TenantFollowupIntegrationTest {
     @DisplayName("F-ITG-15 원본 장애 후 시각이 된 건만 재선점하고 조건 대기는 장애 횟수에서 제외한다")
     void retry() {
         ready();
-        doThrow(new IllegalStateException("Tenant unavailable")).when(tenant).status("001");
+        doThrow(new org.springframework.web.client.ResourceAccessException("Tenant unavailable"))
+                .when(tenant)
+                .status("001");
         runner.execute();
-        runner.execute();
-        assertThat(count("recovery_task where status='WAITING' and attempts=1 and claim_no=1"))
+        db.sql("update recovery_task set next_attempt_at=now()+interval '1 hour'")
+                .update();
+        runner.retryDue();
+        assertThat(count("recovery_task where status='WAITING' and attempts=1 and claim_no=1 and timeout_count=1"))
                 .isEqualTo(3);
         doReturn(json.createObjectNode().set("data", state("READY", 2)))
                 .when(tenant)

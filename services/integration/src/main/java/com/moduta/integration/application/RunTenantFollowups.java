@@ -24,8 +24,16 @@ public class RunTenantFollowups {
 
     public void execute() {
         tx.executeWithoutResult(s -> queue.transfer());
+        drain(false);
+    }
+
+    public void retryDue() {
+        drain(true);
+    }
+
+    private void drain(boolean retriesOnly) {
         for (int i = 0; i < 100; i++) {
-            var next = Objects.requireNonNull(tx.execute(s -> queue.claim()));
+            var next = Objects.requireNonNull(tx.execute(s -> queue.claim(retriesOnly)));
             if (next.isEmpty()) return;
             run(next.get());
         }
@@ -57,8 +65,10 @@ public class RunTenantFollowups {
                     claim.id(),
                     claim.generation(),
                     failure.getClass().getSimpleName());
+            var outcome =
+                    failure instanceof org.springframework.web.client.ResourceAccessException ? NO_RESPONSE : RETRY;
             tx.executeWithoutResult(s -> {
-                if (queue.owns(claim)) queue.finish(claim, RETRY);
+                if (queue.owns(claim)) queue.finish(claim, outcome);
             });
         }
     }

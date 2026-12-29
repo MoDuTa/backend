@@ -1152,7 +1152,9 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 
 ### 3.25 recovery_task
 
-`TENANT`의 `target_ref`는 적용 번호, `step_code`는 3.1.1의 작업 종류다. `uq_recovery_target`으로 중복 생성을 막고 실행기는 이 테이블의 선점 번호와 기한, 시도 횟수와 다음 실행 시각만 사용한다.
+`TENANT`의 `target_ref`는 적용 번호, `step_code`는 3.1.1의 작업 종류다. `uq_recovery_target`으로 중복 생성을 막고 실행기는 선점 번호와 기한을 확인하고 `next_attempt_at`이 된 작업만 재시도한다. 최초 실패 후 1초·5초·30초, 이후 5분 간격으로 총 10회 재시도한다. 조건 대기는 5분 뒤 재확인하며 실패 횟수에 더하지 않는다.
+
+Tenant 원본의 연속 무응답은 `timeout_count`로 세고 응답이 돌아오면 초기화한다. 최초 요청과 추가 10회가 모두 무응답이면 `ITG_RETRY_EXHAUSTED`를 기록한다. 같은 트랜잭션에서 작업 번호(`task_id`)·단계·오류 분류(`ITG_STATE_UNAVAILABLE`)별로 `alert_request`와 EV-COM-01을 한 번만 저장한다. ROOT 경보는 최초 요청 후 24시간까지 유효하다. 경보 후에도 지자체 상태는 5분 간격으로 재확인한다.
 
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
 |---|---|---|---|---|---|
@@ -1453,7 +1455,6 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
 | 미구현 업무 도입 시 자동 재개되지 않는 작업을 어떻게 재개할까? TENANT 작업 중 PAUSED이고 마지막 `recovery_history.result_code`가 UNSUPPORTED인 건만 대상으로 현재 적용 번호·실행 조건·미완료 여부를 재검증한 뒤 재예약한다. 충돌·전송 자격 소멸을 뜻하는 ITG_RECOVERY_STOPPED만으로 판단하지 않는다. | recovery_task, recovery_history, tenant_followup | Integration·운영 | 각 업무 도입 전 |
-| B.1의 1·5·30초 재시도와 한도 초과 시 ROOT 경보를 어떻게 연결할까? F-ITG-15 5단계 경보 연동 시 함께 구현한다. | recovery_task, recovery_history, ROOT 경보 | Integration·알림 | 후속 작업 운영 적용 전 |
 | 철회 정정본 제공 기한과 기존 기관 접수 종료 뒤 철회 접수 창구·본인 확인·전달 절차는? REVOKED 정정본·반영분 유지·미전송분 파기·처리 종료는 확정이다. | `migration_member` · D-ITG-47 | 기존 기관·Account·승계 서비스 | 회원 자료 수집 전 |
 | 종료 확정본의 빠진 회원 사유 목록(`DROPPED`)을 어떤 형식으로 받을까? 등록 응답을 잃은 회원이 빠졌을 때 종료 요청의 `NOT_FOUND`는 어떻게 닫을까? | `migration_file`, `transfer_request` · API-ACC-93 | 기존 기관·Account | 회원 자료 수집 전 |
 | Account 최신 EV-ACC-12·13 및 API-ACC-62·93·94의 통합 시험은? 필드·경로는 제공자 원본을 따른다. | `member_origin` · EV-ACC-12·13, API-ACC-62 | Account·인프라 | 실자료 연동 전 |
