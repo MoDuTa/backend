@@ -324,7 +324,7 @@ class LoginIdLookupIntegrationTest {
                         "INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version) VALUES ('check','001','ORG','legacy','ref','DONE','1')")
                 .update();
         jdbc.sql(
-                        "INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key) VALUES ('src','001','SYS',repeat('c',64))")
+                        "INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key,retention_years,retention_final_id,retention_previous_id,retention_source_version) VALUES ('src','001','SYS',repeat('c',64),3,'f1','roster','v1')")
                 .update();
         jdbc.sql("""
             INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_version,identity_key,identity_key_version,result,input_hash)

@@ -76,6 +76,7 @@ public class ConfirmMigrationPass {
                   AND NOT s.is_closed AND s.account_id IS NULL AND f.ended_at IS NULL AND f.is_ready_confirmed
                   AND a.status='ACTIVE' AND a.role_code='CITIZEN' AND migration_identity_result(p,m)='PASS_REQUIRED'
                   AND date_trunc('second',greatest(r.created_at,p.verified_at,a.joined_at))<=?
+                  AND migration_link_allowed(f.service_opened_at,s.retention_years,clock_timestamp())
                   AND (g.retention_until>clock_timestamp() OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
                   AND NOT EXISTS(SELECT FROM migration_request used WHERE used.pass_receipt_id=?)
                 FOR UPDATE OF a,p,s,r FOR SHARE OF f,g

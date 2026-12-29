@@ -65,6 +65,40 @@ class CloseMigrationIntegrationTest {
                 .getFirst();
     }
 
+    @Test
+    @DisplayName("F-ACC-24·29 한 계정의 1년 건만 만료시키고 자동 점검과 API-ACC-93이 겹쳐도 마지막 원천만 계정을 파기한다")
+    void retentionRace(@Autowired ExpireMigrations sweep) throws Exception {
+        jdbc.sql("""
+            UPDATE migration_source SET retention_years=1,retention_final_id='f2',
+                retention_previous_id='f1',retention_source_version='v2' WHERE tenant_id='001'
+            """).update();
+        sweep.execute();
+        var first = close("001", "001", "RETENTION_EXPIRED");
+        assertThat(first.closeType()).isEqualTo("LINK_CLOSED");
+        assertThat(close("002", "002", "RETENTION_EXPIRED").reason()).isEqualTo("RETENTION_NOT_EXPIRED");
+        assertThat(jdbc.sql("SELECT tenant_id FROM migration_match")
+                        .query(String.class)
+                        .list())
+                .containsExactly("002");
+        jdbc.sql("""
+            UPDATE migration_source SET retention_years=1,retention_final_id='f2',
+                retention_previous_id='f1',retention_source_version='v2' WHERE tenant_id='002'
+            """).update();
+        var pair = race(
+                () -> {
+                    sweep.execute();
+                    return close("002", "002", "RETENTION_EXPIRED");
+                },
+                () -> close("002", "002", "RETENTION_EXPIRED"));
+        assertThat(pair.getFirst().closeType()).isEqualTo("ACCOUNT_PURGED");
+        assertThat(pair.getLast()).isEqualTo(pair.getFirst());
+        assertThat(close("001", "001", "RETENTION_EXPIRED")).isEqualTo(first);
+        assertThat(jdbc.sql("SELECT count(*) FROM account WHERE account_id='pending'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
     private CloseMigration.Reply revoke(String tenant) {
         return close(tenant, tenant, "POST_OPEN_REVOKED");
     }
