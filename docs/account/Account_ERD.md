@@ -591,7 +591,7 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36
 | `account_id` FK | varchar(40) | Y | 없음 | 기존 계정 | 01·06·24·30·32·33·36 |
 | `credential_version` | bigint | Y | 없음 | 해당 계정의 자격 버전 | 01·06·24·30·32·33·36 |
 | `binding_hash` | varchar(64) | N | 없음 | 흐름·기기·대상 또는 원천 요청 결합값 | 01·06·24·30·32·33·36 |
-| `message_cipher` | bytea | Y | 없음 | 확인에 필요한 임의 문자 본문 암호문 | 01·06·24·30·32·33·36 |
+| `message_cipher` | bytea | Y | 없음 | 문자 본문 암호문. FIND_ID는 발신 번호도 함께 암호화하고 확인·무효화·만료 시 제거 | 01·06·24·30·32·33·36 |
 | `attempt_count` | integer | N | 0 | 실패 횟수 | 01·06·24·30·32·33·36 |
 | `expires_at` | timestamptz | N | 없음 | 요청 5분 후 | 01·06·24·30·32·33·36 |
 | `verified_at` | timestamptz | Y | 없음 | 일치 응답 | 01·06·24·30·32·33·36 |
@@ -792,6 +792,7 @@ D-ACC-08 · D-ACC-16 · D-ACC-29 · D-ACC-37 · D-ACC-48
 | `actor_id` | varchar(40) | N | 없음 | 요청자 | 15·16·17·23·25·28 |
 | `status` | varchar(32) | N | 없음 | 처리 상태 | 15·16·17·23·25·28 |
 | `reason` | text | N | 없음 | 관리자 중지 사유 | 15·17·25 |
+| `confirmed_reason` | varchar(32) | Y | 없음 | 중지 확정 당시 사유. 현장 승인 ADMIN, 운영 종료로 먼저 확정하면 TERMINATED(D-ACC-88). 기존 확정 건은 최초 갱신 시 현장 승인으로 보존 | 15·23 |
 | `result_reason` | varchar(32) | Y | 없음 | 중지 거절로 원복 시 API-FOP-35의 rejectCode | 15·17·25 |
 | `load_count` | integer | Y | 없음 | `LOADED`로 거절됐을 때 API-FOP-35가 답한 적재 대수. 재조회와 뒤늦은 거절 통지(EV-ACC-09)에 같은 값을 답함 | 15·17·25 |
 | `sent_at` | timestamptz | Y | 없음 | FieldOps 최초 전달 | 17·25 |
@@ -820,6 +821,7 @@ D-ACC-08 · D-ACC-16 · D-ACC-29 · D-ACC-37 · D-ACC-48
 | CHECK | `ck_driver_stop_request_manual` | `CHECK ((manual_at IS NULL)=(alert_event_id IS NULL))` | 수동 전환과 ROOT 경보를 함께 남김 | D 52 |
 | FK | `fk_driver_stop_request_account` | `FOREIGN KEY (tenant_id,driver_id) REFERENCES account (tenant_id,account_id) ON DELETE RESTRICT` | 현장계정 · 삭제 제한 | D 08 · 관계 제안 |
 | UNIQUE INDEX | `uq_driver_stop_request_active` | `(driver_id) WHERE status='PENDING' OR (status='CONFIRMED' AND resumed_at IS NULL)` | 신규 중지 경합 차단 | D 29 · 색인 제안 |
+| CHECK | `ck_driver_stop_request_confirmed_reason` | `CHECK (confirmed_reason IS NULL OR (status='CONFIRMED' AND confirmed_reason IN ('ADMIN','TERMINATED')))` | 확정 후 사유 변경은 trg_confirmed_reason으로 차단 | D 88 |
 | CHECK | `ck_driver_stop_request_resume` | `CHECK ((resumed_at IS NULL)=(resume_version IS NULL) AND (resumed_at IS NULL OR status='CONFIRMED'))` | 같은 행의 값·상태 일관성 | D 37 · 검사식 제안 |
 | INDEX | `ix_driver_stop_request_due` | `(next_check_at) WHERE status='PENDING'` | 미확정 기사 중지 확인 | D 29 · 색인 제안 |
 | UNIQUE | `uq_driver_stop_request_area` | `UNIQUE (tenant_id,driver_id,stop_id)` | 제출 관할·기사·요청 일치 | D 08 · 구현 제안 |

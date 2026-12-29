@@ -2165,6 +2165,40 @@ class CitizenSignupIntegrationTest {
                 .isEqualTo("LOGGED_IN");
     }
 
+    @Autowired
+    com.moduta.account.infra.event.consume.TenantChangeHandler tenantChanges;
+
+    @Autowired
+    org.springframework.data.redis.core.StringRedisTemplate sessionRedis;
+
+    // F-ACC-23 최초 변경으로 받은 로그인과 토큰 버전은 준비 전환 뒤에도 그대로다.
+    private void verifySameMasterSession(String accountId) {
+        var key = "account:session:" + accountId;
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM tenant_followup f JOIN outbox_event o ON o.tenant_id=f.tenant_id
+                WHERE o.event_type='EV-ACC-07' AND o.event_id::text=f.pending_work->>'eventId'
+                AND o.payload->>'accountId'=f.pending_work->>'masterAccountId'
+                """).query(Integer.class).single()).isOne();
+        var before = json.readTree(sessionRedis.opsForValue().get(key));
+        assertThat(before.path("sessionType").asString()).isEqualTo("READY_CHECK_PENDING");
+        var at = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC);
+        var payload = json.createObjectNode()
+                .put("tenantId", "001")
+                .put("changeType", "APPLY")
+                .put("changeNo", 2)
+                .put("appliedNo", 2)
+                .put("previousAppliedNo", 1)
+                .put("operationStatus", "READY")
+                .put("appliedAt", at.toString());
+        payload.putObject("flags").put("isAccountManageAllowed", true);
+        tenantChanges.handle(
+                new com.moduta.common.event.EventEnvelope(UUID.randomUUID(), "EV-TNT-02", 1, at, "001", payload));
+        var after = json.readTree(sessionRedis.opsForValue().get(key));
+        assertThat(after.path("sessionType").asString()).isEqualTo("NORMAL");
+        assertThat(after.path("sessionId")).isEqualTo(before.path("sessionId"));
+        assertThat(after.path("sessionVersion")).isEqualTo(before.path("sessionVersion"));
+    }
+
     @ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     @DisplayName("F-ACC-07 비밀번호 변경 A1·E4 최초 변경 뒤 새 세션 발급 실패 시 변경을 유지하고 재로그인을 안내한다")
@@ -2207,16 +2241,24 @@ class CitizenSignupIntegrationTest {
         if (failIssue) {
             assertThat(result.result()).isEqualTo("CHANGED_LOGIN_REQUIRED");
             assertThat(result.session()).isNull();
-            assertThat(admin.execute(LoginAdminCommand.builder()
-                                    .loginId(master.loginId())
-                                    .password(next)
-                                    .build())
-                            .getSessionType())
-                    .isEqualTo("READY_CHECK_PENDING");
+            var pending = admin.execute(LoginAdminCommand.builder()
+                    .loginId(master.loginId())
+                    .password(next)
+                    .build());
+            assertThat(pending.getSessionType()).isEqualTo("READY_CHECK_PENDING");
+            var refreshed = json.valueToTree(tokens.execute(pending.getRefreshToken()));
+            assertThat(refreshed.path("sessionType").asString()).isEqualTo("READY_CHECK_PENDING");
+            assertThat(logout.execute(new LogoutSession.Logout(
+                            refreshed.path("accessToken").asString(), null)))
+                    .isEqualTo("ENDED");
         } else {
             assertThat(result.result()).isEqualTo("CHANGED");
             assertThat(Objects.requireNonNull(result.session()).getSessionType())
                     .isEqualTo("READY_CHECK_PENDING");
+            verifySameMasterSession(master.accountId());
+            assertThat(logout.execute(new LogoutSession.Logout(
+                            Objects.requireNonNull(result.session()).getAccessToken(), null)))
+                    .isEqualTo("ENDED");
         }
         assertThat(logout.execute(new LogoutSession.Logout(original.getAccessToken(), null)))
                 .isEqualTo("NOT_CURRENT");

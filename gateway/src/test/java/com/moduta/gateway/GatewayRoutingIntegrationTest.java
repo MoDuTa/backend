@@ -250,6 +250,34 @@ class GatewayRoutingIntegrationTest {
         assertThat(send(request(url).header("Authorization", access)).body()).contains("GWY_SESSION_ENDED");
     }
 
+    @Test
+    @DisplayName("RT-GWY-68 F-ACC-08 내 정보 조회는 일반 시민 세션의 회원 번호만 전달한다")
+    void citizenProfile() throws Exception {
+        String path = "/me/account";
+        String access = token(300);
+        assertThat(send(request(path)).statusCode()).isEqualTo(401);
+        redis.opsForValue().set(SESSION_KEY, SESSION).block();
+        assertThat(send(request(path).header("Authorization", access)).statusCode())
+                .isEqualTo(403);
+        String citizen = SESSION.replace("CENTRAL_MASTER", "CITIZEN");
+        redis.opsForValue()
+                .set(
+                        SESSION_KEY,
+                        citizen.replace("NORMAL", "PROCESSING_RESTRICTED").replace("ACTIVE", "WITHDRAWING"))
+                .block();
+        assertThat(send(request(path).header("Authorization", access)).statusCode())
+                .isEqualTo(403);
+        upstream.verify(0, getRequestedFor(urlEqualTo(path)));
+
+        redis.opsForValue().set(SESSION_KEY, citizen).block();
+        var response = send(request(path)
+                .header("Authorization", access)
+                .header("X-User-ID", UUID.randomUUID().toString()));
+        assertThat(response.statusCode()).isEqualTo(200);
+        upstream.verify(1, getRequestedFor(urlEqualTo(path)));
+        assertThat(forwarded().getHeaders().getHeader("X-User-ID").values()).containsExactly(USER);
+    }
+
     private static final String CURRENT = "/me/gateway/sessions/current";
     private static final String SESSION_KEY = "account:session:" + USER;
 
@@ -943,5 +971,22 @@ class GatewayRoutingIntegrationTest {
         assertThat(send(request("/central/tenant/tenants?keyword=sample")).statusCode())
                 .isEqualTo(401);
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(3)).until(() -> timer.count() > before);
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 F-ACC-23 API-TNT-02 준비 확인 전 403에서 같은 토큰으로 확인 후 200으로 전환한다")
+    void sameMasterSessionAfterReady() throws Exception {
+        var detail = request("/admin/tenant/tenants/001").header("Authorization", token(300));
+        var master = sessionFor("TENANT_MASTER").put("sessionType", "READY_CHECK_PENDING");
+        redis.opsForValue().set(SESSION_KEY, master.toString()).block();
+        var waiting = send(detail);
+        assertThat(waiting.statusCode()).isEqualTo(403);
+        assertThat(waiting.body()).contains("GWY_READY_CHECK_PENDING");
+        redis.opsForValue()
+                .set(SESSION_KEY, master.put("sessionType", "NORMAL").toString())
+                .block();
+        assertThat(send(detail).statusCode()).isEqualTo(200);
+        upstream.verify(1, getRequestedFor(urlEqualTo("/admin/tenant/tenants/001")));
+        assertThat(checks()).isZero();
     }
 }

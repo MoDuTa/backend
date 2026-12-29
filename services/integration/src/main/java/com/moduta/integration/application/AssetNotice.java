@@ -32,7 +32,8 @@ public class AssetNotice {
     @RequiredArgsConstructor
     public enum Failure implements ErrorCode {
         ITG_INVALID_INPUT(400, "목록과 통지 내용을 확인해 주세요."),
-        ITG_CALLER_DENIED(403, "대상 지자체를 확인해 주세요."),
+        ITG_UNAUTHENTICATED_SERVICE(401, "내부 서비스 인증을 확인해 주세요."),
+        ITG_CALLER_DENIED(403, "호출 주체 또는 대상 지자체를 확인해 주세요."),
         ITG_NOTICE_CONFLICT(409, "같은 판의 통지 내용이 다릅니다."),
         ITG_STATE_BLOCKED(409, "현재 지자체 상태에서는 이 업무를 처리할 수 없습니다."),
         ITG_STATE_UNAVAILABLE(503, "지자체 상태를 확인하지 못했습니다."),
@@ -88,7 +89,7 @@ public class AssetNotice {
             return assets.execute(m, prefix, hash);
         } catch (AssetRefusals.RegistrationBlocked e) {
             throw new BusinessException(Failure.ITG_STATE_BLOCKED);
-        } catch (org.springframework.web.client.RestClientException e) {
+        } catch (RemoteCallException | org.springframework.web.client.RestClientException e) {
             throw new BusinessException(Failure.ITG_STATE_UNAVAILABLE);
         } catch (java.io.IOException e) {
             throw new BusinessException(Failure.ITG_UNAVAILABLE);

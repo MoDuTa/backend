@@ -19,4 +19,7 @@ public interface TenantStatusClient {
 
     @GetExchange("/internal/tenant/tenants/{tenantId}/status")
     ApiResponse<Status> status(@PathVariable("tenantId") String tenantId);
+
+    @GetExchange("/internal/tenant/tenants/{tenantId}/status")
+    ApiResponse<tools.jackson.databind.JsonNode> latest(@PathVariable("tenantId") String tenantId);
 }

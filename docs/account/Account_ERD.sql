@@ -273,7 +273,7 @@ COMMENT ON COLUMN phone_challenge.purpose IS '인증 목적(SIGNUP, RESET, FIRST
 COMMENT ON COLUMN phone_challenge.account_id IS '기존 계정';
 COMMENT ON COLUMN phone_challenge.credential_version IS '해당 계정의 자격 버전';
 COMMENT ON COLUMN phone_challenge.binding_hash IS '흐름·기기·대상 또는 원천 요청 결합값';
-COMMENT ON COLUMN phone_challenge.message_cipher IS '확인에 필요한 임의 문자 본문 암호문';
+COMMENT ON COLUMN phone_challenge.message_cipher IS '문자 본문 암호문. FIND_ID는 발신 번호도 함께 암호화하고 확인·무효화·만료 시 제거';
 COMMENT ON COLUMN phone_challenge.attempt_count IS '실패 횟수';
 COMMENT ON COLUMN phone_challenge.expires_at IS '요청 5분 후';
 COMMENT ON COLUMN phone_challenge.verified_at IS '일치 응답';
@@ -480,6 +480,7 @@ CREATE TABLE driver_stop_request (
   actor_id varchar(40) NOT NULL,
   status varchar(32) NOT NULL,
   reason text NOT NULL,
+  confirmed_reason varchar(32),
   result_reason varchar(32),
   load_count integer,
   sent_at timestamptz,
@@ -497,6 +498,7 @@ CREATE TABLE driver_stop_request (
   CONSTRAINT pk_driver_stop_request PRIMARY KEY (stop_id),
   CONSTRAINT ck_driver_stop_request_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
   CONSTRAINT ck_driver_stop_request_status CHECK (status IN ('PENDING', 'CONFIRMED', 'RESTORED')),
+  CONSTRAINT ck_driver_stop_request_confirmed_reason CHECK (confirmed_reason IS NULL OR (status='CONFIRMED' AND confirmed_reason IN ('ADMIN','TERMINATED'))),
   CONSTRAINT ck_driver_stop_request_reason CHECK ((status='RESTORED')=(result_reason IS NOT NULL) AND result_reason IN ('ON_DUTY','LOADED','OTHER_LOCK')),
   CONSTRAINT ck_driver_stop_request_load CHECK ((result_reason IS NOT DISTINCT FROM 'LOADED')=(load_count IS NOT NULL) AND (load_count IS NULL OR load_count >= 1)),
   CONSTRAINT ck_driver_stop_request_resume_version_range CHECK (resume_version BETWEEN 0 AND 9007199254740991),
@@ -514,6 +516,7 @@ COMMENT ON COLUMN driver_stop_request.driver_id IS '기사 계정';
 COMMENT ON COLUMN driver_stop_request.actor_id IS '요청자';
 COMMENT ON COLUMN driver_stop_request.status IS '처리 상태';
 COMMENT ON COLUMN driver_stop_request.reason IS '관리자 중지 사유';
+COMMENT ON COLUMN driver_stop_request.confirmed_reason IS '중지 확정 당시 사유. 현장 승인 ADMIN, 운영 종료로 먼저 확정하면 TERMINATED';
 COMMENT ON COLUMN driver_stop_request.result_reason IS '거절로 원복된 경우 API-FOP-35 rejectCode';
 COMMENT ON COLUMN driver_stop_request.sent_at IS 'FieldOps 최초 전달';
 COMMENT ON COLUMN driver_stop_request.resumed_at IS '재개된 요청';
@@ -1785,6 +1788,17 @@ BEGIN
 END;
 $$;
 -- 기사 중지의 수동 대상 전환. ROOT 경보(EV-COM-01)와 건 생성을 한 트랜잭션에 묶는다(탈퇴와 같음).
+CREATE FUNCTION preserve_stop_reason() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND OLD.status='CONFIRMED' THEN
+   IF NEW.status<>'CONFIRMED' OR (OLD.confirmed_reason IS NOT NULL AND NEW.confirmed_reason IS DISTINCT FROM OLD.confirmed_reason)
+   THEN RAISE EXCEPTION 'immutable confirmed stop' USING ERRCODE='23514'; END IF;
+ END IF;
+ IF NEW.status='CONFIRMED' AND NEW.confirmed_reason IS NULL THEN NEW.confirmed_reason:='ADMIN'; END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_confirmed_reason BEFORE INSERT OR UPDATE ON driver_stop_request FOR EACH ROW EXECUTE FUNCTION preserve_stop_reason();
 CREATE FUNCTION guard_stop_handoff() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 BEGIN
  IF TG_OP='UPDATE' AND OLD.manual_at IS NOT NULL THEN
