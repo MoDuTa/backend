@@ -1,9 +1,13 @@
 package com.moduta.rental.regional.application.port;
 
+import com.moduta.rental.regional.domain.bike.UsageRestriction;
 import java.time.OffsetDateTime;
 
 /** EV-RNT-10 사용 제한 지정·해제 요청 */
 public interface BikeRestrictionEventPort {
+
+    /** 사용 제한을 지정해 달라고 요청한다. 신고·발견 시각은 {@code restriction}에 있다. */
+    void requestSet(UsageRestriction restriction, OffsetDateTime requestedAt);
 
     /**
      * LTE 이상 지정을 풀어 달라고 요청한다.

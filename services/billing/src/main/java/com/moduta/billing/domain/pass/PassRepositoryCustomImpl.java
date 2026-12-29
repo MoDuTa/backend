@@ -1,0 +1,69 @@
+package com.moduta.billing.domain.pass;
+
+import com.moduta.billing.domain.copy.PolicyVersion.PartialRefund;
+import jakarta.persistence.EntityManager;
+import java.time.OffsetDateTime;
+import java.util.List;
+import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+@RequiredArgsConstructor
+class PassRepositoryCustomImpl implements PassRepositoryCustom {
+
+    private static final String PAST = """
+            SELECT p FROM Pass p
+            WHERE p.userId = :userId AND (:tenantId IS NULL OR p.tenantId = :tenantId)
+              AND (p.status IN (REFUNDED, VOID) OR (p.status = ISSUED AND p.expiresAt <= :now))
+            """;
+
+    private final JdbcClient jdbc;
+    private final EntityManager entityManager;
+
+    @Override
+    public void insert(Pass pass) {
+        @Nullable PartialRefund partialRefund = pass.getPartialRefund();
+        jdbc.sql("""
+                INSERT INTO pass
+                    (pass_id, user_id, tenant_id, issue_type, order_id, payment_id, payment_item_id, product_name,
+                     price, ride_minutes, valid_days, refund_window_days, partial_refund, paid_at, issued_at, status)
+                VALUES (:passId, :userId, :tenantId, :issueType, :orderId, :paymentId, :paymentItemId, :productName,
+                        :price, :rideMinutes, :validDays, :refundWindowDays, :partialRefund, :paidAt, :issuedAt,
+                        :status)
+                """)
+                .param("passId", pass.getPassId())
+                .param("userId", pass.getUserId())
+                .param("tenantId", pass.getTenantId())
+                .param("issueType", pass.getIssueType().name())
+                .param("orderId", pass.getOrderId())
+                .param("paymentId", pass.getPaymentId())
+                .param("paymentItemId", pass.getPaymentItemId())
+                .param("productName", pass.getProductName())
+                .param("price", pass.getPrice())
+                .param("rideMinutes", pass.getRideMinutes())
+                .param("validDays", pass.getValidDays())
+                .param("refundWindowDays", pass.getRefundWindowDays())
+                .param("partialRefund", partialRefund == null ? null : partialRefund.name())
+                .param("paidAt", pass.getPaidAt())
+                .param("issuedAt", pass.getIssuedAt())
+                .param("status", pass.getStatus().name())
+                .update();
+    }
+
+    @Override
+    public List<Pass> findPast(
+            String userId, @Nullable String tenantId, OffsetDateTime now, @Nullable IssuedPosition after, int limit) {
+        String position =
+                after == null ? "" : "AND (p.issuedAt < :issuedAt OR (p.issuedAt = :issuedAt AND p.passId < :passId))";
+        var query = entityManager
+                .createQuery(PAST + position + " ORDER BY p.issuedAt DESC, p.passId DESC", Pass.class)
+                .setParameter("userId", userId)
+                .setParameter("tenantId", tenantId)
+                .setParameter("now", now)
+                .setMaxResults(limit);
+        if (after != null) {
+            query.setParameter("issuedAt", after.issuedAt()).setParameter("passId", after.passId());
+        }
+        return query.getResultList();
+    }
+}

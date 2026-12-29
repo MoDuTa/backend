@@ -19,8 +19,8 @@ BEGIN
     INSERT INTO migration_scope(tenant_id,migration_id,legacy_org_id) VALUES (t,'m'||t,'ORG'||t);
     INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version)
     VALUES ('c'||t,t,'ORG'||t,'s'||t,'ref'||t,'DONE','v1');
-    INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key)
-    VALUES ('s'||t,t,'L'||t,repeat('a',61)||t);
+    INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key,retention_years,retention_final_id,retention_previous_id,retention_source_version)
+    VALUES ('s'||t,t,'L'||t,repeat('a',61)||t,3,'final1','roster','v1');
     INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_version,
                                 identity_key,identity_key_version,birth_date_key,birth_date_key_version,result,input_hash)
     VALUES ('c'||t,'s'||t,t,repeat('3',64),1,

@@ -14,7 +14,15 @@ import org.springframework.stereotype.Repository;
 public class SessionStore {
     private final JdbcClient jdbc;
 
-    public record Credential(String accountId, String hash, long version) {
+    public record Credential(
+            String accountId,
+            String hash,
+            long version,
+            @Nullable String driverTenantId) {
+        public Credential(String accountId, String hash, long version) {
+            this(accountId, hash, version, null);
+        }
+
         @Override
         public String toString() {
             return "Credential[redacted]";
@@ -26,6 +34,17 @@ public class SessionStore {
                         "SELECT account_id,password_hash,credential_version FROM account WHERE login_id=? AND role_code='CITIZEN' AND status IN ('ACTIVE','WITHDRAWING') AND password_hash IS NOT NULL")
                 .param(loginId)
                 .query((rs, n) -> new Credential(rs.getString(1), rs.getString(2), rs.getLong(3)))
+                .optional();
+    }
+
+    public Optional<Credential> driver(String loginId) {
+        return jdbc.sql("""
+                SELECT account_id, password_hash, credential_version, tenant_id FROM account
+                WHERE login_id=? AND role_code='DRIVER' AND password_hash IS NOT NULL
+                  AND login_id ~ ('^drv_' || tenant_id || '_[0-9]{4,}$')
+                """)
+                .param(loginId)
+                .query((rs, n) -> new Credential(rs.getString(1), rs.getString(2), rs.getLong(3), rs.getString(4)))
                 .optional();
     }
 

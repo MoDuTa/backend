@@ -578,8 +578,13 @@ class PaymentHoldRepositoryImpl implements PaymentHoldRepository {
         }
         long distributed = 0L;
         long[] shares = new long[rows.size()];
+        java.math.BigInteger expiredBig = java.math.BigInteger.valueOf(migratedExpiredAmount);
+        java.math.BigInteger totalBig = java.math.BigInteger.valueOf(totalPoints);
         for (int i = 0; i < rows.size(); i++) {
-            shares[i] = (migratedExpiredAmount * rows.get(i).currentPoints()) / totalPoints;
+            shares[i] = expiredBig
+                    .multiply(java.math.BigInteger.valueOf(rows.get(i).currentPoints()))
+                    .divide(totalBig)
+                    .longValueExact();
             distributed += shares[i];
         }
         shares[0] += (migratedExpiredAmount - distributed);

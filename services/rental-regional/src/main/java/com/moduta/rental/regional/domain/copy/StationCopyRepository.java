@@ -81,6 +81,14 @@ public class StationCopyRepository {
                 .optional();
     }
 
+    /** 대여소의 운영 상태. 사본에 없는 대여소면 비어 있다. */
+    public Optional<String> findStatus(String stationId) {
+        return jdbc.sql("SELECT status FROM station_copy WHERE station_id = :stationId")
+                .param("stationId", stationId)
+                .query(String.class)
+                .optional();
+    }
+
     /** 사본에 있는 모든 대여소의 버전 */
     public Map<String, Long> findVersions() {
         Map<String, Long> versions = new HashMap<>();

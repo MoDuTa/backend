@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 class MigrationLinks {
     private final JdbcClient jdbc;
     private final Outbox outbox;
+    private final AccountSecurityNotice notices;
     private final MigrationMatchKeys keys;
     private final Clock clock;
 
@@ -28,16 +29,6 @@ class MigrationLinks {
             Instant completedAt,
             List<String> accountRequestIds,
             @Nullable String previousUserId) {}
-
-    record Alert(
-            String alertType,
-            String targetUserId,
-            Instant occurredAt,
-            Instant validUntil,
-            String priority,
-            String causeId,
-            String businessId,
-            Map<String, String> params) {}
 
     record Candidate(String tenant, String request, String check, String source) {}
 
@@ -222,19 +213,6 @@ class MigrationLinks {
     }
 
     void notifyOwner(String user, String request, Instant now) {
-        outbox.add(OutboxEvent.of(
-                        new EventType<>("EV-ACC-11", 1, Alert.class),
-                        "account-security-changed",
-                        request,
-                        new Alert(
-                                "ACCOUNT_SECURITY",
-                                user,
-                                now,
-                                now.plusSeconds(86400),
-                                "NORMAL",
-                                request,
-                                request,
-                                Map.of("action", "MIGRATION_LINKED")))
-                .withOccurredAt(now));
+        notices.notifyOwner(user, request, now, "MIGRATION_LINKED");
     }
 }

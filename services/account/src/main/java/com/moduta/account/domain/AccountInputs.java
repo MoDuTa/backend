@@ -21,6 +21,13 @@ public final class AccountInputs {
         return normal;
     }
 
+    public static String identityName(@Nullable String value) {
+        if (value == null || !value.strip().matches("[^\\p{Cntrl}]{2,30}")) throw ACC_INVALID_REQUEST.failure();
+        String name = value.replaceAll("(?U)\\s+", "");
+        if (name.isEmpty()) throw ACC_INVALID_REQUEST.failure();
+        return name;
+    }
+
     public static String birthDate(@Nullable String value) {
         if (value == null || !value.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") || value.startsWith("0000"))
             throw ACC_INVALID_REQUEST.failure();

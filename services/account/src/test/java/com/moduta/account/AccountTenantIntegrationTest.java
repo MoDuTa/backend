@@ -212,6 +212,21 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
                         .with(fromService(ServiceModule.FIELD_OPS, new TenantId("001"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accountStatus").value("STOPPED"));
+        // D-ACC-88 최종 담당자를 먼저 파기해도 남아 있는 교체 이력이 다시 노출되지 않는다.
+        assertThat(jdbc.sql("""
+                DELETE FROM staff_contact WHERE account_id=? AND tenant_id='001'
+                  AND ended_at=(SELECT ended_at FROM tenant_followup WHERE tenant_id='001')
+                """).param(master.id()).update()).isOne();
+        mvc.perform(get("/central/account/admins?tenantId=001").with(as(central)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(get("/central/account/admins/" + master.id()).with(as(central)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ACC_ACCOUNT_NOT_FOUND"));
+        mvc.perform(get(path).with(as(central)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isIssued").value(false))
+                .andExpect(jsonPath("$.data.name").value(org.hamcrest.Matchers.nullValue()));
         jdbc.sql("DELETE FROM staff_contact WHERE account_id=?")
                 .param(master.id())
                 .update();

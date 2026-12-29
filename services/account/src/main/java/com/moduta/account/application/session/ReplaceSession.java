@@ -25,6 +25,10 @@ public class ReplaceSession {
     SessionState state(SessionStore.Credential credential, boolean lock) {
         var state = store.find(credential.accountId(), lock).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
         if (credential.version() != state.credentialVersion()) throw ACC_CREDENTIAL_CHANGED.failure();
+        if (credential.driverTenantId() != null
+                && (!"DRIVER".equals(state.roleCode())
+                        || !credential.driverTenantId().equals(state.tenantId())))
+            throw ACC_CREDENTIAL_CHANGED.failure();
         if (state.status().equals("WITHDRAWING")) throw ACC_WITHDRAWAL_IN_PROGRESS.failure();
         state.requireLogin(clock.instant());
         return state;
