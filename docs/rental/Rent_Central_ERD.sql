@@ -242,12 +242,12 @@ COMMENT ON COLUMN handover_verification.base_at IS '원본을 읽은 기준 시�
 COMMENT ON COLUMN handover_verification.source_count IS '원본 건수 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.received_count IS '인수한 건수 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.missing_count IS '누락 수 [F-RNT-34]';
-COMMENT ON COLUMN handover_verification.mismatch_count IS '불일치 수. 최종 차수가 다른 건, 원본에 없는데 중앙에 있는 건, 회원 연결이 맞지 않는 건(D-RNT-199) [F-RNT-34]';
+COMMENT ON COLUMN handover_verification.mismatch_count IS '불일치 수. 최종 차수가 다른 건, 원본에 없는데 중앙에 있는 건, 회원 연결이 맞지 않는 건(D-RNT-202) [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.query_results IS '권한별 조회 결과(시민 본인, 지자체 관리자, 중앙 관리자마다 조회 건수와 성공 여부, D-RNT-162). 개인정보를 담지 않음 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.verified_at IS '검증 시각 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.verified_by IS '검증한 담당자 계정 번호 [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.is_passed IS '일치와 조회 성공을 모두 확인했는지 [F-RNT-34]';
-COMMENT ON COLUMN handover_verification.invalidated_at IS '검증을 무효로 한 시각. 원본이 바뀌었거나 회원과 연결된 건이 하나도 남지 않았을 때(D-RNT-200) [F-RNT-34]';
+COMMENT ON COLUMN handover_verification.invalidated_at IS '검증을 무효로 한 시각. 원본이 바뀌었거나 회원과 연결된 건이 하나도 남지 않았을 때(D-RNT-203) [F-RNT-34]';
 COMMENT ON COLUMN handover_verification.switched_at IS '이 검증으로 조회처를 중앙으로 전환한 시각 [F-RNT-11·34]';
 COMMENT ON COLUMN handover_verification.created_at IS '생성 시각';
 COMMENT ON COLUMN handover_verification.updated_at IS '최종 변경 시각';
