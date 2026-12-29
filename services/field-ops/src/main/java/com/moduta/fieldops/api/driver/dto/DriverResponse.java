@@ -6,7 +6,7 @@ import java.util.List;
 import lombok.Builder;
 import org.jspecify.annotations.Nullable;
 
-/** F-FOP-05·06·07 배송기사 응답 DTO. */
+/** F-FOP-05·06·07·08 배송기사 응답 DTO. */
 public final class DriverResponse {
     private DriverResponse() {}
 
@@ -151,4 +151,13 @@ public final class DriverResponse {
             int brokenLoad,
             int extraCapacity,
             @Nullable OffsetDateTime settledAt) {}
+
+    @Builder
+    public record NotFound(
+            String notFoundId,
+            String bikeNo,
+            String status,
+            @Nullable String failCode,
+            OffsetDateTime reportedAt,
+            boolean isVisitClosed) {}
 }

@@ -17,9 +17,13 @@ public enum PaymentErrorCode implements ErrorCode {
     PAY_AMOUNT_NOT_POSITIVE(400, "결제 금액은 0원보다 커야 합니다."),
     PAY_INTERNAL_FORBIDDEN(403, "이 API를 부를 수 없는 서비스입니다."),
     PAY_PAYMENT_NOT_FOUND(404, "결제를 찾을 수 없습니다."),
+    PAY_PAYMENT_ITEM_NOT_FOUND(404, "결제 항목을 찾을 수 없습니다."),
     PAY_PAYMENT_EXPIRED(409, "결제 시간이 지났습니다. 처음부터 다시 진행해 주세요."),
     PAY_APPROVAL_IN_PROGRESS(409, "결제를 확인하고 있습니다. 잠시만 기다려 주세요."),
-    PAY_SOURCE_CONFLICT(409, "이전 요청과 내용이 다릅니다.");
+    PAY_SOURCE_CONFLICT(409, "이전 요청과 내용이 다릅니다."),
+    PAY_PAYMENT_NOT_SUCCEEDED(409, "성공한 결제만 환불할 수 있습니다."),
+    PAY_REFUND_EXCEEDS_BALANCE(409, "환불할 수 있는 금액을 넘었습니다."),
+    PAY_REFUND_REASON_CONFLICT(409, "이전 환불 요청과 내용이 다릅니다.");
 
     private final int status;
     private final String message;
