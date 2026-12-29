@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.service.ServiceModule;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.integration.application.ReceiveAssets;
@@ -20,9 +21,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import tools.jackson.databind.JsonNode;
 
@@ -168,8 +167,8 @@ class IntegrationApplicationTest {
         String id = prepareBeacon();
         replies(new java.util.concurrent.atomic.AtomicInteger());
         when(station.send(anyString(), anyString(), anyString(), any()))
-                .thenThrow(new HttpClientErrorException(HttpStatus.CONFLICT));
-        assertThatThrownBy(() -> tick(id)).isInstanceOf(HttpClientErrorException.class);
+                .thenThrow(RemoteCallException.error("station", 409, "STN_IMPORT_CONFLICT"));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(RemoteCallException.class);
         tick(id);
         assertThat(state(id)).isEqualTo("HELD");
         assertThat(count("exception_case where error_class='ITG_JOB_CONTENT_CONFLICT'"))
@@ -185,14 +184,14 @@ class IntegrationApplicationTest {
         replies(step);
         when(station.send(anyString(), anyString(), anyString(), any()))
                 .thenThrow(new ResourceAccessException("lost"))
-                .thenThrow(new HttpClientErrorException(HttpStatus.CONFLICT));
+                .thenThrow(RemoteCallException.error("station", 409, "STN_RESUME_UNAVAILABLE"));
         assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
         step.set(2);
         tick(id);
         String stage =
                 jdbc.sql("select stage_id from asset_stage").query(String.class).single();
         resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof");
-        assertThatThrownBy(() -> tick(id)).isInstanceOf(HttpClientErrorException.class);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(RemoteCallException.class);
         assertThat(count("asset_resume where rejected_at is not null and accepted_at is null"))
                 .isOne();
         step.set(1);

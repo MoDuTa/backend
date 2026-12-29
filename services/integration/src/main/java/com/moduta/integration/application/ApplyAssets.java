@@ -1,5 +1,6 @@
 package com.moduta.integration.application;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.integration.infra.*;
 import java.time.OffsetDateTime;
@@ -9,8 +10,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestClientResponseException;
+import org.springframework.web.client.ResourceAccessException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -75,14 +75,42 @@ public class ApplyAssets {
     private JsonNode exchange(Work w, boolean writing, java.util.function.Supplier<JsonNode> call) {
         try {
             return call.get();
-        } catch (RestClientException ex) {
+        } catch (RemoteCallException ex) {
             if (!w.readOnly)
                 tx.executeWithoutResult(t -> {
                     lock(w);
-                    if (writing
-                            && ex instanceof RestClientResponseException response
-                            && response.getStatusCode().value() == 409) conflict(w);
-                    else retry(w);
+                    if (ex.isNoResponse()) {
+                        retry(w);
+                        return;
+                    }
+                    db.sql("update asset_stage set timeout_count=0 where stage_id=?")
+                            .param(w.stage)
+                            .update();
+                    if (!writing || !Integer.valueOf(409).equals(ex.getStatus())) return;
+                    String code = Objects.toString(ex.getCode(), "");
+                    switch (code) {
+                        case "STN_REGISTRATION_BLOCKED", "BIK_IMPORT_BLOCKED" -> {
+                            recordIssue(w, "ITG_ASSET_PAUSED");
+                            db.sql(
+                                            "update asset_submission set status='HELD',next_attempt_at=clock_timestamp() where submission_id=?")
+                                    .param(w.id)
+                                    .update();
+                        }
+                        case "STN_IMPORT_CONFLICT",
+                                "BIK_IMPORT_CONFLICT",
+                                "STN_RESUME_UNAVAILABLE",
+                                "BIK_RESUME_UNAVAILABLE" -> conflict(w);
+                        default -> {
+                            if (w.seq > 0) conflict(w);
+                        }
+                    }
+                });
+            throw ex;
+        } catch (ResourceAccessException ex) {
+            if (!w.readOnly)
+                tx.executeWithoutResult(t -> {
+                    lock(w);
+                    retry(w);
                 });
             throw ex;
         }
@@ -101,16 +129,20 @@ public class ApplyAssets {
                     .params(w.stage, w.seq, w.stage)
                     .update();
         } else {
-            db.sql("""
-insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,is_correction,opened_at)
-values(?,'SUBMISSION',?,'F-ITG-04',?,'ITG_JOB_CONTENT_CONFLICT',?,'NEEDED','SERVICE_RECORD',false,clock_timestamp()) on conflict do nothing
-""")
-                    .params(numbers.nextUuid().toString(), w.id, w.stage, w.kind)
-                    .update();
+            recordIssue(w, "ITG_JOB_CONTENT_CONFLICT");
         }
         db.sql(
                         "update asset_submission set status='HELD',next_attempt_at=case when ? then clock_timestamp() end where submission_id=?")
                 .params(rejected, w.id)
+                .update();
+    }
+
+    private void recordIssue(Work w, String error) {
+        db.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,is_correction,opened_at)
+values(?,'SUBMISSION',?,'F-ITG-04',?,?,?,'NEEDED','SERVICE_RECORD',false,clock_timestamp()) on conflict do nothing
+""")
+                .params(numbers.nextUuid().toString(), w.id, w.stage, error, w.kind)
                 .update();
     }
 
