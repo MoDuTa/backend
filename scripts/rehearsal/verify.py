@@ -2,7 +2,7 @@
 import json
 import sys
 from pathlib import Path
-from rehearse import CITIES, DROPPED, FINAL, ROSTER, account_base, load, origin
+from rehearse import LOGIN, CITIES, DROPPED, FINAL, ROSTER, account_base, load, origin
 
 
 def check(ok, message):
@@ -19,7 +19,9 @@ def verify(root):
     for key, value in {"회원완료": 4345, "기한파기": 2200, "대여요금원": 4780600,
                        "포인트P": 541959, "승계매출원": 0, "미완료": 0}.items():
         check(totals["expire"][key] == value, key)
+    fare = points = 0
     refs = set()
+    identity = {"sourceSystemId", "legacyMemberId", "issueSeq"}
     for city, _ in CITIES:
         for phase in ("prep", "roster", "final", "v2"):
             path = root / "input" / city / phase
@@ -28,8 +30,8 @@ def verify(root):
             expected = FINAL if phase in ("final", "v2") else ROSTER
             check(len(members) == len(expected) == len(accounts), "회원별 대조 수")
             check({int(row["legacyMemberId"]) for row in members} == expected, "회원 집합")
-            check({origin(row) for row in members} == {origin(row) for row in accounts}, "원천 참조")
-            check(all(not {"name", "phone", "birthDate", "email", "password"}.intersection(row)
+            check({(origin(r), r["memberDataRef"]) for r in members} == {(origin(r), r["memberDataRef"]) for r in accounts}, "원천 참조")
+            check(all(set(row) == identity | {"memberDataRef","correction"}
                       for row in members), "지역 자료 열")
             for row in members:
                 ref = row["memberDataRef"]
@@ -37,10 +39,20 @@ def verify(root):
                 refs.add(ref)
             if phase == "final":
                 dropped = load(path / "dropped.csv")
+                check(all(set(r) == identity | {"closeReason"} for r in dropped), "제외 파일 열")
                 check({int(r["legacyMemberId"]): r["closeReason"] for r in dropped} == DROPPED, "빠진 회원")
             if phase in ("final", "v2"):
                 assets = load(path / "assets.csv")
                 check(len(assets) == len(expected) and {int(r["legacyMemberId"]) for r in assets} == expected, "권리 소유자")
+                for row in assets:
+                    check(set(row) == {"legacyMemberId", "legacyPassId", "legacyWalletId", "legacyRentalId", "fareKrw", "balancePoint"}, "권리 자료 열")
+                    n = int(row["legacyMemberId"])
+                    check(int(row["fareKrw"]) == 1000 + 100 * (n % 3) and int(row["balancePoint"]) == 100 + n % 50, "권리 원금")
+                    if phase == "v2" and n in LOGIN | {2,4,5,6}:
+                        fare += int(row["fareKrw"])
+                        points += int(row["balancePoint"])
+    check(fare == totals["v2"]["대여요금원"] == 4780600, "대여 검산")
+    check(points == totals["v2"]["포인트P"] == 541959, "지갑 검산")
     return len(refs)
 
 
