@@ -4911,7 +4911,7 @@ Content-Type: application/json
 | header | X-Internal-Service | string | Y | 호출자 | `billing` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | query | cursor | string | N | 다음 쪽 커서 | 앞 응답의 값 |
-| query | size | integer | N | 쪽 크기 | 기본 100, 최소 1, 최대 1,000(안, 합의 전까지 임시 적용) |
+| query | size | integer | N | 쪽 크기 | 기본 100, 최소 1, 최대 1,000 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -5970,7 +5970,6 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| [billing과 맞출 것] 쪽 크기 상한 1,000건(안)을 확정한다. | API-ACC-64 청구 담당자 상태 목록 | billing | 일일 대조 연동 전 |
 | [integration과 맞출 것] WAITING의 빈 회원 번호, PASS_REQUIRED 보류, 가입·고객센터 확인 후 최초 회원 번호 수신과 재확인 | API-ACC-62·63·94, EV-ACC-12 | integration | 연동 전 |
 | [연동안] 가입·첫 로그인·비밀번호 재설정·아이디 찾기의 `birthDate`, 가입 전환 응답의 `nextStep`과 `FIRST_LOGIN` 목록 발급·기존 신청 재개, 첫 로그인 공통 불일치 오류를 맞춘다 | API-ACC-04·14·17~19·90, API-POL-04·16 | 앱, policy, gateway | 가입 연동 시험 전 |
 | [연동안] 전화번호 열과 회원별 선택 항목, `BIRTH_DATE_INVALID`·`BIRTH_DATE_MISMATCH`·`IDENTITY_INCOMPLETE` 사유, 등록 뒤 보류의 `firstRequestId`·정정·통지·조회 제외·전송 재개 조건을 맞춘다. 관리자에게는 오류 분류만 알린다 | API-ACC-61·62·94, EV-ACC-12·13, EV-ITG-01 | 환우 님(integration), notification | 이관 연동 시험 전 |
