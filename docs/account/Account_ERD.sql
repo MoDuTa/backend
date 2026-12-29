@@ -586,6 +586,7 @@ CREATE TABLE migration_check (
   closure_ref text NOT NULL,
   status varchar(32) NOT NULL,
   snapshot_version varchar(40) NOT NULL,
+  migration_id varchar(40),
   request_hash varchar(64),
   is_replay_purged boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -606,6 +607,7 @@ COMMENT ON COLUMN migration_check.legacy_org_id IS 'Integration 기관 코드';
 COMMENT ON COLUMN migration_check.service_name IS '기존 서비스명';
 COMMENT ON COLUMN migration_check.closure_ref IS '종료 확인 정보';
 COMMENT ON COLUMN migration_check.status IS '전체 시스템 검사 상황';
+COMMENT ON COLUMN migration_check.migration_id IS 'API-ACC-61에서 검사한 이관 번호. 종전 검사에서 확인하지 못한 경우 NULL';
 COMMENT ON COLUMN migration_check.snapshot_version IS 'Integration source_version 원문';
 COMMENT ON COLUMN migration_check.is_replay_purged IS '회원 대조값 파기로 전체 결과 재현 불가. 검사 완료 상태와 다른 원천의 유효성은 유지';
 COMMENT ON COLUMN migration_check.request_hash IS '사전 검사 요청의 HMAC. 원본·목록 파기 후 동일 요청 재확인용. 종전 검사는 NULL';
