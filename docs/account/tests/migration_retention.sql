@@ -1,0 +1,127 @@
+-- PostgreSQL 16 · Account_ERD.sql 적용 후 psql -v ON_ERROR_STOP=1 -f 로 실행한다.
+-- F-ACC-24 미완료 가입·만료 자료 정리, F-ACC-29 이관 회원 일괄 등록 A1·P5
+BEGIN;
+SET LOCAL search_path = central_account, pg_catalog;
+SET LOCAL TIME ZONE 'UTC';
+
+DO $$
+DECLARE
+  opened timestamptz := '2024-02-29 01:00:00+09';
+  cutoff timestamptz := '2025-02-28 01:00:00+09';
+BEGIN
+  IF migration_deadline(opened,1) IS DISTINCT FROM cutoff
+     OR migration_link_allowed(NULL,NULL,cutoff)
+     OR migration_link_allowed(opened,NULL,cutoff)
+     OR NOT migration_link_allowed(NULL,1,cutoff)
+     OR NOT migration_link_allowed(opened,1,cutoff - interval '1 microsecond')
+     OR migration_link_allowed(opened,1,cutoff)
+     OR NOT migration_link_allowed(opened,3,cutoff)
+     OR migration_link_allowed(opened,3,'2027-02-28 01:00:00+09')
+  THEN RAISE EXCEPTION 'expected per-member calendar-year boundaries in Korea'; END IF;
+END $$;
+
+INSERT INTO tenant_followup(tenant_id,applied_no,latest_no,is_ready_confirmed,service_opened_at)
+VALUES ('014',1,1,true,now()-interval '2 years');
+INSERT INTO migration_agency(tenant_id,legacy_org_id,retention_until)
+VALUES ('014','ORG',now()+interval '1 year');
+INSERT INTO migration_scope(tenant_id,migration_id,legacy_org_id) VALUES ('014','original','ORG');
+INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version)
+VALUES ('c','014','ORG','service','ref','DONE','initial');
+INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key,phone_cipher,name_cipher)
+VALUES ('s','014','SYS',repeat('a',64),decode('01'||repeat('aa',48),'hex'),decode('01'||repeat('bb',48),'hex'));
+INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_version,identity_key,identity_key_version,result,input_hash)
+VALUES ('c','s','014',repeat('b',64),1,repeat('c',64),1,'CLEAR',repeat('d',64));
+INSERT INTO migration_request(request_id,tenant_id,migration_id,check_id,source_id,input_hash,first_result,status)
+VALUES ('r','014','original','c','s',repeat('d',64),'WAITING','WAITING');
+INSERT INTO migration_receipt(request_id,tenant_id,migration_id,source_id,check_id,member_ref_hash,first_result)
+VALUES ('r','014','original','s','c',repeat('e',64),'WAITING');
+
+-- 같은 검사 판의 다른 원천과 그 대조값은 유지한다.
+INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key)
+VALUES ('other','014','SYS',repeat('f',64));
+INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_version,result,input_hash)
+VALUES ('c','other','014',repeat('b',64),1,'CLEAR',repeat('f',64));
+UPDATE migration_source SET legacy_member_cipher=decode('01'||repeat('cc',48),'hex') WHERE source_id='s';
+
+DO $$
+BEGIN
+  BEGIN
+    UPDATE migration_source SET retention_years=1 WHERE source_id='s';
+    RAISE EXCEPTION 'accepted partial retention';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE migration_request SET created_at=now()+interval '1 day' WHERE request_id='r';
+    RAISE EXCEPTION 'changed first acceptance time';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  UPDATE migration_source SET retention_years=3,retention_final_id='final1',retention_previous_id='original',
+    retention_source_version='v1' WHERE source_id='s';
+  UPDATE migration_source SET retention_years=3,retention_final_id='final1',retention_previous_id='original',
+    retention_source_version='v1' WHERE source_id='s';
+  BEGIN
+    UPDATE migration_request SET status='CLOSED',close_reason='RETENTION_EXPIRED',
+      close_type='REQUEST_CLOSED',closed_at=now() WHERE request_id='r';
+    RAISE EXCEPTION 'closed a three-year member after two years';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE migration_source SET retention_years=1 WHERE source_id='s';
+    RAISE EXCEPTION 'accepted conflicting years in same revision';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE migration_source SET retention_final_id='final3',retention_previous_id='final2',
+      retention_source_version='v3' WHERE source_id='s';
+    RAISE EXCEPTION 'accepted missing predecessor';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  -- 최신 정정판에서 1년으로 단축했다. 최초 개시 뒤 이미 2년이므로 즉시 닫는다.
+  UPDATE migration_source SET retention_years=1,retention_final_id='final2',retention_previous_id='final1',
+    retention_source_version='v2' WHERE source_id='s';
+  BEGIN
+    UPDATE migration_source SET retention_years=3,retention_final_id='final1',retention_previous_id='original',
+      retention_source_version='v1' WHERE source_id='s';
+    RAISE EXCEPTION 'accepted stale final';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  UPDATE migration_request SET status='CLOSED',close_reason='RETENTION_EXPIRED',
+    close_type='REQUEST_CLOSED',closed_at=now() WHERE request_id='r';
+  UPDATE migration_receipt SET close_reason='RETENTION_EXPIRED',close_type='REQUEST_CLOSED',closed_at=now()
+    WHERE request_id='r';
+  BEGIN
+    UPDATE migration_receipt SET closed_at=now()+interval '1 day' WHERE request_id='r';
+    RAISE EXCEPTION 'changed first closure time';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    UPDATE migration_request SET close_type='LINK_CLOSED' WHERE request_id='r';
+    RAISE EXCEPTION 'changed first closure type';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  IF NOT EXISTS (SELECT FROM migration_request r JOIN migration_receipt h USING(tenant_id,request_id,source_id)
+                 JOIN migration_source m USING(tenant_id,source_id)
+                 WHERE r.request_id='r' AND m.is_closed AND m.phone_cipher IS NULL AND m.name_cipher IS NULL
+                   AND r.close_reason='RETENTION_EXPIRED' AND h.close_reason=r.close_reason
+                   AND r.closed_at=now() AND h.closed_at=r.closed_at
+                   AND r.close_type='REQUEST_CLOSED' AND h.close_type=r.close_type)
+  THEN RAISE EXCEPTION 'missing expiry proof or retained contact'; END IF;
+END $$;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM migration_match WHERE tenant_id='014' AND source_id='s')
+    OR NOT EXISTS (SELECT FROM migration_match WHERE tenant_id='014' AND source_id='other')
+    OR NOT EXISTS (SELECT FROM migration_request WHERE request_id='r' AND check_id IS NULL
+        AND input_hash IS NULL AND created_at=now() AND first_result='WAITING')
+    OR EXISTS (SELECT FROM migration_source WHERE source_id='s' AND legacy_member_cipher IS NOT NULL)
+  THEN RAISE EXCEPTION 'expected isolated purge and stable waiting time'; END IF;
+END $$;
+-- 계정 없이 개시 뒤 철회한 회원은 별도의 접수 증빙이 없어도 대조값을 파기한다.
+UPDATE migration_source SET phone_cipher=decode('01'||repeat('aa',48),'hex') WHERE source_id='other';
+INSERT INTO migration_request(request_id,tenant_id,migration_id,check_id,source_id,input_hash,
+  first_result,first_reason,status,hold_reason,held_at)
+VALUES ('pass','014','original','c','other',repeat('f',64),'HELD','PASS_REQUIRED','HELD','PASS_REQUIRED',now());
+UPDATE migration_request SET status='CLOSED',close_reason='POST_OPEN_REVOKED',hold_reason=NULL,held_at=NULL,
+  close_type='REQUEST_CLOSED',closed_at=now() WHERE request_id='pass';
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM migration_match WHERE tenant_id='014' AND source_id='other')
+    OR NOT EXISTS (SELECT FROM migration_request WHERE request_id='pass' AND check_id IS NULL
+      AND input_hash IS NULL AND close_type='REQUEST_CLOSED' AND closed_at=now())
+  THEN RAISE EXCEPTION 'PASS hold comparison data remains after revocation'; END IF;
+END $$;
+SET CONSTRAINTS ALL IMMEDIATE;
+ROLLBACK;

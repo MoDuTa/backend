@@ -17,14 +17,40 @@
 
 ## 지자체 추가
 
-1. 해당 지역의 준비 확인이 `tenant_followup`에 반영됐는지 확인한다. 종료한 지역은 받지 않는다. 개시 시각이 정해지면 기관별 보관 기한은 개시 시각에서 3년이다.
+1. 해당 지역의 준비 확인이 `tenant_followup`에 반영됐는지 확인한다. 종료한 지역은 받지 않는다. 최초 개시 시각부터 원천 회원별로 1년 또는 3년을 계산한다.
 2. 실제 이관 대상 지자체마다 `moduta.outbox.topics`에 `withdrawal-confirmed-region-{tenantId}`와 `first-login-completed-region-{tenantId}`를 추가한다. `{tenantId}`는 실제 세 자리 지자체 번호로 바꾸고 Account 두 Pod를 차례로 다시 띄운다.
 3. 운영 회원의 사전 검사·등록 전에 지자체별로 [지역 통지 시험](Account_API명세서.md#acc-region-topics)을 마친다.
    - 두 토픽이 생성됐는지 확인하고, 배포 대상 Account 두 Pod 각각에서 두 토픽이 발행 목록에 반영됐는지와 쓰기 권한이 있는지 확인한다.
    - 각 Pod에서 운영 자료와 격리한 가상 통지를 실제로 발행해 성공을 확인한다. 탈퇴 확정은 `withdrawal-confirmed-region-{tenantId}`로, 첫 로그인 완료·종전 등록 건 보류 변경·가입 대기 건 불일치 보류는 `first-login-completed-region-{tenantId}`로 보낸다. 자기 지역의 구독·재전송과 타 지역·기존 공용 토픽 접근 차단도 확인한다.
    - 시험 통지를 격리할 수 없으면 발행하지 않는다. 한 항목이라도 실패하거나 확인하지 못하면 운영 이관을 보류한다. 사전 검사는 첫 로그인 완료 토픽의 발행 목록 등록 여부만 검사하므로 탈퇴 확정 토픽의 누락은 걸러내지 못한다.
 4. 원천 시스템·기존 회원번호·발급 차수로 원천을 구분하고 기관 명단 전체를 사전 검사한다. 가입자와의 대조는 검사를 마친 회원을 API-ACC-62로 등록할 때 수행한다. 지역을 추가하는 것만으로 원천 자료를 읽지 않는다.
-5. `WAITING`은 회원 번호 없이 정상 접수된 결과다. 신규 가입자의 동의 기록이 확인될 때 연결한다. `LINKED`는 연결된 정상 회원이 있다. `HELD`는 회원별 사유를 확인한다. 권리 전송은 지역 서비스 개시와 연결 확인이 모두 끝난 뒤 시작한다.
+5. `WAITING`은 회원 번호 없이 정상 접수된 결과다. 기간을 수신한 뒤 기한 내에 가입 완료와 본인 일치를 확인해야 연결한다. `LINKED`는 연결된 정상 회원이 있다. `HELD`는 회원별 사유를 확인한다. 권리 전송은 지역 서비스 개시와 연결 확인이 모두 끝난 뒤 시작한다.
+
+<a id="acc-retention"></a>
+
+## Integration 전달용 · 회원별 보관 기간
+
+[API-ACC-96 이관 회원 보관 기간 일괄 반영의 전체 필드·HTTP 요청과 응답 예시](Account_API명세서.md#api-acc-96)
+
+1. 종료 확정본을 검증한 뒤 개시 전에 `POST /internal/account/migrations/member-retentions`로 1~100명씩 보낸다. 마감 명단에서 미리 접수한 회원, 추가 등록 회원, 가입 대기와 PASS 보류도 포함한다. API-ACC-62의 입력과 기존 요청 번호는 그대로 둔다.
+2. 보관 연수는 마일리지, 실제 종료일이 없는 미사용 이용권, 과거 결제 중 하나라도 있으면 3이고 모두 없으면 1이다. 사용 개시 후 30일처럼 일수만 정해진 미사용권은 포함한다. 실제 종료일이 정해진 미사용권만 있으면 1이다.
+
+| 구분 | 전달할 값과 확인할 결과 |
+|---|---|
+| 헤더 | `X-Internal-Service: integration`, 지역 `X-Internal-Token`, `X-Tenant-ID`, `X-Request-ID`, `Content-Type: application/json`. `Idempotency-Key` 없음 |
+| 묶음 | 등록 때의 `legacyOrgId`·`migrationRef`, 기간을 산정한 확정본의 `sourceVersion`·`finalId`, 직전 판의 `previousId`. 최초 종료 확정본은 마감 명단을, 이후에는 직전 검증 완료 확정본을 가리킨다 |
+| `members[]` | 기존 `accountRequestId`, `sourceSystemId`, `legacyMemberId`, 등록 때 보낸 경우만 `issueSeq`, 숫자 `retentionYears` |
+| `data.members[]` | 요청 번호·원천 참조와 `sourceVersion`·`finalId`·`previousId`·`retentionYears`가 일치하고 `result`가 `APPLIED` 또는 `UNCHANGED`면 수신 확인 완료 |
+| 실패 | 무응답·누락·`HELD`는 같은 내용으로 재확인한다. `REJECTED`는 `reason`을 확인한다. `PREVIOUS_MISMATCH`이면 누락된 판부터 순서대로 다시 보낸다. 이전 판으로 되돌리지 않는다. 수신 확인만으로 권리 자료를 전송하지 않는다 |
+
+**정정 예시** · 마감 명단 `M1`에 등록한 건은 `migrationRef=M1`을 유지한다. 최초 종료 확정본은 `finalId=M2`·`previousId=M1`, 다음 정정은 `finalId=M3`·`previousId=M2`다. `M2`에서 추가 등록한 건은 `migrationRef=M2`다. 기간이 바뀌지 않은 대기·보류 건도 판마다 전달한다.
+
+**가입 대기 재대조** · [API-ACC-62 이관 회원 등록](Account_API명세서.md#api-acc-62)의 `data.members[].firstAcceptedAt`은 최초 가입 대기 접수 시각이다. 아직 `WAITING`이고 이 시각부터 24시간이 지났으면 기존 점검에서 같은 회원 입력과 새 묶음 키로 재확인한다. 시각이 null이면 수신 시각으로 추정하지 않는다. 만료 여부는 실제 개시 시각과 회원별 기간으로 먼저 판단한다.
+
+**1년 만료** · 일일 점검에서 미연결 건을 [API-ACC-93 이관 회원 종료 요청](Account_API명세서.md#api-acc-93)으로 보낸다. 등록 때와 같은 요청 번호와 원천 참조에 `closeReason`을 `RETENTION_EXPIRED`로 지정한다. account가 먼저 닫았어도 최초 `closeType`·`closedAt`을 돌려준다. 대조한 건의 `CLOSED` 확인 후에만 임시 자료를 파기한다. 무응답·보류·거절은 파기하지 않고 재확인한다.
+
+**3년 만료** · account 자체 종료와 [API-ACC-62 이관 회원 등록](Account_API명세서.md#api-acc-62) 재확인을 유지한다. 같은 회원별 입력과 새 묶음 키로 확인한다. 만료 종료 결과는 `CLOSED / MIGRATION_CLOSED`다. 기한 전에 연결된 건은 통지가 늦어도 파기하지 않는다.
+
 
 ## 가입 대기 뒤 불일치 통지
 

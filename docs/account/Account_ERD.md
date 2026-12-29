@@ -87,6 +87,10 @@ erDiagram
         bytea phone_cipher
         bytea name_cipher
         bytea birth_date_cipher
+        integer retention_years
+        varchar retention_final_id
+        varchar retention_previous_id
+        varchar retention_source_version
     }
     account |o..o{ migration_source : "연결"
     migration_match {
@@ -868,7 +872,7 @@ D-ACC-03 · D-ACC-05 · D-ACC-07 · D-ACC-36 · D-ACC-66 · D-ACC-67
 | `latest_no` | bigint | N | 없음 | 예약 포함 최신 번호 | 07·18·20·23 |
 | `is_ready_confirmed` | boolean | N | 없음 | 준비 전환 확인 | 07·18·20·23 |
 | `ended_at` | timestamptz | Y | 없음 | 실제 종료 시각 | 07·18·20·23 |
-| `service_opened_at` | timestamptz | Y | 없음 | 서비스 개시 시각. 첫 활성 적용 확정(EV-TNT-02)의 적용 시각을 한 번만 기록. 누락 시 하루 한 번 API-TNT-29의 `firstActivatedAt`으로만 복구. 이관 첫 로그인 허용과 보관 만료(개시 + 3년)의 기준 | 23·24·29·30 |
+| `service_opened_at` | timestamptz | Y | 없음 | 서비스 개시 시각. 첫 활성 적용 확정(EV-TNT-02)의 적용 시각을 한 번만 기록. 누락 시 하루 한 번 API-TNT-29의 `firstActivatedAt`으로만 복구. 이관 첫 로그인 허용과 회원별 보관 만료(개시 + 1년 또는 3년)의 기준 | 23·24·29·30 |
 | `pending_work` | jsonb | Y | 없음 | 미처리 후속 업무 참조 | 07·18·20·23 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
@@ -925,7 +929,7 @@ D-ACC-39 · D-ACC-41 · D-ACC-42
 
 원천 회원의 고유 참조. 종료한 원천은 계정 파기 때 소유 회원만 비우고 행은 남긴다<br>
 F-ACC-08 · F-ACC-09 · F-ACC-23 · F-ACC-24 · F-ACC-26 · F-ACC-29 · F-ACC-30<br>
-D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43
+D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-67 · D-ACC-91
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 뜻·단위·원본 | 사용 기능¹ |
 |---|---|---|---|---|---|
@@ -942,9 +946,14 @@ D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43
 | `phone_cipher` | bytea | Y | 없음 | 기관 정규화 전화번호 암호문. 사전 검사·종전 자료·파기 후 NULL | 01·24·29 |
 | `name_cipher` | bytea | Y | 없음 | 기관 회원 이름 암호문. 미제공·종전 자료·파기 후 NULL | 01·24·29 |
 | `birth_date_cipher` | bytea | Y | 없음 | 기관 회원 생년월일 암호문. 미제공·종전 자료·파기 후 NULL | 01·24·29 |
+| `retention_years` | integer | Y | 없음 | 원천 회원별 보관 연수(1 또는 3). 미수신은 NULL, 연결·만료 판정 보류 | 01·08·24·29·30·32·33 |
+| `retention_final_id` | varchar(40) | Y | 없음 | 보관 기간을 반영한 최신 종료 확정본 이관 번호(finalId) | 29 |
+| `retention_previous_id` | varchar(40) | Y | 없음 | 해당 확정본의 직전 이관 번호(previousId). 최초는 마감 명단, 이후는 직전 확정본 | 29 |
+| `retention_source_version` | varchar(40) | Y | 없음 | 기간 산정에 사용한 종료 확정본 버전. 등록 판과 다를 수 있음, 미수신은 NULL | 29 |
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
+| CHECK | `ck_migration_source_retention` | `num_nonnulls(retention_years,retention_final_id,retention_previous_id,retention_source_version) IN (0,4) AND retention_years IN (1,3) AND retention_final_id<>retention_previous_id AND btrim(retention_final_id)<>'' AND btrim(retention_previous_id)<>'' AND btrim(retention_source_version)<>''` | 미수신은 네 값 모두 NULL, 수신하면 함께 저장 | D-ACC-67·91 |
 | CHECK | `ck_migration_source_cipher` | `CHECK ((legacy_member_cipher IS NULL OR (octet_length(legacy_member_cipher) > 37 AND substring(legacy_member_cipher from 1 for 1)=decode('01','hex'))))` | AES-256-GCM 봉투의 형식 번호와 최소 길이 | D-ACC-75~77 |
 | PK | `pk_migration_source` | `PRIMARY KEY (source_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 | CHECK | `ck_migration_source_tenant_id` | `CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')` | 지자체 001~999 | 공통 규격 1·7.1 |
@@ -960,6 +969,10 @@ D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43
 | CHECK | `ck_migration_source_contact` | `CHECK (phone_cipher IS NOT NULL OR (name_cipher IS NULL AND birth_date_cipher IS NULL))` | 원천 암호문 형식과 전화번호 유무 확인 | D-ACC-75·85 |
 
 **가입 전 보관** · API-ACC-61은 원천 참조와 판별 대조값을 만든다. API-ACC-62에서 확인한 원천의 정규화 번호와 제공된 이름·생년월일을 `source_id`와 열에 묶어 각각 암호화한다. 종전·사전 검사·파기된 행을 위해 NULL을 허용한다. 열린 신규 대기 건에는 번호 암호문이 필요하다. 계정·프로필을 만들지 않으며, 번호를 점유하지 않는다. 원천을 닫으면 세 암호문을 함께 비운다.
+
+**기간과 정정판**(F-ACC-29 이관 회원 일괄 등록 P5) · [API-ACC-96](Account_API명세서.md#api-acc-96)은 등록 당시 지자체·기관·이관 번호, 요청 번호와 원천 참조를 대조한다. 기간 산정 판은 해당 기관의 `migration_check.snapshot_version`과 검사 완료 여부로 확인한다. 등록 판과 달라도 등록 입력·대조값은 바꾸지 않는다. 동일 원천의 최초·중복 요청은 한 행의 기간을 공유한다. 원천을 잠근 뒤 동일 판·동일 값은 재사용하고 직전 번호가 마지막으로 반영한 확정본 번호와 같은 정정만 반영한다. 현재·직전 번호는 Integration 판 식별값으로, 최초 등록의 `migration_id`나 회원별 `previous_request_id`를 변경하지 않는다. 미수신 원천의 시작 판은 등록 범위와 API-ACC-61 검사 결과로 대조한다. `guard_migration()`은 이전 판·동일 판의 값 변경과 완료·종료 뒤 변경을 막는다. 만료 종료 뒤에도 최종 판과 연수는 재요청 대조용으로 남긴다.
+
+**기한 계산** · `migration_deadline()`은 `tenant_followup.service_opened_at`에 한국 시각 기준 달력 연수를 더한다. `migration_link_allowed()`는 연수 미수신이면 거절하고 수신했으면 개시 전 또는 판정 시각이 만료 시각보다 이른 경우만 허용한다. 보류·본인 대조·운영 종료 조건은 별도로 적용한다. 가입, PASS 확인, 첫 로그인, 넘겨받기, 등록 재확인과 정각 정리는 같은 회원별 기한을 쓴다. 기간 정정으로 새 기한에 이미 도달한 미연결 건은 같은 거래에서 닫는다.
 
 ### 3.15 migration_match
 
@@ -1051,12 +1064,12 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | `original_request_id` FK | varchar(40) | Y | 없음 | 다른 요청에서 이미 확정된 최초 결과 참조, 정정 전 번호와 구분 | 24·29 |
 | `hold_reason` | varchar(24) | Y | 없음 | 현재 보류 사유. 전화번호 단독은 PASS_REQUIRED, 대조 불일치·불가 또는 종전 번호 오류는 별도 보류 | 01·24·29 |
 | `held_at` | timestamptz | Y | 없음 | 보류 시작 시각. 해제·종료 시 NULL | 29 |
-| `close_reason` | varchar(24) | Y | 없음 | 종료 요청(API-ACC-93)의 사유(`REFUSED`·`REVOKED`·`LEGACY_LEFT`·`POST_OPEN_REVOKED`), 또는 지자체 운영 종료 때 첫 로그인 전 계정의 건을 닫은 표시(`TENANT_ENDED`, D-ACC-73). 그 밖의 종료(탈퇴 확정·보관 만료)는 NULL | 23·29 |
+| `close_reason` | varchar(24) | Y | 없음 | 종료 요청(API-ACC-93)의 사유(`REFUSED`·`REVOKED`·`LEGACY_LEFT`·`POST_OPEN_REVOKED`·`RETENTION_EXPIRED`, 자체 만료 포함), 또는 지자체 운영 종료 때 첫 로그인 전 계정의 건을 닫은 표시(`TENANT_ENDED`, D-ACC-73). 그 밖의 종료(탈퇴 확정·종전 사유 미상)는 NULL | 23·24·29 |
 | `first_login_event_id` | uuid | Y | 없음 | 가입·PASS 확인으로 대기 건을 연결하거나 종전 첫 로그인·넘겨받기 때 발행한 EV-ACC-12 번호. 처음부터 정상 회원에게 연결하면 NULL | 01·29·30·32 |
-| `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
+| `created_at` | timestamptz | N | now() | 생성 시각. 원천별 최초 WAITING 요청의 값은 API-ACC-62 firstAcceptedAt으로 유지 | 29 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 | `first_login_completed_at` | timestamptz | Y | 없음 | 최초 EV-ACC-12 `completedAt`. 가입·고객센터 확인 후 연결, 종전 정상 전환 또는 넘겨받기 확정 시각. 대기 중이거나 처음부터 정상 계정에 연결한 건은 NULL | 24·29·30·32 |
-| `close_type` | varchar(16) | Y | 없음 | API-ACC-93 최초 종료 유형. 계정 파기 뒤에도 `closed_at`과 함께 보존. 다른 경로의 종료와 이전 판에서 유형을 남기지 않은 건은 NULL | 29 |
+| `close_type` | varchar(16) | Y | 없음 | API-ACC-93과 자체 만료의 최초 종료 유형. 계정 파기 뒤에도 `closed_at`과 함께 보존. 다른 경로의 종료와 이전 판에서 유형을 남기지 않은 건은 NULL | 24·29 |
 | `pass_receipt_id` | varchar(64) | Y | 없음 | 고객센터 PASS 확인 후 연결한 건의 일회성 증빙 참조. CI·원문은 저장하지 않음 | 01·24·29 |
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
@@ -1091,7 +1104,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | CHECK | `ck_migration_request_waiting` | `CHECK ( (status<>'WAITING' OR (check_id IS NOT NULL AND source_id IS NOT NULL AND first_result='WAITING' AND hold_reason IS NULL)) AND (status NOT IN ('HELD','WAITING') OR (account_id IS NULL AND final_result IS NULL)) AND (pass_receipt_id IS NULL OR (btrim(pass_receipt_id)<>'' AND first_reason IS NOT DISTINCT FROM 'PASS_REQUIRED' AND final_result IS NOT DISTINCT FROM 'LINKED')))` | 계정 없는 대기와 PASS 증빙을 분리 | D-ACC-85·86 |
 | UNIQUE INDEX | `uq_migration_waiting_source` | `(tenant_id,source_id) WHERE status='WAITING' OR (status='HELD' AND hold_reason IS NOT NULL)` | 원천별 가입 대기·미연결 보류 한 건 | D-ACC-85 |
 | UNIQUE INDEX | `uq_migration_pass_receipt` | `(pass_receipt_id) WHERE pass_receipt_id IS NOT NULL` | 고객센터 확인 참조 재사용 방지 | D-ACC-86 |
-| CHECK | `ck_migration_request_close_reason` | `CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'POST_OPEN_REVOKED', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED'))` | 종료 요청 사유 4종과 운영 종료 표시 | D-ACC-70·73·79 |
+| CHECK | `ck_migration_request_close_reason` | `CHECK (close_reason IN ('REFUSED', 'REVOKED', 'LEGACY_LEFT', 'POST_OPEN_REVOKED', 'RETENTION_EXPIRED', 'TENANT_ENDED') AND (close_reason IS NULL OR status='CLOSED'))` | 종료 요청 사유 5종(자체 만료 포함)과 운영 종료 표시 | D-ACC-70·73·79 |
 | CHECK | `ck_migration_request_close_type` | `CHECK (close_type IS NULL OR (status='CLOSED' AND close_reason IS NOT NULL AND close_reason<>'TENANT_ENDED' AND close_type IN ('LINK_CLOSED', 'ACCOUNT_PURGED', 'REQUEST_CLOSED')))` | 새 종료의 유형 필수 여부와 최초 값 불변은 트리거로 검사 | D-ACC-81 |
 | CHECK | `ck_migration_request_first_login` | `CHECK ((first_login_event_id IS NULL OR final_result IS NOT NULL) AND (first_login_completed_at IS NULL OR first_login_event_id IS NOT NULL))` | 등록 결과가 있어야 통지 번호를, 통지 번호가 있어야 완료 시각을 기록 | D-ACC-66·78 |
 
@@ -1130,6 +1143,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | close_reason | REVOKED | 기존 서비스 종료 전 철회 | F 29 A1 · D-ACC-70 |
 | close_reason | LEGACY_LEFT | 기존 서비스 탈퇴 | F 29 A1 · D-ACC-70 |
 | close_reason | POST_OPEN_REVOKED | 모두타 개시 뒤 첫 로그인 전 이전 철회 | F 29 A1 · D-ACC-70·79 |
+| close_reason | RETENTION_EXPIRED | 보관 기한 지남. 자체 만료와 요청 종료에 같은 값 사용 | F 24·29 A1 · D-ACC-67·81 |
 | close_reason | TENANT_ENDED | 지자체 운영 종료로 첫 로그인 전 계정의 건을 닫음 | F 23 P1 · D-ACC-73 |
 | close_type | LINK_CLOSED | 계정을 유지하고 해당 연결만 종료 | F 29 A1 · D-ACC-81 |
 | close_type | ACCOUNT_PURGED | 마지막 열린 건 종료와 함께 첫 로그인 전 계정 파기 | F 29 A1 · D-ACC-81 |
@@ -1137,17 +1151,23 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 
 `withdrawal_region_refs` 뷰는 `withdrawal_id`·`tenant_id`별 `account_request_ids` 배열을 만든다. 파기 전에 지자체마다 지역 통지 한 건을 저장하고 공통 통지에는 목록을 넣지 않는다(D-ACC-51).
 
-**등록과 재확인**(F-ACC-29 이관 회원 일괄 등록) · 정상 회원이 없으면 `WAITING`, 전화번호만 있으면 `HELD / PASS_REQUIRED`로 남긴다. `account_id`와 `final_result`는 모두 NULL이다. 같은 번호의 등록과 가입은 같은 트랜잭션 잠금으로 직렬화한다. 지자체별 명단 등록과 F-ACC-01 시민 전화번호 회원가입 확정 시 같은 기준으로 대조한다. 가입 시 종료·만료·보류 건을 제외한다. 연결되면 원천과 요청 모두에 회원 번호를 저장하고 `REGISTERED / LINKED`로 확정한다. 최초 결과는 보존한다. 기관명이나 지자체에 따라 대조 항목을 바꾸지 않는다.
+**등록과 재확인**(F-ACC-29 이관 회원 일괄 등록) · 보관 기간 미수신 또는 정상 회원이 없으면 `WAITING`, 전화번호만 있으면 `HELD / PASS_REQUIRED`로 남긴다. `account_id`와 `final_result`는 모두 NULL이다. 같은 번호의 등록과 가입은 같은 트랜잭션 잠금으로 직렬화한다. 지자체별 명단 등록과 F-ACC-01 시민 전화번호 회원가입 확정 시 같은 기준으로 대조한다. 가입 시 종료·만료·보류 건을 제외한다. 연결되면 원천과 요청 모두에 회원 번호를 저장하고 `REGISTERED / LINKED`로 확정한다. 최초 결과는 보존한다. 기관명이나 지자체에 따라 대조 항목을 바꾸지 않는다.
 
-**고객센터 확인** · 고객센터 PASS 확인과 과거 원천의 권리 확인이 모두 끝난 증빙만 해당 요청에 한 번 쓴다. `pass_receipt_id`에 확인 참조만 저장한다. 실패·취소·재사용·회원 불일치·기한 만료 시 연결하지 않는다. 직접 연결된 건에는 EV-ACC-11을, 가입 대기·PASS 보류 후 연결에는 EV-ACC-11과 해당 지역 EV-ACC-12를 같은 거래에 남긴다.
+**고객센터 확인** · 고객센터 PASS 확인과 과거 원천의 권리 확인이 모두 끝난 증빙만 해당 요청에 한 번 쓴다. `pass_receipt_id`에 확인 참조만 저장한다. 기간 미수신·실패·취소·재사용·회원 불일치·기한 만료 시 연결하지 않는다. 직접 연결된 건에는 EV-ACC-11을, 가입 대기·PASS 보류 후 연결에는 EV-ACC-11과 해당 지역 EV-ACC-12를 같은 거래에 남긴다.
 
 **종전 계정 호환** · 아래 첫 로그인과 넘겨받기 제약은 전환 전에 회원 번호가 부여된 계정에만 적용한다.
 
 **최초 완료 시각과 재확인**(D-ACC-78) · F-ACC-30 이관 회원 첫 로그인은 계정을 정상으로 바꾼 뒤, F-ACC-32 시민 전화번호 변경 A3은 소유자를 옮긴 뒤 같은 트랜잭션에서 해당 등록 건만 완료 처리한다. `guard_migration_login()`은 열린 등록 건의 소유자가 정상이고 보류가 없을 때만 최초 완료 기록을 받는다. 새 통지에는 번호와 시각이 모두 필요하다. 이전 버전에서 통지 번호만 남은 건은 완료 시각을 추정하지 않는다. 기록한 두 값은 재전송·재확인으로 바꾸지 않는다. 종료 후 파기할 때는 함께 비울 수 있다. API-ACC-62 이관 회원 등록 재확인은 해당 원천의 최초 요청(`original_request_id`가 없으면 자기 자신)에서 완료 시각을 읽는다. 아웃박스 보존 기간이나 동의 승인 시각에 의존하지 않는다.
 
-**건별 완료 기한**(D-ACC-80) · F-ACC-30 이관 회원 첫 로그인은 계정 잠금 뒤 `clock_timestamp()`를 한 번 읽어 정상 전환과 함께 `account.joined_at`에 저장한다. `guard_first_login_exit()`은 이 값이 없으면 거절하고, 이 시각까지 개시된 지역에 기한 내 등록 건이 하나 이상 있는지 확인한다. `guard_migration_login()`은 정상 전환 시 `first_login_completed_at`이 해당 가입 시각과 다르면 거절한다. 두 판정 모두 저장 시각을 다시 읽지 않는다. 정상 전환과 넘겨받기 모두 `migration_scope`의 지자체·이관 번호로 기관을 찾아 `migration_agency.retention_until`과 비교한다. 확정 시각이 만료 시각과 같거나 늦은 미완료 건은 소유자 이전과 완료 처리 전에 만료로 닫는다. `guard_migration_login()`은 운영이 종료된 지역이나 기한에 도달한 건의 새 완료 기록을 거절한다. 만료 시각이 NULL이면 개시 전인 건만 허용한다. 계정 활성화에는 개시된 지역의 유효한 등록이 별도로 필요하다. 실제 완료 처리에 성공한 요청 번호만 해당 지역 아웃박스에 담는다.
+**건별 완료 기한**(D-ACC-80) · F-ACC-30 이관 회원 첫 로그인은 계정 잠금 뒤 `clock_timestamp()`를 한 번 읽어 정상 전환과 함께 `account.joined_at`에 저장한다. `guard_first_login_exit()`은 이 값이 없으면 거절하고, 이 시각까지 개시된 지역에 기한 내 등록 건이 하나 이상 있는지 확인한다. `guard_migration_login()`은 정상 전환 시 `first_login_completed_at`이 해당 가입 시각과 다르면 거절한다. 두 판정 모두 저장 시각을 다시 읽지 않는다. 정상 전환과 넘겨받기 모두 등록 건의 지자체·원천 번호로 `migration_source.retention_years`를 찾아 개시 시각에 더한다. 확정 시각이 만료 시각과 같거나 늦은 미완료 건은 소유자 이전과 완료 처리 전에 만료로 닫는다. `guard_migration_login()`은 운영이 종료된 지역이나 기한에 도달한 건의 새 완료 기록을 거절한다. 개시 전도 기간을 수신한 건만 허용한다. 계정 활성화에는 개시된 지역의 유효한 등록이 별도로 필요하다. 실제 완료 처리에 성공한 요청 번호만 해당 지역 아웃박스에 담는다.
 
-**최초 종료 결과**(D-ACC-81) · API-ACC-93으로 함께 닫는 요청마다 `close_type`과 `closed_at`을 저장한다. `guard_migration_login()`은 새 종료에서 유형 누락을 막고 종료 뒤 두 값의 변경을 막는다. 계정 파기 시 회원 번호와 대조값을 비워도 재요청에는 이 두 값을 그대로 돌려준다. 기존에 유형 없이 종료한 건은 현재 계정 상태로 추정하지 않는다.
+**최초 종료 결과**(D-ACC-81) · 자체 만료와 API-ACC-93으로 함께 닫는 최초·중복 요청마다 `migration_request`와 해당 `migration_receipt`에 `close_reason`·`close_type`·`closed_at`을 저장한다. `guard_migration_login()`은 새 종료에서 유형 누락을 막고 종료 뒤 두 값의 변경을 막는다. 계정 파기 시 회원 번호와 대조값을 비워도 재요청에는 이 두 값을 그대로 돌려준다. 기존에 유형 없이 종료한 건은 현재 계정 상태로 추정하지 않는다.
+
+**만료 종료** · `guard_migration_login()`은 `RETENTION_EXPIRED`에 대해 실제 개시, 현재 원천의 기간과 기한 도달, 미연결 상태를 검사한다. 기한 전 완료·정상 계정 직접 연결은 거절한다. 계정 없는 대기·보류는 `REQUEST_CLOSED`, 종전 첫 로그인 전 계정은 다른 열린 건이 남으면 `LINK_CLOSED`, 마지막이면 `ACCOUNT_PURGED`다. 원천 인적정보를 지우고 재반영을 막는다. API-ACC-62는 `CLOSED / MIGRATION_CLOSED`로, 같은 사유의 API-ACC-93 재요청은 최초 종료 유형·시각으로 답한다.
+
+**미가입 회원 종료 시 대조값 파기** · `purge_unlinked_migration()`은 같은 지자체·원천의 요청과 접수 증빙이 모두 종료된 뒤, 계정이 없거나 아직 첫 로그인 전인 건만 같은 거래에서 정리한다. 종료 요청의 `check_id`·`input_hash`를 먼저 비워 외래 키 참조를 해제하고 `migration_match`의 모든 판과 원천의 기존 회원번호 암호문을 제거한다. 원천별 재반영 방지 참조, `migration_receipt`의 요청 번호·회원 자료 참조 해시와 최초 종료 결과는 유지한다. 다른 원천의 대조값은 지우지 않는다.
+
+**최초 접수 시각** · F-ACC-29 이관 회원 일괄 등록으로 같은 원천을 처음 `WAITING`으로 접수한 원요청의 `created_at`을 사용한다. 중복 요청·재확인 시각과 운영 종료 후 인수 확인 시각(`received_at`)은 쓰지 않는다. 가입 대기 이력이 없거나 근거를 확인할 수 없으면 null이다.
 
 **개시 뒤 철회와 첫 로그인**(D-ACC-70·79) · 계정 → 원천 → 요청 순으로 잠근 뒤 같은 원천의 최초·중복 건을 함께 처리한다. `guard_migration_login()`은 `tenant_followup.service_opened_at`이 있고 운영 종료 전인 지역에서 미연결 대기·보류와 종전 첫 로그인 전 등록 건만 `POST_OPEN_REVOKED`로 닫도록 한다. 정상 전환 또는 넘겨받기가 먼저 커밋됐으면 API-ACC-93 이관 회원 종료 요청을 거절한다. 기존 서비스 종료 전 철회(`REVOKED`)에는 이 제한을 적용하지 않는다. 철회가 먼저 커밋됐으면 그 건은 통지에서 빼고, `guard_first_login_exit()`은 개시된 지역의 유효한 등록 건이 남지 않은 정상 전환을 막는다. 미개시 지역 등 다른 열린 건이 있으면 계정은 남긴다.
 
@@ -1167,7 +1187,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 
 **이관 건 넘겨받기**(F-ACC-32 시민 전화번호 변경 A3, D-ACC-72) · 확정한 건의 회원 번호와 원천의 소유 회원은 바꿀 수 없지만 `guard_migration()`이 한 경우만 연다. 옛 소유자가 첫 로그인 전(`FIRST_LOGIN`) 계정이고, 새 소유자가 정상(`ACTIVE`) 시민이며, 새 소유자의 프로필이 유효한 모든 원천의 전화번호와 제공된 항목에 일치해야 한다. 한 건이라도 다르면 번호 변경·복구 전체를 거절한다. 보류(`hold_reason`)가 걸린 건과 종료한 원천은 옮기지 못한다. 순서는 한 트랜잭션에서 ① 첫 로그인 전 계정의 번호를 비우고 ② 넘겨받는 계정에 새 번호와 이름·생년월일 대조값을 저장한 뒤 ③ 만료된 건을 먼저 닫고 남은 원천의 `migration_source.account_id`를 옮기고 ④ 남은 `REGISTERED` 건의 `account_id`와 `first_login_event_id`·`first_login_completed_at`을 한 문장으로 갱신하며(처음 건과 그것을 가리키는 건이 함께 바뀌어야 `fk_migration_request_original`을 지킴) ⑤ 종료 건은 파기 때처럼 회원 번호를 비우고 ⑥ 첫 로그인 전 계정의 `first_login_application`·`signup_proof`·`citizen_profile`·`account` 행을 지운다. 계정 요청은 원천이 이미 새 소유자로 옮겨졌을 때만 따라 옮길 수 있다. `first_result`·`final_result`와 대조값은 바꾸지 않는다. 닫는 계정을 나타내는 상태 값은 두지 않는다(첫 로그인 전 계정의 파기와 같게 행을 지움). 소유자가 바뀌는 건은 정상 회원의 기존 가입 시각을 유지하고 넘겨받기 확정 시각으로 판정한다. F-ACC-33 시민 계정 복구도 같다. EV-ACC-12는 실제로 옮긴 건이 있는 지자체에만 ④의 번호와 시각으로 한 건씩 남긴다. 닫은 회원 번호는 이벤트의 `previousUserId`와 감사 기록에만 남긴다.
 
-**운영 종료 때의 종료**(F-ACC-23 P1 5단계, D-ACC-73) · 지자체 운영 종료 뒤 그 범위의 안내 명단 검증(`accept_guidance()`의 `VERIFIED`)을 마치면 미연결 대기·보류와 종전 첫 로그인 전(`FIRST_LOGIN`) 계정의 열린 건을 `CLOSED`·`close_reason = 'TENANT_ENDED'`로 닫는다. `guard_migration()`은 등록된 건의 종료 시 해당 지자체·이관의 기관별 검증과 실제 종료 확정 번호를 대조한다. 계정을 잠근 상태에서 같은 지역의 다른 기관·이관까지 포함해 열린 건이 전혀 없는 첫 로그인 전 계정만 보관 만료 파기와 같은 방식으로 종료 건의 검사 번호·대조값·회원 번호를 비우고 계정을 지운다. `accept_guidance()`는 이 표시로 닫힌 건을 계정을 지운 뒤에도 연결이 확인된 번호로 세어, 이후 명단 버전의 검증이 막히지 않는다. 사유 없이 닫힌 건(탈퇴 확정·보관 만료)은 세지 않는다. `visible_migration_notice`는 등록 뒤 보류된 건을 숨긴다. 종료 확정 뒤 다른 지역에서 첫 로그인해 완료 통지가 없는 건은 본인 대조가 확인될 때만 안내한다.
+**운영 종료 때의 종료**(F-ACC-23 P1 5단계, D-ACC-73) · 지자체 운영 종료 뒤 그 범위의 안내 명단 검증(`accept_guidance()`의 `VERIFIED`)을 마치면 미연결 대기·보류와 종전 첫 로그인 전(`FIRST_LOGIN`) 계정의 열린 건을 `CLOSED`·`close_reason = 'TENANT_ENDED'`로 닫는다. `guard_migration()`은 등록된 건의 종료 시 해당 지자체·이관의 기관별 검증과 실제 종료 확정 번호를 대조한다. 계정을 잠근 상태에서 같은 지역의 다른 기관·이관까지 포함해 열린 건이 전혀 없는 첫 로그인 전 계정만 보관 만료 파기와 같은 방식으로 종료 건의 검사 번호·대조값·회원 번호를 비우고 계정을 지운다. `accept_guidance()`는 이 표시로 닫힌 건을 계정을 지운 뒤에도 연결이 확인된 번호로 세어, 이후 명단 버전의 검증이 막히지 않는다. 보관 만료나 탈퇴 확정으로 닫힌 건은 세지 않는다. `visible_migration_notice`는 등록 뒤 보류된 건을 숨긴다. 종료 확정 뒤 다른 지역에서 첫 로그인해 완료 통지가 없는 건은 본인 대조가 확인될 때만 안내한다.
 
 ### 3.17 migration_guidance
 
@@ -1419,7 +1439,7 @@ D-ACC-17 · D-ACC-25 · D-ACC-32 · D-ACC-38
 
 ### 3.25 migration_agency
 
-이관 기관과 보관 만료 시각<br>
+이관 기관과 최장 보관 기한<br>
 F-ACC-24 · F-ACC-29<br>
 D-ACC-39 · D-ACC-42 · D-ACC-67
 
@@ -1427,7 +1447,7 @@ D-ACC-39 · D-ACC-42 · D-ACC-67
 |---|---|---|---|---|---|
 | `tenant_id` PK | varchar(3) | N | 없음 | 원래 지자체 | 24·29 |
 | `legacy_org_id` PK | varchar(40) | N | 없음 | 기존 기관 | 24·29 |
-| `retention_until` | timestamptz | Y | 없음 | 보관 만료 시각. 그 지자체의 서비스 개시 시각(`tenant_followup.service_opened_at`) + 3년. 개시 전에는 NULL. 최초 개시 반영 때 `trg_migration_retention`이 미설정 기한을 채우고 한 번 정한 값은 바꾸지 않음(`protect_input()`) | 23·24·29 |
+| `retention_until` | timestamptz | Y | 없음 | 기관의 최장 기한. 회원별 연결·파기 기한은 `migration_source.retention_years`로 따로 계산한다. 그 지자체의 서비스 개시 시각(`tenant_followup.service_opened_at`) + 3년. 개시 전에는 NULL. 최초 개시 반영 때 `trg_migration_retention`이 미설정 기한을 채우고 한 번 정한 값은 바꾸지 않음(`protect_input()`) | 23·24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 
@@ -1435,7 +1455,7 @@ D-ACC-39 · D-ACC-42 · D-ACC-67
 |---|---|---|---|---|
 | PK | `pk_migration_agency` | `PRIMARY KEY (tenant_id,legacy_org_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
 | CHECK | `ck_migration_agency_tenant_id` | `CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')` | 지자체 001~999 | 공통 규격 1·7.1 |
-| INDEX | `ix_migration_agency_retention` | `(retention_until)` | 만료 검토 | D 42 · 색인 제안 |
+| INDEX | `ix_migration_agency_retention` | `(retention_until)` | 기관 최장 기한 검토 | D 42 · 색인 제안 |
 
 ### 3.26 first_login_application
 
@@ -1643,11 +1663,11 @@ F-ACC-29 이관 회원 일괄 등록에서 범위·원천·회원 자료 참조�
 | `member_ref_hash` | varchar(64) | N | 없음 | 회원 자료 참조의 SHA-256. 원문 파기 뒤 재확인에 사용 | 29 |
 | `first_result` | varchar(32) | N | 없음 | 최초 응답 결과. 일시 보류는 재판정 가능 | 29 |
 | `first_reason` | text, | Y | 없음 | 최초 보류·거절 사유 | 29 |
-| `close_reason` | varchar(24), | Y | 없음 | API-ACC-93 최초 종료 사유 | 29 |
-| `close_type` | varchar(16), | Y | 없음 | API-ACC-93 최초 종료 유형 | 29 |
-| `closed_at` | timestamptz, | Y | 없음 | API-ACC-93 최초 종료 시각 | 29 |
+| `close_reason` | varchar(24), | Y | 없음 | API-ACC-93과 자체 만료의 최초 종료 사유 | 24·29 |
+| `close_type` | varchar(16), | Y | 없음 | API-ACC-93과 자체 만료의 최초 종료 유형 | 24·29 |
+| `closed_at` | timestamptz, | Y | 없음 | API-ACC-93과 자체 만료의 최초 종료 시각 | 24·29 |
 
-`pk_migration_receipt`는 요청 번호 하나다. 등록 범위·원천·검사와의 세 외래 키는 지자체를 함께 대조하고 삭제를 제한한다. `ix_migration_receipt_source`는 지자체와 원천으로 함께 닫을 요청을 찾는다. `ck_migration_receipt_closure`는 사유·유형·시각이 모두 비거나 모두 채워지도록 한다. 종료 전인 행만 갱신하고 API-ACC-93 재시도에서는 최초 결과를 읽는다(D-ACC-81).
+`pk_migration_receipt`는 요청 번호 하나다. 등록 범위·원천·검사와의 세 외래 키는 지자체를 함께 대조하고 삭제를 제한한다. `ix_migration_receipt_source`는 지자체와 원천으로 함께 닫을 요청을 찾는다. `ck_migration_receipt_closure`는 사유·유형·시각이 모두 비거나 모두 채워지도록 한다. `protect_migration_receipt()`가 최초 종료 결과의 변경을 막는다. API-ACC-93 재시도에서는 최초 결과를 읽는다(D-ACC-81).
 
 ## 4. 다른 서비스의 사본
 
@@ -1655,11 +1675,12 @@ F-ACC-29 이관 회원 일괄 등록에서 범위·원천·회원 자료 참조�
 |---|---|---|---|---|
 | tenant_followup | Tenant 번호 | EV-TNT-02 적용 확정 및 F-TNT-14 | 최신·현재 적용 번호 분리. 첫 활성 적용 확정의 적용 시각은 서비스 개시 시각으로 한 번만 기록. 하루 한 번 API-TNT-29의 `firstActivatedAt`으로 누락값만 복구(D-TNT-55) | 하루 한 번 및 이상 시 재조회 |
 | migration_check / migration_source | 지역 Integration 원천 | F-ACC-29 기관 전체 확정본 | 원래 지역·시스템·회원 대조값·발급 차수 | 기존 요청 번호 재조회 또는 중앙 인수 |
+| migration_source | 지역 Integration의 검증 완료 종료 확정본 | API-ACC-96 이관 회원 보관 기간 일괄 반영 | 원천별 현재·직전 이관 번호와 버전·연수 | 미수신은 연결 보류, 기존 번호로 재전송 |
 | migration_request | Integration → Account → Tenant 증빙 | API-ACC-63 입력 1~100건 | `request_id`별 인수 여부는 `handover_ref` 유무로 판단. 인수 시 참조 번호·시각·사유·마지막 확인 시각·저장 결과 고정 | `guard_migration`은 최초 결과를 사용하고 종료면 CLOSED, 기록 없으면 UNKNOWN을 NONE으로 반환. NONE은 인수 후에도 미확정으로 추적 |
 | migration_request | 지역 integration → Account | API-ACC-94 회원의 계정 요청 번호 조회 | 본인 이관 조회마다 한 번. `account_id`와 `tenant_id`가 일치하는 보류 없는 열린 등록 건만 조회 | 기존 본인 건이 있어도 대조한다. 소유자 변경은 API-ACC-62 이관 회원 등록의 재확인 결과로만 판단한다 |
 | migration_scope, guidance_member | 지역 integration → account → tenant | API-ACC-78 명단과 API-ACC-77 증빙 | 안내 버전·건수·검증 여부만 증빙과 별도 회신 | 인수와 명단은 서로 독립. 요청 번호를 시민에게 공개하지 않음 |
 | signup_proof | Policy 제시 목록 | F-POL-04·09 | 절차·목록·버전별 입력 | 동일 요청 결과 대조 |
-| migration_agency / migration_check / migration_match | Integration 기관과 원천 회원 | F-ACC-29 사전 검사의 회원 자료 참조 | 기관·검사·원천과 사전 검사 요청 대조값, 회원별 입력 해시, 전화번호·이름·생년월일 대조값 및 각각의 키 버전 | 보관 만료는 account가 개시 + 3년으로 한 번만 정함. 미확정 인수 후 중앙 대조 |
+| migration_agency / migration_check / migration_match | Integration 기관과 원천 회원 | F-ACC-29 사전 검사의 회원 자료 참조 | 기관·검사·원천과 사전 검사 요청 대조값, 회원별 입력 해시, 전화번호·이름·생년월일 대조값 및 각각의 키 버전 | 보관 만료는 account가 최초 개시 + 회원별 1년 또는 3년으로 계산. 미확정 인수 후 중앙 대조 |
 | first_login_application | Policy 동의 결과 | F-POL-04·09 | 회원·절차·신청·제시 목록 | 증표 만료 후에도 최초 신청으로 대조 |
 | driver_stop_submission | FieldOps 처리 결과 | 기사 중지 요청 번호 | 기사와 최초 제출·관할 | 같은 번호 재확인. 재개는 중지 번호와 버전 모두 대조 |
 | audit_receipt | 인프라 감사 수집처 | EV-ACC-06 | 이벤트 ID와 확인 시각 | 미확인 재시도와 일일 대조, 보관·연결 제안 |
@@ -1679,10 +1700,11 @@ F-ACC-29 이관 회원 일괄 등록에서 범위·원천·회원 자료 참조�
 | EV-TNT-02 | tenant_followup.tenant_id와 latest_no·applied_no | 적용 확정만 권한·종료 후속 처리 |
 | F-ACC-11·13·14·16·18 | staff_request의 발급·변경 유일 키 | 동일 입력만 기존 계정 반환. 비밀번호 재노출 금지 |
 | F-ACC-17·25 | driver_stop_submission과 stop_id | 경합 제출을 한 중지 요청에 연결 |
-| EV-ACC-12 (안) | 지자체·회원 번호, `migration_request.first_login_event_id`·`first_login_completed_at` | 정상 전환 또는 이관 건 넘겨받기(F-ACC-32 A3·F-ACC-33)와 같은 트랜잭션에 건별 일치·만료 판정 후 완료 건이 있는 지자체마다 한 건 발행 대기 저장. 놓친 건은 integration이 API-ACC-62 재확인으로 복구 |
+| EV-ACC-12 (안) | 지자체·회원 번호, `migration_request.first_login_event_id`·`first_login_completed_at` | 가입·기간 수신 후 대기 건 연결·PASS 확인·정상 전환 또는 이관 건 넘겨받기(F-ACC-32 A3·F-ACC-33)와 같은 트랜잭션에 건별 일치·만료 판정 후 완료 건이 있는 지자체마다 한 건 발행 대기 저장. 놓친 건은 integration이 API-ACC-62 재확인으로 복구 |
 | EV-ACC-13 (안) | 지자체·회원 번호, `migration_request.hold_reason`·`held_at` | 첫 로그인 때의 불일치 보류와 원본 정정 후 해제를 지자체·사유별로 같은 거래에 저장. 기존 `PHONE_INVALID` 보류는 재전송과 해제만 허용. 놓친 건은 integration이 API-ACC-62 재확인으로 복구 |
 | EV-ACC-11 | 계정·변경 종류·원인 번호 | 감사와 함께 발행 대기. 인증 원문 제외. 소셜 연결·해제 및 이관 연결 포함. 중복 가입 거절은 발행하지 않음 |
 | F-ACC-23 P1 | idempotency_key(API-ACC-78, 지역 서비스별)와 migration_scope의 버전·대조값 | 정렬 후 같은 내용은 확정 응답 재사용. 보류만 재판정. 파기 뒤 재노출 금지 |
+| F-ACC-29 이관 회원 일괄 등록 P5 | 기존 계정 요청 번호와 원천별 `retention_final_id`·`retention_previous_id` | 같은 판·같은 값 재사용. 직전 판 불일치는 보류하고 같은 판의 다른 값은 거절한다. 등록 입력은 그대로 둔다 |
 | F-ACC-29 이관 회원 일괄 등록 | API-ACC-62의 묶음 `Idempotency-Key`와 회원별 `request_id`·`input_hash`·`migration_source` | 같은 원천의 첫 확정은 한 건이며 일시 보류는 재판정한다. 통신 실패 재시도는 같은 키. 최신 상태 확인·묶음 재구성은 새 키로 하고 회원별 번호와 내용은 유지한다. API-ACC-93은 등록 때의 요청 번호로 최초 종료 유형과 시각을 재조회한다 |
 | F-ACC-26 | withdrawal_id와 attempt_id·deadline | 수동 시도는 operator_id·assignment_ref(수동 확인 건 번호)로 구분. 경보는 EV-COM-01 |
 | F-ACC-31 배정 | manual_check_id와 assign_seq | 기대 순서가 맞을 때만 조건부 갱신. 같은 요청이 다시 오면 현재 배정을 답함 |
@@ -1694,8 +1716,8 @@ F-ACC-29 이관 회원 일괄 등록에서 범위·원천·회원 자료 참조�
 | 대상 | 보존 기준 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
 | `phone_key_epoch` 및 대조값 버전 | 전국 현재 버전 한 행, 개별 버전은 대상 값과 같은 기한 | 활성 버전은 거래로 교체한다. 이전 키 폐기는 잔여 참조와 복원 대상 검증 후 진행한다. | D-ACC-77 |
-| 시민 프로필·소셜·세션·가입 자료 · citizen_profile, social_link, login_session, phone_challenge, signup_proof | 탈퇴 확정 즉시, 미완료 일반 가입 24시간 정리 | 이름·생년월일 암호문과 대조값·버전, 로그인 자료, 인증·세션과 임시 자격 삭제 후 탈퇴 표식 유지. 첫 로그인 전 계정은 보관 만료(지자체 서비스 개시 + 3년) 대조. 전화번호가 떼인 정상 계정은 정리 대상이 아니고 탈퇴 절차로만 닫음(D-ACC-69) | D-ACC-20·27·42·67·69 |
-| 회원 이관·안내·중복 근거 · migration_source, migration_agency, migration_guidance, migration_request, migration_receipt, migration_match, migration_check | 지자체 서비스 개시 + 3년(`migration_agency.retention_until`). 개시 전에는 만료 없음 | 파기 직전 재확인에는 건별 완료 시각을 반환한다. API-ACC-93은 요청 건만, 운영 종료 시에는 명단 검증을 마친 해당 범위의 미연결 대기·보류 및 종전 첫 로그인 전 등록 건을 닫고 원천의 세 암호문 제거. 전체 열린 건이 0건인 첫 로그인 전 계정만 파기하고 비식별 종료 기록 유지. 탈퇴 때 지역별 요청 번호 확정 후 개인정보·대조 근거 제거. 안내 만료 후 기관 공고와 로그인 후 일반 공지로 보완(협의 제안) | D-ACC-42~45·49·67·70·73 |
+| 시민 프로필·소셜·세션·가입 자료 · citizen_profile, social_link, login_session, phone_challenge, signup_proof | 탈퇴 확정 즉시, 미완료 일반 가입 24시간 정리 | 이름·생년월일 암호문과 대조값·버전, 로그인 자료, 인증·세션과 임시 자격 삭제 후 탈퇴 표식 유지. 첫 로그인 전 계정은 보관 만료(지자체 서비스 개시 + 회원별 1년 또는 3년) 대조. 전화번호가 떼인 정상 계정은 정리 대상이 아니고 탈퇴 절차로만 닫음(D-ACC-69) | D-ACC-20·27·42·67·69 |
+| 회원 이관·안내·중복 근거 · migration_source, migration_agency, migration_guidance, migration_request, migration_receipt, migration_match, migration_check | 미연결 인적정보는 지자체 최초 개시 + 회원별 1년 또는 3년. 기관의 `retention_until`은 최장 기한. 개시 전에는 만료 없음 | 파기 직전 재확인에는 건별 완료 시각을 반환한다. API-ACC-93과 자체 만료는 같은 원천의 요청들을 함께 닫고 최초 종료 결과를 보존한다. 만료 시 원천 인적정보를 파기하고, 운영 종료 시에는 명단 검증을 마친 해당 범위의 미연결 대기·보류 및 종전 첫 로그인 전 등록 건을 닫고 원천의 세 암호문 제거. 전체 열린 건이 0건인 첫 로그인 전 계정만 파기하고 비식별 종료 기록 유지. 탈퇴 때 지역별 요청 번호 확정 후 개인정보·대조 근거 제거. 안내 만료 후 기관 공고와 로그인 후 일반 공지로 보완(협의 제안) | D-ACC-42~45·49·67·70·73 |
 | 직원·복구·감사 · staff_contact, staff_request, cleanup_run, audit_receipt | 현재 담당자는 유지, 그 외 기간 미정 | 종료·교체 연락처만 승인 후 파기. ROOT 복구는 별도 운영 절차 | D-ACC-15·18·24 |
 | 탈퇴·기사 요청과 결과 증표 · withdrawal_request, driver_stop_request | 증표 24시간은 제안, 기록 기한 미정 | 증표 조회 차단과 업무 증빙 보존을 분리 | D-ACC-17·29·47 |
 | session_sync / used_refresh | 반영 재확인 완료와 토큰 검증 만료를 각각 적용 | 원래 세션 제거 후에도 재처리 근거 유지. 만료 해시와 검증 완료 작업만 잠금 후 삭제 | D-ACC-34·36 |
@@ -1703,7 +1725,7 @@ F-ACC-29 이관 회원 일괄 등록에서 범위·원천·회원 자료 참조�
 | phone_challenge / recovery_code | 요청 5분·교체·사용·탈퇴 | 본문은 확인·만료 때 제거하고 한도 정산 후 요청 정리. 복구 코드는 사용·교체 시 검증값 폐기, 탈퇴 시 프로필보다 먼저 삭제 | D-ACC-58 |
 | driver_stop_submission / driver_stop_request | 관할이 접수 가능한 기간 | 재개 후에도 제출 근거 유지. 폐쇄 후 증빙 승인 시 매핑부터 삭제 | 부록 B.1 |
 | withdrawal_attempt / withdrawal_replay / manual_check | 미확정·분쟁·수동 복구 중 유지. 닫힌 수동 확인 건은 원 요청과 같은 기한까지 두고 원 요청과 함께 정리(D-ACC-52) | 원복·확정 이벤트 및 충돌 대조 후 시도와 재전송 기록부터 정리. 지연 응답은 재개 금지 | D-ACC-38·47 |
-| guidance_member·migration_guidance → migration_request → migration_match | 보관 만료(개시 + 3년), 임의 연장 금지 | 안내부터 닫고 원본 참조의 자식부터 파기. 검사와 원천은 다른 참조 확인 후 제거. 늦은 원문은 폐쇄된 기관·검사에서 재등록 금지 | D-ACC-42·44·49 |
+| guidance_member·migration_guidance → migration_request → migration_match | 보관 만료(개시 + 회원별 1년 또는 3년), 임의 연장 금지 | 안내부터 닫고 원본 참조의 자식부터 파기. 검사와 원천은 다른 참조 확인 후 제거. 늦은 원문은 폐쇄된 기관·검사에서 재등록 금지 | D-ACC-42·44·49 |
 | outbox_event / processed_event / idempotency_key | 공통 규격 10장 기한은 제안 | 처리 중 행 제외. 재수신 시 업무 키·버전·폐쇄 여부를 다시 검사한다. 확정 응답에서 비밀·단기 자격 제외 | 공통 규격 10장 |
 | account / login_session | 탈퇴 확정과 세션 종료 | 세션과 개인정보 제거 뒤 계정은 최소 비식별 키·확정 상태만 유지한다. 새 계정으로 과거 이력을 연결하지 않는다. 보관 근거와 기한 협의 | D-ACC-27·38 |
 | tenant_followup | 종료 후 계정 차단 및 인계 대조까지 유지 | 종료 확정 번호를 유지해 이전 통지에 의한 권한 복원을 막는다. 파기 후 사본이 없으면 F-TNT-14로 먼저 확인한다. 구체적인 기간은 협의한다. | D-ACC-05·07 |
