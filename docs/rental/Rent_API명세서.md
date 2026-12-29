@@ -86,7 +86,7 @@
 | [API-RNT-46](#api-rnt-46) | 지역 | POST | `/internal/rental/recovery-resends` | 중앙 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(다른 지역 건 복구의 재전송 요청) | 없음(한 대여에 1분에 한 번(안)) |
 | [API-RNT-47](#api-rnt-47) | 중앙 | GET | `/internal/rental-history/slots/{userId}` | 지역 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(대여 가능 조회) | 없음 |
 | [API-RNT-48](#api-rnt-48) | 중앙 | POST | `/internal/rental-history/slots/{userId}/occupations` | 지역 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(자리 잡기) | 대여 요청 번호 |
-| [API-RNT-49](#api-rnt-49) | 중앙 | POST | `/internal/rental-history/slots/{userId}/reoccupations` | 지역 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(자리 다시 잡기) | 대여 요청 번호 |
+| [API-RNT-49](#api-rnt-49) | 중앙 | POST | `/internal/rental-history/slots/{userId}/reoccupations` | 지역 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(자리 다시 잡기) | 대여 요청 번호 + 자리 차수 |
 | [API-RNT-50](#api-rnt-50) | 중앙 | POST | `/internal/rental-history/recovery-requests` | 지역 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(다른 지역 건 복구) | 없음(접수만 함) |
 | [API-RNT-51](#api-rnt-51) | 중앙 | POST | `/internal/rental-history/withdrawal-locks` | account | F-RNT-27 탈퇴 잠금 | 회원 번호 + 탈퇴 요청 번호 |
 | [API-RNT-52](#api-rnt-52) | 중앙 | POST | `/internal/rental-history/handovers/{prevTenantId}/rides` | 지역 rental(운영 작업) | F-RNT-34 중앙 이용 내역 반영(중앙)(철거 전 상세 보존) | 대여 번호 또는 이력 번호(같은 번호는 합침. 1.2의 예외) |
@@ -218,7 +218,7 @@
 | 403 | RNT_TENANT_MISMATCH | 식별번호 앞자리가 대상 지자체와 다름 | 1.2 |
 | 409 | RNT_SLOT_REQUEST_IN_PROGRESS | 자리에 이 지자체의 진행 중 대여 요청이 있음 | F-RNT-01 E1(자격 1번) |
 | 409 | RNT_SLOT_RENTAL_IN_PROGRESS | 자리에 이 지자체의 진행 중 대여가 있음 | F-RNT-01 E1(자격 1번) |
-| 409 | RNT_RETURN_PROCESSING | 자리를 차지한 것이 이 지자체에서 이미 끝난 대여 요청·대여(D-RNT-131) | F-RNT-01 E1(자격 1번) |
+| 409 | RNT_RETURN_PROCESSING | 자리를 차지한 것이 이 지자체에서 이미 끝난 대여 요청·대여이거나 신고로 자리를 비운 해제 대기 대여 요청(D-RNT-131) | F-RNT-01 E1(자격 1번) |
 | 409 | RNT_SLOT_OCCUPIED_OTHER_TENANT | 자리를 다른 지자체의 대여 요청·대여가 차지함. 대여 요청인지 대여인지는 그 지역만 알므로 이 코드 하나로 답하고, 앱이 API-RNT-23으로 위치를 받아 그 지역의 화면을 보여 줌(D-RNT-161). 응답과 따로 복구를 요청함(API-RNT-50) | F-RNT-01 E1(자격 1번) |
 | 409 | RNT_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중(중앙 rental의 탈퇴 잠금, 또는 billing의 `WITHDRAWAL_IN_PROGRESS`) | F-RNT-01 E1(자격 1번) |
 | 409 | RNT_FEE_PENDING | 반영 대기 요금이 있음 | F-RNT-01 E1(자격 2번) |
@@ -315,7 +315,7 @@ X-Tenant-ID: 001
 - 단말 응답에 이 대여 요청의 열림 기록이 있으면(A2) 허가값 없이 대여를 확정하고 `result = CONFIRMED`로 답합니다. 정상 응답입니다. 이 응답에는 단말 난수와 단말 임시 공개키가 없고, 시도 마감이 지났어도 확정합니다. 실패로 끝났거나 신고로 자리를 비운 대여 요청이면 R-RNT-04의 조건을 채울 때만 확정합니다.
 - LTE 등으로 이미 대여 확정된 요청이면 쓸 수 있는 단말 응답인지와 시도 마감에 관계없이 200 `CONFIRMED`로 답합니다(A2). 확정 뒤 대여가 끝났어도 같습니다. 대여가 아직 진행 중인지는 API-RNT-09로 확인합니다.
 - 대여 확정 전인 요청에 해제 실행 기록이 있지만 열림이 아니면(센서 오류, 또는 실행만 있고 잠김) 단말이 이 요청으로 다시 열지 않으므로 409 `RNT_ATTEMPT_CLOSED`입니다(E10). 대여 요청은 반영한 증거로 판정합니다(R-RNT-04, R-RNT-05).
-- 실패로 끝났거나 신고로 자리를 비운 대여 요청의 열림 증거인데 중앙 rental이 응답하지 않으면(API-RNT-49) 확정하지 않고 409 `RNT_ATTEMPT_CLOSED`로 답합니다(E11). 이 응답은 증거를 미뤘는지 알려 주지 않습니다. 앱은 409를 받았을 때 보낸 단말 응답에 이 대여 요청의 열림 증거(열림 확인, 또는 해제 실행만 있고 잠금 상태가 열림)가 있으면 그 응답을 API-RNT-04에 `kind = DEVICE_RESPONSE`로 전달합니다. 그 뒤에는 API-RNT-04의 접수 결과를 따릅니다(D-RNT-194).
+- 실패로 끝났거나 신고로 자리를 비운 대여 요청의 열림 증거인데 중앙 rental이 응답하지 않거나(API-RNT-49) 답을 기다리는 사이 대여 요청이 두 번 바뀌었으면 확정하지 않고 409 `RNT_ATTEMPT_CLOSED`로 답합니다(E11). 자리 해제는 API-RNT-04의 `DEFERRED`와 같습니다. 이 응답은 증거를 미뤘는지 알려 주지 않습니다. 앱은 409를 받았을 때 보낸 단말 응답에 이 대여 요청의 열림 증거(열림 확인, 또는 해제 실행만 있고 잠금 상태가 열림)가 있으면 그 응답을 API-RNT-04에 `kind = DEVICE_RESPONSE`로 전달합니다. 그 뒤에는 API-RNT-04의 접수 결과를 따릅니다(D-RNT-194).
 - 이 API의 답은 함께 보낸 `sealedRecords`의 접수 결과를 알려 주지 않습니다. 담긴 증거의 확정을 미뤄도(E12) 이 대여 요청의 판정은 위 순서대로 이어 갑니다. 앱은 `sealedRecords`를 함께 보냈으면 승인의 결과와 관계없이(200, 4xx, 5xx, 응답 없음) 그 객체를 API-RNT-04에 `kind = SEALED_RECORDS`로도 전달하고, 그 접수 결과에 따라 지우거나 다시 보냅니다. 200 `PERMIT_ISSUED`면 허가값을 단말에 먼저 전달합니다. 이미 처리한 사건은 `ACCEPTED`이므로 두 번 보내도 결과가 같습니다(D-RNT-194).
 - E8로 실패 확정하면 자리 해제(EV-RNT-11)와 이용권 사용 표시 해제(EV-RNT-08)를 모두 보내고 자전거를 대기로 되돌립니다. 시민은 QR부터 다시 합니다.
 
@@ -343,7 +343,7 @@ X-Tenant-ID: 001
 | 400 | RNT_DEVICE_RESPONSE_INVALID | 대여 확정 전이고 시도 마감 전인데 단말 응답의 서명이 틀리거나 요청 번호·자전거·발급 번호가 맞지 않음. 해제 실행 기록이 없는데 단말 난수나 단말 임시 공개키가 없거나, 임시 공개키가 32바이트가 아니거나 암호화에 쓸 수 없는 값임(D-RNT-171). 첫 승인이면 선점 전이라 되돌릴 것이 없고, 다시 승인한 것이면 대여 요청은 해제 대기 그대로임 | F-RNT-01 E9 |
 | 404 | RNT_RENT_REQUEST_NOT_FOUND | 본인의 대여 시도권·대여 요청이 없음 | 입력 검증(본인 확인) |
 | 409 | RNT_TICKET_EXPIRED | 첫 승인(대여 요청이 아직 없음)에서 대여 시도권 만료(시도 마감 지남)·무효, 지자체 운영 정책 버전이 바뀜 | F-RNT-01 E5 |
-| 409 | RNT_ATTEMPT_CLOSED | 대여 요청이 있고 대여 확정이 아닌 경우(대여 확정이면 200 `CONFIRMED`). 시도 마감이 지났거나, 실패로 끝났거나(늦게 온 열림 증거로도 확정되지 않은 것 포함), 신고로 자리를 비운 대여 요청. 해제 실행 기록이 있지만 열림이 아님. 열림 증거가 있지만 중앙 rental이 응답하지 않아 확정을 미룸 | F-RNT-01 E5·E10·E11, P1 |
+| 409 | RNT_ATTEMPT_CLOSED | 대여 요청이 있고 대여 확정이 아닌 경우(대여 확정이면 200 `CONFIRMED`). 시도 마감이 지났거나, 실패로 끝났거나(늦게 온 열림 증거로도 확정되지 않은 것 포함), 신고로 자리를 비운 대여 요청. 해제 실행 기록이 있지만 열림이 아님. 열림 증거가 있지만 중앙 rental이 응답하지 않거나 답을 기다리는 사이 대여 요청이 두 번 바뀌어 확정을 미룸 | F-RNT-01 E5·E10·E11, P1 |
 | 409 | RNT_TENANT_NOT_RENTABLE | 사전 조회 뒤 지자체가 운영 중지·종료로 바뀜. 선점 전이라 되돌릴 것이 없음 | F-RNT-01 E5 |
 | 409 | RNT_BIKE_NOT_AVAILABLE | 사전 조회 뒤 자전거에 점검이나 사용 제한이 걸림(자격 3번 재확인) | F-RNT-01 E5 |
 | 409 | RNT_POLICY_NOT_READY | 운영 정책 현재 버전이 없어짐(자격 5번 재확인) | F-RNT-01 E5 |
@@ -390,9 +390,9 @@ Content-Type: application/json
 - 로그인한 사람이면 누구든 전달할 수 있습니다(대여한 본인, 다음 이용자, 배송기사). 단말 서명으로 믿습니다(R-RNT-07). 탈퇴 처리 중 세션도 반납에 필요하므로 허용합니다(Gateway R-GWY-03).
 - 증거마다 서명과 소속(그 자전거의 대여 요청·대여이거나 그 단말이 승인한 것인지, D-RNT-189)을 확인하고, 아직 처리하지 않은 사건만 사건 종류에 따라 판정합니다. 해제 결과·열림 기록·미실행 증명은 대여 요청 판정(발급한 허가값이 모두 미실행으로 증명되면 실패 확정, F-RNT-01 P2), 잠금 결과는 반납 판정, 임시잠금 해제는 이용 상태 변경, 세션 종료는 기록만 합니다. 관리자 반납 보정으로 끝난 대여의 잠금 결과면 한 요청에 담긴 사건을 모두 기록한 뒤 종료 시각을 앞당길지 봅니다(F-RNT-03 A4, D-RNT-181).
 - 미실행 증명은 `requestId`, `deviceNonce`, `permitRef`가 발급해 둔 허가값의 요청 번호, 단말 난수, 서명(Base64 문자열)과 모두 같을 때만 받아들입니다. 하나라도 다르면 소속 오류(E2)로 버립니다. 단말 응답은 그 대여 요청을 승인한 단말이 서명한 것만 미실행 증명으로 씁니다(R-RNT-05 2번, D-RNT-190). 다른 단말의 응답이면 접수하되 실패를 확정하지 않습니다(S2 E5). 센서 오류나 열림 증거를 이미 받은 대여 요청이면 단말 응답에 해제 실행 기록이 없거나 실행만 있고 잠겨 있어도 미실행 증명으로 쓰지 않고, 접수하되 해제 대기로 둡니다(S2 E6, D-RNT-192). 세션 종료 증거인 단말 응답에는 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없습니다(1.3, D-RNT-165).
-- 실패로 끝난 대여 요청의 열림 증거면 실패 확정 뒤 자전거의 이용 상태와 현재 대여소가 바뀌지 않았을 때만 자리를 다시 잡아(API-RNT-49) 대여를 확정합니다. 바뀌었거나 자리가 찼으면 이상 건(`OPEN_AFTER_FAIL`)만 남기고 `ACCEPTED`로 답합니다. 그 뒤 같은 열림 기록이 다시 와도 확정하지 않습니다. `rentRequest`는 실패 그대로입니다(R-RNT-04, D-RNT-152).
-- 신고로 자리를 비운 해제 대기 대여 요청의 열림 증거인데 자리가 찼으면(다른 대여 요청·대여, 탈퇴) 이상 건(`OPEN_AFTER_FAIL`)만 남기고 `ACCEPTED`로 답합니다. 그 뒤 자리가 비어도 확정하지 않습니다. 그 번호의 잠금 결과는 함께 왔든 나중에 처음 왔든 기록만 하고 `ACCEPTED`로 답합니다. `rentRequest`는 해제 대기 그대로이고 `returnDenyReason`은 null입니다(S2 E8, D-RNT-199).
-- 자리를 다시 잡아야 하는 열림 증거(실패로 끝났거나 신고로 자리를 비운 대여 요청)인데 중앙 rental이 응답하지 않으면(API-RNT-49) 확정을 미루고 `DEFERRED`로 답합니다(S2 E7, D-RNT-194). 증거는 저장하지 않고 확인 순번도 올리지 않습니다. 같은 대여의 뒤 사건도 `DEFERRED`입니다. 단말 응답과 봉인된 사건 기록은 담긴 사건 가운데 하나라도 미루면 전체가 `DEFERRED`이고, 버린 사건이 함께 있어도 같습니다. 묶음 안의 다른 대여의 사건은 그대로 처리하므로 다시 보내면 이미 처리한 사건(E3)이 됩니다. `rentRequest`는 지금 상태 그대로입니다. HTTP 상태는 200입니다.
+- 실패로 끝난 대여 요청의 열림 증거면 실패 확정 뒤 자전거의 이용 상태와 현재 대여소가 바뀌지 않았을 때만 자리를 다시 잡아(API-RNT-49) 대여를 확정합니다. 바뀌었거나 자리가 찼으면 이상 건(`OPEN_AFTER_FAIL`)과 자리 해제(EV-RNT-11)만 남기고 `ACCEPTED`로 답합니다. 그 뒤 같은 열림 기록이 다시 와도 확정하지 않습니다. `rentRequest`는 실패 그대로입니다(R-RNT-04, D-RNT-152).
+- 신고로 자리를 비운 해제 대기 대여 요청의 열림 증거인데 자리가 찼으면(다른 대여 요청·대여, 탈퇴) 이상 건(`OPEN_AFTER_FAIL`)과 자리 해제(EV-RNT-11)만 남기고 `ACCEPTED`로 답합니다. 그 뒤 자리가 비어도 확정하지 않습니다. 그 번호의 잠금 결과는 함께 왔든 나중에 처음 왔든 기록만 하고 `ACCEPTED`로 답합니다. `rentRequest`는 해제 대기 그대로이고 `returnDenyReason`은 null입니다(S2 E8, D-RNT-199).
+- 자리를 다시 잡아야 하는 열림 증거(실패로 끝났거나 신고로 자리를 비운 대여 요청)인데 중앙 rental이 응답하지 않으면(API-RNT-49) 확정을 미루고 자리 해제(EV-RNT-11)를 바로 보낸 뒤 `DEFERRED`로 답합니다(S2 E7, D-RNT-191·194). 중앙의 답을 기다리는 사이 대여 요청의 상태나 자리 차수가 바뀌었으면 처음부터 한 번 다시 판정하고, 또 바뀌었으면 자리 해제 없이 `DEFERRED`로 답합니다(S2 E9, D-RNT-211). 증거는 저장하지 않고 확인 순번도 올리지 않습니다. 같은 대여의 뒤 사건도 `DEFERRED`입니다. 단말 응답과 봉인된 사건 기록은 담긴 사건 가운데 하나라도 미루면 전체가 `DEFERRED`이고, 버린 사건이 함께 있어도 같습니다. 묶음 안의 다른 대여의 사건은 그대로 처리하므로 다시 보내면 이미 처리한 사건(E3)이 됩니다. `rentRequest`는 지금 상태 그대로입니다. HTTP 상태는 200입니다.
 - 증거별 접수 결과를 돌려줍니다. 서명·소속 오류(E2), 이미 처리한 사건(E3), 늦게 온 앞 사건(E4)은 HTTP 오류가 아니라 증거별 `result` 값입니다. 앱은 `ACCEPTED`나 `DISCARDED`를 받은 증거를 지웁니다. `DEFERRED`를 받은 증거는 지우지 않고 1분(안) 뒤 그 증거만 다시 보냅니다.
 - 전달자가 그 대여 요청·대여의 이용자일 때만 `rentRequest`·`rental`을 채웁니다. 다른 사람의 대여 정보는 주지 않습니다.
 - 서버에 연결되지 않으면(E1) 앱이 보관했다가 연결되면 다시 보냅니다.
@@ -784,7 +784,7 @@ X-Tenant-ID: 001
 
 - POST `/device/rental/bikes/{bikeNo}/events` · F-RNT-16 단말 메시지 수신(1·2·7단계) · R-RNT-04·05·06·09, D-RNT-105·146·199
 - 사건(해제 실행·해제 결과·임시잠금 해제·잠금 결과·세션 종료)이 생기면 단말이 바로 보냅니다. 단말은 확인 순번을 받을 때까지 1분마다 다시 보냅니다.
-- 메시지 서명을 확인합니다. 이전 공개키는 bike가 준 만료 시각 전까지만 받고, 분실·탈취로 뺀 키는 거절합니다. 사건마다 서명과 소속을 확인하고, 아직 처리하지 않은 사건만 API-RNT-04와 같이 판정합니다. 사건 하나의 서명·소속이 틀리면 그 사건만 버리고 이상 건을 남깁니다(`discardedSeqs`). 다시 받아도 결과가 같으므로 확인 순번은 버린 사건을 넘어갑니다. 사건의 대여가 경로의 자전거 것이 아니어도 그 단말이 승인한 대여면 소속이 맞는 것으로 보고, 그 대여의 자전거로 저장하고 판정합니다. 단말을 다른 자전거로 옮긴 뒤 앞 자전거의 사건이 온 것입니다(D-RNT-189). 몇 시간 뒤 늦게 도착해도(E3) 정상 처리합니다. 실패로 끝난 대여 요청의 열림 기록이면 API-RNT-04와 같이 실패 뒤 자전거의 상태와 대여소가 그대로일 때만 대여를 확정합니다(E5). 신고로 자리를 비운 해제 대기 대여 요청인데 자리가 찼으면 이상 건만 남기고, 그 번호의 잠금 결과는 기록만 합니다(E9). 이상 건만 남긴 사건과 기록만 한 사건은 확인 순번에 넣습니다. 중앙 rental이 응답하지 않아(API-RNT-49) 확정을 미룬 사건과 그 대여의 뒤 사건은 저장하지 않고 확인 순번을 그 앞에서 멈춥니다. 단말이 1분 뒤 다시 보내면 그때 판정합니다. 다른 대여의 사건은 그대로 처리합니다. 사건 시각은 단말의 부팅 번호와 경과 시간으로 계산하므로 도착 시각과 무관합니다.
+- 메시지 서명을 확인합니다. 이전 공개키는 bike가 준 만료 시각 전까지만 받고, 분실·탈취로 뺀 키는 거절합니다. 사건마다 서명과 소속을 확인하고, 아직 처리하지 않은 사건만 API-RNT-04와 같이 판정합니다. 사건 하나의 서명·소속이 틀리면 그 사건만 버리고 이상 건을 남깁니다(`discardedSeqs`). 다시 받아도 결과가 같으므로 확인 순번은 버린 사건을 넘어갑니다. 사건의 대여가 경로의 자전거 것이 아니어도 그 단말이 승인한 대여면 소속이 맞는 것으로 보고, 그 대여의 자전거로 저장하고 판정합니다. 단말을 다른 자전거로 옮긴 뒤 앞 자전거의 사건이 온 것입니다(D-RNT-189). 몇 시간 뒤 늦게 도착해도(E3) 정상 처리합니다. 실패로 끝난 대여 요청의 열림 기록이면 API-RNT-04와 같이 실패 뒤 자전거의 상태와 대여소가 그대로일 때만 대여를 확정합니다(E5). 신고로 자리를 비운 해제 대기 대여 요청인데 자리가 찼으면 확정하지 않고, 그 번호의 잠금 결과는 기록만 합니다(E9). 확정하지 않고 이상 건만 남길 때는 자리 해제(EV-RNT-11)를 함께 보냅니다(E5·E9). 이상 건만 남긴 사건과 기록만 한 사건은 확인 순번에 넣습니다. 중앙 rental이 응답하지 않으면(API-RNT-49) 자리 해제(EV-RNT-11)를 보내고 확정을 미룹니다(E6). 답을 기다리는 사이 대여 요청이 바뀌었으면 한 번 다시 판정하고, 또 바뀌었으면 자리 해제 없이 미룹니다(E10). 미룬 사건과 그 대여의 뒤 사건은 저장하지 않고 확인 순번을 그 앞에서 멈춥니다. 단말이 1분 뒤 다시 보내면 그때 판정합니다. 다른 대여의 사건은 그대로 처리합니다. 사건 시각은 단말의 부팅 번호와 경과 시간으로 계산하므로 도착 시각과 무관합니다.
 - 메시지의 송신 시점(부팅 번호, 경과 시간)과 수신 시각으로 시각 기준점을 남깁니다(R-RNT-06, D-RNT-185). 기준점이 바뀌면 판정에 쓰지 않은 사건의 시각을 다시 계산합니다. 처음 받은 시각과 원문은 그대로 둡니다. 재부팅 전에 보낸 메시지가 재부팅 뒤의 메시지보다 늦게 왔고 그 부팅의 기준점이 없으면 기준점을 만들지 않고 사건 시각을 비워 둡니다.
 - 현재 공개키로 온 메시지면 마지막 위치 확인 시각과 마지막 LTE 수신 시각을 갱신하고, LTE 이상으로 지정했던 자전거면 해제를 요청합니다(EV-RNT-10). 보낸 지 25분이 지나 도착한 메시지로는 해제하지 않습니다. 25분은 기준점으로 계산한 보낸 시각부터 셉니다. 기준점이 없는 부팅의 첫 메시지는 얼마나 늦었는지 알 수 없어 늦게 와도 해제합니다(D-RNT-188). 이전 공개키로 온 메시지는 사건만 처리합니다(D-RNT-186). 재부팅 전에 보낸 메시지가 재부팅 뒤의 메시지보다 늦게 와도 사건만 처리합니다.
 
@@ -824,7 +824,7 @@ Content-Type: application/json
 
 - POST `/device/rental/bikes/{bikeNo}/status-reports` · F-RNT-16 단말 메시지 수신(1·3~7단계) · R-RNT-04·05, D-RNT-29·82·104·110·151·152·190·192·193·199
 - 10분마다 옵니다. 원문은 저장하지 않고 마지막 위치 확인 시각, 마지막 LTE 수신 시각, 마지막 위치(GPS나 대여소 비콘이 있을 때만), 잠금 상태, 배터리, 인식한 비콘을 갱신합니다. 이미 반영한 상태 보고보다 앞서 보낸 보고(`bootNo`, `elapsedMs`로 비교)가 늦게 오면 위치, 잠금 상태, 배터리, 비콘을 갱신하지 않습니다. 재부팅 전에 보낸 보고가 재부팅 뒤의 메시지보다 늦게 오면 두 시각을 갱신하지 않고 LTE 이상도 해제하지 않습니다. 비콘을 인식한 부팅의 시각 기준점이 없으면 인식 시각을 알 수 없으므로 비콘을 비웁니다. 기준점은 API-RNT-11과 같이 남깁니다. 이전 공개키로 온 보고는 사건만 처리합니다(D-RNT-186). 반납 판정에는 쓰지 않습니다.
-- 보고에 실린 요청별 해제 실행 기록으로 해제 대기 대여 요청을 판정합니다. 열림 확인이면 R-RNT-04의 자리·상태 조건을 확인해 대여를 확정하고, 미실행이 증명되면(R-RNT-05 3번) 실패를 확정하고, 센서 오류면 이상 건을 남기고 해제 대기를 유지합니다. 미실행은 `deviceKey`가 그 대여 요청을 승인한 단말의 공개키와 같고 경로의 `bikeNo`가 그 대여 요청의 자전거일 때만 봅니다. 교체한 새 단말이나 다른 자전거로 옮긴 앞 단말의 보고에 기록이 없어도 해제 대기로 둡니다(E4, D-RNT-190). 센서 오류나 열림 증거를 이미 받은 대여 요청도 기록이 없는 보고로는 실패를 확정하지 않습니다. 단말이 확인받은 기록을 하루(안) 뒤에 지우기 때문입니다(E7, D-RNT-192). 열림 확인인 요청이 이미 실패로 끝났으면 API-RNT-04와 같이 실패 뒤 자전거의 상태와 대여소가 그대로일 때만 확정합니다(E5). 보고는 같은 기록을 10분마다 다시 싣습니다. 이미 이상 건(`OPEN_AFTER_FAIL`)만 남긴 대여 요청은 해제 대기든 실패든 확정하지 않고 이상 건도 더 남기지 않습니다(E5·E9). 센서 오류 이상 건(`SENSOR_ERROR`)도 요청 번호마다 한 건이라 더 남기지 않습니다(E8, D-RNT-193). 중앙 rental이 응답하지 않으면 다음 보고 때 다시 판정합니다.
+- 보고에 실린 요청별 해제 실행 기록으로 해제 대기 대여 요청을 판정합니다. 열림 확인이면 R-RNT-04의 자리·상태 조건을 확인해 대여를 확정하고, 미실행이 증명되면(R-RNT-05 3번) 실패를 확정하고, 센서 오류면 이상 건을 남기고 해제 대기를 유지합니다. 미실행은 `deviceKey`가 그 대여 요청을 승인한 단말의 공개키와 같고 경로의 `bikeNo`가 그 대여 요청의 자전거일 때만 봅니다. 교체한 새 단말이나 다른 자전거로 옮긴 앞 단말의 보고에 기록이 없어도 해제 대기로 둡니다(E4, D-RNT-190). 센서 오류나 열림 증거를 이미 받은 대여 요청도 기록이 없는 보고로는 실패를 확정하지 않습니다. 단말이 확인받은 기록을 하루(안) 뒤에 지우기 때문입니다(E7, D-RNT-192). 열림 확인인 요청이 이미 실패로 끝났으면 API-RNT-04와 같이 실패 뒤 자전거의 상태와 대여소가 그대로일 때만 확정합니다(E5). 보고는 같은 기록을 10분마다 다시 싣습니다. 이미 이상 건(`OPEN_AFTER_FAIL`)만 남긴 대여 요청은 해제 대기든 실패든 확정하지 않고 이상 건도 더 남기지 않습니다(E5·E9). 센서 오류 이상 건(`SENSOR_ERROR`)도 요청 번호마다 한 건이라 더 남기지 않습니다(E8, D-RNT-193). 중앙 rental이 응답하지 않으면 자리 해제(EV-RNT-11)를 보내고 다음 보고 때 다시 판정합니다(E6). 답을 기다리는 사이 대여 요청이 바뀌었으면 E10을 따릅니다.
 - 잠금 상태가 열림인데 그 자전거의 대여 요청도 대여도 없으면 이상 건(무단 열림)을 남깁니다. 이용 상태가 바뀐 뒤에 보낸 보고일 때만 봅니다. 재부팅 전에 보낸 보고가 재부팅 뒤의 메시지보다 늦게 오면 보지 않습니다. 대여 없는 미회수 자전거의 비콘 인식은 자동 발견·신호 복구(F-RNT-09 A1·A2)로 이어집니다. LTE 이상으로 지정했던 자전거면 API-RNT-11과 같이 해제를 요청합니다(EV-RNT-10, D-RNT-188).
 - 아직 보내지 못한 사건이 실려 있으면 API-RNT-11과 같이 처리합니다.
 
@@ -1378,12 +1378,13 @@ Content-Type: application/json
 
 ### 2.21 API-RNT-21 결과 확인 중 대여 요청 처리
 
-- POST `/admin/rental/rent-requests/{rentRequestId}/decisions` · `/central/rental/rent-requests/{rentRequestId}/decisions` · F-RNT-08 결과 확인 중 대여 요청 처리 · R-RNT-04·08, D-RNT-32·58·62·139·150·152·199
+- POST `/admin/rental/rent-requests/{rentRequestId}/decisions` · `/central/rental/rent-requests/{rentRequestId}/decisions` · F-RNT-08 결과 확인 중 대여 요청 처리 · R-RNT-04·08, D-RNT-32·58·62·139·150·152·191·199·211
 - 관리자 이관된 해제 대기 대여 요청을 현장 확인 결과에 따라 대여 확정 또는 실패로 처리합니다. 대여 확정의 시작 시각은 마지막 허가값 발급 시각입니다. 확정 뒤 아직 이용 중일 때만 '뒤늦은 대여 확정' 알림을 요청합니다.
 - 실패 확정이면 자리 해제(EV-RNT-11), 이용권 사용 표시 해제(EV-RNT-08), 대여소별 재고 변경(EV-RNT-05)을 보냅니다. 탈퇴 확정으로 회원 번호를 지운 대여 요청이면 자리 해제는 보내지 않고 이용권 사용 표시 해제의 `userId`는 null입니다(D-RNT-199).
-- 신고로 자리를 비운 대여 요청을 확정할 때는 중앙 rental에 자리를 다시 잡은 뒤 확정합니다(API-RNT-49).
-- `CONFIRM`은 이상 건(`OPEN_AFTER_FAIL`)만 남긴 대여 요청이면 중앙 rental을 부르지 않고 409 `RNT_REQUEST_NOT_CONFIRMABLE`로 답합니다(E3). 이상 건이 닫혔어도 같습니다. 자리를 다시 잡은 뒤에도 한 번 더 확인해, 그사이 이상 건이 생겼으면 확정하지 않습니다. 이때 다시 잡은 자리는 이상 건을 남긴 쪽이 보낸 자리 해제(EV-RNT-11)로 풀립니다(D-RNT-199). 거절 사유가 겹치면 E1, E3, E2 순으로 먼저 맞는 것으로 답합니다.
-- 중앙 rental이 `SLOT_OCCUPIED`나 `WITHDRAW_LOCKED`로 거절하거나 탈퇴 확정으로 회원 번호를 지운 대여 요청이면(중앙 rental을 부르지 않음) 409 `RNT_SLOT_OCCUPIED_BY_OTHER`입니다(E2). 이상 건을 남기지 않으므로 자리가 빈 뒤에는 확정할 수 있습니다. `ALREADY_RELEASED`면 대여 요청을 다시 읽어 E1이나 E3으로 답합니다.
+- 신고로 자리를 비운 대여 요청을 확정할 때는 중앙 rental에 자리를 다시 잡은 뒤 확정합니다(API-RNT-49). 중앙 rental이 응답하지 않으면 확정하지 않고 자리 해제(EV-RNT-11)를 보낸 뒤 503 `RNT_DEPENDENCY_UNAVAILABLE`로 답합니다(E4).
+- 중앙 rental의 답을 기다리는 사이 대여 요청이 바뀌었으면 그 답으로 확정하지 않습니다. 확정이나 실패로 정해졌으면 E1, 이상 건이 생겼으면 E3으로 답합니다. 자리 차수만 바뀌었으면 처음부터 한 번 다시 처리하고, 또 바뀌었으면 자리 해제 없이 503으로 답합니다(E5, D-RNT-211).
+- `CONFIRM`은 이상 건(`OPEN_AFTER_FAIL`)만 남긴 대여 요청이면 중앙 rental을 부르지 않고 409 `RNT_REQUEST_NOT_CONFIRMABLE`로 답합니다(E3). 이상 건이 닫혔어도 같습니다. 자리를 다시 잡은 뒤에도 한 번 더 확인해, 그사이 이상 건이 생겼으면 확정하지 않습니다(E5). 이때 다시 잡은 자리는 이상 건을 남긴 쪽이 보낸 자리 해제(EV-RNT-11)로 풀립니다(D-RNT-199). 거절 사유가 겹치면 E1, E3, E2 순으로 먼저 맞는 것으로 답합니다.
+- 중앙 rental이 `SLOT_OCCUPIED`나 `WITHDRAW_LOCKED`로 거절하거나 탈퇴 확정으로 회원 번호를 지운 대여 요청이면(중앙 rental을 부르지 않음) 409 `RNT_SLOT_OCCUPIED_BY_OTHER`입니다(E2). 이상 건을 남기지 않으므로 자리가 빈 뒤에는 확정할 수 있습니다. 중앙 rental을 불렀으면 자리 해제(EV-RNT-11)는 보냅니다. 앞서 응답이 없던 호출이 늦게 처리돼 자리를 채우지 않게 하기 위해서입니다. `ALREADY_RELEASED`면 대여 요청을 다시 읽어 E5를 따릅니다.
 - `FAIL`은 E2와 E3에 걸리지 않습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1408,7 +1409,7 @@ Content-Type: application/json
 | 409 | RNT_REQUEST_ALREADY_DECIDED | 그 사이 증거로 대여 확정·실패가 이미 정해짐. 화면은 API-RNT-18로 현재 상태를 다시 읽음 | F-RNT-08 E1 |
 | 409 | RNT_SLOT_OCCUPIED_BY_OTHER | `CONFIRM`인데 이용자가 신고로 자리를 비운 뒤 다른 대여 요청·대여를 가졌거나, 탈퇴 처리 중이거나 탈퇴함. 자리가 빌 때까지 실패 확정만 할 수 있음 | F-RNT-08 E2 |
 | 409 | RNT_REQUEST_NOT_CONFIRMABLE | `CONFIRM`인데 먼저 온 열림 증거로 확정하지 않고 이상 건만 남긴 대여 요청. 자리가 비어도 실패 확정만 할 수 있음. E2에도 해당하면 이 코드로 답함 | F-RNT-08 E3 |
-| 503 | RNT_DEPENDENCY_UNAVAILABLE | 자리 다시 잡기에 중앙 rental이 응답하지 않음. 확정하지 않으니 다시 시도 | F-RNT-05 3단계 |
+| 503 | RNT_DEPENDENCY_UNAVAILABLE | 자리 다시 잡기에 중앙 rental이 응답하지 않거나, 답을 기다리는 사이 대여 요청이 두 번 바뀜. 확정하지 않으니 다시 시도 | F-RNT-08 E4·E5 |
 
 ```http
 POST /admin/rental/rent-requests/001-0193d4e7-1da0-7fa4-a501-f4c7b1632001/decisions HTTP/1.1
@@ -2883,9 +2884,9 @@ Content-Type: application/json
 
 ### 3.19 API-RNT-46 복구용 이벤트 재전송 요청
 
-- POST `/internal/rental/recovery-resends` · F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(쓰임 8의 원래 지역 쪽) · F-RNT-01 E1, D-RNT-132·134·152
+- POST `/internal/rental/recovery-resends` · F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(쓰임 8의 원래 지역 쪽) · F-RNT-01 E1, D-RNT-132·134·152·211
 - 호출: 중앙 rental(API-RNT-50의 접수 응답 뒤 별도 작업). 무응답(F-RNT-33 E7): 중앙이 막기를 그대로 두고, 막힌 이용자가 다음에 시도할 때 다시 확인합니다. 별도 주기 작업은 없습니다.
-- 원래 지역 rental이 F-RNT-01 E1과 같은 조건으로 다시 확인합니다. 종료·실패가 확정된 자리만 EV-RNT-11을(최초 해제에 담았던 요금과 차수 그대로), 요금 반영 대기에는 최종 거절을 제외한 가장 큰 확정 차수로 EV-RNT-02를 다시 보냅니다. 실패로 끝난 대여 요청에 자리 다시 잡기를 요청한 기록이 있으면 `isReoccupied`가 false인 해제와 true인 해제를 함께 보냅니다(D-RNT-191). 미확정 요금은 보내지 않습니다. 직접 시도와 중앙 경유를 합쳐 같은 대여에 1분에 한 번(안)만 보냅니다.
+- 원래 지역 rental이 F-RNT-01 E1과 같은 조건으로 다시 확인합니다. 종료·실패가 확정됐거나 신고로 비운 해제 대기 대여 요청의 자리만 EV-RNT-11을, 요금 반영 대기에는 최종 거절을 제외한 가장 큰 확정 차수로 EV-RNT-02를 다시 보냅니다. 종료된 대여면 최초 해제에 담았던 요금, 확정 차수, `slotSeq` 그대로 보내고, 실패했거나 신고로 비운 대여 요청이면 자리 차수를 1 올려 보냅니다(D-RNT-211). 미확정 요금은 보내지 않습니다. 직접 시도와 중앙 경유를 합쳐 같은 대여에 1분에 한 번(안)만 보냅니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -2895,7 +2896,7 @@ Content-Type: application/json
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | `RESENT` 다시 보냄, `NOT_ELIGIBLE` 조건에 맞지 않아 보내지 않음(아직 진행 중, 미확정 요금, 끝난 지 1분(안) 이내, 후보 차수 없음), `THROTTLED` 1분(안) 안에 이미 보냄 |
+| 200 | data.result | string | N | `RESENT` 다시 보냄, `NOT_ELIGIBLE` 조건에 맞지 않아 보내지 않음(아직 진행 중, 미확정 요금, 끝난 지 1분(안) 이내(신고로 비운 해제 대기 대여 요청에는 적용하지 않음), 후보 차수 없음), `THROTTLED` 1분(안) 안에 이미 보냄 |
 | 200 | data.resentEvent | string | Y | 다시 보낸 이벤트. `EV-RNT-11`, `EV-RNT-02` |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -3008,28 +3009,28 @@ Content-Type: application/json
 
 ### 3.22 API-RNT-49 자리 다시 잡기
 
-- POST `/internal/rental-history/slots/{userId}/reoccupations` · F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(쓰임 3) · R-RNT-04, D-RNT-126·152·199
-- 호출: 지역 rental(F-RNT-05 3단계의 신고 뒤 늦은 열림 증거, 실패 뒤 늦은 열림 증거(실패 뒤 자전거의 상태와 대여소가 그대로일 때만), F-RNT-08의 대여 확정). 무응답: 지역 rental이 대여 확정을 미루고 증거가 다시 오면 다시 시도합니다. 앱이 전달한 증거면 API-RNT-04가 `DEFERRED`로 답합니다(D-RNT-194). 중앙이 자리를 잡고 응답만 유실될 수 있으므로, 부르기 전에 요청했다는 것을 대여 요청에 저장합니다. 그 뒤 확정하지 않고 이상 건만 남기면 이 API를 다시 부르지 않고 `isReoccupied`가 true인 EV-RNT-11로 자리를 비웁니다(D-RNT-191·199).
-- 신고나 실패로 비운 번호여도 자리가 비어 있으면 채웁니다. 반영 대기 요금은 보지 않습니다. 재선점 여부를 기록해 재선점 전 해제(늦게 도착한 EV-RNT-11)를 적용하지 않습니다. 재선점한 자리의 해제를 이미 받은 번호면 거절합니다.
+- POST `/internal/rental-history/slots/{userId}/reoccupations` · F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(쓰임 3) · R-RNT-04, D-RNT-126·152·191·199·211
+- 호출: 지역 rental(F-RNT-05 3단계의 신고 뒤 늦은 열림 증거, 실패 뒤 늦은 열림 증거(실패 뒤 자전거의 상태와 대여소가 그대로일 때만), F-RNT-08의 대여 확정). 부르기 전에 대여 요청의 자리 차수를 1 올려 저장하고 그 값을 `slotSeq`로 보냅니다. 무응답: 지역 rental이 대여 확정을 미루고, 자리 차수를 다시 1 올린 EV-RNT-11로 자리를 바로 비웁니다. 중앙이 자리를 잡고 응답만 유실될 수 있기 때문입니다. 증거가 다시 오면 새 자리 차수로 다시 부릅니다. 앱이 전달한 증거면 API-RNT-04가 `DEFERRED`로 답하고(D-RNT-194), 관리자의 대여 확정이면 API-RNT-21이 503으로 답합니다. 같은 `slotSeq`로는 다시 부르지 않습니다(D-RNT-191·211).
+- 신고나 실패로 비운 번호여도 자리가 비어 있으면 채웁니다. 반영 대기 요금은 보지 않습니다. 자리에 `slotSeq`를 기록해, 그보다 앞 차수의 해제(늦게 도착한 EV-RNT-11)가 자리를 비우지 않게 합니다. 그 번호가 이미 자리에 있으면 더 큰 차수로 바꿉니다. 그 차수나 뒤 차수의 해제를 이미 받은 번호면 자리가 비어 있어도 거절합니다. 같은 이용자의 자리 잡기, 다시 잡기, 해제는 차례로 처리합니다(F-RNT-33 E10).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | path | userId | string | Y | 회원 번호 | UUIDv7 |
 | body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음 |
-| body | rentRequestId | string | Y | 대여 요청 번호 | 멱등 키 |
+| body | rentRequestId | string | Y | 대여 요청 번호 | `slotSeq`와 함께 멱등 키 |
+| body | slotSeq | integer | Y | 자리 차수. 한 대여 요청이 자리를 다시 잡거나 해제한 순서 | 1 이상 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.result | string | N | `TAKEN` 다시 잡음(이미 그 번호가 자리에 있어도 같음), `REJECTED` |
 | 200 | data.rejectCode | string | Y | `SLOT_OCCUPIED`, `WITHDRAW_LOCKED`, `ALREADY_RELEASED` |
 | 200 | data.occupant | object | Y | 자리를 차지한 다른 `tenantId`, `rentRequestId` |
-| 200 | data.isReoccupied | boolean | N | 재선점으로 기록했는지 |
 
 | `rejectCode` | 발생 조건 | 예외 흐름 |
 |---|---|---|
-| SLOT_OCCUPIED | 자리에 다른 대여 요청·대여가 있음. 지역 rental은 대여를 확정하지 않고 이상 건으로만 남김. 관리자의 대여 확정이면 이상 건 없이 거절함(F-RNT-08 E2) | F-RNT-33 E3 |
+| SLOT_OCCUPIED | 자리에 다른 대여 요청·대여가 있음. 지역 rental은 대여를 확정하지 않고 이상 건으로만 남김. 관리자의 대여 확정이면 이상 건 없이 거절함(F-RNT-08 E2). 어느 쪽이든 EV-RNT-11을 보냄 | F-RNT-33 E3 |
 | WITHDRAW_LOCKED | 탈퇴 잠금 중. 지역 rental은 `SLOT_OCCUPIED`와 같이 처리 | F-RNT-33 E3 |
-| ALREADY_RELEASED | 재선점한 자리의 해제를 이미 받은 번호. 지역 rental은 대여 요청을 다시 읽어 확정됐으면 그 결과를 쓰고, 아니면 이상 건으로만 남김. 관리자의 대여 확정이면 F-RNT-08 E3으로 거절함 | F-RNT-33 E8 |
+| ALREADY_RELEASED | 그 `slotSeq`나 뒤 차수의 해제를 이미 받은 번호. 지역 rental은 대여 요청을 다시 읽어 확정됐으면 그 결과를 쓰고, 아니면 F-RNT-16 E10을 따름. 관리자의 대여 확정이면 F-RNT-08 E5를 따름 | F-RNT-33 E8 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -3041,14 +3042,14 @@ X-Internal-Service: rental
 X-Internal-Token: <token>
 X-Tenant-ID: 001
 X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632921
-Idempotency-Key: 001-0193d4e7-1da0-7fa4-a501-f4c7b1632001
+Idempotency-Key: 001-0193d4e7-1da0-7fa4-a501-f4c7b1632001:2
 Content-Type: application/json
 
-{"tenantId":"001","rentRequestId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632001"}
+{"tenantId":"001","rentRequestId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632001","slotSeq":2}
 ```
 
 ```json
-{"data":{"result":"TAKEN","rejectCode":null,"occupant":null,"isReoccupied":true}}
+{"data":{"result":"TAKEN","rejectCode":null,"occupant":null}}
 ```
 
 <a id="api-rnt-50" name="api-rnt-50"></a>
@@ -3097,7 +3098,7 @@ Content-Type: application/json
 - 호출: account([API-ACC-26](../account/Account_API명세서.md#api-acc-26), Account F-ACC-09 시민 회원 탈퇴). 무응답: account가 탈퇴 처리를 미루고 같은 탈퇴 요청 번호로 다시 요청합니다.
 - 이용자 선점 자리가 비어 있고 반영 대기 요금이 없으면 탈퇴 잠금을 걸고 탈퇴 요청 번호와 접수 시각을 기록합니다. 나중에 접수한 새 탈퇴 요청이 오면 앞 잠금을 해제로 닫고 새 요청의 잠금으로 바꿉니다(D-RNT-205). 같은 요청 번호로 다시 오면 기존 결과를 돌려줍니다. 이때 `lockedAt`은 처음 잠근 시각입니다.
 - 해제(EV-ACC-03)와 탈퇴 완료(EV-ACC-04)는 이벤트로 받습니다(5장).
-- account는 `REJECTED`를 `isFinal` 값과 관계없이 그 탈퇴 요청의 최종 거절로 처리합니다. `rejectCode`를 탈퇴 거절 사유 범주로 옮기고 탈퇴를 원복합니다(Account API 명세서 3.11).
+- account는 `REJECTED`를 `isFinal` 값과 관계없이 그 탈퇴 요청의 최종 거절로 처리합니다. `rejectCode`를 탈퇴 거절 사유 범주로 옮기고 탈퇴를 원복합니다(Account API 명세서 3.16).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3325,7 +3326,7 @@ rental이 부르는 다른 서비스의 API입니다. 계약은 제공자 문서
 |---|---|---|---|---|
 | 중앙 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙) | [API-RNT-47](#api-rnt-47) | 사전 조회의 자리·반영 대기 요금·탈퇴 처리 여부(F-RNT-01 2단계) | 거절('잠시 후 다시', `RNT_DEPENDENCY_UNAVAILABLE`) |
 | 중앙 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙) | [API-RNT-48](#api-rnt-48) | 첫 승인의 자리 잡기(F-RNT-01 6단계). 1초(안) | 실패 확정, 두 해제(EV-RNT-11, EV-RNT-08) |
-| 중앙 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙) | [API-RNT-49](#api-rnt-49) | 늦은 열림 증거·관리자 대여 확정의 자리 다시 잡기(F-RNT-05 3단계, F-RNT-08) | 대여 확정을 미루고 다시 시도 |
+| 중앙 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙) | [API-RNT-49](#api-rnt-49) | 늦은 열림 증거·관리자 대여 확정의 자리 다시 잡기(F-RNT-05 3단계, F-RNT-08) | 자리 해제(EV-RNT-11)를 보내고 대여 확정을 미룸. 증거가 다시 오면 다시 시도 |
 | 중앙 rental | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙) | [API-RNT-50](#api-rnt-50) | 다른 지역의 자리 해제·요금 확정 복구 요청(F-RNT-01 E1) | 기존 거절 유지 |
 | 지역 rental(원래 지역) | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)의 재전송 요청 | [API-RNT-46](#api-rnt-46) | 중앙 rental이 그 대여의 이벤트 재전송을 요청 | 막기를 그대로 두고 다음 대여 시도 때 다시 확인 |
 | 중앙 rental | F-RNT-34 중앙 이용 내역 반영(중앙) | [API-RNT-52~54](#api-rnt-52) | 철거 전 상세 보존·검증·조회 전환. 검증(API-RNT-53)은 30초(안). 30초(안) 간격으로 2번(안)까지 다시 보냄(1.2) | 운영 작업을 다시 실행. 지역 서비스와 원본을 유지 |
@@ -3381,7 +3382,7 @@ billing의 응답을 rental의 오류 코드와 실패 사유로 옮기는 대�
 | [EV-RNT-08](#ev-rnt-08) | 이용권 사용 표시 해제 | `{tenantId}.rental.pass-mark-released` | rentRequestId | 대여 요청 번호 | billing |
 | [EV-RNT-09](#ev-rnt-09) | 비콘 점검 필요 | `{tenantId}.rental.beacon-check-needed` | stationId | 대여소 + 점검 기준일 | 지역 station |
 | [EV-RNT-10](#ev-rnt-10) | 사용 제한 지정·해제 요청 | `{tenantId}.rental.bike-restriction-requested` | bikeNo | 자전거 식별번호 + 사유 + 지정 순번(+ 지정·해제) | 지역 bike |
-| [EV-RNT-11](#ev-rnt-11) | 이용자 선점 자리 해제 | `{tenantId}.rental.user-slot-released` | userId | 대여 요청 번호 + 재선점 여부 + 해제 사유 | 중앙 rental |
+| [EV-RNT-11](#ev-rnt-11) | 이용자 선점 자리 해제 | `{tenantId}.rental.user-slot-released` | userId | 대여 요청 번호 + 자리 차수 | 중앙 rental |
 | [EV-RNT-12](#ev-rnt-12) | 이관 대여 저장 | `{tenantId}.rental.migrated-ride-saved` | userId | 이력 번호 | 중앙 rental |
 | [EV-RNT-13](#ev-rnt-13) | 지자체 상태 저장 회신 | `{tenantId}.rental.tenant-status-saved` | tenantId | 지자체 번호 + 상태 변경 번호 | tenant |
 | [EV-COM-01](#ev-com-01) | 운영 경보 요청 | `{tenantId}.rental.ops-alert-requested` | causeId | 원인 번호 | notification(ROOT 운영 채널) |
@@ -3634,7 +3635,7 @@ EV-RNT-06은 없는 번호입니다.
 | TENANT_STOPPED 지자체 운영 중지·종료 | 적용 확정을 반영한 뒤(F-RNT-28). 지자체 상태 사본의 `notified_applied_no`로 한 번 | BULK | 보낸 뒤 72시간(안) | `tenantStatus`(`PAUSED`, `ENDED`), `appliedNo` |
 | COMM_OUTAGE 지자체 통신 장애 | 지자체 통신 장애가 시작됨(F-RNT-20). 그 지자체 관리자 웹 알림함 | NORMAL | 보낸 뒤 24시간 | `startedAt`, `lostBikeCount` |
 
-`rent_request.is_reoccupied`가 true인 대여의 반납이면 `lockReceivedAt`은 null입니다. 중앙 rental이 응답하지 않아 확정을 미룬 사건(F-RNT-16 E6)은 저장하지 않아 처음 받은 시각이 남지 않고, 다시 받은 시각을 담으면 지연이 실제보다 짧게 계산되기 때문입니다. 확정을 미루기 전에 이 값을 먼저 true로 저장하고 되돌리지 않으므로, 다른 요청(API-RNT-12 등)이 대여를 먼저 확정한 뒤에 미뤘던 잠금이 다시 와도 null입니다. 잠금마다 미뤘는지는 구분하지 않으므로, 이런 대여에서는 미루지 않고 받은 잠금도 null입니다. notification은 null이면 지연 측정에서 빼고 알림은 그대로 보냅니다. 뺀 건수는 따로 셉니다(NF-RNT-11).
+`rent_request.slot_seq`가 0보다 큰 대여의 반납이면 `lockReceivedAt`은 null입니다. 중앙 rental이 응답하지 않아 확정을 미룬 사건(F-RNT-16 E6)은 저장하지 않아 처음 받은 시각이 남지 않고, 다시 받은 시각을 담으면 지연이 실제보다 짧게 계산되기 때문입니다. 확정을 미루기 전에 이 값을 먼저 올려 저장하고 되돌리지 않으므로, 다른 요청(API-RNT-12 등)이 대여를 먼저 확정한 뒤에 미뤘던 잠금이 다시 와도 null입니다. 잠금마다 미뤘는지는 구분하지 않으므로, 이런 대여에서는 미루지 않고 받은 잠금도 null입니다. notification은 null이면 지연 측정에서 빼고 알림은 그대로 보냅니다. 뺀 건수는 따로 셉니다(NF-RNT-11).
 
 ```json
 {
@@ -3771,9 +3772,11 @@ EV-RNT-06은 없는 번호입니다.
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `{tenantId}.rental.user-slot-released` | userId | 1 | 대여 종료(S3 5단계), 실패 확정(R-RNT-08), 해제 대기 중 잠금 해제 실패 신고(F-RNT-05 3단계), 자리 다시 잡기를 요청한 대여 요청을 확정하지 않고 이상 건만 남길 때(R-RNT-04, F-RNT-16 E6·E9), 유실 복구의 다시 보내기(F-RNT-01 E1, API-RNT-46) | 중앙 rental(F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)) |
+| `{tenantId}.rental.user-slot-released` | userId | 1 | 대여 종료(S3 5단계), 실패 확정(R-RNT-08), 해제 대기 중 잠금 해제 실패 신고(F-RNT-05 3단계), 자리를 다시 잡으려 했지만 확정하지 못했을 때(R-RNT-04, F-RNT-16 E6, F-RNT-08 E2·E4), 확정하지 않고 이상 건만 남길 때(F-RNT-16 E5·E9), 유실 복구의 다시 보내기(F-RNT-01 E1, API-RNT-46) | 중앙 rental(F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)) |
 
-다시 보낼 때는 최초 해제에 담았던 요금과 차수를 그대로 씁니다. 당시 미확정이면 둘 다 뺍니다(D-RNT-132). 자리 다시 잡기를 요청한 실패 요청이면 `isReoccupied`가 false인 것과 true인 것을 함께 보냅니다(D-RNT-191).
+대여가 확정되지 않은 대여 요청(해제 대기, 실패)의 해제는 보낼 때마다 `slotSeq`를 1 올립니다. 다시 보낼 때도 같습니다. 대여가 확정된 뒤에는 `slotSeq`를 바꾸지 않습니다. 그래서 대여 종료의 해제와 그것을 다시 보낸 것은 값이 같고, 중앙 rental은 한 번만 처리합니다(D-RNT-211).
+
+대여 종료의 해제를 다시 보낼 때는 최초 해제에 담았던 요금과 확정 차수를 그대로 씁니다. 당시 미확정이면 둘 다 뺍니다(D-RNT-132).
 
 탈퇴 확정으로 회원 번호를 지운 대여 요청이면 보내지 않습니다. 탈퇴 잠금은 자리가 비었을 때만 걸려 풀 자리가 없습니다(D-RNT-199).
 
@@ -3781,8 +3784,8 @@ EV-RNT-06은 없는 번호입니다.
 |---|---|---|---|
 | userId | string | Y | 이용자 |
 | rentRequestId | string | Y | 대여 요청 번호(= 대여 번호) |
-| releaseReason | string | Y | 해제 사유. `RENTAL_ENDED` 대여 종료, `REQUEST_FAILED` 대여 요청 실패 확정, `REPORT_RELEASED` 해제 대기 중 잠금 해제 실패 신고(그 요청을 확정하지 않고 이상 건만 남길 때의 재선점 자리 해제 포함) |
-| isReoccupied | boolean | Y | 재선점한 자리의 해제인지. 자리 다시 잡기를 요청하고 응답을 받지 못했어도 true |
+| releaseReason | string | Y | 해제 사유. `RENTAL_ENDED` 대여 종료, `REQUEST_FAILED` 대여 요청 실패 확정, `REPORT_RELEASED` 해제 대기 중 잠금 해제 실패 신고(그 요청의 자리를 다시 잡으려 했지만 확정하지 못했을 때, 확정하지 않고 이상 건만 남길 때, 유실 복구 때의 해제 포함) |
+| slotSeq | integer | Y | 자리 차수(0 이상). 중앙 rental은 이 차수까지 잡은 자리만 비우고, 이 차수 이하로 늦게 온 자리 다시 잡기를 거절함. `RENTAL_ENDED`면 대여를 확정할 때의 값(자리를 다시 잡은 적이 없으면 0), 나머지는 1 이상 |
 | feeRevision | integer | N | 확정 차수. `RENTAL_ENDED`이고 요금이 확정됐을 때만(항상 1). 요금 항목이 없어 미확정(S3 E1)이면 null |
 | feeAmount | integer | N | 확정 요금(원). `feeRevision`과 함께 있거나 함께 없음 |
 | releasedAt | string | Y | 해제한 시각 |
@@ -3798,7 +3801,7 @@ EV-RNT-06은 없는 번호입니다.
     "userId": "0193d4e7-1da0-7fa4-a501-f4c7b1632040",
     "rentRequestId": "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001",
     "releaseReason": "RENTAL_ENDED",
-    "isReoccupied": false,
+    "slotSeq": 0,
     "feeRevision": 1,
     "feeAmount": 1000,
     "releasedAt": "2026-12-19T15:20:45+09:00"
@@ -3949,7 +3952,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-RNT-11](#ev-rnt-11) 이용자 선점 자리 해제 | 지역 rental | `userId`, `tenantId`(봉투), `rentRequestId`, `releaseReason`, `isReoccupied`, `feeRevision`, `feeAmount` | `pk_slot_release`(대여 요청 번호 + 재선점 여부). 같은 해제가 다시 와도 결과가 같음. 재선점한 자리에는 재선점 전 해제를 적용하지 않음 | F-RNT-33 쓰임 4. 그 번호가 자리에 있으면 비움. 없으면 자리는 두고 해제한 번호로 기록(E4). 차수 1·0원 초과·미반영이면 반영 대기 요금 등록(반영한 차수가 이미 있으면 두지 않음, E5). 탈퇴가 확정된 이용자면 기록도 등록도 하지 않음(D-RNT-206). 누락: 막힌 이용자가 다시 시도할 때 지역 rental이 다시 보냄(D-RNT-132) |
+| [EV-RNT-11](#ev-rnt-11) 이용자 선점 자리 해제 | 지역 rental | `userId`, `tenantId`(봉투), `rentRequestId`, `releaseReason`, `slotSeq`, `feeRevision`, `feeAmount` | `pk_slot_release`(대여 요청 번호 + 자리 차수). 같은 해제가 다시 와도 결과가 같음. 해제보다 뒤 차수로 다시 잡은 자리는 비우지 않음(E9) | F-RNT-33 쓰임 4. 그 번호가 자리에 있으면 비움. 없으면 자리는 두고 해제한 번호로 기록(E4). 차수 1·0원 초과·미반영이면 반영 대기 요금 등록(반영한 차수가 이미 있으면 두지 않음, E5). 탈퇴가 확정된 이용자면 기록도 등록도 하지 않음(D-RNT-206). 누락: 막힌 이용자가 다시 시도할 때 지역 rental이 다시 보냄(D-RNT-132) |
 | [EV-RNT-02](#ev-rnt-02) 요금 확정·정정 | 지역 rental | `rentalId`, `userId`(탈퇴 확정으로 회원 번호를 지운 대여는 null), `feeRevision`, `amount`, `endReason`, `endedAt`, `returnStationId` | 대여 번호별 더 큰 차수만 반영 | F-RNT-33 쓰임 5(차수 1이고 0원 초과이며 반영 전이면 반영 대기 요금. `userId`가 null이거나 탈퇴가 확정된 이용자면 두지 않음. 차수 2 이상은 새로 두지도 바꾸지도 않음), F-RNT-34 2단계(중앙 이용 내역의 요금·종료 사유·종료 시각·반납 대여소). 대여 종료보다 먼저 오면 요금만 적어 두고 합침(E2). 누락: 지역 rental의 다시 보내기(F-RNT-22 E3) |
 | [EV-RNT-03](#ev-rnt-03) 대여 종료 | 지역 rental | `rentalId`, `userId`, `tenantId`(봉투), `bikeNo`, `startedAt`, `dueAt`, `endedAt`, `rentStationId`, `returnStationId`, `endReason`, `isCorrection` | `pk_ride_history`(대여 번호). 같은 대여 번호가 다시 오면 무시(E1). 정정 표시가 붙은 것은 요금 확정·정정(EV-RNT-02)으로 반영하므로 새로 만들지 않음 | F-RNT-34 1단계. 요금 확정이 먼저 왔으면 그 종료 사유·종료 시각·반납 대여소를 유지(E2). 탈퇴가 확정된 이용자의 건은 회원 번호 없이 저장하고 연결을 끊은 시각을 남김(E3, D-RNT-206). 누락: 공통 재시도와 DLQ 재처리, 철거 전에는 API-RNT-52의 보존에서 채움 |
 | [EV-RNT-12](#ev-rnt-12) 이관 대여 저장 | 지역 rental | `historyId`, `userId`, `tenantId`(봉투), `bikeNo`, 대여소, 시각, `endReason`, `legacyFee`, `legacyFeeUnit` | `pk_ride_history`(이력 번호) | F-RNT-34 3단계. 구분 표시 없이 한 건을 만듦. 탈퇴 확정 뒤에 온 것은 넣지 않음(E3). 누락: 위와 같음 |
@@ -3985,7 +3988,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_SLOT_REQUEST_IN_PROGRESS | 409 | 결과 확인 중인 대여 요청이 있습니다. 안 풀렸으면 신고해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 결과가 정해진 뒤 |
 | RNT_SLOT_RENTAL_IN_PROGRESS | 409 | 이용 중인 대여가 있습니다. 먼저 반납해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 반납 뒤 |
 | RNT_SLOT_OCCUPIED_OTHER_TENANT | 409 | 다른 지역에서 진행 중인 대여가 있습니다 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 그 대여가 끝난 뒤 |
-| RNT_RETURN_PROCESSING | 409 | 반납 처리 중입니다. 잠시 후 다시 시도해 주세요 | API-RNT-01 · F-RNT-01 E1(D-RNT-131) | 잠시 후 |
+| RNT_RETURN_PROCESSING | 409 | 이전 대여를 정리하고 있습니다. 잠시 후 다시 시도해 주세요 | API-RNT-01 · F-RNT-01 E1(D-RNT-131) | 잠시 후 |
 | RNT_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴 처리 중에는 대여할 수 없습니다 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 안 함 |
 | RNT_FEE_PENDING | 409 | 요금 반영 대기 중입니다. 잠시 후 다시 시도해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 2번) | 잠시 후 |
 | RNT_BIKE_NOT_AVAILABLE | 409 | 대여할 수 없는 자전거입니다. 다른 자전거를 이용해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E5(R-RNT-01 3번) | 다른 자전거로 |
@@ -4066,7 +4069,8 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | S2 E5(승인하지 않은 단말의 응답에 해제 실행 기록이 없음) | API-RNT-04 증거별 `result`는 `ACCEPTED`, 대여 요청은 해제 대기 그대로 |
 | S2 E6(센서 오류나 열림 증거를 이미 받았는데 뒤의 단말 응답에 해제 실행 기록이 없거나 실행만 있고 잠김) | API-RNT-04 증거별 `result`는 `ACCEPTED`, 대여 요청은 해제 대기 그대로 |
 | S2 E7(자리 다시 잡기의 응답을 받지 못함) | API-RNT-04 증거별 `result`는 `DEFERRED`, 대여 요청은 지금 상태 그대로. 그 뒤의 처리는 F-RNT-16 E6과 같음 |
-| S2 E8(신고로 자리를 비운 해제 대기 요청의 열림 증거인데 자리가 참) | API-RNT-04 증거별 `result`는 `ACCEPTED`, 대여 요청은 해제 대기 그대로. 이상 건(`OPEN_AFTER_FAIL`)과, 자리 다시 잡기를 요청했으면 EV-RNT-11(`isReoccupied = true`). 잠금 결과는 기록만 |
+| S2 E8(신고로 자리를 비운 해제 대기 요청의 열림 증거인데 자리가 참) | API-RNT-04 증거별 `result`는 `ACCEPTED`, 대여 요청은 해제 대기 그대로. 이상 건(`OPEN_AFTER_FAIL`)과 EV-RNT-11. 잠금 결과는 기록만 |
+| S2 E9(중앙의 답을 기다리는 사이 대여 요청이 바뀜) | 한 번 다시 판정한 결과로 답함. 또 바뀌었으면 API-RNT-04 증거별 `result`는 `DEFERRED` |
 | S3 E1(요금 항목 없음) | 응답 없음. 이상 건 `NO_FEE_ITEMS`, API-RNT-14 `isFeePending`, API-RNT-20으로 확정 |
 | S4 E1(정정의 처리 결과가 오지 않음) | 응답 없음. EV-RNT-02 다시 보내기(F-RNT-22 E3) |
 | F-RNT-02 E1, F-RNT-10 E1·E3 | API-RNT-06·09·23의 `data: null` |
@@ -4078,10 +4082,11 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | F-RNT-07 E3 | API-RNT-30 `result = FIX_ACCEPTED` |
 | F-RNT-09 E2~E4(자동 발견의 예외) | 응답 없음. 단말 상태 보고 처리 안에서 이상 건(`FOUND_OTHER_TENANT`)·기록 |
 | F-RNT-16 E3(늦게 도착한 사건) | API-RNT-11·12가 정상 처리 |
-| F-RNT-16 E4(승인한 뒤 교체된 단말), E5(실패 뒤 자전거의 상태나 대여소가 바뀌었거나 자리가 찬 늦은 열림) | API-RNT-11·12가 정상 처리. E4는 해제 대기 그대로, E5는 이상 건(`OPEN_AFTER_FAIL`) |
-| F-RNT-16 E6(자리 다시 잡기의 응답을 받지 못함) | API-RNT-11은 확인 순번을 그 앞에서 멈춤. 그 뒤 확정된 대여의 반납이면 어느 요청으로 확정했든 EV-RNT-07 `RETURN_DONE`의 `lockReceivedAt`은 null. 확정하지 않기로 하면 이상 건(`OPEN_AFTER_FAIL`)과 EV-RNT-11(`isReoccupied = true`) |
+| F-RNT-16 E4(승인한 뒤 교체된 단말), E5(실패 뒤 자전거의 상태나 대여소가 바뀌었거나 자리가 찬 늦은 열림) | API-RNT-11·12가 정상 처리. E4는 해제 대기 그대로, E5는 이상 건(`OPEN_AFTER_FAIL`)과 EV-RNT-11 |
+| F-RNT-16 E6(자리 다시 잡기의 응답을 받지 못함) | API-RNT-11은 확인 순번을 그 앞에서 멈추고 EV-RNT-11을 보냄. 그 뒤 확정된 대여의 반납이면 어느 요청으로 확정했든 EV-RNT-07 `RETURN_DONE`의 `lockReceivedAt`은 null. 확정하지 않기로 하면 E5·E9와 같음 |
 | F-RNT-16 E7(센서 오류나 열림 증거를 이미 받았는데 뒤의 상태 보고에 기록이 없음), E8(같은 센서 오류가 다시 옴) | API-RNT-11·12가 정상 처리. E7은 해제 대기 그대로, E8은 이상 건(`SENSOR_ERROR`)을 더 남기지 않음 |
 | F-RNT-16 E9(신고로 자리를 비운 해제 대기 요청의 열림 증거인데 자리가 참) | API-RNT-11·12가 정상 처리하고 확인 순번에 넣음. 나머지는 S2 E8과 같음 |
+| F-RNT-16 E10(중앙의 답을 기다리는 사이 대여 요청이 바뀜) | 한 번 다시 판정한 결과를 따름. 또 바뀌었으면 E6과 같이 확인 순번을 멈추되 EV-RNT-11은 보내지 않음 |
 | F-RNT-17 E1·E4 | API-RNT-05 `recheckResult = MATCH`, `isCounted = false` |
 | F-RNT-18 E1, F-RNT-20 E2·E3, F-RNT-22 E1~E3, F-RNT-26 E1~E4, F-RNT-28 E1~E5, F-RNT-30 E1·E2 | HTTP 요청이 없는 기능(1.1). 이상 건, 다시 시도, EV-COM-01 |
 | F-RNT-21 E2·E4, F-RNT-24 E5 | 처음 결과를 돌려줌 / API-RNT-31 `result = CORRECTED` |

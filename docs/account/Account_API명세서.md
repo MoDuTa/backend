@@ -858,7 +858,7 @@ Content-Type: application/json
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.status | string | N | `PENDING` 처리 중, `CONFIRMED` 확정, `RESTORED` 거절 원복, `NOT_RECEIVED` 접수되지 않음(증표 발급 뒤 24시간 미만, F-ACC-10 E1), `EXPIRED` 확인 기간 경과(F-ACC-10 E3) |
-| 200 | data.rejectCategory | string | Y | 거절 사유 범주. `RESTORED`일 때만. API-ACC-26의 표 |
+| 200 | data.rejectCategory | string | Y | `RESTORED`일 때만 저장된 거절 사유 범주를 그대로 반환한다. 기존 기록의 `REQUEST_IN_PROGRESS`도 포함한다([API-ACC-26](#api-acc-26)) |
 | 200 | data.canResubmit | boolean | N | 같은 증표로 다시 신청할 수 있는지. `NOT_RECEIVED`일 때만 true |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -1372,7 +1372,7 @@ Content-Type: application/json
 
 ### 2.26 API-ACC-26 탈퇴 신청
 
-- POST `/me/account/withdrawals` · F-ACC-09 시민 회원 탈퇴 · S3 탈퇴 잠금 확인 · R-ACC-06·07·13 · D-ACC-33·45
+- POST `/me/account/withdrawals` · F-ACC-09 시민 회원 탈퇴 · S3 탈퇴 잠금 확인 · R-ACC-06·07·13 · D-ACC-25·33·45
 - 1.2에 따라 Gateway가 API-ACC-20·26·86·95를 회원별로 합산한다. 한도 초과(429) 또는 카운터 장애(503) 시 Account에 전달되지 않는다. 비밀번호와 소셜 재인증 모두 신청 시 합산한다. 탈퇴 결과 조회(API-ACC-15)와 증표 발급(API-ACC-76)은 이 한도에서 제외한다.
 - 앱이 신청 전에 [API-ACC-76](#api-acc-76)으로 탈퇴 결과 확인 증표를 받아 저장하고 billing·mileage에서 잔여 자산을 직접 조회해 보여 준다. 자산을 조회하지 못하면 앱이 제출을 보류한다(F-ACC-09 E3, 서버 응답 없음).
 - account는 증표의 무결성과 본인 귀속을 확인한 후 같은 증표의 기존 접수를 먼저 대조한다. 있으면 본인 확인·동의를 다시 보지 않고 그 요청의 상태만 답한다(F-ACC-09 A1). 없을 때만 증표당 한 건을 접수해 탈퇴 요청 번호를 한 번 발급하고 계정을 `WITHDRAWING`으로 바꾼다. 기존 세션은 처리 중 제한 세션이 된다.
@@ -1399,11 +1399,12 @@ Content-Type: application/json
 
 | `rejectCategory` | 뜻 | 근거 | 시민 안내 |
 |---|---|---|---|
-| REQUEST_IN_PROGRESS | 대여 요청 진행 중 | API-RNT-51 `rejectCode` `REQUEST_IN_PROGRESS` | 대여 요청 결과를 확인한 뒤 다시 신청 |
-| RENTAL_IN_PROGRESS | 대여 중 | API-RNT-51 `RENTAL_IN_PROGRESS` | 반납을 완료한 뒤 다시 신청 |
-| FEE_PENDING | 요금 반영 대기 | API-RNT-51 `FEE_PENDING` | 요금 처리가 끝난 뒤 다시 신청 |
+| RENTAL_IN_PROGRESS | 대여 요청 또는 대여 진행 중 | API-RNT-51 `rejectCode` `RENTAL_IN_PROGRESS`(대여 승인 대기와 대여 중 공통, D-RNT-204) | 진행 중인 대여 요청이나 대여가 끝난 뒤 다시 신청해 주세요 |
+| FEE_PENDING | 요금 반영 대기 | API-RNT-51 `rejectCode` `FEE_PENDING` | 요금 처리가 끝난 뒤 다시 신청해 주세요 |
 | PAYMENT_ARREARS | 결제·미납 정리 필요 | API-BIL-23 `blocks[].reason` `ARREARS`, `ORDER_PENDING`, `ARREARS_PAYMENT_CHECKING` | 결제 결과 확인·미납 납부 뒤 다시 신청 |
 | REFUND_IN_PROGRESS | 환불 처리 중 | API-BIL-23 `PASS_REFUND_CHECKING`, `DIFF_REFUND_OPEN` | 환불이 끝난 뒤 다시 신청 |
+
+`REQUEST_IN_PROGRESS`(대여 요청 진행 중)는 기존 기록에만 남겨 둔다. 같은 증표로 기존 접수를 확인하거나 [API-ACC-15](#api-acc-15)로 결과를 조회하면 저장된 값을 그대로 반환하고 “대여 요청 결과를 확인한 뒤 다시 신청해 주세요”로 안내한다. 새 신청과 미확정 건의 재확인에는 위 표를 적용한다.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -5360,7 +5361,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 
 | 제공 서비스 | 기능 번호와 이름 | 상대 문서 링크 | 쓰는 목적 | 무응답 처리 |
 |---|---|---|---|---|
-| 중앙 rental | F-RNT-27 탈퇴 잠금 | [API-RNT-51](../rental/Rent_API명세서.md#api-rnt-51) | 탈퇴 접수 때 첫 번째 잠금 확인(API-ACC-26, F-ACC-26). `userId`, `withdrawalRequestId`, 접수 시각을 `requestedAt`으로 보냄. `Idempotency-Key`는 billing과 같은 `{회원 번호}:{탈퇴 요청 번호}`. `result = REJECTED`면 `isFinal` 값과 관계없이 이 탈퇴 요청을 거절로 끝내고 `rejectCode`를 사유 범주로 옮김. `ALREADY_RELEASED`는 이미 원복한 요청의 늦은 호출이라 시민에게 보이지 않음 | 탈퇴 처리 중 유지(S3 E2). F-ACC-26이 같은 탈퇴 요청 번호로 다시 확인 |
+| 중앙 rental | F-RNT-27 탈퇴 잠금 | [API-RNT-51](../rental/Rent_API명세서.md#api-rnt-51) | 탈퇴 접수 때 첫 번째 잠금 확인(API-ACC-26, F-ACC-26). `userId`, `withdrawalRequestId`, 접수 시각을 `requestedAt`으로 보냄. `Idempotency-Key`는 billing과 같은 `{회원 번호}:{탈퇴 요청 번호}`. `result = REJECTED`면 `isFinal` 값과 관계없이 이 탈퇴 요청을 거절로 끝내고 `RENTAL_IN_PROGRESS`와 `FEE_PENDING`을 각각 [API-ACC-26](#api-acc-26)의 같은 이름의 사유로 기록함. `ALREADY_RELEASED`는 이미 원복한 요청의 늦은 호출이라 시민에게 보이지 않음 | 탈퇴 처리 중 유지(S3 E2). F-ACC-26이 같은 탈퇴 요청 번호로 다시 확인 |
 | billing | F-BIL-13 회원 탈퇴 전 청구 확인 | [API-BIL-23](../billing/Billing_API명세서.md#api-bil-23) | rental이 잠근 뒤 두 번째 잠금 확인. `userId`, `withdrawalRequestId`, 접수 시각을 `acceptedAt`으로 보냄. `Idempotency-Key`는 `{회원 번호}:{탈퇴 요청 번호}`. `LOCKED`면 확정, `BLOCKED`면 `blocks[].reason`을 사유 범주로 옮겨 원복. `NOT_LOCKED`(취소·확정·교체된 요청)는 account 원본과 다르면 미확정으로 두고 수동 확인 대상(안) | billing이 잠갔을 수 있으므로 같은 번호로 다시 확인. 원복하면 EV-ACC-03으로 해제 |
 | 지역 field-ops | F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 | [API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35) | 기사 중지 전 잠금 확인(API-ACC-40, F-ACC-25). 경로의 `driverId`, `X-Tenant-ID`, `stopRequestId`, `requestType = LOCK_CHECK`. `LOCKED`면 확정, `REJECTED`면 원복하고 응답의 `rejectCode`(`ON_DUTY`·`LOADED`·`OTHER_LOCK`)를 그대로 `rejectReason`에 옮김(`loadCount`는 `LOADED`일 때만 함께 저장하고 `activeSessionCount`로 사유를 유도하지 않음), `RELEASED`는 이미 재개로 풀린 요청이라 결과를 바꾸지 않음. 404 `FOP_DRIVER_NOT_FOUND`·409 `FOP_STOP_REQUEST_CONFLICT`는 미확정으로 두고 수동 확인 대상 | 중지 처리 중 유지, 승인된 잠금을 풀지 않음(S5 E1). F-ACC-25가 같은 중지 요청 번호로 다시 확인 |
 | policy | F-POL-09 가입 필수 동의 기록 | [API-POL-16](../policy/Policy_API명세서.md#api-pol-16) `POST /internal/policy/signup-consents` | 신규 가입 확정(API-ACC-04, 첫 로그인 전환은 제외), 이관 첫 로그인 동의(API-ACC-18), F-ACC-24의 미확정 결과 재확인. 본문은 policy의 이름으로 보냄: `flowType`, `flowId`, `presentationId`, `signupRequestId`, `accountId`(account의 회원 번호 `userId`), `choices[]{versionId,itemCode,isAgreed}`. `Idempotency-Key` 없음(`signupRequestId` 유일). 200 `status = RECORDED`면 승인. 409 `POL_PRESENTATION_EXPIRED`·`POL_PRESENTATION_MISMATCH`·`POL_REQUIRED_NOT_AGREED`는 최종 거절(`ACC_CONSENT_REJECTED`, EV-ACC-01 발행), `POL_CONSENT_INPUT_CONFLICT`는 `ACC_CONSENT_INPUT_CONFLICT`. `POL_CONSENT_CLEARED`(이미 정리한 신청)와 `POL_MEMBER_WITHDRAWN`(탈퇴 확정 회원)은 그 신청을 끝내고 `ACC_CONSENT_REJECTED`로 답하며 EV-ACC-01은 다시 보내지 않음 | 3초. 무응답과 503 `POL_CONSENT_UNCONFIRMED`는 승인·거절을 추정하지 않고 가입 처리 중 유지. 같은 본문으로 다시 확인(S1 E1) |

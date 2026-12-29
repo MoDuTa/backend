@@ -771,7 +771,7 @@ D-ACC-14 · D-ACC-17 · D-ACC-25 · D-ACC-32 · D-ACC-33 · D-ACC-38 · D-ACC-45
 | CHECK | `ck_withdrawal_request_consent` | `CHECK (is_forfeit_agreed)` | 같은 행의 값·상태 일관성 | D 45 · 검사식 제안 |
 | CHECK | `ck_withdrawal_request_confirmed` | `CHECK ((status='CONFIRMED')=(confirmed_at IS NOT NULL) AND (status<>'CONFIRMED' OR (rental_lock='APPROVED' AND billing_lock='APPROVED' AND is_forfeit_agreed)))` | 같은 행의 값·상태 일관성 | D 25 · 검사식 제안 |
 | CHECK | `ck_withdrawal_request_reason` | `CHECK ((status='RESTORED')=(reject_reason IS NOT NULL))` | 같은 행의 값·상태 일관성 | D 38 · 검사식 제안 |
-| CHECK | `ck_withdrawal_request_category` | `CHECK (reject_reason IN ('REQUEST_IN_PROGRESS','RENTAL_IN_PROGRESS','FEE_PENDING','PAYMENT_ARREARS','REFUND_IN_PROGRESS'))` | 원복 사유 5종 | D-ACC-55 |
+| CHECK | `ck_withdrawal_request_category` | `CHECK (reject_reason IN ('REQUEST_IN_PROGRESS','RENTAL_IN_PROGRESS','FEE_PENDING','PAYMENT_ARREARS','REFUND_IN_PROGRESS'))` | [API-ACC-26](Account_API명세서.md#api-acc-26)의 원복 사유 4종과 기존 기록 조회용 `REQUEST_IN_PROGRESS`를 허용하도록 제약 유지 | D-ACC-25·55 |
 | INDEX | `ix_withdrawal_request_retry` | `(next_check_at) WHERE status='PENDING'` | 미확정 탈퇴 회수 | D 32 · 색인 제안 |
 | CHECK | `ck_withdrawal_request_deadline` | `CHECK (first_deadline>=accepted_at AND first_retry_at=first_deadline+interval '2 minutes')` | 같은 행의 값·상태 일관성 | D 14 · 검사식 제안 |
 | CHECK | `ck_withdrawal_request_manual` | `CHECK (check_count<=10 AND (manual_at IS NULL)=(alert_event_id IS NULL) AND (manual_at IS NULL OR (check_count=10 AND next_check_at IS NULL)) AND (check_count<10 OR status<>'PENDING' OR manual_at IS NOT NULL))` | 같은 행의 값·상태 일관성 | D 38 · 검사식 제안 |
