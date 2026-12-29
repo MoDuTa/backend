@@ -6,6 +6,7 @@ import com.moduta.rental.regional.application.port.TenantPort;
 import com.moduta.rental.regional.domain.copy.CopyReconcileLogRepository;
 import com.moduta.rental.regional.domain.copy.CopyTarget;
 import com.moduta.rental.regional.domain.copy.ReconcileSchedule;
+import com.moduta.rental.regional.domain.copy.ReconcileSlot;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import lombok.RequiredArgsConstructor;
@@ -28,17 +29,21 @@ public class SyncTenantStatus {
     private final ReconcileSchedule schedule;
     private final DatabaseTime databaseTime;
 
-    /** tenant가 응답하지 않으면 지금 사본을 그대로 두고, 그날의 대조를 다시 열어 {@link ReconcileCopies}가 이어서 하게 한다(E2·E4). */
+    /** tenant가 응답하지 않으면 지금 사본을 그대로 두고, 그날의 대조를 하나 더 열어 {@link ReconcileCopies}가 이어서 하게 한다(E2·E4). */
     public void execute(SyncTenantStatusCommand command) {
         try {
             boolean isChanged = applyTenantStatus.execute(tenantPort.getStatus(null));
             OffsetDateTime now = now();
-            logs.finishIfOpen(schedule.current(CopyTarget.TENANT, now), isChanged ? 1 : 0, now);
+            logs.finishIfOpen(latestSlot(now), isChanged ? 1 : 0, now);
         } catch (RuntimeException e) {
             log.warn("정리 확인에 쓸 지자체 상태를 tenant에서 받지 못했습니다: 종료 확정 번호 {}", command.endAppliedNo(), e);
             OffsetDateTime now = now();
-            logs.reopenIfFinished(schedule.current(CopyTarget.TENANT, now), now);
+            logs.openNextIfFinished(latestSlot(now), now);
         }
+    }
+
+    private ReconcileSlot latestSlot(OffsetDateTime now) {
+        return logs.findLatest(schedule.current(CopyTarget.TENANT, now));
     }
 
     private OffsetDateTime now() {

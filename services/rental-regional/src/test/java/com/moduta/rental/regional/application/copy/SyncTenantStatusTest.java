@@ -96,6 +96,9 @@ class SyncTenantStatusTest {
         verify(tenantPort, times(3)).getStatus(null);
         assertThat(fixture.row("SELECT * FROM tenant_snapshot")).containsEntry("current_status", "ENDED");
         assertThat(log()).containsEntry("changed_count", 1).doesNotContainEntry("finished_at", null);
+        // 앞서 성공한 기록은 그대로 남는다
+        assertThat(fixture.count("copy_reconcile_log WHERE target_type = 'TENANT' AND finished_at IS NOT NULL"))
+                .isEqualTo(2);
         assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-COM-01")).isEmpty();
     }
 
@@ -137,6 +140,7 @@ class SyncTenantStatusTest {
         assertThat(log())
                 .containsEntry("created_at", before.get("created_at"))
                 .containsEntry("started_at", before.get("started_at"))
+                .containsEntry("slot_no", before.get("slot_no"))
                 .containsEntry("finished_at", null);
     }
 
@@ -157,6 +161,70 @@ class SyncTenantStatusTest {
         assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-COM-01")).isEmpty();
     }
 
+    @Test
+    @DisplayName("F-RNT-26 E4 전날의 장애가 끝난 뒤 정리 확인의 대조가 실패하면 새 장애로 보고 그때부터 3시간을 센다")
+    void separatesFromEarlierFailure() {
+        tenantStops();
+        failHourly(3);
+        assertThat(alertCauses()).containsExactly("RNT_COPY_SYNC_FAILED:001:2026-12-24T09:00:00+09:00");
+        // 다음 날 새벽의 대조는 성공한다
+        doReturn(tenant(3, "ACTIVE")).when(tenantPort).getStatus(null);
+        clock.advance(Duration.ofHours(15));
+        reconcileCopies.execute();
+        clock.advance(Duration.ofHours(8));
+
+        tenantStops();
+        sync();
+        clock.advance(Duration.ofHours(1));
+        failHourly(1);
+        assertThat(alertCauses()).hasSize(1);
+
+        clock.advance(Duration.ofHours(1));
+        reconcileCopies.execute();
+        assertThat(alertCauses())
+                .containsExactly(
+                        "RNT_COPY_SYNC_FAILED:001:2026-12-24T09:00:00+09:00",
+                        "RNT_COPY_SYNC_FAILED:001:2026-12-25T11:00:00+09:00");
+    }
+
+    @Test
+    @DisplayName("F-RNT-26 E4 정리 확인의 대조가 같은 날 실패, 성공, 다시 실패하면 마지막 실패부터 3시간을 센다")
+    void separatesFailuresInOneDay() {
+        reconcileCopies.execute();
+        clock.advance(Duration.ofHours(1));
+        tenantStops();
+        sync();
+        clock.advance(Duration.ofHours(1));
+        doReturn(tenant(3, "ACTIVE")).when(tenantPort).getStatus(null);
+        reconcileCopies.execute();
+
+        clock.advance(Duration.ofHours(1));
+        tenantStops();
+        sync();
+        clock.advance(Duration.ofHours(1));
+        failHourly(1);
+        assertThat(alertCauses()).isEmpty();
+
+        clock.advance(Duration.ofHours(1));
+        reconcileCopies.execute();
+        assertThat(alertCauses()).containsExactly("RNT_COPY_SYNC_FAILED:001:2026-12-24T12:00:00+09:00");
+    }
+
+    /** 지금 한 번 대조하고, 한 시간마다 {@code hours}번 더 한다. */
+    private void failHourly(int hours) {
+        reconcileCopies.execute();
+        for (int hour = 0; hour < hours; hour++) {
+            clock.advance(Duration.ofHours(1));
+            reconcileCopies.execute();
+        }
+    }
+
+    private List<String> alertCauses() {
+        return OutboxEvents.ofType(fixture.jdbc(), "EV-COM-01").stream()
+                .map(alert -> alert.payload().get("causeId").asString())
+                .toList();
+    }
+
     private void sync() {
         syncTenantStatus.execute(new SyncTenantStatusCommand(END_NO));
     }
@@ -166,7 +234,8 @@ class SyncTenantStatusTest {
     }
 
     private Map<String, Object> log() {
-        return fixture.row("SELECT * FROM copy_reconcile_log WHERE target_type = 'TENANT'");
+        return fixture.row(
+                "SELECT * FROM copy_reconcile_log WHERE target_type = 'TENANT' ORDER BY reconcile_date DESC, slot_no DESC LIMIT 1");
     }
 
     private static TenantStatusUpdate tenant(long appliedNo, String status) {
