@@ -348,6 +348,7 @@ public class ApplyAssets {
                             row.id,
                             reason,
                             switch (reason) {
+                                case "STN_WRITE_BLOCKED", "BIK_WRITE_BLOCKED" -> "ITG_ASSET_PAUSED";
                                 case "BIK_ROW_KEY_REVOKED" -> "ITG_DEVICE_KEY_REVOKED";
                                 case "BIK_PUBLIC_KEY_CONFLICT", "BIK_ROW_KEY_CONFLICT" -> "ITG_DEVICE_KEY_CONFLICT";
                                 default -> w.kind.equals("BIKE") ? "ITG_ASSET_STALLED" : "ITG_STATION_ROW_FAILED";
@@ -417,10 +418,21 @@ public class ApplyAssets {
                 .single());
         String reason = w.kind.equals("BIKE") ? "BIK_WRITE_BLOCKED" : "STN_WRITE_BLOCKED";
         db.sql("""
-update asset_row r set status='NOT_REGISTERED',reason_code=?,final_proof=?,checked_at=clock_timestamp(),result_seq=?
+with marked as (update asset_row r set status='NOT_REGISTERED',reason_code=?,final_proof=?,checked_at=clock_timestamp(),result_seq=?
 from asset_batch b where b.stage_id=? and b.stage_id=r.stage_id and b.batch_id=r.batch_id and b.sent_at is not null
 and r.status in ('PENDING','UNKNOWN')
-""").params(reason, w.job, w.seq, w.stage).update();
+returning r.row_id,r.line_no)
+select row_id,line_no from marked
+""")
+                .params(reason, w.job, w.seq, w.stage)
+                .query((r, i) -> Map.entry(r.getString(1), r.getInt(2)))
+                .list()
+                .forEach(row -> db.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,line_no,is_correction,opened_at)
+values(?,'ROW',?,'F-ITG-04',?,'ITG_ASSET_PAUSED',?,'NEEDED','SERVICE_RECORD',?,false,clock_timestamp()) on conflict do nothing
+""")
+                        .params(numbers.nextUuid().toString(), row.getKey(), reason, w.kind, row.getValue())
+                        .update());
         db.sql("""
 update asset_stage set status='FINISHED',next_check_at=null,last_checked_at=clock_timestamp(),
 confirmed_rows=(select count(*) from asset_row where stage_id=? and status in ('SUCCESS','FAILED','NOT_REGISTERED'))

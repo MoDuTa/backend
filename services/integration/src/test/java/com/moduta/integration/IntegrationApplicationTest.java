@@ -1219,15 +1219,20 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"BLOCKED", "NOT_RECEIVED"})
+    @org.junit.jupiter.params.provider.CsvSource({
+        "BLOCKED,BEACON",
+        "NOT_RECEIVED,BEACON",
+        "BLOCKED,BIKE",
+        "NOT_RECEIVED,BIKE"
+    })
     @DisplayName("F-ITG-14 실제 종료와 단계 미등록이 확인된 경우에만 보낸 행을 확정하고 조회를 멈춘다")
-    void unregisteredStage(String status) {
+    void unregisteredStage(String status, String kind) {
         String id = prepareBeacon();
         jdbc.sql("update asset_submission set job_id='job',status='APPLYING' where submission_id=?")
                 .param(id)
                 .update();
-        jdbc.sql("update asset_stage set row_count=2,batch_count=2 where submission_id=?")
-                .param(id)
+        jdbc.sql("update asset_stage set kind=?,row_count=2,batch_count=2 where submission_id=?")
+                .params(kind, id)
                 .update();
         jdbc.sql(
                         "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select 'sent',stage_id,1,1,repeat('a',64),now() from asset_stage where submission_id=?")
@@ -1243,7 +1248,7 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         reply.putObject("page").putNull("nextCursor");
         var data = reply.putObject("data")
                 .put("jobId", "job")
-                .put("stage", "BEACON")
+                .put("stage", kind)
                 .put("status", status)
                 .put("writesBlocked", true)
                 .put("completedCount", 0)
@@ -1252,7 +1257,9 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         data.putArray("rows");
         data.putArray("missingBatchNos").add(2);
         if (status.equals("BLOCKED")) data.put("lastResumeSeq", 0);
-        org.mockito.Mockito.when(station.results("job", "BEACON", null)).thenReturn(reply);
+        if (kind.equals("BIKE"))
+            org.mockito.Mockito.when(bike.results("job", kind, null)).thenReturn(reply);
+        else org.mockito.Mockito.when(station.results("job", kind, null)).thenReturn(reply);
         assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
         jdbc.sql("update tenant_state set status='ENDED'").update();
         data.putNull("inFlightWrites");
@@ -1263,6 +1270,15 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
         assertThat(count("asset_row where status='NOT_REGISTERED'")).isZero();
         data.put("stageNotRegistered", true);
+        jdbc.sql(
+                        "update asset_row set status='SUCCESS',assigned_id='001-000001',result_seq=0,checked_at=now() where row_id='r'")
+                .update();
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("asset_row where status='SUCCESS'")).isOne();
+        assertThat(count("exception_case")).isZero();
+        jdbc.sql(
+                        "update asset_row set status='PENDING',assigned_id=null,result_seq=null,checked_at=null where row_id='r'")
+                .update();
         tick(id);
         tick(id);
         assertThat(state(id)).isEqualTo("HELD");
@@ -1273,6 +1289,10 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         assertThat(count("asset_stage where status='FINISHED' and confirmed_rows=1 and next_check_at is null"))
                 .isOne();
         assertThat(count("asset_batch where accepted_at is not null")).isZero();
-        org.mockito.Mockito.verify(station, org.mockito.Mockito.times(5)).results("job", "BEACON", null);
+        assertThat(count("exception_case where target_ref='r' and error_class='ITG_ASSET_PAUSED'"))
+                .isOne();
+        if (kind.equals("BIKE"))
+            org.mockito.Mockito.verify(bike, org.mockito.Mockito.times(6)).results("job", kind, null);
+        else org.mockito.Mockito.verify(station, org.mockito.Mockito.times(6)).results("job", kind, null);
     }
 }
