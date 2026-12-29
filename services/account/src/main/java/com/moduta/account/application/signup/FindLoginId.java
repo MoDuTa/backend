@@ -58,10 +58,7 @@ public class FindLoginId {
     public Result execute(Command command) {
         String phone = AccountInputs.phone(command.phone());
         String id = CheckLookupPhone.requestId(command.verificationId());
-        if (command.name() == null || !command.name().strip().matches("[^\\p{Cntrl}]{2,30}"))
-            throw ACC_INVALID_REQUEST.failure();
-        String name = command.name().replaceAll("(?U)\\s+", "");
-        if (name.isEmpty()) throw ACC_INVALID_REQUEST.failure();
+        String name = AccountInputs.identityName(command.name());
         String birth = AccountInputs.birthDate(command.birthDate());
         var result = tx.<Optional<Result>>execute(s -> {
             var current = phones.lock(phone);

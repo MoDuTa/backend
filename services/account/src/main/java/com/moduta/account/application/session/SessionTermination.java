@@ -74,7 +74,7 @@ public class SessionTermination {
         ENDED
     }
 
-    boolean prepare(SessionState state) {
+    public boolean prepare(SessionState state) {
         try {
             return replica.prepare(state.accountId(), state.recordNo() + 1);
         } catch (org.springframework.dao.DataAccessException e) {
@@ -82,7 +82,7 @@ public class SessionTermination {
         }
     }
 
-    void endPrepared(SessionState state, Instant now, String reason) {
+    public void endPrepared(SessionState state, Instant now, String reason) {
         if (!store.revoke(state, now.plusSeconds(1), now)) throw ACC_SESSION_SYNC_FAILED.failure();
         ended(state, now, reason);
     }
