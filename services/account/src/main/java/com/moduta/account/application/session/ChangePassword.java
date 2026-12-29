@@ -4,15 +4,11 @@ import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.port.*;
 import com.moduta.account.application.session.dto.LoginAdminResult;
+import com.moduta.account.application.staff.MasterPasswordNotice;
 import com.moduta.account.domain.*;
-import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.error.BusinessException;
-import com.moduta.common.event.EventType;
-import com.moduta.common.event.outbox.Outbox;
-import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.common.web.user.CurrentUser;
 import java.time.Clock;
-import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +29,7 @@ public class ChangePassword {
     private final SessionTermination termination;
     private final LoginAdmin issuer;
     private final LoginAudit audit;
-    private final Outbox outbox;
+    private final MasterPasswordNotice notices;
     private final TransactionTemplate tx;
 
     public record Command(String currentPassword, String newPassword) {
@@ -44,8 +40,6 @@ public class ChangePassword {
     }
 
     public record Result(String result, @Nullable LoginAdminResult session) {}
-
-    record Changed(String tenantId, String accountId, Instant changedAt) {}
 
     public Result execute(CurrentUser user, Command c) {
         if (c.currentPassword() == null
@@ -75,17 +69,13 @@ public class ChangePassword {
             if (!termination.prepare(before)) throw ACC_SESSION_SYNC_FAILED.failure();
         }
         tx.executeWithoutResult(s -> {
-            // 재발급 후에도 해당 지자체에서 처음 만든 통지와 재시도 횟수를 유지한다.
-            boolean notifyTenant = before.changeRequired()
-                    && "TENANT_MASTER".equals(before.roleCode())
-                    && jdbc.sql("""
-                        SELECT NOT is_ready_confirmed AND ended_at IS NULL
-                          AND pending_work->>'masterAccountId' IS NULL AND pending_work->>'ready' IS NULL
-                        FROM tenant_followup WHERE tenant_id=? FOR UPDATE
-                        """)
-                            .param(before.tenantId())
-                            .query(Boolean.class)
-                            .single();
+            boolean masterChange = before.changeRequired() && "TENANT_MASTER".equals(before.roleCode());
+            if (masterChange) {
+                jdbc.sql("SELECT tenant_id FROM tenant_followup WHERE tenant_id=? FOR UPDATE")
+                        .param(before.tenantId())
+                        .query(String.class)
+                        .single();
+            }
             var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
             var now = clock.instant();
             if (state.credentialVersion() != before.credentialVersion()
@@ -116,25 +106,7 @@ public class ChangePassword {
                                 "UPDATE phone_challenge SET invalidated_at=clock_timestamp(),message_cipher=NULL WHERE account_id=? AND purpose='RESET' AND used_at IS NULL AND invalidated_at IS NULL")
                         .param(id)
                         .update();
-            if (notifyTenant) {
-                var tenant = Objects.requireNonNull(state.tenantId());
-                var event = OutboxEvent.of(
-                                new EventType<>("EV-ACC-07", 1, Changed.class),
-                                "tenant-master-password-changed",
-                                tenant,
-                                new Changed(tenant, id, now))
-                        .withTenant(new TenantId(tenant))
-                        .withOccurredAt(now);
-                var eventId = outbox.add(event);
-                // 공통 아웃박스 보존 기간이 지나도 준비 대기 중에는 원래 봉투를 재전송할 수 있어야 한다.
-                jdbc.sql("""
-                    UPDATE tenant_followup f SET pending_work=coalesce(f.pending_work,'{}'::jsonb)||
-                        jsonb_build_object('masterAccountId',?::text,'changedAt',o.occurred_at,
-                           'eventId',o.event_id,'topic',o.topic,'payload',o.payload,'attempts',0)
-                    FROM outbox_event o WHERE o.event_id=? AND f.tenant_id=? AND o.tenant_id=f.tenant_id
-                      AND NOT f.is_ready_confirmed AND f.ended_at IS NULL
-                    """).params(id, eventId, tenant).update();
-            }
+            if (masterChange) notices.changed(Objects.requireNonNull(state.tenantId()), id, now);
             audit.changed("PASSWORD_CHANGED", id, state.roleCode(), id, state.tenantId(), now);
         });
         if (!before.changeRequired()) return new Result("CHANGED", null);

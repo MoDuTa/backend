@@ -1,8 +1,6 @@
 package com.moduta.account.application.staff;
 
-import com.moduta.common.event.outbox.Outbox;
 import java.sql.Timestamp;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -13,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ApplyTenantChange {
     private final JdbcClient jdbc;
-    private final Outbox outbox;
+    private final MasterPasswordNotice notices;
 
     @Transactional
     public void execute(TenantChange c) {
@@ -55,29 +53,7 @@ public class ApplyTenantChange {
             jdbc.sql("""
             UPDATE tenant_followup SET applied_no=? WHERE tenant_id=? AND applied_no<? AND NOT is_ready_confirmed AND ended_at IS NULL
             """).params(c.applied(), id, c.applied()).update();
-            // 보낸 행이 이미 정리됐으면 최초 변경 때 함께 보관한 원본으로만 복구한다.
-            jdbc.sql("""
-                INSERT INTO outbox_event(event_id,event_type,schema_version,topic,message_key,tenant_id,
-                    payload,occurred_at,status,attempt_count,next_attempt_at)
-                SELECT (pending_work->>'eventId')::uuid,'EV-ACC-07',1,pending_work->>'topic',tenant_id,tenant_id,
-                    pending_work->'payload',(pending_work->>'changedAt')::timestamptz,'PENDING',0,clock_timestamp()
-                FROM tenant_followup WHERE tenant_id=? AND NOT is_ready_confirmed AND ended_at IS NULL AND applied_no=?
-                  AND pending_work->>'eventId' IS NOT NULL AND pending_work->>'topic' IS NOT NULL
-                  AND pending_work->'payload'->>'tenantId'=tenant_id
-                  AND pending_work->'payload'->>'accountId'=pending_work->>'masterAccountId'
-                ON CONFLICT(event_id) DO NOTHING
-                """).params(id, c.applied()).update();
-            // 이전 판의 대기 기록에는 최초 변경 시각과 MASTER만 있다. 일치하는 원본 한 건만 다시 연다.
-            jdbc.sql("""
-            SELECT o.event_id FROM tenant_followup f JOIN outbox_event o ON o.tenant_id=f.tenant_id
-            WHERE f.tenant_id=? AND NOT f.is_ready_confirmed AND f.ended_at IS NULL AND f.applied_no=?
-              AND o.event_type='EV-ACC-07' AND o.message_key=f.tenant_id
-              AND o.payload->>'accountId'=f.pending_work->>'masterAccountId'
-              AND o.payload->>'tenantId'=f.tenant_id
-              AND CASE WHEN f.pending_work->>'eventId' IS NOT NULL
-                  THEN o.event_id=(f.pending_work->>'eventId')::uuid
-                  ELSE o.occurred_at=(f.pending_work->>'changedAt')::timestamptz END
-            """).params(id, c.applied()).query(UUID.class).optional().ifPresent(outbox::resend);
+            notices.registered(id, c.applied());
             return;
         }
         jdbc.sql("""

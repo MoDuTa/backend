@@ -402,6 +402,31 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
     }
 
     @Test
+    @DisplayName("F-ACC-23 E2 계정 중지 뒤 종료 마감만 남으면 수동 재처리로 통지와 감사를 반복하지 않고 닫는다")
+    void finishClosingAfterLastAccount() {
+        staff("DRIVER", "001", "기사");
+        handler.handle(event(change("ENDED", 5, 5)));
+        jdbc.sql("""
+                UPDATE tenant_followup SET pending_work='{"closing":true,"alerted":true,"attempts":10,"manualRevision":1}'::jsonb
+                WHERE tenant_id='001'
+                """).update();
+        reconcile.execute(true);
+        assertThat(value("SELECT pending_work->>'closing' FROM tenant_followup"))
+                .isEqualTo("true");
+        jdbc.sql("""
+                UPDATE tenant_followup SET pending_work=pending_work||'{"manualRetryNo":5,"manualRevision":2}'::jsonb
+                WHERE tenant_id='001'
+                """).update();
+        reconcile.execute(false);
+        assertThat(value("SELECT (pending_work IS NULL)::text FROM tenant_followup"))
+                .isEqualTo("true");
+        assertThat(events("EV-ACC-02")).isOne();
+        assertThat(events("EV-ACC-05")).isOne();
+        assertThat(events("EV-ACC-06")).isOne();
+        assertThat(events("EV-COM-01")).isZero();
+    }
+
+    @Test
     @DisplayName("F-ACC-07 A1 F-ACC-23 준비 대기 중 재발급으로 최초 통지와 복구 횟수를 덮지 않는다")
     void reissuedMaster(
             @Autowired ReissueStaffPassword reissue, @Autowired LoginAdmin admin, @Autowired ChangePassword passwords) {
@@ -410,29 +435,7 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
         jdbc.sql("UPDATE tenant_followup SET is_ready_confirmed=false").update();
         String pending = null;
         for (int i = 0; i < 2; i++) {
-            var issued = reissue.execute(
-                    central,
-                    ReissueStaffPassword.Scope.CENTRAL,
-                    master.id(),
-                    new ReissueStaffPassword.Command(id(), "REISSUE", null, "비밀번호 분실로 재발급"));
-            var login = admin.execute(LoginAdminCommand.builder()
-                    .loginId(issued.loginId())
-                    .password(issued.temporaryPassword())
-                    .build());
-            var user = jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
-                    .param(master.id())
-                    .query((r, n) -> new CurrentUser(
-                            master.id(),
-                            UserRole.TENANT_MASTER,
-                            new TenantId("001"),
-                            r.getString(1),
-                            r.getLong(2),
-                            login.getSessionType(),
-                            null,
-                            null))
-                    .single();
-            passwords.execute(
-                    user, new ChangePassword.Command(issued.temporaryPassword(), "Next!2x" + UUID.randomUUID()));
+            changeAfterReissue(central, master, reissue, admin, passwords);
             if (i == 0) {
                 reconcile.execute(false);
                 pending = value("SELECT pending_work::text FROM tenant_followup");
@@ -440,6 +443,130 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
         }
         assertThat(events("EV-ACC-07")).isOne();
         assertThat(value("SELECT pending_work::text FROM tenant_followup")).isEqualTo(pending);
+    }
+
+    private void changeAfterReissue(
+            StaffActor central,
+            StaffActor master,
+            ReissueStaffPassword reissue,
+            LoginAdmin admin,
+            ChangePassword passwords) {
+        changeTemporaryPassword(master, reissueMaster(central, master, reissue), admin, passwords);
+    }
+
+    private ReissueStaffPassword.Result reissueMaster(
+            StaffActor central, StaffActor master, ReissueStaffPassword reissue) {
+        return reissue.execute(
+                central,
+                ReissueStaffPassword.Scope.CENTRAL,
+                master.id(),
+                new ReissueStaffPassword.Command(id(), "REISSUE", null, "비밀번호 분실로 재발급"));
+    }
+
+    private void changeTemporaryPassword(
+            StaffActor master, ReissueStaffPassword.Result issued, LoginAdmin admin, ChangePassword passwords) {
+        var login = admin.execute(LoginAdminCommand.builder()
+                .loginId(issued.loginId())
+                .password(issued.temporaryPassword())
+                .build());
+        var user = jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
+                .param(master.id())
+                .query((r, n) -> new CurrentUser(
+                        master.id(),
+                        UserRole.TENANT_MASTER,
+                        new TenantId("001"),
+                        r.getString(1),
+                        r.getLong(2),
+                        login.getSessionType(),
+                        null,
+                        null))
+                .single();
+        passwords.execute(user, new ChangePassword.Command(issued.temporaryPassword(), "Next!2x" + UUID.randomUUID()));
+    }
+
+    @Test
+    @DisplayName("F-ACC-07 A1 F-ACC-23 E3 구버전 원본이 지워지면 동일 MASTER 재변경과 등록 대기 확인 뒤 한 번만 복구한다")
+    void recoverDeletedLegacyNotice(
+            @Autowired ReissueStaffPassword reissue, @Autowired LoginAdmin admin, @Autowired ChangePassword passwords)
+            throws Exception {
+        var central = staff("CENTRAL_MASTER", null, "중앙");
+        var master = staff("TENANT_MASTER", "001", "담당자");
+        jdbc.sql("UPDATE tenant_followup SET is_ready_confirmed=false").update();
+        changeAfterReissue(central, master, reissue, admin, passwords);
+        var original = value("SELECT event_id::text FROM outbox_event WHERE event_type='EV-ACC-07'");
+        jdbc.sql("""
+            UPDATE tenant_followup SET pending_work=jsonb_build_object(
+                'masterAccountId',pending_work->>'masterAccountId','changedAt',pending_work->>'changedAt','attempts',10)
+            WHERE tenant_id='001'
+            """).update();
+        jdbc.sql("DELETE FROM outbox_event WHERE event_type='EV-ACC-07'").update();
+        doReturn(ApiResponse.of(change("REGISTERED", 1, 1))).when(tenant).latest("001");
+        reconcile.execute(true);
+        assertThat(events("EV-ACC-07")).isZero();
+
+        var reissued = reissueMaster(central, master, reissue);
+        reconcile.execute(true);
+        assertThat(events("EV-ACC-07")).isZero();
+        changeTemporaryPassword(master, reissued, admin, passwords);
+        assertThat(events("EV-ACC-07")).isZero();
+        var reconfirmed = value("SELECT pending_work->>'reconfirmedAt' FROM tenant_followup");
+        doThrow(new org.springframework.web.client.RestClientException("unavailable"))
+                .doReturn(ApiResponse.of(change("REGISTERED", 1, 1)))
+                .when(tenant)
+                .latest("001");
+        reconcile.execute(true);
+        assertThat(events("EV-ACC-07")).isZero();
+        assertThat(value("SELECT is_ready_confirmed::text FROM tenant_followup"))
+                .isEqualTo("false");
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> reconcile.execute(true));
+            var second = pool.submit(() -> reconcile.execute(true));
+            first.get(20, TimeUnit.SECONDS);
+            second.get(20, TimeUnit.SECONDS);
+        }
+        assertThat(events("EV-ACC-07")).isOne();
+        var replacement = value("SELECT event_id::text FROM outbox_event WHERE event_type='EV-ACC-07'");
+        assertThat(replacement).isNotEqualTo(original);
+        assertThat(jdbc.sql("""
+            SELECT (payload->>'changedAt')::timestamptz=?::timestamptz AND occurred_at=?::timestamptz
+            FROM outbox_event WHERE event_type='EV-ACC-07'
+            """)
+                        .params(reconfirmed, reconfirmed)
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+        var payload = value("SELECT payload::text FROM outbox_event WHERE event_type='EV-ACC-07'");
+        assertThat(payload).contains(master.id(), "001");
+        assertThat(value("SELECT pending_work->>'attempts' FROM tenant_followup"))
+                .isEqualTo("10");
+        jdbc.sql("DELETE FROM outbox_event WHERE event_type='EV-ACC-07'").update();
+        reconcile.execute(true);
+        assertThat(value("SELECT event_id::text FROM outbox_event WHERE event_type='EV-ACC-07'"))
+                .isEqualTo(replacement);
+        assertThat(value("SELECT payload::text FROM outbox_event WHERE event_type='EV-ACC-07'"))
+                .isEqualTo(payload);
+        doReturn(ApiResponse.of(change("READY", 2, 2))).when(tenant).latest("001");
+        reconcile.execute(true);
+        assertThat(value("SELECT (is_ready_confirmed AND pending_work IS NULL)::text FROM tenant_followup"))
+                .isEqualTo("true");
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 E3 다른 MASTER의 구버전 대기 건은 재발급 뒤에도 새 통지를 만들지 않는다")
+    void differentLegacyMaster(
+            @Autowired ReissueStaffPassword reissue, @Autowired LoginAdmin admin, @Autowired ChangePassword passwords) {
+        var central = staff("CENTRAL_MASTER", null, "중앙");
+        var master = staff("TENANT_MASTER", "001", "담당자");
+        jdbc.sql("""
+            UPDATE tenant_followup SET is_ready_confirmed=false,
+                pending_work=jsonb_build_object('masterAccountId',?::text,'changedAt',now())
+            """).param(id()).update();
+        changeAfterReissue(central, master, reissue, admin, passwords);
+        doReturn(ApiResponse.of(change("REGISTERED", 1, 1))).when(tenant).latest("001");
+        reconcile.execute(true);
+        assertThat(events("EV-ACC-07")).isZero();
+        assertThat(value("SELECT is_ready_confirmed::text FROM tenant_followup"))
+                .isEqualTo("false");
     }
 
     @Test
@@ -654,6 +781,19 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
         reconcile.execute(daily);
         assertThat(value("SELECT event_id||':'||status FROM outbox_event")).isEqualTo(original + ":PENDING");
         assertThat(value("SELECT payload::text FROM outbox_event")).isEqualTo(payload);
+        if (legacy) {
+            // 구버전의 원본이 한 번이라도 확인됐다면 이후 정리되어도 동일한 봉투로 재전송한다.
+            jdbc.sql("DELETE FROM outbox_event WHERE event_id=?")
+                    .param(original)
+                    .update();
+            doReturn(ApiResponse.of(change("REGISTERED", 1, 1)))
+                    .doReturn(ApiResponse.of(change("READY", 2, 2)))
+                    .when(tenant)
+                    .latest("001");
+            reconcile.execute(daily);
+            assertThat(value("SELECT event_id||':'||status FROM outbox_event")).isEqualTo(original + ":PENDING");
+            assertThat(value("SELECT payload::text FROM outbox_event")).isEqualTo(payload);
+        }
         reconcile.execute(daily);
         assertThat(value("SELECT (is_ready_confirmed AND pending_work IS NULL)::text FROM tenant_followup"))
                 .isEqualTo("true");
