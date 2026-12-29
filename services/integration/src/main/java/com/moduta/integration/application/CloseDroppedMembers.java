@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+/** F-ITG-11 누락 회원 종료 */
 @Service
 @RequiredArgsConstructor
 public class CloseDroppedMembers {
@@ -31,7 +32,7 @@ public class CloseDroppedMembers {
 
     public void execute(String migration) {
         var dropped = db.sql("""
- select m.member_id,m.origin_id,coalesce(q.request_id,''),b.legacy_org_id,o.source_system_id,o.legacy_member_id,coalesce(o.issue_seq,''),t.normalized_data->'values'->>'closeReason',coalesce(original.migration_id,'')
+ select m.member_id,m.origin_id,coalesce(q.request_id,''),b.legacy_org_id,o.source_system_id,o.legacy_member_id,coalesce(o.issue_seq,''),case when t.normalized_data->'values'->>'closeReason'='REVOKED' and exists(select from migration prev join tenant_state s on s.singleton_id=1 where prev.migration_id=b.previous_id and prev.phase='FINAL' and s.service_opened_at<=now()) then 'POST_OPEN_REVOKED' else t.normalized_data->'values'->>'closeReason' end,coalesce(original.migration_id,'')
  from migration b join migration_file f on f.migration_id=b.migration_id and f.kind='DROPPED' join temporary_record t on t.file_id=f.file_id
  join migration_member m on m.migration_id=b.previous_id join member_origin o on o.origin_id=m.origin_id
  left join lateral (select request_id,member_id from transfer_request where origin_id=m.origin_id and purpose='ACCOUNT' and first_sent_at is not null order by (status='STORED') desc, first_sent_at desc,request_id limit 1) q on true
@@ -79,6 +80,10 @@ public class CloseDroppedMembers {
  """)
                     .params(numbers.nextUuid().toString(), d.member, d.origin, d.request, hash, d.reason)
                     .update();
+            db.sql(
+                            "update transfer_request set status='PROCESSING',reason_code=null,responded_at=null,attempt_no=attempt_no+1 where origin_id=? and purpose='MEMBER_CLOSE' and request_hash=? and status='HELD' and reason_code='ITG_ACCOUNT_DEFERRED'")
+                    .params(d.origin, hash)
+                    .update();
             var active = db.sql(
                             "select request_id from transfer_request where origin_id=? and purpose='MEMBER_CLOSE' and request_hash=? and status='PROCESSING'")
                     .params(d.origin, hash)
@@ -123,6 +128,6 @@ public class CloseDroppedMembers {
     }
 
     private void end(Drop d) {
-        EndMemberRecords.end(db, d.origin, "MEMBER_CLOSED");
+        EndMemberRecords.end(db, d.origin, d.reason.equals("POST_OPEN_REVOKED") ? "WITHDRAWN" : "MEMBER_CLOSED");
     }
 }

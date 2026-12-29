@@ -8,10 +8,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 
+/** F-ITG-09 계정 연결과 보류 변경 통지 반영. */
+@lombok.extern.slf4j.Slf4j
 @Service
 @RequiredArgsConstructor
 public class AccountLink {
     private final JdbcClient db;
+    private final com.moduta.common.core.number.BusinessNumbers numbers;
 
     @Transactional
     public void execute(String type, JsonNode data) {
@@ -20,6 +23,19 @@ public class AccountLink {
         Set<String> ids = new TreeSet<>();
         for (var value : data.path("accountRequestIds")) ids.add(value.asString());
         for (var id : ids) {
+            if (type.startsWith("EV-ACC-")) {
+                var state = db.sql(
+                                "select status from transfer_request where request_id=? and purpose='ACCOUNT' for update")
+                        .param(id)
+                        .query(String.class)
+                        .optional();
+                if (state.isEmpty()) {
+                    mismatch(id, type);
+                    continue;
+                }
+                if (Set.of("UNKNOWN", "PROCESSING", "RETRY").contains(state.get()))
+                    throw new IllegalStateException("계정 등록 결과 확정 후 통지 재처리");
+            }
             if (type.equals("EV-ACC-13")) {
                 String reason = data.path("holdReason").asString("");
                 if (!Set.of("NAME_MISMATCH", "BIRTH_DATE_MISMATCH", "PHONE_INVALID")
@@ -72,9 +88,16 @@ public class AccountLink {
                             completed)
                     .query(String.class)
                     .optional();
-            if (origin.isEmpty()) continue;
+            if (origin.isEmpty()) {
+                if (!db.sql(
+                                "select exists(select from transfer_request q join member_origin o using(origin_id) where q.request_id=? and o.user_id=? and o.is_first_login_pending=false)")
+                        .params(id, user)
+                        .query(Boolean.class)
+                        .single()) mismatch(id, type);
+                continue;
+            }
             db.sql(
-                            "update transfer_request set status='STORED',account_result='LINKED',result_ref=?,reason_code=null,finalized_at=coalesce(finalized_at,clock_timestamp()) where request_id=?")
+                            "update transfer_request set status='STORED',account_result=case when account_result='CREATED' then 'CREATED' else 'LINKED' end,result_ref=?,reason_code=null,finalized_at=coalesce(finalized_at,clock_timestamp()) where request_id=?")
                     .params(user, id)
                     .update();
             db.sql(
@@ -82,5 +105,13 @@ public class AccountLink {
                     .param(origin.get())
                     .update();
         }
+    }
+
+    private void mismatch(String request, String type) {
+        if (request.isBlank() || request.length() > 40) throw new IllegalArgumentException("계정 요청 번호");
+        db.sql(
+                        "insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,action_status,required_evidence,is_correction,opened_at) values(?,'REQUEST',?,?,?,'ITG_FIRST_LOGIN_MISMATCH','NEEDED','SERVICE_RECORD',false,now()) on conflict do nothing")
+                .params(numbers.nextUuid().toString(), request, type, request)
+                .update();
     }
 }

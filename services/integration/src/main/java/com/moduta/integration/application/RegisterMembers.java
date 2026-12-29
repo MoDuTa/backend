@@ -171,7 +171,11 @@ public class RegisterMembers {
                     .query((r, i) -> List.of(r.getString(1), r.getString(2), r.getString(3), r.getString(4)))
                     .optional();
             if (old.isPresent() && !old.get().get(3).equals(row.member)) {
-                if (old.get().get(2).equals("STORED"))
+                int inherited = db.sql(
+                                "update migration_member n set status='HELD',hold_reason=p.hold_reason from migration_member p where p.member_id=? and p.origin_id=n.origin_id and p.status='HELD' and n.member_id=?")
+                        .params(old.get().get(3), row.member)
+                        .update();
+                if (inherited == 0 && old.get().get(2).equals("STORED"))
                     db.sql("update migration_member set status='KEEPING' where member_id=?")
                             .param(row.member)
                             .update();
@@ -211,7 +215,22 @@ public class RegisterMembers {
             var body = head.deepCopy();
             body.set(
                     "members", json.valueToTree(list.stream().map(Request::body).toList()));
-            batches.add(new Batch(k, body, list));
+            String sending = k;
+            if (db.sql("select count(*) from transfer_request where batch_key=? and purpose='ACCOUNT'")
+                            .param(k)
+                            .query(Integer.class)
+                            .single()
+                    != list.size()) {
+                sending = id();
+                require(db.sql(
+                                        "update transfer_request set batch_key=:next where batch_key=:old and request_id in (:ids) and status='PROCESSING'")
+                                .param("old", k)
+                                .param("next", sending)
+                                .param("ids", list.stream().map(Request::id).toList())
+                                .update()
+                        == list.size());
+            }
+            batches.add(new Batch(sending, body, list));
         });
         return batches;
     }
@@ -224,6 +243,26 @@ public class RegisterMembers {
             var answer = Objects.requireNonNull(answers.get(req.id));
             require(owner(answer).equals(req.row.owner));
             String result = answer.path("result").asString("");
+            if (result.equals("CLOSED")) {
+                String reason = answer.path("reason").asString("");
+                if (answer.hasNonNull("userId")
+                        || !Set.of("ORG_EXCLUDED", "MIGRATION_CLOSED", "WITHDRAWN")
+                                .contains(reason)) continue;
+                if (db.sql(
+                                        "select exists(select from member_origin where origin_id=? and terminated_at is null and is_first_login_pending is not false for update)")
+                                .param(req.row.origin)
+                                .query(Boolean.class)
+                                .single()
+                        && db.sql(
+                                                "update transfer_request set status='ENDED',reason_code='ITG_RECOVERY_STOPPED',responded_at=clock_timestamp(),finalized_at=clock_timestamp() where request_id=? and batch_key=? and status='PROCESSING'")
+                                        .params(req.id, batch.key)
+                                        .update()
+                                == 1) {
+                    EndMemberRecords.end(
+                            db, req.row.origin, reason.equals("WITHDRAWN") ? "WITHDRAWN" : "MEMBER_CLOSED");
+                }
+                continue;
+            }
             boolean success = Set.of("WAITING", "CREATED", "LINKED").contains(result);
             boolean held = result.equals("HELD");
             require(success || held || result.equals("REJECTED"));
@@ -234,6 +273,7 @@ public class RegisterMembers {
                 require(!user.isBlank() && answer.path("isFirstLoginPending").isBoolean());
             else require(user.isEmpty());
             String reason = switch (answer.path("reason").asString("")) {
+                case "WITHDRAWING", "SOURCE_UNAVAILABLE" -> "ITG_ACCOUNT_DEFERRED";
                 case "PASS_REQUIRED",
                         "PHONE_INVALID",
                         "NAME_MISMATCH",

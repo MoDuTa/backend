@@ -80,7 +80,7 @@ class RegisterMembersTest {
     }
 
     @Test
-    @DisplayName("가입 대기와 PASS 보류는 번호 없이 저장하고 최초 연결 통지가 와야 번호를 채운다")
+    @DisplayName("F-ITG-09 가입 대기와 PASS 보류는 번호 없이 저장하고 최초 연결 통지가 와야 번호를 채운다")
     void pass() {
         when(client.members(anyString(), any())).thenAnswer(i -> reply(i.getArgument(1), "HELD"));
         service.execute("roster", "서울");
@@ -106,7 +106,7 @@ class RegisterMembersTest {
     }
 
     @Test
-    @DisplayName("응답 유실 시 같은 묶음 키로 재전송하며 가입 대기 요청 번호로 종료한다")
+    @DisplayName("F-ITG-09 응답 유실 시 같은 묶음 키로 재전송하며 가입 대기 요청 번호로 종료한다")
     void waiting() {
         when(client.members(anyString(), any()))
                 .thenThrow(new IllegalStateException("응답 유실"))
@@ -157,7 +157,7 @@ class RegisterMembersTest {
     }
 
     @Test
-    @DisplayName("기관 사전 검사 불일치 회원은 등록 요청에서 제외한다")
+    @DisplayName("F-ITG-09 기관 사전 검사 불일치 회원은 등록 요청에서 제외한다")
     void duplicate() {
         when(client.check(any()))
                 .thenReturn(
@@ -187,7 +187,7 @@ class RegisterMembersTest {
     }
 
     @Test
-    @DisplayName("응답 전 통지는 새 키로 대조하고 늦은 가입 대기와 연결 통지는 보류를 되돌리지 않는다")
+    @DisplayName("F-ITG-09 응답 전 통지는 새 키로 대조하고 늦은 가입 대기와 연결 통지는 보류를 되돌리지 않는다")
     void earlyMismatch() {
         var keys = new java.util.HashSet<String>();
         when(client.members(anyString(), any())).thenAnswer(i -> {
@@ -219,7 +219,7 @@ class RegisterMembersTest {
     }
 
     @Test
-    @DisplayName("가입 대기 통지 유실은 최초 번호를 대조하고 같은 회원만 한 번 보류한다")
+    @DisplayName("F-ITG-09 가입 대기 통지 유실은 최초 번호를 대조하고 같은 회원만 한 번 보류한다")
     void missedMismatch() {
         when(client.members(anyString(), any()))
                 .thenAnswer(i -> reply(i.getArgument(1), "WAITING"))
@@ -241,7 +241,7 @@ class RegisterMembersTest {
     com.moduta.integration.infra.AccountLinkListener listener;
 
     @Test
-    @DisplayName("보류 통지는 지역과 키를 확인하고 같은 통지를 중복 반영하지 않는다")
+    @DisplayName("F-ITG-09 보류 통지는 지역과 키를 확인하고 같은 통지를 중복 반영하지 않는다")
     void tenantAndKey() {
         when(client.members(anyString(), any())).thenAnswer(i -> reply(i.getArgument(1), "WAITING"));
         service.execute("roster", "서울");
@@ -269,6 +269,65 @@ class RegisterMembersTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("ITG_BIRTH_DATE_MISMATCH");
+        verify(client).members(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 EV-ACC-13 보류 해제 후 이전 통지 무시")
+    void holdOrder() {
+        when(client.members(anyString(), any())).thenAnswer(i -> reply(i.getArgument(1), "WAITING"));
+        service.execute("roster", "서울");
+        db.sql("update member_origin set user_id='user'").update();
+        var data = json.createObjectNode().put("userId", "user").put("holdReason", "NAME_MISMATCH");
+        data.putArray("accountRequestIds")
+                .add(db.sql("select request_id from transfer_request")
+                        .query(String.class)
+                        .single());
+        link.execute("EV-ACC-13", data.put("changeType", "HELD").put("changedAt", "2026-12-01T00:00:00Z"));
+        assertThat(db.sql("select status from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("HELD");
+        link.execute("EV-ACC-13", data.put("changeType", "RELEASED").put("changedAt", "2026-12-02T00:00:00Z"));
+        link.execute("EV-ACC-13", data.put("changeType", "HELD").put("changedAt", "2026-12-01T00:00:00Z"));
+        assertThat(db.sql("select hold_reason from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ITG_ACCOUNT_DEFERRED");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WITHDRAWING", "SOURCE_UNAVAILABLE", "MIGRATION_CLOSED"})
+    @DisplayName("F-ITG-09 일시 보류와 종료 판정")
+    void deferred(String reason) {
+        boolean closed = reason.equals("MIGRATION_CLOSED");
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            var result = reply(i.getArgument(1), closed ? "CLOSED" : "HELD");
+            ((tools.jackson.databind.node.ObjectNode)
+                            result.path("data").path("members").path(0))
+                    .put("reason", reason);
+            return result;
+        });
+        service.execute("roster", "서울");
+        assertThat(db.sql("select coalesce(hold_reason,status) from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(closed ? "ENDED" : "ITG_ACCOUNT_DEFERRED");
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 응답 전 도착한 회원 연결 통지는 처리 완료로 기록하지 않는다")
+    void earlyLink() {
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(1);
+            String id = body.path("members").path(0).path("accountRequestId").asString();
+            var event = json.createObjectNode().put("userId", "late").put("completedAt", "2026-12-01T00:00:00Z");
+            event.putArray("accountRequestIds").add(id);
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    IllegalStateException.class, () -> link.execute("EV-ACC-12", event));
+            return reply(body, "WAITING");
+        });
+        service.execute("roster", "서울");
         verify(client).members(anyString(), any());
     }
 }

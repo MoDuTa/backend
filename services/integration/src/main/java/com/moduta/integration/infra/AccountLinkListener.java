@@ -8,6 +8,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
+/** F-ITG-09 회원 연결 통지 수신 */
 @Component
 @RequiredArgsConstructor
 public class AccountLinkListener {
