@@ -365,9 +365,11 @@ ALTER TABLE ride_report_history
 
 -- 04  색인
 
-CREATE INDEX ix_release_user ON slot_release (user_id, released_at DESC);  -- 이용자의 해제 이력
+CREATE INDEX ix_release_user ON slot_release (user_id, released_at DESC);  -- 이용자의 해제 이력. 탈퇴 확정 때 삭제
 CREATE INDEX ix_feestate_user ON rental_fee_state (user_id)
     WHERE is_blocking;  -- 이용자에게 막는 요금이 있는지 확인. 대여 가능 조회, 자리 잡기, 탈퇴 잠금
+CREATE INDEX ix_feestate_unlink ON rental_fee_state (user_id)
+    WHERE user_id IS NOT NULL;  -- 탈퇴 확정 때 그 회원의 행에서 회원 번호를 지움
 CREATE INDEX ix_wlock_confirmed ON withdrawal_lock (user_id)
     WHERE status = 'CONFIRMED';  -- 탈퇴가 확정된 회원인지 확인. 그 뒤의 이관 대여 저장을 넣지 않음
 CREATE INDEX ix_ride_user ON ride_history (user_id, started_at DESC)
