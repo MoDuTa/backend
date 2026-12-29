@@ -1,0 +1,4 @@
+moduta:
+  statistics:
+    # 로컬 개발용 고정 32바이트 Base64 솔트. 배포 환경은 Vault(moduta/demo/statistics.central)의 환경변수로 주입한다.
+    anon-key-salt: "${MODUTA_STATISTICS_ANON_KEY_SALT:bW9kdXRhLWxvY2FsLXN0YXRpc3RpY3MtYW5vbi1rZXk=}"
