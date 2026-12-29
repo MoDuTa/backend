@@ -1511,6 +1511,7 @@ CREATE INDEX ix_sigrep_user ON signature_mismatch_report (user_id, reported_at);
 CREATE INDEX ix_report_open ON user_report (reported_at)
     WHERE status = 'RECEIVED';  -- 처리 전 신고 목록과 정리 전 남은 수
 CREATE INDEX ix_report_user ON user_report (user_id);  -- 탈퇴 확정 때 그 회원의 신고에서 회원 번호 지우기(D-RNT-35)
+CREATE INDEX ix_report_target ON user_report (target_id);  -- 대여 한 건의 신고와 처리 결과
 CREATE INDEX ix_report_user_release ON user_report (user_id, reported_at)
     WHERE is_slot_released;  -- 24시간 3회 제한 집계
 CREATE INDEX ix_extreq_bike ON external_request (bike_no, processed_at DESC);  -- 자전거의 현장 작업 이력

@@ -130,6 +130,7 @@ CREATE TABLE ride_history (
     rent_station_name                   text,
     return_station_name                 text,
     end_reason                          varchar(30),
+    is_late_return                      boolean,
     fee_revision                        integer,
     fee_amount                          integer,
     legacy_fee_unit                     varchar(10),
@@ -154,6 +155,7 @@ COMMENT ON COLUMN ride_history.return_station_id IS '반납 대여소 [F-RNT-11�
 COMMENT ON COLUMN ride_history.rent_station_name IS '철거 전 보존 때 받은 대여 대여소 이름. station 원본과 같이 길이 제한 없이 원문 그대로 둠(D-RNT-167). 철거 뒤에는 station에 물을 수 없음 [F-RNT-34]';
 COMMENT ON COLUMN ride_history.return_station_name IS '철거 전 보존 때 받은 반납 대여소 이름. 원문 그대로(D-RNT-167) [F-RNT-34]';
 COMMENT ON COLUMN ride_history.end_reason IS '종료 사유. 최신 차수의 값 [F-RNT-11·34]';
+COMMENT ON COLUMN ride_history.is_late_return IS '철거 전 보존 때 받은 늦은 반납 표시. 보존 전의 행과 이관 대여는 NULL(D-RNT-214) [F-RNT-12·34]';
 COMMENT ON COLUMN ride_history.fee_revision IS '반영한 확정 차수. 요금 미확정이면 NULL [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.fee_amount IS '확정 요금(원). 이관 대여는 기존 서비스의 요금 [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.legacy_fee_unit IS '이관 대여의 기존 요금 단위. 지역 rental이 KRW만 받아 저장한 값을 그대로 옮김(D-RNT-166). 화면에는 구분 없이 보여 줌(D-RNT-129) [F-RNT-11·34]';
