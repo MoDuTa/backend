@@ -31,6 +31,11 @@ erDiagram
     }
     account ||..o{ staff_contact : "담당자"
     account |o..o{ staff_contact : "관할"
+    security_ticket {
+        varchar ticket_hash PK
+        varchar account_id FK
+    }
+    account |o..o{ security_ticket : "보안 변경 재인증"
     social_ticket {
         varchar ticket_hash PK
         varchar account_id FK
@@ -229,6 +234,7 @@ erDiagram
 | account | citizen_profile | 0..1 | 1 | 식별 | `account_id,role_code` → `account_id,role_code` | 시민 |
 | account | staff_contact | 0..N | 1 | 비식별 | `account_id,role_code` → `account_id,role_code` | 담당자 |
 | account | staff_contact | 0..N | 0..1 | 비식별 | `tenant_id,account_id` → `tenant_id,account_id` | 관할 |
+| account | security_ticket | 0..N | 0..1 | 비식별 | `account_id` → `account_id` | 재인증 본인 |
 | account | social_ticket | 0..N | 0..1 | 비식별 | `account_id` → `account_id` | 연결·해제·탈퇴 재인증 본인 |
 | citizen_profile | social_link | 0..N | 1 | 비식별 | `account_id` → `account_id` | 소셜 |
 | account | staff_request | 0..N | 0..1 | 비식별 | `target_id` → `account_id` | 처리대상 |
@@ -273,6 +279,7 @@ erDiagram
 | `phone_key_epoch` | 전화번호 검색 키의 현재 버전 | 개인정보 보호 정보 | central_account | 전국 1건 |
 | `citizen_profile` | 파기할 시민 식별 정보 | 시민계정 | central_account | 탈퇴 전 회원 수 |
 | `staff_contact` | 현직 및 교체된 담당자 한 명 | 관리자계정·배송기사계정 | central_account | 교체 수와 현직 수 |
+| `security_ticket` | 보안 변경 인가와 증표 | 시민 재인증 | central_account | 최근 10분 발급과 만료 정리 대기 건수 |
 | `social_ticket` | 일회용 인가와 증표, 해제 기록 | 소셜 인가와 증표 | central_account | 최근 5분 발급·해제 건수와 만료 정리 대기 건수 |
 | `social_link` | 제공자별 로그인 수단 | 시민계정 | central_account | 실제 연결 건수 |
 | `staff_request` | 최초 입력 대조 및 확정 결과 | 발급요청·변경요청 | central_account | 발급·변경 요청 수 |
@@ -337,9 +344,9 @@ erDiagram
 | [F-ACC-29](Account_기능명세서.md#f-acc-29--이관-회원-일괄-등록) | 이관 회원 일괄 등록 | account, citizen_profile, migration_check, migration_source, migration_match, migration_receipt, migration_request, migration_guidance, migration_agency, migration_scope, guidance_member, phone_key_epoch, first_login_application, signup_proof, phone_challenge |
 | [F-ACC-30](Account_기능명세서.md#f-acc-30--이관-회원-첫-로그인) | 이관 회원 첫 로그인 | account, citizen_profile, phone_challenge, recovery_code, signup_proof, migration_check, migration_source, migration_request, audit_receipt, session_sync, first_login_application, phone_key_epoch, migration_match |
 | [F-ACC-31](Account_기능명세서.md#f-acc-31--수동-확인-건-조회배정) | 수동 확인 건 조회·배정 | account, withdrawal_request, driver_stop_request, manual_check, audit_receipt |
-| F-ACC-32 | 전화번호 변경 | citizen_profile, phone_challenge, signup_proof, login_session, migration_request, audit_receipt, phone_key_epoch, account, migration_source, migration_match, first_login_application, session_sync |
-| F-ACC-33 | 계정 복구 | citizen_profile, recovery_code, phone_challenge, social_link, login_session, audit_receipt, phone_key_epoch, account, migration_source, migration_request, migration_match, first_login_application, session_sync |
-| F-ACC-34 | 복구 코드 재발급 | recovery_code, audit_receipt |
+| F-ACC-32 | 전화번호 변경 | security_ticket, social_link, citizen_profile, phone_challenge, signup_proof, login_session, migration_request, audit_receipt, phone_key_epoch, account, migration_source, migration_match, first_login_application, session_sync |
+| F-ACC-33 | 계정 복구 | security_ticket, citizen_profile, recovery_code, phone_challenge, social_link, login_session, audit_receipt, phone_key_epoch, account, migration_source, migration_request, migration_match, first_login_application, session_sync |
+| F-ACC-34 | 복구 코드 재발급 | account, login_session, social_link, security_ticket, recovery_code, audit_receipt, outbox_event, idempotency_key |
 | F-ACC-36 | 시민 아이디 찾기 | account, citizen_profile, social_link, phone_challenge, audit_receipt, phone_key_epoch, migration_request, migration_match |
 
 ## 3. 테이블 정의
@@ -1699,6 +1706,31 @@ F-ACC-02 시민 소셜 로그인, F-ACC-27 시민 소셜 계정 연결 · D-ACC-
 - `ck_social_ticket_binding`은 LOGIN에 본인·연결 정보가 없고 LINK에는 회원·세션만, WITHDRAWAL·PROOF에는 회원·세션과 연결 대조값·시각이 모두 있도록 한다. UNLINK는 회원과 대조값만 남긴다.
 - 만료 정리 `ix_social_ticket_expiry`(expires_at), 본인 인가 취소 `ix_social_ticket_owner`(account_id, provider), 해제 이후 요청인지 확인하는 `ix_social_ticket_unlink`(provider, subject_key, created_at)를 둔다.
 
+### 3.34 security_ticket
+
+F-ACC-32 시민 전화번호 변경, F-ACC-33 시민 계정 복구, F-ACC-34 복구 코드 재발급. 인가 코드·상태값·증표 원문은 저장하지 않는다.
+
+| 컬럼 | 타입 | NULL | 기본값 | 뜻 | 기능 |
+|---|---|---|---|---|---|
+| `ticket_hash` PK | varchar(64) | N | 없음 | 인가 번호 또는 증표 검증값 | 32·33·34 |
+| `stage` | varchar(16) | N | 없음 | AUTH 인가, SOCIAL 소셜 증표, REAUTH 본인 증표 | 32·33·34 |
+| `purpose` | varchar(16) | N | 없음 | CHANGE·RECOVERY·REISSUE | 32·33·34 |
+| `flow_id` | varchar(40) | Y | 없음 | 소셜 재인증 절차 식별값 | 32·33·34 |
+| `provider` | varchar(32) | Y | 없음 | KAKAO 또는 NAVER | 32·33·34 |
+| `authorization_hash` | varchar(64) | Y | 없음 | 상태값과 복귀 주소를 포함한 인가 URL 대조값 | 32·33·34 |
+| `account_id` FK | varchar(40) | Y | 없음 | 증표를 발급받은 시민 | 32·33·34 |
+| `credential_version` | bigint | Y | 없음 | 증표 발급 당시 자격 버전 | 32·33·34 |
+| `session_id` | varchar(40) | Y | 없음 | 본인 재인증 일반 세션 | 32·33·34 |
+| `subject_key` | varchar(64) | Y | 없음 | 기존 소셜 연결 식별자 대조값 | 32·33·34 |
+| `linked_at` | timestamptz | Y | 없음 | 기존 소셜 연결 생성 시각 | 32·33·34 |
+| `expires_at` | timestamptz | N | 없음 | 인가 5분, 증표 10분 만료 시각 | 32·33·34 |
+| `created_at` | timestamptz | N | clock_timestamp() | 인가 시작 또는 증표 발급 시각 | 32·33·34 |
+| `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 32·33·34 |
+
+- `pk_security_ticket`은 ticket_hash, `fk_security_ticket_account`는 account_id → account.account_id(CASCADE)다. `ck_security_ticket_provider`와 `ck_security_ticket_purpose`는 위 제공자와 목적만 허용한다.
+- `ck_security_ticket_binding`은 AUTH에 절차·제공자·인가 URL 대조값만, SOCIAL에 절차·제공자·회원·자격 버전·연결 대조값과 시각을 둔다. REAUTH는 CHANGE·REISSUE만 허용하며 회원·자격 버전·세션에 묶고 소셜로 확인한 경우에만 절차·제공자·연결 대조값과 시각을 함께 둔다.
+- 만료 정리 `ix_security_ticket_expiry`(expires_at), 회원별 증표 폐기 `ix_security_ticket_owner`(account_id, purpose, 회원이 있는 행)를 둔다.
+
 ## 4. 다른 서비스의 사본
 
 | 저장 위치 | 원본·ID | 수신·초기 조회 | 비교 기준 | 복구 |
@@ -1753,6 +1785,7 @@ F-ACC-02 시민 소셜 로그인, F-ACC-27 시민 소셜 계정 연결 · D-ACC-
 | 탈퇴·기사 요청과 결과 증표 · withdrawal_request, driver_stop_request | 증표 24시간은 제안, 기록 기한 미정 | 증표 조회 차단과 업무 증빙 보존을 분리 | D-ACC-17·29·47 |
 | session_sync / used_refresh | 반영 재확인 완료와 토큰 검증 만료를 각각 적용 | 원래 세션 제거 후에도 재처리 근거 유지. 만료 해시와 검증 완료 작업만 잠금 후 삭제 | D-ACC-34·36 |
 | signup_proof / first_login_application | 증표 만료와 신청 확정 분리 | 미승인 일반 가입은 정리 통지 기록 후 임시 암호문 파기. 이관 승인 결과는 복원 가능 기간 유지. 이름·생년월일 임시 암호문은 전환·만료·무효 시 삭제 | D-ACC-20·40 |
+| security_ticket | 소비·만료·연결 해제·계정 삭제 | 소비 즉시 삭제하고 발급 시 만료분을 정리한다. 재발급 시 같은 회원의 남은 재발급 증표도 삭제 | F-ACC-32~34 |
 | phone_challenge / recovery_code | 요청 5분·교체·사용·탈퇴 | 본문은 확인·만료 때 제거하고 한도 정산 후 요청 정리. 복구 코드는 사용·교체 시 검증값 폐기, 탈퇴 시 프로필보다 먼저 삭제 | D-ACC-58 |
 | driver_stop_submission / driver_stop_request | 관할이 접수 가능한 기간 | 재개 후에도 제출 근거 유지. 폐쇄 후 증빙 승인 시 매핑부터 삭제 | 부록 B.1 |
 | withdrawal_attempt / withdrawal_replay / manual_check | 미확정·분쟁·수동 복구 중 유지. 닫힌 수동 확인 건은 원 요청과 같은 기한까지 두고 원 요청과 함께 정리(D-ACC-52) | 원복·확정 이벤트 및 충돌 대조 후 시도와 재전송 기록부터 정리. 지연 응답은 재개 금지 | D-ACC-38·47 |
