@@ -6,6 +6,7 @@ import com.moduta.account.application.port.LoginAudit;
 import com.moduta.account.application.signup.AccountSecurityNotice;
 import com.moduta.account.domain.*;
 import com.moduta.common.core.number.BusinessNumbers;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.web.user.CurrentUser;
 import java.time.*;
 import java.util.*;
@@ -20,6 +21,7 @@ class SocialAccounts {
     private final SessionStore sessions;
     private final JdbcClient jdbc;
     private final Clock clock;
+    private final DatabaseTime time;
     private final LoginAudit audit;
     private final AccountSecurityNotice notices;
     private final BusinessNumbers numbers;
@@ -30,7 +32,7 @@ class SocialAccounts {
 
     SessionState lock(CurrentUser user, boolean recent) {
         var state = sessions.find(user.userId(), true).orElseThrow(ACC_ACCOUNT_NOT_ACTIVE::failure);
-        var now = clock.instant();
+        var now = time.now();
         if (user.sessionId() == null
                 || user.sessionVersion() == null
                 || !"NORMAL".equals(state.type())

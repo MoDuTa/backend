@@ -46,7 +46,6 @@ public class StartSocialAuthorization {
         }
         String state = numbers.next();
         String url = client.authorizeUrl(provider, state);
-        tickets.cleanExpired();
         return new Result(state, url, tickets.create(state, purpose.name(), provider, user, binding));
     }
 }

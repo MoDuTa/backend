@@ -41,6 +41,9 @@ class SocialAccountIntegrationTest {
     @Autowired
     JdbcClient jdbc;
 
+    @MockitoSpyBean
+    java.time.Clock clock;
+
     @Autowired
     org.springframework.data.redis.core.StringRedisTemplate redis;
 
@@ -239,6 +242,32 @@ class SocialAccountIntegrationTest {
         fails(ACC_ACCOUNT_NOT_ACTIVE, this::remove);
         assertThat(count("social_link")).isOne();
         assertThat(count("outbox_event")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-ACC-27 A2 · pod 시각이 달라도 해제 기록을 먼저 지워 다른 회원의 선행 인가를 허용하지 않는다")
+    void skewedClocks() {
+        link("KAKAO");
+        var now = clock.instant();
+        doReturn(now.plusSeconds(2)).when(clock).instant();
+        String pending = begin(LINK, "KAKAO", b);
+        doReturn(now.minusSeconds(2)).when(clock).instant();
+        remove();
+        // 빠른 pod에서 만료 정리가 실행된 뒤 느린 pod로 콜백이 돌아온다.
+        doReturn(now.plusSeconds(299)).when(clock).instant();
+        begin(LOGIN, "NAVER", null);
+        doReturn(now.plusSeconds(295)).when(clock).instant();
+        fails(ACC_SOCIAL_AUTH_INVALID, () -> callback(LINK, pending, "member", b));
+        assertThat(count("social_link")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-27 E2 · pod 시각이 느려도 DB에서 로그인 후 10분이 지난 연결은 시작하지 않는다")
+    void recentLoginUsesDatabaseTime() {
+        jdbc.sql("UPDATE login_session SET login_at=now()-interval '601 seconds'")
+                .update();
+        doReturn(clock.instant().minusSeconds(5)).when(clock).instant();
+        fails(ACC_RECENT_LOGIN_REQUIRED, () -> begin(LINK, "KAKAO", a));
     }
 
     @Test

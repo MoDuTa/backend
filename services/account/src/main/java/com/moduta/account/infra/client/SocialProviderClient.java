@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Locale;
+import java.util.concurrent.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -26,6 +27,7 @@ public class SocialProviderClient implements SocialProvider {
     private final Environment env;
     private final JsonMapper json;
     private final HttpClient http;
+    private static final Duration TIMEOUT = Duration.ofSeconds(3);
     private static final String KAKAO = "https://kauth.kakao.com/oauth";
     private static final String NAVER = "https://nid.naver.com/oauth2";
 
@@ -93,7 +95,7 @@ public class SocialProviderClient implements SocialProvider {
                 .GET());
         var id = isKakao ? info.path("id") : info.path("response").path("id");
         if (isKakao
-                ? !id.isIntegralNumber() || id.asLong() <= 0
+                ? !id.isIntegralNumber() || !id.canConvertToLong() || id.asLong() <= 0
                 : !"00".equals(info.path("resultcode").asString(""))
                         || !id.isString()
                         || id.asString().isBlank()) throw ACC_SOCIAL_PROVIDER_UNAVAILABLE.failure();
@@ -101,17 +103,23 @@ public class SocialProviderClient implements SocialProvider {
     }
 
     private JsonNode send(HttpRequest.Builder request) {
+        // JDK 21에서는 헤더 수신 후 본문이 멈출 수도 있어 본문 완료까지 기다리는 시간을 제한한다.
+        var pending = http.sendAsync(request.timeout(TIMEOUT).build(), HttpResponse.BodyHandlers.ofString());
         try {
-            var response =
-                    http.send(request.timeout(Duration.ofSeconds(3)).build(), HttpResponse.BodyHandlers.ofString());
+            var response = pending.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
             if (response.statusCode() == 200 || response.statusCode() == 400) {
                 var body = json.readTree(response.body());
                 if (response.statusCode() == 200 || body.has("error")) return body;
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (java.io.IOException | tools.jackson.core.JacksonException ignored) {
+        } catch (ExecutionException
+                | TimeoutException
+                | CancellationException
+                | tools.jackson.core.JacksonException ignored) {
             // 제공자 본문이나 토큰이 포함될 수 있어 원본 예외를 전달하지 않는다.
+        } finally {
+            if (!pending.isDone()) pending.cancel(true);
         }
         throw ACC_SOCIAL_PROVIDER_UNAVAILABLE.failure();
     }

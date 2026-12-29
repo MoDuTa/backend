@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -65,11 +66,11 @@ class SocialProviderClientTest {
     }
 
     @SuppressWarnings("unchecked")
-    private HttpResponse<String> reply(int status, String body) {
+    private CompletableFuture<HttpResponse<String>> reply(int status, String body) {
         HttpResponse<String> response = mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(status);
         when(response.body()).thenReturn(body);
-        return response;
+        return CompletableFuture.completedFuture(response);
     }
 
     @ParameterizedTest
@@ -87,12 +88,12 @@ class SocialProviderClientTest {
         if (!kakao) assertThat(url).contains("&scope=openid&");
         var token = reply(200, "{\"access_token\":\"fixture\"}");
         var info = reply(200, kakao ? "{\"id\":1234}" : "{\"resultcode\":\"00\",\"response\":{\"id\":\"user_id\"}}");
-        when(http.send(any(), org.mockito.ArgumentMatchers.<BodyHandler<String>>any()))
+        when(http.sendAsync(any(), org.mockito.ArgumentMatchers.<BodyHandler<String>>any()))
                 .thenReturn(token)
                 .thenReturn(info);
         assertThat(client.subject(provider, "request", "auth")).isEqualTo(kakao ? "1234" : "user_id");
         var requests = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(http, times(2)).send(requests.capture(), any());
+        verify(http, times(2)).sendAsync(requests.capture(), any());
         var first = requests.getAllValues().getFirst();
         assertThat(first.uri().toString()).isEqualTo(base + "/token");
         assertThat(first.method()).isEqualTo("POST");
@@ -114,6 +115,36 @@ class SocialProviderClientTest {
         assertThat(second.headers().firstValue("Authorization")).contains("Bearer fixture");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"9223372036854775808", "-9223372036854775809"})
+    @DisplayName("F-ACC-02·27 E1 · long 범위를 벗어난 카카오 회원 번호는 제공자 오류로 처리한다")
+    void outOfRange(String id) throws Exception {
+        configure("KAKAO");
+        var token = reply(200, "{\"access_token\":\"fixture\"}");
+        var info = reply(200, "{\"id\":" + id + "}");
+        when(http.sendAsync(any(), org.mockito.ArgumentMatchers.<BodyHandler<String>>any()))
+                .thenReturn(token)
+                .thenReturn(info);
+        assertThatThrownBy(() -> client.subject("KAKAO", "state", "code"))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_SOCIAL_PROVIDER_UNAVAILABLE));
+    }
+
+    @Test
+    @DisplayName("F-ACC-02·27 E1 · 본문이 끝나지 않으면 요청을 취소하고 제공자 오류로 처리한다")
+    void stalledBody() {
+        configure("NAVER");
+        var pending = new CompletableFuture<HttpResponse<String>>();
+        when(http.sendAsync(any(), org.mockito.ArgumentMatchers.<BodyHandler<String>>any()))
+                .thenReturn(pending);
+        assertThatThrownBy(() -> client.subject("NAVER", "state", "code"))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_SOCIAL_PROVIDER_UNAVAILABLE));
+        assertThat(pending).isCancelled();
+    }
+
     @Test
     @DisplayName("F-ACC-02·27 E1 · 설정 누락·코드 거부·응답 지연·잘못된 본문은 인증 결과로 쓰지 않는다")
     void failure() throws Exception {
@@ -124,9 +155,9 @@ class SocialProviderClientTest {
         configure("NAVER");
         var rejected = reply(400, "{\"error\":\"invalid_grant\"}");
         var broken = reply(200, "{}");
-        when(http.send(any(), org.mockito.ArgumentMatchers.<BodyHandler<String>>any()))
+        when(http.sendAsync(any(), org.mockito.ArgumentMatchers.<BodyHandler<String>>any()))
                 .thenReturn(rejected)
-                .thenThrow(new HttpTimeoutException("timeout"))
+                .thenReturn(CompletableFuture.failedFuture(new HttpTimeoutException("timeout")))
                 .thenReturn(broken);
         for (var error : new com.moduta.account.domain.AccountError[] {
             ACC_SOCIAL_AUTH_INVALID, ACC_SOCIAL_PROVIDER_UNAVAILABLE, ACC_SOCIAL_PROVIDER_UNAVAILABLE
