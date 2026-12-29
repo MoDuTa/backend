@@ -828,6 +828,8 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 대여 중 ↔ 임시잠금을 바꾸는 사건은 `state_device_key`가 같으면 `state_event_seq`보다 뒤일 때만 반영합니다. `state_device_key`가 그 자전거에 지금 달린 단말(`bike_copy.current_public_key`)인데 다른 단말의 사건이 오면 교체된 단말의 앞 사건이므로 반영하지 않고 `STALE`로 남깁니다(부록 B.1).
 
+회수 실패 신고를 반영하면 `long_resend_at`에 10분 뒤를 넣습니다. 다시 보내는 작업은 `UPDATE bike_usage SET long_resend_at = :다음 시각 WHERE bike_no = ? AND long_resend_at = :읽은 시각 AND is_long_unrecovered`가 1건일 때만 EV-RNT-04를 보냅니다. 다음 시각은 그 자전거의 마지막 회수 실패 신고를 반영한 시각(`external_request.processed_at`)에서 1시간, 1일, 2일, 3일(안) 뒤 가운데 아직 지나지 않은 첫 시각이고, 없으면 NULL입니다.
+
 이용 상태가 바뀌는 갱신은 같은 트랜잭션에서 `bike_usage_history` 한 건을 넣고, 대기 자전거 수가 바뀌면 `station_stock`의 그 대여소 행을 잠가 수량과 차수를 바꿉니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
@@ -943,7 +945,9 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 지정은 `restriction_seq`에서 순번을 받아 한 행을 넣고 같은 트랜잭션에서 점검·단말 확인 필요 지정(EV-RNT-10)을 아웃박스에 넣습니다. `uq_restr_active`에 걸려 0건이면 이미 걸린 것이라 아무것도 하지 않습니다. 스케줄이 두 pod에서 같은 자전거를 잡아도 한 건만 생깁니다(D-RNT-140).
 
-해제는 `UPDATE … SET status = 'CLEARED', clear_seq = ?, cleared_at = now() WHERE restriction_id = ? AND status = 'ACTIVE'`가 1건일 때만 해제를 보냅니다. bike의 센터 정비 완료(F-RNT-24)는 그 자전거의 활성 지정을 `clear_seq` 없이 닫습니다.
+고장 신고와 현장 고장은 이미 걸려 있어도 새 순번을 받아 그 행의 `set_seq`를 바꾸고 다시 보냅니다(R-RNT-14). bike는 정비를 제출할 때 본 순번까지만 풀므로, 순번을 올리지 않으면 정비 중에 들어온 고장이 함께 풀립니다(Bike F-BIK-04). 앞의 지정이 반영 전(`applied_seq < set_seq`)이면 `occurred_at`은 두 시각 중 늦은 것으로 하고, `requested_at`과 `ops_alerted_at`은 그대로 둬 반영되지 않은 기간을 처음부터 셉니다.
+
+해제는 `UPDATE … SET status = 'CLEARED', clear_seq = ?, cleared_at = now() WHERE restriction_id = ? AND status = 'ACTIVE'`가 1건일 때만 해제를 보냅니다. bike의 센터 정비 완료(F-RNT-24)는 그 자전거의 활성 지정을 `clear_seq` 없이 닫습니다. `LTE_FAULT`는 통신이 회복돼야 풀리므로 남깁니다(D-RNT-193).
 
 `applied_seq`는 EV-BIK-01의 사유별 반영 순번을 받아 `applied_seq < :받은 순번`일 때만 올립니다. 보낸 순번(`set_seq` 또는 `clear_seq`)에 닿으면 `next_send_at`을 비웁니다.
 
@@ -1156,7 +1160,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `request_id` | varchar(80) | N | 없음 | 요청의 번호. 종류마다 다름 | F-RNT-07·21·24·25 |
 | `bike_no` | varchar(10) | Y | 없음 | 대상 자전거 | F-RNT-07·21·24·25 |
 | `observed_at` | timestamptz | Y | 없음 | 현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) | F-RNT-07·24·25 |
-| `content_hash` | varchar(64) | Y | 없음 | 받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있음(D-RNT-178) | F-RNT-07 |
+| `content_hash` | varchar(64) | Y | 없음 | 받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업에도 넣음(D-RNT-192) | F-RNT-07·24 |
 | `result_code` | varchar(30) | N | 없음 | 확정한 결과 코드. 거절이면 거절 사유 | F-RNT-07·21·24·25 |
 | `result` | jsonb | Y | 없음 | 처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 | F-RNT-07·21·24·25 |
 | `processed_at` | timestamptz | N | 없음 | 처리 시각 | F-RNT-07·21·24·25 |
@@ -1182,6 +1186,16 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 200으로 답한 수락과 거절만 저장하고 400·404·409·5xx는 저장하지 않습니다. 해시는 신고 번호, 처리 방식, 반납 대여소, 현장 확인 시각(UTC, 마이크로초 6자리, 없으면 빈 값)을 이 순서로 줄바꿈(LF)으로 이어 만든 SHA-256의 16진 소문자 64자입니다. 처리자는 판정에 영향이 없어 넣지 않습니다.
 
+**현장 작업(`SCAN`, `INBOUND`, `RECOVERY_FAIL`, `FIELD_FAULT`, `REPAIR_DONE`)의 처리 순서.** 한 트랜잭션에서 `bike_copy`, `bike_usage`를 잠근 뒤 저장된 결과를 찾고, 없으면 판정해 상태 변경, 아웃박스, 이 행을 함께 커밋합니다(D-RNT-192). 다른 자전거로 같은 번호가 동시에 와 이 행을 넣지 못하면 모두 되돌리고 503으로 답합니다. 다시 오면 저장된 결과와 대조합니다. 해시는 아래 값을 이 순서로 줄바꿈(LF)으로 이어 만든 SHA-256의 16진 소문자 64자입니다. 없는 값은 빈 값이고, 시각은 UTC로 바꿔 마이크로초로 반올림합니다.
+
+| 요청 종류 | 해시에 넣는 값 |
+|---|---|
+| `SCAN` | 자전거, 스캔 종류, 작업 번호, 대여소, 정비센터, 스캔 시각 |
+| `INBOUND` | 자전거, 정비센터, 입고 시각 |
+| `RECOVERY_FAIL` | 자전거, 작업 번호, 신고 시각 |
+| `FIELD_FAULT` | 자전거, 작업 번호, 발견 시각, 고장 내용 |
+| `REPAIR_DONE` | 자전거, 자전거 버전 |
+
 공통 `idempotency_key`는 24시간(안) 뒤 만료되므로 쓰지 않습니다. 스캔과 신고는 며칠 뒤에 다시 올 수 있습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
@@ -1193,7 +1207,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `request_type` | SCAN | 수거·회수·거치·센터 상차·하차 스캔. 스캔 고유값 | F-RNT-24 |
 | `request_type` | INBOUND | 정비센터 입고. 입고 번호 | F-RNT-24 |
 | `request_type` | RECOVERY_FAIL | 회수 실패 신고. 보고 번호 | F-RNT-24 |
-| `request_type` | FIELD_FAULT | 작업 중 고장 발견. 보고 번호 | F-RNT-24 |
+| `request_type` | FIELD_FAULT | 작업 중 고장 발견. 스캔 고유값 | F-RNT-24 |
 | `request_type` | REPAIR_DONE | 센터 정비 완료. bike의 정비 번호 | D-RNT-69 |
 | `request_type` | REPORT_DECISION | 신고 처리 결정. report의 결정 이력 번호 | F-RNT-07, D-RNT-178 |
 
@@ -1910,6 +1924,6 @@ rental이 다른 서비스에 주는 값
 | 철거한 지자체의 신고 내용·답변을 어디에 보존하는지. 중앙 rental에는 판정 결과만 둠 | `ride_report_history`, Report ERD | 규성(report) | report와 함께 |
 | `rental` 등 큰 테이블의 분할. 단말 사건(`device_event`)은 90일 보존이라 일 단위 범위 분할이 맞음. 다만 90일이 지나도 남기는 기록(6장)이 있어 분할을 통째로 지우려면 그 기록을 먼저 옮겨야 함. 생성 도구가 분할을 표현하지 못해 DDL에는 넣지 않음 | `device_event`, `bike_usage_history` | 규성, 인프라팀 | 구현 전(튜닝 과제) |
 | 보존 기간 5년과 지우는 주기·실행 주체 | 6장 전체 | 규성, 인프라팀 | 구현 전 |
-| `external_request`의 나머지 요청 종류도 `content_hash`로 내용을 대조할지. API 명세서 1.2는 같은 번호인데 내용이 다르면 409로 정했지만 지금은 신고 처리 결정에만 해시를 둠 | `external_request`, API-RNT-31~38 | 규성 | 구현 전 |
+| `external_request`의 report 요청(`THEFT_REPORT`, `BREAKDOWN`, `NOT_FOUND`, `LOCATION_FIX`)도 `content_hash`로 내용을 대조할지. API 명세서 1.2는 같은 번호인데 내용이 다르면 409로 정했지만 지금은 신고 처리 결정과 현장 작업에만 해시를 둠 | `external_request`, API-RNT-31~33 | 규성 | 구현 전 |
 | 실물 단말의 시계 오차. 기준점(3.17)은 이른 쪽으로만 바뀌므로 단말 시계가 느리면 오래 켜 둔 단말의 사건 시각이 실제보다 조금씩 앞서게 됨. 가상 단말에는 없음 | `device_boot_anchor`, `device_event` | 규성 | 실물 단말을 쓰게 될 때 |
 | 예상 건수의 실제 숫자 | 2장, 색인 | 기획·운영 | 이용 규모 가정이 정해질 때 |

@@ -1,8 +1,10 @@
 package com.moduta.rental.regional.domain.bike;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -43,6 +45,124 @@ public class BikeUsageRepository {
                 .single();
     }
 
+    /** 이용 정보를 잠그고 읽는다. 잠그는 방식은 {@link #lockAndFindIdleStation}과 같다. */
+    public BikeUsage getForUpdate(String bikeNo) {
+        return jdbc.sql("""
+                SELECT usage_status, unrecovered_reason, current_station_id, is_long_unrecovered, state_changed_at
+                FROM bike_usage WHERE bike_no = :bikeNo
+                FOR NO KEY UPDATE
+                """)
+                .param("bikeNo", bikeNo)
+                .query((rs, row) -> new BikeUsage(
+                        bikeNo,
+                        UsageStatus.valueOf(rs.getString("usage_status")),
+                        rs.getString("unrecovered_reason"),
+                        rs.getString("current_station_id"),
+                        rs.getBoolean("is_long_unrecovered"),
+                        rs.getObject("state_changed_at", OffsetDateTime.class)))
+                .single();
+    }
+
+    /**
+     * 잠근 자전거를 미회수가 아닌 상태로 옮기고 이력을 남긴다. 미회수일 때만 쓰는 값은 비우고, 장기 미회수였으면 변경 차수를 올린다.
+     *
+     * @param causeId 스캔 고유값처럼 계기가 된 요청의 번호
+     * @return 옮긴 뒤의 장기 미회수 변경 차수
+     */
+    public long move(
+            BikeUsage before,
+            UsageStatus to,
+            @Nullable String toStationId,
+            UsageCause cause,
+            String causeId,
+            OffsetDateTime now) {
+        long longChangeSeq = jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = :to, current_station_id = :toStationId, state_changed_at = :now,
+                    unrecovered_reason = NULL, lost_cause = NULL, pre_lost_station_id = NULL,
+                    recovery_failed_at = NULL, is_long_unrecovered = false, long_resend_at = NULL,
+                    long_change_seq = long_change_seq + CASE WHEN is_long_unrecovered THEN 1 ELSE 0 END
+                WHERE bike_no = :bikeNo
+                RETURNING long_change_seq
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("to", to.name())
+                .param("toStationId", toStationId)
+                .param("now", now)
+                .query(Long.class)
+                .single();
+        addHistory(before, to, null, toStationId, cause, causeId, now);
+        return longChangeSeq;
+    }
+
+    /** 잠근 대기 자전거를 회수 실패로 분실 처리한다. 놓여 있던 대여소를 남긴다. */
+    public void loseByRecoveryFailure(BikeUsage before, String causeId, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = 'UNRECOVERED', unrecovered_reason = 'LOST', lost_cause = 'RECOVERY_FAIL',
+                    pre_lost_station_id = current_station_id, current_station_id = NULL, state_changed_at = :now
+                WHERE bike_no = :bikeNo
+                """).param("bikeNo", before.bikeNo()).param("now", now).update();
+        addHistory(before, UsageStatus.UNRECOVERED, "LOST", null, UsageCause.RECOVERY_FAIL, causeId, now);
+    }
+
+    /** 미회수 자전거를 장기 미회수로 표시하고 변경 차수를 올린다. 신고가 늦게 와도 신고 시각은 앞으로 돌아가지 않는다. */
+    public LongUnrecovered markLongUnrecovered(String bikeNo, OffsetDateTime reportedAt, OffsetDateTime resendAt) {
+        return jdbc.sql("""
+                UPDATE bike_usage
+                SET is_long_unrecovered = true, long_change_seq = long_change_seq + 1, long_resend_at = :resendAt,
+                    recovery_failed_at = GREATEST(recovery_failed_at, :reportedAt)
+                WHERE bike_no = :bikeNo
+                RETURNING long_change_seq, recovery_failed_at
+                """)
+                .param("bikeNo", bikeNo)
+                .param("reportedAt", reportedAt)
+                .param("resendAt", resendAt)
+                .query((rs, row) -> new LongUnrecovered(
+                        bikeNo,
+                        true,
+                        rs.getLong("long_change_seq"),
+                        rs.getObject("recovery_failed_at", OffsetDateTime.class)))
+                .single();
+    }
+
+    /** 다시 보낼 때가 된 장기 미회수 표시. 오래 기다린 것부터 준다. */
+    public List<LongResend> findDueLongResends(OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT u.bike_no, u.long_change_seq, u.recovery_failed_at, u.long_resend_at,
+                       (SELECT max(e.processed_at) FROM external_request e
+                        WHERE e.bike_no = u.bike_no AND e.request_type = 'RECOVERY_FAIL'
+                          AND e.result_code = 'APPLIED') AS failure_processed_at
+                FROM bike_usage u
+                WHERE u.long_resend_at <= :now AND u.is_long_unrecovered
+                ORDER BY u.long_resend_at
+                """)
+                .param("now", now)
+                .query((rs, row) -> new LongResend(
+                        new LongUnrecovered(
+                                rs.getString("bike_no"),
+                                true,
+                                rs.getLong("long_change_seq"),
+                                rs.getObject("recovery_failed_at", OffsetDateTime.class)),
+                        rs.getObject("long_resend_at", OffsetDateTime.class),
+                        rs.getObject("failure_processed_at", OffsetDateTime.class)))
+                .list();
+    }
+
+    /** 다시 보낼 시각을 다음으로 옮긴다. 0이면 다른 pod가 먼저 보냈거나 그사이 표시가 바뀌었다. */
+    public int moveLongResendIfUnchanged(LongResend due, @Nullable OffsetDateTime next) {
+        return jdbc.sql("""
+                UPDATE bike_usage SET long_resend_at = :next
+                WHERE bike_no = :bikeNo AND long_resend_at = :resendAt AND is_long_unrecovered
+                  AND long_change_seq = :changeSeq
+                """)
+                .param("bikeNo", due.change().bikeNo())
+                .param("resendAt", due.resendAt())
+                .param("changeSeq", due.change().changeSeq())
+                .param("next", next)
+                .update();
+    }
+
     /**
      * 그때 대여 요청도 대여도 없었는지.
      *
@@ -63,6 +183,32 @@ public class BikeUsageRepository {
     public void clearLteFault(String bikeNo) {
         jdbc.sql("UPDATE bike_usage SET lte_fault_at = NULL WHERE bike_no = :bikeNo")
                 .param("bikeNo", bikeNo)
+                .update();
+    }
+
+    private void addHistory(
+            BikeUsage before,
+            UsageStatus to,
+            @Nullable String toReason,
+            @Nullable String toStationId,
+            UsageCause cause,
+            String causeId,
+            OffsetDateTime now) {
+        jdbc.sql("""
+                INSERT INTO bike_usage_history
+                    (bike_no, from_status, to_status, to_reason, from_station_id, to_station_id, cause_type, cause_id,
+                     changed_at)
+                VALUES (:bikeNo, :from, :to, :toReason, :fromStationId, :toStationId, :cause, :causeId, :now)
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("from", before.status().name())
+                .param("to", to.name())
+                .param("toReason", toReason)
+                .param("fromStationId", before.currentStationId())
+                .param("toStationId", toStationId)
+                .param("cause", cause.name())
+                .param("causeId", causeId)
+                .param("now", now)
                 .update();
     }
 }

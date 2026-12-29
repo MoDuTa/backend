@@ -33,14 +33,22 @@ public class BikeCopyRepository {
      * <p>{@code FOR UPDATE}로 잠그면 이용 정보를 먼저 잠근 기능이 이 자전거를 외래 키로 가리키는 행을 넣을 때 서로 기다린다.
      */
     public BikeCopy getForUpdate(String bikeNo) {
+        return findForUpdate(bikeNo).orElseThrow();
+    }
+
+    /** 사본을 잠그고 읽는다. 사본에 없는 자전거면 비어 있다. 잠그는 방식은 {@link #getForUpdate}와 같다. */
+    public Optional<BikeCopy> findForUpdate(String bikeNo) {
         return jdbc.sql("""
-                SELECT bike_version, operation_status = 'ACTIVE' AND current_public_key IS NOT NULL AS is_operable
+                SELECT bike_version, operation_status, current_public_key IS NOT NULL AS has_public_key
                 FROM bike_copy WHERE bike_no = :bikeNo
                 FOR NO KEY UPDATE
                 """)
                 .param("bikeNo", bikeNo)
-                .query((rs, row) -> new BikeCopy(rs.getLong("bike_version"), rs.getBoolean("is_operable")))
-                .single();
+                .query((rs, row) -> new BikeCopy(
+                        rs.getLong("bike_version"),
+                        OperationStatus.valueOf(rs.getString("operation_status")),
+                        rs.getBoolean("has_public_key")))
+                .optional();
     }
 
     /** 키를 비워 보냈으면 사본의 키도 지운다(D-RNT-105). */
