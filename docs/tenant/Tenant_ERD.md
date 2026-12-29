@@ -786,4 +786,4 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 | [제안] 30초 하한, 1분 갱신, 경보·재전송 기한, 이름 정정 재발행 | 예약·사본 확인·이력 | Rental·Station·인프라 | 연동 시험 전 |
 | [제안] 적용 이력 보존 기간·지역 정리 검증 보관 | status_history 등 | 운영·감사 | 파기 정책 확정 전 |
 | [제안] 899 경보와 공통 설계의 EV-TNT-05 표기 | 경보 기준·공통 계약 상태 | 인프라·공통 설계 | 발행 시험 전 |
-| [제안] 실제 마감일과 인프라 최종 확인의 증빙 전달 형식. 대조 완료 증빙은 API-STT-03·API-MIL-15로 받음(D-TNT-51) | decommission_check_history | FieldOps·인프라 | 철거 연동 전 |
+| [제안] 실제 마감일의 전달 형식. 대조 완료 증빙은 API-STT-03·API-MIL-15로 받음(D-TNT-51) | decommission_check_history | FieldOps | 철거 연동 전 |
