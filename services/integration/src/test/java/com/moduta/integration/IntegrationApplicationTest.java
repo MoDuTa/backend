@@ -5,6 +5,7 @@ import static com.moduta.common.web.testing.TrustedRequests.fromService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.moduta.common.core.service.ServiceModule;
@@ -137,9 +138,15 @@ class IntegrationApplicationTest {
     @DisplayName("API-ITG-12 호출자·관할·경로·파일 검증")
     void noticeDenied() throws Exception {
         String body = notice();
-        mvc.perform(request(body)).andExpect(status().isUnauthorized());
-        mvc.perform(request(body).with(fromService(ServiceModule.BIKE, SEOUL))).andExpect(status().isForbidden());
-        send(body.replace("001", "002")).andExpect(status().isForbidden());
+        mvc.perform(request(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("ITG_UNAUTHENTICATED_SERVICE"));
+        mvc.perform(request(body).with(fromService(ServiceModule.BIKE, SEOUL)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ITG_CALLER_DENIED"));
+        send(body.replace("001", "002"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ITG_CALLER_DENIED"));
         send(body.replace("/assets/", "/../")).andExpect(status().isBadRequest());
         java.nio.file.Files.writeString(noticeRoot.resolve(prefix + "/V1/B1/a.csv"), "bad");
         send(body).andExpect(status().isBadRequest());
