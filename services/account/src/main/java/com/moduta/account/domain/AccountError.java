@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 @Getter
 @RequiredArgsConstructor
 public enum AccountError implements ErrorCode {
+    ACC_BATCH_LIMIT_EXCEEDED(400, "한 번에 보낼 수 있는 수를 넘었습니다."),
     ACC_MIGRATION_SCOPE_MISMATCH(409, "이관 명단과 요청 범위를 확인해 주세요."),
     ACC_MIGRATION_SOURCE_UNAVAILABLE(503, "이관 자료를 확인할 수 없습니다."),
     ACC_INVALID_REQUEST(400, "입력값을 확인해 주세요."),
@@ -21,11 +22,13 @@ public enum AccountError implements ErrorCode {
     ACC_CONSENT_REJECTED(409, "동의 내용을 확인할 수 없습니다. 약관을 다시 확인하고 제출해 주세요."),
     ACC_PHONE_UNAVAILABLE(409, "이 전화번호로는 진행할 수 없습니다. 로그인, 이관 회원 첫 로그인, 아이디 찾기 또는 고객센터를 이용해 주세요."),
     ACC_LOGIN_ID_TAKEN(409, "이미 쓰이는 아이디입니다. 다른 아이디를 입력해 주세요."),
+    ACC_RESET_FAILED(409, "비밀번호를 재설정하지 못했습니다. 처음부터 다시 진행해 주세요."),
     ACC_PASSWORD_SAME(409, "지금 비밀번호나 로그인 ID와 다른 비밀번호를 입력해 주세요."),
     ACC_SIGNUP_IN_PROGRESS(409, "가입이 진행 중입니다. 잠시 후 다시 시도해 주세요."),
     ACC_SIGNUP_PROOF_INVALID(409, "가입 인증이 만료됐거나 입력이 처음과 다릅니다. 인증부터 다시 해 주세요."),
     ACC_TENANT_ENDED(409, "운영이 종료된 지자체입니다."),
     ACC_WITHDRAWAL_IN_PROGRESS(409, "탈퇴를 처리하고 있습니다. 결과를 확인해 주세요."),
+    ACC_CODE_NOT_VERIFIED(400, "인증 근거를 확인할 수 없습니다."),
     ACC_CODE_RESEND_LIMITED(429, "아직 다시 인증을 요청할 수 없습니다."),
 
     ACC_ROLE_NOT_ISSUABLE(403, "발급할 수 없는 역할입니다."),

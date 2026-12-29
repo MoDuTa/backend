@@ -4,6 +4,7 @@ import com.moduta.rental.regional.domain.copy.BikeSnapshot;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -20,6 +21,72 @@ public class UsageRestrictionRepository {
                 SELECT EXISTS (SELECT 1 FROM usage_restriction
                                WHERE bike_no = :bikeNo AND status = 'ACTIVE' AND applied_seq < set_seq)
                 """).param("bikeNo", bikeNo).query(Boolean.class).single();
+    }
+
+    /** bike가 아직 반영하지 않은 지정 가운데 점검을 거는 것이 있는지. LTE 이상은 대여만 막으므로 뺀다(F-RNT-24 E8). */
+    public boolean hasPendingInspection(String bikeNo) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM usage_restriction
+                               WHERE bike_no = :bikeNo AND status = 'ACTIVE' AND applied_seq < set_seq
+                                 AND reason_type <> 'LTE_FAULT')
+                """).param("bikeNo", bikeNo).query(Boolean.class).single();
+    }
+
+    /**
+     * 새 순번으로 점검을 지정한다. 같은 사유·근거로 이미 걸려 있으면 그 지정의 순번을 올린다(R-RNT-14).
+     *
+     * <p>순번을 올리지 않으면 정비 중에 들어온 고장이 정비 완료로 함께 풀린다. 앞의 지정이 반영 전이면 늦은 발생 시각을 담고, 반영되지 않은 기간을 처음부터 센다.
+     *
+     * @param nextSendAt bike가 그때까지 반영하지 않으면 다시 보낼 시각
+     */
+    public UsageRestriction set(
+            String bikeNo,
+            String reasonType,
+            @Nullable String basisId,
+            OffsetDateTime occurredAt,
+            OffsetDateTime now,
+            OffsetDateTime nextSendAt) {
+        return jdbc.sql("""
+                WITH issued AS (
+                    INSERT INTO restriction_seq (bike_no, reason_type, last_seq) VALUES (:bikeNo, :reasonType, 1)
+                    ON CONFLICT (bike_no, reason_type) DO UPDATE SET last_seq = restriction_seq.last_seq + 1
+                    RETURNING last_seq
+                )
+                INSERT INTO usage_restriction AS r
+                    (bike_no, reason_type, basis_id, set_seq, occurred_at, requested_at, next_send_at)
+                SELECT :bikeNo, :reasonType, CAST(:basisId AS varchar), last_seq, :occurredAt, :now, :nextSendAt
+                FROM issued
+                ON CONFLICT (bike_no, reason_type, (COALESCE(basis_id, ''))) WHERE status = 'ACTIVE' DO UPDATE
+                SET set_seq = EXCLUDED.set_seq, next_send_at = EXCLUDED.next_send_at,
+                    occurred_at = CASE WHEN r.applied_seq < r.set_seq
+                                       THEN GREATEST(r.occurred_at, EXCLUDED.occurred_at)
+                                       ELSE EXCLUDED.occurred_at END,
+                    requested_at = CASE WHEN r.applied_seq < r.set_seq
+                                        THEN r.requested_at ELSE EXCLUDED.requested_at END,
+                    ops_alerted_at = CASE WHEN r.applied_seq < r.set_seq THEN r.ops_alerted_at END
+                RETURNING r.set_seq, r.occurred_at
+                """)
+                .param("bikeNo", bikeNo)
+                .param("reasonType", reasonType)
+                .param("basisId", basisId)
+                .param("occurredAt", occurredAt)
+                .param("now", now)
+                .param("nextSendAt", nextSendAt)
+                .query((rs, row) -> new UsageRestriction(
+                        bikeNo,
+                        reasonType,
+                        basisId,
+                        rs.getLong("set_seq"),
+                        rs.getObject("occurred_at", OffsetDateTime.class)))
+                .single();
+    }
+
+    /** 센터 정비를 마친 자전거의 지정을 닫는다. LTE 이상은 통신이 회복돼야 풀리므로 남긴다(D-RNT-196). */
+    public void closeByRepair(String bikeNo, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE usage_restriction SET status = 'CLEARED', cleared_at = :now, next_send_at = NULL
+                WHERE bike_no = :bikeNo AND status = 'ACTIVE' AND reason_type <> 'LTE_FAULT'
+                """).param("bikeNo", bikeNo).param("now", now).update();
     }
 
     /**

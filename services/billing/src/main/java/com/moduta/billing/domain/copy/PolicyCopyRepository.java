@@ -1,7 +1,10 @@
 package com.moduta.billing.domain.copy;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -76,6 +79,44 @@ public class PolicyCopyRepository {
                         "listed",
                         listed.stream().map(PolicyVersion::policyVersion).toArray(String[]::new))
                 .update();
+    }
+
+    /** 현재 버전과 그 상품. 그사이 버전이 바뀌어도 변경 순서와 가격이 어긋나지 않게 한 번에 읽는다. */
+    public Optional<CurrentPolicy> findCurrent(String tenantId, String productId, OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT v.policy_version, v.change_seq, v.refund_window_days, v.partial_refund,
+                       p.product_id, p.product_name, p.price, p.ride_minutes, p.valid_days, p.is_on_sale
+                FROM (SELECT * FROM policy_copy
+                      WHERE tenant_id = :tenantId AND effective_at <= :now
+                      ORDER BY effective_at DESC, change_seq DESC
+                      LIMIT 1) v
+                LEFT JOIN pass_product p
+                    ON p.tenant_id = v.tenant_id AND p.policy_version = v.policy_version AND p.product_id = :productId
+                """)
+                .param("tenantId", tenantId)
+                .param("productId", productId)
+                .param("now", now)
+                .query((rs, row) -> toCurrent(rs))
+                .optional();
+    }
+
+    private static CurrentPolicy toCurrent(ResultSet rs) throws SQLException {
+        @Nullable String partialRefund = rs.getString("partial_refund");
+        @Nullable String productId = rs.getString("product_id");
+        return new CurrentPolicy(
+                rs.getString("policy_version"),
+                rs.getLong("change_seq"),
+                rs.getObject("refund_window_days", Integer.class),
+                partialRefund == null ? null : PolicyVersion.PartialRefund.valueOf(partialRefund),
+                productId == null
+                        ? null
+                        : new PassProduct(
+                                productId,
+                                rs.getString("product_name"),
+                                rs.getInt("price"),
+                                rs.getInt("ride_minutes"),
+                                rs.getInt("valid_days"),
+                                rs.getBoolean("is_on_sale")));
     }
 
     /** 시행 시각이 지난 버전이 하나라도 있으면 그 가운데 하나가 현재 버전이다. */

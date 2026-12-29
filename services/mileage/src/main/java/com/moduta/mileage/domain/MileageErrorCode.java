@@ -17,6 +17,7 @@ public enum MileageErrorCode implements ErrorCode {
     MIL_STATION_LIST_INVALID(400, "대여소는 한 지자체의 1~200곳(안)까지 조회할 수 있습니다."),
     MIL_IDEMPOTENCY_KEY_MISMATCH(400, "멱등 키가 요청 본문의 번호와 다릅니다."),
     MIL_FORBIDDEN(403, "권한이 없습니다."),
+    MIL_TENANT_NOT_FOUND(404, "지자체를 찾을 수 없습니다."),
     MIL_RULE_CHANGED(409, "다른 저장이 먼저 반영됐습니다. 다시 조회해 주세요."),
     MIL_BUDGET_CHANGED(409, "다른 저장이 먼저 반영됐습니다. 다시 조회해 주세요."),
     MIL_TENANT_ENDED(409, "예산 배정 대상 지자체가 아닙니다."),

@@ -109,7 +109,7 @@
 | F-RNT-30 대여소별 재고 다시 보내기 | 지역 | 스케줄 1시간마다(안) | `station_stock` 행 잠금, `recounted_at`을 조건에 넣은 갱신. 두 번 보내져도 받는 쪽 결과가 같음(D-RNT-155) |
 | F-RNT-33 이용자 선점 자리와 반영 대기 요금 제공(중앙)(자리 해제·요금 정정·요금 처리 결과) | 중앙 | EV-RNT-11·EV-RNT-02·EV-BIL-01 수신. 다른 지역 건 복구의 재전송 요청은 접수 응답 뒤 별도 실행 | `pk_slot_release`, `user_slot` 조건부 갱신, 반영 차수 비교 |
 | F-RNT-34 중앙 이용 내역 반영(중앙) | 중앙 | EV-RNT-03·EV-RNT-02·EV-RNT-12·EV-ACC-04 수신 | `pk_ride_history`, 차수가 클 때만 갱신 |
-| EV-RNT-04 장기 미회수 변경 다시 보내기 | 지역 | Y가 된 뒤 10분, 1시간, 그 뒤 3일(안) 동안 하루 한 번(0.6) | `bike_usage.long_resend_at`을 조건에 넣은 갱신. 같은 변경 차수라 받는 쪽이 한 번만 반영 |
+| EV-RNT-04 장기 미회수 변경 다시 보내기 | 지역 | 스케줄 1분. 회수 실패 신고를 반영한 시각에서 10분, 1시간, 1일, 2일, 3일(안) 뒤(0.6). 지난 회차는 건너뜀 | `bike_usage.long_resend_at`을 조건에 넣은 갱신. 같은 변경 차수라 받는 쪽이 한 번만 반영 |
 | 정리 배치 | 지역·중앙 | 하루 1회 | 지난 시각과 대여·신고의 지금 상태만 보고 지우므로 두 번 돌아도 결과가 같음(Rent ERD 6장) |
 | 철거 전 상세 보존 | 지역 | 정리 완료 뒤 담당자가 운영 작업으로 한 번씩 실행(F-RNT-34) | 중앙이 같은 번호의 재전송을 합침(API-RNT-52) |
 
@@ -1730,6 +1730,7 @@ X-Tenant-ID: 001
 - 공통 헤더와 멱등 기준은 1.2를 따릅니다. 지역 rental의 내부 API는 같은 지역의 서비스와 중앙 서비스만 부릅니다.
 - 다른 서비스의 요청을 반영하는 API(API-RNT-28~38)는 업무상 거절도 200으로 답하고 `result = REJECTED`와 `rejectCode`, 필요하면 현재 상태를 함께 줍니다. 호출한 서비스가 거절 사유와 현재 상태를 그대로 저장해 화면에 보여 주기 때문입니다(Report ERD `intake_result`·`rental_result`·`reject_code`·`result_detail`, FieldOps ERD `fail_code`·`rental_station_status`). `result`와 `rejectCode`는 30자 이하입니다. HTTP 오류는 형식 오류, 인증·권한, 없는 자원, 번호 충돌, 일시 장애에만 씁니다.
 - `isFinal`이 참인 거절은 그 업무 번호의 확정 결과로 저장해, 같은 번호로 다시 오면 같은 거절을 돌려줍니다. 거짓이면 저장하지 않고 같은 번호로 다시 오면 그때 상태로 다시 판정합니다(공통 규격 3장).
+- API-RNT-34~38은 자전거의 행을 잠그고 차례로 판정합니다. 동시에 온 요청 가운데 나중 것은 바뀐 상태로 판정해, `CONFLICT` 대신 `STATE_MISMATCH`나 `NOT_IN_MAINTENANCE`로 답합니다. `CONFLICT`는 이 순서를 지키지 못한 때를 위해 값 목록에 남겨 둡니다.
 - 응답하지 않으면 호출한 서비스가 같은 업무 번호로 다시 보냅니다. rental은 처음 결과를 돌려줍니다.
 
 ### 지역 rental · report가 부르는 API
@@ -2158,8 +2159,8 @@ Content-Type: application/json
 | body | scanType | string | Y | `COLLECT` 수거, `RECOVER` 회수, `DOCK` 거치, `CENTER_LOAD` 센터 상차, `CENTER_UNLOAD` 센터 하차 | 값 목록 |
 | body | taskId | string | N | 작업 번호 | 40자 이하. 작업 없이 하는 호출(미배치 최초 거치, 오프라인 입고의 앞 단계, 종료 인계의 정상 하차)은 보내지 않음 |
 | body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음 |
-| body | stationId | string | 조건 | 수거 대여소 또는 거치 대여소 | `COLLECT`·`DOCK`일 때 필수 |
-| body | centerId | string | 조건 | 정비센터 번호 | `CENTER_LOAD`·`CENTER_UNLOAD`일 때 필수 |
+| body | stationId | string | 조건 | 수거 대여소 또는 거치 대여소 | `COLLECT`·`DOCK`일 때 필수. 보내면 공백만으로는 안 됨 |
+| body | centerId | string | 조건 | 정비센터 번호 | `CENTER_LOAD`·`CENTER_UNLOAD`일 때 필수. 보내면 공백만으로는 안 됨 |
 | body | scannedAt | string | Y | 스캔 시각 | ISO 8601 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -2264,6 +2265,7 @@ Content-Type: application/json
 
 - POST `/internal/rental/bikes/{bikeNo}/recovery-failures` · F-RNT-24 현장 작업 반영(회수 실패 신고) · R-RNT-14, D-RNT-99·154
 - 호출: 같은 지역 field-ops(FieldOps F-FOP-08 고장 · 신고 회수 QR 스캔 · 소속 센터 하차 · 자전거별 미발견 보고의 미발견 보고). 무응답: field-ops가 같은 보고 번호로 다시 보냄.
+- 이미 장기 미회수인 자전거의 신고도 반영하고 변경 차수를 올려 보냅니다. 그사이 접수된 신고까지 닫기 위해서입니다. 바뀐 시각은 받은 신고 시각 가운데 가장 늦은 것입니다.
 - 미회수면 이용 상태를 그대로 두고, 대기면 미회수(분실, 분실 원인 `RECOVERY_FAIL`)로 바꾸고 점검 지정(사유 `UNRECOVERED`, 근거 번호 = 보고 번호)을 요청합니다. 두 경우 모두 장기 미회수를 바로 Y로 하고 EV-RNT-04를 보내며 이상 건(`RECOVERY_FAIL`)을 남깁니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -2320,6 +2322,7 @@ Content-Type: application/json
 - POST `/internal/rental/bikes/{bikeNo}/field-faults` · F-RNT-24 현장 작업 반영(작업 중 고장 발견) · R-RNT-14, D-RNT-120
 - 호출: 같은 지역 field-ops(FieldOps F-FOP-07 재배치 QR 스캔 (정상 회수 · 배치 · 미배치 거치 · 고장 발견)). 무응답: field-ops가 같은 스캔 고유값으로 다시 보냄.
 - 이용 상태는 바꾸지 않고 점검 지정(사유 `FIELD_FAULT`)을 요청합니다(EV-RNT-10).
+- 이미 현장 고장으로 지정된 자전거면 새 지정 순번으로 다시 요청합니다. 앞의 지정이 반영 전이면 두 발견 시각 중 늦은 것을 담습니다(R-RNT-14). 고장 내용은 같은 번호를 대조하는 데만 쓰고 저장하지 않습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -2370,7 +2373,8 @@ Content-Type: application/json
 
 - POST `/internal/rental/bikes/{bikeNo}/repair-completions` · F-RNT-24 현장 작업 반영(센터 정비 완료) · D-RNT-44·108
 - 호출: 같은 지역 bike([Bike API-BIK-09](../bike/Bike_API명세서.md#api-bik-09)의 정비 완료 처리, Bike F-BIK-04 센터 정비 완료). 무응답: bike가 같은 정비 번호로 다시 부름.
-- 사본의 자전거 버전이 받은 버전 이상이고 요청한 사용 제한이 없고 정비 중이면 미배치로 바꿉니다. 대여소 지정은 거치 스캔으로 합니다.
+- 사본의 자전거 버전이 받은 버전 이상이고 요청한 사용 제한이 없고 정비 중이면 미배치로 바꿉니다. 대여소 지정은 거치 스캔으로 합니다. LTE 이상을 뺀 사용 제한을 닫습니다(D-RNT-196).
+- 정비 중인지, 사본의 버전, 요청한 사용 제한 순서로 봅니다. 정비 중이 아니면 다시 불러도 결과가 같기 때문입니다.
 - `KEY_PENDING`·`LIMIT_PENDING`·`CONFLICT`는 확정 결과가 아니라 저장하지 않습니다(`isFinal = false`). bike가 같은 정비 번호로 다시 부르면 그때 상태로 다시 판정합니다.
 - `BIKE_NOT_REGISTERED`와 `NOT_IN_MAINTENANCE`는 확정 결과입니다(`isFinal = true`). `BIKE_NOT_REGISTERED`를 받은 bike는 다시 부르지 않고 운영 경보(EV-COM-01 `BIK_UNKNOWN_BIKE`)를 요청한 뒤 정비 작업을 정비 대기로 돌립니다. 400·409도 bike가 다시 부르지 않고 운영 경보로 넘겨 사람이 확인합니다(D-RNT-159, Bike D-BIK-43).
 
@@ -2424,7 +2428,7 @@ Content-Type: application/json
 
 - GET `/internal/rental/field-status` · F-RNT-31 현장 현황 조회 · D-RNT-36·87·99·115, NF(p99 3초)
 - 호출: 같은 지역 field-ops(FieldOps F-FOP-09 2시간 정기 작업 업데이트 · 10분 실시간 재고·점검 자전거·신고 비교 · OR-Tools 최적화, 지자체마다 10분(안)에 한 번). 무응답(E1): field-ops가 이번 회차를 건너뛰고 기존 계획을 유지합니다.
-- 세 목록을 같은 시점의 값으로 한 번에 줍니다. 페이지로 나누지 않습니다. 개인정보는 담지 않습니다. 원본 DB에서 읽습니다.
+- 세 목록을 같은 시점의 값으로 한 번에 줍니다. 페이지로 나누지 않습니다. 개인정보는 담지 않습니다. 원본 DB에서 읽습니다. 한 자전거는 `stationTargets`와 `outsideTargets` 가운데 하나에만 있습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -2433,13 +2437,13 @@ Content-Type: application/json
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.baseAt | string | N | 기준 시각 |
-| 200 | data.stations[] | object[] | N | 대여소별 대여 가능 자전거 수. 일시 중지·폐쇄 대여소에 남은 자전거도 같은 기준으로 셈 |
+| 200 | data.stations[] | object[] | N | 대여소별 대여 가능 자전거 수. 사본에 있는 모든 대여소를 담고 한 대도 없으면 0. 일시 중지·폐쇄 대여소에 남은 자전거도 같은 기준으로 셈 |
 | 200 | data.stations[].stationId | string | N | 대여소 번호 |
 | 200 | data.stations[].availableCount | integer | N | 대여 가능 자전거 수(대기 + 운영 + 요청한 사용 제한 없음 + 단말 공개키 있음) |
 | 200 | data.stationTargets[] | object[] | N | 대여소에 있는 회수 대상 |
 | 200 | data.stationTargets[].bikeNo | string | N | 자전거 식별번호 |
 | 200 | data.stationTargets[].stationId | string | N | 대여소. 자동 분실이면 분실 전 대여소 |
-| 200 | data.stationTargets[].reason | string | N | 회수 사유. `INSPECTION` 대기이면서 점검 사유가 있거나 점검을 요청함, `AUTO_LOST` 자동 분실(장기 미회수 Y는 뺌) |
+| 200 | data.stationTargets[].reason | string | N | 회수 사유. `INSPECTION` 대기이면서 점검 사유가 있거나 점검을 요청함, `AUTO_LOST` 자동 분실(장기 미회수 Y와 `outsideTargets`에 담은 자전거는 뺌) |
 | 200 | data.outsideTargets[] | object[] | N | 대여소 밖 회수 대상. 신호 끊김이거나 장기 미회수 Y면 뺌 |
 | 200 | data.outsideTargets[].bikeNo | string | N | 자전거 식별번호 |
 | 200 | data.outsideTargets[].reason | string | N | 회수 사유. `THEFT`, `LOST`, `UNLOCK_FAIL` |

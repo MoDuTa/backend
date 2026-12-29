@@ -16,6 +16,8 @@ public class RentalConfig {
     CommonErrorCodes rentalErrorCodes() {
         return CommonErrorCodes.of(
                 ServiceModule.RENTAL_REGIONAL,
-                Map.of(CommonError.INVALID_REQUEST, RentalErrorCode.RNT_INVALID_REQUEST));
+                Map.of(
+                        CommonError.INVALID_REQUEST, RentalErrorCode.RNT_INVALID_REQUEST,
+                        CommonError.CALLER_NOT_ALLOWED, RentalErrorCode.RNT_ACCESS_DENIED));
     }
 }
