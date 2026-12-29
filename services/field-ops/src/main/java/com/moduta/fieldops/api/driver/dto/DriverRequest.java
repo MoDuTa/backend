@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import org.jspecify.annotations.Nullable;
 
-/** F-FOP-05·06·07 배송기사 요청 DTO. */
+/** F-FOP-05·06·07·08 배송기사 요청 DTO. */
 public final class DriverRequest {
     private DriverRequest() {}
 
@@ -44,4 +44,6 @@ public final class DriverRequest {
             @Nullable BigDecimal deviceLongitude,
             @Nullable Boolean isManualPlace,
             @Nullable OffsetDateTime scannedAt) {}
+
+    public record NotFound(@Nullable String memo) {}
 }
