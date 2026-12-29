@@ -963,4 +963,116 @@ class AdminStationWriteIntegrationTest {
                         .single())
                 .isZero();
     }
+
+    @Autowired
+    com.moduta.station.application.station.ReceiveStationImport receive;
+
+    @Autowired
+    com.moduta.station.application.station.ProcessStationImports process;
+
+    @Autowired
+    com.moduta.station.application.station.ReadStationImport results;
+
+    private ObjectNode batch(int n, int total, String stage) {
+        return json.createObjectNode()
+                .put("stage", stage)
+                .put("submissionId", ADMIN)
+                .put("batchNo", n)
+                .put("batchCount", total);
+    }
+
+    private ObjectNode site(int line, String name, double latitude) {
+        return ((ObjectNode) json.readTree(REGISTRATION))
+                .put("stationName", name)
+                .put("latitude", latitude)
+                .put("sourceKey", "00" + line)
+                .put("rowNo", line);
+    }
+
+    @Test
+    @DisplayName("묶음 누락 대기 후 같은 이름과 좌표가 모두 일치한 경우만 거절하고 성공 번호를 보존한다")
+    void bulk() {
+        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        var first = batch(1, 2, "STATION");
+        first.putArray("rows").add(site(2, "중앙", 37.5)).add(site(3, "중앙", 37.6));
+        receive.execute(KEY, KEY + ":STATION:batch:1", first, false);
+        assertThat(results.execute(KEY, "STATION", null).data().missingBatchNos())
+                .containsExactly(2);
+        var second = batch(2, 2, "STATION");
+        second.putArray("rows").add(site(4, "서쪽", 37.5)).add(site(5, "중앙", 37.5));
+        receive.execute(KEY, KEY + ":STATION:batch:2", second, false);
+        process.execute(KEY);
+        var data = results.execute(KEY, "STATION", null).data();
+        assertThat(data.status()).isEqualTo("COMPLETED");
+        assertThat(data.completedCount()).isEqualTo(4);
+        assertThat(data.rows().getLast().failureReason()).isEqualTo("STN_STATION_DUPLICATE");
+        assertThat(jdbc.sql("select count(*) from station_inventory")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
+        receive.execute(KEY, KEY + ":STATION:batch:1", first, false);
+        assertThat(results.execute(KEY, "STATION", null).data()).isEqualTo(data);
+        var resume = json.createObjectNode().put("stage", "STATION").put("resumeSeq", 1);
+        resume.putArray("sourceKeys").add("002").add("005");
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":STATION:resume:1", resume, true))
+                .isInstanceOf(BusinessException.class);
+        resume.putArray("sourceKeys").add("005");
+        receive.execute(KEY, KEY + ":STATION:resume:2", resume.put("resumeSeq", 2), true);
+        process.execute(KEY);
+        var retried = results.execute(KEY, "STATION", null).data();
+        assertThat(retried.rows().getFirst()).isEqualTo(data.rows().getFirst());
+        assertThat(retried.rows().getLast().resumeSeq()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("비콘 등록은 지역별로 판단하고 묶음 내용 변경을 차단한다")
+    void bulkBeacons() {
+        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        var input = batch(1, 1, "BEACON");
+        var rows = input.putArray("rows");
+        rows.addObject().put("sourceKey", "001-A").put("rowNo", 2);
+        rows.addObject().put("sourceKey", "002-B").put("rowNo", 3);
+        receive.execute(KEY, KEY + ":BEACON:batch:1", input, false);
+        process.execute(KEY);
+        var data = results.execute(KEY, "BEACON", null).data();
+        assertThat(data.rows().getFirst().beaconStatus()).isEqualTo("UNINSTALLED");
+        assertThat(data.rows().getLast().failureReason()).isEqualTo("STN_BEACON_REGION_MISMATCH");
+        rows.addObject().put("sourceKey", "001-C").put("rowNo", 4);
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":BEACON:batch:1", input, false))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("설치와 철거가 다른 묶음이어도 마지막 비콘 교체를 한 번에 반영한다")
+    void replaceAcrossBatches() throws Exception {
+        when(tenant.status(null)).thenReturn(tenantStatus("ACTIVE", 3));
+        String siteId = registeredId();
+        jdbc.sql("insert into beacon(beacon_id,station_id,installed_at) values('001-OLD',?,now())")
+                .param(siteId)
+                .update();
+        jdbc.sql("insert into beacon(beacon_id) values('001-NEW')").update();
+        jdbc.sql("update station set status='OPERATING' where station_id=?")
+                .param(siteId)
+                .update();
+        var first = batch(1, 2, "MAPPING");
+        first.putArray("rows")
+                .addObject()
+                .put("sourceKey", "001-OLD")
+                .put("rowNo", 2)
+                .put("stationId", siteId)
+                .put("action", "REMOVE");
+        var second = batch(2, 2, "MAPPING");
+        second.putArray("rows")
+                .addObject()
+                .put("sourceKey", "001-NEW")
+                .put("rowNo", 3)
+                .put("stationId", siteId)
+                .put("action", "INSTALL");
+        receive.execute(KEY, KEY + ":MAPPING:batch:1", first, false);
+        receive.execute(KEY, KEY + ":MAPPING:batch:2", second, false);
+        process.execute(KEY);
+        var output = results.execute(KEY, "MAPPING", null).data().rows();
+        assertThat(output.getFirst().beaconStatus()).isEqualTo("REMOVED");
+        assertThat(output.getLast().beaconStatus()).isEqualTo("INSTALLED");
+    }
 }

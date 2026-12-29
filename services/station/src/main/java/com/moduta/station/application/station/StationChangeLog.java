@@ -51,6 +51,21 @@ class StationChangeLog {
             String status,
             List<String> beaconIds) {}
 
+    void imported(Station station, String job) {
+        var now = timestamp();
+        writes.create(station, now);
+        writes.recordChange(
+                station,
+                "IMPORT",
+                job,
+                "대여소 일괄 등록",
+                now,
+                json.writeValueAsString(Map.of("after", State.of(station))),
+                null);
+        enqueue(station, now, "station-changed");
+        events.publishEvent(new RecoverInspections.Registered(station.getStationId()));
+    }
+
     void register(Station station, Registration request) {
         OffsetDateTime now = timestamp();
         writes.create(station, now);

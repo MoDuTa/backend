@@ -8,6 +8,10 @@ import lombok.RequiredArgsConstructor;
 @Getter
 @RequiredArgsConstructor
 public enum StationErrorCode implements ErrorCode {
+    STN_IMPORT_CONFLICT(409, "기존 작업과 요청 내용이 다릅니다."),
+    STN_IMPORT_UNAVAILABLE(503, "등록 작업을 확인할 수 없습니다."),
+    STN_RESULT_CURSOR_CHANGED(409, "첫 페이지부터 다시 조회해 주세요."),
+    STN_RESUME_UNAVAILABLE(409, "미등록 행과 이전 실행 결과를 확인해 주세요."),
     STN_INVALID_INPUT(400, "요청 항목과 형식을 확인해 주세요."),
     STN_QUERY_REQUIRED(400, "대여소 이름을 입력해 주세요."),
     STN_SNAPSHOT_LIMIT(400, "대여소는 최대 500곳씩 요청해 주세요."),
