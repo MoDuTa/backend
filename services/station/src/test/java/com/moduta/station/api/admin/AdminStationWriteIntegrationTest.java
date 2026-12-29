@@ -992,6 +992,7 @@ class AdminStationWriteIntegrationTest {
     @Test
     @DisplayName("묶음 누락 대기 후 같은 이름과 좌표가 모두 일치한 경우만 거절하고 성공 번호를 보존한다")
     void bulk() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
         when(tenant.status(null)).thenThrow(new IllegalStateException("offline"));
         var first = batch(1, 2, "STATION");
         first.putArray("rows").add(site(2, "중앙", 37.5)).add(site(3, "중앙", 37.6));
@@ -1083,6 +1084,7 @@ class AdminStationWriteIntegrationTest {
     @Test
     @DisplayName("F-STN-05 E2 운영 종료 확정 후 미등록 처리")
     void endedImport() {
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
         var input = batch(1, 1, "STATION");
         input.putArray("rows").add(site(2, "서쪽", 37.5));
         receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
@@ -1098,5 +1100,24 @@ class AdminStationWriteIntegrationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("NOT_REGISTERED");
+    }
+
+    @Test
+    @DisplayName("F-STN-12 사본이 없으면 접수하지 않고 대조 전에는 처리하지 않는다")
+    void pauseWhenUnverified() {
+        var input = batch(1, 1, "STATION");
+        input.putArray("rows").add(site(2, "서쪽", 37.5));
+        assertThatThrownBy(() -> receive.execute(KEY, KEY + ":STATION:batch:1", input, false))
+                .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        receive.execute(KEY, KEY + ":STATION:batch:1", input, false);
+        snapshots.requireReconciliation();
+        process.execute(KEY);
+        assertThat(jdbc.sql("select count(*) from station").query(Integer.class).single())
+                .isZero();
+        snapshots.execute(() -> tenantStatus("ACTIVE", 3));
+        process.execute(KEY);
+        assertThat(jdbc.sql("select count(*) from station").query(Integer.class).single())
+                .isOne();
     }
 }

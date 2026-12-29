@@ -13,15 +13,23 @@ import org.springframework.stereotype.Component;
 @Slf4j
 public class StationImportSchedule {
     private final JdbcClient db;
+    private final com.moduta.station.application.copy.ApplyTenantSnapshot snapshots;
+    private final com.moduta.station.application.copy.ReconcileTenantSnapshot reconcile;
     private final ProcessStationImports process;
 
     @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "F-STN-05-import", lockAtMostFor = "PT10M")
     @Scheduled(fixedDelayString = "PT10S")
     public void execute() {
-        for (String id : db.sql(
+        var jobs = db.sql(
                         "select job_id from import_attempt where status in ('READY','RUNNING','HELD') order by updated_at limit 20")
                 .query(String.class)
-                .list()) {
+                .list();
+        if (jobs.isEmpty()) return;
+        if (!snapshots.hasReconciledStatus()) {
+            reconcile.execute(false);
+            if (!snapshots.hasReconciledStatus()) return;
+        }
+        for (String id : jobs) {
             try {
                 process.execute(id);
             } catch (org.springframework.dao.DataAccessException | com.moduta.common.core.error.BusinessException e) {

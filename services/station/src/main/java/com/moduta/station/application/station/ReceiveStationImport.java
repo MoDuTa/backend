@@ -17,6 +17,7 @@ import tools.jackson.databind.JsonNode;
 @RequiredArgsConstructor
 public class ReceiveStationImport {
     private final JdbcClient db;
+    private final com.moduta.station.application.copy.ApplyTenantSnapshot snapshotCheck;
     private final TransactionTemplate tx;
     private final com.moduta.station.domain.copy.TenantSnapshotRepository tenant;
 
@@ -134,7 +135,10 @@ public class ReceiveStationImport {
         else {
 
             accepted = Objects.requireNonNull(tx.execute(t -> {
-                var actual = tenant.lockStatus().snapshot().current();
+                var locked = tenant.lockStatus();
+                var actual = locked.snapshot().current();
+                if (actual == null || !snapshotCheck.hasReconciledStatus(locked))
+                    throw new BusinessException(STN_IMPORT_UNAVAILABLE);
                 if (actual != null && actual.status().equals("ENDED"))
                     throw new BusinessException(STN_REGISTRATION_BLOCKED);
                 db.sql("select pg_advisory_xact_lock(hashtext(?))")

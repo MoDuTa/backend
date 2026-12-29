@@ -19,6 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 public class ProcessStationImports {
     private final JdbcClient db;
+    private final com.moduta.station.application.copy.ApplyTenantSnapshot snapshotCheck;
     private final TransactionTemplate tx;
     private final DeploymentNames names;
 
@@ -53,7 +54,9 @@ public class ProcessStationImports {
 
         for (int i = 0; i < 100; i++) {
             Boolean more = tx.execute(t -> {
-                var actual = tenant.lockStatus().snapshot().current();
+                var locked = tenant.lockStatus();
+                var actual = locked.snapshot().current();
+                if (actual == null || !snapshotCheck.hasReconciledStatus(locked)) return false;
                 if (actual != null && actual.status().equals("ENDED")) return false;
                 var current = db.sql(
                                 "select resume_seq from import_attempt where job_id=? and status in ('READY','RUNNING','HELD') for update skip locked")
