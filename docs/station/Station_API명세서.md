@@ -1056,7 +1056,7 @@ Content-Type: application/json
 | body | submissionId | string | Y | 제출 번호 | UUIDv7, 최초 제출과 일치 |
 | body | stage | string | Y | 작업 단계 | STATION 대여소, BEACON 비콘 목록, MAPPING 설치 매핑 |
 | body | batchNo | integer | Y | 묶음 번호 | 1~batchCount |
-| body | batchCount | integer | Y | 전체 묶음 수 | 1 이상 |
+| body | batchCount | integer | Y | 전체 묶음 수 | 1~5,000. 기존 작업이 상한을 초과하면 결과 조회 시 STN_IMPORT_CONFLICT를 반환하며 누락 번호를 잘라 보내지 않는다. |
 | body | rows | object[] | Y | 검증한 원본 행 | 1~5,000행, 원본 순서 |
 | body | rows[].rowNo | integer | Y | Integration의 CSV 원본 행 번호 | 헤더 1행, 첫 데이터부터 2 이상, 따옴표 안의 줄바꿈은 같은 행, 작업 내 유일하며 묶음마다 초기화하지 않음 |
 | body | rows[].sourceKey | string | Y | 원본 구분값 | 대여소는 앞뒤 공백을 제거한 UTF-8 1~2,048바이트, 비콘은 전체 고정 번호 |

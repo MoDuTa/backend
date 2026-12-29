@@ -117,6 +117,9 @@ jobs:
           fi
 
       # 의존성은 캐시하되 이전 빌드의 테스트 결과는 재사용하지 않는다.
+      - name: 이관 원천 열 매핑 검사
+        run: python3 -B -m unittest discover -s scripts/migration -p test_source_mapping.py
+
       - name: 전체 모듈 빌드, 품질 검사와 단위·통합 테스트
         id: build
         run: ./gradlew build --no-daemon --max-workers=3 --no-build-cache --console=plain
