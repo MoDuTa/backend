@@ -7,7 +7,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** F-ACC-24 미완료 가입·만료 자료 정리 중 첫 로그인 전 계정 파기 후 남은 문자 한도 기록 정리 */
+/** F-ACC-24 미완료 가입·만료 자료 정리 중 첫 로그인 전 계정 파기·탈퇴 후 남은 문자 한도 기록 정리 */
 @Service
 @RequiredArgsConstructor
 public class ExpireDetachedChallenges {

@@ -5,7 +5,7 @@ moduta:
     enabled: true
   outbox:
     enabled: true
-    topics: [ops-alert-requested, alert-requested, audit-recorded, signup-consent-cleanup-requested, account-security-changed, session-ended, tenant-master-password-changed, driver-status-changed, billing-operator-status-changed, first-login-completed-region-001, first-login-completed-region-002]
+    topics: [withdrawal-confirmed, withdrawal-canceled, withdrawal-confirmed-region-001, withdrawal-confirmed-region-002, ops-alert-requested, alert-requested, audit-recorded, signup-consent-cleanup-requested, account-security-changed, session-ended, tenant-master-password-changed, driver-status-changed, billing-operator-status-changed, first-login-completed-region-001, first-login-completed-region-002]
   processed-event:
     enabled: true
 spring:
