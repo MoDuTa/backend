@@ -17,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.*;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** F-ACC-09 시민 회원 탈퇴. 같은 증표의 재제출은 접수와 재인증을 반복하지 않는다. */
@@ -71,7 +72,7 @@ public class ApplyWithdrawal {
         Intake intake;
         try {
             intake = submit(user, command, proof);
-        } catch (DataAccessException unavailable) {
+        } catch (DataAccessException | TransactionException unavailable) {
             throw ACC_RESULT_UNCONFIRMED.failure();
         }
         return intake.created() ? check.first(intake.result()) : intake.result();

@@ -38,6 +38,9 @@ import org.springframework.test.context.*;
 import org.springframework.test.context.bean.override.mockito.*;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -97,6 +100,9 @@ class CitizenWithdrawalIntegrationTest {
 
     @MockitoBean
     SocialProvider provider;
+
+    @MockitoSpyBean
+    PlatformTransactionManager transactions;
 
     @MockitoSpyBean
     SessionStore sessions;
@@ -364,6 +370,47 @@ class CitizenWithdrawalIntegrationTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("ACC_RESULT_UNCONFIRMED"));
         assertThat(count("withdrawal_request")).isZero();
+        verifyNoInteractions(rental, billing);
+    }
+
+    @Test
+    @DisplayName("API-ACC-26 F-ACC-09 E2 접수 트랜잭션을 시작하지 못하면 503이고 같은 증표로 미접수를 확인한다")
+    void unavailableIntakeTransaction() throws Exception {
+        var receipt = token();
+        doThrow(new CannotCreateTransactionException("offline"))
+                .doCallRealMethod()
+                .when(transactions)
+                .getTransaction(any());
+
+        submitWithdrawal(receipt)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("ACC_RESULT_UNCONFIRMED"));
+
+        assertThat(count("withdrawal_request")).isZero();
+        assertThat(find.execute(receipt)).isEqualTo(new FindWithdrawalResult.Result("NOT_RECEIVED", null, true));
+        verifyNoInteractions(rental, billing);
+    }
+
+    @Test
+    @DisplayName("API-ACC-26 F-ACC-09 E2 접수 커밋 응답을 잃으면 503이고 같은 증표로 접수된 한 건을 확인한다")
+    void lostIntakeCommitResponse() throws Exception {
+        var receipt = token();
+        doAnswer(invocation -> {
+                    invocation.callRealMethod();
+                    throw new TransactionSystemException("commit response lost");
+                })
+                .doCallRealMethod()
+                .when(transactions)
+                .commit(any());
+
+        submitWithdrawal(receipt)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("ACC_RESULT_UNCONFIRMED"));
+
+        assertThat(find.execute(receipt)).isEqualTo(new FindWithdrawalResult.Result("PENDING", null, false));
+        assertThat(apply.execute(user, new Command(receipt, null, null, null)).status())
+                .isEqualTo("PENDING");
+        assertThat(count("withdrawal_request")).isOne();
         verifyNoInteractions(rental, billing);
     }
 

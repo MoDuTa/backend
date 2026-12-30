@@ -1426,7 +1426,7 @@ Content-Type: application/json
 | 409 | ACC_WITHDRAWAL_RECEIPT_EXPIRED | 미접수는 발급부터, 기존 접수는 접수부터 24시간이 지남. 기존 요청의 상태는 반환하지 않음 | F-ACC-09 E2 |
 | 503 | ACC_SESSION_SYNC_FAILED | 탈퇴 접수 전 세션 제한 준비 실패. 같은 증표로 재시도 가능 | D-ACC-36 |
 | 503 | ACC_TEMPORARY_UNAVAILABLE | 증표 검증 키 확인 실패. 복구 후 같은 증표로 재확인 | R-ACC-16 E1 |
-| 503 | ACC_RESULT_UNCONFIRMED | 기존 접수 대조 실패. 신청을 반복하지 않고 같은 증표로 [API-ACC-15](#api-acc-15) 결과 조회만 다시 | F-ACC-09 E2 |
+| 503 | ACC_RESULT_UNCONFIRMED | 기존 접수 대조 실패, 접수 트랜잭션 시작 실패 또는 커밋 결과 불명. 신청을 반복하지 않고 같은 증표로 [API-ACC-15](#api-acc-15) 결과 조회만 다시 | F-ACC-09 E2 |
 
 ```http
 POST /me/account/withdrawals HTTP/1.1
