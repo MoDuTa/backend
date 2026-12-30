@@ -248,6 +248,8 @@ for update of q
         }
         List<Batch> batches = new ArrayList<>();
         grouped.forEach((k, list) -> {
+            // 같은 멱등 키의 회원 배열은 정정본의 행 순서에 영향을 받지 않는다.
+            list.sort(java.util.Comparator.comparing(Request::id));
             var body = headers.getOrDefault(k, head).deepCopy();
             body.set(
                     "members", json.valueToTree(list.stream().map(Request::body).toList()));

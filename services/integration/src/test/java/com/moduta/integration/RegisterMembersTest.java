@@ -532,6 +532,15 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
     @org.junit.jupiter.params.provider.ValueSource(strings = {"lost", "WITHDRAWING", "SOURCE_UNAVAILABLE"})
     @DisplayName("F-ITG-15 판 교체 후 최초 요청과 현재 회원 결과")
     void previousRegistration(String reason) {
+        db.sql(
+                        "insert into member_origin(origin_id,source_system_id,legacy_member_id) values('o2','SOURCE','0002'),('o3','SOURCE','0003')")
+                .update();
+        db.sql(
+                        "insert into migration_member(member_id,migration_id,origin_id,status) values('m2','roster','o2','STAGED')")
+                .update();
+        db.sql(
+                        "insert into temporary_record(record_id,file_id,line_no,member_id,account_ref,normalized_data) select 't2','file',3,'m2','ref2',normalized_data from temporary_record where record_id='t'")
+                .update();
         var keys = new java.util.ArrayList<String>();
         var bodies = new java.util.ArrayList<JsonNode>();
         when(client.members(anyString(), any())).thenAnswer(i -> {
@@ -542,6 +551,9 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
             if (reason.equals("lost")) throw new IllegalStateException("timeout");
             var held = reply(body, "HELD");
             ((tools.jackson.databind.node.ObjectNode)
+                            held.path("data").path("members").path(1))
+                    .put("reason", reason);
+            ((tools.jackson.databind.node.ObjectNode)
                             held.path("data").path("members").path(0))
                     .put("reason", reason);
             return held;
@@ -549,21 +561,28 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
         dispatch.execute();
         new MigrationFixtures(db).batch("final", "roster", "FINAL");
         db.sql(
-                        "insert into migration_member(member_id,migration_id,origin_id,status) values('current','final','o','STAGED')")
+                        "insert into migration_member(member_id,migration_id,origin_id,status) values('current','final','o','STAGED'),('current2','final','o2','STAGED'),('current3','final','o3','STAGED')")
                 .update();
         db.sql(
                         "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values('extra','final','ORG','config','MEMBER','extra',repeat('b',64),1)")
                 .update();
         db.sql(
-                        "insert into temporary_record(record_id,file_id,line_no,member_id,account_ref,normalized_data) values('new','extra',2,'current','new-ref',jsonb_build_object('manifest','newManifest'))")
+                        "insert into temporary_record(record_id,file_id,line_no,member_id,account_ref,normalized_data) select 'new'||n,'extra',n,member,'ref'||n,jsonb_build_object('manifest','newManifest') from (values (2,'current2'),(3,'current'),(4,'current3')) as x(n,member)")
                 .update();
         when(client.check(any())).thenReturn(json.readTree("""
 {"data":{"status":"DONE","sourceVersion":"final","duplicates":[]}}
 """));
         dispatch.execute();
         dispatch.execute();
-        assertThat(keys).hasSize(2).containsOnly(keys.getFirst());
-        assertThat(bodies).containsOnly(bodies.getFirst());
+        assertThat(keys).hasSize(3);
+        assertThat(java.util.Collections.frequency(keys, keys.getFirst())).isEqualTo(2);
+        assertThat(bodies.getFirst().path("members").size()).isEqualTo(2);
+        assertThat(java.util.Collections.frequency(bodies, bodies.getFirst())).isEqualTo(2);
+        assertThat(db.sql("select count(*) from migration_member where migration_id='final' and status='KEEPING'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
+
         assertThat(db.sql("select status from migration_member where member_id='current'")
                         .query(String.class)
                         .single())
