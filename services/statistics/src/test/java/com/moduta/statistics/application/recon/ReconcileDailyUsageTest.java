@@ -15,6 +15,7 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.tenant.TenantStatus;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.statistics.application.aggregate.ReconciliationInProgressException;
 import com.moduta.statistics.application.aggregate.ReflectRideEnded;
 import com.moduta.statistics.application.aggregate.dto.ReflectRideEndedCommand;
 import com.moduta.statistics.application.port.RegionalRentalPort;
@@ -869,6 +870,104 @@ class ReconcileDailyUsageTest {
                    AND target_date IN ('2026-12-19', '2026-12-20') AND status = 'DONE'
                 """).query(Integer.class).single();
         assertThat(resendDates001).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName(
+            "F-STT-04·API-STT-03(PR #597 2회차): 보류 직후 예외 시 대기 보존, 90일 초과 이벤트 보류 직렬화, 중복 rentalId COUNT_MISMATCH, 이름 저장 예외 격리, pendingCount>0 완료 거절을 검증한다")
+    void verifiesCodeRabbitFindingsFixes() {
+        // 1) 이름 저장 예외(101자) 격리: 001 이름 저장 실패해도 002 이름 저장·대여 대조가 계속 진행됨
+        when(tenantSyncPort.fetchTenantInfoList())
+                .thenReturn(Optional.of(
+                        List.of(new TenantInfoItem("001", "가".repeat(101), 1L), new TenantInfoItem("002", "정상시", 1L))));
+        when(tenantSyncPort.fetchTenantStatus("002"))
+                .thenReturn(Optional.of(new TenantStatusSnapshot(
+                        "002", TenantStatus.ACTIVE, 1L, Instant.parse("2026-12-01T00:00:00Z"), 1L, null)));
+        insertActiveTenant("001", TenantStatus.ACTIVE);
+        stubEmptyRentalResponses("001", false, null);
+
+        // 2) 002: 12-05(창 가장 오래된 날) REBUILDING 보류 커밋 직후 RuntimeException -> RETRY 대기 행이 이미 커밋되어 남아야 함
+        when(regionalRentalPort.fetchDailyRentals(eq("002"), eq("CORRECTED"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("002", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("002"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new UnusedFixesPage("002", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("002"), any(), any()))
+                .thenReturn(FetchResult.ok(
+                        new DailyRentalCountsPage("002", Map.of(LocalDate.of(2026, 12, 5), 2), false, null)));
+        when(regionalRentalPort.fetchDailyRentals(
+                        eq("002"), eq("RECOUNT"), eq(LocalDate.of(2026, 12, 5)), isNull(), anyInt()))
+                .thenThrow(new RuntimeException("crash-after-hold"));
+
+        reconcileDailyUsage.execute();
+
+        String name002 = jdbc.sql("SELECT tenant_name FROM tenant_snapshot WHERE tenant_id = '002'")
+                .query(String.class)
+                .single();
+        assertThat(name002).isEqualTo("정상시");
+
+        Integer pendingDec05 = jdbc.sql("""
+                SELECT COUNT(*) FROM recon_pending
+                 WHERE tenant_id = '002' AND recon_kind = 'RENTAL' AND target_date = '2026-12-05'
+                """).query(Integer.class).single();
+        assertThat(pendingDec05).isEqualTo(1);
+
+        // 3) 중복 rentalId(totalCount=2이나 고유 ID 1건) -> COUNT_MISMATCH로 실패하고 기존 집계 유지
+        insertActiveTenant("003", TenantStatus.ACTIVE);
+        ride("003", "003-orig", "U1", "2026-12-18T01:00:00Z");
+        when(regionalRentalPort.fetchDailyRentals(eq("003"), eq("CORRECTED"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("003", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("003"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new UnusedFixesPage("003", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("003"), any(), any()))
+                .thenReturn(FetchResult.ok(
+                        new DailyRentalCountsPage("003", Map.of(LocalDate.of(2026, 12, 18), 2), false, null)));
+        when(regionalRentalPort.fetchDailyRentals(
+                        eq("003"), eq("RECOUNT"), eq(LocalDate.of(2026, 12, 18)), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "003",
+                        2,
+                        false,
+                        null,
+                        List.of(
+                                new DailyRentalItem(
+                                        "003-dup", "U1", Instant.parse("2026-12-18T01:00:00Z"), false, false),
+                                new DailyRentalItem(
+                                        "003-dup", "U1", Instant.parse("2026-12-18T01:00:00Z"), false, false)),
+                        null)));
+        reconcileDailyUsage.execute();
+
+        String failReason003 = jdbc.sql("""
+                SELECT fail_reason FROM recon_run
+                 WHERE tenant_id = '003' AND recon_kind = 'RENTAL' AND target_date = '2026-12-18'
+                """).query(String.class).single();
+        assertThat(failReason003).isEqualTo("COUNT_MISMATCH");
+
+        // 4) 90일 초과 EV-RNT-03이 REBUILDING 보류 중 도착하면 ReconciliationInProgressException으로 보류
+        jdbc.sql("""
+                INSERT INTO recon_run (
+                    tenant_id, recon_kind, target_date, batch_date, trigger_reason,
+                    status, hold_expires_at, is_adjusted
+                )
+                VALUES ('001', 'RENTAL', '2026-08-01', '2026-12-19', 'LATE_EVENT', 'REBUILDING', :exp, false)
+                """)
+                .param("exp", Timestamp.from(Instant.now().plusSeconds(600)))
+                .update();
+        assertThatThrownBy(() -> ride("001", "001-old-ev", "U-OLD", "2026-08-01T01:00:00Z"))
+                .isInstanceOf(ReconciliationInProgressException.class);
+
+        // 5) API-STT-03: COMPLETED 원천이어도 pendingCount > 0이면 isAllCompleted=false, 마감된 원천은 90일 초과 이벤트 대기를 새로 쌓지 않음
+        insertActiveTenant("004", TenantStatus.ENDED);
+        jdbc.sql("""
+                INSERT INTO recon_scope (tenant_id, source_service, scope_status, closing_date, last_done_date, closed_at)
+                VALUES ('004', 'RENTAL', 'COMPLETED', '2026-12-10', '2026-12-10', '2026-12-11T02:00:00+09:00')
+                """).update();
+        ride("004", "004-old-closed", "U-OLD", "2026-08-01T01:00:00Z");
+        assertThat(getReconScope.execute("004").isAllCompleted()).isTrue();
+        jdbc.sql("""
+                INSERT INTO recon_pending (tenant_id, recon_kind, target_date, pending_reason)
+                VALUES ('004', 'RENTAL', '2026-12-09', 'RETRY')
+                """).update();
+        assertThat(getReconScope.execute("004").isAllCompleted()).isFalse();
     }
 
     private void insertActiveTenant(String tenantId, TenantStatus status) {

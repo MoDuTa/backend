@@ -14,5 +14,7 @@ public interface ReconHoldRepository {
     void insertPendingIfAbsent(
             String tenantId, String reconKind, LocalDate targetDate, String pendingReason, Instant requestedAt);
 
+    boolean isScopeClosedForDate(String tenantId, LocalDate targetDate);
+
     record RebuildHold(long reconId, Instant holdExpiresAt) {}
 }

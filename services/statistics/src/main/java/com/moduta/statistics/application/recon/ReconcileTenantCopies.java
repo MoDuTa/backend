@@ -41,11 +41,15 @@ public class ReconcileTenantCopies {
         if (infoListOpt.isPresent()) {
             for (TenantInfoItem item : infoListOpt.get()) {
                 targetTenantIds.add(item.tenantId());
-                transactionTemplate.executeWithoutResult(status -> {
-                    tenantCopyRepository.ensureSnapshotExists(item.tenantId());
-                    tenantCopyRepository.lockSnapshot(item.tenantId());
-                    tenantCopyRepository.updateNameIfNewer(item.tenantId(), item.tenantName(), item.infoChangeNo());
-                });
+                try {
+                    transactionTemplate.executeWithoutResult(status -> {
+                        tenantCopyRepository.ensureSnapshotExists(item.tenantId());
+                        tenantCopyRepository.lockSnapshot(item.tenantId());
+                        tenantCopyRepository.updateNameIfNewer(item.tenantId(), item.tenantName(), item.infoChangeNo());
+                    });
+                } catch (RuntimeException e) {
+                    log.warn("F-STT-04 지자체 이름 사본 저장 중 예외 발생 tenantId={}: {}", item.tenantId(), e.getMessage());
+                }
             }
         } else {
             log.warn("F-STT-04 API-TNT-30 조회 실패로 기존 지자체 사본 목록만 대조합니다");

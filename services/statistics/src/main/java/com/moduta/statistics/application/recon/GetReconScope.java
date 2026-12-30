@@ -53,9 +53,10 @@ public class GetReconScope {
                         .build())
                 .toList();
 
-        boolean allCompleted = rows.stream()
-                .anyMatch(row -> ReconRepository.SOURCE_RENTAL.equals(row.sourceService())
-                        && ReconRepository.SCOPE_COMPLETED.equals(row.scopeStatus()));
+        boolean allCompleted = pendingCount == 0
+                && rows.stream()
+                        .anyMatch(row -> ReconRepository.SOURCE_RENTAL.equals(row.sourceService())
+                                && ReconRepository.SCOPE_COMPLETED.equals(row.scopeStatus()));
 
         return ReconScopeResult.builder()
                 .tenantId(tenantId)

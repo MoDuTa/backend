@@ -501,7 +501,13 @@ public class ReconcileDailyUsage {
         Instant holdExpiresAt = holdNow.plus(properties.reconHoldMinutes(), ChronoUnit.MINUTES);
         Optional<Long> reconIdOpt = transactionTemplate.execute(status -> {
             reconRepository.expireStaleRebuildHold(tenantId, targetDate, holdNow);
-            return reconRepository.tryStartRebuildHold(tenantId, targetDate, batchDate, triggerReason, holdExpiresAt);
+            Optional<Long> started =
+                    reconRepository.tryStartRebuildHold(tenantId, targetDate, batchDate, triggerReason, holdExpiresAt);
+            if (started.isPresent()) {
+                reconRepository.insertPendingIfAbsent(
+                        tenantId, ReconRepository.KIND_RENTAL, targetDate, ReconRepository.TRIGGER_RETRY, holdNow);
+            }
+            return started;
         });
         if (reconIdOpt == null || reconIdOpt.isEmpty()) {
             return;
@@ -616,7 +622,11 @@ public class ReconcileDailyUsage {
             collected.addAll(page.items());
             String nextCursor = page.nextCursor();
             if (nextCursor == null) {
-                if (collected.size() != expectedTotal) {
+                long uniqueCount = collected.stream()
+                        .map(DailyRentalItem::rentalId)
+                        .distinct()
+                        .count();
+                if (collected.size() != expectedTotal || uniqueCount != expectedTotal) {
                     return PagedFetch.failed(ReconRepository.FAIL_COUNT_MISMATCH, expectedTotal, collected.size());
                 }
                 return PagedFetch.complete(expectedTotal, List.copyOf(collected));
@@ -662,7 +672,11 @@ public class ReconcileDailyUsage {
             collected.addAll(page.items());
             String nextCursor = page.nextCursor();
             if (nextCursor == null) {
-                if (collected.size() != expectedTotal) {
+                long uniqueCount = collected.stream()
+                        .map(UnusedFixItem::rentalId)
+                        .distinct()
+                        .count();
+                if (collected.size() != expectedTotal || uniqueCount != expectedTotal) {
                     return PagedFetch.failed(ReconRepository.FAIL_COUNT_MISMATCH, expectedTotal, collected.size());
                 }
                 return PagedFetch.complete(expectedTotal, List.copyOf(collected));
