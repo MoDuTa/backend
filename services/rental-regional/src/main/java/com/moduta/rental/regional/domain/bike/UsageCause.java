@@ -2,6 +2,14 @@ package com.moduta.rental.regional.domain.bike;
 
 /** 이용 상태가 바뀐 계기(API-RNT-16의 causeType). 구현한 기능이 남기는 값부터 둔다. */
 public enum UsageCause {
+    /** 승인(선점) */
+    RENT_APPROVED,
+    /** 대여 확정 */
+    RENT_CONFIRMED,
+    /** 실패 확정 */
+    RENT_FAILED,
+    /** 실패 뒤 늦은 열림 */
+    LATE_OPEN,
     /** 수거 */
     COLLECT,
     /** 회수 */

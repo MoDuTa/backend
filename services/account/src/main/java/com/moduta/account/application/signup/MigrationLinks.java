@@ -35,8 +35,16 @@ class MigrationLinks {
 
     record Candidate(String tenant, String request, String check, String source) {}
 
-    // 가입은 전국 프로필 하나에 대해 같은 번호로 검사된 건만 찾는다. 이후 모든 갱신과 이벤트는 지역 단위다.
+    // F-ACC-01 가입과 F-ACC-32 번호 변경에서 같은 번호로 검사된 가입 대기를 지역별로 묶는다.
     void onSignup(String user, String phone, Instant now) {
+        linkWaiting(user, phone, now, true);
+    }
+
+    void onPhoneChange(String user, String phone, Instant now) {
+        linkWaiting(user, phone, now, false);
+    }
+
+    private void linkWaiting(String user, String phone, Instant now, boolean signingUp) {
         var candidates = jdbc.sql("""
                 SELECT r.tenant_id, r.request_id, r.check_id, r.source_id
                 FROM migration_match m
@@ -69,6 +77,8 @@ class MigrationLinks {
             if ("MATCH".equals(decision)) {
                 matched.computeIfAbsent(c.tenant(), k -> new ArrayList<>()).add(c.request());
             } else {
+                // SOURCE_UNAVAILABLE은 가입 시각으로 재처리하는 보류다. 번호 변경을 과거 가입 시각으로 소급하지 않는다.
+                if (!signingUp && "SOURCE_UNAVAILABLE".equals(decision)) throw ACC_TEMPORARY_UNAVAILABLE.failure();
                 holdSignup(c.tenant(), c.request(), reason(decision), now);
             }
         }

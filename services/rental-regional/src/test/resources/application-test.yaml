@@ -1,2 +1,11 @@
+# 키는 단말 메시지 샘플(docs/rental/Rent_단말메시지_샘플.json)에 공개된 시험용 값이다.
 moduta:
   tenant-id: "001"
+  rental:
+    signing:
+      key-id: rnt-001-sign-202612-v1
+      private-key: TM0Imyj/ltqdtsNG7BFOD1uKMZ81q6Yk2oz27U+4pvs=
+    sealing:
+      private-key: dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=
+    session:
+      encryption-key: bW9kdXRhLWxvY2FsLXJlbnRhbC1zZXNzaW9uLWtleSE=

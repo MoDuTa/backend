@@ -1,6 +1,9 @@
 package com.moduta.rental.regional.domain.copy;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -10,6 +13,12 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class PolicyCopyRepository {
+
+    private static final String SELECT = """
+            SELECT policy_version, change_seq, effective_at, charge_unit_minutes, unit_fee, grace_minutes, fee_cap,
+                   theft_hours, loss_hours
+            FROM policy_copy
+            """;
 
     private final JdbcClient jdbc;
 
@@ -41,6 +50,38 @@ public class PolicyCopyRepository {
                 INSERT INTO policy_sync (singleton_id, checked_at) VALUES (1, :now)
                 ON CONFLICT (singleton_id) DO UPDATE SET checked_at = EXCLUDED.checked_at
                 """).param("now", now).update();
+    }
+
+    /** 지금 시행 중인 버전. 시행 시각이 지난 것 가운데 가장 늦게 시행한 버전이고, 시행 시각이 같으면 나중에 바꾼 버전이다. */
+    public Optional<PolicyVersion> findCurrent(OffsetDateTime now) {
+        return jdbc.sql(SELECT + """
+                WHERE effective_at <= :now
+                ORDER BY effective_at DESC, change_seq DESC
+                LIMIT 1
+                """)
+                .param("now", now)
+                .query((rs, row) -> toVersion(rs))
+                .optional();
+    }
+
+    public Optional<PolicyVersion> find(String policyVersion) {
+        return jdbc.sql(SELECT + "WHERE policy_version = :policyVersion")
+                .param("policyVersion", policyVersion)
+                .query((rs, row) -> toVersion(rs))
+                .optional();
+    }
+
+    private static PolicyVersion toVersion(ResultSet rs) throws SQLException {
+        return PolicyVersion.of(
+                rs.getString("policy_version"),
+                rs.getLong("change_seq"),
+                rs.getObject("effective_at", OffsetDateTime.class),
+                rs.getObject("charge_unit_minutes", Integer.class),
+                rs.getObject("unit_fee", Integer.class),
+                rs.getObject("grace_minutes", Integer.class),
+                rs.getObject("fee_cap", Integer.class),
+                rs.getObject("theft_hours", Integer.class),
+                rs.getObject("loss_hours", Integer.class));
     }
 
     /** 같은 버전이 다시 오면(이어받은 값 재계산) 받은 값으로 바꾼다. */

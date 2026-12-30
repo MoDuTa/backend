@@ -1,6 +1,8 @@
 package com.moduta.rental.regional.application.field;
 
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.rental.regional.application.bike.BikeLocks;
+import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.field.dto.ApplyCenterIntakeCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyCenterIntakeResult;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
@@ -21,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ApplyCenterIntake {
 
-    private final FieldBikes bikes;
+    private final BikeLocks bikes;
     private final FirstResults firstResults;
     private final BikeUsageRepository usages;
     private final DatabaseTime databaseTime;
@@ -35,7 +37,7 @@ public class ApplyCenterIntake {
                 command.getIntakeAt(),
                 command.getCenterId(),
                 command.getIntakeAt());
-        Optional<FieldBike> bike = bikes.lock(command.getBikeNo());
+        Optional<LockedBike> bike = bikes.lock(command.getBikeNo());
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         Optional<ApplyCenterIntakeResult> first = firstResults.find(request, ApplyCenterIntakeResult.class);
         if (first.isPresent()) {
@@ -50,7 +52,7 @@ public class ApplyCenterIntake {
         return result;
     }
 
-    private ApplyCenterIntakeResult apply(ApplyCenterIntakeCommand command, FieldBike bike, OffsetDateTime now) {
+    private ApplyCenterIntakeResult apply(ApplyCenterIntakeCommand command, LockedBike bike, OffsetDateTime now) {
         UsageStatus status = bike.usage().status();
         if (status != UsageStatus.IN_TRANSIT && !(status == UsageStatus.UNPLACED && bike.isInspection())) {
             return new ApplyCenterIntakeResult(command.getIntakeId(), RejectCode.STATE_MISMATCH, status);

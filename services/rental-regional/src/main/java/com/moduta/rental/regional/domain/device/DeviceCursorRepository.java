@@ -3,6 +3,7 @@ package com.moduta.rental.regional.domain.device;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -57,7 +58,7 @@ public class DeviceCursorRepository {
                 ON CONFLICT (device_key, boot_no) DO UPDATE
                 SET boot_from = LEAST(a.boot_from, EXCLUDED.boot_from),
                     boot_to = LEAST(a.boot_to, EXCLUDED.boot_to)
-                RETURNING boot_from, boot_to
+                RETURNING boot_from, boot_to, approved_boot_from
                 """)
                 .param("key", key.bytes())
                 .param("bootNo", sentAt.bootNo())
@@ -66,9 +67,35 @@ public class DeviceCursorRepository {
                 .param("isLatestBoot", cursor.isLatestBoot())
                 .query((rs, row) -> toRange(rs))
                 .optional();
-        anchor.filter(refined -> refined.to().isEqual(booted.to()))
-                .ifPresent(refined -> recalculateEvents(key, sentAt.bootNo(), refined));
+        anchor.ifPresent(refined -> recalculateEvents(key, sentAt.bootNo(), refined));
         return anchor.map(known -> known.plusMillis(sentAt.elapsedMs()));
+    }
+
+    /**
+     * 승인 때의 단말 응답으로 그 부팅의 기준점을 좁힌다. 앞뒤 시각을 모두 서버가 알아 재부팅 뒤의 메시지를 이미 받았어도 쓴다(R-RNT-06).
+     *
+     * @param tokenIssuedAt 응답한 토큰을 발급한 시각. 단말은 이때보다 앞서 답할 수 없다
+     * @param receivedAt 승인 요청을 받은 시각
+     */
+    public void refineAnchorByApproval(
+            DeviceKey key, DeviceTime sentAt, OffsetDateTime tokenIssuedAt, OffsetDateTime receivedAt) {
+        OffsetDateTime latest = receivedAt.minus(sentAt.elapsedMs(), ChronoUnit.MILLIS);
+        TimeRange refined = jdbc.sql("""
+                INSERT INTO device_boot_anchor AS a (device_key, boot_no, boot_from, boot_to, approved_boot_from)
+                VALUES (:key, :bootNo, :latest, :latest, :earliest)
+                ON CONFLICT (device_key, boot_no) DO UPDATE
+                SET boot_from = LEAST(a.boot_from, EXCLUDED.boot_from),
+                    boot_to = LEAST(a.boot_to, EXCLUDED.boot_to),
+                    approved_boot_from = GREATEST(a.approved_boot_from, EXCLUDED.approved_boot_from)
+                RETURNING boot_from, boot_to, approved_boot_from
+                """)
+                .param("key", key.bytes())
+                .param("bootNo", sentAt.bootNo())
+                .param("latest", latest)
+                .param("earliest", tokenIssuedAt.minus(sentAt.elapsedMs(), ChronoUnit.MILLIS))
+                .query((rs, row) -> toRange(rs))
+                .single();
+        recalculateEvents(key, sentAt.bootNo(), refined);
     }
 
     /** 앞선 기준점으로 계산해 둔 사건 시각을 다시 계산한다. 판정에 이미 쓴 사건은 그때의 시각을 남긴다(R-RNT-06). */
@@ -77,8 +104,9 @@ public class DeviceCursorRepository {
                 UPDATE device_event
                 SET occurred_from = :from + elapsed_ms * interval '1 millisecond',
                     occurred_to = :to + elapsed_ms * interval '1 millisecond'
-                WHERE device_key = :key AND boot_no = :bootNo AND handling <> 'APPLIED'
-                  AND occurred_to > :to + elapsed_ms * interval '1 millisecond'
+                WHERE device_key = :key AND boot_no = :bootNo AND handling <> 'APPLIED' AND occurred_to IS NOT NULL
+                  AND (occurred_from <> :from + elapsed_ms * interval '1 millisecond'
+                       OR occurred_to <> :to + elapsed_ms * interval '1 millisecond')
                 """)
                 .param("key", key.bytes())
                 .param("bootNo", bootNo)
@@ -90,7 +118,8 @@ public class DeviceCursorRepository {
     /** 단말의 시각을 서버 시각으로 계산한다. 그 부팅의 기준점이 없으면 비어 있다. */
     public Optional<TimeRange> resolve(DeviceKey key, DeviceTime time) {
         return jdbc.sql("""
-                SELECT boot_from, boot_to FROM device_boot_anchor WHERE device_key = :key AND boot_no = :bootNo
+                SELECT boot_from, boot_to, approved_boot_from FROM device_boot_anchor
+                WHERE device_key = :key AND boot_no = :bootNo
                 """)
                 .param("key", key.bytes())
                 .param("bootNo", time.bootNo())
@@ -129,8 +158,19 @@ public class DeviceCursorRepository {
         return reached;
     }
 
+    /** 지금 확인 순번. 메시지를 받은 적이 없는 단말이면 0이다. */
+    public long findAckSeq(DeviceKey key) {
+        return jdbc.sql("SELECT ack_seq FROM device_cursor WHERE device_key = :key")
+                .param("key", key.bytes())
+                .query(Long.class)
+                .optional()
+                .orElse(0L);
+    }
+
     private static TimeRange toRange(ResultSet rs) throws SQLException {
-        return new TimeRange(
-                rs.getObject("boot_from", OffsetDateTime.class), rs.getObject("boot_to", OffsetDateTime.class));
+        return TimeRange.ofBoot(
+                rs.getObject("boot_from", OffsetDateTime.class),
+                rs.getObject("boot_to", OffsetDateTime.class),
+                rs.getObject("approved_boot_from", OffsetDateTime.class));
     }
 }
