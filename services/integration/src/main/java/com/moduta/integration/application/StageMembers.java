@@ -177,6 +177,21 @@ for update
                         .query(String.class)
                         .optional()
                         .isPresent()) throw new IllegalStateException("ITG_PRECHECK_INCOMPLETE");
+        if ("FINAL".equals(in.phase)
+                && in.correction != null
+                && db.sql("""
+select exists(select from migration b join migration_file f on f.migration_id=b.migration_id and f.kind='DROPPED'
+join temporary_record t on t.file_id=f.file_id
+join migration_member m on m.migration_id=b.previous_id join member_origin o on o.origin_id=m.origin_id
+where b.migration_id=? and b.legacy_org_id=? and b.is_current and o.terminated_at is null
+and not exists(select from transfer_request x where x.origin_id=o.origin_id and x.purpose='MEMBER_CLOSE')
+and o.source_system_id=t.normalized_data->'owner'->>'sourceSystemId'
+and o.legacy_member_id=t.normalized_data->'owner'->>'legacyMemberId'
+and o.issue_seq is not distinct from (t.normalized_data->'owner'->>'issueSeq'))
+""")
+                        .params(Objects.requireNonNull(in.previous), in.org)
+                        .query(Boolean.class)
+                        .single()) throw new IllegalStateException("ITG_CLOSE_PENDING");
         String id = next();
         boolean prep = in.phase.equals("PRELIMINARY"), last = in.phase.equals("FINAL");
         db.sql(
@@ -278,6 +293,14 @@ or not exists(select from migration_member m where m.migration_id=b.migration_id
                 require(Objects.requireNonNull(COLUMNS.get(file.kind)).containsAll(v.keySet()));
                 if (Set.of("PAYMENT", "RENTAL").contains(file.kind) && o.legacyMemberId.isBlank()) continue;
                 require(systems.stream().anyMatch(entry -> entry.getKey().equals(o.sourceSystemId)));
+                if (in.phase.equals("PRELIMINARY")) {
+                    require(!o.legacyMemberId.isBlank() && o.legacyMemberId.length() <= 80);
+                    require(
+                            o.issueSeq == null
+                                    ? systems.stream()
+                                            .noneMatch(e -> e.getKey().equals(o.sourceSystemId) && e.getValue())
+                                    : !o.issueSeq.isBlank() && o.issueSeq.length() <= 40);
+                }
                 switch (file.kind) {
                     case "MEMBER" -> {
                         String ref = field(v, "memberDataRef");
@@ -299,14 +322,24 @@ or not exists(select from migration_member m where m.migration_id=b.migration_id
                 || members.size() != in.closing - in.excluded
                 || !members.containsAll(owners)) throw new BundleMismatch();
         if (last || in.previous != null) {
-            require(in.previous != null
-                    && db.sql(
-                                    "select exists(select from migration where migration_id=? and legacy_org_id=? and status='VERIFIED' and is_current and cutoff_at<=? and phase=?)")
+            boolean correction = in.correction != null;
+            if (in.correction != null) require(!in.correction.isBlank());
+            String expected = correction ? in.phase : last ? "ROSTER" : "PRELIMINARY";
+            require((correction || !in.phase.equals("PRELIMINARY"))
+                    && in.previous != null
+                    && db.sql("""
+select exists(select from migration where migration_id=? and legacy_org_id=? and is_current and cutoff_at<=?
+ and phase=? and status=? and (? or not exists(select from migration where legacy_org_id=? and phase=? and is_current)))
+""")
                             .params(
                                     Objects.requireNonNull(in.previous),
                                     in.org,
                                     in.cutoff,
-                                    in.correction == null && last ? "ROSTER" : in.phase)
+                                    expected,
+                                    expected.equals("PRELIMINARY") ? "PREPARED" : "VERIFIED",
+                                    correction,
+                                    in.org,
+                                    in.phase)
                             .query(Boolean.class)
                             .single());
             var missing = new HashSet<>(db.sql(
@@ -350,7 +383,10 @@ or not exists(select from migration_member m where m.migration_id=b.migration_id
             }
             case "WALLET" -> {
                 require(field(v, "walletUnit").equals("POINT")
-                        && field(v, "sourceAmount").matches("[0-9]+([.][0-9]{1,4})?"));
+                        && field(v, "sourceAmount").matches("[0-9]+([.][0-9]{1,4})?")
+                        && new java.math.BigDecimal(field(v, "sourceAmount"))
+                                        .compareTo(java.math.BigDecimal.valueOf(2147483648L))
+                                < 0);
                 field(v, "sourceRecordId");
                 if (v.containsKey("walletSeq")) require(field(v, "walletSeq").length() <= 40);
             }
@@ -360,6 +396,7 @@ or not exists(select from migration_member m where m.migration_id=b.migration_id
                 require(v.containsKey("legacyFee") == v.containsKey("legacyFeeUnit"));
                 if (v.containsKey("legacyFee"))
                     require(field(v, "legacyFee").matches("[0-9]+")
+                            && Integer.parseInt(field(v, "legacyFee")) >= 0
                             && field(v, "legacyFeeUnit").equals("KRW"));
                 require(field(v, "legacyRentalId").length() <= 80);
                 require(Set.of("RETURNED", "ADMIN_RETURN", "THEFT_CONVERTED", "THEFT_REPORTED", "ADMIN_CLOSED")
@@ -376,6 +413,8 @@ or not exists(select from migration_member m where m.migration_id=b.migration_id
                 field(v, "productName");
                 require(Set.of("ACTIVE", "EXPIRED", "CANCELED", "REFUNDED").contains(field(v, "passStatus")));
                 require(Set.of("true", "false").contains(field(v, "used")));
+                if (v.containsKey("startedAt")) OffsetDateTime.parse(field(v, "startedAt"));
+                if (v.containsKey("expiresAt")) OffsetDateTime.parse(field(v, "expiresAt"));
                 if ("true".equals(v.get("used"))) {
                     require(OffsetDateTime.parse(field(v, "expiresAt"))
                             .isAfter(OffsetDateTime.parse(field(v, "startedAt"))));
@@ -414,6 +453,7 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
     private record Member(String id, String origin) {}
 
     private void store(Input in, String id) {
+        var conflicts = new HashSet<String>();
         Map<String, String> seen = new java.util.HashMap<>();
         var reused = new HashSet<>(db.sql(
                         "select source_system_id from source_config where legacy_org_id=? and data_kind='MEMBER' and is_number_reused and valid_from<=now() and (valid_until is null or valid_until>now())")
@@ -538,6 +578,10 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                     try {
                         validateItem(f.kind, values);
                     } catch (IllegalArgumentException | java.time.DateTimeException e) {
+                        db.sql(
+                                        "insert into migration_item(import_item_id,file_id,line_no,member_id,status,reason_code) values(?,?,?,?,'HELD','ITG_SCHEMA_INVALID')")
+                                .params(next(), fid, line, member.id)
+                                .update();
                         issue(id, fid, f.kind, line, "ITG_SCHEMA_INVALID");
                         continue;
                     }
@@ -582,6 +626,13 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                             .query(String.class)
                             .optional();
                     if (foundItem.isEmpty()) {
+                        if (rental) conflicts.add(key);
+                        if (rental) db.sql("""
+update migration_item i set status='HELD',reason_code='ITG_TRANSFER_CONFLICT'
+from item_origin o,migration_file f where i.item_id=o.item_id and i.file_id=f.file_id
+and f.migration_id=? and o.kind='RENTAL' and o.legacy_org_id=? and o.source_item_id=?
+and i.status in ('WAITING','EXCLUDED','HELD')
+""").params(id, in.org, key).update();
                         issue(id, fid, f.kind, line, "ITG_MEMBER_CONFLICT");
                         continue;
                     }
@@ -613,7 +664,14 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                                                                     ? "CLOSED_WITHOUT_RETURN"
                                                                     : "";
                     String importId = next();
-                    if (missingStation && !missingFare) {
+                    if (rental && conflicts.contains(key)) {
+                        db.sql(
+                                        "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_TRANSFER_CONFLICT')")
+                                .params(importId, fid, line, member.id, item)
+                                .update();
+                        continue;
+                    }
+                    if (missingStation && exclusion.isEmpty()) {
                         db.sql(
                                         "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_RENTAL_MAPPING_UNKNOWN')")
                                 .params(importId, fid, line, member.id, item)

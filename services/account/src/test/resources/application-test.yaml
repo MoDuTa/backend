@@ -1,0 +1,6 @@
+# 여러 Spring 테스트 컨텍스트가 PostgreSQL 컨테이너 하나를 공유한다.
+# 유휴 연결만 줄이고 동시성 시험에 필요한 풀의 최대 크기는 유지한다.
+spring:
+  datasource:
+    hikari:
+      minimum-idle: 1
