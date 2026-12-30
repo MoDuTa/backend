@@ -49,8 +49,8 @@ class CancelWithdrawalTest {
         assertThat(lock("W1"))
                 .containsEntry("status", "CANCELED")
                 .containsEntry("closed_at", Timestamp.from(START.plusMinutes(1).toInstant()));
-        assertThat(locks.isWithdrawing("U1")).isFalse();
-        assertThat(locks.isWithdrawing("U2")).isTrue();
+        assertThat(locks.isWithdrawingOrWithdrawn("U1")).isFalse();
+        assertThat(locks.isWithdrawingOrWithdrawn("U2")).isTrue();
         assertThat(fixture.row("SELECT * FROM pass"))
                 .containsEntry("status", "ISSUED")
                 .containsEntry("ended_at", null);
@@ -82,7 +82,7 @@ class CancelWithdrawalTest {
         assertThat(lock("W1")).containsEntry("status", "REPLACED");
         assertThat(lock("W2")).containsEntry("status", "CANCELED");
         assertThat(lock("W3")).containsEntry("status", "PROCESSING").containsEntry("closed_at", null);
-        assertThat(locks.isWithdrawing("U1")).isTrue();
+        assertThat(locks.isWithdrawingOrWithdrawn("U1")).isTrue();
     }
 
     @ParameterizedTest

@@ -90,7 +90,7 @@
 | | EXPIRED | 만료 |
 | | REFUNDING · REFUNDED · VOID | 환불 중 · 환불 · 소멸(저장 상태와 같음) |
 | | SUCCESSION_WAITING | 승계 대기(발급 전) |
-| 구매·대여 불가 사유 `blockReasons[]` | WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 |
+| 구매·대여 불가 사유 `blockReasons[]` | WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중이거나 탈퇴가 확정됨 |
 | | ARREARS | 전국 미납으로 대여 제한 중 |
 | | TENANT_RESTRICTED | 지자체 상태 사본의 판정값으로 제한(적용 시각이 지난 예정 포함) |
 | | PASS_OWNED | 만료 전 발급 이용권 보유 |
@@ -192,7 +192,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 200 | — | 시민이 확인한 뒤 시행 중인 정책 버전의 변경 순서가 달라짐. `result = TERMS_CHANGED` | F-BIL-02 E1 |
-| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 | F-BIL-02 E1 |
+| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중이거나 탈퇴가 확정됨 | F-BIL-02 E1 |
 | 409 | BIL_ARREARS_RESTRICTED | 전국 미납으로 제한 중 | F-BIL-02 E1 |
 | 409 | BIL_PASS_ALREADY_OWNED | 같은 지자체에 만료 전 발급 이용권이나 환불 중 이용권이 있음 | F-BIL-02 E1 |
 | 409 | BIL_ORDER_PENDING | 같은 지자체에 다른 요청의 결제 대기 주문이 있음 | F-BIL-02 E1 |
@@ -1219,7 +1219,7 @@ Authorization: Bearer <access-token>
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.isEligible | boolean | N | 대여 자격이 있는지 |
-| 200 | data.rejectReason | string | Y | 불가 사유. `ARREARS` 전국 미납, `WITHDRAWAL_IN_PROGRESS` 탈퇴 처리 중, `PASS_NOT_FOUND` 이용권 없음, `PASS_EXPIRED` 이용권 만료, `PASS_REFUNDING` 환불 중 |
+| 200 | data.rejectReason | string | Y | 불가 사유. `ARREARS` 전국 미납, `WITHDRAWAL_IN_PROGRESS` 탈퇴 처리 중이거나 탈퇴가 확정됨, `PASS_NOT_FOUND` 이용권 없음, `PASS_EXPIRED` 이용권 만료, `PASS_REFUNDING` 환불 중 |
 | 200 | data.unpaidTotal | string | Y | 전국 미납 합계(원). `ARREARS`일 때만 |
 | 200 | data.passId | string | Y | 쓸 이용권 번호. 자격이 있을 때만. 유효한 이용권이 여러 장이면 먼저 쓸 것 하나(D-BIL-59). rental은 이 값을 API-BIL-21과 EV-RNT-01·02·08의 `passId`에 그대로 씀 |
 | 200 | data.rideMinutes | integer | Y | 1회 이용 시간(분) |
@@ -1285,7 +1285,7 @@ X-Internal-Token: <internal-token>
 |---|---|---|---|
 | 409 | BIL_USAGE_RELEASED | 이미 해제된 요청(해제가 먼저 온 경우 포함) | F-BIL-11 E1 · F-BIL-11 E2 |
 | 409 | BIL_ARREARS_RESTRICTED | 전국 미납으로 제한 중 | F-BIL-11 E1 |
-| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 | F-BIL-11 E1 |
+| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중이거나 탈퇴가 확정됨 | F-BIL-11 E1 |
 | 409 | BIL_PASS_NOT_USABLE | 그 회원·지자체의 이용권이 아니거나 없음, 환불·소멸됨 | F-BIL-11 E1 |
 | 409 | BIL_PASS_EXPIRED | 이용권 만료 | F-BIL-11 E1 |
 | 409 | BIL_PASS_REFUNDING | 이용권이 환불 중 | F-BIL-11 E1 |
@@ -1827,7 +1827,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 | BIL_CASE_NOT_FOUND | 404 | 확인 업무를 찾을 수 없습니다 | API-BIL-15·17·18·19 | 안 함 |
 | BIL_USAGE_NOT_FOUND | 404 | 사용 기록 없음 | API-BIL-22 | 안 함 |
 | BIL_KEY_CONFLICT | 409 | 같은 요청 번호에 다른 내용 | API-BIL-02·05·07·21·23 | 안 함(새 키) |
-| BIL_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴 처리 중에는 이용할 수 없습니다 | API-BIL-02·05·21 · F-BIL-02 E1, F-BIL-04 E1, F-BIL-11 E1 | 탈퇴 취소 뒤 |
+| BIL_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴 처리 중에는 이용할 수 없습니다 | API-BIL-02·05·21 · F-BIL-02 E1, F-BIL-04 E1, F-BIL-11 E1 | 탈퇴 취소 뒤. 탈퇴가 확정됐으면 다시 하지 않음 |
 | BIL_ARREARS_RESTRICTED | 409 | 미납 요금을 납부한 뒤 이용할 수 있습니다 | API-BIL-02·21 · F-BIL-02 E1, F-BIL-11 E1 | 납부 뒤 |
 | BIL_PASS_ALREADY_OWNED | 409 | 이미 이용권이 있습니다 | API-BIL-02 · F-BIL-02 E1 | 만료·환불 뒤 |
 | BIL_ORDER_PENDING | 409 | 진행 중인 구매가 있습니다 | API-BIL-02 · F-BIL-02 E1 | 앞 주문이 끝난 뒤 |
