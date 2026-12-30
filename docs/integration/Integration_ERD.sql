@@ -779,7 +779,7 @@ COMMENT ON COLUMN wallet_progress.item_id IS '원 지갑 연결 번호 [F-ITG-08
 COMMENT ON COLUMN wallet_progress.first_request_id IS '최초 저장을 확인한 이 지역의 WALLET 요청 번호. result_ref가 이관 내역 번호 [F-ITG-08·11·12·15]';
 COMMENT ON COLUMN wallet_progress.verified_version IS '검증을 통과한 최신 정정 차수 [F-ITG-08·12·15]';
 COMMENT ON COLUMN wallet_progress.accepted_version IS '보류를 포함한 최신 유효 접수 차수 [F-ITG-11·12·15]';
-COMMENT ON COLUMN wallet_progress.sent_hash IS '최초 전송한 마일리지 본문 확인값. 금액 또는 원본 기록 변경 대조 [F-ITG-11]';
+COMMENT ON COLUMN wallet_progress.sent_hash IS '저장 결과 확인 후 기록하는 원본 기록 번호와 금액의 해시. 두 값의 변경 대조 [F-ITG-11]';
 COMMENT ON COLUMN wallet_progress.applied_version IS '실제 반영한 최종 차수 [F-ITG-11·12·15]';
 COMMENT ON COLUMN wallet_progress.created_at IS '최초 생성 시각';
 COMMENT ON COLUMN wallet_progress.updated_at IS '마지막 변경 시각';
