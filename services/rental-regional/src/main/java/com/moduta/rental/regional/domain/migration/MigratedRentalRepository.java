@@ -34,6 +34,15 @@ public class MigratedRentalRepository {
                 .list();
     }
 
+    /** 본인의 이관 대여 */
+    public Optional<MigratedRental> findMine(String historyId, String userId) {
+        return jdbc.sql("SELECT * FROM migrated_rental WHERE history_id = :historyId AND user_id = :userId")
+                .param("historyId", historyId)
+                .param("userId", userId)
+                .query(MigratedRentalRepository::toRental)
+                .optional();
+    }
+
     /** 이관 대여를 저장한다. 같은 원본의 다른 요청이 먼저 저장했으면 0이다. */
     public int insertIfAbsent(MigratedRental rental) {
         return jdbc.sql("""

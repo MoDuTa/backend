@@ -95,10 +95,13 @@
 | 이름 (계정 전용 자료) | Account의 회원별 대조값 | 선택. 값이 있으면 Account가 공백을 지우고 생년월일보다 먼저 대조한다. 같은 번호의 모두타 계정과 이름이 다르면 연결하지 않고 그 회원만 `NAME_MISMATCH`로 보류한다. |
 | 생년월일 (계정 전용 자료) | Account의 회원별 대조값 | 선택. 기관 원본에 값이 있으면 Account가 검증한다. 날짜가 잘못됐거나 기존 정상 회원의 프로필과 다르면 해당 건만 보류한다. 프로필에 생년월일이 없으면 회원이 직접 보완할 때까지 연결을 보류한다. API-ACC-62 사유 코드(안)는 잘못된 날짜 `BIRTH_DATE_INVALID`, 불일치 `BIRTH_DATE_MISMATCH`, 프로필 누락 `IDENTITY_INCOMPLETE`다. |
 | `closeReason` (빠진 회원 사유 목록 `DROPPED`, 형식은 안) | [Account 종료 요청](../account/Account_API명세서.md#api-acc-93)의 `closeReason` | 기준 판에만 있고 이번 판에 없는 회원별로 원천 회원 참조와 사유 하나(`REFUSED` 이전 거부·`REVOKED` 철회·`LEGACY_LEFT` 기존 서비스 탈퇴)를 적는다. 이름·전화번호·생년월일·권리 자료는 제외한다. 두 판의 누락 회원과 사유 목록이 다르면 그 판을 보류한다. 개시 뒤 첫 로그인 전 철회만 Account 호출 시 `REVOKED`를 `POST_OPEN_REVOKED`로 바꾼다. 개시 전 요청의 재전송은 원래 사유를 유지한다. |
+| `PAYMENT` 원본 열 | 기존 회원 식별 열과 결제 자료 | 필수는 `legacyPaymentId`, `paidAt`, `paidAmount`, `productName`, `paymentMethod`, `paymentStatus`이다. `legacyPassId`는 선택(안)이다. `REFUNDED`·`PARTIALLY_REFUNDED`이면 `refundedAt`과 `refundAmount`를 함께 받고 `PAID`이면 둘 다 생략한다. |
+| `returned`, `returnStationId`, `bikeRetired`, `stationRemoved` | 대여 제외·보류 근거 | 회원별 원본 행은 변환 단계에서 버리지 않는다. 반납 여부가 없으면 종료 사유와 관계없이 `returned`를 생략하고 해당 행을 보류 대상으로 넘긴다. 폐기 또는 철거로 모두타 번호가 없으면 `bikeRetired=true`일 때만 기존 번호 `legacyBikeNo`를 `bikeNo`로, `stationRemoved=true`일 때만 `legacyRentStationId`를 `rentStationId`로 옮긴다. 기존 번호는 제외 근거로만 쓴다. 폐기 자전거·철거 대여소 표시는 그대로 전달하고, 반납 대여소가 없는 반납 건은 번호를 만들지 않는다. 명단 검증 단계에서 제외·보류 사유와 건수를 대조한다. |
+| `legacyPaymentId`, `paidAmount`, `paymentStatus` | 과거 결제 원천 식별 및 검증(#426) | 결제 번호는 필수(80자 이하), 이용권 번호는 선택(안, 80자 이하)이다. 상품명은 100자 이하, 실결제액은 1원 이상이다. 완료 결제와 완료 후 전액·부분 환불만 허용한다. 환불액은 1원 이상 실결제액 이하이며 환불 시각이 필요하다. 결제 시각(`paidAt`)은 시간대가 포함된 시각만 받는다. #426에서 `closedAtPrecision` 규격이 확정되기 전까지 날짜만 있는 결제는 이관하지 않으며 임의로 자정을 넣지 않는다. 상태는 입력 검증에만 사용하며 Payment 전송 필드에서 제외한다. |
 | 거래별 `legacyMemberId` | 소유 회원을 찾아 모두타 `userId`로 연결 | 시연에서 해당 범위의 회원이 한 명일 때만 연결한다. 원천이나 발급 차수에 따라 여러 후보가 나오면 보류한다. |
 | `legacyPassId` | Billing `sourcePassId` | 지자체·원천 시스템·원 이용권 번호로 중복을 확인한다. 실제 승계에는 상품명·사용 여부·1회 이용 시간·유효기간·상태와 사용 중인 이용권의 시작·만료 시각도 필요하다. |
-| `legacyRentalId`, `fareKrw` | Rental `legacyRentalId`, `legacyFee`·`legacyFeeUnit` | 지자체·기존 기관·원 대여 번호로 대조한다. 요금은 0원 이상 정수와 `KRW`를 함께 쓴다. 원본에 요금이 없으면 두 항목 모두 생략한다. |
-| `legacyWalletId`, `balancePoint` | Mileage `walletId`, `sourceAmount`·`walletUnit` | 종료 시점의 유효 잔액만 지갑별로 한 번 합산한다. 0 이상, 소수 4자리 이하의 십진 문자열과 `POINT`를 쓴다. 실제 저장에는 원본 기록 번호와 지갑 발급 차수 등도 확인한다. |
+| `legacyRentalId`, `fareKrw` | Rental `legacyRentalId`, `legacyFee`·`legacyFeeUnit` | 지자체·기존 기관·원 대여 번호로 대조한다. 요금은 0원 이상 정수와 `KRW`를 함께 쓴다. 요금이 없으면 두 항목 모두 생략한 채 검증 단계로 넘겨 MISSING_FARE로 제외한다. 0원은 누락이 아니다. |
+| `legacyWalletId`, `balancePoint` | Mileage `walletId`, `sourceAmount`·`walletUnit` | 지갑 번호가 없으면 기존 회원 번호(`legacyMemberId`)를 `legacyWalletId`로 사용하고, 이때 `sourceRecordId`도 없으면 같은 값으로 채운다. 제공된 원본 기록 번호는 유지한다. 종료 시점의 유효 잔액만 지갑별로 한 번 합산한다. 0 이상, 소수 4자리 이하의 십진 문자열과 `POINT`를 쓴다. 실제 저장에는 원본 기록 번호와 지갑 발급 차수 등도 확인한다. |
 
 이관 방식은 하나이고 회원의 수락 여부나 그 시각 열은 받지 않는다. 준비본, 등록 근거가 되는 마감 명단, 권리 자료를 확정하는 종료 확정본을 구분한다.
 

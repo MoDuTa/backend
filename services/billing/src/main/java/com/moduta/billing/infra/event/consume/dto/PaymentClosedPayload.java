@@ -18,7 +18,7 @@ public class PaymentClosedPayload {
     private @Nullable String tenantId;
     private @Nullable String status;
     private @Nullable OffsetDateTime closedAt;
-    private @Nullable List<Item> items;
+    private @Nullable List<@Nullable Item> items;
 
     @Getter
     @NoArgsConstructor(access = AccessLevel.PROTECTED)

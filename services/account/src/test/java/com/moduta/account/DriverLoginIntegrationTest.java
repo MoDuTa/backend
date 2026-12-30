@@ -26,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
@@ -34,6 +35,9 @@ import tools.jackson.databind.ObjectMapper;
 class DriverLoginIntegrationTest extends StaffIntegrationSupport {
     @Autowired
     ObjectMapper json;
+
+    @Autowired
+    StringRedisTemplate redis;
 
     @MockitoSpyBean
     SessionReplica replica;
@@ -381,6 +385,118 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ACC_TEMP_PASSWORD_EXPIRED"));
         check(limited).andExpect(jsonPath("$.data.sessionType").value("FIRST_CHANGE_RESTRICTED"));
+        assertThat(events("EV-ACC-02")).isZero();
+    }
+
+    @ParameterizedTest(name = "준비 성공 후 복구={0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("F-ACC-07 A1 F-ACC-20 복구가 준비 전이나 확정 직전에 순번만 올리면 다시 준비해 한 번만 변경한다")
+    void retryFirstChange(boolean afterPrepare, @Autowired SessionStore sessions, @Autowired Passwords passwords)
+            throws Exception {
+        temporaryPassword();
+        var limited = actor(data(login(LOGIN, password)));
+        var before = sessions.find(driver, false).orElseThrow();
+        long marker = before.recordNo() + 1;
+        String next = "New1!" + password;
+        doAnswer(invocation -> {
+                    if (afterPrepare)
+                        assertThat((boolean) invocation.callRealMethod()).isTrue();
+                    recoverMarker(limited, marker);
+                    if (afterPrepare) return true;
+                    boolean prepared = (boolean) invocation.callRealMethod();
+                    assertThat(prepared).isFalse();
+                    return prepared;
+                })
+                .when(replica)
+                .prepare(driver, marker);
+
+        var result = data(change(limited, password, next)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("CHANGED"))
+                .andExpect(jsonPath("$.data.session.sessionType").value("NORMAL")));
+        verify(replica).prepare(driver, marker + 2);
+        var changed = sessions.find(driver, false).orElseThrow();
+        assertThat(changed.credentialVersion()).isEqualTo(before.credentialVersion() + 1);
+        assertThat(changed.changeRequired()).isFalse();
+        assertThat(changed.temporaryExpiresAt()).isNull();
+        assertThat(passwords.matches(next, passwordHash())).isTrue();
+        assertThat(changed.sessionVersion()).isEqualTo(before.sessionVersion() + 2);
+        check(limited).andExpect(jsonPath("$.data.blockReason").value("SESSION_VERSION_OLD"));
+        check(actor(result.path("session"))).andExpect(jsonPath("$.data.result").value("VALID"));
+        ended(limited, "FIRST_CHANGE");
+        assertThat(events("EV-ACC-02")).isOne();
+    }
+
+    private void recoverMarker(StaffActor limited, long marker) throws Exception {
+        // 실제 1분 대기 대신 표시 시각만 과거로 두고 다른 요청에서 원본을 복구한다.
+        redis.opsForValue()
+                .set(
+                        "account:session:" + driver,
+                        json.writeValueAsString(Map.of(
+                                "needsSourceCheck",
+                                true,
+                                "recordNo",
+                                marker,
+                                "markedAt",
+                                Instant.now().minusSeconds(65))));
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            executor.submit(() -> check(limited))
+                    .get(15, TimeUnit.SECONDS)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.result").value("VALID"))
+                    .andExpect(jsonPath("$.data.recordNo").value(marker + 1));
+        }
+    }
+
+    @Test
+    @DisplayName("F-ACC-07 A1 B.1 세 번 모두 순번이 오르면 503으로 끝내고 자격과 제한 세션을 보존한다")
+    void firstChangeRetryLimit() throws Exception {
+        temporaryPassword();
+        var limited = actor(data(login(LOGIN, password)));
+        var original = passwordHash();
+        clearInvocations(replica);
+        doAnswer(invocation -> {
+                    recoverMarker(limited, invocation.getArgument(1, Long.class));
+                    return invocation.callRealMethod();
+                })
+                .when(replica)
+                .prepare(eq(driver), anyLong());
+
+        change(limited, password, "New1!" + password)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("ACC_SESSION_SYNC_FAILED"));
+        verify(replica, times(3)).prepare(eq(driver), anyLong());
+        assertThat(passwordHash()).isEqualTo(original);
+        check(limited).andExpect(jsonPath("$.data.sessionType").value("FIRST_CHANGE_RESTRICTED"));
+        assertThat(events("EV-ACC-02")).isZero();
+    }
+
+    @ParameterizedTest(name = "임시 비밀번호 만료={0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-07 E3·E5 준비 거절 뒤 임시 비밀번호가 만료되거나 자격이 바뀌면 다시 준비하지 않는다")
+    void rejectInvalidFirstChange(boolean expired) throws Exception {
+        temporaryPassword();
+        var limited = actor(data(login(LOGIN, password)));
+        var original = passwordHash();
+        clearInvocations(replica);
+        doAnswer(invocation -> {
+                    recoverMarker(limited, invocation.getArgument(1, Long.class));
+                    jdbc.sql(
+                                    expired
+                                            ? "UPDATE account SET temporary_expires_at=now() WHERE account_id=?"
+                                            : "UPDATE account SET credential_version=credential_version+1 WHERE account_id=?")
+                            .param(driver)
+                            .update();
+                    return invocation.callRealMethod();
+                })
+                .when(replica)
+                .prepare(eq(driver), anyLong());
+
+        change(limited, password, "New1!" + password)
+                .andExpect(expired ? status().isForbidden() : status().isConflict())
+                .andExpect(jsonPath("$.code").value(expired ? "ACC_TEMP_PASSWORD_EXPIRED" : "ACC_CREDENTIAL_CHANGED"));
+        verify(replica).prepare(eq(driver), anyLong());
+        assertThat(passwordHash()).isEqualTo(original);
         assertThat(events("EV-ACC-02")).isZero();
     }
 

@@ -663,10 +663,79 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
     }
 
     private ResultActions lookup(StaffActor actor, String token, List<String> ids) throws Exception {
+        return lookup(actor, Map.of("userVerifyToken", token, "userIds", ids));
+    }
+
+    private ResultActions lookup(StaffActor actor, Map<String, ?> body) throws Exception {
         return mvc.perform(post("/admin/account/user-lookups")
                 .with(as(actor))
                 .contentType("application/json")
-                .content(json.writeValueAsBytes(Map.of("userVerifyToken", token, "userIds", ids))));
+                .content(json.writeValueAsBytes(body)));
+    }
+
+    private void assertDeniedLookup(ResultActions request, StaffActor actor, String code, String... privateValues)
+            throws Exception {
+        var response = request.andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(code))
+                .andExpect(jsonPath("$.data").doesNotHaveJsonPath())
+                .andReturn()
+                .getResponse();
+        var error = json.readTree(response.getContentAsByteArray());
+        assertThat(error.propertyNames()).containsOnly("code", "message", "requestId");
+        assertThat(error.toString()).doesNotContain(privateValues).doesNotContain("김이용", "김**");
+
+        assertThat(events("EV-ACC-06")).isOne();
+        var payload = value("SELECT payload::text FROM outbox_event WHERE event_type='EV-ACC-06'");
+        var audit = json.readTree(payload);
+        assertThat(audit.path("action").asString()).isEqualTo("USER_LOOKUP");
+        assertThat(audit.path("result").asString()).isEqualTo("REJECTED");
+        assertThat(audit.path("actorId").asString()).isEqualTo(actor.id());
+        assertThat(payload).doesNotContain(privateValues).doesNotContain("김이용", "김**");
+    }
+
+    @Test
+    @DisplayName("F-ACC-21 E1 본문에서 이용자 확인값 필드를 생략하면 개인정보 없이 거절하고 한 번만 감사한다")
+    void missingVerificationToken() throws Exception {
+        var actor = staff("TENANT_GENERAL", "001", "관리자");
+        var userId = activeCitizen();
+        assertDeniedLookup(lookup(actor, Map.of("userIds", List.of(userId))), actor, "ACC_USER_LOOKUP_DENIED", userId);
+    }
+
+    @Test
+    @DisplayName("F-ACC-21 E1 Gateway 통과 뒤 세션이 남아 있어도 중지된 관리자 계정은 거절한다")
+    void stoppedRequester() throws Exception {
+        var actor = staff("TENANT_GENERAL", "001", "관리자");
+        assertThat(jdbc.sql("UPDATE account SET status='STOPPED',stop_reason='ADMIN' WHERE account_id=?")
+                        .param(actor.id())
+                        .update())
+                .isOne();
+        assertStaleRequesterDenied(actor);
+    }
+
+    @Test
+    @DisplayName("F-ACC-21 E1 Gateway 통과 뒤 세션이 남아 있어도 관리자 소속이 바뀌면 거절한다")
+    void transferredRequester() throws Exception {
+        var actor = staff("TENANT_GENERAL", "001", "관리자");
+        // 연락처가 계정의 소속과 번호를 함께 참조하므로 새 소속에 맞춰 다시 만든다.
+        jdbc.sql("DELETE FROM staff_contact WHERE account_id=?")
+                .param(actor.id())
+                .update();
+        assertThat(jdbc.sql("UPDATE account SET tenant_id='002' WHERE account_id=?")
+                        .param(actor.id())
+                        .update())
+                .isOne();
+        contacts.add(actor.id(), actor.role(), "002", "관리자", null);
+        assertStaleRequesterDenied(actor);
+    }
+
+    private void assertStaleRequesterDenied(StaffActor actor) throws Exception {
+        assertThat(jdbc.sql("""
+                SELECT s.session_id FROM login_session s JOIN account a USING(account_id,session_version)
+                WHERE s.account_id=? AND s.absolute_expires_at>now()
+                """).param(actor.id()).query(String.class).single()).isEqualTo(actor.sessionId());
+        var ids = List.of(activeCitizen());
+        var token = sign("001", ids, Instant.now().plusSeconds(240));
+        assertDeniedLookup(lookup(actor, token, ids), actor, "ACC_REQUESTER_INVALID", token, ids.getFirst());
     }
 
     @Test
@@ -678,14 +747,20 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
         jdbc.sql("DELETE FROM login_session WHERE account_id=?")
                 .param(actor.id())
                 .update();
-        lookup(actor, token, ids)
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("ACC_REQUESTER_INVALID"))
-                .andExpect(jsonPath("$.data").doesNotHaveJsonPath());
-        assertThat(events("EV-ACC-06")).isOne();
-        assertThat(value("SELECT payload::text FROM outbox_event WHERE event_type='EV-ACC-06'"))
-                .contains("USER_LOOKUP", "REJECTED", actor.id())
-                .doesNotContain(token, ids.getFirst());
+        assertDeniedLookup(lookup(actor, token, ids), actor, "ACC_REQUESTER_INVALID", token, ids.getFirst());
+    }
+
+    private String activeCitizen() {
+        var userId = id();
+        jdbc.sql("""
+            INSERT INTO account(account_id,role_code,login_id,status,password_hash)
+            VALUES (?,'CITIZEN','demo001','ACTIVE','$argon2id$v=19$fixture')
+            """).param(userId).update();
+        jdbc.sql(
+                        "INSERT INTO citizen_profile(account_id,role_code,phone_detached_at,name_cipher) VALUES (?,'CITIZEN',now(),?)")
+                .params(userId, data.seal("citizen_profile", userId, "name_cipher", "김이용"))
+                .update();
+        return userId;
     }
 
     @Test
@@ -693,15 +768,11 @@ class AccountTenantIntegrationTest extends StaffIntegrationSupport {
     void users() throws Exception {
         var actor = staff("TENANT_GENERAL", "001", "관리자");
         var central = staff("CENTRAL_GENERAL", null, "중앙");
-        var ids = List.of(id(), id(), id());
+        var ids = List.of(activeCitizen(), id(), id());
         jdbc.sql("""
-            INSERT INTO account(account_id,role_code,login_id,status,withdrawn_at,password_hash)
-            VALUES (?,'CITIZEN','demo001','ACTIVE',NULL,'$argon2id$v=19$fixture'),(?,'CITIZEN',NULL,'FIRST_LOGIN',NULL,NULL),(?,'CITIZEN',NULL,'WITHDRAWN',now(),NULL)
-            """).params(ids.get(0), ids.get(1), ids.get(2)).update();
-        jdbc.sql(
-                        "INSERT INTO citizen_profile(account_id,role_code,phone_detached_at,name_cipher) VALUES (?,'CITIZEN',now(),?)")
-                .params(ids.getFirst(), data.seal("citizen_profile", ids.getFirst(), "name_cipher", "김이용"))
-                .update();
+            INSERT INTO account(account_id,role_code,status,withdrawn_at)
+            VALUES (?,'CITIZEN','FIRST_LOGIN',NULL),(?,'CITIZEN','WITHDRAWN',now())
+            """).params(ids.get(1), ids.get(2)).update();
         var expires = Instant.now().plusSeconds(240);
         var token = sign("001", ids, expires);
         lookup(actor, token, ids)

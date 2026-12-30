@@ -77,7 +77,7 @@ public class ApplyRestriction {
             else state = "ACTIVE";
         } else if (unrecovered) state = old.seq == 0 ? "RELEASED_FIRST" : "CORRECTED";
         else if (type.equals("LTE_FAULT")) {
-            if (old.seq == 0) outcome = "SEQ_ONLY";
+            if (!old.state.equals("ACTIVE")) outcome = "SEQ_ONLY";
             state = "INACTIVE";
         } else {
             outcome = "INVALID_RELEASE";

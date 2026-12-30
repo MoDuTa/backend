@@ -6,9 +6,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.moduta.billing.BillingTest;
 import com.moduta.billing.BillingTestConfig.BillingFixture;
 import com.moduta.billing.application.pass.dto.RentalEligibilityResult;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 @BillingTest
 class CheckRentalEligibilityTest {
@@ -18,6 +22,9 @@ class CheckRentalEligibilityTest {
 
     @Autowired
     BillingFixture fixture;
+
+    @Autowired
+    JdbcClient jdbc;
 
     @Test
     @DisplayName("F-BIL-10 1번 쓰임 사용 전 이용권의 번호와 1회 이용 시간을 만료 시각 없이 답한다")
@@ -47,6 +54,27 @@ class CheckRentalEligibilityTest {
         assertThat(result.getPassId()).isEqualTo("P1");
         assertThat(result.getDisplayStatus()).isEqualTo("VALID");
         assertThat(result.getExpiresAt()).isEqualTo(START.plusHours(1));
+    }
+
+    @Test
+    @DisplayName("F-BIL-10·D-BIL-59 유효한 이용권이 여러 장이면 쓰기 시작한 것을 만료가 이른 순서로, 그다음 사용 전을 먼저 발급한 순서로 쓴다")
+    void picksStartedFirst() {
+        fixture.addPass("UNUSED-NEW", "U1", "001", "ISSUED", null, START.minusHours(1));
+        fixture.addPass("UNUSED-OLD", "U1", "001", "ISSUED", null, START.minusDays(3));
+        fixture.addPass("LATE", "U1", "001", "ISSUED", START.plusHours(2), START.minusDays(5));
+        fixture.addPass("EARLY", "U1", "001", "ISSUED", START.plusHours(1), START.minusDays(2));
+
+        List<String> order = new ArrayList<>();
+        for (int count = 0; count < 4; count++) {
+            String passId = Objects.requireNonNull(
+                    checkRentalEligibility.execute("U1", "001").getPassId());
+            order.add(passId);
+            jdbc.sql("UPDATE pass SET status = 'VOID', ended_at = issued_at WHERE pass_id = ?")
+                    .param(passId)
+                    .update();
+        }
+
+        assertThat(order).containsExactly("EARLY", "LATE", "UNUSED-OLD", "UNUSED-NEW");
     }
 
     @Test
