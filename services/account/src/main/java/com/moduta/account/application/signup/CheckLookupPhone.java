@@ -13,7 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** F-ACC-06 시민 비밀번호 재설정, F-ACC-36 시민 아이디 찾기 문자 확인. 조회 전후에 같은 요청이 유효한지 확인한다. */
+/** F-ACC-06 시민 비밀번호 재설정, F-ACC-30 이관 회원 첫 로그인, F-ACC-36 시민 아이디 찾기 문자 확인. 조회 전후에 같은 요청이 유효한지 확인한다. */
 @Service
 @RequiredArgsConstructor
 public class CheckLookupPhone {
@@ -47,10 +47,18 @@ public class CheckLookupPhone {
     }
 
     public Result execute(String verificationId, @Nullable String flowId) {
+        return check(verificationId, flowId, false);
+    }
+
+    Result firstLogin(String id) {
+        return check(id, null, true);
+    }
+
+    private Result check(String verificationId, @Nullable String flowId, boolean firstLogin) {
         String id = requestId(verificationId);
         boolean mismatch = flowId != null && !requestId(flowId).equals(id);
         var request = tx.<Optional<Challenge>>execute(s -> {
-                    var row = load(id);
+                    var row = load(id, firstLogin);
                     if (row == null) return Optional.empty();
                     if (!mismatch) return Optional.of(row);
                     // R-ACC-04. 발급한 절차와 다른 증빙만 세고 5회째 무효화는 DB 트리거가 맡는다.
@@ -73,7 +81,7 @@ public class CheckLookupPhone {
                                 .equals(request.binding()))) throw ACC_TEMPORARY_UNAVAILABLE.failure();
         boolean arrived = octomo.arrived(parts[0], parts[1]);
         var result = tx.<Optional<Result>>execute(s -> {
-            var current = load(id);
+            var current = load(id, firstLogin);
             if (current == null) return Optional.empty();
             if (!arrived || current.unusable() || current.verified()) return Optional.of(status(current));
             int count = jdbc.sql("""
@@ -92,7 +100,7 @@ public class CheckLookupPhone {
         return new Result(row.unusable() ? "CODE_UNUSABLE" : row.verified() ? "VERIFIED" : "PENDING", row.expiresAt());
     }
 
-    private @Nullable Challenge load(String id) {
+    private @Nullable Challenge load(String id, boolean firstLogin) {
         var row = jdbc.sql("""
             SELECT purpose,phone_key,phone_key_version,binding_hash,message_cipher,expires_at,
                 expires_at<=clock_timestamp(),invalidated_at IS NOT NULL OR used_at IS NOT NULL,
@@ -112,7 +120,10 @@ public class CheckLookupPhone {
                 .optional()
                 .orElse(null);
         if (row == null) return null;
-        if (!row.purpose().equals("FIND_ID") && !row.purpose().equals("RESET")) throw ACC_INVALID_REQUEST.failure();
+        if (!row.purpose().equals("FIRST_LOGIN")
+                && (firstLogin
+                        || (!row.purpose().equals("FIND_ID") && !row.purpose().equals("RESET"))))
+            throw ACC_INVALID_REQUEST.failure();
         if (!row.expired()) return row;
         if (!row.unusable())
             jdbc.sql("UPDATE phone_challenge SET invalidated_at=clock_timestamp() WHERE challenge_id=?")

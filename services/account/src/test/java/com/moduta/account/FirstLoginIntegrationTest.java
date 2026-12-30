@@ -1,0 +1,696 @@
+package com.moduta.account;
+
+import static com.moduta.account.domain.AccountError.*;
+import static com.moduta.common.web.testing.TrustedRequests.fromGateway;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.moduta.account.application.session.LoginCitizen;
+import com.moduta.account.application.signup.*;
+import com.moduta.account.domain.PersonalData;
+import com.moduta.account.infra.client.*;
+import com.moduta.common.core.deployment.TenantId;
+import com.moduta.common.core.error.*;
+import com.moduta.common.core.idempotency.*;
+import com.moduta.common.core.response.ApiResponse;
+import com.moduta.common.persistence.testing.ConcurrentCalls;
+import com.moduta.common.testsupport.IntegrationTest;
+import java.time.*;
+import java.util.*;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.*;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.*;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.web.servlet.*;
+import tools.jackson.databind.json.JsonMapper;
+
+/** F-ACC-30 이관 회원 첫 로그인 */
+@IntegrationTest
+@SpringBootTest
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+@org.springframework.context.annotation.Import(com.moduta.common.testsupport.RedisTestConfiguration.class)
+@Sql("/sql/migration/registrations.sql")
+class FirstLoginIntegrationTest {
+    static final String PHONE = "01000000000", NAME = "김모두", BIRTH = "1995-04-12", BASE = "/account/first-logins/";
+    private final String password = "Test!1x" + UUID.randomUUID();
+
+    @Autowired
+    MockMvc mvc;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    JsonMapper json;
+
+    @MockitoSpyBean
+    PersonalData data;
+
+    @Autowired
+    StartFirstLogin start;
+
+    @Autowired
+    CheckLookupPhone check;
+
+    @Autowired
+    StartPhoneChallenge signupStart;
+
+    @Autowired
+    PhoneVerification signupCheck;
+
+    @Autowired
+    SignupCitizen signup;
+
+    @Autowired
+    VerifyFirstLogin verify;
+
+    @Autowired
+    SubmitFirstLoginConsent consent;
+
+    @Autowired
+    CompleteFirstLogin complete;
+
+    @Autowired
+    CloseMigration close;
+
+    @Autowired
+    LoginCitizen login;
+
+    @MockitoSpyBean
+    Clock clock;
+
+    @MockitoBean
+    OctomoClient octomo;
+
+    @MockitoBean
+    PolicyClient policy;
+
+    @DynamicPropertySource
+    static void keys(DynamicPropertyRegistry registry) {
+        CitizenSignupIntegrationTest.keys(registry);
+    }
+
+    @BeforeEach
+    void setup() {
+        when(octomo.arrived(eq(PHONE), anyString())).thenReturn(true);
+        when(policy.record(any())).thenAnswer(i -> recorded(i.getArgument(0)));
+        for (String tenant : List.of("001", "002"))
+            doReturn("c".repeat(64)).when(data).digest("migration", 1, "SOURCE", tenant, "SYS", "0001");
+        var phone = data.digest("phone", 1, PHONE);
+        var name = data.digest("identity", 1, "PHONE_NAME", PHONE, NAME);
+        jdbc.sql("UPDATE citizen_profile SET phone_key=?,phone_cipher=?,identity_key=?")
+                .params(phone, data.seal("citizen_profile", "pending", "phone_cipher", PHONE), name)
+                .update();
+        jdbc.sql("UPDATE migration_match SET phone_key=?,identity_key=?")
+                .params(phone, name)
+                .update();
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 day' WHERE tenant_id='001'")
+                .update();
+    }
+
+    private ApiResponse<PolicyClient.Recorded> recorded(PolicyClient.Request r) {
+        return ApiResponse.of(new PolicyClient.Recorded(r.signupRequestId(), r.accountId(), "RECORDED", Instant.now()));
+    }
+
+    private ResultActions send(String suffix, Object input) throws Exception {
+        return mvc.perform(post(BASE + suffix)
+                .with(fromGateway())
+                .contentType("application/json")
+                .content(json.writeValueAsBytes(input)));
+    }
+
+    private int count(String sql) {
+        return jdbc.sql("SELECT count(*) FROM " + sql).query(Integer.class).single();
+    }
+
+    private VerifyFirstLogin.Command command(String id) {
+        return new VerifyFirstLogin.Command(PHONE, id, "김 모 두", BIRTH);
+    }
+
+    private VerifyFirstLogin.Result verified() {
+        return verify.execute(command(start.execute(PHONE).verificationId()));
+    }
+
+    private SignupCitizen.Consent choices(String type, String flow, String list) {
+        return new SignupCitizen.Consent(
+                type, flow, list, List.of(new PolicyClient.Choice("v1", "TERMS_OF_SERVICE", true)));
+    }
+
+    private SubmitFirstLoginConsent.Command submit(VerifyFirstLogin.Result r) {
+        return new SubmitFirstLoginConsent.Command(r.firstLoginProof(), choices("FIRST_LOGIN", r.flowId(), "list"));
+    }
+
+    private CompleteFirstLogin.Command finish(String token) {
+        return new CompleteFirstLogin.Command(token, "Move001", password);
+    }
+
+    private CompleteFirstLogin.Command approved() {
+        var result = verified();
+        assertThat(result.nextStep()).isEqualTo("CONSENT");
+        assertThat(consent.execute(submit(result)).result()).isEqualTo("APPROVED");
+        return finish(result.firstLoginProof());
+    }
+
+    private void refuse(org.assertj.core.api.ThrowableAssert.ThrowingCallable action, ErrorCode code) {
+        assertThatThrownBy(action)
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(code));
+    }
+
+    private CloseMigration.Reply revoke() {
+        return close.execute(
+                        "001",
+                        new CloseMigration.Command(
+                                "ORG",
+                                "batch",
+                                List.of(new CloseMigration.Member("001", "SYS", "0001", null, "POST_OPEN_REVOKED"))))
+                .members()
+                .getFirst();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 기본·P1 API-ACC-16~19·81 직접 인증 후 개시 전 일치 지역에도 완료를 통지하고 로그인은 별도로 한다")
+    void direct() throws Exception {
+        var response = send("challenges", Map.of("phone", PHONE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.message").isString())
+                .andExpect(jsonPath("$.data.userId").doesNotExist())
+                .andReturn();
+        var id = json.readTree(response.getResponse().getContentAsByteArray())
+                .at("/data/verificationId")
+                .asString();
+        mvc.perform(post("/account/phone-verifications/checks")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("verificationId", id))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("VERIFIED"));
+        var checked = send("verifications", command(id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nextStep").value("CONSENT"))
+                .andReturn();
+        var proof = json.readTree(checked.getResponse().getContentAsByteArray()).path("data");
+        var token = proof.path("firstLoginProof").asString();
+        assertThat(count("citizen_profile WHERE birth_date_cipher IS NOT NULL")).isZero();
+        send(
+                        "consents",
+                        new SubmitFirstLoginConsent.Command(
+                                token,
+                                choices("FIRST_LOGIN", proof.path("flowId").asString(), "list")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("APPROVED"));
+        send("completions", finish(token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.recoveryCode").isString())
+                .andExpect(jsonPath("$.data.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.data.userId").doesNotExist());
+        assertThat(count("signup_proof WHERE pending_cipher IS NOT NULL")).isZero();
+        assertThat(count("login_session")).isZero();
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-06'")).isOne();
+        assertThat(count("""
+            migration_request r JOIN account a USING(account_id) JOIN outbox_event o ON o.event_id=r.first_login_event_id
+            WHERE a.account_id='pending' AND a.status='ACTIVE' AND a.joined_at=r.first_login_completed_at
+              AND o.event_type='EV-ACC-12' AND o.tenant_id=r.tenant_id AND (o.payload->>'completedAt')::timestamptz=a.joined_at
+              AND o.payload->'accountRequestIds'=jsonb_build_array(r.request_id)
+            """)).isEqualTo(2);
+        assertThat(login.execute(new LoginCitizen.Command("move001", password, false))
+                        .result())
+                .isEqualTo("LOGGED_IN");
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 A2 동시 완료에서 한 번만 복구 코드를 주고 자격과 지역별 통지를 바꾸지 않는다")
+    void race() {
+        var cmd = approved();
+        var results = ConcurrentCalls.twice(() -> complete.execute(cmd));
+        assertThat(results).allMatch(x -> x.error() == null);
+        assertThat(results)
+                .extracting(x -> x.value().result())
+                .containsExactlyInAnyOrder("COMPLETED", "ALREADY_ACTIVE");
+        assertThat(results).filteredOn(x -> x.value().recoveryCode() != null).hasSize(1);
+        assertThat(complete.execute(new CompleteFirstLogin.Command(cmd.firstLoginProof(), "other01", "Other!2026"))
+                        .recoveryCode())
+                .isNull();
+        assertThat(count("account WHERE login_id='move001'")).isOne();
+        assertThat(count("recovery_code")).isOne();
+        assertThat(jdbc.sql("""
+            SELECT payload->>'action' FROM outbox_event
+            WHERE event_type='EV-ACC-06' AND payload->>'targetAccountId'='pending'
+            """).query(String.class).list()).containsExactly("FIRST_LOGIN_COMPLETED");
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-12'")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E1 API-ACC-93 철회가 먼저 확정되면 개시 전 일치 건만으로 전환하지 않는다")
+    void revoked() {
+        var cmd = approved();
+        assertThat(revoke().closeType()).isEqualTo("LINK_CLOSED");
+        refuse(() -> complete.execute(cmd), ACC_FIRST_LOGIN_UNAVAILABLE);
+        assertThat(count("outbox_event WHERE event_type IN ('EV-ACC-12','EV-ACC-13')"))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E1·E3 마지막 건 파기 후 서명된 확인값과 변조된 확인값을 구분한다")
+    void purged() {
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '4 years' WHERE tenant_id='002'")
+                .update();
+        var cmd = approved();
+        close.execute(
+                "002",
+                new CloseMigration.Command(
+                        "ORG",
+                        "batch",
+                        List.of(new CloseMigration.Member("002", "SYS", "0001", null, "RETENTION_EXPIRED"))));
+        assertThat(revoke().closeType()).isEqualTo("ACCOUNT_PURGED");
+        assertThat(count("signup_proof")).isZero();
+        refuse(() -> complete.execute(cmd), ACC_FIRST_LOGIN_UNAVAILABLE);
+        var token = cmd.firstLoginProof();
+        refuse(
+                () -> complete.execute(
+                        finish(token.substring(0, token.length() - 1) + (token.endsWith("1") ? "2" : "1"))),
+                ACC_FIRST_LOGIN_PROOF_INVALID);
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 D-ACC-79 철회와 완료가 겹쳐도 먼저 확정한 한쪽만 성공한다")
+    void revokeRace() {
+        var cmd = approved();
+        var outcomes = ConcurrentCalls.together(
+                () -> {
+                    try {
+                        return complete.execute(cmd).result();
+                    } catch (BusinessException e) {
+                        assertThat(e.getErrorCode()).isEqualTo(ACC_FIRST_LOGIN_UNAVAILABLE);
+                        return "UNAVAILABLE";
+                    }
+                },
+                () -> {
+                    var r = revoke();
+                    return r.reason() == null ? r.closeType() : r.reason();
+                });
+        assertThat(outcomes).allMatch(x -> x.error() == null);
+        var active = count("account WHERE status='ACTIVE'") == 1;
+        assertThat(outcomes)
+                .extracting(ConcurrentCalls.Outcome::value)
+                .containsExactlyInAnyOrder(
+                        active ? "COMPLETED" : "UNAVAILABLE", active ? "NOT_FIRST_LOGIN_PENDING" : "LINK_CLOSED");
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-12'")).isEqualTo(active ? 2 : 0);
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E2·E3·E8 문자 미도착·장애는 소비하지 않고 본인 불일치만 한 번 소비한다")
+    void challenge() throws Exception {
+        var id = start.execute(PHONE).verificationId();
+        send("challenges", Map.of("phone", PHONE))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"));
+        doReturn(false, false, true).when(octomo).arrived(eq(PHONE), anyString());
+        assertThat(check.execute(id, null).result()).isEqualTo("PENDING");
+        assertThat(verify.execute(command(id)).result()).isEqualTo("PENDING");
+        assertThat(count("phone_challenge WHERE used_at IS NOT NULL OR attempt_count>0"))
+                .isZero();
+        refuse(
+                () -> verify.execute(new VerifyFirstLogin.Command(PHONE, id, "다른이름", BIRTH)),
+                ACC_FIRST_LOGIN_IDENTITY_MISMATCH);
+        assertThat(verify.execute(command(id)).result()).isEqualTo("CODE_UNUSABLE");
+        assertThat(count("signup_proof")).isZero();
+        assertThat(count("migration_request WHERE hold_reason IS NOT NULL")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E1·E3 발급 시 대상은 숨기고 가입 인증과 첫 로그인 인증을 섞지 않는다")
+    void unrelated() {
+        String other = "01000000001";
+        when(octomo.arrived(eq(other), anyString())).thenReturn(true);
+        var id = start.execute(other).verificationId();
+        refuse(() -> verify.execute(new VerifyFirstLogin.Command(other, id, NAME, BIRTH)), ACC_FIRST_LOGIN_UNAVAILABLE);
+        var phoneId = signupStart.execute(PHONE).verificationId();
+        refuse(() -> verify.execute(command(phoneId)), ACC_INVALID_REQUEST);
+        assertThat(signupCheck.execute(PHONE, phoneId).result()).isEqualTo("VERIFIED");
+        var first = start.execute(PHONE).verificationId();
+        assertThat(signupCheck.execute(PHONE, first).result()).isEqualTo("CODE_UNUSABLE");
+        var expired = UUID.randomUUID().toString();
+        jdbc.sql("""
+            INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,account_id,credential_version,
+                binding_hash,created_at,verified_at,expires_at)
+            SELECT ?,phone_key,1,'FIRST_LOGIN',account_id,1,?,now()-interval '5 minutes',now()-interval '1 minute',now() FROM citizen_profile
+            """)
+                .params(
+                        expired,
+                        com.moduta.account.domain.AccountInputs.digest(
+                                "FIRST_LOGIN/" + expired + "/" + data.digest("phone", 1, PHONE)))
+                .update();
+        assertThat(verify.execute(command(expired)).result()).isEqualTo("CODE_UNUSABLE");
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E10 개시한 지역은 불일치하고 일치한 지역은 개시 전이면 확인값을 주지 않는다")
+    void unopened() {
+        jdbc.sql("UPDATE migration_match SET identity_key=repeat('e',64) WHERE tenant_id='001'")
+                .update();
+        refuse(this::verified, ACC_SERVICE_NOT_OPENED);
+        assertThat(count("signup_proof")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E3 확인값 만료 시 임시 이름·생년월일을 파기하고 승인 결과는 유지한다")
+    void expired(@Autowired ExpireLookupChallenges cleanup) {
+        var cmd = approved();
+        jdbc.sql("UPDATE signup_proof SET expires_at=clock_timestamp()").update();
+        refuse(() -> complete.execute(cmd), ACC_FIRST_LOGIN_PROOF_INVALID);
+        cleanup.execute();
+        assertThat(count("signup_proof WHERE pending_cipher IS NOT NULL")).isZero();
+        assertThat(count("first_login_application WHERE status='APPROVED'")).isOne();
+        var next = signupTransition();
+        assertThat(next.nextStep()).isEqualTo("COMPLETION");
+        assertThat(complete.execute(finish(next.firstLoginProof())).result()).isEqualTo("COMPLETED");
+    }
+
+    private SignupCitizen.Command signupRequest(String birth) {
+        var phone = signupCheck.execute(PHONE, signupStart.execute(PHONE).verificationId());
+        return new SignupCitizen.Command(
+                phone.signupProof(),
+                PHONE,
+                "unused01",
+                "Unused!2026",
+                NAME,
+                birth,
+                choices("PHONE", phone.flowId(), "phone-list"));
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 A5~A7 개시 지역에 일치 건이 없으면 일반 가입은 공통 안내만 주고 가입 증표를 폐기한다")
+    void rejectedTransition() {
+        jdbc.sql("UPDATE migration_match SET identity_key=repeat('e',64) WHERE tenant_id='001'")
+                .update();
+        var request = signupRequest(BIRTH);
+        refuse(() -> signup.execute(request), ACC_PHONE_UNAVAILABLE);
+        refuse(() -> signup.execute(request), ACC_SIGNUP_PROOF_INVALID);
+        assertThat(count("signup_proof WHERE proof_type='FIRST_LOGIN'")).isZero();
+        verifyNoInteractions(policy);
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 D-ACC-80 만료된 다른 지역은 닫고 유효한 지역만 완료한다")
+    void expiredOtherRegion() {
+        var cmd = approved();
+        jdbc.sql(
+                        "UPDATE tenant_followup SET service_opened_at=clock_timestamp()-interval '3 years' WHERE tenant_id='002'")
+                .update();
+        assertThat(complete.execute(cmd).result()).isEqualTo("COMPLETED");
+        assertThat(
+                        count(
+                                "migration_request WHERE tenant_id='002' AND close_reason='RETENTION_EXPIRED' AND first_login_event_id IS NULL"))
+                .isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-12'")).isOne();
+    }
+
+    private SignupCitizen.Result signupTransition() {
+        var request = signupRequest(BIRTH);
+        var r = signup.execute(request);
+        assertThat(r.result()).isEqualTo("FIRST_LOGIN_REQUIRED");
+        assertThat(r.signupRequestId()).isNull();
+        assertThat(r.userId()).isNull();
+        refuse(() -> signup.execute(request), ACC_SIGNUP_PROOF_INVALID);
+        return r;
+    }
+
+    @Test
+    @DisplayName("F-ACC-01 A4·F-ACC-30 가입 전환 시 일반 동의와 아이디·비밀번호를 버리고 새 절차를 시작한다")
+    void transition() {
+        var r = signupTransition();
+        assertThat(r.nextStep()).isEqualTo("CONSENT");
+        assertThat(count("account WHERE login_id IS NOT NULL OR password_hash IS NOT NULL"))
+                .isZero();
+        verifyNoInteractions(policy);
+        var first = new SubmitFirstLoginConsent.Command(
+                r.firstLoginProof(), choices("FIRST_LOGIN", r.flowId(), "new-list"));
+        consent.execute(first);
+        assertThat(complete.execute(finish(r.firstLoginProof())).result()).isEqualTo("COMPLETED");
+        verify(policy)
+                .record(argThat(x ->
+                        x.flowType().equals("FIRST_LOGIN") && x.presentationId().equals("new-list")));
+        assertThat(count("account WHERE login_id='move001'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 A1·E5 응답 유실 뒤 가입 전환은 처음 신청을 복원하고 변경된 선택을 거절한다")
+    void resume() {
+        var first = verified();
+        var requests = new ArrayList<PolicyClient.Request>();
+        doAnswer(i -> {
+                    PolicyClient.Request request = i.getArgument(0);
+                    requests.add(request);
+                    if (requests.size() == 1) throw RemoteCallException.noResponse("policy", new java.io.IOException());
+                    return recorded(request);
+                })
+                .when(policy)
+                .record(any());
+        assertThat(consent.execute(submit(first)).result()).isEqualTo("PENDING");
+        refuse(() -> complete.execute(finish(first.firstLoginProof())), ACC_CONSENT_NOT_APPROVED);
+        var next = signupTransition();
+        assertThat(next.flowId()).isEqualTo(first.flowId());
+        assertThat(next.nextStep()).isEqualTo("CONSENT_RETRY");
+        refuse(() -> consent.execute(submit(first)), ACC_FIRST_LOGIN_PROOF_INVALID);
+        refuse(
+                () -> consent.execute(new SubmitFirstLoginConsent.Command(
+                        next.firstLoginProof(), choices("FIRST_LOGIN", next.flowId(), "changed"))),
+                ACC_CONSENT_INPUT_CONFLICT);
+        assertThat(consent.execute(new SubmitFirstLoginConsent.Command(next.firstLoginProof(), null))
+                        .result())
+                .isEqualTo("APPROVED");
+        assertThat(requests).hasSize(2);
+        assertThat(requests.getLast()).isEqualTo(requests.getFirst());
+        assertThat(count("first_login_application")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E4·E6 새 목록 없이 접수하지 않고 최종 거절은 동의만 정리한다")
+    void rejection() {
+        var r = verified();
+        refuse(
+                () -> consent.execute(new SubmitFirstLoginConsent.Command(r.firstLoginProof(), null)),
+                ACC_INVALID_REQUEST);
+        verifyNoInteractions(policy);
+        doThrow(RemoteCallException.error("policy", 409, "POL_PRESENTATION_EXPIRED"))
+                .doAnswer(i -> recorded(i.getArgument(0)))
+                .when(policy)
+                .record(any());
+        refuse(() -> consent.execute(submit(r)), ACC_CONSENT_REJECTED);
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-01' AND payload->>'userId'='pending'"))
+                .isOne();
+        assertThat(count("account WHERE status='FIRST_LOGIN'")).isOne();
+        assertThat(consent.execute(new SubmitFirstLoginConsent.Command(
+                                r.firstLoginProof(), choices("FIRST_LOGIN", r.flowId(), "new")))
+                        .result())
+                .isEqualTo("APPROVED");
+        assertThat(count("first_login_application WHERE status='REJECTED'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E7·E9 잘못된 입력과 아이디 중복은 승인·확인값을 유지한다")
+    void taken() {
+        var cmd = approved();
+        refuse(
+                () -> complete.execute(new CompleteFirstLogin.Command(cmd.firstLoginProof(), null, null)),
+                ACC_INVALID_REQUEST);
+        jdbc.sql(
+                        "INSERT INTO account(account_id,role_code,status,login_id,password_hash) VALUES ('other','CITIZEN','ACTIVE','move001','$argon2id$v=19$fixture')")
+                .update();
+        refuse(() -> complete.execute(cmd), ACC_LOGIN_ID_TAKEN);
+        assertThat(count("first_login_application WHERE status='APPROVED'")).isOne();
+        assertThat(count("outbox_event WHERE event_type IN ('EV-ACC-12','EV-ACC-13')"))
+                .isZero();
+        assertThat(complete.execute(new CompleteFirstLogin.Command(cmd.firstLoginProof(), "free001", password))
+                        .result())
+                .isEqualTo("COMPLETED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NAME_MISMATCH", "BIRTH_DATE_MISMATCH"})
+    @DisplayName("F-ACC-30 D-ACC-84 부분 불일치는 이름 우선으로 구분해 해당 지역에만 EV-ACC-13을 발행한다")
+    void partial(String reason) {
+        jdbc.sql(
+                        "UPDATE migration_match SET birth_date_key=repeat('f',64),birth_date_key_version=1 WHERE tenant_id='002'")
+                .update();
+        if (reason.equals("NAME_MISMATCH"))
+            jdbc.sql("UPDATE migration_match SET identity_key=repeat('e',64) WHERE tenant_id='002'")
+                    .update();
+        var cmd = approved();
+        assertThat(count("migration_request WHERE hold_reason IS NOT NULL")).isZero();
+        complete.execute(cmd);
+        assertThat(
+                        count(
+                                "migration_request WHERE tenant_id='002' AND first_result='LINKED' AND hold_reason IS NOT NULL AND first_login_event_id IS NULL"))
+                .isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-12' AND tenant_id='001'"))
+                .isOne();
+        assertThat(jdbc.sql(
+                                "SELECT payload->>'holdReason' FROM outbox_event WHERE event_type='EV-ACC-13' AND tenant_id='002' AND payload->>'changeType'='HELD'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(reason);
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 D-ACC-80 확정 직전 개시 지역의 3년 만료 정각이 오면 만료 건만 닫고 보류도 만들지 않는다")
+    void deadline() {
+        // 달력 기준 만료 직전과 정각은 동일한 DB 시각으로 비교한다.
+        assertThat(jdbc.sql("""
+            SELECT migration_link_allowed(opened,3,deadline-interval '1 microsecond')
+              AND NOT migration_link_allowed(opened,3,deadline)
+            FROM (SELECT service_opened_at AS opened,migration_deadline(service_opened_at,3) AS deadline
+              FROM tenant_followup WHERE tenant_id='001') boundary
+            """).query(Boolean.class).single()).isTrue();
+        var cmd = approved();
+        jdbc.sql(
+                        "UPDATE tenant_followup SET service_opened_at=clock_timestamp()-interval '3 years' WHERE tenant_id='001'")
+                .update();
+        refuse(() -> complete.execute(cmd), ACC_FIRST_LOGIN_UNAVAILABLE);
+        assertThat(
+                        count(
+                                "migration_request WHERE tenant_id='001' AND close_reason='RETENTION_EXPIRED' AND first_login_event_id IS NULL"))
+                .isOne();
+        assertThat(count("outbox_event WHERE event_type IN ('EV-ACC-12','EV-ACC-13')"))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30·F-ACC-01 미래 생년월일은 가입 증표·첫 로그인 문자를 소비하지 않는다")
+    void future() {
+        var request = signupRequest("2999-01-01");
+        refuse(() -> signup.execute(request), ACC_INVALID_REQUEST);
+        assertThat(count("signup_proof WHERE status='ISSUED'")).isOne();
+        var id = start.execute(PHONE).verificationId();
+        refuse(() -> verify.execute(new VerifyFirstLogin.Command(PHONE, id, NAME, "2999-01-01")), ACC_INVALID_REQUEST);
+        assertThat(verify.execute(command(id)).nextStep()).isEqualTo("CONSENT");
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E7 저장 장애 시 프로필·완료·이벤트를 롤백하고 같은 승인으로 재시도한다")
+    void failedWrite() throws Exception {
+        var cmd = approved();
+        doThrow(new org.springframework.dao.DataAccessResourceFailureException("fixture"))
+                .doCallRealMethod()
+                .when(data)
+                .randomToken(24);
+        send("completions", cmd)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("ACC_TEMPORARY_UNAVAILABLE"));
+        assertThat(count("account WHERE status='FIRST_LOGIN' AND login_id IS NULL"))
+                .isOne();
+        assertThat(count("citizen_profile WHERE birth_date_cipher IS NOT NULL")).isZero();
+        assertThat(count("first_login_application WHERE status='APPROVED'")).isOne();
+        assertThat(count("migration_request WHERE first_login_event_id IS NOT NULL"))
+                .isZero();
+        assertThat(count("outbox_event")).isZero();
+        assertThat(complete.execute(cmd).result()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 API-ACC-62 종전 등록 재확인은 최초 결과와 첫 로그인 대기·완료·보류를 구분한다")
+    void lookup(@Autowired RegisterMigration register) {
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=?")
+                .param(com.moduta.account.domain.AccountInputs.digest("fixture"))
+                .update();
+        jdbc.sql("UPDATE migration_match SET identity_key=repeat('e',64) WHERE tenant_id='002'")
+                .update();
+        var cmd = approved();
+        var before = recheck(register, "001");
+        assertThat(before.result()).isEqualTo("CREATED");
+        assertThat(before.isFirstLoginPending()).isTrue();
+        assertThat(before.firstLoginCompletedAt()).isNull();
+        complete.execute(cmd);
+        var after = recheck(register, "001");
+        assertThat(after.result()).isEqualTo("CREATED");
+        assertThat(after.isFirstLoginPending()).isFalse();
+        assertThat(after.firstLoginCompletedAt()).isNotNull();
+        var held = recheck(register, "002");
+        assertThat(held.result()).isEqualTo("HELD");
+        assertThat(held.reason()).isEqualTo("NAME_MISMATCH");
+        assertThat(held.firstRequestId()).isEqualTo("002");
+        assertThat(held.userId()).isNull();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 D-ACC-78 완료 커밋과 겹친 API-ACC-62는 계정 잠금 뒤 완료 시각을 다시 읽는다")
+    void overlappingLookup(
+            @Autowired RegisterMigration register,
+            @Autowired org.springframework.transaction.support.TransactionTemplate tx)
+            throws Exception {
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=?")
+                .param(com.moduta.account.domain.AccountInputs.digest("fixture"))
+                .update();
+        var cmd = approved();
+        try (var thread = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var pending = tx.execute(s -> {
+                complete.execute(cmd);
+                var lookup = thread.submit(() -> recheck(register, "001"));
+                org.awaitility.Awaitility.await()
+                        .pollInSameThread()
+                        .atMost(Duration.ofSeconds(15))
+                        .until(() -> jdbc.sql("""
+                            SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
+                              AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))
+                            """).query(Boolean.class).single());
+                return lookup;
+            });
+            var outcome = pending.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(outcome.isFirstLoginPending()).isFalse();
+            assertThat(outcome.firstLoginCompletedAt()).isNotNull();
+        }
+    }
+
+    private RegisterMigration.Outcome recheck(RegisterMigration register, String tenant) {
+        var key = IdempotencyKey.of(
+                UUID.randomUUID().toString(),
+                new RequestActor(RequestActor.Type.SERVICE, tenant + ".integration"),
+                new TenantId(tenant),
+                Map.of());
+        var member = new RegisterMigration.Member(tenant, "SYS", "0001", null, "fixture", null);
+        return register.execute(
+                        key,
+                        new RegisterMigration.Command(
+                                "ORG", "legacy", tenant, Instant.now(), "1", "batch", List.of(member)))
+                .outcomes()
+                .getFirst();
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E8 이름 없이 생년월일만 제공한 기관은 생년월일 대조로 완료한다")
+    void onlyBirth() {
+        jdbc.sql(
+                        "UPDATE migration_match SET identity_key=NULL,identity_key_version=NULL,birth_date_key=?,birth_date_key_version=1 WHERE tenant_id='001'")
+                .param(data.digest("birth-date", 1, "PHONE_BIRTH_DATE", PHONE, BIRTH))
+                .update();
+        assertThat(complete.execute(approved()).result()).isEqualTo("COMPLETED");
+        assertThat(count("migration_request WHERE first_login_event_id IS NOT NULL"))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-ACC-30 E2 번호·목적별 하루 10건 한도가 일반 가입을 막지 않는다")
+    void quota(@Autowired Clock clock) {
+        doReturn(Instant.parse("2026-12-29T03:00:00Z")).when(clock).instant();
+        jdbc.sql("""
+            INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,account_id,credential_version,
+                 binding_hash,created_at,invalidated_at,expires_at)
+            SELECT gen_random_uuid()::text,phone_key,1,'FIRST_LOGIN',account_id,1,repeat('a',64),
+                timestamptz '2026-12-29 02:55:00Z',timestamptz '2026-12-29 03:00:00Z',timestamptz '2026-12-29 03:00:00Z' FROM citizen_profile CROSS JOIN generate_series(1,10)
+            """).update();
+        refuse(() -> start.execute(PHONE), ACC_CODE_RESEND_LIMITED);
+        assertThat(signupStart.execute(PHONE).verificationId()).isNotBlank();
+    }
+}
