@@ -5,6 +5,7 @@ import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.consume.UnreadableEventException;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 /** 받은 내용을 사본에 쓸 값으로 바꾼다. 계약과 다른 값은 다시 해도 같으므로 바로 실패 토픽으로 보낸다. */
@@ -22,7 +23,7 @@ final class PayloadReader {
         if (tenantId == null || !tenantId.equals(payloadTenantId)) {
             throw new UnreadableEventException("봉투와 내용의 지자체가 다릅니다: " + event.eventId());
         }
-        return convert(convert, tenantId);
+        return convert(() -> convert.apply(tenantId));
     }
 
     /**
@@ -35,7 +36,12 @@ final class PayloadReader {
         if (tenantId == null) {
             throw new UnreadableEventException("봉투에 지자체가 없습니다: " + event.eventId());
         }
-        return convert(convert, tenantId);
+        return convert(() -> convert.apply(tenantId));
+    }
+
+    /** 회원 단위 이벤트를 읽는다. 회원은 지자체에 속하지 않아 봉투의 지자체를 보지 않는다. */
+    static <T> T readMember(Supplier<T> convert) {
+        return convert(convert);
     }
 
     /** 기능이 반영할 수 없다고 한 이벤트를 재시도 없이 실패 토픽으로 보낸다. */
@@ -54,9 +60,9 @@ final class PayloadReader {
         return value;
     }
 
-    private static <T> T convert(Function<String, T> convert, String tenantId) {
+    private static <T> T convert(Supplier<T> convert) {
         try {
-            return convert.apply(tenantId);
+            return convert.get();
         } catch (IllegalArgumentException e) {
             throw new UnreadableEventException(String.valueOf(e.getMessage()));
         }

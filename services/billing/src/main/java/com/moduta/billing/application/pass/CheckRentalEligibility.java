@@ -39,7 +39,7 @@ public class CheckRentalEligibility {
         @Nullable
         RentalRejectReason rejectReason = RentalEligibility.findRejectReason(
                 members.findById(userId).filter(Member::hasUnpaid).isPresent(),
-                withdrawalLocks.isWithdrawing(userId),
+                withdrawalLocks.isWithdrawingOrWithdrawn(userId),
                 pass,
                 now);
         if (rejectReason != null || pass == null) {

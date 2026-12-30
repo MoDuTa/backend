@@ -130,6 +130,15 @@ class CheckRentalEligibilityTest {
         assertThat(checkRentalEligibility.execute("U2", "001").isEligible()).isTrue();
     }
 
+    @Test
+    @DisplayName("F-BIL-10 E1·R-BIL-05 탈퇴가 확정된 회원도 탈퇴 처리 중과 같은 사유로 막는다")
+    void rejectsWithdrawn() {
+        fixture.addPass("P1", "U1", "001");
+        fixture.addWithdrawalLock("U1", "W1", "CONFIRMED");
+
+        assertRejected("WITHDRAWAL_IN_PROGRESS");
+    }
+
     private RentalEligibilityResult assertRejected(String reason) {
         RentalEligibilityResult result = checkRentalEligibility.execute("U1", "001");
         assertThat(result.isEligible()).isFalse();

@@ -24,7 +24,7 @@ class PassHolderReader {
     /** 이 값으로 무언가를 바꾸려면 회원 행을 먼저 잡는다. */
     PassHolderState read(String userId, String tenantId, Instant now) {
         return new PassHolderState(
-                withdrawalLocks.isWithdrawing(userId),
+                withdrawalLocks.isWithdrawingOrWithdrawn(userId),
                 members.findById(userId).filter(Member::hasUnpaid).isPresent(),
                 passes.findForRental(userId, tenantId, now.atOffset(ZoneOffset.UTC))
                         .orElse(null),

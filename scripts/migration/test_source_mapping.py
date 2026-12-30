@@ -53,6 +53,14 @@ class MappingTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 standardize("WALLET", row, {k:k for k in row}, "")
 
+    def test_pass_exclusion_evidence(self):
+        for status in ("ACTIVE", "EXPIRED", "CANCELED", "REFUNDED"):
+            row = dict(sourceSystemId="S", legacyMemberId="001", legacyPassId="P",
+                       productName="일일권", minutesPerUse="60", validDays="1", passStatus=status,
+                       used="false", expiresAt="2026-12-22T10:00:00+09:00",
+                       unsupportedConditions='["TIME_LIMIT"]')
+            self.assertEqual(row, standardize("PASS", row, {k: k for k in row}, "", number_reused=False))
+
     def test_pass_and_optional_sequence(self):
         row = dict(sourceSystemId="S", legacyMemberId="001", legacyPassId="P",
                    productName="일일권", minutesPerUse="60", validDays="1", passStatus="ACTIVE", used="false")

@@ -17,6 +17,8 @@ import com.moduta.billing.application.copy.FillMissingTenantCopy;
 import com.moduta.billing.application.pass.dto.PurchasePassCommand;
 import com.moduta.billing.application.pass.dto.PurchasePassResult;
 import com.moduta.billing.application.port.PaymentPort;
+import com.moduta.billing.application.withdrawal.ConfirmWithdrawal;
+import com.moduta.billing.application.withdrawal.dto.ConfirmWithdrawalCommand;
 import com.moduta.billing.domain.BillingErrorCode;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.event.testing.OutboxEvents;
@@ -44,6 +46,9 @@ class PurchasePassTest {
 
     @Autowired
     ApplyPaymentResult applyPaymentResult;
+
+    @Autowired
+    ConfirmWithdrawal confirmWithdrawal;
 
     @Autowired
     PaymentPort payments;
@@ -198,6 +203,36 @@ class PurchasePassTest {
         rejected(command("K1", 12), BillingErrorCode.BIL_WITHDRAWAL_IN_PROGRESS);
 
         assertNothingOrdered();
+    }
+
+    @Test
+    @DisplayName("F-BIL-02 E1·R-BIL-05 탈퇴가 확정된 뒤 늦게 도착한 구매는 0원이어도 거절하고 이용권을 발급하지 않는다")
+    void rejectsWithdrawnMember() {
+        fixture.addPolicy("001", 13, 0, true);
+        fixture.addWithdrawalLock("U1", "W1", "PROCESSING");
+        rejected(command("K1", 13), BillingErrorCode.BIL_WITHDRAWAL_IN_PROGRESS);
+
+        confirmWithdrawal();
+        rejected(command("K1", 13), BillingErrorCode.BIL_WITHDRAWAL_IN_PROGRESS);
+
+        assertNothingOrdered();
+        assertThat(fixture.count("pass")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-BIL-02 A1 탈퇴가 확정된 뒤에도 확정 전에 만든 주문의 같은 요청이면 처음 주문을 답하고 새로 발급하지 않는다")
+    void answersFirstOrderAfterWithdrawal() {
+        fixture.addPolicy("001", 13, 0, true);
+        PurchasePassResult first = purchasePass.execute(command("K1", 13).build());
+        fixture.addWithdrawalLock("U1", "W1", "PROCESSING");
+        confirmWithdrawal();
+
+        PurchasePassResult again = purchasePass.execute(command("K1", 13).build());
+
+        assertThat(again.isCreated()).isFalse();
+        assertThat(again.getOrderId()).isEqualTo(first.getOrderId());
+        assertThat(again.getPassId()).isEqualTo(first.getPassId());
+        assertThat(fixture.texts("SELECT status FROM pass")).containsExactly("VOID");
     }
 
     @Test
@@ -445,6 +480,14 @@ class PurchasePassTest {
                 .isThrownBy(() -> purchasePass.execute(command.build()))
                 .extracting(BusinessException::getErrorCode)
                 .isEqualTo(expected);
+    }
+
+    private void confirmWithdrawal() {
+        confirmWithdrawal.execute(ConfirmWithdrawalCommand.builder()
+                .userId("U1")
+                .withdrawalRequestId("W1")
+                .confirmedAt(START)
+                .build());
     }
 
     private void assertNothingOrdered() {

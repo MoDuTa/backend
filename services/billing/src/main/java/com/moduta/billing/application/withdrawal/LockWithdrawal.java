@@ -65,7 +65,8 @@ public class LockWithdrawal {
 
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         // 더 늦은 요청이 왔으면 앞 요청은 account에서 끝난 것이다. 새 요청을 거절하더라도 앞 잠금은 남기지 않는다(D-BIL-63)
-        active.ifPresent(lock -> locks.replaceIfProcessing(userId, lock.getWithdrawalRequestId(), now));
+        active.ifPresent(lock ->
+                locks.closeIfProcessing(userId, lock.getWithdrawalRequestId(), WithdrawalLockStatus.REPLACED, now));
         List<WithdrawalBlock> blocks = locks.findBlocks(userId);
         if (!blocks.isEmpty()) {
             return blocked(userId, blocks);

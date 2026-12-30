@@ -91,6 +91,8 @@ class IntegrationApplicationTest {
                             .put("stage", "BEACON")
                             .put("writesBlocked", false);
                     int n = step.get();
+                    if (n == -2) data.put("writesBlocked", true).put("inFlightWrites", 0);
+                    if (n == -1) throw new ResourceAccessException("lookup timeout");
                     if (n == 0) data.put("status", "NOT_RECEIVED");
                     else {
                         data.put("status", "COMPLETED")
@@ -101,11 +103,111 @@ class IntegrationApplicationTest {
                                 .put("rowNo", 2)
                                 .put("sourceKey", n == 4 ? "001-WRONG" : "001-B1")
                                 .put("resumeSeq", n == 3 ? 1 : 0);
-                        if (n == 2) row.put("status", "FAILED").put("failureReason", "STN_BEACON_UNAVAILABLE");
+                        if (n == 2 || n == -2)
+                            row.put("status", "FAILED").put("failureReason", "STN_BEACON_UNAVAILABLE");
                         else row.put("status", "SUCCEEDED").put("beaconStatus", "UNINSTALLED");
                     }
                     return root;
                 });
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @DisplayName("R-ITG-03 재개 무응답 한도 이후 같은 키·순번·행을 다시 보내고 접수 뒤 중복 전송하지 않는다")
+    void replayLostResume(boolean sent) {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        when(station.send(anyString(), anyString(), anyString(), any()))
+                .thenThrow(new ResourceAccessException("lost"))
+                .thenThrow(new ResourceAccessException("lost"))
+                .thenAnswer(i -> {
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .put("jobId", (String) i.getArgument(0))
+                            .put("stage", "BEACON")
+                            .put("resumeSeq", 1)
+                            .put("accepted", true);
+                    return root;
+                });
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        step.set(2);
+        tick(id);
+        String stage =
+                jdbc.sql("select stage_id from asset_stage").query(String.class).single();
+        resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof");
+        jdbc.sql("update asset_stage set timeout_count=10").update();
+        if (!sent) step.set(-1);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        assertThat(state(id)).isEqualTo("HELD");
+        if (!sent) {
+            assertThat(count("asset_resume where requested_at is null")).isOne();
+            step.set(2);
+            jdbc.sql(
+                            "insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,is_correction,opened_at) values('other','SUBMISSION',?,'F-ITG-04','other-stage','ITG_JOB_CONTENT_CONFLICT','BIKE','NEEDED','SERVICE_RECORD',false,clock_timestamp())")
+                    .param(id)
+                    .update();
+        }
+        due(id);
+        assertThat(state(id)).isEqualTo("APPLYING");
+        if (!sent) assertThatThrownBy(() -> due(id)).isInstanceOf(ResourceAccessException.class);
+        due(id);
+        due(id);
+        var calls = org.mockito.Mockito.mockingDetails(station).getInvocations().stream()
+                .filter(i -> i.getMethod().getName().equals("send") && "resumptions".equals(i.getArgument(1)))
+                .toList();
+        assertThat(calls).hasSize(2);
+        assertThat(calls.getFirst().getArguments())
+                .containsExactly(calls.getLast().getArguments());
+        step.set(3);
+        due(id);
+        assertThat(state(id)).isEqualTo("COMPLETE");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"REJECTED", "ENDED", "DENIED"})
+    void noResumeAfterLimit(String condition) {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        when(station.send(anyString(), anyString(), anyString(), any()))
+                .thenThrow(new ResourceAccessException("lost"))
+                .thenThrow(new ResourceAccessException("lost"))
+                .thenAnswer(i -> {
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .put("jobId", (String) i.getArgument(0))
+                            .put("stage", "BEACON")
+                            .put("resumeSeq", 1)
+                            .put("accepted", true);
+                    return root;
+                });
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        step.set(2);
+        tick(id);
+        String stage =
+                jdbc.sql("select stage_id from asset_stage").query(String.class).single();
+        resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof");
+        jdbc.sql("update asset_stage set timeout_count=10").update();
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        assertThat(state(id)).isEqualTo("HELD");
+
+        if (condition.equals("REJECTED"))
+            jdbc.sql("update asset_resume set rejected_at=now()").update();
+        if (condition.equals("ENDED")) step.set(-2);
+        if (condition.equals("ENDED"))
+            jdbc.sql("update tenant_state set status='ENDED'").update();
+        if (condition.equals("DENIED")) {
+            var denied = json.createObjectNode().set("data", state("REGISTERED", 10, 10));
+            when(tenant.status("001")).thenReturn(denied);
+        }
+        org.mockito.Mockito.clearInvocations(station);
+        for (int i = 0; i < 2; i++) {
+            if (condition.equals("DENIED")) assertThatThrownBy(() -> due(id)).isInstanceOf(IllegalStateException.class);
+            else due(id);
+        }
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
     }
 
     @Test
