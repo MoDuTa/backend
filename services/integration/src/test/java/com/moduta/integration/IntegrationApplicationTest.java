@@ -225,15 +225,16 @@ class IntegrationApplicationTest {
         org.mockito.Mockito.verify(station).send(anyString(), anyString(), anyString(), any());
     }
 
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"STN_RESUME_UNAVAILABLE", "STN_REGISTRATION_BLOCKED"})
     @DisplayName("F-ITG-04 재개 409는 거절 순번을 저장하고 원본을 다시 대조한다")
-    void rejectedResume() {
+    void rejectedResume(String error) {
         String id = prepareBeacon();
         var step = new java.util.concurrent.atomic.AtomicInteger();
         replies(step);
         when(station.send(anyString(), anyString(), anyString(), any()))
                 .thenThrow(new ResourceAccessException("lost"))
-                .thenThrow(RemoteCallException.error("station", 409, "STN_RESUME_UNAVAILABLE"));
+                .thenThrow(RemoteCallException.error("station", 409, error));
         assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
         step.set(2);
         tick(id);
@@ -241,6 +242,9 @@ class IntegrationApplicationTest {
                 jdbc.sql("select stage_id from asset_stage").query(String.class).single();
         resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof");
         assertThatThrownBy(() -> tick(id)).isInstanceOf(RemoteCallException.class);
+        if (error.equals("STN_REGISTRATION_BLOCKED"))
+            assertThat(count("exception_case where error_class='ITG_ASSET_PAUSED'"))
+                    .isOne();
         assertThat(count("asset_resume where rejected_at is not null and accepted_at is null"))
                 .isOne();
         step.set(1);
