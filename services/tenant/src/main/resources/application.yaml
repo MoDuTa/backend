@@ -23,7 +23,7 @@ moduta:
   idempotency:
     enabled: true
   outbox:
-    topics: [created, deployment-requested, info-changed, ops-alert-requested, status-changed, alert-requested, master-issuable]
+    topics: [created, deployment-requested, deployment-cancel-requested, info-changed, ops-alert-requested, status-changed, alert-requested, master-issuable]
     enabled: true
   processed-event:
     enabled: true

@@ -62,21 +62,33 @@ class WithdrawalCheck {
         var rental = Objects.requireNonNull(tx.execute(s -> Optional.ofNullable(attempts.claim(id, firstDeadline))))
                 .orElse(null);
         if (rental == null) return null;
+        var assessment = assess(rental, null);
+        return assessment == null ? null : complete(assessment.attempt(), assessment.verdict());
+    }
+
+    record Assessment(Attempt attempt, Verdict verdict) {}
+
+    @Nullable
+    Assessment assess(Attempt rental, @Nullable Attempt reservedBilling) {
         var verdict = call(rental);
-        if (!"APPROVED".equals(verdict.result())) return complete(rental, verdict);
+        if (!"APPROVED".equals(verdict.result())) return new Assessment(rental, verdict);
         var billing = Objects.requireNonNull(tx.execute(s -> {
                     if (!attempts.pending(rental)) return Optional.<Attempt>empty();
                     var now = time.now();
                     if (!attempts.finish(rental, verdict, now)) return Optional.<Attempt>empty();
-                    return Optional.of(attempts.billing(rental, now));
+                    if (reservedBilling == null) return Optional.of(attempts.billing(rental, now));
+                    attempts.markBillingCalled(reservedBilling, now);
+                    return Optional.of(reservedBilling);
                 }))
                 .orElse(null);
-        return billing == null ? null : complete(billing, call(billing));
+        return billing == null ? null : new Assessment(billing, call(billing));
     }
 
     private Verdict call(Attempt a) {
-        if (!time.now().isBefore(a.deadline())) return WithdrawalLocks.UNKNOWN;
-        return locks.call(a.service(), a.owner(), a.id(), a.accepted());
+        var start = time.now();
+        if (!start.isBefore(a.deadline())) return WithdrawalLocks.UNKNOWN;
+        var verdict = locks.call(a.service(), a.owner(), a.id(), a.accepted());
+        return a.manual() && !time.now().isBefore(start.plusSeconds(3)) ? WithdrawalLocks.UNKNOWN : verdict;
     }
 
     private @Nullable Result complete(Attempt a, Verdict v) {
@@ -100,13 +112,17 @@ class WithdrawalCheck {
                                 || !attempts.pending(a)) return Optional.<Result>empty();
                         var now = time.now();
                         if (!attempts.finish(a, v, now)) return Optional.<Result>empty();
-                        var decision = attempts.decide(a, v, now);
-                        citizen.finish(state, a.id(), now, "CONFIRMED".equals(decision.status()), a.round() > 0);
-                        return Optional.of(decision);
+                        return Optional.of(decide(state, a, v, now));
                     }))
                     .orElse(null);
             if (result != null) return result;
         }
         return null;
+    }
+
+    Result decide(SessionState state, Attempt a, Verdict v, Instant now) {
+        var decision = attempts.decide(a, v, now);
+        citizen.finish(state, a.id(), now, "CONFIRMED".equals(decision.status()), a.round() > 0);
+        return decision;
     }
 }
