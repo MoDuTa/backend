@@ -14,8 +14,9 @@ public class RepairRetrySchedule {
     private final com.moduta.bike.application.RedeliverClear redeliver;
 
     @Scheduled(fixedDelayString = "PT1M")
+    @SchedulerLock(name = "F-BIK-04-resend", lockAtMostFor = "PT5M")
     public void resend() {
-        redeliver.execute(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC));
+        redeliver.execute();
     }
 
     @Scheduled(fixedDelayString = "PT1S")

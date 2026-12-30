@@ -138,8 +138,8 @@ class RepairIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
-        var submitted = ops.db
-                .sql("select submitted_at from repair_submission where cleared_event_id is not null")
+        var published = ops.db
+                .sql("select resolved_at from repair_submission where cleared_event_id is not null")
                 .query(java.time.OffsetDateTime.class)
                 .single();
         String original = ops.db
@@ -147,7 +147,7 @@ class RepairIntegrationTest {
                 .query(String.class)
                 .single();
         for (int minutes : new int[] {10, 60, 1440, 2880, 4320}) {
-            var due = submitted.plusMinutes(minutes);
+            var due = published.plusMinutes(minutes);
             assertThat(redeliver.execute(due.minusSeconds(1))).isZero();
             ops.db
                     .sql("update outbox_event set status='SENT',sent_at=now() where event_type='EV-BIK-03'")
@@ -162,7 +162,7 @@ class RepairIntegrationTest {
                             .single())
                     .isEqualTo(original);
         }
-        assertThat(redeliver.execute(submitted.plusDays(4))).isZero();
+        assertThat(redeliver.execute(published.plusDays(4))).isZero();
         verify(rental).complete(eq(no), anyString(), any());
     }
 
@@ -288,5 +288,29 @@ class RepairIntegrationTest {
                             .path("status")
                             .asString())
                     .isEqualTo("REJECTED");
+    }
+
+    @Test
+    @DisplayName("F-BIK-04 정비 확정이 73시간 늦어도 최초 발행부터 재전달한다")
+    void delayedClear() {
+        assign("BREAKDOWN_REPORT", 1);
+        when(rental.complete(eq(no), anyString(), any()))
+                .thenReturn(
+                        ops.json.readTree("{}"),
+                        ops.json.readTree("{\"data\":{\"result\":\"APPLIED\",\"isFinal\":true}}"));
+        var req = request("BREAKDOWN_REPORT");
+        var pending = submit.execute(intake, actor, req);
+        assertThat(pending.path("status").asString()).isEqualTo("VERIFYING");
+
+        ops.db
+                .sql("update repair_submission set submitted_at=submitted_at-interval '73 hours',next_retry_at=now()")
+                .update();
+        submit.retry();
+        assertThat(ops.db
+                        .sql(
+                                "select next_clear_at=resolved_at+interval '10 minutes' and resolved_at>submitted_at+interval '72 hours' from repair_submission")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
     }
 }

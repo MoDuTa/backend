@@ -216,7 +216,8 @@ public class SubmitRepair {
                             RepairTasks.kst(db.sql("select submitted_at from repair_submission where submission_id=?")
                                     .param(id)
                                     .query(OffsetDateTime.class)
-                                    .single()));
+                                    .single()),
+                            now);
             }
             if (!released.isEmpty()) ops.publish(bike, no, now);
         }
