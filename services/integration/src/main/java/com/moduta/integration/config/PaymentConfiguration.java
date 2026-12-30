@@ -15,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 @ConditionalOnProperty(prefix = "moduta.migration.payment", name = "enabled", havingValue = "true")
 @ImportHttpServices(group = "payment", types = RightsClients.Payment.class)
 class PaymentConfiguration {
+    // 원천 시스템과 원문을 모두 대괄호로 감싼다. 예: methods[SOURCE][신용 카드/앱]=CARD
     @Bean
     @ConfigurationProperties("moduta.migration.payment.methods")
     Map<String, Map<String, String>> paymentMethods() {

@@ -17,6 +17,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 class PaymentConfigurationTest {
     @Test
+    @org.junit.jupiter.api.DisplayName("API-PAY-15·16 결제 저장과 조회 요청 형식")
     void requests() {
         var builder = RestClient.builder().baseUrl("http://localhost");
         var server = MockRestServiceServer.bindTo(builder).build();
@@ -48,6 +49,7 @@ class PaymentConfigurationTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"001", "999", "NONE"})
+    @org.junit.jupiter.api.DisplayName("API-PAY-16 같은 지역의 최초 요청만 조회")
     void linked(String region) {
         var client = org.mockito.Mockito.mock(RightsClients.Payment.class);
         var json = JsonMapper.builder().build();
@@ -74,5 +76,27 @@ class PaymentConfigurationTest {
         else assertThat(adapter.send("retry", body)).isEqualTo(response);
         org.mockito.Mockito.verify(client, org.mockito.Mockito.times(region.equals("999") ? 0 : 1))
                 .find(query);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("API-PAY-15 대괄호로 등록한 한글 결제 수단 원문 보존")
+    void bindMethod() {
+        var source = new org.springframework.boot.context.properties.source.MapConfigurationPropertySource(
+                Map.of("moduta.migration.payment.methods[SOURCE][신용 카드/앱]", "CARD"));
+        var binder = new org.springframework.boot.context.properties.bind.Binder(source);
+        Map<String, Map<String, String>> methods = binder.bind(
+                        "moduta.migration.payment.methods",
+                        org.springframework.boot.context.properties.bind.Bindable.<Map<String, Map<String, String>>>of(
+                                org.springframework.core.ResolvableType.forType(
+                                        new org.springframework.core.ParameterizedTypeReference<
+                                                Map<String, Map<String, String>>>() {})))
+                .get();
+        var adapter = new PaymentConfiguration()
+                .legacyPayment(
+                        org.mockito.Mockito.mock(RightsClients.Payment.class),
+                        JsonMapper.builder().build(),
+                        methods);
+        assertThat(adapter.methodType("SOURCE", "신용 카드/앱")).contains("CARD");
+        assertThat(adapter.methodType("SOURCE", "신용카드")).isEmpty();
     }
 }

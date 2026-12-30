@@ -480,7 +480,13 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
     }
 
     private record PendingPayment(
-            String request, int attempt, String item, String member, JsonNode body, OffsetDateTime lease) {}
+            String request,
+            int attempt,
+            String item,
+            String member,
+            JsonNode body,
+            OffsetDateTime lease,
+            boolean canClose) {}
 
     /** 운영 종료 또는 결제 만료 뒤에는 API-PAY-16 조회만 허용한다. */
     public void checkPayments() {
@@ -492,13 +498,14 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
  join temporary_record t using(request_id) cross join tenant_state s
  where s.singleton_id=1 and r.purpose='PAYMENT' and r.first_sent_at is not null
  and (r.status in ('UNKNOWN','RETRY') or (r.status='PROCESSING' and r.updated_at<now()-interval '5 minutes'))
- and (s.status='ENDED' or now()>=c.expires_at) and c.next_check_at<=now()
+ and (s.status='ENDED' or now()>=c.expires_at
+      or now()>=coalesce(t.expires_at,member_deadline(r.origin_id,s.service_opened_at))) and c.next_check_at<=now()
  and t.request_data is not null
  order by c.next_check_at,c.request_id limit 20 for update of c skip locked
  )
  update payment_check c set next_check_at=clock_timestamp()+interval '5 minutes'
  from due d where c.request_id=d.request_id
- returning c.request_id,d.attempt_no,d.import_item_id,d.member_id,d.request_data::text,c.next_check_at
+ returning c.request_id,d.attempt_no,d.import_item_id,d.member_id,d.request_data::text,c.next_check_at,statement_timestamp()>=c.expires_at+interval '24 hours'
  """)
                 .query((r, n) -> new PendingPayment(
                         r.getString(1),
@@ -506,7 +513,8 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                         r.getString(3),
                         r.getString(4),
                         json.readTree(r.getString(5)),
-                        r.getObject(6, OffsetDateTime.class)))
+                        r.getObject(6, OffsetDateTime.class),
+                        r.getBoolean(7)))
                 .list();
         for (var p : pending) {
             try {
@@ -540,12 +548,11 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
 
     private void finishPaymentCheck(PendingPayment p, JsonNode row, String reference) {
         boolean none = reference.isEmpty();
-        var due = db.sql(
-                        "update payment_check set failures=0,next_check_at=now()+interval '1 hour' where request_id=? and next_check_at=? returning now()>=expires_at+interval '24 hours'")
+        int claimed = db.sql(
+                        "update payment_check set failures=0,next_check_at=now()+interval '1 hour' where request_id=? and next_check_at=?")
                 .params(p.request, p.lease)
-                .query(Boolean.class)
-                .optional();
-        if (due.isEmpty() || (none && !due.get())) return;
+                .update();
+        if (claimed != 1 || (none && !p.canClose)) return;
         if (db.sql("""
  update transfer_request set status=?,reason_code=nullif(?,''),responded_at=clock_timestamp(),finalized_at=clock_timestamp(),
  result_ref=nullif(?,''),result_hash=? where request_id=? and purpose='PAYMENT' and attempt_no=? and status in ('PROCESSING','RETRY','UNKNOWN')

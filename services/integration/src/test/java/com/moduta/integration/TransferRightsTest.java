@@ -204,6 +204,94 @@ class TransferRightsTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SAVED", "NONE", "EARLY", "MISSING", "GRACE", "CROSSING"})
+    @org.junit.jupiter.api.DisplayName("F-ITG-15 결제 미확정 결과와 조회 시작 시점의 마감 자격 대조")
+    void paymentLookup(String outcome) {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        var v = json.createObjectNode()
+                .put("paidAt", "2026-01-01")
+                .put("paymentStatus", "PAID")
+                .put("paidAmount", "100")
+                .put("paymentMethod", "raw")
+                .put("productName", "pass");
+        item("PAYMENT", v.toString());
+        when(payment.methodType("SOURCE", "raw")).thenReturn(java.util.Optional.of("CARD"));
+        when(payment.send(anyString(), any())).thenThrow(new IllegalStateException("lost"));
+        transfer.execute("user");
+        var body = json.readTree(db.sql("select request_data::text from temporary_record")
+                .query(String.class)
+                .single());
+        String request = body.path("reflectRequestId").asString();
+        var root = json.createObjectNode();
+        var rows = root.putObject("data").putArray("items");
+        if (!outcome.equals("MISSING")) {
+            var row = rows.addObject()
+                    .put("reflectRequestId", request)
+                    .put(
+                            "outcome",
+                            outcome.equals("CROSSING") || outcome.equals("EARLY")
+                                    ? "NONE"
+                                    : outcome.equals("GRACE") ? "SAVED" : outcome);
+            if (outcome.equals("SAVED") || outcome.equals("GRACE")) {
+                row.put("paymentId", "stored");
+                var saved = row.putObject("saved").put("savedAt", "2026-02-01T00:00:00Z");
+                for (String name : body.propertyNames())
+                    if (!name.equals("reflectRequestId")) saved.set(name, body.path(name));
+            }
+        }
+        if (outcome.equals("GRACE"))
+            db.sql("update temporary_record set expires_at=now()-interval '1 hour' where request_id=?")
+                    .param(request)
+                    .update();
+        else if (outcome.equals("SAVED"))
+            db.sql("update tenant_state set status='ENDED'").update();
+        else
+            db.sql("update payment_check set expires_at=now()-cast(? as interval)")
+                    .param(outcome.equals("EARLY") || outcome.equals("CROSSING") ? "23 hours" : "25 hours")
+                    .update();
+        when(payment.find(anyString(), eq(request))).thenAnswer(call -> {
+            if (outcome.equals("CROSSING"))
+                db.sql("update payment_check set expires_at=now()-interval '25 hours'")
+                        .update();
+            return root;
+        });
+        transfer.checkPayments();
+        transfer.checkPayments();
+        transfer.execute("user");
+        verify(payment).send(anyString(), any());
+        verify(payment).find(anyString(), eq(request));
+        assertThat(db.sql("select status from transfer_request where purpose='PAYMENT'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(
+                        switch (outcome) {
+                            case "SAVED", "GRACE" -> "STORED";
+                            case "NONE" -> "ENDED";
+                            default -> "UNKNOWN";
+                        });
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("F-ITG-10 종료일이 있는 미사용 이용권 보류")
+    void unusedPassWithEnd() {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        item(
+                "PASS",
+                json.createObjectNode()
+                        .put("used", "false")
+                        .put("expiresAt", "2030-01-01T00:00:00Z")
+                        .toString());
+        transfer.execute("user");
+        verifyNoInteractions(billing);
+        assertThat(db.sql("select status from migration_item")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("HELD");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(
             strings = {"SAVED", "LINKED", "MISMATCH", "REJECTED", "OLD", "UNKNOWN_METHOD", "RETRY"})
     @DisplayName("F-ITG-10 API-PAY-15 개시 후 결제 원문과 저장·연결·거절 결과 대조")
@@ -589,78 +677,5 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
                         .query(Integer.class)
                         .single())
                 .isZero();
-    }
-
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"SAVED", "NONE", "EARLY", "MISSING"})
-    void paymentLookup(String outcome) {
-        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
-                .update();
-        var v = json.createObjectNode()
-                .put("paidAt", "2026-01-01")
-                .put("paymentStatus", "PAID")
-                .put("paidAmount", "100")
-                .put("paymentMethod", "raw")
-                .put("productName", "pass");
-        item("PAYMENT", v.toString());
-        when(payment.methodType("SOURCE", "raw")).thenReturn(java.util.Optional.of("CARD"));
-        when(payment.send(anyString(), any())).thenThrow(new IllegalStateException("lost"));
-        transfer.execute("user");
-        var body = json.readTree(db.sql("select request_data::text from temporary_record")
-                .query(String.class)
-                .single());
-        String request = body.path("reflectRequestId").asString();
-        var root = json.createObjectNode();
-        var rows = root.putObject("data").putArray("items");
-        if (!outcome.equals("MISSING")) {
-            var row = rows.addObject()
-                    .put("reflectRequestId", request)
-                    .put("outcome", outcome.equals("EARLY") ? "NONE" : outcome);
-            if (outcome.equals("SAVED")) {
-                row.put("paymentId", "stored");
-                var saved = row.putObject("saved").put("savedAt", "2026-02-01T00:00:00Z");
-                for (String name : body.propertyNames())
-                    if (!name.equals("reflectRequestId")) saved.set(name, body.path(name));
-            }
-        }
-        if (outcome.equals("SAVED"))
-            db.sql("update tenant_state set status='ENDED'").update();
-        else
-            db.sql("update payment_check set expires_at=now()-cast(? as interval)")
-                    .param(outcome.equals("EARLY") ? "23 hours" : "25 hours")
-                    .update();
-        when(payment.find(anyString(), eq(request))).thenReturn(root);
-        transfer.checkPayments();
-        transfer.checkPayments();
-        transfer.execute("user");
-        verify(payment).send(anyString(), any());
-        verify(payment).find(anyString(), eq(request));
-        assertThat(db.sql("select status from transfer_request where purpose='PAYMENT'")
-                        .query(String.class)
-                        .single())
-                .isEqualTo(
-                        switch (outcome) {
-                            case "SAVED" -> "STORED";
-                            case "NONE" -> "ENDED";
-                            default -> "UNKNOWN";
-                        });
-    }
-
-    @Test
-    void unusedPassWithEnd() {
-        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
-                .update();
-        item(
-                "PASS",
-                json.createObjectNode()
-                        .put("used", "false")
-                        .put("expiresAt", "2030-01-01T00:00:00Z")
-                        .toString());
-        transfer.execute("user");
-        verifyNoInteractions(billing);
-        assertThat(db.sql("select status from migration_item")
-                        .query(String.class)
-                        .single())
-                .isEqualTo("HELD");
     }
 }

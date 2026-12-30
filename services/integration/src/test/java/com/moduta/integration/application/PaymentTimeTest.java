@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 class PaymentTimeTest {
     @Test
+    @org.junit.jupiter.api.DisplayName("D-PAY-29 결제와 환불의 혼합 정밀도 비교")
     void mixedPrecision() {
         var paid = PaymentTime.parse("2026-01-01T16:00:00Z");
         assertThat(PaymentTime.parse("2026-01-02").precedes(paid)).isFalse();
@@ -17,6 +18,7 @@ class PaymentTimeTest {
     }
 
     @Test
+    @org.junit.jupiter.api.DisplayName("D-PAY-28 결제와 환불 중 늦은 시각을 기준으로 만료 계산")
     void laterTime() {
         var paid = PaymentTime.parse("2024-02-29");
         var refund = PaymentTime.parse("2024-03-01T09:00:00+09:00");
