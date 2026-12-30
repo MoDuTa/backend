@@ -134,6 +134,7 @@ join temporary_record r on r.member_id=m.member_id and r.request_id=q.request_id
 join tenant_state s on s.singleton_id=1
 where q.request_id in (:ids) and q.purpose='ACCOUNT' and q.first_sent_at is not null
 and q.status in ('STORED','HELD','UNKNOWN','PROCESSING')
+and not (s.status='PAUSED' and q.status='PROCESSING')
 and (:claimed or q.account_check_until is null or q.account_check_until<=now())
 and o.terminated_at is null and o.is_first_login_pending is not false
 and s.status in ('READY','ACTIVE','PAUSED') and jsonb_exists(s.scope_org_ids,b.legacy_org_id)

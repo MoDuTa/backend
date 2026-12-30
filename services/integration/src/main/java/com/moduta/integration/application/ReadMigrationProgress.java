@@ -32,7 +32,30 @@ public class ReadMigrationProgress {
             @Nullable String nextAction,
             @Nullable String contact) {}
 
-    private record Line(String origin, Item item) {}
+    private record Line(String org, String origin, Item item) {
+        String key() {
+            var rank = switch (item.category) {
+                case "OVERALL", "ACCOUNT" -> 0;
+                case "PASS" -> 1;
+                case "RENTAL" -> 2;
+                default -> 3;
+            };
+            return String.join(
+                    "\u0001",
+                    item.organizationName,
+                    digest(org),
+                    origin.isEmpty() ? "" : digest(origin),
+                    Integer.toString(rank),
+                    digest(item.toString()));
+        }
+
+        private static String digest(String text) {
+            return ReceiveAssets.digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+    }
+
+    private static final Set<String> CORRECTION =
+            Set.of("ITG_RENTAL_MAPPING_UNKNOWN", "ITG_SCHEMA_INVALID", "ITG_TERMS_UNSUPPORTED", "ITG_WALLET_HELD");
 
     private static final String SQL = """
  with eligible as (
@@ -50,7 +73,7 @@ public class ReadMigrationProgress {
  and not exists(select from migration newer where b.phase='ROSTER' and newer.phase='FINAL' and newer.legacy_org_id=b.legacy_org_id and newer.is_current)
  order by o.origin_id,b.phase,b.verified_at desc
  )
- select e.*,f.kind,i.status item_status,q.pass_result,q.original_expires_at,w.verified_version>w.applied_version pending_correction
+ select e.*,f.kind,i.reason_code,bool_and(e.status='COMPLETED') over(partition by e.legacy_org_id) done,i.status item_status,q.pass_result,q.original_expires_at,w.verified_version>w.applied_version pending_correction
  from eligible e left join migration_item i on i.member_id=e.member_id and i.status<>'ENDED'
  left join migration_file f on f.file_id=i.file_id
  left join transfer_request q on q.item_id=i.item_id and q.purpose='PASS' and q.status='STORED'
@@ -60,9 +83,8 @@ public class ReadMigrationProgress {
 
     public PageResponse<Item> execute(String user, String region, @Nullable String cursor, int size) {
         if (!permission.region().equals(region)) throw ITG_FORBIDDEN.failure();
-        var offset = cursors.decode(cursor, Integer.class, user, region, size);
-        int from = offset == null ? 0 : offset;
-        if (from < 0) throw ITG_INVALID_CURSOR.failure();
+        String after = cursors.decode(cursor, String.class, user, region, size);
+        if (after != null && !after.contains("\u0001")) throw ITG_INVALID_CURSOR.failure();
         String state = db.sql(
                         "select case when scheduled_status='ENDED' and scheduled_at<=now() then 'ENDED' else status end from tenant_state where singleton_id=1")
                 .query(String.class)
@@ -70,7 +92,12 @@ public class ReadMigrationProgress {
                 .orElseThrow(ITG_UNAVAILABLE::failure);
         if (state.equals("ENDED")) throw ITG_REGION_CLOSED.failure();
         if (!Set.of("READY", "ACTIVE", "PAUSED").contains(state)) throw ITG_UNAVAILABLE.failure();
-        recover.executeForUser(user);
+        try {
+            recover.executeForUser(user);
+        } catch (org.springframework.dao.DataAccessException
+                | org.springframework.transaction.TransactionException unavailable) {
+            // 재확인 트랜잭션이 실패해도 아래에서 마지막으로 저장된 상태를 새로 조회한다.
+        }
         Set<Line> lines = new LinkedHashSet<>();
         db.sql(SQL)
                 .param(user)
@@ -86,9 +113,10 @@ public class ReadMigrationProgress {
                         throw ITG_UNAVAILABLE.failure();
                     }
                     String origin = r.getString("origin_id");
-                    boolean done = "COMPLETED".equals(r.getString("status"));
+                    boolean done = r.getBoolean("done");
                     lines.add(new Line(
-                            origin,
+                            org,
+                            done ? "" : origin,
                             new Item(
                                     name,
                                     done ? "OVERALL" : "ACCOUNT",
@@ -112,13 +140,21 @@ public class ReadMigrationProgress {
                                 case "PROCESSING", "RETRY" -> "IN_PROGRESS";
                                 default -> "PENDING";
                             };
+                    boolean review = correction
+                            || ("HELD".equals(status)
+                                    && CORRECTION.contains(Objects.toString(r.getString("reason_code"), "")));
+                    String contact = review ? env.getProperty("moduta.migration.progress-contact." + org) : null;
+                    if (review && (contact == null || contact.isBlank())) throw ITG_UNAVAILABLE.failure();
                     String reason = correction
                             ? "마일리지 정정 확인 중"
                             : "EXPIRED".equals(pass)
-                                    ? "이용권의 유효기간이 지났습니다."
+                                    ? "기존 이용권이 원래 만료일에 만료되어 발급되지 않았습니다."
                                     : "EXCLUDED".equals(status) && kind.equals("RENTAL") ? "이관 대상에서 제외된 대여 이력" : null;
-                    String action = "WAITING".equals(pass) ? "내 이용권에서 확인해 주세요." : null;
+                    if (review && !correction) reason = "기존 기관에서 자료를 확인하고 있습니다";
+                    String action =
+                            correction ? "기존 기관에서 자료를 확인하고 있습니다" : "WAITING".equals(pass) ? "내 이용권에서 확인해 주세요." : null;
                     lines.add(new Line(
+                            org,
                             origin,
                             new Item(
                                     name,
@@ -130,17 +166,16 @@ public class ReadMigrationProgress {
                                             : null,
                                     reason,
                                     action,
-                                    null)));
+                                    contact)));
                     return true;
                 })
                 .list();
         if (lines.isEmpty()) throw ITG_NO_ACTIVE_LINK.failure();
-        var data = lines.stream()
-                .sorted(Comparator.comparing(l -> l.item.organizationName))
-                .map(Line::item)
-                .toList();
-        int start = Math.min(from, data.size()), end = Math.min(start + size, data.size());
-        return PageResponse.of(
-                data.subList(start, end), end < data.size() ? cursors.encode(end, user, region, size) : null, size);
+        var sorted = new TreeMap<String, Item>();
+        for (var line : lines) sorted.put(line.key(), line.item);
+        var remaining = after == null ? sorted : sorted.tailMap(after, false);
+        var page = remaining.entrySet().stream().limit(size).toList();
+        String next = remaining.size() > size ? cursors.encode(page.getLast().getKey(), user, region, size) : null;
+        return PageResponse.of(page.stream().map(Map.Entry::getValue).toList(), next, size);
     }
 }
