@@ -1,8 +1,12 @@
 package com.moduta.rental.regional.domain.rental;
 
 import com.moduta.rental.regional.domain.copy.PolicyVersion;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -44,6 +48,86 @@ public class RentalRepository {
                 .param("feeCap", fixed == null ? null : fixed.feeCap())
                 .param("theftHours", fixed == null ? null : fixed.theftHours())
                 .update();
+    }
+
+    /**
+     * 대여를 잠그고 읽는다. 끝내거나 정정하는 쪽은 모두 이 행을 먼저 잠근 뒤 읽은 상태로 할 일을 고른다(ERD 3.4).
+     *
+     * <p>대여 요청 다음, 자전거 사본과 이용 정보보다 먼저 잠근다.
+     */
+    public Optional<Rental> findForUpdate(String rentalId) {
+        return jdbc.sql("SELECT * FROM rental WHERE rental_id = :rentalId FOR UPDATE")
+                .param("rentalId", rentalId)
+                .query((rs, row) -> toRental(rs))
+                .optional();
+    }
+
+    /** 한 메시지가 다루는 대여를 모두 잠근다. 자전거를 잠근 뒤 다른 대여를 기다리지 않게 번호 순으로 먼저 잠근다. */
+    public void lockAll(Collection<String> rentalIds) {
+        jdbc.sql("SELECT rental_id FROM rental WHERE rental_id = ANY(:ids) ORDER BY rental_id FOR UPDATE")
+                .param("ids", rentalIds.toArray(String[]::new))
+                .query(String.class)
+                .list();
+    }
+
+    /** 잠그지 않고 읽는다. */
+    public Optional<Rental> find(String rentalId) {
+        return jdbc.sql("SELECT * FROM rental WHERE rental_id = :rentalId")
+                .param("rentalId", rentalId)
+                .query((rs, row) -> toRental(rs))
+                .optional();
+    }
+
+    /**
+     * 이용 중이거나 연체인 대여를 끝낸다. 도난 보류도 푼다.
+     *
+     * @param isFeeConfirmed 요금을 함께 확정하는지. 아니면 요금 미확정으로 남긴다(S3 E1)
+     * @return 0이면 이미 끝난 대여다
+     */
+    public int endIfOpen(String rentalId, RideEnd end, boolean isFeeConfirmed) {
+        return bind("""
+                UPDATE rental
+                SET status = 'ENDED', end_reason = :endReason, ended_at = :endedAt, return_station_id = :stationId,
+                    is_late_return = :isLate, is_theft_hold = false, fee_revision = CASE WHEN :isFeeConfirmed THEN 1
+                    ELSE 0 END, is_fee_pending = NOT :isFeeConfirmed
+                WHERE rental_id = :rentalId AND status <> 'ENDED'
+                """, rentalId, end).param("isFeeConfirmed", isFeeConfirmed).update();
+    }
+
+    /**
+     * 끝난 대여의 종료 값을 정정하고 확정 차수를 올린다(S4). 요금 미확정이면 차수는 0 그대로다.
+     *
+     * @param before 잠그고 읽은 대여
+     * @return 0이면 읽은 뒤에 종료 값이 바뀌었다
+     */
+    public int correctIfUnchanged(Rental before, RideEnd end) {
+        return bind("""
+                UPDATE rental
+                SET end_reason = :endReason, ended_at = :endedAt, return_station_id = :stationId,
+                    is_late_return = :isLate, fee_revision = CASE WHEN fee_revision = 0 THEN 0
+                    ELSE fee_revision + 1 END
+                WHERE rental_id = :rentalId AND end_reason = :beforeReason AND ended_at = :beforeEndedAt
+                  AND fee_revision = :beforeRevision
+                """, before.rentalId(), end)
+                .param(
+                        "beforeReason",
+                        Objects.requireNonNull(before.endReason()).name())
+                .param("beforeEndedAt", before.endedAt())
+                .param("beforeRevision", before.feeRevision())
+                .update();
+    }
+
+    /** 그 자전거로 이 대여보다 뒤에 시작한 대여가 있는지 */
+    public boolean hasLaterRental(Rental rental) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM rental
+                               WHERE bike_no = :bikeNo AND started_at >= :startedAt AND rental_id <> :rentalId)
+                """)
+                .param("bikeNo", rental.bikeNo())
+                .param("startedAt", rental.startedAt())
+                .param("rentalId", rental.rentalId())
+                .query(Boolean.class)
+                .single();
     }
 
     /** 대여의 시작과 반납 예정 시각 */
@@ -143,5 +227,49 @@ public class RentalRepository {
                 """)
                 .query((rs, row) -> new OpenRental(rs.getString("rental_id"), rs.getString("user_id")))
                 .list();
+    }
+
+    private JdbcClient.StatementSpec bind(String sql, String rentalId, RideEnd end) {
+        return jdbc.sql(sql)
+                .param("rentalId", rentalId)
+                .param("endReason", end.reason().name())
+                .param("endedAt", end.endedAt())
+                .param("stationId", end.returnStationId())
+                .param("isLate", end.isLateReturn());
+    }
+
+    private static Rental toRental(ResultSet rs) throws SQLException {
+        @Nullable String endReason = rs.getString("end_reason");
+        return new Rental(
+                rs.getString("rental_id"),
+                rs.getString("user_id"),
+                rs.getString("bike_no"),
+                RentalStatus.valueOf(rs.getString("status")),
+                rs.getObject("started_at", OffsetDateTime.class),
+                rs.getObject("due_at", OffsetDateTime.class),
+                rs.getString("pass_id"),
+                rs.getString("rent_station_id"),
+                toFeeItems(rs),
+                endReason == null ? null : EndReason.valueOf(endReason),
+                rs.getObject("ended_at", OffsetDateTime.class),
+                rs.getString("return_station_id"),
+                rs.getObject("theft_converted_at", OffsetDateTime.class),
+                rs.getInt("fee_revision"),
+                rs.getBoolean("is_no_charge"),
+                rs.getBoolean("is_theft_hold"));
+    }
+
+    /** 요금 항목은 한꺼번에 고정하므로 정책 버전이 없으면 모두 없다. */
+    private static @Nullable FeeItems toFeeItems(ResultSet rs) throws SQLException {
+        @Nullable String policyVersion = rs.getString("policy_version");
+        return policyVersion == null
+                ? null
+                : new FeeItems(
+                        policyVersion,
+                        rs.getInt("charge_unit_minutes"),
+                        rs.getInt("unit_fee"),
+                        rs.getInt("grace_minutes"),
+                        rs.getObject("fee_cap", Integer.class),
+                        rs.getInt("theft_hours"));
     }
 }

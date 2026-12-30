@@ -6,6 +6,8 @@ import com.moduta.rental.regional.domain.device.DeviceEvent;
 import com.moduta.rental.regional.domain.device.DeviceEventType;
 import com.moduta.rental.regional.domain.device.DeviceResponse;
 import com.moduta.rental.regional.domain.device.DeviceTime;
+import com.moduta.rental.regional.domain.device.LockRecord;
+import com.moduta.rental.regional.domain.device.LockRecord.Fix;
 import com.moduta.rental.regional.domain.device.NotExecutedProof;
 import com.moduta.rental.regional.domain.device.Position;
 import com.moduta.rental.regional.domain.device.ReceivedVia;
@@ -15,6 +17,7 @@ import com.moduta.rental.regional.domain.device.StatusReport.BeaconId;
 import com.moduta.rental.regional.domain.device.StatusReport.SeenBeacon;
 import com.moduta.rental.regional.domain.device.UnlockRecord;
 import com.moduta.rental.regional.domain.device.UnlockResult;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -179,7 +182,24 @@ class DeviceMessageReader {
                 requestId,
                 time,
                 content.node().toString(),
-                requestId == null || !type.hasRequestId() ? null : readUnlock(type, requestId, content));
+                requestId == null || !type.hasRequestId() ? null : readUnlock(type, requestId, content),
+                type == DeviceEventType.TEMP_UNLOCK ? UnlockResult.valueOf(content.text("result", CODE)) : null,
+                type == DeviceEventType.LOCK_RESULT ? readLock(content) : null);
+    }
+
+    private static LockRecord readLock(SignedFields content) {
+        List<SignedFields> gps = content.objects("gps");
+        if (gps.size() > MAX_LOCK_GPS) {
+            throw new IllegalArgumentException("잠금 결과의 GPS가 너무 많습니다");
+        }
+        return new LockRecord(
+                content.flag("isLeverLocked"),
+                content.flag("isSessionDiscarded"),
+                readBeaconId(content.objectOrNull("beacon")),
+                readBeaconId(content.objectOrNull("otherBeacon")),
+                gps.stream()
+                        .map(fix -> new Fix(readPosition(fix), readHorizontalError(fix)))
+                        .toList());
     }
 
     private static UnlockRecord readUnlock(DeviceEventType type, String requestId, SignedFields content) {
@@ -247,17 +267,7 @@ class DeviceMessageReader {
                 requireSensorResult(content);
             }
             case TEMP_UNLOCK -> requireSensorResult(content);
-            case LOCK_RESULT -> {
-                content.flag("isLeverLocked");
-                content.flag("isSessionDiscarded");
-                readBeaconId(content.objectOrNull("beacon"));
-                readBeaconId(content.objectOrNull("otherBeacon"));
-                List<SignedFields> gps = content.objects("gps");
-                if (gps.size() > MAX_LOCK_GPS) {
-                    throw new IllegalArgumentException("잠금 결과의 GPS가 너무 많습니다");
-                }
-                gps.forEach(DeviceMessageReader::readPosition);
-            }
+            case LOCK_RESULT -> readLock(content);
             case SESSION_END -> SessionEndReason.valueOf(content.text("reason", CODE));
         }
     }
@@ -303,8 +313,12 @@ class DeviceMessageReader {
     }
 
     private static Position readPosition(SignedFields measurement) {
-        measurement.decimal("horizontalErrorM", 0, Long.MAX_VALUE);
+        readHorizontalError(measurement);
         return new Position(measurement.decimal("latitude", -90, 90), measurement.decimal("longitude", -180, 180));
+    }
+
+    private static BigDecimal readHorizontalError(SignedFields measurement) {
+        return measurement.decimal("horizontalErrorM", 0, Long.MAX_VALUE);
     }
 
     private static @Nullable SeenBeacon readBeacon(@Nullable SignedFields beacon) {

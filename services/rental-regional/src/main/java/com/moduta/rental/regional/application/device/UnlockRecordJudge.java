@@ -3,16 +3,20 @@ package com.moduta.rental.regional.application.device;
 import com.moduta.rental.regional.application.rent.evidence.EvidencePass;
 import com.moduta.rental.regional.application.rent.evidence.OpenEvidenceJudge;
 import com.moduta.rental.regional.application.rent.evidence.OpenEvidenceJudge.Verdict;
+import com.moduta.rental.regional.application.ride.TempUnlockJudge;
 import com.moduta.rental.regional.domain.bike.BikeUsage;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
 import com.moduta.rental.regional.domain.device.DeviceEventRepository;
 import com.moduta.rental.regional.domain.device.UnlockRecord;
 import com.moduta.rental.regional.domain.rent.RentRequestRepository;
+import com.moduta.rental.regional.domain.templock.TempUnlockRequestRepository;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-/** 상태 보고와 단말 응답에 실린 요청별 해제 실행 기록을 판정한다(R-RNT-04). 부르기 전에 대여 요청을 잠근다. */
+/** 상태 보고와 단말 응답에 실린 요청별 해제 실행 기록을 판정한다(R-RNT-04). 부르기 전에 대여 요청과 대여를 잠근다. */
 @Component
 @RequiredArgsConstructor
 class UnlockRecordJudge {
@@ -21,9 +25,11 @@ class UnlockRecordJudge {
     private final BikeUsageRepository usages;
     private final DeviceEventRepository deviceEvents;
     private final OpenEvidenceJudge openEvidences;
+    private final TempUnlockRequestRepository tempUnlocks;
+    private final TempUnlockJudge unlocks;
 
     /**
-     * 기록 하나를 판정한다. 이 자전거로 했거나 이 단말이 승인한 대여 요청이 아니면 보지 않는다.
+     * 기록 하나를 판정한다. 이 자전거로 했거나 이 단말이 승인한 대여가 아니면 보지 않는다.
      *
      * @param isOpen 기록과 함께 알린 잠금 상태가 열림인지
      * @param origin 이상 건의 근거에 적을 출처
@@ -31,10 +37,23 @@ class UnlockRecordJudge {
      */
     boolean judge(EvidencePass pass, DeviceSource source, UnlockRecord unlock, boolean isOpen, String origin) {
         String requestId = unlock.requestId();
+        List<String> tempLocked = tempUnlocks.findRentalIds(Set.of(requestId));
+        if (!tempLocked.isEmpty()) {
+            judgeTempUnlock(pass, source, tempLocked.getFirst(), unlock, isOpen);
+            return true;
+        }
         return rentRequests
                 .findBikeNo(requestId, source.bikeNo(), source.key())
                 .map(bikeNo -> judge(pass, bikeNo, unlock, isOpen && isOwnOpen(source, bikeNo, requestId), origin))
                 .orElse(true);
+    }
+
+    private void judgeTempUnlock(
+            EvidencePass pass, DeviceSource source, String rentalId, UnlockRecord unlock, boolean isOpen) {
+        rentRequests
+                .findBikeNo(rentalId, source.bikeNo(), source.key())
+                .ifPresent(bikeNo ->
+                        unlocks.judgeRecord(unlock, isOpen && isOwnOpen(source, bikeNo, rentalId), bikeNo, pass.now()));
     }
 
     private boolean judge(EvidencePass pass, String bikeNo, UnlockRecord unlock, boolean isOwnOpen, String origin) {

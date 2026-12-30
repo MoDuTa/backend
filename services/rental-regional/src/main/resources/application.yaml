@@ -33,3 +33,4 @@ moduta:
       - fee-confirmed
       - pass-mark-released
       - user-slot-released
+      - ride-ended

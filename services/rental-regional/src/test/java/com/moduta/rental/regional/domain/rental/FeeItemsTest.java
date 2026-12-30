@@ -39,6 +39,7 @@ class FeeItemsTest {
     void appliesCap() {
         assertThat(items(3000).calculate(DUE, DUE.plusHours(3))).isEqualTo(3000);
         assertThat(items(3000).calculate(DUE, DUE.plusMinutes(31))).isEqualTo(2000);
+        assertThat(items(3000).calculate(DUE, DUE.plusDays(3))).isEqualTo(3000);
         FeeItems large = new FeeItems("P1", 1, Integer.MAX_VALUE, 0, 50_000, 24);
         assertThat(large.calculate(DUE, DUE.plusHours(24))).isEqualTo(50_000);
     }
@@ -49,6 +50,26 @@ class FeeItemsTest {
     void decidesLateReturn(String endedAt, boolean isLate) {
         assertThat(items(null).isLateReturn(DUE, OffsetDateTime.parse(endedAt + "+09:00")))
                 .isEqualTo(isLate);
+    }
+
+    @Test
+    @DisplayName("R-RNT-10 초 단위로 정해진 반납 예정 시각부터 센다")
+    void countsFromSecond() {
+        OffsetDateTime due = DUE.plusSeconds(12);
+
+        assertThat(items(null).calculate(due, due.plusMinutes(10))).isZero();
+        assertThat(items(null).calculate(due, due.plusMinutes(30))).isEqualTo(1000);
+        assertThat(items(null).calculate(due, due.plusMinutes(30).plusSeconds(1)))
+                .isEqualTo(2000);
+    }
+
+    @Test
+    @DisplayName("D-RNT-133 유예시간을 넘기면 초과 요금이 0원이어도 늦은 반납이다")
+    void isLateEvenIfFree() {
+        FeeItems free = new FeeItems("P1", 30, 0, 10, null, 4);
+
+        assertThat(free.calculate(DUE, DUE.plusMinutes(11))).isZero();
+        assertThat(free.isLateReturn(DUE, DUE.plusMinutes(11))).isTrue();
     }
 
     @ParameterizedTest

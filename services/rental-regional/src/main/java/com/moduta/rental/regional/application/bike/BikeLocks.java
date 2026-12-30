@@ -55,6 +55,14 @@ public class BikeLocks {
         stockEvents.publishChanged(stocks.increase(stationId, now));
     }
 
+    /** 사용 제한을 풀어 대기 자전거를 빌릴 수 있게 됐으면 지금 대여소의 재고를 늘린다(R-RNT-14). */
+    public void addToStockIfReleased(LockedBike before, LockedBike after, OffsetDateTime now) {
+        String stationId = after.usage().currentStationId();
+        if (!before.isRentable() && after.isRentable() && stationId != null) {
+            addToStock(stationId, now);
+        }
+    }
+
     /** 빌릴 수 있던 자전거가 대기에서 나가거나 막히면 그 대여소의 재고를 줄인다. */
     public void removeFromStock(LockedBike before, OffsetDateTime now) {
         String stationId = before.usage().currentStationId();
