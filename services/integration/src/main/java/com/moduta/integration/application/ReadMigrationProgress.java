@@ -135,9 +135,9 @@ public class ReadMigrationProgress {
                     if (kind == null || !Set.of("PASS", "RENTAL", "WALLET").contains(kind)) return true;
                     String pass = r.getString("pass_result");
                     String code = Objects.toString(r.getString("reason_code"), "");
-                    boolean insufficient = "HELD".equals(r.getString("item_status")) && "ITG_WALLET_HELD".equals(code);
-                    boolean correction = r.getBoolean("pending_correction") && !insufficient;
-                    if (done && !"EXPIRED".equals(pass) && !correction && !insufficient) return true;
+                    boolean walletHeld = "HELD".equals(r.getString("item_status")) && "ITG_WALLET_HELD".equals(code);
+                    boolean correction = r.getBoolean("pending_correction") && !walletHeld;
+                    if (done && !"EXPIRED".equals(pass) && !correction && !walletHeld) return true;
                     String status = correction
                             ? "IN_PROGRESS"
                             : switch (r.getString("item_status")) {
@@ -155,7 +155,7 @@ public class ReadMigrationProgress {
                             : "EXPIRED".equals(pass)
                                     ? "기존 이용권이 원래 만료일에 만료되어 발급되지 않았습니다."
                                     : "EXCLUDED".equals(status) && kind.equals("RENTAL") ? "이관 대상에서 제외된 대여 이력" : null;
-                    if (insufficient) reason = "마일리지 잔액이 부족해 정정이 보류되었습니다.";
+                    if (walletHeld) reason = "마일리지 정정 확인 중";
                     if (review && !correction) reason = "기존 기관에서 자료를 확인하고 있습니다";
                     String action = correction
                             ? "기존 기관에서 자료를 확인하고 있습니다"

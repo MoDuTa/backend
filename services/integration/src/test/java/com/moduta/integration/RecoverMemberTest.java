@@ -1138,15 +1138,15 @@ class RecoverMemberTest {
     }
 
     @Test
-    @DisplayName("API-ITG-07 마일리지 잔액 부족은 원본 정정 안내와 구분한다")
-    void insufficientWalletProgress() {
+    @DisplayName("API-ITG-07 마일리지 정정 보류 때 잔액 부족으로 단정하지 않는다")
+    void walletHeldProgress() {
         linkForProgress("user");
         progressItem("WALLET");
         db.sql("update migration_item set status='HELD',reason_code='ITG_WALLET_HELD'")
                 .update();
         var item = progressReader.execute("user", "001", null, 20).data().getLast();
         assertThat(item.status()).isEqualTo("HELD");
-        assertThat(item.reason()).contains("잔액");
+        assertThat(item.reason()).isEqualTo("마일리지 정정 확인 중");
         assertThat(item.contact()).isNull();
         assertThat(item.nextAction()).isNull();
     }
