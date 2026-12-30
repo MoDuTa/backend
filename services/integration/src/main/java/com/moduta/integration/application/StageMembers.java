@@ -364,6 +364,7 @@ for update
                 field(v, "productName");
                 require(Set.of("ACTIVE", "EXPIRED", "CANCELED", "REFUNDED").contains(field(v, "passStatus")));
                 require(Set.of("true", "false").contains(field(v, "used")));
+                if (v.containsKey("expiresAt")) OffsetDateTime.parse(field(v, "expiresAt"));
                 if ("true".equals(v.get("used"))) {
                     require(OffsetDateTime.parse(field(v, "expiresAt"))
                             .isAfter(OffsetDateTime.parse(field(v, "startedAt"))));
@@ -594,7 +595,12 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                                             : "true".equals(values.get("stationRemoved"))
                                                     ? "REMOVED_STATION"
                                                     : f.kind.equals("PASS")
-                                                                    && !"ACTIVE".equals(values.get("passStatus"))
+                                                                    && (!"ACTIVE".equals(values.get("passStatus"))
+                                                                            || (values.containsKey("expiresAt")
+                                                                                    && !OffsetDateTime.parse(field(
+                                                                                                    values,
+                                                                                                    "expiresAt"))
+                                                                                            .isAfter(in.closed)))
                                                             ? "INACTIVE_PASS"
                                                             : f.kind.equals("RENTAL")
                                                                             && "false".equals(values.get("returned"))

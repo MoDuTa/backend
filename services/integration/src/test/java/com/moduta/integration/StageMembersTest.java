@@ -145,6 +145,27 @@ class StageMembersTest {
                 files);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "ACTIVE,0,EXCLUDED",
+        "ACTIVE,-1,EXCLUDED",
+        "ACTIVE,1,WAITING",
+        "REFUNDED,1,EXCLUDED",
+        "CANCELED,1,EXCLUDED"
+    })
+    @DisplayName("F-ITG-08 종료 확정 시각의 이용권 만료 경계와 취소·환불 제외")
+    void passAtClosure(String status, int seconds, String expected) {
+        var x = input("FINAL", "v2", roster(), 0, false, status, "B");
+        var v = new TreeMap<>(x.files().get(2).rows().getFirst().values());
+        v.put("expiresAt", x.closed().plusSeconds(seconds).toString());
+        rows(x, 2, new Entry(owner, v));
+        service.execute(x);
+        assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='PASS'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(expected);
+    }
+
     @Test
     @DisplayName("F-ITG-07 준비본과 개인정보 혼입 파일은 회원·거래를 저장하지 않는다")
     void privacy() {
