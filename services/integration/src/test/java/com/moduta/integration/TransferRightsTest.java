@@ -203,23 +203,48 @@ class TransferRightsTest {
                 .isEqualTo("ITG_TRANSFER_CONFLICT");
     }
 
-    @Test
-    @DisplayName("F-ITG-10 기존 결제는 연결 및 개시 후 모의 수신 결과 대조")
-    void paymentAfterOpening() {
-        item(
-                "PAYMENT",
-                "{\"paidAt\":\"2026-01-01T00:00:00Z\",\"paidAmount\":\"100\",\"legacyPassId\":\"P\",\"productName\":\"day\",\"paymentMethod\":\"CARD\",\"paymentStatus\":\"PAID\"}");
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SAVED", "LINKED", "MISMATCH", "REJECTED"})
+    @DisplayName("F-ITG-10 API-PAY-15 개시 후 결제 원문과 저장·연결·거절 결과 대조")
+    void paymentAfterOpening(String result) {
+        boolean refund = result.equals("LINKED");
+        var input = json.createObjectNode()
+                .put("paidAt", "2026-01-01T00:00:00Z")
+                .put("paidAmount", "100")
+                .put("productName", "day")
+                .put("paymentMethod", "CARD")
+                .put("paymentStatus", refund ? "REFUNDED" : "PAID");
+        if (refund)
+            input.put("legacyPassId", "P")
+                    .put("refundedAt", "2026-01-01T01:00:00Z")
+                    .put("refundAmount", "80");
+        item("PAYMENT", input.toString());
         transfer.execute("user");
         verifyNoInteractions(payment);
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
                 .update();
+        when(payment.methodType(anyString(), anyString())).thenReturn(java.util.Optional.of("CARD"));
         when(payment.send(anyString(), any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(1);
+            assertThat(body.has("paymentStatus") || body.has("legacyPassId") || body.has("legacyOrgId"))
+                    .isFalse();
+            assertThat(body.has("sourcePassId")).isEqualTo(refund);
+            assertThat(body.path("amount").asInt()).isEqualTo(100);
+            assertThat(body.path("reflectRequestId").asString()).isEqualTo((String) i.getArgument(0));
+            if (refund) assertThat(body.path("refundAmount").asInt()).isEqualTo(80);
             var root = json.createObjectNode();
-            root.putObject("data")
-                    .put("requestId", (String) i.getArgument(0))
-                    .put("outcome", "STORED")
-                    .put("paymentId", "payment")
-                    .set("saved", (JsonNode) i.getArgument(1));
+            var data = root.putObject("data").put("reflectRequestId", (String) i.getArgument(0));
+            if (result.equals("REJECTED")) {
+                data.put("outcome", "REJECTED").put("rejectReason", "RETENTION_EXPIRED");
+                return root;
+            }
+            data.put("outcome", refund ? "LINKED" : "SAVED").put("paymentId", "payment");
+            if (refund) data.put("firstReflectRequestId", "initial");
+            var saved = data.putObject("saved");
+            for (String name : body.propertyNames())
+                if (!name.equals("reflectRequestId")) saved.set(name, body.path(name));
+            saved.put("savedAt", "2026-01-02T00:00:00Z");
+            if (result.equals("MISMATCH")) saved.put("amount", 101);
             return root;
         });
         transfer.execute("user");
@@ -228,7 +253,11 @@ class TransferRightsTest {
         assertThat(db.sql("select status from migration_item")
                         .query(String.class)
                         .single())
-                .isEqualTo("CONFIRMED");
+                .isEqualTo(result.equals("MISMATCH") || result.equals("REJECTED") ? "HELD" : "CONFIRMED");
+        assertThat(db.sql("select status from transfer_request where purpose='PAYMENT'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(result.equals("MISMATCH") ? "HELD" : result.equals("REJECTED") ? "REJECTED" : "STORED");
     }
 
     @Test
