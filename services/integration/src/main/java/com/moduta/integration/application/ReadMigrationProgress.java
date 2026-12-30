@@ -54,8 +54,13 @@ public class ReadMigrationProgress {
         }
     }
 
-    private static final Set<String> CORRECTION =
-            Set.of("ITG_RENTAL_MAPPING_UNKNOWN", "ITG_SCHEMA_INVALID", "ITG_TERMS_UNSUPPORTED", "ITG_WALLET_HELD");
+    private static final Set<String> CORRECTION = Set.of(
+            "ITG_RENTAL_MAPPING_UNKNOWN",
+            "ITG_SCHEMA_INVALID",
+            "ITG_TERMS_UNSUPPORTED",
+            "ITG_TRANSFER_CONFLICT",
+            "ITG_CLOSE_CHECK_FAILED",
+            "ITG_MEMBER_CONFLICT");
 
     private static final String SQL = """
  with eligible as (
@@ -129,8 +134,10 @@ public class ReadMigrationProgress {
                     String kind = r.getString("kind");
                     if (kind == null || !Set.of("PASS", "RENTAL", "WALLET").contains(kind)) return true;
                     String pass = r.getString("pass_result");
-                    boolean correction = r.getBoolean("pending_correction");
-                    if (done && !"EXPIRED".equals(pass) && !correction) return true;
+                    String code = Objects.toString(r.getString("reason_code"), "");
+                    boolean insufficient = "HELD".equals(r.getString("item_status")) && "ITG_WALLET_HELD".equals(code);
+                    boolean correction = r.getBoolean("pending_correction") && !insufficient;
+                    if (done && !"EXPIRED".equals(pass) && !correction && !insufficient) return true;
                     String status = correction
                             ? "IN_PROGRESS"
                             : switch (r.getString("item_status")) {
@@ -140,9 +147,7 @@ public class ReadMigrationProgress {
                                 case "PROCESSING", "RETRY" -> "IN_PROGRESS";
                                 default -> "PENDING";
                             };
-                    boolean review = correction
-                            || ("HELD".equals(status)
-                                    && CORRECTION.contains(Objects.toString(r.getString("reason_code"), "")));
+                    boolean review = correction || ("HELD".equals(status) && CORRECTION.contains(code));
                     String contact = review ? env.getProperty("moduta.migration.progress-contact." + org) : null;
                     if (review && (contact == null || contact.isBlank())) throw ITG_UNAVAILABLE.failure();
                     String reason = correction
@@ -150,9 +155,11 @@ public class ReadMigrationProgress {
                             : "EXPIRED".equals(pass)
                                     ? "기존 이용권이 원래 만료일에 만료되어 발급되지 않았습니다."
                                     : "EXCLUDED".equals(status) && kind.equals("RENTAL") ? "이관 대상에서 제외된 대여 이력" : null;
+                    if (insufficient) reason = "마일리지 잔액이 부족해 정정이 보류되었습니다.";
                     if (review && !correction) reason = "기존 기관에서 자료를 확인하고 있습니다";
-                    String action =
-                            correction ? "기존 기관에서 자료를 확인하고 있습니다" : "WAITING".equals(pass) ? "내 이용권에서 확인해 주세요." : null;
+                    String action = correction
+                            ? "기존 기관에서 자료를 확인하고 있습니다"
+                            : review ? "기존 기관의 안내를 확인해 주세요." : "WAITING".equals(pass) ? "내 이용권에서 확인해 주세요." : null;
                     lines.add(new Line(
                             org,
                             origin,

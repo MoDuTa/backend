@@ -1061,8 +1061,8 @@ class RecoverMemberTest {
                 .params(kind, kind, kind)
                 .update();
         db.sql(
-                        "insert into item_origin(item_id,origin_id,kind,legacy_org_id,source_system_id,source_item_id,first_hash) values('item','user',?,'ORG','SOURCE','item',repeat('b',64))")
-                .param(kind)
+                        "insert into item_origin(item_id,origin_id,kind,legacy_org_id,source_system_id,source_item_id,first_hash,wallet_unit) values('item','user',?,'ORG','SOURCE','item',repeat('b',64),case when ?='WALLET' then 'POINT' end)")
+                .params(kind, kind)
                 .update();
         db.sql(
                         "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status) values('entry',?,2,'user','item','WAITING')")
@@ -1099,6 +1099,15 @@ class RecoverMemberTest {
         var item = progressReader.execute("user", "001", null, 20).data().getLast();
         assertThat(item.reason()).contains("기존 기관");
         assertThat(item.contact()).isEqualTo("120");
+        assertThat(item.nextAction()).isEqualTo("기존 기관의 안내를 확인해 주세요.");
+        for (String code :
+                java.util.List.of("ITG_TRANSFER_CONFLICT", "ITG_CLOSE_CHECK_FAILED", "ITG_MEMBER_CONFLICT")) {
+            db.sql("update migration_item set reason_code=?").param(code).update();
+            var held = progressReader.execute("user", "001", null, 20).data().getLast();
+            assertThat(held.contact()).isEqualTo("120");
+            assertThat(held.reason()).contains("기존 기관");
+            assertThat(held.nextAction()).isEqualTo("기존 기관의 안내를 확인해 주세요.");
+        }
         db.sql("update migration_item set reason_code='ITG_RENTAL_COPY_PENDING'")
                 .update();
         assertThat(progressReader
@@ -1126,5 +1135,19 @@ class RecoverMemberTest {
         when(client.requests("user")).thenReturn(list);
         assertThat(progressReader.execute("user", "001", null, 20).data()).hasSize(1);
         verify(client, never()).members(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 마일리지 잔액 부족은 원본 정정 안내와 구분한다")
+    void insufficientWalletProgress() {
+        linkForProgress("user");
+        progressItem("WALLET");
+        db.sql("update migration_item set status='HELD',reason_code='ITG_WALLET_HELD'")
+                .update();
+        var item = progressReader.execute("user", "001", null, 20).data().getLast();
+        assertThat(item.status()).isEqualTo("HELD");
+        assertThat(item.reason()).contains("잔액");
+        assertThat(item.contact()).isNull();
+        assertThat(item.nextAction()).isNull();
     }
 }
