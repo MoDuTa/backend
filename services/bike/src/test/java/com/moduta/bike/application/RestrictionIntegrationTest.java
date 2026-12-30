@@ -185,4 +185,19 @@ class RestrictionIntegrationTest {
         listener.handle(event);
         assertThat(count("outbox_event")).isEqualTo(before + 1);
     }
+
+    @Test
+    @DisplayName("F-BIK-06 LTE 연속 선해제는 순번만 기록하고 실제 해제만 적용한다")
+    void repeatedRelease() {
+        var at = ops.changes.now().toString();
+        change("LTE_FAULT", "CLEAR", 1, "", at);
+        change("LTE_FAULT", "CLEAR", 2, "", at);
+        change("LTE_FAULT", "SET", 1, "", at);
+        assertThat(count("reason_change where outcome='SEQ_ONLY' and state_after='INACTIVE'"))
+                .isEqualTo(2);
+        change("LTE_FAULT", "SET", 3, "", at);
+        change("LTE_FAULT", "CLEAR", 4, "", at);
+        assertThat(count("reason_change where applied_seq=4 and outcome='APPLIED' and state_after='INACTIVE'"))
+                .isOne();
+    }
 }
