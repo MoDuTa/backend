@@ -151,7 +151,8 @@ public class RunTenantFollowups {
 
     private static boolean hasPendingAssets(org.springframework.jdbc.core.simple.JdbcClient db) {
         return db.sql("""
-select exists(select from asset_row r join asset_batch b using(stage_id,batch_id)
+select exists(select from exception_case where error_class='ITG_ASSET_RESULT_CONFLICT' and target_kind='SUBMISSION' and resolved_at is null)
+or exists(select from asset_row r join asset_batch b using(stage_id,batch_id)
  where b.sent_at is not null and r.status in ('PENDING','UNKNOWN'))
 or exists(select from asset_resume x join asset_resume_row d using(stage_id,resume_id)
  where x.requested_at is not null and x.rejected_at is null and d.confirmed_at is null)

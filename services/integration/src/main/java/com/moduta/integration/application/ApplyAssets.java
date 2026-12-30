@@ -146,6 +146,16 @@ public class ApplyAssets {
         var data = page.path("data");
         require(w.job.equals(data.path("jobId").asString(""))
                 && w.kind.equals(data.path("stage").asString("")));
+        if (ended()) {
+            var seq = data.path("lastResumeSeq");
+            if (seq.isIntegralNumber() && (!seq.canConvertToLong() || seq.asLong() > w.seq))
+                throw new EvidenceConflict();
+            for (var result : data.path("rows")) {
+                var rowSeq = result.path("resumeSeq");
+                if (rowSeq.isIntegralNumber() && (!rowSeq.canConvertToLong() || rowSeq.asLong() > w.seq))
+                    throw new EvidenceConflict();
+            }
+        }
         return page;
     }
 
@@ -153,6 +163,27 @@ public class ApplyAssets {
         return db.sql("select exists(select from tenant_state where singleton_id=1 and status='ENDED')")
                 .query(Boolean.class)
                 .single();
+    }
+
+    private static final class EvidenceConflict extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    private void reviewConflict(Work w) {
+        tx.executeWithoutResult(t -> {
+            lock(w);
+            require(ended());
+            db.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,is_correction,opened_at)
+values(?,'SUBMISSION',?,'F-ITG-14',?,'ITG_ASSET_RESULT_CONFLICT',?,'NEEDED','SERVICE_RECORD',false,clock_timestamp())
+on conflict do nothing
+""")
+                    .params(numbers.nextUuid().toString(), w.id, w.stage, w.kind)
+                    .update();
+            db.sql("update asset_submission set status='HELD',next_attempt_at=null where submission_id=?")
+                    .param(w.id)
+                    .update();
+        });
     }
 
     private void process(Work w) {
@@ -186,6 +217,9 @@ or exists(select from asset_resume x join asset_resume_row d using(stage_id,resu
                 return;
             }
             processResult(w);
+        } catch (EvidenceConflict conflict) {
+            reviewConflict(w);
+            throw conflict;
         } finally {
             db.sql(
                             "update asset_submission set next_attempt_at=clock_timestamp()+interval '1 hour' where submission_id=? and next_attempt_at=?")
@@ -362,6 +396,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                         && status.equals("NOT_REGISTERED")
                         && result.path("notRegistered").asBoolean(false)));
         if (row.status.equals("SUCCESS")) {
+            if (ended() && (!success || !assigned.equals(row.issued))) throw new EvidenceConflict();
             require(success && assigned.equals(row.issued) && seq == row.seq);
             return;
         }
@@ -491,6 +526,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                         && row.key.equals(result.path("sourceKey").asString("")));
                 if (result.path("notRegistered").isBoolean()
                         && result.path("notRegistered").asBoolean()) {
+                    if (row.status.equals("SUCCESS")) throw new EvidenceConflict();
                     require(!row.status.equals("SUCCESS")
                             && Set.of("FAILED", "REJECTED", "NOT_REGISTERED")
                                     .contains(result.path("status").asString("")));
@@ -544,10 +580,10 @@ where x.stage_id=? and x.requested_at is not null and x.rejected_at is null and 
                 .optional()
                 .orElse(false));
         lock(w);
-        require(!db.sql("select exists(select from asset_row where stage_id=? and status='SUCCESS')")
+        if (db.sql("select exists(select from asset_row where stage_id=? and status='SUCCESS')")
                 .param(w.stage)
                 .query(Boolean.class)
-                .single());
+                .single()) throw new EvidenceConflict();
         String reason = w.kind.equals("BIKE") ? "BIK_WRITE_BLOCKED" : "STN_WRITE_BLOCKED";
         db.sql("""
 with marked as (update asset_row r set status='NOT_REGISTERED',reason_code=?,final_proof=?,checked_at=clock_timestamp(),result_seq=?
