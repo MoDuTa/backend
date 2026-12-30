@@ -17,6 +17,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /** API-PAY-15 기존 서비스 결제 저장 */
 @Getter
@@ -57,6 +58,7 @@ public class SaveMigratedPaymentRequest implements TenantScopedRequest {
     private @Nullable Integer amount;
 
     @NotNull
+    @JsonDeserialize(using = IsoDateTimeDeserializer.class)
     private @Nullable OffsetDateTime closedAt;
 
     @NotNull
@@ -70,6 +72,7 @@ public class SaveMigratedPaymentRequest implements TenantScopedRequest {
     @Pattern(regexp = "[A-Z0-9_]{1,20}")
     private @Nullable String methodType;
 
+    @JsonDeserialize(using = IsoDateTimeDeserializer.class)
     private @Nullable OffsetDateTime refundCompletedAt;
 
     private @Nullable TimePrecision refundCompletedAtPrecision;

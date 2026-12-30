@@ -187,6 +187,11 @@ class InternalMigratedPaymentControllerTest {
                 "\"amount\":40000|\"amount\":40000.5",
                 "\"closedAt\":\"2026-04-24T02:05:15+09:00\"|\"closedAt\":null",
                 "\"closedAt\":\"2026-04-24T02:05:15+09:00\"|\"closedAt\":\"2026-04-24\"",
+                "\"closedAt\":\"2026-04-24T02:05:15+09:00\"|\"closedAt\":\"2026-04-24T02:05:15\"",
+                // 숫자는 1970년부터의 초로 읽지 않는다
+                "\"closedAt\":\"2026-04-24T02:05:15+09:00\"|\"closedAt\":1777000000",
+                "\"closedAt\":\"2026-04-24T02:05:15+09:00\"|\"closedAt\":\"1777000000\"",
+                "\"refundCompletedAt\":\"2026-05-02T00:00:00+09:00\"|\"refundCompletedAt\":1777648800",
                 "\"closedAtPrecision\":\"SECOND\"|\"closedAtPrecision\":null",
                 "\"closedAtPrecision\":\"SECOND\"|\"closedAtPrecision\":\"MINUTE\"",
                 "\"legacyMethod\":\"CARD\"|\"legacyMethod\":\" \"",
