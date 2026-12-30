@@ -42,8 +42,12 @@ public class ReissuePermitToken {
         RentRequest request = requests.findForUpdate(rentRequestId)
                 .filter(found -> found.isOwnedBy(userId))
                 .orElseThrow(() -> new BusinessException(RentalErrorCode.RNT_RENT_REQUEST_NOT_FOUND));
+        // 끝난 요청은 토큰을 이미 지웠을 수 있어 발급 번호를 세기 전에 거절한다
+        if (!request.canRetry(receivedAt)) {
+            throw new BusinessException(RentalErrorCode.RNT_ATTEMPT_CLOSED);
+        }
         int issueNo = tokens.findAll(rentRequestId).getLast().issueNo() + 1;
-        if (!request.canRetry(receivedAt) || issueNo > MAX_ISSUE_NO) {
+        if (issueNo > MAX_ISSUE_NO) {
             throw new BusinessException(RentalErrorCode.RNT_ATTEMPT_CLOSED);
         }
         SignedText token = writer.writeToken(PermitPurpose.RENT, request.bikeNo(), rentRequestId, issueNo);

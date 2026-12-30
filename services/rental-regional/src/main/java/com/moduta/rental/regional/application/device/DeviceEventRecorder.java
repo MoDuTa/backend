@@ -99,10 +99,17 @@ class DeviceEventRecorder {
         return switch (event.type()) {
             case SESSION_END -> Optional.of(EventHandling.RECORDED);
             case TEMP_UNLOCK -> Optional.empty();
-            case UNLOCK_EXEC -> event.isRentUnlock() ? Optional.of(EventHandling.RECORDED) : Optional.empty();
+            case UNLOCK_EXEC -> event.isRentUnlock() ? Optional.of(judgeExecution(rentalId)) : Optional.empty();
             case UNLOCK_RESULT -> event.isRentUnlock() ? judgeUnlock(pass, bikeNo, rentalId, event) : Optional.empty();
             case LOCK_RESULT -> judgeLock(pass, rentalId, event);
         };
+    }
+
+    /** 이미 열림 증거로 확정한 대여인데 해제 결과가 없으면 이 해제 실행이 풀린 기록이다(ERD 3.18). */
+    private EventHandling judgeExecution(String rentalId) {
+        return rentRequests.isConfirmedByOpenEvidence(rentalId) && !deviceEvents.hasRentUnlockResult(rentalId)
+                ? EventHandling.APPLIED
+                : EventHandling.RECORDED;
     }
 
     private Optional<EventHandling> judgeUnlock(EvidencePass pass, String bikeNo, String rentalId, DeviceEvent event) {

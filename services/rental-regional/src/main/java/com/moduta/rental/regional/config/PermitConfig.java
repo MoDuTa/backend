@@ -5,6 +5,7 @@ import com.moduta.rental.regional.domain.permit.SealedRecordOpener;
 import com.moduta.rental.regional.domain.permit.ServerSigner;
 import com.moduta.rental.regional.domain.permit.SessionKeyCipher;
 import com.moduta.rental.regional.infra.client.billing.BillingClient;
+import com.moduta.rental.regional.infra.client.central.CentralOccupationClient;
 import com.moduta.rental.regional.infra.client.central.CentralRentalClient;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -15,6 +16,7 @@ import org.springframework.web.service.registry.ImportHttpServices;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(PermitKeyProperties.class)
 @ImportHttpServices(group = "rental-central", types = CentralRentalClient.class)
+@ImportHttpServices(group = "rental-central--quick", types = CentralOccupationClient.class)
 @ImportHttpServices(group = "billing", types = BillingClient.class)
 public class PermitConfig {
 

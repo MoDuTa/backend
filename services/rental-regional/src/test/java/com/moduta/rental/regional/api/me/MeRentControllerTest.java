@@ -261,6 +261,28 @@ class MeRentControllerTest {
         assertThat(command.getValue().getSealedRecords()).isNull();
     }
 
+    @Test
+    @DisplayName("F-RNT-01 E12 LTE가 오래 끊겨 봉인된 기록이 크게 쌓였어도 승인과 증거 전달을 받는다")
+    void acceptsLargeSealedRecords() throws Exception {
+        when(approveRent.execute(any()))
+                .thenReturn(ApproveRentResult.builder()
+                        .result(ApproveRentResult.Type.PERMIT_ISSUED)
+                        .rentRequestId(REQUEST)
+                        .attemptDeadlineAt(DEADLINE)
+                        .passId(PASS)
+                        .rideMinutes(60)
+                        .build());
+        when(deliverDeviceEvidence.execute(any())).thenReturn(new DeliverDeviceEvidenceResult(List.of(), null));
+        String large = "A".repeat(500_000);
+
+        send(post(path("/approvals")), """
+                        {"deviceResponse":{"signedPayload":"cmVz","signature":"c2ln"},
+                         "sealedRecords":{"signedPayload":"%s","signature":"c2ln"}}
+                        """.formatted(large)).andExpect(status().isOk());
+        send(post("/me/rental/bikes/001-000123/device-evidences"), evidences(1).replace("ZXY=", large))
+                .andExpect(status().isOk());
+    }
+
     @ParameterizedTest
     @ValueSource(
             strings = {

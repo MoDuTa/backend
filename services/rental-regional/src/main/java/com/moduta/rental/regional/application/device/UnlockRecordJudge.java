@@ -5,6 +5,7 @@ import com.moduta.rental.regional.application.rent.evidence.OpenEvidenceJudge;
 import com.moduta.rental.regional.application.rent.evidence.OpenEvidenceJudge.Verdict;
 import com.moduta.rental.regional.domain.bike.BikeUsage;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
+import com.moduta.rental.regional.domain.device.DeviceEventRepository;
 import com.moduta.rental.regional.domain.device.UnlockRecord;
 import com.moduta.rental.regional.domain.rent.RentRequestRepository;
 import java.util.Map;
@@ -18,6 +19,7 @@ class UnlockRecordJudge {
 
     private final RentRequestRepository rentRequests;
     private final BikeUsageRepository usages;
+    private final DeviceEventRepository deviceEvents;
     private final OpenEvidenceJudge openEvidences;
 
     /**
@@ -46,12 +48,17 @@ class UnlockRecordJudge {
                 openEvidences.leaveSensorError(pass, requestId, bikeNo, evidence);
                 yield true;
             }
-            // 실행만 하고 열려 있으면 결과를 남기기 전에 재부팅한 것으로 본다
-            case NONE ->
-                !unlock.isExecuted()
-                        || !isOwnOpen
-                        || openEvidences.judge(pass, requestId, unlock.deviceNonce(), evidence) != Verdict.DEFERRED;
+            case NONE -> !unlock.isExecuted() || !isOwnOpen || judgeExecution(pass, unlock, evidence);
         };
+    }
+
+    /** 실행만 하고 열려 있으면 결과를 남기기 전에 재부팅한 것으로 본다. 해제 결과가 없으므로 해제 실행이 풀린 기록이 된다. */
+    private boolean judgeExecution(EvidencePass pass, UnlockRecord unlock, Map<String, Object> evidence) {
+        Verdict verdict = openEvidences.judge(pass, unlock.requestId(), unlock.deviceNonce(), evidence);
+        if (verdict == Verdict.CONFIRMED) {
+            deviceEvents.applyRentUnlockExec(unlock.requestId());
+        }
+        return verdict != Verdict.DEFERRED;
     }
 
     /** 열려 있는 것이 이 요청 때문일 수 있는지. 그 자전거에 다른 대여 요청이나 대여가 있으면 그것 때문에 열려 있다(D-RNT-218). */

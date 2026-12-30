@@ -194,6 +194,8 @@ class AppEvidenceJudge {
                 .flatMap(time -> cursors.resolve(source.key(), time).stream())
                 .map(TimeRange::to)
                 .max(Comparator.<OffsetDateTime>naturalOrder())
+                // 기준점이 늦게 온 메시지로 잡혀 있으면 계산한 시각이 받은 때보다 늦을 수 있다
+                .map(seenAt -> seenAt.isAfter(source.receivedAt()) ? source.receivedAt() : seenAt)
                 .ifPresent(seenAt -> lastSeen.touchLocatedIfNewer(source.bikeNo(), seenAt));
     }
 }

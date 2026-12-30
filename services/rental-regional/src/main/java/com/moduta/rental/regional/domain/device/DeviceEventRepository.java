@@ -54,6 +54,24 @@ public class DeviceEventRepository {
                 .update();
     }
 
+    /** 해제 실행만으로 대여를 확정했을 때 그 해제 실행을 반영한 기록으로 바꾼다. 관리자 보정이 풀린 기록으로 본다(ERD 3.18). */
+    public void applyRentUnlockExec(String rentalId) {
+        jdbc.sql("""
+                UPDATE device_event SET handling = 'APPLIED'
+                WHERE rental_id = :rentalId AND event_type = 'UNLOCK_EXEC' AND handling = 'RECORDED'
+                  AND content ->> 'purpose' = 'RENT'
+                """).param("rentalId", rentalId).update();
+    }
+
+    /** 대여를 열 때의 해제 결과를 저장했는지 */
+    public boolean hasRentUnlockResult(String rentalId) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM device_event
+                               WHERE rental_id = :rentalId AND event_type = 'UNLOCK_RESULT' AND handling <> 'NOT_OWNED'
+                                 AND content ->> 'purpose' = 'RENT')
+                """).param("rentalId", rentalId).query(Boolean.class).single();
+    }
+
     /** {@code seqs} 가운데 이미 저장한 순번 */
     public Set<Long> findSavedSeqs(DeviceKey key, Collection<Long> seqs) {
         return jdbc.sql("""

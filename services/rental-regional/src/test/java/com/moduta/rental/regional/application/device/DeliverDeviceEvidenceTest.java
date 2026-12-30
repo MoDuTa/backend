@@ -335,6 +335,22 @@ class DeliverDeviceEvidenceTest {
     }
 
     @Test
+    @DisplayName("S2 E6, D-RNT-192 이미 열림 증거를 받은 해제 대기 요청이면 실행 기록이 없는 응답이 와도 실패로 정하지 않는다")
+    void keepsPendingAfterOpenEvidence() {
+        String id = scenario.approve(device, USER);
+        clock.advance(Duration.ofSeconds(15));
+        reissuePermitToken.execute(USER, id);
+        scenario.releaseByReport(id);
+        when(slots.reoccupy(any(), any(), anyInt())).thenReturn(new SlotAnswer(SlotRejection.SLOT_OCCUPIED, null));
+        deliver(USER, event(scenario.opened(1, id, nonce(1))));
+
+        assertResults(deliver(USER, response(scenario.response(device, id, 2, nonce(2)))), EvidenceResult.ACCEPTED);
+
+        assertStatus(id, "PENDING_UNLOCK");
+        assertOpenAfterFail(id);
+    }
+
+    @Test
     @DisplayName("S2 E7, D-RNT-194 중앙 rental이 답하지 않으면 그 묶음 전체를 미루고 다른 증거는 처리하며, 다시 보내면 확정한다")
     void defersWithoutCentral() {
         String id = scenario.approve(device, USER);

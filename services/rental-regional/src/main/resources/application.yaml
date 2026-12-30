@@ -9,10 +9,10 @@ spring:
 moduta:
   service-name: rental
   scope: REGION
-  # 앱이 단말 난수를 받은 뒤 8초 안에 허가값을 전달해야 해서 길게 기다리지 않는다(기능명세서 0.5)
+  # 앱이 단말 난수를 받은 뒤 8초 안에 허가값을 전달해야 해서 첫 승인의 호출은 길게 기다리지 않는다(기능명세서 0.5)
   client:
     groups:
-      rental-central:
+      rental-central--quick:
         timeout: 1s
       billing:
         timeout: 1s

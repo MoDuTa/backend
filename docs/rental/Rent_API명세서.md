@@ -324,7 +324,7 @@ X-Tenant-ID: 001
 |---|---|---|---|---|---|
 | path | rentRequestId | string | Y | 대여 요청 번호 | 본인의 대여 시도권이나 대여 요청. 상태는 위 판정 순서로 봄 |
 | body | deviceResponse | object | Y | 서명이 확인된 단말 응답. `signedPayload`, `signature`(1.3) | 단말 공개키로 서명 확인. 요청 번호와 자전거가 일치 |
-| body | sealedRecords | object | N | 봉인된 사건 기록. `signedPayload`(암호문), `signature`(1.3) | 서명을 확인하고 열어 S2와 같이 처리. 접수 결과는 답하지 않음(E12) |
+| body | sealedRecords | object | N | 봉인된 사건 기록. `signedPayload`(암호문), `signature`(1.3) | 서명을 확인하고 열어 S2와 같이 처리. 접수 결과는 답하지 않음(E12). 크기를 따로 제한하지 않음. 쌓인 기록이 많다고 승인이 막히면 안 되므로 Gateway의 본문 한도(1MB)만 적용 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|

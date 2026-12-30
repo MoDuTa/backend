@@ -29,6 +29,7 @@ import com.moduta.rental.regional.application.rent.RentTest;
 import com.moduta.rental.regional.domain.rent.SlotAnswer;
 import com.moduta.rental.regional.domain.rent.SlotHolder;
 import com.moduta.rental.regional.domain.rent.SlotRejection;
+import com.moduta.rental.regional.domain.report.RentalEvidenceRepository;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
@@ -60,6 +61,9 @@ class RentEvidenceTest {
 
     @Autowired
     RentScenario scenario;
+
+    @Autowired
+    RentalEvidenceRepository evidences;
 
     @Autowired
     CentralSlotPort slots;
@@ -140,6 +144,60 @@ class RentEvidenceTest {
 
         report("OPEN", unlock(id, true, "NONE"));
         assertConfirmed(id, "UNLOCK_EVIDENCE");
+    }
+
+    @Test
+    @DisplayName("R-RNT-04, ERD 3.18 실행 중 재부팅으로 확정하면 먼저 받은 해제 실행을 반영한 기록으로 바꿔 관리자 보정이 풀린 기록으로 본다")
+    void appliesExecutionReceivedBefore() {
+        String id = scenario.approve(device, USER);
+        send(executed(1, id));
+        assertThat(handlings()).containsExactly("UNLOCK_EXEC:RECORDED");
+
+        report("OPEN", unlock(id, true, "NONE"));
+
+        assertConfirmed(id, "UNLOCK_EVIDENCE");
+        assertThat(handlings()).containsExactly("UNLOCK_EXEC:APPLIED");
+        assertThat(evidences.findUnlocks(id)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("R-RNT-04, ERD 3.18 실행 중 재부팅으로 확정한 뒤에 온 해제 실행도 풀린 기록으로 본다")
+    void appliesExecutionReceivedAfter() {
+        String id = scenario.approve(device, USER);
+        report("OPEN", unlock(id, true, "NONE"));
+
+        send(executed(1, id));
+
+        assertThat(handlings()).containsExactly("UNLOCK_EXEC:APPLIED");
+        assertThat(evidences.findUnlocks(id)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("ERD 3.18 해제 결과가 있거나 관리자가 확정한 대여의 해제 실행은 기록만 한다")
+    void recordsExecutionOnly() {
+        String id = scenario.approve(device, USER);
+        send(executed(1, id), scenario.opened(2, id, nonce(1)));
+        report("OPEN", unlock(id, true, "NONE"));
+        assertThat(handlings()).containsExactly("UNLOCK_EXEC:RECORDED", "UNLOCK_RESULT:APPLIED");
+
+        fixture.jdbc().sql("DELETE FROM device_event").update();
+        fixture.jdbc()
+                .sql("UPDATE rent_request SET decision_basis = 'ADMIN', decided_by = 'ADMIN-1'")
+                .update();
+        send(executed(3, id));
+        assertThat(handlings()).containsExactly("UNLOCK_EXEC:RECORDED");
+    }
+
+    @Test
+    @DisplayName("R-RNT-04, D-RNT-216 열림 기록 없이 잠금 결과만 와도 확정하고 시작 시각은 마지막 허가값의 발급 시각이다")
+    void confirmsFromLockOnly() {
+        String id = approveTwice();
+
+        // 확정한 대여의 잠금은 반납을 판정할 때까지 확인해 주지 않는다
+        assertThat(send(scenario.locked(1, id)).getAckSeq()).isZero();
+
+        assertConfirmed(id, "UNLOCK_EVIDENCE");
+        assertThat(onlyEvent("EV-RNT-01").get("startedAt").asString()).isEqualTo("2026-12-24T09:00:15+09:00");
     }
 
     @Test
@@ -303,6 +361,21 @@ class RentEvidenceTest {
     }
 
     @Test
+    @DisplayName("F-RNT-16 E5, D-RNT-152 실패한 뒤 자전거가 다른 이용자를 거쳐 다시 대기가 됐어도 확정하지 않는다")
+    void leavesAnomalyWhenBikeIdleAgain() {
+        String id = scenario.approve(device, USER);
+        scenario.failByAdmin(id);
+        clock.advance(Duration.ofMinutes(1));
+        scenario.failByAdmin(scenario.approve(device, OTHER_USER));
+        assertThat(fixture.row("SELECT * FROM bike_usage")).containsEntry("usage_status", "IDLE");
+
+        send(scenario.opened(1, id, nonce(1)));
+
+        assertOnlyAnomaly(id, "REQUEST_FAILED");
+        verify(slots, never()).reoccupy(any(), any(), anyInt());
+    }
+
+    @Test
     @DisplayName("F-RNT-16 E5 실패한 뒤 이용자의 자리가 찼으면 확정하지 않고, 자리가 빈 뒤 같은 기록이 와도 확정하지 않는다")
     void leavesAnomalyWhenSlotOccupied() {
         String id = scenario.approve(device, USER);
@@ -338,6 +411,27 @@ class RentEvidenceTest {
         assertThat(send(scenario.opened(1, id, nonce(1))).getAckSeq()).isEqualTo(1);
         verify(slots).reoccupy(USER, id, 4);
         assertConfirmed(id, "LATE_EVIDENCE");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    @DisplayName("F-RNT-16 E6 미룬 뒤 다시 왔을 때 그사이 자전거가 바뀌었거나 자리가 찼으면 이상 건만 남긴다")
+    void leavesAnomalyAfterDeferral(boolean isBikeChanged) {
+        String id = scenario.approve(device, USER);
+        scenario.failByAdmin(id);
+        clock.advance(Duration.ofMinutes(1));
+        when(slots.reoccupy(any(), any(), eq(2))).thenThrow(noResponse());
+        assertThat(send(scenario.opened(1, id, nonce(1))).getAckSeq()).isZero();
+        if (isBikeChanged) {
+            scenario.approve(device, OTHER_USER);
+        } else {
+            when(slots.reoccupy(any(), any(), eq(4))).thenReturn(occupied());
+        }
+
+        assertThat(send(scenario.opened(1, id, nonce(1))).getAckSeq()).isEqualTo(1);
+
+        assertOnlyAnomaly(id, "REQUEST_FAILED");
+        verify(slots, times(isBikeChanged ? 1 : 2)).reoccupy(any(), any(), anyInt());
     }
 
     @Test
@@ -493,6 +587,15 @@ class RentEvidenceTest {
 
     private ReceiveDeviceMessageResult send(TestEvent... events) {
         return receiveDeviceEvents.execute(device.eventReport(BOOT, scenario.elapsed(), events));
+    }
+
+    private TestEvent executed(long eventSeq, String id) {
+        return TestEvent.of(eventSeq, "UNLOCK_EXEC", id, id, BOOT, scenario.elapsed())
+                .withContent("deviceNonce", nonce(1));
+    }
+
+    private List<String> handlings() {
+        return fixture.texts("SELECT event_type || ':' || handling FROM device_event ORDER BY event_seq");
     }
 
     @SafeVarargs

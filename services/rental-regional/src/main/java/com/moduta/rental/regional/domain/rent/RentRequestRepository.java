@@ -43,6 +43,18 @@ public class RentRequestRepository {
                 .optional();
     }
 
+    /** 단말의 열림 증거로 확정한 대여인지. 관리자가 확정한 대여는 아니다. */
+    public boolean isConfirmedByOpenEvidence(String rentRequestId) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM rent_request
+                               WHERE rent_request_id = :rentRequestId AND status = 'CONFIRMED'
+                                 AND decision_basis IN ('UNLOCK_EVIDENCE', 'LATE_EVIDENCE'))
+                """)
+                .param("rentRequestId", rentRequestId)
+                .query(Boolean.class)
+                .single();
+    }
+
     /**
      * 시도권으로 해제 대기 대여 요청을 만든다. 시도 마감은 시도권의 발급 시각에서 정해진 값이고 뒤에 바꾸지 않는다.
      *

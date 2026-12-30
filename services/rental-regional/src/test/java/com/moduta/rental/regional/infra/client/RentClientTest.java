@@ -152,6 +152,16 @@ class RentClientTest {
     }
 
     @Test
+    @DisplayName("API 명세서 1.2 첫 승인이 아닌 중앙 rental 호출은 1초가 넘어도 3초까지 기다린다")
+    void waitsLongerExceptApproval() {
+        SERVER.stubFor(post(urlPathEqualTo(SLOT + "/reoccupations"))
+                .willReturn(okJson("{\"data\":{\"result\":\"TAKEN\",\"rejectCode\":null,\"occupant\":null}}")
+                        .withFixedDelay(1_500)));
+
+        assertThat(slots.reoccupy(USER, REQUEST, 2)).isEqualTo(SlotAnswer.TAKEN);
+    }
+
+    @Test
     @DisplayName("API-BIL-20 쓸 이용권과 1회 이용 시간을 읽는다")
     void readsEligibility() {
         SERVER.stubFor(get(urlPathEqualTo("/internal/billing/rental-eligibility"))

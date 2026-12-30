@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 class CentralRentalClientAdapter implements CentralSlotPort {
 
     private final CentralRentalClient client;
+    private final CentralOccupationClient occupations;
     private final DeploymentNames names;
 
     @Override
@@ -47,7 +48,7 @@ class CentralRentalClientAdapter implements CentralSlotPort {
                 .tenantId(tenantId())
                 .rentRequestId(rentRequestId)
                 .build();
-        return toAnswer(client.occupy(userId, rentRequestId, request).data());
+        return toAnswer(occupations.occupy(userId, rentRequestId, request).data());
     }
 
     @Override

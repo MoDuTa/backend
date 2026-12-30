@@ -12,8 +12,8 @@ import org.jspecify.annotations.Nullable;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class SignedTextRequest {
 
+    /** 봉인된 사건 기록은 쌓인 만큼 커진다. 크기는 Gateway의 본문 한도로만 막는다. */
     @NotBlank
-    @Size(max = 65536)
     private @Nullable String signedPayload;
 
     @NotBlank

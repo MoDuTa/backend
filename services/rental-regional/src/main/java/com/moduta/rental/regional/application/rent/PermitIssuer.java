@@ -17,7 +17,6 @@ import com.moduta.rental.regional.domain.rent.RentRequestRepository;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Base64;
-import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -63,7 +62,7 @@ class PermitIssuer {
                 id,
                 response.deviceNonce(),
                 Base64.getEncoder().encodeToString(sealed),
-                sessionValidSeconds(request),
+                sessionValidSeconds(request, now),
                 cursors.findAckSeq(signer)));
         IssuedPermit permit = new IssuedPermit(response.deviceNonce(), now, value);
         if (tokens.savePermitIfAbsent(id, response.issueNo(), permit) == 0) {
@@ -85,11 +84,17 @@ class PermitIssuer {
                                 permit, Base64.getEncoder().encodeToString(sessionKeys.decrypt(id, encrypted)))));
     }
 
-    /** 1회 이용 시간에 지자체 도난 기준을 더한 시간. 그 뒤에는 도난으로 끝난 대여라 세션 키로 열 수 없어야 한다. */
-    private long sessionValidSeconds(RentRequest request) {
-        PolicyVersion policy = policies.find(request.policyVersion()).orElseThrow();
-        return Duration.ofMinutes(request.rideMinutes())
-                .plusHours(Objects.requireNonNull(policy.theftHours()))
-                .toSeconds();
+    /**
+     * 1회 이용 시간에 지자체 도난 기준을 더한 시간. 그 뒤에는 도난으로 끝난 대여라 세션 키로 열 수 없어야 한다.
+     *
+     * <p>선점한 뒤 취소된 예약으로 밝혀져 사본에서 지운 버전이면(D-RNT-180) 지금 정책의 기준을 쓴다. 그것도 없으면 이용 시간만 준다. 그 뒤의 임시잠금은 예비
+     * 경로로 풀 수 있어 대여를 막는 것보다 낫다.
+     */
+    private long sessionValidSeconds(RentRequest request, OffsetDateTime now) {
+        int theftHours = policies.find(request.policyVersion())
+                .or(() -> policies.findCurrent(now))
+                .map(PolicyVersion::theftHours)
+                .orElse(0);
+        return Duration.ofMinutes(request.rideMinutes()).plusHours(theftHours).toSeconds();
     }
 }

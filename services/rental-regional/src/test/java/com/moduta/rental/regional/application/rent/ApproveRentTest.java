@@ -351,6 +351,36 @@ class ApproveRentTest {
         assertUntouched();
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,18000", "false,3600"})
+    @DisplayName("D-RNT-180 선점한 뒤 정책 버전이 사본에서 지워지면 지금 정책의 도난 기준으로, 그것도 없으면 이용 시간만으로 허가값을 준다")
+    void issuesWithoutPolicyVersion(boolean hasCurrent, int expectedSeconds) {
+        String id = scenario.issueTicket(USER);
+        when(slots.occupy(any(), any())).thenAnswer(call -> {
+            fixture.jdbc().sql("DELETE FROM policy_copy").update();
+            if (hasCurrent) {
+                applyPolicyChange.execute(PolicyChange.deliver(policy("P0", 2, "2026-11-01T00:00:00+09:00", 200)));
+            }
+            return SlotAnswer.TAKEN;
+        });
+
+        ApproveRentResult result = scenario.approve(USER, id, scenario.response(device, id, 1, nonce(1)));
+
+        assertThat(permit(result).get("sessionValidSeconds").asInt()).isEqualTo(expectedSeconds);
+    }
+
+    @Test
+    @DisplayName("F-RNT-01 E5, API-RNT-03 신고로 자리를 비운 대여 요청은 시도 마감 전이라도 다시 승인하지 않는다")
+    void rejectsReleasedRequest() {
+        String id = scenario.approve(device, USER);
+        reissuePermitToken.execute(USER, id);
+        scenario.releaseByReport(id);
+
+        assertRejected(id, scenario.response(device, id, 2, nonce(2)), RentalErrorCode.RNT_ATTEMPT_CLOSED);
+
+        assertThat(scenario.request(id)).containsEntry("status", "PENDING_UNLOCK");
+    }
+
     @Test
     @DisplayName("F-RNT-01 E5 사전 조회 뒤 지자체가 운영을 멈추면 거절한다")
     void rejectsPausedTenant() {
@@ -590,6 +620,44 @@ class ApproveRentTest {
         // 실행 사건은 기록하고, 확정을 미룬 결과 사건은 저장하지 않아 다시 오게 한다
         assertThat(fixture.texts("SELECT event_type FROM device_event")).containsExactly("UNLOCK_EXEC");
         assertThat(eventTypes()).containsExactly("EV-RNT-05", "EV-RNT-11");
+    }
+
+    @Test
+    @DisplayName("F-RNT-01 E11 실패로 끝난 요청의 열림인데 중앙 rental이 답하지 않아도 확정하지 않고 거절한다")
+    void defersFailedRequest() {
+        String id = failedRequest();
+        when(slots.reoccupy(any(), any(), anyInt())).thenThrow(noResponse());
+
+        assertRejected(
+                id,
+                scenario.executedResponse(device, id, "OPEN", unlockEvents(id, "OPEN_CONFIRMED")),
+                RentalErrorCode.RNT_ATTEMPT_CLOSED);
+
+        // 실패하면서 보낸 해제가 1, 다시 잡으려던 자리가 2, 응답이 없어 보낸 해제가 3
+        assertThat(scenario.request(id)).containsEntry("status", "FAILED").containsEntry("slot_seq", 3);
+        assertThat(fixture.count("rental")).isZero();
+        assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-RNT-01 E11, D-RNT-211 답을 기다리는 사이 두 번 바뀌면 자리 해제 없이 거절한다")
+    void rejectsWhenChangedTwice() {
+        String id = scenario.approve(device, USER);
+        scenario.releaseByReport(id);
+        when(slots.reoccupy(any(), any(), anyInt())).thenAnswer(call -> {
+            fixture.jdbc()
+                    .sql("UPDATE rent_request SET slot_seq = slot_seq + 1")
+                    .update();
+            return SlotAnswer.TAKEN;
+        });
+
+        assertRejected(
+                id,
+                scenario.executedResponse(device, id, "OPEN", unlockEvents(id, "OPEN_CONFIRMED")),
+                RentalErrorCode.RNT_ATTEMPT_CLOSED);
+
+        assertThat(scenario.request(id)).containsEntry("status", "PENDING_UNLOCK");
+        assertThat(eventTypes()).doesNotContain("EV-RNT-11");
     }
 
     @Test

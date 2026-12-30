@@ -75,6 +75,16 @@ class ReissuePermitTokenTest {
     }
 
     @Test
+    @DisplayName("API-RNT-02 끝난 지 오래돼 허가 토큰을 지운 대여 요청에도 409로 답한다")
+    void rejectsAfterTokensDeleted() {
+        String id = scenario.approve(device, USER);
+        scenario.failByAdmin(id);
+        fixture.jdbc().sql("DELETE FROM permit_token").update();
+
+        assertClosed(id);
+    }
+
+    @Test
     @DisplayName("API-RNT-02 남의 대여 요청이거나 아직 승인하지 않은 시도권이면 없는 요청, 다른 지역의 번호면 403으로 답한다")
     void rejectsNotOwned() {
         String ticketOnly = scenario.issueTicket(USER);
