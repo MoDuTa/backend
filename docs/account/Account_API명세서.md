@@ -348,7 +348,8 @@ Content-Type: application/json
 
 ### 2.4 API-ACC-04 전화번호 회원가입
 
-- POST `/account/signups/phone` · F-ACC-01 시민 전화번호 회원가입(4~6단계, A1~A7) · S1 가입 확정 · R-ACC-03·05·15 · D-ACC-61·62·63·82·83
+- POST `/account/signups/phone` · F-ACC-01 시민 전화번호 회원가입(4~6단계, A1~A7) · S1 가입 확정 · R-ACC-03·05·15 · D-ACC-61·62·63·82·83·92
+- 증표 상태를 확인하기 전에 `birthDate`를 검증한다. 누락·형식 오류·존재하지 않는 날짜·한국 시간 기준 미래 날짜는 400 `ACC_INVALID_REQUEST`로 거절한다(F-ACC-01 E8). 증표 상태는 그대로 두고 계정·프로필 생성과 [API-POL-16](../policy/Policy_API명세서.md#api-pol-16) 호출은 하지 않는다.
 - 증표 상태로 갈린다. 발급됨이면 번호 점유를 확인(10분 넘은 가입 처리 중 계정은 정리하고 EV-ACC-01), 사용 중이면 생년월일을 포함한 처음 입력과 같을 때 기존 가입 요청 번호로 동의 확인을 이어 가고(F-ACC-01 A2), 사용 완료면 완료 뒤 24시간 안에 회원 번호만 다시 준다(F-ACC-01 A3).
 - 이관 원본·사전 검사·가입 대기·미연결 보류는 번호를 점유하지 않는다. 동의 기록을 확인해 가입을 확정할 때 번호를 잠그고 모든 지자체의 유효한 대기 건을 [회원별 대조표](#api-acc-61)로 판정한다. 기간을 수신한 기한 내 일치 건만 같은 거래에서 연결하고 EV-ACC-11·12를 남긴다. 미수신 건은 일반 가입을 막지 않고 [API-ACC-96](#api-acc-96) 수신 뒤 재대조한다. 이름·생년월일 불일치로 보류하는 대기 건은 지역별로 [EV-ACC-14](#ev-acc-14)를 남긴다. 불일치·PASS 보류는 가입 결과에 노출하지 않는다. 아이디 중복은 증표를 무효로 하지 않는다.
 - **종전 계정의 이관 첫 로그인 전환**(D-ACC-83) · `FIRST_LOGIN` 계정의 번호면 [API-ACC-17](#api-acc-17)과 같이 제출한 이름·생년월일을 건별로 대조한다. 개시한 지역의 유효한 일치 건이 하나라도 있으면 가입 증표를 무효(`INVALID`)로 바꾸고 같은 거래에서 새 첫 로그인 확인값을 발급한다. `FIRST_LOGIN` 신청이 이미 있으면 그 신청의 `flowId`를 유지하고 신청이 없을 때만 새로 발급한다. 200 `FIRST_LOGIN_REQUIRED`로 답하며 계정은 새로 만들지 않는다. `PHONE` 제시 목록·선택과 제출한 아이디·비밀번호는 폐기한다. `PHONE` 동의를 저장하지 않는다.
@@ -365,7 +366,7 @@ Content-Type: application/json
 | body | loginId | string | Y | 시민 아이디 | 1.2의 형식. 소문자로 바꿔 저장 |
 | body | password | string | Y | 비밀번호 | 1.2의 형식 |
 | body | name | string | Y | 이름 | 2~30자. 본인 대조값(`PHONE_NAME`)을 만드는 데 씀 |
-| body | birthDate | string | Y | 생년월일 | `YYYY-MM-DD`. 전화번호와 함께 생년월일 대조값을 만듦 |
+| body | birthDate | string | Y | 생년월일 | `YYYY-MM-DD` 형식의 실제 날짜. 요청 검증 시 한국 시간 기준 오늘까지 허용. 전화번호와 함께 생년월일 대조값을 만듦 |
 | body | consent.flowType | string | Y | 절차 유형 | `PHONE` |
 | body | consent.flowId | string | Y | 가입 절차 식별값 | 증표와 함께 받은 값. 앱이 [API-POL-04](../policy/Policy_API명세서.md#api-pol-04)로 목록을 받을 때도 이 값을 씀 |
 | body | consent.presentationId | string | Y | 제시 목록 번호 | API-POL-04가 준 값 |

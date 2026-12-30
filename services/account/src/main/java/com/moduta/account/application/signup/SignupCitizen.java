@@ -8,6 +8,9 @@ import com.moduta.account.infra.client.PolicyClient;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.number.BusinessNumbers;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -72,10 +75,17 @@ public class SignupCitizen {
         }
     }
 
+    static String signupBirthDate(@Nullable String value, Instant now) {
+        String birthDate = AccountInputs.birthDate(value);
+        LocalDate today = now.atZone(ZoneId.of("Asia/Seoul")).toLocalDate();
+        if (LocalDate.parse(birthDate).isAfter(today)) throw ACC_INVALID_REQUEST.failure();
+        return birthDate;
+    }
+
     private Input validate(Command c) {
         String phone = AccountInputs.phone(c.phone()), login = AccountInputs.login(c.loginId());
         AccountInputs.password(c.password());
-        String birthDate = AccountInputs.birthDate(c.birthDate());
+        String birthDate = signupBirthDate(c.birthDate(), clock.instant());
         var consent = c.consent();
         if (c.signupProof() == null
                 || c.signupProof().isBlank()
