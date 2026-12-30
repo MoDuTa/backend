@@ -146,12 +146,15 @@ public class RunTenantFollowups {
     }
 
     private Outcome checkSentAssets() {
-        // 등록 이력이 있으면 F-ITG-14의 실제 결과 조회 전까지 완료할 수 없다.
-        boolean pending = db.sql("""
-                select exists(select from asset_submission where job_id is not null)
-                or exists(select from asset_batch)
-                or exists(select from asset_resume)
-                """).query(Boolean.class).single();
-        return pending ? UNSUPPORTED : DONE;
+        return hasPendingAssets(db) ? WAIT_CONDITION : DONE;
+    }
+
+    private static boolean hasPendingAssets(org.springframework.jdbc.core.simple.JdbcClient db) {
+        return db.sql("""
+select exists(select from asset_row r join asset_batch b using(stage_id,batch_id)
+ where b.sent_at is not null and r.status in ('PENDING','UNKNOWN'))
+or exists(select from asset_resume x join asset_resume_row d using(stage_id,resume_id)
+ where x.requested_at is not null and x.rejected_at is null and d.confirmed_at is null)
+""").query(Boolean.class).single();
     }
 }
