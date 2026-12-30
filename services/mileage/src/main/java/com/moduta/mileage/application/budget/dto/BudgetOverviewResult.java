@@ -14,6 +14,7 @@ public class BudgetOverviewResult {
     private final AnnualSection annual;
     private final List<MonthSection> months;
     private final List<MigrationTotalSection> migrationTotals;
+    private final long migratedUnusedTotal;
 
     @Getter
     @Builder

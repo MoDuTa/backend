@@ -1,0 +1,99 @@
+package com.moduta.billing.application.pass;
+
+import com.moduta.billing.domain.UnprocessableEventException;
+import com.moduta.billing.domain.opscase.OpsCase;
+import com.moduta.billing.domain.opscase.OpsCaseRepository;
+import com.moduta.billing.domain.opscase.OpsCaseTarget;
+import com.moduta.billing.domain.opscase.OpsCaseType;
+import com.moduta.billing.domain.pass.Pass;
+import com.moduta.billing.domain.pass.PassOwner;
+import com.moduta.billing.domain.pass.PassRepository;
+import com.moduta.billing.domain.pass.PassUsage;
+import com.moduta.billing.domain.pass.PassUsageRepository;
+import com.moduta.common.core.number.BusinessNumbers;
+import java.time.OffsetDateTime;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+/**
+ * 대여 하나를 이용권의 사용 기록에 남기고 유효기간을 다시 정한다. 대여 확정(F-BIL-16)과 요금 확정(F-BIL-17)이 함께 쓴다.
+ *
+ * <p>두 이벤트는 순서 없이 오고 여러 번 온다. 확정이나 무효로 한 번 끝난 기록은 늦게 온 확정과 해제가 바꾸지 못한다. 회원 행을 잡은 뒤에 부른다.
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class PassRideRecorder {
+
+    private final PassRepository passes;
+    private final PassUsageRepository usages;
+    private final OpsCaseRepository opsCases;
+    private final BusinessNumbers numbers;
+
+    /** 이용권으로 시작한 대여 */
+    public record Ride(
+            String rentRequestId, String rentalId, String passId, PassOwner owner, OffsetDateTime startedAt) {}
+
+    /** 유효 사용으로 남긴다. 환불 중이거나 환불된 이용권은 되살리지 않는다(D-BIL-18). */
+    public void recordUsed(Ride ride, OffsetDateTime now) {
+        if (openUsage(ride, now).isRideRecorded()) {
+            return;
+        }
+        Pass pass = passes.findById(ride.passId()).orElseThrow();
+        switch (pass.getStatus()) {
+            case ISSUED, VOID -> {
+                usages.useIfNotRecorded(ride.rentRequestId(), ride.rentalId(), ride.startedAt(), now);
+                passes.refreshPeriod(ride.passId());
+            }
+            // 환불이 거절되면 F-BIL-19가 유효 사용으로 되살린다
+            case REFUNDING ->
+                usages.keepRideIfNotRecorded(ride.rentRequestId(), ride.rentalId(), ride.startedAt(), true);
+            case REFUNDED -> {
+                usages.keepRideIfNotRecorded(ride.rentRequestId(), ride.rentalId(), ride.startedAt(), false);
+                openRefundedRideCase(ride, now);
+            }
+        }
+    }
+
+    /** 요금 없이 끝난 대여를 사용에서 뺀다. 남은 유효 대여가 없으면 이용권은 사용 전으로 돌아간다(D-BIL-15). */
+    public void recordInvalid(Ride ride, OffsetDateTime now) {
+        openUsage(ride, now);
+        if (usages.invalidateIfValid(ride.rentRequestId(), ride.rentalId(), ride.startedAt(), now) == 1) {
+            passes.refreshPeriod(ride.passId());
+        }
+    }
+
+    /** 사용 표시가 없는 요청은 해제된 것으로 만들어 두고 이어서 바꾼다. */
+    private PassUsage openUsage(Ride ride, OffsetDateTime now) {
+        usages.insertReleasedIfAbsent(ride.rentRequestId(), ride.passId(), ride.owner(), now);
+        PassUsage usage = usages.findById(ride.rentRequestId()).orElseThrow();
+        if (!usage.getPassId().equals(ride.passId())
+                || (usage.getRentalId() != null && !usage.getRentalId().equals(ride.rentalId()))) {
+            throw new UnprocessableEventException("같은 대여 요청이 다른 이용권이나 대여로 왔습니다: " + ride.rentRequestId());
+        }
+        return usage;
+    }
+
+    private void openRefundedRideCase(Ride ride, OffsetDateTime now) {
+        int inserted = opsCases.insertIfAbsent(new OpsCase(
+                numbers.next(),
+                OpsCaseType.REFUNDED_PASS_RIDE,
+                OpsCaseTarget.PASS_USAGE,
+                ride.rentRequestId(),
+                ride.owner().tenantId(),
+                ride.owner().userId(),
+                Map.of(
+                        "rentalId",
+                        ride.rentalId(),
+                        "passId",
+                        ride.passId(),
+                        "startedAt",
+                        ride.startedAt().toString()),
+                now));
+        if (inserted == 1) {
+            log.warn("환불된 이용권의 대여가 확정됐습니다. 대여 {}, 이용권 {}", ride.rentalId(), ride.passId());
+        }
+    }
+}

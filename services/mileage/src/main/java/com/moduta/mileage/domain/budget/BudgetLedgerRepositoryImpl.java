@@ -259,6 +259,16 @@ class BudgetLedgerRepositoryImpl implements BudgetLedgerRepository {
                 .list();
     }
 
+    @Override
+    public long sumMigratedUnusedBalance() {
+        Long sum = jdbc.sql("""
+                        SELECT COALESCE(SUM(migrated_balance), 0)::bigint
+                        FROM mileage_account
+                        WHERE migrated_balance > 0
+                        """).query(Long.class).single();
+        return sum == null ? 0L : sum;
+    }
+
     private static BudgetSnapshot mapBudgetSnapshot(ResultSet rs, int rowNum) throws SQLException {
         return new BudgetSnapshot(
                 rs.getLong("year_paid_total"),

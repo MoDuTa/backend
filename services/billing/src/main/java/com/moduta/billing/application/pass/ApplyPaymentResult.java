@@ -1,17 +1,16 @@
 package com.moduta.billing.application.pass;
 
+import com.moduta.billing.application.opscase.PaymentCaseRecorder;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.application.pass.dto.PaymentOutcome;
 import com.moduta.billing.application.port.AlertPort;
-import com.moduta.billing.application.port.AlertPort.OpsAlert;
-import com.moduta.billing.application.port.AlertPort.OpsAlertType;
 import com.moduta.billing.application.port.AlertPort.UserAlert;
 import com.moduta.billing.application.port.AlertPort.UserAlertType;
 import com.moduta.billing.domain.copy.TenantSnapshot;
 import com.moduta.billing.domain.copy.TenantSnapshotRepository;
 import com.moduta.billing.domain.member.MemberRepository;
 import com.moduta.billing.domain.notice.ClosureNoticeSentRepository;
-import com.moduta.billing.domain.opscase.OpsCaseRepository;
+import com.moduta.billing.domain.opscase.OpsCaseTarget;
 import com.moduta.billing.domain.opscase.OpsCaseType;
 import com.moduta.billing.domain.pass.Pass;
 import com.moduta.billing.domain.pass.PassRepository;
@@ -27,11 +26,9 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,7 +38,6 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>EV-PAY-01과 결제 생성의 응답이 같은 결과를 함께 알려 줄 수 있다. 주문을 결제 대기에서 바꾼 쪽만 발급하므로 여러 번 불러도 한 장이다.
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ApplyPaymentResult {
@@ -54,7 +50,7 @@ public class ApplyPaymentResult {
     private final PassRepository passes;
     private final TenantSnapshotRepository snapshots;
     private final ClosureNoticeSentRepository closureNotices;
-    private final OpsCaseRepository opsCases;
+    private final PaymentCaseRecorder cases;
     private final AlertPort alerts;
     private final BusinessNumbers numbers;
     private final DatabaseTime databaseTime;
@@ -62,8 +58,8 @@ public class ApplyPaymentResult {
     /** 저장한 주문과 맞지 않는 결과는 반영하지 않고 사람이 확인할 건으로 남긴다. 거절하지 않으므로 받은 이벤트는 처리한 것이 된다. */
     @Transactional
     public void execute(ApplyPaymentResultCommand result) {
-        LogContext.businessId(result.getOrderId());
-        Optional<String> userId = orders.findUserId(result.getOrderId());
+        LogContext.businessId(result.getSourceId());
+        Optional<String> userId = orders.findUserId(result.getSourceId());
         if (userId.isEmpty()) {
             // 주문은 결제를 요청하기 전에 저장하므로 정상이면 오지 않는다
             openCase(OpsCaseType.RESULT_MISMATCH, result, null);
@@ -71,7 +67,7 @@ public class ApplyPaymentResult {
         }
         // 구매, 환불, 탈퇴와 차례를 세운다. 주문을 만들 때 회원 행이 생겼다
         members.findByIdForUpdate(userId.get());
-        PurchaseOrder order = orders.findByIdForUpdate(result.getOrderId()).orElseThrow();
+        PurchaseOrder order = orders.findByIdForUpdate(result.getSourceId()).orElseThrow();
         ApplyPaymentResultCommand.@Nullable Item item = findPaidItem(order, result);
         if (item == null) {
             openCase(OpsCaseType.RESULT_MISMATCH, result, order);
@@ -189,51 +185,14 @@ public class ApplyPaymentResult {
     }
 
     private void openCase(OpsCaseType type, ApplyPaymentResultCommand result, @Nullable PurchaseOrder order) {
-        OffsetDateTime now = now();
-        String caseId = numbers.next();
-        Map<String, Object> detail = new LinkedHashMap<>();
-        detail.put("received", describe(result));
-        detail.put("saved", order == null ? null : describe(order));
-        int inserted = opsCases.insertOrderCaseIfAbsent(
-                caseId,
+        cases.record(
                 type,
-                result.getOrderId(),
-                order == null ? result.getTenantId() : order.getTenantId(),
-                order == null ? result.getUserId() : order.getUserId(),
-                detail,
-                now);
-        if (inserted == 0) {
-            return;
-        }
-        log.error("결제 결과가 저장한 주문과 맞지 않아 반영하지 않았습니다. 종류 {}, 결제 {}", type, result.getPaymentId());
-        alerts.requestOpsAlert(new OpsAlert(
-                OpsAlertType.BIL_PAYMENT_RESULT_MISMATCH,
-                order == null ? result.getTenantId() : order.getTenantId(),
-                caseId,
-                result.getOrderId(),
-                now,
-                Map.of("caseType", type.name(), "targetType", "ORDER")));
-    }
-
-    private static Map<String, Object> describe(ApplyPaymentResultCommand result) {
-        Map<String, Object> received = new LinkedHashMap<>();
-        received.put("paymentId", result.getPaymentId());
-        received.put("status", result.getOutcome().name());
-        received.put("closedAt", result.getClosedAt().toString());
-        received.put("userId", result.getUserId());
-        received.put("tenantId", result.getTenantId());
-        received.put("items", describeItems(result.getItems()));
-        return received;
-    }
-
-    private static List<Map<String, Object>> describeItems(List<ApplyPaymentResultCommand.Item> items) {
-        return items.stream()
-                .map(item -> Map.<String, Object>of(
-                        "paymentItemId", item.paymentItemId(),
-                        "itemType", item.itemType(),
-                        "sourceItemId", item.sourceItemId(),
-                        "amount", item.amount()))
-                .toList();
+                OpsCaseTarget.ORDER,
+                result,
+                order == null
+                        ? null
+                        : new PaymentCaseRecorder.Saved(order.getTenantId(), order.getUserId(), describe(order)),
+                now());
     }
 
     private static Map<String, Object> describe(PurchaseOrder order) {

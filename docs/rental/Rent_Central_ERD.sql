@@ -8,7 +8,7 @@ BEGIN;
 
 -- 모두타   /   Rental · 대여(중앙)   /   central_rental
 -- 기준  Rent_ERD.md · 공통 API·DB 규격 5·7·10장
--- 업무 8개, 공통 0개(없음). 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 9개, 공통 0개(없음). 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 같은 이름의 테이블이 이미 있으면 실패한다.
 -- 지역 rental(r{지자체 번호}_rental)의 테이블은 Rent_ERD.sql에 있다.
 CREATE SCHEMA IF NOT EXISTS central_rental;
@@ -22,7 +22,7 @@ CREATE TABLE user_slot (
     slot_status                         varchar(16) DEFAULT 'EMPTY' NOT NULL,
     tenant_id                           varchar(3),
     rent_request_id                     varchar(40),
-    is_reoccupied                       boolean DEFAULT false NOT NULL,
+    slot_seq                            integer DEFAULT 0 NOT NULL,
     occupied_at                         timestamptz,
     withdrawal_request_id               varchar(40),
     withdrawal_accepted_at              timestamptz,
@@ -35,7 +35,7 @@ COMMENT ON COLUMN user_slot.user_id IS '회원 번호 [F-RNT-27·33]';
 COMMENT ON COLUMN user_slot.slot_status IS '자리 상태 [F-RNT-27·33]';
 COMMENT ON COLUMN user_slot.tenant_id IS '자리를 차지한 지자체 번호 [F-RNT-10·33]';
 COMMENT ON COLUMN user_slot.rent_request_id IS '자리를 차지한 대여 요청 번호(= 대여 번호) [F-RNT-10·33]';
-COMMENT ON COLUMN user_slot.is_reoccupied IS '자리 다시 잡기로 채운 것인지. 재선점 전 해제를 적용하지 않는 기준 [F-RNT-33]';
+COMMENT ON COLUMN user_slot.slot_seq IS '자리를 잡은 자리 차수. 첫 자리 잡기는 0. 이보다 앞 차수의 해제는 자리를 비우지 않음(D-RNT-211) [F-RNT-33]';
 COMMENT ON COLUMN user_slot.occupied_at IS '자리에 들어온 시각 [F-RNT-33]';
 COMMENT ON COLUMN user_slot.withdrawal_request_id IS '자리를 잠근 탈퇴 요청 번호 [F-RNT-27]';
 COMMENT ON COLUMN user_slot.withdrawal_accepted_at IS '그 탈퇴의 접수 시각. 더 이른 접수의 잠금만 덮음 [F-RNT-27]';
@@ -45,7 +45,7 @@ COMMENT ON COLUMN user_slot.updated_at IS '최종 변경 시각';
 -- 3.37  해제한 대여 요청 번호와 해제 이력
 CREATE TABLE slot_release (
     rent_request_id                     varchar(40) NOT NULL,
-    is_reoccupied                       boolean NOT NULL,
+    slot_seq                            integer NOT NULL,
     user_id                             varchar(40) NOT NULL,
     tenant_id                           varchar(3) NOT NULL,
     release_reason                      varchar(20) NOT NULL,
@@ -55,11 +55,11 @@ CREATE TABLE slot_release (
     released_at                         timestamptz NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
-    CONSTRAINT pk_slot_release PRIMARY KEY (rent_request_id, is_reoccupied)
+    CONSTRAINT pk_slot_release PRIMARY KEY (rent_request_id, slot_seq)
 );
 COMMENT ON TABLE slot_release IS '해제한 대여 요청 번호와 해제 이력';
 COMMENT ON COLUMN slot_release.rent_request_id IS '해제한 대여 요청 번호 [F-RNT-33]';
-COMMENT ON COLUMN slot_release.is_reoccupied IS '재선점한 자리의 해제인지 [F-RNT-33]';
+COMMENT ON COLUMN slot_release.slot_seq IS '해제의 자리 차수. 이 차수까지 잡은 자리를 비움(D-RNT-211) [F-RNT-33]';
 COMMENT ON COLUMN slot_release.user_id IS '회원 번호 [F-RNT-33]';
 COMMENT ON COLUMN slot_release.tenant_id IS '지자체 번호 [F-RNT-33]';
 COMMENT ON COLUMN slot_release.release_reason IS '해제 사유 [F-RNT-33]';
@@ -130,6 +130,7 @@ CREATE TABLE ride_history (
     rent_station_name                   text,
     return_station_name                 text,
     end_reason                          varchar(30),
+    is_late_return                      boolean,
     fee_revision                        integer,
     fee_amount                          integer,
     legacy_fee_unit                     varchar(10),
@@ -154,6 +155,7 @@ COMMENT ON COLUMN ride_history.return_station_id IS '반납 대여소 [F-RNT-11�
 COMMENT ON COLUMN ride_history.rent_station_name IS '철거 전 보존 때 받은 대여 대여소 이름. station 원본과 같이 길이 제한 없이 원문 그대로 둠(D-RNT-167). 철거 뒤에는 station에 물을 수 없음 [F-RNT-34]';
 COMMENT ON COLUMN ride_history.return_station_name IS '철거 전 보존 때 받은 반납 대여소 이름. 원문 그대로(D-RNT-167) [F-RNT-34]';
 COMMENT ON COLUMN ride_history.end_reason IS '종료 사유. 최신 차수의 값 [F-RNT-11·34]';
+COMMENT ON COLUMN ride_history.is_late_return IS '철거 전 보존 때 받은 늦은 반납 표시. 보존 전의 행과 이관 대여는 NULL(D-RNT-214) [F-RNT-12·34]';
 COMMENT ON COLUMN ride_history.fee_revision IS '반영한 확정 차수. 요금 미확정이면 NULL [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.fee_amount IS '확정 요금(원). 이관 대여는 기존 서비스의 요금 [F-RNT-11·34]';
 COMMENT ON COLUMN ride_history.legacy_fee_unit IS '이관 대여의 기존 요금 단위. 지역 rental이 KRW만 받아 저장한 값을 그대로 옮김(D-RNT-166). 화면에는 구분 없이 보여 줌(D-RNT-129) [F-RNT-11·34]';
@@ -252,6 +254,28 @@ COMMENT ON COLUMN handover_verification.switched_at IS '이 검증으로 조회�
 COMMENT ON COLUMN handover_verification.created_at IS '생성 시각';
 COMMENT ON COLUMN handover_verification.updated_at IS '최종 변경 시각';
 
+-- 3.44  인수 검증에서 나눠 받은 원본의 번호와 최종 차수
+CREATE TABLE handover_digest (
+    prev_tenant_id                      varchar(3) NOT NULL,
+    end_applied_no                      bigint NOT NULL,
+    verify_round                        integer NOT NULL,
+    base_at                             timestamptz NOT NULL,
+    ride_id                             varchar(40) NOT NULL,
+    fee_revision                        integer NOT NULL,
+    created_at                          timestamptz DEFAULT now() NOT NULL,
+    updated_at                          timestamptz DEFAULT now() NOT NULL,
+    CONSTRAINT pk_handover_digest PRIMARY KEY (prev_tenant_id, end_applied_no, verify_round, base_at, ride_id)
+);
+COMMENT ON TABLE handover_digest IS '인수 검증에서 나눠 받은 원본의 번호와 최종 차수. 대조를 확정하면 지움';
+COMMENT ON COLUMN handover_digest.prev_tenant_id IS '이전 지자체 번호 [F-RNT-34]';
+COMMENT ON COLUMN handover_digest.end_applied_no IS '운영 종료의 적용 번호 [F-RNT-34]';
+COMMENT ON COLUMN handover_digest.verify_round IS '검증 차수 [F-RNT-34]';
+COMMENT ON COLUMN handover_digest.base_at IS '원본을 읽은 기준 시각. 원본을 다시 읽으면 바뀜 [F-RNT-34]';
+COMMENT ON COLUMN handover_digest.ride_id IS '대여 번호 또는 이관 대여의 이력 번호 [F-RNT-34]';
+COMMENT ON COLUMN handover_digest.fee_revision IS '원본의 최종 차수. 이관 대여와 미확정은 0 [F-RNT-34]';
+COMMENT ON COLUMN handover_digest.created_at IS '생성 시각. 남은 행을 지우는 기준';
+COMMENT ON COLUMN handover_digest.updated_at IS '최종 변경 시각';
+
 -- 02  유일 제약과 검사 제약
 
 -- user_slot
@@ -263,8 +287,8 @@ ALTER TABLE user_slot
     );  -- 허용된 상태만 저장
 ALTER TABLE user_slot
     ADD CONSTRAINT ck_slot_occupied CHECK (
-        (slot_status = 'OCCUPIED') = (rent_request_id IS NOT NULL) AND num_nonnulls(tenant_id, rent_request_id, occupied_at) IN (0, 3) AND (slot_status = 'OCCUPIED' OR NOT is_reoccupied)
-    );  -- 대여 요청·대여가 차지했을 때만 지자체와 번호가 있음
+        (slot_status = 'OCCUPIED') = (rent_request_id IS NOT NULL) AND num_nonnulls(tenant_id, rent_request_id, occupied_at) IN (0, 3) AND slot_seq >= 0 AND (slot_status = 'OCCUPIED' OR slot_seq = 0)
+    );  -- 대여 요청·대여가 차지했을 때만 지자체, 번호, 차수가 있음
 ALTER TABLE user_slot
     ADD CONSTRAINT ck_slot_withdraw CHECK (
         (slot_status = 'WITHDRAW_LOCKED') = (withdrawal_request_id IS NOT NULL) AND (withdrawal_request_id IS NULL) = (withdrawal_accepted_at IS NULL)
@@ -283,6 +307,10 @@ ALTER TABLE slot_release
     ADD CONSTRAINT ck_release_fee CHECK (
         (fee_revision IS NULL) = (fee_amount IS NULL) AND (fee_revision IS NULL OR (fee_revision >= 1 AND fee_amount >= 0 AND release_reason = 'RENTAL_ENDED'))
     );  -- 요금과 차수는 함께 있고 대여 종료에만
+ALTER TABLE slot_release
+    ADD CONSTRAINT ck_release_seq CHECK (
+        slot_seq >= 0
+    );  -- 차수의 범위
 ALTER TABLE slot_release
     ADD CONSTRAINT ck_release_tenant CHECK (
         tenant_id ~ '^[0-9]{3}$'
@@ -354,6 +382,20 @@ ALTER TABLE handover_verification
         prev_tenant_id ~ '^[0-9]{3}$'
     );  -- 지자체 번호 형식
 
+-- handover_digest
+ALTER TABLE handover_digest
+    ADD CONSTRAINT ck_digest_values CHECK (
+        verify_round >= 1 AND fee_revision >= 0
+    );  -- 값의 범위
+ALTER TABLE handover_digest
+    ADD CONSTRAINT ck_digest_ride CHECK (
+        left(ride_id, 3) = prev_tenant_id
+    );  -- 번호 앞자리와 지자체 번호가 같음
+ALTER TABLE handover_digest
+    ADD CONSTRAINT ck_digest_tenant CHECK (
+        prev_tenant_id ~ '^[0-9]{3}$'
+    );  -- 지자체 번호 형식
+
 -- 03  외래 키(같은 스키마 안에서만)
 
 ALTER TABLE ride_fee_history
@@ -410,6 +452,8 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON ride_fee_history
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON ride_report_history
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON handover_verification
+    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER trg_updated_at BEFORE UPDATE ON handover_digest
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 
 COMMIT;

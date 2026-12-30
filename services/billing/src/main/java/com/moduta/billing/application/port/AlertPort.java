@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.util.Map;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 
 /** 알림과 운영 경보의 요청. 업무 변경과 같은 트랜잭션에서 부른다. */
 public interface AlertPort {
@@ -32,7 +33,9 @@ public interface AlertPort {
 
     /** 운영 경보의 종류(API 명세서 4.3) */
     enum OpsAlertType {
-        BIL_PAYMENT_RESULT_MISMATCH
+        BIL_PAYMENT_RESULT_MISMATCH,
+        BIL_CHARGE_CONFLICT,
+        BIL_USAGE_MARK_STALE
     }
 
     /**
@@ -54,11 +57,12 @@ public interface AlertPort {
     /**
      * 운영 경보 하나.
      *
+     * @param tenantId 여러 지자체의 일을 하나로 묶었으면 null
      * @param params 문구에 필요한 값. 회원 번호와 금액은 넣지 않는다
      */
     record OpsAlert(
             OpsAlertType type,
-            String tenantId,
+            @Nullable String tenantId,
             String causeId,
             String businessId,
             OffsetDateTime occurredAt,

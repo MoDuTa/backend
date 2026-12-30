@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 import com.moduta.billing.BillingTest;
@@ -158,10 +159,16 @@ class PurchasePassConcurrencyTest {
             jdbc.sql("DELETE FROM pass").update();
             jdbc.sql("DELETE FROM purchase_order").update();
             fixture.addPendingOrder("O1", "U1", "001", null, false);
-            when(payments.createForPass(any(), any(), any(), anyInt())).thenAnswer(call -> {
-                applyPaymentResult.execute(ApplyPaymentResultTest.succeeded("O1"));
-                return late;
-            });
+            // when은 앞에서 정한 답을 한 번 실행해, 결제를 요청하기도 전에 주문을 완료한다
+            doAnswer(call -> {
+                        assertThat(fixture.row("SELECT * FROM purchase_order"))
+                                .as("늦은 답 %s를 받기 전", late)
+                                .containsEntry("status", "PENDING");
+                        applyPaymentResult.execute(ApplyPaymentResultTest.succeeded("O1"));
+                        return late;
+                    })
+                    .when(payments)
+                    .createForPass(any(), any(), any(), anyInt());
 
             requestOrderPayment.execute("O1");
 

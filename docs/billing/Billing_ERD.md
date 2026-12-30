@@ -9,14 +9,14 @@
 
 ## 1. 전체 그림
 
-테이블 24개를 여섯 묶음으로 봅니다.
+테이블 25개를 여섯 묶음으로 봅니다.
 
 | 묶음 | 테이블 | 다루는 기능 |
 |---|---|---|
 | 회원 | `member`, `withdrawal_lock` | 대여 제한, 탈퇴 잠금(F-BIL-13·20) |
 | 구매와 이용권 | `purchase_order`, `pass`, `pass_usage`, `pass_refund` | 구매·발급(F-BIL-01·02·18), 사용(F-BIL-10·11·15·16), 환불(F-BIL-04·19) |
 | 승계 | `succession_request`, `succession_alias` | 이용권 승계(F-BIL-23) |
-| 요금과 미납 | `rental_charge`, `charge_revision`, `arrears`, `arrears_payment`, `arrears_payment_item`, `charge_correction`, `diff_refund` | 요금 확정(F-BIL-17), 납부(F-BIL-06·18), 정정과 차액 환불(F-BIL-12·19·21) |
+| 요금과 미납 | `rental_charge`, `charge_revision`, `arrears`, `arrears_payment`, `arrears_payment_item`, `arrears_payment_key`, `charge_correction`, `diff_refund` | 요금 확정(F-BIL-17), 납부(F-BIL-06·18), 정정과 차액 환불(F-BIL-12·19·21) |
 | 운영 확인 | `ops_case`, `ops_case_history`, `billing_operator` | 수동 확인과 배정(F-BIL-21), 이상 건 |
 | 사본과 알림 | `tenant_snapshot`, `closure_notice_job`, `closure_notice_sent`, `policy_copy`, `pass_product`, `policy_sync` | 지자체 상태(F-BIL-22), 상품 사본(F-BIL-14) |
 
@@ -32,6 +32,7 @@ erDiagram
     arrears_payment ||--o{ arrears : "진행 중 표시는 실제 결제"
     arrears_payment ||--o{ arrears_payment_item : "요청 없는 항목이 생기지 "
     arrears ||--o{ arrears_payment_item : "없는 미납을 결제하지 않음"
+    arrears_payment ||--o{ arrears_payment_key : "요청 없이 고유값만 남지 않음"
     charge_revision ||--o{ charge_correction : "받은 차수의 정정만 기록"
     arrears ||--o{ charge_correction : "대상 미납이 있어야 함"
     charge_correction ||--o{ diff_refund : "정정 없는 차액 환불이 생"
@@ -95,6 +96,11 @@ erDiagram
     arrears_payment_item {
         varchar request_id PK, FK
         varchar arrears_id PK, FK
+    }
+    arrears_payment_key {
+        varchar user_id PK
+        varchar request_key PK
+        varchar request_id FK
     }
     charge_correction {
         varchar rental_id PK, FK
@@ -166,6 +172,7 @@ erDiagram
 | `arrears` | 대여 하나의 초과·도난 요금 채권 | 미납 | `central_billing` | 0원보다 큰 요금이 확정된 대여 수 |
 | `arrears_payment` | 한 지자체의 미납을 묶어 납부하는 시도 한 번 | 미납 결제 요청 | `central_billing` | 미납 납부 시도 수. 납부 없이 끝난 시도도 남음 |
 | `arrears_payment_item` | 미납 결제 요청에 담은 미납 한 건과 금액 | 미납 결제 요청 | `central_billing` | 미납 결제 요청 수 × 평균 대상 수 |
+| `arrears_payment_key` | 진행 중인 미납 결제 요청을 안내받은 다른 요청의 고유값 | 미납 결제 요청 | `central_billing` | 드묾. 결제를 확인 중인 미납을 다른 요청으로 다시 낸 횟수 |
 | `charge_correction` | 반영한 도난 요금 정정 한 건과 차액 환불의 진행 | 도난 요금 정정·차액 환불 | `central_billing` | 도난 요금이나 관리자 반납 보정 요금이 감액된 횟수. 드묾 |
 | `diff_refund` | 차액 환불을 payment에 요청한 시도 한 번 | 도난 요금 정정·차액 환불 | `central_billing` | 차액이 생긴 정정 수 + 실패 뒤 다시 시도한 횟수 |
 | `ops_case` | 사람이 확인해야 하는 건 하나. 수동 확인의 배정도 여기에 | 수동 확인 배정 | `central_billing` | 드묾. 이상 건과 수동 확인 건 |
@@ -374,7 +381,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_pass_user` | `(user_id, tenant_id, status)` | 회원의 이용권 목록, 그 지자체의 유효 이용권 확인 | F-BIL-03·10·11 |
 | INDEX | `ix_pass_holder` | `(tenant_id, user_id) WHERE status IN ('ISSUED','REFUNDING')` | 운영 중지·종료 알림의 보유자를 회원 번호 순서로 찾기 | D-BIL-13·27 |
 
-**지자체당 한 장(D-BIL-01).** '만료 전'은 시각에 따라 달라져 유일 제약으로 걸 수 없습니다. 발급과 구매 주문 생성은 `member` 행을 잡은 뒤 `ix_pass_user`로 그 지자체의 만료 전 발급·환불 중 이용권과 `uq_order_pending`의 결제 대기 주문을 확인하고 넣습니다. 결제 대기 주문끼리는 `uq_order_pending`이 한 번 더 막습니다.
+**지자체당 한 장(D-BIL-01).** '만료 전'은 시각에 따라 달라져 유일 제약으로 걸 수 없습니다. 발급과 구매 주문 생성은 `member` 행을 잡은 뒤 `ix_pass_user`로 그 지자체의 만료 전 발급·환불 중 이용권과 `uq_order_pending`의 결제 대기 주문을 확인하고 넣습니다. 결제 대기 주문끼리는 `uq_order_pending`이 한 번 더 막습니다. 유효기간을 다시 계산해 만료된 이용권이 다시 유효해지면 그사이 산 이용권이 있어도 되돌리므로, 이때만 만료 전 이용권이 여러 장일 수 있습니다. 먼저 쓸 것은 D-BIL-59의 순서로 고릅니다.
 
 **유효기간을 다시 계산하는 방법.** 사용 기록이 확정·무효로 바뀔 때마다 같은 트랜잭션에서 그 이용권의 사용 확정 건을 세어 `valid_use_count`에 넣고, 가장 이른 대여 시작 시각으로 `started_at`과 `expires_at`을 다시 넣습니다. 0건이면 둘 다 NULL로 돌려 사용 전이 됩니다. `is_expiry_fixed`가 참이면 두 시각을 건드리지 않습니다(D-BIL-15·30).
 
@@ -709,7 +716,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
 | PK | `pk_arrears_payment` | `request_id` | 시도 식별. payment의 `uq_payment_source`와 짝 | R-BIL-06 |
-| UNIQUE | `uq_apay_request` | `(user_id, request_key)` | 같은 납부 요청은 시도 하나(F-BIL-06 A1) | NF-BIL-01 |
+| UNIQUE | `uq_apay_request` | `(user_id, request_key)` | 같은 납부 요청은 시도 하나(F-BIL-06 A1). 이 시도를 안내받은 다른 고유값은 `arrears_payment_key`(3.25) | NF-BIL-01 |
 | UNIQUE | `uq_apay_payment` | `(payment_id) WHERE payment_id IS NOT NULL` | 결제 번호 하나에 시도 하나 | R-BIL-06 |
 | CHECK | `ck_apay_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_apay_status` | `total_amount > 0 AND status IN ('CHECKING','APPLIED','ENDED')` | 허용된 상태만 저장 | 0.3 |
@@ -1117,6 +1124,24 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 
 `synced_at`을 이벤트로도 바꾸면 변경이 잦은 지자체가 대조를 계속 미뤄, 첫 이벤트를 놓쳐 행이 없는 지자체를 찾지 못합니다.
 
+### 3.25 arrears_payment_key
+
+| 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
+|---|---|---|---|---|---|
+| `user_id` | varchar(40) | N | 없음 | 회원 번호 | F-BIL-06 |
+| `request_key` | varchar(80) | N | 없음 | 진행 중인 시도를 안내받은 요청의 고유값 | F-BIL-06 |
+| `request_id` | varchar(40) | N | 없음 | 안내한 미납 결제 요청 번호 | F-BIL-06 |
+| `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
+| `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
+
+| 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
+|---|---|---|---|---|
+| PK | `pk_arrears_payment_key` | `user_id, request_key` | 고유값 하나는 시도 하나에만 연결(F-BIL-06 A1) | NF-BIL-01 |
+| FK | `fk_arrears_payment_key_arrears_payment` | `request_id → arrears_payment(request_id)` | 요청 없이 고유값만 남지 않음 | F-BIL-06 |
+| INDEX | `ix_apkey_request` | `(request_id)` | 요청에 연결된 고유값 찾기. 보존 기간이 끝난 요청과 함께 지울 때 | 6장 |
+
+시도를 만든 요청의 고유값은 `arrears_payment.request_key`에 있고 여기에는 넣지 않습니다. 두 테이블에 같은 고유값이 함께 들어가지 않게 `member` 행을 잡은 뒤 둘 다 확인하고 넣습니다. 입력은 따로 저장하지 않고 연결된 시도의 지자체와 대상 미납으로 비교합니다. 대상 전체가 일치한 요청만 연결하기 때문입니다.
+
 ## 4. 다른 서비스의 사본
 
 | 사본 테이블 | 원본 서비스·ID | 수신 이벤트·초기 조회 | 버전 컬럼과 비교 범위 | 누락 대조 기능 |
@@ -1149,14 +1174,14 @@ billing이 다른 서비스에 주는 번호는 받는 쪽 ERD가 같은 길이�
 |---|---|---|
 | `outbox_event` | 사용 | EV-BIL-01·03과 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. EV-BIL-01과 EV-BIL-03을 따로 발행하려고 `ix_outbox_pending_type (event_type, next_attempt_at) WHERE status = 'PENDING'`을 billing 스키마에 하나 더 둠(D-BIL-27, NF-BIL-05). 공통 정의의 컬럼은 그대로 |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호와 차수·버전·상태로 중복과 순서를 가림. EV-RNT-02는 `pk_charge_revision`, EV-RNT-01·08은 `pk_pass_usage`와 이전 상태 조건, EV-PAY-01은 주문·미납 결제 요청의 `status` 조건, EV-PAY-02·03은 환불 시도의 `status` 조건, EV-ACC-03·04는 `pk_withdrawal_lock`과 `status` 조건, EV-TNT-02·03과 EV-POL-01·03과 담당 계정 상태는 번호 비교 |
-| `idempotency_key` | 사용하지 않음 | 시민의 요청 고유값은 업무 테이블에 저장(`uq_order_request`, `uq_apay_request`, `uq_prefund_request`). 24시간 뒤에도 같은 키가 새 거래를 만들지 않음. 내부 호출은 업무 번호로 막음: 사용 표시는 `pk_pass_usage`, 탈퇴 잠금은 `pk_withdrawal_lock`, 승계는 `pk_succession_request`와 `uq_succ_origin`. 배정과 재시작은 `assign_seq` 조건과 `uq_drefund_open` |
+| `idempotency_key` | 사용하지 않음 | 시민의 요청 고유값은 업무 테이블에 저장(`uq_order_request`, `uq_apay_request`와 `pk_arrears_payment_key`, `uq_prefund_request`). 24시간 뒤에도 같은 키가 새 거래를 만들지 않음. 내부 호출은 업무 번호로 막음: 사용 표시는 `pk_pass_usage`, 탈퇴 잠금은 `pk_withdrawal_lock`, 승계는 `pk_succession_request`와 `uq_succ_origin`. 배정과 재시작은 `assign_seq` 조건과 `uq_drefund_open` |
 
 ## 6. 보존과 삭제
 
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
 | `purchase_order`, `pass`, `pass_usage`, `pass_refund` | 이용권의 효력이 끝난 시각(만료·환불·소멸)부터 5년(안). 취소된 주문은 취소 시각부터 | 탈퇴 확정 때 지우지 않고 이용권만 소멸로 바꿈. 회원 번호는 그대로 둠(개인 식별 정보는 account에만 있음). 중앙 스키마라 지자체 철거와 무관하고, 운영 종료 뒤에도 환불과 이력 조회를 계속 제공 | 0.1, F-BIL-20 2단계, 부록 B.5 |
-| `rental_charge`, `charge_revision`, `arrears`, `arrears_payment`, `arrears_payment_item`, `charge_correction`, `diff_refund` | 미납이 납부·취소된 시각부터 5년(안). 미납 상태인 채권은 기간과 관계없이 둠 | 위와 같음. 미납이 남은 회원은 탈퇴 잠금에서 거절되므로 탈퇴로 채권이 없어지지 않음. 탈퇴 잠금 뒤에 처음 등록한 미납도 탈퇴 확정 뒤에 그대로 둠(D-BIL-60) | F-BIL-13 E1, 부록 B.5 |
+| `rental_charge`, `charge_revision`, `arrears`, `arrears_payment`, `arrears_payment_item`, `arrears_payment_key`, `charge_correction`, `diff_refund` | 미납이 납부·취소된 시각부터 5년(안). 미납 상태인 채권은 기간과 관계없이 둠 | 위와 같음. 미납이 남은 회원은 탈퇴 잠금에서 거절되므로 탈퇴로 채권이 없어지지 않음. 탈퇴 잠금 뒤에 처음 등록한 미납도 탈퇴 확정 뒤에 그대로 둠(D-BIL-60) | F-BIL-13 E1, 부록 B.5 |
 | `succession_request`, `succession_alias` | 받은 시각부터 5년(안) | integration과 tenant가 철거 전 저장 결과 조회로 대조하므로(D-BIL-56) 그 지역의 철거 확인이 끝나기 전에는 지우지 않음. 발급한 이용권이 남아 있으면 그 이용권의 보존이 끝날 때까지 둠 | D-BIL-43·48 |
 | `member`, `withdrawal_lock` | 그 회원의 다른 청구 기록이 모두 지워질 때까지 | 탈퇴 확정 뒤에도 승계 거절 판정에 `withdrawal_lock`의 확정 기록을 씀 | D-BIL-35 |
 | `ops_case`, `ops_case_history` | 닫은 시각부터 5년(안) | 대상 기록과 함께 삭제 | D-BIL-36 |

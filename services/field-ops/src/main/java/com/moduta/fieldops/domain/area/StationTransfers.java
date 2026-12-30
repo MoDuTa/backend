@@ -54,6 +54,7 @@ public class StationTransfers {
                 update visit v set status='CANCELED',closed_at=now(),close_reason='REGION_CHANGED'
                 where v.station_id in (:ids) and v.status='PLANNED'
                 and not exists (select 1 from scan q where q.visit_id=v.visit_id and q.status='PROCESSING')
+                and not exists (select 1 from not_found_report nf where nf.visit_id=v.visit_id and nf.status='PROCESSING')
                 returning v.visit_id
                 """).param("ids", moving).query(String.class).list();
         if (canceled.isEmpty()) return 0;
