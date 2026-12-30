@@ -741,7 +741,7 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 | decommission_check_history | Rental·Report·FieldOps 종료 반영과 인프라 증빙 | F-TNT-12, 실제 종료 확정 번호 | 검증 대상·시도 번호·마감일 | 최신 시도 대기·무응답 시 철거 차단, 인계·재조회 및 경로 확인(방식 제안) |
 | operation_history | Station EV-STN-03 | F-TNT-15 E3 | 지자체·정정 번호·작업 종류 | 최초 EV-TNT-03, 정정 후 재발 EV-COM-01 한 번. 이전 번호·중복 무시 |
 | decommission_check_history | 지역 integration·중앙 account → tenant | F-TNT-12, API-ACC-77과 지역 증빙 조회(제안) | ACCOUNT_PROOF는 종료 적용 번호·기관·이관별 최신 check_id와 evidence_ref 사용 | 양쪽 전체 범위를 먼저 대조한다. `account_proof_matches`로 건수·번호 집합·인수 참조·시각·고정 결과를 확인한다. NONE도 인수 가능하다. 인수 0건도 `guidance_matches`로 두 명단 요약을 검증한다. 계정 요청 번호·회원 원문은 저장하지 않는다 |
-| decommission_check_history | tenant → billing·mileage·지역 rental | [F-TNT-12 이관 결과 검증](Tenant_API명세서.md#tnt-migration-readback) | READBACK의 target_key는 이관 검증 전용 접두어와 실제 종료 적용 번호·기관·이관·서비스·업무의 조합. 마일리지 이관과 정정 분리 | 계정 전용 열은 NULL이다. 같은 대상의 가장 큰 check_id가 PASS이고 evidence_ref의 목록 버전·건수와 요청별 결과가 검증돼야 한다. 0건도 증빙 필수. 검증 통과와 이관 성공을 구분한다. 지역 rental은 철거 전만 조회한다 |
+| decommission_check_history | tenant → billing·mileage·지역 rental·payment | [F-TNT-12 이관 결과 검증](Tenant_API명세서.md#tnt-migration-readback) | READBACK의 target_key는 이관 검증 전용 접두어와 실제 종료 적용 번호·기관·이관·서비스·업무의 조합. 마일리지 이관과 정정 분리 | 계정 전용 열은 NULL이다. 같은 대상의 가장 큰 check_id가 PASS이고 evidence_ref의 목록 버전·건수와 요청별 결과가 검증돼야 한다. 0건도 증빙 필수. 검증 통과와 이관 성공을 구분한다. 지역 rental은 철거 전만 조회한다 |
 
 ## 5. 공통 테이블
 
