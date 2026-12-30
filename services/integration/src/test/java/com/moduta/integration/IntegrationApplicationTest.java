@@ -1466,4 +1466,50 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         assertThat(count("asset_row where status='PENDING'")).isOne();
         org.mockito.Mockito.verify(station).results("job", "BEACON", null);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"1,0,false", "1,1,false", "0,0,true"})
+    void contradictorySuccess(int pageSeq, int rowSeq, boolean changed) {
+        String id = prepareBeacon();
+        jdbc.sql("update tenant_state set status='ENDED'").update();
+        jdbc.sql("update asset_submission set job_id='job',status='APPLYING'").update();
+        jdbc.sql("update asset_stage set kind='STATION',row_count=2,last_seq=1").update();
+        jdbc.sql(
+                        "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select 'sent',stage_id,1,2,repeat('a',64),now() from asset_stage")
+                .update();
+        jdbc.sql(
+                        "update asset_row set status='SUCCESS',batch_id='sent',assigned_id='001-000001',result_seq=1,checked_at=now()")
+                .update();
+        jdbc.sql(
+                        "insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status,batch_id) select 'p',stage_id,3,'s2','{}','PENDING','sent' from asset_stage")
+                .update();
+        var page = json.createObjectNode();
+        page.putObject("page").putNull("nextCursor");
+        var data = page.putObject("data")
+                .put("jobId", "job")
+                .put("stage", "STATION")
+                .put("status", "BLOCKED")
+                .put("writesBlocked", true)
+                .put("inFlightWrites", 0)
+                .put("completedCount", 2)
+                .put("lastResumeSeq", pageSeq);
+        var rows = data.putArray("rows");
+        var row = rows.addObject().put("rowNo", 2).put("sourceKey", "001-B1").put("resumeSeq", rowSeq);
+        if (changed) row.put("status", "SUCCEEDED").put("stationId", "001-000009");
+        else row.put("status", "NOT_REGISTERED").put("notRegistered", true);
+        rows.addObject()
+                .put("rowNo", 3)
+                .put("sourceKey", "s2")
+                .put("resumeSeq", pageSeq)
+                .put("status", "NOT_REGISTERED")
+                .put("notRegistered", true);
+        org.mockito.Mockito.when(station.results("job", "STATION", null)).thenReturn(page);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("exception_case where error_class='ITG_ASSET_RESULT_CONFLICT' and line_no=2"))
+                .isOne();
+        assertThat(count("asset_row where status='SUCCESS' and assigned_id='001-000001'"))
+                .isOne();
+        assertThat(count("asset_row where status='PENDING'")).isOne();
+        assertThat(state(id)).isEqualTo("HELD");
+    }
 }

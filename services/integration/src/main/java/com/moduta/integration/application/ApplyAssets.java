@@ -149,11 +149,11 @@ public class ApplyAssets {
         if (ended()) {
             var seq = data.path("lastResumeSeq");
             if (seq.isIntegralNumber() && (!seq.canConvertToLong() || seq.asLong() > w.seq))
-                throw new EvidenceConflict();
+                throw sequenceConflict(w, seq);
             for (var result : data.path("rows")) {
                 var rowSeq = result.path("resumeSeq");
                 if (rowSeq.isIntegralNumber() && (!rowSeq.canConvertToLong() || rowSeq.asLong() > w.seq))
-                    throw new EvidenceConflict();
+                    throw sequenceConflict(w, rowSeq);
             }
         }
         return page;
@@ -165,20 +165,48 @@ public class ApplyAssets {
                 .single();
     }
 
-    private static final class EvidenceConflict extends IllegalStateException {
-        private static final long serialVersionUID = 1L;
+    private static EvidenceConflict sequenceConflict(Work w, JsonNode seq) {
+        org.slf4j.LoggerFactory.getLogger(ApplyAssets.class)
+                .warn("자산 결과 순번 초과 stage={} sent={} received={}", w.stage, w.seq, seq);
+        return new EvidenceConflict();
     }
 
-    private void reviewConflict(Work w) {
+    private static void checkSuccess(Work w, Input row, JsonNode result) {
+        if (!row.status.equals("SUCCESS")) return;
+        String field = switch (w.kind) {
+            case "BIKE" -> "bikeNo";
+            case "STATION" -> "stationId";
+            default -> "";
+        };
+        if (result.path("notRegistered").asBoolean(false)
+                || !"SUCCEEDED".equals(result.path("status").asString(""))
+                || (!field.isEmpty() && !row.issued.equals(result.path(field).asString(""))))
+            throw new EvidenceConflict(row.line);
+    }
+
+    private static final class EvidenceConflict extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+        final int line;
+
+        EvidenceConflict() {
+            this(0);
+        }
+
+        EvidenceConflict(int line) {
+            this.line = line;
+        }
+    }
+
+    private void reviewConflict(Work w, int line) {
         tx.executeWithoutResult(t -> {
             lock(w);
             require(ended());
             db.sql("""
-insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,is_correction,opened_at)
-values(?,'SUBMISSION',?,'F-ITG-14',?,'ITG_ASSET_RESULT_CONFLICT',?,'NEEDED','SERVICE_RECORD',false,clock_timestamp())
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,line_no,action_status,required_evidence,is_correction,opened_at)
+values(?,'SUBMISSION',?,'F-ITG-14',?,'ITG_ASSET_RESULT_CONFLICT',?,nullif(?,0),'NEEDED','SERVICE_RECORD',false,clock_timestamp())
 on conflict do nothing
 """)
-                    .params(numbers.nextUuid().toString(), w.id, w.stage, w.kind)
+                    .params(numbers.nextUuid().toString(), w.id, w.stage, w.kind, line)
                     .update();
             db.sql("update asset_submission set status='HELD',next_attempt_at=null where submission_id=?")
                     .param(w.id)
@@ -218,7 +246,7 @@ or exists(select from asset_resume x join asset_resume_row d using(stage_id,resu
             }
             processResult(w);
         } catch (EvidenceConflict conflict) {
-            reviewConflict(w);
+            reviewConflict(w, conflict.line);
             throw conflict;
         } finally {
             db.sql(
@@ -336,6 +364,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
         if (blocked)
             require(data.path("writesBlocked").asBoolean(false)
                     && data.path("inFlightWrites").asInt(-1) == 0);
+        boolean closing = ended();
         var results = new ArrayList<JsonNode>();
         Set<String> seen = new HashSet<>();
         while (true) {
@@ -350,6 +379,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                 require(result.path("rowNo").asInt(-1) == original.line
                         && original.key.equals(result.path("sourceKey").asString("")));
                 long value = result.path("resumeSeq").asLong(-1);
+                if (closing) checkSuccess(w, original, result);
                 require(value >= original.seq && value <= seq);
                 results.add(result);
             }
@@ -396,7 +426,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                         && status.equals("NOT_REGISTERED")
                         && result.path("notRegistered").asBoolean(false)));
         if (row.status.equals("SUCCESS")) {
-            if (ended() && (!success || !assigned.equals(row.issued))) throw new EvidenceConflict();
+            if (ended() && (!success || !assigned.equals(row.issued))) throw new EvidenceConflict(row.line);
             require(success && assigned.equals(row.issued) && seq == row.seq);
             return;
         }
@@ -524,9 +554,10 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                 var row = rows.get(index++);
                 require(result.path("rowNo").asInt(-1) == row.line
                         && row.key.equals(result.path("sourceKey").asString("")));
+                checkSuccess(w, row, result);
                 if (result.path("notRegistered").isBoolean()
                         && result.path("notRegistered").asBoolean()) {
-                    if (row.status.equals("SUCCESS")) throw new EvidenceConflict();
+
                     require(!row.status.equals("SUCCESS")
                             && Set.of("FAILED", "REJECTED", "NOT_REGISTERED")
                                     .contains(result.path("status").asString("")));
