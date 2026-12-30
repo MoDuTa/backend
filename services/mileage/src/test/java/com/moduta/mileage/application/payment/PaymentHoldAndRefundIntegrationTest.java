@@ -924,4 +924,87 @@ class PaymentHoldAndRefundIntegrationTest {
                         .single())
                 .isEqualTo(1);
     }
+
+    @Test
+    @DisplayName(
+            "F-MIL-11 E1 · D-MIL-48 대조 시작 시 1시간 미만(59분 59초)이었다가 처리 도중 1시간을 넘겨 DONE·MISMATCH 전환돼도 EV-COM-01을 1회 발행한다")
+    void publishesDelayOpsAlertWhenOneHourBoundaryCrossedDuringReconcile() {
+        Instant now = databaseTime.now();
+        LocalDate targetDate = now.atOffset(KST).toLocalDate().minusDays(1);
+        String doneCauseId = "REFUND_RECONCILE_DELAYED:001:" + targetDate;
+        String mismatchCauseId = "REFUND_RECONCILE_DELAYED:002:" + targetDate;
+
+        // 1) 001: 59분 59초에 재시도 시작 -> payment 응답 시점에 60분 1초 경과 -> DONE 전환 직전 지연 경보 1회 발행
+        jdbc.sql("""
+                        INSERT INTO refund_reconcile (tenant_id, target_date, status, filled_count, created_at, retry_at)
+                        VALUES ('001', :d, 'PENDING', 0, :createdAt, :retryAt)
+                        """)
+                .param("d", java.sql.Date.valueOf(targetDate))
+                .param("createdAt", Timestamp.from(now.minusSeconds(59 * 60L + 59)))
+                .param("retryAt", Timestamp.from(now.minusSeconds(1)))
+                .update();
+        when(paymentPort.fetchDailyRefundSummary("001", targetDate)).thenAnswer(invocation -> {
+            // 대조 도중 1시간 경계를 넘긴 상황(60분 1초 경과)을 재현한다
+            jdbc.sql("UPDATE refund_reconcile SET created_at = :crossed WHERE tenant_id = '001' AND target_date = :d")
+                    .param("crossed", Timestamp.from(databaseTime.now().minusSeconds(60 * 60L + 1)))
+                    .param("d", java.sql.Date.valueOf(targetDate))
+                    .update();
+            return Optional.of(new DailyRefundSummary("001", targetDate, 0, 0L));
+        });
+
+        // 2) 002: 59분 59초에 재시도 시작 -> 목록 조회 시점에 60분 1초 경과 -> MISMATCH 전환 직전 지연 경보 1회 + 불일치 경보 1회 발행
+        jdbc.sql("""
+                        INSERT INTO refund_reconcile (tenant_id, target_date, status, filled_count, created_at, retry_at)
+                        VALUES ('002', :d, 'PENDING', 0, :createdAt, :retryAt)
+                        """)
+                .param("d", java.sql.Date.valueOf(targetDate))
+                .param("createdAt", Timestamp.from(now.minusSeconds(59 * 60L + 59)))
+                .param("retryAt", Timestamp.from(now.minusSeconds(1)))
+                .update();
+        when(paymentPort.fetchDailyRefundSummary("002", targetDate))
+                .thenReturn(Optional.of(new DailyRefundSummary("002", targetDate, 1, 500L)));
+        when(paymentPort.fetchDailyRefunds("002", targetDate, null, 1000)).thenAnswer(invocation -> {
+            jdbc.sql("UPDATE refund_reconcile SET created_at = :crossed WHERE tenant_id = '002' AND target_date = :d")
+                    .param("crossed", Timestamp.from(databaseTime.now().minusSeconds(60 * 60L + 1)))
+                    .param("d", java.sql.Date.valueOf(targetDate))
+                    .update();
+            return Optional.of(new DailyRefundPage(List.of(), null, 1000));
+        });
+
+        assertThat(reconcileDailyRefunds.retryPending()).isEqualTo(1);
+
+        assertThat(jdbc.sql("SELECT status FROM refund_reconcile WHERE tenant_id = '001' AND target_date = :d")
+                        .param("d", java.sql.Date.valueOf(targetDate))
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+        assertThat(jdbc.sql(
+                                "SELECT delay_alerted_at FROM refund_reconcile WHERE tenant_id = '001' AND target_date = :d")
+                        .param("d", java.sql.Date.valueOf(targetDate))
+                        .query(Timestamp.class)
+                        .optional())
+                .isPresent();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM outbox_event WHERE event_type = 'EV-COM-01' AND message_key = :k")
+                        .param("k", doneCauseId)
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+
+        assertThat(jdbc.sql("SELECT status FROM refund_reconcile WHERE tenant_id = '002' AND target_date = :d")
+                        .param("d", java.sql.Date.valueOf(targetDate))
+                        .query(String.class)
+                        .single())
+                .isEqualTo("MISMATCH");
+        assertThat(jdbc.sql(
+                                "SELECT delay_alerted_at FROM refund_reconcile WHERE tenant_id = '002' AND target_date = :d")
+                        .param("d", java.sql.Date.valueOf(targetDate))
+                        .query(Timestamp.class)
+                        .optional())
+                .isPresent();
+        assertThat(jdbc.sql("SELECT COUNT(*) FROM outbox_event WHERE event_type = 'EV-COM-01' AND message_key = :k")
+                        .param("k", mismatchCauseId)
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+    }
 }
