@@ -615,6 +615,19 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                         issue(id, fid, f.kind, line, "ITG_RENTAL_MAPPING_UNKNOWN");
                         continue;
                     }
+                    if ("INACTIVE_PASS".equals(exclusion)
+                            && db.sql(
+                                            "select exists(select from transfer_request where item_id=? and purpose='PASS' and status in ('PROCESSING','UNKNOWN','RETRY'))")
+                                    .param(item)
+                                    .query(Boolean.class)
+                                    .single()) {
+                        db.sql(
+                                        "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_COMPARISON_PENDING')")
+                                .params(importId, fid, line, member.id, item)
+                                .update();
+                        issue(id, fid, f.kind, line, "ITG_COMPARISON_PENDING");
+                        continue;
+                    }
                     if (!exclusion.isEmpty()) {
                         db.sql(
                                         "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'EXCLUDED',?)")

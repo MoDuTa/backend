@@ -885,7 +885,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `member_id` | varchar(40) | Y | — | 해당 파일에서 소유자를 확인한 회원 | 08~12·15 |
 | `item_id` | varchar(40) | Y | — | 동일 원본 검증 후 연결 | 08~12·15 |
 | `status` | varchar(24) | N | — | 검증·저장·대조 상태 | 05·08~12·15 |
-| `reason_code` | varchar(40) | Y | — | 사전 제외·보류·종료 사유. `CLOSED_WITHOUT_RETURN`은 반납 없이 종결된 이력의 내부 제외 사유 | 05·08~12·15 |
+| `reason_code` | varchar(40) | Y | — | 사전 제외·보류·종료 사유. `INACTIVE_PASS`는 취소·환불 또는 종료 확정 시각까지 만료된 이용권이다. 미사용이라도 만료 시각이 있으면 적용한다. `CLOSED_WITHOUT_RETURN`은 반납 없이 종결된 이력의 내부 제외 사유 | 05·08~12·15 |
 | `compared_at` | timestamptz | Y | — | 원본과 대조한 시각 | 09·11·12·15 |
 
 - **PK**: `import_item_id`
