@@ -7,34 +7,24 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-import com.moduta.account.application.port.Passwords;
 import com.moduta.account.application.session.*;
 import com.moduta.account.application.signup.*;
 import com.moduta.account.domain.*;
 import com.moduta.account.infra.client.*;
 import com.moduta.common.core.error.BusinessException;
-import com.moduta.common.core.response.ApiResponse;
-import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
-import com.moduta.common.web.user.CurrentUser;
 import com.nimbusds.jwt.SignedJWT;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.*;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.*;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.*;
-import tools.jackson.databind.json.JsonMapper;
 
 /** F-ACC-32 시민 전화번호 변경 */
 @IntegrationTest
@@ -42,119 +32,7 @@ import tools.jackson.databind.json.JsonMapper;
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @org.springframework.context.annotation.Import(com.moduta.common.testsupport.RedisTestConfiguration.class)
 @Sql("/sql/migration/registrations.sql")
-class PhoneChangeIntegrationTest {
-    static final String OLD = "01000000001",
-            NEW = "01000000002",
-            PENDING = "01000000000",
-            NAME = "김모두",
-            BIRTH = "1995-04-12";
-    private final String password = "Test!1x" + UUID.randomUUID();
-
-    @Autowired
-    JdbcClient jdbc;
-
-    @Autowired
-    MockMvc mvc;
-
-    @Autowired
-    JsonMapper json;
-
-    @Autowired
-    PersonalData data;
-
-    @Autowired
-    StringRedisTemplate redis;
-
-    @Autowired
-    ReauthenticateCitizen reauth;
-
-    @Autowired
-    LoginCitizen login;
-
-    @Autowired
-    SessionStore sessions;
-
-    @Autowired
-    Passwords passwords;
-
-    @Autowired
-    StartFirstLogin start;
-
-    @Autowired
-    VerifyFirstLogin verify;
-
-    @Autowired
-    SubmitFirstLoginConsent consent;
-
-    @Autowired
-    CompleteFirstLogin complete;
-
-    @MockitoBean
-    OctomoClient octomo;
-
-    @MockitoBean
-    PolicyClient policy;
-
-    @MockitoSpyBean
-    AccountSecurityNotice notices;
-
-    @DynamicPropertySource
-    static void keys(DynamicPropertyRegistry registry) {
-        CitizenSignupIntegrationTest.keys(registry);
-    }
-
-    @BeforeEach
-    void setup() {
-        var key = phone(PENDING);
-        var name = data.digest("identity", 1, "PHONE_NAME", PENDING, NAME);
-        jdbc.sql("UPDATE citizen_profile SET phone_key=?,phone_cipher=?,identity_key=?")
-                .params(key, data.seal("citizen_profile", "pending", "phone_cipher", PENDING), name)
-                .update();
-        jdbc.sql("UPDATE migration_match SET phone_key=?,identity_key=?")
-                .params(key, name)
-                .update();
-        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 day' WHERE tenant_id='001'")
-                .update();
-        citizen("alice", OLD);
-    }
-
-    private String phone(String number) {
-        return data.digest("phone", 1, number);
-    }
-
-    private void citizen(String id, String number) {
-        redis.delete("account:session:" + id);
-        jdbc.sql("""
-          INSERT INTO account(account_id,role_code,status,login_id,password_hash,joined_at,session_version)
-          VALUES (?,'CITIZEN','ACTIVE',?,?,now()-interval '1 day',1)
-          """).params(id, id, passwords.hash(password)).update();
-        jdbc.sql("""
-          INSERT INTO citizen_profile(account_id,role_code,phone_key,phone_key_version,phone_cipher,verified_at,
-            identity_key_source,identity_key,identity_key_version,birth_date_key,birth_date_key_version,name_cipher,birth_date_cipher)
-          VALUES (?,'CITIZEN',?,1,?,now(),'PHONE_NAME',?,1,?,1,?,?)
-          """)
-                .params(
-                        id,
-                        phone(number),
-                        data.seal("citizen_profile", id, "phone_cipher", number),
-                        data.digest("identity", 1, "PHONE_NAME", number, NAME),
-                        data.digest("birth-date", 1, "PHONE_BIRTH_DATE", number, BIRTH),
-                        data.seal("citizen_profile", id, "name_cipher", NAME),
-                        data.seal("citizen_profile", id, "birth_date_cipher", BIRTH))
-                .update();
-        jdbc.sql("""
-            INSERT INTO login_session(account_id,session_id,session_version,record_no,login_at,absolute_expires_at,is_auto_login)
-            VALUES (?,?,1,0,now(),now()+interval '1 day',false)
-            """).params(id, id + "-session").update();
-    }
-
-    private String proof(String id, String purpose) {
-        return reauth.execute(
-                        new CurrentUser(id, UserRole.CITIZEN, null, id + "-session", 1L, null, null, null),
-                        new ReauthenticateCitizen.Command(purpose, password, null))
-                .reauthProof();
-    }
-
+class PhoneChangeIntegrationTest extends CitizenPhoneSupport {
     private void detachPhone() {
         jdbc.sql("DELETE FROM login_session WHERE account_id='alice'").update();
         jdbc.sql("""
@@ -196,42 +74,11 @@ class PhoneChangeIntegrationTest {
         return new ChangeCitizenPhone.Command(number, verified(id, number, proof, "verified"), proof);
     }
 
-    private ResultActions send(String id, String key, ChangeCitizenPhone.Command body) throws Exception {
-        return send(id, id + "-session", 1L, key, body);
-    }
-
-    private ResultActions send(String id, String session, long version, String key, ChangeCitizenPhone.Command body)
-            throws Exception {
-        var request = post("/me/account/phone-changes")
-                .with(fromGateway()
-                        .user(UserRole.CITIZEN, id)
-                        .header("X-Session-ID", session)
-                        .header("X-Session-Version", Long.toString(version)))
-                .contentType("application/json")
-                .content(json.writeValueAsBytes(body));
-        if (key != null) request.header("Idempotency-Key", key);
-        return mvc.perform(request);
-    }
-
     private ResultActions register(String number, String verification, String proof) throws Exception {
         return mvc.perform(post("/account/phone-registrations")
                 .with(fromGateway())
                 .contentType("application/json")
                 .content(json.writeValueAsBytes(new RegisterCitizenPhone.Command(number, verification, proof))));
-    }
-
-    private int count(String table) {
-        return jdbc.sql("SELECT count(*) FROM " + table).query(Integer.class).single();
-    }
-
-    private ResultActions request(String path, Object body) throws Exception {
-        var headers = fromGateway();
-        if (path.startsWith("/me/"))
-            headers.user(UserRole.CITIZEN, "alice")
-                    .header("X-Session-ID", "alice-session")
-                    .header("X-Session-Version", "1");
-        return mvc.perform(
-                post(path).with(headers).contentType("application/json").content(json.writeValueAsBytes(body)));
     }
 
     private String issueProof(boolean detached) throws Exception {
@@ -718,24 +565,6 @@ class PhoneChangeIntegrationTest {
         assertThat(count("login_session")).isOne();
         assertThat(count("outbox_event WHERE event_type='EV-ACC-02'")).isOne();
         assertThat(count("phone_challenge WHERE used_at IS NOT NULL")).isOne();
-    }
-
-    private CompleteFirstLogin.Command approved() {
-        when(octomo.arrived(eq(PENDING), anyString())).thenReturn(true);
-        when(policy.record(any())).thenAnswer(i -> {
-            PolicyClient.Request r = i.getArgument(0);
-            return ApiResponse.of(
-                    new PolicyClient.Recorded(r.signupRequestId(), r.accountId(), "RECORDED", Instant.now()));
-        });
-        var result = verify.execute(
-                new VerifyFirstLogin.Command(PENDING, start.execute(PENDING).verificationId(), NAME, BIRTH));
-        var choices = new SignupCitizen.Consent(
-                "FIRST_LOGIN",
-                result.flowId(),
-                "list",
-                List.of(new PolicyClient.Choice("v1", "TERMS_OF_SERVICE", true)));
-        consent.execute(new SubmitFirstLoginConsent.Command(result.firstLoginProof(), choices));
-        return new CompleteFirstLogin.Command(result.firstLoginProof(), "move001", password);
     }
 
     @Test
