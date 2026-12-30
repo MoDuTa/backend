@@ -5,6 +5,7 @@ import com.moduta.rental.central.application.withdrawal.dto.LockWithdrawalComman
 import com.moduta.rental.central.application.withdrawal.dto.LockWithdrawalResult;
 import com.moduta.rental.central.domain.fee.RentalFeeStateRepository;
 import com.moduta.rental.central.domain.slot.SlotStatus;
+import com.moduta.rental.central.domain.slot.UserSlot;
 import com.moduta.rental.central.domain.slot.UserSlotRepository;
 import com.moduta.rental.central.domain.withdrawal.LockRejectCode;
 import com.moduta.rental.central.domain.withdrawal.WithdrawalLock;
@@ -30,7 +31,7 @@ public class LockWithdrawal {
     public LockWithdrawalResult execute(LockWithdrawalCommand command) {
         String userId = command.getUserId();
         String requestId = command.getWithdrawalRequestId();
-        SlotStatus slot = slots.lock(userId);
+        UserSlot slot = slots.lock(userId);
 
         Optional<WithdrawalLock> saved = locks.find(userId, requestId);
         if (saved.isPresent()) {
@@ -42,7 +43,7 @@ public class LockWithdrawal {
         if (locks.existsNotEarlier(userId, command.getRequestedAt())) {
             return LockWithdrawalResult.rejected(LockRejectCode.ALREADY_RELEASED);
         }
-        if (slot == SlotStatus.OCCUPIED) {
+        if (slot.status() == SlotStatus.OCCUPIED) {
             return LockWithdrawalResult.rejected(LockRejectCode.RENTAL_IN_PROGRESS);
         }
         if (fees.existsBlocking(userId)) {
