@@ -37,7 +37,7 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(properties = {"spring.data.redis.connect-timeout=3s", "spring.data.redis.timeout=3s"})
 @IntegrationTest
 @AutoConfigureMockMvc
-@Import(RedisTestConfiguration.class)
+@Import(TenantStatusRefreshTestConfiguration.class)
 class StatusReservationIntegrationTest {
     @Autowired
     MockMvc mvc;
@@ -222,7 +222,8 @@ class StatusReservationIntegrationTest {
                 .isOne();
         assertThat(count("tenant WHERE operation_status='ENDED' AND applied_status_change_no=3"))
                 .isOne();
-        jdbc.sql("UPDATE outbox_event SET next_attempt_at=now() WHERE event_id=?::uuid")
+        // 발송기는 JVM 시각을 쓰므로 DB 시계가 앞서도 지정한 이벤트의 재시도 시각이 이미 지났도록 한다.
+        jdbc.sql("UPDATE outbox_event SET next_attempt_at='epoch' WHERE event_id=?::uuid")
                 .param(event)
                 .update();
         ReflectionTestUtils.invokeMethod(relay, "relay");

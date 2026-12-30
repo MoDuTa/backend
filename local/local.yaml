@@ -40,6 +40,7 @@ moduta:
       gateway.central: a9e70a3d8f2f32091aadfff69ba1ad4b55f5d3a17540be2dd7e50d0616f3f005
       account.central: 5cb0a267cf9bdf079029795d72ff0a7b2d0f97f66aa3e5ab7ec55400afcd5987
       tenant.central: 7721ec31064e0abb61aae15510e9528ed7ab0114a9da32e90b8e3c1ae0b7ac68
+      infra.central: 823ca040a3c41bdd63b15a69944fa55dd5b1389fd16760e47b1b7093f1cdcf5d
       policy.central: 2bbb36614dc27b600fdeea746a427eb5a36dfbe01368b314d6d1533f02da367e
       notification.central: 86583d015e1aa605ac2ccc0aa5af520bafb279975aca6bba53b546f9d80c734d
       billing.central: ab5f053393140911bb3492838c72765fcf13e049898a0d6474f6ec5f22eedf09
