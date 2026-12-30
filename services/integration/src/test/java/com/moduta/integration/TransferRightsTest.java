@@ -570,4 +570,57 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
                         .single())
                 .isZero();
     }
+
+    @Test
+    void emptyOrExcluded() {
+        assertThat(transfer.pendingUsers()).isEmpty();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        assertThat(transfer.pendingUsers()).containsExactly("user");
+        transfer.execute("user");
+        transfer.execute("user");
+        assertThat(db.sql("select status from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void heldThenExcluded() {
+        wallet();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        db.sql("update migration_item set status='HELD',reason_code='ITG_TRANSFER_TIMEOUT'")
+                .update();
+        transfer.execute("user");
+        assertThat(transfer.pendingUsers()).isEmpty();
+        db.sql("update migration_item set status='EXCLUDED',reason_code='ITG_TRANSFER_BLOCKED'")
+                .update();
+        assertThat(transfer.pendingUsers()).containsExactly("user");
+        transfer.execute("user");
+        assertThat(db.sql("select status from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("COMPLETED");
+        verifyNoInteractions(mileage);
+    }
+
+    @Test
+    @DisplayName("정정으로 보류된 이용권은 발급하지 않고 정상 마일리지만 반영한다")
+    void heldPassAndWallet() {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        item("PASS", "{}");
+        db.sql("update migration_item set status='HELD',reason_code='ITG_TRANSFER_CONFLICT'")
+                .update();
+        wallet();
+        when(mileage.send(anyString(), any())).thenAnswer(i -> amount(i.getArgument(0), 22));
+        transfer.execute("user");
+        verifyNoInteractions(billing);
+        verify(mileage).send(anyString(), any());
+        assertThat(db.sql("select status from migration_member")
+                        .query(String.class)
+                        .single())
+                .isNotEqualTo("COMPLETED");
+    }
 }
