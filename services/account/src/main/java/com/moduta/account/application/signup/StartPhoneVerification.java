@@ -70,9 +70,13 @@ public class StartPhoneVerification {
                 subject == null ? null : subject.version());
     }
 
-    // API-ACC-81은 절차만, 최종 등록은 증표도 대조한다. 각각의 검증값을 128비트씩 보관한다.
+    // 앞 128비트는 절차, 뒤 128비트는 변경 증표 또는 복구 절차 참조다.
     static String flowKey(String purpose, String flow) {
         return AccountInputs.digest(purpose + "/" + flow).substring(0, 32);
+    }
+
+    static String recoveryBinding(String flow) {
+        return flowKey("RECOVERY", flow) + AccountInputs.digest(flow).substring(0, 32);
     }
 
     private void requireSameFlow(String flowHash, String proofHash, ChangePhoneProofs.Subject subject, Instant now) {

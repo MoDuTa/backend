@@ -4192,4 +4192,3 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | 알림의 발송 유효 시각. 운영 중지·종료 안내 72시간(안, billing과 같음), 운영 경보 24시간(안) | EV-RNT-07 `TENANT_STOPPED`, EV-COM-01 | 기획·운영, 한일(notification) | 발송 시험 전 |
 | 중요 공지 대상 요청(Notification EV-NTF-02)에 대여 중 시민 묶음을 답하는 이벤트. 번호와 payload가 없어 이 문서에 넣지 않았음 | 4장, 5장 | 한일(notification), 규성 | 중요 공지 구현 전 |
 | 중앙 관리자용 자전거 운영 상태 조회(기능명세서 5.2). API-RNT-15는 이용 상태만 주고 운영 상태는 bike에서 가져옴 | API-RNT-15 | 환우(bike) | Bike API 명세서 보완 때 |
-| 회원과 연결된 건이나 시민이 볼 수 있는 건이 없는 지자체에서 `hasLinkedRides`와 `hasViewableRides`의 조회 시간. 없다는 것을 알려면 그 지자체의 건을 모두 읽어야 함. 인수 검증의 대조처럼 번호 범위로 그 지자체의 건만 읽고(Rent ERD 3.43), 그래도 3초 안에 답하지 못하면 색인을 더함 | API-RNT-55 | 규성 | API-RNT-55 구현 때 측정 |
