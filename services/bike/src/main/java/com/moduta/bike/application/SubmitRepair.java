@@ -211,11 +211,13 @@ public class SubmitRepair {
  """).params(ops.id(), now, id, row.get(0)).update();
                 if (row.get(1).equals("BREAKDOWN_REPORT"))
                     ops.cleared(
+                            id,
                             no,
                             RepairTasks.kst(db.sql("select submitted_at from repair_submission where submission_id=?")
                                     .param(id)
                                     .query(OffsetDateTime.class)
-                                    .single()));
+                                    .single()),
+                            now);
             }
             if (!released.isEmpty()) ops.publish(bike, no, now);
         }
