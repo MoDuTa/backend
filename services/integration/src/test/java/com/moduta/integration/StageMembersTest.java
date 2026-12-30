@@ -633,7 +633,10 @@ class StageMembersTest {
                         bad.files().getFirst().rows().getFirst().values()));
         assertThat(service.execute(bad).status()).isEqualTo("HELD");
         var first = service.execute(input("PRELIMINARY", "ok", "", 0, false));
-        assertThat(service.execute(input("PRELIMINARY", "next", first.migrationId(), 0, false))
+        assertThat(service.execute(input("PRELIMINARY", "missing", first.migrationId(), 0, false))
+                        .status())
+                .isEqualTo("HELD");
+        assertThat(service.execute(change(input("PRELIMINARY", "next", first.migrationId(), 0, false), 2, "correction"))
                         .status())
                 .isEqualTo("PREPARED");
     }
@@ -682,10 +685,112 @@ class StageMembersTest {
                         List.of(new Entry(
                                 other, x.files().get(3).rows().getFirst().values())),
                         "other"));
-        assertThat(service.execute(change(x, 3, null)).status()).isEqualTo("VERIFIED");
+        var first = service.execute(change(x, 3, null));
+        assertThat(first.status()).isEqualTo("VERIFIED");
+        db.sql(
+                        "update migration set precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id=?")
+                .param(first.migrationId())
+                .update();
+        var y = input("FINAL", "v3", first.migrationId(), 0, false);
+        for (int i : new int[] {5, 6}) {
+            var f = x.files().get(i);
+            var values = new TreeMap<>(f.rows().getFirst().values());
+            values.replaceAll((k, v) -> v.replace("/v2/", "/v3/"));
+            y.files()
+                    .add(new File(
+                            f.kind(),
+                            f.objectRef().replace("/v2/", "/v3/"),
+                            f.contentHash(),
+                            1,
+                            List.of(new Entry(other, values)),
+                            "other"));
+        }
+        Collections.swap(y.files(), 3, 6);
+        assertThat(service.execute(change(y, 3, "correction")).status()).isEqualTo("VERIFIED");
         assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='RENTAL'")
                         .query(String.class)
                         .list())
-                .containsExactly("HELD");
+                .containsExactly("HELD", "HELD");
+    }
+
+    @Test
+    void rejectRosterBypass() {
+        var prep = service.execute(input("PRELIMINARY", "v0", "", 0, false));
+        var first = service.execute(input("ROSTER", "v1", prep.migrationId(), 0, false));
+        assertThat(first.status()).isEqualTo("VERIFIED");
+        assertThat(service.execute(input("ROSTER", "v2", prep.migrationId(), 0, false))
+                        .status())
+                .isEqualTo("HELD");
+        assertThat(service.execute(change(input("ROSTER", "v3", first.migrationId(), 0, false), 2, "fix"))
+                        .status())
+                .isEqualTo("VERIFIED");
+    }
+
+    @Test
+    void walletLimit() {
+        var x = input("FINAL", "v2", roster(), 0, false);
+        var a = new TreeMap<>(x.files().get(4).rows().getFirst().values());
+        a.put("sourceAmount", "2147483647.9999");
+        var b = new TreeMap<>(a);
+        b.put("sourceAmount", "2147483648");
+        b.put("legacyWalletId", "W2");
+        rows(x, 4, new Entry(owner, a), new Entry(owner, b));
+        assertThat(service.execute(x).status()).isEqualTo("VERIFIED");
+        assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='WALLET'")
+                        .query(String.class)
+                        .list())
+                .containsExactly("WAITING");
+        assertThat(db.sql("select count(*) from exception_case where file_kind='WALLET' and line_no=3")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"NOT_FOUND", "REF_MISMATCH", "WITHDRAWING"})
+    void pendingClose(String reason) {
+        var prev = roster();
+        var member = db.sql("select member_id from migration_member")
+                .query(String.class)
+                .single();
+        var origin = db.sql("select origin_id from migration_member")
+                .query(String.class)
+                .single();
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,purpose,request_hash,status,first_sent_at,attempt_no,batch_key,responded_at,account_result,finalized_at) values('r',?,?,'ACCOUNT',repeat('a',64),'STORED',now(),1,'initial',now(),'WAITING',now())")
+                .params(member, origin)
+                .update();
+        var x = input("FINAL", "v2", prev, 0, false);
+        for (int index : new int[] {0, 2, 3, 4}) rows(x, index);
+        rows(x, 1, new Entry(owner, Map.of("closeReason", "REFUSED")));
+        var first = service.execute(change(x, 1, null));
+        boolean deferred = reason.equals("WITHDRAWING");
+        org.mockito.Mockito.when(client.close(org.mockito.Mockito.any())).thenAnswer(i -> {
+            tools.jackson.databind.JsonNode body = i.getArgument(0);
+            var answer = json.createObjectNode();
+            var status = db.sql("select attempt_no from transfer_request where purpose='MEMBER_CLOSE'")
+                    .query(Integer.class)
+                    .single();
+            var row = answer.putObject("data").putArray("members").addObject();
+            row.setAll((tools.jackson.databind.node.ObjectNode)
+                    body.path("members").get(0));
+            row.put("result", status > 1 ? "CLOSED" : deferred ? "HELD" : "REJECTED")
+                    .put("reason", reason)
+                    .put("closeType", "REQUEST_CLOSED")
+                    .put("closedAt", "2026-12-30T00:00:00Z");
+            return answer;
+        });
+        closeDropped.execute(first.migrationId());
+        var y = input("FINAL", "v3", first.migrationId(), 0, false);
+        for (int index : new int[] {0, 2, 3, 4}) rows(y, index);
+        var next = service.execute(change(y, 1, "correction"));
+        assertThat(next.status()).isEqualTo("VERIFIED");
+        closeDropped.execute(next.migrationId());
+        assertThat(db.sql("select status from transfer_request where purpose='MEMBER_CLOSE'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(deferred ? "STORED" : "HELD");
+        org.mockito.Mockito.verify(client, org.mockito.Mockito.times(deferred ? 2 : 1))
+                .close(org.mockito.Mockito.any());
     }
 }
