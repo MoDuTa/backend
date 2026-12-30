@@ -116,6 +116,16 @@ class MarkPassUsageTest {
     }
 
     @Test
+    @DisplayName("F-BIL-11 E1·R-BIL-05 탈퇴가 확정된 회원의 사용 표시는 거절하고 기록하지 않는다")
+    void rejectsWithdrawnMember() {
+        fixture.addPass("P1", "U1", "001");
+        fixture.addWithdrawalLock("U1", "W1", "CONFIRMED");
+
+        assertRejected(command("RQ1", "U1", "001", "P1"), BillingErrorCode.BIL_WITHDRAWAL_IN_PROGRESS);
+        assertThat(fixture.count("pass_usage")).isZero();
+    }
+
+    @Test
     @DisplayName("F-BIL-11 E1 이용권이 없거나, 남의 것이거나, 다른 지자체 것이거나, 환불·소멸됐으면 쓸 수 없음")
     void rejectsUnusablePass() {
         fixture.addPass("P2", "U2", "001");

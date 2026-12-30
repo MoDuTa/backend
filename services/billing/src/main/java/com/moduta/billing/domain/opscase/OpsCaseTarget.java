@@ -11,5 +11,7 @@ public enum OpsCaseTarget {
     /** 받은 확정 차수. 대상 번호는 {@code 대여 번호:차수}다 */
     CHARGE_REVISION,
     /** 이용권 사용 기록. 대상 번호는 대여 요청 번호다 */
-    PASS_USAGE
+    PASS_USAGE,
+    /** 탈퇴 요청. 대상 번호는 확정으로 온 탈퇴 요청 번호다 */
+    WITHDRAWAL
 }

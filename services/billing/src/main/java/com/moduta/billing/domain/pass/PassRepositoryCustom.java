@@ -19,6 +19,13 @@ public interface PassRepositoryCustom {
     void refreshPeriod(String passId);
 
     /**
+     * 탈퇴가 확정된 회원의 전국 이용권을 소멸시킨다. 이미 만료·환불된 것은 그대로 둔다. 회원 행을 먼저 잡는다.
+     *
+     * @param confirmedAt 탈퇴 확정 시각. 만료 전인지를 이 시각으로 보고 소멸 시각으로 남긴다(D-BIL-64)
+     */
+    void voidUnexpired(String userId, OffsetDateTime confirmedAt);
+
+    /**
      * 만료·환불·소멸된 지난 이용권을 최근 발급순으로 읽는다.
      *
      * @param tenantId 정하지 않으면 전국

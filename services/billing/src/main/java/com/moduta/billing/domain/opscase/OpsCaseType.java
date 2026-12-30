@@ -18,7 +18,9 @@ public enum OpsCaseType {
     /** 같은 확정 차수인데 금액이나 종료 사유가 다름 */
     CHARGE_CONFLICT(Handling.ROOT),
     /** 환불된 이용권에 늦은 대여 확정이 옴 */
-    REFUNDED_PASS_RIDE(Handling.RECORD);
+    REFUNDED_PASS_RIDE(Handling.RECORD),
+    /** 진행 중인 잠금과 맞지 않는 탈퇴 확정이 옴 */
+    WITHDRAWAL_CONFLICT(Handling.ROOT);
 
     private final Handling handling;
 

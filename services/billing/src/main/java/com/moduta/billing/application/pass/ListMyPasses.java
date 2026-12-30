@@ -148,7 +148,7 @@ public class ListMyPasses {
         List<Pass> shown = rows.stream().map(Row::pass).filter(Objects::nonNull).toList();
         List<String> passIds = shown.stream().map(Pass::getPassId).toList();
         return new Details(
-                withdrawalLocks.isWithdrawing(userId),
+                withdrawalLocks.isWithdrawingOrWithdrawn(userId),
                 passIds.isEmpty() ? Set.of() : new HashSet<>(usages.findPassIdsInUse(passIds)),
                 passIds.isEmpty()
                         ? Map.of()
