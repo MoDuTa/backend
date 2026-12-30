@@ -33,6 +33,7 @@ public enum AccountError implements ErrorCode {
     ACC_SERVICE_NOT_OPENED(409, "아직 서비스 개시 전입니다. 개시 뒤에 이용해 주세요."),
     ACC_CONSENT_INPUT_CONFLICT(409, "처음 제출한 동의 내용과 다릅니다."),
     ACC_CONSENT_REJECTED(409, "동의 내용을 확인할 수 없습니다. 약관을 다시 확인하고 제출해 주세요."),
+    ACC_REPHONE_PROOF_INVALID(409, "인증이 만료됐습니다. 다시 로그인해 주세요."),
     ACC_PHONE_UNAVAILABLE(409, "이 전화번호로는 진행할 수 없습니다. 로그인, 이관 회원 첫 로그인, 아이디 찾기 또는 고객센터를 이용해 주세요."),
     ACC_LOGIN_ID_TAKEN(409, "이미 쓰이는 아이디입니다. 다른 아이디를 입력해 주세요."),
     ACC_RESET_FAILED(409, "비밀번호를 재설정하지 못했습니다. 처음부터 다시 진행해 주세요."),
