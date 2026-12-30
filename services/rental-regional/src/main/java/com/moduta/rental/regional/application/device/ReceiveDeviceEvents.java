@@ -9,7 +9,6 @@ import com.moduta.rental.regional.domain.copy.BikeCopyRepository;
 import com.moduta.rental.regional.domain.device.DeviceCursor;
 import com.moduta.rental.regional.domain.device.DeviceCursorRepository;
 import com.moduta.rental.regional.domain.device.TimeRange;
-import com.moduta.rental.regional.domain.rent.RentRequestRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -24,7 +23,7 @@ public class ReceiveDeviceEvents {
     private final DeviceMessageVerifier verifier;
     private final DeviceMessageReader reader;
     private final DeviceCursorRepository cursors;
-    private final RentRequestRepository rentRequests;
+    private final EvidenceLocks locks;
     private final DeviceEventRecorder recorder;
     private final BikeCopyRepository bikes;
     private final BikeLastSeenRepository lastSeen;
@@ -44,7 +43,7 @@ public class ReceiveDeviceEvents {
         DeviceCursor cursor =
                 cursors.lock(message.key(), message.bikeNo(), report.sentAt().bootNo());
         Optional<TimeRange> sentAt = cursors.refineAnchor(message.key(), cursor, report.sentAt(), message.receivedAt());
-        rentRequests.lockAll(DeviceEventRecorder.rentalIds(events));
+        locks.lock(DeviceEventRecorder.rentalIds(events));
         RecordedEvents recorded = recorder.record(pass, message.source(), cursor.ackSeq(), events);
         // 재부팅 전에 보낸 메시지는 언제 보냈는지 모를 수 있어 확인 시각에 쓰지 않는다
         if (!pass.willRunAgain()

@@ -6,6 +6,7 @@ import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
+import org.jspecify.annotations.Nullable;
 
 /** EV-RNT-07 이용자 알림 요청 */
 @Getter
@@ -19,5 +20,5 @@ public class NotificationRequestedPayload {
     private final String priority;
     private final String causeId;
     private final String businessId;
-    private final Map<String, Object> params;
+    private final Map<String, @Nullable Object> params;
 }

@@ -10,6 +10,12 @@ public enum UsageCause {
     RENT_FAILED,
     /** 실패 뒤 늦은 열림 */
     LATE_OPEN,
+    /** 반납 불가 */
+    TEMP_LOCKED,
+    /** 임시잠금 해제 */
+    TEMP_UNLOCKED,
+    /** 반납 */
+    RETURNED,
     /** 수거 */
     COLLECT,
     /** 회수 */

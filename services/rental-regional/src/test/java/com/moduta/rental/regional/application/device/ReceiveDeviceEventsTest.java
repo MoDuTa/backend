@@ -319,9 +319,10 @@ class ReceiveDeviceEventsTest {
     }
 
     @Test
-    @DisplayName("D-RNT-189 단말을 옮긴 뒤 온 앞 자전거의 잠금 결과는 판정하기 전이라 확인해 주지 않을 뿐 버리지 않는다")
-    void holdsUnjudgedEventOfPreviousBike() {
+    @DisplayName("D-RNT-189 단말을 옮긴 뒤 온 앞 자전거의 사건도 버리지 않고 앞 자전거의 대여로 판정한다")
+    void judgesEventOfPreviousBike() {
         fixture.addRental("001-R1", BIKE, device.publicKey(), "U1", "RIDING");
+        setRiding("001-R1");
         addTempUnlock("001-T1", "001-R1");
         TestDevice moved = moveToOtherBike();
 
@@ -331,10 +332,14 @@ class ReceiveDeviceEventsTest {
                 TestEvent.of(1, "UNLOCK_EXEC", "001-R1", "001-T1", 3, HOUR),
                 TestEvent.of(2, "LOCK_RESULT", "001-R1", null, 3, HOUR)));
 
-        assertThat(result.getAckSeq()).isZero();
+        assertThat(result.getAckSeq()).isEqualTo(2);
         assertThat(result.getDiscardedSeqs()).isEmpty();
-        assertThat(fixture.count("device_event")).isZero();
-        assertThat(fixture.count("anomaly")).isZero();
+        assertThat(fixture.texts("SELECT bike_no || ':' || handling FROM device_event ORDER BY event_seq"))
+                .containsExactly(BIKE + ":RECORDED", BIKE + ":APPLIED");
+        assertThat(fixture.row("SELECT * FROM bike_usage WHERE bike_no = '%s'".formatted(BIKE)))
+                .containsEntry("usage_status", "TEMP_LOCKED");
+        assertThat(fixture.texts("SELECT anomaly_type || ':' || bike_no FROM anomaly"))
+                .containsExactly("BEACON_NOT_INSTALLED:" + BIKE);
     }
 
     @Test
@@ -375,9 +380,10 @@ class ReceiveDeviceEventsTest {
     }
 
     @Test
-    @DisplayName("F-RNT-16 2단계 임시잠금 해제 사건은 판정하기 전에 확인해 주지 않아 단말이 다시 보낸다")
-    void holdsUnjudged() {
+    @DisplayName("F-RNT-16 2단계 임시잠금 해제 사건은 대여 중으로 반영하고 확인해 준다")
+    void judgesTempUnlock() {
         fixture.addRental("001-R1", BIKE, "U1", "RIDING");
+        setRiding("001-R1");
         addTempUnlock("001-T1", "001-R1");
 
         ReceiveDeviceMessageResult result = receiveDeviceEvents.execute(device.eventReport(
@@ -388,10 +394,11 @@ class ReceiveDeviceEventsTest {
                 TestEvent.of(3, "UNLOCK_RESULT", "001-R1", "001-T1", 3, HOUR),
                 TestEvent.of(4, "SESSION_END", "001-R1", null, 3, HOUR)));
 
-        assertThat(result.getAckSeq()).isEqualTo(2);
+        assertThat(result.getAckSeq()).isEqualTo(4);
         assertThat(result.getDiscardedSeqs()).isEmpty();
-        assertThat(fixture.texts("SELECT event_seq::text FROM device_event ORDER BY event_seq"))
-                .containsExactly("1", "2", "4");
+        assertThat(fixture.texts("SELECT handling FROM device_event ORDER BY event_seq"))
+                .containsExactly("RECORDED", "RECORDED", "APPLIED", "RECORDED");
+        assertThat(fixture.row("SELECT * FROM bike_usage")).containsEntry("state_event_seq", 3L);
         assertThat(fixture.count("anomaly")).isZero();
     }
 
@@ -881,6 +888,13 @@ class ReceiveDeviceEventsTest {
     }
 
     /** 단말을 다른 자전거로 옮기고, 앞 자전거에는 새 단말을 단다. */
+    private void setRiding(String rentalId) {
+        fixture.jdbc()
+                .sql("UPDATE bike_usage SET usage_status = 'RIDING', rental_id = ? WHERE bike_no = ?")
+                .params(rentalId, BIKE)
+                .update();
+    }
+
     private TestDevice moveToOtherBike() {
         applyBikeChange.execute(TestDevice.on(BIKE).asset(2));
         TestDevice moved = device.movedTo(OTHER_BIKE);

@@ -5,11 +5,16 @@ import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.web.user.CurrentUser;
 import com.moduta.rental.regional.api.me.dto.ApproveRentRequest;
 import com.moduta.rental.regional.api.me.dto.ApproveRentResponse;
+import com.moduta.rental.regional.api.me.dto.ApproveTempUnlockRequest;
+import com.moduta.rental.regional.api.me.dto.ApproveTempUnlockResponse;
 import com.moduta.rental.regional.api.me.dto.DeliverDeviceEvidenceRequest;
 import com.moduta.rental.regional.api.me.dto.DeliverDeviceEvidenceResponse;
 import com.moduta.rental.regional.api.me.dto.DeviceEvidenceRequest;
+import com.moduta.rental.regional.api.me.dto.GetMyActiveRentalResponse;
 import com.moduta.rental.regional.api.me.dto.IssueRentTicketRequest;
 import com.moduta.rental.regional.api.me.dto.IssueRentTicketResponse;
+import com.moduta.rental.regional.api.me.dto.IssueTempUnlockTicketRequest;
+import com.moduta.rental.regional.api.me.dto.IssueTempUnlockTicketResponse;
 import com.moduta.rental.regional.api.me.dto.ReadRentRequestResponse;
 import com.moduta.rental.regional.api.me.dto.ReissuePermitTokenResponse;
 import com.moduta.rental.regional.api.me.mapper.MeRentApiMapper;
@@ -18,6 +23,9 @@ import com.moduta.rental.regional.application.rent.ApproveRent;
 import com.moduta.rental.regional.application.rent.IssueRentTicket;
 import com.moduta.rental.regional.application.rent.ReadRentRequest;
 import com.moduta.rental.regional.application.rent.ReissuePermitToken;
+import com.moduta.rental.regional.application.ride.ApproveTempUnlock;
+import com.moduta.rental.regional.application.ride.GetMyActiveRental;
+import com.moduta.rental.regional.application.ride.IssueTempUnlockTicket;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
@@ -31,7 +39,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** F-RNT-01 자전거 대여, F-RNT-02 대여 결과 확인. 시민 본인의 대여 요청만 다룬다. */
+/** F-RNT-01 자전거 대여, F-RNT-02 대여 결과 확인, F-RNT-04 임시잠금 해제, F-RNT-10 진행 중 대여 조회. 시민 본인의 대여만 다룬다. */
 @RestController
 @RequestMapping("/me/rental")
 @RequiredArgsConstructor
@@ -47,6 +55,9 @@ public class MeRentController {
     private final ApproveRent approveRent;
     private final DeliverDeviceEvidence deliverDeviceEvidence;
     private final ReadRentRequest readRentRequest;
+    private final IssueTempUnlockTicket issueTempUnlockTicket;
+    private final ApproveTempUnlock approveTempUnlock;
+    private final GetMyActiveRental getMyActiveRental;
     private final MeRentApiMapper mapper;
 
     /** API-RNT-01 대여 사전 조회 */
@@ -91,6 +102,33 @@ public class MeRentController {
             @PathVariable @Pattern(regexp = REQUEST_ID) String rentRequestId, CurrentUser user) {
         return ApiResponse.of(
                 readRentRequest.execute(user.userId(), rentRequestId).map(mapper::toResponse));
+    }
+
+    /** API-RNT-07 임시잠금 해제 시도권 발급 */
+    @PostMapping("/rentals/{rentalId}/temp-unlock-tickets")
+    public ApiResponse<IssueTempUnlockTicketResponse> issueTempUnlockTicket(
+            @PathVariable @Pattern(regexp = REQUEST_ID) String rentalId,
+            @Valid @RequestBody IssueTempUnlockTicketRequest request,
+            CurrentUser user) {
+        return ApiResponse.of(mapper.toResponse(
+                issueTempUnlockTicket.execute(user.userId(), rentalId, Objects.requireNonNull(request.getReason()))));
+    }
+
+    /** API-RNT-08 임시잠금 해제 승인 */
+    @PostMapping("/temp-unlock-requests/{unlockRequestId}/approvals")
+    public ApiResponse<ApproveTempUnlockResponse> approveTempUnlock(
+            @PathVariable @Pattern(regexp = REQUEST_ID) String unlockRequestId,
+            @Valid @RequestBody ApproveTempUnlockRequest request,
+            CurrentUser user) {
+        return ApiResponse.of(mapper.toResponse(
+                approveTempUnlock.execute(mapper.toCommand(user.userId(), unlockRequestId, request))));
+    }
+
+    /** API-RNT-09 진행 중 대여 조회. 본인의 진행 중 대여가 아니면 {@code data}가 null이다. */
+    @GetMapping("/rentals/{rentalId}")
+    public ApiResponse<Optional<GetMyActiveRentalResponse>> getActiveRental(
+            @PathVariable @Pattern(regexp = REQUEST_ID) String rentalId, CurrentUser user) {
+        return ApiResponse.of(getMyActiveRental.execute(user.userId(), rentalId).map(mapper::toResponse));
     }
 
     /** 결과를 {@code clientRef}로 짝지으므로 겹치면 어느 증거의 결과인지 알 수 없다. */

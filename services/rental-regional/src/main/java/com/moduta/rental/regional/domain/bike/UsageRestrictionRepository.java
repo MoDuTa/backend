@@ -127,14 +127,31 @@ public class UsageRestrictionRepository {
      * @return 풀 지정이 없으면 비어 있다
      */
     public Optional<Long> clearLteFaultIfActive(String bikeNo, OffsetDateTime now, OffsetDateTime nextSendAt) {
+        return clearIfActive(bikeNo, "LTE_FAULT", null, now, nextSendAt);
+    }
+
+    /**
+     * 그 번호로 미회수가 되면서 건 점검 지정을 풀고, 해제에 담을 새 지정 순번을 돌려준다(S4 4단계).
+     *
+     * @param basisId 지정할 때의 근거 번호. 도난 전환이면 대여 번호다(D-RNT-154)
+     * @return 이미 풀렸으면 비어 있다
+     */
+    public Optional<Long> clearUnrecoveredIfActive(
+            String bikeNo, String basisId, OffsetDateTime now, OffsetDateTime nextSendAt) {
+        return clearIfActive(bikeNo, "UNRECOVERED", basisId, now, nextSendAt);
+    }
+
+    private Optional<Long> clearIfActive(
+            String bikeNo, String reasonType, @Nullable String basisId, OffsetDateTime now, OffsetDateTime nextSendAt) {
         return jdbc.sql("""
                 WITH target AS (
                     SELECT restriction_id, set_seq FROM usage_restriction
-                    WHERE bike_no = :bikeNo AND reason_type = 'LTE_FAULT' AND status = 'ACTIVE'
+                    WHERE bike_no = :bikeNo AND reason_type = :reasonType AND status = 'ACTIVE'
+                      AND basis_id IS NOT DISTINCT FROM CAST(:basisId AS varchar)
                     FOR UPDATE
                 ), issued AS (
                     INSERT INTO restriction_seq (bike_no, reason_type, last_seq)
-                    SELECT :bikeNo, 'LTE_FAULT', set_seq + 1 FROM target
+                    SELECT :bikeNo, :reasonType, set_seq + 1 FROM target
                     ON CONFLICT (bike_no, reason_type) DO UPDATE SET last_seq = restriction_seq.last_seq + 1
                     RETURNING last_seq
                 )
@@ -146,6 +163,8 @@ public class UsageRestrictionRepository {
                 RETURNING r.clear_seq
                 """)
                 .param("bikeNo", bikeNo)
+                .param("reasonType", reasonType)
+                .param("basisId", basisId)
                 .param("now", now)
                 .param("nextSendAt", nextSendAt)
                 .query(Long.class)

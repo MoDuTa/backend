@@ -91,6 +91,17 @@ public class BikeCopyRepository {
                 .optional();
     }
 
+    /** 지금 이 자전거에 달린 단말의 키인지. 잠그지 않으므로 사건의 앞뒤를 정할 때만 쓴다. */
+    public boolean isCurrentKey(String bikeNo, byte[] deviceKey) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM bike_copy WHERE bike_no = :bikeNo AND current_public_key = :deviceKey)
+                """)
+                .param("bikeNo", bikeNo)
+                .param("deviceKey", deviceKey)
+                .query(Boolean.class)
+                .single();
+    }
+
     /**
      * 지금 이 자전거에 달린 단말의 키면 사본을 잠그고 참을 돌려준다.
      *

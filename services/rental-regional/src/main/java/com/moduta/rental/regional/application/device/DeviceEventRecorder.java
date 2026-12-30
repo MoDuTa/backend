@@ -3,10 +3,15 @@ package com.moduta.rental.regional.application.device;
 import com.moduta.rental.regional.application.rent.evidence.EvidencePass;
 import com.moduta.rental.regional.application.rent.evidence.OpenEvidenceJudge;
 import com.moduta.rental.regional.application.rent.evidence.OpenEvidenceJudge.Verdict;
+import com.moduta.rental.regional.application.ride.LockJudge;
+import com.moduta.rental.regional.application.ride.LockJudge.Judged;
+import com.moduta.rental.regional.application.ride.TempUnlockJudge;
 import com.moduta.rental.regional.domain.device.DeviceCursorRepository;
 import com.moduta.rental.regional.domain.device.DeviceEvent;
 import com.moduta.rental.regional.domain.device.DeviceEventRepository;
 import com.moduta.rental.regional.domain.device.EventHandling;
+import com.moduta.rental.regional.domain.device.EventRef;
+import com.moduta.rental.regional.domain.device.RideEvent;
 import com.moduta.rental.regional.domain.device.UnlockRecord;
 import com.moduta.rental.regional.domain.device.UnlockResult;
 import com.moduta.rental.regional.domain.rent.RentRequestRepository;
@@ -24,7 +29,7 @@ import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
-/** 받은 사건을 판정하고 한 번만 저장한 뒤 확인 순번을 올린다(F-RNT-16 2·7단계). 부르기 전에 단말의 행과 대여 요청을 잠근다. */
+/** 받은 사건을 판정하고 한 번만 저장한 뒤 확인 순번을 올린다(F-RNT-16 2·7단계). 부르기 전에 단말의 행, 대여 요청, 대여를 잠근다. */
 @Component
 @RequiredArgsConstructor
 class DeviceEventRecorder {
@@ -34,6 +39,8 @@ class DeviceEventRecorder {
     private final RentRequestRepository rentRequests;
     private final TempUnlockRequestRepository tempUnlocks;
     private final OpenEvidenceJudge openEvidences;
+    private final LockJudge locks;
+    private final TempUnlockJudge unlocks;
     private final DeviceAnomalies anomalies;
 
     /** 사건들이 가리키는 대여. 처리하기 전에 그 대여 요청을 모두 잠근다. */
@@ -71,9 +78,10 @@ class DeviceEventRecorder {
                     anomalies.leaveNotOwned(source, event);
                 }
             } else if (isNew) {
-                Optional<EventHandling> handling = judge(pass, bikeNo.get(), event);
-                if (handling.isPresent()) {
-                    save(source, bikeNo.get(), received, event, handling.get());
+                Optional<Judged> judged = judge(pass, source, bikeNo.get(), event);
+                if (judged.isPresent()) {
+                    save(source, bikeNo.get(), received, event, judged.get().handling());
+                    Stream.ofNullable(judged.get().lateLock()).forEach(pass::addLateLock);
                 } else {
                     heldSeqs.add(received.eventSeq());
                 }
@@ -82,27 +90,42 @@ class DeviceEventRecorder {
         return new RecordedEvents(cursors.advanceAck(source.key(), ackSeq, discardedSeqs), discardedSeqs, heldSeqs);
     }
 
-    /**
-     * 사건을 판정한다. 저장하지 않고 두어야 하면 비어 있다.
-     *
-     * <p>반납 판정(R-RNT-09)과 임시잠금 해제(F-RNT-04)를 구현하기 전에는 그 사건을 저장하지 않는다. 확인 순번이 그 앞에서 멈춰 단말이 기록을 지우지 않고 다시
-     * 보내므로, 구현한 뒤에 처리할 수 있다.
-     */
-    private Optional<EventHandling> judge(EvidencePass pass, String bikeNo, DeviceEvent event) {
+    /** 사건을 판정한다. 대여 확정을 미뤄 저장하지 않고 두어야 하면 비어 있다. */
+    private Optional<Judged> judge(EvidencePass pass, DeviceSource source, String bikeNo, DeviceEvent event) {
         @Nullable String rentalId = event.rentalId();
         if (rentalId == null) {
-            return Optional.of(EventHandling.RECORDED);
+            return Optional.of(Judged.of(EventHandling.RECORDED));
         }
         if (pass.isDeferred(rentalId)) {
             return Optional.empty();
         }
         return switch (event.type()) {
-            case SESSION_END -> Optional.of(EventHandling.RECORDED);
-            case TEMP_UNLOCK -> Optional.empty();
-            case UNLOCK_EXEC -> event.isRentUnlock() ? Optional.of(judgeExecution(rentalId)) : Optional.empty();
-            case UNLOCK_RESULT -> event.isRentUnlock() ? judgeUnlock(pass, bikeNo, rentalId, event) : Optional.empty();
-            case LOCK_RESULT -> judgeLock(pass, rentalId, event);
+            case SESSION_END -> Optional.of(Judged.of(EventHandling.RECORDED));
+            case UNLOCK_EXEC ->
+                Optional.of(Judged.of(event.isRentUnlock() ? judgeExecution(rentalId) : EventHandling.RECORDED));
+            case UNLOCK_RESULT ->
+                event.isRentUnlock()
+                        ? judgeUnlock(pass, bikeNo, rentalId, event).map(Judged::of)
+                        : Optional.of(Judged.of(unlocks.judgeResult(
+                                toRideEvent(source, bikeNo, rentalId, event),
+                                Objects.requireNonNull(event.unlock()),
+                                pass.now())));
+            case TEMP_UNLOCK ->
+                Optional.of(Judged.of(unlocks.judgeSessionUnlock(
+                        toRideEvent(source, bikeNo, rentalId, event),
+                        Objects.requireNonNull(event.sessionUnlock()),
+                        pass.now())));
+            case LOCK_RESULT -> judgeLock(pass, source, bikeNo, rentalId, event);
         };
+    }
+
+    private RideEvent toRideEvent(DeviceSource source, String bikeNo, String rentalId, DeviceEvent event) {
+        return new RideEvent(
+                new EventRef(source.key(), event.eventSeq()),
+                bikeNo,
+                rentalId,
+                cursors.resolve(source.key(), event.time()).orElse(null),
+                source.receivedAt());
     }
 
     /** 이미 열림 증거로 확정한 대여인데 해제 결과가 없으면 이 해제 실행이 풀린 기록이다(ERD 3.18). */
@@ -121,14 +144,17 @@ class DeviceEventRecorder {
         return toHandling(openEvidences.judge(pass, rentalId, unlock.deviceNonce(), evidenceOf(event)));
     }
 
-    /** 대여 번호가 담긴 잠금은 그 대여가 열렸었다는 증거다. 확정한 대여면 반납 판정을 기다린다. */
-    private Optional<EventHandling> judgeLock(EvidencePass pass, String rentalId, DeviceEvent event) {
-        Verdict verdict = openEvidences.judge(pass, rentalId, null, evidenceOf(event));
-        if (verdict != Verdict.DEFERRED && !openEvidences.isConfirmed(rentalId)) {
-            return Optional.of(EventHandling.RECORDED);
+    /** 대여 번호가 담긴 잠금은 그 대여가 열렸었다는 증거다. 확정한 대여면 이어서 반납 판정을 한다(R-RNT-04). */
+    private Optional<Judged> judgeLock(
+            EvidencePass pass, DeviceSource source, String bikeNo, String rentalId, DeviceEvent event) {
+        if (openEvidences.judge(pass, rentalId, null, evidenceOf(event)) == Verdict.DEFERRED) {
+            return Optional.empty();
         }
-        pass.holdLock(rentalId);
-        return Optional.empty();
+        if (!openEvidences.isConfirmed(rentalId)) {
+            return Optional.of(Judged.of(EventHandling.RECORDED));
+        }
+        return Optional.of(locks.judge(
+                toRideEvent(source, bikeNo, rentalId, event), Objects.requireNonNull(event.lock()), pass.now()));
     }
 
     private static Optional<EventHandling> toHandling(Verdict verdict) {

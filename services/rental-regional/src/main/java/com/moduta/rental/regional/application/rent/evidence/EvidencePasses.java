@@ -4,7 +4,9 @@ import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.port.CentralSlotPort;
 import com.moduta.rental.regional.application.rent.LateConfirmNotice;
+import com.moduta.rental.regional.application.ride.AdminReturnCorrection;
 import com.moduta.rental.regional.domain.rent.SlotAnswer;
+import com.moduta.rental.regional.domain.rental.RentalRepository;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,6 +32,8 @@ public class EvidencePasses {
 
     private final CentralSlotPort slots;
     private final LateConfirmNotice lateConfirmNotice;
+    private final AdminReturnCorrection adminReturns;
+    private final RentalRepository rentals;
     private final DatabaseTime databaseTime;
     private final TransactionTemplate transaction;
 
@@ -45,7 +49,8 @@ public class EvidencePasses {
             EvidencePass pass = new EvidencePass(() -> databaseTime.now().atOffset(ZoneOffset.UTC), replies, givenUp);
             T result = Objects.requireNonNull(transaction.execute(status -> {
                 T judged = body.apply(pass);
-                pass.stillRiding().forEach((rental, userId) -> lateConfirmNotice.request(rental, userId, pass.now()));
+                pass.lateLocks().forEach(lock -> adminReturns.settle(lock, pass.now()));
+                notifyStillRiding(pass);
                 return judged;
             }));
             if (!pass.willRunAgain()) {
@@ -55,6 +60,15 @@ public class EvidencePasses {
                 replies.put(ask.rentRequestId(), new SlotReply(ask, call(ask)));
             }
         }
+    }
+
+    /** 함께 온 잠금으로 반납까지 끝났으면 반납 완료를 알리므로, 아직 끝나지 않은 대여만 알린다. */
+    private void notifyStillRiding(EvidencePass pass) {
+        pass.lateConfirmed().forEach((rental, userId) -> {
+            if (rentals.isOpen(rental.rentalId())) {
+                lateConfirmNotice.request(rental, userId, pass.now());
+            }
+        });
     }
 
     private @Nullable SlotAnswer call(SlotAsk ask) {
