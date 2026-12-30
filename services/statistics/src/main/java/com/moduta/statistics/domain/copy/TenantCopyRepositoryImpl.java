@@ -76,6 +76,15 @@ class TenantCopyRepositoryImpl implements TenantCopyRepository {
     }
 
     @Override
+    public List<String> findAllSnapshotTenantIds() {
+        return jdbc.sql("""
+                SELECT tenant_id
+                  FROM tenant_snapshot
+                 ORDER BY tenant_id ASC
+                """).query(String.class).list();
+    }
+
+    @Override
     public int updateNameIfNewer(String tenantId, String tenantName, long infoChangeNo) {
         return jdbc.sql("""
                 UPDATE tenant_snapshot
