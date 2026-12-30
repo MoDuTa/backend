@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.JsonNode;
 
-/** F-STT-03 API-TNT-31 호출 어댑터. 무응답·503·403·404·형식 오류는 확인 번호를 유지하도록 empty를 반환한다. */
+/** F-STT-03·04 API-TNT-31 호출 어댑터. 무응답·503·403·404·형식 오류는 확인 번호를 유지하도록 empty를 반환한다. */
 @Component
 @RequiredArgsConstructor
 class TenantClientAdapter implements TenantHistoryPort {
