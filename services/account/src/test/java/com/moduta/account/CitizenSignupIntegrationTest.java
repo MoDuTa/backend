@@ -2471,6 +2471,16 @@ class CitizenSignupIntegrationTest {
         assertThat(first.userId()).isNotNull().isEqualTo(second.userId());
         assertThat(first.signupRequestId()).isEqualTo(second.signupRequestId());
         assertThat(results).filteredOn(r -> r.value().recoveryCode() != null).hasSize(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM recovery_code WHERE account_id=?")
+                        .param(first.userId())
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("""
+            SELECT payload->>'action' FROM outbox_event
+            WHERE event_type='EV-ACC-06' AND payload->>'targetAccountId'=?
+            """).param(first.userId()).query(String.class).list())
+                .containsExactly("SIGNUP_COMPLETED");
         assertThat(jdbc.sql("SELECT count(*) FROM citizen_profile")
                         .query(Integer.class)
                         .single())

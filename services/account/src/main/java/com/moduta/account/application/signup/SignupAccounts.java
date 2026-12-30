@@ -118,8 +118,12 @@ class SignupAccounts {
                 .optional()
                 .orElseThrow(ACC_SIGNUP_PROOF_INVALID::failure);
         migrations.onSignup(id, phone, now);
+        return issueRecoveryCode(id, now, "SIGNUP_COMPLETED");
+    }
+
+    String issueRecoveryCode(String id, Instant now, String action) {
         String code = recovery.issue(id);
-        audit.changed("SIGNUP_COMPLETED", id, "CITIZEN", id, null, now);
+        audit.changed(action, id, "CITIZEN", id, null, now);
         return code;
     }
 }

@@ -139,6 +139,23 @@ public class RegisterMigration {
         // 원문 읽기는 트랜잭션 밖에서 끝내고, 묶음 응답에는 기존 회원번호를 저장하지 않는다.
         var response = idem.execute("API-ACC-62", key, c, () -> {
             lockRequestIds(jdbc, ids);
+            // D-ACC-78·79. 완료·철회가 잠금을 먼저 잡았다면 커밋된 뒤 새 문장에서 등록 결과를 읽는다.
+            var rechecks = inputs.stream()
+                    .filter(i -> i.file() == null && i.rejected() == null)
+                    .map(i -> i.checked().source())
+                    .distinct()
+                    .toList();
+            if (!rechecks.isEmpty()) {
+                jdbc.sql("""
+                    SELECT account_id FROM account WHERE account_id IN (
+                        SELECT account_id FROM migration_source WHERE tenant_id=:tenant AND source_id IN (:sources))
+                    ORDER BY account_id FOR UPDATE
+                    """)
+                        .param("tenant", tenant)
+                        .param("sources", rechecks)
+                        .query(String.class)
+                        .list();
+            }
             var byId = new HashMap<String, Outcome>();
             inputs.stream()
                     .sorted(Comparator.comparing(Input::lockKey, Comparator.nullsFirst(Comparator.naturalOrder()))
@@ -315,7 +332,12 @@ public class RegisterMigration {
 
     private Optional<Outcome> stored(String tenant, Command c, Member x, Checked checked) {
         return jdbc.sql("""
-            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id,CASE WHEN close_reason='RETENTION_EXPIRED' THEN NULL ELSE close_type END
+            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id,CASE WHEN close_reason='RETENTION_EXPIRED' THEN NULL ELSE close_type END,
+                EXISTS(SELECT FROM account a WHERE a.account_id=q.account_id AND a.status='FIRST_LOGIN')
+                OR (q.first_login_event_id IS NULL AND EXISTS(
+                  SELECT FROM first_login_application app WHERE app.account_id=q.account_id AND app.status='COMPLETED')
+                  AND EXISTS(
+                  SELECT FROM migration_source s WHERE s.tenant_id=q.tenant_id AND s.source_id=q.source_id AND s.retention_years IS NULL))
             FROM migration_request q
             WHERE tenant_id=? AND (request_id=? OR (source_id=? AND original_request_id IS NULL
                 -- 미등록 불일치를 정정한 새 판은 직전 보류 대신 새 요청으로 판정한다.
@@ -351,9 +373,9 @@ public class RegisterMigration {
                     return switch (r.getString(5)) {
                         case "REGISTERED" ->
                             new Outcome(
-                                    "LINKED",
+                                    "CREATED".equals(r.getString(10)) ? "CREATED" : "LINKED",
                                     r.getString(6),
-                                    false,
+                                    r.getBoolean(13),
                                     r.getTimestamp(7) == null
                                             ? null
                                             : r.getTimestamp(7).toInstant(),
