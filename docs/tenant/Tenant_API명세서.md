@@ -2389,7 +2389,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632604
 | billing | F-BIL-23 이용권 승계 | [API-BIL-25](../billing/Billing_API명세서.md#api-bil-25) | POST `/internal/billing/succession-result-queries` · 저장 결과만 조회 | 철거 뒤에도 조회 가능 · 철거 전 검증 실패 시 보류 |
 | mileage | F-MIL-13 마일리지 최초 이관·정정 | [API-MIL-14](../mileage/Mileage_API명세서.md#api-mil-14) | POST `/internal/mileage/migration-result-queries` · 저장 결과만 조회 | 철거 뒤에도 조회 가능 · 철거 전 검증 실패 시 보류 |
 | 지역 rental | F-RNT-35 과거 대여 | [API-RNT-45](../rental/Rent_API명세서.md#api-rnt-45) | POST `/internal/rental/migrated-rentals/result-queries` · 저장 결과만 조회 | 철거 전에만 조회 가능 · 철거 전 검증 실패 시 보류 |
-| payment | F-PAY-10 기존 서비스 결제 저장 | [API-PAY-16](../payment/Payment_API명세서.md#api-pay-16) | POST `/internal/payment/migrated-payments/result-queries` · 반영 요청 번호로 저장 결과만 조회 | 응답 불완전 시 전환·철거 보류 |
+| payment | F-PAY-10 기존 서비스 결제 저장 | [API-PAY-16](../payment/Payment_API명세서.md#api-pay-16) | POST `/internal/payment/migrated-payments/result-queries` · 반영 요청 번호로 저장 결과만 조회 | 철거 전 응답 불완전 시 전환·철거 보류 · 철거 뒤 추가 조회는 협의 중 |
 
 **API-ACC-55의 결과를 API-TNT-18로 옮기는 대응**
 
@@ -2435,6 +2435,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 - 전체 건수와 요청·응답 번호 집합을 대조한다. 중복·누락·추가 번호, 요청 종류 불일치, 알 수 없는 코드, 3초 무응답은 전환·철거를 보류한다. 실패 범위만 다시 조회한다. 최종 확인 전에 대상이나 근거가 바뀌면 해당 범위의 최신 목록으로 재검증한다. 원 등록·승계·정정을 재실행하지 않는다.
 - `decommission_check_history`에 READBACK 시도별로 증빙 참조를 남긴다. 증빙의 공통 항목은 원 지자체·실제 종료 적용 번호·기관·이관·서비스·업무·목록 버전·건수, 각 행은 요청 번호·원래 결과 코드·조회 시각이다. 회원 원문, 대여 상세, 결제 상세(`saved`)와 응답 전문은 제외한다. 인프라 최종 확인 전에 증빙을 다시 읽을 수 있어야 한다. 보존 기한과 접근 권한은 협의한다.
 - 철거 뒤 API-RNT-45 호출은 금지한다. 마지막 증빙과 보존된 중앙 대여 상세를 이용한다. API-BIL-25·API-MIL-14는 기존 지역 번호로 추가 조회할 수 있으며 철거 당시 증빙을 덮어쓰지 않는다.
+- 철거 뒤 API-PAY-16 추가 조회는 payment와 협의 중이다. 합의 전에는 철거 뒤에 호출하지 않는다. 허용되면 tenant가 원래 지자체 번호와 철거 때 확인한 반영 요청 번호로만 조회한다. `NONE`이 `SAVED`로 바뀌어도 철거 당시 `READBACK` 증빙을 덮어쓰지 않는다.
 
 **인프라 연동**
 
@@ -3077,6 +3078,7 @@ F-TNT-10 E2(policy의 처리)·E3(앱의 처리), F-TNT-11 E1~E3, F-TNT-12 E1~E3
 | [제안] 지역 증빙 조회 번호·경로, API-ACC-77과 공통 응답 형식·대량 분할, 운영 주체 간 인수 자료 전달 세부 절차 | 3.5, `decommission_check_history` | integration·account·인프라팀·중앙 rental | 철거 절차 확정 때 |
 | [제안] API-ITG-10의 결제 업무 구분값과 업무별 미확정 목록 전달 경로·버전·건수, ‘미전송 종료’ 건수를 받는 항목(D-TNT-56), 조회당 최대 100건, 증빙 보존 기한과 접근 권한 | [3.5 직접 조회](#tnt-migration-readback), API-BIL-25·MIL-14·RNT-45·PAY-16 | integration·billing·mileage·지역 rental·payment·인프라팀 | 철거 시험 전 |
 | [payment·integration과 맞출 것] API-PAY-16에만 `tenant` 호출을 허용하고 API-ITG-10에 결제 이관 미확정 목록을 추가하는 변경의 반영 시점. API-PAY-15는 `integration`만 호출한다 | F-TNT-12 정리 확인, [3.5 직접 조회](#tnt-migration-readback) | payment·integration | 철거 시험 전 |
+| [payment와 맞출 것] 철거 뒤에도 기존 지자체 번호로 API-PAY-16 추가 조회를 허용할지. 허용 시 철거 당시 `READBACK` 증빙은 유지한다 | F-TNT-12 정리 확인, [3.5 직접 조회](#tnt-migration-readback) | payment | 철거 시험 전 |
 | [integration과 맞출 것] 계정 사전 등록 결과를 모두 받기 전에는 `ROSTER_ONLY`가 아니라 `REGISTERING`을 답하는지와 두 사유 값 이름(안)의 확정. 요구 수준(제출 직전 `READY` 또는 `CHECKING`·`ROSTER_ONLY`, 수락 직전 `READY`), 중앙 MASTER의 수락으로만 개시하고 자동 개시를 두지 않는 것은 확정이다(D-TNT-54). 22:00·04:00 수치는 안 | API-TNT-04·05·08·20·21, API-ITG-08 | integration | 전환 연동 시험 전 |
 | [연동 시험] 하루 한 번 `firstActivatedAt`으로 빈 개시 시각만 복구하고 재개 시각으로 대체하지 않는지 검증(제공·복구 기준은 D-TNT-55 확정) | API-TNT-29, EV-TNT-02 | account, integration | 두 서비스의 사본 반영 때 |
 | [제안] 정책 정정본이 policy에 도달하기 전 준비 완료 보류, 동시 변경 시 원본 차수 대조 필요 여부. API-ITG-08의 기존 응답은 유지 | API-TNT-04·05·08·20·21, API-POL-17 | integration·공통 설계 | 전환 연동 시험 전 |
