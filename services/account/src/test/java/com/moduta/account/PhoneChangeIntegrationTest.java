@@ -18,6 +18,7 @@ import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.user.CurrentUser;
+import com.nimbusds.jwt.SignedJWT;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -69,6 +70,9 @@ class PhoneChangeIntegrationTest {
 
     @Autowired
     LoginCitizen login;
+
+    @Autowired
+    SessionStore sessions;
 
     @Autowired
     Passwords passwords;
@@ -193,11 +197,16 @@ class PhoneChangeIntegrationTest {
     }
 
     private ResultActions send(String id, String key, ChangeCitizenPhone.Command body) throws Exception {
+        return send(id, id + "-session", 1L, key, body);
+    }
+
+    private ResultActions send(String id, String session, long version, String key, ChangeCitizenPhone.Command body)
+            throws Exception {
         var request = post("/me/account/phone-changes")
                 .with(fromGateway()
                         .user(UserRole.CITIZEN, id)
-                        .header("X-Session-ID", id + "-session")
-                        .header("X-Session-Version", "1"))
+                        .header("X-Session-ID", session)
+                        .header("X-Session-Version", Long.toString(version)))
                 .contentType("application/json")
                 .content(json.writeValueAsBytes(body));
         if (key != null) request.header("Idempotency-Key", key);
@@ -344,6 +353,52 @@ class PhoneChangeIntegrationTest {
         assertThat(count("outbox_event WHERE event_type='EV-ACC-02' AND payload->>'reason'='PHONE_CHANGED'"))
                 .isOne();
         assertThat(count("session_sync WHERE operation='END'")).isOne();
+    }
+
+    @Test
+    @DisplayName("API-ACC-82 번호 변경 응답을 잃고 같은 회원이 다시 로그인해 재전송하면 최초 결과와 새 세션을 유지한다")
+    void replayAfterLogin() throws Exception {
+        var body = command("alice", PENDING);
+        var first = send("alice", "lost", body)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("CHANGED"))
+                .andExpect(jsonPath("$.data.isMigrationLinked").value(true))
+                .andReturn()
+                .getResponse();
+        changed(PENDING);
+        assertThat(sessions.find("alice", false)
+                        .orElseThrow()
+                        .check("alice-session", 1, Instant.now())
+                        .result())
+                .isEqualTo("BLOCKED");
+
+        var response = request("/account/logins/citizen", new LoginCitizen.Command("alice", password, false))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.session.sessionType").value("NORMAL"))
+                .andReturn()
+                .getResponse();
+        var token = json.readTree(response.getContentAsByteArray())
+                .at("/data/session/accessToken")
+                .asString();
+        var claims = SignedJWT.parse(token).getJWTClaimsSet();
+        var session = claims.getStringClaim("sessionId");
+        long version = claims.getLongClaim("sessionVersion");
+        assertThat(claims.getSubject()).isEqualTo("alice");
+        assertThat(session).isNotEqualTo("alice-session");
+        assertThat(version).isGreaterThan(1L);
+        int events = count("outbox_event");
+
+        // RT-GWY-68이 새 토큰에서 전달하는 회원 번호와 세션만 바꾼다.
+        var replay = send(claims.getSubject(), session, version, "lost", body)
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse();
+        assertThat(json.readTree(replay.getContentAsByteArray()).path("data"))
+                .isEqualTo(json.readTree(first.getContentAsByteArray()).path("data"));
+        var current = sessions.find("alice", false).orElseThrow();
+        assertThat(current.check(session, version, Instant.now()).result()).isEqualTo("VALID");
+        assertThat(current.credentialVersion()).isEqualTo(2L);
+        assertThat(count("outbox_event")).isEqualTo(events);
     }
 
     @Test
