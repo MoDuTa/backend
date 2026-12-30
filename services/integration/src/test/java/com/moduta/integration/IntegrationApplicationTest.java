@@ -106,6 +106,48 @@ class IntegrationApplicationTest {
     }
 
     @Test
+    @DisplayName("R-ITG-03 재개 무응답 한도 이후 같은 키·순번·행을 다시 보내고 접수 뒤 중복 전송하지 않는다")
+    void replayLostResume() {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        when(station.send(anyString(), anyString(), anyString(), any()))
+                .thenThrow(new ResourceAccessException("lost"))
+                .thenThrow(new ResourceAccessException("lost"))
+                .thenAnswer(i -> {
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .put("jobId", (String) i.getArgument(0))
+                            .put("stage", "BEACON")
+                            .put("resumeSeq", 1)
+                            .put("accepted", true);
+                    return root;
+                });
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        step.set(2);
+        tick(id);
+        String stage =
+                jdbc.sql("select stage_id from asset_stage").query(String.class).single();
+        resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof");
+        jdbc.sql("update asset_stage set timeout_count=10").update();
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        assertThat(state(id)).isEqualTo("HELD");
+        due(id);
+        assertThat(state(id)).isEqualTo("APPLYING");
+        due(id);
+        due(id);
+        var calls = org.mockito.Mockito.mockingDetails(station).getInvocations().stream()
+                .filter(i -> i.getMethod().getName().equals("send") && "resumptions".equals(i.getArgument(1)))
+                .toList();
+        assertThat(calls).hasSize(2);
+        assertThat(calls.getFirst().getArguments())
+                .containsExactly(calls.getLast().getArguments());
+        step.set(3);
+        due(id);
+        assertThat(state(id)).isEqualTo("COMPLETE");
+    }
+
+    @Test
     @DisplayName("F-ITG-04 E3 최초 요청과 열 번의 재시도 후 결과만 대조한다")
     void exhaustedAssets() {
         String id = prepareBeacon();
