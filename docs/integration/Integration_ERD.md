@@ -680,6 +680,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `closing_members` | integer | Y | — | 기존 기관의 마감 집계에 적힌 마감 회원 수. 마감 명단, 종료 확정본과 그 정정본에만 있음 | 07·08·11·12 |
 | `org_excluded_members` | integer | Y | — | 기존 기관이 이전 거부·철회·기존 서비스 탈퇴로 그 판에서 뺀 회원 수. 신원은 받지 않음 | 07·08·11·12 |
 | `verified_at` | timestamptz | Y | — | 전체 검사 통과 시각 | 08·09·10·12·15 |
+| `precheck_failed_at` | timestamptz | Y | — | 종료 확정본 전체 검사 실패 확정 시각. 정정본은 허용하고 등록과 보관 기간 통지에서 제외 | 08·09 |
 | `precheck_started_at` | timestamptz | Y | — | API-ACC-61 최초 전송 직전에 기록한 시각 | 09·11·15 |
 | `phone_checked_version` | varchar(40) | Y | — | Account가 중복 검사를 마친 판 | 09·15 |
 | `phone_checked_at` | timestamptz | Y | — | 기관 내 이관 대상 회원 전체의 전화번호 중복 판정 완료 | 09·15 |
@@ -698,6 +699,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **보관 기한과 원본 대조** · 최초 서비스 개시 시각을 기준으로 대여 이력은 1년, 마일리지·옛 결제·실제 종료일이 없는 미사용 이용권은 3년 보관한다. 종료일이 정해진 이용권은 해당 종료일까지 보관한다. 3년 대상 자료가 하나라도 있는 회원은 3년, 나머지 회원은 1년이다. 정정본은 개시 시각을 바꾸지 않는다. 종료 확정본 검증 후 개시 전에 가입 대기·PASS 보류를 포함하여 기존 계정 요청 번호별 보관 연수를 별도 내부 일괄 API로 전달한다. API-ACC-62 등록 내용은 유지한다. 판 식별자와 직전 판 참조로 순서를 확인하며 동일 판 재처리는 중복 반영하지 않는다. 상세 요청·응답 규격은 Account 협의 후 확정한다.
 - **계정 검사** · 마감 명단과 종료 확정본의 회원 중 입력 검사를 통과한 대상만 Account에 보낸다. 기관 내 모든 원천을 합쳐 API-ACC-61로 전화번호 중복을 먼저 확인한다. 종료 확정본은 새 판으로 다시 검사하고 이미 등록한 회원은 그대로 둔다. 검사를 통과한 회원을 API-ACC-62로 최대 500명씩 보낸다. 대상 0명은 마감·검증 근거만 남기고 두 API를 호출하지 않는다. 전환 대상 자체가 없는 지역과 구별한다(D-ITG-34·47).
 - **검사 제약**: PREPARED는 PRELIMINARY만 가능하다. 검사 판과 시각(`phone_checked_version`·`phone_checked_at`, `ck_mig_phone`)은 함께 비우거나 검증한 현재 자료의 버전과 검증 이후 시각으로 기록한다. HELD일 때만 `reason_code`를 둔다. API 6.2의 `ITG_`를 붙여 MIGRATION_CONFLICT, MIGRATION_INCOMPLETE, TRADE_OPEN, BUNDLE_MISMATCH, SCHEMA_INVALID, CLOSE_CHECK_FAILED, STAGING_INTERRUPTED, COLLECTION_BLOCKED, SOURCE_INVALID, MANIFEST_MISSING, SOURCE_VERSION_CONFLICT 중 하나를 쓴다.
+- `ck_precheck_failure`는 사전 검사를 시작했고 완료되지 않은 종료 확정본에만 실패 시각을 허용한다.
 - **철거 전 범위** · `ck_mig_precheck`는 사전 검사 시도를 검증된 마감 명단과 종료 확정본으로 제한한다. `precheck_started_at`은 재시도 때 유지하며, 검사 완료 시각은 이 값 이상이어야 한다. `migration_id`가 `migrationRef`다. 종료 요청(API-ACC-93)에는 그 회원을 등록할 때 쓴 판의 `migration_id`를 그대로 보낸다. 사전 검사 응답 유실은 이관 범위가 없다는 근거가 될 수 없다.
 
 **값 목록**

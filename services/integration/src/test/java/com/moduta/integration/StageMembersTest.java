@@ -30,6 +30,9 @@ class StageMembersTest {
     @Autowired
     StageMembers service;
 
+    @Autowired
+    com.moduta.integration.application.CloseDroppedMembers closeDropped;
+
     private final Owner owner = new Owner("SOURCE", "0001", "01");
 
     @BeforeEach
@@ -522,6 +525,8 @@ class StageMembersTest {
         var first = service.execute(change(x, 1, null));
         assertThat(first.status()).isEqualTo("VERIFIED");
         var y = change(input("FINAL", "v3", first.migrationId(), 0, false), 2, "correction");
+        assertThatThrownBy(() -> service.execute(y)).hasMessage("ITG_CLOSE_PENDING");
+        closeDropped.execute(first.migrationId());
         service.execute(y);
         assertThat(db.sql("select count(*) from migration_member where status='STAGED'")
                         .query(Integer.class)
@@ -614,5 +619,73 @@ class StageMembersTest {
         if (result.equals("409") || result.equals("FAILED"))
             assertThat(service.execute(next).status()).isEqualTo("VERIFIED");
         else assertThatThrownBy(() -> service.execute(next)).hasMessage("ITG_PRECHECK_INCOMPLETE");
+    }
+
+    @Test
+    @DisplayName("F-ITG-07 준비본 발급 차수 검증과 준비본 간 연결")
+    void preliminarySequence() {
+        var bad = input("PRELIMINARY", "bad", "", 0, false);
+        rows(
+                bad,
+                0,
+                new Entry(
+                        new Owner("SOURCE", "0001", "x".repeat(41)),
+                        bad.files().getFirst().rows().getFirst().values()));
+        assertThat(service.execute(bad).status()).isEqualTo("HELD");
+        var first = service.execute(input("PRELIMINARY", "ok", "", 0, false));
+        assertThat(service.execute(input("PRELIMINARY", "next", first.migrationId(), 0, false))
+                        .status())
+                .isEqualTo("PREPARED");
+    }
+
+    @Test
+    @DisplayName("F-ITG-08 미사용 이용권에 잘못된 만료 시각이 있으면 격리한다")
+    void invalidUnusedExpiry() {
+        var x = input("FINAL", "v2", roster(), 0, false);
+        var pass = new TreeMap<>(x.files().get(2).rows().getFirst().values());
+        pass.put("expiresAt", "not-a-date");
+        rows(x, 2, new Entry(owner, pass));
+        service.execute(x);
+        assertThat(db.sql("select count(*) from exception_case where file_kind='PASS'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-08 다른 원천의 대여 번호가 충돌하면 먼저 받은 행도 전송하지 않는다")
+    void duplicateAcrossSources() {
+        var x = input("FINAL", "v2", roster(), 0, false);
+        db.sql(
+                        "insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused) values('other','ORG','OTHER','MEMBER','1','1','location2',now(),false)")
+                .update();
+        var other = new Owner("OTHER", "0001", "01");
+        var folder = x.files().getFirst().objectRef().replace("members.csv", "");
+        x.files()
+                .add(new File(
+                        "MEMBER",
+                        folder + "other.csv",
+                        "f".repeat(64),
+                        1,
+                        List.of(new Entry(
+                                other,
+                                Map.of(
+                                        "memberDataRef",
+                                        x.accountManifest().replace("manifest.json", "records/y.json")))),
+                        "other"));
+        x.files()
+                .add(new File(
+                        "RENTAL",
+                        folder + "ride.csv",
+                        "9".repeat(64),
+                        1,
+                        List.of(new Entry(
+                                other, x.files().get(3).rows().getFirst().values())),
+                        "other"));
+        assertThat(service.execute(change(x, 3, null)).status()).isEqualTo("VERIFIED");
+        assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='RENTAL'")
+                        .query(String.class)
+                        .list())
+                .containsExactly("HELD");
     }
 }
