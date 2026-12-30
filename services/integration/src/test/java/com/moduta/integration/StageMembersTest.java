@@ -436,12 +436,52 @@ class StageMembersTest {
         var d = new TreeMap<>(a);
         d.remove("returned");
         d.put("legacyRentalId", "D");
-        rows(in, 3, new Entry(owner, a), new Entry(owner, b), new Entry(owner, c), new Entry(owner, d));
+        var e = new TreeMap<>(c);
+        e.put("legacyRentalId", "E");
+        e.put("bikeRetired", " ");
+        e.put("stationRemoved", "true");
+        var f = new TreeMap<>(e);
+        f.put("legacyRentalId", "F");
+        f.put("stationRemoved", "");
+        f.put("returnStationId", "S2");
+        var g = new TreeMap<>(f);
+        g.remove("returned");
+        g.put("legacyRentalId", "G");
+        var h = new TreeMap<>(g);
+        h.put("legacyRentalId", "H");
+        h.put("bikeRetired", "true");
+        rows(
+                in,
+                3,
+                new Entry(owner, a),
+                new Entry(owner, b),
+                new Entry(owner, c),
+                new Entry(owner, d),
+                new Entry(owner, e),
+                new Entry(owner, f),
+                new Entry(owner, g),
+                new Entry(owner, h));
         service.execute(in);
         assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='RENTAL'")
                         .query(String.class)
                         .list())
-                .containsExactlyInAnyOrder("EXCLUDED", "EXCLUDED", "HELD");
+                .containsExactlyInAnyOrder(
+                        "EXCLUDED", "EXCLUDED", "HELD", "EXCLUDED", "EXCLUDED", "WAITING", "HELD", "EXCLUDED");
+        assertThat(db.sql(
+                                "select source_item_id from migration_item join item_origin using(item_id) where kind='RENTAL' and reason_code='ITG_RENTAL_MAPPING_UNKNOWN'")
+                        .query(String.class)
+                        .list())
+                .containsExactlyInAnyOrder("C", "G");
+        assertThat(db.sql(
+                                "select reason_code from migration_item join item_origin using(item_id) where source_item_id='D'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("MISSING_FARE");
+        assertThat(db.sql(
+                                "select reason_code from migration_item join item_origin using(item_id) where source_item_id='E'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("REMOVED_STATION");
         assertThat(db.sql("select count(*) from exception_case where file_kind='RENTAL'")
                         .query(Integer.class)
                         .single())
