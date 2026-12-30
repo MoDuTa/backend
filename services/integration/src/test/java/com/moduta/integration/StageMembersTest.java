@@ -441,12 +441,17 @@ class StageMembersTest {
         assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='RENTAL'")
                         .query(String.class)
                         .list())
-                .containsExactlyInAnyOrder("EXCLUDED", "EXCLUDED", "HELD", "HELD", "EXCLUDED", "WAITING");
+                .containsExactlyInAnyOrder("EXCLUDED", "EXCLUDED", "HELD", "EXCLUDED", "EXCLUDED", "WAITING");
         assertThat(db.sql(
                                 "select source_item_id from migration_item join item_origin using(item_id) where kind='RENTAL' and reason_code='ITG_RENTAL_MAPPING_UNKNOWN'")
                         .query(String.class)
                         .list())
-                .containsExactlyInAnyOrder("C", "D");
+                .containsExactly("C");
+        assertThat(db.sql(
+                                "select reason_code from migration_item join item_origin using(item_id) where source_item_id='D'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("MISSING_FARE");
         assertThat(db.sql(
                                 "select reason_code from migration_item join item_origin using(item_id) where source_item_id='E'")
                         .query(String.class)
@@ -455,7 +460,7 @@ class StageMembersTest {
         assertThat(db.sql("select count(*) from exception_case where file_kind='RENTAL'")
                         .query(Integer.class)
                         .single())
-                .isEqualTo(2);
+                .isOne();
     }
 
     @Test

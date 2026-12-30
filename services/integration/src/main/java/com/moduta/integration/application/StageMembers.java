@@ -604,7 +604,7 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                                                                     ? "CLOSED_WITHOUT_RETURN"
                                                                     : "";
                     String importId = next();
-                    if (rental && (!values.containsKey("returned") || (missingStation && exclusion.isEmpty()))) {
+                    if (rental && exclusion.isEmpty() && (!values.containsKey("returned") || missingStation)) {
                         db.sql(
                                         "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_RENTAL_MAPPING_UNKNOWN')")
                                 .params(importId, fid, line, member.id, item)
