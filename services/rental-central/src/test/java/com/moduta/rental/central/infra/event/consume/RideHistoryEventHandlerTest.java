@@ -54,6 +54,12 @@ class RideHistoryEventHandlerTest {
              "endedAt":"2026-12-19T15:20:40+09:00","returnStationId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632102",
              "isNoCharge":false,"correctionCause":null,"policyVersion":"0193d4e7-1da0-7fa4-a501-f4c7b1632070"}""";
 
+    /** Billing API 명세서 4.1의 필드 */
+    private static final String CHARGE_APPLIED = """
+            {"rentalId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632001","revision":1,
+             "userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632040","result":"APPLIED","amount":1000,
+             "processedAt":"2026-12-19T15:20:46+09:00"}""";
+
     /** API 명세서 4.11의 예시 */
     private static final String MIGRATED_SAVED = """
             {"historyId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632610","userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632040",
@@ -66,6 +72,9 @@ class RideHistoryEventHandlerTest {
 
     @Autowired
     FeeConfirmedHandler feeHandler;
+
+    @Autowired
+    ChargeProcessedHandler chargeHandler;
 
     @Autowired
     MigratedRideSavedHandler migratedHandler;
@@ -211,6 +220,8 @@ class RideHistoryEventHandlerTest {
     @DisplayName("F-RNT-34 E3 탈퇴 확정 전에 요금만 온 대여도, 뒤에 온 대여 종료를 회원 번호 없이 합친다")
     void unlinksFeeOnlyRide() {
         feeHandler.handle(fee(FEE_CONFIRMED));
+        // 요금이 반영되기 전에는 탈퇴를 잠그지 못한다(F-RNT-27 E1)
+        chargeHandler.handle(EventEnvelopes.of("EV-BIL-01", "001", CHARGE_APPLIED));
         withdraw();
 
         endedHandler.handle(ended(RIDE_ENDED));
