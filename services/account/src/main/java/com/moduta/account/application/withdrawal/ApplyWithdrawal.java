@@ -14,6 +14,7 @@ import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.*;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -67,10 +68,20 @@ public class ApplyWithdrawal {
     public Result execute(CurrentUser user, Command command) {
         var proof = receipts.verify(command.receipt());
         if (!proof.owner().equals(user.userId())) throw ACC_INVALID_REQUEST.failure();
+        Intake intake;
+        try {
+            intake = submit(user, command, proof);
+        } catch (DataAccessException unavailable) {
+            throw ACC_RESULT_UNCONFIRMED.failure();
+        }
+        return intake.created() ? check.first(intake.result()) : intake.result();
+    }
+
+    private Intake submit(CurrentUser user, Command command, WithdrawalReceipts.Proof proof) {
         for (int retry = 0; retry < 3; retry++) {
             var before = sessions.find(user.userId(), false).orElseThrow(ACC_ACCOUNT_NOT_ACTIVE::failure);
             var previous = existing(proof);
-            if (previous.isPresent()) return previous.get();
+            if (previous.isPresent()) return new Intake(previous.get(), false);
             var now = time.now();
             if (!now.isBefore(proof.expiresAt())) throw ACC_WITHDRAWAL_RECEIPT_EXPIRED.failure();
             IssueWithdrawalReceipt.requireCurrent(user, before, now);
@@ -78,11 +89,9 @@ public class ApplyWithdrawal {
             var intake = Objects.requireNonNull(
                             tx.execute(s -> Optional.ofNullable(accept(user, command, proof, before.recordNo()))))
                     .orElse(null);
-            if (intake == null) continue;
-            if (!intake.created()) return intake.result();
-            return check.first(intake.result());
+            if (intake != null) return intake;
         }
-        return existing(proof).orElseThrow(ACC_SESSION_SYNC_FAILED::failure);
+        return new Intake(existing(proof).orElseThrow(ACC_SESSION_SYNC_FAILED::failure), false);
     }
 
     private Optional<Result> existing(WithdrawalReceipts.Proof proof) {

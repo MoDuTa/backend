@@ -99,6 +99,9 @@ class CitizenWithdrawalIntegrationTest {
     SocialProvider provider;
 
     @MockitoSpyBean
+    SessionStore sessions;
+
+    @MockitoSpyBean
     LoginAudit audit;
 
     @MockitoSpyBean
@@ -337,6 +340,57 @@ class CitizenWithdrawalIntegrationTest {
         now = response.acceptedAt().plusSeconds(86400);
         assertThat(find.execute(token)).isEqualTo(new FindWithdrawalResult.Result("EXPIRED", null, false));
         fails(ACC_WITHDRAWAL_RECEIPT_EXPIRED, () -> apply.execute(user, command(token)));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions submitWithdrawal(String receipt) throws Exception {
+        return mvc.perform(post("/me/account/withdrawals")
+                .with(fromGateway()
+                        .user(UserRole.CITIZEN, "alice")
+                        .header("X-Session-ID", "alice-session")
+                        .header("X-Session-Version", "1"))
+                .contentType("application/json")
+                .content(json.writeValueAsString(command(receipt))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("API-ACC-26 F-ACC-09 E2 접수 대조 전 세션 조회 장애는 503이고 새로 접수하지 않는다")
+    void unavailableSessionBeforeLookup(boolean locked) throws Exception {
+        var receipt = token();
+        doThrow(new DataAccessResourceFailureException("offline"))
+                .when(sessions)
+                .find("alice", locked);
+        submitWithdrawal(receipt)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("ACC_RESULT_UNCONFIRMED"));
+        assertThat(count("withdrawal_request")).isZero();
+        verifyNoInteractions(rental, billing);
+    }
+
+    @Test
+    @DisplayName("API-ACC-15·26 R-ACC-16 증표 검증 키 장애는 503이고 복구 후 같은 증표를 쓸 수 있다")
+    void unavailableReceiptKey(@Autowired org.springframework.core.env.ConfigurableEnvironment env) throws Exception {
+        var receipt = token();
+        var sources = env.getPropertySources();
+        sources.addFirst(new org.springframework.core.env.MapPropertySource(
+                "offline-cipher",
+                Map.of("moduta.account.protection.cipher.keys." + personal.version("cipher"), "invalid-key")));
+        try {
+            submitWithdrawal(receipt)
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("ACC_TEMPORARY_UNAVAILABLE"));
+            mvc.perform(post("/account/withdrawal-results")
+                            .with(fromGateway())
+                            .contentType("application/json")
+                            .content(json.writeValueAsString(Map.of("receipt", receipt))))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("ACC_TEMPORARY_UNAVAILABLE"));
+            assertThat(count("withdrawal_request")).isZero();
+            verifyNoInteractions(rental, billing);
+        } finally {
+            sources.remove("offline-cipher");
+        }
+        assertThat(find.execute(receipt).canResubmit()).isTrue();
     }
 
     @Test

@@ -1288,6 +1288,46 @@ class CitizenSignupIntegrationTest {
                 .isEqualTo("REQUEST_CLOSED");
     }
 
+    private CurrentUser loginForWithdrawal(String id) {
+        login.execute(new LoginCitizen.Command("demo001", password, false));
+        return jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
+                .param(id)
+                .query((r, n) ->
+                        new CurrentUser(id, UserRole.CITIZEN, null, r.getString(1), r.getLong(2), "NORMAL", null, null))
+                .single();
+    }
+
+    @Test
+    @DisplayName("F-ACC-09 R-ACC-16 이전 검색 키를 읽지 못하면 탈퇴 확정과 개인정보 파기를 함께 보류한다")
+    void withdrawalAfterTemporaryHoldMissingKey(
+            @Autowired IssueWithdrawalReceipt issue, @Autowired ApplyWithdrawal apply) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        temporaryHold();
+        var user = loginForWithdrawal(id);
+        var receipt = issue.execute(user).receipt();
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+        doThrow(ACC_TEMPORARY_UNAVAILABLE.failure()).when(data).digest("phone", 1L, PHONE);
+        when(rentalWithdrawal.lock(anyString(), any()))
+                .thenReturn(ApiResponse.of(new RentalWithdrawalClient.Reply("LOCKED", null, false, Instant.now())));
+        when(billingWithdrawal.lock(anyString(), any()))
+                .thenReturn(ApiResponse.of(new BillingWithdrawalClient.Reply("LOCKED", "PROCESSING", 0, List.of())));
+        var result = apply.execute(
+                user,
+                new ApplyWithdrawal.Command(
+                        receipt, new ApplyWithdrawal.Verification("PASSWORD", password, null), true, true));
+        assertThat(result.status()).isEqualTo("PENDING");
+        verify(billingWithdrawal).lock(anyString(), any());
+        assertThat(jdbc.sql("SELECT status FROM account JOIN citizen_profile USING(account_id) WHERE account_id=?")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WITHDRAWING");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
     private RegisterMigration.Command temporaryHold() throws Exception {
         var c = roster("001", "테스트", BIRTH_DATE);
         var path = memberFile(c);
@@ -1298,15 +1338,17 @@ class CitizenSignupIntegrationTest {
         return c;
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     @DisplayName("F-ACC-29 E4 API-ACC-93 최초 보류 사유가 원본 유실이어도 탈퇴 중 재판정한 회원의 철회는 보류한다")
-    void withdrawalAfterTemporaryHoldDefersClosure(@Autowired CloseMigration close) throws Exception {
+    void withdrawalAfterTemporaryHoldDefersClosure(boolean rotate, @Autowired CloseMigration close) throws Exception {
         var id = signup.execute(request()).userId();
         var c = temporaryHold();
         jdbc.sql("UPDATE account SET status='WITHDRAWING' WHERE account_id=?")
                 .param(id)
                 .update();
         assertThat(submit("001", c).reason()).isEqualTo("WITHDRAWING");
+        if (rotate) new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
         var command = new CloseMigration.Command("ORG", "batch", List.of(closure("request-001", "REFUSED")));
         var result = close.execute("001", command).members().getFirst();
         assertThat(result.result()).isEqualTo("HELD");
@@ -1319,22 +1361,20 @@ class CitizenSignupIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
+    @org.junit.jupiter.params.provider.CsvSource({"true,false", "false,false", "true,true", "false,true"})
     @DisplayName("F-ACC-09·26·29 R-ACC-13 원본 유실 보류는 재요청 여부와 무관하게 탈퇴 확정 시 종료하고 재가입해도 다시 연결하지 않는다")
     void withdrawalAfterTemporaryHoldClosesSource(
             boolean resubmit,
+            boolean rotate,
             @Autowired IssueWithdrawalReceipt issue,
             @Autowired ApplyWithdrawal apply,
             @Autowired RecheckWithdrawals recheck)
             throws Exception {
         String id = Objects.requireNonNull(signup.execute(request()).userId());
         var c = temporaryHold();
-        login.execute(new LoginCitizen.Command("demo001", password, false));
-        var user = jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
-                .param(id)
-                .query((r, n) ->
-                        new CurrentUser(id, UserRole.CITIZEN, null, r.getString(1), r.getLong(2), "NORMAL", null, null))
-                .single();
+        var other = roster("002", "다른이름", BIRTH_DATE);
+        assertThat(submit("002", other).reason()).isEqualTo("NAME_MISMATCH");
+        var user = loginForWithdrawal(id);
         var receipt = issue.execute(user).receipt();
         when(rentalWithdrawal.lock(anyString(), any()))
                 .thenThrow(RemoteCallException.noResponse("rental", new java.io.IOException()));
@@ -1344,6 +1384,7 @@ class CitizenSignupIntegrationTest {
                         receipt, new ApplyWithdrawal.Verification("PASSWORD", password, null), true, true));
         assertThat(pending.status()).isEqualTo("PENDING");
         if (resubmit) assertThat(submit("001", c).reason()).isEqualTo("WITHDRAWING");
+        if (rotate) new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
         assertThat(jdbc.sql("SELECT first_reason FROM migration_receipt WHERE request_id='request-001'")
                         .query(String.class)
                         .single())
@@ -1374,6 +1415,14 @@ class CitizenSignupIntegrationTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
+        assertThat(jdbc.sql("SELECT is_closed FROM migration_source WHERE tenant_id='002'")
+                        .query(Boolean.class)
+                        .single())
+                .isFalse();
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04' AND tenant_id='002'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
         assertThat(submit("001", c).result()).isEqualTo("CLOSED");
         doReturn(Instant.now().plusSeconds(61)).when(clock).instant();
         assertThat(signup.execute(request()).userId()).isNotNull().isNotEqualTo(id);

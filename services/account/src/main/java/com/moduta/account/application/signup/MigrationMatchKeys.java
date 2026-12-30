@@ -15,7 +15,7 @@ class MigrationMatchKeys {
     private final JdbcClient jdbc;
     private final PersonalData data;
 
-    private record Keys(
+    record Keys(
             String phone,
             long phoneVersion,
             @Nullable String name,
@@ -23,7 +23,7 @@ class MigrationMatchKeys {
             @Nullable String birth,
             @Nullable Long birthVersion) {}
 
-    private Keys keys(
+    Keys derive(
             String phone,
             @Nullable String name,
             @Nullable String birth,
@@ -70,7 +70,7 @@ class MigrationMatchKeys {
         if ((name == null) != (old.nameVersion() == null) || (birth == null) != (old.birthVersion() == null))
             return false;
         try {
-            if (!old.equals(keys(phone, name, birth, old.phoneVersion(), old.nameVersion(), old.birthVersion())))
+            if (!old.equals(derive(phone, name, birth, old.phoneVersion(), old.nameVersion(), old.birthVersion())))
                 return false;
             // 이름과 생년월일은 독립적으로 교체된다. 기존 프로필은 저장한 버전으로 대조한다.
             long phoneVersion = data.version("phone");
@@ -84,7 +84,7 @@ class MigrationMatchKeys {
                             .query((r, n) ->
                                     new ProfileVersions(r.getObject(1, Long.class), r.getObject(2, Long.class)))
                             .optional();
-            var current = keys(
+            var current = derive(
                     phone,
                     name,
                     birth,

@@ -129,10 +129,21 @@ public class PersonalData {
     }
 
     public String open(String table, String pk, String column, byte[] value) {
+        return open(table, pk, column, value, ACC_TEMPORARY_UNAVAILABLE);
+    }
+
+    // 외부에서 제출한 증표만 무결성 오류를 입력 오류로 구분한다. 저장 자료는 R-ACC-16을 따른다.
+    public String openReceipt(byte[] value) {
+        return open("withdrawal_request", "receipt", "receipt_hash", value, AccountError.ACC_INVALID_REQUEST);
+    }
+
+    private String open(String table, String pk, String column, byte[] value, AccountError invalidTag) {
         try {
             var c = cipher(
                     Cipher.DECRYPT_MODE, Arrays.copyOf(value, 9), Arrays.copyOfRange(value, 9, 21), table, pk, column);
             return new String(c.doFinal(value, 21, value.length - 21), StandardCharsets.UTF_8);
+        } catch (AEADBadTagException invalid) {
+            throw invalidTag.failure();
         } catch (Exception e) {
             throw ACC_TEMPORARY_UNAVAILABLE.failure();
         }

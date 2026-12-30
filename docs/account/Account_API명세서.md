@@ -874,6 +874,7 @@ Content-Type: application/json
 |---|---|---|---|
 | 400 | ACC_INVALID_REQUEST | 증표 형식·무결성 오류 | F-ACC-10 E4(안) |
 | 503 | ACC_RESULT_UNCONFIRMED | 원본 조회 실패·시간 초과. 다시 신청하지 않고 결과 조회만 다시 | F-ACC-10 E2 |
+| 503 | ACC_TEMPORARY_UNAVAILABLE | 증표 검증 키 확인 실패. 복구 후 같은 증표로 다시 조회 | R-ACC-16 E1 |
 
 ```http
 POST /account/withdrawal-results HTTP/1.1
@@ -1424,6 +1425,7 @@ Content-Type: application/json
 | 409 | ACC_ACCOUNT_NOT_ACTIVE | 새 접수인데 계정이 정상이 아님 | 사전 조건 |
 | 409 | ACC_WITHDRAWAL_RECEIPT_EXPIRED | 미접수는 발급부터, 기존 접수는 접수부터 24시간이 지남. 기존 요청의 상태는 반환하지 않음 | F-ACC-09 E2 |
 | 503 | ACC_SESSION_SYNC_FAILED | 탈퇴 접수 전 세션 제한 준비 실패. 같은 증표로 재시도 가능 | D-ACC-36 |
+| 503 | ACC_TEMPORARY_UNAVAILABLE | 증표 검증 키 확인 실패. 복구 후 같은 증표로 재확인 | R-ACC-16 E1 |
 | 503 | ACC_RESULT_UNCONFIRMED | 기존 접수 대조 실패. 신청을 반복하지 않고 같은 증표로 [API-ACC-15](#api-acc-15) 결과 조회만 다시 | F-ACC-09 E2 |
 
 ```http
@@ -6059,7 +6061,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
 | ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·20·26·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·22~25·87·88 · F-ACC-02 E1, F-ACC-27 E1, F-ACC-32~34 | 가능 |
-| ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
+| ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·15·19·21·26·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
 | ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
 
 예외를 오류가 아니라 200 응답의 상태값으로 답하는 것은 아래와 같다.
