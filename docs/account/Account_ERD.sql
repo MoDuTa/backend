@@ -736,7 +736,7 @@ CREATE TABLE migration_source (
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON migration_source FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE migration_source IS '원천 회원의 고유 참조 · F-ACC-08, F-ACC-09, F-ACC-23, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43';
-COMMENT ON COLUMN migration_source.retention_years IS '원천 회원별 보관 연수(1 또는 3). 미수신은 NULL, 연결·만료 판정 보류';
+COMMENT ON COLUMN migration_source.retention_years IS '원천 회원별 보관 연수(1 또는 3). 미수신은 NULL, 연결·만료 판정과 첫 로그인 대조·완료 통지에서 제외';
 COMMENT ON COLUMN migration_source.retention_final_id IS '보관 기간을 반영한 최신 종료 확정본 이관 번호(finalId)';
 COMMENT ON COLUMN migration_source.retention_previous_id IS '해당 확정본의 직전 이관 번호(previousId). 최초는 마감 명단, 이후는 직전 확정본';
 COMMENT ON COLUMN migration_source.retention_source_version IS '기간 산정에 사용한 종료 확정본 버전. 등록 판과 다를 수 있음, 미수신은 NULL';
@@ -1587,6 +1587,7 @@ BEGIN
     SELECT coalesce(max(m.identity_key_version),p_latest_name),
            coalesce(max(m.birth_date_key_version),p_latest_birth_date)
     FROM migration_request r
+    JOIN migration_source s ON s.tenant_id=r.tenant_id AND s.source_id=r.source_id AND s.retention_years IS NOT NULL
     LEFT JOIN LATERAL registration_match(r) m ON true
     LEFT JOIN tenant_followup f ON f.tenant_id=r.tenant_id
     WHERE r.account_id=p_account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
@@ -2019,7 +2020,9 @@ BEGIN
  END IF;
  -- 불일치 건은 사유와 함께 남기되 PHONE_INVALID·키 장애·미분류 불일치는 전환을 막는다.
  IF NEW.status='ACTIVE' AND EXISTS (
-   SELECT FROM migration_request r LEFT JOIN LATERAL registration_match(r) m ON true
+   SELECT FROM migration_request r
+   JOIN migration_source s ON s.tenant_id=r.tenant_id AND s.source_id=r.source_id AND s.retention_years IS NOT NULL
+   LEFT JOIN LATERAL registration_match(r) m ON true
    LEFT JOIN citizen_profile p ON p.account_id=r.account_id
    LEFT JOIN tenant_followup f ON f.tenant_id=r.tenant_id
    WHERE r.account_id=OLD.account_id AND r.status='REGISTERED' AND f.ended_at IS NULL
