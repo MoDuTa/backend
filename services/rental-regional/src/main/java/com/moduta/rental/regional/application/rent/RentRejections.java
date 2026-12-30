@@ -3,7 +3,7 @@ package com.moduta.rental.regional.application.rent;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.rent.PassRejection;
 
-/** billing의 거절을 시민에게 안내할 오류 코드로 옮긴다(API 명세서 3.28). */
+/** billing의 거절을 시민에게 안내할 오류 코드로 옮긴다(API 명세서 3.29). */
 final class RentRejections {
 
     private RentRejections() {}

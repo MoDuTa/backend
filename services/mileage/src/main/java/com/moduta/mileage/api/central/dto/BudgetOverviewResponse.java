@@ -14,6 +14,7 @@ public class BudgetOverviewResponse {
     private final AnnualResponse annual;
     private final List<MonthResponse> months;
     private final List<MigrationTotalResponse> migrationTotals;
+    private final String migratedUnusedTotal;
 
     @Getter
     @Builder

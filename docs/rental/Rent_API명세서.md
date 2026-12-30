@@ -92,6 +92,7 @@
 | [API-RNT-52](#api-rnt-52) | 중앙 | POST | `/internal/rental-history/handovers/{prevTenantId}/rides` | 지역 rental(운영 작업) | F-RNT-34 중앙 이용 내역 반영(중앙)(철거 전 상세 보존) | 대여 번호 또는 이력 번호(같은 번호는 합침. 1.2의 예외) |
 | [API-RNT-53](#api-rnt-53) | 중앙 | POST | `/internal/rental-history/handovers/{prevTenantId}/verifications` | 지역 rental(운영 작업) | F-RNT-34 중앙 이용 내역 반영(중앙)(인수 검증 기록) | 이전 지자체 번호 + 종료 적용 번호 + 검증 차수(확정하기 전의 묶음은 이어 붙임. 1.2의 예외) |
 | [API-RNT-54](#api-rnt-54) | 중앙 | POST | `/internal/rental-history/handovers/{prevTenantId}/switches` | 지역 rental(운영 작업) | F-RNT-34 중앙 이용 내역 반영(중앙)(조회 전환 기록) | 이전 지자체 번호 + 종료 적용 번호 + 검증 차수 + `action`(1.2의 예외) |
+| [API-RNT-55](#api-rnt-55) | 중앙 | GET | `/internal/rental-history/handovers/{prevTenantId}` | tenant | F-RNT-34 중앙 이용 내역 반영(중앙)(인수 검증 결과 조회) | 없음 |
 
 ### 1.1 HTTP 요청이 없는 기능
 
@@ -192,7 +193,7 @@
 ### 2.1 API-RNT-01 대여 사전 조회
 
 - POST `/me/rental/rent-tickets` · F-RNT-01 자전거 대여(1~3단계, A5) · R-RNT-01, D-RNT-55·77·81·131·132·134·135
-- 일반 세션의 시민 본인만 허용합니다. 이용자당 분당 10회 한도는 Gateway가 셉니다(D-RNT-77). 대여 자격 1~7번을 위에서부터 확인해 처음 걸린 사유 하나만 오류로 돌려줍니다. 중앙 rental(API-RNT-47)과 billing(API-BIL-20, 1초(안))에 묻고, 지자체는 지자체 상태 사본으로 봅니다. billing의 `rejectReason`을 오류 코드로 옮기는 대응은 3.28에 있습니다.
+- 일반 세션의 시민 본인만 허용합니다. 이용자당 분당 10회 한도는 Gateway가 셉니다(D-RNT-77). 대여 자격 1~7번을 위에서부터 확인해 처음 걸린 사유 하나만 오류로 돌려줍니다. 중앙 rental(API-RNT-47)과 billing(API-BIL-20, 1초(안))에 묻고, 지자체는 지자체 상태 사본으로 봅니다. billing의 `rejectReason`을 오류 코드로 옮기는 대응은 3.29에 있습니다.
 - 통과하면 대여 시도권(60초)을 저장하고 허가 토큰과 단말 공개키를 돌려줍니다. 같은 이용자의 앞 대여 시도권은 무효가 됩니다.
 - 자전거가 대여 중·임시잠금이라서만 걸리면(A5) 오류가 아니라 200의 `result = STATUS_CHECK`로 답하고 상태 확인용 허가 토큰을 줍니다. 대여 시도권은 만들지 않습니다.
 - 자리 해제·요금 확정의 유실 복구(E1), 거절한 사본 한 건 맞추기(E1·E2)는 응답과 따로 실행하고 이번 응답을 바꾸지 않습니다.
@@ -351,7 +352,7 @@ X-Tenant-ID: 001
 | 409 | RNT_UNAUTHORIZED_OPEN | 잠금 상태가 열림인데 그 자전거의 대여가 없음. 이상 건을 남김 | F-RNT-01 E7 |
 | 409 | RNT_SLOT_REQUEST_IN_PROGRESS · RNT_SLOT_RENTAL_IN_PROGRESS · RNT_SLOT_OCCUPIED_OTHER_TENANT · RNT_WITHDRAWAL_IN_PROGRESS · RNT_FEE_PENDING | 중앙 rental이 자리 없음으로 답함. 실패 확정. 중앙이 `ALREADY_RELEASED`로 답하면 `RNT_ATTEMPT_CLOSED` | F-RNT-01 E8 |
 | 409 | RNT_RETURN_PROCESSING | 중앙 rental이 자리 없음으로 답했는데, 자리에 있는 것이 이 지자체에서 이미 끝난 대여 요청·대여이거나 신고로 자리를 비운 해제 대기 대여 요청(D-RNT-219). 실패 확정 | F-RNT-01 E8 |
-| 409 | RNT_UNPAID_EXISTS · RNT_WITHDRAWAL_IN_PROGRESS · RNT_PASS_REQUIRED · RNT_PASS_REFUNDING | billing(API-BIL-21)이 409로 자격 없음을 답함(대응은 3.28). 실패 확정 | F-RNT-01 E8 |
+| 409 | RNT_UNPAID_EXISTS · RNT_WITHDRAWAL_IN_PROGRESS · RNT_PASS_REQUIRED · RNT_PASS_REFUNDING | billing(API-BIL-21)이 409로 자격 없음을 답함(대응은 3.29). 실패 확정 | F-RNT-01 E8 |
 | 503 | RNT_DEPENDENCY_UNAVAILABLE | 중앙 rental이나 billing이 1초(안) 안에 응답하지 않음. 실패 확정하고 두 해제를 보냄 | F-RNT-01 E8 |
 
 ```http
@@ -2925,7 +2926,7 @@ Content-Type: application/json
 
 <a id="api-rnt-47" name="api-rnt-47"></a>
 
-### 중앙 rental · 지역 rental과 account가 부르는 API
+### 중앙 rental · 지역 rental, account, tenant가 부르는 API
 
 ### 3.20 API-RNT-47 대여 가능 조회
 
@@ -3322,7 +3323,83 @@ Content-Type: application/json
 {"data":{"prevTenantId":"001","isSwitched":true,"switchedAt":"2026-12-19T06:00:00+09:00","invalidatedAt":null}}
 ```
 
-### 3.28 호출하는 상대 API
+<a id="api-rnt-55" name="api-rnt-55"></a>
+
+### 3.28 API-RNT-55 인수 검증 결과 조회
+
+- GET `/internal/rental-history/handovers/{prevTenantId}` · F-RNT-34 중앙 이용 내역 반영(중앙)(철거 전 상세 보존 4·5단계) · D-RNT-153·197·203·212
+- 호출: tenant(Tenant F-TNT-12 정리 확인). 조회 전환을 기록한 뒤 Gateway 검증을 준비할 때, 철거 승인·재승인 직전, tenant에 저장한 확인 기록이 없거나 오래됐을 때 부릅니다. 무응답: tenant가 철거를 보류하고 다시 묻습니다. 조회라서 그대로 다시 불러도 됩니다.
+- 중앙 서비스끼리의 호출이라 `X-Tenant-ID`를 넣지 않고 지자체 번호는 경로에만 넣습니다. tenant가 아닌 호출자는 403 `RNT_ACCESS_DENIED`로 거절합니다(1.2).
+- 저장된 검증 기록을 읽어 답합니다. `hasLinkedRides`와 `hasViewableRides`만 요청한 시각의 이용 내역을 보고 답합니다. 이 요청 안에서 검증을 다시 하거나 다른 서비스를 부르지 않고, 아무것도 바꾸지 않습니다.
+- 검증 차수가 여러 개면 지금 전환된 차수를 답하고, 없으면 가장 큰 차수를 답합니다. 마지막 묶음을 받지 않아 아직 확정하지 않은 차수는 답하지 않습니다(D-RNT-208).
+- 검증 기록이 없어도 200으로 답합니다. 중앙 rental에는 지자체 목록이 없어 없는 번호와 기록이 없는 번호를 구분할 수 없습니다. 이 응답만으로 이용 내역 0건이나 미배포를 판정하지 않습니다.
+- 검증한 담당자의 계정 번호는 주지 않습니다.
+
+| 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
+|---|---|---|---|---|---|
+| path | prevTenantId | string | Y | 이전 지자체 번호 | 숫자 3자리 |
+
+| HTTP | 응답 필드 | 타입 | NULL | 뜻 |
+|---|---|---|---|---|
+| 200 | data.prevTenantId | string | N | 요청한 이전 지자체 번호 |
+| 200 | data.isSwitched | boolean | N | 이 차수로 지금 전환돼 있는지. 검증 기록이 없으면 거짓 |
+| 200 | data.endAppliedNo | integer | Y | 종료 적용 번호 |
+| 200 | data.verifyRound | integer | Y | 검증 차수 |
+| 200 | data.isPassed | boolean | Y | 검증을 통과했는지. 통과한 뒤 무효로 한 차수도 참이므로 `invalidatedAt`과 함께 봄 |
+| 200 | data.verifiedAt | string | Y | 검증 시각 |
+| 200 | data.sourceCount | integer | Y | 검증할 때의 원본 건수 |
+| 200 | data.receivedCount | integer | Y | 검증할 때의 인수 건수 |
+| 200 | data.missingCount | integer | Y | 검증할 때의 누락 수 |
+| 200 | data.mismatchCount | integer | Y | 검증할 때의 불일치 수 |
+| 200 | data.switchedAt | string | Y | 전환 시각. 전환하지 않았거나 무효로 했으면 null |
+| 200 | data.invalidatedAt | string | Y | 검증을 무효로 한 시각. 무효로 하지 않았으면 null |
+| 200 | data.queryResults | object | Y | 검증할 때의 권한별 조회 결과. [API-RNT-53](#api-rnt-53)의 `queryResults`와 같은 모양 |
+| 200 | data.hasLinkedRides | boolean | Y | 회원과 연결된 이용 내역이 지금 1건이라도 남아 있는지 |
+| 200 | data.hasViewableRides | boolean | Y | 시민이 상세(API-RNT-25)를 볼 수 있는 이용 내역이 지금 1건이라도 있는지. 회원과 연결돼 있고 1년이 지나지 않은 건(D-RNT-197). 조회 전환 여부는 반영하지 않으므로 `isSwitched`와 함께 봄 |
+
+검증 기록이 없으면 `prevTenantId`와 `isSwitched`를 뺀 모든 항목이 null입니다. `hasLinkedRides`와 `hasViewableRides`의 null도 거짓으로 읽지 않습니다. 상태마다 아래처럼 답합니다.
+
+| 상태 | `isSwitched` | `isPassed` | `switchedAt` | `invalidatedAt` |
+|---|---|---|---|---|
+| 전환함 | true | true | 시각 | null |
+| 통과했지만 전환하기 전 | false | true | null | null |
+| 통과하지 못함 | false | false | null | null |
+| 무효로 함 | false | true | null | 시각 |
+| 검증 기록 없음 | false | null | null | null |
+
+`hasLinkedRides`와 `hasViewableRides`는 아래처럼 읽습니다. 이 표는 `endAppliedNo`가 확인하려는 종료 적용 번호와 같고 `isSwitched`가 참일 때만 씁니다. 이때 `isPassed`는 참이고 `invalidatedAt`은 null입니다. Gateway 검증 증빙과 대조할 때는 `verifyRound`도 같아야 합니다. 조건에 맞지 않으면 두 값이 모두 거짓이어도 0건이나 전원 탈퇴로 보지 않고, 이 기록으로 철거를 승인하지 않습니다.
+
+| `hasLinkedRides` | `hasViewableRides` | 뜻 | 검증과 전환 |
+|---|---|---|---|
+| true | true | 시민이 상세를 볼 수 있는 건이 있음 | 그대로 둠 |
+| true | false | 회원과 연결된 건이 모두 1년이 지남. 시민 상세는 404 | 그대로 둠. 1년이 지난 것만으로는 되돌리지 않음(D-RNT-203) |
+| false | false | 이용 내역이 0건이거나 모두 탈퇴한 회원의 것. `sourceCount`로 구분 | 검증 뒤에 이렇게 바뀌었으면 되돌리고 새 차수로 다시 검증(D-RNT-203) |
+
+- 검증할 때 이미 연결된 건이 없었는지는 통과한 차수의 시민 `checkedCount`로 구분합니다. 0이면 그때도 없었고, 1 이상이면 검증 뒤에 없어진 것입니다.
+- `hasViewableRides`는 탈퇴가 없어도 날짜가 지나면 거짓으로 바뀝니다. 이때 나가는 이벤트가 없으므로 앞서 받은 응답을 다시 쓰지 않고 철거 승인 직전에 새로 조회합니다.
+
+| HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
+|---|---|---|---|
+| 400 | RNT_INVALID_REQUEST | 지자체 번호 형식 오류 | 입력 검증 |
+
+```http
+GET /internal/rental-history/handovers/001 HTTP/1.1
+X-Internal-Service: tenant
+X-Internal-Token: <token>
+X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632927
+```
+
+```json
+{"data":{"prevTenantId":"001","isSwitched":true,"endAppliedNo":42,"verifyRound":1,"isPassed":true,"verifiedAt":"2026-12-19T05:10:00+09:00","sourceCount":1,"receivedCount":1,"missingCount":0,"mismatchCount":0,"switchedAt":"2026-12-19T06:00:00+09:00","invalidatedAt":null,"queryResults":{"citizen":{"checkedCount":1,"isSuccess":true},"tenantAdmin":{"checkedCount":1,"isSuccess":true},"centralAdmin":{"checkedCount":1,"isSuccess":true}},"hasLinkedRides":true,"hasViewableRides":true}}
+```
+
+검증 기록이 없으면 아래처럼 답합니다.
+
+```json
+{"data":{"prevTenantId":"002","isSwitched":false,"endAppliedNo":null,"verifyRound":null,"isPassed":null,"verifiedAt":null,"sourceCount":null,"receivedCount":null,"missingCount":null,"mismatchCount":null,"switchedAt":null,"invalidatedAt":null,"queryResults":null,"hasLinkedRides":null,"hasViewableRides":null}}
+```
+
+### 3.29 호출하는 상대 API
 
 rental이 부르는 다른 서비스의 API입니다. 계약은 제공자 문서가 관리합니다. 상대 문서의 실제 API 번호와 경로를 적습니다. 판정 중에 부르는 것은 사전 조회·첫 승인의 중앙 rental과 billing뿐이고, 나머지는 응답과 따로 실행하는 사본 맞추기와 대조입니다.
 
@@ -3938,7 +4015,7 @@ EV-RNT-06은 없는 번호입니다.
 
 ## 5. 받는 이벤트
 
-payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이 쓰는 항목과 처리만 적습니다. 필드 이름은 발행 서비스 API 명세서 4장의 것이고, 사본 컬럼과의 대응은 3.28에 있습니다. EV-POL-01과 EV-POL-03은 한 토픽으로 오므로 봉투의 `eventType`으로 가립니다. rental은 공통 `processed_event` 테이블을 쓰지 않고 업무 번호·버전·차수로 중복과 순서를 가립니다(Rent ERD 5장). 처리에 계속 실패하면 공통 규격 4장의 재시도 뒤 DLQ로 보냅니다. DLQ의 알림은 인프라 경보가 맡고 rental은 EV-COM-01을 따로 보내지 않습니다(D-RNT-139).
+payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이 쓰는 항목과 처리만 적습니다. 필드 이름은 발행 서비스 API 명세서 4장의 것이고, 사본 컬럼과의 대응은 3.29에 있습니다. EV-POL-01과 EV-POL-03은 한 토픽으로 오므로 봉투의 `eventType`으로 가립니다. rental은 공통 `processed_event` 테이블을 쓰지 않고 업무 번호·버전·차수로 중복과 순서를 가립니다(Rent ERD 5장). 처리에 계속 실패하면 공통 규격 4장의 재시도 뒤 DLQ로 보냅니다. DLQ의 알림은 인프라 경보가 맡고 rental은 EV-COM-01을 따로 보내지 않습니다(D-RNT-139).
 
 ### 지역 rental(소비자 그룹 `rental-{지자체 번호}`)
 
@@ -4110,3 +4187,4 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | 알림의 발송 유효 시각. 운영 중지·종료 안내 72시간(안, billing과 같음), 운영 경보 24시간(안) | EV-RNT-07 `TENANT_STOPPED`, EV-COM-01 | 기획·운영, 한일(notification) | 발송 시험 전 |
 | 중요 공지 대상 요청(Notification EV-NTF-02)에 대여 중 시민 묶음을 답하는 이벤트. 번호와 payload가 없어 이 문서에 넣지 않았음 | 4장, 5장 | 한일(notification), 규성 | 중요 공지 구현 전 |
 | 중앙 관리자용 자전거 운영 상태 조회(기능명세서 5.2). API-RNT-15는 이용 상태만 주고 운영 상태는 bike에서 가져옴 | API-RNT-15 | 환우(bike) | Bike API 명세서 보완 때 |
+| 회원과 연결된 건이나 시민이 볼 수 있는 건이 없는 지자체에서 `hasLinkedRides`와 `hasViewableRides`의 조회 시간. 없다는 것을 알려면 그 지자체의 건을 모두 읽어야 함. 인수 검증의 대조처럼 번호 범위로 그 지자체의 건만 읽고(Rent ERD 3.43), 그래도 3초 안에 답하지 못하면 색인을 더함 | API-RNT-55 | 규성 | API-RNT-55 구현 때 측정 |

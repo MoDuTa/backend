@@ -242,7 +242,7 @@ class IssueRentTicketTest {
         "PASS_REQUIRED,RNT_PASS_REQUIRED",
         "PASS_REFUNDING,RNT_PASS_REFUNDING"
     })
-    @DisplayName("F-RNT-01 E1 billing이 답한 사유를 API 명세서 3.28의 코드로 답한다")
+    @DisplayName("F-RNT-01 E1 billing이 답한 사유를 API 명세서 3.29의 코드로 답한다")
     void rejectsByPass(PassRejection rejection, RentalErrorCode expected) {
         when(passes.getEligibility(USER)).thenReturn(new PassEligibility(rejection, null));
 

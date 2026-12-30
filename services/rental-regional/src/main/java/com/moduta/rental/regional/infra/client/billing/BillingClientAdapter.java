@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 class BillingClientAdapter implements PassPort {
 
-    /** 사전 확인의 사유(API-BIL-20)와 사용 표시의 오류 코드(API-BIL-21)를 같은 뜻으로 옮긴다(API 명세서 3.28). */
+    /** 사전 확인의 사유(API-BIL-20)와 사용 표시의 오류 코드(API-BIL-21)를 같은 뜻으로 옮긴다(API 명세서 3.29). */
     private static final Map<String, PassRejection> REJECTIONS = Map.ofEntries(
             Map.entry("ARREARS", PassRejection.ARREARS),
             Map.entry("BIL_ARREARS_RESTRICTED", PassRejection.ARREARS),
