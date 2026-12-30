@@ -646,7 +646,7 @@ COMMENT ON TABLE refresh_hold IS 'AI가 보류한 대여소 한 곳과 사유';
 COMMENT ON COLUMN refresh_hold.base_at IS '예측 기준 시각 [F-PRD-01·05]';
 COMMENT ON COLUMN refresh_hold.api_type IS '예측 API 종류 [F-PRD-01·05]';
 COMMENT ON COLUMN refresh_hold.station_id IS 'AI가 결과를 보류한 대여소 번호 [F-PRD-01·05]';
-COMMENT ON COLUMN refresh_hold.reason IS 'AI가 준 보류 사유 코드 그대로(D-PRD-41) [F-PRD-01·05]';
+COMMENT ON COLUMN refresh_hold.reason IS 'AI가 준 보류 사유 코드. 비어 오면 NO_REASON, 40자를 넘으면 앞 40자(D-PRD-41) [F-PRD-01·05]';
 COMMENT ON COLUMN refresh_hold.created_at IS '생성 시각';
 COMMENT ON COLUMN refresh_hold.updated_at IS '최종 변경 시각';
 

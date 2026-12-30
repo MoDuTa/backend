@@ -132,7 +132,7 @@ Content-Type: application/json
 | 200 | data.stations[].maxStock | integer | Y | 최대 재고 |
 | 200 | data.stations[].standardValidFrom | string | Y | 재고 기준 적용 구간의 시작 |
 | 200 | data.stations[].standardValidUntil | string | Y | 재고 기준 적용 구간의 끝 |
-| 200 | data.stations[].direction | string | Y | 계획 최신 상태의 방향. DEPLOY 배치, COLLECT 수거, NONE 없음. 목표가 보류되거나 빠졌으면 null이고 사유는 `truckReason` |
+| 200 | data.stations[].direction | string | Y | 계획 최신 상태의 방향. DEPLOY 배치, COLLECT 수거, NONE 없음. 목표가 보류되거나 빠졌으면 null이고 사유는 `truckReason`. 이번 회차에 그 센터의 목표를 하나도 저장하지 못했으면 앞 회차의 값이 남고 `targetValidUntil`이 지나 있음 |
 | 200 | data.stations[].truckTargetStock | integer | Y | 트럭 목표 재고. 방향이 NONE이거나 null이면 null |
 | 200 | data.stations[].targetValidFrom | string | Y | 방향·목표 유효 구간의 시작. 예측 기준 시각이고, 응답이 그보다 늦었으면 결과를 저장한 시각(D-PRD-19) |
 | 200 | data.stations[].targetValidUntil | string | Y | 방향·목표 유효 구간의 끝 |
@@ -150,7 +150,7 @@ Content-Type: application/json
 | 200 | data.stations[].forecasts[].expectedRent | number | N | 기준 시각부터 구간 끝까지의 누적 예측 대여량 |
 | 200 | data.stations[].forecasts[].expectedReturn | number | N | 누적 예측 반납량 |
 | 200 | data.stations[].forecasts[].expectedStock | number | N | 구간 끝의 예측 재고. 음수일 수 있음 |
-| 200 | data.stations[].forecastReason | string | Y | 수요 예측의 사유. 그 API의 가장 최근에 끝난 호출에서 이 대여소가 보류됐거나 빠졌거나 대체 정책으로 정해졌을 때의 코드([3.3](#ai-forecast-api)의 사유 코드). 해당 없거나 호출 자체가 실패했으면 null이고, 호출의 실패는 `refreshStates`와 API-PRD-05로 봄 |
+| 200 | data.stations[].forecastReason | string | Y | 수요 예측의 사유. 그 API의 가장 최근에 끝난 호출에서 이 대여소가 보류됐거나 빠졌거나 대체 정책으로 정해졌을 때의 코드([3.3](#ai-forecast-api)의 사유 코드). 호출이 `NO_RESULT`로 실패했어도 대여소별 사유를 그대로 줌. 해당 없거나, 응답을 쓰지 못해 대여소별 사유가 없는 실패(`API_TIMEOUT` 등)면 null이고, 그 실패는 `refreshStates`와 API-PRD-05로 봄 |
 | 200 | data.stations[].mileageReason | string | Y | 마일리지의 사유. 위와 같음 |
 | 200 | data.stations[].truckReason | string | Y | 트럭의 사유. 위와 같음. 센터 단위로 버린 경우에는 그 센터의 대여소에 모두 같은 코드 |
 | 200 | page.nextCursor | string | Y | 다음 위치. 더 없으면 null |
@@ -411,7 +411,7 @@ X-Tenant-ID: 001
 | 200 | data[].calls | object[] | N | 예측 API별 호출. FORECAST, MILEAGE, TRUCK 순서로 셋. 건너뛴 회차는 빈 배열 |
 | 200 | data[].calls[].apiType | string | N | FORECAST 수요 예측, MILEAGE 마일리지, TRUCK 트럭 |
 | 200 | data[].calls[].status | string | N | RUNNING 진행 중, SUCCEEDED 성공, FAILED 실패 |
-| 200 | data[].calls[].reason | string | Y | 실패 사유. API_TIMEOUT, API_ERROR, BAD_RESPONSE(형식이 맞지 않거나 요청과 다른 값을 돌려줌), NO_RESULT(200이지만 적용할 결과가 하나도 없음. 모두 보류됐거나 검증에서 버림), ABANDONED(끝나지 않은 채 다음 회차가 닫음), NO_CENTER(담당 센터를 모르는 대여소를 빼니 남은 대여소가 없어 부르지 않음), NO_BUNDLE(묶음 버전을 받지 못해 부르지 않음). 성공인데 대상 대여소가 없어 부르지 않았으면 NO_TARGET_STATION |
+| 200 | data[].calls[].reason | string | Y | 실패 사유. API_TIMEOUT, API_ERROR, BAD_RESPONSE(형식이 맞지 않거나 요청과 다른 값을 돌려줌), NO_RESULT(200이지만 적용할 결과가 하나도 없음. 모두 보류됐거나 검증에서 버림), ABANDONED(끝나지 않은 채 다음 회차가 닫았거나 적용 구간이 끝난 뒤에 응답을 받음), NO_CENTER(담당 센터를 모르는 대여소를 빼니 남은 대여소가 없어 부르지 않음), NO_BUNDLE(묶음 버전을 받지 못해 부르지 않음). 성공인데 대상 대여소가 없어 부르지 않았으면 NO_TARGET_STATION |
 | 200 | data[].calls[].requestId | string | Y | 요청 번호. 부르지 않은 호출은 null |
 | 200 | data[].calls[].policySeq | integer | Y | 그 API의 정책 순번. API끼리 비교하지 않음 |
 | 200 | data[].calls[].requestType | string | Y | 트럭의 요청 종류. FULL_PLAN 전체 계획, TRUCK_TARGETS 전체 목표. 다른 API는 null |
@@ -595,7 +595,7 @@ X-Tenant-ID: 001
 | 200 | data.stations[].minStock | integer | N | 최소 재고 |
 | 200 | data.stations[].optimalStock | integer | N | 적정 재고 |
 | 200 | data.stations[].maxStock | integer | N | 최대 재고 |
-| 200 | data.stations[].direction | string | Y | 가장 최근의 방향. DEPLOY, COLLECT, NONE. 목표가 보류되거나 빠졌으면 null. '없음'(NONE)과 다르고, field-ops는 재고 기준으로 기존 규칙에 따라 판단(R-PRD-06) |
+| 200 | data.stations[].direction | string | Y | 가장 최근의 방향. DEPLOY, COLLECT, NONE. 목표가 보류되거나 빠졌으면 null. 이번 회차에 그 센터의 목표를 하나도 저장하지 못했으면 앞 회차의 값이 남고 `targetValidUntil`이 지나 있음. '없음'(NONE)과 다르고, field-ops는 재고 기준으로 기존 규칙에 따라 판단(R-PRD-06) |
 | 200 | data.stations[].truckTargetStock | integer | Y | 트럭 목표 재고. 방향이 NONE이거나 없으면 null |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -826,12 +826,14 @@ tenant의 판정값(`flags`, `reservation.flags`)에는 예측용이 없어 쓰�
 | stations[].stationId, centerId | string | N | 요청의 값 그대로 | 저장하는 센터는 우리가 요청에 담은 값 |
 | stations[].forecast, mileage, truck | object | N | 부른 API의 결과 하나 | |
 | 결과.available | boolean | N | 이 대여소에 적용할 결과가 있는지. `false`면 보류 | `false`면 `refresh_hold`에만 남김(R-PRD-06) |
-| 결과.reason | string | Y | 보류하거나 대체한 사유 코드(아래 표) | 보류면 `refresh_hold.reason`, 적용이면 결과의 `policy_reason` |
+| 결과.reason | string | Y | 보류하거나 대체한 사유 코드(아래 표) | 보류면 `refresh_hold.reason`, 적용이면 결과의 `policy_reason`. 수요 예측에는 대체 규칙이 없어 적용이면 늘 null이고 저장할 컬럼도 없음 |
 | 결과.policy, version | string | Y | 결과를 정한 모델이나 규칙과 그 버전. 40자 이하. 보류면 null | 결과의 `policy`, 버전 컬럼. 이벤트에 담지 않음(D-PRD-11) |
 | 결과.validFrom, validUntil | string | N | 10분 적용 구간 | 쓰지 않음. 유효 구간은 D-PRD-19로 정함 |
 | 결과.value | object | Y | API별 값. 보류면 null | 아래 표 |
 
 위 표의 필수 항목이 없거나, 값의 타입이 다르거나, 40자를 넘는 번호·버전이 하나라도 있으면 응답 전체가 형식 오류(`BAD_RESPONSE`)입니다. 형식은 맞는데 한 대여소의 결과를 쓸 수 없으면 그 대여소만 버리고 `refresh_omission`에 남깁니다. `available`이 `true`인데 `value`·`policy`·`version`이 비었거나, `value` 안에 빠진 항목이 있거나, 값이 아래 규칙에 어긋난 경우입니다.
+
+`reason`은 판정에 쓰지 않으므로 이 값 때문에 대여소나 응답을 버리지 않습니다. `available`이 `false`인데 비어 있으면 `NO_REASON`으로, 40자를 넘으면 앞 40자만 저장합니다.
 
 **API별 `value`**
 
@@ -891,6 +893,7 @@ tenant의 판정값(`flags`, `reservation.flags`)에는 예측용이 없어 쓰�
 | 구분 | 코드 |
 |---|---|
 | AI가 보류(공통) | `CLOSED` 운영 중지, `INVENTORY_UNAVAILABLE` 재고를 모름, `STATION_NOT_FOUND` 기준정보에 없는 대여소, `CAPACITY_MISMATCH` 거치대 수가 기준정보와 다름(7장) |
+| AI가 사유 없이 보류 | `NO_REASON` AI가 보류했는데 사유를 주지 않음. prediction이 붙이는 코드 |
 | AI가 보류(수요 예측) | `MODEL_UNAVAILABLE` 모델이 준비되지 않음, `MODEL_ERROR` 모델 오류, `FORECAST_UNAVAILABLE` 그 대여소의 예측이 없음, `INVALID_FORECAST` 예측값 오류 |
 | AI가 보류(마일리지) | `NO_MILEAGE_POLICY` 모델과 대체 규칙 모두 정하지 못함 |
 | AI가 보류(트럭) | `OPERATIONS_UNAVAILABLE` 센터 현황이 없음, `PLAN_UNAVAILABLE` 유효한 계획이 없음, `RANGE_UNAVAILABLE` 적정 범위를 정하지 못함 |
@@ -1227,7 +1230,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | F-PRD-05 예측 갱신 E9(담당 센터를 모르는 대여소) | 요청에서 빼고 `refresh_omission`에 `NO_CENTER`로 남김. EV-PRD-01에는 `isHeld=true`. 남은 대여소가 하나도 없으면 예측 API를 부르지 않고 세 호출을 FAILED(`NO_CENTER`). 지연·중단·경보는 E1·E2와 같음 |
 | F-PRD-05 예측 갱신 E10(경계 시각을 기다리는 동안 pod가 꺼짐) | 저장하지 못한 응답을 버림. 다음 회차가 진행 중인 호출을 FAILED(`ABANDONED`)로 닫음. 그 호출의 이벤트 없음 |
 | F-PRD-05 예측 갱신 E11(묶음 버전을 받지 못함) | 예측 API를 부르지 않고 세 호출을 FAILED(`NO_BUNDLE`). 이벤트 없음. 지연·중단·경보는 E1·E2와 같음 |
-| F-PRD-05 예측 갱신 E12(목표는 모두 보류, 재고 기준은 옴) | 재고 기준을 저장하고 EV-PRD-02를 `direction` null로 보냄. 트럭 호출은 FAILED(`NO_RESULT`)이고 `standardStationCount`가 0보다 큼. API-PRD-01의 `baseAt`이 바뀜 |
+| F-PRD-05 예측 갱신 E12(저장할 목표가 없고 재고 기준만 있음) | 재고 기준을 저장하고 EV-PRD-02를 `direction` null로 보냄. 트럭 호출은 FAILED(`NO_RESULT`)이고 `standardStationCount`가 0보다 큼. API-PRD-01의 `baseAt`이 바뀜 |
 | F-PRD-05 예측 갱신 1단계(지자체 상태가 대상 아님) | 회차를 SKIPPED(`TENANT_NOT_TARGET`)로 남김. 호출 기록 없음. 이벤트 없음 |
 | F-PRD-07 대여소 사본 대조 E1(station 무응답, 읽을 수 없는 응답) | 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시. `copy_sync_run`에 FAILED |
 | F-PRD-07 대여소 사본 대조 E2(계약과 다른 값, 응답에 없거나 버전 목록보다 낮은 버전으로 온 대여소) | 계약과 다른 대여소만 빼고, 받은 것 가운데 사본보다 새 값은 반영. API-STN-15의 목록에 계약과 다른 줄이 있거나, 반영을 마친 사본의 버전이 그 목록의 버전보다 낮은 대여소가 있으면 `copy_sync_run`에 FAILED, 1시간(안) 뒤 다시 |

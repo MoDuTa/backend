@@ -461,7 +461,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 **회차를 닫는 방법.** 호출을 끝내는 트랜잭션(3.23)을 커밋할 때마다 따로 `UPDATE refresh_run SET status = 'FINISHED', finished_at = now() WHERE base_at = ? AND status = 'RUNNING' AND NOT EXISTS (SELECT 1 FROM refresh_call WHERE base_at = ? AND status = 'RUNNING')`을 실행합니다. 마지막으로 끝난 호출의 것만 바뀐 행이 1이고, 그 트랜잭션에서 세 호출의 `alert_type`을 모아 운영 경보 요청(EV-COM-01)을 종류마다 한 건 넣습니다(D-PRD-36). 호출을 끝내는 트랜잭션 안에서 하지 않는 것은 두 호출이 함께 끝날 때 서로의 커밋을 보지 못해 아무도 닫지 못할 수 있기 때문입니다.
 
-**끝나지 않은 앞 회차.** 회차를 잡은 뒤 앞 회차(`base_at < :기준 시각`)의 '진행 중'인 `refresh_call`을 예측 기준 시각 순서로 하나씩 `FAILED`·`ABANDONED`로 닫고 그 API의 예측 상태를 바꾼 다음, 위 문장으로 회차를 닫고 경보를 넣습니다. 이미 저장한 호출은 성공으로 남습니다. 세 호출이 모두 끝났는데 회차를 닫기 전에 pod가 꺼진 회차도 이때 닫히므로 경보가 빠지지 않습니다. 닫은 회차가 있어도 이번 회차는 그대로 진행합니다(F-PRD-05 E3). 호출 한 번의 대기가 30초이고 다시 시도가 한 번이며(D-PRD-25) 다음 회차는 예측 기준 시각 7분 30초(안) 뒤에 시작하므로, 그때까지 진행 중인 호출은 멈춘 것으로 봅니다(D-PRD-18).
+**끝나지 않은 앞 회차.** 회차를 잡은 뒤(건너뛰는 회차도 포함) 앞 회차(`base_at < :기준 시각`)의 '진행 중'인 `refresh_call`을 예측 기준 시각 순서로 하나씩 `FAILED`·`ABANDONED`로 닫고 그 API의 예측 상태를 바꾼 다음, 위 문장으로 회차를 닫고 경보를 넣습니다. 이미 저장한 호출은 성공으로 남습니다. 세 호출이 모두 끝났는데 회차를 닫기 전에 pod가 꺼진 회차도 이때 닫히므로 경보가 빠지지 않습니다. 닫은 회차가 있어도 이번 회차는 그대로 진행합니다(F-PRD-05 E3). 호출 한 번의 대기가 30초이고 다시 시도가 한 번이며(D-PRD-25) 다음 회차는 예측 기준 시각 7분 30초(안) 뒤에 시작하므로, 그때까지 진행 중인 호출은 멈춘 것으로 봅니다(D-PRD-18).
 
 요청 본문은 저장하지 않습니다. 다시 시도는 같은 실행 안에서 같은 본문으로 하고(R-PRD-05), 실행이 죽으면 그 호출은 실패로 닫히기 때문입니다. 대여소별로 보낸 값은 `station_stock`·`stock_history`·`usage_event`·`ops_snapshot`에서 다시 낼 수 있습니다. 다만 입력을 만든 뒤에 늦게 받은 이벤트도 섞여 나옵니다. 이용 건수를 소비 지연 때문에 비워 보낸 회차는 `is_usage_lagged`로 남겨, 뒤늦게 쌓인 `usage_event`로 다시 센 값과 실제로 보낸 값(null)이 다름을 알 수 있게 합니다(D-PRD-27).
 
@@ -700,7 +700,7 @@ prediction이 빼거나 버린 것만 남깁니다. AI가 보류한 대여소는
 | FK | `fk_cps_truck_target` | `(center_id, plan_id, target_base_at) → truck_target(center_id, plan_id, base_at)` | 가리키는 목표는 같은 계획의 것. 다른 계획의 목표를 가리킬 수 없음 | F-PRD-05 E6 |
 | CHECK | `ck_cps_seq` | `last_policy_seq >= 1` | 순번의 범위 | R-PRD-05 |
 
-**바꾸는 방법.** 전체 계획을 받으면 `INSERT … ON CONFLICT (center_id) DO UPDATE SET plan_id = …, target_base_at = NULL, last_policy_seq = … WHERE center_plan_state.last_policy_seq < EXCLUDED.last_policy_seq`. 계획을 하나라도 저장했으면 같은 트랜잭션에서 이번 회차에 계획을 저장하지 않은 센터의 행은 지웁니다(D-PRD-34). 하나도 저장하지 못했으면 지우지 않습니다. field-ops에는 알리지 않고, field-ops는 이미 받은 재고 기준을 적용 구간이 끝날 때까지 씁니다. 남겨 두면 담당 센터가 바뀐 대여소의 재고 기준이 두 센터의 계획에서 나옵니다. 닫힌 호출의 늦은 응답은 저장하지 않으므로(3.23) 지운 행이 옛 계획으로 되살아나지 않습니다. 전체 목표를 받으면 `UPDATE … SET target_base_at = :기준 시각, last_policy_seq = :순번 WHERE center_id = ? AND plan_id = :목표의 계획 번호 AND last_policy_seq < :순번`. 순번이 낮은 응답은 바뀐 행이 0이라 최신 결과를 덮지 못합니다(R-PRD-05). 대여소별 값을 이 표에 복사하지 않고 가리키기만 하므로 10분마다 대여소 수만큼 행을 고치지 않습니다.
+**바꾸는 방법.** 전체 계획을 받으면 `INSERT … ON CONFLICT (center_id) DO UPDATE SET plan_id = …, target_base_at = NULL, last_policy_seq = …, last_base_at = … WHERE center_plan_state.last_policy_seq < EXCLUDED.last_policy_seq`. 계획을 하나라도 저장했으면 같은 트랜잭션에서 이번 회차에 계획을 저장하지 않은 센터의 행은 지웁니다(D-PRD-34). 하나도 저장하지 못했으면 지우지 않습니다. field-ops에는 알리지 않고, field-ops는 이미 받은 재고 기준을 적용 구간이 끝날 때까지 씁니다. 남겨 두면 담당 센터가 바뀐 대여소의 재고 기준이 두 센터의 계획에서 나옵니다. 닫힌 호출의 늦은 응답은 저장하지 않으므로(3.23) 지운 행이 옛 계획으로 되살아나지 않습니다. 전체 목표를 받으면 `UPDATE … SET target_base_at = :기준 시각, last_policy_seq = :순번, last_base_at = :기준 시각 WHERE center_id = ? AND plan_id = :목표의 계획 번호 AND last_policy_seq < :순번`. 순번이 낮은 응답은 바뀐 행이 0이라 최신 결과를 덮지 못합니다(R-PRD-05). 목표를 하나도 저장하지 못한 센터의 행은 바꾸지 않습니다. 앞 회차의 목표를 계속 가리키지만 그 유효 구간이 끝나 쓰이지 않습니다. 대여소별 값을 이 표에 복사하지 않고 가리키기만 하므로 10분마다 대여소 수만큼 행을 고치지 않습니다.
 
 **F-PRD-06이 답하는 값.** 이 행 → `relocation_plan`(적용 구간) → `relocation_plan_station`(최소·적정·최대) → `truck_target_station`(가장 최근 방향·목표)을 이어 읽습니다. `target_base_at`이 NULL이면 계획의 초기 방향·목표와 초기 목표 유효 시각을 답합니다. 가리키는 목표에 행이 없는 대여소는 방향을 null로 답합니다(보류나 누락). 적용 구간이 지났으면 '계획 없음'으로 답합니다(F-PRD-06 2단계).
 
@@ -923,7 +923,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 | CHECK | `ck_call_values` | `attempt_count BETWEEN 0 AND 2 AND (response_ms IS NULL OR response_ms >= 0) AND result_station_count >= 0 AND held_station_count >= 0 AND standard_station_count >= 0` | 같은 회차 안 다시 시도는 한 번. 건수는 음수가 아님 | R-PRD-05 |
 | CHECK | `ck_call_state` | `(state_after IS NULL OR state_after IN ('FRESH','DELAYED','STOPPED')) AND (NOT is_state_changed OR state_after IS NOT NULL) AND (alert_type IS NULL OR alert_type IN ('STOPPED','RECOVERED','FIRST_FAILED'))` | 허용된 예측 상태와 경보 종류만 저장 | 0.3, D-PRD-36 |
 
-**결과를 한 번만 저장하는 방법.** 세 호출은 서로 기다리지 않습니다. 응답을 예측 기준 시각 전에 받으면 그 시각까지 기다립니다. 기다리는 동안 트랜잭션과 연결을 잡지 않습니다. 시각은 응답을 받은 때 한 번 비교해 유효 구간의 시작을 정합니다. 예측 기준 시각 전에 받았으면 저장이 몇 밀리초 늦어도 예측 기준 시각이고, 그 뒤에 받았으면 저장하는 시각입니다. 응답을 저장하는 트랜잭션은 `UPDATE refresh_call SET status = 'SUCCEEDED', … WHERE base_at = ? AND api_type = ? AND status = 'RUNNING'`으로 시작하고, 바뀐 행이 1일 때만 그 API의 결과 저장, `prediction_api_state` 갱신, `outbox_event` 기록을 같은 트랜잭션에서 합니다. 실패 기록도 같은 조건으로 하고 예측 기준 시각을 기다리지 않습니다. 다만 전체 계획에서 목표가 모두 보류돼도 재고 기준이 있으면, 예측 기준 시각까지 기다렸다가 `FAILED`·`NO_RESULT`로 끝내면서 계획 저장과 EV-PRD-02 기록을 함께 합니다(D-PRD-42). 닫힌 호출의 응답을 뒤늦게 받아도 바뀐 행이 0이라 아무것도 저장하지 않습니다. 예측 기준 시각을 기다리다 꺼진 호출은 다음 회차가 닫습니다(F-PRD-05 E10).
+**결과를 한 번만 저장하는 방법.** 세 호출은 서로 기다리지 않습니다. 응답을 예측 기준 시각 전에 받으면 그 시각까지 기다립니다. 기다리는 동안 트랜잭션과 연결을 잡지 않습니다. 시각은 응답을 받은 때 한 번 비교해 유효 구간의 시작을 정합니다. 예측 기준 시각 전에 받았으면 저장이 몇 밀리초 늦어도 예측 기준 시각이고, 그 뒤에 받았으면 저장하는 시각입니다. 저장하려는 시각이 예측 기준 시각 + 10분이거나 그 뒤면 결과를 버리고 `FAILED`·`ABANDONED`로 끝냅니다. 응답을 저장하는 트랜잭션은 `UPDATE refresh_call SET status = 'SUCCEEDED', … WHERE base_at = ? AND api_type = ? AND status = 'RUNNING'`으로 시작하고, 바뀐 행이 1일 때만 그 API의 결과 저장, `prediction_api_state` 갱신, `outbox_event` 기록을 같은 트랜잭션에서 합니다. 실패 기록도 같은 조건으로 하고 예측 기준 시각을 기다리지 않습니다. 다만 전체 계획에서 저장할 목표가 하나도 없어도 저장할 재고 기준이 있으면, 예측 기준 시각까지 기다렸다가 `FAILED`·`NO_RESULT`로 끝내면서 계획 저장과 EV-PRD-02 기록을 함께 합니다(D-PRD-42). 닫힌 호출의 응답을 뒤늦게 받아도 바뀐 행이 0이라 아무것도 저장하지 않습니다. 예측 기준 시각을 기다리다 꺼진 호출은 다음 회차가 닫습니다(F-PRD-05 E10).
 
 한 API의 저장이 실패해도 다른 API의 트랜잭션은 이미 커밋됐거나 따로 진행되므로 되돌리지 않습니다(D-PRD-39).
 
@@ -937,7 +937,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 | `reason` | API_ERROR | 네트워크 오류이거나 예측 API가 오류를 돌려줌. 네트워크 오류·500·503은 한 번 다시 시도한 뒤 | F-PRD-05 E1 |
 | `reason` | BAD_RESPONSE | 200인데 형식이 맞지 않거나 요청과 다른 회차·버전의 응답 | F-PRD-05 E1 |
 | `reason` | NO_RESULT | 200인데 적용할 결과가 하나도 없음. 모든 대여소가 보류됐거나 검증에서 버려짐 | D-PRD-06 |
-| `reason` | ABANDONED | 끝나지 않은 채 다음 회차가 닫음 | D-PRD-18 |
+| `reason` | ABANDONED | 끝나지 않은 채 다음 회차가 닫음. 적용 구간이 끝난 뒤에 응답을 받은 것도 포함 | D-PRD-18 |
 | `reason` | NO_CENTER | 담당 센터를 모르는 대여소를 빼니 남은 예측 대상 대여소가 없어 부르지 않고 실패. 세 호출이 같음 | F-PRD-05 E9 |
 | `reason` | NO_BUNDLE | 묶음 버전을 받지 못해 부르지 않고 실패. 세 호출이 같음 | F-PRD-05 E11, D-PRD-40 |
 | `reason` | NO_TARGET_STATION | 예측 대상 대여소가 없어 부르지 않고 성공. 세 호출이 같음 | F-PRD-05 E4 |
@@ -955,7 +955,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 | `base_at` | timestamptz | N | 없음 | 예측 기준 시각 | F-PRD-01·05 |
 | `api_type` | varchar(16) | N | 없음 | 예측 API 종류 | F-PRD-01·05 |
 | `station_id` | varchar(40) | N | 없음 | AI가 결과를 보류한 대여소 번호 | F-PRD-01·05 |
-| `reason` | varchar(40) | N | 없음 | AI가 준 보류 사유 코드 그대로(D-PRD-41) | F-PRD-01·05 |
+| `reason` | varchar(40) | N | 없음 | AI가 준 보류 사유 코드. 비어 오면 NO_REASON, 40자를 넘으면 앞 40자(D-PRD-41) | F-PRD-01·05 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
