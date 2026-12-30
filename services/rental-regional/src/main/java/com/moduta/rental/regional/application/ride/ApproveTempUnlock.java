@@ -13,14 +13,11 @@ import com.moduta.rental.regional.application.ride.dto.ApproveTempUnlockResult;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
 import com.moduta.rental.regional.domain.bike.UsageStatus;
-import com.moduta.rental.regional.domain.copy.PolicyCopyRepository;
-import com.moduta.rental.regional.domain.copy.PolicyVersion;
 import com.moduta.rental.regional.domain.device.DeviceEventRepository;
 import com.moduta.rental.regional.domain.device.DeviceResponse;
 import com.moduta.rental.regional.domain.permit.PermitPurpose;
 import com.moduta.rental.regional.domain.permit.PermitToken;
 import com.moduta.rental.regional.domain.permit.PermitTokenRepository;
-import com.moduta.rental.regional.domain.rental.FeeItems;
 import com.moduta.rental.regional.domain.rental.Rental;
 import com.moduta.rental.regional.domain.rental.RentalRepository;
 import com.moduta.rental.regional.domain.templock.TempUnlockRequest;
@@ -37,7 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * F-RNT-04 임시잠금 해제(A1-3, E1·E2·E6·E7). 예비 경로의 허가값과 새 세션 키를 준다.
+ * F-RNT-04 임시잠금 해제(A1-3, E1·E2·E6·E7·E8). 예비 경로의 허가값과 새 세션 키를 준다.
  *
  * <p>대여 승인과 같이 증거 반영 → 시도 마감과 실행 기록 → 쓸 수 있는 응답인지 순서로 본다. 증거는 먼저 커밋하므로 승인을 거절해도 남는다(D-RNT-173).
  */
@@ -45,15 +42,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class ApproveTempUnlock {
 
-    /** 도난 보류 중에 남은 시간이 이보다 짧으면 이만큼 준다(D-RNT-225) */
-    private static final Duration MIN_HOLD_SESSION = Duration.ofHours(1);
-
     private final TempUnlockRequestRepository unlockRequests;
     private final RentalRepository rentals;
     private final BikeUsageRepository usages;
     private final PermitTokenRepository tokens;
     private final DeviceEventRepository deviceEvents;
-    private final PolicyCopyRepository policies;
+    private final TempUnlockSession sessions;
     private final ApprovalEvidences evidences;
     private final PermitSealer sealer;
     private final DatabaseTime databaseTime;
@@ -112,6 +106,8 @@ public class ApproveTempUnlock {
         if (rental.isEnded() || usages.get(rental.bikeNo()).status() != UsageStatus.TEMP_LOCKED) {
             throw new BusinessException(RentalErrorCode.RNT_NOT_TEMP_LOCKED);
         }
+        OffsetDateTime now = now();
+        Duration sessionValid = sessions.validFor(rental, now);
         List<PermitToken> tokensOfRequest = tokens.findAll(id);
         UsableResponse response = Optional.ofNullable(signed)
                 .flatMap(value -> UsableResponse.of(value.response(), PermitPurpose.TEMP_UNLOCK, id, tokensOfRequest))
@@ -120,7 +116,7 @@ public class ApproveTempUnlock {
                         id,
                         response.deviceNonce(),
                         unlockRequests.findSessionKey(id).orElse(null))
-                .or(() -> seal(rental, id, response, Objects.requireNonNull(signed)))
+                .or(() -> seal(rental, id, response, Objects.requireNonNull(signed), sessionValid, now))
                 .orElseThrow(() -> new BusinessException(RentalErrorCode.RNT_DEVICE_RESPONSE_INVALID));
         return new ApproveTempUnlockResult(
                 id,
@@ -131,34 +127,20 @@ public class ApproveTempUnlock {
     }
 
     private Optional<Issued> seal(
-            Rental rental, String unlockRequestId, UsableResponse response, SignedResponse signed) {
-        OffsetDateTime now = now();
+            Rental rental,
+            String unlockRequestId,
+            UsableResponse response,
+            SignedResponse signed,
+            Duration sessionValid,
+            OffsetDateTime now) {
         return sealer.seal(
                 new Target(PermitPurpose.TEMP_UNLOCK, rental.bikeNo(), rental.rentalId(), unlockRequestId),
                 response,
                 signed.key(),
                 unlockRequests.findSessionKey(unlockRequestId).orElse(null),
-                sessionValidSeconds(rental, now),
+                sessionValid.toSeconds(),
                 now,
                 sessionKey -> unlockRequests.startPending(unlockRequestId, sessionKey));
-    }
-
-    /**
-     * 도난 전환 예정 시각까지 남은 시간. 그 뒤에는 도난으로 끝난 대여라 세션 키로 열 수 없어야 한다.
-     *
-     * <p>도난 보류 중이면 예정 시각이 지나도 전환되지 않으므로, 다시 잠가 반납할 만큼은 준다(D-RNT-225). 고정한 요금 항목이 없으면 지금 정책의 도난 기준을 쓴다.
-     */
-    private long sessionValidSeconds(Rental rental, OffsetDateTime now) {
-        @Nullable FeeItems items = rental.feeItems();
-        int theftHours = items != null
-                ? items.theftHours()
-                : policies.findCurrent(now).map(PolicyVersion::theftHours).orElse(0);
-        Duration remaining = Duration.between(now, rental.dueAt().plusHours(theftHours));
-        if (rental.isTheftHold() && remaining.compareTo(MIN_HOLD_SESSION) < 0) {
-            remaining = MIN_HOLD_SESSION;
-        }
-        // 전환 작업이 아직 돌지 않아 예정 시각이 지났어도 단말은 1초 이상만 받는다
-        return Math.max(1, remaining.toSeconds());
     }
 
     private OffsetDateTime now() {

@@ -8,6 +8,7 @@ import com.moduta.rental.regional.domain.bike.BikeLastSeenRepository;
 import com.moduta.rental.regional.domain.copy.BikeCopyRepository;
 import com.moduta.rental.regional.domain.device.DeviceCursor;
 import com.moduta.rental.regional.domain.device.DeviceCursorRepository;
+import com.moduta.rental.regional.domain.device.DeviceKey;
 import com.moduta.rental.regional.domain.device.DeviceResponse;
 import com.moduta.rental.regional.domain.device.DeviceTime;
 import com.moduta.rental.regional.domain.device.NotExecutedProof;
@@ -21,9 +22,11 @@ import com.moduta.rental.regional.domain.rent.DecisionBasis;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
@@ -31,7 +34,7 @@ import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
-/** 같은 단말이 서명한 증거를 한 번에 판정한다(S2 3~5단계). 사건은 증거에 담긴 순서가 아니라 단말의 순번 순으로 처리한다. */
+/** 앱이 함께 전달한 증거를 한 번에 판정한다(S2 3~5단계). 사건은 증거에 담긴 순서가 아니라 단말의 순번 순으로 처리한다. */
 @Component
 @RequiredArgsConstructor
 class AppEvidenceJudge {
@@ -56,37 +59,93 @@ class AppEvidenceJudge {
      */
     record Approval(DeviceResponse.Purpose purpose, String requestId, boolean isBeforeDeadline) {}
 
-    /** 증거마다의 접수 결과를 {@code clientRef}로 돌려준다. */
-    Map<String, EvidenceResult> judge(DeviceSource source, List<ReadEvidence> evidences, @Nullable Approval approval) {
-        return passes.run(pass -> judge(pass, source, evidences, approval));
+    /**
+     * 한 단말이 서명한 증거
+     *
+     * @param isCurrent 지금 자전거에 달린 단말인지
+     */
+    private record DeviceEvidences(DeviceSource source, boolean isCurrent, List<ReadEvidence> evidences) {}
+
+    /**
+     * 증거마다의 접수 결과를 {@code clientRef}로 돌려준다.
+     *
+     * <p>단말마다 따로 커밋하면 앞 단말의 잠금만 보고 요금을 줄인 뒤 되돌릴 수 없으므로(D-RNT-181), 모든 단말의 증거를 한 트랜잭션에서 기록한다.
+     *
+     * @param bikeNo 앱이 증거를 받은 자전거
+     */
+    Map<String, EvidenceResult> judge(
+            String bikeNo, OffsetDateTime receivedAt, List<ReadEvidence> evidences, @Nullable Approval approval) {
+        if (evidences.isEmpty()) {
+            return Map.of();
+        }
+        List<DeviceEvidences> devices = groupByDevice(bikeNo, receivedAt, evidences);
+        return passes.run(pass -> judge(pass, devices, approval));
+    }
+
+    /** 단말이 바뀌었으면 새 단말의 사건이 뒤다(부록 B.1). */
+    private List<DeviceEvidences> groupByDevice(
+            String bikeNo, OffsetDateTime receivedAt, List<ReadEvidence> evidences) {
+        return evidences.stream().collect(Collectors.groupingBy(ReadEvidence::key)).entrySet().stream()
+                .map(entry -> new DeviceEvidences(
+                        new DeviceSource(bikeNo, entry.getKey(), receivedAt),
+                        bikes.isCurrentKey(bikeNo, entry.getKey().bytes()),
+                        entry.getValue()))
+                .sorted(Comparator.comparing(DeviceEvidences::isCurrent))
+                .toList();
     }
 
     private Map<String, EvidenceResult> judge(
-            EvidencePass pass, DeviceSource source, List<ReadEvidence> evidences, @Nullable Approval approval) {
-        long bootNo = evidences.stream()
-                .flatMap(ReadEvidence::times)
-                .mapToLong(DeviceTime::bootNo)
-                .max()
-                .orElseThrow();
-        DeviceCursor cursor = cursors.lock(source.key(), source.bikeNo(), bootNo);
+            EvidencePass pass, List<DeviceEvidences> devices, @Nullable Approval approval) {
+        Map<DeviceKey, DeviceCursor> locked = lockCursors(devices);
         if (approval != null) {
-            evidences.forEach(evidence -> refineAnchor(source, evidence.response(), approval));
+            devices.forEach(device -> device.evidences()
+                    .forEach(evidence -> refineAnchor(device.source(), evidence.response(), approval)));
         }
-        locks.lock(evidences.stream().flatMap(ReadEvidence::requestIds).collect(Collectors.toSet()));
-
-        TreeMap<Long, ReceivedEvent> events = new TreeMap<>();
-        evidences.stream()
-                .flatMap(evidence -> evidence.events().stream())
-                .forEach(event -> events.putIfAbsent(event.eventSeq(), event));
-        RecordedEvents recorded = recorder.record(pass, source, cursor.ackSeq(), new ArrayList<>(events.values()));
+        locks.lock(devices.stream()
+                .flatMap(device -> device.evidences().stream())
+                .flatMap(ReadEvidence::requestIds)
+                .collect(Collectors.toSet()));
 
         Map<String, EvidenceResult> results = new LinkedHashMap<>();
-        for (ReadEvidence evidence : evidences) {
-            results.put(evidence.clientRef(), judge(pass, source, evidence, recorded, approval));
+        for (DeviceEvidences device : devices) {
+            DeviceCursor cursor =
+                    Objects.requireNonNull(locked.get(device.source().key()));
+            results.putAll(judge(pass, device, cursor.ackSeq(), approval));
         }
-        if (!pass.willRunAgain()
-                && bikes.lockIfCurrentKey(source.bikeNo(), source.key().bytes())) {
-            touchLocated(source, evidences);
+        if (!pass.willRunAgain()) {
+            devices.forEach(this::touchLocated);
+        }
+        return results;
+    }
+
+    /** 두 단말의 증거를 함께 보낸 요청끼리 서로 막히지 않게 키 순으로 잠근다. */
+    private Map<DeviceKey, DeviceCursor> lockCursors(List<DeviceEvidences> devices) {
+        Map<DeviceKey, DeviceCursor> locked = new HashMap<>();
+        devices.stream()
+                .sorted(Comparator.comparing(device -> device.source().key().toString()))
+                .forEach(device -> {
+                    DeviceSource source = device.source();
+                    long bootNo = device.evidences().stream()
+                            .flatMap(ReadEvidence::times)
+                            .mapToLong(DeviceTime::bootNo)
+                            .max()
+                            .orElseThrow();
+                    locked.put(source.key(), cursors.lock(source.key(), source.bikeNo(), bootNo));
+                });
+        return locked;
+    }
+
+    private Map<String, EvidenceResult> judge(
+            EvidencePass pass, DeviceEvidences device, long ackSeq, @Nullable Approval approval) {
+        TreeMap<Long, ReceivedEvent> events = new TreeMap<>();
+        device.evidences().stream()
+                .flatMap(evidence -> evidence.events().stream())
+                .forEach(event -> events.putIfAbsent(event.eventSeq(), event));
+        RecordedEvents recorded = recorder.record(pass, device.source(), ackSeq, new ArrayList<>(events.values()));
+
+        Map<String, EvidenceResult> results = new LinkedHashMap<>();
+        for (ReadEvidence evidence : device.evidences()) {
+            results.put(evidence.clientRef(), judge(pass, device.source(), evidence, recorded, approval));
         }
         return results;
     }
@@ -190,8 +249,12 @@ class AppEvidenceJudge {
                 .findFirst();
     }
 
-    private void touchLocated(DeviceSource source, List<ReadEvidence> evidences) {
-        evidences.stream()
+    private void touchLocated(DeviceEvidences device) {
+        DeviceSource source = device.source();
+        if (!bikes.lockIfCurrentKey(source.bikeNo(), source.key().bytes())) {
+            return;
+        }
+        device.evidences().stream()
                 .flatMap(ReadEvidence::times)
                 .flatMap(time -> cursors.resolve(source.key(), time).stream())
                 .map(TimeRange::to)

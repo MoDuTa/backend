@@ -161,6 +161,7 @@ public class LockJudge {
             save(attempt, LockResult.RETURNED);
             theftReturns.accept(
                     rental,
+                    attempt.bike(),
                     attempt.time().lockedAt(),
                     Objects.requireNonNull(attempt.verdict().stationId()),
                     attempt.now());

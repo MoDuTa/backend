@@ -27,6 +27,7 @@ import com.moduta.rental.regional.application.rent.RentScenario;
 import com.moduta.rental.regional.application.rent.RentTest;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -391,6 +392,11 @@ class ReturnBikeTest {
         assertThat(rides.lockResults()).containsExactly("RETURNED");
         assertThat(rides.anomalies()).isEmpty();
         assertThat(rides.alerts()).containsExactly("RETURN_DONE");
+
+        // 빈 곳이 채워지면 판정만 남은 순번까지 확인해 단말이 기록을 지운다
+        TestEvent missing = TestEvent.lockWithoutRental(2, BOOT, rents.elapsed());
+        assertThat(rides.send(device, missing, locked).getAckSeq()).isEqualTo(3);
+        assertThat(rides.lockResults()).containsExactly("RETURNED");
     }
 
     @Test
@@ -447,6 +453,32 @@ class ReturnBikeTest {
         assertThat(stock(RETURN_STATION)).isEqualTo(1);
         // 이미 도난 전환을 알렸고 중앙의 자리도 그때 비웠다
         assertThat(rides.payloads("EV-RNT-11")).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"UNRECOVERED,1", "POST_RIDE_CHECK,0"})
+    @DisplayName("R-RNT-14, D-RNT-70 이미 발견돼 대기인 자전거의 마지막 점검 지정이 풀려 빌릴 수 있게 되면 지금 대여소의 재고를 늘린다")
+    void restocksFoundBike(String otherReason, int added) {
+        TestEvent locked = rides.locked(2, id);
+        clock.advance(Duration.ofHours(6));
+        rides.convertToTheft(id, START.plusHours(5), 9_600);
+        fixture.jdbc()
+                .sql("UPDATE bike_usage SET usage_status = 'IDLE', unrecovered_reason = NULL, current_station_id = ?")
+                .param(STATION)
+                .update();
+        if (!otherReason.equals("UNRECOVERED")) {
+            fixture.restrict(BIKE, otherReason, null, 1);
+        }
+        int before = stock(STATION);
+
+        rides.send(device, locked);
+
+        assertEnded("RETURNED", START, 2);
+        assertThat(rides.usage()).containsEntry("usage_status", "IDLE").containsEntry("current_station_id", STATION);
+        assertThat(stock(STATION)).isEqualTo(before + added);
+        assertThat(rides.payloads("EV-RNT-05"))
+                .extracting(changed -> changed.get("stationId").asString())
+                .containsExactlyElementsOf(Collections.nCopies(added, STATION));
     }
 
     @Test

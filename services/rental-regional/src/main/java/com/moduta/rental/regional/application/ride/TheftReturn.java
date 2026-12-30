@@ -40,9 +40,10 @@ class TheftReturn {
     /**
      * 전환 전에 잠갔으면 반납으로 정정하고 도난 때문에 건 점검을 푼다. 전환 뒤에 잠갔으면 자전거만 찾은 것으로 본다.
      *
+     * @param before 지정을 풀기 전에 잠그고 읽은 자전거
      * @param stationId 비콘이 설치된 대여소
      */
-    void accept(Rental rental, OffsetDateTime lockedAt, String stationId, OffsetDateTime now) {
+    void accept(Rental rental, LockedBike before, OffsetDateTime lockedAt, String stationId, OffsetDateTime now) {
         if (!lockedAt.isAfter(Objects.requireNonNull(rental.theftConvertedAt()))) {
             RideEnd end = RideEnd.of(rental, EndReason.RETURNED, lockedAt, stationId);
             endings.correct(rental, end, CorrectionCause.EVIDENCE_RETURN, now);
@@ -56,6 +57,8 @@ class TheftReturn {
         LockedBike bike = bikes.lock(rental.bikeNo()).orElseThrow();
         if (isLostByThisRental(rental, bike.usage())) {
             settleBike(rental, bike, stationId, now);
+        } else {
+            bikes.addToStockIfReleased(before, bike, now);
         }
     }
 

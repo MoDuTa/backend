@@ -40,6 +40,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -232,7 +233,7 @@ class TempUnlockTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"false,0,17700", "true,0,17700", "true,250,3600", "true,300,3600", "false,294,60", "false,400,1"})
+    @CsvSource({"false,0,17700", "true,0,17700", "true,250,3600", "true,300,3600", "false,294,60"})
     @DisplayName("F-RNT-04 A1-3, D-RNT-225 세션 유효 시간은 도난 전환 예정 시각까지이고, 도난 보류 중에는 1시간보다 짧지 않다")
     void limitsSession(boolean isTheftHold, int minutesLater, int expectedSeconds) {
         fixture.jdbc()
@@ -245,6 +246,39 @@ class TempUnlockTest {
         ApproveTempUnlockResult result = approve(unlockId, response(unlockId, nonce(5)));
 
         assertThat(payload(result.permit()).get("sessionValidSeconds").asInt()).isEqualTo(expectedSeconds);
+    }
+
+    @Test
+    @DisplayName("F-RNT-04 E8, D-RNT-225 도난 보류가 아닌데 도난 전환 예정 시각이 됐으면 전환 작업이 돌기 전이어도 풀어 주지 않는다")
+    void rejectsAfterTheftConvertTime() {
+        // 14:00이 도난 전환 예정 시각이다
+        clock.advance(Duration.ofMinutes(295).minusSeconds(30));
+        String unlockId = issue().unlockRequestId();
+        SignedText response = response(unlockId, nonce(5));
+        approve(unlockId, response);
+        clock.advance(Duration.ofSeconds(30));
+
+        assertRejected(RentalErrorCode.RNT_RENTAL_ENDED, () -> approve(unlockId, response));
+        assertRejected(RentalErrorCode.RNT_RENTAL_ENDED, this::issue);
+
+        assertThat(fixture.count("temp_unlock_request")).isOne();
+        assertUsage("TEMP_LOCKED", 2);
+    }
+
+    @Test
+    @DisplayName("D-RNT-225 도난 기준을 알 수 없으면 전환 예정 시각도 정할 수 없으므로 막지 않고 1시간을 준다")
+    void limitsSessionWithoutTheftHours() {
+        fixture.jdbc().sql("""
+                        UPDATE rental SET policy_version = NULL, charge_unit_minutes = NULL, unit_fee = NULL,
+                            grace_minutes = NULL, theft_hours = NULL
+                        """).update();
+        fixture.jdbc().sql("UPDATE policy_copy SET theft_hours = NULL").update();
+        clock.advance(Duration.ofMinutes(400));
+        String unlockId = issue().unlockRequestId();
+
+        ApproveTempUnlockResult result = approve(unlockId, response(unlockId, nonce(5)));
+
+        assertThat(payload(result.permit()).get("sessionValidSeconds").asInt()).isEqualTo(3_600);
     }
 
     @Test
@@ -281,27 +315,23 @@ class TempUnlockTest {
         assertThat(approve(unlockId, response(unlockId, nonce(6))).sessionKey()).isNotEmpty();
     }
 
-    @Test
-    @DisplayName("F-RNT-04 E7 응답에 이 요청의 해제 실행 기록이 있으면 열림을 먼저 반영하고 허가값 없이 거절한다")
-    void appliesEvidenceBeforeRejection() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("F-RNT-04 E7 응답에 이 요청의 해제 실행 기록이 있으면 봉인된 기록이 없어도 열림을 먼저 반영하고 허가값 없이 거절한다")
+    void appliesEvidenceBeforeRejection(boolean hasSealedRecords) {
         String unlockId = issue().unlockRequestId();
         approve(unlockId, response(unlockId, nonce(5)));
+        TestEvent executed = executed(3, unlockId);
+        TestEvent opened = opened(4, unlockId, "OPEN_CONFIRMED");
+        SignedText response = response(unlockId, nonce(5), body -> {
+            body.put("deviceNonce", null);
+            body.put("ephemeralPublicKey", null);
+            body.put("lockState", "OPEN");
+            body.put("recentEvents", List.of(executed.body(), opened.body()));
+        });
+        SignedText sealed = hasSealedRecords ? device.sealed(executed, opened) : null;
 
-        assertRejected(
-                RentalErrorCode.RNT_ATTEMPT_CLOSED,
-                () -> approve(
-                        USER,
-                        unlockId,
-                        response(unlockId, nonce(5), body -> {
-                            body.put("deviceNonce", null);
-                            body.put("ephemeralPublicKey", null);
-                            body.put("lockState", "OPEN");
-                            body.put(
-                                    "recentEvents",
-                                    List.of(Map.of(
-                                            "requestId", unlockId, "isExecuted", true, "result", "OPEN_CONFIRMED")));
-                        }),
-                        device.sealed(executed(3, unlockId), opened(4, unlockId, "OPEN_CONFIRMED"))));
+        assertRejected(RentalErrorCode.RNT_ATTEMPT_CLOSED, () -> approve(USER, unlockId, response, sealed));
 
         assertThat(request(unlockId)).containsEntry("status", "UNLOCKED");
         assertUsage("RIDING", 4);

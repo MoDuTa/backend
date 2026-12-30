@@ -62,12 +62,14 @@ public class LockJudgementRepository {
                 .update();
     }
 
-    /** 그 대여를 반납으로 끝낸 잠금이 이 사건보다 뒤인지. 단말이 다르면 앞뒤를 가리지 않는다. */
+    /** 그 대여를 반납으로 끝낸 잠금이 이 사건보다 뒤인지. 단말이 다르면 지금 달린 단말의 잠금을 뒤로 본다(부록 B.1). */
     public boolean hasReturnAfter(String rentalId, EventRef event) {
         return jdbc.sql("""
-                SELECT EXISTS (SELECT 1 FROM lock_judgement
-                               WHERE rental_id = :rentalId AND result = 'RETURNED' AND device_key = :key
-                                 AND event_seq > :eventSeq)
+                SELECT EXISTS (SELECT 1 FROM lock_judgement j
+                               LEFT JOIN bike_copy b ON b.bike_no = j.bike_no
+                               WHERE j.rental_id = :rentalId AND j.result = 'RETURNED'
+                                 AND CASE WHEN j.device_key = :key THEN j.event_seq > :eventSeq
+                                          ELSE j.device_key = b.current_public_key END)
                 """)
                 .param("rentalId", rentalId)
                 .param("key", event.key().bytes())
@@ -76,14 +78,23 @@ public class LockJudgementRepository {
                 .single();
     }
 
-    /** 받아서 처리한 잠금의 처음 판정. 아직 받지 않았거나 소속이 틀려 버린 잠금이면 비어 있다. */
+    /**
+     * 받아서 처리한 잠금의 처음 판정. 아직 받지 않았거나 소속이 틀려 버린 잠금이면 비어 있다.
+     *
+     * <p>단말 사건은 보존 기간이 지나면 지우므로(부록 B.3) 판정부터 본다. 덜 잠긴 잠금은 판정을 남기지 않아 사건으로 안다.
+     */
     public Optional<LockAnswer> findAnswer(EventRef event) {
         return jdbc.sql("""
-                SELECT j.deny_reason, NOT CAST(e.content ->> 'isLeverLocked' AS boolean) AS is_incomplete
+                SELECT deny_reason, false AS is_incomplete
+                FROM lock_judgement
+                WHERE device_key = :key AND event_seq = :eventSeq
+                UNION ALL
+                SELECT NULL, NOT CAST(e.content ->> 'isLeverLocked' AS boolean)
                 FROM device_event e
-                LEFT JOIN lock_judgement j ON j.device_key = e.device_key AND j.event_seq = e.event_seq
                 WHERE e.device_key = :key AND e.event_seq = :eventSeq AND e.event_type = 'LOCK_RESULT'
                   AND e.handling <> 'NOT_OWNED'
+                  AND NOT EXISTS (SELECT 1 FROM lock_judgement j
+                                  WHERE j.device_key = e.device_key AND j.event_seq = e.event_seq)
                 """)
                 .param("key", event.key().bytes())
                 .param("eventSeq", event.eventSeq())

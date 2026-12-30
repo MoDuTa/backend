@@ -43,18 +43,18 @@ class RideNotices {
         send(
                 rental,
                 "RETURN_DONE",
-                revision,
+                String.valueOf(revision),
                 judgedAt.plus(DONE_VALID),
                 notice -> notifications.requestReturnDone(notice, end, feeAmount, lockReceivedAt, judgedAt));
     }
 
-    /** 반납 불가. 잠글 때마다 알리므로 차수는 잠금의 사건 순번이다(D-RNT-227). */
+    /** 반납 불가 */
     void sendReturnDenied(
             Rental rental, RideEvent event, DenyReason reason, boolean isSessionDiscarded, OffsetDateTime now) {
         send(
                 rental,
                 "RETURN_DENIED",
-                event.ref().eventSeq(),
+                sequenceOf(event),
                 now.plus(LOCK_VALID),
                 notice -> notifications.requestReturnDenied(notice, reason, isSessionDiscarded, now));
     }
@@ -64,17 +64,23 @@ class RideNotices {
         send(
                 rental,
                 "LOCK_INCOMPLETE",
-                event.ref().eventSeq(),
+                sequenceOf(event),
                 now.plus(LOCK_VALID),
                 notice -> notifications.requestLockIncomplete(notice, rental.bikeNo(), now));
     }
 
-    private void send(Rental rental, String type, long sequence, OffsetDateTime validUntil, Consumer<Notice> request) {
+    /** 잠글 때마다 알리는 알림의 차수. 단말을 교체하면 순번이 다시 시작하므로 단말도 함께 적는다(D-RNT-227). */
+    private static String sequenceOf(RideEvent event) {
+        return event.ref().eventSeq() + "-" + event.ref().key().shortId();
+    }
+
+    private void send(
+            Rental rental, String type, String sequence, OffsetDateTime validUntil, Consumer<Notice> request) {
         @Nullable String userId = rental.userId();
         if (userId == null) {
             return;
         }
-        String causeId = "%s:%s:%d".formatted(rental.rentalId(), type, sequence);
+        String causeId = "%s:%s:%s".formatted(rental.rentalId(), type, sequence);
         if (notices.insertIfAbsent(causeId, type, rental.rentalId(), validUntil) == 1) {
             request.accept(new Notice(causeId, rental.rentalId(), userId, validUntil));
         }

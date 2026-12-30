@@ -11,15 +11,11 @@ import com.moduta.rental.regional.application.rent.RentRequestReader;
 import com.moduta.rental.regional.application.rent.dto.ReadRentRequestResult;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.copy.BikeCopyRepository;
-import com.moduta.rental.regional.domain.device.DeviceKey;
 import com.moduta.rental.regional.domain.device.SignedValue;
 import com.moduta.rental.regional.domain.lock.LockJudgementRepository.LockAnswer;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -55,19 +51,12 @@ public class DeliverDeviceEvidence {
         if (!bikes.exists(bikeNo)) {
             throw new BusinessException(RentalErrorCode.RNT_BIKE_NOT_FOUND);
         }
-        Map<DeviceKey, List<ReadEvidence>> byDevice = new LinkedHashMap<>();
-        for (AppEvidence evidence : evidences) {
-            reader.read(bikeNo, evidence, receivedAt)
-                    .ifPresent(read -> byDevice.computeIfAbsent(read.key(), key -> new ArrayList<>())
-                            .add(read));
-        }
-        Map<String, EvidenceResult> judged = new HashMap<>();
-        byDevice.forEach(
-                (key, group) -> judged.putAll(judge.judge(new DeviceSource(bikeNo, key, receivedAt), group, null)));
+        List<ReadEvidence> read = evidences.stream()
+                .flatMap(evidence -> reader.read(bikeNo, evidence, receivedAt).stream())
+                .toList();
+        Map<String, EvidenceResult> judged = judge.judge(bikeNo, receivedAt, read, null);
         String userId = command.getUserId();
-        List<ReadEvidence> read =
-                byDevice.values().stream().flatMap(List::stream).toList();
-        Optional<LockAnswer> lastLock = rentals.findLastLock(userId, read);
+        Optional<LockAnswer> lastLock = rentals.findLastLock(userId, bikeNo, read);
         return new DeliverDeviceEvidenceResult(
                 evidences.stream()
                         .map(evidence -> new Received(

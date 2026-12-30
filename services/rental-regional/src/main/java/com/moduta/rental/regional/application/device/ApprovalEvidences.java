@@ -7,9 +7,7 @@ import com.moduta.rental.regional.domain.device.SignedValue;
 import com.moduta.rental.regional.domain.permit.SignedText;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -55,20 +53,17 @@ public class ApprovalEvidences {
         Optional<ReadEvidence> response = decode(carried.deviceResponse())
                 .flatMap(value -> reader.findSigner(carried.bikeNo(), value, carried.receivedAt())
                         .flatMap(signer -> reader.readResponse(RESPONSE, value, signer)));
-        Map<DeviceKey, List<ReadEvidence>> byDevice = new LinkedHashMap<>();
-        response.ifPresent(read ->
-                byDevice.computeIfAbsent(read.key(), key -> new ArrayList<>()).add(read));
+        List<ReadEvidence> evidences = new ArrayList<>();
+        response.ifPresent(evidences::add);
         if (carried.sealedRecords() != null) {
             decode(carried.sealedRecords())
                     .map(value -> new AppEvidence(SEALED, EvidenceKind.SEALED_RECORDS, value))
                     .flatMap(evidence -> reader.read(carried.bikeNo(), evidence, carried.receivedAt()))
-                    .ifPresent(read -> byDevice.computeIfAbsent(read.key(), key -> new ArrayList<>())
-                            .add(read));
+                    .ifPresent(evidences::add);
         }
         AppEvidenceJudge.Approval approval =
                 new AppEvidenceJudge.Approval(carried.purpose(), carried.requestId(), carried.isBeforeDeadline());
-        byDevice.forEach((key, evidences) ->
-                judge.judge(new DeviceSource(carried.bikeNo(), key, carried.receivedAt()), evidences, approval));
+        judge.judge(carried.bikeNo(), carried.receivedAt(), evidences, approval);
         return response.flatMap(
                 read -> Optional.ofNullable(read.response()).map(answered -> new SignedResponse(read.key(), answered)));
     }

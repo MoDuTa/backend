@@ -202,6 +202,46 @@ class DeliverDeviceEvidenceTest {
     }
 
     @Test
+    @DisplayName("API-RNT-04, 부록 B.3 단말 기록을 지운 뒤 같은 잠금을 다시 전달해도 처음 판정한 사유를 준다")
+    void answersDeniedLockAfterCleanup() {
+        String id = rides.ride(device);
+        TestEvent denied = rides.lockedElsewhere(3, id);
+        rides.send(device, denied);
+        fixture.jdbc().sql("DELETE FROM device_event WHERE event_seq = 3").update();
+
+        DeliverDeviceEvidenceResult result = deliver(USER, event(denied));
+
+        assertResults(result, EvidenceResult.ACCEPTED);
+        assertThat(result.returnDenyReason()).isEqualTo("NO_BEACON");
+        assertThat(result.isLockIncomplete()).isFalse();
+    }
+
+    @Test
+    @DisplayName("API-RNT-04, D-RNT-165 임시잠금 해제로 만든 세션이어도 세션 종료 증거만 보냈으면 대여의 결과를 주지 않는다")
+    void hidesRentalForSessionEnd() {
+        String id = rides.ride(device);
+        fixture.jdbc().sql("""
+                        INSERT INTO temp_unlock_request
+                            (unlock_request_id, rental_id, reason, status, issued_at, attempt_deadline_at,
+                             decided_at)
+                        VALUES ('001-T1', ?, 'NO_SESSION', 'UNLOCKED', ?, ?, ?)
+                        """).params(id, START, START.plusMinutes(1), START).update();
+        TestEvent ended = TestEvent.of(2, "SESSION_END", id, null, BOOT, scenario.elapsed());
+
+        DeliverDeviceEvidenceResult result =
+                deliver(USER, response(scenario.response(device, "001-T1", 1, nonce(1), body -> {
+                    body.put("purpose", "SESSION_END");
+                    body.keySet().removeAll(List.of("issueNo", "deviceNonce", "ephemeralPublicKey"));
+                    body.put("recentEvents", List.of(ended.body()));
+                })));
+
+        assertResults(result, EvidenceResult.ACCEPTED);
+        assertThat(fixture.count("device_event WHERE event_type = 'SESSION_END'"))
+                .isOne();
+        assertThat(result.rental()).isNull();
+    }
+
+    @Test
     @DisplayName("F-RNT-04 4단계, API-RNT-04 앱이 전달한 해제로 대여 중이 되고 본인에게 대여의 결과를 준다")
     void unlocksByApp() {
         String id = rides.ride(device);

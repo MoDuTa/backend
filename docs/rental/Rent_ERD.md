@@ -650,7 +650,7 @@ erDiagram
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `cause_id` | varchar(100) | N | 없음 | 알림 원인 번호. '대여 번호:알림 종류:차수'. 반납 불가와 잠금 미완료의 차수는 그 잠금의 사건 순번(D-RNT-227). 지자체 통신 장애는 '지자체 번호:장애 시작 시각' | F-RNT-03·18·19·20·28 |
+| `cause_id` | varchar(100) | N | 없음 | 알림 원인 번호. '대여 번호:알림 종류:차수'. 반납 불가와 잠금 미완료의 차수는 그 잠금의 '사건 순번-단말 공개키 앞 4바이트의 16진수'(D-RNT-227). 지자체 통신 장애는 '지자체 번호:장애 시작 시각' | F-RNT-03·18·19·20·28 |
 | `notice_type` | varchar(30) | N | 없음 | 알림 종류 | F-RNT-03·18·19·20·28 |
 | `rental_id` | varchar(40) | Y | 없음 | 대여 번호 또는 대여 요청 번호 | F-RNT-03·18·19·28 |
 | `valid_until` | timestamptz | N | 없음 | 유효 시각. 알림 요청(EV-RNT-07)에 담음 | F-RNT-03·18 |
@@ -1034,7 +1034,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_cursor_key` | `octet_length(device_key) = 32 AND ack_seq >= 0` | 키 길이와 음수 금지 | 부록 B.1 |
 | INDEX | `ix_cursor_bike` | `(bike_no)` | 자전거의 단말 찾기 | F-RNT-16 |
 
-확인 순번은 `UPDATE device_cursor SET ack_seq = :새 값 WHERE device_key = ? AND ack_seq < :새 값`으로만 올립니다. 새 값은 지금 확인 순번 다음부터 `device_event`에 있거나 이번 메시지에서 서명 오류로 버린 순번이 빈 곳 없이 이어지는 마지막 순번입니다. 같은 단말의 메시지는 이 행을 잠그고 차례로 처리합니다.
+확인 순번은 `UPDATE device_cursor SET ack_seq = :새 값 WHERE device_key = ? AND ack_seq < :새 값`으로만 올립니다. 새 값은 지금 확인 순번 다음부터 `device_event`나 `lock_judgement`에 있거나(사건을 지운 뒤에도 잠금 판정은 남음, 6장) 이번 메시지에서 서명 오류로 버린 순번이 빈 곳 없이 이어지는 마지막 순번입니다. 같은 단말의 메시지는 이 행을 잠그고 차례로 처리합니다.
 
 ### 3.17 device_boot_anchor
 
