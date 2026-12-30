@@ -1,7 +1,10 @@
 package com.moduta.rental.regional.domain.anomaly;
 
 import com.moduta.common.core.number.BusinessNumbers;
+import java.time.OffsetDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
@@ -41,5 +44,32 @@ public class AnomalyRepository {
                 .param("dedupeKey", dedupeKey)
                 .query(Boolean.class)
                 .single();
+    }
+
+    public Optional<AnomalyState> find(String anomalyId) {
+        return jdbc.sql("SELECT anomaly_type, related_id, status FROM anomaly WHERE anomaly_id = :anomalyId")
+                .param("anomalyId", anomalyId)
+                .query((rs, row) -> new AnomalyState(
+                        AnomalyType.valueOf(rs.getString("anomaly_type")),
+                        rs.getString("related_id"),
+                        rs.getString("status").equals("CLOSED")))
+                .optional();
+    }
+
+    /**
+     * 처리 전인 이상 건을 닫는다.
+     *
+     * @return 0이면 그사이 다른 관리자나 시스템이 닫았다
+     */
+    public int closeIfOpen(String anomalyId, String closedBy, @Nullable String memo, OffsetDateTime now) {
+        return jdbc.sql("""
+                UPDATE anomaly SET status = 'CLOSED', closed_by = :closedBy, closed_at = :now, close_memo = :memo
+                WHERE anomaly_id = :anomalyId AND status = 'OPEN'
+                """)
+                .param("anomalyId", anomalyId)
+                .param("closedBy", closedBy)
+                .param("memo", memo)
+                .param("now", now)
+                .update();
     }
 }
