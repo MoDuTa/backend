@@ -179,9 +179,14 @@ class MemberMigrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"roster", "final"})
-    @DisplayName("F-ITG-09 마감 명단에서 등록한 회원은 직전 판의 전화번호 보류와 최초 성공 참조가 있어야 정정할 수 있다")
-    void phoneCorrection(String heldBatch) {
+    @org.junit.jupiter.params.provider.CsvSource({
+        "roster,ITG_PHONE_INVALID",
+        "final,ITG_PHONE_INVALID",
+        "final,ITG_NAME_MISMATCH",
+        "roster,ITG_BIRTH_DATE_MISMATCH"
+    })
+    @DisplayName("F-ITG-09 마감 명단에서 등록한 회원은 직전 판의 종전 번호 오류 또는 이름·생년월일 불일치 보류와 최초 성공 참조가 있어야 정정할 수 있다")
+    void accountCorrection(String heldBatch, String reason) {
         var data = setup("1 day");
         data.register("m", "o", "CREATED");
         if (heldBatch.equals("final")) {
@@ -194,9 +199,9 @@ class MemberMigrationTest {
         data.member("new", "revision", "o");
         assertThatThrownBy(() -> account("retry", "new", "m")).isInstanceOf(DataIntegrityViolationException.class);
         assertThat(db.sql("""
-                UPDATE migration_member SET status='HELD',hold_reason='ITG_PHONE_INVALID'
+                UPDATE migration_member SET status='HELD',hold_reason=?
                  WHERE migration_id=? AND origin_id='o'
-                """).param(heldBatch).update()).isOne();
+                """).params(reason, heldBatch).update()).isOne();
         assertThatThrownBy(() -> account("retry", "new", null)).isInstanceOf(DataIntegrityViolationException.class);
         account("retry", "new", "m");
         db.sql("""
