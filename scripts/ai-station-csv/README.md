@@ -25,7 +25,7 @@ python3 -B scripts/ai-station-csv/make_station_csv.py 002 <대전 폴더> <결�
 - `stationId`, `centerId`: 시험용 번호. 지자체와 원본 번호로 정해져 다시 만들어도 같다. 시각 자리가 0(`00000000-0000-7…`)이라 실제 번호와 구별된다. 센터는 지자체마다 하나다.
 - `capacity`: 서울은 원본의 LCD·QR 설치 수량. 대전은 공개 자료에 없어 모두 10이다.
 - `operating`은 모두 `true`, `changedAt`은 모두 2026년 12월 1일 0시다.
-- `stationNo`: Integration 원본매핑 1.1의 규칙을 따른다. 대전에서 타슈 기준정보와 대조되지 않은 5곳은 비운다.
+- `stationNo`: Integration 원본매핑 1.1의 규칙을 따른다. 대전에서 타슈 기준정보와 대조되지 않은 5곳과, 번호가 `ST`와 숫자로 되어 있지 않은 곳은 비운다. AI 서버도 그런 번호는 받지 않는다.
 - 대전의 정비·시험용으로 보이는 7곳은 뺀다. AI팀이 학습 자료에서 뺀 목록과 같다. `ST1220`은 일반 이용이 되는 곳인지 확인되지 않았다.
 
 통합 검증에서는 로컬 prediction의 `station_copy`도 같은 파일로 채운다. 요청의 거치대 수가 이 파일과 다르면 AI 서버가 그 대여소를 보류한다(`CAPACITY_MISMATCH`).

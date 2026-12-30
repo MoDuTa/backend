@@ -113,6 +113,18 @@ class StationCsvTest(unittest.TestCase):
         self.assertIn("번호 없음 · 원본 번호 또는 이름 없음", shown)
         self.assertIn("4 ·  · 원본 번호 또는 이름 없음", shown)
 
+    def test_coordinates_on_boundary_are_kept(self):
+        write_seoul(self.source, [
+            seoul("1", "남서", latitude="37.4", longitude="126.7"), seoul("2", "북동", latitude="37.8", longitude="127.3"),
+            seoul("3", "북쪽 밖", latitude="37.8000001"), seoul("4", "서쪽 밖", longitude="126.6999999")])
+        rows, shown = self.run_main("001", self.source)
+        self.assertEqual({"남서", "북동"}, {row["stationName"] for row in rows})
+        self.assertEqual(2, shown.count("좌표 확인 필요"))
+        write_daejeon(self.folder, [daejeon("ST0003", "남서", lat="36.0", lot="127.0"),
+                                    daejeon("ST0004", "북동", lat="36.7", lot="127.8")])
+        rows, _ = self.run_main("002", self.folder)
+        self.assertEqual({"남서", "북동"}, {row["stationName"] for row in rows})
+
     def test_seoul_header_change_stops(self):
         write_seoul(self.source, [seoul("1", "역")], header=[HEADER[0], HEADER[2]])
         self.assert_fails("001", self.source, "열 확인 필요")
@@ -159,6 +171,23 @@ class StationCsvTest(unittest.TestCase):
         self.assertIn("원본 3곳 · 파일 2곳", shown)
         self.assertIn("stationNo가 빈 대여소 1곳\n  새 대여소", shown)
         self.assertIn("ST1418 · 타슈 시험용 대여소 · 정비·시험용으로 보이는 지점", shown)
+
+    def test_daejeon_number_the_server_rejects_is_blank(self):
+        write_daejeon(self.folder, [daejeon("ST0003", "정상"), daejeon("st0004", "소문자"), daejeon("0005", "접두어 없음"),
+                                    daejeon("ST-0006", "붙임표"), daejeon("ST", "숫자 없음")])
+        rows, shown = self.run_main("002", self.folder)
+        self.assertEqual({"정상": "ST0003", "소문자": "", "접두어 없음": "", "붙임표": "", "숫자 없음": ""},
+                         {row["stationName"]: row["stationNo"] for row in rows})
+        self.assertIn("stationNo가 빈 대여소 4곳", shown)
+
+    def test_line_breaks_in_name_stay_in_one_field(self):
+        names = ["가\n나", "가\r나", "가\r\n나", '가, "나"']
+        write_daejeon(self.folder, [daejeon(f"ST000{n}", name) for n, name in enumerate(names, 3)])
+        self.run_main("002", self.folder)
+        content = self.output.read_bytes().decode("utf-8")
+        rows = list(csv.DictReader(io.StringIO(content, newline=""), strict=True))
+        self.assertEqual(sorted(names), sorted(row["stationName"] for row in rows))
+        self.assertTrue(all(row["operating"] == "true" and None not in row for row in rows))
 
     def test_daejeon_number_lists(self):
         self.assertEqual({"ST0000", "ST0001", "ST1097", "ST1219", "ST1220", "ST1418", "ST1536"}, DAEJEON_INTERNAL)

@@ -3,7 +3,6 @@ import argparse
 import csv
 import gzip
 import hashlib
-import io
 import json
 import re
 import sys
@@ -12,6 +11,7 @@ import zipfile
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "migration"))
@@ -30,7 +30,8 @@ DAEJEON_INTERNAL = {"ST0000", "ST0001", "ST1097", "ST1219", "ST1220", "ST1418", 
 DAEJEON_EDITION = "20261128"
 DAEJEON_UNMATCHED = {"ST0430", "ST1557", "ST1558", "ST1559", "ST1560"}
 # 위도 최소·최대, 경도 최소·최대. 위도와 경도가 바뀐 자료를 거른다
-BOUNDS = {"001": (37.4, 37.8, 126.7, 127.3), "002": (36.0, 36.7, 127.0, 127.8)}
+BOUNDS = {tenant: tuple(map(Decimal, limits)) for tenant, limits in {
+    "001": ("37.4", "37.8", "126.7", "127.3"), "002": ("36.0", "36.7", "127.0", "127.8")}.items()}
 SEOUL_LABELS = {"대여소번호", "보관소(대여소)명", "위도", "경도", "LCD", "QR", "운영방식"}
 XLSX = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 
@@ -117,9 +118,11 @@ def read_daejeon(folder):
             raise ValueError(f"번호를 대조하지 않은 기준일: {item['bcyclDataCrtrYmd']}")
         number = (item["rntstnId"] or "").strip()
         name = (item["rntstnNm"] or "").strip()
+        # AI 서버는 ST와 숫자로 된 번호만 받는다. 다른 모양이면 타슈 번호로 확인되지 않은 것이다
+        matched = bool(re.fullmatch("ST[0-9]+", number)) and number not in DAEJEON_UNMATCHED
         yield dict(source=number, name=name, latitude=str(item["lat"] or ""), longitude=str(item["lot"] or ""),
                    capacity=DAEJEON_CAPACITY, internal=number in DAEJEON_INTERNAL,
-                   stationNo=station_number("002", number, name, matched=number not in DAEJEON_UNMATCHED))
+                   stationNo=station_number("002", number, name, matched=matched))
 
 
 READERS = {"001": read_seoul, "002": read_daejeon}
@@ -165,11 +168,12 @@ def build(tenant, stations):
 
 
 def to_csv(rows):
-    stream = io.StringIO(newline="")
-    writer = csv.DictWriter(stream, COLUMNS, lineterminator="\n")
+    lines = []
+    # 줄 끝이 \r\n이어야 이름 속의 \r도 따옴표로 감싼다. 한 줄씩 받아 줄 끝만 \n으로 바꾼다
+    writer = csv.DictWriter(SimpleNamespace(write=lines.append), COLUMNS, lineterminator="\r\n")
     writer.writeheader()
     writer.writerows(rows)
-    return stream.getvalue().encode("utf-8")
+    return "".join(line.removesuffix("\r\n") + "\n" for line in lines).encode("utf-8")
 
 
 def main(argv=None):
