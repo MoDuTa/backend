@@ -549,7 +549,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 |---|---|---|---|---|---|
 | `rental_id` | varchar(40) | N | 없음 | 대여 번호. rental이 발급 | F-MIL-03·04·06·12 |
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-MIL-06·12 |
-| `user_id` | varchar(40) | N | 없음 | 회원 번호 | F-MIL-04·06 |
+| `user_id` | varchar(40) | Y | 없음 | 회원 번호. 적립 대조에서 비어서 온 대여(탈퇴 확정)만 NULL(D-MIL-50) | F-MIL-04·06·12 |
 | `status` | varchar(10) | N | 없음 | 처리 상태 | F-MIL-06·10·12 |
 | `is_waiting_budget` | boolean | N | false | 그달 배정이 저장되기를 기다리는지(E3) | F-MIL-06·10 |
 | `is_waiting_history` | boolean | N | false | 지자체 적용 이력의 복구를 기다리는지(E4) | F-MIL-06·12 |
@@ -591,6 +591,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | PK | `pk_rental_earn` | `rental_id` | 대여 번호당 한 행. 같은 이벤트, 최초와 정정, 이벤트와 대조가 겹쳐도 한 행으로 모임 | D-MIL-24·32, NF-MIL-02 |
 | CHECK | `ck_earn_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_earn_status` | `(status = 'WAITING' AND (is_waiting_budget OR is_waiting_history) AND processed_at IS NULL AND rent_paid IS NULL AND return_paid IS NULL AND potential_amount IS NULL AND NOT is_notified) OR (status = 'DONE' AND NOT is_waiting_budget AND NOT is_waiting_history AND processed_at IS NOT NULL AND rent_paid IS NOT NULL AND return_paid IS NOT NULL)` | 적립 대기에는 결과가 없고, 처리한 건에는 양쪽 지급액이 있음(0P 포함) | D-MIL-20, F-MIL-06 E3·E4 |
+| CHECK | `ck_earn_user` | `user_id IS NOT NULL OR (status = 'DONE' AND skip_reason IS NOT NULL AND skip_reason = 'WITHDRAWN')` | 회원 번호는 탈퇴한 이용자로 처리를 끝낸 대여에서만 비움. 적립했거나 적립 대기인 대여에는 반드시 있음 | D-MIL-50 |
 | CHECK | `ck_earn_received` | `source IN ('EVENT','RECONCILE') AND (first_received_at IS NOT NULL OR correction_received_at IS NOT NULL) AND (first_received_at IS NULL) = (first_record_date IS NULL) AND (first_received_at IS NULL) = (first_end_reason IS NULL) AND (correction_received_at IS NULL) = (correction_record_date IS NULL) AND (NOT is_correction_applied OR correction_received_at IS NOT NULL)` | 최초와 정정 가운데 하나는 받았고, 받은 쪽의 기록 날짜가 있음 | D-MIL-32 |
 | CHECK | `ck_earn_paid` | `(rent_paid IS NULL OR rent_paid = 0 OR (rent_paid > 0 AND rent_ai_amount IS NOT NULL AND rent_paid <= rent_ai_amount)) AND (return_paid IS NULL OR return_paid = 0 OR (return_paid > 0 AND returned_at IS NOT NULL AND return_station_id IS NOT NULL AND return_ai_amount IS NOT NULL AND return_paid <= return_ai_amount)) AND (rent_ai_amount IS NULL OR rent_ai_amount >= 0) AND (return_ai_amount IS NULL OR return_ai_amount >= 0)` | 지급액은 AI 산정 지급액을 넘지 않음. 반납 건은 반납한 대여에만 | D-MIL-02·33 |
 | CHECK | `ck_earn_reason` | `(skip_reason IS NULL OR (skip_reason IN ('NOT_RETURN','LATE_RETURN','SHORT_RIDE','WITHDRAWN') AND COALESCE(rent_paid, 0) = 0 AND COALESCE(return_paid, 0) = 0)) AND (rent_zero_reason IS NULL OR (rent_zero_reason IN ('NO_TARGET','TENANT_STOPPED','NO_BUDGET','BUDGET_SHORT','LIMIT') AND COALESCE(rent_paid, 0) = 0)) AND (return_zero_reason IS NULL OR (return_zero_reason IN ('NO_TARGET','TENANT_STOPPED','NO_BUDGET','BUDGET_SHORT','LIMIT') AND COALESCE(return_paid, 0) = 0))` | 허용된 사유만 저장. 사유가 있는 쪽은 0P | R-MIL-02 |
@@ -610,7 +611,9 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 
 **적립 대기.** 배정 저장 전(E3)과 적용 이력 미확인(E4)은 `WAITING`으로 두고 받은 값을 이 행에 그대로 둡니다. `UPDATE … SET status = 'DONE', … WHERE rental_id = ? AND status = 'WAITING'`이 1행인 쪽만 적립합니다. F-MIL-10의 배정 저장과 F-MIL-12의 이력 복구가 같은 건을 함께 집어도 한 번만 처리됩니다. 기다리는 이유가 둘이면 둘 다 풀려야 처리합니다.
 
-날짜별 대조(F-MIL-12)의 최초 종료 건수는 `first_record_date`로, 정정 재전송 건수는 `correction_record_date`로 셉니다. 적립 대기도 받은 건수에 들어갑니다.
+**회원 번호가 없는 대여.** 적립 대조의 목록(API-RNT-41)에 `userId`가 null인 대여가 오면(탈퇴 확정, Rent D-RNT-222) 회원 계정 행과 예산 행을 잡지 않습니다. 새 대여면 `WAITING`을 거치지 않고 처음부터 `DONE`, `WITHDRAWN`, 양쪽 지급액 0으로 `INSERT … ON CONFLICT (rental_id) DO NOTHING` 합니다. `WAITING`으로 넣으면 `ck_earn_user`에 걸립니다. 이미 있는 대여면 비어 있던 `first_*`나 `correction_*`를 채우고, 기록 날짜가 rental에 물은 날짜와 다르면 그 날짜로 맞춥니다. `user_id`와 판정에 쓰는 값은 바꾸지 않습니다. `user_id`가 NULL인 행에 나중에 정정이 회원 번호와 함께 와도 위의 정정 갱신을 하지 않고 `correction_*`만 채웁니다. 다시 판정하려면 회원 계정이 필요한데 탈퇴한 회원이라 결과가 바뀌지 않기 때문입니다. `ck_earn_user`에 `skip_reason IS NOT NULL`을 따로 둔 것은, 없으면 사유가 NULL일 때 검사 결과도 NULL이 되어 통과하기 때문입니다(D-MIL-50).
+
+날짜별 대조(F-MIL-12)의 최초 종료 건수는 `first_record_date`로, 정정 재전송 건수는 `correction_record_date`로 셉니다. 적립 대기와 회원 번호가 없는 대여도 받은 건수에 들어갑니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -621,7 +624,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `skip_reason` | NOT_RETURN | 종료 사유가 반납이 아님 | F-MIL-06 E2 |
 | `skip_reason` | LATE_RETURN | 늦은 반납 | D-MIL-32 |
 | `skip_reason` | SHORT_RIDE | 이용 5분 미만 | F-MIL-06 E2 |
-| `skip_reason` | WITHDRAWN | 탈퇴한 이용자 | D-MIL-08 |
+| `skip_reason` | WITHDRAWN | 탈퇴한 이용자. 적립 대조에서 회원 번호가 비어서 온 대여 포함 | D-MIL-08·50 |
 | `rent_zero_reason / return_zero_reason` | NO_TARGET | 그 시각의 판정 이력이 없거나 AI 산정 지급액이 0 | D-MIL-17 |
 | `rent_zero_reason / return_zero_reason` | TENANT_STOPPED | 그 시점에 운영 중지·운영 종료 | F-MIL-06 3단계 |
 | `rent_zero_reason / return_zero_reason` | NO_BUDGET | 계획에 없거나 0원이고 조정한 예산도 없음, 총예산 없음 | D-MIL-20 |
@@ -1154,7 +1157,7 @@ mileage가 다른 서비스에 주는 번호는 이관 내역 번호와 정정 �
 |---|---|---|
 | EV-PRD-01 마일리지 정책 | `tenant_policy.last_policy_seq`보다 큰 순번만 반영. `uq_target_decision` | 같은 조건. 작은 순번은 버림 |
 | EV-TNT-02 지자체 상태 변경 | 예정은 `latest_change_no`, 적용 확정은 `applied_no` 비교. 이력은 `pk_tenant_status_history` | 늦은 적용 확정은 이력만 채우고 현재 상태를 되돌리지 않음. 빠진 구간은 `verified_applied_no`로 감지 |
-| EV-RNT-03 대여 종료 | `pk_rental_earn`과 `first_received_at`·`is_correction_applied` 조건. 적립은 `uq_ledger_earn` | 정정이 최초보다 먼저 와도 정정 값으로 한 번만 판정(F-MIL-06 1단계) |
+| EV-RNT-03 대여 종료 | `pk_rental_earn`과 `first_received_at`·`is_correction_applied` 조건. 적립은 `uq_ledger_earn` | 정정이 최초보다 먼저 와도 정정 값으로 한 번만 판정(F-MIL-06 1단계). `user_id`가 NULL인 행은 정정이 와도 다시 판정하지 않음(3.12, D-MIL-50) |
 | EV-PAY-01 결제 종료 | `payment_mileage.is_closed` 조건을 건 갱신. 사용은 `uq_ledger_use` | 보류 호출보다 먼저 오면 끝난 결제로 먼저 기록해 늦은 보류를 거절. 보류의 앞뒤는 `latest_seq`와 마지막 차수 |
 | EV-PAY-02 환불 완료 | `uq_ledger_refund`(환불 사유 번호) | 환불끼리는 순서와 무관. 탈퇴 확정과의 앞뒤는 회원 계정 행 잠금과 `is_withdrawn`. 원 결제의 `USE` 원장이 아직 없으면 확정하지 않고 예외로 재시도에 넘겨 `EV-PAY-01` 확정 뒤 분담을 계산 |
 | EV-ACC-04 탈퇴 확정 | `mileage_account.is_withdrawn` 조건을 건 갱신. `uq_ledger_withdrawal` | 이관 저장·정정과는 회원 계정 행 잠금으로 줄 세움(D-MIL-36) |

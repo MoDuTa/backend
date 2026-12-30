@@ -646,6 +646,8 @@ erDiagram
 
 정정 재전송은 `UPDATE rental_end_record SET resent_on = :오늘 WHERE rental_id = ? AND resent_on IS NULL`, 미이용 정정은 `unused_fixed_on IS NULL` 조건으로 한 번만 기록합니다. 전송 재시도는 날짜를 바꾸지 않아 두 번 세지 않습니다. `rental.user_id`가 NULL인 대여(탈퇴 확정)는 정정으로 다시 보내지 않으므로 `resent_on`도 채우지 않습니다(D-RNT-184).
 
+날짜별 대여 목록(API-RNT-41)은 이 표에서 날짜로 찾아 `rental`과 이어 읽습니다. `rental.user_id`가 NULL인 대여(탈퇴 확정)도 빼지 않고 이용자만 비워 주므로 목록의 수가 전체 건수와 같습니다(D-RNT-222).
+
 ### 3.7 notice_sent
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
