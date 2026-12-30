@@ -22,6 +22,7 @@ public class ApplyStatusReservations {
     private final DatabaseTime time;
     private final TenantTransitions transitions;
     private final StatusReservations reservations;
+    private final RequestDeploymentCancellation cancellation;
 
     private record Due(String id, long number, Instant effective) {}
 
@@ -94,9 +95,12 @@ public class ApplyStatusReservations {
                 .params(change, change, due.id)
                 .update();
         if (end) invalidate(due.id, at);
-        if (cancel) jdbc.sql("""
-            INSERT INTO operation_history(tenant_id,operation_type,actor_role) VALUES(?,'CLEANUP','SYSTEM')
-            """).param(due.id).update();
+        if (cancel) {
+            jdbc.sql("""
+                INSERT INTO operation_history(tenant_id,operation_type,actor_role) VALUES(?,'CLEANUP','SYSTEM')
+                """).param(due.id).update();
+            cancellation.requestIfWaiting(due.id, now);
+        }
         var appliedAt = now.atOffset(KST);
         transitions.publish(
                 new StatusChange(
