@@ -236,6 +236,28 @@ class ApproveRentTest {
     }
 
     @Test
+    @DisplayName("API-RNT-03, D-RNT-217 뒤 발급 번호로 허가값을 준 뒤 앞 번호의 응답이 늦게 오면 허가값을 주지 않는다")
+    void rejectsEarlierTokenAfterLaterPermit() {
+        String id = scenario.approve(device, USER);
+        reissuePermitToken.execute(USER, id);
+        reissuePermitToken.execute(USER, id);
+        SignedText delayed = scenario.response(device, id, 2, nonce(2));
+        SignedText latest = scenario.response(device, id, 3, nonce(3));
+        ApproveRentResult permitted = scenario.approve(USER, id, latest);
+        Object lastPermitAt = scenario.request(id).get("last_permit_at");
+        clock.advance(Duration.ofSeconds(1));
+
+        assertRejected(id, delayed, RentalErrorCode.RNT_DEVICE_RESPONSE_INVALID);
+
+        assertThat(fixture.count("permit_token WHERE issue_no = 2 AND permit_value IS NULL"))
+                .isOne();
+        assertThat(scenario.request(id))
+                .containsEntry("status", "PENDING_UNLOCK")
+                .containsEntry("last_permit_at", lastPermitAt);
+        assertThat(scenario.approve(USER, id, latest).getPermit()).isEqualTo(permitted.getPermit());
+    }
+
+    @Test
     @DisplayName("D-RNT-03 첫 승인이 자리만 기록하고 멈췄으면 billing의 결과를 먼저 확인해 이어 간다")
     void continuesFromBillingResult() {
         String id = stoppedAfter("slot_result = 'TAKEN'");
@@ -261,6 +283,33 @@ class ApproveRentTest {
     }
 
     // ---- 이미 열림
+
+    @Test
+    @DisplayName("API-RNT-02·03 자리를 기록하기 전에 멈췄으면 토큰을 다시 주지 않고, 처음 토큰으로 다시 승인하면 이어진다")
+    void continuesWithFirstToken() {
+        String id = stoppedAfter("slot_result = NULL");
+        assertThatThrownBy(() -> reissuePermitToken.execute(USER, id))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(RentalErrorCode.RNT_TEMPORARILY_UNAVAILABLE));
+
+        ApproveRentResult result = scenario.approve(USER, id, scenario.response(device, id, 1, nonce(2)));
+
+        assertThat(result.getResult()).isEqualTo(ApproveRentResult.Type.PERMIT_ISSUED);
+        assertThat(reissuePermitToken.execute(USER, id).issueNo()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("R-RNT-03 자리는 잡았고 이용권 결과만 남지 않았으면 토큰을 다시 받아 이어 간다")
+    void continuesWithReissuedToken() {
+        String id = stoppedAfter("slot_result = 'TAKEN'");
+        when(passes.findMarked(id)).thenReturn(Optional.of(true));
+
+        assertThat(reissuePermitToken.execute(USER, id).issueNo()).isEqualTo(2);
+
+        ApproveRentResult result = scenario.approve(USER, id, scenario.response(device, id, 2, nonce(2)));
+        assertThat(result.getResult()).isEqualTo(ApproveRentResult.Type.PERMIT_ISSUED);
+    }
 
     @Test
     @DisplayName("F-RNT-01 A2 단말 응답에 열림 기록이 있으면 허가값 없이 대여를 확정한다. 시도 마감이 지났어도 같다")

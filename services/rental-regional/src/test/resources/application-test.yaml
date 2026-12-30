@@ -2,9 +2,10 @@
 moduta:
   tenant-id: "001"
   rental:
-    permit-keys:
-      server-key-id: rnt-001-sign-202612-v1
-      signing-private-key: TM0Imyj/ltqdtsNG7BFOD1uKMZ81q6Yk2oz27U+4pvs=
-      seal-private-keys:
-        - dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=
-      session-encryption-key: bW9kdXRhLWxvY2FsLXJlbnRhbC1zZXNzaW9uLWtleSE=
+    signing:
+      key-id: rnt-001-sign-202612-v1
+      private-key: TM0Imyj/ltqdtsNG7BFOD1uKMZ81q6Yk2oz27U+4pvs=
+    sealing:
+      private-key: dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=
+    session:
+      encryption-key: bW9kdXRhLWxvY2FsLXJlbnRhbC1zZXNzaW9uLWtleSE=

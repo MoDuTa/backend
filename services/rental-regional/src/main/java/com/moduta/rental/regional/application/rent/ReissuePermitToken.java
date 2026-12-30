@@ -46,6 +46,10 @@ public class ReissuePermitToken {
         if (!request.canRetry(receivedAt)) {
             throw new BusinessException(RentalErrorCode.RNT_ATTEMPT_CLOSED);
         }
+        // 자리를 아직 기록하지 못한 승인은 같은 토큰으로 다시 승인하면 이어지므로 끝난 요청으로 답하지 않는다
+        if (request.isSlotTaken() == null) {
+            throw new BusinessException(RentalErrorCode.RNT_TEMPORARILY_UNAVAILABLE);
+        }
         int issueNo = tokens.findAll(rentRequestId).getLast().issueNo() + 1;
         if (issueNo > MAX_ISSUE_NO) {
             throw new BusinessException(RentalErrorCode.RNT_ATTEMPT_CLOSED);

@@ -22,16 +22,19 @@ public class PermitConfig {
 
     @Bean
     ServerSigner serverSigner(PermitKeyProperties keys, DeploymentNames names) {
-        return new ServerSigner(names.tenantId().orElseThrow().value(), keys.serverKeyId(), keys.signingPrivateKey());
+        return new ServerSigner(
+                names.tenantId().orElseThrow().value(),
+                keys.signing().keyId(),
+                keys.signing().privateKey());
     }
 
     @Bean
     SealedRecordOpener sealedRecordOpener(PermitKeyProperties keys) {
-        return new SealedRecordOpener(keys.sealPrivateKeys());
+        return new SealedRecordOpener(keys.sealing().privateKeys());
     }
 
     @Bean
     SessionKeyCipher sessionKeyCipher(PermitKeyProperties keys) {
-        return new SessionKeyCipher(keys.sessionEncryptionKey());
+        return new SessionKeyCipher(keys.session().encryptionKey());
     }
 }

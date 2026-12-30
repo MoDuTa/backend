@@ -75,6 +75,22 @@ class ReissuePermitTokenTest {
     }
 
     @Test
+    @DisplayName("API-RNT-02, R-RNT-03 중앙 rental의 자리 잡기 결과를 기록하기 전이면 다시 주지 않고 잠시 후 다시 하게 한다")
+    void rejectsBeforeSlotRecorded() {
+        String id = scenario.approve(device, USER);
+        fixture.jdbc()
+                .sql("UPDATE rent_request SET slot_result = NULL, pass_mark_result = NULL, last_permit_at = NULL,"
+                        + " session_key_enc = NULL")
+                .update();
+
+        assertCode(USER, id, RentalErrorCode.RNT_TEMPORARILY_UNAVAILABLE);
+        assertThat(fixture.count("permit_token")).isOne();
+
+        clock.advance(Duration.ofSeconds(60));
+        assertClosed(id);
+    }
+
+    @Test
     @DisplayName("API-RNT-02 끝난 지 오래돼 허가 토큰을 지운 대여 요청에도 409로 답한다")
     void rejectsAfterTokensDeleted() {
         String id = scenario.approve(device, USER);

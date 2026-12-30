@@ -38,7 +38,7 @@ public class PermitTokenRepository {
                 .update();
     }
 
-    /** 그 요청의 토큰을 발급한 순서대로 준다. */
+    /** 그 요청의 토큰을 발급 번호 순서로 준다. 허가값도 이 순서로만 발급하므로 허가값이 있는 마지막 토큰이 마지막 허가값이다. */
     public List<PermitToken> findAll(String requestId) {
         return jdbc.sql("""
                 SELECT request_id, issue_no, purpose, bike_no, server_key_id, token_issued_at,
@@ -60,7 +60,11 @@ public class PermitTokenRepository {
                 .findFirst();
     }
 
-    /** 허가값을 남긴다. 0이면 이 토큰으로 이미 허가값을 줬다. */
+    /**
+     * 허가값을 남긴다. 0이면 이 토큰이나 뒤 번호의 토큰으로 이미 허가값을 줬다.
+     *
+     * <p>늦게 온 앞 승인이 뒤 허가값보다 늦게 발급되면 마지막 허가값의 거절로 앞의 것까지 증명할 수 없다(D-RNT-217). 대여 요청을 잠그고 부른다.
+     */
     public int savePermitIfAbsent(String requestId, int issueNo, IssuedPermit permit) {
         String value =
                 permit.value().signedPayload() + SEPARATOR + permit.value().signature();
@@ -68,6 +72,10 @@ public class PermitTokenRepository {
                 UPDATE permit_token
                 SET device_nonce = :nonce, permit_issued_at = :issuedAt, permit_value = :value
                 WHERE request_id = :requestId AND issue_no = :issueNo AND device_nonce IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM permit_token later
+                      WHERE later.request_id = :requestId AND later.issue_no > :issueNo
+                        AND later.device_nonce IS NOT NULL)
                 """)
                 .param("requestId", requestId)
                 .param("issueNo", issueNo)

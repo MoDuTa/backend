@@ -464,7 +464,7 @@ erDiagram
 | `server_key_id` | varchar(40) | N | 없음 | 서명에 쓴 서버 키 ID | F-RNT-01 |
 | `token_issued_at` | timestamptz | N | 없음 | 토큰 발급 시각. 시각 기준점과 미실행 증명 판정에 씀. 대여·임시잠금 해제 토큰은 시도 마감까지, 상태 확인 토큰은 발급 + 60초까지 유효 | F-RNT-01·04 |
 | `device_nonce` | bytea | Y | 없음 | 단말 응답에 담긴 단말 난수. 승인 전에는 NULL | F-RNT-01·04 |
-| `permit_issued_at` | timestamptz | Y | 없음 | 허가값 발급 시각 | F-RNT-01·04·08 |
+| `permit_issued_at` | timestamptz | Y | 없음 | 허가값 발급 시각. 같은 요청의 허가값은 발급 번호 순서로만 발급함(R-RNT-03) | F-RNT-01·04·08 |
 | `permit_value` | bytea | Y | 없음 | 발급한 허가값(서명 대상과 서명). 같은 난수로 다시 승인하면 그대로 돌려줌. 미실행 증명의 `permitRef`는 이 허가값 서명의 Base64 문자열과 대조(D-RNT-165) | F-RNT-01·04 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |

@@ -8,6 +8,7 @@ import static com.moduta.rental.regional.application.rent.RentScenario.USER;
 import static com.moduta.rental.regional.application.rent.RentScenario.nonce;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -163,6 +164,26 @@ class DeliverDeviceEvidenceTest {
     }
 
     // ---- 미실행 증명
+
+    @Test
+    @DisplayName("R-RNT-05 1번, D-RNT-217 승인이 뒤바뀌어 와도 거절된 허가값보다 늦게 발급한 허가값이 남은 채 실패로 정하지 않는다")
+    void failsWithoutLaterPermit() {
+        String id = scenario.approve(device, USER);
+        reissuePermitToken.execute(USER, id);
+        reissuePermitToken.execute(USER, id);
+        SignedText delayed = scenario.response(device, id, 2, nonce(2));
+        scenario.approve(USER, id, scenario.response(device, id, 3, nonce(3)));
+        clock.advance(Duration.ofSeconds(1));
+        Throwable rejected = catchThrowable(() -> scenario.approve(USER, id, delayed));
+
+        deliver(USER, proof(refusal(id, nonce(3), permitSignature(id, 3))));
+
+        assertStatus(id, "FAILED");
+        assertThat(fixture.count("permit_token a JOIN permit_token b USING (request_id)"
+                        + " WHERE b.issue_no = 3 AND a.permit_issued_at > b.permit_issued_at"))
+                .isZero();
+        assertThat(rejected).isInstanceOf(BusinessException.class);
+    }
 
     @Test
     @DisplayName("F-RNT-01 P2, R-RNT-05 1번 마지막 허가값의 거절이면 실패로 정하고, 앞 허가값의 거절이면 해제 대기로 둔다")

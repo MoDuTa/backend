@@ -41,7 +41,7 @@ class PermitIssuer {
     record Issued(IssuedPermit permit, String sessionKey) {}
 
     /**
-     * 허가값을 발급한다. 임시 공개키로 암호화할 수 없거나, 이 발급 번호로 이미 다른 난수의 허가값을 줬으면 비어 있다.
+     * 허가값을 발급한다. 임시 공개키로 암호화할 수 없거나, 이 발급 번호나 뒤 번호로 이미 다른 난수의 허가값을 줬으면 비어 있다.
      *
      * @param signer 단말 응답에 서명한 단말
      */
