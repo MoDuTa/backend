@@ -281,6 +281,11 @@ public class CloseMigration {
         finish(tenant, source, owner, true, "RETENTION_EXPIRED", time, new HashMap<>());
     }
 
+    // F-ACC-32 A3은 만료 건을 닫은 뒤 소유자 이전까지 마치고 계정을 한 번만 정리한다.
+    void expireForTransfer(String tenant, String source, String owner, Instant at) {
+        finish(tenant, source, owner, true, "RETENTION_EXPIRED", at, new HashMap<>(), true);
+    }
+
     private void finish(
             String tenant,
             String source,
@@ -289,6 +294,18 @@ public class CloseMigration {
             String reason,
             Instant time,
             Map<String, Request> requests) {
+        finish(tenant, source, owner, pending, reason, time, requests, false);
+    }
+
+    private void finish(
+            String tenant,
+            String source,
+            @Nullable String owner,
+            boolean pending,
+            String reason,
+            Instant time,
+            Map<String, Request> requests,
+            boolean transfer) {
         // 계정의 마지막 건인지는 지역과 기관을 가리지 않고, 보류 중인 등록도 포함해 판정한다.
         boolean purge = pending
                 && !jdbc.sql("""
@@ -327,7 +344,7 @@ public class CloseMigration {
                 .query((rs, n) -> new Request(rs.getString(1), source, "CLOSED", reason, rs.getString(2), time))
                 .list()
                 .forEach(r -> requests.put(r.id(), r));
-        if (purge && owner != null) purgeAccount(owner, time);
+        if (purge && !transfer && owner != null) purgeAccount(owner, time);
     }
 
     private void eraseSource(String tenant, String source) {
@@ -354,6 +371,10 @@ public class CloseMigration {
                 .query((rs, n) -> new Owned(rs.getString(1), rs.getString(2)))
                 .list();
         for (var s : sources) eraseSource(s.tenant(), s.source());
+        deletePendingAccount(owner, time);
+    }
+
+    void deletePendingAccount(String owner, Instant time) {
         jdbc.sql("DELETE FROM signup_proof WHERE account_id=?").param(owner).update();
         var applications = jdbc.sql("""
                 DELETE FROM first_login_application WHERE account_id=? RETURNING signup_request_id,status
