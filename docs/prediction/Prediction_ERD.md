@@ -375,7 +375,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | INDEX | `ix_usage_station_time` | `(station_id, usage_type, occurred_at)` | 대여소별 직전 10·30·60분 건수와 구간의 실제 건수 세기 | D-PRD-05, 부록 B.1 |
 | INDEX | `ix_usage_time` | `(occurred_at)` | 지자체 전체를 한 번에 세기, 보존 기간이 지난 행 지우기 | 0.5 |
 
-`INSERT … ON CONFLICT DO NOTHING`. 건수는 저장하지 않고 호출할 때 `occurred_at >= :입력을 모으는 시각 - 구간 AND occurred_at < :입력을 모으는 시각`으로 셉니다(예측 기준 시각 2분 전, D-PRD-19). 구간 시작이 `prediction_state.collect_started_at`보다 앞서면 그 구간은 세지 않고 빈 값(null)으로 보냅니다(D-PRD-20). 회차를 시작할 때 이용 이벤트 컨슈머가 입력을 모으는 시각 30초(안) 전까지 따라오지 못했으면 세 구간을 모두 세지 않고 빈 값으로 보내고 `refresh_run.is_usage_lagged`를 true로 남깁니다(D-PRD-27). 10·30·60분이 겹치는 누적이라 미리 집계한 표를 두면 구간이 바뀔 때마다 다시 만들어야 합니다. 회차마다 최근 60분 범위만 읽으므로 색인 범위 조회 한 번으로 끝납니다.
+`INSERT … ON CONFLICT DO NOTHING`. 건수는 저장하지 않고 호출할 때 `occurred_at >= :입력을 모으는 시각 - 구간 AND occurred_at < :입력을 모으는 시각`으로 셉니다(예측 기준 시각 2분 전, D-PRD-19). 구간 시작이 `prediction_state.collect_started_at`보다 앞서면 그 구간은 세지 않고 빈 값(null)으로 보냅니다(D-PRD-20). 입력을 만들 때 이용 이벤트 컨슈머가 입력을 모으는 시각 30초(안) 전까지 따라오지 못했으면 세 구간을 모두 세지 않고 빈 값으로 보내고 `refresh_run.is_usage_lagged`를 true로 남깁니다(D-PRD-27). 10·30·60분이 겹치는 누적이라 미리 집계한 표를 두면 구간이 바뀔 때마다 다시 만들어야 합니다. 회차마다 최근 60분 범위만 읽으므로 색인 범위 조회 한 번으로 끝납니다.
 
 반납이 아닌 종료와 '정정' 표시가 붙은 대여 종료는 저장하지 않습니다(F-PRD-03 3단계).
 
@@ -425,7 +425,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 최신·지연·중단과 정책 순번은 API마다 따로라 `prediction_api_state`(3.22)에 둡니다(D-PRD-39). 이 행이 없으면 회차를 시작할 때 `INSERT … ON CONFLICT DO NOTHING`으로 만듭니다.
 
-**전체 계획을 요청할지 정하는 법(D-PRD-34).** `is_full_plan_needed`는 전체 계획을 요청한 트럭 호출이 계획을 하나도 저장하지 못하고 끝나거나(`ABANDONED` 포함) 계획 번호가 어긋난 센터가 있으면 그 호출을 끝내는 트랜잭션에서 참으로, 계획을 하나라도 저장하면 거짓으로 바꿉니다. 아래에 하나라도 맞으면 전체 계획입니다. `is_full_plan_needed`가 참이거나, 예측 기준 시각이 2시간 경계이거나, 요청에 넣을 센터 가운데 예측 기준 시각에 유효한 계획(`center_plan_state` → `relocation_plan`)이 없는 센터가 있거나, 유효한 계획의 대여소 가운데 `station_copy.center_id`가 다른 센터이거나 `rack_count`가 `max_stock`보다 작은 것이 있을 때입니다. 계획을 저장하면 이번에 계획을 받지 못한 센터의 `center_plan_state` 행을 지우므로(3.17) 옛 계획은 이 조건에 걸리지 않습니다. '직전 전체 계획 회차'는 `api_type = 'TRUCK' AND request_type = 'FULL_PLAN' AND standard_station_count > 0`인 가장 최근 `refresh_call`입니다. 유효한 계획이 없는 센터라도 그 회차의 `refresh_omission`에 `NO_STANDARD`나 `BAD_PLAN`으로 남아 있으면 세지 않고, 전체 목표 요청에 `currentPlan`만 빼고 넣습니다. 유효한 계획이 있는 센터가 하나도 없으면 전체 계획을 요청합니다.
+**전체 계획을 요청할지 정하는 법(D-PRD-34).** `is_full_plan_needed`는 트럭 호출을 끝내는 트랜잭션에서 바꿉니다. 전체 계획을 요청한 호출이 계획을 하나도 저장하지 못하고 끝나거나(`ABANDONED` 포함, F-PRD-05 E5), 전체 목표를 요청한 호출의 응답에 계획 번호가 어긋난 센터가 있으면(E6) 참으로 바꿉니다. 계획을 하나라도 저장하면 거짓으로 바꿉니다. 아래에 하나라도 맞으면 전체 계획입니다. `is_full_plan_needed`가 참이거나, 예측 기준 시각이 2시간 경계이거나, 요청에 넣을 센터 가운데 예측 기준 시각에 유효한 계획(`center_plan_state` → `relocation_plan`)이 없는 센터가 있거나, 유효한 계획의 대여소 가운데 `station_copy.center_id`가 다른 센터이거나 `rack_count`가 `max_stock`보다 작은 것이 있을 때입니다. 계획을 저장하면 이번에 계획을 받지 못한 센터의 `center_plan_state` 행을 지우므로(3.17) 옛 계획은 이 조건에 걸리지 않습니다. '직전 전체 계획 회차'는 `api_type = 'TRUCK' AND request_type = 'FULL_PLAN' AND standard_station_count > 0`인 가장 최근 `refresh_call`입니다. 유효한 계획이 없는 센터라도 그 회차의 `refresh_omission`에 `NO_STANDARD`나 `BAD_PLAN`으로 남아 있으면 세지 않고, 전체 목표 요청에 `currentPlan`만 빼고 넣습니다. 유효한 계획이 있는 센터가 하나도 없으면 전체 계획을 요청합니다.
 
 **시민 지도의 마지막 갱신 시각(D-PRD-42).** 재고 기준이나 트럭 목표를 하나라도 저장하는 트랜잭션에서 `UPDATE prediction_state SET last_truck_saved_base_at = :기준 시각 WHERE last_truck_saved_base_at IS NULL OR last_truck_saved_base_at < :기준 시각`을 실행합니다. 트럭 목표가 모두 보류돼 호출이 실패로 끝나도 재고 기준을 저장했으면 바꿉니다. 그래서 `prediction_api_state`의 트럭 `last_success_base_at`보다 뒤일 수 있습니다.
 
