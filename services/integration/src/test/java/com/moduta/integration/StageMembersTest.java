@@ -167,6 +167,12 @@ class StageMembersTest {
                         .reason())
                 .isEqualTo("ITG_TRADE_OPEN");
         var data = input("FINAL", "v3", roster.migrationId(), 0, false);
+        assertThatThrownBy(() -> service.execute(data)).hasMessage("ITG_PRECHECK_INCOMPLETE");
+        assertThat(db.sql("select count(*) from migration where source_version='v3'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        markChecked(roster.migrationId());
         var result = service.execute(data);
         assertThat(result.status()).isEqualTo("VERIFIED");
         assertThat(service.execute(data)).isEqualTo(result);
@@ -187,7 +193,7 @@ class StageMembersTest {
     @Test
     @DisplayName("F-ITG-08 행 오류와 사전 제외를 판 전체 오류와 구분")
     void invalidRights() {
-        var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var prior = roster();
         assertThat(service.execute(input("FINAL", "v2", prior, 0, false, "UNUSED", ""))
                         .status())
                 .isEqualTo("VERIFIED");
@@ -206,7 +212,7 @@ class StageMembersTest {
     @Test
     @DisplayName("F-ITG-08 만료 이용권은 전송 대상에서 제외")
     void expired() {
-        var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var prior = roster();
         assertThat(service.execute(input("FINAL", "v2", prior, 0, false, "EXPIRED", "B"))
                         .status())
                 .isEqualTo("VERIFIED");
@@ -227,7 +233,7 @@ class StageMembersTest {
     @Test
     @DisplayName("F-ITG-08 기존 결제 필수값과 환불 정보 확인")
     void payments() {
-        var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var prior = roster();
         var in = input("FINAL", "v2", prior, 0, false);
         var paid = Map.of(
                 "legacyPaymentId",
@@ -291,7 +297,7 @@ class StageMembersTest {
     @Test
     @org.junit.jupiter.api.DisplayName("F-ITG-08 검증된 후속 판만 이전 미전송 임시 자료를 정리한다")
     void retirePrevious() {
-        var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var prior = roster();
         String count = "select count(*) from temporary_record join migration_file using(file_id) where migration_id=?";
         assertThat(db.sql(count).param(prior).query(Integer.class).single()).isPositive();
         service.execute(input("FINAL", "v2", prior, 1, false));
@@ -373,7 +379,9 @@ class StageMembersTest {
     }
 
     private String roster() {
-        return service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var id = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        markChecked(id);
+        return id;
     }
 
     @Test

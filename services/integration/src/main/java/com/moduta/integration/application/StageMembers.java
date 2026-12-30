@@ -196,6 +196,18 @@ for update
                     .update();
             return new Receipt(id, "HELD", error);
         }
+        // 최초 확정본을 저장해 명단 원문을 정리하기 전에 Account의 직전 판 검사를 확인한다.
+        if (last
+                && in.correction == null
+                && db.sql("""
+select 1 from migration b where migration_id=? and legacy_org_id=? and phase='ROSTER' and is_current
+and status='VERIFIED' and revoked_at is null and phone_checked_at is not null
+and phone_checked_version=source_version for update
+""")
+                        .params(Objects.requireNonNull(in.previous), in.org)
+                        .query(Integer.class)
+                        .optional()
+                        .isEmpty()) throw new IllegalStateException("ITG_PRECHECK_INCOMPLETE");
         if (!prep) store(in, id);
         String status = prep ? "PREPARED" : "VERIFIED";
         db.sql("update migration set is_current=false where legacy_org_id=? and phase=? and is_current")
