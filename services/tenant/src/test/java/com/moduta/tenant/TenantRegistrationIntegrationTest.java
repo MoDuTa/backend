@@ -12,7 +12,6 @@ import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.testsupport.IntegrationTest;
-import com.moduta.common.testsupport.RedisTestConfiguration;
 import com.moduta.tenant.infra.client.MasterClient;
 import java.time.*;
 import java.util.*;
@@ -33,7 +32,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @SpringBootTest(properties = {"spring.data.redis.connect-timeout=3s", "spring.data.redis.timeout=3s"})
 @IntegrationTest
 @AutoConfigureMockMvc
-@Import(RedisTestConfiguration.class)
+@Import(TenantStatusRefreshTestConfiguration.class)
 class TenantRegistrationIntegrationTest {
     @Autowired
     MockMvc mvc;
