@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum AccountError implements ErrorCode {
     ACC_BATCH_LIMIT_EXCEEDED(400, "한 번에 보낼 수 있는 수를 넘었습니다."),
+    ACC_GUIDANCE_CONFLICT(409, "안내 명단 건수·번호·버전을 확인해 주세요."),
     ACC_MIGRATION_SCOPE_MISMATCH(409, "이관 명단과 요청 범위를 확인해 주세요."),
     ACC_MIGRATION_REPLAY_PURGED(409, "회원 대조값이 파기되어 전체 검사 결과를 재현할 수 없습니다."),
     ACC_MIGRATION_SOURCE_UNAVAILABLE(503, "이관 자료를 확인할 수 없습니다."),

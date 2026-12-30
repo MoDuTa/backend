@@ -1636,7 +1636,7 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 |---|---|---|---|---|---|
 | `tenant_id` PK FK | varchar(3) | N | 없음 | 원래 지자체 | 08·23·24·29 |
 | `migration_id` PK FK | varchar(40) | N | 없음 | 지역 이관 번호 | 08·23·24·29 |
-| `request_id` PK FK | varchar(40) | N | 없음 | 본인 연결을 확인한 계정 요청 번호 | 08·23·24·29 |
+| `request_id` PK FK | varchar(40) | N | 없음 | 본인 연결을 확인한 계정 요청 번호. 운영 종료로 닫힌 건은 CREATED·LINKED 이력이 있을 때만 인정 | 08·23·24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 
@@ -1645,7 +1645,7 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 | PK | `pk_guidance_member` | `PRIMARY KEY (tenant_id,migration_id,request_id)` | 현재 명단 중복 방지 | D 56 · 구현 제안 |
 | FK | `fk_guidance_member_migration_request` | `FOREIGN KEY (tenant_id,migration_id,request_id) REFERENCES migration_request (tenant_id,migration_id,request_id) ON DELETE RESTRICT` | 동일 지역·이관에 속한 요청만 허용 | D 56 · 구현 제안 |
 - API-ACC-61 최초 검사 때 기관과 이관 번호를 고정한다. API-ACC-77은 실제 종료 번호를 먼저 확인하고 같은 스냅숏에서 `handover_scope`와 `handover_proof`를 읽는다. 범위 누락을 0건으로 대체하지 않는다.
-- API-ACC-78은 `accept_guidance`로 범위를 잠그고 최신 명단을 전량 교체한다. 연결 미확인은 PENDING, 같은 버전 충돌은 CONFLICT로 커밋한 뒤 응답한다. 이전 버전으로 되돌리지 않는다. 파기 때 대상 행과 대조값을 지우고 PURGED를 남긴다.
+- API-ACC-78은 `accept_guidance`로 범위를 잠그고 최신 명단을 전량 교체한다. 운영 종료로 닫힌 건은 확정 연결 이력(`final_result`가 CREATED 또는 LINKED)이 있을 때만 이후 명단에서도 인정한다. 계정 없이 닫힌 대기·보류 건은 제외한다. 연결 미확인은 PENDING, 같은 버전 충돌은 CONFLICT로 커밋한 뒤 응답한다. 이전 버전으로 되돌리지 않는다. 파기 때 대상 행과 대조값을 지우고 PURGED를 남긴다.
 - API-ACC-21은 `visible_migration_notice`에서 로그인한 본인의 안내만 읽는다. 최신 검증 완료·실제 종료·본인 연결·미탈퇴·기관 승인 기한을 모두 확인한다. 승인 철회 시 안내 행을 즉시 삭제한다.
 
 ### 3.31 phone_key_epoch

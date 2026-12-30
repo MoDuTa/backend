@@ -1220,7 +1220,7 @@ CREATE TRIGGER trg_stamp BEFORE UPDATE ON guidance_member FOR EACH ROW EXECUTE F
 COMMENT ON TABLE guidance_member IS '최신 안내 명단에서 연결을 확인한 계정 요청 · F-ACC-08·23·24·29 · D-ACC-56';
 COMMENT ON COLUMN guidance_member.tenant_id IS '원래 지자체';
 COMMENT ON COLUMN guidance_member.migration_id IS '지역 이관 번호';
-COMMENT ON COLUMN guidance_member.request_id IS '본인 연결을 확인한 계정 요청 번호';
+COMMENT ON COLUMN guidance_member.request_id IS '본인 연결을 확인한 계정 요청 번호. 운영 종료로 닫힌 건은 CREATED·LINKED 이력이 있을 때만 인정';
 COMMENT ON COLUMN guidance_member.created_at IS '생성 시각';
 COMMENT ON COLUMN guidance_member.updated_at IS '최종 변경 시각';
 ALTER TABLE migration_request ADD CONSTRAINT fk_migration_request_migration_scope FOREIGN KEY (tenant_id,migration_id) REFERENCES migration_scope (tenant_id,migration_id) ON DELETE RESTRICT;
@@ -2263,12 +2263,17 @@ BEGIN
  -- 운영 종료 때 닫은 첫 로그인 전 계정의 건(TENANT_ENDED)은 계정을 파기한 뒤에도 연결이 확인된 번호로 인정한다(D-ACC-73).
  SELECT r.tenant_id,r.migration_id,r.request_id FROM migration_request r LEFT JOIN account a USING(account_id)
  WHERE r.tenant_id=p_tenant AND r.migration_id=p_migration AND r.request_id=ANY(p_ids)
-   AND ((r.status='REGISTERED' AND a.status<>'WITHDRAWN')
-     OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED'));
+   AND (r.original_request_id IS NULL OR r.previous_request_id IS NOT NULL)
+   AND ((r.status='REGISTERED' AND a.status<>'WITHDRAWN'
+         AND (a.status<>'FIRST_LOGIN' OR NOT EXISTS (
+           SELECT FROM migration_source src JOIN tenant_followup f USING(tenant_id)
+           WHERE src.tenant_id=r.tenant_id AND src.source_id=r.source_id
+             AND clock_timestamp()>=migration_deadline(f.service_opened_at,src.retention_years))))
+     OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED' AND r.final_result IN ('CREATED','LINKED')));
  GET DIAGNOSTICS matched=ROW_COUNT;
  UPDATE migration_scope SET end_applied_no=p_end,list_version=p_version,total_count=p_count,
    list_hash=fingerprint,list_status=CASE WHEN matched=p_count THEN 'VERIFIED' ELSE 'PENDING' END,
-   verified_at=CASE WHEN matched=p_count THEN now() END
+   verified_at=CASE WHEN matched=p_count THEN clock_timestamp() END
  WHERE tenant_id=p_tenant AND migration_id=p_migration RETURNING * INTO s;
  RETURN s.list_status;
 END $$;
