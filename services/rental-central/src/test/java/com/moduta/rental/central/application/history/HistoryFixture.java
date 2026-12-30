@@ -176,6 +176,21 @@ record HistoryFixture(JdbcClient jdbc, MovableClock clock) {
                 .update();
     }
 
+    /** 그 차수의 묶음을 받은 시각 */
+    void receiveDigestAt(int round, String receivedAt) {
+        jdbc.sql("UPDATE handover_digest SET created_at = ? WHERE verify_round = ?")
+                .params(time(receivedAt), round)
+                .update();
+    }
+
+    /** 탈퇴 요청의 잠금 기록 */
+    void addWithdrawal(String userId, String status) {
+        jdbc.sql("""
+                INSERT INTO withdrawal_lock (user_id, withdrawal_request_id, status, accepted_at, closed_at)
+                VALUES (:userId, 'REQUEST', :status, now(), CASE WHEN :status <> 'LOCKED' THEN now() END)
+                """).param("userId", userId).param("status", status).update();
+    }
+
     void setQueryResults(String tenantId, String queryResults) {
         jdbc.sql("UPDATE handover_verification SET query_results = CAST(? AS jsonb) WHERE prev_tenant_id = ?")
                 .params(queryResults, tenantId)

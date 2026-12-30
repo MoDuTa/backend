@@ -112,7 +112,22 @@
 | F-RNT-34 중앙 이용 내역 반영(중앙) | 중앙 | EV-RNT-03·EV-RNT-02·EV-RNT-12·EV-ACC-04 수신 | `pk_ride_history`, 차수가 클 때만 갱신 |
 | EV-RNT-04 장기 미회수 변경 다시 보내기 | 지역 | 스케줄 1분. 회수 실패 신고를 반영한 시각에서 10분, 1시간, 1일, 2일, 3일(안) 뒤(0.6). 지난 회차는 건너뜀 | `bike_usage.long_resend_at`을 조건에 넣은 갱신. 같은 변경 차수라 받는 쪽이 한 번만 반영 |
 | 정리 배치 | 지역·중앙 | 하루 1회 | 지난 시각과 대여·신고의 지금 상태만 보고 지우므로 두 번 돌아도 결과가 같음(Rent ERD 6장) |
+| 인수 검증에서 남은 묶음 삭제 | 중앙 | 스케줄 하루 1회 04:40(안)(F-RNT-34) | 받은 지 1일(안)이 지난 행만 지우므로 두 번 돌아도 결과가 같음(Rent ERD 6장) |
 | 철거 전 상세 보존 | 지역 | 정리 완료 뒤 담당자가 운영 작업으로 한 번씩 실행(F-RNT-34) | 중앙이 같은 번호의 재전송을 합침(API-RNT-52) |
+
+**철거 전 운영 작업(D-RNT-229).** 지역 rental과 같은 이미지에서 아래처럼 한 번 돌리는 Job입니다. 업무용 서비스 계정, Secret, 환경 변수를 지역 rental과 똑같이 넣습니다. 이벤트 수신, 아웃박스 발송, 주기 작업은 켜지 않습니다. 끝까지 하지 못했거나 인자가 틀리면 0이 아닌 종료 코드로 끝납니다. 자동으로 다시 시작하지 않게 둡니다.
+
+```bash
+java -cp "BOOT-INF/classes:BOOT-INF/lib/*" com.moduta.rental.regional.RideHandoverApplication --action=PRESERVE --operator-id={담당자 계정 번호}
+```
+
+| `--action` | 하는 일 | 함께 넣는 값 |
+|---|---|---|
+| `PRESERVE` | 상세를 모두 넘기고(API-RNT-52) 검증함(API-RNT-53). 확정한 차수와 통과 여부를 보여 줌 | `--operator-id` |
+| `SWITCH` | 그 차수로 조회 전환을 기록함(API-RNT-54) | `--operator-id`, `--verify-round` |
+| `INVALIDATE` | 그 차수의 검증을 무효로 하고 전환을 되돌림(API-RNT-54) | `--operator-id`, `--verify-round` |
+
+검증한 뒤 전환하기 전에 늦은 잠금 기록으로 원본이 정정될 수 있습니다. 중앙 rental은 원본이 바뀐 것을 알지 못하므로, 담당자는 `SWITCH`를 실행하기 직전에 `PRESERVE`를 한 번 더 실행하고 그때 보여 준 차수로 전환합니다. 다시 실행하면 정정된 상세도 모두 다시 반영합니다.
 
 ### 1.2 요청과 응답의 공통 기준
 
@@ -121,7 +136,7 @@
 - 지역 rental의 시민 요청은 자전거 식별번호·대여 요청 번호·대여 번호의 앞 3자리로 대상 지자체가 정해집니다(D-RNT-68). 경로의 번호 앞자리가 `X-Tenant-ID`와 다르면 `RNT_TENANT_MISMATCH`로 거절합니다.
 - `/central/rental/...`은 중앙 관리자가 고른 지자체의 지역 rental로 갑니다. 여러 지자체를 함께 보려면 화면이 지자체마다 요청해 모읍니다. 조합 API를 두지 않습니다(D-RNT-145).
 - 내부 API는 `X-Internal-Service`, `X-Internal-Token`, `X-Request-ID`가 필수이고, 지역 rental을 부를 때는 `X-Tenant-ID`도 필수입니다. 아래 요청 표에는 적지 않습니다. 인증 실패는 401 `RNT_INTERNAL_AUTH_REQUIRED`, 허용하지 않은 호출 서비스나 다른 지자체는 403 `RNT_ACCESS_DENIED`입니다.
-- 데이터를 바꾸는 내부 API는 `Idempotency-Key` 헤더에 1장 목록의 업무 번호와 같은 값을 넣습니다. rental은 본문의 업무 번호로 중복을 판정하고, 같은 번호가 같은 내용으로 다시 오면 처음 결과를 돌려줍니다. 같은 번호인데 내용이 다르면 409 `RNT_REQUEST_CONFLICT`입니다. 고정하는 것은 확정된 결과(성공, 최종 거절)뿐이고, '나중에 다시'에 해당하는 응답(503, 이 문서에서 '다시 판정'이라고 적은 것)은 같은 번호로 다시 오면 그때 상태로 다시 판정합니다(공통 규격 3장). 예외는 세 개입니다. API-RNT-52는 다시 온 건을 거절하지 않고 합칩니다. API-RNT-53은 확정하기 전에 같은 번호로 온 묶음을 이어 붙이고, 확정한 뒤에는 `baseAt`과 `sourceCount`만 비교합니다. API-RNT-54는 처음 결과가 아니라 그 차수의 지금 상태로 답합니다.
+- 데이터를 바꾸는 내부 API는 `Idempotency-Key` 헤더에 1장 목록의 업무 번호와 같은 값을 넣습니다. rental은 본문의 업무 번호로 중복을 판정하고, 같은 번호가 같은 내용으로 다시 오면 처음 결과를 돌려줍니다. 같은 번호인데 내용이 다르면 409 `RNT_REQUEST_CONFLICT`입니다. 고정하는 것은 확정된 결과(성공, 최종 거절)뿐이고, '나중에 다시'에 해당하는 응답(503, 이 문서에서 '다시 판정'이라고 적은 것)은 같은 번호로 다시 오면 그때 상태로 다시 판정합니다(공통 규격 3장). 예외는 세 개입니다. API-RNT-52는 다시 온 건을 거절하지 않고 합칩니다. API-RNT-53은 확정하기 전에 같은 번호로 온 묶음을 이어 붙이고, 확정한 뒤에는 `baseAt`과 `sourceCount`만 비교합니다. API-RNT-54는 처음 결과가 아니라 그 차수의 지금 상태로 답합니다. 이 세 API는 `Idempotency-Key` 헤더를 받지 않습니다. 대여 번호와, 이전 지자체 번호·종료 적용 번호·검증 차수의 유일 제약으로 중복을 막기 때문입니다(공통 규격 3장).
 - 제한 시간은 3초입니다. 지역 rental이 첫 승인에서 중앙 rental을 부르는 API-RNT-48은 1초(안)입니다(0.5). 운영 작업이 부르는 API-RNT-53은 30초(안)입니다(D-RNT-209).
 - 운영 작업이 부르는 API-RNT-52~54는 응답이 없거나 5xx면 운영 작업이 30초(안) 간격으로 2번(안)까지 다시 보냅니다. 공통 client의 자동 재시도는 간격 없이 바로 다시 부르므로 쓰지 않습니다(0회). 그래도 실패하면 작업을 실패로 끝내 담당자에게 보이고, 담당자가 다시 실행합니다(D-RNT-209).
 - ID는 문자열, 금액은 정수(원), 차수·순번·버전은 JSON 정수, 시각은 ISO 8601 한국 시간대입니다. 대여 요청 번호(= 대여 번호), 임시잠금 해제 요청 번호, 이관 대여의 이력 번호는 `{지자체 번호}-{UUIDv7}` 40자입니다.
@@ -3172,19 +3187,19 @@ Content-Type: application/json
 | path | prevTenantId | string | Y | 이전 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_ACCESS_DENIED`(1.2) |
 | body | endAppliedNo | integer | Y | 종료 적용 번호. 지역 사본의 현재 적용 번호(`tenant_snapshot.applied_no`) | 그 지자체에 이미 기록한 검증이 있으면 그 종료 적용 번호와 같음 |
 | body | rides | object[] | Y | 보존할 건 | 1~500건(안) |
-| body | rides[].rideId | string | Y | 대여 번호 또는 이력 번호 | 앞 3자리가 `prevTenantId` |
+| body | rides[].rideId | string | Y | 대여 번호 또는 이력 번호 | 앞 3자리가 `prevTenantId`. 한 요청에 같은 번호가 두 번 없음 |
 | body | rides[].userId | string | N | 회원 번호. 탈퇴 확정으로 끊었으면 없음. 없으면 회원 연결 없이 저장 | |
 | body | rides[].bikeNo | string | Y | 자전거 식별번호 | |
 | body | rides[].startedAt, endedAt | string | Y | 시작·종료 시각 | |
-| body | rides[].dueAt | string | N | 반납 예정 시각. 이관 대여는 원본에 없어 보내지 않음(D-RNT-169) | `startedAt`보다 뒤 |
+| body | rides[].dueAt | string | N | 반납 예정 시각. 이관 대여는 원본에 없어 보내지 않음(D-RNT-169) | `startedAt`보다 뒤. 없으면 이관 대여로 봄 |
 | body | rides[].rentStationId | string | Y | 대여 대여소 | |
 | body | rides[].returnStationId | string | N | 반납 대여소 | |
 | body | rides[].rentStationName, returnStationName | string | N | 대여소 이름. 철거 뒤 station에 물을 수 없어 함께 보존(D-RNT-162). station 원본(`text`)의 이름을 자르지 않고 그대로 보냄(D-RNT-167) | 길이 제한 없음 |
 | body | rides[].endReason | string | Y | 종료 사유 | 1.2의 값 |
-| body | rides[].isLateReturn | boolean | 조건 | 늦은 반납 표시. 이관 대여는 원본에 없어 보내지 않음(D-RNT-214) | 이관 대여가 아니면 필수 |
+| body | rides[].isLateReturn | boolean | 조건 | 늦은 반납 표시. 이관 대여는 원본에 없어 보내지 않음(D-RNT-214) | 이관 대여가 아니면(`dueAt`이 있으면) 필수. 이관 대여면 없어야 함 |
 | body | rides[].feeRevision | integer | Y | 마지막 확정 차수. 이관 대여와 미확정은 0 | |
-| body | rides[].feeAmount | integer | N | 최종 요금. 이관 대여는 기존 서비스의 요금 | |
-| body | rides[].legacyFeeUnit | string | N | 이관 대여의 기존 요금 단위(`KRW`). 지역이 저장한 값 그대로 | |
+| body | rides[].feeAmount | integer | N | 최종 요금. 이관 대여는 기존 서비스의 요금 | 0 이상. `feeRevision`이 1 이상이면 필수 |
+| body | rides[].legacyFeeUnit | string | N | 이관 대여의 기존 요금 단위(`KRW`). 지역이 저장한 값 그대로 | `feeAmount`가 있는 이관 대여에만 |
 | body | rides[].fees | object[] | Y | 차수별 정정 이력(API-RNT-14의 `fees`). 이관 대여는 빈 배열 | |
 | body | rides[].reports | object[] | Y | 이용자 신고·처리 결과(API-RNT-10의 `reports`). 없는 신고를 만들지 않음 | |
 | body | rides[].retainUntil | string | Y | 원본의 보존 만료 시각 | ISO 8601 |
@@ -3225,9 +3240,9 @@ Content-Type: application/json
 - 호출: 지역 rental의 운영 작업. 제한 시간은 30초(안)입니다(D-RNT-209). 무응답: 같은 검증 차수와 `baseAt`으로 그 묶음을 다시 보냅니다. 5xx도 같습니다. 30초(안) 간격으로 2번(안)까지 다시 보냅니다(1.2). 시간을 넘겨도 중앙은 끝까지 처리하므로, 마지막 묶음이면 다시 보내 결과를 확인합니다. 간격을 두는 것은 앞 요청의 대조가 끝나기 전에 같은 대조를 또 시작하지 않기 위해서입니다. 그래도 겹치면 먼저 커밋한 것만 기록합니다. 다시 보내도 실패하거나 400을 받으면 운영 작업을 실패로 끝내 담당자에게 보이고, 담당자가 다시 실행합니다.
 - 지역 rental이 원본의 건수와 번호·최종 차수 요약을 보내면 중앙이 보존본과 대조해 이전 지자체 번호·종료 적용 번호·검증 차수별로 기록합니다. 누락·불일치 번호를 돌려주면 지역이 그 건을 API-RNT-52로 다시 보냅니다. 원본에 없는 번호면 원본을 다시 읽어 확인합니다.
 - **나눠 보내기**: 중앙은 묶음을 모아 두고(`handover_digest`) 마지막 묶음에서 대조합니다. 같은 묶음이 다시 와도 한 번만 넣고, `baseAt`이 다른 묶음은 섞지 않습니다. 모은 번호의 수가 `sourceCount`와 다르면 확정하지 않고 400으로 거절합니다. 운영 작업을 다시 실행하면 원본을 다시 읽어 처음 묶음부터 보냅니다(D-RNT-208).
-- **검증 차수**: 운영 작업은 1차부터 보냅니다. 409 `RNT_REQUEST_CONFLICT`를 받으면 이미 확정한 차수이므로 하나 올려 처음 묶음부터 보냅니다. 담당자가 차수를 입력하지 않습니다. 200이어도 `isPassed`가 거짓이면 누락·불일치 건을 바로잡은 뒤 차수를 하나 올려 처음 묶음부터 보냅니다. 두 번호 목록이 null이면 먼저 새 차수로 검증해 번호를 받습니다. 운영 작업은 확정한 차수와 통과 여부를 실행 결과로 보여 줍니다(D-RNT-210).
+- **검증 차수**: 운영 작업은 1차부터 보냅니다. 409 `RNT_REQUEST_CONFLICT`를 받으면 이미 확정한 차수이므로 하나 올려 처음 묶음부터 보냅니다. 담당자가 차수를 입력하지 않습니다. 200이어도 `isPassed`가 거짓이면 원본을 다시 읽어, 누락·불일치 건과 앞 검증에 보낸 원본과 차수가 달라진 건을 API-RNT-52로 다시 넘긴 뒤 차수를 하나 올려 처음 묶음부터 보냅니다. 한 번 실행할 때 한 번(안)만 하고, 그래도 거짓이면 실패로 끝냅니다(D-RNT-229). 두 번호 목록이 null이면 먼저 새 차수로 검증해 번호를 받습니다. 운영 작업은 확정한 차수와 통과 여부를 실행 결과로 보여 줍니다(D-RNT-210).
 - **이미 확정한 차수**: 마지막 묶음인지와 상관없이 묶음을 저장하지 않고, 대조와 조회도 다시 실행하지 않습니다. `baseAt`과 `sourceCount`가 처음과 같으면 저장한 결과를 돌려줍니다. 누락·불일치 번호는 저장하지 않아 null입니다. 둘 중 하나라도 다르면 409로 거절합니다. `verifiedBy`는 비교하지 않습니다. 같은 차수의 마지막 묶음이 겹치면 먼저 커밋한 것만 기록하고, 늦은 쪽도 이 기준으로 답합니다(D-RNT-210).
-- **전환한 동안**: 이미 조회를 전환했으면 새 차수의 묶음을 409 `RNT_HANDOVER_SWITCHED`로 거절합니다. 운영 작업은 이 답을 받으면 끝내고, 이미 전환돼 있다고 보여 줍니다. 다시 검증하려면 먼저 전환을 되돌립니다. 이미 확정한 차수로 다시 온 요청에는 위의 기준으로 답합니다(D-RNT-210).
+- **전환한 동안**: 이미 조회를 전환했으면 새 차수의 묶음을 409 `RNT_HANDOVER_SWITCHED`로 거절합니다. 마지막 묶음을 대조하는 사이에 전환됐어도 같고, 그 차수는 기록하지 않습니다. 운영 작업은 이 답을 받으면 끝내고, 이미 전환돼 있다고 보여 줍니다. 다시 검증하려면 먼저 전환을 되돌립니다. 이미 확정한 차수로 다시 온 요청에는 위의 기준으로 답합니다(D-RNT-210).
 - **권한별 조회**: 마지막 묶음에서 중앙이 API-RNT-25(시민 본인), API-RNT-26·27(지자체 관리자, 중앙 관리자)과 같은 조회를 이전 지자체 번호로 직접 실행합니다. 이때만 전환 여부를 검사하지 않고, 1년이 지난 대여를 404로 답하는 기준(D-RNT-197)도 적용하지 않습니다. 권한마다 최근에 시작한 건부터 최대 100건(안)을 조회하고, 관리자 목록에는 조회할 건의 대여 시작 날짜를 기간으로 넣습니다. 결과는 역할마다 조회한 건수와 성공 여부만 남기고 개인정보는 담지 않습니다(D-RNT-162·201).
 - 건수 대조와 권한별 조회는 같은 시점의 자료로 합니다. 그 사이에 탈퇴나 이벤트가 반영되어 건수와 조회 결과가 어긋나지 않게 하기 위해서입니다.
 
@@ -3261,7 +3276,7 @@ Content-Type: application/json
 | 200 | data.mismatchIds | string[] | Y | 불일치 번호(최대 1,000개(안)). null인 경우는 `missingIds`와 같음 |
 | 200 | data.queryResults | object | Y | 중앙이 실행한 권한별 조회 결과. 개인정보 없음. 마지막 묶음 전에는 null |
 | 200 | data.queryResults.citizen, tenantAdmin, centralAdmin | object | N | 시민 본인, 지자체 관리자, 중앙 관리자의 결과 |
-| 200 | data.queryResults.{역할}.checkedCount | integer | N | 그 역할로 조회해 본 건수. 조회할 건이 없으면 0 |
+| 200 | data.queryResults.{역할}.checkedCount | integer | N | 그 역할로 조회해 본 건수. 실패하면 그 건에서 멈추므로 실패한 건까지의 수. 조회할 건이 없으면 0 |
 | 200 | data.queryResults.{역할}.isSuccess | boolean | N | 위 표의 성공 조건을 채웠는지 |
 | 200 | data.isPassed | boolean | Y | 원본과 중앙 건수가 같고, 누락·불일치가 0이고, 세 역할의 조회가 모두 성공이면 참. 마지막 묶음 전에는 null |
 | 200 | data.verifiedAt | string | Y | 검증 시각. 마지막 묶음 전에는 null |
@@ -3433,7 +3448,7 @@ rental이 부르는 다른 서비스의 API입니다. 계약은 제공자 문서
 | bike | F-BIK-08 사본 대조용 조회 | [API-BIK-16](../bike/Bike_API명세서.md#api-bik-16) `GET /internal/bike/bikes/versions` | 자전거 번호·버전 목록 대조(F-RNT-26, 하루 1회) | 1시간(안) 뒤 재시도 |
 | bike | F-BIK-08 사본 대조용 조회 | [API-BIK-17](../bike/Bike_API명세서.md#api-bik-17) `GET /internal/bike/bikes/snapshots` | 다른 행의 내용. 사전 조회에서 찾지 못했거나 공개키가 없던 자전거 하나(F-RNT-01 E2), 단말 미연결로 거치를 거절한 자전거 하나(F-RNT-24 E9) | 사본 유지. 다음 거절이나 정기 대조에서 확인 |
 | station | F-STN-11 사본 대조용 조회 | [API-STN-15](../station/Station_API명세서.md#api-stn-15) `GET /internal/station/station-versions` | 대여소 번호·버전 목록 대조(F-RNT-26, 하루 1회) | 1시간(안) 뒤 재시도 |
-| station | F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) `POST /internal/station/snapshot-queries` | 다른 행의 내용. 거치를 거절한 대여소 하나(F-RNT-24 E3), 반납이 막힌 대여소 하나(F-RNT-03 A1) | 사본 유지. 다음 거절이나 정기 대조에서 확인 |
+| station | F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) `POST /internal/station/snapshot-queries` | 다른 행의 내용. 거치를 거절한 대여소 하나(F-RNT-24 E3), 반납이 막힌 대여소 하나(F-RNT-03 A1). 철거 전 보존에 넣을 대여소 이름 `stationName`(F-RNT-34, D-RNT-230) | 사본 유지. 다음 거절이나 정기 대조에서 확인. 철거 전 보존이면 운영 작업을 실패로 끝냄 |
 | station | F-STN-11 사본 대조용 조회 | [API-STN-17](../station/Station_API명세서.md#api-stn-17) `GET /internal/station/beacons/stations?beaconId={beaconId}` | 반납 판정에서 사본에 없던 비콘 하나의 대여소(F-RNT-03 A1). EV-STN-01로 다른 대여소에서 옮겨진 비콘의 지금 대여소(F-RNT-26 1단계) | 이번 판정은 바꾸지 않음. 다음 대조에서 확인. 옮겨진 비콘은 이벤트대로 둠 |
 
 policy와 tenant의 응답을 사본으로 옮기는 대응입니다. 이벤트(EV-POL-01·03, EV-TNT-02)로 받을 때도 같습니다. 두 문서는 고치지 않고 rental이 받아서 옮겨 저장합니다. 부를 때 `X-Internal-Service`는 `rental`이고 `X-Tenant-ID`에 자기 지자체 번호를 넣습니다.
@@ -4195,7 +4210,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | 내부 반영 API의 거절을 200 `result = REJECTED` + `rejectCode`로 답하는 방식과 값 목록. field-ops의 제안값(`INSPECTION`, `STATION_NOT_OPERATING`, `DEVICE_UNLINKED`, `NOT_TASK_BIKE`, `STATE_MISMATCH`, `CONFLICT`)과 bike의 값(`KEY_PENDING`, `LIMIT_PENDING`, `NOT_IN_MAINTENANCE`)은 그대로 썼음 | API-RNT-28~38, 6.2 | 규성(report·field-ops API), 환우(bike API-BIK-09) | 세 서비스 API 명세서 작성 때 |
 | 이용 내역·관리자 목록의 페이지 크기 20건(안)과 최대 100건, 날짜별 대여 목록 1,000건(안), 저장 결과 조회 100개(안) | API-RNT-13·15~18·24·26·41·42·45 | 앱, 환우(integration), 규성 | 부하 측정 뒤 |
 | integration의 `closure_review`가 대여 이력(`RENTAL`)의 탈퇴 확정 거절(`WITHDRAWN`)을 받을 수 있게 하는 것(기능명세서 5.2, D-RNT-158) | API-RNT-44·45 | 환우(integration ERD) | Integration ERD 보완 때 |
-| 철거 전 상세 보존과 인수 검증의 묶음 크기 500건(안), 인수 검증의 제한 시간 30초(안), 세 API를 다시 보내는 횟수 2번(안)과 간격 30초(안). 전달 방식, 대여소 이름 보존, 권한별 조회 검증 결과의 형식은 D-RNT-162로, 원본 요약의 보관과 다시 보낼 때의 기준은 D-RNT-208·210으로 확정 | API-RNT-52~54 | 규성, 인프라팀 | 부하 측정 뒤 |
+| 철거 전 상세 보존과 인수 검증의 묶음 크기 500건(안), 인수 검증의 제한 시간 30초(안), 세 API를 다시 보내는 횟수 2번(안)과 간격 30초(안), 통과하지 못했을 때 한 번 실행에서 다시 넘기고 검증하는 횟수 1번(안). 전달 방식, 대여소 이름 보존, 권한별 조회 검증 결과의 형식은 D-RNT-162로, 원본 요약의 보관과 다시 보낼 때의 기준은 D-RNT-208·210으로 확정 | API-RNT-52~54 | 규성, 인프라팀 | 부하 측정 뒤 |
 | 인수 검증에서 권한마다 조회하는 최대 100건(안). 조회 방법과 통과 조건은 D-RNT-201·202로 확정 | API-RNT-53 | 규성 | 부하 측정 뒤 |
 | 알림의 발송 유효 시각. 운영 중지·종료 안내 72시간(안, billing과 같음), 운영 경보 24시간(안) | EV-RNT-07 `TENANT_STOPPED`, EV-COM-01 | 기획·운영, 한일(notification) | 발송 시험 전 |
 | 중요 공지 대상 요청(Notification EV-NTF-02)에 대여 중 시민 묶음을 답하는 이벤트. 번호와 payload가 없어 이 문서에 넣지 않았음 | 4장, 5장 | 한일(notification), 규성 | 중요 공지 구현 전 |

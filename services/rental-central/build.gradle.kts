@@ -7,6 +7,7 @@ dependencies {
     implementation(projects.common.client)
     implementation(projects.common.event)
     implementation(projects.common.persistence)
+    implementation(projects.common.scheduler)
 
     testImplementation(projects.common.testSupport)
     testImplementation(testFixtures(projects.common.event))
