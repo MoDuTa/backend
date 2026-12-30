@@ -14,10 +14,10 @@ IDENTITY = ("sourceSystemId", "legacyMemberId", "issueSeq")
 COLUMNS = {
     "MEMBER": (*IDENTITY, "memberDataRef"),
     "PASS": (*IDENTITY, "legacyPassId", "productName", "minutesPerUse", "validDays", "passStatus", "used"),
-    "RENTAL": (*IDENTITY, "legacyRentalId", "bikeNo", "rentStationId", "returnStationId",
+    "RENTAL": (*IDENTITY, "legacyRentalId", "bikeNo", "rentStationId",
                "startedAt", "endedAt", "endReason"),
     "WALLET": (*IDENTITY, "legacyWalletId", "sourceRecordId", "balancePoint"),
-    "PAYMENT": (*IDENTITY, "paidAt", "paidAmount", "legacyPassId", "productName", "paymentMethod", "paymentStatus"),
+    "PAYMENT": (*IDENTITY, "paidAt", "paidAmount", "legacyPaymentId", "productName", "paymentMethod", "paymentStatus"),
     "DROPPED": (*IDENTITY, "closeReason"),
 }
 
@@ -78,7 +78,7 @@ def public_trips(stream, source, *, timezone_confirmed):
 def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
     """원천 열 이름은 기관별 설정에서 가져온다. 지역 자료에 계정 원문을 섞지 않는다."""
     # RENTAL 자전거·대여소 번호는 자료 준비 단계에서 모두타 번호로 변환한 뒤 입력한다.
-    allowed = set(COLUMNS[kind]) | {"PAYMENT": {"refundedAt","refundAmount","legacyPaymentId"}, "RENTAL": {"fareKrw","returned","bikeRetired","stationRemoved","additionalFee"}, "WALLET": {"walletSeq"},
+    allowed = set(COLUMNS[kind]) | {"PAYMENT": {"refundedAt","refundAmount","legacyPassId"}, "RENTAL": {"legacyBikeNo","legacyRentStationId","returnStationId","fareKrw","returned","bikeRetired","stationRemoved","additionalFee"}, "WALLET": {"walletSeq"},
                                     "PASS": {"startedAt", "expiresAt", "unsupportedConditions"}}.get(kind, set())
     if set(row) != set(mapping) or len(set(mapping.values())) != len(mapping):
         raise ValueError("미승인 열 또는 중복 매핑")
@@ -92,9 +92,13 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
         for k in ("bikeRetired", "stationRemoved", "returned"):
             if k in result and result[k] not in {"true", "false"}:
                 raise ValueError("대여 확인값 형식")
-        if "fareKrw" not in result or any(
-                result.get(k) == "true" for k in ("bikeRetired", "stationRemoved")):
-            raise ValueError("대여 이관 제외")
+        # StageMembers records exclusion and hold reasons against the source row.
+        # Exclusion evidence may refer to assets with no current registration.
+        for flag, field, original in (("bikeRetired", "bikeNo", "legacyBikeNo"),
+                                      ("stationRemoved", "rentStationId", "legacyRentStationId")):
+            legacy = result.pop(original, None)
+            if result.get(flag) == "true" and legacy:
+                result.setdefault(field, legacy)
     if not number_reused and not result.get("issueSeq"):
         result.pop("issueSeq", None)
     if not all(result.get(k) for k in COLUMNS[kind] if k != "issueSeq" or number_reused):
@@ -111,8 +115,10 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
         if not start.tzinfo or not end.tzinfo or start > end or (kind == "PASS" and start == end):
             raise ValueError("사용 시각")
     if kind == "PAYMENT":
+        if len(result["legacyPaymentId"]) > 80 or len(result.get("legacyPassId","")) > 80 or len(result["productName"]) > 100:
+            raise ValueError("결제 번호 또는 상품명 길이")
         paid = datetime.fromisoformat(result["paidAt"].replace("Z", "+00:00"))
-        if not paid.tzinfo or not re.fullmatch(r"[0-9]+", result["paidAmount"]):
+        if not paid.tzinfo or not re.fullmatch(r"[0-9]+", result["paidAmount"]) or int(result["paidAmount"]) < 1:
             raise ValueError("결제 시각 또는 금액")
         status = result["paymentStatus"]
         if status not in {"PAID", "REFUNDED", "PARTIALLY_REFUNDED"}:
@@ -122,7 +128,7 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
         if status != "PAID":
             refund = datetime.fromisoformat(result.get("refundedAt", "").replace("Z", "+00:00"))
             if (not refund.tzinfo or refund < paid or not re.fullmatch(r"[0-9]+", result.get("refundAmount", ""))
-                    or int(result["refundAmount"]) > int(result["paidAmount"])):
+                    or not 1 <= int(result["refundAmount"]) <= int(result["paidAmount"])):
                 raise ValueError("환불 시각 또는 금액")
     if kind == "MEMBER":
         ref = result["memberDataRef"]
