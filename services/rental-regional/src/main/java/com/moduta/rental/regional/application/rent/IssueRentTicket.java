@@ -156,7 +156,7 @@ public class IssueRentTicket {
 
     private IssueRentTicketResult issueTicket(
             String userId, LockedBike bike, PolicyVersion policy, PassEligibility.Pass pass, List<String> publicKeys) {
-        String requestId = numbers.next();
+        String requestId = numbers.next(names.tenantId().orElseThrow());
         String bikeNo = bike.usage().bikeNo();
         String stationId = Objects.requireNonNull(bike.usage().currentStationId());
         SignedText token = writer.writeToken(PermitPurpose.RENT, bikeNo, requestId, 1);
@@ -187,7 +187,7 @@ public class IssueRentTicket {
     }
 
     private IssueRentTicketResult issueStatusCheck(String bikeNo, List<String> publicKeys) {
-        String requestId = numbers.next();
+        String requestId = numbers.next(names.tenantId().orElseThrow());
         SignedText token = writer.writeToken(PermitPurpose.STATUS_CHECK, bikeNo, requestId, 1);
         OffsetDateTime issuedAt = Objects.requireNonNull(transaction.execute(status -> {
             OffsetDateTime now = now();

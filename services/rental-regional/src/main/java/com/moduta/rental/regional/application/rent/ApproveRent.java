@@ -3,6 +3,7 @@ package com.moduta.rental.regional.application.rent;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.rental.regional.application.bike.BikeLocks;
 import com.moduta.rental.regional.application.device.ApprovalEvidences;
 import com.moduta.rental.regional.application.device.ApprovalEvidences.SignedResponse;
 import com.moduta.rental.regional.application.port.CentralSlotPort;
@@ -52,6 +53,7 @@ public class ApproveRent {
     /** 단말 난수를 받은 뒤 허가값을 전달해야 하는 시간 */
     private static final Duration DELIVERY_LIMIT = Duration.ofSeconds(8);
 
+    private final BikeLocks bikes;
     private final RentRequestRepository requests;
     private final RentTicketRepository tickets;
     private final PermitTokenRepository tokens;
@@ -73,10 +75,13 @@ public class ApproveRent {
      */
     public ApproveRentResult execute(ApproveRentCommand command) {
         OffsetDateTime receivedAt = now();
-        String id = command.rentRequestId();
-        Optional<RentRequest> approved = findOwn(id, command.userId());
+        String id = command.getRentRequestId();
+        if (!bikes.isLocal(id)) {
+            throw new BusinessException(RentalErrorCode.RNT_TENANT_MISMATCH);
+        }
+        Optional<RentRequest> approved = findOwn(id, command.getUserId());
         RentTicket ticket = tickets.find(id)
-                .filter(found -> approved.isPresent() || found.userId().equals(command.userId()))
+                .filter(found -> approved.isPresent() || found.userId().equals(command.getUserId()))
                 .orElseThrow(() -> new BusinessException(RentalErrorCode.RNT_RENT_REQUEST_NOT_FOUND));
         OffsetDateTime deadline = ticket.issuedAt().plus(IssueRentTicket.VALID);
         @Nullable
@@ -84,12 +89,12 @@ public class ApproveRent {
                 .receive(new ApprovalEvidences.Carried(
                         id,
                         ticket.bikeNo(),
-                        command.deviceResponse(),
-                        command.sealedRecords(),
+                        command.getDeviceResponse(),
+                        command.getSealedRecords(),
                         receivedAt,
                         receivedAt.isBefore(deadline)))
                 .orElse(null);
-        Attempt attempt = new Attempt(id, command.userId(), signed, tokens.findAll(id), receivedAt);
+        Attempt attempt = new Attempt(id, command.getUserId(), signed, tokens.findAll(id), receivedAt);
         if (approved.isEmpty() && approveFirst(ticket, attempt)) {
             return complete(attempt, false);
         }

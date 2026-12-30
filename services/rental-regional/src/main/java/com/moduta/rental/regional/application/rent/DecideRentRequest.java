@@ -101,7 +101,7 @@ public class DecideRentRequest {
             throw new BusinessException(RentalErrorCode.RNT_ACCESS_DENIED);
         }
         RentRequest request = lockUndecided(command);
-        if (command.decision() == Decision.FAIL) {
+        if (command.getDecision() == Decision.FAIL) {
             return fail(command, request);
         }
         String userId = requireConfirmable(request);
@@ -112,7 +112,7 @@ public class DecideRentRequest {
     }
 
     private Step settle(DecideRentRequestCommand command, SlotAsk ask) {
-        SlotAnswer answer = reoccupy(command.rentRequestId(), ask);
+        SlotAnswer answer = reoccupy(command.getRentRequestId(), ask);
         return run(() -> {
             RentRequest request = lockUndecided(command);
             requireNoAnomaly(request);
@@ -145,7 +145,7 @@ public class DecideRentRequest {
 
     /** 이관된 해제 대기 대여 요청을 잠근다. 그 사이 결과가 정해졌으면 거절한다(E1). */
     private RentRequest lockUndecided(DecideRentRequestCommand command) {
-        RentRequest request = requests.findForUpdate(command.rentRequestId())
+        RentRequest request = requests.findForUpdate(command.getRentRequestId())
                 .orElseThrow(() -> new BusinessException(RentalErrorCode.RNT_RENT_REQUEST_NOT_FOUND));
         if (!request.isPending()) {
             throw new BusinessException(RentalErrorCode.RNT_REQUEST_ALREADY_DECIDED);
@@ -183,7 +183,7 @@ public class DecideRentRequest {
                 userId,
                 Objects.requireNonNull(request.lastPermitAt()),
                 DecisionBasis.ADMIN,
-                new AdminDecision(command.adminId(), command.memo()),
+                new AdminDecision(command.getAdminId(), command.getMemo()),
                 now);
         lateConfirmNotice.request(rental, userId, now);
         return decided(
@@ -199,7 +199,7 @@ public class DecideRentRequest {
                 request,
                 DecisionBasis.ADMIN,
                 FailReason.ADMIN_FAILED,
-                new AdminDecision(command.adminId(), command.memo()),
+                new AdminDecision(command.getAdminId(), command.getMemo()),
                 now);
         return decided(command, RentRequestStatus.FAILED, null, now);
     }
@@ -210,7 +210,7 @@ public class DecideRentRequest {
             @Nullable RentalPeriod rental,
             OffsetDateTime now) {
         return new Step(
-                new DecideRentRequestResult(command.rentRequestId(), status, rental, command.adminId(), now),
+                new DecideRentRequestResult(command.getRentRequestId(), status, rental, command.getAdminId(), now),
                 null,
                 null);
     }

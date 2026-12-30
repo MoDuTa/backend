@@ -2,6 +2,7 @@ package com.moduta.rental.regional.application.rent;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.rental.regional.application.bike.BikeLocks;
 import com.moduta.rental.regional.application.permit.PermitWriter;
 import com.moduta.rental.regional.application.rent.dto.ReissuePermitTokenResult;
 import com.moduta.rental.regional.domain.RentalErrorCode;
@@ -25,6 +26,7 @@ public class ReissuePermitToken {
     /** 처음 받은 것까지 세어 다시 받기 3회 */
     private static final int MAX_ISSUE_NO = 4;
 
+    private final BikeLocks bikes;
     private final RentRequestRepository requests;
     private final PermitTokenRepository tokens;
     private final PermitWriter writer;
@@ -33,6 +35,9 @@ public class ReissuePermitToken {
     /** 마감은 요청을 받은 때로 본다. 다른 요청을 기다린 시간 때문에 거절하지 않는다. */
     @Transactional
     public ReissuePermitTokenResult execute(String userId, String rentRequestId) {
+        if (!bikes.isLocal(rentRequestId)) {
+            throw new BusinessException(RentalErrorCode.RNT_TENANT_MISMATCH);
+        }
         OffsetDateTime receivedAt = databaseTime.now().atOffset(ZoneOffset.UTC);
         RentRequest request = requests.findForUpdate(rentRequestId)
                 .filter(found -> found.isOwnedBy(userId))

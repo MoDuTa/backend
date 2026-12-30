@@ -46,7 +46,7 @@ public class BikeLocks {
         return new LockedBike(copy, usage, restrictions.hasPending(bikeNo), restrictions.hasPendingInspection(bikeNo));
     }
 
-    /** 자전거 번호나 대여소 번호가 이 지자체의 것인지. 앞 3자리가 지자체 번호다. */
+    /** 자전거, 대여소, 대여 요청의 번호가 이 지자체의 것인지. 앞 3자리가 지자체 번호다. */
     public boolean isLocal(String id) {
         return id.startsWith(names.tenantId().orElseThrow().value() + "-");
     }

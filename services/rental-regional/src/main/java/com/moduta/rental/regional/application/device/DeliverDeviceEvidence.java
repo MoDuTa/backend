@@ -2,6 +2,7 @@ package com.moduta.rental.regional.application.device;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.rental.regional.application.bike.BikeLocks;
 import com.moduta.rental.regional.application.device.dto.DeliverDeviceEvidenceCommand;
 import com.moduta.rental.regional.application.device.dto.DeliverDeviceEvidenceResult;
 import com.moduta.rental.regional.application.device.dto.DeliverDeviceEvidenceResult.Received;
@@ -34,6 +35,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class DeliverDeviceEvidence {
 
+    private final BikeLocks locks;
     private final BikeCopyRepository bikes;
     private final AppEvidenceReader reader;
     private final AppEvidenceJudge judge;
@@ -44,6 +46,9 @@ public class DeliverDeviceEvidence {
     public DeliverDeviceEvidenceResult execute(DeliverDeviceEvidenceCommand command) {
         OffsetDateTime receivedAt = databaseTime.now().atOffset(ZoneOffset.UTC);
         String bikeNo = command.getBikeNo();
+        if (!locks.isLocal(bikeNo)) {
+            throw new BusinessException(RentalErrorCode.RNT_TENANT_MISMATCH);
+        }
         List<AppEvidence> evidences = decode(command);
         if (!bikes.exists(bikeNo)) {
             throw new BusinessException(RentalErrorCode.RNT_BIKE_NOT_FOUND);
