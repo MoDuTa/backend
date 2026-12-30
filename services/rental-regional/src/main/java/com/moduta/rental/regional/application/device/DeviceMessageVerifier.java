@@ -25,7 +25,7 @@ class DeviceMessageVerifier {
     private final DeviceAnomalies anomalies;
     private final DatabaseTime databaseTime;
 
-    /** @throws DeviceMessageRejectedException 등록되지 않은 자전거거나 서명이 맞지 않을 때. 이상 건을 남긴 뒤 던진다 */
+    /** @throws BusinessException 등록되지 않은 자전거거나 서명이 맞지 않을 때. 이상 건을 남긴 뒤 던지므로 트랜잭션 밖에서 부른다 */
     DeviceMessage verify(ReceiveDeviceMessageCommand command) {
         DeviceMessage message = decode(command);
         Optional<DeviceKeyMatch> match =
@@ -52,22 +52,20 @@ class DeviceMessageVerifier {
                     .map(event -> SignedValue.of(event.getSignedPayload(), event.getSignature()))
                     .toList();
             return new DeviceMessage(
-                    command.getBikeNo(),
-                    DeviceKey.of(command.getDeviceKey()),
+                    new DeviceSource(command.getBikeNo(), DeviceKey.of(command.getDeviceKey()), receivedAt),
                     SignedValue.of(command.getSignedPayload(), command.getSignature()),
-                    events,
-                    receivedAt);
+                    events);
         } catch (IllegalArgumentException e) {
             throw new BusinessException(RentalErrorCode.RNT_INVALID_REQUEST);
         }
     }
 
-    private DeviceMessageRejectedException rejectSignature(DeviceMessage message, SignatureFault fault) {
+    private BusinessException rejectSignature(DeviceMessage message, SignatureFault fault) {
         return reject(message, fault, RentalErrorCode.RNT_DEVICE_SIGNATURE_INVALID);
     }
 
-    private DeviceMessageRejectedException reject(DeviceMessage message, SignatureFault fault, ErrorCode errorCode) {
-        anomalies.leaveBadSignature(message, fault);
-        return new DeviceMessageRejectedException(errorCode);
+    private BusinessException reject(DeviceMessage message, SignatureFault fault, ErrorCode errorCode) {
+        anomalies.leaveBadSignature(message.source(), fault);
+        return new BusinessException(errorCode);
     }
 }

@@ -1,6 +1,8 @@
 package com.moduta.rental.regional.application.field;
 
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.rental.regional.application.bike.BikeLocks;
+import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.field.dto.ApplyFieldFaultCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyFieldFaultResult;
 import com.moduta.rental.regional.domain.request.ExternalRequest;
@@ -18,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ApplyFieldFault {
 
-    private final FieldBikes bikes;
+    private final BikeLocks bikes;
     private final FirstResults firstResults;
     private final InspectionRequests inspections;
     private final DatabaseTime databaseTime;
@@ -33,7 +35,7 @@ public class ApplyFieldFault {
                 command.getTaskId(),
                 command.getFoundAt(),
                 command.getFaultContent());
-        Optional<FieldBike> bike = bikes.lock(command.getBikeNo());
+        Optional<LockedBike> bike = bikes.lock(command.getBikeNo());
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         Optional<ApplyFieldFaultResult> first = firstResults.find(request, ApplyFieldFaultResult.class);
         if (first.isPresent()) {
@@ -48,7 +50,7 @@ public class ApplyFieldFault {
         return result;
     }
 
-    private ApplyFieldFaultResult apply(ApplyFieldFaultCommand command, FieldBike bike, OffsetDateTime now) {
+    private ApplyFieldFaultResult apply(ApplyFieldFaultCommand command, LockedBike bike, OffsetDateTime now) {
         long setSeq = inspections.request(command.getBikeNo(), "FIELD_FAULT", null, command.getFoundAt(), now);
         bikes.removeFromStock(bike, now);
         return new ApplyFieldFaultResult(command.getScanId(), null, setSeq);

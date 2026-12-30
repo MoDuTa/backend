@@ -66,6 +66,7 @@ CREATE TABLE rent_request (
     fail_reason                         varchar(30),
     decided_at                          timestamptz,
     decided_by                          varchar(40),
+    decision_memo                       varchar(500),
     is_released_by_report               boolean DEFAULT false NOT NULL,
     slot_seq                            integer DEFAULT 0 NOT NULL,
     release_resent_at                   timestamptz,
@@ -85,7 +86,7 @@ COMMENT ON COLUMN rent_request.pass_id IS '이용권 번호 [F-RNT-01]';
 COMMENT ON COLUMN rent_request.ride_minutes IS '1회 이용 시간(분) [F-RNT-01]';
 COMMENT ON COLUMN rent_request.status IS '상태 [F-RNT-01·02·05·08·19]';
 COMMENT ON COLUMN rent_request.slot_result IS '중앙 rental 자리 잡기 결과. 응답을 기록하기 전에는 NULL [F-RNT-01]';
-COMMENT ON COLUMN rent_request.pass_mark_result IS 'billing 이용권 사용 표시 결과. NULL이면 다시 받을 때 표시부터 다시 요청(D-RNT-03) [F-RNT-01]';
+COMMENT ON COLUMN rent_request.pass_mark_result IS 'billing 이용권 사용 표시 결과. NULL이면 다시 받을 때 billing에서 결과부터 확인하고, 기록이 없으면 표시를 다시 요청(D-RNT-03) [F-RNT-01]';
 COMMENT ON COLUMN rent_request.approved_at IS '첫 승인 시각 [F-RNT-01]';
 COMMENT ON COLUMN rent_request.last_permit_at IS '마지막 허가값 발급 시각. 관리자 확정이면 대여 시작 시각(D-RNT-32) [F-RNT-01·08]';
 COMMENT ON COLUMN rent_request.attempt_deadline_at IS '시도 마감. 대여 요청 번호 발급 + 60초. 허가값을 다시 받아도 바꾸지 않음 [F-RNT-01·02·19]';
@@ -94,6 +95,7 @@ COMMENT ON COLUMN rent_request.decision_basis IS '확정·실패의 판정 근�
 COMMENT ON COLUMN rent_request.fail_reason IS '실패 사유 [F-RNT-02]';
 COMMENT ON COLUMN rent_request.decided_at IS '확정 또는 실패한 시각. 실패면 자전거의 bike_usage.state_changed_at에도 같은 값을 넣음(D-RNT-152). 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 [F-RNT-02·08·16]';
 COMMENT ON COLUMN rent_request.decided_by IS '관리자가 처리했으면 그 계정 번호 [F-RNT-08]';
+COMMENT ON COLUMN rent_request.decision_memo IS '관리자가 처리할 때 적은 현장 확인 메모. 관리자 처리가 아니면 NULL [F-RNT-08]';
 COMMENT ON COLUMN rent_request.is_released_by_report IS '잠금 해제 실패 신고로 자리를 비웠는지 [F-RNT-05]';
 COMMENT ON COLUMN rent_request.slot_seq IS '자리 차수. 자리 다시 잡기를 부르기 전과 대여 확정 전의 자리 해제마다 1씩 올리고 그 값을 함께 보냄. 확정 뒤에는 바꾸지 않음(D-RNT-211) [F-RNT-01·02·05·08·16·19·33]';
 COMMENT ON COLUMN rent_request.release_resent_at IS '자리 해제를 마지막으로 다시 보낸 시각. 1분(안)에 한 번으로 제한 [F-RNT-01·33]';
@@ -557,6 +559,7 @@ CREATE TABLE device_boot_anchor (
     boot_no                             bigint NOT NULL,
     boot_from                           timestamptz NOT NULL,
     boot_to                             timestamptz NOT NULL,
+    approved_boot_from                  timestamptz,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_device_boot_anchor PRIMARY KEY (device_key, boot_no)
@@ -564,8 +567,9 @@ CREATE TABLE device_boot_anchor (
 COMMENT ON TABLE device_boot_anchor IS '부팅별 시각 기준점';
 COMMENT ON COLUMN device_boot_anchor.device_key IS '단말 공개키 [F-RNT-16]';
 COMMENT ON COLUMN device_boot_anchor.boot_no IS '부팅 번호 [F-RNT-16]';
-COMMENT ON COLUMN device_boot_anchor.boot_from IS '그 부팅이 시작된 시각의 범위(이른 쪽). 수신 시각 − 경과 시간으로 좁힘 [F-RNT-03·16]';
+COMMENT ON COLUMN device_boot_anchor.boot_from IS '그 부팅이 시작된 시각의 범위(이른 쪽). LTE 메시지에서 얻은 값. 수신 시각 − 경과 시간으로 좁힘 [F-RNT-03·16]';
 COMMENT ON COLUMN device_boot_anchor.boot_to IS '범위의 늦은 쪽 [F-RNT-03·16]';
+COMMENT ON COLUMN device_boot_anchor.approved_boot_from IS '승인 때의 단말 응답에서 얻은 이른 쪽(허가 토큰 발급 시각 − 경과 시간). 승인이 없었으면 NULL [F-RNT-01·03·16]';
 COMMENT ON COLUMN device_boot_anchor.created_at IS '생성 시각';
 COMMENT ON COLUMN device_boot_anchor.updated_at IS '최종 변경 시각';
 

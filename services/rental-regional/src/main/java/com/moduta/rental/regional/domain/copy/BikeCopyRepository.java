@@ -3,6 +3,7 @@ package com.moduta.rental.regional.domain.copy;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -38,11 +39,19 @@ public class BikeCopyRepository {
 
     /** 사본을 잠그고 읽는다. 사본에 없는 자전거면 비어 있다. 잠그는 방식은 {@link #getForUpdate}와 같다. */
     public Optional<BikeCopy> findForUpdate(String bikeNo) {
+        return find(bikeNo, "FOR NO KEY UPDATE");
+    }
+
+    /** 사본을 잠그지 않고 읽는다. 사본에 없는 자전거면 비어 있다. */
+    public Optional<BikeCopy> find(String bikeNo) {
+        return find(bikeNo, "");
+    }
+
+    private Optional<BikeCopy> find(String bikeNo, String lock) {
         return jdbc.sql("""
                 SELECT bike_version, operation_status, current_public_key IS NOT NULL AS has_public_key
                 FROM bike_copy WHERE bike_no = :bikeNo
-                FOR NO KEY UPDATE
-                """)
+                """ + lock)
                 .param("bikeNo", bikeNo)
                 .query((rs, row) -> new BikeCopy(
                         rs.getLong("bike_version"),
@@ -97,6 +106,27 @@ public class BikeCopyRepository {
                 .query(String.class)
                 .optional()
                 .isPresent();
+    }
+
+    /**
+     * 앱이 단말 서명을 확인할 공개키(Base64). 현재 키를 앞에 두고, 단말을 교체하는 중이면 만료 전인 이전 키를 더한다.
+     *
+     * @return 등록된 단말이 없으면 비어 있다
+     */
+    public List<String> findPublicKeys(String bikeNo, OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT encode(k.public_key, 'base64')
+                FROM bike_copy c
+                CROSS JOIN LATERAL (VALUES
+                    (1, c.current_public_key),
+                    (2, CASE WHEN c.previous_key_expires_at > :now THEN c.previous_public_key END)) k (rank, public_key)
+                WHERE c.bike_no = :bikeNo AND k.public_key IS NOT NULL
+                ORDER BY k.rank
+                """)
+                .param("bikeNo", bikeNo)
+                .param("now", now)
+                .query(String.class)
+                .list();
     }
 
     /** 사본에 있는 자전거인지. 운영 상태는 보지 않는다. */

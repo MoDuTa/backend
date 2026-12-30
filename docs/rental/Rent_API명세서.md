@@ -265,7 +265,7 @@ Content-Type: application/json
 ### 2.2 API-RNT-02 허가 토큰 다시 받기
 
 - POST `/me/rental/rent-requests/{rentRequestId}/permit-tokens` · F-RNT-01 자전거 대여(A1-1) · R-RNT-03, D-RNT-03
-- 시민 본인의 대여 요청이 해제 대기이고 이용자 선점 자리에 그 요청이 있으며 시도 마감 전일 때만 발급 번호를 올려 새 허가 토큰을 줍니다. 대여 자격과 billing은 다시 보지 않습니다. 다시 받은 토큰은 시도 마감까지 유효하고, 다시 받아도 시도 마감은 늘지 않습니다. 시도 마감까지 최대 3회입니다.
+- 시민 본인의 대여 요청이 해제 대기이고 이용자 선점 자리에 그 요청이 있으며 시도 마감 전일 때만 발급 번호를 올려 새 허가 토큰을 줍니다. 대여 자격과 billing은 다시 보지 않습니다. 다시 받은 토큰은 시도 마감까지 유효하고, 다시 받아도 시도 마감은 늘지 않습니다. 시도 마감까지 최대 3회이고, 그 뒤에는 시도 마감 전이어도 409 `RNT_ATTEMPT_CLOSED`입니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -281,7 +281,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 404 | RNT_RENT_REQUEST_NOT_FOUND | 본인의 대여 요청이 없음 | 입력 검증(본인 확인) |
-| 409 | RNT_ATTEMPT_CLOSED | 시도 마감이 지났거나, 해제 대기가 아니거나, 신고로 자리를 비운 대여 요청 | F-RNT-01 E5, P1 |
+| 409 | RNT_ATTEMPT_CLOSED | 시도 마감이 지났거나, 해제 대기가 아니거나, 신고로 자리를 비운 대여 요청. 이미 3회 다시 받음 | F-RNT-01 E5, P1 |
 
 ```http
 POST /me/rental/rent-requests/001-0193d4e7-1da0-7fa4-a501-f4c7b1632001/permit-tokens HTTP/1.1
@@ -310,8 +310,8 @@ X-Tenant-ID: 001
 - POST `/me/rental/rent-requests/{rentRequestId}/approvals` · F-RNT-01 자전거 대여(5~7단계, A1-3, A2) · R-RNT-02·03·04·08, D-RNT-03·111·124·173·194
 - 판정 순서는 이렇습니다(D-RNT-173). 본인 요청이 없으면 404, 단말 응답의 서명이 맞으면 응답에 실린 증거를 먼저 반영, 이 대여 요청이 열림으로 확정되면(이미 확정돼 있어도) 200 `CONFIRMED`, 시도 마감이 지났거나 더 시도할 수 없으면 409, 쓸 수 없는 단말 응답이면 400입니다. 시도 마감이 지났고 응답도 쓸 수 없으면 409입니다. 409나 400으로 답해도 반영한 증거는 되돌리지 않습니다. 시도 마감은 승인 요청을 받은 시각으로 봅니다.
 - 첫 승인은 위 순서를 통과하고(단말 임시 공개키를 쓸 수 있는지까지, 1.3) 시각 기준점을 남긴 뒤, 대여 자격 3·4·5번을 다시 본 다음 자전거를 선점해 대여 요청을 저장합니다. 서명을 확인한 단말 공개키도 대여 요청에 저장합니다(D-RNT-189). 이어서 중앙 rental 자리 잡기(API-RNT-48), billing 이용권 사용 표시(API-BIL-21, 멱등 키 = 대여 요청 번호) 순서로 부르고(호출마다 1초(안)), 둘 다 기록된 뒤에만 허가값을 발급합니다. 허가값은 대여 요청이 해제 대기일 때만 저장합니다. 그사이 실패로 확정됐으면 허가값을 주지 않고 409 `RNT_ATTEMPT_CLOSED`로, 대여 확정됐으면 허가값 없이 200 `CONFIRMED`로 답합니다(D-RNT-111·173).
-- 같은 대여 요청으로 다시 승인하면(자동 재확인) 자격 확인과 billing 호출 없이 새 단말 난수의 허가값을 줍니다. 세션 키는 처음 것과 같습니다(D-RNT-171). 첫 승인의 이용권 사용 표시 결과가 남지 않았으면 그것부터 billing(API-BIL-22)에서 다시 받습니다.
-- 같은 단말 난수로 다시 오면 저장한 허가값을 그대로 돌려줍니다.
+- 같은 대여 요청으로 다시 승인하면(자동 재확인) 자격 확인과 billing 호출 없이 새 단말 난수의 허가값을 줍니다. 세션 키는 처음 것과 같습니다(D-RNT-171). 첫 승인의 이용권 사용 표시 결과가 남지 않았으면 그것부터 billing(API-BIL-22)에서 다시 받습니다. billing에 기록이 없으면(404 `BIL_USAGE_NOT_FOUND`) API-BIL-21로 다시 요청하고, 자리 잡기 결과도 남지 않았으면 API-RNT-48부터 같은 번호로 다시 부릅니다. 둘 다 같은 번호면 처음 결과를 돌려줍니다. 응답에 해제 실행 기록이 없다는 것은 이때 실패의 근거로 쓰지 않습니다(D-RNT-217).
+- 같은 단말 난수로 다시 오면 저장한 허가값을 그대로 돌려줍니다. 이미 허가값을 발급한 발급 번호의 토큰에 다른 단말 난수가 오면 쓸 수 없는 단말 응답(400)입니다. 앱은 허가 토큰을 다시 받아(API-RNT-02) 진행합니다.
 - 단말 응답에 이 대여 요청의 열림 기록이 있으면(A2) 허가값 없이 대여를 확정하고 `result = CONFIRMED`로 답합니다. 정상 응답입니다. 이 응답에는 단말 난수와 단말 임시 공개키가 없고, 시도 마감이 지났어도 확정합니다. 실패로 끝났거나 신고로 자리를 비운 대여 요청이면 R-RNT-04의 조건을 채울 때만 확정합니다.
 - LTE 등으로 이미 대여 확정된 요청이면 쓸 수 있는 단말 응답인지와 시도 마감에 관계없이 200 `CONFIRMED`로 답합니다(A2). 확정 뒤 대여가 끝났어도 같습니다. 대여가 아직 진행 중인지는 API-RNT-09로 확인합니다.
 - 대여 확정 전인 요청에 해제 실행 기록이 있지만 열림이 아니면(센서 오류, 또는 실행만 있고 잠김) 단말이 이 요청으로 다시 열지 않으므로 409 `RNT_ATTEMPT_CLOSED`입니다(E10). 대여 요청은 반영한 증거로 판정합니다(R-RNT-04, R-RNT-05).
@@ -349,7 +349,8 @@ X-Tenant-ID: 001
 | 409 | RNT_POLICY_NOT_READY | 운영 정책 현재 버전이 없어짐(자격 5번 재확인) | F-RNT-01 E5 |
 | 409 | RNT_BIKE_TAKEN | 다른 이용자가 먼저 그 자전거를 선점 | F-RNT-01 E6 |
 | 409 | RNT_UNAUTHORIZED_OPEN | 잠금 상태가 열림인데 그 자전거의 대여가 없음. 이상 건을 남김 | F-RNT-01 E7 |
-| 409 | RNT_SLOT_REQUEST_IN_PROGRESS · RNT_SLOT_RENTAL_IN_PROGRESS · RNT_SLOT_OCCUPIED_OTHER_TENANT · RNT_WITHDRAWAL_IN_PROGRESS · RNT_FEE_PENDING | 중앙 rental이 자리 없음으로 답함. 실패 확정 | F-RNT-01 E8 |
+| 409 | RNT_SLOT_REQUEST_IN_PROGRESS · RNT_SLOT_RENTAL_IN_PROGRESS · RNT_SLOT_OCCUPIED_OTHER_TENANT · RNT_WITHDRAWAL_IN_PROGRESS · RNT_FEE_PENDING | 중앙 rental이 자리 없음으로 답함. 실패 확정. 중앙이 `ALREADY_RELEASED`로 답하면 `RNT_ATTEMPT_CLOSED` | F-RNT-01 E8 |
+| 409 | RNT_RETURN_PROCESSING | 중앙 rental이 자리 없음으로 답했는데, 자리에 있는 것이 이 지자체에서 이미 끝난 대여 요청·대여이거나 신고로 자리를 비운 해제 대기 대여 요청(D-RNT-219). 실패 확정 | F-RNT-01 E8 |
 | 409 | RNT_UNPAID_EXISTS · RNT_WITHDRAWAL_IN_PROGRESS · RNT_PASS_REQUIRED · RNT_PASS_REFUNDING | billing(API-BIL-21)이 409로 자격 없음을 답함(대응은 3.28). 실패 확정 | F-RNT-01 E8 |
 | 503 | RNT_DEPENDENCY_UNAVAILABLE | 중앙 rental이나 billing이 1초(안) 안에 응답하지 않음. 실패 확정하고 두 해제를 보냄 | F-RNT-01 E8 |
 
@@ -3404,7 +3405,7 @@ EV-RNT-06은 없는 번호입니다.
 | passId | string | Y | 이용권 번호(D-RNT-148) |
 | bikeNo | string | Y | 자전거 식별번호 |
 | rentStationId | string | Y | 대여를 시작한 대여소(D-RNT-142) |
-| startedAt | string | Y | 대여 시작 시각(마지막 허가값 발급 시각) |
+| startedAt | string | Y | 대여 시작 시각(열림에 쓴 허가값의 발급 시각. 알 수 없거나 관리자가 확정했으면 마지막 허가값의 발급 시각. R-RNT-04) |
 | dueAt | string | Y | 반납 예정 시각 |
 
 ```json
@@ -3987,7 +3988,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_SLOT_REQUEST_IN_PROGRESS | 409 | 결과 확인 중인 대여 요청이 있습니다. 안 풀렸으면 신고해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 결과가 정해진 뒤 |
 | RNT_SLOT_RENTAL_IN_PROGRESS | 409 | 이용 중인 대여가 있습니다. 먼저 반납해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 반납 뒤 |
 | RNT_SLOT_OCCUPIED_OTHER_TENANT | 409 | 다른 지역에서 진행 중인 대여가 있습니다 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 그 대여가 끝난 뒤 |
-| RNT_RETURN_PROCESSING | 409 | 이전 대여를 정리하고 있습니다. 잠시 후 다시 시도해 주세요 | API-RNT-01 · F-RNT-01 E1(D-RNT-131) | 잠시 후 |
+| RNT_RETURN_PROCESSING | 409 | 이전 대여를 정리하고 있습니다. 잠시 후 다시 시도해 주세요 | API-RNT-01 · F-RNT-01 E1(D-RNT-131)<br>API-RNT-03 · F-RNT-01 E8(D-RNT-219) | 잠시 후 |
 | RNT_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴 처리 중에는 대여할 수 없습니다 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 1번) | 안 함 |
 | RNT_FEE_PENDING | 409 | 요금 반영 대기 중입니다. 잠시 후 다시 시도해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E8(R-RNT-01 2번) | 잠시 후 |
 | RNT_BIKE_NOT_AVAILABLE | 409 | 대여할 수 없는 자전거입니다. 다른 자전거를 이용해 주세요 | API-RNT-01·03 · F-RNT-01 E1·E5(R-RNT-01 3번) | 다른 자전거로 |

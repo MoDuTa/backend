@@ -1,2 +1,10 @@
+# 로컬에서만 쓰는 고정값이다. 서명과 봉인 키는 단말 메시지 샘플에 공개된 시험용 값이라 배포에 쓰지 않는다. 배포 환경의 키는 Vault에서 환경 변수로 받는다(D-RNT-172).
 moduta:
   tenant-id: "001"
+  rental:
+    permit-keys:
+      server-key-id: rnt-001-sign-202612-v1
+      signing-private-key: TM0Imyj/ltqdtsNG7BFOD1uKMZ81q6Yk2oz27U+4pvs=
+      seal-private-keys:
+        - dwdtCnMYpX08FsFyUbJmRd9ML4frwJkqsXf7pR25LCo=
+      session-encryption-key: bW9kdXRhLWxvY2FsLXJlbnRhbC1zZXNzaW9uLWtleSE=

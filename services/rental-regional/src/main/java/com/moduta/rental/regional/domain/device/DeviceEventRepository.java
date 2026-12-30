@@ -1,7 +1,9 @@
 package com.moduta.rental.regional.domain.device;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -24,6 +26,7 @@ public class DeviceEventRepository {
             String bikeNo,
             DeviceEvent event,
             Optional<TimeRange> occurred,
+            ReceivedVia via,
             EventHandling handling,
             OffsetDateTime receivedAt) {
         return jdbc.sql("""
@@ -31,7 +34,7 @@ public class DeviceEventRepository {
                     (device_key, event_seq, bike_no, event_type, rental_id, request_id, boot_no, elapsed_ms,
                      occurred_from, occurred_to, content, received_via, received_at, handling)
                 VALUES (:key, :eventSeq, :bikeNo, :eventType, :rentalId, :requestId, :bootNo, :elapsedMs,
-                        :occurredFrom, :occurredTo, CAST(:content AS jsonb), 'LTE', :receivedAt, :handling)
+                        :occurredFrom, :occurredTo, CAST(:content AS jsonb), :via, :receivedAt, :handling)
                 ON CONFLICT (device_key, event_seq) DO NOTHING
                 """)
                 .param("key", key.bytes())
@@ -45,8 +48,20 @@ public class DeviceEventRepository {
                 .param("occurredFrom", occurred.map(TimeRange::from).orElse(null))
                 .param("occurredTo", occurred.map(TimeRange::to).orElse(null))
                 .param("content", event.content())
+                .param("via", via.name())
                 .param("receivedAt", receivedAt)
                 .param("handling", handling.name())
                 .update();
+    }
+
+    /** {@code seqs} 가운데 이미 저장한 순번 */
+    public Set<Long> findSavedSeqs(DeviceKey key, Collection<Long> seqs) {
+        return jdbc.sql("""
+                SELECT event_seq FROM device_event WHERE device_key = :key AND event_seq = ANY(:seqs)
+                """)
+                .param("key", key.bytes())
+                .param("seqs", seqs.toArray(Long[]::new))
+                .query(Long.class)
+                .set();
     }
 }

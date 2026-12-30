@@ -393,7 +393,7 @@ erDiagram
 | `ride_minutes` | integer | N | 없음 | 1회 이용 시간(분) | F-RNT-01 |
 | `status` | varchar(16) | N | 'PENDING_UNLOCK' | 상태 | F-RNT-01·02·05·08·19 |
 | `slot_result` | varchar(10) | Y | 없음 | 중앙 rental 자리 잡기 결과. 응답을 기록하기 전에는 NULL | F-RNT-01 |
-| `pass_mark_result` | varchar(10) | Y | 없음 | billing 이용권 사용 표시 결과. NULL이면 다시 받을 때 표시부터 다시 요청(D-RNT-03) | F-RNT-01 |
+| `pass_mark_result` | varchar(10) | Y | 없음 | billing 이용권 사용 표시 결과. NULL이면 다시 받을 때 billing에서 결과부터 확인하고(API-BIL-22), 기록이 없으면 표시를 다시 요청(D-RNT-03) | F-RNT-01 |
 | `approved_at` | timestamptz | N | 없음 | 첫 승인 시각 | F-RNT-01 |
 | `last_permit_at` | timestamptz | Y | 없음 | 마지막 허가값 발급 시각. 관리자 확정이면 대여 시작 시각(D-RNT-32) | F-RNT-01·08 |
 | `attempt_deadline_at` | timestamptz | Y | 없음 | 시도 마감. 대여 요청 번호 발급 + 60초. 허가값을 다시 받아도 바꾸지 않음 | F-RNT-01·02·19 |
@@ -402,6 +402,7 @@ erDiagram
 | `fail_reason` | varchar(30) | Y | 없음 | 실패 사유 | F-RNT-02 |
 | `decided_at` | timestamptz | Y | 없음 | 확정 또는 실패한 시각. 실패면 자전거의 `bike_usage.state_changed_at`에도 같은 값을 넣음(D-RNT-152). 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 | F-RNT-02·08·16 |
 | `decided_by` | varchar(40) | Y | 없음 | 관리자가 처리했으면 그 계정 번호 | F-RNT-08 |
+| `decision_memo` | varchar(500) | Y | 없음 | 관리자가 처리할 때 적은 현장 확인 메모. 관리자 처리가 아니면 NULL | F-RNT-08 |
 | `is_released_by_report` | boolean | N | false | 잠금 해제 실패 신고로 자리를 비웠는지 | F-RNT-05 |
 | `slot_seq` | integer | N | 0 | 자리 차수. 자리 다시 잡기를 부르기 전과 대여 확정 전의 자리 해제마다 1씩 올리고 그 값을 함께 보냄. 확정 뒤에는 바꾸지 않음(D-RNT-211) | F-RNT-01·02·05·08·16·19·33 |
 | `release_resent_at` | timestamptz | Y | 없음 | 자리 해제를 마지막으로 다시 보낸 시각. 1분(안)에 한 번으로 제한 | F-RNT-01·33 |
@@ -1040,8 +1041,9 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 |---|---|---|---|---|---|
 | `device_key` | bytea | N | 없음 | 단말 공개키 | F-RNT-16 |
 | `boot_no` | bigint | N | 없음 | 부팅 번호 | F-RNT-16 |
-| `boot_from` | timestamptz | N | 없음 | 그 부팅이 시작된 시각의 범위(이른 쪽). 수신 시각 − 경과 시간으로 좁힘 | F-RNT-03·16 |
+| `boot_from` | timestamptz | N | 없음 | 그 부팅이 시작된 시각의 범위(이른 쪽). LTE 메시지에서 얻은 값. 수신 시각 − 경과 시간으로 좁힘 | F-RNT-03·16 |
 | `boot_to` | timestamptz | N | 없음 | 범위의 늦은 쪽 | F-RNT-03·16 |
+| `approved_boot_from` | timestamptz | Y | 없음 | 승인 때의 단말 응답에서 얻은 이른 쪽(허가 토큰 발급 시각 − 경과 시간). 승인이 없었으면 NULL | F-RNT-01·03·16 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -1055,7 +1057,15 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 메시지의 부팅 번호가 `device_cursor.last_boot_no`보다 작으면 이미 있는 행만 바꾸고 새로 넣지 않습니다. 재부팅 뒤에 온 늦은 메시지라 얼마나 늦었는지 알 수 없고, 새로 넣으면 그 부팅의 사건과 비콘 인식 시각이 늦은 만큼 뒤로 잡힙니다(D-RNT-185).
 
-승인 때의 단말 응답으로 얻는 이른 쪽(허가 토큰 발급 시각)은 확실한 값이라 뒤에 온 LTE 메시지로 되돌리면 안 됩니다. 이 값은 승인을 구현할 때 `boot_from`과 다른 컬럼에 둡니다.
+승인 때의 단말 응답으로 얻는 이른 쪽(허가 토큰 발급 시각)은 확실한 값이라 뒤에 온 LTE 메시지로 되돌리면 안 됩니다. 그래서 `boot_from`과 다른 컬럼 `approved_boot_from`에 두고, 같은 부팅의 승인이 여러 개면 가장 늦은 값을 씁니다(`GREATEST`). 늦은 쪽(승인 요청을 받은 시각 − 경과 시간)도 확실하므로 `boot_to`를 `LEAST(…)`로 좁히며, `boot_from`이 그보다 늦어지지 않게 함께 바꿉니다. 재부팅 뒤의 메시지를 이미 받았어도 언제 만든 응답인지 알므로 기준점을 만듭니다.
+
+실제로 쓰는 이른 쪽은 아래와 같습니다. 도착한 순서와 관계없이 결과가 같습니다.
+
+| 경우 | 이른 쪽 |
+|---|---|
+| `approved_boot_from`이 NULL | `boot_from` |
+| `boot_from = boot_to` | `approved_boot_from`. LTE 메시지가 아직 없거나 10초보다 늦게 온 것뿐이라 `boot_from`이 알려 주는 것이 없음 |
+| 그 밖 | 둘 가운데 늦은 값 |
 
 ### 3.18 device_event
 
