@@ -668,11 +668,11 @@ update asset_submission a set status=case when exists(select from asset_stage s 
 select exists(select from asset_resume x join asset_stage s using(stage_id)
  where s.stage_id=? and x.resume_seq=? and s.last_seq=x.resume_seq
  and x.rejected_at is null and x.accepted_at is null
- and (not ? or (x.requested_at is not null and s.timeout_count>=11))
+ and (not ? or s.timeout_count>=11)
  and exists(select from asset_resume_row r where r.resume_id=x.resume_id)
  and not exists(select from asset_resume_row r where r.resume_id=x.resume_id and r.confirmed_at is not null)
  and not exists(select from exception_case where target_kind='SUBMISSION' and target_ref=?
- and error_class in ('ITG_JOB_CONTENT_CONFLICT','ITG_ASSET_PAUSED') and resolved_at is null))
+ and occurrence_key=s.stage_id and error_class in ('ITG_JOB_CONTENT_CONFLICT','ITG_ASSET_PAUSED') and resolved_at is null))
 """)
                 .params(w.stage, w.seq, recovery, w.id)
                 .query(Boolean.class)
