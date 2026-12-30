@@ -223,6 +223,46 @@ public class BillingTestConfig {
                     .update();
         }
 
+        /** 등록해 둔 미납을 담아 결제를 확인 중인 요청. 요청 고유값은 {@code K-요청 번호}다. */
+        public void addArrearsPayment(
+                String requestId,
+                String userId,
+                String tenantId,
+                @Nullable String paymentId,
+                boolean isDelayGuided,
+                String... arrearsIds) {
+            jdbc.sql("""
+                    INSERT INTO arrears_payment
+                        (request_id, user_id, tenant_id, request_key, total_amount, status, payment_id, is_delay_guided,
+                         requested_at, next_check_at)
+                    VALUES (:requestId, :userId, :tenantId, 'K-' || :requestId,
+                            (SELECT sum(amount) FROM arrears WHERE arrears_id IN (:arrearsIds)), 'CHECKING', :paymentId,
+                            :isDelayGuided, :now, :now)
+                    """)
+                    .param("requestId", requestId)
+                    .param("userId", userId)
+                    .param("tenantId", tenantId)
+                    .param("arrearsIds", List.of(arrearsIds))
+                    .param("paymentId", paymentId)
+                    .param("isDelayGuided", isDelayGuided)
+                    .param("now", START)
+                    .update();
+            for (int index = 0; index < arrearsIds.length; index++) {
+                jdbc.sql("""
+                        INSERT INTO arrears_payment_item (request_id, arrears_id, item_seq, amount)
+                        SELECT ?, arrears_id, ?, amount FROM arrears WHERE arrears_id = ?
+                        """)
+                        .param(requestId)
+                        .param(index + 1)
+                        .param(arrearsIds[index])
+                        .update();
+                jdbc.sql("UPDATE arrears SET active_request_id = ? WHERE arrears_id = ?")
+                        .param(requestId)
+                        .param(arrearsIds[index])
+                        .update();
+            }
+        }
+
         public Map<String, Object> row(String sql) {
             return jdbc.sql(sql).query().singleRow();
         }

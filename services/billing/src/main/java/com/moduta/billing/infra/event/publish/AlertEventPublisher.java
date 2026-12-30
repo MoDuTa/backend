@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /** EV-BIL-03 알림 요청과 EV-COM-01 운영 경보 요청. */
@@ -58,9 +59,10 @@ class AlertEventPublisher implements AlertPort {
                 .businessId(alert.businessId())
                 .params(alert.params())
                 .build();
-        outbox.add(OutboxEvent.of(OPS_ALERT, "ops-alert-requested", alert.causeId(), payload)
-                .withTenant(new TenantId(alert.tenantId()))
-                .withOccurredAt(occurredAt.toInstant()));
+        OutboxEvent<OpsAlertPayload> event = OutboxEvent.of(OPS_ALERT, "ops-alert-requested", alert.causeId(), payload)
+                .withOccurredAt(occurredAt.toInstant());
+        @Nullable String tenantId = alert.tenantId();
+        outbox.add(tenantId == null ? event : event.withTenant(new TenantId(tenantId)));
     }
 
     private static OffsetDateTime toKoreanTime(OffsetDateTime time) {
