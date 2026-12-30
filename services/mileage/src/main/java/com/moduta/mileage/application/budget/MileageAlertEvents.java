@@ -102,6 +102,26 @@ public final class MileageAlertEvents {
                 .withOccurredAt(occurredAt));
     }
 
+    /** F-MIL-11 E1 환불 복구 대조 1시간 지연 운영 경보(EV-COM-01 MIL_REFUND_RECONCILE_DELAYED, D-MIL-48). */
+    public static void publishRefundReconcileDelayed(
+            Outbox outbox, String tenantId, LocalDate targetDate, long delayedMinutes, Instant occurredAt) {
+        String dateText = targetDate.toString();
+        String causeId = "REFUND_RECONCILE_DELAYED:" + tenantId + ":" + dateText;
+        OffsetDateTime occurredKst = occurredAt.atOffset(KST);
+        OffsetDateTime validUntil = occurredAt.plus(OPS_VALID_DURATION).atOffset(KST);
+
+        Map<String, @Nullable Object> params = new LinkedHashMap<>();
+        params.put("tenantId", tenantId);
+        params.put("targetDate", dateText);
+        params.put("delayedMinutes", delayedMinutes);
+
+        OpsAlertPayload payload = new OpsAlertPayload(
+                "MIL_REFUND_RECONCILE_DELAYED", "ROOT", "URGENT", occurredKst, validUntil, causeId, causeId, params);
+        outbox.add(OutboxEvent.of(EV_COM_01, TOPIC_OPS_ALERT, causeId, payload)
+                .withTenant(new TenantId(tenantId))
+                .withOccurredAt(occurredAt));
+    }
+
     /** F-MIL-12 E2 운영 종료 지자체 7일 연속 무응답 제외 운영 경보(EV-COM-01 MIL_EARN_RECONCILE_EXCLUDED). */
     public static void publishEarnReconcileExcluded(
             Outbox outbox, String tenantId, int noResponseDays, @Nullable LocalDate lastDoneDate, Instant occurredAt) {

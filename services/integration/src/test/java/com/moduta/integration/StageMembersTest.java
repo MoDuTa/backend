@@ -170,6 +170,12 @@ class StageMembersTest {
                         .reason())
                 .isEqualTo("ITG_TRADE_OPEN");
         var data = input("FINAL", "v3", roster.migrationId(), 0, false);
+        assertThatThrownBy(() -> service.execute(data)).hasMessage("ITG_PRECHECK_INCOMPLETE");
+        assertThat(db.sql("select count(*) from migration where source_version='v3'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        markChecked(roster.migrationId());
         var result = service.execute(data);
         assertThat(result.status()).isEqualTo("VERIFIED");
         assertThat(service.execute(data)).isEqualTo(result);
@@ -190,7 +196,7 @@ class StageMembersTest {
     @Test
     @DisplayName("F-ITG-08 행 오류와 사전 제외를 판 전체 오류와 구분")
     void invalidRights() {
-        var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var prior = roster();
         assertThat(service.execute(input("FINAL", "v2", prior, 0, false, "UNUSED", ""))
                         .status())
                 .isEqualTo("VERIFIED");
@@ -198,7 +204,12 @@ class StageMembersTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
-        assertThat(db.sql("select count(*) from migration_item")
+        assertThat(db.sql(
+                                "select count(*) from migration_item where status='HELD' and reason_code='ITG_SCHEMA_INVALID' and member_id is not null and item_id is null")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+        assertThat(db.sql("select count(*) from migration_item where status='WAITING'")
                         .query(Integer.class)
                         .single())
                 .isOne();
@@ -209,7 +220,7 @@ class StageMembersTest {
     @Test
     @DisplayName("F-ITG-08 만료 이용권은 전송 대상에서 제외")
     void expired() {
-        var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var prior = roster();
         assertThat(service.execute(input("FINAL", "v2", prior, 0, false, "EXPIRED", "B"))
                         .status())
                 .isEqualTo("VERIFIED");
@@ -230,7 +241,7 @@ class StageMembersTest {
     @Test
     @DisplayName("F-ITG-08 기존 결제 필수값과 환불 정보 확인")
     void payments() {
-        var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var prior = roster();
         var in = input("FINAL", "v2", prior, 0, false);
         var paid = Map.of(
                 "legacyPaymentId",
@@ -294,7 +305,7 @@ class StageMembersTest {
     @Test
     @org.junit.jupiter.api.DisplayName("F-ITG-08 검증된 후속 판만 이전 미전송 임시 자료를 정리한다")
     void retirePrevious() {
-        var prior = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var prior = roster();
         String count = "select count(*) from temporary_record join migration_file using(file_id) where migration_id=?";
         assertThat(db.sql(count).param(prior).query(Integer.class).single()).isPositive();
         service.execute(input("FINAL", "v2", prior, 1, false));
@@ -376,7 +387,9 @@ class StageMembersTest {
     }
 
     private String roster() {
-        return service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        var id = service.execute(input("ROSTER", "v1", "", 0, false)).migrationId();
+        markChecked(id);
+        return id;
     }
 
     @Test
@@ -575,6 +588,7 @@ class StageMembersTest {
     }
 
     @Test
+    @DisplayName("F-ITG-08 정정판 지갑 대조")
     void correctedWallet() {
         var v = service.execute(input("FINAL", "v2", roster(), 0, false));
         markChecked(v.migrationId());
@@ -617,6 +631,7 @@ class StageMembersTest {
                 .minusDays(days)
                 .atStartOfDay(java.time.ZoneId.of("Asia/Seoul"))
                 .toOffsetDateTime();
+        if (years == 5 && days == 1) row.remove("returnStationId");
         row.put("startedAt", end.minusHours(1).toString());
         row.put("endedAt", end.toString());
         row.put("legacyFee", fee.equals("blank") ? " " : fee);
@@ -661,6 +676,81 @@ class StageMembersTest {
         else assertThatThrownBy(() -> service.execute(next)).hasMessage("ITG_PRECHECK_INCOMPLETE");
     }
 
+    @Autowired
+    com.moduta.integration.application.RetentionNotice notices;
+
+    @Test
+    @DisplayName("F-ITG-08 검사 대상 없는 마감 명단으로 첫 확정본 접수")
+    void emptyRoster() {
+        var r = input("ROSTER", "v1", "", 0, false);
+        rows(r, 0);
+        var first = service.execute(change(r, 1, null));
+        var x = input("FINAL", "v2", first.migrationId(), 0, false);
+        for (int index : new int[] {0, 2, 3, 4}) rows(x, index);
+        assertThat(service.execute(change(x, 1, null)).status()).isEqualTo("VERIFIED");
+        org.mockito.Mockito.verifyNoInteractions(client);
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 마감 명단 검사 실패 후 정정과 보관 기간 전달")
+    void recoverRoster() {
+        var first = service.execute(input("ROSTER", "v1", "", 0, false));
+        org.mockito.Mockito.when(client.check(org.mockito.ArgumentMatchers.any()))
+                .thenThrow(com.moduta.common.core.error.RemoteCallException.error(
+                        "account", 409, "ACC_MIGRATION_SCOPE_MISMATCH"))
+                .thenAnswer(i -> {
+                    tools.jackson.databind.JsonNode b = i.getArgument(0);
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .put("status", "DONE")
+                            .put("sourceVersion", b.path("sourceVersion").asString())
+                            .putArray("duplicates");
+                    return root;
+                });
+        assertThatThrownBy(() -> register.execute(first.migrationId(), "demo"))
+                .isInstanceOf(com.moduta.common.core.error.RemoteCallException.class);
+        var corrected = service.execute(change(input("ROSTER", "v2", first.migrationId(), 0, false), 2, "fix"));
+        assertThat(corrected.status()).isEqualTo("VERIFIED");
+        org.mockito.Mockito.when(
+                        client.members(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(i -> {
+                    tools.jackson.databind.JsonNode b = i.getArgument(1);
+                    var root = json.createObjectNode();
+                    var member = b.path("members").get(0);
+                    var row = root.putObject("data")
+                            .putArray("members")
+                            .addObject()
+                            .put("result", "WAITING")
+                            .put("isFirstLoginPending", true)
+                            .put("firstAcceptedAt", "2026-12-20T00:00:00Z");
+                    for (String key : List.of("accountRequestId", "sourceSystemId", "legacyMemberId", "issueSeq"))
+                        row.set(key, member.path(key));
+                    return root;
+                });
+        register.execute(corrected.migrationId(), "demo");
+        var last = service.execute(input("FINAL", "v3", corrected.migrationId(), 0, false));
+        assertThat(last.status()).isEqualTo("VERIFIED");
+        register.execute(last.migrationId(), "demo");
+        org.mockito.Mockito.when(client.retentions(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(i -> {
+                    tools.jackson.databind.JsonNode b = i.getArgument(0);
+                    assertThat(b.path("previousId").asString()).isEqualTo(corrected.migrationId());
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .putArray("members")
+                            .addObject()
+                            .setAll((tools.jackson.databind.node.ObjectNode)
+                                    b.path("members").get(0))
+                            .put("result", "APPLIED")
+                            .put("finalId", last.migrationId())
+                            .put("previousId", corrected.migrationId())
+                            .put("sourceVersion", "v3");
+                    return root;
+                });
+        assertThat(notices.send(last.migrationId())).isTrue();
+        org.mockito.Mockito.verify(client).retentions(org.mockito.ArgumentMatchers.any());
+    }
+
     @Test
     @DisplayName("F-ITG-07 준비본 발급 차수 검증과 준비본 간 연결")
     void preliminarySequence() {
@@ -681,12 +771,13 @@ class StageMembersTest {
                 .isEqualTo("PREPARED");
     }
 
-    @Test
-    @DisplayName("F-ITG-08 미사용 이용권에 잘못된 만료 시각이 있으면 격리한다")
-    void invalidUnusedExpiry() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"startedAt", "expiresAt"})
+    @DisplayName("F-ITG-08 미사용 이용권에 잘못된 시작·만료 시각이 있으면 격리한다")
+    void invalidUnusedExpiry(String field) {
         var x = input("FINAL", "v2", roster(), 0, false);
         var pass = new TreeMap<>(x.files().get(2).rows().getFirst().values());
-        pass.put("expiresAt", "not-a-date");
+        pass.put(field, "not-a-date");
         rows(x, 2, new Entry(owner, pass));
         service.execute(x);
         assertThat(db.sql("select count(*) from exception_case where file_kind='PASS'")
@@ -754,6 +845,7 @@ class StageMembersTest {
     }
 
     @Test
+    @DisplayName("F-ITG-08 준비본으로 현재 명단 교체 금지")
     void rejectRosterBypass() {
         var prep = service.execute(input("PRELIMINARY", "v0", "", 0, false));
         var first = service.execute(input("ROSTER", "v1", prep.migrationId(), 0, false));
@@ -767,6 +859,7 @@ class StageMembersTest {
     }
 
     @Test
+    @DisplayName("F-ITG-08 지갑 원금 상한 검증")
     void walletLimit() {
         var x = input("FINAL", "v2", roster(), 0, false);
         var a = new TreeMap<>(x.files().get(4).rows().getFirst().values());
@@ -788,6 +881,7 @@ class StageMembersTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"NOT_FOUND", "REF_MISMATCH", "WITHDRAWING"})
+    @DisplayName("F-ITG-09 정정판 접수와 보류 종료 요청 처리")
     void pendingClose(String reason) {
         var prev = roster();
         var member = db.sql("select member_id from migration_member")
@@ -832,5 +926,26 @@ class StageMembersTest {
                 .isEqualTo(deferred ? "STORED" : "HELD");
         org.mockito.Mockito.verify(client, org.mockito.Mockito.times(deferred ? 2 : 1))
                 .close(org.mockito.Mockito.any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"2147483647,WAITING", "2147483648,HELD", "9223372036854775808,HELD"})
+    @DisplayName("F-ITG-08 대여 요금은 수신 서비스의 정수 범위로 제한하고 오류 행만 보류한다")
+    void feeRange(String fee, String status) {
+        var x = input("FINAL", "v2", roster(), 0, false);
+        var rental = new TreeMap<>(x.files().get(3).rows().getFirst().values());
+        rental.put("legacyFee", fee);
+        rows(x, 3, new Entry(owner, rental));
+        assertThat(service.execute(x).status()).isEqualTo("VERIFIED");
+        assertThat(db.sql(
+                                "select i.status from migration_item i join migration_file f using(file_id) join migration_member m on i.member_id=m.member_id where f.kind='RENTAL' and i.line_no=2")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(status);
+        assertThat(db.sql(
+                                "select count(*) from migration_item i join migration_file f using(file_id) where f.kind='WALLET' and i.status='WAITING'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
     }
 }

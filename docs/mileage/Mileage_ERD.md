@@ -919,6 +919,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `local_sum` | bigint | Y | 없음 | mileage의 복구액 합계(P) | F-MIL-11 |
 | `filled_count` | integer | N | 0 | 대조로 채운 건수 | F-MIL-11 |
 | `retry_at` | timestamptz | Y | 없음 | payment가 응답하지 않아 다시 물을 시각 | F-MIL-11 |
+| `delay_alerted_at` | timestamptz | Y | 없음 | 대조가 1시간 넘게 끝나지 않아 지연 운영 경보를 요청한 시각 | F-MIL-11 |
 | `alerted_at` | timestamptz | Y | 없음 | 풀리지 않는 차이로 운영 경보를 요청한 시각 | F-MIL-11 |
 | `completed_at` | timestamptz | Y | 없음 | 대조를 끝낸 시각 | F-MIL-11 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -931,7 +932,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | CHECK | `ck_rrec_status` | `filled_count >= 0 AND ((status = 'PENDING' AND completed_at IS NULL AND alerted_at IS NULL) OR (status = 'DONE' AND completed_at IS NOT NULL AND alerted_at IS NULL AND payment_count IS NOT NULL AND local_count IS NOT NULL AND payment_count = local_count AND payment_sum IS NOT NULL AND local_sum IS NOT NULL AND payment_sum = local_sum) OR (status = 'MISMATCH' AND completed_at IS NULL AND alerted_at IS NOT NULL))` | 건수와 합계가 모두 맞아야 끝남. 풀리지 않는 차이에는 경보 시각이 있음 | D-MIL-22 |
 | INDEX | `ix_rrec_open` | `(target_date) WHERE status = 'PENDING'` | 끝내지 못한 지자체·날짜를 다시 대조 | F-MIL-11 E1 |
 
-빠진 환불은 `uq_ledger_refund` 때문에 한 번만 들어가므로 두 pod가 같은 지자체·날짜를 함께 처리해도 결과가 같습니다. `UPDATE … SET status = 'MISMATCH', alerted_at = now() WHERE … AND status = 'PENDING'`이 1행일 때만 EV-COM-01을 아웃박스에 넣습니다.
+빠진 환불은 `uq_ledger_refund` 때문에 한 번만 들어가므로 두 pod가 같은 지자체·날짜를 함께 처리해도 결과가 같습니다. `UPDATE … SET status = 'MISMATCH', alerted_at = now() WHERE … AND status = 'PENDING'`이 1행일 때만 불일치 EV-COM-01을, `UPDATE … SET delay_alerted_at = now() WHERE … AND status = 'PENDING' AND delay_alerted_at IS NULL AND created_at <= :cutoff`가 1행일 때만 지연 EV-COM-01을 아웃박스에 넣습니다(D-MIL-48).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -1143,7 +1144,7 @@ mileage가 다른 서비스에 주는 번호는 이관 내역 번호와 정정 �
 
 | 테이블 | 사용 여부 | 적용 업무 또는 대체 제약 |
 |---|---|---|
-| `outbox_event` | 사용 | EV-MIL-02(적립, 배정 실패, 소진)와 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. 한 번만 넣는 기준은 적립이 `rental_earn.is_notified`, 배정 실패가 `month_plan`의 `NO_BUDGET` 행 삽입, 소진이 `tenant_month_budget.exhaust_seq`, 운영 경보가 `refund_reconcile`과 `earn_reconcile_tenant`의 상태 전환 |
+| `outbox_event` | 사용 | EV-MIL-02(적립, 배정 실패, 소진)와 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. 한 번만 넣는 기준은 적립이 `rental_earn.is_notified`, 배정 실패가 `month_plan`의 `NO_BUDGET` 행 삽입, 소진이 `tenant_month_budget.exhaust_seq`, 운영 경보가 `refund_reconcile`·`earn_reconcile_tenant`의 상태 전환과 `refund_reconcile.delay_alerted_at` 갱신 |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호와 순번·상태로 중복과 순서를 가림(아래 표) |
 | `idempotency_key` | 사용하지 않음 | 내부 호출은 업무 번호로 막음. 결제 보류는 `pk_payment_hold`(결제 번호 + 요청 차수), 이관 저장은 `pk_migration_request`와 `uq_mig_origin`, 정정은 `pk_migration_adjustment`와 `uq_madj_version`. 잔액 부족 보류처럼 다시 판정할 결과는 업무 테이블의 상태(`HELD`)로 둠(규격 3장 4번, 10장). 관리자의 기준·예산 저장은 읽은 값을 조건에 넣은 갱신으로 겹침을 막음 |
 

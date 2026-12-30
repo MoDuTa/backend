@@ -7,18 +7,21 @@ import com.moduta.rental.regional.domain.anomaly.AnomalyType;
 import com.moduta.rental.regional.domain.device.DeviceKey;
 import com.moduta.rental.regional.domain.device.NotExecutedProof;
 import com.moduta.rental.regional.domain.permit.PermitToken;
+import com.moduta.rental.regional.domain.permit.PermitToken.IssuedPermit;
 import com.moduta.rental.regional.domain.permit.PermitTokenRepository;
 import com.moduta.rental.regional.domain.rent.DecisionBasis;
 import com.moduta.rental.regional.domain.rent.FailReason;
 import com.moduta.rental.regional.domain.rent.RentRequest;
 import com.moduta.rental.regional.domain.rent.RentRequestRepository;
+import com.moduta.rental.regional.domain.templock.TempUnlockRequestRepository;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-/** 발급한 허가값이 모두 실행되지 않았다고 증명됐으면 대여 요청을 실패로 정한다(R-RNT-05). 대여 요청을 잠근 훑기에서 부른다. */
+/** 발급한 허가값이 모두 실행되지 않았다고 증명됐으면 대여 요청이나 임시잠금 해제 요청을 실패로 정한다(R-RNT-05). 대여 요청을 잠근 훑기에서 부른다. */
 @Component
 @RequiredArgsConstructor
 public class NotExecutedJudge {
@@ -30,6 +33,7 @@ public class NotExecutedJudge {
     private final PermitTokenRepository tokens;
     private final AnomalyRepository anomalies;
     private final RentOutcomes outcomes;
+    private final TempUnlockRequestRepository unlockRequests;
 
     /**
      * 해제 실행 기록이 없다는 것으로 증명한다(2번·3번).
@@ -42,6 +46,16 @@ public class NotExecutedJudge {
         requests.findForUpdate(rentRequestId)
                 .filter(request -> !pass.isDeferred(rentRequestId) && isProven(request, signer, madeAfter))
                 .ifPresent(request -> outcomes.fail(request, basis, FailReason.NOT_EXECUTED, null, pass.now()));
+    }
+
+    /** 임시잠금 해제 요청을 같은 방법으로 증명한다. 실패로 정해도 대여와 자전거가 그대로라 승인한 단말과 앞서 받은 증거를 보지 않는다(R-RNT-05). */
+    public void judgeUnlockAbsence(EvidencePass pass, String unlockRequestId, OffsetDateTime madeAfter) {
+        tokens.findAll(unlockRequestId).stream()
+                .flatMap(token -> token.findPermit().stream())
+                .map(IssuedPermit::issuedAt)
+                .max(Comparator.naturalOrder())
+                .filter(lastPermitAt -> madeAfter.isAfter(lastPermitAt.plus(PERMIT_LIFE)))
+                .ifPresent(lastPermitAt -> unlockRequests.failIfPending(unlockRequestId, pass.now()));
     }
 
     private boolean isProven(RentRequest request, DeviceKey signer, OffsetDateTime madeAfter) {
@@ -70,6 +84,8 @@ public class NotExecutedJudge {
                     .filter(RentRequest::isPending)
                     .ifPresent(request -> outcomes.fail(
                             request, DecisionBasis.NOT_EXECUTED, FailReason.NOT_EXECUTED, null, pass.now()));
+            // 임시잠금 해제 요청의 번호는 대여 요청에 없고, 대여 요청의 번호는 임시잠금 해제 요청에 없다
+            unlockRequests.failIfPending(proof.requestId(), pass.now());
         }
         return true;
     }

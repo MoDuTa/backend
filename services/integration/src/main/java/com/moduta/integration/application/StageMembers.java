@@ -211,6 +211,18 @@ and o.issue_seq is not distinct from (t.normalized_data->'owner'->>'issueSeq'))
                     .update();
             return new Receipt(id, "HELD", error);
         }
+        // 최초 확정본을 저장해 명단 원문을 정리하기 전에 Account의 직전 판 검사를 확인한다.
+        if (last
+                && in.correction == null
+                && db.sql("""
+select 1 from migration b where migration_id=? and legacy_org_id=? and phase='ROSTER' and is_current
+and status='VERIFIED' and revoked_at is null and ((phone_checked_at is not null and phone_checked_version=source_version)
+or not exists(select from migration_member m where m.migration_id=b.migration_id and m.status<>'ENDED')) for update
+""")
+                        .params(Objects.requireNonNull(in.previous), in.org)
+                        .query(Integer.class)
+                        .optional()
+                        .isEmpty()) throw new IllegalStateException("ITG_PRECHECK_INCOMPLETE");
         if (!prep) store(in, id);
         String status = prep ? "PREPARED" : "VERIFIED";
         db.sql("update migration set is_current=false where legacy_org_id=? and phase=? and is_current")
@@ -384,6 +396,7 @@ select exists(select from migration where migration_id=? and legacy_org_id=? and
                 require(v.containsKey("legacyFee") == v.containsKey("legacyFeeUnit"));
                 if (v.containsKey("legacyFee"))
                     require(field(v, "legacyFee").matches("[0-9]+")
+                            && Integer.parseInt(field(v, "legacyFee")) >= 0
                             && field(v, "legacyFeeUnit").equals("KRW"));
                 require(field(v, "legacyRentalId").length() <= 80);
                 require(Set.of("RETURNED", "ADMIN_RETURN", "THEFT_CONVERTED", "THEFT_REPORTED", "ADMIN_CLOSED")
@@ -400,6 +413,7 @@ select exists(select from migration where migration_id=? and legacy_org_id=? and
                 field(v, "productName");
                 require(Set.of("ACTIVE", "EXPIRED", "CANCELED", "REFUNDED").contains(field(v, "passStatus")));
                 require(Set.of("true", "false").contains(field(v, "used")));
+                if (v.containsKey("startedAt")) OffsetDateTime.parse(field(v, "startedAt"));
                 if (v.containsKey("expiresAt")) OffsetDateTime.parse(field(v, "expiresAt"));
                 if ("true".equals(v.get("used"))) {
                     require(OffsetDateTime.parse(field(v, "expiresAt"))
@@ -567,6 +581,10 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                     try {
                         validateItem(f.kind, values);
                     } catch (IllegalArgumentException | java.time.DateTimeException e) {
+                        db.sql(
+                                        "insert into migration_item(import_item_id,file_id,line_no,member_id,status,reason_code) values(?,?,?,?,'HELD','ITG_SCHEMA_INVALID')")
+                                .params(next(), fid, line, member.id)
+                                .update();
                         issue(id, fid, f.kind, line, "ITG_SCHEMA_INVALID");
                         continue;
                     }

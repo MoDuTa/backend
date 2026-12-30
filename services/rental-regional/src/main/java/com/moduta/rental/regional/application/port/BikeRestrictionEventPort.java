@@ -15,4 +15,12 @@ public interface BikeRestrictionEventPort {
      * @param setSeq 해제에 담는 새 지정 순번
      */
     void requestLteFaultClear(String bikeNo, long setSeq, OffsetDateTime requestedAt);
+
+    /**
+     * 미회수로 바뀌면서 건 점검을 풀어 달라고 요청한다.
+     *
+     * @param setSeq 해제에 담는 새 지정 순번
+     * @param basisId 지정할 때의 근거 번호
+     */
+    void requestUnrecoveredClear(String bikeNo, long setSeq, String basisId, OffsetDateTime requestedAt);
 }

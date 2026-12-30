@@ -645,6 +645,7 @@ CREATE TABLE refund_reconcile (
     local_sum                           bigint,
     filled_count                        integer DEFAULT 0 NOT NULL,
     retry_at                            timestamptz,
+    delay_alerted_at                    timestamptz,
     alerted_at                          timestamptz,
     completed_at                        timestamptz,
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -661,6 +662,7 @@ COMMENT ON COLUMN refund_reconcile.local_count IS 'mileage의 환불 복구 건�
 COMMENT ON COLUMN refund_reconcile.local_sum IS 'mileage의 복구액 합계(P) [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.filled_count IS '대조로 채운 건수 [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.retry_at IS 'payment가 응답하지 않아 다시 물을 시각 [F-MIL-11]';
+COMMENT ON COLUMN refund_reconcile.delay_alerted_at IS '대조가 1시간 넘게 끝나지 않아 지연 운영 경보를 요청한 시각 [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.alerted_at IS '풀리지 않는 차이로 운영 경보를 요청한 시각 [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.completed_at IS '대조를 끝낸 시각 [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.created_at IS '생성 시각';

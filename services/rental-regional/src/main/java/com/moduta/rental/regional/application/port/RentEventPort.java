@@ -2,7 +2,9 @@ package com.moduta.rental.regional.application.port;
 
 import com.moduta.rental.regional.domain.rent.FailReason;
 import com.moduta.rental.regional.domain.rent.RentRequest;
+import com.moduta.rental.regional.domain.rental.Rental;
 import com.moduta.rental.regional.domain.rental.RentalEnd;
+import com.moduta.rental.regional.domain.rental.RideEnd;
 import com.moduta.rental.regional.domain.rental.StartedRental;
 import java.time.OffsetDateTime;
 
@@ -21,6 +23,13 @@ public interface RentEventPort {
      * @param userId 대여의 이용자
      */
     void publishConfirmed(StartedRental rental, String userId);
+
+    /**
+     * EV-RNT-03 대여 종료.
+     *
+     * @param isCorrection 도난 전환을 단말의 반납 증거로 반납으로 바꿔 다시 보내는지(D-RNT-102)
+     */
+    void publishRideEnded(Rental rental, String userId, RideEnd end, boolean isCorrection, OffsetDateTime now);
 
     /** EV-RNT-08 이용권 사용 표시 해제 */
     void publishPassMarkReleased(RentRequest request, FailReason reason, OffsetDateTime now);
