@@ -80,7 +80,17 @@ class MappingTest(unittest.TestCase):
             self.assertEqual("true", run("RENTAL", **dict(rental, **{flag:"true"}))[flag])
         no_station = run("RENTAL", **dict(rental, returnStationId=""))
         self.assertNotIn("returnStationId", no_station)
-        self.assertEqual("true", no_station["returned"])
+        self.assertNotIn("returned", no_station)
+        for reason in ("RETURNED", "ADMIN_RETURN", "THEFT_CONVERTED", "THEFT_REPORTED", "ADMIN_CLOSED"):
+            self.assertNotIn("returned", run("RENTAL", **dict(rental, endReason=reason, returned=" ")))
+        for flag, field, old in (("bikeRetired","bikeNo","legacyBikeNo"),("stationRemoved","rentStationId","legacyRentStationId")):
+            row = dict(rental, **{flag:"true", field:"", old:"old-001"})
+            mapped = run("RENTAL", **row)
+            self.assertEqual("old-001", mapped[field])
+            self.assertNotIn(old, mapped)
+            row[flag] = "false"
+            with self.assertRaises(ValueError):
+                run("RENTAL", **row)
         self.assertEqual("0", no_station["legacyFee"])
         self.assertEqual("false", run("RENTAL", **dict(rental, returned="false"))["returned"])
         for bad in [dict(bikeRetired="TRUE"),dict(stationRemoved="Y"),dict(returned="unknown"),dict(endReason="X"), dict(fareKrw="-1"), dict(fareKrw="0.1"),
