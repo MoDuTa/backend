@@ -5,7 +5,7 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.central.application.history.dto.GetMyRideResult;
 import com.moduta.rental.central.domain.RentalErrorCode;
-import com.moduta.rental.central.domain.history.HandoverVerificationRepository;
+import com.moduta.rental.central.domain.handover.HandoverVerificationRepository;
 import com.moduta.rental.central.domain.history.RideHistory;
 import com.moduta.rental.central.domain.history.RideHistoryQueryRepository;
 import com.moduta.rental.central.domain.history.RideVisibility;

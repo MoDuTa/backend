@@ -1,6 +1,6 @@
 package com.moduta.rental.central.application.history.dto;
 
-import com.moduta.rental.central.domain.history.HandoverVerification;
+import com.moduta.rental.central.domain.handover.HandoverVerification;
 import com.moduta.rental.central.domain.history.RemainingRides;
 import org.jspecify.annotations.Nullable;
 

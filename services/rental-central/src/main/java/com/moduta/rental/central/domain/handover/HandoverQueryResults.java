@@ -1,5 +1,6 @@
-package com.moduta.rental.central.domain.history;
+package com.moduta.rental.central.domain.handover;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Objects;
 
@@ -10,6 +11,12 @@ public record HandoverQueryResults(RoleResult citizen, RoleResult tenantAdmin, R
         Objects.requireNonNull(citizen, "citizen");
         Objects.requireNonNull(tenantAdmin, "tenantAdmin");
         Objects.requireNonNull(centralAdmin, "centralAdmin");
+    }
+
+    /** 저장하는 모양에는 넣지 않는다. */
+    @JsonIgnore
+    public boolean isAllSuccess() {
+        return citizen.isSuccess() && tenantAdmin.isSuccess() && centralAdmin.isSuccess();
     }
 
     /**

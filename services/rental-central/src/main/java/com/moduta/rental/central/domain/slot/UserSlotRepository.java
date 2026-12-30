@@ -4,6 +4,7 @@ import com.moduta.rental.central.domain.fee.PendingFee;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -30,6 +31,25 @@ public class UserSlotRepository {
                 .param("userId", userId)
                 .query((rs, row) -> toSlot(rs))
                 .single();
+    }
+
+    /**
+     * 여러 회원의 탈퇴 확정과 차례를 세운다. 자리는 읽거나 바꾸지 않아 키만 잠근다(ERD 3.40).
+     *
+     * <p>두 묶음에 같은 회원이 섞여 있어도 서로 기다리지 않게 회원 번호 순서로 잠근다.
+     */
+    public void lockKeys(Collection<String> userIds) {
+        String[] ids = userIds.toArray(String[]::new);
+        jdbc.sql("""
+                INSERT INTO user_slot (user_id)
+                SELECT user_id FROM unnest(CAST(:userIds AS varchar[])) AS u(user_id) ORDER BY user_id
+                ON CONFLICT (user_id) DO NOTHING
+                """).param("userIds", ids).update();
+        jdbc.sql("""
+                SELECT user_id FROM user_slot WHERE user_id = ANY(CAST(:userIds AS varchar[]))
+                ORDER BY user_id
+                FOR KEY SHARE
+                """).param("userIds", ids).query(String.class).list();
     }
 
     /** 자리를 차지한 대여 요청이나 대여 */

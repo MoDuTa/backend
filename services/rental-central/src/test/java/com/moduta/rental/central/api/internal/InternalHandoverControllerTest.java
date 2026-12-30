@@ -12,11 +12,14 @@ import com.moduta.common.core.service.ServiceModule;
 import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.rental.central.api.internal.mapper.InternalHandoverApiMapperImpl;
 import com.moduta.rental.central.application.history.GetHandoverVerification;
+import com.moduta.rental.central.application.history.PreserveRides;
+import com.moduta.rental.central.application.history.RecordHandoverVerification;
+import com.moduta.rental.central.application.history.SwitchHandover;
 import com.moduta.rental.central.application.history.dto.GetHandoverVerificationResult;
 import com.moduta.rental.central.config.RentalConfig;
-import com.moduta.rental.central.domain.history.HandoverQueryResults;
-import com.moduta.rental.central.domain.history.HandoverQueryResults.RoleResult;
-import com.moduta.rental.central.domain.history.HandoverVerification;
+import com.moduta.rental.central.domain.handover.HandoverQueryResults;
+import com.moduta.rental.central.domain.handover.HandoverQueryResults.RoleResult;
+import com.moduta.rental.central.domain.handover.HandoverVerification;
 import com.moduta.rental.central.domain.history.RemainingRides;
 import java.time.OffsetDateTime;
 import java.util.stream.Stream;
@@ -46,6 +49,15 @@ class InternalHandoverControllerTest {
     @MockitoBean
     GetHandoverVerification getHandoverVerification;
 
+    @MockitoBean
+    PreserveRides preserveRides;
+
+    @MockitoBean
+    RecordHandoverVerification recordHandoverVerification;
+
+    @MockitoBean
+    SwitchHandover switchHandover;
+
     @Test
     @DisplayName("API-RNT-55 전환한 지자체의 인수 검증 결과를 명세의 예시대로 답한다")
     void answersSwitched() throws Exception {
@@ -56,6 +68,7 @@ class InternalHandoverControllerTest {
                         new HandoverVerification(
                                 42,
                                 1,
+                                OffsetDateTime.parse("2026-12-18T20:00:00Z"),
                                 true,
                                 OffsetDateTime.parse("2026-12-18T20:10:00Z"),
                                 1,
@@ -90,6 +103,7 @@ class InternalHandoverControllerTest {
                         new HandoverVerification(
                                 42,
                                 1,
+                                OffsetDateTime.parse("2026-12-18T20:00:00Z"),
                                 true,
                                 OffsetDateTime.parse("2026-12-18T20:10:00Z"),
                                 1,
