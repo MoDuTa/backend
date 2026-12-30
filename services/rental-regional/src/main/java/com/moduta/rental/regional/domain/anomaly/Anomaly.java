@@ -8,6 +8,7 @@ import org.jspecify.annotations.Nullable;
 /**
  * 관리자가 볼 이상 건.
  *
+ * @param bikeNo 모르는 대여 번호처럼 자전거를 알 수 없으면 null
  * @param stationId 관련 대여소
  * @param relatedId 관련 번호(대여 번호 등)
  * @param dedupeKey 한 번만 남겨야 하는 이상 건의 키. 사건처럼 한 번만 처리하는 것에서 남기면 null
@@ -15,7 +16,7 @@ import org.jspecify.annotations.Nullable;
  */
 public record Anomaly(
         AnomalyType type,
-        String bikeNo,
+        @Nullable String bikeNo,
         @Nullable String stationId,
         @Nullable String relatedId,
         @Nullable String dedupeKey,
@@ -48,6 +49,25 @@ public record Anomaly(
     /** {@link #perRequest}로 남긴 이상 건의 키 */
     public static String requestKey(AnomalyType type, String rentRequestId) {
         return type + ":" + rentRequestId;
+    }
+
+    /** 그 차수를 billing이 최종 거절했다. 대여·차수마다 한 건이다(D-RNT-74) */
+    public static Anomaly feeRejected(
+            String rentalId, String bikeNo, int revision, Map<String, Object> evidence, OffsetDateTime occurredAt) {
+        return new Anomaly(
+                AnomalyType.FEE_REJECTED, bikeNo, null, rentalId, rentalId + ":" + revision, evidence, occurredAt);
+    }
+
+    /** 요금 반영 지연이나 모르는 대여 번호. 종류·대여·차수마다 한 건이다(D-RNT-231·233) */
+    public static Anomaly perRevision(
+            AnomalyType type,
+            @Nullable String bikeNo,
+            String rentalId,
+            int revision,
+            Map<String, Object> evidence,
+            OffsetDateTime occurredAt) {
+        String dedupeKey = "%s:%s:%d".formatted(type, rentalId, revision);
+        return new Anomaly(type, bikeNo, null, rentalId, dedupeKey, evidence, occurredAt);
     }
 
     /** 자전거·종류마다 하루(한국 시각)에 한 건만 남는 이상 건(D-RNT-187) */

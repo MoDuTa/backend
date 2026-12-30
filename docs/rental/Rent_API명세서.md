@@ -103,7 +103,7 @@
 | F-RNT-18 연체·도난 전환 | 지역 | 스케줄 1분 | `rental.status` 조건부 갱신, 알림은 `notice_sent`의 원인 번호 유일 제약 |
 | F-RNT-19 결과 확인 중 관리자 이관 | 지역 | 스케줄 1분 | `rent_request`의 이관 시각이 비어 있을 때만 갱신, 마감 실패는 `status = 'PENDING_UNLOCK'` 조건부 갱신 |
 | F-RNT-20 단말 상태 감시 | 지역 | 스케줄(신호 끊김 1분, 지자체 통신 장애·LTE 이상 5분, 반영되지 않은 요청 1분, 비콘 이상 의심 10분, 단말 비콘 인식 이상 하루 1회) | 이용 상태 조건부 갱신, 활성 지정 유일 제약(`uq_restr_active`), 진행 중 장애 한 건(`uq_outage_open`), 비콘 점검은 대여소 + 기준일 |
-| F-RNT-22 요금 처리 결과 반영 | 지역 | EV-BIL-01 수신. E3 다시 보내기는 스케줄 1분 | `rental_fee`의 처리 결과 조건부 갱신, 다시 보내기는 `next_send_at`을 조건에 넣은 갱신, 이상 건은 `dedupe_key` |
+| F-RNT-22 요금 처리 결과 반영 | 지역 | EV-BIL-01 수신. E3은 스케줄 1분 두 개(다시 보내기, 반영 지연 확인) | `rental_fee`의 처리 결과 조건부 갱신, 다시 보내기는 `next_send_at`을 조건에 넣은 갱신, 이상 건은 `dedupe_key`, ROOT 운영 알림은 확인을 한 번에 하나씩 하게 하는 잠금과 `delay_alerted_at`(D-RNT-231) |
 | F-RNT-26 사본 갱신·대조 | 지역 | EV-BIK-01·EV-STN-01·EV-POL-01·EV-POL-03 수신. 대조는 하루 1회(운영 정책은 1시간마다(안)) | 버전·변경 순서가 클 때만 반영, 대조 실행은 `uq_recon_slot`(대상 + 기준일 + 회차) |
 | F-RNT-27 탈퇴 잠금(해제·확정) | 중앙·지역 | EV-ACC-03·EV-ACC-04 수신 | 중앙은 `withdrawal_lock` 상태 조건, 지역은 `pk_withdrawal_done` |
 | F-RNT-28 지자체 상태 변경 반영 | 지역 | EV-TNT-02 수신. 적용 확정 지연 확인은 스케줄 1분(안) | 예정은 최신 변경 번호, 현재 상태는 현재 적용 번호가 클 때만 각각 반영, 지연 확인은 `schedule_asked_at`이 비어 있을 때만 갱신, 알림은 `notified_applied_no` |
@@ -2913,12 +2913,12 @@ Content-Type: application/json
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.result | string | N | `RESENT` 다시 보냄, `NOT_ELIGIBLE` 조건에 맞지 않아 보내지 않음(아직 진행 중, 미확정 요금, 끝난 지 1분(안) 이내(신고로 비운 해제 대기 대여 요청에는 적용하지 않음), 후보 차수 없음), `THROTTLED` 1분(안) 안에 이미 보냄 |
-| 200 | data.resentEvent | string | Y | 다시 보낸 이벤트. `EV-RNT-11`, `EV-RNT-02` |
+| 200 | data.resentEvent | string | Y | 다시 보낸 이벤트. `EV-RNT-11`, `EV-RNT-02`. 보내지 않았으면 null |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | RNT_INVALID_REQUEST | 형식 오류 | 입력 검증 |
-| 404 | RNT_RENT_REQUEST_NOT_FOUND | 이 지역에 없는 번호이거나 이용자가 다름 | F-RNT-33 E7(일치하지 않음) |
+| 404 | RNT_RENT_REQUEST_NOT_FOUND | 이 지역에 없는 번호이거나 이용자가 다름(탈퇴 확정으로 회원 번호를 지운 것 포함) | F-RNT-33 E7(일치하지 않음) |
 
 ```http
 POST /internal/rental/recovery-resends HTTP/1.1
@@ -4000,7 +4000,7 @@ EV-RNT-06은 없는 번호입니다.
 | RNT_BIKE_APPLY_DELAY | 요청한 사용 제한을 bike가 1시간(안) 넘게 반영하지 않음(F-RNT-20 단말 상태 감시) | `bikeNo`, `reasonType`, `setSeq` |
 | RNT_COPY_SYNC_FAILED | 사본 대조를 처음 실패한 뒤 3시간(안) 동안 한 번도 끝내지 못함(F-RNT-26 사본 갱신·대조 E4). 이벤트 처리의 반복 실패에는 보내지 않음(D-RNT-139). `causeId`의 시작 시각은 `failedSince`라 실패가 이어지는 동안 같음 | `target`(`BIKE`, `STATION`, `POLICY`, `TENANT`), `failedSince`(끝내지 못한 첫 대조를 시작한 시각) |
 | RNT_COPY_DIFF_LARGE | 자전거나 대여소의 사본 대조에서 원본과 다른 건수가 지자체의 1%(안)를 넘고 5건(안) 이상(F-RNT-26 사본 갱신·대조 3단계). 처음 채우는 대조는 뺌. 사본을 바꾸기 전에 보냄. `causeId`의 시작 시각은 그 대조를 처음 시작한 시각이라 다시 해도 같음 | `target`(`BIKE`, `STATION`), `changedCount`(사본에 없거나 버전이 낮아 바꿀 건수), `totalCount`(원본의 전체 건수) |
-| RNT_FEE_APPLY_DELAY | 요금 반영이 30분(안) 넘게 늦거나, 10분 지난 반영 전 대여가 1,000건(안)을 넘음(F-RNT-22 요금 처리 결과 반영 E3). 대여마다가 아니라 한 건으로 묶음 | `pendingCount`, `oldestConfirmedAt` |
+| RNT_FEE_APPLY_DELAY | 요금 반영이 30분(안) 넘게 늦거나, 10분 지난 반영 전 대여가 1,000건(안)을 넘음(F-RNT-22 요금 처리 결과 반영 E3). 대여마다가 아니라 한 건으로 묶음. 마지막으로 새 지연이 생긴 뒤 1시간(안) 안에 또 생긴 것은 같은 경보로 보고 보내지 않음(D-RNT-231). `causeId`의 시작 시각은 이 묶음의 첫 지연을 센 시각 | `pendingCount`(확정 뒤 10분이 지난 반영 전 대여 수), `oldestConfirmedAt`(그 가운데 가장 먼저 확정한 시각) |
 
 ```json
 {
@@ -4034,7 +4034,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| EV-BIL-01 요금 처리 결과 · [Billing API 명세서 4.1](../billing/Billing_API명세서.md) `central.billing.charge-processed` | billing(중앙) | `rentalId`, `revision`(rental의 `feeRevision`), `result`(`APPLIED`, `REJECTED`. `rental_fee.billing_result`에 그대로 저장하고 `SUPERSEDED`는 rental이 붙임), `rejectReason`(`TENANT_MISMATCH`, `NOT_THEFT_CHARGE`, `AMOUNT_INCREASED`, `REFUND_OVER_PAID`. 이상 건 근거에 그대로 남김), `processedAt`. 봉투의 `tenantId`가 자기 지자체인 것만 처리 | `rental_fee`의 대여 번호 + 차수에 처리 결과가 비어 있을 때만 기록. 같은 결과가 다시 오면 표시를 되돌리거나 이상 건을 다시 만들지 않음(E2). 모르는 대여 번호는 이상 건 `UNKNOWN_RENTAL`(E1) | F-RNT-22 요금 처리 결과 반영. 반영 완료면 받은 차수 이하의 다시 보내기를 멈추고, 최종 거절이면 그 차수만 멈추고 이상 건 `FEE_REJECTED`. 누락: 10분 뒤부터 EV-RNT-02를 다시 보냄(E3), 막힌 이용자가 다시 시도하면 바로(F-RNT-01 E1) |
+| EV-BIL-01 요금 처리 결과 · [Billing API 명세서 4.1](../billing/Billing_API명세서.md) `central.billing.charge-processed` | billing(중앙) | `rentalId`, `revision`(rental의 `feeRevision`), `result`(`APPLIED`, `REJECTED`. `rental_fee.billing_result`에 그대로 저장하고 `SUPERSEDED`는 rental이 붙임), `rejectReason`(`TENANT_MISMATCH`, `NOT_THEFT_CHARGE`, `AMOUNT_INCREASED`, `REFUND_OVER_PAID`. 이상 건 근거에 그대로 남김), `processedAt`. 봉투의 `tenantId`가 자기 지자체인 것만 처리 | `rental_fee`의 대여 번호 + 차수에 처리 결과가 비어 있을 때만 기록. 같은 결과가 다시 오면 표시를 되돌리거나 이상 건을 다시 만들지 않음(E2). 모르는 대여 번호이거나 그 대여에 없는 차수면 이상 건 `UNKNOWN_RENTAL`만 남김(E1, D-RNT-233) | F-RNT-22 요금 처리 결과 반영. 반영 완료면 받은 차수 이하의 다시 보내기를 멈추고, 최종 거절이면 그 차수만 멈추고 이상 건 `FEE_REJECTED`. 누락: 10분 뒤부터 EV-RNT-02를 다시 보냄(E3), 막힌 이용자가 다시 시도하면 바로(F-RNT-01 E1) |
 | EV-BIK-01 자전거 자산 변경 · [Bike API 명세서](../bike/Bike_API명세서.md) `{tenantId}.bike.asset-changed`, `-bulk` | 같은 지역 bike | `bikeNo`, `tenantId`, `bikeVersion`, `operationStatus`, `currentPublicKey`(비어 오면 사본의 현재 키를 지움, D-RNT-105), `previousPublicKey`, `previousKeyExpiresAt`(D-RNT-146), `reasons[].reasonType`·`basisId`·`appliedSeq`·`active` | `bikeVersion`이 사본보다 클 때만 반영(D-RNT-103). 두 토픽의 순서도 버전으로 가림 | F-RNT-26 사본 갱신·대조. 이용 정보가 없는 자전거면 미배치로 만듦. `appliedSeq` 이하의 요청한 사용 제한을 지움(미회수 전환은 근거 번호별). 대여 가능 수가 바뀌면 EV-RNT-05. 누락: 하루 1회 대조(API-BIK-16·17), 막힌 한 건은 바로 |
 | EV-STN-01 대여소 변경 · [Station API 명세서](../station/Station_API명세서.md) `{tenantId}.station.station-changed`, `-bulk` | 같은 지역 station | `stationId`, `tenantId`, `stationVersion`, `latitude`, `longitude`, `status`, `beaconIds[]` | `stationVersion`이 사본보다 클 때만 반영. 같은 버전의 좌표와 비콘 목록을 함께 바꿈 | F-RNT-26 사본 갱신·대조. 비콘이 다른 대여소에서 옮겨지면 반영한 뒤 API-STN-17로 확인(D-RNT-180). 누락: 하루 1회 대조(API-STN-15·16), 거치를 거절했거나 반납이 막힌 대여소 하나는 바로 |
 | [EV-POL-01 지자체 운영 정책 버전 전달](../policy/Policy_API명세서.md#ev-pol-01) · `central.policy.local-policy-changed` | policy(중앙) | `tenantId`, `changeNo`, `changeAction`(`REGISTER`, `RECALCULATE`, `REPLACE`), `versionId`, `effectiveAt`, `chargeUnitMinutes`·`unitFee`·`graceMinutes`(함께 null일 수 있음), `feeCap`, `theftHours`, `lossHours`. 봉투의 `tenantId`가 자기 지자체인 것만 | `changeNo`가 `policy_sync.last_change_seq` + 1일 때 반영. 같거나 작으면 버림. 건너뛰었으면 API-POL-19로 통째로 바꿈. 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 그 버전의 행을 받은 값으로 바꿈 | F-RNT-26 사본 갱신·대조. 시행 예정 버전도 미리 저장. 누락: 1시간마다(안) [API-POL-18](../policy/Policy_API명세서.md#api-pol-18)로 대조하고 [API-POL-19](../policy/Policy_API명세서.md#api-pol-19)로 복구, 현재 버전이 없어 대여를 거절했으면 바로 |

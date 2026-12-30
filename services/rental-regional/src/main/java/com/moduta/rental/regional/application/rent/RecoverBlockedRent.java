@@ -1,20 +1,8 @@
 package com.moduta.rental.regional.application.rent;
 
 import com.moduta.common.core.deployment.DeploymentNames;
-import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.port.CentralSlotPort;
-import com.moduta.rental.regional.application.port.FeeEventPort;
-import com.moduta.rental.regional.application.port.RentEventPort;
-import com.moduta.rental.regional.application.port.RentEventPort.ReleaseReason;
 import com.moduta.rental.regional.application.rent.dto.RecoverBlockedRentCommand;
-import com.moduta.rental.regional.domain.rent.RentRequest;
-import com.moduta.rental.regional.domain.rent.RentRequestRepository;
-import com.moduta.rental.regional.domain.rental.RentalFeeRepository;
-import com.moduta.rental.regional.domain.rental.RentalRepository;
-import java.time.Duration;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
-import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -28,17 +16,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class RecoverBlockedRent {
 
-    /** 끝난 직후에는 아직 오는 중일 수 있어 기다리고, 같은 대여는 이 간격으로 한 번만 보낸다. */
-    private static final Duration INTERVAL = Duration.ofMinutes(1);
-
     private final CentralSlotPort slots;
-    private final RentRequestRepository requests;
-    private final RentalRepository rentals;
-    private final RentalFeeRepository fees;
-    private final RentOutcomes outcomes;
-    private final RentEventPort rentEvents;
-    private final FeeEventPort feeEvents;
-    private final DatabaseTime databaseTime;
+    private final LostEventResender resender;
     private final DeploymentNames names;
     private final TransactionTemplate transaction;
 
@@ -48,53 +27,7 @@ public class RecoverBlockedRent {
             slots.requestRecovery(command.userId(), command.reason(), command.blocker());
             return;
         }
-        String number = command.blocker().number();
-        transaction.executeWithoutResult(status -> {
-            switch (command.reason()) {
-                case SLOT -> requests.findForUpdate(number).ifPresent(this::resendRelease);
-                case FEE_PENDING -> resendFee(number);
-            }
-        });
-    }
-
-    private void resendRelease(RentRequest request) {
-        OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
-        OffsetDateTime before = now.minus(INTERVAL);
-        String id = request.rentRequestId();
-        switch (request.status()) {
-            // 신고로 비운 자리는 끝난 시각이 없어 바로 다시 보낸다
-            case PENDING_UNLOCK -> {
-                if (request.isReleasedByReport() && requests.markReleaseResentIfDue(id, now, before) == 1) {
-                    outcomes.releaseSlot(request, ReleaseReason.REPORT_RELEASED, now);
-                }
-            }
-            case FAILED -> {
-                OffsetDateTime decidedAt = request.decidedAt();
-                if (decidedAt != null
-                        && !decidedAt.isAfter(before)
-                        && requests.markReleaseResentIfDue(id, now, before) == 1) {
-                    outcomes.releaseSlot(request, ReleaseReason.REQUEST_FAILED, now);
-                }
-            }
-            case CONFIRMED -> resendRentalEnd(request, now, before);
-        }
-    }
-
-    private void resendRentalEnd(RentRequest request, OffsetDateTime now, OffsetDateTime before) {
-        String userId = request.userId();
-        rentals.findEnd(request.rentRequestId())
-                .filter(end -> userId != null && !end.endedAt().isAfter(before))
-                .filter(end -> requests.markReleaseResentIfDue(end.rentalId(), now, before) == 1)
-                .ifPresent(end ->
-                        rentEvents.publishRentalEnded(Objects.requireNonNull(userId), end, request.slotSeq(), now));
-    }
-
-    private void resendFee(String rentalId) {
-        OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
-        OffsetDateTime before = now.minus(INTERVAL);
-        fees.findResendable(rentalId)
-                .filter(fee -> !fee.confirmedAt().isAfter(before))
-                .filter(fee -> fees.markResentIfDue(rentalId, now, before) == 1)
-                .ifPresent(feeEvents::publishConfirmed);
+        transaction.executeWithoutResult(status -> resender.resend(
+                command.userId(), command.reason(), command.blocker().number()));
     }
 }

@@ -21,4 +21,12 @@ public interface OpsAlertEventPort {
      * @param failedSince 끝내지 못하기 시작한 시각. 같은 시각의 경보는 받는 쪽이 한 번만 보낸다
      */
     void requestCopySyncFailed(CopyTarget target, OffsetDateTime failedSince, OffsetDateTime now);
+
+    /**
+     * 요금 반영이 늦거나 많이 밀렸다고 알린다. 대여마다가 아니라 한 건으로 묶는다(D-RNT-231).
+     *
+     * @param pendingCount 확정 뒤 10분이 지난 반영 전 대여 수
+     * @param oldestConfirmedAt 그 가운데 가장 먼저 확정한 시각
+     */
+    void requestFeeApplyDelay(int pendingCount, OffsetDateTime oldestConfirmedAt, OffsetDateTime now);
 }
