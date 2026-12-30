@@ -18,6 +18,7 @@ public enum RentalErrorCode implements ErrorCode {
     RNT_RENTAL_NOT_FOUND(404, "대여를 찾을 수 없습니다"),
     RNT_RIDE_NOT_FOUND(404, "이용 내역을 찾을 수 없습니다"),
     RNT_RENT_REQUEST_NOT_FOUND(404, "대여 요청을 찾을 수 없습니다. QR부터 다시 해 주세요"),
+    RNT_ANOMALY_NOT_FOUND(404, "이상 건을 찾을 수 없습니다"),
     RNT_SLOT_REQUEST_IN_PROGRESS(409, "결과 확인 중인 대여 요청이 있습니다. 안 풀렸으면 신고해 주세요"),
     RNT_SLOT_RENTAL_IN_PROGRESS(409, "이용 중인 대여가 있습니다. 먼저 반납해 주세요"),
     RNT_SLOT_OCCUPIED_OTHER_TENANT(409, "다른 지역에서 진행 중인 대여가 있습니다"),
@@ -39,6 +40,9 @@ public enum RentalErrorCode implements ErrorCode {
     RNT_REQUEST_ALREADY_DECIDED(409, "이미 결과가 정해진 대여 요청입니다"),
     RNT_SLOT_OCCUPIED_BY_OTHER(409, "이용자가 다른 대여를 하고 있거나 탈퇴해 대여 확정을 할 수 없습니다"),
     RNT_REQUEST_NOT_CONFIRMABLE(409, "열림 기록을 이상 건으로 남긴 대여 요청이라 대여로 확정할 수 없습니다. 실패로 확정해 주세요"),
+    RNT_ANOMALY_ALREADY_CLOSED(409, "이미 닫힌 건입니다"),
+    RNT_ANOMALY_NOT_CLOSABLE(409, "정해진 절차로만 닫을 수 있는 건입니다"),
+    RNT_POLICY_VERSION_INVALID(409, "요금 항목을 확인할 수 없거나 아직 시행 전인 정책 버전입니다"),
     RNT_REQUEST_CONFLICT(409, "같은 번호로 다른 내용이 왔습니다"),
     RNT_DEPENDENCY_UNAVAILABLE(503, "잠시 후 다시 시도해 주세요"),
     RNT_TEMPORARILY_UNAVAILABLE(503, "잠시 후 다시 시도해 주세요");

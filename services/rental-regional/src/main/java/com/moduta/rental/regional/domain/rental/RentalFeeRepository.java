@@ -13,6 +13,48 @@ public class RentalFeeRepository {
 
     private final JdbcClient jdbc;
 
+    /**
+     * 확정한 차수를 넣는다.
+     *
+     * @param nextSendAt billing의 처리 결과가 없으면 다시 보낼 시각
+     */
+    public void insert(FeeConfirmation fee, OffsetDateTime nextSendAt) {
+        jdbc.sql("""
+                INSERT INTO rental_fee
+                    (rental_id, revision, amount, end_reason, ended_at, return_station_id, is_no_charge,
+                     correction_cause, confirmed_at, next_send_at)
+                VALUES (:rentalId, :revision, :amount, :endReason, :endedAt, :returnStationId, :isNoCharge,
+                        :correctionCause, :confirmedAt, :nextSendAt)
+                """)
+                .param("rentalId", fee.rentalId())
+                .param("revision", fee.revision())
+                .param("amount", fee.amount())
+                .param("endReason", fee.endReason())
+                .param("endedAt", fee.endedAt())
+                .param("returnStationId", fee.returnStationId())
+                .param("isNoCharge", fee.isNoCharge())
+                .param("correctionCause", fee.correctionCause())
+                .param("confirmedAt", fee.confirmedAt())
+                .param("nextSendAt", nextSendAt)
+                .update();
+    }
+
+    public Optional<FirstFee> findFirst(String rentalId) {
+        return jdbc.sql("""
+                SELECT r.rental_id, r.policy_version, f.amount, f.confirmed_at
+                FROM rental r JOIN rental_fee f ON f.rental_id = r.rental_id AND f.revision = :revision
+                WHERE r.rental_id = :rentalId
+                """)
+                .param("rentalId", rentalId)
+                .param("revision", FirstFee.REVISION)
+                .query((rs, row) -> new FirstFee(
+                        rs.getString("rental_id"),
+                        rs.getString("policy_version"),
+                        rs.getInt("amount"),
+                        rs.getObject("confirmed_at", OffsetDateTime.class)))
+                .optional();
+    }
+
     /** 다시 보낼 요금. billing이 최종 거절한 차수를 뺀 가장 큰 차수다(D-RNT-134). */
     public Optional<FeeConfirmation> findResendable(String rentalId) {
         return jdbc.sql("""
