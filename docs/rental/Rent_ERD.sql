@@ -719,6 +719,7 @@ CREATE TABLE anomaly (
     status                              varchar(10) DEFAULT 'OPEN' NOT NULL,
     closed_by                           varchar(40),
     closed_at                           timestamptz,
+    close_memo                          varchar(500),
     occurred_at                         timestamptz NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
@@ -735,6 +736,7 @@ COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
 COMMENT ON COLUMN anomaly.closed_at IS '닫은 시각 [F-RNT-15]';
+COMMENT ON COLUMN anomaly.close_memo IS '관리자가 확인 후 닫을 때 적은 메모. 적지 않았거나 다른 방법으로 닫았으면 NULL [F-RNT-15]';
 COMMENT ON COLUMN anomaly.occurred_at IS '생긴 시각 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.created_at IS '생성 시각';
 COMMENT ON COLUMN anomaly.updated_at IS '최종 변경 시각';
@@ -1463,6 +1465,8 @@ CREATE INDEX ix_request_deadline ON rent_request (attempt_deadline_at)
 CREATE INDEX ix_request_user ON rent_request (user_id, approved_at DESC);  -- 번호 없는 대여 결과 확인과 신고 대상 찾기
 CREATE INDEX ix_request_escalated ON rent_request (escalated_at)
     WHERE status = 'PENDING_UNLOCK' AND escalated_at IS NOT NULL;  -- 관리자의 결과 확인 중 목록
+CREATE INDEX ix_request_escalated_decided ON rent_request (escalated_at, rent_request_id)
+    WHERE status <> 'PENDING_UNLOCK' AND escalated_at IS NOT NULL;  -- 관리자 예외 목록의 처리된 이관 요청
 CREATE INDEX ix_permit_issued ON permit_token (token_issued_at);  -- 정리 배치
 CREATE INDEX ix_rental_due ON rental (due_at)
     WHERE status = 'RIDING';  -- 1분 주기 연체 전환과 종료 15분 전 알림

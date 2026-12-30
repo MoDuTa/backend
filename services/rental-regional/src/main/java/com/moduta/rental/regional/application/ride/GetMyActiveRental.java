@@ -4,7 +4,7 @@ import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.ride.dto.GetMyActiveRentalResult;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
-import com.moduta.rental.regional.domain.rental.FeeTerms;
+import com.moduta.rental.regional.domain.rental.FeeItems;
 import com.moduta.rental.regional.domain.rental.Rental;
 import com.moduta.rental.regional.domain.rental.RentalRepository;
 import com.moduta.rental.regional.domain.rental.RentalStatus;
@@ -42,7 +42,7 @@ public class GetMyActiveRental {
     private GetMyActiveRentalResult toResult(Rental rental) {
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         boolean isOverdue = rental.status() == RentalStatus.OVERDUE;
-        @Nullable FeeTerms terms = rental.feeTerms();
+        @Nullable FeeItems items = rental.feeItems();
         return new GetMyActiveRentalResult(
                 rental.rentalId(),
                 names.tenantId().orElseThrow().value(),
@@ -54,8 +54,8 @@ public class GetMyActiveRental {
                 isOverdue
                         ? 0
                         : Math.max(0, Duration.between(now, rental.dueAt()).toSeconds()),
-                isOverdue && terms != null ? terms.overFee(rental.dueAt(), now) : null,
-                terms == null || rental.isTheftHold() ? null : terms.theftConvertAt(rental.dueAt()),
+                isOverdue && items != null ? items.calculate(rental.dueAt(), now) : null,
+                items == null || rental.isTheftHold() ? null : items.theftConvertAt(rental.dueAt()),
                 rental.isTheftHold(),
                 reports.findByRental(rental.rentalId()).stream().noneMatch(UserReport::isReceived));
     }

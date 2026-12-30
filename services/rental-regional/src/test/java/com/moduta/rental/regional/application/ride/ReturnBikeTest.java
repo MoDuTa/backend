@@ -14,6 +14,8 @@ import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
 import com.moduta.common.core.testing.MovableClock;
+import com.moduta.rental.regional.application.anomaly.ConfirmPendingFee;
+import com.moduta.rental.regional.application.anomaly.dto.ConfirmPendingFeeCommand;
 import com.moduta.rental.regional.application.copy.ApplyBikeChange;
 import com.moduta.rental.regional.application.copy.CopyTestConfig.CopyFixture;
 import com.moduta.rental.regional.application.device.ReceiveDeviceEvents;
@@ -54,6 +56,9 @@ class ReturnBikeTest {
 
     @Autowired
     ApplyBikeChange applyBikeChange;
+
+    @Autowired
+    ConfirmPendingFee confirmPendingFee;
 
     @Autowired
     StationPort stations;
@@ -386,6 +391,28 @@ class ReturnBikeTest {
         assertThat(rides.lockResults()).containsExactly("RETURNED");
         assertThat(rides.anomalies()).isEmpty();
         assertThat(rides.alerts()).containsExactly("RETURN_DONE");
+    }
+
+    @Test
+    @DisplayName("S3 E1, F-RNT-15 요금 확정을 미룬 대여는 MASTER가 정책 버전을 지정하면 잠근 시각까지의 첫 요금을 확정한다")
+    void confirmsPostponedFee() {
+        removeFeeItems();
+        clock.advance(Duration.ofMinutes(120));
+        rides.send(device, rides.locked(2, id));
+        rides.clearEvents();
+        clock.advance(Duration.ofMinutes(30));
+
+        confirmPendingFee.execute(ConfirmPendingFeeCommand.builder()
+                .anomalyId(fixture.texts("SELECT anomaly_id FROM anomaly").getFirst())
+                .adminId("A-1")
+                .isCentralMaster(false)
+                .policyVersion("P1")
+                .build());
+
+        assertEnded("RETURNED", START.plusMinutes(120), 1);
+        assertThat(fees()).containsExactly("1:2400:RETURNED");
+        assertThat(only("EV-RNT-02").get("amount").asInt()).isEqualTo(2_400);
+        assertThat(rides.payloads("EV-RNT-03")).isEmpty();
     }
 
     // ---- 도난 전환 뒤 반납

@@ -6,7 +6,7 @@ import com.moduta.rental.regional.domain.anomaly.AnomalyType;
 import com.moduta.rental.regional.domain.device.DeviceEventRepository;
 import com.moduta.rental.regional.domain.device.RideEvent;
 import com.moduta.rental.regional.domain.device.TimeRange;
-import com.moduta.rental.regional.domain.rental.FeeTerms;
+import com.moduta.rental.regional.domain.rental.FeeItems;
 import com.moduta.rental.regional.domain.rental.Rental;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -35,10 +35,10 @@ class LockTimes {
 
     /** 추정한 시각이 실제와 과금 단위보다 크게 다를 수 있으면 이상 건을 남긴다(D-RNT-226). */
     void leaveGap(Rental rental, RideEvent event, LockTime time, OffsetDateTime now) {
-        @Nullable FeeTerms terms = rental.feeTerms();
+        @Nullable FeeItems items = rental.feeItems();
         Duration gap = Duration.between(time.lockedAt(), event.receivedAt());
         if (!time.isEstimated()
-                || (terms != null && gap.compareTo(Duration.ofMinutes(terms.chargeUnitMinutes())) <= 0)) {
+                || (items != null && gap.compareTo(Duration.ofMinutes(items.chargeUnitMinutes())) <= 0)) {
             return;
         }
         anomalies.insertIfAbsent(Anomaly.once(

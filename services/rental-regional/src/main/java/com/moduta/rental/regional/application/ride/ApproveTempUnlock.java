@@ -20,7 +20,7 @@ import com.moduta.rental.regional.domain.device.DeviceResponse;
 import com.moduta.rental.regional.domain.permit.PermitPurpose;
 import com.moduta.rental.regional.domain.permit.PermitToken;
 import com.moduta.rental.regional.domain.permit.PermitTokenRepository;
-import com.moduta.rental.regional.domain.rental.FeeTerms;
+import com.moduta.rental.regional.domain.rental.FeeItems;
 import com.moduta.rental.regional.domain.rental.Rental;
 import com.moduta.rental.regional.domain.rental.RentalRepository;
 import com.moduta.rental.regional.domain.templock.TempUnlockRequest;
@@ -149,9 +149,9 @@ public class ApproveTempUnlock {
      * <p>도난 보류 중이면 예정 시각이 지나도 전환되지 않으므로, 다시 잠가 반납할 만큼은 준다(D-RNT-225). 고정한 요금 항목이 없으면 지금 정책의 도난 기준을 쓴다.
      */
     private long sessionValidSeconds(Rental rental, OffsetDateTime now) {
-        @Nullable FeeTerms terms = rental.feeTerms();
-        int theftHours = terms != null
-                ? terms.theftHours()
+        @Nullable FeeItems items = rental.feeItems();
+        int theftHours = items != null
+                ? items.theftHours()
                 : policies.findCurrent(now).map(PolicyVersion::theftHours).orElse(0);
         Duration remaining = Duration.between(now, rental.dueAt().plusHours(theftHours));
         if (rental.isTheftHold() && remaining.compareTo(MIN_HOLD_SESSION) < 0) {

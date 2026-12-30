@@ -26,12 +26,7 @@ public class RentalRepository {
      * @param policy 사본에 그 버전이 없거나 요금 항목이 비었으면 null. 요금 확정만 미룬다(D-RNT-141)
      */
     public void insert(StartedRental rental, @Nullable PolicyVersion policy) {
-        boolean isFixed = policy != null
-                && policy.chargeUnitMinutes() != null
-                && policy.unitFee() != null
-                && policy.graceMinutes() != null
-                && policy.theftHours() != null;
-        @Nullable PolicyVersion fixed = isFixed ? policy : null;
+        @Nullable FeeItems fixed = policy == null ? null : FeeItems.of(policy).orElse(null);
         jdbc.sql("""
                 INSERT INTO rental
                     (rental_id, user_id, bike_no, started_at, due_at, pass_id, rent_station_id, policy_version,
@@ -175,6 +170,54 @@ public class RentalRepository {
                 .optional();
     }
 
+    /**
+     * 끝난 대여를 잠그고 읽는다. 늦게 온 잠금 기록이 종료 시각을 바꾸는 것과 차례를 세운다(ERD 3.4). 끝나지 않았으면 비어 있다.
+     *
+     * <p>{@code FOR UPDATE}로 잠그면 외래 키로 이 대여를 가리키는 행을 넣는 쪽까지 기다리게 한다.
+     */
+    public Optional<EndedRental> findEndedForUpdate(String rentalId) {
+        return jdbc.sql("""
+                SELECT rental_id, user_id, pass_id, started_at, due_at, ended_at, end_reason, return_station_id,
+                       is_no_charge, is_fee_pending
+                FROM rental WHERE rental_id = :rentalId AND status = 'ENDED'
+                FOR NO KEY UPDATE
+                """)
+                .param("rentalId", rentalId)
+                .query((rs, row) -> new EndedRental(
+                        rs.getString("rental_id"),
+                        rs.getString("user_id"),
+                        rs.getString("pass_id"),
+                        rs.getObject("started_at", OffsetDateTime.class),
+                        rs.getObject("due_at", OffsetDateTime.class),
+                        rs.getObject("ended_at", OffsetDateTime.class),
+                        rs.getString("end_reason"),
+                        rs.getString("return_station_id"),
+                        rs.getBoolean("is_no_charge"),
+                        rs.getBoolean("is_fee_pending")))
+                .optional();
+    }
+
+    /** 잠근 요금 미확정 대여에 요금 항목을 고정하고 첫 차수를 확정했다고 남긴다. 늦은 반납도 그 유예시간으로 다시 정한다(D-RNT-133). */
+    public void fixPendingFee(String rentalId, FeeItems items, boolean isLateReturn) {
+        jdbc.sql("""
+                UPDATE rental
+                SET policy_version = :policyVersion, charge_unit_minutes = :chargeUnitMinutes, unit_fee = :unitFee,
+                    grace_minutes = :graceMinutes, fee_cap = :feeCap, theft_hours = :theftHours,
+                    is_late_return = :isLateReturn, fee_revision = :revision, is_fee_pending = false
+                WHERE rental_id = :rentalId
+                """)
+                .param("rentalId", rentalId)
+                .param("policyVersion", items.policyVersion())
+                .param("chargeUnitMinutes", items.chargeUnitMinutes())
+                .param("unitFee", items.unitFee())
+                .param("graceMinutes", items.graceMinutes())
+                .param("feeCap", items.feeCap())
+                .param("theftHours", items.theftHours())
+                .param("isLateReturn", isLateReturn)
+                .param("revision", FirstFee.REVISION)
+                .update();
+    }
+
     /** 이용 중이거나 연체인 대여. 탈퇴로 이용자를 지운 대여는 알릴 곳이 없어 뺀다. */
     public List<OpenRental> findOpen() {
         return jdbc.sql("""
@@ -206,7 +249,7 @@ public class RentalRepository {
                 rs.getObject("due_at", OffsetDateTime.class),
                 rs.getString("pass_id"),
                 rs.getString("rent_station_id"),
-                toFeeTerms(rs),
+                toFeeItems(rs),
                 endReason == null ? null : EndReason.valueOf(endReason),
                 rs.getObject("ended_at", OffsetDateTime.class),
                 rs.getString("return_station_id"),
@@ -217,11 +260,11 @@ public class RentalRepository {
     }
 
     /** 요금 항목은 한꺼번에 고정하므로 정책 버전이 없으면 모두 없다. */
-    private static @Nullable FeeTerms toFeeTerms(ResultSet rs) throws SQLException {
+    private static @Nullable FeeItems toFeeItems(ResultSet rs) throws SQLException {
         @Nullable String policyVersion = rs.getString("policy_version");
         return policyVersion == null
                 ? null
-                : new FeeTerms(
+                : new FeeItems(
                         policyVersion,
                         rs.getInt("charge_unit_minutes"),
                         rs.getInt("unit_fee"),

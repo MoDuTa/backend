@@ -8,7 +8,8 @@ import com.moduta.rental.regional.domain.anomaly.AnomalyType;
 import com.moduta.rental.regional.domain.rent.RentRequestRepository;
 import com.moduta.rental.regional.domain.rental.CorrectionCause;
 import com.moduta.rental.regional.domain.rental.FeeConfirmation;
-import com.moduta.rental.regional.domain.rental.FeeTerms;
+import com.moduta.rental.regional.domain.rental.FeeItems;
+import com.moduta.rental.regional.domain.rental.FirstFee;
 import com.moduta.rental.regional.domain.rental.Rental;
 import com.moduta.rental.regional.domain.rental.RentalEnd;
 import com.moduta.rental.regional.domain.rental.RentalEndRecordRepository;
@@ -51,13 +52,13 @@ public class RideEnding {
      */
     public Optional<Integer> end(Rental rental, RideEnd end, OffsetDateTime now) {
         String rentalId = rental.rentalId();
-        @Nullable FeeTerms terms = rental.feeTerms();
-        if (rentals.endIfOpen(rentalId, end, terms != null) == 0) {
+        @Nullable FeeItems items = rental.feeItems();
+        if (rentals.endIfOpen(rentalId, end, items != null) == 0) {
             throw new IllegalStateException("잠근 대여가 이미 끝났습니다: " + rentalId);
         }
         endRecords.insert(rental, end, now);
         @Nullable Integer amount = null;
-        if (terms == null) {
+        if (items == null) {
             anomalies.insertIfAbsent(Anomaly.once(
                     AnomalyType.NO_FEE_ITEMS,
                     rental.bikeNo(),
@@ -66,7 +67,7 @@ public class RideEnding {
                     Map.of("endReason", end.reason().name(), "endedAt", end.endedAt()),
                     now));
         } else {
-            amount = confirmFee(rental, terms, end, 1, null, now);
+            amount = confirmFee(rental, items, end, FirstFee.REVISION, null, now);
         }
         @Nullable String userId = rental.userId();
         if (userId != null) {
@@ -83,7 +84,7 @@ public class RideEnding {
             throw new IllegalStateException("잠근 대여의 종료 값이 바뀌었습니다: " + rental.rentalId());
         }
         if (rental.feeRevision() > 0) {
-            confirmFee(rental, Objects.requireNonNull(rental.feeTerms()), end, rental.feeRevision() + 1, cause, now);
+            confirmFee(rental, Objects.requireNonNull(rental.feeItems()), end, rental.feeRevision() + 1, cause, now);
         }
     }
 
@@ -97,12 +98,12 @@ public class RideEnding {
 
     private int confirmFee(
             Rental rental,
-            FeeTerms terms,
+            FeeItems items,
             RideEnd end,
             int revision,
             @Nullable CorrectionCause cause,
             OffsetDateTime now) {
-        int amount = rental.isNoCharge() ? 0 : terms.overFee(rental.dueAt(), end.endedAt());
+        int amount = rental.isNoCharge() ? 0 : items.calculate(rental.dueAt(), end.endedAt());
         FeeConfirmation fee = new FeeConfirmation(
                 rental.rentalId(),
                 rental.userId(),
@@ -115,7 +116,7 @@ public class RideEnding {
                 end.returnStationId(),
                 rental.isNoCharge(),
                 cause == null ? null : cause.name(),
-                terms.policyVersion(),
+                items.policyVersion(),
                 now);
         fees.insert(fee, now.plus(RESEND_AFTER));
         feeEvents.publishConfirmed(fee);
