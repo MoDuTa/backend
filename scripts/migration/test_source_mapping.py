@@ -72,10 +72,28 @@ class MappingTest(unittest.TestCase):
         rental = dict(fareKrw="0", legacyRentalId="r"*80, bikeNo="B", rentStationId="S", returnStationId="T",
                       startedAt="2026-01-01T00:00Z", endedAt="2026-01-02T00:00Z", endReason="RETURNED")
         self.assertEqual("r"*80, run("RENTAL", **rental)["legacyRentalId"])
-        with self.assertRaises(ValueError):
-            run("RENTAL", **{k:v for k,v in rental.items() if k!="fareKrw"})
-        for bad in [dict(fareKrw=""), dict(bikeRetired="true"), dict(stationRemoved="true"),
-                    dict(bikeRetired="TRUE"),dict(stationRemoved="Y"),dict(returned="unknown"),dict(endReason="X"), dict(fareKrw="-1"), dict(fareKrw="0.1"),
+        missing = run("RENTAL", **{k:v for k,v in rental.items() if k!="fareKrw"})
+        self.assertNotIn("legacyFee", missing)
+        self.assertNotIn("legacyFeeUnit", missing)
+        self.assertEqual(missing, run("RENTAL", **dict(rental, fareKrw=" ")))
+        for flag in ("bikeRetired", "stationRemoved"):
+            self.assertEqual("true", run("RENTAL", **dict(rental, **{flag:"true"}))[flag])
+        no_station = run("RENTAL", **dict(rental, returnStationId=""))
+        self.assertNotIn("returnStationId", no_station)
+        self.assertNotIn("returned", no_station)
+        for reason in ("RETURNED", "ADMIN_RETURN", "THEFT_CONVERTED", "THEFT_REPORTED", "ADMIN_CLOSED"):
+            self.assertNotIn("returned", run("RENTAL", **dict(rental, endReason=reason, returned=" ")))
+        for flag, field, old in (("bikeRetired","bikeNo","legacyBikeNo"),("stationRemoved","rentStationId","legacyRentStationId")):
+            row = dict(rental, **{flag:"true", field:"", old:"old-001"})
+            mapped = run("RENTAL", **row)
+            self.assertEqual("old-001", mapped[field])
+            self.assertNotIn(old, mapped)
+            row[flag] = "false"
+            with self.assertRaises(ValueError):
+                run("RENTAL", **row)
+        self.assertEqual("0", no_station["legacyFee"])
+        self.assertEqual("false", run("RENTAL", **dict(rental, returned="false"))["returned"])
+        for bad in [dict(bikeRetired="TRUE"),dict(stationRemoved="Y"),dict(returned="unknown"),dict(endReason="X"), dict(fareKrw="-1"), dict(fareKrw="0.1"),
                     dict(legacyRentalId="r"*81), dict(startedAt="2026-01-03T00:00Z"),
                     dict(endedAt="2026-01-02T00:00")]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -101,7 +119,7 @@ class MappingTest(unittest.TestCase):
         wallet = dict(base, balancePoint="50")
         result = standardize("WALLET", wallet, {k:k for k in wallet}, "")
         self.assertEqual((result["legacyWalletId"], result["sourceRecordId"]), ("0001", "0001"))
-        pay = dict(base, paidAt="2026-12-01T02:00Z", paidAmount="100", legacyPassId="P", productName="권",
+        pay = dict(base, legacyPaymentId="Q", paidAt="2026-12-01T02:00Z", paidAmount="100", legacyPassId="P", productName="권",
                    paymentMethod="CARD", paymentStatus="REFUNDED", refundedAt="2026-12-02T02:00Z", refundAmount="100")
         self.assertEqual(standardize("PAYMENT", pay, {k:k for k in pay}, ""), pay)
         paid = dict(pay, paymentStatus="PAID", paidAmount="1.1")
@@ -119,6 +137,22 @@ class MappingTest(unittest.TestCase):
             del row["refundAmount"],row["refundedAt"]
             with self.subTest(status=status),self.assertRaises(ValueError):
                 standardize("PAYMENT",row,{k:k for k in row},"")
-        for k in pay:
+        for k in pay.keys() - {"legacyPassId"}:
             with self.subTest(field=k), self.assertRaises(ValueError):
                 standardize("PAYMENT", dict(pay, **{k:""}), {k:k for k in pay}, "")
+
+
+class PaymentMappingTest(unittest.TestCase):
+    def test_completed_payment_without_pass(self):
+        row = dict(sourceSystemId="SYS", legacyMemberId="0001", issueSeq="1",
+                   legacyPaymentId="0"*80, paidAt="2026-12-01T00:00:00Z", paidAmount="1",
+                   productName="권"*100, paymentMethod="CARD", paymentStatus="PAID")
+        def convert(data):
+            return standardize("PAYMENT", data, {k:k for k in data}, "")
+        self.assertEqual(convert(row),row)
+        self.assertEqual(convert(dict(row,legacyPassId=" ")),row)
+        for change in (dict(paidAt="2026-04-24"),dict(paidAmount="0"),dict(legacyPaymentId=""),dict(legacyPaymentId="X"*81),
+                       dict(legacyPassId="P"*81),dict(productName="권"*101),
+                       dict(paymentStatus="REFUNDED",refundAmount="0",refundedAt=row["paidAt"])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                convert(dict(row,**change))
