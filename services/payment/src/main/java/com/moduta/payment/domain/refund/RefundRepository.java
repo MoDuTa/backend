@@ -1,6 +1,7 @@
 package com.moduta.payment.domain.refund;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.NativeQuery;
@@ -16,6 +17,10 @@ public interface RefundRepository extends Repository<Refund, String>, RefundRepo
     Optional<Refund> findByRefundReasonId(String refundReasonId);
 
     Optional<Refund> findByRefundId(String refundId);
+
+    /** 시민 본인의 결제에 붙은 환불. 접수 시각의 최신순 */
+    List<Refund> findByUserIdAndPaymentIdInOrderByAcceptedAtDescRefundIdDesc(
+            String userId, Collection<String> paymentIds);
 
     /** 확인할 시각이 된 처리 중 환불. 모든 지자체에서 번갈아 고른다(D-PAY-13). */
     @NativeQuery("""

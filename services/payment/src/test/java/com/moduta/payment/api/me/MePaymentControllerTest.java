@@ -12,22 +12,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.response.PageSlice;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.payment.api.me.mapper.MePaymentApiMapperImpl;
 import com.moduta.payment.application.payment.CancelPayment;
 import com.moduta.payment.application.payment.GetMyPayment;
+import com.moduta.payment.application.payment.ListMyPayments;
 import com.moduta.payment.application.payment.RequestPaymentApproval;
+import com.moduta.payment.application.payment.dto.ListMyPaymentsCommand;
+import com.moduta.payment.application.payment.dto.ListedPaymentResult;
 import com.moduta.payment.application.payment.dto.MyPaymentResult;
 import com.moduta.payment.application.payment.dto.RequestPaymentApprovalCommand;
 import com.moduta.payment.config.PaymentConfig;
 import com.moduta.payment.domain.PaymentErrorCode;
 import com.moduta.payment.domain.payment.MockCard;
 import java.time.OffsetDateTime;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,7 +51,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 class MePaymentControllerTest {
 
     private static final String PAYMENT_ID = "0193d4e7-1da0-7fa4-a501-f4c7b1632001";
-    private static final String PAYMENT = "/me/payment/payments/" + PAYMENT_ID;
+    private static final String PAYMENTS = "/me/payment/payments";
+    private static final String PAYMENT = PAYMENTS + "/" + PAYMENT_ID;
     private static final String APPROVALS = PAYMENT + "/approvals";
     private static final String CANCELLATIONS = PAYMENT + "/cancellations";
 
@@ -57,6 +64,9 @@ class MePaymentControllerTest {
 
     @MockitoBean
     CancelPayment cancelPayment;
+
+    @MockitoBean
+    ListMyPayments listMyPayments;
 
     @MockitoBean
     GetMyPayment getMyPayment;
@@ -157,6 +167,138 @@ class MePaymentControllerTest {
 
         rejected(post(CANCELLATIONS), 409, "PAY_APPROVAL_IN_PROGRESS")
                 .andExpect(jsonPath("$.message").value("결제를 확인하고 있습니다. 잠시만 기다려 주세요."));
+    }
+
+    @Test
+    @DisplayName("API-PAY-03 모두타 결제와 기존 서비스 결제를 명세의 필드와 한국 시각으로 답한다")
+    void listsMine() throws Exception {
+        ListedPaymentResult payment = ListedPaymentResult.builder()
+                .paymentId(PAYMENT_ID)
+                .sourceType("PASS_PURCHASE")
+                .sourceId("S1")
+                .tenantId("001")
+                .amount(3000)
+                .cardAmount(2100)
+                .mileageAmount(900)
+                .status("SUCCEEDED")
+                .isMock(true)
+                .createdAt(OffsetDateTime.parse("2026-12-01T01:00:00Z"))
+                .closedAt(OffsetDateTime.parse("2026-12-01T01:01:12Z"))
+                .items(List.of(ListedPaymentResult.Item.builder()
+                        .paymentItemId("I1")
+                        .itemType("PASS")
+                        .sourceItemId("S1")
+                        .amount(3000)
+                        .build()))
+                .refunds(List.of(ListedPaymentResult.Refund.builder()
+                        .refundId("F1")
+                        .paymentItemId("I1")
+                        .amount(1000)
+                        .cardCancelAmount(700)
+                        .mileageRestoreAmount(300)
+                        .status("COMPLETED")
+                        .isMock(true)
+                        .acceptedAt(OffsetDateTime.parse("2026-12-05T00:00:00Z"))
+                        .completedAt(OffsetDateTime.parse("2026-12-05T00:00:03Z"))
+                        .build()))
+                .build();
+        ListedPaymentResult migrated = ListedPaymentResult.builder()
+                .paymentId("M1")
+                .sourceType("MIGRATED")
+                .productName("정기권 365일(2시간)")
+                .tenantId("001")
+                .amount(40000)
+                .legacyMethod("신용카드")
+                .methodType("CARD")
+                .status("SUCCEEDED")
+                .createdAt(OffsetDateTime.parse("2026-04-23T17:05:15Z"))
+                .closedAt(OffsetDateTime.parse("2026-04-23T17:05:15Z"))
+                .closedAtPrecision("SECOND")
+                .items(List.of())
+                .refunds(List.of(ListedPaymentResult.Refund.builder()
+                        .amount(10000)
+                        .status("COMPLETED")
+                        .acceptedAt(OffsetDateTime.parse("2026-05-01T15:00:00Z"))
+                        .completedAt(OffsetDateTime.parse("2026-05-01T15:00:00Z"))
+                        .completedAtPrecision("DATE")
+                        .build()))
+                .build();
+        when(listMyPayments.execute(any())).thenReturn(new PageSlice<>(List.of(payment, migrated), "다음", 2));
+
+        mvc.perform(asCitizen(get(PAYMENTS)
+                        .param("from", "2026-04-01")
+                        .param("to", "2026-12-19")
+                        .param("cursor", "이전")
+                        .param("size", "2")))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"data":[
+                          {"paymentId":"%s","sourceType":"PASS_PURCHASE","sourceId":"S1","productName":null,
+                           "tenantId":"001","amount":3000,"cardAmount":2100,"mileageAmount":900,"legacyMethod":null,
+                           "methodType":null,"status":"SUCCEEDED","isMock":true,
+                           "createdAt":"2026-12-01T10:00:00+09:00","closedAt":"2026-12-01T10:01:12+09:00",
+                           "closedAtPrecision":null,
+                           "items":[{"paymentItemId":"I1","itemType":"PASS","sourceItemId":"S1","amount":3000}],
+                           "refunds":[{"refundId":"F1","paymentItemId":"I1","amount":1000,"cardCancelAmount":700,
+                                       "mileageRestoreAmount":300,"status":"COMPLETED","isMock":true,
+                                       "acceptedAt":"2026-12-05T09:00:00+09:00",
+                                       "completedAt":"2026-12-05T09:00:03+09:00","completedAtPrecision":null}]},
+                          {"paymentId":"M1","sourceType":"MIGRATED","sourceId":null,
+                           "productName":"정기권 365일(2시간)","tenantId":"001","amount":40000,"cardAmount":null,
+                           "mileageAmount":null,"legacyMethod":"신용카드","methodType":"CARD","status":"SUCCEEDED",
+                           "isMock":false,"createdAt":"2026-04-24T02:05:15+09:00",
+                           "closedAt":"2026-04-24T02:05:15+09:00","closedAtPrecision":"SECOND","items":[],
+                           "refunds":[{"refundId":null,"paymentItemId":null,"amount":10000,"cardCancelAmount":null,
+                                       "mileageRestoreAmount":null,"status":"COMPLETED","isMock":false,
+                                       "acceptedAt":"2026-05-02T00:00:00+09:00",
+                                       "completedAt":"2026-05-02T00:00:00+09:00","completedAtPrecision":"DATE"}]}],
+                         "page":{"nextCursor":"다음","size":2}}
+                        """.formatted(PAYMENT_ID), JsonCompareMode.STRICT));
+
+        ArgumentCaptor<ListMyPaymentsCommand> command = ArgumentCaptor.captor();
+        verify(listMyPayments).execute(command.capture());
+        assertThat(command.getValue().getUserId()).isEqualTo("U1");
+        assertThat(command.getValue().getFrom()).isEqualTo("2026-04-01");
+        assertThat(command.getValue().getTo()).isEqualTo("2026-12-19");
+        assertThat(command.getValue().getCursor()).isEqualTo("이전");
+        assertThat(command.getValue().getSize()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("API-PAY-03 조건을 넣지 않으면 기간은 비우고 20건으로 넘긴다")
+    void listsWithDefaults() throws Exception {
+        when(listMyPayments.execute(any())).thenReturn(new PageSlice<>(List.of(), null, 20));
+
+        mvc.perform(asCitizen(get(PAYMENTS)))
+                .andExpect(status().isOk())
+                .andExpect(content()
+                        .json("{\"data\":[],\"page\":{\"nextCursor\":null,\"size\":20}}", JsonCompareMode.STRICT));
+
+        ArgumentCaptor<ListMyPaymentsCommand> command = ArgumentCaptor.captor();
+        verify(listMyPayments).execute(command.capture());
+        assertThat(command.getValue().getFrom()).isNull();
+        assertThat(command.getValue().getTo()).isNull();
+        assertThat(command.getValue().getCursor()).isNull();
+        assertThat(command.getValue().getSize()).isEqualTo(20);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "101", "-1", "a"})
+    @DisplayName("API-PAY-03 한 번에 받을 건수가 1~100이 아니면 400")
+    void rejectsWrongSize(String size) throws Exception {
+        rejected(get(PAYMENTS).param("size", size), 400, "PAY_INVALID_INPUT");
+        verifyNoInteractions(listMyPayments);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = PaymentErrorCode.class,
+            names = {"PAY_PERIOD_INVALID", "PAY_CURSOR_INVALID"})
+    @DisplayName("API-PAY-03 기간이나 커서가 틀리면 400과 명세의 코드로 답한다")
+    void answersWrongList(PaymentErrorCode code) throws Exception {
+        when(listMyPayments.execute(any())).thenThrow(new BusinessException(code));
+
+        rejected(get(PAYMENTS), 400, code.name());
     }
 
     @Test

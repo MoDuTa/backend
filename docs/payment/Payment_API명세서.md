@@ -1184,12 +1184,12 @@ Content-Type: application/json
 
 - POST `/internal/payment/migrated-payments/result-queries` · F-PAY-10 기존 서비스 결제 저장(저장 결과 조회) · D-PAY-27·28
 - 부르는 서비스 · 지역 integration. 보관 기한이 지난 뒤 다시 보내기 전에 먼저 확인할 때(Integration D-ITG-58)와, 운영 종료 뒤 다시 보내지 않고 확인만 할 때 씁니다. 중앙 tenant가 철거 전 확인(Tenant F-TNT-12 정리 확인)에서 부르는 것은 확인이 필요합니다(기능명세서 5.2). 아무것도 저장하지 않고 회원 자료를 받지 않습니다. 번호 목록이 길어 POST로 받습니다.
-- `NONE`은 조회한 때에 이 지자체의 그 번호로 저장된 것이 없다는 뜻입니다. API-PAY-15가 `LINKED`나 `REJECTED`로 답한 번호, 다른 지자체의 번호, 보관 기간이 끝나 지운 건도 `NONE`입니다. `LINKED`로 답을 받은 건은 응답의 `firstReflectRequestId`로 묻습니다. 먼저 보낸 요청이 조회한 뒤에 저장될 수도 있습니다. 다만 보관 기간이 지난 결제는 늦게 도착해도 거절되므로, `NONE`이면 미확정으로 남기지 않고 보관 기간이 지난 것으로 마감합니다(D-PAY-28).
+- `NONE`은 조회한 때에 이 지자체의 그 번호로 저장된 것이 없다는 뜻입니다. API-PAY-15가 `LINKED`나 `REJECTED`로 답한 번호, 다른 지자체의 번호, 보관 기간이 끝나 지운 건도 `NONE`입니다. `LINKED`로 답을 받은 건은 응답의 `firstReflectRequestId`로 묻습니다. 먼저 보낸 요청이 조회한 뒤에 저장될 수도 있습니다. 보관 기간이 지난 결제는 늦게 도착해도 거절되므로 `NONE`을 미확정으로 남기지 않고 마감할 수 있습니다. 다만 보관 기간이 끝나고 하루(안)가 지난 뒤에 조회한 `NONE`만 마감합니다. 기간이 끝나기 직전에 확인을 통과한 요청이 조금 늦게 저장될 수 있기 때문입니다(D-PAY-28).
 - 무응답일 때 · 같은 조회를 다시 부릅니다. payment에 남는 것이 없습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| header | X-Internal-Service | string | Y | 호출자 | `integration`. `tenant`는 확인 필요 |
+| header | X-Internal-Service | string | Y | 호출자 | `integration`. `tenant`는 확인 필요이고 정하기 전에는 받지 않음 |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | header | X-Tenant-ID | string | Y | 확인할 지자체 번호. integration은 자기 지역 | 숫자 3자리 |
 | body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음 |
@@ -1519,7 +1519,7 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | `isFound = false` | API-PAY-09 200 | payment에 없는 결제 번호 | F-PAY-08 E1 | mileage가 그 보류를 해제 |
 | `outcome = LINKED` | API-PAY-15 200 | 같은 원본을 다른 반영 요청 번호로 이미 저장함 | F-PAY-10 A2 | 처음 건의 결제 번호를 씀. 결과 조회는 `firstReflectRequestId`로 |
 | `outcome = REJECTED`, `rejectReason = RETENTION_EXPIRED` | API-PAY-15 200 | 처음 온 결제인데 보관 기간이 지남 | F-PAY-10 E3 | 다시 보내지 않음. 최종 거절 |
-| `outcome = NONE` | API-PAY-16 200 | 이 지자체의 그 번호로 저장된 것이 없음 | F-PAY-10 제공 범위 | 보관 기간이 지난 결제면 다시 보내지 않고 마감. 그 밖에는 전송이 허용되는 동안 같은 번호와 같은 내용으로 다시 보냄. 운영 종료 뒤에는 늦게 저장될 수 있으므로 미확정으로 인계 |
+| `outcome = NONE` | API-PAY-16 200 | 이 지자체의 그 번호로 저장된 것이 없음 | F-PAY-10 제공 범위 | 보관 기간이 지난 결제면 다시 보내지 않음. 기간이 끝나고 하루(안)가 지난 뒤에 조회한 `NONE`이면 마감. 그 밖에는 전송이 허용되는 동안 같은 번호와 같은 내용으로 다시 보냄. 운영 종료 뒤에는 늦게 저장될 수 있으므로 미확정으로 인계 |
 
 ## 7. 미정
 
@@ -1527,8 +1527,8 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 |---|---|---|---|
 | 외부 목록의 기본 20건·최대 100건(안), 대조 목록 1,000건(안), 결제 상태 조회와 기존 서비스 결제 저장 결과 조회 100건(안) | API-PAY-03·04·05·09·12·14·16 | 규성 | 부하 측정 뒤 |
 | `methodType`의 값 목록. 정해지기 전에는 형식만 확인하고 받은 값을 그대로 저장함 | API-PAY-03·15·16 | 규성, 환우(integration) | 지자체 자료의 결제 수단 목록을 받은 뒤 |
-| `sourcePassId`를 선택값으로 두는 것(안), `refundCompletedAtPrecision`을 더하는 것(안), 환불 시각이나 환불 금액이 없는 환불한 결제를 옮기지 않는 것(안) | API-PAY-15·16 | 규성, 환우(integration) | #427 구현 전 |
-| 철거 전 확인에서 tenant가 저장 결과를 조회할지 | API-PAY-16의 호출자 | 한일(tenant), 환우(integration) | #427 구현 전 |
+| `sourcePassId`를 선택값으로 두는 것(안), `refundCompletedAtPrecision`을 더하는 것(안), 환불 시각이나 환불 금액이 없는 환불한 결제를 옮기지 않는 것(안), `NONE`을 마감하기 전에 기다리는 하루(안) | API-PAY-15·16 | 규성, 환우(integration) | integration이 결제 전송을 구현하기 전 |
+| 철거 전 확인에서 tenant가 저장 결과를 조회할지. 정하기 전에는 `integration`의 호출만 받음 | API-PAY-16의 호출자 | 한일(tenant), 환우(integration) | tenant가 철거 전 확인을 구현하기 전 |
 
 ## 부록. 기능명세서 대조
 

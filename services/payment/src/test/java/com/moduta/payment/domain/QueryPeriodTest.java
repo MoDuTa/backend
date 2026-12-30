@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import com.moduta.common.core.error.BusinessException;
 import java.time.OffsetDateTime;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -49,6 +50,36 @@ class QueryPeriodTest {
         rejected(() -> QueryPeriod.ofDate(date));
         rejected(() -> QueryPeriod.ofDates(date, "2026-12-19"));
         rejected(() -> QueryPeriod.ofDates("2026-12-19", date));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        ", , 2026-09-19, 2026-12-20",
+        "2020-01-01, , 2020-01-01, 2026-12-20",
+        ", 2026-10-01, 2026-09-19, 2026-10-02",
+        "2020-01-01, 2026-12-31, 2020-01-01, 2027-01-01"
+    })
+    @DisplayName("F-PAY-03 입력 시작일이 없으면 오늘에서 3개월 전, 종료일이 없으면 오늘이고 길이를 제한하지 않는다")
+    void fillsMissingDates(@Nullable String from, @Nullable String to, String first, String until) {
+        // UTC로는 아직 전날이다
+        OffsetDateTime now = OffsetDateTime.parse("2026-12-18T15:30:00Z");
+
+        assertThat(QueryPeriod.ofOptionalDates(from, to, now)).isEqualTo(period(first, until));
+    }
+
+    @Test
+    @DisplayName("F-PAY-03 입력 3개월 전에 같은 날이 없으면 그달의 마지막 날부터다")
+    void startsAtLastDayOfMonth() {
+        OffsetDateTime now = OffsetDateTime.parse("2026-05-31T10:00:00+09:00");
+
+        assertThat(QueryPeriod.ofOptionalDates(null, null, now)).isEqualTo(period("2026-02-28", "2026-06-01"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"'', ", ", ''", "2026-13-01, ", ", 2026-1-1", "2026-12-20, ", "2026-12-19, 2026-12-18", ", 2026-09-18"})
+    @DisplayName("API-PAY-03 넣은 날짜가 비었거나 형식이 틀리거나 시작일이 종료일보다 늦으면 거절한다")
+    void rejectsWrongOptionalDates(@Nullable String from, @Nullable String to) {
+        rejected(() -> QueryPeriod.ofOptionalDates(from, to, OffsetDateTime.parse("2026-12-19T10:00:00+09:00")));
     }
 
     @ParameterizedTest
