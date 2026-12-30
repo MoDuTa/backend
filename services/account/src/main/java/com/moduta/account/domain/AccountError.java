@@ -67,6 +67,8 @@ public enum AccountError implements ErrorCode {
     ACC_STATE_VERSION_MISMATCH(409, "계정 상태가 바뀌었습니다. 다시 조회해 주세요."),
     ACC_MANUAL_CHECK_NOT_FOUND(404, "수동 확인 건을 찾을 수 없습니다."),
     ACC_MANUAL_CHECK_CLOSED(409, "이미 닫힌 수동 확인 건입니다."),
+    ACC_MANUAL_CHECK_KIND_NOT_ALLOWED(409, "이 건에는 쓸 수 없는 처리입니다."),
+    ACC_MANUAL_CHECK_IN_PROGRESS(409, "다른 재확인이 실행 중입니다. 잠시 후 다시 시도해 주세요."),
     ACC_WITHDRAWAL_NOT_FOUND(404, "탈퇴 요청을 찾을 수 없습니다."),
     ACC_WITHDRAWAL_NOT_CONFIRMED(409, "확정되지 않은 탈퇴 요청입니다."),
     ACC_ASSIGN_SEQ_MISMATCH(409, "배정이 바뀌었습니다. 다시 조회해 주세요."),
