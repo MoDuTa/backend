@@ -1,0 +1,59 @@
+package com.moduta.rental.regional.domain.rental;
+
+import java.time.OffsetDateTime;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/** 대여 요금의 확정 차수(ERD 3.5). */
+@Repository
+@RequiredArgsConstructor
+public class RentalFeeRepository {
+
+    private final JdbcClient jdbc;
+
+    /** 다시 보낼 요금. billing이 최종 거절한 차수를 뺀 가장 큰 차수다(D-RNT-134). */
+    public Optional<FeeConfirmation> findResendable(String rentalId) {
+        return jdbc.sql("""
+                SELECT r.rental_id, r.user_id, r.pass_id, f.revision, f.amount, f.end_reason, r.started_at, f.ended_at,
+                       f.return_station_id, f.is_no_charge, f.correction_cause, r.policy_version, f.confirmed_at
+                FROM rental_fee f JOIN rental r ON r.rental_id = f.rental_id
+                WHERE f.rental_id = :rentalId AND f.billing_result IS DISTINCT FROM 'REJECTED'
+                ORDER BY f.revision DESC
+                LIMIT 1
+                """)
+                .param("rentalId", rentalId)
+                .query((rs, row) -> new FeeConfirmation(
+                        rs.getString("rental_id"),
+                        rs.getString("user_id"),
+                        rs.getString("pass_id"),
+                        rs.getInt("revision"),
+                        rs.getInt("amount"),
+                        rs.getString("end_reason"),
+                        rs.getObject("started_at", OffsetDateTime.class),
+                        rs.getObject("ended_at", OffsetDateTime.class),
+                        rs.getString("return_station_id"),
+                        rs.getBoolean("is_no_charge"),
+                        rs.getString("correction_cause"),
+                        rs.getString("policy_version"),
+                        rs.getObject("confirmed_at", OffsetDateTime.class)))
+                .optional();
+    }
+
+    /**
+     * 막힌 이용자의 재시도로 요금을 다시 보낼 차례를 맡는다(D-RNT-134).
+     *
+     * @return 0이면 {@code before} 뒤에 이미 다시 보냈다
+     */
+    public int markResentIfDue(String rentalId, OffsetDateTime now, OffsetDateTime before) {
+        return jdbc.sql("""
+                UPDATE rental SET fee_resent_at = :now
+                WHERE rental_id = :rentalId AND (fee_resent_at IS NULL OR fee_resent_at <= :before)
+                """)
+                .param("rentalId", rentalId)
+                .param("now", now)
+                .param("before", before)
+                .update();
+    }
+}

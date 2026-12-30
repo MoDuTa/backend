@@ -73,6 +73,17 @@ record SignedFields(JsonNode node) {
         return value.stringValue();
     }
 
+    /** 상황에 따라 항목 자체가 없을 수 있는 값. 없으면 null이다. */
+    @Nullable
+    String optionalText(String name, Pattern format) {
+        return isAbsent(name) ? null : textOrNull(name, format);
+    }
+
+    /** 항목이 없거나 값이 null인지 */
+    boolean isAbsent(String name) {
+        return node.path(name).isMissingNode() || node.path(name).isNull();
+    }
+
     /** 길이가 맞는 Base64인지 본다. */
     void requireBase64(String name, int minBytes, int maxBytes) {
         int length = Base64.getDecoder().decode(text(name, BASE64)).length;

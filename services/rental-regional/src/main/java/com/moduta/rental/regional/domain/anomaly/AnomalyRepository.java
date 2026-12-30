@@ -34,4 +34,12 @@ public class AnomalyRepository {
                 .param("occurredAt", anomaly.occurredAt())
                 .update();
     }
+
+    /** 그 키의 이상 건을 남긴 적이 있는지. 관리자가 닫은 것도 센다. */
+    public boolean exists(String dedupeKey) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM anomaly WHERE dedupe_key = :dedupeKey)")
+                .param("dedupeKey", dedupeKey)
+                .query(Boolean.class)
+                .single();
+    }
 }
