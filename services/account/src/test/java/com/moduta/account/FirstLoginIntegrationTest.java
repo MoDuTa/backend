@@ -244,6 +244,10 @@ class FirstLoginIntegrationTest {
                 .isNull();
         assertThat(count("account WHERE login_id='move001'")).isOne();
         assertThat(count("recovery_code")).isOne();
+        assertThat(jdbc.sql("""
+            SELECT payload->>'action' FROM outbox_event
+            WHERE event_type='EV-ACC-06' AND payload->>'targetAccountId'='pending'
+            """).query(String.class).list()).containsExactly("FIRST_LOGIN_COMPLETED");
         assertThat(count("outbox_event WHERE event_type='EV-ACC-12'")).isEqualTo(2);
     }
 

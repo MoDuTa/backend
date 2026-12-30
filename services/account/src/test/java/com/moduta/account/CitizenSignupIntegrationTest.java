@@ -2471,6 +2471,16 @@ class CitizenSignupIntegrationTest {
         assertThat(first.userId()).isNotNull().isEqualTo(second.userId());
         assertThat(first.signupRequestId()).isEqualTo(second.signupRequestId());
         assertThat(results).filteredOn(r -> r.value().recoveryCode() != null).hasSize(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM recovery_code WHERE account_id=?")
+                        .param(first.userId())
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("""
+            SELECT payload->>'action' FROM outbox_event
+            WHERE event_type='EV-ACC-06' AND payload->>'targetAccountId'=?
+            """).param(first.userId()).query(String.class).list())
+                .containsExactly("SIGNUP_COMPLETED");
         assertThat(jdbc.sql("SELECT count(*) FROM citizen_profile")
                         .query(Integer.class)
                         .single())
@@ -2582,6 +2592,84 @@ class CitizenSignupIntegrationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("EV-ACC-01");
+    }
+
+    @Test
+    @DisplayName("F-ACC-01·34 실제 가입 코드 교체는 한 번만 원문을 주고, 갱신은 로그인 시각을 연장하지 않는다")
+    void reissueSignupCode(
+            @Autowired ReauthenticateCitizen reauth,
+            @Autowired ReissueRecoveryCode reissue,
+            @Autowired com.moduta.account.domain.PersonalData data) {
+        var member = signup.execute(request());
+        String id = Objects.requireNonNull(member.userId());
+        var session = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, true))
+                .session());
+        var user = jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
+                .param(id)
+                .query((r, n) ->
+                        new CurrentUser(id, UserRole.CITIZEN, null, r.getString(1), r.getLong(2), "NORMAL", null, null))
+                .single();
+        var proof = reauth.execute(user, new ReauthenticateCitizen.Command("REISSUE", password, null));
+        var command = new ReissueRecoveryCode.Command(proof.reauthProof());
+        var key = IdempotencyKey.of("replace", RequestActor.user(id), null, Map.of());
+        doThrow(new IllegalStateException("outbox unavailable"))
+                .doCallRealMethod()
+                .when(outbox)
+                .add(argThat(event -> "account-security-changed".equals(event.topic())));
+        assertThatThrownBy(() -> reissue.execute(user, key, command)).isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.sql("SELECT count(*) FROM recovery_code WHERE account_id=? AND code_hash IS NOT NULL")
+                        .param(id)
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("SELECT count(*) FROM security_ticket WHERE account_id=? AND stage='REAUTH'")
+                        .param(id)
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        var results = ConcurrentCalls.twice(() -> reissue.execute(user, key, command));
+        assertThat(results)
+                .allMatch(r -> r.error() == null && r.value().result().equals("REISSUED"));
+        assertThat(results).filteredOn(r -> r.value().recoveryCode() != null).hasSize(1);
+        String code = results.stream()
+                .map(r -> r.value().recoveryCode())
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElseThrow();
+        assertThat(code).isNotBlank().isNotEqualTo(member.recoveryCode());
+        assertThat(reissue.execute(user, key, command).recoveryCode()).isNull();
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM recovery_code WHERE account_id=? AND revoked_at IS NOT NULL
+            AND code_hash IS NULL AND code_hash_version IS NULL
+            """).param(id).query(Integer.class).single()).isOne();
+        assertThat(jdbc.sql(
+                                "SELECT code_id,code_hash,code_hash_version FROM recovery_code WHERE account_id=? AND code_hash IS NOT NULL")
+                        .param(id)
+                        .query((r, n) ->
+                                r.getString(2).equals(data.digest("recovery", r.getLong(3), id, r.getString(1), code)))
+                        .single())
+                .isTrue();
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM outbox_event WHERE (event_type='EV-ACC-06' AND payload->>'action'='RECOVERY_CODE_REISSUED')
+            OR (event_type='EV-ACC-11' AND payload->'params'->>'action'='RECOVERY_CODE_REISSUED')
+            """).query(Integer.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("""
+            SELECT payload::text FROM outbox_event UNION ALL SELECT response_body::text FROM idempotency_key
+            WHERE api_id='API-ACC-84'
+            """).query(String.class).list())
+                .allSatisfy(body -> assertThat(body).doesNotContain(code, command.reauthProof()));
+        var another = reauth.execute(user, new ReauthenticateCitizen.Command("REISSUE", password, null));
+        jdbc.sql("UPDATE login_session SET login_at=now()-interval '11 minutes' WHERE account_id=?")
+                .param(id)
+                .update();
+        tokens.execute(session.getRefreshToken());
+        assertThatThrownBy(() -> reissue.execute(
+                        user,
+                        IdempotencyKey.of("late", RequestActor.user(id), null, Map.of()),
+                        new ReissueRecoveryCode.Command(another.reauthProof())))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_RECENT_LOGIN_REQUIRED));
     }
 
     @Test

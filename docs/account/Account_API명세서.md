@@ -3884,7 +3884,7 @@ Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632322
 - POST `/me/account/recovery-codes` · 시민 본인 · F-ACC-34
 - 요청 본문은 reauthProof 항목을 사용한다.
 - 성공 시 result(REISSUED), recoveryCode(최초 응답만) 항목을 반환한다.
-- 일반 세션·최근 로그인 10분 이내. 이전 검증값을 폐기한다. 중복 응답에는 원문을 넣지 않는다.
+- 현재 일반 세션의 최초 로그인 후 10분 이내(갱신 제외)에 REISSUE 본인 증표를 소비하고 이전 검증값·버전과 남은 재발급 증표를 폐기한다. 같은 키·입력은 REISSUED만 반환하고 recoveryCode는 null이다. 새 코드는 다시 인증하고 새 키로 받는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3900,6 +3900,9 @@ Idempotency-Key: 0193d4e7-1da0-7fa4-a501-f4c7b1632322
 |---|---|---|---|
 | 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
 | 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-34 재확인 |
+| 409 | ACC_KEY_CONFLICT | 같은 키에 다른 증표 | 공통 규격 3장 |
+| 403 | ACC_RECENT_LOGIN_REQUIRED | 로그인 후 10분 초과 | 다시 로그인 |
+| 409 | ACC_ACCOUNT_NOT_ACTIVE | 계정·세션 변경 | 다시 로그인 |
 
 ```http
 POST /me/account/recovery-codes HTTP/1.1
@@ -3922,7 +3925,7 @@ Authorization: Bearer <access-token>
 - 요청 본문은 purpose, currentPassword 또는 socialProof 항목을 사용한다.
 - 1.2에 따라 Gateway가 API-ACC-20·26·86·95를 회원별로 합산한다. 한도 초과(429) 또는 카운터 장애(503) 시 Account에 전달되지 않는다.
 - 성공 시 reauthProof, expiresAt 항목을 반환한다.
-- 현재 계정과 목적·세션·자격 버전에 묶어 최대 10분 내 한 번만 사용한다.
+- 최근 로그인 10분 이내인 일반 세션에서 한 수단만 받는다. 소셜 증표는 같은 회원·목적·자격 버전·연결인지 확인하고 한 번 소비한다. 본인 증표는 현재 계정과 목적·세션·자격 버전에 묶어 발급 후 10분 미만에 한 번만 사용한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3939,6 +3942,8 @@ Authorization: Bearer <access-token>
 |---|---|---|---|
 | 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
 | 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-32·34 재확인 |
+| 403 | ACC_RECENT_LOGIN_REQUIRED | 로그인 후 10분 초과 | 다시 로그인 |
+| 409 | ACC_ACCOUNT_NOT_ACTIVE | 계정·세션 변경 | 다시 로그인 |
 
 ```http
 POST /me/account/security-reauths HTTP/1.1
@@ -3959,7 +3964,7 @@ Authorization: Bearer <access-token>
 - POST `/account/security-social-authorizations` · 공개 · F-ACC-32~34
 - 요청 본문은 provider, purpose, flowId 항목을 사용한다.
 - 성공 시 authorizationId, authorizationUrl 항목을 반환한다.
-- 로그인·탈퇴와 별개의 인가 요청이다. 허용한 복귀 주소와 임의 상태값에 묶는다.
+- 로그인·탈퇴와 별개의 인가 요청이다. 허용한 복귀 주소와 임의 상태값에 묶는다. 5분 미만에 한 번만 쓴다. 상태값은 인가 요청 번호와 별개다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -3975,7 +3980,8 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
-| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-32~34 재확인 |
+| 400 | ACC_CODE_NOT_VERIFIED | 취소·근거 불일치·만료 | F-ACC-32~34 재확인 |
+| 503 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 제공자 설정·응답 장애 | 처음부터 다시 |
 
 ```http
 POST /account/security-social-authorizations HTTP/1.1
@@ -3995,7 +4001,7 @@ Content-Type: application/json
 - POST `/account/security-social-callbacks` · 공개 · F-ACC-32~34
 - 요청 본문은 authorizationId, state, code 항목을 사용한다.
 - 성공 시 socialProof, expiresAt 항목을 반환한다.
-- 요청을 한 번 소비하고 이미 연결된 제공자·식별자만 검증한다. 목적·흐름·계정 기준 최대 10분이다. 로그인 세션이나 신규 연결을 생성하지 않는다.
+- 요청을 한 번 소비하고 이미 연결된 제공자·식별자만 검증한다. 인가 시작 때의 제공자·목적·흐름과 복귀 주소·상태값을 확인한다. 소셜 증표는 목적·흐름·계정·자격 버전·기존 연결에 묶어 발급 후 10분 미만에 한 번만 쓴다. 연결 해제·재연결 전의 인가와 증표는 거절한다. 로그인 세션이나 신규 연결을 생성하지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -4011,7 +4017,8 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | ACC_INVALID_REQUEST | 형식·목적 오류 | 입력 수정 |
-| 400 | ACC_CODE_NOT_VERIFIED | 근거 불일치·만료 | F-ACC-32~34 재확인 |
+| 400 | ACC_CODE_NOT_VERIFIED | 취소·근거 불일치·만료 | F-ACC-32~34 재확인 |
+| 503 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 제공자 설정·응답 장애 | 처음부터 다시 |
 
 ```http
 POST /account/security-social-callbacks HTTP/1.1
@@ -4024,7 +4031,7 @@ Content-Type: application/json
 {"data":{"socialProof":"social-example","expiresAt":"2026-12-19T10:05:00+09:00"}}
 ```
 
-식별값은 공통 UUID 문자열, 형식과 목적·결과는 문자열, 시각은 ISO 8601, 변경 순번은 양의 정수다. 선택·조건부 표시 외에는 필수다. 형식 오류는 400 ACC_INVALID_REQUEST, 자격·근거 오류는 400 ACC_CODE_NOT_VERIFIED, 로그인한 회원의 번호 점유는 409 ACC_PHONE_UNAVAILABLE, 한도 초과는 429 ACC_CODE_RESEND_LIMITED와 Retry-After를 준다. 공개 복구는 대상 유무를 구분하지 않는다. 외부 확인 장애는 PENDING으로 유지한다. 미도착과 장애는 실제 실패 횟수에 포함하지 않는다.
+식별값은 공통 UUID 문자열, 형식과 목적·결과는 문자열, 시각은 ISO 8601, 변경 순번은 양의 정수다. 선택·조건부 표시 외에는 필수다. 형식 오류는 400 ACC_INVALID_REQUEST, 자격·근거 오류는 400 ACC_CODE_NOT_VERIFIED, 로그인한 회원의 번호 점유는 409 ACC_PHONE_UNAVAILABLE, 한도 초과는 429 ACC_CODE_RESEND_LIMITED와 Retry-After를 준다. 공개 복구는 대상 유무를 구분하지 않는다. 문자 확인 장애는 PENDING으로 유지한다. 소셜 제공자 장애는 새 인가부터 다시 시작한다. 미도착과 장애는 실제 실패 횟수에 포함하지 않는다.
 
 ### 2.68 아이디 찾기, 번호가 떼인 계정의 번호 등록
 
@@ -5600,7 +5607,7 @@ field-ops는 `lastResumedStopRequestId`가 저장한 잠금 번호와 같을 때
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
 | auditId | string | Y | 감사 기록 번호. `audit_receipt`로 발행과 저장 결과를 하루 한 번 대조(제안) |
-| action | string | Y | 행위 코드. `LOGIN`, `LOGOUT`, `TOKEN_REUSE_DETECTED`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `SIGNUP_COMPLETED`, `FIRST_LOGIN_COMPLETED`, `SOCIAL_LINKED`, `SOCIAL_UNLINKED`, `WITHDRAWAL_ACCEPTED`, `WITHDRAWAL_CONFIRMED`, `WITHDRAWAL_RESTORED`, `WITHDRAWAL_CONFIRM_REPLAYED`, `MANUAL_CHECK_OPENED`(확정 통지 충돌 건 등록), `MANUAL_CHECK_ASSIGNED`(배정·재배정·해제), `MANUAL_CHECK_RECHECKED`(담당자의 재확인 실행), `ACCOUNT_ISSUED`, `ACCOUNT_STOPPED`, `ACCOUNT_RESUMED`, `ACCOUNT_REPLACED`, `PASSWORD_REISSUED`, `DRIVER_UPDATED`, `STAFF_LOOKUP`(관리자·배송기사 계정 조회. 검색어·이름·연락처는 기록하지 않음), `USER_LOOKUP`, `LOGIN_ID_LOOKUP`(F-ACC-36 시민 아이디 안내 성공. 아이디와 본인 확인 입력값 제외), `MIGRATION_REGISTERED`, `TENANT_END_APPLIED` |
+| action | string | Y | 행위 코드. `LOGIN`, `LOGOUT`, `TOKEN_REUSE_DETECTED`, `PASSWORD_CHANGED`, `PASSWORD_RESET`, `SIGNUP_COMPLETED`, `FIRST_LOGIN_COMPLETED`, `SOCIAL_LINKED`, `SOCIAL_UNLINKED`, `RECOVERY_CODE_REISSUED`, `WITHDRAWAL_ACCEPTED`, `WITHDRAWAL_CONFIRMED`, `WITHDRAWAL_RESTORED`, `WITHDRAWAL_CONFIRM_REPLAYED`, `MANUAL_CHECK_OPENED`(확정 통지 충돌 건 등록), `MANUAL_CHECK_ASSIGNED`(배정·재배정·해제), `MANUAL_CHECK_RECHECKED`(담당자의 재확인 실행), `ACCOUNT_ISSUED`, `ACCOUNT_STOPPED`, `ACCOUNT_RESUMED`, `ACCOUNT_REPLACED`, `PASSWORD_REISSUED`, `DRIVER_UPDATED`, `STAFF_LOOKUP`(관리자·배송기사 계정 조회. 검색어·이름·연락처는 기록하지 않음), `USER_LOOKUP`, `LOGIN_ID_LOOKUP`(F-ACC-36 시민 아이디 안내 성공. 아이디와 본인 확인 입력값 제외), `MIGRATION_REGISTERED`, `TENANT_END_APPLIED` |
 | actorType | string | Y | `USER`, `SERVICE`, `SYSTEM` |
 | actorId | string | Y | 수행한 계정 번호나 서비스 식별자(`central.tenant`, `001.integration`) |
 | actorRole | string | N | 수행자의 역할 코드 |
@@ -5979,7 +5986,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_ACCOUNT_STOPPED | 403 | 사용이 중지된 계정입니다. 상위 관리자에게 문의해 주세요. | API-ACC-09·10 · F-ACC-03 E3 | 불가 |
 | ACC_CALLER_NOT_ALLOWED | 403 | 이 API를 부를 수 없는 서비스입니다. | API-ACC-59·60·64·94 · F-ACC-28 E1, 공통 예외 | 불가 |
 | ACC_LOGOUT_ONLY | 403 | 지금은 로그아웃만 할 수 있습니다. | API-ACC-11·20 · F-ACC-04 E1, F-ACC-07 E3 | 불가 |
-| ACC_RECENT_LOGIN_REQUIRED | 403 | 보안을 위해 다시 로그인한 뒤 진행해 주세요. | API-ACC-22·23·95 · F-ACC-27 E2 | 다시 로그인 뒤 |
+| ACC_RECENT_LOGIN_REQUIRED | 403 | 보안을 위해 다시 로그인한 뒤 진행해 주세요. | API-ACC-22·23·84·86·95 · F-ACC-27 E2, F-ACC-32·34 | 다시 로그인 뒤 |
 | ACC_REQUESTER_INVALID | 403 | 요청한 계정을 확인할 수 없습니다. | API-ACC-42·55 · F-ACC-21 E1, F-ACC-18 E1 | 불가 |
 | ACC_ROLE_NOT_ISSUABLE | 403 | 발급할 수 없는 역할입니다. | API-ACC-43 · 공통 예외 | 불가 |
 | ACC_SOCIAL_IDENTITY_MISMATCH | 403 | 로그인한 계정에 연결된 소셜 계정이 아닙니다. | API-ACC-24·25 · F-ACC-02 E7 | 불가 |
@@ -5991,7 +5998,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_TENANT_NOT_FOUND | 404 | 지자체를 찾을 수 없습니다. | API-ACC-58 · F-ACC-22 E1 | 불가 |
 | ACC_WITHDRAWAL_NOT_FOUND | 404 | 탈퇴 요청을 찾을 수 없습니다. | API-ACC-73 · F-ACC-31 E5 | 불가 |
 | ACC_MANUAL_CHECK_NOT_FOUND | 404 | 수동 확인 건을 찾을 수 없습니다. | API-ACC-54·72·74·75 · F-ACC-31 E1, F-ACC-25 E3, F-ACC-26 E3 | 불가 |
-| ACC_ACCOUNT_NOT_ACTIVE | 409 | 지금 계정 상태에서는 할 수 없습니다. | API-ACC-22·23·26·95 · F-ACC-27 E2·E7, 사전 조건 | 불가 |
+| ACC_ACCOUNT_NOT_ACTIVE | 409 | 지금 계정 상태에서는 할 수 없습니다. | API-ACC-22·23·26·84·86·95 · F-ACC-27 E2·E7, F-ACC-32·34, 사전 조건 | 불가 |
 | ACC_ACCOUNT_TERMINATED | 409 | 운영 종료로 중지된 계정입니다. | API-ACC-30·31·37~40·49 · F-ACC-13 E3, F-ACC-16 E3, F-ACC-17 E2 | 불가 |
 | ACC_BILLING_OPERATOR_REPLACE_DENIED | 409 | 청구 운영 담당자는 교체할 수 없습니다. 새 계정을 발급해 주세요. | API-ACC-49 · F-ACC-13 E9 | 불가 |
 | ACC_CENTRAL_MASTER_EXISTS | 409 | 중앙 MASTER가 이미 있습니다. 교체·재발급을 이용해 주세요. | API-ACC-51 · F-ACC-11 E1 | 불가 |
@@ -6008,7 +6015,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_REPHONE_PROOF_INVALID | 409 | 인증이 만료됐습니다. 다시 로그인해 주세요. | API-ACC-91 · F-ACC-32 A1 | 로그인부터 |
 | ACC_SERVICE_NOT_OPENED | 409 | 아직 서비스 개시 전입니다. 개시 뒤에 이용해 주세요. | API-ACC-17 · F-ACC-30 E10 | 개시 뒤 |
 | ACC_FIRST_LOGIN_UNAVAILABLE | 409 | 첫 로그인을 진행할 수 없습니다. 로그인하거나 기존 기관에 문의해 주세요. | API-ACC-17~19 · F-ACC-30 E1 | 불가 |
-| ACC_KEY_CONFLICT | 409 | 같은 키에 다른 내용이 들어왔습니다. | API-ACC-62 · 공통 규격 3장 | 불가 |
+| ACC_KEY_CONFLICT | 409 | 같은 키에 다른 내용이 들어왔습니다. | API-ACC-62·84 · 공통 규격 3장 | 불가 |
 | ACC_MIGRATION_SCOPE_MISMATCH | 409 | 지역·기관·이관 범위 또는 종료 적용 번호가 확정본과 다르거나 같은 판의 검사 요청·회원 목록이 달라졌습니다. | API-ACC-61~63·77·78·93 · F-ACC-29 E2, F-ACC-29 P2·E7, F-ACC-23 E4 | 불가 |
 | ACC_GUIDANCE_CONFLICT | 409 | 안내 명단 건수·번호·버전을 확인해 주세요. | API-ACC-78 · F-ACC-23 E4 | 최신 명단 확인 뒤 새 버전 |
 | ACC_PASSWORD_SAME | 409 | 지금 비밀번호나 로그인 ID와 다른 비밀번호를 입력해 주세요. | API-ACC-14·20 · F-ACC-06 E3, F-ACC-07 E2 | 고친 뒤 |
@@ -6043,7 +6050,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
 | ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·20·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
-| ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·22~25 · F-ACC-02 E1, F-ACC-27 E1 | 가능 |
+| ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·22~25·87·88 · F-ACC-02 E1, F-ACC-27 E1, F-ACC-32~34 | 가능 |
 | ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
 | ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
 

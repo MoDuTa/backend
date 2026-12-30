@@ -107,6 +107,9 @@ class SocialTickets {
         jdbc.sql("DELETE FROM social_ticket WHERE account_id=? AND provider=? AND purpose<>'UNLINK'")
                 .params(account, provider)
                 .update();
+        jdbc.sql("DELETE FROM security_ticket WHERE account_id=? AND provider=?")
+                .params(account, provider)
+                .update();
         Instant now = time.now();
         // 로그인 인가 시점에는 회원을 알 수 없다. 이미 제공자 응답을 기다리는 요청도 이 시각과 대조한다.
         jdbc.sql("""

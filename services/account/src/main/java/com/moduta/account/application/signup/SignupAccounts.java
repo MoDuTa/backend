@@ -4,7 +4,6 @@ import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.port.*;
 import com.moduta.account.domain.*;
-import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
@@ -23,7 +22,7 @@ class SignupAccounts {
     private final LoginAudit audit;
     private final MigrationLinks migrations;
     private final Outbox outbox;
-    private final BusinessNumbers numbers;
+    private final RecoveryCodes recovery;
 
     record Cleanup(String userId, String signupRequestId, String flowType, String reason) {}
 
@@ -123,11 +122,7 @@ class SignupAccounts {
     }
 
     String issueRecoveryCode(String id, Instant now, String action) {
-        String code = data.randomToken(24), codeId = numbers.next();
-        long version = data.version("recovery");
-        jdbc.sql("INSERT INTO recovery_code(code_id,account_id,code_hash,code_hash_version) VALUES (?,?,?,?)")
-                .params(codeId, id, data.digest("recovery", version, id, codeId, code), version)
-                .update();
+        String code = recovery.issue(id);
         audit.changed(action, id, "CITIZEN", id, null, now);
         return code;
     }
