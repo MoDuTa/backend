@@ -3,10 +3,10 @@ package com.moduta.account.application.withdrawal;
 import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.port.LoginAudit;
+import com.moduta.account.application.signup.WithdrawalMigrationSources;
 import com.moduta.account.domain.*;
 import java.sql.Timestamp;
 import java.time.*;
-import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.*;
@@ -19,6 +19,7 @@ class WithdrawCitizen {
     private final WithdrawalSessions changes;
     private final WithdrawalEvents events;
     private final LoginAudit audit;
+    private final WithdrawalMigrationSources sources;
 
     void finish(SessionState state, String request, Instant now, boolean approved, boolean automatic) {
         String owner = state.accountId();
@@ -63,20 +64,8 @@ class WithdrawCitizen {
     }
 
     private void closeMigrations(String owner, String request, Instant now) {
-        var sources = jdbc.sql("""
-            SELECT s.tenant_id,s.source_id FROM migration_source s
-            WHERE s.account_id=:owner OR (s.account_id IS NULL AND NOT s.is_closed AND EXISTS (
-                SELECT FROM migration_receipt r JOIN migration_match m USING(tenant_id,source_id,check_id)
-                JOIN citizen_profile p ON p.account_id=:owner AND p.phone_key=m.phone_key
-                WHERE r.tenant_id=s.tenant_id AND r.source_id=s.source_id AND r.first_reason='WITHDRAWING'
-                  AND r.closed_at IS NULL AND migration_identity_result(p,m)='MATCH'))
-            ORDER BY s.tenant_id,s.source_id FOR UPDATE OF s
-            """)
-                .param("owner", owner)
-                .query((rs, n) -> Map.entry(rs.getString(1), rs.getString(2)))
-                .list();
-        for (var source : sources) {
-            String tenant = source.getKey(), ref = source.getValue();
+        for (var source : sources.lockForWithdrawal(owner)) {
+            String tenant = source.tenant(), ref = source.id();
             jdbc.sql("""
                 UPDATE migration_request SET withdrawal_id=?,status='CLOSED',closed_at=coalesce(closed_at,?),
                   hold_reason=NULL,held_at=NULL
@@ -84,14 +73,14 @@ class WithdrawCitizen {
                 """)
                     .params(request, Timestamp.from(now), tenant, ref, owner)
                     .update();
-            // F-ACC-29 탈퇴 중 보류는 원 등록이 없어도 지역 통지와 재반영 차단의 근거가 필요하다.
+            // F-ACC-29 등록 전에 보류된 요청도 최초 판정과 사유를 보존한 채 종료한다.
             jdbc.sql("""
                 INSERT INTO migration_request(request_id,tenant_id,migration_id,source_id,first_result,first_reason,
                     status,withdrawal_id,closed_at)
                 SELECT r.request_id,r.tenant_id,r.migration_id,r.source_id,r.first_result,r.first_reason,
                     'CLOSED',?,?
                 FROM migration_receipt r WHERE r.tenant_id=? AND r.source_id=? AND r.closed_at IS NULL
-                AND r.first_result='HELD' AND r.first_reason='WITHDRAWING'
+                AND r.first_result='HELD'
                 AND NOT EXISTS (SELECT FROM migration_request q WHERE q.request_id=r.request_id)
                 """).params(request, Timestamp.from(now), tenant, ref).update();
             // guard_migration은 종료가 확정된 행에 한해 검사 번호와 대조값 제거를 허용한다.

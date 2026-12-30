@@ -1423,6 +1423,8 @@ Content-Type: application/json
 | 400 | ACC_CONSENT_REQUIRED | 탈퇴 동의나 소멸 동의 누락 | F-ACC-09 E1 |
 | 409 | ACC_ACCOUNT_NOT_ACTIVE | 새 접수인데 계정이 정상이 아님 | 사전 조건 |
 | 409 | ACC_WITHDRAWAL_RECEIPT_EXPIRED | 미접수는 발급부터, 기존 접수는 접수부터 24시간이 지남. 기존 요청의 상태는 반환하지 않음 | F-ACC-09 E2 |
+| 503 | ACC_SESSION_SYNC_FAILED | 탈퇴 접수 전 세션 제한 준비 실패. 같은 증표로 재시도 가능 | D-ACC-36 |
+| 503 | ACC_RESULT_UNCONFIRMED | 기존 접수 대조 실패. 신청을 반복하지 않고 같은 증표로 [API-ACC-15](#api-acc-15) 결과 조회만 다시 | F-ACC-09 E2 |
 
 ```http
 POST /me/account/withdrawals HTTP/1.1
@@ -3679,6 +3681,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 409 | ACC_ACCOUNT_NOT_ACTIVE | 계정이 정상이 아니거나 현재 일반 세션을 확인할 수 없음 | 사전 조건 |
 | 503 | ACC_TEMPORARY_UNAVAILABLE | 증표 발급 실패 | F-ACC-09 E4 · 제출 전 재시도 |
 
 ```http
@@ -6003,7 +6006,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_TENANT_NOT_FOUND | 404 | 지자체를 찾을 수 없습니다. | API-ACC-58 · F-ACC-22 E1 | 불가 |
 | ACC_WITHDRAWAL_NOT_FOUND | 404 | 탈퇴 요청을 찾을 수 없습니다. | API-ACC-73 · F-ACC-31 E5 | 불가 |
 | ACC_MANUAL_CHECK_NOT_FOUND | 404 | 수동 확인 건을 찾을 수 없습니다. | API-ACC-54·72·74·75 · F-ACC-31 E1, F-ACC-25 E3, F-ACC-26 E3 | 불가 |
-| ACC_ACCOUNT_NOT_ACTIVE | 409 | 지금 계정 상태에서는 할 수 없습니다. | API-ACC-22·23·26·84·86·95 · F-ACC-27 E2·E7, F-ACC-32·34, 사전 조건 | 불가 |
+| ACC_ACCOUNT_NOT_ACTIVE | 409 | 지금 계정 상태에서는 할 수 없습니다. | API-ACC-22·23·26·76·84·86·95 · F-ACC-27 E2·E7, F-ACC-32·34, 사전 조건 | 불가 |
 | ACC_ACCOUNT_TERMINATED | 409 | 운영 종료로 중지된 계정입니다. | API-ACC-30·31·37~40·49 · F-ACC-13 E3, F-ACC-16 E3, F-ACC-17 E2 | 불가 |
 | ACC_BILLING_OPERATOR_REPLACE_DENIED | 409 | 청구 운영 담당자는 교체할 수 없습니다. 새 계정을 발급해 주세요. | API-ACC-49 · F-ACC-13 E9 | 불가 |
 | ACC_CENTRAL_MASTER_EXISTS | 409 | 중앙 MASTER가 이미 있습니다. 교체·재발급을 이용해 주세요. | API-ACC-51 · F-ACC-11 E1 | 불가 |
@@ -6052,9 +6055,9 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_CODE_RESEND_LIMITED | 429 | 아직 다시 인증을 요청할 수 없습니다. | API-ACC-02·13·16·80·89 · F-ACC-01 E2, F-ACC-06 E1, F-ACC-30 E2, R-ACC-12, F-ACC-36 E1 | Retry-After 뒤 |
 | ACC_MIGRATION_REPLAY_PURGED | 409 | 회원 대조값이 파기되어 전체 검사 결과를 재현할 수 없습니다(연동안). | API-ACC-61 · F-ACC-29 E6 | 불가 |
 | ACC_MIGRATION_SOURCE_UNAVAILABLE | 503 | 이관 자료를 읽을 수 없습니다. | API-ACC-61·62 · F-ACC-29 E6 | 같은 요청으로 |
-| ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·41·50·53 · F-ACC-10 E2, S6 E2 | 조회만 다시 |
+| ACC_RESULT_UNCONFIRMED | 503 | 결과를 확인할 수 없습니다. 잠시 후 다시 조회해 주세요. | API-ACC-15·26·41·50·53 · F-ACC-09 E2, F-ACC-10 E2, S6 E2 | 조회만 다시 |
 | ACC_SESSION_CHECK_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-57 · F-ACC-20 E1 | gateway는 다시 묻지 않음 |
-| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·20·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
+| ACC_SESSION_SYNC_FAILED | 503 | 잠시 후 다시 시도해 주세요. | API-ACC-06·08~10·14·20·26·30·32·39·47·49·52·68·70 · F-ACC-02 E6, S2 E3, D-ACC-36 | 가능 |
 | ACC_SOCIAL_PROVIDER_UNAVAILABLE | 503 | 소셜 로그인 제공자가 응답하지 않습니다. 잠시 후 다시 시도해 주세요. | API-ACC-05·06·22~25·87·88 · F-ACC-02 E1, F-ACC-27 E1, F-ACC-32~34 | 가능 |
 | ACC_TEMPORARY_UNAVAILABLE | 503 | 잠시 후 다시 시도해 주세요. | 1.3 저장 보호 공통 장애(R-ACC-16 E1, 이관 전용 오류 우선) 및 API-ACC-12·19·21·56·76 · F-ACC-09 E4(안), F-ACC-05 E1, F-ACC-30 E7, F-ACC-08 E1, F-ACC-19 E1 | 가능 |
 | ACC_TENANT_CHECK_UNAVAILABLE | 503 | 지자체 상태를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요. | API-ACC-27·31~33·37~39 · F-ACC-11 E3, F-ACC-13 E2, F-ACC-14 E2, F-ACC-16 E2 | 가능 |
