@@ -76,15 +76,158 @@ public class RecoverMember {
         return verify(ids.getFirst(), null);
     }
 
+    // D-ITG-59: 본인 조회 때마다 누락 번호와 기존 대기 번호를 합친다.
     public void executeForUser(String user) {
-        var data = client.requests(user).path("data");
-        if (!user.equals(data.path("userId").asString(""))
-                || !permission.region().equals(data.path("tenantId").asString(""))
-                || !data.path("accountRequestIds").isArray()) throw new IllegalStateException("회원 요청 대조 불일치");
         Set<String> ids = new LinkedHashSet<>();
-        for (var id : data.path("accountRequestIds"))
-            if (id.isString() && !id.asString().isBlank()) ids.add(id.asString());
-        for (var id : ids) verify(id, user);
+        try {
+            var data = client.requests(user).path("data");
+            if (!user.equals(data.path("userId").asString(""))
+                    || !permission.region().equals(data.path("tenantId").asString(""))
+                    || !data.path("accountRequestIds").isArray()) return;
+            for (var id : data.path("accountRequestIds"))
+                if (id.isString() && !id.asString().isBlank()) ids.add(id.asString());
+        } catch (org.springframework.web.client.RestClientException
+                | com.moduta.common.core.error.RemoteCallException e) {
+            return;
+        }
+        ids.addAll(db.sql("""
+select q.request_id from transfer_request q join member_origin o using(origin_id)
+where o.user_id=? and o.is_first_login_pending and q.purpose='ACCOUNT' and q.first_sent_at is not null
+""").param(user).query(String.class).list());
+        if (ids.isEmpty()) return;
+        Map<JsonNode, List<String>> groups = new LinkedHashMap<>();
+        for (var candidate : lookup(ids, "", false)
+                .query((r, i) ->
+                        new Lookup(r.getString(1), json.readTree(r.getString(3)).path(0)))
+                .list()) {
+            var head = candidate.header;
+            if (head.size() != 6
+                    || List.of(
+                                    "legacyOrgId",
+                                    "migrationRef",
+                                    "serviceName",
+                                    "closureRef",
+                                    "closureConfirmedAt",
+                                    "sourceVersion")
+                            .stream()
+                            .anyMatch(k -> !head.path(k).isString()
+                                    || head.path(k).asString().isBlank())) continue;
+            groups.computeIfAbsent(head, k -> new ArrayList<>()).add(candidate.id);
+        }
+        groups.forEach((header, requests) -> {
+            for (int start = 0; start < requests.size(); start += 500) {
+                var batch = requests.subList(start, Math.min(start + 500, requests.size()));
+                recheck(user, header, batch);
+            }
+        });
+    }
+
+    private record Lookup(String id, JsonNode header) {}
+
+    private JdbcClient.StatementSpec lookup(Collection<String> ids, String suffix, boolean claimed) {
+        return db.sql("""
+select q.request_id,o.origin_id,r.request_data::text,o.updated_at
+from transfer_request q join member_origin o using(origin_id)
+join migration_member m on m.member_id=q.member_id and m.origin_id=o.origin_id
+join migration b on b.migration_id=m.migration_id
+join temporary_record r on r.member_id=m.member_id and r.request_id=q.request_id
+join tenant_state s on s.singleton_id=1
+where q.request_id in (:ids) and q.purpose='ACCOUNT' and q.first_sent_at is not null
+and q.status in ('STORED','HELD','UNKNOWN','PROCESSING')
+and not (s.status='PAUSED' and q.status='PROCESSING')
+and (:claimed or q.account_check_until is null or q.account_check_until<=now())
+and o.terminated_at is null and o.is_first_login_pending is not false
+and s.status in ('READY','ACTIVE','PAUSED') and jsonb_exists(s.scope_org_ids,b.legacy_org_id)
+and b.status='VERIFIED' and b.revoked_at is null
+and exists(select from migration_member a join migration v using(migration_id) where a.origin_id=o.origin_id
+ and v.legacy_org_id=b.legacy_org_id and v.is_current and v.status='VERIFIED' and v.revoked_at is null
+ and a.status not in ('ENDED','COMPLETED') and a.transfer_refused_at is null)
+and not exists(select from migration_member h where h.origin_id=o.origin_id and (h.transfer_refused_at is not null or h.hold_reason in ('ITG_NAME_MISMATCH','ITG_BIRTH_DATE_MISMATCH')))
+and not exists(select from transfer_request x where x.origin_id=o.origin_id and x.purpose='MEMBER_CLOSE' and x.status<>'REJECTED')
+and jsonb_typeof(r.request_data->1->'accountRequestId')='string'
+and jsonb_typeof(r.request_data->1->'memberDataRef')='string'
+and jsonb_typeof(r.request_data->1->'sourceSystemId')='string'
+and jsonb_typeof(r.request_data->1->'legacyMemberId')='string'
+and r.request_data->0->>'legacyOrgId'=b.legacy_org_id and r.request_data->0->>'migrationRef'=b.migration_id
+and r.request_data->0->>'sourceVersion'=b.source_version
+and r.request_data->1->>'accountRequestId'=q.request_id and r.request_data->1->>'sourceSystemId'=o.source_system_id
+and r.request_data->1->>'legacyMemberId'=o.legacy_member_id and (r.request_data->1->>'issueSeq') is not distinct from o.issue_seq
+and r.request_data->1->>'memberDataRef'=r.account_ref and (r.account_ref not like 's3://%' or split_part(r.account_ref,'/',4)=:region)
+order by o.origin_id,q.request_id
+""" + suffix).param("claimed", claimed).param("ids", ids).param("region", permission.region());
+    }
+
+    private void recheck(String user, JsonNode header, List<String> ids) {
+        String key = numbers.nextUuid().toString();
+        var checks = Objects.requireNonNull(tx.execute(t -> {
+            var rows = lookup(ids, " for update of o,q,m for share of b,r,s", false)
+                    .query((rs, i) -> new Check(
+                            rs.getString(1),
+                            rs.getString(2),
+                            key,
+                            json.readTree(rs.getString(3)),
+                            rs.getObject(4, OffsetDateTime.class)))
+                    .list()
+                    .stream()
+                    .filter(c -> header.equals(c.original.path(0)))
+                    .toList();
+            if (!rows.isEmpty())
+                db.sql("""
+update transfer_request set account_check_until=clock_timestamp()+interval '5 minutes',batch_key=:key,
+waiting_retry_at=null,waiting_retry_hash=null,waiting_retry_count=0 where request_id in (:ids)
+""")
+                        .param("key", key)
+                        .param("ids", rows.stream().map(Check::request).toList())
+                        .update();
+            return rows;
+        }));
+        if (checks.isEmpty()) return;
+        try {
+            var body = json.createObjectNode();
+            header.properties().forEach(e -> body.set(e.getKey(), e.getValue()));
+            var members = body.putArray("members");
+            checks.forEach(c -> members.add(c.original.path(1)));
+            var reply = client.members(key, body).path("data").path("members");
+            if (!reply.isArray()) return;
+            Map<String, JsonNode> byRequest = new HashMap<>();
+            for (var row : reply)
+                if (row.path("accountRequestId").isString())
+                    byRequest.merge(row.path("accountRequestId").asString(), row, (a, b) -> json.nullNode());
+            for (var c : checks) {
+                var row = byRequest.get(c.request);
+                if (row == null
+                        || !row.isObject()
+                        || !matches(c, row)
+                        || !row.path("result").isString()
+                        || (row.hasNonNull("userId")
+                                && !user.equals(row.path("userId").asString("")))) continue;
+                try {
+                    tx.executeWithoutResult(t -> {
+                        var original = lookup(List.of(c.request), " for update of o,q,m for share of b,r,s", true)
+                                .query((r, i) -> json.readTree(r.getString(3)))
+                                .optional();
+                        if (original.filter(c.original::equals).isPresent()) finish(c, row, user);
+                    });
+                } catch (java.time.DateTimeException | org.springframework.dao.DataIntegrityViolationException e) {
+                    // 잘못된 회원 결과만 보류한다.
+                }
+            }
+        } catch (org.springframework.web.client.RestClientException
+                | com.moduta.common.core.error.RemoteCallException e) {
+            // 다음 조회는 새 확인 요청이다.
+        } finally {
+            db.sql("update transfer_request set account_check_until=null where batch_key=? and purpose='ACCOUNT'")
+                    .param(key)
+                    .update();
+        }
+    }
+
+    private boolean matches(Check c, JsonNode row) {
+        for (String field : List.of("accountRequestId", "sourceSystemId", "legacyMemberId", "issueSeq"))
+            if (!row.path(field)
+                    .asString("")
+                    .equals(c.original.path(1).path(field).asString(""))) return false;
+        return true;
     }
 
     private Result verify(String request, @Nullable String user) {
@@ -114,10 +257,7 @@ public class RecoverMember {
         if (!reply.isArray() || reply.size() != 1) return Result.DEFERRED;
         var row = reply.path(0);
         if (linkOnly && !Set.of("LINKED", "CREATED").contains(row.path("result").asString(""))) return Result.DEFERRED;
-        for (String field : List.of("accountRequestId", "sourceSystemId", "legacyMemberId", "issueSeq"))
-            if (!row.path(field)
-                    .asString("")
-                    .equals(c.original.path(1).path(field).asString(""))) return Result.DEFERRED;
+        if (!matches(c, row)) return Result.DEFERRED;
         return Objects.requireNonNull(tx.execute(t -> finish(c, row, user)));
     }
 

@@ -35,6 +35,8 @@ class TenantHttpFailureIntegrationTest {
     @DynamicPropertySource
     static void ports(DynamicPropertyRegistry registry) {
         registry.add("moduta.local.ports.tenant.central", SOURCE::getPort);
+        registry.add("moduta.local.ports.station.region-001", SOURCE::getPort);
+        registry.add("moduta.local.ports.bike.region-001", SOURCE::getPort);
     }
 
     @Autowired
@@ -117,5 +119,89 @@ class TenantHttpFailureIntegrationTest {
         }
         assertThat(count("exception_case where notice_reason='DENIED'")).isOne();
         assertThat(count("asset_submission")).isZero();
+    }
+
+    @Autowired
+    ApplyAssets assets;
+
+    @Autowired
+    ReceiveAssets receive;
+
+    private String prepareJob() {
+        SOURCE.stubFor(get(urlPathEqualTo(PATH)).willReturn(okJson("{\"data\":" + READY + "}")));
+        db.sql("""
+insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused)
+values('CFG','SEOUL','SYS','BEACON','V1','V1','001/assets/beacon/SEOUL',now()-interval '1 day',false)
+""").update();
+        var item = new ReceiveAssets.FileEntry("BEACON", "a.csv", 12, 1, "a".repeat(64));
+        String id = receive.execute(
+                new ReceiveAssets.Manifest(
+                        "001",
+                        "CFG",
+                        "SEOUL",
+                        "SYS",
+                        "V1",
+                        "V1",
+                        "BEACON",
+                        "V1",
+                        "B1",
+                        OffsetDateTime.parse("2099-01-01T00:00:00Z"),
+                        List.of(item)),
+                "001/assets/beacon/SEOUL");
+        db.sql("update asset_submission set status='READY',job_id='job' where submission_id=?")
+                .param(id)
+                .update();
+        db.sql(
+                        "insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status) select 'r',stage_id,2,'001-B1','{}','VALID' from asset_stage where submission_id=?")
+                .param(id)
+                .update();
+        return id;
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E3 Station HTTP 503은 연속 무응답을 끊고 무응답 한도에만 경보를 요청한다")
+    void stationTimeout() {
+        String id = prepareJob();
+        var path = urlPathEqualTo("/internal/station/import-jobs/job/results");
+        db.sql("update asset_stage set timeout_count=10").update();
+        SOURCE.stubFor(get(path).willReturn(aResponse().withStatus(503)));
+        assertThatThrownBy(() -> assets.execute(id)).isInstanceOf(RemoteCallException.class);
+        assertThat(count("asset_stage where timeout_count=0")).isOne();
+        assertThat(count("alert_request")).isZero();
+        db.sql("update asset_submission set next_attempt_at=null").update();
+        db.sql("update asset_stage set timeout_count=10").update();
+        SOURCE.stubFor(get(path).willReturn(aResponse().withFault(Fault.EMPTY_RESPONSE)));
+        assertThatThrownBy(() -> assets.execute(id)).isInstanceOf(RemoteCallException.class);
+        assertThat(count("asset_submission where status='HELD'")).isOne();
+        assertThat(count("alert_request where kind='EXHAUSTED'")).isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"STN_IMPORT_CONFLICT", "STN_REGISTRATION_BLOCKED"})
+    @DisplayName("F-ITG-04 E5 HTTP 409는 내용 충돌과 운영 종료를 구분한다")
+    void stationConflict(String code) {
+        String id = prepareJob();
+        SOURCE.stubFor(
+                get(urlPathEqualTo("/internal/station/import-jobs/job/results")).willReturn(okJson("""
+{"data":{"jobId":"job","stage":"BEACON","status":"NOT_RECEIVED","writesBlocked":false}}
+""")));
+        SOURCE.stubFor(post(urlPathEqualTo("/internal/station/import-jobs/job/batches"))
+                .willReturn(aResponse()
+                        .withStatus(409)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":\"" + code + "\"}")));
+        assertThatThrownBy(() -> assets.execute(id)).isInstanceOf(RemoteCallException.class);
+        if (code.equals("STN_IMPORT_CONFLICT")) {
+            assertThat(count("exception_case where error_class='ITG_JOB_CONTENT_CONFLICT'"))
+                    .isOne();
+            assertThat(count("asset_submission where status='HELD' and next_attempt_at is null"))
+                    .isOne();
+        } else {
+            assertThat(count("exception_case where error_class='ITG_ASSET_PAUSED'"))
+                    .isOne();
+            assets.execute(id);
+            SOURCE.verify(1, postRequestedFor(urlPathEqualTo("/internal/station/import-jobs/job/batches")));
+            SOURCE.verify(2, getRequestedFor(urlPathEqualTo("/internal/station/import-jobs/job/results")));
+        }
     }
 }

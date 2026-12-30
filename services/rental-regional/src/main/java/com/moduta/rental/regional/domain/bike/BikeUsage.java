@@ -8,6 +8,8 @@ import org.jspecify.annotations.Nullable;
  *
  * @param unrecoveredReason 미회수일 때만 있는 회수 사유
  * @param currentStationId 현재 대여소
+ * @param rentRequestId 대여 처리 중일 때만 있는 대여 요청 번호
+ * @param rentalId 대여 중이거나 임시잠금일 때만 있는 대여 번호
  * @param stateChangedAt 이용 상태나 현재 대여소를 마지막으로 바꾼 시각
  */
 public record BikeUsage(
@@ -15,5 +17,7 @@ public record BikeUsage(
         UsageStatus status,
         @Nullable String unrecoveredReason,
         @Nullable String currentStationId,
+        @Nullable String rentRequestId,
+        @Nullable String rentalId,
         boolean isLongUnrecovered,
         OffsetDateTime stateChangedAt) {}

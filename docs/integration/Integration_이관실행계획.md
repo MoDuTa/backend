@@ -64,6 +64,16 @@
 
 ## 3. 실행 순서와 단계별 통과 조건
 
+### 배포 전 시민 이관 조회 설정 (API-ITG-07)
+
+지역별로 기관 번호를 넣어 다음 설정을 확인한다. 표시명과 문의처는 해당 기관의 승인된 공고와 대조한다.
+
+- `moduta.migration.organization-name.<기관번호>`는 공고의 기관 표시명이다.
+- `moduta.migration.progress-until.<기관번호>`는 시차를 포함한 조회 종료 시각이다. 예시는 `2027-01-31T23:59:59+09:00`이다.
+- `moduta.migration.progress-contact.<기관번호>`는 원본 정정 안내에 사용할 승인된 문의처다. 자동 재처리 항목에는 노출하지 않는다.
+
+표시명이나 기한이 없거나 원본 정정 안내에 필요한 문의처가 없으면 503으로 응답한다. 운영 중지 중 처리 중인 등록은 재확인 선점을 미루고 저장된 상태를 조회한다. 같은 기관에서 먼저 대조를 마친 원천은 나머지 대조가 끝날 때까지 개별 상태를 표시한다.
+
 <a id="itg-region-check"></a>
 
 **시험 회원 준비와 운영 이관 시작 조건** · [Account 시험 절차](../account/Account_API명세서.md#acc-region-topics) · [지역별 이관 통지](Integration_API명세서.md#itg-region-topics)

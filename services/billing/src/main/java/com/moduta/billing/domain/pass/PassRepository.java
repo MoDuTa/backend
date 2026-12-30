@@ -20,6 +20,13 @@ public interface PassRepository extends Repository<Pass, String>, PassRepository
 
     boolean existsByUserIdAndTenantIdAndIssueType(String userId, String tenantId, PassIssueType issueType);
 
+    /** 전국의 만료 전 발급 이용권 수. 환불 중인 이용권은 세지 않는다. */
+    @Query("""
+            SELECT COUNT(p) FROM Pass p
+            WHERE p.userId = :userId AND p.status = ISSUED AND (p.expiresAt IS NULL OR p.expiresAt > :now)
+            """)
+    int countUnexpired(String userId, OffsetDateTime now);
+
     /**
      * 그 지자체에서 대여에 쓸 이용권, 없으면 못 쓰는 사유가 될 이용권. 만료 전 발급, 환불 중, 만료 순서로 하나만 고른다(D-BIL-59).
      *

@@ -1,5 +1,6 @@
 package com.moduta.rental.central.api.internal.dto;
 
+import com.moduta.rental.central.api.NumberPattern;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -15,9 +16,8 @@ import org.jspecify.annotations.Nullable;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class LockWithdrawalRequest {
 
-    /** UUIDv7 */
     @NotNull
-    @Pattern(regexp = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+    @Pattern(regexp = NumberPattern.USER_ID)
     private @Nullable String userId;
 
     @NotBlank
