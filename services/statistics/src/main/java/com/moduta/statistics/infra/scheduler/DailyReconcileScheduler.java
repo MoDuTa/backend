@@ -17,7 +17,7 @@ public class DailyReconcileScheduler {
 
     private final ReconcileDailyUsage reconcileDailyUsage;
 
-    @Scheduled(cron = "${moduta.statistics.recon-cron:0 0 2 * * *}", zone = "Asia/Seoul")
+    @Scheduled(cron = "${moduta.statistics.reconcile-cron:0 0 2 * * *}", zone = "Asia/Seoul")
     @SchedulerLock(name = "F-STT-04", lockAtMostFor = "30m", lockAtLeastFor = "1m")
     public void runDailyReconcile() {
         int respondedTenants = reconcileDailyUsage.execute();

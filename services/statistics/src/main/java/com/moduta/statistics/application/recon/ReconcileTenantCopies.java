@@ -55,12 +55,16 @@ public class ReconcileTenantCopies {
 
         int synced = 0;
         for (String tenantId : targetTenantIds) {
-            Optional<TenantStatusSnapshot> statusOpt = tenantSyncPort.fetchTenantStatus(tenantId);
-            if (statusOpt.isPresent()) {
-                applyTenantStatus(statusOpt.get());
-                synced++;
+            try {
+                Optional<TenantStatusSnapshot> statusOpt = tenantSyncPort.fetchTenantStatus(tenantId);
+                if (statusOpt.isPresent()) {
+                    applyTenantStatus(statusOpt.get());
+                    synced++;
+                }
+                recoverTenantStatusHistory.execute(tenantId);
+            } catch (RuntimeException e) {
+                log.warn("F-STT-04 지자체 사본 대조 중 예외 발생 tenantId={}: {}", tenantId, e.getMessage());
             }
-            recoverTenantStatusHistory.execute(tenantId);
         }
         return synced;
     }

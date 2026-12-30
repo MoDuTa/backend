@@ -64,6 +64,8 @@ public interface ReconRepository {
 
     boolean existsBatchRun(String tenantId, String reconKind, LocalDate targetDate, LocalDate batchDate);
 
+    Optional<LocalDate> findMaxTargetDate(String tenantId, String reconKind);
+
     int expireStaleRebuildHold(String tenantId, LocalDate targetDate, Instant now);
 
     int insertDoneRunIfAbsent(

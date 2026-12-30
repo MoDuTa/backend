@@ -374,7 +374,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | CHECK | `ck_pending_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_pending_kind` | `recon_kind IN ('RENTAL','RESEND_LIST','UNUSED_LIST') AND pending_reason IN ('RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT')` | 허용된 값만 저장 | D-STT-09 |
 
-`INSERT … ON CONFLICT DO NOTHING`으로 넣고, 그 대상의 대조가 `DONE`이 되는 트랜잭션에서 지웁니다. 일일 대조의 대상은 '전날과 최근 14일(안)'에 이 표의 행을 더한 것입니다. 두 정정 목록에서 찾은 원래 시작일은 기간 밖이어도 여기에 넣어 재구성합니다(F-STT-04 1단계). 주기 스케줄을 새로 만들지 않습니다.
+`INSERT … ON CONFLICT DO NOTHING`으로 넣고, 그 대상의 대조가 `DONE`이 되는 트랜잭션에서 지웁니다. 일일 대조의 대상은 '전날과 최근 14일(안)'에 이 표의 행을 더한 것입니다. 두 정정 목록에서 찾은 원래 시작일은 기간 밖이어도 여기에 넣어 재구성합니다(F-STT-04 1단계). `NO_RESPONSE`로 대조 대상에서 뺄 때는 그 지자체의 남은 `recon_pending` 행도 함께 지워 `API-STT-03`의 `pendingCount`가 0이 됩니다(6장). 주기 스케줄을 새로 만들지 않습니다.
 
 ### 3.9 recon_scope
 
@@ -398,6 +398,8 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | CHECK | `ck_scope_status` | `source_service IN ('RENTAL') AND scope_status IN ('ACTIVE','COMPLETED','NO_RESPONSE') AND fail_streak >= 0 AND (scope_status = 'ACTIVE') = (closed_at IS NULL)` | 허용된 값만 저장하고 대상에서 뺀 행에만 뺀 시각이 있음 | D-STT-10 |
 | CHECK | `ck_scope_evidence` | `(scope_status <> 'COMPLETED' OR (closing_date IS NOT NULL AND last_done_date IS NOT NULL AND last_done_date >= closing_date)) AND (scope_status <> 'NO_RESPONSE' OR (closing_date IS NULL AND fail_streak > 0))` | 대조 완료는 마감 날짜를 받고 그 날짜까지 대조를 마친 경우뿐. 무응답 제외는 마감 날짜를 받지 못한 경우뿐 | D-STT-10, Rent D-RNT-144 |
 | INDEX | `ix_scope_active` | `(source_service) WHERE scope_status = 'ACTIVE'` | 오늘 대조할 지자체 찾기 | D-STT-10 |
+
+대조 대상(`recon_scope`)은 `tenant_snapshot`에서 목록 포함(`is_listed = true`) 또는 `ACTIVE`·`PAUSED`·`ENDED` 상태이거나 `usage_daily`·`recon_pending`이 존재하는 지자체를 자동 등록합니다(지역 서비스 배포 전 `REGISTERED` 지자체 제외).
 
 응답 여부는 일일 대조 하루에 한 번만 셉니다. 무응답은 `UPDATE … SET fail_streak = fail_streak + 1, last_batch_date = :오늘 WHERE … AND scope_status = 'ACTIVE' AND (last_batch_date IS NULL OR last_batch_date < :오늘)`, 응답은 같은 조건에 `fail_streak = 0`입니다. 두 pod가 같은 날 돌아도 한 번만 바뀝니다.
 

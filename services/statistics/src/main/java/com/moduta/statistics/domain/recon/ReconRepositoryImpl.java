@@ -322,6 +322,20 @@ class ReconRepositoryImpl implements ReconRepository {
     }
 
     @Override
+    public Optional<LocalDate> findMaxTargetDate(String tenantId, String reconKind) {
+        return jdbc.sql("""
+                SELECT MAX(target_date)
+                  FROM recon_run
+                 WHERE tenant_id = :tenantId
+                   AND recon_kind = :reconKind
+                """)
+                .param("tenantId", tenantId)
+                .param("reconKind", reconKind)
+                .query((rs, rowNum) -> Optional.ofNullable(rs.getDate(1)).map(Date::toLocalDate))
+                .single();
+    }
+
+    @Override
     public int insertDoneRunIfAbsent(
             String tenantId,
             String reconKind,

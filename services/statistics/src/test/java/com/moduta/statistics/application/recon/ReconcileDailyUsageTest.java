@@ -34,6 +34,7 @@ import com.moduta.statistics.application.port.TenantSyncPort.TenantStatusSnapsho
 import com.moduta.statistics.application.recon.dto.ReconScopeResult;
 import com.moduta.statistics.domain.StatisticsErrorCode;
 import com.moduta.statistics.domain.usage.AnonKeyHasher;
+import com.moduta.statistics.infra.scheduler.DailyReconcileScheduler;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -714,6 +715,160 @@ class ReconcileDailyUsageTest {
         ReconScopeResult emptyScope = getReconScope.execute("004");
         assertThat(emptyScope.isAllCompleted()).isFalse();
         assertThat(emptyScope.getSources()).isEmpty();
+    }
+
+    @Test
+    @DisplayName(
+            "F-STT-04 E1·D-STT-17(PR #597): 1단계 무응답 시 14일 대여 날짜 전체를 FAILED·recon_pending에 남겨 14일 뒤에도 복구하고, 재구성 중 무응답 시 남은 날짜도 기록한다")
+    void recordsAllRemainingRentalTargetsOnStage1OrRebuildNoResponse() {
+        // 001: 1단계(RESEND_LIST) 무응답 -> 14일 창 전체(12-05~12-18)가 FAILED(NO_RESPONSE) + recon_pending에 남아야 한다
+        insertActiveTenant("001", TenantStatus.ACTIVE);
+        when(regionalRentalPort.fetchDailyRentals(eq("001"), anyString(), any(), any(), anyInt()))
+                .thenReturn(FetchResult.unavailable());
+
+        // 002: 2단계에서 12-06 재구성 첫 페이지 503 무응답 -> 남은 12-07~12-18도 모두 FAILED(NO_RESPONSE) + recon_pending 등록
+        insertActiveTenant("002", TenantStatus.ACTIVE);
+        when(regionalRentalPort.fetchDailyRentals(eq("002"), eq("CORRECTED"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("002", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("002"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new UnusedFixesPage("002", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("002"), any(), any()))
+                .thenReturn(FetchResult.ok(
+                        new DailyRentalCountsPage("002", Map.of(LocalDate.of(2026, 12, 6), 2), false, null)));
+        when(regionalRentalPort.fetchDailyRentals(
+                        eq("002"), eq("RECOUNT"), eq(LocalDate.of(2026, 12, 6)), isNull(), anyInt()))
+                .thenReturn(FetchResult.unavailable());
+
+        reconcileDailyUsage.execute();
+
+        Integer rentalPending001 = jdbc.sql(
+                        "SELECT COUNT(*) FROM recon_pending WHERE tenant_id = '001' AND recon_kind = 'RENTAL'")
+                .query(Integer.class)
+                .single();
+        assertThat(rentalPending001).isEqualTo(14);
+
+        Integer rentalFailed001 = jdbc.sql("""
+                SELECT COUNT(*) FROM recon_run
+                 WHERE tenant_id = '001' AND recon_kind = 'RENTAL' AND batch_date = '2026-12-19'
+                   AND status = 'FAILED' AND fail_reason = 'NO_RESPONSE'
+                """).query(Integer.class).single();
+        assertThat(rentalFailed001).isEqualTo(14);
+
+        // 002: 12-05는 DONE(1건), 12-06~12-18은 FAILED(NO_RESPONSE) 13건 + recon_pending 13건
+        Integer rentalPending002 = jdbc.sql(
+                        "SELECT COUNT(*) FROM recon_pending WHERE tenant_id = '002' AND recon_kind = 'RENTAL'")
+                .query(Integer.class)
+                .single();
+        assertThat(rentalPending002).isEqualTo(13);
+
+        // 15일 뒤(2027-01-03) 001 복구: 14일 창(12-20~01-02) 밖이 된 2026-12-18도 recon_pending을 통해 재구성됨
+        clock.moveTo(OffsetDateTime.parse("2027-01-03T02:00:00+09:00").toZonedDateTime());
+        reset(regionalRentalPort);
+        stubEmptyRentalResponses("002", false, null);
+        when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("CORRECTED"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("001", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("001"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new UnusedFixesPage("001", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("001"), any(), any())).thenAnswer(inv -> {
+            LocalDate from = inv.getArgument(1);
+            LocalDate to = inv.getArgument(2);
+            LocalDate dec18 = LocalDate.of(2026, 12, 18);
+            Map<LocalDate, Integer> counts =
+                    (!dec18.isBefore(from) && !dec18.isAfter(to)) ? Map.of(dec18, 1) : Map.of();
+            return FetchResult.ok(new DailyRentalCountsPage("001", counts, false, null));
+        });
+        when(regionalRentalPort.fetchDailyRentals(
+                        eq("001"), eq("RECOUNT"), eq(LocalDate.of(2026, 12, 18)), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "001",
+                        1,
+                        false,
+                        null,
+                        List.of(new DailyRentalItem(
+                                "001-late-18", "U18", Instant.parse("2026-12-18T01:00:00Z"), false, false)),
+                        null)));
+
+        reconcileDailyUsage.execute();
+
+        Integer countDec18 = jdbc.sql(
+                        "SELECT rental_count FROM usage_daily WHERE tenant_id = '001' AND use_date = '2026-12-18'")
+                .query(Integer.class)
+                .single();
+        assertThat(countDec18).isEqualTo(1);
+        Integer remainingPending001 = jdbc.sql("SELECT COUNT(*) FROM recon_pending WHERE tenant_id = '001'")
+                .query(Integer.class)
+                .single();
+        assertThat(remainingPending001).isZero();
+    }
+
+    @Test
+    @DisplayName(
+            "F-STT-04(PR #597): reconcile-cron 키, 지자체 사본 대조 예외 격리, 배치 건너뜀 시 누락 정정일 채움, 실패 시 before_count 통계 수치를 검증한다")
+    void verifiesCronKeyTenantCopyIsolationMissedCorrectionDatesAndFailBeforeCount() throws Exception {
+        // 1) 스케줄 설정 키 검증
+        var scheduled = DailyReconcileScheduler.class
+                .getMethod("runDailyReconcile")
+                .getAnnotation(org.springframework.scheduling.annotation.Scheduled.class);
+        assertThat(scheduled).isNotNull();
+        assertThat(scheduled.cron()).isEqualTo("${moduta.statistics.reconcile-cron:0 0 2 * * *}");
+
+        // 2) ReconcileTenantCopies 지자체 001 예외가 002 사본·대여 대조를 막지 않음
+        insertActiveTenant("001", TenantStatus.ACTIVE);
+        insertActiveTenant("002", TenantStatus.ACTIVE);
+        when(tenantSyncPort.fetchTenantStatus("001")).thenThrow(new RuntimeException("boom"));
+        when(tenantSyncPort.fetchTenantStatus("002"))
+                .thenReturn(Optional.of(new TenantStatusSnapshot(
+                        "002", TenantStatus.PAUSED, 3L, Instant.parse("2026-12-19T00:00:00Z"), 3L, null)));
+        stubEmptyRentalResponses("001", false, null);
+
+        // 002: 기존 12-18 집계 2건인데 RECOUNT 2페이지 실패 -> before_count는 보정 전 통계 수치 2로 남아야 함
+        ride("002", "002-b1", "U1", "2026-12-18T01:00:00Z");
+        ride("002", "002-b2", "U2", "2026-12-18T02:00:00Z");
+        when(regionalRentalPort.fetchDailyRentals(eq("002"), eq("CORRECTED"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("002", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("002"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new UnusedFixesPage("002", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("002"), any(), any()))
+                .thenReturn(FetchResult.ok(
+                        new DailyRentalCountsPage("002", Map.of(LocalDate.of(2026, 12, 18), 3), false, null)));
+        when(regionalRentalPort.fetchDailyRentals(
+                        eq("002"), eq("RECOUNT"), eq(LocalDate.of(2026, 12, 18)), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "002",
+                        3,
+                        false,
+                        null,
+                        List.of(new DailyRentalItem(
+                                "002-b1", "U1", Instant.parse("2026-12-18T01:00:00Z"), false, false)),
+                        "c2")));
+        when(regionalRentalPort.fetchDailyRentals(
+                        eq("002"), eq("RECOUNT"), eq(LocalDate.of(2026, 12, 18)), eq("c2"), anyInt()))
+                .thenReturn(FetchResult.unavailable());
+
+        reconcileDailyUsage.execute();
+
+        String status002 = jdbc.sql("SELECT current_status FROM tenant_snapshot WHERE tenant_id = '002'")
+                .query(String.class)
+                .single();
+        assertThat(status002).isEqualTo("PAUSED");
+
+        Integer failBeforeCount = jdbc.sql("""
+                SELECT before_count FROM recon_run
+                 WHERE tenant_id = '002' AND recon_kind = 'RENTAL' AND target_date = '2026-12-18'
+                """).query(Integer.class).single();
+        assertThat(failBeforeCount).isEqualTo(2);
+
+        // 3) 12/20 건너뛰고 12/21 실행 시 001의 빠진 정정일 12/19와 12/20 모두 대조됨
+        clock.moveTo(OffsetDateTime.parse("2026-12-21T02:00:00+09:00").toZonedDateTime());
+        stubEmptyRentalResponses("002", false, null);
+        reconcileDailyUsage.execute();
+
+        Integer resendDates001 = jdbc.sql("""
+                SELECT COUNT(*) FROM recon_run
+                 WHERE tenant_id = '001' AND recon_kind = 'RESEND_LIST'
+                   AND target_date IN ('2026-12-19', '2026-12-20') AND status = 'DONE'
+                """).query(Integer.class).single();
+        assertThat(resendDates001).isEqualTo(2);
     }
 
     private void insertActiveTenant(String tenantId, TenantStatus status) {

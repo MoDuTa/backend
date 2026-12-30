@@ -16,4 +16,4 @@ moduta:
     recon-run-retention-days: 365
     recon-no-response-days: 7
     rental-page-size: 1000
-    recon-cron: "0 0 2 * * *"
+    reconcile-cron: "0 0 2 * * *"

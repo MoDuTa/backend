@@ -56,6 +56,7 @@ public class ReconcileDailyUsage {
     private static final String USAGE_RECOUNT = "RECOUNT";
     private static final String USAGE_CORRECTED = "CORRECTED";
     private static final int MAX_COUNT_CHUNK_DAYS = 31;
+    private static final int MAX_CORRECTION_BACKFILL_DAYS = 30;
     private static final int MAX_PAGES = 1000;
 
     private final ReconcileTenantCopies reconcileTenantCopies;
@@ -114,6 +115,9 @@ public class ReconcileDailyUsage {
         // 2단계: 대여 시작일별 유효 건수 대조(API-RNT-40) 및 차이·정정일 전량 목록 재구성(API-RNT-41 RECOUNT)
         if (!state.unavailable) {
             reconcileRentalCountsAndRebuilds(tenantId, batchDate, yesterday, state, unusedFixRentalIdsByDate);
+        }
+        if (state.unavailable) {
+            recordSkippedRentalTargets(tenantId, batchDate, yesterday, state);
         }
 
         // 3단계: 대조 마감 완료 및 운영 종료 지자체 7일 연속 무응답 제외(F-STT-04 E3)
@@ -323,32 +327,58 @@ public class ReconcileDailyUsage {
 
     private void recordSkippedCorrectionPending(
             String tenantId, String reconKind, LocalDate batchDate, LocalDate yesterday, TenantRunState state) {
-        LocalDate targetDate = state.effectiveEndDate(yesterday);
-        if (reconRepository.existsBatchRun(tenantId, reconKind, targetDate, batchDate)) {
-            return;
-        }
+        Map<LocalDate, String> targets = buildCorrectionTargets(tenantId, reconKind, yesterday, state);
         Instant now = clock.instant();
         transactionTemplate.executeWithoutResult(status -> {
-            reconRepository.insertFailedRunIfAbsent(
-                    tenantId,
-                    reconKind,
-                    targetDate,
-                    batchDate,
-                    ReconRepository.TRIGGER_DAILY,
-                    null,
-                    null,
-                    ReconRepository.FAIL_NO_RESPONSE,
-                    now);
-            reconRepository.insertPendingIfAbsent(tenantId, reconKind, targetDate, ReconRepository.TRIGGER_RETRY, now);
+            for (Map.Entry<LocalDate, String> entry : targets.entrySet()) {
+                LocalDate targetDate = entry.getKey();
+                if (reconRepository.existsBatchRun(tenantId, reconKind, targetDate, batchDate)) {
+                    continue;
+                }
+                reconRepository.insertFailedRunIfAbsent(
+                        tenantId,
+                        reconKind,
+                        targetDate,
+                        batchDate,
+                        entry.getValue(),
+                        null,
+                        null,
+                        ReconRepository.FAIL_NO_RESPONSE,
+                        now);
+                reconRepository.insertPendingIfAbsent(
+                        tenantId, reconKind, targetDate, ReconRepository.TRIGGER_RETRY, now);
+            }
         });
     }
 
-    private void reconcileRentalCountsAndRebuilds(
-            String tenantId,
-            LocalDate batchDate,
-            LocalDate yesterday,
-            TenantRunState state,
-            Map<LocalDate, Set<String>> unusedFixRentalIdsByDate) {
+    private void recordSkippedRentalTargets(
+            String tenantId, LocalDate batchDate, LocalDate yesterday, TenantRunState state) {
+        Map<LocalDate, String> targets = buildRentalTargets(tenantId, batchDate, yesterday, state);
+        Instant now = clock.instant();
+        transactionTemplate.executeWithoutResult(status -> {
+            for (Map.Entry<LocalDate, String> entry : targets.entrySet()) {
+                LocalDate targetDate = entry.getKey();
+                if (reconRepository.existsBatchRun(tenantId, ReconRepository.KIND_RENTAL, targetDate, batchDate)) {
+                    continue;
+                }
+                reconRepository.insertFailedRunIfAbsent(
+                        tenantId,
+                        ReconRepository.KIND_RENTAL,
+                        targetDate,
+                        batchDate,
+                        entry.getValue(),
+                        null,
+                        null,
+                        ReconRepository.FAIL_NO_RESPONSE,
+                        now);
+                reconRepository.insertPendingIfAbsent(
+                        tenantId, ReconRepository.KIND_RENTAL, targetDate, ReconRepository.TRIGGER_RETRY, now);
+            }
+        });
+    }
+
+    private Map<LocalDate, String> buildRentalTargets(
+            String tenantId, LocalDate batchDate, LocalDate yesterday, TenantRunState state) {
         TreeMap<LocalDate, String> targets = new TreeMap<>();
         LocalDate windowEnd = state.effectiveEndDate(yesterday);
         LocalDate windowStart = windowEnd.minusDays(properties.reconWindowDays() - 1L);
@@ -360,6 +390,16 @@ public class ReconcileDailyUsage {
                 targets.put(pending.targetDate(), pending.pendingReason());
             }
         }
+        return targets;
+    }
+
+    private void reconcileRentalCountsAndRebuilds(
+            String tenantId,
+            LocalDate batchDate,
+            LocalDate yesterday,
+            TenantRunState state,
+            Map<LocalDate, Set<String>> unusedFixRentalIdsByDate) {
+        Map<LocalDate, String> targets = buildRentalTargets(tenantId, batchDate, yesterday, state);
 
         List<LocalDate> datesToRun = new ArrayList<>();
         for (LocalDate date : targets.keySet()) {
@@ -438,6 +478,7 @@ public class ReconcileDailyUsage {
                             targetDate,
                             batchDate,
                             triggerReason,
+                            localCount,
                             unusedFixRentalIdsByDate.getOrDefault(targetDate, Set.of()),
                             state);
                     if (state.unavailable) {
@@ -453,6 +494,7 @@ public class ReconcileDailyUsage {
             LocalDate targetDate,
             LocalDate batchDate,
             String triggerReason,
+            int localCount,
             Set<String> extraUnusedRentalIds,
             TenantRunState state) {
         Instant holdNow = clock.instant();
@@ -470,8 +512,7 @@ public class ReconcileDailyUsage {
         if (!fetch.isComplete()) {
             Instant now = clock.instant();
             transactionTemplate.executeWithoutResult(status -> {
-                reconRepository.failRebuildRun(
-                        reconId, fetch.totalCount(), fetch.fetchedCountOrNull(), fetch.requireFailReason(), now);
+                reconRepository.failRebuildRun(reconId, fetch.totalCount(), localCount, fetch.requireFailReason(), now);
                 reconRepository.insertPendingIfAbsent(
                         tenantId, ReconRepository.KIND_RENTAL, targetDate, ReconRepository.TRIGGER_RETRY, now);
             });
@@ -649,7 +690,19 @@ public class ReconcileDailyUsage {
     private Map<LocalDate, String> buildCorrectionTargets(
             String tenantId, String reconKind, LocalDate yesterday, TenantRunState state) {
         TreeMap<LocalDate, String> targets = new TreeMap<>();
-        targets.put(state.effectiveEndDate(yesterday), ReconRepository.TRIGGER_DAILY);
+        LocalDate endDate = state.effectiveEndDate(yesterday);
+        Optional<LocalDate> maxTargetOpt = reconRepository.findMaxTargetDate(tenantId, reconKind);
+        if (maxTargetOpt.isPresent() && maxTargetOpt.get().isBefore(endDate)) {
+            LocalDate earliestAllowed = endDate.minusDays(MAX_CORRECTION_BACKFILL_DAYS - 1L);
+            LocalDate startDate = maxTargetOpt.get().plusDays(1);
+            if (startDate.isBefore(earliestAllowed)) {
+                startDate = earliestAllowed;
+            }
+            for (LocalDate date = startDate; !date.isAfter(endDate); date = date.plusDays(1)) {
+                targets.put(date, ReconRepository.TRIGGER_DAILY);
+            }
+        }
+        targets.put(endDate, ReconRepository.TRIGGER_DAILY);
         for (ReconPendingRow pending : reconRepository.findPending(tenantId, reconKind)) {
             targets.put(pending.targetDate(), pending.pendingReason());
         }
