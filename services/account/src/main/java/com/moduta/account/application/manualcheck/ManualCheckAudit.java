@@ -12,10 +12,10 @@ import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
-/** F-ACC-31 수동 확인 건 조회·배정, F-ACC-26 시민 탈퇴 결과 재확인. 실제 변경과 같은 트랜잭션에 EV-ACC-06만 기록한다. */
+/** F-ACC-31 수동 확인 건 조회·배정, F-ACC-25·26 기사 중지·시민 탈퇴 결과 재확인. 실제 변경과 같은 트랜잭션에 EV-ACC-06만 기록한다. */
 @Component
 @RequiredArgsConstructor
-class ManualCheckAudit {
+public class ManualCheckAudit {
     private final BusinessNumbers numbers;
     private final Outbox outbox;
 
@@ -48,7 +48,7 @@ class ManualCheckAudit {
         record(actor, action, checkId, assignee, tenant, "SUCCESS", reason, now);
     }
 
-    void record(
+    public void record(
             StaffActor actor,
             String action,
             String checkId,

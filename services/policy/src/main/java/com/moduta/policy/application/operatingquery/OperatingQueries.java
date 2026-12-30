@@ -31,7 +31,7 @@ public final class OperatingQueries {
     }
 
     // PostgreSQL 세션의 시간대에 관계없이 한국 시각으로 보낸다.
-    static String time(String expression) {
+    public static String time(String expression) {
         return "to_char(" + expression + " AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD\"T\"HH24:MI:SS.US\"+09:00\"')";
     }
 
