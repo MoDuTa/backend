@@ -20,6 +20,7 @@ import com.moduta.rental.central.application.history.dto.PreserveRidesResult;
 import com.moduta.rental.central.domain.RentalErrorCode;
 import com.moduta.rental.central.domain.history.EndReason;
 import com.moduta.rental.central.domain.history.PreservedRide;
+import com.moduta.rental.central.domain.history.RideFee;
 import com.moduta.rental.central.domain.history.RideHistoryQueryRepository;
 import com.moduta.rental.central.domain.history.RideReport;
 import java.sql.Timestamp;
@@ -47,6 +48,9 @@ class PreserveRidesTest {
 
     @Autowired
     PreserveRides preserveRides;
+
+    @Autowired
+    RecordRideFee recordRideFee;
 
     @Autowired
     RideHistoryQueryRepository query;
@@ -140,7 +144,36 @@ class PreserveRidesTest {
     @DisplayName("API-RNT-52 더 큰 차수가 오면 요금과 종료 내용을 바꾸고, 늦게 다시 온 작은 차수는 되돌리지 않는다")
     void keepsLatestRevision() {
         PreservedRide first = ride(1, USER).build();
-        PreservedRide corrected = ride(1, USER)
+
+        preserveRides.execute(preserve(first));
+        preserveRides.execute(preserve(corrected()));
+        assertCorrected();
+
+        preserveRides.execute(preserve(first));
+        assertCorrected();
+    }
+
+    @Test
+    @DisplayName("F-RNT-34 철거 전 5단계 보존한 뒤 요금 정정이 먼저 와도 다시 보존하면 이름, 늦은 반납, 요금 이력까지 새 차수로 바뀐다")
+    void refreshesAfterLateFee() {
+        preserveRides.execute(preserve(ride(1, USER).build()));
+        recordRideFee.execute(RideFee.builder()
+                .rideId(rideId(1))
+                .tenantId("001")
+                .endReason(EndReason.ADMIN_RETURN)
+                .endedAt(time("2026-12-20T09:30:00"))
+                .returnStationId("001-S3")
+                .feeRevision(2)
+                .amount(0)
+                .build());
+
+        preserveRides.execute(preserve(corrected()));
+
+        assertCorrected();
+    }
+
+    private static PreservedRide corrected() {
+        return ride(1, USER)
                 .endReason(EndReason.ADMIN_RETURN)
                 .endedAt(time("2026-12-20T09:30:00"))
                 .returnStationId("001-S3")
@@ -150,13 +183,6 @@ class PreserveRidesTest {
                 .feeAmount(0)
                 .fees(List.of(fee(1, 1000, "SUPERSEDED"), fee(2, 0, "APPLIED")))
                 .build();
-
-        preserveRides.execute(preserve(first));
-        preserveRides.execute(preserve(corrected));
-        assertCorrected();
-
-        preserveRides.execute(preserve(first));
-        assertCorrected();
     }
 
     private void assertCorrected() {

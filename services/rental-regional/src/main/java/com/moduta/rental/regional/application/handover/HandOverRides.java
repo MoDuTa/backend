@@ -9,13 +9,16 @@ import com.moduta.rental.regional.application.port.HandoverPort.HandoverSwitched
 import com.moduta.rental.regional.application.port.HandoverPort.PreservedCount;
 import com.moduta.rental.regional.application.port.HandoverPort.RoundConfirmedException;
 import com.moduta.rental.regional.application.port.StationNamePort;
+import com.moduta.rental.regional.domain.rental.HandoverRide;
 import com.moduta.rental.regional.domain.rental.SourceRide;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
@@ -45,12 +48,9 @@ public class HandOverRides {
     public HandOverRidesResult execute(String operatorId) {
         long endAppliedNo = reader.requireEndAppliedNo();
         Source source = reader.readAll();
-        List<String> stationIds = reader.readStationIds();
         // 이름을 모두 읽은 뒤에 넘긴다. station이 답하지 않으면 이름 없이 넘긴 것이 없이 끝난다(D-RNT-230)
-        Map<String, String> stationNames = findNames(stationIds);
-        List<String> unknownStationIds = stationIds.stream()
-                .filter(stationId -> !stationNames.containsKey(stationId))
-                .toList();
+        StationNames stationNames = new StationNames();
+        stationNames.load(reader.readStationIds());
         try {
             preserve(endAppliedNo, source.rideIds(), stationNames);
             CentralVerification verification = verify(endAppliedNo, 1, source, operatorId);
@@ -63,24 +63,24 @@ public class HandOverRides {
                 preserve(endAppliedNo, wrongRideIds(verification, source), stationNames);
                 verification = verify(endAppliedNo, verification.getVerifyRound() + 1, source, operatorId);
             }
-            return new HandOverRidesResult(verification, unknownStationIds);
+            return new HandOverRidesResult(verification, stationNames.unknownIds());
         } catch (HandoverSwitchedException e) {
-            return new HandOverRidesResult(null, unknownStationIds);
+            return new HandOverRidesResult(null, stationNames.unknownIds());
         }
     }
 
-    private Map<String, String> findNames(List<String> stationIds) {
-        Map<String, String> names = new HashMap<>();
-        chunks(stationIds).forEach(chunk -> names.putAll(stations.getNames(chunk)));
-        return names;
-    }
-
-    private void preserve(long endAppliedNo, List<String> rideIds, Map<String, String> stationNames) {
+    private void preserve(long endAppliedNo, List<String> rideIds, StationNames stationNames) {
         int createdCount = 0;
         int mergedCount = 0;
         int unlinkedCount = 0;
         for (List<String> chunk : chunks(rideIds).toList()) {
-            PreservedCount count = central.preserve(endAppliedNo, reader.readDetails(chunk), stationNames);
+            List<HandoverRide> rides = reader.readDetails(chunk);
+            // 작업하는 사이에 늦은 잠금 기록으로 반납 대여소가 새로 정해진 대여가 있을 수 있다
+            stationNames.load(rides.stream()
+                    .flatMap(ride -> Stream.of(ride.getRentStationId(), ride.getReturnStationId()))
+                    .filter(Objects::nonNull)
+                    .toList());
+            PreservedCount count = central.preserve(endAppliedNo, rides, stationNames.names());
             createdCount += count.createdCount();
             mergedCount += count.mergedCount();
             unlinkedCount += count.unlinkedCount();
@@ -142,5 +142,34 @@ public class HandOverRides {
     private static <T> Stream<List<T>> chunks(List<T> items) {
         return IntStream.iterate(0, start -> start < items.size(), start -> start + CHUNK_SIZE)
                 .mapToObj(start -> items.subList(start, Math.min(start + CHUNK_SIZE, items.size())));
+    }
+
+    /** 이번 실행에서 station에 물은 대여소와 이름. 한 번 물은 대여소는 다시 묻지 않는다. */
+    private final class StationNames {
+
+        private final Map<String, String> names = new HashMap<>();
+        private final Set<String> unknownIds = new TreeSet<>();
+
+        void load(List<String> stationIds) {
+            List<String> newIds = stationIds.stream()
+                    .filter(stationId -> !names.containsKey(stationId) && !unknownIds.contains(stationId))
+                    .distinct()
+                    .toList();
+            for (List<String> chunk : chunks(newIds).toList()) {
+                Map<String, String> found = stations.getNames(chunk);
+                names.putAll(found);
+                chunk.stream()
+                        .filter(stationId -> !found.containsKey(stationId))
+                        .forEach(unknownIds::add);
+            }
+        }
+
+        Map<String, String> names() {
+            return Map.copyOf(names);
+        }
+
+        List<String> unknownIds() {
+            return List.copyOf(unknownIds);
+        }
     }
 }

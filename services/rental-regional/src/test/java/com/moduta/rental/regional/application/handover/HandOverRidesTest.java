@@ -353,6 +353,38 @@ class HandOverRidesTest {
     }
 
     @Test
+    @DisplayName("D-RNT-230 작업하는 사이에 반납 대여소가 새로 정해지면 그 상세를 넘기기 전에 이름을 읽고, 없는 대여소면 번호를 돌려준다")
+    void readsNamesOfLateReturnStations() {
+        fixture.saveTenant("ENDED", "2026-12-23T10:00:00");
+        fixture.addEnded(1, USER);
+        fixture.addEnded(2, USER);
+        when(stations.getNames(anyList())).thenAnswer(call -> {
+            List<String> stationIds = call.getArgument(0);
+            return stationIds.stream()
+                    .filter(stationId -> !stationId.equals("001-S9"))
+                    .collect(Collectors.toMap(Function.identity(), stationId -> stationId + " 이름"));
+        });
+        answerVerification(chunk -> {
+            if (chunk.getVerifyRound() > 1) {
+                return passed(chunk);
+            }
+            fixture.moveReturn(1, "001-S8");
+            fixture.moveReturn(2, "001-S9");
+            return failed(chunk, List.of(), List.of(rideId(1), rideId(2)));
+        });
+
+        assertThat(handOverRides.execute(OPERATOR).unknownStationIds()).containsExactly("001-S9");
+
+        verify(stations).getNames(List.of("001-S1", "001-S2"));
+        verify(stations).getNames(List.of("001-S8", "001-S9"));
+        verify(central)
+                .preserve(
+                        anyLong(),
+                        anyList(),
+                        eq(Map.of("001-S1", "001-S1 이름", "001-S2", "001-S2 이름", "001-S8", "001-S8 이름")));
+    }
+
+    @Test
     @DisplayName("D-RNT-230 station이 답하지 않으면 하나도 넘기지 않고 실패로 끝낸다")
     void failsWithoutStation() {
         fixture.saveTenant("ENDED", "2026-12-23T10:00:00");

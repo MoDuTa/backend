@@ -93,6 +93,13 @@ record HandoverFixture(JdbcClient jdbc) {
                 .update();
     }
 
+    /** 늦게 온 잠금 기록으로 반납 대여소를 정정한다. */
+    void moveReturn(int number, String stationId) {
+        jdbc.sql("UPDATE rental SET return_station_id = ? WHERE rental_id = ?")
+                .params(stationId, rideId(number))
+                .update();
+    }
+
     /** 처리를 마친 반납 확인 실패 신고 */
     void addReport(int number, String reportId) {
         jdbc.sql("""
