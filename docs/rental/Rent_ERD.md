@@ -650,7 +650,7 @@ erDiagram
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `cause_id` | varchar(100) | N | 없음 | 알림 원인 번호. '대여 번호:알림 종류:차수'. 지자체 통신 장애는 '지자체 번호:장애 시작 시각' | F-RNT-03·18·19·20·28 |
+| `cause_id` | varchar(100) | N | 없음 | 알림 원인 번호. '대여 번호:알림 종류:차수'. 반납 불가와 잠금 미완료의 차수는 그 잠금의 '사건 순번-단말 공개키 앞 4바이트의 16진수'(D-RNT-227). 지자체 통신 장애는 '지자체 번호:장애 시작 시각' | F-RNT-03·18·19·20·28 |
 | `notice_type` | varchar(30) | N | 없음 | 알림 종류 | F-RNT-03·18·19·20·28 |
 | `rental_id` | varchar(40) | Y | 없음 | 대여 번호 또는 대여 요청 번호 | F-RNT-03·18·19·28 |
 | `valid_until` | timestamptz | N | 없음 | 유효 시각. 알림 요청(EV-RNT-07)에 담음 | F-RNT-03·18 |
@@ -755,10 +755,10 @@ erDiagram
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
-| `result` | RETURNED | 반납 | F-RNT-03 |
+| `result` | RETURNED | 반납. 도난 전환으로 끝난 대여의 잠금이 반납 판정을 통과한 것 포함(전환 앞뒤 모두) | F-RNT-03 5단계·A3 |
 | `result` | TEMP_LOCKED | 반납 불가(임시잠금) | F-RNT-03 |
 | `result` | FOUND | 자동 발견·신호 복구로 대기 | F-RNT-09 A1·A2 |
-| `result` | RECORDED | 상태를 바꾸지 않고 기록만(끝난 대여의 잠금 등). 관리자 반납 보정 뒤 늦게 온 잠금으로 종료 시각을 앞당겨도 이 값 | D-RNT-64·181 |
+| `result` | RECORDED | 상태를 바꾸지 않고 기록만(끝난 대여의 잠금, 늦게 온 앞 잠금 등). 도난 전환으로 끝난 대여의 반납 불가 잠금도 이 값이고 `deny_reason`은 비움. 레버가 덜 잠긴 잠금은 판정하지 않아 행을 만들지 않음. 관리자 반납 보정 뒤 늦게 온 잠금으로 종료 시각을 앞당겨도 이 값 | D-RNT-64·181 |
 | `deny_reason` | NO_BEACON | 비콘을 인식하지 못함 | D-RNT-53 |
 | `deny_reason` | BEACON_UNKNOWN | 비콘 확인 불가(사본에 없는 비콘) | D-RNT-66 |
 | `deny_reason` | STATION_CLOSED | 운영하지 않는 대여소 | D-RNT-15 |
@@ -804,7 +804,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `bike_no` | varchar(10) | N | 없음 | 자전거 식별번호 | F-RNT-01·03·09·13·24·31 |
 | `usage_status` | varchar(16) | N | 'UNPLACED' | 이용 상태 | F-RNT-01·03·04·09·13·18·20·24 |
 | `unrecovered_reason` | varchar(16) | Y | 없음 | 미회수의 회수 사유 | F-RNT-09·14·18·20·21 |
-| `current_station_id` | varchar(40) | Y | 없음 | 현재 대여소. 대기와 임시잠금 판정 대여소에 씀 | F-RNT-03·24·30·31 |
+| `current_station_id` | varchar(40) | Y | 없음 | 현재 대여소. 대여 중과 임시잠금이면 비움. 임시잠금을 판정한 대여소는 `lock_judgement.station_id`에 둠 | F-RNT-03·24·30·31 |
 | `rent_request_id` | varchar(40) | Y | 없음 | 자전거를 선점한 대여 요청 번호 | F-RNT-01·08 |
 | `rental_id` | varchar(40) | Y | 없음 | 진행 중인 대여 번호 | F-RNT-01·03·16 |
 | `lost_cause` | varchar(16) | Y | 없음 | 분실 원인 | F-RNT-09·14·20·25 |
@@ -817,7 +817,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `long_resend_at` | timestamptz | Y | 없음 | 장기 미회수 Y를 다음에 다시 보낼 시각. N이 되면 NULL | F-RNT-09·24 |
 | `state_changed_at` | timestamptz | N | 없음 | 이용 상태나 현재 대여소를 마지막으로 바꿔 저장한 시각. 늦은 미발견·회수 실패를 가리고(D-RNT-122), 실패한 대여의 늦은 열림을 확정할지 정하는 기준(D-RNT-152) | F-RNT-16·24·25 |
 | `state_device_key` | bytea | Y | 없음 | 이용 상태 반영 순번의 단말 | F-RNT-16 |
-| `state_event_seq` | bigint | Y | 없음 | 이용 상태를 대여 중 ↔ 임시잠금으로 마지막으로 바꾼 사건 순번. 늦게 온 앞 사건은 상태를 되돌리지 않음(D-RNT-28) | F-RNT-16 |
+| `state_event_seq` | bigint | Y | 없음 | 이용 상태를 대여 중 ↔ 임시잠금으로 마지막으로 바꾼 사건 순번. 뒤 사건인데 상태가 이미 같으면 순번만 올림. 늦게 온 앞 사건은 상태를 되돌리지 않음(D-RNT-28) | F-RNT-16 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -1034,7 +1034,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_cursor_key` | `octet_length(device_key) = 32 AND ack_seq >= 0` | 키 길이와 음수 금지 | 부록 B.1 |
 | INDEX | `ix_cursor_bike` | `(bike_no)` | 자전거의 단말 찾기 | F-RNT-16 |
 
-확인 순번은 `UPDATE device_cursor SET ack_seq = :새 값 WHERE device_key = ? AND ack_seq < :새 값`으로만 올립니다. 새 값은 지금 확인 순번 다음부터 `device_event`에 있거나 이번 메시지에서 서명 오류로 버린 순번이 빈 곳 없이 이어지는 마지막 순번입니다. 같은 단말의 메시지는 이 행을 잠그고 차례로 처리합니다.
+확인 순번은 `UPDATE device_cursor SET ack_seq = :새 값 WHERE device_key = ? AND ack_seq < :새 값`으로만 올립니다. 새 값은 지금 확인 순번 다음부터 `device_event`나 `lock_judgement`에 있거나(사건을 지운 뒤에도 잠금 판정은 남음, 6장) 이번 메시지에서 서명 오류로 버린 순번이 빈 곳 없이 이어지는 마지막 순번입니다. 같은 단말의 메시지는 이 행을 잠그고 차례로 처리합니다.
 
 ### 3.17 device_boot_anchor
 
@@ -1286,7 +1286,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | INDEX | `ix_anomaly_bike` | `(bike_no, occurred_at DESC)` | 자전거의 이상 건 | F-RNT-13·15 |
 | INDEX | `ix_anomaly_closed` | `(closed_at) WHERE status = 'CLOSED'` | 처리 후 1년 지난 건 정리 | 부록 B.3 |
 
-`dedupe_key`가 있는 건은 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 스케줄이 두 pod에서 돌아도 한 건입니다. 센서 오류의 요청 번호는 대여 요청 번호나 예비 경로의 임시잠금 해제 요청 번호이고, 닫힌 건이 있어도 다시 넣지 않습니다. 세션 키로 한 임시잠금 해제의 센서 오류는 요청 번호가 없고 `pk_device_event`로 한 번만 처리하므로 키를 비웁니다(D-RNT-193). 요금 반영 지연은 반영 전인 차수가 더 없으면 시스템이 닫습니다(D-RNT-85).
+`dedupe_key`가 있는 건은 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 스케줄이 두 pod에서 돌아도 한 건입니다. 센서 오류의 요청 번호는 대여 요청 번호나 예비 경로의 임시잠금 해제 요청 번호이고, 닫힌 건이 있어도 다시 넣지 않습니다. 세션 키로 한 임시잠금 해제의 센서 오류는 요청 번호가 없고 `pk_device_event`로 한 번만 처리하므로 키를 비웁니다(D-RNT-193). 잠금 결과에서 남기는 GPS 거리 초과·GPS 부족·설치되지 않은 비콘·종료된 대여의 잠금·시각 추정 차이와 세션 키로 푼 종료된 대여의 임시잠금 해제도 같은 이유로 키를 비웁니다. 요금 반영 지연은 반영 전인 차수가 더 없으면 시스템이 닫습니다(D-RNT-85).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

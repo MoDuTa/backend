@@ -42,6 +42,7 @@ public class ReconcileDailyRefunds {
     private static final int MAX_PAGES = 1000;
     private static final int MAX_BACKFILL_DAYS = 30;
     private static final Duration RETRY_DELAY = Duration.ofMinutes(5);
+    private static final Duration DELAY_ALERT_THRESHOLD = Duration.ofHours(1);
 
     private final TenantSnapshotRepository snapshotRepository;
     private final PaymentHoldRepository repository;
@@ -112,6 +113,8 @@ public class ReconcileDailyRefunds {
         int doneCount = 0;
         for (PendingRefundReconcileRow row : pendingRows) {
             try {
+                // D-MIL-48: 1시간 경과 PENDING 건은 이번 회차가 성공하거나 중간 예외가 나도 경보가 누락되지 않게 먼저 점검한다
+                publishDelayAlertIfDue(row.tenantId(), row.targetDate());
                 if (reconcileOne(row.tenantId(), row.targetDate())) {
                     doneCount++;
                 }
@@ -141,15 +144,19 @@ public class ReconcileDailyRefunds {
         LocalRefundSummary localBefore = repository.summarizeLocalRefunds(tenantId, dayStart, nextDayStart);
 
         if (matches(paymentSummary, localBefore)) {
-            transactionTemplate.executeWithoutResult(status -> repository.markRefundReconcileDone(
-                    tenantId,
-                    targetDate,
-                    paymentSummary.refundCount(),
-                    paymentSummary.mileageRestoreAmountTotal(),
-                    localBefore.refundCount(),
-                    localBefore.restoreSum(),
-                    0,
-                    databaseTime.now()));
+            transactionTemplate.executeWithoutResult(status -> {
+                Instant completedAt = databaseTime.now();
+                publishDelayAlertIfDueInTx(tenantId, targetDate, completedAt);
+                repository.markRefundReconcileDone(
+                        tenantId,
+                        targetDate,
+                        paymentSummary.refundCount(),
+                        paymentSummary.mileageRestoreAmountTotal(),
+                        localBefore.refundCount(),
+                        localBefore.restoreSum(),
+                        0,
+                        completedAt);
+            });
             return true;
         }
 
@@ -214,21 +221,26 @@ public class ReconcileDailyRefunds {
         LocalRefundSummary localAfter = repository.summarizeLocalRefunds(tenantId, dayStart, nextDayStart);
         final int filledFinal = filled;
         if (!amountConflict && matches(paymentSummary, localAfter)) {
-            transactionTemplate.executeWithoutResult(status -> repository.markRefundReconcileDone(
-                    tenantId,
-                    targetDate,
-                    paymentSummary.refundCount(),
-                    paymentSummary.mileageRestoreAmountTotal(),
-                    localAfter.refundCount(),
-                    localAfter.restoreSum(),
-                    filledFinal,
-                    databaseTime.now()));
+            transactionTemplate.executeWithoutResult(status -> {
+                Instant completedAt = databaseTime.now();
+                publishDelayAlertIfDueInTx(tenantId, targetDate, completedAt);
+                repository.markRefundReconcileDone(
+                        tenantId,
+                        targetDate,
+                        paymentSummary.refundCount(),
+                        paymentSummary.mileageRestoreAmountTotal(),
+                        localAfter.refundCount(),
+                        localAfter.restoreSum(),
+                        filledFinal,
+                        completedAt);
+            });
             return true;
         }
 
         // E2: 채운 뒤에도 차이가 있거나 금액 충돌이면 MISMATCH 전환 + EV-COM-01 1회 발행
         transactionTemplate.executeWithoutResult(status -> {
             Instant alertAt = databaseTime.now();
+            publishDelayAlertIfDueInTx(tenantId, targetDate, alertAt);
             boolean transitioned = repository.markRefundReconcileMismatchIfPending(
                     tenantId,
                     targetDate,
@@ -253,9 +265,30 @@ public class ReconcileDailyRefunds {
         return false;
     }
 
+    private void publishDelayAlertIfDue(String tenantId, LocalDate targetDate) {
+        transactionTemplate.executeWithoutResult(status -> {
+            Instant now = databaseTime.now();
+            publishDelayAlertIfDueInTx(tenantId, targetDate, now);
+        });
+    }
+
     private void scheduleRetry(String tenantId, LocalDate targetDate, int filledDelta) {
-        transactionTemplate.executeWithoutResult(status -> repository.scheduleRefundReconcileRetry(
-                tenantId, targetDate, filledDelta, databaseTime.now().plus(RETRY_DELAY)));
+        transactionTemplate.executeWithoutResult(status -> {
+            Instant now = databaseTime.now();
+            repository.scheduleRefundReconcileRetry(tenantId, targetDate, filledDelta, now.plus(RETRY_DELAY));
+            publishDelayAlertIfDueInTx(tenantId, targetDate, now);
+        });
+    }
+
+    private void publishDelayAlertIfDueInTx(String tenantId, LocalDate targetDate, Instant now) {
+        repository
+                .markRefundReconcileDelayAlertedIfDue(tenantId, targetDate, now.minus(DELAY_ALERT_THRESHOLD), now)
+                .ifPresent(createdAt -> {
+                    long delayedMinutes = Math.max(
+                            DELAY_ALERT_THRESHOLD.toMinutes(),
+                            Duration.between(createdAt, now).toMinutes());
+                    MileageAlertEvents.publishRefundReconcileDelayed(outbox, tenantId, targetDate, delayedMinutes, now);
+                });
     }
 
     private static boolean matches(DailyRefundSummary payment, LocalRefundSummary local) {

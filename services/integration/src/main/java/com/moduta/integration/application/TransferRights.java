@@ -25,8 +25,11 @@ public class TransferRights {
     private final Billing billing;
     private final Mileage mileage;
     private final Rental rental;
-    // Payment 계약 확정 전 운영 어댑터는 등록하지 않는다.
+    // API-PAY-15. 지역별 결제 수단 매핑과 수신 서비스 배포 전에는 운영 어댑터를 등록하지 않는다.
     public interface LegacyPayment {
+        // 지역별 승인된 대응표에서만 조회한다. 외부 호출 없이 동작해야 한다.
+        Optional<String> methodType(String sourceSystemId, String legacyMethod);
+
         JsonNode send(String request, JsonNode body);
     }
 
@@ -229,10 +232,36 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
             }
         }
         String request = old.orElseGet(() -> numbers.nextUuid().toString());
-        JsonNode body = payload(item, request);
-        String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
+        JsonNode body;
         int attempt = 1;
         if (old.isEmpty()) {
+            try {
+                if (item.kind.equals("PAYMENT")) {
+                    var paid = java.time.OffsetDateTime.parse(value(item.values, "paidAt"))
+                            .toInstant();
+                    var refunded = item.values.hasNonNull("refundedAt")
+                            ? java.time.OffsetDateTime.parse(value(item.values, "refundedAt"))
+                                    .toInstant()
+                            : paid;
+                    var expires = (paid.isAfter(refunded) ? paid : refunded)
+                            .atZone(java.time.ZoneId.of("Asia/Seoul"))
+                            .plusYears(5)
+                            .toInstant();
+                    if (!java.time.Instant.now().isBefore(expires)) {
+                        expirePayment(item);
+                        return Optional.empty();
+                    }
+                }
+                body = payload(item, request);
+            } catch (IllegalArgumentException | java.time.DateTimeException e) {
+                if (!item.kind.equals("PAYMENT")) throw e;
+                db.sql(
+                                "update migration_item set status='HELD',reason_code='ITG_SCHEMA_INVALID' where import_item_id=?")
+                        .param(id)
+                        .update();
+                return Optional.empty();
+            }
+            String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
             db.sql("""
  insert into transfer_request(request_id,member_id,origin_id,item_id,account_request_id,purpose,request_hash,status,first_sent_at,attempt_no)
  values(?,?,?,?,?,?,?,'PROCESSING',clock_timestamp(),1)
@@ -296,11 +325,29 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
         var body = json.createObjectNode().put("userId", i.user).put("tenantId", permission.region());
         switch (i.kind) {
             case "PAYMENT" -> {
-                body.put("requestId", id).put("legacyOrgId", i.org).put("legacyPaymentId", i.code);
-                for (String k : List.of(
-                        "paidAt", "paidAmount", "legacyPassId", "productName", "paymentMethod", "paymentStatus"))
-                    body.put(k, value(v, k));
-                for (String k : List.of("refundedAt", "refundAmount")) if (v.hasNonNull(k)) body.put(k, value(v, k));
+                String method = value(v, "paymentMethod");
+                String type = payment.orElseThrow()
+                        .methodType(i.system, method)
+                        .filter(t -> t.matches("[A-Z0-9_]{1,20}"))
+                        .orElseThrow(IllegalArgumentException::new);
+                body.put("reflectRequestId", id)
+                        .put("sourceSystemId", i.system)
+                        .put("legacyPaymentId", i.code)
+                        .put("productName", value(v, "productName"))
+                        .put("legacyMethod", method)
+                        .put("methodType", type)
+                        .put("amount", Integer.parseInt(value(v, "paidAmount")))
+                        .put(
+                                "closedAt",
+                                OffsetDateTime.parse(value(v, "paidAt")).toString())
+                        .put("closedAtPrecision", "SECOND");
+                if (v.hasNonNull("legacyPassId")) body.put("sourcePassId", value(v, "legacyPassId"));
+                if (v.hasNonNull("refundedAt") || v.hasNonNull("refundAmount"))
+                    body.put(
+                                    "refundCompletedAt",
+                                    OffsetDateTime.parse(value(v, "refundedAt")).toString())
+                            .put("refundCompletedAtPrecision", "SECOND")
+                            .put("refundAmount", Integer.parseInt(value(v, "refundAmount")));
             }
             case "PASS" -> {
                 String state = value(v, "passStatus");
@@ -380,10 +427,25 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
         String result = value(data, "outcome");
         switch (w.item.kind) {
             case "PAYMENT" -> {
-                check(w.id.equals(value(data, "requestId"))
-                        && result.equals("STORED")
-                        && data.path("saved").equals(w.body));
-                return new Saved(value(data, "paymentId"), "", "");
+                check(w.id.equals(value(data, "reflectRequestId"))
+                        && Set.of("SAVED", "LINKED").contains(result)
+                        && !data.hasNonNull("rejectReason")
+                        && result.equals("LINKED") == data.hasNonNull("firstReflectRequestId"));
+                var saved = data.path("saved");
+                OffsetDateTime.parse(value(saved, "savedAt"));
+                for (String name : w.body.propertyNames()) {
+                    if (name.equals("reflectRequestId")) continue;
+                    if (name.equals("closedAt") || name.equals("refundCompletedAt")) {
+                        check(OffsetDateTime.parse(value(w.body, name))
+                                .isEqual(OffsetDateTime.parse(value(saved, name))));
+                    } else check(w.body.path(name).equals(saved.path(name)));
+                }
+                for (String name :
+                        List.of("sourcePassId", "refundCompletedAt", "refundCompletedAtPrecision", "refundAmount"))
+                    check(w.body.hasNonNull(name) == saved.hasNonNull(name));
+                String first = result.equals("LINKED") ? value(data, "firstReflectRequestId") : "";
+                check(!w.id.equals(first));
+                return new Saved(value(data, "paymentId"), "", first);
             }
             case "PASS" -> {
                 check(w.id.equals(value(data, "successionRequestId")) && result.equals("STORED"));
@@ -453,11 +515,26 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                 .asString(data.path("reason").asString(outcome));
         String key = switch (w.item.kind) {
             case "PASS" -> "successionRequestId";
-            case "RENTAL" -> "reflectRequestId";
+            case "RENTAL", "PAYMENT" -> "reflectRequestId";
             default -> "requestId";
         };
         if (!w.id.equals(data.path(key).asString(""))) {
             stop(w, "ITG_TRANSFER_RESULT_INVALID", false);
+            return;
+        }
+        if (w.item.kind.equals("PAYMENT")) {
+            boolean expired = outcome.equals("REJECTED")
+                    && reason.equals("RETENTION_EXPIRED")
+                    && !data.hasNonNull("paymentId")
+                    && !data.hasNonNull("saved")
+                    && !data.hasNonNull("firstReflectRequestId");
+            if (expired) {
+                if (db.sql(
+                                        "update transfer_request set status='REJECTED',reason_code='RETENTION_EXPIRED',responded_at=clock_timestamp(),finalized_at=clock_timestamp() where request_id=? and attempt_no=? and status='PROCESSING'")
+                                .params(w.id, w.attempt)
+                                .update()
+                        == 1) expirePayment(w.item);
+            } else stop(w, "ITG_TRANSFER_RESULT_INVALID", false);
             return;
         }
         if (w.item.kind.equals("RENTAL") && outcome.equals("HELD")) {
@@ -539,6 +616,13 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
     private String walletHash(JsonNode body) {
         return ReceiveAssets.digest(
                 json.writeValueAsBytes(List.of(value(body, "sourceRecordId"), value(body, "sourceAmount"))));
+    }
+
+    private void expirePayment(Item item) {
+        db.sql("update migration_item set status='EXCLUDED',reason_code='OLD_PAYMENT' where import_item_id=?")
+                .param(item.id)
+                .update();
+        finishItem(item);
     }
 
     private void finishItem(Item item) {

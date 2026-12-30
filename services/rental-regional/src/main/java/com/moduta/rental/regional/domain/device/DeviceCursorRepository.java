@@ -128,7 +128,7 @@ public class DeviceCursorRepository {
     }
 
     /**
-     * 저장했거나 버린 순번이 빈 곳 없이 이어지는 데까지 확인 순번을 올린다.
+     * 저장했거나 버린 순번이 빈 곳 없이 이어지는 데까지 확인 순번을 올린다. 보존 기간이 지나 사건은 지우고 판정만 남은 잠금도 저장한 것으로 본다(부록 B.3).
      *
      * @param ackSeq 지금 확인 순번
      * @param discardedSeqs 저장하지 않고 버린 순번
@@ -139,6 +139,8 @@ public class DeviceCursorRepository {
                 SELECT COALESCE(max(event_seq), :ackSeq)
                 FROM (SELECT event_seq, row_number() OVER (ORDER BY event_seq) AS nth
                       FROM (SELECT event_seq FROM device_event WHERE device_key = :key
+                            UNION
+                            SELECT event_seq FROM lock_judgement WHERE device_key = :key
                             UNION
                             SELECT unnest(CAST(:discardedSeqs AS bigint[]))) AS handled
                       WHERE event_seq > :ackSeq) AS numbered

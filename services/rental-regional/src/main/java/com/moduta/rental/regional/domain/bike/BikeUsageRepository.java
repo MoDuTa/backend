@@ -1,5 +1,9 @@
 package com.moduta.rental.regional.domain.bike;
 
+import com.moduta.rental.regional.domain.device.DeviceKey;
+import com.moduta.rental.regional.domain.device.EventRef;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -58,7 +62,8 @@ public class BikeUsageRepository {
     private BikeUsage get(String bikeNo, String lock) {
         return jdbc.sql("""
                 SELECT usage_status, unrecovered_reason, current_station_id, rent_request_id, rental_id,
-                       is_long_unrecovered, state_changed_at
+                       is_long_unrecovered, state_changed_at, encode(state_device_key, 'base64') AS state_device_key,
+                       state_event_seq
                 FROM bike_usage WHERE bike_no = :bikeNo
                 """ + lock)
                 .param("bikeNo", bikeNo)
@@ -70,8 +75,14 @@ public class BikeUsageRepository {
                         rs.getString("rent_request_id"),
                         rs.getString("rental_id"),
                         rs.getBoolean("is_long_unrecovered"),
-                        rs.getObject("state_changed_at", OffsetDateTime.class)))
+                        rs.getObject("state_changed_at", OffsetDateTime.class),
+                        toStateEvent(rs)))
                 .single();
+    }
+
+    private static @Nullable EventRef toStateEvent(ResultSet rs) throws SQLException {
+        @Nullable String key = rs.getString("state_device_key");
+        return key == null ? null : new EventRef(DeviceKey.of(key), rs.getLong("state_event_seq"));
     }
 
     /**
@@ -144,6 +155,54 @@ public class BikeUsageRepository {
                 .param("now", now)
                 .update();
         addHistory(before, UsageStatus.RIDING, null, null, cause, rentalId, now);
+    }
+
+    /** 반납 불가인 대여 중 자전거를 임시잠금으로 바꾼다. 이미 임시잠금이면 이용 상태 반영 순번만 올린다(부록 B.1). */
+    public void lockTemporarily(BikeUsage before, String rentalId, EventRef event, OffsetDateTime now) {
+        applyEvent(before, UsageStatus.TEMP_LOCKED, UsageCause.TEMP_LOCKED, rentalId, event, now);
+    }
+
+    /** 임시잠금을 푼 자전거를 대여 중으로 바꾼다. 이미 대여 중이면 이용 상태 반영 순번만 올린다. */
+    public void unlockTemporarily(BikeUsage before, String rentalId, EventRef event, OffsetDateTime now) {
+        applyEvent(before, UsageStatus.RIDING, UsageCause.TEMP_UNLOCKED, rentalId, event, now);
+    }
+
+    private void applyEvent(
+            BikeUsage before, UsageStatus to, UsageCause cause, String rentalId, EventRef event, OffsetDateTime now) {
+        boolean isChanged = before.status() != to;
+        jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = :to, state_changed_at = CASE WHEN :isChanged THEN :now ELSE state_changed_at END,
+                    state_device_key = :key, state_event_seq = :eventSeq
+                WHERE bike_no = :bikeNo
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("to", to.name())
+                .param("isChanged", isChanged)
+                .param("now", now)
+                .param("key", event.key().bytes())
+                .param("eventSeq", event.eventSeq())
+                .update();
+        if (isChanged) {
+            addHistory(before, to, null, null, cause, rentalId, now);
+        }
+    }
+
+    /** 반납한 자전거를 대기로 바꾸고 반납한 대여소에 둔다. */
+    public void finishRide(BikeUsage before, String rentalId, String stationId, EventRef event, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = 'IDLE', rental_id = NULL, current_station_id = :stationId, state_changed_at = :now,
+                    state_device_key = :key, state_event_seq = :eventSeq
+                WHERE bike_no = :bikeNo
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("stationId", stationId)
+                .param("now", now)
+                .param("key", event.key().bytes())
+                .param("eventSeq", event.eventSeq())
+                .update();
+        addHistory(before, UsageStatus.IDLE, null, stationId, UsageCause.RETURNED, rentalId, now);
     }
 
     /**

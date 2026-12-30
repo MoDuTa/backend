@@ -36,6 +36,11 @@ public record FeeItems(
                 policy.policyVersion(), chargeUnitMinutes, unitFee, graceMinutes, policy.feeCap(), theftHours));
     }
 
+    /** 도난 전환 예정 시각 */
+    public OffsetDateTime theftConvertAt(OffsetDateTime dueAt) {
+        return dueAt.plusHours(theftHours);
+    }
+
     /** 초과 요금(원). 종료 시각이 도난 전환 예정 시각보다 늦으면 그 시각까지만 센다(D-RNT-182). */
     public int calculate(OffsetDateTime dueAt, OffsetDateTime endedAt) {
         Duration limit = Duration.ofHours(theftHours);

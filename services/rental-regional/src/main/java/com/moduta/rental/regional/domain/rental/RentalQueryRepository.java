@@ -94,6 +94,15 @@ public class RentalQueryRepository {
                 .optional();
     }
 
+    /** 본인의 대여 */
+    public Optional<RentalRecord> findMine(String rentalId, String userId) {
+        return jdbc.sql(SELECT + "WHERE r.rental_id = :rentalId AND r.user_id = :userId")
+                .param("rentalId", rentalId)
+                .param("userId", userId)
+                .query(RentalQueryRepository::toRental)
+                .optional();
+    }
+
     /** 본인의 끝난 대여 */
     public Optional<RentalRecord> findMineEnded(String rentalId, String userId) {
         return jdbc.sql(SELECT + "WHERE r.rental_id = :rentalId AND r.user_id = :userId AND r.status = 'ENDED'")
