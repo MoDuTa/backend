@@ -183,8 +183,8 @@ class DeleteExpiredRecordsTest {
     }
 
     private void addRun(String baseAt) {
-        rows.run("INSERT INTO refresh_run (base_at, status, reason, started_at, finished_at) VALUES ('" + baseAt
-                + "', 'FAILED', 'API_ERROR', '" + baseAt + "', '" + baseAt + "')");
+        rows.run("INSERT INTO refresh_run (base_at, status, started_at, finished_at) VALUES ('" + baseAt
+                + "', 'FINISHED', '" + baseAt + "', '" + baseAt + "')");
     }
 
     private void addPlan(String planId, String baseAt) {
@@ -193,14 +193,15 @@ class DeleteExpiredRecordsTest {
                 + planId + "', t, t, t + interval '2 hours', t + interval '10 minutes' FROM (SELECT '" + baseAt
                 + "'::timestamptz AS t) base");
         rows.run("INSERT INTO relocation_plan_station"
-                + " (center_id, plan_id, station_id, apply_type, min_stock, optimal_stock, max_stock) VALUES ('C1', '"
-                + planId + "', 'S1', 'FORECAST_POLICY', 1, 2, 3)");
+                + " (center_id, plan_id, station_id, min_stock, optimal_stock, max_stock) VALUES ('C1', '"
+                + planId + "', 'S1', 1, 2, 3)");
     }
 
     private void addTarget(String planId, String baseAt) {
         rows.run("INSERT INTO truck_target (center_id, base_at, plan_id, valid_from, valid_until) SELECT 'C1', t, '"
                 + planId + "', t, t + interval '10 minutes' FROM (SELECT '" + baseAt + "'::timestamptz AS t) base");
-        rows.run("INSERT INTO truck_target_station (center_id, base_at, station_id, plan_id, direction) VALUES ('C1', '"
-                + baseAt + "', 'S1', '" + planId + "', 'NONE')");
+        rows.run("INSERT INTO truck_target_station"
+                + " (center_id, base_at, station_id, plan_id, direction, policy, policy_version) VALUES ('C1', '"
+                + baseAt + "', 'S1', '" + planId + "', 'NONE', 'T', 't-1')");
     }
 }
