@@ -265,14 +265,14 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_wlock_accepted` | `status <> 'PROCESSING' OR accepted_at IS NOT NULL` | 잠금에는 접수 시각이 있음. 새 요청과 앞뒤를 비교하는 기준 | D-BIL-07 |
 | INDEX | `ix_wlock_confirmed` | `(user_id) WHERE status = 'CONFIRMED'` | 탈퇴가 확정된 회원인지 확인(F-BIL-23 2단계) | D-BIL-35 |
 
-상태는 `UPDATE … WHERE user_id = ? AND withdrawal_request_id = ? AND status = 'PROCESSING'`으로만 바꿉니다. 다른 요청 번호의 확정은 바뀐 행이 0이라 이용권을 소멸시키지 않고 `ops_case`에 남깁니다(F-BIL-20 E1).
+상태는 `UPDATE … WHERE user_id = ? AND withdrawal_request_id = ? AND status = 'PROCESSING'`으로만 바꿉니다. 다른 요청 번호의 확정은 바뀐 행이 0이라 이용권을 소멸시키지 않고 `ops_case`에 남깁니다(F-BIL-20 E1). 접수 시각이 더 늦은 새 요청이 오면 앞 요청의 행을 먼저 `REPLACED`로 닫고, 새 요청이 청구 확인을 통과한 때만 새 행을 넣습니다. 그 회원의 다른 행 가운데 `accepted_at`이 같거나 더 늦은 것 또는 `CONFIRMED`가 있으면 아무 행도 바꾸지 않습니다(D-BIL-63).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `status` | PROCESSING | 탈퇴 처리 중 | 0.3 |
 | `status` | CANCELED | 탈퇴 취소. 취소가 먼저 온 경우도 이 값으로 먼저 넣어 늦은 잠금을 막음 | 0.3, F-BIL-20 1단계 |
 | `status` | CONFIRMED | 탈퇴 확정 | 0.3 |
-| `status` | REPLACED | 접수 시각이 더 늦은 새 요청의 잠금으로 바뀜. 화면에는 탈퇴 취소와 같게 보임 | F-BIL-13 E2 |
+| `status` | REPLACED | 접수 시각이 더 늦은 새 요청이 와서 끝남. 새 요청이 거절돼도 이 값으로 닫음. 화면에는 탈퇴 취소와 같게 보임 | F-BIL-13 E2, D-BIL-63 |
 
 ### 3.3 purchase_order
 
