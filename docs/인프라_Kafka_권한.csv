@@ -13,8 +13,8 @@ account.central,TOPIC,LITERAL,central.account.signup-consent-cleanup-requested,C
 account.central,TOPIC,LITERAL,central.account.tenant-master-password-changed,Create Write,confirmed
 account.central,TOPIC,LITERAL,central.account.withdrawal-canceled,Create Write,confirmed
 account.central,TOPIC,LITERAL,central.account.withdrawal-confirmed,Create Write,confirmed
-account.central,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Create Write,proposed
-account.central,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Create Write,proposed
+account.central,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Create Write,confirmed
+account.central,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Create Write,confirmed
 account.central,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
 account.central,TOPIC,LITERAL,central.tenant.status-changed.account-central.dlt,Create Write,confirmed
 account.central,TOPIC,LITERAL,central.tenant.status-changed.account-central.retry-1000,Create Write Read,confirmed
@@ -282,24 +282,24 @@ infra.central,TOPIC,LITERAL,central.tenant.deployment-result-resend-requested.in
 integration.region-001,GROUP,PREFIXED,integration-001,Read,confirmed
 integration.region-001,TOPIC,LITERAL,001.integration.ops-alert-requested,Create Write,confirmed
 integration.region-001,TOPIC,LITERAL,001.integration.source-correction-requested,Create Write,confirmed
-integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001,Read,proposed
-integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.dlt,Create Write,proposed
-integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-1000,Create Write Read,proposed
-integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-30000,Create Write Read,proposed
-integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-300000,Create Write Read,proposed
-integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-5000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001,Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.dlt,Create Write,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-1000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-30000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-300000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.retry-5000,Create Write Read,confirmed
 integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled,Read,confirmed
 integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.dlt,Create Write,confirmed
 integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.retry-1000,Create Write Read,confirmed
 integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.retry-30000,Create Write Read,confirmed
 integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.retry-300000,Create Write Read,confirmed
 integration.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.retry-5000,Create Write Read,confirmed
-integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Read,proposed
-integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.dlt,Create Write,proposed
-integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-1000,Create Write Read,proposed
-integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-30000,Create Write Read,proposed
-integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-300000,Create Write Read,proposed
-integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-5000,Create Write Read,proposed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.dlt,Create Write,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-1000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-30000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-300000,Create Write Read,confirmed
+integration.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.retry-5000,Create Write Read,confirmed
 integration.region-001,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
 integration.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-001.dlt,Create Write,confirmed
 integration.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-001.retry-1000,Create Write Read,confirmed
@@ -309,24 +309,24 @@ integration.region-001,TOPIC,LITERAL,central.tenant.status-changed.integration-0
 integration.region-002,GROUP,PREFIXED,integration-002,Read,confirmed
 integration.region-002,TOPIC,LITERAL,002.integration.ops-alert-requested,Create Write,confirmed
 integration.region-002,TOPIC,LITERAL,002.integration.source-correction-requested,Create Write,confirmed
-integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002,Read,proposed
-integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.dlt,Create Write,proposed
-integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-1000,Create Write Read,proposed
-integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-30000,Create Write Read,proposed
-integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-300000,Create Write Read,proposed
-integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-5000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002,Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.dlt,Create Write,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-1000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-30000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-300000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.retry-5000,Create Write Read,confirmed
 integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled,Read,confirmed
 integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.dlt,Create Write,confirmed
 integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.retry-1000,Create Write Read,confirmed
 integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.retry-30000,Create Write Read,confirmed
 integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.retry-300000,Create Write Read,confirmed
 integration.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.retry-5000,Create Write Read,confirmed
-integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Read,proposed
-integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.dlt,Create Write,proposed
-integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-1000,Create Write Read,proposed
-integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-30000,Create Write Read,proposed
-integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-300000,Create Write Read,proposed
-integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-5000,Create Write Read,proposed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.dlt,Create Write,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-1000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-30000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-300000,Create Write Read,confirmed
+integration.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.retry-5000,Create Write Read,confirmed
 integration.region-002,TOPIC,LITERAL,central.tenant.status-changed,Read,confirmed
 integration.region-002,TOPIC,LITERAL,central.tenant.status-changed.integration-002.dlt,Create Write,confirmed
 integration.region-002,TOPIC,LITERAL,central.tenant.status-changed.integration-002.retry-1000,Create Write Read,confirmed
@@ -588,13 +588,13 @@ kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed.prediction-001
 kafka-replay.region-001,TOPIC,LITERAL,001.station.station-changed.rental-001.dlt,Read,confirmed
 kafka-replay.region-001,TOPIC,LITERAL,central.account.driver-status-changed,Write,confirmed
 kafka-replay.region-001,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-001.dlt,Read,confirmed
-kafka-replay.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001,Write,proposed
-kafka-replay.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.dlt,Read,proposed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.first-login-completed-region-001.integration-001.dlt,Read,confirmed
 kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled,Write,confirmed
 kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-001.dlt,Read,confirmed
 kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed,Write,confirmed
-kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Write,proposed
-kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.dlt,Read,proposed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001,Write,confirmed
+kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-001.integration-001.dlt,Read,confirmed
 kafka-replay.region-001,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-001.dlt,Read,confirmed
 kafka-replay.region-001,TOPIC,LITERAL,central.billing.charge-processed,Write,confirmed
 kafka-replay.region-001,TOPIC,LITERAL,central.billing.charge-processed.rental-001.dlt,Read,confirmed
@@ -657,13 +657,13 @@ kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed.prediction-002
 kafka-replay.region-002,TOPIC,LITERAL,002.station.station-changed.rental-002.dlt,Read,confirmed
 kafka-replay.region-002,TOPIC,LITERAL,central.account.driver-status-changed,Write,confirmed
 kafka-replay.region-002,TOPIC,LITERAL,central.account.driver-status-changed.field-ops-002.dlt,Read,confirmed
-kafka-replay.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002,Write,proposed
-kafka-replay.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.dlt,Read,proposed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.first-login-completed-region-002.integration-002.dlt,Read,confirmed
 kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled,Write,confirmed
 kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-canceled.integration-002.dlt,Read,confirmed
 kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed,Write,confirmed
-kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Write,proposed
-kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.dlt,Read,proposed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002,Write,confirmed
+kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed-region-002.integration-002.dlt,Read,confirmed
 kafka-replay.region-002,TOPIC,LITERAL,central.account.withdrawal-confirmed.rental-002.dlt,Read,confirmed
 kafka-replay.region-002,TOPIC,LITERAL,central.billing.charge-processed,Write,confirmed
 kafka-replay.region-002,TOPIC,LITERAL,central.billing.charge-processed.rental-002.dlt,Read,confirmed
