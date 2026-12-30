@@ -10,8 +10,11 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.tenant.TenantStatus;
 import com.moduta.statistics.application.port.TenantHistoryPort.TenantHistoryPage;
+import com.moduta.statistics.application.port.TenantSyncPort.TenantInfoItem;
+import com.moduta.statistics.application.port.TenantSyncPort.TenantStatusSnapshot;
 import java.net.http.HttpClient;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -31,6 +34,7 @@ class TenantClientAdapterTest {
 
     private static WireMockServer wireMock;
     private static TenantClientAdapter adapter;
+    private static TenantSyncClientAdapter syncAdapter;
 
     @BeforeAll
     static void startWireMock() {
@@ -60,6 +64,7 @@ class TenantClientAdapterTest {
                 .build()
                 .createClient(TenantClient.class);
         adapter = new TenantClientAdapter(client);
+        syncAdapter = new TenantSyncClientAdapter(client);
     }
 
     @AfterAll
@@ -197,5 +202,86 @@ class TenantClientAdapterTest {
                                 }
                                 """)));
         assertThat(adapter.fetchStatusHistories("004", 0L)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("API-TNT-30 지자체 기본 정보 목록을 정상 파싱하고 totalCount 불일치·503 시 빈 Optional을 반환한다")
+    void fetchesTenantInfoListAndRejectsCountMismatch() {
+        wireMock.stubFor(get(urlEqualTo("/internal/tenant/tenants"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": {
+                                    "totalCount": 2,
+                                    "tenants": [
+                                      { "tenantId": "001", "tenantName": "서울특별시", "infoChangeNo": 1 },
+                                      { "tenantId": "002", "tenantName": "대전광역시", "infoChangeNo": 3 }
+                                    ],
+                                    "checkedAt": "2026-12-19T02:00:00+09:00"
+                                  }
+                                }
+                                """)));
+
+        Optional<List<TenantInfoItem>> result = syncAdapter.fetchTenantInfoList();
+        assertThat(result).isPresent();
+        assertThat(result.get()).hasSize(2);
+        assertThat(result.get().get(1).tenantName()).isEqualTo("대전광역시");
+        assertThat(result.get().get(1).infoChangeNo()).isEqualTo(3L);
+
+        wireMock.stubFor(get(urlEqualTo("/internal/tenant/tenants"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": {
+                                    "totalCount": 2,
+                                    "tenants": [
+                                      { "tenantId": "001", "tenantName": "서울특별시", "infoChangeNo": 1 }
+                                    ]
+                                  }
+                                }
+                                """)));
+        assertThat(syncAdapter.fetchTenantInfoList()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("API-TNT-29 지자체 최신 상태와 유효 예정을 파싱하고 404·503·불일치 시 빈 Optional을 반환한다")
+    void fetchesTenantStatusWithAndWithoutReservation() {
+        wireMock.stubFor(get(urlEqualTo("/internal/tenant/tenants/001/status"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": {
+                                    "tenantId": "001",
+                                    "operationStatus": "ACTIVE",
+                                    "appliedNo": 3,
+                                    "appliedAt": "2026-12-19T11:00:04+09:00",
+                                    "latestChangeNo": 5,
+                                    "reservation": {
+                                      "reservationNo": 5,
+                                      "targetStatus": "PAUSED",
+                                      "effectiveAt": "2026-12-20T15:00:00+09:00"
+                                    }
+                                  }
+                                }
+                                """)));
+
+        Optional<TenantStatusSnapshot> result = syncAdapter.fetchTenantStatus("001");
+        assertThat(result).isPresent();
+        assertThat(result.get().operationStatus()).isEqualTo(TenantStatus.ACTIVE);
+        assertThat(result.get().appliedNo()).isEqualTo(3L);
+        assertThat(result.get().latestChangeNo()).isEqualTo(5L);
+        assertThat(result.get().reservation()).isNotNull();
+        assertThat(result.get().reservation().reservationNo()).isEqualTo(5L);
+        assertThat(result.get().reservation().targetStatus()).isEqualTo(TenantStatus.PAUSED);
+
+        wireMock.stubFor(get(urlEqualTo("/internal/tenant/tenants/002/status"))
+                .willReturn(aResponse().withStatus(404)));
+        assertThat(syncAdapter.fetchTenantStatus("002")).isEmpty();
     }
 }

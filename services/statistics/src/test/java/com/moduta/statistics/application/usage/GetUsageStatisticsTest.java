@@ -21,6 +21,9 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +33,8 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 @IntegrationTest
 @SpringBootTest
@@ -319,6 +324,57 @@ class GetUsageStatisticsTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(StatisticsErrorCode.STT_INVALID_INPUT);
+    }
+
+    @Test
+    @DisplayName("F-STT-01 동시성(PR #464): 이용 현황 조회는 REPEATABLE_READ 스냅샷으로 대여 건수와 실이용자 수를 한 시점으로 일치시켜 반환한다")
+    void readsConsistentSnapshotUnderRepeatableReadDuringConcurrentRideReflections() throws Exception {
+        var method = GetUsageStatistics.class.getMethod("execute", GetUsageStatisticsCommand.class);
+        var txAnnotation = method.getAnnotation(Transactional.class);
+        assertThat(txAnnotation).isNotNull();
+        assertThat(txAnnotation.readOnly()).isTrue();
+        assertThat(txAnnotation.isolation()).isEqualTo(Isolation.REPEATABLE_READ);
+
+        registerAndActivate("001", "서울특별시", false);
+
+        var done = new AtomicBoolean(false);
+        var errors = new CopyOnWriteArrayList<Throwable>();
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var writer = pool.submit(() -> {
+                int seq = 0;
+                while (!done.get() && seq < 100) {
+                    seq++;
+                    ride("001", "001-rr-" + seq, "U-RR-" + seq, "2026-12-19T01:00:00Z");
+                }
+            });
+            var reader = pool.submit(() -> {
+                try {
+                    for (int i = 0; i < 25; i++) {
+                        UsageStatisticsResult result = getUsageStatistics.execute(GetUsageStatisticsCommand.builder()
+                                .startDate("2026-12-19")
+                                .endDate("2026-12-19")
+                                .unit("DAY")
+                                .build());
+                        long rentalCount = result.getSummary().getRentalCount();
+                        Long uniqueUsers = result.getSummary().getUniqueUsers();
+                        assertThat(uniqueUsers).isNotNull().isEqualTo(rentalCount);
+                        assertThat(result.getTrend()).hasSize(1);
+                        assertThat(result.getTrend().get(0).getRentalCount()).isEqualTo(rentalCount);
+                        assertThat(result.getTrend().get(0).getUniqueUsers()).isEqualTo(rentalCount);
+                        assertThat(result.getTenants()).hasSize(1);
+                        assertThat(result.getTenants().get(0).getRentalCount()).isEqualTo(rentalCount);
+                        assertThat(result.getTenants().get(0).getUniqueUsers()).isEqualTo(rentalCount);
+                    }
+                } catch (Throwable t) {
+                    errors.add(t);
+                } finally {
+                    done.set(true);
+                }
+            });
+            reader.get();
+            writer.get();
+        }
+        assertThat(errors).isEmpty();
     }
 
     private void registerAndActivate(String tenantId, String name, boolean endAfter) {

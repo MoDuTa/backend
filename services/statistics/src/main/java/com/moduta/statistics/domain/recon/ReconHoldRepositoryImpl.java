@@ -25,6 +25,7 @@ class ReconHoldRepositoryImpl implements ReconHoldRepository {
                    AND recon_kind = :reconKind
                    AND target_date = :targetDate
                    AND status = 'REBUILDING'
+                   FOR UPDATE
                 """)
                 .param("tenantId", tenantId)
                 .param("reconKind", reconKind)
@@ -66,5 +67,17 @@ class ReconHoldRepositoryImpl implements ReconHoldRepository {
                 .param("pendingReason", pendingReason)
                 .param("requestedAt", Timestamp.from(requestedAt))
                 .update();
+    }
+
+    @Override
+    public int reopenCompletedScopeIfPresent(String tenantId) {
+        return jdbc.sql("""
+                UPDATE recon_scope
+                   SET scope_status = 'ACTIVE',
+                       closed_at = NULL
+                 WHERE tenant_id = :tenantId
+                   AND source_service = 'RENTAL'
+                   AND scope_status = 'COMPLETED'
+                """).param("tenantId", tenantId).update();
     }
 }
