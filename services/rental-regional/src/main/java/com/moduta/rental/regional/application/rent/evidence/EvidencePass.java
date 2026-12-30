@@ -1,5 +1,6 @@
 package com.moduta.rental.regional.application.rent.evidence;
 
+import com.moduta.rental.regional.application.ride.LateLock;
 import com.moduta.rental.regional.domain.rental.StartedRental;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -25,8 +26,8 @@ public final class EvidencePass {
 
     private final List<SlotAsk> asks = new ArrayList<>();
     private final Set<String> waiting = new HashSet<>();
-    private final Set<String> heldLocks = new HashSet<>();
     private final Map<StartedRental, String> lateConfirmed = new HashMap<>();
+    private final List<LateLock> lateLocks = new ArrayList<>();
     private @Nullable OffsetDateTime now;
 
     EvidencePass(Supplier<OffsetDateTime> clock, Map<String, SlotReply> replies, Set<String> givenUp) {
@@ -58,11 +59,6 @@ public final class EvidencePass {
         return !asks.isEmpty();
     }
 
-    /** 이 대여의 잠금 결과를 판정하지 않고 두었다고 알린다. 이미 잠갔을 수 있어 이용 중이라고 알리지 않는다. */
-    public void holdLock(String rentalId) {
-        heldLocks.add(rentalId);
-    }
-
     void ask(SlotAsk ask) {
         asks.add(ask);
         waiting.add(ask.rentRequestId());
@@ -78,6 +74,11 @@ public final class EvidencePass {
         return replies.get(rentRequestId);
     }
 
+    /** 관리자 반납 보정으로 끝난 대여의 잠금. 이번 훑기의 사건과 해제 기록을 모두 판정한 뒤에 마저 본다. */
+    public void addLateLock(LateLock lock) {
+        lateLocks.add(lock);
+    }
+
     void addLateConfirmed(StartedRental rental, String userId) {
         lateConfirmed.put(rental, userId);
     }
@@ -86,10 +87,12 @@ public final class EvidencePass {
         return List.copyOf(asks);
     }
 
-    /** 뒤늦게 확정했고 잠금 결과가 함께 오지 않은 대여와 그 이용자 */
-    Map<StartedRental, String> stillRiding() {
-        Map<StartedRental, String> riding = new HashMap<>(lateConfirmed);
-        riding.keySet().removeIf(rental -> heldLocks.contains(rental.rentalId()));
-        return riding;
+    List<LateLock> lateLocks() {
+        return List.copyOf(lateLocks);
+    }
+
+    /** 이번 훑기에서 뒤늦게 확정한 대여와 그 이용자 */
+    Map<StartedRental, String> lateConfirmed() {
+        return Map.copyOf(lateConfirmed);
     }
 }

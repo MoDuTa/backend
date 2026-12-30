@@ -32,14 +32,26 @@ import com.moduta.rental.regional.application.rent.dto.IssueRentTicketResult;
 import com.moduta.rental.regional.application.rent.dto.ReadRentRequestResult;
 import com.moduta.rental.regional.application.rent.dto.ReadRentRequestResult.Badge;
 import com.moduta.rental.regional.application.rent.dto.ReissuePermitTokenResult;
+import com.moduta.rental.regional.application.ride.ApproveTempUnlock;
+import com.moduta.rental.regional.application.ride.GetMyActiveRental;
+import com.moduta.rental.regional.application.ride.IssueTempUnlockTicket;
+import com.moduta.rental.regional.application.ride.dto.ApproveTempUnlockCommand;
+import com.moduta.rental.regional.application.ride.dto.ApproveTempUnlockResult;
+import com.moduta.rental.regional.application.ride.dto.GetMyActiveRentalResult;
+import com.moduta.rental.regional.application.ride.dto.IssueTempUnlockTicketResult;
 import com.moduta.rental.regional.config.RentalConfig;
 import com.moduta.rental.regional.domain.RentalErrorCode;
+import com.moduta.rental.regional.domain.bike.UsageStatus;
 import com.moduta.rental.regional.domain.permit.SignedText;
 import com.moduta.rental.regional.domain.rent.FailReason;
 import com.moduta.rental.regional.domain.rent.RentRequestStatus;
 import com.moduta.rental.regional.domain.rental.RentalPeriod;
+import com.moduta.rental.regional.domain.rental.RentalRecord;
+import com.moduta.rental.regional.domain.rental.RentalStatus;
+import com.moduta.rental.regional.domain.templock.TempUnlockReason;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
@@ -68,6 +80,9 @@ class MeRentControllerTest {
 
     private static final String USER = "0193d4e7-1da0-7fa4-a501-f4c7b1632040";
     private static final String REQUEST = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001";
+    private static final String UNLOCK_REQUEST = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030";
+    private static final String RENTAL_PATH = "/me/rental/rentals/" + REQUEST;
+    private static final String UNLOCK_PATH = "/me/rental/temp-unlock-requests/" + UNLOCK_REQUEST;
     private static final String PASS = "0193d4e7-1da0-7fa4-a501-f4c7b1632010";
     private static final OffsetDateTime ISSUED_AT = OffsetDateTime.parse("2026-12-19T05:00:12Z");
     private static final OffsetDateTime DEADLINE = OffsetDateTime.parse("2026-12-19T05:01:00Z");
@@ -90,6 +105,15 @@ class MeRentControllerTest {
 
     @MockitoBean
     ReadRentRequest readRentRequest;
+
+    @MockitoBean
+    IssueTempUnlockTicket issueTempUnlockTicket;
+
+    @MockitoBean
+    ApproveTempUnlock approveTempUnlock;
+
+    @MockitoBean
+    GetMyActiveRental getMyActiveRental;
 
     // ---- API-RNT-01
 
@@ -272,7 +296,8 @@ class MeRentControllerTest {
                         .passId(PASS)
                         .rideMinutes(60)
                         .build());
-        when(deliverDeviceEvidence.execute(any())).thenReturn(new DeliverDeviceEvidenceResult(List.of(), null));
+        when(deliverDeviceEvidence.execute(any()))
+                .thenReturn(new DeliverDeviceEvidenceResult(List.of(), null, null, null, false));
         String large = "A".repeat(500_000);
 
         send(post(path("/approvals")), """
@@ -323,7 +348,10 @@ class MeRentControllerTest {
         when(deliverDeviceEvidence.execute(any()))
                 .thenReturn(new DeliverDeviceEvidenceResult(
                         List.of(new Received("ev-1", EvidenceResult.ACCEPTED)),
-                        new ReadRentRequestResult(REQUEST, RentRequestStatus.CONFIRMED, null, RENTAL, null, true)));
+                        new ReadRentRequestResult(REQUEST, RentRequestStatus.CONFIRMED, null, RENTAL, null, true),
+                        null,
+                        null,
+                        false));
 
         send(post("/me/rental/bikes/001-000123/device-evidences"), evidences(1))
                 .andExpect(status().isOk())
@@ -352,8 +380,8 @@ class MeRentControllerTest {
     @DisplayName("API-RNT-04 전달자가 이용자가 아니면 rentRequest를 null로 답하고, 증거는 50건까지 받는다")
     void deliversForOthers() throws Exception {
         when(deliverDeviceEvidence.execute(any()))
-                .thenReturn(
-                        new DeliverDeviceEvidenceResult(List.of(new Received("ev-1", EvidenceResult.DEFERRED)), null));
+                .thenReturn(new DeliverDeviceEvidenceResult(
+                        List.of(new Received("ev-1", EvidenceResult.DEFERRED)), null, null, null, false));
 
         send(post("/me/rental/bikes/001-000123/device-evidences"), evidences(50))
                 .andExpect(status().isOk())
@@ -427,6 +455,155 @@ class MeRentControllerTest {
                 post(wrong + "/approvals"),
                 "{\"deviceResponse\":{\"signedPayload\":\"cmVz\",\"signature\":\"c2ln\"}}"));
         verifyNoInteractions(readRentRequest, reissuePermitToken, approveRent);
+    }
+
+    @Test
+    @DisplayName("API-RNT-04 잠금 결과를 전달한 본인에게 끝난 대여와 반납 불가 사유, 잠금 미완료를 명세의 필드대로 답한다")
+    void deliversLock() throws Exception {
+        RentalRecord ended = RentalRecord.builder()
+                .rentalId(REQUEST)
+                .bikeNo("001-000123")
+                .status(RentalStatus.ENDED)
+                .startedAt(ISSUED_AT)
+                .endedAt(ISSUED_AT.plusMinutes(30))
+                .rentStationId("001-S1")
+                .returnStationId("001-S2")
+                .feeRevision(1)
+                .feeAmount(500)
+                .build();
+        when(deliverDeviceEvidence.execute(any()))
+                .thenReturn(new DeliverDeviceEvidenceResult(
+                        List.of(new Received("ev-1", EvidenceResult.ACCEPTED)), null, ended, "NO_BEACON", true));
+
+        send(post("/me/rental/bikes/001-000123/device-evidences"), evidences(1))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"data":{"results":[{"clientRef":"ev-1","result":"ACCEPTED"}],"rentRequest":null,
+                         "rental":{"rentalId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632001","status":"ENDED",
+                           "usageStatus":null,"endedAt":"2026-12-19T14:30:12+09:00","returnStationId":"001-S2",
+                           "feeAmount":500},
+                         "returnDenyReason":"NO_BEACON","isLockIncomplete":true}}
+                        """, JsonCompareMode.STRICT));
+    }
+
+    // ---- API-RNT-07~09
+
+    @Test
+    @DisplayName("API-RNT-07 임시잠금 해제 시도권과 허가 토큰을 명세의 필드대로 답한다")
+    void issuesTempUnlockTicket() throws Exception {
+        when(issueTempUnlockTicket.execute(USER, REQUEST, TempUnlockReason.NO_SESSION))
+                .thenReturn(new IssueTempUnlockTicketResult(
+                        UNLOCK_REQUEST, new SignedText("dG9rZW4=", "c2lnbg=="), List.of("a2V5"), DEADLINE));
+
+        send(post(RENTAL_PATH + "/temp-unlock-tickets"), "{\"reason\":\"NO_SESSION\"}")
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"data":{"unlockRequestId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+                         "permitToken":{"signedPayload":"dG9rZW4=","signature":"c2lnbg=="},"devicePublicKeys":["a2V5"],
+                         "attemptDeadlineAt":"2026-12-19T14:01:00+09:00"}}
+                        """, JsonCompareMode.STRICT));
+    }
+
+    @Test
+    @DisplayName("API-RNT-08 단말 응답과 봉인된 기록을 넘기고 허가값과 세션 키를 명세의 필드대로 답한다")
+    void approvesTempUnlock() throws Exception {
+        when(approveTempUnlock.execute(any()))
+                .thenReturn(new ApproveTempUnlockResult(
+                        UNLOCK_REQUEST,
+                        new SignedText("cGVybWl0", "c2lnbg=="),
+                        "c2Vzc2lvbg==",
+                        ISSUED_AT.plusSeconds(8),
+                        DEADLINE));
+
+        send(post(UNLOCK_PATH + "/approvals"), """
+                        {"deviceResponse":{"signedPayload":"cmVz","signature":"c2ln"},
+                         "sealedRecords":{"signedPayload":"c2VhbGVk","signature":"c2ln"}}
+                        """)
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"data":{"unlockRequestId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632030",
+                         "permit":{"signedPayload":"cGVybWl0","signature":"c2lnbg=="},"sessionKey":"c2Vzc2lvbg==",
+                         "deliverBy":"2026-12-19T14:00:20+09:00","attemptDeadlineAt":"2026-12-19T14:01:00+09:00"}}
+                        """, JsonCompareMode.STRICT));
+
+        ArgumentCaptor<ApproveTempUnlockCommand> command = ArgumentCaptor.captor();
+        verify(approveTempUnlock).execute(command.capture());
+        assertThat(command.getValue().getUserId()).isEqualTo(USER);
+        assertThat(command.getValue().getUnlockRequestId()).isEqualTo(UNLOCK_REQUEST);
+        assertThat(command.getValue().getDeviceResponse()).isEqualTo(new SignedText("cmVz", "c2ln"));
+        assertThat(command.getValue().getSealedRecords()).isEqualTo(new SignedText("c2VhbGVk", "c2ln"));
+    }
+
+    @Test
+    @DisplayName("API-RNT-07·08 거절은 명세의 HTTP 상태와 코드로 답한다")
+    void answersTempUnlockRejection() throws Exception {
+        String approval = "{\"deviceResponse\":{\"signedPayload\":\"cmVz\",\"signature\":\"c2ln\"}}";
+        when(issueTempUnlockTicket.execute(any(), any(), any()))
+                .thenThrow(new BusinessException(RentalErrorCode.RNT_RENTAL_NOT_FOUND))
+                .thenThrow(new BusinessException(RentalErrorCode.RNT_NOT_TEMP_LOCKED))
+                .thenThrow(new BusinessException(RentalErrorCode.RNT_RENTAL_ENDED));
+        for (var expected : List.of(
+                Map.entry(404, "RNT_RENTAL_NOT_FOUND"),
+                Map.entry(409, "RNT_NOT_TEMP_LOCKED"),
+                Map.entry(409, "RNT_RENTAL_ENDED"))) {
+            send(post(RENTAL_PATH + "/temp-unlock-tickets"), "{\"reason\":\"KEY_LOST\"}")
+                    .andExpect(status().is(expected.getKey()))
+                    .andExpect(jsonPath("$.code").value(expected.getValue()));
+        }
+        when(approveTempUnlock.execute(any()))
+                .thenThrow(new BusinessException(RentalErrorCode.RNT_UNLOCK_REQUEST_NOT_FOUND));
+        send(post(UNLOCK_PATH + "/approvals"), approval)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RNT_UNLOCK_REQUEST_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("API-RNT-09 진행 중 대여를 명세의 필드대로 답하고, 본인의 진행 중 대여가 아니면 200과 data null로 답한다")
+    void getsActiveRental() throws Exception {
+        when(getMyActiveRental.execute(USER, REQUEST))
+                .thenReturn(Optional.of(new GetMyActiveRentalResult(
+                        REQUEST,
+                        "001",
+                        "001-000123",
+                        RentalStatus.OVERDUE,
+                        UsageStatus.RIDING,
+                        ISSUED_AT,
+                        ISSUED_AT.plusHours(1),
+                        0,
+                        1000,
+                        ISSUED_AT.plusHours(5),
+                        false,
+                        true)))
+                .thenReturn(Optional.empty());
+
+        send(get(RENTAL_PATH), "")
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"data":{"rentalId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632001","tenantId":"001",
+                         "bikeNo":"001-000123","status":"OVERDUE","usageStatus":"RIDING",
+                         "startedAt":"2026-12-19T14:00:12+09:00","dueAt":"2026-12-19T15:00:12+09:00",
+                         "remainingSeconds":0,"estimatedOverFee":1000,"theftConvertAt":"2026-12-19T19:00:12+09:00",
+                         "isTheftHold":false,"canConfirmReturn":true,"canReportReturnFailure":true,
+                         "canReportUnlockFailure":true}}
+                        """, JsonCompareMode.STRICT));
+        send(get(RENTAL_PATH), "")
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"data\":null}", JsonCompareMode.STRICT));
+    }
+
+    @Test
+    @DisplayName("API-RNT-07~09 번호나 사유, 단말 응답의 형식이 틀리면 400으로 답한다")
+    void rejectsRideRequests() throws Exception {
+        String wrong = "/me/rental/rentals/001-0193D4E7";
+        assertInvalid(send(get(wrong), ""));
+        assertInvalid(send(post(wrong + "/temp-unlock-tickets"), "{\"reason\":\"NO_SESSION\"}"));
+        assertInvalid(send(post(RENTAL_PATH + "/temp-unlock-tickets"), "{}"));
+        assertInvalid(send(post(RENTAL_PATH + "/temp-unlock-tickets"), "{\"reason\":\"OTHER\"}"));
+        assertInvalid(send(post(UNLOCK_PATH + "/approvals"), "{}"));
+        assertInvalid(send(
+                post("/me/rental/temp-unlock-requests/x/approvals"),
+                "{\"deviceResponse\":{\"signedPayload\":\"cmVz\",\"signature\":\"c2ln\"}}"));
+        verifyNoInteractions(issueTempUnlockTicket, approveTempUnlock, getMyActiveRental);
     }
 
     private static String path(String suffix) {

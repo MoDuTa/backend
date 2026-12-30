@@ -10,6 +10,8 @@ import org.jspecify.annotations.Nullable;
  * @param requestId 요청 번호. 해제 실행과 해제 결과에만 있다
  * @param content 종류마다 다른 내용(JSON)
  * @param unlock 해제 실행과 해제 결과의 내용을 푼 값. 다른 종류면 null
+ * @param sessionUnlock 세션 키로 푼 임시잠금 해제의 결과. 다른 종류면 null
+ * @param lock 잠금 결과의 내용을 푼 값. 다른 종류면 null
  */
 public record DeviceEvent(
         long eventSeq,
@@ -18,14 +20,18 @@ public record DeviceEvent(
         @Nullable String requestId,
         DeviceTime time,
         String content,
-        @Nullable UnlockRecord unlock) {
+        @Nullable UnlockRecord unlock,
+        @Nullable UnlockResult sessionUnlock,
+        @Nullable LockRecord lock) {
 
-    /** @throws IllegalArgumentException 그 종류에 있어야 할 번호가 없거나 없어야 할 번호가 있을 때 */
+    /** @throws IllegalArgumentException 그 종류에 있어야 할 값이 없거나 없어야 할 값이 있을 때 */
     public DeviceEvent {
         if (type.hasRequestId() != (requestId != null)
                 || type.hasRequestId() != (unlock != null)
+                || (type == DeviceEventType.TEMP_UNLOCK) != (sessionUnlock != null)
+                || (type == DeviceEventType.LOCK_RESULT) != (lock != null)
                 || (rentalId == null && type != DeviceEventType.LOCK_RESULT)) {
-            throw new IllegalArgumentException("사건 종류와 번호가 맞지 않습니다: " + type);
+            throw new IllegalArgumentException("사건 종류와 내용이 맞지 않습니다: " + type);
         }
     }
 

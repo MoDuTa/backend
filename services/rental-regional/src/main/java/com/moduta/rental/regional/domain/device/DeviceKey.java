@@ -43,6 +43,11 @@ public final class DeviceKey {
         return bytes.clone();
     }
 
+    /** 한 대여의 단말끼리 구분할 짧은 값. 키 앞 4바이트의 16진수 8자다(D-RNT-227). */
+    public String shortId() {
+        return HexFormat.of().formatHex(bytes, 0, 4);
+    }
+
     /** 이 키의 단말이 서명했는지. 키나 서명의 형식이 틀려도 서명하지 않은 것으로 본다. */
     public boolean hasSigned(SignedValue value) {
         try {

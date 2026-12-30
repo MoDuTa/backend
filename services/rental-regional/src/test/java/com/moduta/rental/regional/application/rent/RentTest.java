@@ -8,6 +8,7 @@ import com.moduta.rental.regional.application.port.PassPort;
 import com.moduta.rental.regional.application.port.PolicyPort;
 import com.moduta.rental.regional.application.port.StationPort;
 import com.moduta.rental.regional.application.port.TenantPort;
+import com.moduta.rental.regional.application.ride.RideScenario;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -20,7 +21,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 /** 대여 기능의 시험. 다른 서비스만 가짜로 바꾸고 DB와 아웃박스, 서명과 암호화는 진짜를 쓴다. */
 @IntegrationTest
 @SpringBootTest
-@Import({CopyTestConfig.class, RentScenario.class})
+@Import({CopyTestConfig.class, RentScenario.class, RideScenario.class})
 @ExtendWith(CopyTestConfig.ClockReset.class)
 @MockitoBean(
         types = {
