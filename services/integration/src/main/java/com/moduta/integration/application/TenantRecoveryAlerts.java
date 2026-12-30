@@ -35,6 +35,10 @@ class TenantRecoveryAlerts {
         request("EXHAUSTED", claim.id(), claim.step(), ERROR);
     }
 
+    void exhausted(String work, String step, String error) {
+        request("EXHAUSTED", work, step, error);
+    }
+
     void asset(String job, String stage, boolean stalled) {
         request(
                 stalled ? "STALLED" : "EXHAUSTED",

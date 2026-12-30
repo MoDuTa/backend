@@ -527,10 +527,10 @@ class DriverRecoveryAndIntakeIntegrationTest {
 
     @Test
     @DisplayName(
-            "F-FOP-08 기본 3~5 · API-FOP-31: 소속 센터 하차는 입고 번호를 선발급해 API-RNT-35 호출 후 EV-FOP-02를 기록하고 고장 적재 0이면 방문을 완료한다")
+            "F-FOP-08 기본 3~5 · API-FOP-31 · D-FOP-38: 소속 센터 하차는 입고 번호를 선발급해 API-RNT-35 호출 후 EV-FOP-02를 기록하고 고장·정상 적재가 모두 0이면 방문을 완료한다")
     void centerIntakePreIssuesIntakeIdPublishesEvFop02AndClosesVisitWhenBrokenLoadReachesZero() throws Exception {
         activateSession(DRIVER_1, SESSION_1, CENTER_A);
-        jdbc.sql("update driver set normal_load = 2, broken_load = 2 where driver_id = ?")
+        jdbc.sql("update driver set normal_load = 0, broken_load = 2 where driver_id = ?")
                 .param(DRIVER_1)
                 .update();
         insertCarriedBike(BIKE_1, DRIVER_1, "BROKEN");
@@ -570,7 +570,7 @@ class DriverRecoveryAndIntakeIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.data.visitStatus").value("WORKING"))
                 .andExpect(jsonPath("$.data.intakeId").isNotEmpty())
-                .andExpect(jsonPath("$.data.normalLoad").value(2))
+                .andExpect(jsonPath("$.data.normalLoad").value(0))
                 .andExpect(jsonPath("$.data.brokenLoad").value(1))
                 .andReturn()
                 .getResponse()
@@ -2757,6 +2757,214 @@ class DriverRecoveryAndIntakeIntegrationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("TENANT_ENDED");
+    }
+
+    @Test
+    @DisplayName(
+            "F-FOP-08 기본 3~5 · D-FOP-38 · API-FOP-27·31: 정상·고장 동시 적재 센터 방문은 고장 먼저 입고해도 WORKING을 유지하고 두 순서 모두 적재 0이 되면 자동 완료된다")
+    void mixedNormalAndBrokenCenterUnloadAutoClosesInEitherOrder() throws Exception {
+        // Case 1: 정상 1대 + 고장 1대, CENTER_INTAKE 먼저 -> WORKING 유지 -> 이어서 CENTER_UNLOAD -> DONE 자동 완료
+        activateSession(DRIVER_1, SESSION_1, CENTER_A);
+        jdbc.sql("update driver set normal_load = 1, broken_load = 1 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        insertCarriedBike(BIKE_1, DRIVER_1, "BROKEN");
+        insertCarriedBike(BIKE_2, DRIVER_1, "NORMAL");
+        insertCenterVisit(VISIT_CENTER, DRIVER_1, SESSION_1, CENTER_A, 1, "PLANNED");
+        insertTask(TASK_CENTER_UNLOAD, CENTER_A, null, "CENTER_UNLOAD", VISIT_CENTER, "OPEN", 1, 0, 2, "AUTO");
+
+        when(rentalClient.applyCenterIntake(eq(BIKE_1), any(), any(CenterIntakeBody.class)))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"intakeId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"IN_REPAIR"}}
+                        """.formatted(inv.<String>getArgument(1))));
+        when(rentalClient.applyScan(eq(BIKE_2), eq(SCAN_2), any(ScanBody.class)))
+                .thenReturn(json.readTree("""
+                        {"data":{"scanId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"UNDEPLOYED","currentStationId":null,"isInspection":false,"isFirstDock":false,"stationStatus":null}}
+                        """.formatted(SCAN_2)));
+
+        mvc.perform(post("/driver/field-ops/scans/center-intake")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_1,
+                                "scanType", "CENTER_INTAKE",
+                                "bikeNo", BIKE_1,
+                                "visitId", VISIT_CENTER,
+                                "centerId", CENTER_A,
+                                "scannedAt", "2026-12-19T15:10:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.normalLoad").value(1))
+                .andExpect(jsonPath("$.data.brokenLoad").value(0))
+                .andExpect(jsonPath("$.data.visitStatus").value("WORKING"));
+
+        mvc.perform(post("/driver/field-ops/scans/dock")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_2,
+                                "scanType", "CENTER_UNLOAD",
+                                "bikeNo", BIKE_2,
+                                "visitId", VISIT_CENTER,
+                                "centerId", CENTER_A,
+                                "scannedAt", "2026-12-19T15:10:10+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.normalLoad").value(0))
+                .andExpect(jsonPath("$.data.brokenLoad").value(0))
+                .andExpect(jsonPath("$.data.visitStatus").value("DONE"));
+        assertThat(jdbc.sql("select status from visit_task where task_id = ?")
+                        .param(TASK_CENTER_UNLOAD)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+
+        // Case 2: 정상 1대 + 고장 1대, CENTER_UNLOAD 먼저 -> WORKING 유지 -> 이어서 CENTER_INTAKE -> DONE 자동 완료
+        String visitCenter2 = "0193d4e7-1da0-7fa4-a501-f4c7b1632079";
+        String scan4 = "0193d4e7-1da0-7fa4-a501-f4c7b1632144";
+        jdbc.sql("update driver set normal_load = 1, broken_load = 1 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        insertCarriedBike(BIKE_2, DRIVER_1, "NORMAL");
+        insertCarriedBike(BIKE_3, DRIVER_1, "BROKEN");
+        insertCenterVisit(visitCenter2, DRIVER_1, SESSION_1, CENTER_A, 2, "PLANNED");
+
+        when(rentalClient.applyScan(eq(BIKE_2), eq(SCAN_3), any(ScanBody.class)))
+                .thenReturn(json.readTree("""
+                        {"data":{"scanId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"UNDEPLOYED","currentStationId":null,"isInspection":false,"isFirstDock":false,"stationStatus":null}}
+                        """.formatted(SCAN_3)));
+        when(rentalClient.applyCenterIntake(eq(BIKE_3), any(), any(CenterIntakeBody.class)))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"intakeId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"IN_REPAIR"}}
+                        """.formatted(inv.<String>getArgument(1))));
+
+        mvc.perform(post("/driver/field-ops/scans/dock")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_3,
+                                "scanType", "CENTER_UNLOAD",
+                                "bikeNo", BIKE_2,
+                                "visitId", visitCenter2,
+                                "centerId", CENTER_A,
+                                "scannedAt", "2026-12-19T15:20:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.normalLoad").value(0))
+                .andExpect(jsonPath("$.data.brokenLoad").value(1))
+                .andExpect(jsonPath("$.data.visitStatus").value("WORKING"));
+
+        mvc.perform(post("/driver/field-ops/scans/center-intake")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", scan4,
+                                "scanType", "CENTER_INTAKE",
+                                "bikeNo", BIKE_3,
+                                "visitId", visitCenter2,
+                                "centerId", CENTER_A,
+                                "scannedAt", "2026-12-19T15:20:10+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.normalLoad").value(0))
+                .andExpect(jsonPath("$.data.brokenLoad").value(0))
+                .andExpect(jsonPath("$.data.visitStatus").value("DONE"));
+    }
+
+    @Test
+    @DisplayName("F-FOP-08 기본 5 · D-FOP-38 · API-FOP-29·31: 중간 하차로 고장만 입고하고 정상 적재가 남으면 WORKING을 유지하고 API-FOP-29로 완료한다")
+    void midShiftCenterIntakeKeepsWorkingWhenNormalLoadRemainsAndClosesViaCompleteApi() throws Exception {
+        activateSession(DRIVER_1, SESSION_1, CENTER_A);
+        jdbc.sql("update driver set normal_load = 2, broken_load = 1 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        insertCarriedBike(BIKE_1, DRIVER_1, "BROKEN");
+        insertCarriedBike(BIKE_2, DRIVER_1, "NORMAL");
+        insertCarriedBike(BIKE_3, DRIVER_1, "NORMAL");
+        insertCenterVisit(VISIT_CENTER, DRIVER_1, SESSION_1, CENTER_A, 1, "PLANNED");
+        insertTask(TASK_CENTER_UNLOAD, CENTER_A, null, "CENTER_UNLOAD", VISIT_CENTER, "OPEN", 1, 0, 2, "AUTO");
+
+        when(rentalClient.applyCenterIntake(eq(BIKE_1), any(), any(CenterIntakeBody.class)))
+                .thenAnswer(inv -> json.readTree("""
+                        {"data":{"intakeId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"IN_REPAIR"}}
+                        """.formatted(inv.<String>getArgument(1))));
+
+        mvc.perform(post("/driver/field-ops/scans/center-intake")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_1,
+                                "scanType", "CENTER_INTAKE",
+                                "bikeNo", BIKE_1,
+                                "visitId", VISIT_CENTER,
+                                "centerId", CENTER_A,
+                                "scannedAt", "2026-12-19T15:10:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.normalLoad").value(2))
+                .andExpect(jsonPath("$.data.brokenLoad").value(0))
+                .andExpect(jsonPath("$.data.visitStatus").value("WORKING"));
+
+        assertThat(jdbc.sql("select status from visit_task where task_id = ?")
+                        .param(TASK_CENTER_UNLOAD)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("OPEN");
+
+        mvc.perform(post("/driver/field-ops/visits/{visitId}/complete", VISIT_CENTER)
+                        .with(driver(DRIVER_1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DONE"))
+                .andExpect(jsonPath("$.data.normalLoad").value(2))
+                .andExpect(jsonPath("$.data.brokenLoad").value(0))
+                .andExpect(jsonPath("$.data.isRelocationCounted").value(false));
+
+        assertThat(jdbc.sql("select status from visit_task where task_id = ?")
+                        .param(TASK_CENTER_UNLOAD)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("DONE");
+        assertThat(jdbc.sql("select count(*) from outbox_event where event_type = 'EV-FOP-01'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("select count(*) from outbox_event where event_type = 'EV-FOP-02'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName(
+            "D-FOP-38 · API-FOP-27: CENTER_INTAKE 없이 CENTER_UNLOAD만 수행해 적재가 모두 0이 되어도 센터 방문은 자동 완료되지 않고 WORKING을 유지한다")
+    void standaloneCenterUnloadWithoutCenterIntakeKeepsWorkingWhenLoadsReachZero() throws Exception {
+        activateSession(DRIVER_1, SESSION_1, CENTER_A);
+        jdbc.sql("update driver set normal_load = 1, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        insertCarriedBike(BIKE_2, DRIVER_1, "NORMAL");
+        insertCenterVisit(VISIT_CENTER, DRIVER_1, SESSION_1, CENTER_A, 1, "PLANNED");
+
+        when(rentalClient.applyScan(eq(BIKE_2), eq(SCAN_1), any(ScanBody.class)))
+                .thenReturn(json.readTree("""
+                        {"data":{"scanId":"%s","result":"APPLIED","rejectCode":null,"isFinal":true,"usageStatus":"UNDEPLOYED","currentStationId":null,"isInspection":false,"isFirstDock":false,"stationStatus":null}}
+                        """.formatted(SCAN_1)));
+
+        mvc.perform(post("/driver/field-ops/scans/dock")
+                        .with(driver(DRIVER_1))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "scanId", SCAN_1,
+                                "scanType", "CENTER_UNLOAD",
+                                "bikeNo", BIKE_2,
+                                "visitId", VISIT_CENTER,
+                                "centerId", CENTER_A,
+                                "scannedAt", "2026-12-19T15:10:00+09:00"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data.normalLoad").value(0))
+                .andExpect(jsonPath("$.data.brokenLoad").value(0))
+                .andExpect(jsonPath("$.data.visitStatus").value("WORKING"));
     }
 
     private <T> List<T> runConcurrently(Callable<T> first, Callable<T> second) throws Exception {

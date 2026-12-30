@@ -341,11 +341,95 @@ where stage_id=? returning progress_at<=clock_timestamp()-interval '1 hour'
         return page;
     }
 
+    private boolean ended() {
+        return db.sql("select exists(select from tenant_state where singleton_id=1 and status='ENDED')")
+                .query(Boolean.class)
+                .single();
+    }
+
     private void process(Work w) {
+        if (!ended()) {
+            processResult(w);
+            return;
+        }
+        try {
+            boolean pending =
+                    db.sql("""
+select exists(select from asset_row r join asset_batch b using(stage_id,batch_id) where r.stage_id=? and b.sent_at is not null and r.status in ('PENDING','UNKNOWN'))
+or exists(select from asset_resume x join asset_resume_row d using(stage_id,resume_id) where x.stage_id=? and x.requested_at is not null and x.rejected_at is null and d.confirmed_at is null)
+""").params(w.stage, w.stage).query(Boolean.class).single();
+            if (!pending) {
+                tx.executeWithoutResult(t -> {
+                    lock(w);
+                    if (!db.sql("select exists(select from asset_batch where stage_id=? and sent_at is not null)")
+                            .param(w.stage)
+                            .query(Boolean.class)
+                            .single()) {
+                        db.sql("update asset_submission set status='HELD',next_attempt_at=null where submission_id=?")
+                                .param(w.id)
+                                .update();
+                        return;
+                    }
+                    db.sql("update asset_stage set status='FINISHED',next_check_at=null where stage_id=?")
+                            .param(w.stage)
+                            .update();
+                    finishEnded(w);
+                });
+                return;
+            }
+            processResult(w);
+        } finally {
+            db.sql(
+                            "update asset_submission set next_attempt_at=clock_timestamp()+interval '1 hour' where submission_id=? and next_attempt_at=?")
+                    .params(w.id, w.lease)
+                    .update();
+        }
+    }
+
+    private void finishEnded(Work w) {
+        db.sql("""
+update asset_submission a set status=case when exists(select from asset_stage s where s.submission_id=a.submission_id and s.status not in ('SKIPPED','FINISHED')) then 'APPLYING' else 'HELD' end,next_attempt_at=null where submission_id=?
+""").param(w.id).update();
+    }
+
+    private void processResult(Work w) {
         var rows = inputs(w);
         var page = read(w, null);
         var data = page.path("data");
         String status = data.path("status").asString("");
+        if (Set.of("BLOCKED", "NOT_RECEIVED").contains(status)
+                && data.path("stageNotRegistered").isBoolean()
+                && data.path("stageNotRegistered").asBoolean()
+                && data.path("rows").isArray()
+                && data.path("rows").size() == 0) {
+            var writes = data.path("inFlightWrites");
+            var completed = data.path("completedCount");
+            var seq = data.path("lastResumeSeq");
+            require(data.path("writesBlocked").isBoolean()
+                    && data.path("writesBlocked").asBoolean()
+                    && writes.isIntegralNumber()
+                    && writes.canConvertToInt()
+                    && writes.asInt() == 0
+                    && completed.isIntegralNumber()
+                    && completed.canConvertToInt()
+                    && completed.asInt() == 0
+                    && (!data.hasNonNull("lastResumeSeq")
+                            || (seq.isIntegralNumber()
+                                    && seq.canConvertToLong()
+                                    && seq.asLong() >= 0
+                                    && seq.asLong() <= w.seq))
+                    && page.path("page").path("nextCursor").isNull());
+            tx.executeWithoutResult(t -> confirmUnregistered(w));
+            return;
+        }
+        if (ended()) {
+            require(!status.equals("NOT_RECEIVED"));
+            if (status.equals("RECEIVING") || status.equals("PROCESSING")) return;
+            if (data.path("lastResumeSeq").asLong(-1) < w.seq) {
+                confirmLostResume(w, rows, page);
+                return;
+            }
+        }
         if (status.equals("NOT_RECEIVED") || status.equals("RECEIVING")) {
             if (!data.path("writesBlocked").isBoolean()
                     || data.path("writesBlocked").asBoolean()
@@ -580,5 +664,119 @@ where stage_id=? returning progress_at<=clock_timestamp()-interval '1 hour'
                         "update asset_resume set accepted_at=coalesce(accepted_at,clock_timestamp()) where stage_id=? and resume_seq=?")
                 .params(w.stage, w.seq)
                 .update();
+    }
+
+    /** F-ITG-14 이전 순번의 실패만으로는 유실된 재개 요청의 결과를 확정하지 않는다. */
+    private void confirmLostResume(Work w, List<Input> rows, JsonNode first) {
+        if (w.seq <= 0) return;
+        var page = first;
+        var seen = new HashSet<String>();
+        var evidence = new HashSet<String>();
+        int index = 0;
+        while (true) {
+            var data = page.path("data");
+            var writes = data.path("inFlightWrites");
+            require(data.path("writesBlocked").isBoolean()
+                    && data.path("writesBlocked").asBoolean()
+                    && writes.isIntegralNumber()
+                    && writes.canConvertToInt()
+                    && writes.asInt() == 0
+                    && Set.of("BLOCKED", "COMPLETED")
+                            .contains(data.path("status").asString(""))
+                    && data.path("lastResumeSeq").equals(first.path("data").path("lastResumeSeq"))
+                    && data.path("rows").isArray()
+                    && data.path("rows").size() <= 5000);
+            for (var result : data.path("rows")) {
+                require(index < rows.size());
+                var row = rows.get(index++);
+                require(result.path("rowNo").asInt(-1) == row.line
+                        && row.key.equals(result.path("sourceKey").asString("")));
+                if (result.path("notRegistered").isBoolean()
+                        && result.path("notRegistered").asBoolean()) {
+                    require(!row.status.equals("SUCCESS")
+                            && Set.of("FAILED", "REJECTED", "NOT_REGISTERED")
+                                    .contains(result.path("status").asString("")));
+                    evidence.add(row.id);
+                }
+            }
+            var next = page.path("page").path("nextCursor");
+            if (next.isNull()) break;
+            require(next.isString() && !next.asString().isBlank() && seen.add(next.asString()) && index < rows.size());
+            page = read(w, next.asString());
+        }
+        require(index == rows.size());
+        tx.executeWithoutResult(t -> {
+            lock(w);
+            require(ended());
+            for (var row : rows) {
+                if (!evidence.contains(row.id)) continue;
+                int marked = db.sql("""
+update asset_resume_row d set result_code='NOT_REGISTERED',confirmed_at=clock_timestamp()
+from asset_resume x where x.stage_id=d.stage_id and x.resume_id=d.resume_id and x.stage_id=? and x.resume_seq=? and d.row_id=?
+and x.requested_at is not null and x.rejected_at is null and d.confirmed_at is null
+""").params(w.stage, w.seq, row.id).update();
+                if (marked == 1) {
+                    String reason = w.kind.equals("BIKE") ? "BIK_WRITE_BLOCKED" : "STN_WRITE_BLOCKED";
+                    require(db.sql(
+                                            "update asset_row set status='NOT_REGISTERED',reason_code=?,result_seq=?,checked_at=clock_timestamp(),final_proof=? where stage_id=? and row_id=? and status<>'SUCCESS'")
+                                    .params(reason, w.seq, w.job, w.stage, row.id)
+                                    .update()
+                            == 1);
+                    db.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,line_no,is_correction,opened_at)
+values(?,'ROW',?,'F-ITG-04',?,'ITG_ASSET_PAUSED',?,'NEEDED','SERVICE_RECORD',?,false,clock_timestamp()) on conflict do nothing
+""")
+                            .params(numbers.nextUuid().toString(), row.id, reason, w.kind, row.line)
+                            .update();
+                }
+            }
+            if (db.sql("""
+update asset_stage s set status='FINISHED',next_check_at=null,last_checked_at=clock_timestamp(),
+confirmed_rows=(select count(*) from asset_row a where a.stage_id=s.stage_id and a.status in ('SUCCESS','FAILED','NOT_REGISTERED'))
+where stage_id=? and not exists(select from asset_resume x join asset_resume_row d using(stage_id,resume_id)
+where x.stage_id=? and x.requested_at is not null and x.rejected_at is null and d.confirmed_at is null)
+""").params(w.stage, w.stage).update() == 1) finishEnded(w);
+        });
+    }
+
+    /** F-ITG-14 원본에서 단계 전체 미등록을 확인한 경우에도 전송 이력이 있는 행만 확정한다. */
+    private void confirmUnregistered(Work w) {
+        require(db.sql("select status='ENDED' from tenant_state where singleton_id=1 for share")
+                .query(Boolean.class)
+                .optional()
+                .orElse(false));
+        lock(w);
+        require(!db.sql("select exists(select from asset_row where stage_id=? and status='SUCCESS')")
+                .param(w.stage)
+                .query(Boolean.class)
+                .single());
+        String reason = w.kind.equals("BIKE") ? "BIK_WRITE_BLOCKED" : "STN_WRITE_BLOCKED";
+        db.sql("""
+with marked as (update asset_row r set status='NOT_REGISTERED',reason_code=?,final_proof=?,checked_at=clock_timestamp(),result_seq=?
+from asset_batch b where b.stage_id=? and b.stage_id=r.stage_id and b.batch_id=r.batch_id and b.sent_at is not null
+and r.status in ('PENDING','UNKNOWN')
+returning r.row_id,r.line_no)
+select row_id,line_no from marked
+""")
+                .params(reason, w.job, w.seq, w.stage)
+                .query((r, i) -> Map.entry(r.getString(1), r.getInt(2)))
+                .list()
+                .forEach(row -> db.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,line_no,is_correction,opened_at)
+values(?,'ROW',?,'F-ITG-04',?,'ITG_ASSET_PAUSED',?,'NEEDED','SERVICE_RECORD',?,false,clock_timestamp()) on conflict do nothing
+""")
+                        .params(numbers.nextUuid().toString(), row.getKey(), reason, w.kind, row.getValue())
+                        .update());
+        db.sql("""
+update asset_stage set status='FINISHED',next_check_at=null,last_checked_at=clock_timestamp(),
+confirmed_rows=(select count(*) from asset_row where stage_id=? and status in ('SUCCESS','FAILED','NOT_REGISTERED'))
+where stage_id=?
+""").params(w.stage, w.stage).update();
+        db.sql("""
+update asset_submission a set status=case when exists(
+ select from asset_stage s join asset_row r using(stage_id) join asset_batch b using(stage_id,batch_id)
+ where s.submission_id=a.submission_id and s.status<>'FINISHED' and b.sent_at is not null and r.status in ('PENDING','UNKNOWN'))
+ then 'APPLYING' else 'HELD' end,next_attempt_at=null where submission_id=?
+""").param(w.id).update();
     }
 }

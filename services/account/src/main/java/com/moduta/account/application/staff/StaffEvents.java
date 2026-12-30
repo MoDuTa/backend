@@ -104,6 +104,24 @@ public class StaffEvents {
                 now);
     }
 
+    void driverStopped(String actor, String id, String tenant, Instant now) {
+        publish(
+                new Audit(
+                        numbers.next(),
+                        "ACCOUNT_STOPPED",
+                        "USER",
+                        actor,
+                        "TENANT_MASTER",
+                        id,
+                        tenant,
+                        "SUCCESS",
+                        null,
+                        LogContext.requestId()),
+                tenant,
+                now);
+        driver(id, tenant, now);
+    }
+
     void terminated(String id, String role, String tenant, Instant now) {
         publish(
                 new Audit(
@@ -177,7 +195,7 @@ public class StaffEvents {
                 .orElseThrow(com.moduta.account.domain.AccountError.ACC_DRIVER_NOT_FOUND::failure);
     }
 
-    private void driver(String id, String tenant, Instant now) {
+    void driver(String id, String tenant, Instant now) {
         var snapshot = snapshot(id, tenant);
         outbox.add(OutboxEvent.of(new EventType<>("EV-ACC-05", 1, Driver.class), "driver-status-changed", id, snapshot)
                 .withOccurredAt(now)

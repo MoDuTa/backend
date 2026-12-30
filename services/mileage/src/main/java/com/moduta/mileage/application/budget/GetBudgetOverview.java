@@ -179,6 +179,8 @@ public class GetBudgetOverview {
                     .build());
         }
 
+        long migratedUnusedTotal = budgetLedgerRepository.sumMigratedUnusedBalance();
+
         return BudgetOverviewResult.builder()
                 .annual(AnnualSection.builder()
                         .fiscalYear(fiscalYear)
@@ -191,6 +193,7 @@ public class GetBudgetOverview {
                         .build())
                 .months(months)
                 .migrationTotals(migrationTotals)
+                .migratedUnusedTotal(migratedUnusedTotal)
                 .build();
     }
 

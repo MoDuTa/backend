@@ -186,6 +186,52 @@ COMMENT ON COLUMN staff_contact.purge_at IS '승인된 파기 예정';
 COMMENT ON COLUMN staff_contact.created_at IS '생성 시각';
 COMMENT ON COLUMN staff_contact.updated_at IS '최종 변경 시각';
 
+CREATE TABLE security_ticket (
+  ticket_hash varchar(64) NOT NULL,
+  stage varchar(16) NOT NULL,
+  purpose varchar(16) NOT NULL,
+  flow_id varchar(40),
+  provider varchar(32),
+  authorization_hash varchar(64),
+  account_id varchar(40),
+  credential_version bigint,
+  session_id varchar(40),
+  subject_key varchar(64),
+  linked_at timestamptz,
+  expires_at timestamptz NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pk_security_ticket PRIMARY KEY (ticket_hash),
+  CONSTRAINT fk_security_ticket_account FOREIGN KEY (account_id) REFERENCES account (account_id) ON DELETE CASCADE,
+  CONSTRAINT ck_security_ticket_purpose CHECK (purpose IN ('CHANGE','RECOVERY','REISSUE')),
+  CONSTRAINT ck_security_ticket_provider CHECK (provider IN ('KAKAO','NAVER')),
+  CONSTRAINT ck_security_ticket_binding CHECK (
+    (stage='AUTH' AND num_nonnulls(flow_id,provider,authorization_hash)=3
+      AND num_nonnulls(account_id,credential_version,session_id,subject_key,linked_at)=0)
+    OR (stage='SOCIAL' AND num_nonnulls(flow_id,provider,account_id,credential_version,subject_key,linked_at)=6
+      AND authorization_hash IS NULL AND session_id IS NULL)
+    OR (stage='REAUTH' AND purpose<>'RECOVERY' AND num_nonnulls(account_id,credential_version,session_id)=3
+      AND authorization_hash IS NULL AND num_nonnulls(flow_id,provider,subject_key,linked_at) IN (0,4)))
+);
+CREATE TRIGGER trg_stamp BEFORE UPDATE ON security_ticket FOR EACH ROW EXECUTE FUNCTION stamp_update();
+CREATE INDEX ix_security_ticket_expiry ON security_ticket (expires_at);
+CREATE INDEX ix_security_ticket_owner ON security_ticket (account_id,purpose) WHERE account_id IS NOT NULL;
+COMMENT ON TABLE security_ticket IS '시민 보안 변경 인가와 일회용 재인증 증표 · F-ACC-32·33·34';
+COMMENT ON COLUMN security_ticket.ticket_hash IS '인가 번호 또는 증표 검증값';
+COMMENT ON COLUMN security_ticket.stage IS 'AUTH 인가, SOCIAL 소셜 증표, REAUTH 본인 증표';
+COMMENT ON COLUMN security_ticket.purpose IS 'CHANGE·RECOVERY·REISSUE';
+COMMENT ON COLUMN security_ticket.flow_id IS '소셜 재인증 절차 식별값';
+COMMENT ON COLUMN security_ticket.provider IS 'KAKAO 또는 NAVER';
+COMMENT ON COLUMN security_ticket.authorization_hash IS '상태값과 복귀 주소를 포함한 인가 URL 대조값';
+COMMENT ON COLUMN security_ticket.account_id IS '증표를 발급받은 시민';
+COMMENT ON COLUMN security_ticket.credential_version IS '증표 발급 당시 자격 버전';
+COMMENT ON COLUMN security_ticket.session_id IS '본인 재인증 일반 세션';
+COMMENT ON COLUMN security_ticket.subject_key IS '기존 소셜 연결 식별자 대조값';
+COMMENT ON COLUMN security_ticket.linked_at IS '기존 소셜 연결 생성 시각';
+COMMENT ON COLUMN security_ticket.expires_at IS '인가 5분, 증표 10분 만료 시각';
+COMMENT ON COLUMN security_ticket.created_at IS '인가 시작 또는 증표 발급 시각';
+COMMENT ON COLUMN security_ticket.updated_at IS '최종 변경 시각';
+
 CREATE TABLE social_ticket (
   ticket_hash varchar(64) NOT NULL,
   purpose varchar(32) NOT NULL,
@@ -538,6 +584,7 @@ CREATE TABLE driver_stop_request (
   result_reason varchar(32),
   load_count integer,
   sent_at timestamptz,
+  pending_response_at timestamptz,
   resumed_at timestamptz,
   resume_version bigint,
   next_check_at timestamptz,
@@ -573,6 +620,7 @@ COMMENT ON COLUMN driver_stop_request.reason IS '관리자 중지 사유';
 COMMENT ON COLUMN driver_stop_request.confirmed_reason IS '중지 확정 당시 사유. 현장 승인 ADMIN, 운영 종료로 먼저 확정하면 TERMINATED';
 COMMENT ON COLUMN driver_stop_request.result_reason IS '거절로 원복된 경우 API-FOP-35 rejectCode';
 COMMENT ON COLUMN driver_stop_request.sent_at IS 'FieldOps 최초 전달';
+COMMENT ON COLUMN driver_stop_request.pending_response_at IS 'API-ACC-40에서 처음 처리 중 응답을 결정한 시각. 뒤늦은 거절 안내 기준';
 COMMENT ON COLUMN driver_stop_request.resumed_at IS '재개된 요청';
 COMMENT ON COLUMN driver_stop_request.resume_version IS '재개 당시 계정 버전';
 COMMENT ON COLUMN driver_stop_request.next_check_at IS '다음 재확인';
@@ -688,7 +736,7 @@ CREATE TABLE migration_source (
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON migration_source FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE migration_source IS '원천 회원의 고유 참조 · F-ACC-08, F-ACC-09, F-ACC-23, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43';
-COMMENT ON COLUMN migration_source.retention_years IS '원천 회원별 보관 연수(1 또는 3). 미수신은 NULL, 연결·만료 판정 보류';
+COMMENT ON COLUMN migration_source.retention_years IS '원천 회원별 보관 연수(1 또는 3). 미수신은 NULL, 연결·만료 판정과 첫 로그인 대조·완료 통지에서 제외';
 COMMENT ON COLUMN migration_source.retention_final_id IS '보관 기간을 반영한 최신 종료 확정본 이관 번호(finalId)';
 COMMENT ON COLUMN migration_source.retention_previous_id IS '해당 확정본의 직전 이관 번호(previousId). 최초는 마감 명단, 이후는 직전 확정본';
 COMMENT ON COLUMN migration_source.retention_source_version IS '기간 산정에 사용한 종료 확정본 버전. 등록 판과 다를 수 있음, 미수신은 NULL';
@@ -833,7 +881,7 @@ COMMENT ON COLUMN migration_request.handover_ref IS '중앙 인수 근거';
 COMMENT ON COLUMN migration_request.received_at IS '인수 확인 시각';
 COMMENT ON COLUMN migration_request.last_checked_at IS '지역 Integration이 마지막으로 확인한 시각';
 COMMENT ON COLUMN migration_request.unresolved_reason IS 'API-ACC-63 인수 요청의 미확정 사유';
-COMMENT ON COLUMN migration_request.stored_result IS '인수 당시 저장 결과. NONE은 등록 기록 없음. 인수 여부는 인수 근거로 판단';
+COMMENT ON COLUMN migration_request.stored_result IS '인수 당시 저장 결과. 중복 접수는 원천과 검사 판이 일치하는 원 등록의 현재 결과, NONE은 등록 기록 없음';
 COMMENT ON COLUMN migration_request.final_result IS '보류 해제 후에도 돌려줄 확정값';
 COMMENT ON COLUMN migration_request.original_request_id IS '다른 요청에서 이미 확정된 최초 결과 참조, 정정 전 번호와 구분';
 COMMENT ON COLUMN migration_request.hold_reason IS '현재 보류 사유. 전화번호 단독은 PASS_REQUIRED, 대조 불일치·불가 또는 종전 번호 오류는 별도 보류';
@@ -1539,6 +1587,7 @@ BEGIN
     SELECT coalesce(max(m.identity_key_version),p_latest_name),
            coalesce(max(m.birth_date_key_version),p_latest_birth_date)
     FROM migration_request r
+    JOIN migration_source s ON s.tenant_id=r.tenant_id AND s.source_id=r.source_id AND s.retention_years IS NOT NULL
     LEFT JOIN LATERAL registration_match(r) m ON true
     LEFT JOIN tenant_followup f ON f.tenant_id=r.tenant_id
     WHERE r.account_id=p_account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
@@ -1566,6 +1615,46 @@ LANGUAGE sql IMMUTABLE AS $$
    WHEN m.identity_key IS NOT NULL AND m.identity_key<>p.identity_key THEN 'NAME_MISMATCH'
    WHEN m.birth_date_key IS NOT NULL AND m.birth_date_key<>p.birth_date_key THEN 'BIRTH_DATE_MISMATCH'
    ELSE 'MATCH' END
+$$;
+
+-- F-ACC-29 P2. 접수만 남은 번호는 원천·검사 판을 검증한 뒤 원 등록의 현재 결과를 읽는다.
+-- 인수 전용 행은 등록·연결·만료 처리에 참여하지 않는다.
+CREATE FUNCTION migration_handover_result(p_tenant text, p_migration text, p_request text)
+RETURNS text LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $$
+ SELECT CASE
+   WHEN r.handover_ref IS NOT NULL THEN r.stored_result
+   WHEN r.status='CLOSED' OR h.closed_at IS NOT NULL THEN 'CLOSED'
+   WHEN r.request_id IS NULL AND h.request_id IS NULL THEN 'NONE'
+   WHEN r.request_id IS NOT NULL AND h.request_id IS NOT NULL AND
+        (r.source_id,r.check_id) IS DISTINCT FROM (h.source_id,h.check_id) THEN 'HELD'
+   WHEN c.status IS DISTINCT FROM 'DONE' OR m.source_id IS NULL
+        OR (c.migration_id IS NOT NULL AND c.migration_id<>p_migration)
+        OR (h.request_id IS NOT NULL AND h.member_ref_hash IS DISTINCT FROM m.member_ref_hash)
+        OR (r.request_id IS NOT NULL AND r.input_hash IS DISTINCT FROM m.input_hash) THEN 'HELD'
+   WHEN r.request_id IS NOT NULL THEN
+        CASE WHEN r.status='HELD' OR r.hold_reason IS NOT NULL THEN 'HELD'
+             ELSE coalesce(r.final_result,r.first_result) END
+   WHEN h.first_result='REJECTED' THEN 'REJECTED'
+   WHEN original.status='CLOSED' THEN 'CLOSED'
+   WHEN original.status='WAITING' THEN 'WAITING'
+   WHEN original.status='REGISTERED' AND original.hold_reason IS NULL THEN original.final_result
+   ELSE 'HELD' END
+ FROM migration_scope s
+ LEFT JOIN migration_request r ON r.tenant_id=s.tenant_id AND r.migration_id=s.migration_id AND r.request_id=p_request
+ LEFT JOIN migration_receipt h ON h.tenant_id=s.tenant_id AND h.migration_id=s.migration_id AND h.request_id=p_request
+ LEFT JOIN migration_check c ON c.tenant_id=s.tenant_id AND c.legacy_org_id=s.legacy_org_id
+      AND c.check_id=coalesce(r.check_id,h.check_id)
+ LEFT JOIN migration_match m ON m.tenant_id=c.tenant_id AND m.check_id=c.check_id
+      AND m.source_id=coalesce(r.source_id,h.source_id)
+ LEFT JOIN LATERAL (
+   SELECT q.status,q.hold_reason,q.final_result
+   FROM migration_request q
+   WHERE r.request_id IS NULL AND q.tenant_id=s.tenant_id AND q.migration_id=s.migration_id
+     AND q.source_id=h.source_id AND q.check_id=h.check_id AND q.input_hash=m.input_hash
+     AND q.status<>'RECEIVED'
+   ORDER BY q.created_at DESC,q.request_id LIMIT 1
+ ) original ON true
+ WHERE s.tenant_id=p_tenant AND s.migration_id=p_migration
 $$;
 
 CREATE FUNCTION guard_migration() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
@@ -1629,9 +1718,7 @@ BEGIN
       IS DISTINCT FROM (OLD.tenant_id,OLD.migration_id,OLD.request_id,OLD.handover_ref,OLD.received_at,OLD.last_checked_at,OLD.unresolved_reason,OLD.stored_result)
    THEN RAISE EXCEPTION 'immutable handover receipt' USING ERRCODE='23514'; END IF;
  ELSIF NEW.handover_ref IS NOT NULL THEN
-   IF NEW.stored_result IS DISTINCT FROM (CASE WHEN NEW.status='CLOSED' THEN 'CLOSED'
-         WHEN NEW.first_result='UNKNOWN' THEN 'NONE'
-         WHEN NEW.status='HELD' THEN 'HELD' ELSE coalesce(NEW.final_result,NEW.first_result) END)
+   IF NEW.stored_result IS DISTINCT FROM migration_handover_result(NEW.tenant_id,NEW.migration_id,NEW.request_id)
    THEN RAISE EXCEPTION 'invalid stored result' USING ERRCODE='23514'; END IF;
  END IF;
  -- 종료 건의 파기 갱신: 검사 번호·대조값·회원 번호를 비우는 것만 허용하고 원천·소유자 대조는 다시 하지 않는다.
@@ -1933,7 +2020,9 @@ BEGIN
  END IF;
  -- 불일치 건은 사유와 함께 남기되 PHONE_INVALID·키 장애·미분류 불일치는 전환을 막는다.
  IF NEW.status='ACTIVE' AND EXISTS (
-   SELECT FROM migration_request r LEFT JOIN LATERAL registration_match(r) m ON true
+   SELECT FROM migration_request r
+   JOIN migration_source s ON s.tenant_id=r.tenant_id AND s.source_id=r.source_id AND s.retention_years IS NOT NULL
+   LEFT JOIN LATERAL registration_match(r) m ON true
    LEFT JOIN citizen_profile p ON p.account_id=r.account_id
    LEFT JOIN tenant_followup f ON f.tenant_id=r.tenant_id
    WHERE r.account_id=OLD.account_id AND r.status='REGISTERED' AND f.ended_at IS NULL

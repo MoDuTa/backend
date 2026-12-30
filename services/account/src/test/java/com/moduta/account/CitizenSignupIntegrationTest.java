@@ -2471,6 +2471,16 @@ class CitizenSignupIntegrationTest {
         assertThat(first.userId()).isNotNull().isEqualTo(second.userId());
         assertThat(first.signupRequestId()).isEqualTo(second.signupRequestId());
         assertThat(results).filteredOn(r -> r.value().recoveryCode() != null).hasSize(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM recovery_code WHERE account_id=?")
+                        .param(first.userId())
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("""
+            SELECT payload->>'action' FROM outbox_event
+            WHERE event_type='EV-ACC-06' AND payload->>'targetAccountId'=?
+            """).param(first.userId()).query(String.class).list())
+                .containsExactly("SIGNUP_COMPLETED");
         assertThat(jdbc.sql("SELECT count(*) FROM citizen_profile")
                         .query(Integer.class)
                         .single())
@@ -2585,6 +2595,84 @@ class CitizenSignupIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-01·34 실제 가입 코드 교체는 한 번만 원문을 주고, 갱신은 로그인 시각을 연장하지 않는다")
+    void reissueSignupCode(
+            @Autowired ReauthenticateCitizen reauth,
+            @Autowired ReissueRecoveryCode reissue,
+            @Autowired com.moduta.account.domain.PersonalData data) {
+        var member = signup.execute(request());
+        String id = Objects.requireNonNull(member.userId());
+        var session = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, true))
+                .session());
+        var user = jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
+                .param(id)
+                .query((r, n) ->
+                        new CurrentUser(id, UserRole.CITIZEN, null, r.getString(1), r.getLong(2), "NORMAL", null, null))
+                .single();
+        var proof = reauth.execute(user, new ReauthenticateCitizen.Command("REISSUE", password, null));
+        var command = new ReissueRecoveryCode.Command(proof.reauthProof());
+        var key = IdempotencyKey.of("replace", RequestActor.user(id), null, Map.of());
+        doThrow(new IllegalStateException("outbox unavailable"))
+                .doCallRealMethod()
+                .when(outbox)
+                .add(argThat(event -> "account-security-changed".equals(event.topic())));
+        assertThatThrownBy(() -> reissue.execute(user, key, command)).isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.sql("SELECT count(*) FROM recovery_code WHERE account_id=? AND code_hash IS NOT NULL")
+                        .param(id)
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("SELECT count(*) FROM security_ticket WHERE account_id=? AND stage='REAUTH'")
+                        .param(id)
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        var results = ConcurrentCalls.twice(() -> reissue.execute(user, key, command));
+        assertThat(results)
+                .allMatch(r -> r.error() == null && r.value().result().equals("REISSUED"));
+        assertThat(results).filteredOn(r -> r.value().recoveryCode() != null).hasSize(1);
+        String code = results.stream()
+                .map(r -> r.value().recoveryCode())
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElseThrow();
+        assertThat(code).isNotBlank().isNotEqualTo(member.recoveryCode());
+        assertThat(reissue.execute(user, key, command).recoveryCode()).isNull();
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM recovery_code WHERE account_id=? AND revoked_at IS NOT NULL
+            AND code_hash IS NULL AND code_hash_version IS NULL
+            """).param(id).query(Integer.class).single()).isOne();
+        assertThat(jdbc.sql(
+                                "SELECT code_id,code_hash,code_hash_version FROM recovery_code WHERE account_id=? AND code_hash IS NOT NULL")
+                        .param(id)
+                        .query((r, n) ->
+                                r.getString(2).equals(data.digest("recovery", r.getLong(3), id, r.getString(1), code)))
+                        .single())
+                .isTrue();
+        assertThat(jdbc.sql("""
+            SELECT count(*) FROM outbox_event WHERE (event_type='EV-ACC-06' AND payload->>'action'='RECOVERY_CODE_REISSUED')
+            OR (event_type='EV-ACC-11' AND payload->'params'->>'action'='RECOVERY_CODE_REISSUED')
+            """).query(Integer.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("""
+            SELECT payload::text FROM outbox_event UNION ALL SELECT response_body::text FROM idempotency_key
+            WHERE api_id='API-ACC-84'
+            """).query(String.class).list())
+                .allSatisfy(body -> assertThat(body).doesNotContain(code, command.reauthProof()));
+        var another = reauth.execute(user, new ReauthenticateCitizen.Command("REISSUE", password, null));
+        jdbc.sql("UPDATE login_session SET login_at=now()-interval '11 minutes' WHERE account_id=?")
+                .param(id)
+                .update();
+        tokens.execute(session.getRefreshToken());
+        assertThatThrownBy(() -> reissue.execute(
+                        user,
+                        IdempotencyKey.of("late", RequestActor.user(id), null, Map.of()),
+                        new ReissueRecoveryCode.Command(another.reauthProof())))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ACC_RECENT_LOGIN_REQUIRED));
+    }
+
+    @Test
     @DisplayName("F-ACC-03·04·05 토큰 재사용은 원래 세션만 끝내고 새 로그인은 유지한다")
     void session() {
         signup.execute(request());
@@ -2613,6 +2701,89 @@ class CitizenSignupIntegrationTest {
 
     @MockitoSpyBean
     LoginAudit audit;
+
+    @Test
+    @DisplayName("F-ACC-04 E4·F-ACC-05 로그아웃 재발급 응답을 잃어도 유효한 원래 Access 토큰으로 세션을 종료한다")
+    void logoutWithOriginalAccessAfterLostRefreshResponse(@Autowired MockMvc mvc) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var session = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, false))
+                .session());
+        var current = jdbc.sql("SELECT session_id FROM login_session WHERE account_id=?")
+                .param(id);
+        String sessionId = current.query(String.class).single();
+        tokens.execute(session.getRefreshToken());
+
+        mvc.perform(post("/account/logouts")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content("""
+                                {"accessToken":"%s"}
+                                """.formatted(session.getAccessToken())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("ENDED"));
+
+        assertThat(current.query(String.class).optional()).isEmpty();
+        assertThat(jdbc.sql(
+                                "SELECT payload->>'sessionId' FROM outbox_event WHERE event_type='EV-ACC-02' AND message_key=?")
+                        .param(id)
+                        .query(String.class)
+                        .list())
+                .containsExactly(sessionId);
+    }
+
+    enum NonCurrentLogout {
+        EXPIRED_SESSION,
+        UNVERIFIABLE_ACCESS,
+        REPLACED_REFRESH
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonCurrentLogout.class)
+    @DisplayName("F-ACC-05 로그아웃 A2·E1 자연 만료·자격 검증 불가·교체 전 토큰에는 세션 변경과 종료 통지 없이 NOT_CURRENT로 답한다")
+    void logoutWithoutCurrentCredential(NonCurrentLogout scenario, @Autowired MockMvc mvc) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var session = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, false))
+                .session());
+        String refresh = session.getRefreshToken();
+        String body = switch (scenario) {
+            case EXPIRED_SESSION -> {
+                assertThat(jdbc.sql("""
+                        UPDATE login_session SET login_at=now()-interval '25 hours',
+                            absolute_expires_at=now()-interval '1 hour' WHERE account_id=?
+                        """).param(id).update()).isOne();
+                yield """
+                        {"refreshToken":"%s"}
+                        """.formatted(refresh);
+            }
+            case UNVERIFIABLE_ACCESS -> """
+                    {"accessToken":"invalid-access-token"}
+                    """;
+            case REPLACED_REFRESH -> {
+                tokens.execute(refresh);
+                yield """
+                        {"refreshToken":"%s"}
+                        """.formatted(refresh);
+            }
+        };
+        var current = jdbc.sql("SELECT * FROM login_session WHERE account_id=?").param(id);
+        var before = current.query().singleRow();
+
+        mvc.perform(post("/account/logouts")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("NOT_CURRENT"))
+                .andExpect(jsonPath("$.data.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.data.refreshToken").doesNotExist());
+
+        assertThat(current.query().singleRow()).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-02' AND message_key=?")
+                        .param(id)
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
 
     enum LogoutFailure {
         REDIS,

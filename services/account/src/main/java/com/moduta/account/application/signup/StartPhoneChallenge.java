@@ -15,7 +15,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** F-ACC-01 가입 문자 확인 시작, F-ACC-06 시민 비밀번호 재설정, F-ACC-36 시민 아이디 찾기 문자 발급 */
+/** F-ACC-01 가입 문자 확인 시작, F-ACC-06 시민 비밀번호 재설정, F-ACC-30 이관 회원 첫 로그인, F-ACC-36 시민 아이디 찾기 문자 발급 */
 @Service
 @RequiredArgsConstructor
 public class StartPhoneChallenge {
@@ -53,6 +53,7 @@ public class StartPhoneChallenge {
     enum Purpose {
         SIGNUP,
         RESET,
+        FIRST_LOGIN,
         FIND_ID
     }
 
@@ -107,7 +108,7 @@ public class StartPhoneChallenge {
                     ? jdbc.sql("""
                     SELECT a.account_id,a.credential_version,a.state_version FROM account a JOIN citizen_profile p USING(account_id)
                     WHERE p.phone_key=? AND a.role_code='CITIZEN'
-                      AND ((?='FIND_ID' AND a.status IN ('ACTIVE','FIRST_LOGIN'))
+                      AND ((? IN ('FIND_ID','FIRST_LOGIN') AND a.status IN ('ACTIVE','FIRST_LOGIN'))
                         OR (?='RESET' AND a.status='ACTIVE' AND p.verified_at IS NOT NULL
                             AND a.login_id IS NOT NULL AND a.password_hash IS NOT NULL))
                     FOR UPDATE OF a,p

@@ -37,7 +37,6 @@ public class AssignManualCheck {
             String status,
             @Nullable String tenant,
             @Nullable String assignee,
-            @Nullable String login,
             long seq,
             @Nullable OffsetDateTime assignedAt) {}
 
@@ -51,23 +50,21 @@ public class AssignManualCheck {
         String validatedReason = ManualCheckReason.validate(reason);
         lockOrigin(id);
         var current = jdbc.sql("""
-            SELECT m.status,m.tenant_id,m.assignee_id,a.login_id,m.assign_seq,m.assigned_at
-            FROM manual_check m LEFT JOIN account a ON a.account_id=m.assignee_id AND a.tenant_id IS NULL
-            WHERE m.manual_check_id=? FOR UPDATE OF m
+            SELECT status,tenant_id,assignee_id,assign_seq,assigned_at
+            FROM manual_check WHERE manual_check_id=? FOR UPDATE
             """)
                 .param(id)
                 .query((r, n) -> new Current(
                         r.getString("status"),
                         r.getString("tenant_id"),
                         r.getString("assignee_id"),
-                        r.getString("login_id"),
                         r.getLong("assign_seq"),
                         ManualCheckSummary.optionalTime(r.getTimestamp("assigned_at"))))
                 .optional()
                 .orElseThrow(ACC_MANUAL_CHECK_NOT_FOUND::failure);
         if (!current.status().equals("OPEN")) throw ACC_MANUAL_CHECK_CLOSED.failure();
         if (Objects.equals(next, current.assignee()) && (current.seq() == expected || current.seq() == expected + 1))
-            return new Result("UNCHANGED", id, next, current.login(), current.seq(), current.assignedAt());
+            return new Result("UNCHANGED", id, next, currentLogin(next), current.seq(), current.assignedAt());
         if (current.seq() != expected) throw ACC_ASSIGN_SEQ_MISMATCH.failure();
 
         String login = next == null ? null : lockOperator(next);
@@ -103,6 +100,16 @@ public class AssignManualCheck {
             WHERE m.manual_check_id=? FOR SHARE OF d
             """).param(id).query(String.class).optional().isEmpty())
             throw ACC_MANUAL_CHECK_NOT_FOUND.failure();
+    }
+
+    // 잠금 전에 조인하면 대기 중 바뀐 담당자와 이전 로그인 ID가 섞일 수 있다.
+    private @Nullable String currentLogin(@Nullable String assignee) {
+        if (assignee == null) return null;
+        return jdbc.sql(
+                        "SELECT login_id FROM account WHERE account_id=? AND tenant_id IS NULL AND role_code='ACCOUNT_OPERATOR'")
+                .param(assignee)
+                .query(String.class)
+                .single();
     }
 
     private String lockOperator(String id) {
