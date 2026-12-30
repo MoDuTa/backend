@@ -26,9 +26,9 @@ public class LoginAuditPublisher implements LoginAudit {
     public static final class Payload {
         private final String auditId;
         private final String action;
-        private final String actorType = "USER";
+        private final String actorType;
         private final String actorId;
-        private final String actorRole;
+        private final @Nullable String actorRole;
         private final String targetAccountId;
         private final @Nullable String tenantId;
         private final String result = "SUCCESS";
@@ -48,7 +48,24 @@ public class LoginAuditPublisher implements LoginAudit {
             String target,
             @Nullable String tenantId,
             Instant occurredAt) {
+        publish(action, "USER", actorId, actorRole, target, tenantId, occurredAt);
+    }
+
+    @Override
+    public void systemChanged(String action, String target, Instant occurredAt) {
+        publish(action, "SYSTEM", "central.account", null, target, null, occurredAt);
+    }
+
+    private void publish(
+            String action,
+            String actorType,
+            String actorId,
+            @Nullable String actorRole,
+            String target,
+            @Nullable String tenantId,
+            Instant occurredAt) {
         var payload = Payload.builder()
+                .actorType(actorType)
                 .action(action)
                 .auditId(numbers.next())
                 .actorId(actorId)

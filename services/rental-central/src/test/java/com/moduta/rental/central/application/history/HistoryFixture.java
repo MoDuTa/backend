@@ -118,19 +118,68 @@ record HistoryFixture(JdbcClient jdbc, MovableClock clock) {
 
     /** 검증을 통과해 상세 조회처를 중앙으로 전환한다. */
     void switchToCentral(String tenantId) {
-        jdbc.sql("""
-                INSERT INTO handover_verification
-                    (prev_tenant_id, end_applied_no, verify_round, base_at, source_count, received_count, missing_count,
-                     mismatch_count, query_results, verified_at, verified_by, is_passed, switched_at)
-                VALUES (?, 1, 1, now(), 1, 1, 0, 0, '{}', now(), 'ADMIN', true, now())
-                """).param(tenantId).update();
+        addVerification(tenantId, 1, true);
+        switchTo(tenantId, 1, "2026-12-19T06:00:00");
     }
 
     /** 전환을 되돌린다. 검증도 무효가 된다. */
     void switchBack(String tenantId) {
+        invalidate(tenantId, 1, "2026-12-19T07:00:00");
+    }
+
+    /** 확정한 인수 검증 한 차수. 통과하지 못한 것은 3건 가운데 1건이 빠졌다. */
+    void addVerification(String tenantId, int round, boolean isPassed) {
         jdbc.sql("""
-                UPDATE handover_verification SET switched_at = NULL, invalidated_at = now() WHERE prev_tenant_id = ?
-                """).param(tenantId).update();
+                INSERT INTO handover_verification
+                    (prev_tenant_id, end_applied_no, verify_round, base_at, source_count, received_count, missing_count,
+                     mismatch_count, query_results, verified_at, verified_by, is_passed)
+                VALUES (:tenantId, 42, :round, :baseAt, 3, :received, :missing, 0, CAST(:queryResults AS jsonb),
+                        :verifiedAt, 'ADMIN', :isPassed)
+                """)
+                .param("tenantId", tenantId)
+                .param("round", round)
+                .param("baseAt", time("2026-12-19T05:00:00"))
+                .param("received", isPassed ? 3 : 2)
+                .param("missing", isPassed ? 0 : 1)
+                .param("queryResults", """
+                        {"citizen": {"checkedCount": 2, "isSuccess": true},
+                         "tenantAdmin": {"checkedCount": 3, "isSuccess": true},
+                         "centralAdmin": {"checkedCount": 3, "isSuccess": %b}}
+                        """.formatted(isPassed))
+                .param("verifiedAt", time("2026-12-19T05:10:00"))
+                .param("isPassed", isPassed)
+                .update();
+    }
+
+    void switchTo(String tenantId, int round, String switchedAt) {
+        jdbc.sql("UPDATE handover_verification SET switched_at = ? WHERE prev_tenant_id = ? AND verify_round = ?")
+                .params(time(switchedAt), tenantId, round)
+                .update();
+    }
+
+    /** 검증을 무효로 한다. 전환했으면 전환 시각도 비운다(ERD 3.43). */
+    void invalidate(String tenantId, int round, String invalidatedAt) {
+        jdbc.sql("""
+                UPDATE handover_verification SET invalidated_at = ?, switched_at = NULL
+                WHERE prev_tenant_id = ? AND verify_round = ?
+                """).params(time(invalidatedAt), tenantId, round).update();
+    }
+
+    /** 아직 확정하지 않은 차수로 받아 둔 원본 요약 한 건 */
+    void addDigest(String tenantId, int round) {
+        jdbc.sql("""
+                INSERT INTO handover_digest
+                    (prev_tenant_id, end_applied_no, verify_round, base_at, ride_id, fee_revision)
+                VALUES (?, 42, ?, ?, ?, 1)
+                """)
+                .params(tenantId, round, time("2026-12-19T05:00:00"), tenantId + "-R1")
+                .update();
+    }
+
+    void setQueryResults(String tenantId, String queryResults) {
+        jdbc.sql("UPDATE handover_verification SET query_results = CAST(? AS jsonb) WHERE prev_tenant_id = ?")
+                .params(queryResults, tenantId)
+                .update();
     }
 
     static OffsetDateTime time(String koreanTime) {

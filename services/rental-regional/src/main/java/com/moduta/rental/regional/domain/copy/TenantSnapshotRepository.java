@@ -81,6 +81,14 @@ public class TenantSnapshotRepository {
                 """).param("cleanupCompletedAt", cleanupCompletedAt).update();
     }
 
+    /** 정리 완료 시각. 아직 받지 않았으면 비어 있다. */
+    public Optional<OffsetDateTime> findCleanupCompletedAt() {
+        return jdbc.sql("""
+                SELECT cleanup_completed_at FROM tenant_snapshot
+                WHERE singleton_id = 1 AND cleanup_completed_at IS NOT NULL
+                """).query(OffsetDateTime.class).optional();
+    }
+
     /** 운영 중지·종료의 알림을 맡는다. 0이면 중지·종료가 아니거나 그 적용을 이미 알렸다. */
     public int markNotifiedIfStopped() {
         return jdbc.sql("""

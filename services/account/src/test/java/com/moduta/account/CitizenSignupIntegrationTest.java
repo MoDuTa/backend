@@ -13,6 +13,7 @@ import com.moduta.account.application.session.*;
 import com.moduta.account.application.session.dto.LoginAdminCommand;
 import com.moduta.account.application.signup.*;
 import com.moduta.account.application.staff.IssueTenantMaster;
+import com.moduta.account.application.withdrawal.*;
 import com.moduta.account.domain.AccountInputs;
 import com.moduta.account.infra.client.*;
 import com.moduta.account.infra.credential.PasswordVerifier;
@@ -93,6 +94,12 @@ class CitizenSignupIntegrationTest {
 
     @MockitoBean
     PolicyClient policy;
+
+    @MockitoBean
+    RentalWithdrawalClient rentalWithdrawal;
+
+    @MockitoBean
+    BillingWithdrawalClient billingWithdrawal;
 
     @org.springframework.test.context.DynamicPropertySource
     static void keys(org.springframework.test.context.DynamicPropertyRegistry registry) {
@@ -1277,6 +1284,187 @@ class CitizenSignupIntegrationTest {
         jdbc.sql("UPDATE account SET status='ACTIVE' WHERE account_id=?")
                 .param(id)
                 .update();
+        assertThat(close.execute("001", command).members().getFirst().closeType())
+                .isEqualTo("REQUEST_CLOSED");
+    }
+
+    private CurrentUser loginForWithdrawal(String id) {
+        login.execute(new LoginCitizen.Command("demo001", password, false));
+        return jdbc.sql("SELECT session_id,session_version FROM login_session WHERE account_id=?")
+                .param(id)
+                .query((r, n) ->
+                        new CurrentUser(id, UserRole.CITIZEN, null, r.getString(1), r.getLong(2), "NORMAL", null, null))
+                .single();
+    }
+
+    @Test
+    @DisplayName("F-ACC-09 R-ACC-16 이전 검색 키를 읽지 못하면 탈퇴 확정과 개인정보 파기를 함께 보류한다")
+    void withdrawalAfterTemporaryHoldMissingKey(
+            @Autowired IssueWithdrawalReceipt issue, @Autowired ApplyWithdrawal apply) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        temporaryHold();
+        var user = loginForWithdrawal(id);
+        var receipt = issue.execute(user).receipt();
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+        doThrow(ACC_TEMPORARY_UNAVAILABLE.failure()).when(data).digest("phone", 1L, PHONE);
+        when(rentalWithdrawal.lock(anyString(), any()))
+                .thenReturn(ApiResponse.of(new RentalWithdrawalClient.Reply("LOCKED", null, false, Instant.now())));
+        when(billingWithdrawal.lock(anyString(), any()))
+                .thenReturn(ApiResponse.of(new BillingWithdrawalClient.Reply("LOCKED", "PROCESSING", 0, List.of())));
+        var result = apply.execute(
+                user,
+                new ApplyWithdrawal.Command(
+                        receipt, new ApplyWithdrawal.Verification("PASSWORD", password, null), true, true));
+        assertThat(result.status()).isEqualTo("PENDING");
+        verify(billingWithdrawal).lock(anyString(), any());
+        assertThat(jdbc.sql("SELECT status FROM account JOIN citizen_profile USING(account_id) WHERE account_id=?")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WITHDRAWING");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    private RegisterMigration.Command temporaryHold() throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var path = memberFile(c);
+        var body = Files.readString(path);
+        Files.delete(path);
+        assertThat(submit("001", c).reason()).isEqualTo("SOURCE_UNAVAILABLE");
+        Files.writeString(path, body);
+        return c;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-29 E4 API-ACC-93 최초 보류 사유가 원본 유실이어도 탈퇴 중 재판정한 회원의 철회는 보류한다")
+    void withdrawalAfterTemporaryHoldDefersClosure(boolean rotate, @Autowired CloseMigration close) throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = temporaryHold();
+        jdbc.sql("UPDATE account SET status='WITHDRAWING' WHERE account_id=?")
+                .param(id)
+                .update();
+        assertThat(submit("001", c).reason()).isEqualTo("WITHDRAWING");
+        if (rotate) new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+        var command = new CloseMigration.Command("ORG", "batch", List.of(closure("request-001", "REFUSED")));
+        var result = close.execute("001", command).members().getFirst();
+        assertThat(result.result()).isEqualTo("HELD");
+        assertThat(result.reason()).isEqualTo("WITHDRAWING");
+        jdbc.sql("UPDATE account SET status='ACTIVE' WHERE account_id=?")
+                .param(id)
+                .update();
+        assertThat(close.execute("001", command).members().getFirst().closeType())
+                .isEqualTo("REQUEST_CLOSED");
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"true,false", "false,false", "true,true", "false,true"})
+    @DisplayName("F-ACC-09·26·29 R-ACC-13 원본 유실 보류는 재요청 여부와 무관하게 탈퇴 확정 시 종료하고 재가입해도 다시 연결하지 않는다")
+    void withdrawalAfterTemporaryHoldClosesSource(
+            boolean resubmit,
+            boolean rotate,
+            @Autowired IssueWithdrawalReceipt issue,
+            @Autowired ApplyWithdrawal apply,
+            @Autowired RecheckWithdrawals recheck)
+            throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var c = temporaryHold();
+        var other = roster("002", "다른이름", BIRTH_DATE);
+        assertThat(submit("002", other).reason()).isEqualTo("NAME_MISMATCH");
+        var user = loginForWithdrawal(id);
+        var receipt = issue.execute(user).receipt();
+        when(rentalWithdrawal.lock(anyString(), any()))
+                .thenThrow(RemoteCallException.noResponse("rental", new java.io.IOException()));
+        var pending = apply.execute(
+                user,
+                new ApplyWithdrawal.Command(
+                        receipt, new ApplyWithdrawal.Verification("PASSWORD", password, null), true, true));
+        assertThat(pending.status()).isEqualTo("PENDING");
+        if (resubmit) assertThat(submit("001", c).reason()).isEqualTo("WITHDRAWING");
+        if (rotate) new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+        assertThat(jdbc.sql("SELECT first_reason FROM migration_receipt WHERE request_id='request-001'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("SOURCE_UNAVAILABLE");
+        doReturn(ApiResponse.of(new RentalWithdrawalClient.Reply("LOCKED", null, false, Instant.now())))
+                .when(rentalWithdrawal)
+                .lock(anyString(), any());
+        when(billingWithdrawal.lock(anyString(), any()))
+                .thenReturn(ApiResponse.of(new BillingWithdrawalClient.Reply("LOCKED", "PROCESSING", 0, List.of())));
+        jdbc.sql("UPDATE withdrawal_request SET next_check_at=now() WHERE withdrawal_id=?")
+                .param(pending.withdrawalRequestId())
+                .update();
+        recheck.execute();
+        assertThat(jdbc.sql("SELECT status FROM account WHERE account_id=?")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WITHDRAWN");
+        assertThat(jdbc.sql("SELECT is_closed FROM migration_source WHERE tenant_id='001'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
+        assertThat(jdbc.sql("""
+             SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04' AND tenant_id='001'
+               AND payload->'accountRequestIds'=jsonb_build_array('request-001') AND payload->>'withdrawalRequestId'=?
+             """)
+                        .param(pending.withdrawalRequestId())
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(jdbc.sql("SELECT is_closed FROM migration_source WHERE tenant_id='002'")
+                        .query(Boolean.class)
+                        .single())
+                .isFalse();
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04' AND tenant_id='002'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(submit("001", c).result()).isEqualTo("CLOSED");
+        doReturn(Instant.now().plusSeconds(61)).when(clock).instant();
+        assertThat(signup.execute(request()).userId()).isNotNull().isNotEqualTo(id);
+        assertThat(submit("001", c).result()).isEqualTo("CLOSED");
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_request WHERE account_id IS NOT NULL")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E4 가입 대기에서 원본 확인 장애로 바뀐 등록 건도 탈퇴 중에는 기관 철회를 보류한다")
+    void withdrawalAfterTemporaryHoldInRegistration(@Autowired CloseMigration close) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        doThrow(ACC_TEMPORARY_UNAVAILABLE.failure())
+                .doCallRealMethod()
+                .when(data)
+                .open(eq("migration_source"), anyString(), eq("phone_cipher"), any(byte[].class));
+        var id = signup.execute(request()).userId();
+        assertThat(jdbc.sql("SELECT hold_reason FROM migration_request WHERE status='HELD' AND first_result='WAITING'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("SOURCE_UNAVAILABLE");
+        jdbc.sql("UPDATE account SET status='WITHDRAWING' WHERE account_id=?")
+                .param(id)
+                .update();
+        var command = new CloseMigration.Command("ORG", "batch", List.of(closure("request-001", "REFUSED")));
+        assertThat(close.execute("001", command).members().getFirst().reason()).isEqualTo("WITHDRAWING");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NAME_MISMATCH", "PASS_REQUIRED"})
+    @DisplayName("F-ACC-29 E4 전화번호만 같고 본인 대조가 불일치하거나 증빙이 없으면 다른 계정의 탈퇴가 철회를 막지 않는다")
+    void withdrawalAfterTemporaryHoldIgnoresUnmatched(String reason, @Autowired CloseMigration close) throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = "PASS_REQUIRED".equals(reason) ? roster("001", null, null) : roster("001", "다른이름", BIRTH_DATE);
+        assertThat(submit("001", c).reason()).isEqualTo(reason);
+        jdbc.sql("UPDATE account SET status='WITHDRAWING' WHERE account_id=?")
+                .param(id)
+                .update();
+        var command = new CloseMigration.Command("ORG", "batch", List.of(closure("request-001", "REFUSED")));
         assertThat(close.execute("001", command).members().getFirst().closeType())
                 .isEqualTo("REQUEST_CLOSED");
     }

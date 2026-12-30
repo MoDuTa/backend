@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public enum AccountError implements ErrorCode {
     ACC_BATCH_LIMIT_EXCEEDED(400, "한 번에 보낼 수 있는 수를 넘었습니다."),
+    ACC_GUIDANCE_CONFLICT(409, "안내 명단 건수·번호·버전을 확인해 주세요."),
     ACC_MIGRATION_SCOPE_MISMATCH(409, "이관 명단과 요청 범위를 확인해 주세요."),
     ACC_MIGRATION_REPLAY_PURGED(409, "회원 대조값이 파기되어 전체 검사 결과를 재현할 수 없습니다."),
     ACC_MIGRATION_SOURCE_UNAVAILABLE(503, "이관 자료를 확인할 수 없습니다."),
@@ -33,6 +34,7 @@ public enum AccountError implements ErrorCode {
     ACC_SERVICE_NOT_OPENED(409, "아직 서비스 개시 전입니다. 개시 뒤에 이용해 주세요."),
     ACC_CONSENT_INPUT_CONFLICT(409, "처음 제출한 동의 내용과 다릅니다."),
     ACC_CONSENT_REJECTED(409, "동의 내용을 확인할 수 없습니다. 약관을 다시 확인하고 제출해 주세요."),
+    ACC_REPHONE_PROOF_INVALID(409, "인증이 만료됐습니다. 다시 로그인해 주세요."),
     ACC_PHONE_UNAVAILABLE(409, "이 전화번호로는 진행할 수 없습니다. 로그인, 이관 회원 첫 로그인, 아이디 찾기 또는 고객센터를 이용해 주세요."),
     ACC_LOGIN_ID_TAKEN(409, "이미 쓰이는 아이디입니다. 다른 아이디를 입력해 주세요."),
     ACC_RESET_FAILED(409, "비밀번호를 재설정하지 못했습니다. 처음부터 다시 진행해 주세요."),
@@ -41,6 +43,9 @@ public enum AccountError implements ErrorCode {
     ACC_SIGNUP_PROOF_INVALID(409, "가입 인증이 만료됐거나 입력이 처음과 다릅니다. 인증부터 다시 해 주세요."),
     ACC_TENANT_NOT_ENDED(409, "운영 종료가 반영되지 않은 지자체입니다."),
     ACC_TENANT_ENDED(409, "운영이 종료된 지자체입니다."),
+    ACC_REAUTH_PROOF_INVALID(409, "본인 확인이 만료됐습니다. 다시 인증해 주세요."),
+    ACC_WITHDRAWAL_RECEIPT_EXPIRED(409, "확인 기간이 지났습니다. 탈퇴를 새로 신청해 주세요."),
+    ACC_CONSENT_REQUIRED(400, "탈퇴 동의와 소멸 동의가 필요합니다."),
     ACC_WITHDRAWAL_IN_PROGRESS(409, "탈퇴를 처리하고 있습니다. 결과를 확인해 주세요."),
     ACC_CODE_NOT_VERIFIED(400, "인증 근거를 확인할 수 없습니다."),
     ACC_CODE_RESEND_LIMITED(429, "아직 다시 인증을 요청할 수 없습니다."),

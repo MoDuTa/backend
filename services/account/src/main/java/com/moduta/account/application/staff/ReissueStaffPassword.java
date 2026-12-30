@@ -110,9 +110,12 @@ public class ReissueStaffPassword {
         if (scope == Scope.LOCAL || scope == Scope.DRIVER) access.manage(Objects.requireNonNull(actor.tenantId()));
         for (int attempt = 0; attempt < 3; attempt++) {
             var snapshot = before;
-            sessions.prepare(snapshot);
-            var saved = Objects.requireNonNull(tx.execute(status -> change(request, snapshot)));
-            if (saved.isPresent()) return reveal(request, saved.get(), snapshot);
+            if (sessions.prepare(snapshot)) {
+                var saved = Objects.requireNonNull(tx.execute(status -> change(request, snapshot)));
+                if (saved.isPresent()) return reveal(request, saved.get(), snapshot);
+            }
+            // B.1 준비 거절과 확정 직전 충돌 모두 같은 요청의 결과부터 다시 대조한다.
+            access.require(actor, scope.manager);
             before = target(request, false);
             var existing = prior(request, before);
             if (existing.isPresent()) return existing.get();

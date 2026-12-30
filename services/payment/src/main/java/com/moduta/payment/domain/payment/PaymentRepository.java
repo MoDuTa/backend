@@ -23,6 +23,8 @@ public interface PaymentRepository extends Repository<Payment, String>, PaymentR
     /** 본인 결제가 아니면 없는 것으로 본다. */
     Optional<Payment> findByPaymentIdAndUserId(String paymentId, String userId);
 
+    List<Payment> findByUserIdAndPaymentIdIn(String userId, Collection<String> paymentIds);
+
     /** billing의 환불 요청용. 요청에 지자체 번호가 없고 결제 번호는 지자체를 통틀어 하나뿐이다(API-PAY-08). */
     Optional<Payment> findByPaymentId(String paymentId);
 

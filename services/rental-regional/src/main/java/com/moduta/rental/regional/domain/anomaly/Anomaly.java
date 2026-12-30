@@ -24,6 +24,21 @@ public record Anomaly(
 
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 
+    /** 대여 요청·종류마다 한 건만 남는 이상 건. 관리자가 닫은 뒤에도 다시 남지 않는다(D-RNT-193·199) */
+    public static Anomaly perRequest(
+            AnomalyType type,
+            String bikeNo,
+            String rentRequestId,
+            Map<String, Object> evidence,
+            OffsetDateTime occurredAt) {
+        return new Anomaly(type, bikeNo, null, rentRequestId, requestKey(type, rentRequestId), evidence, occurredAt);
+    }
+
+    /** {@link #perRequest}로 남긴 이상 건의 키 */
+    public static String requestKey(AnomalyType type, String rentRequestId) {
+        return type + ":" + rentRequestId;
+    }
+
     /** 자전거·종류마다 하루(한국 시각)에 한 건만 남는 이상 건(D-RNT-187) */
     public static Anomaly daily(
             AnomalyType type,

@@ -15,10 +15,10 @@ public class AssetApplySchedule {
     private final ApplyAssets apply;
 
     @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(name = "F-ITG-04-apply", lockAtMostFor = "PT10M")
-    @Scheduled(fixedDelayString = "PT30S")
+    @Scheduled(fixedDelayString = "PT1S")
     public void execute() {
         for (var id : db.sql(
-                        "select submission_id from asset_submission where status in ('READY','APPLYING') and (next_attempt_at is null or next_attempt_at<=now()) order by accepted_at limit 20")
+                        "select submission_id from asset_submission where (status in ('READY','APPLYING') or (status='HELD' and next_attempt_at is not null)) and (next_attempt_at is null or next_attempt_at<=now()) order by accepted_at limit 20")
                 .query(String.class)
                 .list()) {
             try {

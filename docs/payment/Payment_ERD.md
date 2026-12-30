@@ -438,4 +438,4 @@ payment가 발급해 billing에 주는 결제 번호, 항목 번호, 환불 번�
 | 예상 건수의 실제 숫자 | 2장, 색인 | 기획·운영 | 이용 규모 가정이 정해질 때 |
 | `mock_card`에 넣는 값의 목록과 길이. 결제 시뮬레이터가 받는 값 그대로 40자로 잡음. 모의 카드는 여섯 종류(Simulator R-SIM-04)이고 코드가 정해지면 CHECK를 더함 | `payment.mock_card`, F-PAY-01 요청 | 규성(simulator ERD) | simulator ERD 작성 때 |
 | `method_type`의 값 목록. 정해지면 CHECK를 값 목록으로 바꿈 | `migrated_payment.method_type`, API-PAY-15 | 규성, 환우(integration) | 지자체 자료의 결제 수단 목록을 받은 뒤 |
-| `source_pass_id`를 NULL로 둘 수 있게 하는 것(안), `refund_completed_at_precision`(안) | `migrated_payment`, API-PAY-15 | 규성, 환우(integration) | #427 구현 전 |
+| `source_pass_id`를 NULL로 둘 수 있게 하는 것(안), `refund_completed_at_precision`(안) | `migrated_payment`, API-PAY-15 | 규성, 환우(integration) | integration이 결제 전송을 구현하기 전 |

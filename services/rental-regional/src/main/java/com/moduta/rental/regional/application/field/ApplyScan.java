@@ -1,6 +1,8 @@
 package com.moduta.rental.regional.application.field;
 
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.rental.regional.application.bike.BikeLocks;
+import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.copy.dto.SyncBlockedCopyCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyScanCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyScanResult;
@@ -37,7 +39,7 @@ public class ApplyScan {
     /** 사본에 아직 없는 대여소는 설치 대기로 답한다(E3) */
     private static final String UNKNOWN_STATION_STATUS = "WAIT_INSTALL";
 
-    private final FieldBikes bikes;
+    private final BikeLocks bikes;
     private final FirstResults firstResults;
     private final BikeUsageRepository usages;
     private final StationCopyRepository stations;
@@ -57,7 +59,7 @@ public class ApplyScan {
                 command.getStationId(),
                 command.getCenterId(),
                 command.getScannedAt());
-        Optional<FieldBike> bike = bikes.lock(command.getBikeNo());
+        Optional<LockedBike> bike = bikes.lock(command.getBikeNo());
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         Optional<ApplyScanResult> first = firstResults.find(request, ApplyScanResult.class);
         if (first.isPresent()) {
@@ -75,7 +77,7 @@ public class ApplyScan {
         return result;
     }
 
-    private ApplyScanResult apply(ApplyScanCommand command, FieldBike bike, OffsetDateTime now) {
+    private ApplyScanResult apply(ApplyScanCommand command, LockedBike bike, OffsetDateTime now) {
         // 판정과 응답이 같은 값을 쓰도록 한 번만 읽는다. 대여소 사본은 잠그지 않아 그사이 바뀔 수 있다
         String stationStatus = command.getScanType() == ScanType.DOCK ? stationStatus(stationIdOf(command)) : null;
         RejectCode rejectCode = check(command, bike, stationStatus);
@@ -92,7 +94,7 @@ public class ApplyScan {
     }
 
     /** 반영할 수 없는 이유를 하나만 고른다. 거치는 점검 → 대여소 → 단말 순이다(E3·E8·E9). */
-    private @Nullable RejectCode check(ApplyScanCommand command, FieldBike bike, @Nullable String stationStatus) {
+    private @Nullable RejectCode check(ApplyScanCommand command, LockedBike bike, @Nullable String stationStatus) {
         UsageStatus status = bike.usage().status();
         return switch (command.getScanType()) {
             case COLLECT -> {
@@ -118,7 +120,7 @@ public class ApplyScan {
         };
     }
 
-    private @Nullable RejectCode checkDock(String stationId, @Nullable String stationStatus, FieldBike bike) {
+    private @Nullable RejectCode checkDock(String stationId, @Nullable String stationStatus, LockedBike bike) {
         if (!bikes.isLocal(stationId)) {
             return RejectCode.STATION_OTHER_TENANT;
         }
@@ -128,7 +130,7 @@ public class ApplyScan {
         return bike.copy().hasPublicKey() ? null : RejectCode.DEVICE_UNLINKED;
     }
 
-    private static @Nullable RejectCode checkCenter(FieldBike bike, UsageStatus expected) {
+    private static @Nullable RejectCode checkCenter(LockedBike bike, UsageStatus expected) {
         if (bike.usage().status() != expected) {
             return RejectCode.STATE_MISMATCH;
         }
@@ -136,7 +138,7 @@ public class ApplyScan {
     }
 
     private ApplyScanResult move(
-            ApplyScanCommand command, FieldBike bike, UsageStatus to, UsageCause cause, OffsetDateTime now) {
+            ApplyScanCommand command, LockedBike bike, UsageStatus to, UsageCause cause, OffsetDateTime now) {
         BikeUsage before = bike.usage();
         String toStationId = to == UsageStatus.IDLE ? stationIdOf(command) : null;
         long longChangeSeq = usages.move(before, to, toStationId, cause, command.getScanId(), now);
@@ -157,7 +159,7 @@ public class ApplyScan {
     }
 
     private ApplyScanResult reject(
-            ApplyScanCommand command, FieldBike bike, RejectCode rejectCode, @Nullable String stationStatus) {
+            ApplyScanCommand command, LockedBike bike, RejectCode rejectCode, @Nullable String stationStatus) {
         if (rejectCode == RejectCode.STATION_NOT_OPERATING) {
             afterCommit.publishEvent(SyncBlockedCopyCommand.station(stationIdOf(command)));
         } else if (rejectCode == RejectCode.DEVICE_UNLINKED) {
