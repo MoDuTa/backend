@@ -9,8 +9,12 @@ import lombok.RequiredArgsConstructor;
 public enum OpsCaseType {
     /** 이미 끝난 결제 시도에 성공이 옴 */
     LATE_SUCCESS(Handling.ASSIGN),
-    /** 결제 결과의 대상이나 금액이 저장한 것과 다름 */
+    /** 결제나 환불 결과의 대상이나 금액이 저장한 것과 다름 */
     RESULT_MISMATCH(Handling.ASSIGN),
+    /** 차액 환불의 실패가 확정됨 */
+    DIFF_REFUND_FAILED(Handling.ASSIGN),
+    /** 요금 정정을 최종 거절함 */
+    CORRECTION_REJECTED(Handling.ROOT),
     /** 같은 확정 차수인데 금액이나 종료 사유가 다름 */
     CHARGE_CONFLICT(Handling.ROOT),
     /** 환불된 이용권에 늦은 대여 확정이 옴 */

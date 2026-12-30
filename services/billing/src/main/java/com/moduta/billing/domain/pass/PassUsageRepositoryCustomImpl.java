@@ -2,6 +2,7 @@ package com.moduta.billing.domain.pass;
 
 import java.time.OffsetDateTime;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.RowCallbackHandler;
@@ -99,6 +100,19 @@ class PassUsageRepositoryCustomImpl implements PassUsageRepositoryCustom {
                 .param("rideStartedAt", rideStartedAt)
                 .param("closedAt", closedAt)
                 .update();
+    }
+
+    @Override
+    public Optional<String> invalidateRideIfValid(String rentalId, OffsetDateTime closedAt) {
+        return jdbc.sql("""
+                UPDATE pass_usage SET status = 'INVALID', is_confirm_held = false, closed_at = :closedAt
+                WHERE rental_id = :rentalId AND status <> 'INVALID'
+                RETURNING pass_id
+                """)
+                .param("rentalId", rentalId)
+                .param("closedAt", closedAt)
+                .query(String.class)
+                .optional();
     }
 
     @Override
