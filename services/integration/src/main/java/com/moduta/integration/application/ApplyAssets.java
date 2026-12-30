@@ -91,6 +91,10 @@ public class ApplyAssets {
                     switch (code) {
                         case "STN_REGISTRATION_BLOCKED", "BIK_IMPORT_BLOCKED" -> {
                             recordIssue(w, "ITG_ASSET_PAUSED");
+                            if (w.seq > 0) {
+                                conflict(w);
+                                return;
+                            }
                             db.sql(
                                             "update asset_submission set status='HELD',next_attempt_at=clock_timestamp() where submission_id=?")
                                     .param(w.id)
