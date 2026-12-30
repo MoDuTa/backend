@@ -4,6 +4,8 @@ import com.moduta.account.application.staff.DriverLockResult.Kind;
 import com.moduta.account.domain.SessionState;
 import com.moduta.common.persistence.DatabaseTime;
 import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +25,12 @@ class DriverStopCheck {
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final DatabaseTime time;
+    private final Clock clock;
+
+    static final Duration RESPONSE_WAIT = Duration.ofSeconds(3);
+    // 최초 확인과 같은 복구 여유를 두어 Redis 준비와 DB 잠금 중에 다른 작업기가 회수하지 않게 한다.
+    static final Duration FIRST_RETRY_DELAY = Duration.ofSeconds(5);
+    static final Duration CLAIM_DURATION = RESPONSE_WAIT.plus(FIRST_RETRY_DELAY);
 
     record Attempt(
             String tenant,
@@ -31,11 +39,11 @@ class DriverStopCheck {
             @Nullable String claim,
             int count) {}
 
-    private record Pending(String actor, boolean notified, Instant deadline) {}
+    private record Pending(String actor, boolean notified, Instant applyUntil, Instant firstDeadline) {}
 
     void execute(Attempt a) {
         if (!ready(a)) return;
-        var result = DriverLockResult.call(client, a);
+        var result = DriverLockResult.call(client, a, clock);
         for (int retry = 0; retry < 3; retry++) {
             var before = sessions.driver(a.tenant(), a.driver(), false);
             if (!"STOPPING".equals(before.status())) return;
@@ -76,7 +84,7 @@ class DriverStopCheck {
         var state = sessions.driver(a.tenant(), a.driver(), true);
         if (!"STOPPING".equals(state.status())) return Outcome.IGNORED;
         var pending = jdbc.sql("""
-            SELECT actor_id,pending_response_at IS NOT NULL,coalesce(claim_until,first_deadline)
+            SELECT actor_id,pending_response_at IS NOT NULL,coalesce(claim_until,next_check_at),first_deadline
             FROM driver_stop_request WHERE tenant_id=? AND driver_id=? AND stop_id=?
             AND status='PENDING' AND manual_at IS NULL AND check_count=? AND claim_id IS NOT DISTINCT FROM ?
             FOR UPDATE
@@ -84,13 +92,16 @@ class DriverStopCheck {
                 .params(a.tenant(), a.driver(), a.id(), a.count())
                 .param(a.claim())
                 .query((r, n) -> new Pending(
-                        r.getString(1), r.getBoolean(2), r.getTimestamp(3).toInstant()))
+                        r.getString(1),
+                        r.getBoolean(2),
+                        r.getTimestamp(3).toInstant(),
+                        r.getTimestamp(4).toInstant()))
                 .optional();
         if (pending.isEmpty()) return Outcome.IGNORED;
         var row = pending.get();
         var now = time.now();
-        if (!now.isBefore(row.deadline())) {
-            if (a.claim() != null) unknown(a, row.deadline());
+        if (!now.isBefore(row.applyUntil())) {
+            if (a.claim() != null) unknown(a, row.applyUntil());
             return Outcome.IGNORED;
         }
         if (result.kind() == Kind.MANUAL) {
@@ -98,7 +109,8 @@ class DriverStopCheck {
             return Outcome.IGNORED;
         }
         if (!result.decided()) {
-            unknown(a, now);
+            // 최초 응답이 없으면 접수 때 예약한 첫 재확인 시각을 뒤로 미루지 않는다.
+            if (a.claim() != null || now.isBefore(row.firstDeadline())) unknown(a, now);
             return Outcome.IGNORED;
         }
         if (before.recordNo() != state.recordNo()) return Outcome.RETRY;
@@ -128,17 +140,17 @@ class DriverStopCheck {
             alerts.handoff(a, time.now());
             return;
         }
-        int seconds = switch (a.count()) {
-            case 0 -> 5;
-            case 1 -> 60;
-            case 2 -> 300;
-            default -> 900;
+        Duration delay = switch (a.count()) {
+            case 0 -> FIRST_RETRY_DELAY;
+            case 1 -> Duration.ofMinutes(1);
+            case 2 -> Duration.ofMinutes(5);
+            default -> Duration.ofMinutes(15);
         };
         jdbc.sql("""
             UPDATE driver_stop_request SET next_check_at=?,claim_id=NULL,claim_until=NULL
             WHERE tenant_id=? AND driver_id=? AND stop_id=? AND status='PENDING' AND manual_at IS NULL
             """)
-                .params(Timestamp.from(ended.plusSeconds(seconds)), a.tenant(), a.driver(), a.id())
+                .params(Timestamp.from(ended.plus(delay)), a.tenant(), a.driver(), a.id())
                 .update();
     }
 }

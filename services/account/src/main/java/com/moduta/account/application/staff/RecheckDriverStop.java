@@ -55,7 +55,7 @@ public class RecheckDriverStop {
             UPDATE driver_stop_request SET claim_id=?,claim_until=?,check_count=check_count+1
             WHERE tenant_id=? AND driver_id=? AND stop_id=? AND status='PENDING' AND manual_at IS NULL
             """)
-                .params(claim, Timestamp.from(now.plusSeconds(3)), a.tenant(), a.driver(), a.id())
+                .params(claim, Timestamp.from(now.plus(DriverStopCheck.CLAIM_DURATION)), a.tenant(), a.driver(), a.id())
                 .update();
         return new Attempt(a.tenant(), a.driver(), a.id(), claim, a.count() + 1);
     }

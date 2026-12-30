@@ -2,6 +2,7 @@ package com.moduta.account.application.staff;
 
 import com.moduta.account.infra.client.DriverLockClient;
 import com.moduta.common.core.error.RemoteCallException;
+import java.time.Clock;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.client.RestClientException;
 
@@ -21,7 +22,14 @@ record DriverLockResult(
         return kind == Kind.LOCKED || kind == Kind.REJECTED;
     }
 
-    static DriverLockResult call(DriverLockClient client, DriverStopCheck.Attempt a) {
+    static DriverLockResult call(DriverLockClient client, DriverStopCheck.Attempt a, Clock clock) {
+        // API-FOP-35의 3초는 응답 대기 시간이다. 이후 세션 준비와 결과 저장은 DB 선점 기한을 따른다.
+        var responseDeadline = clock.instant().plus(DriverStopCheck.RESPONSE_WAIT);
+        var result = request(client, a);
+        return clock.instant().isBefore(responseDeadline) ? result : UNKNOWN;
+    }
+
+    private static DriverLockResult request(DriverLockClient client, DriverStopCheck.Attempt a) {
         try {
             var response =
                     client.check(a.tenant(), a.driver(), a.id(), new DriverLockClient.Request(a.id(), "LOCK_CHECK"));

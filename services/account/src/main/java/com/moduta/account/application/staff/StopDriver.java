@@ -156,8 +156,8 @@ public class StopDriver {
                         input.driverId(),
                         actor.id(),
                         input.reason(),
-                        Timestamp.from(now.plusSeconds(3)),
-                        Timestamp.from(now.plusSeconds(8)),
+                        Timestamp.from(now.plus(DriverStopCheck.RESPONSE_WAIT)),
+                        Timestamp.from(now.plus(DriverStopCheck.CLAIM_DURATION)),
                         Timestamp.from(now))
                 .update();
         events.driver(input.driverId(), tenant, now);
