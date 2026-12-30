@@ -8,6 +8,7 @@ import com.moduta.rental.regional.domain.bike.UsageRestriction;
 import com.moduta.rental.regional.infra.event.publish.dto.BikeRestrictionRequestedPayload;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -35,11 +36,22 @@ class BikeRestrictionEventPublisher implements BikeRestrictionEventPort {
 
     @Override
     public void requestLteFaultClear(String bikeNo, long setSeq, OffsetDateTime requestedAt) {
+        requestClear(bikeNo, "LTE_FAULT", setSeq, null, requestedAt);
+    }
+
+    @Override
+    public void requestUnrecoveredClear(String bikeNo, long setSeq, String basisId, OffsetDateTime requestedAt) {
+        requestClear(bikeNo, "UNRECOVERED", setSeq, basisId, requestedAt);
+    }
+
+    private void requestClear(
+            String bikeNo, String reasonType, long setSeq, @Nullable String basisId, OffsetDateTime requestedAt) {
         BikeRestrictionRequestedPayload payload = BikeRestrictionRequestedPayload.builder()
                 .bikeNo(bikeNo)
-                .reasonType("LTE_FAULT")
+                .reasonType(reasonType)
                 .action("CLEAR")
                 .setSeq(setSeq)
+                .basisId(basisId)
                 .occurredAt(KoreanTime.of(requestedAt.toInstant()))
                 .build();
         publish(payload, requestedAt);

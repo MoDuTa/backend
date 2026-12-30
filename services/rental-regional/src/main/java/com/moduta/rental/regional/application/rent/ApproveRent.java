@@ -6,13 +6,16 @@ import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.bike.BikeLocks;
 import com.moduta.rental.regional.application.device.ApprovalEvidences;
 import com.moduta.rental.regional.application.device.ApprovalEvidences.SignedResponse;
+import com.moduta.rental.regional.application.permit.PermitSealer.Issued;
+import com.moduta.rental.regional.application.permit.UsableResponse;
 import com.moduta.rental.regional.application.port.CentralSlotPort;
 import com.moduta.rental.regional.application.port.PassPort;
-import com.moduta.rental.regional.application.rent.PermitIssuer.Issued;
 import com.moduta.rental.regional.application.rent.dto.ApproveRentCommand;
 import com.moduta.rental.regional.application.rent.dto.ApproveRentResult;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.device.DeviceKey;
+import com.moduta.rental.regional.domain.device.DeviceResponse;
+import com.moduta.rental.regional.domain.permit.PermitPurpose;
 import com.moduta.rental.regional.domain.permit.PermitToken;
 import com.moduta.rental.regional.domain.permit.PermitTokenRepository;
 import com.moduta.rental.regional.domain.rent.DecisionBasis;
@@ -27,7 +30,6 @@ import com.moduta.rental.regional.domain.rent.SlotAnswer;
 import com.moduta.rental.regional.domain.rent.SlotHolder;
 import com.moduta.rental.regional.domain.rent.SlotRejection;
 import com.moduta.rental.regional.domain.rental.RentalRepository;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -49,9 +51,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @RequiredArgsConstructor
 public class ApproveRent {
-
-    /** 단말 난수를 받은 뒤 허가값을 전달해야 하는 시간 */
-    private static final Duration DELIVERY_LIMIT = Duration.ofSeconds(8);
 
     private final BikeLocks bikes;
     private final RentRequestRepository requests;
@@ -87,6 +86,7 @@ public class ApproveRent {
         @Nullable
         SignedResponse signed = evidences
                 .receive(new ApprovalEvidences.Carried(
+                        DeviceResponse.Purpose.RENT,
                         id,
                         ticket.bikeNo(),
                         command.getDeviceResponse(),
@@ -116,7 +116,7 @@ public class ApproveRent {
 
         UsableResponse usable() {
             return Optional.ofNullable(signed)
-                    .flatMap(found -> UsableResponse.of(found.response(), rentRequestId, issued))
+                    .flatMap(found -> UsableResponse.of(found.response(), PermitPurpose.RENT, rentRequestId, issued))
                     .orElseThrow(() -> new BusinessException(RentalErrorCode.RNT_DEVICE_RESPONSE_INVALID));
         }
 
@@ -171,7 +171,8 @@ public class ApproveRent {
     /** 단말이 이 요청을 이미 실행했으면 다시 열지 않으므로 새 허가값이 쓸모없다(E10). */
     private static boolean hasExecuted(Attempt attempt) {
         return attempt.signed() != null
-                && UsableResponse.isAnswerTo(attempt.signed().response(), attempt.rentRequestId(), attempt.issued())
+                && UsableResponse.isAnswerTo(
+                        attempt.signed().response(), PermitPurpose.RENT, attempt.rentRequestId(), attempt.issued())
                 && attempt.signed().response().unlock().isExecuted();
     }
 
@@ -302,15 +303,12 @@ public class ApproveRent {
     }
 
     private static ApproveRentResult permitted(RentRequest request, Issued issued, Attempt attempt) {
-        OffsetDateTime issuedAt = issued.permit().issuedAt();
-        // 같은 난수로 다시 온 요청이면 단말이 난수를 낸 지 이미 지났으므로 늦출 수 없다
-        OffsetDateTime countedFrom = attempt.receivedAt().isBefore(issuedAt) ? attempt.receivedAt() : issuedAt;
         return base(request)
                 .result(ApproveRentResult.Type.PERMIT_ISSUED)
                 .permit(issued.permit().value())
                 .sessionKey(issued.sessionKey())
-                .permitIssuedAt(issuedAt)
-                .deliverBy(countedFrom.plus(DELIVERY_LIMIT))
+                .permitIssuedAt(issued.permit().issuedAt())
+                .deliverBy(issued.deliverBy(attempt.receivedAt()))
                 .build();
     }
 

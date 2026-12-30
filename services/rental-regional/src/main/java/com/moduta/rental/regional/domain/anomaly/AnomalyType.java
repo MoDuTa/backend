@@ -13,5 +13,19 @@ public enum AnomalyType {
     /** 소속 오류 */
     NOT_OWNED,
     /** 회수 실패 */
-    RECOVERY_FAIL
+    RECOVERY_FAIL,
+    /** GPS 거리 초과 */
+    GPS_TOO_FAR,
+    /** GPS 부족 */
+    GPS_SHORT,
+    /** 설치되지 않은 비콘 */
+    BEACON_NOT_INSTALLED,
+    /** 종료된 대여의 임시잠금 해제 */
+    UNLOCK_AFTER_END,
+    /** 종료된 대여의 잠금 */
+    LOCK_AFTER_END,
+    /** 시각 추정 차이 */
+    TIME_GAP,
+    /** 요금 항목 없음 */
+    NO_FEE_ITEMS
 }

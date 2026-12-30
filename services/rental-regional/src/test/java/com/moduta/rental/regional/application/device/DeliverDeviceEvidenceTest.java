@@ -32,12 +32,16 @@ import com.moduta.rental.regional.application.port.CentralSlotPort;
 import com.moduta.rental.regional.application.rent.ReissuePermitToken;
 import com.moduta.rental.regional.application.rent.RentScenario;
 import com.moduta.rental.regional.application.rent.RentTest;
+import com.moduta.rental.regional.application.ride.RideScenario;
 import com.moduta.rental.regional.domain.RentalErrorCode;
+import com.moduta.rental.regional.domain.bike.UsageStatus;
 import com.moduta.rental.regional.domain.permit.PermitTokenRepository;
 import com.moduta.rental.regional.domain.permit.SignedText;
 import com.moduta.rental.regional.domain.rent.RentRequestStatus;
 import com.moduta.rental.regional.domain.rent.SlotAnswer;
 import com.moduta.rental.regional.domain.rent.SlotRejection;
+import com.moduta.rental.regional.domain.rental.RentalRecord;
+import com.moduta.rental.regional.domain.rental.RentalStatus;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -71,6 +75,9 @@ class DeliverDeviceEvidenceTest {
 
     @Autowired
     RentScenario scenario;
+
+    @Autowired
+    RideScenario rides;
 
     @Autowired
     CentralSlotPort slots;
@@ -152,15 +159,58 @@ class DeliverDeviceEvidenceTest {
     }
 
     @Test
-    @DisplayName("S2 확정한 대여의 잠금 결과는 반납을 판정할 때까지 미뤄 앱이 지우지 않게 한다")
-    void defersLockOfConfirmedRental() {
+    @DisplayName("F-RNT-03 A2, API-RNT-04 앱이 전달한 잠금 결과로 반납하고 본인에게 대여의 결과를 준다")
+    void returnsByApp() {
+        rides.placeReturnStation(1, "OPERATING", RideScenario.BEACON);
         String id = scenario.approve(device, USER);
 
         DeliverDeviceEvidenceResult result =
                 deliver(USER, event(scenario.opened(1, id, nonce(1))), event(scenario.locked(2, id)));
 
-        assertResults(result, EvidenceResult.ACCEPTED, EvidenceResult.DEFERRED);
+        assertResults(result, EvidenceResult.ACCEPTED, EvidenceResult.ACCEPTED);
         assertStatus(id, "CONFIRMED");
+        RentalRecord rental = Objects.requireNonNull(result.rental());
+        assertThat(rental.getRentalId()).isEqualTo(id);
+        assertThat(rental.getStatus()).isEqualTo(RentalStatus.ENDED);
+        assertThat(rental.getReturnStationId()).isEqualTo(RideScenario.RETURN_STATION);
+        assertThat(result.returnDenyReason()).isNull();
+        assertThat(result.isLockIncomplete()).isFalse();
+    }
+
+    @Test
+    @DisplayName("F-RNT-03 A2, API-RNT-04 반납 불가와 잠금 미완료는 이미 LTE로 처리한 잠금이어도 본인에게만 알려 준다")
+    void answersDeniedLock() {
+        String id = rides.ride(device);
+        TestEvent denied = rides.lockedElsewhere(2, id);
+        TestEvent loose = rides.locked(3, id).withContent("isLeverLocked", false);
+        rides.send(device, denied, loose);
+
+        DeliverDeviceEvidenceResult own = deliver(USER, event(denied));
+        assertThat(own.returnDenyReason()).isEqualTo("NO_BEACON");
+        assertThat(own.isLockIncomplete()).isFalse();
+        assertThat(Objects.requireNonNull(own.rental()).getUsageStatus()).isEqualTo(UsageStatus.TEMP_LOCKED);
+
+        DeliverDeviceEvidenceResult last = deliver(USER, event(denied), event(loose));
+        assertThat(last.returnDenyReason()).isNull();
+        assertThat(last.isLockIncomplete()).isTrue();
+
+        DeliverDeviceEvidenceResult other = deliver(OTHER_USER, event(denied), event(loose));
+        assertResults(other, EvidenceResult.ACCEPTED, EvidenceResult.ACCEPTED);
+        assertThat(other.rental()).isNull();
+        assertThat(other.returnDenyReason()).isNull();
+        assertThat(other.isLockIncomplete()).isFalse();
+    }
+
+    @Test
+    @DisplayName("F-RNT-04 4단계, API-RNT-04 앱이 전달한 해제로 대여 중이 되고 본인에게 대여의 결과를 준다")
+    void unlocksByApp() {
+        String id = rides.ride(device);
+        rides.send(device, rides.lockedElsewhere(2, id));
+
+        DeliverDeviceEvidenceResult result = deliver(USER, event(rides.unlocked(3, id)));
+
+        assertThat(Objects.requireNonNull(result.rental()).getUsageStatus()).isEqualTo(UsageStatus.RIDING);
+        assertThat(result.returnDenyReason()).isNull();
     }
 
     // ---- 미실행 증명

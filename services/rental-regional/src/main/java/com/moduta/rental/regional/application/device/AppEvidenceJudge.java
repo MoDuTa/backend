@@ -14,10 +14,10 @@ import com.moduta.rental.regional.domain.device.NotExecutedProof;
 import com.moduta.rental.regional.domain.device.TimeRange;
 import com.moduta.rental.regional.domain.device.UnlockRecord;
 import com.moduta.rental.regional.domain.device.UnlockResult;
+import com.moduta.rental.regional.domain.permit.PermitPurpose;
 import com.moduta.rental.regional.domain.permit.PermitToken;
 import com.moduta.rental.regional.domain.permit.PermitTokenRepository;
 import com.moduta.rental.regional.domain.rent.DecisionBasis;
-import com.moduta.rental.regional.domain.rent.RentRequestRepository;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -38,7 +38,7 @@ class AppEvidenceJudge {
 
     private final EvidencePasses passes;
     private final DeviceCursorRepository cursors;
-    private final RentRequestRepository rentRequests;
+    private final EvidenceLocks locks;
     private final PermitTokenRepository tokens;
     private final DeviceEventRecorder recorder;
     private final UnlockRecordJudge unlockRecords;
@@ -50,10 +50,11 @@ class AppEvidenceJudge {
     /**
      * 승인 요청에 실린 단말 응답을 판정할 때만 쓰는 값.
      *
-     * @param rentRequestId 승인하는 대여 요청
+     * @param purpose 무엇을 푸는 승인인지
+     * @param requestId 승인하는 대여 요청이나 임시잠금 해제 요청
      * @param isBeforeDeadline 시도 마감 전에 받았는지. 마감 전이면 실행 기록이 없어도 실패로 보지 않는다(D-RNT-217)
      */
-    record Approval(String rentRequestId, boolean isBeforeDeadline) {}
+    record Approval(DeviceResponse.Purpose purpose, String requestId, boolean isBeforeDeadline) {}
 
     /** 증거마다의 접수 결과를 {@code clientRef}로 돌려준다. */
     Map<String, EvidenceResult> judge(DeviceSource source, List<ReadEvidence> evidences, @Nullable Approval approval) {
@@ -71,8 +72,7 @@ class AppEvidenceJudge {
         if (approval != null) {
             evidences.forEach(evidence -> refineAnchor(source, evidence.response(), approval));
         }
-        rentRequests.lockAll(
-                evidences.stream().flatMap(ReadEvidence::requestIds).collect(Collectors.toSet()));
+        locks.lock(evidences.stream().flatMap(ReadEvidence::requestIds).collect(Collectors.toSet()));
 
         TreeMap<Long, ReceivedEvent> events = new TreeMap<>();
         evidences.stream()
@@ -136,14 +136,12 @@ class AppEvidenceJudge {
             return EvidenceResult.DISCARDED;
         }
         return switch (response.purpose()) {
-            case RENT -> judgeRentResponse(pass, source, response, issued, approval);
+            case RENT, TEMP_UNLOCK -> judgeUnlockResponse(pass, source, response, issued, approval);
             case STATUS_CHECK, SESSION_END -> EvidenceResult.ACCEPTED;
-            // 임시잠금 해제의 판정(F-RNT-04)을 구현하기 전에는 앱이 지우지 않게 한다
-            case TEMP_UNLOCK -> EvidenceResult.DEFERRED;
         };
     }
 
-    private EvidenceResult judgeRentResponse(
+    private EvidenceResult judgeUnlockResponse(
             EvidencePass pass,
             DeviceSource source,
             DeviceResponse response,
@@ -157,22 +155,26 @@ class AppEvidenceJudge {
         boolean isAbsent =
                 unlock.isExecuted() ? unlock.result() == UnlockResult.NONE && !response.isOpen() : !isRetrying;
         if (isAbsent) {
-            findToken(issued, response)
-                    .ifPresent(token -> notExecuted.judgeAbsence(
-                            pass,
-                            response.requestId(),
-                            source.key(),
-                            token.tokenIssuedAt(),
-                            DecisionBasis.NOT_EXECUTED));
+            findToken(issued, response).ifPresent(token -> judgeAbsence(pass, source, token));
         }
         return EvidenceResult.ACCEPTED;
+    }
+
+    private void judgeAbsence(EvidencePass pass, DeviceSource source, PermitToken answered) {
+        String requestId = answered.requestId();
+        if (answered.purpose() == PermitPurpose.TEMP_UNLOCK) {
+            notExecuted.judgeUnlockAbsence(pass, requestId, answered.tokenIssuedAt());
+        } else {
+            notExecuted.judgeAbsence(
+                    pass, requestId, source.key(), answered.tokenIssuedAt(), DecisionBasis.NOT_EXECUTED);
+        }
     }
 
     /** 승인하는 요청의 토큰에 답한 것이 확실할 때만 시각 기준점을 좁힌다(R-RNT-06). */
     private void refineAnchor(DeviceSource source, @Nullable DeviceResponse response, Approval approval) {
         if (response == null
-                || response.purpose() != DeviceResponse.Purpose.RENT
-                || !response.requestId().equals(approval.rentRequestId())
+                || response.purpose() != approval.purpose()
+                || !response.requestId().equals(approval.requestId())
                 || !response.bikeNo().equals(source.bikeNo())) {
             return;
         }

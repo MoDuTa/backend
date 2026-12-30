@@ -6,10 +6,13 @@ import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.rental.regional.application.port.RentEventPort;
 import com.moduta.rental.regional.domain.rent.FailReason;
 import com.moduta.rental.regional.domain.rent.RentRequest;
+import com.moduta.rental.regional.domain.rental.Rental;
 import com.moduta.rental.regional.domain.rental.RentalEnd;
+import com.moduta.rental.regional.domain.rental.RideEnd;
 import com.moduta.rental.regional.domain.rental.StartedRental;
 import com.moduta.rental.regional.infra.event.publish.dto.PassMarkReleasedPayload;
 import com.moduta.rental.regional.infra.event.publish.dto.RentConfirmedPayload;
+import com.moduta.rental.regional.infra.event.publish.dto.RideEndedPayload;
 import com.moduta.rental.regional.infra.event.publish.dto.UserSlotReleasedPayload;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +25,8 @@ class RentEventPublisher implements RentEventPort {
 
     private static final EventType<RentConfirmedPayload> CONFIRMED =
             new EventType<>("EV-RNT-01", 1, RentConfirmedPayload.class);
+    private static final EventType<RideEndedPayload> RIDE_ENDED =
+            new EventType<>("EV-RNT-03", 1, RideEndedPayload.class);
     private static final EventType<PassMarkReleasedPayload> PASS_MARK_RELEASED =
             new EventType<>("EV-RNT-08", 1, PassMarkReleasedPayload.class);
     private static final EventType<UserSlotReleasedPayload> SLOT_RELEASED =
@@ -42,6 +47,26 @@ class RentEventPublisher implements RentEventPort {
                 .dueAt(KoreanTime.of(rental.dueAt().toInstant()))
                 .build();
         outbox.add(OutboxEvent.of(CONFIRMED, "rent-confirmed", rental.rentalId(), payload));
+    }
+
+    @Override
+    public void publishRideEnded(Rental rental, String userId, RideEnd end, boolean isCorrection, OffsetDateTime now) {
+        RideEndedPayload payload = RideEndedPayload.builder()
+                .rentalId(rental.rentalId())
+                .userId(userId)
+                .bikeNo(rental.bikeNo())
+                .startedAt(KoreanTime.of(rental.startedAt().toInstant()))
+                .rentStationId(rental.rentStationId())
+                .dueAt(KoreanTime.of(rental.dueAt().toInstant()))
+                .endedAt(KoreanTime.of(end.endedAt().toInstant()))
+                .returnStationId(end.returnStationId())
+                .endReason(end.reason().name())
+                .lateReturn(end.isLateReturn())
+                .noCharge(rental.isNoCharge())
+                .correction(isCorrection)
+                .build();
+        outbox.add(OutboxEvent.of(RIDE_ENDED, "ride-ended", rental.rentalId(), payload)
+                .withOccurredAt(now.toInstant()));
     }
 
     @Override

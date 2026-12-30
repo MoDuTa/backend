@@ -1,5 +1,6 @@
 package com.moduta.rental.regional.domain.bike;
 
+import com.moduta.rental.regional.domain.device.EventRef;
 import java.time.OffsetDateTime;
 import org.jspecify.annotations.Nullable;
 
@@ -11,6 +12,7 @@ import org.jspecify.annotations.Nullable;
  * @param rentRequestId 대여 처리 중일 때만 있는 대여 요청 번호
  * @param rentalId 대여 중이거나 임시잠금일 때만 있는 대여 번호
  * @param stateChangedAt 이용 상태나 현재 대여소를 마지막으로 바꾼 시각
+ * @param stateEvent 이용 상태를 대여 중 ↔ 임시잠금으로 마지막으로 바꾼 단말 사건(이용 상태 반영 순번)
  */
 public record BikeUsage(
         String bikeNo,
@@ -20,4 +22,5 @@ public record BikeUsage(
         @Nullable String rentRequestId,
         @Nullable String rentalId,
         boolean isLongUnrecovered,
-        OffsetDateTime stateChangedAt) {}
+        OffsetDateTime stateChangedAt,
+        @Nullable EventRef stateEvent) {}

@@ -26,6 +26,7 @@ import com.moduta.rental.regional.application.port.CentralSlotPort;
 import com.moduta.rental.regional.application.rent.ReissuePermitToken;
 import com.moduta.rental.regional.application.rent.RentScenario;
 import com.moduta.rental.regional.application.rent.RentTest;
+import com.moduta.rental.regional.application.ride.RideScenario;
 import com.moduta.rental.regional.domain.rent.SlotAnswer;
 import com.moduta.rental.regional.domain.rent.SlotHolder;
 import com.moduta.rental.regional.domain.rent.SlotRejection;
@@ -61,6 +62,9 @@ class RentEvidenceTest {
 
     @Autowired
     RentScenario scenario;
+
+    @Autowired
+    RideScenario rides;
 
     @Autowired
     RentalEvidenceRepository evidences;
@@ -193,8 +197,8 @@ class RentEvidenceTest {
     void confirmsFromLockOnly() {
         String id = approveTwice();
 
-        // 확정한 대여의 잠금은 반납을 판정할 때까지 확인해 주지 않는다
-        assertThat(send(scenario.locked(1, id)).getAckSeq()).isZero();
+        // 확정한 뒤 이어서 반납을 판정한다. S1에는 그 비콘이 없어 임시잠금이다
+        assertThat(send(scenario.locked(1, id)).getAckSeq()).isEqualTo(1);
 
         assertConfirmed(id, "UNLOCK_EVIDENCE");
         assertThat(onlyEvent("EV-RNT-01").get("startedAt").asString()).isEqualTo("2026-12-24T09:00:15+09:00");
@@ -215,15 +219,16 @@ class RentEvidenceTest {
     }
 
     @Test
-    @DisplayName("F-RNT-16 7단계 확정한 대여의 잠금 사건은 반납을 판정할 때까지 확인해 주지 않는다")
-    void holdsLockOfConfirmedRental() {
+    @DisplayName("F-RNT-16 7단계 열림과 함께 온 잠금 사건도 확정한 뒤 이어서 반납을 판정하고 확인해 준다")
+    void judgesLockOfConfirmedRental() {
         String id = scenario.approve(device, USER);
 
         ReceiveDeviceMessageResult result = send(scenario.opened(1, id, nonce(1)), scenario.locked(2, id));
 
-        assertThat(result.getAckSeq()).isEqualTo(1);
+        assertThat(result.getAckSeq()).isEqualTo(2);
         assertConfirmed(id, "UNLOCK_EVIDENCE");
-        assertThat(fixture.texts("SELECT event_type FROM device_event")).containsExactly("UNLOCK_RESULT");
+        assertThat(handlings()).containsExactly("UNLOCK_RESULT:APPLIED", "LOCK_RESULT:APPLIED");
+        assertThat(fixture.row("SELECT * FROM bike_usage")).containsEntry("usage_status", "TEMP_LOCKED");
     }
 
     // ---- 미실행
@@ -319,15 +324,43 @@ class RentEvidenceTest {
     }
 
     @Test
-    @DisplayName("R-RNT-12 뒤늦게 확정한 때 반납 예정 시각이 지났거나 잠금 기록이 함께 왔으면 알리지 않는다")
+    @DisplayName("R-RNT-08·12 뒤늦게 확정하면서 함께 온 잠금으로 반납까지 됐으면 이용 중 알림을 보내지 않는다")
     void skipsLateNotice() {
+        rides.placeReturnStation(1, "OPERATING", RideScenario.BEACON);
         String id = scenario.approve(device, USER);
         scenario.failByAdmin(id);
 
         send(scenario.opened(1, id, nonce(1)), scenario.locked(2, id));
 
         assertConfirmed(id, "LATE_EVIDENCE");
-        assertThat(eventTypes()).doesNotContain("EV-RNT-07");
+        assertThat(rides.rental(id)).containsEntry("status", "ENDED");
+        assertThat(rides.alerts()).containsExactly("RETURN_DONE");
+    }
+
+    @Test
+    @DisplayName("EV-RNT-07, D-RNT-139 자리를 다시 잡은 대여의 반납이면 잠금 결과를 받은 시각을 비워 알림 지연을 재지 않게 한다")
+    void hidesLockReceivedAtWhenSlotRetaken() {
+        rides.placeReturnStation(1, "OPERATING", RideScenario.BEACON);
+        String id = scenario.approve(device, USER);
+        scenario.failByAdmin(id);
+
+        send(scenario.opened(1, id, nonce(1)), scenario.locked(2, id));
+
+        JsonNode notice = onlyEvent("EV-RNT-07");
+        assertThat(notice.get("alertType").asString()).isEqualTo("RETURN_DONE");
+        assertThat(notice.get("params").get("lockReceivedAt").isNull()).isTrue();
+        assertThat((int) scenario.request(id).get("slot_seq")).isPositive();
+    }
+
+    @Test
+    @DisplayName("R-RNT-08·12 뒤늦게 확정하면서 함께 온 잠금이 반납 불가면 아직 이용 중이므로 두 알림을 모두 보낸다")
+    void noticesLateConfirmationWhenDenied() {
+        String id = scenario.approve(device, USER);
+        scenario.failByAdmin(id);
+
+        send(scenario.opened(1, id, nonce(1)), scenario.locked(2, id));
+
+        assertThat(rides.alerts()).containsExactlyInAnyOrder("RETURN_DENIED", "LATE_CONFIRMED");
     }
 
     @Test

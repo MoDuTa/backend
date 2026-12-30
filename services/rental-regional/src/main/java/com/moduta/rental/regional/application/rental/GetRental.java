@@ -4,18 +4,15 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.rental.dto.GetRentalResult;
 import com.moduta.rental.regional.domain.RentalErrorCode;
-import com.moduta.rental.regional.domain.rental.EndReason;
+import com.moduta.rental.regional.domain.rental.EventRetention;
 import com.moduta.rental.regional.domain.rental.RentalQueryRepository;
 import com.moduta.rental.regional.domain.rental.RentalRecord;
-import com.moduta.rental.regional.domain.rental.RentalStatus;
 import com.moduta.rental.regional.domain.report.CorrectionEnd;
 import com.moduta.rental.regional.domain.report.LastLock;
 import com.moduta.rental.regional.domain.report.RentalEvidenceRepository;
 import com.moduta.rental.regional.domain.report.UserReport;
 import com.moduta.rental.regional.domain.report.UserReportRepository;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -28,11 +25,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class GetRental {
-
-    /** 단말 기록을 두는 기간(ERD 6장) */
-    private static final Duration EVENT_RETENTION = Duration.ofDays(90);
-    /** 도난 전환 뒤 반납 확인 실패를 신고할 수 있는 기간. 이 동안은 단말 기록을 지우지 않는다 */
-    private static final Duration REPORT_PERIOD_AFTER_THEFT = Duration.ofDays(7);
 
     private final RentalQueryRepository rentals;
     private final UserReportRepository userReports;
@@ -74,18 +66,12 @@ public class GetRental {
         if (evidence.hasSessionEnd(rental.getRentalId())) {
             return true;
         }
-        return isEventKept(rental, hasReceivedReport) ? false : null;
-    }
-
-    /** ERD 6장의 남기는 조건. 도난 전환된 대여가 반납으로 정정되면 전환 시각이 남아도 신고 기간은 없다. */
-    private boolean isEventKept(RentalRecord rental, boolean hasReceivedReport) {
-        Instant now = databaseTime.now();
-        OffsetDateTime convertedAt = rental.getTheftConvertedAt();
-        return rental.getStatus() != RentalStatus.ENDED
-                || hasReceivedReport
-                || rental.getStartedAt().toInstant().isAfter(now.minus(EVENT_RETENTION))
-                || (rental.getEndReason() == EndReason.THEFT_CONVERTED
-                        && convertedAt != null
-                        && convertedAt.toInstant().isAfter(now.minus(REPORT_PERIOD_AFTER_THEFT)));
+        boolean isKept = EventRetention.isKept(
+                rental.getStartedAt(),
+                rental.getEndReason(),
+                rental.getTheftConvertedAt(),
+                hasReceivedReport,
+                databaseTime.now().atOffset(ZoneOffset.UTC));
+        return isKept ? false : null;
     }
 }

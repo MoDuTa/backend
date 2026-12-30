@@ -13,6 +13,32 @@ public class RentalFeeRepository {
 
     private final JdbcClient jdbc;
 
+    /**
+     * 확정한 차수를 남긴다. 같은 차수는 한 번만 넣을 수 있다.
+     *
+     * @param nextSendAt billing의 처리 결과가 그때까지 오지 않으면 다시 보낼 시각(D-RNT-113)
+     */
+    public void insert(FeeConfirmation fee, OffsetDateTime nextSendAt) {
+        jdbc.sql("""
+                INSERT INTO rental_fee
+                    (rental_id, revision, amount, end_reason, ended_at, return_station_id, is_no_charge,
+                     correction_cause, confirmed_at, next_send_at)
+                VALUES (:rentalId, :revision, :amount, :endReason, :endedAt, :stationId, :isNoCharge,
+                        :correctionCause, :confirmedAt, :nextSendAt)
+                """)
+                .param("rentalId", fee.rentalId())
+                .param("revision", fee.revision())
+                .param("amount", fee.amount())
+                .param("endReason", fee.endReason())
+                .param("endedAt", fee.endedAt())
+                .param("stationId", fee.returnStationId())
+                .param("isNoCharge", fee.isNoCharge())
+                .param("correctionCause", fee.correctionCause())
+                .param("confirmedAt", fee.confirmedAt())
+                .param("nextSendAt", nextSendAt)
+                .update();
+    }
+
     /** 다시 보낼 요금. billing이 최종 거절한 차수를 뺀 가장 큰 차수다(D-RNT-134). */
     public Optional<FeeConfirmation> findResendable(String rentalId) {
         return jdbc.sql("""
