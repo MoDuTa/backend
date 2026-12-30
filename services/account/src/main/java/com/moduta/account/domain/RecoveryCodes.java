@@ -5,7 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** F-ACC-01 시민 전화번호 회원가입, F-ACC-34 복구 코드 재발급. 원문은 발급한 호출자에게만 돌려준다. */
+/** F-ACC-01 시민 전화번호 회원가입, F-ACC-33 시민 계정 복구, F-ACC-34 복구 코드 재발급. 원문은 발급한 호출자에게만 돌려준다. */
 @Repository
 @RequiredArgsConstructor
 public class RecoveryCodes {
@@ -20,6 +20,13 @@ public class RecoveryCodes {
                 .params(codeId, id, data.digest("recovery", version, id, codeId, code), version)
                 .update();
         return code;
+    }
+
+    public void use(String account) {
+        if (jdbc.sql("""
+            UPDATE recovery_code SET code_hash=NULL,code_hash_version=NULL,used_at=clock_timestamp()
+             WHERE account_id=? AND code_hash IS NOT NULL
+            """).param(account).update() != 1) throw AccountError.ACC_CODE_NOT_VERIFIED.failure();
     }
 
     public void revoke(String account) {

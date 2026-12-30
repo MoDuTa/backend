@@ -41,11 +41,12 @@ class SignupAccounts {
     }
 
     void discard(String id, String request, String reason, boolean notify) {
-        if (jdbc.sql(
-                                "UPDATE signup_proof SET status='INVALID',account_id=NULL,input_hash=NULL,selection=NULL,pending_cipher=NULL WHERE signup_request_id=? AND account_id=? AND status='IN_USE'")
-                        .params(request, id)
-                        .update()
-                != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
+        if (jdbc.sql("""
+                                UPDATE signup_proof
+                                SET status='INVALID',account_id=NULL,subject_key='',identity_cipher=NULL,
+                                    input_hash=NULL,selection=NULL,pending_cipher=NULL
+                                WHERE signup_request_id=? AND account_id=? AND proof_type='PHONE' AND status='IN_USE'
+                                """).params(request, id).update() != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
         jdbc.sql("DELETE FROM citizen_profile WHERE account_id=?").param(id).update();
         if (jdbc.sql("DELETE FROM account WHERE account_id=? AND status='JOINING'")
                         .param(id)

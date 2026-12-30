@@ -88,7 +88,7 @@ public class CopyTestConfig {
     }
 
     /** 시험들이 한 시계를 함께 쓰므로, 앞 시험이 옮긴 시각이 남지 않게 한다. */
-    static class ClockReset implements BeforeEachCallback {
+    public static class ClockReset implements BeforeEachCallback {
 
         @Override
         public void beforeEach(ExtensionContext context) {

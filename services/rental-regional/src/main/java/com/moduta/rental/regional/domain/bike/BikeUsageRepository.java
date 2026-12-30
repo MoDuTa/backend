@@ -47,17 +47,28 @@ public class BikeUsageRepository {
 
     /** 이용 정보를 잠그고 읽는다. 잠그는 방식은 {@link #lockAndFindIdleStation}과 같다. */
     public BikeUsage getForUpdate(String bikeNo) {
+        return get(bikeNo, "FOR NO KEY UPDATE");
+    }
+
+    /** 이용 정보를 잠그지 않고 읽는다. */
+    public BikeUsage get(String bikeNo) {
+        return get(bikeNo, "");
+    }
+
+    private BikeUsage get(String bikeNo, String lock) {
         return jdbc.sql("""
-                SELECT usage_status, unrecovered_reason, current_station_id, is_long_unrecovered, state_changed_at
+                SELECT usage_status, unrecovered_reason, current_station_id, rent_request_id, rental_id,
+                       is_long_unrecovered, state_changed_at
                 FROM bike_usage WHERE bike_no = :bikeNo
-                FOR NO KEY UPDATE
-                """)
+                """ + lock)
                 .param("bikeNo", bikeNo)
                 .query((rs, row) -> new BikeUsage(
                         bikeNo,
                         UsageStatus.valueOf(rs.getString("usage_status")),
                         rs.getString("unrecovered_reason"),
                         rs.getString("current_station_id"),
+                        rs.getString("rent_request_id"),
+                        rs.getString("rental_id"),
                         rs.getBoolean("is_long_unrecovered"),
                         rs.getObject("state_changed_at", OffsetDateTime.class)))
                 .single();
@@ -93,6 +104,70 @@ public class BikeUsageRepository {
                 .single();
         addHistory(before, to, null, toStationId, cause, causeId, now);
         return longChangeSeq;
+    }
+
+    /** 잠근 대기 자전거를 대여 처리 중으로 바꾼다. 확정될 때까지 현재 대여소는 그대로 둔다. */
+    public void reserve(BikeUsage before, String rentRequestId, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = 'RENT_PENDING', rent_request_id = :rentRequestId, state_changed_at = :now
+                WHERE bike_no = :bikeNo
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("rentRequestId", rentRequestId)
+                .param("now", now)
+                .update();
+        addHistory(
+                before,
+                UsageStatus.RENT_PENDING,
+                null,
+                before.currentStationId(),
+                UsageCause.RENT_APPROVED,
+                rentRequestId,
+                now);
+    }
+
+    /**
+     * 잠근 자전거를 대여 중으로 바꾸고 현재 대여소를 비운다.
+     *
+     * @param cause 대여 확정이면 {@code RENT_CONFIRMED}, 실패로 정한 뒤 늦은 열림이면 {@code LATE_OPEN}
+     */
+    public void startRide(BikeUsage before, String rentalId, UsageCause cause, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = 'RIDING', rent_request_id = NULL, rental_id = :rentalId, current_station_id = NULL,
+                    state_changed_at = :now
+                WHERE bike_no = :bikeNo
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("rentalId", rentalId)
+                .param("now", now)
+                .update();
+        addHistory(before, UsageStatus.RIDING, null, null, cause, rentalId, now);
+    }
+
+    /**
+     * 실패로 정한 대여 요청의 자전거를 대기로 되돌린다.
+     *
+     * @param decidedAt 대여 요청의 실패 시각. 같은 값이어야 늦은 열림 때 그사이 바뀌지 않았음을 안다(D-RNT-152)
+     */
+    public void cancelReservation(BikeUsage before, String rentRequestId, OffsetDateTime decidedAt) {
+        jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = 'IDLE', rent_request_id = NULL, state_changed_at = :decidedAt
+                WHERE bike_no = :bikeNo
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("decidedAt", decidedAt)
+                .update();
+        addHistory(
+                before,
+                UsageStatus.IDLE,
+                null,
+                before.currentStationId(),
+                UsageCause.RENT_FAILED,
+                rentRequestId,
+                decidedAt);
     }
 
     /** 잠근 대기 자전거를 회수 실패로 분실 처리한다. 놓여 있던 대여소를 남긴다. */

@@ -55,7 +55,7 @@ class RegisterMembersTest {
 INSERT INTO tenant_state(status,decision_flags,applied_no,applied_at,change_no,migration_scope,scope_ref,scope_org_ids,scope_confirmed_at)
 VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
 """).update();
-        else f.tenant("1 day");
+        else f.tenant(info.getTestMethod().orElseThrow().getName().startsWith("deadline") ? "2 years" : "1 day");
         f.source();
         f.roster();
         db.sql(
@@ -429,6 +429,63 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
                         .query(Integer.class)
                         .single())
                 .isZero();
+    }
+
+    private void retention(boolean mixed) {
+        var f = new MigrationFixtures(db);
+        f.batch("final", "roster", "FINAL");
+        f.member("fm", "final", "o");
+        if (mixed) {
+            db.sql(
+                            "insert into member_origin(origin_id,source_system_id,legacy_member_id) values('other','SOURCE','0002')")
+                    .update();
+            db.sql(
+                            "insert into migration_member(member_id,migration_id,origin_id,status) values('second','roster','other','STAGED')")
+                    .update();
+            db.sql(
+                            "insert into temporary_record(record_id,file_id,line_no,member_id,account_ref,normalized_data) select 'two','file',3,'second','other-ref',normalized_data from temporary_record where record_id='t'")
+                    .update();
+            f.member("otherFinal", "final", "other");
+        }
+        db.sql(
+                        "update migration_member set retention_years=case when origin_id='o' then 1 else 3 end where migration_id='final'")
+                .update();
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 만료된 1년 회원만 제외하고 3년 회원을 등록한다")
+    void deadlineMixed() {
+        retention(true);
+        when(client.members(anyString(), any())).thenAnswer(i -> reply(i.getArgument(1), "WAITING"));
+        service.execute("roster", "서울");
+        assertThat(db.sql("select origin_id from transfer_request")
+                        .query(String.class)
+                        .list())
+                .containsExactly("other");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {-1, 0, 1})
+    @DisplayName("F-ITG-09 EV-ACC-12 늦게 도착한 연결은 1년 만료 전 완료 건만 반영한다")
+    void deadlineLink(int seconds) {
+        when(client.members(anyString(), any())).thenAnswer(i -> reply(i.getArgument(1), "WAITING"));
+        service.execute("roster", "서울");
+        retention(false);
+        String id = db.sql("select request_id from transfer_request")
+                .query(String.class)
+                .single();
+        var end = db.sql("select service_opened_at+interval '1 year' from tenant_state")
+                .query(java.time.OffsetDateTime.class)
+                .single();
+        var event = json.createObjectNode()
+                .put("userId", "linked")
+                .put("completedAt", end.plusSeconds(seconds).toString());
+        event.putArray("accountRequestIds").add(id);
+        link.execute("EV-ACC-12", event);
+        assertThat(db.sql("select count(*) from member_origin where user_id='linked'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(seconds < 0 ? 1 : 0);
     }
 
     @Autowired

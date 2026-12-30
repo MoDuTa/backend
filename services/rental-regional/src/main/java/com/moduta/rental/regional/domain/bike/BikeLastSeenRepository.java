@@ -31,6 +31,14 @@ public class BikeLastSeenRepository {
                 """).param("bikeNo", bikeNo).param("sentAt", sentAt).update();
     }
 
+    /** 앱이 단말과 만난 때로 위치 확인 시각만 올린다. LTE로 받은 것이 아니므로 LTE 수신 시각은 그대로 둔다. */
+    public void touchLocatedIfNewer(String bikeNo, OffsetDateTime seenAt) {
+        jdbc.sql("""
+                INSERT INTO bike_last_seen AS seen (bike_no, located_at) VALUES (:bikeNo, :seenAt)
+                ON CONFLICT (bike_no) DO UPDATE SET located_at = GREATEST(seen.located_at, EXCLUDED.located_at)
+                """).param("bikeNo", bikeNo).param("seenAt", seenAt).update();
+    }
+
     /**
      * 상태 보고의 값을 모두 바꾼다. 비콘을 인식하지 못한 보고면 앞서 저장한 비콘을 지운다. 행이 있어야 하므로 {@link #touchIfNewer} 다음에 부른다.
      *

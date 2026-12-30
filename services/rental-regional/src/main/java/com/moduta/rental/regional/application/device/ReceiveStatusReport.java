@@ -3,6 +3,9 @@ package com.moduta.rental.regional.application.device;
 import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageCommand;
 import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageResult;
+import com.moduta.rental.regional.application.rent.evidence.EvidencePass;
+import com.moduta.rental.regional.application.rent.evidence.EvidencePasses;
+import com.moduta.rental.regional.application.rent.evidence.NotExecutedJudge;
 import com.moduta.rental.regional.domain.bike.BikeLastSeenRepository;
 import com.moduta.rental.regional.domain.bike.BikeSeen;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
@@ -16,12 +19,16 @@ import com.moduta.rental.regional.domain.device.StatusReport;
 import com.moduta.rental.regional.domain.device.StatusReport.BeaconId;
 import com.moduta.rental.regional.domain.device.StatusReport.SeenBeacon;
 import com.moduta.rental.regional.domain.device.TimeRange;
+import com.moduta.rental.regional.domain.device.UnlockRecord;
+import com.moduta.rental.regional.domain.rent.DecisionBasis;
+import com.moduta.rental.regional.domain.rent.RentRequestRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /** F-RNT-16 단말 메시지 수신(1~4·6·7단계, 상태 보고). 자전거의 마지막 위치와 상태를 바꾸고, 함께 온 사건을 처리한다. */
 @Service
@@ -39,13 +46,21 @@ public class ReceiveStatusReport {
     private final LteFaultRelease lteFaults;
     private final DeviceAnomalies anomalies;
     private final DeploymentNames names;
+    private final RentRequestRepository rentRequests;
+    private final UnlockRecordJudge unlockRecords;
+    private final NotExecutedJudge notExecuted;
+    private final EvidencePasses passes;
 
-    @Transactional(noRollbackFor = DeviceMessageRejectedException.class)
+    /** 자리를 다시 잡아야 하는 열림이 있으면 커밋한 뒤 중앙 rental에 묻고 처음부터 다시 훑는다. */
     public ReceiveDeviceMessageResult execute(ReceiveDeviceMessageCommand command) {
         DeviceMessage message = verifier.verify(command);
         StatusReport report = reader.readStatusReport(message);
         List<ReceivedEvent> events = reader.readEvents(message, report.eventSeqs());
+        return passes.run(pass -> receive(pass, message, report, events));
+    }
 
+    private ReceiveDeviceMessageResult receive(
+            EvidencePass pass, DeviceMessage message, StatusReport report, List<ReceivedEvent> events) {
         DeviceCursor cursor =
                 cursors.lock(message.key(), message.bikeNo(), report.sentAt().bootNo());
         // 재부팅 전에 보낸 보고는 언제 보냈는지 모를 수 있어 보낸 시각을 쓰지 않는다
@@ -53,15 +68,43 @@ public class ReceiveStatusReport {
         TimeRange sentAt = cursors.refineAnchor(message.key(), cursor, report.sentAt(), message.receivedAt())
                 .filter(known -> cursor.isLatestBoot())
                 .orElse(null);
-        ReceiveDeviceMessageResult result = recorder.record(message, cursor.ackSeq(), events);
+        Optional<String> pendingId = rentRequests.findPendingId(message.bikeNo());
+        Set<String> requestIds = DeviceEventRecorder.rentalIds(events);
+        report.unlockRecords().forEach(unlock -> requestIds.add(unlock.requestId()));
+        pendingId.ifPresent(requestIds::add);
+        rentRequests.lockAll(requestIds);
+
+        RecordedEvents recorded = recorder.record(pass, message.source(), cursor.ackSeq(), events);
+        // 이전 키로 온 보고는 사건만 처리한다(D-RNT-186)
         if (bikes.lockIfCurrentKey(message.bikeNo(), message.key().bytes())) {
-            apply(message, report, sentAt);
+            for (UnlockRecord unlock : report.unlockRecords()) {
+                unlockRecords.judge(pass, message.source(), unlock, report.isOpen(), "STATUS_REPORT");
+            }
+            if (sentAt != null) {
+                pendingId
+                        .filter(id -> report.unlockRecords().stream()
+                                .noneMatch(unlock -> unlock.isExecuted()
+                                        && unlock.requestId().equals(id)))
+                        .ifPresent(id -> notExecuted.judgeAbsence(
+                                pass, id, message.key(), sentAt.from(), DecisionBasis.LTE_REPORT));
+            }
+            if (!pass.willRunAgain()) {
+                apply(message, report, sentAt, pass.hasDeferred());
+            }
         }
-        return result;
+        return ReceiveDeviceMessageResult.builder()
+                .ackSeq(recorded.ackSeq())
+                .discardedSeqs(recorded.discardedSeqs())
+                .build();
     }
 
-    /** @param sentAt 보낸 시각. 재부팅 뒤의 메시지를 이미 받았으면 비어 있다 */
-    private void apply(DeviceMessage message, StatusReport report, @Nullable TimeRange sentAt) {
+    /**
+     * 자전거의 마지막 값을 바꾼다.
+     *
+     * @param sentAt 보낸 시각. 재부팅 뒤의 메시지를 이미 받았으면 비어 있다
+     * @param hasDeferred 확정을 미룬 대여가 있는지. 그 대여로 열려 있을 수 있어 무단 열림으로 보지 않는다
+     */
+    private void apply(DeviceMessage message, StatusReport report, @Nullable TimeRange sentAt, boolean hasDeferred) {
         String bikeNo = message.bikeNo();
         if (sentAt != null && lastSeen.touchIfNewer(bikeNo, sentAt.to()) == 1) {
             lteFaults.releaseIfFaulty(bikeNo, sentAt.to(), message.receivedAt());
@@ -70,8 +113,8 @@ public class ReceiveStatusReport {
             return;
         }
         // 대여가 끝나기 전에 보낸 보고가 늦게 왔을 수 있어, 확실히 이용 상태가 바뀐 뒤일 때만 본다
-        if (sentAt != null && report.isOpen() && usages.hadNoRental(bikeNo, sentAt.from())) {
-            anomalies.leaveUnauthorizedOpen(message, sentAt);
+        if (sentAt != null && report.isOpen() && !hasDeferred && usages.hadNoRental(bikeNo, sentAt.from())) {
+            anomalies.leaveUnauthorizedOpen(message.source(), sentAt);
         }
     }
 

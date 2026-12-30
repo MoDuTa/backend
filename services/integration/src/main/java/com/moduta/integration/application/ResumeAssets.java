@@ -25,7 +25,7 @@ public class ResumeAssets {
                 .single();
         permission.lock(change);
         long seq = db.sql(
-                        "update asset_submission set status='APPLYING',resume_seq=resume_seq+1,next_attempt_at=null where submission_id=? and status='HELD' returning resume_seq")
+                        "update asset_submission set status='APPLYING',resume_seq=resume_seq+1,next_attempt_at=null where submission_id=? and status='HELD' and next_attempt_at is null returning resume_seq")
                 .param(submission)
                 .query(Long.class)
                 .single();
@@ -57,7 +57,7 @@ public class ResumeAssets {
                     .params(stage, id, row.getFirst())
                     .update();
         if (db.sql(
-                                "update asset_stage set status='PROCESSING',last_seq=?,next_check_at=now() where stage_id=? and submission_id=? and status='FINISHED'")
+                                "update asset_stage set status='PROCESSING',last_seq=?,timeout_count=0,progress_at=null,confirmed_rows=0,next_check_at=now() where stage_id=? and submission_id=? and status='FINISHED'")
                         .params(seq, stage, submission)
                         .update()
                 != 1) throw new IllegalStateException("단계 불일치");

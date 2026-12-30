@@ -55,8 +55,21 @@ public class ReflectRideEnded {
         LocalDate todayKst = clock.instant().atZone(KST).toLocalDate();
         LocalDate oldestTrackableDate = todayKst.minusDays(properties.reflectedRentalRetentionDays());
         if (startDate.isBefore(oldestTrackableDate)) {
+            // 재구성 커밋이 뒤늦은 대기를 지우지 못하도록 REBUILDING 보류 행을 잠그고 확인한다(D-STT-16·17).
+            Instant now = databaseTime.now();
+            Optional<RebuildHold> holdOpt = reconHoldRepository.findActiveHold(tenantId, RECON_KIND_RENTAL, startDate);
+            if (holdOpt.isPresent()) {
+                RebuildHold hold = holdOpt.get();
+                if (!hold.holdExpiresAt().isBefore(now)) {
+                    throw new ReconciliationInProgressException(
+                            "일일 대조 재구성 중이라 반영을 보류합니다: tenantId=%s, date=%s, reconId=%d"
+                                    .formatted(tenantId, startDate, hold.reconId()));
+                }
+                reconHoldRepository.expireHoldIfPast(hold.reconId(), now);
+            }
             reconHoldRepository.insertPendingIfAbsent(
-                    tenantId, RECON_KIND_RENTAL, startDate, PENDING_REASON_LATE_EVENT, clock.instant());
+                    tenantId, RECON_KIND_RENTAL, startDate, PENDING_REASON_LATE_EVENT, now);
+            reconHoldRepository.reopenCompletedScopeIfPresent(tenantId);
             return;
         }
 

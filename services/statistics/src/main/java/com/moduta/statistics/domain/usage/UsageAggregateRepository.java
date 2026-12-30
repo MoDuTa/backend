@@ -32,6 +32,24 @@ public interface UsageAggregateRepository {
     Map<LocalDate, Long> countDistinctUsersByBucket(
             LocalDate startDate, LocalDate endDate, UsageUnit unit, @Nullable String tenantId);
 
+    int findDailyRentalCount(String tenantId, LocalDate useDate);
+
+    void upsertReflectedRentalForRecon(
+            String rentalId, String tenantId, LocalDate startDate, boolean counted, long reconId);
+
+    void markUnconfirmedRentalsUncounted(String tenantId, LocalDate startDate, long reconId);
+
+    int countCountedReflectedRentals(String tenantId, LocalDate startDate);
+
+    void deleteDailyUsersForDate(String tenantId, LocalDate useDate);
+
+    void overwriteUsageDaily(
+            String tenantId, LocalDate useDate, int rentalCount, @Nullable Integer uniqueUsers, Instant reflectedAt);
+
+    int purgeExpiredDailyUsers(LocalDate cutoffDate);
+
+    int purgeExpiredReflectedRentals(LocalDate cutoffDate);
+
     record DailyLockRow(int rentalCount, @Nullable Integer uniqueUsers) {}
 
     record DailyUsageRow(

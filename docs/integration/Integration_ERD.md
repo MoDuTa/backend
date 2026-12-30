@@ -696,7 +696,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **색인**: ix_mig_gate (legacy_org_id, phase, verified_at DESC). 최초 활성화 점검 두 시점에 현재 판의 준비 결과를 찾는다(D-ITG-34).
 - **유일 제약과 색인**: `uq_mig_current (legacy_org_id, phase) WHERE is_current`, `ix_mig_bundle (bundle_ref, legacy_org_id, source_version)`. 기관·단계별로 현재 판을 하나만 둔다. 직전 판이 현재인지 대조하고 한 트랜잭션에서 교체한다. 검증한 확정본의 이전 판은 바꾸지 않는다. `uq_mig_verified_next (previous_id)`는 같은 이전 판을 가리키는 검증 완료 확정본을 하나만 허용한다. 승인 만료·철회, 검증 전이거나 보류된 새 확정본은 활성화와 신규 전송에서 제외한다. 예전 성공 판으로 대체하지 않는다(D-ITG-34·42).
 - **검사 제약**: VERIFIED이면 ROSTER 또는 FINAL이고 확정 번호·확정 시각·검증 시각·마감 집계가 필수다. FINAL은 미완료 거래 0건이어야 하고 ROSTER는 미완료 거래 수를 비운다. 임의 버전 문자열의 사전순으로 최신을 고르지 않는다. 이전 판과 기관이 같고 순환하지 않아야 한다. 승인한 최신 판의 참조는 같은 기관 안에서 한 번에 한 작업만 바꿀 수 있다.
-- **보관 기한과 원본 대조** · 최초 서비스 개시 시각을 기준으로 대여 이력은 1년, 마일리지·옛 결제·실제 종료일이 없는 미사용 이용권은 3년 보관한다. 종료일이 정해진 이용권은 해당 종료일까지 보관한다. 3년 대상 자료가 하나라도 있는 회원은 3년, 나머지 회원은 1년이다. 정정본은 개시 시각을 바꾸지 않는다. 종료 확정본 검증 후 개시 전에 가입 대기·PASS 보류를 포함하여 기존 계정 요청 번호별 보관 연수를 별도 내부 일괄 API로 전달한다. API-ACC-62 등록 내용은 유지한다. 판 식별자와 직전 판 참조로 순서를 확인하며 동일 판 재처리는 중복 반영하지 않는다. 상세 요청·응답 규격은 Account 협의 후 확정한다.
+- **보관 기한과 원본 대조** · 최초 서비스 개시 시각을 기준으로 대여 이력은 1년, 마일리지·옛 결제·실제 종료일이 없는 미사용 이용권은 3년 보관한다. 종료일이 정해진 이용권은 해당 종료일까지 보관한다. 3년 대상 자료가 하나라도 있는 회원은 3년, 나머지 회원은 1년이다. 정정본은 개시 시각을 바꾸지 않는다. 종료 확정본 검증 후 개시 전에 가입 대기·PASS 보류를 포함하여 기존 계정 요청 번호별 보관 연수를 별도 내부 일괄 API로 전달한다. API-ACC-62 등록 내용은 유지한다. 판 식별자와 직전 판 참조로 순서를 확인하며 동일 판 재처리는 중복 반영하지 않는다. API-ACC-96으로 미연결 회원을 판마다 최대 100명씩 전달한다. 보관 연수가 같아도 현재 판과 직전 판 번호를 함께 보낸다.
 - **계정 검사** · 마감 명단과 종료 확정본의 회원 중 입력 검사를 통과한 대상만 Account에 보낸다. 기관 내 모든 원천을 합쳐 API-ACC-61로 전화번호 중복을 먼저 확인한다. 종료 확정본은 새 판으로 다시 검사하고 이미 등록한 회원은 그대로 둔다. 검사를 통과한 회원을 API-ACC-62로 최대 500명씩 보낸다. 대상 0명은 마감·검증 근거만 남기고 두 API를 호출하지 않는다. 전환 대상 자체가 없는 지역과 구별한다(D-ITG-34·47).
 - **검사 제약**: PREPARED는 PRELIMINARY만 가능하다. 검사 판과 시각(`phone_checked_version`·`phone_checked_at`, `ck_mig_phone`)은 함께 비우거나 검증한 현재 자료의 버전과 검증 이후 시각으로 기록한다. HELD일 때만 `reason_code`를 둔다. API 6.2의 `ITG_`를 붙여 MIGRATION_CONFLICT, MIGRATION_INCOMPLETE, TRADE_OPEN, BUNDLE_MISMATCH, SCHEMA_INVALID, CLOSE_CHECK_FAILED, STAGING_INTERRUPTED, COLLECTION_BLOCKED, SOURCE_INVALID, MANIFEST_MISSING, SOURCE_VERSION_CONFLICT 중 하나를 쓴다.
 - `ck_precheck_failure`는 사전 검사를 시작했고 완료되지 않은 종료 확정본에만 실패 시각을 허용한다.
@@ -798,6 +798,9 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `migration_id` | varchar(40) | N | — | 소속 판 | 05·08~12·15 |
 | `origin_id` | varchar(40) | N | — | 원천 회원 | 08~12·15 |
 | `retention_years` | smallint | Y | — | 확정본 기준 1년 또는 3년. 미판정 시 NULL | 09·15 |
+| `retention_request_id` | varchar(40) | Y | — | 이 판의 보관 기간 전달 결과를 확인한 Account 회원 등록 요청 번호 | 09·15 |
+| `retention_result` | varchar(24) | Y | — | API-ACC-96 결과(APPLIED, UNCHANGED, ALREADY_LINKED, ALREADY_CLOSED) | 09·15 |
+| `retention_notified_at` | timestamptz | Y | — | 전달 결과 확인 시각 | 09·15 |
 | `transfer_refused_at` | timestamptz | Y | — | 종료 확정본 뒤 정정본의 `REVOKED`를 확인해 신규 전송을 멈춘 시각. Integration이 기록 | 09~12·15 |
 | `status` | varchar(24) | N | — | 처리 상태 | 05·08~12·15 |
 | `hold_reason` | varchar(40) | Y | — | 사전 검사·등록 단계의 회원별 오류 분류. 시민 응답에는 허용한 문구만 사용 | 08~12·15 |
