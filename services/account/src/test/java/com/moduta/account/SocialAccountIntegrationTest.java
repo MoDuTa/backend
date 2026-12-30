@@ -13,6 +13,7 @@ import com.moduta.account.application.session.*;
 import com.moduta.account.application.session.StartSocialAuthorization.Purpose;
 import com.moduta.account.domain.*;
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.idempotency.*;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
@@ -92,6 +93,11 @@ class SocialAccountIntegrationTest {
         var key = new byte[32];
         new java.security.SecureRandom().nextBytes(key);
         CitizenProfileIntegrationTest.cipher(registry);
+        var recovery = new byte[32];
+        new java.security.SecureRandom().nextBytes(recovery);
+        registry.add(
+                "moduta.account.protection.recovery.keys.1",
+                () -> Base64.getEncoder().encodeToString(recovery));
         registry.add(
                 "moduta.account.protection.social.keys.1",
                 () -> Base64.getEncoder().encodeToString(key));
@@ -122,6 +128,316 @@ class SocialAccountIntegrationTest {
             return inv.getArgument(2, String.class);
         });
         when(passwords.matches(eq("correct"), anyString())).thenReturn(true);
+    }
+
+    @Autowired
+    StartSecurityAuthorization securityStart;
+
+    @Autowired
+    CompleteSecurityAuthorization securityFinish;
+
+    @Autowired
+    ReauthenticateCitizen reauth;
+
+    @Autowired
+    ReissueRecoveryCode reissue;
+
+    private CompleteSecurityAuthorization.Command authorize(String provider, String purpose) {
+        when(client.authorizeUrl(anyString(), anyString()))
+                .thenAnswer(inv -> "https://example.invalid/?state=" + inv.getArgument(1, String.class));
+        var result = securityStart.execute(new StartSecurityAuthorization.Command(
+                provider, purpose, UUID.randomUUID().toString()));
+        return new CompleteSecurityAuthorization.Command(
+                result.authorizationId(),
+                result.authorizationUrl().substring(result.authorizationUrl().indexOf("state=") + 6),
+                "member");
+    }
+
+    private String reauthenticate(CurrentUser user, String purpose, String proof) {
+        return reauth.execute(user, new ReauthenticateCitizen.Command(purpose, proof == null ? "correct" : null, proof))
+                .reauthProof();
+    }
+
+    private ReissueRecoveryCode.Result replace(CurrentUser user, String proof) {
+        var key = IdempotencyKey.of(UUID.randomUUID().toString(), RequestActor.user(user.userId()), null, Map.of());
+        return reissue.execute(user, key, new ReissueRecoveryCode.Command(proof));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"KAKAO", "NAVER"})
+    @DisplayName("API-ACC-87·88·86 두 제공자의 기존 연결만 확인하고 다른 회원·목적·탈퇴 증표와 재사용을 거절한다")
+    void securitySocial(String provider) {
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(authorize(provider, "CHANGE")));
+        link(provider);
+        var callback = authorize(provider, "CHANGE");
+        assertThat(count("security_ticket WHERE stage='AUTH' AND expires_at=created_at+interval '5 minutes'"))
+                .isOne();
+        fails(
+                ACC_CODE_NOT_VERIFIED,
+                () -> securityFinish.execute(
+                        new CompleteSecurityAuthorization.Command(callback.authorizationId(), "wrong", "member")));
+        var proof = securityFinish.execute(callback).socialProof();
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(callback));
+        fails(ACC_CODE_NOT_VERIFIED, () -> reauthenticate(b, "CHANGE", proof));
+        fails(ACC_CODE_NOT_VERIFIED, () -> reauthenticate(a, "REISSUE", proof));
+        assertThat(count("security_ticket WHERE stage='SOCIAL' AND expires_at=created_at+interval '10 minutes'"))
+                .isOne();
+        var changed = reauthenticate(a, "CHANGE", proof);
+        assertThat(count("security_ticket WHERE stage='REAUTH' AND expires_at=created_at+interval '10 minutes'"))
+                .isOne();
+        fails(ACC_CODE_NOT_VERIFIED, () -> reauthenticate(a, "CHANGE", proof));
+        fails(ACC_CODE_NOT_VERIFIED, () -> replace(a, changed));
+        var recovery = securityFinish.execute(authorize(provider, "RECOVERY")).socialProof();
+        fails(ACC_CODE_NOT_VERIFIED, () -> reauthenticate(a, "CHANGE", recovery));
+        assertThat(
+                        count(
+                                "security_ticket WHERE purpose='RECOVERY' AND stage='SOCIAL' AND account_id='alice' AND flow_id IS NOT NULL"))
+                .isOne();
+        assertThat(count("social_link")).isOne();
+        assertThat(count("login_session")).isEqualTo(2);
+        assertThat(count("outbox_event")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("API-ACC-86·84 비밀번호와 소셜 증표는 택일하고 목적·계정·세션·자격 버전·만료를 확인한다")
+    void securityBinding() {
+        for (var c : List.of(
+                new ReauthenticateCitizen.Command("CHANGE", null, null),
+                new ReauthenticateCitizen.Command("REISSUE", "correct", "both"),
+                new ReauthenticateCitizen.Command("RECOVERY", "correct", null)))
+            fails(ACC_INVALID_REQUEST, () -> reauth.execute(a, c));
+        fails(
+                ACC_CODE_NOT_VERIFIED,
+                () -> reauth.execute(a, new ReauthenticateCitizen.Command("CHANGE", "wrong", null)));
+        String proof = reauthenticate(a, "REISSUE", null);
+        fails(ACC_CODE_NOT_VERIFIED, () -> replace(b, proof));
+        jdbc.sql("UPDATE security_ticket SET expires_at=clock_timestamp()").update();
+        fails(ACC_CODE_NOT_VERIFIED, () -> replace(a, proof));
+        String next = reauthenticate(a, "REISSUE", null);
+        jdbc.sql("UPDATE account SET credential_version=credential_version+1 WHERE account_id='alice'")
+                .update();
+        fails(ACC_CODE_NOT_VERIFIED, () -> replace(a, next));
+        String latest = reauthenticate(a, "REISSUE", null);
+        jdbc.sql("UPDATE login_session SET session_id='new-session' WHERE account_id='alice'")
+                .update();
+        fails(ACC_ACCOUNT_NOT_ACTIVE, () -> replace(a, latest));
+        var newUser = new CurrentUser("alice", UserRole.CITIZEN, null, "new-session", 1L, null, null, null);
+        fails(ACC_CODE_NOT_VERIFIED, () -> replace(newUser, latest));
+        assertThat(count("recovery_code")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-32~34 소셜 취소·장애·만료와 연결 해제 후 재연결은 이전 인가·증표를 살리지 않는다")
+    void securityInvalidation() {
+        link("KAKAO");
+        var cancelled = authorize("KAKAO", "REISSUE");
+        fails(
+                ACC_CODE_NOT_VERIFIED,
+                () -> securityFinish.execute(new CompleteSecurityAuthorization.Command(
+                        cancelled.authorizationId(), cancelled.state(), null)));
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(cancelled));
+        var outage = authorize("KAKAO", "REISSUE");
+        when(client.subject("KAKAO", outage.state(), "member")).thenThrow(ACC_SOCIAL_PROVIDER_UNAVAILABLE.failure());
+        fails(ACC_SOCIAL_PROVIDER_UNAVAILABLE, () -> securityFinish.execute(outage));
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(outage));
+        var expired = authorize("KAKAO", "REISSUE");
+        var proof = securityFinish.execute(authorize("KAKAO", "REISSUE")).socialProof();
+        jdbc.sql("UPDATE security_ticket SET expires_at=clock_timestamp()").update();
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(expired));
+        fails(ACC_CODE_NOT_VERIFIED, () -> reauthenticate(a, "REISSUE", proof));
+        var pending = authorize("KAKAO", "CHANGE");
+        var social = securityFinish.execute(authorize("KAKAO", "REISSUE")).socialProof();
+        var issued = reauthenticate(
+                a,
+                "REISSUE",
+                securityFinish.execute(authorize("KAKAO", "REISSUE")).socialProof());
+        fails(ACC_CODE_NOT_VERIFIED, () -> reauthenticate(a, "REISSUE", proof()));
+        remove();
+        link("KAKAO");
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(pending));
+        fails(ACC_CODE_NOT_VERIFIED, () -> reauthenticate(a, "REISSUE", social));
+        fails(ACC_CODE_NOT_VERIFIED, () -> replace(a, issued));
+        assertThat(count("social_link")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-34 동시 콜백·소셜 증표 소비·다른 키의 재발급은 각각 한 건만 성공한다")
+    void securityRace() {
+        link("NAVER");
+        var c = authorize("NAVER", "REISSUE");
+        var callbacks = ConcurrentCalls.twice(() -> securityFinish.execute(c));
+        assertThat(callbacks).filteredOn(r -> r.error() == null).hasSize(1);
+        verify(client).subject("NAVER", c.state(), "member");
+        var social = callbacks.stream()
+                .filter(r -> r.error() == null)
+                .findFirst()
+                .orElseThrow()
+                .value()
+                .socialProof();
+        var proofs = ConcurrentCalls.twice(() -> reauthenticate(a, "REISSUE", social));
+        assertThat(proofs).filteredOn(r -> r.error() == null).hasSize(1);
+        var proof = proofs.stream()
+                .filter(r -> r.error() == null)
+                .findFirst()
+                .orElseThrow()
+                .value();
+        var sibling = reauthenticate(a, "REISSUE", null);
+        var responses = ConcurrentCalls.twice(() -> replace(a, proof));
+        assertThat(responses).filteredOn(r -> r.error() == null).hasSize(1);
+        fails(ACC_CODE_NOT_VERIFIED, () -> replace(a, sibling));
+        assertThat(count("recovery_code")).isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-06' AND payload->>'action'='RECOVERY_CODE_REISSUED'"))
+                .isOne();
+        assertThat(
+                        count(
+                                "outbox_event WHERE event_type='EV-ACC-11' AND payload->'params'->>'action'='RECOVERY_CODE_REISSUED'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("API-ACC-87·88·86·84 공개 콜백과 시민 전용 재인증, 키 누락·충돌과 중복 응답을 검증한다")
+    void securityEndpoints() throws Exception {
+        link("KAKAO");
+        when(client.authorizeUrl(anyString(), anyString()))
+                .thenAnswer(inv -> "https://example.invalid/?state=" + inv.getArgument(1, String.class));
+        var startBody = Map.of(
+                "provider",
+                "KAKAO",
+                "purpose",
+                "REISSUE",
+                "flowId",
+                UUID.randomUUID().toString());
+        var startResult = securityPost("/account/security-social-authorizations", startBody, null, 200);
+        String url = startResult.path("authorizationUrl").asString();
+        var callback = Map.of(
+                "authorizationId",
+                startResult.path("authorizationId").asString(),
+                "state",
+                url.substring(url.indexOf("state=") + 6),
+                "code",
+                "member");
+        var social = securityPost("/account/security-social-callbacks", callback, null, 200);
+        assertThat(social.path("expiresAt").isString()).isTrue();
+        var proof = securityPost(
+                "/me/account/security-reauths",
+                Map.of(
+                        "purpose",
+                        "REISSUE",
+                        "socialProof",
+                        social.path("socialProof").asString()),
+                null,
+                200);
+        assertThat(proof.path("expiresAt").isString()).isTrue();
+        var body = Map.of("reauthProof", proof.path("reauthProof").asString());
+        String path = "/me/account/recovery-codes";
+        securityPost(path, body, null, 400);
+        securityPost(path, Map.of(), "missing", 400);
+        securityPost(path, Map.of("reauthProof", " "), "empty", 400);
+        var first = securityPost(path, body, "same", 200);
+        assertThat(first.path("result").asString()).isEqualTo("REISSUED");
+        assertThat(first.path("recoveryCode").asString()).isNotBlank();
+        var replay = securityPost(path, body, "same", 200);
+        assertThat(replay.path("result").asString()).isEqualTo("REISSUED");
+        assertThat(replay.path("recoveryCode").isString()).isFalse();
+        securityPost(path, Map.of("reauthProof", "different"), "same", 409);
+        assertThat(count("recovery_code")).isOne();
+    }
+
+    private tools.jackson.databind.JsonNode securityPost(
+            String path, Map<String, String> body, String key, int statusCode) throws Exception {
+        var headers = fromGateway();
+        if (path.startsWith("/me/"))
+            headers.user(UserRole.CITIZEN, a.userId())
+                    .header("X-Session-ID", a.sessionId())
+                    .header("X-Session-Version", "1");
+        var request = post(path).with(headers).contentType("application/json").content(json.writeValueAsString(body));
+        if (key != null) request.header("Idempotency-Key", key);
+        var response = mvc.perform(request)
+                .andExpect(status().is(statusCode))
+                .andReturn()
+                .getResponse();
+        return json.readTree(response.getContentAsString()).path("data");
+    }
+
+    @Test
+    @DisplayName("API-ACC-87·88 제공자·절차·복귀 주소를 바꾸거나 로그인 인가를 재사용할 수 없다")
+    void securityRedirectAndFlow() {
+        fails(
+                ACC_INVALID_REQUEST,
+                () -> securityStart.execute(new StartSecurityAuthorization.Command(
+                        "GITHUB", "CHANGE", UUID.randomUUID().toString())));
+        fails(
+                ACC_INVALID_REQUEST,
+                () -> securityStart.execute(new StartSecurityAuthorization.Command(
+                        "NAVER", "LOGIN", UUID.randomUUID().toString())));
+        fails(
+                ACC_INVALID_REQUEST,
+                () -> securityStart.execute(new StartSecurityAuthorization.Command("NAVER", "CHANGE", "bad")));
+        String loginId = begin(LOGIN, "KAKAO", null);
+        fails(
+                ACC_CODE_NOT_VERIFIED,
+                () -> securityFinish.execute(new CompleteSecurityAuthorization.Command(loginId, loginId, "member")));
+        link("KAKAO");
+        var c = authorize("KAKAO", "CHANGE");
+        when(client.authorizeUrl("KAKAO", c.state())).thenReturn("https://other.invalid/");
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(c));
+        var changed = authorize("KAKAO", "REISSUE");
+        jdbc.sql("UPDATE security_ticket SET flow_id=? WHERE stage='AUTH'")
+                .param(UUID.randomUUID().toString())
+                .update();
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(changed));
+        verify(client, never()).subject("KAKAO", changed.state(), "member");
+    }
+
+    @Test
+    @DisplayName("F-ACC-34 비밀번호 검증 중 자격 변경·탈퇴와 로그인 기한 초과를 차단한다")
+    void changedWhileVerifying() {
+        doAnswer(inv -> {
+                    jdbc.sql("UPDATE account SET credential_version=credential_version+1 WHERE account_id='alice'")
+                            .update();
+                    return true;
+                })
+                .when(passwords)
+                .matches(eq("stale"), anyString());
+        fails(
+                ACC_ACCOUNT_NOT_ACTIVE,
+                () -> reauth.execute(a, new ReauthenticateCitizen.Command("REISSUE", "stale", null)));
+        jdbc.sql("UPDATE login_session SET login_at=now()-interval '601 seconds' WHERE account_id='alice'")
+                .update();
+        fails(ACC_RECENT_LOGIN_REQUIRED, () -> reauthenticate(a, "REISSUE", null));
+        fails(
+                ACC_RECENT_LOGIN_REQUIRED,
+                () -> reauth.execute(a, new ReauthenticateCitizen.Command("REISSUE", "wrong", null)));
+        verify(passwords, never()).matches(eq("wrong"), anyString());
+        jdbc.sql("UPDATE account SET status='WITHDRAWING',state_version=state_version+1 WHERE account_id='bravo'")
+                .update();
+        fails(ACC_ACCOUNT_NOT_ACTIVE, () -> reauthenticate(b, "CHANGE", null));
+        assertThat(count("security_ticket")).isZero();
+    }
+
+    @Test
+    @DisplayName("API-ACC-87·88 설정 장애가 나면 인가를 다시 시작하고, 잘못된 요청 번호나 빈 상태값은 거절한다")
+    void securityConfigurationFailure() {
+        link("NAVER");
+        var c = authorize("NAVER", "RECOVERY");
+        fails(
+                ACC_INVALID_REQUEST,
+                () -> securityFinish.execute(new CompleteSecurityAuthorization.Command("bad", c.state(), "member")));
+        fails(
+                ACC_INVALID_REQUEST,
+                () -> securityFinish.execute(
+                        new CompleteSecurityAuthorization.Command(c.authorizationId(), "", "member")));
+        doThrow(ACC_SOCIAL_PROVIDER_UNAVAILABLE.failure()).when(client).authorizeUrl(eq("NAVER"), anyString());
+        fails(
+                ACC_SOCIAL_PROVIDER_UNAVAILABLE,
+                () -> securityStart.execute(new StartSecurityAuthorization.Command(
+                        "NAVER", "RECOVERY", UUID.randomUUID().toString())));
+        fails(ACC_SOCIAL_PROVIDER_UNAVAILABLE, () -> securityFinish.execute(c));
+        doReturn("https://example.invalid/?state=" + c.state()).when(client).authorizeUrl("NAVER", c.state());
+        fails(ACC_CODE_NOT_VERIFIED, () -> securityFinish.execute(c));
+        verify(client, never()).subject("NAVER", c.state(), "member");
+        assertThat(count("security_ticket")).isZero();
+        assertThat(count("social_link")).isOne();
     }
 
     private String begin(Purpose purpose, String provider, CurrentUser user) {

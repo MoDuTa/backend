@@ -14,7 +14,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/** F-ACC-27 시민 소셜 계정 연결. 계정 행을 먼저 잠근 뒤 로그인 수단을 확인한다. */
+/** F-ACC-27 시민 소셜 계정 연결, F-ACC-32~34 재인증과 복구 코드 재발급. 계정 행을 먼저 잠근 뒤 로그인 수단을 확인한다. */
 @Component
 @RequiredArgsConstructor
 class SocialAccounts {
@@ -31,7 +31,15 @@ class SocialAccounts {
     }
 
     SessionState lock(CurrentUser user, boolean recent) {
-        var state = sessions.find(user.userId(), true).orElseThrow(ACC_ACCOUNT_NOT_ACTIVE::failure);
+        return current(user, recent, true);
+    }
+
+    void requireRecentSession(CurrentUser user) {
+        current(user, true, false);
+    }
+
+    private SessionState current(CurrentUser user, boolean recent, boolean lock) {
+        var state = sessions.find(user.userId(), lock).orElseThrow(ACC_ACCOUNT_NOT_ACTIVE::failure);
         var now = time.now();
         if (user.sessionId() == null
                 || user.sessionVersion() == null
