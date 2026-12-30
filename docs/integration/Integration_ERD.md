@@ -253,7 +253,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `migration_file` | 이관 판에 포함된 원천별 검증 목록 | 이관 건 | `r001_integration` | 수집한 구성 파일 수 |
 | `member_origin` | 원천 회원과 모두타 회원번호의 연결 | 회원별 계정 결과 | `r001_integration` | 판 중복을 제외한 원천 회원 수 |
 | `migration_member` | 한 자료 판의 원천 회원 한 명과 처리 상태 | 회원별 임시 기록 | `r001_integration` | 자료 판별 이관 대상 회원 수 합 |
-| `item_origin` | 이용권·완료 대여·지갑의 파일 공통 식별 근거 | 항목별 처리 결과 | `r001_integration` | 중복 제외 원본 수 |
+| `item_origin` | 이용권·완료 대여·지갑·과거 결제의 파일 공통 식별 근거 | 항목별 처리 결과 | `r001_integration` | 중복 제외 원본 수 |
 | `migration_item` | 자료 버전별 항목 한 건의 처리·대조 상태 | 항목별 처리 결과 | `r001_integration` | 항목 파일의 원본 행 수 |
 | `transfer_request` | 계정 등록·등록 뒤 종료 요청·권리 저장·정정의 회원별 또는 항목별 요청과 최초 결과 | 회원별 계정 결과·항목별 처리 결과 | `r001_integration` | 서로 다른 업무 요청 번호 수 |
 | `temporary_record` | 항목별 변환값과 재전송·대조에 필요한 한시 자료 | 회원별 임시 기록 | `r001_integration` | 미대조 회원 및 항목별 임시 자료 수 |
@@ -860,7 +860,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `kind` | varchar(24) | N | — | 원본 권리 종류 | 08~12·15 |
 | `legacy_org_id` | varchar(40) | N | — | 기존 기관 | 08·09·10·11·15 |
 | `source_system_id` | varchar(40) | N | — | 원천 시스템 | 08·09·10·11·15 |
-| `source_item_id` | text | N | — | 원 이용권 번호·기존 대여 번호·원 지갑 번호. 1~80자, 자르지 않음 | 08·09·10·11·15 |
+| `source_item_id` | text | N | — | 원 이용권 번호·기존 대여 번호·원 지갑 번호·기존 결제 번호. 1~80자, 자르지 않음 | 08·09·10·11·15 |
 | `wallet_seq` | varchar(40) | Y | — | 지갑 발급 차수. 1~40자 문자열, 앞자리 0 유지, 미제공 시 NULL | 08·10·11·15 |
 | `wallet_unit` | varchar(40) | Y | — | 지갑은 `POINT`만 사용 | 08·10·11·15 |
 | `first_hash` | varchar(64) | N | — | 최초 정상 자료의 확인값. 소유자·내용 충돌 대조 | 08·09·10·15 |
@@ -1016,7 +1016,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `file_id` | varchar(40) | N | — | 원본 구성 파일 | 05·07·08·11 |
 | `line_no` | integer | N | — | 파일의 논리 레코드 번호. 헤더가 있으면 헤더부터 1로 계산 | 07·08·11 |
 | `member_id` | varchar(40) | Y | — | 유효한 이관 근거를 확인한 회원의 처리 번호 | 05·08·09·10·11·15 |
-| `import_item_id` | varchar(40) | Y | — | 이용권·대여·지갑 원본 행이면 연결 | 08·09·10·11·15 |
+| `import_item_id` | varchar(40) | Y | — | 이용권·대여·지갑·과거 결제 원본 행이면 연결 | 08·09·10·11·15 |
 | `request_id` | varchar(40) | Y | — | 요청을 준비했을 때만 연결 | 09·10·11·15 |
 | `account_ref` | text | Y | — | [회원별 등록·재확인](Integration_API명세서.md#itg-s3-input)에 쓰는 최초 판의 불투명 참조(`memberDataRef`). 원문 파기 후에도 가입 대기·PASS 보류의 연결 또는 종료 대조까지 유지 | 07·08·09·15 |
 | `minutes_per_use` | integer | Y | — | 이용권 1회 사용 시간(분) | 08·10 |
@@ -1081,7 +1081,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `first_request_id` | varchar(40) | N | — | 최초 저장을 확인한 이 지역의 WALLET 요청 번호. result_ref가 이관 내역 번호 | 08·11·12·15 |
 | `verified_version` | bigint | N | — | 검증을 통과한 최신 정정 차수 | 08·12·15 |
 | `accepted_version` | bigint | N | — | 보류를 포함한 최신 유효 접수 차수 | 11·12·15 |
-| `sent_hash` | varchar(64) | Y | — | 최초 전송한 마일리지 본문 확인값. 금액·원본 기록 변경 대조 | 11 |
+| `sent_hash` | varchar(64) | Y | — | 저장 결과 확인 후 기록하는 원본 기록 번호와 금액의 해시. 두 값의 변경 대조 | 11 |
 | `applied_version` | bigint | N | — | 실제 반영한 최종 차수 | 11·12·15 |
 
 - **PK**: `item_id`
@@ -1160,7 +1160,6 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `purpose` | `ACCOUNT` | 계정 |
 | `purpose` | `PASS` | 이용권 |
 | `purpose` | `RENTAL` | 과거 대여 |
-| `purpose` | `PAYMENT` | 과거 결제 |
 | `purpose` | `WALLET` | 최초 잔액 |
 | `purpose` | `CORRECTION` | 잔액 정정 |
 | `status` | `UNKNOWN` | 저장 여부 미확정 |
