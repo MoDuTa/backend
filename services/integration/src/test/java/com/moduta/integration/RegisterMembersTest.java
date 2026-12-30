@@ -16,7 +16,14 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
-@SpringBootTest
+@org.springframework.test.context.TestPropertySource(properties = "moduta.scheduler.enabled=true")
+@SpringBootTest(
+        properties = {
+            "moduta.migration.registration-start-delay=PT1H",
+            "moduta.migration.registration-enabled=true",
+            "moduta.migration.service-name.ORG.roster=서울",
+            "moduta.migration.service-name.ORG.final=서울"
+        })
 class RegisterMembersTest {
     @Autowired
     JdbcClient db;
@@ -368,6 +375,13 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
             assertThat(body.path("members").path(0).path("closeReason").asString())
                     .isEqualTo(before ? "REVOKED" : "POST_OPEN_REVOKED");
             if (before && count.incrementAndGet() == 1) throw new IllegalStateException("timeout");
+            if (before && count.get() == 2) {
+                var held = reply(body, "HELD");
+                ((tools.jackson.databind.node.ObjectNode)
+                                held.path("data").path("members").path(0))
+                        .put("reason", "WITHDRAWING");
+                return held;
+            }
             var answer = reply(body, before ? "CLOSED" : "REJECTED");
             if (!before)
                 ((tools.jackson.databind.node.ObjectNode)
@@ -376,15 +390,37 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
             return answer;
         });
         if (before) {
-            assertThatThrownBy(() -> close.execute("final")).isInstanceOf(IllegalStateException.class);
+            dispatch.execute();
+            assertThat(db.sql(
+                                    "select count(*) from migration_member where member_id='oldMember' and end_reason='WITHDRAWN' and transfer_refused_at is not null")
+                            .query(Integer.class)
+                            .single())
+                    .isOne();
+            assertThat(db.sql("select count(*) from temporary_record where member_id is not null")
+                            .query(Integer.class)
+                            .single())
+                    .isZero();
+            assertThat(db.sql("select status from transfer_request where purpose='MEMBER_CLOSE'")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("PROCESSING");
+            dispatch.execute();
+            assertThat(db.sql("select status from transfer_request where purpose='MEMBER_CLOSE'")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("HELD");
             db.sql("update tenant_state set service_opened_at=now(),status='ACTIVE'")
                     .update();
         }
-        close.execute("final");
+        dispatch.execute();
+        assertThat(db.sql("select transfer_refused_at is not null from migration_member where member_id='oldMember'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
         assertThat(db.sql("select end_reason from migration_member where member_id='oldMember'")
                         .query(String.class)
                         .single())
-                .isEqualTo(before ? "MEMBER_CLOSED" : "WITHDRAWN");
+                .isEqualTo("WITHDRAWN");
         assertThat(db.sql("select count(*) from temporary_record where member_id is not null")
                         .query(Integer.class)
                         .single())
@@ -446,5 +482,205 @@ VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
                         .query(Integer.class)
                         .single())
                 .isEqualTo(seconds < 0 ? 1 : 0);
+    }
+
+    @Autowired
+    com.moduta.integration.infra.MemberRegistrationSchedule dispatch;
+
+    @Test
+    @DisplayName("F-ITG-09·15 마감 명단 등록 유실은 같은 키로 재개하고 중복 완료하지 않는다")
+    void dispatchRetry() {
+        when(client.members(anyString(), any()))
+                .thenThrow(new IllegalStateException("lost"))
+                .thenAnswer(i -> reply(i.getArgument(1), "WAITING"));
+        dispatch.execute();
+        var key = db.sql("select batch_key from transfer_request")
+                .query(String.class)
+                .single();
+        dispatch.execute();
+        dispatch.execute();
+        verify(client, times(2)).members(eq(key), any());
+        assertThat(db.sql("select account_result from transfer_request")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WAITING");
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 두 실행이 겹쳐도 하나의 묶음만 전송한다")
+    void concurrentDispatch() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            entered.countDown();
+            if (!release.await(15, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("timeout");
+            return reply(i.getArgument(1), "WAITING");
+        });
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(dispatch::execute);
+            try {
+                assertThat(entered.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                        .isTrue();
+                pool.submit(dispatch::execute).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                verify(client).members(anyString(), any());
+            } finally {
+                release.countDown();
+            }
+            first.get();
+        }
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 운영 중지는 발송하지 않고 활성화 이후 현재 종료 확정본의 추가 회원만 등록한다")
+    void dispatchFinal() {
+        db.sql("update tenant_state set status='PAUSED'").update();
+        dispatch.execute();
+        verifyNoInteractions(client);
+        db.sql("update tenant_state set status='ACTIVE'").update();
+        new MigrationFixtures(db).batch("final", "roster", "FINAL");
+        db.sql("insert into member_origin(origin_id,source_system_id,legacy_member_id) values('new','SOURCE','0002')")
+                .update();
+        db.sql(
+                        "insert into migration_member(member_id,migration_id,origin_id,status) values('new','final','new','STAGED')")
+                .update();
+        db.sql(
+                        "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values('extra','final','ORG','config','MEMBER','extra',repeat('b',64),1)")
+                .update();
+        db.sql(
+                        "insert into temporary_record(record_id,file_id,line_no,member_id,account_ref,normalized_data) values('new','extra',2,'new','ref2',jsonb_build_object('manifest','newManifest'))")
+                .update();
+        when(client.check(any())).thenReturn(json.readTree("""
+{"data":{"status":"DONE","sourceVersion":"final","duplicates":[]}}
+"""));
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(1);
+            assertThat(body.path("migrationRef").asString()).isEqualTo("final");
+            assertThat(body.path("members").path(0).path("legacyMemberId").asString())
+                    .isEqualTo("0002");
+            return reply(body, "WAITING");
+        });
+        dispatch.execute();
+        verify(client).members(anyString(), any());
+        assertThat(db.sql("select account_result from transfer_request where member_id='new'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WAITING");
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 모두타 탈퇴 종료는 이관 철회 시각을 기록하지 않는다")
+    void accountWithdrawal() {
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            var result = reply(i.getArgument(1), "CLOSED");
+            ((tools.jackson.databind.node.ObjectNode)
+                            result.path("data").path("members").path(0))
+                    .put("reason", "WITHDRAWN");
+            return result;
+        });
+        dispatch.execute();
+        assertThat(db.sql(
+                                "select count(*) from migration_member where end_reason='WITHDRAWN' and transfer_refused_at is null")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"lost", "WITHDRAWING", "SOURCE_UNAVAILABLE"})
+    @DisplayName("F-ITG-15 판 교체 후 최초 요청과 현재 회원 결과")
+    void previousRegistration(String reason) {
+        db.sql(
+                        "insert into member_origin(origin_id,source_system_id,legacy_member_id) values('o2','SOURCE','0002'),('o3','SOURCE','0003')")
+                .update();
+        db.sql(
+                        "insert into migration_member(member_id,migration_id,origin_id,status) values('m2','roster','o2','STAGED')")
+                .update();
+        db.sql(
+                        "insert into temporary_record(record_id,file_id,line_no,member_id,account_ref,normalized_data) select 't2','file',3,'m2','ref2',normalized_data from temporary_record where record_id='t'")
+                .update();
+        var keys = new java.util.ArrayList<String>();
+        var bodies = new java.util.ArrayList<JsonNode>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            keys.add(i.getArgument(0));
+            JsonNode body = i.getArgument(1);
+            bodies.add(body);
+            if (keys.size() > 1) return reply(body, "WAITING");
+            if (reason.equals("lost")) throw new IllegalStateException("timeout");
+            var held = reply(body, "HELD");
+            ((tools.jackson.databind.node.ObjectNode)
+                            held.path("data").path("members").path(1))
+                    .put("reason", reason);
+            ((tools.jackson.databind.node.ObjectNode)
+                            held.path("data").path("members").path(0))
+                    .put("reason", reason);
+            return held;
+        });
+        dispatch.execute();
+        new MigrationFixtures(db).batch("final", "roster", "FINAL");
+        db.sql(
+                        "insert into migration_member(member_id,migration_id,origin_id,status) values('current','final','o','STAGED'),('current2','final','o2','STAGED'),('current3','final','o3','STAGED')")
+                .update();
+        db.sql(
+                        "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values('extra','final','ORG','config','MEMBER','extra',repeat('b',64),1)")
+                .update();
+        db.sql(
+                        "insert into temporary_record(record_id,file_id,line_no,member_id,account_ref,normalized_data) select 'new'||n,'extra',n,member,'ref'||n,jsonb_build_object('manifest','newManifest') from (values (2,'current2'),(3,'current'),(4,'current3')) as x(n,member)")
+                .update();
+        when(client.check(any())).thenReturn(json.readTree("""
+{"data":{"status":"DONE","sourceVersion":"final","duplicates":[]}}
+"""));
+        dispatch.execute();
+        dispatch.execute();
+        assertThat(keys).hasSize(3);
+        assertThat(java.util.Collections.frequency(keys, keys.getFirst())).isEqualTo(2);
+        assertThat(bodies.getFirst().path("members").size()).isEqualTo(2);
+        assertThat(java.util.Collections.frequency(bodies, bodies.getFirst())).isEqualTo(2);
+        assertThat(db.sql("select count(*) from migration_member where migration_id='final' and status='KEEPING'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
+
+        assertThat(db.sql("select status from migration_member where member_id='current'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("KEEPING");
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 운영 통지 검증 전에는 등록하지 않는다")
+    void disabled() {
+        var env = new org.springframework.mock.env.MockEnvironment();
+        db.sql(
+                        "update temporary_record set normalized_data=normalized_data||jsonb_build_object('serviceName','City Bike')")
+                .update();
+        new com.moduta.integration.infra.MemberRegistrationSchedule(
+                        db,
+                        service,
+                        org.mockito.Mockito.mock(com.moduta.integration.application.CloseDroppedMembers.class),
+                        env)
+                .execute();
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    @DisplayName("F-ITG-09 승인된 표시명이 없으면 보류하고 자료의 표시명으로 재개한다")
+    void serviceLabel() {
+        db.sql("update migration set source_version='unconfigured' where migration_id='roster'")
+                .update();
+        dispatch.execute();
+        verifyNoInteractions(client);
+        db.sql(
+                        "update temporary_record set normalized_data=normalized_data||jsonb_build_object('serviceName','City Bike')")
+                .update();
+        when(client.check(any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(0);
+            assertThat(body.path("serviceName").asString()).isEqualTo("City Bike");
+            return json.readTree("""
+{"data":{"status":"CHECKING"}}
+""");
+        });
+        dispatch.execute();
+        verify(client).check(any());
+        verify(client, never()).members(anyString(), any());
     }
 }

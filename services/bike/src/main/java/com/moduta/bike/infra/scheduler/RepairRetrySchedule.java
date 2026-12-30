@@ -11,6 +11,13 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class RepairRetrySchedule {
     private final SubmitRepair repair;
+    private final com.moduta.bike.application.RedeliverClear redeliver;
+
+    @Scheduled(fixedDelayString = "PT1M")
+    @SchedulerLock(name = "F-BIK-04-resend", lockAtMostFor = "PT5M")
+    public void resend() {
+        redeliver.execute();
+    }
 
     @Scheduled(fixedDelayString = "PT1S")
     @SchedulerLock(name = "F-BIK-04-retry", lockAtMostFor = "PT5M")

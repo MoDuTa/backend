@@ -1,7 +1,7 @@
 # 현장 작업(field-ops) 서비스 ERD
 
 - 서비스와 담당 · field-ops(현장 작업) / 규성(원 담당 예림)
-- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) (2026-12-28 개정) · F-FOP-01~13, D-FOP-01~37
+- 기준 · [현장 작업 기능명세서](./FieldOps_기능명세서.md) (2026-12-29 개정) · F-FOP-01~13, D-FOP-01~38
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_field_ops` · 예시 `r001_field_ops` / DB 계정 `r001_field_ops_app`
 - 실행용 정의 · [FieldOps_ERD.sql](./FieldOps_ERD.sql). 지자체 001의 예시이고, 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다
 
@@ -362,7 +362,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오�
 | `admin_dong_code` | varchar(10) | N | 없음 | 행정동 코드. EV-STN-01의 값 | F-FOP-01·11 |
 | `latitude` | numeric(10,7) | N | 없음 | 위도 | F-FOP-06·09 |
 | `longitude` | numeric(10,7) | N | 없음 | 경도 | F-FOP-06·09 |
-| `rack_count` | integer | N | 없음 | 거치대 수. 수용량으로 씀(완전 포화, 재고 기준 상한) | F-FOP-03·09 |
+| `rack_count` | integer | N | 없음 | 거치대 수. 수용량으로 씀(400% 이상이면 포화 긴급, 재고 기준 상한) | F-FOP-03·09 |
 | `status` | varchar(24) | N | 없음 | 대여소 운영 상태. 운영만 자동 노선 후보 | F-FOP-01·03·09·11·13 |
 | `station_version` | bigint | N | 없음 | station의 대여소별 버전. 더 큰 값만 반영 | F-FOP-11 |
 | `center_id` | varchar(40) | Y | 없음 | 지금 이 대여소를 맡은 센터. 권역에 없는 대여소는 NULL(미배정 지역) | F-FOP-01·03·06·09·11·13 |

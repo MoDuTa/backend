@@ -7,14 +7,14 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import org.jspecify.annotations.Nullable;
 
-/** F-BIL-18 결제 종료와 청구 반영. payment가 알려 준 구매 결제의 최종 결과. */
+/** F-BIL-18 결제 종료와 청구 반영. payment가 알려 준 결제의 최종 결과. 이용권 구매와 미납 납부가 함께 쓴다. */
 @Getter
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class ApplyPaymentResultCommand {
     private final String paymentId;
 
-    /** 원 업무 번호 */
-    private final String orderId;
+    /** 원 업무 번호. 구매 주문 번호나 미납 결제 요청 번호 */
+    private final String sourceId;
 
     private final String userId;
     private final String tenantId;
@@ -29,7 +29,7 @@ public class ApplyPaymentResultCommand {
      */
     public static ApplyPaymentResultCommand of(
             @Nullable String paymentId,
-            @Nullable String orderId,
+            @Nullable String sourceId,
             @Nullable String userId,
             @Nullable String tenantId,
             @Nullable String status,
@@ -40,7 +40,7 @@ public class ApplyPaymentResultCommand {
         }
         return new ApplyPaymentResultCommand(
                 requireText(paymentId, "결제 번호"),
-                requireText(orderId, "원 업무 번호"),
+                requireText(sourceId, "원 업무 번호"),
                 requireText(userId, "회원 번호"),
                 requireText(tenantId, "지자체 번호"),
                 PaymentOutcome.valueOf(requireText(status, "결제 상태")),
@@ -48,7 +48,7 @@ public class ApplyPaymentResultCommand {
                 List.copyOf(items));
     }
 
-    /** 결제 항목. 이용권 구매는 이용권 하나다. */
+    /** 결제 항목. 이용권 구매는 이용권 하나, 미납 납부는 미납마다 하나다. */
     public record Item(String paymentItemId, String itemType, String sourceItemId, int amount) {
 
         /**

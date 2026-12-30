@@ -275,6 +275,11 @@ public class CloseMigration {
         return null;
     }
 
+    // F-ACC-30 계정과 원천 잠금 뒤 가입 판정에 사용한 시각으로만 만료를 확정한다.
+    void expireAtFirstLogin(String tenant, String source, String owner, Instant time) {
+        finish(tenant, source, owner, true, "RETENTION_EXPIRED", time, new HashMap<>());
+    }
+
     private void finish(
             String tenant,
             String source,

@@ -9,6 +9,7 @@ import com.moduta.account.domain.*;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.web.user.CurrentUser;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
@@ -59,65 +60,7 @@ public class ChangePassword {
             throw ACC_PASSWORD_SAME.failure();
         AccountInputs.password(c.newPassword());
         var hash = passwords.hash(c.newPassword());
-        if (before.changeRequired()) {
-            if (user.sessionVersion() == null
-                    || user.sessionId() == null
-                    || !"VALID"
-                            .equals(before.check(user.sessionId(), user.sessionVersion(), clock.instant())
-                                    .result())) throw ACC_CREDENTIAL_CHANGED.failure();
-            if (before.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
-            if (!termination.prepare(before)) {
-                // 재로그인이나 기사 중지가 먼저 반영되면 확정 사본이 변경 준비를 막는다.
-                var latest = store.find(id, false).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
-                if (latest.credentialVersion() != before.credentialVersion()
-                        || !"VALID"
-                                .equals(latest.check(user.sessionId(), user.sessionVersion(), clock.instant())
-                                        .result())) throw ACC_CREDENTIAL_CHANGED.failure();
-                if (latest.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
-                throw ACC_SESSION_SYNC_FAILED.failure();
-            }
-        }
-        tx.executeWithoutResult(s -> {
-            boolean masterChange = before.changeRequired() && "TENANT_MASTER".equals(before.roleCode());
-            if (masterChange) {
-                jdbc.sql("SELECT tenant_id FROM tenant_followup WHERE tenant_id=? FOR UPDATE")
-                        .param(before.tenantId())
-                        .query(String.class)
-                        .single();
-            }
-            var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
-            var now = clock.instant();
-            if (state.credentialVersion() != before.credentialVersion()
-                    || user.sessionVersion() == null
-                    || user.sessionId() == null
-                    || !"VALID"
-                            .equals(state.check(user.sessionId(), user.sessionVersion(), now)
-                                    .result())) throw ACC_CREDENTIAL_CHANGED.failure();
-            if (state.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
-            // 같은 세션이라도 비밀번호 검증 중 탈퇴·중지·준비 확인 대기로 권한이 바뀔 수 있다.
-            var type = state.type();
-            if (!"NORMAL".equals(type) && !"FIRST_CHANGE_RESTRICTED".equals(type))
-                throw ACC_CREDENTIAL_CHANGED.failure();
-            if (state.changeRequired()
-                    && (state.temporaryExpiresAt() == null || !now.isBefore(state.temporaryExpiresAt())))
-                throw ACC_TEMP_PASSWORD_EXPIRED.failure();
-            if (state.changeRequired() != before.changeRequired()) throw ACC_CREDENTIAL_CHANGED.failure();
-            if (state.changeRequired()) {
-                if (state.recordNo() != before.recordNo()) throw ACC_CREDENTIAL_CHANGED.failure();
-                termination.endPrepared(state, now, "FIRST_CHANGE");
-            }
-            jdbc.sql(
-                            "UPDATE account SET password_hash=?,credential_version=credential_version+1,is_change_required=false,temporary_expires_at=NULL WHERE account_id=?")
-                    .params(hash, id)
-                    .update();
-            if ("CITIZEN".equals(state.roleCode()))
-                jdbc.sql(
-                                "UPDATE phone_challenge SET invalidated_at=clock_timestamp(),message_cipher=NULL WHERE account_id=? AND purpose='RESET' AND used_at IS NULL AND invalidated_at IS NULL")
-                        .param(id)
-                        .update();
-            if (masterChange) notices.changed(Objects.requireNonNull(state.tenantId()), id, now);
-            audit.changed("PASSWORD_CHANGED", id, state.roleCode(), id, state.tenantId(), now);
-        });
+        change(user, before, hash);
         if (!before.changeRequired()) return new Result("CHANGED", null);
         try {
             return new Result(
@@ -129,5 +72,67 @@ public class ChangePassword {
         } catch (BusinessException | org.springframework.dao.DataAccessException | TransactionException failure) {
             return new Result("CHANGED_LOGIN_REQUIRED", null);
         }
+    }
+
+    private void change(CurrentUser user, SessionState before, String hash) {
+        var candidate = before;
+        if (before.changeRequired()) validate(user, before, before, clock.instant());
+        for (int attempt = 0; attempt < 3; attempt++) {
+            long recordNo = candidate.recordNo();
+            if (!before.changeRequired() || termination.prepare(candidate)) {
+                if (Boolean.TRUE.equals(tx.execute(s -> save(user, before, recordNo, hash)))) return;
+            }
+            // B.1 세션 복구로 순번만 올랐다면 잠금을 풀고 새 순번으로 다시 준비한다.
+            candidate = store.find(before.accountId(), false).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
+            validate(user, before, candidate, clock.instant());
+            if (candidate.recordNo() <= recordNo) break;
+        }
+        throw ACC_SESSION_SYNC_FAILED.failure();
+    }
+
+    private boolean save(CurrentUser user, SessionState before, long recordNo, String hash) {
+        var id = before.accountId();
+        boolean masterChange = before.changeRequired() && "TENANT_MASTER".equals(before.roleCode());
+        if (masterChange) {
+            jdbc.sql("SELECT tenant_id FROM tenant_followup WHERE tenant_id=? FOR UPDATE")
+                    .param(before.tenantId())
+                    .query(String.class)
+                    .single();
+        }
+        var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
+        var now = clock.instant();
+        validate(user, before, state, now);
+        if (state.changeRequired()) {
+            if (state.recordNo() != recordNo) return false;
+            termination.endPrepared(state, now, "FIRST_CHANGE");
+        }
+        jdbc.sql(
+                        "UPDATE account SET password_hash=?,credential_version=credential_version+1,is_change_required=false,temporary_expires_at=NULL WHERE account_id=?")
+                .params(hash, id)
+                .update();
+        if ("CITIZEN".equals(state.roleCode()))
+            jdbc.sql(
+                            "UPDATE phone_challenge SET invalidated_at=clock_timestamp(),message_cipher=NULL WHERE account_id=? AND purpose='RESET' AND used_at IS NULL AND invalidated_at IS NULL")
+                    .param(id)
+                    .update();
+        if (masterChange) notices.changed(Objects.requireNonNull(state.tenantId()), id, now);
+        audit.changed("PASSWORD_CHANGED", id, state.roleCode(), id, state.tenantId(), now);
+        return true;
+    }
+
+    private static void validate(CurrentUser user, SessionState before, SessionState state, Instant now) {
+        if (state.credentialVersion() != before.credentialVersion()
+                || user.sessionVersion() == null
+                || user.sessionId() == null
+                || !"VALID"
+                        .equals(state.check(user.sessionId(), user.sessionVersion(), now)
+                                .result())) throw ACC_CREDENTIAL_CHANGED.failure();
+        if (state.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
+        // 같은 세션이라도 비밀번호 검증 중 탈퇴·중지·준비 확인 대기로 권한이 바뀔 수 있다.
+        var type = state.type();
+        if (!"NORMAL".equals(type) && !"FIRST_CHANGE_RESTRICTED".equals(type)) throw ACC_CREDENTIAL_CHANGED.failure();
+        if (state.changeRequired() && (state.temporaryExpiresAt() == null || !now.isBefore(state.temporaryExpiresAt())))
+            throw ACC_TEMP_PASSWORD_EXPIRED.failure();
+        if (state.changeRequired() != before.changeRequired()) throw ACC_CREDENTIAL_CHANGED.failure();
     }
 }
