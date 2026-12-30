@@ -1,5 +1,6 @@
 package com.moduta.billing.infra.event.consume;
 
+import com.moduta.billing.application.arrears.ApplyArrearsPaymentResult;
 import com.moduta.billing.application.pass.ApplyPaymentResult;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.infra.event.consume.dto.PaymentClosedPayload;
@@ -20,25 +21,31 @@ public class PaymentClosedHandler {
     private static final EventType<PaymentClosedPayload> TYPE =
             new EventType<>("EV-PAY-01", 1, PaymentClosedPayload.class);
     private static final String PASS_PURCHASE = "PASS_PURCHASE";
+    private static final String ARREARS_PAYMENT = "ARREARS_PAYMENT";
 
     private final EventProcessor events;
     private final ApplyPaymentResult applyPaymentResult;
+    private final ApplyArrearsPaymentResult applyArrearsPaymentResult;
 
     @KafkaListener(topics = "central.payment.payment-closed")
     public void handle(EventEnvelope event) {
-        events.process(
-                event,
-                TYPE,
-                payload -> applyPaymentResult.execute(
-                        PayloadReader.read(event, payload.getTenantId(), tenantId -> toCommand(tenantId, payload))));
+        events.process(event, TYPE, payload -> {
+            ApplyPaymentResultCommand result =
+                    PayloadReader.read(event, payload.getTenantId(), tenantId -> toCommand(tenantId, payload));
+            if (ARREARS_PAYMENT.equals(payload.getSourceType())) {
+                applyArrearsPaymentResult.execute(result);
+            } else {
+                applyPaymentResult.execute(result);
+            }
+        });
     }
 
     private static ApplyPaymentResultCommand toCommand(String tenantId, PaymentClosedPayload payload) {
-        if (!PASS_PURCHASE.equals(payload.getSourceType())) {
-            // 미납 납부는 아직 반영하지 못한다. 처리한 것으로 끝내면 낸 돈이 사라지므로 실패 토픽에 남긴다
-            throw new IllegalArgumentException("아직 반영하지 못하는 결제입니다: " + payload.getSourceType());
+        if (!PASS_PURCHASE.equals(payload.getSourceType()) && !ARREARS_PAYMENT.equals(payload.getSourceType())) {
+            // 처리한 것으로 끝내면 낸 돈이 사라지므로 실패 토픽에 남긴다
+            throw new IllegalArgumentException("모르는 원 업무의 결제입니다: " + payload.getSourceType());
         }
-        @Nullable List<PaymentClosedPayload.Item> items = payload.getItems();
+        @Nullable List<PaymentClosedPayload.@Nullable Item> items = payload.getItems();
         return ApplyPaymentResultCommand.of(
                 payload.getPaymentId(),
                 payload.getSourceId(),
@@ -51,7 +58,10 @@ public class PaymentClosedHandler {
                         : items.stream().map(PaymentClosedHandler::toItem).toList());
     }
 
-    private static ApplyPaymentResultCommand.Item toItem(PaymentClosedPayload.Item item) {
+    private static ApplyPaymentResultCommand.Item toItem(PaymentClosedPayload.@Nullable Item item) {
+        if (item == null) {
+            throw new IllegalArgumentException("빈 결제 항목이 왔습니다");
+        }
         return ApplyPaymentResultCommand.Item.of(
                 item.getPaymentItemId(), item.getItemType(), item.getSourceItemId(), item.getAmount());
     }

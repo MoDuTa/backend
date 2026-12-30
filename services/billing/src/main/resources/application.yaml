@@ -12,5 +12,6 @@ moduta:
   outbox:
     enabled: true
     topics:
+      - charge-processed
       - alert-requested
       - ops-alert-requested
