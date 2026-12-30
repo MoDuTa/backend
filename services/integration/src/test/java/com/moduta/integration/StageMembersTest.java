@@ -623,4 +623,77 @@ class StageMembersTest {
             assertThat(service.execute(next).status()).isEqualTo("VERIFIED");
         else assertThatThrownBy(() -> service.execute(next)).hasMessage("ITG_PRECHECK_INCOMPLETE");
     }
+
+    @Autowired
+    com.moduta.integration.application.RetentionNotice notices;
+
+    @Test
+    void emptyRoster() {
+        var r = input("ROSTER", "v1", "", 0, false);
+        rows(r, 0);
+        var first = service.execute(change(r, 1, null));
+        var x = input("FINAL", "v2", first.migrationId(), 0, false);
+        for (int index : new int[] {0, 2, 3, 4}) rows(x, index);
+        assertThat(service.execute(change(x, 1, null)).status()).isEqualTo("VERIFIED");
+        org.mockito.Mockito.verifyNoInteractions(client);
+    }
+
+    @Test
+    void recoverRoster() {
+        var first = service.execute(input("ROSTER", "v1", "", 0, false));
+        org.mockito.Mockito.when(client.check(org.mockito.ArgumentMatchers.any()))
+                .thenThrow(com.moduta.common.core.error.RemoteCallException.error(
+                        "account", 409, "ACC_MIGRATION_SCOPE_MISMATCH"))
+                .thenAnswer(i -> {
+                    tools.jackson.databind.JsonNode b = i.getArgument(0);
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .put("status", "DONE")
+                            .put("sourceVersion", b.path("sourceVersion").asString())
+                            .putArray("duplicates");
+                    return root;
+                });
+        assertThatThrownBy(() -> register.execute(first.migrationId(), "demo"))
+                .isInstanceOf(com.moduta.common.core.error.RemoteCallException.class);
+        var corrected = service.execute(change(input("ROSTER", "v2", first.migrationId(), 0, false), 2, "fix"));
+        assertThat(corrected.status()).isEqualTo("VERIFIED");
+        org.mockito.Mockito.when(
+                        client.members(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(i -> {
+                    tools.jackson.databind.JsonNode b = i.getArgument(1);
+                    var root = json.createObjectNode();
+                    var member = b.path("members").get(0);
+                    var row = root.putObject("data")
+                            .putArray("members")
+                            .addObject()
+                            .put("result", "WAITING")
+                            .put("isFirstLoginPending", true)
+                            .put("firstAcceptedAt", "2026-12-20T00:00:00Z");
+                    for (String key : List.of("accountRequestId", "sourceSystemId", "legacyMemberId", "issueSeq"))
+                        row.set(key, member.path(key));
+                    return root;
+                });
+        register.execute(corrected.migrationId(), "demo");
+        var last = service.execute(input("FINAL", "v3", corrected.migrationId(), 0, false));
+        assertThat(last.status()).isEqualTo("VERIFIED");
+        register.execute(last.migrationId(), "demo");
+        org.mockito.Mockito.when(client.retentions(org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(i -> {
+                    tools.jackson.databind.JsonNode b = i.getArgument(0);
+                    assertThat(b.path("previousId").asString()).isEqualTo(corrected.migrationId());
+                    var root = json.createObjectNode();
+                    root.putObject("data")
+                            .putArray("members")
+                            .addObject()
+                            .setAll((tools.jackson.databind.node.ObjectNode)
+                                    b.path("members").get(0))
+                            .put("result", "APPLIED")
+                            .put("finalId", last.migrationId())
+                            .put("previousId", corrected.migrationId())
+                            .put("sourceVersion", "v3");
+                    return root;
+                });
+        assertThat(notices.send(last.migrationId())).isTrue();
+        org.mockito.Mockito.verify(client).retentions(org.mockito.ArgumentMatchers.any());
+    }
 }

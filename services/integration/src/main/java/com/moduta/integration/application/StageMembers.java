@@ -201,8 +201,8 @@ for update
                 && in.correction == null
                 && db.sql("""
 select 1 from migration b where migration_id=? and legacy_org_id=? and phase='ROSTER' and is_current
-and status='VERIFIED' and revoked_at is null and phone_checked_at is not null
-and phone_checked_version=source_version for update
+and status='VERIFIED' and revoked_at is null and ((phone_checked_at is not null and phone_checked_version=source_version)
+or not exists(select from migration_member m where m.migration_id=b.migration_id and m.status<>'ENDED')) for update
 """)
                         .params(Objects.requireNonNull(in.previous), in.org)
                         .query(Integer.class)
