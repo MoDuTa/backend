@@ -349,7 +349,7 @@ CREATE TABLE phone_challenge (
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON phone_challenge FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE phone_challenge IS 'Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36';
-COMMENT ON COLUMN phone_challenge.challenge_id IS '인증 요청 번호 verificationId. 첫 로그인 전 계정 파기 시 한도 집계용 임의 번호로 교체';
+COMMENT ON COLUMN phone_challenge.challenge_id IS '인증 요청 번호 verificationId. 첫 로그인 전 계정 파기 또는 탈퇴 확정 시 한도 집계용 임의 번호로 교체';
 COMMENT ON COLUMN phone_challenge.phone_key IS '정규화 전화번호 검색값';
 COMMENT ON COLUMN phone_challenge.phone_key_version IS '발급 당시 검색 키 버전. 유효 기간과 한도 대조에 사용';
 COMMENT ON COLUMN phone_challenge.purpose IS '인증 목적(SIGNUP, RESET, FIRST_LOGIN, CHANGE, RECOVERY, FIND_ID)';
@@ -374,8 +374,11 @@ BEGIN
     IF OLD.code_hash IS NULL OR NEW.code_hash IS NOT NULL OR (NEW.account_id,NEW.code_id) IS DISTINCT FROM (OLD.account_id,OLD.code_id)
     THEN RAISE EXCEPTION 'recovery code is single-use' USING ERRCODE='23514'; END IF;
   ELSIF OLD.account_id IS NOT NULL AND NEW.account_id IS NULL THEN
-    -- F-ACC-29 A1. 마지막 이관 건과 프로필을 정리한 첫 로그인 전 계정만 한도 기록으로 전환한다.
-    IF NOT EXISTS (SELECT FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN' AND role_code='CITIZEN')
+    -- F-ACC-29 A1, F-ACC-09·26. 이관 건과 프로필을 정리한 뒤 문자 한도만 보존한다.
+    IF NOT EXISTS (SELECT FROM account a WHERE a.account_id=OLD.account_id AND a.role_code='CITIZEN'
+          AND (a.status='FIRST_LOGIN' OR (a.status='WITHDRAWN' AND EXISTS (
+            SELECT FROM withdrawal_request w WHERE w.account_id=a.account_id AND w.status='CONFIRMED'
+              AND w.confirmed_at=a.withdrawn_at))))
        OR EXISTS (SELECT FROM citizen_profile WHERE account_id=OLD.account_id)
        OR EXISTS (SELECT FROM migration_request WHERE account_id=OLD.account_id AND status<>'CLOSED')
     THEN RAISE EXCEPTION 'invalid challenge detachment' USING ERRCODE='23514'; END IF;
@@ -532,7 +535,7 @@ COMMENT ON TABLE withdrawal_request IS '시민의 탈퇴 시도 · F-ACC-09, F-A
 COMMENT ON COLUMN withdrawal_request.withdrawal_id IS '탈퇴 요청 번호';
 COMMENT ON COLUMN withdrawal_request.account_id IS '회원';
 COMMENT ON COLUMN withdrawal_request.receipt_hash IS '결과 조회 증표 검증값';
-COMMENT ON COLUMN withdrawal_request.receipt_expires_at IS '증표 사용 기한';
+COMMENT ON COLUMN withdrawal_request.receipt_expires_at IS '접수한 탈퇴의 결과 조회 기한. 접수부터 24시간 미만';
 COMMENT ON COLUMN withdrawal_request.accepted_at IS '접수 시각';
 COMMENT ON COLUMN withdrawal_request.is_forfeit_agreed IS '이용권·지연 적립·환불 복구·미완료 이관 소멸 동의';
 COMMENT ON COLUMN withdrawal_request.consent_scope IS '동의 문안 버전';
@@ -896,12 +899,6 @@ COMMENT ON CONSTRAINT uq_migration_request_area ON migration_request IS 'D 39 ·
 COMMENT ON CONSTRAINT uq_migration_request_confirmed ON migration_request IS 'D 41 · 구현 제안 · 동일 원천의 결과만 재사용';
 
 -- EV-ACC-04 지역 통지용. 탈퇴 확정 트랜잭션에서 파기 전에 지역별 한 행씩 outbox에 담는다.
-CREATE VIEW withdrawal_region_refs AS
- SELECT withdrawal_id, tenant_id, array_agg(request_id ORDER BY request_id) AS account_request_ids
- FROM migration_request WHERE withdrawal_id IS NOT NULL
- GROUP BY withdrawal_id, tenant_id;
-COMMENT ON VIEW withdrawal_region_refs IS '타 지역 요청 번호를 섞지 않는다. 지역별 읽기 권한은 메시지 전달 경로에서 별도 적용';
-
 CREATE TABLE migration_guidance (
   request_id varchar(40) NOT NULL,
   tenant_id varchar(3) NOT NULL,
@@ -1268,6 +1265,18 @@ BEGIN
 END $$;
 CREATE TRIGGER trg_receipt_closure BEFORE UPDATE ON migration_receipt
  FOR EACH ROW EXECUTE FUNCTION protect_migration_receipt();
+
+CREATE VIEW withdrawal_region_refs AS
+ WITH targets AS (
+   SELECT withdrawal_id,tenant_id,request_id FROM migration_request WHERE withdrawal_id IS NOT NULL
+   UNION
+   SELECT q.withdrawal_id,r.tenant_id,r.request_id
+   FROM migration_request q JOIN migration_receipt r USING(tenant_id,source_id)
+   WHERE q.withdrawal_id IS NOT NULL
+ )
+ SELECT withdrawal_id, tenant_id, array_agg(request_id ORDER BY request_id) AS account_request_ids
+ FROM targets GROUP BY withdrawal_id, tenant_id;
+COMMENT ON VIEW withdrawal_region_refs IS '타 지역 요청 번호를 섞지 않는다. 지역별 읽기 권한은 메시지 전달 경로에서 별도 적용';
 
 CREATE TABLE first_login_application (
   signup_request_id varchar(40) NOT NULL,

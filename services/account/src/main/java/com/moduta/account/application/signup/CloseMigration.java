@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CloseMigration {
     private final JdbcClient jdbc;
     private final PrecheckMigration precheck;
+    private final WithdrawalMigrationSources withdrawalSources;
     private final Clock clock;
     private final Outbox outbox;
 
@@ -214,7 +215,7 @@ public class CloseMigration {
                         .param(owner)
                         .query(String.class)
                         .single();
-        if ("WITHDRAWING".equals(status) || (owner == null && withdrawalPending(tenant, source.id())))
+        if ("WITHDRAWING".equals(status) || (owner == null && withdrawalSources.withdrawalPending(tenant, source.id())))
             return reply(member, "HELD", null, "WITHDRAWING", null);
         boolean pending = "FIRST_LOGIN".equals(status);
         boolean expiry = "RETENTION_EXPIRED".equals(member.closeReason());
@@ -270,7 +271,7 @@ public class CloseMigration {
         var row = state.get();
         if (!row.known()) return "RETENTION_UNKNOWN";
         if (!row.due()) return "RETENTION_NOT_EXPIRED";
-        if (row.owner() == null && withdrawalPending(tenant, source)) return "WITHDRAWING";
+        if (row.owner() == null && withdrawalSources.withdrawalPending(tenant, source)) return "WITHDRAWING";
         finish(tenant, source, row.owner(), row.owner() != null, "RETENTION_EXPIRED", row.now(), requests);
         return null;
     }
@@ -344,17 +345,6 @@ public class CloseMigration {
                 .list()
                 .forEach(r -> requests.put(r.id(), r));
         if (purge && !transfer && owner != null) purgeAccount(owner, time);
-    }
-
-    // 등록 응답이 WITHDRAWING이면 아직 원천에 소유자가 없다. 검증한 검사 판의 번호로 탈퇴 진행 여부만 확인한다.
-    private boolean withdrawalPending(String tenant, String source) {
-        return jdbc.sql("""
-                SELECT EXISTS(SELECT FROM migration_receipt r JOIN migration_match m USING(tenant_id,source_id,check_id)
-                    JOIN citizen_profile p ON p.phone_key=m.phone_key AND p.phone_key_version=m.phone_key_version
-                    JOIN account a ON a.account_id=p.account_id
-                    WHERE r.tenant_id=? AND r.source_id=? AND r.first_reason='WITHDRAWING'
-                    AND a.status='WITHDRAWING')
-                """).params(tenant, source).query(Boolean.class).single();
     }
 
     private void eraseSource(String tenant, String source) {

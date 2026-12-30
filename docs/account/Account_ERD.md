@@ -321,7 +321,7 @@ erDiagram
 | [F-ACC-06](Account_기능명세서.md#f-acc-06--시민-비밀번호-재설정) | 시민 비밀번호 재설정 | account, citizen_profile, phone_challenge, recovery_code, session_sync, phone_key_epoch |
 | [F-ACC-07](Account_기능명세서.md#f-acc-07--비밀번호-변경) | 비밀번호 변경 | account, login_session, tenant_followup, session_sync |
 | [F-ACC-08](Account_기능명세서.md#f-acc-08--시민-내-정보-조회) | 시민 내 정보 조회 | account, citizen_profile, social_link, migration_source, migration_request, migration_guidance, migration_scope, guidance_member |
-| [F-ACC-09](Account_기능명세서.md#f-acc-09--시민-회원-탈퇴) | 시민 회원 탈퇴 | account, citizen_profile, social_link, social_ticket, login_session, withdrawal_request, migration_source, migration_request, session_sync, withdrawal_attempt |
+| [F-ACC-09](Account_기능명세서.md#f-acc-09--시민-회원-탈퇴) | 시민 회원 탈퇴 | account, citizen_profile, social_link, social_ticket, security_ticket, recovery_code, used_refresh, signup_proof, first_login_application, login_session, withdrawal_request, migration_source, migration_request, migration_receipt, phone_challenge, session_sync, withdrawal_attempt |
 | [F-ACC-10](Account_기능명세서.md#f-acc-10--탈퇴-결과-조회) | 탈퇴 결과 조회 | withdrawal_request |
 | [F-ACC-11](Account_기능명세서.md#f-acc-11--관리자-계정-발급) | 관리자 계정 발급 | account, staff_contact, staff_request, audit_receipt |
 | [F-ACC-12](Account_기능명세서.md#f-acc-12--관리자-계정-조회) | 관리자 계정 조회 | account, staff_contact |
@@ -338,7 +338,7 @@ erDiagram
 | [F-ACC-23](Account_기능명세서.md#f-acc-23--지자체-상태-변경-반영) | 지자체 상태 변경 반영 | account, staff_contact, login_session, driver_stop_request, tenant_followup, migration_source, migration_request, migration_guidance, audit_receipt, session_sync, migration_scope, guidance_member |
 | [F-ACC-24](Account_기능명세서.md#f-acc-24--미완료-가입만료-자료-정리) | 미완료 가입·만료 자료 정리 | account, citizen_profile, social_link, phone_challenge, signup_proof, withdrawal_request, migration_check, migration_source, migration_match, migration_request, migration_guidance, cleanup_run, recovery_code, used_refresh, migration_agency, first_login_application, migration_scope, guidance_member |
 | [F-ACC-25](Account_기능명세서.md#f-acc-25--배송기사-계정-중지-결과-재확인) | 배송기사 계정 중지 결과 재확인 | account, driver_stop_request, cleanup_run, driver_stop_submission, manual_check |
-| [F-ACC-26](Account_기능명세서.md#f-acc-26--시민-탈퇴-결과-재확인) | 시민 탈퇴 결과 재확인 | account, citizen_profile, social_link, withdrawal_request, withdrawal_replay, migration_source, migration_request, cleanup_run, audit_receipt, session_sync, withdrawal_attempt, manual_check |
+| [F-ACC-26](Account_기능명세서.md#f-acc-26--시민-탈퇴-결과-재확인) | 시민 탈퇴 결과 재확인 | account, citizen_profile, social_link, social_ticket, security_ticket, recovery_code, used_refresh, signup_proof, first_login_application, login_session, withdrawal_request, withdrawal_replay, migration_source, migration_request, migration_receipt, phone_challenge, cleanup_run, audit_receipt, session_sync, withdrawal_attempt, manual_check |
 | [F-ACC-27](Account_기능명세서.md#f-acc-27--시민-소셜-계정-연결) | 시민 소셜 계정 연결 | account, social_link, social_ticket, login_session, audit_receipt, outbox_event |
 | [F-ACC-28](Account_기능명세서.md#f-acc-28--배송기사-사본-대조용-조회) | 배송기사 사본 대조용 조회 | account, staff_contact, driver_stop_request, session_sync |
 | [F-ACC-29](Account_기능명세서.md#f-acc-29--이관-회원-일괄-등록) | 이관 회원 일괄 등록 | account, citizen_profile, migration_check, migration_source, migration_match, migration_receipt, migration_request, migration_guidance, migration_agency, migration_scope, guidance_member, phone_key_epoch, first_login_application, signup_proof, phone_challenge |
@@ -623,7 +623,7 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36
 
 | 컬럼 | 형식 | NULL | 기본값 | 의미 | 관련 기능 |
 |---|---|---|---|---|---|
-| `challenge_id` PK | varchar(40) | N | 없음 | 인증 요청 번호 verificationId. 첫 로그인 전 계정 파기 시 한도 집계용 임의 번호로 교체 | 01·06·24·30·32·33·36 |
+| `challenge_id` PK | varchar(40) | N | 없음 | 인증 요청 번호 verificationId. 첫 로그인 전 계정 파기 또는 탈퇴 확정 시 한도 집계용 임의 번호로 교체 | 01·06·24·30·32·33·36 |
 | `phone_key` | varchar(64) | N | 없음 | 정규화 전화번호 검색값 | 01·06·24·30·32·33·36 |
 | `phone_key_version` | bigint | N | 없음 | 발급 당시 검색 키 버전. 유효 기간과 한도 대조에 사용 | 01·06·24·30·32·33·36 |
 | `purpose` | varchar(32) | N | 없음 | 인증 목적(SIGNUP, RESET, FIRST_LOGIN, CHANGE, RECOVERY, FIND_ID) | 01·06·24·30·32·33·36 |
@@ -652,7 +652,7 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36
 
 trg_challenge_epoch는 발급 시 현재 검색 버전만 허용한다. 인증 목적·기한·대상·검색값과 버전·결합값은 발급 후 고정한다. trg_phone_secret은 실패 5회와 만료 뒤 소비, 사용·무효화 후 재사용을 차단하며 확인·무효화 때 본문을 비운다.
 
-F-ACC-29 A1에서 마지막 이관 건과 프로필을 정리한 첫 로그인 전 계정을 파기할 때만 대상 연결을 끊는다. 한도 기간이 지난 행은 삭제한다. 남은 행은 인증 요청 번호를 임의 번호로 바꾸고 계정·자격 버전·본문·시도 및 확인·사용 기록을 지운다. `binding_hash`는 빈 문자열로 바꾸고 무효화해 재사용을 막는다. 번호 검색값·버전·목적·발급 시각으로만 한도를 계산한다. 한국 날짜가 바뀌고 발급 후 60초도 지난 행은 F-ACC-24에서 정리한다.
+F-ACC-29 이관 회원 일괄 등록 A1에서 첫 로그인 전 계정을 파기하거나 F-ACC-09 시민 회원 탈퇴·F-ACC-26 시민 탈퇴 결과 재확인에서 탈퇴를 확정할 때 마지막 이관 건과 프로필 정리 후 대상 연결을 끊는다. 탈퇴 때는 같은 회원의 확정 요청도 확인한다. 한도 기간이 지난 행은 삭제한다. 남은 행은 인증 요청 번호를 임의 번호로 바꾸고 계정·자격 버전·본문·시도 및 확인·사용 기록을 지운다. `binding_hash`는 빈 문자열로 바꾸고 무효화해 재사용을 막는다. 번호 검색값·버전·목적·발급 시각으로만 한도를 계산한다. 한국 날짜가 바뀌고 발급 후 60초도 지난 행은 F-ACC-24에서 정리한다.
 
 ### 3.7 signup_proof
 
@@ -747,7 +747,7 @@ D-ACC-14 · D-ACC-17 · D-ACC-25 · D-ACC-32 · D-ACC-33 · D-ACC-38 · D-ACC-45
 | `withdrawal_id` PK | varchar(40) | N | 없음 | 탈퇴 요청 번호 | 09·10·24·26 |
 | `account_id` FK | varchar(40) | N | 없음 | 회원 | 09·10·24·26 |
 | `receipt_hash` | varchar(64) | N | 없음 | 증표 해시만 저장. 접수 전 발급 시각은 서버 검증값 사용(앱 협의안) | 09·10·24 |
-| `receipt_expires_at` | timestamptz | N | 없음 | 증표 사용 기한 | 09·10·24 |
+| `receipt_expires_at` | timestamptz | N | 없음 | 접수한 탈퇴의 결과 조회 기한. 접수부터 24시간 미만 | 09·10·24 |
 | `accepted_at` | timestamptz | N | 없음 | 접수 시각 | 09·10·24·26 |
 | `is_forfeit_agreed` | boolean | N | 없음 | 이용권·지연 적립·환불 복구·미완료 이관 소멸 동의 | 09·26 |
 | `consent_scope` | text | N | 없음 | 동의 문안 버전 | 09·26 |
@@ -1166,7 +1166,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | close_type | ACCOUNT_PURGED | 마지막 열린 건 종료와 함께 첫 로그인 전 계정 파기 | F 29 A1 · D-ACC-81 |
 | close_type | REQUEST_CLOSED | 계정 없이 해당 요청만 종료 | F 29 A1 · D-ACC-81 |
 
-`withdrawal_region_refs` 뷰는 `withdrawal_id`·`tenant_id`별 `account_request_ids` 배열을 만든다. 파기 전에 지자체마다 지역 통지 한 건을 저장하고 공통 통지에는 목록을 넣지 않는다(D-ACC-51).
+`withdrawal_region_refs` 뷰는 `withdrawal_id`·`tenant_id`별 `account_request_ids` 배열을 만든다. 종료된 원천의 `migration_receipt`에만 있는 중복 요청도 원래 지자체와 원천을 함께 대조해 한 번씩 포함한다. 탈퇴 처리 중 보류된 미연결 원천은 해당 검사 판과 회원의 본인 대조가 일치할 때만 닫는다. 파기 전에 지자체마다 지역 통지 한 건을 저장하고 공통 통지에는 목록을 넣지 않는다(D-ACC-51).
 
 **등록과 재확인**(F-ACC-29 이관 회원 일괄 등록) · 보관 기간 미수신 또는 정상 회원이 없으면 `WAITING`, 전화번호만 있으면 `HELD / PASS_REQUIRED`로 남긴다. `account_id`와 `final_result`는 모두 NULL이다. 같은 번호의 등록과 가입은 같은 트랜잭션 잠금으로 직렬화한다. 지자체별 명단 등록과 F-ACC-01 시민 전화번호 회원가입 확정 시 같은 기준으로 대조한다. 가입 시 종료·만료·보류 건을 제외한다. 연결되면 원천과 요청 모두에 회원 번호를 저장하고 `REGISTERED / LINKED`로 확정한다. 최초 결과는 보존한다. 기관명이나 지자체에 따라 대조 항목을 바꾸지 않는다.
 
@@ -1783,7 +1783,7 @@ F-ACC-32 시민 전화번호 변경, F-ACC-33 시민 계정 복구, F-ACC-34 복
 | 시민 프로필·소셜·세션·가입 자료 · citizen_profile, social_link, login_session, phone_challenge, signup_proof | 탈퇴 확정 즉시, 미완료 일반 가입 24시간 정리 | 이름·생년월일 암호문과 대조값·버전, 로그인 자료, 인증·세션과 임시 자격 삭제 후 탈퇴 표식 유지. 첫 로그인 전 계정은 보관 만료(지자체 서비스 개시 + 회원별 1년 또는 3년) 대조. 전화번호가 떼인 정상 계정은 정리 대상이 아니고 탈퇴 절차로만 닫음(D-ACC-69) | D-ACC-20·27·42·67·69 |
 | 회원 이관·안내·중복 근거 · migration_source, migration_agency, migration_guidance, migration_request, migration_receipt, migration_match, migration_check | 미연결 인적정보는 지자체 최초 개시 + 회원별 1년 또는 3년. 기관의 `retention_until`은 최장 기한. 개시 전에는 만료 없음 | 파기 직전 재확인에는 건별 완료 시각을 반환한다. API-ACC-93과 자체 만료는 같은 원천의 요청들을 함께 닫고 최초 종료 결과를 보존한다. 운영 종료 뒤 안내 명단 검증이 지연돼도 회원별 기한에 도달하면 자체 만료한다. 만료 시 원천 인적정보를 파기하고, 운영 종료 시에는 명단 검증을 마친 해당 범위의 미연결 대기·보류 및 종전 첫 로그인 전 등록 건을 닫고 원천의 세 암호문 제거. 전체 열린 건이 0건인 첫 로그인 전 계정만 파기하고 비식별 종료 기록 유지. 탈퇴 때 지역별 요청 번호 확정 후 개인정보·대조 근거 제거. 안내 만료 후 기관 공고와 로그인 후 일반 공지로 보완(협의 제안) | D-ACC-42~45·49·67·70·73 |
 | 직원·복구·감사 · staff_contact, staff_request, cleanup_run, audit_receipt | 현재 담당자는 유지, 그 외 기간 미정 | 종료·교체 연락처만 승인 후 파기. ROOT 복구는 별도 운영 절차 | D-ACC-15·18·24 |
-| 탈퇴·기사 요청과 결과 증표 · withdrawal_request, driver_stop_request | 증표 24시간은 제안, 기록 기한 미정 | 증표 조회 차단과 업무 증빙 보존을 분리 | D-ACC-17·29·47 |
+| 탈퇴·기사 요청과 결과 증표 · withdrawal_request, driver_stop_request | 결과 조회는 접수 후 24시간 미만, 기록 기한 미정 | 증표 조회 차단과 업무 증빙 보존을 분리 | D-ACC-17·29·47 |
 | session_sync / used_refresh | 반영 재확인 완료와 토큰 검증 만료를 각각 적용 | 원래 세션 제거 후에도 재처리 근거 유지. 만료 해시와 검증 완료 작업만 잠금 후 삭제 | D-ACC-34·36 |
 | signup_proof / first_login_application | 증표 만료와 신청 확정 분리 | 미승인 일반 가입은 정리 통지 기록 후 임시 암호문 파기. 이관 승인 결과는 복원 가능 기간 유지. 이름·생년월일 임시 암호문은 전환·만료·무효 시 삭제 | D-ACC-20·40 |
 | security_ticket | 소비·만료·연결 해제·계정 삭제 | 소비 즉시 삭제하고 발급 시 만료분을 정리한다. 재발급 시 같은 회원의 남은 재발급 증표도 삭제 | F-ACC-32~34 |
