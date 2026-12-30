@@ -70,22 +70,14 @@ class ReconHoldRepositoryImpl implements ReconHoldRepository {
     }
 
     @Override
-    public boolean isScopeClosedForDate(String tenantId, LocalDate targetDate) {
-        return Boolean.TRUE.equals(jdbc.sql("""
-                SELECT EXISTS (
-                    SELECT 1
-                      FROM recon_scope
-                     WHERE tenant_id = :tenantId
-                       AND source_service = 'RENTAL'
-                       AND (
-                           scope_status = 'NO_RESPONSE'
-                           OR (scope_status = 'COMPLETED' AND closing_date IS NOT NULL AND :targetDate <= closing_date)
-                       )
-                )
-                """)
-                .param("tenantId", tenantId)
-                .param("targetDate", Date.valueOf(targetDate))
-                .query(Boolean.class)
-                .single());
+    public int reopenCompletedScopeIfPresent(String tenantId) {
+        return jdbc.sql("""
+                UPDATE recon_scope
+                   SET scope_status = 'ACTIVE',
+                       closed_at = NULL
+                 WHERE tenant_id = :tenantId
+                   AND source_service = 'RENTAL'
+                   AND scope_status = 'COMPLETED'
+                """).param("tenantId", tenantId).update();
     }
 }

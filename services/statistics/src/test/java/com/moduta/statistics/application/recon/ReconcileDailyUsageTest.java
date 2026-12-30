@@ -955,19 +955,62 @@ class ReconcileDailyUsageTest {
         assertThatThrownBy(() -> ride("001", "001-old-ev", "U-OLD", "2026-08-01T01:00:00Z"))
                 .isInstanceOf(ReconciliationInProgressException.class);
 
-        // 5) API-STT-03: COMPLETED 원천이어도 pendingCount > 0이면 isAllCompleted=false, 마감된 원천은 90일 초과 이벤트 대기를 새로 쌓지 않음
+        // 5) API-STT-03·D-STT-17: COMPLETED 뒤 90일 초과 이벤트 도착 시 ACTIVE로 되돌아 isAllCompleted=false가 되고,
+        // 다음 일일 대조에서 그 날짜를 재구성한 뒤 다시 COMPLETED(isAllCompleted=true)로 전환된다
         insertActiveTenant("004", TenantStatus.ENDED);
         jdbc.sql("""
                 INSERT INTO recon_scope (tenant_id, source_service, scope_status, closing_date, last_done_date, closed_at)
                 VALUES ('004', 'RENTAL', 'COMPLETED', '2026-12-10', '2026-12-10', '2026-12-11T02:00:00+09:00')
                 """).update();
-        ride("004", "004-old-closed", "U-OLD", "2026-08-01T01:00:00Z");
         assertThat(getReconScope.execute("004").isAllCompleted()).isTrue();
-        jdbc.sql("""
-                INSERT INTO recon_pending (tenant_id, recon_kind, target_date, pending_reason)
-                VALUES ('004', 'RENTAL', '2026-12-09', 'RETRY')
-                """).update();
-        assertThat(getReconScope.execute("004").isAllCompleted()).isFalse();
+
+        ride("004", "004-old-closed", "U-OLD", "2026-08-01T01:00:00Z");
+        ReconScopeResult reopened = getReconScope.execute("004");
+        assertThat(reopened.isAllCompleted()).isFalse();
+        assertThat(reopened.getSources().get(0).getScopeStatus()).isEqualTo("ACTIVE");
+        assertThat(reopened.getSources().get(0).getPendingCount()).isEqualTo(1);
+        assertThat(reopened.getSources().get(0).getClosedAt()).isNull();
+
+        when(regionalRentalPort.fetchDailyRentals(eq("004"), eq("CORRECTED"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(
+                        new DailyRentalsPage("004", 0, true, LocalDate.of(2026, 12, 10), List.of(), null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("004"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(
+                        new UnusedFixesPage("004", 0, true, LocalDate.of(2026, 12, 10), List.of(), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("004"), any(), any())).thenAnswer(inv -> {
+            LocalDate from = inv.getArgument(1);
+            LocalDate to = inv.getArgument(2);
+            LocalDate aug01 = LocalDate.of(2026, 8, 1);
+            Map<LocalDate, Integer> counts =
+                    (!aug01.isBefore(from) && !aug01.isAfter(to)) ? Map.of(aug01, 1) : Map.of();
+            return FetchResult.ok(new DailyRentalCountsPage("004", counts, true, LocalDate.of(2026, 12, 10)));
+        });
+        when(regionalRentalPort.fetchDailyRentals(
+                        eq("004"), eq("RECOUNT"), eq(LocalDate.of(2026, 8, 1)), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "004",
+                        1,
+                        true,
+                        LocalDate.of(2026, 12, 10),
+                        List.of(new DailyRentalItem(
+                                "004-old-closed", "U-OLD", Instant.parse("2026-08-01T01:00:00Z"), false, false)),
+                        null)));
+
+        clock.moveTo(OffsetDateTime.parse("2026-12-20T02:00:00+09:00").toZonedDateTime());
+        stubEmptyRentalResponses("002", false, null);
+        stubEmptyRentalResponses("003", false, null);
+        reconcileDailyUsage.execute();
+
+        ReconScopeResult reCompleted = getReconScope.execute("004");
+        assertThat(reCompleted.isAllCompleted()).isTrue();
+        assertThat(reCompleted.getSources().get(0).getScopeStatus()).isEqualTo("COMPLETED");
+        assertThat(reCompleted.getSources().get(0).getPendingCount()).isZero();
+        assertThat(reCompleted.getSources().get(0).getClosedAt()).isNotNull();
+        Integer aug01Count = jdbc.sql(
+                        "SELECT rental_count FROM usage_daily WHERE tenant_id = '004' AND use_date = '2026-08-01'")
+                .query(Integer.class)
+                .single();
+        assertThat(aug01Count).isEqualTo(1);
     }
 
     private void insertActiveTenant(String tenantId, TenantStatus status) {

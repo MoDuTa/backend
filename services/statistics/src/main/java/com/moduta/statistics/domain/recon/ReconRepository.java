@@ -32,6 +32,8 @@ public interface ReconRepository {
 
     void ensureScopeExists(String tenantId, String sourceService);
 
+    int reopenCompletedScopesWithPending(String sourceService);
+
     List<ReconScopeRow> findActiveScopes(String sourceService);
 
     Optional<ReconScopeRow> findScope(String tenantId, String sourceService);

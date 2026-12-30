@@ -403,7 +403,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 
 응답 여부는 일일 대조 하루에 한 번만 셉니다. 무응답은 `UPDATE … SET fail_streak = fail_streak + 1, last_batch_date = :오늘 WHERE … AND scope_status = 'ACTIVE' AND (last_batch_date IS NULL OR last_batch_date < :오늘)`, 응답은 같은 조건에 `fail_streak = 0`입니다. 두 pod가 같은 날 돌아도 한 번만 바뀝니다.
 
-마감 날짜를 받으면 `closing_date`에 저장하고 그 날짜까지의 대조를 계속합니다. `UPDATE … SET scope_status = 'COMPLETED', closed_at = now() WHERE … AND scope_status = 'ACTIVE' AND last_done_date >= closing_date AND NOT EXISTS (그 지자체·원천의 recon_pending)`가 성공하면 대상에서 빠집니다. `tenant_snapshot.current_status = 'ENDED'`인 지자체가 마감 날짜 없이 `fail_streak`이 7(안)에 이르면 `NO_RESPONSE`로 뺍니다. 지난 기간의 집계는 그대로 둡니다(F-STT-04 E3).
+마감 날짜를 받으면 `closing_date`에 저장하고 그 날짜까지의 대조를 계속합니다. `UPDATE … SET scope_status = 'COMPLETED', closed_at = now() WHERE … AND scope_status = 'ACTIVE' AND last_done_date >= closing_date AND NOT EXISTS (그 지자체·원천의 recon_pending)`가 성공하면 대상에서 빠집니다. `COMPLETED` 뒤에 90일 초과 지연 이벤트 등으로 `recon_pending`에 다시 볼 날짜가 생기면 `scope_status`를 `ACTIVE`로 되돌리고 `closed_at`을 비워 다음 일일 대조에서 그 날짜를 처리한 뒤 다시 `COMPLETED`로 전환합니다. `tenant_snapshot.current_status = 'ENDED'`인 지자체가 마감 날짜 없이 `fail_streak`이 7(안)에 이르면 `NO_RESPONSE`로 뺍니다. 지난 기간의 집계는 그대로 둡니다(F-STT-04 E3).
 
 철거 전 확인(Tenant F-TNT-12)은 `COMPLETED` 행만 증빙으로 봅니다. statistics는 이벤트를 보내지 않으므로 운영 경보는 같은 조건에서 mileage가 요청합니다(D-STT-10, Mileage D-MIL-34).
 

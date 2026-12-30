@@ -49,6 +49,23 @@ class ReconRepositoryImpl implements ReconRepository {
     }
 
     @Override
+    public int reopenCompletedScopesWithPending(String sourceService) {
+        return jdbc.sql("""
+                UPDATE recon_scope s
+                   SET scope_status = 'ACTIVE',
+                       closed_at = NULL
+                 WHERE s.source_service = :sourceService
+                   AND s.scope_status = 'COMPLETED'
+                   AND EXISTS (
+                       SELECT 1
+                         FROM recon_pending p
+                        WHERE p.tenant_id = s.tenant_id
+                          AND p.recon_kind IN ('RENTAL', 'RESEND_LIST', 'UNUSED_LIST')
+                   )
+                """).param("sourceService", sourceService).update();
+    }
+
+    @Override
     public List<ReconScopeRow> findActiveScopes(String sourceService) {
         return jdbc.sql("""
                 SELECT tenant_id, source_service, scope_status, closing_date,

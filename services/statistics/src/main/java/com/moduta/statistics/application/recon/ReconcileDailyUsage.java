@@ -78,6 +78,8 @@ public class ReconcileDailyUsage {
             transactionTemplate.executeWithoutResult(
                     status -> reconRepository.ensureScopeExists(tenantId, ReconRepository.SOURCE_RENTAL));
         }
+        transactionTemplate.executeWithoutResult(
+                status -> reconRepository.reopenCompletedScopesWithPending(ReconRepository.SOURCE_RENTAL));
 
         Instant now = clock.instant();
         LocalDate batchDate = now.atZone(KST).toLocalDate();
