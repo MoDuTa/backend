@@ -62,10 +62,9 @@ class DeviceMessageSampleTest {
     void receivesEvents() throws Exception {
         acknowledgeUntil(41);
 
-        // 샘플의 두 사건(해제 실행과 해제 결과)은 대여 확정을 구현하기 전이라 아직 확인해 주지 않는다. 샘플의 확인 순번은 43이다
         send(sample("API-RNT-11 정상"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.ackSeq").value(41))
+                .andExpect(jsonPath("$.data.ackSeq").value(43))
                 .andExpect(jsonPath("$.data.discardedSeqs").isEmpty());
         assertThat(fixture.count("bike_last_seen WHERE lte_received_at IS NOT NULL"))
                 .isOne();

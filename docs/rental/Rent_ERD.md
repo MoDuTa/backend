@@ -288,7 +288,7 @@ erDiagram
 | 대여 시도권의 '만료' 상태 | `rent_ticket.issued_at`으로 계산 | 60초마다 상태를 바꾸는 작업을 두지 않음 |
 | 상태 보고 원문 | 저장하지 않음 | 마지막 위치와 수신 시각만 `bike_last_seen`에 둠(D-RNT-110) |
 | 사전 조회 횟수 제한 | Gateway의 요청 한도 | rental은 Redis를 쓰지 않음(부록 B.3) |
-| 서버 서명 개인키, 봉인 개인키, 세션 키 암호화 키 | 배포 비밀값(Vault). 지자체마다 따로 둠(D-RNT-172). 환경 변수 이름과 형식은 [인프라 전달 목록](../인프라_전달_목록.md) 2.2(안) | 테이블에는 암호문(`session_key_enc`)과 키 ID만 둠. 같은 요청으로 다시 승인하면 `session_key_enc`를 풀어 같은 세션 키를 씀(D-RNT-171). `server_key_id`에는 지자체 번호가 들어 있음(D-RNT-174) |
+| 서버 서명 개인키, 봉인 개인키, 세션 키 암호화 키 | 배포 비밀값(Vault). 지자체마다 따로 둠(D-RNT-172). 환경 변수 이름과 형식은 [인프라 전달 목록](../인프라_전달_목록.md) 2.2 | 테이블에는 암호문(`session_key_enc`)과 키 ID만 둠. 같은 요청으로 다시 승인하면 `session_key_enc`를 풀어 같은 세션 키를 씀(D-RNT-171). `server_key_id`에는 지자체 번호가 들어 있음(D-RNT-174) |
 | 단말 임시 공개키 | 저장하지 않음 | 승인할 때 세션 키를 암호화하는 데만 씀(D-RNT-171). 같은 단말 난수로 다시 오면 저장한 `permit_value`를 그대로 돌려줌 |
 | 다른 지역 건 복구 요청(F-RNT-33의 8) | 저장하지 않음 | 요청만으로 막기를 풀지 않고, 실패하면 다음 시도 때 다시 확인함. 1분에 한 번 제한은 원래 지역의 `release_resent_at`, `fee_resent_at` |
 | 장기 미회수 표시, 신호 끊김 표시 | `bike_usage`의 컬럼 | 이용 상태가 아니라 자전거에 붙는 표시(D-RNT-99) |
@@ -393,7 +393,7 @@ erDiagram
 | `ride_minutes` | integer | N | 없음 | 1회 이용 시간(분) | F-RNT-01 |
 | `status` | varchar(16) | N | 'PENDING_UNLOCK' | 상태 | F-RNT-01·02·05·08·19 |
 | `slot_result` | varchar(10) | Y | 없음 | 중앙 rental 자리 잡기 결과. 응답을 기록하기 전에는 NULL | F-RNT-01 |
-| `pass_mark_result` | varchar(10) | Y | 없음 | billing 이용권 사용 표시 결과. NULL이면 다시 받을 때 표시부터 다시 요청(D-RNT-03) | F-RNT-01 |
+| `pass_mark_result` | varchar(10) | Y | 없음 | billing 이용권 사용 표시 결과. NULL이면 다시 받을 때 billing에서 결과부터 확인하고(API-BIL-22), 기록이 없으면 표시를 다시 요청(D-RNT-03) | F-RNT-01 |
 | `approved_at` | timestamptz | N | 없음 | 첫 승인 시각 | F-RNT-01 |
 | `last_permit_at` | timestamptz | Y | 없음 | 마지막 허가값 발급 시각. 관리자 확정이면 대여 시작 시각(D-RNT-32) | F-RNT-01·08 |
 | `attempt_deadline_at` | timestamptz | Y | 없음 | 시도 마감. 대여 요청 번호 발급 + 60초. 허가값을 다시 받아도 바꾸지 않음 | F-RNT-01·02·19 |
@@ -402,6 +402,7 @@ erDiagram
 | `fail_reason` | varchar(30) | Y | 없음 | 실패 사유 | F-RNT-02 |
 | `decided_at` | timestamptz | Y | 없음 | 확정 또는 실패한 시각. 실패면 자전거의 `bike_usage.state_changed_at`에도 같은 값을 넣음(D-RNT-152). 실패 뒤 늦은 열림으로 확정되면 그 시각으로 바꿈 | F-RNT-02·08·16 |
 | `decided_by` | varchar(40) | Y | 없음 | 관리자가 처리했으면 그 계정 번호 | F-RNT-08 |
+| `decision_memo` | varchar(500) | Y | 없음 | 관리자가 처리할 때 적은 현장 확인 메모. 관리자 처리가 아니면 NULL | F-RNT-08 |
 | `is_released_by_report` | boolean | N | false | 잠금 해제 실패 신고로 자리를 비웠는지 | F-RNT-05 |
 | `slot_seq` | integer | N | 0 | 자리 차수. 자리 다시 잡기를 부르기 전과 대여 확정 전의 자리 해제마다 1씩 올리고 그 값을 함께 보냄. 확정 뒤에는 바꾸지 않음(D-RNT-211) | F-RNT-01·02·05·08·16·19·33 |
 | `release_resent_at` | timestamptz | Y | 없음 | 자리 해제를 마지막으로 다시 보낸 시각. 1분(안)에 한 번으로 제한 | F-RNT-01·33 |
@@ -463,7 +464,7 @@ erDiagram
 | `server_key_id` | varchar(40) | N | 없음 | 서명에 쓴 서버 키 ID | F-RNT-01 |
 | `token_issued_at` | timestamptz | N | 없음 | 토큰 발급 시각. 시각 기준점과 미실행 증명 판정에 씀. 대여·임시잠금 해제 토큰은 시도 마감까지, 상태 확인 토큰은 발급 + 60초까지 유효 | F-RNT-01·04 |
 | `device_nonce` | bytea | Y | 없음 | 단말 응답에 담긴 단말 난수. 승인 전에는 NULL | F-RNT-01·04 |
-| `permit_issued_at` | timestamptz | Y | 없음 | 허가값 발급 시각 | F-RNT-01·04·08 |
+| `permit_issued_at` | timestamptz | Y | 없음 | 허가값 발급 시각. 같은 요청의 허가값은 발급 번호 순서로만 발급함(R-RNT-03) | F-RNT-01·04·08 |
 | `permit_value` | bytea | Y | 없음 | 발급한 허가값(서명 대상과 서명). 같은 난수로 다시 승인하면 그대로 돌려줌. 미실행 증명의 `permitRef`는 이 허가값 서명의 Base64 문자열과 대조(D-RNT-165) | F-RNT-01·04 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
@@ -1040,8 +1041,9 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 |---|---|---|---|---|---|
 | `device_key` | bytea | N | 없음 | 단말 공개키 | F-RNT-16 |
 | `boot_no` | bigint | N | 없음 | 부팅 번호 | F-RNT-16 |
-| `boot_from` | timestamptz | N | 없음 | 그 부팅이 시작된 시각의 범위(이른 쪽). 수신 시각 − 경과 시간으로 좁힘 | F-RNT-03·16 |
+| `boot_from` | timestamptz | N | 없음 | 그 부팅이 시작된 시각의 범위(이른 쪽). LTE 메시지에서 얻은 값. 수신 시각 − 경과 시간으로 좁힘 | F-RNT-03·16 |
 | `boot_to` | timestamptz | N | 없음 | 범위의 늦은 쪽 | F-RNT-03·16 |
+| `approved_boot_from` | timestamptz | Y | 없음 | 승인 때의 단말 응답에서 얻은 이른 쪽(허가 토큰 발급 시각 − 경과 시간). 승인이 없었으면 NULL | F-RNT-01·03·16 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -1055,7 +1057,15 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 메시지의 부팅 번호가 `device_cursor.last_boot_no`보다 작으면 이미 있는 행만 바꾸고 새로 넣지 않습니다. 재부팅 뒤에 온 늦은 메시지라 얼마나 늦었는지 알 수 없고, 새로 넣으면 그 부팅의 사건과 비콘 인식 시각이 늦은 만큼 뒤로 잡힙니다(D-RNT-185).
 
-승인 때의 단말 응답으로 얻는 이른 쪽(허가 토큰 발급 시각)은 확실한 값이라 뒤에 온 LTE 메시지로 되돌리면 안 됩니다. 이 값은 승인을 구현할 때 `boot_from`과 다른 컬럼에 둡니다.
+승인 때의 단말 응답으로 얻는 이른 쪽(허가 토큰 발급 시각)은 확실한 값이라 뒤에 온 LTE 메시지로 되돌리면 안 됩니다. 그래서 `boot_from`과 다른 컬럼 `approved_boot_from`에 두고, 같은 부팅의 승인이 여러 개면 가장 늦은 값을 씁니다(`GREATEST`). 늦은 쪽(승인 요청을 받은 시각 − 경과 시간)도 확실하므로 `boot_to`를 `LEAST(…)`로 좁히며, `boot_from`이 그보다 늦어지지 않게 함께 바꿉니다. 재부팅 뒤의 메시지를 이미 받았어도 언제 만든 응답인지 알므로 기준점을 만듭니다.
+
+실제로 쓰는 이른 쪽은 아래와 같습니다. 도착한 순서와 관계없이 결과가 같습니다.
+
+| 경우 | 이른 쪽 |
+|---|---|
+| `approved_boot_from`이 NULL | `boot_from` |
+| `boot_from = boot_to` | `approved_boot_from`. LTE 메시지가 아직 없거나 10초보다 늦게 온 것뿐이라 `boot_from`이 알려 주는 것이 없음 |
+| 그 밖 | 둘 가운데 늦은 값 |
 
 ### 3.18 device_event
 
@@ -1099,7 +1109,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `received_via` | LTE | 단말이 LTE로 보냄 | F-RNT-16 |
 | `received_via` | APP | 앱이 증거를 전달 | S2 |
 | `received_via` | APP_SEALED | 앱이 봉인된 사건 기록 묶음을 전달 | S2 |
-| `handling` | APPLIED | 상태나 판정에 반영. 해제 실행(`UNLOCK_EXEC`)은 열린 것으로 보고 반영했을 때(R-RNT-04 실행 중 재부팅)만 이 값이고, 관리자 보정의 종료 시각(S3)은 이 값인 해제 실행만 풀린 기록으로 봄 | F-RNT-16 |
+| `handling` | APPLIED | 상태나 판정에 반영. 해제 실행(`UNLOCK_EXEC`)은 열린 것으로 보고 반영했을 때(R-RNT-04 실행 중 재부팅)만 이 값이고, 관리자 보정의 종료 시각(S3)은 이 값인 해제 실행만 풀린 기록으로 봄. 먼저 저장해 둔 해제 실행은 확정할 때 이 값으로 바꾸고, 열림 증거로 확정한 뒤에 온 해제 실행은 해제 결과가 아직 없으면 이 값으로 저장함. 해제 결과가 뒤따라 와도 같은 열림이라 S3의 결과는 같음 | F-RNT-16 |
 | `handling` | RECORDED | 기록만 함(세션 종료 증거, 이상 건만 남긴 대여 요청의 잠금 결과 등) | D-RNT-75·199 |
 | `handling` | STALE | 이용 상태 반영 순번보다 앞이라 상태를 바꾸지 않음 | D-RNT-28 |
 | `handling` | NOT_OWNED | 대여·요청 번호가 그 자전거의 것도 그 단말이 승인한 것도 아님. 이상 건(소속 오류) | 부록 B.1, D-RNT-189 |

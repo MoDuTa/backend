@@ -1,6 +1,8 @@
 package com.moduta.rental.regional.application.field;
 
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.rental.regional.application.bike.BikeLocks;
+import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.field.dto.ApplyRecoveryFailureCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyRecoveryFailureResult;
 import com.moduta.rental.regional.application.port.LongUnrecoveredEventPort;
@@ -31,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ApplyRecoveryFailure {
 
-    private final FieldBikes bikes;
+    private final BikeLocks bikes;
     private final FirstResults firstResults;
     private final InspectionRequests inspections;
     private final BikeUsageRepository usages;
@@ -48,7 +50,7 @@ public class ApplyRecoveryFailure {
                 command.getReportedAt(),
                 command.getTaskId(),
                 command.getReportedAt());
-        Optional<FieldBike> bike = bikes.lock(command.getBikeNo());
+        Optional<LockedBike> bike = bikes.lock(command.getBikeNo());
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         Optional<ApplyRecoveryFailureResult> first = firstResults.find(request, ApplyRecoveryFailureResult.class);
         if (first.isPresent()) {
@@ -66,7 +68,7 @@ public class ApplyRecoveryFailure {
         return result;
     }
 
-    private ApplyRecoveryFailureResult apply(ApplyRecoveryFailureCommand command, FieldBike bike, OffsetDateTime now) {
+    private ApplyRecoveryFailureResult apply(ApplyRecoveryFailureCommand command, LockedBike bike, OffsetDateTime now) {
         BikeUsage usage = bike.usage();
         String reportId = command.getFailureReportId();
         boolean isIdle = usage.status() == UsageStatus.IDLE;
