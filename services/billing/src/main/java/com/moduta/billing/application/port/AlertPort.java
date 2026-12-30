@@ -35,6 +35,7 @@ public interface AlertPort {
     enum OpsAlertType {
         BIL_PAYMENT_RESULT_MISMATCH,
         BIL_CHARGE_CONFLICT,
+        BIL_WITHDRAWAL_CONFLICT,
         BIL_USAGE_MARK_STALE
     }
 
@@ -57,7 +58,7 @@ public interface AlertPort {
     /**
      * 운영 경보 하나.
      *
-     * @param tenantId 여러 지자체의 일을 하나로 묶었으면 null
+     * @param tenantId 여러 지자체의 일을 하나로 묶었거나 회원 단위의 일이면 null
      * @param params 문구에 필요한 값. 회원 번호와 금액은 넣지 않는다
      */
     record OpsAlert(

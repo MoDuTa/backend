@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.succession;
 
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -9,7 +10,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-/** 이용권 승계 요청(ERD 3.7). 지금은 내 이용권 목록에 보일 것만 읽는다. */
+/** 이용권 승계 요청(ERD 3.7). 저장과 발급은 F-BIL-23이 생길 때 더한다. */
 @Repository
 @RequiredArgsConstructor
 public class SuccessionRequestRepository {
@@ -43,5 +44,22 @@ public class SuccessionRequestRepository {
             });
         }
         return found;
+    }
+
+    /** 탈퇴가 확정된 회원의 승계 대기를 발급하지 않고 소멸로 끝낸다. 회원 행을 먼저 잡는다. */
+    public void voidWaiting(String userId, OffsetDateTime confirmedAt) {
+        jdbc.sql("""
+                UPDATE succession_request SET current_state = 'VOID', closed_at = :confirmedAt
+                WHERE user_id = :userId AND current_state = 'WAITING'
+                """).param("userId", userId).param("confirmedAt", confirmedAt).update();
+    }
+
+    /** 탈퇴 처리 중이라 저장하지 않은 요청을 어느 탈퇴 때 거절했든 최종 거절로 끝낸다(D-BIL-35). 회원 행을 먼저 잡는다. */
+    public void rejectWithdrawing(String userId, OffsetDateTime confirmedAt) {
+        jdbc.sql("""
+                UPDATE succession_request
+                SET outcome = 'REJECTED', reject_reason = 'WITHDRAWAL_CONFIRMED', closed_at = :confirmedAt
+                WHERE user_id = :userId AND outcome = 'WITHDRAWING'
+                """).param("userId", userId).param("confirmedAt", confirmedAt).update();
     }
 }

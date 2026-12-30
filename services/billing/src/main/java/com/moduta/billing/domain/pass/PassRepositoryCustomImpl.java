@@ -65,6 +65,14 @@ class PassRepositoryCustomImpl implements PassRepositoryCustom {
     }
 
     @Override
+    public void voidUnexpired(String userId, OffsetDateTime confirmedAt) {
+        jdbc.sql("""
+                UPDATE pass SET status = 'VOID', ended_at = :confirmedAt
+                WHERE user_id = :userId AND status = 'ISSUED' AND (expires_at IS NULL OR expires_at > :confirmedAt)
+                """).param("userId", userId).param("confirmedAt", confirmedAt).update();
+    }
+
+    @Override
     public List<Pass> findPast(
             String userId, @Nullable String tenantId, OffsetDateTime now, @Nullable IssuedPosition after, int limit) {
         String position =
