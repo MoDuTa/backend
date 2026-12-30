@@ -27,10 +27,25 @@ class WithdrawalLockRepositoryCustomImpl implements WithdrawalLockRepositoryCust
     }
 
     @Override
-    public int replaceIfProcessing(String userId, String withdrawalRequestId, OffsetDateTime closedAt) {
+    public int closeIfProcessing(
+            String userId, String withdrawalRequestId, WithdrawalLockStatus closedStatus, OffsetDateTime closedAt) {
         return jdbc.sql("""
-                UPDATE withdrawal_lock SET status = 'REPLACED', closed_at = :closedAt
+                UPDATE withdrawal_lock SET status = :closedStatus, closed_at = :closedAt
                 WHERE user_id = :userId AND withdrawal_request_id = :withdrawalRequestId AND status = 'PROCESSING'
+                """)
+                .param("userId", userId)
+                .param("withdrawalRequestId", withdrawalRequestId)
+                .param("closedStatus", closedStatus.name())
+                .param("closedAt", closedAt)
+                .update();
+    }
+
+    @Override
+    public int insertCanceledIfAbsent(String userId, String withdrawalRequestId, OffsetDateTime closedAt) {
+        return jdbc.sql("""
+                INSERT INTO withdrawal_lock (user_id, withdrawal_request_id, status, closed_at)
+                VALUES (:userId, :withdrawalRequestId, 'CANCELED', :closedAt)
+                ON CONFLICT (user_id, withdrawal_request_id) DO NOTHING
                 """)
                 .param("userId", userId)
                 .param("withdrawalRequestId", withdrawalRequestId)
