@@ -1,7 +1,6 @@
 package com.moduta.rental.regional.application.rent;
 
 import com.moduta.common.tenant.AppliedTenantStatus;
-import com.moduta.common.tenant.TenantStatus;
 import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.bike.UsageStatus;
@@ -9,7 +8,6 @@ import com.moduta.rental.regional.domain.copy.PolicyCopyRepository;
 import com.moduta.rental.regional.domain.copy.PolicyVersion;
 import com.moduta.rental.regional.domain.copy.TenantSnapshotRepository;
 import java.time.OffsetDateTime;
-import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -58,14 +56,7 @@ class RentConditions {
 
     /** 운영 종료한 지자체인지. 사본이 아직 없으면 아니라고 본다. */
     boolean isTenantEnded(OffsetDateTime now) {
-        return tenants.find()
-                .map(snapshot -> snapshot.copy()
-                        .dueReservation(now.toInstant())
-                        .map(reservation -> reservation.targetStatus())
-                        .orElseGet(() -> Objects.requireNonNull(snapshot.copy().current())
-                                .status()))
-                .filter(status -> status == TenantStatus.ENDED)
-                .isPresent();
+        return tenants.find().filter(snapshot -> snapshot.isEnded(now)).isPresent();
     }
 
     /** 5번 현재 운영 정책. 도난 기준이 없으면 세션 유효 시간을 정할 수 없어 없는 것으로 본다. */

@@ -1050,7 +1050,7 @@ X-Tenant-ID: 001
 
 - GET `/admin/rental/bikes` · `/central/rental/bikes` · F-RNT-13 자전거 목록·상태 이력 조회 · R-RNT-13, D-RNT-145
 - 운영 상태와 지정 사유는 관리자 웹이 bike에서 따로 가져옵니다([Bike API-BIK-02·05](../bike/Bike_API명세서.md)). report의 관리자 화면도 이 목록으로 자전거를 확인합니다(조회 기능을 따로 두지 않음).
-- 범위 밖 자전거(E1)는 결과에 없습니다.
+- 범위 밖 자전거(E1)는 결과에 없습니다. 자전거 식별번호 순으로 줍니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1139,6 +1139,7 @@ X-Tenant-ID: 001
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | RNT_INVALID_REQUEST | 페이지 크기·`cursor` 오류 | 입력 검증 |
 | 403 | RNT_ACCESS_DENIED | 범위 밖 지자체 | R-RNT-13 |
 | 404 | RNT_BIKE_NOT_FOUND | 범위 밖이거나 없는 자전거 | F-RNT-13 E1 |
 
@@ -1173,6 +1174,7 @@ X-Tenant-ID: 001
 ### 2.17 API-RNT-17 도난·분실 목록
 
 - GET `/admin/rental/unrecovered-bikes` · `/central/rental/unrecovered-bikes` · F-RNT-14 도난·분실 목록 조회 · R-RNT-13, D-RNT-99
+- 최근에 미회수가 된 자전거부터 줍니다. 미회수가 된 시각과 원인은 그 자전거의 가장 최근 미회수 이력에서 읽습니다(D-RNT-223).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1240,6 +1242,8 @@ X-Tenant-ID: 001
 
 - GET `/admin/rental/exceptions` · `/central/rental/exceptions` · F-RNT-15 관리자 예외 목록 · R-RNT-13, D-RNT-58
 - 관리자 이관된 대여 요청과 이상 건을 생긴 순서로 줍니다. 시민 신고는 report의 신고 목록에서 봅니다. `/central` 경로는 중앙 MASTER가 운영 종료한 지자체를 골랐을 때만 허용합니다.
+- 이관된 대여 요청은 해제 대기면 `OPEN`, 결과가 정해졌으면 `CLOSED`입니다. `closedAt`은 결과가 정해진 시각이고, 관리자가 정하지 않았으면 `closedBy`는 `SYSTEM`입니다. `anomalyType`, `relatedId`, `evidence`는 null입니다. `anomalyType`으로 거르면 이관된 대여 요청은 나오지 않습니다(D-RNT-224).
+- `nextAction`은 종류로 정하며 닫힌 건에도 같은 값을 줍니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1323,7 +1327,8 @@ X-Tenant-ID: 001
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 403 | RNT_ACCESS_DENIED | 범위 밖 지자체, 권한 없음 | R-RNT-13 |
+| 400 | RNT_INVALID_REQUEST | 메모가 500자를 넘음 | 입력 검증 |
+| 403 | RNT_ACCESS_DENIED | 범위 밖 지자체, 권한 없음. 운영 종료 지자체인데 중앙 MASTER가 아님 | R-RNT-13 |
 | 404 | RNT_ANOMALY_NOT_FOUND | 그 지자체에 없는 이상 건 | 입력 검증 |
 | 409 | RNT_ANOMALY_ALREADY_CLOSED | 이미 닫힘(시스템이 닫은 경우 포함) | F-RNT-15 처리 표 |
 | 409 | RNT_ANOMALY_NOT_CLOSABLE | 요금 항목 없음처럼 정해진 절차로만 닫는 종류 | F-RNT-15 요금 항목 없음 처리 |
@@ -1347,12 +1352,13 @@ Content-Type: application/json
 
 - POST `/admin/rental/anomalies/{anomalyId}/fee-confirmations` · `/central/rental/anomalies/{anomalyId}/fee-confirmations` · F-RNT-15 관리자 예외 목록(요금 항목 없음 처리) · S3 E1, R-RNT-10, D-RNT-141
 - 해당 지자체 MASTER만, 운영 종료 뒤에는 중앙 MASTER만 처리합니다. 금액을 직접 입력하지 않고 정책 버전을 지정하면 rental이 그 버전의 요금 항목으로 계산합니다.
-- 아직 미확정인 건만 처리자·버전·확정 시각과 계산 결과를 저장하고 이상 건을 닫습니다. 같은 트랜잭션에서 0원도 첫 확정(차수 1)으로 EV-RNT-02를 남깁니다. 자리 해제와 대여 종료는 다시 보내지 않습니다. 이미 처리한 건에 다시 오면 처음 결과를 돌려주고 다시 발행하지 않습니다.
+- 아직 미확정인 건만 처리자·버전·확정 시각과 계산 결과를 저장하고 이상 건을 닫습니다. 같은 트랜잭션에서 0원도 첫 확정(차수 1)으로 EV-RNT-02를 남깁니다. 자리 해제와 대여 종료는 다시 보내지 않습니다. 이미 처리한 건에 다시 오면 다른 버전을 지정했어도 처음 결과를 돌려주고 다시 발행하지 않습니다.
+- 확정할 때 이미 시행된 버전만 받습니다. 대여가 끝난 뒤에 시행된 버전도 됩니다. 요금 없이 종료로 표시된 대여는 어느 버전을 지정해도 0원입니다(D-RNT-221).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | path | anomalyId | string | Y | 이상 건 번호 | 종류가 `NO_FEE_ITEMS` |
-| body | policyVersion | string | Y | 적용할 지자체 운영 정책 버전 | 운영 정책 사본에 있고 요금 항목이 있는 버전 |
+| body | policyVersion | string | Y | 적용할 지자체 운영 정책 버전 | 운영 정책 사본에 있고, 이미 시행됐고, 요금 항목과 도난 기준이 있는 버전 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -1364,9 +1370,10 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | RNT_INVALID_REQUEST | 정책 버전 없음 | 입력 검증 |
 | 403 | RNT_ACCESS_DENIED | MASTER가 아님. 운영 종료 지자체인데 중앙 MASTER가 아님 | F-RNT-15 요금 항목 없음 처리 2단계 |
 | 404 | RNT_ANOMALY_NOT_FOUND | 없는 이상 건이거나 종류가 요금 항목 없음이 아님 | 입력 검증 |
-| 409 | RNT_POLICY_VERSION_INVALID | 그 지자체의 버전이 아니거나 요금 항목을 확인할 수 없음. 미확정 상태를 유지 | F-RNT-15 요금 항목 없음 처리 2단계 |
+| 409 | RNT_POLICY_VERSION_INVALID | 그 지자체의 버전이 아니거나, 아직 시행 전이거나, 요금 항목이나 도난 기준이 없음. 미확정 상태를 유지 | F-RNT-15 요금 항목 없음 처리 2단계 |
 
 ```http
 POST /admin/rental/anomalies/0193d4e7-1da0-7fa4-a501-f4c7b1632050/fee-confirmations HTTP/1.1
@@ -2533,7 +2540,7 @@ API-RNT-40~42는 모든 응답에 대조 마감 표시(`isReconClosed`)와 마�
 
 - GET `/internal/rental/daily-rentals/counts` · F-RNT-32 날짜별 대여 집계 조회(건수 대조) · D-RNT-117·144
 - 호출: statistics(Statistics F-STT-04 일 1회 실제 기록 대조 · 보정, 하루 1회). 무응답: 다음 날 다시 물음.
-- 대여 시작 날짜(KST)별로 끝난 대여 수를 줍니다. 요금 없이 종료(F-RNT-07 A2)는 뺍니다. 이관 대여는 세지 않습니다.
+- 대여 시작 날짜(KST)별로 끝난 대여 수를 줍니다. 끝난 대여가 없는 날짜도 0으로 줍니다. 요금 없이 종료(F-RNT-07 A2)는 뺍니다. 이관 대여는 세지 않습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -2595,7 +2602,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632912
 | 200 | data.reconClosedDate | string | Y | 마감 날짜 |
 | 200 | data.items[] | object[] | N | 대여 목록. 없으면 빈 배열 |
 | 200 | data.items[].rentalId | string | N | 대여 번호 |
-| 200 | data.items[].userId | string | N | 이용자 |
+| 200 | data.items[].userId | string | Y | 이용자. 탈퇴 확정으로 회원 번호를 지운 대여면 null이고, 목록과 `totalCount`에서 빼지 않음(D-RNT-222) |
 | 200 | data.items[].startedAt | string | N | 대여 시작 시각(정정이어도 원래 시작 시각) |
 | 200 | data.items[].rentStationId | string | N | 대여를 시작한 대여소 |
 | 200 | data.items[].dueAt | string | N | 반납 예정 시각 |
@@ -4092,7 +4099,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_RENTAL_ENDED | 409 | 이미 종료된 대여입니다 | API-RNT-07 · F-RNT-04 E1 | 안 함 |
 | RNT_ANOMALY_ALREADY_CLOSED | 409 | 이미 닫힌 건입니다 | API-RNT-19 · F-RNT-15 | 안 함 |
 | RNT_ANOMALY_NOT_CLOSABLE | 409 | 정해진 절차로만 닫을 수 있는 건입니다 | API-RNT-19 · F-RNT-15 요금 항목 없음 처리 | 안 함 |
-| RNT_POLICY_VERSION_INVALID | 409 | 요금 항목을 확인할 수 없는 정책 버전입니다 | API-RNT-20 · F-RNT-15 요금 항목 없음 처리 2단계 | 다른 버전으로 |
+| RNT_POLICY_VERSION_INVALID | 409 | 요금 항목을 확인할 수 없거나 아직 시행 전인 정책 버전입니다 | API-RNT-20 · F-RNT-15 요금 항목 없음 처리 2단계 | 다른 버전으로 |
 | RNT_REQUEST_ALREADY_DECIDED | 409 | 이미 결과가 정해진 대여 요청입니다 | API-RNT-21 · F-RNT-08 E1 | 안 함 |
 | RNT_SLOT_OCCUPIED_BY_OTHER | 409 | 이용자가 다른 대여를 하고 있거나 탈퇴해 대여 확정을 할 수 없습니다 | API-RNT-21 · F-RNT-08 E2 | 실패 확정으로, 또는 자리가 빈 뒤 |
 | RNT_REQUEST_NOT_CONFIRMABLE | 409 | 열림 기록을 이상 건으로 남긴 대여 요청이라 대여로 확정할 수 없습니다. 실패로 확정해 주세요 | API-RNT-21 · F-RNT-08 E3 | 실패 확정으로 |
@@ -4191,4 +4198,3 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | 알림의 발송 유효 시각. 운영 중지·종료 안내 72시간(안, billing과 같음), 운영 경보 24시간(안) | EV-RNT-07 `TENANT_STOPPED`, EV-COM-01 | 기획·운영, 한일(notification) | 발송 시험 전 |
 | 중요 공지 대상 요청(Notification EV-NTF-02)에 대여 중 시민 묶음을 답하는 이벤트. 번호와 payload가 없어 이 문서에 넣지 않았음 | 4장, 5장 | 한일(notification), 규성 | 중요 공지 구현 전 |
 | 중앙 관리자용 자전거 운영 상태 조회(기능명세서 5.2). API-RNT-15는 이용 상태만 주고 운영 상태는 bike에서 가져옴 | API-RNT-15 | 환우(bike) | Bike API 명세서 보완 때 |
-| 회원과 연결된 건이나 시민이 볼 수 있는 건이 없는 지자체에서 `hasLinkedRides`와 `hasViewableRides`의 조회 시간. 없다는 것을 알려면 그 지자체의 건을 모두 읽어야 함. 인수 검증의 대조처럼 번호 범위로 그 지자체의 건만 읽고(Rent ERD 3.43), 그래도 3초 안에 답하지 못하면 색인을 더함 | API-RNT-55 | 규성 | API-RNT-55 구현 때 측정 |

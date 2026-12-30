@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/** F-ACC-32 시민 전화번호 변경. 일반 세션과 번호 재등록이 같은 점유·문자·이관 판정을 거친다. */
+/** F-ACC-32 시민 전화번호 변경, F-ACC-33 시민 계정 복구. 번호 점유와 이관 판정을 공유한다. */
 @Component
 @RequiredArgsConstructor
 public class PhoneChange {
@@ -67,7 +67,15 @@ public class PhoneChange {
     }
 
     public Locked lock(String user, Input input, boolean detached) {
-        var phone = phones.lock(input.number());
+        return lock(user, input.number(), detached, detached ? ACC_REPHONE_PROOF_INVALID : ACC_ACCOUNT_NOT_ACTIVE);
+    }
+
+    Locked lockRecovery(String user, String number) {
+        return lock(user, number, false, ACC_CODE_NOT_VERIFIED);
+    }
+
+    private Locked lock(String user, String number, boolean detached, AccountError error) {
+        var phone = phones.lock(number);
         // 가입과 같은 번호 잠금 뒤 두 계정은 항상 회원 번호 순으로 잠근다.
         var owners = jdbc.sql("""
             SELECT a.account_id,a.status,p.phone_key,p.birth_date_cipher IS NULL FROM account a JOIN citizen_profile p USING(account_id)
@@ -77,7 +85,6 @@ public class PhoneChange {
                 .params(user, phone.key())
                 .query((r, n) -> new Owner(r.getString(1), r.getString(2), r.getString(3), r.getBoolean(4)))
                 .list();
-        var error = detached ? ACC_REPHONE_PROOF_INVALID : ACC_ACCOUNT_NOT_ACTIVE;
         var self =
                 owners.stream().filter(o -> user.equals(o.user())).findFirst().orElseThrow(error::failure);
         if (!"ACTIVE".equals(self.status()) || detached != (self.key() == null)) throw error.failure();
@@ -98,45 +105,80 @@ public class PhoneChange {
     }
 
     public Result confirm(Locked locked, Input input, @Nullable String flow) {
+        verify(locked, input, flow);
+        return apply(locked, input.number(), false);
+    }
+
+    Result recover(Locked locked, RecoverCitizenAccount.Command input, @Nullable String socialFlow) {
+        verifyRecovery(input, socialFlow);
+        consume(input.verificationId());
+        return apply(locked, input.newPhone(), true);
+    }
+
+    private Result apply(Locked locked, String number, boolean recovery) {
         var state = locked.state();
         String user = state.accountId();
-        verify(locked, input, flow);
+        String action = recovery ? "ACCOUNT_RECOVERED" : "PHONE_CHANGED";
         // 유효한 본인 증표와 문자 확인 없이는 다른 계정의 번호 점유 여부를 드러내지 않는다.
         if (locked.occupied() || locked.missingBirth()) throw ACC_PHONE_UNAVAILABLE.failure();
         if (locked.same()) return new Result("UNCHANGED", false);
         var at = time.now();
         var previous = locked.previous();
         var plan = previous == null ? PhoneHandover.Plan.empty() : handover.prepare(previous, at);
-        var identity = save(user, input.number(), locked.phone(), plan, at);
+        var identity = save(user, number, locked.phone(), plan, at);
         if (previous != null) handover.transfer(previous, user, plan, identity, at);
         // 아직 소유자가 없는 가입 대기는 종전 계정에서 넘겨받은 건과 구분한다.
-        migrations.onPhoneChange(user, input.number(), at);
-        if (state.sessionId() != null) termination.endPrepared(state, at, "PHONE_CHANGED");
+        migrations.onPhoneChange(user, number, at);
+        if (state.sessionId() != null) termination.endPrepared(state, at, action);
         if (jdbc.sql(
                                 "UPDATE account SET credential_version=credential_version+1 WHERE account_id=? AND status='ACTIVE' AND credential_version=?")
                         .params(user, state.credentialVersion())
                         .update()
                 != 1) throw ACC_PHONE_UNAVAILABLE.failure();
-        audit.changed("PHONE_CHANGED", user, "CITIZEN", previous == null ? user : previous, null, at);
-        notices.notifyOwner(user, numbers.next(), at, "PHONE_CHANGED");
+        audit.changed(action, user, "CITIZEN", previous == null ? user : previous, null, at);
+        notices.notifyOwner(user, numbers.next(), at, action);
         if (!plan.requests().isEmpty()) notices.notifyOwner(user, numbers.next(), at, "MIGRATION_LINKED");
         return new Result(
-                locked.detached() ? "REGISTERED" : "CHANGED", !plan.requests().isEmpty());
+                recovery ? "RECOVERED" : locked.detached() ? "REGISTERED" : "CHANGED",
+                !plan.requests().isEmpty());
+    }
+
+    private record Verified(
+            String phone,
+            long version,
+            String binding,
+            @Nullable String user,
+            long credential) {}
+
+    private Verified challenge(String id, boolean recovery) {
+        return jdbc.sql("""
+            SELECT phone_key,phone_key_version,binding_hash,account_id,credential_version,purpose,
+                   verified_at IS NOT NULL AND used_at IS NULL AND invalidated_at IS NULL AND expires_at>clock_timestamp()
+            FROM phone_challenge WHERE challenge_id=? FOR UPDATE
+            """)
+                .param(id)
+                .query((r, n) -> {
+                    if (recovery && !"RECOVERY".equals(r.getString(6))) throw ACC_INVALID_REQUEST.failure();
+                    if ((!recovery && !"CHANGE".equals(r.getString(6))) || !r.getBoolean(7))
+                        throw ACC_CODE_NOT_VERIFIED.failure();
+                    return new Verified(r.getString(1), r.getLong(2), r.getString(3), r.getString(4), r.getLong(5));
+                })
+                .optional()
+                .orElseThrow(ACC_CODE_NOT_VERIFIED::failure);
+    }
+
+    void verifyRecovery(RecoverCitizenAccount.Command input, @Nullable String socialFlow) {
+        var row = challenge(input.verificationId(), true);
+        // 코드 경로는 API-ACC-81에서 두 대조값을 확인한 요청 번호로 절차를 찾는다.
+        if (row.user() != null
+                || row.binding().length() != 64
+                || !phones.atVersion(input.newPhone(), row.version()).key().equals(row.phone())
+                || (socialFlow != null && !row.binding().equals(StartPhoneVerification.recoveryBinding(socialFlow))))
+            throw ACC_CODE_NOT_VERIFIED.failure();
     }
 
     private void verify(Locked locked, Input input, @Nullable String flow) {
-        // API-ACC-80의 앞 128비트는 절차, 뒤 128비트는 해당 증표에 묶인다.
-        record Verified(String phone, long version, String binding, String user, long credential) {}
-        var row = jdbc.sql("""
-            SELECT phone_key,phone_key_version,binding_hash,account_id,credential_version
-            FROM phone_challenge WHERE challenge_id=? AND purpose='CHANGE' AND verified_at IS NOT NULL
-              AND used_at IS NULL AND invalidated_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE
-            """)
-                .param(input.verification())
-                .query((r, n) ->
-                        new Verified(r.getString(1), r.getLong(2), r.getString(3), r.getString(4), r.getLong(5)))
-                .optional()
-                .orElseThrow(ACC_CODE_NOT_VERIFIED::failure);
+        var row = challenge(input.verification(), false);
         if (!locked.state().accountId().equals(row.user())
                 || row.credential() != locked.state().credentialVersion()
                 || row.binding().length() != 64
@@ -147,9 +189,13 @@ public class PhoneChange {
                         && !row.binding()
                                 .startsWith(StartPhoneVerification.flowKey("CHANGE", flow.toLowerCase(Locale.ROOT)))))
             throw ACC_CODE_NOT_VERIFIED.failure();
+        consume(input.verification());
+    }
+
+    private void consume(String id) {
         if (jdbc.sql("""
             UPDATE phone_challenge SET used_at=clock_timestamp() WHERE challenge_id=? AND expires_at>clock_timestamp()
-            """).param(input.verification()).update() != 1) throw ACC_CODE_NOT_VERIFIED.failure();
+            """).param(id).update() != 1) throw ACC_CODE_NOT_VERIFIED.failure();
     }
 
     private FirstLoginProofs.Identity save(

@@ -241,7 +241,7 @@ erDiagram
 | `bike_copy` | 자전거 사본. bike가 원본 | 사본(자전거) | `r001_rental` | 지자체의 자전거 수(전국 34만 대 기준 지자체당 수천 대) |
 | `bike_usage` | 자전거 이용 정보. 이용 상태와 현재 대여소 | 자전거 이용 정보 | `r001_rental` | 지자체의 자전거 수 |
 | `bike_last_seen` | 상태 보고로 받은 마지막 위치와 수신 시각 | 자전거 이용 정보(마지막 위치·위치 확인 시각·LTE 수신 시각) | `r001_rental` | 지자체의 자전거 수. 자전거마다 10분에 한 번 갱신 |
-| `bike_usage_history` | 이용 상태 변경 이력 | 이용 상태 변경 이력 | `r001_rental` | 자전거마다 하루 수 건. 1년 보존 |
+| `bike_usage_history` | 이용 상태 변경 이력 | 이용 상태 변경 이력 | `r001_rental` | 자전거마다 하루 수 건. 1년 보존(미회수인 동안의 미회수 이력은 더 둠) |
 | `usage_restriction` | rental이 bike에 요청한 사용 제한(점검·단말 확인 필요 지정) | 요청한 사용 제한 | `r001_rental` | 자전거마다 연 수 건 |
 | `restriction_seq` | 자전거·사유별 마지막 지정 순번 | 사용 제한 순번 | `r001_rental` | 자전거 수 × 써 본 사유 수 |
 | `device_cursor` | 단말별 확인 순번과 마지막 부팅 번호 | 단말 사건 기록(확인 순번·부팅 번호) | `r001_rental` | 단말 수. 교체하면 새 행 |
@@ -425,6 +425,7 @@ erDiagram
 | INDEX | `ix_request_deadline` | `(attempt_deadline_at) WHERE status = 'PENDING_UNLOCK'` | 1분 주기로 마감에서 10초(안)가 지난, 허가값 없는 해제 대기 찾기 | F-RNT-19, D-RNT-111 |
 | INDEX | `ix_request_user` | `(user_id, approved_at DESC)` | 번호 없는 대여 결과 확인과 신고 대상 찾기 | F-RNT-02·05 |
 | INDEX | `ix_request_escalated` | `(escalated_at) WHERE status = 'PENDING_UNLOCK' AND escalated_at IS NOT NULL` | 관리자의 결과 확인 중 목록 | F-RNT-08·15 |
+| INDEX | `ix_request_escalated_decided` | `(escalated_at, rent_request_id) WHERE status <> 'PENDING_UNLOCK' AND escalated_at IS NOT NULL` | 관리자 예외 목록의 처리된 이관 요청. 없으면 5년치 대여 요청을 모두 읽음 | F-RNT-15 |
 
 상태는 조건을 건 갱신으로만 바꿉니다. 확정은 `UPDATE rent_request SET status = 'CONFIRMED', … WHERE rent_request_id = ? AND status IN ('PENDING_UNLOCK','FAILED')`가 1건일 때만 `rental`을 넣고 대여 확정(EV-RNT-01)을 아웃박스에 넣습니다. 실패한 요청이면 3.11의 자전거 갱신도 1건이어야 합니다(D-RNT-152). 허가값을 발급할 때 `last_permit_at`도 `status = 'PENDING_UNLOCK'`일 때만 바꾸고, 0건이면 `permit_token`에도 허가값을 저장하지 않습니다(D-RNT-111). 이때 대여 요청을 다시 읽어 `CONFIRMED`면 확정으로, `FAILED`면 거절로 답합니다(D-RNT-173). 실패는 `status = 'PENDING_UNLOCK'`일 때만 바꾸고 같은 트랜잭션에서 `decided_at`과 같은 값을 `bike_usage.state_changed_at`에 넣으며 자전거 선점을 풀고 `slot_seq`를 1 올린 자리 해제(EV-RNT-11, 3.11)와 이용권 사용 표시 해제(EV-RNT-08)를 넣습니다. 1분 스케줄 두 개가 같은 요청을 잡아도 한쪽만 1건이 됩니다(D-RNT-140).
 
@@ -1270,6 +1271,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `status` | varchar(10) | N | 'OPEN' | 처리 상태 | F-RNT-15 |
 | `closed_by` | varchar(40) | Y | 없음 | 처리한 관리자 계정 번호. 시스템이 닫았으면 'SYSTEM' | F-RNT-15·22 |
 | `closed_at` | timestamptz | Y | 없음 | 닫은 시각 | F-RNT-15 |
+| `close_memo` | varchar(500) | Y | 없음 | 관리자가 확인 후 닫을 때 적은 메모. 적지 않았거나 다른 방법으로 닫았으면 NULL | F-RNT-15 |
 | `occurred_at` | timestamptz | N | 없음 | 생긴 시각 | F-RNT-15 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
@@ -1946,6 +1948,8 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 tenant는 이 행을 [API-RNT-55](Rent_API명세서.md#api-rnt-55)로 읽습니다. `verified_by`는 주지 않습니다. 같은 응답의 `hasLinkedRides`와 `hasViewableRides`는 저장하지 않고 요청할 때 `ride_history`에서 읽습니다(D-RNT-212). 인프라 담당자에게는 이 행의 건수와 결과만 전달합니다(F-RNT-34 철거 전 4단계).
 
+두 값은 해당하는 건을 하나라도 찾으면 바로 답하지만, 없다는 것을 알려면 그 지자체의 행을 모두 읽어야 합니다. `hasLinkedRides`는 위의 대조처럼 `ride_id`의 범위를 함께 걸고, `hasViewableRides`는 상세를 넘겨받은 행만 보므로 `ix_ride_tenant`를 쓸 수 있습니다. 회원과 연결된 건이 없으면 `hasViewableRides`는 읽지 않고 거짓으로 답합니다. PostgreSQL 16에 대여 400만 건을 넣고 해당하는 건이 하나도 없는 지자체를 조회하니 100만 건이면 0.3~0.7초, 1만 건이면 0.1초 안에 답했습니다(12/30). 제한 시간 3초 안이므로 색인을 더하지 않습니다.
+
 ### 3.44 handover_digest
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
@@ -2017,7 +2021,7 @@ rental이 다른 서비스에 주는 값
 | `permit_token` | 대여 요청이 끝나고 30일 | — | 부록 B.3 |
 | `rent_request`, `rental`, `rental_fee`, `rental_end_record`, `notice_sent`, `temp_unlock_request`, `lock_judgement`, `user_report` | 대여 종료 시각부터 5년(안). billing·payment와 같은 값 | 탈퇴 확정 때 `user_id`를 NULL로 바꾸고 행은 둠. 철거 전에 중앙 `ride_history`로 상세를 넘김 | D-RNT-35·153 |
 | `bike_copy`, `bike_usage`, `bike_last_seen`, `usage_restriction`, `restriction_seq` | 자전거 자산이 남는 동안 | 풀린 사용 제한은 풀린 시각부터 1년 | 부록 B.3 |
-| `bike_usage_history` | 1년 | — | NF-RNT-15 |
+| `bike_usage_history` | 1년. 자전거가 미회수인 동안에는 미회수가 된 이력을 더 둠(이 표 아래) | — | NF-RNT-15, D-RNT-223 |
 | `device_event` | 받은 시각부터 90일. 잠금 해제·세션 종료 기록(`UNLOCK_EXEC`, `UNLOCK_RESULT`, `TEMP_UNLOCK`, `SESSION_END`)은 이 표 아래의 조건에 들면 더 둠. `LOCK_RESULT`는 위치가 들어 있어 예외 없이 90일 | `device_cursor`와 최근 부팅의 `device_boot_anchor`는 계속 둠 | D-RNT-110 |
 | `signature_mismatch_report` | 90일 | 탈퇴 확정 때 `user_id`를 NULL로 | 부록 B.3 |
 | `anomaly` | 처리 후 1년. `SENSOR_ERROR`와 `OPEN_AFTER_FAIL`은 그 대여 요청이 아직 해제 대기면 더 둠. 지우면 뒤에 온 상태 보고로 실패가 확정됨(3.2) | — | 부록 B.3, D-RNT-192 |
@@ -2042,6 +2046,8 @@ rental이 다른 서비스에 주는 값
 - 처리 전 신고(`user_report.status = 'RECEIVED'`)가 있는 대여. 신고의 대상 번호는 대여 번호와 같음
 
 지울 기록은 `ix_event_received`로 찾고 대여는 PK, 신고는 `uq_report_target_open`으로 확인하므로 새 인덱스가 필요 없습니다.
+
+**1년이 지나도 남기는 미회수 이력(D-RNT-223).** 자전거의 `bike_usage.usage_status`가 `UNRECOVERED`이면 그 자전거의 `to_status = 'UNRECOVERED'` 이력 가운데 가장 최근 것을 지우지 않습니다. 도난·분실 목록(API-RNT-17)의 미회수가 된 시각과 원인을 여기서 읽고 두 값은 비울 수 없기 때문입니다. 미회수에서 벗어나면 다음 정리 배치가 지웁니다. 최근 이력은 `ix_uhist_bike`로 찾으므로 새 인덱스가 필요 없습니다.
 
 **1년이 지나도 남기는 처리 결정(D-RNT-178).** `REPORT_DECISION` 행은 저장한 응답(`result`)의 신고 번호로 `user_report`를 찾아 없을 때만 지웁니다. 신고보다 먼저 지우면 같은 결정 이력 번호가 다시 왔을 때 그때의 상태로 새로 판정해 처음 결과가 바뀝니다. 신고가 지워진 뒤에는 3.21의 1단계에서 신고를 찾지 못해 404로 끝나므로 다시 판정하지 않습니다. 신고는 PK로 찾으므로 새 인덱스가 필요 없습니다.
 
