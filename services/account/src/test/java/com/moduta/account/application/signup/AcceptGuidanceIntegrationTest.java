@@ -21,6 +21,7 @@ import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-ACC-23 지자체 상태 변경 반영 P1·E4. 종료 후 기관별 전체 명단을 검증한다. */
@@ -35,6 +36,9 @@ class AcceptGuidanceIntegrationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    TransactionTemplate tx;
 
     @Autowired
     MockMvc mvc;
@@ -304,12 +308,7 @@ class AcceptGuidanceIntegrationTest {
         submit("other", body(1).replace("ORG", "OTHER").replace("batch", "other"))
                 .andExpect(status().isOk());
         assertThat(count("migration_request WHERE status='REGISTERED'")).isEqualTo(2);
-        jdbc.sql("UPDATE tenant_followup SET ended_at=NULL,service_opened_at=now()-interval '1 day'")
-                .update();
-        jdbc.sql("""
-            UPDATE account SET status='ACTIVE',login_id='firstuser',password_hash='$argon2id$v=19$fixture',
-                joined_at=clock_timestamp() WHERE account_id='pending'
-            """).update();
+        activateCitizen();
         jdbc.sql("""
             INSERT INTO migration_request(request_id,tenant_id,migration_id,check_id,source_id,input_hash,first_result,status,first_reason)
             VALUES ('previous','001','batch','001','001',repeat('d',64),'HELD','HELD','NAME_MISMATCH')
@@ -474,5 +473,77 @@ class AcceptGuidanceIntegrationTest {
                 .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains(ids.toArray())))
                 .andExpect(jsonPath("$.data.isVerified").value(true));
         assertThat(latest()).isEqualTo(new ReadHandoverProofs.Guidance(2, "0", true));
+    }
+
+    private void activateCitizen() {
+        jdbc.sql("UPDATE tenant_followup SET ended_at=NULL,service_opened_at=now()-interval '1 day'")
+                .update();
+        jdbc.sql("""
+            UPDATE account SET status='ACTIVE',login_id='firstuser',password_hash='$argon2id$v=19$fixture',
+                joined_at=clock_timestamp() WHERE account_id='pending'
+            """).update();
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1 정상 회원의 토큰 갱신과 명단 검증은 계정 잠금을 두고 기다리지 않는다")
+    void activeAccountDoesNotBlockGuidance() throws Exception {
+        activateCitizen();
+        end();
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var submitted = tx.execute(ignored -> {
+                // SessionLookup.current와 같이 정상 회원의 계정 행을 잠근 채 명단을 접수한다.
+                jdbc.sql("SELECT account_id FROM account WHERE account_id='pending' AND status='ACTIVE' FOR UPDATE")
+                        .query(String.class)
+                        .single();
+                var call = pool.submit(() -> submit("active-lock", body(1, "001")));
+                org.awaitility.Awaitility.await()
+                        .pollInSameThread()
+                        .atMost(15, TimeUnit.SECONDS)
+                        .until(() -> call.isDone()
+                                || jdbc.sql("""
+                            SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted
+                                AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))
+                            """).query(Boolean.class).single());
+                assertThat(call.isDone()).as("정상 계정 잠금이 풀리기 전에 명단 검증이 끝나야 한다").isTrue();
+                return call;
+            });
+            submitted
+                    .get(15, TimeUnit.SECONDS)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.isVerified").value(true));
+        }
+        assertThat(count("migration_request WHERE status='REGISTERED'")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 P2 API-ACC-78로 파기한 뒤에도 같은 원천·검사 판·자료 참조인 중복 접수만 CLOSED로 인수한다")
+    void handoverAfterGuidancePurge() throws Exception {
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=repeat('a',64) WHERE source_id='001'")
+                .update();
+        jdbc.sql("""
+            INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version)
+            VALUES ('different','001','ORG','legacy','different','DONE','2')
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_receipt(request_id,tenant_id,migration_id,source_id,check_id,member_ref_hash,first_result)
+            VALUES ('dup','001','batch','001','001',repeat('a',64),'WAITING'),
+                   ('badRef','001','batch','001','001',repeat('b',64),'WAITING'),
+                   ('otherCheck','001','batch','001','different',repeat('a',64),'WAITING')
+            """).update();
+        submit("close", body(1, "001")).andExpect(status().isOk());
+        mvc.perform(request("002", "close", body(1))).andExpect(status().isOk());
+        assertThat(count("account")).isZero();
+        assertThat(count("migration_match")).isZero();
+        var items = List.of("001", "dup", "badRef", "otherCheck").stream()
+                .map(id -> new TakeOverMigration.Item(id, "2026-12-28T09:00:00+09:00", "NO_RESPONSE"))
+                .toList();
+        var command = new TakeOverMigration.Command("ORG", "batch", items);
+        var initial = handover.execute("001", command);
+        assertThat(initial.items())
+                .extracting(TakeOverMigration.Reply::storedResult)
+                .containsExactly("CLOSED", "CLOSED", "HELD", "HELD");
+        assertThat(handover.execute("001", command)).isEqualTo(initial);
+        assertThat(count("migration_request WHERE status='RECEIVED' AND account_id IS NULL AND source_id IS NULL"))
+                .isEqualTo(3);
     }
 }

@@ -1627,8 +1627,15 @@ RETURNS text LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $
    WHEN r.request_id IS NULL AND h.request_id IS NULL THEN 'NONE'
    WHEN r.request_id IS NOT NULL AND h.request_id IS NOT NULL AND
         (r.source_id,r.check_id) IS DISTINCT FROM (h.source_id,h.check_id) THEN 'HELD'
-   WHEN c.status IS DISTINCT FROM 'DONE' OR m.source_id IS NULL
-        OR (c.migration_id IS NOT NULL AND c.migration_id<>p_migration)
+   WHEN c.status IS DISTINCT FROM 'DONE' OR (c.migration_id IS NOT NULL AND c.migration_id<>p_migration) THEN 'HELD'
+   -- F-ACC-29 P2. 운영 종료로 대조값을 파기한 뒤에는 원 등록과 중복 접수의 비식별 근거를 대조한다.
+   WHEN r.request_id IS NULL AND m.source_id IS NULL AND c.is_replay_purged AND h.first_result<>'REJECTED' AND EXISTS (
+     SELECT FROM migration_receipt proof JOIN migration_request q USING(tenant_id,migration_id,source_id,request_id)
+     WHERE proof.tenant_id=h.tenant_id AND proof.migration_id=h.migration_id AND proof.source_id=h.source_id
+       AND proof.check_id=h.check_id AND proof.member_ref_hash=h.member_ref_hash
+       AND q.status='CLOSED' AND q.close_reason='TENANT_ENDED' AND q.original_request_id IS NULL
+   ) THEN 'CLOSED'
+   WHEN m.source_id IS NULL
         OR (h.request_id IS NOT NULL AND h.member_ref_hash IS DISTINCT FROM m.member_ref_hash)
         OR (r.request_id IS NOT NULL AND r.input_hash IS DISTINCT FROM m.input_hash) THEN 'HELD'
    WHEN r.request_id IS NOT NULL THEN

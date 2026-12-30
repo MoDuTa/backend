@@ -207,7 +207,7 @@ public class AcceptGuidance {
     private void closePending(String tenant, String migration) {
         // F-ACC-30·32 및 만료 처리와 같은 계정 → 원천 → 요청 순서. 명단에 없는 대기 건도 정리한다.
         jdbc.sql("""
-                SELECT account_id FROM account WHERE account_id IN (
+                SELECT account_id FROM account WHERE status='FIRST_LOGIN' AND account_id IN (
                     SELECT account_id FROM migration_request WHERE tenant_id=? AND migration_id=? AND status='REGISTERED')
                 ORDER BY account_id FOR UPDATE
                 """).params(tenant, migration).query(String.class).list();
@@ -254,6 +254,24 @@ public class AcceptGuidance {
                         SELECT FROM account a WHERE a.account_id=r.account_id AND a.status='FIRST_LOGIN')))
                 """)
                 .params(Timestamp.from(now), tenant, migration, new SqlArrayValue("text", ids.toArray()))
+                .update();
+
+        // F-ACC-29 P2. 종전 등록에 접수 기록이 없으면 대조값 파기 전에 확인한 중복 접수의 근거만 보존한다.
+        jdbc.sql("""
+                INSERT INTO migration_receipt(tenant_id,migration_id,request_id,source_id,check_id,
+                        member_ref_hash,first_result,first_reason)
+                SELECT r.tenant_id,r.migration_id,r.request_id,r.source_id,r.check_id,
+                        m.member_ref_hash,r.first_result,r.first_reason
+                FROM migration_request r JOIN migration_match m USING(tenant_id,source_id,check_id,input_hash)
+                WHERE r.tenant_id=? AND r.migration_id=? AND r.source_id=ANY(?)
+                  AND r.close_reason='TENANT_ENDED' AND r.original_request_id IS NULL
+                  AND NOT EXISTS (SELECT FROM migration_receipt saved WHERE saved.request_id=r.request_id)
+                  AND EXISTS (SELECT FROM migration_receipt h WHERE h.tenant_id=r.tenant_id
+                      AND h.migration_id=r.migration_id AND h.source_id=r.source_id AND h.check_id=r.check_id
+                      AND h.request_id<>r.request_id AND h.member_ref_hash=m.member_ref_hash)
+                ON CONFLICT (request_id) DO NOTHING
+                """)
+                .params(tenant, migration, new SqlArrayValue("text", ids.toArray()))
                 .update();
 
         // 접수만 기록된 보류 건도 닫는다. 계정 없는 원천은 나중에 계정 파기로 정리할 수 없다.
