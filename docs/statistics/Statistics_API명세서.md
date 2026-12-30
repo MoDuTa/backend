@@ -286,8 +286,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 | 제공 서비스 | 기능 번호와 이름 | 상대 API | 쓰는 목적 | 무응답 처리 |
 |---|---|---|---|---|
 | 지역 rental | F-RNT-32 날짜별 대여 집계 조회(건수 대조) | [API-RNT-40](../rental/Rent_API명세서.md#api-rnt-40) GET `/internal/rental/daily-rentals/counts` | `from`~`to`의 대여 시작일별 `endedCount`를 `usage_daily.rental_count`와 비교(F-STT-04 2단계). 한 번에 최대 31일(안)이라 그보다 긴 범위와 기간 밖 날짜는 나눠 부름 | 그 지자체·일자만 `FAILED`(`NO_RESPONSE`)로 남기고 기존 집계를 유지, 다음 날 같은 대조에서 다시(F-STT-04 E1) |
-| 지역 rental | F-RNT-32 날짜별 대여 집계 조회(다시 집계) | [API-RNT-41](../rental/Rent_API명세서.md#api-rnt-41) GET `/internal/rental/daily-rentals` · `usage=RECOUNT` | 차이·정정이 확인된 대여 시작일의 종료 목록을 `page.nextCursor`가 null일 때까지 받아 `isNoCharge`가 참인 건을 빼고 그날의 익명 이용자 집합과 건수를 재구성(F-STT-04 2단계) | 끝까지 받지 못했으면 덮어쓰지 않고 `FAILED`(`PARTIAL_LIST`), 받은 건수가 `totalCount`와 다르면 `FAILED`(`COUNT_MISMATCH`). 보류를 풀고 다음 날 전체를 다시(F-STT-04 E2) |
-| 지역 rental | F-RNT-32 날짜별 대여 집계 조회(정정 재전송 대조) | [API-RNT-41](../rental/Rent_API명세서.md#api-rnt-41) GET `/internal/rental/daily-rentals` · `usage=CORRECTED` | 정정 재전송일별 `totalCount`와 목록을 받아 `startedAt`의 한국 날짜(원래 시작일)를 대조 대상에 넣음(F-STT-04 1단계) | 목록이 빠지거나 `totalCount`와 맞지 않으면 그 정정일을 `FAILED`(`PARTIAL_LIST`·`COUNT_MISMATCH`)로 남기고 다시 조회(F-STT-04 E2) |
+| 지역 rental | F-RNT-32 날짜별 대여 집계 조회(다시 집계) | [API-RNT-41](../rental/Rent_API명세서.md#api-rnt-41) GET `/internal/rental/daily-rentals` · `usage=RECOUNT` | 차이·정정이 확인된 대여 시작일의 종료 목록을 `page.nextCursor`가 null일 때까지 받아 `isNoCharge`가 참인 건을 빼고 그날의 익명 이용자 집합과 건수를 재구성(F-STT-04 2단계). `userId`가 null인 대여(탈퇴 확정, Rent D-RNT-222)도 건수에 세고, 실이용자는 저장된 익명 키를 남겨서 셈(D-STT-22). 필수 값이 빠진 응답으로 보지 않음 | 끝까지 받지 못했으면 덮어쓰지 않고 `FAILED`(`PARTIAL_LIST`), 받은 건수가 `totalCount`와 다르면 `FAILED`(`COUNT_MISMATCH`). 보류를 풀고 다음 날 전체를 다시(F-STT-04 E2) |
+| 지역 rental | F-RNT-32 날짜별 대여 집계 조회(정정 재전송 대조) | [API-RNT-41](../rental/Rent_API명세서.md#api-rnt-41) GET `/internal/rental/daily-rentals` · `usage=CORRECTED` | 정정 재전송일별 `totalCount`와 목록을 받아 `startedAt`의 한국 날짜(원래 시작일)를 대조 대상에 넣음(F-STT-04 1단계). `userId`는 쓰지 않으므로 null이어도 받음 | 목록이 빠지거나 `totalCount`와 맞지 않으면 그 정정일을 `FAILED`(`PARTIAL_LIST`·`COUNT_MISMATCH`)로 남기고 다시 조회(F-STT-04 E2) |
 | 지역 rental | F-RNT-32 날짜별 대여 집계 조회(미이용 정정 대조) | [API-RNT-42](../rental/Rent_API명세서.md#api-rnt-42) GET `/internal/rental/daily-rentals/unused-fixes` | 미이용 정정일별 `totalCount`와 `rentalId`·`originalStartDate` 목록에서 재구성할 날짜를 찾음(F-STT-04 1단계) | 위와 같음(F-STT-04 E2) |
 | tenant | F-TNT-15 지자체 기본 정보 목록 조회 | [API-TNT-30](../tenant/Tenant_API명세서.md#api-tnt-30) GET `/internal/tenant/tenants` | 쿼리 없이 전체를 받아 `tenants[].tenantId`로 대조할 지자체를 찾고 `tenantName`·`infoChangeNo`를 사본과 대조. 더 큰 `infoChangeNo`만 반영. `totalCount`가 받은 건수와 다르면 전체로 보지 않고 이번 대조에 쓰지 않음 | 무응답과 503 `TNT_SOURCE_UNAVAILABLE`은 기존 이름과 대상을 유지, 다음 날 다시 |
 | tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) GET `/internal/tenant/tenants/{tenantId}/status` | `appliedNo`와 `latestChangeNo`를 사본과 각각 비교해 더 클 때만 `operationStatus`·`appliedAt`과 유효 예정 한 건(`reservation.reservationNo`·`targetStatus`·`effectiveAt`, null이면 지움)을 복원. `flags`와 `reservationNo` 쿼리는 쓰지 않음. 철거 뒤에도 이전 번호로 대조 | 무응답과 503은 기존 상태 사본 유지, 다음 날 다시. 404 `TNT_TENANT_NOT_FOUND`는 사본을 바꾸지 않음 |
@@ -310,7 +310,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632001
 | 상대 필드 | statistics 컬럼 | 바꾸는 방법 |
 |---|---|---|
 | `rentalId` | `reflected_rental.rental_id` | 그대로 |
-| `userId` | `daily_user.anon_key` | 받자마자 익명 키로 바꾸고 버림(R-STT-02) |
+| `userId` | `daily_user.anon_key` | 받자마자 익명 키로 바꾸고 버림(R-STT-02). API-RNT-41에서 null로 오면 키를 만들지 않음(D-STT-22) |
 | `startedAt` | `reflected_rental.start_date`, `usage_daily.use_date` | 한국 날짜 |
 | `isNoCharge` | `reflected_rental.is_counted` | 참이면 거짓으로 저장 |
 | `originalStartDate` | `recon_pending.target_date` | 그대로 |
