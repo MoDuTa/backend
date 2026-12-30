@@ -1482,7 +1482,7 @@ CREATE INDEX ix_fee_resend ON rental_fee (next_send_at)
 CREATE INDEX ix_fee_unsettled ON rental_fee (rental_id)
     WHERE billing_result IS NULL;  -- 정리 전 남은 대여 수와 반영 지연 확인
 CREATE INDEX ix_fee_delay_alerted ON rental_fee (delay_alerted_at)
-    WHERE delay_alerted_at IS NOT NULL;  -- 마지막으로 새 지연이 생긴 시각 찾기(D-RNT-231)
+    WHERE delay_alerted_at IS NOT NULL;  -- 1시간(안) 안에 새 지연을 셌는지 찾기(D-RNT-231)
 CREATE INDEX ix_endrec_started ON rental_end_record (started_on, rental_id);  -- 날짜별 건수와 다시 집계 목록을 이어 받기
 CREATE INDEX ix_endrec_recorded ON rental_end_record (first_recorded_on, rental_id);  -- 적립 대조 목록을 이어 받기
 CREATE INDEX ix_endrec_resent ON rental_end_record (resent_on, rental_id)

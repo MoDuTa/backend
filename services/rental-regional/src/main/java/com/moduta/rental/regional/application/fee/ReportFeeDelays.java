@@ -13,7 +13,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -61,12 +60,12 @@ public class ReportFeeDelays {
 
     private void alert(FeeBacklog backlog, OffsetDateTime now) {
         fees.lockDelayCheck();
-        Optional<OffsetDateTime> lastDelay = fees.findLastDelay();
-        Duration delayedAfter = backlog.isFlooded() ? PENDING_AFTER : DELAYED_AFTER;
-        if (fees.markDelayed(now.minus(delayedAfter), now) == 0) {
-            return;
-        }
-        if (lastDelay.isEmpty() || lastDelay.get().isBefore(now.minus(SAME_ALERT))) {
+        boolean isFlooded = backlog.isFlooded();
+        OffsetDateTime since = now.minus(SAME_ALERT);
+        // 앞선 지연에 묶이면 이상 건도 남지 않는 동안 많이 밀린 것을 아무도 모른다
+        boolean isAlerted = isFlooded ? fees.hasFloodDelaySince(since, DELAYED_AFTER) : fees.hasDelaySince(since);
+        int marked = fees.markDelayed(now.minus(isFlooded ? PENDING_AFTER : DELAYED_AFTER), now);
+        if (marked > 0 && !isAlerted) {
             alerts.requestFeeApplyDelay(
                     backlog.pendingCount(), Objects.requireNonNull(backlog.oldestConfirmedAt()), now);
         }

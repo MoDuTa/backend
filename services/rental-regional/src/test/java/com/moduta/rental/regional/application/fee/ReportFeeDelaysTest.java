@@ -77,6 +77,8 @@ class ReportFeeDelaysTest {
         assertThat(fixture.row("SELECT * FROM anomaly WHERE related_id = '001-R1'"))
                 .containsEntry("bike_no", BIKE)
                 .containsEntry("dedupe_key", "FEE_DELAY:001-R1:1");
+        assertThat(fixture.texts("SELECT evidence->>'confirmedAt' FROM anomaly WHERE related_id = '001-R1'"))
+                .containsExactly("2026-12-24T09:00:00+09:00");
         assertThat(alerts()).hasSize(1);
         JsonNode alert = alerts().getFirst();
         assertThat(alert.get("alertType").asString()).isEqualTo("RNT_FEE_APPLY_DELAY");
@@ -180,6 +182,42 @@ class ReportFeeDelaysTest {
     }
 
     @Test
+    @DisplayName("D-RNT-231 앞선 지연을 알린 지 1시간이 안 됐어도 1,000건을 넘기 시작하면 따로 한 번 알린다")
+    void alertsFloodSeparately() {
+        fees.addRental(RENTAL, 1000);
+        moveAndRun(Duration.ofMinutes(30));
+        assertThat(alerts()).hasSize(1);
+
+        fees.addMany("001-MANY", 1000, 0, START.plusMinutes(35));
+        moveAndRun(Duration.ofMinutes(45));
+        fees.addRental(OTHER, FeeRows.USER, 0, START.plusMinutes(36));
+        moveAndRun(Duration.ofMinutes(46));
+
+        assertThat(alerts()).hasSize(2);
+        assertThat(alerts().getLast().get("params").get("pendingCount").asInt()).isEqualTo(1001);
+    }
+
+    @Test
+    @DisplayName("D-RNT-231 1,000건 아래로 줄었다가 1시간 안에 다시 넘으면 같은 알림으로 보고, 더 지나 넘으면 새로 알린다")
+    void groupsFloodAlerts() {
+        fees.addMany("001-A", 1001, 0, START);
+        moveAndRun(Duration.ofMinutes(10));
+        assertThat(alerts()).hasSize(1);
+
+        applyAll();
+        moveAndRun(Duration.ofMinutes(11));
+        fees.addMany("001-B", 1001, 0, START.plusMinutes(30));
+        moveAndRun(Duration.ofMinutes(40));
+        assertThat(alerts()).hasSize(1);
+
+        applyAll();
+        fees.addMany("001-C", 1001, 0, START.plusMinutes(100));
+        moveAndRun(Duration.ofMinutes(110));
+        assertThat(alerts()).hasSize(2);
+        assertThat(fees.anomalies()).isEmpty();
+    }
+
+    @Test
     @DisplayName("F-RNT-22 E3 한 대여의 이상 건을 남기지 못해도 나머지와 ROOT 알림은 처리하고 다음 회차에 다시 한다")
     void continuesAfterAnomalyFailure() {
         fees.addRental(RENTAL, 1000);
@@ -255,6 +293,13 @@ class ReportFeeDelaysTest {
 
     private void apply(String rentalId, int revision) {
         applyChargeResult.execute(new ApplyChargeResultCommand(rentalId, revision, ChargeResult.APPLIED, null, START));
+    }
+
+    private void applyAll() {
+        fixture.jdbc().sql("""
+                        UPDATE rental_fee SET billing_result = 'APPLIED', result_at = confirmed_at, next_send_at = NULL
+                        WHERE billing_result IS NULL
+                        """).update();
     }
 
     private void closeByAdmin() {

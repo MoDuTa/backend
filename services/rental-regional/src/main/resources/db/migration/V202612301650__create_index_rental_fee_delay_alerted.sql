@@ -1,6 +1,6 @@
 SET LOCAL lock_timeout = '5s';
 
--- F-RNT-22 E3. 1분마다 마지막으로 새 지연이 생긴 시각을 찾아 ROOT 운영 알림을 묶는다(D-RNT-231).
+-- F-RNT-22 E3. 1분마다 1시간(안) 안에 새 지연을 셌는지 찾아 ROOT 운영 알림을 묶는다(D-RNT-231).
 CREATE INDEX ix_fee_delay_alerted ON rental_fee (delay_alerted_at)
     WHERE delay_alerted_at IS NOT NULL;
 

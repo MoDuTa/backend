@@ -1,8 +1,8 @@
 package com.moduta.rental.regional.domain.rental;
 
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -134,12 +134,25 @@ public class UnsettledFeeRepository {
                 .singleRow();
     }
 
-    /** 마지막으로 새 지연을 센 시각. 그 뒤 결과를 받은 차수도 본다. */
-    public Optional<OffsetDateTime> findLastDelay() {
+    /** 그때부터 새로 센 지연이 있는지. 그 뒤 결과를 받은 차수도 본다. */
+    public boolean hasDelaySince(OffsetDateTime since) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM rental_fee WHERE delay_alerted_at >= :since)")
+                .param("since", since)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** 그때부터 많이 밀려서 센 지연이 있는지. {@code delayedAfter}가 되기 전에 센 것은 많이 밀렸을 때뿐이다. */
+    public boolean hasFloodDelaySince(OffsetDateTime since, Duration delayedAfter) {
         return jdbc.sql("""
-                SELECT delay_alerted_at FROM rental_fee WHERE delay_alerted_at IS NOT NULL
-                ORDER BY delay_alerted_at DESC LIMIT 1
-                """).query(OffsetDateTime.class).optional();
+                SELECT EXISTS (SELECT 1 FROM rental_fee
+                               WHERE delay_alerted_at >= :since
+                                 AND delay_alerted_at < confirmed_at + make_interval(secs => :delayedAfter))
+                """)
+                .param("since", since)
+                .param("delayedAfter", delayedAfter.toSeconds())
+                .query(Boolean.class)
+                .single();
     }
 
     /**

@@ -26,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import tools.jackson.databind.JsonNode;
 
 @CopyTest
 class ChargeProcessedHandlerTest {
@@ -85,10 +86,9 @@ class ChargeProcessedHandlerTest {
                 .containsEntry("bike_no", BIKE)
                 .containsEntry("dedupe_key", RENTAL + ":2")
                 .containsEntry("status", "OPEN");
-        assertThat(json(String.valueOf(anomaly.get("evidence_text")))
-                        .get("rejectReason")
-                        .asString())
-                .isEqualTo("AMOUNT_INCREASED");
+        JsonNode evidence = json(String.valueOf(anomaly.get("evidence_text")));
+        assertThat(evidence.get("rejectReason").asString()).isEqualTo("AMOUNT_INCREASED");
+        assertThat(evidence.get("processedAt").asString()).isEqualTo("2026-12-24T09:00:05+09:00");
     }
 
     @Test

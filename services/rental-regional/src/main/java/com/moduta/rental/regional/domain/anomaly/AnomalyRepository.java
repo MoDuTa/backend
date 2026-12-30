@@ -3,6 +3,7 @@ package com.moduta.rental.regional.domain.anomaly;
 import com.moduta.common.core.number.BusinessNumbers;
 import java.time.OffsetDateTime;
 import java.util.Optional;
+import java.util.TimeZone;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -13,6 +14,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 @RequiredArgsConstructor
 public class AnomalyRepository {
+
+    private static final TimeZone KOREA = TimeZone.getTimeZone("Asia/Seoul");
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
@@ -33,7 +36,7 @@ public class AnomalyRepository {
                 .param("stationId", anomaly.stationId())
                 .param("relatedId", anomaly.relatedId())
                 .param("dedupeKey", anomaly.dedupeKey())
-                .param("evidence", json.writeValueAsString(anomaly.evidence()))
+                .param("evidence", json.writer().with(KOREA).writeValueAsString(anomaly.evidence()))
                 .param("occurredAt", anomaly.occurredAt())
                 .update();
     }
