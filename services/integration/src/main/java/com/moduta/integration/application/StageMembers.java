@@ -354,7 +354,7 @@ for update
                         .contains(field(v, "endReason")));
                 field(v, "bikeNo");
                 field(v, "rentStationId");
-                require(Set.of("true", "false").contains(field(v, "returned")));
+                if (v.containsKey("returned")) require(Set.of("true", "false").contains(field(v, "returned")));
 
                 for (String k : List.of("bikeRetired", "stationRemoved"))
                     if (v.containsKey(k)) require(Set.of("true", "false").contains(field(v, k)));
@@ -436,6 +436,9 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                 var o = row.owner;
                 var values = new TreeMap<>(row.values);
                 for (String optional : List.of(
+                        "returned",
+                        "bikeRetired",
+                        "stationRemoved",
                         "walletSeq",
                         "startedAt",
                         "expiresAt",
@@ -601,7 +604,7 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                                                                     ? "CLOSED_WITHOUT_RETURN"
                                                                     : "";
                     String importId = next();
-                    if (missingStation && !missingFare) {
+                    if (rental && (!values.containsKey("returned") || (missingStation && exclusion.isEmpty()))) {
                         db.sql(
                                         "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_RENTAL_MAPPING_UNKNOWN')")
                                 .params(importId, fid, line, member.id, item)
