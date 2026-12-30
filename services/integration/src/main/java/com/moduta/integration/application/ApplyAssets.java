@@ -169,6 +169,15 @@ or exists(select from asset_resume x join asset_resume_row d using(stage_id,resu
             if (!pending) {
                 tx.executeWithoutResult(t -> {
                     lock(w);
+                    if (!db.sql("select exists(select from asset_batch where stage_id=? and sent_at is not null)")
+                            .param(w.stage)
+                            .query(Boolean.class)
+                            .single()) {
+                        db.sql("update asset_submission set status='HELD',next_attempt_at=null where submission_id=?")
+                                .param(w.id)
+                                .update();
+                        return;
+                    }
                     db.sql("update asset_stage set status='FINISHED',next_check_at=null where stage_id=?")
                             .param(w.stage)
                             .update();
@@ -520,7 +529,8 @@ values(?,'ROW',?,'F-ITG-04',?,'ITG_ASSET_PAUSED',?,'NEEDED','SERVICE_RECORD',?,f
                 }
             }
             if (db.sql("""
-update asset_stage set status='FINISHED',next_check_at=null,last_checked_at=clock_timestamp()
+update asset_stage s set status='FINISHED',next_check_at=null,last_checked_at=clock_timestamp(),
+confirmed_rows=(select count(*) from asset_row a where a.stage_id=s.stage_id and a.status in ('SUCCESS','FAILED','NOT_REGISTERED'))
 where stage_id=? and not exists(select from asset_resume x join asset_resume_row d using(stage_id,resume_id)
 where x.stage_id=? and x.requested_at is not null and x.rejected_at is null and d.confirmed_at is null)
 """).params(w.stage, w.stage).update() == 1) finishEnded(w);

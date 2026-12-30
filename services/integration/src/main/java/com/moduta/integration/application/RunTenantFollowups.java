@@ -149,7 +149,7 @@ public class RunTenantFollowups {
         return hasPendingAssets(db) ? WAIT_CONDITION : DONE;
     }
 
-    public static boolean hasPendingAssets(org.springframework.jdbc.core.simple.JdbcClient db) {
+    private static boolean hasPendingAssets(org.springframework.jdbc.core.simple.JdbcClient db) {
         return db.sql("""
 select exists(select from asset_row r join asset_batch b using(stage_id,batch_id)
  where b.sent_at is not null and r.status in ('PENDING','UNKNOWN'))

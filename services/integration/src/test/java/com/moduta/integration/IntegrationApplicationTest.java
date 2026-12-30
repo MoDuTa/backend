@@ -175,8 +175,6 @@ class IntegrationApplicationTest {
                                 "asset_submission where next_attempt_at between now()+interval '59 minutes' and now()+interval '61 minutes'"))
                 .isOne();
         assertThat(count("asset_resume_row where confirmed_at is null")).isOne();
-        assertThat(com.moduta.integration.application.RunTenantFollowups.hasPendingAssets(jdbc))
-                .isTrue();
         row.put("notRegistered", true);
         data.putNull("inFlightWrites");
         assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
@@ -187,8 +185,8 @@ class IntegrationApplicationTest {
                 .isOne();
         assertThat(count("asset_row where status='NOT_REGISTERED' and result_seq=1 and final_proof is not null"))
                 .isOne();
-        assertThat(com.moduta.integration.application.RunTenantFollowups.hasPendingAssets(jdbc))
-                .isFalse();
+        assertThat(count("asset_stage where status='FINISHED' and confirmed_rows=1"))
+                .isOne();
         assertThat(state(id)).isEqualTo("HELD");
         org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
                 .send(
@@ -1365,5 +1363,71 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         if (kind.equals("BIKE"))
             org.mockito.Mockito.verify(bike, org.mockito.Mockito.times(6)).results("job", kind, null);
         else org.mockito.Mockito.verify(station, org.mockito.Mockito.times(6)).results("job", kind, null);
+    }
+
+    @Test
+    @DisplayName("F-ITG-14 전송 전 운영 종료는 단계와 원본 행을 그대로 둔다")
+    void untouchedStage() {
+        var id = prepareBeacon();
+        permission.apply(state("ENDED", 4, 4));
+        tick(id);
+        assertThat(state(id)).isEqualTo("HELD");
+        assertThat(count("asset_stage where status='WAITING'")).isOne();
+        assertThat(count("asset_row where status='VALID'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-14 자전거 재개 근거를 나눠 받아도 모든 행을 대조한 뒤에만 종료 후속 작업을 닫는다")
+    void partialBikeEvidence() {
+        var id = prepareBeacon();
+        jdbc.sql("update asset_submission set job_id='job',status='APPLYING'").update();
+        jdbc.sql(
+                        "update asset_stage set kind='BIKE',row_count=2,last_seq=1,confirmed_rows=0,status='PROCESSING',next_check_at=now()")
+                .update();
+        jdbc.sql(
+                        "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select 'batch',stage_id,1,2,repeat('a',64),now() from asset_stage")
+                .update();
+        jdbc.sql(
+                        "insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status) select 'second',stage_id,3,'001-B2','{}','VALID' from asset_stage")
+                .update();
+        jdbc.sql("update asset_row set batch_id='batch',status='UNKNOWN'").update();
+        jdbc.sql(
+                        "insert into asset_resume(row_count,resume_id,submission_id,stage_id,resume_seq,row_set_hash,reason_ref,requested_at) select 2,'resume',submission_id,stage_id,1,repeat('a',64),'proof',now() from asset_stage")
+                .update();
+        jdbc.sql(
+                        "insert into asset_resume_row(stage_id,resume_id,row_id) select stage_id,'resume',row_id from asset_row")
+                .update();
+        permission.apply(state("ENDED", 4, 4));
+        var page = json.createObjectNode();
+        page.putObject("page").putNull("nextCursor");
+        var rows = page.putObject("data")
+                .put("jobId", "job")
+                .put("stage", "BIKE")
+                .put("status", "BLOCKED")
+                .put("writesBlocked", true)
+                .put("inFlightWrites", 0)
+                .put("lastResumeSeq", 0)
+                .putArray("rows");
+        for (int i = 1; i <= 2; i++)
+            rows.addObject()
+                    .put("rowNo", i + 1)
+                    .put("sourceKey", "001-B" + i)
+                    .put("status", "FAILED")
+                    .put("notRegistered", i == 1);
+        org.mockito.Mockito.when(bike.results("job", "BIKE", null)).thenReturn(page);
+        tick(id);
+        followups.execute();
+        assertThat(count("asset_resume_row where confirmed_at is null")).isOne();
+        assertThat(count("recovery_task where step_code='CHECK_SENT_ASSETS' and status='WAITING'"))
+                .isOne();
+        ((tools.jackson.databind.node.ObjectNode) rows.path(1)).put("notRegistered", true);
+        tick(id);
+        jdbc.sql("update recovery_task set next_attempt_at=now() where step_code='CHECK_SENT_ASSETS'")
+                .update();
+        followups.execute();
+        assertThat(count("asset_stage where status='FINISHED' and confirmed_rows=2"))
+                .isOne();
+        assertThat(count("recovery_task where step_code='CHECK_SENT_ASSETS' and status='CLOSED'"))
+                .isOne();
     }
 }
