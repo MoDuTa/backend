@@ -1946,6 +1946,8 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 tenant는 이 행을 [API-RNT-55](Rent_API명세서.md#api-rnt-55)로 읽습니다. `verified_by`는 주지 않습니다. 같은 응답의 `hasLinkedRides`와 `hasViewableRides`는 저장하지 않고 요청할 때 `ride_history`에서 읽습니다(D-RNT-212). 인프라 담당자에게는 이 행의 건수와 결과만 전달합니다(F-RNT-34 철거 전 4단계).
 
+두 값은 해당하는 건을 하나라도 찾으면 바로 답하지만, 없다는 것을 알려면 그 지자체의 행을 모두 읽어야 합니다. `hasLinkedRides`는 위의 대조처럼 `ride_id`의 범위를 함께 걸고, `hasViewableRides`는 상세를 넘겨받은 행만 보므로 `ix_ride_tenant`를 쓸 수 있습니다. 회원과 연결된 건이 없으면 `hasViewableRides`는 읽지 않고 거짓으로 답합니다. PostgreSQL 16에 대여 400만 건을 넣고 해당하는 건이 하나도 없는 지자체를 조회하니 100만 건이면 0.3~0.7초, 1만 건이면 0.1초 안에 답했습니다(12/30). 제한 시간 3초 안이므로 색인을 더하지 않습니다.
+
 ### 3.44 handover_digest
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
