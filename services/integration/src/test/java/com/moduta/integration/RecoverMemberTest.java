@@ -1194,4 +1194,48 @@ class RecoverMemberTest {
         assertThat(item.contact()).isNull();
         assertThat(item.nextAction()).isNull();
     }
+
+    @Autowired
+    RetentionAlerts retention;
+
+    @Test
+    void resolvedBeforePurgeAlert() {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '4 years'")
+                .update();
+        db.sql(
+                        "update member_origin set purge_check_started_at=now()-interval '8 days',login_checked_at=now(),purge_login_verified=true")
+                .update();
+        retention.check();
+        assertThat(db.sql("select count(*) from alert_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    void purgeDelay() throws Exception {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '4 years'")
+                .update();
+        db.sql("update member_origin set purge_check_started_at=now()-interval '6 days 23 hours'")
+                .update();
+        retention.check();
+        assertThat(db.sql("select count(*) from alert_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        db.sql("update member_origin set purge_check_started_at=now()-interval '8 days'")
+                .update();
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(retention::check);
+            var second = executor.submit(retention::check);
+            first.get();
+            second.get();
+        }
+        retention.check();
+        retention.check();
+        assertThat(db.sql("select count(*) from alert_request where error_class='ITG_RETRY_EXHAUSTED'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
 }

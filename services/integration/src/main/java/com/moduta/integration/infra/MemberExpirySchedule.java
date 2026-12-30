@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 public class MemberExpirySchedule {
     private final JdbcClient db;
     private final RecoverMember recovery;
+    private final com.moduta.integration.application.RetentionAlerts retention;
     private final WaitingChecks waiting;
 
     @Scheduled(
@@ -37,6 +38,7 @@ public class MemberExpirySchedule {
             }
         }
 
+        retention.check();
         checkWaiting();
     }
 

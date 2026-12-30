@@ -39,6 +39,36 @@ class TransferRightsTest {
     @MockitoBean
     TransferRights.LegacyPayment payment;
 
+    @Autowired
+    com.moduta.integration.application.RetentionAlerts retention;
+
+    @Test
+    void beforeGraceEnds() {
+        wallet();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '3 years 29 days'")
+                .update();
+        retention.check();
+        assertThat(db.sql("select count(*) from alert_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    void stopAfterGrace() {
+        wallet();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '3 years 30 days'")
+                .update();
+        retention.check();
+        retention.check();
+        transfer.execute("user");
+        verifyNoInteractions(mileage);
+        assertThat(db.sql("select count(*) from alert_request where error_class='ITG_RECOVERY_STOPPED'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
     @BeforeEach
     void init() {
         var f = new MigrationFixtures(db);
