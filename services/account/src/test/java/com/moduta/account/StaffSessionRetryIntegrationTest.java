@@ -13,6 +13,7 @@ import com.moduta.account.domain.SessionStore;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.*;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -39,6 +40,12 @@ class StaffSessionRetryIntegrationTest extends StaffIntegrationSupport {
 
     @Autowired
     ObjectMapper json;
+
+    @BeforeEach
+    void clearPasswordInvocations() {
+        // AdminCredentials 초기화 때 만든 더미 해시는 요청 처리 횟수에서 제외한다.
+        clearInvocations(passwords);
+    }
 
     private enum Operation {
         STOP,
