@@ -33,6 +33,9 @@ class IntegrationApplicationTest {
     @Autowired
     JdbcClient jdbc;
 
+    @Autowired
+    org.springframework.transaction.support.TransactionTemplate transactions;
+
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     com.moduta.integration.infra.StationAssetGateway station;
 
@@ -1654,12 +1657,13 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         // 담당자가 원본을 확인하고 해당 범위를 다시 대조하도록 승인한 경우
         jdbc.sql("update exception_case set action_status='RESOLVED', required_evidence=null,resolved_at=now()")
                 .update();
-        jdbc.sql("update asset_submission set status='APPLYING'").update();
+        assertThat(count("asset_submission where status='HELD' and next_attempt_at is not null"))
+                .isOne();
 
         jdbc.sql(
                         "update asset_row set status='VALID',batch_id=null,assigned_id=null,result_seq=null,checked_at=null where row_id='notSent'")
                 .update();
-        tick(id);
+        applyAssets.execute(id);
         tick(id);
         assertThat(state(id)).isEqualTo("HELD");
         assertThat(count("asset_row where row_id='r' and status='NOT_REGISTERED' and final_proof='job'"))
@@ -1732,7 +1736,31 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         assertThat(count("recovery_task where step_code='CHECK_SENT_ASSETS' and status='WAITING'"))
                 .isOne();
         ((tools.jackson.databind.node.ObjectNode) rows.path(1)).put("notRegistered", true);
-        tick(id);
+        var row = (tools.jackson.databind.node.ObjectNode) rows.path(1);
+        rows.remove(1);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("exception_case where error_class='ITG_ASSET_RESULT_CONFLICT'"))
+                .isZero();
+        assertThat(count("asset_submission where next_attempt_at is not null")).isOne();
+        rows.add(row);
+        row.put("sourceKey", "wrong");
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("exception_case where error_class='ITG_ASSET_RESULT_CONFLICT' and resolved_at is null"))
+                .isOne();
+        String resolve =
+                "update exception_case set action_status='RESOLVED',required_evidence=null,resolved_at=now() where error_class='ITG_ASSET_RESULT_CONFLICT' and resolved_at is null";
+        transactions.executeWithoutResult(t -> {
+            assertThat(jdbc.sql(resolve).update()).isOne();
+            assertThat(count("asset_submission where next_attempt_at is not null"))
+                    .isOne();
+            t.setRollbackOnly();
+        });
+        assertThat(count("asset_submission where next_attempt_at is not null")).isZero();
+        assertThat(jdbc.sql(resolve).update()).isOne();
+        assertThat(jdbc.sql(resolve).update()).isZero();
+        row.put("sourceKey", "001-B2");
+        applyAssets.execute(id);
+
         jdbc.sql("update recovery_task set next_attempt_at=now() where step_code='CHECK_SENT_ASSETS'")
                 .update();
         followups.execute();
@@ -1742,9 +1770,10 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                 .isOne();
     }
 
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"seq", "job", "stage"})
     @DisplayName("F-ITG-14 E2 보낸 순번보다 큰 결과는 원본을 유지하고 담당자 확인 전 재조회하지 않는다")
-    void unexpectedResumeSequence() {
+    void unexpectedResumeSequence(String mismatch) {
         String id = prepareBeacon();
         jdbc.sql("update tenant_state set status='ENDED'").update();
         jdbc.sql("update asset_submission set job_id='job',status='APPLYING'").update();
@@ -1754,10 +1783,10 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         jdbc.sql("update asset_row set status='PENDING',batch_id='sent'").update();
         var reply = json.createObjectNode();
         reply.putObject("data")
-                .put("jobId", "job")
-                .put("stage", "BEACON")
+                .put("jobId", mismatch.equals("job") ? "other" : "job")
+                .put("stage", mismatch.equals("stage") ? "other" : "BEACON")
                 .put("status", "BLOCKED")
-                .put("lastResumeSeq", 1);
+                .put("lastResumeSeq", mismatch.equals("seq") ? 1 : 0);
         org.mockito.Mockito.when(station.results("job", "BEACON", null)).thenReturn(reply);
         assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
         tick(id);

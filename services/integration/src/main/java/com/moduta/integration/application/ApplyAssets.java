@@ -336,8 +336,11 @@ where stage_id=? returning progress_at<=clock_timestamp()-interval '1 hour'
                         ? bike.results(w.job, w.kind, cursor)
                         : station.results(w.job, w.kind, cursor));
         var data = page.path("data");
-        require(w.job.equals(data.path("jobId").asString(""))
-                && w.kind.equals(data.path("stage").asString("")));
+        if (!w.job.equals(data.path("jobId").asString(""))
+                || !w.kind.equals(data.path("stage").asString(""))) {
+            if (ended() && data.hasNonNull("jobId") && data.hasNonNull("stage")) throw new EvidenceConflict();
+            throw new IllegalStateException();
+        }
         if (ended()) {
             var seq = data.path("lastResumeSeq");
             if (seq.isIntegralNumber() && (!seq.canConvertToLong() || seq.asLong() > w.seq))
@@ -361,6 +364,24 @@ where stage_id=? returning progress_at<=clock_timestamp()-interval '1 hour'
         org.slf4j.LoggerFactory.getLogger(ApplyAssets.class)
                 .warn("자산 결과 순번 초과 stage={} sent={} received={}", w.stage, w.seq, seq);
         return new EvidenceConflict();
+    }
+
+    private static Input checkedRow(List<Input> rows, int index, JsonNode result, boolean closing) {
+        var number = result.path("rowNo");
+        var key = result.path("sourceKey");
+        require(number.isIntegralNumber() && number.canConvertToInt() && key.isString());
+        int line = number.asInt();
+        if (index < rows.size()) {
+            var expected = rows.get(index);
+            if (expected.line == line && expected.key.equals(key.asString())) return expected;
+            // 뒤에 올 정상 행만 먼저 보이면 중간 행 누락으로 보고 재조회한다.
+            if (line > expected.line
+                    && rows.subList(index + 1, rows.size()).stream()
+                            .anyMatch(r -> r.line == line && r.key.equals(key.asString())))
+                throw new IllegalStateException();
+        }
+        if (closing) throw new EvidenceConflict(index < rows.size() ? rows.get(index).line : 0);
+        throw new IllegalStateException();
     }
 
     private static void checkSuccess(Work w, Input row, JsonNode result) {
@@ -579,10 +600,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                     && data.path("rows").isArray()
                     && data.path("rows").size() <= 5000);
             for (var result : data.path("rows")) {
-                require(results.size() < rows.size());
-                var original = rows.get(results.size());
-                require(result.path("rowNo").asInt(-1) == original.line
-                        && original.key.equals(result.path("sourceKey").asString("")));
+                var original = checkedRow(rows, results.size(), result, closing);
                 long value = result.path("resumeSeq").asLong(-1);
                 if (closing) checkSuccess(w, original, result);
                 require(value >= original.seq && value <= seq);
@@ -752,10 +770,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                     && data.path("rows").isArray()
                     && data.path("rows").size() <= 5000);
             for (var result : data.path("rows")) {
-                require(index < rows.size());
-                var row = rows.get(index++);
-                require(result.path("rowNo").asInt(-1) == row.line
-                        && row.key.equals(result.path("sourceKey").asString("")));
+                var row = checkedRow(rows, index++, result, true);
                 checkSuccess(w, row, result);
                 if (result.path("notRegistered").isBoolean()
                         && result.path("notRegistered").asBoolean()) {
