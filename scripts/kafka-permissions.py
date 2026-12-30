@@ -16,6 +16,7 @@ import glob
 import io
 import re
 import sys
+from pathlib import Path
 
 DOC = 'docs/인프라_전달_목록.md'
 CSV = 'docs/인프라_Kafka_권한.csv'
@@ -112,7 +113,7 @@ def code_topics():
     """코드가 보내는 토픽과 받는 (토픽, 배포 단위)를 읽는다. 지자체 번호는 {번호}로 바꾼다."""
     sent, received = set(), set()
     for path in glob.glob('services/*/src/main/resources/application.yaml'):
-        module = path.split('/')[1]
+        module = Path(path).parts[1]
         service, is_regional = module.removesuffix('-regional').removesuffix('-central'), module_is_regional(module)
         text = re.sub(r'#.*', '', open(path, encoding='utf-8').read())
         found = re.search(r'outbox(?:\.topics:|:(?:\s*\n\s+\S+: \S+)*?\s*\n\s+topics:)\s*(\[[^\]]*\]|(?:\n\s+- \S+)+)', text)
@@ -125,7 +126,7 @@ def code_topics():
         text = open(path, encoding='utf-8').read()
         if '@KafkaListener' not in text:
             continue
-        module = path.split('/')[1]
+        module = Path(path).parts[1]
         unit = module.removesuffix('-regional').removesuffix('-central') + (
             '.region' if module_is_regional(module) else '.central')
         received |= {(name, unit) for name in listener_topics(path, text)}
