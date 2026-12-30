@@ -6,6 +6,6 @@ public enum WithdrawalLockStatus {
     PROCESSING,
     CANCELED,
     CONFIRMED,
-    /** 더 늦은 탈퇴 요청으로 바뀜 */
+    /** 더 늦은 탈퇴 요청이 와서 끝남 */
     REPLACED
 }

@@ -1366,11 +1366,12 @@ X-Internal-Token: <internal-token>
 
 ### 3.4 API-BIL-23 탈퇴 잠금
 
-- POST `/internal/billing/withdrawal-locks` · F-BIL-13 회원 탈퇴 전 청구 확인 · D-BIL-07·14
+- POST `/internal/billing/withdrawal-locks` · F-BIL-13 회원 탈퇴 전 청구 확인 · D-BIL-07·14·63
 - 부르는 서비스: account. 원 탈퇴 시도를 먼저 기록한 뒤 부릅니다([API-ACC-26](../account/Account_API명세서.md#api-acc-26), Account F-ACC-09 시민 회원 탈퇴). 중앙 rental의 잠금(API-RNT-51) 다음에 부릅니다. billing은 회원 행을 잡고 전국 미납, 결제 대기 구매 주문, 진행 중인 미납 결제·이용권 환불·차액 환불(수동 확인 필요 포함)을 확인합니다. 없으면 탈퇴 처리 중으로 잠그고 남은 이용권 수만 돌려줍니다. 남은 이용권이 있어도 거절하지 않습니다.
-- 멱등 키는 회원 번호 + 탈퇴 요청 번호입니다(`pk_withdrawal_lock`). 같은 요청이 다시 오면 그 요청의 지금 상태를 답합니다. 잠금 거절(`BLOCKED`)은 기록하지 않으므로 다시 오면 그때의 상태로 다시 판정합니다.
+- 멱등 키는 회원 번호 + 탈퇴 요청 번호입니다(`pk_withdrawal_lock`). 같은 요청이 다시 오면 다시 판정하지 않고 그 요청의 지금 상태를 답합니다. 이때 `remainingPassCount`는 잠글 때 답한 값입니다. 잠금 거절(`BLOCKED`)은 기록하지 않으므로 다시 오면 그때의 상태로 다시 판정합니다.
 - 탈퇴 불가(F-BIL-13 E1)와 기존 잠금 유지(E2)는 사유와 건수를 돌려줘야 하므로 오류가 아니라 200 응답의 `result`로 답합니다. account는 `result = LOCKED`일 때만 탈퇴를 진행합니다.
-- `BLOCKED`면 account가 `blocks[].reason`을 탈퇴 거절 사유 범주로 옮겨 탈퇴를 원복합니다. `NOT_LOCKED`는 account가 자기 원본과 다르면 미확정·수동 확인으로 둡니다(Account API 명세서 3.11, 안). billing은 `NOT_LOCKED`로 기존 잠금과 기록을 바꾸지 않습니다.
+- `BLOCKED`면 account가 `blocks[].reason`을 탈퇴 거절 사유 범주로 옮겨 탈퇴를 원복합니다. `NOT_LOCKED`는 account가 자기 원본과 다르면 미확정·수동 확인으로 둡니다(Account API 명세서 3.16, 안). billing은 `NOT_LOCKED`로 기존 잠금과 기록을 바꾸지 않습니다.
+- 접수 시각이 앞 잠금보다 늦은 새 요청이면 `LOCKED`든 `BLOCKED`든 앞 잠금을 `REPLACED`로 끝냅니다. 앞 요청은 account에서 이미 끝났으므로, 남겨 두면 새 요청이 거절된 뒤에도 구매와 대여가 막힙니다(D-BIL-63).
 - 무응답: billing은 잠갔을 수 있습니다. account는 같은 회원 번호·탈퇴 요청 번호로 다시 요청해 결과를 확인하고, 탈퇴를 원복하면 EV-ACC-03으로 해제를 알립니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1384,8 +1385,8 @@ X-Internal-Token: <internal-token>
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | `LOCKED` 탈퇴 처리 중으로 잠금(같은 요청의 재확인 포함), `BLOCKED` 청구 거래가 남아 시작하지 않음, `NOT_LOCKED` 이미 취소·확정된 요청이거나 다른 요청이 진행 중이라 기존 상태 유지 |
-| 200 | data.lockStatus | string | Y | 이 탈퇴 요청의 기록 상태. `PROCESSING` 탈퇴 처리 중, `CANCELED` 탈퇴 취소, `CONFIRMED` 탈퇴 확정, `REPLACED` 더 늦은 요청의 잠금으로 바뀜. 기록이 없으면 null |
+| 200 | data.result | string | N | `LOCKED` 탈퇴 처리 중으로 잠금(같은 요청의 재확인 포함), `BLOCKED` 청구 거래가 남아 시작하지 않음, `NOT_LOCKED` 이미 끝난(취소·확정·교체) 요청이거나, 접수 시각이 같거나 더 늦은 다른 요청이 기록돼 있거나, 이미 탈퇴가 확정된 회원이라 기존 상태 유지 |
+| 200 | data.lockStatus | string | Y | 이 탈퇴 요청의 기록 상태. `PROCESSING` 탈퇴 처리 중, `CANCELED` 탈퇴 취소, `CONFIRMED` 탈퇴 확정, `REPLACED` 더 늦은 요청이 와서 끝남. 기록이 없으면 null |
 | 200 | data.remainingPassCount | integer | Y | 남은 이용권 수(만료 전 발급 이용권). `LOCKED`일 때만 |
 | 200 | data.blocks[].reason | string | N | `ARREARS` 미납, `ORDER_PENDING` 결제 대기 구매 주문, `ARREARS_PAYMENT_CHECKING` 진행 중 미납 결제, `PASS_REFUND_CHECKING` 진행 중 이용권 환불, `DIFF_REFUND_OPEN` 진행 중 차액 환불(수동 확인 필요 포함) |
 | 200 | data.blocks[].count | integer | N | 그 사유의 건수 |
@@ -1394,8 +1395,8 @@ X-Internal-Token: <internal-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 200 | — | 미납·결제·환불이 남음. `result = BLOCKED`, `blocks`, `unpaidTotal` | F-BIL-13 E1 |
-| 200 | — | 이미 취소된 요청이거나, 접수 시각이 더 이른(같은) 다른 요청이 진행 중. `result = NOT_LOCKED`. 접수 시각이 더 늦은 새 요청이면 앞 잠금을 `REPLACED`로 바꾸고 `LOCKED` | F-BIL-13 E2 |
+| 200 | — | 미납·결제·환불이 남음. `result = BLOCKED`, `blocks`, `unpaidTotal`. 접수 시각이 더 이른 앞 잠금이 있으면 `REPLACED`로 끝냄 | F-BIL-13 E1 · E2 |
+| 200 | — | 이미 끝난 요청이거나, 접수 시각이 같거나 더 늦은 다른 요청이 기록돼 있거나, 이미 탈퇴가 확정된 회원. `result = NOT_LOCKED`. 접수 시각이 앞 잠금보다 늦은 새 요청이고 남은 거래가 없으면 앞 잠금을 `REPLACED`로 바꾸고 `LOCKED` | F-BIL-13 E2 |
 | 409 | BIL_KEY_CONFLICT | 같은 회원 번호·탈퇴 요청 번호에 다른 접수 시각 | D-BIL-07 |
 
 ```http
