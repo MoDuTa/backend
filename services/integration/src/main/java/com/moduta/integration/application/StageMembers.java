@@ -365,7 +365,7 @@ select exists(select from migration where migration_id=? and legacy_org_id=? and
                     require(v.getOrDefault("legacyPassId", "").length() <= 80);
                 require(field(v, "productName").length() <= 100);
                 for (String k : List.of("productName", "paymentMethod", "paymentStatus")) field(v, k);
-                var paid = OffsetDateTime.parse(field(v, "paidAt"));
+                var paid = PaymentTime.parse(field(v, "paidAt"));
                 require(field(v, "paidAmount").matches("[0-9]+")
                         && new java.math.BigInteger(field(v, "paidAmount")).signum() > 0);
                 require(Set.of("PAID", "REFUNDED", "PARTIALLY_REFUNDED").contains(field(v, "paymentStatus")));
@@ -373,7 +373,7 @@ select exists(select from migration where migration_id=? and legacy_org_id=? and
                         || v.containsKey("refundAmount")
                         || v.containsKey("refundedAt")) {
                     require(!"PAID".equals(v.get("paymentStatus")));
-                    require(!OffsetDateTime.parse(field(v, "refundedAt")).isBefore(paid));
+                    require(!PaymentTime.parse(field(v, "refundedAt")).precedes(paid));
                     require(new java.math.BigInteger(field(v, "refundAmount")).signum() > 0
                             && field(v, "refundAmount").matches("[0-9]+")
                             && new java.math.BigInteger(field(v, "refundAmount"))
@@ -573,6 +573,16 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                     var member = members.get(o);
                     if (member == null) {
                         issue(id, fid, f.kind, line, "ITG_MEMBER_CONFLICT");
+                        continue;
+                    }
+                    if (f.kind.equals("PAYMENT")
+                            && Set.of("REFUNDED", "PARTIALLY_REFUNDED")
+                                    .contains(values.getOrDefault("paymentStatus", ""))
+                            && (!values.containsKey("refundedAt") || !values.containsKey("refundAmount"))) {
+                        db.sql(
+                                        "insert into migration_item(import_item_id,file_id,line_no,member_id,status,reason_code) values(?,?,?,?,'EXCLUDED','MISSING_REFUND')")
+                                .params(next(), fid, line, member.id)
+                                .update();
                         continue;
                     }
                     try {

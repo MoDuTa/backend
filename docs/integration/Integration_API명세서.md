@@ -1005,10 +1005,10 @@ X-Tenant-ID: 001
 | 200 | data.scopes[].guidance.totalCount | string | N | 안내 대상의 고유 계정 요청 수. 음수 없는 10진 문자열 |
 | 200 | data.scopes[].guidance.isVerified | boolean | N | 지역에서 최신 명단 전체를 대조했는지 여부. 대기·충돌·근거 만료 시 false |
 | 200 | data.scopes[].tenantEndedUnsentCount | string | N | 운영 종료로 닫은 미전송 종료 회원 수(안, D-ITG-55). 회원번호 없는 가입 대기와 가입 대기 뒤 불일치 보류도 포함해 API-ITG-02와 같은 기준으로 원천별 한 번만 집계. 음수 없는 10진 문자열. 회원·요청 번호는 담지 않고 `pendingLists`에도 넣지 않음. Tenant D-TNT-56의 증빙 건수 |
-| 200 | data.pendingLists[] | array | N | 지역 전용 제안. 기관·이관마다 네 업무가 한 번씩 포함된다. 이관 범위가 없다고 확인한 경우만 빈 배열 |
+| 200 | data.pendingLists[] | array | N | 지역 전용 제안. 기관·이관마다 다섯 업무가 한 번씩 포함된다. 이관 범위가 없다고 확인한 경우만 빈 배열 |
 | 200 | data.pendingLists[].legacyOrgId | string | N | 기존 기관 식별값. 동일 종료 건의 범위와 대조 |
 | 200 | data.pendingLists[].migrationRef | string | N | 원래 이관 번호. 정정판의 임의 번호로 대체 금지 |
-| 200 | data.pendingLists[].operation | string | N | 아래 네 업무 중 하나 |
+| 200 | data.pendingLists[].operation | string | N | 아래 다섯 업무 중 하나 |
 | 200 | data.pendingLists[].listVersion | integer | N | 해당 범위·업무별 1~9007199254740991 정수 버전. 안내 명단 버전과 독립 |
 | 200 | data.pendingLists[].totalCount | string | N | 이 업무의 미확정 요청 고유 건수. 음수 없는 10진 문자열 |
 | 200 | data.pendingLists[].requestIds[] | string[] | N | 정렬한 원 요청 번호 전량. 중복 없이 1~40자 문자열, 승계 번호는 UUIDv7. 0건은 빈 배열. 개인 정보·보류 사유·탈퇴 요청 번호 제외 |
@@ -1025,6 +1025,7 @@ X-Tenant-ID: 001
 | `operation` | 번호의 종류 | Tenant가 직접 요청하는 필드 |
 | --- | --- | --- |
 | `BILLING_SUCCESSION` | 이용권 승계 | API-BIL-25 · `successionRequestIds` |
+| `PAYMENT_HISTORY` | 기존 결제 반영 | API-PAY-16 · `reflectRequestIds` |
 | `RENTAL_HISTORY` | 과거 대여 반영 | 지역 API-RNT-45 · `reflectRequestIds` |
 | `MILEAGE_MIGRATION` | 마일리지 최초 이관 | API-MIL-14 · `requestType=MIGRATION`, `requestIds` |
 | `MILEAGE_ADJUSTMENT` | 마일리지 정정 | API-MIL-14 · `requestType=ADJUSTMENT`, `requestIds` |
@@ -1077,6 +1078,7 @@ X-Tenant-ID: 001
     }],
     "pendingLists": [
       {"legacyOrgId": "ORG1", "migrationRef": "M1", "operation": "BILLING_SUCCESSION", "listVersion": 1, "totalCount": "1", "requestIds": ["0193d4e7-1da0-7fa4-a501-f4c7b1631120"]},
+      {"legacyOrgId": "ORG1", "migrationRef": "M1", "operation": "PAYMENT_HISTORY", "listVersion": 1, "totalCount": "0", "requestIds": []},
       {"legacyOrgId": "ORG1", "migrationRef": "M1", "operation": "RENTAL_HISTORY", "listVersion": 1, "totalCount": "0", "requestIds": []},
       {"legacyOrgId": "ORG1", "migrationRef": "M1", "operation": "MILEAGE_MIGRATION", "listVersion": 2, "totalCount": "1", "requestIds": ["MIG-21"]},
       {"legacyOrgId": "ORG1", "migrationRef": "M1", "operation": "MILEAGE_ADJUSTMENT", "listVersion": 1, "totalCount": "0", "requestIds": []}
@@ -1199,6 +1201,11 @@ X-Tenant-ID: 001
 <a id="33-integration이-호출하는-서비스" name="33-integration이-호출하는-서비스"></a>
 
 ### 3.4 Integration이 호출하는 서비스
+
+**기존 결제 저장과 결과 대조** · API-PAY-15에 `legacyOrgId`를 필수로 전달합니다. SAVED는 지자체까지 대조합니다. LINKED는 최초 반영 요청 번호를 보존하고 최초 지자체가 달라도 나머지 저장값이 일치하면 확정합니다. 다른 지자체의 최초 요청은 새 지역에서 조회하면 NONE이므로 다시 판정하지 않습니다. 같은 지역의 연결 건을 조회할 때는 최초 번호를 씁니다.
+
+운영 종료 또는 한국 시간 기준 결제·환불 중 늦은 시각부터 5년 경과 시에는 API-PAY-16으로만 확인합니다. 5년 경과 후 **24시간이 더 지난 시점**부터 확인한 NONE만 마감합니다. 철거 전 Tenant의 NONE은 조회 시점의 증빙으로만 보존합니다.
+
 
 경로·필드·코드 값은 제공자 문서가 원본이고 여기에는 Integration이 보내는 값과 받은 결과의 처리만 적습니다. 공통 모듈이 원래 지자체 번호로 주소를 정합니다. `X-Internal-Service: integration`(서비스 이름만), `X-Internal-Token`, `X-Tenant-ID`(원래 지자체 번호), `X-Request-ID`를 보내고(공통 규격 3장 3번) 제공자가 요구하는 변경에는 `Idempotency-Key`를 붙입니다. 200에서도 업무 거절이나 보류가 있을 수 있으므로 응답 본문의 결과와 API별 오류 코드를 함께 확인합니다. 기본 제한은 3초입니다. 한 단계 호출만 허용합니다. 호출을 받은 서비스는 같은 요청 안에서 다른 서비스를 부르지 않습니다.
 

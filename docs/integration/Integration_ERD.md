@@ -916,6 +916,9 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 
 ### 3.18 transfer_request
 
+기존 결제의 결과 확인 일정은 `payment_check`에 반영 요청 번호(`request_id`, PK·FK)별로 보존한다. `expires_at`은 결제·환불 중 늦은 시각부터 한국 시간으로 5년 뒤이며 회원 보관 기한과 별개다. `next_check_at`으로 조회를 선점하고 `failures`로 연속 실패를 센다.
+
+
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `request_id` | varchar(40) | N | — | 회원별 계정 요청 번호 또는 항목별 반영·정정 요청 번호 | 05·09·10·11·12·15 |

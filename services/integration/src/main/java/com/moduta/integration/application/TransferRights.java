@@ -25,12 +25,14 @@ public class TransferRights {
     private final Billing billing;
     private final Mileage mileage;
     private final Rental rental;
-    // API-PAY-15. 지역별 결제 수단 매핑과 수신 서비스 배포 전에는 운영 어댑터를 등록하지 않는다.
+    // API-PAY-15. 지역별 대응표와 Payment 새 규격 배포 뒤 활성화한다.
     public interface LegacyPayment {
         // 지역별 승인된 대응표에서만 조회한다. 외부 호출 없이 동작해야 한다.
         Optional<String> methodType(String sourceSystemId, String legacyMethod);
 
         JsonNode send(String request, JsonNode body);
+
+        JsonNode find(String tenant, String request);
     }
 
     private final Optional<LegacyPayment> payment;
@@ -80,7 +82,7 @@ public class TransferRights {
  (prior.status='UNKNOWN' and prior.updated_at+case prior.attempt_no when 1 then interval '1 second' when 2 then interval '5 seconds' when 3 then interval '30 seconds' else case when prior.attempt_no>10 then interval '1 hour' else interval '5 minutes' end end>clock_timestamp())))
  and (a.kind<>'PASS' or not exists(select from transfer_request p join member_origin po using(origin_id)
  where po.user_id=o.user_id and p.purpose='PASS' and p.item_id<>i.item_id and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')))
- and (a.kind<>'PAYMENT' or ?) and s.status='ACTIVE' and s.service_opened_at<=clock_timestamp()
+ and (a.kind<>'PAYMENT' or (? and not exists(select from payment_check c join transfer_request r using(request_id) where r.item_id=i.item_id and c.expires_at<=now() and r.status in ('UNKNOWN','PROCESSING','RETRY')))) and s.status='ACTIVE' and s.service_opened_at<=clock_timestamp()
  and clock_timestamp()<member_deadline(o.origin_id,s.service_opened_at)+interval '30 days'
  and (clock_timestamp()<member_deadline(o.origin_id,s.service_opened_at) or o.first_login_completed_at<member_deadline(o.origin_id,s.service_opened_at)
  or (o.first_login_completed_at is null and not o.was_first_login_pending and o.first_login_source is null and q.account_result='LINKED'))
@@ -207,6 +209,15 @@ public class TransferRights {
                 .params(item.item, item.kind)
                 .query(String.class)
                 .optional();
+        if (old.isEmpty()
+                && item.kind.equals("PASS")
+                && "false".equals(item.values.path("used").asString(""))
+                && !item.values.path("expiresAt").asString("").isBlank()) {
+            db.sql("update migration_item set status='HELD',reason_code='ITG_TERMS_UNSUPPORTED' where import_item_id=?")
+                    .param(id)
+                    .update();
+            return Optional.empty();
+        }
         if (old.isEmpty() && item.kind.equals("RENTAL")) {
             String fee = item.values.path("legacyFee").asString("");
             boolean missing = fee.isBlank();
@@ -231,16 +242,12 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
         if (old.isEmpty()) {
             try {
                 if (item.kind.equals("PAYMENT")) {
-                    var paid = java.time.OffsetDateTime.parse(value(item.values, "paidAt"))
-                            .toInstant();
+                    var paid = PaymentTime.parse(value(item.values, "paidAt")).at();
                     var refunded = item.values.hasNonNull("refundedAt")
-                            ? java.time.OffsetDateTime.parse(value(item.values, "refundedAt"))
-                                    .toInstant()
+                            ? PaymentTime.parse(value(item.values, "refundedAt"))
+                                    .at()
                             : paid;
-                    var expires = (paid.isAfter(refunded) ? paid : refunded)
-                            .atZone(java.time.ZoneId.of("Asia/Seoul"))
-                            .plusYears(5)
-                            .toInstant();
+                    var expires = PaymentTime.expires(paid, refunded);
                     if (!java.time.Instant.now().isBefore(expires)) {
                         expirePayment(item);
                         return Optional.empty();
@@ -262,6 +269,11 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
  """)
                     .params(request, item.member, item.origin, item.item, item.account, item.kind, hash)
                     .update();
+            if (item.kind.equals("PAYMENT")) {
+                db.sql("insert into payment_check(request_id,expires_at) values(?,?)")
+                        .params(request, expires(body).atOffset(java.time.ZoneOffset.UTC))
+                        .update();
+            }
             db.sql("update temporary_record set request_id=?,request_data=cast(? as jsonb) where import_item_id=?")
                     .params(request, body.toString(), id)
                     .update();
@@ -298,6 +310,9 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
             if (original.isEmpty()) return Optional.empty();
             body = json.readTree(original.get());
             if (!user.equals(body.path("userId").asString(""))) return Optional.empty();
+            if (item.kind.equals("PAYMENT")
+                    && (!java.time.Instant.now().isBefore(expires(body))
+                            || !item.org.equals(body.path("legacyOrgId").asString("")))) return Optional.empty();
             var retry = db.sql("""
 update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_code=null where request_id=?
  and (status in ('UNKNOWN','RETRY') or (status='PROCESSING' and updated_at<now()-interval '5 minutes')) returning attempt_no
@@ -314,6 +329,13 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
         return Optional.of(new Transfer(request, item, body, attempt));
     }
 
+    private static java.time.Instant expires(JsonNode body) {
+        var paid = OffsetDateTime.parse(value(body, "closedAt"));
+        return PaymentTime.expires(
+                paid,
+                body.hasNonNull("refundCompletedAt") ? OffsetDateTime.parse(value(body, "refundCompletedAt")) : paid);
+    }
+
     private JsonNode payload(Item i, String id) {
         var v = i.values;
         var body = json.createObjectNode().put("userId", i.user).put("tenantId", permission.region());
@@ -325,6 +347,7 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                         .filter(t -> t.matches("[A-Z0-9_]{1,20}"))
                         .orElseThrow(IllegalArgumentException::new);
                 body.put("reflectRequestId", id)
+                        .put("legacyOrgId", i.org)
                         .put("sourceSystemId", i.system)
                         .put("legacyPaymentId", i.code)
                         .put("productName", value(v, "productName"))
@@ -333,14 +356,22 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                         .put("amount", Integer.parseInt(value(v, "paidAmount")))
                         .put(
                                 "closedAt",
-                                OffsetDateTime.parse(value(v, "paidAt")).toString())
-                        .put("closedAtPrecision", "SECOND");
+                                PaymentTime.parse(value(v, "paidAt"))
+                                        .at()
+                                        .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                        .put(
+                                "closedAtPrecision",
+                                PaymentTime.parse(value(v, "paidAt")).precision());
                 if (v.hasNonNull("legacyPassId")) body.put("sourcePassId", value(v, "legacyPassId"));
                 if (v.hasNonNull("refundedAt") || v.hasNonNull("refundAmount"))
                     body.put(
                                     "refundCompletedAt",
-                                    OffsetDateTime.parse(value(v, "refundedAt")).toString())
-                            .put("refundCompletedAtPrecision", "SECOND")
+                                    PaymentTime.parse(value(v, "refundedAt"))
+                                            .at()
+                                            .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME))
+                            .put(
+                                    "refundCompletedAtPrecision",
+                                    PaymentTime.parse(value(v, "refundedAt")).precision())
                             .put("refundAmount", Integer.parseInt(value(v, "refundAmount")));
             }
             case "PASS" -> {
@@ -417,29 +448,131 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
         return body;
     }
 
+    private static Saved comparePayment(String request, JsonNode body, JsonNode data) {
+        String result = value(data, "outcome");
+        check(request.equals(value(data, "reflectRequestId"))
+                && Set.of("SAVED", "LINKED").contains(result)
+                && !data.hasNonNull("rejectReason")
+                && result.equals("LINKED") == data.hasNonNull("firstReflectRequestId"));
+        var saved = data.path("saved");
+        OffsetDateTime.parse(value(saved, "savedAt"));
+        for (String name : body.propertyNames()) {
+            if (name.equals("reflectRequestId")) continue;
+            if (result.equals("LINKED") && name.equals("tenantId")) {
+                check(value(saved, name).matches("[0-9]{3}"));
+                continue;
+            }
+            if (name.equals("closedAt") || name.equals("refundCompletedAt")) {
+                check(OffsetDateTime.parse(value(body, name)).isEqual(OffsetDateTime.parse(value(saved, name))));
+            } else check(body.path(name).equals(saved.path(name)));
+        }
+        for (String name : List.of("sourcePassId", "refundCompletedAt", "refundCompletedAtPrecision", "refundAmount"))
+            check(body.hasNonNull(name) == saved.hasNonNull(name));
+        String first = result.equals("LINKED") ? value(data, "firstReflectRequestId") : "";
+        check(!request.equals(first));
+        return new Saved(value(data, "paymentId"), "", first);
+    }
+
+    private record PendingPayment(
+            String request, int attempt, String item, String member, JsonNode body, OffsetDateTime lease) {}
+
+    /** 운영 종료 또는 결제 만료 뒤에는 API-PAY-16 조회만 허용한다. */
+    public void checkPayments() {
+        if (payment.isEmpty()) return;
+        var pending = db.sql("""
+ with due as (
+ select c.request_id,t.import_item_id,t.member_id,t.request_data,r.attempt_no
+ from payment_check c join transfer_request r using(request_id)
+ join temporary_record t using(request_id) cross join tenant_state s
+ where s.singleton_id=1 and r.purpose='PAYMENT' and r.first_sent_at is not null
+ and (r.status in ('UNKNOWN','RETRY') or (r.status='PROCESSING' and r.updated_at<now()-interval '5 minutes'))
+ and (s.status='ENDED' or now()>=c.expires_at) and c.next_check_at<=now()
+ and t.request_data is not null
+ order by c.next_check_at,c.request_id limit 20 for update of c skip locked
+ )
+ update payment_check c set next_check_at=clock_timestamp()+interval '5 minutes'
+ from due d where c.request_id=d.request_id
+ returning c.request_id,d.attempt_no,d.import_item_id,d.member_id,d.request_data::text,c.next_check_at
+ """)
+                .query((r, n) -> new PendingPayment(
+                        r.getString(1),
+                        r.getInt(2),
+                        r.getString(3),
+                        r.getString(4),
+                        json.readTree(r.getString(5)),
+                        r.getObject(6, OffsetDateTime.class)))
+                .list();
+        for (var p : pending) {
+            try {
+                String tenant = permission.region();
+                check(tenant.equals(value(p.body, "tenantId")) && p.request.equals(value(p.body, "reflectRequestId")));
+                var items = payment.orElseThrow()
+                        .find(tenant, p.request)
+                        .path("data")
+                        .path("items");
+                check(items.isArray() && items.size() == 1);
+                var row = items.path(0);
+                check(p.request.equals(value(row, "reflectRequestId")));
+                boolean none = "NONE".equals(value(row, "outcome"));
+                if (none) check(!row.hasNonNull("saved") && !row.hasNonNull("paymentId"));
+                else check("SAVED".equals(value(row, "outcome")));
+                String reference = none ? "" : comparePayment(p.request, p.body, row).reference;
+                tx.executeWithoutResult(t -> finishPaymentCheck(p, row, reference));
+            } catch (RuntimeException failure) {
+                tx.executeWithoutResult(t -> {
+                    int failures = db.sql(
+                                    "update payment_check set failures=failures+1 where request_id=? and next_check_at=? returning failures")
+                            .params(p.request, p.lease)
+                            .query(Integer.class)
+                            .optional()
+                            .orElse(0);
+                    if (failures >= 11) alerts.exhausted(p.request, "PAYMENT", "ITG_TRANSFER_TIMEOUT");
+                });
+            }
+        }
+    }
+
+    private void finishPaymentCheck(PendingPayment p, JsonNode row, String reference) {
+        boolean none = reference.isEmpty();
+        var due = db.sql(
+                        "update payment_check set failures=0,next_check_at=now()+interval '1 hour' where request_id=? and next_check_at=? returning now()>=expires_at+interval '24 hours'")
+                .params(p.request, p.lease)
+                .query(Boolean.class)
+                .optional();
+        if (due.isEmpty() || (none && !due.get())) return;
+        if (db.sql("""
+ update transfer_request set status=?,reason_code=nullif(?,''),responded_at=clock_timestamp(),finalized_at=clock_timestamp(),
+ result_ref=nullif(?,''),result_hash=? where request_id=? and purpose='PAYMENT' and attempt_no=? and status in ('PROCESSING','RETRY','UNKNOWN')
+ """)
+                        .params(
+                                none ? "ENDED" : "STORED",
+                                none ? "RETENTION_EXPIRED" : "",
+                                reference,
+                                ReceiveAssets.digest(json.writeValueAsBytes(row)),
+                                p.request,
+                                p.attempt)
+                        .update()
+                != 1) return;
+        check(db.sql(
+                                "update migration_item set status=?,reason_code=nullif(?,''),compared_at=clock_timestamp() where import_item_id=? and status in ('RETRY','PROCESSING')")
+                        .params(none ? "EXCLUDED" : "CONFIRMED", none ? "OLD_PAYMENT" : "", p.item)
+                        .update()
+                == 1);
+        check(db.sql("delete from temporary_record where request_id=? and import_item_id=?")
+                        .params(p.request, p.item)
+                        .update()
+                == 1);
+        db.sql("""
+ update migration_member m set status='COMPLETED',compared_at=clock_timestamp()
+ where m.member_id=? and m.status in ('KEEPING','APPLYING','COMPARING') and not exists(select from migration_item i where i.member_id=m.member_id and i.status not in ('CONFIRMED','EXCLUDED'))
+ """).param(p.member).update();
+    }
+
     private Saved compare(Transfer w, JsonNode data) {
         String result = value(data, "outcome");
         switch (w.item.kind) {
             case "PAYMENT" -> {
-                check(w.id.equals(value(data, "reflectRequestId"))
-                        && Set.of("SAVED", "LINKED").contains(result)
-                        && !data.hasNonNull("rejectReason")
-                        && result.equals("LINKED") == data.hasNonNull("firstReflectRequestId"));
-                var saved = data.path("saved");
-                OffsetDateTime.parse(value(saved, "savedAt"));
-                for (String name : w.body.propertyNames()) {
-                    if (name.equals("reflectRequestId")) continue;
-                    if (name.equals("closedAt") || name.equals("refundCompletedAt")) {
-                        check(OffsetDateTime.parse(value(w.body, name))
-                                .isEqual(OffsetDateTime.parse(value(saved, name))));
-                    } else check(w.body.path(name).equals(saved.path(name)));
-                }
-                for (String name :
-                        List.of("sourcePassId", "refundCompletedAt", "refundCompletedAtPrecision", "refundAmount"))
-                    check(w.body.hasNonNull(name) == saved.hasNonNull(name));
-                String first = result.equals("LINKED") ? value(data, "firstReflectRequestId") : "";
-                check(!w.id.equals(first));
-                return new Saved(value(data, "paymentId"), "", first);
+                return comparePayment(w.id, w.body, data);
             }
             case "PASS" -> {
                 check(w.id.equals(value(data, "successionRequestId")) && result.equals("STORED"));

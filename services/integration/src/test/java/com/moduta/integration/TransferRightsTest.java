@@ -215,7 +215,7 @@ class TransferRightsTest {
                 .put("productName", "day")
                 .put("paymentMethod", "CARD")
                 .put("paymentStatus", refund ? "REFUNDED" : "PAID");
-        if (result.equals("OLD") || refund) input.put("paidAt", "2019-01-01T00:00:00Z");
+        if (result.equals("OLD") || refund) input.put("paidAt", "2019-01-01");
         if (refund)
             input.put("legacyPassId", "P")
                     .put("refundedAt", "2026-01-01T01:00:00Z")
@@ -243,11 +243,16 @@ class TransferRightsTest {
             JsonNode body = i.getArgument(1);
             sent.add(body);
             if (result.equals("RETRY") && sent.size() == 1) throw new IllegalStateException("timeout");
-            assertThat(body.has("paymentStatus") || body.has("legacyPassId") || body.has("legacyOrgId"))
-                    .isFalse();
+            assertThat(body.has("paymentStatus") || body.has("legacyPassId")).isFalse();
+            assertThat(body.path("legacyOrgId").asString()).isEqualTo("ORG");
             assertThat(body.has("sourcePassId")).isEqualTo(refund);
             assertThat(body.path("amount").asInt()).isEqualTo(100);
             assertThat(body.path("reflectRequestId").asString()).isEqualTo((String) i.getArgument(0));
+            if (refund) {
+                assertThat(body.path("closedAtPrecision").asString()).isEqualTo("DATE");
+                assertThat(body.path("closedAt").asString()).isEqualTo("2019-01-01T00:00:00+09:00");
+                assertThat(body.path("refundCompletedAtPrecision").asString()).isEqualTo("SECOND");
+            }
             if (refund) assertThat(body.path("refundAmount").asInt()).isEqualTo(80);
             var root = json.createObjectNode();
             var data = root.putObject("data").put("reflectRequestId", (String) i.getArgument(0));
@@ -260,6 +265,7 @@ class TransferRightsTest {
             var saved = data.putObject("saved");
             for (String name : body.propertyNames())
                 if (!name.equals("reflectRequestId")) saved.set(name, body.path(name));
+            if (refund) saved.put("tenantId", "999");
             saved.put("savedAt", "2026-01-02T00:00:00Z");
             if (result.equals("MISMATCH")) saved.put("amount", 101);
             return root;
@@ -569,5 +575,78 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
                         .query(Integer.class)
                         .single())
                 .isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SAVED", "NONE", "EARLY", "MISSING"})
+    void paymentLookup(String outcome) {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        var v = json.createObjectNode()
+                .put("paidAt", "2026-01-01")
+                .put("paymentStatus", "PAID")
+                .put("paidAmount", "100")
+                .put("paymentMethod", "raw")
+                .put("productName", "pass");
+        item("PAYMENT", v.toString());
+        when(payment.methodType("SOURCE", "raw")).thenReturn(java.util.Optional.of("CARD"));
+        when(payment.send(anyString(), any())).thenThrow(new IllegalStateException("lost"));
+        transfer.execute("user");
+        var body = json.readTree(db.sql("select request_data::text from temporary_record")
+                .query(String.class)
+                .single());
+        String request = body.path("reflectRequestId").asString();
+        var root = json.createObjectNode();
+        var rows = root.putObject("data").putArray("items");
+        if (!outcome.equals("MISSING")) {
+            var row = rows.addObject()
+                    .put("reflectRequestId", request)
+                    .put("outcome", outcome.equals("EARLY") ? "NONE" : outcome);
+            if (outcome.equals("SAVED")) {
+                row.put("paymentId", "stored");
+                var saved = row.putObject("saved").put("savedAt", "2026-02-01T00:00:00Z");
+                for (String name : body.propertyNames())
+                    if (!name.equals("reflectRequestId")) saved.set(name, body.path(name));
+            }
+        }
+        if (outcome.equals("SAVED"))
+            db.sql("update tenant_state set status='ENDED'").update();
+        else
+            db.sql("update payment_check set expires_at=now()-cast(? as interval)")
+                    .param(outcome.equals("EARLY") ? "23 hours" : "25 hours")
+                    .update();
+        when(payment.find(anyString(), eq(request))).thenReturn(root);
+        transfer.checkPayments();
+        transfer.checkPayments();
+        transfer.execute("user");
+        verify(payment).send(anyString(), any());
+        verify(payment).find(anyString(), eq(request));
+        assertThat(db.sql("select status from transfer_request where purpose='PAYMENT'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(
+                        switch (outcome) {
+                            case "SAVED" -> "STORED";
+                            case "NONE" -> "ENDED";
+                            default -> "UNKNOWN";
+                        });
+    }
+
+    @Test
+    void unusedPassWithEnd() {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        item(
+                "PASS",
+                json.createObjectNode()
+                        .put("used", "false")
+                        .put("expiresAt", "2030-01-01T00:00:00Z")
+                        .toString());
+        transfer.execute("user");
+        verifyNoInteractions(billing);
+        assertThat(db.sql("select status from migration_item")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("HELD");
     }
 }

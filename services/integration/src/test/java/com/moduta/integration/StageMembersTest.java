@@ -260,6 +260,10 @@ class StageMembersTest {
                 "P");
         var refund = new TreeMap<>(paid);
         refund.put("paymentStatus", "REFUNDED");
+        var noAmount = new TreeMap<>(refund);
+        noAmount.put("refundedAt", "2026-01-02");
+        var noDate = new TreeMap<>(refund);
+        noDate.put("refundAmount", "50");
         var zero = new TreeMap<>(paid);
         zero.put("legacyPaymentId", "zero");
         zero.put("paidAmount", "0");
@@ -271,6 +275,7 @@ class StageMembersTest {
         absent.put("legacyPaymentId", "absent");
         absent.remove("legacyPassId");
         var blank = new TreeMap<>(absent);
+        blank.put("paidAt", "2026-01-01");
         blank.put("legacyPaymentId", "blank");
         blank.put("legacyPassId", " ");
         in.files()
@@ -278,10 +283,12 @@ class StageMembersTest {
                         "PAYMENT",
                         "s3://demo-bucket/001/members/final/ORG/v2/B/pay.csv",
                         "b".repeat(64),
-                        6,
+                        8,
                         List.of(
                                 new Entry(owner, paid),
                                 new Entry(owner, refund),
+                                new Entry(owner, noAmount),
+                                new Entry(owner, noDate),
                                 new Entry(owner, zero),
                                 new Entry(owner, zeroRefund),
                                 new Entry(owner, absent),
@@ -292,6 +299,11 @@ class StageMembersTest {
                         .single())
                 .isEqualTo(3);
         assertThat(db.sql("select count(*) from exception_case where file_kind='PAYMENT'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+        assertThat(db.sql(
+                                "select count(*) from migration_item where status='EXCLUDED' and reason_code='MISSING_REFUND'")
                         .query(Integer.class)
                         .single())
                 .isEqualTo(3);

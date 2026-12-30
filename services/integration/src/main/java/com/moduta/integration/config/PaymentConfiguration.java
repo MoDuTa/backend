@@ -1,0 +1,72 @@
+package com.moduta.integration.config;
+
+import com.moduta.integration.application.TransferRights.LegacyPayment;
+import com.moduta.integration.infra.RightsClients;
+import java.util.*;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.annotation.*;
+import org.springframework.web.service.registry.ImportHttpServices;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Payment의 기관별 중복 기준 배포 및 대응표 승인 후 지역별 활성화. */
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(prefix = "moduta.migration.payment", name = "enabled", havingValue = "true")
+@ImportHttpServices(group = "payment", types = RightsClients.Payment.class)
+class PaymentConfiguration {
+    @Bean
+    @ConfigurationProperties("moduta.migration.payment.methods")
+    Map<String, Map<String, String>> paymentMethods() {
+        return new HashMap<>();
+    }
+
+    @Bean
+    LegacyPayment legacyPayment(
+            RightsClients.Payment client,
+            JsonMapper json,
+            @org.springframework.beans.factory.annotation.Qualifier("paymentMethods")
+                    Map<String, Map<String, String>> methods) {
+        return new LegacyPayment() {
+            @Override
+            public Optional<String> methodType(String source, String raw) {
+                return Optional.ofNullable(
+                        methods.getOrDefault(source, Map.of()).get(raw));
+            }
+
+            @Override
+            public JsonNode send(String request, JsonNode body) {
+                var response = client.send(request, body);
+                var data = response.path("data");
+                if ("LINKED".equals(data.path("outcome").asString(""))
+                        && request.equals(data.path("reflectRequestId").asString(""))) {
+                    String first = data.path("firstReflectRequestId").asString("");
+                    String tenant = body.path("tenantId").asString("");
+                    // 재참여 후에는 옛 지역의 번호를 조회할 수 없으므로 저장 응답으로 대조한다.
+                    if (!first.isBlank()
+                            && !request.equals(first)
+                            && !tenant.isBlank()
+                            && tenant.equals(data.path("saved").path("tenantId").asString(""))) {
+                        var rows = find(tenant, first).path("data").path("items");
+                        var row = rows.path(0);
+                        if (!rows.isArray()
+                                || rows.size() != 1
+                                || !first.equals(row.path("reflectRequestId").asString(""))
+                                || !"SAVED".equals(row.path("outcome").asString(""))
+                                || !data.path("paymentId").equals(row.path("paymentId"))
+                                || !data.path("saved").equals(row.path("saved")))
+                            throw new IllegalStateException("최초 결제 대조 미확정");
+                    }
+                }
+                return response;
+            }
+
+            @Override
+            public JsonNode find(String tenant, String request) {
+                var body = json.createObjectNode().put("tenantId", tenant);
+                body.putArray("reflectRequestIds").add(request);
+                return client.find(body);
+            }
+        };
+    }
+}
