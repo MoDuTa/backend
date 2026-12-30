@@ -325,7 +325,7 @@ class CorrectChargeTest {
     void holdsLatest() {
         startPayment();
 
-        applyCharge.execute(correction(2, 20_000).build());
+        applyCharge.execute(correction(2, 20_000).endReason("THEFT_CONVERTED").build());
         applyCharge.execute(correction(4, 2_000).build());
         applyCharge.execute(correction(3, 10_000).build());
 
@@ -348,6 +348,29 @@ class CorrectChargeTest {
                 .singleElement()
                 .satisfies(answer ->
                         assertThat(answer.payload().get("revision").asInt()).isEqualTo(3));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"THEFT_CONVERTED, 8000, AMOUNT_INCREASED", "RETURNED, 1000, NOT_THEFT_CHARGE"})
+    @DisplayName("F-BIL-12 1단계·E2 결제하는 중이면 보관한 정정을 앞 차수로 보고 거절하며, 비교한 값을 남기고 ROOT에 알린다")
+    void rejectsAgainstHeld(String heldEndReason, int amount, String rejectReason) {
+        startPayment();
+        applyCharge.execute(correction(2, 2_000).endReason(heldEndReason).build());
+
+        applyCharge.execute(correction(3, amount).build());
+
+        assertThat(fixture.texts("SELECT revision || '=' || result FROM charge_revision ORDER BY revision"))
+                .containsExactly("1=APPLIED", "2=HELD", "3=REJECTED");
+        assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-01")).singleElement().satisfies(answer -> {
+            assertThat(answer.payload().get("revision").asInt()).isEqualTo(3);
+            assertThat(answer.payload().get("rejectReason").asString()).isEqualTo(rejectReason);
+        });
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(1);
+        assertThat(JSON.readTree(fixture.texts("SELECT detail::text FROM ops_case")
+                                .getFirst())
+                        .get("saved"))
+                .isEqualTo(JSON.readTree(
+                        "{\"revision\":2,\"amount\":2000,\"endReason\":\"%s\"}".formatted(heldEndReason)));
     }
 
     /** 자전거를 찾아 반납으로 끝난 대여 R1의 정정 */

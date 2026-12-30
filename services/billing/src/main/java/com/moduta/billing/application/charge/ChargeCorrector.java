@@ -18,6 +18,7 @@ import com.moduta.billing.domain.charge.ChargeRevisionContent;
 import com.moduta.billing.domain.charge.ChargeRevisionRepository;
 import com.moduta.billing.domain.charge.DiffRefund;
 import com.moduta.billing.domain.charge.DiffRefundRepository;
+import com.moduta.billing.domain.charge.PreviousRevision;
 import com.moduta.billing.domain.charge.RentalCharge;
 import com.moduta.billing.domain.charge.RentalChargeRepository;
 import com.moduta.billing.domain.member.MemberRepository;
@@ -57,11 +58,12 @@ public class ChargeCorrector {
 
     /** 정정을 반영한다. 반영할 수 없으면 최종 거절한다. */
     public void correct(RentalCharge charge, ChargeRevisionContent content, OffsetDateTime now) {
+        PreviousRevision previous = PreviousRevision.of(charge);
         Optional<Reduction> reduction = findReduction(charge, content);
         Optional<ChargeRejectReason> rejectReason =
-                charge.findRejectReason(content).or(() -> reduction.flatMap(Reduction::findRejectReason));
+                previous.findRejectReason(content).or(() -> reduction.flatMap(Reduction::findRejectReason));
         if (rejectReason.isPresent()) {
-            reject(charge, content, rejectReason.get(), now);
+            reject(charge, previous, content, rejectReason.get(), now);
             return;
         }
         ChargeRevision applied = ChargeRevision.applied(content, now);
@@ -75,9 +77,17 @@ public class ChargeCorrector {
         reduction.ifPresent(found -> alertCorrected(found.correction(), now));
     }
 
-    /** E2, E3. 청구액과 반영한 차수는 그대로 두고, 같은 정정이 다시 오면 저장한 사유로 답한다. */
+    /**
+     * E2, E3. 청구액과 반영한 차수는 그대로 두고, 같은 정정이 다시 오면 저장한 사유로 답한다.
+     *
+     * @param previous 정정과 비교한 앞 차수. 운영자가 거절한 까닭을 볼 수 있게 확인 건에 남긴다
+     */
     public void reject(
-            RentalCharge charge, ChargeRevisionContent content, ChargeRejectReason reason, OffsetDateTime now) {
+            RentalCharge charge,
+            PreviousRevision previous,
+            ChargeRevisionContent content,
+            ChargeRejectReason reason,
+            OffsetDateTime now) {
         ChargeRevision rejected = ChargeRevision.rejected(content, reason, now);
         save(rejected, now);
         chargeEvents.publishProcessed(ProcessedCharge.of(charge, rejected));
@@ -99,9 +109,9 @@ public class ChargeCorrector {
                                 "endReason", content.endReason()),
                         "saved",
                         Map.of(
-                                "revision", charge.getAppliedRevision(),
-                                "amount", charge.getAmount(),
-                                "endReason", charge.getEndReason())),
+                                "revision", previous.revision(),
+                                "amount", previous.amount(),
+                                "endReason", previous.endReason())),
                 now));
         if (inserted == 0) {
             return;

@@ -639,7 +639,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `result` | SUPERSEDED | 보관 중에 더 큰 차수가 와서 반영하지 않고 끝냄. 보관한 것보다 작은 차수를 뒤늦게 처음 받았을 때도 같음 | F-BIL-12 E1 |
 | `reject_reason` | TENANT_MISMATCH | 다른 지자체 | F-BIL-12 E2 |
 | `reject_reason` | NOT_THEFT_CHARGE | 정정할 수 있는 요금이 아님. 앞 차수의 종료 사유가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`이 아님 | F-BIL-12 E2, D-BIL-17 |
-| `reject_reason` | AMOUNT_INCREASED | 금액 증가 | F-BIL-12 E2, D-BIL-17 |
+| `reject_reason` | AMOUNT_INCREASED | 금액 증가. 보관한 정정(`HELD`)이 있으면 그 금액과 비교 | F-BIL-12 E2, D-BIL-17 |
 | `reject_reason` | REFUND_OVER_PAID | 환불 요청 합계가 최초 납부액을 넘음 | F-BIL-12 E3 |
 
 ### 3.11 arrears

@@ -1642,7 +1642,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | revision | integer | Y | 확정 차수. 1부터 |
 | userId | string | Y | 회원 번호. EV-RNT-02의 `userId`가 null이었어도 billing이 찾은 회원 번호를 담음(D-BIL-60) |
 | result | string | Y | `APPLIED` 반영 완료, `REJECTED` 최종 거절. 받는 쪽은 둘 다 그 차수의 재전송을 멈추고, `REJECTED`는 이상 건으로 남김. 새 대여 막기는 `APPLIED`만 풂 |
-| rejectReason | string | N | `REJECTED`일 때만. `TENANT_MISMATCH` 지자체 불일치, `NOT_THEFT_CHARGE` 정정할 수 있는 요금이 아님(앞 차수의 종료 사유가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`이 아님), `AMOUNT_INCREASED` 증액 정정, `REFUND_OVER_PAID` 환불 예정 총액이 납부액을 넘음 |
+| rejectReason | string | N | `REJECTED`일 때만. `TENANT_MISMATCH` 지자체 불일치, `NOT_THEFT_CHARGE` 정정할 수 있는 요금이 아님(앞 차수의 종료 사유가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`이 아님), `AMOUNT_INCREASED` 증액 정정(보관한 정정이 있으면 그 금액과 비교. F-BIL-12 1단계), `REFUND_OVER_PAID` 환불 예정 총액이 납부액을 넘음 |
 | amount | integer | Y | 그 차수로 billing이 받은 확정 요금(원) |
 | processedAt | string | Y | 처리 시각 |
 

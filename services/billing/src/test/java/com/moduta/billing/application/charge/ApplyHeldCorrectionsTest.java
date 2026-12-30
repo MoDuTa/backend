@@ -97,6 +97,24 @@ class ApplyHeldCorrectionsTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"SUCCEEDED", "FAILED"})
+    @DisplayName("F-BIL-12 E2·F-BIL-18 4단계 결제하는 중에 늘어난 정정을 거절했어도, 결제가 끝나면 앞서 보관한 정정을 반영한다")
+    void correctsAfterIncreaseRejected(String outcome) {
+        startPayment("PAY-1");
+        applyCharge.execute(correction(2, 2_000).endReason("THEFT_CONVERTED").build());
+        applyCharge.execute(correction(3, 8_000).build());
+
+        applyArrearsPaymentResult.execute(closed(outcome));
+
+        assertThat(fixture.row("SELECT * FROM arrears")).containsEntry("amount", 2_000);
+        assertThat(fixture.row("SELECT * FROM rental_charge"))
+                .containsEntry("applied_revision", 2L)
+                .containsEntry("amount", 2_000);
+        assertThat(fixture.texts("SELECT revision || '=' || result FROM charge_revision ORDER BY revision"))
+                .containsExactly("1=APPLIED", "2=APPLIED", "3=REJECTED");
+    }
+
+    @ParameterizedTest
     @CsvSource({"FAILED, 2000, UNPAID, 1", "CANCELED, 0, CANCELED, 0", "EXPIRED, 30000, UNPAID, 1"})
     @DisplayName("F-BIL-18 4단계 결제가 성립하지 않으면 납부 전 정정으로 반영하고, 0원이 되면 대여 제한도 푼다")
     void correctsAfterFailure(String outcome, int amount, String arrearsStatus, int unpaidCount) {

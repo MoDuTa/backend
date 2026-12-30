@@ -6,6 +6,7 @@ import com.moduta.billing.domain.charge.ChargeRejectReason;
 import com.moduta.billing.domain.charge.ChargeRevision;
 import com.moduta.billing.domain.charge.ChargeRevisionContent;
 import com.moduta.billing.domain.charge.ChargeRevisionRepository;
+import com.moduta.billing.domain.charge.PreviousRevision;
 import com.moduta.billing.domain.charge.RentalCharge;
 import com.moduta.common.persistence.DatabaseTime;
 import java.time.OffsetDateTime;
@@ -38,9 +39,10 @@ public class CorrectCharge {
     @Transactional
     public void execute(RentalCharge charge, ChargeRevisionContent content) {
         OffsetDateTime now = databaseTime.now().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC);
-        Optional<ChargeRejectReason> rejectReason = charge.findRejectReason(content);
+        PreviousRevision previous = findPrevious(charge, content);
+        Optional<ChargeRejectReason> rejectReason = previous.findRejectReason(content);
         if (rejectReason.isPresent()) {
-            corrector.reject(charge, content, rejectReason.get(), now);
+            corrector.reject(charge, previous, content, rejectReason.get(), now);
         } else if (arrears.findByRentalId(content.rentalId())
                 .filter(Arrears::isPaymentInProgress)
                 .isPresent()) {
@@ -48,6 +50,15 @@ public class CorrectCharge {
         } else {
             corrector.correct(charge, content, now);
         }
+    }
+
+    /** 보관한 정정은 결제가 끝나면 반영된다. 반영한 차수와 비교하면 결제하는 중에만 늘어난 정정을 받게 된다. */
+    private PreviousRevision findPrevious(RentalCharge charge, ChargeRevisionContent content) {
+        return revisions
+                .findHeld(content.rentalId())
+                .filter(held -> held.getRevision() < content.revision())
+                .map(PreviousRevision::of)
+                .orElseGet(() -> PreviousRevision.of(charge));
     }
 
     /** E1. 대여마다 가장 큰 차수만 보관한다. 결제가 끝난 트랜잭션에서 반영하고 그때 답한다. */
