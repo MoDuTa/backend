@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class CloseMigration {
     private final JdbcClient jdbc;
     private final PrecheckMigration precheck;
+    private final WithdrawalMigrationSources withdrawalSources;
     private final Clock clock;
     private final Outbox outbox;
 
@@ -214,7 +215,7 @@ public class CloseMigration {
                         .param(owner)
                         .query(String.class)
                         .single();
-        if ("WITHDRAWING".equals(status) || (owner == null && withdrawalPending(tenant, source.id())))
+        if ("WITHDRAWING".equals(status) || (owner == null && withdrawalSources.withdrawalPending(tenant, source.id())))
             return reply(member, "HELD", null, "WITHDRAWING", null);
         boolean pending = "FIRST_LOGIN".equals(status);
         boolean expiry = "RETENTION_EXPIRED".equals(member.closeReason());
@@ -270,7 +271,7 @@ public class CloseMigration {
         var row = state.get();
         if (!row.known()) return "RETENTION_UNKNOWN";
         if (!row.due()) return "RETENTION_NOT_EXPIRED";
-        if (row.owner() == null && withdrawalPending(tenant, source)) return "WITHDRAWING";
+        if (row.owner() == null && withdrawalSources.withdrawalPending(tenant, source)) return "WITHDRAWING";
         finish(tenant, source, row.owner(), row.owner() != null, "RETENTION_EXPIRED", row.now(), requests);
         return null;
     }
@@ -278,6 +279,11 @@ public class CloseMigration {
     // F-ACC-30 계정과 원천 잠금 뒤 가입 판정에 사용한 시각으로만 만료를 확정한다.
     void expireAtFirstLogin(String tenant, String source, String owner, Instant time) {
         finish(tenant, source, owner, true, "RETENTION_EXPIRED", time, new HashMap<>());
+    }
+
+    // F-ACC-32 A3은 만료 건을 닫은 뒤 소유자 이전까지 마치고 계정을 한 번만 정리한다.
+    void expireForTransfer(String tenant, String source, String owner, Instant at) {
+        finish(tenant, source, owner, true, "RETENTION_EXPIRED", at, new HashMap<>(), true);
     }
 
     private void finish(
@@ -288,6 +294,18 @@ public class CloseMigration {
             String reason,
             Instant time,
             Map<String, Request> requests) {
+        finish(tenant, source, owner, pending, reason, time, requests, false);
+    }
+
+    private void finish(
+            String tenant,
+            String source,
+            @Nullable String owner,
+            boolean pending,
+            String reason,
+            Instant time,
+            Map<String, Request> requests,
+            boolean transfer) {
         // 계정의 마지막 건인지는 지역과 기관을 가리지 않고, 보류 중인 등록도 포함해 판정한다.
         boolean purge = pending
                 && !jdbc.sql("""
@@ -326,18 +344,7 @@ public class CloseMigration {
                 .query((rs, n) -> new Request(rs.getString(1), source, "CLOSED", reason, rs.getString(2), time))
                 .list()
                 .forEach(r -> requests.put(r.id(), r));
-        if (purge && owner != null) purgeAccount(owner, time);
-    }
-
-    // 등록 응답이 WITHDRAWING이면 아직 원천에 소유자가 없다. 검증한 검사 판의 번호로 탈퇴 진행 여부만 확인한다.
-    private boolean withdrawalPending(String tenant, String source) {
-        return jdbc.sql("""
-                SELECT EXISTS(SELECT FROM migration_receipt r JOIN migration_match m USING(tenant_id,source_id,check_id)
-                    JOIN citizen_profile p ON p.phone_key=m.phone_key AND p.phone_key_version=m.phone_key_version
-                    JOIN account a ON a.account_id=p.account_id
-                    WHERE r.tenant_id=? AND r.source_id=? AND r.first_reason='WITHDRAWING'
-                    AND a.status='WITHDRAWING')
-                """).params(tenant, source).query(Boolean.class).single();
+        if (purge && !transfer && owner != null) purgeAccount(owner, time);
     }
 
     private void eraseSource(String tenant, String source) {
@@ -354,7 +361,7 @@ public class CloseMigration {
                 .update();
     }
 
-    private void purgeAccount(String owner, Instant time) {
+    void purgeAccount(String owner, Instant time) {
         record Owned(String tenant, String source) {}
         var sources = jdbc.sql("""
                 SELECT tenant_id,source_id FROM migration_source WHERE account_id=? AND is_closed
@@ -364,6 +371,10 @@ public class CloseMigration {
                 .query((rs, n) -> new Owned(rs.getString(1), rs.getString(2)))
                 .list();
         for (var s : sources) eraseSource(s.tenant(), s.source());
+        deletePendingAccount(owner, time);
+    }
+
+    void deletePendingAccount(String owner, Instant time) {
         jdbc.sql("DELETE FROM signup_proof WHERE account_id=?").param(owner).update();
         var applications = jdbc.sql("""
                 DELETE FROM first_login_application WHERE account_id=? RETURNING signup_request_id,status

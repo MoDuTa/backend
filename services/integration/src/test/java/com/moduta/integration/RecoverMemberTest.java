@@ -15,8 +15,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
+@org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 @SpringBootTest(
         properties = {
+            "moduta.migration.organization-name.ORG=Seoul",
+            "moduta.migration.progress-contact.ORG=120",
+            "moduta.migration.progress-until.ORG=2099-01-01T00:00:00Z",
             "moduta.migration.guidance-expiry.ORG=2099-01-01T00:00:00Z",
             "moduta.migration.guidance-renewal.ORG.roster.5.2=2099-01-01T00:00:00Z"
         })
@@ -52,6 +56,7 @@ class RecoverMemberTest {
         db.sql("insert into member_origin(origin_id,source_system_id,legacy_member_id) values('o','SOURCE','001')")
                 .update();
         f.member("m", "roster", "o");
+        if (info.getTestMethod().orElseThrow().getName().equals("lateRegistration")) return;
         if (info.getTestMethod().orElseThrow().getName().equals("conflictingHistory")) {
             f.batch("other", "roster", "FINAL");
             f.member("otherMember", "other", "o");
@@ -662,7 +667,11 @@ class RecoverMemberTest {
     @Test
     void retentionContract() {
         var f = new MigrationFixtures(db);
-        f.batch("final", "roster", "FINAL");
+        f.batch("failed", "roster", "FINAL");
+        db.sql(
+                        "update migration set is_current=false,precheck_started_at=now(),precheck_failed_at=now() where migration_id='failed'")
+                .update();
+        f.batch("final", "failed", "FINAL");
         f.member("fm", "final", "o");
         db.sql(
                         "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='final'")
@@ -671,6 +680,7 @@ class RecoverMemberTest {
                 .thenAnswer(i -> {
                     JsonNode body = i.getArgument(0);
                     assertThat(body.path("migrationRef").asString()).isEqualTo("roster");
+                    assertThat(body.path("previousId").asString()).isEqualTo("roster");
                     assertThat(body.path("finalId").asString()).isEqualTo("final");
                     var reply = response("APPLIED", "");
                     ((tools.jackson.databind.node.ObjectNode)
@@ -687,6 +697,44 @@ class RecoverMemberTest {
                 .thenReturn(response("HELD", "UNKNOWN"));
         assertThat(notices.send("final")).isTrue();
         assertThat(notices.send("final")).isTrue();
+        verify(client).retentions(any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 API-ACC-96 정정본에서 처음 등록한 회원은 등록 판부터 전달한다")
+    void lateRegistration() {
+        var f = new MigrationFixtures(db);
+        f.batch("first", "roster", "FINAL");
+        f.member("fm", "first", "o");
+        db.sql(
+                        "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='first'")
+                .update();
+        db.sql("update migration set is_current=false where migration_id='first'")
+                .update();
+        f.batch("later", "first", "FINAL");
+        f.member("lm", "later", "o");
+        db.sql(
+                        "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='later'")
+                .update();
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,purpose,request_hash,status,first_sent_at,attempt_no,batch_key,responded_at,account_result,finalized_at) values('r','lm','o','ACCOUNT',repeat('a',64),'STORED',now(),1,'initial',now(),'WAITING',now())")
+                .update();
+        when(client.retentions(any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(0);
+            assertThat(body.path("finalId").asString()).isEqualTo("later");
+            assertThat(body.path("previousId").asString()).isEqualTo("first");
+            var result = response("APPLIED", "");
+            var row = (tools.jackson.databind.node.ObjectNode)
+                    result.path("data").path("members").path(0);
+            row.remove("reason");
+            row.put("finalId", "later")
+                    .put("previousId", "first")
+                    .put("sourceVersion", "later")
+                    .put("retentionYears", 1);
+            return result;
+        });
+        assertThat(notices.send("later")).isTrue();
+        assertThat(notices.send("later")).isTrue();
         verify(client).retentions(any());
     }
 
@@ -771,5 +819,379 @@ class RecoverMemberTest {
                 .update();
         assertThat(notices.send("final")).isTrue();
         assertThat(sizes).containsExactly(100, 1, 1, 1);
+    }
+
+    @Test
+    @DisplayName("D-ITG-59 본인 조회 501건은 500명과 한 명으로 나누고 중복 번호는 한 번만 확인한다")
+    void citizenBatches() {
+        seed(501);
+        var response = json.createObjectNode();
+        var ids = response.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds");
+        db.sql("select request_id from transfer_request where request_id like 'x%'")
+                .query(String.class)
+                .list()
+                .forEach(ids::add);
+        ids.add(ids.path(0).asString());
+        when(client.requests("user")).thenReturn(response);
+        var sizes = new java.util.ArrayList<Integer>();
+        var keys = new java.util.HashSet<String>();
+        when(client.members(anyString(), any()))
+                .thenAnswer(i -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                                    .isActualTransactionActive())
+                            .isFalse();
+                    JsonNode body = i.getArgument(1);
+                    sizes.add(body.path("members").size());
+                    keys.add(i.getArgument(0));
+                    return replies(body);
+                });
+        recover.executeForUser("user");
+        assertThat(sizes).containsExactly(500, 1);
+        assertThat(keys).hasSize(2);
+        verify(client).requests("user");
+    }
+
+    @Test
+    @DisplayName("D-ITG-59 뒤섞인 응답에서 누락·중복·다른 소유자를 제외하고 정상 회원만 연결한다")
+    void partialLookup() {
+        seed(5);
+        var response = json.createObjectNode();
+        var ids = response.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds");
+        var requests = db.sql("select request_id from transfer_request where request_id like 'x%' order by request_id")
+                .query(String.class)
+                .list();
+        requests.forEach(ids::add);
+        when(client.requests("user")).thenReturn(response);
+        var result = json.createObjectNode();
+        var rows = result.putObject("data").putArray("members");
+        for (int n : new int[] {4, 3, 2, 1, 1}) {
+            var id = requests.get(n);
+            rows.addObject()
+                    .put("accountRequestId", id)
+                    .put("sourceSystemId", "SOURCE")
+                    .put("legacyMemberId", n == 2 ? "wrong" : id)
+                    .put("result", "LINKED")
+                    .put("userId", n == 3 ? "other" : "user")
+                    .put("firstLoginCompletedAt", "2026-12-01T00:00:00Z")
+                    .put("isFirstLoginPending", false);
+        }
+        when(client.members(anyString(), any())).thenReturn(result);
+        recover.executeForUser("user");
+        assertThat(db.sql("select origin_id from member_origin where user_id is not null")
+                        .query(String.class)
+                        .list())
+                .containsExactly(requests.get(4));
+    }
+
+    @Autowired
+    org.springframework.test.web.servlet.MockMvc mvc;
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder progress() {
+        return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/me/integration/migrations")
+                .with(com.moduta.common.web.testing.TrustedRequests.fromGateway()
+                        .tenant(new com.moduta.common.core.deployment.TenantId("001"))
+                        .user(com.moduta.common.core.user.UserRole.CITIZEN, "user"));
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 누락 복구 뒤 빈 목록과 Account 장애에서도 저장된 내역 유지")
+    void progressLookup() throws Exception {
+        var list = json.createObjectNode();
+        list.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds")
+                .add("r");
+        var empty = list.deepCopy();
+        ((tools.jackson.databind.node.ObjectNode) empty.path("data")).putArray("accountRequestIds");
+        when(client.requests("user"))
+                .thenReturn(list)
+                .thenReturn(empty)
+                .thenThrow(com.moduta.common.core.error.RemoteCallException.noResponse(
+                        "account", new java.io.IOException()));
+        var result = response("LINKED", "");
+        ((tools.jackson.databind.node.ObjectNode)
+                        result.path("data").path("members").path(0))
+                .put("userId", "user")
+                .put("isFirstLoginPending", false)
+                .putNull("firstLoginCompletedAt");
+        when(client.members(anyString(), any())).thenReturn(result);
+        for (int i = 0; i < 3; i++)
+            mvc.perform(progress())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                            .isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                                    "$.data[0].organizationName")
+                            .value("Seoul"));
+        verify(client, times(3)).requests("user");
+        verify(client).members(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 다른 지역·회원 응답과 검색 조건은 연결 근거가 되지 않는다")
+    void invalidLookup() throws Exception {
+        var wrong = json.createObjectNode();
+        wrong.putObject("data")
+                .put("userId", "other")
+                .put("tenantId", "002")
+                .putArray("accountRequestIds")
+                .add("r");
+        when(client.requests("user")).thenReturn(wrong);
+        mvc.perform(progress().param("userId", "other"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                        .isBadRequest());
+        mvc.perform(progress())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                        .isNotFound());
+        verify(client).requests("user");
+        verify(client, never()).members(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 기존 연결이 있어도 누락을 확인하고 재조회 때 새 키로 재시도한다")
+    void coexist() throws Exception {
+        var f = new MigrationFixtures(db);
+        f.origin("user", false);
+        f.member("existing", "roster", "user");
+        f.register("existing", "user", "LINKED");
+        db.sql("update transfer_request set result_ref='user' where request_id='existing'")
+                .update();
+        var list = json.createObjectNode();
+        list.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds")
+                .add("existing")
+                .add("r");
+        when(client.requests("user")).thenReturn(list);
+        var keys = new java.util.HashSet<String>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            keys.add(i.getArgument(0));
+            JsonNode body = i.getArgument(1);
+            assertThat(body.path("members").size()).isOne();
+            assertThat(body.path("members").path(0).path("accountRequestId").asString())
+                    .isEqualTo("r");
+            if (keys.size() == 1) throw new org.springframework.web.client.ResourceAccessException("timeout");
+            var result = response("LINKED", "");
+            ((tools.jackson.databind.node.ObjectNode)
+                            result.path("data").path("members").path(0))
+                    .put("userId", "user")
+                    .put("isFirstLoginPending", false)
+                    .putNull("firstLoginCompletedAt");
+            return result;
+        });
+        for (int n = 1; n <= 2; n++)
+            mvc.perform(progress())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                            .isOk())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath(
+                                    "$.data.length()")
+                            .value(n));
+        assertThat(keys).hasSize(2);
+        verify(client, times(2)).requests("user");
+    }
+
+    @Test
+    @DisplayName("D-ITG-59 기존 대기와 누락을 합치고 등록 헤더가 다른 요청은 별도 처리한다")
+    void distinctHeaders() {
+        seed(2);
+        var ids = db.sql("select request_id from transfer_request where request_id like 'x%' order by request_id")
+                .query(String.class)
+                .list();
+        db.sql("update member_origin set user_id='user',is_first_login_pending=true where origin_id='o'")
+                .update();
+        db.sql(
+                        "update temporary_record set request_data=jsonb_set(request_data,'{0,serviceName}',to_jsonb('different'::text)) where request_id=?")
+                .param(ids.getFirst())
+                .update();
+        var list = json.createObjectNode();
+        var requests = list.putObject("data")
+                .put("userId", "user")
+                .put("tenantId", "001")
+                .putArray("accountRequestIds");
+        ids.forEach(requests::add);
+        when(client.requests("user")).thenReturn(list);
+        var sizes = new java.util.HashMap<String, Integer>();
+        when(client.members(anyString(), any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(1);
+            sizes.put(body.path("serviceName").asString(), body.path("members").size());
+            return replies(body);
+        });
+        recover.executeForUser("user");
+        assertThat(sizes).containsEntry("service", 2).containsEntry("different", 1);
+    }
+
+    @Autowired
+    com.moduta.integration.application.ReadMigrationProgress progressReader;
+
+    private void linkForProgress(String origin) {
+        var f = new MigrationFixtures(db);
+        db.sql(
+                        "insert into member_origin(origin_id,source_system_id,legacy_member_id,user_id,is_first_login_pending) values(?,'SOURCE',?,'user',false)")
+                .params(origin, origin)
+                .update();
+        if (origin.equals("user")) f.batch("finalProgress", "roster", "FINAL");
+        f.member(origin, "finalProgress", origin);
+        f.register(origin, origin, "LINKED");
+        db.sql("update transfer_request set result_ref='user' where request_id=?")
+                .param(origin)
+                .update();
+        var list = json.createObjectNode();
+        list.putObject("data").put("tenantId", "001").put("userId", "user").putArray("accountRequestIds");
+        when(client.requests("user")).thenReturn(list);
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 같은 기관 전체 대조가 끝나야 완료 한 건을 표시한다")
+    void wholeOrganization() {
+        linkForProgress("user");
+        linkForProgress("second");
+        db.sql("update migration_member set status='COMPLETED',compared_at=now() where member_id='user'")
+                .update();
+        var page = progressReader.execute("user", "001", null, 20);
+        assertThat(page.data()).hasSize(2).allMatch(i -> i.category().equals("ACCOUNT"));
+        db.sql("update migration_member set status='COMPLETED',compared_at=now() where member_id='second'")
+                .update();
+        assertThat(progressReader.execute("user", "001", null, 20).data())
+                .hasSize(1)
+                .allMatch(i -> i.category().equals("OVERALL"));
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 불일치로 앞 항목이 빠져도 뒤 항목을 건너뛰지 않는다")
+    void stableProgressCursor() {
+        linkForProgress("user");
+        linkForProgress("second");
+        var first = progressReader.execute("user", "001", null, 1);
+        var cursor = first.page().nextCursor();
+        assertThat(cursor).isNotNull();
+        var id = java.util.stream.Stream.of("user", "second")
+                .min(java.util.Comparator.comparing(v -> com.moduta.integration.application.ReceiveAssets.digest(
+                        v.getBytes(java.nio.charset.StandardCharsets.UTF_8))))
+                .orElseThrow();
+        db.sql("update migration_member set status='HELD',hold_reason='ITG_NAME_MISMATCH' where member_id=?")
+                .param(id)
+                .update();
+        var next = progressReader.execute("user", "001", cursor, 1);
+        assertThat(next.data()).hasSize(1);
+        assertThat(next.page().nextCursor()).isNull();
+        assertThat(progressReader.execute("user", "001", null, 20).data()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 기한 경과 시 숨기고 운영 종료 시 409")
+    void hiddenProgress() throws Exception {
+        linkForProgress("user");
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '4 years'")
+                .update();
+        mvc.perform(progress())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                        .isNotFound());
+        db.sql("update tenant_state set status='ENDED'").update();
+        mvc.perform(progress())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status()
+                        .isConflict());
+    }
+
+    private void progressItem(String kind) {
+        db.sql(
+                        "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values(?,'finalProgress','ORG','config',?,?,repeat('a',64),1)")
+                .params(kind, kind, kind)
+                .update();
+        db.sql(
+                        "insert into item_origin(item_id,origin_id,kind,legacy_org_id,source_system_id,source_item_id,first_hash,wallet_unit) values('item','user',?,'ORG','SOURCE','item',repeat('b',64),case when ?='WALLET' then 'POINT' end)")
+                .params(kind, kind)
+                .update();
+        db.sql(
+                        "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status) values('entry',?,2,'user','item','WAITING')")
+                .param(kind)
+                .update();
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 만료 미발급은 대조 완료 뒤에도 만료일과 함께 안내한다")
+    void expiredPass() {
+        linkForProgress("user");
+        progressItem("PASS");
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '1 day'")
+                .update();
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,item_id,account_request_id,purpose,request_hash,status,first_sent_at,responded_at,finalized_at,attempt_no,result_ref,pass_result,original_expires_at) values('pass','user','user','item','user','PASS',repeat('a',64),'STORED',now(),now(),now(),1,'receipt','EXPIRED',now())")
+                .update();
+        db.sql("update migration_item set status='CONFIRMED',compared_at=now()").update();
+        db.sql("update migration_member set status='COMPLETED',compared_at=now() where member_id='user'")
+                .update();
+        var data = progressReader.execute("user", "001", null, 20).data();
+        assertThat(data).hasSize(2);
+        assertThat(data.getLast().reason()).contains("발급되지 않았습니다");
+        assertThat(data.getLast().originalExpiresAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 원본 정정 때만 승인된 문의처를 안내한다")
+    void heldRental() {
+        linkForProgress("user");
+        progressItem("RENTAL");
+        db.sql("update migration_item set status='HELD',reason_code='ITG_RENTAL_MAPPING_UNKNOWN'")
+                .update();
+        var item = progressReader.execute("user", "001", null, 20).data().getLast();
+        assertThat(item.reason()).contains("기존 기관");
+        assertThat(item.contact()).isEqualTo("120");
+        assertThat(item.nextAction()).isEqualTo("기존 기관의 안내를 확인해 주세요.");
+        for (String code :
+                java.util.List.of("ITG_TRANSFER_CONFLICT", "ITG_CLOSE_CHECK_FAILED", "ITG_MEMBER_CONFLICT")) {
+            db.sql("update migration_item set reason_code=?").param(code).update();
+            var held = progressReader.execute("user", "001", null, 20).data().getLast();
+            assertThat(held.contact()).isEqualTo("120");
+            assertThat(held.reason()).contains("기존 기관");
+            assertThat(held.nextAction()).isEqualTo("기존 기관의 안내를 확인해 주세요.");
+        }
+        db.sql("update migration_item set reason_code='ITG_RENTAL_COPY_PENDING'")
+                .update();
+        assertThat(progressReader
+                        .execute("user", "001", null, 20)
+                        .data()
+                        .getLast()
+                        .contact())
+                .isNull();
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 운영 중지 중 처리 중인 계정 요청은 선점하지 않는다")
+    void pausedProcessing() {
+        linkForProgress("user");
+        db.sql(
+                        "update transfer_request set status='PROCESSING',finalized_at=null,account_result=null,responded_at=null where request_id='r'")
+                .update();
+        db.sql("update tenant_state set status='PAUSED'").update();
+        var list = json.createObjectNode();
+        list.putObject("data")
+                .put("tenantId", "001")
+                .put("userId", "user")
+                .putArray("accountRequestIds")
+                .add("r");
+        when(client.requests("user")).thenReturn(list);
+        assertThat(progressReader.execute("user", "001", null, 20).data()).hasSize(1);
+        verify(client, never()).members(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("API-ITG-07 마일리지 정정 보류 때 잔액 부족으로 단정하지 않는다")
+    void walletHeldProgress() {
+        linkForProgress("user");
+        progressItem("WALLET");
+        db.sql("update migration_item set status='HELD',reason_code='ITG_WALLET_HELD'")
+                .update();
+        var item = progressReader.execute("user", "001", null, 20).data().getLast();
+        assertThat(item.status()).isEqualTo("HELD");
+        assertThat(item.reason()).isEqualTo("마일리지 정정 확인 중");
+        assertThat(item.contact()).isNull();
+        assertThat(item.nextAction()).isNull();
     }
 }

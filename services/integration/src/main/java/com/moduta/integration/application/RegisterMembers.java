@@ -75,7 +75,7 @@ public class RegisterMembers {
                 .query(Boolean.class)
                 .single());
         require(db.sql(
-                        "select is_current and status='VERIFIED' and revoked_at is null from migration where migration_id=? for update")
+                        "select is_current and status='VERIFIED' and revoked_at is null and precheck_failed_at is null from migration where migration_id=? for update")
                 .param(migration)
                 .query(Boolean.class)
                 .single());
@@ -115,7 +115,19 @@ public class RegisterMembers {
                             .distinct()
                             .sorted()
                             .toList()));
-            var data = client.check(body).path("data");
+            JsonNode data;
+            try {
+                data = client.check(body).path("data");
+            } catch (com.moduta.common.core.error.RemoteCallException ex) {
+                if (Integer.valueOf(409).equals(ex.getStatus()) && ex.hasCode("ACC_MIGRATION_SCOPE_MISMATCH"))
+                    failPrecheck(migration);
+                throw ex;
+            }
+            if ("FAILED".equals(data.path("status").asString(""))
+                    && data.path("sourceVersion").equals(head.path("sourceVersion"))) {
+                failPrecheck(migration);
+                return;
+            }
             if ("CHECKING".equals(data.path("status").asString(""))) return;
             require("DONE".equals(data.path("status").asString(""))
                     && data.path("sourceVersion").equals(head.path("sourceVersion"))
@@ -161,14 +173,19 @@ public class RegisterMembers {
         String key = id();
         int size = 0;
         for (var row : members) {
-            db.sql(
-                            "update migration_member set status='REGISTERING',hold_reason=null where member_id=? and status='HELD' and hold_reason='ITG_ACCOUNT_DEFERRED' and exists(select from transfer_request where origin_id=? and purpose='ACCOUNT' and status='HELD' and reason_code='ITG_ACCOUNT_DEFERRED')")
-                    .params(row.member, row.origin)
-                    .update();
-            String state = db.sql("select status from migration_member where member_id=? for update")
+            String state = db.sql(
+                            "select case when t.service_opened_at is null or clock_timestamp()<member_deadline(m.origin_id,t.service_opened_at) then m.status else 'EXPIRED' end from migration_member m cross join tenant_state t where t.singleton_id=1 and m.member_id=? for update of m")
                     .param(row.member)
                     .query(String.class)
                     .single();
+            if ("EXPIRED".equals(state)) continue;
+            if ("HELD".equals(state)) {
+                int resumed = db.sql(
+                                "update migration_member set status='REGISTERING',hold_reason=null where member_id=? and status='HELD' and hold_reason='ITG_ACCOUNT_DEFERRED' and exists(select from transfer_request where origin_id=? and purpose='ACCOUNT' and status='HELD' and reason_code='ITG_ACCOUNT_DEFERRED')")
+                        .params(row.member, row.origin)
+                        .update();
+                if (resumed == 1) state = "REGISTERING";
+            }
             if (!Set.of("STAGED", "REGISTERING").contains(state)) continue;
             var old = db.sql(
                             "select request_id,batch_key,status,member_id from transfer_request where origin_id=? and purpose='ACCOUNT' and status not in ('REJECTED','ENDED')")
@@ -362,5 +379,13 @@ for update of q
                     .param(req.id)
                     .update();
         }
+    }
+
+    private void failPrecheck(String migration) {
+        tx.executeWithoutResult(t -> db.sql("""
+update migration set precheck_failed_at=clock_timestamp()
+where migration_id=? and is_current and status='VERIFIED' and phase='FINAL' and revoked_at is null
+and phone_checked_at is null and precheck_failed_at is null
+""").param(migration).update());
     }
 }

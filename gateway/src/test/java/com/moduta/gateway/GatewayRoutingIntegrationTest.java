@@ -154,6 +154,10 @@ class GatewayRoutingIntegrationTest {
     }
 
     private String token(String user, int seconds) throws Exception {
+        return token(user, SID, 3L, seconds);
+    }
+
+    private String token(String user, String session, long version, int seconds) throws Exception {
         Instant now = Instant.now();
         var jwt = new SignedJWT(
                 new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("fixture").build(),
@@ -161,8 +165,8 @@ class GatewayRoutingIntegrationTest {
                         .issuer("account")
                         .audience("gateway")
                         .subject(user)
-                        .claim("sessionId", SID)
-                        .claim("sessionVersion", 3L)
+                        .claim("sessionId", session)
+                        .claim("sessionVersion", version)
                         .issueTime(Date.from(now.minusSeconds(30)))
                         .expirationTime(Date.from(now.plusSeconds(seconds)))
                         .build());
@@ -276,6 +280,47 @@ class GatewayRoutingIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(200);
         upstream.verify(1, getRequestedFor(urlEqualTo(path)));
         assertThat(forwarded().getHeaders().getHeader("X-User-ID").values()).containsExactly(USER);
+    }
+
+    @Test
+    @DisplayName("RT-GWY-68 API-ACC-82 번호 변경 재전송은 종료된 세션을 거절하고 새 세션으로 같은 키와 본문을 전달한다")
+    void phoneChangeReplay() throws Exception {
+        String path = "/me/account/phone-changes";
+        String key = UUID.randomUUID().toString();
+        String body = """
+                {"newPhone":"01000000002","verificationId":"%s","reauthProof":"fixture"}
+                """.formatted(UUID.randomUUID());
+        var retry = request(path)
+                .header("Idempotency-Key", key)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        String user = UUID.randomUUID().toString();
+        String sessionKey = "account:session:" + user;
+        String previous = token(user, 300);
+        var ended = Map.of("accountId", user, "result", "BLOCKED", "blockReason", "SESSION_MISMATCH");
+        redis.opsForValue().set(sessionKey, json.writeValueAsString(ended)).block();
+
+        var denied = send(retry.copy().header("Authorization", previous));
+        assertThat(denied.statusCode()).isEqualTo(401);
+        assertThat(denied.body()).contains("GWY_SESSION_ENDED");
+        upstream.verify(0, postRequestedFor(urlEqualTo(path)));
+
+        String session = UUID.randomUUID().toString();
+        var current = sessionFor("CITIZEN")
+                .put("accountId", user)
+                .put("sessionId", session)
+                .put("sessionVersion", 5L);
+        redis.opsForValue().set(sessionKey, current.toString()).block();
+        var accepted = send(retry.copy().header("Authorization", token(user, session, 5L, 300)));
+        assertThat(accepted.statusCode()).isEqualTo(200);
+        upstream.verify(
+                1,
+                postRequestedFor(urlEqualTo(path))
+                        .withHeader("X-User-ID", equalTo(user))
+                        .withHeader("X-Session-ID", equalTo(session))
+                        .withHeader("X-Session-Version", equalTo("5"))
+                        .withHeader("Idempotency-Key", equalTo(key))
+                        .withRequestBody(equalTo(body)));
     }
 
     private static final String CURRENT = "/me/gateway/sessions/current";

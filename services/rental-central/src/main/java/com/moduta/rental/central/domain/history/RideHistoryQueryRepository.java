@@ -101,6 +101,32 @@ public class RideHistoryQueryRepository {
                 .optional();
     }
 
+    /** 그 지자체에 회원과 연결된 대여가 남아 있는지. 상세를 넘겨받지 않은 대여도 센다. */
+    public boolean hasLinked(String tenantId) {
+        // 하나도 없으면 그 지자체의 행을 모두 읽는다. 다른 지자체의 행은 읽지 않게 번호 범위를 함께 적는다(ERD 3.43)
+        return jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM ride_history
+                    WHERE tenant_id = :tenantId AND user_id IS NOT NULL
+                      AND ride_id BETWEEN :tenantId || '-00000000-0000-0000-0000-000000000000'
+                                      AND :tenantId || '-ffffffff-ffff-ffff-ffff-ffffffffffff')
+                """).param("tenantId", tenantId).query(Boolean.class).single();
+    }
+
+    /** 시민 본인이 상세를 볼 수 있는 대여가 그 지자체에 있는지. 조건은 {@link #findMinePreserved}와 1년 기준을 합친 것이다. */
+    public boolean hasViewable(String tenantId, RideVisibility visibility) {
+        return jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM ride_history
+                    WHERE tenant_id = :tenantId AND user_id IS NOT NULL
+                      AND is_detail_preserved AND is_end_received AND ended_at >= :detailFrom)
+                """)
+                .param("tenantId", tenantId)
+                .param("detailFrom", visibility.detailFrom())
+                .query(Boolean.class)
+                .single();
+    }
+
     /** 보존한 차수별 요금. 차수 순서다. */
     public List<RideFeeRevision> findFees(String rideId) {
         return jdbc.sql("SELECT * FROM ride_fee_history WHERE ride_id = :rideId ORDER BY revision")

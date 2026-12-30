@@ -31,6 +31,10 @@ public final class PostgresTestContainer {
         private static PostgreSQLContainer start() {
             PostgreSQLContainer postgres = new PostgreSQLContainer(TestImages.get("postgres"))
                     .withDatabaseName("moduta")
+                    // Spring은 설정이 다른 컨텍스트를 32개까지 남겨 두고, 컨텍스트마다 연결 풀(최대 5개)이 하나씩 있다.
+                    // 기본 한도 100개로는 모자라 로컬 DB(local/compose.yaml)와 같은 값으로 올린다.
+                    // 명령을 바꾸면 Testcontainers가 넣던 fsync=off가 빠지므로 함께 적는다
+                    .withCommand("postgres", "-c", "fsync=off", "-c", "max_connections=300")
                     .withCopyFileToContainer(
                             MountableFile.forClasspathResource("init-schemas.sql"),
                             "/docker-entrypoint-initdb.d/init-schemas.sql");

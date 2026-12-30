@@ -208,7 +208,7 @@ public class RegisterMigration {
                     UNION ALL SELECT FROM migration_receipt r WHERE r.tenant_id=b.tenant_id AND r.source_id=s.source_id
                      AND r.close_type IS NOT NULL AND r.close_reason IS DISTINCT FROM 'RETENTION_EXPIRED') THEN 'ORG_EXCLUDED'
                     WHEN s.is_closed AND EXISTS (SELECT FROM migration_request r WHERE r.tenant_id=b.tenant_id
-                        AND r.source_id=s.source_id AND r.close_reason='RETENTION_EXPIRED'
+                        AND r.source_id=s.source_id AND (r.close_reason='RETENTION_EXPIRED' OR r.withdrawal_id IS NOT NULL)
                         UNION ALL SELECT FROM migration_receipt r WHERE r.tenant_id=b.tenant_id
                         AND r.source_id=s.source_id AND r.close_reason='RETENTION_EXPIRED') THEN 'MIGRATION_CLOSED'
                     ELSE m.result END,
@@ -221,7 +221,9 @@ public class RegisterMigration {
             LEFT JOIN migration_match m ON m.tenant_id=b.tenant_id AND m.check_id=c.check_id AND m.source_id=s.source_id
             LEFT JOIN LATERAL (
                 SELECT member_ref_hash FROM migration_receipt r WHERE r.tenant_id=b.tenant_id AND r.source_id=s.source_id
-                  AND r.check_id=c.check_id AND r.migration_id=b.migration_id AND r.close_type IS NOT NULL LIMIT 1
+                  AND r.check_id=c.check_id AND r.migration_id=b.migration_id AND (r.close_type IS NOT NULL OR EXISTS (
+                    SELECT FROM migration_request w WHERE w.tenant_id=r.tenant_id AND w.source_id=r.source_id
+                      AND w.withdrawal_id IS NOT NULL)) LIMIT 1
             ) proof ON s.is_closed
             WHERE b.tenant_id=? AND b.migration_id=? AND b.legacy_org_id=? AND c.status='DONE'
             AND (c.migration_id IS NULL OR c.migration_id=b.migration_id)
@@ -229,7 +231,7 @@ public class RegisterMigration {
             AND (m.source_id IS NOT NULL OR proof.member_ref_hash IS NOT NULL OR
                  (s.is_closed AND EXISTS (SELECT FROM migration_request old
                     WHERE old.tenant_id=b.tenant_id AND old.source_id=s.source_id AND old.migration_id=b.migration_id
-                    AND old.close_type IS NOT NULL AND old.check_id IS NULL)))
+                    AND (old.close_type IS NOT NULL OR old.withdrawal_id IS NOT NULL) AND old.check_id IS NULL)))
             AND s.source_system_id=? AND s.legacy_member_key=? AND s.issue_round IS NOT DISTINCT FROM ?
             """)
                 .param(tenant)

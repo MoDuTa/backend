@@ -83,9 +83,11 @@ public class ChangeAdminStatus {
         }
         if (!scope.manages(role)) throw ACC_ACCOUNT_NOT_FOUND.failure();
         for (int attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) access.require(manager, scope.manager);
             var before = target(manager, id, role, expectedVersion, stop, false);
-            if (stop) sessions.prepare(before);
-            else if (scope == Scope.LOCAL) access.manage(Objects.requireNonNull(manager.tenantId()));
+            if (stop) {
+                if (!sessions.prepare(before)) continue;
+            } else if (scope == Scope.LOCAL) access.manage(Objects.requireNonNull(manager.tenantId()));
 
             var result = Objects.requireNonNull(tx.execute(transaction -> {
                 access.require(manager, scope.manager);

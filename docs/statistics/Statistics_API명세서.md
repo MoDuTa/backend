@@ -213,7 +213,7 @@ Authorization: Bearer <access-token>
 - GET `/internal/statistics/recon-scopes/{tenantId}` · F-STT-04 일 1회 실제 기록 대조 · 보정(E3) · D-STT-10, D-STT-18, D-STT-21, Rent D-RNT-144
 - 부르는 서비스는 tenant다. 철거 전 확인(Tenant F-TNT-12 정리 확인의 마감 대조 증빙)에서 대여 통계의 '마감 날짜까지 대조 완료' 기록을 읽는다.
 - statistics는 `recon_scope`에 저장한 값만 답한다. 이 요청 안에서 대조를 돌리거나 다른 서비스를 부르지 않는다. 철거 뒤에도 이전 지자체 번호로 답한다(ERD 6장).
-- 증빙은 `scopeStatus`가 `COMPLETED`인 원천뿐이다. `ACTIVE`(마감 표시만 받았거나 아직 대조 중)와 `NO_RESPONSE`(무응답 제외)는 완료가 아니다. 대여 원천(`RENTAL`)이 `COMPLETED`여야 statistics 쪽 증빙이 갖춰진다.
+- 증빙은 `scopeStatus`가 `COMPLETED`이고 `pendingCount`가 0인 원천뿐이다. `ACTIVE`(마감 표시만 받았거나 아직 대조 중)와 `NO_RESPONSE`(무응답 제외)는 완료가 아니다. `COMPLETED` 뒤에 90일 초과 지연 이벤트 등으로 `recon_pending`에 다시 볼 날짜가 생기면 `ACTIVE`로 되돌아(`closedAt = null`, `isAllCompleted = false`) 다음 일일 대조에서 처리한 뒤 다시 `COMPLETED`가 된다. 대여 원천(`RENTAL`)이 `COMPLETED`이고 `pendingCount`가 0이어야 statistics 쪽 증빙이 갖춰진다.
 - 무응답이면 tenant는 완료로 보지 않고 철거를 보류한 채 다음 확인 때 다시 묻는다. 조회라서 그대로 다시 불러도 된다.
 
 **요청**
@@ -230,7 +230,7 @@ Authorization: Bearer <access-token>
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.tenantId | string | N | 지자체 번호 |
-| 200 | data.isAllCompleted | boolean | N | 대조 원천(`RENTAL`)이 `COMPLETED`인지 |
+| 200 | data.isAllCompleted | boolean | N | 대조 원천(`RENTAL`)이 `COMPLETED`이고 `pendingCount`가 0인지 |
 | 200 | data.sources | object[] | N | 원천별 대조 대상 상태. 대조 대상에 든 적 없는 원천은 넣지 않음(0~1건) |
 | 200 | data.sources[].sourceService | string | N | `RENTAL` rental(F-RNT-32)의 대여와 두 정정 목록 |
 | 200 | data.sources[].scopeStatus | string | N | `ACTIVE` 대조 대상, `COMPLETED` 마감 날짜까지 대조 완료, `NO_RESPONSE` 무응답 제외(마감 날짜 미수신, 완료 증빙 제외) |

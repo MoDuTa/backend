@@ -74,7 +74,7 @@ public class AccountLink {
  and not exists(select from migration_member m where m.origin_id=o.origin_id and m.status='HELD' and m.hold_reason in ('ITG_NAME_MISMATCH','ITG_BIRTH_DATE_MISMATCH'))
  and ((o.user_id is null and ?='') or (o.is_first_login_pending and o.user_id=coalesce(nullif(?,''),?)))
  and not exists(select from transfer_request x where x.origin_id=o.origin_id and x.purpose='MEMBER_CLOSE' and x.status<>'REJECTED')
- and exists(select from tenant_state where singleton_id=1 and status<>'ENDED' and (service_opened_at is null or ?<service_opened_at+interval '3 years'))
+ and exists(select from tenant_state where singleton_id=1 and status<>'ENDED' and (service_opened_at is null or ?<member_deadline(o.origin_id,service_opened_at)))
  returning o.origin_id
  """)
                     .params(

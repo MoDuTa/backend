@@ -263,6 +263,56 @@ public class BillingTestConfig {
             }
         }
 
+        /** 이용권이 이미 있는 회원의 전액 환불 요청 */
+        public void addPassRefund(String refundAttemptId, String passId, String status) {
+            jdbc.sql("""
+                    INSERT INTO pass_refund
+                        (refund_attempt_id, pass_id, user_id, tenant_id, request_key, payment_id, payment_item_id, amount,
+                         refund_rule, status, card_cancel_amount, mileage_restore_amount, requested_at, closed_at)
+                    SELECT :id, pass_id, user_id, tenant_id, 'K-' || :id, 'PAY-' || :id, 'ITEM-' || :id, price, 'FULL',
+                           :status, price, 0, :now, CASE WHEN :status <> 'CHECKING' THEN :now END
+                    FROM pass WHERE pass_id = :passId
+                    """)
+                    .param("id", refundAttemptId)
+                    .param("passId", passId)
+                    .param("status", status)
+                    .param("now", START)
+                    .update();
+        }
+
+        /** 등록해 둔 미납을 납부한 뒤 100원 감액한 정정. {@code FIXED}가 아니면 100원을 돌려주는 차액 환불이 있다. */
+        public void addCorrection(String arrearsId, String status) {
+            jdbc.sql("""
+                    UPDATE arrears
+                    SET status = 'PAID', paid_amount = amount, amount = amount - 100, payment_id = 'PAY-' || arrears_id,
+                        payment_item_id = 'ITEM-' || arrears_id, paid_at = :now
+                    WHERE arrears_id = :id
+                    """).param("id", arrearsId).param("now", START).update();
+            jdbc.sql("""
+                    UPDATE member SET unpaid_count = unpaid_count - 1
+                    WHERE user_id = (SELECT user_id FROM arrears WHERE arrears_id = ?)
+                    """).param(arrearsId).update();
+            jdbc.sql("""
+                    INSERT INTO charge_revision
+                        (rental_id, revision, tenant_id, amount, end_reason, result, received_at, processed_at)
+                    SELECT rental_id, 2, tenant_id, amount, 'RETURNED', 'APPLIED', :now, :now
+                    FROM arrears WHERE arrears_id = :id
+                    """).param("id", arrearsId).param("now", START).update();
+            jdbc.sql("""
+                    INSERT INTO charge_correction
+                        (rental_id, revision, arrears_id, user_id, tenant_id, before_amount, after_amount, refund_amount,
+                         status, attempt_seq, completed_at)
+                    SELECT rental_id, 2, arrears_id, user_id, tenant_id, amount + 100, amount,
+                           CASE WHEN :status = 'FIXED' THEN 0 ELSE 100 END, :status,
+                           CASE WHEN :status = 'FIXED' THEN 0 ELSE 1 END, CASE WHEN :status = 'REFUNDED' THEN :now END
+                    FROM arrears WHERE arrears_id = :id
+                    """)
+                    .param("id", arrearsId)
+                    .param("status", status)
+                    .param("now", START)
+                    .update();
+        }
+
         public Map<String, Object> row(String sql) {
             return jdbc.sql(sql).query().singleRow();
         }

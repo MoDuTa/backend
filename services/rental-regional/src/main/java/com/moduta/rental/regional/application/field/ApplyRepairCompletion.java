@@ -1,6 +1,8 @@
 package com.moduta.rental.regional.application.field;
 
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.rental.regional.application.bike.BikeLocks;
+import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.field.dto.ApplyRepairCompletionCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyRepairCompletionResult;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
@@ -26,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ApplyRepairCompletion {
 
-    private final FieldBikes bikes;
+    private final BikeLocks bikes;
     private final FirstResults firstResults;
     private final BikeUsageRepository usages;
     private final UsageRestrictionRepository restrictions;
@@ -40,7 +42,7 @@ public class ApplyRepairCompletion {
                 command.getBikeNo(),
                 null,
                 command.getBikeVersion());
-        Optional<FieldBike> bike = bikes.lock(command.getBikeNo());
+        Optional<LockedBike> bike = bikes.lock(command.getBikeNo());
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         Optional<ApplyRepairCompletionResult> first = firstResults.find(request, ApplyRepairCompletionResult.class);
         if (first.isPresent()) {
@@ -56,7 +58,7 @@ public class ApplyRepairCompletion {
     }
 
     private ApplyRepairCompletionResult apply(
-            ApplyRepairCompletionCommand command, FieldBike bike, OffsetDateTime now) {
+            ApplyRepairCompletionCommand command, LockedBike bike, OffsetDateTime now) {
         // 정비 중이 아니면 기다려도 달라지지 않으므로 먼저 본다
         if (bike.usage().status() != UsageStatus.IN_REPAIR) {
             return reject(command, bike, RejectCode.NOT_IN_MAINTENANCE, false);
@@ -78,7 +80,7 @@ public class ApplyRepairCompletion {
     }
 
     private static ApplyRepairCompletionResult reject(
-            ApplyRepairCompletionCommand command, FieldBike bike, RejectCode rejectCode, boolean isRetryable) {
+            ApplyRepairCompletionCommand command, LockedBike bike, RejectCode rejectCode, boolean isRetryable) {
         return new ApplyRepairCompletionResult(
                 command.getRepairNo(),
                 rejectCode,

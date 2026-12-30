@@ -6,6 +6,7 @@ import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.common.tenant.AppliedTenantStatus;
 import com.moduta.rental.regional.application.port.NotificationEventPort;
 import com.moduta.rental.regional.domain.rental.OpenRental;
+import com.moduta.rental.regional.domain.rental.StartedRental;
 import com.moduta.rental.regional.infra.event.publish.dto.NotificationRequestedPayload;
 import java.time.OffsetDateTime;
 import java.util.Map;
@@ -35,5 +36,22 @@ class NotificationEventPublisher implements NotificationEventPort {
                 .params(Map.of("tenantStatus", applied.status().name(), "appliedNo", applied.appliedNo()))
                 .build();
         outbox.add(OutboxEvent.of(TYPE, "notification-requested", rental.userId(), payload));
+    }
+
+    @Override
+    public void requestLateConfirmed(String causeId, String userId, StartedRental rental, OffsetDateTime now) {
+        OffsetDateTime startedAt = KoreanTime.of(rental.startedAt().toInstant());
+        OffsetDateTime dueAt = KoreanTime.of(rental.dueAt().toInstant());
+        NotificationRequestedPayload payload = NotificationRequestedPayload.builder()
+                .alertType("LATE_CONFIRMED")
+                .targetUserId(userId)
+                .occurredAt(KoreanTime.of(now.toInstant()))
+                .validUntil(dueAt)
+                .priority("URGENT")
+                .causeId(causeId)
+                .businessId(rental.rentalId())
+                .params(Map.of("bikeNo", rental.bikeNo(), "startedAt", startedAt, "dueAt", dueAt))
+                .build();
+        outbox.add(OutboxEvent.of(TYPE, "notification-requested", userId, payload));
     }
 }
