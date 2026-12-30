@@ -23,10 +23,18 @@ public record CentralFixture(JdbcClient jdbc) {
 
     /** 반영 대기 요금 */
     public void addBlockingFee(String userId) {
+        addBlockingFee(userId, "001-0193d4e7-1da0-7fa4-a501-f4c7b1632002", OffsetDateTime.now());
+    }
+
+    public void addBlockingFee(String userId, String rentalId, OffsetDateTime registeredAt) {
         jdbc.sql("""
                 INSERT INTO rental_fee_state (rental_id, tenant_id, user_id, first_amount, is_blocking, registered_at)
-                VALUES ('001-0193d4e7-1da0-7fa4-a501-f4c7b1632002', '001', ?, 1000, true, now())
-                """).param(userId).update();
+                VALUES (:id, left(:id, 3), :userId, 1000, true, :registeredAt)
+                """)
+                .param("id", rentalId)
+                .param("userId", userId)
+                .param("registeredAt", registeredAt)
+                .update();
     }
 
     /** 대여 종료로 자리를 비운 기록 */
@@ -56,6 +64,16 @@ public record CentralFixture(JdbcClient jdbc) {
 
     public Map<String, Object> slot(String userId) {
         return row("SELECT * FROM user_slot WHERE user_id = '%s'".formatted(userId));
+    }
+
+    /** 반영 대기 요금 기록 */
+    public Map<String, Object> feeState(String rentalId) {
+        return row("SELECT * FROM rental_fee_state WHERE rental_id = '%s'".formatted(rentalId));
+    }
+
+    public Map<String, Object> release(String rentRequestId, int slotSeq) {
+        return row("SELECT * FROM slot_release WHERE rent_request_id = '%s' AND slot_seq = %d"
+                .formatted(rentRequestId, slotSeq));
     }
 
     public Map<String, Object> lock(String withdrawalRequestId) {

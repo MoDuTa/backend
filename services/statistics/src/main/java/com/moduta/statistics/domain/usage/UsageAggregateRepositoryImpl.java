@@ -2,6 +2,7 @@ package com.moduta.statistics.domain.usage;
 
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HashMap;
@@ -241,5 +242,124 @@ class UsageAggregateRepositoryImpl implements UsageAggregateRepository {
             }
             return counts;
         });
+    }
+
+    @Override
+    public int findDailyRentalCount(String tenantId, LocalDate useDate) {
+        return jdbc.sql("""
+                SELECT rental_count
+                  FROM usage_daily
+                 WHERE tenant_id = :tenantId
+                   AND use_date = :useDate
+                """)
+                .param("tenantId", tenantId)
+                .param("useDate", Date.valueOf(useDate))
+                .query(Integer.class)
+                .optional()
+                .orElse(0);
+    }
+
+    @Override
+    public void upsertReflectedRentalForRecon(
+            String rentalId, String tenantId, LocalDate startDate, boolean counted, long reconId) {
+        jdbc.sql("""
+                INSERT INTO reflected_rental (rental_id, tenant_id, start_date, is_counted, reflect_source, recon_id)
+                VALUES (:rentalId, :tenantId, :startDate, :counted, 'RECON', :reconId)
+                ON CONFLICT (rental_id) DO UPDATE
+                   SET is_counted = EXCLUDED.is_counted,
+                       recon_id = EXCLUDED.recon_id
+                """)
+                .param("rentalId", rentalId)
+                .param("tenantId", tenantId)
+                .param("startDate", Date.valueOf(startDate))
+                .param("counted", counted)
+                .param("reconId", reconId)
+                .update();
+    }
+
+    @Override
+    public void markUnconfirmedRentalsUncounted(String tenantId, LocalDate startDate, long reconId) {
+        jdbc.sql("""
+                UPDATE reflected_rental
+                   SET is_counted = false
+                 WHERE tenant_id = :tenantId
+                   AND start_date = :startDate
+                   AND is_counted = true
+                   AND recon_id IS DISTINCT FROM :reconId
+                """)
+                .param("tenantId", tenantId)
+                .param("startDate", Date.valueOf(startDate))
+                .param("reconId", reconId)
+                .update();
+    }
+
+    @Override
+    public int countCountedReflectedRentals(String tenantId, LocalDate startDate) {
+        return jdbc.sql("""
+                SELECT COUNT(*)
+                  FROM reflected_rental
+                 WHERE tenant_id = :tenantId
+                   AND start_date = :startDate
+                   AND is_counted = true
+                """)
+                .param("tenantId", tenantId)
+                .param("startDate", Date.valueOf(startDate))
+                .query(Integer.class)
+                .single();
+    }
+
+    @Override
+    public void deleteDailyUsersForDate(String tenantId, LocalDate useDate) {
+        jdbc.sql("""
+                DELETE FROM daily_user
+                 WHERE tenant_id = :tenantId
+                   AND use_date = :useDate
+                """)
+                .param("tenantId", tenantId)
+                .param("useDate", Date.valueOf(useDate))
+                .update();
+    }
+
+    @Override
+    public void overwriteUsageDaily(
+            String tenantId, LocalDate useDate, int rentalCount, @Nullable Integer uniqueUsers, Instant reflectedAt) {
+        jdbc.sql("""
+                UPDATE usage_daily
+                   SET rental_count = :rentalCount,
+                       unique_users = :uniqueUsers,
+                       reflected_at = :reflectedAt
+                 WHERE tenant_id = :tenantId
+                   AND use_date = :useDate
+                """)
+                .param("rentalCount", rentalCount)
+                .param("uniqueUsers", uniqueUsers, Types.INTEGER)
+                .param("reflectedAt", Timestamp.from(reflectedAt))
+                .param("tenantId", tenantId)
+                .param("useDate", Date.valueOf(useDate))
+                .update();
+    }
+
+    @Override
+    public int purgeExpiredDailyUsers(LocalDate cutoffDate) {
+        int deleted =
+                jdbc.sql("""
+                DELETE FROM daily_user
+                 WHERE use_date < :cutoffDate
+                """).param("cutoffDate", Date.valueOf(cutoffDate)).update();
+        jdbc.sql("""
+                UPDATE usage_daily
+                   SET unique_users = NULL
+                 WHERE use_date < :cutoffDate
+                   AND unique_users IS NOT NULL
+                """).param("cutoffDate", Date.valueOf(cutoffDate)).update();
+        return deleted;
+    }
+
+    @Override
+    public int purgeExpiredReflectedRentals(LocalDate cutoffDate) {
+        return jdbc.sql("""
+                DELETE FROM reflected_rental
+                 WHERE start_date < :cutoffDate
+                """).param("cutoffDate", Date.valueOf(cutoffDate)).update();
     }
 }
