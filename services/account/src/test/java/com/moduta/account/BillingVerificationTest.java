@@ -19,6 +19,15 @@ class BillingVerificationTest {
     private final BillingTokenFixture billing = new BillingTokenFixture(json);
     private final BillingVerification verification = new BillingVerification(json, BillingTokenFixture.KEY);
 
+    @Test
+    @DisplayName("F-ACC-21 E1 서명 키 설정이 비어 있으면 유효한 이용자 확인값도 거절한다")
+    void missingVerificationKey() throws Exception {
+        String token = billing.sign("001", USERS, NOW.plusSeconds(300));
+        assertThat(verification.permits(token, "001", USERS, NOW)).isTrue();
+        assertThat(new BillingVerification(json, "").permits(token, "001", USERS, NOW))
+                .isFalse();
+    }
+
     @ParameterizedTest
     @ValueSource(longs = {200, -200})
     @DisplayName("F-ACC-21 Billing 또는 Account 시계가 0.2초 앞서고 전달에 0.1초 걸린 확인값을 허용한다")

@@ -2614,6 +2614,89 @@ class CitizenSignupIntegrationTest {
     @MockitoSpyBean
     LoginAudit audit;
 
+    @Test
+    @DisplayName("F-ACC-04 E4·F-ACC-05 로그아웃 재발급 응답을 잃어도 유효한 원래 Access 토큰으로 세션을 종료한다")
+    void logoutWithOriginalAccessAfterLostRefreshResponse(@Autowired MockMvc mvc) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var session = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, false))
+                .session());
+        var current = jdbc.sql("SELECT session_id FROM login_session WHERE account_id=?")
+                .param(id);
+        String sessionId = current.query(String.class).single();
+        tokens.execute(session.getRefreshToken());
+
+        mvc.perform(post("/account/logouts")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content("""
+                                {"accessToken":"%s"}
+                                """.formatted(session.getAccessToken())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("ENDED"));
+
+        assertThat(current.query(String.class).optional()).isEmpty();
+        assertThat(jdbc.sql(
+                                "SELECT payload->>'sessionId' FROM outbox_event WHERE event_type='EV-ACC-02' AND message_key=?")
+                        .param(id)
+                        .query(String.class)
+                        .list())
+                .containsExactly(sessionId);
+    }
+
+    enum NonCurrentLogout {
+        EXPIRED_SESSION,
+        UNVERIFIABLE_ACCESS,
+        REPLACED_REFRESH
+    }
+
+    @ParameterizedTest
+    @EnumSource(NonCurrentLogout.class)
+    @DisplayName("F-ACC-05 로그아웃 A2·E1 자연 만료·자격 검증 불가·교체 전 토큰에는 세션 변경과 종료 통지 없이 NOT_CURRENT로 답한다")
+    void logoutWithoutCurrentCredential(NonCurrentLogout scenario, @Autowired MockMvc mvc) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var session = Objects.requireNonNull(login.execute(new LoginCitizen.Command("demo001", password, false))
+                .session());
+        String refresh = session.getRefreshToken();
+        String body = switch (scenario) {
+            case EXPIRED_SESSION -> {
+                assertThat(jdbc.sql("""
+                        UPDATE login_session SET login_at=now()-interval '25 hours',
+                            absolute_expires_at=now()-interval '1 hour' WHERE account_id=?
+                        """).param(id).update()).isOne();
+                yield """
+                        {"refreshToken":"%s"}
+                        """.formatted(refresh);
+            }
+            case UNVERIFIABLE_ACCESS -> """
+                    {"accessToken":"invalid-access-token"}
+                    """;
+            case REPLACED_REFRESH -> {
+                tokens.execute(refresh);
+                yield """
+                        {"refreshToken":"%s"}
+                        """.formatted(refresh);
+            }
+        };
+        var current = jdbc.sql("SELECT * FROM login_session WHERE account_id=?").param(id);
+        var before = current.query().singleRow();
+
+        mvc.perform(post("/account/logouts")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("NOT_CURRENT"))
+                .andExpect(jsonPath("$.data.accessToken").doesNotExist())
+                .andExpect(jsonPath("$.data.refreshToken").doesNotExist());
+
+        assertThat(current.query().singleRow()).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-02' AND message_key=?")
+                        .param(id)
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
     enum LogoutFailure {
         REDIS,
         AUDIT_WRITE
