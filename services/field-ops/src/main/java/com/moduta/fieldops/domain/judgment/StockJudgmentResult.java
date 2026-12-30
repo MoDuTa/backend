@@ -13,7 +13,8 @@ public record StockJudgmentResult(
         int requiredQty,
         int additionalQty,
         int excessQty,
-        boolean cancelUnstartedNormal,
+        boolean cancelUnstartedDeploy,
+        boolean cancelUnstartedCollect,
         List<Integer> splitQuantities) {
 
     public enum AppliedRule {

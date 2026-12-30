@@ -113,7 +113,7 @@ public final class StockJudgmentPolicy {
                         available - basis.targetQty(),
                         input.pendingCollectQty());
             }
-            return noWork(AppliedRule.AI_TARGET, null, true);
+            return noWork(AppliedRule.AI_TARGET, null, true, true);
         }
 
         if (targetDirection == Direction.COLLECT && targetStock != null) {
@@ -140,7 +140,7 @@ public final class StockJudgmentPolicy {
                         basis.targetQty(),
                         input.pendingDeployQty());
             }
-            return noWork(AppliedRule.AI_TARGET, null, true);
+            return noWork(AppliedRule.AI_TARGET, null, true, true);
         }
 
         // 유효한 NONE: 일반 작업은 해제하되 완전 고갈·포화 긴급은 적정 수량 기준으로 유지
@@ -157,7 +157,7 @@ public final class StockJudgmentPolicy {
                     available - basis.targetQty(),
                     input.pendingCollectQty());
         }
-        return noWork(AppliedRule.AI_TARGET, null, true);
+        return noWork(AppliedRule.AI_TARGET, null, true, true);
     }
 
     private static StockJudgmentResult judgeLegacy(
@@ -192,40 +192,50 @@ public final class StockJudgmentPolicy {
             return work(AppliedRule.LEGACY_RULE, reason, Direction.COLLECT, false, required, input.pendingCollectQty());
         }
 
-        // 완충 구간(min-2..min-1, max+1..max+2): 신규 추가 배정은 하지 않되 기존 작업은 권장 수량을 최신화
-        if (available < basis.minQty() && input.pendingDeployQty() > 0) {
-            int required = Math.max(1, basis.targetQty() - available);
-            int excess = Math.max(0, input.pendingDeployQty() - required);
-            return new StockJudgmentResult(
-                    AppliedRule.LEGACY_RULE,
-                    reason,
-                    Direction.DEPLOY,
-                    false,
-                    PRIORITY_NORMAL,
-                    required,
-                    0,
-                    excess,
-                    false,
-                    List.of());
-        }
-        if (available > basis.maxQty() && input.pendingCollectQty() > 0) {
-            int required = Math.max(1, available - basis.targetQty());
-            int excess = Math.max(0, input.pendingCollectQty() - required);
-            return new StockJudgmentResult(
-                    AppliedRule.LEGACY_RULE,
-                    reason,
-                    Direction.COLLECT,
-                    false,
-                    PRIORITY_NORMAL,
-                    required,
-                    0,
-                    excess,
-                    false,
-                    List.of());
+        // 완충 구간(min-2..min-1): 반대 방향(수거) 미착수 작업은 해제하고, 기존 배치 작업이 있으면 권장 수량 최신화
+        if (available < basis.minQty()) {
+            if (input.pendingDeployQty() > 0) {
+                int required = Math.max(1, basis.targetQty() - available);
+                int excess = Math.max(0, input.pendingDeployQty() - required);
+                return new StockJudgmentResult(
+                        AppliedRule.LEGACY_RULE,
+                        reason,
+                        Direction.DEPLOY,
+                        false,
+                        PRIORITY_NORMAL,
+                        required,
+                        0,
+                        excess,
+                        false,
+                        true,
+                        List.of());
+            }
+            return noWork(AppliedRule.LEGACY_RULE, reason, false, true);
         }
 
-        boolean withinNormalRange = available >= basis.minQty() && available <= basis.maxQty();
-        return noWork(AppliedRule.LEGACY_RULE, reason, withinNormalRange);
+        // 완충 구간(max+1..max+2): 반대 방향(배치) 미착수 작업은 해제하고, 기존 수거 작업이 있으면 권장 수량 최신화
+        if (available > basis.maxQty()) {
+            if (input.pendingCollectQty() > 0) {
+                int required = Math.max(1, available - basis.targetQty());
+                int excess = Math.max(0, input.pendingCollectQty() - required);
+                return new StockJudgmentResult(
+                        AppliedRule.LEGACY_RULE,
+                        reason,
+                        Direction.COLLECT,
+                        false,
+                        PRIORITY_NORMAL,
+                        required,
+                        0,
+                        excess,
+                        true,
+                        false,
+                        List.of());
+            }
+            return noWork(AppliedRule.LEGACY_RULE, reason, true, false);
+        }
+
+        // min~max 정상 범위 진입: 양방향 미착수 일반 작업 모두 해제
+        return noWork(AppliedRule.LEGACY_RULE, reason, true, true);
     }
 
     private static @Nullable Direction parseTargetDirection(TruckTargetSnapshot target, StockBasis basis) {
@@ -253,6 +263,8 @@ public final class StockJudgmentPolicy {
         int additionalQty = Math.max(0, requiredQty - pendingSameDirection);
         int excessQty = Math.max(0, pendingSameDirection - requiredQty);
         int priority = urgent ? PRIORITY_URGENT : PRIORITY_NORMAL;
+        boolean cancelDeploy = direction == Direction.COLLECT;
+        boolean cancelCollect = direction == Direction.DEPLOY;
         return new StockJudgmentResult(
                 rule,
                 reason,
@@ -262,18 +274,32 @@ public final class StockJudgmentPolicy {
                 requiredQty,
                 additionalQty,
                 excessQty,
-                false,
+                cancelDeploy,
+                cancelCollect,
                 split(additionalQty));
     }
 
     private static StockJudgmentResult noWork(
-            AppliedRule rule, @Nullable RuleReason reason, boolean cancelUnstartedNormal) {
+            AppliedRule rule,
+            @Nullable RuleReason reason,
+            boolean cancelUnstartedDeploy,
+            boolean cancelUnstartedCollect) {
         return new StockJudgmentResult(
-                rule, reason, Direction.NONE, false, null, 0, 0, 0, cancelUnstartedNormal, List.of());
+                rule,
+                reason,
+                Direction.NONE,
+                false,
+                null,
+                0,
+                0,
+                0,
+                cancelUnstartedDeploy,
+                cancelUnstartedCollect,
+                List.of());
     }
 
     private static StockJudgmentResult hold(RuleReason reason) {
         return new StockJudgmentResult(
-                AppliedRule.HOLD, reason, Direction.NONE, false, null, 0, 0, 0, false, List.of());
+                AppliedRule.HOLD, reason, Direction.NONE, false, null, 0, 0, 0, false, false, List.of());
     }
 }
