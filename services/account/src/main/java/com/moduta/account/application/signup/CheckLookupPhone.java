@@ -13,7 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** F-ACC-06 시민 비밀번호 재설정, F-ACC-30 이관 회원 첫 로그인, F-ACC-36 시민 아이디 찾기 문자 확인. 조회 전후에 같은 요청이 유효한지 확인한다. */
+/** F-ACC-06 시민 비밀번호 재설정, F-ACC-30 이관 회원 첫 로그인, F-ACC-32 시민 전화번호 변경, F-ACC-33 시민 계정 복구, F-ACC-36 시민 아이디 찾기 문자 확인. 조회 전후에 같은 요청이 유효한지 확인한다. */
 @Service
 @RequiredArgsConstructor
 public class CheckLookupPhone {
@@ -34,6 +34,16 @@ public class CheckLookupPhone {
             boolean expired,
             boolean unusable,
             boolean verified) {
+        boolean requiresFlow() {
+            return purpose.equals("CHANGE") || purpose.equals("RECOVERY");
+        }
+
+        boolean matchesFlow(String id, @Nullable String flow) {
+            if (!requiresFlow()) return flow == null || flow.equals(id);
+            if (flow == null) throw ACC_INVALID_REQUEST.failure();
+            return binding.startsWith(StartPhoneVerification.flowKey(purpose, flow));
+        }
+
         @Override
         public String toString() {
             return "Challenge[redacted]";
@@ -56,11 +66,11 @@ public class CheckLookupPhone {
 
     private Result check(String verificationId, @Nullable String flowId, boolean firstLogin) {
         String id = requestId(verificationId);
-        boolean mismatch = flowId != null && !requestId(flowId).equals(id);
+        String flow = flowId == null ? null : requestId(flowId);
         var request = tx.<Optional<Challenge>>execute(s -> {
                     var row = load(id, firstLogin);
                     if (row == null) return Optional.empty();
-                    if (!mismatch) return Optional.of(row);
+                    if (row.matchesFlow(id, flow)) return Optional.of(row);
                     // R-ACC-04. 발급한 절차와 다른 증빙만 세고 5회째 무효화는 DB 트리거가 맡는다.
                     if (!row.verified() && !row.unusable())
                         jdbc.sql(
@@ -120,10 +130,13 @@ public class CheckLookupPhone {
                 .optional()
                 .orElse(null);
         if (row == null) return null;
-        if (!row.purpose().equals("FIRST_LOGIN")
-                && (firstLogin
-                        || (!row.purpose().equals("FIND_ID") && !row.purpose().equals("RESET"))))
-            throw ACC_INVALID_REQUEST.failure();
+        // API-ACC-17 전용 경로에서는 다른 목적의 인증을 조회하거나 확인하지 않는다.
+        boolean allowed = switch (row.purpose()) {
+            case "FIRST_LOGIN" -> true;
+            case "RESET", "FIND_ID", "CHANGE", "RECOVERY" -> !firstLogin;
+            default -> false;
+        };
+        if (!allowed) throw ACC_INVALID_REQUEST.failure();
         if (!row.expired()) return row;
         if (!row.unusable())
             jdbc.sql("UPDATE phone_challenge SET invalidated_at=clock_timestamp() WHERE challenge_id=?")
