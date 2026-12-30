@@ -72,10 +72,11 @@ class PaymentClosedHandlerTest {
     }
 
     @Test
-    @DisplayName("EV-PAY-01 아직 반영하지 못하는 미납 결제나 계약과 다른 내용은 처리한 것으로 끝내지 않고 실패 토픽으로 보낸다")
+    @DisplayName("EV-PAY-01 모르는 원 업무나 계약과 다른 내용은 처리한 것으로 끝내지 않고 실패 토픽으로 보낸다")
     void refusesUnreadable() {
         for (String payload : List.of(
-                CLOSED.replace("PASS_PURCHASE", "ARREARS_PAYMENT"),
+                CLOSED.replace("PASS_PURCHASE", "OTHER"),
+                CLOSED.replaceAll("\"items\":\\[\\{[^]]*]", "\"items\":[null]"),
                 CLOSED.replace("SUCCEEDED", "UNKNOWN"),
                 CLOSED.replace("\"PAY-1\"", "null"),
                 CLOSED.replace("\"tenantId\":\"001\"", "\"tenantId\":\"002\""),
@@ -83,6 +84,29 @@ class PaymentClosedHandlerTest {
                 CLOSED.replace("\"amount\":30000", "\"amount\":null"))) {
             assertThatExceptionOfType(UnreadableEventException.class).isThrownBy(() -> handler.handle(event(payload)));
         }
+        assertThat(fixture.row("SELECT * FROM purchase_order")).containsEntry("status", "PENDING");
+        assertThat(fixture.count("ops_case")).isZero();
+    }
+
+    @Test
+    @DisplayName("EV-PAY-01 미납 결제의 성공을 받아 납부로 반영하고, 같은 이벤트가 다시 와도 한 번이다")
+    void paysArrears() {
+        fixture.addArrears("A1", "U1", "001", 3_000);
+        fixture.addArrearsPayment("Q1", "U1", "001", "PAY-2", false, "A1");
+        String closed = """
+                {"paymentId":"PAY-2","sourceType":"ARREARS_PAYMENT","sourceId":"Q1","userId":"U1","tenantId":"001",
+                 "status":"SUCCEEDED","closedAt":"2026-12-01T10:01:12+09:00",
+                 "items":[{"paymentItemId":"ITEM-1","itemType":"ARREARS","sourceItemId":"A1","amount":3000,
+                           "cardAmount":3000,"mileageAmount":0}],
+                 "mileageLastSeq":null}""";
+
+        handler.handle(event(closed));
+        handler.handle(event(closed));
+
+        assertThat(fixture.row("SELECT * FROM arrears"))
+                .containsEntry("status", "PAID")
+                .containsEntry("payment_item_id", "ITEM-1");
+        assertThat(fixture.row("SELECT * FROM member")).containsEntry("unpaid_count", 0);
         assertThat(fixture.row("SELECT * FROM purchase_order")).containsEntry("status", "PENDING");
         assertThat(fixture.count("ops_case")).isZero();
     }

@@ -42,6 +42,13 @@ class PaymentClientTest {
                                "cardAmount":null,"mileageAmount":null}],
                      "mileageLastSeq":null}}""";
 
+    private static final String ARREARS = """
+            {"data":{"paymentId":"PAY-1","sourceType":"ARREARS_PAYMENT","sourceId":"Q1","userId":"U1","tenantId":"001",
+                     "status":"PENDING","expiresAt":"2026-12-19T10:03:00+09:00","closedAt":null,
+                     "items":[{"paymentItemId":"ITEM-2","itemType":"ARREARS","sourceItemId":"A2","amount":2000},
+                              {"paymentItemId":"ITEM-1","itemType":"ARREARS","sourceItemId":"A1","amount":3000}],
+                     "mileageLastSeq":null}}""";
+
     @RegisterExtension
     static final WireMockExtension PAYMENT_SERVER =
             WireMockExtension.newInstance().build();
@@ -117,11 +124,57 @@ class PaymentClientTest {
                 okJson(PAYMENT.replace("\"PAY-1\"", "null")),
                 okJson(PAYMENT.replace("PENDING", "UNKNOWN")),
                 okJson(PAYMENT.replace("PENDING", "SUCCEEDED")),
-                okJson(closed("SUCCEEDED").replace("\"amount\":30000", "\"amount\":null")));
+                okJson(closed("SUCCEEDED").replace("\"amount\":30000", "\"amount\":null")),
+                okJson(closed("SUCCEEDED").replaceAll("\"items\":\\[\\{[^]]*]", "\"items\":[null]")),
+                okJson(PAYMENT.replaceAll("\"items\":\\[\\{[^]]*]", "\"items\":[null]")));
         for (ResponseDefinitionBuilder answer : broken) {
             stub(answer);
             assertThat(create()).isEqualTo(new PaymentPort.Unconfirmed());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "APPROVING"})
+    @DisplayName("API-PAY-07·F-BIL-02 E3 끝나지 않은 결제의 회원, 지자체, 항목, 금액이 요청과 다르면 그 결제 번호를 쓰지 않는다")
+    void refusesDifferentOpenPayment(String status) {
+        String payment = PAYMENT.replace("PENDING", status);
+        String item = payment.substring(payment.indexOf("[{") + 1, payment.indexOf("}]") + 1);
+        for (String different : List.of(
+                payment.replace("\"userId\":\"U1\"", "\"userId\":\"U2\""),
+                payment.replace("\"tenantId\":\"001\"", "\"tenantId\":\"002\""),
+                payment.replace("\"itemType\":\"PASS\"", "\"itemType\":\"ARREARS\""),
+                payment.replace("\"sourceItemId\":\"O1\"", "\"sourceItemId\":\"O2\""),
+                payment.replace("30000", "29000"),
+                payment.replace(item, item + "," + item),
+                payment.replace(item, ""))) {
+            assertThat(different).isNotEqualTo(payment);
+            stub(okJson(different));
+            assertThat(create()).isEqualTo(new PaymentPort.Unconfirmed());
+        }
+    }
+
+    @Test
+    @DisplayName("API-PAY-07·F-BIL-06 3단계 미납 결제 요청 번호와 미납마다의 금액을 담은 순서대로 보내고, 순서가 달라도 같은 결제로 받는다")
+    void createsForArrears() {
+        stub(okJson(ARREARS).withStatus(201));
+
+        assertThat(createForArrears()).isEqualTo(new PaymentPort.Created("PAY-1"));
+        PAYMENT_SERVER.verify(postRequestedFor(urlPathEqualTo(PAYMENTS)).withRequestBody(equalToJson("""
+                {"sourceType":"ARREARS_PAYMENT","sourceId":"Q1","userId":"U1","tenantId":"001",
+                 "items":[{"itemType":"ARREARS","sourceItemId":"A1","amount":3000},
+                          {"itemType":"ARREARS","sourceItemId":"A2","amount":2000}]}""")));
+        stub(okJson(ARREARS.replace("2000", "2500")));
+        assertThat(createForArrears()).isEqualTo(new PaymentPort.Unconfirmed());
+        stub(error(409, "PAY_SOURCE_CONFLICT"));
+        assertThat(createForArrears()).isEqualTo(new PaymentPort.Rejected());
+    }
+
+    private PaymentPort.Creation createForArrears() {
+        return payments.createForArrears(
+                "Q1",
+                "U1",
+                "001",
+                List.of(new PaymentPort.ArrearsItem("A1", 3_000), new PaymentPort.ArrearsItem("A2", 2_000)));
     }
 
     private PaymentPort.Creation create() {
