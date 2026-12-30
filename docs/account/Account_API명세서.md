@@ -2942,6 +2942,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632934
 - POST `/ops/account/withdrawals/{withdrawalRequestId}/confirm-replays` · F-ACC-26 시민 탈퇴 결과 재확인(A1 확정 통지 충돌 복구) · R-ACC-09 · D-ACC-47
 - billing이 받은 확정 통지와 billing의 잠금이 다를 때(Billing F-BIL-20 E1) ROOT가 등록한 확정 통지 충돌 건([API-ACC-73](#api-acc-73))을 배정받은 account 운영 담당자가 account의 확정 원본([API-ACC-72](#api-acc-72))과 billing의 잠금 근거를 대조한 뒤 부른다. 회원과 요청이 맞으면 원본의 회원 번호·탈퇴 요청 번호·최초 확정 시각 그대로 [EV-ACC-04](#ev-acc-04)만 다시 보낸다. 잠금 확인(S3)은 다시 실행하지 않고 탈퇴 확정 자체도 바꾸지 않는다. 수행자·사유·결과를 감사 기록으로 남긴다.
 - 이 역할의 코드는 `ACCOUNT_OPERATOR`다(D-ACC-50). 계정은 ROOT가 [API-ACC-65](#api-acc-65)로 발급하고 [API-ACC-66](#api-acc-66)~[70](#api-acc-70)으로 관리한다. Gateway RT-GWY-74가 이 역할을 확인하고, account는 그 탈퇴 요청의 열린 확정 통지 충돌 건(`manual_check`)이 있고 `X-User-ID`가 그 건의 현재 담당자인지 확인한다. 열린 건이 없거나 다른 담당자의 건이면 탈퇴 요청이 있는지도 알리지 않고 404로 답한다.
+- 담당자는 billing 잠금 근거가 불명확하거나 잠금의 탈퇴 요청 번호가 원본과 다르면 호출을 보류한다. account는 billing을 호출하거나 `evidenceRef`에서 요청 번호를 추출하지 않는다. 필수 입력 누락·공백·형식 오류는 400 `ACC_INVALID_REQUEST`다. 제출한 `userId`가 경로의 탈퇴 요청에 기록된 회원과 다르면 `HELD`로 처리한다.
 - `REPLAYED`면 재전송 기록(`withdrawal_replay`)과 같은 트랜잭션에서 건을 닫는다(닫힌 사유 `REPLAYED`). `HELD`면 건을 열어 둔 채 마지막 확인 결과만 `HELD`로 남기고, 양쪽 기록을 복구한 뒤 같은 건으로 다시 부른다. 같은 확정 값을 다시 보내는 것이라 여러 번 불러도 받는 쪽 결과는 같다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -2957,7 +2958,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632934
 | 200 | data.result | string | N | `REPLAYED` 다시 보냄, `HELD` 근거 불명·불일치로 재전송과 이용권 소멸을 보류하고 사유를 기록(F-ACC-26 E2) |
 | 200 | data.withdrawalRequestId | string | N | 탈퇴 요청 번호 |
 | 200 | data.confirmedAt | string | Y | 원본의 최초 확정 시각. `REPLAYED`일 때만 |
-| 200 | data.eventId | string | Y | 다시 보낸 이벤트 번호 |
+| 200 | data.eventId | string | Y | 다시 보낸 공통 EV-ACC-04의 이벤트 번호. `HELD`면 null |
 | 200 | data.manualCheckId | string | N | 처리한 수동 확인 건 번호 |
 | 200 | data.manualCheckStatus | string | N | `CLOSED`(`REPLAYED`), `OPEN`(`HELD`) |
 
@@ -3703,14 +3704,16 @@ Gateway 경로는 확정했다. 공개 경로와 본인 경로는 1.2의 구분�
 - POST `/account/phone-verifications` · 공개 · F-ACC-32·33
 - 요청 본문은 phone, purpose(CHANGE·RECOVERY), flowId, 목적별 bindingProof 항목을 사용한다.
 - 성공 시 verificationId, receiver, message, expiresAt, resendAvailableAt 항목을 반환한다.
-- CHANGE는 로그인 본인의 재인증 증표(API-ACC-86) 또는 번호가 떼인 계정의 번호 재인증 확인값(API-ACC-06·08의 `rephoneProof`), RECOVERY는 복구 절차 식별값에 묶는다. 가입·재설정·첫 로그인·아이디 찾기는 각각 02·13·16·89에서 시작한다.
+- `CHANGE`는 로그인 본인의 변경용 재인증 증표([API-ACC-86](#api-acc-86))와 발급 당시 일반 세션을 확인한다. 소셜로 재인증했다면 [API-ACC-87](#api-acc-87)의 `flowId`를 그대로 쓴다. 번호가 떼인 계정은 세션 없이 [API-ACC-06](#api-acc-06)·[08](#api-acc-08)의 `rephoneProof`를 쓴다. 같은 증표를 다른 절차에 사용할 수 없다.
+- `RECOVERY`는 앱이 복구 절차마다 새로 만든 UUID를 `flowId`와 `bindingProof`에 똑같이 보낸다. 이 값은 문자 확인 절차만 구분한다. 대상 계정과 기존 소셜 증표 또는 복구 코드는 [API-ACC-83](#api-acc-83)에서 확인한다.
+- 같은 목적과 절차로 다시 발급하면 이전 요청을 무효화한다. 발급과 문자 확인에서는 증표를 소비하지 않는다. 가입·재설정·첫 로그인·아이디 찾기는 각각 02·13·16·89에서 시작한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | body | phone | string | Y | 소지 확인할 국내 번호 | 공통 형식·목적 및 귀속 확인 |
 | body | purpose | string | Y | 허용한 업무 목적 | CHANGE·RECOVERY |
 | body | flowId | string | Y | 절차 식별값 | 클라이언트 UUID |
-| body | bindingProof | string | Y | 대상 흐름의 사전 증표 또는 참조 | 공통 형식·목적 및 귀속 확인 |
+| body | bindingProof | string | Y | 대상 흐름의 사전 증표 또는 참조 | `CHANGE`는 변경용 `reauthProof` 또는 `rephoneProof`, `RECOVERY`는 `flowId`와 같은 UUID |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -3744,12 +3747,14 @@ Content-Type: application/json
 - POST `/account/phone-verifications/checks` · 공개 · F-ACC-06·30·32·33·36
 - 요청 본문은 verificationId, flowId 항목을 사용한다.
 - 성공 시 result(PENDING·VERIFIED·CODE_UNUSABLE), expiresAt 항목을 반환한다.
-- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다. RESET, FIND_ID, FIRST_LOGIN은 verificationId 자체가 절차 식별값이다. flowId는 생략할 수 있다. 문자 확인 전에 다른 UUID를 flowId로 제출하면 근거 불일치로 세고 5회째 무효화한다. 교체·소비·무효화한 요청은 CODE_UNUSABLE, 없는 요청과 만료는 ACC_CODE_NOT_VERIFIED로 답한다.
+- 앱 복귀 시 확인한다. 보류 중에는 같은 요청으로 제한적으로 다시 확인한다. 성공 상태만 기록하며 최종 소비와 자격 검사는 해당 업무에서 한다.
+- `CHANGE`·`RECOVERY`는 [API-ACC-80](#api-acc-80)에서 제출한 `flowId`를 매번 대조한다. 누락하거나 UUID 형식이 아니면 400 `ACC_INVALID_REQUEST`로 답한다. `RESET`·`FIND_ID`·`FIRST_LOGIN`은 `verificationId` 자체가 절차 식별값이며 `flowId`를 생략할 수 있다.
+- 다른 UUID를 제출하면 400 `ACC_CODE_NOT_VERIFIED`로 답한다. 문자 확인 전의 불일치만 세고 5회째 무효화한다. 올바른 절차로 확인할 때 교체·소비·무효화한 요청은 `CODE_UNUSABLE`, 없는 요청과 만료는 `ACC_CODE_NOT_VERIFIED`로 답한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | body | verificationId | string | Y | 목적별 문자 확인 요청 | 동일 요청 UUID |
-| body | flowId | string | N | 절차 식별값 | API-ACC-80에서 시작했다면 필수. 그 외는 인증 요청 자체에 결합 |
+| body | flowId | string | 조건부 | 절차 식별값 | API-ACC-80에서 시작했다면 필수. 그 외는 인증 요청 자체에 결합 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
