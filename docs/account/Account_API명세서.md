@@ -183,6 +183,12 @@ RETURNING tenant_id, applied_no, pending_work->>'manualRevision' AS revision;
 4. 처리가 끝난 뒤 첫 조회를 다시 실행한다. 해당 종료 건이 한 행이고 `queued`와 `closing`이 모두 NULL이며 `remaining`이 0일 때만 완료다. `queued`가 남아 있으면 요청이 소비될 때까지 기다린다.
 5. 마지막 계정을 중지한 뒤 완료 기록에 실패하면 `remaining`이 0이어도 `closing`은 `true`로 남는다. 요청이 소비되고 이전 실행이 끝났는데 `closing`이 남아 있으면 원인을 조치한 뒤 최신 `revision`으로 다시 요청한다. 남은 계정이 없으면 완료 기록만 정리한다. 조회 결과가 없거나 상태가 일치하지 않으면 종료 번호와 작업 기록부터 대조한다. 계정 상태와 감사·통지 기록을 SQL로 직접 고치지 않는다.
 
+#### F-ACC-24 미완료 가입·만료 자료 정리 E2 · 미완료 가입 회차 복구
+
+1. 정각마다 `cleanup_run`에 `SIGNUP` 회차를 먼저 저장한다. `cutoff_at`은 해당 정각으로 고정한다. 실패 기록 전에 중단돼도 다음 실행에서 `completed_at`이 비어 있는 회차를 찾는다.
+2. 재처리 대상은 `account` 원본에서 찾는다. 이번 정각까지 생성 후 24시간 이상 지난 `CITIZEN` 계정 중 현재 `JOINING`인 건을 한 번씩 처리한다. 계정과 사용 중인 전화번호 가입 증표를 함께 선점하지 못한 건은 삭제하지 않는다.
+3. 각 회차의 `cutoff_at`에서 24시간을 뺀 시각까지 생성된 `JOINING` 시민 계정을 다시 세어 `remaining_count`를 갱신한다. 증표가 없거나 잠겨서 건너뛴 계정도 포함한다. 미처리 건수가 0이고 같은 조건으로 다시 조회한 계정도 없을 때만 `completed_at`을 기록한다.
+
 ### 1.2 요청과 응답의 공통 기준
 
 - 응답 형식은 공통 규격 3장을 따른다. 성공은 `{"data": {...}}`, 목록은 `{"data": [], "page": {"nextCursor": null, "size": 20}}`, 실패는 `{"code", "message", "requestId"}`다.
