@@ -188,7 +188,7 @@ Authorization: Bearer <access-token>
   - `status`는 늘 `SUCCEEDED`입니다. 환불한 결제면 `refunds`에 한 건이 있고 그 `status`는 `COMPLETED`입니다. 환불 번호와 항목 번호가 없어 `refunds[].refundId`, `refunds[].paymentItemId`는 null입니다.
   - `createdAt`은 `closedAt`과, `refunds[].acceptedAt`은 `refunds[].completedAt`과 같은 값입니다. `closedAtPrecision`이나 `refunds[].completedAtPrecision`이 `DATE`면 날짜만 보여 줍니다.
   - 이 `paymentId`로 API-PAY-06을 부르면 404입니다. 목록의 값이 전부입니다.
-- 조회 기간(`from`, `to`)과 순서는 모두타 결제는 `createdAt`, 기존 서비스 결제는 `closedAt`을 씁니다. 두 값의 최신순이고, 같으면 결제 번호의 내림차순입니다. 커서에는 마지막 줄의 이 시각과 결제 번호를 담습니다. 기간을 넣지 않으면 최근 3개월만 답하므로, 그보다 오래된 기존 서비스 결제는 앱이 `from`을 앞당겨야 나옵니다.
+- 조회 기간(`from`, `to`)과 순서는 모두타 결제는 `createdAt`, 기존 서비스 결제는 `closedAt`을 씁니다. 두 값의 최신순이고, 같으면 결제 번호의 내림차순입니다. 커서에는 마지막 줄의 이 시각과 결제 번호, 처음 요청에서 정한 조회 기간을 담습니다. 이어 받을 때는 날짜가 바뀌었어도 커서의 기간을 그대로 써서, `from`이나 `to`를 넣지 않은 목록도 중간에 빠지는 결제가 없습니다. 기간을 넣지 않으면 최근 3개월만 답하므로, 그보다 오래된 기존 서비스 결제는 앱이 `from`을 앞당겨야 나옵니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|

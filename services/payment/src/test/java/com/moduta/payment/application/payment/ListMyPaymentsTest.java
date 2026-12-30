@@ -289,16 +289,39 @@ class ListMyPaymentsTest {
     }
 
     @Test
-    @DisplayName("API-PAY-03 기간을 넣지 않고 받은 커서는 자정이 지나도 이어 받는다")
+    @DisplayName("API-PAY-03 기간을 넣지 않고 받은 커서는 자정이 지나도 처음 요청의 시작일까지 이어 받는다")
     void continuesAfterMidnight() {
-        add("P1", "001", "U1", "2026-12-01T10:00:00+09:00");
-        add("P2", "001", "U1", "2026-12-02T10:00:00+09:00");
+        add("P1", "001", "U1", "2026-09-18T23:59:59+09:00");
+        add("P2", "001", "U1", "2026-09-19T00:00:00+09:00");
+        String old = save(migrated("R1", "2026-09-19T00:00:01+09:00").build());
+        add("P3", "001", "U1", "2026-12-02T10:00:00+09:00");
         ListMyPaymentsCommand.ListMyPaymentsCommandBuilder recent =
                 mine().from(null).to(null).size(1);
-        String cursor = list(recent.build()).nextKey();
+
+        PageSlice<ListedPaymentResult, String> first = list(recent.build());
+        clock.advance(Duration.ofDays(1));
+        PageSlice<ListedPaymentResult, String> second =
+                list(recent.cursor(first.nextKey()).build());
+        PageSlice<ListedPaymentResult, String> third =
+                list(recent.cursor(second.nextKey()).build());
+
+        assertThat(ids(first)).containsExactly("P3");
+        assertThat(ids(second)).containsExactly(old);
+        assertThat(ids(third)).containsExactly("P2");
+        assertThat(third.nextKey()).isNull();
+    }
+
+    @Test
+    @DisplayName("API-PAY-03 종료일만 넣고 받은 커서는 자정이 지나 기본 시작일이 종료일보다 늦어져도 이어 받는다")
+    void continuesWhenDefaultStartPassesEnd() {
+        add("P1", "001", "U1", "2026-09-19T10:00:00+09:00");
+        add("P2", "001", "U1", "2026-09-19T11:00:00+09:00");
+        ListMyPaymentsCommand.ListMyPaymentsCommandBuilder firstDay =
+                mine().from(null).to("2026-09-19").size(1);
+        String cursor = list(firstDay.build()).nextKey();
         clock.advance(Duration.ofDays(1));
 
-        assertThat(ids(list(recent.cursor(cursor).build()))).containsExactly("P1");
+        assertThat(ids(list(firstDay.cursor(cursor).build()))).containsExactly("P1");
     }
 
     private void add(String paymentId, String tenantId, String userId, String createdAt) {

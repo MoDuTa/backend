@@ -5,6 +5,7 @@ import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -18,6 +19,12 @@ public record QueryPeriod(OffsetDateTime from, OffsetDateTime until) {
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
     private static final int MAX_MONTHS = 12;
     private static final int DEFAULT_MONTHS = 3;
+
+    /** 기간을 담은 커서는 서명하지 않아 시각이 빠진 채로 올 수 있다. */
+    public QueryPeriod {
+        Objects.requireNonNull(from);
+        Objects.requireNonNull(until);
+    }
 
     /** 시작일부터 종료일까지. 두 날을 모두 포함해 12개월을 넘으면 거절한다(F-PAY-04 입력). */
     public static QueryPeriod ofDates(String from, String to) {

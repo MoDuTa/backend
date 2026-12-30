@@ -5,6 +5,7 @@ import com.moduta.common.web.page.CursorCodec;
 import com.moduta.payment.application.DatabaseNow;
 import com.moduta.payment.application.payment.dto.ListMyPaymentsCommand;
 import com.moduta.payment.application.payment.dto.ListedPaymentResult;
+import com.moduta.payment.application.payment.dto.MyPaymentCursor;
 import com.moduta.payment.application.payment.mapper.ListedPaymentResultMapper;
 import com.moduta.payment.domain.PagePosition;
 import com.moduta.payment.domain.QueryPeriod;
@@ -45,14 +46,18 @@ public class ListMyPayments {
     /** 다음 쪽 키는 이미 커서로 바꾼 값이다. */
     @Transactional(readOnly = true)
     public PageSlice<ListedPaymentResult, String> execute(ListMyPaymentsCommand command) {
-        QueryPeriod period = QueryPeriod.ofOptionalDates(command.getFrom(), command.getTo(), databaseNow.get());
         // 날짜를 넣지 않았으면 비운 채로 비교한다. 채운 날짜로 비교하면 자정을 넘겨 이어 받을 때 거절된다
         @Nullable Object[] conditions = {"API-PAY-03", command.getUserId(), command.getFrom(), command.getTo()};
-        PagePosition after = cursors.decode(command.getCursor(), PagePosition.class, conditions);
-        PageSlice<ListedPayment, PagePosition> page = PageSlice.of(
-                listed.findMine(command.getUserId(), period, after, command.getSize() + 1),
+        MyPaymentCursor after = cursors.decode(command.getCursor(), MyPaymentCursor.class, conditions);
+        // 이어 받을 때 기간을 다시 정하면 자정이 지난 뒤 시작일이 밀려 아직 읽지 않은 결제가 빠진다
+        QueryPeriod period = after == null
+                ? QueryPeriod.ofOptionalDates(command.getFrom(), command.getTo(), databaseNow.get())
+                : after.period();
+        PageSlice<ListedPayment, MyPaymentCursor> page = PageSlice.of(
+                listed.findMine(
+                        command.getUserId(), period, after == null ? null : after.position(), command.getSize() + 1),
                 command.getSize(),
-                payment -> new PagePosition(payment.listedAt(), payment.paymentId()));
+                payment -> new MyPaymentCursor(period, new PagePosition(payment.listedAt(), payment.paymentId())));
         return new PageSlice<>(
                 toResults(command.getUserId(), page.items()), cursors.encode(page.nextKey(), conditions), page.size());
     }

@@ -93,6 +93,24 @@ class IncompleteCursorTest {
         });
     }
 
+    @Test
+    @DisplayName("API-PAY-03 커서에 처음 요청의 기간이 없거나 시작이나 끝이 비어 있으면 PAY_CURSOR_INVALID로 거절한다")
+    void rejectsCursorWithoutPeriod() {
+        Function<@Nullable String, PageSlice<?, String>> list = Objects.requireNonNull(lists().get("API-PAY-03"));
+        String cursor = Objects.requireNonNull(list.apply(null).nextKey());
+        Map<String, Consumer<ObjectNode>> broken = new LinkedHashMap<>();
+        broken.put("기간 없음", key -> key.remove("period"));
+        broken.put("기간 null", key -> key.putNull("period"));
+        broken.put("시작 없음", key -> ((ObjectNode) key.get("period")).remove("from"));
+        broken.put("끝 null", key -> ((ObjectNode) key.get("period")).putNull("until"));
+        broken.put("자리 없음", key -> key.remove("position"));
+
+        broken.forEach((name, change) -> assertThatExceptionOfType(BusinessException.class)
+                .as(name)
+                .isThrownBy(() -> list.apply(rewriteKey(cursor, change)))
+                .satisfies(e -> assertThat(e.getErrorCode()).isEqualTo(PaymentErrorCode.PAY_CURSOR_INVALID)));
+    }
+
     /** 한 건씩 받는 목록. 첫 쪽은 커서가 없다. */
     private Map<String, Function<@Nullable String, PageSlice<?, String>>> lists() {
         Map<String, Function<@Nullable String, PageSlice<?, String>>> lists = new LinkedHashMap<>();
@@ -143,7 +161,12 @@ class IncompleteCursorTest {
         return lists;
     }
 
+    /** 이어 받을 자리를 바꾼다. API-PAY-03은 기간과 함께 담아 자리가 한 단계 안에 있다. */
     private String rewrite(String cursor, Consumer<ObjectNode> change) {
+        return rewriteKey(cursor, key -> change.accept(key.has("position") ? (ObjectNode) key.get("position") : key));
+    }
+
+    private String rewriteKey(String cursor, Consumer<ObjectNode> change) {
         ObjectNode node = (ObjectNode) json.readTree(Base64.getUrlDecoder().decode(cursor));
         change.accept((ObjectNode) node.get("k"));
         return Base64.getUrlEncoder().withoutPadding().encodeToString(json.writeValueAsBytes(node));
