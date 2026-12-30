@@ -7,7 +7,7 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
-/** F-ACC-06 시민 비밀번호 재설정, F-ACC-27 시민 소셜 계정 연결·해제, F-ACC-29 이관 회원 연결 시 본인 보안 알림(EV-ACC-11) */
+/** F-ACC-06 시민 비밀번호 재설정, F-ACC-27 시민 소셜 계정 연결·해제, F-ACC-29 이관 회원 연결, F-ACC-34 복구 코드 재발급 시 본인 보안 알림(EV-ACC-11) */
 @Component
 @RequiredArgsConstructor
 public class AccountSecurityNotice {
