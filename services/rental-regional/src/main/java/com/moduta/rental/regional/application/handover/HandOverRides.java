@@ -59,8 +59,9 @@ public class HandOverRides {
                 verification = verify(endAppliedNo, verification.getVerifyRound() + 1, source, operatorId);
             }
             for (int i = 0; i < MAX_CORRECTIONS && !verification.isPassed(); i++) {
+                Source previous = source;
                 source = reader.readAll();
-                preserve(endAppliedNo, wrongRideIds(verification, source), stationNames);
+                preserve(endAppliedNo, rideIdsToResend(verification, previous, source), stationNames);
                 verification = verify(endAppliedNo, verification.getVerifyRound() + 1, source, operatorId);
             }
             return new HandOverRidesResult(verification, stationNames.unknownIds());
@@ -130,13 +131,21 @@ public class HandOverRides {
         return verification.getMissingIds() != null && verification.getMismatchIds() != null;
     }
 
-    /** 누락·불일치 번호 가운데 원본에 있는 것. 원본에 없는 번호는 넘길 것이 없다. */
-    private static List<String> wrongRideIds(CentralVerification verification, Source source) {
+    /**
+     * 다시 넘길 대여. 누락·불일치 건과, 앞 검증에 보낸 원본과 차수가 달라진 건이다. 원본에 없는 번호는 넘길 것이 없다.
+     *
+     * <p>차수가 달라진 건은 중앙이 요금 이벤트로 차수만 먼저 올렸을 수 있다. 다음 검증에서는 차수가 같아 요금 이력이 빠진 것이 드러나지 않는다.
+     */
+    private static List<String> rideIdsToResend(CentralVerification verification, Source previous, Source source) {
         Set<String> wrongIds = new HashSet<>();
         Stream.of(verification.getMissingIds(), verification.getMismatchIds())
                 .flatMap(Stream::ofNullable)
                 .forEach(wrongIds::addAll);
-        return source.rideIds().stream().filter(wrongIds::contains).toList();
+        Set<SourceRide> sentRides = new HashSet<>(previous.rides());
+        return source.rides().stream()
+                .filter(ride -> wrongIds.contains(ride.rideId()) || !sentRides.contains(ride))
+                .map(SourceRide::rideId)
+                .toList();
     }
 
     private static <T> Stream<List<T>> chunks(List<T> items) {

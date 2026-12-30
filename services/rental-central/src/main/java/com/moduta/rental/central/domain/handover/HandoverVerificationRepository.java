@@ -18,6 +18,17 @@ public class HandoverVerificationRepository {
     private final JdbcClient jdbc;
     private final JsonMapper json;
 
+    /**
+     * 같은 지자체의 상세 보존, 검증 확정, 조회 전환을 차례로 처리하게 한다(D-RNT-210). 트랜잭션이 끝나면 풀린다.
+     *
+     * <p>READ COMMITTED에서 불러야 한다. REPEATABLE READ면 기다리는 동안 커밋된 것이 다음 문장에서도 보이지 않는다.
+     */
+    public void lockTenant(String tenantId) {
+        jdbc.sql("""
+                SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':handover:' || :tenantId, 0))
+                """).param("tenantId", tenantId).query().singleRow();
+    }
+
     /** 그 지자체의 상세 조회처를 중앙으로 전환했는지. 되돌리면 전환 시각이 비워진다. */
     public boolean isSwitched(String tenantId) {
         return jdbc.sql("""

@@ -36,6 +36,7 @@ public class PreserveRides {
         if (!command.getRides().stream().allMatch(ride -> ride.getRideId().startsWith(tenantId + "-"))) {
             throw new BusinessException(RentalErrorCode.RNT_INVALID_REQUEST);
         }
+        verifications.lockTenant(tenantId);
         if (verifications.existsOtherEnd(tenantId, command.getEndAppliedNo())) {
             throw new BusinessException(RentalErrorCode.RNT_HANDOVER_NOT_READY);
         }

@@ -154,10 +154,10 @@ class RecordHandoverVerificationTest {
         assertThat(result.comparison())
                 .isEqualTo(new HandoverComparison(2, 2, 0, List.of(rideId(2), rideId(3)), List.of()));
         assertThat(result.verification().isPassed()).isFalse();
-        // 상세를 넘겨받지 않은 대여는 시민도 관리자도 상세를 볼 수 없다
+        // 상세를 넘겨받지 않은 대여는 시민도 관리자도 상세를 볼 수 없다. 최근에 시작한 그 건에서 멈춘다
         assertThat(result.verification().queryResults())
                 .isEqualTo(new HandoverQueryResults(
-                        new RoleResult(2, false), new RoleResult(2, false), new RoleResult(2, false)));
+                        new RoleResult(1, false), new RoleResult(1, false), new RoleResult(1, false)));
     }
 
     @Test
@@ -237,6 +237,27 @@ class RecordHandoverVerificationTest {
         assertThat(verification.queryResults())
                 .isEqualTo(new HandoverQueryResults(
                         new RoleResult(0, true), new RoleResult(1, false), new RoleResult(1, false)));
+        assertThat(verification.isPassed()).isFalse();
+    }
+
+    @Test
+    @DisplayName("API-RNT-53 조회가 도중에 실패하면 조회할 건수가 아니라 실패한 건까지 실제로 조회해 본 건수를 남긴다")
+    void countsOnlyCheckedRides() {
+        // 최근에 시작한 3번부터 조회하고 2번에서 실패한다
+        preserveRides.execute(preserve(IntStream.rangeClosed(1, 3)
+                .mapToObj(number -> ride(number, USER)
+                        .startedAt(time("2026-12-20T09:00:00").plusMinutes(number))
+                        .build())
+                .toArray(PreservedRide[]::new)));
+        fixture.setEndReason(rideId(2), "UNKNOWN", null);
+
+        HandoverVerification verification = record(
+                        verify(1, source(1, 1), source(2, 1), source(3, 1)).build())
+                .verification();
+
+        assertThat(verification.queryResults())
+                .isEqualTo(new HandoverQueryResults(
+                        new RoleResult(2, false), new RoleResult(2, false), new RoleResult(2, false)));
         assertThat(verification.isPassed()).isFalse();
     }
 

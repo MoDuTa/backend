@@ -11,7 +11,9 @@ import static com.moduta.rental.central.application.history.HistoryFixture.OTHER
 import static com.moduta.rental.central.application.history.HistoryFixture.TENANT;
 import static com.moduta.rental.central.application.history.HistoryFixture.USER;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
+import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.rental.central.CentralFixture;
 import com.moduta.rental.central.application.history.dto.PreserveRidesCommand;
@@ -19,11 +21,22 @@ import com.moduta.rental.central.application.history.dto.RecordHandoverVerificat
 import com.moduta.rental.central.application.history.dto.SwitchHandoverCommand;
 import com.moduta.rental.central.application.history.dto.SwitchHandoverCommand.Action;
 import com.moduta.rental.central.application.withdrawal.ConfirmWithdrawal;
+import com.moduta.rental.central.domain.RentalErrorCode;
 import com.moduta.rental.central.domain.handover.HandoverVerification;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @HistoryTest
 class HandoverConcurrencyTest {
@@ -48,6 +61,12 @@ class HandoverConcurrencyTest {
 
     @Autowired
     CentralFixture central;
+
+    @Autowired
+    PlatformTransactionManager transactions;
+
+    @Autowired
+    JdbcTemplate jdbc;
 
     @RepeatedTest(20)
     @DisplayName("D-RNT-202 탈퇴 확정과 상세 보존이 겹쳐도 탈퇴한 회원의 번호가 남거나 다시 들어가지 않는다")
@@ -127,6 +146,78 @@ class HandoverConcurrencyTest {
                 .doesNotContainEntry("invalidated_at", null);
     }
 
+    @Test
+    @DisplayName("D-RNT-210 새 차수를 대조하는 사이에 앞 차수로 전환되면 새 차수를 기록하지 않고 거절한다")
+    void refusesVerificationAfterSwitch() {
+        preserveRides.execute(preserve(ride(1, USER).build()));
+        fixture.addVerification(TENANT, 1, true);
+
+        // 2차 검증이 전환 전임을 확인하고 대조를 읽으려다 멈춰 있는 동안 1차로 전환한다
+        CompletableFuture<?> verification = whileHolding("LOCK TABLE ride_history IN ACCESS EXCLUSIVE MODE", () -> {
+            CompletableFuture<?> second = start(() -> recordHandoverVerification.execute(
+                    verify(2, source(1, 1), source(2, 1)).build()));
+            waitForBlocked(1);
+            assertThat(start(() -> switchTo(Action.SWITCH)).join()).isNotNull();
+            return second;
+        });
+
+        assertRefused(verification, RentalErrorCode.RNT_HANDOVER_SWITCHED);
+        assertThat(central.row("SELECT verify_round, switched_at FROM handover_verification"))
+                .containsEntry("verify_round", 1)
+                .doesNotContainEntry("switched_at", null);
+    }
+
+    @Test
+    @DisplayName("D-RNT-210 새 차수를 확정하는 중이면 전환은 기다렸다가 새 차수를 보고 거절한다")
+    void refusesSwitchAfterVerification() {
+        preserveRides.execute(preserve(ride(1, USER).build()));
+        fixture.addVerification(TENANT, 1, true);
+        recordHandoverVerification.execute(verify(2, source(1, 1), source(2, 1))
+                .sourceDigest(List.of(source(1, 1)))
+                .lastChunk(false)
+                .build());
+
+        // 2차 검증이 기록을 넣고 받은 묶음을 지우려다 멈춰 있는 동안 1차로 전환해 본다
+        CompletableFuture<?> switching = whileHolding("SELECT 1 FROM handover_digest FOR UPDATE", () -> {
+            CompletableFuture<?> second =
+                    start(() -> recordHandoverVerification.execute(verify(2, source(1, 1), source(2, 1))
+                            .sourceDigest(List.of(source(2, 1)))
+                            .build()));
+            waitForBlocked(1);
+            CompletableFuture<?> first = start(() -> switchTo(Action.SWITCH));
+            waitForBlocked(2);
+            assertThat(second).isNotDone();
+            return first;
+        });
+
+        assertRefused(switching, RentalErrorCode.RNT_HANDOVER_NOT_VERIFIED);
+        assertThat(central.count("handover_verification WHERE verify_round = 2 AND NOT is_passed"))
+                .isOne();
+        assertThat(central.count("handover_verification WHERE switched_at IS NOT NULL"))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-RNT-34 철거 전 5단계 상세를 저장하는 중이면 전환은 그 묶음이 끝난 뒤에 한다")
+    void switchesAfterPreserve() {
+        preserveRides.execute(preserve(ride(1, USER).build()));
+        fixture.addVerification(TENANT, 1, true);
+
+        CompletableFuture<?> both = whileHolding("SELECT 1 FROM user_slot FOR UPDATE", () -> {
+            CompletableFuture<?> preserving =
+                    start(() -> preserveRides.execute(preserve(ride(2, USER).build())));
+            waitForBlocked(1);
+            CompletableFuture<?> switching = start(() -> switchTo(Action.SWITCH));
+            waitForBlocked(2);
+            return CompletableFuture.allOf(preserving, switching);
+        });
+
+        assertThat(both).succeedsWithin(Duration.ofSeconds(10));
+        assertThat(central.count("ride_history WHERE is_detail_preserved")).isEqualTo(2);
+        assertThat(central.count("handover_verification WHERE switched_at IS NOT NULL"))
+                .isOne();
+    }
+
     @RepeatedTest(5)
     @DisplayName("F-RNT-34 철거 전 3단계 남은 묶음 삭제가 두 pod에서 함께 돌아도 결과가 같다")
     void deletesStaleDigestsTogether() {
@@ -149,5 +240,34 @@ class HandoverConcurrencyTest {
                 .action(action)
                 .operatorId(ADMIN)
                 .build());
+    }
+
+    /** 이 문장의 잠금을 잡은 채 {@code work}를 하고, 끝나면 푼다. */
+    private <T> T whileHolding(String lock, Supplier<T> work) {
+        return Objects.requireNonNull(new TransactionTemplate(transactions).execute(status -> {
+            jdbc.execute(lock);
+            return work.get();
+        }));
+    }
+
+    private static <T> CompletableFuture<T> start(Supplier<T> call) {
+        return CompletableFuture.supplyAsync(call, runnable -> new Thread(runnable).start());
+    }
+
+    /** 잠금을 기다리는 연결이 이만큼 될 때까지 기다린다. */
+    private void waitForBlocked(int count) {
+        await().pollInSameThread()
+                .atMost(Duration.ofSeconds(5))
+                .until(() -> central.count("pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0") == count);
+    }
+
+    private static void assertRefused(CompletableFuture<?> call, RentalErrorCode code) {
+        assertThat(call)
+                .failsWithin(Duration.ofSeconds(10))
+                .withThrowableOfType(ExecutionException.class)
+                .havingCause()
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(code));
     }
 }

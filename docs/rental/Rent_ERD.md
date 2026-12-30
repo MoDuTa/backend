@@ -340,7 +340,7 @@ erDiagram
 
 1. 유일 제약. 같은 단말 사건, 같은 신고·스캔, 같은 알림, 같은 차수가 두 번 들어가지 않게 합니다. `INSERT … ON CONFLICT DO NOTHING`이 1건일 때만 다음 일을 합니다.
 2. 조건을 건 갱신. `UPDATE … WHERE 번호 = ? AND status = 이전 상태`처럼 읽은 값을 조건에 넣고, 바뀐 행이 1일 때만 같은 트랜잭션에서 이벤트와 알림을 넣습니다. 두 pod의 스케줄이 같은 대여를 잡아도 한쪽만 1건이 됩니다.
-3. 행 잠금. 대여소별 재고의 수량과 차수는 `station_stock` 행을 잡고 바꿉니다(D-RNT-107). 신고 처리 결정은 대여, 자전거, 신고 행을 잡고 판정합니다(D-RNT-178, 3.21). 잠금 결과의 반영과 요금 미확정 대여의 첫 확정은 대여 행을 잡고 판정합니다(D-RNT-181, 3.4). 중앙의 자리 잡기, 다시 잡기, 해제는 `user_slot` 행을 잡고 해제 기록을 확인합니다(D-RNT-211, 3.36). 탈퇴 처리와 이용 내역의 회원 번호 저장도 이 행을 먼저 잡습니다(D-RNT-202, 3.40).
+3. 행 잠금. 대여소별 재고의 수량과 차수는 `station_stock` 행을 잡고 바꿉니다(D-RNT-107). 신고 처리 결정은 대여, 자전거, 신고 행을 잡고 판정합니다(D-RNT-178, 3.21). 잠금 결과의 반영과 요금 미확정 대여의 첫 확정은 대여 행을 잡고 판정합니다(D-RNT-181, 3.4). 중앙의 자리 잡기, 다시 잡기, 해제는 `user_slot` 행을 잡고 해제 기록을 확인합니다(D-RNT-211, 3.36). 탈퇴 처리와 이용 내역의 회원 번호 저장도 이 행을 먼저 잡습니다(D-RNT-202, 3.40). 한 지자체의 철거 전 상세 보존, 검증 확정, 조회 전환은 지자체 번호로 트랜잭션 advisory 잠금을 잡아 차례로 처리합니다(D-RNT-210, 3.43).
 
 ### 지역 rental
 
@@ -1840,7 +1840,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 | 처리 | 순서 |
 |---|---|
-| 철거 전 보존(API-RNT-52) | `user_slot` 행을 `SELECT … FOR KEY SHARE`로 잡은 뒤 `withdrawal_lock`에서 탈퇴 확정을 확인하고 저장. 한 묶음에 회원이 여럿이므로 회원 번호 순서로 잡음 |
+| 철거 전 보존(API-RNT-52) | 지자체의 advisory 잠금(3.43)을 먼저 잡고, `user_slot` 행을 `SELECT … FOR KEY SHARE`로 잡은 뒤 `withdrawal_lock`에서 탈퇴 확정을 확인하고 저장. 한 묶음에 회원이 여럿이므로 회원 번호 순서로 잡음 |
 | 대여 종료(EV-RNT-03), 이관 대여 저장(EV-RNT-12) | `user_slot` 행을 `SELECT … FOR UPDATE`로 잡은 뒤 `withdrawal_lock`에서 탈퇴 확정을 확인하고 저장 |
 | 탈퇴 잠금(API-RNT-51), 해제(EV-ACC-03), 확정(EV-ACC-04) | `user_slot` 행을 `SELECT … FOR UPDATE`로 잡은 뒤 `withdrawal_lock`을 바꿈(3.39). 확정은 `ride_history`, `slot_release`, `rental_fee_state`도 바꿈 |
 
@@ -1931,10 +1931,14 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 1. 마지막 묶음도 `handover_digest`(3.44)에 넣고 커밋합니다.
 2. 새 트랜잭션을 REPEATABLE READ로 엽니다. 기본값(READ COMMITTED)은 문장마다 다른 시점을 보므로, 건수와 조회 결과 사이에 탈퇴가 끼어들 수 있습니다.
-3. 그 차수가 그사이 확정됐는지 이 트랜잭션에서 다시 확인합니다. 확정됐으면 이미 확정한 차수로 다시 온 요청과 같게 답합니다. 이 확인이 없으면 앞 요청이 확정하면서 묶음을 지운 뒤라, 4번에서 묶음이 빠진 것으로 잘못 봅니다. 확정되지 않았는데 그 지자체에 `switched_at`이 있는 행이 있으면 되돌리고 `RNT_HANDOVER_SWITCHED`로 거절합니다(D-RNT-210).
+3. 그 차수가 그사이 확정됐는지 이 트랜잭션에서 다시 확인합니다. 확정됐으면 이미 확정한 차수로 다시 온 요청과 같게 답합니다. 이 확인이 없으면 앞 요청이 확정하면서 묶음을 지운 뒤라, 4번에서 묶음이 빠진 것으로 잘못 봅니다.
 4. 요청과 `base_at`이 같은 `handover_digest`의 행을 셉니다. `source_count`와 다르면 되돌리고 400으로 답합니다. 넣어 둔 묶음은 그대로 둡니다.
-5. `ride_history`와 대조하고 권한별 조회를 실행한 뒤 이 테이블에 한 행을 넣습니다. 그다음 같은 트랜잭션에서 그 차수의 `handover_digest` 행을 `base_at`과 상관없이 모두 지웁니다. 먼저 지우거나 `ON CONFLICT DO NOTHING`으로 넣으면, 확정이 겹쳤을 때 늦은 쪽이 6번이 아니라 직렬화 오류(40001)로 끝납니다. 조회가 DB 오류로 끊기면 이 트랜잭션에는 아무것도 남길 수 없으므로, 확정하지 않고 5xx로 답합니다.
-6. 같은 차수의 확정이 겹치면 늦은 쪽이 `pk_handover_verification`에 걸립니다. 되돌린 뒤 저장된 행을 읽어, 이미 확정한 차수로 다시 온 요청과 같게 답합니다.
+5. `ride_history`와 대조하고 권한별 조회를 실행한 뒤 이 트랜잭션을 끝냅니다. 조회가 DB 오류로 끊기면 확정하지 않고 5xx로 답합니다.
+6. 새 트랜잭션을 기본값(READ COMMITTED)으로 열고, 지자체 번호로 트랜잭션 advisory 잠금(`pg_advisory_xact_lock`)을 잡습니다. 대조하는 트랜잭션에서 잡지 않는 것은, REPEATABLE READ에서는 잠금을 기다리는 동안 커밋된 전환이 다음 문장에서도 보이지 않기 때문입니다.
+7. 그 차수가 그사이 확정됐는지 다시 확인합니다. 같은 차수의 확정이 겹쳤을 때의 늦은 쪽이면 이미 확정한 차수로 다시 온 요청과 같게 답합니다. 확정되지 않았는데 그 지자체에 `switched_at`이 있는 행이 있으면 되돌리고 `RNT_HANDOVER_SWITCHED`로 거절합니다(D-RNT-210).
+8. 이 테이블에 한 행을 넣고, 같은 트랜잭션에서 그 차수의 `handover_digest` 행을 `base_at`과 상관없이 모두 지웁니다.
+
+상세 보존(API-RNT-52)과 조회 전환·무효(API-RNT-54)도 이 잠금을 먼저 잡고, 다음 문장부터 판정합니다. 잡지 않으면 새 차수를 대조하는 사이에 앞 차수로 전환되어, 앞 차수의 전환과 통과하지 못한 새 차수가 함께 남을 수 있습니다. 이때 API-RNT-55는 전환한 앞 차수로 답하므로 tenant가 통과하지 못한 새 차수를 알 수 없습니다(12/30).
 
 이미 확정한 차수로 다시 오면 `base_at`과 `source_count`를 비교합니다. `missing_count`와 `mismatch_count`에 해당하는 번호는 저장하지 않으므로 돌려주지 않습니다.
 
@@ -1944,7 +1948,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 무효로 할 때는 `UPDATE handover_verification SET invalidated_at = now(), switched_at = NULL WHERE prev_tenant_id = ? AND end_applied_no = ? AND verify_round = ? AND is_passed AND invalidated_at IS NULL` 한 문장으로 바꿉니다. 전환한 차수에 `invalidated_at`만 넣으면 `ck_verify_pass`에 걸립니다. 0건이면 그 차수를 읽어, 이미 무효면 처음 무효로 한 시각을 돌려줍니다. 다른 차수의 행은 바꾸지 않습니다.
 
-조회 전환은 `UPDATE handover_verification v SET switched_at = now() WHERE v.prev_tenant_id = ? AND v.end_applied_no = ? AND v.verify_round = ? AND v.is_passed AND v.invalidated_at IS NULL AND v.switched_at IS NULL AND NOT EXISTS (SELECT 1 FROM handover_verification o WHERE o.prev_tenant_id = v.prev_tenant_id AND (o.verify_round > v.verify_round OR o.invalidated_at >= v.base_at))` 한 문장으로 기록합니다. 더 큰 차수가 있거나, 마지막으로 무효로 한 시각까지 읽은 원본이면 0건입니다(D-RNT-210). 전환과 겹쳐 새 차수가 확정돼도, 되돌린 뒤에는 이 조건에 걸려 그 차수로 전환되지 않습니다. 0건이면 그 차수를 읽어, 이미 전환돼 있으면 저장된 시각을 돌려주고 아니면 거절합니다.
+조회 전환은 `UPDATE handover_verification v SET switched_at = now() WHERE v.prev_tenant_id = ? AND v.end_applied_no = ? AND v.verify_round = ? AND v.is_passed AND v.invalidated_at IS NULL AND v.switched_at IS NULL AND NOT EXISTS (SELECT 1 FROM handover_verification o WHERE o.prev_tenant_id = v.prev_tenant_id AND (o.verify_round > v.verify_round OR o.invalidated_at >= v.base_at))` 한 문장으로 기록합니다. 더 큰 차수가 있거나, 마지막으로 무효로 한 시각까지 읽은 원본이면 0건입니다(D-RNT-210). 새 차수를 확정하는 중이면 위의 잠금을 기다렸다가 그 차수를 보고 판정합니다. 0건이면 그 차수를 읽어, 이미 전환돼 있으면 저장된 시각을 돌려주고 아니면 거절합니다.
 
 tenant는 이 행을 [API-RNT-55](Rent_API명세서.md#api-rnt-55)로 읽습니다. `verified_by`는 주지 않습니다. 같은 응답의 `hasLinkedRides`와 `hasViewableRides`는 저장하지 않고 요청할 때 `ride_history`에서 읽습니다(D-RNT-212). 인프라 담당자에게는 이 행의 건수와 결과만 전달합니다(F-RNT-34 철거 전 4단계).
 

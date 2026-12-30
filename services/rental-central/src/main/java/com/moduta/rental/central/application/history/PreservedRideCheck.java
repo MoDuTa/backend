@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
@@ -41,50 +42,78 @@ class PreservedRideCheck {
     private final DatabaseTime databaseTime;
 
     HandoverQueryResults check(String tenantId) {
-        List<RideCheckTarget> linked = rides.findCheckTargets(tenantId, true, MAX_CHECKS);
-        RoleResult citizen = new RoleResult(linked.size(), succeeds("시민 본인", () -> canCitizenRead(tenantId, linked)));
+        RoleResult citizen = checkEach(
+                "시민 본인",
+                rides.findCheckTargets(tenantId, true, MAX_CHECKS),
+                () -> rides.findMinePreserved(tenantId, missingRide(tenantId), NOBODY)
+                        .isEmpty(),
+                target -> canCitizenRead(tenantId, target));
 
-        List<RideCheckTarget> all = rides.findCheckTargets(tenantId, false, MAX_CHECKS);
         // 지자체 관리자와 중앙 관리자는 같은 조회를 쓴다(API-RNT-26·27). 같은 시점이라 두 번 실행해도 결과가 같다
-        RoleResult admin = new RoleResult(all.size(), succeeds("관리자", () -> canAdminRead(tenantId, all)));
+        List<RideCheckTarget> all = rides.findCheckTargets(tenantId, false, MAX_CHECKS);
+        RoleResult details = checkEach(
+                "관리자",
+                all,
+                () -> rides.findPreserved(tenantId, missingRide(tenantId)).isEmpty(),
+                target -> canAdminRead(tenantId, target));
+        RoleResult admin = details.isSuccess() && !succeeds("관리자", () -> isListed(tenantId, all))
+                ? new RoleResult(all.size(), false)
+                : details;
         return new HandoverQueryResults(citizen, admin, admin);
     }
 
-    /** 본인에게만 보이는지. 조회할 대여가 없으면 없는 번호가 '없음'인지 본다. */
-    private boolean canCitizenRead(String tenantId, List<RideCheckTarget> targets) {
-        if (rides.findMinePreserved(tenantId, missingRide(tenantId), NOBODY).isPresent()) {
-            return false;
+    /** 없는 번호가 '없음'인지 본 뒤 한 건씩 조회한다. 실패하면 멈추고 그 건까지 조회해 본 건수를 남긴다. */
+    private static RoleResult checkEach(
+            String role,
+            List<RideCheckTarget> targets,
+            BooleanSupplier hidesMissing,
+            Predicate<RideCheckTarget> reads) {
+        if (!succeeds(role, hidesMissing)) {
+            return new RoleResult(0, false);
         }
-        return targets.stream().allMatch(target -> {
-            String rideId = target.rideId();
-            @Nullable String userId = target.userId();
-            if (userId == null
-                    || rides.findMinePreserved(tenantId, rideId, userId).isEmpty()
-                    || rides.findMinePreserved(tenantId, rideId, NOBODY).isPresent()) {
-                return false;
+        int checkedCount = 0;
+        for (RideCheckTarget target : targets) {
+            checkedCount++;
+            if (!succeeds(role, () -> reads.test(target))) {
+                return new RoleResult(checkedCount, false);
             }
-            rides.findReports(rideId);
-            return true;
-        });
+        }
+        return new RoleResult(checkedCount, true);
     }
 
-    /** 목록에 있고 상세가 보이는지. 조회할 대여가 없으면 목록이 비고 없는 번호가 '없음'인지 본다. */
-    private boolean canAdminRead(String tenantId, List<RideCheckTarget> targets) {
-        if (rides.findPreserved(tenantId, missingRide(tenantId)).isPresent()) {
+    /** 본인에게만 보이는지 */
+    private boolean canCitizenRead(String tenantId, RideCheckTarget target) {
+        String rideId = target.rideId();
+        @Nullable String userId = target.userId();
+        if (userId == null
+                || rides.findMinePreserved(tenantId, rideId, userId).isEmpty()
+                || rides.findMinePreserved(tenantId, rideId, NOBODY).isPresent()) {
             return false;
         }
+        rides.findReports(rideId);
+        return true;
+    }
+
+    private boolean canAdminRead(String tenantId, RideCheckTarget target) {
+        if (rides.findPreserved(tenantId, target.rideId()).isEmpty()) {
+            return false;
+        }
+        rides.findFees(target.rideId());
+        rides.findReports(target.rideId());
+        return true;
+    }
+
+    /** 조회한 대여가 모두 목록에 있는지. 조회할 대여가 없으면 목록이 비어 있는지 본다. */
+    private boolean isListed(String tenantId, List<RideCheckTarget> targets) {
         if (targets.isEmpty()) {
             LocalDate today = databaseTime.now().atZone(KOREA).toLocalDate();
             return listIds(tenantId, new DatePeriod(LocalDate.EPOCH, today)).isEmpty();
         }
         Set<LocalDate> startDates = new HashSet<>();
         for (RideCheckTarget target : targets) {
-            if (target.startedAt() == null
-                    || rides.findPreserved(tenantId, target.rideId()).isEmpty()) {
+            if (target.startedAt() == null) {
                 return false;
             }
-            rides.findFees(target.rideId());
-            rides.findReports(target.rideId());
             startDates.add(target.startedAt().atZoneSameInstant(KOREA).toLocalDate());
         }
         // 조회할 대여는 가장 최근에 시작한 것부터 골랐으므로 날짜마다 목록의 첫 쪽에 모두 있어야 한다

@@ -293,6 +293,29 @@ class HandOverRidesTest {
     }
 
     @Test
+    @DisplayName("D-RNT-229 원본을 다시 읽은 사이에 차수가 오른 대여는 누락·불일치로 받지 않았어도 다시 넘긴다")
+    void resendsChangedRides() {
+        fixture.saveTenant("ENDED", "2026-12-23T10:00:00");
+        fixture.addEnded(1, USER);
+        fixture.addEnded(2, USER);
+        fixture.addEnded(3, USER);
+        answerVerification(chunk -> {
+            if (chunk.getVerifyRound() > 1) {
+                return passed(chunk);
+            }
+            // 중앙은 요금 이벤트로 2번의 차수를 먼저 올렸다. 다음 검증에서 차수는 같지만 요금 이력은 비어 있다
+            fixture.addFee(2, 1, 1000, null);
+            return failed(chunk, List.of(rideId(1)), List.of());
+        });
+
+        assertThat(handOverRides.execute(OPERATOR).verification().isPassed()).isTrue();
+
+        assertThat(preserved).hasSize(2);
+        assertThat(preserved.get(1)).extracting(HandoverRide::getRideId).containsExactly(rideId(1), rideId(2));
+        assertThat(preserved.get(1).get(1).getFees()).hasSize(1);
+    }
+
+    @Test
     @DisplayName("D-RNT-229 다시 넘겨도 통과하지 못하면 더 되풀이하지 않고 마지막 결과를 돌려준다")
     void stopsAfterCorrection() {
         fixture.saveTenant("ENDED", "2026-12-23T10:00:00");

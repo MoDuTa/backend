@@ -29,6 +29,8 @@ public class SwitchHandover {
     @Transactional
     public HandoverVerification execute(SwitchHandoverCommand command) {
         HandoverRound round = command.getRound();
+        // 확정하고 있는 새 차수가 있으면 기다린다. 다음 문장에서 그 차수가 보인다
+        verifications.lockTenant(round.prevTenantId());
         OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
         int changed = command.getAction() == Action.SWITCH
                 ? switchTo(round, now)
