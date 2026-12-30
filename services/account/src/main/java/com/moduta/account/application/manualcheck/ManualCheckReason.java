@@ -19,7 +19,7 @@ final class ManualCheckReason {
     private static final Pattern PHONE =
             Pattern.compile("(?<!\\d)(?:0|\\+82-?)(?:2|1[016789]|[3-6][1-5]|70|50[2-8]?)-?\\d{3,4}-?\\d{4}(?!\\d)");
     private static final Pattern PRIVATE = Pattern.compile("(?i)(?<!\\d)\\d{6}-?[1-8]\\d{6}(?!\\d)"
-            + "|(?:생년월일|생일|출생일|birthdate|dob)[:=]?\\d"
+            + "|(?:생년월일|생일|출생일|birthdate|dob)[은는이가]?[:=]?\\d"
             + "|(?:성명|이름|비밀번호|토큰|증표|password|token)[:=]|bearer[\\w.-]{8,}");
 
     static String validate(String value) {

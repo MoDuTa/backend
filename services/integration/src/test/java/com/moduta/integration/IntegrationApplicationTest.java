@@ -4,10 +4,15 @@ import static com.moduta.common.core.testing.TestNumbers.SEOUL;
 import static com.moduta.common.web.testing.TrustedRequests.fromService;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.service.ServiceModule;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.integration.application.ReceiveAssets;
@@ -17,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.client.ResourceAccessException;
 import tools.jackson.databind.JsonNode;
 
 @IntegrationTest
@@ -97,6 +103,204 @@ class IntegrationApplicationTest {
                     }
                     return root;
                 });
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E3 최초 요청과 열 번의 재시도 후 결과만 대조한다")
+    void exhaustedAssets() {
+        String id = prepareBeacon();
+        when(station.results(anyString(), anyString(), isNull())).thenThrow(new ResourceAccessException("timeout"));
+        for (int delay : new int[] {1, 5, 30, 300, 300, 300, 300, 300, 300, 300, 3600}) {
+            assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+            assertThat(jdbc.sql(
+                                    "select extract(epoch from next_attempt_at-clock_timestamp())::int from asset_submission where submission_id=?")
+                            .param(id)
+                            .query(Integer.class)
+                            .single())
+                    .isBetween(delay - 3, delay);
+        }
+        assertThat(state(id)).isEqualTo("HELD");
+        assertThat(count("alert_request where kind='EXHAUSTED'")).isOne();
+        org.mockito.Mockito.reset(station);
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        due(id);
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
+        assertThat(state(id)).isEqualTo("APPLYING");
+        String job = jdbc.sql("select job_id from asset_submission")
+                .query(String.class)
+                .single();
+        when(station.send(anyString(), anyString(), anyString(), any())).thenAnswer(i -> {
+            var ack = json.createObjectNode();
+            ack.putObject("data")
+                    .put("jobId", job)
+                    .put("stage", "BEACON")
+                    .put("batchNo", 1)
+                    .put("accepted", true);
+            return ack;
+        });
+        applyAssets.execute(id);
+        applyAssets.execute(id);
+        org.mockito.Mockito.verify(station)
+                .send(
+                        org.mockito.ArgumentMatchers.eq(job),
+                        org.mockito.ArgumentMatchers.eq("batches"),
+                        org.mockito.ArgumentMatchers.eq(job + ":BEACON:batch:1"),
+                        any());
+        assertThat(count("asset_stage where timeout_count=0")).isOne();
+        assertThat(count("alert_request where kind='EXHAUSTED'")).isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ENDED", "blocked", "missing", "other", "accepted"})
+    @DisplayName("F-ITG-15 종료·차단·불명확·다른 보류·기존 접수와 모순이면 자동 재개하지 않는다")
+    void keepHeld(String reason) {
+        String id = prepareBeacon();
+        jdbc.sql("update asset_submission set status='HELD',job_id='job'").update();
+        if (!reason.equals("other"))
+            jdbc.sql("update asset_stage set timeout_count=11").update();
+        if (reason.equals("ENDED"))
+            jdbc.sql("update tenant_state set status='ENDED'").update();
+        if (reason.equals("accepted"))
+            jdbc.sql(
+                            "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at,accepted_at) select 'old',stage_id,1,1,repeat('a',64),now(),now() from asset_stage")
+                    .update();
+        var page = json.createObjectNode();
+        var data = page.putObject("data")
+                .put("jobId", "job")
+                .put("stage", "BEACON")
+                .put("status", "NOT_RECEIVED");
+        if (!reason.equals("missing")) data.put("writesBlocked", reason.equals("blocked"));
+        when(station.results(anyString(), anyString(), isNull())).thenReturn(page);
+        due(id);
+        assertThat(state(id)).isEqualTo("HELD");
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
+    }
+
+    private void due(String id) {
+        jdbc.sql("update asset_submission set next_attempt_at=now()-interval '1 second' where submission_id=?")
+                .param(id)
+                .update();
+        applyAssets.execute(id);
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E6 정체 경보는 한 번 발행하고 조회를 유지한다")
+    void stalledAssets() {
+        String id = prepareBeacon();
+        when(station.results(anyString(), anyString(), isNull())).thenAnswer(i -> {
+            var root = json.createObjectNode();
+            root.putObject("data")
+                    .put("jobId", (String) i.getArgument(0))
+                    .put("stage", "BEACON")
+                    .put("status", "PROCESSING")
+                    .put("completedCount", 0)
+                    .put("lastResumeSeq", 0);
+            return root;
+        });
+        tick(id);
+        assertThat(count("alert_request")).isZero();
+        jdbc.sql("update asset_stage set progress_at=now()-interval '61 minutes'")
+                .update();
+        tick(id);
+        tick(id);
+        assertThat(count("alert_request where kind='STALLED' and error_class='ITG_ASSET_STALLED'"))
+                .isOne();
+        assertThat(state(id)).isEqualTo("APPLYING");
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E5 내용 충돌이면 같은 작업 전송을 중단한다")
+    void conflictAssets() {
+        String id = prepareBeacon();
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        when(station.send(anyString(), anyString(), anyString(), any()))
+                .thenThrow(RemoteCallException.error("station", 409, "STN_IMPORT_CONFLICT"));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(RemoteCallException.class);
+        tick(id);
+        assertThat(state(id)).isEqualTo("HELD");
+        assertThat(count("exception_case where error_class='ITG_JOB_CONTENT_CONFLICT'"))
+                .isOne();
+        org.mockito.Mockito.verify(station).send(anyString(), anyString(), anyString(), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"STN_RESUME_UNAVAILABLE", "STN_REGISTRATION_BLOCKED"})
+    @DisplayName("F-ITG-04 재개 409는 거절 순번을 저장하고 원본을 다시 대조한다")
+    void rejectedResume(String error) {
+        String id = prepareBeacon();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        when(station.send(anyString(), anyString(), anyString(), any()))
+                .thenThrow(new ResourceAccessException("lost"))
+                .thenThrow(RemoteCallException.error("station", 409, error));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        step.set(2);
+        tick(id);
+        String stage =
+                jdbc.sql("select stage_id from asset_stage").query(String.class).single();
+        resumeAssets.execute(id, stage, java.util.Set.of("001-B1"), "proof");
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(RemoteCallException.class);
+        if (error.equals("STN_REGISTRATION_BLOCKED"))
+            assertThat(count("exception_case where error_class='ITG_ASSET_PAUSED'"))
+                    .isOne();
+        assertThat(count("asset_resume where rejected_at is not null and accepted_at is null"))
+                .isOne();
+        step.set(1);
+        due(id);
+        assertThat(state(id)).isEqualTo("COMPLETE");
+        assertThat(count("asset_row where status='SUCCESS' and result_seq=0")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 E5 보관한 묶음의 내용 확인값이 다르면 전송하지 않는다")
+    void localContentConflict() {
+        String id = prepareBeacon();
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        jdbc.sql(
+                        "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select 'old',stage_id,1,1,repeat('a',64),now() from asset_stage where submission_id=?")
+                .param(id)
+                .update();
+        tick(id);
+        assertThat(state(id)).isEqualTo("HELD");
+        assertThat(count("asset_batch where batch_id='old' and payload_hash=repeat('a',64)"))
+                .isOne();
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-04 운영 종료로 등록이 차단된 행은 정체와 구분한다")
+    void blockedReason() {
+        String id = prepareBeacon();
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        when(station.send(anyString(), anyString(), anyString(), any())).thenThrow(new ResourceAccessException("lost"));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        org.mockito.Mockito.reset(station);
+        when(station.results(anyString(), anyString(), isNull())).thenAnswer(i -> {
+            var root = json.createObjectNode();
+            root.putObject("page").putNull("nextCursor");
+            root.putObject("data")
+                    .put("jobId", (String) i.getArgument(0))
+                    .put("stage", "BEACON")
+                    .put("status", "BLOCKED")
+                    .put("completedCount", 1)
+                    .put("lastResumeSeq", 0)
+                    .put("writesBlocked", true)
+                    .put("inFlightWrites", 0)
+                    .putArray("rows")
+                    .addObject()
+                    .put("rowNo", 2)
+                    .put("sourceKey", "001-B1")
+                    .put("resumeSeq", 0)
+                    .put("status", "NOT_REGISTERED")
+                    .put("notRegistered", true)
+                    .put("failureReason", "STN_WRITE_BLOCKED");
+            return root;
+        });
+        tick(id);
+        assertThat(count("exception_case where error_class='ITG_ASSET_PAUSED'")).isOne();
     }
 
     @Test
@@ -1285,6 +1489,104 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                         .query(String.class)
                         .single())
                 .isEqualTo("READY");
+    }
+
+    private String exhaustedBeacon() {
+        String id = prepareBeacon();
+        jdbc.sql("update asset_submission set status='HELD',job_id='job',next_attempt_at=now()")
+                .update();
+        jdbc.sql("update asset_stage set timeout_count=11").update();
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        org.mockito.Mockito.clearInvocations(tenant);
+        return id;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @DisplayName("F-ITG-15 Tenant 무응답과 등록 불가이면 미접수 보류 유지")
+    void tenantRecheck(boolean timeout) {
+        String id = exhaustedBeacon();
+        if (timeout) when(tenant.status("001")).thenThrow(new ResourceAccessException("timeout"));
+        else
+            when(tenant.status("001"))
+                    .thenReturn(json.readTree(source.replace("true", "false").replace(":3,", ":4,")));
+        assertThatThrownBy(() -> applyAssets.execute(id))
+                .isInstanceOf(timeout ? ResourceAccessException.class : IllegalStateException.class);
+        org.mockito.Mockito.verify(tenant).status("001");
+        assertThat(state(id)).isEqualTo("HELD");
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 운영 종료 뒤 무응답은 누적하지 않고 한 시간 후 대조")
+    void terminatedTimeout() {
+        String id = prepareBeacon();
+        jdbc.sql("update asset_submission set status='APPLYING',job_id='job',next_attempt_at=now()")
+                .update();
+        jdbc.sql("update asset_stage set timeout_count=10").update();
+        jdbc.sql(
+                        "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select 'sent',stage_id,1,1,repeat('a',64),now() from asset_stage where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql("update asset_row set status='PENDING',batch_id='sent' where row_id='r'")
+                .update();
+        replies(new java.util.concurrent.atomic.AtomicInteger());
+        jdbc.sql("update tenant_state set status='ENDED'").update();
+        org.mockito.Mockito.doThrow(new ResourceAccessException("timeout"))
+                .when(station)
+                .results(anyString(), anyString(), isNull());
+        assertThatThrownBy(() -> applyAssets.execute(id)).isInstanceOf(ResourceAccessException.class);
+        assertThat(count("asset_stage where timeout_count=10")).isOne();
+        assertThat(
+                        count(
+                                "asset_submission where next_attempt_at between now()+interval '3590 seconds' and now()+interval '1 hour'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 일부 미접수 묶음만 보내며 실행이 겹쳐도 한 번만 보낸다")
+    void concurrentMissingBatch() throws Exception {
+        String id = exhaustedBeacon();
+        jdbc.sql("update asset_stage set row_count=5001").update();
+        jdbc.sql(
+                        "insert into asset_row(row_id,stage_id,line_no,source_key,validated_data,status) select 'row'||n,stage_id,n,'001-B'||n,'{}','VALID' from asset_stage cross join generate_series(3,5002) n")
+                .update();
+        var page = json.createObjectNode();
+        page.putObject("data")
+                .put("stage", "BEACON")
+                .put("jobId", "job")
+                .put("status", "RECEIVING")
+                .put("writesBlocked", false)
+                .putArray("missingBatchNos")
+                .add(2);
+        org.mockito.Mockito.doReturn(page).when(station).results(anyString(), anyString(), isNull());
+        applyAssets.execute(id);
+        assertThat(state(id)).isEqualTo("APPLYING");
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(station.send(anyString(), anyString(), anyString(), any())).thenAnswer(i -> {
+            entered.countDown();
+            assertThat(release.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var ack = json.createObjectNode();
+            ack.putObject("data")
+                    .put("jobId", "job")
+                    .put("stage", "BEACON")
+                    .put("batchNo", 2)
+                    .put("accepted", true);
+            return ack;
+        });
+        var first = java.util.concurrent.CompletableFuture.runAsync(() -> applyAssets.execute(id));
+        try {
+            assertThat(entered.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            applyAssets.execute(id);
+        } finally {
+            release.countDown();
+        }
+        first.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        org.mockito.Mockito.verify(station)
+                .send(anyString(), anyString(), org.mockito.ArgumentMatchers.eq("job:BEACON:batch:2"), any());
+        assertThat(count("asset_batch where accepted_at is not null")).isOne();
     }
 
     @org.junit.jupiter.params.ParameterizedTest

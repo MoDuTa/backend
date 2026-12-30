@@ -9,6 +9,7 @@ dependencies {
     implementation(projects.common.persistence)
     implementation(projects.common.tenant)
     implementation(projects.common.scheduler)
+    implementation(libs.bouncycastle.provider)
 
     testImplementation(projects.common.testSupport)
     testImplementation(testFixtures(projects.common.event))

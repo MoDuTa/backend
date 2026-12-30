@@ -411,6 +411,7 @@ CREATE TABLE migration (
     org_excluded_members                integer,
     verified_at                         timestamptz,
     precheck_started_at                 timestamptz,
+    precheck_failed_at                  timestamptz,
     phone_checked_version               varchar(40),
     phone_checked_at                    timestamptz,
     reason_code                         varchar(40),
@@ -438,6 +439,7 @@ COMMENT ON COLUMN migration.open_trades IS '미완료 거래 수. 마감 명단�
 COMMENT ON COLUMN migration.closing_members IS '기존 기관의 마감 집계에 적힌 마감 회원 수. 마감 명단, 종료 확정본과 그 정정본에만 있음 [F-ITG-07·08·11·12]';
 COMMENT ON COLUMN migration.org_excluded_members IS '기존 기관이 이전 거부·철회·기존 서비스 탈퇴로 그 판에서 뺀 회원 수. 신원은 받지 않음 [F-ITG-07·08·11·12]';
 COMMENT ON COLUMN migration.verified_at IS '전체 검사 통과 시각 [F-ITG-08·09·10·12·15]';
+COMMENT ON COLUMN migration.precheck_failed_at IS 'F-ITG-08 확정본 전체 검사 실패 확정 시각. 정정본 접수는 허용하고 등록과 보관 기간 통지에서 제외';
 COMMENT ON COLUMN migration.precheck_started_at IS 'API-ACC-61 최초 전송을 준비한 시각. 미응답을 범위 없음으로 오인하지 않는다 [F-ITG-09·11·15]';
 COMMENT ON COLUMN migration.phone_checked_version IS 'Account가 중복 검사를 마친 판 [F-ITG-09·15]';
 COMMENT ON COLUMN migration.phone_checked_at IS '기관 내 이관 대상 회원 전체의 전화번호 중복 판정 완료 [F-ITG-09·15]';
@@ -527,6 +529,9 @@ COMMENT ON COLUMN member_origin.updated_at IS '마지막 변경 시각';
 -- 3.15  한 자료 판의 원천 회원 한 명과 처리 상태
 CREATE TABLE migration_member (
     retention_years smallint CHECK (retention_years IN (1,3)),
+    retention_request_id varchar(40),
+    retention_result varchar(24) CHECK (retention_result IN ('APPLIED','UNCHANGED','ALREADY_LINKED','ALREADY_CLOSED')),
+    retention_notified_at timestamptz,
     member_id                           varchar(40) NOT NULL,
     migration_id                        varchar(40) NOT NULL,
     origin_id                           varchar(40) NOT NULL,
@@ -541,6 +546,10 @@ CREATE TABLE migration_member (
     CONSTRAINT pk_migration_member PRIMARY KEY (member_id)
 );
 COMMENT ON TABLE migration_member IS '한 자료 판의 원천 회원 한 명과 처리 상태';
+COMMENT ON COLUMN migration_member.retention_years IS '확정본 기준 회원별 보관 연수(1 또는 3) [F-ITG-09·15]';
+COMMENT ON COLUMN migration_member.retention_request_id IS '전달 결과를 확인한 계정 등록 요청 번호 [F-ITG-09·15]';
+COMMENT ON COLUMN migration_member.retention_result IS 'API-ACC-96 회원별 처리 결과 [F-ITG-09·15]';
+COMMENT ON COLUMN migration_member.retention_notified_at IS '보관 연수 전달 결과 확인 시각 [F-ITG-09·15]';
 COMMENT ON COLUMN migration_member.member_id IS '이관 안의 회원 처리 번호 [F-ITG-08~12·15]';
 COMMENT ON COLUMN migration_member.migration_id IS '소속 판 [F-ITG-05·08~12·15]';
 COMMENT ON COLUMN migration_member.origin_id IS '원천 회원 [F-ITG-08~12·15]';
@@ -1387,6 +1396,8 @@ ALTER TABLE migration
     ),
     ADD CONSTRAINT ck_mig_open CHECK (open_trades >= 0),
     ADD CONSTRAINT ck_mig_prepared CHECK (status <> 'PREPARED' OR phase = 'PRELIMINARY'),
+    ADD CONSTRAINT ck_precheck_failure CHECK (precheck_failed_at IS NULL OR
+        (precheck_started_at IS NOT NULL AND phone_checked_at IS NULL AND phase='FINAL')),
     ADD CONSTRAINT ck_mig_precheck CHECK (
         precheck_started_at IS NULL OR
         (phase IN ('ROSTER', 'FINAL') AND verified_at IS NOT NULL AND precheck_started_at >= verified_at)

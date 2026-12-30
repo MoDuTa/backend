@@ -12,6 +12,9 @@ import org.jspecify.annotations.Nullable;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class FeeConfirmedPayload {
     private @Nullable String rentalId;
+    /** 탈퇴 확정으로 회원 번호를 지운 대여면 없다 */
+    private @Nullable String userId;
+
     private @Nullable Integer feeRevision;
     private @Nullable Integer amount;
     private @Nullable EndReason endReason;

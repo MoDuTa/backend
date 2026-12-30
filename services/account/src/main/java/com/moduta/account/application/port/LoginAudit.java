@@ -9,5 +9,7 @@ public interface LoginAudit {
     void changed(
             String action, String actorId, String actorRole, String target, @Nullable String tenantId, Instant time);
 
+    void systemChanged(String action, String target, Instant occurredAt);
+
     void record(SessionState state, Instant occurredAt);
 }

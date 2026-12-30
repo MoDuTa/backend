@@ -18,6 +18,8 @@ public interface TenantCopyRepository {
 
     List<ListedTenantRow> findListedTenants();
 
+    List<String> findAllSnapshotTenantIds();
+
     int updateNameIfNewer(String tenantId, String tenantName, long infoChangeNo);
 
     int initializeStatusIfEmpty(
