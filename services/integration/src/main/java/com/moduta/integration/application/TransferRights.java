@@ -227,18 +227,35 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
         }
         String request = old.orElseGet(() -> numbers.nextUuid().toString());
         JsonNode body;
-        try {
-            body = payload(item, request);
-        } catch (IllegalArgumentException | java.time.DateTimeException e) {
-            if (!item.kind.equals("PAYMENT")) throw e;
-            db.sql("update migration_item set status='HELD',reason_code='ITG_SCHEMA_INVALID' where import_item_id=?")
-                    .param(id)
-                    .update();
-            return Optional.empty();
-        }
-        String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
         int attempt = 1;
         if (old.isEmpty()) {
+            try {
+                if (item.kind.equals("PAYMENT")) {
+                    var paid = java.time.OffsetDateTime.parse(value(item.values, "paidAt"))
+                            .toInstant();
+                    var refunded = item.values.hasNonNull("refundedAt")
+                            ? java.time.OffsetDateTime.parse(value(item.values, "refundedAt"))
+                                    .toInstant()
+                            : paid;
+                    var expires = (paid.isAfter(refunded) ? paid : refunded)
+                            .atZone(java.time.ZoneId.of("Asia/Seoul"))
+                            .plusYears(5)
+                            .toInstant();
+                    if (!java.time.Instant.now().isBefore(expires)) {
+                        expirePayment(item);
+                        return Optional.empty();
+                    }
+                }
+                body = payload(item, request);
+            } catch (IllegalArgumentException | java.time.DateTimeException e) {
+                if (!item.kind.equals("PAYMENT")) throw e;
+                db.sql(
+                                "update migration_item set status='HELD',reason_code='ITG_SCHEMA_INVALID' where import_item_id=?")
+                        .param(id)
+                        .update();
+                return Optional.empty();
+            }
+            String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
             db.sql("""
  insert into transfer_request(request_id,member_id,origin_id,item_id,account_request_id,purpose,request_hash,status,first_sent_at,attempt_no)
  values(?,?,?,?,?,?,?,'PROCESSING',clock_timestamp(),1)
@@ -505,7 +522,13 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                     && !data.hasNonNull("paymentId")
                     && !data.hasNonNull("saved")
                     && !data.hasNonNull("firstReflectRequestId");
-            stop(w, expired ? "ITG_TRANSFER_BLOCKED" : "ITG_TRANSFER_RESULT_INVALID", expired);
+            if (expired) {
+                if (db.sql(
+                                        "update transfer_request set status='REJECTED',reason_code='RETENTION_EXPIRED',responded_at=clock_timestamp(),finalized_at=clock_timestamp() where request_id=? and attempt_no=? and status='PROCESSING'")
+                                .params(w.id, w.attempt)
+                                .update()
+                        == 1) expirePayment(w.item);
+            } else stop(w, "ITG_TRANSFER_RESULT_INVALID", false);
             return;
         }
         if (w.item.kind.equals("RENTAL") && outcome.equals("HELD")) {
@@ -587,6 +610,13 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
     private String walletHash(JsonNode body) {
         return ReceiveAssets.digest(
                 json.writeValueAsBytes(List.of(value(body, "sourceRecordId"), value(body, "sourceAmount"))));
+    }
+
+    private void expirePayment(Item item) {
+        db.sql("update migration_item set status='EXCLUDED',reason_code='OLD_PAYMENT' where import_item_id=?")
+                .param(item.id)
+                .update();
+        finishItem(item);
     }
 
     private void finishItem(Item item) {

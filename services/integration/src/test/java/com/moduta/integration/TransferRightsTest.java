@@ -204,7 +204,8 @@ class TransferRightsTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"SAVED", "LINKED", "MISMATCH", "REJECTED"})
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {"SAVED", "LINKED", "MISMATCH", "REJECTED", "OLD", "UNKNOWN_METHOD", "RETRY"})
     @DisplayName("F-ITG-10 API-PAY-15 개시 후 결제 원문과 저장·연결·거절 결과 대조")
     void paymentAfterOpening(String result) {
         boolean refund = result.equals("LINKED");
@@ -214,6 +215,7 @@ class TransferRightsTest {
                 .put("productName", "day")
                 .put("paymentMethod", "CARD")
                 .put("paymentStatus", refund ? "REFUNDED" : "PAID");
+        if (result.equals("OLD") || refund) input.put("paidAt", "2019-01-01T00:00:00Z");
         if (refund)
             input.put("legacyPassId", "P")
                     .put("refundedAt", "2026-01-01T01:00:00Z")
@@ -223,9 +225,24 @@ class TransferRightsTest {
         verifyNoInteractions(payment);
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
                 .update();
-        when(payment.methodType(anyString(), anyString())).thenReturn(java.util.Optional.of("CARD"));
+        if (result.equals("OLD") || result.equals("UNKNOWN_METHOD")) {
+            transfer.execute("user");
+            verify(payment, never()).send(anyString(), any());
+            assertThat(db.sql("select status from migration_item")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo(result.equals("OLD") ? "EXCLUDED" : "HELD");
+            if (result.equals("OLD")) assertPaymentFinished();
+            return;
+        }
+        when(payment.methodType(anyString(), anyString()))
+                .thenReturn(java.util.Optional.of("CARD"))
+                .thenReturn(java.util.Optional.empty());
+        var sent = new java.util.ArrayList<JsonNode>();
         when(payment.send(anyString(), any())).thenAnswer(i -> {
             JsonNode body = i.getArgument(1);
+            sent.add(body);
+            if (result.equals("RETRY") && sent.size() == 1) throw new IllegalStateException("timeout");
             assertThat(body.has("paymentStatus") || body.has("legacyPassId") || body.has("legacyOrgId"))
                     .isFalse();
             assertThat(body.has("sourcePassId")).isEqualTo(refund);
@@ -248,12 +265,17 @@ class TransferRightsTest {
             return root;
         });
         transfer.execute("user");
+        if (result.equals("RETRY"))
+            db.sql("update transfer_request set updated_at=now()-interval '6 minutes' where purpose='PAYMENT'")
+                    .update();
         transfer.execute("user");
-        verify(payment).send(anyString(), any());
+        verify(payment, times(result.equals("RETRY") ? 2 : 1)).send(anyString(), any());
+        if (result.equals("RETRY")) assertThat(sent.get(1)).isEqualTo(sent.get(0));
+        if (result.equals("REJECTED")) assertPaymentFinished();
         assertThat(db.sql("select status from migration_item")
                         .query(String.class)
                         .single())
-                .isEqualTo(result.equals("MISMATCH") || result.equals("REJECTED") ? "HELD" : "CONFIRMED");
+                .isEqualTo(result.equals("MISMATCH") ? "HELD" : result.equals("REJECTED") ? "EXCLUDED" : "CONFIRMED");
         assertThat(db.sql("select status from transfer_request where purpose='PAYMENT'")
                         .query(String.class)
                         .single())
@@ -536,5 +558,16 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
                         .query(Integer.class)
                         .single())
                 .isEqualTo(2);
+    }
+
+    private void assertPaymentFinished() {
+        assertThat(db.sql("select status from migration_member where member_id='member'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("COMPLETED");
+        assertThat(db.sql("select count(*) from temporary_record where import_item_id is not null")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
     }
 }
