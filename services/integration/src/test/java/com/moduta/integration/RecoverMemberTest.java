@@ -52,6 +52,7 @@ class RecoverMemberTest {
         db.sql("insert into member_origin(origin_id,source_system_id,legacy_member_id) values('o','SOURCE','001')")
                 .update();
         f.member("m", "roster", "o");
+        if (info.getTestMethod().orElseThrow().getName().equals("lateRegistration")) return;
         if (info.getTestMethod().orElseThrow().getName().equals("conflictingHistory")) {
             f.batch("other", "roster", "FINAL");
             f.member("otherMember", "other", "o");
@@ -692,6 +693,44 @@ class RecoverMemberTest {
                 .thenReturn(response("HELD", "UNKNOWN"));
         assertThat(notices.send("final")).isTrue();
         assertThat(notices.send("final")).isTrue();
+        verify(client).retentions(any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 API-ACC-96 정정본에서 처음 등록한 회원은 등록 판부터 전달한다")
+    void lateRegistration() {
+        var f = new MigrationFixtures(db);
+        f.batch("first", "roster", "FINAL");
+        f.member("fm", "first", "o");
+        db.sql(
+                        "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='first'")
+                .update();
+        db.sql("update migration set is_current=false where migration_id='first'")
+                .update();
+        f.batch("later", "first", "FINAL");
+        f.member("lm", "later", "o");
+        db.sql(
+                        "update migration set status='VERIFIED',precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id='later'")
+                .update();
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,purpose,request_hash,status,first_sent_at,attempt_no,batch_key,responded_at,account_result,finalized_at) values('r','lm','o','ACCOUNT',repeat('a',64),'STORED',now(),1,'initial',now(),'WAITING',now())")
+                .update();
+        when(client.retentions(any())).thenAnswer(i -> {
+            JsonNode body = i.getArgument(0);
+            assertThat(body.path("finalId").asString()).isEqualTo("later");
+            assertThat(body.path("previousId").asString()).isEqualTo("first");
+            var result = response("APPLIED", "");
+            var row = (tools.jackson.databind.node.ObjectNode)
+                    result.path("data").path("members").path(0);
+            row.remove("reason");
+            row.put("finalId", "later")
+                    .put("previousId", "first")
+                    .put("sourceVersion", "later")
+                    .put("retentionYears", 1);
+            return result;
+        });
+        assertThat(notices.send("later")).isTrue();
+        assertThat(notices.send("later")).isTrue();
         verify(client).retentions(any());
     }
 

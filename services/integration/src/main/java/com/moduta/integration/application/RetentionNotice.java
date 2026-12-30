@@ -63,12 +63,20 @@ left join migration_member prior on prior.origin_id=m.origin_id and prior.migrat
 left join migration prev on prev.migration_id=prior.migration_id
 where b.migration_id=? and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null and b.phone_checked_at is not null
 and active.status<>'ENDED' and active.transfer_refused_at is null and o.terminated_at is null
+and registration.migration_id in (
+with recursive eligible(migration_id,previous_id) as (
+ select migration_id,previous_id from migration where migration_id=?
+ union
+ select p.migration_id,p.previous_id from migration p join eligible e on p.migration_id=e.previous_id
+)
+select migration_id from eligible
+)
 and m.retention_request_id is distinct from q.request_id
 and (prev.phase is distinct from 'FINAL' or prior.retention_request_id=q.request_id or r.migration_id=b.migration_id)
 and not exists(select from migration_member done where done.origin_id=m.origin_id and done.retention_request_id=q.request_id and done.retention_result in ('ALREADY_LINKED','ALREADY_CLOSED'))
 order by r.migration_id,q.request_id
 """)
-                .params(current, id)
+                .params(current, id, id)
                 .query((r, i) -> new Target(
                         r.getString(1),
                         r.getString(2),
