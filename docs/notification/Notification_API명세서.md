@@ -16,8 +16,8 @@
 |---|---|
 | 외부 경로 | `/me/notification/...`의 앱 설정·기기 등록은 [RT-GWY-80](../gateway/Gateway_API명세서.md#rt-gwy-80), 관리자 웹 설정·접속·팝업은 [RT-GWY-86](../gateway/Gateway_API명세서.md#rt-gwy-86), 개인 알림함은 [RT-GWY-87](../gateway/Gateway_API명세서.md#rt-gwy-87), 공지 열람은 [RT-GWY-88](../gateway/Gateway_API명세서.md#rt-gwy-88)을 거친다. 공지 게시·삭제는 중앙 MASTER만 `/central/notification/notices`([RT-GWY-81](../gateway/Gateway_API명세서.md#rt-gwy-81)) |
 | 앱·웹 구분 | 경로가 아니라 `X-User-Role`로 가른다. 앱 설정·기기 등록은 `CITIZEN`·`DRIVER`, 웹 팝업 설정·웹 접속은 관리자 역할과 `BILLING_OPERATOR`만 쓴다 |
-| 기기 변경 순서 | 앱이 기기마다 1씩 올려 보내는 `revision`(안). 서버는 `device_cursor.revision`보다 큰 요청만 반영하고, 아니면 반영하지 않은 채 현재 상태를 답한다 |
-| F-NTF-01 알림 수신 설정의 예외 | E1~E4는 HTTP 오류가 아니라 정상 응답의 `isRegistered`·`unregisteredReason`·`isApplied`로 답한다. 종료가 확인된 세션의 요청만 409로 거절한다 |
+| 기기 변경 순서 | 앱은 계정이 바뀌어도 같은 설치 기기의 두 PUT에 하나의 `revision`을 사용한다. 서버는 마지막 등록·해제 순서와 수신 설정의 변경 순서 중 가장 큰 값보다 큰 요청만 반영한다. 다른 계정의 선택·권한·등록 정보는 보여 주지 않는다 |
+| F-NTF-01 알림 수신 설정의 예외 | E1~E4는 HTTP 오류가 아니라 정상 응답의 `isRegistered`·`unregisteredReason`·`isApplied`로 답한다. 종료가 확인된 세션이나 탈퇴가 확정된 계정의 PUT은 409로 거절한다 |
 | 개별 열기 | `POST .../reads`. 읽음 기록의 PK(알림 번호, 계정)로 중복을 막으므로 `Idempotency-Key`를 받지 않고, 다시 열면 처음 읽은 시각을 그대로 답한다 |
 | 연결 화면 | 알림에 화면 경로를 담지 않는다. 발신 서비스(`sourceService`), 알림 종류(`kind`), 업무 번호(`businessId`), 지자체 번호를 주고 앱·웹이 화면을 고른다 |
 | 웹 팝업 전달 | Gateway RT-GWY-86을 통해 웹이 접속을 등록하고(API-NTF-09) 짧은 주기로 팝업을 받아 간다(API-NTF-10, 5초 주기·30초 무응답이면 접속 종료, 안). Gateway의 응답 대기 10초 안에서 동작한다 |
@@ -102,7 +102,7 @@
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | NTF_INVALID_REQUEST | `deviceId`가 없거나 형식이 틀림 | — |
-| 403 | NTF_ROLE_NOT_ALLOWED | 시민·배송기사가 아닌 역할 | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | 시민·배송기사가 아닌 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-80 |
 
 ```http
 GET /me/notification/app-preference?deviceId=a1b2c3d4-device HTTP/1.1
@@ -128,7 +128,7 @@ Authorization: Bearer <access-token>
 
 - PUT `/me/notification/app-preference` · F-NTF-01 알림 수신 설정(기본 흐름 2, A1, A4) · D-NTF-03
 - 최초 동의·거절, 수신 끄기, 다시 켜기에 쓴다. `OFF`를 저장하면 그 기기의 등록을 함께 해제한다(A1). `ON`을 저장해도 등록은 하지 않는다. 앱이 이어서 API-NTF-03을 부른다. 최초 응답을 받기 전에는 부르지 않는다(선택 저장 0회, NF-NTF-10).
-- 같은 계정·기기에서 `revision`이 서버 값보다 크지 않으면 반영하지 않고 현재 상태를 답한다(`isApplied` false). 헤더로 받는 멱등 키는 없다.
+- 같은 기기에서 `revision`이 서버 값보다 크지 않으면 반영하지 않고 현재 상태를 답한다(`isApplied` false). 헤더로 받는 멱등 키는 없다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -138,7 +138,7 @@ Authorization: Bearer <access-token>
 | body | deviceId | string | Y | 앱 설치 식별값 | 1~200자 |
 | body | choice | string | Y | 저장할 수신 선택 | `ON`, `OFF` |
 | body | osPermission | string | Y | 앱이 확인한 OS 알림 권한 | `GRANTED`, `DENIED`, `UNKNOWN` |
-| body | revision | integer | Y | 기기 변경 순서(안) | 1 이상, 2^53 미만 |
+| body | revision | integer | Y | 기기 변경 순서 | 1 이상, 2^53 미만 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -155,7 +155,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | NTF_INVALID_REQUEST | 필수 값 누락, 값 범위 밖 | — |
-| 403 | NTF_ROLE_NOT_ALLOWED | 시민·배송기사가 아닌 역할 | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | 시민·배송기사가 아닌 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-80 |
 | 409 | NTF_SESSION_ENDED | EV-ACC-02로 종료가 확인된 세션이거나 EV-ACC-04로 탈퇴가 확정된 계정의 요청 | F-NTF-01 E2, R-NTF-04 |
 
 ```http
@@ -186,8 +186,8 @@ Content-Type: application/json
 
 - PUT `/me/notification/push-registration` · F-NTF-01 알림 수신 설정(기본 흐름 3, A3) · D-NTF-03·08·35, D-GWY-12
 - 수신 선택이 `ON`인 계정·기기에서 앱 실행·복귀, 토큰 변경, 다시 켜기 뒤에 부른다. 세션 번호와 절대 만료 시각은 본문이 아니라 Gateway가 붙인 두 헤더에서만 읽어 등록에 함께 저장한다. 앱이 보낸 같은 이름의 값은 Gateway가 지운다.
-- 한 토큰은 한 계정의 등록에만 연결한다(R-NTF-04, `uq_push_registration_token`). 같은 기기에서 계정이 바뀌면 이전 계정의 등록을 지우고 새 등록으로 바꾼다.
-- F-NTF-01의 예외는 모두 200 응답의 값으로 답한다.
+- 한 토큰은 한 계정의 등록에만 연결한다(R-NTF-04, `uq_push_registration_token`). 같은 기기에서 계정이 바뀌면 이전 계정의 등록을 해제한다. 다른 기기에 같은 토큰이 있으면 기존 연결을 해제하고 새 등록으로 바꾼다.
+- 종료·탈퇴가 확인된 경우를 제외한 F-NTF-01의 예외는 200 응답의 값으로 답한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -198,7 +198,7 @@ Content-Type: application/json
 | body | deviceId | string | Y | 앱 설치 식별값 | 1~200자 |
 | body | osPermission | string | Y | 앱이 지금 확인한 OS 알림 권한 | `GRANTED`, `DENIED` |
 | body | pushToken | string | N | 기기 푸시 토큰. 일시적으로 가져오지 못했으면 null(E3) | 4,096자 이하. 암호화해 저장하고 응답과 기록에 남기지 않음 |
-| body | revision | integer | Y | 기기 변경 순서(안) | 1 이상, 2^53 미만 |
+| body | revision | integer | Y | 기기 변경 순서 | 1 이상, 2^53 미만 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -217,13 +217,13 @@ Content-Type: application/json
 | `osPermission`이 `DENIED` | 그 기기의 등록을 해제. `choice`는 그대로, `isRegistered` false, `unregisteredReason` `OS_PERMISSION_DENIED` | F-NTF-01 E1 |
 | `revision`이 서버 값보다 크지 않음(세션·수신 선택·권한·토큰이 바뀐 뒤 늦게 온 요청) | 반영하지 않음. `isApplied` false, 나머지는 최신 상태. 수신을 끈 뒤면 `CHOICE_OFF` | F-NTF-01 E2 |
 | `pushToken`이 null | 이번 등록·갱신을 건너뜀. 같은 계정·세션·기기의 등록이 있으면 유지(`isRegistered` true), 없으면 `TOKEN_UNAVAILABLE` | F-NTF-01 E3 |
-| `X-Session-ID` 또는 `X-Session-Absolute-Expires-At`가 없음 | 등록하지 않음. `choice`는 그대로, `SESSION_INFO_MISSING`. 푸시 대상에서 빠짐 | F-NTF-01 E4 |
+| `X-Session-ID` 또는 `X-Session-Absolute-Expires-At`가 없거나 만료됨 | 등록하지 않음. `choice`는 그대로, `SESSION_INFO_MISSING`. 푸시 대상에서 빠짐 | F-NTF-01 E4 |
 | 수신 선택이 `OFF` 또는 `UNSET` | 등록하지 않음. `CHOICE_OFF` 또는 `CHOICE_UNSET` | A3-1 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | NTF_INVALID_REQUEST | 필수 값 누락, 값 범위 밖 | — |
-| 403 | NTF_ROLE_NOT_ALLOWED | 시민·배송기사가 아닌 역할 | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | 시민·배송기사가 아닌 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-80 |
 | 409 | NTF_SESSION_ENDED | 종료가 확인된 세션(`session_block`)이거나 탈퇴가 확정된 계정(`account_block`)의 늦은 등록 | F-NTF-01 E2, F-NTF-04 3단계, R-NTF-04 |
 
 ```http
@@ -1164,7 +1164,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 |---|---|---|---|---|
 | NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·11·13 | 값 수정 뒤 |
 | NTF_NOTICE_SCOPE_REQUIRED | 400 | 중요 공지는 영향받는 지역·역할·대상을 지정해야 합니다. | API-NTF-13 · F-NTF-05 E2 | 범위 지정 뒤 |
-| NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-01~10·13·14 · R-NTF-01 | 안 함 |
+| NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-04~10·13·14 · R-NTF-01 | 안 함 |
 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 403 | 다시 로그인해 주세요. | API-NTF-04~10 · 0.6 청구 담당자 웹 | 다시 로그인 뒤 |
 | NTF_NOTIFICATION_NOT_FOUND | 404 | 확인할 수 없는 알림입니다. | API-NTF-08 · F-NTF-02 E1 | 안 함 |
 | NTF_NOTIFICATION_EXPIRED | 404 | 조회 기간이 지난 알림입니다. 처리할 업무는 해당 메뉴에서 확인해 주세요. | API-NTF-08 · F-NTF-02 E1 | 안 함 |
@@ -1175,7 +1175,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | NTF_SESSION_ENDED | 409 | 다시 로그인해 주세요. | API-NTF-02·03 · F-NTF-01 E2 | 다시 로그인 뒤 |
 | NTF_IDEMPOTENCY_KEY_CONFLICT | 409 | 이전 요청과 내용이 다릅니다. | API-NTF-13 | 기존 내용 확인 |
 
-- 401(로그인 필요, 세션 만료)과 제한 세션의 403, 경로에 없는 요청, 본문 크기 초과는 Gateway가 `GWY_...` 코드로 답한다(Gateway API 명세서 6장). F-NTF-05 E3의 "로그인 전·세션 만료 뒤"와 F-NTF-02 A1·A3의 "일반 세션이 아님"이 여기에 해당한다.
+- 401(로그인 필요, 세션 만료)과 제한 세션과 API-NTF-01~03의 역할 거절(403), 경로에 없는 요청, 본문 크기 초과는 Gateway가 `GWY_...` 코드로 답한다(Gateway API 명세서 6장). F-NTF-05 E3의 "로그인 전·세션 만료 뒤"와 F-NTF-02 A1·A3의 "일반 세션이 아님"이 여기에 해당한다.
 - 예외 흐름 19개의 대응: F-NTF-01 E1~E4는 API-NTF-03의 응답 값(E2는 `NTF_SESSION_ENDED`도), F-NTF-02 E1은 오류 코드 둘, E2는 `linkStatus`와 상대 서비스의 응답, F-NTF-05 E1~E3은 오류 코드 셋과 Gateway의 401, F-NTF-03 E1~E6·F-NTF-04 E1~E2·F-NTF-06 E1~E2는 5.6이다.
 
 ## 7. 미정
@@ -1187,7 +1187,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | [협의 제안] 첫 로그인 전 계정 파기 등으로 개인 안내를 볼 수 없을 때 기존 기관 공고를 기본으로 하고 로그인 뒤 일반 공지로 기관명·종료 안내·문의처만 보완할지. 익명 열람은 제공하지 않는다 | API-NTF-11·12 | 기존 기관·account·integration | 종료 안내 전 |
 | 지자체 MASTER나 ROOT까지 일반·중요 공지 작성 권한을 확대할지 검토한다. 현재 RT-GWY-81은 중앙 MASTER만 허용 | API-NTF-13·14 | 기획·운영 | 권한 확대 검토 시 |
 | [제안] 웹 접속 등록 후 5초 폴링과 30초 무응답 종료 기준을 부하 시험으로 검토한다 | API-NTF-09·10 | 프론트 | 웹 구현 전 |
-| 기기 변경 순서 `revision`을 앱이 올려 보내는 방식(ERD 7장 제안)과 `deviceId`의 형식 | API-NTF-01~03 | 한일, 앱 | 앱 구현 전 |
+| 앱에서 계정 전환 시에도 `revision`을 유지하는 방법과 `deviceId`의 형식 | API-NTF-01~03 | 한일, 앱 | 앱 구현 전 |
 | 공지의 열람 범위를 `audience`의 역할·지자체로 가르는 기준, 발송 범위의 '영향받는 서비스'를 `sources`로 받는 형식 | API-NTF-11~13 | 한일, 기획·운영 | 공지 화면 설계 전 |
 | 알림을 열 때의 연결 화면. 화면 경로를 주지 않고 발신 서비스·종류·업무 번호만 줌. 종류별 화면은 앱·웹이 정함(기능명세서 5.2 업무별 연결 화면) | API-NTF-06·08 | 앱·웹, 각 업무 담당 | 화면 설계 때 |
 | [제안] 4.2의 제공 서비스별 대상 범위와 5.5의 묶음 회신 번호·항목·누락 복구를 정한다 | EV-NTF-02 | Rental·Billing·FieldOps·Account | 중요 공지 구현 전 |
