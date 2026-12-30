@@ -7,7 +7,8 @@
     python3 scripts/kafka-permissions.py --check
     python3 scripts/kafka-permissions.py --tenants 001,002,003
 
---check는 CSV가 표와 같은지, 코드가 보내고 받는 토픽이 표에 있는지 보고 어긋나면 1로 끝난다.
+--check는 CSV가 표와 같은지, 코드가 보내고 받는 토픽이 표에 있는지, 중앙이 지역마다 나눠 보내는 토픽의 번호가
+--tenants와 같은지 보고 어긋나면 1로 끝난다.
 표에만 있고 코드에 없는 토픽은 아직 구현하지 않은 것이라 수만 알린다.
 """
 import argparse
@@ -110,8 +111,8 @@ def to_csv(grants):
 
 
 def code_topics():
-    """코드가 보내는 토픽과 받는 (토픽, 배포 단위)를 읽는다. 지자체 번호는 {번호}로 바꾼다."""
-    sent, received = set(), set()
+    """코드가 보내는 토픽과 받는 (토픽, 배포 단위)를 읽는다. 지자체 번호는 {번호}로 바꾸고 실제 번호는 따로 모은다."""
+    sent, received, numbers = set(), set(), {}
     for path in glob.glob('services/*/src/main/resources/application.yaml'):
         module = Path(path).parts[1]
         service, is_regional = module.removesuffix('-regional').removesuffix('-central'), module_is_regional(module)
@@ -120,8 +121,13 @@ def code_topics():
         if 'topics:' in text and not found:
             sys.exit(f'보내는 토픽을 읽지 못했습니다: {path}')
         for name in re.findall(r'[a-z][a-z0-9-]*', found.group(1)) if found else []:
-            name = re.sub(r'-region-\d{3}$', f'-region-{NUMBER}', name)
-            sent.add(f'{NUMBER if is_regional else "central"}.{service}.{name}')
+            number = re.search(r'(?<=-region-)\d{3}$', name)
+            if number:
+                name = name[:number.start()] + NUMBER
+            topic = f'{NUMBER if is_regional else "central"}.{service}.{name}'
+            sent.add(topic)
+            if number:
+                numbers.setdefault(topic, set()).add(number.group())
     for path in glob.glob('services/*/src/main/java/**/*.java', recursive=True):
         text = open(path, encoding='utf-8').read()
         if '@KafkaListener' not in text:
@@ -130,7 +136,7 @@ def code_topics():
         unit = module.removesuffix('-regional').removesuffix('-central') + (
             '.region' if module_is_regional(module) else '.central')
         received |= {(name, unit) for name in listener_topics(path, text)}
-    return sent, received
+    return sent, received, numbers
 
 
 def listener_topics(path, text):
@@ -175,15 +181,20 @@ def module_is_regional(module):
     return module != 'rental-central' and module.removesuffix('-regional') in REGIONAL
 
 
-def check(topics, expected):
+def check(topics, expected, tenants):
     problems = []
     if open(CSV, encoding='utf-8').read() != expected:
         problems.append(f'{CSV}가 표와 다릅니다. 다시 만듭니다')
     listed = {name: set(units) for name, units, _ in topics}
-    sent, received = code_topics()
+    sent, received, numbers = code_topics()
     problems += [f'코드가 보내는데 표에 없습니다: {name}' for name in sorted(sent - set(listed))]
     problems += [f'코드가 받는데 표에 없습니다: {unit} ← {name}' for name, unit in sorted(received)
                  if unit not in listed.get(name, ())]
+    for name, found in sorted(numbers.items()):
+        problems += [f'코드가 대상이 아닌 지자체의 토픽을 보냅니다: {name.replace(NUMBER, n)}'
+                     for n in sorted(found - set(tenants))]
+        problems += [f'코드가 보내는 목록에 이 지자체의 토픽이 없습니다: {name.replace(NUMBER, n)}'
+                     for n in sorted(set(tenants) - found)]
     pairs = {(name, unit) for name, units in listed.items() for unit in units if unit != 'infra.central'}
     from_us = {name for name in listed if '.infra.' not in name}
     print(f'표: 토픽 {len(listed)}개, 받는 곳 {sum(map(len, listed.values()))}개')
@@ -208,7 +219,7 @@ def main():
     topics = read_topics()
     result = to_csv(expand(topics, arguments.tenants))
     if arguments.check:
-        return check(topics, result)
+        return check(topics, result, arguments.tenants)
     sys.stdout.write(result)
     return 0
 
