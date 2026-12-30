@@ -403,7 +403,7 @@ select exists(select from migration where migration_id=? and legacy_org_id=? and
                         .contains(field(v, "endReason")));
                 field(v, "bikeNo");
                 field(v, "rentStationId");
-                require(Set.of("true", "false").contains(field(v, "returned")));
+                if (v.containsKey("returned")) require(Set.of("true", "false").contains(field(v, "returned")));
 
                 for (String k : List.of("bikeRetired", "stationRemoved"))
                     if (v.containsKey(k)) require(Set.of("true", "false").contains(field(v, k)));
@@ -488,6 +488,9 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                 var o = row.owner;
                 var values = new TreeMap<>(row.values);
                 for (String optional : List.of(
+                        "returned",
+                        "bikeRetired",
+                        "stationRemoved",
                         "walletSeq",
                         "startedAt",
                         "expiresAt",
@@ -667,7 +670,12 @@ and i.status in ('WAITING','EXCLUDED','HELD')
                                             : "true".equals(values.get("stationRemoved"))
                                                     ? "REMOVED_STATION"
                                                     : f.kind.equals("PASS")
-                                                                    && !"ACTIVE".equals(values.get("passStatus"))
+                                                                    && (!"ACTIVE".equals(values.get("passStatus"))
+                                                                            || (values.containsKey("expiresAt")
+                                                                                    && !OffsetDateTime.parse(field(
+                                                                                                    values,
+                                                                                                    "expiresAt"))
+                                                                                            .isAfter(in.closed)))
                                                             ? "INACTIVE_PASS"
                                                             : f.kind.equals("RENTAL")
                                                                             && "false".equals(values.get("returned"))
@@ -681,12 +689,25 @@ and i.status in ('WAITING','EXCLUDED','HELD')
                                 .update();
                         continue;
                     }
-                    if (missingStation && exclusion.isEmpty()) {
+                    if (rental && exclusion.isEmpty() && (!values.containsKey("returned") || missingStation)) {
                         db.sql(
                                         "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_RENTAL_MAPPING_UNKNOWN')")
                                 .params(importId, fid, line, member.id, item)
                                 .update();
                         issue(id, fid, f.kind, line, "ITG_RENTAL_MAPPING_UNKNOWN");
+                        continue;
+                    }
+                    if ("INACTIVE_PASS".equals(exclusion)
+                            && db.sql(
+                                            "select exists(select from transfer_request where item_id=? and purpose='PASS' and status in ('PROCESSING','UNKNOWN','RETRY'))")
+                                    .param(item)
+                                    .query(Boolean.class)
+                                    .single()) {
+                        db.sql(
+                                        "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status,reason_code) values(?,?,?,?,?,'HELD','ITG_COMPARISON_PENDING')")
+                                .params(importId, fid, line, member.id, item)
+                                .update();
+                        issue(id, fid, f.kind, line, "ITG_COMPARISON_PENDING");
                         continue;
                     }
                     if (!exclusion.isEmpty()) {

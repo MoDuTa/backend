@@ -535,6 +535,7 @@ CREATE TABLE migration_member (
     member_id                           varchar(40) NOT NULL,
     migration_id                        varchar(40) NOT NULL,
     origin_id                           varchar(40) NOT NULL,
+    refusal_received_at timestamptz,
     transfer_refused_at                 timestamptz,
     status                              varchar(24) NOT NULL,
     hold_reason                         varchar(40),
@@ -554,6 +555,7 @@ COMMENT ON COLUMN migration_member.member_id IS '이관 안의 회원 처리 번
 COMMENT ON COLUMN migration_member.migration_id IS '소속 판 [F-ITG-05·08~12·15]';
 COMMENT ON COLUMN migration_member.origin_id IS '원천 회원 [F-ITG-08~12·15]';
 -- 마감 명단과 종료 확정본의 회원 행은 모두 이관 대상이다. 기존 기관이 뺀 회원은 행으로 오지 않는다.
+COMMENT ON COLUMN migration_member.refusal_received_at IS '명단 대비 제외된 회원의 REFUSED 접수 시각. 종료 확정 후 철회 시각과 구분 [F-ITG-08]';
 COMMENT ON COLUMN migration_member.transfer_refused_at IS '종료 확정본 이후 REVOKED 정정본으로 철회를 확인한 시각. 미전송 파기·처리 종료, 이미 반영된 자료는 유지 [F-ITG-09~12·15]';
 COMMENT ON COLUMN migration_member.status IS '처리 상태 [F-ITG-05·08~12·15]';
 COMMENT ON COLUMN migration_member.hold_reason IS '사전 검사·등록 단계의 회원별 오류 분류. 시민 응답에는 허용한 문구만 사용 [F-ITG-08~12·15]';
@@ -774,6 +776,7 @@ CREATE TABLE wallet_progress (
     first_request_id                    varchar(40) NOT NULL,
     verified_version                    bigint NOT NULL,
     accepted_version                    bigint NOT NULL,
+    sent_hash varchar(64),
     applied_version                     bigint NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
@@ -784,6 +787,7 @@ COMMENT ON COLUMN wallet_progress.item_id IS '원 지갑 연결 번호 [F-ITG-08
 COMMENT ON COLUMN wallet_progress.first_request_id IS '최초 저장을 확인한 이 지역의 WALLET 요청 번호. result_ref가 이관 내역 번호 [F-ITG-08·11·12·15]';
 COMMENT ON COLUMN wallet_progress.verified_version IS '검증을 통과한 최신 정정 차수 [F-ITG-08·12·15]';
 COMMENT ON COLUMN wallet_progress.accepted_version IS '보류를 포함한 최신 유효 접수 차수 [F-ITG-11·12·15]';
+COMMENT ON COLUMN wallet_progress.sent_hash IS '저장 결과 확인 후 기록하는 원본 기록 번호와 금액의 해시. 두 값의 변경 대조 [F-ITG-11]';
 COMMENT ON COLUMN wallet_progress.applied_version IS '실제 반영한 최종 차수 [F-ITG-11·12·15]';
 COMMENT ON COLUMN wallet_progress.created_at IS '최초 생성 시각';
 COMMENT ON COLUMN wallet_progress.updated_at IS '마지막 변경 시각';
@@ -1468,8 +1472,7 @@ ALTER TABLE migration_file
     ADD CONSTRAINT fk_migration_file_source_config FOREIGN KEY (config_id, legacy_org_id, config_kind)
         REFERENCES source_config (config_id, legacy_org_id, data_kind) ON DELETE RESTRICT,
     ADD CONSTRAINT ck_migration_file_kind CHECK (kind IN (
-        'MEMBER', 'ACCOUNT', 'PASS', 'RENTAL', 'WALLET', 'DROPPED'
-    ));
+        'MEMBER', 'ACCOUNT', 'PASS', 'RENTAL', 'WALLET', 'DROPPED', 'PAYMENT'));
 
 -- 회원번호 재사용 정책은 원천별로 고정하며 발급 차수가 없는 경우도 중복을 막는다.
 ALTER TABLE member_origin ADD CONSTRAINT ck_origin_number CHECK (
@@ -1554,7 +1557,7 @@ ALTER TABLE item_origin
     ),
     ADD CONSTRAINT fk_item_origin_member_origin FOREIGN KEY (origin_id)
         REFERENCES member_origin (origin_id) ON DELETE RESTRICT,
-    ADD CONSTRAINT ck_item_origin_kind CHECK (kind IN ('PASS', 'RENTAL', 'WALLET'));
+    ADD CONSTRAINT ck_item_origin_kind CHECK (kind IN ('PASS', 'RENTAL', 'WALLET', 'PAYMENT'));
 CREATE UNIQUE INDEX uq_item_pass ON item_origin (source_system_id, source_item_id)
     WHERE kind = 'PASS';
 CREATE UNIQUE INDEX uq_item_ride ON item_origin (legacy_org_id, source_item_id)
@@ -1665,8 +1668,7 @@ ALTER TABLE transfer_request
     ADD CONSTRAINT fk_transfer_request_transfer_request_account_request FOREIGN KEY (account_request_id, origin_id)
         REFERENCES transfer_request (request_id, origin_id) ON DELETE RESTRICT,
     ADD CONSTRAINT ck_transfer_request_purpose CHECK (purpose IN (
-        'ACCOUNT', 'MEMBER_CLOSE', 'PASS', 'RENTAL', 'WALLET', 'CORRECTION'
-    )),
+        'ACCOUNT', 'MEMBER_CLOSE', 'PASS', 'RENTAL', 'WALLET', 'CORRECTION', 'PAYMENT')),
     ADD CONSTRAINT ck_transfer_request_status CHECK (status IN (
         'WAITING', 'PROCESSING', 'UNKNOWN', 'HELD', 'RETRY', 'STORED', 'REJECTED', 'ENDED'
     )),
@@ -1880,11 +1882,10 @@ ALTER TABLE exception_case
         (file_id IS NULL OR (file_kind IS NOT NULL AND nullif(btrim(file_id), '') IS NOT NULL))
         AND (line_no IS NULL OR (line_no > 0 AND file_kind IS NOT NULL))
         AND (line_no IS NULL
-             OR file_kind NOT IN ('MEMBER','ACCOUNT','PASS','RENTAL','WALLET','DROPPED') OR file_id IS NOT NULL)
+             OR file_kind NOT IN ('MEMBER','ACCOUNT','PASS','RENTAL','WALLET','PAYMENT','DROPPED') OR file_id IS NOT NULL)
     ),
     ADD CONSTRAINT ck_exception_file CHECK (file_kind IN (
-        'MEMBER','ACCOUNT','PASS','RENTAL','WALLET','DROPPED','STATION','BIKE','BEACON','MAPPING','PUBLIC'
-    )),
+        'MEMBER','ACCOUNT','PASS','RENTAL','WALLET','DROPPED','STATION','BIKE','BEACON','MAPPING','PUBLIC', 'PAYMENT')),
     ADD CONSTRAINT ck_exception_action CHECK (
         action_status IN ('NEEDED','RECEIVED','CHECKING','RESOLVED','CLOSED')
         AND ((action_status IN ('RESOLVED','CLOSED')) = (resolved_at IS NOT NULL))
@@ -2512,7 +2513,10 @@ CREATE INDEX ix_asset_notice_pending ON exception_case (notice_expires_at)
     WHERE target_kind='NOTICE' AND stage_code='ASSET_PERMISSION'
     AND resolved_at IS NULL AND registration_allowed_at IS NULL;
 
-COMMIT;
+CREATE UNIQUE INDEX uq_item_payment ON item_origin(legacy_org_id,source_system_id,source_item_id) WHERE kind='PAYMENT';
+CREATE UNIQUE INDEX uq_payment_request ON transfer_request(item_id) WHERE purpose='PAYMENT' AND status NOT IN ('REJECTED','ENDED');
+
+
 
 ALTER TABLE transfer_request
  ADD COLUMN waiting_retry_at timestamptz,
@@ -2521,3 +2525,5 @@ ALTER TABLE transfer_request
  ADD COLUMN account_received_at timestamptz,
  ADD CONSTRAINT ck_waiting_retry CHECK (waiting_retry_count>=0 AND ((waiting_retry_at IS NULL AND waiting_retry_hash IS NULL AND waiting_retry_count=0) OR (purpose='ACCOUNT' AND waiting_retry_at IS NOT NULL AND waiting_retry_hash IS NOT NULL AND waiting_retry_count>0)));
 CREATE INDEX ix_waiting_retry ON transfer_request(waiting_retry_at) WHERE waiting_retry_at IS NOT NULL;
+
+COMMIT;

@@ -148,6 +148,27 @@ class StageMembersTest {
                 files);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "ACTIVE,0,EXCLUDED",
+        "ACTIVE,-1,EXCLUDED",
+        "ACTIVE,1,WAITING",
+        "REFUNDED,1,EXCLUDED",
+        "CANCELED,1,EXCLUDED"
+    })
+    @DisplayName("F-ITG-08 종료 확정 시각의 이용권 만료 경계와 취소·환불 제외")
+    void passAtClosure(String status, int seconds, String expected) {
+        var x = input("FINAL", "v2", roster(), 0, false, status, "B");
+        var v = new TreeMap<>(x.files().get(2).rows().getFirst().values());
+        v.put("expiresAt", x.closed().plusSeconds(seconds).toString());
+        rows(x, 2, new Entry(owner, v));
+        service.execute(x);
+        assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='PASS'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(expected);
+    }
+
     @Test
     @DisplayName("F-ITG-07 준비본과 개인정보 혼입 파일은 회원·거래를 저장하지 않는다")
     void privacy() {
@@ -448,12 +469,52 @@ class StageMembersTest {
         var d = new TreeMap<>(a);
         d.remove("returned");
         d.put("legacyRentalId", "D");
-        rows(in, 3, new Entry(owner, a), new Entry(owner, b), new Entry(owner, c), new Entry(owner, d));
+        var e = new TreeMap<>(c);
+        e.put("legacyRentalId", "E");
+        e.put("bikeRetired", " ");
+        e.put("stationRemoved", "true");
+        var f = new TreeMap<>(e);
+        f.put("legacyRentalId", "F");
+        f.put("stationRemoved", "");
+        f.put("returnStationId", "S2");
+        var g = new TreeMap<>(f);
+        g.remove("returned");
+        g.put("legacyRentalId", "G");
+        var h = new TreeMap<>(g);
+        h.put("legacyRentalId", "H");
+        h.put("bikeRetired", "true");
+        rows(
+                in,
+                3,
+                new Entry(owner, a),
+                new Entry(owner, b),
+                new Entry(owner, c),
+                new Entry(owner, d),
+                new Entry(owner, e),
+                new Entry(owner, f),
+                new Entry(owner, g),
+                new Entry(owner, h));
         service.execute(in);
         assertThat(db.sql("select status from migration_item join item_origin using(item_id) where kind='RENTAL'")
                         .query(String.class)
                         .list())
-                .containsExactlyInAnyOrder("EXCLUDED", "EXCLUDED", "HELD");
+                .containsExactlyInAnyOrder(
+                        "EXCLUDED", "EXCLUDED", "HELD", "EXCLUDED", "EXCLUDED", "WAITING", "HELD", "EXCLUDED");
+        assertThat(db.sql(
+                                "select source_item_id from migration_item join item_origin using(item_id) where kind='RENTAL' and reason_code='ITG_RENTAL_MAPPING_UNKNOWN'")
+                        .query(String.class)
+                        .list())
+                .containsExactlyInAnyOrder("C", "G");
+        assertThat(db.sql(
+                                "select reason_code from migration_item join item_origin using(item_id) where source_item_id='D'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("MISSING_FARE");
+        assertThat(db.sql(
+                                "select reason_code from migration_item join item_origin using(item_id) where source_item_id='E'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("REMOVED_STATION");
         assertThat(db.sql("select count(*) from exception_case where file_kind='RENTAL'")
                         .query(Integer.class)
                         .single())
@@ -919,5 +980,37 @@ class StageMembersTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @DisplayName("F-ITG-08 정정판에서 만료·환불된 미확정 이용권만 보류한다")
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ACTIVE", "REFUNDED"})
+    void correctedLostPass(String status) {
+        var first = service.execute(input("FINAL", "v2", roster(), 0, false));
+        db.sql(
+                        "update migration set precheck_started_at=now(),phone_checked_version=source_version,phone_checked_at=now() where migration_id=?")
+                .param(first.migrationId())
+                .update();
+        db.sql("update member_origin set user_id='user',is_first_login_pending=false")
+                .update();
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,purpose,request_hash,status,first_sent_at,attempt_no,batch_key,responded_at,account_result,finalized_at,result_ref) select 'r',member_id,origin_id,'ACCOUNT',repeat('a',64),'STORED',now(),1,'initial',now(),'LINKED',now(),'user' from migration_member where migration_id=?")
+                .param(first.migrationId())
+                .update();
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,item_id,account_request_id,purpose,request_hash,status,first_sent_at,attempt_no) select 'p',m.member_id,m.origin_id,i.item_id,'r','PASS',repeat('b',64),'UNKNOWN',now(),1 from migration_member m join item_origin i using(origin_id) where m.migration_id=? and i.kind='PASS'")
+                .param(first.migrationId())
+                .update();
+        var x = input("FINAL", "v3", first.migrationId(), 0, false, status, "B");
+        var v = new TreeMap<>(x.files().get(2).rows().getFirst().values());
+        if (status.equals("ACTIVE")) v.put("expiresAt", x.closed().toString());
+        rows(x, 2, new Entry(owner, v));
+        var current = service.execute(change(x, 2, "fix"));
+        assertThat(db.sql(
+                                "select reason_code from migration_item join migration_member using(member_id) join item_origin using(item_id) where migration_id=? and kind='PASS'")
+                        .param(current.migrationId())
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ITG_COMPARISON_PENDING");
     }
 }

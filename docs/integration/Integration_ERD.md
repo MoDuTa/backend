@@ -253,7 +253,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `migration_file` | 이관 판에 포함된 원천별 검증 목록 | 이관 건 | `r001_integration` | 수집한 구성 파일 수 |
 | `member_origin` | 원천 회원과 모두타 회원번호의 연결 | 회원별 계정 결과 | `r001_integration` | 판 중복을 제외한 원천 회원 수 |
 | `migration_member` | 한 자료 판의 원천 회원 한 명과 처리 상태 | 회원별 임시 기록 | `r001_integration` | 자료 판별 이관 대상 회원 수 합 |
-| `item_origin` | 이용권·완료 대여·지갑의 파일 공통 식별 근거 | 항목별 처리 결과 | `r001_integration` | 중복 제외 원본 수 |
+| `item_origin` | 이용권·완료 대여·지갑·과거 결제의 파일 공통 식별 근거 | 항목별 처리 결과 | `r001_integration` | 중복 제외 원본 수 |
 | `migration_item` | 자료 버전별 항목 한 건의 처리·대조 상태 | 항목별 처리 결과 | `r001_integration` | 항목 파일의 원본 행 수 |
 | `transfer_request` | 계정 등록·등록 뒤 종료 요청·권리 저장·정정의 회원별 또는 항목별 요청과 최초 결과 | 회원별 계정 결과·항목별 처리 결과 | `r001_integration` | 서로 다른 업무 요청 번호 수 |
 | `temporary_record` | 항목별 변환값과 재전송·대조에 필요한 한시 자료 | 회원별 임시 기록 | `r001_integration` | 미대조 회원 및 항목별 임시 자료 수 |
@@ -750,6 +750,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `kind` | `ACCOUNT` | 계정 전용 |
 | `kind` | `PASS` | 이용권 |
 | `kind` | `RENTAL` | 완료 대여 |
+| `kind` | `PAYMENT` | 과거 결제 |
 | `kind` | `WALLET` | 마일리지 |
 | `kind` | `DROPPED` | 종료 확정본에서 빠진 회원의 사유 목록(안) |
 
@@ -801,6 +802,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `retention_request_id` | varchar(40) | Y | — | 이 판의 보관 기간 전달 결과를 확인한 Account 회원 등록 요청 번호 | 09·15 |
 | `retention_result` | varchar(24) | Y | — | API-ACC-96 결과(APPLIED, UNCHANGED, ALREADY_LINKED, ALREADY_CLOSED) | 09·15 |
 | `retention_notified_at` | timestamptz | Y | — | 전달 결과 확인 시각 | 09·15 |
+| `refusal_received_at` | timestamptz | Y | — | 명단 대비 제외된 회원의 REFUSED 접수 시각 | 08 |
 | `transfer_refused_at` | timestamptz | Y | — | 종료 확정본 뒤 정정본의 `REVOKED`를 확인해 신규 전송을 멈춘 시각. Integration이 기록 | 09~12·15 |
 | `status` | varchar(24) | N | — | 처리 상태 | 05·08~12·15 |
 | `hold_reason` | varchar(40) | Y | — | 사전 검사·등록 단계의 회원별 오류 분류. 시민 응답에는 허용한 문구만 사용 | 08~12·15 |
@@ -861,7 +863,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `kind` | varchar(24) | N | — | 원본 권리 종류 | 08~12·15 |
 | `legacy_org_id` | varchar(40) | N | — | 기존 기관 | 08·09·10·11·15 |
 | `source_system_id` | varchar(40) | N | — | 원천 시스템 | 08·09·10·11·15 |
-| `source_item_id` | text | N | — | 원 이용권 번호·기존 대여 번호·원 지갑 번호. 1~80자, 자르지 않음 | 08·09·10·11·15 |
+| `source_item_id` | text | N | — | 원 이용권 번호·기존 대여 번호·원 지갑 번호·기존 결제 번호. 1~80자, 자르지 않음 | 08·09·10·11·15 |
 | `wallet_seq` | varchar(40) | Y | — | 지갑 발급 차수. 1~40자 문자열, 앞자리 0 유지, 미제공 시 NULL | 08·10·11·15 |
 | `wallet_unit` | varchar(40) | Y | — | 지갑은 `POINT`만 사용 | 08·10·11·15 |
 | `first_hash` | varchar(64) | N | — | 최초 정상 자료의 확인값. 소유자·내용 충돌 대조 | 08·09·10·15 |
@@ -869,6 +871,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **PK**: `item_id`
 - **FK**: `origin_id → member_origin.origin_id`
 - **유일 제약**: `uq_item_pass (source_system_id, source_item_id) WHERE kind = 'PASS', uq_item_ride (legacy_org_id, source_item_id) WHERE kind = 'RENTAL'`. 기관 안의 서로 다른 시스템에 같은 대여 번호가 있으면 먼저 도착한 행도 자동 승인하지 않는다. 원천 시스템·소유자가 다르면 기존 연결을 보존한다(D-ITG-25·27).
+- 과거 결제는 `uq_item_payment`로 기관·원천 시스템·원 결제 번호 중복을 막는다.
 - **유일 제약**: `uq_item_wallet (legacy_org_id, source_system_id, source_item_id, COALESCE(wallet_seq, ''), wallet_unit) WHERE kind = 'WALLET'`. 새 파일이 들어와도 같은 지갑이다. 차수의 빈 문자열은 금지한다. 재참여 등 다른 지역 스키마까지 걸친 최종 중복 방지는 중앙 Mileage가 맡는다(R-ITG-05, D-ITG-29).
 - **검사 제약**: 지갑 단위는 `POINT`만 허용한다. 단위가 다르면 `item_origin`에 등록하기 전에 원천 행을 보류한다(D-MIL-46). 다른 종류에는 지갑 차수·단위가 없다. 새 지갑 번호로 보이는 자료도 소유권이 불명확하면 원천 항목 행에서 먼저 보류한다.
 
@@ -878,6 +881,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 |---|---|---|
 | `kind` | `PASS` | 이용권 |
 | `kind` | `RENTAL` | 완료 대여 |
+| `kind` | `PAYMENT` | 과거 결제 |
 | `kind` | `WALLET` | 마일리지 지갑 |
 
 ### 3.17 migration_item
@@ -890,7 +894,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `member_id` | varchar(40) | Y | — | 해당 파일에서 소유자를 확인한 회원 | 08~12·15 |
 | `item_id` | varchar(40) | Y | — | 동일 원본 검증 후 연결 | 08~12·15 |
 | `status` | varchar(24) | N | — | 검증·저장·대조 상태 | 05·08~12·15 |
-| `reason_code` | varchar(40) | Y | — | 사전 제외·보류·종료 사유. `CLOSED_WITHOUT_RETURN`은 반납 없이 종결된 이력의 내부 제외 사유 | 05·08~12·15 |
+| `reason_code` | varchar(40) | Y | — | 사전 제외·보류·종료 사유. `INACTIVE_PASS`는 취소·환불 또는 종료 확정 시각까지 만료된 이용권이다. 미사용이라도 만료 시각이 있으면 적용한다. `CLOSED_WITHOUT_RETURN`은 반납 없이 종결된 이력의 내부 제외 사유 | 05·08~12·15 |
 | `compared_at` | timestamptz | Y | — | 원본과 대조한 시각 | 09·11·12·15 |
 
 - **PK**: `import_item_id`
@@ -964,6 +968,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **기한 내 정정 연결** · 실제 첫 로그인 시각과 경로가 없고 대기 이력이 있으면, 같은 원천의 등록 성공 요청을 `previous_id`로 가리키는 정정 요청의 상태가 `STORED`이고 결과가 `CREATED` 또는 `LINKED`이며 `responded_at`이 회원별 보관 기한 전인 경우에만 정상 연결 근거로 인정한다. API-ACC-62는 정정 후에도 최초 생성·연결 결과를 유지한다. 대기 해제와 소유자 일치를 확인하고 D-ITG-58의 30일(안) 이내에만 후속 전송한다. 대기 이력은 보존하고 로그인 시각을 만들어 넣지 않는다.
 - **판 교체와 보류 반영 순서** · 직전 정정 요청도 불일치로 `HELD`이면 그 요청만 같은 트랜잭션에서 `ENDED`로 먼저 닫는다. 최초 성공 요청은 `STORED`로, 직전 판의 회원은 새 요청 기록까지 `HELD`로 유지한다. 새 정정 요청은 새 판을 현재 판으로 바꾼 뒤, 직전 판의 회원 행을 `SUPERSEDED`로 닫기 전에 같은 트랜잭션에서 기록한다. 정정 없이 판만 바뀌면 유효한 보류를 새 판에 이어받는다. 해제된 보류와 더 오래된 판의 보류는 근거로 쓸 수 없다. `uq_tr_origin`은 같은 원천 회원의 미확정 요청을 한 건으로 제한한다.
 - **유일 제약**: `uq_tr_origin (origin_id) WHERE purpose = 'ACCOUNT' AND status NOT IN ('STORED','REJECTED','ENDED')`. 다른 판의 미확정·보류 요청이 있으면 같은 원천 회원에게 두 번째 번호를 발급하지 않는다. 원본 정정은 미등록 확인 또는 등록 뒤 부분 불일치나 종전 번호 보류를 확인한 뒤 새 판에 연결한다. 정정·종료 시에도 최초 성공 요청은 `STORED`로 유지한다. 탈퇴 확정·종료 요청·보관 기한 만료 건은 다시 열지 않는다(D-ITG-27·42).
+- `uq_payment_request`는 한 결제 항목에 거절·종료 외 요청을 하나만 허용한다.
 - **유일 제약**: `uq_tr_open (item_id) WHERE purpose IN ('PASS','RENTAL','WALLET') AND status NOT IN ('REJECTED','ENDED')`. 최초 저장 또는 진행 중 요청을 한 건만 허용한다. 거절된 원본은 근거와 변경 입력을 확인할 때만 새 요청을 연결한다. 정정은 별도 버전 제약을 둔다(D-ITG-27·29).
 - **색인**: `ix_tr_member (member_id, purpose)`. 회원별 대조·전송 차단에 쓴다(D-ITG-34·39).
 - **전송과 연결** · `guard_transfer_target`은 목적별로 새 전송과 재시도를 제한한다. 계정 등록(`ACCOUNT`)과 종료 요청(`MEMBER_CLOSE`)은 준비·활성 상태에서 검증된 마감 명단 또는 종료 확정본의 회원에 한해 보낸다. 서비스 개시 시각에 회원별 보관 연수를 더한 시각부터 계정 신규 등록·등록 뒤 정정·일반 재시도를 막는다. 파기 전 재확인(D-ITG-51)은 실제로 보낸 건에 한해 기존 요청 번호·내용·등록 시도 순번을 유지하고 새 묶음 키로 조회하며, 이미 보낸 요청의 응답은 기록한다. 30일(안) 후속 처리(D-ITG-58)는 권리 자료에만 적용한다. 개시 전 종료 요청은 결과를 받아야 준비 완료다. 개시 뒤에는 첫 로그인 전 철회 요청과 탈퇴 처리로 보류됐던 종료 요청의 재전송도 가능하다. 권리 저장과 정정(`PASS`·`RENTAL`·`WALLET`·`CORRECTION`)은 검증된 종료 확정본의 회원이고, ACTIVE이며 보관 기한 안 또는 D-ITG-58의 30일(안) 후속 처리 범위이고, 회원번호가 있고 첫 로그인 대기가 거짓일 때만 보낸다. 준비본·이전 거부와 철회·탈퇴 확정·처리 종료 건은 권리 전송을 차단한다. 정상 계정은 LINKED, 가입 대기는 WAITING, 전화번호 단독은 PASS_REQUIRED로 기록한다. CREATED는 종전 이력이다. 이름·생년월일 대조 실패, 기관 내 중복이나 원천 소유자 충돌은 해당 회원만 보류한다.
@@ -985,6 +990,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `purpose` | `MEMBER_CLOSE` | 등록 뒤 종료 요청 |
 | `purpose` | `PASS` | 이용권 승계 |
 | `purpose` | `RENTAL` | 과거 대여 |
+| `purpose` | `PAYMENT` | 과거 결제 |
 | `purpose` | `WALLET` | 최초 잔액 |
 | `purpose` | `CORRECTION` | 잔액 정정 |
 | `status` | `WAITING` | 대기 |
@@ -1016,7 +1022,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `file_id` | varchar(40) | N | — | 원본 구성 파일 | 05·07·08·11 |
 | `line_no` | integer | N | — | 파일의 논리 레코드 번호. 헤더가 있으면 헤더부터 1로 계산 | 07·08·11 |
 | `member_id` | varchar(40) | Y | — | 유효한 이관 근거를 확인한 회원의 처리 번호 | 05·08·09·10·11·15 |
-| `import_item_id` | varchar(40) | Y | — | 이용권·대여·지갑 원본 행이면 연결 | 08·09·10·11·15 |
+| `import_item_id` | varchar(40) | Y | — | 이용권·대여·지갑·과거 결제 원본 행이면 연결 | 08·09·10·11·15 |
 | `request_id` | varchar(40) | Y | — | 요청을 준비했을 때만 연결 | 09·10·11·15 |
 | `account_ref` | text | Y | — | [회원별 등록·재확인](Integration_API명세서.md#itg-s3-input)에 쓰는 최초 판의 불투명 참조(`memberDataRef`). 원문 파기 후에도 가입 대기·PASS 보류의 연결 또는 종료 대조까지 유지 | 07·08·09·15 |
 | `minutes_per_use` | integer | Y | — | 이용권 1회 사용 시간(분) | 08·10 |
@@ -1081,6 +1087,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `first_request_id` | varchar(40) | N | — | 최초 저장을 확인한 이 지역의 WALLET 요청 번호. result_ref가 이관 내역 번호 | 08·11·12·15 |
 | `verified_version` | bigint | N | — | 검증을 통과한 최신 정정 차수 | 08·12·15 |
 | `accepted_version` | bigint | N | — | 보류를 포함한 최신 유효 접수 차수 | 11·12·15 |
+| `sent_hash` | varchar(64) | Y | — | 저장 결과 확인 후 기록하는 원본 기록 번호와 금액의 해시. 두 값의 변경 대조 | 11 |
 | `applied_version` | bigint | N | — | 실제 반영한 최종 차수 | 11·12·15 |
 
 - **PK**: `item_id`
@@ -1267,7 +1274,7 @@ Tenant 원본의 연결 실패·시간 초과 등 연속 무응답은 `timeout_c
 - **유일 제약**: `uq_exception_open (target_kind, target_ref, stage_code, occurrence_key) WHERE resolved_at IS NULL`. 같은 진행 중 예외에 새 번호를 발급하지 않는다. 형식 오류로 접수 번호가 없어도 묶음의 통지 근거를 보존한다(D-ITG-14·23·40). 회원 파일 오류의 비교값에는 파일 번호를 포함해 다른 파일의 동일 행 오류가 합쳐지지 않게 한다.
 - **원본 위치**: `(file_id, file_kind) → migration_file(file_id, kind)`. 파일 단위 회원 이관 예외는 이관 판과 관할을 확인한 뒤 두 값을 함께 저장한다. 해당 파일의 `config_id`가 가리키는 승인 설정에서 `source_system_id`를 읽어 두 번호를 함께 표시한다. 파일을 특정하지 못하면 파일 번호와 원천 코드 모두 NULL로 표시한다. 오류 행 번호는 양수이며 파일 종류를 함께 기록한다. 원본 파일마다 첫 논리 레코드는 1번이다. 헤더가 있으면 포함하고 인용된 줄바꿈은 같은 레코드로 센다. 분할·재처리 시 다시 매기지 않는다. 회원 이관 파일의 오류 행에는 파일 번호도 필수다. 원문과 저장 위치를 복사하지 않는다.
 - **색인**: ix_exception_work (target_kind, opened_at DESC) WHERE resolved_at IS NULL. 관할 MASTER의 미처리 예외 목록에 쓴다(D-ITG-23).
-- **값 목록**: `file_kind`는 회원 MEMBER·ACCOUNT·PASS·RENTAL·WALLET·DROPPED(빠진 회원 사유 목록) 또는 자산 STATION·BIKE·BEACON·MAPPING·PUBLIC이다. `action_status`는 NEEDED(근거 필요) → RECEIVED(접수) → CHECKING(확인 중) → RESOLVED(해결)·CLOSED(종료)다. 새 근거가 필요하면 NEEDED로 돌아간다. 자동 확인은 CHECKING에서 시작할 수 있다. NEEDED일 때만 `required_evidence`를 두며 3.27의 세 종류 중 하나를 쓴다. 해결·종료 시에만 `resolved_at`을 기록한다. BALANCE_CHANGE는 `ITG_WALLET_HELD`에만 쓴다(D-ITG-41).
+- **값 목록**: `file_kind`는 회원 MEMBER·ACCOUNT·PASS·RENTAL·WALLET·PAYMENT·DROPPED(빠진 회원 사유 목록) 또는 자산 STATION·BIKE·BEACON·MAPPING·PUBLIC이다. `action_status`는 NEEDED(근거 필요) → RECEIVED(접수) → CHECKING(확인 중) → RESOLVED(해결)·CLOSED(종료)다. 새 근거가 필요하면 NEEDED로 돌아간다. 자동 확인은 CHECKING에서 시작할 수 있다. NEEDED일 때만 `required_evidence`를 두며 3.27의 세 종류 중 하나를 쓴다. 해결·종료 시에만 `resolved_at`을 기록한다. BALANCE_CHANGE는 `ITG_WALLET_HELD`에만 쓴다(D-ITG-41).
 - **검사 제약**: 대상이 여러 유형이라 실제 업무와 함께 논리 참조를 검사한다. 접수 전 자료의 묶음·버전·내용 확인값·최종 통지 시각은 NOTICE에서 필요하다. 화면에는 개인 식별값과 원본을 싣지 않는다. 비회원 자료의 검증 오류도 한 행에 여러 건 기록할 수 있다.
 
 **값 목록**

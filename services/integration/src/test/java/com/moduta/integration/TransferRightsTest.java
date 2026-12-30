@@ -515,9 +515,10 @@ class TransferRightsTest {
                 .isEqualTo(expected);
     }
 
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     @DisplayName("R-BIL-08 이용권 종료 뒤에도 미확정 요청을 복구하고 다음 이용권을 전송한다")
-    void lostPassAfterExpiry() {
+    void lostPassAfterExpiry(boolean corrected) {
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
                 .update();
         item(
@@ -545,12 +546,25 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
             root.putObject("data")
                     .put("successionRequestId", request)
                     .put("outcome", "STORED")
-                    .put("initialState", calls.size() == 2 ? "EXPIRED" : "WAITING")
+                    .put("initialState", !corrected && calls.size() == 2 ? "EXPIRED" : "WAITING")
                     .put("successionId", "pass" + calls.size());
             return root;
         });
         transfer.execute("user");
         assertThat(calls).hasSize(1);
+        if (corrected) {
+            db.sql("update migration_item set status='HELD', reason_code='ITG_COMPARISON_PENDING' where item_id='PASS'")
+                    .update();
+            transfer.execute("user");
+            transfer.execute("user");
+            assertThat(calls).hasSize(2);
+            assertThat(calls.getLast()).isNotEqualTo(calls.getFirst());
+            assertThat(db.sql("select status from migration_item where item_id='next'")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("CONFIRMED");
+            return;
+        }
         db.sql("update transfer_request set updated_at=now()-interval '5 minutes' where purpose='PASS'")
                 .update();
         db.sql("update temporary_record set expires_at=now()-interval '1 second' where record_id='PASS'")
