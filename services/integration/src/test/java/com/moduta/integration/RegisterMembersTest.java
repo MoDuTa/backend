@@ -25,6 +25,10 @@ import tools.jackson.databind.json.JsonMapper;
             "moduta.migration.service-name.ORG.final=서울"
         })
 class RegisterMembersTest {
+    // 실제 등록 스케줄러만 실행하고 별도 가입 대기 점검이 같은 모의 호출을 소비하지 않도록 한다.
+    @MockitoBean
+    com.moduta.integration.infra.MemberExpirySchedule expirySchedule;
+
     @Autowired
     JdbcClient db;
 
