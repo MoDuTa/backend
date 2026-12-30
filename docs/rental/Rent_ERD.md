@@ -1109,7 +1109,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `received_via` | LTE | 단말이 LTE로 보냄 | F-RNT-16 |
 | `received_via` | APP | 앱이 증거를 전달 | S2 |
 | `received_via` | APP_SEALED | 앱이 봉인된 사건 기록 묶음을 전달 | S2 |
-| `handling` | APPLIED | 상태나 판정에 반영 | F-RNT-16 |
+| `handling` | APPLIED | 상태나 판정에 반영. 해제 실행(`UNLOCK_EXEC`)은 열린 것으로 보고 반영했을 때(R-RNT-04 실행 중 재부팅)만 이 값이고, 관리자 보정의 종료 시각(S3)은 이 값인 해제 실행만 풀린 기록으로 봄 | F-RNT-16 |
 | `handling` | RECORDED | 기록만 함(세션 종료 증거, 이상 건만 남긴 대여 요청의 잠금 결과 등) | D-RNT-75·199 |
 | `handling` | STALE | 이용 상태 반영 순번보다 앞이라 상태를 바꾸지 않음 | D-RNT-28 |
 | `handling` | NOT_OWNED | 대여·요청 번호가 그 자전거의 것도 그 단말이 승인한 것도 아님. 이상 건(소속 오류) | 부록 B.1, D-RNT-189 |
@@ -1177,6 +1177,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_report_position` | `(latitude IS NULL) = (longitude IS NULL) AND (latitude IS NULL OR (latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180)) AND (report_type <> 'RETURN_FAIL' OR latitude IS NOT NULL)` | 위치는 한 쌍이고 범위 안. 반납 확인 실패는 필수 | 결정 기록 2장 묶음 3 |
 | INDEX | `ix_report_open` | `(reported_at) WHERE status = 'RECEIVED'` | 처리 전 신고 목록과 정리 전 남은 수 | F-RNT-15·29 |
 | INDEX | `ix_report_user` | `(user_id)` | 탈퇴 확정 때 그 회원의 신고에서 회원 번호 지우기 | D-RNT-35 |
+| INDEX | `ix_report_target` | `(target_id)` | 이용 내역과 대여·반납 내역 상세의 신고와 처리 결과. 처리한 신고도 찾음 | F-RNT-11·12 |
 | INDEX | `ix_report_user_release` | `(user_id, reported_at) WHERE is_slot_released` | 24시간 3회 제한 집계 | D-RNT-78 |
 
 처리는 `UPDATE user_report SET status = ?, resolution = ?, decision_id = ?, … WHERE report_id = ? AND status = 'RECEIVED'`가 1건일 때만 대여 보정, 요금 정정, 도난 보류 해제를 같은 트랜잭션에서 합니다. 거절하면 이 행은 바꾸지 않고, 수락과 거절의 처음 응답은 `external_request`에 결정 이력 번호로 남깁니다(D-RNT-178). 다시 결정하면 번호가 달라 옛 거절이 돌아오지 않습니다(D-RNT-119).
@@ -1579,6 +1580,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_mig_values` | `(legacy_fee IS NULL) = (legacy_fee_unit IS NULL) AND (legacy_fee IS NULL OR legacy_fee >= 0) AND (legacy_fee_unit IS NULL OR legacy_fee_unit = 'KRW') AND ended_at >= started_at` | 요금과 단위는 함께 있고 단위는 KRW뿐이며 반납이 대여보다 뒤 | F-RNT-35, D-RNT-166 |
 | CHECK | `ck_mig_reason` | `end_reason IN ('RETURNED','ADMIN_RETURN','THEFT_CONVERTED','THEFT_REPORTED','ADMIN_CLOSED')` | 허용된 종료 사유 | 0.3 |
 | INDEX | `ix_mig_user` | `(user_id, started_at DESC)` | 지역 상세 조회 | F-RNT-11 |
+| INDEX | `ix_mig_started` | `(started_at DESC)` | 관리자 대여·반납 내역 | F-RNT-12, D-RNT-215 |
 
 대여 요청·대여와 따로 둡니다. 자전거 이용 상태, 재고, 대여 확정·요금 확정·대여 종료 이벤트와 날짜별 집계에 잡히지 않습니다. 저장한 트랜잭션에서 이관 대여 저장(EV-RNT-12)만 아웃박스에 넣습니다.
 
@@ -1792,6 +1794,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `rent_station_name` | text | Y | 없음 | 철거 전 보존 때 받은 대여 대여소 이름. station 원본과 같이 길이 제한 없이 원문 그대로 둠(D-RNT-167). 철거 뒤에는 station에 물을 수 없음 | F-RNT-34 |
 | `return_station_name` | text | Y | 없음 | 철거 전 보존 때 받은 반납 대여소 이름. 원문 그대로(D-RNT-167) | F-RNT-34 |
 | `end_reason` | varchar(30) | Y | 없음 | 종료 사유. 최신 차수의 값 | F-RNT-11·34 |
+| `is_late_return` | boolean | Y | 없음 | 철거 전 보존 때 받은 늦은 반납 표시. 보존 전의 행과 이관 대여는 NULL(D-RNT-214) | F-RNT-12·34 |
 | `fee_revision` | integer | Y | 없음 | 반영한 확정 차수. 요금 미확정이면 NULL | F-RNT-11·34 |
 | `fee_amount` | integer | Y | 없음 | 확정 요금(원). 이관 대여는 기존 서비스의 요금 | F-RNT-11·34 |
 | `legacy_fee_unit` | varchar(10) | Y | 없음 | 이관 대여의 기존 요금 단위. 지역 rental이 `KRW`만 받아 저장한 값을 그대로 옮김(D-RNT-166). 화면에는 구분 없이 보여 줌(D-RNT-129) | F-RNT-11·34 |
@@ -1818,7 +1821,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 요금 확정·정정(EV-RNT-02): `INSERT … ON CONFLICT DO UPDATE SET fee_revision = …, fee_amount = …, end_reason = …, ended_at = …, return_station_id = … WHERE ride_history.fee_revision IS NULL OR ride_history.fee_revision < EXCLUDED.fee_revision`. 대여 종료보다 먼저 오면 요금만 든 행이 생깁니다(E2). `user_id`는 바꾸지 않으므로, 탈퇴로 연결을 끊은 행은 끊긴 채로 요금만 바뀝니다(D-RNT-184).
 
-철거 전 보존도 같은 키로 합칩니다. 최신 차수를 유지하고 `is_detail_preserved`와 대여소 이름, 비어 있던 반납 예정 시각, 보존 만료 시각을 채웁니다. 새로 넣는 행과 요금만 먼저 받은 행은 내역 값도 채우고 `is_end_received`를 참으로 둡니다. 거짓이면 시민의 이용 내역 목록에 나오지 않습니다. 이관 대여와 미확정의 차수 0은 NULL로 저장합니다(`ck_ride_fee`). 이벤트는 다시 보내지 않습니다.
+철거 전 보존도 같은 키로 합칩니다. 최신 차수를 유지하고 `is_detail_preserved`와 대여소 이름, 늦은 반납 표시, 비어 있던 반납 예정 시각, 보존 만료 시각을 채웁니다. 새로 넣는 행과 요금만 먼저 받은 행은 내역 값도 채우고 `is_end_received`를 참으로 둡니다. 거짓이면 시민의 이용 내역 목록에 나오지 않습니다. 이관 대여와 미확정의 차수 0은 NULL로 저장합니다(`ck_ride_fee`). 이벤트는 다시 보내지 않습니다.
 
 철거 전 보존의 회원 연결(D-RNT-202)은 아래와 같습니다. 이 뒤에는 `user_id`가 있거나 `unlinked_at`이 있습니다. 둘 다 NULL인 행은 요금만 먼저 받고 아직 보존하지 않은 것이라, 인수 검증(3.43)에서 불일치로 셉니다.
 

@@ -15,6 +15,8 @@ public enum RentalErrorCode implements ErrorCode {
     RNT_ACCESS_DENIED(403, "권한이 없습니다"),
     RNT_TENANT_MISMATCH(403, "이 지역의 자전거·대여가 아닙니다"),
     RNT_BIKE_NOT_FOUND(404, "자전거 번호를 다시 확인해 주세요"),
+    RNT_RENTAL_NOT_FOUND(404, "대여를 찾을 수 없습니다"),
+    RNT_RIDE_NOT_FOUND(404, "이용 내역을 찾을 수 없습니다"),
     RNT_RENT_REQUEST_NOT_FOUND(404, "대여 요청을 찾을 수 없습니다. QR부터 다시 해 주세요"),
     RNT_SLOT_REQUEST_IN_PROGRESS(409, "결과 확인 중인 대여 요청이 있습니다. 안 풀렸으면 신고해 주세요"),
     RNT_SLOT_RENTAL_IN_PROGRESS(409, "이용 중인 대여가 있습니다. 먼저 반납해 주세요"),

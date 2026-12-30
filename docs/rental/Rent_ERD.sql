@@ -1519,6 +1519,7 @@ CREATE INDEX ix_sigrep_user ON signature_mismatch_report (user_id, reported_at);
 CREATE INDEX ix_report_open ON user_report (reported_at)
     WHERE status = 'RECEIVED';  -- 처리 전 신고 목록과 정리 전 남은 수
 CREATE INDEX ix_report_user ON user_report (user_id);  -- 탈퇴 확정 때 그 회원의 신고에서 회원 번호 지우기(D-RNT-35)
+CREATE INDEX ix_report_target ON user_report (target_id);  -- 대여 한 건의 신고와 처리 결과
 CREATE INDEX ix_report_user_release ON user_report (user_id, reported_at)
     WHERE is_slot_released;  -- 24시간 3회 제한 집계
 CREATE INDEX ix_extreq_bike ON external_request (bike_no, processed_at DESC);  -- 자전거의 현장 작업 이력
@@ -1531,6 +1532,7 @@ CREATE INDEX ix_outage_started ON comm_outage (started_at DESC);  -- 장애 기�
 CREATE INDEX ix_beacon_station ON station_beacon_copy (station_id);  -- 대여소의 비콘 목록
 CREATE INDEX ix_policy_effective ON policy_copy (effective_at DESC, change_seq DESC);  -- 현재 버전 찾기
 CREATE INDEX ix_mig_user ON migrated_rental (user_id, started_at DESC);  -- 지역 상세 조회
+CREATE INDEX ix_mig_started ON migrated_rental (started_at DESC);  -- 관리자 대여·반납 내역
 CREATE INDEX ix_migreq_history ON migration_request (history_id);  -- 이관 대여에 연결된 번호
 CREATE INDEX ix_wdone_pending ON withdrawal_done (confirmed_at)
     WHERE cleaned_at IS NULL;  -- 정리하다 멈춘 건 이어 하기
