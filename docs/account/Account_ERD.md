@@ -1636,7 +1636,7 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 |---|---|---|---|---|---|
 | `tenant_id` PK FK | varchar(3) | N | 없음 | 원래 지자체 | 08·23·24·29 |
 | `migration_id` PK FK | varchar(40) | N | 없음 | 지역 이관 번호 | 08·23·24·29 |
-| `request_id` PK FK | varchar(40) | N | 없음 | 본인 연결을 확인한 계정 요청 번호 | 08·23·24·29 |
+| `request_id` PK FK | varchar(40) | N | 없음 | 본인 연결을 확인한 계정 요청 번호. 운영 종료로 닫힌 건은 CREATED·LINKED 이력이 있을 때만 인정 | 08·23·24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
 
@@ -1645,7 +1645,7 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 | PK | `pk_guidance_member` | `PRIMARY KEY (tenant_id,migration_id,request_id)` | 현재 명단 중복 방지 | D 56 · 구현 제안 |
 | FK | `fk_guidance_member_migration_request` | `FOREIGN KEY (tenant_id,migration_id,request_id) REFERENCES migration_request (tenant_id,migration_id,request_id) ON DELETE RESTRICT` | 동일 지역·이관에 속한 요청만 허용 | D 56 · 구현 제안 |
 - API-ACC-61 최초 검사 때 기관과 이관 번호를 고정한다. API-ACC-77은 실제 종료 번호를 먼저 확인하고 같은 스냅숏에서 `handover_scope`와 `handover_proof`를 읽는다. 범위 누락을 0건으로 대체하지 않는다.
-- API-ACC-78은 `accept_guidance`로 범위를 잠그고 최신 명단을 전량 교체한다. 연결 미확인은 PENDING, 같은 버전 충돌은 CONFLICT로 커밋한 뒤 응답한다. 이전 버전으로 되돌리지 않는다. 파기 때 대상 행과 대조값을 지우고 PURGED를 남긴다.
+- API-ACC-78은 `accept_guidance`로 범위를 잠그고 최신 명단을 전량 교체한다. 운영 종료로 닫힌 건은 확정 연결 이력(`final_result`가 CREATED 또는 LINKED)이 있을 때만 이후 명단에서도 인정한다. 계정 없이 닫힌 대기·보류 건은 제외한다. 원 등록을 가리키기만 하는 중복 번호(`original_request_id`가 있고 `previous_request_id`가 없는 건)와 보관 기한에 도달한 첫 로그인 전 건은 연결이 확인된 번호에 포함하지 않는다. 만료 처리가 아직 실행되지 않았어도 같은 기준을 적용한다. 연결 미확인은 PENDING, 같은 버전 충돌은 CONFLICT로 커밋한 뒤 응답한다. 이전 버전으로 되돌리지 않는다. 파기 때 대상 행과 대조값을 지우고 PURGED를 남긴다.
 - API-ACC-21은 `visible_migration_notice`에서 로그인한 본인의 안내만 읽는다. 최신 검증 완료·실제 종료·본인 연결·미탈퇴·기관 승인 기한을 모두 확인한다. 승인 철회 시 안내 행을 즉시 삭제한다.
 
 ### 3.31 phone_key_epoch
@@ -1685,6 +1685,8 @@ F-ACC-29 이관 회원 일괄 등록에서 범위·원천·회원 자료 참조�
 | `closed_at` | timestamptz, | Y | 없음 | API-ACC-93과 자체 만료의 최초 종료 시각 | 24·29 |
 
 `pk_migration_receipt`는 요청 번호 하나다. 등록 범위·원천·검사와의 세 외래 키는 지자체를 함께 대조하고 삭제를 제한한다. `ix_migration_receipt_source`는 지자체와 원천으로 함께 닫을 요청을 찾는다. `ck_migration_receipt_closure`는 사유·유형·시각이 모두 비거나 모두 채워지도록 한다. `protect_migration_receipt()`가 최초 종료 결과의 변경을 막는다. API-ACC-93 재시도에서는 최초 결과를 읽는다(D-ACC-81).
+
+F-ACC-29 이관 회원 일괄 등록 P2에서 API-ACC-78로 원 등록이 닫히고 대조값이 파기된 뒤에도 중복 요청의 종료 여부를 확인한다. 원 등록의 접수 기록이 없으면 파기 전 검사 결과와 중복 접수의 회원 자료 참조가 일치할 때만 원 등록의 접수 근거를 보존한다. API-ACC-63은 같은 지자체·이관·원천·검사 판의 두 접수 기록에서 회원 자료 참조 해시가 같고 원 등록의 종료 사유가 `TENANT_ENDED`이면 `CLOSED`로 인수한다. 근거가 부족하거나 다르면 `HELD`로 남긴다. 이미 인수한 결과는 바꾸지 않는다.
 
 ### 3.33 social_ticket
 

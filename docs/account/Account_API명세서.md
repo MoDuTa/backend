@@ -5092,6 +5092,7 @@ X-Tenant-ID: 001
 | 409 | ACC_TENANT_NOT_ENDED | 운영 종료 미반영 | F-ACC-23 E4 |
 | 409 | ACC_MIGRATION_SCOPE_MISMATCH | 지역·종료 번호·기관·이관 불일치 | F-ACC-23 E4 |
 | 409 | ACC_GUIDANCE_CONFLICT | 중복·건수 불일치·버전 역행·동일 버전 내용 충돌 | F-ACC-23 E4 |
+| 409 | ACC_KEY_CONFLICT | 같은 키에 다른 요청. 같은 최신 버전의 내용이 다르면 최초 응답을 유지하고 안내는 보류 | 공통 규격 3장 · F-ACC-23 E4 |
 
 ```http
 POST /internal/account/migrations/guidance-lists HTTP/1.1
@@ -6028,7 +6029,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_REPHONE_PROOF_INVALID | 409 | 인증이 만료됐습니다. 다시 로그인해 주세요. | API-ACC-91 · F-ACC-32 A1 | 로그인부터 |
 | ACC_SERVICE_NOT_OPENED | 409 | 아직 서비스 개시 전입니다. 개시 뒤에 이용해 주세요. | API-ACC-17 · F-ACC-30 E10 | 개시 뒤 |
 | ACC_FIRST_LOGIN_UNAVAILABLE | 409 | 첫 로그인을 진행할 수 없습니다. 로그인하거나 기존 기관에 문의해 주세요. | API-ACC-17~19 · F-ACC-30 E1 | 불가 |
-| ACC_KEY_CONFLICT | 409 | 같은 키에 다른 내용이 들어왔습니다. | API-ACC-62·84 · 공통 규격 3장 | 불가 |
+| ACC_KEY_CONFLICT | 409 | 같은 키에 다른 내용이 들어왔습니다. | API-ACC-62·78·84 · 공통 규격 3장 | 불가 |
 | ACC_MIGRATION_SCOPE_MISMATCH | 409 | 지역·기관·이관 범위 또는 종료 적용 번호가 확정본과 다르거나 같은 판의 검사 요청·회원 목록이 달라졌습니다. | API-ACC-61~63·77·78·93 · F-ACC-29 E2, F-ACC-29 P2·E7, F-ACC-23 E4 | 불가 |
 | ACC_GUIDANCE_CONFLICT | 409 | 안내 명단 건수·번호·버전을 확인해 주세요. | API-ACC-78 · F-ACC-23 E4 | 최신 명단 확인 뒤 새 버전 |
 | ACC_PASSWORD_SAME | 409 | 지금 비밀번호나 로그인 ID와 다른 비밀번호를 입력해 주세요. | API-ACC-14·20 · F-ACC-06 E3, F-ACC-07 E2 | 고친 뒤 |

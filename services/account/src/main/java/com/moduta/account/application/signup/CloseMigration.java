@@ -361,7 +361,7 @@ public class CloseMigration {
                 .update();
     }
 
-    private void purgeAccount(String owner, Instant time) {
+    void purgeAccount(String owner, Instant time) {
         record Owned(String tenant, String source) {}
         var sources = jdbc.sql("""
                 SELECT tenant_id,source_id FROM migration_source WHERE account_id=? AND is_closed
