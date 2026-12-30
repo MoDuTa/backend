@@ -41,6 +41,7 @@ public class CheckLookupPhone {
         boolean matchesFlow(String id, @Nullable String flow) {
             if (!requiresFlow()) return flow == null || flow.equals(id);
             if (flow == null) throw ACC_INVALID_REQUEST.failure();
+            if (purpose.equals("RECOVERY")) return binding.equals(StartPhoneVerification.recoveryBinding(flow));
             return binding.startsWith(StartPhoneVerification.flowKey(purpose, flow));
         }
 
