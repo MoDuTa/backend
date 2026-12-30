@@ -258,8 +258,12 @@ CREATE TABLE repair_submission (
     result_snapshot                     jsonb,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
+    cleared_event_id uuid,
+    next_clear_at timestamptz,
     CONSTRAINT pk_repair_submission PRIMARY KEY (submission_id)
 );
+COMMENT ON COLUMN repair_submission.cleared_event_id IS 'EV-BIK-03 최초 아웃박스 이벤트 번호 [D-BIK-34]';
+COMMENT ON COLUMN repair_submission.next_clear_at IS '최초 발행 기준 다음 재전달 시각. 미대상 또는 완료 시 NULL [D-BIK-34]';
 COMMENT ON TABLE repair_submission IS '관리자의 정비 결과 제출 한 번과 최초 응답';
 COMMENT ON COLUMN repair_submission.submission_id IS '정비 제출 번호. 동일한 재시도는 한 건 [F-BIK-04]';
 COMMENT ON COLUMN repair_submission.intake_id IS '센터 정비 작업의 입고 번호 [F-BIK-04]';
@@ -841,6 +845,7 @@ CREATE INDEX ix_task_last ON repair_task (bike_id, completed_at DESC) WHERE task
 -- 3.9 정비 결과 제출
 -- Rental 요청 전 부분 해결은 정비 번호 없이 확정할 수 있다. E4·E7 최종 거절에는 최초 정비 번호가 필요하다.
 ALTER TABLE repair_submission
+    ADD CONSTRAINT ck_repair_clear_due CHECK (next_clear_at IS NULL OR cleared_event_id IS NOT NULL),
     ADD CONSTRAINT fk_repair_submission_repair_task FOREIGN KEY (intake_id) REFERENCES repair_task (intake_id) ON DELETE RESTRICT,
     ADD CONSTRAINT uq_submit_intake_id UNIQUE (intake_id, submission_id),
     ADD CONSTRAINT uq_submit_review UNIQUE (reviewed_submission_id),
@@ -877,6 +882,7 @@ CREATE TRIGGER guard_repair_no
     EXECUTE FUNCTION reject_issued_number_change();
 
 CREATE UNIQUE INDEX uq_submit_open ON repair_submission (intake_id) WHERE result_code IS NULL;
+CREATE INDEX ix_repair_clear_due ON repair_submission(next_clear_at) WHERE next_clear_at IS NOT NULL;
 CREATE INDEX ix_submit_retry ON repair_submission (next_retry_at) WHERE result_code IS NULL;
 CREATE INDEX ix_submit_task ON repair_submission (intake_id, submitted_at);
 
