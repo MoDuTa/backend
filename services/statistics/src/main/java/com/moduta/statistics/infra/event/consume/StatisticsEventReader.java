@@ -60,7 +60,12 @@ public class StatisticsEventReader {
                     .build();
             return eventMapper.treeToValue(event.payload(), type.payloadType());
         } catch (JacksonException e) {
-            throw new UnreadableEventException("이벤트 내용을 읽지 못했습니다: " + event.eventType() + " (" + e.getMessage() + ")");
+            throw new UnreadableEventException("이벤트 내용을 읽지 못했습니다: "
+                    + event.eventType()
+                    + ": "
+                    + e.getClass().getSimpleName()
+                    + " "
+                    + e.getPathReference());
         }
     }
 }

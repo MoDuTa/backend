@@ -55,7 +55,23 @@ public class RegisterMigration {
             @Nullable Boolean isFirstLoginPending,
             @Nullable Instant firstLoginCompletedAt,
             @Nullable String reason,
-            @Nullable String firstRequestId) {
+            @Nullable String firstRequestId,
+            @Nullable Instant firstAcceptedAt) {
+        Outcome(
+                String result,
+                @Nullable String userId,
+                @Nullable Boolean isFirstLoginPending,
+                @Nullable Instant firstLoginCompletedAt,
+                @Nullable String reason,
+                @Nullable String firstRequestId) {
+            this(result, userId, isFirstLoginPending, firstLoginCompletedAt, reason, firstRequestId, null);
+        }
+
+        Outcome accepted(@Nullable Instant at) {
+            if (at == null || "REQUEST_CHANGED".equals(reason) || "DATA_REF_MISMATCH".equals(reason)) return this;
+            return new Outcome(result, userId, isFirstLoginPending, firstLoginCompletedAt, reason, firstRequestId, at);
+        }
+
         static Outcome held(String reason) {
             return new Outcome("HELD", null, null, null, reason, null);
         }
@@ -122,13 +138,49 @@ public class RegisterMigration {
         }
         // 원문 읽기는 트랜잭션 밖에서 끝내고, 묶음 응답에는 기존 회원번호를 저장하지 않는다.
         var response = idem.execute("API-ACC-62", key, c, () -> {
+            lockRequestIds(jdbc, ids);
+            // D-ACC-78·79. 완료·철회가 잠금을 먼저 잡았다면 커밋된 뒤 새 문장에서 등록 결과를 읽는다.
+            var rechecks = inputs.stream()
+                    .filter(i -> i.file() == null && i.rejected() == null)
+                    .map(i -> i.checked().source())
+                    .distinct()
+                    .toList();
+            if (!rechecks.isEmpty()) {
+                jdbc.sql("""
+                    SELECT account_id FROM account WHERE account_id IN (
+                        SELECT account_id FROM migration_source WHERE tenant_id=:tenant AND source_id IN (:sources))
+                    ORDER BY account_id FOR UPDATE
+                    """)
+                        .param("tenant", tenant)
+                        .param("sources", rechecks)
+                        .query(String.class)
+                        .list();
+            }
             var byId = new HashMap<String, Outcome>();
             inputs.stream()
                     .sorted(Comparator.comparing(Input::lockKey, Comparator.nullsFirst(Comparator.naturalOrder()))
                             .thenComparing(i -> i.checked().source()))
                     .forEach(i -> byId.put(i.member().accountRequestId(), register(tenant, c, i)));
+            var accepted = new HashMap<String, Instant>();
+            jdbc.sql("""
+                SELECT source_id,min(created_at) FROM migration_request
+                WHERE tenant_id=:tenant AND migration_id=:migration AND source_id IN (:sources)
+                  AND first_result='WAITING' AND original_request_id IS NULL GROUP BY source_id
+                """)
+                    .param("tenant", tenant)
+                    .param("migration", c.migrationRef())
+                    .param(
+                            "sources",
+                            inputs.stream()
+                                    .map(i -> i.checked().source())
+                                    .distinct()
+                                    .toList())
+                    .query((r, n) -> Map.entry(r.getString(1), r.getTimestamp(2).toInstant()))
+                    .list()
+                    .forEach(e -> accepted.put(e.getKey(), e.getValue()));
             var result = new Result(inputs.stream()
-                    .map(i -> byId.get(i.member().accountRequestId()))
+                    .map(i -> Objects.requireNonNull(byId.get(i.member().accountRequestId()))
+                            .accepted(accepted.get(i.checked().source())))
                     .toList());
             return result.outcomes().stream().anyMatch(o -> "HELD".equals(o.result()))
                     ? IdempotentResponse.temporary(200, result)
@@ -137,15 +189,31 @@ public class RegisterMigration {
         return json.convertValue(response.body(), Result.class);
     }
 
+    // API-ACC-62·63은 같은 전국 요청 번호를 서로 다른 표에 먼저 기록할 수 있다.
+    // 원천을 잠그기 전에 두 경로 모두 같은 순서로 선점하고, 다음 문장에서 상대의 커밋을 확인한다.
+    static void lockRequestIds(JdbcClient jdbc, Collection<String> ids) {
+        jdbc.sql("""
+            SELECT pg_advisory_xact_lock(2963,k)
+            FROM (SELECT DISTINCT hashtext(id) k FROM unnest(ARRAY[:ids]::text[]) AS t(id)) keys
+            ORDER BY k
+            """).param("ids", ids).query().listOfRows();
+    }
+
     private Input load(String tenant, Command c, Member x) {
         var found = jdbc.sql("""
             SELECT c.check_id,s.source_id,coalesce(m.input_hash,''),coalesce(m.member_ref_hash,proof.member_ref_hash),
                 CASE WHEN s.is_closed AND EXISTS (
                     SELECT FROM migration_request r WHERE r.tenant_id=b.tenant_id AND r.source_id=s.source_id
-                     AND r.close_type IS NOT NULL
+                     AND r.close_type IS NOT NULL AND r.close_reason IS DISTINCT FROM 'RETENTION_EXPIRED'
                     UNION ALL SELECT FROM migration_receipt r WHERE r.tenant_id=b.tenant_id AND r.source_id=s.source_id
-                     AND r.close_type IS NOT NULL) THEN 'ORG_EXCLUDED' ELSE m.result END,
-                s.is_closed OR f.ended_at IS NOT NULL OR coalesce(g.retention_until<=clock_timestamp(),false),
+                     AND r.close_type IS NOT NULL AND r.close_reason IS DISTINCT FROM 'RETENTION_EXPIRED') THEN 'ORG_EXCLUDED'
+                    WHEN s.is_closed AND EXISTS (SELECT FROM migration_request r WHERE r.tenant_id=b.tenant_id
+                        AND r.source_id=s.source_id AND r.close_reason='RETENTION_EXPIRED'
+                        UNION ALL SELECT FROM migration_receipt r WHERE r.tenant_id=b.tenant_id
+                        AND r.source_id=s.source_id AND r.close_reason='RETENTION_EXPIRED') THEN 'MIGRATION_CLOSED'
+                    ELSE m.result END,
+                s.is_closed OR f.ended_at IS NOT NULL OR coalesce((s.retention_years IS NOT NULL AND f.service_opened_at IS NULL AND g.retention_until<=clock_timestamp()),false)
+                    OR coalesce(migration_deadline(f.service_opened_at,s.retention_years)<=clock_timestamp(),false),
                 m.phone_key,m.phone_key_version
             FROM migration_scope b JOIN migration_check c USING(tenant_id,legacy_org_id)
             JOIN migration_source s USING(tenant_id)
@@ -156,6 +224,7 @@ public class RegisterMigration {
                   AND r.check_id=c.check_id AND r.migration_id=b.migration_id AND r.close_type IS NOT NULL LIMIT 1
             ) proof ON s.is_closed
             WHERE b.tenant_id=? AND b.migration_id=? AND b.legacy_org_id=? AND c.status='DONE'
+            AND (c.migration_id IS NULL OR c.migration_id=b.migration_id)
             AND c.snapshot_version=? AND c.service_name=? AND c.closure_ref=?
             AND (m.source_id IS NOT NULL OR proof.member_ref_hash IS NOT NULL OR
                  (s.is_closed AND EXISTS (SELECT FROM migration_request old
@@ -184,10 +253,11 @@ public class RegisterMigration {
                 .optional()
                 .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
         boolean excluded = "ORG_EXCLUDED".equals(found.verdict());
-        if (!(excluded && found.refHash() == null)
+        boolean expired = "MIGRATION_CLOSED".equals(found.verdict());
+        if (!((excluded || expired) && found.refHash() == null)
                 && !AccountInputs.digest(x.memberDataRef()).equals(found.refHash()))
             return new Input(x, found, Outcome.held("DATA_REF_MISMATCH"));
-        if (excluded) {
+        if (excluded || expired) {
             boolean changed = jdbc.sql("""
                 SELECT EXISTS (
                     SELECT FROM migration_request WHERE request_id=:id
@@ -202,7 +272,10 @@ public class RegisterMigration {
                     .param("check", found.checkId())
                     .query(Boolean.class)
                     .single();
-            return new Input(x, found, changed ? Outcome.held("REQUEST_CHANGED") : Outcome.excluded());
+            return new Input(
+                    x,
+                    found,
+                    changed ? Outcome.held("REQUEST_CHANGED") : expired ? Outcome.closed() : Outcome.excluded());
         }
         if (found.closed()) return new Input(x, found, null);
         if (!"CLEAR".equals(found.verdict()))
@@ -259,7 +332,12 @@ public class RegisterMigration {
 
     private Optional<Outcome> stored(String tenant, Command c, Member x, Checked checked) {
         return jdbc.sql("""
-            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id,close_type
+            SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id,CASE WHEN close_reason='RETENTION_EXPIRED' THEN NULL ELSE close_type END,
+                EXISTS(SELECT FROM account a WHERE a.account_id=q.account_id AND a.status='FIRST_LOGIN')
+                OR (q.first_login_event_id IS NULL AND EXISTS(
+                  SELECT FROM first_login_application app WHERE app.account_id=q.account_id AND app.status='COMPLETED')
+                  AND EXISTS(
+                  SELECT FROM migration_source s WHERE s.tenant_id=q.tenant_id AND s.source_id=q.source_id AND s.retention_years IS NULL))
             FROM migration_request q
             WHERE tenant_id=? AND (request_id=? OR (source_id=? AND original_request_id IS NULL
                 -- 미등록 불일치를 정정한 새 판은 직전 보류 대신 새 요청으로 판정한다.
@@ -295,9 +373,9 @@ public class RegisterMigration {
                     return switch (r.getString(5)) {
                         case "REGISTERED" ->
                             new Outcome(
-                                    "LINKED",
+                                    "CREATED".equals(r.getString(10)) ? "CREATED" : "LINKED",
                                     r.getString(6),
-                                    false,
+                                    r.getBoolean(13),
                                     r.getTimestamp(7) == null
                                             ? null
                                             : r.getTimestamp(7).toInstant(),
@@ -343,8 +421,8 @@ public class RegisterMigration {
 
     private boolean excluded(String tenant, String source) {
         return jdbc.sql("""
-                SELECT EXISTS (SELECT FROM migration_receipt WHERE tenant_id=? AND source_id=? AND close_type IS NOT NULL
-                UNION ALL SELECT FROM migration_request WHERE tenant_id=? AND source_id=? AND close_type IS NOT NULL)
+                SELECT EXISTS (SELECT FROM migration_receipt WHERE tenant_id=? AND source_id=? AND close_type IS NOT NULL AND close_reason IS DISTINCT FROM 'RETENTION_EXPIRED'
+                UNION ALL SELECT FROM migration_request WHERE tenant_id=? AND source_id=? AND close_type IS NOT NULL AND close_reason IS DISTINCT FROM 'RETENTION_EXPIRED')
                 """)
                 .params(tenant, source, tenant, source)
                 .query(Boolean.class)
@@ -385,11 +463,12 @@ public class RegisterMigration {
                 birth = optional(member.birthDate());
         var key = phones.lock(phone);
         var eligible = jdbc.sql("""
-            SELECT CASE WHEN s.is_closed OR f.ended_at IS NOT NULL OR g.retention_until<=clock_timestamp() THEN 'CLOSED'
+            SELECT CASE WHEN s.is_closed OR f.ended_at IS NOT NULL OR (s.retention_years IS NOT NULL AND f.service_opened_at IS NULL AND g.retention_until<=clock_timestamp())
+                OR migration_deadline(f.service_opened_at,s.retention_years)<=clock_timestamp() THEN 'CLOSED'
                    WHEN NOT f.is_ready_confirmed OR (g.retention_until IS NULL AND f.service_opened_at IS NOT NULL)
                         THEN 'SOURCE_UNAVAILABLE'
                    WHEN s.account_id IS NOT NULL THEN 'OWNER_CONFLICT'
-                   ELSE 'OPEN' END
+                   WHEN s.retention_years IS NULL THEN 'NO_PERIOD' ELSE 'OPEN' END
             FROM migration_source s JOIN migration_scope b USING(tenant_id)
             JOIN migration_agency g USING(tenant_id,legacy_org_id) JOIN tenant_followup f USING(tenant_id)
             WHERE s.tenant_id=? AND s.source_id=? AND b.migration_id=? FOR UPDATE OF s FOR SHARE OF f,g
@@ -400,7 +479,7 @@ public class RegisterMigration {
         var existing = stored(tenant, command, x, match);
         if (existing.isPresent()) return existing.get();
         if ("CLOSED".equals(eligible)) return Outcome.closed();
-        if (!"OPEN".equals(eligible)) return Outcome.held(eligible);
+        if (!"OPEN".equals(eligible) && !"NO_PERIOD".equals(eligible)) return Outcome.held(eligible);
         if (!keys.align(tenant, match.checkId(), match.source(), phone, name, birth))
             return Outcome.held("SOURCE_UNAVAILABLE");
         var owner = jdbc.sql("""
@@ -418,8 +497,9 @@ public class RegisterMigration {
             var o = owner.get();
             if ("WITHDRAWING".equals(o.status())) return Outcome.held("WITHDRAWING");
             if ("ACTIVE".equals(o.status())) {
-                if ("MATCH".equals(o.decision())) user = o.id();
-                else reason = MigrationLinks.reason(o.decision());
+                if ("MATCH".equals(o.decision())) {
+                    if ("OPEN".equals(eligible)) user = o.id();
+                } else reason = MigrationLinks.reason(o.decision());
             } else if (!"JOINING".equals(o.status())) reason = "IDENTITY_INCOMPLETE";
         }
         var now = clock.instant();

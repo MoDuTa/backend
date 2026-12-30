@@ -101,6 +101,7 @@ public class ReadCitizenProfile {
                 JOIN tenant_followup f USING (tenant_id)
                 WHERE r.account_id=? AND r.status='REGISTERED' AND r.hold_reason IS NULL
                   AND NOT s.is_closed AND f.ended_at IS NULL
+                  AND migration_link_allowed(f.service_opened_at,s.retention_years,clock_timestamp())
                   AND (g.retention_until>statement_timestamp()
                        OR (g.retention_until IS NULL AND f.service_opened_at IS NULL))
                 ORDER BY r.tenant_id, b.legacy_org_id, c.service_name

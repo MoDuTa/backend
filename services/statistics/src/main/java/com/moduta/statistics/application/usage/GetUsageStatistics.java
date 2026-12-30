@@ -38,6 +38,7 @@ import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -59,7 +60,7 @@ public class GetUsageStatistics {
     private final StatisticsProperties properties;
     private final Clock clock;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public UsageStatisticsResult execute(GetUsageStatisticsCommand command) {
         String tenantId = validateTenantId(command.getTenantId());
         LocalDate todayKst = clock.instant().atZone(KST).toLocalDate();
@@ -67,6 +68,23 @@ public class GetUsageStatistics {
                 command.getPeriod(), command.getStartDate(), command.getEndDate(), command.getUnit(), todayKst);
 
         LocalDate oldestRetainedDate = todayKst.minusMonths(properties.uniqueUserRetentionMonths());
+
+        String summaryTenantName = null;
+        String summaryTenantStatus = null;
+        if (tenantId != null) {
+            Optional<TenantSnapshotRow> snap = tenantCopyRepository.findSnapshot(tenantId);
+            if (snap.isPresent()) {
+                summaryTenantName = snap.get().tenantName();
+                summaryTenantStatus = snap.get().currentStatus() == null
+                        ? null
+                        : snap.get().currentStatus().name();
+            }
+            if (snap.isEmpty() || !snap.get().listed()) {
+                return buildEmptyTenantResult(
+                        tenantId, summaryTenantName, summaryTenantStatus, period, oldestRetainedDate);
+            }
+        }
+
         List<DailyUsageRow> currentRows =
                 usageAggregateRepository.findDailyUsage(period.startDate(), period.endDate(), tenantId);
 
@@ -128,17 +146,8 @@ public class GetUsageStatistics {
         List<TrendPointResult> trend =
                 buildTrend(period, oldestRetainedDate, bucketRentals, bucketUniqueUsers, purgedBucketKeys);
 
-        String summaryTenantName = null;
-        String summaryTenantStatus = null;
         List<TenantUsageResult> tenants;
         if (tenantId != null) {
-            Optional<TenantSnapshotRow> snap = tenantCopyRepository.findSnapshot(tenantId);
-            if (snap.isPresent()) {
-                summaryTenantName = snap.get().tenantName();
-                summaryTenantStatus = snap.get().currentStatus() == null
-                        ? null
-                        : snap.get().currentStatus().name();
-            }
             tenants = List.of();
         } else {
             boolean periodStartsBeforeRetention = period.startDate().isBefore(oldestRetainedDate);
@@ -184,6 +193,52 @@ public class GetUsageStatistics {
                         .build())
                 .trend(trend)
                 .tenants(tenants)
+                .build();
+    }
+
+    private static UsageStatisticsResult buildEmptyTenantResult(
+            String tenantId,
+            @Nullable String tenantName,
+            @Nullable String tenantStatus,
+            UsagePeriod period,
+            LocalDate oldestRetainedDate) {
+        CountChange rentalChange = UsageChangeCalculator.calculateRentalChange(0L, 0L);
+        boolean currentExpired = period.startDate().isBefore(oldestRetainedDate);
+        boolean previousExpired = period.previousStartDate().isBefore(oldestRetainedDate);
+        UniqueUserSummary uniqueUserSummary = UsageChangeCalculator.calculateUniqueUserSummary(
+                currentExpired ? null : 0L, currentExpired, previousExpired ? null : 0L, previousExpired);
+        List<TrendPointResult> trend = buildTrend(period, oldestRetainedDate, Map.of(), Map.of(), Set.of());
+
+        return UsageStatisticsResult.builder()
+                .scope(SCOPE_TENANT)
+                .period(PeriodResult.builder()
+                        .startDate(period.startDate())
+                        .endDate(period.endDate())
+                        .days(period.days())
+                        .previousStartDate(period.previousStartDate())
+                        .previousEndDate(period.previousEndDate())
+                        .unit(period.unit().name())
+                        .build())
+                .summary(SummaryResult.builder()
+                        .tenantId(tenantId)
+                        .tenantName(tenantName)
+                        .tenantStatus(tenantStatus)
+                        .rentalCount(0L)
+                        .uniqueUsers(uniqueUserSummary.uniqueUsers())
+                        .uniqueUsersUnavailableReason(reasonName(uniqueUserSummary.uniqueUsersUnavailableReason()))
+                        .previousRentalCount(0L)
+                        .rentalCountChange(rentalChange.change())
+                        .rentalCountChangeRate(rentalChange.changeRate())
+                        .rentalCountChangeRateUnavailableReason(reasonName(rentalChange.unavailableReason()))
+                        .previousUniqueUsers(uniqueUserSummary.previousUniqueUsers())
+                        .uniqueUsersChange(uniqueUserSummary.uniqueUsersChange())
+                        .uniqueUsersChangeRate(uniqueUserSummary.uniqueUsersChangeRate())
+                        .uniqueUsersChangeUnavailableReason(
+                                reasonName(uniqueUserSummary.uniqueUsersChangeUnavailableReason()))
+                        .reflectedAt(null)
+                        .build())
+                .trend(trend)
+                .tenants(List.of())
                 .build();
     }
 

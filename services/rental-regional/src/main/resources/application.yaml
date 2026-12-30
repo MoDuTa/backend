@@ -13,6 +13,7 @@ moduta:
     enabled: true
     topics:
       - long-unrecovered-changed
+      - migrated-ride-saved
       - station-stock-changed
       - tenant-status-saved
       - notification-requested

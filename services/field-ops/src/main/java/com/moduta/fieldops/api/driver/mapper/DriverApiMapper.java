@@ -2,6 +2,7 @@ package com.moduta.fieldops.api.driver.mapper;
 
 import com.moduta.fieldops.api.driver.dto.DriverResponse;
 import com.moduta.fieldops.application.route.dto.RouteResult;
+import com.moduta.fieldops.application.scan.dto.NotFoundResult;
 import com.moduta.fieldops.application.scan.dto.ScanResult;
 import com.moduta.fieldops.application.session.dto.SessionResult;
 import org.jspecify.annotations.Nullable;
@@ -10,7 +11,7 @@ import org.mapstruct.Mapping;
 import org.mapstruct.Named;
 import org.mapstruct.NullValueMappingStrategy;
 
-/** F-FOP-05·06·07 배송기사 API와 업무 결과 변환. */
+/** F-FOP-05·06·07·08 배송기사 API와 업무 결과 변환. */
 @Mapper(nullValueMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT)
 public interface DriverApiMapper {
     @Named("nullableSession")
@@ -68,4 +69,6 @@ public interface DriverApiMapper {
     DriverResponse.Completed toResponse(RouteResult.Completed value);
 
     DriverResponse.Scan toResponse(ScanResult value);
+
+    DriverResponse.NotFound toResponse(NotFoundResult value);
 }

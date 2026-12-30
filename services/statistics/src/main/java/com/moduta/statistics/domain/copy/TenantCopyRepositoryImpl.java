@@ -153,14 +153,17 @@ class TenantCopyRepositoryImpl implements TenantCopyRepository {
     public int updateAppliedStatusIfNewer(String tenantId, TenantStatus status, long appliedNo, Instant appliedAt) {
         return jdbc.sql("""
                 UPDATE tenant_snapshot
-                   SET current_status = :status,
-                       applied_no = :appliedNo,
-                       applied_at = :appliedAt,
-                       latest_change_no = GREATEST(latest_change_no, :appliedNo),
+                   SET current_status = CASE WHEN applied_no < :appliedNo THEN :status ELSE current_status END,
+                       applied_no = CASE WHEN applied_no < :appliedNo THEN :appliedNo ELSE applied_no END,
+                       applied_at = CASE WHEN applied_no < :appliedNo THEN :appliedAt ELSE applied_at END,
+                       latest_change_no = CASE
+                           WHEN applied_no < :appliedNo THEN GREATEST(latest_change_no, :appliedNo)
+                           ELSE latest_change_no
+                       END,
                        is_listed = is_listed OR (:status = 'ACTIVE')
                  WHERE tenant_id = :tenantId
                    AND current_status IS NOT NULL
-                   AND applied_no < :appliedNo
+                   AND (applied_no < :appliedNo OR (:status = 'ACTIVE' AND NOT is_listed))
                 """)
                 .param("status", status.name())
                 .param("appliedNo", appliedNo)

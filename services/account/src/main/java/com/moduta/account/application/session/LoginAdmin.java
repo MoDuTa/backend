@@ -29,12 +29,20 @@ public class LoginAdmin {
             SessionStore.Credential verified,
             boolean autoLogin,
             @org.jspecify.annotations.Nullable Long expectedSession) {
+        return issue(verified, autoLogin, expectedSession, () -> {});
+    }
+
+    LoginAdminResult issue(
+            SessionStore.Credential verified,
+            boolean autoLogin,
+            @org.jspecify.annotations.Nullable Long expectedSession,
+            Runnable checkUnderLock) {
         for (int attempt = 0; attempt < 3; attempt++) {
             var before = sessions.state(verified, false);
             if (expectedSession != null && expectedSession != before.sessionVersion())
                 throw ACC_SESSION_NOT_ISSUED.failure();
             var issued = tokens.issue(before, autoLogin);
-            if (!sessions.replace(verified, before, issued.session(), autoLogin)) continue;
+            if (!sessions.replace(verified, before, issued.session(), autoLogin, checkUnderLock)) continue;
             var sid = issued.session().sessionId();
             long version = before.sessionVersion() + 1;
             var result = confirm(verified, sid, version);

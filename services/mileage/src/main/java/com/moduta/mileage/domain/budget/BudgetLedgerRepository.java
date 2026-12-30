@@ -42,6 +42,9 @@ public interface BudgetLedgerRepository {
 
     List<MigrationTenantTotalRow> findMigrationTotals(@Nullable String tenantId);
 
+    /** D-MIL-49: 전국 이관 미사용 잔액 합계(결제 보류 중인 이관분 포함). */
+    long sumMigratedUnusedBalance();
+
     record BudgetSnapshot(long yearPaidTotal, long currentMonthRemaining, long unsavedPlannedAmount) {}
 
     record ActiveTenantStationCount(String tenantId, int stationCount) {}

@@ -16,8 +16,11 @@ moduta:
     enabled: true
     topics:
       - payment-closed
+      - refund-completed
+      - refund-failed
+      - ops-alert-requested
   client:
     groups:
-      # 카드 승인의 응답 대기(D-PAY-11). mileage는 기본값 3초를 쓴다.
+      # 카드 승인·취소와 그 조회의 응답 대기(D-PAY-11). mileage는 기본값 3초를 쓴다.
       simulator:
         timeout: 10s

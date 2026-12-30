@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** F-BIK-06 점검·단말 확인 사유 적용. */
+/** F-BIK-04 정비 처리와 F-BIK-06 점검·단말 확인 사유 적용. */
 @Component
 @RequiredArgsConstructor
 class BikeRestrictions {
@@ -45,10 +45,13 @@ class BikeRestrictions {
         changes.changed(no, now);
     }
 
-    void cleared(String no, OffsetDateTime submitted) {
+    void cleared(String submission, String no, OffsetDateTime submitted, OffsetDateTime published) {
         var data = json.createObjectNode().put("bikeNo", no).put("submittedAt", submitted.toString());
-        outbox.add(OutboxEvent.of(
+        var event = outbox.add(OutboxEvent.of(
                 new EventType<JsonNode>("EV-BIK-03", 1, JsonNode.class), "breakdown-report-cleared", no, data));
+        db.sql("update repair_submission set cleared_event_id=?,next_clear_at=? where submission_id=?")
+                .params(event, published.plusMinutes(10), submission)
+                .update();
     }
 
     void alert(String type, String ref, @Nullable String reason, long seq, boolean missing) {

@@ -1,7 +1,11 @@
 package com.moduta.payment.domain.history;
 
+import com.moduta.payment.domain.abnormalcancel.AbnormalCancel;
+import com.moduta.payment.domain.abnormalcancel.AbnormalCancelResult;
 import com.moduta.payment.domain.payment.Payment;
 import com.moduta.payment.domain.payment.PaymentStatus;
+import com.moduta.payment.domain.refund.Refund;
+import com.moduta.payment.domain.refund.RefundStatus;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -44,20 +48,66 @@ public class StatusHistory {
     private OffsetDateTime occurredAt;
 
     private StatusHistory(
-            Payment payment, @Nullable PaymentStatus fromStatus, ActorType actorType, OffsetDateTime occurredAt) {
-        this.targetType = TargetType.PAYMENT;
-        this.targetId = payment.getPaymentId();
-        this.tenantId = payment.getTenantId();
+            TargetType targetType,
+            String targetId,
+            String tenantId,
+            @Nullable Enum<?> fromStatus,
+            Enum<?> toStatus,
+            ActorType actorType,
+            @Nullable String actorId,
+            OffsetDateTime occurredAt) {
+        this.targetType = targetType;
+        this.targetId = targetId;
+        this.tenantId = tenantId;
         this.fromStatus = fromStatus == null ? null : fromStatus.name();
-        this.toStatus = payment.getStatus().name();
+        this.toStatus = toStatus.name();
         this.actorType = actorType;
-        this.actorId = actorType == ActorType.CITIZEN ? payment.getUserId() : null;
+        this.actorId = actorId;
         this.occurredAt = occurredAt;
     }
 
     /** 상태를 바꾼 다음의 결제로 만든다. */
     public static StatusHistory create(
             Payment payment, @Nullable PaymentStatus fromStatus, ActorType actorType, OffsetDateTime occurredAt) {
-        return new StatusHistory(payment, fromStatus, actorType, occurredAt);
+        return new StatusHistory(
+                TargetType.PAYMENT,
+                payment.getPaymentId(),
+                payment.getTenantId(),
+                fromStatus,
+                payment.getStatus(),
+                actorType,
+                actorType == ActorType.CITIZEN ? payment.getUserId() : null,
+                occurredAt);
+    }
+
+    /** 상태를 바꾼 다음의 환불로 만든다. 시민이 직접 바꾸는 일은 없다. */
+    public static StatusHistory create(
+            Refund refund, @Nullable RefundStatus fromStatus, ActorType actorType, OffsetDateTime occurredAt) {
+        return new StatusHistory(
+                TargetType.REFUND,
+                refund.getRefundId(),
+                refund.getTenantId(),
+                fromStatus,
+                refund.getStatus(),
+                actorType,
+                null,
+                occurredAt);
+    }
+
+    /** 이상 취소의 결과가 {@code toResult}로 바뀐 이력. 발견도 확정도 시스템이 한다. */
+    public static StatusHistory create(
+            AbnormalCancel cancel,
+            @Nullable AbnormalCancelResult fromResult,
+            AbnormalCancelResult toResult,
+            OffsetDateTime occurredAt) {
+        return new StatusHistory(
+                TargetType.ABNORMAL_CANCEL,
+                cancel.getPaymentId(),
+                cancel.getTenantId(),
+                fromResult,
+                toResult,
+                ActorType.SYSTEM,
+                null,
+                occurredAt);
     }
 }

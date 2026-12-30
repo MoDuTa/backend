@@ -5,13 +5,17 @@ import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.moduta.account.application.manualcheck.AssignManualCheck;
 import com.moduta.account.application.port.Passwords;
 import com.moduta.account.application.staff.StaffActor;
 import java.util.List;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -114,9 +118,13 @@ class ManualCheckIntegrationTest extends StaffIntegrationSupport {
     }
 
     private ResultActions assign(String check, StaffActor target, long seq) throws Exception {
+        return assign(check, target, seq, REASON);
+    }
+
+    private ResultActions assign(String check, StaffActor target, long seq, String reason) throws Exception {
         return putBody(root, check, """
             {"assigneeAccountId":%s,"expectedAssignSeq":%d,"reason":"%s"}
-            """.formatted(target == null ? "null" : "\"" + target.id() + "\"", seq, REASON));
+            """.formatted(target == null ? "null" : "\"" + target.id() + "\"", seq, reason));
     }
 
     private ResultActions stop(StaffActor target) throws Exception {
@@ -421,6 +429,36 @@ class ManualCheckIntegrationTest extends StaffIntegrationSupport {
     }
 
     @Test
+    @DisplayName("F-ACC-31 A2 API-ACC-74 잠금을 기다린 재시도도 커밋된 담당자 번호와 로그인 ID를 함께 반환한다")
+    void waitingRetry(@Autowired TransactionTemplate tx, @Autowired AssignManualCheck assignment) throws Exception {
+        String check = handoff(withdrawal(false), false);
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var retry = tx.execute(status -> {
+                var initial = assignment.execute(root, check, first.id(), 0, REASON);
+                assertThat(initial.result()).isEqualTo("ASSIGNED");
+                var pending = worker.submit(() -> assign(check, first, 0));
+                // 두 번째 요청이 이 트랜잭션의 잠금을 기다리는 동안에만 첫 배정을 커밋한다.
+                org.awaitility.Awaitility.await()
+                        .pollInSameThread()
+                        .atMost(10, TimeUnit.SECONDS)
+                        .until(() -> jdbc.sql("""
+                            SELECT EXISTS (SELECT FROM pg_locks
+                                WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                            """).query(Boolean.class).single());
+                return pending;
+            });
+            java.util.Objects.requireNonNull(retry)
+                    .get(15, TimeUnit.SECONDS)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.result").value("UNCHANGED"))
+                    .andExpect(jsonPath("$.data.assigneeAccountId").value(first.id()))
+                    .andExpect(jsonPath("$.data.assigneeLoginId").value("account_op_0001"))
+                    .andExpect(jsonPath("$.data.assignSeq").value(1));
+        }
+        assertThat(events("EV-ACC-06")).isOne();
+    }
+
+    @Test
     @DisplayName("F-ACC-31 E3 같은 순번에 두 담당자 동시 배정은 하나만 성공한다")
     void concurrentAssignment() throws Exception {
         String check = handoff(withdrawal(false), false);
@@ -462,6 +500,30 @@ class ManualCheckIntegrationTest extends StaffIntegrationSupport {
                 .isEqualTo(assigned ? "ACTIVE/1" : "STOPPED/0");
     }
 
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "경보 이름: BIL_WITHDRAWAL_CONFLICT",
+                "경보 이름: ACC_WITHDRAWAL_UNRESOLVED",
+                "경보 이름 ACC_DRIVER_STOP_UNRESOLVED 확인"
+            })
+    @DisplayName("F-ACC-31 A1·기본 API-ACC-73·74 경보 이름이 담긴 메모와 사유를 그대로 남긴다")
+    void alertName(String value) throws Exception {
+        var check = response(open(root, withdrawal(true).request(), value)
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.result").value("CREATED")))
+                .at("/data/manualCheckId")
+                .asString();
+        read(root, "/" + check).andExpect(jsonPath("$.data.note").value(value));
+        assign(check, first, 0, value)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("ASSIGNED"));
+        assertThat(jdbc.sql("""
+            SELECT payload->>'reason' FROM outbox_event
+            WHERE event_type='EV-ACC-06' AND payload->>'manualCheckId'=?
+            """).param(check).query(String.class).list()).containsExactly(value, value);
+    }
+
     @Test
     @DisplayName("API-ACC-73·74 상세와 EV-ACC-06에 노출될 연락처와 개인정보를 등록·배정 전에 거절한다")
     void privateReason() throws Exception {
@@ -474,17 +536,25 @@ class ManualCheckIntegrationTest extends StaffIntegrationSupport {
                 "생년월일 2000-01-01",
                 "문의 test@example.invalid",
                 "이름: 예시회원",
+                "이름: BIL_WITHDRAWAL_CONFLICT",
+                "경보 이름: 예시회원",
+                "경보 이름: BIL_예시회원",
+                "경보 이름: BIL_WITHDRAWAL_CONFLICT 이름: 예시회원",
+                "경보 이름: ACC_WITHDRAWAL_UNRESOLVED 연락처 010-0000-0000",
+                "경보 이름: BIL_WITHDRAWAL_CONFLICT 연락처 010-0000-0000 2회 시도",
+                "경보 이름: BIL_WITHDRAWAL_CONFLICT, 이름 예시회원",
                 "토큰: 임의입력값")) {
             open(root, origin.request(), value)
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("ACC_INVALID_REQUEST"));
-            putBody(root, check, """
-                {"assigneeAccountId":"%s","expectedAssignSeq":0,"reason":"%s"}
-                """.formatted(first.id(), value))
+            assign(check, first, 0, value)
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("ACC_INVALID_REQUEST"));
         }
-        read(root, "/" + check).andExpect(jsonPath("$.data.assignSeq").value(0));
+        read(root, "/" + check)
+                .andExpect(jsonPath("$.data.note").value(NOTE))
+                .andExpect(jsonPath("$.data.assigneeAccountId").value(nullValue()))
+                .andExpect(jsonPath("$.data.assignSeq").value(0));
         assertThat(events("EV-ACC-06")).isOne();
         open(root, origin.request(), "경보 참조 01001234-0000-7000-8000-000000000000")
                 .andExpect(status().isOk())

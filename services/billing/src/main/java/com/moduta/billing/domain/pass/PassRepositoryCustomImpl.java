@@ -51,6 +51,20 @@ class PassRepositoryCustomImpl implements PassRepositoryCustom {
     }
 
     @Override
+    public void refreshPeriod(String passId) {
+        jdbc.sql("""
+                UPDATE pass p
+                SET valid_use_count = used.count,
+                    started_at = CASE WHEN p.is_expiry_fixed THEN p.started_at ELSE used.first_started_at END,
+                    expires_at = CASE WHEN p.is_expiry_fixed THEN p.expires_at
+                                      ELSE used.first_started_at + p.valid_days * interval '24 hours' END
+                FROM (SELECT count(*) AS count, min(ride_started_at) AS first_started_at
+                      FROM pass_usage WHERE pass_id = :passId AND status = 'USED') used
+                WHERE p.pass_id = :passId
+                """).param("passId", passId).update();
+    }
+
+    @Override
     public List<Pass> findPast(
             String userId, @Nullable String tenantId, OffsetDateTime now, @Nullable IssuedPosition after, int limit) {
         String position =

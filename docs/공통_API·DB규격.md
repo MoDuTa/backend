@@ -55,8 +55,11 @@ rental은 중앙과 지역에 모두 있어 경로로 구분해야 합니다. �
 | `X-Session-Type` | 신고 요청의 검증된 세션 종류 |
 | `X-User-Tenant-ID` | 관리자·기사의 소속 지자체 번호. 대상과 구분 |
 | `X-Request-ID` | 요청 추적 번호. 로그와 다음 호출에 그대로 넘김 |
+| `traceparent`, `tracestate` | 분산 추적 정보(W3C 형식). 분산 추적을 켰을 때만 붙음(12/30) |
 
 - 바깥에서 들어온 `X-Account-Status-Version`, `X-User-*`, `X-Session-*`(번호·절대 만료 시각·버전·종류), `X-Internal-*`는 Gateway가 지웁니다. 대상 X-Tenant-ID는 별도로 검증하고 신뢰 헤더는 검증된 값으로만 다시 붙입니다.
+- Gateway로 들어온 추적 헤더(`traceparent`, `tracestate`, `b3`, `x-b3-*`, `baggage`)도 믿지 않습니다. 누가 불렀는지와 관계없이, Gateway가 첫 추적을 만들고 추출 여부를 정하기 전에 막고 새 추적을 시작합니다. 서비스로도 넘기지 않습니다. simulator가 부르는 `/device` 요청도 같습니다. 시험에서는 추출 비율이 0%여도 바깥의 `traceparent`가 기록을 강제로 남겼습니다(12/30).
+- 추적 헤더는 공통 모듈이 서비스 사이의 HTTP 호출과 Kafka 메시지 헤더에 넣어 넘깁니다. 이벤트 본문(4.2)은 바뀌지 않습니다. 추적 헤더는 `X-Request-ID`를 대신하지 않으며, 요청 번호는 지금처럼 로그와 다음 호출에 넘깁니다(12/30, 백엔드 디렉터리 설계 7.9).
 - 로그인 여부와 API별 역할은 Gateway가, **본인 데이터인지는 각 서비스가** 확인합니다. 서비스는 Gateway가 확인한 역할을 다시 확인하지 않고, 자료나 본문을 봐야 갈리는 권한만 봅니다(12/21, Gateway D-GWY-26).
 - Gateway는 요청마다 세션이 살아 있는지 확인합니다. 확인 결과를 재사용하지 않아야 로그아웃과 계정 중지가 바로 적용됩니다.
 
@@ -86,17 +89,22 @@ rental은 중앙과 지역에 모두 있어 경로로 구분해야 합니다. �
 6. 응답이 없어도 상대는 처리했을 수 있습니다. 자기 기록을 '처리 중'으로 두고 같은 키로 다시 확인합니다.
 7. 자기 DB 트랜잭션 안에서 다른 서비스와 바깥 시스템을 부르지 않습니다. 의도를 기록해 커밋한 뒤 부르고, 결과를 다음 트랜잭션에 기록합니다(12/21, 백엔드 디렉터리 설계 4.11).
 
-**인프라 배포 작업의 내부 호출**(12/28)
+**인프라 배포 작업의 내부 호출**(12/28, 12/29 변경)
 
-`infra`는 Tenant를 부르기만 합니다. `ServiceModule.named("infra")`로 호출자를 찾으며, 기동하거나 호출 대상으로 찾는 모듈은 기존 19개입니다. 아래 두 GET의 메서드에만 `@AllowedCallers(INFRA)`를 붙입니다. 다른 내부 API에는 호출 권한이 없습니다.
+`infra`는 Tenant를 부르기만 합니다. `ServiceModule.named("infra")`로 호출자를 찾으며, 기동하거나 호출 대상으로 찾는 모듈은 기존 19개입니다. 아래 세 GET의 메서드에만 `@AllowedCallers(INFRA)`를 붙입니다. 다른 내부 API에는 호출 권한이 없습니다.
 
-| 실행 직전에 확인할 것 | 경로 |
+| 확인할 것 | 경로 |
 |---|---|
 | F-TNT-17 지역 서비스 배포 결과 반영 · 배포와 재시도 가능 여부([#245](https://github.com/MoDuTa/backend/issues/245)) | GET `/internal/tenant/tenants/{tenantId}/deployment-jobs/{jobId}/eligibility` |
+| F-TNT-12 정리 확인 · Gateway 검증 상태([#474](https://github.com/MoDuTa/backend/issues/474)) | GET `/internal/tenant/tenants/{tenantId}/gateway-verification` |
 | F-TNT-12 정리 확인 · 철거 승인 여부([#262](https://github.com/MoDuTa/backend/issues/262)) | GET `/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval` |
 
 - `X-Internal-Service: infra`, `X-Internal-Token`(전용 토큰), `X-Request-ID`(영문 대소문자·숫자·점·밑줄·콜론·하이픈 1~80자)가 필수입니다. 중앙 호출이므로 지자체 번호는 경로에만 넣습니다. 요청 번호가 없거나 형식이 틀리거나 `X-Tenant-ID`를 보내면 거절합니다. Tenant는 인증 실패와 허용되지 않은 호출에 403 `TNT_CALLER_DENIED`로 답합니다.
-- 두 조회 모두 응답 제한 시간은 3초, 같은 요청 안의 자동 재시도는 0회입니다. 403·5xx·통신 오류·시간 초과나 불완전한 응답이면 작업을 보류합니다. 이전 응답을 재사용하지 않고 별도 요청으로 최신 상태를 확인합니다. 재조회 간격·횟수와 서버 간 시계 오차 허용 범위는 첫 실연동 시험 뒤 정합니다. Kafka 재시도(4.3)와 철거 결과 재전송 요청의 대기 시간([#262](https://github.com/MoDuTa/backend/issues/262))은 별개입니다.
+- 세 조회 모두 응답 제한 시간은 3초, 같은 요청 안의 자동 재시도는 0회입니다. 403·5xx·통신 오류·시간 초과나 불완전한 응답이면 작업을 보류합니다. 이전 응답을 재사용하지 않고 별도 요청으로 최신 상태를 확인합니다.
+- 인프라는 배포 실행·재시도 직전에 배포 유효성(API-TNT-33)을 확인합니다. Gateway 검증·재검증 전에는 Gateway 검증 상태를 확인하고, 실제 삭제 직전에는 Gateway 검증 상태와 철거 승인(API-TNT-34)을 이 순서로 다시 확인합니다.
+- 철거 관련 두 조회에서 Tenant는 자기 DB에 저장한 값만 읽습니다. Rental 확인 기록이 필요한 경우 기록이 없거나 오래됐으면 작업을 보류합니다. 유효한 별도 미배포 증빙을 확인한 `NEVER_DEPLOYED`는 Rental 확인 기록을 요구하지 않습니다. 갱신이 필요하면 Tenant는 응답을 마친 뒤 별도 작업으로 중앙 Rental을 조회해 기록을 갱신합니다([#471](https://github.com/MoDuTa/backend/issues/471)).
+- Rental 확인 기록의 갱신을 기다릴 때만 인프라는 별도 요청으로 다시 확인합니다. 초기 기준은 최초 호출 제외 5초 간격 최대 3회(안)입니다. 세 번째 재조회까지 갱신되지 않으면 담당자가 확인할 때까지 보류합니다. 이 기준은 배포 유효성 조회에 적용하지 않습니다.
+- 첫 실연동 시험 뒤 갱신 대기 재조회 간격·횟수를 확정하고, 그 밖의 재조회 간격·횟수와 서버 간 시계 오차 허용 범위를 정합니다. Kafka 재시도(4.3)와 철거 결과 재전송 요청의 대기 시간([#262](https://github.com/MoDuTa/backend/issues/262))은 별개입니다.
 
 ## 4. 이벤트(Kafka)
 

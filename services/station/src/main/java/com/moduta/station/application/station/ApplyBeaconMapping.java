@@ -136,7 +136,7 @@ public class ApplyBeaconMapping {
     }
 
     private Map<String, Outcome> register(String id, String local) {
-        if (!id.startsWith(local + "-") || id.length() > 40 || !id.matches("[0-9]{3}-\\S+"))
+        if (!id.startsWith(local + "-") || !ReceiveStationImport.validBeacon(id))
             return Map.of(id, Outcome.STN_BEACON_REGION_MISMATCH);
         jdbc.sql("insert into beacon(beacon_id) values(:id) on conflict do nothing")
                 .param("id", id)

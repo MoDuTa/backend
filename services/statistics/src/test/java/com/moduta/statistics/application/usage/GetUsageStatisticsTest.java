@@ -163,7 +163,8 @@ class GetUsageStatisticsTest {
                 .isEqualTo("NO_PREVIOUS");
         assertThat(seoul.getTenants()).isEmpty();
 
-        // 사본 없는 지자체 999 -> 거절하지 않고 0건 + 이름/상태 null
+        // 사본 없는 지자체 999 -> 대여 기록이 있어도 거절하지 않고 0건 + 이름/상태 null
+        ride("999", "999-t1", "U9", "2026-12-18T01:00:00Z");
         UsageStatisticsResult unknown = getUsageStatistics.execute(GetUsageStatisticsCommand.builder()
                 .startDate("2026-12-18")
                 .endDate("2026-12-19")
@@ -176,13 +177,51 @@ class GetUsageStatisticsTest {
         assertThat(unknown.getSummary().getTenantStatus()).isNull();
         assertThat(unknown.getSummary().getRentalCount()).isZero();
         assertThat(unknown.getSummary().getUniqueUsers()).isZero();
+        assertThat(unknown.getSummary().getPreviousRentalCount()).isZero();
+        assertThat(unknown.getSummary().getPreviousUniqueUsers()).isZero();
         assertThat(unknown.getSummary().getReflectedAt()).isNull();
+        assertThat(unknown.getTrend()).allSatisfy(point -> {
+            assertThat(point.getRentalCount()).isZero();
+            assertThat(point.getUniqueUsers()).isZero();
+        });
         assertThat(unknown.getTenants()).isEmpty();
+
+        // 등록 대기만 거친 목록 외 지자체 003 -> 대여 기록이 있어도 사본 이름·상태와 함께 0건 응답(API-STT-01, R-STT-05)
+        reflectTenantCreated.execute(ReflectTenantCreatedCommand.builder()
+                .tenantId("003")
+                .tenantName("준비시")
+                .infoChangeNo(1)
+                .operationStatus(TenantStatus.REGISTERED)
+                .appliedNo(1)
+                .latestChangeNo(1)
+                .appliedAt(Instant.parse("2026-11-01T00:00:00Z"))
+                .build());
+        ride("003", "003-t1", "U3", "2026-12-18T01:00:00Z");
+
+        UsageStatisticsResult unlisted = getUsageStatistics.execute(GetUsageStatisticsCommand.builder()
+                .startDate("2026-12-18")
+                .endDate("2026-12-19")
+                .unit("DAY")
+                .tenantId("003")
+                .build());
+
+        assertThat(unlisted.getScope()).isEqualTo("TENANT");
+        assertThat(unlisted.getSummary().getTenantName()).isEqualTo("준비시");
+        assertThat(unlisted.getSummary().getTenantStatus()).isEqualTo("REGISTERED");
+        assertThat(unlisted.getSummary().getRentalCount()).isZero();
+        assertThat(unlisted.getSummary().getUniqueUsers()).isZero();
+        assertThat(unlisted.getSummary().getReflectedAt()).isNull();
+        assertThat(unlisted.getTrend()).allSatisfy(point -> {
+            assertThat(point.getRentalCount()).isZero();
+            assertThat(point.getUniqueUsers()).isZero();
+        });
+        assertThat(unlisted.getTenants()).isEmpty();
     }
 
     @Test
     @DisplayName("F-STT-01, D-STT-11 24개월 보관 경과(직전 동기간만 경과 vs 조회 기간 경과)를 정확히 구분해 RETENTION_EXPIRED로 답한다")
     void handles24MonthRetentionExpirationForPreviousAndCurrentPeriods() {
+        registerAndActivate("001", "서울특별시", false);
         // today = 2026-12-19 -> oldestRetainedDate = 2024-12-19
         jdbc.sql("""
                 INSERT INTO usage_daily (tenant_id, use_date, rental_count, unique_users, reflected_at)

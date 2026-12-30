@@ -12,4 +12,5 @@ dependencies {
 
     testImplementation(projects.common.testSupport)
     testImplementation(libs.wiremock.standalone)
+    testImplementation(libs.shedlock.provider.jdbc.template)
 }

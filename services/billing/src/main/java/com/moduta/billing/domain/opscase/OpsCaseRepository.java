@@ -1,13 +1,11 @@
 package com.moduta.billing.domain.opscase;
 
-import java.time.OffsetDateTime;
-import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 수동 확인 건(ERD 3.16). */
+/** 사람이 확인할 건(ERD 3.16)과 그 이력(ERD 3.17). */
 @Repository
 @RequiredArgsConstructor
 public class OpsCaseRepository {
@@ -15,32 +13,29 @@ public class OpsCaseRepository {
     private final JdbcClient jdbc;
     private final JsonMapper json;
 
-    /**
-     * 구매 주문의 결제 결과를 담당자에게 배정해 확인할 건으로 남긴다. 같은 주문에 같은 종류가 이미 있으면 0이다.
-     *
-     * @param detail 받은 값과 저장한 값
-     */
-    public int insertOrderCaseIfAbsent(
-            String caseId,
-            OpsCaseType type,
-            String orderId,
-            String tenantId,
-            String userId,
-            Map<String, ?> detail,
-            OffsetDateTime openedAt) {
+    /** 건을 열고 연 이력을 함께 남긴다. 같은 종류의 같은 대상이 이미 있으면 0 */
+    public int insertIfAbsent(OpsCase opsCase) {
         return jdbc.sql("""
-                INSERT INTO ops_case
-                    (case_id, case_type, handling, target_type, target_id, tenant_id, user_id, detail, opened_at)
-                VALUES (:caseId, :type, 'ASSIGN', 'ORDER', :orderId, :tenantId, :userId, CAST(:detail AS jsonb), :openedAt)
-                ON CONFLICT (case_type, target_type, target_id) DO NOTHING
+                WITH opened AS (
+                    INSERT INTO ops_case
+                        (case_id, case_type, handling, target_type, target_id, tenant_id, user_id, detail, opened_at)
+                    VALUES (:caseId, :type, :handling, :target, :targetId, :tenantId, :userId, CAST(:detail AS jsonb),
+                            :openedAt)
+                    ON CONFLICT (case_type, target_type, target_id) DO NOTHING
+                    RETURNING case_id, opened_at
+                )
+                INSERT INTO ops_case_history (case_id, action, actor_type, occurred_at)
+                SELECT case_id, 'OPENED', 'SYSTEM', opened_at FROM opened
                 """)
-                .param("caseId", caseId)
-                .param("type", type.name())
-                .param("orderId", orderId)
-                .param("tenantId", tenantId)
-                .param("userId", userId)
-                .param("detail", json.writeValueAsString(detail))
-                .param("openedAt", openedAt)
+                .param("caseId", opsCase.caseId())
+                .param("type", opsCase.type().name())
+                .param("handling", opsCase.type().getHandling().name())
+                .param("target", opsCase.target().name())
+                .param("targetId", opsCase.targetId())
+                .param("tenantId", opsCase.tenantId())
+                .param("userId", opsCase.userId())
+                .param("detail", json.writeValueAsString(opsCase.detail()))
+                .param("openedAt", opsCase.openedAt())
                 .update();
     }
 }

@@ -41,7 +41,10 @@ public enum FieldOpsErrorCode implements ErrorCode {
     FOP_BROKEN_BIKE_NOT_DEPLOYABLE(409, "고장 자전거는 대여소에 배치할 수 없습니다. 센터에 하차해 주세요."),
     FOP_BIKE_NOT_CARRIED(409, "싣고 있는 자전거가 아닙니다."),
     FOP_CENTER_MISMATCH(409, "소속 센터에서만 할 수 있습니다."),
-    FOP_VISIT_NOT_WORKING(409, "작업 중인 방문이 아닙니다.");
+    FOP_VISIT_NOT_WORKING(409, "작업 중인 방문이 아닙니다."),
+    FOP_TASK_BIKE_NOT_FOUND(404, "이 방문의 회수 대상 자전거가 아닙니다."),
+    FOP_BIKE_ALREADY_RECOVERED(409, "이미 회수한 자전거입니다."),
+    FOP_IDEMPOTENCY_CONFLICT(409, "같은 요청 번호로 다른 내용을 보냈습니다.");
     private final int status;
     private final String message;
 }
