@@ -3,6 +3,7 @@ package com.moduta.common.event.outbox;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 import com.moduta.common.event.EventType;
@@ -27,6 +28,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -66,6 +68,9 @@ class OutboxSeparateTypesTest {
     /** 보낸 메시지의 키 */
     private final List<String> sent = new CopyOnWriteArrayList<>();
 
+    /** Kafka에 보낸 뒤 답을 기다리는 것. 두 스레드가 프로듀서 하나를 함께 쓴다. */
+    private final List<CompletableFuture<?>> inFlight = new CopyOnWriteArrayList<>();
+
     /** 메시지 키를 받아 Kafka의 답을 준다. */
     private volatile Function<String, CompletableFuture<SendResult<String, String>>> reply;
 
@@ -74,8 +79,18 @@ class OutboxSeparateTypesTest {
         reply = key -> CompletableFuture.completedFuture(null);
         when(kafka.send(anyString(), anyString(), anyString())).thenAnswer(call -> {
             sent.add(call.getArgument(1));
-            return reply.apply(call.getArgument(1));
+            CompletableFuture<SendResult<String, String>> result = reply.apply(call.getArgument(1));
+            inFlight.add(result);
+            return result;
         });
+        // 진짜 프로듀서처럼 다른 스레드가 보낸 것까지 모두 끝날 때까지 기다린다
+        doAnswer(call -> {
+                    CompletableFuture.allOf(inFlight.toArray(CompletableFuture[]::new))
+                            .join();
+                    return null;
+                })
+                .when(kafka)
+                .flush();
     }
 
     /** 이벤트마다 따로 커밋하지 않고 한 트랜잭션에 넣는다. */
@@ -97,7 +112,9 @@ class OutboxSeparateTypesTest {
                 .toList();
     }
 
+    /** 멈춘 발송기는 다시 시작하기 전까지 보내지 않으므로, 뒤의 시험은 새 컨텍스트에서 돈다. */
     @Test
+    @DirtiesContext
     @DisplayName("설계 4.12 대량 이벤트가 쌓여 보내는 중에 막혀도, 따로 보낼 종류는 기다리지 않고 나간다")
     void doesNotWaitForBacklog() {
         CompletableFuture<SendResult<String, String>> stuck = new CompletableFuture<>();

@@ -134,7 +134,10 @@ final class OutboxRelay implements SmartLifecycle {
                 break;
             }
         }
-        kafka.flush();
+        // flush는 다른 스레드가 보내던 것까지 기다린다. 나머지가 막혀도 전용 스레드가 멈추지 않게, 전용 스레드는 자기가 보낸 것만 기다린다
+        if (types.isExcluded()) {
+            kafka.flush();
+        }
         List<UUID> sent = new ArrayList<>();
         for (Map.Entry<Row, CompletableFuture<?>> entry : sending.entrySet()) {
             try {
