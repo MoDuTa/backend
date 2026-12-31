@@ -1322,7 +1322,7 @@ Integration은 마감 명단과 종료 확정본에서 입력 검사를 통과�
 - **묶음 전체와 개별 회원을 구분합니다.** 409 `ACC_MIGRATION_SCOPE_MISMATCH`이면 묶음을 멈추고 기관·지역·승인 판을 다시 대조합니다. 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`이거나 묶음 전체가 무응답이면 전송 조건을 다시 확인하고 대상이 그대로일 때만 같은 본문과 묶음 키로 재시도합니다. 200의 `HELD / SOURCE_UNAVAILABLE`은 해당 회원에게만 적용하며 최초 `WAITING` 건은 위 분할 대조 대상으로 남깁니다. 일부 회원만 다시 보내면 묶음 키는 바꾸고 회원별 번호는 유지합니다. `serviceName`은 승인된 완료 목록의 표시명이며 시스템 코드로 대체하지 않습니다.
 - 원본은 이용권의 지자체·sourceSystemId·원 번호, 완료 대여의 지자체·legacyOrgId·원 번호, 지갑의 기관·시스템·지갑 번호·차수·단위로 대조합니다. 원본·소유자·내용이 모두 같은 확정 건은 요청 번호가 달라도 최초 결과를 씁니다. 기존 확정 건의 늦은 응답으로 종료 상태를 되돌리지 않습니다.
 - 이용권은 같은 지역·모두타 회원의 전송 가능한 권리를 모아 먼저 사용 중인 권리의 만료가 이른 순으로, 그 뒤 미사용권을 한 장씩 보냅니다. 동률은 원천 시스템 코드와 원 이용권 번호의 UTF-8 바이트 오름차순입니다. 뒤늦게 연결된 건은 미전송분에만 합칩니다. Billing의 발급 조건과 접수순은 유지합니다.
-- 먼저 보낸 건의 처리 중·결과 미확정·탈퇴 취소 대기에는 다음 장을 전송하지 않습니다. 후속 건은 전송 대기로 집계하며 무응답 또는 승계 대기로 표시하지 않습니다. 저장(승계 대기 포함)이나 미저장이 확정된 최종 거절·미지원 응답은 다음 장을 막지 않습니다. 기한·탈퇴·지역 상태에 따른 전송 제한은 매번 확인합니다. 대여와 마일리지는 별도로 진행합니다.
+- 먼저 보낸 건의 처리 중·결과 미확정·탈퇴 취소 대기에는 다음 장을 전송하지 않습니다. 후속 건은 전송 대기로 집계하며 무응답 또는 승계 대기로 표시하지 않습니다. 저장(승계 대기 포함)이나 미저장이 확정된 최종 거절·미지원·다른 회원에게 승계됨 응답은 다음 장을 막지 않습니다. 정정으로 보류된 이용권(`ITG_COMPARISON_PENDING`)과, 탈퇴 취소를 확인했으나 정정본에서 제외·보류돼 다시 보내지 않을 미저장 이용권도 다음 장을 막지 않습니다. 기한·탈퇴·지역 상태에 따른 전송 제한은 매번 확인합니다. 대여와 마일리지는 별도로 진행합니다.
 - 확정본에서 만료·취소·환불된 이용권은 사전 제외합니다. 미사용권은 원래 시작·만료 시각 없이 첫 유효 대여부터, 사용 중인 권리는 기존 만료 시각을 유지합니다. 0원 승계의 발급·승계 대기·만료 미발급 모두 저장 성공입니다. 후속 발급을 재요청하지 않습니다. 과거 대여는 지역 Rental만 중앙 Rental에 EV-RNT-12를 발행합니다. 새 대여·재고·요금·적립·정산을 만들지 않습니다.
 - POINT에 환산 규칙 `V1`이 적용되면 1점당 1P로 소수점 이하를 버립니다. 0P도 해당 최초 저장 번호와 환산 결과가 필요합니다. 양수면 요청·원본 번호와 소유자·저장 시각·단위·원금·환산 및 소멸 기준과 버전, 가용액 증가분을 대조합니다. 정정은 지갑별 검증 판·최신 유효 접수 판(보류 포함)·실제 반영 판을 분리합니다. 반영된 정정만 정정 결과·정정 요청 번호·정정 번호·최초 이관 내역 번호·소유자·반영 판·최초 정정 시각과 정정 전후 환산액 차이, 실제 사용 가능액 차이(`availableAfter` − `availableBefore`)를 대조합니다. 결제 보류액은 저장 시점의 `heldAtStore` 또는 심사 시점의 `heldAmount` 하나만 받습니다. Mileage가 보류액을 유지하며 Integration은 전후 보류액을 요구하지 않습니다. 정정 차액 0P에도 적용합니다. 현재 잔액은 조회하지 않습니다.
 - **정정 보류 예시** · 400P를 350P로 바꾸려는데 이관 가용액이 40P이면 정정 번호만 보존하고 확정·대조 시각을 비웁니다. 재심사에서 같은 정정이 반영되면 확정 시각을 적고 50P가 차감됐는지 대조합니다. 최종 거절이면 확정 시각과 사유를 기록하며 대조 완료로 표시하지 않습니다. 이미 확인한 번호와 다른 번호가 오거나 확정 시각의 조건이 맞지 않으면 결과를 덮지 않고 `ITG_TRANSFER_RESULT_INVALID`로 분리합니다.
@@ -1331,7 +1331,7 @@ Integration은 마감 명단과 종료 확정본에서 입력 검사를 통과�
 
 | 대상 | 입력 및 처리 기준 |
 |---|---|
-| 이용권 | `HELD` 중 `INVALID_TERMS`·`UNSUPPORTED_CONDITION`은 `ITG_TERMS_UNSUPPORTED`, `OWNED_BY_OTHER`는 `ITG_TRANSFER_CONFLICT`로 분리합니다. 같은 요청의 보류 결과가 고정되므로 자동 재시도하지 않습니다. `WITHDRAWING`만 `ITG_PASS_WITHDRAWAL_PENDING`으로 두고 같은 탈퇴가 취소된 뒤에 재요청합니다. `REJECTED`와 `WITHDRAWAL_CONFIRMED`는 최종 거절입니다. |
+| 이용권 | `HELD` 중 `INVALID_TERMS`·`UNSUPPORTED_CONDITION`은 `ITG_TERMS_UNSUPPORTED`, `OWNED_BY_OTHER`는 `ITG_PASS_OWNED_BY_OTHER`로 분리합니다. 409는 저장 여부를 단정하지 않는 `ITG_TRANSFER_CONFLICT`입니다. `HELD`·`WITHDRAWING`에 `successionId`나 `initialState`가 함께 오면 `ITG_TRANSFER_RESULT_INVALID`로 보류합니다. 같은 요청의 보류 결과가 고정되므로 자동 재시도하지 않습니다. `WITHDRAWING`만 `ITG_PASS_WITHDRAWAL_PENDING`으로 두고 같은 탈퇴가 취소되고 현재 확정본의 내용이 최초 본문과 같을 때 최초 요청 번호와 본문으로 재요청합니다. `REJECTED`와 `WITHDRAWAL_CONFIRMED`는 최종 거절입니다. |
 | 과거 대여 범위 | 거래 마감과 전체 대조를 확인한 뒤 반납 완료 건만 보냅니다. 원본에서 실제 반납 없이 종결된 사실을 확인하면 `EXCLUDED`로 분류합니다. 저장·재시도·정정 알림은 없습니다. 종료 사유나 대여소 번호 누락만으로 반납 여부를 추정하지 않습니다. |
 | 반납 완료 건의 변환 | 승인한 대응표에 따라 `RETURNED`(정상 반납), `ADMIN_RETURN`(관리자 반납 보정), `THEFT_CONVERTED`(도난 전환), `THEFT_REPORTED`(대여자 도난 신고), `ADMIN_CLOSED`(관리자 종료 보정)로 바꿉니다. 사유 코드는 반납 증빙을 대신할 수 없습니다. 승인된 원화는 0 이상 정수와 `KRW`를 함께 보내고 요금이 없으면 이관하지 않습니다. 개시일과 반납일을 한국 날짜로 비교해 5년 초과는 제외하고 1년 초과 5년 이하는 저장 요금이 1원 이상인 건만 보냅니다. |
 | 원본 확인이 필요한 대여 | 종결됐지만 반납 여부가 불분명하거나 반납처를 특정할 수 없는 경우, 번호·종료 사유·금액·단위에 문제가 있는 경우에는 `ITG_RENTAL_MAPPING_UNKNOWN`으로 해당 건만 보류합니다. 반납처를 출발지·현재 위치로 대체하지 않습니다. 전송 후 Rental 사본 누락으로 보류된 경우에만 `ITG_RENTAL_COPY_PENDING`으로 재시도합니다. |
@@ -1412,7 +1412,7 @@ API-ITG-01·03·04의 errorClass에는 아래 분류 중 해당하는 값만 표
 | F-ITG-07 기존 회원 자료 자동 수집 | ITG_COLLECTION_BLOCKED, ITG_MIGRATION_CONFLICT, ITG_MIGRATION_INCOMPLETE, ITG_TRADE_OPEN |
 | F-ITG-08 기관별 자료 표준화와 임시 보관 | ITG_BUNDLE_MISMATCH, ITG_SCHEMA_INVALID, ITG_CLOSE_CHECK_FAILED, ITG_STAGING_INTERRUPTED |
 | F-ITG-09 이관 대상 회원 계정 등록·연결 | ITG_ACCOUNT_DEFERRED, ITG_PHONE_INVALID, ITG_MEMBER_CONFLICT, ITG_RENTAL_MAPPING_UNKNOWN, ITG_ACCOUNT_REPLY_MISSING, ITG_PRECHECK_INCOMPLETE, ITG_MEMBER_CLOSE_REJECTED, ITG_NAME_MISMATCH, ITG_BIRTH_DATE_INVALID, ITG_BIRTH_DATE_MISMATCH, ITG_IDENTITY_INCOMPLETE, ITG_FIRST_LOGIN_MISMATCH |
-| F-ITG-10 이용권·마일리지 승계와 대여 이력 저장 | ITG_TRANSFER_BLOCKED, ITG_TRANSFER_CONFLICT, ITG_TRANSFER_TIMEOUT, ITG_TERMS_UNSUPPORTED, ITG_RENTAL_COPY_PENDING, ITG_PASS_WITHDRAWAL_PENDING, ITG_TRANSFER_RESULT_INVALID |
+| F-ITG-10 이용권·마일리지 승계와 대여 이력 저장 | ITG_TRANSFER_BLOCKED, ITG_TRANSFER_CONFLICT, ITG_TRANSFER_TIMEOUT, ITG_TERMS_UNSUPPORTED, ITG_RENTAL_COPY_PENDING, ITG_PASS_WITHDRAWAL_PENDING, ITG_PASS_OWNED_BY_OTHER, ITG_TRANSFER_RESULT_INVALID |
 | F-ITG-11 종료 확정본과 회원별 승계 결과 대조 | ITG_COUNT_MISMATCH, ITG_RESULT_MISMATCH, ITG_COMPARISON_PENDING, ITG_PASS_WITHDRAWAL_PENDING, ITG_HANDOVER_PENDING, ITG_GUIDANCE_PENDING |
 | F-ITG-13 공개 자료 자동 변환과 등록 파일 준비 | ITG_CONVERSION_BLOCKED, ITG_UNSAFE_INPUT, ITG_ASSET_MAPPING_INCOMPLETE, ITG_ESTIMATE_UNAVAILABLE |
 | F-ITG-14 중단된 등록 작업의 결과 확인 | ITG_ASSET_UNRESOLVED, ITG_ASSET_RESULT_CONFLICT |
@@ -1719,6 +1719,7 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 | ITG_FIRST_LOGIN_MISMATCH | 첫 로그인 완료 통지의 회원번호·계정 요청 번호가 등록 기록과 다름 | F-ITG-09 E8 | 완료를 반영하지 않고 권리 자료를 보내지 않습니다. 본인 조회 때의 재확인 결과로만 이어 갑니다. |
 | ITG_TRANSFER_BLOCKED | 전송 조건 불충족 또는 소유자 불일치 | F-ITG-10 E1 | 준비·중지는 대기합니다. 원천 회원 불일치는 해당 회원만 보류하고 종료 조건은 우선 적용합니다. |
 | ITG_TRANSFER_CONFLICT | 요청·원본·소유자 충돌, 금액·필드 오류, 과거 판·동일 판 충돌 | F-ITG-10 E2 | 자동 재전송을 중단합니다. 원본·소유자·내용이 같은 저장 건만 최초 결과로 대조합니다. |
+| ITG_PASS_OWNED_BY_OTHER | 다른 회원에게 이미 승계돼 저장하지 않은 이용권 | F-ITG-10 E2 | 자동 재전송하지 않습니다. 정정본에서 같은 항목이 제외되면 회원 완료를 막지 않습니다. |
 | ITG_TRANSFER_TIMEOUT | 항목별 무응답 | F-ITG-10 E3 | 해당 항목만 동일 요청으로 복구하고 운영 종료 뒤에는 결과만 조회합니다. |
 | ITG_TERMS_UNSUPPORTED | 이용권 조건 미지원·환산 기준 누락 | F-ITG-10 E4 | 해당 항목만 보류합니다. 저장 번호와 만료 미발급 응답은 정상 대조합니다. |
 | ITG_RENTAL_COPY_PENDING | 지역 Rental 자산 사본 누락 | F-ITG-10 E5 | 정확한 매핑이면 같은 요청으로 재판정합니다. 매핑 오류는 미저장과 정정 근거를 확인한 뒤에만 새 번호를 사용합니다. |

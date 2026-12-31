@@ -37,6 +37,11 @@ public class ConfirmWithdrawal {
                 .params(user, data.path("accountRequestIds").toString())
                 .query(String.class)
                 .list();
+        db.sql("""
+ update pass_rejection r set notice_id=n.notice_id from withdrawal_notice n
+ where r.user_id=? and r.withdrawal_id=? and r.notice_id is null
+ and n.user_id=r.user_id and n.withdrawal_id=r.withdrawal_id and n.kind='CONFIRMED'
+ """).params(user, withdrawal).update();
         for (var origin : origins) EndMemberRecords.end(db, origin, "WITHDRAWN");
     }
 }

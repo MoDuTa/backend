@@ -1090,7 +1090,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 
 - **PK**: `rejection_id`
 - **FK**: `request_id → transfer_request.request_id`, `notice_id → withdrawal_notice.notice_id`
-- **유일 제약**: `uq_pass_attempt (request_id, attempt_no)`. 시도 순번은 양수다. 정확한 취소 통지와 최신 PASS 거절 시도가 일치한 때만 재요청하고, 시각과 뒤따른 응답 결과를 연결한다. 저장된 이용권에는 재전송을 예약하지 않는다(D-ITG-37).
+- **유일 제약**: `uq_pass_attempt (request_id, attempt_no)`. 시도 순번은 양수다. 정확한 취소 통지와 최신 PASS 거절 시도가 일치한 때만 재요청하고, 시각과 뒤따른 응답 결과를 연결한다. 저장된 이용권에는 재전송을 예약하지 않는다(D-ITG-37). 예약은 취소 통지의 `notice_id`가 있고 `retried_at`이 빈 최신 거절로 나타내며, 요청은 실제로 다시 보낼 때까지 HELD로 둔다.
 - **색인**: `ix_pass_cancel (user_id, withdrawal_id) WHERE retried_at IS NULL`. 동일 신청의 취소를 찾아 최신 미저장 거절만 다시 보낸다. 새 탈퇴 번호로 거절되면 이전 예약을 닫는다. 탈퇴 확정이 우선이다(D-ITG-37·39).
 
 ### 3.22 wallet_progress
