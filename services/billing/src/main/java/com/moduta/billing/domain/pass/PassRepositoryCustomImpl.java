@@ -78,6 +78,31 @@ class PassRepositoryCustomImpl implements PassRepositoryCustom {
     }
 
     @Override
+    public int startRefundIfIssued(String passId) {
+        return jdbc.sql("UPDATE pass SET status = 'REFUNDING' WHERE pass_id = :passId AND status = 'ISSUED'")
+                .param("passId", passId)
+                .update();
+    }
+
+    @Override
+    public int refundIfRefunding(String passId, OffsetDateTime refundedAt) {
+        return jdbc.sql("""
+                UPDATE pass SET status = 'REFUNDED', ended_at = :refundedAt
+                WHERE pass_id = :passId AND status = 'REFUNDING'
+                """)
+                .param("passId", passId)
+                .param("refundedAt", refundedAt)
+                .update();
+    }
+
+    @Override
+    public int restoreIfRefunding(String passId) {
+        return jdbc.sql("UPDATE pass SET status = 'ISSUED' WHERE pass_id = :passId AND status = 'REFUNDING'")
+                .param("passId", passId)
+                .update();
+    }
+
+    @Override
     public List<Pass> findPast(
             String userId, @Nullable String tenantId, OffsetDateTime now, @Nullable IssuedPosition after, int limit) {
         String position =

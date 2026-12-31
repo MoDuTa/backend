@@ -1,6 +1,7 @@
 package com.moduta.billing.domain.pass;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -84,6 +85,28 @@ class PassUsageRepositoryCustomImpl implements PassUsageRepositoryCustom {
                 .param("rideStartedAt", rideStartedAt)
                 .param("isConfirmHeld", isConfirmHeld)
                 .update();
+    }
+
+    @Override
+    public int useHeldRides(String passId, OffsetDateTime closedAt) {
+        return jdbc.sql("""
+                UPDATE pass_usage SET status = 'USED', is_confirm_held = false, closed_at = :closedAt
+                WHERE pass_id = :passId AND is_confirm_held
+                """).param("passId", passId).param("closedAt", closedAt).update();
+    }
+
+    @Override
+    public List<HeldRide> discardHeldRides(String passId) {
+        return jdbc.sql("""
+                UPDATE pass_usage SET is_confirm_held = false WHERE pass_id = :passId AND is_confirm_held
+                RETURNING rent_request_id, rental_id, ride_started_at
+                """)
+                .param("passId", passId)
+                .query((rs, row) -> new HeldRide(
+                        rs.getString("rent_request_id"),
+                        rs.getString("rental_id"),
+                        rs.getObject("ride_started_at", OffsetDateTime.class)))
+                .list();
     }
 
     @Override

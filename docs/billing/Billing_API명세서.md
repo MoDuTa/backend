@@ -360,9 +360,9 @@ Authorization: Bearer <access-token>
 
 ### 2.5 API-BIL-05 이용권 환불 요청
 
-- POST `/me/billing/passes/{passId}/refunds` · F-BIL-04 이용권 환불 · D-BIL-02·03·05·09·25·39·45
+- POST `/me/billing/passes/{passId}/refunds` · F-BIL-04 이용권 환불 · D-BIL-02·03·05·09·25·39·45·67
 - 시민 본인, 일반 세션. 신청을 받은 시각으로 기한과 금액을 정해 환불 시도를 먼저 저장하고 이용권을 환불 중으로 바꾼 뒤, 환불 시도 번호를 환불 사유 번호로 payment에 환불([API-PAY-08](../payment/Payment_API명세서.md#api-pay-08))을 요청합니다. payment가 카드 취소액 0원으로 바로 완료를 답하면 그 응답으로 `COMPLETED`를 반영하고, 그 밖의 최종 결과는 EV-PAY-02·03으로 반영됩니다. 지자체 상태는 보지 않습니다.
-- 같은 `Idempotency-Key`와 같은 입력이면 기존 시도의 지금 상태를 200으로 답합니다(F-BIL-04 A1). 거절이 확정된 뒤 다시 신청하려면 새 키를 씁니다.
+- 같은 `Idempotency-Key`와 같은 입력이면 기존 시도의 지금 상태를 200으로 답하고 payment를 다시 부르지 않습니다(F-BIL-04 A1). 거절이 확정된 뒤 다시 신청하려면 새 키를 씁니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1620,7 +1620,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | API-PAY-07 409 `PAY_SOURCE_CONFLICT`, 400 `PAY_AMOUNT_NOT_POSITIVE`·`PAY_INVALID_INPUT` | 결제 생성의 명시적 거절(F-BIL-02 E2, F-BIL-06 E3). 구매 주문 `CANCELED`, 미납 결제 요청 `ENDED`, 사유 `PAYMENT_CREATE_REJECTED` |
 | API-PAY-08 `status = PROCESSING` | 이용권 환불 `CHECKING`, 차액 환불 `REQUESTED` |
 | API-PAY-08 `status = COMPLETED`(카드 취소액 0원의 즉시 완료, 재호출 응답) | EV-PAY-02와 같은 환불 사유 번호로 한 번만 반영(D-BIL-25·45). 이용권 환불 `COMPLETED`, 차액 환불 `COMPLETED` |
-| API-PAY-08 `status = FAILED`, `failReason = CANCEL_DECLINED`(재호출 응답) | EV-PAY-03과 같게 처리. 이용권 환불 `REJECTED`, 차액 환불 `FAILED`. `failReason`을 그대로 저장하고 차액 환불은 `declineReason`도 저장(D-BIL-54) |
+| API-PAY-08 `status = FAILED`, `failReason = CANCEL_DECLINED`(재호출 응답) | EV-PAY-03과 같게 처리. 이용권 환불 `REJECTED`, 차액 환불 `FAILED`. `failReason`을 그대로 저장하고 차액 환불은 `declineReason`도 저장(D-BIL-54). `amount`가 요청한 금액과 다르면 상태를 두고 확인을 요청(F-BIL-19 E1). EV-PAY-03에는 금액이 없어 이 응답에서만 대조 |
 | API-PAY-08 404 `PAY_PAYMENT_NOT_FOUND`·`PAY_PAYMENT_ITEM_NOT_FOUND`, 409 `PAY_PAYMENT_NOT_SUCCEEDED`·`PAY_REFUND_EXCEEDS_BALANCE`·`PAY_REFUND_REASON_CONFLICT`, 400 `PAY_INVALID_INPUT` | 환불을 만들지 않은 최종 거절(F-BIL-04 E2). 이벤트가 오지 않으므로 이 응답으로 이용권 환불 `REJECTED`, 차액 환불 `FAILED`로 확정하고 `failReason`에 payment의 오류 코드를 저장 |
 | 401·403·5xx, 응답 없음 | 결과 미확인. 확인 중으로 두고 같은 번호로 다시 부름(F-BIL-02 E3, F-BIL-04 E3, F-BIL-06 E4) |
 
@@ -1702,7 +1702,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | BIL_PAYMENT_SUCCEEDED | F-BIL-18 결제 종료와 청구 반영에서 확인 중으로 안내했던 결제의 최종 성공. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType, passId 또는 paidArrearsCount |
 | BIL_PAYMENT_FAILED | F-BIL-18에서 확인 중으로 안내했던 결제의 최종 실패나 만료, F-BIL-02 E2·F-BIL-06 E3에서 확인 중으로 안내한 뒤 결제 생성이 거절됨. 시도마다 한 번 | 결제 번호. 결제 생성이 거절됐으면 구매 주문 번호 또는 미납 결제 요청 번호 | 알림함과 푸시 | sourceType |
 | BIL_PASS_REFUND_COMPLETED | F-BIL-19에서 일반 이용권 환불 완료. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함만 | passId, amount, cardCancelAmount, mileageRestoreAmount |
-| BIL_PASS_REFUND_FAILED | F-BIL-19에서 처리 중으로 안내한 뒤의 최종 거절·실패. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함과 푸시 | passId, failReason |
+| BIL_PASS_REFUND_FAILED | F-BIL-19에서 처리 중으로 안내한 뒤의 최종 거절·실패. 1분 주기 확인까지 넘어갔거나 결과가 EV-PAY-03으로 온 환불도 안내한 것으로 봄(D-BIL-67). 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함과 푸시 | passId, failReason |
 | BIL_TENANT_PAUSED | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림에서 운영 중지 적용 확정, F-BIL-18에서 운영 중지 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId |
 | BIL_TENANT_ENDED | F-BIL-22에서 운영 종료 적용 확정, F-BIL-18에서 운영 종료 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId |
 | BIL_SUCCESSION_PASS_ISSUED | F-BIL-23 이용권 승계의 승계 대기 발급(P1). 운영 종료된 지자체의 이용권은 보내지 않음(D-BIL-65) | 승계 저장 번호 | 유효기간 진행 중이면 알림함과 푸시, 아니면 알림함만 | passId, isPeriodRunning, expiresAt |

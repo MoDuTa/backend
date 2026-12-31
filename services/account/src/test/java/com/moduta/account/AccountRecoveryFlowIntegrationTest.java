@@ -224,6 +224,58 @@ class AccountRecoveryFlowIntegrationTest extends CitizenPhoneSupport {
     }
 
     @Test
+    @DisplayName("F-ACC-33 API-ACC-78 명단 검증 후 복구하면 종료 지역의 대조값을 파기하고 유효 지역만 이전한다")
+    void recoverAfterGuidance(@Autowired TakeOverMigration takeover) throws Exception {
+        endSeoul();
+        var request = new TakeOverMigration.Command(
+                "ORG", "batch", List.of(new TakeOverMigration.Item("001", "2026-12-28T09:00:00+09:00", "NO_RESPONSE")));
+        var initial = takeover.execute("001", request);
+        assertThat(initial.items().getFirst().storedResult()).isEqualTo("CREATED");
+        verifyGuidance(1);
+
+        var closedAt = jdbc.sql("""
+            SELECT r.closed_at FROM migration_request r JOIN migration_source s USING(tenant_id,source_id,account_id)
+            JOIN migration_match m USING(tenant_id,source_id,check_id,input_hash)
+            WHERE r.tenant_id='001' AND r.request_id='001' AND r.account_id='pending'
+              AND r.status='CLOSED' AND r.close_reason='TENANT_ENDED' AND s.is_closed AND s.legacy_member_cipher IS NOT NULL
+            """).query(java.sql.Timestamp.class).single();
+
+        recover("after-guidance", byCode(PENDING))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("RECOVERED"))
+                .andExpect(jsonPath("$.data.isMigrationLinked").value(true));
+        recovered(PENDING, next, true, 1);
+        assertThat(count("account WHERE account_id='pending'")).isZero();
+        assertThat(count("""
+            migration_source WHERE tenant_id='001' AND source_id='001'
+              AND is_closed AND account_id IS NULL AND legacy_member_cipher IS NULL
+            """)).isOne();
+        assertThat(count("migration_match WHERE tenant_id='001' AND source_id='001'"))
+                .isZero();
+        assertThat(jdbc.sql("""
+            SELECT closed_at FROM migration_request WHERE tenant_id='001' AND request_id='001' AND source_id='001'
+              AND status='CLOSED' AND close_reason='TENANT_ENDED' AND first_result='CREATED' AND final_result='CREATED'
+              AND account_id IS NULL AND check_id IS NULL AND input_hash IS NULL
+            """).query(java.sql.Timestamp.class).single()).isEqualTo(closedAt);
+        assertThat(takeover.execute("001", request)).isEqualTo(initial);
+        assertThat(count("outbox_event WHERE tenant_id='001' AND event_type='EV-ACC-13'"))
+                .isZero();
+
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-12'")).isOne();
+        assertThat(count("""
+            migration_request r JOIN migration_source s USING(tenant_id,source_id,account_id)
+            JOIN migration_match m USING(tenant_id,source_id,check_id,input_hash)
+            JOIN outbox_event e ON e.event_id=r.first_login_event_id AND e.tenant_id=r.tenant_id
+            WHERE r.tenant_id='002' AND r.request_id='002' AND r.source_id='002' AND r.account_id='alice'
+              AND r.status='REGISTERED' AND r.final_result='LINKED' AND NOT s.is_closed AND s.legacy_member_cipher IS NOT NULL
+              AND e.event_type='EV-ACC-12' AND e.occurred_at=r.first_login_completed_at
+              AND (e.payload->>'completedAt')::timestamptz=r.first_login_completed_at
+              AND e.payload->>'previousUserId'='pending' AND e.payload->>'userId'='alice'
+              AND e.payload->'accountRequestIds'='["002"]'::jsonb
+            """)).isOne();
+    }
+
+    @Test
     @DisplayName("F-ACC-33 D-ACC-80 모두 만료되면 복구만 확정하고 이관 통지를 남기지 않는다")
     void expired() throws Exception {
         jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '4 years'")
