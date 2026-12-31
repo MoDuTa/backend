@@ -40,6 +40,10 @@ public class SaveMigratedPaymentRequest implements TenantScopedRequest {
 
     @NotNull
     @Pattern(regexp = "[A-Z0-9_]{1,40}")
+    private @Nullable String legacyOrgId;
+
+    @NotNull
+    @Pattern(regexp = "[A-Z0-9_]{1,40}")
     private @Nullable String sourceSystemId;
 
     @NotBlank

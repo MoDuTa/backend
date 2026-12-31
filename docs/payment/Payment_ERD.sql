@@ -214,6 +214,7 @@ CREATE TABLE migrated_payment (
     reflect_request_id                  varchar(40) NOT NULL,
     tenant_id                           varchar(3) NOT NULL,
     user_id                             varchar(40) NOT NULL,
+    legacy_org_id                       varchar(40) NOT NULL,
     source_system_id                    varchar(40) NOT NULL,
     legacy_payment_id                   varchar(80) NOT NULL,
     source_pass_id                      varchar(80),
@@ -237,9 +238,10 @@ COMMENT ON COLUMN migrated_payment.payment_id IS '결제 번호. payment가 발�
 COMMENT ON COLUMN migrated_payment.reflect_request_id IS '반영 요청 번호. integration이 준 값 [F-PAY-10]';
 COMMENT ON COLUMN migrated_payment.tenant_id IS '지자체 번호 [F-PAY-03·10]';
 COMMENT ON COLUMN migrated_payment.user_id IS '모두타 회원 번호. 탈퇴한 뒤에도 그대로 둠(D-PAY-28) [F-PAY-03·10]';
+COMMENT ON COLUMN migrated_payment.legacy_org_id IS '기존 기관 식별값(legacyOrgId). 영문 대문자·숫자·밑줄 [F-PAY-10]';
 COMMENT ON COLUMN migrated_payment.source_system_id IS '기존 시스템 식별값. 영문 대문자·숫자·밑줄 [F-PAY-10]';
 COMMENT ON COLUMN migrated_payment.legacy_payment_id IS '기존 결제 번호 [F-PAY-10]';
-COMMENT ON COLUMN migrated_payment.source_pass_id IS '기존 이용권 번호. 선택값(안) [F-PAY-10]';
+COMMENT ON COLUMN migrated_payment.source_pass_id IS '기존 이용권 번호. 선택값 [F-PAY-10]';
 COMMENT ON COLUMN migrated_payment.product_name IS '상품 이름 [F-PAY-03·10]';
 COMMENT ON COLUMN migrated_payment.amount IS '실제로 낸 금액(원) [F-PAY-03·10]';
 COMMENT ON COLUMN migrated_payment.closed_at IS '결제 시각. 원본이 날짜까지만 있으면 그날 한국 시간 0시 [F-PAY-03·10]';
@@ -248,7 +250,7 @@ COMMENT ON COLUMN migrated_payment.legacy_method IS '지자체가 적은 결제 
 COMMENT ON COLUMN migrated_payment.method_type IS '기존 결제 수단의 공통 분류. 값 목록은 미정(7장) [F-PAY-03·10]';
 COMMENT ON COLUMN migrated_payment.status IS '결제 상태. 늘 성공. 환불한 결제도 같음 [F-PAY-03·10]';
 COMMENT ON COLUMN migrated_payment.refund_completed_at IS '환불 시각. 환불한 결제만. 원본이 날짜까지만 있으면 그날 한국 시간 0시 [F-PAY-03·10]';
-COMMENT ON COLUMN migrated_payment.refund_completed_at_precision IS '환불 시각의 정밀도(안) [F-PAY-03·10]';
+COMMENT ON COLUMN migrated_payment.refund_completed_at_precision IS '환불 시각의 정밀도 [F-PAY-03·10]';
 COMMENT ON COLUMN migrated_payment.refund_amount IS '환불 금액(원) [F-PAY-03·10]';
 COMMENT ON COLUMN migrated_payment.content_hash IS '받은 내용의 해시. 같은 번호나 같은 원본이 다른 내용으로 오면 거절 [F-PAY-10]';
 COMMENT ON COLUMN migrated_payment.created_at IS '생성 시각';
@@ -420,15 +422,15 @@ ALTER TABLE status_history
 ALTER TABLE migrated_payment
     ADD CONSTRAINT uq_migpay_request UNIQUE (reflect_request_id);  -- 반영 요청 번호 하나에 한 건. 저장 결과 조회에도 씀
 ALTER TABLE migrated_payment
-    ADD CONSTRAINT uq_migpay_origin UNIQUE (tenant_id, source_system_id, legacy_payment_id);  -- 같은 원본은 한 번만 저장. 다른 반영 요청 번호로 동시에 와도 한 건만 생김
+    ADD CONSTRAINT uq_migpay_origin UNIQUE (legacy_org_id, source_system_id, legacy_payment_id);  -- 같은 원본은 한 번만 저장. 반영 요청 번호가 달라도, 지자체 번호가 바뀌어도, 두 요청이 동시에 와도 한 건
 ALTER TABLE migrated_payment
     ADD CONSTRAINT ck_migpay_tenant CHECK (
         tenant_id ~ '^[0-9]{3}$'
     );  -- 지자체 번호 형식
 ALTER TABLE migrated_payment
     ADD CONSTRAINT ck_migpay_code CHECK (
-        source_system_id ~ '^[A-Z0-9_]{1,40}$' AND method_type ~ '^[A-Z0-9_]{1,20}$'
-    );  -- 기존 시스템 식별값과 결제 수단 분류의 형식
+        legacy_org_id ~ '^[A-Z0-9_]{1,40}$' AND source_system_id ~ '^[A-Z0-9_]{1,40}$' AND method_type ~ '^[A-Z0-9_]{1,20}$'
+    );  -- 기존 기관·시스템 식별값과 결제 수단 분류의 형식
 ALTER TABLE migrated_payment
     ADD CONSTRAINT ck_migpay_status CHECK (
         status = 'SUCCEEDED'

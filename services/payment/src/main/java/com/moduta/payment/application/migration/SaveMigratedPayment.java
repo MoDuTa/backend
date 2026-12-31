@@ -31,7 +31,7 @@ public class SaveMigratedPayment {
     /**
      * 저장하거나 처음 결과를 돌려준다. 이미 저장한 건인지를 보관 기간보다 먼저 확인해, 응답을 잃고 다시 보낸 건이 거절로 바뀌지 않게 한다(D-PAY-27).
      *
-     * @throws BusinessException 같은 반영 요청 번호이거나 같은 원본인데 내용이 다를 때(E2)
+     * @throws BusinessException 같은 반영 요청 번호이거나 같은 원본인데 내용이 다를 때, 같은 반영 요청 번호가 다른 지자체에서 왔을 때(E2)
      */
     @Transactional
     public SaveMigratedPaymentResult execute(SaveMigratedPaymentCommand command) {
@@ -59,13 +59,16 @@ public class SaveMigratedPayment {
     private Optional<SaveMigratedPaymentResult> findSaved(SaveMigratedPaymentCommand command, String contentHash) {
         String requestId = command.getReflectRequestId();
         return payments.findByReflectRequestId(requestId)
-                .or(() -> payments.findByTenantIdAndSourceSystemIdAndLegacyPaymentId(
-                        command.getTenantId(), command.getSourceSystemId(), command.getLegacyPaymentId()))
+                .or(() -> payments.findByLegacyOrgIdAndSourceSystemIdAndLegacyPaymentId(
+                        command.getLegacyOrgId(), command.getSourceSystemId(), command.getLegacyPaymentId()))
                 .map(saved -> {
-                    if (!saved.getContentHash().equals(contentHash)) {
+                    boolean isSameRequest = saved.getReflectRequestId().equals(requestId);
+                    // 지자체 번호는 내용에 없으므로 따로 본다. 원본만 같은 건은 다시 참여한 지자체일 수 있어 보지 않는다(D-PAY-27)
+                    boolean isOtherTenantRequest =
+                            isSameRequest && !saved.getTenantId().equals(command.getTenantId());
+                    if (isOtherTenantRequest || !saved.getContentHash().equals(contentHash)) {
                         throw new BusinessException(PaymentErrorCode.PAY_MIGRATED_PAYMENT_CONFLICT);
                     }
-                    boolean isSameRequest = saved.getReflectRequestId().equals(requestId);
                     return new SaveMigratedPaymentResult(
                             requestId,
                             isSameRequest ? MigratedPaymentOutcome.SAVED : MigratedPaymentOutcome.LINKED,

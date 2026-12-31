@@ -57,6 +57,7 @@ class SaveMigratedPaymentTest {
         assertThat(saved.getPaymentId()).hasSize(36);
         assertThat(saved.getUserId()).isEqualTo("U1");
         assertThat(saved.getTenantId()).isEqualTo("001");
+        assertThat(saved.getLegacyOrgId()).isEqualTo("ORG_0001");
         assertThat(saved.getSourceSystemId()).isEqualTo("SYS_0001");
         assertThat(saved.getLegacyPaymentId()).isEqualTo("L-R1");
         assertThat(saved.getSourcePassId()).isEqualTo("T00001572");
@@ -139,6 +140,42 @@ class SaveMigratedPaymentTest {
     }
 
     @Test
+    @DisplayName("F-PAY-10 A2 다시 참여해 지자체 번호가 바뀐 뒤 같은 원본이 와도 새로 저장하지 않고 처음 지자체의 건으로 답한다")
+    void linksAfterRejoin() {
+        MigratedPaymentResult first =
+                Objects.requireNonNull(save(migrated("R1", CLOSED_AT).build()).saved());
+
+        SaveMigratedPaymentResult linked = save(migrated("R2", CLOSED_AT)
+                .legacyPaymentId("L-R1")
+                .tenantId("015")
+                .build());
+
+        assertThat(linked.outcome()).isEqualTo(MigratedPaymentOutcome.LINKED);
+        assertThat(linked.firstReflectRequestId()).isEqualTo("R1");
+        assertThat(linked.saved()).usingRecursiveComparison().isEqualTo(first);
+        assertThat(first.getTenantId()).isEqualTo("001");
+        assertThat(fixture.count("migrated_payment")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-PAY-10 E2 지자체 번호가 바뀐 뒤 온 같은 원본도 회원이나 금액이 다르면 거절하고 저장한 건은 그대로 둔다")
+    void rejectsDifferentContentAfterRejoin() {
+        save(migrated("R1", CLOSED_AT).build());
+        Map<String, Object> before =
+                jdbc.sql("SELECT * FROM migrated_payment").query().singleRow();
+        SaveMigratedPaymentCommand rejoined = migrated("R2", CLOSED_AT)
+                .legacyPaymentId("L-R1")
+                .tenantId("015")
+                .build();
+
+        rejected(rejoined.toBuilder().userId("U2").build());
+        rejected(rejoined.toBuilder().amount(39000).build());
+
+        assertThat(jdbc.sql("SELECT * FROM migrated_payment").query().singleRow())
+                .isEqualTo(before);
+    }
+
+    @Test
     @DisplayName("F-PAY-10 E2 같은 반영 요청 번호이거나 같은 원본인데 내용이 다르면 거절하고 저장한 건은 그대로 둔다")
     void rejectsDifferentContent() {
         save(migrated("R1", CLOSED_AT).build());
@@ -147,6 +184,7 @@ class SaveMigratedPaymentTest {
 
         rejected(migrated("R1", CLOSED_AT).amount(39000).build());
         rejected(migrated("R1", CLOSED_AT).legacyPaymentId("L-R9").build());
+        // 내용이 같아도 다른 지자체가 같은 번호를 쓰면 거절한다
         rejected(migrated("R1", CLOSED_AT).tenantId("002").build());
         rejected(migrated("R2", CLOSED_AT).legacyPaymentId("L-R1").userId("U2").build());
         // 처음에 환불 정보를 빼고 보냈으면 나중에 넣어 보내도 고치지 않는다
@@ -157,13 +195,13 @@ class SaveMigratedPaymentTest {
     }
 
     @Test
-    @DisplayName("D-PAY-27 기존 결제 번호가 같아도 지자체나 기존 시스템이 다르면 다른 원본이다")
+    @DisplayName("D-PAY-27 기존 결제 번호가 같아도 기존 기관이나 기존 시스템이 다르면 다른 원본이다")
     void distinguishesOrigins() {
         save(migrated("R1", CLOSED_AT).legacyPaymentId("701572").build());
 
         assertThat(save(migrated("R2", CLOSED_AT)
                                 .legacyPaymentId("701572")
-                                .tenantId("002")
+                                .legacyOrgId("ORG_0002")
                                 .build())
                         .outcome())
                 .isEqualTo(MigratedPaymentOutcome.SAVED);

@@ -14,12 +14,12 @@ class MigratedPaymentRepositoryCustomImpl implements MigratedPaymentRepositoryCu
         TimePrecision refundPrecision = payment.getRefundCompletedAtPrecision();
         return jdbc.sql("""
                 INSERT INTO migrated_payment
-                    (payment_id, reflect_request_id, tenant_id, user_id, source_system_id, legacy_payment_id,
-                     source_pass_id, product_name, amount, closed_at, closed_at_precision, legacy_method, method_type,
+                    (payment_id, reflect_request_id, tenant_id, user_id, legacy_org_id, source_system_id,
+                     legacy_payment_id, source_pass_id, product_name, amount, closed_at, closed_at_precision, legacy_method, method_type,
                      status, refund_completed_at, refund_completed_at_precision, refund_amount, content_hash,
                      created_at, updated_at)
-                VALUES (:paymentId, :reflectRequestId, :tenantId, :userId, :sourceSystemId, :legacyPaymentId,
-                        :sourcePassId, :productName, :amount, :closedAt, :closedAtPrecision, :legacyMethod, :methodType,
+                VALUES (:paymentId, :reflectRequestId, :tenantId, :userId, :legacyOrgId, :sourceSystemId,
+                        :legacyPaymentId, :sourcePassId, :productName, :amount, :closedAt, :closedAtPrecision, :legacyMethod, :methodType,
                         :status, :refundCompletedAt, :refundCompletedAtPrecision, :refundAmount, :contentHash,
                         :savedAt, :savedAt)
                 ON CONFLICT DO NOTHING
@@ -28,6 +28,7 @@ class MigratedPaymentRepositoryCustomImpl implements MigratedPaymentRepositoryCu
                 .param("reflectRequestId", payment.getReflectRequestId())
                 .param("tenantId", payment.getTenantId())
                 .param("userId", payment.getUserId())
+                .param("legacyOrgId", payment.getLegacyOrgId())
                 .param("sourceSystemId", payment.getSourceSystemId())
                 .param("legacyPaymentId", payment.getLegacyPaymentId())
                 .param("sourcePassId", payment.getSourcePassId())

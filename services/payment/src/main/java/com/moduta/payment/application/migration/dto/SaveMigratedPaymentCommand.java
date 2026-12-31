@@ -17,6 +17,7 @@ public class SaveMigratedPaymentCommand {
     private final String reflectRequestId;
     private final String userId;
     private final String tenantId;
+    private final String legacyOrgId;
     private final String sourceSystemId;
     private final String legacyPaymentId;
     private final @Nullable String sourcePassId;
@@ -30,11 +31,11 @@ public class SaveMigratedPaymentCommand {
     private final @Nullable TimePrecision refundCompletedAtPrecision;
     private final @Nullable Integer refundAmount;
 
-    /** 내용의 해시(ERD 3.6). 같은 원본이 다른 번호로 올 수 있어 반영 요청 번호는 넣지 않는다. */
+    /** 내용의 해시(ERD 3.6). 같은 원본이 다른 반영 요청 번호나 다시 참여해 바뀐 지자체 번호로 올 수 있어 두 번호는 넣지 않는다. */
     public String contentHash() {
         return ContentHash.of(
                 userId,
-                tenantId,
+                legacyOrgId,
                 sourceSystemId,
                 legacyPaymentId,
                 sourcePassId,

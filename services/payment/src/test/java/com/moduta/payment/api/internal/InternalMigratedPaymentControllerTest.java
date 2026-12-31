@@ -60,16 +60,16 @@ class InternalMigratedPaymentControllerTest {
     /** API 명세서 3.10의 요청 예시 */
     private static final String BODY = """
             {"reflectRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632701",
-             "userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632005","tenantId":"001","sourceSystemId":"SYS_0001",
-             "legacyPaymentId":"701572","sourcePassId":"T00001572","productName":"정기권 365일(2시간)","amount":40000,
+             "userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632005","tenantId":"001","legacyOrgId":"ORG_0001",
+             "sourceSystemId":"SYS_0001","legacyPaymentId":"701572","sourcePassId":"T00001572","productName":"정기권 365일(2시간)","amount":40000,
              "closedAt":"2026-04-24T02:05:15+09:00","closedAtPrecision":"SECOND","legacyMethod":"CARD",
              "methodType":"CARD","refundCompletedAt":"2026-05-02T00:00:00+09:00","refundCompletedAtPrecision":"DATE",
              "refundAmount":10000}""";
 
     /** API 명세서 3.10의 응답 예시 */
     private static final String SAVED = """
-            {"userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632005","tenantId":"001","sourceSystemId":"SYS_0001",
-             "legacyPaymentId":"701572","sourcePassId":"T00001572","productName":"정기권 365일(2시간)","amount":40000,
+            {"userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632005","tenantId":"001","legacyOrgId":"ORG_0001",
+             "sourceSystemId":"SYS_0001","legacyPaymentId":"701572","sourcePassId":"T00001572","productName":"정기권 365일(2시간)","amount":40000,
              "closedAt":"2026-04-24T02:05:15+09:00","closedAtPrecision":"SECOND","legacyMethod":"CARD",
              "methodType":"CARD","refundCompletedAt":"2026-05-02T00:00:00+09:00","refundCompletedAtPrecision":"DATE",
              "refundAmount":10000,"savedAt":"2026-12-19T02:00:00+09:00"}""";
@@ -78,6 +78,7 @@ class InternalMigratedPaymentControllerTest {
             .paymentId(PAYMENT_ID)
             .userId(USER_ID)
             .tenantId("001")
+            .legacyOrgId("ORG_0001")
             .sourceSystemId("SYS_0001")
             .legacyPaymentId("701572")
             .sourcePassId("T00001572")
@@ -124,6 +125,7 @@ class InternalMigratedPaymentControllerTest {
                         .reflectRequestId(REQUEST_ID)
                         .userId(USER_ID)
                         .tenantId("001")
+                        .legacyOrgId("ORG_0001")
                         .sourceSystemId("SYS_0001")
                         .legacyPaymentId("701572")
                         .sourcePassId("T00001572")
@@ -176,6 +178,11 @@ class InternalMigratedPaymentControllerTest {
                 "\"userId\":\"0193d4e7-1da0-7fa4-a501-f4c7b1632005\"|\"userId\":\" \"",
                 "\"userId\":\"0193d4e7-1da0-7fa4-a501-f4c7b1632005\"|\"userId\":\"01234567890123456789012345678901234567890\"",
                 "\"tenantId\":\"001\"|\"tenantId\":null",
+                "\"legacyOrgId\":\"ORG_0001\",|''",
+                "\"legacyOrgId\":\"ORG_0001\"|\"legacyOrgId\":null",
+                "\"legacyOrgId\":\"ORG_0001\"|\"legacyOrgId\":\"\"",
+                "\"legacyOrgId\":\"ORG_0001\"|\"legacyOrgId\":\"org-0001\"",
+                "\"legacyOrgId\":\"ORG_0001\"|\"legacyOrgId\":\"ORG_0123456789012345678901234567890123456\"",
                 "\"sourceSystemId\":\"SYS_0001\"|\"sourceSystemId\":null",
                 "\"sourceSystemId\":\"SYS_0001\"|\"sourceSystemId\":\"sys-0001\"",
                 "\"legacyPaymentId\":\"701572\"|\"legacyPaymentId\":\"\"",
