@@ -836,7 +836,9 @@ CREATE TABLE migration_request (
   CONSTRAINT ck_migration_request_waiting CHECK (
     (status<>'WAITING' OR (check_id IS NOT NULL AND source_id IS NOT NULL AND first_result='WAITING' AND hold_reason IS NULL))
     AND (status NOT IN ('HELD','WAITING') OR (account_id IS NULL AND final_result IS NULL))
-    AND (pass_receipt_id IS NULL OR (btrim(pass_receipt_id)<>'' AND first_reason IS NOT DISTINCT FROM 'PASS_REQUIRED' AND final_result IS NOT DISTINCT FROM 'LINKED'))),
+    AND (pass_receipt_id IS NULL OR (btrim(pass_receipt_id)<>'' AND final_result IS NOT DISTINCT FROM 'LINKED'
+      AND (first_reason IS NOT DISTINCT FROM 'PASS_REQUIRED' OR
+        (first_result='WAITING' AND previous_request_id IS NOT NULL AND first_login_completed_at IS NOT NULL))))),
   CONSTRAINT pk_migration_request PRIMARY KEY (request_id),
   CONSTRAINT ck_migration_request_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
   CONSTRAINT ck_migration_request_first_result CHECK (first_result IN ('WAITING','LINKED','CREATED','HELD','REJECTED','UNKNOWN')),
@@ -866,7 +868,7 @@ CREATE TABLE migration_request (
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON migration_request FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE migration_request IS '회원별 반영·인수 기록 · F-ACC-08, F-ACC-09, F-ACC-23, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49';
-COMMENT ON COLUMN migration_request.pass_receipt_id IS '고객센터 PASS 확인 후 연결한 건의 일회성 증빙 참조. CI·원문은 저장하지 않음';
+COMMENT ON COLUMN migration_request.pass_receipt_id IS '고객센터 PASS와 원천 권리를 확인한 일회성 증빙 번호. 전화번호 단독 보류 또는 가입 대기 뒤 불일치 정정에 사용';
 COMMENT ON COLUMN migration_request.request_id IS 'Integration 계정 반영 요청 번호';
 COMMENT ON COLUMN migration_request.tenant_id IS '원래 지역';
 COMMENT ON COLUMN migration_request.migration_id IS 'Integration 이관 번호';
@@ -1254,7 +1256,12 @@ CREATE TABLE migration_receipt (
   close_reason varchar(24),
   close_type varchar(16),
   closed_at timestamptz,
+  rejected_ref_hash varchar(64),
   CONSTRAINT pk_migration_receipt PRIMARY KEY (request_id),
+  CONSTRAINT ck_migration_receipt_ref_error CHECK (
+    (rejected_ref_hash IS NULL AND first_reason IS DISTINCT FROM 'DATA_REF_MISMATCH') OR
+    (rejected_ref_hash IS NOT NULL AND first_reason IS NOT DISTINCT FROM 'DATA_REF_MISMATCH'
+     AND first_result='HELD' AND rejected_ref_hash<>member_ref_hash)),
   CONSTRAINT fk_migration_receipt_scope FOREIGN KEY (tenant_id,migration_id) REFERENCES migration_scope (tenant_id,migration_id) ON DELETE RESTRICT,
   CONSTRAINT fk_migration_receipt_source FOREIGN KEY (tenant_id,source_id) REFERENCES migration_source (tenant_id,source_id) ON DELETE RESTRICT,
   CONSTRAINT fk_migration_receipt_check FOREIGN KEY (tenant_id,check_id) REFERENCES migration_check (tenant_id,check_id) ON DELETE RESTRICT,
@@ -1270,6 +1277,7 @@ COMMENT ON COLUMN migration_receipt.migration_id IS '등록 당시 이관 번호
 COMMENT ON COLUMN migration_receipt.source_id IS '비식별 원천 회원 참조';
 COMMENT ON COLUMN migration_receipt.check_id IS '최초 요청의 사전 검사 번호';
 COMMENT ON COLUMN migration_receipt.member_ref_hash IS '회원 자료 참조의 SHA-256. 원문 파기 뒤 재확인에 사용';
+COMMENT ON COLUMN migration_receipt.rejected_ref_hash IS '잘못 보낸 객체 참조의 SHA-256. 경로를 열지 않고 직전 오류 대조에만 사용';
 COMMENT ON COLUMN migration_receipt.first_result IS '최초 응답 결과. 일시 보류는 재판정 가능';
 COMMENT ON COLUMN migration_receipt.first_reason IS '최초 보류·거절 사유';
 COMMENT ON COLUMN migration_receipt.close_reason IS 'API-ACC-93과 자체 만료의 최초 종료 사유';
