@@ -1,7 +1,11 @@
 package com.moduta.settlement.domain.anomaly;
 
+import com.moduta.settlement.domain.RecordSource;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.json.JsonMapper;
@@ -42,5 +46,46 @@ public class AnomalyCaseRepository {
                 .param("seenAt", seenAt)
                 .query(Integer.class)
                 .single();
+    }
+
+    /** 조건에 맞는 이상 건. 처음 격리한 시각의 최신순이다. */
+    public List<SavedAnomaly> findPage(AnomalyFilter filter, @Nullable AnomalyPosition after, int limit) {
+        AnomalyTarget target = filter.targetType();
+        AnomalyReason reason = filter.reason();
+        return jdbc.sql("""
+                SELECT * FROM anomaly_case
+                WHERE (CAST(:tenantId AS text) IS NULL OR tenant_id = :tenantId)
+                  AND (CAST(:month AS date) IS NULL OR settlement_month = CAST(:month AS date))
+                  AND (CAST(:target AS text) IS NULL OR target_type = :target)
+                  AND (CAST(:reason AS text) IS NULL OR reason = :reason)
+                  AND (CAST(:targetId AS text) IS NULL OR target_id = :targetId)
+                  AND (CAST(:afterAt AS timestamptz) IS NULL
+                       OR (first_seen_at, anomaly_id) < (CAST(:afterAt AS timestamptz), CAST(:afterId AS bigint)))
+                ORDER BY first_seen_at DESC, anomaly_id DESC
+                LIMIT :limit
+                """)
+                .param("tenantId", filter.tenantId())
+                .param("month", filter.settlementMonth())
+                .param("target", target == null ? null : target.name())
+                .param("reason", reason == null ? null : reason.name())
+                .param("targetId", filter.targetId())
+                .param("afterAt", after == null ? null : after.firstSeenAt())
+                .param("afterId", after == null ? null : after.anomalyId())
+                .param("limit", limit)
+                .query((rs, row) -> new SavedAnomaly(
+                        rs.getLong("anomaly_id"),
+                        AnomalyTarget.valueOf(rs.getString("target_type")),
+                        rs.getString("target_id"),
+                        AnomalyReason.valueOf(rs.getString("reason")),
+                        rs.getString("payment_id"),
+                        rs.getString("payment_item_id"),
+                        rs.getString("tenant_id"),
+                        rs.getObject("settlement_month", LocalDate.class),
+                        json.readTree(rs.getString("received")),
+                        RecordSource.valueOf(rs.getString("source")),
+                        rs.getObject("first_seen_at", OffsetDateTime.class),
+                        rs.getObject("last_seen_at", OffsetDateTime.class),
+                        rs.getInt("seen_count")))
+                .list();
     }
 }

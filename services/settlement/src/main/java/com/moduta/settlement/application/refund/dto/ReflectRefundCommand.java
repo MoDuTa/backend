@@ -2,6 +2,7 @@ package com.moduta.settlement.application.refund.dto;
 
 import com.moduta.settlement.domain.ItemType;
 import com.moduta.settlement.domain.RecordSource;
+import com.moduta.settlement.domain.SplitAmount;
 import com.moduta.settlement.domain.refund.Refund;
 import java.time.OffsetDateTime;
 import lombok.AccessLevel;
@@ -39,6 +40,11 @@ public class ReflectRefundCommand {
     private final OffsetDateTime completedAt;
 
     private final RecordSource source;
+
+    /** 확인을 마친 금액으로 환불을 만든다. */
+    public Refund toRefund(SplitAmount confirmed) {
+        return new Refund(refundId, paymentItemId, paymentId, tenantId, itemType, completedAt, confirmed, source);
+    }
 
     /** 저장해 둔 대기 환불을 처음 받은 모양으로 되돌린다. */
     public static ReflectRefundCommand from(Refund refund) {
