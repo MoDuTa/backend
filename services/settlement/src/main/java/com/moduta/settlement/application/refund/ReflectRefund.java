@@ -43,15 +43,7 @@ public class ReflectRefund {
             anomalies.isolate(command, AnomalyReason.INVALID_AMOUNT);
             return;
         }
-        Refund refund = new Refund(
-                command.getRefundId(),
-                command.getPaymentItemId(),
-                command.getPaymentId(),
-                command.getTenantId(),
-                command.getItemType(),
-                command.getCompletedAt(),
-                amount.get(),
-                command.getSource());
+        Refund refund = command.toRefund(amount.get());
         Optional<Refund> saved = refunds.find(refund.refundId()).or(() -> pendingRefunds.find(refund.refundId()));
         if (saved.isPresent()) {
             if (!saved.get().hasSameContent(refund)) {

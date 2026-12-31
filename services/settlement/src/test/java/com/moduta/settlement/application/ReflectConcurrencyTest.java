@@ -10,11 +10,14 @@ import com.moduta.common.event.testing.OutboxEvents;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.persistence.testing.ConcurrentCalls.Outcome;
 import com.moduta.settlement.SettlementTest;
+import com.moduta.settlement.SettlementTestConfig;
 import com.moduta.settlement.SettlementTestConfig.SettlementFixture;
 import com.moduta.settlement.application.collection.ReflectCollection;
 import com.moduta.settlement.application.collection.dto.ReflectCollectionCommand;
 import com.moduta.settlement.application.refund.ReflectRefund;
 import com.moduta.settlement.application.refund.dto.ReflectRefundCommand;
+import com.moduta.settlement.domain.monthly.MonthlySettlement;
+import com.moduta.settlement.domain.monthly.MonthlySettlementRepository;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
@@ -30,6 +33,9 @@ class ReflectConcurrencyTest {
 
     @Autowired
     ReflectRefund reflectRefund;
+
+    @Autowired
+    MonthlySettlementRepository months;
 
     @Autowired
     SettlementFixture fixture;
@@ -147,12 +153,13 @@ class ReflectConcurrencyTest {
 
     /** 비교를 마친 월 확정과 함께 실행한다. 확정했으면 함께 온 건은 격리되고, 확정하지 못했으면 반영된다. */
     private boolean closeTogetherWith(Runnable reflection) {
+        MonthlySettlement compared = months.find("001", DECEMBER).orElseThrow();
         List<Outcome<Integer>> outcomes = ConcurrentCalls.together(
                 () -> {
                     reflection.run();
                     return 0;
                 },
-                this::closeComparedMonth);
+                () -> months.closeIfUnchanged(compared, SettlementTestConfig.START));
 
         assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
         boolean isClosed = Integer.valueOf(1).equals(outcomes.get(1).value());
@@ -162,17 +169,6 @@ class ReflectConcurrencyTest {
                         .list())
                 .isEqualTo(isClosed ? List.of("CLOSED_MONTH") : List.of());
         return isClosed;
-    }
-
-    /** 합계가 한 건일 때 비교를 마친 월 확정(ERD 3.1의 조건을 건 갱신) */
-    private int closeComparedMonth() {
-        return jdbc.sql("""
-                UPDATE monthly_settlement
-                SET status = 'CLOSED', closed_at = now(), net_card_amount = 2100, net_mileage_amount = 900,
-                    settlement_amount = 3000
-                WHERE tenant_id = '001' AND settlement_month = '2026-12-01' AND status IN ('OPEN', 'HOLD')
-                  AND revision = 1 AND pending_refund_count = 0
-                """).update();
     }
 
     private static ReflectRefundCommand large(String refundId) {

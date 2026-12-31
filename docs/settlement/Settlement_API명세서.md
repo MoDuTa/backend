@@ -28,15 +28,15 @@
 
 | 기능 | 시작 조건·주기 | 복수 pod에서 한 번만 되게 하는 방법 | 결과와 복구 |
 |---|---|---|---|
-| F-SET-03 월 정산 확정 | 매월 1일 02:00 KST(지난달 대상). 매일 02:00 KST에 지난달의 빠진 지자체 확인과 보류·집계 중으로 남은 끝난 달 재확인 | ShedLock으로 한 pod만 실행합니다(공통 규격 10장 `shedlock`). 잠금이 풀린 뒤 다시 돌아도 확정은 `monthly_settlement`를 비교할 때 읽은 `revision`과 `status IN ('OPEN','HOLD')` 조건으로 갱신해 한쪽만 성공합니다. 빠진 항목 채우기는 수납·환불의 PK가 중복을 막습니다. 7일 알림은 `ops_alerted_at IS NULL` 조건의 갱신이 1행일 때만 보냅니다(ERD 3.1) | 지자체별로 확정 또는 보류. payment 무응답은 그 지자체만 5분(안) 간격 3번(안)까지 다시 부르고 그래도 안 되면 보류 뒤 다음 날 02:00에 다시 비교합니다. 사람이 재실행하는 API는 없습니다(D-SET-05) |
+| F-SET-03 월 정산 확정 | 매월 1일 02:00 KST(지난달 대상). 매일 02:00 KST에 지난달의 빠진 지자체 확인과 보류·집계 중으로 남은 끝난 달 재확인 | ShedLock으로 한 pod만 실행합니다(공통 규격 10장 `shedlock`). 잠금이 풀린 뒤 다시 돌아도 확정은 `monthly_settlement`를 비교할 때 읽은 `revision`과 `status IN ('OPEN','HOLD')` 조건으로 갱신해 한쪽만 성공합니다. 빠진 항목 채우기는 수납·환불의 PK가 중복을 막습니다. 7일 알림은 `ops_alerted_at IS NULL` 조건의 갱신이 1행일 때만 보냅니다(ERD 3.1) | 지자체별로 확정 또는 보류. payment 무응답은 나머지 지자체를 끝낸 뒤 그 지자체만 5분(안) 간격 3번(안)까지 다시 부르고 그래도 안 되면 보류 뒤 다음 날 02:00에 다시 비교합니다. 사람이 재실행하는 API는 없습니다(D-SET-05) |
 | F-SET-04 수납 반영 | payment의 EV-PAY-01 결제 종료 수신, F-SET-03 월 정산 확정이 payment 항목 목록에서 찾은 빠진 수납 | 항목 번호 PK(`pk_collection_item`)와 원 결제 항목 단위 트랜잭션 잠금(D-SET-16). 결제 하나를 한 트랜잭션으로 처리하고 모든 항목의 잠금을 먼저 잡음(D-SET-22) | 항목마다 한 번 반영. 같은 항목의 대기 환불을 이어서 반영. 이상 건은 격리하고 EV-COM-01을 한 번 보냅니다 |
 | F-SET-05 환불 반영 | payment의 EV-PAY-02 환불 완료 수신, F-SET-03 월 정산 확정이 payment 항목 목록에서 찾은 빠진 환불 | 환불 번호 PK(`pk_refund_item`, `pk_pending_refund`)와 원 결제 항목 단위 트랜잭션 잠금(D-SET-16) | 환불마다 한 번 차감. 원 수납이 없으면 대기 환불로 두고 합계에 넣지 않습니다(D-SET-14) |
 
-새 주기 스케줄은 없습니다. 02:00 스케줄 하나가 월 정산, 매일 재확인, 7일 알림, 남은 대기 환불 꺼내기를 함께 합니다.
+새 주기 스케줄은 없습니다. 02:00 스케줄 하나가 월 정산, 매일 재확인, 7일 알림, 남은 대기 환불 꺼내기를 함께 합니다. 응답하지 않은 지자체를 5분(안) 뒤에 다시 부르는 것도 이 작업 안에서 기다렸다가 합니다(D-SET-11). 시각은 `moduta.settlement.confirm-cron`, 다시 부르는 간격은 `moduta.settlement.retry-interval`(기본 `5m`)로 바꿀 수 있습니다.
 
 ### 1.2 요청과 응답의 공통 기준
 
-- 관리자 웹은 Bearer 토큰을 보냅니다. [Gateway](../gateway/Gateway_기능명세서.md)가 바깥의 신뢰 헤더를 지우고 세션과 역할을 요청마다 확인한 뒤 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Request-ID`를 붙입니다. settlement는 경로 구역과 역할이 맞는지 다시 확인합니다. 로그인이 없거나 세션이 끝난 요청(401)과 요청 한도(429)는 Gateway가 답하고 settlement까지 오지 않습니다.
+- 관리자 웹은 Bearer 토큰을 보냅니다. [Gateway](../gateway/Gateway_기능명세서.md)가 바깥의 신뢰 헤더를 지우고 세션과 역할을 요청마다 확인한 뒤 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Request-ID`를 붙입니다. 로그인이 없거나 세션이 끝난 요청(401), 역할이 맞지 않는 요청(403), 요청 한도(429)는 Gateway가 답하고 settlement까지 오지 않습니다. settlement는 역할을 다시 확인하지 않고(Gateway D-GWY-26) 지자체 관리자의 소속 지자체만 확인합니다. 아래 표에는 Gateway의 답을 다시 적지 않습니다.
 - settlement는 중앙 서비스라 대상 지자체 헤더(`X-Tenant-ID`)를 쓰지 않습니다. Gateway도 `/admin/settlement`, `/central/settlement`, `/ops/settlement` 요청에 `X-Tenant-ID`를 요구하지 않습니다([Gateway API 명세서](../gateway/Gateway_API명세서.md) RT-GWY-26·27). 지자체 관리자 조회는 `X-User-Tenant-ID`(소속 지자체)로만 한정하고, 요청이 다른 지자체를 지정할 방법을 두지 않습니다(R-SET-04, NF-SET-03). DB의 행 수준 보안(RLS)은 쓰지 않고 이 값을 조회 조건에 넣어 거릅니다(D-SET-19).
 - `/ops/settlement`는 ROOT만 씁니다. 허용 IP로 막지 않고 로그인한 역할로만 엽니다(Gateway D-GWY-07).
 - 정산월은 KST 달을 `YYYY-MM` 문자열로 주고받습니다. DB의 `settlement_month`(그달 1일의 `date`)와 같은 값입니다.
@@ -56,9 +56,9 @@
 | F-SET-02 중앙 지자체별 월 정산 조회 A1(결과 없음) | API-SET-02의 빈 목록, API-SET-03의 0원 합계 |
 | F-SET-06 이상 건 조회 A1(결과 없음) | API-SET-04의 빈 목록 |
 | F-SET-03 월 정산 확정 E1(payment 무응답·오류) | 그 지자체·정산월의 `status`가 `HOLD`, `holdReason`이 `NO_RESPONSE`(지자체의 합계·항목 목록) 또는 `NO_TENANT_LIST`(지자체 목록). API-SET-02의 응답에 그대로(지자체 화면의 API-SET-01은 상태만) 나옵니다. 처리 방법은 3.1 |
-| F-SET-03 월 정산 확정 5단계(채운 뒤에도 다름) | `status` `HOLD`, `holdReason` `MISMATCH` 또는 `PENDING_REFUND`, API-SET-02의 `holdDetail` |
-| F-SET-03 월 정산 확정 E2(7일 넘음) | EV-COM-01 운영 경보 요청, `alertType` `SET_UNCLOSED_OVERDUE`(4.1) |
-| F-SET-03 월 정산 확정 E3(저장 오류) | 그 지자체만 그 회차에서 빠지고 상태가 바뀌지 않습니다. 다음 날 02:00에 다시 비교합니다. 7일이 지나도 집계 중이면 E2의 경보로 드러납니다 |
+| F-SET-03 월 정산 확정 5단계(채운 뒤에도 다르거나 대기 환불이 남음) | `status` `HOLD`, `holdReason` `MISMATCH` 또는 `PENDING_REFUND`, API-SET-02의 `holdDetail` |
+| F-SET-03 월 정산 확정 E2(7일 뒤에도 확정하지 못함) | EV-COM-01 운영 경보 요청, `alertType` `SET_UNCLOSED_OVERDUE`(4.1) |
+| F-SET-03 월 정산 확정 E3(저장 오류) | 그 지자체만 그 회차에서 빠지고 상태가 바뀌지 않습니다. 다음 날 02:00에 다시 비교합니다. 7일 뒤에도 집계 중이면 E2의 경보로 드러납니다 |
 | F-SET-04 수납 반영 E1(같은 번호인데 값이 다름, 금액 확인 실패) | 이상 건 격리와 EV-COM-01 `SET_ANOMALY_ISOLATED`, `params.reason`이 `VALUE_MISMATCH` 또는 `INVALID_AMOUNT`. 같은 항목을 같은 값으로 다시 받은 것은 아무것도 바꾸지 않습니다 |
 | F-SET-04 수납 반영 E2(이미 확정한 달) | 이상 건 격리와 EV-COM-01 `SET_ANOMALY_ISOLATED`, `params.reason` `CLOSED_MONTH` |
 | F-SET-05 환불 반영 E1(같은 번호인데 값이 다름, 1·2단계 확인 실패) | 이상 건 격리와 EV-COM-01 `SET_ANOMALY_ISOLATED`, `params.reason`이 `VALUE_MISMATCH`, `INVALID_AMOUNT`, `ORIGIN_MISMATCH`, `OVER_LIMIT` 중 하나 |
@@ -117,7 +117,7 @@
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | SET_INVALID_MONTH_RANGE | 정산월 형식이 틀림, 시작이 종료보다 늦음, 12개월 초과, 필수 값 누락 | F-SET-01 E1 |
-| 403 | SET_FORBIDDEN | 역할이 지자체 MASTER·GENERAL이 아니거나 소속 지자체 헤더가 없거나 형식이 틀림 | F-SET-01 E1 |
+| 403 | SET_FORBIDDEN | 소속 지자체 헤더가 없음 | F-SET-01 E1 |
 
 ```http
 GET /admin/settlement/monthly-settlements?fromMonth=2026-10&toMonth=2026-11 HTTP/1.1
@@ -219,7 +219,7 @@ Authorization: Bearer <access-token>
 | 200 | data[].tenantId | string | N | 지자체 번호 |
 | 200 | data[].settlementMonth | string | N | 정산월 `YYYY-MM` |
 | 200 | data[].status | string | N | `OPEN` 집계 중, `HOLD` 보류, `CLOSED` 확정 |
-| 200 | data[].holdReason | string | Y | 보류 사유. 보류일 때만 값이 있음. `MISMATCH` 빠진 항목을 채운 뒤에도 payment 월 합계와 다름, `PENDING_REFUND` 원 수납을 찾지 못한 대기 환불이 남음, `NO_RESPONSE` payment가 그 지자체의 합계나 항목 목록에 답하지 않음, `NO_TENANT_LIST` payment에서 지자체 목록을 받지 못함 |
+| 200 | data[].holdReason | string | Y | 보류 사유. 보류일 때만 값이 있음. `MISMATCH` 빠진 항목을 채운 뒤에도 payment 월 합계와 다름, `PENDING_REFUND` 합계는 같거나 남은 대기 환불을 더하면 같지만 원 수납을 찾지 못한 대기 환불이 남음(D-SET-23), `NO_RESPONSE` payment가 그 지자체의 합계나 항목 목록에 답하지 않음, `NO_TENANT_LIST` payment에서 지자체 목록을 받지 못함 |
 | 200 | data[].holdStartedAt | string | Y | 보류 시작 시각. 처음 보류로 바뀐 때의 값이고 확정 뒤에도 남음. 보류가 된 적이 없으면 `null` |
 | 200 | data[].holdDetail | object | Y | 보류 내용. 보류이고 남긴 내용이 있을 때만 값이 있음. `hold_detail`에 저장한 구조 그대로(D-SET-20) |
 | 200 | data[].holdDetail.differences[] | array | N | settlement와 payment의 값이 다른 합계 |
@@ -248,7 +248,6 @@ Authorization: Bearer <access-token>
 | 400 | SET_INVALID_MONTH_RANGE | 정산월 형식이 틀림, 시작이 종료보다 늦음, 12개월 초과, 필수 값 누락 | F-SET-02 E1 |
 | 400 | SET_INVALID_FILTER | 지자체 번호 형식이 틀림, 상태 값이 목록에 없음, 크기가 범위를 벗어남 | F-SET-02 E1 |
 | 400 | SET_INVALID_CURSOR | 커서를 읽을 수 없거나 다른 조건·크기에서 받은 커서 | F-SET-02 E1 |
-| 403 | SET_FORBIDDEN | 역할이 중앙 MASTER·GENERAL이 아님 | F-SET-02 E1 |
 
 ```http
 GET /central/settlement/monthly-settlements?fromMonth=2026-11&toMonth=2026-11&size=50 HTTP/1.1
@@ -355,7 +354,6 @@ Authorization: Bearer <access-token>
 |---|---|---|---|
 | 400 | SET_INVALID_MONTH_RANGE | 정산월 형식이 틀림, 시작이 종료보다 늦음, 12개월 초과, 필수 값 누락 | F-SET-02 E1 |
 | 400 | SET_INVALID_FILTER | 지자체 번호 형식이 틀림, 상태 값이 목록에 없음 | F-SET-02 E1 |
-| 403 | SET_FORBIDDEN | 역할이 중앙 MASTER·GENERAL이 아님 | F-SET-02 E1 |
 
 ```http
 GET /central/settlement/monthly-settlements/summary?fromMonth=2026-11&toMonth=2026-11 HTTP/1.1
@@ -444,7 +442,6 @@ Authorization: Bearer <access-token>
 |---|---|---|---|
 | 400 | SET_INVALID_FILTER | 지자체 번호·정산월 형식이 틀림, 대상 종류·사유가 목록에 없음, 대상 번호가 40자를 넘음, 크기가 범위를 벗어남 | F-SET-06 E1 |
 | 400 | SET_INVALID_CURSOR | 커서를 읽을 수 없거나 다른 조건·크기에서 받은 커서 | F-SET-06 E1 |
-| 403 | SET_FORBIDDEN | 역할이 ROOT가 아님 | F-SET-06 E1 |
 
 ```http
 GET /ops/settlement/anomalies?targetId=0193d4e7-1da0-7fa4-a501-f4c7b1632033 HTTP/1.1
@@ -495,7 +492,7 @@ settlement가 제공하는 내부 API(`/internal/settlement/...`)는 없습니�
 |---|---|---|---|---|
 | payment | F-PAY-09 월 대사·환불 대조 자료 제공<br>거래가 있는 지자체 목록 | [API-PAY-10](../payment/Payment_API명세서.md#api-pay-10)<br>GET `/internal/payment/monthly-tenants` | F-SET-03 월 정산 확정 1단계. 대상 정산월에 성공 결제나 완료 환불이 있는 지자체 번호를 받아, settlement에 월 정산이 있는 지자체와 합쳐 비교 대상을 정합니다. payment에만 있는 지자체는 집계 중 월 정산을 만듭니다 | 5분(안) 간격으로 그날 3번(안)까지 다시 부릅니다. 그래도 받지 못하면 그 정산월에서 아직 확정하지 않은 월 정산을 `HOLD`, `NO_TENANT_LIST`로 두고 다음 날 02:00에 다시 합니다. 이미 확정한 지자체는 그대로 둡니다(F-SET-03 E1) |
 | payment | F-PAY-09 월 대사·환불 대조 자료 제공<br>월 합계 | [API-PAY-11](../payment/Payment_API명세서.md#api-pay-11)<br>GET `/internal/payment/monthly-summaries` | F-SET-03 월 정산 확정 2·3단계. 지자체 하나의 수납 건수와 항목 금액·카드 결제액·마일리지 사용액 합계, 환불 건수와 환불 금액·카드 취소액·마일리지 복구액 합계 여덟 값을 받아 settlement 합계와 비교합니다. 지자체마다 따로, 한 번에 10곳(안)씩 부릅니다(D-SET-11) | 그 지자체만 5분(안) 간격으로 3번(안)까지 다시 부릅니다. 그래도 안 되면 그 지자체만 `HOLD`, `NO_RESPONSE`로 두고 다음 날 다시 비교합니다. 다른 지자체의 확정은 기다리지 않습니다(F-SET-03 E1) |
-| payment | F-PAY-09 월 대사·환불 대조 자료 제공<br>월 항목 목록 | [API-PAY-12](../payment/Payment_API명세서.md#api-pay-12)<br>GET `/internal/payment/monthly-records` | F-SET-03 월 정산 확정 3단계. 합계가 다르거나 그 달에 대기 환불이 남았을 때만 부릅니다. `recordType=PAYMENT_ITEM`(성공 결제 항목)과 `recordType=REFUND`(완료 환불)를 따로, 수납을 먼저 받고 환불을 다음에 받습니다. 각각 `page.nextCursor`가 `null`이 될 때까지 1,000건(안)씩 이어 받아, settlement에 없는 수납은 F-SET-04 수납 반영, 없는 환불은 F-SET-05 환불 반영과 같은 규칙과 중복 제거 키로 반영한 뒤 합계를 한 번 더 비교합니다(D-SET-10) | 월 합계와 같습니다. 다시 부를 때는 받던 커서부터 이어 받습니다. 그날 안에 끝내지 못하면 받은 데까지는 반영한 채로 두고(같은 키라 다시 받아도 한 번만 반영) 그 지자체를 `HOLD`, `NO_RESPONSE`로 둡니다 |
+| payment | F-PAY-09 월 대사·환불 대조 자료 제공<br>월 항목 목록 | [API-PAY-12](../payment/Payment_API명세서.md#api-pay-12)<br>GET `/internal/payment/monthly-records` | F-SET-03 월 정산 확정 3단계. 합계가 다르거나 그 달에 대기 환불이 남았을 때만 부릅니다. `recordType=PAYMENT_ITEM`(성공 결제 항목)과 `recordType=REFUND`(완료 환불)를 따로, 수납을 먼저 받고 환불을 다음에 받습니다. 각각 `page.nextCursor`가 `null`이 될 때까지 1,000건(안)씩 이어 받아, settlement에 없는 수납은 F-SET-04 수납 반영, 없는 환불은 F-SET-05 환불 반영과 같은 규칙과 중복 제거 키로 반영한 뒤 합계를 한 번 더 비교합니다(D-SET-10) | 월 합계와 같습니다. 다시 부를 때는 월 합계부터 다시 비교하고, 그래도 다르면 목록을 처음부터 받습니다. 이미 채운 항목은 건너뜁니다. 그날 안에 끝내지 못하면 받은 데까지는 반영한 채로 두고(같은 키라 다시 받아도 한 번만 반영) 그 지자체를 `HOLD`, `NO_RESPONSE`로 둡니다 |
 
 settlement가 이 세 조회에서 쓰는 필드와 저장하는 곳은 아래와 같습니다. 필드 정의는 payment 문서가 원본입니다.
 
@@ -507,7 +504,7 @@ settlement가 이 세 조회에서 쓰는 필드와 저장하는 곳은 아래�
 | API-PAY-12 `recordType=REFUND` | 위와 같음 | `data[].refundId`, `paymentItemId`, `paymentId`, `tenantId`, `itemType`, `completedAt`, `amount`, `cardCancelAmount`, `mileageRestoreAmount` → `refund_item` 또는 `pending_refund`(`source` `RECON`). `page.nextCursor` |
 
 - 거래가 없는 지자체·월에 API-PAY-11은 오류가 아니라 건수 0, 합계 `"0"`으로 답합니다. settlement는 그대로 비교합니다.
-- API-PAY-10~12의 400(`PAY_PERIOD_INVALID`, `PAY_INVALID_INPUT`, `PAY_CURSOR_INVALID`)은 settlement가 값을 잘못 보낸 것이라 다시 불러도 같습니다. 무응답과 같이 F-SET-03 월 정산 확정 E1로 처리해 그 지자체를 `HOLD`, `NO_RESPONSE`로 두고(지자체 목록이면 `NO_TENANT_LIST`) 다음 날 다시 합니다. `PAY_CURSOR_INVALID`는 커서 없이 처음부터 다시 받습니다.
+- API-PAY-10~12의 400(`PAY_PERIOD_INVALID`, `PAY_INVALID_INPUT`, `PAY_CURSOR_INVALID`)은 settlement가 값을 잘못 보낸 것이라 다시 불러도 같습니다. 무응답과 같이 F-SET-03 월 정산 확정 E1로 처리해 그 지자체를 `HOLD`, `NO_RESPONSE`로 두고(지자체 목록이면 `NO_TENANT_LIST`) 다음 날 다시 합니다. `PAY_CURSOR_INVALID`도 같습니다. 다시 부를 때 커서 없이 처음부터 받습니다.
 - payment의 월 항목 목록은 결제 항목이 종료 시각과 항목 번호, 환불이 완료 시각과 환불 번호의 오름차순입니다. settlement는 받은 묶음의 번호들을 PK로 찾아 없는 것만 반영하므로 정렬에 기대지 않습니다. payment에 없는데 settlement에만 있는 항목은 목록을 끝까지 받은 뒤 그 지자체·정산월의 번호 집합과 비교해 찾습니다.
 - 월 항목 목록에 담긴 `userId`, `sourceType`, `sourceId`, `sourceItemId`, `refundReasonId`는 읽지 않고 저장하지 않습니다(ERD 4장).
 - 조회만 다시 하는 것이라 pod 2개가 각자 3번씩 불러도 결과가 같습니다. 다시 부른 횟수는 저장하지 않고, pod가 죽으면 다음 날 02:00 재확인이 이어받습니다(ERD 3.1).
@@ -524,13 +521,13 @@ settlement가 만든 업무 이벤트(EV-SET-번호)는 없습니다. 팀 공통
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| central.settlement.ops-alert-requested | causeId | 1 | F-SET-03 월 정산 확정 E2(보류 시작 뒤 7일, 또는 정산 시작일부터 7일이 지나도 집계 중). F-SET-04 수납 반영 E1·E2와 F-SET-05 환불 반영 E1·E3에서 이상 건을 처음 격리했을 때 | notification → ROOT 운영 채널 |
+| central.settlement.ops-alert-requested | causeId | 1 | F-SET-03 월 정산 확정 E2(보류한 날의 7일 뒤, 또는 정산 시작일의 7일 뒤에도 집계 중. 한국 날짜로 셈). F-SET-04 수납 반영 E1·E2와 F-SET-05 환불 반영 E1·E3에서 이상 건을 처음 격리했을 때 | notification → ROOT 운영 채널 |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
-| alertType | string | Y | `SET_UNCLOSED_OVERDUE` 7일이 지나도 확정하지 못한 월 정산, `SET_ANOMALY_ISOLATED` 수납·환불 이상 건 격리 |
+| alertType | string | Y | `SET_UNCLOSED_OVERDUE` 7일 뒤에도 확정하지 못한 월 정산, `SET_ANOMALY_ISOLATED` 수납·환불 이상 건 격리 |
 | target | string | Y | `ROOT` 고정 |
-| occurredAt | string | Y | 경보 조건을 처음 충족한 시각. 이상 건이면 처음 격리한 시각(`first_seen_at`) |
+| occurredAt | string | Y | 02:00 작업이 7일이 된 것을 확인한 시각(`ops_alerted_at`). 이상 건이면 처음 격리한 시각(`first_seen_at`) |
 | validUntil | string | Y | 발송 유효 시각. 최초 요청 시각에서 24시간(안) 뒤. 다시 보내도 늘리지 않음 |
 | priority | string | Y | 급한 정도. `SET_UNCLOSED_OVERDUE`는 `NORMAL`, `SET_ANOMALY_ISOLATED`는 `URGENT` |
 | causeId | string | Y | 원인 번호. 같은 원인에 한 번만 만든 UUIDv7 |
@@ -621,7 +618,7 @@ settlement가 만든 업무 이벤트(EV-SET-번호)는 없습니다. 팀 공통
 
 ## 6. 오류 코드 전체
 
-settlement가 돌려주는 오류는 조회 API의 입력과 권한 오류뿐입니다. 401과 429는 Gateway가 답합니다. 스케줄과 이벤트 처리의 예외는 1.3의 상태값과 경보로 드러납니다.
+settlement가 돌려주는 오류는 조회 API의 입력 오류와 소속 지자체 오류뿐입니다. 401, 역할이 맞지 않는 403, 429는 Gateway가 답합니다. 스케줄과 이벤트 처리의 예외는 1.3의 상태값과 경보로 드러납니다.
 
 ```json
 {
@@ -636,7 +633,7 @@ settlement가 돌려주는 오류는 조회 API의 입력과 권한 오류뿐입
 | SET_INVALID_MONTH_RANGE | 400 | 조회 기간은 12개월 이내로 선택해 주세요. | API-SET-01 F-SET-01 E1<br>API-SET-02·03 F-SET-02 E1 | 기간을 고쳐 다시 요청 |
 | SET_INVALID_FILTER | 400 | 조회 조건을 확인해 주세요. | API-SET-02·03 F-SET-02 E1<br>API-SET-04 F-SET-06 E1 | 조건을 고쳐 다시 요청 |
 | SET_INVALID_CURSOR | 400 | 목록을 처음부터 다시 조회해 주세요. | API-SET-02 F-SET-02 E1<br>API-SET-04 F-SET-06 E1 | 커서 없이 첫 페이지부터 |
-| SET_FORBIDDEN | 403 | 조회 권한이 없습니다. | API-SET-01 F-SET-01 E1<br>API-SET-02·03 F-SET-02 E1<br>API-SET-04 F-SET-06 E1 | 다시 시도하지 않음 |
+| SET_FORBIDDEN | 403 | 조회 권한이 없습니다. | API-SET-01 F-SET-01 E1 | 다시 시도하지 않음 |
 
 ## 7. 미정
 

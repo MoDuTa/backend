@@ -151,19 +151,19 @@ settlement가 발급하는 업무 번호는 없습니다. 결제 번호, 항목 
 
 **보류(5단계, E1).** `UPDATE … SET status = 'HOLD', hold_reason = ?, hold_detail = ?, hold_started_at = COALESCE(hold_started_at, now()) WHERE … AND status IN ('OPEN','HOLD')`. 보류인 달도 `status <> 'CLOSED'`라 늦은 이벤트와 F-SET-03이 채우는 항목을 계속 받습니다.
 
-**7일 알림(E2).** `UPDATE … SET ops_alerted_at = now() WHERE … AND ops_alerted_at IS NULL AND status <> 'CLOSED' AND (hold_started_at <= now() − 7일 OR (status = 'OPEN' AND now() >= 정산월 + 1개월 + 7일))`. 바뀐 행이 1일 때만 같은 트랜잭션에서 EV-COM-01 운영 경보 요청을 `outbox_event`에 넣습니다.
+**7일 알림(E2).** `UPDATE … SET ops_alerted_at = now() WHERE … AND ops_alerted_at IS NULL AND status <> 'CLOSED' AND (hold_started_at의 KST 날짜 <= 오늘(KST) − 7일 OR (status = 'OPEN' AND 오늘(KST) >= 정산월 + 1개월 + 7일))`. 매일 02:00에 확인하므로 시각으로 비교하면 12월 1일 02:01에 보류한 달이 12월 8일 02:00에는 7일이 되지 않아 알림이 하루 늦습니다(D-SET-05). 바뀐 행이 1일 때만 같은 트랜잭션에서 EV-COM-01 운영 경보 요청을 `outbox_event`에 넣습니다.
 
 **확정한 달은 바꾸지 않음.** 위 조건 말고도 트리거 `trg_closed_guard`가 확정 행의 UPDATE를 거절합니다. 조회의 확정 값은 저장한 세 금액을, 집계 중·보류는 합계 컬럼으로 계산한 값을 씁니다(F-SET-01 3단계). 거래가 없는 달은 행이 없고 조회가 0원으로 채웁니다(R-SET-03).
 
-payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 조회만 다시 하는 것이라 pod 2개가 각자 3번씩 불러도 결과가 같고, pod가 죽으면 다음 날 02:00 재확인이 이어받습니다(0.5).
+payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 02:00 작업이 끝나지 않고 기다렸다가 다시 부르기 때문입니다(D-SET-11). 조회만 다시 하는 것이라 pod 2개가 각자 3번씩 불러도 결과가 같고, pod가 죽으면 다음 날 02:00 재확인이 이어받습니다(0.5).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
 | `status` | OPEN | 집계 중 | 0.3 |
 | `status` | HOLD | 보류 | 0.3 |
 | `status` | CLOSED | 확정 | 0.3 |
-| `hold_reason` | MISMATCH | 빠진 항목을 채운 뒤에도 payment 월 합계와 다름 | F-SET-03 5단계 |
-| `hold_reason` | PENDING_REFUND | 합계는 같지만 원 수납을 찾지 못한 대기 환불이 남음 | F-SET-05 E2 |
+| `hold_reason` | MISMATCH | 빠진 항목을 채우고 남은 대기 환불을 더해도 payment 월 합계와 다름 | F-SET-03 5단계, D-SET-23 |
+| `hold_reason` | PENDING_REFUND | 합계가 같거나 남은 대기 환불을 더하면 같지만, 원 수납을 찾지 못한 대기 환불이 남음 | F-SET-05 E2, D-SET-23 |
 | `hold_reason` | NO_RESPONSE | payment가 그 지자체의 월 합계나 항목 목록에 답하지 않음 | F-SET-03 E1 |
 | `hold_reason` | NO_TENANT_LIST | payment에서 거래가 있는 지자체 목록을 받지 못함 | F-SET-03 E1 |
 
@@ -399,7 +399,7 @@ payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 
 | `run_date` | date | N | 없음 | 비교한 날(KST). 월 정산 스케줄과 매일 재확인이 도는 날 | F-SET-03 |
 | `outcome` | varchar(20) | N | 없음 | 그날 마지막 비교의 결과 | F-SET-03 |
 | `hold_reason` | varchar(30) | Y | 없음 | 보류였으면 그 사유. `monthly_settlement.hold_reason`과 같은 코드 | F-SET-03 |
-| `compare_count` | integer | N | 1 | 그날 이 지자체·달을 비교한 횟수. pod 2개의 실행과 5분 뒤 다시 부르기를 모두 셈 | F-SET-03 |
+| `compare_count` | integer | N | 1 | 그날 이 지자체·달을 비교한 횟수. pod 2개의 실행과 5분 뒤 다시 부르기를 모두 셈. 지자체 목록을 받지 못해 보류하면 목록을 부른 횟수 | F-SET-03 |
 | `pay_collect_count` | integer | Y | 없음 | payment가 답한 수납 건수 | F-SET-03 |
 | `pay_collect_amount` | bigint | Y | 없음 | payment가 답한 항목 금액 합계(원) | F-SET-03 |
 | `pay_collect_card_amount` | bigint | Y | 없음 | payment가 답한 카드 결제액 합계(원) | F-SET-03 |
@@ -477,7 +477,6 @@ payment가 주는 값과 길이는 [Payment ERD](../payment/Payment_ERD.md) 3.1~
 
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| Payment F-PAY-09 월 항목 목록의 '이어 받을 위치'와 정렬 기준. settlement는 `(tenant_id, settlement_month, 번호)` 색인으로 번호 순서 대조를 준비함. payment가 종료 시각 순서로 주면 색인을 그에 맞춤 | `ix_coll_month`, `ix_ref_month` | 규성(payment API 명세서) | payment API 명세서 작성 때 |
 | 이상 건을 ROOT가 확인한 뒤의 운영 절차. 조회(F-SET-06 이상 건 조회)만 있고 상태와 처리 기능은 두지 않음(D-SET-15·17). payment 쪽 값이 바로잡히지 않으면 그 달은 보류로 남음 | `anomaly_case`, `monthly_settlement.hold_reason` | 기획·운영 | 운영 절차를 정할 때 |
 | 보존 5년이 끝난 행을 지우는 주기와 실행 주체. payment와 같은 값으로 잡음 | 6장 전체 | 규성, 인프라팀 | 구현 전 |
 | 예상 건수의 실제 숫자 | 2장, 색인 | 기획·운영 | 이용 규모 가정이 정해질 때 |
