@@ -349,12 +349,23 @@ class InternalHandoverWriteControllerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {RIDES, VERIFICATIONS, SWITCHES})
-    @DisplayName("API 명세서 1.2 다른 지자체의 지역 rental이나 다른 호출자는 403이고, 토큰이 없으면 401이다")
+    @DisplayName("API 명세서 1.2 다른 지자체의 지역 rental이 부르면 403 RNT_TENANT_MISMATCH이고 기능을 부르지 않는다")
+    void rejectsOtherTenant(String api) throws Exception {
+        mvc.perform(post(PATH + api, "001")
+                        .with(TrustedRequests.fromService(ServiceModule.RENTAL_REGIONAL, new TenantId("002")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(api)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("RNT_TENANT_MISMATCH"));
+        verifyNoInteractions(preserveRides, recordHandoverVerification, switchHandover);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {RIDES, VERIFICATIONS, SWITCHES})
+    @DisplayName("API 명세서 1.2 지역 rental이 아닌 호출자는 403이고, 토큰이 없으면 401이다")
     void rejectsOtherCallers(String api) throws Exception {
-        for (TrustedRequests caller : List.of(
-                TrustedRequests.fromService(ServiceModule.RENTAL_REGIONAL, new TenantId("002")),
-                TrustedRequests.fromService(ServiceModule.TENANT),
-                TrustedRequests.fromGateway())) {
+        for (TrustedRequests caller :
+                List.of(TrustedRequests.fromService(ServiceModule.TENANT), TrustedRequests.fromGateway())) {
             mvc.perform(post(PATH + api, "001")
                             .with(caller)
                             .contentType(MediaType.APPLICATION_JSON)
