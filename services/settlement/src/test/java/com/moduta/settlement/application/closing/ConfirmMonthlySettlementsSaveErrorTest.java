@@ -1,11 +1,13 @@
 package com.moduta.settlement.application.closing;
 
 import static com.moduta.settlement.SettlementTestConfig.DECEMBER;
+import static com.moduta.settlement.SettlementTestConfig.PAID_AT;
 import static com.moduta.settlement.SettlementTestConfig.item;
 import static com.moduta.settlement.SettlementTestConfig.payment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.spy;
 
@@ -16,14 +18,20 @@ import com.moduta.settlement.SettlementTestConfig.SettlementFixture;
 import com.moduta.settlement.application.collection.ReflectCollection;
 import com.moduta.settlement.application.collection.dto.ReflectCollectionCommand;
 import com.moduta.settlement.domain.monthly.MonthlySettlementRepository;
+import com.moduta.settlement.domain.monthly.MonthlyTenantListRepository;
 import com.moduta.settlement.domain.reconciliation.ReconciliationResultRepository;
 import com.moduta.settlement.domain.refund.PendingRefundRepository;
 import com.moduta.settlement.fake.FakePayment;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.test.util.AopTestUtils;
@@ -44,6 +52,9 @@ class ConfirmMonthlySettlementsSaveErrorTest {
 
     @Autowired
     MonthlySettlementRepository months;
+
+    @Autowired
+    MonthlyTenantListRepository tenantLists;
 
     @Autowired
     PendingRefundRepository pendingRefunds;
@@ -67,15 +78,18 @@ class ConfirmMonthlySettlementsSaveErrorTest {
     MovableClock clock;
 
     private MonthlySettlementRepository broken;
+    private MonthlyTenantListRepository brokenLists;
     private ConfirmMonthlySettlements confirm;
 
     @BeforeEach
     void prepare() {
         clock.moveTo(ZonedDateTime.parse("2027-01-01T02:00:00+09:00"));
         broken = spy(AopTestUtils.<MonthlySettlementRepository>getUltimateTargetObject(months));
+        brokenLists = spy(AopTestUtils.<MonthlyTenantListRepository>getUltimateTargetObject(tenantLists));
         MonthCloser closer =
                 new MonthCloser(payment, filler, broken, pendingRefunds, results, databaseTime, transaction);
-        confirm = new ConfirmMonthlySettlements(payment, closer, alerter, broken, databaseTime, Duration.ofMillis(1));
+        confirm = new ConfirmMonthlySettlements(
+                payment, closer, alerter, broken, brokenLists, databaseTime, Duration.ofMillis(1));
     }
 
     @Test
@@ -99,26 +113,68 @@ class ConfirmMonthlySettlementsSaveErrorTest {
         assertThat(fixture.month("001", DECEMBER)).containsEntry("status", "CLOSED");
     }
 
-    @Test
-    @DisplayName("F-SET-03 E3 월말에 월 정산을 만들지 못했고 나머지를 모두 확정했어도 다음 달 1일에 다시 찾는다")
-    void findsTenantAgainNextMonth() {
+    @ParameterizedTest
+    @ValueSource(strings = {"2026-12-01", "2026-11-01", "2026-08-01"})
+    @DisplayName("F-SET-03 E3 월말에 월 정산을 만들지 못했으면 나머지를 모두 확정했고 오래된 달이어도 다음 달 1일에 다시 찾는다")
+    void findsTenantAgainNextMonth(LocalDate month) {
+        OffsetDateTime paidAt = month.atTime(12, 0).atOffset(ZoneOffset.ofHours(9));
         clock.moveTo(ZonedDateTime.parse("2027-01-31T02:00:00+09:00"));
-        payment.hasPaid(paymentOf("001"));
-        payment.hasPaid(paymentOf("002"));
+        payment.hasPaid(paymentOf("001", paidAt));
+        payment.hasPaid(paymentOf("002", paidAt));
+        reflectCollection.execute(paymentOf("002", paidAt));
         doThrow(new DataAccessResourceFailureException("시험"))
                 .doCallRealMethod()
                 .when(broken)
-                .createIfAbsent("001", DECEMBER);
+                .createIfAbsent("001", month);
 
         confirm.execute();
 
         assertThat(fixture.count("monthly_settlement")).isEqualTo(1);
-        assertThat(fixture.month("002", DECEMBER)).containsEntry("status", "CLOSED");
+        assertThat(fixture.month("002", month)).containsEntry("status", "CLOSED");
+
+        clock.moveTo(ZonedDateTime.parse("2027-02-01T02:00:00+09:00"));
+        confirm.execute();
+
+        assertThat(fixture.month("001", month)).containsEntry("status", "CLOSED");
+    }
+
+    @Test
+    @DisplayName("F-SET-03 E3 월 정산이 하나도 없는 달에서 월말에 만들지 못했어도 다음 달 1일에 다시 찾는다")
+    void findsOnlyTenantAgainNextMonth() {
+        clock.moveTo(ZonedDateTime.parse("2027-01-31T02:00:00+09:00"));
+        payment.hasPaid(paymentOf("001"));
+        doThrow(new DataAccessResourceFailureException("시험"))
+                .doCallRealMethod()
+                .when(broken)
+                .createIfAbsent("001", DECEMBER);
+        confirm.execute();
+        assertThat(fixture.count("monthly_settlement")).isZero();
 
         clock.moveTo(ZonedDateTime.parse("2027-02-01T02:00:00+09:00"));
         confirm.execute();
 
         assertThat(fixture.month("001", DECEMBER)).containsEntry("status", "CLOSED");
+    }
+
+    @Test
+    @DisplayName("F-SET-03 E3 지자체 목록을 모두 저장했다고 남기지 못해도 확정하고 다음 날 목록을 다시 본다")
+    void listsAgainWithoutMark() {
+        payment.hasPaid(paymentOf("001"));
+        doThrow(new DataAccessResourceFailureException("시험"))
+                .doCallRealMethod()
+                .when(brokenLists)
+                .markSaved(eq(DECEMBER), any());
+
+        confirm.execute();
+
+        assertThat(fixture.month("001", DECEMBER)).containsEntry("status", "CLOSED");
+        assertThat(tenantLists.isSaved(DECEMBER)).isFalse();
+
+        clock.advance(Duration.ofDays(1));
+        confirm.execute();
+
+        assertThat(payment.countCalls("tenants 2026-12-01")).isEqualTo(2);
+        assertThat(tenantLists.isSaved(DECEMBER)).isTrue();
     }
 
     @Test
@@ -148,8 +204,13 @@ class ConfirmMonthlySettlementsSaveErrorTest {
     }
 
     private static ReflectCollectionCommand paymentOf(String tenantId) {
+        return paymentOf(tenantId, PAID_AT);
+    }
+
+    private static ReflectCollectionCommand paymentOf(String tenantId, OffsetDateTime paidAt) {
         return payment("PAY-" + tenantId, item("ITEM-" + tenantId, 3_000, 2_100, 900))
                 .tenantId(tenantId)
+                .closedAt(paidAt)
                 .build();
     }
 }

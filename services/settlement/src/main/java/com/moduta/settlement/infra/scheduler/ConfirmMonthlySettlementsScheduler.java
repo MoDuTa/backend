@@ -7,7 +7,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/** F-SET-03 월 정산 확정. 매일 02:00에 지난달과 확정하지 못한 달을 비교한다. */
+/** F-SET-03 월 정산 확정. 매일 02:00에 끝난 달 가운데 아직 끝내지 못한 달을 비교한다. */
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "moduta.scheduler.enabled", matchIfMissing = true)

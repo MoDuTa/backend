@@ -6,9 +6,11 @@ import com.moduta.settlement.application.port.PaymentPort;
 import com.moduta.settlement.application.port.PaymentUnansweredException;
 import com.moduta.settlement.domain.monthly.HoldReason;
 import com.moduta.settlement.domain.monthly.MonthlySettlementRepository;
+import com.moduta.settlement.domain.monthly.MonthlyTenantListRepository;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
@@ -23,7 +25,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * F-SET-03 월 정산 확정. 지난달과 아직 확정하지 못한 달을 지자체마다 payment와 비교해 맞는 달만 확정한다.
+ * F-SET-03 월 정산 확정. 끝난 달 가운데 지자체 목록을 모두 저장하지 못했거나 확정하지 못한 달을 지자체마다 payment와 비교해 맞는 달만 확정한다.
  *
  * <p>한 지자체가 실패해도 나머지는 계속한다. payment가 답하지 않은 지자체는 나머지를 끝낸 뒤 이 안에서 기다렸다가 다시 부른다(D-SET-11).
  */
@@ -41,6 +43,7 @@ public class ConfirmMonthlySettlements {
     private final MonthCloser closer;
     private final OverdueAlerter alerter;
     private final MonthlySettlementRepository months;
+    private final MonthlyTenantListRepository tenantLists;
     private final DatabaseTime databaseTime;
     private final Duration retryInterval;
 
@@ -49,12 +52,14 @@ public class ConfirmMonthlySettlements {
             MonthCloser closer,
             OverdueAlerter alerter,
             MonthlySettlementRepository months,
+            MonthlyTenantListRepository tenantLists,
             DatabaseTime databaseTime,
             @Value("${moduta.settlement.retry-interval:5m}") Duration retryInterval) {
         this.payment = payment;
         this.closer = closer;
         this.alerter = alerter;
         this.months = months;
+        this.tenantLists = tenantLists;
         this.databaseTime = databaseTime;
         this.retryInterval = retryInterval;
     }
@@ -83,15 +88,11 @@ public class ConfirmMonthlySettlements {
      */
     private record MonthWork(LocalDate month, @Nullable List<ClosingTarget> targets) {}
 
-    /**
-     * 지난달과 지지난달은 모두 확정한 뒤에도 본다. 저장하지 못한 지자체는 payment의 목록에서만 찾을 수 있고, 지난달만 보면 월말에 저장하지 못한 달을 다음 날부터 찾지
-     * 못한다(D-SET-05).
-     */
+    /** 저장하지 못한 지자체는 payment의 목록에서만 찾을 수 있다. 목록을 모두 저장하지 못한 달은 나머지를 모두 확정한 뒤에도 본다(D-SET-05). */
     private List<MonthWork> findWork(LocalDate today) {
         LocalDate lastMonth = today.withDayOfMonth(1).minusMonths(1);
         TreeSet<LocalDate> targetMonths = new TreeSet<>(months.findUnclosedMonths(lastMonth));
-        targetMonths.add(lastMonth);
-        targetMonths.add(lastMonth.minusMonths(1));
+        targetMonths.addAll(tenantLists.findUnsavedMonths(lastMonth));
         return targetMonths.stream().map(month -> new MonthWork(month, null)).toList();
     }
 
@@ -120,16 +121,33 @@ public class ConfirmMonthlySettlements {
         return unanswered;
     }
 
-    /** 1단계. payment에만 거래가 있는 지자체는 집계 중인 월 정산을 만든다. 이미 확정한 지자체는 뺀다. */
+    /** 1단계. 이미 확정한 지자체는 뺀다. */
     private List<ClosingTarget> findTargets(LocalDate month, LocalDate today) {
+        if (!tenantLists.isSaved(month)) {
+            saveTenants(month);
+        }
+        return toTargets(month, today);
+    }
+
+    /** payment에만 거래가 있는 지자체는 집계 중인 월 정산을 만든다. 모두 만들었을 때만 그 달의 목록을 다시 보지 않는다. */
+    private void saveTenants(LocalDate month) {
+        boolean isAllSaved = true;
         for (String tenantId : payment.listTenants(month)) {
             try {
                 months.createIfAbsent(tenantId, month);
             } catch (RuntimeException e) {
+                isAllSaved = false;
                 log.error("월 정산을 만들지 못했습니다. 다음 날 다시 찾습니다. 지자체 {}, 정산월 {}", tenantId, month, e);
             }
         }
-        return toTargets(month, today);
+        if (!isAllSaved) {
+            return;
+        }
+        try {
+            tenantLists.markSaved(month, databaseTime.now().atOffset(ZoneOffset.UTC));
+        } catch (RuntimeException e) {
+            log.error("지자체 목록을 모두 저장했다고 남기지 못했습니다. 다음 날 목록을 다시 봅니다. 정산월 {}", month, e);
+        }
     }
 
     private List<ClosingTarget> toTargets(LocalDate month, LocalDate today) {

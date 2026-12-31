@@ -454,16 +454,50 @@ class ConfirmMonthlySettlementsTest {
     }
 
     @Test
-    @DisplayName("F-SET-03 1단계 지난달을 모두 확정한 뒤에도 빠진 지자체가 payment 목록에 있으면 찾아 확정한다")
-    void findsTenantAfterClosing() {
-        bothHave(payment("PAY-1", "ITEM-1"));
+    @DisplayName("D-SET-05 지자체 목록을 모두 저장한 달은 확정하지 못한 지자체가 있어도 목록을 다시 묻지 않고 비교한다")
+    void listsTenantsOnce() {
+        collect(payment("PAY-1", "ITEM-1"));
+        payment.hasPaid(payment("PAY-1", item("ITEM-1", 3_000, 3_000, 0)).build());
         confirm.execute();
-
-        payment.hasPaid(paymentOf("002", "PAY-2", "ITEM-2"));
         moveTo("2027-01-02T02:00:00+09:00");
         confirm.execute();
 
+        assertThat(fixture.month("001", DECEMBER)).containsEntry("status", "HOLD");
+        assertThat(payment.countCalls("tenants 2026-12-01")).isEqualTo(1);
+        assertThat(fixture.count("reconciliation_result")).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("D-SET-05 지자체 목록을 모두 저장한 달에 새 지자체의 이벤트가 늦게 와도 다음 날 비교해 확정한다")
+    void closesLateTenant() {
+        bothHave(payment("PAY-1", "ITEM-1"));
+        confirm.execute();
+
+        moveTo("2027-01-02T02:00:00+09:00");
+        bothHave(paymentOf("002", "PAY-2", "ITEM-2"));
+        confirm.execute();
+
         assertThat(fixture.month("002", DECEMBER)).containsEntry("status", "CLOSED");
+    }
+
+    @Test
+    @DisplayName("D-SET-05 지자체 목록을 끝내 받지 못한 달은 달이 바뀌어도 목록부터 다시 본다")
+    void listsTenantsAgainNextMonth() {
+        moveTo("2027-01-31T02:00:00+09:00");
+        bothHave(payment("PAY-1", "ITEM-1"));
+        fixture.closeMonth("001", DECEMBER);
+        payment.hasPaid(paymentOf("002", "PAY-2", "ITEM-2"));
+        payment.fails("tenants 2026-12-01", 4);
+        confirm.execute();
+
+        moveTo("2027-02-01T02:00:00+09:00");
+        confirm.execute();
+
+        assertThat(fixture.month("002", DECEMBER)).containsEntry("status", "CLOSED");
+        assertThat(jdbc.sql("SELECT settlement_month::text FROM monthly_tenant_list ORDER BY 1")
+                        .query(String.class)
+                        .list())
+                .containsExactly("2026-11-01", "2026-12-01", "2027-01-01");
     }
 
     @Test
