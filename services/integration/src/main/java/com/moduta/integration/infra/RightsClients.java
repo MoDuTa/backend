@@ -8,6 +8,14 @@ import tools.jackson.databind.JsonNode;
 public final class RightsClients {
     private RightsClients() {}
 
+    public interface Payment {
+        @PostExchange("/internal/payment/migrated-payments")
+        JsonNode send(@RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body);
+
+        @PostExchange("/internal/payment/migrated-payments/result-queries")
+        JsonNode find(@RequestBody JsonNode body);
+    }
+
     public interface Billing {
         @PostExchange("/internal/billing/successions")
         JsonNode send(@RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body);
