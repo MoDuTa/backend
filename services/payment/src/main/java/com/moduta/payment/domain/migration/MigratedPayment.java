@@ -32,6 +32,7 @@ public class MigratedPayment {
     private String reflectRequestId;
     private String tenantId;
     private String userId;
+    private String legacyOrgId;
     private String sourceSystemId;
     private String legacyPaymentId;
     private @Nullable String sourcePassId;
