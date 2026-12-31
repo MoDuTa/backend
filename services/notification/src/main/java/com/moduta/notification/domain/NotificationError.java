@@ -10,6 +10,7 @@ public enum NotificationError implements ErrorCode {
     NTF_INVALID_REQUEST(400, "요청 값을 확인해 주세요."),
     NTF_ROLE_NOT_ALLOWED(403, "이 기능을 쓸 수 없는 계정입니다."),
     NTF_ACCOUNT_STATUS_VERSION_REQUIRED(403, "다시 로그인해 주세요."),
+    NTF_CONNECTION_NOT_FOUND(404, "접속을 다시 등록해 주세요."),
     NTF_NOTIFICATION_NOT_FOUND(404, "확인할 수 없는 알림입니다."),
     NTF_NOTIFICATION_EXPIRED(404, "조회 기간이 지난 알림입니다. 처리할 업무는 해당 메뉴에서 확인해 주세요."),
     NTF_NOTICE_NOT_FOUND(404, "볼 수 없는 공지입니다."),
