@@ -25,6 +25,12 @@ public enum PolicyError implements ErrorCode {
     POL_SCHEDULE_INVALID(409, "시행 시각을 확인해 주세요."),
     POL_REVIEW_INCOMPLETE(409, "영향받는 예약의 검토가 끝나지 않았습니다."),
     POL_KEY_CONFLICT(409, "이전 요청과 내용이 다릅니다."),
+    POL_IMPORT_CONFLICT(409, "최신 원본 차수와 확정 여부를 확인해 주세요.") {
+        @Override
+        public boolean isFinal() {
+            return true;
+        }
+    },
     POL_CONSENT_CLEARED(409, "정리된 가입 요청입니다."),
     POL_MEMBER_WITHDRAWN(409, "탈퇴한 회원입니다."),
     POL_CONSENT_INPUT_CONFLICT(409, "처음 제출한 내용과 다릅니다."),
