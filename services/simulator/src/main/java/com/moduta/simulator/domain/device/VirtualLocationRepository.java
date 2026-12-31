@@ -245,6 +245,18 @@ public class VirtualLocationRepository {
                 .list();
     }
 
+    /** {@link #findArrivedToLock} 가운데 그 비콘이 있는 대여소에 도착한 단말. 대여소에 있어야 비콘을 인식한다(S2). */
+    public List<String> findArrivedToLockNear(String beaconId, OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT device_id FROM virtual_location
+                WHERE move_to_station_id = (SELECT station_id FROM virtual_beacon WHERE beacon_id = :beaconId) AND
+                """ + IS_ARRIVED_TO_LOCK + " ORDER BY move_arrive_at")
+                .param("beaconId", beaconId)
+                .param("now", now)
+                .query(String.class)
+                .list();
+    }
+
     /** 이번에 인식한 비콘만 바꾼다. 인식하지 못한 쪽은 움직일 때까지 마지막 기록이 남는다(Bike R-BIK-04). */
     public void saveSeen(String deviceId, BeaconSighting seen) {
         SeenBeacon own = seen.own();

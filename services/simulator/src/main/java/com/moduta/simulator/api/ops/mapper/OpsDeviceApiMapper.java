@@ -16,6 +16,8 @@ import com.moduta.simulator.api.ops.dto.ReplaceServerKeysRequest;
 import com.moduta.simulator.api.ops.dto.ReplaceServerKeysResponse;
 import com.moduta.simulator.api.ops.dto.ServerKeyResponse;
 import com.moduta.simulator.api.ops.dto.SignKeyRequest;
+import com.moduta.simulator.api.ops.dto.SwitchAnomalyRequest;
+import com.moduta.simulator.api.ops.dto.SwitchAnomalyResponse;
 import com.moduta.simulator.application.device.dto.BeaconResult;
 import com.moduta.simulator.application.device.dto.ConsoleActionResult;
 import com.moduta.simulator.application.device.dto.DeviceResult;
@@ -28,6 +30,8 @@ import com.moduta.simulator.application.device.dto.PlaceBikesResult;
 import com.moduta.simulator.application.device.dto.PlaceTenantBikesResult;
 import com.moduta.simulator.application.device.dto.ReplaceServerKeysCommand;
 import com.moduta.simulator.application.device.dto.ServerKeyResult;
+import com.moduta.simulator.application.device.dto.SwitchAnomalyCommand;
+import com.moduta.simulator.application.device.dto.SwitchAnomalyResult;
 import com.moduta.simulator.domain.SimulatorErrorCode;
 import com.moduta.simulator.domain.device.Destination;
 import java.time.OffsetDateTime;
@@ -38,10 +42,11 @@ import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.mapstruct.Mapper;
+import org.mapstruct.Mapping;
 import org.mapstruct.NullValueCheckStrategy;
 import org.mapstruct.NullValueMappingStrategy;
 
-/** API-SIM-01~05, 07~09, 11의 요청과 응답. */
+/** API-SIM-01~09, 11의 요청과 응답. */
 @Mapper(
         nullValueMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT,
         nullValueCheckStrategy = NullValueCheckStrategy.ALWAYS)
@@ -62,6 +67,11 @@ public interface OpsDeviceApiMapper {
     OperateBikeCommand toCommand(String operatorId, String bikeNo, OperateBikeRequest request);
 
     OperateBikeResponse toResponse(OperateBikeResult result);
+
+    @Mapping(target = "isEnabled", source = "request.enabled")
+    SwitchAnomalyCommand toCommand(String operatorId, SwitchAnomalyRequest request);
+
+    SwitchAnomalyResponse toResponse(SwitchAnomalyResult result);
 
     default @Nullable Destination toDestination(@Nullable DestinationRequest destination) {
         return destination == null
