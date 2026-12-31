@@ -29,6 +29,8 @@ import tools.jackson.databind.JsonNode;
 @SpringBootTest
 @org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 class IntegrationApplicationTest {
+    @Autowired
+    com.moduta.integration.api.admin.AssetConflictController resolution;
 
     @Autowired
     JdbcClient jdbc;
@@ -1856,17 +1858,47 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
         assertThat(count("exception_case where error_class='ITG_ASSET_RESULT_CONFLICT' and resolved_at is null"))
                 .isOne();
-        String resolve =
-                "update exception_case set action_status='RESOLVED',required_evidence=null,resolved_at=now() where error_class='ITG_ASSET_RESULT_CONFLICT' and resolved_at is null";
+        String conflict = jdbc.sql(
+                        "select exception_id from exception_case where error_class='ITG_ASSET_RESULT_CONFLICT'")
+                .query(String.class)
+                .single();
+        var root = new com.moduta.common.web.user.CurrentUser(
+                "root", com.moduta.common.core.user.UserRole.ROOT, null, null, null, null, null, null);
+        var evidence = new com.moduta.integration.api.admin.AssetConflictController.Evidence("record1");
+        var citizen = new com.moduta.common.web.user.CurrentUser(
+                "citizen", com.moduta.common.core.user.UserRole.CITIZEN, null, null, null, null, null, null);
+        assertThatThrownBy(() -> resolution.resolve(citizen, "001", conflict, evidence))
+                .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+
+        assertThatThrownBy(() -> resolution.resolve(root, "002", conflict, evidence))
+                .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
         transactions.executeWithoutResult(t -> {
-            assertThat(jdbc.sql(resolve).update()).isOne();
+            jdbc.sql(
+                            "update exception_case set action_status='CLOSED',required_evidence=null,resolved_at=now() where exception_id=?")
+                    .param(conflict)
+                    .update();
+            assertThat(count("asset_submission where next_attempt_at is not null"))
+                    .isZero();
+            t.setRollbackOnly();
+        });
+        transactions.executeWithoutResult(t -> {
+            jdbc.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,is_correction,opened_at)
+select 'another',target_kind,target_ref,stage_code,repeat('f',64),error_class,file_kind,'NEEDED','SERVICE_RECORD',false,now()
+from exception_case where exception_id=?
+""").param(conflict).update();
+            resolution.resolve(root, "001", "another", evidence);
+            assertThat(count("asset_submission where next_attempt_at is not null"))
+                    .isZero();
+            resolution.resolve(root, "001", conflict, evidence);
             assertThat(count("asset_submission where next_attempt_at is not null"))
                     .isOne();
             t.setRollbackOnly();
         });
         assertThat(count("asset_submission where next_attempt_at is not null")).isZero();
-        assertThat(jdbc.sql(resolve).update()).isOne();
-        assertThat(jdbc.sql(resolve).update()).isZero();
+        resolution.resolve(root, "001", conflict, evidence);
+        resolution.resolve(root, "001", conflict, evidence);
+        assertThat(count("recovery_history where actor_id='root'")).isOne();
         row.put("sourceKey", "001-B2");
         applyAssets.execute(id);
 

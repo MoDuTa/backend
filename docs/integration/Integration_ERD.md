@@ -265,7 +265,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `closure_review` | 전송 뒤 결과를 잃은 요청의 종료 대조·인계 | 운영 종료 뒤 확인 기록 | `r001_integration` | 종료 당시 미확정 요청 수 |
 | `recovery_task` | 동일 범위의 자동 복구와 다음 실행 근거 | 후속 처리 기록·복구·예외 이력 | `r001_integration` | 복구 대상 단계·업무 번호별 1건 |
 | `exception_case` | 한 번의 원본 정정 또는 업무 확인이 필요한 예외 | 복구·예외 이력 | `r001_integration` | 대상별 독립 예외 수 |
-| `recovery_history` | 자동 복구 시도 또는 MASTER의 조치 근거 한 건 | 복구·예외 이력 | `r001_integration` | 실행·조치 횟수 합 |
+| `recovery_history` | 자동 복구 시도 또는 MASTER·ROOT의 조치 근거 한 건 | 복구·예외 이력 | `r001_integration` | 실행·조치 횟수 합 |
 | `alert_request` | 재발행 때 유지할 업무 원인 번호와 최초 요청 | 알림 요청 기록 | `r001_integration` | 서로 다른 알림 원인 수 |
 | `guidance_list` | 기관·이관별 최신 안내 명단과 검증 근거 | 종료 안내 명단 | `r001_integration` | 0건 포함 이관 범위 수 |
 | `guidance_member` | 최신 안내 명단의 계정 요청 번호 | 종료 안내 명단 | `r001_integration` | 범위별 미완료 고유 요청 수 |
@@ -1314,7 +1314,7 @@ Tenant 원본의 연결 실패·시간 초과 등 연속 무응답은 `timeout_c
 | `task_id` | varchar(40) | Y | — | 자동 복구 작업 | 04·14·15 |
 | `exception_id` | varchar(40) | Y | — | 예외에 대한 조치 | 02·12·15 |
 | `action_ref` | varchar(40) | N | — | 동일 조치의 재실행을 구분하는 번호 | 02·04·12·14·15 |
-| `actor_id` | varchar(40) | Y | — | 소속 MASTER 번호. 자동 실행이면 없음 | 02·12 |
+| `actor_id` | varchar(40) | Y | — | 소속 MASTER 또는 종료 후 결과 모순을 해결한 ROOT 번호. 자동 실행이면 없음 | 02·12 |
 | `occurred_at` | timestamptz | N | — | 처리 시각 | 02·04·12·14·15 |
 | `result_code` | varchar(40) | N | — | 실행 결과 분류 | 02·04·12·14·15 |
 | `reason_code` | varchar(40) | Y | — | 관리자가 선택한 처리 사유. 자동 처리 시 없음 | 02·12 |
