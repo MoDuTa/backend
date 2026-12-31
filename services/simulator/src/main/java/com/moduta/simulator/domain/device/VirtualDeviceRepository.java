@@ -218,6 +218,27 @@ public class VirtualDeviceRepository {
                 .orElse(null);
     }
 
+    /**
+     * 식별번호가 연결되지 않은 단말도 잠근다.
+     *
+     * @return 잠근 뒤에 읽은 자전거. 연결되지 않았으면 null
+     */
+    public @Nullable String lockAndFindBikeNo(String deviceId) {
+        return jdbc.sql("SELECT bike_no FROM virtual_device WHERE device_id = :deviceId FOR UPDATE")
+                .param("deviceId", deviceId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+    }
+
+    /** 식별번호가 연결되지 않은 단말도 센다. */
+    public int countByIds(Collection<String> deviceIds) {
+        return jdbc.sql("SELECT count(*) FROM virtual_device WHERE device_id = ANY(:ids)")
+                .param("ids", array(deviceIds))
+                .query(Integer.class)
+                .single();
+    }
+
     public void open(String deviceId) {
         jdbc.sql("UPDATE virtual_device SET lock_state = 'OPEN' WHERE device_id = :deviceId")
                 .param("deviceId", deviceId)
@@ -234,6 +255,40 @@ public class VirtualDeviceRepository {
                         "UPDATE virtual_device SET lock_state = 'LOCKED' WHERE device_id = :deviceId AND lock_state = 'OPEN'")
                 .param("deviceId", deviceId)
                 .update();
+    }
+
+    /**
+     * 잠겨 있을 때만 연다.
+     *
+     * @return 이미 열려 있으면 0
+     */
+    public int openIfLocked(String deviceId) {
+        return jdbc.sql(
+                        "UPDATE virtual_device SET lock_state = 'OPEN' WHERE device_id = :deviceId AND lock_state = 'LOCKED'")
+                .param("deviceId", deviceId)
+                .update();
+    }
+
+    /** 부팅 번호를 올리고 경과 시간을 처음부터 센다. */
+    public void reboot(String deviceId, OffsetDateTime now) {
+        jdbc.sql("UPDATE virtual_device SET boot_no = boot_no + 1, booted_at = :now WHERE device_id = :deviceId")
+                .param("now", now)
+                .param("deviceId", deviceId)
+                .update();
+    }
+
+    /**
+     * 지금 지자체에 보낼 사건이 있으면 보낼 시각을 당긴다.
+     *
+     * @return 보낼 사건이 없거나 식별번호가 연결되지 않았으면 0
+     */
+    public int sendPendingAt(String deviceId, OffsetDateTime sendAt) {
+        return jdbc.sql("""
+                UPDATE virtual_device d SET next_event_send_at = :sendAt
+                WHERE d.device_id = :deviceId
+                  AND EXISTS (SELECT 1 FROM pending_event p
+                              WHERE p.device_id = d.device_id AND p.tenant_id = d.tenant_id)
+                """).param("sendAt", sendAt).param("deviceId", deviceId).update();
     }
 
     /** 붙인 순번을 올리고, 지금 보낸 것이 확인되지 않았을 때 다시 보낼 시각을 정한다. */

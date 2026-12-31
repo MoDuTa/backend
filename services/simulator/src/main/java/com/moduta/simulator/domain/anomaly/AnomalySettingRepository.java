@@ -2,12 +2,16 @@ package com.moduta.simulator.domain.anomaly;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.data.repository.Repository;
 
 /** 이상 재현 설정(R-SIM-06). */
-public interface AnomalySettingRepository extends Repository<AnomalySetting, AnomalySettingId> {
+public interface AnomalySettingRepository
+        extends Repository<AnomalySetting, AnomalySettingId>, AnomalySettingRepositoryCustom {
+
+    Optional<AnomalySetting> findById(AnomalySettingId id);
 
     List<AnomalySetting> findByTargetTypeAndTargetId(AnomalyTargetType targetType, String targetId);
 
