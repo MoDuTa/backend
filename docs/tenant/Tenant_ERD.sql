@@ -531,49 +531,75 @@ COMMENT ON COLUMN rental_handover_check.invalidated_at IS '검증 무효화 시�
 COMMENT ON COLUMN rental_handover_check.has_linked_rides IS '확인 당시 회원 연결 대여 존재 여부';
 COMMENT ON COLUMN rental_handover_check.has_viewable_rides IS '확인 당시 시민 상세 조회 가능 대여 존재 여부';
 
--- 검증 완료 이벤트에는 공개된 결과 7개만 허용한다. 시각 형식과 실제 관측은 수신 단계에서 대조한다.
-CREATE FUNCTION valid_gateway_result(r jsonb) RETURNS boolean
+-- 검증 완료 이벤트는 Pod별로 명세의 9개 필드만 허용한다. 시각 형식과 실제 관측은 수신 단계에서 대조한다.
+CREATE FUNCTION valid_gateway_result(r jsonb, verification_type varchar) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT AS $$
   SELECT jsonb_typeof(r)='object'
     AND jsonb_typeof(r->'podUid')='string' AND r->>'podUid' ~ '^[^[:space:]]+$'
     AND jsonb_typeof(r->'configVersion')='string' AND r->>'configVersion' ~ '^[^[:space:]]+$'
     AND jsonb_typeof(r->'checkedAt')='string' AND btrim(r->>'checkedAt')<>''
     AND r - ARRAY['podUid','configVersion','checkedAt']::text[] =
-      '{"regionalDetailStatus":410,"regionalForwardCount":0,"centralDetailStatus":200,"otherTenantsPassed":true}'::jsonb
+      '{"regionalDetailStatus":410,"regionalForwardCount":0,"centralRouteVerified":true,"otherTenantsPassed":true}'::jsonb
+      || CASE
+           WHEN verification_type='WITH_HISTORY'
+             THEN '{"centralDetailStatus":200,"centralResponseCode":null}'::jsonb
+           WHEN verification_type IN ('ZERO_HISTORY','WITHDRAWN_ONLY','EXPIRED_ONLY')
+             THEN '{"centralDetailStatus":404,"centralResponseCode":"RNT_RIDE_NOT_FOUND"}'::jsonb
+           WHEN verification_type='NEVER_DEPLOYED'
+             THEN '{"centralDetailStatus":409,"centralResponseCode":"RNT_DETAIL_NOT_SWITCHED"}'::jsonb
+         END
 $$;
 
 CREATE TABLE gateway_evidence (
   gateway_check_id bigint GENERATED ALWAYS AS IDENTITY NOT NULL CONSTRAINT pk_gateway_evidence PRIMARY KEY,
   history_id bigint NOT NULL REFERENCES status_history (history_id) ON DELETE RESTRICT,
-  verify_round bigint NOT NULL,
+  verification_type varchar(32),
+  verify_round bigint,
+  observation_id text,
+  deployment_evidence_id text,
   evidence_id text NOT NULL,
   gateway_results jsonb,
   verified_at timestamptz,
   invalidation_reason varchar(32),
   invalidated_at timestamptz,
   CONSTRAINT uq_gateway_evidence UNIQUE (history_id,evidence_id),
-  CONSTRAINT ck_gateway_scope CHECK (verify_round BETWEEN 1 AND 9007199254740991 AND btrim(evidence_id)<>''),
+  CONSTRAINT ck_gateway_scope CHECK (
+    evidence_id ~ '[^[:space:]]'
+    AND (verify_round IS NULL OR verify_round BETWEEN 1 AND 9007199254740991)
+    AND (verify_round IS NULL)=(verification_type IS NOT DISTINCT FROM 'NEVER_DEPLOYED')
+    AND CASE WHEN verified_at IS NULL THEN
+      -- EV-INF-05에는 유형과 대조 번호가 없다. 차수가 null일 때만 미배포로 구분한다.
+      (verification_type IS NULL OR verification_type='NEVER_DEPLOYED')
+      AND observation_id IS NULL AND deployment_evidence_id IS NULL
+    ELSE
+      verification_type IS NOT NULL AND observation_id IS NOT NULL AND observation_id ~ '[^[:space:]]'
+      AND (deployment_evidence_id IS NOT NULL)=(verification_type='NEVER_DEPLOYED')
+      AND (deployment_evidence_id IS NULL OR deployment_evidence_id ~ '[^[:space:]]')
+    END),
   CONSTRAINT ck_gateway_invalidation CHECK (
     (invalidated_at IS NULL)=(invalidation_reason IS NULL)
-    AND (invalidation_reason IS NULL OR invalidation_reason IN ('CONFIG_CHANGED','ROLLBACK','POD_REPLACED'))),
+    AND (invalidation_reason IS NULL OR invalidation_reason IN ('CONFIG_CHANGED','ROLLBACK','POD_REPLACED','HISTORY_ACCESS_CHANGED'))),
   CONSTRAINT ck_gateway_results CHECK (
     (verified_at IS NOT NULL OR invalidated_at IS NOT NULL)
     AND (verified_at IS NULL)=(gateway_results IS NULL)
     AND (gateway_results IS NULL OR (
       jsonb_typeof(gateway_results)='array' AND jsonb_array_length(gateway_results)=2
-      AND valid_gateway_result(gateway_results->0) IS TRUE
-      AND valid_gateway_result(gateway_results->1) IS TRUE
+      AND valid_gateway_result(gateway_results->0, verification_type) IS TRUE
+      AND valid_gateway_result(gateway_results->1, verification_type) IS TRUE
       AND gateway_results #>> '{0,configVersion}' = gateway_results #>> '{1,configVersion}'
       AND gateway_results #>> '{0,podUid}' <> gateway_results #>> '{1,podUid}')))
 );
 COMMENT ON TABLE gateway_evidence IS 'Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60';
 COMMENT ON COLUMN gateway_evidence.gateway_check_id IS '증빙 행 번호';
 COMMENT ON COLUMN gateway_evidence.history_id IS '실제 종료 적용 이력';
-COMMENT ON COLUMN gateway_evidence.verify_round IS '중앙 인수 검증 차수';
+COMMENT ON COLUMN gateway_evidence.verification_type IS '검증 유형, 실제 차수의 무효화 선도착 시 미상';
+COMMENT ON COLUMN gateway_evidence.verify_round IS '중앙 인수 검증 차수, NEVER_DEPLOYED만 NULL';
+COMMENT ON COLUMN gateway_evidence.observation_id IS '독립 관측 참조, 완료 시 필수';
+COMMENT ON COLUMN gateway_evidence.deployment_evidence_id IS '미배포 증빙 참조, 미배포 완료 증빙에만 필수';
 COMMENT ON COLUMN gateway_evidence.evidence_id IS '인프라 증빙 번호';
-COMMENT ON COLUMN gateway_evidence.gateway_results IS '두 Pod의 검증 결과';
+COMMENT ON COLUMN gateway_evidence.gateway_results IS '두 Pod별 지역 차단·유형별 중앙 응답·타 지역 검증';
 COMMENT ON COLUMN gateway_evidence.verified_at IS '인프라 최종 확인 시각';
-COMMENT ON COLUMN gateway_evidence.invalidation_reason IS '증빙 무효화 사유';
+COMMENT ON COLUMN gateway_evidence.invalidation_reason IS '증빙 무효화 사유, HISTORY_ACCESS_CHANGED 포함';
 COMMENT ON COLUMN gateway_evidence.invalidated_at IS '증빙 무효화 시각';
 
 CREATE TABLE teardown_approval (
@@ -605,9 +631,11 @@ BEGIN
     THEN RAISE EXCEPTION 'expected deployment' USING ERRCODE='23514'; END IF;
   ELSIF TG_TABLE_NAME='gateway_evidence' THEN
     IF TG_OP='UPDATE' AND (OLD.invalidated_at IS NOT NULL OR NEW.invalidated_at IS NULL OR
-        (NEW.gateway_check_id,NEW.history_id,NEW.verify_round,NEW.evidence_id,NEW.gateway_results,NEW.verified_at)
+        (NEW.gateway_check_id,NEW.history_id,NEW.verification_type,NEW.verify_round,
+         NEW.observation_id,NEW.deployment_evidence_id,NEW.evidence_id,NEW.gateway_results,NEW.verified_at)
         IS DISTINCT FROM
-        (OLD.gateway_check_id,OLD.history_id,OLD.verify_round,OLD.evidence_id,OLD.gateway_results,OLD.verified_at))
+        (OLD.gateway_check_id,OLD.history_id,OLD.verification_type,OLD.verify_round,
+         OLD.observation_id,OLD.deployment_evidence_id,OLD.evidence_id,OLD.gateway_results,OLD.verified_at))
     THEN RAISE EXCEPTION 'immutable evidence' USING ERRCODE='23514'; END IF;
     IF NOT EXISTS (SELECT FROM status_history WHERE history_id=NEW.history_id AND operation_status='ENDED')
     THEN RAISE EXCEPTION 'expected termination' USING ERRCODE='23514'; END IF;

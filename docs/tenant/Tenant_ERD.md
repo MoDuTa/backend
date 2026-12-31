@@ -714,14 +714,21 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 |---|---|---|---|---|---|
 | `gateway_check_id` PK | bigint | N | IDENTITY | 증빙 행 번호 | 12 |
 | `history_id` FK | bigint | N | 없음 | 실제 종료 적용 이력 | 12 |
-| `verify_round` | bigint | N | 없음 | 중앙 인수 검증 차수 | 12 |
+| `verification_type` | varchar(32) | Y | 없음 | 검증 유형, 실제 차수의 무효화 선도착 시 미상 | 12 |
+| `verify_round` | bigint | Y | 없음 | 중앙 인수 검증 차수, NEVER_DEPLOYED만 NULL | 12 |
+| `observation_id` | text | Y | 없음 | 독립 관측 참조, 완료 시 필수 | 12 |
+| `deployment_evidence_id` | text | Y | 없음 | 미배포 증빙 참조, 미배포 완료 증빙에만 필수 | 12 |
 | `evidence_id` | text | N | 없음 | 인프라 증빙 번호 | 12 |
-| `gateway_results` | jsonb | Y | 없음 | 두 Pod의 검증 결과 | 12 |
+| `gateway_results` | jsonb | Y | 없음 | 두 Pod별 지역 차단·유형별 중앙 응답·타 지역 검증 | 12 |
 | `verified_at` | timestamptz | Y | 없음 | 인프라 최종 확인 시각 | 12 |
-| `invalidation_reason` | varchar(32) | Y | 없음 | 증빙 무효화 사유 | 12 |
+| `invalidation_reason` | varchar(32) | Y | 없음 | 증빙 무효화 사유, HISTORY_ACCESS_CHANGED 포함 | 12 |
 | `invalidated_at` | timestamptz | Y | 없음 | 증빙 무효화 시각 | 12 |
 
-지역·종료 적용 번호로 `status_history`의 실제 종료 행을 찾는다. `uq_gateway_evidence`로 같은 종료 건과 증빙 번호를 한 번만 저장한다. 차수가 다른 동일 번호를 덮어쓰지 않는다. `ck_gateway_scope`는 검증 차수·증빙 번호, `ck_gateway_invalidation`은 무효화 사유와 시각, `ck_gateway_results`는 확인 시각, 서로 다른 두 UID와 동일 설정 버전을 검사한다. `valid_gateway_result`는 각 Pod의 필드 7개와 통과 값(410·0·200·true)을 검사한다. EV-INF-05만 먼저 도착해도 한 행을 남긴다. EV-INF-04 수신 시 차수·승인 설정·실제 결과와 시각 형식을 대조한다. 대조할 원본이 없으면 승인하지 않는다.
+지자체·종료 적용 번호로 `status_history`의 실제 종료 행을 찾는다. `uq_gateway_evidence`로 같은 종료 건과 증빙 번호를 한 번만 저장한다. 같은 차수에서 증빙을 교체해도 이전 번호의 이력을 유지한다.
+
+- `ck_gateway_scope`는 [EV-INF-04](Tenant_API명세서.md#gateway-evidence)의 검증 유형과 차수·독립 관측·미배포 참조를 검사한다. `NEVER_DEPLOYED`만 차수가 없고 완료 시 미배포 증빙이 필요하다. 나머지는 1 이상 9007199254740991 이하의 실제 차수다.
+- `ck_gateway_results`는 완료 시각과 함께 서로 다른 두 UID와 동일 설정 버전을 요구한다. `valid_gateway_result`는 Pod마다 9개 필드로 지역 410·전달 0건, 중앙 실제 처리, 타 지역 성공을 확인한다. 중앙 상태와 업무 코드는 `WITH_HISTORY` 200·null, `ZERO_HISTORY`·`WITHDRAWN_ONLY`·`EXPIRED_ONLY` 404·`RNT_RIDE_NOT_FOUND`, `NEVER_DEPLOYED` 409·`RNT_DETAIL_NOT_SWITCHED`만 허용한다. 수신 시 시각 형식·순서와 [유형별 근거](Tenant_API명세서.md#api-tnt-35)를 확인한다. 관측 번호만 있거나 승인 설정·대상 Pod·처리 기록을 독립적으로 확인할 수 없으면 승인하지 않는다.
+- `ck_gateway_invalidation`은 무효화 시각과 사유(`CONFIG_CHANGED`, `ROLLBACK`, `POD_REPLACED`, `HISTORY_ACCESS_CHANGED`)를 함께 요구한다. EV-INF-05가 먼저 오면 완료 시각·결과·두 참조는 비운다. 명시적 null 차수는 미배포 유형으로만 구분하고 실제 차수면 유형을 비운다. 이 행은 미배포 판정이나 승인 근거가 될 수 없다. `trg_guard_evidence`는 완료 내용 변경과 무효화 후 갱신을 막는다. 지연·중복 완료로 복원하지 않는다.
 
 ### 3.14 teardown_approval
 
@@ -734,7 +741,7 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 | `gateway_check_id` FK | bigint | N | 없음 | 승인한 검증 증빙 | 12 |
 | `approved_at` | timestamptz | N | 없음 | Tenant 승인 시각 | 12 |
 
-`uq_teardown_once`는 번호를 재사용하지 않는 지자체에 철거 작업 하나만 허용한다. `uq_teardown_approval_evidence`로 한 증빙의 중복 승인을 막는다. 지자체 행 잠금 후 같은 작업에 새 승인 행을 추가한다. `ix_teardown_approval_latest`로 가장 큰 승인 순번 한 건을 먼저 찾고, 그 뒤에 무효화 여부를 검사한다. 무효화 시 과거 승인으로 돌아가지 않는다. 현재 검증 차수와 설정, 업무별 선행 조건은 승인·재승인·실행 직전 조회마다 다시 확인한다.
+`uq_teardown_once`는 번호를 재사용하지 않는 지자체에 철거 작업 하나만 허용한다. `uq_teardown_approval_evidence`로 한 증빙의 중복 승인을 막는다. 지자체 행 잠금 후 같은 작업에 새 승인 행을 추가한다. `ix_teardown_approval_latest`로 가장 큰 승인 순번 한 건을 먼저 찾고, 그 뒤에 무효화 여부를 검사한다. 무효화 시 과거 승인으로 돌아가지 않는다. 현재 검증 유형·차수(미배포는 별도 증빙)와 설정, 업무별 선행 조건은 승인·재승인·실행 직전 조회마다 다시 확인한다.
 
 **연동 이력 보호** · `guard_infra_record`는 중단 요청의 대상 작업과 최초 결과, 종료 이력과 증빙의 무효화, 승인과 현재 철거 작업의 관할을 검사한다. `trg_guard_cancel`은 미회신 건만 갱신하고, `trg_guard_evidence`는 기존 검증 결과를 보존한 최초 무효화만 허용한다. `trg_guard_approval`은 같은 지자체의 정리 완료·최신 종료 이력과 유효한 증빙이 연결된 대기 작업에만 이력을 추가한다. 승인 시 서비스가 지자체와 작업·증빙을 같은 순서로 잠그고 [API-TNT-34](Tenant_API명세서.md#api-tnt-34)의 나머지 조건을 검사한다. 승인과 실제 삭제 사이에 바뀐 상태는 삭제 직전에 다시 대조한다.
 
@@ -822,7 +829,7 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 
 | 검토 사항 | 영향 범위 | 협의 대상 | 시점 |
 |---|---|---|---|
-| 지역 증빙 조회 규격과 분할 방식, 인프라 증빙 원본 보존 기간·권한 | decommission_check_history, gateway_evidence | 인프라·지역 서비스 | 실연동 전 |
+| 지역 증빙 조회 규격과 분할 방식, 독립 관측·미배포 증빙 전달과 원본 보존 기간·권한 | decommission_check_history, gateway_evidence | 인프라·지역 서비스 | 실연동 전 |
 | [제안] 정정본 도착 전 지역 준비 완료 보류와 동시 변경 검증 | activation_request | Integration·공통 설계 | 전환 시험 전 |
 | 제출 직전은 계정 사전 등록 완료, 수락 직전은 이관 준비 완료를 요구(D-TNT-54, 12/22 확정). `migration_check`의 `PASS`를 제출 수준과 개시 수준으로 나눌지 검토 | activation_request | 규성·Integration | 전환 시험 전 |
 | [제안] 30초 하한, 1분 갱신, 경보·재전송 기한, 이름 정정 재발행 | 예약·사본 확인·이력 | Rental·Station·인프라 | 연동 시험 전 |
