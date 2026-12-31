@@ -135,8 +135,8 @@ java -cp "BOOT-INF/classes:BOOT-INF/lib/*" com.moduta.rental.regional.RideHandov
 - 외부 API는 Gateway가 붙인 신뢰 헤더(`X-Tenant-ID`, `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Request-ID`)를 씁니다. 아래 요청 표에는 적지 않습니다. 로그인과 역할은 Gateway가, 본인 데이터인지와 자원의 소속 지자체는 rental이 확인합니다. 세션 없음·만료 401, 역할 위반 403, 없는 지자체 404(`GWY_TENANT_NOT_FOUND`), 철거된 지자체 410(`GWY_TENANT_REMOVED`), 사전 조회 한도 초과 429는 Gateway가 답합니다(Gateway D-GWY-14, NF-RNT-06).
 - 지역 rental의 시민 요청은 자전거 식별번호·대여 요청 번호·대여 번호의 앞 3자리로 대상 지자체가 정해집니다(D-RNT-68). 경로의 번호 앞자리가 `X-Tenant-ID`와 다르면 `RNT_TENANT_MISMATCH`로 거절합니다.
 - `/central/rental/...`은 중앙 관리자가 고른 지자체의 지역 rental로 갑니다. 여러 지자체를 함께 보려면 화면이 지자체마다 요청해 모읍니다. 조합 API를 두지 않습니다(D-RNT-145).
-- 내부 API는 `X-Internal-Service`, `X-Internal-Token`, `X-Request-ID`가 필수이고, 지역 rental을 부를 때는 `X-Tenant-ID`도 필수입니다. 아래 요청 표에는 적지 않습니다. 인증 실패는 401 `RNT_INTERNAL_AUTH_REQUIRED`, 허용하지 않은 호출 서비스나 다른 지자체는 403 `RNT_ACCESS_DENIED`입니다.
-- 데이터를 바꾸는 내부 API는 `Idempotency-Key` 헤더에 1장 목록의 업무 번호와 같은 값을 넣습니다. rental은 본문의 업무 번호로 중복을 판정하고, 같은 번호가 같은 내용으로 다시 오면 처음 결과를 돌려줍니다. 같은 번호인데 내용이 다르면 409 `RNT_REQUEST_CONFLICT`입니다. 고정하는 것은 확정된 결과(성공, 최종 거절)뿐이고, '나중에 다시'에 해당하는 응답(503, 이 문서에서 '다시 판정'이라고 적은 것)은 같은 번호로 다시 오면 그때 상태로 다시 판정합니다(공통 규격 3장). 예외는 세 개입니다. API-RNT-52는 다시 온 건을 거절하지 않고 합칩니다. API-RNT-53은 확정하기 전에 같은 번호로 온 묶음을 이어 붙이고, 확정한 뒤에는 `baseAt`과 `sourceCount`만 비교합니다. API-RNT-54는 처음 결과가 아니라 그 차수의 지금 상태로 답합니다. 이 세 API는 `Idempotency-Key` 헤더를 받지 않습니다. 대여 번호와, 이전 지자체 번호·종료 적용 번호·검증 차수의 유일 제약으로 중복을 막기 때문입니다(공통 규격 3장).
+- 내부 API는 `X-Internal-Service`, `X-Internal-Token`, `X-Request-ID`가 필수이고, 지역 rental을 부를 때는 `X-Tenant-ID`도 필수입니다. 아래 요청 표에는 적지 않습니다. 인증 실패는 401 `RNT_INTERNAL_AUTH_REQUIRED`, 허용하지 않은 호출 서비스는 403 `RNT_ACCESS_DENIED`, 다른 지자체는 403 `RNT_TENANT_MISMATCH`입니다. 부르는 쪽의 처리가 달라 둘을 나눕니다. report는 두 403 가운데 `RNT_TENANT_MISMATCH`만 확정 거절로 저장하고(Report API 명세서 3.4), `RNT_ACCESS_DENIED`는 결과를 모르는 것으로 보아 같은 번호로 다시 보냅니다.
+- 데이터를 바꾸는 내부 API는 `Idempotency-Key` 헤더에 1장 목록의 업무 번호와 같은 값을 넣습니다. rental은 본문의 업무 번호로 중복을 판정하고, 같은 번호가 같은 내용으로 다시 오면 처음 결과를 돌려줍니다. 같은 번호인데 내용이 다르면 409 `RNT_REQUEST_CONFLICT`입니다. 부르는 쪽이 저장했다가 다시 보내도 같은 내용으로 보도록, 시각은 마이크로초로, 신고 위치는 소수점 7자리로 반올림해 비교하고, 세션 종료 증거는 JSON의 키 순서와 상관없이 `signedPayload`와 `signature`의 값을 비교합니다(D-RNT-195·234, 종류마다 비교하는 값은 Rent ERD 3.21). 고정하는 것은 확정된 결과(성공, 최종 거절)뿐이고, '나중에 다시'에 해당하는 응답(503, 이 문서에서 '다시 판정'이라고 적은 것)은 같은 번호로 다시 오면 그때 상태로 다시 판정합니다(공통 규격 3장). 예외는 세 개입니다. API-RNT-52는 다시 온 건을 거절하지 않고 합칩니다. API-RNT-53은 확정하기 전에 같은 번호로 온 묶음을 이어 붙이고, 확정한 뒤에는 `baseAt`과 `sourceCount`만 비교합니다. API-RNT-54는 처음 결과가 아니라 그 차수의 지금 상태로 답합니다. 이 세 API는 `Idempotency-Key` 헤더를 받지 않습니다. 대여 번호와, 이전 지자체 번호·종료 적용 번호·검증 차수의 유일 제약으로 중복을 막기 때문입니다(공통 규격 3장).
 - 제한 시간은 3초입니다. 지역 rental이 첫 승인에서 중앙 rental을 부르는 API-RNT-48은 1초(안)입니다(0.5). 운영 작업이 부르는 API-RNT-53은 30초(안)입니다(D-RNT-209).
 - 운영 작업이 부르는 API-RNT-52~54는 응답이 없거나 5xx면 운영 작업이 30초(안) 간격으로 2번(안)까지 다시 보냅니다. 공통 client의 자동 재시도는 간격 없이 바로 다시 부르므로 쓰지 않습니다(0회). 그래도 실패하면 작업을 실패로 끝내 담당자에게 보이고, 담당자가 다시 실행합니다(D-RNT-209).
 - ID는 문자열, 금액은 정수(원), 차수·순번·버전은 JSON 정수, 시각은 ISO 8601 한국 시간대입니다. 대여 요청 번호(= 대여 번호), 임시잠금 해제 요청 번호, 이관 대여의 이력 번호는 `{지자체 번호}-{UUIDv7}` 40자입니다.
@@ -1832,6 +1832,7 @@ X-Tenant-ID: 001
 | 200 | data.canRentOther | boolean | N | 다른 자전거 대여 가능 여부(자리를 비웠으면 참) |
 | 200 | data.isTheftHold | boolean | N | 도난 보류 여부 |
 | 200 | data.isReleaseLimited | boolean | N | 자리 비우기 한도(24시간 3회)에 걸려 비우지 않았는지(A3) |
+| 200 | data.isRidingAtReport | boolean | N | 신고 당시 대여 중이었는지. 대상의 대여가 있고, 끝나지 않았거나 종료 시각이 `reportedAt`보다 뒤면 참. 도난 전환 전에 한 신고가 늦게 도착한 `RECEIVED_ONLY`(E3)는 `isTheftHold`가 거짓이어도 참. 신고가 늦게 도착해 그사이 대여가 확정됐어도 참(D-RNT-235) |
 
 | `rejectCode` | 발생 조건 | 예외 흐름 |
 |---|---|---|
@@ -1843,7 +1844,7 @@ X-Tenant-ID: 001
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | RNT_INVALID_REQUEST | 형식 오류, 대상 종류와 번호가 맞지 않음 | 입력 검증 |
-| 409 | RNT_REQUEST_CONFLICT | 같은 신고 번호인데 내용이 다름 | 1.2 |
+| 409 | RNT_REQUEST_CONFLICT | 같은 신고 번호인데 내용이 다름. `reporterId`는 대조하지 않음(D-RNT-234) | 1.2 |
 
 ```http
 POST /internal/rental/user-reports/unlock-failures HTTP/1.1
@@ -1858,7 +1859,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"data":{"reportId":"0193d4e7-1da0-7fa4-a501-f4c7b1632201","result":"SLOT_RELEASED","rejectCode":null,"bikeNo":"001-000123","isFinal":true,"existingReportId":null,"canRentOther":true,"isTheftHold":false,"isReleaseLimited":false}}
+{"data":{"reportId":"0193d4e7-1da0-7fa4-a501-f4c7b1632201","result":"SLOT_RELEASED","rejectCode":null,"bikeNo":"001-000123","isFinal":true,"existingReportId":null,"canRentOther":true,"isTheftHold":false,"isReleaseLimited":false,"isRidingAtReport":false}}
 ```
 
 <a id="api-rnt-29" name="api-rnt-29"></a>
@@ -1867,7 +1868,7 @@ Content-Type: application/json
 
 - POST `/internal/rental/user-reports/return-failures` · F-RNT-06 반납 확인 실패 신고 반영 · R-RNT-11, D-RNT-11·12·22·114
 - 호출: 같은 지역 report(Report F-RPT-01 시민 신고 등록 · 접수). 무응답: report가 같은 신고 번호로 다시 보냄.
-- 이용 중·연체 대여면 도난 보류를 겁니다. 세션 종료 증거가 있으면 S2(API-RNT-04)와 같이 남깁니다.
+- 이용 중·연체 대여면 도난 보류를 겁니다. 세션 종료 증거가 있으면 S2(API-RNT-04)와 같이 남깁니다. 저장하는 순서는 ERD 3.21에 있습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1890,6 +1891,7 @@ Content-Type: application/json
 | 200 | data.existingReportId | string | Y | `ALREADY_PENDING`일 때 기존 신고 번호 |
 | 200 | data.bikeNo | string | Y | 그 대여 요청·대여의 자전거 식별번호. 거절이어도 대상을 찾았으면 담음. report가 신고에 남김 |
 | 200 | data.isTheftHold | boolean | N | 도난 보류 여부 |
+| 200 | data.isRidingAtReport | boolean | N | 신고 당시 대여 중이었는지. 기준은 API-RNT-28과 같음. 도난 전환된 대여의 `RECEIVED_ONLY`(A1)는 신고 시각이 전환 시각보다 앞이면 참, 아니면 거짓(D-RNT-235) |
 
 | `rejectCode` | 발생 조건 | 예외 흐름 |
 |---|---|---|
@@ -1901,7 +1903,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | RNT_INVALID_REQUEST | 형식 오류, 신고 위치 없음 | 입력 검증 |
-| 409 | RNT_REQUEST_CONFLICT | 같은 신고 번호인데 내용이 다름 | 1.2 |
+| 409 | RNT_REQUEST_CONFLICT | 같은 신고 번호인데 내용이 다름. `reporterId`는 대조하지 않음(D-RNT-234) | 1.2 |
 
 ```http
 POST /internal/rental/user-reports/return-failures HTTP/1.1
@@ -1916,7 +1918,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"data":{"reportId":"0193d4e7-1da0-7fa4-a501-f4c7b1632202","result":"THEFT_HOLD","rejectCode":null,"bikeNo":"001-000123","isFinal":true,"existingReportId":null,"isTheftHold":true}}
+{"data":{"reportId":"0193d4e7-1da0-7fa4-a501-f4c7b1632202","result":"THEFT_HOLD","rejectCode":null,"bikeNo":"001-000123","isFinal":true,"existingReportId":null,"isTheftHold":true,"isRidingAtReport":true}}
 ```
 
 <a id="api-rnt-30" name="api-rnt-30"></a>
@@ -2072,7 +2074,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | RNT_INVALID_REQUEST | 형식 오류 | 입력 검증 |
-| 409 | RNT_REQUEST_CONFLICT | 같은 신고 번호인데 내용이 다름 | 1.2 |
+| 409 | RNT_REQUEST_CONFLICT | 같은 신고 번호인데 내용이 다름. `reporterId`는 대조하지 않음(D-RNT-234) | 1.2 |
 
 ```http
 POST /internal/rental/theft-reports HTTP/1.1
@@ -2189,7 +2191,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | RNT_INVALID_REQUEST | 형식 오류, 위치 정정인데 대여소 없음 | 입력 검증 |
-| 409 | RNT_REQUEST_CONFLICT | 같은 결정 이력 번호인데 내용이 다름 | 1.2 |
+| 409 | RNT_REQUEST_CONFLICT | 같은 결정 이력 번호인데 내용이 다름. 미발견으로 온 번호가 위치 정정으로 다시 와도 같음(D-RNT-234) | 1.2 |
 
 ```http
 POST /internal/rental/bikes/001-000124/site-checks HTTP/1.1
@@ -2225,7 +2227,7 @@ Content-Type: application/json
 | body | scanId | string | Y | 스캔 고유값(field-ops 발급) | 40자 이하. 멱등 키 |
 | body | scanType | string | Y | `COLLECT` 수거, `RECOVER` 회수, `DOCK` 거치, `CENTER_LOAD` 센터 상차, `CENTER_UNLOAD` 센터 하차 | 값 목록 |
 | body | taskId | string | N | 작업 번호 | 40자 이하. 작업 없이 하는 호출(미배치 최초 거치, 오프라인 입고의 앞 단계, 종료 인계의 정상 하차)은 보내지 않음 |
-| body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음 |
+| body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | stationId | string | 조건 | 수거 대여소 또는 거치 대여소 | `COLLECT`·`DOCK`일 때 필수. 보내면 공백만으로는 안 됨 |
 | body | centerId | string | 조건 | 정비센터 번호 | `CENTER_LOAD`·`CENTER_UNLOAD`일 때 필수. 보내면 공백만으로는 안 됨 |
 | body | scannedAt | string | Y | 스캔 시각 | ISO 8601 |
@@ -2286,7 +2288,7 @@ Content-Type: application/json
 |---|---|---|---|---|---|
 | path | bikeNo | string | Y | 자전거 식별번호 | 형식 |
 | body | intakeId | string | Y | 입고 번호(field-ops 발급) | 40자 이하. 멱등 키 |
-| body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음 |
+| body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | centerId | string | Y | 정비센터 번호 | 40자 이하 |
 | body | intakeAt | string | Y | 입고 시각 | ISO 8601 |
 
@@ -2340,7 +2342,7 @@ Content-Type: application/json
 | path | bikeNo | string | Y | 자전거 식별번호 | 형식 |
 | body | failureReportId | string | Y | 보고 번호(field-ops 발급) | 40자 이하. 멱등 키 |
 | body | taskId | string | Y | 작업 번호 | |
-| body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음 |
+| body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | reportedAt | string | Y | 신고 시각 | ISO 8601 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -2396,7 +2398,7 @@ Content-Type: application/json
 | path | bikeNo | string | Y | 자전거 식별번호 | 형식 |
 | body | scanId | string | Y | 스캔 고유값 | 멱등 키 |
 | body | taskId | string | N | 작업 번호 | 방문 밖에서 발견한 고장은 보내지 않음 |
-| body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음 |
+| body | taskTenantId | string | Y | 작업 지자체 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | faultContent | string | Y | 고장 내용 | 500자 이하(안) |
 | body | foundAt | string | Y | 발견 시각 | ISO 8601 |
 
@@ -2999,7 +3001,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632919
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | path | userId | string | Y | 회원 번호 | UUIDv7 |
-| body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_ACCESS_DENIED`(1.2) |
+| body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | rentRequestId | string | Y | 대여 요청 번호 | 앞 3자리가 `tenantId`. 멱등 키 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -3049,7 +3051,7 @@ Content-Type: application/json
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | path | userId | string | Y | 회원 번호 | UUIDv7 |
-| body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_ACCESS_DENIED`(1.2) |
+| body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | rentRequestId | string | Y | 대여 요청 번호 | 앞 3자리가 `tenantId`. `slotSeq`와 함께 멱등 키 |
 | body | slotSeq | integer | Y | 자리 차수. 한 대여 요청이 자리를 다시 잡거나 해제한 순서 | 1 이상 |
 
@@ -3184,7 +3186,7 @@ Content-Type: application/json
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| path | prevTenantId | string | Y | 이전 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_ACCESS_DENIED`(1.2) |
+| path | prevTenantId | string | Y | 이전 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | endAppliedNo | integer | Y | 종료 적용 번호. 지역 사본의 현재 적용 번호(`tenant_snapshot.applied_no`) | 그 지자체에 이미 기록한 검증이 있으면 그 종료 적용 번호와 같음 |
 | body | rides | object[] | Y | 보존할 건 | 1~500건(안) |
 | body | rides[].rideId | string | Y | 대여 번호 또는 이력 번호 | 앞 3자리가 `prevTenantId`. 한 요청에 같은 번호가 두 번 없음 |
@@ -3256,7 +3258,7 @@ Content-Type: application/json
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| path | prevTenantId | string | Y | 이전 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_ACCESS_DENIED`(1.2) |
+| path | prevTenantId | string | Y | 이전 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | endAppliedNo | integer | Y | 종료 적용 번호. API-RNT-52와 같은 값 | 그 지자체에 이미 기록한 검증이 있으면 그 종료 적용 번호와 같음 |
 | body | verifyRound | integer | Y | 검증 차수 | 1 이상. 멱등 키의 일부 |
 | body | baseAt | string | Y | 원본을 읽은 기준 시각. 원본을 한 번 읽어 보내는 묶음은 모두 같은 값 | ISO 8601. 마이크로초까지 |
@@ -3317,7 +3319,7 @@ Content-Type: application/json
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| path | prevTenantId | string | Y | 이전 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_ACCESS_DENIED`(1.2) |
+| path | prevTenantId | string | Y | 이전 지자체 번호 | `X-Tenant-ID`와 같음. 다르면 403 `RNT_TENANT_MISMATCH`(1.2) |
 | body | endAppliedNo | integer | Y | 종료 적용 번호 | |
 | body | verifyRound | integer | Y | 근거가 되는 검증 차수. 운영 작업이 실행 결과로 보여 준 차수 | 통과한 차수. `SWITCH`는 그 지자체의 가장 큰 차수이고, 마지막으로 무효로 한 뒤에 원본을 읽은 것 |
 | body | action | string | Y | `SWITCH` 조회 전환, `INVALIDATE` 검증 무효·전환 되돌림. 전환하기 전의 통과한 차수도 무효로 할 수 있음 | 값 목록 |
@@ -4083,8 +4085,8 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_DEVICE_RESPONSE_INVALID | 400 | 자전거 응답을 확인하지 못했습니다. 다시 시도해 주세요 | API-RNT-03 · F-RNT-01 E9 / API-RNT-08 · F-RNT-04 E6 | `attemptDeadlineAt` 전이면, 첫 승인과 API-RNT-08은 같은 허가 토큰으로 단말 응답을 다시 받아. 대여를 다시 승인한 것이면 허가 토큰을 다시 받아(API-RNT-02) |
 | RNT_DEVICE_SIGNATURE_INVALID | 401 | 단말 서명이 맞지 않습니다 | API-RNT-11·12 · F-RNT-16 E1 | 안 함. 단말은 주기대로 다시 보냄 |
 | RNT_INTERNAL_AUTH_REQUIRED | 401 | 내부 호출 인증이 필요합니다 | 내부 API 전체 · 1.2 | 인증 값을 고친 뒤 |
-| RNT_ACCESS_DENIED | 403 | 권한이 없습니다 | API-RNT-13~22·26·27 · R-RNT-13, F-RNT-12 E1, F-RNT-14 E1, F-RNT-15 / 내부 API의 허용하지 않은 호출 서비스 | 안 함 |
-| RNT_TENANT_MISMATCH | 403 | 이 지역의 자전거·대여가 아닙니다 | API-RNT-01 · 1.2 / API-RNT-10 · D-RNT-164 / API-RNT-32 / API-RNT-44·45 · F-RNT-35 E2 | 안 함 |
+| RNT_ACCESS_DENIED | 403 | 권한이 없습니다 | API-RNT-13~22·26·27 · R-RNT-13, F-RNT-12 E1, F-RNT-14 E1, F-RNT-15 / 내부 API의 허용하지 않은 호출 서비스 · 1.2 | 안 함 |
+| RNT_TENANT_MISMATCH | 403 | 이 지역의 자전거·대여가 아닙니다 | API-RNT-01 · 1.2 / API-RNT-10 · D-RNT-164 / API-RNT-32 / API-RNT-44·45 · F-RNT-35 E2 / 내부 API의 다른 지자체 · 1.2 | 안 함 |
 | RNT_NOT_OWNER | 403 | 본인의 대여 요청이 아닙니다 | API-RNT-05 · F-RNT-17 E2 | 안 함 |
 | RNT_BIKE_NOT_FOUND | 404 | 자전거 번호를 다시 확인해 주세요 | API-RNT-01 · F-RNT-01 E2 / API-RNT-04·11·12 · F-RNT-16 E2 / API-RNT-16 · F-RNT-13 E1 / API-RNT-22 | 사본을 맞춘 뒤 다시 시도 가능 |
 | RNT_RENT_REQUEST_NOT_FOUND | 404 | 대여 요청을 찾을 수 없습니다. QR부터 다시 해 주세요 | API-RNT-02·03·21 · 입력 검증 / API-RNT-46 · F-RNT-33 E7 | 안 함 |

@@ -340,7 +340,7 @@ erDiagram
 
 1. 유일 제약. 같은 단말 사건, 같은 신고·스캔, 같은 알림, 같은 차수가 두 번 들어가지 않게 합니다. `INSERT … ON CONFLICT DO NOTHING`이 1건일 때만 다음 일을 합니다.
 2. 조건을 건 갱신. `UPDATE … WHERE 번호 = ? AND status = 이전 상태`처럼 읽은 값을 조건에 넣고, 바뀐 행이 1일 때만 같은 트랜잭션에서 이벤트와 알림을 넣습니다. 두 pod의 스케줄이 같은 대여를 잡아도 한쪽만 1건이 됩니다.
-3. 행 잠금. 대여소별 재고의 수량과 차수는 `station_stock` 행을 잡고 바꿉니다(D-RNT-107). 신고 처리 결정은 대여, 자전거, 신고 행을 잡고 판정합니다(D-RNT-178, 3.21). 잠금 결과의 반영과 요금 미확정 대여의 첫 확정은 대여 행을 잡고 판정합니다(D-RNT-181, 3.4). 중앙의 자리 잡기, 다시 잡기, 해제는 `user_slot` 행을 잡고 해제 기록을 확인합니다(D-RNT-211, 3.36). 탈퇴 처리와 이용 내역의 회원 번호 저장도 이 행을 먼저 잡습니다(D-RNT-202, 3.40). 한 지자체의 철거 전 상세 보존, 검증 확정, 조회 전환은 지자체 번호로 트랜잭션 advisory 잠금을 잡아 차례로 처리합니다(D-RNT-210, 3.43).
+3. 행 잠금. 대여소별 재고의 수량과 차수는 `station_stock` 행을 잡고 바꿉니다(D-RNT-107). 신고 처리 결정은 대여, 자전거, 신고 행을, 신고 접수는 대여(없으면 대여 요청)와 자전거 행을 잡고 판정합니다(D-RNT-178·234, 세션 종료 증거가 있을 때의 순서는 3.21). 잠금 결과의 반영과 요금 미확정 대여의 첫 확정은 대여 행을 잡고 판정합니다(D-RNT-181, 3.4). 중앙의 자리 잡기, 다시 잡기, 해제는 `user_slot` 행을 잡고 해제 기록을 확인합니다(D-RNT-211, 3.36). 탈퇴 처리와 이용 내역의 회원 번호 저장도 이 행을 먼저 잡습니다(D-RNT-202, 3.40). 한 지자체의 철거 전 상세 보존, 검증 확정, 조회 전환은 지자체 번호로 트랜잭션 advisory 잠금을 잡아 차례로 처리합니다(D-RNT-210, 3.43).
 
 ### 지역 rental
 
@@ -1204,21 +1204,21 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `request_type` | varchar(20) | N | 없음 | 요청 종류 | F-RNT-07·21·24·25 |
-| `request_id` | varchar(80) | N | 없음 | 요청의 번호. 종류마다 다름 | F-RNT-07·21·24·25 |
-| `bike_no` | varchar(10) | Y | 없음 | 대상 자전거 | F-RNT-07·21·24·25 |
-| `observed_at` | timestamptz | Y | 없음 | 현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) | F-RNT-07·24·25 |
-| `content_hash` | varchar(64) | Y | 없음 | 받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업에도 넣음(D-RNT-195) | F-RNT-07·24 |
-| `result_code` | varchar(30) | N | 없음 | 확정한 결과 코드. 거절이면 거절 사유 | F-RNT-07·21·24·25 |
-| `result` | jsonb | Y | 없음 | 처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 | F-RNT-07·21·24·25 |
-| `processed_at` | timestamptz | N | 없음 | 처리 시각 | F-RNT-07·21·24·25 |
+| `request_type` | varchar(20) | N | 없음 | 요청 종류 | F-RNT-05·06·07·21·24·25 |
+| `request_id` | varchar(80) | N | 없음 | 요청의 번호. 종류마다 다름 | F-RNT-05·06·07·21·24·25 |
+| `bike_no` | varchar(10) | Y | 없음 | 대상 자전거 | F-RNT-05·06·07·21·24·25 |
+| `observed_at` | timestamptz | Y | 없음 | 현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) | F-RNT-05·06·07·21·24·25 |
+| `content_hash` | varchar(64) | Y | 없음 | 받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업(D-RNT-195)과 report의 다른 요청(D-RNT-234)에도 넣음 | F-RNT-05·06·07·21·24·25 |
+| `result_code` | varchar(30) | N | 없음 | 확정한 결과 코드. 거절이면 거절 사유 | F-RNT-05·06·07·21·24·25 |
+| `result` | jsonb | Y | 없음 | 처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 | F-RNT-05·06·07·21·24·25 |
+| `processed_at` | timestamptz | N | 없음 | 처리 시각 | F-RNT-05·06·07·21·24·25 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
 | PK | `pk_external_request` | `request_type, request_id` | 같은 스캔·신고·정비 완료는 한 번만 반영 | NF-RNT-02, 부록 B.1 |
-| CHECK | `ck_extreq_type` | `request_type IN ('THEFT_REPORT','BREAKDOWN','NOT_FOUND','LOCATION_FIX','SCAN','INBOUND','RECOVERY_FAIL','FIELD_FAULT','REPAIR_DONE','REPORT_DECISION')` | 허용된 요청 종류 | 부록 B.1 |
+| CHECK | `ck_extreq_type` | `request_type IN ('UNLOCK_FAIL','RETURN_FAIL','THEFT_REPORT','BREAKDOWN','NOT_FOUND','LOCATION_FIX','SCAN','INBOUND','RECOVERY_FAIL','FIELD_FAULT','REPAIR_DONE','REPORT_DECISION')` | 허용된 요청 종류 | 부록 B.1 |
 | CHECK | `ck_extreq_decision` | `request_type <> 'REPORT_DECISION' OR (content_hash IS NOT NULL AND result IS NOT NULL)` | 신고 처리 결정에는 대조할 해시와 돌려줄 응답이 있음 | D-RNT-178 |
 | INDEX | `ix_extreq_bike` | `(bike_no, processed_at DESC)` | 자전거의 현장 작업 이력 | F-RNT-13 |
 
@@ -1244,10 +1244,30 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `FIELD_FAULT` | 자전거, 작업 번호, 발견 시각, 고장 내용 |
 | `REPAIR_DONE` | 자전거, 자전거 버전 |
 
+**report의 다른 요청(`UNLOCK_FAIL`, `RETURN_FAIL`, `THEFT_REPORT`, `BREAKDOWN`, `NOT_FOUND`, `LOCATION_FIX`)의 처리 순서.** 한 트랜잭션에서 판정할 행을 잠근 뒤 저장된 결과를 찾고, 없으면 판정해 신고·대여·자전거의 변경, 아웃박스, 이 행을 함께 커밋합니다(D-RNT-234). 200으로 답한 결과는 접수와 거절은 물론 처리 전 신고가 있다는 답(`ALREADY_PENDING`)까지 모두 저장합니다. report는 이 답을 받으면 신고를 닫으므로, 늦게 도착한 같은 요청이 나중에 새로 접수되면 안 됩니다.
+
+- **잠그는 순서**: `UNLOCK_FAIL`, `RETURN_FAIL`, `THEFT_REPORT`는 신고 처리 결정의 2단계와 같이 대여(대여가 없으면 대여 요청), 자전거 순서로 잡습니다. 나머지는 현장 작업과 같습니다.
+- **세션 종료 증거가 있는 `RETURN_FAIL`**: 증거를 남기는 S2(API-RNT-04)와 같이 단말(`device_cursor`), 대여 요청, 대여, 자전거 순서로 잡고, 증거도 같은 트랜잭션에서 남깁니다. 중앙에 자리를 물어야 해서 확정을 미룬 사건만 S2와 같이 커밋한 뒤 다시 훑어 남깁니다(D-RNT-191). 순서가 다르면 같은 단말의 사건을 반영하는 트랜잭션과 서로 기다립니다. 증거를 따로 커밋하면 그사이에 멈췄을 때 다시 온 요청이 처음 결과만 돌려받아 증거가 남지 않습니다. 서명과 소속은 잠그기 전에 확인합니다.
+- **같은 번호가 동시에 온 때**: 현장 작업과 같이 먼저 저장된 행과 대조합니다.
+- **`user_report`와의 관계**: 저장된 결과가 없는데 `user_report`에 같은 신고 번호가 있으면 다른 내용이 같은 번호로 온 것이므로 모두 되돌리고 409로 답합니다. 신고가 남아 있는 동안에는 처음 결과도 지우지 않기 때문입니다(6장).
+- **`NOT_FOUND`와 `LOCATION_FIX`**: 같은 결정 이력 번호가 서로 다른 종류로 올 수 있으므로 저장된 결과를 두 종류에서 함께 찾습니다.
+
+해시를 만드는 방법은 현장 작업과 같습니다. 신고 위치는 소수점 7자리로 반올림해(0.5는 0에서 먼 쪽으로) 7자리를 모두 적습니다(예: `37.5665000`). 신고자 회원 번호는 넣지 않습니다. 넣으면 탈퇴 확정 뒤에 `withdrawal_done`의 회원 번호로 해시를 다시 만들어 보는 방법으로 누구의 신고인지 알 수 있습니다.
+
+| 요청 종류 | 해시에 넣는 값 |
+|---|---|
+| `UNLOCK_FAIL` | 대상 종류, 대여 요청 번호, 대여 번호, 시도한 해제 경로, 위도, 경도, 신고 시각, 신고 내용 |
+| `RETURN_FAIL` | 대여 번호, 잠근 대여소, 위도, 경도, 세션 종료 증거의 `signedPayload`, `signature`, 신고 시각, 신고 내용 |
+| `THEFT_REPORT` | 대여 번호, 신고 시각 |
+| `BREAKDOWN` | 자전거, 고장 세부 유형, 신고 시각 |
+| `NOT_FOUND`, `LOCATION_FIX` | 자전거, 신고 번호, 현장 확인 결과, 정정할 대여소, 현장 확인 시각 |
+
 공통 `idempotency_key`는 24시간(안) 뒤 만료되므로 쓰지 않습니다. 스캔과 신고는 며칠 뒤에 다시 올 수 있습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
+| `request_type` | UNLOCK_FAIL | 잠금 해제 실패 신고. report의 신고 번호 | F-RNT-05, D-RNT-234 |
+| `request_type` | RETURN_FAIL | 반납 확인 실패 신고. report의 신고 번호 | F-RNT-06, D-RNT-234 |
 | `request_type` | THEFT_REPORT | 대여자 도난 신고. 번호는 report의 신고 번호 | F-RNT-21 |
 | `request_type` | BREAKDOWN | 고장 신고. 신고 번호 | F-RNT-25 |
 | `request_type` | NOT_FOUND | 미발견. 결정 이력 번호 | F-RNT-25 |
@@ -1996,7 +2016,7 @@ tenant는 이 행을 [API-RNT-55](Rent_API명세서.md#api-rnt-55)로 읽습니�
 | `pass_id`, `ride_minutes` | billing · 이용권 번호, 1회 이용 시간 | Billing F-BIL-10 대여 자격 확인과 F-BIL-11 이용권 사용 표시의 응답 |
 | `rental_fee.billing_result`, `reject_reason`, 중앙 `rental_fee_state.applied_revision` | billing · 대여 번호 + 확정 차수 | EV-BIL-01 요금 처리 결과(지역과 중앙이 모두 받음, D-RNT-127) |
 | `user_report`의 신고 번호, 결정 이력 번호, 신고 시각 | report · 신고 번호 | Report F-RPT-01·03의 호출 |
-| `external_request`의 결정 이력 번호 | report · 결정 이력 번호 | Report F-RPT-03의 호출 |
+| `external_request`의 신고 번호, 결정 이력 번호 | report · 신고 번호, 결정 이력 번호 | Report F-RPT-01·03의 호출 |
 | `external_request`의 스캔 고유값, 입고 번호, 보고 번호, 정비 번호 | field-ops, bike | F-RNT-24 호출 |
 | `migrated_rental`, `migration_request` | integration · 반영 요청 번호, `legacyOrgId`, 기존 대여 번호 | F-RNT-35 호출 |
 | `withdrawal_done`, 중앙 `withdrawal_lock` | account · 탈퇴 요청 번호 | F-RNT-27 호출, EV-ACC-03·04 |
@@ -2031,7 +2051,7 @@ rental이 다른 서비스에 주는 값
 | `device_event` | 받은 시각부터 90일. 잠금 해제·세션 종료 기록(`UNLOCK_EXEC`, `UNLOCK_RESULT`, `TEMP_UNLOCK`, `SESSION_END`)은 이 표 아래의 조건에 들면 더 둠. `LOCK_RESULT`는 위치가 들어 있어 예외 없이 90일 | `device_cursor`와 최근 부팅의 `device_boot_anchor`는 계속 둠 | D-RNT-110 |
 | `signature_mismatch_report` | 90일 | 탈퇴 확정 때 `user_id`를 NULL로 | 부록 B.3 |
 | `anomaly` | 처리 후 1년. `SENSOR_ERROR`와 `OPEN_AFTER_FAIL`은 그 대여 요청이 아직 해제 대기면 더 둠. 지우면 뒤에 온 상태 보고로 실패가 확정됨(3.2) | — | 부록 B.3, D-RNT-192 |
-| `external_request` | 처리 시각부터 1년(안). 신고 처리 결정(`REPORT_DECISION`)은 대상 신고가 `user_report`에 남아 있으면 더 둠(이 표 아래) | — | 부록 B.3, D-RNT-178 |
+| `external_request` | 처리 시각부터 1년(안). 신고 접수(`UNLOCK_FAIL`, `RETURN_FAIL`)와 신고 처리 결정(`REPORT_DECISION`)은 대상 신고가 `user_report`에 남아 있으면 더 둠(이 표 아래) | 회원 번호를 저장하지도 해시에 넣지도 않으므로 탈퇴 처리는 없음 | 부록 B.3, D-RNT-178·234 |
 | `comm_outage`, `beacon_check_notice`, `copy_reconcile_log` | 처리 시각부터 1년(안). 대조 기록은 90일(안) | — | 부록 B.3 |
 | `station_stock`, `station_copy`, `station_beacon_copy`, `policy_sync`, `tenant_snapshot` | 계속 둠 | 폐쇄된 대여소의 사본도 과거 대여의 표시에 쓰므로 지우지 않음 | D-RNT-106 |
 | `policy_copy` | 시행이 끝난 버전은 다음 버전의 시행 시각부터 1년(안) | 대여가 값을 복사해 두므로 지워도 요금에 영향 없음 | D-RNT-93 |
@@ -2055,7 +2075,7 @@ rental이 다른 서비스에 주는 값
 
 **1년이 지나도 남기는 미회수 이력(D-RNT-223).** 자전거의 `bike_usage.usage_status`가 `UNRECOVERED`이면 그 자전거의 `to_status = 'UNRECOVERED'` 이력 가운데 가장 최근 것을 지우지 않습니다. 도난·분실 목록(API-RNT-17)의 미회수가 된 시각과 원인을 여기서 읽고 두 값은 비울 수 없기 때문입니다. 미회수에서 벗어나면 다음 정리 배치가 지웁니다. 최근 이력은 `ix_uhist_bike`로 찾으므로 새 인덱스가 필요 없습니다.
 
-**1년이 지나도 남기는 처리 결정(D-RNT-178).** `REPORT_DECISION` 행은 저장한 응답(`result`)의 신고 번호로 `user_report`를 찾아 없을 때만 지웁니다. 신고보다 먼저 지우면 같은 결정 이력 번호가 다시 왔을 때 그때의 상태로 새로 판정해 처음 결과가 바뀝니다. 신고가 지워진 뒤에는 3.21의 1단계에서 신고를 찾지 못해 404로 끝나므로 다시 판정하지 않습니다. 신고는 PK로 찾으므로 새 인덱스가 필요 없습니다.
+**1년이 지나도 남기는 신고 접수와 처리 결정(D-RNT-178·234).** `UNLOCK_FAIL`과 `RETURN_FAIL` 행은 요청 번호가 신고 번호이므로 그 번호가 `user_report`에 없을 때만 지웁니다. `REPORT_DECISION` 행은 저장한 응답(`result`)의 신고 번호로 `user_report`를 찾아 없을 때만 지웁니다. 신고보다 먼저 지우면 같은 결정 이력 번호가 다시 왔을 때 그때의 상태로 새로 판정해 처음 결과가 바뀝니다. 신고가 지워진 뒤에는 3.21의 1단계에서 신고를 찾지 못해 404로 끝나므로 다시 판정하지 않습니다. 신고는 PK로 찾으므로 새 인덱스가 필요 없습니다.
 
 지역 철거. 모든 서비스의 검증이 끝나면 인프라가 그 지자체의 스키마를 통째로 철거합니다(F-RNT-34 철거 전 5단계). 철거 뒤에는 중앙의 `ride_history`만 남습니다.
 
@@ -2067,6 +2087,5 @@ rental이 다른 서비스에 주는 값
 | 철거한 지자체의 신고 내용·답변을 어디에 보존하는지. 중앙 rental에는 판정 결과만 둠 | `ride_report_history`, Report ERD | 규성(report) | report와 함께 |
 | `rental` 등 큰 테이블의 분할. 단말 사건(`device_event`)은 90일 보존이라 일 단위 범위 분할이 맞음. 다만 90일이 지나도 남기는 기록(6장)이 있어 분할을 통째로 지우려면 그 기록을 먼저 옮겨야 함. 생성 도구가 분할을 표현하지 못해 DDL에는 넣지 않음 | `device_event`, `bike_usage_history` | 규성, 인프라팀 | 구현 전(튜닝 과제) |
 | 보존 기간 5년과 지우는 주기·실행 주체 | 6장 전체 | 규성, 인프라팀 | 구현 전 |
-| `external_request`의 report 요청(`THEFT_REPORT`, `BREAKDOWN`, `NOT_FOUND`, `LOCATION_FIX`)도 `content_hash`로 내용을 대조할지. API 명세서 1.2는 같은 번호인데 내용이 다르면 409로 정했지만 지금은 신고 처리 결정과 현장 작업에만 해시를 둠 | `external_request`, API-RNT-31~33 | 규성 | 구현 전 |
 | 실물 단말의 시계 오차. 기준점(3.17)은 이른 쪽으로만 바뀌므로 단말 시계가 느리면 오래 켜 둔 단말의 사건 시각이 실제보다 조금씩 앞서게 됨. 가상 단말에는 없음 | `device_boot_anchor`, `device_event` | 규성 | 실물 단말을 쓰게 될 때 |
 | 예상 건수의 실제 숫자 | 2장, 색인 | 기획·운영 | 이용 규모 가정이 정해질 때 |
