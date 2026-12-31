@@ -141,18 +141,15 @@ class InternalMigratedPaymentControllerTest {
         assertThat(command.getRefundCompletedAt()).isEqualTo("2026-05-02T00:00:00+09:00");
     }
 
-    @Test
-    @DisplayName("F-PAY-10 A2·E3 연결은 처음 건의 번호와 값을, 최종 거절은 사유만 200으로 답한다")
-    void answersLinkedAndRejected() throws Exception {
+    @ParameterizedTest
+    @EnumSource(MigratedPaymentRejectReason.class)
+    @DisplayName("F-PAY-10 A2·E3·E4 연결은 처음 건의 번호와 값을, 최종 거절은 사유만 200으로 답한다")
+    void answersLinkedAndRejected(MigratedPaymentRejectReason reason) throws Exception {
         when(saveMigratedPayment.execute(any()))
                 .thenReturn(new SaveMigratedPaymentResult(
                         LINKED_ID, MigratedPaymentOutcome.LINKED, null, REQUEST_ID, PAYMENT))
-                .thenReturn(new SaveMigratedPaymentResult(
-                        REQUEST_ID,
-                        MigratedPaymentOutcome.REJECTED,
-                        MigratedPaymentRejectReason.RETENTION_EXPIRED,
-                        null,
-                        null));
+                .thenReturn(
+                        new SaveMigratedPaymentResult(REQUEST_ID, MigratedPaymentOutcome.REJECTED, reason, null, null));
 
         mvc.perform(fromIntegration(save(BODY)))
                 .andExpect(status().isOk())
@@ -164,9 +161,9 @@ class InternalMigratedPaymentControllerTest {
         mvc.perform(fromIntegration(save(BODY)))
                 .andExpect(status().isOk())
                 .andExpect(content().json("""
-                        {"data":{"reflectRequestId":"%s","outcome":"REJECTED","rejectReason":"RETENTION_EXPIRED",
+                        {"data":{"reflectRequestId":"%s","outcome":"REJECTED","rejectReason":"%s",
                                  "paymentId":null,"firstReflectRequestId":null,"saved":null}}
-                        """.formatted(REQUEST_ID), JsonCompareMode.STRICT));
+                        """.formatted(REQUEST_ID, reason), JsonCompareMode.STRICT));
     }
 
     @ParameterizedTest

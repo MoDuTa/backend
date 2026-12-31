@@ -57,6 +57,25 @@ class SaveMigratedPaymentConcurrencyTest {
         savesAndLinks(COMMAND.toBuilder().reflectRequestId("R2").tenantId("015").build());
     }
 
+    @RepeatedTest(10)
+    @DisplayName("F-PAY-10 E4 같은 결제가 다른 회원 번호로 함께 와도 한 건만 남고 늦은 쪽은 최종 거절로 답한다")
+    void rejectsOtherUserOnce() {
+        SaveMigratedPaymentCommand otherUser = COMMAND.toBuilder()
+                .reflectRequestId("R2")
+                .tenantId("015")
+                .userId("U2")
+                .build();
+
+        List<Outcome<SaveMigratedPaymentResult>> outcomes = ConcurrentCalls.together(
+                () -> saveMigratedPayment.execute(COMMAND), () -> saveMigratedPayment.execute(otherUser));
+
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(outcomes)
+                .extracting(outcome -> Objects.requireNonNull(outcome.value()).outcome())
+                .containsExactlyInAnyOrder(MigratedPaymentOutcome.SAVED, MigratedPaymentOutcome.REJECTED);
+        assertThat(fixture.count("migrated_payment")).isOne();
+    }
+
     private void savesAndLinks(SaveMigratedPaymentCommand sameOrigin) {
         List<Outcome<SaveMigratedPaymentResult>> outcomes = ConcurrentCalls.together(
                 () -> saveMigratedPayment.execute(COMMAND), () -> saveMigratedPayment.execute(sameOrigin));

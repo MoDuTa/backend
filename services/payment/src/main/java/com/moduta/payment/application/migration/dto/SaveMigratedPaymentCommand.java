@@ -31,10 +31,9 @@ public class SaveMigratedPaymentCommand {
     private final @Nullable TimePrecision refundCompletedAtPrecision;
     private final @Nullable Integer refundAmount;
 
-    /** 내용의 해시(ERD 3.6). 같은 원본이 다른 반영 요청 번호나 다시 참여해 바뀐 지자체 번호로 올 수 있어 두 번호는 넣지 않는다. */
+    /** 기존 자료에서 온 값의 해시(ERD 3.6). 원본이 그대로여도 달라질 수 있는 반영 요청 번호, 지자체 번호, 회원 번호, 결제 수단 분류는 넣지 않는다(D-PAY-27). */
     public String contentHash() {
         return ContentHash.of(
-                userId,
                 legacyOrgId,
                 sourceSystemId,
                 legacyPaymentId,
@@ -44,7 +43,6 @@ public class SaveMigratedPaymentCommand {
                 closedAt,
                 closedAtPrecision,
                 legacyMethod,
-                methodType,
                 refundCompletedAt,
                 refundCompletedAtPrecision,
                 refundAmount);

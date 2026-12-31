@@ -1052,16 +1052,17 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 - POST `/internal/payment/migrated-payments` · F-PAY-10 기존 서비스 결제 저장 · D-PAY-26·27·28·29
 - 부르는 서비스 · 지역 integration. 회원이 모두타 계정에 연결된 뒤 기존 서비스의 결제를 한 건씩 보냅니다. 기존 서비스에서 완료된 결제만 보내고 결제 상태는 보내지 않습니다. payment는 저장만 하고 이벤트를 보내지 않습니다.
 - 보내지 않는 결제 · 기능명세서 F-PAY-10의 받는 범위를 따릅니다. 환불했지만 환불 시각이나 환불 금액을 모르는 결제도 보내지 않습니다. 환불 정보만 빼고 보내면 payment는 환불한 결제인지 알 수 없어 `SAVED`로 답하고, 나중에 환불 정보를 넣어 다시 보내도 409라 고칠 수 없습니다.
-- 멱등 키는 반영 요청 번호입니다(`uq_migpay_request`). 원본(`legacyOrgId`, `sourceSystemId`, `legacyPaymentId`)으로도 중복을 막습니다(`uq_migpay_origin`). 지자체 번호는 원본에 넣지 않습니다. 운영 종료한 지자체가 다시 참여하면 새 지자체 번호를 받기 때문입니다(D-PAY-27). 결과는 200 응답의 `outcome`으로 답하고, 위에서부터 처음 맞는 줄을 씁니다. 내용은 반영 요청 번호와 지자체 번호를 뺀 모든 값입니다(ERD 3.6 `content_hash`).
+- 멱등 키는 반영 요청 번호입니다(`uq_migpay_request`). 원본(`legacyOrgId`, `sourceSystemId`, `legacyPaymentId`)으로도 중복을 막습니다(`uq_migpay_origin`). 지자체 번호는 원본에 넣지 않습니다. 운영 종료한 지자체가 다시 참여하면 새 지자체 번호를 받기 때문입니다(D-PAY-27). 결과는 200 응답의 `outcome`으로 답하고, 위에서부터 처음 맞는 줄을 씁니다. 내용은 반영 요청 번호, 지자체 번호, 회원 번호, `methodType`을 뺀 모든 값입니다(ERD 3.6 `content_hash`).
 
 | 순서 | 경우 | 답 |
 |---|---|---|
-| 1 | 같은 반영 요청 번호가 있고 지자체 번호와 내용이 같음 | 처음 결과 그대로 `SAVED` |
-| 2 | 같은 반영 요청 번호가 있고 지자체 번호나 내용이 다름 | 409 `PAY_MIGRATED_PAYMENT_CONFLICT` |
-| 3 | 같은 원본이 있고 내용이 같음. 지자체 번호는 달라도 됨 | `LINKED`. 처음 건의 결제 번호, 반영 요청 번호, 저장한 값. 새 번호는 저장하지 않음 |
+| 1 | 같은 반영 요청 번호가 있고 지자체 번호, 회원 번호, 내용이 같음 | 처음 결과 그대로 `SAVED` |
+| 2 | 같은 반영 요청 번호가 있고 지자체 번호, 회원 번호, 내용 중 하나라도 다름 | 409 `PAY_MIGRATED_PAYMENT_CONFLICT` |
+| 3 | 같은 원본이 있고 회원 번호와 내용이 같음. 지자체 번호와 `methodType`은 달라도 됨 | `LINKED`. 처음 건의 결제 번호, 반영 요청 번호, 저장한 값. 새 번호는 저장하지 않음 |
 | 4 | 같은 원본이 있고 내용이 다름 | 409 `PAY_MIGRATED_PAYMENT_CONFLICT` |
-| 5 | 처음 온 결제인데 결제 시각과 환불 시각 중 늦은 때부터 5년이 지남 | `REJECTED`, `rejectReason = RETENTION_EXPIRED`. 저장하지 않음 |
-| 6 | 처음 온 결제 | 저장하고 `SAVED` |
+| 5 | 같은 원본이 있고 내용은 같은데 회원 번호가 다름 | `REJECTED`, `rejectReason = USER_MISMATCH`. 저장하지 않음. 처음 건의 번호와 값은 답하지 않음 |
+| 6 | 처음 온 결제인데 결제 시각과 환불 시각 중 늦은 때부터 5년이 지남 | `REJECTED`, `rejectReason = RETENTION_EXPIRED`. 저장하지 않음 |
+| 7 | 처음 온 결제 | 저장하고 `SAVED` |
 
 - 무응답일 때 · integration은 같은 반영 요청 번호와 같은 내용으로 다시 부릅니다. 이미 저장했으면 보관 기간이 지났어도 그 건을 지우기 전까지는 처음 결과를 답합니다. 다시 보내지 않아야 할 때(운영 종료 뒤, 보관 기간이 지난 뒤)는 API-PAY-16으로 확인합니다.
 - 탈퇴가 확정된 회원의 결제가 늦게 와도 저장합니다. payment는 탈퇴 확정을 받지 않습니다(D-PAY-10·28).
@@ -1084,7 +1085,7 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 | body | closedAt | string | Y | 결제 시각 | ISO 8601. `closedAtPrecision`이 `DATE`면 한국 시간 0시 |
 | body | closedAtPrecision | string | Y | 결제 시각의 정밀도 | SECOND 또는 DATE |
 | body | legacyMethod | string | Y | 지자체가 적은 결제 수단 | 1~40자 |
-| body | methodType | string | Y | 기존 결제 수단의 공통 분류 | 영문 대문자·숫자·밑줄 1~20자. 값 목록은 미정(7장) |
+| body | methodType | string | Y | 기존 결제 수단의 공통 분류. 내용 비교에 쓰지 않음 | 영문 대문자·숫자·밑줄 1~20자. 값 목록은 미정(7장) |
 | body | refundCompletedAt | string | 조건부 | 환불 시각 | 환불한 결제면 필수. 아래 두 값과 함께 있거나 함께 없음. 결제 시각보다 빠르지 않음. 둘 중 하나라도 정밀도가 `DATE`면 한국 날짜로 비교하고 같은 날은 받음 |
 | body | refundCompletedAtPrecision | string | 조건부(안) | 환불 시각의 정밀도 | SECOND 또는 DATE. `DATE`면 `refundCompletedAt`은 한국 시간 0시 |
 | body | refundAmount | integer | 조건부 | 환불 금액(원) | 1 이상 `amount` 이하 |
@@ -1093,11 +1094,11 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 |---|---|---|---|---|
 | 200 | data.reflectRequestId | string | N | 요청한 반영 요청 번호 |
 | 200 | data.outcome | string | N | `SAVED`, `LINKED`, `REJECTED` |
-| 200 | data.rejectReason | string | Y | 최종 거절 사유. `RETENTION_EXPIRED` 보관 기간이 지남. `REJECTED`만 |
+| 200 | data.rejectReason | string | Y | 최종 거절 사유. `RETENTION_EXPIRED` 보관 기간이 지남, `USER_MISMATCH` 같은 결제를 다른 회원 번호로 이미 저장함. `REJECTED`만 |
 | 200 | data.paymentId | string | Y | 결제 번호. `LINKED`면 처음 저장한 건의 번호. `REJECTED`면 null |
 | 200 | data.firstReflectRequestId | string | Y | 처음 저장한 건의 반영 요청 번호. `LINKED`만 |
 | 200 | data.saved | object | Y | 저장한 값. `REJECTED`면 null |
-| 200 | data.saved.* | — | — | 요청 본문에서 `reflectRequestId`를 뺀 모든 필드. 받지 않은 값은 null. `LINKED`면 처음 건의 값이라 `tenantId`는 처음 저장한 지자체 번호이고, 다시 참여한 지자체에서는 요청한 번호와 다를 수 있음 |
+| 200 | data.saved.* | — | — | 요청 본문에서 `reflectRequestId`를 뺀 모든 필드. 받지 않은 값은 null. `LINKED`면 처음 건의 값이라 `tenantId`는 처음 저장한 지자체 번호이고, 다시 참여한 지자체에서는 요청한 번호와 다를 수 있음. `methodType`도 처음 저장한 값이라 요청과 다를 수 있음 |
 | 200 | data.saved.savedAt | string | N | 저장한 시각 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -1105,8 +1106,9 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 | 400 | PAY_INVALID_INPUT | 필수값이 없거나 형식이 틀림, 정밀도가 `DATE`인데 한국 시간 0시가 아님, 환불의 세 값이 일부만 있음, 환불 금액이 결제 금액보다 큼, 환불 시각이 결제 시각보다 빠름 | F-PAY-10 기본 흐름 1 |
 | 400 | PAY_IDEMPOTENCY_KEY_MISMATCH | `Idempotency-Key`가 없거나 `reflectRequestId`와 다름 | 공통 규격 3.2 |
 | 403 | PAY_TENANT_MISMATCH | `tenantId`가 `X-Tenant-ID`와 다름 | F-PAY-10 E1 |
-| 409 | PAY_MIGRATED_PAYMENT_CONFLICT | 같은 반영 요청 번호이거나 같은 원본인데 내용이 다름. 같은 반영 요청 번호가 다른 지자체에서 옴. 저장한 건은 바꾸지 않음 | F-PAY-10 E2 |
+| 409 | PAY_MIGRATED_PAYMENT_CONFLICT | 같은 반영 요청 번호이거나 같은 원본인데 내용이 다름. 같은 반영 요청 번호가 다른 지자체나 다른 회원 번호로 옴. 저장한 건은 바꾸지 않음 | F-PAY-10 E2 |
 | 200 | — | 처음 온 결제인데 보관 기간이 지남. `outcome = REJECTED` | F-PAY-10 E3 |
+| 200 | — | 같은 원본이고 내용도 같은데 회원 번호가 다름. `outcome = REJECTED` | F-PAY-10 E4 |
 
 ```http
 POST /internal/payment/migrated-payments HTTP/1.1
@@ -1166,7 +1168,7 @@ Content-Type: application/json
 }
 ```
 
-같은 원본이 다른 반영 요청 번호(`…2702`)로 오면 `outcome`은 `LINKED`, `paymentId`와 `saved`는 위와 같고 `firstReflectRequestId`는 `…2701`입니다. 다시 참여해 지자체 번호가 `015`로 바뀐 지역이 보내도 같고, `saved.tenantId`는 처음 저장한 `001`입니다. 보관 기간이 지난 결제의 응답은 아래와 같습니다.
+같은 원본이 다른 반영 요청 번호(`…2702`)로 오면 `outcome`은 `LINKED`, `paymentId`와 `saved`는 위와 같고 `firstReflectRequestId`는 `…2701`입니다. 다시 참여해 지자체 번호가 `015`로 바뀐 지역이 보내도 같고, `saved.tenantId`는 처음 저장한 `001`입니다. 보관 기간이 지난 결제의 응답은 아래와 같습니다. 회원 번호가 다른 결제의 응답도 `rejectReason`이 `USER_MISMATCH`인 것만 다릅니다.
 
 ```json
 {
@@ -1523,6 +1525,7 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | `isFound = false` | API-PAY-09 200 | payment에 없는 결제 번호 | F-PAY-08 E1 | mileage가 그 보류를 해제 |
 | `outcome = LINKED` | API-PAY-15 200 | 같은 원본을 다른 반영 요청 번호로 이미 저장함 | F-PAY-10 A2 | 처음 건의 결제 번호를 씀. 결과 조회는 `firstReflectRequestId`로. `saved.tenantId`가 요청한 지자체 번호와 다르면 조회하지 않고 이 응답으로 확정 |
 | `outcome = REJECTED`, `rejectReason = RETENTION_EXPIRED` | API-PAY-15 200 | 처음 온 결제인데 보관 기간이 지남 | F-PAY-10 E3 | 다시 보내지 않음. 최종 거절 |
+| `outcome = REJECTED`, `rejectReason = USER_MISMATCH` | API-PAY-15 200 | 같은 결제를 다른 회원 번호로 이미 저장함. 탈퇴한 뒤 다시 가입한 시민이면 생김 | F-PAY-10 E4 | 다시 보내지 않음. 최종 거절. integration의 마감은 맞출 것(기능명세서 5.2) |
 | `outcome = NONE` | API-PAY-16 200 | 이 지자체의 그 번호로 저장된 것이 없음 | F-PAY-10 제공 범위 | 보관 기간이 지난 결제면 다시 보내지 않음. 기간이 끝나고 하루(안)가 지난 뒤에 조회한 `NONE`이면 마감. 그 밖에는 전송이 허용되는 동안 같은 번호와 같은 내용으로 다시 보냄. 운영 종료 뒤에는 늦게 저장될 수 있으므로 미확정으로 인계 |
 
 ## 7. 미정
@@ -1580,3 +1583,4 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | F-PAY-10 E1 | PAY_TENANT_MISMATCH |
 | F-PAY-10 E2 | PAY_MIGRATED_PAYMENT_CONFLICT |
 | F-PAY-10 E3 | API-PAY-15 200 `outcome = REJECTED`, `rejectReason = RETENTION_EXPIRED` |
+| F-PAY-10 E4 | API-PAY-15 200 `outcome = REJECTED`, `rejectReason = USER_MISMATCH` |
