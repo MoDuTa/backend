@@ -479,6 +479,64 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
         return new Saved(value(data, "paymentId"), "", first);
     }
 
+    private String paymentEvidence(JsonNode data) {
+        var saved = data.path("saved");
+        check(saved.isObject());
+        var fields = new java.util.TreeMap<String, JsonNode>();
+        for (String name : saved.propertyNames()) fields.put(name, saved.path(name));
+        return ReceiveAssets.digest(json.writeValueAsBytes(List.of(value(data, "paymentId"), fields)));
+    }
+
+    private record LinkedCheck(String id, String first, OffsetDateTime lease) {}
+
+    // 같은 지역의 최초 번호만 별도로 대조한다. 보조 조회가 실패해도 저장 증빙은 유지한다.
+    private void checkLinkedPayments() {
+        var checks = db.sql("""
+            with due as (
+             select c.request_id,r.first_request_ref from payment_check c join transfer_request r using(request_id)
+             where c.linked_hash is not null and c.checked_hash is null and c.next_check_at<=now()
+             and r.purpose='PAYMENT' and r.status='STORED' and r.first_request_ref is not null
+             order by c.next_check_at,c.request_id limit 20 for update of c skip locked
+            )
+            update payment_check c set next_check_at=clock_timestamp()+interval '5 minutes'
+            from due d where c.request_id=d.request_id returning c.request_id,d.first_request_ref,c.next_check_at
+            """)
+                .query((r, n) -> new LinkedCheck(r.getString(1), r.getString(2), r.getObject(3, OffsetDateTime.class)))
+                .list();
+        for (var c : checks) {
+            String hash;
+            try {
+                var rows = payment.orElseThrow()
+                        .find(permission.region(), c.first)
+                        .path("data")
+                        .path("items");
+                check(rows.isArray() && rows.size() == 1);
+                var row = rows.path(0);
+                check(c.first.equals(value(row, "reflectRequestId")) && "SAVED".equals(value(row, "outcome")));
+                hash = paymentEvidence(row);
+            } catch (RuntimeException unavailable) {
+                failedPaymentCheck(c.id, c.lease);
+                continue;
+            }
+            db.sql(
+                            "update payment_check set checked_hash=?, failures=0 where request_id=? and next_check_at=? and checked_hash is null")
+                    .params(hash, c.id, c.lease)
+                    .update();
+        }
+    }
+
+    private void failedPaymentCheck(String id, OffsetDateTime lease) {
+        tx.executeWithoutResult(t -> {
+            int failures = db.sql(
+                            "update payment_check set failures=failures+1 where request_id=? and next_check_at=? returning failures")
+                    .params(id, lease)
+                    .query(Integer.class)
+                    .optional()
+                    .orElse(0);
+            if (failures >= 11) alerts.exhausted(id, "PAYMENT", "ITG_TRANSFER_TIMEOUT");
+        });
+    }
+
     private record PendingPayment(
             String request,
             int attempt,
@@ -533,17 +591,10 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                 String reference = none ? "" : comparePayment(p.request, p.body, row).reference;
                 tx.executeWithoutResult(t -> finishPaymentCheck(p, row, reference));
             } catch (RuntimeException failure) {
-                tx.executeWithoutResult(t -> {
-                    int failures = db.sql(
-                                    "update payment_check set failures=failures+1 where request_id=? and next_check_at=? returning failures")
-                            .params(p.request, p.lease)
-                            .query(Integer.class)
-                            .optional()
-                            .orElse(0);
-                    if (failures >= 11) alerts.exhausted(p.request, "PAYMENT", "ITG_TRANSFER_TIMEOUT");
-                });
+                failedPaymentCheck(p.request, p.lease);
             }
         }
+        checkLinkedPayments();
     }
 
     private void finishPaymentCheck(PendingPayment p, JsonNode row, String reference) {
@@ -580,7 +631,7 @@ from temporary_record old, temporary_record t, migration_member m, migration b, 
 where old.request_id=r.request_id and r.request_id=? and t.import_item_id=i.import_item_id and t.request_id is null
 and i.item_id=r.item_id and i.member_id=m.member_id and m.origin_id=r.origin_id and i.member_id<>r.member_id
 and b.migration_id=m.migration_id and b.phase='FINAL' and b.is_current and b.status='VERIFIED' and b.revoked_at is null
-and i.status='WAITING' and m.status in ('KEEPING','APPLYING','COMPARING') and m.transfer_refused_at is null
+and i.status in ('WAITING','PROCESSING','RETRY') and m.status in ('KEEPING','APPLYING','COMPARING') and m.transfer_refused_at is null
 returning i.member_id,i.import_item_id,i.status
 """)
                 .params(none ? "EXCLUDED" : "CONFIRMED", none ? "OLD_PAYMENT" : "", p.request)
@@ -759,6 +810,15 @@ returning i.member_id,i.import_item_id,i.status
                                 w.attempt)
                         .update()
                 == 0) return;
+        if (w.item.kind.equals("PAYMENT")
+                && !result.first.isEmpty()
+                && value(w.body, "tenantId").equals(value(data.path("saved"), "tenantId"))) {
+            check(db.sql(
+                                    "update payment_check set linked_hash=?, failures=0, next_check_at=clock_timestamp() where request_id=?")
+                            .params(paymentEvidence(data), w.id)
+                            .update()
+                    == 1);
+        }
         if (w.item.kind.equals("WALLET"))
             db.sql(
                             "insert into wallet_progress(item_id,first_request_id,verified_version,accepted_version,applied_version,sent_hash) values(?,?,0,0,0,?)")

@@ -204,9 +204,13 @@ class TransferRightsTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"SAVED", "NONE", "EARLY", "MISSING", "GRACE", "CROSSING"})
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {"SAVED", "NONE", "EARLY", "MISSING", "GRACE", "CROSSING", "RETRY_SAVED", "PROCESSING_NONE"})
     @org.junit.jupiter.api.DisplayName("F-ITG-15 결제 미확정 결과와 조회 시작 시점의 마감 자격 대조")
     void paymentLookup(String outcome) {
+        boolean retry = outcome.startsWith("RETRY_");
+        boolean processing = outcome.startsWith("PROCESSING_");
+        String expected = outcome.substring(outcome.lastIndexOf('_') + 1);
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
                 .update();
         var v = json.createObjectNode()
@@ -219,7 +223,7 @@ class TransferRightsTest {
         when(payment.methodType("SOURCE", "raw")).thenReturn(java.util.Optional.of("CARD"));
         when(payment.send(anyString(), any())).thenThrow(new IllegalStateException("lost"));
         transfer.execute("user");
-        if (outcome.equals("SAVED")) {
+        if (expected.equals("SAVED") || processing) {
             db.sql("update migration set is_current=false where migration_id='final'")
                     .update();
             var fixtures = new MigrationFixtures(db);
@@ -235,6 +239,18 @@ class TransferRightsTest {
                             "insert into temporary_record(record_id,file_id,line_no,member_id,import_item_id,normalized_data) select 'newtemp','newfile',2,'revised','newitem',normalized_data from temporary_record where import_item_id='PAYMENT'")
                     .update();
         }
+        if (retry || processing) {
+            db.sql("update transfer_request set updated_at=now()-interval '6 minutes' where purpose='PAYMENT'")
+                    .update();
+            transfer.execute("user");
+            assertThat(db.sql("select status from migration_item where import_item_id='newitem'")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("RETRY");
+            if (processing)
+                db.sql("update migration_item set status='PROCESSING' where import_item_id='newitem'")
+                        .update();
+        }
         var body = json.readTree(db.sql("select request_data::text from temporary_record where request_id is not null")
                 .query(String.class)
                 .single());
@@ -248,8 +264,8 @@ class TransferRightsTest {
                             "outcome",
                             outcome.equals("CROSSING") || outcome.equals("EARLY")
                                     ? "NONE"
-                                    : outcome.equals("GRACE") ? "SAVED" : outcome);
-            if (outcome.equals("SAVED") || outcome.equals("GRACE")) {
+                                    : outcome.equals("GRACE") ? "SAVED" : expected);
+            if (expected.equals("SAVED") || outcome.equals("GRACE")) {
                 row.put("paymentId", "stored");
                 var saved = row.putObject("saved").put("savedAt", "2026-02-01T00:00:00Z");
                 for (String name : body.propertyNames())
@@ -260,7 +276,7 @@ class TransferRightsTest {
             db.sql("update temporary_record set expires_at=now()-interval '1 hour' where request_id=?")
                     .param(request)
                     .update();
-        else if (outcome.equals("SAVED"))
+        else if (expected.equals("SAVED"))
             db.sql("update tenant_state set status='ENDED'").update();
         else
             db.sql("update payment_check set expires_at=now()-cast(? as interval)")
@@ -275,8 +291,9 @@ class TransferRightsTest {
         transfer.checkPayments();
         transfer.checkPayments();
         transfer.execute("user");
-        if (outcome.equals("SAVED")) {
-            assertThat(db.sql("select count(*) from migration_item where status='CONFIRMED'")
+        if (expected.equals("SAVED") || processing) {
+            assertThat(db.sql("select count(*) from migration_item where status=?")
+                            .param(processing ? "EXCLUDED" : "CONFIRMED")
                             .query(Integer.class)
                             .single())
                     .isEqualTo(2);
@@ -289,13 +306,13 @@ class TransferRightsTest {
                             .single())
                     .isZero();
         }
-        verify(payment).send(anyString(), any());
+        verify(payment, times(retry || processing ? 2 : 1)).send(anyString(), any());
         verify(payment).find(anyString(), eq(request));
         assertThat(db.sql("select status from transfer_request where purpose='PAYMENT'")
                         .query(String.class)
                         .single())
                 .isEqualTo(
-                        switch (outcome) {
+                        switch (expected) {
                             case "SAVED", "GRACE" -> "STORED";
                             case "NONE" -> "ENDED";
                             default -> "UNKNOWN";
@@ -323,10 +340,22 @@ class TransferRightsTest {
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(
-            strings = {"SAVED", "LINKED", "MISMATCH", "REJECTED", "OLD", "UNKNOWN_METHOD", "RETRY"})
+            strings = {
+                "SAVED",
+                "LINKED",
+                "LOCAL_LINK",
+                "LOCAL_CONFLICT",
+                "MISMATCH",
+                "REJECTED",
+                "OLD",
+                "UNKNOWN_METHOD",
+                "RETRY"
+            })
     @DisplayName("F-ITG-10 API-PAY-15 개시 후 결제 원문과 저장·연결·거절 결과 대조")
     void paymentAfterOpening(String result) {
-        boolean refund = result.equals("LINKED");
+        boolean local = result.startsWith("LOCAL_");
+        boolean refund = result.equals("LINKED") || local;
+        var original = json.createObjectNode();
         var input = json.createObjectNode()
                 .put("paidAt", "2026-01-01T00:00:00Z")
                 .put("paidAmount", "100")
@@ -383,8 +412,16 @@ class TransferRightsTest {
             var saved = data.putObject("saved");
             for (String name : body.propertyNames())
                 if (!name.equals("reflectRequestId")) saved.set(name, body.path(name));
-            if (refund) saved.put("tenantId", "999");
+            if (refund && !local) saved.put("tenantId", "999");
             saved.put("savedAt", "2026-01-02T00:00:00Z");
+            if (local)
+                original.putObject("data")
+                        .putArray("items")
+                        .addObject()
+                        .put("reflectRequestId", "initial")
+                        .put("outcome", "SAVED")
+                        .put("paymentId", result.equals("LOCAL_LINK") ? "payment" : "other")
+                        .set("saved", saved);
             if (result.equals("MISMATCH")) saved.put("amount", 101);
             return root;
         });
@@ -396,6 +433,36 @@ class TransferRightsTest {
         verify(payment, times(result.equals("RETRY") ? 2 : 1)).send(anyString(), any());
         if (result.equals("RETRY")) assertThat(sent.get(1)).isEqualTo(sent.get(0));
         if (result.equals("REJECTED")) assertPaymentFinished();
+        if (local) {
+            var none = json.createObjectNode();
+            none.putObject("data")
+                    .putArray("items")
+                    .addObject()
+                    .put("reflectRequestId", "initial")
+                    .put("outcome", "NONE");
+            when(payment.find(anyString(), eq("initial")))
+                    .thenThrow(new IllegalStateException("timeout"))
+                    .thenReturn(none)
+                    .thenReturn(original);
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                transfer.checkPayments();
+                assertThat(db.sql("select failures from payment_check where checked_hash is null")
+                                .query(Integer.class)
+                                .single())
+                        .isEqualTo(attempt);
+                db.sql("update payment_check set next_check_at=now()").update();
+            }
+            transfer.checkPayments();
+            transfer.checkPayments();
+            verify(payment, times(3)).find(anyString(), eq("initial"));
+            assertThat(db.sql("select linked_hash=checked_hash from payment_check")
+                            .query(Boolean.class)
+                            .single())
+                    .isEqualTo(result.equals("LOCAL_LINK"));
+        } else if (refund) {
+            transfer.checkPayments();
+            verify(payment, never()).find(anyString(), anyString());
+        }
         assertThat(db.sql("select status from migration_item")
                         .query(String.class)
                         .single())

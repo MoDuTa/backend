@@ -270,7 +270,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `guidance_list` | 기관·이관별 최신 안내 명단과 검증 근거 | 종료 안내 명단 | `r001_integration` | 0건 포함 이관 범위 수 |
 | `guidance_member` | 최신 안내 명단의 계정 요청 번호 | 종료 안내 명단 | `r001_integration` | 범위별 미완료 고유 요청 수 |
 | `policy_delivery` | 지역 전체의 기존 정책 초안 한 차수와 접수 결과 | 정책 초안 전달 기록 | `r001_integration` | 지역별 수집·정정 차수 합 |
-| `pending_list` | Tenant가 재조회할 업무별 최신 번호 목록 | 운영 종료 뒤 확인 기록 | `r001_integration` | 실제 종료별 기관·이관 한 쌍당 4건 |
+| `pending_list` | Tenant가 재조회할 업무별 최신 번호 목록 | 운영 종료 뒤 확인 기록 | `r001_integration` | 실제 종료별 기관·이관 한 쌍당 5건 |
 
 위 스키마는 001 지역 예시다. 예상 건수는 산정 단위로 표시하고 실제 업무량은 부하 시험에서 측정한다.
 
@@ -1023,6 +1023,10 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `expires_at` | timestamptz | N | — | 결제 보관 만료 시각 | F-ITG-15 |
 | `next_check_at` | timestamptz | N | now() | 조회 선점과 다음 확인 시각 | F-ITG-15 |
 | `failures` | integer | N | 0 | 연속 실패 횟수, 0 이상 | F-ITG-15 |
+| `linked_hash` | varchar(64) | Y | — | 동일 지역 LINKED의 결제 번호와 저장 내용 대조값 | F-ITG-10 |
+| `checked_hash` | varchar(64) | Y | — | 최초 요청 번호의 SAVED 대조값. linked_hash가 있을 때만 기록 | F-ITG-15 |
+
+동일 지역에서 연결되면 최초 요청 번호와 `linked_hash`를 함께 저장한다. `checked_hash`가 비어 있으면 최초 번호로 다시 조회한다. 무응답·NONE은 재조회하며 두 대조값이 다르면 양쪽 증빙을 보존한다. 최초 지역이 다르면 보조 조회를 하지 않는다.
 
 ### 3.19 temporary_record
 
@@ -1434,10 +1438,10 @@ Tenant 원본의 연결 실패·시간 초과 등 연속 무응답은 `timeout_c
 | `request_ids` | jsonb | N | — | 확정한 번호 집합의 정렬된 문자열 배열. API의 `requestIds` | 11 |
 
 - **PK** · `(end_applied_no, legacy_org_id, migration_ref, operation)`. 원래 지역은 스키마로 구분한다. 실제 종료 적용 번호·버전은 1~9,007,199,254,740,991의 정수다. 계정 인수나 안내 대상 수와 무관하므로 `guidance_list`를 부모로 두지 않는다(D-ITG-48).
-- **선정** · F-ITG-11이 확인한 전체 기관·이관 범위를 기준으로, 종료 전에 전송한 계정 외 요청 중 `closure_review`의 미마감 `UNKNOWN`·`HELD`·`PROCESSING`·`ABSENT`의 `request_ref`를 모은다. 원천이 같아도 대조 대상은 실제 요청 번호다. 계정 인수 및 미확정 건이 모두 0건이어도 확인된 각 범위에 다섯 행을 기록한다. 범위 미확인이나 자료 유실을 빈 목록으로 바꾸지 않는다.
+- **선정** · F-ITG-11이 확인한 전체 기관·이관 범위를 기준으로, 종료 전에 전송한 계정·결제 외 요청 중 `closure_review`의 미마감 `UNKNOWN`·`HELD`·`PROCESSING`·`ABSENT`의 `request_ref`를 모은다. 결제(`PAYMENT_HISTORY`)는 `closure_review`를 사용하지 않는다. 해당 범위의 `transfer_request`에서 종료 전에 전송한 `PAYMENT` 중 미확정 상태(`UNKNOWN`·`RETRY`·`PROCESSING`·`HELD`)의 `request_id`를 선정한다. `payment_check`로 조회 일정을 관리하며 최초 요청 번호 대조가 남은 동일 지역의 `LINKED` 건은 `first_request_ref`를 선정한다. 원천이 같아도 대조 대상은 실제 요청 번호다. 계정 인수 및 미확정 건이 모두 0건이어도 확인된 각 범위에 다섯 행을 기록한다. 범위 미확인이나 자료 유실을 빈 목록으로 바꾸지 않는다.
 - **동시 변경** · 실제 종료 적용 번호를 확인한 뒤 해당 지역의 `tenant_state`를 잠그고 기관·이관별로 다섯 업무를 한 트랜잭션에 대조한다. `trg_pending_scope`는 커밋할 때 범위당 다섯 행이 모두 있거나 파기 후 모두 없는지 검사한다. 한 업무가 빠지거나 같은 범위가 누락되면 검증을 중단한다. 검증 중에는 삭제 후 재생성하지 않는다.
 - **버전과 건수** · `guard_pending_list`는 중복·공백 없는 1~40자 문자열만 받아 바이트순으로 정렬한다. 정렬된 값만 저장하고 배열 길이와 건수가 같아야 한다. 업무별 최초 버전은 빈 목록도 1이다. 순서만 다르면 그대로 유지하고 번호 집합이 바뀌면 건수가 같더라도 해당 업무 버전만 1 올린다. 재시도와 조회는 버전을 올리지 않는다. 상세 응답·회원 정보·금액은 저장하지 않는다. 이용권 승계 번호는 Billing이 받는 UUIDv7 형식인지 원 요청을 만들 때와 목록을 확정하기 전에 확인한다.
-- **검증** · [API-ITG-10](Integration_API명세서.md#api-itg-10)의 `data.pendingLists[]`는 계정 관련 `data.scopes[]`와 별도로 다섯 업무의 최신 목록을 전량 제공하는 안이다. 각 항목에 `legacyOrgId`·`migrationRef`·`operation`·`listVersion`·`totalCount`·`requestIds`를 담는다. 업무별 0건은 `"0"`과 `[]`로 제공한다. 기관·이관 범위 자체가 없다고 검증한 때만 `pendingLists=[]`다. GET 요청은 목록·버전을 갱신하지 않는다. 원래 범위와 네 목록의 최신성을 검증하고 변경 전 버전의 증빙으로 철거하지 않는다. [Tenant가 직접 재조회](../tenant/Tenant_API명세서.md#tnt-migration-readback)한 결과와 조회 시각은 Tenant가 보관한다.
+- **검증** · [API-ITG-10](Integration_API명세서.md#api-itg-10)의 `data.pendingLists[]`는 계정 관련 `data.scopes[]`와 별도로 다섯 업무의 최신 목록을 전량 제공하는 안이다. 각 항목에 `legacyOrgId`·`migrationRef`·`operation`·`listVersion`·`totalCount`·`requestIds`를 담는다. 업무별 0건은 `"0"`과 `[]`로 제공한다. 기관·이관 범위 자체가 없다고 검증한 때만 `pendingLists=[]`다. GET 요청은 목록·버전을 갱신하지 않는다. 원래 범위와 다섯 목록의 최신성을 검증하고 변경 전 버전의 증빙으로 철거하지 않는다. [Tenant가 직접 재조회](../tenant/Tenant_API명세서.md#tnt-migration-readback)한 결과와 조회 시각은 Tenant가 보관한다.
 
 **값 목록**
 
