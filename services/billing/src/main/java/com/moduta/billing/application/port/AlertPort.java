@@ -22,6 +22,7 @@ public interface AlertPort {
     enum UserAlertType {
         BIL_PAYMENT_SUCCEEDED(Duration.ofHours(24), "NORMAL"),
         BIL_PAYMENT_FAILED(Duration.ofHours(24), "NORMAL"),
+        BIL_SUCCESSION_PASS_ISSUED(Duration.ofHours(24), "NORMAL"),
         BIL_TENANT_PAUSED(Duration.ofDays(3), "BULK"),
         BIL_TENANT_ENDED(Duration.ofDays(3), "BULK");
 
