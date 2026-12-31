@@ -171,7 +171,7 @@ erDiagram
 ## 3. 테이블 정의
 
 ¹ 숫자는 F-TNT- 접미사로 해당 데이터의 생성·조회·검증 범위다. ² D는 D-TNT- 접미사다. 결정은 업무 근거이며 물리 제약과 인덱스는 설계안이다. 생성·갱신 시각은 공통 규격 5장, 타입은 7.1을 따른다. 내부 이력 순번은 IDENTITY가 발급한다. 업데이트 시 공통 트리거가 updated_at을 기록한다.
-등록은 allocate_tenant_id()와 첫 작업·이력·발행 기록을 함께 커밋한다. 899 경보는 제안이다. F-TNT-16은 기준 버전과 현재 배포 성공을 대조한다. F-TNT-19는 지자체 잠금 후 유효 예약을 APPLIED로 갱신하고 APPLY·적용 이력·현재 상태·발행 기록을 함께 확정한다. F-TNT-12는 지도 변화가 있을 때만 CLEANUP 번호를 부여한다. cutoffs_verified는 적립·대여 통계·재배치 통계의 최신 증빙만 확인한다. 전체 철거 승인은 별도다.
+등록은 allocate_tenant_id()와 첫 작업·이력·발행 기록을 함께 커밋한다. 899 경보는 제안이다. F-TNT-16은 기준 버전과 현재 배포 성공을 대조한다. F-TNT-19는 지자체 잠금 후 유효 예약을 APPLIED로 갱신하고 APPLY·적용 이력·현재 상태·발행 기록을 함께 확정한다. F-TNT-12는 지도 변화가 있을 때만 CLEANUP 번호를 부여한다. `cutoffs_verified(area)`는 운영 종료·정리 완료된 지자체의 `MILEAGE / MILEAGE`와 `STATISTICS / RENTAL`에서 각각 가장 큰 `check_id`의 행을 확인한다. 두 행이 모두 `PASS`이고 각 `deadline_on`이 실제 정리 완료일(KST)과 일치할 때만 참이다(D-TNT-51). 전체 철거 승인은 별도다.
 
 ### 3.1 tenant
 
@@ -597,7 +597,7 @@ D-TNT-35 · D-TNT-49
 | `tenant_id` FK | varchar(3) | N | 없음 | 원래 지역 | 12·15 |
 | `job_id` FK | varchar(40) | Y | 없음 | 철거 작업 생성 후 같은 트랜잭션에서 연결 | 12·15 |
 | `check_type` | varchar(32) | N | 없음 | 검증 영역 | 12·15 |
-| `target_key` | text | N | 없음 | 마감 업무 MILEAGE·RENTAL·FIELD_OPS, 이관 결과는 종료 건·기관·이관·서비스·업무별 키, 그 외 서비스 또는 인스턴스 | 12·15 |
+| `target_key` | text | N | 없음 | 필수 마감 대조 대상은 MILEAGE·RENTAL, FIELD_OPS는 과거 증빙 이력에만 남음. 이관 결과는 종료 건·기관·이관·서비스·업무별 키, 그 외 서비스 또는 인스턴스 | 12·15 |
 | `end_applied_no` FK | bigint | Y | 없음 | 실제 종료 적용 번호 | 12 |
 | `legacy_org_id` | varchar(40) | Y | 없음 | 기존 기관 | 12 |
 | `migration_id` | varchar(40) | Y | 없음 | 이관 번호 | 12 |
@@ -786,4 +786,3 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 | [제안] 30초 하한, 1분 갱신, 경보·재전송 기한, 이름 정정 재발행 | 예약·사본 확인·이력 | Rental·Station·인프라 | 연동 시험 전 |
 | [제안] 적용 이력 보존 기간·지역 정리 검증 보관 | status_history 등 | 운영·감사 | 파기 정책 확정 전 |
 | [제안] 899 경보와 공통 설계의 EV-TNT-05 표기 | 경보 기준·공통 계약 상태 | 인프라·공통 설계 | 발행 시험 전 |
-| [제안] 실제 마감일의 전달 형식. 대조 완료 증빙은 API-STT-03·API-MIL-15로 받음(D-TNT-51) | decommission_check_history | FieldOps | 철거 연동 전 |

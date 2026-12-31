@@ -421,7 +421,7 @@ COMMENT ON COLUMN decommission_check_history.check_id IS '검증 착수 시 발�
 COMMENT ON COLUMN decommission_check_history.tenant_id IS '원래 지역';
 COMMENT ON COLUMN decommission_check_history.job_id IS '철거 작업 생성 후 연결';
 COMMENT ON COLUMN decommission_check_history.check_type IS '검증 영역';
-COMMENT ON COLUMN decommission_check_history.target_key IS '마감 업무 MILEAGE·RENTAL·FIELD_OPS, 그 외 검증 대상 서비스 또는 인스턴스';
+COMMENT ON COLUMN decommission_check_history.target_key IS '필수 마감 대조 대상은 MILEAGE·RENTAL, FIELD_OPS는 과거 증빙 이력에만 남음. 이관 결과는 종료 건·기관·이관·서비스·업무별 키, 그 외 서비스 또는 인스턴스';
 COMMENT ON COLUMN decommission_check_history.deadline_on IS '대조 마감일';
 COMMENT ON COLUMN decommission_check_history.status IS '검증 결과';
 COMMENT ON COLUMN decommission_check_history.evidence_ref IS '증빙 참조';
@@ -917,20 +917,20 @@ $$;
 CREATE CONSTRAINT TRIGGER trg_bundle AFTER UPDATE ON status_reservation DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION verify_applied_bundle();
 
--- 세 마감 대조만 판정한다. 인계와 경로 전환 등 다른 철거 조건은 별도 확인한다.
-CREATE FUNCTION cutoffs_verified(area varchar,field_zero_on date) RETURNS boolean LANGUAGE sql
+-- F-TNT-12 정리 확인 · D-TNT-51. 인계와 경로 전환 등 다른 철거 조건은 별도 확인한다.
+CREATE FUNCTION cutoffs_verified(area varchar) RETURNS boolean LANGUAGE sql
 SET search_path=central_tenant,pg_catalog AS $$
- WITH expected AS (
- SELECT t.tenant_id,(t.cleanup_completed_at AT TIME ZONE 'Asia/Seoul')::date AS cleanup_day FROM tenant t
- WHERE t.tenant_id=area AND t.operation_status='ENDED' AND t.cleanup_completed_at IS NOT NULL
- ), needs AS (
- SELECT tenant_id,'MILEAGE' AS kind,'MILEAGE' AS target,cleanup_day AS cutoff FROM expected
- UNION ALL SELECT tenant_id,'STATISTICS','RENTAL',cleanup_day FROM expected
- UNION ALL SELECT tenant_id,'STATISTICS','FIELD_OPS',field_zero_on FROM expected)
- SELECT count(*) FILTER (WHERE h.status='PASS' AND h.deadline_on=n.cutoff)=3
- FROM needs n LEFT JOIN LATERAL (
-   SELECT * FROM decommission_check_history WHERE tenant_id=n.tenant_id AND check_type=n.kind AND target_key=n.target
-   ORDER BY check_id DESC LIMIT 1) h ON true;
+ SELECT count(*) FILTER (
+   WHERE h.status='PASS' AND h.deadline_on=(t.cleanup_completed_at AT TIME ZONE 'Asia/Seoul')::date
+ )=2
+ FROM tenant t
+ CROSS JOIN (VALUES ('MILEAGE','MILEAGE'), ('STATISTICS','RENTAL')) AS n(kind,target)
+ CROSS JOIN LATERAL (
+   SELECT status,deadline_on FROM decommission_check_history
+   WHERE tenant_id=t.tenant_id AND check_type=n.kind AND target_key=n.target
+   ORDER BY check_id DESC LIMIT 1
+ ) h
+ WHERE t.tenant_id=area AND t.operation_status='ENDED' AND t.cleanup_completed_at IS NOT NULL;
 $$;
 
 -- F-TNT-12. 호출자가 양쪽의 지역·종료 번호와 전체 범위 집합을 먼저 확인한다.
