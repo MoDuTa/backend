@@ -22,6 +22,9 @@ RETURNS TABLE(request_id varchar,decision text) LANGUAGE sql STABLE SET search_p
      OR mm.input_hash IS DISTINCT FROM r.input_hash OR mm.result IS DISTINCT FROM 'CLEAR'
      THEN 'UNVERIFIABLE'
    WHEN p_at>=migration_deadline(f.service_opened_at,p_years) THEN 'EXPIRED'
+   WHEN p.identity_key_source='PHONE_NAME' AND p.verified_at IS NOT NULL AND (
+     p.phone_key_version<>mm.phone_key_version OR p.identity_key_version<>mm.identity_key_version
+     OR p.birth_date_key_version<>mm.birth_date_key_version) THEN 'RECHECK_KEYS'
    ELSE migration_identity_result(p,mm) END
  FROM migration_request r JOIN migration_source s USING(tenant_id,source_id,account_id)
  JOIN migration_scope g USING(tenant_id,migration_id)
@@ -38,6 +41,19 @@ RETURNS TABLE(request_id varchar,decision text) LANGUAGE sql STABLE SET search_p
    AND r.withdrawal_id IS NULL AND r.pass_receipt_id IS NULL
    AND NOT EXISTS (SELECT FROM migration_request other WHERE other.tenant_id=r.tenant_id
        AND other.source_id=r.source_id AND other.request_id<>r.request_id AND other.status='REGISTERED')
+$$;
+
+-- API-ACC-93과 F-ACC-24는 기간 지연으로 보류된 원 등록만 다시 만료 대상으로 삼는다.
+CREATE FUNCTION late_retention_held(s migration_source) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $$
+ SELECT s.retention_rechecked_at IS NOT NULL AND NOT s.is_closed AND EXISTS (
+   SELECT FROM migration_request r JOIN account a USING(account_id)
+   WHERE r.tenant_id=s.tenant_id AND r.source_id=s.source_id AND r.account_id=s.account_id
+     AND a.status='ACTIVE' AND r.status='REGISTERED' AND r.original_request_id IS NULL
+     AND r.held_at=s.retention_rechecked_at AND r.hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH')
+     AND r.first_login_event_id IS NULL AND r.first_login_completed_at IS NULL
+     AND NOT EXISTS (SELECT FROM migration_request x WHERE x.tenant_id=r.tenant_id
+       AND x.source_id=r.source_id AND x.request_id<>r.request_id AND x.status<>'CLOSED'))
 $$;
 
 -- 최초 기간만 단독으로 저장하면 API-ACC-62가 대기를 잘못 해제한다. 같은 거래의 판정 결과까지 확인한다.
@@ -99,12 +115,39 @@ BEGIN
  prior := src;
  src := replace(src,$old$IF NOT FOUND THEN RAISE EXCEPTION 'not pending first login'$old$,$new$IF NOT FOUND AND NOT (NEW.close_reason='RETENTION_EXPIRED' AND EXISTS (
         SELECT FROM migration_source s WHERE s.tenant_id=OLD.tenant_id AND s.source_id=OLD.source_id
-          AND s.account_id=OLD.account_id AND s.retention_rechecked_at=NEW.closed_at
-          AND s.retention_rechecked_at>=transaction_timestamp()))
+          AND s.account_id=OLD.account_id AND (
+            (s.retention_rechecked_at=NEW.closed_at AND s.retention_rechecked_at>=transaction_timestamp())
+            OR (OLD.held_at=s.retention_rechecked_at AND late_retention_held(s) AND NEW.closed_at>=OLD.held_at))))
      THEN RAISE EXCEPTION 'not pending first login'$new$);
  IF src=prior THEN RAISE EXCEPTION 'unexpected guard_migration_login definition'; END IF;
  EXECUTE src;
 END $migration$;
+
+-- 정상 전환 후에도 지연 원천만 만료되면 최초 종료 결과와 계정을 유지하고 해당 원천만 정리한다.
+CREATE OR REPLACE FUNCTION purge_unlinked_migration() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM migration_source s
+    WHERE s.tenant_id=NEW.tenant_id AND s.source_id=NEW.source_id AND s.is_closed
+      AND (s.account_id IS NULL OR EXISTS (
+        SELECT FROM account a WHERE a.account_id=s.account_id AND (a.status='FIRST_LOGIN'
+          OR (a.status='ACTIVE' AND NEW.close_reason='RETENTION_EXPIRED' AND s.retention_rechecked_at IS NOT NULL))))
+    FOR UPDATE OF s;
+  IF NOT FOUND OR EXISTS (
+    SELECT FROM migration_request r WHERE r.tenant_id=NEW.tenant_id AND r.source_id=NEW.source_id
+      AND (r.status<>'CLOSED' OR r.first_login_event_id IS NOT NULL))
+    OR EXISTS (SELECT FROM migration_receipt h WHERE h.tenant_id=NEW.tenant_id
+      AND h.source_id=NEW.source_id AND h.closed_at IS NULL)
+  THEN RETURN NEW; END IF;
+
+  -- 종료 결과는 보존한다. 검사 판을 참조하는 외래 키부터 해제한다.
+  UPDATE migration_request SET check_id=NULL,input_hash=NULL
+    WHERE tenant_id=NEW.tenant_id AND source_id=NEW.source_id AND status='CLOSED'
+      AND (check_id IS NOT NULL OR input_hash IS NOT NULL);
+  UPDATE migration_source SET legacy_member_cipher=NULL
+    WHERE tenant_id=NEW.tenant_id AND source_id=NEW.source_id AND legacy_member_cipher IS NOT NULL;
+  DELETE FROM migration_match WHERE tenant_id=NEW.tenant_id AND source_id=NEW.source_id;
+  RETURN NEW;
+END $$;
 
 CREATE OR REPLACE FUNCTION accept_guidance(p_tenant text,p_org text,p_migration text,p_end bigint,
   p_version bigint,p_count bigint,p_ids text[]) RETURNS text

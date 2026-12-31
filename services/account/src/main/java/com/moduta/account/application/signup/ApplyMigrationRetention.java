@@ -25,6 +25,7 @@ public class ApplyMigrationRetention {
     private final SignupPhones phones;
     private final PersonalData data;
     private final FirstLoginRegistrations registrations;
+    private final LateRetentionKeys lateKeys;
 
     public record Command(
             String legacyOrgId,
@@ -60,6 +61,7 @@ public class ApplyMigrationRetention {
 
     private record Period(
             String source,
+            String registration,
             @Nullable String version,
             @Nullable String current,
             @Nullable String previous,
@@ -175,6 +177,7 @@ public class ApplyMigrationRetention {
                     AND migration_id=:migration AND request_id IN (:ids) AND status<>'RECEIVED'
                 UNION SELECT request_id,source_id FROM migration_receipt WHERE tenant_id=:tenant
                     AND migration_id=:migration AND request_id IN (:ids)
+                    AND first_reason IS DISTINCT FROM 'DATA_REF_MISMATCH' AND first_result<>'REJECTED'
             )
             SELECT r.request_id,s.source_id,s.retention_source_version,s.retention_final_id,
                 s.retention_previous_id,s.retention_years,a.status<>'FIRST_LOGIN',
@@ -182,9 +185,24 @@ public class ApplyMigrationRetention {
                     JOIN migration_scope b ON b.tenant_id=c.tenant_id AND b.legacy_org_id=c.legacy_org_id
                     WHERE c.tenant_id=:tenant AND c.legacy_org_id=:org AND c.status='DONE'
                       AND c.snapshot_version=:version AND c.migration_id=:current
-                      AND b.migration_id=:previous AND m.source_id=s.source_id)
+                      AND b.migration_id=:previous AND m.source_id=s.source_id),
+                coalesce(q.request_id,r.request_id)
             FROM registered r JOIN migration_source s ON s.tenant_id=:tenant AND s.source_id=r.source_id
             LEFT JOIN account a ON a.account_id=s.account_id
+            -- 지연 대조와 그 재전송에서만 중복 접수를 원 등록에 연결한다.
+            LEFT JOIN migration_request q ON q.tenant_id=s.tenant_id AND q.source_id=s.source_id
+              AND q.migration_id=:migration AND q.original_request_id IS NULL AND q.final_result IS NOT NULL
+              AND q.account_id=s.account_id AND q.status='REGISTERED' AND a.status='ACTIVE'
+              AND (s.retention_years IS NULL OR s.retention_rechecked_at IS NOT NULL)
+            WHERE q.request_id IS NULL OR q.request_id=r.request_id OR EXISTS (
+              SELECT FROM migration_receipt h JOIN migration_check c USING(tenant_id,check_id)
+              JOIN migration_match mm USING(tenant_id,check_id,source_id)
+              WHERE h.tenant_id=q.tenant_id AND h.migration_id=q.migration_id AND h.source_id=q.source_id
+                AND h.request_id=r.request_id AND h.check_id=q.check_id AND h.closed_at IS NULL
+                AND h.first_result<>'REJECTED' AND h.first_reason IS DISTINCT FROM 'DATA_REF_MISMATCH'
+                AND c.status='DONE' AND c.legacy_org_id=:org AND (c.migration_id IS NULL OR c.migration_id=:migration)
+                AND mm.result='CLEAR' AND mm.input_hash=q.input_hash AND mm.member_ref_hash=h.member_ref_hash
+                AND NOT EXISTS (SELECT FROM migration_request b WHERE b.request_id=h.request_id))
             """)
                 .param("tenant", tenant)
                 .param("migration", c.migrationRef())
@@ -197,6 +215,7 @@ public class ApplyMigrationRetention {
                         r.getString(1),
                         new Period(
                                 r.getString(2),
+                                r.getString(9),
                                 r.getString(3),
                                 r.getString(4),
                                 r.getString(5),
@@ -248,7 +267,29 @@ public class ApplyMigrationRetention {
                 .query(Timestamp.class)
                 .single()
                 .toInstant();
-        var late = jdbc.sql("""
+        var late = decision(tenant, c, m, s, period, at);
+        if (late == null) return reject(m, "ALREADY_LINKED");
+        if (!period.verified()) return held(m, "VERSION_NOT_READY");
+        if (late.decision().equals("EXPIRED")) return save(tenant, c, m, s, owner, at, late);
+        Runnable restore = null;
+        try {
+            data.requireMigrationKeys(late.phone(), late.name(), late.birth());
+            if (late.decision().equals("RECHECK_KEYS"))
+                restore = lateKeys.align(tenant, s.id(), owner, late.id(), late.phone(), late.name(), late.birth());
+        } catch (BusinessException unavailable) {
+            return held(m, "SOURCE_UNAVAILABLE");
+        }
+        if (restore == null) return checked(tenant, c, m, s, owner, at, late);
+        try {
+            return checked(tenant, c, m, s, owner, at, decision(tenant, c, m, s, period, at));
+        } finally {
+            restore.run();
+        }
+    }
+
+    private @Nullable Late decision(
+            String tenant, Command c, Member m, CloseMigration.Source s, Period period, Instant at) {
+        return jdbc.sql("""
             SELECT r.request_id,d.decision,mm.phone_key_version,mm.identity_key_version,mm.birth_date_key_version
             FROM late_retention_decision(?,?,?,?,?,?,?) d
             JOIN migration_request r ON r.request_id=d.request_id
@@ -265,8 +306,8 @@ public class ApplyMigrationRetention {
                         Timestamp.from(at),
                         tenant,
                         c.migrationRef(),
-                        owner,
-                        m.accountRequestId())
+                        Objects.requireNonNull(s.owner()),
+                        period.registration())
                 .query((r, n) -> new Late(
                         r.getString(1),
                         r.getString(2),
@@ -275,17 +316,24 @@ public class ApplyMigrationRetention {
                         r.getObject(5, Long.class)))
                 .optional()
                 .orElse(null);
-        if (late == null) return reject(m, "ALREADY_LINKED");
-        if (!period.verified()) return held(m, "VERSION_NOT_READY");
-        if (!late.decision().equals("EXPIRED")) {
-            if (!Set.of("MATCH", "NAME_MISMATCH", "BIRTH_DATE_MISMATCH").contains(late.decision()))
-                return held(m, "SOURCE_UNAVAILABLE");
-            try {
-                data.requireMigrationKeys(late.phone(), late.name(), late.birth());
-            } catch (BusinessException unavailable) {
-                return held(m, "SOURCE_UNAVAILABLE");
-            }
-        }
+    }
+
+    private Reply checked(
+            String tenant,
+            Command c,
+            Member m,
+            CloseMigration.Source s,
+            String owner,
+            Instant at,
+            @Nullable Late late) {
+        if (late == null
+                || !Set.of("MATCH", "NAME_MISMATCH", "BIRTH_DATE_MISMATCH").contains(late.decision()))
+            return held(m, "SOURCE_UNAVAILABLE");
+        return save(tenant, c, m, s, owner, at, late);
+    }
+
+    private Reply save(
+            String tenant, Command c, Member m, CloseMigration.Source s, String owner, Instant at, Late late) {
         if (jdbc.sql("""
             UPDATE migration_source SET retention_years=?,retention_final_id=?,retention_previous_id=?,
               retention_source_version=?,retention_rechecked_at=?
