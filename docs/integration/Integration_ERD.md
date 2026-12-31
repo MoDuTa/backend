@@ -1243,6 +1243,8 @@ Tenant 원본의 연결 실패·시간 초과 등 연속 무응답은 `timeout_c
 
 ### 3.26 exception_case
 
+운영 종료 후 제출의 마지막 `ITG_ASSET_RESULT_CONFLICT`가 `RESOLVED`로 바뀌면 `trg_asset_recheck`가 같은 트랜잭션에서 제출의 다음 조회를 예약한다. `CLOSED`는 예약하지 않는다(F-ITG-14).
+
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `exception_id` | varchar(40) | N | — | 예외 번호 | 01·02·03·04·06~15 |

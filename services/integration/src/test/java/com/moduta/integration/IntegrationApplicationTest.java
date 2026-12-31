@@ -1839,6 +1839,13 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                 .isOne();
         ((tools.jackson.databind.node.ObjectNode) rows.path(1)).put("notRegistered", true);
         var row = (tools.jackson.databind.node.ObjectNode) rows.path(1);
+        var firstRow = rows.path(0);
+        rows.remove(0);
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("exception_case where error_class='ITG_ASSET_RESULT_CONFLICT'"))
+                .isZero();
+        assertThat(count("asset_submission where next_attempt_at is not null")).isOne();
+        rows.insert(0, firstRow);
         rows.remove(1);
         assertThatThrownBy(() -> tick(id)).isInstanceOf(IllegalStateException.class);
         assertThat(count("exception_case where error_class='ITG_ASSET_RESULT_CONFLICT'"))
