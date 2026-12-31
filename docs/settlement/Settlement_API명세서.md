@@ -29,7 +29,7 @@
 | 기능 | 시작 조건·주기 | 복수 pod에서 한 번만 되게 하는 방법 | 결과와 복구 |
 |---|---|---|---|
 | F-SET-03 월 정산 확정 | 매월 1일 02:00 KST(지난달 대상). 매일 02:00 KST에 지난달의 빠진 지자체 확인과 보류·집계 중으로 남은 끝난 달 재확인 | ShedLock으로 한 pod만 실행합니다(공통 규격 10장 `shedlock`). 잠금이 풀린 뒤 다시 돌아도 확정은 `monthly_settlement`를 비교할 때 읽은 `revision`과 `status IN ('OPEN','HOLD')` 조건으로 갱신해 한쪽만 성공합니다. 빠진 항목 채우기는 수납·환불의 PK가 중복을 막습니다. 7일 알림은 `ops_alerted_at IS NULL` 조건의 갱신이 1행일 때만 보냅니다(ERD 3.1) | 지자체별로 확정 또는 보류. payment 무응답은 그 지자체만 5분(안) 간격 3번(안)까지 다시 부르고 그래도 안 되면 보류 뒤 다음 날 02:00에 다시 비교합니다. 사람이 재실행하는 API는 없습니다(D-SET-05) |
-| F-SET-04 수납 반영 | payment의 EV-PAY-01 결제 종료 수신, F-SET-03 월 정산 확정이 payment 항목 목록에서 찾은 빠진 수납 | 항목 번호 PK(`pk_collection_item`)와 원 결제 항목 단위 트랜잭션 잠금(D-SET-16) | 항목마다 한 번 반영. 같은 항목의 대기 환불을 이어서 반영. 이상 건은 격리하고 EV-COM-01을 한 번 보냅니다 |
+| F-SET-04 수납 반영 | payment의 EV-PAY-01 결제 종료 수신, F-SET-03 월 정산 확정이 payment 항목 목록에서 찾은 빠진 수납 | 항목 번호 PK(`pk_collection_item`)와 원 결제 항목 단위 트랜잭션 잠금(D-SET-16). 결제 하나를 한 트랜잭션으로 처리하고 모든 항목의 잠금을 먼저 잡음(D-SET-22) | 항목마다 한 번 반영. 같은 항목의 대기 환불을 이어서 반영. 이상 건은 격리하고 EV-COM-01을 한 번 보냅니다 |
 | F-SET-05 환불 반영 | payment의 EV-PAY-02 환불 완료 수신, F-SET-03 월 정산 확정이 payment 항목 목록에서 찾은 빠진 환불 | 환불 번호 PK(`pk_refund_item`, `pk_pending_refund`)와 원 결제 항목 단위 트랜잭션 잠금(D-SET-16) | 환불마다 한 번 차감. 원 수납이 없으면 대기 환불로 두고 합계에 넣지 않습니다(D-SET-14) |
 
 새 주기 스케줄은 없습니다. 02:00 스케줄 하나가 월 정산, 매일 재확인, 7일 알림, 남은 대기 환불 꺼내기를 함께 합니다.
@@ -408,6 +408,7 @@ Authorization: Bearer <access-token>
 - ROOT만 허용합니다. 읽기 전용입니다. 이상 건을 고치거나 다시 넣거나 닫는 API는 없습니다.
 - 정렬은 처음 격리한 시각의 최신순입니다. 커서로 나눠 받습니다. 커서는 서버가 준 불투명 문자열이고 같은 조건과 크기에서만 씁니다.
 - settlement의 `anomaly_case`만 읽고 payment를 부르지 않습니다. 받은 값(`received`)에는 번호·시각·금액만 있고 회원 번호와 개인정보는 없습니다(ERD 3.6).
+- 지자체나 시각의 형식이 틀린 이벤트는 이상 건이 되지 않고 바로 실패 토픽으로 갑니다(5장). 그래서 `tenantId`와 `settlementMonth`는 지금 들어오는 경로에서 늘 값이 있습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -545,7 +546,7 @@ settlement가 만든 업무 이벤트(EV-SET-번호)는 없습니다. 팀 공통
 | params.source | string | 조건부 | `SET_ANOMALY_ISOLATED`일 때 필수. `EVENT` 이벤트로 받음, `RECON` 월 대사에서 채우다 발견 |
 
 - notification은 이 payload를 그대로 읽습니다([Notification API 명세서](../notification/Notification_API명세서.md) 5.4). `target` `ROOT`는 운영 채널로 보내고, 중복은 발신 서비스·`alertType`·`causeId`·지자체로 가립니다.
-- 공통 봉투는 공통 규격 4.2를 따릅니다. 봉투의 `tenantId`는 그 월 정산이나 이상 건의 지자체 번호이고, 이상 건에서 지자체 번호를 쓸 수 없으면 `null`입니다.
+- 공통 봉투는 공통 규격 4.2를 따릅니다. 봉투의 `tenantId`는 그 월 정산이나 이상 건의 지자체 번호이고, 이상 건에서 지자체 번호를 쓸 수 없으면 `null`입니다. 형식이 틀린 이벤트는 이상 건이 되지 않으므로(5장) 지금은 지자체 번호와 정산월이 늘 있습니다.
 - `SET_UNCLOSED_OVERDUE`는 지자체와 정산월마다 한 번만 보냅니다. `monthly_settlement.ops_alerted_at`이 비어 있을 때만 갱신하고, 바뀐 행이 1일 때 같은 트랜잭션에서 아웃박스에 넣습니다. 보류 7일과 집계 중 7일 중 먼저 충족한 쪽으로 한 번이고, 그 뒤 상태가 바뀌어도 다시 보내지 않습니다. 재확인은 계속합니다(D-SET-05).
 - `SET_ANOMALY_ISOLATED`는 대상 종류·대상 번호·사유마다 한 번만 보냅니다. `anomaly_case`의 유일 제약(`uq_anom_target`)으로 새로 넣은 행일 때만 아웃박스에 넣고, 같은 건을 다시 받으면 횟수만 올립니다(D-SET-15).
 - 순서를 따질 값이 없습니다. 받은 값의 원문(`anomaly_case.received`)과 보류 내용(`holdDetail`)은 경보에 담지 않습니다. 이상 건이면 ROOT가 경보의 `businessId`를 [API-SET-04](#api-set-04)의 `targetId`에 넣어 확인합니다. 월 정산(`SET_UNCLOSED_OVERDUE`)이면 ROOT는 정산 화면을 볼 수 없으므로 경보의 지자체 번호와 정산월을 중앙 MASTER에게 전달하고, 중앙 MASTER가 API-SET-02에서 보류 사유와 내용을 확인합니다(D-SET-21).
@@ -609,11 +610,12 @@ settlement가 만든 업무 이벤트(EV-SET-번호)는 없습니다. 팀 공통
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-PAY-01 결제 종료](../payment/Payment_API명세서.md#ev-pay-01) | 중앙 payment | `paymentId`, `tenantId`, `status`, `closedAt`, `items[].paymentItemId`, `items[].itemType`, `items[].amount`, `items[].cardAmount`, `items[].mileageAmount`. `userId`, `sourceType`, `sourceId`, `items[].sourceItemId`, `mileageLastSeq`는 쓰지 않음 | `status`가 `SUCCEEDED`가 아니면 아무것도 저장하지 않고 끝냄(`FAILED`, `CANCELED`, `EXPIRED`). 성공이면 `items[].paymentItemId`가 중복 제거 키(`pk_collection_item`). 성공인데 `cardAmount`나 `mileageAmount`가 `null`이면 금액 확인 실패(`INVALID_AMOUNT`)로 격리. 같은 항목을 같은 값으로 다시 받으면 그대로 둠. 번호는 같은데 값이 다르면 이상 건. 항목은 한 번 확정되면 바뀌지 않아 순서를 가릴 것이 없음. `processed_event`는 쓰지 않음 | F-SET-04 수납 반영. 항목마다 한 트랜잭션으로 반영하고 그 항목을 기다리던 대기 환불을 이어서 반영. 놓친 이벤트는 F-SET-03 월 정산 확정이 payment 월 항목 목록(API-PAY-12)에서 같은 키로 채움(D-SET-10). 나중에 그 이벤트가 와도 더하지 않음 |
-| [EV-PAY-02 환불 완료](../payment/Payment_API명세서.md#ev-pay-02) | 중앙 payment | `refundId`, `paymentId`, `paymentItemId`, `tenantId`, `itemType`, `amount`, `cardCancelAmount`, `mileageRestoreAmount`, `completedAt`. `refundReasonId`와 `userId`는 쓰지 않음 | `refundId`가 중복 제거 키(`pk_refund_item`, `pk_pending_refund`). 같은 환불을 같은 값으로 다시 받으면 그대로 둠. 값이 다르면 이상 건. 원 수납보다 먼저 오면 대기 환불로 두었다가 수납 반영 때 이어서 한 번만 차감(D-SET-14). 수납 반영과는 원 결제 항목 단위 트랜잭션 잠금으로 줄을 세움(D-SET-16) | F-SET-05 환불 반영. 놓친 이벤트는 F-SET-03 월 정산 확정이 payment 월 항목 목록에서 같은 키로 채움. 월 대사까지 남은 대기 환불은 F-SET-03이 원 수납을 찾아 채우고, 찾지 못하면 그 달을 보류 |
+| [EV-PAY-01 결제 종료](../payment/Payment_API명세서.md#ev-pay-01) | 중앙 payment | `paymentId`, `tenantId`, `status`, `closedAt`, `items[].paymentItemId`, `items[].itemType`, `items[].amount`, `items[].cardAmount`, `items[].mileageAmount`. `userId`, `sourceType`, `sourceId`, `items[].sourceItemId`, `mileageLastSeq`는 쓰지 않음 | `status`가 `SUCCEEDED`가 아니면 아무것도 저장하지 않고 끝냄(`FAILED`, `CANCELED`, `EXPIRED`). 성공이면 `items[].paymentItemId`가 중복 제거 키(`pk_collection_item`). 성공인데 `amount`, `cardAmount`, `mileageAmount` 가운데 `null`이 있거나 항목 금액이 0원이면 금액 확인 실패(`INVALID_AMOUNT`)로 격리. 같은 항목을 같은 값으로 다시 받으면 그대로 둠. 번호는 같은데 값이 다르면 이상 건. 항목은 한 번 확정되면 바뀌지 않아 순서를 가릴 것이 없음. `processed_event`는 쓰지 않음 | F-SET-04 수납 반영. 결제 하나를 한 트랜잭션으로 반영하고 그 항목들을 기다리던 대기 환불을 이어서 반영. 한 항목이 이상 건이어도 나머지 항목은 반영(D-SET-22). 놓친 이벤트는 F-SET-03 월 정산 확정이 payment 월 항목 목록(API-PAY-12)에서 같은 키로 채움(D-SET-10). 나중에 그 이벤트가 와도 더하지 않음 |
+| [EV-PAY-02 환불 완료](../payment/Payment_API명세서.md#ev-pay-02) | 중앙 payment | `refundId`, `paymentId`, `paymentItemId`, `tenantId`, `itemType`, `amount`, `cardCancelAmount`, `mileageRestoreAmount`, `completedAt`. `refundReasonId`와 `userId`는 쓰지 않음 | `refundId`가 중복 제거 키(`pk_refund_item`, `pk_pending_refund`). `amount`, `cardCancelAmount`, `mileageRestoreAmount` 가운데 `null`이 있으면 금액 확인 실패(`INVALID_AMOUNT`)로 격리. 같은 환불을 같은 값으로 다시 받으면 그대로 둠. 값이 다르면 이상 건. 원 수납보다 먼저 오면 대기 환불로 두었다가 수납 반영 때 이어서 한 번만 차감(D-SET-14). 수납 반영과는 원 결제 항목 단위 트랜잭션 잠금으로 줄을 세움(D-SET-16) | F-SET-05 환불 반영. 놓친 이벤트는 F-SET-03 월 정산 확정이 payment 월 항목 목록에서 같은 키로 채움. 월 대사까지 남은 대기 환불은 F-SET-03이 원 수납을 찾아 채우고, 찾지 못하면 그 달을 보류 |
 
 - 정산월은 이벤트를 받은 시각이나 봉투의 `occurredAt`이 아니라 payload의 `closedAt`·`completedAt`이 속한 KST 달입니다(D-SET-01). 지자체는 payload의 `tenantId`로 확인합니다. 항목 종류 `PASS`·`ARREARS`는 payment의 값과 ERD의 값이 같아 그대로 저장합니다.
 - 처리에 실패하면 1초, 5초, 30초, 5분 간격으로 최대 10번 다시 하고 실패 토픽(DLQ)으로 보냅니다(공통 규격 4.3). 실패한 이벤트는 재시도 토픽으로 옮겨 뒤에 온 이벤트를 막지 않습니다. 실패 토픽으로 간 이벤트에 settlement가 운영 경보 요청을 따로 만들지 않습니다. 적재 감시와 알림은 인프라 경보에 맡기고, 빠진 수납·환불은 F-SET-03 월 정산 확정이 payment 항목 목록에서 채웁니다(D-SET-18). 이상 건 격리는 실패가 아니라 정상 처리로 끝냅니다. 재시도하지 않고 수신 완료로 처리합니다.
+- 번호·지자체·시각·상태·항목 종류가 없거나 형식이 틀린 이벤트, 금액이 정수가 아닌 이벤트, 봉투와 payload의 지자체가 다른 이벤트, 성공인데 항목이 없는 결제 종료는 다시 해도 같은 실패라 재시도 없이 바로 실패 토픽으로 보냅니다(공통 규격 4.3). 이상 건으로는 남기지 않고, 빠진 수납·환불은 F-SET-03 월 정산 확정이 채웁니다(D-SET-18).
 - 이미 확정한 달로 들어온 이벤트는 반영하지 않고 이상 건(`CLOSED_MONTH`)으로 남깁니다(F-SET-04 E2, F-SET-05 E3).
 - 지자체 상태 변경(EV-TNT-02)은 받지 않습니다. 운영 중지·종료 뒤의 미납 납부와 환불도 같은 규칙으로 반영합니다(D-SET-06). EV-PAY-03 환불 실패와 mileage의 이벤트도 받지 않습니다.
 
