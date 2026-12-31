@@ -31,8 +31,8 @@ public class ReportFeeDelays {
 
     private static final Duration DELAYED_AFTER = Duration.ofMinutes(30);
 
-    /** 마지막 새 지연 뒤 이 시간 안에 생긴 지연은 같은 알림으로 본다(D-RNT-231) */
-    private static final Duration SAME_ALERT = Duration.ofHours(1);
+    /** 한 번 알린 뒤 이 시간 동안 생긴 지연은 모아 다음에 알린다(D-RNT-231) */
+    private static final Duration ALERT_INTERVAL = Duration.ofHours(1);
 
     private final UnsettledFeeRepository fees;
     private final AnomalyRepository anomalies;
@@ -60,15 +60,23 @@ public class ReportFeeDelays {
 
     private void alert(FeeBacklog backlog, OffsetDateTime now) {
         fees.lockDelayCheck();
-        boolean isFlooded = backlog.isFlooded();
-        OffsetDateTime since = now.minus(SAME_ALERT);
-        // 앞선 지연에 묶이면 이상 건도 남지 않는 동안 많이 밀린 것을 아무도 모른다
-        boolean isAlerted = isFlooded ? fees.hasFloodDelaySince(since, DELAYED_AFTER) : fees.hasDelaySince(since);
-        int marked = fees.markDelayed(now.minus(isFlooded ? PENDING_AFTER : DELAYED_AFTER), now);
-        if (marked > 0 && !isAlerted) {
+        if (isAlertedRecently(backlog, now)) {
+            return;
+        }
+        int alerted = fees.markAlerted(now.minus(backlog.isFlooded() ? PENDING_AFTER : DELAYED_AFTER), now);
+        if (alerted > 0) {
             alerts.requestFeeApplyDelay(
                     backlog.pendingCount(), Objects.requireNonNull(backlog.oldestConfirmedAt()), now);
         }
+    }
+
+    /** 많이 밀리면 이상 건도 남기지 않으므로, 마지막으로 알린 뒤에 밀리기 시작했으면 기다리지 않는다. */
+    private boolean isAlertedRecently(FeeBacklog backlog, OffsetDateTime now) {
+        return fees.findLastAlertedAt()
+                .filter(alertedAt -> alertedAt.isAfter(now.minus(ALERT_INTERVAL)))
+                .filter(alertedAt -> !backlog.isFlooded()
+                        || fees.countAlertedBacklog(alertedAt).isFlooded())
+                .isPresent();
     }
 
     private void report(DelayedFee delayed, OffsetDateTime now) {

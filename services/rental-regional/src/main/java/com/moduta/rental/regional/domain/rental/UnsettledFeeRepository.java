@@ -1,8 +1,10 @@
 package com.moduta.rental.regional.domain.rental;
 
-import java.time.Duration;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -122,45 +124,49 @@ public class UnsettledFeeRepository {
                 FROM rental_fee WHERE billing_result IS NULL AND confirmed_at <= :confirmedUntil
                 """)
                 .param("confirmedUntil", confirmedUntil)
-                .query((rs, row) -> new FeeBacklog(
-                        rs.getInt("pending_count"), rs.getObject("oldest_confirmed_at", OffsetDateTime.class)))
+                .query(UnsettledFeeRepository::toBacklog)
                 .single();
     }
 
-    /** 두 pod가 새 지연을 함께 세어 알림을 두 번 보내지 않게 한다. 트랜잭션이 끝나면 풀린다. */
+    /** 두 pod가 같은 지연을 함께 알리지 않게 한다. 트랜잭션이 끝나면 풀린다. */
     public void lockDelayCheck() {
         jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':fee-delay', 0))")
                 .query()
                 .singleRow();
     }
 
-    /** 그때부터 새로 센 지연이 있는지. 그 뒤 결과를 받은 차수도 본다. */
-    public boolean hasDelaySince(OffsetDateTime since) {
-        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM rental_fee WHERE delay_alerted_at >= :since)")
-                .param("since", since)
-                .query(Boolean.class)
-                .single();
+    /** ROOT에 마지막으로 알린 시각. 그 뒤 결과를 받은 차수도 본다. */
+    public Optional<OffsetDateTime> findLastAlertedAt() {
+        return jdbc.sql("""
+                SELECT delay_alerted_at FROM rental_fee
+                WHERE delay_alerted_at IS NOT NULL
+                ORDER BY delay_alerted_at DESC
+                LIMIT 1
+                """).query(OffsetDateTime.class).optional();
     }
 
-    /** 그때부터 많이 밀려서 센 지연이 있는지. {@code delayedAfter}가 되기 전에 센 것은 많이 밀렸을 때뿐이다. */
-    public boolean hasFloodDelaySince(OffsetDateTime since, Duration delayedAfter) {
+    /**
+     * 그 시각에 알릴 때 결과를 기다리던 대여를 센다. {@code alertedAt}은 마지막으로 알린 시각이다.
+     *
+     * <p>많이 밀렸을 때 알리면 기다리던 대여가 모두 표시되므로, 그때도 많이 밀렸는지 이것으로 안다.
+     */
+    public FeeBacklog countAlertedBacklog(OffsetDateTime alertedAt) {
         return jdbc.sql("""
-                SELECT EXISTS (SELECT 1 FROM rental_fee
-                               WHERE delay_alerted_at >= :since
-                                 AND delay_alerted_at < confirmed_at + make_interval(secs => :delayedAfter))
+                SELECT count(DISTINCT rental_id) AS pending_count, min(confirmed_at) AS oldest_confirmed_at
+                FROM rental_fee
+                WHERE delay_alerted_at <= :alertedAt AND (billing_result IS NULL OR result_at >= :alertedAt)
                 """)
-                .param("since", since)
-                .param("delayedAfter", delayedAfter.toSeconds())
-                .query(Boolean.class)
+                .param("alertedAt", alertedAt)
+                .query(UnsettledFeeRepository::toBacklog)
                 .single();
     }
 
     /**
-     * 아직 세지 않은 지연을 센 것으로 표시한다. 결과를 반영하는 중인 차수는 기다리지 않고 다음 회차에 본다.
+     * 아직 알리지 않은 지연을 알린 것으로 표시한다. 결과를 반영하는 중인 차수는 기다리지 않고 다음 회차에 본다.
      *
-     * @return 새로 지연된 차수의 수
+     * @return 이번에 알릴 차수의 수
      */
-    public int markDelayed(OffsetDateTime confirmedUntil, OffsetDateTime now) {
+    public int markAlerted(OffsetDateTime confirmedUntil, OffsetDateTime now) {
         return jdbc.sql("""
                 UPDATE rental_fee f SET delay_alerted_at = :now
                 FROM (SELECT rental_id, revision FROM rental_fee
@@ -209,5 +215,9 @@ public class UnsettledFeeRepository {
                 .query(Integer.class)
                 .optional()
                 .isPresent();
+    }
+
+    private static FeeBacklog toBacklog(ResultSet rs, int row) throws SQLException {
+        return new FeeBacklog(rs.getInt("pending_count"), rs.getObject("oldest_confirmed_at", OffsetDateTime.class));
     }
 }

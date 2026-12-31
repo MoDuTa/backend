@@ -19,6 +19,7 @@ import com.moduta.rental.regional.application.port.OpsAlertEventPort;
 import com.moduta.rental.regional.domain.anomaly.AnomalyRepository;
 import com.moduta.rental.regional.domain.rental.ChargeResult;
 import java.time.Duration;
+import java.time.ZoneOffset;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -89,36 +90,55 @@ class ReportFeeDelaysTest {
     }
 
     @Test
-    @DisplayName("D-RNT-231 마지막 새 지연 뒤 1시간 안에 생긴 지연은 같은 알림으로 보고, 더 조용하다가 생기면 새로 알린다")
-    void groupsAlerts() {
+    @DisplayName("D-RNT-231 지연이 계속 생겨도 마지막으로 알린 지 1시간이 지나면 그사이 생긴 지연을 모아 다시 알린다")
+    void repeatsWhileDelaysContinue() {
         fees.addRental(RENTAL, 1000);
-        fees.addRental(OTHER, FeeRows.USER, 0, START.plusHours(1));
-        fees.addRental("001-R3", FeeRows.USER, 0, START.plusHours(2));
-        fees.addRental("001-R4", FeeRows.USER, 0, START.plusHours(3).plusSeconds(1));
+        for (int minute = 40; minute <= 120; minute += 2) {
+            fees.addRental("001-N" + minute, FeeRows.USER, 0, START.plusMinutes(minute));
+        }
 
-        moveAndRun(Duration.ofMinutes(30));
-        assertThat(alerts()).hasSize(1);
-        // 앞 지연이 아직 풀리지 않았어도 묶는 기준은 새 지연이 생긴 때다
-        moveAndRun(Duration.ofMinutes(90));
-        moveAndRun(Duration.ofMinutes(150));
-        assertThat(alerts()).hasSize(1);
+        for (int minute = 30; minute <= 150; minute++) {
+            moveAndRun(Duration.ofMinutes(minute));
+        }
 
-        moveAndRun(Duration.ofMinutes(210).plusSeconds(1));
-        assertThat(alerts()).hasSize(2);
-        assertThat(fees.anomalies()).hasSize(4);
+        assertThat(alerts())
+                .extracting(alert -> alert.get("occurredAt").asString())
+                .containsExactly("2026-12-24T09:30:00+09:00", "2026-12-24T10:30:00+09:00", "2026-12-24T11:30:00+09:00");
+        // 10:30에는 09:00에 하나, 09:40부터 10:20까지 2분마다 하나씩 확정한 대여가 10분을 넘겼다
+        assertThat(alerts().get(1).get("params").get("pendingCount").asInt()).isEqualTo(22);
     }
 
     @Test
-    @DisplayName("D-RNT-231 묶은 지연이 모두 풀린 뒤에도 1시간 안이면 같은 알림으로 본다")
-    void groupsAfterSettled() {
+    @DisplayName("D-RNT-231 알린 지연이 모두 풀렸어도 1시간 안에는 다시 알리지 않고, 남은 지연은 1시간이 지나 알린다")
+    void alertsRemainingAfterAnHour() {
         fees.addRental(RENTAL, 1000);
         fees.addRental(OTHER, FeeRows.USER, 0, START.plusMinutes(10));
         moveAndRun(Duration.ofMinutes(30));
         apply(RENTAL, 1);
 
         moveAndRun(Duration.ofMinutes(40));
+        moveAndRun(Duration.ofMinutes(89));
+        assertThat(alerts()).hasSize(1);
+
+        moveAndRun(Duration.ofMinutes(90));
+        assertThat(alerts()).hasSize(2);
+        assertThat(alerts().getLast().get("params").get("pendingCount").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("D-RNT-231 1시간이 지나도 이미 알린 지연만 남았거나 그사이 생긴 지연이 풀렸으면 다시 알리지 않는다")
+    void doesNotRepeatWithoutNewDelay() {
+        fees.addRental(RENTAL, 1000);
+        fees.addRental(OTHER, FeeRows.USER, 0, START.plusMinutes(10));
+        moveAndRun(Duration.ofMinutes(30));
+        moveAndRun(Duration.ofMinutes(40));
+        apply(OTHER, 1);
+
+        moveAndRun(Duration.ofMinutes(90));
+        moveAndRun(Duration.ofHours(24));
 
         assertThat(alerts()).hasSize(1);
+        assertThat(fees.anomalies()).contains("FEE_DELAY 001-R1 OPEN");
     }
 
     @Test
@@ -218,6 +238,29 @@ class ReportFeeDelaysTest {
     }
 
     @Test
+    @DisplayName("D-RNT-231 1,000건을 넘는 동안에도 1시간마다 새 지연이 있을 때만 다시 알린다")
+    void repeatsWhileFlooded() {
+        fees.addMany("001-MANY", 1001, 0, START);
+        fees.addRental(RENTAL, FeeRows.USER, 0, START.plusMinutes(15));
+        fees.addRental(OTHER, FeeRows.USER, 0, START.plusMinutes(65));
+        moveAndRun(Duration.ofMinutes(10));
+        moveAndRun(Duration.ofMinutes(69));
+        assertThat(alerts()).hasSize(1);
+
+        moveAndRun(Duration.ofMinutes(70));
+        assertThat(alerts()).hasSize(2);
+
+        // 다시 알린 뒤에 10분이 지난 대여도 다음 1시간을 기다린다
+        moveAndRun(Duration.ofMinutes(75));
+        moveAndRun(Duration.ofMinutes(129));
+        assertThat(alerts()).hasSize(2);
+        moveAndRun(Duration.ofMinutes(130));
+        moveAndRun(Duration.ofMinutes(190));
+        assertThat(alerts()).hasSize(3);
+        assertThat(fees.anomalies()).isEmpty();
+    }
+
+    @Test
     @DisplayName("F-RNT-22 E3 한 대여의 이상 건을 남기지 못해도 나머지와 ROOT 알림은 처리하고 다음 회차에 다시 한다")
     void continuesAfterAnomalyFailure() {
         fees.addRental(RENTAL, 1000);
@@ -296,10 +339,13 @@ class ReportFeeDelaysTest {
     }
 
     private void applyAll() {
-        fixture.jdbc().sql("""
-                        UPDATE rental_fee SET billing_result = 'APPLIED', result_at = confirmed_at, next_send_at = NULL
+        fixture.jdbc()
+                .sql("""
+                        UPDATE rental_fee SET billing_result = 'APPLIED', result_at = :now, next_send_at = NULL
                         WHERE billing_result IS NULL
-                        """).update();
+                        """)
+                .param("now", clock.instant().atOffset(ZoneOffset.UTC))
+                .update();
     }
 
     private void closeByAdmin() {

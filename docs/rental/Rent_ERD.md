@@ -580,7 +580,7 @@ erDiagram
 | `result_at` | timestamptz | Y | 없음 | 결과를 받은 시각. 더 큰 차수의 반영 완료로 멈춘 차수는 그 시각 | F-RNT-22 |
 | `send_count` | integer | N | 1 | 요금 확정·정정(EV-RNT-02)을 처음 보낸 것과 스케줄이 다시 보낸 횟수. 막힌 이용자의 재시도로 보낸 것은 세지 않음(D-RNT-232) | F-RNT-22 |
 | `next_send_at` | timestamptz | Y | 없음 | 다음에 다시 보낼 시각. 결과를 받으면 NULL | F-RNT-22 |
-| `delay_alerted_at` | timestamptz | Y | 없음 | 요금 반영 지연으로 세어 ROOT 운영 알림에 묶은 시각. 이상 건을 남긴 시각이 아님(D-RNT-231) | F-RNT-22 |
+| `delay_alerted_at` | timestamptz | Y | 없음 | 요금 반영 지연을 ROOT 운영 알림에 담아 알린 시각. 지연됐어도 아직 알리지 않았으면 비어 있음. 이상 건을 남긴 시각이 아님(D-RNT-231) | F-RNT-22 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -594,13 +594,13 @@ erDiagram
 | CHECK | `ck_fee_result` | `(billing_result IS NULL OR billing_result IN ('APPLIED','REJECTED','SUPERSEDED')) AND (billing_result IS NULL) = (result_at IS NULL) AND (billing_result IS NULL OR next_send_at IS NULL) AND ((billing_result IS NOT NULL AND billing_result = 'REJECTED') = (reject_reason IS NOT NULL))` | 결과를 받으면 재전송이 멈추고, 거절에만 사유가 있음 | D-RNT-74 |
 | INDEX | `ix_fee_resend` | `(next_send_at) WHERE billing_result IS NULL` | 1분 주기로 다시 보낼 차수 찾기(한 번에 500건(안)) | D-RNT-113 |
 | INDEX | `ix_fee_unsettled` | `(rental_id) WHERE billing_result IS NULL` | 정리 전 남은 대여 수와 반영 지연 확인 | F-RNT-29, D-RNT-57 |
-| INDEX | `ix_fee_delay_alerted` | `(delay_alerted_at) WHERE delay_alerted_at IS NOT NULL` | 1시간(안) 안에 새 지연을 셌는지 찾기(1분 주기) | D-RNT-231 |
+| INDEX | `ix_fee_delay_alerted` | `(delay_alerted_at) WHERE delay_alerted_at IS NOT NULL` | 마지막으로 알린 시각과 그때 반영 전이던 대여 수 찾기(1분 주기) | D-RNT-231 |
 
 요금 처리 결과(EV-BIL-01)는 `UPDATE rental_fee SET billing_result = ?, … WHERE rental_id = ? AND revision = ? AND billing_result IS NULL`로 반영합니다. 반영 완료면 같은 트랜잭션에서 `revision < ?`이고 결과가 없는 차수를 `SUPERSEDED`로 닫습니다. 최종 거절은 그 차수만 닫습니다. '요금 정정 최종 거절' 이상 건은 이 갱신의 결과와 관계없이 `dedupe_key = '{대여 번호}:{차수}'`로 `INSERT … ON CONFLICT DO NOTHING`을 합니다. 더 큰 차수가 먼저 반영돼 이미 `SUPERSEDED`인 차수의 거절도 기록되고, 대여·차수당 한 번입니다. 그 대여에 없는 차수면 아무 차수도 바꾸지 않고 '모르는 대여 번호' 이상 건만 넣습니다(D-RNT-233).
 
 다시 보내기(F-RNT-22 E3)는 읽은 `next_send_at`을 조건에 넣은 갱신이 1행일 때만 EV-RNT-02를 넣습니다. 이 갱신은 `send_count`를 1 올리고 `next_send_at`을 다음 시각으로 옮깁니다. 막힌 이용자의 재시도는 `rental.fee_resent_at`만 바꾸고 두 컬럼은 건드리지 않습니다(D-RNT-232).
 
-반영 지연 확인은 두 pod가 함께 세지 않게 advisory 잠금을 잡고, 새로 지연된 차수의 `delay_alerted_at`을 채웁니다. 채운 차수가 있고 그 전의 가장 늦은 `delay_alerted_at`이 1시간(안) 안이 아니면 같은 트랜잭션에서 EV-COM-01을 넣습니다. 반영 전 대여가 1,000건(안)을 넘는 동안에는 그때 센 지연만 봅니다. 확정 30분(안)이 되기 전에 센 지연(`delay_alerted_at < confirmed_at + 30분`)은 1,000건(안)을 넘었을 때만 생기므로 이것으로 구분합니다(D-RNT-231). '요금 반영 지연' 이상 건은 반영 전인 차수의 행을 잠그고 넣어, 그사이 결과를 받은 대여에는 남지 않습니다. 그 대여에 열린 '요금 반영 지연'이 있으면 더 넣지 않습니다.
+반영 지연 확인은 두 pod가 함께 알리지 않게 advisory 잠금을 잡습니다. 마지막으로 알린 시각은 가장 늦은 `delay_alerted_at`입니다. 그 뒤 1시간(안)이 지나지 않았으면 아무것도 바꾸지 않습니다. 지났으면 아직 알리지 않은 반영 전 지연의 `delay_alerted_at`을 채우고, 채운 차수가 있을 때 같은 트랜잭션에서 EV-COM-01을 넣습니다. 반영 전 대여가 1,000건(안)을 넘으면 마지막으로 알릴 때도 넘었는지 봅니다. 그 시각까지 알린 차수 가운데 그때 반영 전이던(`billing_result IS NULL`이거나 `result_at`이 그 시각 이후) 대여가 1,000건(안) 이하였으면 1시간(안)을 기다리지 않습니다(D-RNT-231). '요금 반영 지연' 이상 건은 반영 전인 차수의 행을 잠그고 넣어, 그사이 결과를 받은 대여에는 남지 않습니다. 그 대여에 열린 '요금 반영 지연'이 있으면 더 넣지 않습니다.
 
 종료 사유와 정정 원인은 요금 확정·정정(EV-RNT-02)에 이 코드 그대로 담습니다. billing은 앞 차수의 `end_reason`이 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`일 때만 정정을 받습니다(Billing F-BIL-12). 정정 원인 코드는 제안값입니다.
 

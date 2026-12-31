@@ -225,7 +225,7 @@ COMMENT ON COLUMN rental_fee.reject_reason IS '최종 거절 사유. billing이 
 COMMENT ON COLUMN rental_fee.result_at IS '결과를 받은 시각. 더 큰 차수의 반영 완료로 멈춘 차수는 그 시각 [F-RNT-22]';
 COMMENT ON COLUMN rental_fee.send_count IS '요금 확정·정정(EV-RNT-02)을 처음 보낸 것과 스케줄이 다시 보낸 횟수. 막힌 이용자의 재시도로 보낸 것은 세지 않음(D-RNT-232) [F-RNT-22]';
 COMMENT ON COLUMN rental_fee.next_send_at IS '다음에 다시 보낼 시각. 결과를 받으면 NULL [F-RNT-22]';
-COMMENT ON COLUMN rental_fee.delay_alerted_at IS '요금 반영 지연으로 세어 ROOT 운영 알림에 묶은 시각. 이상 건을 남긴 시각이 아님(D-RNT-231) [F-RNT-22]';
+COMMENT ON COLUMN rental_fee.delay_alerted_at IS '요금 반영 지연을 ROOT 운영 알림에 담아 알린 시각. 지연됐어도 아직 알리지 않았으면 비어 있음. 이상 건을 남긴 시각이 아님(D-RNT-231) [F-RNT-22]';
 COMMENT ON COLUMN rental_fee.created_at IS '생성 시각';
 COMMENT ON COLUMN rental_fee.updated_at IS '최종 변경 시각';
 
@@ -1482,7 +1482,7 @@ CREATE INDEX ix_fee_resend ON rental_fee (next_send_at)
 CREATE INDEX ix_fee_unsettled ON rental_fee (rental_id)
     WHERE billing_result IS NULL;  -- 정리 전 남은 대여 수와 반영 지연 확인
 CREATE INDEX ix_fee_delay_alerted ON rental_fee (delay_alerted_at)
-    WHERE delay_alerted_at IS NOT NULL;  -- 1시간(안) 안에 새 지연을 셌는지 찾기(D-RNT-231)
+    WHERE delay_alerted_at IS NOT NULL;  -- 마지막으로 알린 시각과 그때 반영 전이던 대여 수 찾기(D-RNT-231)
 CREATE INDEX ix_endrec_started ON rental_end_record (started_on, rental_id);  -- 날짜별 건수와 다시 집계 목록을 이어 받기
 CREATE INDEX ix_endrec_recorded ON rental_end_record (first_recorded_on, rental_id);  -- 적립 대조 목록을 이어 받기
 CREATE INDEX ix_endrec_resent ON rental_end_record (resent_on, rental_id)
