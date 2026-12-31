@@ -14,6 +14,7 @@ import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.policy.infra.client.TenantClient;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -233,6 +234,42 @@ class PolicyImportIntegrationTest {
         }
         rejected("bad", request, 400, "POL_INVALID_INPUT");
         assertThat(count("policy_import")).isZero();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,1000", "false,2000", "true,1000", "true,2000"})
+    @DisplayName("API-POL-20 F-POL-18 E1 한 기관·시스템의 상품 코드 중복은 가격과 확인 사항에 관계없이 거절한다")
+    void duplicateProductCode(boolean withIssue, int price) throws Exception {
+        var request = body(3, SOURCE);
+        var products = (ArrayNode) request.at("/sources/0/products");
+        var duplicate = ((ObjectNode) products.path(0)).deepCopy().put("price", price);
+        products.add(duplicate);
+        if (withIssue) {
+            var issues = (ArrayNode) request.at("/sources/0/issues");
+            issues.addObject().put("issueKey", "DAY_DUP").put("reason", "일일권 코드 중복");
+        }
+
+        rejected("duplicate", request, 400, "POL_INVALID_INPUT");
+        products.add(products.remove(0));
+        rejected("duplicate", request, 400, "POL_INVALID_INPUT");
+        assertThat(count("policy_import")).isZero();
+        assertThat(count("idempotency_key")).isZero();
+    }
+
+    @Test
+    @DisplayName("API-POL-20 F-POL-18 서로 다른 시스템의 같은 코드와 상품 순서만 바뀐 재전송은 허용한다")
+    void distinctProductCodesReplay() throws Exception {
+        var request = body(3, SOURCE, SOURCE.replace("SYS1", "SYS2"));
+        var products = (ArrayNode) request.at("/sources/0/products");
+        products.add(((ObjectNode) products.path(0))
+                .deepCopy()
+                .put("productCode", "DAY_PLUS")
+                .put("price", 2000));
+        accepted("first", request);
+        products.add(products.remove(0));
+        accepted("first", request);
+        accepted("retry", request);
+        assertThat(count("policy_import")).isOne();
     }
 
     @Test

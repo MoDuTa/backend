@@ -58,7 +58,9 @@ record PolicyImport(String tenantId, long readyAppliedNo, long sourceRevision, S
             var row = ((ObjectNode) source).deepCopy();
             row.set("issues", NODES.arrayNode().addAll(byKey.values()));
             row.set("rule", rule(source.path("rule"), !issues.isEmpty()));
-            row.set("products", ProductChanges.parse(source.path("products")));
+            var products = ProductChanges.parse(source.path("products"));
+            require(!ProductChanges.duplicate(products));
+            row.set("products", products);
             require(sorted.put(origin, row) == null);
         }
         checkConflicts(sorted.values());
