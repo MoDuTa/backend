@@ -7,6 +7,7 @@ import static com.moduta.settlement.SettlementTestConfig.item;
 import static com.moduta.settlement.SettlementTestConfig.payment;
 import static com.moduta.settlement.SettlementTestConfig.refund;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.event.testing.OutboxEvents;
@@ -29,6 +30,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -150,6 +152,22 @@ class ReflectCollectionTest {
         assertThat(fixture.row("SELECT * FROM collection_item WHERE payment_item_id = 'ITEM-2'"))
                 .containsEntry("refunded_card_amount", 1_400)
                 .containsEntry("refunded_mileage_amount", 600);
+    }
+
+    @Test
+    @DisplayName("F-SET-04 4단계 보류인 달의 대기 환불도 꺼내서 뺀다")
+    void releasesIntoHeldMonth() {
+        reflectRefund.execute(refund("REF-1", "PAY-1", "ITEM-1").build());
+        fixture.holdMonth("001", DECEMBER);
+
+        reflectCollection.execute(payment("PAY-1", "ITEM-1"));
+        reflectRefund.execute(refund("REF-2", "PAY-1", "ITEM-1").build());
+
+        assertThat(fixture.month("001", DECEMBER))
+                .containsEntry("status", "HOLD")
+                .containsEntry("collect_count", 1)
+                .containsEntry("refund_count", 2)
+                .containsEntry("pending_refund_count", 0);
     }
 
     @Test
@@ -315,6 +333,25 @@ class ReflectCollectionTest {
                 .containsEntry("target_id", "ITEM-2")
                 .containsEntry("reason", "INVALID_AMOUNT");
         assertThat(OutboxEvents.all(jdbc)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("D-SET-22 항목 하나를 저장하다 오류가 나면 이상 건과 경보까지 결제 전체를 되돌린다")
+    void rollsBackWholePayment() {
+        String tooLong = "A".repeat(41);
+        ReflectCollectionCommand payment = payment(
+                        "PAY-1",
+                        item("ITEM-1", 3_000, 2_100, 900),
+                        item("ITEM-2", 3_000, 2_100, 0),
+                        item(tooLong, 1_000, 1_000, 0))
+                .build();
+
+        assertThatExceptionOfType(DataAccessException.class).isThrownBy(() -> reflectCollection.execute(payment));
+
+        assertThat(fixture.count("monthly_settlement")).isZero();
+        assertThat(fixture.count("collection_item")).isZero();
+        assertThat(fixture.count("anomaly_case")).isZero();
+        assertThat(OutboxEvents.all(jdbc)).isEmpty();
     }
 
     @Test

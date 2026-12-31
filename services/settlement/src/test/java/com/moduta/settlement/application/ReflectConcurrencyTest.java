@@ -115,19 +115,53 @@ class ReflectConcurrencyTest {
     void closesOrReflects() {
         reflectCollection.execute(payment("PAY-1", "ITEM-1"));
 
+        boolean isClosed = closeTogetherWith(() -> collect(payment("PAY-2", "ITEM-2")));
+
+        assertThat(fixture.month("001", DECEMBER)).containsEntry("collect_count", isClosed ? 1 : 2);
+    }
+
+    @RepeatedTest(20)
+    @DisplayName("F-SET-05 E3 환불과 월 확정이 함께 오면 확정하지 못하거나, 환불이 격리되고 원 수납의 누계도 그대로다")
+    void closesOrRefunds() {
+        reflectCollection.execute(payment("PAY-1", "ITEM-1"));
+
+        boolean isClosed = closeTogetherWith(
+                () -> refundOf(refund("REF-1", "PAY-1", "ITEM-1").build()));
+
+        assertThat(fixture.month("001", DECEMBER)).containsEntry("refund_count", isClosed ? 0 : 1);
+        assertThat(fixture.row("SELECT * FROM collection_item"))
+                .containsEntry("refunded_card_amount", isClosed ? 0 : 700);
+    }
+
+    @RepeatedTest(20)
+    @DisplayName("D-SET-14 대기 환불과 월 확정이 함께 와도 확정한 달에 대기 환불이 남지 않는다")
+    void closesOrWaits() {
+        reflectCollection.execute(payment("PAY-1", "ITEM-1"));
+
+        boolean isClosed = closeTogetherWith(
+                () -> refundOf(refund("REF-1", "PAY-2", "ITEM-2").build()));
+
+        assertThat(fixture.month("001", DECEMBER)).containsEntry("pending_refund_count", isClosed ? 0 : 1);
+        assertThat(fixture.count("pending_refund")).isEqualTo(isClosed ? 0 : 1);
+    }
+
+    /** 비교를 마친 월 확정과 함께 실행한다. 확정했으면 함께 온 건은 격리되고, 확정하지 못했으면 반영된다. */
+    private boolean closeTogetherWith(Runnable reflection) {
         List<Outcome<Integer>> outcomes = ConcurrentCalls.together(
                 () -> {
-                    reflectCollection.execute(payment("PAY-2", "ITEM-2"));
+                    reflection.run();
                     return 0;
                 },
                 this::closeComparedMonth);
 
         assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
         boolean isClosed = Integer.valueOf(1).equals(outcomes.get(1).value());
-        assertThat(fixture.month("001", DECEMBER))
-                .containsEntry("status", isClosed ? "CLOSED" : "OPEN")
-                .containsEntry("collect_count", isClosed ? 1 : 2);
-        assertThat(fixture.count("anomaly_case")).isEqualTo(isClosed ? 1 : 0);
+        assertThat(fixture.month("001", DECEMBER)).containsEntry("status", isClosed ? "CLOSED" : "OPEN");
+        assertThat(jdbc.sql("SELECT reason FROM anomaly_case")
+                        .query(String.class)
+                        .list())
+                .isEqualTo(isClosed ? List.of("CLOSED_MONTH") : List.of());
+        return isClosed;
     }
 
     /** 합계가 한 건일 때 비교를 마친 월 확정(ERD 3.1의 조건을 건 갱신) */

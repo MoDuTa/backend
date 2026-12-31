@@ -383,7 +383,7 @@ payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 
 | `target_type` | COLLECTION | 수납 항목 | F-SET-04 |
 | `target_type` | REFUND | 환불 항목 | F-SET-05 |
 | `reason` | VALUE_MISMATCH | 이미 반영한 것과 번호는 같은데 값이 다름 | F-SET-04 E1, F-SET-05 E1 |
-| `reason` | INVALID_AMOUNT | 금액 확인 실패(합이 맞지 않음, 음수, 환불 0원 이하) | F-SET-04 2단계, F-SET-05 1단계 |
+| `reason` | INVALID_AMOUNT | 금액 확인 실패(비어 있음, 합이 맞지 않음, 음수, 0원) | F-SET-04 2단계, F-SET-05 1단계 |
 | `reason` | CLOSED_MONTH | 그 지자체·정산월이 이미 확정됨 | F-SET-04 E2, F-SET-05 E3 |
 | `reason` | ORIGIN_MISMATCH | 환불의 결제 번호·지자체·항목 종류가 원 수납과 다름 | F-SET-05 2단계 |
 | `reason` | OVER_LIMIT | 누적 카드 취소액이나 누적 마일리지 복구액이 원 금액을 넘음 | F-SET-05 2단계 |
