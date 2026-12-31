@@ -45,6 +45,15 @@ class OpsAlertEventPublisher implements OpsAlertEventPort {
                 now);
     }
 
+    @Override
+    public void requestFeeApplyDelay(int pendingCount, OffsetDateTime oldestConfirmedAt, OffsetDateTime now) {
+        request(
+                "RNT_FEE_APPLY_DELAY",
+                now,
+                Map.of("pendingCount", pendingCount, "oldestConfirmedAt", KoreanTime.of(oldestConfirmedAt.toInstant())),
+                now);
+    }
+
     /** @param startedAt 원인 번호에 넣을 시작 시각. 지자체와 함께 같은 원인을 가린다 */
     private void request(String alertType, OffsetDateTime startedAt, Map<String, Object> details, OffsetDateTime now) {
         String tenantId = names.tenantId().orElseThrow().value();
