@@ -23,6 +23,7 @@ import com.moduta.common.core.error.*;
 import com.moduta.common.core.idempotency.*;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
+import com.moduta.common.event.outbox.OutboxProperties;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.user.CurrentUser;
@@ -227,6 +228,18 @@ class CitizenSignupIntegrationTest {
                 c.migrationRef(),
                 List.of("SYS"),
                 ref.substring(0, ref.indexOf("records/")) + "manifest.json");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 D-ACC-51 서울·대전의 탈퇴와 첫 로그인 토픽을 등록하고 번호 없는 종전 토픽은 제외한다")
+    void regionalTopics(@Autowired OutboxProperties outboxProperties) {
+        assertThat(outboxProperties.topics())
+                .contains(
+                        "withdrawal-confirmed-region-001",
+                        "withdrawal-confirmed-region-002",
+                        "first-login-completed-region-001",
+                        "first-login-completed-region-002")
+                .doesNotContain("withdrawal-confirmed-region", "first-login-completed-region");
     }
 
     @Test
@@ -923,6 +936,48 @@ class CitizenSignupIntegrationTest {
         precheck.execute(tenant, precheckRequest(c));
         seedKnownRetention(tenant);
         return c;
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 같은 판의 두 회원이 객체 참조를 맞바꾸면 둘 다 보류하고 원문 파기 뒤에도 원래 등록을 유지한다")
+    void swappedMemberReferences() throws Exception {
+        var original = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var a = original.members().getFirst();
+        var b = original.members().getLast();
+        var swapped = batch(
+                original,
+                new RegisterMigration.Member(
+                        a.accountRequestId(),
+                        a.sourceSystemId(),
+                        a.legacyMemberId(),
+                        a.issueSeq(),
+                        b.memberDataRef(),
+                        null),
+                new RegisterMigration.Member(
+                        b.accountRequestId(),
+                        b.sourceSystemId(),
+                        b.legacyMemberId(),
+                        b.issueSeq(),
+                        a.memberDataRef(),
+                        null));
+        assertMismatchedReferences(swapped);
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        var waiting = submitBatch("001", original);
+        assertThat(waiting).extracting(RegisterMigration.Outcome::result).containsExactly("WAITING", "WAITING");
+        for (var member : original.members()) Files.delete(memberFile(batch(original, member)));
+        assertMismatchedReferences(swapped);
+        assertThat(submitBatch("001", original)).isEqualTo(waiting);
+    }
+
+    private void assertMismatchedReferences(RegisterMigration.Command swapped) {
+        assertThat(submitBatch("001", swapped)).hasSize(2).allSatisfy(result -> {
+            assertThat(result.result()).isEqualTo("HELD");
+            assertThat(result.reason()).isEqualTo("DATA_REF_MISMATCH");
+            assertThat(result.userId()).isNull();
+        });
     }
 
     @Test

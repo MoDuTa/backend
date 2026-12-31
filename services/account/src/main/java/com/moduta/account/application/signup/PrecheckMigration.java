@@ -99,7 +99,8 @@ public class PrecheckMigration {
                 && c.sourceSystemIds() != null
                 && !c.sourceSystemIds().isEmpty()
                 && c.sourceSystemIds().stream().allMatch(x -> valid(x) && x.matches("[A-Z0-9_]+")));
-        if (!topics.topics().contains("first-login-completed-region-" + tenant))
+        if (!topics.topics().contains("first-login-completed-region-" + tenant)
+                || !topics.topics().contains("withdrawal-confirmed-region-" + tenant))
             throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
         require(c.memberDataRef() != null && !c.memberDataRef().isBlank());
         String hash = data.digest(
