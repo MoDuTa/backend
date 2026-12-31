@@ -51,7 +51,9 @@ public class RefundPass {
     private final TransactionTemplate transaction;
 
     public RefundPassResult execute(RefundPassCommand command) {
-        Accepted accepted = transaction.execute(status -> accept(command));
+        // 신청 기한과 금액은 신청을 받은 시각으로 정한다(D-BIL-09). 회원 행을 기다리는 사이에 기한이 지나도 받는다
+        Instant requestedAt = databaseTime.now().truncatedTo(ChronoUnit.MICROS);
+        Accepted accepted = transaction.execute(status -> accept(command, requestedAt));
         PassRefund refund = accepted.refund();
         LogContext.businessId(refund.getRefundAttemptId());
         if (accepted.isCreated()) {
@@ -70,7 +72,7 @@ public class RefundPass {
      *
      * <p>같은 요청인지를 자격보다 먼저 본다. 환불 중이거나 환불된 이용권이어도 처음 시도의 상태를 답해야 한다(A1).
      */
-    private Accepted accept(RefundPassCommand command) {
+    private Accepted accept(RefundPassCommand command, Instant requestedAt) {
         String userId = command.getUserId();
         members.insertIfAbsent(userId);
         members.findByIdForUpdate(userId);
@@ -84,13 +86,11 @@ public class RefundPass {
         Pass pass = passes.findById(command.getPassId())
                 .filter(found -> found.getUserId().equals(userId))
                 .orElseThrow(() -> new BusinessException(BillingErrorCode.BIL_PASS_NOT_FOUND));
-        // 회원 행을 기다린 뒤의 시각이다. 신청 기한과 금액을 이 시각으로 정한다(D-BIL-09)
-        Instant now = databaseTime.now().truncatedTo(ChronoUnit.MICROS);
         RefundEstimate estimate = RefundEstimate.of(
                 pass,
                 !usages.findPassIdsInUse(List.of(pass.getPassId())).isEmpty(),
                 withdrawalLocks.isWithdrawingOrWithdrawn(userId),
-                now);
+                requestedAt);
         @Nullable RefundBlockReason blockReason = estimate.blockReason();
         if (blockReason != null) {
             throw new BusinessException(toErrorCode(blockReason));
@@ -99,7 +99,7 @@ public class RefundPass {
             throw new IllegalStateException("회원 행을 잡았는데 이용권의 상태가 바뀌었습니다: " + pass.getPassId());
         }
         PassRefund refund = PassRefund.create(
-                numbers.next(), command.getRequestKey(), pass, estimate, now.atOffset(ZoneOffset.UTC));
+                numbers.next(), command.getRequestKey(), pass, estimate, requestedAt.atOffset(ZoneOffset.UTC));
         refunds.insert(refund);
         return new Accepted(refund, true);
     }

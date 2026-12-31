@@ -47,6 +47,6 @@ public class RefundFailedHandler {
                 payload.getPaymentItemId(),
                 null,
                 tenantId,
-                Failed.of(payload.getRefundId(), payload.getFailReason(), payload.getDeclineReason()));
+                Failed.fromEvent(payload.getRefundId(), payload.getFailReason(), payload.getDeclineReason()));
     }
 }

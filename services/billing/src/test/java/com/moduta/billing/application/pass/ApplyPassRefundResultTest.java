@@ -215,7 +215,8 @@ class ApplyPassRefundResultTest {
                 command("PAY-P1", "ITEM-9", "U1", "001", completed),
                 command("PAY-P1", "ITEM-P1", "U9", "001", completed),
                 command("PAY-P1", "ITEM-P1", "U1", "002", completed),
-                command("PAY-P1", "ITEM-P1", null, "002", new Failed("REF-P1", "CANCEL_DECLINED", null)),
+                command("PAY-P1", "ITEM-P1", null, "002", new Failed("REF-P1", null, "CANCEL_DECLINED", null)),
+                command("PAY-P1", "ITEM-P1", null, null, new Failed("REF-P1", 29_000, "CANCEL_DECLINED", null)),
                 command("PAY-P1", "ITEM-P1", null, null, new Completed("REF-P1", 29_000, 26_000, 3_000, COMPLETED_AT)),
                 command("PAY-P1", "ITEM-P1", null, null, new Completed("REF-P1", 30_000, 26_000, 3_000, COMPLETED_AT)));
     }

@@ -5,6 +5,7 @@ import static com.moduta.billing.application.pass.PassRefundResults.completed;
 import static com.moduta.billing.application.pass.PassRefundResults.failed;
 import static com.moduta.billing.application.pass.RefundPassTest.command;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.times;
@@ -20,17 +21,23 @@ import com.moduta.billing.application.withdrawal.LockWithdrawal;
 import com.moduta.billing.application.withdrawal.dto.LockWithdrawalCommand;
 import com.moduta.billing.domain.BillingErrorCode;
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.event.testing.OutboxEvents;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.persistence.testing.ConcurrentCalls.Outcome;
+import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 환불 접수와 결과가 두 pod에서 다른 처리와 겹칠 때. 사용 표시와 겹치는 것은 {@link MarkPassUsageConcurrencyTest}에서 본다. */
 @BillingTest
@@ -55,7 +62,13 @@ class RefundPassConcurrencyTest {
     PaymentPort payments;
 
     @Autowired
+    TransactionTemplate transaction;
+
+    @Autowired
     BillingFixture fixture;
+
+    @Autowired
+    MovableClock clock;
 
     @Autowired
     JdbcClient jdbc;
@@ -92,6 +105,34 @@ class RefundPassConcurrencyTest {
         assertRefused(outcomes, BillingErrorCode.BIL_PASS_NOT_REFUNDABLE);
         assertThat(fixture.count("pass_refund")).isOne();
         verify(payments, times(1)).requestRefund(any(), any(), any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("F-BIL-04 2단계·D-BIL-09 신청 기한 안에 받은 요청은 회원 행을 기다리는 사이에 기한이 지나도 전액으로 접수한다")
+    void acceptsWithinWindowAfterWaiting() {
+        OffsetDateTime requestedAt = START.plusDays(6).minusSeconds(1);
+        clock.advance(Duration.between(START, requestedAt));
+
+        RefundPassResult result = refundWhileMemberIsLocked(Duration.ofSeconds(1));
+
+        assertThat(result.getRefundRule()).isEqualTo("FULL");
+        assertThat(result.getAmount()).isEqualTo(30_000);
+        assertThat(result.getRequestedAt()).isEqualTo(requestedAt);
+    }
+
+    @Test
+    @DisplayName("F-BIL-04 2단계·R-BIL-04 비례 환불의 남은 일수는 회원 행을 기다린 시간만큼 줄지 않는다")
+    void keepsRemainingDaysAfterWaiting() {
+        jdbc.sql("UPDATE pass SET valid_use_count = 1, started_at = :startedAt, expires_at = :expiresAt")
+                .param("startedAt", START.minusDays(20))
+                .param("expiresAt", START.plusDays(10))
+                .update();
+
+        RefundPassResult result = refundWhileMemberIsLocked(Duration.ofSeconds(1));
+
+        assertThat(result.getRefundRule()).isEqualTo("PRORATED");
+        assertThat(result.getAmount()).isEqualTo(10_000);
+        assertThat(result.getRequestedAt()).isEqualTo(START);
     }
 
     @RepeatedTest(10)
@@ -176,6 +217,34 @@ class RefundPassConcurrencyTest {
                 .containsExactly("P1=ISSUED/1", "P2=REFUNDED/0");
         assertThat(fixture.texts("SELECT case_type || '=' || target_id FROM ops_case"))
                 .containsExactly("REFUNDED_PASS_RIDE=001-P2");
+    }
+
+    /** 환불 요청이 회원 행을 기다리는 동안 시계를 옮긴 뒤 놓아준다. */
+    private RefundPassResult refundWhileMemberIsLocked(Duration wait) {
+        CountDownLatch isMemberLocked = new CountDownLatch(1);
+        List<Outcome<RefundPassResult>> outcomes = ConcurrentCalls.together(
+                () -> {
+                    isMemberLocked.await();
+                    return refundPass.execute(command("K1", "P1"));
+                },
+                () -> transaction.execute(tx -> {
+                    jdbc.sql("SELECT user_id FROM member WHERE user_id = 'U1' FOR UPDATE")
+                            .query(String.class)
+                            .single();
+                    isMemberLocked.countDown();
+                    waitUntilSomeoneIsBlocked();
+                    clock.advance(wait);
+                    return null;
+                }));
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        return Objects.requireNonNull(outcomes.getFirst().value());
+    }
+
+    /** 다른 연결이 이 트랜잭션의 잠금을 기다릴 때까지 기다린다. */
+    private void waitUntilSomeoneIsBlocked() {
+        await().pollInSameThread()
+                .atMost(Duration.ofSeconds(5))
+                .until(() -> fixture.count("pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))") > 0);
     }
 
     /** 이용권마다 대여 하나. 대여와 요청 번호는 {@code 001-이용권 번호}다. */

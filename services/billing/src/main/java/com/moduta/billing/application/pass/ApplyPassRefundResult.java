@@ -81,7 +81,7 @@ public class ApplyPassRefundResult {
                 && refund.getPaymentItemId().equals(result.getPaymentItemId())
                 && (result.getUserId() == null || result.getUserId().equals(refund.getUserId()))
                 && (result.getTenantId() == null || result.getTenantId().equals(refund.getTenantId()))
-                && (!(result.getOutcome() instanceof Completed completed) || completed.isRefundOf(refund.getAmount()));
+                && result.getOutcome().isRefundOf(refund.getAmount());
     }
 
     /**

@@ -1620,7 +1620,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | API-PAY-07 409 `PAY_SOURCE_CONFLICT`, 400 `PAY_AMOUNT_NOT_POSITIVE`·`PAY_INVALID_INPUT` | 결제 생성의 명시적 거절(F-BIL-02 E2, F-BIL-06 E3). 구매 주문 `CANCELED`, 미납 결제 요청 `ENDED`, 사유 `PAYMENT_CREATE_REJECTED` |
 | API-PAY-08 `status = PROCESSING` | 이용권 환불 `CHECKING`, 차액 환불 `REQUESTED` |
 | API-PAY-08 `status = COMPLETED`(카드 취소액 0원의 즉시 완료, 재호출 응답) | EV-PAY-02와 같은 환불 사유 번호로 한 번만 반영(D-BIL-25·45). 이용권 환불 `COMPLETED`, 차액 환불 `COMPLETED` |
-| API-PAY-08 `status = FAILED`, `failReason = CANCEL_DECLINED`(재호출 응답) | EV-PAY-03과 같게 처리. 이용권 환불 `REJECTED`, 차액 환불 `FAILED`. `failReason`을 그대로 저장하고 차액 환불은 `declineReason`도 저장(D-BIL-54) |
+| API-PAY-08 `status = FAILED`, `failReason = CANCEL_DECLINED`(재호출 응답) | EV-PAY-03과 같게 처리. 이용권 환불 `REJECTED`, 차액 환불 `FAILED`. `failReason`을 그대로 저장하고 차액 환불은 `declineReason`도 저장(D-BIL-54). `amount`가 요청한 금액과 다르면 상태를 두고 확인을 요청(F-BIL-19 E1). EV-PAY-03에는 금액이 없어 이 응답에서만 대조 |
 | API-PAY-08 404 `PAY_PAYMENT_NOT_FOUND`·`PAY_PAYMENT_ITEM_NOT_FOUND`, 409 `PAY_PAYMENT_NOT_SUCCEEDED`·`PAY_REFUND_EXCEEDS_BALANCE`·`PAY_REFUND_REASON_CONFLICT`, 400 `PAY_INVALID_INPUT` | 환불을 만들지 않은 최종 거절(F-BIL-04 E2). 이벤트가 오지 않으므로 이 응답으로 이용권 환불 `REJECTED`, 차액 환불 `FAILED`로 확정하고 `failReason`에 payment의 오류 코드를 저장 |
 | 401·403·5xx, 응답 없음 | 결과 미확인. 확인 중으로 두고 같은 번호로 다시 부름(F-BIL-02 E3, F-BIL-04 E3, F-BIL-06 E4) |
 

@@ -84,6 +84,7 @@ public class RefundCaseRecorder {
             case Failed failed -> {
                 received.put("status", "FAILED");
                 received.put("paymentRefundId", failed.paymentRefundId());
+                received.put("amount", failed.amount());
                 received.put("failReason", failed.failReason());
                 received.put("declineReason", failed.declineReason());
             }
