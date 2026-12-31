@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.charge;
 
+import com.moduta.billing.domain.CheckPlan;
 import java.time.OffsetDateTime;
 import org.jspecify.annotations.Nullable;
 
@@ -14,7 +15,7 @@ public interface DiffRefundRepositoryCustom {
      *
      * @param refund 읽은 시도. 그 뒤로 다른 쪽이 먼저 집었거나 결과가 확정됐으면 0
      */
-    int requestIfUnchanged(DiffRefund refund, OffsetDateTime requestedAt, OffsetDateTime nextCheckAt);
+    int requestIfUnchanged(DiffRefund refund, OffsetDateTime requestedAt, CheckPlan plan);
 
     /** 완료로 끝낸다. 실패로 끝낸 시도가 늦게 완료된 것도 바꾼다. 이미 완료했으면 0 */
     int completeIfNotCompleted(String refundReasonId, Completion completion);
@@ -22,8 +23,8 @@ public interface DiffRefundRepositoryCustom {
     /** 실패로 끝낸다. 이미 결과가 확정됐으면 0 */
     int failIfOpen(String refundReasonId, Failure failure);
 
-    /** 확인이 오래 걸린다고 ROOT에 알린 것으로 표시한다. 이미 알렸거나 결과가 확정됐으면 0 */
-    int markOpsAlertedIfOpen(String refundReasonId, OffsetDateTime alertedAt);
+    /** 확인이 오래 걸린다고 ROOT에 알린 것으로 표시한다. 이미 알렸거나, 결과가 확정됐거나, 다른 쪽이 다시 집었으면 0 */
+    int markOpsAlertedIfUnchanged(String refundReasonId, CheckPlan plan, OffsetDateTime alertedAt);
 
     /** 완료된 환불. 카드 취소액과 마일리지 복구액의 합이 환불 금액이다. */
     record Completion(
