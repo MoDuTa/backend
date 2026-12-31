@@ -199,7 +199,8 @@ class PaymentClientTest {
         assertThat(requestRefund())
                 .get()
                 .usingRecursiveComparison()
-                .isEqualTo(refundResult(new ApplyRefundResultCommand.Failed("REF-1", "CANCEL_DECLINED", "ANOMALY")));
+                .isEqualTo(refundResult(
+                        new ApplyRefundResultCommand.Failed("REF-1", 28_000, "CANCEL_DECLINED", "ANOMALY")));
     }
 
     @ParameterizedTest
@@ -218,7 +219,7 @@ class PaymentClientTest {
         assertThat(requestRefund())
                 .get()
                 .usingRecursiveComparison()
-                .isEqualTo(refundResult(new ApplyRefundResultCommand.Failed(null, code, null)));
+                .isEqualTo(refundResult(new ApplyRefundResultCommand.Failed(null, null, code, null)));
     }
 
     @Test
@@ -236,7 +237,9 @@ class PaymentClientTest {
                 okJson(completed.replace("COMPLETED", "UNKNOWN")),
                 okJson(completed.replace("\"REF-1\"", "null")),
                 okJson(refund("COMPLETED", "")),
-                okJson(refund("FAILED", "")))) {
+                okJson(refund("FAILED", "")),
+                okJson(refund("FAILED", "\"failReason\":\"CANCEL_DECLINED\",")
+                        .replace("\"amount\":28000", "\"amount\":null")))) {
             stubRefund(answer);
             assertThat(requestRefund()).isEmpty();
         }

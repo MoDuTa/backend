@@ -3,6 +3,7 @@ package com.moduta.billing.infra.event.consume;
 import com.moduta.billing.application.charge.ApplyDiffRefundResult;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Completed;
+import com.moduta.billing.application.pass.ApplyPassRefundResult;
 import com.moduta.billing.infra.event.consume.dto.RefundCompletedPayload;
 import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.EventType;
@@ -18,26 +19,34 @@ public class RefundCompletedHandler {
 
     private static final EventType<RefundCompletedPayload> TYPE =
             new EventType<>("EV-PAY-02", 1, RefundCompletedPayload.class);
+
+    /** 이용권 환불과 차액 환불의 항목 종류 */
+    private static final String PASS = "PASS";
+
     private static final String ARREARS = "ARREARS";
 
     private final EventProcessor events;
     private final ApplyDiffRefundResult applyDiffRefundResult;
+    private final ApplyPassRefundResult applyPassRefundResult;
 
     @KafkaListener(topics = "central.payment.refund-completed")
     public void handle(EventEnvelope event) {
-        events.process(
-                event,
-                TYPE,
-                payload -> applyDiffRefundResult.execute(
-                        PayloadReader.read(event, payload.getTenantId(), tenantId -> toCommand(tenantId, payload))));
+        events.process(event, TYPE, payload -> {
+            ApplyRefundResultCommand command =
+                    PayloadReader.read(event, payload.getTenantId(), tenantId -> toCommand(tenantId, payload));
+            if (PASS.equals(payload.getItemType())) {
+                applyPassRefundResult.execute(command);
+            } else {
+                applyDiffRefundResult.execute(command);
+            }
+        });
     }
 
     private static ApplyRefundResultCommand toCommand(String tenantId, RefundCompletedPayload payload) {
-        if (!ARREARS.equals(payload.getItemType())) {
-            // 이용권 환불은 아직 요청하지 않는다. 처리한 것으로 끝내면 환불한 이용권을 계속 쓸 수 있어 실패 토픽에 남긴다
-            throw new IllegalArgumentException("요청한 적이 없는 종류의 환불입니다: " + payload.getItemType());
+        if (!PASS.equals(payload.getItemType()) && !ARREARS.equals(payload.getItemType())) {
+            throw new IllegalArgumentException("모르는 종류의 환불입니다: " + payload.getItemType());
         }
-        return ApplyRefundResultCommand.of(
+        return ApplyRefundResultCommand.fromEvent(
                 payload.getRefundReasonId(),
                 payload.getPaymentId(),
                 payload.getPaymentItemId(),

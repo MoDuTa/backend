@@ -18,6 +18,7 @@ import com.moduta.billing.application.pass.CheckPurchaseEligibility;
 import com.moduta.billing.application.pass.GetPassGuide;
 import com.moduta.billing.application.pass.ListMyPasses;
 import com.moduta.billing.application.pass.PurchasePass;
+import com.moduta.billing.application.pass.RefundPass;
 import com.moduta.billing.application.pass.dto.ListMyPassesQuery;
 import com.moduta.billing.application.pass.dto.MyPassCursor;
 import com.moduta.billing.application.pass.dto.MyPassPosition;
@@ -27,6 +28,8 @@ import com.moduta.billing.application.pass.dto.PassGuideResult;
 import com.moduta.billing.application.pass.dto.PurchaseEligibilityResult;
 import com.moduta.billing.application.pass.dto.PurchasePassCommand;
 import com.moduta.billing.application.pass.dto.PurchasePassResult;
+import com.moduta.billing.application.pass.dto.RefundPassCommand;
+import com.moduta.billing.application.pass.dto.RefundPassResult;
 import com.moduta.billing.config.BillingConfig;
 import com.moduta.billing.domain.BillingErrorCode;
 import com.moduta.common.core.error.BusinessException;
@@ -41,6 +44,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -78,6 +82,9 @@ class MePassControllerTest {
 
     @MockitoBean
     GetPassGuide getPassGuide;
+
+    @MockitoBean
+    RefundPass refundPass;
 
     @Test
     @DisplayName("API-BIL-01 구매 가능 여부와 조건을 명세의 필드로 답한다")
@@ -367,6 +374,100 @@ class MePassControllerTest {
         rejected(get(GUIDE).param("tenantId", ""), 400, "BIL_TENANT_REQUIRED");
         rejected(get(GUIDE).param("tenantId", "1"), 400, "BIL_INVALID_INPUT");
         verifyNoInteractions(getPassGuide);
+    }
+
+    @Test
+    @DisplayName("API-BIL-05 환불을 접수했으면 201, 같은 요청의 기존 환불이면 200이고 시각은 한국 시각이다")
+    void refunds() throws Exception {
+        RefundPassResult.RefundPassResultBuilder refund = RefundPassResult.builder()
+                .refundAttemptId("RF1")
+                .passId("P1")
+                .status("CHECKING")
+                .amount(30_000)
+                .refundRule("FULL")
+                .requestedAt(OffsetDateTime.parse("2026-12-19T02:00:00Z"));
+        when(refundPass.execute(any()))
+                .thenReturn(
+                        refund.isCreated(true).build(),
+                        refund.isCreated(false)
+                                .status("COMPLETED")
+                                .cardCancelAmount(27_000)
+                                .mileageRestoreAmount(3_000)
+                                .build());
+
+        mvc.perform(refund("P1").header("Idempotency-Key", KEY))
+                .andExpect(status().isCreated())
+                .andExpect(content().json("""
+                        {"data":{"refundAttemptId":"RF1","passId":"P1","status":"CHECKING","amount":30000,
+                                 "refundRule":"FULL","cardCancelAmount":null,"mileageRestoreAmount":null,
+                                 "failReason":null,"requestedAt":"2026-12-19T11:00:00+09:00"}}""", JsonCompareMode.STRICT));
+        mvc.perform(refund("P1").header("Idempotency-Key", KEY))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"data":{"refundAttemptId":"RF1","passId":"P1","status":"COMPLETED","amount":30000,
+                                 "refundRule":"FULL","cardCancelAmount":27000,"mileageRestoreAmount":3000,
+                                 "failReason":null,"requestedAt":"2026-12-19T11:00:00+09:00"}}""", JsonCompareMode.STRICT));
+
+        ArgumentCaptor<RefundPassCommand> command = ArgumentCaptor.captor();
+        verify(refundPass, times(2)).execute(command.capture());
+        assertThat(command.getValue())
+                .usingRecursiveComparison()
+                .isEqualTo(RefundPassCommand.builder()
+                        .userId("U1")
+                        .requestKey(KEY)
+                        .passId("P1")
+                        .build());
+    }
+
+    @Test
+    @DisplayName("API-BIL-05·F-BIL-04 E2 payment가 받지 않은 환불도 201에 거절과 사유로 답한다")
+    void answersRejectedRefund() throws Exception {
+        when(refundPass.execute(any()))
+                .thenReturn(RefundPassResult.builder()
+                        .isCreated(true)
+                        .refundAttemptId("RF1")
+                        .passId("P1")
+                        .status("REJECTED")
+                        .amount(30_000)
+                        .refundRule("FULL")
+                        .failReason("PAY_REFUND_EXCEEDS_BALANCE")
+                        .requestedAt(OffsetDateTime.parse("2026-12-19T02:00:00Z"))
+                        .build());
+
+        mvc.perform(refund("P1").header("Idempotency-Key", KEY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("REJECTED"))
+                .andExpect(jsonPath("$.data.failReason").value("PAY_REFUND_EXCEEDS_BALANCE"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "BIL_PASS_NOT_FOUND, 404",
+        "BIL_PASS_NOT_REFUNDABLE, 409",
+        "BIL_SUCCESSION_PASS_NOT_REFUNDABLE, 409",
+        "BIL_PASS_IN_USE, 409",
+        "BIL_WITHDRAWAL_IN_PROGRESS, 409",
+        "BIL_KEY_CONFLICT, 409"
+    })
+    @DisplayName("API-BIL-05·F-BIL-04 E1 환불할 수 없으면 명세의 상태 코드와 오류 코드로 답한다")
+    void refusesRefund(BillingErrorCode code, int status) throws Exception {
+        when(refundPass.execute(any())).thenThrow(new BusinessException(code));
+
+        rejected(refund("P1").header("Idempotency-Key", KEY), status, code.name());
+    }
+
+    @Test
+    @DisplayName("API-BIL-05 요청 고유값이 없거나 80자를 넘거나 이용권 번호가 40자를 넘으면 400이다")
+    void rejectsInvalidRefund() throws Exception {
+        mvc.perform(refund("P1")).andExpect(status().isBadRequest());
+        mvc.perform(refund("P1").header("Idempotency-Key", "K".repeat(81))).andExpect(status().isBadRequest());
+        rejected(refund("P".repeat(41)).header("Idempotency-Key", KEY), 400, "BIL_INVALID_INPUT");
+
+        verifyNoInteractions(refundPass);
+    }
+
+    private static MockHttpServletRequestBuilder refund(String passId) {
+        return citizen(post(PASSES + "/{passId}/refunds", passId));
     }
 
     private static MockHttpServletRequestBuilder citizen(MockHttpServletRequestBuilder request) {

@@ -197,7 +197,8 @@ class PaymentClientAdapter implements PaymentPort {
                         data.getCardCancelAmount(),
                         data.getMileageRestoreAmount(),
                         data.getCompletedAt());
-            case "FAILED" -> Failed.of(data.getRefundId(), data.getFailReason(), data.getDeclineReason());
+            case "FAILED" ->
+                Failed.of(data.getRefundId(), data.getAmount(), data.getFailReason(), data.getDeclineReason());
             default -> throw new IllegalArgumentException("모르는 환불 상태입니다: " + status);
         };
         return outcome == null
