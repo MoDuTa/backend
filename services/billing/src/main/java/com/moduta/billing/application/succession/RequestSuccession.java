@@ -59,13 +59,14 @@ public class RequestSuccession {
         try {
             return transaction.execute(status -> decide(request));
         } catch (DuplicateKeyException e) {
-            // 회원이 다르면 회원 행으로 차례를 세우지 못한다. 먼저 저장된 같은 원본이나 같은 번호를 읽고 다시 판정한다
+            // 회원이 다르면 회원 행으로 차례를 세우지 못한다. 먼저 저장된 같은 원본을 읽고 다시 판정한다
             return transaction.execute(status -> decide(request));
         }
     }
 
     /** 1단계. 같은 번호와 같은 원본의 기록을 먼저 보고, 처음 받은 건과 탈퇴 처리 중으로 거절했던 건만 판정한다. */
     private SuccessionResult decide(SuccessionRequest request) {
+        requests.lockNumber(request.requestId());
         members.insertIfAbsent(request.userId());
         members.findByIdForUpdate(request.userId());
         Optional<SuccessionRecord> recorded = requests.findRecord(request.requestId());

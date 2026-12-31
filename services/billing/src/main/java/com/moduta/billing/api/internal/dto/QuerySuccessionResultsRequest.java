@@ -1,9 +1,11 @@
 package com.moduta.billing.api.internal.dto;
 
+import com.moduta.billing.api.UuidV7;
 import com.moduta.common.web.auth.TenantScopedRequest;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import java.util.List;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -19,5 +21,5 @@ public class QuerySuccessionResultsRequest implements TenantScopedRequest {
     private @Nullable String tenantId;
 
     @NotEmpty
-    private @Nullable List<@NotBlank @Size(max = 40) String> successionRequestIds;
+    private @Nullable List<@NotNull @Pattern(regexp = UuidV7.PATTERN) String> successionRequestIds;
 }

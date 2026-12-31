@@ -30,6 +30,17 @@ public class SuccessionRequestRepository {
 
     private final JdbcClient jdbc;
 
+    /**
+     * 같은 반영 요청 번호를 차례로 처리하게 한다. 트랜잭션이 끝나면 풀린다.
+     *
+     * <p>처음 건의 번호와 연결한 번호는 테이블이 달라, 회원이 다르면 유일 제약도 회원 행도 둘이 겹치는 것을 막지 못한다.
+     */
+    public void lockNumber(String requestId) {
+        jdbc.sql("""
+                SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':succession:' || :requestId, 0))
+                """).param("requestId", requestId).query().singleRow();
+    }
+
     /** 반영 요청 번호로 찾는다. 원본이 같아 연결한 번호면 처음 건을 돌려준다(D-BIL-48). */
     public Optional<SuccessionRecord> findRecord(String requestId) {
         return jdbc.sql("""
@@ -74,7 +85,7 @@ public class SuccessionRequestRepository {
                 .optional();
     }
 
-    /** 처음 받은 요청을 판정 결과와 함께 남긴다. 다른 회원의 같은 번호나 같은 원본이 먼저 저장됐으면 유일 제약에 걸린다. */
+    /** 처음 받은 요청을 판정 결과와 함께 남긴다. 다른 회원의 같은 원본이 먼저 저장됐으면 유일 제약에 걸린다. */
     public void insert(SuccessionRequest request, SuccessionDecision decision, OffsetDateTime receivedAt) {
         bind(jdbc.sql("""
                 INSERT INTO succession_request

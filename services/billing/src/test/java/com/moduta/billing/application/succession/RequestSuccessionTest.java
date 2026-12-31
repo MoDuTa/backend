@@ -296,6 +296,16 @@ class RequestSuccessionTest {
     }
 
     @Test
+    @DisplayName("F-BIL-23 E1 줄바꿈이 든 조건 하나와 나뉜 조건 둘은 다른 내용이라 거절한다")
+    void rejectsSplitCondition() {
+        request(used("S1").unsupportedConditions(List.of("시간대 제한\n횟수 제한")));
+
+        assertRejected(
+                used("S1").unsupportedConditions(List.of("시간대 제한", "횟수 제한")),
+                BillingErrorCode.BIL_SUCCESSION_CONTENT_MISMATCH);
+    }
+
+    @Test
     @DisplayName("F-BIL-23 E1 번호가 달라도 같은 회원의 같은 원본에 다른 내용이 오면 거절하고 연결하지 않는다")
     void rejectsOtherContentOfSameOrigin() {
         request(used("S1"));

@@ -32,9 +32,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -155,6 +158,41 @@ class SuccessionConcurrencyTest {
                         BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(BillingErrorCode.BIL_SUCCESSION_CONTENT_MISMATCH));
         assertThat(fixture.count("pass")).isOne();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-BIL-23 E1·D-BIL-48 같은 번호가 한 회원에게는 연결할 번호로, 다른 회원에게는 새 요청으로 함께 오면 먼저 온 것만 남기고 나머지는 거절한다")
+    void rejectsLinkedNumberOfOtherUser(boolean isLinkFirst) {
+        request(used("S1"));
+        Supplier<SuccessionResult> link = () -> request(used("S2").sourcePassId("OLD-S1"));
+        Supplier<SuccessionResult> issue = () -> request(used("S2").userId("U2"));
+        CountDownLatch isStored = new CountDownLatch(1);
+
+        List<Outcome<SuccessionResult>> outcomes = ConcurrentCalls.together(
+                () -> transaction.execute(tx -> {
+                    SuccessionResult result = (isLinkFirst ? link : issue).get();
+                    isStored.countDown();
+                    waitUntilSomeoneIsBlocked();
+                    return result;
+                }),
+                () -> {
+                    isStored.await();
+                    return (isLinkFirst ? issue : link).get();
+                });
+
+        assertThat(outcomes.getFirst().error()).isNull();
+        assertThat(outcomes.getLast().error())
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(BillingErrorCode.BIL_SUCCESSION_CONTENT_MISMATCH));
+        assertThat(successions(fixture))
+                .isEqualTo(
+                        isLinkFirst
+                                ? List.of("S1 STORED ISSUED>ISSUED")
+                                : List.of("S1 STORED ISSUED>ISSUED", "S2 STORED ISSUED>ISSUED"));
+        assertThat(fixture.count("succession_alias")).isEqualTo(isLinkFirst ? 1 : 0);
+        assertThat(fixture.count("pass")).isEqualTo(isLinkFirst ? 1 : 2);
     }
 
     @RepeatedTest(10)

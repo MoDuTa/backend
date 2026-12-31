@@ -1526,7 +1526,7 @@ Content-Type: application/json
 | header | X-Internal-Service | string | Y | 호출자 | `integration` 또는 `tenant`. 지자체는 `X-Tenant-ID`(integration은 자기 지역, tenant는 확인 대상 지자체) |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음 |
-| body | successionRequestIds | string[] | Y | 반영 요청 번호 목록 | 1~100개(안), 중복 없음 |
+| body | successionRequestIds | string[] | Y | 반영 요청 번호 목록 | 번호마다 UUIDv7. 1~100개(안), 중복 없음 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|

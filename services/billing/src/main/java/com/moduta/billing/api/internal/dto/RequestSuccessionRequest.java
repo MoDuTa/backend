@@ -1,6 +1,7 @@
 package com.moduta.billing.api.internal.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.moduta.billing.api.UuidV7;
 import com.moduta.common.web.auth.TenantScopedRequest;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
@@ -19,8 +20,8 @@ import org.jspecify.annotations.Nullable;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class RequestSuccessionRequest implements TenantScopedRequest {
 
-    @NotBlank
-    @Size(max = 40)
+    @NotNull
+    @Pattern(regexp = UuidV7.PATTERN)
     private @Nullable String successionRequestId;
 
     @NotBlank
