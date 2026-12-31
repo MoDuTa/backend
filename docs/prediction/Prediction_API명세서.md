@@ -942,7 +942,7 @@ F-PRD-08 AI팀 자료 내보내기가 하루 한 번 객체 보관처(S3)에 올
 | actualInventory | integer | Y | 구간 끝의 실제 정상 재고. 그 시각 이전의 재고 기록이 없으면 빈 칸 | `forecast_error.actual_stock` |
 | truckNetChange | integer | Y | 구간의 트럭 재배치 순재고 변화량. 구간에 완료된 방문의 정상 배치 확정 대수 − 정상 수거 확정 대수. 방문 완료 시각 기준(D-PRD-24) | `forecast_error.truck_net_change` |
 | mileageApplied | boolean | Y | 구간과 겹치는 회차에 그 대여소의 마일리지 정책이 대여나 반납 지급을 켰는지. 실제 적립 여부가 아님 | `forecast_error.is_mileage_on` |
-| actualAvailable | boolean | N | 실측값을 확보했는지. 오차를 남긴 줄이면 `true`. `false`면 actualRental부터 mileageApplied까지 빈 칸. 기록을 모으기 전의 구간이거나, 내보낼 때까지 이벤트가 밀려 계산하지 못한 구간 등(D-PRD-44) | `forecast_error` 행이 있는지 |
+| actualAvailable | boolean | N | 실측값을 확보했는지. 오차를 남긴 줄이면 `true`. `false`면 `actualRental`, `actualReturn`, `actualInventory`, `truckNetChange`, `mileageApplied` 다섯 칸만 비우고 예측값은 그대로 적음. 기록을 모으기 전의 구간이거나, 이 날짜의 자료를 읽을 때까지 이벤트가 밀려 계산하지 못한 구간 등(D-PRD-44) | `forecast_error` 행이 있는지 |
 
 ```text
 tenantId,stationId,baseTime,horizonMinutes,forecastVersion,predictedRental,actualRental,predictedReturn,actualReturn,predictedInventory,actualInventory,truckNetChange,mileageApplied,actualAvailable
