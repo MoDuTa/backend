@@ -406,9 +406,9 @@ Content-Type: application/json
 
 ### 2.5 API-POL-05 내 가입 동의 이력
 
-- GET `/me/policy/consents` · F-POL-03 내 가입 동의 이력 조회 · D-POL-01·02
+- GET `/me/policy/consents` · F-POL-03 내 가입 동의 이력 조회 · D-POL-01·02·26
 - 시민 본인(`X-User-ID`), 일반 세션. `RECORDED`인 가입 동의만 준다. 정리됨과 탈퇴 정리된 회원의 이력은 주지 않는다.
-- 문서마다 가입 당시 버전과 지금의 현재 버전·유효한 시행 예정 버전 전체를 함께 준다. 같은 이름으로 다시 등록한 지자체는 지자체 번호가 달라 다른 문서로 나온다. 원문은 버전 번호로 API-POL-02를 연다.
+- 문서마다 가입 당시 버전과 선택을 주고, 현재·예정 버전은 [문서별 확인 상태](#pol-consent-version-check)에 따라 준다. 조회할 때 이름 사본이 같아도 지자체 번호별로 구분한다. 원문은 버전 번호로 API-POL-02를 연다.
 
 요청 필드는 없다.
 
@@ -423,12 +423,13 @@ Content-Type: application/json
 | 200 | data[].documents[].tenantName | string | Y | 지자체 이름 사본 |
 | 200 | data[].documents[].agreedVersionId | string | N | 가입 때 동의한 버전 |
 | 200 | data[].documents[].items | object[] | N | 항목별 선택(`itemCode`, `isAgreed`) |
-| 200 | data[].documents[].currentVersionId | string | Y | 지금의 현재 버전. 없으면 null |
-| 200 | data[].documents[].plannedVersions | object[] | N | 유효한 시행 예정 버전(`versionId`, `effectiveAt`). 없으면 빈 배열 |
+| 200 | data[].documents[].versionCheckStatus | string | N | 현재·예정 버전 확인 상태. `CHECKING`(종료 대조 중), `CONFIRMED`(확인 완료) |
+| 200 | data[].documents[].currentVersionId | string | Y | 현재 버전. 확인 중이거나 현재 버전이 없으면 null |
+| 200 | data[].documents[].plannedVersions | object[] | N | 유효한 시행 예정 버전 전체(`versionId`, `effectiveAt`). 확인 중이거나 예약이 없으면 빈 배열 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 503 | POL_CONSENT_HISTORY_UNAVAILABLE | 이력 조회 장애. 현행 구현은 동의한 지역의 종료 시각 확인 보류나 실제 종료 후 예약 취소 대조 미완료도 포함한다. 이력 전체를 반환하지 않고 동의 이력 영역만 다시 시도하도록 안내한다. | F-POL-03 E1 |
+| 503 | POL_CONSENT_HISTORY_UNAVAILABLE | 이력 자체를 읽지 못함. 이력 데이터를 반환하지 않고 동의 이력 영역만 다시 시도하도록 안내한다. | F-POL-03 E1 |
 
 ```http
 GET /me/policy/consents HTTP/1.1
@@ -443,14 +444,35 @@ Authorization: Bearer <access-token>
       "agreedAt": "2026-12-19T10:05:00+09:00",
       "documents": [
         {
+          "documentType": "TERMS",
+          "tenantId": null,
+          "tenantName": null,
+          "agreedVersionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+          "items": [{ "itemCode": "TERMS_OF_SERVICE", "isAgreed": true }],
+          "versionCheckStatus": "CONFIRMED",
+          "currentVersionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632010",
+          "plannedVersions": []
+        },
+        {
           "documentType": "LOCAL",
           "tenantId": "001",
-          "tenantName": "서울특별시",
+          "tenantName": "같은시",
           "agreedVersionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632011",
           "items": [{ "itemCode": "LOCAL_POLICY", "isAgreed": true }],
-          "currentVersionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632011",
+          "versionCheckStatus": "CHECKING",
+          "currentVersionId": null,
+          "plannedVersions": []
+        },
+        {
+          "documentType": "LOCAL",
+          "tenantId": "002",
+          "tenantName": "같은시",
+          "agreedVersionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632021",
+          "items": [{ "itemCode": "LOCAL_POLICY", "isAgreed": true }],
+          "versionCheckStatus": "CONFIRMED",
+          "currentVersionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632022",
           "plannedVersions": [
-            { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632012", "effectiveAt": "2027-01-10T00:00:00+09:00" }
+            { "versionId": "0193d4e7-1da0-7fa4-a501-f4c7b1632023", "effectiveAt": "2027-01-10T00:00:00+09:00" }
           ]
         }
       ]
@@ -459,18 +481,11 @@ Authorization: Bearer <access-token>
 }
 ```
 
-#### 종료 대조 중 재조회 (현행)
-
-조회 대상에 포함된 한 지역만 종료 대조 중이어도 동의 이력 전체에 503을 반환한다. 이력 조회는 대조를 실행하지 않는다. F-POL-16 지자체 변경 반영과 정기 대조에서 공지 회신을 확인할 때 1분(안)마다 미완료 건을 다시 확인한다. 예약 취소가 일시적으로 실패했다면 다음 대조에서 복구될 수 있다. 원본에 실제 종료 시각이 빠졌다면 원본이 보완되고 예약 취소 대조가 끝나야 이력을 다시 볼 수 있다.
-
 <a id="pol-consent-version-check" name="pol-consent-version-check"></a>
 
-#### 종료 대조 중 문서별 버전 확인 (안) · 시민앱 확인 필요
+#### 종료 대조 중 문서별 버전 확인
 
-가입 당시 기록과 다른 지역의 이력을 계속 볼 수 있도록 아래 응답을 제안한다. 현행 응답에는 `versionCheckStatus`가 없다.
-
-- 본인의 조회 대상과 정리·탈퇴 이력 제외 조건은 그대로 둔다. 이력을 정상적으로 읽었다면 200으로 응답하고 `data[].documents[]`마다 `versionCheckStatus`(string)를 추가한다.
-- `CHECKING`은 종료 시각 확인을 보류했거나 실제 종료 후 예약 취소 대조가 끝나지 않은 해당 지자체 번호의 문서에만 쓴다. 가입 요청 번호·동의 시각과 문서별 동의 버전·항목별 선택은 그대로 준다. 현재·예정 버전에는 `null`과 `[]`를 보내고 앱은 ‘현재·예정 버전 확인 중’으로 표시한다. 이전 조회의 버전이나 예약을 대신 보여 주지 않는다.
+- `CHECKING`은 종료 시각 확인을 보류했거나 실제 종료 후 예약 취소 대조가 끝나지 않은 해당 지자체 번호의 문서에만 쓴다(F-POL-03 A1). 200으로 가입 요청 번호·동의 시각과 문서별 동의 버전·항목별 선택을 그대로 준다. 해당 문서의 현재·예정 버전은 `null`과 `[]`로 가린다. 이전 조회의 버전이나 예약을 대신 보여 주지 않는다.
 - `CONFIRMED`는 약관과 대조가 필요 없거나 끝난 지역 문서에 쓴다. 이때만 `null`은 현재 버전 없음, `[]`는 유효한 예약 없음으로 표시한다. 지자체 이름 사본이 같아도 번호별로 판단한다.
 
 예를 들어 한 가입 요청에서 약관과 001·002에 모두 동의했고 001만 대조 중이면 다음과 같다. 표의 버전 번호는 줄여 썼다.
@@ -483,10 +498,11 @@ Authorization: Bearer <access-token>
 
 001의 A2가 종료 전에 시행됐고 A3가 종료 이후 시행 예정이었다면, 대조 완료 후 다시 조회할 때 001은 `CONFIRMED`, A2, `[]`로 표시한다. 동의 버전 A1과 선택은 유지한다.
 
-**실패와 재시도 (안)**
+**종료 대조와 재조회**
 
-- 확인 중인 문서에서 ‘다시 확인’을 누르면 같은 GET으로 본인 이력을 다시 조회한다. 대조 중이면 해당 표시를 유지한다. 원문은 기존 API-POL-02의 공개 기준을 따르고, 원문 조회 실패는 해당 원문에만 재시도를 안내한다.
-- 이력 자체를 읽지 못하면 전체 503 `POL_CONSENT_HISTORY_UNAVAILABLE`로 답한다. 계정 정보는 유지하고 동의 이력 영역만 잠시 후 다시 시도하도록 안내한다. 정상적인 이력 0건은 200과 `data: []`로 구분한다.
+- 이력 조회는 대조를 실행하지 않는다. F-POL-16 지자체 변경 반영과 정기 대조에서 공지 회신을 확인할 때 1분(안)마다 미완료 건을 다시 확인한다. 예약 취소가 일시적으로 실패했다면 다음 대조에서 복구될 수 있다. 원본에 실제 종료 시각이 빠졌다면 원본이 보완되고 예약 취소 대조가 끝나야 해당 문서가 `CONFIRMED`로 바뀐다.
+- 이력 자체를 읽지 못하면 503 `POL_CONSENT_HISTORY_UNAVAILABLE`로 답한다. 정상적인 이력 0건은 200과 `data: []`로 구분한다.
+- 시민앱 표시(안) · 확인 중인 문서에 ‘현재·예정 버전 확인 중’을 표시하고 ‘다시 확인’을 누르면 같은 GET으로 본인 이력을 다시 조회한다. 원문은 기존 API-POL-02의 공개 기준을 따르고, 원문 조회 실패는 해당 원문에만 재시도를 안내한다.
 
 <a id="api-pol-06" name="api-pol-06"></a>
 
@@ -2306,7 +2322,7 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| [확인 필요] [종료 대조 중 문서별 버전 확인](#pol-consent-version-check)을 지원할지, 전체 503을 유지할지. 문서별로 구분할 경우 상태 필드와 값, ‘확인 중’ 표시와 재조회 방법 | API-POL-05 | 시민앱 | 응답 변경 전 |
+| [확인 필요] [문서별 버전 확인 상태](#pol-consent-version-check)에 따라 확인 중과 버전 없음을 구분하는 표시 문구와 재조회 방법 | API-POL-05 | 시민앱 | 화면 연동 때 |
 | [제안] 준비 단계 자동 수집, 최초 전체 기관 명단 대조 책임, 참고 원문의 개인정보 제거 책임과 허용 범위, 기관별 출처·단위 변환·전체 차수와 정정 전달 보장, 월별 운영시간·휴무 후보와 누락·충돌 항목별 사유를 확인 키에 연결하는 방법, 미지원 항목 및 비교 화면 | API-POL-20·21·22, API-POL-17 | integration·웹·공통 설계 담당 | 전환 시험 전 |
 | 시행 직전 취소 누락의 재확인 절차(기능명세서 5.2). `TERMINATE`인 EV-POL-03을 시행 여부와 무관하게 빼는 것은 rental·billing 모두 확정 | EV-POL-03, API-POL-19 | rental·billing, 공통 설계 9·10장 | 사본 대조 확정 때 |
 | 월별 운영시간·휴무 사본을 사전 조회와 첫 승인 때 각각 확인하도록 D-RNT-90 적용 범위 협의 | EV-POL-01, API-POL-19 | 지역 rental | 신규 대여 연동 전 |

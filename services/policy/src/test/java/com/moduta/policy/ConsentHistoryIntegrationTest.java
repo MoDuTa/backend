@@ -149,7 +149,7 @@ class ConsentHistoryIntegrationTest {
     }
 
     private JsonNode readDocuments(RecordConsent.Result saved) throws Exception {
-        var response = read("a")
+        var response = read(saved.accountId())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].signupRequestId").value(saved.signupRequestId()))
@@ -179,6 +179,9 @@ class ConsentHistoryIntegrationTest {
     @DisplayName("F-POL-03 두 지역에 동의한 뒤 이름 사본이 같아져도 가입 버전·선택과 현재·예정 버전을 번호별로 구분한다")
     void separatesBothConsentedTenantsById() throws Exception {
         var documents = readDocuments(signupWithBothTenants());
+        for (var document : documents) {
+            assertThat(document.path("versionCheckStatus").asString()).isEqualTo("CONFIRMED");
+        }
         var terms = documents.get(0);
         assertThat(terms.path("documentType").asString()).isEqualTo("TERMS");
         assertThat(terms.path("tenantId").isNull()).isTrue();
@@ -212,8 +215,8 @@ class ConsentHistoryIntegrationTest {
     }
 
     @Test
-    @DisplayName("API-POL-05 현행 응답은 한 지역의 종료 시각 보류와 대조 미완료 때 전체 503이고 완료 뒤 그 지역 예약만 빠진다")
-    void restoresHistoryAfterClosureReconciliation() throws Exception {
+    @DisplayName("API-POL-05 종료 시각 보류와 대조 미완료 때 해당 지역만 확인 중이고 대조 뒤에는 종료 전 시행 버전을 보여 준다")
+    void checksOnlyTheAffectedDocumentUntilReconciled() throws Exception {
         var saved = signupWithBothTenants();
         var before = readDocuments(saved);
         assertPlan(before.get(1), FIRST);
@@ -228,7 +231,7 @@ class ConsentHistoryIntegrationTest {
         assertThat(jdbc.sql("""
                 SELECT is_end_pending AND ended_at IS NULL FROM tenant_snapshot WHERE tenant_id='001'
                 """).query(Boolean.class).single()).isTrue();
-        assertHistoryUnavailable();
+        assertOnlyFirstTenantChecking(saved, before);
 
         var ended = new ApplyTenantStatus.Change("001", 2, 2, TenantStatus.ENDED, null, end);
         tenantStatus.execute(ended, ApplyTenantStatus.Mode.KEEP_END);
@@ -236,7 +239,7 @@ class ConsentHistoryIntegrationTest {
                 SELECT NOT is_end_pending AND ended_at IS NOT NULL AND reconciled_at IS NULL
                 FROM tenant_snapshot WHERE tenant_id='001'
                 """).query(Boolean.class).single()).isTrue();
-        assertHistoryUnavailable();
+        assertOnlyFirstTenantChecking(saved, before);
 
         tenantStatus.execute(ended, ApplyTenantStatus.Mode.RECONCILE);
         assertThat(jdbc.sql("""
@@ -250,15 +253,24 @@ class ConsentHistoryIntegrationTest {
         assertThat(after.at("/1/tenantId").asString()).isEqualTo("001");
         assertThat(after.at("/1/agreedVersionId").asString()).isEqualTo(LOCAL);
         assertThat(after.at("/1/items")).isEqualTo(before.at("/1/items"));
+        assertThat(after.at("/1/versionCheckStatus").asString()).isEqualTo("CONFIRMED");
         assertThat(after.at("/1/currentVersionId").asString()).isEqualTo(CURRENT);
         assertThat(after.at("/1/plannedVersions")).isEqualTo(json.createArrayNode());
     }
 
-    private void assertHistoryUnavailable() throws Exception {
-        read("a")
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("POL_CONSENT_HISTORY_UNAVAILABLE"))
-                .andExpect(jsonPath("$.data").doesNotHaveJsonPath());
+    private void assertOnlyFirstTenantChecking(RecordConsent.Result saved, JsonNode before) throws Exception {
+        var documents = readDocuments(saved);
+        assertThat(documents.get(0)).isEqualTo(before.get(0));
+        assertThat(documents.get(2)).isEqualTo(before.get(2));
+        var checking = documents.get(1);
+        assertThat(checking.path("documentType").asString()).isEqualTo("LOCAL");
+        assertThat(checking.path("tenantId").asString()).isEqualTo("001");
+        assertThat(checking.path("tenantName").asString()).isEqualTo("같은시");
+        assertThat(checking.path("agreedVersionId").asString()).isEqualTo(LOCAL);
+        assertThat(checking.path("items")).isEqualTo(before.at("/1/items"));
+        assertThat(checking.path("versionCheckStatus").asString()).isEqualTo("CHECKING");
+        assertThat(checking.path("currentVersionId").isNull()).isTrue();
+        assertThat(checking.path("plannedVersions")).isEqualTo(json.createArrayNode());
     }
 
     @Test
@@ -380,6 +392,8 @@ class ConsentHistoryIntegrationTest {
         read("a")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].documents[1].agreedVersionId").value(LOCAL))
+                .andExpect(jsonPath("$.data[0].documents[1].versionCheckStatus").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data[0].documents[1].currentVersionId").hasJsonPath())
                 .andExpect(jsonPath("$.data[0].documents[1].currentVersionId").value(nullValue()))
                 .andExpect(jsonPath("$.data[0].documents[1].plannedVersions").isArray())
                 .andExpect(jsonPath("$.data[0].documents[1].plannedVersions").isEmpty());
@@ -408,14 +422,59 @@ class ConsentHistoryIntegrationTest {
     }
 
     @Test
-    @DisplayName("F-POL-03 E1 본인 문서의 종료 대조가 보류되면 확정되지 않은 버전을 노출하지 않는다")
-    void failsOnUnresolvedClosure() throws Exception {
+    @DisplayName("F-POL-03 A1 종료 대조 중에도 본인의 기록만 보여 주고 미확정 버전과 정리한 신청은 노출하지 않는다")
+    void isolatesRecordedHistoryDuringClosure() throws Exception {
         signup("a", "a-1");
+        signup("a", "cleared");
+        clear.execute(new ClearSignupConsent.Command("a", "cleared", "PHONE", "EXPIRED"));
+        signup("b", "b-1");
         jdbc.sql("UPDATE tenant_snapshot SET is_end_pending=true WHERE tenant_id='001'")
                 .update();
-        read("a")
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.code").value("POL_CONSENT_HISTORY_UNAVAILABLE"));
+        mvc.perform(get(URL).param("accountId", "b")
+                        .param("signupRequestId", "b-1")
+                        .with(fromGateway().user(UserRole.CITIZEN, "a")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].signupRequestId").value("a-1"))
+                .andExpect(jsonPath("$.data[0].documents.length()").value(2))
+                .andExpect(jsonPath("$.data[0].documents[0].versionCheckStatus").value("CONFIRMED"))
+                .andExpect(jsonPath("$.data[0].documents[1].agreedVersionId").value(LOCAL))
+                .andExpect(jsonPath("$.data[0].documents[1].versionCheckStatus").value("CHECKING"))
+                .andExpect(jsonPath("$.data[0].documents[1].currentVersionId").hasJsonPath())
+                .andExpect(jsonPath("$.data[0].documents[1].currentVersionId").value(nullValue()))
+                .andExpect(jsonPath("$.data[0].documents[1].plannedVersions").isArray())
+                .andExpect(jsonPath("$.data[0].documents[1].plannedVersions").isEmpty());
+        read("none").andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+    }
+
+    @Test
+    @DisplayName("F-POL-03 E1 대조 중에도 DB 조회가 실패하면 503이고 복구 후에는 해당 문서의 미동의 선택까지 보존한다")
+    void databaseFailureDuringClosure() throws Exception {
+        var saved = signupWithBothTenants();
+        var before = readDocuments(saved);
+        jdbc.sql("UPDATE tenant_snapshot SET is_end_pending=true WHERE tenant_id='002'")
+                .update();
+        tx.executeWithoutResult(transaction -> {
+            transaction.setRollbackOnly();
+            // 이 트랜잭션에서만 PostgreSQL이 동의 이력 테이블을 찾지 못하게 한다.
+            jdbc.sql("SET LOCAL search_path TO pg_catalog").update();
+            try {
+                read(saved.accountId())
+                        .andExpect(status().isServiceUnavailable())
+                        .andExpect(jsonPath("$.code").value("POL_CONSENT_HISTORY_UNAVAILABLE"))
+                        .andExpect(jsonPath("$.data").doesNotHaveJsonPath());
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+        });
+        var restored = readDocuments(saved);
+        assertThat(restored.get(0)).isEqualTo(before.get(0));
+        assertThat(restored.get(1)).isEqualTo(before.get(1));
+        assertThat(restored.at("/2/agreedVersionId").asString()).isEqualTo("other");
+        assertThat(restored.at("/2/items")).isEqualTo(before.at("/2/items"));
+        assertThat(restored.at("/2/versionCheckStatus").asString()).isEqualTo("CHECKING");
+        assertThat(restored.at("/2/currentVersionId").isNull()).isTrue();
+        assertThat(restored.at("/2/plannedVersions")).isEqualTo(json.createArrayNode());
     }
 
     @Test
@@ -425,6 +484,7 @@ class ConsentHistoryIntegrationTest {
         read("a")
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("POL_CONSENT_HISTORY_UNAVAILABLE"))
+                .andExpect(jsonPath("$.data").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.message").value("동의 이력을 불러오지 못했습니다."));
     }
 }
