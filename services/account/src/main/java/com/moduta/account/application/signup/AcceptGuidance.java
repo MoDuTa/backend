@@ -134,7 +134,8 @@ public class AcceptGuidance {
             default -> throw ACC_TEMPORARY_UNAVAILABLE.failure();
         }
         var members = jdbc.sql("""
-                SELECT request_id FROM guidance_member WHERE tenant_id=? AND migration_id=? ORDER BY request_id
+                SELECT jsonb_array_elements_text(coalesce(submitted_ids,jsonb_build_array(request_id))) AS submitted
+                FROM guidance_member WHERE tenant_id=? AND migration_id=? ORDER BY submitted
                 """)
                 .params(tenant, c.migrationRef())
                 .query(String.class)

@@ -4,6 +4,9 @@ import static com.moduta.account.application.signup.PrecheckMigration.valid;
 import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.domain.PersonalData;
+import com.moduta.common.core.error.BusinessException;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -21,6 +24,7 @@ public class ApplyMigrationRetention {
     private final MigrationLinks links;
     private final SignupPhones phones;
     private final PersonalData data;
+    private final FirstLoginRegistrations registrations;
 
     public record Command(
             String legacyOrgId,
@@ -70,17 +74,36 @@ public class ApplyMigrationRetention {
         close.scope(tenant, c.legacyOrgId(), c.migrationRef(), ids);
         lockWaitingPhones(tenant, ids, c);
         var sources = close.lockSources(tenant, ids);
+        if (!sources.isEmpty())
+            jdbc.sql("""
+            SELECT request_id FROM migration_request WHERE tenant_id=:tenant AND source_id IN (:sources)
+            ORDER BY source_id,request_id FOR UPDATE
+            """)
+                    .param("tenant", tenant)
+                    .param("sources", sources.keySet())
+                    .query(String.class)
+                    .list();
         var periods = periods(tenant, c, ids);
         var replies = new ArrayList<Reply>();
         for (var m : c.members()) {
             var p = periods.get(m.accountRequestId());
             var s = p == null ? null : sources.get(p.source());
-            if (s == null || p == null) replies.add(reject(m, "NOT_FOUND"));
-            else if (!s.system().equals(m.sourceSystemId())
-                    || !Objects.equals(s.issue(), m.issueSeq())
-                    || !s.key().equals(precheck.sourceKey(tenant, m.sourceSystemId(), m.legacyMemberId()))) {
+            if (s == null || p == null) {
+                replies.add(reject(m, "NOT_FOUND"));
+                continue;
+            }
+            if (!s.system().equals(m.sourceSystemId()) || !Objects.equals(s.issue(), m.issueSeq())) {
                 replies.add(reject(m, "REF_MISMATCH"));
-            } else replies.add(apply(tenant, c, m, s, p));
+                continue;
+            }
+            String key;
+            try {
+                key = precheck.sourceKey(tenant, m.sourceSystemId(), m.legacyMemberId());
+            } catch (BusinessException unavailable) {
+                replies.add(held(m, "SOURCE_UNAVAILABLE"));
+                continue;
+            }
+            replies.add(s.key().equals(key) ? apply(tenant, c, m, s, p) : reject(m, "REF_MISMATCH"));
         }
         return new Result(replies);
     }
@@ -191,7 +214,7 @@ public class ApplyMigrationRetention {
                 && c.previousId().equals(p.previous())
                 && m.retentionYears().equals(p.years())) return success(c, m, "UNCHANGED");
         if (s.closed()) return reject(m, "ALREADY_CLOSED");
-        if (p.linked()) return reject(m, "ALREADY_LINKED");
+        if (p.linked() && p.current() != null) return reject(m, "ALREADY_LINKED");
         if (c.finalId().equals(p.current())
                 || c.finalId().equals(p.previous())
                 || c.sourceVersion().equals(p.version())) return reject(m, "VERSION_CONFLICT");
@@ -199,6 +222,7 @@ public class ApplyMigrationRetention {
                 ? c.migrationRef().equals(c.previousId()) || c.migrationRef().equals(c.finalId())
                 : c.previousId().equals(p.current());
         if (!follows) return held(m, "PREVIOUS_MISMATCH");
+        if (p.linked()) return afterFirstLogin(tenant, c, m, s, p);
         if (!p.verified()) return held(m, "VERSION_NOT_READY");
         jdbc.sql("""
             UPDATE migration_source SET retention_years=?,retention_final_id=?,retention_previous_id=?,retention_source_version=?
@@ -207,6 +231,92 @@ public class ApplyMigrationRetention {
                 .params(m.retentionYears(), c.finalId(), c.previousId(), c.sourceVersion(), tenant, s.id())
                 .update();
         if (!close.expire(tenant, s.id()) && s.owner() == null) links.afterRetention(tenant, s.id());
+        return success(c, m, "APPLIED");
+    }
+
+    private record Late(
+            String id,
+            String decision,
+            long phone,
+            @Nullable Long name,
+            @Nullable Long birth) {}
+
+    private Reply afterFirstLogin(String tenant, Command c, Member m, CloseMigration.Source s, Period period) {
+        String owner = Objects.requireNonNull(s.owner());
+        // 가입 당시 원천 장애 복구와 달리 이 시각으로 기한·완료·통지를 함께 판정한다.
+        Instant at = jdbc.sql("SELECT clock_timestamp()")
+                .query(Timestamp.class)
+                .single()
+                .toInstant();
+        var late = jdbc.sql("""
+            SELECT r.request_id,d.decision,mm.phone_key_version,mm.identity_key_version,mm.birth_date_key_version
+            FROM late_retention_decision(?,?,?,?,?,?,?) d
+            JOIN migration_request r ON r.request_id=d.request_id
+            LEFT JOIN migration_match mm USING(tenant_id,source_id,check_id)
+            WHERE r.tenant_id=? AND r.migration_id=? AND r.account_id=? AND r.request_id=?
+            """)
+                .params(
+                        tenant,
+                        s.id(),
+                        c.finalId(),
+                        c.previousId(),
+                        c.sourceVersion(),
+                        m.retentionYears(),
+                        Timestamp.from(at),
+                        tenant,
+                        c.migrationRef(),
+                        owner,
+                        m.accountRequestId())
+                .query((r, n) -> new Late(
+                        r.getString(1),
+                        r.getString(2),
+                        r.getLong(3),
+                        r.getObject(4, Long.class),
+                        r.getObject(5, Long.class)))
+                .optional()
+                .orElse(null);
+        if (late == null) return reject(m, "ALREADY_LINKED");
+        if (!period.verified()) return held(m, "VERSION_NOT_READY");
+        if (!late.decision().equals("EXPIRED")) {
+            if (!Set.of("MATCH", "NAME_MISMATCH", "BIRTH_DATE_MISMATCH").contains(late.decision()))
+                return held(m, "SOURCE_UNAVAILABLE");
+            try {
+                data.requireMigrationKeys(late.phone(), late.name(), late.birth());
+            } catch (BusinessException unavailable) {
+                return held(m, "SOURCE_UNAVAILABLE");
+            }
+        }
+        if (jdbc.sql("""
+            UPDATE migration_source SET retention_years=?,retention_final_id=?,retention_previous_id=?,
+              retention_source_version=?,retention_rechecked_at=?
+            WHERE tenant_id=? AND source_id=? AND account_id=? AND NOT is_closed AND retention_years IS NULL
+            """)
+                        .params(
+                                m.retentionYears(),
+                                c.finalId(),
+                                c.previousId(),
+                                c.sourceVersion(),
+                                Timestamp.from(at),
+                                tenant,
+                                s.id(),
+                                owner)
+                        .update()
+                != 1) throw ACC_TEMPORARY_UNAVAILABLE.failure();
+        switch (late.decision()) {
+            case "EXPIRED" -> close.expireAfterFirstLogin(tenant, s.id(), owner, at);
+            case "MATCH" -> registrations.completeRegion(owner, tenant, List.of(late.id()), at);
+            default -> {
+                // 기간 지연 불일치는 API-ACC-62로 확인한다. EV-ACC-13은 발행하지 않는다.
+                if (jdbc.sql("""
+                    UPDATE migration_request SET hold_reason=?,held_at=?
+                    WHERE tenant_id=? AND source_id=? AND account_id=? AND request_id=?
+                      AND status='REGISTERED' AND first_login_event_id IS NULL AND hold_reason IS NULL
+                    """)
+                                .params(late.decision(), Timestamp.from(at), tenant, s.id(), owner, late.id())
+                                .update()
+                        != 1) throw ACC_TEMPORARY_UNAVAILABLE.failure();
+            }
+        }
         return success(c, m, "APPLIED");
     }
 

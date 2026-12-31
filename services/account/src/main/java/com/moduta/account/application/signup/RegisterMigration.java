@@ -336,8 +336,11 @@ public class RegisterMigration {
         return jdbc.sql("""
             SELECT request_id,source_id,check_id,migration_id,status,account_id,first_login_completed_at,hold_reason,previous_request_id,first_result,original_request_id,CASE WHEN close_reason='RETENTION_EXPIRED' THEN NULL ELSE close_type END,
                 EXISTS(SELECT FROM account a WHERE a.account_id=q.account_id AND a.status='FIRST_LOGIN')
-                OR (q.first_login_event_id IS NULL AND EXISTS(
-                  SELECT FROM first_login_application app WHERE app.account_id=q.account_id AND app.status='COMPLETED')
+                OR (q.first_login_event_id IS NULL AND (
+                  EXISTS(SELECT FROM first_login_application app WHERE app.account_id=q.account_id AND app.status='COMPLETED')
+                  -- 신청 근거가 일시적으로 없어도 가입 전부터 있던 미완료 등록의 대기를 풀지 않는다.
+                  OR (q.first_result IN ('CREATED','LINKED') AND EXISTS(
+                    SELECT FROM account a WHERE a.account_id=q.account_id AND q.created_at<a.joined_at)))
                   AND EXISTS(
                   SELECT FROM migration_source s WHERE s.tenant_id=q.tenant_id AND s.source_id=q.source_id AND s.retention_years IS NULL))
             FROM migration_request q

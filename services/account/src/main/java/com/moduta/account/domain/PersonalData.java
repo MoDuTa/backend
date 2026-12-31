@@ -66,6 +66,13 @@ public class PersonalData {
         return bytes;
     }
 
+    // F-ACC-29 P5. 대조값이 남아 있어도 검증할 키가 사라졌으면 불일치로 확정하지 않는다.
+    public void requireMigrationKeys(long phone, @Nullable Long name, @Nullable Long birth) {
+        key("phone", phone);
+        if (name != null) key("identity", name);
+        if (birth != null) key("birth-date", birth);
+    }
+
     private static byte[] encode(String... fields) throws IOException {
         var buf = new ByteArrayOutputStream();
         var data = new DataOutputStream(buf);

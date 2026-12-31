@@ -281,6 +281,11 @@ public class CloseMigration {
         finish(tenant, source, owner, true, "RETENTION_EXPIRED", time, new HashMap<>());
     }
 
+    // F-ACC-29 P5. 정상 전환한 계정은 유지하고 기한이 지난 종전 원천만 닫는다.
+    void expireAfterFirstLogin(String tenant, String source, String owner, Instant at) {
+        finish(tenant, source, owner, false, "RETENTION_EXPIRED", at, new HashMap<>());
+    }
+
     // F-ACC-32 A3은 만료 건을 닫은 뒤 소유자 이전까지 마치고 계정을 한 번만 정리한다.
     void expireForTransfer(String tenant, String source, String owner, Instant at) {
         finish(tenant, source, owner, true, "RETENTION_EXPIRED", at, new HashMap<>(), true);
