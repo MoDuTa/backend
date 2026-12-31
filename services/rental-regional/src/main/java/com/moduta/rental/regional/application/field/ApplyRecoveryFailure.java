@@ -7,6 +7,8 @@ import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.field.dto.ApplyRecoveryFailureCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyRecoveryFailureResult;
 import com.moduta.rental.regional.application.port.LongUnrecoveredEventPort;
+import com.moduta.rental.regional.application.request.FirstResults;
+import com.moduta.rental.regional.application.request.ResultCodes;
 import com.moduta.rental.regional.domain.anomaly.Anomaly;
 import com.moduta.rental.regional.domain.anomaly.AnomalyRepository;
 import com.moduta.rental.regional.domain.anomaly.AnomalyType;

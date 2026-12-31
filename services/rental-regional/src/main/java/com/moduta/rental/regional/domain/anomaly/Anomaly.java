@@ -81,4 +81,16 @@ public record Anomaly(
                 .formatted(type, bikeNo, occurredAt.atZoneSameInstant(KOREA).toLocalDate());
         return new Anomaly(type, bikeNo, null, relatedId, dedupeKey, evidence, occurredAt);
     }
+
+    /** 미회수가 된 한 번에 발견된 지자체마다 한 건만 남는 이상 건(D-RNT-239) */
+    public static Anomaly foundInOtherTenant(
+            String bikeNo,
+            OffsetDateTime unrecoveredAt,
+            String tenantId,
+            Map<String, Object> evidence,
+            OffsetDateTime occurredAt) {
+        AnomalyType type = AnomalyType.FOUND_OTHER_TENANT;
+        String dedupeKey = "%s:%s:%s:%s".formatted(type, bikeNo, unrecoveredAt.toInstant(), tenantId);
+        return new Anomaly(type, bikeNo, null, null, dedupeKey, evidence, occurredAt);
+    }
 }

@@ -1,4 +1,4 @@
-package com.moduta.rental.regional.application.field;
+package com.moduta.rental.regional.application.request;
 
 import static com.moduta.rental.regional.application.copy.CopyTestConfig.START;
 import static org.assertj.core.api.Assertions.assertThat;

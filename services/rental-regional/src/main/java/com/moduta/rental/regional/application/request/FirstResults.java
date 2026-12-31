@@ -1,4 +1,4 @@
-package com.moduta.rental.regional.application.field;
+package com.moduta.rental.regional.application.request;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.rental.regional.domain.RentalErrorCode;
@@ -10,16 +10,16 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 같은 번호로 다시 온 요청에 처음 결과를 돌려준다(D-RNT-195). 자전거를 잠근 뒤에 부른다. */
+/** 같은 번호로 다시 온 요청에 처음 결과를 돌려준다(D-RNT-195·234). 자전거를 잠근 뒤에 부른다. */
 @Component
 @RequiredArgsConstructor
-class FirstResults {
+public class FirstResults {
 
     private final ExternalRequestRepository requests;
     private final JsonMapper json;
 
     /** @throws BusinessException 같은 번호인데 내용이 다를 때 */
-    <T> Optional<T> find(ExternalRequest request, Class<T> resultType) {
+    public <T> Optional<T> find(ExternalRequest request, Class<T> resultType) {
         return requests.find(request.type(), request.requestId()).map(stored -> {
             if (!request.contentHash().equals(stored.contentHash())) {
                 throw new BusinessException(RentalErrorCode.RNT_REQUEST_CONFLICT);
@@ -33,7 +33,7 @@ class FirstResults {
      *
      * @throws BusinessException 같은 번호의 요청이 먼저 저장했는데 내용이나 결과가 다를 때. 이 요청의 변경을 모두 되돌린다. 결과만 다르면 다시 올 때 처음 결과를 돌려준다
      */
-    void save(ExternalRequest request, String resultCode, Object result, OffsetDateTime now) {
+    public void save(ExternalRequest request, String resultCode, Object result, OffsetDateTime now) {
         if (requests.insertIfAbsent(request, resultCode, json.writeValueAsString(result), now) == 0
                 && find(request, result.getClass()).filter(result::equals).isEmpty()) {
             throw new BusinessException(RentalErrorCode.RNT_TEMPORARILY_UNAVAILABLE);
