@@ -53,7 +53,7 @@
 | [API-NTF-14](#api-ntf-14) | DELETE | `/central/notification/notices/{noticeId}` | 중앙 MASTER | F-NTF-05 공지 게시·열람·삭제 · 삭제 | 없음(게시 상태 조건) |
 
 - 14개 모두 일반 세션만 받는다(R-NTF-01). 최초 변경 제한, 준비 확인 대기, 처리 중 제한 세션은 Gateway가 막는다([Gateway API 명세서](../gateway/Gateway_API명세서.md) 1.6, NF-NTF-18). 로그인하지 않은 요청과 끝난 세션도 Gateway가 401로 막는다.
-- notification은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Absolute-Expires-At`, `X-Account-Status-Version`만 믿는다(Gateway API 명세서 1.2). 청구 운영 담당자의 알림함·팝업도 `/me/notification`을 쓰고, Gateway가 RT-GWY-86·87에서 `BILLING_OPERATOR`의 요청에 계정 상태 버전을 붙인다. 본인 것인지, 역할·지자체 범위가 맞는지는 notification이 다시 확인한다.
+- notification은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Absolute-Expires-At`, `X-Account-Status-Version`만 믿는다(Gateway API 명세서 1.2). 청구 운영 담당자의 알림함·팝업도 `/me/notification`을 쓰고, Gateway가 RT-GWY-86·87에서 `BILLING_OPERATOR`의 요청에 계정 상태 버전을 붙인다. 일반 세션과 API별 허용 역할은 Gateway가 확인한다. notification은 본인 자료인지, 해당 자료가 역할·지자체 범위에 드는지 확인한다(공통 규격 2.2, Gateway D-GWY-26).
 - 역할 코드는 account의 값이다: `CITIZEN`, `DRIVER`, `TENANT_MASTER`, `TENANT_GENERAL`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `BILLING_OPERATOR`, `ROOT`. ROOT는 개인 알림함과 팝업이 없어 API-NTF-01~10을 쓰지 못하고(403) 공지 열람(API-NTF-11·12)만 쓴다.
 - 청구 운영 담당자(`BILLING_OPERATOR`)의 웹 설정·접속·팝업 및 알림함 요청에는 Gateway가 `X-Account-Status-Version`을 붙이고 값이 없으면 Gateway가 먼저 거절한다(RT-GWY-86·87). notification은 API-NTF-04~10에서 이 값이 없으면 403 `NTF_ACCOUNT_STATUS_VERSION_REQUIRED`로 답한다(기능명세서 0.6 "누락 시 관련 요청을 거절").
 
@@ -269,7 +269,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 403 | NTF_ROLE_NOT_ALLOWED | 시민·배송기사·ROOT | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | RT-GWY-86에서 허용하지 않은 역할이면 Gateway가 거절 | R-NTF-01 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 
 ```http
@@ -303,7 +303,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | NTF_INVALID_REQUEST | `isPopupEnabled` 누락 또는 형식 오류 | — |
-| 403 | NTF_ROLE_NOT_ALLOWED | 시민·배송기사·ROOT | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | RT-GWY-86에서 허용하지 않은 역할이면 Gateway가 거절 | R-NTF-01 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 
 ```http
