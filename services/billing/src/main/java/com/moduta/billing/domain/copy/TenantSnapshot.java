@@ -29,6 +29,12 @@ public record TenantSnapshot(String tenantId, @Nullable String name, TenantStatu
         return status.dueReservation(now).map(TenantReservation::flags).orElse(current != null && current.flags());
     }
 
+    /** 운영 종료가 적용 확정됐는지. 예정만 있거나 상태를 받은 적이 없으면 아니다. */
+    public boolean isEnded() {
+        @Nullable AppliedTenantStatus<Boolean> current = status.current();
+        return current != null && current.status() == TenantStatus.ENDED;
+    }
+
     /** 운영 중지·종료가 적용 확정된 현재 상태. 예정만 있거나 운영 중이면 null */
     public @Nullable AppliedTenantStatus<Boolean> findStopped() {
         @Nullable AppliedTenantStatus<Boolean> current = status.current();

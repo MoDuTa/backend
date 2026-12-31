@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 public interface PassRepositoryCustom {
 
-    /** 주문 하나에 이용권 한 장(유일 제약). 회원 행을 잡고, 주문을 완료로 바꾼 쪽만 넣는다. */
+    /** 주문이나 승계 요청 하나에 이용권 한 장(유일 제약). 회원 행을 잡고, 주문이나 승계 대기를 발급으로 바꾼 쪽만 넣는다. */
     void insert(Pass pass);
 
     /**

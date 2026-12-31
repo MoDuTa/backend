@@ -531,11 +531,15 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_succ_waiting` | `(user_id, tenant_id, received_at) WHERE current_state = 'WAITING'` | 승계 대기를 받은 순서대로 찾기. 1분 주기 발급과 내 이용권 목록 | D-BIL-33 |
 | INDEX | `ix_succ_withdrawing` | `(user_id) WHERE outcome = 'WITHDRAWING'` | 탈퇴 확정 때 미저장 건을 최종 거절로 바꾸기 | D-BIL-35 |
 
-**같은 요청을 다시 받았을 때.** `request_id`로 찾고, 없으면 `succession_alias`에서 찾고, 그래도 없으면 `uq_succ_origin`의 세 값으로 찾습니다. 원본이 같고 `content_hash`와 회원이 같으면 새 번호를 `succession_alias`에 넣고 처음 건의 결과를 답합니다. 내용이 다르면 거절합니다(E1). 회원이 다르면 보류입니다(E3). 두 pod가 같은 원본을 서로 다른 번호로 동시에 받으면 한쪽의 INSERT가 `uq_succ_origin`에 걸리고, 걸린 쪽은 다시 읽어 위 순서로 답합니다.
+**같은 요청을 다시 받았을 때.** `request_id`로 찾고, 없으면 `succession_alias`에서 찾고, 그래도 없으면 `uq_succ_origin`의 세 값으로 찾습니다. 원본이 같고 `content_hash`와 회원이 같으면 새 번호를 `succession_alias`에 넣고 처음 건의 결과를 답합니다. 내용이 다르면 거절합니다(E1). 회원이 다르면 보류입니다(E3). 두 pod가 같은 원본을 서로 다른 번호로 동시에 받으면 한쪽의 INSERT가 `uq_succ_origin`에 걸리고, 걸린 쪽은 다시 읽어 위 순서로 답합니다. 같은 번호는 찾기 전에 `pg_advisory_xact_lock`으로 잠가 커밋할 때까지 하나씩 처리합니다. 처음 건의 번호와 연결한 번호는 테이블이 달라, 한 회원의 연결 번호와 다른 회원의 새 요청 번호가 같을 때 두 PK만으로는 겹침을 막지 못하기 때문입니다.
 
-'탈퇴 처리 중' 행의 재요청은 `UPDATE … WHERE request_id = ? AND outcome = 'WITHDRAWING'`으로 같은 행을 `STORED`나 새 탈퇴 요청 번호로 바꿉니다. 탈퇴 확정(F-BIL-20 2단계)은 `ix_succ_withdrawing`으로 그 회원의 미저장 건을 `REJECTED`로 바꾸고 승계 대기를 `VOID`로 끝냅니다. 미저장 건은 어느 탈퇴 요청 때 거절했는지 가리지 않습니다. 둘 다 `closed_at`에 확정 시각을 넣습니다(D-BIL-64).
+`content_hash`는 회원 번호, 지자체 번호, 원천 시스템 식별값, 원 이용권 번호, 상품 이름, 사용 여부(`true`·`false`), 1회 이용 시간, 유효기간, 원래 시작 시각, 원래 만료 시각, 기존 이용권의 상태, 지원하지 않는 조건을 이 순서로 이어 만든 SHA-256의 16진 소문자 64자입니다. 값마다 앞에 UTF-8 바이트 수와 `:`을 붙이고(예: `2:U1`) 구분 문자 없이 이어, 값 안에 어떤 글자가 있어도 항목의 경계가 섞이지 않게 합니다. 없는 값은 `-`이고, 시각은 UTC로 바꿔 마이크로초로 반올림합니다. 지원하지 않는 조건은 사전순으로 정렬해 하나씩 넣고, 없으면 넣지 않습니다. 반영 요청 번호는 넣지 않습니다. 번호가 달라도 같은 원본인지 비교해야 하기 때문입니다.
+
+'탈퇴 처리 중' 행의 재요청은 `UPDATE … WHERE request_id = ? AND outcome = 'WITHDRAWING'`으로 같은 행을 다시 판정한 결과로 바꿉니다. `received_at`은 처음 받은 시각 그대로 둡니다. 같은 원본이 두 번호로 와 모두 `WITHDRAWING`이었다가 한쪽이 먼저 저장되면, 나중에 다시 온 쪽은 자기 행을 지우고 `succession_alias`로 처음 건에 연결합니다. 탈퇴 확정(F-BIL-20 2단계)은 `ix_succ_withdrawing`으로 그 회원의 미저장 건을 `REJECTED`로 바꾸고 승계 대기를 `VOID`로 끝냅니다. 미저장 건은 어느 탈퇴 요청 때 거절했는지 가리지 않습니다. 둘 다 `closed_at`에 확정 시각을 넣습니다(D-BIL-64).
 
 조건 오류로 보류한 요청(E3)은 `HELD` 행으로 남겨, 같은 번호의 재요청과 저장 결과 조회에 같은 보류 사유를 답합니다. 보류 행은 `uq_succ_origin`에 들지 않으므로 관리자가 원본을 바로잡은 뒤 integration이 새 반영 요청 번호로 보내면 새로 판정합니다(D-BIL-50). 내용이 달라 거절한 요청(E1)은 남기지 않습니다. 이미 있는 행을 바꾸지 않는 거절이고 같은 요청이 다시 오면 같은 판정이 나옵니다.
+
+승계 대기 발급(P1)은 `ix_succ_waiting`으로 탈퇴 잠금이 없고, 막는 이용권·주문이 없거나 `source_expires_at`이 지난 승계 대기가 있는 회원·지자체를 찾습니다. 하나씩 회원 행을 잡아 `source_expires_at`이 지난 것을 `LAPSED`로 끝내고, 막는 이용권·주문이 없는지 다시 읽은 뒤 `UPDATE … WHERE request_id = ? AND current_state = 'WAITING'`이 한 행일 때만 `pass`를 넣습니다. 잡은 뒤 구매 주문이나 탈퇴 잠금이 생겼으면 그대로 둡니다(F-BIL-23 E4, D-BIL-65).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -543,7 +547,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `outcome` | WITHDRAWING | '탈퇴 처리 중'으로 거절해 저장하지 않음. 탈퇴 요청 번호를 답함 | F-BIL-23 E2 |
 | `outcome` | REJECTED | 최종 거절 | F-BIL-23 E2, D-BIL-48 |
 | `outcome` | HELD | 조건 오류로 보류. 저장 번호와 발급 상태 없이 보류 사유만 답함 | F-BIL-23 E3, D-BIL-50 |
-| `hold_reason` | INVALID_TERMS | 1회 이용 시간이나 유효기간이 없거나 0 이하 | F-BIL-23 E3 |
+| `hold_reason` | INVALID_TERMS | 1회 이용 시간이나 유효기간이 없거나 0 이하, 또는 유효기간이 36,500일을 넘음 | F-BIL-23 E3, D-BIL-66 |
 | `hold_reason` | OWNED_BY_OTHER | 같은 원 이용권 번호가 다른 회원에게 이미 승계됨 | F-BIL-23 E3, D-BIL-41 |
 | `hold_reason` | UNSUPPORTED_CONDITION | 횟수 제한처럼 billing에 없는 조건이 붙음 | D-BIL-34 |
 | `initial_state / current_state` | ISSUED | 발급 | R-BIL-08 |

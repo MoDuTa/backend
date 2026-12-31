@@ -59,8 +59,11 @@ public class Pass {
     private OffsetDateTime issuedAt;
     private @Nullable OffsetDateTime startedAt;
 
-    /** 첫 유효 대여 때 정해진다. 사용 전이면 null */
+    /** 첫 유효 대여 때 정해진다. 사용 전이면 null. 쓰기 시작한 승계 이용권은 원래 만료 시각이다 */
     private @Nullable OffsetDateTime expiresAt;
+
+    /** 이미 쓰기 시작한 승계 이용권이라 원래 시작·만료 시각을 그대로 두는지(D-BIL-30) */
+    private boolean isExpiryFixed;
 
     /** 유효 대여 횟수 */
     private int validUseCount;
@@ -103,6 +106,31 @@ public class Pass {
         pass.paymentId = paymentId;
         pass.paymentItemId = paymentItemId;
         pass.paidAt = paidAt;
+        return pass;
+    }
+
+    /** 승계 이용권. 0원이고 원 결제가 없다. 쓰기 시작한 것은 원래 시작·만료 시각을 그대로 둔다(D-BIL-31·32). */
+    public static Pass issueSuccession(
+            String passId,
+            String userId,
+            String tenantId,
+            String successionRequestId,
+            SuccessionTerms terms,
+            OffsetDateTime issuedAt) {
+        Pass pass = new Pass();
+        pass.passId = passId;
+        pass.userId = userId;
+        pass.tenantId = tenantId;
+        pass.issueType = PassIssueType.SUCCESSION;
+        pass.successionRequestId = successionRequestId;
+        pass.productName = terms.productName();
+        pass.rideMinutes = terms.rideMinutes();
+        pass.validDays = terms.validDays();
+        pass.issuedAt = issuedAt;
+        pass.startedAt = terms.startedAt();
+        pass.expiresAt = terms.expiresAt();
+        pass.isExpiryFixed = terms.expiresAt() != null;
+        pass.status = PassStatus.ISSUED;
         return pass;
     }
 
