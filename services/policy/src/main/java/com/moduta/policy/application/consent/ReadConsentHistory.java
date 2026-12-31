@@ -1,7 +1,6 @@
 package com.moduta.policy.application.consent;
 
 import static com.moduta.policy.application.operatingquery.OperatingQueries.time;
-import static com.moduta.policy.domain.PolicyError.POL_CONSENT_HISTORY_UNAVAILABLE;
 
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +28,10 @@ public class ReadConsentHistory {
                 WHERE r.account_id = :account AND r.status = 'RECORDED'
                   AND NOT consent_blocked(:account)
                 GROUP BY r.signup_request_id, r.agreed_at, c.tenant_id, c.version_id
+            ), tenant_state AS (
+                SELECT tenant_id, tenant_name,
+                       is_end_pending OR (ended_at IS NOT NULL AND reconciled_at IS NULL) AS checking
+                FROM tenant_snapshot
             ), planned AS (
                 SELECT d.tenant_id, jsonb_agg(jsonb_build_object('versionId', d.version_id, 'effectiveAt', %s)
                                               ORDER BY d.effective_at, d.change_no) AS versions
@@ -40,13 +43,14 @@ public class ReadConsentHistory {
             SELECT jsonb_build_object('signupRequestId', c.signup_request_id, 'agreedAt', %s,
                        'documents', jsonb_agg(jsonb_build_object(
                            'documentType', a.document_type, 'tenantId', c.tenant_id, 'tenantName', t.tenant_name,
-                           'agreedVersionId', c.version_id, 'items', c.items, 'currentVersionId', v.version_id,
-                           'plannedVersions', coalesce(p.versions, '[]'::jsonb))
-                           ORDER BY c.tenant_id NULLS FIRST, c.version_id)),
-                   bool_or(t.is_end_pending OR (t.ended_at IS NOT NULL AND t.reconciled_at IS NULL)) AS incomplete
+                           'agreedVersionId', c.version_id, 'items', c.items,
+                           'versionCheckStatus', CASE WHEN t.checking THEN 'CHECKING' ELSE 'CONFIRMED' END,
+                           'currentVersionId', CASE WHEN t.checking THEN NULL ELSE v.version_id END,
+                           'plannedVersions', CASE WHEN t.checking THEN '[]'::jsonb ELSE coalesce(p.versions, '[]'::jsonb) END)
+                           ORDER BY c.tenant_id NULLS FIRST, c.version_id))
             FROM choices c
             JOIN document_version a ON a.version_id = c.version_id AND a.tenant_id IS NOT DISTINCT FROM c.tenant_id
-            LEFT JOIN tenant_snapshot t ON t.tenant_id = c.tenant_id
+            LEFT JOIN tenant_state t ON t.tenant_id = c.tenant_id
             LEFT JOIN current_document v ON v.tenant_id IS NOT DISTINCT FROM c.tenant_id
             LEFT JOIN planned p ON p.tenant_id IS NOT DISTINCT FROM c.tenant_id
             GROUP BY c.signup_request_id, c.agreed_at
@@ -57,10 +61,7 @@ public class ReadConsentHistory {
     public List<JsonNode> execute(String accountId) {
         return jdbc.sql(HISTORY)
                 .param("account", accountId)
-                .query((row, n) -> {
-                    if (row.getBoolean("incomplete")) throw POL_CONSENT_HISTORY_UNAVAILABLE.failure();
-                    return json.readTree(row.getString(1));
-                })
+                .query((row, n) -> json.readTree(row.getString(1)))
                 .list();
     }
 }
