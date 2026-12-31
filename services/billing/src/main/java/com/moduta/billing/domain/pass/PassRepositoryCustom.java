@@ -25,6 +25,15 @@ public interface PassRepositoryCustom {
      */
     void voidUnexpired(String userId, OffsetDateTime confirmedAt);
 
+    /** 환불을 접수해 쓰지 못하게 한다. 발급 상태가 아니면 0. 회원 행을 먼저 잡는다. */
+    int startRefundIfIssued(String passId);
+
+    /** 환불이 끝난 이용권의 효력을 끝낸다. 환불 중이 아니면 0 */
+    int refundIfRefunding(String passId, OffsetDateTime refundedAt);
+
+    /** 환불하지 못한 이용권을 발급 상태로 되돌린다. 환불 중이 아니면 0 */
+    int restoreIfRefunding(String passId);
+
     /**
      * 만료·환불·소멸된 지난 이용권을 최근 발급순으로 읽는다.
      *
