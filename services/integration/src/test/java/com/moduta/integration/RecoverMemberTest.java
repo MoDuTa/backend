@@ -1199,6 +1199,7 @@ class RecoverMemberTest {
     RetentionAlerts retention;
 
     @Test
+    @DisplayName("F-ITG-15 파기 확인 장애 해소 후 경보 제외")
     void resolvedBeforePurgeAlert() {
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '4 years'")
                 .update();
@@ -1213,6 +1214,7 @@ class RecoverMemberTest {
     }
 
     @Test
+    @DisplayName("F-ITG-15 파기 확인 지연 경보의 동시 실행 중복 방지")
     void purgeDelay() throws Exception {
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '4 years'")
                 .update();
@@ -1237,5 +1239,17 @@ class RecoverMemberTest {
                         .query(Integer.class)
                         .single())
                 .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ITG-15 경보 점검 실패 후에도 가입 대기를 대조한다")
+    void alertFailure() {
+        var failed = mock(RetentionAlerts.class);
+        doThrow(new IllegalStateException()).when(failed).check();
+        var checks = mock(WaitingChecks.class);
+        when(checks.cutoff()).thenReturn(java.time.LocalTime.MIDNIGHT);
+        new com.moduta.integration.infra.MemberExpirySchedule(db, recover, failed, checks, mock(RetentionNotice.class))
+                .execute();
+        verify(checks).execute(any(java.time.LocalDate.class));
     }
 }

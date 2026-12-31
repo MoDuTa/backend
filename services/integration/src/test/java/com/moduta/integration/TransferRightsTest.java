@@ -43,9 +43,10 @@ class TransferRightsTest {
     com.moduta.integration.application.RetentionAlerts retention;
 
     @Test
+    @DisplayName("F-ITG-15 후속 처리 기한 전 경보 제외")
     void beforeGraceEnds() {
         wallet();
-        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '3 years 29 days'")
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '29 days'-interval '3 years'")
                 .update();
         retention.check();
         assertThat(db.sql("select count(*) from alert_request")
@@ -55,9 +56,10 @@ class TransferRightsTest {
     }
 
     @Test
+    @DisplayName("F-ITG-15 후속 처리 기한 경과 후 전송 중단과 경보")
     void stopAfterGrace() {
         wallet();
-        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '3 years 30 days'")
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()-interval '30 days'-interval '3 years'")
                 .update();
         retention.check();
         retention.check();

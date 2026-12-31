@@ -38,7 +38,11 @@ public class MemberExpirySchedule {
             }
         }
 
-        retention.check();
+        try {
+            retention.check();
+        } catch (RuntimeException e) {
+            log.warn("이관 기한 경보 점검 보류 유형={}", e.getClass().getSimpleName());
+        }
         checkWaiting();
     }
 
