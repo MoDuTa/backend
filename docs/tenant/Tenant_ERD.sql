@@ -1015,6 +1015,7 @@ $$;
 
 -- F-TNT-12. 호출자가 양쪽의 지역·종료 번호와 전체 범위 집합을 먼저 확인한다.
 -- 한 범위의 응답은 대조 후 폐기하고 검증 이력에는 요약과 증빙 참조만 남긴다.
+-- 인수 당시 저장 결과 7종을 인정한다. WAITING과 NONE은 계정 등록·회원 이관 성공으로 세지 않는다.
 CREATE FUNCTION account_proof_matches(regional jsonb,central jsonb) RETURNS boolean
 LANGUAGE plpgsql SET search_path=central_tenant,pg_catalog AS $$
 DECLARE n bigint;
@@ -1036,7 +1037,7 @@ BEGIN
    WHERE (jsonb_typeof(l->'accountRequestId')='string' AND btrim(l->>'accountRequestId')<>''
      AND c->'isTakenOver'='true'::jsonb AND jsonb_typeof(c->'handoverRef')='string'
      AND btrim(c->>'handoverRef')<>'' AND l->'handoverRef'=c->'handoverRef'
-     AND c->>'storedResult' IN ('CREATED','LINKED','HELD','REJECTED','CLOSED','NONE')
+     AND c->>'storedResult' IN ('WAITING','CREATED','LINKED','HELD','REJECTED','CLOSED','NONE')
      AND isfinite((l->>'receivedAt')::timestamptz) AND isfinite((l->>'lookupVerifiedAt')::timestamptz)
      AND (l->>'receivedAt')::timestamptz=(c->>'receivedAt')::timestamptz
      AND (l->>'lookupVerifiedAt')::timestamptz>=(l->>'receivedAt')::timestamptz) IS NOT TRUE);
