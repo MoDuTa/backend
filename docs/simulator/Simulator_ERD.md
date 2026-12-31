@@ -327,7 +327,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 **세션 교체(F-SIM-08 4~5단계, D-SIM-18).** 허가값 확인, 해제 실행 기록, 잠금 열기, 세션 교체는 `virtual_device` 행을 잡은 한 트랜잭션입니다. 해제 안 됨 재현(E4)이면 아무것도 저장하지 않고 끝내므로 이전 세션과 원래 만료가 그대로 남습니다. 그래서 '임시 세션'과 '세션 교체 전 복구 자료'는 따로 저장하지 않습니다.
 
-**세션을 버리는 때.** 같은 지자체 비콘을 인식한 잠금(F-SIM-03 5단계)과 세션 종료(F-SIM-09 A1)에서 행을 지웁니다. 잠금으로 버릴 때는 세션 키를 `lock_result.verify_key_enc`로 옮깁니다. 재부팅 재현은 행을 남기고 `session_key_enc`만 비웁니다. '세션 보유'는 `session_key_enc IS NOT NULL`인 행이 있는지로 답합니다. 놓기(F-SIM-02 E2)는 이 값이 아니라 행이 있는지로 거절합니다. 재부팅으로 세션 키를 버린 단말도 아직 대여 중일 수 있기 때문입니다.
+**세션을 버리는 때.** 같은 지자체 비콘을 인식한 잠금(F-SIM-03 5단계)과 세션 종료(F-SIM-09 A1)에서 행을 지웁니다. 잠금으로 버릴 때는 세션 키를 `lock_result.verify_key_enc`로 옮깁니다. 재부팅 재현은 행을 남기고 `session_key_enc`만 비웁니다. `lock_result.verify_key_enc`는 비우지 않습니다(D-SIM-44). '세션 보유'는 `session_key_enc IS NOT NULL`인 행이 있는지로 답합니다. 놓기(F-SIM-02 E2)는 이 값이 아니라 행이 있는지로 거절합니다. 재부팅으로 세션 키를 버린 단말도 아직 대여 중일 수 있기 때문입니다.
 
 ### 3.4 unlock_attempt
 
@@ -670,9 +670,11 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_anom_target` | `(target_type = 'DEVICE' AND anomaly_type IN ('LTE_DOWN','BLE_NO_RESPONSE','UNLOCK_BLOCKED','UNLOCK_SENSOR_ERROR','LEVER_HALF_LOCKED','SIGNATURE_MISMATCH','FAKE_CANDIDATE','GPS_NONE','GPS_OFFSET')) OR (target_type = 'BEACON' AND anomaly_type = 'BEACON_OFF') OR (target_type = 'PG' AND target_id = 'PG' AND anomaly_type IN ('CANCEL_DECLINE','CANCEL_NO_RESPONSE','ALL_NO_RESPONSE'))` | 대상에 맞는 재현만 저장. 무단 열림·재부팅은 한 번 일어나고 끝나 저장하지 않음 | R-SIM-06, F-SIM-04 E1·A1 |
 | INDEX | `ix_anom_type` | `(anomaly_type, target_id)` | 종류별로 켜진 대상 찾기(상태 보고에서 LTE 끊김 단말 거르기 등) | F-SIM-10 E1 |
 
-켬은 `INSERT … ON CONFLICT DO NOTHING`, 끔은 `DELETE`입니다. LTE 끊김을 끈 `DELETE`가 1행일 때만 그 단말의 `next_event_send_at`을 지금으로 당겨 쌓인 사건을 보냅니다(F-SIM-04 4단계). 두 pod가 동시에 꺼도 한 번만 당깁니다.
+켬은 `INSERT … ON CONFLICT DO NOTHING`, 끔은 `DELETE`입니다. LTE 끊김을 끈 `DELETE`가 1행일 때만 그 단말의 `next_event_send_at`을 지금으로 당겨 쌓인 사건을 보냅니다(F-SIM-04 4단계). 두 pod가 동시에 꺼도 한 번만 당깁니다. 지금 연결된 지자체에서 생긴 미전송 사건이 없으면 당기지 않습니다.
 
-대상이 세 종류라 FK를 걸지 않습니다. 켤 때 대상이 있는지 확인합니다. 무단 열림과 재부팅은 `virtual_device`의 조건부 갱신(`lock_state = 'LOCKED'`일 때만 열림, `boot_no = 읽은 값`일 때만 +1)과 `console_action` 기록으로 끝납니다.
+대상마다 한 트랜잭션입니다. 한 요청에 100대(안)까지 오므로 한꺼번에 잠그면 앱 요청이 오래 기다리고, 도착한 단말의 대여소를 단말보다 먼저 잡는 순서(3.2)도 지킬 수 없습니다. 가상 단말과 가상 비콘은 지우지 않으므로 대상이 있는지는 처음에 한 번만 확인합니다. 상한은 도착 뒤 잠금이 모두 겹쳐도 Gateway의 응답 대기 10초 안에 끝나도록 정했습니다. 가상 단말은 `virtual_device` 행을 잡고 도착과 예약한 잠금을 반영한 뒤에 바꿉니다(D-SIM-41).
+
+대상이 세 종류라 FK를 걸지 않습니다. 켤 때 대상이 있는지 확인합니다. 무단 열림과 재부팅은 `virtual_device` 행을 잡은 채 하는 갱신(`lock_state = 'LOCKED'`일 때만 열림, `boot_no` +1과 `booted_at`)과 `console_action` 기록으로 끝납니다. 재부팅은 같은 트랜잭션에서 세션 키(3.3)와 쓰지 않은 난수(3.4)도 버립니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
