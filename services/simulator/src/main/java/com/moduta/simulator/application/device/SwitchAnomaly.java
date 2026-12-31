@@ -23,6 +23,7 @@ import com.moduta.simulator.domain.copy.VirtualBeaconRepository;
 import com.moduta.simulator.domain.device.DeviceSessionRepository;
 import com.moduta.simulator.domain.device.UnlockAttemptRepository;
 import com.moduta.simulator.domain.device.VirtualDeviceRepository;
+import com.moduta.simulator.domain.device.VirtualLocationRepository;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -48,6 +49,7 @@ public class SwitchAnomaly {
     private final AnomalySettingRepository anomalySettings;
     private final VirtualDeviceRepository devices;
     private final VirtualBeaconRepository beacons;
+    private final VirtualLocationRepository locations;
     private final DeviceSessionRepository sessions;
     private final UnlockAttemptRepository attempts;
     private final ConsoleActionRepository actions;
@@ -61,7 +63,7 @@ public class SwitchAnomaly {
         checkInput(command);
         List<String> targetIds = findTargets(command);
         List<AnomalyTargetResult> results = targetIds.stream()
-                .map(targetId -> Objects.requireNonNull(transaction.execute(status -> apply(command, targetId))))
+                .map(targetId -> switchTarget(command, targetId))
                 .toList();
         return SwitchAnomalyResult.builder()
                 .results(results)
@@ -94,6 +96,25 @@ public class SwitchAnomaly {
             throw new BusinessException(SimulatorErrorCode.SIM_TARGET_NOT_FOUND);
         }
         return targetIds;
+    }
+
+    private AnomalyTargetResult switchTarget(SwitchAnomalyCommand command, String targetId) {
+        if (command.getTargetType() == AnomalyTargetType.BEACON) {
+            lockArrivedNear(targetId);
+        }
+        return Objects.requireNonNull(transaction.execute(status -> apply(command, targetId)));
+    }
+
+    /**
+     * 비콘을 바꾸기 전에, 그 대여소에 이미 도착한 자전거의 예약한 잠금을 먼저 한다(D-SIM-41). 다른 처리가 잠그는 중이면 끝날 때까지 기다린다.
+     *
+     * <p>한 대라도 잠그지 못하면 비콘을 바꾸지 않는다. 바꾸면 그 자전거는 도착한 때와 다른 비콘 상태로 잠긴다.
+     */
+    private void lockArrivedNear(String beaconId) {
+        OffsetDateTime now = databaseTime.now().atOffset(ZoneOffset.UTC);
+        for (String deviceId : locations.findArrivedToLockNear(beaconId, now)) {
+            transaction.executeWithoutResult(status -> deviceLocker.lock(deviceId));
+        }
     }
 
     private AnomalyTargetResult apply(SwitchAnomalyCommand command, String targetId) {

@@ -48,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -383,6 +384,44 @@ class SwitchAnomalyTest {
         assertThat(app.pendingSeqs()).containsExactly(1L, 2L, 3L);
         assertThat(isFullyLocked()).isTrue();
         assertThat(app.devices().count("device_session")).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-SIM-04 2단계 D-SIM-41 비콘을 켜고 끌 때도 도착한 자전거의 예약한 잠금을 바꾸기 전의 비콘으로 먼저 한다")
+    void locksArrivedBikeBeforeSwitchingBeacon(boolean isTurningOff) {
+        if (!isTurningOff) {
+            on(AnomalyTargetType.BEACON, List.of(BEACON), RequestedAnomaly.BEACON_OFF);
+        }
+        app.rent(RENTAL);
+        operate(BikeOperation.MOVE_LOCK, new Destination(DestinationType.STATION, STATION, null, null), 60);
+        clock.moveTo(START.plusSeconds(60).toZonedDateTime());
+
+        switchAnomaly.execute(
+                command(AnomalyTargetType.BEACON, List.of(BEACON), RequestedAnomaly.BEACON_OFF, isTurningOff));
+
+        assertThat(app.devices().device(deviceId)).containsEntry("lock_state", "LOCKED");
+        assertThat(app.devices().location(deviceId))
+                .containsEntry("location_type", "STATION")
+                .containsEntry("own_beacon_id", isTurningOff ? BEACON : null);
+        // 같은 지자체의 비콘을 인식한 잠금만 세션을 버린다(F-SIM-03 5단계)
+        assertThat(app.devices().count("device_session")).isEqualTo(isTurningOff ? 0 : 1);
+    }
+
+    @Test
+    @DisplayName("F-SIM-04 2단계 비콘을 꺼도 아직 도착하지 않았거나 다른 대여소에 도착한 자전거는 잠그지 않는다")
+    void leavesOtherReservedLocksWhenSwitchingBeacon() {
+        app.devices().changeStation("001-S2", 1, 10, "OPERATING", "001-B018");
+        app.rent(RENTAL);
+        operate(BikeOperation.MOVE_LOCK, new Destination(DestinationType.STATION, STATION, null, null), 60);
+
+        clock.moveTo(START.plusSeconds(59).toZonedDateTime());
+        on(AnomalyTargetType.BEACON, List.of(BEACON), RequestedAnomaly.BEACON_OFF);
+        clock.moveTo(START.plusSeconds(60).toZonedDateTime());
+        on(AnomalyTargetType.BEACON, List.of("001-B018"), RequestedAnomaly.BEACON_OFF);
+
+        assertThat(app.devices().device(deviceId)).containsEntry("lock_state", "OPEN");
+        assertThat(app.devices().location(deviceId)).containsEntry("location_type", "MOVING");
     }
 
     @Test

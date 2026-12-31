@@ -270,6 +270,32 @@ class SwitchAnomalyConcurrencyTest {
         assertThat(app.devices().count("lock_result")).isOne();
     }
 
+    @Test
+    @DisplayName("F-SIM-04 2단계 D-SIM-41 도착한 자전거를 다른 처리가 잡고 있으면, 끝난 뒤 예약한 잠금을 하고 비콘을 끈다")
+    void waitsForArrivedBikeBeforeTurningOffBeacon() throws Exception {
+        app.devices().changeStation("001-S1", 1, 10, "OPERATING", "001-B017");
+        app.rent(RENTAL);
+        operateBike.execute(OperateBikeCommand.builder()
+                .operatorId(ROOT)
+                .bikeNo(BIKE)
+                .operation(BikeOperation.MOVE_LOCK)
+                .destination(new Destination(DestinationType.STATION, "001-S1", null, null))
+                .travelSeconds(60)
+                .build());
+        clock.moveTo(START.plusSeconds(60).toZonedDateTime());
+
+        Future<SwitchAnomalyResult> turningOff = rows.whileHolding(
+                "SELECT 1 FROM virtual_device WHERE device_id = '" + deviceId + "' FOR UPDATE",
+                () -> switchAnomaly.execute(
+                        command(AnomalyTargetType.BEACON, List.of("001-B017"), RequestedAnomaly.BEACON_OFF, true)),
+                () -> assertThat(app.devices().count("anomaly_setting")).isZero());
+
+        assertThat(turningOff.get(10, TimeUnit.SECONDS).getResults())
+                .extracting(AnomalyTargetResult::getOutcome)
+                .containsExactly(AnomalyOutcome.TURNED_ON);
+        assertThat(app.devices().location(deviceId)).containsEntry("own_beacon_id", "001-B017");
+    }
+
     private AnomalyTargetResult switchDevice(RequestedAnomaly anomaly, boolean isEnabled) {
         return switchAnomaly
                 .execute(command(AnomalyTargetType.DEVICE, List.of(deviceId), anomaly, isEnabled))
