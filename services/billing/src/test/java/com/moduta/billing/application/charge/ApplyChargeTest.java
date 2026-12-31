@@ -280,23 +280,6 @@ class ApplyChargeTest {
     }
 
     @Test
-    @DisplayName("F-BIL-17 이미 반영한 대여의 새 정정은 F-BIL-12가 생길 때까지 반영하지 않고 실패로 남긴다")
-    void refusesCorrection() {
-        applyCharge.execute(charge("R1", 1, 3_000).build());
-
-        assertThatExceptionOfType(UnprocessableEventException.class)
-                .isThrownBy(() -> applyCharge.execute(charge("R1", 2, 1_000)
-                        .correctionCause("THEFT_RECOVERED")
-                        .userId(null)
-                        .build()));
-
-        assertThat(fixture.row("SELECT * FROM arrears")).containsEntry("amount", 3_000);
-        assertThat(fixture.row("SELECT * FROM rental_charge")).containsEntry("is_user_withdrawn", false);
-        assertThat(fixture.count("charge_revision")).isOne();
-        assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-01")).hasSize(1);
-    }
-
-    @Test
     @DisplayName("F-BIL-17·D-BIL-60 회원 번호가 비어 온 첫 확정은 이용권의 회원에게 청구하고 탈퇴한 회원의 대여로 표시한다")
     void chargesWithdrawnUser() {
         applyCharge.execute(charge("R1", 1, 3_000).userId(null).build());

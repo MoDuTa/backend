@@ -139,13 +139,8 @@ class PhoneHandover {
                             .update()
                     != ids.size()) throw ACC_PHONE_UNAVAILABLE.failure();
         });
-        jdbc.sql("UPDATE migration_request SET account_id=NULL WHERE account_id=? AND status='CLOSED'")
-                .param(previous)
-                .update();
-        jdbc.sql("UPDATE migration_source SET account_id=NULL WHERE account_id=? AND is_closed")
-                .param(previous)
-                .update();
-        close.deletePendingAccount(previous, at);
+        // 닫힌 원천은 이전 계정과의 연결이 남아 있을 때 찾아 대조값까지 함께 파기한다.
+        close.purgeAccount(previous, at);
         if (!plan.requests().isEmpty()) registrations.profile(user, identity, at, true);
     }
 }

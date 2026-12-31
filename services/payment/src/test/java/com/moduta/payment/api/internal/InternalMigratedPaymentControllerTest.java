@@ -295,15 +295,19 @@ class InternalMigratedPaymentControllerTest {
                 .andExpect(jsonPath("$.message").value("이미 저장한 내용과 다릅니다."));
     }
 
-    @Test
-    @DisplayName("API-PAY-16 번호마다 한 줄씩 명세의 필드로 답하고 저장한 것이 없으면 '없음'이다")
-    void answersResults() throws Exception {
+    @ParameterizedTest
+    @EnumSource(
+            value = ServiceModule.class,
+            names = {"INTEGRATION", "TENANT"})
+    @DisplayName("API-PAY-16 integration과 tenant에 같은 응답을 준다. 번호마다 한 줄씩 명세의 필드로 답하고 저장한 것이 없으면 '없음'이다")
+    void answersResults(ServiceModule caller) throws Exception {
         when(findMigratedPayments.execute("001", List.of(REQUEST_ID, LINKED_ID)))
                 .thenReturn(List.of(
                         new FindMigratedPaymentsResult(REQUEST_ID, MigratedPaymentOutcome.SAVED, PAYMENT),
                         new FindMigratedPaymentsResult(LINKED_ID, MigratedPaymentOutcome.NONE, null)));
 
-        mvc.perform(fromIntegration(find("001", "\"%s\",\"%s\"".formatted(REQUEST_ID, LINKED_ID))))
+        mvc.perform(find("001", "\"%s\",\"%s\"".formatted(REQUEST_ID, LINKED_ID))
+                        .with(from(caller)))
                 .andExpect(status().isOk())
                 .andExpect(content()
                         .json("""
@@ -328,14 +332,21 @@ class InternalMigratedPaymentControllerTest {
     }
 
     @Test
-    @DisplayName("API-PAY-16 목록이 없으면 400이고, 100개를 넘으면 명세의 코드로 답한다")
-    void rejectsNoListAndTooMany() throws Exception {
+    @DisplayName("API-PAY-16 본문에 지자체 번호나 목록이 없으면 400이고, 100개를 넘으면 명세의 코드로 답한다")
+    void rejectsMissingValuesAndTooMany() throws Exception {
+        rejected(
+                fromIntegration(post(FIND)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tenantId\":null,\"reflectRequestIds\":[\"" + REQUEST_ID + "\"]}")),
+                400,
+                "PAY_INVALID_INPUT");
         rejected(
                 fromIntegration(post(FIND)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"tenantId\":\"001\",\"reflectRequestIds\":null}")),
                 400,
                 "PAY_INVALID_INPUT");
+        verifyNoInteractions(findMigratedPayments);
         when(findMigratedPayments.execute(any(), any()))
                 .thenThrow(new BusinessException(PaymentErrorCode.PAY_TOO_MANY_IDS));
 
@@ -345,13 +356,28 @@ class InternalMigratedPaymentControllerTest {
     @ParameterizedTest
     @EnumSource(
             value = ServiceModule.class,
-            names = {"GATEWAY", "BILLING", "TENANT"})
-    @DisplayName("API-PAY-15·16 integration이 아닌 호출자는 403. tenant도 정하기 전에는 받지 않는다")
+            names = {"GATEWAY", "BILLING"})
+    @DisplayName("API-PAY-15·16 integration과 tenant가 아닌 호출자는 403")
     void rejectsOtherCallers(ServiceModule caller) throws Exception {
-        TrustedRequests trusted = TrustedRequests.fromService(caller).tenant(TENANT);
-        rejected(save(BODY).with(trusted), 403, "PAY_INTERNAL_FORBIDDEN");
-        rejected(find("001", "\"" + REQUEST_ID + "\"").with(trusted), 403, "PAY_INTERNAL_FORBIDDEN");
+        rejected(save(BODY).with(from(caller)), 403, "PAY_INTERNAL_FORBIDDEN");
+        rejected(find("001", "\"" + REQUEST_ID + "\"").with(from(caller)), 403, "PAY_INTERNAL_FORBIDDEN");
         verifyNoInteractions(saveMigratedPayment, findMigratedPayments);
+    }
+
+    @Test
+    @DisplayName("D-PAY-30 tenant는 조회만 부를 수 있고 API-PAY-15 저장은 403이다")
+    void rejectsSaveFromTenant() throws Exception {
+        rejected(save(BODY).with(from(ServiceModule.TENANT)), 403, "PAY_INTERNAL_FORBIDDEN");
+        verifyNoInteractions(saveMigratedPayment);
+    }
+
+    @Test
+    @DisplayName("D-PAY-30 API-PAY-16 tenant가 본문과 다른 지자체 번호를 헤더에 넣으면 403, 헤더를 빼면 400")
+    void checksTenantHeaderFromTenant() throws Exception {
+        String ids = "\"" + REQUEST_ID + "\"";
+        rejected(find("002", ids).with(from(ServiceModule.TENANT)), 403, "PAY_TENANT_MISMATCH");
+        rejected(find("001", ids).with(TrustedRequests.fromService(ServiceModule.TENANT)), 400, "PAY_INVALID_INPUT");
+        verifyNoInteractions(findMigratedPayments);
     }
 
     @Test
@@ -376,6 +402,13 @@ class InternalMigratedPaymentControllerTest {
         return post(FIND)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"tenantId\":\"%s\",\"reflectRequestIds\":[%s]}".formatted(tenantId, ids));
+    }
+
+    /** 지자체 001의 일로 부른다. 지역 서비스는 자기 지역이고, 중앙 서비스는 대상 지자체를 헤더에 넣는다. */
+    private static TrustedRequests from(ServiceModule caller) {
+        return caller.isRegional()
+                ? TrustedRequests.fromService(caller, TENANT)
+                : TrustedRequests.fromService(caller).tenant(TENANT);
     }
 
     private static MockHttpServletRequestBuilder fromIntegration(MockHttpServletRequestBuilder request) {

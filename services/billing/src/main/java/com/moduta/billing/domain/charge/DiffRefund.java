@@ -1,0 +1,70 @@
+package com.moduta.billing.domain.charge;
+
+import com.moduta.billing.domain.arrears.Arrears;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import java.time.OffsetDateTime;
+import java.util.Objects;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import org.jspecify.annotations.Nullable;
+
+/** 정정 하나의 차액을 돌려주는 시도 한 번. */
+@Getter
+@Entity
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class DiffRefund {
+
+    /** 첫 시도의 순번. 앞 시도의 실패가 확정된 뒤에만 올린다 */
+    static final int FIRST_ATTEMPT = 1;
+
+    /** 환불 사유 번호. {@code 대여 번호:차수:시도 순번}이고 payment의 멱등 키다(D-BIL-49) */
+    @Id
+    private String refundReasonId;
+
+    private String rentalId;
+    private long revision;
+    private int attemptSeq;
+    private String tenantId;
+
+    /** 미납을 낸 결제와 그 항목 */
+    private String paymentId;
+
+    private String paymentItemId;
+
+    /** 돌려줄 차액(원) */
+    private int amount;
+
+    @Enumerated(EnumType.STRING)
+    private DiffRefundStatus status;
+
+    /** payment에 같은 요청을 다시 불러 확인한 횟수. 첫 요청은 세지 않는다 */
+    private int checkCount;
+
+    /** 다음에 요청하거나 확인할 시각. 결과가 확정되면 null */
+    private @Nullable OffsetDateTime nextCheckAt;
+
+    /** 납부한 미납의 첫 환불 시도를 만든다. 바로 다음 주기에 요청한다. */
+    public static DiffRefund create(ChargeCorrection correction, Arrears paid, OffsetDateTime now) {
+        DiffRefund refund = new DiffRefund();
+        refund.refundReasonId = "%s:%d:%d".formatted(correction.rentalId(), correction.revision(), FIRST_ATTEMPT);
+        refund.rentalId = correction.rentalId();
+        refund.revision = correction.revision();
+        refund.attemptSeq = FIRST_ATTEMPT;
+        refund.tenantId = correction.tenantId();
+        refund.paymentId = Objects.requireNonNull(paid.getPaymentId());
+        refund.paymentItemId = Objects.requireNonNull(paid.getPaymentItemId());
+        refund.amount = correction.refundAmount();
+        refund.status = DiffRefundStatus.WAITING;
+        refund.nextCheckAt = now;
+        return refund;
+    }
+
+    /** 지금 요청하면 몇 번째 확인인지. 첫 요청이면 0 */
+    public int countNextCheck() {
+        return status == DiffRefundStatus.WAITING ? checkCount : checkCount + 1;
+    }
+}

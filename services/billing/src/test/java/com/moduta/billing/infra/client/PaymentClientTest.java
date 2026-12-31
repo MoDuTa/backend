@@ -13,11 +13,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder;
 import com.github.tomakehurst.wiremock.http.Fault;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
+import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.application.port.PaymentPort;
 import com.moduta.common.testsupport.IntegrationTest;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -35,6 +37,7 @@ import org.springframework.test.context.DynamicPropertySource;
 class PaymentClientTest {
 
     private static final String PAYMENTS = "/internal/payment/payments";
+    private static final String REFUNDS = "/internal/payment/refunds";
     private static final String PAYMENT = """
             {"data":{"paymentId":"PAY-1","sourceType":"PASS_PURCHASE","sourceId":"O1","userId":"U1","tenantId":"001",
                      "status":"PENDING","expiresAt":"2026-12-19T10:03:00+09:00","closedAt":null,
@@ -167,6 +170,96 @@ class PaymentClientTest {
         assertThat(createForArrears()).isEqualTo(new PaymentPort.Unconfirmed());
         stub(error(409, "PAY_SOURCE_CONFLICT"));
         assertThat(createForArrears()).isEqualTo(new PaymentPort.Rejected());
+    }
+
+    @Test
+    @DisplayName("API-PAY-08·F-BIL-21 3단계 환불 사유 번호, 원 결제 항목, 차액을 보내고, 처리 중이면 결과를 모르는 것으로 본다")
+    void requestsRefund() {
+        stubRefund(okJson(refund("PROCESSING", "")).withStatus(201));
+
+        assertThat(requestRefund()).isEmpty();
+        PAYMENT_SERVER.verify(postRequestedFor(urlPathEqualTo(REFUNDS))
+                .withHeader("X-Internal-Service", equalTo("billing"))
+                .withHeader("Idempotency-Key", absent())
+                .withRequestBody(equalToJson("""
+                        {"refundReasonId":"R1:2:1","paymentId":"PAY-1","paymentItemId":"ITEM-1","amount":28000}""")));
+    }
+
+    @Test
+    @DisplayName("API-PAY-08·F-BIL-19 완료되거나 실패한 환불이면 이벤트와 같은 최종 결과로 받는다")
+    void readsClosedRefund() {
+        stubRefund(okJson(refund("COMPLETED", "\"completedAt\":\"2026-12-19T10:01:12+09:00\",")));
+        assertThat(requestRefund())
+                .get()
+                .usingRecursiveComparison()
+                .isEqualTo(refundResult(new ApplyRefundResultCommand.Completed(
+                        "REF-1", 28_000, 20_000, 8_000, OffsetDateTime.parse("2026-12-19T01:01:12Z"))));
+
+        stubRefund(okJson(refund("FAILED", "\"failReason\":\"CANCEL_DECLINED\",\"declineReason\":\"ANOMALY\",")));
+        assertThat(requestRefund())
+                .get()
+                .usingRecursiveComparison()
+                .isEqualTo(refundResult(new ApplyRefundResultCommand.Failed("REF-1", "CANCEL_DECLINED", "ANOMALY")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "404, PAY_PAYMENT_NOT_FOUND",
+        "404, PAY_PAYMENT_ITEM_NOT_FOUND",
+        "409, PAY_PAYMENT_NOT_SUCCEEDED",
+        "409, PAY_REFUND_EXCEEDS_BALANCE",
+        "409, PAY_REFUND_REASON_CONFLICT",
+        "400, PAY_INVALID_INPUT"
+    })
+    @DisplayName("API-PAY-08·F-BIL-19 3단계 환불하지 않는 것이 확실한 오류는 그 코드를 사유로 한 실패로 본다")
+    void readsRefundRejection(int status, String code) {
+        stubRefund(error(status, code));
+
+        assertThat(requestRefund())
+                .get()
+                .usingRecursiveComparison()
+                .isEqualTo(refundResult(new ApplyRefundResultCommand.Failed(null, code, null)));
+    }
+
+    @Test
+    @DisplayName("API-PAY-08·F-BIL-21 E1 그 밖의 오류나 계약과 다른 답은 환불됐는지 모르는 것으로 본다")
+    void readsUnconfirmedRefund() {
+        String completed = refund("COMPLETED", "\"completedAt\":\"2026-12-19T10:01:12+09:00\",");
+        for (ResponseDefinitionBuilder answer : List.of(
+                error(401, "PAY_UNAUTHENTICATED"),
+                error(404, "PAY_NOT_FOUND"),
+                error(503, "PAY_ERROR"),
+                new ResponseDefinitionBuilder().withFault(Fault.CONNECTION_RESET_BY_PEER),
+                okJson("{\"data\":null}"),
+                okJson("not json"),
+                okJson(completed.replace("R1:2:1", "R2:2:1")),
+                okJson(completed.replace("COMPLETED", "UNKNOWN")),
+                okJson(completed.replace("\"REF-1\"", "null")),
+                okJson(refund("COMPLETED", "")),
+                okJson(refund("FAILED", "")))) {
+            stubRefund(answer);
+            assertThat(requestRefund()).isEmpty();
+        }
+    }
+
+    private Optional<ApplyRefundResultCommand> requestRefund() {
+        return payments.requestRefund("R1:2:1", "PAY-1", "ITEM-1", 28_000);
+    }
+
+    private static ApplyRefundResultCommand refundResult(ApplyRefundResultCommand.Outcome outcome) {
+        return ApplyRefundResultCommand.of("R1:2:1", "PAY-1", "ITEM-1", null, null, outcome);
+    }
+
+    /** Payment API 명세서의 API-PAY-08 응답. {@code extra}는 결과마다 다른 필드다. */
+    private static String refund(String status, String extra) {
+        return """
+                {"data":{"refundId":"REF-1","refundReasonId":"R1:2:1","paymentId":"PAY-1","paymentItemId":"ITEM-1",
+                         "amount":28000,"cardCancelAmount":20000,"mileageRestoreAmount":8000,"status":"%s",%s
+                         "acceptedAt":"2026-12-19T10:01:10+09:00"}}""".formatted(status, extra);
+    }
+
+    private static void stubRefund(ResponseDefinitionBuilder answer) {
+        PAYMENT_SERVER.stubFor(post(urlPathEqualTo(REFUNDS)).willReturn(answer));
     }
 
     private PaymentPort.Creation createForArrears() {

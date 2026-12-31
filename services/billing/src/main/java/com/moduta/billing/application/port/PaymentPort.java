@@ -1,9 +1,11 @@
 package com.moduta.billing.application.port;
 
+import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import java.util.List;
+import java.util.Optional;
 
-/** 결제를 만들고 결과를 알려 주는 payment. */
+/** 결제를 만들고 환불하는 payment. */
 public interface PaymentPort {
 
     /**
@@ -20,6 +22,14 @@ public interface PaymentPort {
      * @param items 담은 미납. 요청할 때 정한 순서대로 준다
      */
     Creation createForArrears(String requestId, String userId, String tenantId, List<ArrearsItem> items);
+
+    /**
+     * 결제 항목 하나의 환불을 요청한다(API-PAY-08). 같은 환불 사유 번호로 다시 부르면 처음 접수한 환불의 지금 상태를 받는다.
+     *
+     * @return 확정된 결과. 처리 중이거나 응답이 없거나 계약과 다르면 비어 있다
+     */
+    Optional<ApplyRefundResultCommand> requestRefund(
+            String refundReasonId, String paymentId, String paymentItemId, int amount);
 
     /** 미납 하나와 낼 금액(원) */
     record ArrearsItem(String arrearsId, int amount) {}

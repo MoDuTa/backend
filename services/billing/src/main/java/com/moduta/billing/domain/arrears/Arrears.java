@@ -37,6 +37,11 @@ public class Arrears {
     /** 납부할 때의 금액(원). 납부 완료만 있다 */
     private @Nullable Integer paidAmount;
 
+    /** 납부한 결제와 그 항목. 차액을 돌려줄 때 쓴다. 납부 완료만 있다 */
+    private @Nullable String paymentId;
+
+    private @Nullable String paymentItemId;
+
     @Enumerated(EnumType.STRING)
     private ArrearsStatus status;
 
@@ -61,5 +66,19 @@ public class Arrears {
         arrears.amount = charge.getAmount();
         arrears.status = ArrearsStatus.UNPAID;
         return arrears;
+    }
+
+    public boolean isPaid() {
+        return status == ArrearsStatus.PAID;
+    }
+
+    /** 결제를 확인 중이라 금액을 바꿀 수 없는지(F-BIL-12 E1) */
+    public boolean isPaymentInProgress() {
+        return activeRequestId != null;
+    }
+
+    /** 더 돌려줘도 합계가 처음 낸 금액을 넘지 않는지(F-BIL-12 E3) */
+    public boolean canRefund(int refundAmount) {
+        return paidAmount != null && refundRequestedTotal + refundAmount <= paidAmount;
     }
 }
