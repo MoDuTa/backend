@@ -41,6 +41,7 @@ class MonthCloser {
         MonthlyTotals paymentTotals = payment.getTotals(target.getTenantId(), target.getMonth());
         MonthlySettlement own = read(target);
         if (own.status() == SettlementStatus.CLOSED) {
+            addFilledCounts(target);
             return;
         }
         List<HoldDetail.Item> found = List.of();
@@ -69,6 +70,8 @@ class MonthCloser {
                         target.getTenantId(),
                         target.getMonth(),
                         reason);
+            } else {
+                addFilledCounts(target);
             }
         });
     }
@@ -85,6 +88,7 @@ class MonthCloser {
         transaction.executeWithoutResult(status -> {
             OffsetDateTime now = now();
             if (months.markComparedIfNotClosed(target.getTenantId(), target.getMonth(), now) == 0) {
+                addFilledCounts(target);
                 return;
             }
             // 비교한 뒤에 수납이나 환불이 들어왔으면 다음 날 다시 비교한다
@@ -102,6 +106,7 @@ class MonthCloser {
         transaction.executeWithoutResult(status -> {
             OffsetDateTime now = now();
             if (months.markComparedIfNotClosed(target.getTenantId(), target.getMonth(), now) == 0) {
+                addFilledCounts(target);
                 return;
             }
             months.holdIfNotClosed(target.getTenantId(), target.getMonth(), reason, detail, now);
@@ -128,6 +133,16 @@ class MonthCloser {
         return own.totals().equals(paymentTotals) || withPending.equals(paymentTotals)
                 ? HoldReason.PENDING_REFUND
                 : HoldReason.MISMATCH;
+    }
+
+    /** 다른 pod가 먼저 확정했으면 그 결과는 두고 여기서 채운 건수만 더한다. */
+    private void addFilledCounts(ClosingTarget target) {
+        results.addFilledCounts(
+                target.getTenantId(),
+                target.getMonth(),
+                target.getRunDate(),
+                target.getFilledCollectCount(),
+                target.getFilledRefundCount());
     }
 
     private static ReconciliationResult.ReconciliationResultBuilder result(

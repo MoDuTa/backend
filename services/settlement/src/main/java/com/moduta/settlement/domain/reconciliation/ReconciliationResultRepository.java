@@ -2,6 +2,7 @@ package com.moduta.settlement.domain.reconciliation;
 
 import com.moduta.settlement.domain.monthly.HoldReason;
 import com.moduta.settlement.domain.monthly.MonthlyTotals;
+import java.time.LocalDate;
 import java.util.function.ToLongFunction;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -61,6 +62,23 @@ public class ReconciliationResultRepository {
                 .param("filledCollect", result.getFilledCollectCount())
                 .param("filledRefund", result.getFilledRefundCount())
                 .param("comparedAt", result.getComparedAt())
+                .update();
+    }
+
+    /** 이미 남긴 그날의 결과에 채운 건수만 더한다. 확정으로 남긴 결과에도 더하고, 그날의 결과가 없으면 아무것도 하지 않는다. */
+    public void addFilledCounts(
+            String tenantId, LocalDate month, LocalDate runDate, int collectCount, int refundCount) {
+        jdbc.sql("""
+                UPDATE reconciliation_result
+                SET filled_collect_count = filled_collect_count + :collectCount,
+                    filled_refund_count = filled_refund_count + :refundCount
+                WHERE tenant_id = :tenantId AND settlement_month = :month AND run_date = :runDate
+                """)
+                .param("tenantId", tenantId)
+                .param("month", month)
+                .param("runDate", runDate)
+                .param("collectCount", collectCount)
+                .param("refundCount", refundCount)
                 .update();
     }
 

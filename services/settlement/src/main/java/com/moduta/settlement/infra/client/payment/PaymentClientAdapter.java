@@ -10,10 +10,12 @@ import com.moduta.settlement.application.refund.dto.ReflectRefundCommand;
 import com.moduta.settlement.domain.ItemType;
 import com.moduta.settlement.domain.RecordSource;
 import com.moduta.settlement.domain.monthly.MonthlyTotals;
+import com.moduta.settlement.domain.monthly.SettlementMonth;
 import com.moduta.settlement.infra.client.payment.dto.MonthlyRecordClientResponse;
 import com.moduta.settlement.infra.client.payment.dto.MonthlySummaryClientResponse;
 import com.moduta.settlement.infra.client.payment.dto.MonthlyTenantsClientResponse;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
@@ -80,12 +82,24 @@ class PaymentClientAdapter implements PaymentPort {
 
     @Override
     public RecordPage<CollectionRecord> listCollections(String tenantId, LocalDate month, @Nullable String cursor) {
-        return listRecords(tenantId, month, "PAYMENT_ITEM", cursor, PaymentClientAdapter::toCollection);
+        return listRecords(
+                tenantId,
+                month,
+                "PAYMENT_ITEM",
+                cursor,
+                MonthlyRecordClientResponse::getClosedAt,
+                PaymentClientAdapter::toCollection);
     }
 
     @Override
     public RecordPage<ReflectRefundCommand> listRefunds(String tenantId, LocalDate month, @Nullable String cursor) {
-        return listRecords(tenantId, month, "REFUND", cursor, PaymentClientAdapter::toRefund);
+        return listRecords(
+                tenantId,
+                month,
+                "REFUND",
+                cursor,
+                MonthlyRecordClientResponse::getCompletedAt,
+                PaymentClientAdapter::toRefund);
     }
 
     private <T> RecordPage<T> listRecords(
@@ -93,6 +107,7 @@ class PaymentClientAdapter implements PaymentPort {
             LocalDate month,
             String recordType,
             @Nullable String cursor,
+            Function<MonthlyRecordClientResponse, @Nullable OffsetDateTime> time,
             Function<MonthlyRecordClientResponse, T> mapper) {
         return call(() -> {
             PageResponse<@Nullable MonthlyRecordClientResponse> page =
@@ -101,6 +116,7 @@ class PaymentClientAdapter implements PaymentPort {
             for (MonthlyRecordClientResponse row : require("data", page.data())) {
                 MonthlyRecordClientResponse item = require("data[]", row);
                 requireSame("지자체", tenantId, item.getTenantId());
+                requireSame("정산월", toMonth(month), toMonth(SettlementMonth.of(require("시각", time.apply(item)))));
                 records.add(mapper.apply(item));
             }
             String nextCursor = require("page", page.page()).nextCursor();

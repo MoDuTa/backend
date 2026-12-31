@@ -332,6 +332,40 @@ class ConfirmMonthlySettlementsTest {
     }
 
     @Test
+    @DisplayName("D-SET-22 한 결제의 항목이 두 묶음에 나뉘면 다음 묶음을 받을 때까지 하나도 반영하지 않는다")
+    void keepsPaymentWhole() {
+        OffsetDateTime time = OffsetDateTime.parse("2026-12-10T09:00:00+09:00");
+        payment.hasPaid(payment("PAY-1", "ITEM-1"));
+        payment.hasPaid(payment("PAY-2", item("ITEM-2", 1_000, 1_000, 0), item("ITEM-4", 2_000, 0, 2_000))
+                .closedAt(time)
+                .build());
+        payment.hasPaid(payment("PAY-3", item("ITEM-3", 3_000, 2_100, 900))
+                .closedAt(time)
+                .build());
+        payment.hasPaid(payment("PAY-4", item("ITEM-5", 3_000, 2_100, 900))
+                .closedAt(time.plusSeconds(1))
+                .build());
+        payment.fails("collections 001 2", 4);
+
+        confirm.execute();
+
+        assertThat(fixture.month("001", DECEMBER))
+                .containsEntry("hold_reason", "NO_RESPONSE")
+                .containsEntry("collect_count", 1);
+
+        moveTo("2027-01-02T02:00:00+09:00");
+        confirm.execute();
+
+        assertThat(fixture.month("001", DECEMBER))
+                .containsEntry("status", "CLOSED")
+                .containsEntry("collect_count", 5);
+        assertThat(jdbc.sql("SELECT count(DISTINCT xmin::text) FROM collection_item WHERE payment_id = 'PAY-2'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("F-SET-03 E1 항목 목록을 끝내 받지 못하면 채운 것은 두고 무응답으로 보류한다")
     void holdsAfterBrokenList() {
         payment.hasPaid(payment("PAY-1", "ITEM-1"));

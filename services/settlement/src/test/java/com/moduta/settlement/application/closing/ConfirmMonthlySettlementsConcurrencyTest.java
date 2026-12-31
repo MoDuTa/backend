@@ -72,7 +72,9 @@ class ConfirmMonthlySettlementsConcurrencyTest {
                 .containsEntry("status", "CLOSED")
                 .containsEntry("settlement_amount", 5_000L);
         assertThat(fixture.row("SELECT * FROM reconciliation_result WHERE tenant_id = '001'"))
-                .containsEntry("outcome", "CLOSED");
+                .containsEntry("outcome", "CLOSED")
+                .containsEntry("filled_collect_count", 1)
+                .containsEntry("filled_refund_count", 1);
         assertThat(fixture.month("002", DECEMBER)).containsEntry("status", "HOLD");
         assertThat(OutboxEvents.all(jdbc)).hasSize(1);
         assertThat(fixture.count("anomaly_case")).isZero();

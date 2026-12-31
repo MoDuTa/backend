@@ -425,7 +425,7 @@ payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 
 | CHECK | `ck_recon_count` | `compare_count >= 1 AND filled_collect_count >= 0 AND filled_refund_count >= 0` | 횟수와 건수의 범위 | D-SET-10 |
 | INDEX | `ix_recon_date` | `(run_date, outcome)` | 그날의 지자체별 결과 보기 | F-SET-03 6단계 |
 
-`INSERT … ON CONFLICT (tenant_id, settlement_month, run_date) DO UPDATE SET outcome = …, compare_count = reconciliation_result.compare_count + 1, filled_collect_count = reconciliation_result.filled_collect_count + :이번에 채운 수, …`. 다만 이미 `CLOSED`로 적힌 행은 다른 결과로 덮지 않도록 `WHERE reconciliation_result.outcome <> 'CLOSED'`를 붙입니다. 확정에서 진 pod가 뒤늦게 기록해도 결과가 바뀌지 않습니다.
+`INSERT … ON CONFLICT (tenant_id, settlement_month, run_date) DO UPDATE SET outcome = …, compare_count = reconciliation_result.compare_count + 1, filled_collect_count = reconciliation_result.filled_collect_count + :이번에 채운 수, …`. 다만 이미 `CLOSED`로 적힌 행은 다른 결과로 덮지 않도록 `WHERE reconciliation_result.outcome <> 'CLOSED'`를 붙입니다. 확정에서 진 pod가 뒤늦게 기록해도 결과가 바뀌지 않습니다. 그 pod가 먼저 채운 것이 있으면 채운 건수 두 컬럼만 더합니다. 채운 건수는 그 실행이 새로 저장한 것만 셉니다. 다른 pod나 이벤트가 먼저 저장한 항목과 이상 건은 세지 않습니다.
 
 운영 확인용 기록입니다. 판정에는 쓰지 않고, 확정과 보류는 `monthly_settlement`의 조건을 건 갱신만으로 정합니다. payment에만 거래가 있는데 월 정산 행을 만들지 못한 지자체(F-SET-03 E3)는 여기에도 행이 없고, 다음 날 지자체 목록에서 다시 찾습니다.
 

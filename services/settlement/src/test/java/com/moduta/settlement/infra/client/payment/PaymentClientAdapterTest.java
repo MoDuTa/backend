@@ -179,6 +179,20 @@ class PaymentClientAdapterTest {
         assertUnanswered(() -> payment.listRefunds("001", DECEMBER, null));
     }
 
+    @Test
+    @DisplayName("API-PAY-12 결제 종료와 환불 완료 시각의 한국 시간 달이 물은 달이 아니면 답을 받지 못한 것으로 본다")
+    void treatsOtherMonthAsUnanswered() {
+        stub(RECORDS, page(ITEM.replace("2026-12-01T10:01:12+09:00", "2026-11-30T14:59:59Z"), "null"));
+        assertUnanswered(() -> payment.listCollections("001", DECEMBER, null));
+        stub(RECORDS, page(REFUND.replace("2026-12-05T09:00:03+09:00", "2026-12-31T15:00:00Z"), "null"));
+        assertUnanswered(() -> payment.listRefunds("001", DECEMBER, null));
+
+        stub(RECORDS, page(ITEM.replace("2026-12-01T10:01:12+09:00", "2026-11-30T15:00:00Z"), "null"));
+        assertThat(payment.listCollections("001", DECEMBER, null).records()).hasSize(1);
+        stub(RECORDS, page(REFUND.replace("2026-12-05T09:00:03+09:00", "2026-12-31T14:59:59Z"), "null"));
+        assertThat(payment.listRefunds("001", DECEMBER, null).records()).hasSize(1);
+    }
+
     private static void assertUnanswered(ThrowingCallable call) {
         assertThatExceptionOfType(PaymentUnansweredException.class).isThrownBy(call);
     }

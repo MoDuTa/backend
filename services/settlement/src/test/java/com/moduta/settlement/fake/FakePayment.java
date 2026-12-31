@@ -8,6 +8,7 @@ import com.moduta.settlement.domain.RecordSource;
 import com.moduta.settlement.domain.monthly.MonthlyTotals;
 import com.moduta.settlement.domain.monthly.SettlementMonth;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,7 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
-/** 시험이 넣은 거래로 월 합계와 목록을 답하는 가짜 payment. 목록은 두 건씩 나눠 준다. */
+/** 시험이 넣은 거래로 월 합계와 목록을 답하는 가짜 payment. 목록은 payment와 같은 순서로 두 건씩 나눠 준다. */
 public class FakePayment implements PaymentPort {
 
     private static final int PAGE_SIZE = 2;
@@ -67,7 +68,8 @@ public class FakePayment implements PaymentPort {
     /**
      * 다음 몇 번은 답하지 않는다.
      *
-     * @param call {@code tenants 2026-12-01}, {@code totals 001}, {@code refunds 001} 모양
+     * @param call {@code tenants 2026-12-01}, {@code totals 001}, {@code refunds 001} 모양. 이어서 받는 묶음은 {@code collections 001 2}처럼
+     *     자리를 붙인다
      */
     public synchronized void fails(String call, int times) {
         failures.put(call, times);
@@ -125,13 +127,13 @@ public class FakePayment implements PaymentPort {
 
     @Override
     public RecordPage<CollectionRecord> listCollections(String tenantId, LocalDate month, @Nullable String cursor) {
-        answer("collections " + tenantId);
+        answer("collections " + tenantId + (cursor == null ? "" : " " + cursor));
         return page(collectionsOf(tenantId, month), cursor);
     }
 
     @Override
     public RecordPage<ReflectRefundCommand> listRefunds(String tenantId, LocalDate month, @Nullable String cursor) {
-        answer("refunds " + tenantId);
+        answer("refunds " + tenantId + (cursor == null ? "" : " " + cursor));
         return page(refundsOf(tenantId, month), cursor);
     }
 
@@ -148,6 +150,9 @@ public class FakePayment implements PaymentPort {
         return collections.stream()
                 .filter(record ->
                         tenantId.equals(record.tenantId()) && month.equals(SettlementMonth.of(record.closedAt())))
+                .sorted(Comparator.comparing(
+                                (CollectionRecord record) -> record.closedAt().toInstant())
+                        .thenComparing(record -> record.item().paymentItemId()))
                 .toList();
     }
 

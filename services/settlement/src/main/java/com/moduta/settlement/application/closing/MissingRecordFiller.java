@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -66,6 +67,7 @@ class MissingRecordFiller {
 
     private void fillCollections(ClosingTarget target, List<HoldDetail.Item> found) {
         Set<String> listed = new HashSet<>();
+        List<CollectionRecord> missing = new ArrayList<>();
         @Nullable String cursor = null;
         do {
             RecordPage<CollectionRecord> page =
@@ -74,7 +76,6 @@ class MissingRecordFiller {
                     .map(record -> record.item().paymentItemId())
                     .toList();
             Map<String, CollectionItem> saved = byId(collections.findAll(ids), CollectionItem::paymentItemId);
-            List<CollectionRecord> missing = new ArrayList<>();
             for (CollectionRecord record : page.records()) {
                 CollectionItem own = saved.get(record.item().paymentItemId());
                 if (own == null) {
@@ -83,7 +84,7 @@ class MissingRecordFiller {
                     add(found, HoldDetail.Item.of(own, Kind.VALUE_DIFFERENT));
                 }
             }
-            reflectCollections(target, missing);
+            reflectCollections(target, takeWhole(missing, page));
             listed.addAll(ids);
             cursor = page.nextCursor();
         } while (cursor != null);
@@ -98,27 +99,30 @@ class MissingRecordFiller {
         }
     }
 
+    /**
+     * 항목을 모두 받은 결제의 것만 꺼낸다. 목록은 결제 종료 시각 순서라(API-PAY-12) 이 묶음의 마지막 항목과 시각이 같은 결제만 다음 묶음에 항목이 더 있을 수 있다.
+     */
+    private static List<CollectionRecord> takeWhole(List<CollectionRecord> missing, RecordPage<CollectionRecord> page) {
+        Predicate<CollectionRecord> isWhole = record -> page.nextCursor() == null
+                || !record.closedAt().isEqual(page.records().getLast().closedAt());
+        List<CollectionRecord> whole = missing.stream().filter(isWhole).toList();
+        missing.removeIf(isWhole);
+        return whole;
+    }
+
     /** 결제 하나를 한 트랜잭션으로 반영한다(D-SET-22). 그 항목을 기다리던 환불도 함께 반영된다. */
     private void reflectCollections(ClosingTarget target, List<CollectionRecord> missing) {
         Map<String, List<CollectionRecord>> byPayment = missing.stream()
                 .collect(Collectors.groupingBy(CollectionRecord::paymentId, LinkedHashMap::new, Collectors.toList()));
         for (List<CollectionRecord> records : byPayment.values()) {
             CollectionRecord first = records.getFirst();
-            reflectCollection.execute(ReflectCollectionCommand.builder()
+            target.addFilledCollections(reflectCollection.execute(ReflectCollectionCommand.builder()
                     .paymentId(first.paymentId())
                     .tenantId(first.tenantId())
                     .closedAt(first.closedAt())
                     .items(records.stream().map(CollectionRecord::item).toList())
                     .source(RecordSource.RECON)
-                    .build());
-            target.addFilledCollections((int)
-                    collections
-                            .findAll(records.stream()
-                                    .map(record -> record.item().paymentItemId())
-                                    .toList())
-                            .stream()
-                            .filter(item -> item.source() == RecordSource.RECON)
-                            .count());
+                    .build()));
         }
     }
 
@@ -145,10 +149,9 @@ class MissingRecordFiller {
             for (ReflectRefundCommand record : page.records()) {
                 Refund own = saved.get(record.getRefundId());
                 if (own == null) {
-                    reflectRefund.execute(record);
-                    target.addFilledRefunds((int) refunds.findAllWithPending(List.of(record.getRefundId())).stream()
-                            .filter(refund -> refund.source() == RecordSource.RECON)
-                            .count());
+                    if (reflectRefund.execute(record)) {
+                        target.addFilledRefunds(1);
+                    }
                 } else if (!isSame(own, record)) {
                     add(found, HoldDetail.Item.of(own, Kind.VALUE_DIFFERENT));
                 }
