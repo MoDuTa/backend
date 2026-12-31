@@ -1,6 +1,7 @@
 package com.moduta.billing.application.charge;
 
 import com.moduta.billing.application.check.CheckRound;
+import com.moduta.billing.application.opscase.DiffRefundCaseRecorder;
 import com.moduta.billing.application.port.PaymentPort;
 import com.moduta.billing.domain.CheckPlan;
 import com.moduta.billing.domain.charge.DiffRefund;
@@ -27,6 +28,7 @@ public class CheckDiffRefunds {
     private final ApplyDiffRefundResult applyDiffRefundResult;
     private final DatabaseTime databaseTime;
     private final CheckRound round;
+    private final DiffRefundCaseRecorder diffRefundCases;
 
     public void execute() {
         round.run(startedAt -> diffRefunds.findDueChecks(startedAt, CheckRound.LIMIT_PER_TENANT).stream()
@@ -85,6 +87,13 @@ public class CheckDiffRefunds {
         @Override
         public int markOpsAlertedIfUnchanged(CheckPlan plan, OffsetDateTime alertedAt) {
             return diffRefunds.markOpsAlertedIfUnchanged(refund.getRefundReasonId(), plan, alertedAt);
+        }
+
+        @Override
+        public void alertOperator(OffsetDateTime alertedAt) {
+            if (refund.needsOperatorAlert()) {
+                diffRefundCases.alertUnconfirmed(refund, alertedAt);
+            }
         }
     }
 }

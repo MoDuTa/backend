@@ -230,6 +230,10 @@ class CheckDiffRefundsTest {
         checkDiffRefunds.execute();
 
         verify(payments, times(2)).requestRefund(eq("A1:2:1"), any(), any(), anyInt());
+        // 첫 시도는 실패한 적이 없어 확인 건도 담당자도 없다. 완료된 A2만 시민에게 알린다
+        assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-03"))
+                .extracting(alert -> alert.payload().get("alertType").asString())
+                .containsExactly("BIL_DIFF_REFUND_COMPLETED");
         assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).singleElement().satisfies(alert -> {
             assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_CHECK_OVERDUE");
             assertThat(alert.payload().get("causeId").asString()).isEqualTo("A1:2:1");

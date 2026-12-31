@@ -12,6 +12,13 @@ public interface DiffRefundRepository extends Repository<DiffRefund, String>, Di
 
     Optional<DiffRefund> findById(String refundReasonId);
 
+    /** 정정 하나의 지금 시도. 순번이 가장 큰 시도다. */
+    @Query("""
+            SELECT r FROM DiffRefund r WHERE r.rentalId = :rentalId AND r.revision = :revision
+            ORDER BY r.attemptSeq DESC LIMIT 1
+            """)
+    Optional<DiffRefund> findCurrent(String rentalId, long revision);
+
     /** 회원 행을 잡으려고 주인만 먼저 읽는다. */
     @Query("""
             SELECT c.userId FROM DiffRefund r JOIN RentalCharge c ON c.rentalId = r.rentalId
