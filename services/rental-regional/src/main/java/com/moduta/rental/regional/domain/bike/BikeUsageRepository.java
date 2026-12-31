@@ -240,6 +240,16 @@ public class BikeUsageRepository {
         addHistory(before, UsageStatus.UNRECOVERED, "LOST", null, UsageCause.RECOVERY_FAIL, causeId, now);
     }
 
+    /** 도난 전환한 대여의 자전거를 미회수(도난)로 바꾼다. 대여 중과 임시잠금에는 현재 대여소가 없다. */
+    public void loseByTheft(BikeUsage before, String rentalId, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = 'UNRECOVERED', unrecovered_reason = 'THEFT', rental_id = NULL, state_changed_at = :now
+                WHERE bike_no = :bikeNo
+                """).param("bikeNo", before.bikeNo()).param("now", now).update();
+        addHistory(before, UsageStatus.UNRECOVERED, "THEFT", null, UsageCause.THEFT_CONVERTED, rentalId, now);
+    }
+
     /** 미회수 자전거를 장기 미회수로 표시하고 변경 차수를 올린다. 신고가 늦게 와도 신고 시각은 앞으로 돌아가지 않는다. */
     public LongUnrecovered markLongUnrecovered(String bikeNo, OffsetDateTime reportedAt, OffsetDateTime resendAt) {
         return jdbc.sql("""

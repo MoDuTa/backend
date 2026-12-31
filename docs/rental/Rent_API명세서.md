@@ -693,7 +693,7 @@ Content-Type: application/json
 | 200 | data.dueAt | string | N | 반납 예정 시각 |
 | 200 | data.remainingSeconds | integer | N | 남은 시간(초). 연체면 0 |
 | 200 | data.estimatedOverFee | integer | Y | 지금까지 초과 요금(원, 예상). 연체일 때만. 도난 전환 예정 시각이 지나면 더 늘지 않음(R-RNT-10). 도난 보류 중에도 같음. 대여에 고정한 요금 항목이 없으면 null |
-| 200 | data.theftConvertAt | string | Y | 도난 전환 예정 시각. 도난 보류 중이거나 대여에 고정한 요금 항목이 없으면 null |
+| 200 | data.theftConvertAt | string | Y | 도난 전환 예정 시각. 대여에 고정한 요금 항목이 없으면 지금 시행 중인 정책의 도난 기준으로 계산함(D-RNT-237). 도난 보류 중이거나 그 기준도 없으면 null |
 | 200 | data.isTheftHold | boolean | N | 도난 보류 여부. 참이면 화면에 '보류' |
 | 200 | data.canConfirmReturn | boolean | N | 반납 확인 버튼. 이용 중·연체면 항상 참(D-RNT-12) |
 | 200 | data.canReportReturnFailure | boolean | N | 반납 확인 실패 신고 가능 여부(처리 전 신고가 없음) |
@@ -3728,7 +3728,7 @@ EV-RNT-06은 없는 번호입니다.
 | occurredAt | string | Y | 업무 발생 시각. `RETURN_DONE`이면 반납 확정 시각(반납 판정을 마친 시각, `lock_judgement.judged_at`). 잠근 시각은 `params.endedAt`에 담음 |
 | validUntil | string | Y | 발송 유효 시각 |
 | priority | string | Y | 급한 정도. `URGENT` 즉시, `NORMAL` 보통, `BULK` 대량 |
-| causeId | string | Y | 원인 번호. `{대여 번호}:{알림 종류}:{차수}`. `RETURN_DONE`의 차수는 확정 차수(미확정이면 0), `RETURN_DENIED`와 `LOCK_INCOMPLETE`의 차수는 `{잠금의 사건 순번}-{단말 공개키 앞 4바이트의 16진수 8자}`(예: `5-9f3a01c4`, D-RNT-227). 지자체 통신 장애는 `{지자체 번호}:{장애 시작 시각}`. 100자 이하 |
+| causeId | string | Y | 원인 번호. `{대여 번호}:{알림 종류}:{차수}`. `RETURN_DONE`의 차수는 확정 차수(미확정이면 0), `RETURN_DENIED`와 `LOCK_INCOMPLETE`의 차수는 `{잠금의 사건 순번}-{단말 공개키 앞 4바이트의 16진수 8자}`(예: `5-9f3a01c4`, D-RNT-227), `TENANT_STOPPED`의 차수는 적용 번호(`appliedNo`). 나머지 이용자 알림은 대여나 대여 요청마다 한 번이라 1. 지자체 통신 장애는 `{지자체 번호}:{장애 시작 시각}`. 100자 이하 |
 | businessId | string | Y | 업무 번호. 대여 번호 또는 대여 요청 번호, 지자체 통신 장애는 장애 번호 |
 | params | object | Y | 문구에 필요한 값(아래 표) |
 
@@ -3738,9 +3738,9 @@ EV-RNT-06은 없는 번호입니다.
 | RETURN_DENIED 반납 불가 | 반납 불가 판정 | URGENT | 보낸 뒤 5분 | `denyReason`(API-RNT-04의 값), `isSessionDiscarded` |
 | LOCK_INCOMPLETE 잠금 미완료 | 이용 중이거나 연체인 대여의 레버가 덜 잠김 | URGENT | 보낸 뒤 5분 | `bikeNo` |
 | DUE_SOON 종료 15분 전 | 반납 예정 15분 전 | NORMAL | 반납 예정 시각 | `dueAt` |
-| OVERDUE_STARTED 연체 시작 | 반납 예정 시각 지남 | NORMAL | 도난 전환 예정 시각 | `dueAt`, `theftConvertAt` |
+| OVERDUE_STARTED 연체 시작 | 반납 예정 시각 지남 | NORMAL | 도난 전환 예정 시각 | `dueAt`, `theftConvertAt`(도난 보류 중이면 null, D-RNT-236) |
 | THEFT_SOON 도난 전환 30분 전 | 도난 전환 30분 전(도난 보류 중이면 안 보냄) | NORMAL | 도난 전환 시각 | `theftConvertAt` |
-| THEFT_CONVERTED 도난 전환 | 도난 전환 | NORMAL | 보낸 뒤 24시간 | `endedAt`, `feeAmount`, `reportableUntil`(7일 뒤) |
+| THEFT_CONVERTED 도난 전환 | 도난 전환 | NORMAL | 보낸 뒤 24시간 | `endedAt`, `feeAmount`(미확정이면 null), `reportableUntil`(7일 뒤) |
 | ADMIN_CHECKING 관리자 확인 중 | 결과 확인 중인 대여 요청이 관리자에게 이관됨. 탈퇴 확정으로 회원 번호를 지운 대여 요청이면 보내지 않음(D-RNT-199) | NORMAL | 보낸 뒤 24시간 | `rentRequestId`, `bikeNo` |
 | LATE_CONFIRMED 뒤늦은 대여 확정 | 뒤늦게 확정한 뒤 아직 이용 중 | URGENT | 반납 예정 시각 | `bikeNo`, `startedAt`, `dueAt` |
 | TENANT_STOPPED 지자체 운영 중지·종료 | 적용 확정을 반영한 뒤(F-RNT-28). 지자체 상태 사본의 `notified_applied_no`로 한 번 | BULK | 보낸 뒤 72시간(안) | `tenantStatus`(`PAUSED`, `ENDED`), `appliedNo` |

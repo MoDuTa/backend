@@ -1,4 +1,4 @@
-package com.moduta.rental.regional.application.field;
+package com.moduta.rental.regional.application.bike;
 
 import com.moduta.rental.regional.application.port.BikeRestrictionEventPort;
 import com.moduta.rental.regional.domain.bike.UsageRestriction;
@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 /** bike에 점검을 요청한다(R-RNT-14). bike의 반영을 기다리지 않고 바로 대여를 막는다. */
 @Component
 @RequiredArgsConstructor
-class InspectionRequests {
+public class InspectionRequests {
 
     /** bike의 반영을 기다리는 시간(기능명세서 0.5, D-RNT-118) */
     private static final Duration RESEND_AFTER = Duration.ofMinutes(10);
@@ -25,7 +25,7 @@ class InspectionRequests {
      *
      * @return 지정 순번
      */
-    long request(
+    public long request(
             String bikeNo, String reasonType, @Nullable String basisId, OffsetDateTime occurredAt, OffsetDateTime now) {
         UsageRestriction restriction =
                 restrictions.set(bikeNo, reasonType, basisId, occurredAt, now, now.plus(RESEND_AFTER));

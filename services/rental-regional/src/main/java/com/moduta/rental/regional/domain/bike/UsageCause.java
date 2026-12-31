@@ -28,6 +28,8 @@ public enum UsageCause {
     CENTER_UNLOAD,
     /** 정비센터 입고 */
     CENTER_INTAKE,
+    /** 도난 전환 */
+    THEFT_CONVERTED,
     /** 회수 실패 신고 */
     RECOVERY_FAIL,
     /** 센터 정비 완료 */

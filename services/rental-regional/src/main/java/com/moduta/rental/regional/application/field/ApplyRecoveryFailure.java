@@ -2,6 +2,7 @@ package com.moduta.rental.regional.application.field;
 
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.bike.BikeLocks;
+import com.moduta.rental.regional.application.bike.InspectionRequests;
 import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.field.dto.ApplyRecoveryFailureCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyRecoveryFailureResult;
