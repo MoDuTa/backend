@@ -322,7 +322,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 
 **상태를 바꾸는 방법.** `UPDATE … WHERE order_id = ? AND status = 'PENDING'`. 결제 종료 이벤트(F-BIL-18)와 1분 주기 확인(F-BIL-21)이 같은 주문을 동시에 끝내려 해도 바뀐 행이 1인 쪽만 이용권을 발급합니다. 바뀐 행이 0이면 저장된 상태와 결제 번호를 봅니다. 이미 같은 결제 번호의 성공으로 `COMPLETED`이면 같은 결과가 두 경로로 온 것이라 아무것도 하지 않습니다. 취소된 주문에 성공이 왔거나 결제 번호·금액이 다르면 `ops_case`에 남깁니다(F-BIL-18 E1).
 
-**payment에 다시 확인하는 방법.** `diff_refund`(3.15)처럼 부르기 전에 `check_count`와 `next_check_at`을 `status = 'PENDING' AND next_check_at = :읽은 값` 조건으로 바꾸고, 바뀐 행이 1인 쪽만 부릅니다. 결제 번호를 저장할 때는 `check_count`를 0으로 되돌리고 `next_check_at`을 요청 5분 뒤로 잡습니다. 이미 잡아 둔 시각이 더 늦으면 그대로 둡니다. 앞당기면 같은 회차에 다른 pod가 다시 집기 때문입니다. `ops_alerted_at`은 부르기 전에 저장한 `check_count`가 그대로일 때만 남깁니다. 부르는 사이 결제 번호를 받았으면 0으로 돌아가 있으므로, 다음 회차가 다시 판정합니다.
+**payment에 다시 확인하는 방법.** `diff_refund`(3.15)처럼 부르기 전에 `check_count`와 `next_check_at`을 바꾸고, 바뀐 행이 1인 쪽만 부릅니다. 조건은 `status = 'PENDING'`이고 `next_check_at`, `check_count`, `payment_id`가 모두 읽은 값 그대로인 것입니다. 목록을 읽은 뒤 결제 번호를 받으면 `next_check_at`은 그대로이고 횟수만 0이 될 수 있어, 시각만 비교하면 새로 센 횟수를 옛 값으로 덮기 때문입니다. 결제 번호를 저장할 때는 `check_count`를 0으로 되돌리고 `next_check_at`을 요청 5분 뒤로 잡습니다. 이미 잡아 둔 시각이 더 늦으면 그대로 둡니다. 앞당기면 같은 회차에 다른 pod가 다시 집기 때문입니다. `ops_alerted_at`은 부르기 전에 저장한 `check_count`가 그대로일 때만 남깁니다. 부르는 사이 결제 번호를 받았으면 0으로 돌아가 있으므로, 다음 회차가 다시 판정합니다.
 
 무료 이용권은 같은 트랜잭션에서 주문을 `COMPLETED`로 넣고 이용권을 발급합니다. `payment_id`와 `paid_at`은 NULL입니다(D-BIL-03).
 

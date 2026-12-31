@@ -6,6 +6,7 @@ import static com.moduta.billing.application.payment.PaymentResults.order;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -31,6 +32,7 @@ import java.util.concurrent.Callable;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -149,6 +151,40 @@ class CheckPaymentsConcurrencyTest {
                 .containsEntry("check_count", 0)
                 .containsEntry(
                         "next_check_at", Timestamp.from(START.plusMinutes(5).toInstant()));
+    }
+
+    @Test
+    @DisplayName("F-BIL-21 1·4단계·D-BIL-24 목록을 읽은 뒤 확인하기 전에 결제 번호를 받은 시도는 이번 회차에서 건너뛰어, 0부터 다시 세는 횟수를 덮거나 알리지 않는다")
+    void skipsPaymentIdSavedAfterListing() {
+        fixture.addPendingOrder("O1", "U1", "001", "PAY-O1", false);
+        fixture.addPendingOrder("O2", "U3", "001", null, true);
+        fixture.addArrears("A-Q1", "U2", "001", 3_000);
+        fixture.addArrearsPayment("Q1", "U2", "001", null, true, "A-Q1");
+        for (String table : List.of("purchase_order", "arrears_payment")) {
+            jdbc.sql("UPDATE %s SET check_count = 10, requested_at = ?".formatted(table))
+                    .param(START.minusMinutes(11))
+                    .update();
+        }
+        when(payments.createForPass(eq("O2"), any(), any(), anyInt())).thenReturn(new Created("PAY-O2"));
+        when(payments.createForArrears(any(), any(), any(), any())).thenReturn(new Created("PAY-Q1"));
+        // 맨 앞의 O1을 확인하는 동안 시민이 뒤의 두 건을 다시 요청한다
+        when(payments.createForPass(eq("O1"), any(), any(), anyInt())).thenAnswer(call -> {
+            requestOrderPayment.execute("O2");
+            requestArrearsPayment.execute("Q1");
+            return new Closed(order("O1", "U1", "SUCCEEDED"));
+        });
+
+        checkPayments.execute();
+
+        verify(payments, times(1)).createForPass(eq("O2"), any(), any(), anyInt());
+        verify(payments, times(1)).createForArrears(any(), any(), any(), any());
+        for (String attempt : List.of("purchase_order WHERE order_id = 'O2'", "arrears_payment")) {
+            assertThat(fixture.row("SELECT * FROM " + attempt))
+                    .containsEntry("check_count", 0)
+                    .containsEntry("next_check_at", Timestamp.from(START.toInstant()))
+                    .containsEntry("ops_alerted_at", null);
+        }
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).isEmpty();
     }
 
     private void addArrearsPayment() {

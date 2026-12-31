@@ -77,11 +77,14 @@ class ArrearsPaymentRepositoryCustomImpl implements ArrearsPaymentRepositoryCust
         return jdbc.sql("""
                 UPDATE arrears_payment SET check_count = :checkCount, next_check_at = :nextCheckAt
                 WHERE request_id = :requestId AND status = 'CHECKING' AND next_check_at = :readNextCheckAt
+                  AND check_count = :readCheckCount AND payment_id IS NOT DISTINCT FROM :readPaymentId
                 """)
                 .param("requestId", payment.getRequestId())
                 .param("checkCount", plan.checkCount())
                 .param("nextCheckAt", plan.nextCheckAt())
                 .param("readNextCheckAt", payment.getNextCheckAt())
+                .param("readCheckCount", payment.getCheckCount())
+                .param("readPaymentId", payment.getPaymentId())
                 .update();
     }
 

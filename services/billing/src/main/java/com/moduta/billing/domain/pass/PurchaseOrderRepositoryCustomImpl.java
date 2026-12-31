@@ -68,11 +68,14 @@ class PurchaseOrderRepositoryCustomImpl implements PurchaseOrderRepositoryCustom
         return jdbc.sql("""
                 UPDATE purchase_order SET check_count = :checkCount, next_check_at = :nextCheckAt
                 WHERE order_id = :orderId AND status = 'PENDING' AND next_check_at = :readNextCheckAt
+                  AND check_count = :readCheckCount AND payment_id IS NOT DISTINCT FROM :readPaymentId
                 """)
                 .param("orderId", order.getOrderId())
                 .param("checkCount", plan.checkCount())
                 .param("nextCheckAt", plan.nextCheckAt())
                 .param("readNextCheckAt", order.getNextCheckAt())
+                .param("readCheckCount", order.getCheckCount())
+                .param("readPaymentId", order.getPaymentId())
                 .update();
     }
 
