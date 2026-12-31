@@ -13,8 +13,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class Destinations {
     private final ServiceAddresses addresses;
-    private final ModutaProperties deployment;
-    private final GatewayRules rules;
+    private final RegionRoutes regions;
 
     public record Target(String baseUrl, @Nullable String tenantId) {}
 
@@ -32,10 +31,7 @@ public class Destinations {
         if ((scope == Scope.OWN || scope == Scope.OWN_HISTORY || (scope == Scope.PREFIX && driver))
                 && (session == null || !tenant.equals(session.tenantId())))
             throw new GatewayFailure(403, "TENANT_MISMATCH");
-        Region region = rules.regions() == null ? null : rules.regions().get(tenant);
-        if (region == null
-                && deployment.local() != null
-                && deployment.local().ports().containsKey("rental.region-" + tenant)) region = Region.ACTIVE;
+        Region region = regions.find(tenant);
         if (region == null) throw new GatewayFailure(404, "TENANT_NOT_FOUND");
         if (scope == Scope.HISTORY || scope == Scope.OWN_HISTORY)
             return new Target(addresses.baseUrl(DeploymentNames.central(rule.service())), tenant);
