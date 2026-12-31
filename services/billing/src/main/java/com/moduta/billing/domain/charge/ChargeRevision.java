@@ -39,31 +39,54 @@ public class ChargeRevision {
     @Enumerated(EnumType.STRING)
     private ChargeRevisionResult result;
 
-    private @Nullable String rejectReason;
+    @Enumerated(EnumType.STRING)
+    private @Nullable ChargeRejectReason rejectReason;
 
     /** 결과를 저장한 시각. 보관 중이거나 반영하지 않고 끝낸 차수는 null */
     private @Nullable OffsetDateTime processedAt;
 
-    /** 반영한 차수를 만든다. */
-    public static ChargeRevision applied(
-            ChargeRevisionId id,
-            String tenantId,
-            int amount,
-            String endReason,
-            @Nullable String correctionCause,
-            boolean isNoChargeEnd,
-            OffsetDateTime processedAt) {
+    private static ChargeRevision create(ChargeRevisionContent content, ChargeRevisionResult result) {
         ChargeRevision revision = new ChargeRevision();
-        revision.rentalId = id.rentalId();
-        revision.revision = id.revision();
-        revision.tenantId = tenantId;
-        revision.amount = amount;
-        revision.endReason = endReason;
-        revision.correctionCause = correctionCause;
-        revision.isNoChargeEnd = isNoChargeEnd;
-        revision.result = ChargeRevisionResult.APPLIED;
+        revision.rentalId = content.rentalId();
+        revision.revision = content.revision();
+        revision.tenantId = content.tenantId();
+        revision.amount = content.amount();
+        revision.endReason = content.endReason();
+        revision.correctionCause = content.correctionCause();
+        revision.isNoChargeEnd = content.isNoChargeEnd();
+        revision.result = result;
+        return revision;
+    }
+
+    /** 반영한 차수를 만든다. */
+    public static ChargeRevision applied(ChargeRevisionContent content, OffsetDateTime processedAt) {
+        ChargeRevision revision = create(content, ChargeRevisionResult.APPLIED);
         revision.processedAt = processedAt;
         return revision;
+    }
+
+    /** 최종 거절한 차수를 만든다. */
+    public static ChargeRevision rejected(
+            ChargeRevisionContent content, ChargeRejectReason rejectReason, OffsetDateTime processedAt) {
+        ChargeRevision revision = create(content, ChargeRevisionResult.REJECTED);
+        revision.rejectReason = rejectReason;
+        revision.processedAt = processedAt;
+        return revision;
+    }
+
+    /** 미납 결제가 끝날 때까지 보관할 정정을 만든다. */
+    public static ChargeRevision held(ChargeRevisionContent content) {
+        return create(content, ChargeRevisionResult.HELD);
+    }
+
+    /** 더 큰 차수를 이미 보관하고 있어 반영하지 않을 정정을 만든다. */
+    public static ChargeRevision superseded(ChargeRevisionContent content) {
+        return create(content, ChargeRevisionResult.SUPERSEDED);
+    }
+
+    public ChargeRevisionContent toContent() {
+        return new ChargeRevisionContent(
+                rentalId, revision, tenantId, amount, endReason, correctionCause, isNoChargeEnd);
     }
 
     /** 같은 차수에 금액이나 종료 사유가 다르면 운영에서 확인한다(F-BIL-17 E1). */

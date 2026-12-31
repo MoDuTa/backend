@@ -406,7 +406,7 @@ erDiagram
 | `payment.source_id`, `payment_item.source_item_id` | billing · 원 업무 번호는 구매 주문 번호 또는 미납 결제 요청 번호, 원 업무 항목 번호는 구매 주문 번호 또는 미납 번호(Billing D-BIL-49, [Billing ERD](../billing/Billing_ERD.md) 4장) | F-PAY-05 결제 생성 요청 | 없음. 같은 번호의 재요청은 입력을 비교(F-PAY-05 E1) | 없음 |
 | `refund.refund_reason_id` | billing · 환불 사유 번호. 이용권 환불이면 환불 시도 번호, 차액 환불이면 `{대여 번호}:{확정 차수}:{시도 순번}` | F-PAY-06 결제 환불 요청 | 없음. 같은 번호의 재요청은 입력을 비교(F-PAY-06 E1) | F-PAY-09 월 대사·환불 대조 자료 제공으로 billing·settlement가 대조 |
 | `tenant_id`, `user_id` | tenant · 지자체 번호, account · 회원 번호 | billing이 요청에 담아 줌. `migrated_payment`는 integration이 담아 줌 | 없음 | 없음 |
-| `migrated_payment`의 나머지 받은 값 | integration · 반영 요청 번호와 기존 서비스의 결제 원본 | F-PAY-10 기존 서비스 결제 저장 요청 | 없음. 같은 번호나 같은 원본의 재요청은 `content_hash`와 `user_id`를 비교하고, 같은 번호면 `tenant_id`도 비교. `method_type`은 비교하지 않음(F-PAY-10 E2·E4) | F-PAY-10의 저장 결과 조회로 integration이 확인 |
+| `migrated_payment`의 나머지 받은 값 | integration · 반영 요청 번호와 기존 서비스의 결제 원본 | F-PAY-10 기존 서비스 결제 저장 요청 | 없음. 같은 번호나 같은 원본의 재요청은 `content_hash`와 `user_id`를 비교하고, 같은 번호면 `tenant_id`도 비교. `method_type`은 비교하지 않음(F-PAY-10 E2·E4) | F-PAY-10의 저장 결과 조회로 integration이 확인. 철거 전에는 tenant도 확인(D-PAY-30) |
 
 payment가 발급해 billing에 주는 결제 번호, 항목 번호, 환불 번호는 UUIDv7 36자이고 billing ERD가 `varchar(40)`으로 저장합니다.
 

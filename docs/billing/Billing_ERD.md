@@ -636,10 +636,10 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `result` | APPLIED | 반영 완료. EV-BIL-01 반영 완료를 보냄 | F-BIL-12 4단계, F-BIL-17 4단계 |
 | `result` | REJECTED | 최종 거절. EV-BIL-01 최종 거절과 사유를 보냄 | F-BIL-12 E2·E3 |
 | `result` | HELD | 보관한 정정. 미납 결제가 끝나면 반영. EV-BIL-01을 아직 보내지 않음 | F-BIL-12 E1 |
-| `result` | SUPERSEDED | 보관 중에 더 큰 차수가 와서 반영하지 않고 끝냄 | F-BIL-12 E1 |
+| `result` | SUPERSEDED | 보관 중에 더 큰 차수가 와서 반영하지 않고 끝냄. 보관한 것보다 작은 차수를 뒤늦게 처음 받았을 때도 같음 | F-BIL-12 E1 |
 | `reject_reason` | TENANT_MISMATCH | 다른 지자체 | F-BIL-12 E2 |
 | `reject_reason` | NOT_THEFT_CHARGE | 정정할 수 있는 요금이 아님. 앞 차수의 종료 사유가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`이 아님 | F-BIL-12 E2, D-BIL-17 |
-| `reject_reason` | AMOUNT_INCREASED | 금액 증가 | F-BIL-12 E2, D-BIL-17 |
+| `reject_reason` | AMOUNT_INCREASED | 금액 증가. 보관한 정정(`HELD`)이 있으면 그 금액과 비교 | F-BIL-12 E2, D-BIL-17 |
 | `reject_reason` | REFUND_OVER_PAID | 환불 요청 합계가 최초 납부액을 넘음 | F-BIL-12 E3 |
 
 ### 3.11 arrears
@@ -835,6 +835,8 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_drefund_check` | `(next_check_at) WHERE status IN ('WAITING','REQUESTED')` | 차액 환불 요청과 확인 대상 | D-BIL-25 |
 
 정정을 반영하는 트랜잭션에서 `charge_correction`과 첫 시도(`attempt_seq = 1`, `WAITING`)를 함께 넣습니다. payment 호출은 그 뒤 1분 주기 확인이 합니다. 정정 반영이 payment 응답에 묶이지 않습니다(D-BIL-05).
+
+**payment에 요청하는 방법.** 부르기 전에 `UPDATE … SET status = 'REQUESTED', check_count = …, next_check_at = :다음 확인 시각 WHERE refund_reason_id = ? AND status IN ('WAITING','REQUESTED') AND next_check_at = :읽은 값`을 커밋합니다. 바뀐 행이 1인 쪽만 부르므로 pod 2개가 같은 건을 집어도 한 번만 요청하고, 부르다 멈춰도 다음 확인 시각에 이어집니다. 다음 확인 시각은 요청한 시각이 아니라 회차가 시작된 분에서 셉니다. 요청한 시각에서 세면 매분 0초에 도는 다음 회차가 그 건을 건너뜁니다. 첫 요청(`WAITING`)은 `requested_at`만 채우고 `check_count`를 올리지 않습니다.
 
 시도가 `COMPLETED`가 되면 같은 트랜잭션에서 `charge_correction.status`를 `REFUNDED`로, `arrears.refunded_total`을 올립니다. `FAILED`가 되면 정정을 `MANUAL`로 바꾸고 `ops_case`를 엽니다. 실패로 닫힌 시도에 뒤늦게 완료가 오면 `UPDATE … WHERE refund_reason_id = ? AND status = 'FAILED'`로 완료 처리하고 열려 있던 `ops_case`를 닫습니다(0.3의 수동 확인 필요 → 환불 완료).
 

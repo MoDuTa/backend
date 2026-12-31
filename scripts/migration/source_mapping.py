@@ -75,6 +75,15 @@ def public_trips(stream, source, *, timezone_confirmed):
     yield from validated
 
 
+def _payment_time(raw):
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw):
+        return datetime.fromisoformat(raw).replace(tzinfo=KST), True
+    value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if not value.tzinfo or value.microsecond or "T" not in raw:
+        raise ValueError("시간대가 있는 초 단위 시각 또는 날짜가 필요합니다")
+    return value.astimezone(KST), False
+
+
 def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
     """원천 열 이름은 기관별 설정에서 가져온다. 지역 자료에 계정 원문을 섞지 않는다."""
     # RENTAL 자전거·대여소 번호는 자료 준비 단계에서 모두타 번호로 변환한 뒤 입력한다.
@@ -117,17 +126,19 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
     if kind == "PAYMENT":
         if len(result["legacyPaymentId"]) > 80 or len(result.get("legacyPassId","")) > 80 or len(result["productName"]) > 100:
             raise ValueError("결제 번호 또는 상품명 길이")
-        paid = datetime.fromisoformat(result["paidAt"].replace("Z", "+00:00"))
-        if not paid.tzinfo or not re.fullmatch(r"[0-9]+", result["paidAmount"]) or int(result["paidAmount"]) < 1:
+        paid, paid_date = _payment_time(result["paidAt"])
+        if not re.fullmatch(r"[0-9]+", result["paidAmount"]) or int(result["paidAmount"]) < 1:
             raise ValueError("결제 시각 또는 금액")
         status = result["paymentStatus"]
         if status not in {"PAID", "REFUNDED", "PARTIALLY_REFUNDED"}:
             raise ValueError("결제 상태 미확정")
         if status == "PAID" and ("refundedAt" in result or "refundAmount" in result):
             raise ValueError("결제 상태와 환불 정보 불일치")
-        if status != "PAID":
-            refund = datetime.fromisoformat(result.get("refundedAt", "").replace("Z", "+00:00"))
-            if (not refund.tzinfo or refund < paid or not re.fullmatch(r"[0-9]+", result.get("refundAmount", ""))
+        # 누락 행도 원천 번호와 함께 넘겨 같은 결제의 다른 행까지 제외한다.
+        if status != "PAID" and "refundedAt" in result and "refundAmount" in result:
+            refund, refund_date = _payment_time(result.get("refundedAt", ""))
+            earlier = refund.date() < paid.date() if paid_date or refund_date else refund < paid
+            if (earlier or not re.fullmatch(r"[0-9]+", result.get("refundAmount", ""))
                     or not 1 <= int(result["refundAmount"]) <= int(result["paidAmount"])):
                 raise ValueError("환불 시각 또는 금액")
     if kind == "MEMBER":

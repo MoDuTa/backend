@@ -140,12 +140,18 @@ class MappingTest(unittest.TestCase):
                     dict(refundedAt="2026-12-02T02:00"),dict(refundAmount="1.5")]:
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 standardize("PAYMENT",dict(pay,**bad),{k:k for k in pay},"")
-        for status in ("환불","PARTIAL_CANCEL","FAILED","PENDING","REFUNDED","PARTIALLY_REFUNDED"):
+        for status in ("환불","PARTIAL_CANCEL","FAILED","PENDING"):
             row=dict(pay,paymentStatus=status)
             del row["refundAmount"],row["refundedAt"]
             with self.subTest(status=status),self.assertRaises(ValueError):
                 standardize("PAYMENT",row,{k:k for k in row},"")
-        for k in pay.keys() - {"legacyPassId"}:
+        for status in ("REFUNDED", "PARTIALLY_REFUNDED"):
+            for missing in (["refundedAt"], ["refundAmount"], ["refundedAt", "refundAmount"]):
+                row = dict(pay, paymentStatus=status)
+                for field in missing:
+                    del row[field]
+                self.assertEqual(standardize("PAYMENT", row, {k:k for k in row}, ""), row)
+        for k in pay.keys() - {"legacyPassId", "refundedAt", "refundAmount"}:
             with self.subTest(field=k), self.assertRaises(ValueError):
                 standardize("PAYMENT", dict(pay, **{k:""}), {k:k for k in pay}, "")
 
@@ -159,7 +165,12 @@ class PaymentMappingTest(unittest.TestCase):
             return standardize("PAYMENT", data, {k:k for k in data}, "")
         self.assertEqual(convert(row),row)
         self.assertEqual(convert(dict(row,legacyPassId=" ")),row)
-        for change in (dict(paidAt="2026-04-24"),dict(paidAmount="0"),dict(legacyPaymentId=""),dict(legacyPaymentId="X"*81),
+        for paid, refund in [("2026-04-24", "2026-04-24"),
+                             ("2026-04-24T14:00Z", "2026-04-24"),
+                             ("2026-04-24", "2026-04-23T15:00Z")]:
+            mixed = dict(row, paidAt=paid, refundedAt=refund, refundAmount="1", paymentStatus="REFUNDED")
+            self.assertEqual(convert(mixed), mixed)
+        for change in (dict(paidAt="2026-02-30"),dict(paidAt="2026-04-24T15:00Z", refundedAt="2026-04-24", refundAmount="1", paymentStatus="REFUNDED"),dict(paidAmount="0"),dict(legacyPaymentId=""),dict(legacyPaymentId="X"*81),
                        dict(legacyPassId="P"*81),dict(productName="권"*101),
                        dict(paymentStatus="REFUNDED",refundAmount="0",refundedAt=row["paidAt"])):
             with self.subTest(change=change), self.assertRaises(ValueError):

@@ -1,5 +1,6 @@
 package com.moduta.billing.application.arrears;
 
+import com.moduta.billing.application.charge.ApplyHeldCorrections;
 import com.moduta.billing.application.port.AlertPort;
 import com.moduta.billing.application.port.AlertPort.UserAlert;
 import com.moduta.billing.application.port.AlertPort.UserAlertType;
@@ -40,6 +41,7 @@ public class RequestArrearsPayment {
     private final ArrearsPaymentRepository arrearsPayments;
     private final PaymentPort payments;
     private final ApplyArrearsPaymentResult applyArrearsPaymentResult;
+    private final ApplyHeldCorrections applyHeldCorrections;
     private final AlertPort alerts;
     private final DatabaseTime databaseTime;
     private final TransactionTemplate transaction;
@@ -86,7 +88,7 @@ public class RequestArrearsPayment {
         }
     }
 
-    /** E3. 미납은 그대로 두고 다시 낼 수 있게 놓아준다. 확인 중으로 안내한 시민은 화면에서 바로 알 수 없어 알린다(D-BIL-47). */
+    /** E3. 미납을 다시 낼 수 있게 놓아주고 그동안 보관한 요금 정정을 반영한다. 확인 중으로 안내한 시민은 화면에서 바로 알 수 없어 알린다(D-BIL-47). */
     private void end(ArrearsPayment payment) {
         members.findByIdForUpdate(payment.getUserId());
         OffsetDateTime now = databaseTime.now().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC);
@@ -95,6 +97,7 @@ public class RequestArrearsPayment {
             return;
         }
         arrears.releaseClaimed(payment.getRequestId());
+        applyHeldCorrections.execute(payment.getRequestId());
         if (isGuided.get()) {
             alerts.requestUserAlert(new UserAlert(
                     UserAlertType.BIL_PAYMENT_FAILED,

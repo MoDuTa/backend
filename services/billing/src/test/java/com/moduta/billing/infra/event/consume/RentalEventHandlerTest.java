@@ -168,16 +168,18 @@ class RentalEventHandlerTest {
     }
 
     @Test
-    @DisplayName("EV-RNT-02 아직 반영하지 못하는 요금 정정은 처리한 것으로 끝내지 않고 실패 토픽에 남긴다")
-    void refusesCorrection() {
-        feeConfirmed.handle(event("EV-RNT-02", FEE));
+    @DisplayName("EV-RNT-02 더 큰 확정 차수는 요금 정정으로 받아 미납을 줄이고, 다시 와도 한 번만 반영한다")
+    void corrects() {
+        feeConfirmed.handle(event("EV-RNT-02", FEE.replace("RETURNED", "THEFT_CONVERTED")));
+        String correction = FEE.replace("\"feeRevision\":1", "\"feeRevision\":2")
+                .replace("3000", "1000")
+                .replace("\"correctionCause\":null", "\"correctionCause\":\"THEFT_RECOVERED\"");
 
-        refused(
-                feeConfirmed::handle,
-                "EV-RNT-02",
-                FEE.replace("\"feeRevision\":1", "\"feeRevision\":2").replace("3000", "1000"));
+        feeConfirmed.handle(event("EV-RNT-02", correction));
+        feeConfirmed.handle(event("EV-RNT-02", correction));
 
-        assertThat(fixture.row("SELECT * FROM arrears")).containsEntry("amount", 3_000);
+        assertThat(fixture.row("SELECT * FROM arrears")).containsEntry("amount", 1_000);
+        assertThat(fixture.count("charge_correction")).isOne();
     }
 
     private static void refused(Consumer<EventEnvelope> handler, String eventType, String... payloads) {

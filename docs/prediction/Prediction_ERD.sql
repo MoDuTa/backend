@@ -863,7 +863,7 @@ ALTER TABLE refresh_call
     );  -- 허용된 종류와 상태만 저장하고 진행 중일 때만 종료 시각이 빔
 ALTER TABLE refresh_call
     ADD CONSTRAINT ck_call_reason CHECK (
-        (status = 'RUNNING' AND reason IS NULL) OR (status = 'SUCCEEDED' AND (reason IS NULL OR reason = 'NO_TARGET_STATION')) OR (status = 'FAILED' AND reason IS NOT NULL AND reason IN ('API_TIMEOUT','API_ERROR','BAD_RESPONSE','NO_RESULT','ABANDONED','NO_CENTER','NO_BUNDLE'))
+        (status = 'RUNNING' AND reason IS NULL) OR (status = 'SUCCEEDED' AND (reason IS NULL OR reason = 'NO_TARGET_STATION')) OR (status = 'FAILED' AND reason IS NOT NULL AND reason IN ('API_TIMEOUT','API_ERROR','BAD_RESPONSE','NO_RESULT','ABANDONED','NO_CENTER','NO_BUNDLE','STOCK_LAGGED'))
     );  -- 상태마다 허용된 사유만 저장. 실패에는 사유가 있음
 ALTER TABLE refresh_call
     ADD CONSTRAINT ck_call_request CHECK (
