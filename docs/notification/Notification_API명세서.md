@@ -21,7 +21,7 @@
 | 개별 열기 | `POST .../reads`. 읽음 기록의 PK(알림 번호, 계정)로 중복을 막으므로 `Idempotency-Key`를 받지 않고, 다시 열면 처음 읽은 시각을 그대로 답한다 |
 | 연결 화면 | 알림에 화면 경로를 담지 않는다. 발신 서비스(`sourceService`), 알림 종류(`kind`), 업무 번호(`businessId`), 지자체 번호를 주고 앱·웹이 화면을 고른다 |
 | 웹 팝업 전달 | Gateway RT-GWY-86을 통해 웹이 접속을 등록하고(API-NTF-09) 짧은 주기로 팝업을 받아 간다(API-NTF-10, 5초 주기·30초 무응답이면 접속 종료, 안). Gateway의 응답 대기 10초 안에서 동작한다 |
-| 공지 열람 범위 | 공지의 대상 역할·지자체(`audience`)와 요청자의 역할·소속으로 가른다(안). 대상이 비어 있으면 로그인한 모든 역할이 본다 |
+| 공지 열람 범위 | 대상 역할과 지역을 모두 지정하지 않은 전체 공지는 로그인한 모든 역할이 본다. account 운영 담당자는 전체 공지만 본다(D-NTF-54). 나머지 역할은 2.11의 열람 범위안을 따른다 |
 | 공지 게시의 멱등 키 | `Idempotency-Key` 헤더. 공지 번호는 서버가 발급한다 |
 | 발신 서비스 코드 | 토픽의 서비스 이름을 대문자로 바꾸고 `-`를 `_`로 바꾼 값(`RENTAL`, `FIELD_OPS`). `send_request.source_service`에 쓴다 |
 | 알림 종류 코드 | 발행자의 `alertType`을 그대로 `send_request.kind`에 쓴다. notification이 따로 코드를 만들지 않는다 |
@@ -54,7 +54,7 @@
 
 - 14개 모두 일반 세션만 받는다(R-NTF-01). 최초 변경 제한, 준비 확인 대기, 처리 중 제한 세션은 Gateway가 막는다([Gateway API 명세서](../gateway/Gateway_API명세서.md) 1.6, NF-NTF-18). 로그인하지 않은 요청과 끝난 세션도 Gateway가 401로 막는다.
 - notification은 Gateway가 붙인 `X-User-ID`, `X-User-Role`, `X-User-Tenant-ID`, `X-Session-ID`, `X-Session-Absolute-Expires-At`, `X-Account-Status-Version`만 믿는다(Gateway API 명세서 1.2). 청구 운영 담당자의 알림함·팝업도 `/me/notification`을 쓰고, Gateway가 RT-GWY-86·87에서 `BILLING_OPERATOR`의 요청에 계정 상태 버전을 붙인다. 일반 세션과 API별 허용 역할은 Gateway가 확인한다. notification은 본인 자료인지, 해당 자료가 역할·지자체 범위에 드는지 확인한다(공통 규격 2.2, Gateway D-GWY-26).
-- 역할 코드는 account의 값이다: `CITIZEN`, `DRIVER`, `TENANT_MASTER`, `TENANT_GENERAL`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `BILLING_OPERATOR`, `ROOT`. ROOT는 개인 알림함과 팝업이 없어 API-NTF-01~10을 쓰지 못하고(403) 공지 열람(API-NTF-11·12)만 쓴다.
+- 역할 코드는 account의 `CITIZEN`, `DRIVER`, `TENANT_MASTER`, `TENANT_GENERAL`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `BILLING_OPERATOR`, `ROOT`, `ACCOUNT_OPERATOR`다. ROOT는 개인 알림함과 팝업이 없어 API-NTF-01~10을 쓰지 못하고(403) 공지 열람(API-NTF-11·12)만 쓴다. account 운영 담당자(`ACCOUNT_OPERATOR`)는 API-NTF-11·12에서 전체 공지만 본다(D-NTF-54).
 - 청구 운영 담당자(`BILLING_OPERATOR`)의 웹 설정·접속·팝업 및 알림함 요청에는 Gateway가 `X-Account-Status-Version`을 붙이고 값이 없으면 Gateway가 먼저 거절한다(RT-GWY-86·87). notification은 API-NTF-04~10에서 이 값이 없으면 403 `NTF_ACCOUNT_STATUS_VERSION_REQUIRED`로 답한다(기능명세서 0.6 "누락 시 관련 요청을 거절").
 
 ### 1.1 HTTP 요청이 없는 기능
@@ -623,7 +623,10 @@ Authorization: Bearer <access-token>
 
 - GET `/me/notification/notices` · F-NTF-05 공지 게시·열람·삭제(A1-1) · D-NTF-19, R-NTF-07
 - 로그인한 사람에게 게시 중인 공지 가운데 볼 수 있는 것만 게시 시각의 최신순으로 준다. 운영 공지와 약관·정책 변경 공지가 같은 목록에 있다. 14일 제한이 없다. 공지 열람은 개인 알림의 읽음과 별개다.
-- 볼 수 있는 범위(안): 공지의 대상 역할이 비어 있거나 요청자의 역할을 포함하고, 공지의 지자체가 비어 있거나(전국·플랫폼 약관) 지자체 관리자·배송기사의 소속과 같은 것. 시민과 중앙 관리자는 지자체로 거르지 않고 `tenantId`로 좁힐 수 있다.
+- `ACCOUNT_OPERATOR`는 대상 역할과 지역이 모두 비어 있는 전체 공지만 열람한다(D-NTF-54). `audience.roles`에 본인이 포함돼도 역할을 지정한 공지는 볼 수 없다. 역할이나 지역 중 하나라도 지정된 공지는 목록에서 제외하고 본문은 게시 종료 여부와 관계없이 404 `NTF_NOTICE_NOT_FOUND`로 답한다.
+- 나머지 여덟 역할의 열람 범위(안, 기획·운영 협의 전)는 다음과 같다. `audience.roles`가 비어 있거나 본인 역할을 포함해야 한다. 지자체 관리자·배송기사는 전국 공지와 소속 지역이 대상인 공지만 본다. 시민·중앙 관리자·ROOT·청구 운영 담당자는 소속으로 거르지 않는다. 중요 공지의 개인 발송 대상 여부는 열람 조건이 아니다.
+- 운영 공지는 `audience.tenantIds` 전체, 지자체 정책은 저장한 지자체 번호로 지역을 확인한다. 지역 필터를 주면 해당 지역을 명시한 공지만 남기고 전국·플랫폼 약관은 제외한다. 여러 지역에 걸친 공지도 한 번만 주고, 중복된 지역 번호를 제외한 뒤 단일·복수 지역을 구분한다(안).
+- 게시 시각 내림차순, 같은 시각은 공지 번호 오름차순이다. 다음 쪽에서도 종류·지역 필터와 요청자의 역할·소속이 같아야 한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -633,14 +636,15 @@ Authorization: Bearer <access-token>
 | query | cursor | string | N | 다음 쪽 커서 | 이전 응답의 `nextCursor` |
 | query | size | integer | N | 한 쪽 크기 | 1~50, 기본 20 |
 | query | noticeType | string | N | 종류로 좁힘 | `GENERAL`, `IMPORTANT`, `TERMS`, `POLICY` |
-| query | tenantId | string | N | 지자체로 좁힘. 시민·중앙 관리자·ROOT·청구 운영 담당자 | 숫자 세 자리 |
+| query | tenantId | string | N | 지자체로 좁힘. 시민·중앙 관리자·ROOT·청구 운영 담당자만 사용(안) | `001`~`999` |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data[].noticeId | string | N | 공지 번호 |
 | 200 | data[].noticeType | string | N | `GENERAL` 일반 운영, `IMPORTANT` 중요 운영, `TERMS` 플랫폼 약관, `POLICY` 지자체 운영 정책 |
 | 200 | data[].title | string | N | 제목 |
-| 200 | data[].tenantId | string | Y | 지역 범위. 전국·플랫폼 약관은 null |
+| 200 | data[].tenantId | string | Y | 단일 지역 번호. 전국·플랫폼 약관·복수 지역은 null(안) |
+| 200 | data[].tenantIds | string[] | N | 복수 지역일 때만 포함. 대상 지자체 번호 전체(안) |
 | 200 | data[].postedAt | string | N | 게시 시각 |
 | 200 | data[].effectiveAt | string | Y | 약관·정책의 시행 시각. 운영 공지는 null |
 | 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
@@ -648,7 +652,7 @@ Authorization: Bearer <access-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | NTF_INVALID_REQUEST | 커서·크기·종류·지자체 번호 형식 오류 | — |
+| 400 | NTF_INVALID_REQUEST | 커서·크기·종류·지자체 번호 오류, account 운영 담당자의 지역 필터 지정(D-NTF-54), 지자체 관리자·배송기사의 지역 필터 지정(안) | — |
 
 - 로그인 전과 세션 만료 뒤에는 Gateway가 401로 막아 목록·제목·본문이 나가지 않는다(F-NTF-05 E3, NF-NTF-40). 권한이 없는 공지는 오류 없이 목록에서 빠진다(F-NTF-05 E3).
 
@@ -678,7 +682,7 @@ Authorization: Bearer <access-token>
 ### 2.12 API-NTF-12 공지 본문
 
 - GET `/me/notification/notices/{noticeId}` · F-NTF-05 공지 게시·열람·삭제(A1-2) · D-NTF-19
-- 목록에서 고르거나 개인 알림·링크에서 바로 올 때 쓴다. 로그인과 열람 범위를 다시 확인하고 게시 중일 때만 본문을 준다. 이 조회로 개인 알림의 읽음은 바뀌지 않는다.
+- 목록에서 고르거나 개인 알림·링크에서 바로 올 때 쓴다. 2.11과 같은 열람 범위를 다시 확인한 뒤 범위 안에서만 게시 종료를 구분한다. 게시 중일 때만 본문을 준다. 이 조회로 개인 알림의 읽음은 바뀌지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -693,7 +697,8 @@ Authorization: Bearer <access-token>
 | 200 | data.noticeType | string | N | 종류 |
 | 200 | data.title | string | N | 제목 |
 | 200 | data.body | string | N | 본문. 약관·정책 공지는 변경 요약 |
-| 200 | data.tenantId | string | Y | 지역 범위 |
+| 200 | data.tenantId | string | Y | 단일 지역 번호. 전국·플랫폼 약관·복수 지역은 null(안) |
+| 200 | data.tenantIds | string[] | N | 복수 지역일 때만 포함. 대상 지자체 번호 전체(안) |
 | 200 | data.postedAt | string | N | 게시 시각 |
 | 200 | data.effectiveAt | string | Y | 약관·정책의 시행 시각 |
 | 200 | data.documentRef | string | Y | 약관·정책 원문 참조. policy의 공개 열람에서 그 버전을 찾는 값 |
@@ -701,6 +706,7 @@ Authorization: Bearer <access-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | NTF_INVALID_REQUEST | 공지 번호가 UUIDv7 형식이 아님 | — |
 | 404 | NTF_NOTICE_REMOVED | 게시가 종료된 공지(운영자 삭제, 정책 예약 교체·취소). 본문을 주지 않음 | F-NTF-05 E1 |
 | 404 | NTF_NOTICE_NOT_FOUND | 없는 공지이거나 요청자의 열람 범위 밖 | F-NTF-05 E3 |
 
@@ -1165,7 +1171,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·11·13 | 값 수정 뒤 |
+| NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·11·12·13 | 값 수정 뒤 |
 | NTF_NOTICE_SCOPE_REQUIRED | 400 | 중요 공지는 영향받는 지역·역할·대상을 지정해야 합니다. | API-NTF-13 · F-NTF-05 E2 | 범위 지정 뒤 |
 | NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-06(지자체 필터)·09·10·13·14 · R-NTF-01 | 안 함 |
 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 403 | 다시 로그인해 주세요. | API-NTF-04~10 · 0.6 청구 담당자 웹 | 다시 로그인 뒤 |
@@ -1191,7 +1197,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | 지자체 MASTER나 ROOT까지 일반·중요 공지 작성 권한을 확대할지 검토한다. 현재 RT-GWY-81은 중앙 MASTER만 허용 | API-NTF-13·14 | 기획·운영 | 권한 확대 검토 시 |
 | [제안] 웹 접속 등록 후 5초 폴링과 30초 무응답 종료 기준을 부하 시험으로 검토한다 | API-NTF-09·10 | 프론트 | 웹 구현 전 |
 | 앱에서 계정 전환 시에도 `revision`을 유지하는 방법과 `deviceId`의 형식 | API-NTF-01~03 | 한일, 앱 | 앱 구현 전 |
-| 공지의 열람 범위를 `audience`의 역할·지자체로 가르는 기준, 발송 범위의 '영향받는 서비스'를 `sources`로 받는 형식 | API-NTF-11~13 | 한일, 기획·운영 | 공지 화면 설계 전 |
+| account 운영 담당자를 제외한 여덟 역할의 열람 범위와 지역 필터, 복수 지역의 `tenantIds` 응답(2.11·2.12 안), 발송 범위의 '영향받는 서비스'를 `sources`로 받는 형식 | API-NTF-11~13 | 한일, 기획·운영 | 공지 화면 설계 전 |
 | 알림을 열 때의 연결 화면. 화면 경로를 주지 않고 발신 서비스·종류·업무 번호만 줌. 종류별 화면은 앱·웹이 정함(기능명세서 5.2 업무별 연결 화면) | API-NTF-06·08 | 앱·웹, 각 업무 담당 | 화면 설계 때 |
 | [제안] 4.2의 제공 서비스별 대상 범위와 5.5의 묶음 회신 번호·항목·누락 복구를 정한다 | EV-NTF-02 | Rental·Billing·FieldOps·Account | 중요 공지 구현 전 |
 | 발송 유효 시각의 값. 운영 중지·종료 안내는 rental·billing 모두 72시간(안), 그 밖의 24시간(안), field-ops 30분(안), mileage 예산 알림의 다음 달 1일(안) | EV-RNT-07, EV-BIL-03, EV-MIL-02, EV-RPT-01~04, EV-FOP-03 | 기획·운영, 각 발행 담당 | 발송 시험 전 |
