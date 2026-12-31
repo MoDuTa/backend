@@ -100,6 +100,28 @@ class ConfirmMonthlySettlementsSaveErrorTest {
     }
 
     @Test
+    @DisplayName("F-SET-03 E3 월말에 월 정산을 만들지 못했고 나머지를 모두 확정했어도 다음 달 1일에 다시 찾는다")
+    void findsTenantAgainNextMonth() {
+        clock.moveTo(ZonedDateTime.parse("2027-01-31T02:00:00+09:00"));
+        payment.hasPaid(paymentOf("001"));
+        payment.hasPaid(paymentOf("002"));
+        doThrow(new DataAccessResourceFailureException("시험"))
+                .doCallRealMethod()
+                .when(broken)
+                .createIfAbsent("001", DECEMBER);
+
+        confirm.execute();
+
+        assertThat(fixture.count("monthly_settlement")).isEqualTo(1);
+        assertThat(fixture.month("002", DECEMBER)).containsEntry("status", "CLOSED");
+
+        clock.moveTo(ZonedDateTime.parse("2027-02-01T02:00:00+09:00"));
+        confirm.execute();
+
+        assertThat(fixture.month("001", DECEMBER)).containsEntry("status", "CLOSED");
+    }
+
+    @Test
     @DisplayName("F-SET-03 E3 4단계에서 확정을 저장하지 못한 지자체는 집계 중으로 두고 다음 날 확정한다")
     void closesNextDay() {
         for (String tenantId : new String[] {"001", "002"}) {

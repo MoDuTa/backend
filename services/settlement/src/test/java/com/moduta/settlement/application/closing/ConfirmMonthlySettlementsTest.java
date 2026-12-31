@@ -148,7 +148,7 @@ class ConfirmMonthlySettlementsTest {
                         .query(String.class)
                         .list())
                 .containsExactly("OPEN");
-        assertThat(payment.calls()).containsExactly("tenants 2026-12-01");
+        assertThat(payment.calls()).containsExactly("tenants 2026-11-01", "tenants 2026-12-01");
     }
 
     @Test
@@ -409,7 +409,13 @@ class ConfirmMonthlySettlementsTest {
                         .query(String.class)
                         .list())
                 .containsExactly("001 HOLD NO_TENANT_LIST", "002 HOLD NO_TENANT_LIST", "003 CLOSED -");
-        assertThat(payment.calls()).hasSize(4).containsOnly("tenants 2026-12-01");
+        assertThat(payment.calls())
+                .containsExactly(
+                        "tenants 2026-11-01",
+                        "tenants 2026-12-01",
+                        "tenants 2026-12-01",
+                        "tenants 2026-12-01",
+                        "tenants 2026-12-01");
         assertThat(result("001")).containsEntry("hold_reason", "NO_TENANT_LIST").containsEntry("compare_count", 4);
     }
 

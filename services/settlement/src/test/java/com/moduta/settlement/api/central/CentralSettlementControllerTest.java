@@ -148,19 +148,22 @@ class CentralSettlementControllerTest {
     }
 
     @Test
-    @DisplayName("API-SET-03 상태별 합계와 총합을 명세의 필드로 답한다")
+    @DisplayName("API-SET-03 거래가 없는 상태도 0건으로 넣어 세 상태의 합계와 총합을 명세의 필드로 답한다")
     void answersSummary() throws Exception {
         when(getMonthlySettlementSummary.execute(any()))
                 .thenReturn(MonthlySettlementSummaryResult.builder()
                         .fromMonth(NOVEMBER)
                         .toMonth(NOVEMBER)
-                        .byStatus(List.of(ByStatus.builder()
-                                .status(SettlementStatus.CLOSED)
-                                .count(1)
-                                .netCardAmount(1_400)
-                                .netMileageAmount(600)
-                                .settlementAmount(2_000)
-                                .build()))
+                        .byStatus(List.of(
+                                ByStatus.builder().status(SettlementStatus.OPEN).build(),
+                                ByStatus.builder().status(SettlementStatus.HOLD).build(),
+                                ByStatus.builder()
+                                        .status(SettlementStatus.CLOSED)
+                                        .count(1)
+                                        .netCardAmount(1_400)
+                                        .netMileageAmount(600)
+                                        .settlementAmount(2_000)
+                                        .build()))
                         .total(Total.builder()
                                 .count(1)
                                 .netCardAmount(1_400)
@@ -171,7 +174,11 @@ class CentralSettlementControllerTest {
 
         send(SUMMARY + RANGE).andExpect(status().isOk()).andExpect(content().json("""
                         {"data":{"fromMonth":"2026-11","toMonth":"2026-11",
-                                 "byStatus":[{"status":"CLOSED","count":1,"netCardAmount":"1400",
+                                 "byStatus":[{"status":"OPEN","count":0,"netCardAmount":"0",
+                                              "netMileageAmount":"0","settlementAmount":"0"},
+                                             {"status":"HOLD","count":0,"netCardAmount":"0",
+                                              "netMileageAmount":"0","settlementAmount":"0"},
+                                             {"status":"CLOSED","count":1,"netCardAmount":"1400",
                                               "netMileageAmount":"600","settlementAmount":"2000"}],
                                  "total":{"count":1,"netCardAmount":"1400","netMileageAmount":"600",
                                           "settlementAmount":"2000"}}}
