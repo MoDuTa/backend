@@ -28,6 +28,7 @@ public class ReconcileTenant {
     public enum Trigger {
         PUBLIC,
         EVENT,
+        CLOSURE,
         DAILY
     }
 
@@ -92,8 +93,11 @@ public class ReconcileTenant {
                 else if (!"PAUSED".equals(reservation.targetStatus())) throw POL_TENANT_STATUS_UNAVAILABLE.failure();
             }
             var change = new Change(id, latest, applied, status, schedule, source.endedAt());
+            boolean recover = trigger == Trigger.DAILY && !ended;
+            if (recover && (source.checkedAt() == null || source.appliedAt().isAfter(source.checkedAt())))
+                throw POL_TENANT_STATUS_UNAVAILABLE.failure();
             try {
-                apply.execute(change, Mode.RECONCILE);
+                apply.execute(change, recover ? Mode.DAILY : Mode.RECONCILE);
             } catch (RuntimeException failure) {
                 if (ended) apply.execute(change, Mode.KEEP_END);
                 throw failure;

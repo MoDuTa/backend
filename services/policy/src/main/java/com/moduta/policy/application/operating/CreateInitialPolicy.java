@@ -2,10 +2,12 @@ package com.moduta.policy.application.operating;
 
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.common.tenant.TenantStatus;
 import com.moduta.policy.domain.MonthlyOperatingHours;
 import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** F-POL-11 신규 지자체 기본 정책 생성. 같은 이름으로 다시 등록해도 새 지자체 번호의 이력만 본다. */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class CreateInitialPolicy {
     private final JdbcClient jdbc;
     private final OperatingLedger ledger;
@@ -39,14 +42,39 @@ public class CreateInitialPolicy {
                 WHERE s.ended_at IS NULL AND NOT s.is_end_pending AND (coalesce(s.info_change_no, 0) < 1
                     OR coalesce(s.applied_no, 0) < 1 OR coalesce(s.latest_no, 0) < 1)
                 """).param("tenant", tenantId).param("name", tenantName).update();
-        boolean skip =
-                jdbc.sql("""
-                SELECT ended_at IS NOT NULL OR is_end_pending OR EXISTS (
-                    SELECT FROM document_version WHERE tenant_id = :tenant
-                ) FROM tenant_snapshot WHERE tenant_id = :tenant FOR UPDATE
-                """).param("tenant", tenantId).query(Boolean.class).single();
-        if (skip) return;
+        boolean eligible = jdbc.sql("""
+                SELECT ended_at IS NULL AND NOT is_end_pending AND (latest_no=1 OR is_import_open)
+                FROM tenant_snapshot WHERE tenant_id=? FOR UPDATE
+                """).param(tenantId).query(Boolean.class).single();
+        if (eligible && !hasHistory(tenantId)) create(tenantId);
+    }
 
+    // F-POL-16이 동일 지자체의 잠금과 사본 행을 잡고 상태를 반영한 뒤 호출한다.
+    void recover(ApplyTenantStatus.Change source) {
+        String id = source.id();
+        boolean current = jdbc.sql("""
+                SELECT applied_no=? AND ended_at IS NULL AND NOT is_end_pending AND is_import_open=?
+                FROM tenant_snapshot WHERE tenant_id=?
+                """)
+                .params(source.applied(), source.status() == TenantStatus.READY, id)
+                .query(Boolean.class)
+                .single();
+        if (!current || hasHistory(id)) return;
+        if (source.status() == TenantStatus.REGISTERED || source.status() == TenantStatus.READY) {
+            create(id);
+        } else if (source.status() == TenantStatus.ACTIVE || source.status() == TenantStatus.PAUSED) {
+            log.warn("F-POL-16 운영 정책 이력 누락으로 운영 확인 필요 tenantId={} status={}", id, source.status());
+        }
+    }
+
+    private boolean hasHistory(String tenantId) {
+        return jdbc.sql("SELECT EXISTS (SELECT FROM document_version WHERE tenant_id=?)")
+                .param(tenantId)
+                .query(Boolean.class)
+                .single();
+    }
+
+    private void create(String tenantId) {
         var now = OffsetDateTime.ofInstant(databaseTime.now(), OperatingChange.KST);
         var rule = json.createObjectNode();
         rule.putNull("chargeUnitMinutes");

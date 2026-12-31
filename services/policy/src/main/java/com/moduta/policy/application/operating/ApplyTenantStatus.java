@@ -17,6 +17,7 @@ public class ApplyTenantStatus {
     private final JdbcClient jdbc;
     private final DatabaseTime time;
     private final TerminateReservations reservations;
+    private final CreateInitialPolicy initial;
 
     public record Change(
             String id,
@@ -28,6 +29,7 @@ public class ApplyTenantStatus {
 
     public enum Mode {
         RECONCILE,
+        DAILY,
         KEEP_END
     }
 
@@ -42,6 +44,13 @@ public class ApplyTenantStatus {
         jdbc.sql("INSERT INTO tenant_snapshot(tenant_id) VALUES (?) ON CONFLICT DO NOTHING")
                 .param(id)
                 .update();
+        reflect(change, mode);
+        // 상태 번호가 그대로여도 최초 생성이 누락될 수 있다. 같은 잠금 안에서 조회 결과를 재사용한다.
+        if (mode == Mode.DAILY) initial.recover(change);
+    }
+
+    private void reflect(Change change, Mode mode) {
+        String id = change.id();
         record State(
                 long latest,
                 long applied,
@@ -99,7 +108,7 @@ public class ApplyTenantStatus {
                     .param("tenant", id)
                     .update();
         }
-        if (end != null && mode == Mode.RECONCILE) {
+        if (end != null && mode != Mode.KEEP_END) {
             var now = time.now().atOffset(OperatingChange.KST);
             reservations.cancel(id, end, now);
             jdbc.sql("UPDATE tenant_snapshot SET reconciled_at=? WHERE tenant_id=?")
