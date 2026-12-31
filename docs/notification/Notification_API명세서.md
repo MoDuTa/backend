@@ -323,7 +323,8 @@ Content-Type: application/json
 ### 2.6 API-NTF-06 알림 목록
 
 - GET `/me/notification/notifications` · F-NTF-02 내 알림 확인(기본 흐름 1·2, A2) · D-NTF-02·07·37
-- 자체 기록만으로 답한다. 업무 서비스를 부르지 않는다(NF-NTF-33). 처음 저장한 시각부터 14일 미만인 알림을 수신 시각의 최신순으로 준다. 목록 조회로 읽음 상태는 바뀌지 않는다(R-NTF-05).
+- 자체 기록만으로 답한다. 업무 서비스를 부르지 않는다(NF-NTF-33). 처음 저장한 시각부터 14일 미만인 알림을 수신 시각 내림차순, 같은 시각이면 알림 번호 오름차순으로 준다. 목록 조회로 읽음 상태는 바뀌지 않는다(R-NTF-05).
+- API-NTF-06~08의 일반 세션과 허용 역할은 Gateway가 확인한다(RT-GWY-87, D-GWY-26). notification은 Gateway가 보낸 계정·역할·소속으로 수신 범위를 정한다. 청구 담당자의 로그인 당시 계정 상태 버전은 필수다. 최신 배정과 세 버전의 일치는 팝업 전달과 청구 업무 접근 때 확인하므로 이전 배정 이력도 알림함에 남는다.
 - 보이는 범위(R-NTF-01·03)
 
 | 역할 | 보이는 알림 |
@@ -341,7 +342,7 @@ Content-Type: application/json
 | header | X-Account-Status-Version | integer | 조건부 | 로그인 당시 계정 상태 버전 | `BILLING_OPERATOR`면 필수 |
 | query | cursor | string | N | 다음 쪽 커서 | 이전 응답의 `nextCursor` |
 | query | size | integer | N | 한 쪽 크기 | 1~50, 기본 20 |
-| query | tenantId | string | N | 지자체로 좁힘. 중앙 관리자만 | 숫자 세 자리 |
+| query | tenantId | string | N | 지자체로 좁힘. 중앙 관리자만 | 숫자 세 자리(001~999) |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -365,7 +366,8 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | NTF_INVALID_REQUEST | 커서·크기·지자체 번호 형식 오류 | — |
-| 403 | NTF_ROLE_NOT_ALLOWED | ROOT, 또는 중앙 관리자가 아닌데 `tenantId`를 줌 | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | ROOT 등 허용하지 않은 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-87 |
+| 403 | NTF_ROLE_NOT_ALLOWED | 중앙 관리자가 아닌데 `tenantId`를 줌 | R-NTF-01 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 
 - 알림이 없으면 빈 배열이다(A2). 오류가 아니다.
@@ -419,7 +421,7 @@ Authorization: Bearer <access-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 403 | NTF_ROLE_NOT_ALLOWED | ROOT | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | ROOT 등 허용하지 않은 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-87 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 
 ```http
@@ -462,13 +464,14 @@ Authorization: Bearer <access-token>
 | 200 | data.tenantId | string | Y | 원인 지자체 번호 |
 | 200 | data.businessId | string | Y | 관련 업무의 번호. 없으면 본문만 보여 줌 |
 | 200 | data.noticeId | string | Y | 중요 운영 공지의 공지 번호. 있으면 API-NTF-12로 연결 |
-| 200 | data.params | object | N | `send_request.payload` 중 문구용 값만 반환. `RETURN_DONE`의 측정용 `lockReceivedAt`은 제외. 문구용 값이 없으면 빈 객체 |
+| 200 | data.params | object | N | `send_request.payload` 중 종류별 문구용 값만 반환. 측정·전달·순서 판정 값(`lockReceivedAt`, `channel`, `assignSeq` 등)은 제외하고 `RETURN_DONE`의 미확정 요금(`feeAmount`)은 null로 유지. 문구용 값이 없으면 빈 객체 |
 | 200 | data.linkStatus | string | N | `ACTIVE` 연결 가능, `RELEASED` 청구 배정이 해제됨, `REASSIGNED` 청구 배정이 다른 담당자로 바뀜, `NONE` 연결 업무 없음. `RELEASED`·`REASSIGNED`이면 변경 표시만 보여 주고 업무로 연결하지 않음 |
 | 200 | data.markReason | string | Y | 이력 표시(API-NTF-06과 같음) |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 403 | NTF_ROLE_NOT_ALLOWED | ROOT | R-NTF-01 |
+| 400 | NTF_INVALID_REQUEST | 알림 번호가 UUIDv7 형식이 아님 | — |
+| 403 | GWY_FORBIDDEN | ROOT 등 허용하지 않은 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-87 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 | 404 | NTF_NOTIFICATION_NOT_FOUND | 요청한 계정이 볼 수 있는 범위에 그 알림이 없음(없는 번호, 다른 계정·관할·역할의 알림). 본문을 주지 않고 읽음과 건수를 바꾸지 않음 | F-NTF-02 E1 |
 | 404 | NTF_NOTIFICATION_EXPIRED | 볼 수 있는 알림이지만 처음 저장한 뒤 14일이 됨. 본문을 주지 않고 읽음과 건수를 바꾸지 않음. 미처리 업무는 해당 서비스의 업무 목록에서 확인 | F-NTF-02 E1 |
@@ -1162,9 +1165,9 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·11·13 | 값 수정 뒤 |
+| NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·11·13 | 값 수정 뒤 |
 | NTF_NOTICE_SCOPE_REQUIRED | 400 | 중요 공지는 영향받는 지역·역할·대상을 지정해야 합니다. | API-NTF-13 · F-NTF-05 E2 | 범위 지정 뒤 |
-| NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-04~10·13·14 · R-NTF-01 | 안 함 |
+| NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-06(지자체 필터)·09·10·13·14 · R-NTF-01 | 안 함 |
 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 403 | 다시 로그인해 주세요. | API-NTF-04~10 · 0.6 청구 담당자 웹 | 다시 로그인 뒤 |
 | NTF_NOTIFICATION_NOT_FOUND | 404 | 확인할 수 없는 알림입니다. | API-NTF-08 · F-NTF-02 E1 | 안 함 |
 | NTF_NOTIFICATION_EXPIRED | 404 | 조회 기간이 지난 알림입니다. 처리할 업무는 해당 메뉴에서 확인해 주세요. | API-NTF-08 · F-NTF-02 E1 | 안 함 |
@@ -1175,7 +1178,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | NTF_SESSION_ENDED | 409 | 다시 로그인해 주세요. | API-NTF-02·03 · F-NTF-01 E2 | 다시 로그인 뒤 |
 | NTF_IDEMPOTENCY_KEY_CONFLICT | 409 | 이전 요청과 내용이 다릅니다. | API-NTF-13 | 기존 내용 확인 |
 
-- 401(로그인 필요, 세션 만료)과 제한 세션과 API-NTF-01~03의 역할 거절(403), 경로에 없는 요청, 본문 크기 초과는 Gateway가 `GWY_...` 코드로 답한다(Gateway API 명세서 6장). F-NTF-05 E3의 "로그인 전·세션 만료 뒤"와 F-NTF-02 A1·A3의 "일반 세션이 아님"이 여기에 해당한다.
+- 로그인 필요·세션 만료(401), 제한 세션·API-NTF-01~08의 허용 역할 위반(403), 경로에 없는 요청, 본문 크기 초과는 Gateway가 `GWY_...` 코드로 답한다(Gateway API 명세서 6장). F-NTF-05 E3의 "로그인 전·세션 만료 뒤"와 F-NTF-02 A1·A3의 "일반 세션이 아님"이 여기에 해당한다.
 - 예외 흐름 19개의 대응: F-NTF-01 E1~E4는 API-NTF-03의 응답 값(E2는 `NTF_SESSION_ENDED`도), F-NTF-02 E1은 오류 코드 둘, E2는 `linkStatus`와 상대 서비스의 응답, F-NTF-05 E1~E3은 오류 코드 셋과 Gateway의 401, F-NTF-03 E1~E6·F-NTF-04 E1~E2·F-NTF-06 E1~E2는 5.6이다.
 
 ## 7. 미정

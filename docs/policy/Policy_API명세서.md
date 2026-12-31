@@ -74,7 +74,7 @@
 - 본인 자료인지, 자기 지자체 자료인지는 policy가 다시 확인한다. `/admin`의 대상 지자체는 `X-User-Tenant-ID` 하나뿐이고 본문이나 쿼리로 다른 지자체를 고를 수 없다. policy까지 온 관할 밖 요청은 거절하고 EV-POL-02에 접근 거부로 남긴다.
 - 번호는 문자열이다. 버전·예약·목록·변경 번호는 policy가 발급한 소문자 UUIDv7 36자, 회원 번호와 가입 요청 번호·가입 절차 식별값은 account가 발급한 40자 이하 문자열, 지자체 번호는 `001`~`999`다. 상품 코드는 40자 이하, 상품 이름은 100자 이하다.
 - 시각은 ISO 8601 한국 시간대 표기, 금액은 원 단위 JSON 정수, 변경 순서는 JSON 정수다(공통 규격 1장). 응답 표의 NULL Y는 값이 없을 때 null을 보낸다는 뜻이다.
-- 모든 API에 6장의 공통 오류(400 `POL_INVALID_INPUT`, 403 `POL_FORBIDDEN`)가 더해진다. 401과 역할 불일치의 403은 Gateway가 답한다. 실패 응답은 `code`, `message`, `requestId`뿐이다(공통 규격 6장).
+- 모든 API에 6장의 공통 오류(400 `POL_INVALID_INPUT`, 403 `POL_FORBIDDEN`)가 더해진다. 외부 API의 401과 역할 불일치의 403은 Gateway가 답한다. 내부 API의 인증 실패는 공통 내부 인증 필터가 401로 답한다. 실패 응답은 `code`, `message`, `requestId`뿐이다(공통 규격 6장).
 - 지자체 상태가 필요한 공개 조회(API-POL-01~03)는 Redis의 상태·판정값을 참고하고, 값이 없거나 모순되거나 읽지 못할 때 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다(R-POL-05). API-POL-01·02는 종료 대조를 마치지 않은 지자체에서 Redis가 종료를 가리키거나 종료 예정 시각이 지났거나 종료 확인이 보류된 때도 한 번 확인한다. F-POL-16 지자체 변경 반영과 정기 대조로 해당 예약을 정정한 뒤 목록과 원문을 읽는다. 원본 응답의 상태·판정값·최신 변경 번호·현재 적용 번호·적용 시각이 빠지거나 종료 상태에서 실제 종료 시각이 빠지면 503 `POL_TENANT_STATUS_UNAVAILABLE`로 답한다. 공개 여부는 `operationStatus`(`REGISTERED`·`READY`면 숨김), 구매 가능은 `flags.isPurchaseAllowed`로 본다. 내부 API(API-POL-16~20)는 policy의 기록만으로 답하고 다른 서비스를 부르지 않는다(NF-POL-04).
 
 **상태·코드 값**
@@ -1815,9 +1815,11 @@ X-Tenant-ID: 001
 
 ### 3.5 API-POL-20 기존 정책 초안 접수(연동 제안)
 
-- POST `/internal/policy/imports` · F-POL-18 · R-POL-07, D-POL-22·23
+- POST `/internal/policy/imports` · F-POL-18 · R-POL-07, D-POL-22·23·25
 - 지역 integration이 준비 단계에서 지자체 전체 최신본을 보낸다. 전송 전 지역에서 별도로 API-TNT-29의 READY와 적용 번호를 확인하는 안이다. policy는 자체 사본만 대조하며 내부 호출을 이어 가지 않는다. 실제 확정은 API-POL-22에서 다시 검증한다.
-- 동일 지역·차수와 정규화한 내용이 같으면 최초 접수 결과를 반환한다. 같은 차수에 다른 내용은 거절한다. 정정은 더 큰 차수와 새 키로 전량 전송한다. 3초 무응답은 같은 키·본문으로 재확인한다. 일시 보류는 확정 응답으로 고정하지 않는다.
+- 동일 지역·차수와 정규화한 내용이 같으면 최초 접수 결과를 반환한다. 각 기관·시스템의 상품 후보는 `productCode`로 정렬해 비교하므로 배열 순서만 바뀌어도 같은 내용이다. 같은 차수에 다른 내용은 거절한다. 정정은 더 큰 차수와 새 키로 전량 전송한다. 3초 무응답은 같은 키·본문으로 재확인한다. 일시 보류는 확정 응답으로 고정하지 않는다.
+- 지역 토큰이 X-Tenant-ID와 맞지 않으면 공통 내부 인증에서 401로 거절한다. 인증된 지역과 본문의 지자체가 다르면 403으로 거절한다.
+- 정정본에는 직전 최신 차수의 기관·시스템 조합을 모두 포함한다. 자료를 받지 못한 기관도 근거와 확인 사항을 보낸다. 최초 대상 기관 명단은 policy에 없어 첫 전송의 명단 대조는 7장에서 협의한다.
 - 기관·시스템별로 한 행을 보낸다. 미지원·기관 간 충돌·누락은 모두 issues에 모은다. 기관별 고유 조합과 항목 키를 기준으로 정렬한 뒤 동일 내용을 대조한다. issueKey에 REFUND·THEFT·LOSS를 사용할 수 없다. 원문·구조화 값은 개인정보를 제거한 허용 항목만 받는다. 원문은 참고 전용이다. 원문 미제공은 null, 판매 상품 없음은 빈 배열이다. 기관 자체가 빠진 부분 전송은 허용하지 않는다. 개인정보·결제 내역·동의 기록을 보내지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1837,7 +1839,7 @@ X-Tenant-ID: 001
 | body | sources[].referenceText | string 또는 null | Y | 참고용 운영 원문 | 없으면 null |
 | body | sources[].rule | object | Y | 운영 조건 후보 | 1.3의 요금·환불·도난·분실·월별 운영시간·휴무 필드. 변환 불가 항목은 생략하고 사유 필수 |
 | body | sources[].rule.monthlyOperatingHours | object[] | 조건부 | 기관별 시간표 후보 | 연간 운영 조건을 모두 확인하고 [1.3](#pol-version-fields)으로 변환할 수 있으면 필수. 연중 24시간 운영이 확인되면 `[]`을 보낸다. 미제공·일부 누락·변환 불가이면 필드를 생략하고 `sources[].issues`에 사유를 남긴다 |
-| body | sources[].products[] | array | Y | 상품 후보 | 1.3 상품 필드. 미지원은 issues에 기록 |
+| body | sources[].products[] | array | Y | 상품 후보 | 1.3 상품 필드. 같은 기관·시스템의 배열 안에서 `productCode`는 상품 내용과 `issues` 유무에 관계없이 중복 금지. 미지원은 issues에 기록 |
 | body | sources[].issues[] | array | Y | 항목별 확인 사항 | issueKey(지역 내 해당 차수 고유 문자열), reason(누락·충돌·미지원 사유). 없으면 빈 배열 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -1847,8 +1849,10 @@ X-Tenant-ID: 001
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | POL_INVALID_INPUT | 기관 중복·누락, 시간표 형식 오류, 시간표와 누락 사유 모두 미제공 또는 비허용 자료 | F-POL-18 E1 |
-| 403 | POL_TENANT_MISMATCH | 호출 지역 불일치 | F-POL-18 E1 |
+| 400 | POL_INVALID_INPUT | 기관 중복·누락, 같은 기관·시스템 안의 상품 코드 중복, 확인 사유 없는 기관 간 운영 조건·동일 코드 상품 충돌, 시간표 형식 오류, 시간표와 누락 사유 모두 미제공 또는 비허용 자료 | F-POL-18 E1 |
+| 401 | POL_INTERNAL_AUTH_REQUIRED | 내부 인증 누락·실패 | F-POL-18 E1 |
+| 403 | POL_FORBIDDEN | 지역 integration 외의 인증된 호출자 | F-POL-18 E1 |
+| 403 | POL_TENANT_MISMATCH | 인증된 지역과 본문 지자체 불일치 | F-POL-18 E1 |
 | 409 | POL_IMPORT_CONFLICT | 차수 역행·내용 충돌 | F-POL-18 E2 |
 | 409 | POL_KEY_CONFLICT | 같은 키의 다른 본문 | F-POL-18 E2 |
 | 409 | POL_TENANT_NOT_SAVABLE | 실제 종료 또는 준비 적용 번호 불일치 | F-POL-18 E3 |
@@ -2223,7 +2227,8 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
 | POL_INVALID_INPUT | 400 | 입력값을 확인해 주세요. | 전체. API-POL-08·09 F-POL-05 E2, API-POL-06·10 F-POL-06 E2, API-POL-20 F-POL-18 E1, API-POL-12·13 F-POL-07 E3(분실 기준 범위, 월별 운영시간·휴무 입력 오류) | 고쳐서 다시 |
-| POL_FORBIDDEN | 403 | 권한이 없습니다. | API-POL-05~15·20~22. F-POL-06·17·18 E1, R-POL-01, 접근 거부는 EV-POL-02 | 안 됨 |
+| POL_INTERNAL_AUTH_REQUIRED | 401 | 내부 인증이 필요합니다. | 내부 API 공통 인증 실패. API-POL-20 F-POL-18 E1 | 인증 확인 뒤 |
+| POL_FORBIDDEN | 403 | 권한이 없습니다. | API-POL-05~15·20~22. F-POL-06·17·18 E1, R-POL-01, 관리자 접근 거부는 EV-POL-02 | 안 됨 |
 | POL_TENANT_MISMATCH | 403 | 대상 지자체가 호출 지역과 다릅니다. | API-POL-18·19 F-POL-14 제공 범위, API-POL-20 F-POL-18 E1 | 안 됨 |
 | POL_IMPORT_NOT_FOUND | 404 | 검토할 이관 자료가 없습니다. | API-POL-21·22 F-POL-17 E1 | 수신 확인 뒤 |
 | POL_IMPORT_CONFLICT | 409 | 최신 원본 차수와 확정 여부를 확인해 주세요. | API-POL-20 F-POL-18 E2, API-POL-22 F-POL-17 E3 | 최신본 조회 |
@@ -2272,7 +2277,7 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| [제안] 준비 단계 자동 수집, 기관별 출처·단위·전체 차수와 정정 전달 보장, 월별 운영시간·휴무 후보와 누락 사유, 미지원 항목 및 비교 화면 | API-POL-20·21·22, API-POL-17 | integration·웹·공통 설계 담당 | 전환 시험 전 |
+| [제안] 준비 단계 자동 수집, 최초 전체 기관 명단 대조 책임, 참고 원문의 개인정보 제거 책임과 허용 범위, 기관별 출처·단위 변환·전체 차수와 정정 전달 보장, 월별 운영시간·휴무 후보와 누락·충돌 항목별 사유를 확인 키에 연결하는 방법, 미지원 항목 및 비교 화면 | API-POL-20·21·22, API-POL-17 | integration·웹·공통 설계 담당 | 전환 시험 전 |
 | 시행 직전 취소 누락의 재확인 절차(기능명세서 5.2). `TERMINATE`인 EV-POL-03을 시행 여부와 무관하게 빼는 것은 rental·billing 모두 확정 | EV-POL-03, API-POL-19 | rental·billing, 공통 설계 9·10장 | 사본 대조 확정 때 |
 | 월별 운영시간·휴무 사본을 사전 조회와 첫 승인 때 각각 확인하도록 D-RNT-90 적용 범위 협의 | EV-POL-01, API-POL-19 | 지역 rental | 신규 대여 연동 전 |
 | 지역 rental의 정기 대조 1시간(안)과 거절 직후 복구의 같은 지자체 10분 1회(안) | API-POL-18·19 | rental(D-RNT-116·135) | 부하 측정 뒤 |
