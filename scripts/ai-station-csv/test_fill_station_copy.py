@@ -104,11 +104,13 @@ class FillStationCopyTest(unittest.TestCase):
         self.fill()
         self.assertEqual(first, (self.copied(), self.stock()))
 
-    def test_stock_within_racks_and_mixed(self):
-        self.write(*(station(str(number), capacity="3") for number in range(100, 200)))
+    def test_stock_from_empty_to_four_times_racks(self):
+        self.write(*(station(str(number), capacity="3") for number in range(100, 600)))
         self.fill()
         stock = [line.split("|") for line in self.stock()]
-        self.assertEqual({"0", "1", "2", "3"}, {count for _, count, _, _, _ in stock})
+        counts = [int(count) for _, count, _, _, _ in stock]
+        self.assertEqual({0, 1, 2, 3, 6, 9, 12}, set(counts))
+        self.assertLess(sum(count > 3 for count in counts), 50)
         self.assertEqual({("1", "t", "t")}, {tuple(rest) for _, _, *rest in stock})
 
     def test_new_file_replaces_old(self):
@@ -123,12 +125,13 @@ class FillStationCopyTest(unittest.TestCase):
         self.write(station("103"), station("104"))
         self.fill()
         before = self.copied(), self.stock()
-        line = self.file.read_text(encoding="utf-8").splitlines()[1]
-        with self.file.open("a", encoding="utf-8") as stream:
-            stream.write(line + "\n")
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            self.fill()
-        self.assertEqual(before, (self.copied(), self.stock()))
+        text = self.file.read_text(encoding="utf-8")
+        line = text.splitlines()[1]
+        for change in (text + line + "\n", text.replace(line.split(",")[-2], "", 1)):
+            self.file.write_text(change, encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                self.fill()
+            self.assertEqual(before, (self.copied(), self.stock()))
 
     def test_keeps_other_stations(self):
         self.sql(f"INSERT INTO station_copy (station_id, latitude, longitude, rack_count, status, station_version)"
@@ -158,7 +161,11 @@ class FillStationCopyTest(unittest.TestCase):
         self.write(station("103"))
         text = self.file.read_text(encoding="utf-8")
         line = text.splitlines()[1]
+        center = line.split(",")[-2]
         for change, message in [
+            (text.replace(center, ""), "담당 센터 번호 확인 필요"),
+            (text.replace(center, "center-1"), "담당 센터 번호 확인 필요"),
+            (text.replace(f",{center},103", ""), "담당 센터 번호 확인 필요"),
             (text.replace(line[:40], REAL_ID), "시험용 번호가 아님"),
             (text + line.replace("001-", "002-", 1) + "\n", "지자체가 하나가 아님"),
             (text.splitlines()[0] + "\n", "지자체가 하나가 아님"),
