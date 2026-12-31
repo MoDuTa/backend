@@ -1504,7 +1504,7 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| 미구현 업무 도입 시 자동 재개되지 않는 작업을 어떻게 재개할까? TENANT 작업 중 PAUSED이고 마지막 `recovery_history.result_code`가 UNSUPPORTED인 건만 대상으로 현재 적용 번호·실행 조건·미완료 여부를 재검증한 뒤 재예약한다. 충돌·전송 자격 소멸을 뜻하는 ITG_RECOVERY_STOPPED만으로 판단하지 않는다. | recovery_task, recovery_history, tenant_followup | Integration·운영 | 각 업무 도입 전 |
+| F-ITG-15 정기 실행에서 Integration이 완전히 구현된 단계만 재개한다(현재 종료 후 STOP_REGISTRATION과 CHECK_SENT_ASSETS). TENANT 작업 중 PAUSED이고 마지막 `recovery_history.result_code`가 UNSUPPORTED인 건만 대상으로 현재 적용 번호·실행 조건·미완료 여부를 재검증한 뒤 재예약한다. 충돌·전송 자격 소멸을 뜻하는 ITG_RECOVERY_STOPPED만으로 판단하지 않는다. | recovery_task, recovery_history, tenant_followup | Integration·운영 | 각 업무 도입 전 |
 | 철회 정정본 제공 기한과 기존 기관 접수 종료 뒤 철회 접수 창구·본인 확인·전달 절차는? REVOKED 정정본·반영분 유지·미전송분 파기·처리 종료는 확정이다. | `migration_member` · D-ITG-47 | 기존 기관·Account·승계 서비스 | 회원 자료 수집 전 |
 | 종료 확정본의 빠진 회원 사유 목록(`DROPPED`)을 어떤 형식으로 받을까? 등록 응답을 잃은 회원이 빠졌을 때 종료 요청의 `NOT_FOUND`는 어떻게 닫을까? | `migration_file`, `transfer_request` · API-ACC-93 | 기존 기관·Account | 회원 자료 수집 전 |
 | Account 최신 EV-ACC-12·13·14 및 API-ACC-62·93·94의 통합 시험은? 필드·경로는 제공자 원본을 따른다. | `member_origin`·`migration_member` · EV-ACC-12·13·14, API-ACC-62 | Account·인프라 | 실자료 연동 전 |
