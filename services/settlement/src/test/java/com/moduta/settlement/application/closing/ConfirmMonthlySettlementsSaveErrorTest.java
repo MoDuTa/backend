@@ -31,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -138,22 +139,49 @@ class ConfirmMonthlySettlementsSaveErrorTest {
         assertThat(fixture.month("001", month)).containsEntry("status", "CLOSED");
     }
 
-    @Test
-    @DisplayName("F-SET-03 E3 월 정산이 하나도 없는 달에서 월말에 만들지 못했어도 다음 달 1일에 다시 찾는다")
-    void findsOnlyTenantAgainNextMonth() {
+    @ParameterizedTest
+    @CsvSource({
+        "2026-12-01, 2027-02-01T02:00:00+09:00",
+        "2026-11-01, 2027-02-01T02:00:00+09:00",
+        "2026-11-01, 2027-06-01T02:00:00+09:00"
+    })
+    @DisplayName("F-SET-03 E3 월 정산이 하나도 없는 달에서 월말에 만들지 못했어도 달이 바뀐 뒤에 다시 찾는다")
+    void findsOnlyTenantAgainNextMonth(LocalDate month, String nextRunAt) {
         clock.moveTo(ZonedDateTime.parse("2027-01-31T02:00:00+09:00"));
-        payment.hasPaid(paymentOf("001"));
+        payment.hasPaid(paymentOf("001", month.atTime(12, 0).atOffset(ZoneOffset.ofHours(9))));
         doThrow(new DataAccessResourceFailureException("시험"))
                 .doCallRealMethod()
                 .when(broken)
-                .createIfAbsent("001", DECEMBER);
+                .createIfAbsent("001", month);
         confirm.execute();
         assertThat(fixture.count("monthly_settlement")).isZero();
 
-        clock.moveTo(ZonedDateTime.parse("2027-02-01T02:00:00+09:00"));
+        clock.moveTo(ZonedDateTime.parse(nextRunAt));
+        confirm.execute();
+
+        assertThat(fixture.month("001", month)).containsEntry("status", "CLOSED");
+    }
+
+    @Test
+    @DisplayName("F-SET-03 E3 확인할 달을 남기지 못한 날에도 집계 중인 달은 확정하고, 남기지 못한 달은 다음 날 확인한다")
+    void addsMonthsNextDay() {
+        payment.hasPaid(paymentOf("001"));
+        reflectCollection.execute(paymentOf("001"));
+        payment.hasPaid(paymentOf("002", PAID_AT.minusMonths(1)));
+        doThrow(new DataAccessResourceFailureException("시험"))
+                .doCallRealMethod()
+                .when(brokenLists)
+                .addMonthsUntil(any());
+
         confirm.execute();
 
         assertThat(fixture.month("001", DECEMBER)).containsEntry("status", "CLOSED");
+        assertThat(fixture.count("monthly_settlement")).isEqualTo(1);
+
+        clock.advance(Duration.ofDays(1));
+        confirm.execute();
+
+        assertThat(fixture.month("002", DECEMBER.minusMonths(1))).containsEntry("status", "CLOSED");
     }
 
     @Test

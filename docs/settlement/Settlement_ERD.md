@@ -80,7 +80,7 @@ erDiagram
 | `pending_refund` | 원 수납 항목보다 먼저 도착해 어떤 합계에도 넣지 않은 환불 | 환불 항목(대기) | `central_settlement` | 평소 0에 가까움. 원 수납이 오면 지움 |
 | `anomaly_case` | 반영하지 않고 격리한 수납·환불 한 건 | 이상 건 | `central_settlement` | 평소 0. 생기면 ROOT가 확인 |
 | `reconciliation_result` | 지자체·정산월을 payment와 비교한 그날의 결과 | 대사 결과 | `central_settlement` | 확정 전인 지자체·달 × 재확인한 날 수. 대부분 한 달에 한 행 |
-| `monthly_tenant_list` | payment의 지자체 목록을 받아 월 정산을 모두 만든 정산월 | 지자체 목록 확인 | `central_settlement` | 끝난 달마다 한 행. 한 해 12행 |
+| `monthly_tenant_list` | 빠진 지자체를 확인할 정산월과, 월 정산을 모두 만든 시각 | 지자체 목록 확인 | `central_settlement` | 끝난 달마다 한 행. 한 해 12행 |
 
 실제 숫자는 이용 규모 가정이 정해지면 채웁니다(7장).
 
@@ -444,7 +444,7 @@ payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `settlement_month` | date | N | 없음 | 정산월. KST 그달 1일 | F-SET-03 |
-| `saved_at` | timestamptz | N | 없음 | payment의 지자체 목록에 있는 월 정산을 모두 만든 시각 | F-SET-03 |
+| `saved_at` | timestamptz | Y | 없음 | payment의 지자체 목록에 있는 월 정산을 모두 만든 시각. 비어 있으면 아직 모두 만들지 못함 | F-SET-03 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -452,11 +452,19 @@ payment를 다시 부른 횟수(5분 간격 3번)는 저장하지 않습니다. 
 |---|---|---|---|---|
 | PK | `pk_monthly_tenant_list` | `settlement_month` | 달마다 한 행. pod 2개가 함께 기록해도 한 행 | D-SET-05 |
 | CHECK | `ck_mtl_month` | `EXTRACT(DAY FROM settlement_month) = 1` | 정산월은 그달 1일로만 저장 | D-SET-01 |
-| CHECK | `ck_mtl_saved` | `(saved_at AT TIME ZONE 'Asia/Seoul')::date >= (settlement_month + INTERVAL '1 month')::date` | 끝나지 않은 달을 완료로 기록하지 못함. 거래가 더 늘 수 있는 달의 목록은 완료가 아님 | D-SET-05 |
+| CHECK | `ck_mtl_saved` | `(saved_at AT TIME ZONE 'Asia/Seoul')::date >= (settlement_month + INTERVAL '1 month')::date` | 끝나지 않은 달을 완료로 바꾸지 못함. 거래가 더 늘 수 있는 달의 목록은 완료가 아님. 비어 있으면 검사하지 않음 | D-SET-05 |
 
-**빠진 지자체 찾기(F-SET-03 1단계).** 목록을 볼 달은 `monthly_settlement`의 가장 이른 정산월부터 지난달까지 가운데 여기에 행이 없는 달입니다. 월 정산이 하나도 없는 달에서 만들지 못했을 때도 찾도록 늦어도 지지난달부터 봅니다. payment의 지자체 목록을 받아 `INSERT INTO monthly_settlement … ON CONFLICT DO NOTHING`을 지자체마다 따로 커밋하고, **모두 성공했을 때만** 그 뒤에 `INSERT INTO monthly_tenant_list … ON CONFLICT DO NOTHING`으로 남깁니다. 한 지자체라도 만들지 못했거나 목록을 받지 못했거나 그 사이 pod가 죽으면 행이 없으므로, 달이 몇 번 바뀌어도 다음 날 목록부터 다시 봅니다. 목록에 지자체가 없는 달도 남깁니다.
+**빠진 지자체 찾기(F-SET-03 1단계).** 순서가 중요합니다.
 
-실패한 달이 아니라 끝낸 달을 남깁니다. 월 정산을 만들지 못한 까닭이 DB 오류면 실패했다는 기록도 남기지 못하기 때문입니다. 행이 있는 달은 목록을 다시 묻지 않습니다. 끝난 달에는 payment의 거래가 거슬러 들어오지 않습니다(Payment API-PAY-12). 확정하지 못한 지자체의 재확인은 이 테이블과 관계없이 `monthly_settlement`의 상태로 정합니다.
+1. 확인할 달을 `saved_at` 없이 먼저 커밋합니다. `monthly_settlement`의 가장 이른 정산월(늦어도 지지난달)부터 지난달까지 가운데 여기에 없는 달을 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다.
+2. `saved_at`이 비어 있는 달마다 payment의 지자체 목록을 받아 `INSERT INTO monthly_settlement … ON CONFLICT DO NOTHING`을 지자체마다 따로 커밋합니다.
+3. **모두 성공했을 때만** `saved_at`을 채웁니다. 목록에 지자체가 없는 달도 채웁니다.
+
+한 지자체라도 만들지 못했거나 목록을 받지 못했거나 그 사이 pod가 죽으면 `saved_at`이 빈 행이 남으므로, 그 달의 월 정산이 하나도 없고 달이 몇 번 바뀌어도 다음 날 목록부터 다시 봅니다. 실패했을 때 기록하지 않고 확인하기 전에 기록하는 것은, 월 정산을 만들지 못한 까닭이 DB 오류면 실패했다는 기록도 남기지 못하기 때문입니다. 1번을 저장하지 못한 날은 이미 기록된 달만 확인하고 다음 날 다시 넣습니다.
+
+`saved_at`이 있는 달은 목록을 다시 묻지 않습니다. 끝난 달에는 payment의 거래가 거슬러 들어오지 않습니다(Payment API-PAY-12). 확정하지 못한 지자체의 재확인은 이 테이블과 관계없이 `monthly_settlement`의 상태로 정합니다.
+
+찾지 못하는 경우가 하나 있습니다. 달이 끝난 뒤 두 달 동안 1번이 한 번도 저장되지 않았고, 그 달이나 그보다 이른 달의 월 정산도 하나도 없으면 확인할 달에 들어오지 않습니다.
 
 ## 4. 다른 서비스의 사본
 
@@ -492,7 +500,7 @@ payment가 주는 값과 길이는 [Payment ERD](../payment/Payment_ERD.md) 3.1~
 | `pending_refund` | 원 수납을 반영하면 바로 지움. 그때까지는 기간과 관계없이 둠 | 남아 있으면 그 달이 확정되지 않음 | F-SET-05 E2, D-SET-14 |
 | `anomaly_case` | 처음 격리한 시각부터 5년(안) | 지우는 것 말고는 바꾸지 않음 | D-SET-15 |
 | `reconciliation_result` | 비교한 날부터 5년(안) | 월 정산과 함께 삭제 | F-SET-03 6단계 |
-| `monthly_tenant_list` | 그 달과 그보다 이른 달의 `monthly_settlement`를 모두 지울 때까지 | 먼저 지우면 그 달의 목록을 다시 물어, 보존 기간이 지나 지운 월 정산을 다시 만듦 | D-SET-05, 3.8 |
+| `monthly_tenant_list` | 그 달과 그보다 이른 달의 `monthly_settlement`를 모두 지울 때까지. `saved_at`이 빈 행은 기간과 관계없이 둠 | 빈 행을 지우면 빠진 지자체를 찾지 못함. 완료한 행을 먼저 지우면 그 달의 목록을 다시 물어, 보존 기간이 지나 지운 월 정산을 다시 만듦 | D-SET-05, 3.8 |
 | `outbox_event` | 공통 규격 10장 | 공통 규격 10장 | 규격 10장 |
 
 확정한 달의 삭제는 트리거가 막지 않습니다. 보존 기간이 끝난 행을 지우는 작업은 환불 항목, 수납 항목, 항목 종류별 합계, 대사 결과, 월 정산 순서로 지웁니다(FK 순서). 지자체 목록 확인은 월 정산 다음에 지웁니다.

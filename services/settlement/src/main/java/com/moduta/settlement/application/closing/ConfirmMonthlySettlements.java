@@ -88,9 +88,14 @@ public class ConfirmMonthlySettlements {
      */
     private record MonthWork(LocalDate month, @Nullable List<ClosingTarget> targets) {}
 
-    /** 저장하지 못한 지자체는 payment의 목록에서만 찾을 수 있다. 목록을 모두 저장하지 못한 달은 나머지를 모두 확정한 뒤에도 본다(D-SET-05). */
+    /** 저장하지 못한 지자체는 payment의 목록에서만 찾을 수 있다. 확인할 달을 먼저 남겨, 모두 만들지 못한 달은 달이 바뀌어도 본다(D-SET-05). */
     private List<MonthWork> findWork(LocalDate today) {
         LocalDate lastMonth = today.withDayOfMonth(1).minusMonths(1);
+        try {
+            tenantLists.addMonthsUntil(lastMonth);
+        } catch (RuntimeException e) {
+            log.error("확인할 정산월을 남기지 못했습니다. 이미 남긴 달만 확인하고 다음 날 다시 남깁니다", e);
+        }
         TreeSet<LocalDate> targetMonths = new TreeSet<>(months.findUnclosedMonths(lastMonth));
         targetMonths.addAll(tenantLists.findUnsavedMonths(lastMonth));
         return targetMonths.stream().map(month -> new MonthWork(month, null)).toList();

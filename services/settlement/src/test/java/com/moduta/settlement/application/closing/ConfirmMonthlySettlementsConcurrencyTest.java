@@ -76,7 +76,8 @@ class ConfirmMonthlySettlementsConcurrencyTest {
                 .containsEntry("filled_collect_count", 1)
                 .containsEntry("filled_refund_count", 1);
         assertThat(fixture.month("002", DECEMBER)).containsEntry("status", "HOLD");
-        assertThat(fixture.count("monthly_tenant_list")).isEqualTo(2);
+        assertThat(fixture.count("monthly_tenant_list WHERE saved_at IS NOT NULL"))
+                .isEqualTo(2);
         assertThat(OutboxEvents.all(jdbc)).hasSize(1);
         assertThat(fixture.count("anomaly_case")).isZero();
     }

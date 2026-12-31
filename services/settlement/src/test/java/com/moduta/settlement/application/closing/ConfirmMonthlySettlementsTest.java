@@ -494,7 +494,8 @@ class ConfirmMonthlySettlementsTest {
         confirm.execute();
 
         assertThat(fixture.month("002", DECEMBER)).containsEntry("status", "CLOSED");
-        assertThat(jdbc.sql("SELECT settlement_month::text FROM monthly_tenant_list ORDER BY 1")
+        assertThat(jdbc.sql(
+                                "SELECT settlement_month::text FROM monthly_tenant_list WHERE saved_at IS NOT NULL ORDER BY 1")
                         .query(String.class)
                         .list())
                 .containsExactly("2026-11-01", "2026-12-01", "2027-01-01");
