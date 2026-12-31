@@ -4,20 +4,31 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.integration.application.ConfirmWithdrawal;
 import com.moduta.integration.application.TransferRights;
 import com.moduta.integration.infra.RightsClients.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
 @SpringBootTest
 class TransferRightsTest {
+    @Autowired
+    ConfirmWithdrawal withdraw;
+
+    @Autowired
+    TransactionTemplate tx;
+
     @Autowired
     JdbcClient db;
 
@@ -71,6 +82,85 @@ class TransferRightsTest {
                         "insert into temporary_record(record_id,file_id,line_no,member_id,import_item_id,normalized_data) values(?,?,2,'member',?,cast(? as jsonb))")
                 .params(kind, kind, kind, values)
                 .update();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WALLET", "PAYMENT"})
+    @DisplayName("F-ITG-10 마지막 권리 확정·결제 만료 응답과 탈퇴가 겹치면 탈퇴를 먼저 마치고 늦은 응답을 무시한다")
+    void concurrentWithdrawal(String kind) throws Exception {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        var sent = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        org.mockito.stubbing.Answer<JsonNode> reply = call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                    .isFalse();
+            sent.countDown();
+            assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+            if (kind.equals("WALLET")) return amount(call.getArgument(0), 22);
+            var root = json.createObjectNode();
+            root.putObject("data")
+                    .put("reflectRequestId", (String) call.getArgument(0))
+                    .put("outcome", "REJECTED")
+                    .put("rejectReason", "RETENTION_EXPIRED");
+            return root;
+        };
+        if (kind.equals("WALLET")) {
+            wallet();
+            when(mileage.send(anyString(), any())).thenAnswer(reply);
+        } else {
+            var values = json.createObjectNode()
+                    .put("paidAt", "2026-01-01T00:00:00Z")
+                    .put("paidAmount", "100")
+                    .put("productName", "day")
+                    .put("paymentMethod", "CARD")
+                    .put("paymentStatus", "PAID");
+            item(kind, values.toString());
+            when(payment.methodType(anyString(), anyString())).thenReturn(java.util.Optional.of("CARD"));
+            when(payment.send(anyString(), any())).thenAnswer(reply);
+        }
+        var notice = json.createObjectNode()
+                .put("userId", "user")
+                .put("withdrawalRequestId", "w")
+                .put("confirmedAt", "2026-12-01T00:00:00Z");
+        notice.putArray("accountRequestIds");
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var worker = pool.submit(() -> transfer.execute("user"));
+            try {
+                assertThat(sent.await(15, TimeUnit.SECONDS)).isTrue();
+                tx.executeWithoutResult(t -> {
+                    db.sql("select origin_id from member_origin where user_id='user' order by origin_id for update")
+                            .query(String.class)
+                            .single();
+                    release.countDown();
+                    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    while (!db.sql(
+                                    "select exists(select from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid)))")
+                            .query(Boolean.class)
+                            .single()) {
+                        assertThat(System.nanoTime()).isLessThan(limit);
+                        java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+                    }
+                    withdraw.execute(notice);
+                });
+            } finally {
+                release.countDown();
+            }
+            worker.get(15, TimeUnit.SECONDS);
+        }
+        assertThat(db.sql("select status from transfer_request where purpose=?")
+                        .param(kind)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ENDED");
+        assertThat(db.sql("select status from migration_member where member_id='member'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ENDED");
+        assertThat(db.sql("select count(*) from temporary_record")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
     }
 
     private void wallet() {

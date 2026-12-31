@@ -127,7 +127,10 @@ public class TransferRights {
         boolean passBlocked = false;
         for (var id : ids) {
             boolean skip = passBlocked;
-            var work = Objects.requireNonNull(tx.execute(t -> prepare(id, user, skip)));
+            var work = Objects.requireNonNull(tx.execute(t -> {
+                lockOrigins(user);
+                return prepare(id, user, skip);
+            }));
             if (work.isEmpty()) continue;
             var w = work.get();
             JsonNode response;
@@ -171,13 +174,32 @@ public class TransferRights {
             var data = response.path("data");
             try {
                 var saved = compare(w, data);
-                tx.executeWithoutResult(t -> record(w, saved, data));
+                tx.executeWithoutResult(t -> {
+                    lockOrigins(user);
+                    record(w, saved, data);
+                });
             } catch (IllegalArgumentException | java.time.DateTimeException e) {
-                tx.executeWithoutResult(t -> hold(w, data));
+                tx.executeWithoutResult(t -> {
+                    lockOrigins(user);
+                    hold(w, data);
+                });
                 if (w.item.kind.equals("PASS")) passBlocked = true;
             }
         }
-        if (ids.isEmpty()) complete(user);
+        if (ids.isEmpty())
+            tx.executeWithoutResult(t -> {
+                lockOrigins(user);
+                complete(user);
+            });
+    }
+
+    // 탈퇴 확정과 같은 순서로 원천을 먼저 잠근다. 외부 전송 중에는 잠금을 유지하지 않는다.
+    private void lockOrigins(String user) {
+        db.sql(
+                        "select origin_id from member_origin where user_id=? and terminated_at is null order by origin_id for update")
+                .param(user)
+                .query(String.class)
+                .list();
     }
 
     private void complete(String user) {
