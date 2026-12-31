@@ -133,6 +133,32 @@ class ConvertOverdueRentalsConcurrencyTest {
     }
 
     @Test
+    @DisplayName("F-RNT-18 3단계, D-RNT-237 예고가 대여를 기다리는 사이 도난 기준이 길어지면 새 예정 시각의 30분 전에 알린다")
+    void noticesTheftSoonByChangedPolicy() {
+        fixture.jdbc().sql("""
+                        UPDATE rental SET policy_version = NULL, charge_unit_minutes = NULL, unit_fee = NULL,
+                            grace_minutes = NULL, fee_cap = NULL, theft_hours = NULL
+                        """).update();
+        clock.moveTo(DUE.toZonedDateTime());
+        convertOverdueRentals.execute();
+        clock.moveTo(THEFT_AT.minusMinutes(30).toZonedDateTime());
+
+        convertWhileLocked(() ->
+                fixture.jdbc().sql("UPDATE policy_copy SET theft_hours = 6").update());
+        assertThat(rides.alerts()).containsExactly("OVERDUE_STARTED");
+
+        clock.moveTo(THEFT_AT.plusMinutes(90).toZonedDateTime());
+        convertOverdueRentals.execute();
+        assertThat(rides.alerts()).containsExactly("OVERDUE_STARTED", "THEFT_SOON");
+        assertThat(rides.payloads("EV-RNT-07")
+                        .getLast()
+                        .get("params")
+                        .get("theftConvertAt")
+                        .asString())
+                .isEqualTo("2026-12-24T16:00:00+09:00");
+    }
+
+    @Test
     @DisplayName("F-RNT-18 전환이 대여를 기다렸으면 종료 시각은 잠근 뒤의 시각이다")
     void endsAtLockedTime() {
         clock.moveTo(DUE.toZonedDateTime());

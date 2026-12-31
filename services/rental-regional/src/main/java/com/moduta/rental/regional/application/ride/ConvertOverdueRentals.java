@@ -96,8 +96,9 @@ public class ConvertOverdueRentals {
 
     private void noticeTheftSoon(Rental rental, OffsetDateTime now) {
         if (canBeConverted(rental)) {
+            // 기다리는 사이 정책의 도난 기준이 길어졌으면 새 예정 시각의 30분 전에 알린다
             deadline.find(rental, now)
-                    .filter(now::isBefore)
+                    .filter(convertAt -> now.isBefore(convertAt) && !convertAt.isAfter(now.plus(THEFT_SOON)))
                     .ifPresent(convertAt -> notices.sendTheftSoon(rental, convertAt, now));
         }
     }
