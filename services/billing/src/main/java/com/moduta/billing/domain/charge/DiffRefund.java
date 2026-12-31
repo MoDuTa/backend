@@ -51,6 +51,9 @@ public class DiffRefund {
     /** 다음에 요청하거나 확인할 시각. 결과가 확정되면 null */
     private @Nullable OffsetDateTime nextCheckAt;
 
+    /** 확인이 오래 걸린다고 ROOT에 알린 시각. 한 번만 알린다 */
+    private @Nullable OffsetDateTime opsAlertedAt;
+
     /** 납부한 미납의 첫 환불 시도를 만든다. 바로 다음 주기에 요청한다. */
     public static DiffRefund create(ChargeCorrection correction, Arrears paid, OffsetDateTime now) {
         DiffRefund refund = new DiffRefund();
@@ -73,5 +76,10 @@ public class DiffRefund {
                 status == DiffRefundStatus.WAITING ? checkCount : checkCount + 1,
                 requestedAt == null ? checkedAt : requestedAt,
                 checkedAt);
+    }
+
+    /** 알릴 때가 됐는데 아직 ROOT에 알리지 않았는지(F-BIL-21 E2) */
+    public boolean isAlertDue(OffsetDateTime checkedAt) {
+        return opsAlertedAt == null && planCheck(checkedAt).needsAlert();
     }
 }

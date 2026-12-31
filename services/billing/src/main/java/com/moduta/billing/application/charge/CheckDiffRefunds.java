@@ -59,6 +59,12 @@ public class CheckDiffRefunds {
             return refund.planCheck(checkedAt);
         }
 
+        /** 20분은 처음 요청한 때부터 세므로, 요청하지 않은 건이 밀리면 경보도 그만큼 늦어진다. */
+        @Override
+        public boolean goesFirst(OffsetDateTime checkedAt) {
+            return refund.getRequestedAt() == null || refund.isAlertDue(checkedAt);
+        }
+
         @Override
         public int startIfUnchanged(CheckPlan plan) {
             OffsetDateTime now =

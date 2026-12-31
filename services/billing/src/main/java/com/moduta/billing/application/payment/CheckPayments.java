@@ -101,6 +101,11 @@ public class CheckPayments {
         }
 
         @Override
+        public boolean goesFirst(OffsetDateTime checkedAt) {
+            return order.isAlertDue(checkedAt);
+        }
+
+        @Override
         public int startIfUnchanged(CheckPlan plan) {
             return orders.startCheckIfUnchanged(order, plan);
         }
@@ -147,6 +152,11 @@ public class CheckPayments {
         @Override
         public CheckPlan plan(OffsetDateTime checkedAt) {
             return payment.planCheck(checkedAt);
+        }
+
+        @Override
+        public boolean goesFirst(OffsetDateTime checkedAt) {
+            return payment.isAlertDue(checkedAt);
         }
 
         @Override

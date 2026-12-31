@@ -194,6 +194,30 @@ class CheckDiffRefundsTest {
     }
 
     @Test
+    @DisplayName("F-BIL-21 4단계·E2 환불이 한 지자체에 몰려 있어도, 요청하지 않은 건과 알릴 때가 된 건을 먼저 확인해 밀리지 않는다")
+    void alertsInTimeWithUnevenTenants() {
+        for (int index = 1; index <= 80; index++) {
+            add("A" + index, "U" + index, index <= 71 ? "001" : "%03d".formatted(index - 70), "WAITING", 0, START);
+        }
+        when(payments.requestRefund(any(), any(), any(), anyInt())).thenAnswer(call -> {
+            clock.advance(Duration.ofSeconds(3));
+            return Optional.empty();
+        });
+
+        for (int minute = 0; minute < 8; minute++) {
+            clock.moveTo(START.plusMinutes(minute).toZonedDateTime());
+            checkDiffRefunds.execute();
+        }
+        assertThat(fixture.count("diff_refund WHERE status = 'WAITING'")).isZero();
+
+        for (int minute = 8; minute < 29; minute++) {
+            clock.moveTo(START.plusMinutes(minute).toZonedDateTime());
+            checkDiffRefunds.execute();
+        }
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(80);
+    }
+
+    @Test
     @DisplayName("F-BIL-21 E2 확인이 10회를 넘은 시도는 한 번만 알리고 확인을 계속하며, 확정된 시도는 알리지 않는다")
     void alertsOnce() {
         add("A1", "U1", "001", "REQUESTED", 10, START);

@@ -54,7 +54,8 @@ class ArrearsPaymentRepositoryCustomImpl implements ArrearsPaymentRepositoryCust
     @Override
     public int savePaymentIdIfAwaiting(String requestId, String paymentId, OffsetDateTime nextCheckAt) {
         return jdbc.sql("""
-                UPDATE arrears_payment SET payment_id = :paymentId, check_count = 0, next_check_at = :nextCheckAt
+                UPDATE arrears_payment SET payment_id = :paymentId, check_count = 0,
+                    next_check_at = GREATEST(next_check_at, :nextCheckAt)
                 WHERE request_id = :requestId AND status = 'CHECKING' AND payment_id IS NULL
                 """)
                 .param("requestId", requestId)
@@ -88,11 +89,11 @@ class ArrearsPaymentRepositoryCustomImpl implements ArrearsPaymentRepositoryCust
     public int markOpsAlertedIfUnchanged(String requestId, CheckPlan plan, OffsetDateTime alertedAt) {
         return jdbc.sql("""
                 UPDATE arrears_payment SET ops_alerted_at = :alertedAt
-                WHERE request_id = :requestId AND status = 'CHECKING' AND next_check_at = :nextCheckAt
+                WHERE request_id = :requestId AND status = 'CHECKING' AND check_count = :checkCount
                   AND ops_alerted_at IS NULL
                 """)
                 .param("requestId", requestId)
-                .param("nextCheckAt", plan.nextCheckAt())
+                .param("checkCount", plan.checkCount())
                 .param("alertedAt", alertedAt)
                 .update();
     }

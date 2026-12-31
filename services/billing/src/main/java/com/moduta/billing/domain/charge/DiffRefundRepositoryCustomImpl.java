@@ -87,10 +87,10 @@ class DiffRefundRepositoryCustomImpl implements DiffRefundRepositoryCustom {
         return jdbc.sql("""
                 UPDATE diff_refund SET ops_alerted_at = :alertedAt
                 WHERE refund_reason_id = :refundReasonId AND status IN ('WAITING', 'REQUESTED')
-                  AND next_check_at = :nextCheckAt AND ops_alerted_at IS NULL
+                  AND check_count = :checkCount AND ops_alerted_at IS NULL
                 """)
                 .param("refundReasonId", refundReasonId)
-                .param("nextCheckAt", plan.nextCheckAt())
+                .param("checkCount", plan.checkCount())
                 .param("alertedAt", alertedAt)
                 .update();
     }

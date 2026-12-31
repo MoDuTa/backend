@@ -179,7 +179,7 @@ class CheckPaymentsTest {
         for (String table : List.of("purchase_order", "arrears_payment")) {
             assertThat(fixture.row("SELECT * FROM " + table))
                     .containsEntry("check_count", 0)
-                    .containsEntry("next_check_at", at(START.plusMinutes(5)));
+                    .containsEntry("next_check_at", at(START.plusMinutes(17)));
         }
 
         clock.moveTo(START.plusMinutes(17).toZonedDateTime());
@@ -370,6 +370,28 @@ class CheckPaymentsTest {
     }
 
     @Test
+    @DisplayName("F-BIL-21 1단계 결제 번호를 요청 5분이 지나 받아도 같은 회차에 다른 pod가 다시 확인하지 않는다")
+    void checksLateNumberOnce() {
+        fixture.addPendingOrder("O1", "U1", "001", null, true);
+        addArrearsPayment("Q1", "U2", "001", null, true);
+        answerOrder("O1", new Created("PAY-O1"));
+        answerArrears("Q1", new Created("PAY-Q1"));
+        clock.moveTo(START.plusMinutes(10).toZonedDateTime());
+
+        checkPayments.execute();
+        clock.advance(Duration.ofSeconds(20));
+        checkPayments.execute();
+
+        verify(payments, times(1)).createForPass(any(), any(), any(), anyInt());
+        verify(payments, times(1)).createForArrears(any(), any(), any(), any());
+        for (String table : List.of("purchase_order", "arrears_payment")) {
+            assertThat(fixture.row("SELECT * FROM " + table))
+                    .containsEntry("check_count", 0)
+                    .containsEntry("next_check_at", at(START.plusMinutes(11)));
+        }
+    }
+
+    @Test
     @DisplayName("F-BIL-21 4단계 한 회차에 지자체마다 100건까지 확인하고 나머지는 다음 회차가 이어서 본다")
     void limitsPerTenant() {
         for (int index = 1; index <= 101; index++) {
@@ -416,6 +438,30 @@ class CheckPaymentsTest {
             clock.moveTo(START.plusMinutes(minute).toZonedDateTime());
             checkPayments.execute();
         }
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(80);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"purchase_order", "arrears_payment"})
+    @DisplayName("F-BIL-21 4단계·E2 미결이 한 지자체에 몰려 있어도, 알릴 때가 된 건을 먼저 확인해 몰린 지자체의 경보가 밀리지 않는다")
+    void alertsInTimeWithUnevenTenants(String table) {
+        // 001에 71건, 나머지 9곳에 1건씩. 번갈아서만 고르면 001은 한 회차에 1건뿐이다
+        for (int index = 1; index <= 80; index++) {
+            String tenantId = index <= 71 ? "001" : "%03d".formatted(index - 70);
+            if (table.equals("purchase_order")) {
+                fixture.addPendingOrder("O" + index, "U" + index, tenantId, null, true);
+            } else {
+                addArrearsPayment("Q" + index, "U" + index, tenantId, null, true);
+            }
+        }
+        when(payments.createForPass(any(), any(), any(), anyInt())).thenAnswer(call -> timeOut());
+        when(payments.createForArrears(any(), any(), any(), any())).thenAnswer(call -> timeOut());
+
+        for (int minute = 0; minute < 29; minute++) {
+            clock.moveTo(START.plusMinutes(minute).toZonedDateTime());
+            checkPayments.execute();
+        }
+
         assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(80);
     }
 

@@ -48,6 +48,9 @@ public class ArrearsPayment {
     /** F-BIL-21이 payment에 다시 확인할 시각. 확인 중일 때만 있다. */
     private @Nullable OffsetDateTime nextCheckAt;
 
+    /** 확인이 오래 걸린다고 ROOT에 알린 시각. 한 번만 알린다 */
+    private @Nullable OffsetDateTime opsAlertedAt;
+
     /** 결제 번호를 받기 전에 서버가 멈춰도 다음 확인에서 바로 잇도록 확인 시각은 요청 시각으로 둔다. */
     public static ArrearsPayment create(
             String requestId,
@@ -87,5 +90,10 @@ public class ArrearsPayment {
         return paymentId == null
                 ? CheckPlan.everyRound(checkCount + 1, requestedAt, checkedAt)
                 : CheckPlan.widening(checkCount + 1, requestedAt, checkedAt);
+    }
+
+    /** 알릴 때가 됐는데 아직 ROOT에 알리지 않았는지(F-BIL-21 E2) */
+    public boolean isAlertDue(OffsetDateTime checkedAt) {
+        return opsAlertedAt == null && planCheck(checkedAt).needsAlert();
     }
 }

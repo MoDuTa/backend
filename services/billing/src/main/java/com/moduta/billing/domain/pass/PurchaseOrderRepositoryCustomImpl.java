@@ -45,7 +45,8 @@ class PurchaseOrderRepositoryCustomImpl implements PurchaseOrderRepositoryCustom
     @Override
     public int savePaymentIdIfAwaiting(String orderId, String paymentId, OffsetDateTime nextCheckAt) {
         return jdbc.sql("""
-                UPDATE purchase_order SET payment_id = :paymentId, check_count = 0, next_check_at = :nextCheckAt
+                UPDATE purchase_order SET payment_id = :paymentId, check_count = 0,
+                    next_check_at = GREATEST(next_check_at, :nextCheckAt)
                 WHERE order_id = :orderId AND status = 'PENDING' AND payment_id IS NULL
                 """)
                 .param("orderId", orderId)
@@ -79,11 +80,11 @@ class PurchaseOrderRepositoryCustomImpl implements PurchaseOrderRepositoryCustom
     public int markOpsAlertedIfUnchanged(String orderId, CheckPlan plan, OffsetDateTime alertedAt) {
         return jdbc.sql("""
                 UPDATE purchase_order SET ops_alerted_at = :alertedAt
-                WHERE order_id = :orderId AND status = 'PENDING' AND next_check_at = :nextCheckAt
+                WHERE order_id = :orderId AND status = 'PENDING' AND check_count = :checkCount
                   AND ops_alerted_at IS NULL
                 """)
                 .param("orderId", orderId)
-                .param("nextCheckAt", plan.nextCheckAt())
+                .param("checkCount", plan.checkCount())
                 .param("alertedAt", alertedAt)
                 .update();
     }

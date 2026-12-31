@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -25,7 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class CheckRound {
 
-    /** 한 회차에 한 지자체에서 볼 최대 건수(안) */
+    /** 한 회차에 한 지자체에서 볼 최대 건수(안). 구매 주문, 미납 결제 요청, 차액 환불마다 따로 센다 */
     public static final int LIMIT_PER_TENANT = 100;
 
     /** 이 시간이 지나면 새 건을 시작하지 않는다. 마지막 건이 응답을 3초 기다려도 잠금 54초 안에 끝난다 */
@@ -48,25 +49,34 @@ public class CheckRound {
         /** 이번에도 결과를 모를 때의 다음 확인과 경보를 정한다. {@code checkedAt}은 회차가 시작된 분이다. */
         CheckPlan plan(OffsetDateTime checkedAt);
 
+        /** 이번 회차에서 먼저 볼지. 뒤로 밀리면 ROOT 경보가 늦어지는 시도다. */
+        boolean goesFirst(OffsetDateTime checkedAt);
+
         /** payment를 부르기 전에 이번 확인을 남긴다. 다른 쪽이 먼저 집었거나 결과가 확정됐으면 0 */
         int startIfUnchanged(CheckPlan plan);
 
         /** payment에 묻고 최종 결과가 왔으면 반영한다. 트랜잭션 밖에서 부른다. */
         void check();
 
-        /** ROOT에 알린 것으로 표시한다. 이미 알렸거나, 결과가 확정됐거나, 부르는 사이 결제 번호를 받아 {@code plan}이 바뀌었으면 0 */
+        /** ROOT에 알린 것으로 표시한다. 이미 알렸거나, 결과가 확정됐거나, 부르는 사이 결제 번호를 받아 횟수를 새로 세면 0 */
         int markOpsAlertedIfUnchanged(CheckPlan plan, OffsetDateTime alertedAt);
     }
 
     /**
-     * 때가 된 시도를 받은 순서대로 확인한다. 한 건이 실패해도 나머지를 계속하고, 남은 건은 다음 회차가 이어서 본다.
+     * 먼저 볼 시도부터, 그 안에서는 받은 순서대로 확인한다. 한 건이 실패해도 나머지를 계속하고, 남은 건은 다음 회차가 이어서 본다.
      *
-     * @param findDue 회차가 시작된 시각에 확인할 때가 된 시도를 찾는 일
+     * <p>지자체별로 번갈아서만 보면, 한 회차에 몇 건만 확인할 때 미결이 몰린 지자체는 한 건씩만 차례가 와 경보가 크게 늦는다. 먼저 볼 시도는 한 번 확인하면 뒤로
+     * 빠지므로 다른 지자체를 계속 막지 않는다.
+     *
+     * @param findDue 회차가 시작된 시각에 확인할 때가 된 시도를 지자체별로 번갈아 찾는 일
      */
     public void run(Function<OffsetDateTime, List<? extends Attempt>> findDue) {
         OffsetDateTime startedAt = now();
         OffsetDateTime endsAt = startedAt.plus(TIME_LIMIT);
-        List<? extends Attempt> due = findDue.apply(startedAt);
+        OffsetDateTime checkedAt = startedAt.truncatedTo(ChronoUnit.MINUTES);
+        List<? extends Attempt> due = findDue.apply(startedAt).stream()
+                .sorted(Comparator.comparing(attempt -> !attempt.goesFirst(checkedAt)))
+                .toList();
         for (int done = 0; done < due.size(); done++) {
             if (!now().isBefore(endsAt)) {
                 log.warn("시간이 다 되어 미결 {}건을 다음 회차로 넘깁니다", due.size() - done);
@@ -74,7 +84,7 @@ public class CheckRound {
             }
             Attempt attempt = due.get(done);
             try {
-                check(attempt, startedAt.truncatedTo(ChronoUnit.MINUTES));
+                check(attempt, checkedAt);
             } catch (RuntimeException e) {
                 log.error("미결 한 건을 확인하지 못했습니다. 나머지를 계속합니다. {} {}", attempt.target(), attempt.id(), e);
             }
