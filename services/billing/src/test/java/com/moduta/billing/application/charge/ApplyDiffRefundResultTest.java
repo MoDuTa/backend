@@ -31,7 +31,7 @@ class ApplyDiffRefundResultTest {
     private static final JsonMapper JSON = new JsonMapper();
     private static final OffsetDateTime COMPLETED_AT = START.minusSeconds(3);
     private static final Completed COMPLETED = new Completed("REF-1", 100, 70, 30, COMPLETED_AT);
-    private static final Failed FAILED = new Failed("REF-1", "CANCEL_DECLINED", "ANOMALY");
+    private static final Failed FAILED = new Failed("REF-1", null, "CANCEL_DECLINED", "ANOMALY");
 
     @Autowired
     ApplyDiffRefundResult applyDiffRefundResult;
@@ -103,7 +103,7 @@ class ApplyDiffRefundResultTest {
         fixture.addDiffRefund("A1", "REQUESTED", 0, START);
 
         applyDiffRefundResult.execute(result(FAILED));
-        applyDiffRefundResult.execute(fromResponse(FAILED));
+        applyDiffRefundResult.execute(fromResponse(new Failed("REF-1", 100, "CANCEL_DECLINED", "ANOMALY")));
 
         assertThat(fixture.row("SELECT * FROM diff_refund"))
                 .containsEntry("status", "FAILED")
@@ -152,6 +152,7 @@ class ApplyDiffRefundResultTest {
                 command("A1:2:1", "PAY-A1", "ITEM-A1", "U9", "001", COMPLETED),
                 command("A1:2:1", "PAY-A1", "ITEM-A1", "U1", "002", COMPLETED),
                 command("A1:2:1", "PAY-A1", "ITEM-A1", null, "002", FAILED),
+                command("A1:2:1", "PAY-A1", "ITEM-A1", null, null, new Failed("REF-1", 90, "CANCEL_DECLINED", null)),
                 result(new Completed("REF-1", 90, 60, 30, COMPLETED_AT)),
                 result(new Completed("REF-1", 100, 60, 30, COMPLETED_AT)));
     }

@@ -20,13 +20,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** F-BIL-21 미결 결제·환불 상태 확인의 한 회차(4단계, E1, E2). 결과를 모르는 결제와 차액 환불을 한 건씩 payment에 확인하는 방법이 같다. */
+/** F-BIL-21 미결 결제·환불 상태 확인의 한 회차(4단계, E1, E2). 결과를 모르는 결제와 환불을 한 건씩 payment에 확인하는 방법이 같다. */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class CheckRound {
 
-    /** 한 회차에 한 지자체에서 볼 최대 건수(안). 구매 주문, 미납 결제 요청, 차액 환불마다 따로 센다 */
+    /** 한 회차에 한 지자체에서 볼 최대 건수(안). 구매 주문, 미납 결제 요청, 이용권 환불, 차액 환불마다 따로 센다 */
     public static final int LIMIT_PER_TENANT = 100;
 
     /** 이 시간이 지나면 새 건을 시작하지 않는다. 마지막 건이 응답을 3초 기다려도 잠금 54초 안에 끝난다 */
