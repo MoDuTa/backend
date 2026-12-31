@@ -2,6 +2,7 @@ package com.moduta.billing.domain.pass;
 
 import java.time.OffsetDateTime;
 import java.util.Map;
+import java.util.Optional;
 
 public interface PassUsageRepositoryCustom {
 
@@ -27,6 +28,13 @@ public interface PassUsageRepositoryCustom {
 
     /** 요금 없이 끝난 대여로 사용에서 뺀다. 확정된 사용도 뺀다. 이미 뺐으면 0 */
     int invalidateIfValid(String rentRequestId, String rentalId, OffsetDateTime rideStartedAt, OffsetDateTime closedAt);
+
+    /**
+     * 이미 남긴 대여를 대여 번호로 찾아 사용에서 뺀다.
+     *
+     * @return 유효 대여를 다시 셀 이용권. 이미 뺐으면 비어 있다
+     */
+    Optional<String> invalidateRideIfValid(String rentalId, OffsetDateTime closedAt);
 
     /** 이 시각보다 먼저 표시했는데 해제도 대여 확정도 오지 않은 사용 표시를 지자체별로 센다. */
     Map<String, Integer> countStaleByTenant(OffsetDateTime markedBefore);

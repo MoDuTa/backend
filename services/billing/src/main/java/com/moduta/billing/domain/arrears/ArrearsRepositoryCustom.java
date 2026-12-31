@@ -20,6 +20,18 @@ public interface ArrearsRepositoryCustom {
     /** 결제가 성립하지 않아 잡은 미납을 모두 놓아준다. 금액과 상태는 그대로다. */
     int releaseClaimed(String requestId);
 
+    /** 납부하기 전의 정정으로 금액을 줄인다. 미납이 아니거나 결제를 확인 중이면 0 */
+    int reduceIfPayable(String arrearsId, int amount);
+
+    /** 0원으로 정정된 미납을 취소한다. 미납이 아니거나 결제를 확인 중이면 0 */
+    int cancelIfPayable(String arrearsId, OffsetDateTime canceledAt);
+
+    /** 납부한 뒤의 정정으로 금액을 줄이고 돌려줄 금액을 더한다. 납부하지 않았거나 합계가 낸 금액을 넘으면 0 */
+    int reduceIfPaid(String arrearsId, int amount, int refundAmount);
+
+    /** 돌려준 금액을 더한다. 돌려주기로 한 금액을 넘으면 0 */
+    int addRefundedIfRequested(String rentalId, int refundedAmount);
+
     /**
      * 회원의 미납을 지자체 번호, 발생 시각이 오래된 순서로 읽는다.
      *

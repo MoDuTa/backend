@@ -20,6 +20,8 @@ public interface AlertPort {
     @Getter
     @RequiredArgsConstructor
     enum UserAlertType {
+        BIL_CHARGE_CORRECTED(Duration.ofHours(24), "NORMAL"),
+        BIL_DIFF_REFUND_COMPLETED(Duration.ofHours(24), "NORMAL"),
         BIL_PAYMENT_SUCCEEDED(Duration.ofHours(24), "NORMAL"),
         BIL_PAYMENT_FAILED(Duration.ofHours(24), "NORMAL"),
         BIL_SUCCESSION_PASS_ISSUED(Duration.ofHours(24), "NORMAL"),
@@ -34,8 +36,11 @@ public interface AlertPort {
 
     /** 운영 경보의 종류(API 명세서 4.3) */
     enum OpsAlertType {
-        BIL_PAYMENT_RESULT_MISMATCH,
+        BIL_CORRECTION_REJECTED,
         BIL_CHARGE_CONFLICT,
+        BIL_PAYMENT_RESULT_MISMATCH,
+        BIL_REFUND_RESULT_MISMATCH,
+        BIL_CHECK_OVERDUE,
         BIL_WITHDRAWAL_CONFLICT,
         BIL_USAGE_MARK_STALE
     }

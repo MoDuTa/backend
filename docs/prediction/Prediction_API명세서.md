@@ -3,7 +3,7 @@
 > [공통 규격](../공통_API·DB규격.md) 1~6장과 8장을 적용합니다. 외부 API 6개 · 내부 API 1개 · 보내는 이벤트 4개 · 받는 이벤트 6개
 
 - 담당 · 최규성 · 작성일 2026-12-19 · 초안
-- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) 0.6·부록 B.4 / [예측 ERD](./Prediction_ERD.md) · [SQL](./Prediction_ERD.sql) · F-PRD-01~08, D-PRD-01~42. AI팀의 [분리 API 연동 명세](https://github.com/MoDuTa/ai-backend/blob/a6f35b3b23f684420dd373bdb7cbd55e9be5d389/docs/inference/prediction-v2.md)(12/30)와 AI팀 답변(12/19 빈 값·내보내기 파일, 12/24·12/28 적용 시각·인증·담당 센터·공개 자료 번호, 12/30 입력 시각·보류 처리)을 반영했습니다
+- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) 0.6·부록 B.4 / [예측 ERD](./Prediction_ERD.md) · [SQL](./Prediction_ERD.sql) · F-PRD-01~08, D-PRD-01~43. AI팀의 [분리 API 연동 명세](https://github.com/MoDuTa/ai-backend/blob/a6f35b3b23f684420dd373bdb7cbd55e9be5d389/docs/inference/prediction-v2.md)(12/30)와 AI팀 답변(12/19 빈 값·내보내기 파일, 12/24·12/28 적용 시각·인증·담당 센터·공개 자료 번호, 12/30 입력 시각·보류 처리)을 반영했습니다
 - 경로 · 외부 `/prediction/...`, `/admin/prediction/...`, `/central/prediction/...`, `/ops/prediction/...`, 내부 `/internal/prediction/...`. Gateway가 `/api`를 뗀 뒤의 경로입니다. 지역 서비스라 모든 요청은 대상 지자체 번호(`X-Tenant-ID`)로 그 지역의 prediction에 옵니다
 - 이 문서에서 정한 구현 기준 · 경로와 필드 이름, 시민 지도 조회를 조회 전용 POST로 받는 것과 대여소 200곳(안) 상한, 관리자 조회의 커서 페이지와 크기, 포화도 단계·예측 불가 사유·계획 상태의 영문 코드, 조회 기간의 형식(시작 포함·끝 제외), 토픽 이름, 운영 경보의 종류 코드와 발송 유효 시각 24시간(안), EV-PRD-01에서 정책 순번을 회차 단위 한 값으로 담는 것과 보류 표시의 이름(`isHeld`), API별 예측 상태와 호출 기록의 모양(`refreshStates`, `calls`), 운영 경보의 문구 값 `apis`, AI팀에 내보내는 두 파일의 값 표기(3.4). "(안)"은 기능명세서와 같은 뜻입니다
 
@@ -29,7 +29,7 @@
 |---|---|---|
 | F-PRD-03 재고·이용 기록 남기기 | EV-RNT-05·01·03, EV-FOP-01 수신 | 유일 제약으로 한 번만 저장합니다. 재고는 `(station_id, stock_seq)`, 이용 기록은 `(rental_id, usage_type)`, 재배치 완료 기록은 `(visit_id)`. 최신 재고는 차수가 더 클 때만 바꿉니다(5장) |
 | F-PRD-04 예측 대상 사본 반영 | EV-STN-01(보통·대량 토픽), EV-TNT-02 수신 | 대여소 버전, 현재 적용 번호, 최신 변경 번호를 조건으로 건 갱신. 같거나 작은 값은 바뀐 행이 0입니다(5장) |
-| F-PRD-05 예측 갱신 | 스케줄. 10분(안) 경계마다, 경계 2분 30초(안) 전에 시작하고 결과는 경계 시각에 저장(D-PRD-19). 08:30 회차는 08:27:30에 시작하고 08:28:05(안)에 예측 API 셋을 함께 부름 | `refresh_run`에 예측 기준 시각을 먼저 넣은 pod만 field-ops와 예측 API를 부릅니다. 같은 트랜잭션에서 API별 호출 줄(`refresh_call`) 셋을 '진행 중'으로 넣습니다. 결과 저장과 이벤트 기록은 그 호출의 '진행 중'인 줄을 끝낸 쪽만 같은 트랜잭션에서 합니다. 세 호출이 모두 끝나면 회차를 닫고, 닫은 쪽만 운영 경보를 보냅니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 규칙은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다(D-PRD-18·39). 경계 시각을 기다리는 동안에는 트랜잭션과 DB 연결을 잡지 않고, 잠금의 최대 시간은 다음 회차가 시작하기 전에 풀리게 둡니다. 7단계의 예측 오차는 `forecast_error`의 PK로 한 번만 남습니다 |
+| F-PRD-05 예측 갱신 | 스케줄. 10분(안) 경계마다, 경계 2분 30초(안) 전에 시작하고 결과는 경계 시각에 저장(D-PRD-19). 08:30 회차는 08:27:30에 시작하고 08:28:05(안)에 예측 API 셋을 함께 부름. 08:28:00까지 보낸 재고·이용 이벤트를 다 처리하지 못했으면 20초(안)까지 기다림(D-PRD-43) | `refresh_run`에 예측 기준 시각을 먼저 넣은 pod만 field-ops와 예측 API를 부릅니다. 같은 트랜잭션에서 API별 호출 줄(`refresh_call`) 셋을 '진행 중'으로 넣습니다. 결과 저장과 이벤트 기록은 그 호출의 '진행 중'인 줄을 끝낸 쪽만 같은 트랜잭션에서 합니다. 세 호출이 모두 끝나면 회차를 닫고, 닫은 쪽만 운영 경보를 보냅니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 규칙은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다(D-PRD-18·39). 경계 시각을 기다리는 동안에는 트랜잭션과 DB 연결을 잡지 않고, 잠금의 최대 시간은 다음 회차가 시작하기 전에 풀리게 둡니다. 7단계의 예측 오차는 `forecast_error`의 PK로 한 번만 남습니다 |
 | F-PRD-07 대여소 사본 대조 | 스케줄. 하루 1회 02:00(안)부터 지자체별로 시각을 나눔. 1분마다 때가 됐는지 봄. 시작 시각의 설정 키는 `moduta.prediction.copy-sync.start-time`이고 지자체 번호를 60으로 나눈 나머지만큼 분을 늦춤. 끝내지 못하면 1시간(안) 뒤 다시(E1~E4). 보존 기간이 지난 행 지우기를 같은 때에 얹음(ERD 6장) | `copy_sync_run`에 `(sync_date, attempt_no)`를 먼저 넣은 pod만 station·tenant를 부릅니다. 반영은 버전 조건을 건 갱신이라 두 번 돌아도 결과가 같습니다. ShedLock은 1분마다 보는 주기에 맞춰 최소 30초, 최대 54초로 둡니다. 대조가 이보다 길어도 `copy_sync_run`이 겹치지 않게 합니다 |
 | F-PRD-08 AI팀 자료 내보내기 | 스케줄. 하루 1회 03:00(안). 대여소 기준정보 파일을 먼저 만들고 03:50(안)까지만 올림. 예측 오차 자료가 실패한 날짜는 다음 실행 때 최근 7일(안) 안의 것을 함께 다시 만듦 | `export_run`에 `(export_type, target_date)`를 먼저 넣은 pod만 그 자료·날짜를 만듭니다. 파일 이름이 지자체 번호와 날짜로 정해지고 덮어쓰므로 두 번 만들어도 같은 파일입니다(3.4, D-PRD-23) |
 
@@ -411,7 +411,7 @@ X-Tenant-ID: 001
 | 200 | data[].calls | object[] | N | 예측 API별 호출. FORECAST, MILEAGE, TRUCK 순서로 셋. 건너뛴 회차는 빈 배열 |
 | 200 | data[].calls[].apiType | string | N | FORECAST 수요 예측, MILEAGE 마일리지, TRUCK 트럭 |
 | 200 | data[].calls[].status | string | N | RUNNING 진행 중, SUCCEEDED 성공, FAILED 실패 |
-| 200 | data[].calls[].reason | string | Y | 실패 사유. API_TIMEOUT, API_ERROR, BAD_RESPONSE(형식이 맞지 않거나 요청과 다른 값을 돌려줌), NO_RESULT(200이지만 적용할 결과가 하나도 없음. 모두 보류됐거나 검증에서 버림), ABANDONED(끝나지 않은 채 다음 회차가 닫았거나 적용 구간이 끝난 뒤에 응답을 받음), NO_CENTER(담당 센터를 모르는 대여소를 빼니 남은 대여소가 없어 부르지 않음), NO_BUNDLE(묶음 버전을 받지 못해 부르지 않음). 성공인데 대상 대여소가 없어 부르지 않았으면 NO_TARGET_STATION |
+| 200 | data[].calls[].reason | string | Y | 실패 사유. API_TIMEOUT, API_ERROR, BAD_RESPONSE(형식이 맞지 않거나 요청과 다른 값을 돌려줌), NO_RESULT(200이지만 적용할 결과가 하나도 없음. 모두 보류됐거나 검증에서 버림), ABANDONED(끝나지 않은 채 다음 회차가 닫았거나 적용 구간이 끝난 뒤에 응답을 받음), NO_CENTER(담당 센터를 모르는 대여소를 빼니 남은 대여소가 없어 부르지 않음), NO_BUNDLE(묶음 버전을 받지 못해 부르지 않음), STOCK_LAGGED(재고 이벤트가 밀렸거나 밀렸는지 확인하지 못해 부르지 않음, D-PRD-43). 성공인데 대상 대여소가 없어 부르지 않았으면 NO_TARGET_STATION |
 | 200 | data[].calls[].requestId | string | Y | 요청 번호. 부르지 않은 호출은 null |
 | 200 | data[].calls[].policySeq | integer | Y | 그 API의 정책 순번. API끼리 비교하지 않음 |
 | 200 | data[].calls[].requestType | string | Y | 트럭의 요청 종류. FULL_PLAN 전체 계획, TRUCK_TARGETS 전체 목표. 다른 API는 null |
@@ -693,7 +693,7 @@ tenant의 판정값(`flags`, `reservation.flags`)에는 예측용이 없어 쓰�
 | 경로 | `POST {주소}/api/v2/tenants/{tenantId}/forecast` 수요 예측, `/mileage` 마일리지, `/truck` 트럭. 준비 상태 조회는 `GET {주소}/readyz/{tenantId}`. 주소는 `http://ai-inference.ai.svc.cluster.local:8000`이고 배포 설정으로 받음(D-PRD-25) |
 | 인증 | 네 경로 모두 `X-Internal-Service: prediction`, `X-Internal-Token`(지자체마다 하나씩 만든 AI 전용 토큰), `X-Tenant-ID`, `X-Request-ID`. 예측 API의 `X-Request-ID`는 본문의 `requestId`와 같은 값. prediction의 내부 토큰은 보내지 않음(D-PRD-32, 공통 규격 9장) |
 | 쓰는 기능 | F-PRD-05 예측 갱신 2단계(준비 상태 조회)와 4단계(예측 API 셋). 10분(안) 경계마다 자기 지자체 것만 |
-| 부르는 시각 | 08:30 회차면 08:27:30(안)에 준비 상태를 조회하고 08:28:05(안)에 세 API를 함께 부름. 재고와 08:18~, 07:58~, 07:28~08:28의 건수를 모아 `baseTime` 08:30으로 보냄(D-PRD-19). AI 서버는 `baseTime` 2분 전부터 10분 뒤 전까지의 호출만 받음 |
+| 부르는 시각 | 08:30 회차면 08:27:30(안)에 준비 상태를 조회하고 08:28:05(안)에 세 API를 함께 부름. 재고와 08:18~, 07:58~, 07:28~08:28의 건수를 모아 `baseTime` 08:30으로 보냄(D-PRD-19). 08:28:00까지 보낸 재고·이용 이벤트를 다 처리하지 못했으면 20초(안)까지 기다리고, 그래도 재고 이벤트가 밀렸으면 부르지 않음(D-PRD-43). AI 서버는 `baseTime` 2분 전부터 10분 뒤 전까지의 호출만 받음 |
 | 응답 대기 | 예측 API는 시도마다 30초. 준비 상태 조회는 3초(안) |
 | 다시 시도 | 네트워크 오류, 30초 무응답, 500, 503일 때만 같은 회차 안에서 그 API만 1회. 같은 요청 번호와 같은 본문으로(D-PRD-25). 준비 상태 조회는 버전을 받지 못했을 때 예측 API를 부르기 직전에 한 번 더 |
 | 결과 적용 | API마다 따로 검증하고, 경계 시각까지 기다려 저장하고 즉시 이벤트로 보냄(D-PRD-39). 마일리지 정책과 트럭 목표는 경계 시각부터 다음 10분 경계까지 유효함. 응답을 경계 시각 뒤에 받았으면 저장한 시각부터이고 소급하지 않음 |
@@ -725,10 +725,10 @@ tenant의 판정값(`flags`, `reservation.flags`)에는 예측용이 없어 쓰�
 | stations[].centerId | string | N | 담당 센터 번호. AI 서버의 기준정보보다 이 값이 먼저임 | `station_copy.center_id` |
 | stations[].operating | boolean | N | 운영 여부. 예측 대상 대여소만 보내므로 항상 `true`(R-PRD-01) | `station_copy.status` |
 | stations[].capacity | integer | N | 거치대 수. 1 이상 | `station_copy.rack_count` |
-| stations[].normalInventory | integer | Y | 입력을 모으는 시각 전까지 마지막으로 바뀐 정상 재고. 0 이상. 거치대 수보다 많아도 그대로 보냄. 재고 기록이 없으면 null이고 0으로 바꾸지 않음. null이면 AI가 그 대여소를 보류함 | `station_stock`, `stock_history`(ERD 3.4) |
+| stations[].normalInventory | integer | Y | 입력을 모으는 시각 전까지 마지막으로 바뀐 정상 재고. 0 이상. 거치대 수보다 많아도 그대로 보냄. 재고 기록이 없으면 null이고 0으로 바꾸지 않음. null이면 AI가 그 대여소를 보류함. 재고 이벤트가 밀린 회차는 요청을 보내지 않으므로 밀렸다는 이유로 null을 보내지 않음(D-PRD-43) | `station_stock`, `stock_history`(ERD 3.4) |
 | stations[].snapshotAt | string | N | 재고의 기준 시각. 입력을 모으는 시각(`baseTime` 2분 전) | `refresh_run.snapshot_at` |
 | stations[].receivedAt | string | N | 입력을 만든 시각. AI는 추적용으로만 남기고 유효 여부를 가리지 않음 | 입력을 만든 시각. 저장하지 않음 |
-| stations[].rentals, returns | integer[3] | 원소만 Y | 입력을 모으는 시각 직전 10분·30분·60분의 누적 건수. 0은 0건임을 확인한 값, null은 셀 수 없는 값. null이 아닌 값은 뒤로 갈수록 줄지 않음. 예: 최근 10분만 셀 수 있으면 `[3, null, null]`(D-PRD-20). 이벤트 소비가 밀렸으면 모든 대여소가 `[null, null, null]`(D-PRD-27) | `usage_event` |
+| stations[].rentals, returns | integer[3] | 원소만 Y | 입력을 모으는 시각 직전 10분·30분·60분의 누적 건수. 0은 0건임을 확인한 값, null은 셀 수 없는 값. null이 아닌 값은 뒤로 갈수록 줄지 않음. 예: 최근 10분만 셀 수 있으면 `[3, null, null]`(D-PRD-20). 20초(안)를 기다려도 이용 이벤트 소비가 밀렸으면 모든 대여소가 `[null, null, null]`(D-PRD-27) | `usage_event` |
 
 좌표, 날씨, 고도, 주변 대여소, 이용자별 마일리지 지급 이력, 마일리지 예산과 잔액, 수동 회수 중 차량 수, 대여소 공개 자료 번호는 넣지 않습니다(D-PRD-04·21·22·23).
 
@@ -1157,7 +1157,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | params.apis[].api | string | Y | FORECAST 수요 예측, MILEAGE 마일리지, TRUCK 트럭 |
 | params.apis[].lastSuccessBaseAt | string | N | 중단이면 그 API가 마지막으로 성공한 예측 기준 시각, 복구면 이번에 성공한 예측 기준 시각 |
 | params.apis[].firstFailedBaseAt | string | N | 첫 예측 실패에만. 그 API가 처음 실패한 회차의 예측 기준 시각 |
-| params.apis[].reason | string | N | 중단과 첫 예측 실패에만. 이번 회차의 실패 사유(`refresh_call.reason`. 예: `API_ERROR`, `NO_RESULT`, `NO_CENTER`) |
+| params.apis[].reason | string | N | 중단과 첫 예측 실패에만. 이번 회차의 실패 사유(`refresh_call.reason`. 예: `API_ERROR`, `NO_RESULT`, `NO_CENTER`, `STOCK_LAGGED`) |
 | params.exportType, params.targetDate | string | N | PRD_EXPORT_FAILED에만. 자료 종류(FORECAST_ERROR, STATION_MASTER)와 대상 날짜(`YYYY-MM-DD`) |
 
 - 한 번만: 호출을 끝낼 때 `prediction_api_state`를 중단으로 바꾸거나, 중단에서 최신으로 돌리거나, 첫 실패 경보를 보낸 시각을 남긴 갱신의 바뀐 행이 1이면 그 호출의 `refresh_call.alert_type`에 종류를 적습니다(ERD 3.22·3.23). 세 호출이 모두 끝나면 `refresh_run`을 끝남으로 바꾼 갱신의 바뀐 행이 1인 쪽만 종류별로 모아 한 건씩 넣습니다. 내보내기 실패는 `export_run`을 실패로 바꾼 갱신의 바뀐 행이 1이고, 바로 전날 치도 성공하지 못했고, `prediction_state`에 그 자료의 경보를 보낸 날을 오늘로 바꾼 갱신의 바뀐 행이 1일 때만 넣습니다. 그래서 같은 날 두 날짜가 실패로 끝나도 자료마다 하루 한 번입니다(ERD 3.21). 지연과 일부 대여소의 보류는 경보를 내지 않습니다. 갱신 중단 기준은 API마다, 시각이 아니라 예측 기준 시각끼리 비교하므로(이번 회차 − 그 API가 마지막으로 성공한 회차 ≥ 30분(안)) 08:00 뒤로 계속 실패하면 08:30 회차가 끝날 때 한 번 냅니다. 먼저 중단된 API가 있는 채로 다른 API가 나중에 중단되면 그 회차에 그 API만 담아 한 건을 더 냅니다
@@ -1193,7 +1193,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-RNT-05 대여소별 재고 변경](../rental/Rent_API명세서.md#ev-rnt-05) · `{tenantId}.rental.station-stock-changed` | 지역 rental | `stationId`, `availableCount`(→ `stock_count`), `stockSeq`, `changedAt`, `isResend` | 같은 대여소의 같은 `stockSeq`는 이력에 한 번만 남김(`pk_stock_history`). 최신 재고는 `stockSeq`가 더 클 때만 바꿈. 늦게 온 작은 차수는 이력에만 남김. `isResend`가 참이면 같은 차수라도 받은 수량으로 맞춤. 새 이벤트 번호로 오므로 이벤트 번호로 거르지 않음(Rent D-RNT-155) | F-PRD-03 재고·이용 기록 남기기 1단계. 대여소 사본에 없는 대여소도 기록은 남김(E1). 누락은 rental이 1시간(안)마다 다시 세어 보내는 것으로 채움(Rent F-RNT-30 대여소별 재고 다시 보내기) |
+| [EV-RNT-05 대여소별 재고 변경](../rental/Rent_API명세서.md#ev-rnt-05) · `{tenantId}.rental.station-stock-changed` | 지역 rental | `stationId`, `availableCount`(→ `stock_count`), `stockSeq`, `changedAt`, `isResend` | 같은 대여소의 같은 `stockSeq`는 이력에 한 번만 남김(`pk_stock_history`). 최신 재고는 `stockSeq`가 더 클 때만 바꿈. 늦게 온 작은 차수는 이력에만 남김. `isResend`가 참이면 같은 차수라도 받은 수량으로 맞춤. 새 이벤트 번호로 오므로 이벤트 번호로 거르지 않음(Rent D-RNT-155) | F-PRD-03 재고·이용 기록 남기기 1단계. 대여소 사본에 없는 대여소도 기록은 남김(E1). 누락은 rental이 1시간(안)마다 다시 세어 보내는 것으로 채움(Rent F-RNT-30 대여소별 재고 다시 보내기). 처리가 밀린 회차에는 예측 API를 부르지 않음(F-PRD-05 E13) |
 | [EV-RNT-01 대여 확정](../rental/Rent_API명세서.md#ev-rnt-01) · `{tenantId}.rental.rent-confirmed` | 지역 rental | `rentalId`, `rentStationId`(→ `station_id`), `startedAt`(→ `occurred_at`) | 같은 대여 번호의 대여 기록은 한 번만(`pk_usage_event`의 `RENT`). 건마다 독립이라 순서와 무관 | F-PRD-03 재고·이용 기록 남기기 2단계. 따로 복구하지 않고 Kafka 재전달에 맡김 |
 | [EV-RNT-03 대여 종료](../rental/Rent_API명세서.md#ev-rnt-03) · `{tenantId}.rental.ride-ended` | 지역 rental | `rentalId`, `endReason`, `returnStationId`(→ `station_id`), `endedAt`(→ `occurred_at`), `isCorrection` | 같은 `rentalId`의 반납 기록은 한 번만(`pk_usage_event`의 `RETURN`). `endReason`이 `RETURNED`가 아니거나(`ADMIN_RETURN`, `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_CLOSED`) `isCorrection`이 참이면 세지 않음 | F-PRD-03 재고·이용 기록 남기기 3단계. 따로 복구하지 않고 Kafka 재전달에 맡김 |
 | [EV-FOP-01 재배치 작업 완료](../field-ops/FieldOps_API명세서.md#ev-fop-01) · `{tenantId}.field-ops.relocation-completed` | 지역 field-ops | `visitId`, `stationId`, `completedAt`, `deployedQty`, `collectedQty` | 같은 `visitId`는 한 번만(`pk_relocation_done`). 건마다 독립이라 순서와 무관 | F-PRD-03 재고·이용 기록 남기기 4단계. AI 입력에는 쓰지 않고 예측 오차의 트럭 재배치 순재고 변화량에만 씀(D-PRD-24). 따로 복구하지 않고 Kafka 재전달에 맡김 |
@@ -1231,6 +1231,7 @@ AI 서버는 요청의 `baseTime`이 04:00(안) 이후면 그날까지, 이전�
 | F-PRD-05 예측 갱신 E10(경계 시각을 기다리는 동안 pod가 꺼짐) | 저장하지 못한 응답을 버림. 다음 회차가 진행 중인 호출을 FAILED(`ABANDONED`)로 닫음. 그 호출의 이벤트 없음 |
 | F-PRD-05 예측 갱신 E11(묶음 버전을 받지 못함) | 예측 API를 부르지 않고 세 호출을 FAILED(`NO_BUNDLE`). 이벤트 없음. 지연·중단·경보는 E1·E2와 같음 |
 | F-PRD-05 예측 갱신 E12(저장할 목표가 없고 재고 기준만 있음) | 재고 기준을 저장하고 EV-PRD-02를 `direction` null로 보냄. 트럭 호출은 FAILED(`NO_RESULT`)이고 `standardStationCount`가 0보다 큼. 트럭의 예측 상태와 경보는 E1·E2와 같음. API-PRD-01의 `baseAt`이 바뀜 |
+| F-PRD-05 예측 갱신 E13(재고·이용 이벤트를 다 처리하지 못함, 소비 위치를 확인하지 못함) | 20초(안)까지 5초(안)마다 다시 보고 따라잡으면 부름. 그래도 재고 이벤트가 밀렸으면 예측 API를 부르지 않고 세 호출을 FAILED(`STOCK_LAGGED`). 이벤트 없음. 지연·중단·경보는 E1·E2와 같음 |
 | F-PRD-05 예측 갱신 1단계(지자체 상태가 대상 아님) | 회차를 SKIPPED(`TENANT_NOT_TARGET`)로 남김. 호출 기록 없음. 이벤트 없음 |
 | F-PRD-07 대여소 사본 대조 E1(station 무응답, 읽을 수 없는 응답) | 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시. `copy_sync_run`에 FAILED |
 | F-PRD-07 대여소 사본 대조 E2(계약과 다른 값, 응답에 없거나 버전 목록보다 낮은 버전으로 온 대여소) | 계약과 다른 대여소만 빼고, 받은 것 가운데 사본보다 새 값은 반영. API-STN-15의 목록에 계약과 다른 줄이 있거나, 반영을 마친 사본의 버전이 그 목록의 버전보다 낮은 대여소가 있으면 `copy_sync_run`에 FAILED, 1시간(안) 뒤 다시 |

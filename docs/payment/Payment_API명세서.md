@@ -33,7 +33,7 @@
 | API-PAY-13 | GET | `/internal/payment/daily-refund-summaries` | mileage | F-PAY-09 월 대사·환불 대조 자료 제공<br>하루 환불 합계 | 없음 |
 | API-PAY-14 | GET | `/internal/payment/daily-refunds` | mileage | F-PAY-09 월 대사·환불 대조 자료 제공<br>하루 환불 목록 | 없음 |
 | API-PAY-15 | POST | `/internal/payment/migrated-payments` | integration | F-PAY-10 기존 서비스 결제 저장 | 반영 요청 번호. 지자체 번호 + 기존 시스템 식별값 + 기존 결제 번호로도 막음 |
-| API-PAY-16 | POST | `/internal/payment/migrated-payments/result-queries` | integration, tenant(확인 필요) | F-PAY-10 기존 서비스 결제 저장<br>저장 결과 조회 | 없음 · 조회 전용 |
+| API-PAY-16 | POST | `/internal/payment/migrated-payments/result-queries` | integration, tenant | F-PAY-10 기존 서비스 결제 저장<br>저장 결과 조회 | 없음 · 조회 전용 |
 
 ### 1.1 HTTP 요청이 없는 처리와 스케줄
 
@@ -1182,16 +1182,17 @@ Content-Type: application/json
 
 ### 3.11 API-PAY-16 기존 서비스 결제 저장 결과 조회
 
-- POST `/internal/payment/migrated-payments/result-queries` · F-PAY-10 기존 서비스 결제 저장(저장 결과 조회) · D-PAY-27·28
-- 부르는 서비스 · 지역 integration. 보관 기한이 지난 뒤 다시 보내기 전에 먼저 확인할 때(Integration D-ITG-58)와, 운영 종료 뒤 다시 보내지 않고 확인만 할 때 씁니다. 중앙 tenant가 철거 전 확인(Tenant F-TNT-12 정리 확인)에서 부르는 것은 확인이 필요합니다(기능명세서 5.2). 아무것도 저장하지 않고 회원 자료를 받지 않습니다. 번호 목록이 길어 POST로 받습니다.
+- POST `/internal/payment/migrated-payments/result-queries` · F-PAY-10 기존 서비스 결제 저장(저장 결과 조회) · D-PAY-27·28·30
+- 부르는 서비스 · 지역 integration, 중앙 tenant. integration은 보관 기한이 지난 뒤 다시 보내기 전에 먼저 확인할 때(Integration D-ITG-58)와, 운영 종료 뒤 다시 보내지 않고 확인만 할 때 씁니다. tenant는 철거 전 확인(Tenant F-TNT-12 정리 확인)에서 integration이 미확정으로 넘긴 반영 요청 번호를 직접 다시 물어 마지막 결과를 증빙으로 남깁니다. 응답은 두 호출자에게 같고, 미확정 건을 넘겨받는 인수 API는 따로 없습니다(D-PAY-30). 아무것도 저장하지 않고 회원 자료를 받지 않습니다. 번호 목록이 길어 POST로 받습니다.
+- 철거 뒤의 조회 · payment는 중앙 서비스이고 조회할 때 지자체 상태를 확인하지 않으므로, 지역을 철거한 뒤에도 tenant가 조회할 수 있습니다. 이때도 `X-Tenant-ID`와 본문의 `tenantId`는 원래 지자체 번호입니다. 보관 기간 5년이 지나 지운 건은 `NONE`으로 답합니다.
 - `NONE`은 조회한 때에 이 지자체의 그 번호로 저장된 것이 없다는 뜻입니다. API-PAY-15가 `LINKED`나 `REJECTED`로 답한 번호, 다른 지자체의 번호, 보관 기간이 끝나 지운 건도 `NONE`입니다. `LINKED`로 답을 받은 건은 응답의 `firstReflectRequestId`로 묻습니다. 먼저 보낸 요청이 조회한 뒤에 저장될 수도 있습니다. 보관 기간이 지난 결제는 늦게 도착해도 거절되므로 `NONE`을 미확정으로 남기지 않고 마감할 수 있습니다. 다만 보관 기간이 끝나고 하루(안)가 지난 뒤에 조회한 `NONE`만 마감합니다. 기간이 끝나기 직전에 확인을 통과한 요청이 조금 늦게 저장될 수 있기 때문입니다(D-PAY-28).
 - 무응답일 때 · 같은 조회를 다시 부릅니다. payment에 남는 것이 없습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
-| header | X-Internal-Service | string | Y | 호출자 | `integration`. `tenant`는 확인 필요이고 정하기 전에는 받지 않음 |
+| header | X-Internal-Service | string | Y | 호출자 | `integration`, `tenant` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
-| header | X-Tenant-ID | string | Y | 확인할 지자체 번호. integration은 자기 지역 | 숫자 3자리 |
+| header | X-Tenant-ID | string | Y | 확인할 지자체 번호. integration은 자기 지역, tenant는 원래 지자체 번호(철거 뒤에도 같음) | 숫자 3자리. tenant가 빠뜨리면 400 |
 | body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음 |
 | body | reflectRequestIds | string[] | Y | 반영 요청 번호 목록 | 1~100개(안), 중복 없음 |
 
@@ -1205,7 +1206,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | PAY_INVALID_INPUT | 형식이 틀림, 목록이 비어 있음, 번호가 겹침 | 공통 설계 6.3 |
+| 400 | PAY_INVALID_INPUT | 형식이 틀림, 목록이 비어 있음, 번호가 겹침, tenant의 요청에 `X-Tenant-ID`가 없음(D-PAY-30) | 공통 설계 6.3 |
 | 400 | PAY_TOO_MANY_IDS | 100개(안)를 넘음 | F-PAY-10 제공 범위 |
 | 403 | PAY_TENANT_MISMATCH | `tenantId`가 `X-Tenant-ID`와 다름 | F-PAY-10 E1 |
 
@@ -1528,7 +1529,6 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | 외부 목록의 기본 20건·최대 100건(안), 대조 목록 1,000건(안), 결제 상태 조회와 기존 서비스 결제 저장 결과 조회 100건(안) | API-PAY-03·04·05·09·12·14·16 | 규성 | 부하 측정 뒤 |
 | `methodType`의 값 목록. 정해지기 전에는 형식만 확인하고 받은 값을 그대로 저장함 | API-PAY-03·15·16 | 규성, 환우(integration) | 지자체 자료의 결제 수단 목록을 받은 뒤 |
 | `sourcePassId`를 선택값으로 두는 것(안), `refundCompletedAtPrecision`을 더하는 것(안), 환불 시각이나 환불 금액이 없는 환불한 결제를 옮기지 않는 것(안), `NONE`을 마감하기 전에 기다리는 하루(안) | API-PAY-15·16 | 규성, 환우(integration) | integration이 결제 전송을 구현하기 전 |
-| 철거 전 확인에서 tenant가 저장 결과를 조회할지. 정하기 전에는 `integration`의 호출만 받음 | API-PAY-16의 호출자 | 한일(tenant), 환우(integration) | tenant가 철거 전 확인을 구현하기 전 |
 
 ## 부록. 기능명세서 대조
 
@@ -1550,7 +1550,7 @@ HTTP 오류로 답하는 코드입니다. 정상 응답의 값으로 답하는 �
 | 0.6 받는 이벤트 없음 | 5장 |
 | 0.6 묻는 것: mileage 결제 보류, 결제 시뮬레이터 승인, 부분·전체 취소, 거래 조회 | 3.9의 API-MIL-11, API-SIM-16, API-SIM-17, API-SIM-18·19 |
 | 0.6 답하는 것: billing 결제 만들기, billing 환불 접수, mileage 결제 상태, settlement·mileage 대조 자료 | API-PAY-07, 08, 09, 10~14 |
-| 0.6 답하는 것: integration 기존 서비스 결제 저장과 저장 결과 조회, tenant(확인 필요) 저장 결과 조회 | API-PAY-15, 16 |
+| 0.6 답하는 것: integration 기존 서비스 결제 저장과 저장 결과 조회, tenant 저장 결과 조회 | API-PAY-15, 16 |
 
 **기능 카드의 예외 흐름**
 

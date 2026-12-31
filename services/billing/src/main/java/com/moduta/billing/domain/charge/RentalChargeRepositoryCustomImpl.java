@@ -39,4 +39,30 @@ class RentalChargeRepositoryCustomImpl implements RentalChargeRepositoryCustom {
                 .param("tenantId", tenantId)
                 .update();
     }
+
+    @Override
+    public int correctIfNewer(ChargeRevision revision) {
+        return jdbc.sql("""
+                UPDATE rental_charge
+                SET applied_revision = :revision, amount = :amount, end_reason = :endReason,
+                    is_no_charge_end = :isNoChargeEnd
+                WHERE rental_id = :rentalId AND applied_revision < :revision
+                """)
+                .param("rentalId", revision.getRentalId())
+                .param("revision", revision.getRevision())
+                .param("amount", revision.getAmount())
+                .param("endReason", revision.getEndReason())
+                .param("isNoChargeEnd", revision.isNoChargeEnd())
+                .update();
+    }
+
+    @Override
+    public boolean isOfWithdrawnUser(String rentalId) {
+        return jdbc.sql("""
+                SELECT c.is_user_withdrawn
+                       OR EXISTS (SELECT 1 FROM withdrawal_lock w
+                                  WHERE w.user_id = c.user_id AND w.status = 'CONFIRMED')
+                FROM rental_charge c WHERE c.rental_id = :rentalId
+                """).param("rentalId", rentalId).query(Boolean.class).single();
+    }
 }

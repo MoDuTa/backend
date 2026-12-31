@@ -750,7 +750,7 @@ COMMENT ON COLUMN migration_source.source_id IS '내부 원천 참조';
 COMMENT ON COLUMN migration_source.tenant_id IS '원래 지역';
 COMMENT ON COLUMN migration_source.source_system_id IS 'Integration 원천 시스템 코드';
 COMMENT ON COLUMN migration_source.legacy_member_key IS '기존 회원번호의 대조값';
-COMMENT ON COLUMN migration_source.legacy_member_cipher IS '원천 반환에 필요한 회원번호 암호문';
+COMMENT ON COLUMN migration_source.legacy_member_cipher IS '원천 반환에 필요한 회원번호 암호문. 번호 인계로 첫 로그인 전 계정을 파기할 때 종료한 원천은 NULL로 비움';
 COMMENT ON COLUMN migration_source.account_id IS '가입 완료 또는 기관 등록 시 대조를 통과한 회원. 대기·미연결 보류는 NULL';
 COMMENT ON COLUMN migration_source.issue_round IS 'Integration issue_seq 원문, 미재사용 보장 시 생략';
 COMMENT ON COLUMN migration_source.is_closed IS '원천 회원의 재반영 금지 표식';
@@ -1715,7 +1715,7 @@ BEGIN
    END IF;
    IF OLD.account_id IS NULL AND NEW.account_id IS NOT NULL AND OLD.phone_cipher IS NOT NULL AND pg_trigger_depth()=1
    THEN RAISE EXCEPTION 'link through migration request' USING ERRCODE='23514'; END IF;
-   -- 종료한 원천은 소유 회원만 비울 수 있다(계정 파기). 원천 식별값과 종료 표시는 남는다.
+   -- 첫 로그인 전 계정을 파기할 때 종료한 원천의 소유 회원과 기존 회원번호 암호문을 비운다. 원천 식별값과 종료 표시는 남는다.
    -- 열린 원천의 소유 회원은 첫 로그인 전 계정에서, 유효한 모든 건과 일치하는 정상 계정으로만 옮긴다(F-ACC-32 A3, D-ACC-72).
    IF OLD.account_id IS NOT NULL AND NEW.account_id IS NOT NULL AND NEW.account_id<>OLD.account_id
       AND NOT OLD.is_closed AND NOT NEW.is_closed THEN

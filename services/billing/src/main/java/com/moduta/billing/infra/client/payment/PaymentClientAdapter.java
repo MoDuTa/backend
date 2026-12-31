@@ -1,12 +1,18 @@
 package com.moduta.billing.infra.client.payment;
 
+import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand;
+import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Completed;
+import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Failed;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.application.port.PaymentPort;
 import com.moduta.billing.infra.client.payment.dto.CreatePaymentClientRequest;
 import com.moduta.billing.infra.client.payment.dto.CreatePaymentClientResponse;
+import com.moduta.billing.infra.client.payment.dto.RequestRefundClientRequest;
+import com.moduta.billing.infra.client.payment.dto.RequestRefundClientResponse;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.response.ApiResponse;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -15,7 +21,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 
-/** payment의 결제 생성(API-PAY-07). 응답을 옮기는 방법은 API 명세서 2.2와 3.7을 따른다. */
+/** payment의 결제 생성(API-PAY-07)과 환불(API-PAY-08). 응답을 옮기는 방법은 API 명세서 2.2와 3.7을 따른다. */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -28,6 +34,15 @@ class PaymentClientAdapter implements PaymentPort {
     private static final int BAD_REQUEST = 400;
     private static final int SERVER_ERROR = 500;
     private static final Set<String> OPEN = Set.of("PENDING", "APPROVING");
+
+    /** 환불하지 않는 것이 확실한 거절. 그 밖에는 환불됐을 수 있어 같은 번호로 다시 확인한다(API 명세서 3.7) */
+    private static final List<String> REFUND_REJECTIONS = List.of(
+            "PAY_PAYMENT_NOT_FOUND",
+            "PAY_PAYMENT_ITEM_NOT_FOUND",
+            "PAY_PAYMENT_NOT_SUCCEEDED",
+            "PAY_REFUND_EXCEEDS_BALANCE",
+            "PAY_REFUND_REASON_CONFLICT",
+            "PAY_INVALID_INPUT");
 
     private final PaymentClient client;
 
@@ -145,5 +160,67 @@ class PaymentClientAdapter implements PaymentPort {
             log.error("결제 생성이 정상이면 생기지 않는 오류로 실패해 확인 중으로 둡니다. 원 업무 {}: {}", sourceId, e.getMessage());
         }
         return new Unconfirmed();
+    }
+
+    @Override
+    public Optional<ApplyRefundResultCommand> requestRefund(
+            String refundReasonId, String paymentId, String paymentItemId, int amount) {
+        RequestRefundClientRequest request = RequestRefundClientRequest.builder()
+                .refundReasonId(refundReasonId)
+                .paymentId(paymentId)
+                .paymentItemId(paymentItemId)
+                .amount(amount)
+                .build();
+        try {
+            @Nullable ApiResponse<@Nullable RequestRefundClientResponse> response = client.requestRefund(request);
+            return toRefundResult(request, response == null ? null : response.data());
+        } catch (RemoteCallException e) {
+            return toRefundResult(request, e);
+        } catch (RestClientException | IllegalArgumentException e) {
+            log.error("환불 요청의 응답이 계약과 달라 확인 중으로 둡니다. 환불 사유 {}", refundReasonId, e);
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<ApplyRefundResultCommand> toRefundResult(
+            RequestRefundClientRequest request, @Nullable RequestRefundClientResponse data) {
+        if (data == null || !request.getRefundReasonId().equals(data.getRefundReasonId())) {
+            throw new IllegalArgumentException("다른 환불 사유의 환불이 왔습니다");
+        }
+        @Nullable String status = data.getStatus();
+        ApplyRefundResultCommand.Outcome outcome = switch (status == null ? "" : status) {
+            case "PROCESSING" -> null;
+            case "COMPLETED" ->
+                Completed.of(
+                        data.getRefundId(),
+                        data.getAmount(),
+                        data.getCardCancelAmount(),
+                        data.getMileageRestoreAmount(),
+                        data.getCompletedAt());
+            case "FAILED" -> Failed.of(data.getRefundId(), data.getFailReason(), data.getDeclineReason());
+            default -> throw new IllegalArgumentException("모르는 환불 상태입니다: " + status);
+        };
+        return outcome == null
+                ? Optional.empty()
+                : Optional.of(ApplyRefundResultCommand.of(
+                        data.getRefundReasonId(), data.getPaymentId(), data.getPaymentItemId(), null, null, outcome));
+    }
+
+    private static Optional<ApplyRefundResultCommand> toRefundResult(
+            RequestRefundClientRequest request, RemoteCallException e) {
+        Optional<String> rejection =
+                REFUND_REJECTIONS.stream().filter(e::hasCode).findFirst();
+        if (rejection.isPresent()) {
+            log.error("환불 요청이 정상이면 생기지 않는 오류로 거절됐습니다. 환불 사유 {}: {}", request.getRefundReasonId(), e.getMessage());
+            return Optional.of(ApplyRefundResultCommand.of(
+                    request.getRefundReasonId(),
+                    request.getPaymentId(),
+                    request.getPaymentItemId(),
+                    null,
+                    null,
+                    Failed.rejected(rejection.get())));
+        }
+        log.warn("환불 요청의 결과를 알 수 없어 확인 중으로 둡니다. 환불 사유 {}: {}", request.getRefundReasonId(), e.getMessage());
+        return Optional.empty();
     }
 }
