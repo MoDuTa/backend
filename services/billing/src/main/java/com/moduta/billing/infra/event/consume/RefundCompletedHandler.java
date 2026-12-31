@@ -46,7 +46,7 @@ public class RefundCompletedHandler {
         if (!PASS.equals(payload.getItemType()) && !ARREARS.equals(payload.getItemType())) {
             throw new IllegalArgumentException("모르는 종류의 환불입니다: " + payload.getItemType());
         }
-        return ApplyRefundResultCommand.of(
+        return ApplyRefundResultCommand.fromEvent(
                 payload.getRefundReasonId(),
                 payload.getPaymentId(),
                 payload.getPaymentItemId(),

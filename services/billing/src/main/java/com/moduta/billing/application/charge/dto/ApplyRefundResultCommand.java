@@ -25,6 +25,9 @@ public class ApplyRefundResultCommand {
 
     private final Outcome outcome;
 
+    /** 환불 요청의 응답이 아니라 이벤트로 받은 결과인지 */
+    private final boolean isFromEvent;
+
     /** 확정된 결과 */
     public sealed interface Outcome permits Completed, Failed {}
 
@@ -93,7 +96,7 @@ public class ApplyRefundResultCommand {
     }
 
     /**
-     * payment가 준 값으로 만든다.
+     * 환불 요청의 응답으로 만든다.
      *
      * @throws IllegalArgumentException 계약과 다른 값일 때
      */
@@ -104,13 +107,40 @@ public class ApplyRefundResultCommand {
             @Nullable String userId,
             @Nullable String tenantId,
             Outcome outcome) {
+        return create(refundReasonId, paymentId, paymentItemId, userId, tenantId, outcome, false);
+    }
+
+    /**
+     * EV-PAY-02·03으로 만든다.
+     *
+     * @throws IllegalArgumentException 계약과 다른 값일 때
+     */
+    public static ApplyRefundResultCommand fromEvent(
+            @Nullable String refundReasonId,
+            @Nullable String paymentId,
+            @Nullable String paymentItemId,
+            @Nullable String userId,
+            @Nullable String tenantId,
+            Outcome outcome) {
+        return create(refundReasonId, paymentId, paymentItemId, userId, tenantId, outcome, true);
+    }
+
+    private static ApplyRefundResultCommand create(
+            @Nullable String refundReasonId,
+            @Nullable String paymentId,
+            @Nullable String paymentItemId,
+            @Nullable String userId,
+            @Nullable String tenantId,
+            Outcome outcome,
+            boolean isFromEvent) {
         return new ApplyRefundResultCommand(
                 requireText(refundReasonId, "환불 사유 번호"),
                 requireText(paymentId, "결제 번호"),
                 requireText(paymentItemId, "결제 항목 번호"),
                 userId,
                 tenantId,
-                outcome);
+                outcome,
+                isFromEvent);
     }
 
     private static String requireText(@Nullable String value, String name) {

@@ -64,7 +64,7 @@ public class ApplyPassRefundResult {
         boolean isApplied = isRequested(refund, result)
                 && switch (result.getOutcome()) {
                     case Completed completed -> complete(refund, completed, now);
-                    case Failed failed -> reject(refund, failed, now);
+                    case Failed failed -> reject(refund, failed, result.isFromEvent(), now);
                 };
         if (!isApplied) {
             cases.recordMismatch(
@@ -119,9 +119,11 @@ public class ApplyPassRefundResult {
     /**
      * 3단계. 이용권을 발급 상태로 돌리고 보관한 대여를 유효 사용으로 되살린다. 신청의 응답으로 바로 알 수 있는 거절은 알리지 않는다(D-BIL-47).
      *
+     * <p>이벤트로 온 거절은 늘 알린다. 신청을 처리하던 pod가 멈춰 시민이 아무 답도 받지 못했을 수 있다(D-BIL-67).
+     *
      * @return 반영했거나 이미 반영한 결과인지. 완료로 끝난 환불이면 false
      */
-    private boolean reject(PassRefund refund, Failed failed, OffsetDateTime now) {
+    private boolean reject(PassRefund refund, Failed failed, boolean isFromEvent, OffsetDateTime now) {
         if (refund.getStatus() != PassRefundStatus.CHECKING) {
             return refund.getStatus() == PassRefundStatus.REJECTED;
         }
@@ -131,7 +133,7 @@ public class ApplyPassRefundResult {
         requireChanged(passes.restoreIfRefunding(refund.getPassId()), refund);
         rides.recordHeldAsUsed(refund.getPassId(), now);
         log.warn("이용권 환불이 거절됐습니다. 환불 시도 {}, 사유 {}", refund.getRefundAttemptId(), failed.failReason());
-        if (isGuided) {
+        if (isGuided || isFromEvent) {
             alert(
                     UserAlertType.BIL_PASS_REFUND_FAILED,
                     refund,

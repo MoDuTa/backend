@@ -8,6 +8,7 @@ import com.moduta.billing.BillingTest;
 import com.moduta.billing.BillingTestConfig.BillingFixture;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.event.testing.EventEnvelopes;
+import com.moduta.common.event.testing.OutboxEvents;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -102,12 +103,17 @@ class RefundEventHandlerTest {
     }
 
     @Test
-    @DisplayName("EV-PAY-03 이용권 환불의 실패를 받아 이용권을 발급 상태로 돌린다")
+    @DisplayName("EV-PAY-03·D-BIL-67 이용권 환불의 실패를 받아 이용권을 발급 상태로 돌리고, 안내한 적이 없어도 한 번 알린다")
     void rejectsPassRefund() {
         addPassRefund();
 
         refundFailed.handle(EventEnvelopes.of("EV-PAY-03", "001", PASS_FAILED));
+        refundFailed.handle(EventEnvelopes.of("EV-PAY-03", "001", PASS_FAILED));
 
+        assertThat(OutboxEvents.all(fixture.jdbc()))
+                .singleElement()
+                .satisfies(alert ->
+                        assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_PASS_REFUND_FAILED"));
         assertThat(fixture.row("SELECT * FROM pass_refund"))
                 .containsEntry("status", "REJECTED")
                 .containsEntry("fail_reason", "CANCEL_DECLINED");

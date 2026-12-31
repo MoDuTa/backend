@@ -2,7 +2,7 @@ package com.moduta.billing.application.pass;
 
 import static com.moduta.billing.BillingTestConfig.START;
 import static com.moduta.billing.application.pass.PassRefundResults.completed;
-import static com.moduta.billing.application.pass.PassRefundResults.failed;
+import static com.moduta.billing.application.pass.PassRefundResults.failedByEvent;
 import static com.moduta.billing.application.pass.PassRefundResults.rejected;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -307,11 +307,11 @@ class RefundPassTest {
     }
 
     @Test
-    @DisplayName("F-BIL-04 3단계 응답을 기다리는 동안 이벤트가 먼저 거절을 반영했으면 거절로 답하고 따로 알리지 않는다")
+    @DisplayName("F-BIL-04 3단계·D-BIL-67 응답을 기다리는 동안 이벤트가 먼저 거절을 반영했으면 거절로 답하고 알림도 한 번 보낸다")
     void answersEventResult() {
         fixture.addPaidPass("P1", "U1", "001", null);
         answer((id, amount) -> {
-            applyPassRefundResult.execute(failed(id, "P1"));
+            applyPassRefundResult.execute(failedByEvent(id, "P1"));
             return null;
         });
 
@@ -320,7 +320,7 @@ class RefundPassTest {
         assertThat(result.getStatus()).isEqualTo("REJECTED");
         assertThat(result.getFailReason()).isEqualTo("CANCEL_DECLINED");
         assertThat(fixture.row("SELECT * FROM pass_refund")).containsEntry("is_processing_guided", false);
-        assertThat(fixture.count("outbox_event")).isZero();
+        assertThat(alertTypes()).containsExactly("BIL_PASS_REFUND_FAILED");
     }
 
     @Test

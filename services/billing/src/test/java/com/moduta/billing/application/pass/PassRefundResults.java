@@ -28,6 +28,17 @@ final class PassRefundResults {
         return result(refundAttemptId, passId, new Failed("REF-" + passId, "CANCEL_DECLINED", "ANOMALY"));
     }
 
+    /** 카드 취소가 거절된 것을 EV-PAY-03으로 받았다. */
+    static ApplyRefundResultCommand failedByEvent(String refundAttemptId, String passId) {
+        return ApplyRefundResultCommand.fromEvent(
+                refundAttemptId,
+                "PAY-" + passId,
+                "ITEM-" + passId,
+                null,
+                "001",
+                new Failed("REF-" + passId, "CANCEL_DECLINED", "ANOMALY"));
+    }
+
     /** payment가 환불을 만들지 않았다. */
     static ApplyRefundResultCommand rejected(String refundAttemptId, String passId) {
         return result(refundAttemptId, passId, Failed.rejected("PAY_REFUND_EXCEEDS_BALANCE"));

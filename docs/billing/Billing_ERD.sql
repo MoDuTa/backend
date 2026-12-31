@@ -233,7 +233,7 @@ COMMENT ON COLUMN pass_refund.payment_refund_id IS 'payment의 환불 번호 [F-
 COMMENT ON COLUMN pass_refund.card_cancel_amount IS '카드 취소액(원). 환불 완료에서 받음 [F-BIL-04·19]';
 COMMENT ON COLUMN pass_refund.mileage_restore_amount IS '마일리지 복구액(P). 환불 완료에서 받음 [F-BIL-04·19]';
 COMMENT ON COLUMN pass_refund.fail_reason IS '거절·실패 사유. payment가 준 값 [F-BIL-04·19]';
-COMMENT ON COLUMN pass_refund.is_processing_guided IS '시민에게 ''처리 중''으로 안내했는지. 최종 거절·실패를 푸시로 알릴지 정함(D-BIL-47). 1분 주기 확인까지 넘어가면 안내한 것으로 봄(D-BIL-67) [F-BIL-04·19·21]';
+COMMENT ON COLUMN pass_refund.is_processing_guided IS '시민에게 ''처리 중''으로 안내했는지. 환불 요청의 응답으로 확정된 거절·실패를 푸시로 알릴지 정함(D-BIL-47). 1분 주기 확인까지 넘어가면 안내한 것으로 봄. EV-PAY-03으로 온 거절·실패는 이 값과 관계없이 알림(D-BIL-67) [F-BIL-04·19·21]';
 COMMENT ON COLUMN pass_refund.requested_at IS '신청을 받은 시각. 신청 기한과 남은 일수의 기준(D-BIL-09) [F-BIL-04·21]';
 COMMENT ON COLUMN pass_refund.closed_at IS '완료 또는 거절로 끝난 시각 [F-BIL-19·21]';
 COMMENT ON COLUMN pass_refund.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';

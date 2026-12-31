@@ -4,6 +4,7 @@ import static com.moduta.billing.BillingTestConfig.START;
 import static com.moduta.billing.application.pass.PassRefundResults.COMPLETED_AT;
 import static com.moduta.billing.application.pass.PassRefundResults.completed;
 import static com.moduta.billing.application.pass.PassRefundResults.failed;
+import static com.moduta.billing.application.pass.PassRefundResults.failedByEvent;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.moduta.billing.BillingTest;
@@ -112,7 +113,24 @@ class ApplyPassRefundResultTest {
     }
 
     @Test
-    @DisplayName("F-BIL-19 4단계·D-BIL-47 확인 중으로 안내하지 않은 즉시 거절은 알리지 않는다")
+    @DisplayName("F-BIL-19 4단계·D-BIL-67 신청이 응답하지 못하고 멈춰 안내한 적이 없어도 이벤트로 온 거절은 한 번 알린다")
+    void alertsRejectionByEvent() {
+        applyPassRefundResult.execute(failedByEvent("RF1", "P1"));
+        applyPassRefundResult.execute(failedByEvent("RF1", "P1"));
+
+        assertThat(fixture.row("SELECT * FROM pass_refund"))
+                .containsEntry("status", "REJECTED")
+                .containsEntry("is_processing_guided", false);
+        assertThat(fixture.row("SELECT * FROM pass")).containsEntry("status", "ISSUED");
+        assertThat(OutboxEvents.all(jdbc)).singleElement().satisfies(alert -> {
+            assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_PASS_REFUND_FAILED");
+            assertThat(alert.payload().get("causeId").asString()).isEqualTo("RF1");
+        });
+        assertThat(fixture.count("ops_case")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-BIL-19 4단계·D-BIL-47 확인 중으로 안내하지 않았고 요청의 응답으로 확정된 즉시 거절은 알리지 않는다")
     void doesNotAlertImmediateRejection() {
         applyPassRefundResult.execute(failed("RF1", "P1"));
 

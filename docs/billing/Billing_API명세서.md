@@ -1702,7 +1702,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | BIL_PAYMENT_SUCCEEDED | F-BIL-18 결제 종료와 청구 반영에서 확인 중으로 안내했던 결제의 최종 성공. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType, passId 또는 paidArrearsCount |
 | BIL_PAYMENT_FAILED | F-BIL-18에서 확인 중으로 안내했던 결제의 최종 실패나 만료, F-BIL-02 E2·F-BIL-06 E3에서 확인 중으로 안내한 뒤 결제 생성이 거절됨. 시도마다 한 번 | 결제 번호. 결제 생성이 거절됐으면 구매 주문 번호 또는 미납 결제 요청 번호 | 알림함과 푸시 | sourceType |
 | BIL_PASS_REFUND_COMPLETED | F-BIL-19에서 일반 이용권 환불 완료. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함만 | passId, amount, cardCancelAmount, mileageRestoreAmount |
-| BIL_PASS_REFUND_FAILED | F-BIL-19에서 처리 중으로 안내한 뒤의 최종 거절·실패. 1분 주기 확인까지 넘어간 환불도 안내한 것으로 봄(D-BIL-67). 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함과 푸시 | passId, failReason |
+| BIL_PASS_REFUND_FAILED | F-BIL-19에서 처리 중으로 안내한 뒤의 최종 거절·실패. 1분 주기 확인까지 넘어갔거나 결과가 EV-PAY-03으로 온 환불도 안내한 것으로 봄(D-BIL-67). 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함과 푸시 | passId, failReason |
 | BIL_TENANT_PAUSED | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림에서 운영 중지 적용 확정, F-BIL-18에서 운영 중지 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId |
 | BIL_TENANT_ENDED | F-BIL-22에서 운영 종료 적용 확정, F-BIL-18에서 운영 종료 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId |
 | BIL_SUCCESSION_PASS_ISSUED | F-BIL-23 이용권 승계의 승계 대기 발급(P1). 운영 종료된 지자체의 이용권은 보내지 않음(D-BIL-65) | 승계 저장 번호 | 유효기간 진행 중이면 알림함과 푸시, 아니면 알림함만 | passId, isPeriodRunning, expiresAt |

@@ -41,7 +41,7 @@ public class RefundFailedHandler {
     }
 
     private static ApplyRefundResultCommand toCommand(String tenantId, RefundFailedPayload payload) {
-        return ApplyRefundResultCommand.of(
+        return ApplyRefundResultCommand.fromEvent(
                 payload.getRefundReasonId(),
                 payload.getPaymentId(),
                 payload.getPaymentItemId(),
