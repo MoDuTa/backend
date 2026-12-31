@@ -516,9 +516,10 @@ Authorization: Bearer <access-token>
 
 - POST `/me/notification/web-connections` · F-NTF-03 알림 저장 및 전송(3단계의 관리자 팝업 조건) · D-NTF-06·37
 - 관리자 웹이 화면을 열 때 한 번 부른다. notification은 이 접속 번호로 "최초 저장 때 접속 중이었는지"와 "같은 접속이 유지되는지"를 판정한다(0.5 웹 팝업 가능 조건). 새로 고침이나 재접속은 새 접속이고, 이전 접속의 대기 팝업은 새 접속으로 넘기지 않는다(NF-NTF-07).
-- 접속은 API-NTF-10을 마지막으로 부른 뒤 30초(안)가 지나면 끝난 것으로 본다. 끝내는 API는 따로 두지 않는다.
+- 등록 또는 마지막 유효 조회부터 무응답 종료 시간 이상 지나면 끝난 접속이다. 끝내는 API는 따로 두지 않는다. 서버는 `moduta.notification.web.poll-interval-seconds`와 `moduta.notification.web.idle-timeout-seconds`로 조회 간격과 무응답 종료 시간을 정한다(기본 5초·30초, 안). 웹은 등록 응답 값을 사용한다.
+- 등록·조회 때 같은 계정과 소속에서 이미 끝난 접속의 대기·재시도 건은 생략으로 정리한다. 다른 화면에서 유지 중인 접속에는 영향을 주지 않는다.
 - `web_connection`에 최초 계정·역할·소속·세션·로그인 버전과 등록 시각을 기록한다. 서버는 마지막 유효 접속 시각에 협의된 무응답 시간을 더해 `expires_at`을 정한다. 접속을 다시 등록하면 새 번호를 발급한다.
-- 청구 운영 담당자의 접속에는 `X-Account-Status-Version`(로그인 당시 버전)과 `X-Session-ID`를 함께 기록한다(`delivery.login_state_version`, `session_id`).
+- 청구 운영 담당자의 접속에는 `X-Account-Status-Version`(로그인 당시 버전)과 `X-Session-ID`를 함께 기록한다(`web_connection.login_state_version`, `session_id`). 팝업 전달 건에도 같은 값을 사용한다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -537,7 +538,8 @@ Authorization: Bearer <access-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 403 | NTF_ROLE_NOT_ALLOWED | 시민·배송기사·ROOT | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | RT-GWY-86의 허용 역할 밖이면 Gateway에서 거절 | D-GWY-26 |
+| 403 | GWY_ACCOUNT_STATUS_VERSION_MISSING | 청구 운영 담당자의 로그인 당시 계정 상태 버전이 없으면 Gateway에서 거절 | RT-GWY-86 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 
 ```http
@@ -564,6 +566,7 @@ Authorization: Bearer <access-token>
 - 이 접속에 대기 중인 팝업을 받아 간다. 답으로 내보낸 팝업은 '전달 수단에서 접수'(`delivery.status` `ACCEPTED`)로 기록하고 다시 주지 않는다. 응답이 웹에 닿았는지 모르는 경우는 결과 불명으로 두고 다시 보내지 않는다(D-NTF-09). 팝업을 표시하거나 닫아도 읽음이 되지 않는다(R-NTF-05). 읽음은 API-NTF-08로만 된다.
 - 내보내기 직전에 다시 확인하는 것: 유효 시각(`delivery.expires_at`) 전인지, 팝업 설정이 켜져 있는지, 역할·지자체 범위가 그대로인지, 중요 공지가 아닌지(팝업 대상 아님). 청구 수동 확인은 최신 배정의 담당자가 본인이고 사용 상태이며 **로그인 당시 버전(`X-Account-Status-Version`), account 상태 사본 버전, 배정 당시 버전**이 모두 같은지도 확인한다(0.6, ERD `operator_popup_allowed`). 하나라도 어긋나면 그 팝업은 생략으로 끝낸다.
 - 만료 전에 기존 접속과 검증된 계정·역할·소속·세션·로그인 버전이 일치할 때만 `last_seen_at`과 `expires_at`을 갱신한다. 만료와 종료를 먼저 검사한다. 접속 변경으로 기존 팝업을 복원하지 않는다.
+- 같은 접속의 동시 조회가 한 건을 두 번 가져가지 않도록 응답 전에 전달과 시도 결과를 `UNKNOWN`으로 기록한다. 서버가 HTTP 응답 쓰기를 마치면 해당 건만 `ACCEPTED`로 바꾼다. 응답이 끊기거나 결과를 확정하지 못하면 `UNKNOWN`을 유지한다. 두 경우 모두 다시 보내지 않는다. 브라우저 표시 여부는 확인하지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -588,9 +591,10 @@ Authorization: Bearer <access-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 403 | NTF_ROLE_NOT_ALLOWED | 시민·배송기사·ROOT | R-NTF-01 |
+| 403 | GWY_FORBIDDEN | RT-GWY-86의 허용 역할 밖이면 Gateway에서 거절 | D-GWY-26 |
+| 403 | GWY_ACCOUNT_STATUS_VERSION_MISSING | 청구 운영 담당자의 로그인 당시 계정 상태 버전이 없으면 Gateway에서 거절 | RT-GWY-86 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
-| 404 | NTF_CONNECTION_NOT_FOUND | 없는 접속, 다른 계정·세션의 접속, 30초(안) 이상 받아 가지 않아 끝난 접속. 웹은 API-NTF-09로 새 접속을 등록하고, 끝난 접속의 대기 팝업은 받지 못함 | F-NTF-03 E3 |
+| 404 | NTF_CONNECTION_NOT_FOUND | 없는 접속, 등록한 계정·역할·소속·세션·로그인 버전이 다른 접속, 만료되거나 종료된 접속. 웹은 API-NTF-09로 새 접속을 등록하고, 끝난 접속의 대기 팝업은 받지 못함 | F-NTF-03 E3 |
 
 ```http
 GET /me/notification/web-connections/0193d4e7-1da0-7fa4-a501-f4c7b1637101/popups HTTP/1.1
@@ -1155,7 +1159,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | F-NTF-03 알림 저장 및 전송 E4(토큰 영구 무효) | `PERM_FAILED`(`TOKEN_INVALID`). 발송 때의 계정·세션·기기·토큰과 같은 현재 등록만 해제(`delivery.token_key`, `registration_revision` 비교) |
 | F-NTF-03 알림 저장 및 전송 E5(유효 시각 도달·공지 게시 종료) | 저장 전이면 저장하지 않음. 저장 뒤면 남은 전달을 `SKIPPED`(`EXPIRED`, `NOTICE_REMOVED`). 저장한 알림은 14일까지 둠 |
 | F-NTF-03 알림 저장 및 전송 E6(등록 정보 누락·만료·종료·교체) | 알림함은 두고 그 기기의 푸시만 `SKIPPED`(`SESSION_INFO_MISSING`, `SESSION_EXPIRED`, `SESSION_ENDED`, `REGISTRATION_REPLACED`, `WITHDRAWN`). 나중에 등록을 고쳐도 이전 푸시를 보내지 않음 |
-| 그 밖의 생략 | 수신 선택 꺼짐 `CHOICE_OFF`, OS 권한 차단 `OS_PERMISSION_DENIED`, 등록 없음 `NOT_REGISTERED`, 웹 미접속 `NOT_CONNECTED`, 청구 버전 불일치 `VERSION_MISMATCH`, 배정 변경 `ASSIGNMENT_CHANGED` |
+| 그 밖의 생략 | 수신 선택 꺼짐 `CHOICE_OFF`, OS 권한 차단 `OS_PERMISSION_DENIED`, 등록 없음 `NOT_REGISTERED`, 웹 미접속 `NOT_CONNECTED`, 청구 버전 불일치 `VERSION_MISMATCH`, 배정 변경 `ASSIGNMENT_CHANGED`, 팝업 수신 범위 불일치 `SCOPE_MISMATCH`, 중요 공지 팝업 제외 `IMPORTANT_NOTICE` |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E1(계정 또는 종료된 세션을 알 수 없음) | 해제하지 않고 이벤트 처리를 실패로 둠(재시도 뒤 실패 토픽). 탈퇴 확정은 세션 정보 없이 처리 |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E2(해제 일시 실패) | 차단 표식(`session_block`·`account_block`)은 이미 커밋돼 있어 그 세션·계정의 새 발송과 재시도를 시작하지 않음. 등록 삭제만 이벤트를 다시 처리해 같은 범위에 다시 함(D-NTF-53) |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 E1(정보 부족·순서 불명·게시 실패) | 기존 게시 상태를 두고 `policy_receipt`를 `PENDING`으로 남김. 회신하지 않음. policy가 같은 업무 키로 다시 보내면 남은 작업만 함 |
@@ -1167,7 +1171,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 |---|---|---|---|---|
 | NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·11·13 | 값 수정 뒤 |
 | NTF_NOTICE_SCOPE_REQUIRED | 400 | 중요 공지는 영향받는 지역·역할·대상을 지정해야 합니다. | API-NTF-13 · F-NTF-05 E2 | 범위 지정 뒤 |
-| NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-06(지자체 필터)·09·10·13·14 · R-NTF-01 | 안 함 |
+| NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-06(지자체 필터)·13·14 · R-NTF-01 | 안 함 |
 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 403 | 다시 로그인해 주세요. | API-NTF-04~10 · 0.6 청구 담당자 웹 | 다시 로그인 뒤 |
 | NTF_NOTIFICATION_NOT_FOUND | 404 | 확인할 수 없는 알림입니다. | API-NTF-08 · F-NTF-02 E1 | 안 함 |
 | NTF_NOTIFICATION_EXPIRED | 404 | 조회 기간이 지난 알림입니다. 처리할 업무는 해당 메뉴에서 확인해 주세요. | API-NTF-08 · F-NTF-02 E1 | 안 함 |
@@ -1178,7 +1182,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | NTF_SESSION_ENDED | 409 | 다시 로그인해 주세요. | API-NTF-02·03 · F-NTF-01 E2 | 다시 로그인 뒤 |
 | NTF_IDEMPOTENCY_KEY_CONFLICT | 409 | 이전 요청과 내용이 다릅니다. | API-NTF-13 | 기존 내용 확인 |
 
-- 로그인 필요·세션 만료(401), 제한 세션·API-NTF-01~08의 허용 역할 위반(403), 경로에 없는 요청, 본문 크기 초과는 Gateway가 `GWY_...` 코드로 답한다(Gateway API 명세서 6장). F-NTF-05 E3의 "로그인 전·세션 만료 뒤"와 F-NTF-02 A1·A3의 "일반 세션이 아님"이 여기에 해당한다.
+- 로그인 필요·세션 만료(401), 제한 세션·API-NTF-01~10의 허용 역할 위반(403), 경로에 없는 요청, 본문 크기 초과는 Gateway가 `GWY_...` 코드로 답한다(Gateway API 명세서 6장). F-NTF-05 E3의 "로그인 전·세션 만료 뒤"와 F-NTF-02 A1·A3의 "일반 세션이 아님"이 여기에 해당한다.
 - 예외 흐름 19개의 대응: F-NTF-01 E1~E4는 API-NTF-03의 응답 값(E2는 `NTF_SESSION_ENDED`도), F-NTF-02 E1은 오류 코드 둘, E2는 `linkStatus`와 상대 서비스의 응답, F-NTF-05 E1~E3은 오류 코드 셋과 Gateway의 401, F-NTF-03 E1~E6·F-NTF-04 E1~E2·F-NTF-06 E1~E2는 5.6이다.
 
 ## 7. 미정
