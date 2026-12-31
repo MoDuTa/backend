@@ -458,7 +458,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `card_cancel_amount` | integer | Y | 없음 | 카드 취소액(원). 환불 완료에서 받음 | F-BIL-04·19 |
 | `mileage_restore_amount` | integer | Y | 없음 | 마일리지 복구액(P). 환불 완료에서 받음 | F-BIL-04·19 |
 | `fail_reason` | varchar(30) | Y | 없음 | 거절·실패 사유. payment가 준 값 | F-BIL-04·19 |
-| `is_processing_guided` | boolean | N | false | 시민에게 '처리 중'으로 안내했는지. 최종 거절·실패를 푸시로 알릴지 정함(D-BIL-47) | F-BIL-04·19 |
+| `is_processing_guided` | boolean | N | false | 시민에게 '처리 중'으로 안내했는지. 최종 거절·실패를 푸시로 알릴지 정함(D-BIL-47). 1분 주기 확인까지 넘어가면 안내한 것으로 봄(D-BIL-67) | F-BIL-04·19·21 |
 | `requested_at` | timestamptz | N | 없음 | 신청을 받은 시각. 신청 기한과 남은 일수의 기준(D-BIL-09) | F-BIL-04·21 |
 | `closed_at` | timestamptz | Y | 없음 | 완료 또는 거절로 끝난 시각 | F-BIL-19·21 |
 | `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
@@ -480,7 +480,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_prefund_split` | `status <> 'COMPLETED' OR (card_cancel_amount IS NOT NULL AND mileage_restore_amount IS NOT NULL AND card_cancel_amount >= 0 AND mileage_restore_amount >= 0 AND card_cancel_amount + mileage_restore_amount = amount)` | 완료된 환불의 두 몫을 더하면 요청액과 같음. 다르면 반영하지 않고 운영 확인으로 넘김(F-BIL-19 E1) | D-BIL-03 |
 | INDEX | `ix_prefund_check` | `(next_check_at) WHERE status = 'CHECKING'` | 미결 환불 확인 대상 | D-BIL-25 |
 
-**상태를 바꾸는 방법.** `UPDATE … WHERE refund_attempt_id = ? AND status = 'CHECKING'`. payment의 즉시 완료 응답과 EV-PAY-02가 둘 다 와도 바뀐 행이 1인 쪽만 이용권을 환불로 바꾸고 알림을 요청합니다(D-BIL-45). 거절이 확정된 뒤의 새 신청은 새 환불 시도 번호로 새 행을 만듭니다.
+**상태를 바꾸는 방법.** `UPDATE … WHERE refund_attempt_id = ? AND status = 'CHECKING'`. payment의 즉시 완료 응답과 EV-PAY-02가 둘 다 와도 바뀐 행이 1인 쪽만 이용권을 환불로 바꾸고 알림을 요청합니다(D-BIL-45). `next_check_at`은 신청 1분 뒤로 넣고, 1분 주기 확인이 행을 집을 때 `is_processing_guided`를 참으로 바꿉니다(D-BIL-67). 거절이 확정된 뒤의 새 신청은 새 환불 시도 번호로 새 행을 만듭니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
