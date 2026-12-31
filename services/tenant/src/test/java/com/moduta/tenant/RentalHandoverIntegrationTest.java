@@ -8,10 +8,13 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.moduta.common.core.deployment.ServiceAddresses;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.tenant.api.internal.RentalRefreshAfterResponse;
 import com.moduta.tenant.application.tenant.*;
 import com.moduta.tenant.domain.tenant.RentalHandoverCheck;
+import com.moduta.tenant.domain.tenant.RentalHandoverChecks;
+import com.moduta.tenant.infra.client.RentalHandoverClient;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.servlet.ServletRequestEvent;
 import java.math.BigDecimal;
@@ -22,10 +25,13 @@ import java.util.List;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -54,6 +60,12 @@ class RentalHandoverIntegrationTest {
 
     @Autowired
     RefreshRentalHandover refresh;
+
+    @Autowired
+    RentalHandoverChecks checks;
+
+    @Autowired
+    RentalHandoverClient rental;
 
     @Autowired
     RentalRefreshAfterResponse listener;
@@ -88,7 +100,7 @@ class RentalHandoverIntegrationTest {
                         && "tenant".equals(request.getFirst("X-Internal-Service"))
                         && request.containsKey("X-Internal-Token")
                         && request.containsKey("X-Request-ID");
-                var body = ("{\"data\":" + data + "}").getBytes(StandardCharsets.UTF_8);
+                var body = (code == 200 ? "{\"data\":" + data + "}" : data).getBytes(StandardCharsets.UTF_8);
                 entered.countDown();
                 if (pauseFirst && index == 1) {
                     try {
@@ -308,8 +320,60 @@ class RentalHandoverIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-TNT-12 한국 자정에 걸친 갱신은 전날 응답을 오늘 정상 확인한 것으로 저장하지 않는다")
+    void refreshAcrossMidnight() {
+        var midnight = Instant.parse("2027-01-15T15:00:00Z");
+        var clock = mock(DatabaseTime.class);
+        when(clock.now())
+                .thenReturn(
+                        midnight.minusSeconds(30),
+                        midnight.minusSeconds(29),
+                        midnight.minusMillis(500),
+                        midnight.plusMillis(500),
+                        midnight.plusSeconds(1),
+                        midnight.plusSeconds(2));
+        var timed = new RefreshRentalHandover(checks, rental, clock, transaction);
+        var first = timed.execute(read(), GATEWAY_PREPARATION).orElseThrow();
+        assertThat(first.status()).isEqualTo(CHECKED);
+        var crossed = timed.execute(first, BEFORE_APPROVAL).orElseThrow();
+        assertThat(crossed.status()).isEqualTo(INVALID);
+        assertThat(read().rentalCheckedAt()).isEqualTo(midnight.minusSeconds(29));
+        assertThat(read().usableAt(midnight.plusSeconds(1))).isFalse();
+        data = DATA.replace("ViewableRides\":true", "ViewableRides\":false");
+        var next = timed.execute(read(), AFTER_RESPONSE).orElseThrow();
+        assertThat(next.status()).isEqualTo(CHECKED);
+        assertThat(next.rentalCheckedAt()).isEqualTo(midnight.plusSeconds(2));
+        assertThat(next.verification().hasViewableRides()).isFalse();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-TNT-12 API-RNT-55 거절과 응답 해석 실패를 구분하고 원문·미등록 오류 코드는 로그에서 제외한다")
+    void safeFailureLog(CapturedOutput output) {
+        code = 403;
+        data = "{\"code\":\"RNT_ACCESS_DENIED\",\"message\":\"PRIVATE_DETAIL\"}";
+        assertThat(refresh.execute(read(), GATEWAY_PREPARATION).orElseThrow().status())
+                .isEqualTo(FAILED);
+        code = 503;
+        data = "{\"code\":\"RNT_PRIVATE_DETAIL\"}";
+        assertThat(refresh.execute(read(), AFTER_RESPONSE).orElseThrow().status())
+                .isEqualTo(FAILED);
+        code = 200;
+        data = "PRIVATE_DETAIL";
+        assertThat(refresh.execute(read(), AFTER_RESPONSE).orElseThrow().status())
+                .isEqualTo(FAILED);
+        assertThat(output.getAll())
+                .contains(
+                        "API-RNT-55 status=403 code=RNT_ACCESS_DENIED",
+                        "API-RNT-55 status=503 code=UNKNOWN",
+                        "API-RNT-55 reason=UNREADABLE_RESPONSE")
+                .doesNotContain("PRIVATE_DETAIL");
+    }
+
+    @Test
     @DisplayName("F-TNT-12 트랜잭션 내부 호출을 차단하고 HTTP 무응답은 한 번만 시도한다")
-    void timeout() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void timeout(CapturedOutput output) {
         var observed = read();
         assertThatThrownBy(() -> transaction.execute(s -> refresh.execute(observed, GATEWAY_PREPARATION)))
                 .isInstanceOf(IllegalStateException.class);
@@ -319,5 +383,6 @@ class RentalHandoverIntegrationTest {
                 .isEqualTo(FAILED);
         assertThat(calls).hasValue(1);
         assertThat(read().rentalCheckedAt()).isNull();
+        assertThat(output.getAll()).contains("API-RNT-55 reason=NO_RESPONSE");
     }
 }
