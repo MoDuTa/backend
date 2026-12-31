@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -120,6 +121,47 @@ public class RentRequestRepository {
                 .param("bikeNo", bikeNo)
                 .query(String.class)
                 .optional();
+    }
+
+    /** 마지막 허가값이 {@code permitBefore}까지인데 결과가 정해지지 않았고 아직 이관하지 않은 대여 요청(F-RNT-19 1단계) */
+    public List<String> findToEscalate(OffsetDateTime permitBefore) {
+        return jdbc.sql("""
+                SELECT rent_request_id FROM rent_request
+                WHERE status = 'PENDING_UNLOCK' AND escalated_at IS NULL AND last_permit_at <= :permitBefore
+                ORDER BY last_permit_at, rent_request_id
+                """)
+                .param("permitBefore", permitBefore)
+                .query(String.class)
+                .list();
+    }
+
+    /** 허가값을 한 번도 주지 않은 채 시도 마감이 {@code deadlineBefore}까지로 지난 대여 요청(F-RNT-19 4단계) */
+    public List<String> findAbandoned(OffsetDateTime deadlineBefore) {
+        return jdbc.sql("""
+                SELECT rent_request_id FROM rent_request
+                WHERE status = 'PENDING_UNLOCK' AND last_permit_at IS NULL AND attempt_deadline_at <= :deadlineBefore
+                ORDER BY attempt_deadline_at, rent_request_id
+                """)
+                .param("deadlineBefore", deadlineBefore)
+                .query(String.class)
+                .list();
+    }
+
+    /**
+     * 관리자에게 이관한 시각을 남긴다. 상태와 선점은 그대로 둔다.
+     *
+     * @return 0이면 그사이 결과가 정해졌거나 다른 pod가 먼저 이관했다
+     */
+    public int escalateIfPending(String rentRequestId, OffsetDateTime permitBefore, OffsetDateTime now) {
+        return jdbc.sql("""
+                UPDATE rent_request SET escalated_at = :now
+                WHERE rent_request_id = :id AND status = 'PENDING_UNLOCK' AND escalated_at IS NULL
+                  AND last_permit_at <= :permitBefore
+                """)
+                .param("id", rentRequestId)
+                .param("permitBefore", permitBefore)
+                .param("now", now)
+                .update();
     }
 
     /** 이 대여 요청이나 대여에 처리 전인 잠금 해제 실패 신고가 있는지 */

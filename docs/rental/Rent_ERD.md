@@ -537,7 +537,7 @@ erDiagram
 | INDEX | `ix_rental_bike` | `(bike_no, started_at DESC)` | 자전거별 대여 내역과 소속 확인 | F-RNT-12·16 |
 | INDEX | `ix_rental_remaining` | `(rental_id) WHERE status <> 'ENDED' OR fee_revision = 0 OR end_reason = 'THEFT_CONVERTED'` | 정리 전 남은 대여 수. 없으면 운영을 마친 지자체의 대여 전체를 읽어 tenant의 응답 제한 3초를 넘길 수 있음 | F-RNT-29 |
 
-연체 전환은 `UPDATE rental SET status = 'OVERDUE' WHERE rental_id = ? AND status = 'RIDING' AND due_at <= now()`, 도난 전환은 `… SET status = 'ENDED', end_reason = 'THEFT_CONVERTED', … WHERE rental_id = ? AND status = 'OVERDUE' AND NOT is_theft_hold`입니다. 1건이 바뀐 pod만 같은 트랜잭션에서 요금 차수, 자전거 이용 상태, 사용 제한, 이벤트와 알림을 넣습니다(D-RNT-140).
+연체 전환은 `UPDATE rental SET status = 'OVERDUE' WHERE rental_id = ? AND status = 'RIDING' AND due_at <= now()`, 도난 전환은 `… SET status = 'ENDED', end_reason = 'THEFT_CONVERTED', … WHERE rental_id = ? AND status = 'OVERDUE' AND NOT is_theft_hold`입니다. 1건이 바뀐 pod만 같은 트랜잭션에서 요금 차수, 자전거 이용 상태, 사용 제한, 이벤트와 알림을 넣습니다(D-RNT-140). 도난 전환은 대여 행을 `SELECT … FOR UPDATE`로 잡은 뒤 DB 시각을 읽어 상태, 보류, 기한을 다시 보고, 그 시각을 `ended_at`과 `theft_converted_at`에 같이 저장합니다. 잡기 전의 시각을 쓰면 기다리는 동안 잠근 기록이 전환 뒤의 잠금으로 판정될 수 있습니다. `theft_hours`가 NULL이면 `policy_copy`에서 지금 시행 중인 버전의 값을 씁니다(D-RNT-237).
 
 반납도 같은 방식입니다. 잠금 결과 하나는 `lock_judgement`에 한 번만 들어가고, 반납으로 판정한 pod가 `status <> 'ENDED'` 조건으로 대여를 끝냅니다.
 
