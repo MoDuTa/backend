@@ -556,7 +556,16 @@ update asset_submission a set status=case when exists(select from asset_stage s 
         }
         long seq = data.path("lastResumeSeq").asLong(-1);
         if (seq < w.seq) {
-            if (!w.readOnly) resume(w, rows);
+            if (w.seq <= 0
+                    || !status.equals("COMPLETED")
+                    || !data.path("lastResumeSeq").isIntegralNumber()
+                    || !data.path("lastResumeSeq").canConvertToLong()
+                    || seq < 0
+                    || !data.path("writesBlocked").isBoolean()
+                    || data.path("writesBlocked").asBoolean()) return;
+            if (w.readOnly) {
+                requeueResume(w);
+            } else if (resumePending(w, false)) resume(w, rows);
             return;
         }
         require(seq == w.seq);
@@ -700,6 +709,41 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                 .update();
     }
 
+    /** R-ITG-03 응답을 받지 못한 재개만 다시 선점한다. 전송 직전에 원본과 지역 상태를 재조회한다. */
+    private void requeueResume(Work w) {
+        if (!resumePending(w, true)) return;
+        long change = permission.refresh();
+        tx.executeWithoutResult(t -> {
+            permission.lock(change);
+            lock(w);
+            if (!resumePending(w, true)) return;
+            require(db.sql(
+                                    "update asset_submission set status='APPLYING', next_attempt_at=clock_timestamp() where submission_id=? and status='HELD' and job_id=?")
+                            .params(w.id, w.job)
+                            .update()
+                    == 1);
+            db.sql("update asset_stage set timeout_count=0,next_check_at=clock_timestamp() where stage_id=?")
+                    .param(w.stage)
+                    .update();
+        });
+    }
+
+    private boolean resumePending(Work w, boolean recovery) {
+        return db.sql("""
+select exists(select from asset_resume x join asset_stage s using(stage_id)
+ where s.stage_id=? and x.resume_seq=? and s.last_seq=x.resume_seq
+ and x.rejected_at is null and x.accepted_at is null
+ and (not ? or s.timeout_count>=11)
+ and exists(select from asset_resume_row r where r.resume_id=x.resume_id)
+ and not exists(select from asset_resume_row r where r.resume_id=x.resume_id and r.confirmed_at is not null)
+ and not exists(select from exception_case where target_kind='SUBMISSION' and target_ref=?
+ and occurrence_key=s.stage_id and error_class in ('ITG_JOB_CONTENT_CONFLICT','ITG_ASSET_PAUSED') and resolved_at is null))
+""")
+                .params(w.stage, w.seq, recovery, w.id)
+                .query(Boolean.class)
+                .single();
+    }
+
     private void resume(Work w, List<Input> rows) {
         require(w.seq > 0);
         List<String> keys =
@@ -714,6 +758,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
         tx.executeWithoutResult(t -> {
             permission.lock(change);
             lock(w);
+            require(resumePending(w, false));
             db.sql(
                             "update asset_resume set requested_at=coalesce(requested_at,clock_timestamp()) where stage_id=? and resume_seq=?")
                     .params(w.stage, w.seq)

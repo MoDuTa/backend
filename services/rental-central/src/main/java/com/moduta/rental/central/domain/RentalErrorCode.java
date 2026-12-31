@@ -12,6 +12,10 @@ public enum RentalErrorCode implements ErrorCode {
     RNT_PERIOD_TOO_LONG(400, "한 번에 1년까지 조회할 수 있습니다"),
     RNT_ACCESS_DENIED(403, "권한이 없습니다"),
     RNT_RIDE_NOT_FOUND(404, "이용 내역을 찾을 수 없습니다"),
+    RNT_REQUEST_CONFLICT(409, "같은 번호로 다른 내용이 왔습니다"),
+    RNT_HANDOVER_NOT_READY(409, "이미 기록한 검증과 종료 적용 번호가 다릅니다"),
+    RNT_HANDOVER_SWITCHED(409, "이미 조회를 전환했습니다"),
+    RNT_HANDOVER_NOT_VERIFIED(409, "통과한 검증이 없습니다"),
     RNT_DETAIL_NOT_SWITCHED(409, "상세를 지금 볼 수 없습니다. 잠시 후 다시 시도해 주세요"),
     RNT_TEMPORARILY_UNAVAILABLE(503, "잠시 후 다시 시도해 주세요");
 

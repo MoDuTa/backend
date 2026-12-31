@@ -6,7 +6,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 import com.moduta.common.testsupport.IntegrationTest;
-import com.moduta.common.testsupport.RedisTestConfiguration;
 import com.moduta.tenant.application.port.TenantStatusCache;
 import com.moduta.tenant.application.port.TenantStatusCache.Snapshot;
 import com.moduta.tenant.application.tenant.RefreshTenantStatus;
@@ -43,7 +42,7 @@ import tools.jackson.databind.json.JsonMapper;
 @IntegrationTest
 // Testcontainers 첫 연결 대기 시간은 Policy 통합 시험과 같다. 운영 연결 제한과 분리한다.
 @SpringBootTest(properties = {"spring.data.redis.connect-timeout=3s", "spring.data.redis.timeout=3s"})
-@Import(RedisTestConfiguration.class)
+@Import(TenantStatusRefreshTestConfiguration.class)
 class TenantStatusCacheIntegrationTest {
     private static final String KEY = "tenant:status:001";
     private static final String OTHER = "tenant:status:002";

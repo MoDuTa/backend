@@ -1661,6 +1661,7 @@ Content-Type: application/json
 |---|---|---|---|
 | 200 | — | 정책 없음, 상품 0개 또는 21개 이상. 실제 값을 답함(tenant가 미충족으로 봄) | F-POL-10 E1 |
 | 404 | POL_TENANT_NOT_FOUND | policy가 모르는 지자체 번호. tenant는 확인 불가로 봄 | F-POL-10 E1 |
+| 503 | POL_SNAPSHOT_UNAVAILABLE | 현재 정책·판매 상품 수·최신 이관 근거 조회 실패. 일부만 답하지 않음 | F-POL-10 E1 |
 | 무응답 | — | 5초 초과. 확인 불가 | F-POL-10 E1 |
 
 ```http
@@ -2250,7 +2251,7 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 | POL_PRESENTATION_UNAVAILABLE | 503 | 동의 목록을 만들지 못했습니다. 다시 조회해 주세요. | API-POL-04 F-POL-04 E1 | 잠시 후 |
 | POL_CONSENT_HISTORY_UNAVAILABLE | 503 | 동의 이력을 불러오지 못했습니다. | API-POL-05 F-POL-03 E1 | 잠시 후 |
 | POL_CONSENT_UNCONFIRMED | 503 | 동의 기록 결과를 확인하지 못했습니다. | API-POL-16 F-POL-09 E2 | 같은 본문으로 |
-| POL_SNAPSHOT_UNAVAILABLE | 503 | 정책 원본을 확인하지 못했습니다. | API-POL-18·19 F-POL-14 E1 | 기존 사본 유지 뒤 다시 |
+| POL_SNAPSHOT_UNAVAILABLE | 503 | 정책 원본을 확인하지 못했습니다. | API-POL-17 F-POL-10 E1, API-POL-18·19 F-POL-14 E1 | 준비 확인은 재조회, 사본은 기존 값 유지 뒤 다시 |
 
 **오류 코드가 아닌 값으로 답하는 예외**
 

@@ -68,7 +68,7 @@ public class MarkPassUsage {
                 .orElse(null);
         @Nullable
         RentalRejectReason rejectReason = RentalEligibility.findRejectReason(
-                member.hasUnpaid(), withdrawalLocks.isWithdrawing(command.getUserId()), pass, now);
+                member.hasUnpaid(), withdrawalLocks.isWithdrawingOrWithdrawn(command.getUserId()), pass, now);
         if (rejectReason != null || pass == null) {
             throw new BusinessException(
                     rejectReason == null ? BillingErrorCode.BIL_PASS_NOT_USABLE : toErrorCode(rejectReason));

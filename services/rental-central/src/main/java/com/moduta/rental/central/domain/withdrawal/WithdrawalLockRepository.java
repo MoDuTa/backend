@@ -1,7 +1,9 @@
 package com.moduta.rental.central.domain.withdrawal;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -43,6 +45,17 @@ public class WithdrawalLockRepository {
         return jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM withdrawal_lock WHERE user_id = :userId AND status = 'CONFIRMED')
                 """).param("userId", userId).query(Boolean.class).single();
+    }
+
+    /** 이 가운데 탈퇴가 확정된 회원 */
+    public Set<String> findConfirmed(Collection<String> userIds) {
+        return jdbc.sql("""
+                SELECT user_id FROM withdrawal_lock
+                WHERE user_id = ANY(CAST(:userIds AS varchar[])) AND status = 'CONFIRMED'
+                """)
+                .param("userIds", userIds.toArray(String[]::new))
+                .query(String.class)
+                .set();
     }
 
     public void insertLocked(

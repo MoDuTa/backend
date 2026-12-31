@@ -79,7 +79,10 @@ public class TransferRights {
  (prior.status='RETRY' and prior.reason_code='ITG_RENTAL_COPY_PENDING' and prior.responded_at+interval '5 minutes'>clock_timestamp()) or
  (prior.status='UNKNOWN' and prior.updated_at+case prior.attempt_no when 1 then interval '1 second' when 2 then interval '5 seconds' when 3 then interval '30 seconds' else case when prior.attempt_no>10 then interval '1 hour' else interval '5 minutes' end end>clock_timestamp())))
  and (a.kind<>'PASS' or not exists(select from transfer_request p join member_origin po using(origin_id)
- where po.user_id=o.user_id and p.purpose='PASS' and p.item_id<>i.item_id and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')))
+ where po.user_id=o.user_id and p.purpose='PASS' and p.item_id<>i.item_id and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')
+ and not exists(select from migration_item held join migration_member m using(member_id) join migration b using(migration_id)
+ where held.item_id=p.item_id and held.status='HELD' and held.reason_code='ITG_COMPARISON_PENDING'
+ and b.is_current and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null)))
  and (a.kind<>'PAYMENT' or ?) and s.status='ACTIVE' and s.service_opened_at<=clock_timestamp()
  and clock_timestamp()<member_deadline(o.origin_id,s.service_opened_at)+interval '30 days'
  and (clock_timestamp()<member_deadline(o.origin_id,s.service_opened_at) or o.first_login_completed_at<member_deadline(o.origin_id,s.service_opened_at)
@@ -195,7 +198,10 @@ public class TransferRights {
                     .single();
             if (db.sql("""
  select exists(select from transfer_request p join member_origin o using(origin_id)
- where o.user_id=? and p.purpose='PASS' and p.item_id<>? and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING'))
+ where o.user_id=? and p.purpose='PASS' and p.item_id<>? and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')
+ and not exists(select from migration_item held join migration_member m using(member_id) join migration b using(migration_id)
+ where held.item_id=p.item_id and held.status='HELD' and held.reason_code='ITG_COMPARISON_PENDING'
+ and b.is_current and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null))
  """).params(user, item.item).query(Boolean.class).single()) return Optional.empty();
         }
         db.sql("select pg_advisory_xact_lock(hashtext(?))")

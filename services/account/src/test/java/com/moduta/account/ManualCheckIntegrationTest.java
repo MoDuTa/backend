@@ -149,6 +149,20 @@ class ManualCheckIntegrationTest extends StaffIntegrationSupport {
     }
 
     @Test
+    @DisplayName("F-ACC-26 E3 API-ACC-75 확정 통지 충돌 건은 재확인 대신 재전송 대상이다")
+    void cannotRecheckConflict() throws Exception {
+        String check = created(withdrawal(true));
+        assign(check, first, 0).andExpect(status().isOk());
+        mvc.perform(post(PATH + "/{manualCheckId}/rechecks", check)
+                        .with(as(first))
+                        .header("Idempotency-Key", id())
+                        .contentType("application/json")
+                        .content("{\"reason\":\"확정 통지 충돌 확인\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACC_MANUAL_CHECK_KIND_NOT_ALLOWED"));
+    }
+
+    @Test
     @DisplayName("F-ACC-31 기본 API-ACC-71·72 세 종류의 목록은 오래된 순이며 상세에만 원 요청의 최소 항목을 표시한다")
     void listAndDetails() throws Exception {
         var withdrawal = withdrawal(false);

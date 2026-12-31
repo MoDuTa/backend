@@ -2455,6 +2455,8 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 
 응답 제한은 3초이며 한 요청 안의 자동 재시도는 0회다. 조건 해소 후 별도 요청으로 현재 상태를 다시 조회한다. 이전 성공 응답을 재사용하지 않는다. Kafka 재시도와 EV-TNT-08은 별도 절차다.
 
+**API-TNT-33 입력과 조회 오류** · 작업 번호는 [인프라 검증 기준](https://github.com/MoDuTa/infra/blob/develop/scripts/gitops/tenant_events.py)에 맞춰 영문 대소문자·숫자·밑줄·하이픈 1~40자를 받는다. 지자체 번호나 작업 번호 형식 오류는 400 `TNT_INVALID_INPUT`, DB 조회 실패는 503 `TNT_SOURCE_UNAVAILABLE`로 답한다.
+
 **배포 판정** · 지자체와 현재 작업을 같은 시점에 읽는다. 현재 `DEPLOY`·`WAITING`이고 중단·등록 취소·운영 종료·철거 대상이 아닐 때만 허용한다. `jobStatus`는 보내지 않는다. 아래 순서에서 처음 해당하는 사유 하나를 반환한다.
 
 | 순위 | `isExecutable=false`의 사유 | 조건 |
@@ -2947,7 +2949,16 @@ Tenant는 재배포 직전에 지자체 행을 잠그고 등록 대기이며 중
 
 `central.tenant.deployment-cancel-requested` · 버전 1 · 키 `tenantId` · 필수 payload는 `tenantId`, `jobId`, `requestedAt`(요청 시각)이다.
 
-등록 취소 시 원래 `tenantId`와 배포 `jobId`를 지정한다. 중단 요청·결과와 장애 해소 통지는 공통 Kafka 봉투와 `tenantId` 키를 사용한다. 중단 요청의 `eventId`는 같은 요청을 재전송할 때 유지하고 중단 실패 후 별도 요청을 만들 때 새로 발급한다. 첫 요청 시각은 해당 작업의 `cancel_requested_at`에 기록한다. 중단 결과가 불명확해도 재배포를 막는다.
+등록 취소 확정 시 해당 지자체 행을 잠그고 현재 작업이 같은 지자체의 `DEPLOY`·`WAITING`인지 확인한다. 해당할 때만 원래 `tenantId`와 배포 `jobId`를 지정한다. 중단 요청·결과와 장애 해소 통지는 공통 Kafka 봉투와 `tenantId` 키를 사용한다. 중단 요청의 `eventId`는 같은 요청을 재전송할 때 유지하고 중단 실패 후 별도 요청을 만들 때 새로 발급한다. 첫 요청 시각은 해당 작업의 `cancel_requested_at`에 기록한다. 중단 결과가 불명확해도 재배포를 막는다.
+
+요청별 이력과 발행 기록을 함께 저장한다. EV-INF-03(버전 1)은 메시지 키와 봉투·본문의 지자체가 같고 작업·요청 번호가 일치하는 미회신 건만 갱신한다. `requestEventId`는 원래 요청의 소문자 UUIDv7이고 `requestedAt`과 `checkedAt`은 [인프라 연동 기준](https://github.com/MoDuTa/infra/blob/develop/docs/tenant-topics.md)에 맞춰 ISO 8601(`+09:00`, 초 단위 또는 소수점 이하 1~6자리)로 주고받는다. 회신 시각은 봉투 시각으로 대체하지 않는다. `failureReason` 키는 필수다. 7장의 인프라 모의 기준을 적용해 중단 확인·이미 완료는 null, 중단 실패는 비어 있지 않은 문자열, 이미 실패는 이전 실패 사유 또는 null만 허용한다. 형식 오류는 최초 결과로 기록하지 않고 실패 토픽으로 보낸다.
+
+| `result` | 처리 |
+|---|---|
+| `CANCELLED` | 실행 전 차단 또는 실제 중단 확인을 기록한다. 자원 부재를 추정하지 않는다. |
+| `ALREADY_COMPLETED` | 이미 완료된 작업으로 회신을 보존한다. 배포 완료는 EV-INF-01에서만 반영한다. |
+| `ALREADY_FAILED` | 기존 실패 회신을 보존한다. 남은 자원 여부는 별도로 확인한다. |
+| `CANCEL_FAILED` | 중단 실패 사유와 확인 시각을 유지한다. 같은 요청의 재처리는 새 시도가 아니다. |
 
 실행 전 차단 또는 실제 중단을 확인한 뒤에만 `CANCELLED`로 회신한다. 인프라는 배포 요청보다 먼저 온 중단도 유지한다. 같은 요청에는 최초 결과·사유·확인 시각을 그대로 회신한다. 배포 결과가 확정됐다면 EV-INF-01도 별도 재전송한다. 중단만으로 기존 자원을 삭제하지 않는다.
 
@@ -3046,7 +3057,7 @@ payload의 원본은 발행 서비스의 문서다. 여기서는 쓰는 필드�
 | TNT_NUMBER_EXHAUSTED | 409 | 지자체 번호를 모두 썼습니다. | API-TNT-13 · F-TNT-01 E3 | 불가 |
 | TNT_ISSUANCE_NOT_ALLOWED | 409 | 지금은 지자체 MASTER를 발급할 수 없습니다. | API-TNT-18 · F-TNT-16 E1 | 상태를 확인한 뒤 |
 | TNT_IDEMPOTENCY_KEY_CONFLICT | 409 | 같은 요청 값으로 다른 내용을 보냈습니다. | API-TNT-05·13 · 공통 규격 3장 | 새 키로 |
-| TNT_SOURCE_UNAVAILABLE | 503 | 잠시 뒤 다시 시도해 주세요. | API-TNT-01·32 · F-TNT-10 E1 / API-TNT-29 · F-TNT-14 E2 / API-TNT-30 · F-TNT-15 E2 / API-TNT-31 · F-TNT-18 E2 | 가능 |
+| TNT_SOURCE_UNAVAILABLE | 503 | 잠시 뒤 다시 시도해 주세요. | API-TNT-01·32 · F-TNT-10 E1 / API-TNT-29 · F-TNT-14 E2 / API-TNT-30 · F-TNT-15 E2 / API-TNT-31 · F-TNT-18 E2 / API-TNT-33 · F-TNT-17 지역 서비스 배포 결과 반영 | 가능 |
 
 **정상 응답으로 답하는 예외**
 

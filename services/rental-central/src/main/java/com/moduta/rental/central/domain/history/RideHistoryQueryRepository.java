@@ -127,6 +127,31 @@ public class RideHistoryQueryRepository {
                 .single();
     }
 
+    /**
+     * 인수 검증에서 조회해 볼 대여를 최근에 시작한 순서로 고른다. 상세를 넘겨받지 않은 대여도 고른다(D-RNT-201).
+     *
+     * @param isLinkedOnly 회원과 연결된 대여만 고를지
+     */
+    public List<RideCheckTarget> findCheckTargets(String tenantId, boolean isLinkedOnly, int limit) {
+        // hasLinked처럼 번호 범위를 함께 적는다
+        return jdbc.sql("""
+                SELECT ride_id, user_id, started_at FROM ride_history
+                WHERE tenant_id = :tenantId AND (NOT :isLinkedOnly OR user_id IS NOT NULL)
+                  AND ride_id BETWEEN :tenantId || '-00000000-0000-0000-0000-000000000000'
+                                  AND :tenantId || '-ffffffff-ffff-ffff-ffff-ffffffffffff'
+                ORDER BY started_at DESC NULLS LAST, ride_id DESC
+                LIMIT :limit
+                """)
+                .param("tenantId", tenantId)
+                .param("isLinkedOnly", isLinkedOnly)
+                .param("limit", limit)
+                .query((rs, row) -> new RideCheckTarget(
+                        rs.getString("ride_id"),
+                        rs.getString("user_id"),
+                        rs.getObject("started_at", OffsetDateTime.class)))
+                .list();
+    }
+
     /** 보존한 차수별 요금. 차수 순서다. */
     public List<RideFeeRevision> findFees(String rideId) {
         return jdbc.sql("SELECT * FROM ride_fee_history WHERE ride_id = :rideId ORDER BY revision")

@@ -16,6 +16,9 @@ moduta:
         timeout: 1s
       billing:
         timeout: 1s
+      # 마지막 묶음에서 그 지자체의 이용 내역을 모두 대조한다(D-RNT-209)
+      rental-central--verification:
+        timeout: 30s
   outbox:
     enabled: true
     topics:
