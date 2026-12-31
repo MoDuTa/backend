@@ -92,8 +92,28 @@ class MigrationNoticeUpgradeTest {
         db.sql("UPDATE citizen_profile SET identity_key=repeat('e',64) WHERE account_id='pending'")
                 .update();
         assertThat(db.sql(candidates).query(String.class).list()).containsExactly("pending");
+        assertThat(db.sql("SELECT count(*) FROM approved_migration_notice")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(db.sql("SELECT count(*) FROM migration_guidance WHERE request_id='001' AND notice_no IS NULL")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        // 업그레이드 뒤 두 근거와 최신 순번이 확인된 상태에서도 종료 원천을 매번 대조한다.
+        db.sql("""
+            UPDATE migration_scope SET notice_no=1,notice_seen_no=1,notice_hash=repeat('c',64),
+                notice_checked_until=now()+interval '1 hour' WHERE tenant_id='001' AND migration_id='batch'
+            """).update();
+        db.sql("""
+            UPDATE migration_guidance SET notice_no=1,notice_list_version=1,notice_end_no=3,
+                org_approval_ref='org',privacy_check_ref='privacy',starts_at=now() WHERE request_id='001'
+            """).update();
+        String approved = "SELECT account_id FROM approved_migration_notice";
+        assertThat(db.sql(approved).query(String.class).list()).containsExactly("pending");
         db.sql("UPDATE citizen_profile SET identity_key=repeat('b',64) WHERE account_id='pending'")
                 .update();
         assertThat(db.sql(candidates).query(String.class).list()).isEmpty();
+        assertThat(db.sql(approved).query(String.class).list()).isEmpty();
     }
 }
