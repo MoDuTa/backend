@@ -4085,7 +4085,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | RNT_DEVICE_RESPONSE_INVALID | 400 | 자전거 응답을 확인하지 못했습니다. 다시 시도해 주세요 | API-RNT-03 · F-RNT-01 E9 / API-RNT-08 · F-RNT-04 E6 | `attemptDeadlineAt` 전이면, 첫 승인과 API-RNT-08은 같은 허가 토큰으로 단말 응답을 다시 받아. 대여를 다시 승인한 것이면 허가 토큰을 다시 받아(API-RNT-02) |
 | RNT_DEVICE_SIGNATURE_INVALID | 401 | 단말 서명이 맞지 않습니다 | API-RNT-11·12 · F-RNT-16 E1 | 안 함. 단말은 주기대로 다시 보냄 |
 | RNT_INTERNAL_AUTH_REQUIRED | 401 | 내부 호출 인증이 필요합니다 | 내부 API 전체 · 1.2 | 인증 값을 고친 뒤 |
-| RNT_ACCESS_DENIED | 403 | 권한이 없습니다 | API-RNT-13~22·26·27 · R-RNT-13, F-RNT-12 E1, F-RNT-14 E1, F-RNT-15 / 내부 API의 허용하지 않은 호출 서비스 · 1.2 | 안 함 |
+| RNT_ACCESS_DENIED | 403 | 권한이 없습니다 | API-RNT-13~22·26·27 · R-RNT-13, F-RNT-12 E1, F-RNT-14 E1, F-RNT-15 / 내부 API의 허용하지 않은 호출 서비스 · 1.2 | 안 함. 내부 API는 호출 설정을 고친 뒤 같은 번호로(1.2) |
 | RNT_TENANT_MISMATCH | 403 | 이 지역의 자전거·대여가 아닙니다 | API-RNT-01 · 1.2 / API-RNT-10 · D-RNT-164 / API-RNT-32 / API-RNT-44·45 · F-RNT-35 E2 / 내부 API의 다른 지자체 · 1.2 | 안 함 |
 | RNT_NOT_OWNER | 403 | 본인의 대여 요청이 아닙니다 | API-RNT-05 · F-RNT-17 E2 | 안 함 |
 | RNT_BIKE_NOT_FOUND | 404 | 자전거 번호를 다시 확인해 주세요 | API-RNT-01 · F-RNT-01 E2 / API-RNT-04·11·12 · F-RNT-16 E2 / API-RNT-16 · F-RNT-13 E1 / API-RNT-22 | 사본을 맞춘 뒤 다시 시도 가능 |
