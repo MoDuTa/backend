@@ -22,6 +22,9 @@ import org.springframework.context.annotation.*;
 @org.springframework.web.service.registry.ImportHttpServices(
         group = "integration",
         types = com.moduta.tenant.infra.client.ReadinessClients.Integration.class)
+@org.springframework.web.service.registry.ImportHttpServices(
+        group = "rental-central",
+        types = com.moduta.tenant.infra.client.RentalHandoverClient.class)
 @Configuration
 class TenantConfiguration {
     @Bean
