@@ -20,7 +20,7 @@ public class ApplyFieldFaultRequest implements TenantScopedRequest {
     @Size(max = 40)
     private @Nullable String scanId;
 
-    @Pattern(regexp = "(?s).*\\S.*")
+    @Pattern(regexp = "(?sU).*\\S.*")
     @Size(max = 40)
     private @Nullable String taskId;
 

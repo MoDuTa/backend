@@ -206,9 +206,13 @@ class InternalFieldWorkControllerTest {
                 "/scans|\"DOCK\",\"taskId\":\"T1\",\"taskTenantId\":\"001\",\"stationId\":\"001-S1\"|\"CENTER_LOAD\",\"taskTenantId\":\"001\",\"centerId\":\" \"",
                 "/scans|\"DOCK\",\"taskId\":\"T1\",\"taskTenantId\":\"001\",\"stationId\":\"001-S1\"|\"CENTER_UNLOAD\",\"taskTenantId\":\"001\",\"centerId\":\"\\t\"",
                 "/scans|\"taskId\":\"T1\"|\"taskId\":\" \"",
-                "/field-faults|\"taskId\":\"T1\"|\"taskId\":\" \""
+                "/field-faults|\"taskId\":\"T1\"|\"taskId\":\" \"",
+                "/scans|\"stationId\":\"001-S1\"|\"stationId\":\"\\u3000\"",
+                "/scans|\"DOCK\",\"taskId\":\"T1\",\"taskTenantId\":\"001\",\"stationId\":\"001-S1\"|\"CENTER_LOAD\",\"taskTenantId\":\"001\",\"centerId\":\"\\u3000\"",
+                "/scans|\"taskId\":\"T1\"|\"taskId\":\"\\u2003\"",
+                "/field-faults|\"taskId\":\"T1\"|\"taskId\":\"\\u3000\""
             })
-    @DisplayName("API-RNT-34·37 대여소, 정비센터, 작업 번호가 공백뿐이면 400이고 반영하지 않는다")
+    @DisplayName("API-RNT-34·37 대여소, 정비센터, 작업 번호가 전각 공백까지 공백뿐이면 400이고 반영하지 않는다")
     void rejectsBlank(String path, String from, String to) throws Exception {
         String body = path.equals("/scans") ? SCAN : FAULT;
         assertThat(body).contains(from);
@@ -284,7 +288,8 @@ class InternalFieldWorkControllerTest {
         };
 
         sendFromFieldOps(path, body.replace("\"taskTenantId\":\"001\"", "\"taskTenantId\":\"002\""))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("RNT_TENANT_MISMATCH"));
         verifyNoInteractions(applyScan, applyCenterIntake, applyRecoveryFailure, applyFieldFault);
     }
 
