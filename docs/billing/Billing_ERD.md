@@ -881,7 +881,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_case_waiting` | `(opened_at) WHERE handling = 'ASSIGN' AND status = 'OPEN' AND assignee_id IS NULL` | 중앙 MASTER의 배정 대기 목록 | D-BIL-42 |
 | INDEX | `ix_case_assignee` | `(assignee_id) WHERE status = 'OPEN'` | 담당자의 배정 건 조회, 담당 계정이 중지됐을 때 해제할 건 찾기 | D-BIL-46 |
 
-**배정을 바꾸는 방법.** 배정·재배정·해제는 `UPDATE … SET assignee_id = ?, assign_seq = assign_seq + 1 WHERE case_id = ? AND assign_seq = :읽은 값 AND status = 'OPEN'`. 바뀐 행이 1일 때만 같은 트랜잭션에서 `ops_case_history` 한 줄과 EV-BIL-03을 넣습니다. 담당 계정이 중지되거나 버전이 올라가면 `ix_case_assignee`로 그 계정의 열린 건을 찾아 같은 방식으로 해제합니다(D-BIL-46).
+**배정을 바꾸는 방법.** 배정·재배정·해제는 `UPDATE … SET assignee_id = ?, assign_seq = assign_seq + 1 WHERE case_id = ? AND assign_seq = :읽은 값 AND status = 'OPEN'`. 바뀐 행이 1일 때만 같은 트랜잭션에서 `ops_case_history` 한 줄과 EV-BIL-03을 넣습니다. 담당 계정이 중지되거나 버전이 올라가면 `ix_case_assignee`로 그 계정의 열린 건을 찾아 같은 방식으로 해제합니다(D-BIL-46). 배정과 재배정은 같은 트랜잭션에서 새 담당 계정의 `billing_operator` 행을 `FOR SHARE`로 먼저 잡고, 사용 중이고 차단되지 않았는지와 버전을 읽은 뒤 건을 바꿉니다. 중지와 버전 반영은 `billing_operator` 행을 먼저 바꾸고 그다음 문장에서 열린 건을 찾습니다. 이 순서가 아니면 배정과 중지가 겹쳤을 때 중지된 계정에 배정이 남고 배정 대기 목록에도 나오지 않습니다.
 
 **건을 닫는 방법.** 종료된 시도의 성공과 결과 불일치 건은 배정받은 담당자가 `UPDATE … SET status = 'CLOSED', closed_at = now() WHERE case_id = ? AND status = 'OPEN' AND assignee_id = :본인`으로 닫고, 바뀐 행이 1일 때만 같은 트랜잭션에서 `ops_case_history`에 `CHECKED`(대조 결과)와 `CLOSED`(조치 사유)를 넣습니다. 차액 환불 실패 건은 환불 완료를 반영하는 트랜잭션이 닫습니다(D-BIL-51).
 
@@ -961,7 +961,9 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | PK | `pk_billing_operator` | `account_id` | 계정당 한 행 | D-BIL-46 |
 | CHECK | `ck_operator_status` | `status IN ('ACTIVE','STOPPED') AND state_version >= 0` | 허용된 상태만 저장 | D-BIL-46 |
 
-`UPDATE … WHERE account_id = ? AND state_version < :받은 버전`으로 늦은 통지를 버립니다(F-BIL-21 담당자 상태 확인).
+`INSERT … ON CONFLICT (account_id) DO UPDATE SET …, is_blocked = false WHERE billing_operator.state_version < EXCLUDED.state_version`으로 사본에 없는 계정은 넣고, 늦은 통지는 버리고, 더 큰 버전을 받으면 차단을 풉니다(F-BIL-21 담당자 상태 확인). 통지의 버전이 사본과 같은데 상태가 다르면 `status`는 두고 `is_blocked`만 참으로 바꿉니다.
+
+**하루 한 번 대조.** 첫 쪽을 부르기 전에 `account_id`와 `state_version`을 모두 읽어 둡니다. 받은 계정은 하나씩 따로 위와 같이 반영해, 하나가 실패해도 나머지를 계속합니다. 버전이 사본과 같으면 `UPDATE … SET status = :받은 상태, is_blocked = false, synced_at = now() WHERE account_id = ? AND state_version = :받은 버전`으로 원본 상태에 맞춥니다. account는 상태를 바꿀 때마다 버전을 올리므로 같은 버전의 상태는 원본이 맞습니다. 마지막 쪽까지 받은 뒤에는 읽어 둔 계정 가운데 받은 목록에 없는 계정을 `UPDATE … SET status = 'STOPPED', synced_at = now() WHERE account_id = ? AND state_version = :읽어 둔 버전 AND status = 'ACTIVE'`로 중지로 바꿉니다. `state_version`은 올리지 않습니다. 바뀐 행이 1일 때만 같은 트랜잭션에서 그 계정의 열린 건을 해제하므로(3.16) 두 pod가 함께 대조해도 해제와 EV-BIL-03은 한 번입니다. 읽어 둔 계정에 없던 행과 마지막 쪽까지 받지 못한 대조에서는 이 갱신을 하지 않습니다. `created_at`과 대조 시작 시각을 비교해 가리지 않습니다. DB 시각이 뒤로 가면 대조하는 사이에 발급된 계정이 앞선 것으로 보일 수 있습니다([디렉터리 설계](../백엔드_디렉터리_설계.md) 4.7, D-BIL-46).
 
 중앙 MASTER의 배정할 수 있는 담당 계정 목록은 이 테이블에서 `status = 'ACTIVE' AND NOT is_blocked`인 행을 계정 번호 순서로 읽습니다. account를 부르지 않고, 수십 행이라 색인을 따로 두지 않습니다(D-BIL-52).
 
@@ -1152,7 +1154,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 |---|---|---|---|---|
 | `tenant_snapshot` | tenant · 지자체 번호 | EV-TNT-02 지자체 상태 변경, EV-TNT-03 지자체 정보 변경. 사본에 없는 지자체의 구매 가능 여부 확인·구매 요청·선택 지자체 안내를 받으면 그 지자체만 Tenant F-TNT-14로 한 번 조회 | 상태는 `latest_change_no`(예정 포함)와 `applied_no`(적용 확정), 이름은 `info_change_no`. 지자체마다 더 큰 값만 반영 | F-BIL-22 4단계. 하루 한 번 Tenant F-TNT-14·15 |
 | `policy_copy`, `pass_product`, `policy_sync` | policy · 지자체 정책 버전, 상품 번호 | EV-POL-01 지자체 운영 정책 새 버전, EV-POL-03 예약 취소 | `policy_sync.last_change_seq`. 지자체마다 더 큰 변경 순서만 반영 | F-BIL-14 3·4단계. 하루 한 번 Policy F-POL-14로 마지막 변경 순서를 비교하고 다른 지자체만 통째로 교체 |
-| `billing_operator` | account · 계정 번호 | EV-ACC-08 청구 운영 담당자 계정 상태 변경 | `state_version`. 계정마다 더 큰 값만 반영 | F-BIL-21. 하루 한 번 account의 담당 계정 목록과 대조 |
+| `billing_operator` | account · 계정 번호 | EV-ACC-08 청구 운영 담당자 계정 상태 변경 | `state_version`. 계정마다 더 큰 값만 반영. 대조에서 값이 같으면 원본 상태로 맞춤(3.18) | F-BIL-21. 하루 한 번 account의 담당 계정 목록과 대조 |
 
 아래 값은 사본 테이블 없이 받은 값을 그대로 저장합니다. 원본이 바뀌어도 맞추지 않습니다.
 
@@ -1189,7 +1191,7 @@ billing이 다른 서비스에 주는 번호는 받는 쪽 ERD가 같은 길이�
 | `succession_request`, `succession_alias` | 받은 시각부터 5년(안) | integration과 tenant가 철거 전 저장 결과 조회로 대조하므로(D-BIL-56) 그 지역의 철거 확인이 끝나기 전에는 지우지 않음. 발급한 이용권이 남아 있으면 그 이용권의 보존이 끝날 때까지 둠 | D-BIL-43·48 |
 | `member`, `withdrawal_lock` | 그 회원의 다른 청구 기록이 모두 지워질 때까지 | 탈퇴 확정 뒤에도 승계 거절 판정에 `withdrawal_lock`의 확정 기록을 씀 | D-BIL-35 |
 | `ops_case`, `ops_case_history` | 닫은 시각부터 5년(안) | 대상 기록과 함께 삭제 | D-BIL-36 |
-| `billing_operator`, `tenant_snapshot`, `policy_sync` | 계속 둠 | 원본에서 없어진 계정은 하루 한 번 대조에서 중지로 맞춤. 지자체 사본은 지우지 않음(운영 종료 뒤에도 이름을 표시) | D-BIL-46, F-BIL-22 |
+| `billing_operator`, `tenant_snapshot`, `policy_sync` | 계속 둠 | 원본에서 없어진 계정은 하루 한 번 대조에서 중지로 맞춤. 목록을 마지막 쪽까지 받았고, 대조를 시작하기 전에 사본에 있었고, 그사이 버전이 바뀌지 않은 계정만 바꿈(3.18). 지자체 사본은 지우지 않음(운영 종료 뒤에도 이름을 표시) | D-BIL-46, F-BIL-22 |
 | `policy_copy`, `pass_product` | 시행이 끝난 버전은 다음 버전의 시행 시각부터 30일(안). 사본을 통째로 바꾸면(F-BIL-14 4단계) 그 전에도 지움 | 주문과 이용권이 조건을 복사해 두므로 지워도 거래에 영향 없음 | R-BIL-04, D-BIL-44 |
 | `closure_notice_job`, `closure_notice_sent` | 작업이 끝난 시각부터 90일(안) | 그 적용 번호로 다시 알림을 만들 일이 없어진 뒤 삭제 | D-BIL-13 |
 | `outbox_event` | 공통 규격 10장 | 공통 규격 10장 | 규격 10장 |
