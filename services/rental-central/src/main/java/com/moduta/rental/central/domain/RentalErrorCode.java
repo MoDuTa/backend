@@ -11,6 +11,7 @@ public enum RentalErrorCode implements ErrorCode {
     RNT_INVALID_REQUEST(400, "입력값을 확인해 주세요"),
     RNT_PERIOD_TOO_LONG(400, "한 번에 1년까지 조회할 수 있습니다"),
     RNT_ACCESS_DENIED(403, "권한이 없습니다"),
+    RNT_TENANT_MISMATCH(403, "이 지역의 자전거·대여가 아닙니다"),
     RNT_RIDE_NOT_FOUND(404, "이용 내역을 찾을 수 없습니다"),
     RNT_REQUEST_CONFLICT(409, "같은 번호로 다른 내용이 왔습니다"),
     RNT_HANDOVER_NOT_READY(409, "이미 기록한 검증과 종료 적용 번호가 다릅니다"),

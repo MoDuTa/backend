@@ -10,4 +10,5 @@ dependencies {
     implementation(projects.common.scheduler)
 
     testImplementation(projects.common.testSupport)
+    testImplementation(testFixtures(projects.common.event))
 }

@@ -48,10 +48,37 @@ class SaveMigratedPaymentConcurrencyTest {
     @RepeatedTest(10)
     @DisplayName("D-PAY-27 같은 원본이 다른 번호로 함께 와도 한 건만 남고 늦은 쪽은 처음 건으로 답한다")
     void linksOnce() {
+        savesAndLinks(COMMAND.toBuilder().reflectRequestId("R2").build());
+    }
+
+    @RepeatedTest(10)
+    @DisplayName("D-PAY-27 같은 원본이 지자체 번호까지 다르게 함께 와도 한 건만 남고 늦은 쪽은 처음 건으로 답한다")
+    void linksOnceAcrossTenants() {
+        savesAndLinks(COMMAND.toBuilder().reflectRequestId("R2").tenantId("015").build());
+    }
+
+    @RepeatedTest(10)
+    @DisplayName("F-PAY-10 E4 같은 결제가 다른 회원 번호로 함께 와도 한 건만 남고 늦은 쪽은 최종 거절로 답한다")
+    void rejectsOtherUserOnce() {
+        SaveMigratedPaymentCommand otherUser = COMMAND.toBuilder()
+                .reflectRequestId("R2")
+                .tenantId("015")
+                .userId("U2")
+                .build();
+
         List<Outcome<SaveMigratedPaymentResult>> outcomes = ConcurrentCalls.together(
-                () -> saveMigratedPayment.execute(COMMAND),
-                () -> saveMigratedPayment.execute(
-                        COMMAND.toBuilder().reflectRequestId("R2").build()));
+                () -> saveMigratedPayment.execute(COMMAND), () -> saveMigratedPayment.execute(otherUser));
+
+        assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
+        assertThat(outcomes)
+                .extracting(outcome -> Objects.requireNonNull(outcome.value()).outcome())
+                .containsExactlyInAnyOrder(MigratedPaymentOutcome.SAVED, MigratedPaymentOutcome.REJECTED);
+        assertThat(fixture.count("migrated_payment")).isOne();
+    }
+
+    private void savesAndLinks(SaveMigratedPaymentCommand sameOrigin) {
+        List<Outcome<SaveMigratedPaymentResult>> outcomes = ConcurrentCalls.together(
+                () -> saveMigratedPayment.execute(COMMAND), () -> saveMigratedPayment.execute(sameOrigin));
 
         assertThat(outcomes).extracting(Outcome::error).containsOnlyNulls();
         assertThat(outcomes)
@@ -64,10 +91,18 @@ class SaveMigratedPaymentConcurrencyTest {
     @RepeatedTest(10)
     @DisplayName("F-PAY-10 E2 같은 번호에 다른 내용이 함께 오면 먼저 저장한 쪽만 남기고 다른 쪽은 거절한다")
     void rejectsDifferentContent() {
+        savesAndRejects(COMMAND.toBuilder().legacyPaymentId("L-R9").build());
+    }
+
+    @RepeatedTest(10)
+    @DisplayName("F-PAY-10 E2 같은 번호가 다른 지자체에서 함께 오면 내용이 같아도 먼저 저장한 쪽만 남기고 다른 쪽은 거절한다")
+    void rejectsOtherTenantRequest() {
+        savesAndRejects(COMMAND.toBuilder().tenantId("015").build());
+    }
+
+    private void savesAndRejects(SaveMigratedPaymentCommand sameRequest) {
         List<Outcome<SaveMigratedPaymentResult>> outcomes = ConcurrentCalls.together(
-                () -> saveMigratedPayment.execute(COMMAND),
-                () -> saveMigratedPayment.execute(
-                        COMMAND.toBuilder().legacyPaymentId("L-R9").build()));
+                () -> saveMigratedPayment.execute(COMMAND), () -> saveMigratedPayment.execute(sameRequest));
 
         assertThat(outcomes)
                 .extracting(Outcome::error)

@@ -9,12 +9,12 @@ import org.springframework.data.repository.Repository;
 public interface MigratedPaymentRepository
         extends Repository<MigratedPayment, String>, MigratedPaymentRepositoryCustom {
 
-    /** 반영 요청 번호는 지자체를 통틀어 하나뿐이다. 지자체가 다르면 찾은 다음에 내용이 다른 것으로 거절한다. */
+    /** 반영 요청 번호는 지자체를 통틀어 하나뿐이다. 지자체가 다르면 찾은 다음에 거절한다. */
     Optional<MigratedPayment> findByReflectRequestId(String reflectRequestId);
 
-    /** 같은 원본으로 저장한 건 */
-    Optional<MigratedPayment> findByTenantIdAndSourceSystemIdAndLegacyPaymentId(
-            String tenantId, String sourceSystemId, String legacyPaymentId);
+    /** 같은 원본으로 저장한 건. 다시 참여한 지자체는 번호가 바뀌므로 지자체로 거르지 않는다(D-PAY-27). */
+    Optional<MigratedPayment> findByLegacyOrgIdAndSourceSystemIdAndLegacyPaymentId(
+            String legacyOrgId, String sourceSystemId, String legacyPaymentId);
 
     List<MigratedPayment> findByTenantIdAndReflectRequestIdIn(String tenantId, Collection<String> reflectRequestIds);
 

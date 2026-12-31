@@ -89,7 +89,7 @@ public class InternalHandoverController {
     private static void checkOwnTenant(TenantId prevTenantId, HttpServletRequest http) {
         TrustedRequest trusted = TrustedRequest.find(http);
         if (trusted == null || !prevTenantId.equals(trusted.tenantId())) {
-            throw new BusinessException(RentalErrorCode.RNT_ACCESS_DENIED);
+            throw new BusinessException(RentalErrorCode.RNT_TENANT_MISMATCH);
         }
     }
 }
