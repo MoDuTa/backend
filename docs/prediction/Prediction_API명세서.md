@@ -857,7 +857,7 @@ tenant의 판정값(`flags`, `reservation.flags`)에는 예측용이 없어 쓰�
 |---|---|---|---|---|
 | truckPlan | object | Y | 재고 기준. 계산할 수 없으면 null | null이면 그 대여소를 EV-PRD-02에서 뺌. 한 센터에 하나도 없으면 `refresh_omission`에 `NO_STANDARD` |
 | truckPlan.planId | string | N | 센터의 계획 번호 | `relocation_plan.plan_id`. 한 센터의 대여소끼리 다르면 그 센터의 계획을 버림(`BAD_PLAN`) |
-| truckPlan.planFrom, planUntil | string | N | 적용 구간. 시작은 `baseTime`, 끝은 다음 2시간 경계 | `relocation_plan.valid_from`, `valid_until`. 한 센터의 대여소끼리 다르거나 이 회차의 10분을 덮지 않으면 `BAD_PLAN` |
+| truckPlan.planFrom, planUntil | string | N | 적용 구간. 시작은 `baseTime`, 끝은 다음 2시간 경계 | `relocation_plan.valid_from`, `valid_until`. 한 센터의 대여소끼리 다르거나, 시작이 `baseTime`이 아니거나, 끝이 다음 2시간 경계가 아니면 `BAD_PLAN` |
 | truckPlan.minInventory, targetInventory, maxInventory | integer | N | 최소·적정·최대 재고. `0 ≤ 최소 ≤ 적정 ≤ 최대 ≤ 거치대 수` | `relocation_plan_station`. 어긋나면 그 대여소의 기준과 목표를 모두 버림(`BAD_STANDARD`) |
 
 아래는 08:00 전체 계획 응답에서 한 대여소의 행입니다. 센터의 현황이 없어 목표는 보류됐지만 재고 기준은 왔습니다.

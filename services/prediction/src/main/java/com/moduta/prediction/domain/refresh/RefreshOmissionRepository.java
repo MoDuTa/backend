@@ -39,6 +39,23 @@ public class RefreshOmissionRepository {
                 """).query(String.class).list().stream().collect(Collectors.toUnmodifiableSet());
     }
 
+    /**
+     * 직전 전체 계획 회차에 보류됐거나 누락된 대여소. 요청했는데 재고 기준을 받지 못한 대여소는 모두 여기에 든다. 다음 2시간 경계까지는 이 대여소 때문에 전체 계획을 다시
+     * 요청하지 않는다(D-PRD-34).
+     */
+    public Set<String> findStationsWithoutStandard() {
+        return jdbc.sql("""
+                WITH last_plan AS (
+                    SELECT max(base_at) AS base_at FROM refresh_call
+                    WHERE api_type = 'TRUCK' AND request_type = 'FULL_PLAN' AND standard_station_count > 0)
+                SELECT h.station_id FROM refresh_hold h JOIN last_plan p ON p.base_at = h.base_at
+                WHERE h.api_type = 'TRUCK'
+                UNION
+                SELECT o.station_id FROM refresh_omission o JOIN last_plan p ON p.base_at = o.base_at
+                WHERE o.api_type = 'TRUCK' AND o.station_id IS NOT NULL
+                """).query(String.class).list().stream().collect(Collectors.toUnmodifiableSet());
+    }
+
     private void save(OffsetDateTime baseAt, String stage, @Nullable ApiType api, Collection<Omission> omissions) {
         if (omissions.isEmpty()) {
             return;

@@ -51,7 +51,7 @@ class TruckResults {
         if (input.requestType() == RequestType.FULL_PLAN) {
             return new FullPlan(
                     request.policySeq(),
-                    FullPlanCheck.check(input.stations(), rows, input.baseAt(), timing.validUntil(input.baseAt())));
+                    FullPlanCheck.check(input.stations(), rows, input.baseAt(), timing.planUntil(input.baseAt())));
         }
         Map<String, CurrentPlan> currentPlans = input.centers().stream()
                 .map(center -> center.currentPlan())

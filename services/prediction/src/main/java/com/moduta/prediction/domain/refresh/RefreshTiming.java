@@ -80,6 +80,11 @@ public record RefreshTiming(
         return floor(baseAt, planPeriod).isEqual(baseAt);
     }
 
+    /** 이 회차에 받은 전체 계획이 끝나는 시각(제외). 정각이 아닌 회차에 받아도 다음 정기 경계까지다. */
+    public OffsetDateTime planUntil(OffsetDateTime baseAt) {
+        return floor(baseAt, planPeriod).plus(planPeriod);
+    }
+
     /** 현황 시각이나 받은 시각이 유효 시간 밖인지(R-PRD-05). AI 서버가 받는 조건과 같다. */
     public boolean isStaleOps(OffsetDateTime baseAt, OffsetDateTime statusAt, OffsetDateTime receivedAt) {
         OffsetDateTime snapshotAt = snapshotAt(baseAt);

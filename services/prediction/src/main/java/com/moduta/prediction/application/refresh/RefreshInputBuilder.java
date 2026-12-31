@@ -60,7 +60,7 @@ class RefreshInputBuilder {
                         TreeMap::new,
                         Collectors.mapping(StationInput::stationId, Collectors.toSet())));
         Map<String, CurrentPlan> currentPlans = plans.findCurrent(baseAt);
-        RequestType requestType = requestType(baseAt, stationIdsByCenter.keySet(), currentPlans.keySet());
+        RequestType requestType = requestType(baseAt, stations, stationIdsByCenter.keySet(), currentPlans);
 
         List<CenterInput> centers = new ArrayList<>();
         stationIdsByCenter.forEach((centerId, stationIds) -> centers.add(new CenterInput(
@@ -116,17 +116,39 @@ class RefreshInputBuilder {
     }
 
     /** 전체 계획을 요청할지 정한다(D-PRD-34). 센터 하나 때문이어도 지자체 전체를 전체 계획으로 요청한다. */
-    private RequestType requestType(OffsetDateTime baseAt, Set<String> centerIds, Set<String> plannedCenterIds) {
+    private RequestType requestType(
+            OffsetDateTime baseAt,
+            List<StationInput> stations,
+            Set<String> centerIds,
+            Map<String, CurrentPlan> currentPlans) {
         if (timing.isPlanBoundary(baseAt) || state.isFullPlanNeeded() || plans.hasOutdatedStation(baseAt)) {
             return RequestType.FULL_PLAN;
         }
         List<String> unplanned =
-                centerIds.stream().filter(id -> !plannedCenterIds.contains(id)).toList();
+                centerIds.stream().filter(id -> !currentPlans.containsKey(id)).toList();
         if (unplanned.size() == centerIds.size()
-                || !(unplanned.isEmpty() || omissions.findCentersWithoutPlan().containsAll(unplanned))) {
+                || !(unplanned.isEmpty() || omissions.findCentersWithoutPlan().containsAll(unplanned))
+                || hasNewStation(stations, currentPlans)) {
             return RequestType.FULL_PLAN;
         }
         return RequestType.TRUCK_TARGETS;
+    }
+
+    /**
+     * 지금 계획을 받은 뒤에 들어와 재고 기준이 없는 대여소가 있는지. 재고를 모르면 AI가 기준을 계산할 수 없어 세지 않는다. 요청했는데 받지 못한 대여소를 세면 전체 계획을
+     * 되풀이하게 된다.
+     */
+    private boolean hasNewStation(List<StationInput> stations, Map<String, CurrentPlan> currentPlans) {
+        Set<String> plannedIds = currentPlans.values().stream()
+                .flatMap(plan -> plan.stationIds().stream())
+                .collect(Collectors.toSet());
+        List<String> unplanned = stations.stream()
+                .filter(station -> station.stockCount() != null)
+                .filter(station -> currentPlans.containsKey(station.centerId()))
+                .map(StationInput::stationId)
+                .filter(id -> !plannedIds.contains(id))
+                .toList();
+        return !unplanned.isEmpty() && !omissions.findStationsWithoutStandard().containsAll(unplanned);
     }
 
     /** 요청에 없는 대여소가 센터의 작업에 있으면 AI 서버가 요청 전체를 거절한다. */

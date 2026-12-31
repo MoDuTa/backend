@@ -43,7 +43,7 @@ public final class FullPlanCheck {
      *
      * @param stations 요청에 넣은 대여소
      * @param from 이 회차의 예측 기준 시각
-     * @param until 다음 10분 경계. 계획의 적용 구간이 여기까지는 덮어야 한다
+     * @param until 다음 2시간 경계. AI 서버는 계획의 적용 구간이 이 둘과 다르면 다음 요청에서 무효로 본다
      */
     public static CheckedAnswer<RelocationPlan> check(
             List<StationInput> stations, AnswerRows<TruckValue> answer, OffsetDateTime from, OffsetDateTime until) {
@@ -81,8 +81,8 @@ public final class FullPlanCheck {
                 || planId.isBlank()
                 || validFrom == null
                 || validUntil == null
-                || validFrom.isAfter(from)
-                || validUntil.isBefore(until)
+                || !validFrom.isEqual(from)
+                || !validUntil.isEqual(until)
                 || !answers.values().stream().allMatch(plan -> isSamePlan(first, plan))) {
             omissions.add(Omission.ofCenter(OmissionReason.BAD_PLAN, centerId));
             return;

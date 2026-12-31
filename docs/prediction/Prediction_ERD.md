@@ -425,7 +425,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 최신·지연·중단과 정책 순번은 API마다 따로라 `prediction_api_state`(3.22)에 둡니다(D-PRD-39). 이 행이 없으면 회차를 시작할 때 `INSERT … ON CONFLICT DO NOTHING`으로 만듭니다.
 
-**전체 계획을 요청할지 정하는 법(D-PRD-34).** `is_full_plan_needed`는 트럭 호출을 끝내는 트랜잭션에서 바꿉니다. 전체 계획을 요청한 호출이 계획을 하나도 저장하지 못하고 끝나거나(`ABANDONED` 포함, F-PRD-05 E5), 전체 목표를 요청한 호출의 응답에 계획 번호가 어긋난 센터가 있으면(E6) 참으로 바꿉니다. 계획을 하나라도 저장하면 거짓으로 바꿉니다. 아래에 하나라도 맞으면 전체 계획입니다. `is_full_plan_needed`가 참이거나, 예측 기준 시각이 2시간 경계이거나, 요청에 넣을 센터 가운데 예측 기준 시각에 유효한 계획(`center_plan_state` → `relocation_plan`)이 없는 센터가 있거나, 유효한 계획의 대여소 가운데 `station_copy.center_id`가 다른 센터이거나 `rack_count`가 `max_stock`보다 작은 것이 있을 때입니다. 계획을 저장하면 이번에 계획을 받지 못한 센터의 `center_plan_state` 행을 지우므로(3.17) 옛 계획은 이 조건에 걸리지 않습니다. '직전 전체 계획 회차'는 `api_type = 'TRUCK' AND request_type = 'FULL_PLAN' AND standard_station_count > 0`인 가장 최근 `refresh_call`입니다. 유효한 계획이 없는 센터라도 그 회차의 `refresh_omission`에 `NO_STANDARD`나 `BAD_PLAN`으로 남아 있으면 세지 않고, 전체 목표 요청에 `currentPlan`만 빼고 넣습니다. 유효한 계획이 있는 센터가 하나도 없으면 전체 계획을 요청합니다.
+**전체 계획을 요청할지 정하는 법(D-PRD-34).** `is_full_plan_needed`는 트럭 호출을 끝내는 트랜잭션에서 바꿉니다. 전체 계획을 요청한 호출이 계획을 하나도 저장하지 못하고 끝나거나(`ABANDONED` 포함, F-PRD-05 E5), 전체 목표를 요청한 호출의 응답에 계획 번호가 어긋난 센터가 있으면(E6) 참으로 바꿉니다. 계획을 하나라도 저장하면 거짓으로 바꿉니다. 아래에 하나라도 맞으면 전체 계획입니다. `is_full_plan_needed`가 참이거나, 예측 기준 시각이 2시간 경계이거나, 요청에 넣을 센터 가운데 예측 기준 시각에 유효한 계획(`center_plan_state` → `relocation_plan`)이 없는 센터가 있거나, 유효한 계획의 대여소 가운데 `station_copy.center_id`가 다른 센터이거나 `rack_count`가 `max_stock`보다 작은 것이 있거나, 유효한 계획이 있는 센터의 요청 대여소 가운데 재고를 아는데 `relocation_plan_station`에 없는 것이 있을 때입니다. 계획을 저장하면 이번에 계획을 받지 못한 센터의 `center_plan_state` 행을 지우므로(3.17) 옛 계획은 이 조건에 걸리지 않습니다. '직전 전체 계획 회차'는 `api_type = 'TRUCK' AND request_type = 'FULL_PLAN' AND standard_station_count > 0`인 가장 최근 `refresh_call`입니다. 유효한 계획이 없는 센터라도 그 회차의 `refresh_omission`에 `NO_STANDARD`나 `BAD_PLAN`으로 남아 있으면 세지 않고, 전체 목표 요청에 `currentPlan`만 빼고 넣습니다. 계획에 없는 대여소도 그 회차의 트럭 `refresh_hold`나 `refresh_omission`에 남아 있으면 이미 요청했던 것이라 세지 않습니다. 유효한 계획이 있는 센터가 하나도 없으면 전체 계획을 요청합니다.
 
 **시민 지도의 마지막 갱신 시각(D-PRD-42).** 재고 기준이나 트럭 목표를 하나라도 저장하는 트랜잭션에서 `UPDATE prediction_state SET last_truck_saved_base_at = :기준 시각 WHERE last_truck_saved_base_at IS NULL OR last_truck_saved_base_at < :기준 시각`을 실행합니다. 트럭 목표가 모두 보류돼 호출이 실패로 끝나도 재고 기준을 저장했으면 바꿉니다. 그래서 `prediction_api_state`의 트럭 `last_success_base_at`보다 뒤일 수 있습니다.
 
@@ -510,7 +510,7 @@ prediction이 빼거나 버린 것만 남깁니다. AI가 보류한 대여소는
 | `reason` | BAD_STANDARD | 재고 기준이 `0 ≤ 최소 ≤ 적정 ≤ 최대 ≤ 거치대 수`를 벗어남 | F-PRD-05 5단계 |
 | `reason` | BAD_TARGET | 트럭 목표를 쓸 수 없음. 목표 재고가 음수이거나, 방향 '없음'인데 목표가 있거나 그 반대이거나, 방향 코드를 모르거나, 적용 가능하다고 왔는데 값·정책·버전이 비어 있거나, 그 계획에 이 대여소의 재고 기준이 없거나, 전체 계획 응답에서 목표의 계획 번호가 재고 기준의 계획 번호와 다름 | F-PRD-05 5단계 |
 | `reason` | NO_STANDARD | 전체 계획 응답에서 그 센터에 저장할 재고 기준이 하나도 없음. 다음 2시간 경계까지 전체 목표 요청에 그 센터의 `currentPlan`을 넣지 않음(3.8) | F-PRD-05 E7, D-PRD-34 |
-| `reason` | BAD_PLAN | 전체 계획 응답에서 한 센터의 대여소끼리 계획 번호나 적용 구간이 다르거나, 적용 구간이 이번 10분을 덮지 않아 그 센터의 계획을 버림. 뒤는 NO_STANDARD와 같음 | F-PRD-05 E7, D-PRD-42 |
+| `reason` | BAD_PLAN | 전체 계획 응답에서 한 센터의 대여소끼리 계획 번호나 적용 구간이 다르거나, 적용 구간이 예측 기준 시각부터 다음 2시간 경계까지가 아니라서 그 센터의 계획을 버림. 뒤는 NO_STANDARD와 같음 | F-PRD-05 E7, D-PRD-42 |
 | `reason` | PLAN_MISMATCH | 전체 목표의 계획 번호가 지금 유효한 계획과 달라 그 센터의 목표를 버림 | F-PRD-05 E6 |
 
 ### 3.11 ops_snapshot
@@ -582,7 +582,7 @@ prediction이 빼거나 버린 것만 남깁니다. AI가 보류한 대여소는
 | FK | `fk_plan_refresh_run` | `base_at → refresh_run(base_at) ON DELETE CASCADE` | 회차와 함께 지움. 계획 최신 상태가 가리키는 계획은 지워지지 않음 | D-PRD-18 |
 | CHECK | `ck_plan_valid` | `valid_from < valid_until AND initial_target_until > valid_from AND initial_target_until <= valid_until` | 적용 구간과 초기 목표 유효 시각의 앞뒤 | D-PRD-15 |
 
-계획 번호와 적용 구간은 대여소마다 오고(`truckPlan`), 담당 센터가 같은 대여소끼리 묶어 센터의 계획 하나로 저장합니다. 센터 번호는 응답이 아니라 요청에 담은 값을 씁니다. 다른 센터와 같은 계획 번호가 와도 받을 수 있게 PK에 센터 번호를 넣었습니다. 저장하기 전에 한 센터의 대여소끼리 번호와 적용 구간이 같은지, 적용 구간이 예측 기준 시각부터 다음 10분 경계까지를 덮는지 확인하고, 어긋나면 그 센터의 계획만 버리고 `refresh_omission`에 `BAD_PLAN`으로 남깁니다(D-PRD-42). 적용 구간은 `planFrom`·`planUntil`이고, 10분짜리인 목표의 `validFrom`·`validUntil`이 아닙니다.
+계획 번호와 적용 구간은 대여소마다 오고(`truckPlan`), 담당 센터가 같은 대여소끼리 묶어 센터의 계획 하나로 저장합니다. 센터 번호는 응답이 아니라 요청에 담은 값을 씁니다. 다른 센터와 같은 계획 번호가 와도 받을 수 있게 PK에 센터 번호를 넣었습니다. 저장하기 전에 한 센터의 대여소끼리 번호와 적용 구간이 같은지, 적용 구간이 예측 기준 시각부터 다음 2시간 경계까지인지 확인하고, 어긋나면 그 센터의 계획만 버리고 `refresh_omission`에 `BAD_PLAN`으로 남깁니다(D-PRD-42). 적용 구간은 `planFrom`·`planUntil`이고, 10분짜리인 목표의 `validFrom`·`validUntil`이 아닙니다.
 
 복구 계획은 적용 구간이 2시간보다 짧습니다(F-PRD-05 E5).
 

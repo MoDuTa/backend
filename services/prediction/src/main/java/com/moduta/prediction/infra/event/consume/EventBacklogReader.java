@@ -54,30 +54,35 @@ class EventBacklogReader implements EventBacklogPort {
         List<String> usageTopics = Stream.of("rent-confirmed", "ride-ended")
                 .flatMap(event -> topics(event).stream())
                 .toList();
+        AdminClient client;
         try {
-            return check(stockTopics, usageTopics, snapshotAt, limit);
+            client = AdminClient.create(admin.getConfigurationProperties());
+        } catch (KafkaException e) {
+            // Kafka 주소를 풀지 못하면 만들 때 예외가 난다
+            log.warn("Kafka에 닿지 못해 재고와 이용 이벤트가 모두 밀린 것으로 봅니다", e);
+            return new EventBacklog(State.LAGGED, State.LAGGED);
+        }
+        try {
+            // 시간 한도를 함께 쓴다. 재고를 확인하지 못하면 예측 API를 부르지 못하므로 재고를 먼저 본다
+            Reader reader = new Reader(client);
+            State stock = state(reader, stockTopics, snapshotAt, limit);
+            return new EventBacklog(stock, state(reader, usageTopics, snapshotAt, limit));
+        } finally {
+            // 기본값은 답이 없는 요청이 끝날 때까지 기다린다
+            client.close(Duration.ZERO);
+        }
+    }
+
+    /** 재고와 이용은 따로 읽는다. 한쪽 토픽에만 장애가 나면 그쪽만 밀린 것으로 본다. */
+    private State state(Reader reader, List<String> mainTopics, OffsetDateTime snapshotAt, OffsetDateTime limit) {
+        try {
+            return read(reader, mainTopics, snapshotAt, limit).state(mainTopics);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("이벤트의 소비 위치를 확인하다가 멈췄습니다", e);
         } catch (ExecutionException | TimeoutException | KafkaException e) {
-            log.warn("재고·이용 이벤트의 소비 위치를 확인하지 못해 밀린 것으로 봅니다", e);
-            return new EventBacklog(State.LAGGED, State.LAGGED);
-        }
-    }
-
-    private EventBacklog check(
-            List<String> stockTopics, List<String> usageTopics, OffsetDateTime snapshotAt, OffsetDateTime limit)
-            throws InterruptedException, ExecutionException, TimeoutException {
-        List<String> mainTopics =
-                Stream.concat(stockTopics.stream(), usageTopics.stream()).toList();
-        // Kafka 주소를 풀지 못하면 만들 때 예외가 난다
-        AdminClient client = AdminClient.create(admin.getConfigurationProperties());
-        try {
-            Positions positions = read(new Reader(client), mainTopics, snapshotAt, limit);
-            return new EventBacklog(positions.state(stockTopics), positions.state(usageTopics));
-        } finally {
-            // 기본값은 답이 없는 요청이 끝날 때까지 기다린다
-            client.close(Duration.ZERO);
+            log.warn("소비 위치를 확인하지 못해 밀린 것으로 봅니다: {}", mainTopics, e);
+            return State.LAGGED;
         }
     }
 

@@ -3,10 +3,13 @@ package com.moduta.prediction.infra.event.consume;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
 import com.moduta.common.core.deployment.DeploymentNames;
@@ -26,12 +29,19 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.ListOffsetsResult;
+import org.apache.kafka.clients.admin.ListOffsetsResult.ListOffsetsResultInfo;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.LeaderNotAvailableException;
+import org.apache.kafka.common.internals.KafkaFutureImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -218,6 +228,30 @@ class EventBacklogReaderTest {
                         .check(snapshotAt, snapshotAt.minusSeconds(30)))
                 .isEqualTo(new EventBacklog(State.LAGGED, State.LAGGED));
         assertThat(Duration.ofNanos(System.nanoTime() - startedAt)).isLessThan(Duration.ofSeconds(8));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"rent-confirmed, DONE, LAGGED", "ride-ended, DONE, LAGGED", "station-stock-changed, LAGGED, DONE"})
+    @DisplayName("D-PRD-27·43 한쪽 토픽의 위치만 확인하지 못하면 그쪽만 밀린 것으로 본다")
+    void separatesUnreadableTopic(String event, State stock, State usage) {
+        AdminClient client = spy(AdminClient.create(admin.getConfigurationProperties()));
+        doAnswer(call -> {
+                    Map<TopicPartition, OffsetSpec> request = call.getArgument(0);
+                    boolean isBroken = request.keySet().stream()
+                            .anyMatch(partition -> partition.topic().equals("001.rental." + event));
+                    if (!isBroken) {
+                        return call.callRealMethod();
+                    }
+                    var noLeader = new KafkaFutureImpl<ListOffsetsResultInfo>();
+                    noLeader.completeExceptionally(new LeaderNotAvailableException("리더가 없는 파티션"));
+                    return new ListOffsetsResult(Map.of(new TopicPartition("001.rental." + event, 0), noLeader));
+                })
+                .when(client)
+                .listOffsets(any());
+        try (var clients = mockStatic(AdminClient.class)) {
+            clients.when(() -> AdminClient.create(anyMap())).thenReturn(client);
+            assertThat(check()).isEqualTo(new EventBacklog(stock, usage));
+        }
     }
 
     @Test

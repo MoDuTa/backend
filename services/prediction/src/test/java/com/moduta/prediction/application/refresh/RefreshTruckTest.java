@@ -18,11 +18,15 @@ import com.moduta.common.event.testing.OutboxEvents.Saved;
 import com.moduta.prediction.PredictionTest;
 import com.moduta.prediction.PredictionTestConfig.Rows;
 import com.moduta.prediction.RefreshScenario;
+import com.moduta.prediction.application.port.ApiReply;
 import com.moduta.prediction.domain.refresh.CallReason;
 import com.moduta.prediction.domain.refresh.CenterInput;
 import com.moduta.prediction.domain.refresh.EventBacklog;
 import com.moduta.prediction.domain.refresh.EventBacklog.State;
 import com.moduta.prediction.domain.refresh.RequestType;
+import com.moduta.prediction.domain.refresh.StationAnswer;
+import com.moduta.prediction.domain.refresh.StationAnswer.PlanAnswer;
+import com.moduta.prediction.domain.refresh.StationAnswer.TruckValue;
 import com.moduta.prediction.domain.relocation.CurrentPlan;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +35,8 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.json.JsonMapper;
@@ -276,7 +282,7 @@ class RefreshTruckTest {
     }
 
     @Test
-    @DisplayName("F-PRD-05 5단계 계획 번호나 구간이 갈리거나 이 회차를 덮지 않으면 그 센터의 계획을 버린다. 기준이 없으면 NO_STANDARD다")
+    @DisplayName("F-PRD-05 5단계 계획 번호나 구간이 갈리거나 이 회차에 시작하지 않으면 그 센터의 계획을 버린다. 기준이 없으면 NO_STANDARD다")
     void dropsBadPlans() {
         scenario.station("001-S4", "C3");
         scenario.opsAnswers(List::of);
@@ -329,6 +335,80 @@ class RefreshTruckTest {
 
         scenario.run("UPDATE station_copy SET rack_count = 17 WHERE station_id = '001-S1'");
         assertThat(requested("08:30")).isEqualTo(RequestType.FULL_PLAN);
+    }
+
+    private void stock(String stationId, String changedAt) {
+        scenario.run("INSERT INTO station_stock (station_id, stock_seq, stock_count, changed_at) VALUES ('%s',1,5,'%s')"
+                .formatted(stationId, at(changedAt)));
+    }
+
+    @Test
+    @DisplayName("D-PRD-34 계획을 받은 뒤에 들어온 대여소는 재고를 아는 첫 회차에 전체 계획을 요청해 기준과 목표를 받는다")
+    void requestsFullPlanForNewStation() {
+        scenario.refresh("08:00");
+        scenario.station("001-S4", "C1");
+        scenario.opsAnswers(() -> List.of(
+                RefreshScenario.center("C1", scenario.now(), S1, S2, "001-S4"),
+                RefreshScenario.center("C2", scenario.now(), S3)));
+        assertThat(requested("08:10")).isEqualTo(RequestType.TRUCK_TARGETS);
+
+        stock("001-S4", "08:12");
+        assertThat(requested("08:20")).isEqualTo(RequestType.FULL_PLAN);
+        assertThat(requested("08:30")).isEqualTo(RequestType.TRUCK_TARGETS);
+        assertThat(sentPlans().get("C1").stationIds()).containsExactlyInAnyOrder(S1, S2, "001-S4");
+        assertThat(sentPlans().get("C1").validUntil()).isEqualTo(at("10:00"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HELD", "MISSING", "BAD_STANDARD"})
+    @DisplayName("D-PRD-34 요청했는데 기준을 받지 못한 대여소 때문에 전체 계획을 되풀이하지 않는다")
+    void doesNotRepeatForStationWithoutStandard(String answer) {
+        scenario.refresh("08:00");
+        scenario.station("001-S4", "C1");
+        stock("001-S4", "08:05");
+        scenario.opsAnswers(() -> List.of(
+                RefreshScenario.center("C1", scenario.now(), S1, S2, "001-S4"),
+                RefreshScenario.center("C2", scenario.now(), S3)));
+        scenario.trucks = request -> {
+            String planId = planId(request.input().baseAt(), "C1");
+            List<StationAnswer<TruckValue>> answers = request.input().stations().stream()
+                    .filter(row -> !(row.stationId().equals("001-S4") && answer.equals("MISSING")))
+                    .map(row -> !row.stationId().equals("001-S4")
+                            ? RefreshScenario.truck(request, row)
+                            : answer.equals("HELD") || request.input().requestType() == RequestType.TRUCK_TARGETS
+                                    ? RefreshScenario.<TruckValue>held("001-S4", "PLAN_UNAVAILABLE")
+                                    : target(
+                                            "001-S4",
+                                            planId,
+                                            "DELIVERY",
+                                            9,
+                                            plan(planId, request.input().baseAt(), 5, 10, 21)))
+                    .toList();
+            return new ApiReply<>(1, 120, answers, null);
+        };
+        assertThat(requested("08:10")).isEqualTo(RequestType.FULL_PLAN);
+        assertThat(requested("08:20")).isEqualTo(RequestType.TRUCK_TARGETS);
+        assertThat(requested("08:30")).isEqualTo(RequestType.TRUCK_TARGETS);
+        assertThat(sentPlans().get("C1").stationIds()).containsExactlyInAnyOrder(S1, S2);
+    }
+
+    @Test
+    @DisplayName("F-PRD-05 5단계 계획의 끝이 다음 2시간 경계가 아니거나 시작이 예측 기준 시각이 아니면 그 센터의 계획만 버린다")
+    void dropsPlanOutsidePeriod() {
+        scenario.station("001-S4", "C3");
+        scenario.opsAnswers(List::of);
+        scenario.trucks = request -> {
+            var base = request.input().baseAt();
+            return reply(
+                    target(S1, "P1", "DELIVERY", 9, new PlanAnswer("P1", base, at("10:30"), 5, 10, 18)),
+                    target(S2, "P1", "DELIVERY", 9, new PlanAnswer("P1", base, at("10:30"), 5, 10, 18)),
+                    target(S3, "P2", "DELIVERY", 9, new PlanAnswer("P2", at("08:20"), at("10:00"), 5, 10, 18)),
+                    target("001-S4", "P3", "DELIVERY", 9, new PlanAnswer("P3", base, at("10:00"), 5, 10, 18)));
+        };
+        assertThat(requested("08:30")).isEqualTo(RequestType.FULL_PLAN);
+
+        assertThat(omissions()).containsExactly("BAD_PLAN C1", "BAD_PLAN C2");
+        assertThat(events("EV-PRD-02")).extracting(Saved::messageKey).containsExactly("C3");
     }
 
     @Test
