@@ -415,4 +415,50 @@ class MemberMigrationTest {
                     .hasMessageContaining("권리 자료");
         }
     }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 0, 1})
+    @DisplayName("D-ITG-58 기한 전 정정 성공만 기한 뒤 권리 전송 근거로 인정한다")
+    void correctedGrace(int offset) {
+        var data = new MigrationFixtures(db);
+        db.sql("""
+                INSERT INTO tenant_state(status,decision_flags,applied_no,applied_at,change_no,
+                    migration_scope,scope_ref,scope_org_ids,scope_confirmed_at)
+                VALUES ('READY','{}',1,now(),1,'REQUIRED','scope','["ORG"]',now())
+                """).update();
+
+        data.roster();
+        data.origin("o", true);
+        data.member("m", "roster", "o");
+        data.register("m", "o", "CREATED");
+        data.batch("revision", "roster", "FINAL");
+        data.member("f", "revision", "o");
+        db.sql("update migration_member set status='HELD',hold_reason='ITG_NAME_MISMATCH' where member_id='m'")
+                .update();
+        account("retry", "f", "m");
+        var opened = db.sql("select now()-interval '2 days'-interval '3 years'")
+                .query(java.time.OffsetDateTime.class)
+                .single();
+        db.sql("""
+ update transfer_request set status='STORED',attempt_no=1,batch_key='new',
+ first_sent_at=member_deadline('o',:opened)-interval '1 hour',
+ responded_at=member_deadline('o',:opened)+make_interval(secs=>:delay),
+ finalized_at=now(),account_result='LINKED',result_ref='new' where request_id='retry'
+ """).param("opened", opened).param("delay", offset).update();
+        db.sql("update member_origin set is_first_login_pending=false").update();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=?")
+                .param(opened)
+                .update();
+        db.sql("""
+                INSERT INTO item_origin(item_id,origin_id,kind,legacy_org_id,source_system_id,source_item_id,first_hash)
+                VALUES ('item','o','PASS','ORG','SOURCE','pass',repeat('b',64))
+                """).update();
+
+        if (offset < 0) rights();
+        else
+            assertThatThrownBy(this::rights)
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .rootCause()
+                    .hasMessageContaining("권리 자료");
+    }
 }
