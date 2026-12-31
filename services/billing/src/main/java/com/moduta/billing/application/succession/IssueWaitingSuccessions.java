@@ -29,7 +29,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * F-BIL-23 이용권 승계(P1 승계 대기 발급). 지금 이용권이 끝나고 결제 대기 주문도 없어진 회원에게 먼저 받은 승계 대기부터 한 장씩 발급한다.
+ * F-BIL-23 이용권 승계(P1 승계 대기 발급). 지금 이용권이 끝나고 결제 대기 주문도 없어진 회원에게 먼저 받은 승계 대기부터 한 장씩 발급한다. 원래
+ * 만료 시각이 지난 승계 대기는 지금 이용권이 남아 있어도 끝낸다.
  *
  * <p>회원과 지자체마다 트랜잭션을 나눠, 하나가 실패해도 나머지를 계속하고 다음 확인 때 다시 한다. 승계 대기에서 바꾼 쪽만 발급하므로 두 pod가 함께 돌아도 한 장이다.
  */
@@ -77,15 +78,13 @@ public class IssueWaitingSuccessions {
         members.insertIfAbsent(userId);
         members.findByIdForUpdate(userId);
         OffsetDateTime now = now();
-        if (locks.isWithdrawingOrWithdrawn(userId) || requests.isBlocked(userId, tenantId, now)) {
+        if (locks.isWithdrawingOrWithdrawn(userId)) {
             return;
         }
-        for (SuccessionWaiting waiting : requests.findWaiting(userId, tenantId)) {
-            if (!waiting.isExpired(now.toInstant())) {
-                issue(userId, waiting, now);
-                return;
-            }
-            requests.lapseIfWaiting(waiting.requestId(), now);
+        requests.lapseExpired(userId, tenantId, now);
+        List<SuccessionWaiting> waiting = requests.findWaiting(userId, tenantId);
+        if (!waiting.isEmpty() && !requests.isBlocked(userId, tenantId, now)) {
+            issue(userId, waiting.getFirst(), now);
         }
     }
 

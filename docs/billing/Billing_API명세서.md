@@ -62,7 +62,7 @@
 | F-BIL-20 회원 탈퇴 취소와 확정 | EV-ACC-03·04 수신 | `pk_withdrawal_lock`과 `status = 'PROCESSING'` 조건 갱신 | F-BIL-20 E1 이용권을 소멸시키지 않고 `WITHDRAWAL_CONFLICT` 확인 건과 EV-COM-01 한 번 |
 | F-BIL-21 미결 결제·환불 상태 확인 | 1분 주기. 확인 간격은 기능명세서 0.5. 청구 담당 계정 상태 통지 수신, 하루 한 번 account 대조 | `next_check_at`이 된 행을 지자체별로 나눠 집고 `status` 조건 갱신. 배정 해제는 `assign_seq` 조건 갱신 | F-BIL-21 E1 상태 유지. F-BIL-21 E2 10회 초과 시 EV-COM-01 한 번(`ops_alerted_at`), 차액 환불은 배정된 활성 계정에 EV-BIL-03 한 번(`operator_alerted_at`). F-BIL-21 E3은 API-BIL-17~19의 403 |
 | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림 | EV-TNT-02·03 수신, 알림 작업 묶음 처리(회원 1,000명(안)씩), 하루 한 번 사본 대조, 사본에 없는 지자체의 API-BIL-01·02·04 요청 뒤 한 번(같은 지자체는 1분(안)에 한 번) | 지자체의 `tenant_snapshot` 행 잠금과 번호 비교, `pk_closure_notice_job`, `last_user_id` 조건 갱신, `pk_closure_notice_sent`. 하루 한 번 대조는 설정 `moduta.billing.tenant-copy-cron`(기본 새벽 3시 30분(안))에 시작 | F-BIL-22 E1 사본·알림 변화 없음. F-BIL-22 E2 작업을 `STOPPED`로 끝냄 |
-| F-BIL-23 이용권 승계 · 승계 대기 발급(P1) | 1분(안) 주기. 막는 이용권·주문이 없고 탈퇴 처리 중이 아닌 회원·지자체마다 따로 처리해, 한 건이 실패해도 나머지를 계속함 | 회원 행 잠금 뒤 이용권·주문·탈퇴 잠금을 다시 읽고 `current_state = 'WAITING'` 조건 갱신, `uq_pass_succession` | F-BIL-23 E4와 탈퇴 처리 중은 대기 유지. 원래 만료 시각이 지났으면 `LAPSED`로 끝내고 알림 없음. F-BIL-23 E5는 탈퇴 확정(F-BIL-20)이 `VOID`로 끝냄 |
+| F-BIL-23 이용권 승계 · 승계 대기 발급(P1) | 1분(안) 주기. 탈퇴 처리 중이 아니고, 막는 이용권·주문이 없거나 원래 만료 시각이 지난 승계 대기가 있는 회원·지자체마다 따로 처리해, 한 건이 실패해도 나머지를 계속함 | 회원 행 잠금 뒤 이용권·주문·탈퇴 잠금을 다시 읽고 `current_state = 'WAITING'` 조건 갱신, `uq_pass_succession` | F-BIL-23 E4와 탈퇴 처리 중은 대기 유지. 원래 만료 시각이 지났으면 막는 이용권·주문이 있어도 `LAPSED`로 끝내고 알림 없음. F-BIL-23 E5는 탈퇴 확정(F-BIL-20)이 `VOID`로 끝냄 |
 | 아웃박스 발행 | EV-BIL-01과 EV-BIL-03·EV-COM-01을 나눠 발행(D-BIL-27) | `FOR UPDATE SKIP LOCKED`(공통 규격 10장) | 실패하면 공통 규격 4.3의 간격으로 재시도 |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -1426,7 +1426,7 @@ Content-Type: application/json
 
 ### 3.5 API-BIL-24 이용권 승계 요청
 
-- POST `/internal/billing/successions` · F-BIL-23 이용권 승계 · D-BIL-31~35·41·48·50·65
+- POST `/internal/billing/successions` · F-BIL-23 이용권 승계 · D-BIL-31~35·41·48·50·65·66
 - 부르는 서비스: 지역 integration. 지자체 서비스 개시 뒤에 회원 단위로 기존 이용권을 한 장씩 보냅니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 호출은 개시 뒤 3년(보관 기한)에 걸쳐 흩어져 옵니다. 보관 기한 전에 첫 로그인을 마친 회원과 처음부터 정상 계정에 연결된 회원 것은 기한 뒤 30일(안) 안에도 올 수 있습니다(Integration D-ITG-50·51·58). EV-ACC-03을 받은 뒤 '탈퇴 처리 중'으로 거절됐던 미저장 건을 같은 번호·같은 내용으로 다시 보낼 때도 이 API를 씁니다. billing은 구매 주문과 결제 없이 처리하고 payment·settlement에 알리지 않습니다.
 - 멱등 키는 반영 요청 번호입니다(`pk_succession_request`). 원본(지자체·`sourceSystemId`·원 이용권 번호)으로도 중복을 막습니다(`uq_succ_origin`). 반영 요청 번호가 달라도 같은 회원의 같은 원본이고 내용이 같으면 새 번호를 처음 건에 연결해 남기고 처음 건의 결과를 답합니다.
 - 결과는 200 응답의 `outcome`으로 답합니다. 정상 저장 응답은 `STORED`뿐이고 저장 번호와 최초 발급 상태만 담습니다. 승계 대기에서 나중에 발급되거나 소멸해도 `initialState`는 바뀌지 않습니다. `REJECTED`(최종 거절)와 `HELD`(조건 오류 보류)도 같은 번호·내용이면 같은 값을 답합니다. `WITHDRAWING`(탈퇴 처리 중 미저장)만 다시 올 때마다 다시 판정합니다(공통 규격 3.2의 4번). 첫 로그인이 늦어 `initialState = EXPIRED`(만료 미발급)로 저장해도 billing은 알림(EV-BIL-03)을 요청하지 않습니다. 시민은 integration의 본인 이관 진행 조회([API-ITG-07](../integration/Integration_API명세서.md#api-itg-07))에서 결과와 원래 만료일을 봅니다(D-BIL-32).
@@ -1446,7 +1446,7 @@ Content-Type: application/json
 | body | productName | string | Y | 상품 이름 | 100자 이하 |
 | body | isUsed | boolean | Y | 기존 서비스에서 이미 쓰기 시작했는지 | — |
 | body | rideMinutes | integer | N | 1회 이용 시간(분) | 없거나 0 이하면 보류(`INVALID_TERMS`) |
-| body | validDays | integer | N | 유효기간(일) | 없거나 0 이하면 보류(`INVALID_TERMS`) |
+| body | validDays | integer | N | 유효기간(일) | 없거나 0 이하이거나 36,500을 넘으면 보류(`INVALID_TERMS`) |
 | body | sourceStartedAt | string | 조건부 | 원래 시작 시각 | `isUsed`가 true면 필수, false면 보내지 않음 |
 | body | sourceExpiresAt | string | 조건부 | 원래 만료 시각 | `isUsed`가 true면 필수, false면 보내지 않음. 요청을 받은 때 이미 지났으면 `sourceStatus`가 `ACTIVE`여도 `initialState = EXPIRED` |
 | body | sourceStatus | string | Y | 기존 이용권의 상태. `ACTIVE` 사용 가능, `EXPIRED` 만료, `CANCELED` 취소, `REFUNDED` 환불 | 네 값. 취소·환불 여부는 이 값으로 받음 |

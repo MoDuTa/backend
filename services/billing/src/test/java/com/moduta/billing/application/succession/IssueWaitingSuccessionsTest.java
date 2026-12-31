@@ -146,6 +146,28 @@ class IssueWaitingSuccessionsTest {
     }
 
     @Test
+    @DisplayName("F-BIL-23 P1·D-BIL-65 지금 이용권이 남아 있어도 원래 만료 시각이 된 승계 대기는 그때 알림 없이 끝내고 나머지는 둔다")
+    void lapsesExpiredBehindHeldPass() {
+        OffsetDateTime expiresAt = FREED_AT.minusMinutes(30);
+        blockUntilFreed("U1");
+        request(unused("S1"));
+        request(used("S2").sourceExpiresAt(expiresAt));
+        clock.moveTo(expiresAt.minusSeconds(1).toZonedDateTime());
+        issueWaitingSuccessions.execute();
+        assertThat(successions(fixture)).containsExactly("S1 STORED WAITING>WAITING", "S2 STORED WAITING>WAITING");
+
+        clock.moveTo(expiresAt.toZonedDateTime());
+        issueWaitingSuccessions.execute();
+
+        assertThat(successions(fixture)).containsExactly("S1 STORED WAITING>WAITING", "S2 STORED WAITING>LAPSED");
+        assertThat(fixture.row("SELECT * FROM succession_request WHERE request_id = 'S2'"))
+                .containsEntry("closed_at", Timestamp.from(expiresAt.toInstant()))
+                .containsEntry("issued_at", null);
+        assertThat(successionPasses(fixture)).isEmpty();
+        assertThat(OutboxEvents.all(jdbc)).isEmpty();
+    }
+
+    @Test
     @DisplayName("F-BIL-23 P1·E4 막던 이용권이 끝났어도 환불 중 이용권이나 결제 대기 주문이 있으면 승계 대기를 둔다")
     void keepsWhileBlocked() {
         blockUntilFreed("U1");

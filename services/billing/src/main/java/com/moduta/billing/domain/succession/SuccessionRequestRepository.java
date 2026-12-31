@@ -154,7 +154,8 @@ public class SuccessionRequestRepository {
     }
 
     /**
-     * 막는 이용권·주문이 없고 탈퇴 처리 중도 아닌 회원과 지자체를 찾는다. 잡지 않고 읽으므로 발급하기 전에 다시 확인한다.
+     * 승계 대기를 발급하거나 끝낼 회원과 지자체를 찾는다. 막는 이용권·주문이 없거나 원래 만료 시각이 지난 것이 있고, 탈퇴 처리 중이 아닌 경우다. 잡지 않고 읽으므로 발급하기
+     * 전에 다시 확인한다.
      *
      * @param after 앞 묶음의 마지막. 처음부터 찾으면 null
      */
@@ -164,7 +165,7 @@ public class SuccessionRequestRepository {
                 FROM succession_request s
                 WHERE s.current_state = 'WAITING' AND (s.user_id, s.tenant_id) > (:afterUserId, :afterTenantId)
                   AND NOT EXISTS (SELECT FROM withdrawal_lock w WHERE w.user_id = s.user_id AND w.status = 'PROCESSING')
-                  AND NOT %s
+                  AND (s.source_expires_at <= :now OR NOT %s)
                 ORDER BY s.user_id, s.tenant_id, s.received_at, s.succession_id
                 LIMIT :limit
                 """.formatted(BLOCKED.formatted("s.user_id", "s.tenant_id")))
@@ -187,14 +188,16 @@ public class SuccessionRequestRepository {
                 .update();
     }
 
-    /** 기다리는 동안 원래 만료 시각이 지난 것을 발급하지 않고 끝낸다. 이미 끝난 승계 대기면 0 */
-    public int lapseIfWaiting(String requestId, OffsetDateTime closedAt) {
-        return jdbc.sql("""
-                UPDATE succession_request SET current_state = 'LAPSED', closed_at = :closedAt
-                WHERE request_id = :requestId AND current_state = 'WAITING'
+    /** 기다리는 동안 원래 만료 시각이 지난 것을 발급하지 않고 끝낸다. 회원 행을 먼저 잡는다. */
+    public void lapseExpired(String userId, String tenantId, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE succession_request SET current_state = 'LAPSED', closed_at = :now
+                WHERE user_id = :userId AND tenant_id = :tenantId AND current_state = 'WAITING'
+                  AND source_expires_at <= :now
                 """)
-                .param("requestId", requestId)
-                .param("closedAt", closedAt)
+                .param("userId", userId)
+                .param("tenantId", tenantId)
+                .param("now", now)
                 .update();
     }
 

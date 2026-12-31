@@ -539,7 +539,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 
 조건 오류로 보류한 요청(E3)은 `HELD` 행으로 남겨, 같은 번호의 재요청과 저장 결과 조회에 같은 보류 사유를 답합니다. 보류 행은 `uq_succ_origin`에 들지 않으므로 관리자가 원본을 바로잡은 뒤 integration이 새 반영 요청 번호로 보내면 새로 판정합니다(D-BIL-50). 내용이 달라 거절한 요청(E1)은 남기지 않습니다. 이미 있는 행을 바꾸지 않는 거절이고 같은 요청이 다시 오면 같은 판정이 나옵니다.
 
-승계 대기 발급(P1)은 `ix_succ_waiting`으로 막는 이용권·주문·탈퇴 잠금이 없는 회원·지자체를 찾고, 하나씩 회원 행을 잡아 조건을 다시 읽은 뒤 `UPDATE … WHERE request_id = ? AND current_state = 'WAITING'`이 한 행일 때만 `pass`를 넣습니다. 잡은 뒤 구매 주문이나 탈퇴 잠금이 생겼으면 그대로 둡니다(F-BIL-23 E4, D-BIL-65).
+승계 대기 발급(P1)은 `ix_succ_waiting`으로 탈퇴 잠금이 없고, 막는 이용권·주문이 없거나 `source_expires_at`이 지난 승계 대기가 있는 회원·지자체를 찾습니다. 하나씩 회원 행을 잡아 `source_expires_at`이 지난 것을 `LAPSED`로 끝내고, 막는 이용권·주문이 없는지 다시 읽은 뒤 `UPDATE … WHERE request_id = ? AND current_state = 'WAITING'`이 한 행일 때만 `pass`를 넣습니다. 잡은 뒤 구매 주문이나 탈퇴 잠금이 생겼으면 그대로 둡니다(F-BIL-23 E4, D-BIL-65).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -547,7 +547,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `outcome` | WITHDRAWING | '탈퇴 처리 중'으로 거절해 저장하지 않음. 탈퇴 요청 번호를 답함 | F-BIL-23 E2 |
 | `outcome` | REJECTED | 최종 거절 | F-BIL-23 E2, D-BIL-48 |
 | `outcome` | HELD | 조건 오류로 보류. 저장 번호와 발급 상태 없이 보류 사유만 답함 | F-BIL-23 E3, D-BIL-50 |
-| `hold_reason` | INVALID_TERMS | 1회 이용 시간이나 유효기간이 없거나 0 이하 | F-BIL-23 E3 |
+| `hold_reason` | INVALID_TERMS | 1회 이용 시간이나 유효기간이 없거나 0 이하, 또는 유효기간이 36,500일을 넘음 | F-BIL-23 E3, D-BIL-66 |
 | `hold_reason` | OWNED_BY_OTHER | 같은 원 이용권 번호가 다른 회원에게 이미 승계됨 | F-BIL-23 E3, D-BIL-41 |
 | `hold_reason` | UNSUPPORTED_CONDITION | 횟수 제한처럼 billing에 없는 조건이 붙음 | D-BIL-34 |
 | `initial_state / current_state` | ISSUED | 발급 | R-BIL-08 |

@@ -459,6 +459,17 @@ class RequestSuccessionTest {
     }
 
     @Test
+    @DisplayName("F-BIL-23 E3·D-BIL-66 유효기간이 36,500일을 넘으면 보류하고 36,500일까지는 받은 값대로 발급한다")
+    void holdsTooLongValidity() {
+        assertThat(describe(request(unused("S1").validDays(36_501)))).isEqualTo("S1 HELD INVALID_TERMS");
+        assertThat(describe(request(unused("S2").validDays(Integer.MAX_VALUE)))).isEqualTo("S2 HELD INVALID_TERMS");
+        assertThat(fixture.count("pass")).isZero();
+
+        assertThat(describe(request(unused("S3").validDays(36_500)))).isEqualTo("S3 STORED ISSUED 저장 번호");
+        assertThat(fixture.row("SELECT * FROM pass")).containsEntry("valid_days", 36_500);
+    }
+
+    @Test
     @DisplayName("F-BIL-23 E3 조건 값이 틀린 건은 탈퇴 처리 중이거나 탈퇴가 확정됐어도 보류한다")
     void holdsInvalidTermsBeforeWithdrawal() {
         fixture.addWithdrawalLock("U1", "W1", "PROCESSING");

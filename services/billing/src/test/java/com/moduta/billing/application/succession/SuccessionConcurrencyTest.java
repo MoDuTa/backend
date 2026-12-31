@@ -207,7 +207,7 @@ class SuccessionConcurrencyTest {
         assertThat(fixture.count("pass WHERE status = 'ISSUED'")).isOne();
         assertThat(successions(fixture))
                 .containsExactly(
-                        outcomes.getLast().error() == null ? "S1 STORED WAITING>WAITING" : "S1 STORED ISSUED>ISSUED");
+                        isPurchased(outcomes.getLast()) ? "S1 STORED WAITING>WAITING" : "S1 STORED ISSUED>ISSUED");
     }
 
     @RepeatedTest(10)
@@ -281,7 +281,7 @@ class SuccessionConcurrencyTest {
         List<Outcome<Object>> outcomes = ConcurrentCalls.together(this::issueWaiting, this::purchase);
 
         assertThat(outcomes.getFirst().error()).isNull();
-        boolean isPurchased = outcomes.getLast().error() == null;
+        boolean isPurchased = isPurchased(outcomes.getLast());
         assertThat(successions(fixture))
                 .containsExactly(isPurchased ? "S1 STORED WAITING>WAITING" : "S1 STORED WAITING>ISSUED");
         assertThat(fixture.count("pass WHERE status = 'ISSUED' AND (expires_at IS NULL OR expires_at > '%s')"
@@ -405,6 +405,18 @@ class SuccessionConcurrencyTest {
                 .productId("PASS_30D")
                 .confirmedChangeSeq(12)
                 .build());
+    }
+
+    /** 구매가 늦었으면 승계 이용권을 이미 가진 것으로 거절돼야 한다. 다른 오류는 정상 거절로 보지 않는다. */
+    private static boolean isPurchased(Outcome<Object> purchase) {
+        if (purchase.error() == null) {
+            return true;
+        }
+        assertThat(purchase.error())
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(BillingErrorCode.BIL_PASS_ALREADY_OWNED));
+        return false;
     }
 
     private Object lock() {
