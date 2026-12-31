@@ -214,7 +214,9 @@ class OperatingReadinessIntegrationTest {
             assertThat(before.path("sellingProductCount").asInt()).isEqualTo(1);
             assertThat(before.path("importStatus").asString()).isEqualTo("MISSING");
         });
+        clearInvocations(jdbc);
         var after = readiness.execute("001");
+        verify(jdbc, times(1)).sql(anyString());
         assertThat(after.path("currentVersionId").asString()).isEqualTo(NEXT);
         assertThat(after.path("sellingProductCount").asInt()).isEqualTo(20);
         assertThat(after.path("sourceRevision").asLong()).isEqualTo(3);
