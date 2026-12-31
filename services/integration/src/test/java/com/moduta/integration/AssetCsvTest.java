@@ -15,7 +15,7 @@ class AssetCsvTest {
     }
 
     @Test
-    @DisplayName("F-ITG-03 공개 자료 보완 전에는 일부 후보도 제출하지 않고 참고 자료와 기등록 건은 제외한다")
+    @DisplayName("F-ITG-13 공개 자료 보완 전에는 일부 후보도 제출하지 않고 참고 자료와 기등록 건은 제외한다")
     void convert() {
         var complete = new PublicStations.Input(
                 "1100000000",

@@ -1952,4 +1952,78 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
         assertThat(count("asset_row where status='PENDING'")).isOne();
         assertThat(state(id)).isEqualTo("HELD");
     }
+
+    @Autowired
+    com.moduta.integration.application.ConvertStations conversion;
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ok", "missing", "private", "other"})
+    @DisplayName("F-ITG-06·13·15 지정 자료를 두 번 읽어도 완전한 신규 묶음만 한 번 접수한다")
+    void publicInbox(String mode, @org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        prepare();
+        jdbc.sql("""
+insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused)
+select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interval '1 day',false from (values ('PUBLIC'),('DATASET')) as kinds(kind)
+""").update();
+        var dir = java.nio.file.Files.createDirectories(root.resolve("001/assets/dataset/SEOUL/V1/B1"));
+        var src = new com.moduta.integration.application.ConvertStations.Source(
+                "PUBLIC", "file", "V1", "B1", java.time.OffsetDateTime.parse("2026-01-01T00:00:00Z"), "proof", "V1");
+        var raw = java.util.Map.of(
+                "stationId",
+                "0012",
+                "stationName",
+                "1. 역",
+                "stationLatitude",
+                "37",
+                "stationLongitude",
+                "127",
+                "address",
+                "서울");
+        var complete = new com.moduta.integration.application.PublicStations.Input(
+                "1100000000",
+                "SEOUL",
+                raw,
+                java.util.Map.of("districtCode", "11110", "adminDongCode", "1111010100", "rackCount", "20"),
+                false);
+        var rows = new java.util.ArrayList<>(List.of(complete));
+        if (!"ok".equals(mode))
+            rows.add(new com.moduta.integration.application.PublicStations.Input(
+                    mode.equals("other") ? "3000000000" : "1100000000",
+                    "SEOUL",
+                    java.util.Map.of(
+                            "stationId", "0022", "stationName", mode.equals("private") ? "010-1111-2222" : "2. 역"),
+                    java.util.Map.of(),
+                    false));
+        var dataset = new ReceiveAssets.Manifest(
+                "001", "DATASET", "SEOUL", "SYS", "V1", "V1", "DATASET", "V1", "B1", manifest.expiresAt(), List.of());
+        var notice = new com.moduta.integration.infra.PublicStationInbox.Notice(src, rows, dataset);
+        java.nio.file.Files.writeString(
+                dir.resolve("bike.csv"),
+                "sourceBikeId,bikeType,devicePublicKey\nB1,일반,"
+                        + java.util.Base64.getEncoder().encodeToString(new byte[32]));
+        java.nio.file.Files.write(dir.resolve("public.json"), json.writeValueAsBytes(notice));
+        var inbox = new com.moduta.integration.infra.PublicStationInbox(
+                root.toString(), "001:11110:1111010100", conversion, assets, permission, json, jdbc);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Boolean> work = () -> {
+                inbox.poll();
+                return true;
+            };
+            var first = pool.submit(work);
+            var second = pool.submit(work);
+            first.get();
+            second.get();
+        }
+        inbox.poll();
+        assertThat(count("asset_submission")).isEqualTo(mode.equals("ok") ? 1 : 0);
+        assertThat(java.nio.file.Files.exists(dir.resolve("station.csv"))).isEqualTo(mode.equals("ok"));
+        assertThat(count("conversion")).isEqualTo(mode.equals("private") ? 0 : 1);
+        if (!mode.equals("private"))
+            assertThat(conversion
+                            .find(jdbc.sql("select conversion_id from conversion")
+                                    .query(String.class)
+                                    .single())
+                            .bundle())
+                    .isEqualTo("B1");
+    }
 }
