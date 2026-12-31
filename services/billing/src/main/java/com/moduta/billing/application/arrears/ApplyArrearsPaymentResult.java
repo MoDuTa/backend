@@ -1,5 +1,6 @@
 package com.moduta.billing.application.arrears;
 
+import com.moduta.billing.application.charge.ApplyHeldCorrections;
 import com.moduta.billing.application.opscase.PaymentCaseRecorder;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.application.pass.dto.PaymentOutcome;
@@ -34,6 +35,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * F-BIL-18 결제 종료와 청구 반영(미납 납부). 결제에 성공한 요청에 담긴 미납만 납부 완료로 바꾸거나, 성공하지 못한 요청을 끝낸다.
  *
+ * <p>결제하는 동안 보관한 요금 정정은 같은 트랜잭션에서 이어서 반영한다(4단계).
+ *
  * <p>요청을 확인 중에서 바꾼 쪽만 미납을 바꾸므로 같은 결과가 여러 번 와도 한 번 반영한다. 남은 미납이 없으면 대여 제한이 풀린다(R-BIL-01).
  */
 @Service
@@ -46,6 +49,7 @@ public class ApplyArrearsPaymentResult {
     private final MemberRepository members;
     private final ArrearsRepository arrears;
     private final ArrearsPaymentRepository payments;
+    private final ApplyHeldCorrections applyHeldCorrections;
     private final PaymentCaseRecorder cases;
     private final AlertPort alerts;
     private final DatabaseTime databaseTime;
@@ -108,6 +112,7 @@ public class ApplyArrearsPaymentResult {
             payments.savePaymentItemId(payment.getRequestId(), item.sourceItemId(), item.paymentItemId());
         }
         members.addUnpaidCount(payment.getUserId(), -result.getItems().size());
+        applyHeldCorrections.execute(payment.getRequestId());
         if (payment.isDelayGuided()) {
             alert(
                     UserAlertType.BIL_PAYMENT_SUCCEEDED,
@@ -122,13 +127,14 @@ public class ApplyArrearsPaymentResult {
         }
     }
 
-    /** 3단계. 미납의 금액과 상태는 그대로다. 시민이 직접 취소했거나 결제 화면이 만료된 것은 알리지 않는다(5단계). */
+    /** 3단계. 보관한 정정이 없으면 미납의 금액과 상태는 그대로다. 시민이 직접 취소했거나 결제 화면이 만료된 것은 알리지 않는다(5단계). */
     private void end(ArrearsPayment payment, ApplyPaymentResultCommand result) {
         OffsetDateTime now = now();
         if (payments.endIfChecking(payment.getRequestId(), result.getPaymentId(), now) == 0) {
             return;
         }
         arrears.releaseClaimed(payment.getRequestId());
+        applyHeldCorrections.execute(payment.getRequestId());
         if (payment.isDelayGuided() && result.getOutcome() == PaymentOutcome.FAILED) {
             alert(UserAlertType.BIL_PAYMENT_FAILED, payment, result, now, Map.of("sourceType", ARREARS_PAYMENT));
         }

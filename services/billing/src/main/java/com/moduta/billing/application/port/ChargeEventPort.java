@@ -1,6 +1,10 @@
 package com.moduta.billing.application.port;
 
+import com.moduta.billing.domain.charge.ChargeRejectReason;
+import com.moduta.billing.domain.charge.ChargeRevision;
+import com.moduta.billing.domain.charge.RentalCharge;
 import java.time.OffsetDateTime;
+import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /** 요금 처리 결과를 rental에 알린다. 업무 변경과 같은 트랜잭션에서 부른다. */
@@ -24,5 +28,20 @@ public interface ChargeEventPort {
             String result,
             @Nullable String rejectReason,
             int amount,
-            OffsetDateTime processedAt) {}
+            OffsetDateTime processedAt) {
+
+        /** 반영했거나 최종 거절한 차수의 결과를 만든다. 보관 중인 차수에는 처리 시각이 없어 만들 수 없다. */
+        public static ProcessedCharge of(RentalCharge charge, ChargeRevision revision) {
+            @Nullable ChargeRejectReason rejectReason = revision.getRejectReason();
+            return new ProcessedCharge(
+                    revision.getRentalId(),
+                    revision.getRevision(),
+                    revision.getTenantId(),
+                    charge.getUserId(),
+                    revision.getResult().name(),
+                    rejectReason == null ? null : rejectReason.name(),
+                    revision.getAmount(),
+                    Objects.requireNonNull(revision.getProcessedAt()));
+        }
+    }
 }

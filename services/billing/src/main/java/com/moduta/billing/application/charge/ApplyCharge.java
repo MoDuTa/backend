@@ -12,6 +12,7 @@ import com.moduta.billing.domain.UnprocessableEventException;
 import com.moduta.billing.domain.arrears.Arrears;
 import com.moduta.billing.domain.arrears.ArrearsRepository;
 import com.moduta.billing.domain.charge.ChargeRevision;
+import com.moduta.billing.domain.charge.ChargeRevisionContent;
 import com.moduta.billing.domain.charge.ChargeRevisionId;
 import com.moduta.billing.domain.charge.ChargeRevisionRepository;
 import com.moduta.billing.domain.charge.ChargeRevisionResult;
@@ -31,7 +32,6 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,6 +55,7 @@ public class ApplyCharge {
     private final ArrearsRepository arrears;
     private final RentalPassReader rentalPasses;
     private final PassRideRecorder rides;
+    private final CorrectCharge correctCharge;
     private final OpsCaseRepository opsCases;
     private final ChargeEventPort chargeEvents;
     private final AlertPort alerts;
@@ -62,9 +63,9 @@ public class ApplyCharge {
     private final DatabaseTime databaseTime;
 
     /**
-     * 확정 하나를 반영하거나 저장한 결과를 다시 알린다.
+     * 확정 하나를 반영하거나 저장한 결과를 다시 알린다. 이미 반영한 대여의 더 큰 차수는 요금 정정이다(F-BIL-12).
      *
-     * @throws UnprocessableEventException 저장한 회원·지자체와 어긋나거나 아직 반영하지 못하는 정정일 때
+     * @throws UnprocessableEventException 저장한 회원·지자체와 어긋날 때
      */
     @Transactional
     public void execute(ApplyChargeCommand command) {
@@ -81,7 +82,7 @@ public class ApplyCharge {
         if (charge == null) {
             applyFirst(command, requirePassOwner(command));
         } else {
-            answerAgain(command, charge);
+            applyAgain(command, charge);
         }
     }
 
@@ -96,14 +97,7 @@ public class ApplyCharge {
     /** 1~4단계. 앞 차수가 빠졌어도 그 차수의 금액이 전체라 처음 받은 것을 그대로 반영한다. */
     private void applyFirst(ApplyChargeCommand command, PassOwner owner) {
         OffsetDateTime now = databaseTime.now().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.UTC);
-        ChargeRevision revision = ChargeRevision.applied(
-                new ChargeRevisionId(command.getRentalId(), command.getRevision()),
-                command.getTenantId(),
-                command.getAmount(),
-                command.getEndReason(),
-                command.getCorrectionCause(),
-                command.isNoCharge(),
-                now);
+        ChargeRevision revision = ChargeRevision.applied(toContent(command), now);
         RentalCharge charge = RentalCharge.create(revision, owner.userId(), command.getUserId() == null, now);
         charges.insert(charge);
         revisions.insert(revision, now);
@@ -113,6 +107,17 @@ public class ApplyCharge {
         }
         recordRide(command, owner, now);
         publish(charge, revision);
+    }
+
+    private static ChargeRevisionContent toContent(ApplyChargeCommand command) {
+        return new ChargeRevisionContent(
+                command.getRentalId(),
+                command.getRevision(),
+                command.getTenantId(),
+                command.getAmount(),
+                command.getEndReason(),
+                command.getCorrectionCause(),
+                command.isNoCharge());
     }
 
     /** 2단계와 3단계. 요금 없이 끝난 대여는 사용에서 빼고, 대여 확정을 받지 못했으면 여기서 채운다. */
@@ -126,24 +131,28 @@ public class ApplyCharge {
         }
     }
 
-    /** E1. 요금, 미납, 대여 제한은 바꾸지 않는다. */
-    private void answerAgain(ApplyChargeCommand command, RentalCharge charge) {
+    /** 처음 받은 더 큰 차수는 F-BIL-12로 넘기고, 나머지는 저장한 결과로 답한다. */
+    private void applyAgain(ApplyChargeCommand command, RentalCharge charge) {
+        if (command.getUserId() == null) {
+            charges.markUserWithdrawnIfNotMarked(command.getRentalId(), command.getTenantId());
+        }
         @Nullable
         ChargeRevision received = revisions
                 .findById(new ChargeRevisionId(command.getRentalId(), command.getRevision()))
                 .orElse(null);
+        if (received == null && command.getRevision() > charge.getAppliedRevision()) {
+            correctCharge.execute(charge, toContent(command));
+        } else {
+            answerAgain(command, charge, received);
+        }
+    }
+
+    /** E1. 요금, 미납, 대여 제한은 바꾸지 않는다. */
+    private void answerAgain(ApplyChargeCommand command, RentalCharge charge, @Nullable ChargeRevision received) {
         // 지자체가 달라 거절한 차수는 그 지자체의 번호로 저장돼 있다
         String savedTenantId = received == null ? charge.getTenantId() : received.getTenantId();
         if (!savedTenantId.equals(command.getTenantId())) {
             throw new UnprocessableEventException("저장한 대여와 지자체가 다릅니다: " + command.getRentalId());
-        }
-        if (received == null && command.getRevision() > charge.getAppliedRevision()) {
-            // 처리한 것으로 끝내면 줄어든 요금이 사라진다. F-BIL-12가 생길 때까지 실패 토픽에 남긴다
-            throw new UnprocessableEventException(
-                    "아직 반영하지 못하는 요금 정정입니다: %s 차수 %d".formatted(command.getRentalId(), command.getRevision()));
-        }
-        if (command.getUserId() == null) {
-            charges.markUserWithdrawnIfNotMarked(command.getRentalId(), command.getTenantId());
         }
         if (received != null && !received.hasSameContent(command.getAmount(), command.getEndReason())) {
             openConflict(command, charge, received);
@@ -192,14 +201,6 @@ public class ApplyCharge {
     }
 
     private void publish(RentalCharge charge, ChargeRevision revision) {
-        chargeEvents.publishProcessed(new ProcessedCharge(
-                revision.getRentalId(),
-                revision.getRevision(),
-                revision.getTenantId(),
-                charge.getUserId(),
-                revision.getResult().name(),
-                revision.getRejectReason(),
-                revision.getAmount(),
-                Objects.requireNonNull(revision.getProcessedAt())));
+        chargeEvents.publishProcessed(ProcessedCharge.of(charge, revision));
     }
 }

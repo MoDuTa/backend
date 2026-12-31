@@ -2,6 +2,7 @@ package com.moduta.billing.domain.arrears;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
@@ -41,6 +42,9 @@ public interface ArrearsRepository extends Repository<Arrears, String>, ArrearsR
             ORDER BY a.occurredAt, a.arrearsId
             """)
     List<Arrears> findUnpaid(String userId, String tenantId);
+
+    /** 0원으로 처음 확정된 대여면 비어 있다. */
+    Optional<Arrears> findByRentalId(String rentalId);
 
     boolean existsByUserIdAndTenantId(String userId, String tenantId);
 }

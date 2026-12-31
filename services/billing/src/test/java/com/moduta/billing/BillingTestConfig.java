@@ -313,6 +313,28 @@ public class BillingTestConfig {
                     .update();
         }
 
+        /** 등록해 둔 미납을 납부한 뒤 100원 감액한 정정과 그 환불 시도. 환불 사유 번호는 {@code 미납 번호:2:1}이다. */
+        public void addDiffRefund(
+                String arrearsId, String status, int checkCount, @Nullable OffsetDateTime nextCheckAt) {
+            addCorrection(arrearsId, status.equals("FAILED") ? "MANUAL" : "REFUND_WAIT");
+            jdbc.sql("UPDATE arrears SET refund_requested_total = 100 WHERE arrears_id = ?")
+                    .param(arrearsId)
+                    .update();
+            jdbc.sql("""
+                    INSERT INTO diff_refund
+                        (refund_reason_id, rental_id, revision, attempt_seq, tenant_id, payment_id, payment_item_id,
+                         amount, status, check_count, next_check_at)
+                    SELECT rental_id || ':2:1', rental_id, 2, 1, tenant_id, payment_id, payment_item_id, 100, :status,
+                           :checkCount, :nextCheckAt
+                    FROM arrears WHERE arrears_id = :id
+                    """)
+                    .param("id", arrearsId)
+                    .param("status", status)
+                    .param("checkCount", checkCount)
+                    .param("nextCheckAt", nextCheckAt)
+                    .update();
+        }
+
         public Map<String, Object> row(String sql) {
             return jdbc.sql(sql).query().singleRow();
         }
