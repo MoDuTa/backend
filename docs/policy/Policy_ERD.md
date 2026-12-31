@@ -65,6 +65,11 @@ erDiagram
     }
     consent_request ||--o{ consent_choice : "제출"
     document_version ||--o{ consent_choice : "동의버전"
+    withdrawal_block {
+        varchar withdrawal_id PK
+        varchar block_key UK
+        timestamptz confirmed_at
+    }
     withdrawal_cleanup {
         varchar withdrawal_id PK
     }
@@ -132,6 +137,7 @@ erDiagram
 | `presentation_item` | 제시 당시 버전별 항목 | 가입제시목록 | central_policy | 목록별 필수·선택 항목 |
 | `consent_request` | 가입 단위 결과와 선도착 정리 표식 | 가입동의 | central_policy | 가입 요청 수 |
 | `consent_choice` | 회원이 제출한 버전별 선택 | 가입동의 | central_policy | 기록된 항목 수 |
+| `withdrawal_block` | 회원별 탈퇴 확정 차단 | 탈퇴정리 | central_policy | 확정 회원 수 |
 | `withdrawal_cleanup` | 탈퇴 후 처리 단위 | 탈퇴정리 | central_policy | 탈퇴 통지 수 |
 | `retained_evidence` | 분리 보관 승인된 최소 증빙 | 탈퇴정리 | central_policy | 기한 내 근거 수 |
 | `audit_receipt` | EV-POL-02 대조 근거 제안 | 작업감사 | central_policy | 감사 이벤트 수 |
@@ -144,19 +150,19 @@ erDiagram
 |---|---|---|
 | [F-POL-01](Policy_기능명세서.md#f-pol-01--공개-약관지자체-정책과-변경-이력-열람) | 공개 약관·지자체 정책과 변경 이력 열람 | tenant_snapshot, document_version, operating_rule |
 | [F-POL-02](Policy_기능명세서.md#f-pol-02--판매-중-이용권-확인) | 판매 중 이용권 확인 | document_version, operating_rule, pass_product |
-| [F-POL-03](Policy_기능명세서.md#f-pol-03--내-가입-동의-이력-조회) | 내 가입 동의 이력 조회 | tenant_snapshot, document_version, consent_request, consent_choice |
+| [F-POL-03](Policy_기능명세서.md#f-pol-03--내-가입-동의-이력-조회) | 내 가입 동의 이력 조회 | tenant_snapshot, document_version, consent_request, consent_choice, withdrawal_block, withdrawal_cleanup |
 | [F-POL-04](Policy_기능명세서.md#f-pol-04--가입-필수-동의-대상-확인) | 가입 필수 동의 대상 확인 | document_version, presentation, presentation_item |
 | [F-POL-05](Policy_기능명세서.md#f-pol-05--플랫폼-약관-등록예약-관리) | 플랫폼 약관 등록·예약 관리 | document_version, policy_change, notice_dispatch, audit_receipt, reservation_scope |
 | [F-POL-06](Policy_기능명세서.md#f-pol-06--관리자-약관운영-정책-이력-조회) | 관리자 약관·운영 정책 이력 조회 | tenant_snapshot, document_version, operating_rule, pass_product, audit_receipt |
 | [F-POL-07](Policy_기능명세서.md#f-pol-07--지자체-운영-정책-등록예약-관리) | 지자체 운영 정책 등록·예약 관리 | document_version, operating_rule, pass_product, policy_change, notice_dispatch, audit_receipt, reservation_scope |
 | [F-POL-08](Policy_기능명세서.md#f-pol-08--이용권-상품-일괄-변경) | 이용권 상품 일괄 변경 | document_version, operating_rule, pass_product, policy_change, notice_dispatch, audit_receipt, reservation_scope |
-| [F-POL-09](Policy_기능명세서.md#f-pol-09--가입-필수-동의-기록) | 가입 필수 동의 기록 | document_version, presentation, presentation_item, consent_request, consent_choice |
+| [F-POL-09](Policy_기능명세서.md#f-pol-09--가입-필수-동의-기록) | 가입 필수 동의 기록 | document_version, presentation, presentation_item, consent_request, consent_choice, withdrawal_block, withdrawal_cleanup |
 | [F-POL-10](Policy_기능명세서.md#f-pol-10--지자체-활성화재개-준비-확인) | 지자체 활성화·재개 준비 확인 | tenant_snapshot, document_version, operating_rule, pass_product, policy_import |
 | [F-POL-11](Policy_기능명세서.md#f-pol-11--신규-지자체-기본-정책-생성) | 신규 지자체 기본 정책 생성 | tenant_snapshot, document_version, operating_rule, pass_product, policy_change |
-| [F-POL-12](Policy_기능명세서.md#f-pol-12--미완료-가입-동의-정리) | 미완료 가입 동의 정리 | consent_request, consent_choice |
+| [F-POL-12](Policy_기능명세서.md#f-pol-12--미완료-가입-동의-정리) | 미완료 가입 동의 정리 | consent_request, consent_choice, withdrawal_block, withdrawal_cleanup |
 | [F-POL-13](Policy_기능명세서.md#f-pol-13--시행-시각-도래-버전-기록) | 시행 시각 도래 버전 기록 | tenant_snapshot, document_version, policy_change |
 | [F-POL-14](Policy_기능명세서.md#f-pol-14--운영-정책-사본-대조복구) | 운영 정책 사본 대조·복구 | document_version, operating_rule, pass_product, policy_change |
-| [F-POL-15](Policy_기능명세서.md#f-pol-15--탈퇴-회원-이력-정리와-만료-파기) | 탈퇴 회원 이력 정리와 만료 파기 | consent_request, consent_choice, withdrawal_cleanup, retained_evidence |
+| [F-POL-15](Policy_기능명세서.md#f-pol-15--탈퇴-회원-이력-정리와-만료-파기) | 탈퇴 회원 이력 정리와 만료 파기 | consent_request, consent_choice, withdrawal_block, withdrawal_cleanup(조회만). retained_evidence는 승인 전 미사용 |
 | [F-POL-16](Policy_기능명세서.md#f-pol-16--지자체-변경-반영과-정기-대조) | 지자체 변경 반영과 정기 대조 | tenant_snapshot, document_version, policy_change, notice_dispatch, audit_receipt, reservation_scope |
 | [F-POL-17](Policy_기능명세서.md#pol-import-review) | 이관 정책 검토·확정 | policy_import, tenant_snapshot, document_version, operating_rule, pass_product, policy_change, audit_receipt |
 | [F-POL-18](Policy_기능명세서.md#pol-import-inbound) | 기존 정책 초안 접수 | tenant_snapshot, policy_import |
@@ -164,7 +170,7 @@ erDiagram
 ## 3. 테이블 정의
 
 ¹ 숫자는 F-POL- 접미사로 해당 데이터의 생성·조회·검증 범위다. ² D는 D-POL- 접미사다. 결정은 업무 근거이며 물리 제약과 인덱스는 설계안이다. 생성·갱신 시각은 공통 규격 5장, 타입은 7.1을 따른다. 내부 이력 순번은 IDENTITY가 발급한다. 업데이트 시 공통 트리거가 updated_at을 기록한다.
-F-POL-07의 fee_cap은 NULL이면 상한 없음이다. F-POL-14는 현재 버전과 재계산을 포함한 version_order를 같은 시점에 읽는다. S1의 이전 버전은 동일 대상의 더 낮은 등록 순서만 참조한다. F-POL-09·12·15는 회원 단위로 직렬화한다. 증빙 분리 시 원본을 먼저 읽고 같은 트랜잭션에서 파기 표식과 승인된 증빙을 저장한다. F-POL-15의 파기 시각과 건수는 DB가 기록한다.
+F-POL-07의 fee_cap은 NULL이면 상한 없음이다. F-POL-14는 현재 버전과 재계산을 포함한 version_order를 같은 시점에 읽는다. S1의 이전 버전은 동일 대상의 더 낮은 등록 순서만 참조한다. F-POL-09·12·15는 회원 단위로 직렬화한다. 탈퇴 확정은 차단 표식만 남기고 기존 증빙 분리·파기 트리거를 호출하지 않는다.
 
 ### 3.1 tenant_snapshot
 
@@ -661,13 +667,32 @@ D-POL-22 · D-POL-23
 - 복합 PK 역순 탐색으로 최신 한 건만 선택한다. latest_policy_import는 행 없음(MISSING), 최신 미확정(PENDING), 최신 확정(CONFIRMED)을 구분한다. 검토 중에는 확정 근거 여섯 칸을 모두 비운다.
 - 접수·확정·일반 변경은 같은 지자체 원장 잠금을 사용한다. 지역·권한 검증과 F-TNT-14의 최신 판정은 서비스가 담당한다. 확정은 이전 버전 전환, 새 버전·상품·원장 저장, 초안 확정 근거 연결, 감사·배포 발행 대기까지 한 트랜잭션이다. 하나라도 실패하면 전부 취소한다.
 
+### 3.16 withdrawal_block
+
+탈퇴 확정 회원 동의 차단 · F-POL-15 탈퇴 회원 이력 정리와 만료 파기 · D-POL-02
+
+| 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 뜻·단위·원본 | 사용 기능¹ |
+|---|---|---|---|---|---|
+| `withdrawal_id` PK | varchar(40) | N | 없음 | EV-ACC-04 탈퇴 요청 번호 | 15 |
+| `block_key` | varchar(64) | N | 없음 | 회원 번호 단방향 대조값 (UNIQUE) | 03·09·12·15 |
+| `confirmed_at` | timestamptz | N | 없음 | Account 최초 탈퇴 확정 시각 | 15 |
+| `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
+| `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
+
+| 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
+|---|---|---|---|---|
+| PK | `pk_withdrawal_block` | `PRIMARY KEY (withdrawal_id)` | 탈퇴 요청당 한 건 | D-POL-02 · F-POL-15 |
+| UNIQUE | `uq_withdrawal_block_member` | `UNIQUE (block_key)` | 회원별 중복 방지 | D-POL-02 · F-POL-15 |
+
+회원 번호는 저장하지 않고 기존 `member_guard_key`로 대조한다. 신청이 없어도 차단하고 증빙 처리와 독립적이므로 물리 FK는 없다. `consent_blocked`는 차단과 기존 정리 양쪽을 확인한다. `protect_blocked_consent`는 차단 회원의 신청·선택 변경과 기존 정리 트리거를 통한 삭제를 막는다.
+
 ## 4. 다른 서비스의 사본
 
 | 저장 위치 | 원본·ID | 수신·초기 조회 | 비교 기준 | 복구 |
 |---|---|---|---|---|
 | tenant_snapshot | Tenant 이름·상태 | EV-TNT-01·02·03, F-TNT-14·15 | 정보·최신·적용 번호 분리, READY 적용 때만 이관 열림 | F-POL-16 일일 및 이상 대조 |
 | policy_import | 지역 integration의 기관·시스템·자료 참조와 전체 차수 | API-POL-20(제안) | 같은 지자체의 최신 원본 차수 | 응답 유실은 같은 키, 정정은 새 차수 전체 수신. 관리자 번호는 account 논리 참조 |
-| consent_request / withdrawal_cleanup | Account 회원·가입·탈퇴 번호 | F-POL-09, EV-ACC-01·04 | 회원과 요청 번호 | 먼저 정리된 요청은 재생성 금지 |
+| consent_request / withdrawal_block / withdrawal_cleanup | Account 회원·가입·탈퇴 번호 | F-POL-09, EV-ACC-01·04 | 회원과 요청 번호 | 먼저 정리된 요청은 재생성 금지 |
 | notice_dispatch | Notification 처리 완료 | EV-NTF-01 정책 공지 처리 회신 | 예약·버전·순서·작업 | 미확인 건만 같은 키로 재시도 |
 | audit_receipt | 인프라 감사 수집처 | EV-POL-02 | 이벤트 ID와 확인 시각 | 미확인 재시도와 일일 대조, 보관·연결 제안 |
 
@@ -695,15 +720,15 @@ D-POL-22 · D-POL-23
 |---|---|---|---|
 | 원문·운영 조건·상품·예약·대조 원장 · document_version, operating_rule, pass_product, policy_change, reservation_scope, tenant_snapshot | 버전 이력 유지 | 새 버전과 취소를 기록하며 당시 거래 원문은 보존 | D-POL-04·06·17 |
 | 제시 목록 · presentation, presentation_item | 제시 후 30분 미만 유효 | 미확정 처리 대조 뒤 항목부터 삭제. 동의 원문 참조 유지 | D-POL-07 |
-| 동의·탈퇴 증빙 · consent_choice, consent_request, retained_evidence, withdrawal_cleanup | 탈퇴·미완료 정리 또는 승인 기한 | 일반 선택 제거, 승인 증빙만 분리, 기한 후 증빙 삭제 및 완료 기록 | F-POL-12·15 |
+| withdrawal_block | 대조값 보호 방법·기한 협의 필요 | 회원 단위 차단 전용. 원본 신청과 선택은 그대로 두고 만료 조회에서도 제외 | F-POL-15 |
 | presentation_item / presentation | 제시 30분, 진행 중 잠금 제외 | 잠금 후 항목부터 삭제. 기존 승인은 요청과 선택으로 대조 | D-POL-07 |
-| consent_choice / consent_request | 미완료 정리·탈퇴까지 | 필요 증빙 분리 후 항목 제거, 정리 표식 유지. 승인 기한 뒤 최소 키까지 파기하면 유효한 새 제시 목록 없이는 재수신 거절 | D-POL-02 |
-| retained_evidence / withdrawal_cleanup | 승인 근거별 만료 | 증빙 암호문 먼저 파기. 탈퇴 표식의 최소 대조 기한 협의. 과거 요청이 의심되면 원본 확인 전 저장 금지 | F-POL-15 |
+| consent_choice / consent_request | 미완료 신청 정리 또는 탈퇴 후 승인 기준 | 차단 후에는 늦은 정리 요청도 원본을 변경하지 않는다. 증빙 분리·파기는 승인 전 보류 | D-POL-02 · F-POL-12·15 |
+| retained_evidence / withdrawal_cleanup | 승인 근거별 만료(확인 필요) | 기존 표식 대조 및 만료 건수 조회만 한다. 증빙 복사·분리·파기와 완료 처리는 보류 | F-POL-15 |
 | reservation_scope / notice_dispatch | 버전·회신 대조 기간 | 완료 전 삭제 금지. 해당 버전이 남아 있으면 예약 범위도 유지 | D-POL-17·20 |
 | outbox_event / processed_event / idempotency_key | 공통 규격 10장 기한은 제안 | 처리 중 행 제외. 재수신 시 업무 키·버전·폐쇄 여부를 다시 검사한다. 확정 응답에서 비밀·단기 자격 제외 | 공통 규격 10장 |
 | policy_import | 기관별 승인 기한과 감사 보존 기준은 협의 | 운영 종료 시 검토 중단. 기한 경과 시 원본 접근 차단 후 승인 기준에 따라 정리한다. 확정된 정책·상품 원장은 독립 보존한다 | D 22·23 |
 | audit_receipt | 수집 확인과 장애 대조가 끝날 때까지 | 감사 원본은 통합 수집처. 미회신 재전송과 누락 대조 후 승인 기한에 따라 정리 | EV-POL-02 |
-| withdrawal_cleanup.block_key | 재수신 차단에 승인된 기간까지(제안) | 파기 후 계정 번호를 비우고 단방향 대조값만 유지한다. 이 값도 보호 대상이다. 삭제 뒤 원본 검증 없이 이전 회원 신청을 허용하지 않는다. | F-POL-15 |
+| withdrawal_block.block_key / withdrawal_cleanup.block_key | 재수신 차단에 승인된 기간까지(제안) | 파기 후 계정 번호를 비우고 단방향 대조값만 유지한다. 이 값도 보호 대상이다. 삭제 뒤 원본 검증 없이 이전 회원 신청을 허용하지 않는다. | F-POL-15 |
 | 공통 | 전송 후 7일 · 수신 후 30일 · 멱등 키 24시간 모두 제안 | 만료 배치. 미전송 또는 미해결 건 제외 | 공통 규격 10장 |
 
 ## 7. 미정 및 협의 제안
@@ -713,4 +738,4 @@ D-POL-22 · D-POL-23
 | [제안] 기관별 변환표·원문 제공 범위 및 보존·파기 기한 | policy_import | integration·기존 운영기관·운영 담당 | 원본 수신 전 |
 | [제안] 일반·불리한 변경의 7일·30일 고지 초안 및 상품 종류 사전 | 변경 예약·상품 | 운영·Billing | 정책 입력 전 |
 | [제안] 동의 증빙 보존 기간 및 감사 보관 | retained_evidence, audit_receipt | 개인정보 담당·인프라 | 운영 전 |
-| [제안] 회원 대조값 보존 기한과 보호 방식, 감사 대조 결과 전달 방식 | withdrawal_cleanup, audit_receipt | 개인정보·인프라 | 파기 정책 확정 전 |
+| [제안] 회원 대조값 보존 기한과 보호 방식, 감사 대조 결과 전달 방식 | withdrawal_block, withdrawal_cleanup, audit_receipt | 개인정보·인프라 | 파기 정책 확정 전 |

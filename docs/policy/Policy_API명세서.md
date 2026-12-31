@@ -63,7 +63,7 @@
 | F-POL-11 신규 지자체 기본 정책 생성 | EV-TNT-01 수신, F-POL-16 지자체 변경 반영과 정기 대조의 하루 한 번 대조에서 누락 확인 | `uq_document_version_initial`(지자체당 최초 버전 한 건). 먼저 넣은 쪽만 EV-POL-01을 아웃박스에 넣는다 | E1 기존 정책 유지, EV-POL-01 한 번. E2 종료 기록(`tenant_snapshot.ended_at`)이 있거나 종료 확인 중(`is_end_pending`)인 번호는 만들지 않음. E3 공통 재시도 뒤 일일 대조에서 다시 확인 |
 | F-POL-12 미완료 가입 동의 정리 | EV-ACC-01 수신 | `consent_request`의 회원 단위 직렬화와 `status` 조건 갱신. `CLEARED`는 되돌리지 않는다(`guard_consent()`) | E1 기록이 없으면 `CLEARED` 행을 먼저 만든다. E2 전체 재처리. E3 지우지 않고 불일치만 기록 |
 | F-POL-13 시행 시각 도래 버전 기록 | 스케줄 1분 | `recorded_status = 'PLANNED'` 조건 갱신. 두 번 돌아도 결과가 같다. 이벤트를 보내지 않는다 | E1 다음 주기에 다시. E2 최신 유효 일정으로 다시 계산. `is_end_pending`인 지자체의 예약은 보류 |
-| F-POL-15 탈퇴 회원 이력 정리와 만료 파기 | EV-ACC-04 수신, 만료 점검 스케줄 하루 1회(안) | `pk_withdrawal_cleanup`(탈퇴 요청 번호), `uq_withdrawal_cleanup_block`. 파기는 `status = 'SEPARATED'` 조건 갱신 | E1 완료 결과 유지. E2 다시 처리, 재가입한 새 회원 번호와 섞지 않음 |
+| F-POL-15 탈퇴 회원 이력 정리와 만료 파기 | 공통 EV-ACC-04 수신. 자동 점검은 보류 | `processed_event`와 `withdrawal_block`의 탈퇴 요청 번호·회원 대조값, 최초 확정 시각 비교. 기존 `withdrawal_cleanup`도 대조 | E1 같은 확정 유지. E2 수신 기록까지 롤백하고 재시도, 상충 시 원본 대조 |
 | F-POL-16 지자체 변경 반영과 정기 대조 | EV-TNT-02·03 수신, 하루 한 번 대조(tenant의 API-TNT-30·29, `moduta.policy.tenant-reconcile-cron`, 기본 한국 시각 03시(안)), 공지 회신 확인 때 1분(안)마다 종료 예정 시각 경과·종료 대조 미완료 확인, 종료 정보 누락·모순·예정 시각 경과 뒤 확정 불명일 때 즉시 확인 | `tenant_snapshot`의 `latest_no`·`applied_no`·`info_change_no`를 각각 더 클 때만 갱신. 예약 취소는 `cancelled_at IS NULL` 조건, 끝나면 `reconciled_at` 기록 | E1 완료한 취소는 반복하지 않음. E2 기존 자료 유지, 다음 대조. E3 `is_end_pending`으로 두고 미시행 예약 처리를 보류, 자동 복구 불가면 EV-COM-01(안) |
 | F-POL-05·07·08·16의 공지 완료 확인 | 1분(안)마다 DB 시각으로 `notice_dispatch.next_attempt_at`에 도달한 미확인 요청을 찾는다. 같은 업무 키로 전송 대기 중인 건은 제외한다. 다음 확인 시각은 요청할 때마다 1분(안) 뒤로 둔다 | `completed_at IS NULL` 조건으로 갱신한다. 요청은 `FOR UPDATE`, 해당 문서는 `FOR SHARE`로 잠그고 경합하면 `SKIP LOCKED`로 건너뛴다. 해당 요청의 다음 시각 갱신과 같은 업무 키의 EV-POL-04 아웃박스 저장을 한 트랜잭션에서 처리한다 | 최초 요청 뒤 5분(안) 미확인이면 EV-COM-01 한 번. 시행 시각은 바뀌지 않음 |
 | EV-POL-02 운영 감사 기록의 하루 한 번 대조(제안, 부록 B.2) | 하루 1회 | `audit_receipt.confirmed_at IS NULL`인 건만 같은 `eventId`로 다시 보낸다 | 수집처 연결 방식이 정해질 때까지 제안(7장) |
@@ -1592,7 +1592,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 409 | POL_CONSENT_CLEARED | 그 가입 요청이 이미 정리됨(EV-ACC-01이 먼저 온 경우 포함) | F-POL-09 흐름 1 · F-POL-12 흐름 3·E1 |
-| 409 | POL_MEMBER_WITHDRAWN | 그 회원이 탈퇴 확정됨 | F-POL-09 흐름 1 · F-POL-15 흐름 1 |
+| 409 | POL_MEMBER_WITHDRAWN | 탈퇴 차단이 반영된 회원. 기본 형식 검증 뒤 선택 중복 등 목록 대조보다 먼저 확인 | F-POL-09 흐름 1 · F-POL-15 흐름 1 |
 | 409 | POL_CONSENT_INPUT_CONFLICT | 이미 기록한 요청인데 입력이 다름. 기존 기록은 그대로 | F-POL-09 흐름 1 |
 | 409 | POL_PRESENTATION_EXPIRED | 기록이 없는 요청의 목록이 만료 시각에 도달 | F-POL-09 E1 |
 | 409 | POL_PRESENTATION_MISMATCH | 목록이 없거나 절차 유형·식별값 불일치, 문서 누락·추가, 버전 불일치 | F-POL-09 E1 |
@@ -2218,8 +2218,8 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 | [EV-TNT-01](../tenant/Tenant_API명세서.md#ev-tnt-01) 지자체 생성 | tenant · `central.tenant.created` | `tenantId`, `tenantName`, `infoChangeNo`, `operationStatus`, `flags`, `appliedNo`, `latestChangeNo`, `appliedAt` | 지자체당 최초 버전 한 건(`uq_document_version_initial`). 종료·종료 확인 보류 시 생성 금지. 등록보다 최신 상태 변경을 받았으면 실제 준비 적용이 확인된 경우만 생성. `tenant_snapshot`은 번호가 더 클 때만 갱신 | F-POL-11 신규 지자체 기본 정책 생성. 누락은 F-POL-16의 하루 한 번 대조에서 정책 이력이 없는 등록 대기·준비 번호만 복구 |
 | [EV-TNT-02](../tenant/Tenant_API명세서.md#ev-tnt-02) 지자체 상태 변경 | tenant · `central.tenant.status-changed` | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `operationStatus`, `appliedAt`, `endedAt`, `reservation.reservationNo`·`targetStatus`·`effectiveAt`, `closedReservationNo` | `changeNo`는 `tenant_snapshot.latest_no`와, `appliedNo`는 `applied_no`와 각각 비교해 더 클 때만 갱신. 더 큰 예약 번호만으로 빠진 `APPLY`를 건너뛰지 않음 | F-POL-16 지자체 변경 반영과 정기 대조. `APPLY`가 아니면 예정만 갱신. `operationStatus = ENDED`인 `APPLY`면 시행 시각이 `endedAt`과 같거나 늦은 예약을 취소하고 EV-POL-03·04. 누락은 하루 한 번 API-TNT-29 대조, 이상 시 즉시 확인 |
 | [EV-TNT-03](../tenant/Tenant_API명세서.md#ev-tnt-03) 지자체 이름 등 기본 정보 변경 | tenant · `central.tenant.info-changed` | `tenantId`, `tenantName`, `infoChangeNo` | `tenant_snapshot.info_change_no`보다 클 때만. 정정 표시 필드 없이 정보 변경 번호만 비교 | F-POL-16 흐름 2 이름 사본 갱신. 누락은 하루 한 번 API-TNT-30 대조 |
-| [EV-ACC-01](../account/Account_API명세서.md#ev-acc-01) 가입 동의 정리 요청 | account · `central.account.signup-consent-cleanup-requested` | `userId`(API-POL-16의 `accountId`와 같은 값. `consent_request.account_id`와 대조), `signupRequestId`. `flowType`·`reason`은 기록에만 남김 | `consent_request`의 가입 요청 번호 + 회원 번호. 이미 `CLEARED`면 그대로 | F-POL-12 미완료 가입 동의 정리. 기록보다 먼저 오면 `CLEARED`를 먼저 남김. 회원이 다르면 지우지 않고 불일치 기록. 누락 복구는 공통 재시도와 DLQ 재처리 |
-| [EV-ACC-04](../account/Account_API명세서.md#ev-acc-04) 탈퇴 확정 | account · `central.account.withdrawal-confirmed`(공통 토픽만. 지역 토픽은 읽지 않음) | `userId`(policy의 `accountId`), `withdrawalRequestId`, `confirmedAt` | `withdrawalRequestId`(`pk_withdrawal_cleanup`)와 회원 대조값(`uq_withdrawal_cleanup_block`). 다시 와도 한 번 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기. 그 뒤의 API-POL-16은 `POL_MEMBER_WITHDRAWN`. 누락 복구는 공통 재시도와 DLQ 재처리 |
+| [EV-ACC-01](../account/Account_API명세서.md#ev-acc-01) 가입 동의 정리 요청 | account · `central.account.signup-consent-cleanup-requested` | `userId`(API-POL-16의 `accountId`와 같은 값. `consent_request.account_id`와 대조), `signupRequestId`. `flowType`·`reason`은 기록에만 남김 | `consent_request`의 가입 요청 번호 + 회원 번호. 이미 `CLEARED`면 그대로 | F-POL-12 미완료 가입 동의 정리. 탈퇴 차단 뒤에는 원본과 표식을 바꾸지 않음. 그 밖에 기록보다 먼저 오면 `CLEARED`를 먼저 남김. 회원이 다르면 지우지 않고 불일치 기록. 누락 복구는 공통 재시도와 DLQ 재처리 |
+| [EV-ACC-04](../account/Account_API명세서.md#ev-acc-04) 탈퇴 확정 | account · `central.account.withdrawal-confirmed`(공통 토픽만. 지역 토픽은 읽지 않음) | `userId`(policy의 `accountId`), `withdrawalRequestId`, `confirmedAt` | `withdrawalRequestId`(`pk_withdrawal_block`), 회원 대조값(`uq_withdrawal_block_member`)과 최초 확정 시각. 새 이벤트 번호로 다시 와도 같은 확정은 한 번 | F-POL-15 탈퇴 회원 이력 정리와 만료 파기. 일반 조회에서 제외하고 원본을 보존한다. 반영 뒤 API-POL-16은 `POL_MEMBER_WITHDRAWN`. 누락 복구는 공통 재시도와 DLQ 재처리 |
 | [EV-NTF-01](../notification/Notification_API명세서.md#ev-ntf-01) 정책 공지 처리 회신 | notification · `central.notification.policy-notice-processed` | `reservationId`, `versionId`, `changeNo`, `noticeAction`(EV-POL-04에 보낸 값 그대로), `result`(`DONE`·`IGNORED`), `processedAt` | `notice_dispatch`의 예약 + 버전 + 변경 순서 + 작업. `completed_at`이 비어 있을 때만 `processedAt`을 기록. `DONE`·`IGNORED` 모두 그 요청을 닫음 | F-POL-05·07·08·16의 공지 완료 확인. 회신이 없고 같은 업무 키로 전송 대기 중인 EV-POL-04가 없으면 다시 보냄. 5분(안) 미확인이면 EV-COM-01. `tenantId`·`noticeId`는 쓰지 않음 |
 
 ## 6. 오류 코드 전체
@@ -2289,16 +2289,18 @@ payload는 보내는 서비스의 문서가 정의한다. 토픽과 필드 이�
 | [탈퇴 증빙 보존 기준과 만료 점검](Policy_기능명세서.md#pol-withdrawal-review), [통지 지연·경합 처리](#pol-withdrawal-processing)(확인 필요) | F-POL-15 탈퇴 회원 이력 정리와 만료 파기, EV-ACC-04·01, API-POL-05·16 | 개인정보·운영 담당, account | 운영 전 |
 
 <a id="pol-withdrawal-processing" name="pol-withdrawal-processing"></a>
-### F-POL-15 탈퇴 회원 이력 정리와 만료 파기 처리 기준(안)
+### F-POL-15 탈퇴 회원 이력 정리와 만료 파기 적용 범위와 미정 사항
 
-현재 policy에는 [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04)을 받아 정리하는 처리기가 없다. account에서 탈퇴를 확정해도 policy에 차단 표식이 없으면 기존 이력이 조회되고 같은 신청에 `RECORDED`가 다시 나올 수 있다. 표식이 반영되면 일반 조회에서 빠지고 회원 단위로 기록·재확인이 막힌다.
+공통 [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04)을 받으면 [회원 차단 표식](Policy_ERD.md#316-withdrawal_block)과 처리 이력을 한 트랜잭션에서 기록한다. 반영 전에는 기존 동의가 조회되고 재확인에 `RECORDED`가 나올 수 있다. 커밋 뒤에는 API-POL-05에서 제외하고 API-POL-16의 새 신청과 재확인을 모두 거절한다.
 
-[현재 저장 제약](Policy_ERD.md#311-withdrawal_cleanup)상 `withdrawal_cleanup`에 행을 넣으면 [DB 트리거](Policy_ERD.sql)가 기존 선택과 신청을 지운다. `SEPARATED`에는 보존 근거와 만료 시각이 필요하고 `PURGED`는 파기 완료를 뜻한다. 둘 다 승인 대기 표식으로 쓸 수 없다. 한 탈퇴 건에 근거와 만료 시각이 한 쌍뿐이므로 증빙별로 만료일이 다르면 파기 단위부터 다시 검토해야 한다.
+기존 `withdrawal_cleanup`의 삽입 트리거는 신청과 선택을 삭제한다. 차단 처리에서는 이 테이블을 읽기만 한다. `withdrawal_block`에는 회원 번호 원문·동의 내용·보존 기한을 넣지 않는다.
 
-| 검토 상황 | 추천 처리(확인 필요) |
+배포 시에는 새 스키마를 먼저 적용한다. 이전 판은 새 차단 표식을 읽지 못하므로 모든 인스턴스가 새 판으로 조회·재확인하도록 전환한 뒤 공통 토픽 수신을 시작한다. 이전 판으로 되돌릴 때에도 해당 경로의 노출 방지 대책이 필요하다.
+
+| 상황 | 현재 처리와 확인할 내용 |
 |---|---|
-| 미수신·지연 | 수신 실패는 공통 재시도·실패 토픽 재처리를 따른다. 발행 누락과 장기 지연은 account의 확정 원본과 대조해 최초 값으로 재전송하는 절차를 협의한다. 차단이 반영될 때까지의 공백을 허용할 수 있는지 별도로 확인한다. |
-| 중복·충돌 | 같은 이벤트 번호는 공통 중복 제거를 거친다. 새 번호로 재발행돼도 탈퇴 요청 번호·회원 대조값·최초 확정 시각이 같으면 기존 결과를 유지한다. 요청 번호나 회원 대조값이 일치하지만 다른 값이 다르면 원본과 대조한다. 삽입 전 트리거가 다른 회원의 신청을 지울 수 있어 `ON CONFLICT DO NOTHING`으로 충돌을 무시하지 않는다. 충돌 시 전체를 되돌린 뒤 다시 대조한다. |
-| 동의 기록과 경합 | 같은 회원 잠금을 먼저 잡는다. 기록이 먼저 커밋되면 그 신청까지 정리하고, 정리가 먼저 커밋되면 대기하던 기록·재확인을 거절한다. 승인된 증빙은 정리 전에 원본에서 읽고 같은 트랜잭션에서 분리한다. 실패하면 처리 이력까지 되돌려 재시도한다. |
-| 늦은 EV-ACC-01과 재가입 | 탈퇴 처리 뒤에는 옛 회원의 신청 정리 표식을 다시 만들지 않는다. 새 회원 번호로 가입한 이력과 공개 원문은 정리·만료 대상에서 제외한다. |
-| 만료와 재처리 | `status = 'SEPARATED'`이고 `expires_at <= 점검 기준 시각`인 건에만 조건을 걸어 갱신한다. 두 실행이 겹쳐도 먼저 성공한 건의 파기 시각과 실제 삭제 건수를 유지하고 실패한 건만 다시 처리한다. 증빙 0건과 이미 완료한 건을 구분한다. |
+| 미수신·지연(확인 필요) | 공통 재시도와 실패 토픽 재처리를 사용한다. 발행 누락·장기 지연 대조와 재전송 간격, 차단 공백의 허용 범위는 account와 맞춘다. |
+| 중복·충돌 | 같은 이벤트 번호는 공통 중복 제거를 거친다. 새 번호는 탈퇴 요청 번호·회원 대조값·최초 확정 시각이 모두 같아야 같은 확정이다. 일부 키가 겹치고 나머지가 다르면 수신 기록까지 되돌린다. 재시도 후에도 실패하면 실패 토픽에서 해당 이벤트를 찾아 account 담당자와 최초 확정 원본을 대조하고 일치하는 통지만 재처리한다. |
+| 동의 기록과 경합 | 회원 잠금 뒤 탈퇴 요청 잠금을 잡는다. 기록이 먼저 커밋되면 그 신청을 보존한 채 숨긴다. 차단이 먼저 커밋되면 대기하던 기록·재확인을 거절한다. |
+| 늦은 EV-ACC-01과 재가입 | 차단 회원의 기존 신청·선택을 지우거나 신청 정리 표식을 만들지 않는다. 새 회원 번호의 기록과 공개 원문에는 영향이 없다. |
+| 만료와 재처리(확인 필요) | 하루 1회는 제안이다. 기존 `SEPARATED` 중 `expires_at <= 기준 시각`인 처리 건수만 조회한다. 재조회해도 상태·시각·건수를 갱신하지 않는다. 증빙별 만료일이 다를 때의 처리 단위와 실제 파기·완료 기록은 별도 협의한다. |
