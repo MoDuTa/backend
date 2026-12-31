@@ -4,20 +4,31 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.integration.application.ConfirmWithdrawal;
 import com.moduta.integration.application.TransferRights;
 import com.moduta.integration.infra.RightsClients.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @IntegrationTest
 @SpringBootTest
 class TransferRightsTest {
+    @Autowired
+    ConfirmWithdrawal withdraw;
+
+    @Autowired
+    TransactionTemplate tx;
+
     @Autowired
     JdbcClient db;
 
@@ -103,6 +114,85 @@ class TransferRightsTest {
                         "insert into temporary_record(record_id,file_id,line_no,member_id,import_item_id,normalized_data) values(?,?,2,'member',?,cast(? as jsonb))")
                 .params(kind, kind, kind, values)
                 .update();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"WALLET", "PAYMENT"})
+    @DisplayName("F-ITG-10 마지막 권리 확정·결제 만료 응답과 탈퇴가 겹치면 탈퇴를 먼저 마치고 늦은 응답을 무시한다")
+    void concurrentWithdrawal(String kind) throws Exception {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        var sent = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        org.mockito.stubbing.Answer<JsonNode> reply = call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                    .isFalse();
+            sent.countDown();
+            assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+            if (kind.equals("WALLET")) return amount(call.getArgument(0), 22);
+            var root = json.createObjectNode();
+            root.putObject("data")
+                    .put("reflectRequestId", (String) call.getArgument(0))
+                    .put("outcome", "REJECTED")
+                    .put("rejectReason", "RETENTION_EXPIRED");
+            return root;
+        };
+        if (kind.equals("WALLET")) {
+            wallet();
+            when(mileage.send(anyString(), any())).thenAnswer(reply);
+        } else {
+            var values = json.createObjectNode()
+                    .put("paidAt", "2026-01-01T00:00:00Z")
+                    .put("paidAmount", "100")
+                    .put("productName", "day")
+                    .put("paymentMethod", "CARD")
+                    .put("paymentStatus", "PAID");
+            item(kind, values.toString());
+            when(payment.methodType(anyString(), anyString())).thenReturn(java.util.Optional.of("CARD"));
+            when(payment.send(anyString(), any())).thenAnswer(reply);
+        }
+        var notice = json.createObjectNode()
+                .put("userId", "user")
+                .put("withdrawalRequestId", "w")
+                .put("confirmedAt", "2026-12-01T00:00:00Z");
+        notice.putArray("accountRequestIds");
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var worker = pool.submit(() -> transfer.execute("user"));
+            try {
+                assertThat(sent.await(15, TimeUnit.SECONDS)).isTrue();
+                tx.executeWithoutResult(t -> {
+                    db.sql("select origin_id from member_origin where user_id='user' order by origin_id for update")
+                            .query(String.class)
+                            .single();
+                    release.countDown();
+                    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    while (!db.sql(
+                                    "select exists(select from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid)))")
+                            .query(Boolean.class)
+                            .single()) {
+                        assertThat(System.nanoTime()).isLessThan(limit);
+                        java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+                    }
+                    withdraw.execute(notice);
+                });
+            } finally {
+                release.countDown();
+            }
+            worker.get(15, TimeUnit.SECONDS);
+        }
+        assertThat(db.sql("select status from transfer_request where purpose=?")
+                        .param(kind)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ENDED");
+        assertThat(db.sql("select status from migration_member where member_id='member'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("ENDED");
+        assertThat(db.sql("select count(*) from temporary_record")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
     }
 
     private void wallet() {
@@ -615,5 +705,87 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
                         .query(Integer.class)
                         .single())
                 .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ITG-11 권리가 없는 회원 완료")
+    void emptyOrExcluded() {
+        assertThat(transfer.pendingUsers()).isEmpty();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        assertThat(transfer.pendingUsers()).containsExactly("user");
+        transfer.execute("user");
+        transfer.execute("user");
+        assertThat(db.sql("select status from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("COMPLETED");
+    }
+
+    @Test
+    @DisplayName("F-ITG-11 보류 해소 뒤 제외된 항목의 완료")
+    void heldThenExcluded() {
+        wallet();
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        db.sql("update migration_item set status='HELD',reason_code='ITG_TRANSFER_TIMEOUT'")
+                .update();
+        transfer.execute("user");
+        assertThat(transfer.pendingUsers()).isEmpty();
+        db.sql("update migration_item set status='EXCLUDED',reason_code='ITG_TRANSFER_BLOCKED'")
+                .update();
+        assertThat(transfer.pendingUsers()).containsExactly("user");
+        transfer.execute("user");
+        assertThat(db.sql("select status from migration_member")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("COMPLETED");
+        verifyNoInteractions(mileage);
+    }
+
+    @Test
+    @DisplayName("D-ITG-42 정정으로 보류된 이용권은 발급하지 않고 정상 마일리지만 반영한다")
+    void heldPassAndWallet() {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        item("PASS", "{}");
+        db.sql("update migration_item set status='HELD',reason_code='ITG_TRANSFER_CONFLICT'")
+                .update();
+        wallet();
+        when(mileage.send(anyString(), any())).thenAnswer(i -> amount(i.getArgument(0), 22));
+        transfer.execute("user");
+        verifyNoInteractions(billing);
+        verify(mileage).send(anyString(), any());
+        assertThat(db.sql("select status from migration_member")
+                        .query(String.class)
+                        .single())
+                .isNotEqualTo("COMPLETED");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "PASS,HELD,ITG_TERMS_UNSUPPORTED,true",
+        "RENTAL,RETRY,ITG_RENTAL_COPY_PENDING,true",
+        "PASS,HELD,ITG_TRANSFER_RESULT_INVALID,false",
+        "RENTAL,UNKNOWN,ITG_TRANSFER_TIMEOUT,false"
+    })
+    @DisplayName("F-ITG-11 정정본 제외 항목은 미저장이 확인된 이전 요청만 완료를 허용한다")
+    void excludedPrior(String kind, String status, String reason, boolean complete) {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        item(kind, "{}");
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,item_id,account_request_id,purpose,request_hash,status,first_sent_at,attempt_no,reason_code,responded_at) values('prior','member','user',?,'member',?,repeat('c',64),?,now(),1,?,case when ?='UNKNOWN' then null else now() end)")
+                .params(kind, kind, status, reason, status)
+                .update();
+        db.sql("update migration_item set status='EXCLUDED',reason_code=?")
+                .param(kind.equals("PASS") ? "INACTIVE_PASS" : "RETIRED_BIKE")
+                .update();
+        transfer.execute("user");
+        assertThat(db.sql("select status='COMPLETED' from migration_member")
+                        .query(Boolean.class)
+                        .single())
+                .isEqualTo(complete);
+        verifyNoInteractions(billing, rental);
     }
 }

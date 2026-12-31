@@ -90,11 +90,29 @@ public class TransferRights {
  and not exists(select from transfer_request x where x.origin_id=o.origin_id and x.purpose='MEMBER_CLOSE' and x.status<>'REJECTED')
  """;
 
+    // F-ITG-11 전송할 행이 없는 회원도 같은 완료 조건으로 점검한다.
+    private static final String COMPLETABLE = """
+ from migration_member m join migration b using(migration_id) join member_origin o using(origin_id)
+ join tenant_state s on s.singleton_id=1
+ where b.status='VERIFIED' and b.phase='FINAL' and b.is_current and b.revoked_at is null and b.open_trades=0
+ and m.status in ('KEEPING','APPLYING','COMPARING') and m.transfer_refused_at is null
+ and o.user_id is not null and o.is_first_login_pending is false and o.terminated_at is null
+ and s.status='ACTIVE' and s.service_opened_at<=now()
+ and exists(select from transfer_request q where q.origin_id=o.origin_id and q.purpose='ACCOUNT' and q.status='STORED')
+ and not exists(select from transfer_request q where q.origin_id=o.origin_id and
+ ((q.purpose='MEMBER_CLOSE' and q.status<>'REJECTED') or (q.status in ('PROCESSING','UNKNOWN','WAITING','HELD','RETRY')
+ and not exists(select from migration_item dropped where dropped.member_id=m.member_id and dropped.item_id=q.item_id
+ and dropped.status='EXCLUDED' and (
+ (q.purpose='PASS' and q.status='HELD' and q.reason_code='ITG_TERMS_UNSUPPORTED')
+ or (q.purpose='RENTAL' and q.status='RETRY' and q.reason_code='ITG_RENTAL_COPY_PENDING'))))))
+ and not exists(select from migration_item i where i.member_id=m.member_id and i.status not in ('CONFIRMED','EXCLUDED'))
+ """;
+
     public List<String> pendingUsers() {
-        return db.sql("select o.user_id " + SOURCE + """
+        return db.sql("(select o.user_id " + SOURCE + """
  and (i.status in ('WAITING','RETRY') or (i.status='PROCESSING' and i.updated_at<now()-interval '5 minutes'))
- group by o.user_id order by min(i.updated_at),o.user_id limit 100
- """)
+ group by o.user_id order by min(i.updated_at),o.user_id limit 100) union (select distinct o.user_id
+ """ + COMPLETABLE + " order by o.user_id limit 100)")
                 .param(payment.isPresent())
                 .query(String.class)
                 .list();
@@ -112,7 +130,10 @@ public class TransferRights {
         boolean passBlocked = false;
         for (var id : ids) {
             boolean skip = passBlocked;
-            var work = Objects.requireNonNull(tx.execute(t -> prepare(id, user, skip)));
+            var work = Objects.requireNonNull(tx.execute(t -> {
+                lockOrigins(user);
+                return prepare(id, user, skip);
+            }));
             if (work.isEmpty()) continue;
             var w = work.get();
             JsonNode response;
@@ -156,12 +177,40 @@ public class TransferRights {
             var data = response.path("data");
             try {
                 var saved = compare(w, data);
-                tx.executeWithoutResult(t -> record(w, saved, data));
+                tx.executeWithoutResult(t -> {
+                    lockOrigins(user);
+                    record(w, saved, data);
+                });
             } catch (IllegalArgumentException | java.time.DateTimeException e) {
-                tx.executeWithoutResult(t -> hold(w, data));
+                tx.executeWithoutResult(t -> {
+                    lockOrigins(user);
+                    hold(w, data);
+                });
                 if (w.item.kind.equals("PASS")) passBlocked = true;
             }
         }
+        if (ids.isEmpty())
+            tx.executeWithoutResult(t -> {
+                lockOrigins(user);
+                complete(user);
+            });
+    }
+
+    // 탈퇴 확정과 같은 순서로 원천을 먼저 잠근다. 외부 전송 중에는 잠금을 유지하지 않는다.
+    private void lockOrigins(String user) {
+        db.sql(
+                        "select origin_id from member_origin where user_id=? and terminated_at is null order by origin_id for update")
+                .param(user)
+                .query(String.class)
+                .list();
+    }
+
+    private void complete(String user) {
+        db.sql(
+                        "update migration_member set status='COMPLETED',compared_at=clock_timestamp() where status in ('KEEPING','APPLYING','COMPARING') and member_id in (select m.member_id "
+                                + COMPLETABLE + " and o.user_id=? for update of m,o)")
+                .param(user)
+                .update();
     }
 
     private Optional<Transfer> prepare(String id, String user, boolean skip) {
@@ -629,9 +678,6 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
         db.sql("delete from temporary_record where import_item_id=?")
                 .param(item.id)
                 .update();
-        db.sql("""
- update migration_member m set status='COMPLETED',compared_at=clock_timestamp()
- where m.member_id=? and m.status in ('KEEPING','APPLYING','COMPARING') and not exists(select from migration_item i where i.member_id=m.member_id and i.status not in ('CONFIRMED','EXCLUDED'))
- """).param(item.member).update();
+        complete(item.user);
     }
 }
