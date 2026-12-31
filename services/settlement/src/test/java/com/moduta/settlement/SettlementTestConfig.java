@@ -7,6 +7,7 @@ import com.moduta.settlement.application.collection.dto.ReflectCollectionCommand
 import com.moduta.settlement.application.refund.dto.ReflectRefundCommand;
 import com.moduta.settlement.domain.ItemType;
 import com.moduta.settlement.domain.RecordSource;
+import com.moduta.settlement.fake.FakePayment;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -39,17 +40,26 @@ public class SettlementTestConfig {
     }
 
     @Bean
+    @Primary
+    FakePayment fakePayment() {
+        return new FakePayment();
+    }
+
+    @Bean
     SettlementFixture settlementFixture(JdbcClient jdbc) {
         return new SettlementFixture(jdbc);
     }
 
-    /** 시험들이 한 시계를 함께 쓰므로, 앞 시험이 옮긴 시각이 남지 않게 한다. */
-    static class ClockReset implements BeforeEachCallback {
+    /** 시험들이 시계와 가짜 payment를 함께 쓰므로, 앞 시험이 옮긴 시각과 넣은 거래가 남지 않게 한다. */
+    static class SharedStateReset implements BeforeEachCallback {
         @Override
         public void beforeEach(ExtensionContext context) {
             SpringExtension.getApplicationContext(context)
                     .getBean(MovableClock.class)
                     .moveTo(START.toZonedDateTime());
+            SpringExtension.getApplicationContext(context)
+                    .getBean(FakePayment.class)
+                    .reset();
         }
     }
 

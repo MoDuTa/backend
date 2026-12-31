@@ -31,24 +31,33 @@ public class ReflectCollection {
     private final RefundRecorder refunds;
     private final AnomalyRecorder anomalies;
 
+    /**
+     * 결제 하나의 항목을 모두 반영한다.
+     *
+     * @return 새로 저장한 항목 수. 이미 있던 항목과 격리한 항목은 세지 않는다.
+     */
     @Transactional
-    public void execute(ReflectCollectionCommand payment) {
+    public int execute(ReflectCollectionCommand payment) {
         LogContext.businessId(payment.getPaymentId());
         List<String> paymentItemIds = payment.getItems().stream()
                 .map(ReflectCollectionCommand.Item::paymentItemId)
                 .toList();
         collections.lockOrigins(paymentItemIds);
+        int saved = 0;
         for (ReflectCollectionCommand.Item item : payment.getItems()) {
-            reflect(payment, item);
+            if (reflect(payment, item)) {
+                saved++;
+            }
         }
         refunds.recordWaiting(paymentItemIds);
+        return saved;
     }
 
-    private void reflect(ReflectCollectionCommand payment, ReflectCollectionCommand.Item item) {
+    private boolean reflect(ReflectCollectionCommand payment, ReflectCollectionCommand.Item item) {
         Optional<SplitAmount> amount = SplitAmount.of(item.amount(), item.cardAmount(), item.mileageAmount());
         if (amount.isEmpty()) {
             anomalies.isolate(payment, item, AnomalyReason.INVALID_AMOUNT);
-            return;
+            return false;
         }
         CollectionItem collection = CollectionItem.create(
                 item.paymentItemId(),
@@ -63,16 +72,17 @@ public class ReflectCollection {
             if (!saved.get().hasSameContent(collection)) {
                 anomalies.isolate(payment, item, AnomalyReason.VALUE_MISMATCH);
             }
-            return;
+            return false;
         }
         months.createIfAbsent(collection.tenantId(), collection.settlementMonth());
         if (months.addCollectionIfNotClosed(collection.tenantId(), collection.settlementMonth(), collection.amount())
                 == 0) {
             anomalies.isolate(payment, item, AnomalyReason.CLOSED_MONTH);
-            return;
+            return false;
         }
         collections.insert(collection);
         itemTotals.addCollection(
                 collection.tenantId(), collection.settlementMonth(), collection.itemType(), collection.amount());
+        return true;
     }
 }

@@ -9,14 +9,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.moduta.account.application.session.LoginCitizen;
 import com.moduta.account.application.signup.*;
+import com.moduta.account.domain.AccountInputs;
 import com.moduta.account.domain.PersonalData;
 import com.moduta.account.infra.client.*;
+import com.moduta.account.infra.migration.MigrationFiles;
 import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.error.*;
 import com.moduta.common.core.idempotency.*;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
+import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.Callable;
@@ -28,6 +31,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.*;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -611,6 +616,93 @@ class FirstLoginIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-29 E10 D-ACC-84 기존 소유자의 정정판만 해제하고 중복 통지와 첫 로그인 소급을 막는다")
+    void releasePartialHold(
+            @Autowired RegisterMigration register,
+            @Autowired PrecheckMigration precheck,
+            @Autowired ConfigurableEnvironment environment,
+            @org.junit.jupiter.api.io.TempDir Path root)
+            throws Exception {
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=?")
+                .param(AccountInputs.digest("fixture"))
+                .update();
+        jdbc.sql("UPDATE migration_match SET identity_key=repeat('e',64) WHERE tenant_id='002'")
+                .update();
+        complete.execute(approved());
+        var held = recheck(register, "002");
+        assertThat(held.reason()).isEqualTo("NAME_MISMATCH");
+        var properties = environment.getPropertySources();
+        properties.addFirst(new MapPropertySource(
+                "release-test",
+                Map.of(
+                        "moduta.account.migration.intake-enabled",
+                        true,
+                        "moduta.account.migration.root",
+                        root.toString(),
+                        "moduta.account.migration.bucket",
+                        "test")));
+        try {
+            String path = "002/account/members/ORG/v2/B1/";
+            String prefix = "s3://test/" + path;
+            String record = "records/" + UUID.randomUUID() + ".json";
+            var dir = root.resolve(path);
+            Files.createDirectories(dir.resolve("records"));
+            var body = json.writeValueAsString(new MigrationFiles.Member("SYS", "0001", null, PHONE, NAME, BIRTH));
+            Files.writeString(dir.resolve(record), body);
+            var entry = new MigrationFiles.Entry("SYS", "0001", null, prefix + record, AccountInputs.digest(body));
+            Files.writeString(
+                    dir.resolve("manifest.json"),
+                    json.writeValueAsString(new MigrationFiles.Manifest("ORG", "v2", List.of("SYS"), List.of(entry))));
+            var time = Instant.now();
+            precheck.execute(
+                    "002",
+                    new PrecheckMigration.Command(
+                            "ORG", "legacy", "002", time, "v2", "batch", List.of("SYS"), prefix + "manifest.json"));
+            java.util.function.BiFunction<String, String, RegisterMigration.Outcome> submit = (id, prior) -> {
+                var key = IdempotencyKey.of(
+                        UUID.randomUUID().toString(),
+                        new RequestActor(RequestActor.Type.SERVICE, "002.integration"),
+                        new TenantId("002"),
+                        Map.of());
+                return register.execute(
+                                key,
+                                new RegisterMigration.Command(
+                                        "ORG",
+                                        "legacy",
+                                        "002",
+                                        time,
+                                        "v2",
+                                        "batch",
+                                        List.of(new RegisterMigration.Member(
+                                                id, "SYS", "0001", null, prefix + record, prior))))
+                        .outcomes()
+                        .getFirst();
+            };
+            assertThat(submit.apply("wrong", "001").reason()).isEqualTo("REQUEST_CHANGED");
+            assertThat(recheck(register, "002")).isEqualTo(held);
+            for (var released : ConcurrentCalls.twice(() -> submit.apply("new", "002"))) {
+                assertThat(released.error()).isNull();
+                assertThat(released.value().result()).isEqualTo("LINKED");
+                assertThat(released.value().userId()).isEqualTo("pending");
+                assertThat(released.value().firstRequestId()).isEqualTo("002");
+                assertThat(released.value().firstLoginCompletedAt()).isNull();
+            }
+            Files.delete(dir.resolve(record));
+            var original = recheck(register, "002");
+            assertThat(submit.apply("new", "002")).isEqualTo(original);
+            assertThat(submit.apply("alias", "002")).isEqualTo(original);
+            assertThat(
+                            count(
+                                    "outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-13' AND payload->>'changeType'='RELEASED' AND payload->>'holdReason'='NAME_MISMATCH'"))
+                    .isOne();
+            assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'"))
+                    .isZero();
+        } finally {
+            properties.remove("release-test");
+        }
+    }
+
+    @Test
     @DisplayName("F-ACC-30 API-ACC-62 종전 등록 재확인은 최초 결과와 첫 로그인 대기·완료·보류를 구분한다")
     void lookup(@Autowired RegisterMigration register) {
         jdbc.sql("UPDATE migration_match SET member_ref_hash=?")
@@ -633,6 +725,18 @@ class FirstLoginIntegrationTest {
         assertThat(held.reason()).isEqualTo("NAME_MISMATCH");
         assertThat(held.firstRequestId()).isEqualTo("002");
         assertThat(held.userId()).isNull();
+        assertThat(held.firstAcceptedAt()).isNull();
+        assertThat(held.firstLoginCompletedAt()).isNull();
+        assertThat(held.isFirstLoginPending()).isNull();
+        assertThat(recheck(register, "002")).isEqualTo(held);
+        assertThat(
+                        count(
+                                "migration_request WHERE tenant_id='002' AND first_result='LINKED' AND account_id IS NOT NULL AND hold_reason='NAME_MISMATCH'"))
+                .isOne();
+        assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-13'"))
+                .isOne();
+        assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'"))
+                .isZero();
     }
 
     private ApplyMigrationRetention.Command prepareDaejeonRetention() {

@@ -5,8 +5,10 @@ import com.moduta.settlement.domain.RecordSource;
 import com.moduta.settlement.domain.SplitAmount;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.TreeSet;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +41,27 @@ public class CollectionItemRepository {
                 .param("paymentItemId", paymentItemId)
                 .query((rs, row) -> toItem(rs))
                 .optional();
+    }
+
+    /** 이 번호들 가운데 반영한 수납. 정산월과 관계없이 찾는다. */
+    public List<CollectionItem> findAll(Collection<String> paymentItemIds) {
+        return jdbc.sql("SELECT * FROM collection_item WHERE payment_item_id = ANY(:paymentItemIds)")
+                .param("paymentItemIds", paymentItemIds.toArray(String[]::new))
+                .query((rs, row) -> toItem(rs))
+                .list();
+    }
+
+    /** 그 지자체·정산월에 반영한 수납의 번호. 번호 순서다. */
+    public List<String> findIds(String tenantId, LocalDate month) {
+        return jdbc.sql("""
+                SELECT payment_item_id FROM collection_item
+                WHERE tenant_id = :tenantId AND settlement_month = :month
+                ORDER BY payment_item_id
+                """)
+                .param("tenantId", tenantId)
+                .param("month", month)
+                .query(String.class)
+                .list();
     }
 
     /** 월 정산을 먼저 바꾼 트랜잭션에서 넣는다. */

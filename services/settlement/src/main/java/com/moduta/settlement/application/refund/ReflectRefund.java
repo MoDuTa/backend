@@ -33,47 +33,41 @@ public class ReflectRefund {
     private final RefundRecorder recorder;
     private final AnomalyRecorder anomalies;
 
+    /**
+     * 환불 하나를 반영하거나 대기로 둔다.
+     *
+     * @return 새로 저장했으면 true. 이미 있던 환불과 격리한 환불은 false다.
+     */
     @Transactional
-    public void execute(ReflectRefundCommand command) {
+    public boolean execute(ReflectRefundCommand command) {
         LogContext.businessId(command.getRefundId());
         collections.lockOrigins(List.of(command.getPaymentItemId()));
         Optional<SplitAmount> amount =
                 SplitAmount.of(command.getAmount(), command.getCardCancelAmount(), command.getMileageRestoreAmount());
         if (amount.isEmpty()) {
             anomalies.isolate(command, AnomalyReason.INVALID_AMOUNT);
-            return;
+            return false;
         }
-        Refund refund = new Refund(
-                command.getRefundId(),
-                command.getPaymentItemId(),
-                command.getPaymentId(),
-                command.getTenantId(),
-                command.getItemType(),
-                command.getCompletedAt(),
-                amount.get(),
-                command.getSource());
+        Refund refund = command.toRefund(amount.get());
         Optional<Refund> saved = refunds.find(refund.refundId()).or(() -> pendingRefunds.find(refund.refundId()));
         if (saved.isPresent()) {
             if (!saved.get().hasSameContent(refund)) {
                 anomalies.isolate(command, AnomalyReason.VALUE_MISMATCH);
             }
-            return;
+            return false;
         }
         Optional<CollectionItem> origin = collections.find(refund.paymentItemId());
-        if (origin.isPresent()) {
-            recorder.record(refund, origin.get());
-        } else {
-            keepWaiting(command, refund);
-        }
+        return origin.isPresent() ? recorder.record(refund, origin.get()) : keepWaiting(command, refund);
     }
 
     /** 합계는 두고 환불이 완료된 달의 대기 건수만 올린다(D-SET-14). */
-    private void keepWaiting(ReflectRefundCommand command, Refund refund) {
+    private boolean keepWaiting(ReflectRefundCommand command, Refund refund) {
         months.createIfAbsent(refund.tenantId(), refund.settlementMonth());
         if (months.addPendingIfNotClosed(refund.tenantId(), refund.settlementMonth()) == 0) {
             anomalies.isolate(command, AnomalyReason.CLOSED_MONTH);
-            return;
+            return false;
         }
         pendingRefunds.insert(refund);
+        return true;
     }
 }
