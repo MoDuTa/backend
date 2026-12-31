@@ -39,14 +39,48 @@ public class ValidateAssets {
                         r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getString(5), r.getInt(6)))
                 .list();
         if (stages.isEmpty()) throw new IllegalStateException("제출 파일 누락");
+        boolean correction = stages.size() == 2
+                && stages.stream().anyMatch(stage -> stage.rows > 0)
+                && db.sql(
+                                "select kind='DATASET' and previous_id is not null and correction_ref is not null from asset_submission where submission_id=?")
+                        .param(id)
+                        .query(Boolean.class)
+                        .single();
         Map<String, AssetCsv.Report> reports = new LinkedHashMap<>();
         try {
             for (var s : stages) {
                 byte[] bytes = source.read(s.ref, s.length);
                 if (bytes.length != s.length || !ReceiveAssets.digest(bytes).equals(s.hash))
                     throw new IOException("게시 기록 불일치");
-                if (s.kind.equals("STATION") && areas.isEmpty()) throw new IOException("승인된 행정구역 대응표 미설정");
-                reports.put(s.id, AssetCsv.validate(bytes, s.kind, permission.region(), areas, s.rows));
+                if (s.kind.equals("STATION") && s.rows > 0 && areas.isEmpty())
+                    throw new IOException("승인된 행정구역 대응표 미설정");
+                var report = AssetCsv.validate(bytes, s.kind, permission.region(), areas, s.rows, correction);
+                if (correction && !report.rows().isEmpty()) {
+                    var registered = new HashSet<>(db.sql("""
+                 select distinct r.source_key from asset_submission a join source_config cfg using(config_id)
+                 join source_config prior on prior.source_system_id=cfg.source_system_id and prior.legacy_org_id=a.legacy_org_id
+                 join asset_submission b on b.config_id=prior.config_id join asset_stage st on st.submission_id=b.submission_id
+                 join asset_row r on r.stage_id=st.stage_id
+                 where a.submission_id=:id and st.kind=:kind and r.status='SUCCESS' and r.source_key in (select jsonb_array_elements_text(cast(:keys as jsonb)))
+                 """)
+                            .param("id", id)
+                            .param("kind", s.kind)
+                            .param(
+                                    "keys",
+                                    json.writeValueAsString(report.rows().stream()
+                                            .map(AssetCsv.Row::key)
+                                            .toList()))
+                            .query(String.class)
+                            .list());
+                    if (!registered.isEmpty())
+                        report = new AssetCsv.Report(
+                                List.of(),
+                                report.rows().stream()
+                                        .filter(row -> registered.contains(row.key()))
+                                        .map(row -> new AssetCsv.Problem(row.line(), "sourceKey", "ALREADY_REGISTERED"))
+                                        .toList());
+                }
+                reports.put(s.id, report);
             }
         } catch (IOException e) {
             failed(id, lease.get(), true);
@@ -62,6 +96,10 @@ public class ValidateAssets {
                         != 1) return;
                 reports.forEach((stage, report) -> {
                     if (valid) {
+                        if (report.rows().isEmpty())
+                            db.sql("update asset_stage set status='SKIPPED' where stage_id=? and row_count=0")
+                                    .param(stage)
+                                    .update();
                         for (var row : report.rows()) {
                             String key = row.values().get("devicePublicKey");
                             db.sql(
