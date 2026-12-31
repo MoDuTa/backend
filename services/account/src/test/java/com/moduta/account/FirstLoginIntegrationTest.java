@@ -622,6 +622,18 @@ class FirstLoginIntegrationTest {
         assertThat(held.reason()).isEqualTo("NAME_MISMATCH");
         assertThat(held.firstRequestId()).isEqualTo("002");
         assertThat(held.userId()).isNull();
+        assertThat(held.firstAcceptedAt()).isNull();
+        assertThat(held.firstLoginCompletedAt()).isNull();
+        assertThat(held.isFirstLoginPending()).isNull();
+        assertThat(recheck(register, "002")).isEqualTo(held);
+        assertThat(
+                        count(
+                                "migration_request WHERE tenant_id='002' AND first_result='LINKED' AND account_id IS NOT NULL AND hold_reason='NAME_MISMATCH'"))
+                .isOne();
+        assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-13'"))
+                .isOne();
+        assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'"))
+                .isZero();
     }
 
     @Test

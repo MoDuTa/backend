@@ -328,11 +328,24 @@ class CitizenSignupIntegrationTest {
         var ref = corrected.members().getFirst().memberDataRef();
         var wrong = batch(corrected, new RegisterMigration.Member("other", "SYS", "0001", null, ref, "other-request"));
         assertThat(submit("001", wrong).reason()).isEqualTo("REQUEST_CHANGED");
-        var linked = submit("001", corrected);
+        var changed = batch(corrected, new RegisterMigration.Member("request-001", "SYS", "0001", null, ref, null));
+        assertThat(submit("001", changed).reason()).isEqualTo("REQUEST_CHANGED");
+        var key = registrationKey("001");
+        var linked = register.execute(key, corrected).outcomes().getFirst();
         assertThat(linked.result()).isEqualTo("LINKED");
         assertThat(linked.userId()).isEqualTo(id);
         Files.delete(memberFile(corrected));
+        assertThat(register.execute(key, corrected).outcomes()).containsExactly(linked);
+        assertThat(submit("001", c).reason()).isEqualTo("REQUEST_CHANGED");
         assertThat(submit("001", corrected)).isEqualTo(linked);
+        assertThat(jdbc.sql("""
+            SELECT first_result='HELD' AND first_reason=? AND hold_reason IS NULL AND account_id IS NULL
+            FROM migration_request WHERE tenant_id='001' AND request_id='request-001'
+            """)
+                        .param(nameMismatch ? "NAME_MISMATCH" : "BIRTH_DATE_MISMATCH")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
         assertThat(jdbc.sql("SELECT previous_request_id FROM migration_request WHERE request_id='request-new'")
                         .query(String.class)
                         .single())
@@ -414,6 +427,62 @@ class CitizenSignupIntegrationTest {
                 c.sourceVersion(),
                 c.migrationRef(),
                 List.of(members));
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 같은 판에서 두 회원 참조를 바꾼 묶음은 재시도해도 둘 다 보류하고 기존 연결을 유지한다")
+    void swappedMemberReferences(@Autowired MockMvc mvc) throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = migrationBatch("001", List.of(PHONE, "01000000002", "01000000003"), "테스트");
+        var success = batch(c, c.members().getFirst());
+        assertThat(submit("001", success).userId()).isEqualTo(id);
+        var a = c.members().get(1);
+        var b = c.members().get(2);
+        var swapped = batch(
+                c,
+                new RegisterMigration.Member(
+                        a.accountRequestId(), "SYS", a.legacyMemberId(), null, b.memberDataRef(), null),
+                new RegisterMigration.Member(
+                        b.accountRequestId(), "SYS", b.legacyMemberId(), null, a.memberDataRef(), null));
+        var caller = fromService(com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("001"));
+        String url = "/internal/account/migrations/members";
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url)
+                            .with(caller.idempotencyKey("swapped"))
+                            .contentType("application/json")
+                            .content(migrationJson.writeValueAsBytes(swapped)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.members.length()").value(2))
+                    .andExpect(jsonPath("$.data.members[0].result").value("HELD"))
+                    .andExpect(jsonPath("$.data.members[0].reason").value("DATA_REF_MISMATCH"))
+                    .andExpect(jsonPath("$.data.members[1].result").value("HELD"))
+                    .andExpect(jsonPath("$.data.members[1].reason").value("DATA_REF_MISMATCH"));
+        }
+        mvc.perform(post(url)
+                        .with(caller.idempotencyKey("swapped"))
+                        .contentType("application/json")
+                        .content(migrationJson.writeValueAsBytes(batch(c, a, b))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACC_KEY_CONFLICT"));
+        var unrelated = batch(
+                c,
+                new RegisterMigration.Member(
+                        "correction", "SYS", a.legacyMemberId(), null, a.memberDataRef(), b.accountRequestId()));
+        assertThat(submit("001", unrelated).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(submit("001", success).userId()).isEqualTo(id);
+        assertThat(jdbc.sql("SELECT request_id FROM migration_request WHERE tenant_id='001'")
+                        .query(String.class)
+                        .list())
+                .containsExactly(c.members().getFirst().accountRequestId());
+        assertThat(jdbc.sql("SELECT account_id FROM migration_source WHERE tenant_id='001' AND account_id IS NOT NULL")
+                        .query(String.class)
+                        .list())
+                .containsExactly(id);
+        assertThat(jdbc.sql(
+                                "SELECT event_type FROM outbox_event WHERE event_type IN ('EV-ACC-11','EV-ACC-12','EV-ACC-13','EV-ACC-14')")
+                        .query(String.class)
+                        .list())
+                .containsExactly("EV-ACC-11");
     }
 
     @Test
@@ -542,13 +611,39 @@ class CitizenSignupIntegrationTest {
     @DisplayName("F-ACC-29 E8 가입 대기 뒤 보류된 회원은 미등록 정정으로 연결할 수 없다")
     void blockMigrationCorrectionAfterSignup() throws Exception {
         var c = roster("001", "다른이름", BIRTH_DATE);
-        submit("001", c);
+        var key = registrationKey("001");
+        var accepted = register.execute(key, c).outcomes().getFirst();
+        assertThat(accepted.result()).isEqualTo("WAITING");
+        assertThat(accepted.firstAcceptedAt()).isNotNull();
+        Files.delete(memberFile(c));
         signup.execute(request());
         var held = submit("001", c);
         assertThat(held.firstRequestId()).isEqualTo("request-001");
+        assertThat(held.firstAcceptedAt()).isEqualTo(accepted.firstAcceptedAt());
+        assertThat(held.reason()).isEqualTo("NAME_MISMATCH");
+        assertThat(held.userId()).isNull();
+        assertThat(held.firstLoginCompletedAt()).isNull();
         var corrected = rosterVersion("001", "테스트", BIRTH_DATE, "v2", "new-request", "request-001");
-        assertThat(submit("001", corrected).reason()).isEqualTo("REQUEST_CHANGED");
+        var correctionKey = registrationKey("001");
+        for (int i = 0; i < 2; i++) {
+            assertThat(register.execute(correctionKey, corrected)
+                            .outcomes()
+                            .getFirst()
+                            .reason())
+                    .isEqualTo("REQUEST_CHANGED");
+        }
+        assertThat(register.execute(key, c).outcomes()).containsExactly(accepted);
         assertThat(submit("001", c)).isEqualTo(held);
+        assertThat(signupHolds()).containsExactly("001:request-001:NAME_MISMATCH");
+        assertThat(jdbc.sql(
+                                "SELECT event_type FROM outbox_event WHERE event_type IN ('EV-ACC-11','EV-ACC-12','EV-ACC-13')")
+                        .query(String.class)
+                        .list())
+                .isEmpty();
+        assertThat(jdbc.sql("SELECT account_id IS NULL FROM migration_source WHERE tenant_id='001'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
         assertThat(jdbc.sql("SELECT count(*) FROM migration_request")
                         .query(Integer.class)
                         .single())
@@ -723,14 +818,15 @@ class CitizenSignupIntegrationTest {
     }
 
     private List<RegisterMigration.Outcome> submitBatch(String tenant, RegisterMigration.Command c) {
-        return register.execute(
-                        IdempotencyKey.of(
-                                UUID.randomUUID().toString(),
-                                new RequestActor(RequestActor.Type.SERVICE, tenant + ".integration"),
-                                new TenantId(tenant),
-                                Map.of()),
-                        c)
-                .outcomes();
+        return register.execute(registrationKey(tenant), c).outcomes();
+    }
+
+    private IdempotencyKey registrationKey(String tenant) {
+        return IdempotencyKey.of(
+                UUID.randomUUID().toString(),
+                new RequestActor(RequestActor.Type.SERVICE, tenant + ".integration"),
+                new TenantId(tenant),
+                Map.of());
     }
 
     @Test
