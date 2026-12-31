@@ -750,7 +750,7 @@ COMMENT ON COLUMN migration_source.source_id IS '내부 원천 참조';
 COMMENT ON COLUMN migration_source.tenant_id IS '원래 지역';
 COMMENT ON COLUMN migration_source.source_system_id IS 'Integration 원천 시스템 코드';
 COMMENT ON COLUMN migration_source.legacy_member_key IS '기존 회원번호의 대조값';
-COMMENT ON COLUMN migration_source.legacy_member_cipher IS '원천 반환에 필요한 회원번호 암호문. 번호 인계로 첫 로그인 전 계정을 파기할 때 종료한 원천은 NULL로 비움';
+COMMENT ON COLUMN migration_source.legacy_member_cipher IS '원천 반환에 필요한 회원번호 암호문. 종료한 원천은 파기 때 NULL';
 COMMENT ON COLUMN migration_source.account_id IS '가입 완료 또는 기관 등록 시 대조를 통과한 회원. 대기·미연결 보류는 NULL';
 COMMENT ON COLUMN migration_source.issue_round IS 'Integration issue_seq 원문, 미재사용 보장 시 생략';
 COMMENT ON COLUMN migration_source.is_closed IS '원천 회원의 재반영 금지 표식';
