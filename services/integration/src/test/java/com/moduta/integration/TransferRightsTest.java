@@ -572,6 +572,7 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
     }
 
     @Test
+    @DisplayName("F-ITG-11 권리가 없는 회원 완료")
     void emptyOrExcluded() {
         assertThat(transfer.pendingUsers()).isEmpty();
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
@@ -586,6 +587,7 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
     }
 
     @Test
+    @DisplayName("F-ITG-11 보류 해소 뒤 제외된 항목의 완료")
     void heldThenExcluded() {
         wallet();
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
@@ -606,7 +608,7 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
     }
 
     @Test
-    @DisplayName("정정으로 보류된 이용권은 발급하지 않고 정상 마일리지만 반영한다")
+    @DisplayName("D-ITG-42 정정으로 보류된 이용권은 발급하지 않고 정상 마일리지만 반영한다")
     void heldPassAndWallet() {
         db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
                 .update();
@@ -622,5 +624,32 @@ update temporary_record set normalized_data=normalized_data || jsonb_build_objec
                         .query(String.class)
                         .single())
                 .isNotEqualTo("COMPLETED");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "PASS,HELD,ITG_TERMS_UNSUPPORTED,true",
+        "RENTAL,RETRY,ITG_RENTAL_COPY_PENDING,true",
+        "PASS,HELD,ITG_TRANSFER_RESULT_INVALID,false",
+        "RENTAL,UNKNOWN,ITG_TRANSFER_TIMEOUT,false"
+    })
+    @DisplayName("F-ITG-11 정정본 제외 항목은 미저장이 확인된 이전 요청만 완료를 허용한다")
+    void excludedPrior(String kind, String status, String reason, boolean complete) {
+        db.sql("update tenant_state set status='ACTIVE',service_opened_at=now()")
+                .update();
+        item(kind, "{}");
+        db.sql(
+                        "insert into transfer_request(request_id,member_id,origin_id,item_id,account_request_id,purpose,request_hash,status,first_sent_at,attempt_no,reason_code,responded_at) values('prior','member','user',?,'member',?,repeat('c',64),?,now(),1,?,case when ?='UNKNOWN' then null else now() end)")
+                .params(kind, kind, status, reason, status)
+                .update();
+        db.sql("update migration_item set status='EXCLUDED',reason_code=?")
+                .param(kind.equals("PASS") ? "INACTIVE_PASS" : "RETIRED_BIKE")
+                .update();
+        transfer.execute("user");
+        assertThat(db.sql("select status='COMPLETED' from migration_member")
+                        .query(Boolean.class)
+                        .single())
+                .isEqualTo(complete);
+        verifyNoInteractions(billing, rental);
     }
 }

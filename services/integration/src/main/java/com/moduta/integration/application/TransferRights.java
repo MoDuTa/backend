@@ -97,7 +97,11 @@ public class TransferRights {
  and s.status='ACTIVE' and s.service_opened_at<=now()
  and exists(select from transfer_request q where q.origin_id=o.origin_id and q.purpose='ACCOUNT' and q.status='STORED')
  and not exists(select from transfer_request q where q.origin_id=o.origin_id and
- ((q.purpose='MEMBER_CLOSE' and q.status<>'REJECTED') or q.status in ('PROCESSING','UNKNOWN','WAITING','HELD','RETRY')))
+ ((q.purpose='MEMBER_CLOSE' and q.status<>'REJECTED') or (q.status in ('PROCESSING','UNKNOWN','WAITING','HELD','RETRY')
+ and not exists(select from migration_item dropped where dropped.member_id=m.member_id and dropped.item_id=q.item_id
+ and dropped.status='EXCLUDED' and (
+ (q.purpose='PASS' and q.status='HELD' and q.reason_code='ITG_TERMS_UNSUPPORTED')
+ or (q.purpose='RENTAL' and q.status='RETRY' and q.reason_code='ITG_RENTAL_COPY_PENDING'))))))
  and not exists(select from migration_item i where i.member_id=m.member_id and i.status not in ('CONFIRMED','EXCLUDED'))
  """;
 

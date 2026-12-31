@@ -1678,6 +1678,7 @@ CREATE UNIQUE INDEX uq_tr_close ON transfer_request (origin_id)
 CREATE INDEX ix_tr_batch ON transfer_request (batch_key) WHERE batch_key IS NOT NULL;
 CREATE UNIQUE INDEX uq_tr_open ON transfer_request (item_id)
     WHERE purpose IN ('PASS', 'RENTAL', 'WALLET') AND status NOT IN ('REJECTED', 'ENDED');
+CREATE INDEX ix_tr_origin_all ON transfer_request (origin_id);
 CREATE INDEX ix_tr_member ON transfer_request (member_id, purpose);
 -- 같은 지역·회원번호로 전송 대상을 정할 때 모든 원천을 ix_origin_user로 찾는다.
 -- 전송 직전 지역·회원 단위 트랜잭션 잠금 후 아래 대상과 최초 후보를 다시 대조한다(ERD 3.18).

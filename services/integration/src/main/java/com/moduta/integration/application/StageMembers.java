@@ -626,6 +626,10 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                             .query(String.class)
                             .optional();
                     if (foundItem.isEmpty()) {
+                        db.sql(
+                                        "insert into migration_item(import_item_id,file_id,line_no,member_id,status,reason_code) values(?,?,?,?,'HELD','ITG_MEMBER_CONFLICT')")
+                                .params(next(), fid, line, member.id)
+                                .update();
                         if (rental) conflicts.add(key);
                         if (rental) db.sql("""
 update migration_item i set status='HELD',reason_code='ITG_TRANSFER_CONFLICT'

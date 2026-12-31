@@ -149,6 +149,24 @@ class StageMembersTest {
     }
 
     @Test
+    @DisplayName("F-ITG-08 다른 회원에게 연결된 이용권은 현재 회원의 보류 항목으로 남긴다")
+    void ownerConflict() {
+        var prior = roster();
+        db.sql(
+                        "insert into member_origin(origin_id,source_system_id,legacy_member_id) values('other','SOURCE','different')")
+                .update();
+        db.sql(
+                        "insert into item_origin(item_id,origin_id,kind,legacy_org_id,source_system_id,source_item_id,first_hash) values('prev','other','PASS','ORG','SOURCE','P',repeat('a',64))")
+                .update();
+        service.execute(input("FINAL", "v2", prior, 0, false));
+        assertThat(db.sql(
+                                "select count(*) from migration_item where member_id is not null and status='HELD' and reason_code='ITG_MEMBER_CONFLICT'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
     @DisplayName("F-ITG-07 준비본과 개인정보 혼입 파일은 회원·거래를 저장하지 않는다")
     void privacy() {
         assertThat(service.execute(input("PRELIMINARY", "v0", "", 0, false)).status())
