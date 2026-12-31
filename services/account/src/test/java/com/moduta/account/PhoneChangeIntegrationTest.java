@@ -1,7 +1,9 @@
 package com.moduta.account;
 
 import static com.moduta.account.domain.AccountError.*;
+import static com.moduta.common.core.service.ServiceModule.INTEGRATION;
 import static com.moduta.common.web.testing.TrustedRequests.fromGateway;
+import static com.moduta.common.web.testing.TrustedRequests.fromService;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +13,7 @@ import com.moduta.account.application.session.*;
 import com.moduta.account.application.signup.*;
 import com.moduta.account.domain.*;
 import com.moduta.account.infra.client.*;
+import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
@@ -20,6 +23,7 @@ import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.*;
 import org.springframework.test.context.bean.override.mockito.*;
@@ -520,6 +524,7 @@ class PhoneChangeIntegrationTest extends CitizenPhoneSupport {
     @ValueSource(ints = {1, 2})
     @DisplayName("API-ACC-91 D-ACC-80 만료된 불일치 건은 종료하고 모두 만료돼도 번호를 등록한다")
     void expiry(int expired) throws Exception {
+        storeLegacyNumbers();
         jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '4 years' WHERE tenant_id::int<=?")
                 .param(expired)
                 .update();
@@ -534,11 +539,135 @@ class PhoneChangeIntegrationTest extends CitizenPhoneSupport {
                         count(
                                 "migration_request WHERE close_reason='RETENTION_EXPIRED' AND account_id IS NULL AND first_login_event_id IS NULL"))
                 .isEqualTo(expired);
+        assertThat(count("migration_source WHERE is_closed AND account_id IS NULL AND legacy_member_cipher IS NULL"))
+                .isEqualTo(expired);
+        assertThat(count("migration_match")).isEqualTo(2 - expired);
         assertThat(count("outbox_event WHERE event_type='EV-ACC-12'")).isEqualTo(2 - expired);
         assertThat(
                         count(
                                 "outbox_event WHERE event_type='EV-ACC-11' AND payload->'params'->>'action'='MIGRATION_LINKED'"))
                 .isEqualTo(2 - expired);
+    }
+
+    private void storeLegacyNumbers() {
+        for (var source : List.of("001", "002")) {
+            jdbc.sql("UPDATE migration_source SET legacy_member_cipher=? WHERE source_id=?")
+                    .params(data.seal("migration_source", source, "legacy_member_cipher", "member"), source)
+                    .update();
+        }
+    }
+
+    private void endSeoul() {
+        storeLegacyNumbers();
+        jdbc.sql("UPDATE tenant_followup SET applied_no=17,latest_no=17,ended_at=now() WHERE tenant_id='001'")
+                .update();
+    }
+
+    private void verifyGuidance(int version) throws Exception {
+        var body = new AcceptGuidance.Command(17, "ORG", "batch", version, "1", List.of("001"));
+        mvc.perform(post("/internal/account/migrations/guidance-lists")
+                        .with(fromService(INTEGRATION, new TenantId("001")).idempotencyKey("list-" + version))
+                        .header("X-Request-ID", "0193d4e7-1da0-7fa4-a501-f4c7b1632976")
+                        .contentType("application/json")
+                        .content(json.writeValueAsBytes(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isVerified").value(true));
+    }
+
+    @Test
+    @DisplayName("F-ACC-32 A3·F-ACC-23 P1 운영 종료 지역의 모든 판을 파기하고 최초 인수 증빙과 다른 원천은 보존한다")
+    void transferAfterGuidance(@Autowired TakeOverMigration takeover) throws Exception {
+        jdbc.sql("""
+            INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version)
+            VALUES ('second','001','ORG','legacy','second','DONE','2')
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key,legacy_member_cipher)
+            VALUES ('other','001','SYS',repeat('e',64),?)
+            """)
+                .param(data.seal("migration_source", "other", "legacy_member_cipher", "other"))
+                .update();
+        jdbc.sql("""
+            INSERT INTO migration_match(check_id,source_id,tenant_id,result,input_hash)
+            VALUES ('second','001','001','INVALID',repeat('e',64)),('001','other','001','INVALID',repeat('f',64))
+            """).update();
+        endSeoul();
+        var request = new TakeOverMigration.Command(
+                "ORG", "batch", List.of(new TakeOverMigration.Item("001", "2026-12-28T09:00:00+09:00", "NO_RESPONSE")));
+        var initial = takeover.execute("001", request);
+        assertThat(initial.items().getFirst().storedResult()).isEqualTo("CREATED");
+        verifyGuidance(1);
+        var closedAt = jdbc.sql(
+                        "SELECT closed_at FROM migration_request WHERE request_id='001' AND close_reason='TENANT_ENDED'")
+                .query(java.sql.Timestamp.class)
+                .single();
+
+        send("alice", "transfer", command("alice", PENDING))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isMigrationLinked").value(true));
+        changed(PENDING);
+        assertThat(count("account WHERE account_id='pending'")).isZero();
+        assertThat(
+                        count(
+                                "migration_source WHERE source_id='001' AND is_closed AND account_id IS NULL AND legacy_member_cipher IS NULL"))
+                .isOne();
+        assertThat(count("migration_match WHERE source_id='001'")).isZero();
+        assertThat(count("migration_check WHERE tenant_id='001' AND status='DONE' AND is_replay_purged"))
+                .isEqualTo(2);
+        assertThat(jdbc.sql("""
+            SELECT closed_at FROM migration_request WHERE request_id='001' AND source_id='001'
+              AND status='CLOSED' AND close_reason='TENANT_ENDED' AND first_result='CREATED' AND final_result='CREATED'
+              AND account_id IS NULL AND check_id IS NULL AND input_hash IS NULL
+            """).query(java.sql.Timestamp.class).single()).isEqualTo(closedAt);
+        assertThat(takeover.execute("001", request)).isEqualTo(initial);
+        verifyGuidance(2);
+        assertThat(count("""
+            migration_source s JOIN migration_match m USING(tenant_id,source_id)
+            WHERE s.source_id='other' AND NOT s.is_closed AND s.legacy_member_cipher IS NOT NULL
+              AND m.check_id='001' AND m.input_hash=repeat('f',64)
+            """)).isOne();
+        assertThat(count("""
+            migration_request r JOIN migration_source s USING(tenant_id,source_id,account_id)
+            JOIN migration_match m USING(tenant_id,source_id,check_id,input_hash)
+            WHERE r.request_id='002' AND r.account_id='alice' AND r.status='REGISTERED' AND r.final_result='LINKED'
+              AND NOT s.is_closed AND s.legacy_member_cipher IS NOT NULL AND r.first_login_completed_at IS NOT NULL
+            """)).isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-12'")).isOne();
+        assertThat(count("""
+            outbox_event WHERE event_type='EV-ACC-12' AND tenant_id='002' AND payload->>'previousUserId'='pending'
+              AND payload->>'userId'='alice' AND payload->'accountRequestIds'='["002"]'::jsonb
+            """)).isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-32 A3 인계 도중 알림 저장이 실패하면 이미 닫힌 지역의 대조값 파기와 열린 지역의 이전을 되돌린다")
+    void rollbackAfterGuidance() throws Exception {
+        endSeoul();
+        verifyGuidance(1);
+        var body = command("alice", PENDING);
+        doThrow(ACC_TEMPORARY_UNAVAILABLE.failure())
+                .when(notices)
+                .notifyOwner(eq("alice"), anyString(), any(), eq("MIGRATION_LINKED"));
+        send("alice", "rollback", body).andExpect(status().isServiceUnavailable());
+
+        assertThat(count("""
+            migration_request r JOIN migration_source s USING(tenant_id,source_id,account_id)
+            JOIN migration_match m USING(tenant_id,source_id,check_id,input_hash)
+            WHERE r.account_id='pending' AND s.legacy_member_cipher IS NOT NULL AND r.first_login_event_id IS NULL
+              AND ((r.request_id='001' AND r.close_reason='TENANT_ENDED' AND s.is_closed)
+                OR (r.request_id='002' AND r.status='REGISTERED' AND NOT s.is_closed))
+            """)).isEqualTo(2);
+        assertThat(count("migration_check WHERE is_replay_purged")).isZero();
+        assertThat(count("outbox_event")).isZero();
+        assertThat(count("login_session WHERE account_id='alice'")).isOne();
+        assertThat(jdbc.sql("SELECT phone_key FROM citizen_profile WHERE account_id='pending'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(phone(PENDING));
+        assertThat(jdbc.sql("SELECT phone_key FROM citizen_profile WHERE account_id='alice'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo(phone(OLD));
     }
 
     @Test
