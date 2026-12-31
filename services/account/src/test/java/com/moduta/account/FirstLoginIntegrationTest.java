@@ -19,10 +19,13 @@ import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.Callable;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -31,6 +34,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.*;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.*;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-ACC-30 이관 회원 첫 로그인 */
@@ -48,6 +52,9 @@ class FirstLoginIntegrationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @MockitoSpyBean
+    DataSource source;
 
     @Autowired
     JsonMapper json;
@@ -105,6 +112,10 @@ class FirstLoginIntegrationTest {
         when(policy.record(any())).thenAnswer(i -> recorded(i.getArgument(0)));
         for (String tenant : List.of("001", "002"))
             doReturn("c".repeat(64)).when(data).digest("migration", 1, "SOURCE", tenant, "SYS", "0001");
+        prepareIdentity();
+    }
+
+    private void prepareIdentity() {
         var phone = data.digest("phone", 1, PHONE);
         var name = data.digest("identity", 1, "PHONE_NAME", PHONE, NAME);
         jdbc.sql("UPDATE citizen_profile SET phone_key=?,phone_cipher=?,identity_key=?")
@@ -624,20 +635,134 @@ class FirstLoginIntegrationTest {
         assertThat(held.userId()).isNull();
     }
 
+    private ApplyMigrationRetention.Command prepareDaejeonRetention() {
+        prepareIdentity();
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=?")
+                .param(com.moduta.account.domain.AccountInputs.digest("fixture"))
+                .update();
+        jdbc.sql("""
+            UPDATE migration_source SET retention_years=1,retention_final_id='f1',
+                retention_previous_id='batch',retention_source_version='v1' WHERE tenant_id='001'
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version,migration_id)
+            VALUES ('final','002','ORG','legacy','final','DONE','v1','f1')
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_version,
+                identity_key,identity_key_version,result,input_hash)
+            SELECT 'final',source_id,tenant_id,phone_key,phone_key_version,identity_key,identity_key_version,result,input_hash
+            FROM migration_match WHERE tenant_id='002'
+            """).update();
+        return new ApplyMigrationRetention.Command(
+                "ORG",
+                "batch",
+                "v1",
+                "f1",
+                "batch",
+                List.of(new ApplyMigrationRetention.Member("002", "SYS", "0001", null, 1)));
+    }
+
+    @ParameterizedTest(name = "대전 기간 먼저 확정 = {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-30·F-ACC-29 P5 첫 로그인과 대전 최초 기간 수신이 겹치면 확정 순서에 따라 건별 완료를 확인한다")
+    void retentionRace(
+            boolean retentionFirst,
+            @Value("${spring.flyway.url}") String url,
+            @Value("${spring.flyway.password}") String flywayPassword,
+            @Autowired RegisterMigration register,
+            @Autowired ApplyMigrationRetention retention,
+            @Autowired TransactionTemplate tx)
+            throws Exception {
+        FirstLoginUpgradeTest.withRegistrations(url, flywayPassword, config -> {
+            config.target("latest").load().migrate();
+            // 서비스와 경합하는 스레드 모두 기간 열 추가 전 등록을 복원한 시험 DB만 사용한다.
+            doAnswer(call -> config.getDataSource().getConnection())
+                    .when(source)
+                    .getConnection();
+            try {
+                var period = prepareDaejeonRetention();
+                var before = recheck(register, "002");
+                assertThat(before.result()).isEqualTo("LINKED");
+                assertThat(before.isFirstLoginPending()).isTrue();
+                assertThat(before.firstLoginCompletedAt()).isNull();
+                var cmd = approved();
+                if (retentionFirst) {
+                    var completed = afterLock(
+                            tx,
+                            () -> assertThat(retention
+                                            .execute("002", period)
+                                            .members()
+                                            .getFirst()
+                                            .result())
+                                    .isEqualTo("APPLIED"),
+                            () -> complete.execute(cmd));
+                    assertThat(completed.result()).isEqualTo("COMPLETED");
+                    assertThat(retention
+                                    .execute("002", period)
+                                    .members()
+                                    .getFirst()
+                                    .result())
+                            .isEqualTo("UNCHANGED");
+                    var daejeon = recheck(register, "002");
+                    assertThat(daejeon.isFirstLoginPending()).isFalse();
+                    assertThat(daejeon.firstLoginCompletedAt())
+                            .isNotNull()
+                            .isEqualTo(recheck(register, "001").firstLoginCompletedAt());
+                    assertThat(count("""
+                        outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'
+                          AND payload->'accountRequestIds'=jsonb_build_array('002'::text)
+                        """)).isOne();
+                    return;
+                }
+                var reply = afterLock(tx, () -> complete.execute(cmd), () -> retention.execute("002", period));
+                // #542 현행 제한. 회원 상태만으로 기간 수신을 거절해도 대전의 완료 근거는 생기지 않는다.
+                assertThat(reply.members().getFirst().result()).isEqualTo("REJECTED");
+                assertThat(reply.members().getFirst().reason()).isEqualTo("ALREADY_LINKED");
+                assertThat(retention.execute("002", period)).isEqualTo(reply);
+                assertThatThrownBy(() -> jdbc.sql("""
+                    UPDATE migration_source SET retention_years=1,retention_final_id='f1',
+                        retention_previous_id='batch',retention_source_version='v1' WHERE tenant_id='002'
+                    """).update())
+                        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                        .hasStackTraceContaining("invalid retention predecessor");
+                assertThat(recheck(register, "002")).isEqualTo(before);
+                assertThat(recheck(register, "001").firstLoginCompletedAt()).isNotNull();
+                assertThat(count("""
+                    migration_source s JOIN migration_request r USING(tenant_id,source_id)
+                    WHERE s.tenant_id='002' AND s.retention_years IS NULL AND NOT s.is_closed
+                      AND r.account_id=s.account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
+                      AND r.first_login_event_id IS NULL AND r.first_login_completed_at IS NULL
+                    """)).isOne();
+                assertThat(count("outbox_event WHERE tenant_id='002' AND event_type IN ('EV-ACC-12','EV-ACC-13')"))
+                        .isZero();
+                assertThat(count("""
+                    outbox_event WHERE tenant_id='001' AND event_type='EV-ACC-12'
+                      AND payload->'accountRequestIds'=jsonb_build_array('001'::text)
+                    """)).isOne();
+            } finally {
+                doCallRealMethod().when(source).getConnection();
+            }
+        });
+    }
+
     @Test
     @DisplayName("F-ACC-30 D-ACC-78 완료 커밋과 겹친 API-ACC-62는 계정 잠금 뒤 완료 시각을 다시 읽는다")
-    void overlappingLookup(
-            @Autowired RegisterMigration register,
-            @Autowired org.springframework.transaction.support.TransactionTemplate tx)
-            throws Exception {
+    void overlappingLookup(@Autowired RegisterMigration register, @Autowired TransactionTemplate tx) throws Exception {
         jdbc.sql("UPDATE migration_match SET member_ref_hash=?")
                 .param(com.moduta.account.domain.AccountInputs.digest("fixture"))
                 .update();
         var cmd = approved();
+        var outcome = afterLock(tx, () -> complete.execute(cmd), () -> recheck(register, "001"));
+        assertThat(outcome.isFirstLoginPending()).isFalse();
+        assertThat(outcome.firstLoginCompletedAt()).isNotNull();
+    }
+
+    private <T> T afterLock(TransactionTemplate tx, Runnable first, Callable<T> call) throws Exception {
         try (var thread = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var pending = tx.execute(s -> {
-                complete.execute(cmd);
-                var lookup = thread.submit(() -> recheck(register, "001"));
+                first.run();
+                var lookup = thread.submit(call);
                 org.awaitility.Awaitility.await()
                         .pollInSameThread()
                         .atMost(Duration.ofSeconds(15))
@@ -647,9 +772,7 @@ class FirstLoginIntegrationTest {
                             """).query(Boolean.class).single());
                 return lookup;
             });
-            var outcome = pending.get(15, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(outcome.isFirstLoginPending()).isFalse();
-            assertThat(outcome.firstLoginCompletedAt()).isNotNull();
+            return pending.get(15, java.util.concurrent.TimeUnit.SECONDS);
         }
     }
 

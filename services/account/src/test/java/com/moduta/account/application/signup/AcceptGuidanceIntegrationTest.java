@@ -299,6 +299,72 @@ class AcceptGuidanceIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-23 P1·F-ACC-29 P2 중복 접수의 최초 LINKED는 명단에 제출한 번호의 현재 연결을 증명하지 않는다")
+    void linkedReceiptAndOriginalRegistration() throws Exception {
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=repeat('a',64) WHERE tenant_id='002'")
+                .update();
+        jdbc.sql("""
+            INSERT INTO migration_receipt(request_id,tenant_id,migration_id,source_id,check_id,member_ref_hash,first_result)
+            VALUES ('dup','002','batch','002','002',repeat('a',64),'WAITING')
+            """).update();
+        var item = new TakeOverMigration.Item("dup", "2026-12-28T09:00:00+09:00", "NO_RESPONSE");
+        var command = new TakeOverMigration.Command("ORG", "batch", List.of(item));
+        var initial = handover.execute("002", command);
+        assertThat(initial.items().getFirst().storedResult()).isEqualTo("LINKED");
+        assertThat(count("migration_request WHERE request_id='dup' AND status='RECEIVED' AND account_id IS NULL"))
+                .isOne();
+        var evidence = proofs.execute("002", 17).scopes().getFirst().items();
+
+        // #535 현행 대조. 중복 접수만 제출한 명단에 원 등록 번호를 대신 회신하지 않는다.
+        mvc.perform(request("002", "receipt", body(1, "dup")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receivedCount").value("1"))
+                .andExpect(jsonPath("$.data.accountRequestIds").isEmpty())
+                .andExpect(jsonPath("$.data.isVerified").value(false));
+        assertThat(count("migration_request WHERE request_id='002' AND status='REGISTERED'"))
+                .isOne();
+        mvc.perform(request("002", "original", body(2, "002")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("002")))
+                .andExpect(jsonPath("$.data.isVerified").value(true));
+        assertThat(count("migration_request WHERE request_id='002' AND close_reason='TENANT_ENDED'"))
+                .isOne();
+        mvc.perform(request("002", "replace", body(3, "002", "dup", "001")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receivedCount").value("3"))
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("002")))
+                .andExpect(jsonPath("$.data.isVerified").value(false));
+        var latest = proofs.execute("002", 17).scopes().getFirst();
+        assertThat(latest.guidance()).isEqualTo(new ReadHandoverProofs.Guidance(3, "3", false));
+        assertThat(latest.items()).isEqualTo(evidence);
+        assertThat(handover.execute("002", command)).isEqualTo(initial);
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1 탈퇴 뒤 새 명단은 과거의 연결 인수 결과로 검증하지 않는다")
+    void withdrawnAfterHandover() throws Exception {
+        activateCitizen();
+        end();
+        var item = new TakeOverMigration.Item("001", "2026-12-28T09:00:00+09:00", "NO_RESPONSE");
+        var command = new TakeOverMigration.Command("ORG", "batch", List.of(item));
+        var initial = handover.execute("001", command);
+        assertThat(initial.items().getFirst().storedResult()).isEqualTo("CREATED");
+        submit("before", body(1, "001")).andExpect(jsonPath("$.data.isVerified").value(true));
+
+        // 탈퇴 정리와 독립적으로 명단 자체의 소유자 검사를 확인한다.
+        jdbc.sql("""
+            UPDATE account SET status='WITHDRAWN',withdrawn_at=now(),login_id=NULL,password_hash=NULL
+            WHERE account_id='pending'
+            """).update();
+        submit("after", body(2, "001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountRequestIds").isEmpty())
+                .andExpect(jsonPath("$.data.isVerified").value(false));
+        assertThat(count("guidance_member")).isZero();
+        assertThat(handover.execute("001", command)).isEqualTo(initial);
+    }
+
+    @Test
     @DisplayName("F-ACC-23 P1 같은 지역의 다른 기관·이관은 닫지 않고 이미 정상 전환한 계정도 유지한다")
     void otherScope() throws Exception {
         jdbc.sql("INSERT INTO migration_agency(tenant_id,legacy_org_id) VALUES ('001','OTHER')")
