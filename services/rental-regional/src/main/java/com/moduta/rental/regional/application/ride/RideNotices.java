@@ -4,6 +4,7 @@ import com.moduta.rental.regional.application.port.NotificationEventPort;
 import com.moduta.rental.regional.application.port.NotificationEventPort.Notice;
 import com.moduta.rental.regional.domain.device.RideEvent;
 import com.moduta.rental.regional.domain.lock.DenyReason;
+import com.moduta.rental.regional.domain.rental.EventRetention;
 import com.moduta.rental.regional.domain.rental.NoticeSentRepository;
 import com.moduta.rental.regional.domain.rental.Rental;
 import com.moduta.rental.regional.domain.rental.RideEnd;
@@ -14,7 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
-/** 잠금을 판정한 결과를 이용자에게 알린다(R-RNT-12). 같은 원인 번호는 한 번만 보낸다. */
+/** 잠금을 판정한 결과와 다가온 기한을 이용자에게 알린다(R-RNT-12). 같은 원인 번호는 한 번만 보낸다. */
 @Component
 @RequiredArgsConstructor
 class RideNotices {
@@ -23,6 +24,11 @@ class RideNotices {
 
     /** 자전거 앞에 있을 때만 쓸모가 있는 안내라 짧게 둔다. */
     private static final Duration LOCK_VALID = Duration.ofMinutes(5);
+
+    private static final Duration THEFT_VALID = Duration.ofHours(24);
+
+    /** 대여마다 한 번만 보내는 알림의 차수 */
+    private static final String ONCE = "1";
 
     private final NoticeSentRepository notices;
     private final NotificationEventPort notifications;
@@ -67,6 +73,51 @@ class RideNotices {
                 sequenceOf(event),
                 now.plus(LOCK_VALID),
                 notice -> notifications.requestLockIncomplete(notice, rental.bikeNo(), now));
+    }
+
+    /** 종료 15분 전 */
+    void sendDueSoon(Rental rental, OffsetDateTime now) {
+        send(
+                rental,
+                "DUE_SOON",
+                ONCE,
+                rental.dueAt(),
+                notice -> notifications.requestDueSoon(notice, rental.dueAt(), now));
+    }
+
+    /**
+     * 연체 시작. 도난 보류 중이면 그 시각이 돼도 전환되지 않으므로 도난 전환 예정 시각을 비워 보낸다(D-RNT-236).
+     *
+     * @param convertAt 도난 전환 예정 시각. 보류 중에도 알림의 유효 시각으로 쓴다
+     */
+    void sendOverdueStarted(Rental rental, OffsetDateTime convertAt, OffsetDateTime now) {
+        send(
+                rental,
+                "OVERDUE_STARTED",
+                ONCE,
+                convertAt,
+                notice -> notifications.requestOverdueStarted(
+                        notice, rental.dueAt(), rental.isTheftHold() ? null : convertAt, now));
+    }
+
+    /** 도난 전환 30분 전 */
+    void sendTheftSoon(Rental rental, OffsetDateTime convertAt, OffsetDateTime now) {
+        send(rental, "THEFT_SOON", ONCE, convertAt, notice -> notifications.requestTheftSoon(notice, convertAt, now));
+    }
+
+    /**
+     * 도난 전환
+     *
+     * @param feeAmount 확정 요금. 요금 미확정이면 null
+     */
+    void sendTheftConverted(Rental rental, RideEnd end, @Nullable Integer feeAmount, OffsetDateTime now) {
+        send(
+                rental,
+                "THEFT_CONVERTED",
+                ONCE,
+                now.plus(THEFT_VALID),
+                notice -> notifications.requestTheftConverted(
+                        notice, end, feeAmount, end.endedAt().plus(EventRetention.REPORT_PERIOD_AFTER_THEFT), now));
     }
 
     /** 잠글 때마다 알리는 알림의 차수. 단말을 교체하면 순번이 다시 시작하므로 단말도 함께 적는다(D-RNT-227). */

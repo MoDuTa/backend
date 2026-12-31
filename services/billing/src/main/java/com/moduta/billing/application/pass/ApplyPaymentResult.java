@@ -117,13 +117,13 @@ public class ApplyPaymentResult {
         alertStoppedTenant(pass, now);
     }
 
-    /** 3단계. 시민이 직접 취소했거나 결제 화면이 만료된 것은 알리지 않는다(5단계). */
+    /** 3단계. 확인 중으로 안내한 시민은 결제 화면을 떠났을 수 있어 만료도 알린다. 시민이 직접 취소한 것은 알리지 않는다(5단계, D-BIL-47). */
     private void cancel(PurchaseOrder order, ApplyPaymentResultCommand result) {
         OffsetDateTime now = now();
         if (orders.cancelIfPending(order.getOrderId(), result.getPaymentId(), now) == 0) {
             return;
         }
-        if (order.isDelayGuided() && result.getOutcome() == PaymentOutcome.FAILED) {
+        if (order.isDelayGuided() && result.getOutcome() != PaymentOutcome.CANCELED) {
             alertPayment(UserAlertType.BIL_PAYMENT_FAILED, order, result, now, Map.of("sourceType", PASS_PURCHASE));
         }
     }

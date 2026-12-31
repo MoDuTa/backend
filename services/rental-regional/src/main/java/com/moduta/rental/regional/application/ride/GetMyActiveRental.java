@@ -28,6 +28,7 @@ public class GetMyActiveRental {
     private final RentalRepository rentals;
     private final BikeUsageRepository usages;
     private final UserReportRepository reports;
+    private final TheftDeadline deadline;
     private final DatabaseTime databaseTime;
     private final DeploymentNames names;
 
@@ -55,7 +56,7 @@ public class GetMyActiveRental {
                         ? 0
                         : Math.max(0, Duration.between(now, rental.dueAt()).toSeconds()),
                 isOverdue && items != null ? items.calculate(rental.dueAt(), now) : null,
-                items == null || rental.isTheftHold() ? null : items.theftConvertAt(rental.dueAt()),
+                rental.isTheftHold() ? null : deadline.find(rental, now).orElse(null),
                 rental.isTheftHold(),
                 reports.findByRental(rental.rentalId()).stream().noneMatch(UserReport::isReceived));
     }
