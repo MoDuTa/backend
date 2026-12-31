@@ -2381,15 +2381,24 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632604
 | 지역 rental | F-RNT-29 정리 전 남은 대여 수 조회 | [API-RNT-43](../rental/Rent_API명세서.md#api-rnt-43) | F-TNT-12 정리 확인. `endAppliedNo`에 종료 적용 번호. `isEndReflected`가 참이고 `remainingCount`가 0이어야 통과 | 3초 안에 답이 없거나 값이 빠지면 그 번호만 보류(E3). 다음 날 다시 |
 | 지역 field-ops | F-FOP-10 배송기사 중지 잠금 및 지자체 운영 종료 정리 | [API-FOP-36](../field-ops/FieldOps_API명세서.md#api-fop-36) | F-TNT-12 정리 확인. `endAppliedNo`에 종료 적용 번호. `isEndReflected`가 참이고 `remainingTotal`이 0이어야 통과 | 위와 같음 |
 | 지역 report | F-RPT-08 지자체 운영 종료 반영 및 정리 확인 조회 | [API-RPT-15](../report/Report_API명세서.md#api-rpt-15) | F-TNT-12 정리 확인. `endAppliedNo`에 종료 적용 번호. `isEndReflected`가 참이고 `openReportCount`와 `pendingIntakeCount`가 모두 0이어야 통과(Report D-RPT-24) | 위와 같음 |
-| statistics | F-STT-04 일 1회 실제 기록 대조 · 보정 | [API-STT-03](../statistics/Statistics_API명세서.md#api-stt-03) | F-TNT-12 정리 확인의 철거 전 마감 대조 증빙(D-TNT-51). `GET /internal/statistics/recon-scopes/{tenantId}`에 이전 지자체 번호. 대여 통계와 재배치·운영 기준의 '마감 날짜까지 대조 완료'. `isAllCompleted`가 참일 때만 `decommission_check_history`에 `PASS`. `NO_RESPONSE`는 완료가 아님 | 증빙을 남기지 않고 철거를 보류. 다음 날 다시. 정리 완료와 새 등록은 기다리지 않음 |
-| mileage | F-MIL-12 적립 대조 | [API-MIL-15](../mileage/Mileage_API명세서.md#api-mil-15) | F-TNT-12 정리 확인의 철거 전 마감 대조 증빙(D-TNT-51). `GET /internal/mileage/recon-scopes/{tenantId}`에 이전 지자체 번호. 마일리지 적립의 '마감 날짜까지 대조 완료'. `isCompleted`가 참일 때만 `PASS`. `scopeStatus`가 `NO_RESPONSE`면 완료가 아님(API-STT-03과 같은 값) | 위와 같음 |
+| statistics | F-STT-04 일 1회 실제 기록 대조 · 보정 | [API-STT-03](../statistics/Statistics_API명세서.md#api-stt-03) | F-TNT-12 정리 확인의 철거 전 마감 대조 증빙(D-TNT-51). `GET /internal/statistics/recon-scopes/{tenantId}`에 이전 지자체 번호. `sources`의 `RENTAL`이 `scopeStatus=COMPLETED`이고 `isAllCompleted=true`일 때만 `decommission_check_history`의 `STATISTICS / RENTAL`에 `PASS` 기록. `FIELD_OPS` 증빙은 요구하거나 대신 만들지 않음 | `RENTAL` 누락, `ACTIVE`(마감 표시만 받은 경우 포함), `NO_RESPONSE`, 조회 실패 시 철거 보류. 다음 날 재확인. 정리 완료와 신규 등록은 기다리지 않음 |
+| mileage | F-MIL-12 적립 대조 | [API-MIL-15](../mileage/Mileage_API명세서.md#api-mil-15) | F-TNT-12 정리 확인의 철거 전 마감 대조 증빙(D-TNT-51). `GET /internal/mileage/recon-scopes/{tenantId}`에 이전 지자체 번호. 마일리지 적립의 '마감 날짜까지 대조 완료'. `isCompleted`가 참일 때만 `MILEAGE / MILEAGE`에 `PASS`. `scopeStatus`가 `NO_RESPONSE`면 완료가 아님(API-STT-03과 같은 값) | 미완료·조회 실패 시 철거 보류. 다음 날 재확인. 정리 완료와 신규 등록은 기다리지 않음 |
 | integration | F-ITG-11 철거 전 결과 확인 | [지역 인수 증빙 조회 제안](../integration/Integration_API명세서.md#itg-proof-api) | 원래 지자체·실제 종료 적용 번호로 미인수·검증 대기까지 포함한 계정 대상 전체와 최신 명단 검증 결과 조회. 번호·경로는 제공자와 협의 | 불완전하면 경로 전환·철거 보류 |
 | account | F-ACC-29 P3 | [API-ACC-77](../account/Account_API명세서.md#api-acc-77) | GET `/internal/account/migrations/handover-proofs`로 같은 종료 건의 인수 기록과 명단 검증 결과 조회(연동 제안) | 위와 같음 |
 | integration | F-ITG-11 미확정 목록 | [API-ITG-10](../integration/Integration_API명세서.md#api-itg-10) | 계정 인수와 분리해 기존 서비스 결제를 포함한 [업무별 요청 번호와 건수](#tnt-migration-readback) 확인. 전달 규격은 제안 | 누락 시 전환·철거 보류 |
 | billing | F-BIL-23 이용권 승계 | [API-BIL-25](../billing/Billing_API명세서.md#api-bil-25) | POST `/internal/billing/succession-result-queries` · 저장 결과만 조회 | 철거 뒤에도 조회 가능 · 철거 전 검증 실패 시 보류 |
 | mileage | F-MIL-13 마일리지 최초 이관·정정 | [API-MIL-14](../mileage/Mileage_API명세서.md#api-mil-14) | POST `/internal/mileage/migration-result-queries` · 저장 결과만 조회 | 철거 뒤에도 조회 가능 · 철거 전 검증 실패 시 보류 |
+| 중앙 rental | F-RNT-34 중앙 이용 내역 반영 | [API-RNT-55 인수 검증 결과 조회](../rental/Rent_API명세서.md#api-rnt-55) | GET `/internal/rental-history/handovers/{prevTenantId}` | [중앙 인수 검증 확인](#tnt-rental-check) 실패 시 철거 보류 |
 | 지역 rental | F-RNT-35 과거 대여 | [API-RNT-45](../rental/Rent_API명세서.md#api-rnt-45) | POST `/internal/rental/migrated-rentals/result-queries` · 저장 결과만 조회 | 철거 전에만 조회 가능 · 철거 전 검증 실패 시 보류 |
 | payment | F-PAY-10 기존 서비스 결제 저장 | [API-PAY-16](../payment/Payment_API명세서.md#api-pay-16) | POST `/internal/payment/migrated-payments/result-queries` · 반영 요청 번호로 저장 결과만 조회 | 철거 전 응답 불완전 시 전환·철거 보류 · 철거 뒤 추가 조회는 협의 중 |
+
+<a id="tnt-rental-check"></a>
+
+**F-TNT-12 정리 확인 · 중앙 인수 검증 확인**
+
+- 중앙 호출로 이전 지자체 번호는 경로에만 넣는다. 제한 시간 3초, 요청 내 자동 재시도 0회다. 검증 준비와 승인·재승인 직전에 각각 확인한다. 인프라의 검증 상태·승인 GET에서는 Tenant DB만 읽고, 기록이 없거나 만료됐으면 보류 응답을 마친 뒤 별도로 갱신한다. 같은 종료 건의 중복 요청은 합친다. 주기 작업을 추가하지 않는다(공통 규격 3.2).
+- [API-RNT-55](../rental/Rent_API명세서.md#api-rnt-55)의 전환 차수 우선 규칙을 따른다. 검증 시각과 Tenant의 마지막 정상 확인 시각(`rentalCheckedAt`), 인프라 요청 판정 시각(`checkedAt`)은 구분한다. 미통과·미전환·무효화도 정상 확인한 상태로 남기되 철거를 보류한다. 현재 종료 건의 유효한 전환 차수이고 마지막 정상 확인이 한국 날짜로 당일이며 0~10분 전일 때만 대조에 쓴다.
+- 200 기록 없음은 0건·전원 탈퇴·미배포로 보지 않는다. 기록 없음, 대상 불일치, 누락·모순, 조회 실패는 구분하고 정상 확인 시각을 갱신하지 않는다. 다음 요청에서 다시 확인할 수 있다. 회원·대여 번호, 인증정보와 응답 원문은 저장하거나 로그에 남기지 않는다.
 
 **API-ACC-55의 결과를 API-TNT-18로 옮기는 대응**
 
@@ -2408,7 +2417,7 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 
 - 정리 확인의 세 조회는 종료 적용 번호를 함께 보내 '종료 반영'을 확인한다. 미반영이면 0건이어도 통과로 보지 않는다(F-TNT-12 E2).
 - 등록 취소(준비 이력 없는 종료)는 세 조회를 하지 않는다(F-TNT-12).
-- API-STT-03·API-MIL-15는 정리 완료 뒤 실제 완료일을 기준으로 조회한다(D-TNT-51). 정리 확인(`moduta.tenant.cleanup-check-cron`)과 증빙 재조회(`moduta.tenant.cutoff-verification-cron`)를 분리한다. 후자는 정리 완료 시각을 갱신하지 않는다. 중앙 상세 인수와 전환은 지역 rental 운영 작업이 [API-RNT-53](../rental/Rent_API명세서.md#api-rnt-53)·[54](../rental/Rent_API명세서.md#api-rnt-54)로 기록한다. 전환 뒤 실제 조회 결과는 [EV-INF-04](#gateway-evidence)로 대조한다.
+- API-STT-03·API-MIL-15는 정리 완료 뒤 조회한다(D-TNT-51). 각 대상의 조회를 시작할 때 시도 번호(`check_id`)를 발급한다. 두 API 모두 응답의 `closingDate`가 실제 정리 완료일(KST)과 일치하고 대조가 완료돼야 해당 시도에 `PASS`를 기록한다. 어느 한쪽이라도 최신 시도(대상별 최대 `check_id`)에서 완료를 확인하지 못하면 이전 `PASS`를 쓰지 않고 철거를 보류한 뒤 다음 날 다시 확인한다. 정리 확인(`moduta.tenant.cleanup-check-cron`)과 증빙 재조회(`moduta.tenant.cutoff-verification-cron`)를 분리한다. 후자는 정리 완료 시각을 갱신하지 않는다. 중앙 상세 인수와 전환은 지역 rental 운영 작업이 [API-RNT-53](../rental/Rent_API명세서.md#api-rnt-53)·[54](../rental/Rent_API명세서.md#api-rnt-54)로 기록한다. 전환 뒤 실제 조회 결과는 [EV-INF-04](#gateway-evidence)로 대조한다.
 - F-TNT-12에서 tenant가 계정 증빙 제공자 integration과 account를 각각 직접 조회한다. 공통 내부 인증과 추적 번호, `X-Internal-Service: tenant`, 원래 `X-Tenant-ID`와 `endAppliedNo`(실제 종료 적용 번호)를 사용한다. 3초 무응답·부분 응답·종료 번호 불일치는 보류한다. 제공자는 자체 기록만 읽는다. [API-ACC-63](../account/Account_API명세서.md#api-acc-63) 인수와 [API-ACC-78](../account/Account_API명세서.md#api-acc-78) 명단 전송은 integration이 수행한다.
 - 양쪽의 지역·종료 번호·기관과 이관 범위(`legacyOrgId`, `migrationRef`) 집합을 확인한다. 각 범위에서 `totalCount`(10진 문자열), 배열 길이와 중복 없는 `accountRequestId` 집합이 같아야 한다. 인수 0건도 양쪽 모두 명시한 `"0"`과 빈 배열이 필요하다. 이관 자체가 없는 경우는 두 곳 모두 범위 없음이 확인되어야 한다.
 - 각 번호의 `handoverRef`와 `receivedAt`이 일치하고 지역 `lookupVerifiedAt`이 인수 시각 이상이어야 한다. account에서만 `isTakenOver=true`와 해당 인수 증빙의 `storedResult`(CREATED·LINKED·HELD·REJECTED·CLOSED·NONE)를 확인한다. NONE도 증빙이 맞으면 통과하되 등록·이관 성공에서 제외한다.
@@ -2997,7 +3006,7 @@ payload의 원본은 발행 서비스의 문서다. 여기서는 쓰는 필드�
 | `regionalDetailStatus`, `regionalForwardCount`, `centralDetailStatus` | 정수 410, 0, 200. 같은 시민·이용 내역으로 대조 |
 | `otherTenantsPassed`, `checkedAt` | 다른 지자체 실제 처리와 혼입 없음 확인 후 true, 개별 확인 시각은 최종 확인 시각 이하 |
 
-담당자·승인 시각·설정·요청별 응답과 전달 기록은 인프라가 증빙 번호별로 관리한다. Tenant는 원본 저장소를 직접 읽지 않는다. 현재 종료 적용 번호는 tenant의 실제 종료 이력, 인수 검증 차수와 전환 여부는 지역 rental 운영 작업이 확인한 API-RNT-53·54 기록, 대상 Pod와 설정은 인프라의 독립 관측·승인 근거와 대조한다. EV-INF-04 자체를 대조 원본으로 사용하지 않는다. 최신 원본을 확인할 수 없거나 일치하지 않으면 승인하지 않는다. EV-INF-05를 먼저 받으면 무효화 기록을 남긴다. 이미 무효화한 증빙은 늦은 EV-INF-04로 복원하지 않는다.
+담당자·승인 시각·설정·요청별 응답과 전달 기록은 인프라가 증빙 번호별로 관리한다. Tenant는 원본 저장소를 직접 읽지 않는다. 현재 종료 적용 번호는 tenant의 실제 종료 이력, 인수 검증 차수와 전환 여부는 [API-RNT-55로 확인한 중앙 rental 기록](#tnt-rental-check), 대상 Pod와 설정은 인프라의 독립 관측·승인 근거와 대조한다. EV-INF-04 자체를 대조 원본으로 사용하지 않는다. 최신 원본을 확인할 수 없거나 일치하지 않으면 승인하지 않는다. EV-INF-05를 먼저 받으면 무효화 기록을 남긴다. 이미 무효화한 증빙은 늦은 EV-INF-04로 복원하지 않는다.
 
 **인프라 연동 검증 사례**
 
@@ -3097,7 +3106,7 @@ F-TNT-10 E2(policy의 처리)·E3(앱의 처리), F-TNT-11 E1~E3, F-TNT-12 E1~E3
 | API-TNT-13의 `isDeploymentRequested`와 F-TNT-01 E2 유지 여부 | API-TNT-13 | 한일, 인프라팀 | 실연동 전 |
 | [PR #300](https://github.com/MoDuTa/backend/pull/300)에서 호출자 등록과 공통 이벤트 목록을 반영했다. 전용 토큰·검증 해시 배포와 Kafka 권한 적용, 실제 재시도 그룹 이름, 두 GET의 구현·실연동은 별도다. | 3.6·3.7, 공통 설계 10장 | 한일, 규성, 인프라팀 | 배포 작업 활성화 전 |
 | 철거 실패 확정 후 실제 삭제 범위에 따른 복구 절차와 지연된 최초 결과의 구분 방법 | 3.7·5장 | 한일, 인프라팀 | 복구 절차 적용 전 |
-| 인수 검증 차수·전환 기록 및 승인 설정의 독립 대조 자료 전달 방식, 지역 rental 미배포·이용 내역 0건의 대체 증빙. 합의 전에는 필수 검증을 생략하지 않는다. | 3.7·5장 | 한일, rental, 인프라팀 | 철거 시험 전 |
+| 승인 설정의 독립 대조 자료 전달 방식, 지역 rental 미배포·이용 내역 0건의 대체 증빙. 합의 전에는 필수 검증을 생략하지 않는다. | 3.7·5장 | 한일, rental, 인프라팀 | 철거 시험 전 |
 | EV-INF-03의 `failureReason` 키는 유지한다. 인프라 모의 기준은 CANCELLED·ALREADY_COMPLETED면 null, CANCEL_FAILED면 사유 필수, ALREADY_FAILED면 이전 사유 또는 null이다. 운영 전 대조한다. | 4.8·5장 | 한일, 인프라팀 | #246 |
 | 별도 재조회 간격·횟수, 서버 시계 오차와 철거 결과 재요청 대기 시간. 증빙 원본의 전용 비공개 S3는 제안이며 저장 주체·접근 권한·보존 기간 및 통신 범위 협의가 남았다. | 3.6·3.7·4.9·5장 | 한일, 인프라팀 | 실연동 및 철거 시간 측정 후 |
 | [제안] `tenant:status:{지자체 번호}`는 마지막 저장 또는 만료 시간 갱신부터 180초 후 만료한다. 쓰기는 tenant만 한다. 새 값을 쓸 때 만료 시간도 함께 설정한다. 정기 대조 때는 두 번호와 값이 원본과 여전히 일치하는지 확인하고 만료 시간만 갱신하는 과정을 한 번에 처리한다. 누락 시 이전 재시도 값으로 채우지 않고 원본의 최신 상태를 읽어 복구한다. | F-TNT-13 Redis 지자체 상태 갱신·복구, [API-TNT-29 지자체 최신 상태 확인](#api-tnt-29) | 환우 님(station·integration), 한일 님(tenant·policy), 인프라팀 | Redis 연동 시험 전 |

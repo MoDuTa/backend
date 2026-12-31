@@ -53,6 +53,13 @@ public class DeviceSessionRepository {
                 .update();
     }
 
+    /** 세션 키만 버린다. 대여 번호는 남아 잠금 결과에 담긴다(D-RNT-89). */
+    public void discardKey(String deviceId) {
+        jdbc.sql("UPDATE device_session SET session_key_enc = NULL WHERE device_id = :deviceId")
+                .param("deviceId", deviceId)
+                .update();
+    }
+
     public void delete(String deviceId) {
         jdbc.sql("DELETE FROM device_session WHERE device_id = :deviceId")
                 .param("deviceId", deviceId)

@@ -3,6 +3,7 @@ package com.moduta.simulator.domain.copy;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -57,6 +58,14 @@ public class VirtualBeaconRepository {
                 .param("stationId", stationId)
                 .query((rs, row) -> toStatus(rs))
                 .list();
+    }
+
+    /** 철거한 비콘도 센다. */
+    public int countByIds(Collection<String> beaconIds) {
+        return jdbc.sql("SELECT count(*) FROM virtual_beacon WHERE beacon_id = ANY(:ids)")
+                .param("ids", beaconIds.toArray(String[]::new))
+                .query(Integer.class)
+                .single();
     }
 
     /** 고정 비콘 식별번호 순서로 읽는다(API-SIM-08). null인 조건은 보지 않는다. */

@@ -1,5 +1,6 @@
 package com.moduta.simulator.application.device.mapper;
 
+import com.moduta.simulator.application.device.dto.ActiveAnomalyResult;
 import com.moduta.simulator.application.device.dto.AnomalyResult;
 import com.moduta.simulator.application.device.dto.BeaconResult;
 import com.moduta.simulator.application.device.dto.ConsoleActionResult;
@@ -17,7 +18,7 @@ import org.mapstruct.Mapper;
 import org.mapstruct.NullValueCheckStrategy;
 import org.mapstruct.NullValueMappingStrategy;
 
-/** F-SIM-01·05 가상 단말, 비콘, 준비 상태, 조작 기록을 결과로 바꾼다. */
+/** F-SIM-01·04·05 가상 단말, 비콘, 준비 상태, 조작 기록을 결과로 바꾼다. */
 @Mapper(
         nullValueMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT,
         nullValueCheckStrategy = NullValueCheckStrategy.ALWAYS)
@@ -34,6 +35,8 @@ public interface DeviceResultMapper {
     AnomalyResult toResult(AnomalySetting anomaly);
 
     List<AnomalyResult> toAnomalies(List<AnomalySetting> anomalies);
+
+    List<ActiveAnomalyResult> toActiveAnomalies(List<AnomalySetting> anomalies);
 
     List<CopySyncResult> toCopySyncs(List<CopySync> syncs);
 }
