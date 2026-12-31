@@ -670,6 +670,17 @@ COMMENT ON COLUMN transfer_request.first_request_ref IS '최초 요청 번호. �
 COMMENT ON COLUMN transfer_request.result_hash IS '최초 결과 확인값 [F-ITG-09·10·11·15]';
 COMMENT ON COLUMN transfer_request.account_result IS '계정 정상 접수 결과. WAITING 가입 대기, LINKED 연결, CREATED 종전 생성 기록 [F-ITG-09·11·12]';
 COMMENT ON COLUMN transfer_request.pass_result IS 'Billing이 준 최초 발급 상태 [F-ITG-10·11·12]';
+CREATE TABLE payment_check (
+    request_id varchar(40) PRIMARY KEY REFERENCES transfer_request(request_id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    next_check_at timestamptz NOT NULL DEFAULT now(),
+    failures integer NOT NULL DEFAULT 0 CHECK (failures >= 0),
+    linked_hash varchar(64),
+    checked_hash varchar(64),
+    CONSTRAINT ck_payment_link_evidence CHECK (checked_hash IS NULL OR linked_hash IS NOT NULL)
+);
+COMMENT ON TABLE payment_check IS '기존 결제 미확정 요청별 Payment 보관 만료와 결과 재확인 일정 [F-ITG-10·15]';
+
 COMMENT ON COLUMN transfer_request.original_expires_at IS '만료 미발급(EXPIRED)으로 확정된 이용권의 원래 만료 시각. 본인 이관 진행 조회의 안내에만 씀. 그 밖에는 NULL [F-ITG-09·10]';
 COMMENT ON COLUMN transfer_request.close_reason IS '종료 요청(API-ACC-93) 사유. 개시 뒤 첫 로그인 전 철회만 REVOKED를 POST_OPEN_REVOKED로 변환 [F-ITG-09·15]';
 COMMENT ON COLUMN transfer_request.close_type IS 'Account가 준 종료 구분(closeType). 종료 결과를 받았을 때만 [F-ITG-09·11·12]';
@@ -1078,7 +1089,7 @@ COMMENT ON COLUMN policy_delivery.received_at IS '같은 원본 차수와 PENDIN
 COMMENT ON COLUMN policy_delivery.created_at IS '최초 생성 시각';
 COMMENT ON COLUMN policy_delivery.updated_at IS '마지막 변경 시각';
 
--- 3.32  지역·실제 종료 적용 번호 안에서 기관과 이관별로 네 업무의 최신 번호 집합을 유지한다.
+-- 3.32  지역·실제 종료 적용 번호 안에서 기관과 이관별로 다섯 업무의 최신 번호 집합을 유지한다.
 CREATE TABLE pending_list (
     end_applied_no                      bigint NOT NULL,
     legacy_org_id                       varchar(40) NOT NULL,
@@ -1095,7 +1106,7 @@ COMMENT ON TABLE pending_list IS 'Tenant 재조회를 위한 업무별 미확정
 COMMENT ON COLUMN pending_list.end_applied_no IS '실제 운영 종료 적용 번호 [F-ITG-05·11]';
 COMMENT ON COLUMN pending_list.legacy_org_id IS '원래 기관 번호 [F-ITG-11]';
 COMMENT ON COLUMN pending_list.migration_ref IS '원래 이관 번호 [F-ITG-11]';
-COMMENT ON COLUMN pending_list.operation IS '이용권 승계, 과거 대여, 마일리지 최초 이관 또는 정정 [F-ITG-11]';
+COMMENT ON COLUMN pending_list.operation IS '이용권 승계, 과거 대여, 기존 결제, 마일리지 최초 이관 또는 정정 [F-ITG-11]';
 COMMENT ON COLUMN pending_list.list_version IS '업무별 최초 1. 번호 집합이 달라질 때만 1 증가 [F-ITG-11]';
 COMMENT ON COLUMN pending_list.total_count IS '중복 없는 번호 개수. API에서는 10진 문자열 [F-ITG-11]';
 COMMENT ON COLUMN pending_list.request_ids IS '정렬한 원 요청 번호만 포함한 배열. 명시적 0건은 빈 배열 [F-ITG-11]';
@@ -1680,6 +1691,7 @@ CREATE UNIQUE INDEX uq_tr_close ON transfer_request (origin_id)
 CREATE INDEX ix_tr_batch ON transfer_request (batch_key) WHERE batch_key IS NOT NULL;
 CREATE UNIQUE INDEX uq_tr_open ON transfer_request (item_id)
     WHERE purpose IN ('PASS', 'RENTAL', 'WALLET') AND status NOT IN ('REJECTED', 'ENDED');
+CREATE INDEX ix_tr_origin_all ON transfer_request (origin_id);
 CREATE INDEX ix_tr_member ON transfer_request (member_id, purpose);
 -- 같은 지역·회원번호로 전송 대상을 정할 때 모든 원천을 ix_origin_user로 찾는다.
 -- 전송 직전 지역·회원 단위 트랜잭션 잠금 후 아래 대상과 최초 후보를 다시 대조한다(ERD 3.18).
@@ -2047,12 +2059,12 @@ $policy$;
 CREATE TRIGGER trg_policy_source BEFORE INSERT OR UPDATE ON policy_delivery
     FOR EACH ROW EXECUTE FUNCTION guard_policy_source();
 
--- 3.32  D-ITG-48. F-ITG-11이 종료 범위와 대상 번호 전체를 확인하고 네 행을 한 트랜잭션에 저장한다.
+-- 3.32  D-ITG-48. F-ITG-11이 종료 범위와 대상 번호 전체를 확인하고 다섯 행을 한 트랜잭션에 저장한다.
 ALTER TABLE pending_list
     ADD CONSTRAINT ck_pending_scope CHECK (
         end_applied_no BETWEEN 1 AND 9007199254740991
         AND legacy_org_id COLLATE "C" ~ '^[A-Z0-9_]{1,40}$' AND migration_ref ~ '[^[:space:]]'
-        AND operation IN ('BILLING_SUCCESSION','RENTAL_HISTORY','MILEAGE_MIGRATION','MILEAGE_ADJUSTMENT')
+        AND operation IN ('BILLING_SUCCESSION','RENTAL_HISTORY','PAYMENT_HISTORY','MILEAGE_MIGRATION','MILEAGE_ADJUSTMENT')
     ),
     ADD CONSTRAINT ck_pending_version CHECK (list_version BETWEEN 1 AND 9007199254740991),
     ADD CONSTRAINT ck_pending_count CHECK (total_count >= 0 AND total_count = jsonb_array_length(request_ids));
@@ -2102,8 +2114,8 @@ BEGIN
     SELECT count(*) INTO n FROM pending_list AS p
         WHERE p.end_applied_no = scope_row.end_applied_no AND p.legacy_org_id = scope_row.legacy_org_id
           AND p.migration_ref = scope_row.migration_ref;
-    IF n NOT IN (0, 4) THEN
-        RAISE EXCEPTION '기관과 이관별로 네 업무를 모두 기록하거나 함께 파기해야 합니다.' USING ERRCODE = '23514';
+    IF n NOT IN (0, 5) THEN
+        RAISE EXCEPTION '기관과 이관별로 다섯 업무를 모두 기록하거나 함께 파기해야 합니다.' USING ERRCODE = '23514';
     END IF;
     RETURN NULL;
 END;

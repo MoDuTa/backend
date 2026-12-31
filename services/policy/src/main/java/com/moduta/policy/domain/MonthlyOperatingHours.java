@@ -59,6 +59,16 @@ public final class MonthlyOperatingHours {
         return sorted(byMonth(hours));
     }
 
+    /** F-POL-17 전체 시간표 교체에서 운영시간을 해제한 달도 변경으로 기록한다. */
+    public static List<Integer> changedMonths(JsonNode before, JsonNode after) {
+        var left = byMonth(before);
+        var right = byMonth(after);
+        return java.util.stream.IntStream.rangeClosed(1, 12)
+                .filter(month -> !java.util.Objects.equals(left.get(month), right.get(month)))
+                .boxed()
+                .toList();
+    }
+
     /** 직접 바꾼 달의 누락만 설정 해제다. 직전 버전에서 이어받은 나머지 달은 건드리지 않는다. */
     public static ArrayNode apply(JsonNode before, JsonNode submitted, List<Integer> months) {
         var result = byMonth(before);

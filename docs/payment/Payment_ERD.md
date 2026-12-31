@@ -347,9 +347,10 @@ erDiagram
 | `reflect_request_id` | varchar(40) | N | 없음 | 반영 요청 번호. integration이 준 값 | F-PAY-10 |
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-PAY-03·10 |
 | `user_id` | varchar(40) | N | 없음 | 모두타 회원 번호. 탈퇴한 뒤에도 그대로 둠(D-PAY-28) | F-PAY-03·10 |
+| `legacy_org_id` | varchar(40) | N | 없음 | 기존 기관 식별값(`legacyOrgId`). 영문 대문자·숫자·밑줄 | F-PAY-10 |
 | `source_system_id` | varchar(40) | N | 없음 | 기존 시스템 식별값. 영문 대문자·숫자·밑줄 | F-PAY-10 |
 | `legacy_payment_id` | varchar(80) | N | 없음 | 기존 결제 번호 | F-PAY-10 |
-| `source_pass_id` | varchar(80) | Y | 없음 | 기존 이용권 번호. 선택값(안) | F-PAY-10 |
+| `source_pass_id` | varchar(80) | Y | 없음 | 기존 이용권 번호. 선택값 | F-PAY-10 |
 | `product_name` | varchar(100) | N | 없음 | 상품 이름 | F-PAY-03·10 |
 | `amount` | integer | N | 없음 | 실제로 낸 금액(원) | F-PAY-03·10 |
 | `closed_at` | timestamptz | N | 없음 | 결제 시각. 원본이 날짜까지만 있으면 그날 한국 시간 0시 | F-PAY-03·10 |
@@ -358,7 +359,7 @@ erDiagram
 | `method_type` | varchar(20) | N | 없음 | 기존 결제 수단의 공통 분류. 값 목록은 미정(7장) | F-PAY-03·10 |
 | `status` | varchar(20) | N | 'SUCCEEDED' | 결제 상태. 늘 성공. 환불한 결제도 같음 | F-PAY-03·10 |
 | `refund_completed_at` | timestamptz | Y | 없음 | 환불 시각. 환불한 결제만. 원본이 날짜까지만 있으면 그날 한국 시간 0시 | F-PAY-03·10 |
-| `refund_completed_at_precision` | varchar(10) | Y | 없음 | 환불 시각의 정밀도(안) | F-PAY-03·10 |
+| `refund_completed_at_precision` | varchar(10) | Y | 없음 | 환불 시각의 정밀도 | F-PAY-03·10 |
 | `refund_amount` | integer | Y | 없음 | 환불 금액(원) | F-PAY-03·10 |
 | `content_hash` | varchar(64) | N | 없음 | 받은 내용의 해시. 같은 번호나 같은 원본이 다른 내용으로 오면 거절 | F-PAY-10 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -368,9 +369,9 @@ erDiagram
 |---|---|---|---|---|
 | PK | `pk_migrated_payment` | `payment_id` | 기존 서비스 결제 식별 | D-PAY-26 |
 | UNIQUE | `uq_migpay_request` | `(reflect_request_id)` | 반영 요청 번호 하나에 한 건. 저장 결과 조회에도 씀 | D-PAY-27 |
-| UNIQUE | `uq_migpay_origin` | `(tenant_id, source_system_id, legacy_payment_id)` | 같은 원본은 한 번만 저장. 다른 반영 요청 번호로 동시에 와도 한 건만 생김 | D-PAY-27, NF-PAY-02 |
+| UNIQUE | `uq_migpay_origin` | `(legacy_org_id, source_system_id, legacy_payment_id)` | 같은 원본은 한 번만 저장. 반영 요청 번호가 달라도, 지자체 번호가 바뀌어도, 두 요청이 동시에 와도 한 건 | D-PAY-27, NF-PAY-02, Integration R-ITG-05 |
 | CHECK | `ck_migpay_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
-| CHECK | `ck_migpay_code` | `source_system_id ~ '^[A-Z0-9_]{1,40}$' AND method_type ~ '^[A-Z0-9_]{1,20}$'` | 기존 시스템 식별값과 결제 수단 분류의 형식 | F-PAY-10 |
+| CHECK | `ck_migpay_code` | `legacy_org_id ~ '^[A-Z0-9_]{1,40}$' AND source_system_id ~ '^[A-Z0-9_]{1,40}$' AND method_type ~ '^[A-Z0-9_]{1,20}$'` | 기존 기관·시스템 식별값과 결제 수단 분류의 형식 | F-PAY-10 |
 | CHECK | `ck_migpay_status` | `status = 'SUCCEEDED'` | 완료된 결제만 저장 | D-PAY-26 |
 | CHECK | `ck_migpay_amount` | `amount > 0` | 0원 결제를 저장하지 않음 | F-PAY-10 |
 | CHECK | `ck_migpay_precision` | `closed_at_precision IN ('SECOND','DATE') AND (closed_at_precision = 'SECOND' OR (closed_at AT TIME ZONE 'Asia/Seoul')::time = '00:00') AND (refund_completed_at_precision IS NULL OR (refund_completed_at_precision IN ('SECOND','DATE') AND (refund_completed_at_precision = 'SECOND' OR (refund_completed_at AT TIME ZONE 'Asia/Seoul')::time = '00:00')))` | 허용된 정밀도만 저장. 날짜까지만 있는 시각은 한국 시간 0시 | D-PAY-29 |
@@ -382,13 +383,13 @@ erDiagram
 
 저장은 이 순서로 합니다(D-PAY-27).
 
-1. `reflect_request_id`로 찾고, 없으면 원본 세 컬럼으로 찾습니다. 있으면 `content_hash`를 비교해 처음 건을 답하거나 거절합니다.
+1. `reflect_request_id`로 찾고, 없으면 원본 세 컬럼으로 찾습니다. 있으면 `content_hash`를 비교하고 다르면 거절합니다. `reflect_request_id`로 찾은 건은 `tenant_id`와 `user_id`도 비교하고, 하나라도 다르면 거절합니다. 원본으로 찾은 건은 `user_id`를 비교하고, 다르면 최종 거절로 답합니다(F-PAY-10 E4). 모두 같으면 처음 건을 답합니다.
 2. 없으면 보관 기간을 확인합니다. `GREATEST(closed_at, refund_completed_at)`에 한국 시간으로 5년을 더한 때가 지났으면 저장하지 않고 최종 거절로 답합니다.
 3. `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 들어간 행이 0이면 동시에 온 요청이 먼저 저장한 것이므로 1을 다시 합니다.
 
-최종 거절과 다른 반영 요청 번호로 온 같은 원본의 번호는 저장하지 않습니다. 최종 거절은 integration이 가진 시각으로 알 수 있어 남기지 않습니다(D-PAY-28). 저장 결과 조회는 `tenant_id`와 `reflect_request_id` 목록으로 찾고, 행이 없으면 '없음'입니다.
+최종 거절과 다른 반영 요청 번호로 온 같은 원본의 번호는 저장하지 않습니다. 보관 기간이 지난 최종 거절은 integration이 가진 시각으로 알 수 있어 남기지 않습니다(D-PAY-28). 회원 번호가 다른 최종 거절은 저장한 건이 있는 동안 다시 와도 같은 답이 나오고, 그 건을 지운 뒤에는 보관 기간이 지나 역시 최종 거절입니다. 저장 결과 조회는 `tenant_id`와 `reflect_request_id` 목록으로 찾고, 행이 없으면 '없음'입니다.
 
-`content_hash`는 회원 번호, 지자체 번호, 기존 시스템 식별값, 기존 결제 번호, 기존 이용권 번호, 상품 이름, 결제 금액, 결제 시각, 결제 시각의 정밀도, 기존 결제 수단, 결제 수단 분류, 환불 시각, 환불 시각의 정밀도, 환불 금액을 이 순서로 줄바꿈(LF)으로 이어 만든 SHA-256의 16진 소문자 64자입니다. 없는 값은 빈 값이고, 시각은 UTC로 바꿔 마이크로초로 반올림합니다(Rent ERD 3.34와 같은 방식). 반영 요청 번호는 넣지 않습니다. 넣으면 같은 원본이 다른 번호로 왔을 때 내용이 다르다고 봅니다.
+`content_hash`는 기존 기관 식별값, 기존 시스템 식별값, 기존 결제 번호, 기존 이용권 번호, 상품 이름, 결제 금액, 결제 시각, 결제 시각의 정밀도, 기존 결제 수단, 환불 시각, 환불 시각의 정밀도, 환불 금액을 이 순서로 줄바꿈(LF)으로 이어 만든 SHA-256의 16진 소문자 64자입니다. 없는 값은 빈 값이고, 시각은 UTC로 바꿔 마이크로초로 반올림합니다(Rent ERD 3.34와 같은 방식). 반영 요청 번호는 넣지 않습니다. 넣으면 같은 원본이 다른 번호로 왔을 때 내용이 다르다고 봅니다. 지자체 번호도 넣지 않습니다. 넣으면 다시 참여해 번호가 바뀐 지자체의 같은 결제를 내용이 다르다고 봅니다. 회원 번호는 따로 비교해 사유를 나누고, 결제 수단 분류는 integration의 대응표에 따라 달라질 수 있어 비교하지 않습니다(D-PAY-27).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -405,7 +406,7 @@ erDiagram
 | `payment.source_id`, `payment_item.source_item_id` | billing · 원 업무 번호는 구매 주문 번호 또는 미납 결제 요청 번호, 원 업무 항목 번호는 구매 주문 번호 또는 미납 번호(Billing D-BIL-49, [Billing ERD](../billing/Billing_ERD.md) 4장) | F-PAY-05 결제 생성 요청 | 없음. 같은 번호의 재요청은 입력을 비교(F-PAY-05 E1) | 없음 |
 | `refund.refund_reason_id` | billing · 환불 사유 번호. 이용권 환불이면 환불 시도 번호, 차액 환불이면 `{대여 번호}:{확정 차수}:{시도 순번}` | F-PAY-06 결제 환불 요청 | 없음. 같은 번호의 재요청은 입력을 비교(F-PAY-06 E1) | F-PAY-09 월 대사·환불 대조 자료 제공으로 billing·settlement가 대조 |
 | `tenant_id`, `user_id` | tenant · 지자체 번호, account · 회원 번호 | billing이 요청에 담아 줌. `migrated_payment`는 integration이 담아 줌 | 없음 | 없음 |
-| `migrated_payment`의 나머지 받은 값 | integration · 반영 요청 번호와 기존 서비스의 결제 원본 | F-PAY-10 기존 서비스 결제 저장 요청 | 없음. 같은 번호나 같은 원본의 재요청은 `content_hash`를 비교(F-PAY-10 E2) | F-PAY-10의 저장 결과 조회로 integration이 확인 |
+| `migrated_payment`의 나머지 받은 값 | integration · 반영 요청 번호와 기존 서비스의 결제 원본 | F-PAY-10 기존 서비스 결제 저장 요청 | 없음. 같은 번호나 같은 원본의 재요청은 `content_hash`와 `user_id`를 비교하고, 같은 번호면 `tenant_id`도 비교. `method_type`은 비교하지 않음(F-PAY-10 E2·E4) | F-PAY-10의 저장 결과 조회로 integration이 확인. 철거 전에는 tenant도 확인(D-PAY-30) |
 
 payment가 발급해 billing에 주는 결제 번호, 항목 번호, 환불 번호는 UUIDv7 36자이고 billing ERD가 `varchar(40)`으로 저장합니다.
 
@@ -438,4 +439,3 @@ payment가 발급해 billing에 주는 결제 번호, 항목 번호, 환불 번�
 | 예상 건수의 실제 숫자 | 2장, 색인 | 기획·운영 | 이용 규모 가정이 정해질 때 |
 | `mock_card`에 넣는 값의 목록과 길이. 결제 시뮬레이터가 받는 값 그대로 40자로 잡음. 모의 카드는 여섯 종류(Simulator R-SIM-04)이고 코드가 정해지면 CHECK를 더함 | `payment.mock_card`, F-PAY-01 요청 | 규성(simulator ERD) | simulator ERD 작성 때 |
 | `method_type`의 값 목록. 정해지면 CHECK를 값 목록으로 바꿈 | `migrated_payment.method_type`, API-PAY-15 | 규성, 환우(integration) | 지자체 자료의 결제 수단 목록을 받은 뒤 |
-| `source_pass_id`를 NULL로 둘 수 있게 하는 것(안), `refund_completed_at_precision`(안) | `migrated_payment`, API-PAY-15 | 규성, 환우(integration) | integration이 결제 전송을 구현하기 전 |

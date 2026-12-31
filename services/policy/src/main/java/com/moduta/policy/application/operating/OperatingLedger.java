@@ -14,7 +14,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
-/** F-POL-07·08·11 운영 정책 버전과 변경 원장. 관할 잠금을 잡은 호출자의 트랜잭션에서 발행 대기까지 저장한다. */
+/** F-POL-07·08·11·17 운영 정책 버전과 변경 원장. 관할 잠금을 잡은 호출자의 트랜잭션에서 발행 대기까지 저장한다. */
 @Component
 @RequiredArgsConstructor
 public class OperatingLedger {
@@ -25,7 +25,13 @@ public class OperatingLedger {
     private final NoticeRequests notices;
 
     public void initial(String tenantId, LocalVersion version, OffsetDateTime now) {
-        saveVersion(null, new Change("", tenantId, version, "REGISTER", 1, numbers.next(), now), null);
+        saveVersion(null, new Change("", tenantId, version, "REGISTER", 1, numbers.next(), now), null, true);
+    }
+
+    void registerImport(CurrentUser actor, String tenantId, LocalVersion version, String baseVersionId, long changeNo) {
+        var change = new Change(
+                "API-POL-22", tenantId, version, "REGISTER", changeNo, numbers.next(), version.effectiveAt());
+        saveVersion(actor, change, baseVersionId, true);
     }
 
     public void save(
@@ -53,19 +59,24 @@ public class OperatingLedger {
             }
             default -> throw new IllegalArgumentException("저장할 수 없는 검토 결과입니다: " + outcome);
         };
-        saveVersion(actor, new Change(apiId, tenantId, version, action, changeNo, numbers.next(), now), previous);
+        boolean writeProducts = !"RECALCULATE".equals(action)
+                || !version.products().equals(Objects.requireNonNull(previous).products());
+        saveVersion(
+                actor,
+                new Change(apiId, tenantId, version, action, changeNo, numbers.next(), now),
+                previous == null ? null : previous.versionId(),
+                writeProducts);
     }
 
-    private void saveVersion(@Nullable CurrentUser actor, Change change, @Nullable LocalVersion previous) {
+    private void saveVersion(
+            @Nullable CurrentUser actor, Change change, @Nullable String previousId, boolean writeProducts) {
         boolean recalculated = "RECALCULATE".equals(change.action());
         LocalVersion version = change.version();
-        String previousId = previous == null ? null : previous.versionId();
         if (!recalculated) {
             insertDocument(actor, change, previousId);
         }
         saveRule(change);
-        if (!recalculated
-                || !version.products().equals(Objects.requireNonNull(previous).products())) {
+        if (writeProducts) {
             saveProducts(change, recalculated);
         }
         append(actor, change);

@@ -223,9 +223,9 @@ COMMENT ON COLUMN rental_fee.confirmed_at IS '확정한 시각 [F-RNT-03·07]';
 COMMENT ON COLUMN rental_fee.billing_result IS 'billing 처리 결과. 받기 전에는 NULL [F-RNT-22]';
 COMMENT ON COLUMN rental_fee.reject_reason IS '최종 거절 사유. billing이 준 값 그대로 [F-RNT-22]';
 COMMENT ON COLUMN rental_fee.result_at IS '결과를 받은 시각. 더 큰 차수의 반영 완료로 멈춘 차수는 그 시각 [F-RNT-22]';
-COMMENT ON COLUMN rental_fee.send_count IS '요금 확정·정정(EV-RNT-02)을 보낸 횟수 [F-RNT-22]';
+COMMENT ON COLUMN rental_fee.send_count IS '요금 확정·정정(EV-RNT-02)을 처음 보낸 것과 스케줄이 다시 보낸 횟수. 막힌 이용자의 재시도로 보낸 것은 세지 않음(D-RNT-232) [F-RNT-22]';
 COMMENT ON COLUMN rental_fee.next_send_at IS '다음에 다시 보낼 시각. 결과를 받으면 NULL [F-RNT-22]';
-COMMENT ON COLUMN rental_fee.delay_alerted_at IS '30분(안)이 지나 요금 반영 지연 이상 건을 남긴 시각(D-RNT-85) [F-RNT-22]';
+COMMENT ON COLUMN rental_fee.delay_alerted_at IS '요금 반영 지연을 ROOT 운영 알림에 담아 알린 시각. 지연됐어도 아직 알리지 않았으면 비어 있음. 이상 건을 남긴 시각이 아님(D-RNT-231) [F-RNT-22]';
 COMMENT ON COLUMN rental_fee.created_at IS '생성 시각';
 COMMENT ON COLUMN rental_fee.updated_at IS '최종 변경 시각';
 
@@ -696,14 +696,14 @@ CREATE TABLE external_request (
     CONSTRAINT pk_external_request PRIMARY KEY (request_type, request_id)
 );
 COMMENT ON TABLE external_request IS 'report·field-ops·bike가 번호를 붙여 보낸 요청의 처리 결과';
-COMMENT ON COLUMN external_request.request_type IS '요청 종류 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.request_id IS '요청의 번호. 종류마다 다름 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.bike_no IS '대상 자전거 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.observed_at IS '현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) [F-RNT-07·24·25]';
-COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업에도 넣음(D-RNT-195) [F-RNT-07·24]';
-COMMENT ON COLUMN external_request.result_code IS '확정한 결과 코드. 거절이면 거절 사유 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.result IS '처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.processed_at IS '처리 시각 [F-RNT-07·21·24·25]';
+COMMENT ON COLUMN external_request.request_type IS '요청 종류 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.request_id IS '요청의 번호. 종류마다 다름 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.bike_no IS '대상 자전거 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.observed_at IS '현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업(D-RNT-195)과 report의 다른 요청(D-RNT-234)에도 넣음 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.result_code IS '확정한 결과 코드. 거절이면 거절 사유 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.result IS '처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.processed_at IS '처리 시각 [F-RNT-05·06·07·21·24·25]';
 COMMENT ON COLUMN external_request.created_at IS '생성 시각';
 COMMENT ON COLUMN external_request.updated_at IS '최종 변경 시각';
 
@@ -731,7 +731,7 @@ COMMENT ON COLUMN anomaly.anomaly_type IS '종류 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.bike_no IS '자전거 식별번호 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.station_id IS '대여소 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.related_id IS '관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 [F-RNT-15]';
-COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193) [F-RNT-15·16·22·30]';
+COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 ''종류:대여 번호:차수''(D-RNT-231·233) [F-RNT-15·16·22·30]';
 COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
@@ -1306,7 +1306,7 @@ ALTER TABLE user_report
 -- external_request
 ALTER TABLE external_request
     ADD CONSTRAINT ck_extreq_type CHECK (
-        request_type IN ('THEFT_REPORT','BREAKDOWN','NOT_FOUND','LOCATION_FIX','SCAN','INBOUND','RECOVERY_FAIL','FIELD_FAULT','REPAIR_DONE','REPORT_DECISION')
+        request_type IN ('UNLOCK_FAIL','RETURN_FAIL','THEFT_REPORT','BREAKDOWN','NOT_FOUND','LOCATION_FIX','SCAN','INBOUND','RECOVERY_FAIL','FIELD_FAULT','REPAIR_DONE','REPORT_DECISION')
     );  -- 허용된 요청 종류
 ALTER TABLE external_request
     ADD CONSTRAINT ck_extreq_decision CHECK (
@@ -1481,6 +1481,8 @@ CREATE INDEX ix_fee_resend ON rental_fee (next_send_at)
     WHERE billing_result IS NULL;  -- 1분 주기로 다시 보낼 차수 찾기(한 번에 500건(안))
 CREATE INDEX ix_fee_unsettled ON rental_fee (rental_id)
     WHERE billing_result IS NULL;  -- 정리 전 남은 대여 수와 반영 지연 확인
+CREATE INDEX ix_fee_delay_alerted ON rental_fee (delay_alerted_at)
+    WHERE delay_alerted_at IS NOT NULL;  -- 마지막으로 알린 시각과 그때 반영 전이던 대여 수 찾기(D-RNT-231)
 CREATE INDEX ix_endrec_started ON rental_end_record (started_on, rental_id);  -- 날짜별 건수와 다시 집계 목록을 이어 받기
 CREATE INDEX ix_endrec_recorded ON rental_end_record (first_recorded_on, rental_id);  -- 적립 대조 목록을 이어 받기
 CREATE INDEX ix_endrec_resent ON rental_end_record (resent_on, rental_id)

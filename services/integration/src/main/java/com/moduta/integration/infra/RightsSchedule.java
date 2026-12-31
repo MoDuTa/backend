@@ -18,6 +18,7 @@ class RightsSchedule {
     @Scheduled(fixedDelayString = "PT1S", initialDelayString = "PT1M")
     @SchedulerLock(name = "F-ITG-10-rights", lockAtMostFor = "PT10M")
     public void execute() {
+        transfer.checkPayments();
         var users = transfer.pendingUsers();
         if (users.isEmpty() || permission.refresh() < 0) return;
         for (String user : users) {

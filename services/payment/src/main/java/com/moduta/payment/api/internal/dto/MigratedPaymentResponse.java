@@ -14,6 +14,7 @@ import org.jspecify.annotations.Nullable;
 public class MigratedPaymentResponse {
     private final String userId;
     private final String tenantId;
+    private final String legacyOrgId;
     private final String sourceSystemId;
     private final String legacyPaymentId;
     private final @Nullable String sourcePassId;

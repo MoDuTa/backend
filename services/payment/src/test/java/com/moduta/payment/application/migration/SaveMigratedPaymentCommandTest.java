@@ -20,12 +20,11 @@ class SaveMigratedPaymentCommandTest {
     private static final String CLOSED_AT = "2026-04-24T02:05:15+09:00";
 
     @Test
-    @DisplayName("ERD 3.6 내용 해시는 반영 요청 번호를 뺀 값을 적힌 순서로 이어 만든다. 없는 값은 빈 줄이다")
+    @DisplayName("ERD 3.6 내용 해시는 반영 요청 번호, 지자체 번호, 회원 번호, 결제 수단 분류를 뺀 값을 적힌 순서로 이어 만든다. 없는 값은 빈 줄이다")
     void hashesInOrder() throws Exception {
         assertThat(refunded("R1", CLOSED_AT, "2026-05-02").build().contentHash())
                 .isEqualTo(sha256("""
-                U1
-                001
+                ORG_0001
                 SYS_0001
                 L-R1
                 T00001572
@@ -34,14 +33,12 @@ class SaveMigratedPaymentCommandTest {
                 2026-04-23T17:05:15Z
                 SECOND
                 신용카드
-                CARD
                 2026-05-01T15:00:00Z
                 DATE
                 10000"""));
         assertThat(migrated("R1", CLOSED_AT).sourcePassId(null).build().contentHash())
-                .isEqualTo(sha256(
-                        "U1\n001\nSYS_0001\nL-R1\n\n정기권 365일(2시간)\n40000\n2026-04-23T17:05:15Z\nSECOND\n신용카드\nCARD"
-                                + "\n\n\n"));
+                .isEqualTo(sha256("ORG_0001\nSYS_0001\nL-R1\n\n정기권 365일(2시간)\n40000\n2026-04-23T17:05:15Z\nSECOND\n신용카드"
+                        + "\n\n\n"));
     }
 
     @Test
@@ -58,15 +55,14 @@ class SaveMigratedPaymentCommandTest {
     }
 
     @Test
-    @DisplayName("F-PAY-10 E2 반영 요청 번호를 뺀 값은 하나만 달라도 다른 내용이다")
+    @DisplayName("D-PAY-27 기존 자료에서 온 값은 하나만 달라도 다른 내용이고, 반영 요청 번호, 지자체 번호, 회원 번호, 결제 수단 분류는 달라도 같은 내용이다")
     void differsByAnyValue() {
         SaveMigratedPaymentCommand saved =
                 refunded("R1", CLOSED_AT, "2026-05-02").build();
         OffsetDateTime later = OffsetDateTime.parse("2026-05-03T00:00:00+09:00");
 
         assertThat(List.of(
-                        saved.toBuilder().userId("U2").build(),
-                        saved.toBuilder().tenantId("002").build(),
+                        saved.toBuilder().legacyOrgId("ORG_0002").build(),
                         saved.toBuilder().sourceSystemId("SYS_0002").build(),
                         saved.toBuilder().legacyPaymentId("L-R2").build(),
                         saved.toBuilder().sourcePassId(null).build(),
@@ -77,7 +73,6 @@ class SaveMigratedPaymentCommandTest {
                                 .build(),
                         saved.toBuilder().closedAtPrecision(TimePrecision.DATE).build(),
                         saved.toBuilder().legacyMethod("카드").build(),
-                        saved.toBuilder().methodType("ETC").build(),
                         saved.toBuilder().refundCompletedAt(later).build(),
                         saved.toBuilder()
                                 .refundCompletedAtPrecision(TimePrecision.SECOND)
@@ -86,7 +81,13 @@ class SaveMigratedPaymentCommandTest {
                 .extracting(SaveMigratedPaymentCommand::contentHash)
                 .doesNotContain(saved.contentHash())
                 .doesNotHaveDuplicates();
-        assertThat(saved.toBuilder().reflectRequestId("R2").build().contentHash())
+        assertThat(saved.toBuilder()
+                        .reflectRequestId("R2")
+                        .tenantId("015")
+                        .userId("U2")
+                        .methodType("ETC")
+                        .build()
+                        .contentHash())
                 .isEqualTo(saved.contentHash());
     }
 

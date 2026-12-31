@@ -20,6 +20,7 @@ public final class MigratedPaymentCommands {
                 .reflectRequestId(requestId)
                 .userId("U1")
                 .tenantId("001")
+                .legacyOrgId("ORG_0001")
                 .sourceSystemId("SYS_0001")
                 .legacyPaymentId("L-" + requestId)
                 .sourcePassId("T00001572")

@@ -65,6 +65,11 @@ public class PassRideRecorder {
         }
     }
 
+    /** 요금 정정으로 요금 없이 끝난 대여를 사용에서 뺀다. 대여는 첫 요금 확정이 이미 남겼다(F-BIL-12 2단계). */
+    public void recordInvalid(String rentalId, OffsetDateTime now) {
+        usages.invalidateRideIfValid(rentalId, now).ifPresent(passes::refreshPeriod);
+    }
+
     /** 사용 표시가 없는 요청은 해제된 것으로 만들어 두고 이어서 바꾼다. */
     private PassUsage openUsage(Ride ride, OffsetDateTime now) {
         usages.insertReleasedIfAbsent(ride.rentRequestId(), ride.passId(), ride.owner(), now);

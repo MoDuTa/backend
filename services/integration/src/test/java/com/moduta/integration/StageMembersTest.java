@@ -170,6 +170,24 @@ class StageMembersTest {
     }
 
     @Test
+    @DisplayName("F-ITG-08 다른 회원에게 연결된 이용권은 현재 회원의 보류 항목으로 남긴다")
+    void ownerConflict() {
+        var prior = roster();
+        db.sql(
+                        "insert into member_origin(origin_id,source_system_id,legacy_member_id) values('other','SOURCE','different')")
+                .update();
+        db.sql(
+                        "insert into item_origin(item_id,origin_id,kind,legacy_org_id,source_system_id,source_item_id,first_hash) values('prev','other','PASS','ORG','SOURCE','P',repeat('a',64))")
+                .update();
+        service.execute(input("FINAL", "v2", prior, 0, false));
+        assertThat(db.sql(
+                                "select count(*) from migration_item where member_id is not null and status='HELD' and reason_code='ITG_MEMBER_CONFLICT'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    @Test
     @DisplayName("F-ITG-07 준비본과 개인정보 혼입 파일은 회원·거래를 저장하지 않는다")
     void privacy() {
         assertThat(service.execute(input("PRELIMINARY", "v0", "", 0, false)).status())
@@ -280,7 +298,12 @@ class StageMembersTest {
                 "legacyPassId",
                 "P");
         var refund = new TreeMap<>(paid);
+        refund.put("legacyPaymentId", "missing");
         refund.put("paymentStatus", "REFUNDED");
+        var noAmount = new TreeMap<>(refund);
+        noAmount.put("refundedAt", "2026-01-02");
+        var noDate = new TreeMap<>(refund);
+        noDate.put("refundAmount", "50");
         var zero = new TreeMap<>(paid);
         zero.put("legacyPaymentId", "zero");
         zero.put("paidAmount", "0");
@@ -292,6 +315,7 @@ class StageMembersTest {
         absent.put("legacyPaymentId", "absent");
         absent.remove("legacyPassId");
         var blank = new TreeMap<>(absent);
+        blank.put("paidAt", "2026-01-01");
         blank.put("legacyPaymentId", "blank");
         blank.put("legacyPassId", " ");
         in.files()
@@ -299,10 +323,12 @@ class StageMembersTest {
                         "PAYMENT",
                         "s3://demo-bucket/001/members/final/ORG/v2/B/pay.csv",
                         "b".repeat(64),
-                        6,
+                        8,
                         List.of(
                                 new Entry(owner, paid),
                                 new Entry(owner, refund),
+                                new Entry(owner, noAmount),
+                                new Entry(owner, noDate),
                                 new Entry(owner, zero),
                                 new Entry(owner, zeroRefund),
                                 new Entry(owner, absent),
@@ -313,6 +339,11 @@ class StageMembersTest {
                         .single())
                 .isEqualTo(3);
         assertThat(db.sql("select count(*) from exception_case where file_kind='PAYMENT'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+        assertThat(db.sql(
+                                "select count(*) from migration_item where status='EXCLUDED' and reason_code='MISSING_REFUND'")
                         .query(Integer.class)
                         .single())
                 .isEqualTo(3);
@@ -1000,5 +1031,46 @@ class StageMembersTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("ITG_COMPARISON_PENDING");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @DisplayName("D-PAY-26 환불 누락과 같은 번호의 결제는 행 순서와 무관하게 모두 제외한다")
+    void partialRefundDuplicate(boolean reversed) {
+        var in = input("FINAL", "v2", roster(), 0, false);
+        var paid = Map.of(
+                "legacyPaymentId",
+                "mixed",
+                "paidAt",
+                "2026-01-01",
+                "paidAmount",
+                "100",
+                "paymentStatus",
+                "PAID",
+                "paymentMethod",
+                "CARD",
+                "productName",
+                "ticket");
+        var refund = new TreeMap<>(paid);
+        refund.put("paymentStatus", "REFUNDED");
+        var a = new Entry(owner, paid);
+        var b = new Entry(owner, refund);
+        in.files()
+                .add(new File(
+                        "PAYMENT",
+                        "s3://demo-bucket/001/members/final/ORG/v2/B/pay.csv",
+                        "b".repeat(64),
+                        2,
+                        reversed ? List.of(b, a) : List.of(a, b)));
+        assertThat(service.execute(in).status()).isEqualTo("VERIFIED");
+        assertThat(db.sql(
+                                "select count(*) from migration_item where status='EXCLUDED' and reason_code='MISSING_REFUND'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+        assertThat(db.sql("select count(*) from item_origin where kind='PAYMENT'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
     }
 }

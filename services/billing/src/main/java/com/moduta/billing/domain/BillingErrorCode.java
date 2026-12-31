@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 public enum BillingErrorCode implements ErrorCode {
     BIL_INVALID_INPUT(400, "요청 값을 확인해 주세요."),
     BIL_TENANT_REQUIRED(400, "지자체를 선택해 주세요."),
+    BIL_TOO_MANY_IDS(400, "한 번에 물을 수 있는 수를 넘었습니다."),
     BIL_FORBIDDEN(403, "권한이 없습니다."),
     BIL_INTERNAL_FORBIDDEN(403, "허용하지 않은 내부 호출입니다."),
     BIL_USER_NOT_FOUND(404, "이용자를 찾을 수 없습니다."),
@@ -27,6 +28,8 @@ public enum BillingErrorCode implements ErrorCode {
     BIL_PASS_NOT_USABLE(409, "쓸 수 있는 이용권이 없습니다."),
     BIL_PASS_EXPIRED(409, "이용권이 만료됐습니다."),
     BIL_PASS_REFUNDING(409, "환불 중인 이용권입니다."),
+    BIL_SUCCESSION_CONTENT_MISMATCH(409, "같은 번호나 같은 원본에 다른 내용이 들어왔습니다."),
+    BIL_SUCCESSION_CLOSED(409, "운영이 종료된 지자체입니다. 저장 결과 조회만 할 수 있습니다."),
     BIL_TENANT_COPY_MISSING(503, "잠시 후 다시 시도해 주세요.");
 
     private final int status;

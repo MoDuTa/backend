@@ -3,6 +3,7 @@ package com.moduta.rental.regional.domain.anomaly;
 import com.moduta.common.core.number.BusinessNumbers;
 import java.time.OffsetDateTime;
 import java.util.Optional;
+import java.util.TimeZone;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -13,6 +14,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 @RequiredArgsConstructor
 public class AnomalyRepository {
+
+    private static final TimeZone KOREA = TimeZone.getTimeZone("Asia/Seoul");
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
@@ -33,7 +36,7 @@ public class AnomalyRepository {
                 .param("stationId", anomaly.stationId())
                 .param("relatedId", anomaly.relatedId())
                 .param("dedupeKey", anomaly.dedupeKey())
-                .param("evidence", json.writeValueAsString(anomaly.evidence()))
+                .param("evidence", json.writer().with(KOREA).writeValueAsString(anomaly.evidence()))
                 .param("occurredAt", anomaly.occurredAt())
                 .update();
     }
@@ -71,5 +74,26 @@ public class AnomalyRepository {
                 .param("memo", memo)
                 .param("now", now)
                 .update();
+    }
+
+    /** 요금 반영이 끝난 대여의 요금 반영 지연을 시스템이 닫는다(D-RNT-85). */
+    public void closeFeeDelay(String rentalId, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE anomaly SET status = 'CLOSED', closed_by = 'SYSTEM', closed_at = :now
+                WHERE anomaly_type = 'FEE_DELAY' AND status = 'OPEN' AND related_id = :rentalId
+                """).param("rentalId", rentalId).param("now", now).update();
+    }
+
+    /** 반영을 기다리는 차수가 없는데 열려 있는 요금 반영 지연을 모두 닫는다. 다른 쪽이 닫는 중인 것은 기다리지 않는다. */
+    public void closeSettledFeeDelays(OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE anomaly SET status = 'CLOSED', closed_by = 'SYSTEM', closed_at = :now
+                WHERE anomaly_id IN (
+                    SELECT a.anomaly_id FROM anomaly a
+                    WHERE a.anomaly_type = 'FEE_DELAY' AND a.status = 'OPEN'
+                      AND NOT EXISTS (SELECT 1 FROM rental_fee f
+                                      WHERE f.rental_id = a.related_id AND f.billing_result IS NULL)
+                    FOR UPDATE OF a SKIP LOCKED)
+                """).param("now", now).update();
     }
 }

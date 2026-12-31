@@ -211,6 +211,59 @@ class TakeOverMigrationIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-29 P2 등록 전 PASS 확인 보류 건은 계정 연결 없이 인수하고 재전송에도 최초 증빙만 남긴다")
+    void takeOverPassHold() throws Exception {
+        jdbc.sql("""
+            INSERT INTO migration_source(source_id,tenant_id,source_system_id,legacy_member_key,phone_cipher)
+            VALUES ('held','001','SYS',repeat('f',64),decode('01'||repeat('00',37),'hex'))
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_match(check_id,tenant_id,source_id,phone_key,phone_key_version,result,input_hash)
+            VALUES ('001','001','held',repeat('e',64),1,'CLEAR',repeat('e',64))
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_request(request_id,tenant_id,migration_id,check_id,source_id,input_hash,
+                                          first_result,first_reason,status,hold_reason,held_at)
+            VALUES ('pass','001','batch','001','held',repeat('e',64),'HELD','PASS_REQUIRED','HELD','PASS_REQUIRED',now())
+            """).update();
+        end();
+        var c = new TakeOverMigration.Command("ORG", "batch", List.of(new TakeOverMigration.Item("pass", AT, "HELD")));
+        var first = passHoldProof(c);
+        assertThat(first.handoverRef()).isNotBlank();
+        assertThat(first.receivedAt()).isNotNull();
+        assertThat(passHoldProof(c)).isEqualTo(first);
+        assertThat(jdbc.sql("SELECT count(*) FROM handover_proof WHERE tenant_id='001' AND request_id='pass'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+    }
+
+    private TakeOverMigration.Reply passHoldProof(TakeOverMigration.Command c) throws Exception {
+        var response = call(c).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items.length()").value(1))
+                .andExpect(jsonPath("$.data.items[0].accountRequestId").value("pass"))
+                .andExpect(jsonPath("$.data.items[0].isTakenOver").value(true))
+                .andExpect(jsonPath("$.data.items[0].storedResult").value("HELD"))
+                .andReturn()
+                .getResponse();
+        assertThat(count("""
+            request_id='pass' AND status='HELD' AND hold_reason='PASS_REQUIRED'
+            AND account_id IS NULL AND final_result IS NULL AND stored_result='HELD'
+            AND source_id IN (SELECT source_id FROM migration_source WHERE source_id='held' AND account_id IS NULL)
+            """)).isOne();
+        assertThat(jdbc.sql("SELECT account_id FROM account")
+                        .query(String.class)
+                        .list())
+                .containsExactly("pending");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        return json.treeToValue(
+                json.readTree(response.getContentAsByteArray()).at("/data/items/0"), TakeOverMigration.Reply.class);
+    }
+
+    @Test
     @DisplayName("F-ACC-29 P2 대기·보류·접수 거절·기록 없음은 구분하고 응답 유실 뒤 종료돼도 최초 증빙을 유지한다")
     void replay() {
         jdbc.sql("""

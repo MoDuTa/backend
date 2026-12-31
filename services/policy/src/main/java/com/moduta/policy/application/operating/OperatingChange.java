@@ -174,7 +174,7 @@ record OperatingChange(
         return List.copyOf(result);
     }
 
-    private static ObjectNode validateRule(JsonNode submitted, boolean changesHours) {
+    static ObjectNode validateRule(JsonNode submitted, boolean changesHours) {
         require(submitted.isObject());
         var rule = NODES.objectNode();
         integer(submitted, rule, "chargeUnitMinutes", 1, false);

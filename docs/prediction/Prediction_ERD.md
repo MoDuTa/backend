@@ -1,7 +1,7 @@
 # 예측(prediction) 서비스 ERD
 
 - 서비스와 담당 · prediction(예측) / 규성
-- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) F-PRD-01~08, D-PRD-01~42
+- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) F-PRD-01~08, D-PRD-01~44
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_prediction`, 예시 `r001_prediction` / DB 계정 `r001_prediction_app`
 - 실행용 정의 · [Prediction_ERD.sql](./Prediction_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다. 지자체 001용 예시이고, 다른 지역에는 스키마 이름의 세 자리 번호만 바꿔 똑같이 적용합니다
 
@@ -203,9 +203,9 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 1. 유일 제약. 같은 예측 기준 시각의 회차, 같은 대여소·차수의 재고 기록, 같은 대여 번호의 이용 기록, 같은 예측값의 오차가 두 번 들어가지 않게 합니다. `INSERT … ON CONFLICT DO NOTHING`의 들어간 행 수로 진행 여부를 정합니다.
 2. 조건을 건 갱신. `UPDATE … WHERE base_at = ? AND api_type = ? AND status = 'RUNNING'`, `… WHERE station_version < ?`, `… WHERE last_policy_seq < ?`처럼 읽은 값을 조건에 넣고, 바뀐 행이 1일 때만 다음 일(결과 저장, 이벤트 기록, 경보 요청)을 합니다. 스케줄은 ShedLock으로 한 pod만 실행하지만 이 조건은 그대로 둡니다(D-PRD-18, 공통 규격 10장 `shedlock`).
 
-10분 주기 스케줄이 두 pod에서 함께 돌면 `refresh_run`에 먼저 들어간 쪽만 field-ops와 예측 API를 부릅니다. 예측 오차 계산(F-PRD-05 7단계)은 회차를 잡지 못한 pod에서 돌더라도 PK 때문에 결과가 같습니다.
+10분 주기 스케줄이 두 pod에서 함께 돌면 `refresh_run`에 먼저 들어간 쪽만 field-ops와 예측 API를 부릅니다. 예측 오차 계산(F-PRD-05 7단계)은 회차를 잡은 pod가 재고·이용 이벤트를 다 처리한 것을 확인한 회차에만 합니다(D-PRD-44). 앞 회차의 7단계가 늦게 끝나 겹치더라도 PK 때문에 예측값마다 한 행만 남습니다.
 
-**기준값을 두는 곳.** 기능명세서 0.5의 기준값(갱신 주기 10분, 회차를 시작하는 시각 2분 30초 전, 입력을 모으는 시각 2분 전, AI를 부르는 시각, 전체 계획 주기 2시간, 응답 대기 30초, 예측값 구간 30·60·120분, 오차 계산 시점, 운행 현황 유효 시간, 갱신 중단 기준 30분, 내보내기 시각 03:00과 올리기 마감 03:50, 보존 90일)은 테이블에 두지 않고 배포 설정에 둡니다. 이유는 셋입니다. 지역마다 다르게 정하거나 화면에서 고치는 기능이 없습니다. 주기처럼 AI팀과 정한 "(안)" 값이 섞여 있어 1월 9일 실험 뒤 모든 지역에 한꺼번에 바뀝니다. 값이 바뀌어도 이미 저장한 행은 그때의 값(유효 구간의 시작과 끝, 구간의 분, 구간 끝 시각)을 행 안에 갖고 있어 다시 계산할 필요가 없습니다. 같은 이유로 검사 제약에 10분·30분·120분 같은 숫자를 넣지 않았습니다.
+**기준값을 두는 곳.** 기능명세서 0.5의 기준값(갱신 주기 10분, 회차를 시작하는 시각 2분 30초 전, 입력을 모으는 시각 2분 전, AI를 부르는 시각, 재고·이용 이벤트를 기다리는 시간 20초, 전체 계획 주기 2시간, 응답 대기 30초, 예측값 구간 30·60·120분, 오차 계산 시점, 운행 현황 유효 시간, 갱신 중단 기준 30분, 내보내기 시각 03:00과 올리기 마감 03:50, 보존 90일)은 테이블에 두지 않고 배포 설정에 둡니다. 이유는 셋입니다. 지역마다 다르게 정하거나 화면에서 고치는 기능이 없습니다. 주기처럼 AI팀과 정한 "(안)" 값이 섞여 있어 1월 9일 실험 뒤 모든 지역에 한꺼번에 바뀝니다. 값이 바뀌어도 이미 저장한 행은 그때의 값(유효 구간의 시작과 끝, 구간의 분, 구간 끝 시각)을 행 안에 갖고 있어 다시 계산할 필요가 없습니다. 같은 이유로 검사 제약에 10분·30분·120분 같은 숫자를 넣지 않았습니다.
 
 ### 3.1 station_copy
 
@@ -335,7 +335,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 최신 값을 `stock_history`와 나눈 것은 시민 지도 조회(F-PRD-01)와 갱신 입력(F-PRD-05 3단계)이 대여소마다 한 행만 읽게 하려는 것입니다. 이 행이 없는 대여소는 갱신 입력에 재고를 빈 값(null)으로 넣고, 포화도 단계는 예측 불가로 보입니다(R-PRD-01·03).
 
-갱신 입력의 재고는 입력을 모으는 시각(`refresh_run.snapshot_at`)까지의 값입니다. `station_stock.changed_at < :입력을 모으는 시각`이면 이 행의 값을 쓰고, 그 뒤에 바뀐 대여소만 `stock_history`에서 `changed_at < :입력을 모으는 시각`인 가장 큰 차수를 찾습니다(`ix_shist_station_time`). 그런 행이 없으면 재고 기록이 없는 것으로 봅니다. 이용 건수(3.6)와 끝을 같게 하려는 것입니다(D-PRD-19). 입력을 만드는 때까지 받은 행을 모두 씁니다. 받은 시각은 조건에 넣지 않습니다.
+갱신 입력의 재고는 입력을 모으는 시각(`refresh_run.snapshot_at`)까지의 값입니다. `station_stock.changed_at < :입력을 모으는 시각`이면 이 행의 값을 쓰고, 그 뒤에 바뀐 대여소만 `stock_history`에서 `changed_at < :입력을 모으는 시각`인 가장 큰 차수를 찾습니다(`ix_shist_station_time`). 그런 행이 없으면 재고 기록이 없는 것으로 봅니다. 이용 건수(3.6)와 끝을 같게 하려는 것입니다(D-PRD-19). 입력을 만드는 때까지 받은 행을 모두 씁니다. 받은 시각은 조건에 넣지 않습니다. 재고 변경 이벤트의 처리가 밀렸는지는 이 표의 `changed_at`이나 `updated_at`으로 가리지 않고 컨슈머의 소비 위치로 봅니다. 대여와 반납이 없으면 며칠 동안 바뀌지 않는 것이 정상이기 때문입니다. 20초(안)를 기다려도 밀렸으면 이 값을 보내지 않고 세 호출을 `FAILED`·`STOCK_LAGGED`로 끝냅니다(D-PRD-43).
 
 ### 3.5 stock_history
 
@@ -375,7 +375,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 | INDEX | `ix_usage_station_time` | `(station_id, usage_type, occurred_at)` | 대여소별 직전 10·30·60분 건수와 구간의 실제 건수 세기 | D-PRD-05, 부록 B.1 |
 | INDEX | `ix_usage_time` | `(occurred_at)` | 지자체 전체를 한 번에 세기, 보존 기간이 지난 행 지우기 | 0.5 |
 
-`INSERT … ON CONFLICT DO NOTHING`. 건수는 저장하지 않고 호출할 때 `occurred_at >= :입력을 모으는 시각 - 구간 AND occurred_at < :입력을 모으는 시각`으로 셉니다(예측 기준 시각 2분 전, D-PRD-19). 구간 시작이 `prediction_state.collect_started_at`보다 앞서면 그 구간은 세지 않고 빈 값(null)으로 보냅니다(D-PRD-20). 입력을 만들 때 이용 이벤트 컨슈머가 입력을 모으는 시각 30초(안) 전까지 따라오지 못했으면 세 구간을 모두 세지 않고 빈 값으로 보내고 `refresh_run.is_usage_lagged`를 true로 남깁니다(D-PRD-27). 10·30·60분이 겹치는 누적이라 미리 집계한 표를 두면 구간이 바뀔 때마다 다시 만들어야 합니다. 회차마다 최근 60분 범위만 읽으므로 색인 범위 조회 한 번으로 끝납니다.
+`INSERT … ON CONFLICT DO NOTHING`. 건수는 저장하지 않고 호출할 때 `occurred_at >= :입력을 모으는 시각 - 구간 AND occurred_at < :입력을 모으는 시각`으로 셉니다(예측 기준 시각 2분 전, D-PRD-19). 구간 시작이 `prediction_state.collect_started_at`보다 앞서면 그 구간은 세지 않고 빈 값(null)으로 보냅니다(D-PRD-20). 20초(안)를 기다려도 이용 이벤트 컨슈머가 입력을 모으는 시각 30초(안) 전까지 보낸 이벤트를 다 처리하지 못했거나 재시도 토픽에 남은 이용 이벤트가 있으면 세 구간을 모두 세지 않고 빈 값으로 보내고 `refresh_run.is_usage_lagged`를 true로 남깁니다(D-PRD-27). 10·30·60분이 겹치는 누적이라 미리 집계한 표를 두면 구간이 바뀔 때마다 다시 만들어야 합니다. 회차마다 최근 60분 범위만 읽으므로 색인 범위 조회 한 번으로 끝납니다.
 
 반납이 아닌 종료와 '정정' 표시가 붙은 대여 종료는 저장하지 않습니다(F-PRD-03 3단계).
 
@@ -788,11 +788,13 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 | CHECK | `ck_fcerr_values` | `horizon_min > 0 AND actual_rent >= 0 AND actual_return >= 0 AND (actual_stock IS NULL OR actual_stock >= 0)` | 실제 값은 음수가 아님 | R-PRD-07 |
 | INDEX | `ix_fcerr_station` | `(station_id, base_at)` | 한 대여소의 오차 조회 | F-PRD-02 |
 
-`INSERT … ON CONFLICT DO NOTHING`. 대상은 `forecast`에서 `horizon_end_at <= now() - 10분(안)`이고 이 표에 행이 없는 것입니다. 기준 시각이 `prediction_state.collect_started_at`보다 앞선 예측값은 실제 건수를 셀 수 없어 오차를 남기지 않고, 확보율에서 빠진 표본으로 셉니다(R-PRD-07).
+`INSERT … ON CONFLICT DO NOTHING`. 대상은 `forecast`에서 `horizon_end_at <= :회차의 예측 기준 시각 - 10분(안)`이고 이 표에 행이 없는 것입니다. `now()`와 비교하지 않는 것은 늦게 실행된 회차가 입력을 모으는 시각(`refresh_run.snapshot_at`)보다 뒤에 끝난 구간까지 고르지 않게 하려는 것입니다. 기준 시각이 `prediction_state.collect_started_at`보다 앞선 예측값은 실제 건수를 셀 수 없어 오차를 남기지 않고, 확보율에서 빠진 표본으로 셉니다(R-PRD-07).
+
+입력을 모으는 시각까지 보낸 재고·이용 이벤트를 다 처리하지 못했거나 소비 위치를 확인하지 못한 회차에는 넣지 않습니다(F-PRD-05 E14, D-PRD-44). 그 판단은 회차를 잡은 pod가 실행 중에만 들고 있고 컬럼으로 남기지 않습니다. 건너뛴 예측값은 이 표에 행이 없는 채로 남으므로 따라잡은 뒤의 첫 회차가 위 조건으로 함께 고릅니다. 오래 밀렸다가 따라잡으면 대상이 많으므로 예측 기준 시각이 이른 것부터 회차(`base_at`)마다 나눠 커밋합니다. 하나가 실패해도 로그를 남기고 나머지를 계속합니다. 넣지 못한 것은 다음에 계산하는 회차가 다시 고릅니다.
 
 평균 절대 오차는 저장하지 않고 조회할 때 `avg(abs(rent_error))`처럼 계산합니다(R-PRD-07). 오차를 `forecast`의 컬럼으로 두지 않은 것은 큰 표의 행을 나중에 고치지 않고 넣기만 하려는 것이고, '한 번만'을 PK로 막으려는 것입니다.
 
-`truck_net_change`와 `is_mileage_on`은 오차를 남길 때 한 번 계산해 둡니다. 내보내기(F-PRD-08)가 이 값을 그대로 읽으므로 같은 날짜의 파일을 다시 만들어도 내용이 같습니다.
+`truck_net_change`와 `is_mileage_on`은 오차를 남길 때 한 번 계산해 둡니다. 내보내기(F-PRD-08)가 이 값을 그대로 읽으므로, 이미 남긴 오차는 같은 날짜의 파일을 다시 만들어도 값이 같습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -826,7 +828,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 
 **이어지는 실패의 경보(D-PRD-36).** `UPDATE export_run SET status = 'FAILED', finished_at = now() WHERE export_type = ? AND target_date = ? AND status = 'RUNNING'`의 바뀐 행이 1이고, 같은 자료의 바로 전날(`target_date - 1`) 행이 `FAILED`나 `RUNNING`이면 같은 트랜잭션에서 보낸 날을 남깁니다. `STATION_MASTER`는 `UPDATE prediction_state SET station_master_alert_date = :오늘 WHERE station_master_alert_date IS NULL OR station_master_alert_date < :오늘`이고, `FORECAST_ERROR`는 `forecast_error_alert_date`에 같은 문장을 씁니다. 이 갱신의 바뀐 행도 1일 때만 EV-COM-01(`PRD_EXPORT_FAILED`)을 `outbox_event`에 넣습니다. `:오늘`은 대상 날짜가 아니라 실행하는 날(한국 날짜)입니다. 그래서 끝나지 않은 전날 행을 닫으면서 보낸 날에는 이번 대상이 또 실패해도 보내지 않습니다. 아직 예측을 시작하지 않은 지자체는 `prediction_state`에 행이 없을 수 있으므로, 내보내기를 시작할 때도 `INSERT … ON CONFLICT DO NOTHING`으로 만들어 둡니다(3.8). 이 경보는 이번 대상 날짜와, 다음 날 실행이 `FAILED`로 닫는 `STATION_MASTER` 행에만 적용합니다. 다시 만들다 또 실패한 지난 날짜에는 보내지 않습니다. 실행이 날마다 죽어도 다음 날 닫을 때 알게 됩니다. 전날 행이 없으면(그날 실행하지 않음) 보내지 않습니다.
 
-**같은 파일.** 파일 이름이 자료 종류·지자체 번호·날짜로 정해지고 올릴 때 덮어씁니다. 예측 오차 자료는 `forecast`와 `forecast_error`에 저장된 값만 읽고 정렬 순서가 정해져 있어, 두 번 만들어도 같은 내용입니다(D-PRD-23).
+**같은 파일.** 파일 이름이 자료 종류·지자체 번호·날짜로 정해지고 올릴 때 덮어씁니다. 예측 오차 자료는 `forecast`와 `forecast_error`에 저장된 값만 읽고 정렬 순서가 정해져 있어, 저장된 값이 그대로면 두 번 만들어도 같은 내용입니다(D-PRD-23). 실패한 날짜를 다시 만들 때는 그사이 남긴 오차도 들어갑니다(D-PRD-44).
 
 **대여소 기준정보 파일을 만들지 정하는 법.** 공개 자료 번호를 먼저 맞춘 뒤 봅니다. `station_copy`에 `updated_at`이 직전 `SUCCEEDED`인 `STATION_MASTER` 행의 `started_at` − 10분(안)보다 늦은 행이 있거나 성공한 행이 없으면 만듭니다. 없거나 사본이 비어 있으면 `NO_CHANGE`로 끝냅니다. 10분을 두는 것은 파일을 읽을 때 아직 커밋되지 않은 변경의 `updated_at`이 `started_at`보다 앞설 수 있기 때문입니다. 그래서 바뀐 다음 날 같은 내용을 한 번 더 올릴 수 있습니다.
 
@@ -914,7 +916,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 | UNIQUE | `uq_call_request` | `(request_id)` | 요청 번호 하나에 호출 하나 | D-PRD-15 |
 | UNIQUE | `uq_call_policy_seq` | `(api_type, policy_seq)` | API 안에서 정책 순번 하나에 호출 하나. 받는 쪽이 순번으로 앞뒤를 가림 | R-PRD-05, NF-PRD-04 |
 | CHECK | `ck_call_status` | `api_type IN ('FORECAST','MILEAGE','TRUCK') AND status IN ('RUNNING','SUCCEEDED','FAILED') AND (status = 'RUNNING') = (finished_at IS NULL)` | 허용된 종류와 상태만 저장하고 진행 중일 때만 종료 시각이 빔 | D-PRD-18·39 |
-| CHECK | `ck_call_reason` | `(status = 'RUNNING' AND reason IS NULL) OR (status = 'SUCCEEDED' AND (reason IS NULL OR reason = 'NO_TARGET_STATION')) OR (status = 'FAILED' AND reason IS NOT NULL AND reason IN ('API_TIMEOUT','API_ERROR','BAD_RESPONSE','NO_RESULT','ABANDONED','NO_CENTER','NO_BUNDLE'))` | 상태마다 허용된 사유만 저장. 실패에는 사유가 있음 | F-PRD-05 E1·E3·E4·E9·E11 |
+| CHECK | `ck_call_reason` | `(status = 'RUNNING' AND reason IS NULL) OR (status = 'SUCCEEDED' AND (reason IS NULL OR reason = 'NO_TARGET_STATION')) OR (status = 'FAILED' AND reason IS NOT NULL AND reason IN ('API_TIMEOUT','API_ERROR','BAD_RESPONSE','NO_RESULT','ABANDONED','NO_CENTER','NO_BUNDLE','STOCK_LAGGED'))` | 상태마다 허용된 사유만 저장. 실패에는 사유가 있음 | F-PRD-05 E1·E3·E4·E9·E11·E13 |
 | CHECK | `ck_call_request` | `num_nonnulls(request_id, policy_seq, bundle_version) IN (0, 3) AND (request_type IS NOT NULL) = (api_type = 'TRUCK' AND request_id IS NOT NULL) AND (request_type IS NULL OR request_type IN ('FULL_PLAN','TRUCK_TARGETS')) AND (policy_seq IS NULL OR policy_seq >= 1) AND (request_id IS NOT NULL OR attempt_count = 0)` | 요청 번호·정책 순번·묶음 버전은 함께 생기고 요청 종류는 트럭에만 있음. 요청을 만들지 않은 호출은 횟수 0 | D-PRD-15·40 |
 | CHECK | `ck_call_success` | `status <> 'SUCCEEDED' OR (request_id IS NULL AND reason IS NOT NULL) OR (request_id IS NOT NULL AND reason IS NULL AND attempt_count >= 1 AND response_ms IS NOT NULL AND result_station_count >= 1)` | 불러서 성공한 호출에는 응답 시간과 저장한 결과가 있고, 부르지 않고 성공한 호출에는 사유가 있음 | F-PRD-05 5단계·E4 |
 | CHECK | `ck_call_received` | `(status = 'SUCCEEDED' OR result_station_count = 0) AND (status = 'SUCCEEDED' OR reason IS NOT DISTINCT FROM 'NO_RESULT' OR (held_station_count = 0 AND standard_station_count = 0 AND NOT is_partial))` | 실패한 호출에는 저장한 결과가 없음. 재고 기준만 저장한 것은 '적용할 결과 없음'인 전체 계획뿐 | D-PRD-06·42 |
@@ -940,6 +942,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 | `reason` | ABANDONED | 끝나지 않은 채 다음 회차가 닫음. 적용 구간이 끝난 뒤에 응답을 받은 것도 포함 | D-PRD-18 |
 | `reason` | NO_CENTER | 담당 센터를 모르는 대여소를 빼니 남은 예측 대상 대여소가 없어 부르지 않고 실패. 세 호출이 같음 | F-PRD-05 E9 |
 | `reason` | NO_BUNDLE | 묶음 버전을 받지 못해 부르지 않고 실패. 세 호출이 같음 | F-PRD-05 E11, D-PRD-40 |
+| `reason` | STOCK_LAGGED | 재고 이벤트가 밀렸거나 밀렸는지 확인하지 못해 부르지 않고 실패. 세 호출이 같음 | F-PRD-05 E13, D-PRD-43 |
 | `reason` | NO_TARGET_STATION | 예측 대상 대여소가 없어 부르지 않고 성공. 세 호출이 같음 | F-PRD-05 E4 |
 | `request_type` | FULL_PLAN | 전체 계획 | D-PRD-15 |
 | `request_type` | TRUCK_TARGETS | 전체 목표 | D-PRD-15 |

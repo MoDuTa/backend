@@ -97,6 +97,53 @@ class ArrearsRepositoryCustomImpl implements ArrearsRepositoryCustom {
     }
 
     @Override
+    public int reduceIfPayable(String arrearsId, int amount) {
+        return jdbc.sql("""
+                UPDATE arrears SET amount = :amount
+                WHERE arrears_id = :arrearsId AND status = 'UNPAID' AND active_request_id IS NULL AND amount > :amount
+                """)
+                .param("arrearsId", arrearsId)
+                .param("amount", amount)
+                .update();
+    }
+
+    @Override
+    public int cancelIfPayable(String arrearsId, OffsetDateTime canceledAt) {
+        return jdbc.sql("""
+                UPDATE arrears SET amount = 0, status = 'CANCELED', canceled_at = :canceledAt
+                WHERE arrears_id = :arrearsId AND status = 'UNPAID' AND active_request_id IS NULL
+                """)
+                .param("arrearsId", arrearsId)
+                .param("canceledAt", canceledAt)
+                .update();
+    }
+
+    @Override
+    public int reduceIfPaid(String arrearsId, int amount, int refundAmount) {
+        return jdbc.sql("""
+                UPDATE arrears
+                SET amount = :amount, refund_requested_total = refund_requested_total + :refundAmount
+                WHERE arrears_id = :arrearsId AND status = 'PAID'
+                  AND refund_requested_total + :refundAmount <= paid_amount
+                """)
+                .param("arrearsId", arrearsId)
+                .param("amount", amount)
+                .param("refundAmount", refundAmount)
+                .update();
+    }
+
+    @Override
+    public int addRefundedIfRequested(String rentalId, int refundedAmount) {
+        return jdbc.sql("""
+                UPDATE arrears SET refunded_total = refunded_total + :refundedAmount
+                WHERE rental_id = :rentalId AND refunded_total + :refundedAmount <= refund_requested_total
+                """)
+                .param("rentalId", rentalId)
+                .param("refundedAmount", refundedAmount)
+                .update();
+    }
+
+    @Override
     public List<Arrears> findOfUser(
             String userId,
             @Nullable String tenantId,

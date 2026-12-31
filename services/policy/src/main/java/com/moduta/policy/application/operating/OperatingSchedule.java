@@ -482,13 +482,17 @@ final class OperatingSchedule {
             conflicts.add(new Conflict("RULE_MISMATCH", id));
             return;
         }
-        if (present == 0 || !rule.path("feeCap").isNull()) return;
+        if (present > 0 && !fareFits(rule)) conflicts.add(new Conflict("FEE_OUT_OF_RANGE", id));
+    }
+
+    static boolean fareFits(ObjectNode rule) {
+        if (!rule.path("feeCap").isNull()) return true;
         long minutes = rule.path("theftHours").asLong() * 60L;
         int fee = rule.path("unitFee").asInt();
-        if (fee == 0 || minutes <= rule.path("graceMinutes").asLong()) return;
+        if (fee == 0 || minutes <= rule.path("graceMinutes").asLong()) return true;
         long units = Math.ceilDiv(minutes, rule.path("chargeUnitMinutes").asLong());
         // 두 입력이 모두 최댓값이면 곱 자체가 long 범위를 넘을 수 있다.
-        if (units > Integer.MAX_VALUE / fee) conflicts.add(new Conflict("FEE_OUT_OF_RANGE", id));
+        return units <= Integer.MAX_VALUE / fee;
     }
 
     private void checkProducts(LocalVersion row, @Nullable String id) {

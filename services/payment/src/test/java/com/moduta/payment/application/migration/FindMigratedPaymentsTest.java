@@ -71,6 +71,27 @@ class FindMigratedPaymentsTest {
     }
 
     @Test
+    @DisplayName("API-PAY-16 다시 참여한 지자체가 연결로 답을 받은 건은 처음 건의 번호로 물어도 '없음'이고, 처음 지자체로 물으면 나온다")
+    void answersNoneAfterRejoin() {
+        MigratedPaymentResult first = save("R1");
+        String firstId = saveMigratedPayment
+                .execute(migrated("R2", CLOSED_AT)
+                        .legacyPaymentId("L-R1")
+                        .tenantId("015")
+                        .build())
+                .firstReflectRequestId();
+        assertThat(firstId).isEqualTo("R1");
+
+        assertThat(findMigratedPayments.execute("015", List.of("R1", "R2")))
+                .extracting(FindMigratedPaymentsResult::outcome)
+                .containsOnly(MigratedPaymentOutcome.NONE);
+        assertThat(findMigratedPayments.execute("001", List.of("R1")))
+                .singleElement()
+                .satisfies(result ->
+                        assertThat(result.saved()).usingRecursiveComparison().isEqualTo(first));
+    }
+
+    @Test
     @DisplayName("API-PAY-16 한 번에 100개까지 받고 넘으면 거절한다")
     void limitsCount() {
         List<String> ids =

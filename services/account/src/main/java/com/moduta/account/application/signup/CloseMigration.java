@@ -374,7 +374,7 @@ public class CloseMigration {
         deletePendingAccount(owner, time);
     }
 
-    void deletePendingAccount(String owner, Instant time) {
+    private void deletePendingAccount(String owner, Instant time) {
         jdbc.sql("DELETE FROM signup_proof WHERE account_id=?").param(owner).update();
         var applications = jdbc.sql("""
                 DELETE FROM first_login_application WHERE account_id=? RETURNING signup_request_id,status
