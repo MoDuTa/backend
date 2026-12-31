@@ -9,13 +9,9 @@ import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import com.moduta.gateway.limit.RequestLimits;
 import com.moduta.gateway.route.GatewayRules;
 import com.moduta.gateway.session.VerifiedSession;
-import com.nimbusds.jose.*;
-import com.nimbusds.jose.crypto.RSASSASigner;
-import com.nimbusds.jwt.*;
 import java.io.IOException;
 import java.net.*;
 import java.net.http.*;
-import java.security.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.*;
@@ -37,13 +33,14 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Tag("integration")
+@ActiveProfiles("local")
 @org.springframework.context.annotation.Import(com.moduta.common.testsupport.RedisTestConfiguration.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRoutingIntegrationTest {
     static final String USER = UUID.randomUUID().toString(),
             SID = UUID.randomUUID().toString();
     static final HttpClient CLIENT = HttpClient.newHttpClient();
-    static KeyPair pair;
+    static GatewayTestTokens tokens;
     static WireMockServer upstream;
 
     private static final String DEPARTURE_TIMES = "/admin/field-ops/departure-times";
@@ -83,15 +80,10 @@ class GatewayRoutingIntegrationTest {
 
     @DynamicPropertySource
     static void config(DynamicPropertyRegistry props) throws Exception {
-        var generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
-        pair = generator.generateKeyPair();
+        tokens = new GatewayTestTokens();
         upstream = new WireMockServer(wireMockConfig().dynamicPort().bindAddress("127.0.0.1"));
         upstream.start();
-        upstream.stubFor(get(urlEqualTo("/internal/account/signing-keys")).willReturn(okJson("""
-            {"data":{"keys":[{"keyId":"fixture","algorithm":"RS256","use":"CURRENT","validFrom":"2020-01-01T00:00:00Z","publicKey":"%s"}],"issuedAt":"%s"}}
-            """.formatted(
-                        Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()), Instant.now()))));
+        upstream.stubFor(tokens.signingKeys());
         upstream.stubFor(
                 post(urlEqualTo("/internal/account/session-checks")).willReturn(okJson("{\"data\":" + SESSION + "}")));
         upstream.stubFor(any(urlMatching("/(?!internal/).*"))
@@ -158,20 +150,7 @@ class GatewayRoutingIntegrationTest {
     }
 
     private String token(String user, String session, long version, int seconds) throws Exception {
-        Instant now = Instant.now();
-        var jwt = new SignedJWT(
-                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("fixture").build(),
-                new JWTClaimsSet.Builder()
-                        .issuer("account")
-                        .audience("gateway")
-                        .subject(user)
-                        .claim("sessionId", session)
-                        .claim("sessionVersion", version)
-                        .issueTime(Date.from(now.minusSeconds(30)))
-                        .expirationTime(Date.from(now.plusSeconds(seconds)))
-                        .build());
-        jwt.sign(new RSASSASigner(pair.getPrivate()));
-        return "Bearer " + jwt.serialize();
+        return tokens.issue(user, session, version, seconds);
     }
 
     @Test
