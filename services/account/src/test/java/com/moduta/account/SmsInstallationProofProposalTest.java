@@ -88,6 +88,48 @@ class SmsInstallationProofProposalTest {
         }
     }
 
+    // API 명세서 7장의 순서대로 적고 본문과 멱등 키의 해시는 Request.digest와 독립적으로 계산했다.
+    @Test
+    @DisplayName("API-ACC-14 제안 · 재설정 서명 입력은 빈 멱등 키 앞의 LF까지 UTF-8 바이트가 일치한다")
+    void resetMessageBytes() throws GeneralSecurityException {
+        String verificationId = "11111111-1111-4111-8111-111111111111";
+        var request = new Request("RESET", "API-ACC-14", verificationId, verificationId, "{\"label\":\"테스트\"}", "");
+        String expected = """
+                MODUTA-SMS-v1
+                RESET
+                API-ACC-14
+                11111111-1111-4111-8111-111111111111
+                11111111-1111-4111-8111-111111111111
+                22222222-2222-4222-8222-222222222222
+                IFU5ubdnfxnh9-UxuCdz-u7fdxmjxRacmxFBxj55inU
+                """;
+
+        assertThat(request.message("22222222-2222-4222-8222-222222222222")).containsExactly(expected.getBytes(UTF_8));
+    }
+
+    @Test
+    @DisplayName("API-ACC-83 제안 · 복구 서명 입력은 멱등 키 해시 뒤에 LF 없이 UTF-8 바이트가 일치한다")
+    void recoveryMessageBytes() throws GeneralSecurityException {
+        var request = new Request(
+                "RECOVERY",
+                "API-ACC-83",
+                "11111111-1111-4111-8111-111111111111",
+                "33333333-3333-4333-8333-333333333333",
+                "{\"label\":\"테스트\"}",
+                "retry-1");
+        String expected = """
+                MODUTA-SMS-v1
+                RECOVERY
+                API-ACC-83
+                11111111-1111-4111-8111-111111111111
+                33333333-3333-4333-8333-333333333333
+                22222222-2222-4222-8222-222222222222
+                IFU5ubdnfxnh9-UxuCdz-u7fdxmjxRacmxFBxj55inU
+                OZj7242ESqAdA94Js5t7CC4DvuRpxAOHvy_tuBsYg_g""";
+
+        assertThat(request.message("22222222-2222-4222-8222-222222222222")).containsExactly(expected.getBytes(UTF_8));
+    }
+
     private record Proof(String nonce, String signature) {
         @Override
         public String toString() {
