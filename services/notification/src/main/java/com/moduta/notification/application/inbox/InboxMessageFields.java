@@ -17,7 +17,7 @@ final class InboxMessageFields {
             case "THEFT_CONVERTED" -> List.of("endedAt", "feeAmount", "reportableUntil");
             case "ADMIN_CHECKING" -> List.of("rentRequestId", "bikeNo");
             case "LATE_CONFIRMED" -> List.of("bikeNo", "startedAt", "dueAt");
-            case "TENANT_STOPPED" -> List.of("tenantStatus", "appliedNo");
+            case "TENANT_STOPPED" -> List.of("tenantStatus");
             case "COMM_OUTAGE" -> List.of("startedAt", "lostBikeCount");
             case "BIL_CHARGE_CORRECTED" -> List.of("rentalId", "beforeAmount", "afterAmount", "refundAmount");
             case "BIL_DIFF_REFUND_COMPLETED" ->
@@ -32,9 +32,9 @@ final class InboxMessageFields {
             case "BIL_DIFF_REFUND_UNCONFIRMED" -> List.of("caseType", "refundReasonId");
             case "MIL_EARNED" -> List.of("rentalId", "tenantId", "rentPaid", "returnPaid", "totalPaid");
             case "MIL_ALLOCATION_FAILED" -> List.of("targetMonth", "fiscalYear");
-            case "MIL_BUDGET_EXHAUSTED" -> List.of("targetMonth", "tenantId", "remaining", "exhaustSeq");
+            case "MIL_BUDGET_EXHAUSTED" -> List.of("targetMonth", "tenantId", "remaining");
             case "RPT_NEW_REPORT" -> List.of("reportType", "subType", "isRidingAtReport", "isLossInUse");
-            case "RPT_REPLY" -> List.of("changeKind", "reportType", "replySeq");
+            case "RPT_REPLY" -> List.of("changeKind", "reportType");
             case "RPT_THEFT_HOLD_REALERT" -> List.of("receivedAt", "realertScope");
             case "RPT_REPORT_CLOSED" -> List.of("closeReason", "reportType", "bikeNo");
             case "FOP_MANUAL_REASSIGNED",

@@ -13,6 +13,7 @@ import com.moduta.notification.application.inbox.CheckInbox;
 import com.moduta.notification.application.inbox.dto.InboxCommand;
 import com.moduta.notification.application.inbox.dto.InboxCommand.InboxKey;
 import jakarta.validation.constraints.Pattern;
+import java.time.OffsetDateTime;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -24,6 +25,9 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class MeInboxController {
     private static final String UUID_V7 = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+    // PostgreSQL timestamptz의 유한한 최솟값(율리우스일 0)과 마지막 마이크로초다.
+    private static final OffsetDateTime MIN_RECEIVED_AT = OffsetDateTime.parse("-4713-11-24T00:00:00Z");
+    private static final OffsetDateTime MAX_RECEIVED_AT = OffsetDateTime.parse("+294276-12-31T23:59:59.999999Z");
     private final CheckInbox inbox;
     private final CursorCodec cursors;
     private final MeInboxApiMapper mapper;
@@ -80,6 +84,8 @@ public class MeInboxController {
         }
         if (key == null
                 || key.receivedAt() == null
+                || key.receivedAt().isBefore(MIN_RECEIVED_AT)
+                || key.receivedAt().isAfter(MAX_RECEIVED_AT)
                 || key.notificationId() == null
                 || !key.notificationId().matches(UUID_V7)) {
             throw NTF_INVALID_REQUEST.failure();

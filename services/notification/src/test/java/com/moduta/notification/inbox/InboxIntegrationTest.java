@@ -11,7 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.common.web.page.CursorCodec;
 import com.moduta.common.web.testing.TrustedRequests;
+import com.moduta.notification.application.inbox.dto.InboxCommand.InboxKey;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -56,6 +58,9 @@ class InboxIntegrationTest {
 
     @Autowired
     JsonMapper json;
+
+    @Autowired
+    CursorCodec cursors;
 
     private TrustedRequests citizen() {
         return fromGateway().user(CITIZEN, "citizen");
@@ -121,39 +126,39 @@ class InboxIntegrationTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             REPORT | RPT_REPORT_CLOSED | {"closeReason":"INTAKE_DONE","channel":"INBOX"} | {"closeReason":"INTAKE_DONE"}
+            REPORT | RPT_REPLY | {"changeKind":"EDIT","reportType":"BREAKDOWN","replySeq":2} | {"changeKind":"EDIT","reportType":"BREAKDOWN"}
+            RENTAL | TENANT_STOPPED | {"tenantStatus":"PAUSED","appliedNo":3} | {"tenantStatus":"PAUSED"}
+            MILEAGE | MIL_BUDGET_EXHAUSTED | {"targetMonth":"2026-12","tenantId":"001","remaining":"0","exhaustSeq":2} | {"targetMonth":"2026-12","tenantId":"001","remaining":"0"}
             FIELD_OPS | FOP_QUANTITY_CHANGED | {"newQty":2,"assignSeq":7} | {"newQty":2}
             STATION | STN_BEACON_INSPECTION_RECEIVED | {"stationId":"station","hadOpenInspection":false} | {"stationId":"station"}
             """)
-    @DisplayName("API-NTF-08 문구용 값만 반환하고 발송 채널·배정 순서·팝업 판정값은 제외한다")
+    @DisplayName("API-NTF-08 문구용 값만 반환하고 발송 채널·차수·순서·팝업 판정값은 제외한다")
     void onlyMessageFields(String source, String kind, String payload, String expected) throws Exception {
         String id = next();
-        boolean station = source.equals("STATION");
-        boolean driver = source.equals("FIELD_OPS");
-        var user = station
-                ? manager("admin")
-                : driver ? fromGateway().user(DRIVER, "driver").userTenant(SEOUL) : citizen();
+        record Recipient(String type, String target, TrustedRequests user) {}
+        var recipient = switch (source) {
+            case "MILEAGE" ->
+                new Recipient("WEB_ROLE", "CENTRAL_MASTER", fromGateway().user(CENTRAL_MASTER, "admin"));
+            case "STATION" -> new Recipient("WEB_ROLE", "TENANT_MASTER", manager("admin"));
+            case "FIELD_OPS" ->
+                new Recipient(
+                        "APP", "driver", fromGateway().user(DRIVER, "driver").userTenant(SEOUL));
+            default -> new Recipient("APP", "citizen", citizen());
+        };
         jdbc.sql("""
                 INSERT INTO send_request(request_id,source_service,kind,cause_id,tenant_id,target_type,target_id,
                   occurred_at,requested_at,priority,payload)
                 VALUES (?,?,?,?,'001',?,?,?,?,'NORMAL',cast(? AS jsonb))
                 """)
-                .params(
-                        id,
-                        source,
-                        kind,
-                        id,
-                        station ? "WEB_ROLE" : "APP",
-                        station ? "TENANT_MASTER" : driver ? "driver" : "citizen",
-                        RECENT,
-                        RECENT,
-                        payload)
+                .params(id, source, kind, id, recipient.type(), recipient.target(), RECENT, RECENT, payload)
                 .update();
         jdbc.sql("""
                 INSERT INTO inbox_item(notification_id,request_id,tenant_id,title,body,received_at)
                 VALUES (?,?,'001','제목','내용',?)
                 """).params(id, id, RECENT).update();
-        var params =
-                body(open(user, id).andExpect(status().isOk())).path("data").path("params");
+        var params = body(open(recipient.user(), id).andExpect(status().isOk()))
+                .path("data")
+                .path("params");
         assertThat(params).isEqualTo(json.readTree(expected));
     }
 
@@ -367,6 +372,37 @@ class InboxIntegrationTest {
                 .andExpect(jsonPath("$.data.linkStatus").value(mark))
                 .andExpect(jsonPath("$.data.markReason").value(mark))
                 .andExpect(jsonPath("$.data.unreadCount").value(0));
+    }
+
+    private ResultActions pageAfter(String receivedAt) throws Exception {
+        var key = new InboxKey(OffsetDateTime.parse(receivedAt), next());
+        String cursor = cursors.encode(key, "citizen", CITIZEN, null, null);
+        return mvc.perform(get(PATH).with(citizen()).param("cursor", cursor));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "-4713-11-23T23:59:59.999999Z",
+                "+294277-01-01T00:00:00Z",
+                "+1000000-01-01T00:00:00Z",
+                "-4713-11-24T08:59:59.999999+09:00",
+                "+294276-12-31T23:59:59.999999999Z"
+            })
+    @DisplayName("API-NTF-06 PostgreSQL 시각 범위를 벗어난 커서는 400으로 거절한다")
+    void invalidCursorTime(String receivedAt) throws Exception {
+        pageAfter(receivedAt)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("NTF_INVALID_REQUEST"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {"-4713-11-24T00:00:00Z", "+294276-12-31T23:59:59.999999Z", "+294277-01-01T08:59:59.999999+09:00"
+            })
+    @DisplayName("API-NTF-06 PostgreSQL이 저장할 수 있는 양 끝 시각은 커서로 허용한다")
+    void validCursorTime(String receivedAt) throws Exception {
+        pageAfter(receivedAt).andExpect(status().isOk());
     }
 
     @Test
