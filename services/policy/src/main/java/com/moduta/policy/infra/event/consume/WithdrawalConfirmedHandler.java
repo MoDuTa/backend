@@ -20,7 +20,10 @@ public class WithdrawalConfirmedHandler {
     private final EventProcessor events;
     private final BlockWithdrawnConsent block;
 
-    @KafkaListener(topics = "central.account.withdrawal-confirmed")
+    // 모든 Pod가 withdrawal_block을 읽는 판으로 바뀐 뒤에만 수신을 켠다.
+    @KafkaListener(
+            topics = "central.account.withdrawal-confirmed",
+            autoStartup = "#{${moduta.policy.withdrawal.enabled:false} && ${spring.kafka.listener.auto-startup:true}}")
     public void handle(EventEnvelope event) {
         events.process(event, CONFIRMED, payload -> {
             var member = payload.path("userId");
