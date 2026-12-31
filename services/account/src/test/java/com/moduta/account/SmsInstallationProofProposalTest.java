@@ -17,7 +17,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 /** F-ACC-06 시민 비밀번호 재설정·F-ACC-36 시민 아이디 찾기·F-ACC-33 시민 계정 복구.
- * API 명세서 7장의 서명 제안만 합성 키로 비교한다. 현행 API는 이 증빙을 받지 않는다.
+ * API 명세서 7장의 서명 제안만 합성 키로 비교한다. 서버의 설치 검증은 기본으로 꺼져 있다.
  */
 class SmsInstallationProofProposalTest {
     private final String id = UUID.randomUUID().toString();
@@ -31,7 +31,7 @@ class SmsInstallationProofProposalTest {
         registered = decode(installation.getPublic().getEncoded()).orElseThrow();
     }
 
-    private static KeyPair newInstallation() throws GeneralSecurityException {
+    static KeyPair newInstallation() throws GeneralSecurityException {
         var generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(new ECGenParameterSpec("secp256r1"));
         return generator.generateKeyPair();
@@ -61,7 +61,7 @@ class SmsInstallationProofProposalTest {
         assertThat(decode(other.generateKeyPair().getPublic().getEncoded())).isEmpty();
     }
 
-    private record Request(String purpose, String api, String id, String flow, String body, String key) {
+    record Request(String purpose, String api, String id, String flow, String body, String key) {
         byte[] message(String nonce) throws GeneralSecurityException {
             return String.join(
                             "\n",
@@ -130,14 +130,14 @@ class SmsInstallationProofProposalTest {
         assertThat(request.message("22222222-2222-4222-8222-222222222222")).containsExactly(expected.getBytes(UTF_8));
     }
 
-    private record Proof(String nonce, String signature) {
+    record Proof(String nonce, String signature) {
         @Override
         public String toString() {
             return "Proof[redacted]";
         }
     }
 
-    private static Proof sign(KeyPair app, Request request, String nonce) throws GeneralSecurityException {
+    static Proof sign(KeyPair app, Request request, String nonce) throws GeneralSecurityException {
         var signer = Signature.getInstance("SHA256withECDSA");
         signer.initSign(app.getPrivate());
         signer.update(request.message(nonce));

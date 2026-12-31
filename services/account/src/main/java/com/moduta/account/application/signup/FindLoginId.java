@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class FindLoginId {
     private final JdbcClient jdbc;
+    private final SmsInstallation installation;
     private final SignupPhones phones;
     private final PersonalData data;
     private final LoginAudit audit;
@@ -60,6 +61,12 @@ public class FindLoginId {
         String id = CheckLookupPhone.requestId(command.verificationId());
         String name = AccountInputs.identityName(command.name());
         String birth = AccountInputs.birthDate(command.birthDate());
+        try {
+            installation.accept(id, SmsInstallation.Step.FIND_ID, "");
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ACC_CODE_NOT_VERIFIED) throw noMatch();
+            throw e;
+        }
         var result = tx.<Optional<Result>>execute(s -> {
             var current = phones.lock(phone);
             var proof = jdbc.sql("""
@@ -117,7 +124,11 @@ public class FindLoginId {
             audit.changed("LOGIN_ID_LOOKUP", proof.account(), "CITIZEN", proof.account(), null, proof.used());
             return Optional.of(new Result("FOUND", owner.loginId()));
         });
-        return result.orElseThrow(() -> new BusinessException(ACC_CODE_NOT_VERIFIED, "일치하는 계정이 없습니다."));
+        return result.orElseThrow(FindLoginId::noMatch);
+    }
+
+    private static BusinessException noMatch() {
+        return new BusinessException(ACC_CODE_NOT_VERIFIED, "일치하는 계정이 없습니다.");
     }
 
     private boolean matchesRegistration(String account, String phone, String name, String birth) {

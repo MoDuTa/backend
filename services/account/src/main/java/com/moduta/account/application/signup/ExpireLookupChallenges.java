@@ -30,8 +30,11 @@ public class ExpireLookupChallenges {
             "phone_challenge",
             "challenge_id",
             "purpose IN ('FIND_ID','RESET','FIRST_LOGIN','CHANGE','RECOVERY') "
-                    + "AND message_cipher IS NOT NULL AND invalidated_at IS NULL AND used_at IS NULL",
-            "invalidated_at=clock_timestamp(),message_cipher=NULL");
+                    + "AND (installation_cipher IS NOT NULL OR (message_cipher IS NOT NULL AND invalidated_at IS NULL AND used_at IS NULL))",
+            // 설치 자료가 있으면 guard_phone_secret이 미확인 문자도 함께 파기한다. 완료한 인증의 상태는 보존한다.
+            "invalidated_at=CASE WHEN installation_cipher IS NULL THEN clock_timestamp() ELSE invalidated_at END,"
+                    + "message_cipher=CASE WHEN installation_cipher IS NULL THEN NULL ELSE message_cipher END,"
+                    + "installation_cipher=NULL,installation_nonces=NULL");
     private static final Target FIRST_LOGIN = new Target(
             "signup_proof",
             "proof_hash",
@@ -40,6 +43,13 @@ public class ExpireLookupChallenges {
 
     private static final String REMAINING = "SELECT 'MESSAGE' AS kind, challenge_id AS ref" + MESSAGE.eligible()
             + " UNION ALL SELECT 'FIRST_LOGIN', proof_hash" + FIRST_LOGIN.eligible();
+
+    static void discardExpiredMessage(JdbcClient jdbc, String id) {
+        jdbc.sql("UPDATE phone_challenge SET " + MESSAGE.change()
+                        + " WHERE challenge_id=? AND expires_at<=clock_timestamp() AND " + MESSAGE.condition())
+                .param(id)
+                .update();
+    }
 
     public void execute() {
         // 파기나 실패 기록 전에 중단돼도 최초 실행의 기준 시각과 미처리 건수가 남는다.

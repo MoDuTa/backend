@@ -353,7 +353,7 @@ class CitizenPasswordResetIntegrationTest {
     @DisplayName("F-ACC-06 현행 재설정의 로그와 감사·보안 알림에 제안 헤더로 보낸 합성 값이 남지 않는다")
     void proofHeadersStayPrivate(CapturedOutput output) throws Exception {
         member();
-        // 현행 API가 해석하지 않는 헤더이므로 원문 노출 여부만 확인한다.
+        // 기본 설정에서는 설치 헤더를 보내도 수집하지 않는다.
         var key = UUID.randomUUID().toString();
         var nonce = UUID.randomUUID().toString();
         var signature = UUID.randomUUID().toString();
@@ -379,6 +379,10 @@ class CitizenPasswordResetIntegrationTest {
                                 json.writeValueAsBytes(new ResetCitizenPassword.Command(PHONE, id, NAME, BIRTH, next))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.result").value("RESET"));
+        assertThat(
+                        count(
+                                "SELECT count(*) FROM phone_challenge WHERE installation_cipher IS NOT NULL OR installation_nonces IS NOT NULL"))
+                .isZero();
         var events = jdbc.sql("SELECT payload::text FROM outbox_event WHERE event_type IN ('EV-ACC-06','EV-ACC-11')")
                 .query(String.class)
                 .list();

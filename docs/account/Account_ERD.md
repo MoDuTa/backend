@@ -647,9 +647,12 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36
 | `invalidated_at` | timestamptz | Y | 없음 | 교체 또는 취소 | 01·06·24·30·32·33·36 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 01·06·24·30·32·33·36 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 01·06·24·30·32·33·36 |
+| `installation_cipher` | bytea | Y | 없음 | 발급한 설치 공개키와 절차 식별값의 암호문. 설치 검증을 켠 RESET·FIND_ID·RECOVERY만 사용 | 06·24·33·36 |
+| `installation_nonces` | jsonb | Y | 없음 | 접수한 설치 서명 nonce의 요청별 SHA-256 대조값 배열. 만료 정리·계정 분리 시 암호문과 함께 파기 | 06·24·33·36 |
 
 | 구분 | 이름 | 정의 | 목적 | 근거 |
 |---|---|---|---|---|
+| CHECK | `ck_phone_challenge_installation` | `CHECK ( (installation_cipher IS NULL AND installation_nonces IS NULL) OR (installation_cipher IS NOT NULL AND purpose IN ('RESET','FIND_ID','RECOVERY') AND octet_length(installation_cipher)>37 AND substring(installation_cipher from 1 for 1)=decode('01','hex') AND (installation_nonces IS NULL OR jsonb_typeof(installation_nonces)='array')))` | 설치 검증을 켠 세 목적의 암호문과 nonce 배열만 허용 | R-ACC-04 |
 | CHECK | `ck_phone_challenge_cipher` | `CHECK ((message_cipher IS NULL OR (octet_length(message_cipher) > 37 AND substring(message_cipher from 1 for 1)=decode('01','hex'))))` | AES-256-GCM 봉투의 형식 번호와 최소 길이 | D-ACC-75~77 |
 | CHECK | `ck_phone_challenge_phone_key_version` | `CHECK (phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991)` | HMAC-SHA256 소문자 16진수와 키 버전 동시 관리 | D-ACC-75~77 |
 | PK | `pk_phone_challenge` | `PRIMARY KEY (challenge_id)` | 행 식별 | F-ACC-01·06·24·30·32·33·36 |
@@ -660,6 +663,8 @@ Octomo 인증 요청 및 일회용 확인 · F-ACC-01·06·24·30·32·33·36
 | INDEX | `ix_phone_challenge_quota` | `(phone_key_version,phone_key,purpose,created_at)` | 시도 제한 | F-ACC-01·06·24·30·32·33·36 |
 
 trg_challenge_epoch는 발급 시 현재 검색 버전만 허용한다. 인증 목적·기한·대상·검색값과 버전·결합값은 발급 후 고정한다. trg_phone_secret은 실패 5회와 만료 뒤 소비, 사용·무효화 후 재사용을 차단하며 확인·무효화 때 본문을 비운다.
+
+R-ACC-04 설치 검증을 켠 경우에만 요청 발급 때 공개키와 절차 식별값을 함께 암호화한다. 발급 뒤 키를 교체할 수 없다. 문자 확인·최종 요청마다 유효한 서명의 nonce 대조값을 같은 행에 조건부로 한 번만 추가한다. 확인·소비·무효화 뒤에도 최초 5분 안에는 상태 확인과 복구 결과 재조회에 사용한다. 만료 즉시 사용을 막고 만료 조회 또는 F-ACC-24 미완료 가입·만료 자료 정리에서 문자와 함께 파기한다. 계정 분리 시 두 열도 즉시 비운다. 장기 재조회 자료를 따로 두지 않는다.
 
 F-ACC-29 이관 회원 일괄 등록 A1에서 첫 로그인 전 계정을 파기하거나 F-ACC-09 시민 회원 탈퇴·F-ACC-26 시민 탈퇴 결과 재확인에서 탈퇴를 확정할 때 마지막 이관 건과 프로필 정리 후 대상 연결을 끊는다. 탈퇴 때는 같은 회원의 확정 요청도 확인한다. 한도 기간이 지난 행은 삭제한다. 남은 행은 인증 요청 번호를 임의 번호로 바꾸고 계정·자격 버전·본문·시도 및 확인·사용 기록을 지운다. `binding_hash`는 빈 문자열로 바꾸고 무효화해 재사용을 막는다. 번호 검색값·버전·목적·발급 시각으로만 한도를 계산한다. 한국 날짜가 바뀌고 발급 후 60초도 지난 행은 F-ACC-24에서 정리한다.
 

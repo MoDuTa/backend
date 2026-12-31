@@ -339,6 +339,13 @@ CREATE TABLE phone_challenge (
   invalidated_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  installation_cipher bytea,
+  installation_nonces jsonb,
+  CONSTRAINT ck_phone_challenge_installation CHECK (
+    (installation_cipher IS NULL AND installation_nonces IS NULL) OR
+    (installation_cipher IS NOT NULL AND purpose IN ('RESET','FIND_ID','RECOVERY')
+      AND octet_length(installation_cipher)>37 AND substring(installation_cipher from 1 for 1)=decode('01','hex')
+      AND (installation_nonces IS NULL OR jsonb_typeof(installation_nonces)='array'))),
   CONSTRAINT ck_phone_challenge_cipher CHECK ((message_cipher IS NULL OR (octet_length(message_cipher) > 37 AND substring(message_cipher from 1 for 1)=decode('01','hex')))),
   CONSTRAINT ck_phone_challenge_phone_key_version CHECK (phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991),
   CONSTRAINT pk_phone_challenge PRIMARY KEY (challenge_id),
@@ -364,6 +371,8 @@ COMMENT ON COLUMN phone_challenge.used_at IS '개별 업무에서 소비';
 COMMENT ON COLUMN phone_challenge.invalidated_at IS '교체 또는 취소';
 COMMENT ON COLUMN phone_challenge.created_at IS '생성 시각';
 COMMENT ON COLUMN phone_challenge.updated_at IS '최종 변경 시각';
+COMMENT ON COLUMN phone_challenge.installation_cipher IS '발급한 설치 공개키와 절차 식별값의 암호문. 설치 검증을 켠 RESET·FIND_ID·RECOVERY만 사용';
+COMMENT ON COLUMN phone_challenge.installation_nonces IS '접수한 설치 서명 nonce의 요청별 SHA-256 대조값 배열. 만료 정리·계정 분리 시 암호문과 함께 파기';
 CREATE INDEX ix_phone_challenge_quota ON phone_challenge (phone_key_version,phone_key,purpose,created_at);
 COMMENT ON INDEX ix_phone_challenge_quota IS '시도 제한';
 
@@ -388,11 +397,31 @@ BEGIN
     NEW.account_id:=NULL;
     NEW.credential_version:=NULL;
     NEW.binding_hash:='';
+    NEW.installation_cipher:=NULL;
+    NEW.installation_nonces:=NULL;
     NEW.message_cipher:=NULL;
     NEW.attempt_count:=0;
     NEW.verified_at:=NULL;
     NEW.used_at:=NULL;
     NEW.invalidated_at:=clock_timestamp();
+  ELSIF NEW.installation_cipher IS DISTINCT FROM OLD.installation_cipher
+     OR NEW.installation_nonces IS DISTINCT FROM OLD.installation_nonces THEN
+    -- R-ACC-04. 인증 상태와 별개로 접수한 nonce만 추가하거나 만료한 설치 자료만 파기한다.
+    IF OLD.installation_cipher IS NULL
+       OR (to_jsonb(NEW) - ARRAY['installation_cipher','installation_nonces'])
+          IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['installation_cipher','installation_nonces'])
+    THEN RAISE EXCEPTION 'invalid installation transition' USING ERRCODE='23514'; END IF;
+    IF NEW.installation_cipher IS NULL AND NEW.installation_nonces IS NULL AND clock_timestamp()>=OLD.expires_at THEN
+      IF OLD.message_cipher IS NOT NULL THEN
+        NEW.message_cipher:=NULL;
+        NEW.invalidated_at:=clock_timestamp();
+      END IF;
+    ELSIF NEW.installation_cipher IS DISTINCT FROM OLD.installation_cipher OR NEW.installation_nonces IS NULL
+       OR NOT NEW.installation_nonces @> coalesce(OLD.installation_nonces,'[]'::jsonb)
+    THEN RAISE EXCEPTION 'invalid installation proof' USING ERRCODE='23514';
+    -- 행이 바뀌지 않은 채 잠금 대기 중 기한을 넘긴 경우에도 서명을 접수하지 않는다.
+    ELSIF clock_timestamp()>=OLD.expires_at THEN RETURN NULL;
+    END IF;
   ELSE
     IF (NEW.challenge_id,NEW.phone_key,NEW.phone_key_version,NEW.purpose,NEW.account_id,NEW.credential_version,NEW.binding_hash,NEW.expires_at)
        IS DISTINCT FROM (OLD.challenge_id,OLD.phone_key,OLD.phone_key_version,OLD.purpose,OLD.account_id,OLD.credential_version,OLD.binding_hash,OLD.expires_at)

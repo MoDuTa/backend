@@ -65,6 +65,7 @@ public class StartPhoneVerification {
                 """).params(Timestamp.from(now), purpose, flowHash).update();
         return challenges.store(
                 request,
+                flow,
                 flowHash + proofHash,
                 subject == null ? null : subject.account(),
                 subject == null ? null : subject.version());

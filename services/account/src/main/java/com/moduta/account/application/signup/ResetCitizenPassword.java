@@ -19,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class ResetCitizenPassword {
     private final JdbcClient jdbc;
+    private final SmsInstallation installation;
     private final SignupPhones phones;
     private final PersonalData data;
     private final Passwords passwords;
@@ -55,6 +56,7 @@ public class ResetCitizenPassword {
                 AccountInputs.birthDate(c.birthDate()),
                 c.newPassword());
         AccountInputs.password(input.newPassword());
+        installation.accept(input.verificationId(), SmsInstallation.Step.RESET, "");
         return reset(input);
     }
 

@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class CheckLookupPhone {
     private final JdbcClient jdbc;
+    private final SmsInstallation installation;
     private final PersonalData data;
     private final OctomoClient octomo;
     private final TransactionTemplate tx;
@@ -68,6 +69,7 @@ public class CheckLookupPhone {
     private Result check(String verificationId, @Nullable String flowId, boolean firstLogin) {
         String id = requestId(verificationId);
         String flow = flowId == null ? null : requestId(flowId);
+        if (!firstLogin) installation.accept(id, SmsInstallation.Step.CHECK, "");
         var request = tx.<Optional<Challenge>>execute(s -> {
                     var row = load(id, firstLogin);
                     if (row == null) return Optional.empty();
