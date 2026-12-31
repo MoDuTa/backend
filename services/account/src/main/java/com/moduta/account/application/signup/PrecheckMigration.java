@@ -82,8 +82,11 @@ public class PrecheckMigration {
 
     // 새 상태를 처리할 수 있는 판의 배포를 먼저 확인한다. 접수를 꺼도 완료 결과와 기존 요청은 처리한다.
     void requireIntake() {
-        if (!environment.getProperty("moduta.account.migration.intake-enabled", Boolean.class, false))
-            throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+        if (!intakeEnabled()) throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+    }
+
+    boolean intakeEnabled() {
+        return environment.getProperty("moduta.account.migration.intake-enabled", Boolean.class, false);
     }
 
     public Result execute(String tenant, Command c) {
@@ -103,7 +106,15 @@ public class PrecheckMigration {
                 || !topics.topics().contains("withdrawal-confirmed-region-" + tenant))
             throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
         require(c.memberDataRef() != null && !c.memberDataRef().isBlank());
-        String hash = data.digest(
+        String hash = requestHash(tenant, c);
+        var completed = completed(tenant, c, hash);
+        if (completed.isPresent()) return completed.get();
+        requireIntake();
+        return inspect(tenant, c, hash);
+    }
+
+    private String requestHash(String tenant, Command c) {
+        return data.digest(
                 "migration",
                 1,
                 "PRECHECK",
@@ -116,9 +127,42 @@ public class PrecheckMigration {
                 c.migrationRef(),
                 String.join(",", c.sourceSystemIds().stream().sorted().toList()),
                 c.memberDataRef());
-        var completed = completed(tenant, c, hash);
-        if (completed.isPresent()) return completed.get();
-        requireIntake();
+    }
+
+    // E2. 새 등록을 시작하므로 결과 재조회와 달리 목록을 생략할 수 없다.
+    boolean unchanged(String tenant, RegisterMigration.Command batch, String check, String ref) {
+        int records = ref.lastIndexOf("/records/");
+        if (records < 0) return false;
+        String location = ref.substring(0, records) + "/manifest.json";
+        var manifest = files.manifest(tenant, location);
+        if (manifest.sourceSystemIds() == null
+                || manifest.sourceSystemIds().stream().anyMatch(Objects::isNull)) return false;
+        var c = new Command(
+                batch.legacyOrgId(),
+                batch.serviceName(),
+                batch.closureRef(),
+                batch.closureConfirmedAt(),
+                batch.sourceVersion(),
+                batch.migrationRef(),
+                manifest.sourceSystemIds(),
+                location);
+        validateManifest(c, manifest);
+        if (!jdbc.sql("""
+                SELECT EXISTS(SELECT FROM migration_check WHERE tenant_id=? AND check_id=? AND status='DONE'
+                    AND migration_id=? AND request_hash=? AND NOT is_replay_purged)
+                """)
+                .params(tenant, check, c.migrationRef(), requestHash(tenant, c))
+                .query(Boolean.class)
+                .single()) return false;
+        // 목록과 대조가 끝난 경로만 연다. 목록은 그대로 두고 다른 회원의 객체만 교체한 경우도 제외한다.
+        if (!matches(tenant, check, manifest)) return false;
+        for (var e : manifest.members()) {
+            if (!files.member(tenant, e.memberDataRef()).checksum().equals(e.sha256())) return false;
+        }
+        return true;
+    }
+
+    private Result inspect(String tenant, Command c, String hash) {
         var manifest = files.manifest(tenant, c.memberDataRef());
         var systems = validateManifest(c, manifest);
         var directory = c.memberDataRef().substring(0, c.memberDataRef().lastIndexOf('/') + 1);
@@ -215,20 +259,7 @@ public class PrecheckMigration {
         if (purged) throw ACC_MIGRATION_REPLAY_PURGED.failure();
         if (manifest != null) {
             validateManifest(c, manifest);
-            var previous = fingerprints(tenant, check);
-            require(previous.size() == manifest.members().size());
-            for (var e : manifest.members()) {
-                require(e != null
-                        && valid(e.sourceSystemId())
-                        && valid(e.legacyMemberId())
-                        && e.memberDataRef() != null
-                        && e.sha256() != null
-                        && previous.remove(new Fingerprint(
-                                e.sourceSystemId(),
-                                sourceKey(tenant, e.sourceSystemId(), e.legacyMemberId()),
-                                e.issueSeq(),
-                                input(tenant, e.memberDataRef(), e.sha256()))));
-            }
+            require(matches(tenant, check, manifest));
         }
         var problems = jdbc.sql("""
                 SELECT s.source_system_id,s.source_id,s.legacy_member_cipher,s.issue_round,m.result
@@ -261,6 +292,24 @@ public class PrecheckMigration {
                 && manifest.members() != null
                 && !manifest.members().isEmpty());
         return systems;
+    }
+
+    private boolean matches(String tenant, String check, MigrationFiles.Manifest manifest) {
+        var previous = fingerprints(tenant, check);
+        if (previous.size() != manifest.members().size()) return false;
+        for (var e : manifest.members()) {
+            if (e == null
+                    || !valid(e.sourceSystemId())
+                    || !valid(e.legacyMemberId())
+                    || e.memberDataRef() == null
+                    || e.sha256() == null
+                    || !previous.remove(new Fingerprint(
+                            e.sourceSystemId(),
+                            sourceKey(tenant, e.sourceSystemId(), e.legacyMemberId()),
+                            e.issueSeq(),
+                            input(tenant, e.memberDataRef(), e.sha256())))) return false;
+        }
+        return true;
     }
 
     private Set<Fingerprint> fingerprints(String tenant, String check) {

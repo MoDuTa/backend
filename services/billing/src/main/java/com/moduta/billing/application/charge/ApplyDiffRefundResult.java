@@ -3,9 +3,9 @@ package com.moduta.billing.application.charge;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Completed;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Failed;
+import com.moduta.billing.application.opscase.RefundCaseRecorder;
+import com.moduta.billing.application.opscase.RefundCaseRecorder.Saved;
 import com.moduta.billing.application.port.AlertPort;
-import com.moduta.billing.application.port.AlertPort.OpsAlert;
-import com.moduta.billing.application.port.AlertPort.OpsAlertType;
 import com.moduta.billing.application.port.AlertPort.UserAlert;
 import com.moduta.billing.application.port.AlertPort.UserAlertType;
 import com.moduta.billing.domain.arrears.ArrearsRepository;
@@ -27,12 +27,10 @@ import com.moduta.common.persistence.DatabaseTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,6 +50,7 @@ public class ApplyDiffRefundResult {
     private final ArrearsRepository arrears;
     private final RentalChargeRepository charges;
     private final OpsCaseRepository opsCases;
+    private final RefundCaseRecorder cases;
     private final AlertPort alerts;
     private final BusinessNumbers numbers;
     private final DatabaseTime databaseTime;
@@ -63,7 +62,7 @@ public class ApplyDiffRefundResult {
         Optional<String> userId = diffRefunds.findUserId(result.getRefundReasonId());
         if (userId.isEmpty()) {
             // 시도는 payment에 요청하기 전에 저장하므로 정상이면 오지 않는다
-            openMismatch(result, null, null, now());
+            cases.recordMismatch(OpsCaseTarget.DIFF_REFUND, result, null, now());
             return;
         }
         // 다른 정정, 납부, 탈퇴와 차례를 세운다
@@ -86,7 +85,7 @@ public class ApplyDiffRefundResult {
                 && refund.getPaymentItemId().equals(result.getPaymentItemId())
                 && (result.getUserId() == null || result.getUserId().equals(userId))
                 && (result.getTenantId() == null || result.getTenantId().equals(refund.getTenantId()))
-                && (!(result.getOutcome() instanceof Completed completed) || completed.isRefundOf(refund.getAmount()));
+                && result.getOutcome().isRefundOf(refund.getAmount());
     }
 
     /**
@@ -161,60 +160,9 @@ public class ApplyDiffRefundResult {
     }
 
     /** E1. 상태는 그대로 두고 담당자가 원거래를 대조하게 한다. */
-    private void openMismatch(
-            ApplyRefundResultCommand result, @Nullable DiffRefund refund, @Nullable String userId, OffsetDateTime now) {
-        @Nullable String tenantId = refund == null ? result.getTenantId() : refund.getTenantId();
-        Map<String, @Nullable Object> detail = new LinkedHashMap<>();
-        detail.put("received", describe(result));
-        detail.put("saved", refund == null ? null : describe(refund));
-        String caseId = numbers.next();
-        int inserted = opsCases.insertIfAbsent(new OpsCase(
-                caseId,
-                OpsCaseType.RESULT_MISMATCH,
-                OpsCaseTarget.DIFF_REFUND,
-                result.getRefundReasonId(),
-                tenantId,
-                userId == null ? result.getUserId() : userId,
-                detail,
-                now));
-        if (inserted == 0) {
-            return;
-        }
-        log.error("환불 결과가 저장한 것과 맞지 않아 반영하지 않았습니다. 환불 사유 {}", result.getRefundReasonId());
-        alerts.requestOpsAlert(new OpsAlert(
-                OpsAlertType.BIL_REFUND_RESULT_MISMATCH,
-                tenantId,
-                caseId,
-                result.getRefundReasonId(),
-                now,
-                Map.of(
-                        "caseType", OpsCaseType.RESULT_MISMATCH.name(),
-                        "targetType", OpsCaseTarget.DIFF_REFUND.name())));
-    }
-
-    private static Map<String, @Nullable Object> describe(ApplyRefundResultCommand result) {
-        Map<String, @Nullable Object> received = new LinkedHashMap<>();
-        received.put("paymentId", result.getPaymentId());
-        received.put("paymentItemId", result.getPaymentItemId());
-        received.put("userId", result.getUserId());
-        received.put("tenantId", result.getTenantId());
-        switch (result.getOutcome()) {
-            case Completed completed -> {
-                received.put("status", DiffRefundStatus.COMPLETED.name());
-                received.put("paymentRefundId", completed.paymentRefundId());
-                received.put("amount", completed.amount());
-                received.put("cardCancelAmount", completed.cardCancelAmount());
-                received.put("mileageRestoreAmount", completed.mileageRestoreAmount());
-                received.put("completedAt", completed.completedAt().toString());
-            }
-            case Failed failed -> {
-                received.put("status", DiffRefundStatus.FAILED.name());
-                received.put("paymentRefundId", failed.paymentRefundId());
-                received.put("failReason", failed.failReason());
-                received.put("declineReason", failed.declineReason());
-            }
-        }
-        return received;
+    private void openMismatch(ApplyRefundResultCommand result, DiffRefund refund, String userId, OffsetDateTime now) {
+        cases.recordMismatch(
+                OpsCaseTarget.DIFF_REFUND, result, new Saved(refund.getTenantId(), userId, describe(refund)), now);
     }
 
     private static Map<String, Object> describe(DiffRefund refund) {

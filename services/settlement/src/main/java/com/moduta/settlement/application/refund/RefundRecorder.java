@@ -31,19 +31,24 @@ public class RefundRecorder {
     private final PendingRefundRepository pendingRefunds;
     private final AnomalyRecorder anomalies;
 
-    /** 처음 온 환불을 반영한다. 원 수납에서 뺄 수 없거나 이미 확정한 달이면 격리한다. */
-    public void record(Refund refund, CollectionItem origin) {
+    /**
+     * 처음 온 환불을 반영한다. 원 수납에서 뺄 수 없거나 이미 확정한 달이면 격리한다.
+     *
+     * @return 반영했으면 true
+     */
+    public boolean record(Refund refund, CollectionItem origin) {
         Optional<AnomalyReason> refusal = origin.findRefusal(refund);
         if (refusal.isPresent()) {
             anomalies.isolate(ReflectRefundCommand.from(refund), refusal.get());
-            return;
+            return false;
         }
         months.createIfAbsent(refund.tenantId(), refund.settlementMonth());
         if (months.addRefundIfNotClosed(refund.tenantId(), refund.settlementMonth(), refund.amount()) == 0) {
             anomalies.isolate(ReflectRefundCommand.from(refund), AnomalyReason.CLOSED_MONTH);
-            return;
+            return false;
         }
         save(refund, false);
+        return true;
     }
 
     /** 이 항목들을 기다리던 환불을 꺼내 한 번만 반영한다. 원 수납에서 뺄 수 없으면 대기에서 지우고 격리한다. 원 수납이 아직 없으면 그대로 둔다. */

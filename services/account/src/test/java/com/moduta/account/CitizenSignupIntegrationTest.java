@@ -335,17 +335,33 @@ class CitizenSignupIntegrationTest {
     void correctedAfterDisposal(boolean nameMismatch) throws Exception {
         var id = signup.execute(request()).userId();
         var c = roster("001", nameMismatch ? "다른이름" : "테스트", nameMismatch ? BIRTH_DATE : "2001-02-28");
+        var initialKey = registrationKey("001");
+        var original = register.execute(initialKey, c);
         assertThat(submit("001", c).reason()).isEqualTo(nameMismatch ? "NAME_MISMATCH" : "BIRTH_DATE_MISMATCH");
         Files.delete(memberFile(c));
         var corrected = rosterVersion("001", "테스트", BIRTH_DATE, "v2", "request-new", "request-001");
         var ref = corrected.members().getFirst().memberDataRef();
         var wrong = batch(corrected, new RegisterMigration.Member("other", "SYS", "0001", null, ref, "other-request"));
         assertThat(submit("001", wrong).reason()).isEqualTo("REQUEST_CHANGED");
-        var linked = submit("001", corrected);
+        var changed = batch(corrected, new RegisterMigration.Member("request-001", "SYS", "0001", null, ref, null));
+        assertThat(submit("001", changed).reason()).isEqualTo("REQUEST_CHANGED");
+        var key = registrationKey("001");
+        var linked = register.execute(key, corrected).outcomes().getFirst();
         assertThat(linked.result()).isEqualTo("LINKED");
         assertThat(linked.userId()).isEqualTo(id);
         Files.delete(memberFile(corrected));
+        assertThat(register.execute(key, corrected).outcomes()).containsExactly(linked);
+        assertThat(submit("001", c).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(register.execute(initialKey, c)).isEqualTo(original);
         assertThat(submit("001", corrected)).isEqualTo(linked);
+        assertThat(jdbc.sql("""
+            SELECT first_result='HELD' AND first_reason=? AND hold_reason IS NULL AND account_id IS NULL
+            FROM migration_request WHERE tenant_id='001' AND request_id='request-001'
+            """)
+                        .param(nameMismatch ? "NAME_MISMATCH" : "BIRTH_DATE_MISMATCH")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
         assertThat(jdbc.sql("SELECT previous_request_id FROM migration_request WHERE request_id='request-new'")
                         .query(String.class)
                         .single())
@@ -427,6 +443,192 @@ class CitizenSignupIntegrationTest {
                 c.sourceVersion(),
                 c.migrationRef(),
                 List.of(members));
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 K3 본인의 직전 참조 오류만 정정하고 파기 뒤 재시도해도 한 번만 접수한다")
+    void correctSwappedReferences() throws Exception {
+        var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var a = c.members().getFirst();
+        var b = c.members().getLast();
+        var swapped = batch(
+                c,
+                new RegisterMigration.Member(
+                        a.accountRequestId(), "SYS", a.legacyMemberId(), null, b.memberDataRef(), null),
+                new RegisterMigration.Member(
+                        b.accountRequestId(), "SYS", b.legacyMemberId(), null, a.memberDataRef(), null));
+        var k1 = registrationKey("001");
+        var errors = register.execute(k1, swapped);
+        assertThat(errors.outcomes())
+                .extracting(RegisterMigration.Outcome::reason)
+                .containsExactly("DATA_REF_MISMATCH", "DATA_REF_MISMATCH");
+        assertThat(submit("001", c).reason()).isEqualTo("REQUEST_CHANGED");
+        var corrected = batch(
+                c,
+                new RegisterMigration.Member(
+                        "R3", "SYS", a.legacyMemberId(), null, a.memberDataRef(), a.accountRequestId()),
+                new RegisterMigration.Member(
+                        "R4", "SYS", b.legacyMemberId(), null, b.memberDataRef(), b.accountRequestId()));
+        var manifest = memberFile(c).getParent().getParent().resolve("manifest.json");
+        String original = Files.readString(manifest);
+        Files.writeString(manifest, original.replace(b.legacyMemberId(), "replaced"));
+        assertThat(submit("001", corrected).reason()).isEqualTo("CHECK_MISMATCH");
+        Files.writeString(manifest, original);
+        var other = memberFile(batch(c, b));
+        var otherBytes = Files.readString(other);
+        Files.writeString(other, otherBytes + " ");
+        assertThat(submit("001", batch(c, corrected.members().getFirst())).reason())
+                .isEqualTo("CHECK_MISMATCH");
+        Files.writeString(other, otherBytes);
+        var bytes = Files.readString(memberFile(c));
+        Files.writeString(memberFile(c), bytes + " ");
+        assertThat(submit("001", batch(c, corrected.members().getFirst())).reason())
+                .isEqualTo("CHECK_MISMATCH");
+        Files.writeString(memberFile(c), bytes);
+        var k3 = registrationKey("001");
+        var accepted = register.execute(k3, corrected);
+        assertThat(accepted.outcomes())
+                .extracting(RegisterMigration.Outcome::result)
+                .containsExactly("WAITING", "WAITING");
+        for (var member : c.members()) Files.delete(memberFile(batch(c, member)));
+        assertThat(register.execute(k3, corrected)).isEqualTo(accepted);
+        assertThat(register.execute(k1, swapped)).isEqualTo(errors);
+        assertThat(submitBatch("001", swapped)).isEqualTo(errors.outcomes());
+        assertThat(submitBatch("001", corrected)).isEqualTo(accepted.outcomes());
+        assertThat(jdbc.sql(
+                                "SELECT previous_request_id FROM migration_request WHERE status='WAITING' ORDER BY request_id")
+                        .query(String.class)
+                        .list())
+                .containsExactly(a.accountRequestId(), b.accountRequestId());
+        assertThat(jdbc.sql(
+                                "SELECT count(*) FROM outbox_event WHERE event_type IN ('EV-ACC-11','EV-ACC-12','EV-ACC-13')")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 K3 명단에 없는 참조 오타도 접수·인수 없이 기록하고 자기 참조로만 한 번 정정한다")
+    void correctMistypedReference() throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        var a = c.members().getFirst();
+        var typo = batch(
+                c,
+                new RegisterMigration.Member(
+                        a.accountRequestId(), "SYS", a.legacyMemberId(), null, a.memberDataRef() + "-typo", null));
+        var held = submit("001", typo);
+        assertThat(held.reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(held.firstAcceptedAt()).isNull();
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT migration_handover_result('001','batch','request-001')")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("HELD");
+        var corrected = batch(
+                c,
+                new RegisterMigration.Member(
+                        "R3", "SYS", a.legacyMemberId(), null, a.memberDataRef(), a.accountRequestId()));
+        var results = ConcurrentCalls.twice(() -> submit("001", corrected));
+        for (var result : results) assertThat(result.value().result()).isEqualTo("WAITING");
+        assertThat(jdbc.sql("SELECT request_id FROM migration_request WHERE status='WAITING'")
+                        .query(String.class)
+                        .list())
+                .containsExactly("R3");
+        assertThat(jdbc.sql("SELECT migration_handover_result('001','batch','request-001')")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("HELD");
+        assertThat(submit("001", typo)).isEqualTo(held);
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 K3 과거 오류 근거가 없거나 직전 번호가 다르면 보류하고 철회·만료 뒤에는 정정하지 않는다")
+    void correctMissingOrClosedReference(@Autowired CloseMigration close) throws Exception {
+        var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var a = c.members().getFirst();
+        var b = c.members().getLast();
+        var corrected = batch(
+                c,
+                new RegisterMigration.Member(
+                        "R3", "SYS", a.legacyMemberId(), null, a.memberDataRef(), a.accountRequestId()));
+        assertThat(submit("001", corrected).reason()).isEqualTo("REQUEST_CHANGED");
+        var error = batch(
+                c,
+                new RegisterMigration.Member(
+                        a.accountRequestId(), "SYS", a.legacyMemberId(), null, b.memberDataRef(), null));
+        assertThat(submit("001", error).reason()).isEqualTo("DATA_REF_MISMATCH");
+        var closure = new CloseMigration.Member(a.accountRequestId(), "SYS", a.legacyMemberId(), null, "REFUSED");
+        assertThat(close.execute("001", new CloseMigration.Command("ORG", "batch", List.of(closure)))
+                        .members()
+                        .getFirst()
+                        .closeType())
+                .isEqualTo("REQUEST_CLOSED");
+        assertThat(submit("001", corrected).result()).isEqualTo("CLOSED");
+        jdbc.sql("UPDATE migration_agency SET retention_until=now()").update();
+        assertThat(submit("001", batch(c, b)).result()).isEqualTo("CLOSED");
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_request WHERE status IN ('WAITING','REGISTERED')")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 같은 판에서 두 회원 참조를 바꾼 묶음은 재시도해도 둘 다 보류하고 기존 연결을 유지한다")
+    void swappedMemberReferences(@Autowired MockMvc mvc) throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = migrationBatch("001", List.of(PHONE, "01000000002", "01000000003"), "테스트");
+        var success = batch(c, c.members().getFirst());
+        assertThat(submit("001", success).userId()).isEqualTo(id);
+        var a = c.members().get(1);
+        var b = c.members().get(2);
+        var swapped = batch(
+                c,
+                new RegisterMigration.Member(
+                        a.accountRequestId(), "SYS", a.legacyMemberId(), null, b.memberDataRef(), null),
+                new RegisterMigration.Member(
+                        b.accountRequestId(), "SYS", b.legacyMemberId(), null, a.memberDataRef(), null));
+        var caller = fromService(com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("001"));
+        String url = "/internal/account/migrations/members";
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post(url)
+                            .with(caller.idempotencyKey("swapped"))
+                            .contentType("application/json")
+                            .content(migrationJson.writeValueAsBytes(swapped)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.members.length()").value(2))
+                    .andExpect(jsonPath("$.data.members[0].result").value("HELD"))
+                    .andExpect(jsonPath("$.data.members[0].reason").value("DATA_REF_MISMATCH"))
+                    .andExpect(jsonPath("$.data.members[1].result").value("HELD"))
+                    .andExpect(jsonPath("$.data.members[1].reason").value("DATA_REF_MISMATCH"));
+        }
+        mvc.perform(post(url)
+                        .with(caller.idempotencyKey("swapped"))
+                        .contentType("application/json")
+                        .content(migrationJson.writeValueAsBytes(batch(c, a, b))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACC_KEY_CONFLICT"));
+        var unrelated = batch(
+                c,
+                new RegisterMigration.Member(
+                        "correction", "SYS", a.legacyMemberId(), null, a.memberDataRef(), b.accountRequestId()));
+        assertThat(submit("001", unrelated).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(submit("001", success).userId()).isEqualTo(id);
+        assertThat(jdbc.sql("SELECT request_id FROM migration_request WHERE tenant_id='001'")
+                        .query(String.class)
+                        .list())
+                .containsExactly(c.members().getFirst().accountRequestId());
+        assertThat(jdbc.sql("SELECT account_id FROM migration_source WHERE tenant_id='001' AND account_id IS NOT NULL")
+                        .query(String.class)
+                        .list())
+                .containsExactly(id);
+        assertThat(jdbc.sql(
+                                "SELECT event_type FROM outbox_event WHERE event_type IN ('EV-ACC-11','EV-ACC-12','EV-ACC-13','EV-ACC-14')")
+                        .query(String.class)
+                        .list())
+                .containsExactly("EV-ACC-11");
     }
 
     @Test
@@ -552,16 +754,112 @@ class CitizenSignupIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-29 E8 가입 대기 뒤 기관 권리 확인과 본인 대조가 일치할 때만 경합 중 한 번 연결한다")
+    void correctAfterSignupWithOwnership() throws Exception {
+        var first = roster("001", "다른이름", BIRTH_DATE);
+        var accepted = submit("001", first);
+        Files.delete(memberFile(first));
+        var id = signup.execute(request()).userId();
+        var held = submit("001", first);
+        assertThat(held.reason()).isEqualTo("NAME_MISMATCH");
+        var corrected = rosterVersion("001", "테스트", BIRTH_DATE, "v2", "corrected", "request-001");
+        var signing = new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).generate();
+        var inbox = Files.createDirectories(bucket.resolve("support/001"));
+        var properties = environmentForMigration.getPropertySources();
+        properties.addFirst(new MapPropertySource(
+                "migration-support-test",
+                Map.of(
+                        "moduta.account.migration.support-inbox",
+                                inbox.getParent().toString(),
+                        "moduta.account.migration.support-public-jwk",
+                                signing.toPublicJWK().toJSONString())));
+        try {
+            for (String subject : List.of("wrong-owner", "missing-right", Objects.requireNonNull(id))) {
+                var claims = new com.nimbusds.jwt.JWTClaimsSet.Builder()
+                        .issuer("moduta-support")
+                        .audience("account-migration")
+                        .subject("missing-right".equals(subject) ? id : subject)
+                        .jwtID("right-1")
+                        .issueTime(Date.from(Instant.now()))
+                        .expirationTime(Date.from(Instant.now().plusSeconds(180)))
+                        .claim("tenantId", "001")
+                        .claim("accountRequestId", "request-001")
+                        .claim("passVerified", true)
+                        .claim("ownershipVerified", !"missing-right".equals(subject))
+                        .build();
+                var proof = new com.nimbusds.jwt.SignedJWT(
+                        new com.nimbusds.jose.JWSHeader(com.nimbusds.jose.JWSAlgorithm.RS256), claims);
+                proof.sign(new com.nimbusds.jose.crypto.RSASSASigner(signing));
+                Files.writeString(inbox.resolve(AccountInputs.digest("request-001") + ".jwt"), proof.serialize());
+                if (!subject.equals(id)) {
+                    assertThat(submit("001", corrected).reason()).isEqualTo("REQUEST_CHANGED");
+                    assertThat(submit("001", first)).isEqualTo(held);
+                }
+            }
+            var start = jdbc.sql("SELECT clock_timestamp()")
+                    .query(java.sql.Timestamp.class)
+                    .single()
+                    .toInstant();
+            var results = ConcurrentCalls.twice(() -> submit("001", corrected));
+            for (var result : results) {
+                assertThat(result.error()).isNull();
+                assertThat(result.value().result()).isEqualTo("LINKED");
+                assertThat(result.value().userId()).isEqualTo(id);
+                assertThat(result.value().firstRequestId()).isEqualTo("request-001");
+                assertThat(result.value().firstLoginCompletedAt()).isAfterOrEqualTo(start);
+                assertThat(result.value().firstAcceptedAt()).isEqualTo(accepted.firstAcceptedAt());
+            }
+            Files.delete(memberFile(corrected));
+            assertThat(submit("001", corrected)).isEqualTo(results.getFirst().value());
+            assertThat(submit("001", first).firstLoginCompletedAt())
+                    .isEqualTo(results.getFirst().value().firstLoginCompletedAt());
+            assertThat(jdbc.sql(
+                                    "SELECT event_type FROM outbox_event WHERE event_type IN ('EV-ACC-12','EV-ACC-13','EV-ACC-14')")
+                            .query(String.class)
+                            .list())
+                    .containsExactlyInAnyOrder("EV-ACC-12", "EV-ACC-14");
+        } finally {
+            properties.remove("migration-support-test");
+        }
+    }
+
+    @Test
     @DisplayName("F-ACC-29 E8 가입 대기 뒤 보류된 회원은 미등록 정정으로 연결할 수 없다")
     void blockMigrationCorrectionAfterSignup() throws Exception {
         var c = roster("001", "다른이름", BIRTH_DATE);
-        submit("001", c);
+        var key = registrationKey("001");
+        var accepted = register.execute(key, c).outcomes().getFirst();
+        assertThat(accepted.result()).isEqualTo("WAITING");
+        assertThat(accepted.firstAcceptedAt()).isNotNull();
+        Files.delete(memberFile(c));
         signup.execute(request());
         var held = submit("001", c);
         assertThat(held.firstRequestId()).isEqualTo("request-001");
+        assertThat(held.firstAcceptedAt()).isEqualTo(accepted.firstAcceptedAt());
+        assertThat(held.reason()).isEqualTo("NAME_MISMATCH");
+        assertThat(held.userId()).isNull();
+        assertThat(held.firstLoginCompletedAt()).isNull();
         var corrected = rosterVersion("001", "테스트", BIRTH_DATE, "v2", "new-request", "request-001");
-        assertThat(submit("001", corrected).reason()).isEqualTo("REQUEST_CHANGED");
+        var correctionKey = registrationKey("001");
+        for (int i = 0; i < 2; i++) {
+            assertThat(register.execute(correctionKey, corrected)
+                            .outcomes()
+                            .getFirst()
+                            .reason())
+                    .isEqualTo("REQUEST_CHANGED");
+        }
+        assertThat(register.execute(key, c).outcomes()).containsExactly(accepted);
         assertThat(submit("001", c)).isEqualTo(held);
+        assertThat(signupHolds()).containsExactly("001:request-001:NAME_MISMATCH");
+        assertThat(jdbc.sql(
+                                "SELECT event_type FROM outbox_event WHERE event_type IN ('EV-ACC-11','EV-ACC-12','EV-ACC-13')")
+                        .query(String.class)
+                        .list())
+                .isEmpty();
+        assertThat(jdbc.sql("SELECT account_id IS NULL FROM migration_source WHERE tenant_id='001'")
+                        .query(Boolean.class)
+                        .single())
+                .isTrue();
         assertThat(jdbc.sql("SELECT count(*) FROM migration_request")
                         .query(Integer.class)
                         .single())
@@ -736,14 +1034,15 @@ class CitizenSignupIntegrationTest {
     }
 
     private List<RegisterMigration.Outcome> submitBatch(String tenant, RegisterMigration.Command c) {
-        return register.execute(
-                        IdempotencyKey.of(
-                                UUID.randomUUID().toString(),
-                                new RequestActor(RequestActor.Type.SERVICE, tenant + ".integration"),
-                                new TenantId(tenant),
-                                Map.of()),
-                        c)
-                .outcomes();
+        return register.execute(registrationKey(tenant), c).outcomes();
+    }
+
+    private IdempotencyKey registrationKey(String tenant) {
+        return IdempotencyKey.of(
+                UUID.randomUUID().toString(),
+                new RequestActor(RequestActor.Type.SERVICE, tenant + ".integration"),
+                new TenantId(tenant),
+                Map.of());
     }
 
     @Test
@@ -939,44 +1238,79 @@ class CitizenSignupIntegrationTest {
     }
 
     @Test
-    @DisplayName("F-ACC-29 E2 같은 판의 두 회원이 객체 참조를 맞바꾸면 둘 다 보류하고 원문 파기 뒤에도 원래 등록을 유지한다")
-    void swappedMemberReferences() throws Exception {
+    @DisplayName("F-ACC-29 E2 참조 오류 근거와 등록을 구분하고 원문 파기 후 참조를 맞바꿔도 정정된 등록을 유지한다")
+    void swappedReferencesAfterDisposal() throws Exception {
         var original = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
         var a = original.members().getFirst();
         var b = original.members().getLast();
-        var swapped = batch(
+        assertMismatchedReferences(original);
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        for (var member : original.members()) {
+            var other = member.equals(a) ? b : a;
+            assertThat(jdbc.sql("""
+                    SELECT count(*) FROM migration_receipt
+                    WHERE tenant_id='001' AND migration_id=? AND request_id=?
+                      AND first_result='HELD' AND first_reason='DATA_REF_MISMATCH'
+                      AND member_ref_hash=? AND rejected_ref_hash=?
+                    """)
+                            .params(
+                                    original.migrationRef(), member.accountRequestId(),
+                                    AccountInputs.digest(member.memberDataRef()),
+                                            AccountInputs.digest(other.memberDataRef()))
+                            .query(Integer.class)
+                            .single())
+                    .isOne();
+        }
+        var corrected = batch(
                 original,
+                new RegisterMigration.Member(
+                        "R3",
+                        a.sourceSystemId(),
+                        a.legacyMemberId(),
+                        a.issueSeq(),
+                        a.memberDataRef(),
+                        a.accountRequestId()),
+                new RegisterMigration.Member(
+                        "R4",
+                        b.sourceSystemId(),
+                        b.legacyMemberId(),
+                        b.issueSeq(),
+                        b.memberDataRef(),
+                        b.accountRequestId()));
+        var waiting = submitBatch("001", corrected);
+        assertThat(waiting).extracting(RegisterMigration.Outcome::result).containsExactly("WAITING", "WAITING");
+        for (var member : original.members()) Files.delete(memberFile(batch(original, member)));
+        assertMismatchedReferences(corrected);
+        assertThat(submitBatch("001", corrected)).isEqualTo(waiting);
+    }
+
+    private void assertMismatchedReferences(RegisterMigration.Command command) {
+        var a = command.members().getFirst();
+        var b = command.members().getLast();
+        var swapped = batch(
+                command,
                 new RegisterMigration.Member(
                         a.accountRequestId(),
                         a.sourceSystemId(),
                         a.legacyMemberId(),
                         a.issueSeq(),
                         b.memberDataRef(),
-                        null),
+                        a.previousRequestId()),
                 new RegisterMigration.Member(
                         b.accountRequestId(),
                         b.sourceSystemId(),
                         b.legacyMemberId(),
                         b.issueSeq(),
                         a.memberDataRef(),
-                        null));
-        assertMismatchedReferences(swapped);
-        assertThat(jdbc.sql("SELECT count(*) FROM migration_request")
-                        .query(Integer.class)
-                        .single())
-                .isZero();
-        var waiting = submitBatch("001", original);
-        assertThat(waiting).extracting(RegisterMigration.Outcome::result).containsExactly("WAITING", "WAITING");
-        for (var member : original.members()) Files.delete(memberFile(batch(original, member)));
-        assertMismatchedReferences(swapped);
-        assertThat(submitBatch("001", original)).isEqualTo(waiting);
-    }
-
-    private void assertMismatchedReferences(RegisterMigration.Command swapped) {
+                        b.previousRequestId()));
         assertThat(submitBatch("001", swapped)).hasSize(2).allSatisfy(result -> {
             assertThat(result.result()).isEqualTo("HELD");
             assertThat(result.reason()).isEqualTo("DATA_REF_MISMATCH");
             assertThat(result.userId()).isNull();
+            assertThat(result.firstAcceptedAt()).isNull();
         });
     }
 

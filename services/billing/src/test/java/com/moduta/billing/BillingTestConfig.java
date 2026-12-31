@@ -263,6 +263,48 @@ public class BillingTestConfig {
             }
         }
 
+        /**
+         * 하루 전에 결제한 30일권 3만 원. 결제 뒤 7일 안에 쓰지 않았으면 전액을, 쓰기 시작했으면 남은 일수만큼 돌려받는다. 결제와 항목 번호는
+         * {@code PAY-이용권 번호}와 {@code ITEM-이용권 번호}다.
+         *
+         * @param expiresAt 있으면 한 번 쓴 이용권이다
+         */
+        public void addPaidPass(String passId, String userId, String tenantId, @Nullable OffsetDateTime expiresAt) {
+            addPass(passId, userId, tenantId, "ISSUED", expiresAt, START.minusDays(1));
+            jdbc.sql("""
+                    UPDATE pass
+                    SET product_name = '30일권', price = 30000, valid_days = 30, refund_window_days = 7,
+                        partial_refund = 'PRORATED', payment_id = 'PAY-' || pass_id, payment_item_id = 'ITEM-' || pass_id,
+                        paid_at = issued_at, started_at = expires_at - interval '30 days'
+                    WHERE pass_id = ?
+                    """).param(passId).update();
+            jdbc.sql("INSERT INTO member (user_id) VALUES (?) ON CONFLICT DO NOTHING")
+                    .param(userId)
+                    .update();
+        }
+
+        /** 결제한 이용권을 환불 중으로 바꾸고, {@code START}에 신청해 결과를 모르는 전액 환불을 만든다. */
+        public void addCheckingRefund(
+                String refundAttemptId, String passId, int checkCount, @Nullable OffsetDateTime nextCheckAt) {
+            jdbc.sql("UPDATE pass SET status = 'REFUNDING' WHERE pass_id = ?")
+                    .param(passId)
+                    .update();
+            jdbc.sql("""
+                    INSERT INTO pass_refund
+                        (refund_attempt_id, pass_id, user_id, tenant_id, request_key, payment_id, payment_item_id, amount,
+                         refund_rule, status, requested_at, check_count, next_check_at)
+                    SELECT :id, pass_id, user_id, tenant_id, 'K-' || :id, payment_id, payment_item_id, price, 'FULL',
+                           'CHECKING', :now, :checkCount, :nextCheckAt
+                    FROM pass WHERE pass_id = :passId
+                    """)
+                    .param("id", refundAttemptId)
+                    .param("passId", passId)
+                    .param("now", START)
+                    .param("checkCount", checkCount)
+                    .param("nextCheckAt", nextCheckAt)
+                    .update();
+        }
+
         /** 이용권이 이미 있는 회원의 전액 환불 요청 */
         public void addPassRefund(String refundAttemptId, String passId, String status) {
             jdbc.sql("""
