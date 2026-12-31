@@ -1446,7 +1446,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1631021
 ### 2.18 API-POL-22 이관 정책 확정
 
 - POST `/admin/policy/import-confirmations` · F-POL-17 · R-POL-07, D-POL-22·23
-- 관할 지자체 MASTER·GENERAL이 비교를 마친 최종 구성을 제출한다. 현재·원본과의 차이를 확인하고, 서버가 다시 계산한 필수 확인 키 집합과 정확히 일치해야 한다. 판매 중인 기존 상품을 제외할 때는 판매 중지로 명시한다.
+- 관할 지자체 MASTER·GENERAL이 최종 원문과 운영 조건을 대조하고 전체 구성을 제출한다. 확인 항목은 서버가 다시 계산한 필수 확인 키 집합과 정확히 일치해야 한다. 기존 상품 코드는 모두 유지하며 판매를 중지할 때는 기존 가격 그대로 STOPPED를 명시한다. 도난 전환까지 가능한 최대 초과 요금이 저장 범위를 벗어나거나 상품 구성이 잘못되면 409 `POL_IMPORT_INCOMPLETE`로 거절한다.
 - 저장 직전 API-TNT-29를 한 번 직접 호출한다. READY, flags.isPolicySaveAllowed=true, appliedNo=readyAppliedNo를 모두 확인한다. 변경 작업은 REGISTER로 한 건 기록한다. 같은 키·내용 재시도는 최초 확정 결과만 반환한다. 예약과 후속 공지는 생성하지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |

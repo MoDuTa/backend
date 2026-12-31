@@ -24,6 +24,8 @@ public enum PolicyError implements ErrorCode {
     POL_RESERVATION_INVALID(409, "대상 예약이 이미 시행됐거나 취소됐습니다."),
     POL_SCHEDULE_INVALID(409, "시행 시각을 확인해 주세요."),
     POL_REVIEW_INCOMPLETE(409, "영향받는 예약의 검토가 끝나지 않았습니다."),
+    POL_IMPORT_NOT_FOUND(404, "검토할 이관 자료가 없습니다."),
+    POL_IMPORT_INCOMPLETE(409, "확인이 필요한 정책 항목이 남았습니다."),
     POL_KEY_CONFLICT(409, "이전 요청과 내용이 다릅니다."),
     POL_IMPORT_CONFLICT(409, "최신 원본 차수와 확정 여부를 확인해 주세요.") {
         @Override
