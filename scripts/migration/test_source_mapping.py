@@ -140,12 +140,18 @@ class MappingTest(unittest.TestCase):
                     dict(refundedAt="2026-12-02T02:00"),dict(refundAmount="1.5")]:
             with self.subTest(bad=bad),self.assertRaises(ValueError):
                 standardize("PAYMENT",dict(pay,**bad),{k:k for k in pay},"")
-        for status in ("환불","PARTIAL_CANCEL","FAILED","PENDING","REFUNDED","PARTIALLY_REFUNDED"):
+        for status in ("환불","PARTIAL_CANCEL","FAILED","PENDING"):
             row=dict(pay,paymentStatus=status)
             del row["refundAmount"],row["refundedAt"]
             with self.subTest(status=status),self.assertRaises(ValueError):
                 standardize("PAYMENT",row,{k:k for k in row},"")
-        for k in pay.keys() - {"legacyPassId"}:
+        for status in ("REFUNDED", "PARTIALLY_REFUNDED"):
+            for missing in (["refundedAt"], ["refundAmount"], ["refundedAt", "refundAmount"]):
+                row = dict(pay, paymentStatus=status)
+                for field in missing:
+                    del row[field]
+                self.assertEqual(standardize("PAYMENT", row, {k:k for k in row}, ""), row)
+        for k in pay.keys() - {"legacyPassId", "refundedAt", "refundAmount"}:
             with self.subTest(field=k), self.assertRaises(ValueError):
                 standardize("PAYMENT", dict(pay, **{k:""}), {k:k for k in pay}, "")
 

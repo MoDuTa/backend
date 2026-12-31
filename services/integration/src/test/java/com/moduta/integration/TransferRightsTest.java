@@ -219,7 +219,23 @@ class TransferRightsTest {
         when(payment.methodType("SOURCE", "raw")).thenReturn(java.util.Optional.of("CARD"));
         when(payment.send(anyString(), any())).thenThrow(new IllegalStateException("lost"));
         transfer.execute("user");
-        var body = json.readTree(db.sql("select request_data::text from temporary_record")
+        if (outcome.equals("SAVED")) {
+            db.sql("update migration set is_current=false where migration_id='final'")
+                    .update();
+            var fixtures = new MigrationFixtures(db);
+            fixtures.batch("revision", "final", "FINAL");
+            fixtures.member("revised", "revision", "user");
+            db.sql(
+                            "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values('newfile','revision','ORG','config','PAYMENT','newobject',repeat('b',64),1)")
+                    .update();
+            db.sql(
+                            "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status) values('newitem','newfile',2,'revised','PAYMENT','WAITING')")
+                    .update();
+            db.sql(
+                            "insert into temporary_record(record_id,file_id,line_no,member_id,import_item_id,normalized_data) select 'newtemp','newfile',2,'revised','newitem',normalized_data from temporary_record where import_item_id='PAYMENT'")
+                    .update();
+        }
+        var body = json.readTree(db.sql("select request_data::text from temporary_record where request_id is not null")
                 .query(String.class)
                 .single());
         String request = body.path("reflectRequestId").asString();
@@ -259,6 +275,20 @@ class TransferRightsTest {
         transfer.checkPayments();
         transfer.checkPayments();
         transfer.execute("user");
+        if (outcome.equals("SAVED")) {
+            assertThat(db.sql("select count(*) from migration_item where status='CONFIRMED'")
+                            .query(Integer.class)
+                            .single())
+                    .isEqualTo(2);
+            assertThat(db.sql("select status from migration_member where member_id='revised'")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("COMPLETED");
+            assertThat(db.sql("select count(*) from temporary_record")
+                            .query(Integer.class)
+                            .single())
+                    .isZero();
+        }
         verify(payment).send(anyString(), any());
         verify(payment).find(anyString(), eq(request));
         assertThat(db.sql("select status from transfer_request where purpose='PAYMENT'")

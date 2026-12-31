@@ -134,7 +134,8 @@ def standardize(kind, row, mapping, account_prefix, *, number_reused=True):
             raise ValueError("결제 상태 미확정")
         if status == "PAID" and ("refundedAt" in result or "refundAmount" in result):
             raise ValueError("결제 상태와 환불 정보 불일치")
-        if status != "PAID":
+        # 누락 행도 원천 번호와 함께 넘겨 같은 결제의 다른 행까지 제외한다.
+        if status != "PAID" and "refundedAt" in result and "refundAmount" in result:
             refund, refund_date = _payment_time(result.get("refundedAt", ""))
             earlier = refund.date() < paid.date() if paid_date or refund_date else refund < paid
             if (earlier or not re.fullmatch(r"[0-9]+", result.get("refundAmount", ""))

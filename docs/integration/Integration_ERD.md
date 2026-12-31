@@ -255,6 +255,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `migration_member` | 한 자료 판의 원천 회원 한 명과 처리 상태 | 회원별 임시 기록 | `r001_integration` | 자료 판별 이관 대상 회원 수 합 |
 | `item_origin` | 이용권·완료 대여·지갑·과거 결제의 파일 공통 식별 근거 | 항목별 처리 결과 | `r001_integration` | 중복 제외 원본 수 |
 | `migration_item` | 자료 버전별 항목 한 건의 처리·대조 상태 | 항목별 처리 결과 | `r001_integration` | 항목 파일의 원본 행 수 |
+| `payment_check` | 기존 결제 보관 만료와 조회 예약 | 결제 대조 일정 | `r001_integration` | 결제 반영 요청별 최대 한 행 |
 | `transfer_request` | 계정 등록·등록 뒤 종료 요청·권리 저장·정정의 회원별 또는 항목별 요청과 최초 결과 | 회원별 계정 결과·항목별 처리 결과 | `r001_integration` | 서로 다른 업무 요청 번호 수 |
 | `temporary_record` | 항목별 변환값과 재전송·대조에 필요한 한시 자료 | 회원별 임시 기록 | `r001_integration` | 미대조 회원 및 항목별 임시 자료 수 |
 | `withdrawal_notice` | 응답보다 먼저 올 수 있는 탈퇴 취소·확정 통지 | 이용권 승계 거절 이력 | `r001_integration` | 탈퇴 요청별 수신 종류 수 |
@@ -1014,6 +1015,15 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | `close_type` | `LINK_CLOSED` | 연결만 종료 |
 | `close_type` | `REQUEST_CLOSED` | 대기 요청 종료 |
 
+#### 3.18.1 payment_check
+
+| 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
+|---|---|---|---|---|---|
+| `request_id` | varchar(40) | N | — | PK, transfer_request 참조 | F-ITG-10 |
+| `expires_at` | timestamptz | N | — | 결제 보관 만료 시각 | F-ITG-15 |
+| `next_check_at` | timestamptz | N | now() | 조회 선점과 다음 확인 시각 | F-ITG-15 |
+| `failures` | integer | N | 0 | 연속 실패 횟수, 0 이상 | F-ITG-15 |
+
 ### 3.19 temporary_record
 
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
@@ -1153,7 +1163,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **검사 제약**: ACCOUNT는 계정, BILLING은 PASS, RENTAL은 과거 대여, MILEAGE는 WALLET·CORRECTION에 대응한다. 이관 번호와 원래 요청 번호는 공백일 수 없다. 계정 미확정 건은 지역에서 별도로 조회하지 않고 UNKNOWN에서 HANDOFF로만 넘긴다. 최종 거절은 REJECTED와 제공자별 사유를 기록한다. 지역 Rental의 탈퇴 확정도 최종 거절이다. Billing의 탈퇴 처리 중과 조건 보류는 모두 HELD지만 각각 탈퇴 요청 번호와 보류 사유 중 하나만 남긴다. 필수값 누락·모순은 UNKNOWN으로 분리한다. HANDOFF로 바꿔도 이 근거는 보존한다. Mileage만 PROCESSING을 쓰고 잔액 부족 보류는 정정에만 허용한다. 마감 시 확인 시각이 필요하며 STORED·REJECTED 이외에는 HANDOFF로 전환해 원래 사유·증빙·인수와 조회 검증 시각을 남겨야 한다. 응답의 ‘없음’은 미등록으로 단정하지 않는다. 저장·재심사·계정 재등록은 금지한다. 업무 마감은 시민의 이관 완료를 뜻하지 않는다(D-ITG-38).
 - **계정 인수 확인** · [Account F-ACC-29 P2](../account/Account_API명세서.md#api-acc-63)는 인수 기록을 다시 읽어 회신한다. API-ACC-63으로 같은 지역·기관·이관 번호별 1~100건을 보낸다. `request_ref`가 `accountRequestId`이고 `checked_at`은 보낸 `lastCheckedAt`이다. 번호별로 `isTakenOver=true`, 유효한 `handoverRef`와 `receivedAt`, `storedResult` 6종(`CREATED`·`LINKED`·`HELD`·`REJECTED`·`CLOSED`·`NONE`) 중 하나를 모두 확인한다. 저장 결과 코드는 별도 복제하지 않는다. 인수 확인과 안내 명단 검증은 분리한다. API-ACC-63에는 `userId`가 없으므로 후속 승계를 재개하지 않는다. 안내 여부는 3.30에서 원래 계정 요청 번호로 확인한다. `NONE`을 포함해 어떤 인수 결과도 이관 성공 집계를 바꾸지 않는다.
 - **계정 인수 기록** · `unknown_reason`이 `NO_RESPONSE`·`HELD`·`REF_MISMATCH` 중 하나이고 인수를 검증한 번호만 `handoff_ref`에 인수 참조 번호, `accepted_at`에 인수 시각, `lookup_verified_at`에 회신을 검증한 시각을 함께 저장하고 `HANDOFF`로 전환한다. 검증 시각이 인수 시각보다 이르거나 필수 근거가 빠지면 `UNKNOWN`을 유지한다. 같은 증빙으로 두 번 마감하지 않는다.
-- **계정 외 검증** · [공통 설계 10.1](../공통_설계문서.md#101-바로-묻거나-요청하는-것feign)에 따라 Tenant가 Billing·지역 Rental·Mileage의 미확정 번호로 결과를 직접 재조회한다. 각 서비스에 별도 인수 API는 없다. Integration이 자체 조회한 시각으로 `accepted_at`이나 `lookup_verified_at`을 채우지 않는다. [API-ITG-10](Integration_API명세서.md#api-itg-10)에 계정 증빙·안내 명단과 구분한 번호 목록을 두는 안이다. 미확정 범위의 원 요청 번호는 [3.32](#332-pending_list)의 `pendingLists`로 제공한다. 최초 요청 번호로 바꾸거나 회원·원본·금액을 함께 보내지 않는다. 재조회 증빙을 확인할 수 있을 때까지 미확정 사유와 상태를 유지한다(D-ITG-48).
+- **계정 외 검증** · [공통 설계 10.1](../공통_설계문서.md#101-바로-묻거나-요청하는-것feign)에 따라 Tenant가 Billing·지역 Rental·Mileage·Payment의 미확정 번호로 결과를 직접 재조회한다. 각 서비스에 별도 인수 API는 없다. Integration이 자체 조회한 시각으로 `accepted_at`이나 `lookup_verified_at`을 채우지 않는다. [API-ITG-10](Integration_API명세서.md#api-itg-10)에 계정 증빙·안내 명단과 구분한 번호 목록을 두는 안이다. 미확정 범위의 원 요청 번호는 [3.32](#332-pending_list)의 `pendingLists`로 제공한다. 최초 요청 번호로 바꾸거나 회원·원본·금액을 함께 보내지 않는다. 재조회 증빙을 확인할 수 있을 때까지 미확정 사유와 상태를 유지한다(D-ITG-48).
 
 **값 목록**
 
@@ -1424,10 +1434,10 @@ Tenant 원본의 연결 실패·시간 초과 등 연속 무응답은 `timeout_c
 | `request_ids` | jsonb | N | — | 확정한 번호 집합의 정렬된 문자열 배열. API의 `requestIds` | 11 |
 
 - **PK** · `(end_applied_no, legacy_org_id, migration_ref, operation)`. 원래 지역은 스키마로 구분한다. 실제 종료 적용 번호·버전은 1~9,007,199,254,740,991의 정수다. 계정 인수나 안내 대상 수와 무관하므로 `guidance_list`를 부모로 두지 않는다(D-ITG-48).
-- **선정** · F-ITG-11이 확인한 전체 기관·이관 범위를 기준으로, 종료 전에 전송한 계정 외 요청 중 `closure_review`의 미마감 `UNKNOWN`·`HELD`·`PROCESSING`·`ABSENT`의 `request_ref`를 모은다. 원천이 같아도 대조 대상은 실제 요청 번호다. 계정 인수 및 미확정 건이 모두 0건이어도 확인된 각 범위에 네 행을 기록한다. 범위 미확인이나 자료 유실을 빈 목록으로 바꾸지 않는다.
-- **동시 변경** · 실제 종료 적용 번호를 확인한 뒤 해당 지역의 `tenant_state`를 잠그고 기관·이관별로 네 업무를 한 트랜잭션에 대조한다. `trg_pending_scope`는 커밋할 때 범위당 네 행이 모두 있거나 파기 후 모두 없는지 검사한다. 한 업무가 빠지거나 같은 범위가 누락되면 검증을 중단한다. 검증 중에는 삭제 후 재생성하지 않는다.
+- **선정** · F-ITG-11이 확인한 전체 기관·이관 범위를 기준으로, 종료 전에 전송한 계정 외 요청 중 `closure_review`의 미마감 `UNKNOWN`·`HELD`·`PROCESSING`·`ABSENT`의 `request_ref`를 모은다. 원천이 같아도 대조 대상은 실제 요청 번호다. 계정 인수 및 미확정 건이 모두 0건이어도 확인된 각 범위에 다섯 행을 기록한다. 범위 미확인이나 자료 유실을 빈 목록으로 바꾸지 않는다.
+- **동시 변경** · 실제 종료 적용 번호를 확인한 뒤 해당 지역의 `tenant_state`를 잠그고 기관·이관별로 다섯 업무를 한 트랜잭션에 대조한다. `trg_pending_scope`는 커밋할 때 범위당 다섯 행이 모두 있거나 파기 후 모두 없는지 검사한다. 한 업무가 빠지거나 같은 범위가 누락되면 검증을 중단한다. 검증 중에는 삭제 후 재생성하지 않는다.
 - **버전과 건수** · `guard_pending_list`는 중복·공백 없는 1~40자 문자열만 받아 바이트순으로 정렬한다. 정렬된 값만 저장하고 배열 길이와 건수가 같아야 한다. 업무별 최초 버전은 빈 목록도 1이다. 순서만 다르면 그대로 유지하고 번호 집합이 바뀌면 건수가 같더라도 해당 업무 버전만 1 올린다. 재시도와 조회는 버전을 올리지 않는다. 상세 응답·회원 정보·금액은 저장하지 않는다. 이용권 승계 번호는 Billing이 받는 UUIDv7 형식인지 원 요청을 만들 때와 목록을 확정하기 전에 확인한다.
-- **검증** · [API-ITG-10](Integration_API명세서.md#api-itg-10)의 `data.pendingLists[]`는 계정 관련 `data.scopes[]`와 별도로 네 업무의 최신 목록을 전량 제공하는 안이다. 각 항목에 `legacyOrgId`·`migrationRef`·`operation`·`listVersion`·`totalCount`·`requestIds`를 담는다. 업무별 0건은 `"0"`과 `[]`로 제공한다. 기관·이관 범위 자체가 없다고 검증한 때만 `pendingLists=[]`다. GET 요청은 목록·버전을 갱신하지 않는다. 원래 범위와 네 목록의 최신성을 검증하고 변경 전 버전의 증빙으로 철거하지 않는다. [Tenant가 직접 재조회](../tenant/Tenant_API명세서.md#tnt-migration-readback)한 결과와 조회 시각은 Tenant가 보관한다.
+- **검증** · [API-ITG-10](Integration_API명세서.md#api-itg-10)의 `data.pendingLists[]`는 계정 관련 `data.scopes[]`와 별도로 다섯 업무의 최신 목록을 전량 제공하는 안이다. 각 항목에 `legacyOrgId`·`migrationRef`·`operation`·`listVersion`·`totalCount`·`requestIds`를 담는다. 업무별 0건은 `"0"`과 `[]`로 제공한다. 기관·이관 범위 자체가 없다고 검증한 때만 `pendingLists=[]`다. GET 요청은 목록·버전을 갱신하지 않는다. 원래 범위와 네 목록의 최신성을 검증하고 변경 전 버전의 증빙으로 철거하지 않는다. [Tenant가 직접 재조회](../tenant/Tenant_API명세서.md#tnt-migration-readback)한 결과와 조회 시각은 Tenant가 보관한다.
 
 **값 목록**
 
@@ -1436,6 +1446,7 @@ Tenant 원본의 연결 실패·시간 초과 등 연속 무응답은 `timeout_c
 | `operation` | `BILLING_SUCCESSION` | 이용권 승계 · BILLING/PASS → API-BIL-25 |
 | `operation` | `RENTAL_HISTORY` | 과거 대여 · RENTAL/RENTAL → API-RNT-45 |
 | `operation` | `MILEAGE_MIGRATION` | 마일리지 최초 이관 · MILEAGE/WALLET → API-MIL-14 MIGRATION |
+| `operation` | `PAYMENT_HISTORY` | 기존 결제 반영 요청 번호 → API-PAY-16 |
 | `operation` | `MILEAGE_ADJUSTMENT` | 마일리지 정정 · MILEAGE/CORRECTION → API-MIL-14 ADJUSTMENT |
 
 ## 4. 다른 서비스의 사본
@@ -1471,13 +1482,14 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 | `conversion`, `converted_field`, `asset_identity` | 변환 근거와 과거 대여의 시점 검증에 필요한 기간. 기관별 보관 상한 적용(부록) | 기존 기관에서 원래 자산 번호를 재사용하면 이전 대응 구간만 닫는다. 참조 중인 대응표·근거는 보존 후 정리 | D-ITG-18·25·31 |
 | `migration`, `migration_file` | 준비본은 확정본 검증·대체 시점까지, 마감 명단과 최종 판의 최소 근거는 회원별 보관 기한(서비스 개시 뒤 1년 또는 3년) 이내. 3.15의 예외 적용 | 지역 파일 사본은 회원별 분리·검증 직후 제거한다. 보관 기한에 파일 기록을 지우기 전에 연관된 알림·조치 이력·예외부터 정리한다. 대체된 버전의 본문과 접근 수단을 없애고 판 연결에 필요한 최소 기록만 둔다 | R-ITG-04, D-ITG-24 |
 | `temporary_record` | 회원별 대조 완료와 종료 요청 결과·이전 거부·철회·회원별 보관 기한(서비스 개시 뒤 1년 또는 3년) 만료·승인 철회·탈퇴 확정·참여 종료 중 먼저 오는 시점. 기한 도래 시 3.15에 따라 파기를 유예하거나 후속 처리에 필요한 최소 본문만 보존 | 상세값을 물리 삭제한다. 용도별 대조가 끝난 금액·응답은 즉시 지운다. 대조가 남은 다른 회원 때문에 연장하지 않는다. 종료일이 정해진 이용권은 해당 종료일까지 보관한다 | R-ITG-04, B.3, D-ITG-51·58 |
+| `payment_check` | 반영 요청과 함께 보존 | 전송 요청 삭제 시 함께 삭제한다. 결제 만료만으로 미확정 근거를 삭제하지 않는다 | D-ITG-58 |
 | `member_origin`, `migration_member`, `item_origin`, `migration_item`, `transfer_request` | 대조 후 중복 방지·정정에 필요한 최소 근거만 보관 기한과 3.15의 예외 범위에서 보존. 종료 요청·보관 기한 만료로 닫은 건은 재반영을 막는 번호와 결과만 남김 | 개인별 상태와 참조를 제한한다. 종료 시 재전송을 차단하고 인계에 필요한 번호만 분리한 뒤 의존 행부터 삭제한다 | R-ITG-04·05, D-ITG-27·38 |
 | `withdrawal_notice`, `pass_rejection`, `wallet_progress`, `wallet_correction` | 보관 기한과 3.15의 예외 범위에서 취소 대조·정정·재처리 차단에 필요한 동안 | 거절·정정 근거를 먼저 정리한다. 금액·신원 원문을 장기 기록에 복제하지 않는다 | D-ITG-29·37·39 |
 | `closure_review` | 인수·조회 확인까지. 인수 증빙은 승인된 보존 기간 적용(부록) | 승계 3종은 요청 번호만 제공하고 계정 인수와 구분해 검증한 후 승인 절차로 삭제한다. 개인별 권리는 임의 소멸시키지 않는다 | D-ITG-38 |
 | `guidance_member`, `guidance_list` | 기관 승인 상한 이내. 상세 기한은 7장 협의 | 탈퇴 확정·이전 거부와 철회 시 해당 번호 즉시 제외. 철회·만료 시 대상 행부터 파기하고 명단을 정리한다. 검증 전 근거가 사라지면 철거를 보류한다. 인수 증빙은 별도 관리 | D-ITG-45, D-ACC-56 |
 | `recovery_task`, `exception_case`, `recovery_history`, `alert_request` | 해당 업무의 보존 기준 이내. 운영 증빙 기간은 배포 전 점검(부록) | 예약 취소 후 이력·발송 원인·업무 순으로 정리한다. 24시간은 발송 기한이며 이력 보관 기한이 아니다 | D-ITG-35·36·40 |
 | `policy_delivery` | 승인 기간 안에서 최신 접수 검증과 재시도에 필요한 동안 | 본문 사본과 접근 수단은 목적 달성 시 지우고, 전환 점검에 필요한 최소 전달 증빙은 승인 기간에 맞춰 충돌 기록부터 파기 | D-ITG-46 |
-| `pending_list` | 지역 철거 전 재조회 증빙 검증까지 승인 기간 안에서 보존 | 네 업무를 범위별로 함께 파기한다. 검증 전 승인 만료 시 누락으로 보고 전환과 철거를 보류한다 | D-ITG-48 |
+| `pending_list` | 지역 철거 전 재조회 증빙 검증까지 승인 기간 안에서 보존 | 다섯 업무를 범위별로 함께 파기한다. 검증 전 승인 만료 시 누락으로 보고 전환과 철거를 보류한다 | D-ITG-48 |
 | `outbox_event`, `idempotency_key` | 공통 규격 10장의 보존 기간(안) | 만료된 전송 완료 기록과 응답을 공통 기준대로 삭제한다 | 공통 규격 10장 |
 
 **철회·준비본 운영 기준** · 종료 확정본 뒤 철회는 직전 판을 참조하는 정정본과 빠진 회원 사유 목록의 `REVOKED`로 받는다(3.15·3.18). 이미 반영된 이용권·마일리지·대여 이력은 유지하고, 결과가 불명확한 전송은 기존 요청 번호·상태 등 최소 근거만 남겨 대조한다. 전체 삭제 요청은 모두타 탈퇴로 안내한다. 거부 마감 전에는 가상 자료로 열·형식만 검증하고 실제 회원 자료나 Account 전용 참조를 받지 않는다. 거부 마감 직후 거부자를 제외한 실제 준비본과 마감 명단을 받는다. 실제 자료 수령은 법적 전제 확인 후에만 진행하며 준비본은 계정·권리 등록 근거로 쓰지 않는다. 기존 기관의 마감 직후 수령 가능 일정은 확인 필요다.
@@ -1496,7 +1508,7 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 | 최초 활성화 점검 두 조회 사이에 정책 정정이 들어온 경우 차수 비교가 필요한가? | `policy_delivery` · API-ITG-08, API-POL-17 | Tenant·Policy·공통 설계 | 최초 활성화 통합 시험 전 |
 | 대량 분할이 필요할 때 전량 검증과 인프라 최종 확인을 어떻게 기록할까? | `closure_review`, `guidance_list` · API-ITG-10, API-ACC-77·78 | Tenant·Account·인프라 | 철거 전 부하 시험 전 |
 | 명단과 검증 근거를 각각 언제 파기하며 승인 기한이 먼저 끝나면 어떤 대체 증빙을 인정할까? | `guidance_list`, `guidance_member` · [보존·파기 협의안](Integration_API명세서.md#itg-bulk-plan) | Account·Tenant·기관·개인정보 담당 | 실자료 연동 전 |
-| 네 업무 목록의 필드·전량 확인 방식·조회 상한과 Tenant 재조회 증빙의 보존·접근 기준은? | `pending_list`·`closure_review` · API-ITG-10, F-TNT-12 | Tenant | 철거 전 인계 시험 전 |
+| 다섯 업무 목록의 필드·전량 확인 방식·조회 상한과 Tenant 재조회 증빙의 보존·접근 기준은? | `pending_list`·`closure_review` · API-ITG-10, F-TNT-12 | Tenant | 철거 전 인계 시험 전 |
 | [지역 통지](Integration_API명세서.md#itg-region-topics) 구독·재처리 시 다른 지역의 회원 조회·저장·파기가 차단되는가? | `withdrawal_notice`, `member_origin`, `transfer_request` · EV-ACC-04·12·13·14 | Account·인프라 | 계정 사전 등록 전 |
 | 지역 서비스를 함께 철거할 때 미확정 자산의 최종 대조와 미발행 경보를 누가 인수하고 어떤 증빙으로 확인할까? | `asset_stage`, `asset_row`, `alert_request` · F-ITG-14, F-TNT-12 | Tenant·인프라·운영 | 지역 철거 절차 확정 전 |
 
@@ -1507,7 +1519,7 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 - 계정 연결·신규 생성 두 결과, 정정판에 새로 들어온 회원, 재시도 직전 이전 거부·철회와 이관 완료 후 탈퇴를 시험한다. 이관 대상이 0명이어도 전환 지역의 정책 검증은 수행한다.
 - 정책 초안 접수 후 원본을 정정하고 이전 회신이 늦게 도착해도 새 차수 접수 전까지 준비 완료가 되지 않는지 확인한다. 같은 건수의 다른 원천, 중복 통지, 3초 무응답 후 같은 키 재시도도 시험한다.
 - API-ACC-63에서 처음 확인한 `LINKED`나 `CREATED`는 원래 요청 번호로 안내 대상을 대조한다. 인수 근거만으로 미이관 권리를 지급하지 않으며 거절·철회·탈퇴 확정 건은 안내 대상에서 빠져야 한다.
-- 기관·이관별 네 업무 중 한 행 누락, 최초 빈 목록, 중복 번호, 순서만 변경, 같은 건수에서 번호 교체와 이전 버전 재조회 증빙을 구분한다.
+- 기관·이관별 다섯 업무 중 한 행 누락, 최초 빈 목록, 중복 번호, 순서만 변경, 같은 건수에서 번호 교체와 이전 버전 재조회 증빙을 구분한다.
 - 계정 인수 0건·안내 1건, 양쪽 0건·미수신, 같은 건수의 다른 번호, 늦은 이전 버전, 파기 뒤 조회를 각각 구분해 시험한다.
 
 | 구분 | 설계 기준과 검증 방법 |

@@ -280,6 +280,7 @@ class StageMembersTest {
                 "legacyPassId",
                 "P");
         var refund = new TreeMap<>(paid);
+        refund.put("legacyPaymentId", "missing");
         refund.put("paymentStatus", "REFUNDED");
         var noAmount = new TreeMap<>(refund);
         noAmount.put("refundedAt", "2026-01-02");
@@ -1012,5 +1013,46 @@ class StageMembersTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("ITG_COMPARISON_PENDING");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @DisplayName("D-PAY-26 환불 누락과 같은 번호의 결제는 행 순서와 무관하게 모두 제외한다")
+    void partialRefundDuplicate(boolean reversed) {
+        var in = input("FINAL", "v2", roster(), 0, false);
+        var paid = Map.of(
+                "legacyPaymentId",
+                "mixed",
+                "paidAt",
+                "2026-01-01",
+                "paidAmount",
+                "100",
+                "paymentStatus",
+                "PAID",
+                "paymentMethod",
+                "CARD",
+                "productName",
+                "ticket");
+        var refund = new TreeMap<>(paid);
+        refund.put("paymentStatus", "REFUNDED");
+        var a = new Entry(owner, paid);
+        var b = new Entry(owner, refund);
+        in.files()
+                .add(new File(
+                        "PAYMENT",
+                        "s3://demo-bucket/001/members/final/ORG/v2/B/pay.csv",
+                        "b".repeat(64),
+                        2,
+                        reversed ? List.of(b, a) : List.of(a, b)));
+        assertThat(service.execute(in).status()).isEqualTo("VERIFIED");
+        assertThat(db.sql(
+                                "select count(*) from migration_item where status='EXCLUDED' and reason_code='MISSING_REFUND'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(2);
+        assertThat(db.sql("select count(*) from item_origin where kind='PAYMENT'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
     }
 }

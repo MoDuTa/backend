@@ -452,7 +452,25 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
 
     private record Member(String id, String origin) {}
 
+    private record PaymentKey(String system, String payment) {}
+
+    private static boolean missingRefund(Map<String, String> v) {
+        return Set.of("REFUNDED", "PARTIALLY_REFUNDED").contains(v.getOrDefault("paymentStatus", ""))
+                && (v.getOrDefault("refundedAt", "").isBlank()
+                        || v.getOrDefault("refundAmount", "").isBlank());
+    }
+
     private void store(Input in, String id) {
+        // 한 판에서 원천 번호가 같으면 환불 누락 행이 뒤에 있어도 결제 전체를 제외한다.
+        var excludedPayments = new HashSet<PaymentKey>();
+        for (var file : in.files)
+            if (file.kind.equals("PAYMENT"))
+                for (var entry : file.rows) {
+                    String number = entry.values.getOrDefault("legacyPaymentId", "");
+                    if (!number.isBlank() && missingRefund(entry.values))
+                        excludedPayments.add(new PaymentKey(entry.owner.sourceSystemId, number));
+                }
+
         var conflicts = new HashSet<String>();
         Map<String, String> seen = new java.util.HashMap<>();
         var reused = new HashSet<>(db.sql(
@@ -579,9 +597,9 @@ values(?,'MIGRATION',?,'F-ITG-08',?,?,?,?,?,'NEEDED','SOURCE_VERSION',false,now(
                         continue;
                     }
                     if (f.kind.equals("PAYMENT")
-                            && Set.of("REFUNDED", "PARTIALLY_REFUNDED")
-                                    .contains(values.getOrDefault("paymentStatus", ""))
-                            && (!values.containsKey("refundedAt") || !values.containsKey("refundAmount"))) {
+                            && (missingRefund(values)
+                                    || excludedPayments.contains(new PaymentKey(
+                                            o.sourceSystemId, values.getOrDefault("legacyPaymentId", ""))))) {
                         db.sql(
                                         "insert into migration_item(import_item_id,file_id,line_no,member_id,status,reason_code) values(?,?,?,?,'EXCLUDED','MISSING_REFUND')")
                                 .params(next(), fid, line, member.id)

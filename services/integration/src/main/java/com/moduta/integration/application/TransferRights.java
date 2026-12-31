@@ -571,14 +571,43 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                         .params(none ? "EXCLUDED" : "CONFIRMED", none ? "OLD_PAYMENT" : "", p.item)
                         .update()
                 == 1);
+        // 정정판에서 같은 원천의 동일한 결제만 함께 확정한다. 변경된 본문은 별도 확인한다.
+        var revisions = db.sql("""
+update migration_item i set status=case when t.normalized_data=old.normalized_data then ? else 'HELD' end,
+ reason_code=case when t.normalized_data=old.normalized_data then nullif(?,'') else 'ITG_TRANSFER_CONFLICT' end,
+ compared_at=case when t.normalized_data=old.normalized_data then clock_timestamp() end
+from temporary_record old, temporary_record t, migration_member m, migration b, transfer_request r
+where old.request_id=r.request_id and r.request_id=? and t.import_item_id=i.import_item_id and t.request_id is null
+and i.item_id=r.item_id and i.member_id=m.member_id and m.origin_id=r.origin_id and i.member_id<>r.member_id
+and b.migration_id=m.migration_id and b.phase='FINAL' and b.is_current and b.status='VERIFIED' and b.revoked_at is null
+and i.status='WAITING' and m.status in ('KEEPING','APPLYING','COMPARING') and m.transfer_refused_at is null
+returning i.member_id,i.import_item_id,i.status
+""")
+                .params(none ? "EXCLUDED" : "CONFIRMED", none ? "OLD_PAYMENT" : "", p.request)
+                .query((rs, index) -> new Revision(rs.getString(1), rs.getString(2), rs.getString(3)))
+                .list();
+        for (var revision : revisions) {
+            if ("HELD".equals(revision.status)) continue;
+            check(db.sql("delete from temporary_record where import_item_id=? and request_id is null")
+                            .param(revision.item)
+                            .update()
+                    == 1);
+            finishCheckedMember(revision.member);
+        }
         check(db.sql("delete from temporary_record where request_id=? and import_item_id=?")
                         .params(p.request, p.item)
                         .update()
                 == 1);
+        finishCheckedMember(p.member);
+    }
+
+    private record Revision(String member, String item, String status) {}
+
+    private void finishCheckedMember(String member) {
         db.sql("""
  update migration_member m set status='COMPLETED',compared_at=clock_timestamp()
  where m.member_id=? and m.status in ('KEEPING','APPLYING','COMPARING') and not exists(select from migration_item i where i.member_id=m.member_id and i.status not in ('CONFIRMED','EXCLUDED'))
- """).param(p.member).update();
+ """).param(member).update();
     }
 
     private Saved compare(Transfer w, JsonNode data) {

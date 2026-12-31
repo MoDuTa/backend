@@ -1086,7 +1086,7 @@ COMMENT ON COLUMN policy_delivery.received_at IS '같은 원본 차수와 PENDIN
 COMMENT ON COLUMN policy_delivery.created_at IS '최초 생성 시각';
 COMMENT ON COLUMN policy_delivery.updated_at IS '마지막 변경 시각';
 
--- 3.32  지역·실제 종료 적용 번호 안에서 기관과 이관별로 네 업무의 최신 번호 집합을 유지한다.
+-- 3.32  지역·실제 종료 적용 번호 안에서 기관과 이관별로 다섯 업무의 최신 번호 집합을 유지한다.
 CREATE TABLE pending_list (
     end_applied_no                      bigint NOT NULL,
     legacy_org_id                       varchar(40) NOT NULL,
@@ -1103,7 +1103,7 @@ COMMENT ON TABLE pending_list IS 'Tenant 재조회를 위한 업무별 미확정
 COMMENT ON COLUMN pending_list.end_applied_no IS '실제 운영 종료 적용 번호 [F-ITG-05·11]';
 COMMENT ON COLUMN pending_list.legacy_org_id IS '원래 기관 번호 [F-ITG-11]';
 COMMENT ON COLUMN pending_list.migration_ref IS '원래 이관 번호 [F-ITG-11]';
-COMMENT ON COLUMN pending_list.operation IS '이용권 승계, 과거 대여, 마일리지 최초 이관 또는 정정 [F-ITG-11]';
+COMMENT ON COLUMN pending_list.operation IS '이용권 승계, 과거 대여, 기존 결제, 마일리지 최초 이관 또는 정정 [F-ITG-11]';
 COMMENT ON COLUMN pending_list.list_version IS '업무별 최초 1. 번호 집합이 달라질 때만 1 증가 [F-ITG-11]';
 COMMENT ON COLUMN pending_list.total_count IS '중복 없는 번호 개수. API에서는 10진 문자열 [F-ITG-11]';
 COMMENT ON COLUMN pending_list.request_ids IS '정렬한 원 요청 번호만 포함한 배열. 명시적 0건은 빈 배열 [F-ITG-11]';
@@ -2055,12 +2055,12 @@ $policy$;
 CREATE TRIGGER trg_policy_source BEFORE INSERT OR UPDATE ON policy_delivery
     FOR EACH ROW EXECUTE FUNCTION guard_policy_source();
 
--- 3.32  D-ITG-48. F-ITG-11이 종료 범위와 대상 번호 전체를 확인하고 네 행을 한 트랜잭션에 저장한다.
+-- 3.32  D-ITG-48. F-ITG-11이 종료 범위와 대상 번호 전체를 확인하고 다섯 행을 한 트랜잭션에 저장한다.
 ALTER TABLE pending_list
     ADD CONSTRAINT ck_pending_scope CHECK (
         end_applied_no BETWEEN 1 AND 9007199254740991
         AND legacy_org_id COLLATE "C" ~ '^[A-Z0-9_]{1,40}$' AND migration_ref ~ '[^[:space:]]'
-        AND operation IN ('BILLING_SUCCESSION','RENTAL_HISTORY','MILEAGE_MIGRATION','MILEAGE_ADJUSTMENT')
+        AND operation IN ('BILLING_SUCCESSION','RENTAL_HISTORY','PAYMENT_HISTORY','MILEAGE_MIGRATION','MILEAGE_ADJUSTMENT')
     ),
     ADD CONSTRAINT ck_pending_version CHECK (list_version BETWEEN 1 AND 9007199254740991),
     ADD CONSTRAINT ck_pending_count CHECK (total_count >= 0 AND total_count = jsonb_array_length(request_ids));
@@ -2110,8 +2110,8 @@ BEGIN
     SELECT count(*) INTO n FROM pending_list AS p
         WHERE p.end_applied_no = scope_row.end_applied_no AND p.legacy_org_id = scope_row.legacy_org_id
           AND p.migration_ref = scope_row.migration_ref;
-    IF n NOT IN (0, 4) THEN
-        RAISE EXCEPTION '기관과 이관별로 네 업무를 모두 기록하거나 함께 파기해야 합니다.' USING ERRCODE = '23514';
+    IF n NOT IN (0, 5) THEN
+        RAISE EXCEPTION '기관과 이관별로 다섯 업무를 모두 기록하거나 함께 파기해야 합니다.' USING ERRCODE = '23514';
     END IF;
     RETURN NULL;
 END;

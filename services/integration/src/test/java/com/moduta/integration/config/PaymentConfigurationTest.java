@@ -48,7 +48,7 @@ class PaymentConfigurationTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"001", "999", "NONE"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"001", "999", "NONE", "TIMEOUT"})
     @org.junit.jupiter.api.DisplayName("API-PAY-16 같은 지역의 최초 요청만 조회")
     void linked(String region) {
         var client = org.mockito.Mockito.mock(RightsClients.Payment.class);
@@ -61,7 +61,7 @@ class PaymentConfigurationTest {
                 .put("outcome", "LINKED")
                 .put("paymentId", "id")
                 .put("firstReflectRequestId", "original");
-        var saved = data.putObject("saved").put("tenantId", region.equals("NONE") ? "001" : region);
+        var saved = data.putObject("saved").put("tenantId", region.equals("999") ? "999" : "001");
         org.mockito.Mockito.when(client.send("retry", body)).thenReturn(response);
         var query = json.createObjectNode().put("tenantId", "001");
         query.putArray("reflectRequestIds").add("original");
@@ -70,10 +70,9 @@ class PaymentConfigurationTest {
         if (region.equals("NONE")) row.put("outcome", "NONE");
         else row.put("outcome", "SAVED").put("paymentId", "id").set("saved", saved);
         org.mockito.Mockito.when(client.find(query)).thenReturn(reply);
-        if (region.equals("NONE"))
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.send("retry", body))
-                    .isInstanceOf(IllegalStateException.class);
-        else assertThat(adapter.send("retry", body)).isEqualTo(response);
+        if (region.equals("TIMEOUT"))
+            org.mockito.Mockito.when(client.find(query)).thenThrow(new IllegalStateException("timeout"));
+        assertThat(adapter.send("retry", body)).isEqualTo(response);
         org.mockito.Mockito.verify(client, org.mockito.Mockito.times(region.equals("999") ? 0 : 1))
                 .find(query);
     }

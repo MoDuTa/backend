@@ -48,15 +48,23 @@ class PaymentConfiguration {
                             && !request.equals(first)
                             && !tenant.isBlank()
                             && tenant.equals(data.path("saved").path("tenantId").asString(""))) {
-                        var rows = find(tenant, first).path("data").path("items");
-                        var row = rows.path(0);
-                        if (!rows.isArray()
-                                || rows.size() != 1
-                                || !first.equals(row.path("reflectRequestId").asString(""))
-                                || !"SAVED".equals(row.path("outcome").asString(""))
-                                || !data.path("paymentId").equals(row.path("paymentId"))
-                                || !data.path("saved").equals(row.path("saved")))
-                            throw new IllegalStateException("최초 결제 대조 미확정");
+                        // API-PAY-15의 저장 증빙은 보조 조회의 무응답·NONE으로 무효화하지 않는다.
+                        JsonNode rows;
+                        try {
+                            rows = find(tenant, first).path("data").path("items");
+                        } catch (RuntimeException unavailable) {
+                            return response;
+                        }
+                        if (rows.isArray()
+                                && rows.size() == 1
+                                && first.equals(
+                                        rows.path(0).path("reflectRequestId").asString(""))
+                                && "SAVED".equals(rows.path(0).path("outcome").asString(""))
+                                && (!data.path("paymentId").equals(rows.path(0).path("paymentId"))
+                                        || !data.path("saved")
+                                                .equals(rows.path(0).path("saved")))) {
+                            throw new IllegalStateException("최초 결제 저장 결과 불일치");
+                        }
                     }
                 }
                 return response;
