@@ -259,7 +259,7 @@ erDiagram
 | `policy_copy` | 운영 정책 버전 사본. policy가 원본 | 사본(운영 정책) | `r001_rental` | 정책 변경 횟수. 연 수 건 |
 | `policy_sync` | 운영 정책 사본에 반영한 마지막 변경 순서 | 사본(운영 정책) | `r001_rental` | 1행 |
 | `tenant_snapshot` | 이 지자체의 상태 사본. tenant가 원본 | 사본(지자체 상태) | `r001_rental` | 1행 |
-| `copy_sync_request` | 거절한 사본 한 건을 원본에 물은 시각 | 다시 보내기 제한 시각(단건 사본 조회) | `r001_rental` | 거절이 생긴 자전거·대여소 수. 하루 뒤 삭제 |
+| `copy_sync_request` | 판정을 막았거나 신고받은 사본 한 건을 원본에 물은 시각 | 다시 보내기 제한 시각(단건 사본 조회) | `r001_rental` | 거절이나 신고가 생긴 자전거·대여소 수. 하루 뒤 삭제 |
 | `copy_reconcile_log` | 사본 대조 한 번의 결과 | 사본 대조 기록 | `r001_rental` | 하루 4건 + 정책 대조 하루 24건. 90일(안) 보존 |
 | `migrated_rental` | 이관 대여. 기존 지역 서비스에서 반납이 끝난 과거 대여 | 이관 대여 | `r001_rental` | 이관 회원 수 × 과거 대여 수 |
 | `migration_request` | 이관 대여 저장 요청 번호별 확정 결과 | 이관 대여(반영 요청 번호, 거절 기록, 다른 번호 연결) | `r001_rental` | 이관 대여 수와 거의 같음 |
@@ -1159,7 +1159,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `content` | text | Y | 없음 | 신고 내용 | F-RNT-07 |
 | `latitude` | numeric(10,7) | Y | 없음 | 신고 위치(위도). 반납 확인 실패는 필수 | F-RNT-06·07 |
 | `longitude` | numeric(10,7) | Y | 없음 | 신고 위치(경도) | F-RNT-06·07 |
-| `locked_station_id` | varchar(40) | Y | 없음 | 이용자가 잠갔다고 알린 대여소 | F-RNT-06·07 |
+| `locked_station_id` | varchar(40) | Y | 없음 | 이용자가 잠갔다고 알린 대여소. 받은 번호 그대로라 대여소 사본에 없는 번호일 수 있음(D-RNT-106) | F-RNT-06·07 |
 | `is_theft_hold` | boolean | N | false | 이 신고로 도난 보류를 걸었는지 | F-RNT-05·06·18 |
 | `is_slot_released` | boolean | N | false | 이 신고로 이용자 선점 자리를 비웠는지. 24시간 3회 제한의 집계 대상 | F-RNT-05 |
 | `status` | varchar(10) | N | 'RECEIVED' | 상태 | F-RNT-05·06·07·29 |
@@ -1389,7 +1389,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `station_id` | varchar(40) | N | 없음 | 대여소 번호 | F-RNT-03·24·26 |
+| `station_id` | varchar(40) | N | 없음 | 대여소 번호 | F-RNT-03·06·07·24·26 |
 | `station_version` | bigint | N | 없음 | 대여소 버전. 더 큰 값만 반영 | F-RNT-26 |
 | `latitude` | numeric(10,7) | N | 없음 | 등록 위도. 반납 GPS와 비교 | F-RNT-03 |
 | `longitude` | numeric(10,7) | N | 없음 | 등록 경도 | F-RNT-03 |
@@ -1519,9 +1519,9 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `target_type` | varchar(10) | N | 없음 | 대상 종류 | F-RNT-01·03·24·26 |
-| `target_id` | varchar(40) | N | 없음 | 대상 번호. 자전거 식별번호, 대여소 번호. 정책은 'POLICY' | F-RNT-01·03·24·26 |
-| `requested_at` | timestamptz | N | 없음 | 마지막으로 원본에 물은 시각 | F-RNT-01·03·24·26 |
+| `target_type` | varchar(10) | N | 없음 | 대상 종류 | F-RNT-01·03·06·07·24·26 |
+| `target_id` | varchar(40) | N | 없음 | 대상 번호. 자전거 식별번호, 대여소 번호. 정책은 'POLICY' | F-RNT-01·03·06·07·24·26 |
+| `requested_at` | timestamptz | N | 없음 | 마지막으로 원본에 물은 시각 | F-RNT-01·03·06·07·24·26 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -1530,7 +1530,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | PK | `pk_copy_sync_request` | `target_type, target_id` | 대상마다 한 행 | D-RNT-106·135 |
 | CHECK | `ck_csync_type` | `target_type IN ('BIKE','STATION','POLICY')` | 허용된 대상 | D-RNT-135 |
 
-`INSERT … ON CONFLICT (target_type, target_id) DO UPDATE SET requested_at = now() WHERE copy_sync_request.requested_at < now() - interval '10 minutes'`가 1건일 때만 원본에 묻습니다. 사본에 아직 없는 자전거도 제한해야 해서 사본 테이블의 컬럼이 아니라 따로 둡니다.
+`INSERT … ON CONFLICT (target_type, target_id) DO UPDATE SET requested_at = now() WHERE copy_sync_request.requested_at < now() - interval '10 minutes'`가 1건일 때만 원본에 묻습니다. 사본에 아직 없는 자전거와 대여소도 제한해야 해서 사본 테이블의 컬럼이 아니라 따로 둡니다.
 
 ### 3.32 copy_reconcile_log
 
@@ -1985,7 +1985,7 @@ tenant는 이 행을 [API-RNT-55](Rent_API명세서.md#api-rnt-55)로 읽습니�
 | 사본 테이블 | 원본 서비스·ID | 수신 이벤트·초기 조회 | 버전 컬럼과 비교 범위 | 누락 대조 기능 |
 |---|---|---|---|---|
 | `bike_copy` | bike · 자전거 식별번호 | [EV-BIK-01 자전거 자산 변경](../bike/Bike_API명세서.md). 사전 조회가 '찾을 수 없음'으로 거절하면 그 한 대만 Bike F-BIK-08로 조회(10분에 한 번(안), D-RNT-135) | `bike_version`. 자전거마다 더 큰 값만 반영 | F-RNT-26. 하루 한 번 버전 목록을 비교해 다른 행만 다시 받음 |
-| `station_copy`, `station_beacon_copy` | station · 대여소 번호, 비콘 식별번호 | [EV-STN-01 대여소 변경](../station/Station_API명세서.md)(두 토픽). 반납이나 거치를 대여소 사유로 막으면 그 대여소만 조회(D-RNT-106) | `station_version`. 비콘 목록은 받은 것으로 통째로 교체 | F-RNT-26. 하루 한 번 |
+| `station_copy`, `station_beacon_copy` | station · 대여소 번호, 비콘 식별번호 | [EV-STN-01 대여소 변경](../station/Station_API명세서.md)(두 토픽). 반납이나 거치를 대여소 사유로 막거나, 신고의 잠근 대여소나 반납 보정의 반납 대여소가 사본에 없으면 그 대여소만 조회(D-RNT-106) | `station_version`. 비콘 목록은 받은 것으로 통째로 교체 | F-RNT-26. 하루 한 번 |
 | `policy_copy`, `policy_sync` | policy · 지자체 정책 버전 | EV-POL-01 지자체 운영 정책 새 버전, EV-POL-03 예약 취소. '운영 정책 확인 중'으로 거절하면 Policy F-POL-14로 조회 | `policy_sync.last_change_seq`. 더 큰 변경 순서만 반영 | F-RNT-26. 1시간마다(안) 마지막 변경 순서 비교 |
 | `tenant_snapshot` | tenant · 지자체 번호 | EV-TNT-02 지자체 상태 변경(예정 등록·교체·취소·적용 확정). 사본이 없을 때와 적용 시각 뒤 5분(안)이 지나도록 적용 확정이 없을 때만 조회 | `latest_change_no`(예정 포함)와 `applied_no`(적용 확정) | F-RNT-26. 하루 한 번 Tenant F-TNT-14로 번호 대조. tenant는 저장 회신(EV-RNT-13)이 없는 번호를 다시 보냄 |
 
