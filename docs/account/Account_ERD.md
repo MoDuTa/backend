@@ -962,7 +962,7 @@ D-ACC-39 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-67 · D-ACC-72 · D-ACC-73
 | `tenant_id` | varchar(3) | N | 없음 | 원래 지역 | 08·24·29·30 |
 | `source_system_id` | varchar(40) | N | 없음 | Integration 원천 시스템 코드 | 24·29 |
 | `legacy_member_key` | varchar(64) | N | 없음 | 기존 회원번호의 대조값 | 24·29 |
-| `legacy_member_cipher` | bytea | Y | 없음 | 원천 반환에 필요한 회원번호 암호문. 번호 인계로 첫 로그인 전 계정을 파기할 때 종료한 원천은 NULL로 비움 | 24·29·32·33 |
+| `legacy_member_cipher` | bytea | Y | 없음 | 원천 반환에 필요한 회원번호 암호문. 종료한 원천은 파기 때 NULL | 24·29·32·33 |
 | `account_id` FK | varchar(40) | Y | 없음 | 대기·미연결 보류는 NULL. 가입 완료 또는 기관 등록 때 대조한 정상 회원 | 01·08·24·29·30·32 |
 | `issue_round` | varchar(40) | Y | 없음 | Integration issue_seq 원문, 미재사용 보장 시 생략 | 24·29 |
 | `is_closed` | boolean | N | false | 원천 회원의 재반영 금지 표식 | 09·23·24·26·29 |
