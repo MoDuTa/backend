@@ -5,16 +5,19 @@ import com.moduta.billing.api.me.dto.GetPassGuideResponse;
 import com.moduta.billing.api.me.dto.MyPassResponse;
 import com.moduta.billing.api.me.dto.PurchasePassRequest;
 import com.moduta.billing.api.me.dto.PurchasePassResponse;
+import com.moduta.billing.api.me.dto.RefundPassResponse;
 import com.moduta.billing.api.me.mapper.MePassApiMapper;
 import com.moduta.billing.application.pass.CheckPurchaseEligibility;
 import com.moduta.billing.application.pass.GetPassGuide;
 import com.moduta.billing.application.pass.ListMyPasses;
 import com.moduta.billing.application.pass.PurchasePass;
+import com.moduta.billing.application.pass.RefundPass;
 import com.moduta.billing.application.pass.dto.ListMyPassesQuery;
 import com.moduta.billing.application.pass.dto.MyPassCursor;
 import com.moduta.billing.application.pass.dto.MyPassResult;
 import com.moduta.billing.application.pass.dto.MyPassScope;
 import com.moduta.billing.application.pass.dto.PurchasePassResult;
+import com.moduta.billing.application.pass.dto.RefundPassResult;
 import com.moduta.billing.domain.BillingErrorCode;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.idempotency.IdempotencyKey;
@@ -34,13 +37,17 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** F-BIL-01 이용권 구매 가능 여부 확인, F-BIL-02 이용권 구매 및 발급, F-BIL-03 내 이용권 목록 및 선택 지자체 상태 조회. 시민 본인만 다룬다. */
+/**
+ * F-BIL-01 이용권 구매 가능 여부 확인, F-BIL-02 이용권 구매 및 발급, F-BIL-03 내 이용권 목록 및 선택 지자체 상태 조회, F-BIL-04 이용권 환불. 시민
+ * 본인만 다룬다.
+ */
 @RestController
 @RequestMapping("/me/billing")
 @RequiredArgsConstructor
@@ -52,6 +59,7 @@ public class MePassController {
     private final PurchasePass purchasePass;
     private final ListMyPasses listMyPasses;
     private final GetPassGuide getPassGuide;
+    private final RefundPass refundPass;
     private final MePassApiMapper mapper;
     private final CursorCodec cursors;
 
@@ -105,5 +113,14 @@ public class MePassController {
             throw new BusinessException(BillingErrorCode.BIL_TENANT_REQUIRED);
         }
         return ApiResponse.of(mapper.toGuideResponse(getPassGuide.execute(user.userId(), tenantId)));
+    }
+
+    /** API-BIL-05 이용권 환불 요청. 새로 접수하면 201, 같은 요청의 기존 환불이면 200. 거절과 확인 중도 상태로 답한다 */
+    @PostMapping("/passes/{passId}/refunds")
+    public ResponseEntity<ApiResponse<RefundPassResponse>> refundPass(
+            @PathVariable @Size(max = 40) String passId, IdempotencyKey key, CurrentUser user) {
+        RefundPassResult result = refundPass.execute(mapper.toRefundCommand(user.userId(), key.value(), passId));
+        return ResponseEntity.status(result.isCreated() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(ApiResponse.of(mapper.toRefundResponse(result)));
     }
 }
