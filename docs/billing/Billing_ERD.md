@@ -298,9 +298,9 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `paid_at` | timestamptz | Y | 없음 | 결제 성공 시각(payment의 결제 종료 시각). 환불 신청 기한의 기준 | F-BIL-18 |
 | `closed_at` | timestamptz | Y | 없음 | 완료 또는 취소로 끝난 시각 | F-BIL-02·18·21 |
 | `cancel_reason` | varchar(30) | Y | 없음 | 취소 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 취소된 주문만 있음 | F-BIL-02·18·21 |
-| `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
+| `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수. 결제 번호를 받으면 0부터 다시 셈(D-BIL-24) | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -321,6 +321,8 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_order_check` | `(next_check_at) WHERE status = 'PENDING'` | 미결 결제 확인 대상 | D-BIL-04·24 |
 
 **상태를 바꾸는 방법.** `UPDATE … WHERE order_id = ? AND status = 'PENDING'`. 결제 종료 이벤트(F-BIL-18)와 1분 주기 확인(F-BIL-21)이 같은 주문을 동시에 끝내려 해도 바뀐 행이 1인 쪽만 이용권을 발급합니다. 바뀐 행이 0이면 저장된 상태와 결제 번호를 봅니다. 이미 같은 결제 번호의 성공으로 `COMPLETED`이면 같은 결과가 두 경로로 온 것이라 아무것도 하지 않습니다. 취소된 주문에 성공이 왔거나 결제 번호·금액이 다르면 `ops_case`에 남깁니다(F-BIL-18 E1).
+
+**payment에 다시 확인하는 방법.** `diff_refund`(3.15)처럼 부르기 전에 `check_count`와 `next_check_at`을 `status = 'PENDING' AND next_check_at = :읽은 값` 조건으로 바꾸고, 바뀐 행이 1인 쪽만 부릅니다. 결제 번호를 저장할 때는 `check_count`를 0으로 되돌리고 `next_check_at`을 요청 5분 뒤로 잡습니다. `ops_alerted_at`은 부르기 전에 저장한 `next_check_at`이 그대로일 때만 남깁니다. 부르는 사이 결제 번호를 받았으면 횟수를 새로 세므로, 다음 회차가 다시 판정합니다.
 
 무료 이용권은 같은 트랜잭션에서 주문을 `COMPLETED`로 넣고 이용권을 발급합니다. `payment_id`와 `paid_at`은 NULL입니다(D-BIL-03).
 
@@ -461,7 +463,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `closed_at` | timestamptz | Y | 없음 | 완료 또는 거절로 끝난 시각 | F-BIL-19·21 |
 | `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -707,9 +709,9 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `requested_at` | timestamptz | N | 없음 | 요청 시각 | F-BIL-06·21 |
 | `closed_at` | timestamptz | Y | 없음 | 반영 완료 또는 결제 종료로 끝난 시각 | F-BIL-18·21 |
 | `end_reason` | varchar(30) | Y | 없음 | 결제 종료 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 결제 종료로 끝난 요청만 있음 | F-BIL-06·18·21 |
-| `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
+| `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수. 결제 번호를 받으면 0부터 다시 셈(D-BIL-24) | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -725,7 +727,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_apay_user` | `(user_id, requested_at DESC)` | 회원의 납부 시도 조회 | F-BIL-08 |
 | INDEX | `ix_apay_check` | `(next_check_at) WHERE status = 'CHECKING'` | 미결 결제 확인 대상 | D-BIL-04·24 |
 
-상태는 `UPDATE … WHERE request_id = ? AND status = 'CHECKING'`으로 바꿉니다. 바뀐 행이 1일 때만 대상 미납을 납부 완료로 바꾸고 `member.unpaid_count`를 내립니다.
+상태는 `UPDATE … WHERE request_id = ? AND status = 'CHECKING'`으로 바꿉니다. 바뀐 행이 1일 때만 대상 미납을 납부 완료로 바꾸고 `member.unpaid_count`를 내립니다. payment에 다시 확인하는 방법은 `purchase_order`(3.3)와 같습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -814,10 +816,10 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `restarted_by` | varchar(40) | Y | 없음 | 이 시도를 연 청구 운영 담당자의 계정 번호. 첫 시도는 NULL | F-BIL-21 |
 | `requested_at` | timestamptz | Y | 없음 | payment에 처음 요청한 시각 | F-BIL-21 |
 | `closed_at` | timestamptz | Y | 없음 | 완료 또는 실패가 확정된 시각 | F-BIL-19 |
-| `operator_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 배정된 담당자에게 알린 시각. 한 번만. 배정 알림과 종류 코드를 달리해 보냄(notification은 같은 업무·배정 순서·종류를 한 건으로 봄) | F-BIL-21 |
+| `operator_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 배정된 담당자에게 알린 시각. 한 번만. 배정 알림과 종류 코드를 달리해 보냄(notification은 같은 업무·배정 순서·종류를 한 건으로 봄) | F-BIL-21 |
 | `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 

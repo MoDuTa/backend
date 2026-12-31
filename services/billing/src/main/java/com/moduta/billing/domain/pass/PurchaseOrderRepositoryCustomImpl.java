@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.pass;
 
+import com.moduta.billing.domain.CheckPlan;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -44,7 +45,7 @@ class PurchaseOrderRepositoryCustomImpl implements PurchaseOrderRepositoryCustom
     @Override
     public int savePaymentIdIfAwaiting(String orderId, String paymentId, OffsetDateTime nextCheckAt) {
         return jdbc.sql("""
-                UPDATE purchase_order SET payment_id = :paymentId, next_check_at = :nextCheckAt
+                UPDATE purchase_order SET payment_id = :paymentId, check_count = 0, next_check_at = :nextCheckAt
                 WHERE order_id = :orderId AND status = 'PENDING' AND payment_id IS NULL
                 """)
                 .param("orderId", orderId)
@@ -59,6 +60,32 @@ class PurchaseOrderRepositoryCustomImpl implements PurchaseOrderRepositoryCustom
                 UPDATE purchase_order SET is_delay_guided = true
                 WHERE order_id = :orderId AND status = 'PENDING' AND payment_id IS NULL
                 """).param("orderId", orderId).update();
+    }
+
+    @Override
+    public int startCheckIfUnchanged(PurchaseOrder order, CheckPlan plan) {
+        return jdbc.sql("""
+                UPDATE purchase_order SET check_count = :checkCount, next_check_at = :nextCheckAt
+                WHERE order_id = :orderId AND status = 'PENDING' AND next_check_at = :readNextCheckAt
+                """)
+                .param("orderId", order.getOrderId())
+                .param("checkCount", plan.checkCount())
+                .param("nextCheckAt", plan.nextCheckAt())
+                .param("readNextCheckAt", order.getNextCheckAt())
+                .update();
+    }
+
+    @Override
+    public int markOpsAlertedIfUnchanged(String orderId, CheckPlan plan, OffsetDateTime alertedAt) {
+        return jdbc.sql("""
+                UPDATE purchase_order SET ops_alerted_at = :alertedAt
+                WHERE order_id = :orderId AND status = 'PENDING' AND next_check_at = :nextCheckAt
+                  AND ops_alerted_at IS NULL
+                """)
+                .param("orderId", orderId)
+                .param("nextCheckAt", plan.nextCheckAt())
+                .param("alertedAt", alertedAt)
+                .update();
     }
 
     @Override

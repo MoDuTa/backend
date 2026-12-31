@@ -102,9 +102,9 @@ COMMENT ON COLUMN purchase_order.requested_at IS '요청 시각. 확인을 시�
 COMMENT ON COLUMN purchase_order.paid_at IS '결제 성공 시각(payment의 결제 종료 시각). 환불 신청 기한의 기준 [F-BIL-18]';
 COMMENT ON COLUMN purchase_order.closed_at IS '완료 또는 취소로 끝난 시각 [F-BIL-02·18·21]';
 COMMENT ON COLUMN purchase_order.cancel_reason IS '취소 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 취소된 주문만 있음 [F-BIL-02·18·21]';
-COMMENT ON COLUMN purchase_order.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
+COMMENT ON COLUMN purchase_order.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수. 결제 번호를 받으면 0부터 다시 셈(D-BIL-24) [F-BIL-21]';
 COMMENT ON COLUMN purchase_order.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
-COMMENT ON COLUMN purchase_order.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
+COMMENT ON COLUMN purchase_order.ops_alerted_at IS '확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
 COMMENT ON COLUMN purchase_order.created_at IS '생성 시각';
 COMMENT ON COLUMN purchase_order.updated_at IS '최종 변경 시각';
 
@@ -238,7 +238,7 @@ COMMENT ON COLUMN pass_refund.requested_at IS '신청을 받은 시각. 신청 �
 COMMENT ON COLUMN pass_refund.closed_at IS '완료 또는 거절로 끝난 시각 [F-BIL-19·21]';
 COMMENT ON COLUMN pass_refund.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
 COMMENT ON COLUMN pass_refund.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
-COMMENT ON COLUMN pass_refund.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
+COMMENT ON COLUMN pass_refund.ops_alerted_at IS '확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
 COMMENT ON COLUMN pass_refund.created_at IS '생성 시각';
 COMMENT ON COLUMN pass_refund.updated_at IS '최종 변경 시각';
 
@@ -448,9 +448,9 @@ COMMENT ON COLUMN arrears_payment.is_delay_guided IS '시민에게 ''확인 중'
 COMMENT ON COLUMN arrears_payment.requested_at IS '요청 시각 [F-BIL-06·21]';
 COMMENT ON COLUMN arrears_payment.closed_at IS '반영 완료 또는 결제 종료로 끝난 시각 [F-BIL-18·21]';
 COMMENT ON COLUMN arrears_payment.end_reason IS '결제 종료 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 결제 종료로 끝난 요청만 있음 [F-BIL-06·18·21]';
-COMMENT ON COLUMN arrears_payment.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
+COMMENT ON COLUMN arrears_payment.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수. 결제 번호를 받으면 0부터 다시 셈(D-BIL-24) [F-BIL-21]';
 COMMENT ON COLUMN arrears_payment.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
-COMMENT ON COLUMN arrears_payment.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
+COMMENT ON COLUMN arrears_payment.ops_alerted_at IS '확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
 COMMENT ON COLUMN arrears_payment.created_at IS '생성 시각';
 COMMENT ON COLUMN arrears_payment.updated_at IS '최종 변경 시각';
 
@@ -551,10 +551,10 @@ COMMENT ON COLUMN diff_refund.decline_reason IS '취소 거절 사유. payment�
 COMMENT ON COLUMN diff_refund.restarted_by IS '이 시도를 연 청구 운영 담당자의 계정 번호. 첫 시도는 NULL [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.requested_at IS 'payment에 처음 요청한 시각 [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.closed_at IS '완료 또는 실패가 확정된 시각 [F-BIL-19]';
-COMMENT ON COLUMN diff_refund.operator_alerted_at IS '확인 10회를 넘겨 배정된 담당자에게 알린 시각. 한 번만. 배정 알림과 종류 코드를 달리해 보냄(notification은 같은 업무·배정 순서·종류를 한 건으로 봄) [F-BIL-21]';
+COMMENT ON COLUMN diff_refund.operator_alerted_at IS '확인 10회나 20분을 넘겨 배정된 담당자에게 알린 시각. 한 번만. 배정 알림과 종류 코드를 달리해 보냄(notification은 같은 업무·배정 순서·종류를 한 건으로 봄) [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
-COMMENT ON COLUMN diff_refund.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
+COMMENT ON COLUMN diff_refund.ops_alerted_at IS '확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.created_at IS '생성 시각';
 COMMENT ON COLUMN diff_refund.updated_at IS '최종 변경 시각';
 

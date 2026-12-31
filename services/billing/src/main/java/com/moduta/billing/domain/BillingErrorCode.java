@@ -14,6 +14,7 @@ public enum BillingErrorCode implements ErrorCode {
     BIL_INTERNAL_FORBIDDEN(403, "허용하지 않은 내부 호출입니다."),
     BIL_USER_NOT_FOUND(404, "이용자를 찾을 수 없습니다."),
     BIL_USAGE_NOT_FOUND(404, "사용 기록이 없습니다."),
+    BIL_ATTEMPT_NOT_FOUND(404, "결제 요청을 찾을 수 없습니다."),
     BIL_KEY_CONFLICT(409, "같은 요청 번호에 다른 내용이 들어왔습니다."),
     BIL_WITHDRAWAL_IN_PROGRESS(409, "탈퇴 처리 중에는 이용할 수 없습니다."),
     BIL_ARREARS_RESTRICTED(409, "미납 요금을 납부한 뒤 이용할 수 있습니다."),

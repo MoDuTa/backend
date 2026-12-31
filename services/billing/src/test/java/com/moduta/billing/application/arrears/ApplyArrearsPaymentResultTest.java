@@ -124,15 +124,15 @@ class ApplyArrearsPaymentResultTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"FAILED", "CANCELED", "EXPIRED"})
-    @DisplayName("F-BIL-18 5단계 확인 중으로 안내했던 납부의 실패는 알리고, 직접 취소와 만료는 알리지 않는다")
-    void alertsFailureOnly(String status) {
+    @DisplayName("F-BIL-18 5단계·D-BIL-47 확인 중으로 안내했던 납부의 실패와 만료는 알리고, 직접 취소는 알리지 않는다")
+    void alertsGuidedFailure(String status) {
         fixture.addArrearsPayment("Q1", "U1", "001", "PAY-1", true, "A1", "A2");
 
         applyArrearsPaymentResult.execute(closed(status));
 
         assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-03"))
                 .extracting(alert -> alert.payload().get("alertType").asString())
-                .isEqualTo(status.equals("FAILED") ? List.of("BIL_PAYMENT_FAILED") : List.of());
+                .isEqualTo(status.equals("CANCELED") ? List.of() : List.of("BIL_PAYMENT_FAILED"));
     }
 
     @Test

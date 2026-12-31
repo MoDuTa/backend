@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.charge;
 
+import com.moduta.billing.domain.CheckPlan;
 import com.moduta.billing.domain.arrears.Arrears;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -41,6 +42,9 @@ public class DiffRefund {
     @Enumerated(EnumType.STRING)
     private DiffRefundStatus status;
 
+    /** payment에 처음 요청한 시각. 요청한 적이 없으면 null */
+    private @Nullable OffsetDateTime requestedAt;
+
     /** payment에 같은 요청을 다시 불러 확인한 횟수. 첫 요청은 세지 않는다 */
     private int checkCount;
 
@@ -63,8 +67,11 @@ public class DiffRefund {
         return refund;
     }
 
-    /** 지금 요청하면 몇 번째 확인인지. 첫 요청이면 0 */
-    public int countNextCheck() {
-        return status == DiffRefundStatus.WAITING ? checkCount : checkCount + 1;
+    /** 지금 요청하면 그 뒤를 어떻게 할지. 첫 요청은 확인으로 세지 않는다. */
+    public CheckPlan planCheck(OffsetDateTime checkedAt) {
+        return CheckPlan.widening(
+                status == DiffRefundStatus.WAITING ? checkCount : checkCount + 1,
+                requestedAt == null ? checkedAt : requestedAt,
+                checkedAt);
     }
 }

@@ -151,6 +151,48 @@ class CheckDiffRefundsTest {
         assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(alerts);
     }
 
+    @ParameterizedTest
+    @CsvSource({"9, 14, 6, 0", "2, 19, 1, 0", "2, 20, 1, 1"})
+    @DisplayName("F-BIL-21 4단계·E2·D-BIL-25 처음 요청한 지 20분이 되는 때를 넘겨 잡지 않고, 20분이 지나면 횟수가 적어도 ROOT에 알린다")
+    void alertsByTime(int checked, int elapsedMinutes, int nextMinutes, int alerts) {
+        add("A1", "U1", "001", "REQUESTED", checked, START);
+        jdbc.sql("UPDATE diff_refund SET requested_at = ?")
+                .param(START.minusMinutes(elapsedMinutes))
+                .update();
+        answer("A1", Optional.empty());
+
+        checkDiffRefunds.execute();
+
+        assertThat(fixture.row("SELECT * FROM diff_refund"))
+                .containsEntry("next_check_at", at(START.plusMinutes(nextMinutes)));
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(alerts);
+    }
+
+    @Test
+    @DisplayName("F-BIL-21 E2·D-BIL-25 payment가 응답하지 않아 환불이 한 회차 분량의 4배로 쌓여도 20분에 ROOT에 알린다")
+    void alertsInTimeWithBacklog() {
+        for (int index = 1; index <= 40; index++) {
+            add("A" + index, "U" + index, "001", "WAITING", 0, START);
+        }
+        // 한 건마다 제한 시간 3초를 다 기다린다. 한 회차에 10건이다
+        when(payments.requestRefund(any(), any(), any(), anyInt())).thenAnswer(call -> {
+            clock.advance(Duration.ofSeconds(3));
+            return Optional.empty();
+        });
+
+        for (int minute = 0; minute < 20; minute++) {
+            clock.moveTo(START.plusMinutes(minute).toZonedDateTime());
+            checkDiffRefunds.execute();
+        }
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).isEmpty();
+
+        for (int minute = 20; minute < 24; minute++) {
+            clock.moveTo(START.plusMinutes(minute).toZonedDateTime());
+            checkDiffRefunds.execute();
+        }
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(40);
+    }
+
     @Test
     @DisplayName("F-BIL-21 E2 확인이 10회를 넘은 시도는 한 번만 알리고 확인을 계속하며, 확정된 시도는 알리지 않는다")
     void alertsOnce() {
