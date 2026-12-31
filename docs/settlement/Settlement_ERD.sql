@@ -8,7 +8,7 @@ BEGIN;
 
 -- 모두타   /   Settlement · 정산   /   central_settlement
 -- 기준  Settlement_ERD.md · 공통 API·DB 규격 5·7·10장
--- 업무 7개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 8개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 같은 이름의 테이블이 이미 있으면 실패한다.
 
 CREATE SCHEMA IF NOT EXISTS central_settlement;
@@ -282,6 +282,20 @@ COMMENT ON COLUMN reconciliation_result.compared_at IS '마지막으로 비교�
 COMMENT ON COLUMN reconciliation_result.created_at IS '생성 시각';
 COMMENT ON COLUMN reconciliation_result.updated_at IS '최종 변경 시각';
 
+-- 3.8  빠진 지자체를 확인할 정산월과, 월 정산을 모두 만든 시각
+CREATE TABLE monthly_tenant_list (
+    settlement_month                    date NOT NULL,
+    saved_at                            timestamptz,
+    created_at                          timestamptz DEFAULT now() NOT NULL,
+    updated_at                          timestamptz DEFAULT now() NOT NULL,
+    CONSTRAINT pk_monthly_tenant_list PRIMARY KEY (settlement_month)
+);
+COMMENT ON TABLE monthly_tenant_list IS '빠진 지자체를 확인할 정산월과, 월 정산을 모두 만든 시각';
+COMMENT ON COLUMN monthly_tenant_list.settlement_month IS '정산월. KST 그달 1일 [F-SET-03]';
+COMMENT ON COLUMN monthly_tenant_list.saved_at IS 'payment의 지자체 목록에 있는 월 정산을 모두 만든 시각. 비어 있으면 아직 모두 만들지 못함 [F-SET-03]';
+COMMENT ON COLUMN monthly_tenant_list.created_at IS '생성 시각';
+COMMENT ON COLUMN monthly_tenant_list.updated_at IS '최종 변경 시각';
+
 -- 02  유일 제약과 검사 제약
 
 -- monthly_settlement
@@ -462,6 +476,16 @@ ALTER TABLE reconciliation_result
         compare_count >= 1 AND filled_collect_count >= 0 AND filled_refund_count >= 0
     );  -- 횟수와 건수의 범위
 
+-- monthly_tenant_list
+ALTER TABLE monthly_tenant_list
+    ADD CONSTRAINT ck_mtl_month CHECK (
+        EXTRACT(DAY FROM settlement_month) = 1
+    );  -- 정산월은 그달 1일로만 저장
+ALTER TABLE monthly_tenant_list
+    ADD CONSTRAINT ck_mtl_saved CHECK (
+        (saved_at AT TIME ZONE 'Asia/Seoul')::date >= (settlement_month + INTERVAL '1 month')::date
+    );  -- 끝나지 않은 달을 완료로 바꾸지 못함
+
 -- 03  외래 키(같은 스키마 안에서만)
 
 ALTER TABLE monthly_item_total
@@ -598,6 +622,8 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON pending_refund
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON anomaly_case
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON reconciliation_result
+    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER trg_updated_at BEFORE UPDATE ON monthly_tenant_list
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON outbox_event
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

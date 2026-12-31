@@ -15,7 +15,9 @@ public interface AlertPort {
     @RequiredArgsConstructor
     enum OpsAlertType {
         /** 수납·환불 이상 건 격리 */
-        SET_ANOMALY_ISOLATED("URGENT");
+        SET_ANOMALY_ISOLATED("URGENT"),
+        /** 7일 뒤에도 확정하지 못한 월 정산 */
+        SET_UNCLOSED_OVERDUE("NORMAL");
 
         private final String priority;
     }

@@ -1,5 +1,7 @@
 package com.moduta.settlement.domain.refund;
 
+import com.moduta.settlement.domain.monthly.MonthlyTotals;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -32,6 +34,41 @@ public class PendingRefundRepository {
                 .param("paymentItemIds", paymentItemIds.toArray(String[]::new))
                 .query(ROW)
                 .list();
+    }
+
+    /** 그 지자체·정산월의 대기 환불이 기다리는 항목 가운데 수납을 이미 반영한 것 */
+    public List<String> findReflectedOrigins(String tenantId, LocalDate month) {
+        return jdbc.sql("""
+                SELECT DISTINCT p.payment_item_id
+                FROM pending_refund p JOIN collection_item c USING (payment_item_id)
+                WHERE p.tenant_id = :tenantId AND p.settlement_month = :month
+                ORDER BY p.payment_item_id
+                """)
+                .param("tenantId", tenantId)
+                .param("month", month)
+                .query(String.class)
+                .list();
+    }
+
+    /** 그 지자체·정산월에 남은 대기 환불의 건수와 합계. 수납은 0이다. */
+    public MonthlyTotals sum(String tenantId, LocalDate month) {
+        return jdbc.sql("""
+                SELECT count(*) AS refund_count, COALESCE(sum(amount), 0) AS amount,
+                       COALESCE(sum(card_cancel_amount), 0) AS card, COALESCE(sum(mileage_restore_amount), 0) AS mileage
+                FROM pending_refund WHERE tenant_id = :tenantId AND settlement_month = :month
+                """)
+                .param("tenantId", tenantId)
+                .param("month", month)
+                .query((rs, row) -> new MonthlyTotals(
+                        0,
+                        0,
+                        0,
+                        0,
+                        rs.getLong("refund_count"),
+                        rs.getLong("amount"),
+                        rs.getLong("card"),
+                        rs.getLong("mileage")))
+                .single();
     }
 
     /** 월 정산의 대기 건수를 먼저 올린 트랜잭션에서 넣는다. */

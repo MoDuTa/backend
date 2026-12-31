@@ -11,4 +11,5 @@ dependencies {
 
     testImplementation(projects.common.testSupport)
     testImplementation(testFixtures(projects.common.event))
+    testImplementation(libs.wiremock.standalone)
 }
