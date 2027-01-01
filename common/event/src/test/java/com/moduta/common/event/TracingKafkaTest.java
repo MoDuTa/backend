@@ -20,6 +20,9 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -179,10 +182,12 @@ class TracingKafkaTest {
         assertThat(spans).allSatisfy(span -> assertThat(span.toString()).doesNotContain("hong", "login_id", "재시도"));
     }
 
-    @Test
-    @DisplayName("설계 7.9 봉투를 읽지 못한 이벤트도 실패로 표시하고 실패 토픽까지 한 추적이다")
-    void marksUnreadableEnvelope() {
-        kafka.send(TOPIC, "hong", "{\"eventId\": hong").join();
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"{\"eventId\": hong", "null"})
+    @DisplayName("설계 7.9 봉투를 읽지 못했거나 비어 있는 이벤트도 실패로 표시하고, 재시도 없이 옮긴 실패 토픽까지 한 추적이다")
+    void marksUnreadableEnvelope(@Nullable String value) {
+        kafka.send(TOPIC, "hong", value).join();
 
         List<JsonNode> spans = spans(3);
         JsonNode sent = only(spans, "PRODUCER", TOPIC);
