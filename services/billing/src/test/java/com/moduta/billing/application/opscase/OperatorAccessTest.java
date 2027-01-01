@@ -88,11 +88,11 @@ class OperatorAccessTest {
     }
 
     @Test
-    @DisplayName("F-BIL-21 E3 재개된 계정이 새로 로그인해도 중지되기 전의 배정으로는 처리하지 못한다")
+    @DisplayName("F-BIL-21 E3 재개된 계정이 새로 로그인해도 중지되기 전의 배정은 보지도 처리하지도 못한다")
     void rejectsOldAssignment() {
         jdbc.sql("UPDATE billing_operator SET state_version = 5").update();
 
-        assertThatCode(() -> listMyCases.execute(mine("OP1", 5L))).doesNotThrowAnyException();
+        assertThat(listMyCases.execute(mine("OP1", 5L)).items()).isEmpty();
         rejectsHandling("OP1", 5L);
     }
 
@@ -145,7 +145,7 @@ class OperatorAccessTest {
                 .satisfies(e -> assertThat(e.getErrorCode()).isEqualTo(expected));
     }
 
-    private static ListMyCasesQuery mine(String operatorId, @Nullable Long loginVersion) {
+    static ListMyCasesQuery mine(String operatorId, @Nullable Long loginVersion) {
         return ListMyCasesQuery.builder()
                 .operatorId(operatorId)
                 .loginVersion(loginVersion)

@@ -24,8 +24,7 @@ public class ListMyCases {
     public PageSlice<CaseSummaryResult, CaseCursor> execute(ListMyCasesQuery query) {
         BillingOperator operator = access.require(query.getOperatorId(), query.getLoginVersion());
         return PageSlice.of(
-                        cases.findOpenOf(
-                                operator.accountId(), ListCases.toPosition(query.getAfter()), query.getSize() + 1),
+                        cases.findOpenOf(operator, ListCases.toPosition(query.getAfter()), query.getSize() + 1),
                         query.getSize(),
                         ListCases::toCursor)
                 .map(mapper::toSummary);

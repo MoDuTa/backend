@@ -901,7 +901,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 
 **탈퇴 확정 충돌 건에 넣는 값.** `WITHDRAWAL_CONFLICT`의 `target_type`은 `WITHDRAWAL`, `target_id`는 확정으로 온 탈퇴 요청 번호입니다. 같은 확정이 다시 와도 `uq_case_target`으로 건과 경보가 하나만 생깁니다. 회원 단위 건이라 `tenant_id`는 NULL입니다. `detail`에는 `lockedWithdrawalRequestId`로 그 회원의 진행 중(`PROCESSING`) 잠금의 탈퇴 요청 번호를 넣고, 진행 중인 잠금이 없으면 null을 넣습니다(D-BIL-40).
 
-상세 조회와 종료·재시작 직전에는 `assignee_id`가 본인인지, `billing_operator`가 사용 중인지, Gateway가 준 계정 상태 버전·`billing_operator.state_version`·`assignee_version` 세 값이 같은지 확인합니다(F-BIL-21 E3).
+상세 조회와 종료·재시작 직전에는 `assignee_id`가 본인인지, `billing_operator`가 사용 중인지, Gateway가 준 계정 상태 버전·`billing_operator.state_version`·`assignee_version` 세 값이 같은지 확인합니다(F-BIL-21 E3). 본인 배정 건 목록도 `assignee_id`와 `assignee_version`을 함께 조건으로 겁니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

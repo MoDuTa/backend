@@ -16,6 +16,7 @@ import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Completed;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Failed;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Outcome;
+import com.moduta.billing.application.opscase.dto.AssignCaseResult;
 import com.moduta.billing.application.opscase.dto.RestartDiffRefundResult;
 import com.moduta.billing.application.port.PaymentPort;
 import com.moduta.billing.domain.BillingErrorCode;
@@ -228,6 +229,23 @@ class RestartDiffRefundTest {
                     .isEqualTo("A1:2:2");
         });
         assertThat(fixture.texts(ATTEMPTS)).containsExactly("A1:2:1 FAILED", "A1:2:2 REQUESTED");
+    }
+
+    @Test
+    @DisplayName("API-BIL-15·D-BIL-68 지금 담당자를 다시 지정하기 직전에 또 실패했으면 그 재알림으로 답하고 두 번 알리지 않는다")
+    void reassignsAfterFailingAgain() {
+        restart(1);
+        applyDiffRefundResult.execute(result("A1:2:2", FAILED));
+
+        clock.advance(Duration.ofMinutes(1));
+        AssignCaseResult answer = assignCase.execute(AssignCaseTest.command(caseId, "OP1", 1));
+
+        assertThat(answer.getAssignSeq()).isEqualTo(2);
+        assertThat(answer.getAssignedAt()).isEqualTo(START);
+        assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-03")).hasSize(1);
+        assertThat(fixture.texts(
+                        "SELECT actor_type || ' ' || assign_seq FROM ops_case_history WHERE action = 'ASSIGNED'"))
+                .containsExactly("SYSTEM 2");
     }
 
     @Test

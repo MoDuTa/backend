@@ -3,6 +3,7 @@ package com.moduta.billing.application.opscase;
 import static com.moduta.billing.BillingTestConfig.START;
 import static com.moduta.billing.application.opscase.RestartDiffRefundTest.result;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.when;
 
 import com.moduta.billing.BillingTest;
@@ -20,12 +21,15 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.event.testing.OutboxEvents;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.persistence.testing.ConcurrentCalls.Outcome;
+import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -40,6 +44,9 @@ class OpsCaseConcurrencyTest {
 
     @Autowired
     AssignCase assignCase;
+
+    @Autowired
+    ListMyCases listMyCases;
 
     @Autowired
     CloseMyCase closeMyCase;
@@ -266,6 +273,40 @@ class OpsCaseConcurrencyTest {
         assertThat(errors(outcomes)).isEmpty();
         assertThat(fixture.texts(ApplyOperatorStateTest.OPERATORS)).containsExactly("OP1 STOPPED 4", "OP2 STOPPED 1");
         assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-03")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("F-BIL-21 E3 로그인 버전을 확인한 직후 계정이 재개되고 새로 배정되면, 이전 로그인의 목록에는 그 건이 나오지 않는다")
+    void listsWhileReassigning() {
+        CountDownLatch isLocked = new CountDownLatch(1);
+
+        // 목록은 로그인 버전 3을 확인한 뒤 건을 읽으려다 기다리고, 그사이 버전 5에 새로 배정된다
+        List<Outcome<Object>> outcomes = ConcurrentCalls.together(
+                () -> transaction.execute(tx -> {
+                    jdbc.sql("LOCK TABLE ops_case IN ACCESS EXCLUSIVE MODE").update();
+                    isLocked.countDown();
+                    waitUntilSomeoneIsBlocked();
+                    applyOperatorState.execute(OperatorState.of("OP1", "ACTIVE", 5L));
+                    return assignCase.execute(AssignCaseTest.command("C1", "OP1", 2));
+                }),
+                () -> {
+                    isLocked.await();
+                    return listMyCases
+                            .execute(OperatorAccessTest.mine("OP1", 3L))
+                            .items();
+                });
+
+        assertThat(errors(outcomes)).isEmpty();
+        assertThat(fixture.texts("SELECT assignee_id || ' ' || assignee_version FROM ops_case"))
+                .containsExactly("OP1 5");
+        assertThat(outcomes.getLast().value()).isEqualTo(List.of());
+    }
+
+    /** 다른 연결이 이 트랜잭션의 잠금을 기다릴 때까지 기다린다. */
+    private void waitUntilSomeoneIsBlocked() {
+        await().pollInSameThread()
+                .atMost(Duration.ofSeconds(5))
+                .until(() -> fixture.count("pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))") > 0);
     }
 
     private Object restart() {

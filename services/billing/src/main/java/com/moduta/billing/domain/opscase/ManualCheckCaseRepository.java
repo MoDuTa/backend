@@ -40,9 +40,17 @@ public class ManualCheckCaseRepository {
         return findOpen(assigned, Map.of(), after, limit);
     }
 
-    /** 한 담당 계정에 배정된 열린 건을 연 시각 순서로 읽는다. */
-    public List<ManualCheckCase> findOpenOf(String assigneeId, @Nullable CasePosition after, int limit) {
-        return findOpen(" AND c.assignee_id = :assigneeId", Map.of("assigneeId", assigneeId), after, limit);
+    /**
+     * 담당 계정의 이 버전에 배정된 열린 건을 연 시각 순서로 읽는다.
+     *
+     * <p>계정을 확인한 뒤 읽기 전에 그 계정이 재개돼 새로 배정됐을 수 있어, 계정 번호만으로 찾으면 이전 로그인에 새 건이 보인다(F-BIL-21 E3).
+     */
+    public List<ManualCheckCase> findOpenOf(BillingOperator operator, @Nullable CasePosition after, int limit) {
+        return findOpen(
+                " AND c.assignee_id = :assigneeId AND c.assignee_version = :assigneeVersion",
+                Map.of("assigneeId", operator.accountId(), "assigneeVersion", operator.stateVersion()),
+                after,
+                limit);
     }
 
     private List<ManualCheckCase> findOpen(
