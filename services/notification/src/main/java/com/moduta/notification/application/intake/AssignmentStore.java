@@ -78,6 +78,9 @@ class AssignmentStore {
                 .update();
         return true;
     }
+
+    private record PreviousAssignment(String operator, long sequence) {}
+
     // guard_assignment가 기존 알림 표시와 팝업 취소를 같은 거래로 처리한다.
     boolean change(@Nullable String tenant, Fields p, OffsetDateTime occurred) {
         String action = p.one("assignAction", "ASSIGNED", "REASSIGNED", "RELEASED");
@@ -86,17 +89,22 @@ class AssignmentStore {
         if (released) p.absent("assigneeId", "assigneeVersion");
         boolean pending = !released && (!p.has("assigneeId") || !p.has("assigneeVersion"));
         boolean assigned = !released && !pending;
+        // 아직 사본이 없는 업무도 첫 배정과 보류 재배정이 이전 상태 조회·갱신 사이에 끼어들지 못하게 한다.
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?,4006))")
+                .param(p.id("businessId"))
+                .query()
+                .singleRow();
+        // 중간 차수가 늦으면 발행자가 보낸 직전 담당자와 여기서 실제로 교체할 담당자가 다르다.
         var previous = pending && action.equals("REASSIGNED")
                 ? jdbc.sql("""
-                    SELECT assignment_no FROM billing_assignment
-                    WHERE task_id=? AND tenant_id IS NOT DISTINCT FROM ? AND operator_id=? FOR UPDATE
+                    SELECT operator_id,assignment_no FROM billing_assignment
+                    WHERE task_id=? AND tenant_id IS NOT DISTINCT FROM ? AND operator_id IS NOT NULL FOR UPDATE
                     """)
                         .param(p.id("businessId"))
                         .param(tenant)
-                        .param(p.id("previousAssigneeId"))
-                        .query(Long.class)
+                        .query((rs, n) -> new PreviousAssignment(rs.getString(1), rs.getLong(2)))
                         .optional()
-                : java.util.Optional.<Long>empty();
+                : java.util.Optional.<PreviousAssignment>empty();
         int changed = jdbc.sql("""
             INSERT INTO billing_assignment AS b(task_id,tenant_id,assignment_no,operator_id,assigned_state_version,assigned_at,is_pending)
             VALUES (?,?,?,?,?,?,?)
@@ -135,8 +143,8 @@ class AssignmentStore {
                 """)
                     .param("task", p.id("businessId"))
                     .param("tenant", tenant)
-                    .param("previous", p.id("previousAssigneeId"))
-                    .param("seq", previous.get())
+                    .param("previous", previous.get().operator())
+                    .param("seq", previous.get().sequence())
                     .update();
         }
         return changed == 1 && assigned;

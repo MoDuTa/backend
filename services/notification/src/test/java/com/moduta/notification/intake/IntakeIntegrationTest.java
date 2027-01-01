@@ -7,6 +7,8 @@ import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.notification.application.popup.ManageWebConnection;
+import com.moduta.notification.application.popup.dto.WebConnectionCommand;
 import com.moduta.notification.application.preference.ManageWebPreference;
 import com.moduta.notification.application.preference.dto.WebPreferenceCommand;
 import com.moduta.notification.config.intake.IntakeTopics;
@@ -1129,5 +1131,91 @@ class IntakeIntegrationTest {
                         value(
                                 "select body from inbox_item join send_request using(request_id) where source_service='BILLING'"))
                 .contains("미납 내역", state.equals("PAUSED") ? "첫 유효 대여" : "환불");
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 EV-BIL-03 중간 배정을 건너뛴 보류 재배정은 실제 직전 알림만 재배정으로 표시한다")
+    void skippedIntermediateReassignment() {
+        connect("op", "BILLING_OPERATOR", null, 7L);
+        status(7, "ACTIVE");
+        bill(assignment(1, 7, "ASSIGNED"));
+        bill(assignment(2, 7, "RELEASED"));
+        bill(assignment(3, 7, "ASSIGNED"));
+        bill(assignment(3, 7, null));
+        var latest = assignment(5, 9, "REASSIGNED")
+                .put("previousAssigneeId", "middle")
+                .put("assigneeId", "last");
+        bill(latest.deepCopy().putNull("assigneeVersion"));
+        bill(assignment(4, 8, "REASSIGNED").put("assigneeId", "middle"));
+        bill(latest);
+        assertThat(
+                        count(
+                                "inbox_item join send_request using(request_id) where assignment_no=3 and mark_reason='REASSIGNED'"))
+                .isEqualTo(2);
+        assertThat(
+                        count(
+                                "inbox_item join send_request using(request_id) where assignment_no=1 and mark_reason='RELEASED'"))
+                .isOne();
+        assertThat(count("delivery where recipient_id='op' and status in ('PENDING','TEMP_FAILED')"))
+                .isZero();
+        assertThat(count("send_request where target_id='middle'")).isZero();
+        assertThat(count("billing_assignment where operator_id='last' and assignment_no=5 and not is_pending"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-NTF-01·03 수신 거부의 접속 조회 뒤 새 접속과 팝업 저장이 겹쳐도 재활성화 시 이전 팝업은 없다")
+    void registerDuringOptOut(
+            @Autowired ManageWebPreference preferences,
+            @Autowired ManageWebConnection connections,
+            @Autowired org.springframework.transaction.support.TransactionTemplate tx)
+            throws Exception {
+        var off = WebPreferenceCommand.builder()
+                .accountId("one")
+                .role(UserRole.TENANT_MASTER)
+                .popupEnabled(false)
+                .build();
+        var on = WebPreferenceCommand.builder()
+                .accountId("one")
+                .role(UserRole.TENANT_MASTER)
+                .popupEnabled(true)
+                .build();
+        var session = WebConnectionCommand.builder()
+                .accountId("one")
+                .role(UserRole.TENANT_MASTER)
+                .tenantId("001")
+                .sessionId("session-one");
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var pending = tx.execute(state -> {
+                preferences.execute(off);
+                var future = pool.submit(() -> {
+                    var registered = connections.execute(session.build());
+                    alerts.handle(inspection("during-off", false, at), STATION);
+                    return registered;
+                });
+                // 대기하지 않는 구현에서는 새 접속과 알림을 모두 커밋시킨 뒤 거부 거래를 끝낸다.
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                while (!future.isDone()
+                        && !db.sql(
+                                        "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))")
+                                .query(Boolean.class)
+                                .single()) {
+                    if (System.nanoTime() > deadline) throw new AssertionError("새 접속 등록 대기 시간 초과");
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+                }
+                return future;
+            });
+            var registered = Objects.requireNonNull(pending).get(20, TimeUnit.SECONDS);
+            preferences.execute(on);
+            assertThat(count("delivery where status in ('PENDING','TEMP_FAILED') and recipient_id='one'"))
+                    .isZero();
+            assertThat(registered.isPopupEnabled()).isFalse();
+            assertThat(value("select reason from delivery_attempt")).isEqualTo("POPUP_OFF");
+            assertThat(connections
+                            .execute(session.connectionId(registered.getConnectionId())
+                                    .build())
+                            .getPopups())
+                    .isEmpty();
+        }
     }
 }

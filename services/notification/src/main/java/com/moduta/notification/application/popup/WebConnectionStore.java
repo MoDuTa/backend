@@ -3,6 +3,7 @@ package com.moduta.notification.application.popup;
 import static com.moduta.notification.domain.NotificationError.NTF_CONNECTION_NOT_FOUND;
 
 import com.moduta.notification.application.popup.dto.WebConnectionCommand;
+import com.moduta.notification.application.preference.LockWebPreference;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -13,8 +14,10 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 class WebConnectionStore {
     private final JdbcClient jdbc;
+    private final LockWebPreference lock;
 
     void register(WebConnectionCommand c, String id, int timeout) {
+        lock.execute(c.getAccountId());
         jdbc.sql("""
 INSERT INTO web_connection(connection_id,account_id,role_code,tenant_id,session_id,login_state_version,
                            last_seen_at,expires_at,created_at)
