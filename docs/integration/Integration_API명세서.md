@@ -33,6 +33,7 @@
 | [API-ITG-10](#api-itg-10) | GET | `/internal/integration/migrations/handover-proofs` | 중앙 tenant | F-ITG-11 종료 확정본과 회원별 승계 결과 대조<br>철거 전 계정 인수 증빙·업무별 미확정 번호 조회 | 없음 |
 | [API-ITG-11](#api-itg-11) | GET | `/internal/integration/station-numbers` | 같은 지역 prediction | F-ITG-04 검증된 자산 반영과 결과 확정<br>대여소 공개 자료 번호 조회 | 없음 |
 | [API-ITG-12](#api-itg-12) | POST | `/internal/integration/asset-submissions` | 같은 지역 integration 자료 준비 작업 | F-ITG-01 자산 완료 목록 통지·재통지 | 기관·종류·묶음·판 |
+| [API-ITG-13](#api-itg-13) | POST | `/ops/integration/ended/asset-conflicts/{id}/resolution` | ROOT | F-ITG-14 종료 후 결과 모순 해결 | 처리자·예외·근거 |
 
 ### 1.1 HTTP 호출과 별도로 실행하는 작업
 
@@ -895,6 +896,21 @@ X-Tenant-ID: 001
 }
 ```
 
+<a id="api-itg-13"></a>
+### API-ITG-13 종료 후 결과 모순 해결
+
+ROOT가 운영 종료 지역의 결과 모순을 해결한다. Gateway 지역 경로 등록 후 사용한다. API-ITG-06의 종료 후 차단은 유지한다.
+
+| 구분 | 항목 | 조건 |
+|---|---|---|
+| 요청 | X-Tenant-ID, id | 대상 지역과 예외 번호 |
+| 본문 | serviceRecordId | 서비스 기록 번호. 영문·숫자·밑줄·하이픈 1~40자 |
+| 성공 | 204 | 같은 처리자·예외·근거 반복 포함. 마지막 RESOLVED만 결과 재조회를 예약한다. |
+| 오류 | 400 ITG_INVALID_INPUT | 근거 형식 오류 |
+| 오류 | 403 ITG_FORBIDDEN | 권한 또는 대상 지역 불일치 |
+| 오류 | 404 ITG_NOT_FOUND | 해당 결과 모순 없음 |
+| 오류 | 409 ITG_ACTION_BLOCKED | 종료 전이거나 해결 불가. 같은 제출에 CLOSED가 남으면 다른 예외의 해결도 거절하고 NEEDED를 유지한다. |
+
 ## 3. 내부 API
 
 <a id="api-itg-08" name="api-itg-08"></a>
@@ -1093,7 +1109,7 @@ X-Tenant-ID: 001
 
 #### 자산 완료 목록의 정정과 재통지 (F-ITG-01)
 
-정정본은 새 판의 완료 목록에 이전 제출 번호 `previousId`와 정정 근거 참조 `correctionRef`를 함께 넣는다. 최초 제출은 둘 다 생략한다. 이전 제출의 기관·자산 종류·원천 시스템이 같아야 한다. 같은 판의 재통지에서 파일이나 정정 근거가 바뀌면 기존 제출을 덮어쓰지 않는다.
+한 종류만 남은 정정본은 직전 제출이 INVALID라도 해당 번호를 가리킨다. 이전 제출 이력에 등록 성공이 있어야 하며 처리 중인 판이 있으면 거절한다. 정정본은 새 판의 완료 목록에 이전 제출 번호 `previousId`와 정정 근거 참조 `correctionRef`를 함께 넣는다. 최초 제출은 둘 다 생략한다. 이전 제출의 기관·자산 종류·원천 시스템이 같아야 한다. 같은 판의 재통지에서 파일이나 정정 근거가 바뀌면 기존 제출을 덮어쓰지 않는다.
 
 **재통지([#92](https://github.com/MoDuTa/backend/issues/92))** · 최초 통지와 재통지 모두 [API-ITG-12](#api-itg-12)를 사용한다. 자료 준비 작업은 게시 기록으로 동일한 목록을 다시 알린다. 별도 허용 회복 통지나 S3 목록 검색, 원본 재게시가 필요하지 않다.
 

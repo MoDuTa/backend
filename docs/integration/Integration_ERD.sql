@@ -947,7 +947,7 @@ COMMENT ON COLUMN exception_case.resolved_at IS '근거 검증과 조치가 끝�
 COMMENT ON COLUMN exception_case.created_at IS '최초 생성 시각';
 COMMENT ON COLUMN exception_case.updated_at IS '마지막 변경 시각';
 
--- 3.27  자동 복구 시도 또는 MASTER의 조치 근거 한 건
+-- 3.27  자동 복구 시도 또는 MASTER·ROOT의 조치 근거 한 건
 CREATE TABLE recovery_history (
     history_id                          varchar(40) NOT NULL,
     task_id                             varchar(40),
@@ -964,12 +964,12 @@ CREATE TABLE recovery_history (
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_recovery_history PRIMARY KEY (history_id)
 );
-COMMENT ON TABLE recovery_history IS '자동 복구 시도 또는 MASTER의 조치 근거 한 건';
+COMMENT ON TABLE recovery_history IS '자동 복구 시도 또는 MASTER·ROOT의 조치 근거 한 건';
 COMMENT ON COLUMN recovery_history.history_id IS '처리 기록 번호 [F-ITG-02·04·12·14·15]';
 COMMENT ON COLUMN recovery_history.task_id IS '자동 복구 작업 [F-ITG-04·14·15]';
 COMMENT ON COLUMN recovery_history.exception_id IS '예외에 대한 조치 [F-ITG-02·12·15]';
 COMMENT ON COLUMN recovery_history.action_ref IS '동일 조치의 재실행을 구분하는 번호 [F-ITG-02·04·12·14·15]';
-COMMENT ON COLUMN recovery_history.actor_id IS '소속 MASTER 번호. 자동 실행이면 없음 [F-ITG-02·12]';
+COMMENT ON COLUMN recovery_history.actor_id IS '소속 MASTER 또는 종료 후 결과 모순을 해결한 ROOT 번호. 자동 실행이면 없음 [F-ITG-02·12]';
 COMMENT ON COLUMN recovery_history.occurred_at IS '처리 시각 [F-ITG-02·04·12·14·15]';
 COMMENT ON COLUMN recovery_history.result_code IS '실행 결과 분류 [F-ITG-02·04·12·14·15]';
 COMMENT ON COLUMN recovery_history.reason_code IS '관리자가 선택한 처리 사유. 자동 처리 시 없음 [F-ITG-02·12]';
