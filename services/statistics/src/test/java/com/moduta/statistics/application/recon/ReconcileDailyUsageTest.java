@@ -41,10 +41,14 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -1129,19 +1133,24 @@ class ReconcileDailyUsageTest {
         assertThat(scope001.isAllCompleted()).isTrue();
         assertThat(scope001.getSources().get(0).getScopeStatus()).isEqualTo("COMPLETED");
 
-        // 002: 대여 2건, 실이용자 2명(hash(UA) + hash(UB)/hash(UD) 중 작은 키 1개)
+        // 002: 대여 2건, 실이용자 2명(hash(UA) + hash(UB)/hash(UD) 중 anon_key 오름차순으로 작은 키 1개)
         var dec18Tenant002 = jdbc.sql(
                         "SELECT rental_count, unique_users FROM usage_daily WHERE tenant_id = '002' AND use_date = '2026-12-18'")
                 .query()
                 .singleRow();
         assertThat(dec18Tenant002.get("rental_count")).isEqualTo(2);
         assertThat(dec18Tenant002.get("unique_users")).isEqualTo(2);
+        byte[] keyUA = anonKeyHasher.hash("UA");
+        byte[] keyUB = anonKeyHasher.hash("UB");
+        byte[] keyUD = anonKeyHasher.hash("UD");
+        byte[] expectedSmallerWithdrawnKey = Arrays.compareUnsigned(keyUB, keyUD) <= 0 ? keyUB : keyUD;
         List<byte[]> keysBeforeRerun = jdbc.sql(
                         "SELECT anon_key FROM daily_user WHERE tenant_id = '002' AND use_date = '2026-12-18' ORDER BY anon_key ASC")
                 .query((rs, rowNum) -> rs.getBytes("anon_key"))
                 .list();
+        assertThat(keysBeforeRerun).containsExactlyInAnyOrder(keyUA, expectedSmallerWithdrawnKey);
 
-        // 다음 날 같은 목록으로 다시 대조(강제 재구성)해도 동일한 키 집합과 수치가 유지된다
+        // 다음 날 같은 목록으로 다시 대조(강제 재구성)해도 동일한 키 집합과 수치가 유지되고 DONE·pending 삭제가 완료된다
         clock.moveTo(OffsetDateTime.parse("2026-12-20T02:00:00+09:00").toZonedDateTime());
         jdbc.sql("""
                 INSERT INTO recon_pending (tenant_id, recon_kind, target_date, pending_reason)
@@ -1154,16 +1163,32 @@ class ReconcileDailyUsageTest {
                 .query((rs, rowNum) -> rs.getBytes("anon_key"))
                 .list();
         assertThat(keysAfterRerun).containsExactlyElementsOf(keysBeforeRerun);
+        var rerunRecord = jdbc.sql("""
+                SELECT status, is_adjusted FROM recon_run
+                 WHERE tenant_id = '002' AND recon_kind = 'RENTAL'
+                   AND target_date = '2026-12-18' AND batch_date = '2026-12-20'
+                """).query().singleRow();
+        assertThat(rerunRecord.get("status")).isEqualTo("DONE");
+        assertThat(rerunRecord.get("is_adjusted")).isEqualTo(true);
+        Integer rerunPendingLeft = jdbc.sql("""
+                SELECT COUNT(*) FROM recon_pending
+                 WHERE tenant_id = '002' AND recon_kind = 'RENTAL' AND target_date = '2026-12-18'
+                """).query(Integer.class).single();
+        assertThat(rerunPendingLeft).isZero();
     }
 
     @Test
-    @DisplayName("F-STT-04 D-STT-22 동시성(#609): 두 pod가 탈퇴 회원 포함 날짜를 동시에 대조해도 결과는 2건·2명으로 같다")
+    @DisplayName("F-STT-04 D-STT-22 동시성(#609, #819): 두 pod가 같은 날짜 재구성에서 실제로 겹쳐도 결과는 2건·2명으로 같고 중복 재구성하지 않는다")
     void producesSameResultWhenTwoPodsReconcileWithdrawnUserConcurrently() throws Exception {
         insertActiveTenant("001", TenantStatus.ACTIVE);
         LocalDate targetDate = LocalDate.of(2026, 12, 18);
         ride("001", "001-pA", "UA", "2026-12-18T01:00:00Z");
         ride("001", "001-pB", "UB", "2026-12-18T02:00:00Z");
         ride("001", "001-pC", "UC", "2026-12-18T03:00:00Z");
+
+        CountDownLatch firstEnteredRecount = new CountDownLatch(1);
+        CountDownLatch secondFinished = new CountDownLatch(1);
+        AtomicInteger recountCalls = new AtomicInteger();
 
         when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("CORRECTED"), any(), isNull(), anyInt()))
                 .thenReturn(FetchResult.ok(new DailyRentalsPage("001", 0, false, null, List.of(), null)));
@@ -1172,27 +1197,39 @@ class ReconcileDailyUsageTest {
         when(regionalRentalPort.fetchDailyRentalCounts(eq("001"), any(), any()))
                 .thenReturn(FetchResult.ok(new DailyRentalCountsPage("001", Map.of(targetDate, 2), false, null)));
         when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("RECOUNT"), eq(targetDate), isNull(), anyInt()))
-                .thenReturn(FetchResult.ok(new DailyRentalsPage(
-                        "001",
-                        3,
-                        false,
-                        null,
-                        List.of(
-                                new DailyRentalItem(
-                                        "001-pA", "UA", Instant.parse("2026-12-18T01:00:00Z"), false, false),
-                                new DailyRentalItem(
-                                        "001-pB", null, Instant.parse("2026-12-18T02:00:00Z"), false, false),
-                                new DailyRentalItem(
-                                        "001-pC", "UC", Instant.parse("2026-12-18T03:00:00Z"), true, false)),
-                        null)));
+                .thenAnswer(inv -> {
+                    recountCalls.incrementAndGet();
+                    firstEnteredRecount.countDown();
+                    boolean released = secondFinished.await(10, TimeUnit.SECONDS);
+                    assertThat(released).isTrue();
+                    return FetchResult.ok(new DailyRentalsPage(
+                            "001",
+                            3,
+                            false,
+                            null,
+                            List.of(
+                                    new DailyRentalItem(
+                                            "001-pA", "UA", Instant.parse("2026-12-18T01:00:00Z"), false, false),
+                                    new DailyRentalItem(
+                                            "001-pB", null, Instant.parse("2026-12-18T02:00:00Z"), false, false),
+                                    new DailyRentalItem(
+                                            "001-pC", "UC", Instant.parse("2026-12-18T03:00:00Z"), true, false)),
+                            null));
+                });
 
         try (var pool = Executors.newFixedThreadPool(2)) {
             var f1 = pool.submit(() -> reconcileDailyUsage.execute());
+            assertThat(firstEnteredRecount.await(10, TimeUnit.SECONDS)).isTrue();
             var f2 = pool.submit(() -> reconcileDailyUsage.execute());
-            f1.get();
-            f2.get();
+            try {
+                f2.get(15, TimeUnit.SECONDS);
+            } finally {
+                secondFinished.countDown();
+            }
+            f1.get(15, TimeUnit.SECONDS);
         }
 
+        assertThat(recountCalls.get()).isEqualTo(1);
         var dec18 = jdbc.sql(
                         "SELECT rental_count, unique_users FROM usage_daily WHERE tenant_id = '001' AND use_date = '2026-12-18'")
                 .query()
