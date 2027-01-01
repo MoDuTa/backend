@@ -2,8 +2,10 @@ package com.moduta.prediction;
 
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.prediction.application.port.EventBacklogPort;
+import com.moduta.prediction.application.port.ExportStoragePort;
 import com.moduta.prediction.application.port.FieldOpsPort;
 import com.moduta.prediction.application.port.PredictionApiPort;
+import com.moduta.prediction.application.port.StationNumberPort;
 import com.moduta.prediction.application.port.StationPort;
 import com.moduta.prediction.application.port.TenantPort;
 import com.moduta.prediction.application.port.WaitPort;
@@ -28,7 +30,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
             FieldOpsPort.class,
             PredictionApiPort.class,
             EventBacklogPort.class,
-            WaitPort.class
+            WaitPort.class,
+            StationNumberPort.class,
+            ExportStoragePort.class
         })
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)

@@ -29,14 +29,11 @@ class SnapshotReader {
     private static final int TIMEOUT_SECONDS = 2;
 
     private final DatabaseTime databaseTime;
-    private final TransactionTemplate snapshot;
+    private final PlatformTransactionManager transactions;
 
     SnapshotReader(DatabaseTime databaseTime, PlatformTransactionManager transactions) {
         this.databaseTime = databaseTime;
-        this.snapshot = new TransactionTemplate(transactions);
-        snapshot.setReadOnly(true);
-        snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
-        snapshot.setTimeout(TIMEOUT_SECONDS);
+        this.transactions = transactions;
     }
 
     /**
@@ -45,6 +42,15 @@ class SnapshotReader {
      * @param query 현재 시각을 받아 읽는 일
      */
     <T> T read(Function<OffsetDateTime, T> query) {
+        return read(TIMEOUT_SECONDS, query);
+    }
+
+    /** 읽을 양이 많은 집계처럼 제한 시간을 따로 두는 조회 */
+    <T> T read(int timeoutSeconds, Function<OffsetDateTime, T> query) {
+        TransactionTemplate snapshot = new TransactionTemplate(transactions);
+        snapshot.setReadOnly(true);
+        snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        snapshot.setTimeout(timeoutSeconds);
         try {
             return Objects.requireNonNull(
                     snapshot.execute(status -> query.apply(databaseTime.now().atOffset(ZoneOffset.UTC))));
