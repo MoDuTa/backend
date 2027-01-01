@@ -59,6 +59,7 @@ public class ReadMigrationProgress {
             "ITG_SCHEMA_INVALID",
             "ITG_TERMS_UNSUPPORTED",
             "ITG_TRANSFER_CONFLICT",
+            "ITG_PASS_OWNED_BY_OTHER",
             "ITG_CLOSE_CHECK_FAILED",
             "ITG_MEMBER_CONFLICT");
 
