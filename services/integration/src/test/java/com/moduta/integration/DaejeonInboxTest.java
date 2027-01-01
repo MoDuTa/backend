@@ -9,12 +9,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @IntegrationTest
-@SpringBootTest(properties = "moduta.tenant-id=002")
+// Keep the second schema pristine for IntegrationUpgradeTest.
+@SpringBootTest
 class DaejeonInboxTest {
     @Autowired
     org.springframework.jdbc.core.simple.JdbcClient jdbc;
 
-    @Autowired
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     AssetPermission permission;
 
     @Autowired
@@ -32,6 +33,7 @@ class DaejeonInboxTest {
     @org.junit.jupiter.api.Test
     @org.junit.jupiter.api.DisplayName("F-ITG-06·13 대전 공개 자료와 보완 좌표를 함께 접수한다")
     void daejeon(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        org.mockito.Mockito.doReturn("002").when(permission).region();
         var source = """
 {"data":{"tenantId":"002","operationStatus":"PAUSED","appliedNo":3,"latestChangeNo":3,"appliedAt":"2026-12-28T00:00:00Z","checkedAt":"2026-12-28T00:01:00Z","flags":{"isAssetRegistrationAllowed":true}}}
 """;
