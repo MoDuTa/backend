@@ -67,9 +67,16 @@ public final class RoutePlanGuard {
         }
     }
 
-    public record ValidatedDriverRoute(String driverId, List<ValidatedVisit> visits) {
+    public record ValidatedDriverRoute(
+            String driverId,
+            List<ValidatedVisit> visits,
+            @Nullable OffsetDateTime appliedScheduledDepartureAt) {
         public ValidatedDriverRoute {
             visits = List.copyOf(visits);
+        }
+
+        public ValidatedDriverRoute(String driverId, List<ValidatedVisit> visits) {
+            this(driverId, visits, null);
         }
     }
 
@@ -191,6 +198,10 @@ public final class RoutePlanGuard {
             RoutingParameters params,
             List<DroppedTask> droppedOut) {
         OffsetDateTime startAt = effectiveStartAt(driver, now);
+        OffsetDateTime appliedScheduledDepartureAt =
+                driver.scheduledDepartureAt() != null && startAt.equals(driver.scheduledDepartureAt())
+                        ? driver.scheduledDepartureAt()
+                        : null;
         long maxShift = Math.min(params.maxHorizonSeconds(), Math.max(0L, driver.remainingShiftSeconds()));
 
         int normalLoad = driver.normalLoad();
@@ -221,9 +232,6 @@ public final class RoutePlanGuard {
 
         List<ValidatedVisit> visits = new ArrayList<>();
         Set<String> visitedStations = new HashSet<>();
-        if (workingStationId != null) {
-            visitedStations.add(workingStationId);
-        }
         String lastStationId = null;
 
         for (int idx = 0; idx < steps.size(); idx++) {
@@ -262,9 +270,15 @@ public final class RoutePlanGuard {
                 break;
             }
 
-            // 비연속 재방문(A→B→A) 또는 이미 WORKING 중인 대여소에 중복 자동 방문 차단(uq_visit_open_station, T08 7.1절)
+            // 비연속 재방문(A→B→A) 및 WORKING 대여소 이탈 후 재방문 차단(uq_visit_open_station, T08 7.1절)
+            // 단, 진행 중인 WORKING 대여소의 첫 잠금/선두 노드는 허용해 뒤의 정상 정차가 함께 탈락하지 않게 한다.
+            boolean isLeadingWorking = workingStationId != null
+                    && workingStationId.equals(stationId)
+                    && (visits.isEmpty() || workingStationId.equals(lastStationId));
             boolean isConsecutiveSameStation = stationId.equals(lastStationId);
-            if (!isConsecutiveSameStation && visitedStations.contains(stationId)) {
+            if (!isLeadingWorking
+                    && !isConsecutiveSameStation
+                    && (visitedStations.contains(stationId) || stationId.equals(workingStationId))) {
                 dropRemaining(steps, idx, "CAPACITY", droppedOut);
                 break;
             }
@@ -306,7 +320,7 @@ public final class RoutePlanGuard {
             visits.removeLast();
         }
 
-        return new ValidatedDriverRoute(driver.driverId(), visits);
+        return new ValidatedDriverRoute(driver.driverId(), visits, appliedScheduledDepartureAt);
     }
 
     private static void appendOrMergeVisit(

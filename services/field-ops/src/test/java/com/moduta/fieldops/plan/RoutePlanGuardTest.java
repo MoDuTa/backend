@@ -161,6 +161,40 @@ class RoutePlanGuardTest {
         assertThat(cooldownValidated.routes().getFirst().visits()).hasSize(1);
         assertThat(cooldownValidated.droppedTasks()).hasSize(1);
         assertThat(cooldownValidated.droppedTasks().getFirst().erdReason()).isEqualTo("COOLDOWN");
+
+        // 진행 중(WORKING) 대여소의 첫 잠금 노드 + 후속 대여소 B는 모두 유지되고, 이탈 후 WORKING 재방문만 차단된다
+        var workingDriver = new DriverState("d1", STATION_A, 0, 0, 7200, null, true, Set.of(), "a1");
+        var headWorking = new DriverRoute(
+                "d1",
+                List.of(a1, tailB),
+                List.of(
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0101",
+                                NOW,
+                                List.of(new PlannedTask("a1", TaskWorkType.NORMAL_COLLECT, 3, 3))),
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0102",
+                                NOW.plusSeconds(207),
+                                List.of(new PlannedTask("tb", TaskWorkType.NORMAL_COLLECT, 5, 3)))),
+                0L,
+                0L);
+        var workingValidated = RoutePlanGuard.validateAndMergeRoutes(
+                List.of(workingDriver),
+                List.of(headWorking),
+                Map.of("d1", List.of(aRevisit)),
+                Map.of("d1", "0101"),
+                Map.of(),
+                CENTER,
+                NOW,
+                PARAMS);
+        assertThat(workingValidated.routes().getFirst().visits())
+                .extracting(RoutePlanGuard.ValidatedVisit::stationId)
+                .containsExactly("0101", "0102");
+        assertThat(workingValidated.droppedTasks())
+                .extracting(RoutePlanGuard.DroppedTask::nodeId)
+                .containsExactly("a3");
     }
 
     @Test
