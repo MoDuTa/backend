@@ -30,6 +30,22 @@ final class OutboxStore {
             Instant occurredAt,
             int attemptCount) {}
 
+    /**
+     * 집을 이벤트 종류.
+     *
+     * @param isExcluded {@code names}를 뺀 나머지를 집는지. 아니면 {@code names}만 집는다
+     */
+    record EventTypes(Set<String> names, boolean isExcluded) {
+
+        /** 뺄 종류가 없으면 조건을 붙이지 않는다. 빈 조건도 PostgreSQL이 줄 수를 적게 어림해, 줄이 많이 쌓이면 느린 계획을 고른다. */
+        private String condition() {
+            if (isExcluded && names.isEmpty()) {
+                return "";
+            }
+            return "AND event_type " + (isExcluded ? "<> ALL" : "= ANY") + " (CAST(:types AS text[]))";
+        }
+    }
+
     /** 아직 보내지 않은 줄의 수와 가장 오래된 줄이 생긴 시각 */
     record Backlog(long count, @Nullable Instant oldest) {}
 
@@ -54,16 +70,17 @@ final class OutboxStore {
     }
 
     /**
-     * 보낼 때가 된 줄을 잠근다. 같은 토픽의 같은 메시지 키에 더 앞선 줄이 기다리면 집지 않고, 다른 pod가 잡은 줄은 건너뛴다.
+     * 보낼 때가 된 줄을 잠근다. 같은 토픽의 같은 메시지 키에 더 앞선 줄이 기다리면 종류가 달라도 집지 않고, 다른 pod가 잡은 줄은 건너뛴다.
      *
+     * @param types 집을 이벤트 종류
      * @param excludedTopics 집지 않을 토픽
      */
-    List<Row> lockDue(Instant now, Set<String> excludedTopics, int limit) {
+    List<Row> lockDue(Instant now, EventTypes types, Set<String> excludedTopics, int limit) {
         return jdbc.sql("""
                 SELECT event_id, event_type, schema_version, topic, message_key, tenant_id, payload, occurred_at,
                        attempt_count
                 FROM outbox_event o
-                WHERE status = 'PENDING' AND next_attempt_at <= :now
+                WHERE status = 'PENDING' AND next_attempt_at <= :now %s
                   AND topic <> ALL (CAST(:excludedTopics AS text[]))
                   AND NOT EXISTS (
                       SELECT 1 FROM outbox_event earlier
@@ -72,8 +89,9 @@ final class OutboxStore {
                 ORDER BY next_attempt_at, event_id
                 LIMIT :limit
                 FOR UPDATE SKIP LOCKED
-                """)
+                """.formatted(types.condition()))
                 .param("now", utc(now))
+                .param("types", types.names().toArray(String[]::new))
                 .param("excludedTopics", excludedTopics.toArray(String[]::new))
                 .param("limit", limit)
                 .query((row, number) -> new Row(

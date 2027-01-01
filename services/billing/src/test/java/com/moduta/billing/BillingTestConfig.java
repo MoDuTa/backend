@@ -377,6 +377,46 @@ public class BillingTestConfig {
                     .update();
         }
 
+        /** 청구 담당 계정의 사본 */
+        public void addOperator(String accountId, String status, long stateVersion) {
+            jdbc.sql("INSERT INTO billing_operator (account_id, status, state_version, synced_at) VALUES (?, ?, ?, ?)")
+                    .param(accountId)
+                    .param(status)
+                    .param(stateVersion)
+                    .param(START)
+                    .update();
+        }
+
+        /** 지자체 001의 회원 U1에게 {@code START}에 생긴, 담당자를 기다리는 확인 건 */
+        public void addCase(String caseId, String caseType, String targetType, String targetId) {
+            jdbc.sql("""
+                    INSERT INTO ops_case
+                        (case_id, case_type, handling, target_type, target_id, tenant_id, user_id, opened_at)
+                    VALUES (:caseId, :caseType, 'ASSIGN', :targetType, :targetId, '001', 'U1', :now)
+                    """)
+                    .param("caseId", caseId)
+                    .param("caseType", caseType)
+                    .param("targetType", targetType)
+                    .param("targetId", targetId)
+                    .param("now", START)
+                    .update();
+        }
+
+        /** 중앙 MASTER M1이 {@code START}에 배정한 것으로 바꾼다. 배정 변경 순서도 하나 오른다. */
+        public void assignCase(String caseId, String accountId, long stateVersion) {
+            jdbc.sql("""
+                    UPDATE ops_case
+                    SET assignee_id = :accountId, assignee_version = :stateVersion, assigned_by = 'M1',
+                        assigned_at = :now, assign_seq = assign_seq + 1
+                    WHERE case_id = :caseId
+                    """)
+                    .param("caseId", caseId)
+                    .param("accountId", accountId)
+                    .param("stateVersion", stateVersion)
+                    .param("now", START)
+                    .update();
+        }
+
         public Map<String, Object> row(String sql) {
             return jdbc.sql(sql).query().singleRow();
         }
