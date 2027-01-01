@@ -48,6 +48,19 @@ public class ChargeCorrectionRepository {
                 .update();
     }
 
+    /** 실패가 확정된 시도 다음의 시도를 기다리게 한다. 지금 시도가 아니거나 사람이 확인하는 정정이 아니면 0 */
+    public int restartIfManual(DiffRefund failed) {
+        return jdbc.sql("""
+                UPDATE charge_correction SET status = 'REFUND_WAIT', attempt_seq = attempt_seq + 1
+                WHERE rental_id = :rentalId AND revision = :revision AND attempt_seq = :attemptSeq
+                  AND status = 'MANUAL'
+                """)
+                .param("rentalId", failed.getRentalId())
+                .param("revision", failed.getRevision())
+                .param("attemptSeq", failed.getAttemptSeq())
+                .update();
+    }
+
     /** 환불 실패가 확정돼 사람이 확인하게 한다. 지금 시도가 아니거나 환불을 기다리는 정정이 아니면 0 */
     public int requireManualIfWaiting(DiffRefund refund) {
         return jdbc.sql("""

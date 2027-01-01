@@ -2505,7 +2505,12 @@ account의 `accountId`는 응답에 싣지 않고 작업 이력의 결과 요약
 
 ### 3.7 API-TNT-34 철거 승인 확인 (F-TNT-12 정리 확인)
 
-GET `/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval` · 삭제 직전마다 [공통 호출·오류 기준](#api-tnt-33)을 적용한다. 조회 자체는 승인하거나 새 작업을 만들지 않는다.
+GET `/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval` · 삭제 직전마다 [공통 호출·오류 기준](#api-tnt-33)을 적용한다. 조회 자체는 승인하거나 새 작업을 만들지 않는다. 이전 응답을 재사용하지 않도록 `Cache-Control: no-store`를 보낸다.
+
+**Tenant 승인 작업(안)** · 별도 실행하는 `TeardownApplication`에서 인프라 최종 확인 뒤 독립 관측 자료를 대조한다. `OBSERVE`는 새 작업만 승인하고 기존 작업에는 대조 결과만 남긴다. `REAPPROVE`는 기존 작업 번호와 새 증빙 번호를 명시하고 같은 종료 건·차수의 관측 대조가 통과한 경우에만 승인 이력을 추가한다. 두 경우 모두 승인 직전에 API-RNT-55를 새로 확인하고 [선행 증빙](Tenant_ERD.md#314-teardown_approval)을 다시 읽는다. 외부 API를 추가하지 않는다. 독립 자료의 전달·실행 권한 합의 전에는 운영 작업을 활성화하지 않는다.
+
+- 작업 인자는 순서대로 `OBSERVE 지자체번호 증빙번호` 또는 `REAPPROVE 지자체번호 증빙번호 기존작업번호`다. 일반 서비스에는 실행기를 등록하지 않는다. 별도 작업은 HTTP 서버·주기 작업·Kafka 송수신을 끄고 아웃박스까지만 기록한다.
+- `moduta.tenant.teardown-observation`(기본 미설정)은 별도로 수집한 읽기 전용 JSON 파일 위치다. `key`(tenantId·endAppliedNo·evidenceId·verifyRound), `observationId`, `approvedVersion`, `results`(두 Pod 관측), `verifiedAt`을 받는다. EV-INF-04를 복사한 자료나 인증정보를 받지 않는다. EV-INF-04 미도착 시 저장된 완료가 생긴 뒤 다시 대조한다. 관측 불일치가 기록되면 같은 증빙으로 재시도하지 않는다. 실환경의 수집·접근 통제는 인프라와 합의할 항목이다.
 
 ```json
 {
@@ -3030,6 +3035,8 @@ Tenant는 재배포 직전에 지자체 행을 잠그고 등록 대기이며 중
 
 ### 4.9 EV-TNT-08 철거 결과 재전송 요청 (F-TNT-12 정리 확인)
 
+Tenant는 기존 회신 점검 때 철거 요청 시각부터 `moduta.tenant.teardown-result-wait`(연동 시험용 30분 안)이 지난 대기 작업을 확인한다. 첫 재요청을 아웃박스에 저장하고 미회신 동안 원본을 보존한다. 발송 성공 후 같은 시간이 더 지나도 회신이 없으면 같은 원본을 다시 보낸다. 발송 대기·실패 건은 발송기와 운영 재처리 절차에 맡긴다. 운영 대기 시간은 첫 실측 후 정한다.
+
 `central.tenant.deployment-result-resend-requested` · 버전 1 · 키 `tenantId` · 필수 payload는 `tenantId`, 기존 대기 작업의 `jobId`, `jobType=TEARDOWN`, `requestedAt`이다. 동일 요청은 봉투의 `eventId`로 구별한다. 인프라는 진행 중이면 완료 후 회신하고, 결과가 있으면 최초 결과·사유·확인 시각으로 EV-INF-01만 재전송한다. 이력 없음·불명확은 담당자가 실자원과 대조한다. 철거를 반복하거나 결과를 추정하지 않는다.
 
 ## 5. 받는 이벤트
@@ -3164,7 +3171,7 @@ F-TNT-10 E2(policy의 처리)·E3(앱의 처리), F-TNT-11 E1~E3, F-TNT-12 E1~E3
 | [제안] 정책 정정본이 policy에 도달하기 전 준비 완료 보류, 동시 변경 시 원본 차수 대조 필요 여부. API-ITG-08의 기존 응답은 유지 | API-TNT-04·05·08·20·21, API-POL-17 | integration·공통 설계 | 전환 연동 시험 전 |
 | [인프라팀 협의 제안] ROOT 긴급 경보의 기본 채널 장애 판정·보조 채널 전환·중복 방지 | EV-COM-01 | notification·인프라팀 | 운영 전 |
 | API-TNT-13의 `isDeploymentRequested`와 F-TNT-01 E2 유지 여부 | API-TNT-13 | 한일, 인프라팀 | 실연동 전 |
-| [PR #300](https://github.com/MoDuTa/backend/pull/300)에서 호출자 등록과 공통 이벤트 목록을 반영했다. 전용 토큰·검증 해시 배포와 Kafka 권한 적용, 실제 재시도 그룹 이름, 철거 승인 GET 구현과 세 GET 실연동은 별도다. | 3.6~3.8, 공통 설계 10장 | 한일, 규성, 인프라팀 | 배포 작업 활성화 전 |
+| [PR #300](https://github.com/MoDuTa/backend/pull/300)에서 호출자 등록과 공통 이벤트 목록을 반영했다. 전용 토큰·검증 해시 배포와 Kafka 권한 적용, 실제 재시도 그룹 이름, 세 GET 실연동은 별도다. | 3.6~3.8, 공통 설계 10장 | 한일, 규성, 인프라팀 | 배포 작업 활성화 전 |
 | 철거 실패 확정 후 실제 삭제 범위에 따른 복구 절차와 지연된 최초 결과의 구분 방법 | 3.7·5장 | 한일, 인프라팀 | 복구 절차 적용 전 |
 | [F-TNT-12 정리 확인](Tenant_기능명세서.md#tnt-open)에서 미배포와 각 업무의 대상 부재를 모두 입증한 경우에만 계정 인수·안내 명단, 미확정 이관 결과, 마감 대조에 대체 증빙을 허용한다(안). 합의 전에는 철거를 보류한다. | 3.5·3.7·3.8 | 한일, 관련 업무 담당자, 인프라팀 | #262 구현 전 |
 | 첫 Gateway 검증 전 Rental 정상 확인과 유형 판정을 마치고 비교할 기존 증빙만 없으면 `historyAccessChanged=false`, `affectedEvidenceId=null`로 응답한다(안). 인프라와 응답, 비교할 증빙의 선택 순서 및 검증 시작 조건을 합의하기 전까지 미정이다. 미판정 시 변경 여부는 null을 유지한다. | 3.8 | 한일, 인프라팀 | 실연동 전 |

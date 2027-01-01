@@ -1,7 +1,11 @@
 package com.moduta.prediction.domain.relocation;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -10,6 +14,18 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class CenterPlanStateRepository {
+
+    /** 트럭 목표를 아직 받지 않은 센터는 계획의 초기 목표를 쓴다. */
+    private static final String SELECT_PLAN = """
+            SELECT c.center_id, c.plan_id, p.valid_from, p.valid_until, c.target_base_at IS NOT NULL AS has_target,
+                   coalesce(t.base_at, p.base_at) AS target_base_at,
+                   coalesce(t.valid_from, p.valid_from) AS target_valid_from,
+                   coalesce(t.valid_until, p.initial_target_until) AS target_valid_until,
+                   c.last_policy_seq, c.last_base_at
+            FROM center_plan_state c
+            JOIN relocation_plan p ON p.center_id = c.center_id AND p.plan_id = c.plan_id
+            LEFT JOIN truck_target t ON t.center_id = c.center_id AND t.base_at = c.target_base_at
+            """;
 
     private final JdbcClient jdbc;
 
@@ -49,5 +65,31 @@ public class CenterPlanStateRepository {
                 .param("centerId", centerId)
                 .param("planId", planId)
                 .update();
+    }
+
+    /** 센터마다 마지막으로 받은 계획. 적용 구간이 끝난 것도 들어 있다. */
+    public List<CenterPlan> findPlans() {
+        return jdbc.sql(SELECT_PLAN).query(CenterPlanStateRepository::plan).list();
+    }
+
+    public Optional<CenterPlan> findPlan(String centerId) {
+        return jdbc.sql(SELECT_PLAN + "WHERE c.center_id = :centerId")
+                .param("centerId", centerId)
+                .query(CenterPlanStateRepository::plan)
+                .optional();
+    }
+
+    private static CenterPlan plan(ResultSet rs, int row) throws SQLException {
+        return new CenterPlan(
+                rs.getString("center_id"),
+                rs.getString("plan_id"),
+                rs.getObject("valid_from", OffsetDateTime.class),
+                rs.getObject("valid_until", OffsetDateTime.class),
+                rs.getBoolean("has_target") ? TargetSource.TARGET : TargetSource.PLAN,
+                rs.getObject("target_base_at", OffsetDateTime.class),
+                rs.getObject("target_valid_from", OffsetDateTime.class),
+                rs.getObject("target_valid_until", OffsetDateTime.class),
+                rs.getLong("last_policy_seq"),
+                rs.getObject("last_base_at", OffsetDateTime.class));
     }
 }

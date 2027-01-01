@@ -1,17 +1,20 @@
 package com.moduta.rental.regional.infra.event.publish;
 
+import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.common.tenant.AppliedTenantStatus;
 import com.moduta.rental.regional.application.port.NotificationEventPort;
 import com.moduta.rental.regional.domain.lock.DenyReason;
+import com.moduta.rental.regional.domain.outage.CommOutage;
 import com.moduta.rental.regional.domain.rental.OpenRental;
 import com.moduta.rental.regional.domain.rental.RideEnd;
 import com.moduta.rental.regional.domain.rental.StartedRental;
 import com.moduta.rental.regional.infra.event.publish.dto.NotificationRequestedPayload;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -25,6 +28,7 @@ class NotificationEventPublisher implements NotificationEventPort {
             new EventType<>("EV-RNT-07", 1, NotificationRequestedPayload.class);
 
     private final Outbox outbox;
+    private final DeploymentNames names;
 
     @Override
     public void requestTenantStopped(
@@ -127,6 +131,27 @@ class NotificationEventPublisher implements NotificationEventPort {
     @Override
     public void requestAdminChecking(Notice notice, String bikeNo, OffsetDateTime now) {
         requestNormal("ADMIN_CHECKING", notice, Map.of("rentRequestId", notice.rentalId(), "bikeNo", bikeNo), now);
+    }
+
+    @Override
+    public void requestCommOutage(String causeId, CommOutage outage, OffsetDateTime validUntil, OffsetDateTime now) {
+        String tenantId = names.tenantId().orElseThrow().value();
+        NotificationRequestedPayload payload = NotificationRequestedPayload.builder()
+                .alertType("COMM_OUTAGE")
+                .targetTenantId(tenantId)
+                .targetRoles(List.of("TENANT_MASTER", "TENANT_GENERAL"))
+                .occurredAt(KoreanTime.of(now.toInstant()))
+                .validUntil(KoreanTime.of(validUntil.toInstant()))
+                .priority("NORMAL")
+                .causeId(causeId)
+                .businessId(String.valueOf(outage.outageId()))
+                .params(Map.of(
+                        "startedAt",
+                        KoreanTime.of(outage.startedAt().toInstant()),
+                        "lostBikeCount",
+                        outage.lostBikeCount()))
+                .build();
+        outbox.add(OutboxEvent.of(TYPE, "notification-requested", tenantId, payload));
     }
 
     private void requestUrgent(

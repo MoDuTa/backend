@@ -755,6 +755,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 | FK | `fk_fc_refresh_run` | `base_at → refresh_run(base_at) ON DELETE CASCADE` | 회차와 함께 지움 | D-PRD-18 |
 | CHECK | `ck_fc_values` | `horizon_min > 0 AND horizon_end_at = base_at + horizon_min * interval '1 minute' AND expected_rent >= 0 AND expected_return >= 0` | 구간 끝 시각이 기준 시각과 구간에 맞고 예측량은 음수가 아님. 구간 값(30·60·120분, 안)은 제약에 넣지 않음 | R-PRD-07 |
 | INDEX | `ix_fc_due` | `(horizon_end_at)` | 구간이 끝난 예측값 고르기(F-PRD-05 7단계) | R-PRD-07 |
+| INDEX | `ix_fc_station` | `(station_id, base_at DESC)` | 대여소의 가장 최근 예측값 찾기(F-PRD-01 관리자 조회). 없으면 예측이 오래 보류됐거나 한 번도 없었던 대여소마다 보존 기간의 회차를 모두 훑음 | F-PRD-01 |
 
 예측이 보류된 대여소는 행을 만들지 않습니다(R-PRD-06). 소수점은 받은 대로 저장하고 음수인 예측 재고를 0으로 바꾸지 않습니다.
 

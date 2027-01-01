@@ -122,21 +122,21 @@ Content-Type: application/json
 | 200 | data.stations[].stationId | string | N | 대여소 번호 |
 | 200 | data.stations[].isTarget | boolean | N | 예측 대상 대여소인지. false면 아래 값이 모두 null |
 | 200 | data.stations[].saturationLevel | string | Y | SATURATED, NORMAL, SHORTAGE, UNAVAILABLE(API-PRD-01과 같음) |
-| 200 | data.stations[].unavailableReason | string | Y | 예측 불가 사유. NO_VALID_STANDARD 지금 유효한 재고 기준이 없음(2시간 경계 회차의 트럭 호출이 끝나기 전에는 직전 재고 기준을 써서 이 사유가 나오지 않음, D-PRD-26), NOT_IN_STANDARD 유효한 재고 기준에 이 대여소가 없음(AI가 보류했거나 검증에서 버림), NO_STOCK 재고 기록이 없음. 위에서부터 처음 맞는 것(R-PRD-03) |
+| 200 | data.stations[].unavailableReason | string | Y | 예측 불가 사유. NO_VALID_STANDARD 지금 유효한 재고 기준이 없음(2시간 경계 회차의 트럭 호출이 끝나기 전에는, 회차를 아직 시작하지 못했어도 다음 10분(안) 경계까지 직전 재고 기준을 써서 이 사유가 나오지 않음, D-PRD-26), NOT_IN_STANDARD 다른 대여소의 재고 기준은 있는데 이 대여소의 것이 없음(AI가 보류했거나 검증에서 버렸거나 담당 센터를 모름), NO_STOCK 재고 기록이 없음. 위에서부터 처음 맞는 것(R-PRD-03) |
 | 200 | data.stations[].stockCount | integer | Y | 최신 재고(대여 가능 자전거 수) |
 | 200 | data.stations[].stockChangedAt | string | Y | 최신 재고가 바뀐 시각 |
 | 200 | data.stations[].centerId | string | Y | 담당 센터 번호(`station_copy.center_id`). 모르면 null(D-PRD-33) |
-| 200 | data.stations[].planId | string | Y | 지금 유효한 계획 번호 |
+| 200 | data.stations[].planId | string | Y | 지금 유효한 계획 번호. 직전 재고 기준으로 포화도 단계만 정하는 동안(D-PRD-26)에는 아래 최소·적정·최대 재고와 적용 구간까지 모두 null |
 | 200 | data.stations[].minStock | integer | Y | 최소 재고 |
 | 200 | data.stations[].optimalStock | integer | Y | 적정 재고 |
 | 200 | data.stations[].maxStock | integer | Y | 최대 재고 |
 | 200 | data.stations[].standardValidFrom | string | Y | 재고 기준 적용 구간의 시작 |
 | 200 | data.stations[].standardValidUntil | string | Y | 재고 기준 적용 구간의 끝 |
-| 200 | data.stations[].direction | string | Y | 계획 최신 상태의 방향. DEPLOY 배치, COLLECT 수거, NONE 없음. 목표가 보류되거나 빠졌으면 null이고 사유는 `truckReason`. 유효 구간이 끝났으면 방향, 목표 재고, 유효 구간이 모두 null |
+| 200 | data.stations[].direction | string | Y | 계획 최신 상태의 방향. DEPLOY 배치, COLLECT 수거, NONE 없음. 목표가 보류되거나 빠졌으면 null이고 사유는 `truckReason`. 이때 유효 구간은 담당 센터의 것을 그대로 줌. 유효 구간이 끝났으면 방향, 목표 재고, 유효 구간이 모두 null |
 | 200 | data.stations[].truckTargetStock | integer | Y | 트럭 목표 재고. 방향이 NONE이거나 null이면 null |
-| 200 | data.stations[].targetValidFrom | string | Y | 방향·목표 유효 구간의 시작. 예측 기준 시각이고, 응답이 그보다 늦었으면 결과를 저장한 시각(D-PRD-19) |
+| 200 | data.stations[].targetValidFrom | string | Y | 방향·목표 유효 구간의 시작. 예측 기준 시각이고, 응답이 그보다 늦었으면 결과를 저장한 시각(D-PRD-19). 전체 계획의 초기 목표면 응답이 늦었어도 계획 적용 구간의 시작(API-PRD-07과 같음) |
 | 200 | data.stations[].targetValidUntil | string | Y | 방향·목표 유효 구간의 끝 |
-| 200 | data.stations[].mileagePolicy | object | Y | 지금 시각을 담은 유효한 마일리지 정책. 없으면 null |
+| 200 | data.stations[].mileagePolicy | object | Y | 지금 시각을 담은 유효한 마일리지 정책. 없으면 null. 그 회차의 입력을 모은 뒤에 예측 대상이 된 대여소도 다음 회차까지 null |
 | 200 | data.stations[].mileagePolicy.isHeld | boolean | N | 보류인지. AI가 보류했거나, 응답에 없거나, 담당 센터를 몰라 요청에서 뺀 대여소(D-PRD-41). true면 지급 여부와 금액이 null이고 사유는 `mileageReason`. 지급은 0P |
 | 200 | data.stations[].mileagePolicy.isRentPaid | boolean | Y | 대여 지급 여부. false는 AI가 0P로 정한 것. 보류면 null |
 | 200 | data.stations[].mileagePolicy.rentAmount | integer | Y | 대여 지급 금액(P) |
@@ -152,7 +152,7 @@ Content-Type: application/json
 | 200 | data.stations[].forecasts[].expectedStock | number | N | 구간 끝의 예측 재고. 음수일 수 있음 |
 | 200 | data.stations[].forecastReason | string | Y | 수요 예측의 사유. 가장 최근에 끝난 수요 예측 호출에서 이 대여소가 보류됐거나 빠졌거나 대체 정책으로 정해졌을 때의 코드([3.3](#ai-forecast-api)의 사유 코드). 호출이 `NO_RESULT`로 실패했어도 대여소별 사유를 그대로 줌. 해당 없거나, 응답을 쓰지 못해 대여소별 사유가 없는 실패(`API_TIMEOUT` 등)면 null이고, 그 실패는 `refreshStates`와 API-PRD-05로 봄 |
 | 200 | data.stations[].mileageReason | string | Y | 마일리지의 사유. `mileagePolicy`가 있으면 그 정책을 저장한 회차에서, 없으면 가장 최근에 끝난 마일리지 호출에서 고름. 다음 회차의 호출이 예측 기준 시각 전에 먼저 실패해도 지금 유효한 정책의 사유가 바뀌지 않음. 코드와 null의 뜻은 `forecastReason`과 같음 |
-| 200 | data.stations[].truckReason | string | Y | 트럭의 사유. 그 센터에 지금 유효한 트럭 목표가 있으면 그 목표를 저장한 회차에서, 없으면 가장 최근에 끝난 트럭 호출에서 고름. 코드와 null의 뜻은 `forecastReason`과 같음. 센터 단위로 버린 경우에는 그 센터의 대여소에 모두 같은 코드 |
+| 200 | data.stations[].truckReason | string | Y | 트럭의 사유. 그 센터에 지금 유효한 트럭 목표가 있으면 그 목표를 저장한 회차에서, 없으면 가장 최근에 끝난 트럭 호출에서 고름. 코드와 null의 뜻은 `forecastReason`과 같음. 센터 단위로 버린 경우에는 그 센터의 대여소에 모두 같은 코드. 사유가 둘 이상이면 더 넓게 버린 것부터 고름(센터 단위로 버림, 대여소를 빼거나 버림, AI의 보류, 대체 정책 순서) |
 | 200 | page.nextCursor | string | Y | 다음 위치. 더 없으면 null |
 | 200 | page.size | integer | N | 이번 조회의 적용 크기 |
 
@@ -899,6 +899,8 @@ tenant의 판정값(`flags`, `reservation.flags`)에는 예측용이 없어 쓰�
 | AI가 보류(트럭) | `OPERATIONS_UNAVAILABLE` 센터 현황이 없음, `PLAN_UNAVAILABLE` 유효한 계획이 없음, `RANGE_UNAVAILABLE` 적정 범위를 정하지 못함 |
 | 적용할 결과인데 사유가 있음 | `MILEAGE_FALLBACK` 대체 규칙으로 정한 금액, `TRUCK_FALLBACK` 규칙으로 정한 트럭 목표, `OFF_SHIFT` 근무 시간 밖이라 작업 없음 |
 | prediction이 뺌 | `NO_CENTER` 담당 센터를 몰라 요청에 넣지 않음, `NOT_IN_RESPONSE` 응답에 없음, `DUPLICATE` 응답에 두 번 있음, `BAD_VALUE`·`BAD_STANDARD`·`BAD_TARGET` 값이 규칙에 어긋남, `NO_STANDARD`·`BAD_PLAN`·`PLAN_MISMATCH` 센터의 계획을 받지 못했거나 버림 |
+
+센터의 운행 현황이 없어 남긴 `NO_OPS`·`STALE_OPS`(ERD 3.10)는 대여소를 뺀 것이 아니라서 관리자 조회의 사유로 주지 않습니다. 그 때문에 AI가 보류하면 `OPERATIONS_UNAVAILABLE`로 보입니다.
 
 **오류 응답**
 

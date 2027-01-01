@@ -401,7 +401,7 @@ COMMENT ON COLUMN bike_usage.rent_request_id IS '자전거를 선점한 대여 �
 COMMENT ON COLUMN bike_usage.rental_id IS '진행 중인 대여 번호 [F-RNT-01·03·16]';
 COMMENT ON COLUMN bike_usage.lost_cause IS '분실 원인 [F-RNT-09·14·20·25]';
 COMMENT ON COLUMN bike_usage.pre_lost_station_id IS '분실 전 대여소. 대기 자전거가 미회수가 될 때 넣음. 신호 복구와 한 번의 회수에는 자동 분실(AUTO)일 때만 씀(D-RNT-96·99) [F-RNT-09·14·20·24·25·31]';
-COMMENT ON COLUMN bike_usage.is_signal_lost IS '신호 끊김 표시 [F-RNT-13·20·31]';
+COMMENT ON COLUMN bike_usage.is_signal_lost IS '신호 끊김 표시. 1분마다 계산해 달라진 것만 바꿈. 자동 분실은 이용 상태와 함께 켜고, 현장 작업과 발견은 끔(D-RNT-243) [F-RNT-13·20·31]';
 COMMENT ON COLUMN bike_usage.lte_fault_at IS 'LTE 이상을 지정한 시각 [F-RNT-20]';
 COMMENT ON COLUMN bike_usage.is_long_unrecovered IS '장기 미회수 표시(D-RNT-99) [F-RNT-09·14·24·31]';
 COMMENT ON COLUMN bike_usage.recovery_failed_at IS '회수 실패 신고 시각 [F-RNT-14·24]';
@@ -498,6 +498,7 @@ CREATE TABLE usage_restriction (
     clear_seq                           bigint,
     cleared_at                          timestamptz,
     applied_seq                         bigint DEFAULT 0 NOT NULL,
+    repeat_station_id                   varchar(40),
     next_send_at                        timestamptz,
     ops_alerted_at                      timestamptz,
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -516,6 +517,7 @@ COMMENT ON COLUMN usage_restriction.requested_at IS '지정을 요청한 시각 
 COMMENT ON COLUMN usage_restriction.clear_seq IS 'rental이 해제를 보냈으면 그 해제에 담은 새 순번(지정 때의 순번보다 큼). bike의 정비 완료로 풀린 것은 NULL [F-RNT-03·20·24]';
 COMMENT ON COLUMN usage_restriction.cleared_at IS '풀린 시각 [F-RNT-03·20·24]';
 COMMENT ON COLUMN usage_restriction.applied_seq IS 'bike가 이 사유(미회수 전환은 이 근거)에 반영했다고 알린 마지막 순번(EV-BIK-01) [F-RNT-20·26]';
+COMMENT ON COLUMN usage_restriction.repeat_station_id IS 'LTE 반복 끊김이 된 LTE 이상 지정이면 그때의 현재 대여소. 반복 끊김이 아니거나 현재 대여소가 없었으면 NULL(D-RNT-244) [F-RNT-20]';
 COMMENT ON COLUMN usage_restriction.next_send_at IS '반영되지 않아 다음에 다시 보낼 시각. 10분마다(안) [F-RNT-20]';
 COMMENT ON COLUMN usage_restriction.ops_alerted_at IS '1시간(안) 넘게 반영되지 않아 운영 경보를 요청한 시각. 해제를 새로 요청하면 비움 [F-RNT-16·20]';
 COMMENT ON COLUMN usage_restriction.created_at IS '생성 시각';
@@ -672,7 +674,7 @@ COMMENT ON COLUMN user_report.reported_at IS 'report가 저장한 신고 시각.
 COMMENT ON COLUMN user_report.content IS '신고 내용 [F-RNT-07]';
 COMMENT ON COLUMN user_report.latitude IS '신고 위치(위도). 반납 확인 실패는 필수 [F-RNT-06·07]';
 COMMENT ON COLUMN user_report.longitude IS '신고 위치(경도) [F-RNT-06·07]';
-COMMENT ON COLUMN user_report.locked_station_id IS '이용자가 잠갔다고 알린 대여소 [F-RNT-06·07]';
+COMMENT ON COLUMN user_report.locked_station_id IS '이용자가 잠갔다고 알린 대여소. 받은 번호 그대로라 대여소 사본에 없는 번호일 수 있음(D-RNT-106) [F-RNT-06·07]';
 COMMENT ON COLUMN user_report.is_theft_hold IS '이 신고로 도난 보류를 걸었는지 [F-RNT-05·06·18]';
 COMMENT ON COLUMN user_report.is_slot_released IS '이 신고로 이용자 선점 자리를 비웠는지. 24시간 3회 제한의 집계 대상 [F-RNT-05]';
 COMMENT ON COLUMN user_report.status IS '상태 [F-RNT-05·06·07·29]';
@@ -755,7 +757,7 @@ CREATE TABLE comm_outage (
 );
 COMMENT ON TABLE comm_outage IS '지자체 통신 장애 기간';
 COMMENT ON COLUMN comm_outage.outage_id IS '장애 번호 [F-RNT-20]';
-COMMENT ON COLUMN comm_outage.started_at IS '시작 시각. 알림 원인 번호에 씀 [F-RNT-20]';
+COMMENT ON COLUMN comm_outage.started_at IS '시작 시각. 그때 끊긴 자전거들의 마지막 LTE 수신(그 뒤에 이용 상태나 현재 대여소가 바뀌었으면 바뀐 때) 가운데 가장 늦은 시각이고, 직전 장애의 ended_at보다 앞서지 않음(D-RNT-242). 알림 원인 번호에 씀 [F-RNT-20]';
 COMMENT ON COLUMN comm_outage.ended_at IS '끝 시각. 진행 중이면 NULL [F-RNT-20]';
 COMMENT ON COLUMN comm_outage.lost_bike_count IS '시작 때 함께 끊긴 자전거 수 [F-RNT-20]';
 COMMENT ON COLUMN comm_outage.created_at IS '생성 시각';
@@ -813,7 +815,7 @@ CREATE TABLE station_copy (
     CONSTRAINT pk_station_copy PRIMARY KEY (station_id)
 );
 COMMENT ON TABLE station_copy IS '대여소 사본. station이 원본';
-COMMENT ON COLUMN station_copy.station_id IS '대여소 번호 [F-RNT-03·24·26]';
+COMMENT ON COLUMN station_copy.station_id IS '대여소 번호 [F-RNT-03·06·07·24·25·26]';
 COMMENT ON COLUMN station_copy.station_version IS '대여소 버전. 더 큰 값만 반영 [F-RNT-26]';
 COMMENT ON COLUMN station_copy.latitude IS '등록 위도. 반납 GPS와 비교 [F-RNT-03]';
 COMMENT ON COLUMN station_copy.longitude IS '등록 경도 [F-RNT-03]';
@@ -915,7 +917,7 @@ COMMENT ON COLUMN tenant_snapshot.cleanup_completed_at IS '정리 완료 시각.
 COMMENT ON COLUMN tenant_snapshot.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_snapshot.updated_at IS '최종 변경 시각';
 
--- 3.31  거절한 사본 한 건을 원본에 물은 시각
+-- 3.31  판정을 막았거나 신고받은 사본 한 건을 원본에 물은 시각
 CREATE TABLE copy_sync_request (
     target_type                         varchar(10) NOT NULL,
     target_id                           varchar(40) NOT NULL,
@@ -924,10 +926,10 @@ CREATE TABLE copy_sync_request (
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_copy_sync_request PRIMARY KEY (target_type, target_id)
 );
-COMMENT ON TABLE copy_sync_request IS '거절한 사본 한 건을 원본에 물은 시각';
-COMMENT ON COLUMN copy_sync_request.target_type IS '대상 종류 [F-RNT-01·03·24·26]';
-COMMENT ON COLUMN copy_sync_request.target_id IS '대상 번호. 자전거 식별번호, 대여소 번호. 정책은 ''POLICY'' [F-RNT-01·03·24·26]';
-COMMENT ON COLUMN copy_sync_request.requested_at IS '마지막으로 원본에 물은 시각 [F-RNT-01·03·24·26]';
+COMMENT ON TABLE copy_sync_request IS '판정을 막았거나 신고받은 사본 한 건을 원본에 물은 시각';
+COMMENT ON COLUMN copy_sync_request.target_type IS '대상 종류 [F-RNT-01·03·06·07·24·25·26]';
+COMMENT ON COLUMN copy_sync_request.target_id IS '대상 번호. 자전거 식별번호, 대여소 번호. 정책은 ''POLICY'' [F-RNT-01·03·06·07·24·25·26]';
+COMMENT ON COLUMN copy_sync_request.requested_at IS '마지막으로 원본에 물은 시각 [F-RNT-01·03·06·07·24·25·26]';
 COMMENT ON COLUMN copy_sync_request.created_at IS '생성 시각';
 COMMENT ON COLUMN copy_sync_request.updated_at IS '최종 변경 시각';
 
@@ -1252,6 +1254,10 @@ ALTER TABLE usage_restriction
     ADD CONSTRAINT ck_restr_status CHECK (
         status IN ('ACTIVE','CLEARED') AND (status = 'CLEARED') = (cleared_at IS NOT NULL) AND (clear_seq IS NULL OR (status = 'CLEARED' AND clear_seq > set_seq)) AND set_seq > 0 AND applied_seq >= 0
     );  -- 풀린 지정에 시각이 있고 해제 순번은 지정 순번보다 큼
+ALTER TABLE usage_restriction
+    ADD CONSTRAINT ck_restr_repeat CHECK (
+        repeat_station_id IS NULL OR reason_type = 'LTE_FAULT'
+    );  -- 반복 끊김의 대여소는 LTE 이상에만
 
 -- restriction_seq
 ALTER TABLE restriction_seq

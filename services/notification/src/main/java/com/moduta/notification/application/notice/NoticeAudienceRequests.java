@@ -1,12 +1,12 @@
 package com.moduta.notification.application.notice;
 
-import com.moduta.common.core.deployment.TenantId;
-import com.moduta.common.event.EventType;
-import com.moduta.common.event.outbox.*;
+import com.moduta.common.event.outbox.Outbox;
+import com.moduta.notification.application.audience.AudienceRequest;
 import java.time.OffsetDateTime;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -14,20 +14,9 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 class NoticeAudienceRequests {
-    private static final EventType<Payload> REQUEST = new EventType<>("EV-NTF-02", 1, Payload.class);
+    private final ApplicationEventPublisher events;
     private final JdbcClient jdbc;
     private final Outbox outbox;
-
-    private record Payload(
-            String noticeId,
-            OffsetDateTime postedAt,
-            String sourceService,
-            String scopeKey,
-            @Nullable String tenantId,
-            String role,
-            String requestType,
-            List<Integer> missingBatchNos,
-            OffsetDateTime validUntil) {}
 
     void add(
             String id,
@@ -55,6 +44,7 @@ class NoticeAudienceRequests {
             if (regions.isEmpty()) save(id, postedAt, until, scope, null);
             for (String region : regions) save(id, postedAt, until, scope, region);
         }
+        events.publishEvent(new AudienceRequest.CheckRequested(id, postedAt, until));
     }
 
     private record Scope(String service, String role, String condition) {}
@@ -65,9 +55,7 @@ class NoticeAudienceRequests {
             INSERT INTO audience_source(notice_id,source_service,scope_key,tenant_id)
             VALUES (?,?,?,?)
             """).params(id, scope.service(), key).param(region).update();
-        var payload = new Payload(id, postedAt, scope.service(), key, region, scope.role(), "FIRST", List.of(), until);
-        var event = OutboxEvent.of(REQUEST, "notice-audience-requested", id, payload)
-                .withOccurredAt(postedAt.toInstant());
-        outbox.add(region == null ? event : event.withTenant(new TenantId(region)));
+        new AudienceRequest(id, postedAt, scope.service(), key, region, scope.role(), "FIRST", List.of(), until)
+                .enqueue(outbox, postedAt);
     }
 }

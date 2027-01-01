@@ -2,8 +2,6 @@ package com.moduta.prediction.application.refresh;
 
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.persistence.DatabaseTime;
-import com.moduta.common.tenant.AppliedTenantStatus;
-import com.moduta.common.tenant.TenantStatusCopy;
 import com.moduta.prediction.application.port.ApiReply;
 import com.moduta.prediction.application.port.EventBacklogPort;
 import com.moduta.prediction.application.port.PredictionApiPort;
@@ -76,7 +74,7 @@ public class RefreshForecasts {
     public void execute() {
         OffsetDateTime startedAt = now();
         OffsetDateTime baseAt = timing.baseAt(startedAt);
-        boolean isTarget = isTarget();
+        boolean isTarget = tenants.isRefreshTarget();
         if (!claim(baseAt, startedAt, isTarget)) {
             log.info("다른 pod가 이미 잡은 회차입니다: {}", baseAt);
             return;
@@ -98,14 +96,6 @@ public class RefreshForecasts {
             log.error("예측 갱신을 끝내지 못했습니다. 다음 회차가 닫습니다: {}", baseAt, e);
             return null;
         }
-    }
-
-    /** 활성이나 운영 중지인 지자체만 갱신한다(R-PRD-01). 상태를 아직 모르면 하지 않는다. */
-    private boolean isTarget() {
-        return tenants.find()
-                .map(TenantStatusCopy::current)
-                .map(AppliedTenantStatus::flags)
-                .orElse(false);
     }
 
     /** 2단계에서 함께 받는 둘. 하나를 받지 못해도 다른 하나는 쓴다. */

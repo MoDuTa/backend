@@ -159,6 +159,21 @@ public class RefreshScenario {
                 """).param("id", stationId).param("centerId", centerId).update();
     }
 
+    /** 지금 바뀐 최신 재고 */
+    public void stock(String stationId, int stockCount) {
+        jdbc.sql("""
+                INSERT INTO station_stock (station_id, stock_seq, stock_count, changed_at)
+                VALUES (:id, 1, :count, :now)
+                ON CONFLICT (station_id) DO UPDATE
+                SET stock_seq = station_stock.stock_seq + 1, stock_count = EXCLUDED.stock_count,
+                    changed_at = EXCLUDED.changed_at
+                """)
+                .param("id", stationId)
+                .param("count", stockCount)
+                .param("now", now())
+                .update();
+    }
+
     public void opsAnswers(Supplier<List<@Nullable OpsCenterReport>> centers) {
         when(fieldOps.getCenters()).thenAnswer(call -> centers.get());
     }

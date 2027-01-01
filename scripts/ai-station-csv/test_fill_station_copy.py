@@ -1,6 +1,7 @@
-"""실제 Flyway 파일로 만든 PostgreSQL 컨테이너에 넣어 본다. Docker가 켜져 있어야 한다."""
+"""실제 Flyway 파일로 만든 PostgreSQL 컨테이너와 Kafka 컨테이너에 넣어 본다. Docker가 켜져 있어야 한다."""
 import contextlib
 import io
+import re
 import subprocess
 import tempfile
 import time
@@ -60,12 +61,17 @@ class FillStationCopyTest(unittest.TestCase):
         self.file.write_bytes(to_csv(rows))
         return rows
 
-    def fill(self):
+    def fill(self, *options, kafka=("false",)):
+        """kafka를 주지 않으면 토픽을 만들려고 할 때 실패한다."""
         shown = io.StringIO()
         with mock.patch.object(fill_station_copy, "PSQL", ["docker", "exec", "-i", self.container, "psql"]), \
-                contextlib.redirect_stdout(shown):
-            fill_station_copy.main([str(self.file)])
+                mock.patch.object(fill_station_copy, "KAFKA_SHELL", list(kafka)), contextlib.redirect_stdout(shown):
+            fill_station_copy.main([str(self.file), *options])
         return shown.getvalue()
+
+    def tenant_status(self, tenant="001"):
+        return self.sql("SELECT current_status, is_refresh_target, applied_no, latest_change_no, reservation_no IS NULL"
+                        " FROM tenant_snapshot", tenant)
 
     def assert_fails(self, message):
         errors = io.StringIO()
@@ -157,6 +163,58 @@ class FillStationCopyTest(unittest.TestCase):
         self.assertIn("지자체 상태 ACTIVE", shown)
         self.assertNotIn("돌지 않는", shown)
 
+    def test_prepare_refresh_fills_missing_status(self):
+        """실제 번호는 1부터라 0으로 채워야 나중에 온 상태가 반영된다."""
+        self.write(station("103"))
+        self.fill()
+        self.assertEqual([], self.tenant_status())
+        shown = self.fill("--prepare-refresh", kafka=("true",))
+        self.assertIn("지자체 상태 ACTIVE(시험용으로 채움)", shown)
+        self.assertNotIn("돌지 않는", shown)
+        self.assertEqual(["ACTIVE|t|0|0|t"], self.tenant_status())
+        self.assertEqual([], self.tenant_status("002"))
+        self.assertNotIn("시험용으로 채움", self.fill("--prepare-refresh", kafka=("true",)))
+
+    def test_prepare_refresh_keeps_known_status(self):
+        self.write(station("103"))
+        self.sql("INSERT INTO tenant_snapshot (current_status, is_refresh_target, applied_no, applied_at, latest_change_no)"
+                 " VALUES ('REGISTERED', false, 1, now(), 2)")
+        shown = self.fill("--prepare-refresh", kafka=("true",))
+        self.assertIn("지자체 상태 REGISTERED\n  예측 갱신이 돌지 않는 상태", shown)
+        self.assertEqual(["REGISTERED|f|1|2|t"], self.tenant_status())
+
+    def test_prepare_refresh_failure_changes_nothing(self):
+        self.write(station("103"))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.fill("--prepare-refresh")
+        text = self.file.read_text(encoding="utf-8")
+        self.file.write_text(text + text.splitlines()[1] + "\n", encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.fill("--prepare-refresh", kafka=("true",))
+        self.assertEqual(([], []), (self.copied(), self.tenant_status()))
+
+    def test_prepare_refresh_creates_missing_topics(self):
+        kafka = subprocess.run(["docker", "run", "-d", "--rm", "apache/kafka:4.4.0"],
+                               check=True, capture_output=True, text=True).stdout.strip()
+        self.addCleanup(subprocess.run, ["docker", "rm", "-f", kafka], capture_output=True)
+        topics = ["docker", "exec", kafka, "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092"]
+        for _ in range(60):
+            if not subprocess.run([*topics, "--list"], capture_output=True).returncode:
+                break
+            time.sleep(0.5)
+        # 이미 있는 토픽은 파티션 수가 달라도 바꾸지 않는다
+        subprocess.run([*topics, "--create", "--partitions", "1", "--topic", "001.rental.ride-ended"],
+                       check=True, capture_output=True)
+        self.write(station("103"))
+        for created in ("rental 토픽 2개를 만들었습니다", "대여소와 재고 1곳"):
+            shown = self.fill("--prepare-refresh", kafka=("docker", "exec", kafka, "sh", "-c"))
+            self.assertIn(created, shown)
+        self.assertNotIn("토픽", shown)
+        described = subprocess.run([*topics, "--describe"], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(
+            {("001.rental.station-stock-changed", "3"), ("001.rental.rent-confirmed", "3"), ("001.rental.ride-ended", "1")},
+            set(re.findall(r"Topic: (\S+)\s.*PartitionCount: (\d+)", described)))
+
     def test_rejects_other_files(self):
         self.write(station("103"))
         text = self.file.read_text(encoding="utf-8")
@@ -178,9 +236,10 @@ class FillStationCopyTest(unittest.TestCase):
                 self.assert_fails(message)
 
     def test_no_connection_option(self):
-        """로컬 compose 컨테이너 밖의 DB를 고를 방법이 없다."""
-        self.assertEqual(["docker", "compose", "-f", str(ROOT / "local" / "compose.yaml"), "exec", "-T", "postgres", "psql"],
-                         fill_station_copy.PSQL)
+        """로컬 compose 컨테이너 밖의 DB와 Kafka를 고를 방법이 없다."""
+        compose = ["docker", "compose", "-f", str(ROOT / "local" / "compose.yaml"), "exec", "-T"]
+        self.assertEqual([*compose, "postgres", "psql"], fill_station_copy.PSQL)
+        self.assertEqual([*compose, "kafka", "sh", "-c"], fill_station_copy.KAFKA_SHELL)
 
 
 if __name__ == "__main__":

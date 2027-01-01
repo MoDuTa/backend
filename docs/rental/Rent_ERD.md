@@ -259,7 +259,7 @@ erDiagram
 | `policy_copy` | 운영 정책 버전 사본. policy가 원본 | 사본(운영 정책) | `r001_rental` | 정책 변경 횟수. 연 수 건 |
 | `policy_sync` | 운영 정책 사본에 반영한 마지막 변경 순서 | 사본(운영 정책) | `r001_rental` | 1행 |
 | `tenant_snapshot` | 이 지자체의 상태 사본. tenant가 원본 | 사본(지자체 상태) | `r001_rental` | 1행 |
-| `copy_sync_request` | 거절한 사본 한 건을 원본에 물은 시각 | 다시 보내기 제한 시각(단건 사본 조회) | `r001_rental` | 거절이 생긴 자전거·대여소 수. 하루 뒤 삭제 |
+| `copy_sync_request` | 판정을 막았거나 신고받은 사본 한 건을 원본에 물은 시각 | 다시 보내기 제한 시각(단건 사본 조회) | `r001_rental` | 거절이나 신고가 생긴 자전거·대여소 수. 하루 뒤 삭제 |
 | `copy_reconcile_log` | 사본 대조 한 번의 결과 | 사본 대조 기록 | `r001_rental` | 하루 4건 + 정책 대조 하루 24건. 90일(안) 보존 |
 | `migrated_rental` | 이관 대여. 기존 지역 서비스에서 반납이 끝난 과거 대여 | 이관 대여 | `r001_rental` | 이관 회원 수 × 과거 대여 수 |
 | `migration_request` | 이관 대여 저장 요청 번호별 확정 결과 | 이관 대여(반영 요청 번호, 거절 기록, 다른 번호 연결) | `r001_rental` | 이관 대여 수와 거의 같음 |
@@ -816,7 +816,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `rental_id` | varchar(40) | Y | 없음 | 진행 중인 대여 번호 | F-RNT-01·03·16 |
 | `lost_cause` | varchar(16) | Y | 없음 | 분실 원인 | F-RNT-09·14·20·25 |
 | `pre_lost_station_id` | varchar(40) | Y | 없음 | 분실 전 대여소. 대기 자전거가 미회수가 될 때 넣음. 신호 복구와 한 번의 회수에는 자동 분실(`AUTO`)일 때만 씀(D-RNT-96·99) | F-RNT-09·14·20·24·25·31 |
-| `is_signal_lost` | boolean | N | false | 신호 끊김 표시 | F-RNT-13·20·31 |
+| `is_signal_lost` | boolean | N | false | 신호 끊김 표시. 1분마다 계산해 달라진 것만 바꿈. 자동 분실은 이용 상태와 함께 켜고, 현장 작업과 발견은 끔(D-RNT-243) | F-RNT-13·20·31 |
 | `lte_fault_at` | timestamptz | Y | 없음 | LTE 이상을 지정한 시각 | F-RNT-20 |
 | `is_long_unrecovered` | boolean | N | false | 장기 미회수 표시(D-RNT-99) | F-RNT-09·14·24·31 |
 | `recovery_failed_at` | timestamptz | Y | 없음 | 회수 실패 신고 시각 | F-RNT-14·24 |
@@ -969,6 +969,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `clear_seq` | bigint | Y | 없음 | rental이 해제를 보냈으면 그 해제에 담은 새 순번(지정 때의 순번보다 큼). bike의 정비 완료로 풀린 것은 NULL | F-RNT-03·20·24 |
 | `cleared_at` | timestamptz | Y | 없음 | 풀린 시각 | F-RNT-03·20·24 |
 | `applied_seq` | bigint | N | 0 | bike가 이 사유(미회수 전환은 이 근거)에 반영했다고 알린 마지막 순번(EV-BIK-01) | F-RNT-20·26 |
+| `repeat_station_id` | varchar(40) | Y | 없음 | LTE 반복 끊김이 된 LTE 이상 지정이면 그때의 현재 대여소. 반복 끊김이 아니거나 현재 대여소가 없었으면 NULL(D-RNT-244) | F-RNT-20 |
 | `next_send_at` | timestamptz | Y | 없음 | 반영되지 않아 다음에 다시 보낼 시각. 10분마다(안) | F-RNT-20 |
 | `ops_alerted_at` | timestamptz | Y | 없음 | 1시간(안) 넘게 반영되지 않아 운영 경보를 요청한 시각. 해제를 새로 요청하면 비움 | F-RNT-16·20 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -982,6 +983,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | UNIQUE | `uq_restr_seq` | `(bike_no, reason_type, set_seq)` | 같은 순번으로 두 번 지정하지 않음 | D-RNT-104 |
 | CHECK | `ck_restr_reason` | `reason_type IN ('BREAKDOWN_REPORT','FIELD_FAULT','BAD_SIGNATURE','COMM_FAULT','POST_RIDE_CHECK','UNRECOVERED','LTE_FAULT') AND (reason_type = 'UNRECOVERED') = (basis_id IS NOT NULL)` | 허용된 사유. 근거 번호는 미회수 전환에만 | D-RNT-154 |
 | CHECK | `ck_restr_status` | `status IN ('ACTIVE','CLEARED') AND (status = 'CLEARED') = (cleared_at IS NOT NULL) AND (clear_seq IS NULL OR (status = 'CLEARED' AND clear_seq > set_seq)) AND set_seq > 0 AND applied_seq >= 0` | 풀린 지정에 시각이 있고 해제 순번은 지정 순번보다 큼 | D-RNT-104 |
+| CHECK | `ck_restr_repeat` | `repeat_station_id IS NULL OR reason_type = 'LTE_FAULT'` | 반복 끊김의 대여소는 LTE 이상에만 | D-RNT-244 |
 | INDEX | `ix_restr_bike_active` | `(bike_no) WHERE status = 'ACTIVE'` | 대여 자격·재고·거치 판정에서 반영을 기다리는 제한(`applied_seq < set_seq`)이 있는지 확인 | F-RNT-01·24·30 |
 | INDEX | `ix_restr_resend` | `(next_send_at) WHERE next_send_at IS NOT NULL` | 반영되지 않은 요청 다시 보내기 | D-RNT-118 |
 | INDEX | `ix_restr_lte` | `(bike_no, requested_at) WHERE reason_type = 'LTE_FAULT'` | 최근 7일 LTE 이상 지정 횟수 | D-RNT-97 |
@@ -993,6 +995,10 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 해제는 `UPDATE … SET status = 'CLEARED', clear_seq = ?, cleared_at = now() WHERE restriction_id = ? AND status = 'ACTIVE'`가 1건일 때만 해제를 보냅니다. bike의 센터 정비 완료(F-RNT-24)는 그 자전거의 활성 지정을 `clear_seq` 없이 닫습니다. `LTE_FAULT`는 통신이 회복돼야 풀리므로 남깁니다(D-RNT-196).
 
 `applied_seq`는 EV-BIK-01의 사유별 반영 순번을 받아 `applied_seq < :받은 순번`일 때만 올립니다. 보낸 순번(`set_seq` 또는 `clear_seq`)에 닿으면 `next_send_at`을 비웁니다.
+
+반영되지 않은 요청은 `next_send_at`을 읽은 값과 순번을 조건에 넣어 10분(안) 뒤로 옮긴 pod만 같은 순번으로 다시 보냅니다. 지정(해제했으면 해제)을 요청한 지 1시간(안)이 지났고 `ops_alerted_at`이 비어 있으면 같은 갱신에서 채우고 운영 경보 요청(EV-COM-01)을 넣습니다(D-RNT-118). 같은 사유(미회수 전환은 같은 근거)에 더 큰 순번의 지정이 있으면 앞의 해제는 다시 보내지 않고 경보도 요청하지 않습니다. bike가 더 큰 순번만 반영하기 때문입니다. 고른 뒤에 다시 지정될 수 있어 갱신 조건에서도 확인합니다.
+
+LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가 마지막으로 풀린 뒤의 것을 세고, `requested_at`의 25분 전부터 `cleared_at`까지가 통신 장애(3.23)와 겹친 것은 뺍니다(D-RNT-97·242). LTE 음영 의심은 최근 7일에 `repeat_station_id`가 같은 서로 다른 자전거 수로 셉니다. 반복 끊김으로 남긴 뒤에 통신 장애가 판정될 수 있어, 셀 때 장애와 겹친 것을 같은 기준으로 다시 뺍니다.
 
 대여를 막는 '요청한 사용 제한'은 `status = 'ACTIVE' AND applied_seq < set_seq`인 행입니다. bike가 반영한 뒤로는 `bike_copy`의 운영 상태로 막습니다(R-RNT-14). 행은 해제를 요청할 때 필요하므로 `ACTIVE`로 둡니다. bike가 반영한 사유를 이미 풀었다고 알리면(`active = false`) `clear_seq` 없이 닫습니다. 열어 두면 같은 사유의 다음 지정이 `uq_restr_active`에 걸려 무시됩니다.
 
@@ -1165,7 +1171,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `content` | text | Y | 없음 | 신고 내용 | F-RNT-07 |
 | `latitude` | numeric(10,7) | Y | 없음 | 신고 위치(위도). 반납 확인 실패는 필수 | F-RNT-06·07 |
 | `longitude` | numeric(10,7) | Y | 없음 | 신고 위치(경도) | F-RNT-06·07 |
-| `locked_station_id` | varchar(40) | Y | 없음 | 이용자가 잠갔다고 알린 대여소 | F-RNT-06·07 |
+| `locked_station_id` | varchar(40) | Y | 없음 | 이용자가 잠갔다고 알린 대여소. 받은 번호 그대로라 대여소 사본에 없는 번호일 수 있음(D-RNT-106) | F-RNT-06·07 |
 | `is_theft_hold` | boolean | N | false | 이 신고로 도난 보류를 걸었는지 | F-RNT-05·06·18 |
 | `is_slot_released` | boolean | N | false | 이 신고로 이용자 선점 자리를 비웠는지. 24시간 3회 제한의 집계 대상 | F-RNT-05 |
 | `status` | varchar(10) | N | 'RECEIVED' | 상태 | F-RNT-05·06·07·29 |
@@ -1349,7 +1355,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `outage_id` | bigint | N | 자동 증가 | 장애 번호 | F-RNT-20 |
-| `started_at` | timestamptz | N | 없음 | 시작 시각. 알림 원인 번호에 씀 | F-RNT-20 |
+| `started_at` | timestamptz | N | 없음 | 시작 시각. 그때 끊긴 자전거들의 마지막 LTE 수신(그 뒤에 이용 상태나 현재 대여소가 바뀌었으면 바뀐 때) 가운데 가장 늦은 시각이고, 직전 장애의 `ended_at`보다 앞서지 않음(D-RNT-242). 알림 원인 번호에 씀 | F-RNT-20 |
 | `ended_at` | timestamptz | Y | 없음 | 끝 시각. 진행 중이면 NULL | F-RNT-20 |
 | `lost_bike_count` | integer | N | 없음 | 시작 때 함께 끊긴 자전거 수 | F-RNT-20 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -1362,7 +1368,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_outage_range` | `(ended_at IS NULL OR ended_at >= started_at) AND lost_bike_count >= 0` | 시각의 앞뒤 | D-RNT-109 |
 | INDEX | `ix_outage_started` | `(started_at DESC)` | 장애 기간과 겹치는 끊김을 LTE 이상 횟수에서 빼기 | D-RNT-109 |
 
-장애 중에는 LTE 이상 지정, 자동 분실, 반복 횟수 집계를 멈춥니다. 시작을 넣은 pod만 지자체 관리자 알림과 운영 경보 요청(EV-COM-01)을 넣습니다.
+장애 중에는 LTE 이상 지정, 자동 분실, 반복 횟수 집계를 멈춥니다. 판정은 1분 작업과 5분 작업이 함께 하므로 트랜잭션 advisory 잠금으로 한 번에 하나씩 하고, 잠근 뒤에 비율을 셉니다. 시작을 넣은 pod만 지자체 관리자 알림과 운영 경보 요청(EV-COM-01)을 넣습니다.
 
 ### 3.24 station_stock
 
@@ -1415,7 +1421,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `station_id` | varchar(40) | N | 없음 | 대여소 번호 | F-RNT-03·24·26 |
+| `station_id` | varchar(40) | N | 없음 | 대여소 번호 | F-RNT-03·06·07·24·25·26 |
 | `station_version` | bigint | N | 없음 | 대여소 버전. 더 큰 값만 반영 | F-RNT-26 |
 | `latitude` | numeric(10,7) | N | 없음 | 등록 위도. 반납 GPS와 비교 | F-RNT-03 |
 | `longitude` | numeric(10,7) | N | 없음 | 등록 경도 | F-RNT-03 |
@@ -1545,9 +1551,9 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `target_type` | varchar(10) | N | 없음 | 대상 종류 | F-RNT-01·03·24·26 |
-| `target_id` | varchar(40) | N | 없음 | 대상 번호. 자전거 식별번호, 대여소 번호. 정책은 'POLICY' | F-RNT-01·03·24·26 |
-| `requested_at` | timestamptz | N | 없음 | 마지막으로 원본에 물은 시각 | F-RNT-01·03·24·26 |
+| `target_type` | varchar(10) | N | 없음 | 대상 종류 | F-RNT-01·03·06·07·24·25·26 |
+| `target_id` | varchar(40) | N | 없음 | 대상 번호. 자전거 식별번호, 대여소 번호. 정책은 'POLICY' | F-RNT-01·03·06·07·24·25·26 |
+| `requested_at` | timestamptz | N | 없음 | 마지막으로 원본에 물은 시각 | F-RNT-01·03·06·07·24·25·26 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -1556,7 +1562,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | PK | `pk_copy_sync_request` | `target_type, target_id` | 대상마다 한 행 | D-RNT-106·135 |
 | CHECK | `ck_csync_type` | `target_type IN ('BIKE','STATION','POLICY')` | 허용된 대상 | D-RNT-135 |
 
-`INSERT … ON CONFLICT (target_type, target_id) DO UPDATE SET requested_at = now() WHERE copy_sync_request.requested_at < now() - interval '10 minutes'`가 1건일 때만 원본에 묻습니다. 사본에 아직 없는 자전거도 제한해야 해서 사본 테이블의 컬럼이 아니라 따로 둡니다.
+`INSERT … ON CONFLICT (target_type, target_id) DO UPDATE SET requested_at = now() WHERE copy_sync_request.requested_at < now() - interval '10 minutes'`가 1건일 때만 원본에 묻습니다. 사본에 아직 없는 자전거와 대여소도 제한해야 해서 사본 테이블의 컬럼이 아니라 따로 둡니다.
 
 ### 3.32 copy_reconcile_log
 
@@ -2011,7 +2017,7 @@ tenant는 이 행을 [API-RNT-55](Rent_API명세서.md#api-rnt-55)로 읽습니�
 | 사본 테이블 | 원본 서비스·ID | 수신 이벤트·초기 조회 | 버전 컬럼과 비교 범위 | 누락 대조 기능 |
 |---|---|---|---|---|
 | `bike_copy` | bike · 자전거 식별번호 | [EV-BIK-01 자전거 자산 변경](../bike/Bike_API명세서.md). 사전 조회가 '찾을 수 없음'으로 거절하면 그 한 대만 Bike F-BIK-08로 조회(10분에 한 번(안), D-RNT-135) | `bike_version`. 자전거마다 더 큰 값만 반영 | F-RNT-26. 하루 한 번 버전 목록을 비교해 다른 행만 다시 받음 |
-| `station_copy`, `station_beacon_copy` | station · 대여소 번호, 비콘 식별번호 | [EV-STN-01 대여소 변경](../station/Station_API명세서.md)(두 토픽). 반납이나 거치를 대여소 사유로 막으면 그 대여소만 조회(D-RNT-106) | `station_version`. 비콘 목록은 받은 것으로 통째로 교체 | F-RNT-26. 하루 한 번 |
+| `station_copy`, `station_beacon_copy` | station · 대여소 번호, 비콘 식별번호 | [EV-STN-01 대여소 변경](../station/Station_API명세서.md)(두 토픽). 반납이나 거치를 대여소 사유로 막거나, 신고의 잠근 대여소, 반납 보정의 반납 대여소, 위치 정정의 대여소가 사본에 없으면 그 대여소만 조회(D-RNT-106) | `station_version`. 비콘 목록은 받은 것으로 통째로 교체 | F-RNT-26. 하루 한 번 |
 | `policy_copy`, `policy_sync` | policy · 지자체 정책 버전 | EV-POL-01 지자체 운영 정책 새 버전, EV-POL-03 예약 취소. '운영 정책 확인 중'으로 거절하면 Policy F-POL-14로 조회 | `policy_sync.last_change_seq`. 더 큰 변경 순서만 반영 | F-RNT-26. 1시간마다(안) 마지막 변경 순서 비교 |
 | `tenant_snapshot` | tenant · 지자체 번호 | EV-TNT-02 지자체 상태 변경(예정 등록·교체·취소·적용 확정). 사본이 없을 때와 적용 시각 뒤 5분(안)이 지나도록 적용 확정이 없을 때만 조회 | `latest_change_no`(예정 포함)와 `applied_no`(적용 확정) | F-RNT-26. 하루 한 번 Tenant F-TNT-14로 번호 대조. tenant는 저장 회신(EV-RNT-13)이 없는 번호를 다시 보냄 |
 

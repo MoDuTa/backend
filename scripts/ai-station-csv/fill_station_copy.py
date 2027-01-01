@@ -1,4 +1,4 @@
-"""시험용 대여소 기준정보 CSV로 로컬 prediction의 대여소 사본과 재고를 채운다. 로컬 DB에만 쓴다."""
+"""시험용 대여소 기준정보 CSV로 로컬 prediction의 대여소 사본과 재고를 채운다. 로컬 DB와 Kafka에만 쓴다."""
 import argparse
 import csv
 import io
@@ -8,9 +8,11 @@ from pathlib import Path
 
 from make_station_csv import COLUMNS
 
-# DB 주소를 받지 않는다. local/compose.yaml의 컨테이너 안에서만 돌려 다른 DB에는 닿지 않는다
-PSQL = ["docker", "compose", "-f", str(Path(__file__).resolve().parents[2] / "local" / "compose.yaml"),
-        "exec", "-T", "postgres", "psql"]
+# DB와 Kafka의 주소를 받지 않는다. local/compose.yaml의 컨테이너 안에서만 돌려 다른 곳에는 닿지 않는다
+COMPOSE_EXEC = ["docker", "compose", "-f", str(Path(__file__).resolve().parents[2] / "local" / "compose.yaml"),
+                "exec", "-T"]
+PSQL = [*COMPOSE_EXEC, "postgres", "psql"]
+KAFKA_SHELL = [*COMPOSE_EXEC, "kafka", "sh", "-c"]
 # make_station_csv.py가 만든 시험용 번호. 실제 번호는 시각 자리가 0이 아니다
 TEST_ID = re.compile(r"(\d{3})-00000000-0000-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CENTER_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -37,10 +39,23 @@ SELECT "stationId", CASE WHEN pick < 12 THEN capacity * (2 + pick % 3)
 FROM (SELECT *, ('x' || substring("stationId" FROM 32 FOR 2))::bit(8)::integer AS pick FROM seed) picked;
 INSERT INTO stock_history (station_id, stock_count, stock_seq, changed_at)
 SELECT station_id, stock_count, stock_seq, changed_at FROM station_stock WHERE station_id LIKE '{test_ids}';
-COMMIT;
+{activate}COMMIT;
 SELECT (SELECT count(*) FROM station_copy WHERE station_id LIKE '{test_ids}'),
        (SELECT count(*) FROM station_copy WHERE station_id NOT LIKE '{test_ids}' AND status = 'OPERATING'),
        (SELECT current_status FROM tenant_snapshot);
+"""
+
+# 실제 번호는 1부터다. 0으로 두면 나중에 온 실제 상태를 막지 않는다(TenantStatusCopy). 이미 있는 사본은 바꾸지 않는다
+ACTIVATE = """INSERT INTO tenant_snapshot (current_status, is_refresh_target, applied_no, applied_at, latest_change_no)
+VALUES ('ACTIVE', true, 0, now(), 0) ON CONFLICT DO NOTHING RETURNING 1;
+"""
+# 예측 갱신은 재고 토픽이 없으면 AI 서버를 부르지 않고(D-PRD-43), 이용 토픽이 없으면 이용 건수를 비워 보낸다(D-PRD-27).
+# rental이 뜰 때 만드는 것과 같은 파티션 수다
+CREATE_TOPICS = """
+for event in station-stock-changed rent-confirmed ride-ended; do
+    /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --partitions 3 \\
+        --topic {tenant}.rental.$event || exit 1
+done
 """
 
 
@@ -65,19 +80,29 @@ def read_tenant(text):
     return tenants.pop()
 
 
-def fill(path):
+def run(command, stdin=""):
+    done = subprocess.run(command, input=stdin.encode(), capture_output=True)
+    if done.returncode:
+        raise ValueError((done.stderr or done.stdout).decode(errors="replace").strip())
+    return done.stdout.decode().strip()
+
+
+def fill(path, prepare_refresh=False):
     text = path.read_bytes().decode("utf-8")
     tenant = read_tenant(text)
+    created = run([*KAFKA_SHELL, CREATE_TOPICS.format(tenant=tenant)]).count("Created topic") if prepare_refresh else 0
     # 실행 계정은 자기 스키마의 행만 쓸 수 있다
-    done = subprocess.run(
+    *activated, summary = run(
         [*PSQL, "-U", f"r{tenant}_prediction_app", "-d", "moduta", "-qAt", "-v", "ON_ERROR_STOP=1"],
-        input=FILL.format(csv=text, test_ids=f"{tenant}-00000000-0000-7%").encode(), capture_output=True)
-    if done.returncode:
-        raise ValueError(done.stderr.decode(errors="replace").strip())
-    filled, others, status = done.stdout.decode().strip().split("|")
-    print(f"지자체 {tenant} · 대여소와 재고 {filled}곳 · 지자체 상태 {status or '없음'}")
-    if status not in ("ACTIVE", "PAUSED"):
+        FILL.format(csv=text, test_ids=f"{tenant}-00000000-0000-7%", activate=ACTIVATE if prepare_refresh else "")).splitlines()
+    filled, others, status = summary.split("|")
+    print(f"지자체 {tenant} · 대여소와 재고 {filled}곳 · 지자체 상태 {status or '없음'}{'(시험용으로 채움)' if activated else ''}")
+    if not status:
+        print("  예측 갱신이 돌지 않는 상태입니다. --prepare-refresh를 붙이면 활성으로 채웁니다")
+    elif status not in ("ACTIVE", "PAUSED"):
         print("  예측 갱신이 돌지 않는 상태입니다. 로컬 tenant의 지자체 상태를 확인하세요")
+    if created:
+        print(f"  없던 rental 토픽 {created}개를 만들었습니다")
     if others != "0":
         print(f"  기준정보에 없는 운영 대여소 {others}곳이 요청에 함께 들어갑니다")
 
@@ -85,10 +110,12 @@ def fill(path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", type=Path, nargs="+", help="make_station_csv.py가 만든 CSV")
+    parser.add_argument("--prepare-refresh", action="store_true",
+                        help="예측 갱신이 AI 서버를 부르도록 지자체 상태와 rental 토픽이 없을 때만 채운다")
     args = parser.parse_args(argv)
     for path in args.files:
         try:
-            fill(path)
+            fill(path, args.prepare_refresh)
         except (OSError, ValueError) as error:
             parser.exit(1, f"{path.name}을 넣지 못함: {error}\n")
 

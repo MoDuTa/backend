@@ -4,6 +4,7 @@ import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.rental.regional.application.port.BikeRestrictionEventPort;
+import com.moduta.rental.regional.domain.bike.PendingRestriction;
 import com.moduta.rental.regional.domain.bike.UsageRestriction;
 import com.moduta.rental.regional.infra.event.publish.dto.BikeRestrictionRequestedPayload;
 import java.time.OffsetDateTime;
@@ -32,6 +33,20 @@ class BikeRestrictionEventPublisher implements BikeRestrictionEventPort {
                         .occurredAt(KoreanTime.of(restriction.occurredAt().toInstant()))
                         .build(),
                 requestedAt);
+    }
+
+    @Override
+    public void requestAgain(PendingRestriction restriction, OffsetDateTime resentAt) {
+        publish(
+                BikeRestrictionRequestedPayload.builder()
+                        .bikeNo(restriction.bikeNo())
+                        .reasonType(restriction.reasonType())
+                        .action(restriction.isClear() ? "CLEAR" : "SET")
+                        .setSeq(restriction.setSeq())
+                        .basisId(restriction.basisId())
+                        .occurredAt(KoreanTime.of(restriction.occurredAt().toInstant()))
+                        .build(),
+                resentAt);
     }
 
     @Override

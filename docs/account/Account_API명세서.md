@@ -5404,6 +5404,29 @@ X-Tenant-ID: 001
 | body | members[].legacyMemberId | string | Y | 기존 회원번호 | 선행 0 포함 등록 때와 동일 |
 | body | members[].issueSeq | string | N | 발급 차수 | 등록 때 생략했으면 생략 |
 | body | members[].retentionYears | integer | Y | 보관 연수 | `1` 또는 `3` |
+| body | emptyRosterEvidence | object | N | 최초 검사 대상이 없는 마감 명단(안) | 묶음 공통. 아래 최초 판 근거 참조 |
+| body | members[].correctionHistory | array | N | 등록한 마감 명단부터 직전 마감 정정판까지(안) | 해당 회원만, 과거부터 순서대로 |
+
+<a id="acc-retention-evidence"></a>
+**최초 판 근거(지역 integration과 협의 중인 요청안)**
+
+기존 요청은 두 필드를 생략한다. 두 필드를 한 묶음에 함께 보내지 않는다. account는 근거를 저장하거나 응답에 넣지 않는다. 기존 등록 번호와 원천 세 값(`sourceSystemId`·`legacyMemberId`·`issueSeq`)을 확인하고 같은 지자체·기관에서 본문 `finalId`와 `sourceVersion`으로 그 회원의 [사전 검사](#api-acc-61)가 완료됐는지 대조한다. 두 경우 모두 최초 반영에만 쓰며 종료 확정본의 검사를 생략할 수 없다.
+
+| 위치 | 필드 | 타입 | 근거를 보낼 때의 조건 |
+|---|---|---|---|
+| emptyRosterEvidence | tenantId, legacyOrgId | string | 헤더 지자체와 본문 기관에 각각 일치 |
+| emptyRosterEvidence | rosterId, finalId | string | 각각 본문 `previousId`, `finalId`와 일치. `migrationRef = finalId` |
+| emptyRosterEvidence | sourceVersion | string | 마감 명단 판 1~40자. 본문의 종료 확정본 판과 구분 |
+| emptyRosterEvidence | eligibleCount | integer | 최초 검사 대상 수. 정수 `0`만 허용 |
+| emptyRosterEvidence | verifiedAt | string | 최초 명단 검증 시각, 시차를 포함한 ISO 8601 |
+| members[].correctionHistory[] | migrationId, sourceVersion | string | 각 1~40자. 같은 원천의 해당 이관 번호·판 검사 완료 기록과 일치 |
+| members[].correctionHistory[] | previousId | string 또는 null | 선행 자료가 있으면 실제 번호 1~40자, 없으면 생략 또는 null. 두 번째부터 바로 앞 항목의 이관 번호 |
+| members[].correctionHistory[] | checkCompleted | boolean | 모든 항목이 `true`. account의 검사 기록이 없으면 인정하지 않음 |
+| members[].correctionHistory[] | correctionRef | string 또는 null | 정정판은 비식별 정정 근거 참조 필수. 정정이 아니면 생략 또는 null |
+
+- **빈 명단 R → 첫 확정본 F** · integration은 최초 파일 건수·제외·오류와 검증 결과를 대조한다. 처음부터 검사 대상이 없어 API-ACC-61을 부르지 않은 경우에만 보낸다. 기존 회원 전원 종료, 검사 실패·누락, 기록 부재만으로 인정하지 않는다. account는 R의 검사 범위 또는 해당 명단 판의 검사 기록이 있으면 빈 명단 근거와 충돌하므로 보류한다. F의 검사로 새로 등록한 원천만 직전 범위 없이 반영한다.
+- **등록 A → 정정 B → 정정 C → 첫 확정본 D** · `migrationRef=A`, `previousId=C`, `finalId=D`에 A·B·C의 이력을 보낸다. A는 등록 요청의 실제 검사 판이어야 한다. 선행 자료가 없으면 두 참조가 모두 없고, 단순 준비본 전환은 선행 번호만, 정정판에서 처음 등록했다면 선행 번호와 정정 근거를 모두 보낸다. B·C는 직전 번호와 정정 근거가 모두 필요하다. 종료 확정본을 이력에 넣거나 번호·판을 재사용하지 않는다.
+- account는 전달받은 연결과 판별 원천 대조 기록을 확인한다. 최초 0명 산출, 검증 시각의 진위, 준비본·마감 명단·첫 확정본 구분, 정정 참조의 승인과 비식별성, 실제 선후 관계와 중간 판 누락 여부는 integration이 원본으로 검증한다. account에는 그 원본 이력이 없다.
 
 **응답과 재전송**
 
@@ -5424,17 +5447,19 @@ X-Tenant-ID: 001
 - 지자체·기관·등록 이관 번호와 요청 번호·원천 참조를 대조한다. 요청을 확인할 수 없으면 `REJECTED / NOT_FOUND`, 원천 불일치는 `REJECTED / REF_MISMATCH`다. 계정과 연결되지 않은 대기·보류도 접수 근거가 있으면 반영한다. 검사가 완료되지 않았으면 `HELD / VERSION_NOT_READY`다.
 - `Idempotency-Key`는 받지 않는다. 계정(있는 경우) → 원천 → 요청 순서로 잠근다. 동일 원천의 중복 요청은 한 기간을 공유한다. 지연 수신 시 중복 접수 B는 같은 지자체·기관·이관·원천의 원 등록 A와 검사 판·자료 참조가 일치해야 한다. 자료 참조 오류 접수는 제외한다. B의 요청에는 B로 답하고 실제 완료 건 A만 EV-ACC-12에 담는다. 아래의 판 대조는 원천별로 수행하며 번호나 버전 문자열의 크기는 비교하지 않는다.
   1. `migrationRef`는 API-ACC-62 등록 당시 번호로 고정한다. `finalId`·`previousId`는 같은 지자체·기관의 이관 번호이고 `sourceVersion`은 `finalId`의 검사 완료 버전이어야 한다. `previousId`는 회원 정정용 `previousRequestId`와 다르다.
-  2. 최초 반영 시 마감 명단에서 등록한 회원은 `previousId = migrationRef`, 종료 확정본에서 추가 등록한 회원은 `finalId = migrationRef`로 시작한다. 후자는 그 판의 실제 직전 이관 번호도 보낸다. 검증한 판마다 기간이 그대로인 미연결 회원도 보내야 다음 정정판이 이어진다.
+  2. 최초 반영 시 마감 명단에서 등록한 회원은 `previousId = migrationRef`, 종료 확정본에서 추가 등록한 회원은 `finalId = migrationRef`로 시작한다. 실제 직전 판의 같은 기관 검사 범위를 확인한다. [최초 판 근거](#acc-retention-evidence)가 있으면 빈 명단의 직전 범위 또는 마감 정정판 연결을 위 기준으로 확인한다. 검증한 판마다 기간이 그대로인 미연결 회원도 보내야 다음 정정판이 이어진다.
   3. 같은 `finalId`에 직전 번호·버전·연수가 모두 같으면 `UNCHANGED`, 하나라도 다르면 `REJECTED / VERSION_CONFLICT`다. 같은 판을 분할하거나 재전송해도 동일하다.
   4. 새 판은 `previousId`가 해당 원천에 마지막으로 저장한 `finalId`와 일치할 때만 반영한다. 직전 판이 누락되거나 순서가 맞지 않으면 `HELD / PREVIOUS_MISMATCH`로 기존 값을 유지한다. integration은 검증 이력을 대조해 늦게 도착한 과거 판은 버리고 누락 판부터 차례로 재전송한다. 저장한 직전 판으로의 역행이나 같은 버전을 다른 번호로 재사용하면 `REJECTED / VERSION_CONFLICT`다.
 - 열린 미연결 건에 새 판을 반영한다. 예외로 [종전 첫 로그인 뒤 최초 기간을 받는 미완료 등록](#acc-late-retention)은 현재 프로필로 재대조한다. 대조 근거나 키를 확인할 수 없으면 `HELD / SOURCE_UNAVAILABLE`로 답하고 기간과 기존 상태를 유지한다. 연결·종료 후에도 직전 성공과 동일한 재전송은 `UNCHANGED`로 확인할 수 있다. 그 밖의 변경은 `REJECTED / ALREADY_LINKED` 또는 `REJECTED / ALREADY_CLOSED`로 거절한다. 닫힌 원천을 복구하거나 최초 완료를 취소하지 않는다.
+- 회원별로 등록·원천 대조 후 동일 성공 → 종료 → 기간을 이미 받은 연결 건 → 판 충돌 → 직전 연결 순으로 판정한다. 최초 기간을 늦게 받는 경우에도 빈 명단 또는 정정 이력으로 판을 확인할 수 있다. 지연 재대조 대상과 기한·완료·통지 조건은 그대로 적용한다. 이후 판에는 최초 근거를 적용하지 않는다.
+- 등록 판·직전 번호의 연결 오류, 이력의 단절·순환·중복·역전은 `HELD / PREVIOUS_MISMATCH`다. 최종 검사 미완료, 빈 명단 근거 부족·충돌, 이력 항목의 검사·원천·정정 근거 부족은 `HELD / VERSION_NOT_READY`다. 보류한 회원의 기간·연결은 바꾸지 않는다. 같은 요청 번호·판·연수로 근거만 보완할 수 있다.
 - 최초 개시 시각에 한국 시각 기준 달력 연수를 더한다. 2월 29일에 개시해 만료 연도에 그 날짜가 없으면 2월 28일 같은 시각에 만료된다. 개시 전은 기한을 세지 않는다. 기간 수신 전에는 해당 건의 연결·PASS 완료·통지만 보류한다. 수신 후 저장된 가입 대기 자료를 재대조한다. 새로 연결하면 EV-ACC-11·12를 같은 거래에서 기록한다. PASS 보류는 기간 수신만으로 풀지 않는다. 정정으로 새 기한에 이미 도달했다면 연결하지 않고 같은 거래에서 만료로 닫는다. `APPLIED`는 기간 반영만 뜻한다. 연결·만료 여부는 기존 등록 재확인 또는 종료 응답으로 판단한다.
 - integration은 요청 번호와 원천 참조, 저장된 현재·직전 번호, 버전과 연수까지 일치하는 `APPLIED`·`UNCHANGED`만 수신 확인으로 기록한다. 무응답·누락·보류는 같은 판·같은 내용으로 재확인한다. 이전 판·충돌은 최신 검증 판을 대조한다. 묶음 전체 HTTP 200만으로 파기하거나 권리를 전송하지 않는다.
 - 기본 제한 시간은 3초다. 같은 호출 안에서 자동 재시도하지 않는다. 타임아웃 뒤에도 이미 커밋됐을 수 있으므로 원래 요청을 유지한다.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | ACC_INVALID_REQUEST | 빈 배열·중복·필수값 누락·형식 오류·허용 범위 밖의 연수 또는 동일한 현재·직전 번호 | 묶음 전체 거절 |
+| 400 | ACC_INVALID_REQUEST | 빈 회원 배열·중복·필수값 누락·형식 오류·허용 범위 밖의 연수·동일한 현재와 직전 번호 또는 두 최초 근거 동시 사용 | 묶음 전체 거절 |
 | 400 | ACC_BATCH_LIMIT_EXCEEDED | 회원 100건 초과 | 100건 이하로 분할 |
 | 409 | ACC_MIGRATION_SCOPE_MISMATCH | 지역·기관·등록 이관 번호 불일치 | 범위 확인 전 반영 중단 |
 | 409 | ACC_TENANT_ENDED | 지자체 운영 종료 확정 | 신규 반영 중단, F-ACC-29 P2 |

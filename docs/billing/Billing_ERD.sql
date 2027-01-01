@@ -1343,6 +1343,10 @@ CREATE INDEX ix_outbox_pending ON outbox_event (next_attempt_at)
 CREATE INDEX ix_outbox_pending_type ON outbox_event (event_type, next_attempt_at)
     WHERE status = 'PENDING';
 
+-- billing 추가 색인. 대량 알림이 쌓여도 같은 토픽·같은 키의 앞 줄을 빨리 찾는다(D-BIL-27).
+CREATE INDEX ix_outbox_pending_key ON outbox_event (topic, message_key, event_id)
+    WHERE status = 'PENDING';
+
 -- 06  updated_at 보완 트리거. 애플리케이션이 updated_at을 바꾸지 않고 다른 값만 바꿨을 때 채운다.
 
 CREATE FUNCTION touch_updated_at() RETURNS trigger
