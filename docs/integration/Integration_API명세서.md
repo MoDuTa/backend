@@ -30,6 +30,7 @@
 | [API-ITG-07](#api-itg-07) | GET | `/me/integration/migrations` | 시민 본인 | F-ITG-09 이관 대상 회원 계정 등록·연결<br>본인 이관 진행 조회 | 없음 |
 | [API-ITG-08](#api-itg-08) | GET | `/internal/integration/activation-checks/current` | 중앙 tenant | F-ITG-08 기관별 자료 표준화와 임시 보관<br>최초 활성화 전환 준비 조회 | 없음 |
 | [API-ITG-09](#api-itg-09) | GET | `/admin/integration/import-records` | 지자체 MASTER | F-ITG-02 자산 등록 예외 확인과 정정 근거 등록 / F-ITG-12 회원 이관 예외 확인과 정정 근거 등록<br>관할 자료 목록 조회 | 없음 |
+| [API-ITG-14](#api-itg-14) | GET | `/ops/integration/ended/asset-conflicts` | ROOT | F-ITG-14 종료 지역의 미해결 자산 결과 모순 조회 | 없음 |
 | [API-ITG-10](#api-itg-10) | GET | `/internal/integration/migrations/handover-proofs` | 중앙 tenant | F-ITG-11 종료 확정본과 회원별 승계 결과 대조<br>철거 전 계정 인수 증빙·업무별 미확정 번호 조회 | 없음 |
 | [API-ITG-11](#api-itg-11) | GET | `/internal/integration/station-numbers` | 같은 지역 prediction | F-ITG-04 검증된 자산 반영과 결과 확정<br>대여소 공개 자료 번호 조회 | 없음 |
 | [API-ITG-12](#api-itg-12) | POST | `/internal/integration/asset-submissions` | 같은 지역 integration 자료 준비 작업 | F-ITG-01 자산 완료 목록 통지·재통지 | 기관·종류·묶음·판 |
@@ -69,6 +70,7 @@
 [Gateway](../gateway/Gateway_API명세서.md#12-헤더)가 모든 요청에서 로그인·세션·역할과 지역을 확인합니다. 요청 표와 예시는 클라이언트 기준입니다. Gateway가 검증해 전달하는 `X-User-ID`, `X-User-Role`, `X-Session-ID`, `X-Session-Version`, 관리자 `X-User-Tenant-ID`로 소속과 본인을 확인합니다. 외부에서 넣은 사용자·세션·내부 서비스 헤더를 신뢰하지 않습니다. `X-Request-ID`는 추적용으로 후속 호출에 전달합니다. 본문 기본 상한 1MB, 별도 업무별 횟수 제한은 없습니다. 미등록 지역 404, 철거 지역 410과 세션 오류 등 Gateway 선차단은 해당 서비스의 계약을 따릅니다.
 
 - **자산 결과만 조회(A1)** · Redis의 `tenant:status:{지자체 번호}`를 참고하고 누락·장애면 Tenant [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)에 한 번 묻습니다. 둘 다 실패하면 저장 결과와 상태 확인 불가만 반환합니다. 이 값으로 조치를 허용하지 않습니다.
+- **운영 종료 후 ROOT 조회** · API-ITG-14는 지역에 확정된 ENDED 사본에서만 조회한다.
 - **회원 관리자 조회와 모든 조치(S1)** · 매 요청마다 API-TNT-29의 `data.operationStatus`로 준비(`READY`)·활성(`ACTIVE`)·운영 중지(`PAUSED`)를 확인합니다. 등록 대기(`REGISTERED`)·운영 종료(`ENDED`)는 거절합니다. 새 번호로 같은 행정기관의 이전 자료를 볼 수 없습니다. 회원 상세는 승인 기한·철회·탈퇴 확정·참여 종료도 확인합니다. 시민 조회는 지역 자체 기록만 사용합니다.
 - **최초 진입** · 관리자는 [API-ITG-09 관할 자료 목록 조회](#api-itg-09)에서 자료를 고릅니다. 알림의 예외 번호가 있으면 [API-ITG-04 예외 상세 조회](#api-itg-04)로 바로 갑니다. 시민은 Account에서 연결 지역을 선택한 뒤 [API-ITG-07 본인 이관 진행 조회](#api-itg-07)를 사용합니다.
 
@@ -816,6 +818,21 @@ X-Tenant-ID: 001
   }
 }
 ```
+
+<a id="api-itg-14"></a>
+### API-ITG-14 종료 지역의 미해결 자산 결과 모순 조회
+
+`GET /ops/integration/ended/asset-conflicts` · ROOT 일반 세션 전용. `X-Tenant-ID`로 종료된 지역 한 곳을 지정한다. 기존 관리자용 API-ITG-04 권한은 유지한다.
+
+| 항목 | 규칙 |
+|---|---|
+| 쿼리 | size는 1~100(기본 20), cursor는 직전 응답의 nextCursor. 동일 호출자·지역·크기에서만 재사용한다. 첫 페이지 조회 시각부터 15분이 지나면 모든 후속 커서도 함께 만료되며 400 ITG_INVALID_CURSOR를 반환한다. |
+| 200 | data 배열을 예외 번호 오름차순으로 반환한다. 마지막 쪽의 page.nextCursor는 null이다. 결과가 없으면 빈 배열이다. 캐시하지 않는다. |
+| 응답 항목 | tenantId, submissionId, exceptionId, actionStatus, blockedByClosed만 제공한다. 원문·근거·회원 자료는 반환하지 않는다. |
+| 범위 | HELD 제출의 F-ITG-14 미해결 ITG_ASSET_RESULT_CONFLICT만 조회한다. RESOLVED와 CLOSED는 제외하며 같은 제출에 CLOSED가 있으면 blockedByClosed가 true다. |
+| 오류 | 400 입력·커서 오류, 403 권한·지역 불일치, 409 ITG_STATE_BLOCKED 종료 전, 503 ITG_UNAVAILABLE 상태 확인 불가 |
+
+응답을 놓치면 첫 쪽부터 다시 조회한다. NEEDED이고 blockedByClosed가 false인 항목은 exceptionId로 API-ITG-13에 해결을 요청할 수 있다. 해결 시점에 조건을 다시 확인한다. 조회 자체는 해결·재예약·등록·재전송을 수행하지 않는다.
 
 <a id="api-itg-09" name="api-itg-09"></a>
 

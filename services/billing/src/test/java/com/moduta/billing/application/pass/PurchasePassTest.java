@@ -27,6 +27,8 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -414,10 +416,11 @@ class PurchasePassTest {
         assertThat(events.stream(FillMissingTenantCopy.Requested.class)).isEmpty();
     }
 
-    @Test
-    @DisplayName("F-BIL-02 E4 지자체 상태 사본에 없으면 주문하지 않고 잠시 후 다시 하게 하며, 응답과 따로 사본을 채우게 한다")
-    void asksMissingTenant() {
-        fixture.addPolicy("002", 12, 30_000, true);
+    @ParameterizedTest
+    @ValueSource(ints = {30_000, 0})
+    @DisplayName("F-BIL-02 E4 지자체 상태 사본에 없으면 무료여도 주문하지 않고 잠시 후 다시 하게 하며, 응답과 따로 사본을 채우게 한다")
+    void asksMissingTenant(int price) {
+        fixture.addPolicy("002", 12, price, true);
 
         rejected(command("K1", 12).tenantId("002"), BillingErrorCode.BIL_TENANT_COPY_MISSING);
 

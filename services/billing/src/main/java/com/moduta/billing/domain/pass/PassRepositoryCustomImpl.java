@@ -118,4 +118,23 @@ class PassRepositoryCustomImpl implements PassRepositoryCustom {
         }
         return query.getResultList();
     }
+
+    /** 회원 번호는 비어 있지 않으므로 빈 문자열 다음이 처음이다. */
+    @Override
+    public List<TenantPassHolder> findHolders(
+            String tenantId, @Nullable String afterUserId, OffsetDateTime now, int limit) {
+        return jdbc.sql("""
+                SELECT DISTINCT ON (user_id) user_id, pass_id FROM pass
+                WHERE tenant_id = :tenantId AND user_id > :after AND status IN ('ISSUED', 'REFUNDING')
+                  AND (status = 'REFUNDING' OR expires_at IS NULL OR expires_at > :now)
+                ORDER BY user_id, CASE WHEN status = 'REFUNDING' THEN 1 ELSE 0 END, expires_at NULLS LAST, issued_at, pass_id
+                LIMIT :limit
+                """)
+                .param("tenantId", tenantId)
+                .param("after", afterUserId == null ? "" : afterUserId)
+                .param("now", now)
+                .param("limit", limit)
+                .query((rs, row) -> new TenantPassHolder(rs.getString("user_id"), rs.getString("pass_id")))
+                .list();
+    }
 }

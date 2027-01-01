@@ -120,7 +120,7 @@ class StationNumberRevisionTest {
     com.moduta.integration.application.ConvertStations convert;
 
     @Test
-    @DisplayName("같은 원본을 두 번 확인해도 변환 번호와 기등록 제외 근거가 한 번만 저장된다")
+    @DisplayName("F-ITG-13 같은 원본을 두 번 확인해도 변환 번호와 기등록 제외 근거가 한 번만 저장된다")
     void conversion() {
         var source = new com.moduta.integration.application.ConvertStations.Source(
                 "config",

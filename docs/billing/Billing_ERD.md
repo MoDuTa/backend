@@ -1044,7 +1044,9 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_njob_finished` | `(job_status = 'RUNNING') = (finished_at IS NULL)` | 진행 중일 때만 종료 시각이 빔 | D-BIL-27 |
 | INDEX | `ix_njob_running` | `(tenant_id) WHERE job_status = 'RUNNING'` | 이어서 처리할 작업 찾기 | D-BIL-27 |
 
-묶음 하나는 한 트랜잭션입니다. `ix_pass_holder`로 `last_user_id` 다음 회원 1,000명(안)을 읽어 `closure_notice_sent`와 아웃박스에 넣고 `UPDATE … SET last_user_id = :끝 WHERE tenant_id = ? AND applied_no = ? AND job_status = 'RUNNING' AND last_user_id IS NOT DISTINCT FROM :읽은 값`을 합니다. 두 pod가 같은 묶음을 집으면 한쪽은 바뀐 행이 0이라 되돌립니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다.
+묶음 하나는 한 트랜잭션입니다. 먼저 `tenant_snapshot` 행을 `FOR SHARE`로 잡아 현재 적용 번호가 작업과 같고 `created_at`부터 72시간(안)이 지나지 않았는지 봅니다. 아니면 `STOPPED`로 끝냅니다(D-BIL-69). `ix_pass_holder`로 `last_user_id` 다음 회원 1,000명(안)을 읽고 `UPDATE … SET last_user_id = :끝 WHERE tenant_id = ? AND applied_no = ? AND job_status = 'RUNNING' AND last_user_id IS NOT DISTINCT FROM :읽은 값`을 한 뒤 `closure_notice_sent`에 넣고, 새로 들어간 회원만 아웃박스에 넣습니다. 두 pod가 같은 묶음을 집으면 한쪽은 바뀐 행이 0이라 아무것도 넣지 않습니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다. 남은 작업은 회차마다 순서를 섞어 시작합니다. 오래 걸리거나 계속 실패하는 작업이 늘 앞에 서면 뒤의 지자체가 차례를 받지 못하기 때문입니다. 작업 행은 `FOR UPDATE`로 잡지 않습니다. 발급 뒤 알림(F-BIL-18)이 `closure_notice_sent`의 FK 때문에 작업 행을 함께 잡으므로 서로 기다리다 멈출 수 있습니다.
+
+이용권을 발급하는 쪽(무료 구매, 결제 반영, 승계)은 커밋할 때까지 `tenant_snapshot` 행을 `FOR SHARE`로 잡습니다. 운영 중지·종료를 반영하는 쪽은 같은 행을 `FOR UPDATE`로 잡으므로, 먼저 발급한 이용권은 작업이 저장되기 전에 커밋돼 보유자로 찾습니다. 잡지 않으면 작업이 그 회원 번호를 지나간 뒤에 커밋돼 안내가 빠집니다. 구매는 행을 잡은 뒤에 시각을 읽어 판정합니다. 기다리는 동안 예정된 적용 시각이 지날 수 있기 때문입니다. 무료인지는 시각을 읽어야 알 수 있어 유료 구매도 잡습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -1052,7 +1054,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `notice_status` | ENDED | 운영 종료 | D-BIL-13 |
 | `job_status` | RUNNING | 진행 중 | F-BIL-22 2·3단계 |
 | `job_status` | DONE | 모든 보유자 처리 | F-BIL-22 3단계 |
-| `job_status` | STOPPED | 도중에 지자체가 다시 활성이 돼 남은 발송을 멈춤 | F-BIL-22 E2 |
+| `job_status` | STOPPED | 더 큰 적용 번호가 반영됐거나 저장한 때부터 72시간(안)이 지나 남은 발송을 멈춤 | F-BIL-22 E2 |
 
 ### 3.21 closure_notice_sent
 

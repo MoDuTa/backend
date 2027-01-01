@@ -2,6 +2,7 @@ package com.moduta.prediction.domain.copy;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -74,6 +75,53 @@ public class StationCopyRepository {
                 """)
                 .param("stationIds", stationIds.toArray(String[]::new))
                 .update();
+    }
+
+    /** 공개 자료 번호를 받은 값으로 맞추고, 받은 것에 없는 대여소는 비운다. 바뀐 대여소만 고친다(F-PRD-08 3단계). */
+    public int updateStationNos(Map<String, String> stationNoByStation) {
+        return jdbc.sql("""
+                UPDATE station_copy s SET station_no = v.station_no
+                FROM station_copy c
+                LEFT JOIN unnest(CAST(:stationIds AS varchar[]), CAST(:stationNos AS text[])) AS v(station_id, station_no)
+                  ON v.station_id = c.station_id
+                WHERE s.station_id = c.station_id AND s.station_no IS DISTINCT FROM v.station_no
+                """)
+                .param("stationIds", stationNoByStation.keySet().toArray(String[]::new))
+                .param("stationNos", stationNoByStation.values().toArray(String[]::new))
+                .update();
+    }
+
+    public boolean existsAny() {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM station_copy)")
+                .query(Boolean.class)
+                .single();
+    }
+
+    public boolean existsUpdatedAfter(OffsetDateTime time) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM station_copy WHERE updated_at > :time)")
+                .param("time", time)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** 폐쇄한 대여소까지 사본 전부를 번호순으로 */
+    public List<StationMasterRow> findMasterRows() {
+        return jdbc.sql("""
+                SELECT station_id, station_name, latitude, longitude, rack_count, status = 'OPERATING' AS is_operating,
+                       changed_at, center_id, station_no
+                FROM station_copy ORDER BY station_id
+                """)
+                .query((rs, row) -> new StationMasterRow(
+                        rs.getString("station_id"),
+                        rs.getString("station_name"),
+                        rs.getBigDecimal("latitude"),
+                        rs.getBigDecimal("longitude"),
+                        rs.getInt("rack_count"),
+                        rs.getBoolean("is_operating"),
+                        rs.getObject("changed_at", OffsetDateTime.class),
+                        rs.getString("center_id"),
+                        rs.getString("station_no")))
+                .list();
     }
 
     /** 사본에 있는 모든 대여소의 버전 */
