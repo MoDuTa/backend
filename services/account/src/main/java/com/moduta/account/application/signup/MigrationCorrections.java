@@ -29,10 +29,19 @@ class MigrationCorrections {
     // 잘못 보낸 참조를 열거나 다른 회원에게서 찾지 않는다. 검사한 본인 참조와 구분해 해시만 남긴다.
     Outcome referenceError(String tenant, Command c, Member x, Checked match) {
         var held = Outcome.held("DATA_REF_MISMATCH");
-        if (match.closed()
-                || match.refHash() == null
-                || !"CLEAR".equals(match.verdict())
-                || x.previousRequestId() != null) return held;
+        if (match.closed() || match.refHash() == null || !"CLEAR".equals(match.verdict())) return held;
+        // 가입 대기는 소유자가 없어도 이미 접수한 건이다. 같은 요청이면 미등록 오류 근거를 새로 쓰지 않는다.
+        var accepted = jdbc.sql("""
+                SELECT (migration_id,source_id,check_id,previous_request_id) IS NOT DISTINCT FROM (?,?,?,?)
+                FROM migration_request WHERE tenant_id=? AND request_id=? AND first_result IN ('WAITING','LINKED','CREATED')
+                """)
+                .params(c.migrationRef(), match.source(), match.checkId())
+                .param(x.previousRequestId())
+                .params(tenant, x.accountRequestId())
+                .query(Boolean.class)
+                .optional();
+        if (accepted.isPresent()) return accepted.get() ? held : Outcome.held("REQUEST_CHANGED");
+        if (x.previousRequestId() != null) return held;
         String hash = AccountInputs.digest(x.memberDataRef());
         if (jdbc.sql("""
                 SELECT EXISTS(SELECT FROM migration_receipt WHERE tenant_id=? AND migration_id=? AND source_id=?
