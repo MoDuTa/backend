@@ -4562,6 +4562,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 - POST `/internal/account/migrations/prechecks` · F-ACC-29 이관 회원 일괄 등록(0. 사전 검사) · R-ACC-13·14·15 · D-ACC-41(확정)·62·65·67·82
 - 호출: 지역 integration(Integration F-ITG-09 이관 대상 회원 계정 등록·연결). 기존 기관이 거부 마감일(기존 서비스 종료 7일 전(안))에 확정한 명단을 지자체가 준비 상태일 때 미리 받고, 거부 마감 뒤 새로 가입한 회원은 종료 시점 최종 자료를 새 확정본 버전으로 받는다. 무응답: integration은 그 기관의 분할 전송을 멈추고, 최초 요청의 응답만 잃었으면 같은 본문으로 다시 보낸다.
 - 운영 이관 대상의 계정 사전 검사는 [지역 통지의 발행·구독·재전송과 접근 차단](#acc-region-topics)을 확인한 뒤 시작한다. 이 조건은 운영 대상의 [회원 등록](#api-acc-62)에도 적용한다. 검증에 필요한 가상 회원은 아래 시험 절차에 따라 별도로 준비한다.
+- 요청을 받은 Pod는 사전 검사에 앞서 `moduta.outbox.topics`에서 요청 지자체의 탈퇴 확정과 첫 로그인 완료 토픽을 확인한다. 하나라도 빠지면 원본을 읽거나 검사 결과를 저장하지 않고 503 `ACC_MIGRATION_SOURCE_UNAVAILABLE`로 답한다. 발행 목록만으로 실제 발행과 접근 권한을 확인할 수는 없다.
 - 같은 기관의 모든 원천 시스템을 포함한 확정 명단이나 종료 확정본을 account가 읽어, 서로 다른 원천 회원이 같은 전화번호를 쓰는지 확인한다. 전화번호 열은 필수다. 자료 준비 전에 전화번호를 수집하지 않는 기관·가입 방식이 있는지 확인한다. 전화번호 열이 없으면 파일을 보류하고, 열이 있어도 값이 없거나 형식이 틀리면 해당 회원만 `INVALID`로 분리한다. 이름·생년월일은 열 자체가 없어도 받는다.
 - **회원별 대조**(D-ACC-82) · 010으로 정규화한 번호로 먼저 찾고, 지자체 설정과 관계없이 회원마다 아래 기준을 적용한다. 이름과 생년월일은 열 누락·null·공백뿐인 경우에만 대조에서 제외한다. 이름은 공백을 모두 지운 뒤 완전히 같아야 한다. 값이 있는 생년월일이 `YYYY-MM-DD` 형식의 실제 날짜가 아니면 `BIRTH_DATE_INVALID`로 그 회원만 보류한다. 잘못된 값을 누락으로 바꾸지 않는다.
 
@@ -5521,7 +5522,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 
 <a id="acc-region-topics" name="acc-region-topics"></a>
 
-**지역 integration에 보내는 통지와 권한 검증(안)**
+**지역 integration에 보내는 통지(토픽 이름 12/30 확정)와 권한 검증**
 
 - [탈퇴 확정](#ev-acc-04)은 `central.account.withdrawal-confirmed-region-{tenantId}` 토픽으로 보낸다. [첫 로그인 완료](#ev-acc-12), [보류 변경](#ev-acc-13), [가입 대기 건 불일치 보류](#ev-acc-14)는 `central.account.first-login-completed-region-{tenantId}`를 함께 쓴다. 뒤의 세 이벤트는 `eventType`으로 구분한다. 공통 탈퇴 확정 토픽과 각 이벤트의 메시지 키·본문은 유지한다.
 - account는 이관 요청을 원천 지자체별로 나눈다. 한 지역의 요청 번호만 `accountRequestIds`에 담고 같은 지자체 번호 세 자리(서울은 `001`)를 토픽 끝과 봉투의 `tenantId`에 쓴다. 발행 설정 `moduta.outbox.topics`에는 지역마다 `withdrawal-confirmed-region-001`, `first-login-completed-region-001`처럼 실제 번호를 붙인 이름을 등록한다.
@@ -5636,7 +5637,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
 | `central.account.withdrawal-confirmed` | userId | 1 | 두 잠금이 승인돼 계정을 `WITHDRAWN`으로 바꿨을 때(F-ACC-09 5단계, F-ACC-26 3단계). F-ACC-26 4단계와 API-ACC-54가 같은 값으로 다시 보냄 | 중앙 rental·지역 rental(F-RNT-27 탈퇴 잠금, F-RNT-34), billing(F-BIL-20), mileage(F-MIL-09 회원 탈퇴 마일리지 소멸), notification(F-NTF-04), policy(F-POL-15 탈퇴 회원 이력 정리와 만료 파기) |
-| `central.account.withdrawal-confirmed-region-{tenantId}`(안) | userId | 1 | 위와 같은 때. 그 회원의 이관 기록이 있는 지자체마다 한 건. 봉투의 `tenantId`가 그 지자체 | 그 지자체의 지역 integration(미처리 이관 건 종료와 임시 자료 파기) |
+| `central.account.withdrawal-confirmed-region-{tenantId}` | userId | 1 | 위와 같은 때. 그 회원의 이관 기록이 있는 지자체마다 한 건. 봉투의 `tenantId`가 그 지자체 | 그 지자체의 지역 integration(미처리 이관 건 종료와 임시 자료 파기) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -5977,7 +5978,7 @@ ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.account.first-login-completed-region-{tenantId}`(안) | tenantId + userId | 1 | 가입 완료·번호 변경·기간 수신 후 재대조·기관 정정판과 권리 확인·고객센터 확인으로 대기 건을 연결한 거래 또는 종전 API-ACC-19의 정상 전환과 같은 트랜잭션(F-ACC-30 5단계). API-ACC-82·83·91의 이관 건 넘겨받기와 같은 트랜잭션(F-ACC-32 A3·F-ACC-33) | 해당 지역 integration(F-ITG-09·15, 안) |
+| `central.account.first-login-completed-region-{tenantId}` | tenantId + userId | 1 | 가입 완료·번호 변경·기간 수신 후 재대조·기관 정정판과 권리 확인·고객센터 확인으로 대기 건을 연결한 거래 또는 종전 API-ACC-19의 정상 전환과 같은 트랜잭션(F-ACC-30 5단계). API-ACC-82·83·91의 이관 건 넘겨받기와 같은 트랜잭션(F-ACC-32 A3·F-ACC-33) | 해당 지역 integration(F-ITG-09·15, 안) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -6014,7 +6015,7 @@ ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.account.first-login-completed-region-{tenantId}`(안) | tenantId + userId | 1 | API-ACC-19 부분 보류, API-ACC-62 정정 후 해제 때 같은 트랜잭션에 통지를 저장한다. 종전 `PHONE_INVALID` 보류 통지는 재전송만 허용한다 | 해당 지역 integration(F-ITG-09·12·15, 안) |
+| `central.account.first-login-completed-region-{tenantId}` | tenantId + userId | 1 | API-ACC-19 부분 보류, API-ACC-62 정정 후 해제 때 같은 트랜잭션에 통지를 저장한다. 종전 `PHONE_INVALID` 보류 통지는 재전송만 허용한다 | 해당 지역 integration(F-ITG-09·12·15, 안) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|

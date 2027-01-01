@@ -25,6 +25,7 @@ import com.moduta.common.core.error.*;
 import com.moduta.common.core.idempotency.*;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
+import com.moduta.common.event.outbox.OutboxProperties;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.user.CurrentUser;
@@ -229,6 +230,18 @@ class CitizenSignupIntegrationTest {
                 c.migrationRef(),
                 List.of("SYS"),
                 ref.substring(0, ref.indexOf("records/")) + "manifest.json");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 D-ACC-51 서울·대전의 탈퇴와 첫 로그인 토픽을 등록하고 번호 없는 종전 토픽은 제외한다")
+    void regionalTopics(@Autowired OutboxProperties outboxProperties) {
+        assertThat(outboxProperties.topics())
+                .contains(
+                        "withdrawal-confirmed-region-001",
+                        "withdrawal-confirmed-region-002",
+                        "first-login-completed-region-001",
+                        "first-login-completed-region-002")
+                .doesNotContain("withdrawal-confirmed-region", "first-login-completed-region");
     }
 
     @Test
@@ -1235,6 +1248,83 @@ class CitizenSignupIntegrationTest {
         var c = new RegisterMigration.Command("ORG", "legacy", "close", Instant.now(), version, migration, members);
         precheck.execute(tenant, precheckRequest(c));
         return c;
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 참조 오류 근거와 등록을 구분하고 원문 파기 후 참조를 맞바꿔도 정정된 등록을 유지한다")
+    void swappedReferencesAfterDisposal() throws Exception {
+        var original = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var a = original.members().getFirst();
+        var b = original.members().getLast();
+        assertMismatchedReferences(original);
+        assertThat(jdbc.sql("SELECT count(*) FROM migration_request")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        for (var member : original.members()) {
+            var other = member.equals(a) ? b : a;
+            assertThat(jdbc.sql("""
+                    SELECT count(*) FROM migration_receipt
+                    WHERE tenant_id='001' AND migration_id=? AND request_id=?
+                      AND first_result='HELD' AND first_reason='DATA_REF_MISMATCH'
+                      AND member_ref_hash=? AND rejected_ref_hash=?
+                    """)
+                            .params(
+                                    original.migrationRef(), member.accountRequestId(),
+                                    AccountInputs.digest(member.memberDataRef()),
+                                            AccountInputs.digest(other.memberDataRef()))
+                            .query(Integer.class)
+                            .single())
+                    .isOne();
+        }
+        var corrected = batch(
+                original,
+                new RegisterMigration.Member(
+                        "R3",
+                        a.sourceSystemId(),
+                        a.legacyMemberId(),
+                        a.issueSeq(),
+                        a.memberDataRef(),
+                        a.accountRequestId()),
+                new RegisterMigration.Member(
+                        "R4",
+                        b.sourceSystemId(),
+                        b.legacyMemberId(),
+                        b.issueSeq(),
+                        b.memberDataRef(),
+                        b.accountRequestId()));
+        var waiting = submitBatch("001", corrected);
+        assertThat(waiting).extracting(RegisterMigration.Outcome::result).containsExactly("WAITING", "WAITING");
+        for (var member : original.members()) Files.delete(memberFile(batch(original, member)));
+        assertMismatchedReferences(corrected);
+        assertThat(submitBatch("001", corrected)).isEqualTo(waiting);
+    }
+
+    private void assertMismatchedReferences(RegisterMigration.Command command) {
+        var a = command.members().getFirst();
+        var b = command.members().getLast();
+        var swapped = batch(
+                command,
+                new RegisterMigration.Member(
+                        a.accountRequestId(),
+                        a.sourceSystemId(),
+                        a.legacyMemberId(),
+                        a.issueSeq(),
+                        b.memberDataRef(),
+                        a.previousRequestId()),
+                new RegisterMigration.Member(
+                        b.accountRequestId(),
+                        b.sourceSystemId(),
+                        b.legacyMemberId(),
+                        b.issueSeq(),
+                        a.memberDataRef(),
+                        b.previousRequestId()));
+        assertThat(submitBatch("001", swapped)).hasSize(2).allSatisfy(result -> {
+            assertThat(result.result()).isEqualTo("HELD");
+            assertThat(result.reason()).isEqualTo("DATA_REF_MISMATCH");
+            assertThat(result.userId()).isNull();
+            assertThat(result.firstAcceptedAt()).isNull();
+        });
     }
 
     @Test
