@@ -169,6 +169,42 @@ class OrToolsRouteSolverTest {
                         .getFirst()
                         .nodeId())
                 .isEqualTo("n99");
+
+        // 다른 기사에게 잠긴 첫 방문(A)은 다른 기사의 출발 가능 후보로 세지 않고, 상한 밖 일반 수거(B)를 보충한다(PARTIAL 109 / FULL 433)
+        var d1 = new DriverState("truck-1", DEPOT, 0, 0, 7200, null, true, Set.of("0102"), "A");
+        var d2 = new DriverState("truck-2", DEPOT, 0, 0, 7200, null, false, Set.of(), null);
+        var nodeA = TaskNode.of("A", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 3, true);
+        var nodeB = TaskNode.of("B", "0102", new Coordinate(37.502, 127.0), TaskWorkType.NORMAL_COLLECT, 5, 3, false);
+
+        List<TaskNode> partialTasks = new ArrayList<>();
+        partialTasks.add(nodeA);
+        for (int i = 0; i < 107; i++) {
+            partialTasks.add(TaskNode.of("ud-p-" + i, "0200", STATION_A, TaskWorkType.NORMAL_DEPLOY, 5, 1, false));
+        }
+        partialTasks.add(nodeB);
+        var partialLocked = solver.solve(
+                new RouteSolveRequest("001", DEPOT, NOW, SolveMode.PARTIAL, List.of(d1, d2), partialTasks));
+        assertThat(partialLocked.status()).isEqualTo(SolveStatus.OK);
+        assertThat(partialLocked.candidateCount()).isEqualTo(109);
+        assertThat(partialLocked.routes().get(0).selectedNodes().getFirst().nodeId())
+                .isEqualTo("A");
+        assertThat(partialLocked.routes().get(1).selectedNodes().getFirst().nodeId())
+                .isEqualTo("B");
+
+        List<TaskNode> fullTasks = new ArrayList<>();
+        fullTasks.add(nodeA);
+        for (int i = 0; i < 431; i++) {
+            fullTasks.add(TaskNode.of("ud-f-" + i, "0200", STATION_A, TaskWorkType.NORMAL_DEPLOY, 5, 1, false));
+        }
+        fullTasks.add(nodeB);
+        var fullLocked =
+                solver.solve(new RouteSolveRequest("001", DEPOT, NOW, SolveMode.FULL, List.of(d1, d2), fullTasks));
+        assertThat(fullLocked.status()).isEqualTo(SolveStatus.OK);
+        assertThat(fullLocked.candidateCount()).isEqualTo(433);
+        assertThat(fullLocked.routes().get(0).selectedNodes().getFirst().nodeId())
+                .isEqualTo("A");
+        assertThat(fullLocked.routes().get(1).selectedNodes().getFirst().nodeId())
+                .isEqualTo("B");
     }
 
     @Test

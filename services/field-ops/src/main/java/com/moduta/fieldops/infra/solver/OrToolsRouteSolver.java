@@ -88,10 +88,11 @@ public class OrToolsRouteSolver implements RouteSolver {
         if (input.isEmpty() || fleet.isEmpty()) {
             return List.of();
         }
-        Set<String> locks = new HashSet<>();
+        Map<String, String> lockOwnerByNodeId = new HashMap<>();
         for (DriverState d : fleet) {
-            if (d.lockedNodeId() != null) {
-                locks.add(d.lockedNodeId());
+            String lock = d.lockedNodeId();
+            if (lock != null) {
+                lockOwnerByNodeId.putIfAbsent(lock, d.driverId());
             }
         }
         Map<String, Long> nearestByStation = new HashMap<>();
@@ -105,7 +106,7 @@ public class OrToolsRouteSolver implements RouteSolver {
         }
 
         List<TaskNode> sorted = new ArrayList<>(input);
-        sorted.sort(Comparator.comparingInt((TaskNode v) -> locks.contains(v.nodeId()) ? 0 : 1)
+        sorted.sort(Comparator.comparingInt((TaskNode v) -> lockOwnerByNodeId.containsKey(v.nodeId()) ? 0 : 1)
                 .thenComparingInt(TaskNode::priority)
                 .thenComparingInt(v -> v.previous() ? 0 : 1)
                 .thenComparingLong(v -> nearestByStation.getOrDefault(v.stationId(), 0L))
@@ -113,19 +114,19 @@ public class OrToolsRouteSolver implements RouteSolver {
                 .thenComparing(TaskNode::nodeId));
 
         int limit = mode == SolveMode.FULL ? properties.fullCandidateLimit() : properties.partialCandidateLimit();
-        int cut = Math.min(sorted.size(), Math.max(locks.size(), limit));
+        int cut = Math.min(sorted.size(), Math.max(lockOwnerByNodeId.size(), limit));
         List<TaskNode> chosen = new ArrayList<>(sorted.subList(0, cut));
         Set<String> chosenIds = new HashSet<>();
         for (TaskNode v : chosen) {
             chosenIds.add(v.nodeId());
         }
 
-        // 차량별 출발 가능성 예외: 현재 선택 목록에 바로 수행 가능한 노드가 없으면 탈락 목록 첫 실행 가능 노드 1개 추가
+        // 차량별 출발 가능성 예외: 다른 기사에게 잠긴 노드는 제외하고, 바로 수행 가능한 노드가 없으면 탈락 목록 첫 실행 가능 노드 1개 추가
         for (DriverState d : fleet) {
-            if (chosen.stream().noneMatch(v -> canStart(d, v))) {
+            if (chosen.stream().noneMatch(v -> canStart(d, v, lockOwnerByNodeId))) {
                 for (int i = cut; i < sorted.size(); i++) {
                     TaskNode candidate = sorted.get(i);
-                    if (!chosenIds.contains(candidate.nodeId()) && canStart(d, candidate)) {
+                    if (!chosenIds.contains(candidate.nodeId()) && canStart(d, candidate, lockOwnerByNodeId)) {
                         chosen.add(candidate);
                         chosenIds.add(candidate.nodeId());
                         break;
@@ -405,7 +406,11 @@ public class OrToolsRouteSolver implements RouteSolver {
         }
     }
 
-    private static boolean canStart(DriverState d, TaskNode v) {
+    private static boolean canStart(DriverState d, TaskNode v, Map<String, String> lockOwnerByNodeId) {
+        String lockOwner = lockOwnerByNodeId.get(v.nodeId());
+        if (lockOwner != null && !lockOwner.equals(d.driverId())) {
+            return false;
+        }
         if (d.cooldownStationIds().contains(v.stationId())) {
             return false;
         }
