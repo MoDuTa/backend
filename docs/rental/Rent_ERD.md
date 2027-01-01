@@ -816,7 +816,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `rental_id` | varchar(40) | Y | 없음 | 진행 중인 대여 번호 | F-RNT-01·03·16 |
 | `lost_cause` | varchar(16) | Y | 없음 | 분실 원인 | F-RNT-09·14·20·25 |
 | `pre_lost_station_id` | varchar(40) | Y | 없음 | 분실 전 대여소. 대기 자전거가 미회수가 될 때 넣음. 신호 복구와 한 번의 회수에는 자동 분실(`AUTO`)일 때만 씀(D-RNT-96·99) | F-RNT-09·14·20·24·25·31 |
-| `is_signal_lost` | boolean | N | false | 신호 끊김 표시 | F-RNT-13·20·31 |
+| `is_signal_lost` | boolean | N | false | 신호 끊김 표시. 1분마다 계산해 달라진 것만 바꿈. 자동 분실은 이용 상태와 함께 켜고, 현장 작업과 발견은 끔(D-RNT-243) | F-RNT-13·20·31 |
 | `lte_fault_at` | timestamptz | Y | 없음 | LTE 이상을 지정한 시각 | F-RNT-20 |
 | `is_long_unrecovered` | boolean | N | false | 장기 미회수 표시(D-RNT-99) | F-RNT-09·14·24·31 |
 | `recovery_failed_at` | timestamptz | Y | 없음 | 회수 실패 신고 시각 | F-RNT-14·24 |
@@ -969,6 +969,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `clear_seq` | bigint | Y | 없음 | rental이 해제를 보냈으면 그 해제에 담은 새 순번(지정 때의 순번보다 큼). bike의 정비 완료로 풀린 것은 NULL | F-RNT-03·20·24 |
 | `cleared_at` | timestamptz | Y | 없음 | 풀린 시각 | F-RNT-03·20·24 |
 | `applied_seq` | bigint | N | 0 | bike가 이 사유(미회수 전환은 이 근거)에 반영했다고 알린 마지막 순번(EV-BIK-01) | F-RNT-20·26 |
+| `repeat_station_id` | varchar(40) | Y | 없음 | LTE 반복 끊김이 된 LTE 이상 지정이면 그때의 현재 대여소. 반복 끊김이 아니거나 현재 대여소가 없었으면 NULL(D-RNT-244) | F-RNT-20 |
 | `next_send_at` | timestamptz | Y | 없음 | 반영되지 않아 다음에 다시 보낼 시각. 10분마다(안) | F-RNT-20 |
 | `ops_alerted_at` | timestamptz | Y | 없음 | 1시간(안) 넘게 반영되지 않아 운영 경보를 요청한 시각. 해제를 새로 요청하면 비움 | F-RNT-16·20 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -982,6 +983,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | UNIQUE | `uq_restr_seq` | `(bike_no, reason_type, set_seq)` | 같은 순번으로 두 번 지정하지 않음 | D-RNT-104 |
 | CHECK | `ck_restr_reason` | `reason_type IN ('BREAKDOWN_REPORT','FIELD_FAULT','BAD_SIGNATURE','COMM_FAULT','POST_RIDE_CHECK','UNRECOVERED','LTE_FAULT') AND (reason_type = 'UNRECOVERED') = (basis_id IS NOT NULL)` | 허용된 사유. 근거 번호는 미회수 전환에만 | D-RNT-154 |
 | CHECK | `ck_restr_status` | `status IN ('ACTIVE','CLEARED') AND (status = 'CLEARED') = (cleared_at IS NOT NULL) AND (clear_seq IS NULL OR (status = 'CLEARED' AND clear_seq > set_seq)) AND set_seq > 0 AND applied_seq >= 0` | 풀린 지정에 시각이 있고 해제 순번은 지정 순번보다 큼 | D-RNT-104 |
+| CHECK | `ck_restr_repeat` | `repeat_station_id IS NULL OR reason_type = 'LTE_FAULT'` | 반복 끊김의 대여소는 LTE 이상에만 | D-RNT-244 |
 | INDEX | `ix_restr_bike_active` | `(bike_no) WHERE status = 'ACTIVE'` | 대여 자격·재고·거치 판정에서 반영을 기다리는 제한(`applied_seq < set_seq`)이 있는지 확인 | F-RNT-01·24·30 |
 | INDEX | `ix_restr_resend` | `(next_send_at) WHERE next_send_at IS NOT NULL` | 반영되지 않은 요청 다시 보내기 | D-RNT-118 |
 | INDEX | `ix_restr_lte` | `(bike_no, requested_at) WHERE reason_type = 'LTE_FAULT'` | 최근 7일 LTE 이상 지정 횟수 | D-RNT-97 |
@@ -993,6 +995,10 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 해제는 `UPDATE … SET status = 'CLEARED', clear_seq = ?, cleared_at = now() WHERE restriction_id = ? AND status = 'ACTIVE'`가 1건일 때만 해제를 보냅니다. bike의 센터 정비 완료(F-RNT-24)는 그 자전거의 활성 지정을 `clear_seq` 없이 닫습니다. `LTE_FAULT`는 통신이 회복돼야 풀리므로 남깁니다(D-RNT-196).
 
 `applied_seq`는 EV-BIK-01의 사유별 반영 순번을 받아 `applied_seq < :받은 순번`일 때만 올립니다. 보낸 순번(`set_seq` 또는 `clear_seq`)에 닿으면 `next_send_at`을 비웁니다.
+
+반영되지 않은 요청은 `next_send_at`을 읽은 값과 순번을 조건에 넣어 10분(안) 뒤로 옮긴 pod만 같은 순번으로 다시 보냅니다. 지정(해제했으면 해제)을 요청한 지 1시간(안)이 지났고 `ops_alerted_at`이 비어 있으면 같은 갱신에서 채우고 운영 경보 요청(EV-COM-01)을 넣습니다(D-RNT-118). 같은 사유(미회수 전환은 같은 근거)에 더 큰 순번의 지정이 있으면 앞의 해제는 다시 보내지 않고 경보도 요청하지 않습니다. bike가 더 큰 순번만 반영하기 때문입니다.
+
+LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가 마지막으로 풀린 뒤의 것을 세고, `requested_at`의 25분 전부터 `cleared_at`까지가 통신 장애(3.23)와 겹친 것은 뺍니다(D-RNT-97·242). LTE 음영 의심은 최근 7일에 `repeat_station_id`가 같은 서로 다른 자전거 수로 셉니다.
 
 대여를 막는 '요청한 사용 제한'은 `status = 'ACTIVE' AND applied_seq < set_seq`인 행입니다. bike가 반영한 뒤로는 `bike_copy`의 운영 상태로 막습니다(R-RNT-14). 행은 해제를 요청할 때 필요하므로 `ACTIVE`로 둡니다. bike가 반영한 사유를 이미 풀었다고 알리면(`active = false`) `clear_seq` 없이 닫습니다. 열어 두면 같은 사유의 다음 지정이 `uq_restr_active`에 걸려 무시됩니다.
 
@@ -1349,7 +1355,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
 | `outage_id` | bigint | N | 자동 증가 | 장애 번호 | F-RNT-20 |
-| `started_at` | timestamptz | N | 없음 | 시작 시각. 알림 원인 번호에 씀 | F-RNT-20 |
+| `started_at` | timestamptz | N | 없음 | 시작 시각. 그때 끊긴 자전거들의 마지막 LTE 수신(그 뒤에 이용 상태나 현재 대여소가 바뀌었으면 바뀐 때) 가운데 가장 늦은 시각이고, 직전 장애의 `ended_at`보다 앞서지 않음(D-RNT-242). 알림 원인 번호에 씀 | F-RNT-20 |
 | `ended_at` | timestamptz | Y | 없음 | 끝 시각. 진행 중이면 NULL | F-RNT-20 |
 | `lost_bike_count` | integer | N | 없음 | 시작 때 함께 끊긴 자전거 수 | F-RNT-20 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -1362,7 +1368,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | CHECK | `ck_outage_range` | `(ended_at IS NULL OR ended_at >= started_at) AND lost_bike_count >= 0` | 시각의 앞뒤 | D-RNT-109 |
 | INDEX | `ix_outage_started` | `(started_at DESC)` | 장애 기간과 겹치는 끊김을 LTE 이상 횟수에서 빼기 | D-RNT-109 |
 
-장애 중에는 LTE 이상 지정, 자동 분실, 반복 횟수 집계를 멈춥니다. 시작을 넣은 pod만 지자체 관리자 알림과 운영 경보 요청(EV-COM-01)을 넣습니다.
+장애 중에는 LTE 이상 지정, 자동 분실, 반복 횟수 집계를 멈춥니다. 판정은 1분 작업과 5분 작업이 함께 하므로 트랜잭션 advisory 잠금으로 한 번에 하나씩 하고, 잠근 뒤에 비율을 셉니다. 시작을 넣은 pod만 지자체 관리자 알림과 운영 경보 요청(EV-COM-01)을 넣습니다.
 
 ### 3.24 station_stock
 

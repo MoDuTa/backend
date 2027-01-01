@@ -2,6 +2,7 @@ package com.moduta.rental.regional.application.port;
 
 import com.moduta.common.tenant.AppliedTenantStatus;
 import com.moduta.rental.regional.domain.lock.DenyReason;
+import com.moduta.rental.regional.domain.outage.CommOutage;
 import com.moduta.rental.regional.domain.rental.OpenRental;
 import com.moduta.rental.regional.domain.rental.RideEnd;
 import com.moduta.rental.regional.domain.rental.StartedRental;
@@ -71,6 +72,9 @@ public interface NotificationEventPort {
 
     /** 결과를 모르는 대여 요청을 관리자가 확인하고 있다고 알린다. 알림의 대여 번호는 대여 요청 번호다. */
     void requestAdminChecking(Notice notice, String bikeNo, OffsetDateTime now);
+
+    /** 지자체 통신 장애가 시작됐다고 그 지자체의 관리자에게 알린다. 알림의 업무 번호는 장애 번호다. */
+    void requestCommOutage(String causeId, CommOutage outage, OffsetDateTime validUntil, OffsetDateTime now);
 
     /**
      * 대여나 대여 요청 한 건의 알림.

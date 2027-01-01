@@ -1,7 +1,9 @@
 package com.moduta.rental.regional.domain.bike;
 
 import com.moduta.rental.regional.domain.copy.BikeSnapshot;
+import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -114,10 +116,152 @@ public class UsageRestrictionRepository {
     }
 
     public boolean hasActiveLteFault(String bikeNo) {
+        return hasActive(bikeNo, "LTE_FAULT");
+    }
+
+    /** 그 사유의 지정이 걸려 있는지. bike가 반영한 것도 센다. */
+    public boolean hasActive(String bikeNo, String reasonType) {
         return jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM usage_restriction
-                               WHERE bike_no = :bikeNo AND reason_type = 'LTE_FAULT' AND status = 'ACTIVE')
-                """).param("bikeNo", bikeNo).query(Boolean.class).single();
+                               WHERE bike_no = :bikeNo AND reason_type = :reasonType AND status = 'ACTIVE')
+                """)
+                .param("bikeNo", bikeNo)
+                .param("reasonType", reasonType)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /**
+     * 방금 지정한 LTE 이상이 LTE 반복 끊김인지(기능명세서 0.5, D-RNT-97).
+     *
+     * <p>통신 이상이 마지막으로 풀린 뒤의 지정만 세고, 지자체 통신 장애와 겹친 지정은 뺀다. 방금 한 지정이 빠지면 앞의 지정이 몇 번이든 반복 끊김이 아니다.
+     *
+     * @param setSeq 방금 지정한 순번
+     * @param countedFrom 이때보다 뒤의 지정만 센다
+     * @param silentFor LTE 이상을 지정할 때까지 끊겨 있던 시간
+     */
+    public boolean isLteRepeat(
+            String bikeNo,
+            long setSeq,
+            int repeatCount,
+            OffsetDateTime countedFrom,
+            Duration silentFor,
+            OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT count(*) >= :repeatCount AND COALESCE(bool_or(r.set_seq = :setSeq), false)
+                FROM usage_restriction r
+                WHERE r.bike_no = :bikeNo AND r.reason_type = 'LTE_FAULT' AND r.requested_at > :countedFrom
+                  AND NOT EXISTS (SELECT 1 FROM usage_restriction c
+                                  WHERE c.bike_no = r.bike_no AND c.reason_type = 'COMM_FAULT'
+                                    AND c.cleared_at >= r.requested_at)
+                  AND NOT EXISTS (SELECT 1 FROM comm_outage o
+                                  WHERE o.started_at < COALESCE(r.cleared_at, :now)
+                                    AND COALESCE(o.ended_at, :now)
+                                        > r.requested_at - make_interval(secs => :silentSeconds))
+                """)
+                .param("bikeNo", bikeNo)
+                .param("setSeq", setSeq)
+                .param("repeatCount", repeatCount)
+                .param("countedFrom", countedFrom)
+                .param("silentSeconds", silentFor.toSeconds())
+                .param("now", now)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** LTE 반복 끊김이 된 지정에 그때의 대여소를 남긴다(D-RNT-244). */
+    public void markRepeatStation(String bikeNo, long setSeq, String stationId) {
+        jdbc.sql("""
+                UPDATE usage_restriction SET repeat_station_id = :stationId
+                WHERE bike_no = :bikeNo AND reason_type = 'LTE_FAULT' AND set_seq = :setSeq
+                """)
+                .param("bikeNo", bikeNo)
+                .param("setSeq", setSeq)
+                .param("stationId", stationId)
+                .update();
+    }
+
+    /** {@code countedFrom} 뒤에 서로 다른 자전거 {@code bikeCount}대 이상이 LTE 반복 끊김이 된 대여소 */
+    public List<LteShadow> findLteShadows(int bikeCount, OffsetDateTime countedFrom) {
+        return jdbc.sql("""
+                SELECT repeat_station_id, string_agg(DISTINCT bike_no, ',' ORDER BY bike_no) AS bike_nos,
+                       max(requested_at) AS last_repeated_at
+                FROM usage_restriction
+                WHERE reason_type = 'LTE_FAULT' AND repeat_station_id IS NOT NULL AND requested_at > :countedFrom
+                GROUP BY repeat_station_id
+                HAVING count(DISTINCT bike_no) >= :bikeCount
+                ORDER BY repeat_station_id
+                """)
+                .param("bikeCount", bikeCount)
+                .param("countedFrom", countedFrom)
+                .query((rs, row) -> new LteShadow(
+                        rs.getString("repeat_station_id"),
+                        List.of(rs.getString("bike_nos").split(",")),
+                        rs.getObject("last_repeated_at", OffsetDateTime.class)))
+                .list();
+    }
+
+    /**
+     * bike가 반영하지 않아 다시 보낼 때가 됐거나 운영 경보를 요청할 때가 된 것. 오래 기다린 것부터 준다.
+     *
+     * <p>풀린 뒤에 같은 사유로 다시 지정했으면 앞의 해제는 뺀다. bike는 더 큰 순번만 반영한다.
+     *
+     * @param alertBefore 요청한 때가 이때거나 더 앞이면 운영 경보를 요청한다
+     */
+    public List<PendingRestriction> findUnapplied(OffsetDateTime now, OffsetDateTime alertBefore, int limit) {
+        return jdbc.sql("""
+                SELECT p.* FROM (
+                    SELECT restriction_id, bike_no, reason_type, basis_id, next_send_at, applied_seq,
+                           status = 'CLEARED' AS is_clear, COALESCE(clear_seq, set_seq) AS sent_seq,
+                           COALESCE(cleared_at, occurred_at) AS sent_occurred_at,
+                           COALESCE(cleared_at, requested_at) AS sent_at,
+                           ops_alerted_at IS NULL AND COALESCE(cleared_at, requested_at) <= :alertBefore AS is_alert_due
+                    FROM usage_restriction
+                    WHERE next_send_at IS NOT NULL
+                ) p
+                WHERE p.applied_seq < p.sent_seq AND (p.next_send_at <= :now OR p.is_alert_due)
+                  AND NOT EXISTS (SELECT 1 FROM usage_restriction n
+                                  WHERE n.bike_no = p.bike_no AND n.reason_type = p.reason_type
+                                    AND n.basis_id IS NOT DISTINCT FROM p.basis_id AND n.set_seq > p.sent_seq)
+                ORDER BY p.next_send_at, p.restriction_id
+                LIMIT :limit
+                """)
+                .param("now", now)
+                .param("alertBefore", alertBefore)
+                .param("limit", limit)
+                .query((rs, row) -> new PendingRestriction(
+                        rs.getLong("restriction_id"),
+                        rs.getString("bike_no"),
+                        rs.getString("reason_type"),
+                        rs.getString("basis_id"),
+                        rs.getBoolean("is_clear"),
+                        rs.getLong("sent_seq"),
+                        rs.getObject("sent_occurred_at", OffsetDateTime.class),
+                        rs.getObject("sent_at", OffsetDateTime.class),
+                        rs.getObject("next_send_at", OffsetDateTime.class),
+                        rs.getBoolean("is_alert_due")))
+                .list();
+    }
+
+    /**
+     * 다시 보낼 시각을 옮기고, 운영 경보를 요청할 것이면 그 시각을 남긴다.
+     *
+     * @return 0이면 다른 pod가 먼저 보냈거나, 그사이 bike가 반영했거나, 새로 지정·해제했다
+     */
+    public int moveResendIfUnchanged(PendingRestriction due, OffsetDateTime next, OffsetDateTime now) {
+        return jdbc.sql("""
+                UPDATE usage_restriction
+                SET next_send_at = :next, ops_alerted_at = CASE WHEN :isAlertDue THEN :now ELSE ops_alerted_at END
+                WHERE restriction_id = :restrictionId AND next_send_at = :nextSendAt
+                  AND COALESCE(clear_seq, set_seq) = :setSeq AND applied_seq < :setSeq
+                """)
+                .param("restrictionId", due.restrictionId())
+                .param("nextSendAt", due.nextSendAt())
+                .param("setSeq", due.setSeq())
+                .param("isAlertDue", due.isAlertDue())
+                .param("next", next)
+                .param("now", now)
+                .update();
     }
 
     /**
