@@ -145,6 +145,19 @@ public class UsageRestrictionRepository {
                 .single();
     }
 
+    /** 그 사유의 지정이 마지막으로 풀린 시각. 풀린 적이 없으면 비어 있다. */
+    public Optional<OffsetDateTime> findLastClearedAt(String bikeNo, String reasonType) {
+        return jdbc.sql("""
+                SELECT cleared_at FROM usage_restriction
+                WHERE bike_no = :bikeNo AND reason_type = :reasonType AND cleared_at IS NOT NULL
+                ORDER BY cleared_at DESC LIMIT 1
+                """)
+                .param("bikeNo", bikeNo)
+                .param("reasonType", reasonType)
+                .query(OffsetDateTime.class)
+                .optional();
+    }
+
     /**
      * 방금 지정한 LTE 이상이 LTE 반복 끊김인지(기능명세서 0.5, D-RNT-97).
      *

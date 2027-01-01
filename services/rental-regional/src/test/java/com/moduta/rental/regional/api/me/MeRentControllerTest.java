@@ -17,11 +17,14 @@ import com.moduta.common.core.user.UserRole;
 import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.rental.regional.api.me.mapper.MeRentApiMapperImpl;
 import com.moduta.rental.regional.application.device.DeliverDeviceEvidence;
+import com.moduta.rental.regional.application.device.ReportSignatureMismatch;
 import com.moduta.rental.regional.application.device.dto.DeliverDeviceEvidenceCommand;
 import com.moduta.rental.regional.application.device.dto.DeliverDeviceEvidenceResult;
 import com.moduta.rental.regional.application.device.dto.DeliverDeviceEvidenceResult.Received;
 import com.moduta.rental.regional.application.device.dto.EvidenceKind;
 import com.moduta.rental.regional.application.device.dto.EvidenceResult;
+import com.moduta.rental.regional.application.device.dto.ReportSignatureMismatchCommand;
+import com.moduta.rental.regional.application.device.dto.ReportSignatureMismatchResult;
 import com.moduta.rental.regional.application.rent.ApproveRent;
 import com.moduta.rental.regional.application.rent.IssueRentTicket;
 import com.moduta.rental.regional.application.rent.ReadRentRequest;
@@ -42,6 +45,8 @@ import com.moduta.rental.regional.application.ride.dto.IssueTempUnlockTicketResu
 import com.moduta.rental.regional.config.RentalConfig;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.bike.UsageStatus;
+import com.moduta.rental.regional.domain.device.CandidateResult;
+import com.moduta.rental.regional.domain.device.RecheckResult;
 import com.moduta.rental.regional.domain.permit.SignedText;
 import com.moduta.rental.regional.domain.rent.FailReason;
 import com.moduta.rental.regional.domain.rent.RentRequestStatus;
@@ -50,12 +55,14 @@ import com.moduta.rental.regional.domain.rental.RentalRecord;
 import com.moduta.rental.regional.domain.rental.RentalStatus;
 import com.moduta.rental.regional.domain.templock.TempUnlockReason;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -83,6 +90,8 @@ class MeRentControllerTest {
     private static final String UNLOCK_REQUEST = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632030";
     private static final String RENTAL_PATH = "/me/rental/rentals/" + REQUEST;
     private static final String UNLOCK_PATH = "/me/rental/temp-unlock-requests/" + UNLOCK_REQUEST;
+    private static final String MISMATCH_PATH = "/me/rental/bikes/001-000123/signature-mismatch-reports";
+    private static final String RESPONSE = "{\"signedPayload\":\"cmVz\",\"signature\":\"c2ln\"}";
     private static final String PASS = "0193d4e7-1da0-7fa4-a501-f4c7b1632010";
     private static final OffsetDateTime ISSUED_AT = OffsetDateTime.parse("2026-12-19T05:00:12Z");
     private static final OffsetDateTime DEADLINE = OffsetDateTime.parse("2026-12-19T05:01:00Z");
@@ -102,6 +111,9 @@ class MeRentControllerTest {
 
     @MockitoBean
     DeliverDeviceEvidence deliverDeviceEvidence;
+
+    @MockitoBean
+    ReportSignatureMismatch reportSignatureMismatch;
 
     @MockitoBean
     ReadRentRequest readRentRequest;
@@ -604,6 +616,75 @@ class MeRentControllerTest {
                 post("/me/rental/temp-unlock-requests/x/approvals"),
                 "{\"deviceResponse\":{\"signedPayload\":\"cmVz\",\"signature\":\"c2ln\"}}"));
         verifyNoInteractions(issueTempUnlockTicket, approveTempUnlock, getMyActiveRental);
+    }
+
+    // ---- API-RNT-05
+
+    @Test
+    @DisplayName("API-RNT-05 후보별 결과를 넘기고 보고 번호와 다시 확인한 결과를 명세의 필드대로 답한다")
+    void reportsSignatureMismatch() throws Exception {
+        when(reportSignatureMismatch.execute(any()))
+                .thenReturn(new ReportSignatureMismatchResult(1024, RecheckResult.MISMATCH, true));
+
+        send(post(MISMATCH_PATH), mismatch(2, candidate(-58, RESPONSE), candidate(20, null)))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"data":{"reportId":"1024","recheckResult":"MISMATCH","isCounted":true}}
+                        """, JsonCompareMode.STRICT));
+
+        ArgumentCaptor<ReportSignatureMismatchCommand> command = ArgumentCaptor.captor();
+        verify(reportSignatureMismatch).execute(command.capture());
+        assertThat(command.getValue().getUserId()).isEqualTo(USER);
+        assertThat(command.getValue().getBikeNo()).isEqualTo("001-000123");
+        assertThat(command.getValue().getRentRequestId()).isEqualTo(REQUEST);
+        assertThat(command.getValue().getCandidates())
+                .containsExactly(
+                        new CandidateResult(-58, new SignedText("cmVz", "c2ln")), new CandidateResult(20, null));
+    }
+
+    @Test
+    @DisplayName("API-RNT-05 후보 수가 다르거나 없거나 20개를 넘거나, 값의 형식이 틀리면 400으로 답한다")
+    void rejectsSignatureMismatch() throws Exception {
+        String one = mismatch(1, candidate(-58, RESPONSE));
+        String[] many = new String[21];
+        Arrays.fill(many, candidate(-58, RESPONSE));
+        for (String body : List.of(
+                "{}",
+                mismatch(2, candidate(-58, RESPONSE)),
+                mismatch(0),
+                mismatch(21, many),
+                mismatch(1, "null"),
+                mismatch(1, candidate(-128, RESPONSE)),
+                mismatch(1, candidate(21, RESPONSE)),
+                mismatch(1, "{\"lastResponse\":" + RESPONSE + "}"),
+                mismatch(1, candidate(-58, "{\"signedPayload\":\"cmVz\"}")),
+                one.replace("\"candidateCount\":1", "\"candidateCount\":null"),
+                one.replace(REQUEST, "001-1"))) {
+            assertInvalid(send(post(MISMATCH_PATH), body));
+        }
+        assertInvalid(send(post("/me/rental/bikes/001-12/signature-mismatch-reports"), one));
+        verifyNoInteractions(reportSignatureMismatch);
+    }
+
+    @Test
+    @DisplayName("API-RNT-05 F-RNT-17 E2 본인의 대여 요청이 아니면 403으로 답한다")
+    void rejectsOthersMismatch() throws Exception {
+        when(reportSignatureMismatch.execute(any())).thenThrow(new BusinessException(RentalErrorCode.RNT_NOT_OWNER));
+
+        send(post(MISMATCH_PATH), mismatch(1, candidate(-58, RESPONSE)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("RNT_NOT_OWNER"));
+    }
+
+    private static String mismatch(int candidateCount, String... candidates) {
+        return "{\"rentRequestId\":\"%s\",\"candidateCount\":%d,\"candidates\":[%s]}"
+                .formatted(REQUEST, candidateCount, String.join(",", candidates));
+    }
+
+    private static String candidate(int rssi, @Nullable String lastResponse) {
+        return lastResponse == null
+                ? "{\"rssi\":%d}".formatted(rssi)
+                : "{\"rssi\":%d,\"lastResponse\":%s}".formatted(rssi, lastResponse);
     }
 
     private static String path(String suffix) {

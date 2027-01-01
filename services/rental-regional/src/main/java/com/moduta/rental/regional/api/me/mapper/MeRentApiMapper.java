@@ -11,9 +11,13 @@ import com.moduta.rental.regional.api.me.dto.IssueRentTicketResponse;
 import com.moduta.rental.regional.api.me.dto.IssueTempUnlockTicketResponse;
 import com.moduta.rental.regional.api.me.dto.ReadRentRequestResponse;
 import com.moduta.rental.regional.api.me.dto.ReissuePermitTokenResponse;
+import com.moduta.rental.regional.api.me.dto.ReportSignatureMismatchRequest;
+import com.moduta.rental.regional.api.me.dto.ReportSignatureMismatchResponse;
 import com.moduta.rental.regional.api.me.dto.SignedTextRequest;
 import com.moduta.rental.regional.application.device.dto.DeliverDeviceEvidenceCommand;
 import com.moduta.rental.regional.application.device.dto.DeliverDeviceEvidenceResult;
+import com.moduta.rental.regional.application.device.dto.ReportSignatureMismatchCommand;
+import com.moduta.rental.regional.application.device.dto.ReportSignatureMismatchResult;
 import com.moduta.rental.regional.application.rent.dto.ApproveRentCommand;
 import com.moduta.rental.regional.application.rent.dto.ApproveRentResult;
 import com.moduta.rental.regional.application.rent.dto.IssueRentTicketResult;
@@ -32,7 +36,7 @@ import org.mapstruct.Mapping;
 import org.mapstruct.NullValueCheckStrategy;
 import org.mapstruct.NullValueMappingStrategy;
 
-/** API-RNT-01~04·06~09의 요청과 응답 */
+/** API-RNT-01~09의 요청과 응답 */
 @Mapper(
         nullValueMappingStrategy = NullValueMappingStrategy.RETURN_DEFAULT,
         nullValueCheckStrategy = NullValueCheckStrategy.ALWAYS)
@@ -50,6 +54,11 @@ public interface MeRentApiMapper {
 
     @Mapping(target = "lockIncomplete", source = "isLockIncomplete")
     DeliverDeviceEvidenceResponse toResponse(DeliverDeviceEvidenceResult result);
+
+    ReportSignatureMismatchCommand toCommand(String userId, String bikeNo, ReportSignatureMismatchRequest request);
+
+    @Mapping(target = "counted", source = "isCounted")
+    ReportSignatureMismatchResponse toResponse(ReportSignatureMismatchResult result);
 
     ReadRentRequestResponse toResponse(ReadRentRequestResult result);
 

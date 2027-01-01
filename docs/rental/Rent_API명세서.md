@@ -480,25 +480,26 @@ Content-Type: application/json
 
 ### 2.5 API-RNT-05 서명 불일치 보고
 
-- POST `/me/rental/bikes/{bikeNo}/signature-mismatch-reports` · F-RNT-17 서명 불일치 보고 집계 · S1 E2, D-RNT-05·86·140
+- POST `/me/rental/bikes/{bikeNo}/signature-mismatch-reports` · F-RNT-17 서명 불일치 보고 집계 · S1 E2, D-RNT-05·86·140·248
 - 시민 앱이 같은 식별번호를 광고하는 후보 모두가 각각 2번 틀렸을 때만 보냅니다. 시도 마감 전에 모든 후보를 시도하지 못했으면 보내지 않습니다. 상태 확인 용도(F-RNT-01 A5)에서는 보내지 않습니다.
-- 보고된 응답을 현재 단말 공개키로 다시 확인합니다. 다시 확인해도 틀린 보고가 24시간 안에 서로 다른 이용자 2명이 되면 점검 지정(사유 `BAD_SIGNATURE`)을 요청합니다(EV-RNT-10).
-- 다시 확인하니 서명이 맞으면(E1) 세지 않고 `recheckResult = MATCH`로 답합니다. 앱은 'QR부터 다시'를 안내합니다. 반복 보고(E4)는 접수하되 세지 않고 이상 건을 남깁니다. 둘 다 정상 응답의 값입니다.
+- 보고된 응답을 지금 쓸 수 있는 단말 공개키(현재 키와 만료 전 이전 키, D-RNT-146)로 다시 확인합니다. 하나라도 맞으면 맞은 것으로 봅니다. 다시 확인해도 틀린 보고가 24시간 안에 서로 다른 이용자 2명이 되면 점검 지정(사유 `BAD_SIGNATURE`)을 요청합니다(EV-RNT-10).
+- 다시 확인하니 서명이 맞으면(E1) 세지 않고 `recheckResult = MATCH`로 답합니다. 앱은 'QR부터 다시'를 안내합니다. 반복 보고(E4)는 접수하되 세지 않고 이상 건을 남깁니다. 응답이 없던 후보가 섞여 확인할 수 없는 보고(E5)와 늦게 도착한 보고(E6)도 접수만 하고 세지 않으며, `recheckResult`는 `MISMATCH`입니다. 모두 정상 응답의 값입니다.
+- 같은 대여 요청 번호의 보고가 다시 오면 내용을 비교하지 않고 처음 결과를 그대로 답합니다(E7). 시도권이 지워진 뒤에도 같습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | path | bikeNo | string | Y | 자전거 식별번호 | 대여 요청의 자전거와 같아야 함 |
 | body | rentRequestId | string | Y | 대여 요청 번호(대여 시도권 포함) | 보고한 이용자 것 |
-| body | candidateCount | integer | Y | 본 후보 수 | 1 이상 |
+| body | candidateCount | integer | Y | 본 후보 수 | 1~20 |
 | body | candidates | object[] | Y | 후보별 결과 | 후보 수와 같음 |
 | body | candidates[].rssi | integer | Y | 신호 세기(dBm). 가상 단말은 모의 값 | −127~20 |
-| body | candidates[].lastResponse | object | N | 마지막 실패 응답. `signedPayload`, `signature` | 응답이 없었으면 생략 |
+| body | candidates[].lastResponse | object | N | 마지막 실패 응답. `signedPayload`, `signature` | 응답이 없었으면 생략. 둘 다 Base64이고, 서명은 푼 값이 64바이트(1.3). 하나라도 다르면 보고 전체를 거절 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.reportId | string | N | 보고 번호 |
+| 200 | data.reportId | string | N | 보고 번호. 숫자를 문자열로 적음 |
 | 200 | data.recheckResult | string | N | `MISMATCH` 다시 확인해도 틀림, `MATCH` 서명이 맞음(E1. QR부터 다시) |
-| 200 | data.isCounted | boolean | N | 집계에 셌는지. 반복 보고(E4)와 `MATCH`는 거짓 |
+| 200 | data.isCounted | boolean | N | 집계에 셌는지. `MATCH`, 반복 보고(E4), 확인할 수 없는 보고(E5), 늦게 도착한 보고(E6)는 거짓 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -515,7 +516,7 @@ Content-Type: application/json
 ```
 
 ```json
-{"data":{"reportId":"0193d4e7-1da0-7fa4-a501-f4c7b1632020","recheckResult":"MISMATCH","isCounted":true}}
+{"data":{"reportId":"1024","recheckResult":"MISMATCH","isCounted":true}}
 ```
 
 <a id="api-rnt-06" name="api-rnt-06"></a>
@@ -4203,7 +4204,9 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | F-RNT-16 E7(센서 오류나 열림 증거를 이미 받았는데 뒤의 상태 보고에 기록이 없음), E8(같은 센서 오류가 다시 옴) | API-RNT-11·12가 정상 처리. E7은 해제 대기 그대로, E8은 이상 건(`SENSOR_ERROR`)을 더 남기지 않음 |
 | F-RNT-16 E9(신고로 자리를 비운 해제 대기 요청의 열림 증거인데 자리가 참) | API-RNT-11·12가 정상 처리하고 확인 순번에 넣음. 나머지는 S2 E8과 같음 |
 | F-RNT-16 E10(중앙의 답을 기다리는 사이 대여 요청이 바뀜) | 한 번 다시 판정한 결과를 따름. 또 바뀌었으면 E6과 같이 확인 순번을 멈추되 EV-RNT-11은 보내지 않음 |
-| F-RNT-17 E1·E4 | API-RNT-05 `recheckResult = MATCH`, `isCounted = false` |
+| F-RNT-17 E1 | API-RNT-05 `recheckResult = MATCH`, `isCounted = false` |
+| F-RNT-17 E4~E6 | API-RNT-05 `recheckResult = MISMATCH`, `isCounted = false`. E4는 이상 건(`SIGNATURE_REPEAT`)도 남김 |
+| F-RNT-17 E7 | API-RNT-05가 처음 결과를 돌려줌 |
 | F-RNT-18 E1, F-RNT-20 E2·E3, F-RNT-22 E1~E3, F-RNT-26 E1~E4, F-RNT-28 E1~E5, F-RNT-30 E1·E2 | HTTP 요청이 없는 기능(1.1). 이상 건, 다시 시도, EV-COM-01 |
 | F-RNT-21 E2·E4, F-RNT-24 E5 | 처음 결과를 돌려줌 / API-RNT-31 `result = CORRECTED` |
 | F-RNT-33 E4~E6, F-RNT-34 E1~E3 | 이벤트 소비자의 처리(5장) |
