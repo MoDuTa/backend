@@ -34,4 +34,6 @@ public interface InternalTenantApiMapper {
     DeploymentEligibilityResponse toResponse(DeploymentEligibilityResult result);
 
     GatewayVerificationResponse toResponse(GatewayVerificationResult result);
+
+    TeardownApprovalResponse toResponse(TeardownApprovalResult result);
 }

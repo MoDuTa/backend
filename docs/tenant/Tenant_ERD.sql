@@ -639,16 +639,6 @@ BEGIN
     THEN RAISE EXCEPTION 'immutable evidence' USING ERRCODE='23514'; END IF;
     IF NOT EXISTS (SELECT FROM status_history WHERE history_id=NEW.history_id AND operation_status='ENDED')
     THEN RAISE EXCEPTION 'expected termination' USING ERRCODE='23514'; END IF;
-  ELSE
-    IF TG_OP='UPDATE' OR NOT EXISTS (
-      SELECT FROM infrastructure_job j JOIN tenant t USING (tenant_id)
-      JOIN status_history h ON h.tenant_id=t.tenant_id AND h.applied_no=t.applied_status_change_no
-      JOIN gateway_evidence e ON e.history_id=h.history_id
-      WHERE j.job_id=NEW.job_id AND j.job_type='TEARDOWN' AND j.status='WAITING'
-        AND t.operation_status='ENDED' AND t.cleanup_completed_at IS NOT NULL
-        AND e.gateway_check_id=NEW.gateway_check_id AND e.verified_at IS NOT NULL AND e.invalidated_at IS NULL
-      FOR SHARE OF j,t,e)
-    THEN RAISE EXCEPTION 'expected current teardown and valid evidence' USING ERRCODE='23514'; END IF;
   END IF;
   RETURN NEW;
 END;
@@ -656,8 +646,6 @@ $$;
 CREATE TRIGGER trg_guard_cancel BEFORE INSERT OR UPDATE ON deployment_cancel_request
   FOR EACH ROW EXECUTE FUNCTION guard_infra_record();
 CREATE TRIGGER trg_guard_evidence BEFORE INSERT OR UPDATE ON gateway_evidence
-  FOR EACH ROW EXECUTE FUNCTION guard_infra_record();
-CREATE TRIGGER trg_guard_approval BEFORE INSERT OR UPDATE ON teardown_approval
   FOR EACH ROW EXECUTE FUNCTION guard_infra_record();
 
 CREATE TABLE pending_preparation (
@@ -1091,5 +1079,41 @@ BEGIN
 END $$;
 CREATE TRIGGER trg_proof_end BEFORE INSERT OR UPDATE ON decommission_check_history
  FOR EACH ROW WHEN (NEW.check_type='ACCOUNT_PROOF') EXECUTE FUNCTION check_proof_end();
+
+CREATE FUNCTION guard_teardown_approval() RETURNS trigger LANGUAGE plpgsql
+SET search_path=central_tenant,pg_catalog AS $$
+BEGIN
+  IF TG_OP='UPDATE' OR NOT EXISTS (
+    SELECT FROM infrastructure_job j JOIN tenant t USING (tenant_id)
+    JOIN status_history h ON h.tenant_id=t.tenant_id AND h.applied_no=t.applied_status_change_no
+    JOIN gateway_evidence e ON e.history_id=h.history_id
+    WHERE j.job_id=NEW.job_id AND j.job_type='TEARDOWN' AND j.status='WAITING'
+      AND t.operation_status='ENDED' AND h.operation_status='ENDED' AND t.cleanup_completed_at IS NOT NULL
+      AND e.gateway_check_id=NEW.gateway_check_id AND e.verified_at IS NOT NULL AND e.invalidated_at IS NULL
+      AND EXISTS (SELECT FROM decommission_check_history c WHERE c.tenant_id=t.tenant_id
+        AND c.job_id=j.job_id AND c.check_type='FINAL' AND c.status='PASS' AND c.evidence_ref=e.evidence_id)
+    FOR SHARE OF j,t,e)
+  THEN RAISE EXCEPTION 'expected current teardown and valid evidence' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_guard_approval BEFORE INSERT OR UPDATE ON teardown_approval
+  FOR EACH ROW EXECUTE FUNCTION guard_teardown_approval();
+
+-- 결과가 올 때까지 같은 eventId와 요청 시각을 보존한다.
+CREATE UNIQUE INDEX uq_teardown_resend ON outbox_event (tenant_id,(payload->>'jobId'))
+  WHERE event_type='EV-TNT-08';
+CREATE FUNCTION retain_teardown_resend() RETURNS trigger LANGUAGE plpgsql
+SET search_path=central_tenant,pg_catalog AS $$
+BEGIN
+  IF EXISTS (SELECT FROM infrastructure_job WHERE tenant_id=OLD.tenant_id
+      AND job_id=OLD.payload->>'jobId' AND job_type='TEARDOWN' AND status='WAITING')
+  THEN RETURN NULL; END IF;
+  RETURN OLD;
+END;
+$$;
+CREATE TRIGGER trg_retain_teardown_resend BEFORE DELETE ON outbox_event FOR EACH ROW
+  WHEN (OLD.event_type='EV-TNT-08' AND OLD.status='SENT')
+  EXECUTE FUNCTION retain_teardown_resend();
 
 RESET search_path;
