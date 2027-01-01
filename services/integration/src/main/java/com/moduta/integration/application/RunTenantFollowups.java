@@ -25,7 +25,10 @@ public class RunTenantFollowups {
     private final EndPendingMembers pending;
 
     public void execute() {
-        tx.executeWithoutResult(s -> queue.transfer());
+        tx.executeWithoutResult(s -> {
+            queue.transfer();
+            queue.requeueImplemented();
+        });
         drain(false);
     }
 
