@@ -102,7 +102,7 @@
 |---|---|---|---|
 | F-RNT-18 연체·도난 전환 | 지역 | 스케줄 1분 | `rental.status` 조건부 갱신, 알림은 `notice_sent`의 원인 번호 유일 제약 |
 | F-RNT-19 결과 확인 중 관리자 이관 | 지역 | 스케줄 1분 | `rent_request`의 이관 시각이 비어 있을 때만 갱신, 마감 실패는 `status = 'PENDING_UNLOCK'` 조건부 갱신 |
-| F-RNT-20 단말 상태 감시 | 지역 | 스케줄(신호 끊김 1분, 지자체 통신 장애·LTE 이상 5분, 반영되지 않은 요청 1분, 비콘 이상 의심 10분, 단말 비콘 인식 이상 하루 1회) | 이용 상태 조건부 갱신, 활성 지정 유일 제약(`uq_restr_active`), 진행 중 장애 한 건(`uq_outage_open`), 비콘 점검은 대여소 + 기준일 |
+| F-RNT-20 단말 상태 감시 | 지역 | 스케줄(신호 끊김 1분, 지자체 통신 장애·LTE 이상 5분, 반영되지 않은 요청 1분, 비콘 이상 의심 10분, 단말 비콘 인식 이상 하루 1회) | 이용 상태 조건부 갱신, 활성 지정 유일 제약(`uq_restr_active`), 진행 중 장애 한 건(`uq_outage_open`), LTE 음영 의심은 `dedupe_key`(대여소 + 날짜), 다시 보내기와 운영 경보는 `next_send_at`을 조건에 넣은 갱신, 비콘 점검은 대여소 + 기준일 |
 | F-RNT-22 요금 처리 결과 반영 | 지역 | EV-BIL-01 수신. E3은 스케줄 1분 두 개(다시 보내기, 반영 지연 확인) | `rental_fee`의 처리 결과 조건부 갱신, 다시 보내기는 `next_send_at`을 조건에 넣은 갱신, 이상 건은 `dedupe_key`, ROOT 운영 알림은 확인을 한 번에 하나씩 하게 하는 잠금과 `delay_alerted_at`(D-RNT-231) |
 | F-RNT-26 사본 갱신·대조 | 지역 | EV-BIK-01·EV-STN-01·EV-POL-01·EV-POL-03 수신. 대조는 하루 1회(운영 정책은 1시간마다(안)) | 버전·변경 순서가 클 때만 반영, 대조 실행은 `uq_recon_slot`(대상 + 기준일 + 회차) |
 | F-RNT-27 탈퇴 잠금(해제·확정) | 중앙·지역 | EV-ACC-03·EV-ACC-04 수신 | 중앙은 `withdrawal_lock` 상태 조건, 지역은 `pk_withdrawal_done` |
@@ -3862,7 +3862,7 @@ EV-RNT-06은 없는 번호입니다.
 | action | string | Y | `SET` 지정, `CLEAR` 해제 |
 | setSeq | integer | Y | 지정 순번. 자전거·사유마다 1부터 시작해 지정과 해제를 보낼 때마다 1씩 올림(D-RNT-104). 해제도 풀려는 지정보다 큰 새 순번을 담음. 재전송은 같은 순번. 미회수 전환 정정의 해제는 `basisId`를 원래 지정과 같게 둠 |
 | basisId | string | N | 근거 번호. `UNRECOVERED`일 때만 있음(40자 이하). 도난 전환·대여자 도난 신고는 대여 번호, 미발견은 결정 이력 번호, 회수 실패 신고는 보고 번호(D-RNT-154) |
-| occurredAt | string | Y | 업무 발생 시각. 신고·발견 시각, 그 밖에는 요청한 시각 |
+| occurredAt | string | Y | 업무 발생 시각. 신고·발견 시각, 그 밖에는 요청한 시각. 다시 보낼 때는 지정이면 처음 담은 발생 시각, 해제면 처음 해제를 요청한 시각을 그대로 담음 |
 
 ```json
 {
@@ -4018,8 +4018,8 @@ EV-RNT-06은 없는 번호입니다.
 
 | `alertType` | 보내는 때 | `params` |
 |---|---|---|
-| RNT_COMM_OUTAGE | 지자체 통신 장애가 시작됨(F-RNT-20 단말 상태 감시) | `startedAt`, `lostBikeCount` |
-| RNT_BIKE_APPLY_DELAY | 요청한 사용 제한을 bike가 1시간(안) 넘게 반영하지 않음(F-RNT-20 단말 상태 감시) | `bikeNo`, `reasonType`, `setSeq` |
+| RNT_COMM_OUTAGE | 지자체 통신 장애가 시작됨(F-RNT-20 단말 상태 감시) | `startedAt`(장애 시작 시각. `causeId`에도 씀), `lostBikeCount` |
+| RNT_BIKE_APPLY_DELAY | 요청한 사용 제한을 bike가 1시간(안) 넘게 반영하지 않음(F-RNT-20 단말 상태 감시) | `bikeNo`, `reasonType`, `setSeq`. `causeId`의 시작 시각은 반영되지 않은 지정이나 해제를 요청한 시각. 같은 자전거에 같은 때 요청한 사유가 여럿이면 `causeId`가 같아 한 번만 전달됨 |
 | RNT_COPY_SYNC_FAILED | 사본 대조를 처음 실패한 뒤 3시간(안) 동안 한 번도 끝내지 못함(F-RNT-26 사본 갱신·대조 E4). 이벤트 처리의 반복 실패에는 보내지 않음(D-RNT-139). `causeId`의 시작 시각은 `failedSince`라 실패가 이어지는 동안 같음 | `target`(`BIKE`, `STATION`, `POLICY`, `TENANT`), `failedSince`(끝내지 못한 첫 대조를 시작한 시각) |
 | RNT_COPY_DIFF_LARGE | 자전거나 대여소의 사본 대조에서 원본과 다른 건수가 지자체의 1%(안)를 넘고 5건(안) 이상(F-RNT-26 사본 갱신·대조 3단계). 처음 채우는 대조는 뺌. 사본을 바꾸기 전에 보냄. `causeId`의 시작 시각은 그 대조를 처음 시작한 시각이라 다시 해도 같음 | `target`(`BIKE`, `STATION`), `changedCount`(사본에 없거나 버전이 낮아 바꿀 건수), `totalCount`(원본의 전체 건수) |
 | RNT_FEE_APPLY_DELAY | 요금 반영이 30분(안) 넘게 늦거나, 10분 지난 반영 전 대여가 1,000건(안)을 넘음(F-RNT-22 요금 처리 결과 반영 E3). 대여마다가 아니라 한 건으로 묶음. 한 번 보내면 1시간(안) 동안 생긴 것은 모았다가, 그 뒤에도 반영 전으로 남아 있으면 다시 한 번 보냄. 마지막으로 보낼 때 1,000건(안)을 넘지 않았다가 그 뒤에 넘으면 바로 보냄(D-RNT-231). `causeId`의 시작 시각은 이 경보를 보낸 시각 | `pendingCount`(확정 뒤 10분이 지난 반영 전 대여 수), `oldestConfirmedAt`(그 가운데 가장 먼저 확정한 시각) |

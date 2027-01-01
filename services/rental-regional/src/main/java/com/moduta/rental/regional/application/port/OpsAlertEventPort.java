@@ -1,6 +1,8 @@
 package com.moduta.rental.regional.application.port;
 
+import com.moduta.rental.regional.domain.bike.PendingRestriction;
 import com.moduta.rental.regional.domain.copy.CopyTarget;
+import com.moduta.rental.regional.domain.outage.CommOutage;
 import java.time.OffsetDateTime;
 
 /** EV-COM-01 운영 경보 요청 */
@@ -29,4 +31,10 @@ public interface OpsAlertEventPort {
      * @param oldestConfirmedAt 그 가운데 가장 먼저 확정한 시각
      */
     void requestFeeApplyDelay(int pendingCount, OffsetDateTime oldestConfirmedAt, OffsetDateTime now);
+
+    /** 지자체 통신 장애가 시작됐다고 알린다. */
+    void requestCommOutage(CommOutage outage, OffsetDateTime now);
+
+    /** 사용 제한 지정이나 해제를 bike가 오래 반영하지 않는다고 알린다. */
+    void requestBikeApplyDelay(PendingRestriction restriction, OffsetDateTime now);
 }

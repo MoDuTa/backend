@@ -82,6 +82,20 @@ public record Anomaly(
         return new Anomaly(type, bikeNo, null, relatedId, dedupeKey, evidence, occurredAt);
     }
 
+    /**
+     * LTE 음영 의심. 대여소마다 하루에 한 건이다(D-RNT-98).
+     *
+     * @param lastRepeatedAt 가장 늦은 LTE 반복 끊김이 생긴 때. 지금 날짜로 가리면 새로 끊긴 자전거가 없어도 날마다 남는다(D-RNT-244)
+     */
+    public static Anomaly lteShadow(
+            String stationId, OffsetDateTime lastRepeatedAt, Map<String, Object> evidence, OffsetDateTime occurredAt) {
+        AnomalyType type = AnomalyType.LTE_SHADOW;
+        String dedupeKey = "%s:%s:%s"
+                .formatted(
+                        type, stationId, lastRepeatedAt.atZoneSameInstant(KOREA).toLocalDate());
+        return new Anomaly(type, null, stationId, null, dedupeKey, evidence, occurredAt);
+    }
+
     /** 미회수가 된 한 번에 발견된 지자체마다 한 건만 남는 이상 건(D-RNT-239) */
     public static Anomaly foundInOtherTenant(
             String bikeNo,
