@@ -61,8 +61,8 @@ public class BikeUsageRepository {
 
     private BikeUsage get(String bikeNo, String lock) {
         return jdbc.sql("""
-                SELECT usage_status, unrecovered_reason, current_station_id, rent_request_id, rental_id,
-                       is_long_unrecovered, state_changed_at, encode(state_device_key, 'base64') AS state_device_key,
+                SELECT usage_status, unrecovered_reason, lost_cause, pre_lost_station_id, current_station_id,
+                       rent_request_id, rental_id, is_long_unrecovered, state_changed_at, encode(state_device_key, 'base64') AS state_device_key,
                        state_event_seq
                 FROM bike_usage WHERE bike_no = :bikeNo
                 """ + lock)
@@ -71,6 +71,8 @@ public class BikeUsageRepository {
                         bikeNo,
                         UsageStatus.valueOf(rs.getString("usage_status")),
                         rs.getString("unrecovered_reason"),
+                        rs.getString("lost_cause"),
+                        rs.getString("pre_lost_station_id"),
                         rs.getString("current_station_id"),
                         rs.getString("rent_request_id"),
                         rs.getString("rental_id"),
@@ -98,6 +100,34 @@ public class BikeUsageRepository {
             UsageCause cause,
             String causeId,
             OffsetDateTime now) {
+        return move(before, to, toStationId, cause, causeId, null, now);
+    }
+
+    /**
+     * 잠근 미회수 자전거를 찾은 대여소의 대기로 되돌린다.
+     *
+     * @param causeId 계기가 된 대여의 번호. 관리자 처리나 상태 보고로 찾았으면 없다
+     * @param note 관리자가 처리했을 때만 있다
+     * @return 옮긴 뒤의 장기 미회수 변경 차수
+     */
+    public long restore(
+            BikeUsage before,
+            String stationId,
+            UsageCause cause,
+            @Nullable String causeId,
+            @Nullable AdminNote note,
+            OffsetDateTime now) {
+        return move(before, UsageStatus.IDLE, stationId, cause, causeId, note, now);
+    }
+
+    private long move(
+            BikeUsage before,
+            UsageStatus to,
+            @Nullable String toStationId,
+            UsageCause cause,
+            @Nullable String causeId,
+            @Nullable AdminNote note,
+            OffsetDateTime now) {
         long longChangeSeq = jdbc.sql("""
                 UPDATE bike_usage
                 SET usage_status = :to, current_station_id = :toStationId, state_changed_at = :now,
@@ -113,7 +143,7 @@ public class BikeUsageRepository {
                 .param("now", now)
                 .query(Long.class)
                 .single();
-        addHistory(before, to, null, toStationId, cause, causeId, now);
+        addHistory(before, to, null, toStationId, cause, causeId, note, now);
         return longChangeSeq;
     }
 
@@ -231,13 +261,39 @@ public class BikeUsageRepository {
 
     /** 잠근 대기 자전거를 회수 실패로 분실 처리한다. 놓여 있던 대여소를 남긴다. */
     public void loseByRecoveryFailure(BikeUsage before, String causeId, OffsetDateTime now) {
+        loseIdle(before, "RECOVERY_FAIL", UsageCause.RECOVERY_FAIL, causeId, now);
+    }
+
+    /** 관리자가 현장에서 찾지 못한 대기 자전거를 분실 처리한다. 놓여 있던 대여소를 남긴다. */
+    public void loseByNotFound(BikeUsage before, String decisionId, OffsetDateTime now) {
+        loseIdle(before, "NOT_FOUND", UsageCause.NOT_FOUND, decisionId, now);
+    }
+
+    private void loseIdle(BikeUsage before, String lostCause, UsageCause cause, String causeId, OffsetDateTime now) {
         jdbc.sql("""
                 UPDATE bike_usage
-                SET usage_status = 'UNRECOVERED', unrecovered_reason = 'LOST', lost_cause = 'RECOVERY_FAIL',
+                SET usage_status = 'UNRECOVERED', unrecovered_reason = 'LOST', lost_cause = :lostCause,
                     pre_lost_station_id = current_station_id, current_station_id = NULL, state_changed_at = :now
                 WHERE bike_no = :bikeNo
-                """).param("bikeNo", before.bikeNo()).param("now", now).update();
-        addHistory(before, UsageStatus.UNRECOVERED, "LOST", null, UsageCause.RECOVERY_FAIL, causeId, now);
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("lostCause", lostCause)
+                .param("now", now)
+                .update();
+        addHistory(before, UsageStatus.UNRECOVERED, "LOST", null, cause, causeId, now);
+    }
+
+    /** 잠근 대기 자전거의 현재 대여소를 바로잡는다. 이용 상태는 그대로다. */
+    public void relocate(BikeUsage before, String stationId, String decisionId, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE bike_usage SET current_station_id = :stationId, state_changed_at = :now
+                WHERE bike_no = :bikeNo
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("stationId", stationId)
+                .param("now", now)
+                .update();
+        addHistory(before, before.status(), null, stationId, UsageCause.LOCATION_FIX, decisionId, now);
     }
 
     /** 도난 전환한 대여의 자전거를 미회수(도난)로 바꾼다. 대여 중과 임시잠금에는 현재 대여소가 없다. */
@@ -338,11 +394,24 @@ public class BikeUsageRepository {
             UsageCause cause,
             String causeId,
             OffsetDateTime now) {
+        addHistory(before, to, toReason, toStationId, cause, causeId, null, now);
+    }
+
+    private void addHistory(
+            BikeUsage before,
+            UsageStatus to,
+            @Nullable String toReason,
+            @Nullable String toStationId,
+            UsageCause cause,
+            @Nullable String causeId,
+            @Nullable AdminNote note,
+            OffsetDateTime now) {
         jdbc.sql("""
                 INSERT INTO bike_usage_history
                     (bike_no, from_status, to_status, to_reason, from_station_id, to_station_id, cause_type, cause_id,
-                     changed_at)
-                VALUES (:bikeNo, :from, :to, :toReason, :fromStationId, :toStationId, :cause, :causeId, :now)
+                     actor_id, memo, changed_at)
+                VALUES (:bikeNo, :from, :to, :toReason, :fromStationId, :toStationId, :cause, :causeId,
+                        :actorId, :memo, :now)
                 """)
                 .param("bikeNo", before.bikeNo())
                 .param("from", before.status().name())
@@ -352,6 +421,8 @@ public class BikeUsageRepository {
                 .param("toStationId", toStationId)
                 .param("cause", cause.name())
                 .param("causeId", causeId)
+                .param("actorId", note == null ? null : note.adminId())
+                .param("memo", note == null ? null : note.memo())
                 .param("now", now)
                 .update();
     }

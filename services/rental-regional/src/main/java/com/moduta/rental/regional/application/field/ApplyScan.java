@@ -8,6 +8,8 @@ import com.moduta.rental.regional.application.field.dto.ApplyScanCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyScanResult;
 import com.moduta.rental.regional.application.field.dto.ScanType;
 import com.moduta.rental.regional.application.port.LongUnrecoveredEventPort;
+import com.moduta.rental.regional.application.request.FirstResults;
+import com.moduta.rental.regional.application.request.ResultCodes;
 import com.moduta.rental.regional.domain.bike.BikeUsage;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
 import com.moduta.rental.regional.domain.bike.LongUnrecovered;

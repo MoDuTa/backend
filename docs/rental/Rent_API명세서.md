@@ -847,7 +847,7 @@ Content-Type: application/json
 - POST `/device/rental/bikes/{bikeNo}/status-reports` · F-RNT-16 단말 메시지 수신(1·3~7단계) · R-RNT-04·05, D-RNT-29·82·104·110·151·152·190·192·193·199
 - 10분마다 옵니다. 원문은 저장하지 않고 마지막 위치 확인 시각, 마지막 LTE 수신 시각, 마지막 위치(GPS나 대여소 비콘이 있을 때만), 잠금 상태, 배터리, 인식한 비콘을 갱신합니다. 이미 반영한 상태 보고보다 앞서 보낸 보고(`bootNo`, `elapsedMs`로 비교)가 늦게 오면 위치, 잠금 상태, 배터리, 비콘을 갱신하지 않습니다. 재부팅 전에 보낸 보고가 재부팅 뒤의 메시지보다 늦게 오면 두 시각을 갱신하지 않고 LTE 이상도 해제하지 않습니다. 비콘을 인식한 부팅의 시각 기준점이 없으면 인식 시각을 알 수 없으므로 비콘을 비웁니다. 기준점은 API-RNT-11과 같이 남깁니다. 이전 공개키로 온 보고는 사건만 처리합니다(D-RNT-186). 반납 판정에는 쓰지 않습니다.
 - 보고에 실린 요청별 해제 실행 기록으로 해제 대기 대여 요청을 판정합니다. 열림 확인이면 R-RNT-04의 자리·상태 조건을 확인해 대여를 확정하고, 미실행이 증명되면(R-RNT-05 3번) 실패를 확정하고, 센서 오류면 이상 건을 남기고 해제 대기를 유지합니다. 미실행은 `deviceKey`가 그 대여 요청을 승인한 단말의 공개키와 같고 경로의 `bikeNo`가 그 대여 요청의 자전거일 때만 봅니다. 교체한 새 단말이나 다른 자전거로 옮긴 앞 단말의 보고에 기록이 없어도 해제 대기로 둡니다(E4, D-RNT-190). 센서 오류나 열림 증거를 이미 받은 대여 요청도 기록이 없는 보고로는 실패를 확정하지 않습니다. 단말이 확인받은 기록을 하루(안) 뒤에 지우기 때문입니다(E7, D-RNT-192). 열림 확인인 요청이 이미 실패로 끝났으면 API-RNT-04와 같이 실패 뒤 자전거의 상태와 대여소가 그대로일 때만 확정합니다(E5). 보고는 같은 기록을 10분마다 다시 싣습니다. 이미 이상 건(`OPEN_AFTER_FAIL`)만 남긴 대여 요청은 해제 대기든 실패든 확정하지 않고 이상 건도 더 남기지 않습니다(E5·E9). 센서 오류 이상 건(`SENSOR_ERROR`)도 요청 번호마다 한 건이라 더 남기지 않습니다(E8, D-RNT-193). 중앙 rental이 응답하지 않으면 자리 해제(EV-RNT-11)를 보내고 다음 보고 때 다시 판정합니다(E6). 답을 기다리는 사이 대여 요청이 바뀌었으면 E10을 따릅니다.
-- 잠금 상태가 열림인데 그 자전거의 대여 요청도 대여도 없으면 이상 건(무단 열림)을 남깁니다. 이용 상태가 바뀐 뒤에 보낸 보고일 때만 봅니다. 재부팅 전에 보낸 보고가 재부팅 뒤의 메시지보다 늦게 오면 보지 않습니다. 대여 없는 미회수 자전거의 비콘 인식은 자동 발견·신호 복구(F-RNT-09 A1·A2)로 이어집니다. LTE 이상으로 지정했던 자전거면 API-RNT-11과 같이 해제를 요청합니다(EV-RNT-10, D-RNT-188).
+- 잠금 상태가 열림인데 그 자전거의 대여 요청도 대여도 없으면 이상 건(무단 열림)을 남깁니다. 이용 상태가 바뀐 뒤에 보낸 보고일 때만 봅니다. 재부팅 전에 보낸 보고가 재부팅 뒤의 메시지보다 늦게 오면 보지 않습니다. 대여 없는 미회수 자전거의 비콘 인식은 자동 발견·신호 복구(F-RNT-09 A1·A2)로 이어지고, 둘 다 해당하면 신호 복구로 처리합니다(D-RNT-238). 재부팅 전에 보낸 보고가 재부팅 뒤의 메시지보다 늦게 오면 이것도 하지 않습니다. LTE 이상으로 지정했던 자전거면 API-RNT-11과 같이 해제를 요청합니다(EV-RNT-10, D-RNT-188).
 - 아직 보내지 못한 사건이 실려 있으면 API-RNT-11과 같이 처리합니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -868,7 +868,7 @@ Content-Type: application/json
 | gps[] | object[] | 1분 간격 GPS 측정(`latitude`, `longitude`, `horizontalErrorM`, `elapsedMs`). 없으면 빈 배열(GPS 미확인) |
 | unlockRecords[] | object[] | 요청별 최근 해제 실행 기록. `requestId`, `isExecuted`, `result`(`OPEN_CONFIRMED` 열림 확인, `SENSOR_ERROR` 센서 오류, `NONE` 결과 없음) |
 | beacon | object | 최근 인식한 자기 지자체 대표 비콘 한 쌍(`tenantId`, `beaconId`, `rssi`(−127~20), 인식 당시 `bootNo`·`elapsedMs`). 움직임을 감지하면 단말이 지워 null |
-| otherBeacon | object | 다른 지자체 안내용 한 쌍. 없으면 null |
+| otherBeacon | object | 다른 지자체 안내용 비콘 한 쌍. 항목은 `beacon`과 같고, 인식 당시 `bootNo`·`elapsedMs`로 미회수가 된 뒤에 인식했는지 봄(F-RNT-09 E2). 움직임을 감지하면 단말이 지움. 없으면 null |
 | eventSeqs[] | integer[] | 함께 실은 사건 순번 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
@@ -1461,7 +1461,8 @@ Content-Type: application/json
 
 - POST `/admin/rental/bikes/{bikeNo}/findings` · F-RNT-09 발견 처리(기본 흐름) · R-RNT-14, D-RNT-45·73·99
 - 지자체 관리자만 씁니다. 미회수 자전거를 대기로 되돌리고 현재 대여소를 정합니다. 미회수가 될 때 걸린 점검 사유는 그대로라 대여소별 재고는 바뀌지 않습니다. 장기 미회수 표시가 Y였으면 N으로 바꾸고 EV-RNT-04를 보냅니다.
-- 자동 발견(A1)·신호 복구(A2)와 그 예외(E2 다른 지자체 비콘만 있음, E3 미배치 자전거, E4 미회수 전 인식)는 단말 상태 보고(API-RNT-12)로 시스템이 처리하며 HTTP 응답이 없습니다. E2는 이상 건(`FOUND_OTHER_TENANT`)으로 API-RNT-18에 보입니다.
+- 자동 발견(A1)·신호 복구(A2)와 그 예외(E2 다른 지자체 비콘만 있음, E3 미배치 자전거, E4 미회수 전 인식)는 단말 상태 보고(API-RNT-12)로 시스템이 처리하며 HTTP 응답이 없습니다. E2는 이상 건(`FOUND_OTHER_TENANT`)으로 API-RNT-18에 보이며, 미회수가 된 한 번에 발견된 지자체마다 한 건입니다(D-RNT-239).
+- 처리한 관리자와 메모는 이용 상태 변경 이력(`bike_usage_history`)에 남깁니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1478,6 +1479,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | RNT_INVALID_REQUEST | 형식 오류, 발견 대여소 없음 | 입력 검증 |
 | 403 | RNT_ACCESS_DENIED | 범위 밖 지자체, 중앙 관리자 | R-RNT-13 |
 | 404 | RNT_BIKE_NOT_FOUND | 그 지자체에 없는 자전거 | 입력 검증 |
 | 404 | RNT_STATION_NOT_FOUND | 대여소 사본에 없는 대여소 | 입력 검증 |
@@ -2162,7 +2164,7 @@ Content-Type: application/json
 
 - POST `/internal/rental/bikes/{bikeNo}/site-checks` · F-RNT-25 고장 신고·미발견·위치 정정 반영(미발견, 위치 정정) · R-RNT-14, D-RNT-36·94·119·122·154
 - 호출: 같은 지역 report(Report F-RPT-03 신고 확인 · 처리 결정 · 답변). 무응답: report가 같은 결정 이력 번호로 다시 보냄.
-- 미발견: 대기 → 미회수(분실, 분실 원인 `NOT_FOUND`), 현재 대여소 비움. 점검 지정(사유 `UNRECOVERED`, 근거 번호 = 결정 이력 번호)을 요청합니다(EV-RNT-10). 위치 정정: 대기일 때만 현재 대여소를 바꿉니다. 대기 자전거 수가 바뀌면 EV-RNT-05를 보냅니다.
+- 미발견: 대기 → 미회수(분실, 분실 원인 `NOT_FOUND`), 현재 대여소 비움. 점검 지정(사유 `UNRECOVERED`, 근거 번호 = 결정 이력 번호)을 요청합니다(EV-RNT-10). 위치 정정: 대기일 때만 현재 대여소를 바꿉니다. 이미 그 대여소에 있으면 아무것도 바꾸지 않고 `RELOCATED`로 답합니다(D-RNT-240). 대기 자전거 수가 바뀌면 EV-RNT-05를 보냅니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -2179,7 +2181,7 @@ Content-Type: application/json
 | 200 | data.result | string | N | `LOST_SET` 미회수(분실)로 바꿈, `RELOCATED` 현재 대여소를 바꿈, `REJECTED` |
 | 200 | data.rejectCode | string | Y | 거절 사유(아래) |
 | 200 | data.isFinal | boolean | N | 참. 다시 결정하면 새 번호로 옴 |
-| 200 | data.bike | object | N | 지금 상태. `bikeNo`, `usageStatus`, `unrecoveredReason`, `currentStationId`, `changedAt`(rental이 바꿔 저장한 시각). 거절이면 현재 상태 |
+| 200 | data.bike | object | Y | 지금 상태. `bikeNo`, `usageStatus`, `unrecoveredReason`, `currentStationId`, `changedAt`(rental이 바꿔 저장한 시각). 거절이면 현재 상태. 다른 지자체 자전거나 사본에 없는 자전거면 null |
 
 | `rejectCode` | 발생 조건 | 예외 흐름 |
 |---|---|---|

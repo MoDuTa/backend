@@ -5,6 +5,8 @@ import com.moduta.rental.regional.application.bike.BikeLocks;
 import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.field.dto.ApplyCenterIntakeCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyCenterIntakeResult;
+import com.moduta.rental.regional.application.request.FirstResults;
+import com.moduta.rental.regional.application.request.ResultCodes;
 import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
 import com.moduta.rental.regional.domain.bike.UsageCause;
 import com.moduta.rental.regional.domain.bike.UsageStatus;
