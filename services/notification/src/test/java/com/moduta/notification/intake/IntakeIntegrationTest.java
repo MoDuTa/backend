@@ -176,21 +176,37 @@ class IntakeIntegrationTest {
     @Test
     @DisplayName("F-NTF-03·04 일반 요청과 계정 정리 토픽을 분리하고 공통 재시도와 두 배포 지역을 등록한다")
     void subscriptions(@Autowired KafkaListenerEndpointRegistry registry, @Autowired IntakeTopics topics) {
-        var subscribed = registry.getListenerContainers().stream()
-                .flatMap(c -> Arrays.stream(c.getContainerProperties().getTopics()))
+        var subscriptions = registry.getListenerContainers().stream()
+                .map(c -> c.getContainerProperties().getTopics())
+                .filter(Objects::nonNull)
+                .map(Arrays::asList)
                 .toList();
-        assertThat(subscribed)
-                .contains(topics.alerts())
-                .contains(
+        var alerts = Arrays.asList(topics.alerts());
+        assertThat(alerts)
+                .contains(RENT, "002.rental.notification-requested")
+                .doesNotContain(
                         IntakeTopics.SESSION,
                         IntakeTopics.WITHDRAWAL,
-                        RENT,
-                        "002.rental.notification-requested",
-                        RENT + ".notification-central.retry-1000")
-                .doesNotContain(
                         "central.account.withdrawal-confirmed-region-001",
                         "central.policy.notice-requested",
                         "003.rental.notification-requested");
+        var cleanup = List.of("central.account.session-ended", "central.account.withdrawal-confirmed");
+        for (var expected : List.of(alerts, cleanup)) {
+            assertSingleSubscription(subscriptions, expected);
+            assertSingleSubscription(
+                    subscriptions,
+                    expected.stream()
+                            .map(topic -> topic + ".notification-central.retry-1000")
+                            .toList());
+        }
+    }
+
+    private static void assertSingleSubscription(List<List<String>> subscriptions, List<String> expected) {
+        // 전용 리스너가 추가돼도 이 목록의 토픽은 한 컨테이너에서만 함께 구독해야 한다.
+        assertThat(subscriptions)
+                .filteredOn(actual -> !Collections.disjoint(actual, expected))
+                .singleElement()
+                .satisfies(actual -> assertThat(actual).containsExactlyInAnyOrderElementsOf(expected));
     }
 
     @Test
