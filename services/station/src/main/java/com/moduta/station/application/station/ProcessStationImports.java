@@ -6,10 +6,10 @@ import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.station.domain.StationErrorCode;
 import com.moduta.station.domain.copy.TenantSnapshotRepository;
 import com.moduta.station.domain.station.*;
+import com.moduta.station.domain.station.StationImportProcessingRepository;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 @RequiredArgsConstructor
 public class ProcessStationImports {
-    private final JdbcClient db;
+    private final StationImportProcessingRepository repository;
     private final com.moduta.station.application.copy.ApplyTenantSnapshot snapshotCheck;
     private final TransactionTemplate tx;
     private final DeploymentNames names;
@@ -40,14 +40,8 @@ public class ProcessStationImports {
             tx.executeWithoutResult(t -> {
                 var now = tenant.lockStatus().snapshot().current();
                 if (now == null || !now.status().equals("ENDED")) return;
-                db.sql(
-                                "update import_result set status='NOT_REGISTERED',failure_reason='STN_WRITE_BLOCKED',finished_at=clock_timestamp() where job_id=? and status in ('PENDING','HELD')")
-                        .param(job)
-                        .update();
-                db.sql(
-                                "update import_attempt set status='BLOCKED',ended_at=clock_timestamp() where job_id=? and ended_at is null")
-                        .param(job)
-                        .update();
+                repository.blockRows(job);
+                repository.blockAttempts(job);
             });
             return;
         }
@@ -58,24 +52,14 @@ public class ProcessStationImports {
                 var actual = locked.snapshot().current();
                 if (actual == null || !snapshotCheck.hasReconciledStatus(locked)) return false;
                 if (actual != null && actual.status().equals("ENDED")) return false;
-                var current = db.sql(
-                                "select resume_seq from import_attempt where job_id=? and status in ('READY','RUNNING','HELD') for update skip locked")
-                        .param(job)
-                        .query(Long.class)
-                        .optional();
+                var current = repository.lockAttempt(job);
                 if (current.isEmpty()) return false;
                 long seq = current.get();
-                var rows = db.sql("""
- with candidates as (select r.*,a.status from import_row r join import_result a using(job_id,row_no)
- where r.job_id=? and a.resume_seq=? and a.status in ('PENDING','HELD')),
- first_row as (select * from candidates order by (status='HELD'),row_no limit 1)
- select c.row_no,c.source_key,coalesce(c.target_station_id,''),coalesce(c.action,'REGISTER'),coalesce(c.source_fields::text,'')
- from candidates c join first_row f on c.row_no=f.row_no or c.target_station_id=f.target_station_id order by c.row_no
- """)
-                        .params(job, seq)
-                        .query((r, n) ->
-                                new Target(r.getInt(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)))
-                        .list();
+                var rows = repository.lockTargets(
+                        job,
+                        seq,
+                        (r, n) -> new Target(
+                                r.getInt(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)));
                 if (rows.isEmpty()) return false;
                 var first = rows.getFirst();
                 if (!first.data.isEmpty()) station(job, seq, first);
@@ -94,20 +78,10 @@ public class ProcessStationImports {
                         else save(job, seq, row.line, null, result, null);
                     }
                 }
-                var status = db.sql("""
- select case when bool_or(status='PENDING') then 'RUNNING' when bool_or(status='HELD') then 'HELD' else 'FINISHED' end from import_result where job_id=? and resume_seq=?
- """).params(job, seq).query(String.class).single();
-                db.sql(
-                                "update import_attempt set status=?,ended_at=case when ?='FINISHED' then clock_timestamp() end where job_id=? and resume_seq=?")
-                        .params(status, status, job, seq)
-                        .update();
+                var status = repository.resultStatus(job, seq);
+                repository.updateAttempt(status, job, seq);
                 return status.equals("RUNNING")
-                        || (status.equals("HELD")
-                                && db.sql(
-                                                "select status<>'HELD' from import_result where job_id=? and row_no=? and resume_seq=?")
-                                        .params(job, first.line, seq)
-                                        .query(Boolean.class)
-                                        .single());
+                        || (status.equals("HELD") && repository.isResolved(job, first.line, seq));
             });
             if (!Boolean.TRUE.equals(more)) break;
         }
@@ -128,11 +102,7 @@ public class ProcessStationImports {
             }
             throw e;
         }
-        if (db.sql(
-                        "select exists(select from station where status<>'CLOSED' and station_name=? and latitude=? and longitude=?)")
-                .params(info.stationName(), info.latitude(), info.longitude())
-                .query(Boolean.class)
-                .single()) {
+        if (repository.stationExists(info.stationName(), info.latitude(), info.longitude())) {
             save(job, seq, row.line, null, null, "STN_STATION_DUPLICATE");
             return;
         }
@@ -144,17 +114,6 @@ public class ProcessStationImports {
     private void save(
             String job, long seq, int line, @Nullable String id, @Nullable String beacon, @Nullable String reason) {
         String status = reason == null ? "SUCCEEDED" : reason.equals("STN_ROW_HELD") ? "HELD" : "FAILED";
-        db.sql("""
- update import_result set status=?,issued_station_id=?,beacon_status=?,failure_reason=?,finished_at=case when ?<>'HELD' then clock_timestamp() end where job_id=? and resume_seq=? and row_no=?
- """)
-                .param(status)
-                .param(id)
-                .param(beacon)
-                .param(reason)
-                .param(status)
-                .param(job)
-                .param(seq)
-                .param(line)
-                .update();
+        repository.saveResult(status, id, beacon, reason, job, seq, line);
     }
 }
