@@ -995,8 +995,8 @@ notification은 `/internal` API를 제공하지 않는다. 알림 요청은 모�
 
 payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notification이 쓰는 필드와 중복·순서 판정, 처리 기능만 적는다. 5.3~5.5는 다른 17개 API 명세서의 4장에서 notification이 수신 서비스인 절을 대조한 결과다. 필드 이름은 모두 발행자 문서의 것이다.
 
-- 컨슈머 그룹은 `notification-central` 하나다. 지역 토픽은 `{지자체 번호}.{서비스}.{이벤트}`라서 지자체가 늘어도 받도록 지자체 번호 자리를 패턴으로 구독한다(안).
-- 어느 이벤트인지와 발신 서비스는 토픽으로 가른다. 봉투의 `eventType`(이벤트 번호)은 판정에 쓰지 않는다. 같은 `eventId`는 `processed_event`로 한 번만 처리하고, 다른 `eventId`로 다시 온 같은 요청은 아래 업무 키로 거른다.
+- 컨슈머 그룹은 `notification-central` 하나다. 지역 토픽은 배포 목록(`moduta.tenants`)과 `regionTopics`로 구성한다(디렉터리 설계 4.12). 재시도도 원래 토픽의 지역과 봉투가 같아야 한다.
+- 어느 이벤트인지와 발신 서비스는 토픽으로 가른다. 봉투의 `eventType`으로 발신자를 추정하지 않는다. 토픽에 맞는 이벤트 번호와 판만 받는다. 같은 `eventId`는 `processed_event`로 한 번만 처리하고, 다른 `eventId`로 다시 온 같은 요청은 아래 업무 키로 거른다.
 - 알림 요청과 운영 경보 요청은 유효 시각(`validUntil`)이 된 뒤에 처음 처리하면 저장도 전달도 하지 않는다. 다시 받아도 처음의 수신 시각, 유효 시각, 원인 번호를 바꾸지 않는다(R-NTF-02·03, D-NTF-36).
 
 ### 5.1 알림 요청의 공통 항목 대응
@@ -1047,14 +1047,14 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | `assignSeq`(payload 최상위) | EV-BIL-03 | `billing_assignment.assignment_no`, `send_request.assignment_no` | 업무 번호(`businessId` = `task_id`)마다 더 큰 값만 배정 변경에 반영. 차액 환불 미확정 안내는 현재 배정 순서로 대조하며 배정을 바꾸지 않음 |
 | `assigneeId`, `assigneeVersion` | EV-BIL-03 | `billing_assignment.operator_id`, `assigned_state_version` | 해제면 둘 다 null로 저장 |
 | `assignAction` `ASSIGNED`·`REASSIGNED`·`RELEASED` | EV-BIL-03의 `BIL_MANUAL_CHECK` | 컬럼 없음. `operator_id`가 비면 해제 | `REASSIGNED`·`RELEASED`면 이전 담당자(`previousAssigneeId`)의 기존 알림에 `markReason`을 달고 남은 팝업을 끝냄 |
-| `params.assignSeq` | EV-FOP-03 | `field_assignment.assignment_no` | 지자체·작업(`params.taskId`)·기사(`targetUserId`)마다 더 큰 값만 반영 |
+| `params.assignSeq` | EV-FOP-03 | `field_assignment.assignment_no` | 지자체·작업(`params.taskId`)·기사(`targetUserId`)마다 더 큰 값만 반영하고 같은 대상의 이전 순서 대기·재시도 푸시를 `ASSIGNMENT_CHANGED`로 종료 |
 | `params.changeType` `ASSIGN`·`RELEASE`·`QUANTITY`·`DESTINATION` | EV-FOP-03 | `field_assignment.action`에 그대로 저장 | `DESTINATION`은 같은 기사의 목적지 변경이다. 업무·기사별 변경 순서를 유지하고 배정을 새로 만들지 않는다 |
 
 **그 밖의 차이**
 
 | 차이 | 어디 | notification의 처리 | 맞출 곳 |
 |---|---|---|---|
-| 지자체와 무관한 이벤트의 봉투 `tenantId`가 null | account EV-ACC-02·04·08, EV-COM-01 | `send_request.tenant_id`를 비움. 운영 경보의 중복 색인은 `coalesce(tenant_id, '000')`로 봄 | 없음 |
+| 지자체와 무관한 이벤트의 봉투 `tenantId`가 null | account EV-ACC-02(시민)·04·08, EV-COM-01 | `send_request.tenant_id`를 비움. 운영 경보의 중복 색인은 `coalesce(tenant_id, '000')`로 봄 | 없음 |
 | `alertType`에 서비스 접두어가 없음(`RETURN_DONE` 등 11개) | rental EV-RNT-07 | 발신 서비스와 함께 보므로 그대로 받음 | 없음(이름만 다름) |
 | 원인 번호가 UUIDv7이 아니라 업무값을 이은 문자열 | rental, billing, mileage, payment, field-ops, report(EV-RPT-02) | `cause_id`가 `text`라 그대로 받음. 길이는 200자 이하로 받음(안) | 없음 |
 | 전달 수단을 발행자가 지정(`params.channel` `INBOX`·`INBOX_PUSH`) | EV-RPT-04 | 그 값대로 전달(D-RPT-15) | 없음 |
@@ -1121,7 +1121,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | field-ops | FOP_URGENT_RECOVERY_ASSIGNED | 기사 03 긴급 회수 배정 | `APP` | 알림함 + 푸시 | URGENT · 배정 저장 + 10분 |
 | field-ops | FOP_QUANTITY_CHANGED | 권장 수량 변경(D-NTF-38) | `APP` | 알림함만 | NORMAL · 30분(안) |
 | field-ops | FOP_BIKE_NOT_FOUND | 관리자 06 회수 대상 자전거 미발견 | `WEB_ROLE` | 알림함만 | NORMAL · 24시간(안) |
-| integration | ITG_SOURCE_CORRECTION | 원본 정정(D-NTF-47) | `WEB_ROLE`(지자체 MASTER) | 알림함만 | NORMAL · 24시간 |
+| integration | ITG_SOURCE_CORRECTION | 원본 정정(D-NTF-47). 원인·예외 번호의 UUIDv7 형식과 `ITG_` 오류 코드 형식을 확인 | `WEB_ROLE`(지자체 MASTER) | 알림함만 | NORMAL · 24시간 |
 | station | STN_BEACON_INSPECTION_RECEIVED | 비콘 점검 접수(D-NTF-47) | `WEB_ROLE` | 알림함 + 조건부 팝업 | NORMAL · 24시간 |
 | tenant | TNT_ACTIVATION_SUBMITTED | 관리자 03 활성화·재개 요청 제출 | `WEB_ROLE`(중앙 MASTER) | 알림함만 | NORMAL · 24시간 미만 |
 | tenant | TNT_ACTIVATION_ACCEPTED | 관리자 04 활성화·재개 요청 결과(수락) | `WEB_ROLE`(지자체 MASTER) | 알림함만 | NORMAL · 24시간 미만 |
@@ -1141,6 +1141,12 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | `LOSS` | — | `isLossInUse` true | false(일반 제보) |
 | `BREAKDOWN`, `INQUIRY` | — | 없음 | 항상(관리자 02) |
 
+**F-NTF-03 알림 저장 및 전송의 최초 전달 근거(연동안)**
+
+- PUSH는 최초 등록의 계정·세션·등록 순서·토큰 대조값과 기기 ID(UTF-8)의 SHA-256 소문자 16진수(`destination_key`)를 남긴다. POPUP은 접속 번호와 최초 세션·계정·로그인 버전을 남긴다. 최초 전달이 가능할 때만 `PENDING`과 최초 처리 가능 시각(`next_attempt_at`)을 넣는다. 재수신으로 대상을 늘리지 않는다.
+- 기능명세서 5.2에서 전달 방식만 협의 중인 뒤늦은 대여 확정, 결제·일반 환불 결과, 기사 중지 뒤늦은 거절, 도난 보류 재알림은 기본적으로 지정된 알림함에만 저장한다. 추가 전달은 합의 뒤 `moduta.notification.intake.enable-proposed-delivery`를 켠 경우에만 위 표를 적용한다(안). 일반 환불 완료와 중앙 집계는 계속 알림함만 쓴다.
+- ROOT는 기본 채널의 논리 키 `ROOT`로 OPS 전달만 저장한다(안). 실제 매체·수신처와 장애 전환은 7장 협의 전까지 연결하지 않는다.
+
 ### 5.4 운영 경보 요청(EV-COM-01)
 
 F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 알림함, 안 읽은 건수, 팝업, 처리 권한을 만들지 않는다. 쓰는 필드는 모두 같다: `alertType`, `target`(`ROOT`), `occurredAt`, `validUntil`, `priority`, `causeId`, `businessId`, `params`. 중복 기준은 발신 서비스·경보 종류·원인 번호·운영 채널·지자체다(`uq_send_request_ops`, D-NTF-31). 같은 원인을 묶는 일은 발행자가 한다.
@@ -1151,18 +1157,18 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | [Billing 4.3](../billing/Billing_API명세서.md#ev-com-01) | billing | `central.billing.ops-alert-requested` | BIL_CORRECTION_REJECTED, BIL_CHARGE_CONFLICT, BIL_PAYMENT_RESULT_MISMATCH, BIL_REFUND_RESULT_MISMATCH, BIL_WITHDRAWAL_CONFLICT, BIL_CHECK_OVERDUE, BIL_USAGE_MARK_STALE | 확인 건의 원인 번호, 대상 번호, `usage-stale:{기준일}` | URGENT · 24시간(안) |
 | [Payment 4.4](../payment/Payment_API명세서.md#ev-com-01) | payment | `central.payment.ops-alert-requested` | PAY_PAYMENT_UNRESOLVED, PAY_REFUND_UNRESOLVED, PAY_ABNORMAL_CANCEL_UNRESOLVED, PAY_ABNORMAL_CANCELED, PAY_ABNORMAL_CANCEL_REJECTED | `{alertType}:{businessId}` | URGENT · 24시간(안) |
 | [Settlement 4.1](../settlement/Settlement_API명세서.md#ev-com-01) | settlement | `central.settlement.ops-alert-requested` | SET_UNCLOSED_OVERDUE, SET_ANOMALY_ISOLATED | UUIDv7 | `SET_UNCLOSED_OVERDUE`(7일 지난 보류)는 NORMAL, `SET_ANOMALY_ISOLATED`는 URGENT · 24시간(안) |
-| [Mileage 4.2](../mileage/Mileage_API명세서.md#ev-com-01) | mileage | `central.mileage.ops-alert-requested` | MIL_NO_ANNUAL_BUDGET, MIL_REFUND_MISMATCH, MIL_EARN_RECONCILE_EXCLUDED | `NO_ANNUAL_BUDGET:{연월}` 등 업무값 문자열 | URGENT · 24시간(안) |
-| [Prediction 4.4](../prediction/Prediction_API명세서.md#ev-com-01) | 지역 prediction | `{tenantId}.prediction.ops-alert-requested` | PRD_REFRESH_STOPPED, PRD_REFRESH_RECOVERED | UUIDv7(상태 전환마다) | `PRD_REFRESH_STOPPED`는 URGENT, `PRD_REFRESH_RECOVERED`(복구)는 NORMAL · 24시간(안) |
+| [Mileage 4.2](../mileage/Mileage_API명세서.md#ev-com-01) | mileage | `central.mileage.ops-alert-requested` | MIL_NO_ANNUAL_BUDGET, MIL_REFUND_RECONCILE_DELAYED, MIL_REFUND_MISMATCH, MIL_EARN_RECONCILE_EXCLUDED | `NO_ANNUAL_BUDGET:{연월}` 등 업무값 문자열 | URGENT · 24시간(안) |
+| [Prediction 4.4](../prediction/Prediction_API명세서.md#ev-com-01) | 지역 prediction | `{tenantId}.prediction.ops-alert-requested` | PRD_REFRESH_STOPPED, PRD_REFRESH_RECOVERED, PRD_FIRST_REFRESH_FAILED, PRD_EXPORT_FAILED | 발행자 원인 번호 | 중단·첫 예측 실패는 URGENT, 복구·내보내기 실패는 NORMAL · 24시간(안) |
 | [Bike 4.4](../bike/Bike_API명세서.md#ev-com-01) | 지역 bike | `{tenantId}.bike.ops-alert-requested` | BIK_REPAIR_DELAY, BIK_INVALID_RELEASE, BIK_UNKNOWN_BIKE, BIK_BAD_INTAKE | UUIDv7 | URGENT · 최초 요청 후 24시간 미만(확정) |
 | [Integration 4.2](../integration/Integration_API명세서.md#ev-com-01) | 지역 integration | `{tenantId}.integration.ops-alert-requested` | ITG_ASSET_STALLED, ITG_RETRY_EXHAUSTED, ITG_ASSET_UNRESOLVED | UUIDv7 | URGENT · 24시간 |
 | [Account 4.10](../account/Account_API명세서.md#ev-com-01) | account | `central.account.ops-alert-requested` | ACC_DRIVER_STOP_UNRESOLVED, ACC_WITHDRAWAL_UNRESOLVED, ACC_TENANT_FOLLOWUP_FAILED | 중지 요청 번호, 탈퇴 요청 번호, `{지자체 번호}:{상태 변경 번호}` | URGENT · 24시간(안) |
 | [Tenant 4.6](../tenant/Tenant_API명세서.md#ev-com-01) | tenant | `central.tenant.ops-alert-requested` | TNT_UNKNOWN_TENANT_EVENT, TNT_NUMBER_SHORTAGE, TNT_COPY_ACK_MISSING, TNT_NAME_CONFLICT_REPEATED | 받은 이벤트의 `eventId`, `number-shortage`, `{tenantId}:{changeNo}`, `{tenantId}:{정정 infoChangeNo}` | URGENT · 24시간(안) |
 | [Policy 4.5](../policy/Policy_API명세서.md#ev-com-01) | policy | `central.policy.ops-alert-requested` | POL_NOTICE_UNCONFIRMED, POL_TERMINATION_STALLED, POL_RECOVERY_IMPOSSIBLE | 공지 요청의 변경 번호(`change_id`), `termination:{지자체 번호}:{현재 적용 번호}`, `recovery:{지자체 번호}:{현재 적용 번호}` | URGENT · 24시간(안) |
 
-- 경보 종류는 11개 문서에 총 41종이다. notification은 종류마다 따로 처리하지 않고 운영 채널의 문구에 `alertType`, `businessId`, `params`를 그대로 싣는다. 개인정보는 발행자가 넣지 않는다.
+- 경보 종류는 11개 문서에 총 44종이다. notification은 발행자별 종류와 필수값을 확인하고 `alertType`, `businessId`, 허용된 `params` 항목만 운영 경보에 남긴다. 개인정보는 발행자가 넣지 않는다.
 - Bike 4종은 `validUntil`을 `expires_at`에 그대로 기록한다. 최초 요청 시각은 `validUntil`에서 24시간을 뺀 값이다. 경보 조건 발생 시각인 `occurredAt`과 수신 시각을 기산점으로 쓰지 않는다. 모든 채널에서 발송 직전 `현재 시각 < validUntil`을 확인하며 재전송은 기한을 연장하지 않는다.
 - `TNT_NAME_CONFLICT_REPEATED`는 tenant가 정정본 반영 뒤 재발한 경우에만 요청한다. 이전 번호의 지연·중복은 발행 대상에서 제외하고 같은 지자체·정정 번호 경보는 한 번만 처리한다.
-- 기본 운영 채널 장애로 전달되지 않은 것이 확인되면 `priority`가 `URGENT`인 것만 보조 채널로 보낸다(안, D-NTF-44). prediction의 복구 경보(`PRD_REFRESH_RECOVERED`)와 settlement의 7일 지난 보류 경보(`SET_UNCLOSED_OVERDUE`)만 `NORMAL`로 오고 나머지는 `URGENT`라서 그 둘을 뺀 경보가 보조 채널 대상이다(7장).
+- 기본 운영 채널 장애로 전달되지 않은 것이 확인되면 `priority`가 `URGENT`인 것만 보조 채널로 보낸다(안, D-NTF-44). prediction의 복구·자료 내보내기 실패 경보와 settlement의 7일 지난 보류 경보(`SET_UNCLOSED_OVERDUE`)만 `NORMAL`로 오고 나머지는 `URGENT`라서 그 셋을 뺀 경보가 보조 채널 대상이다(7장).
 - field-ops, report, station, simulator, statistics, gateway는 EV-COM-01을 보내지 않는다(추출 결과).
 - `POL_NOTICE_UNCONFIRMED`는 notification의 EV-NTF-01 회신이 5분(안) 동안 없을 때 policy가 낸다. notification이 보류 중인 요청(F-NTF-06 E1)이 이 경보로 드러난다.
 
@@ -1170,7 +1176,7 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 
 | 이벤트·원본 링크 | 발행 서비스 | 토픽 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|---|
-| [EV-ACC-02 세션 종료](../account/Account_API명세서.md#ev-acc-02) | account | `central.account.session-ended` | `accountId`, `sessionId`, `endedAt`. `roleCode`·`reason`은 쓰지 않음 | `session_block`의 PK(계정·세션). 순서 없음 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리. 그 계정·세션의 등록만 해제하고 `session_block`에 남겨 늦은 등록을 막음. 통지가 늦으면 그 사이 푸시가 한 번 갈 수 있음(D-NTF-35). 자연 만료에는 오지 않으므로 절대 만료 시각으로 판단 |
+| [EV-ACC-02 세션 종료](../account/Account_API명세서.md#ev-acc-02) | account | `central.account.session-ended` | `accountId`, `sessionId`, `endedAt`. `roleCode`는 시민·기사 범위 확인에만 사용. 기사의 봉투에는 소속 번호가 올 수 있음 | `session_block`의 PK(계정·세션). 순서 없음 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리. 그 계정·세션의 등록만 해제하고 `session_block`에 남겨 늦은 등록을 막음. 통지가 늦으면 그 사이 푸시가 한 번 갈 수 있음(D-NTF-35). 자연 만료에는 오지 않으므로 절대 만료 시각으로 판단 |
 | [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) | account | `central.account.withdrawal-confirmed`(지역용 `...-region` 토픽은 받지 않음) | `userId`, `withdrawalRequestId`, `confirmedAt` | `account_block`의 PK(계정 = `userId`). 같은 값의 재전송은 같은 결과 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리. 그 계정의 모든 등록을 삭제하고 이후 발송에서 뺌. 세션 정보가 없어도 처리 |
 | [EV-ACC-08 청구 운영 담당자 계정 상태 변경](../account/Account_API명세서.md#ev-acc-08) | account | `central.account.billing-operator-status-changed` | `accountId`, `status`(`ACTIVE`·`STOPPED`), `stateVersion`. `changedAt`은 기록에만 | `billing_operator.state_version`. 계정마다 더 큰 `stateVersion`만 반영. 같은 버전에 다른 `status`가 오면 `is_conflicted`로 두고 팝업을 막음 | F-NTF-03 알림 저장 및 전송 1단계. 개인 알림을 만들지 않음. `STOPPED`이거나 더 큰 버전이면 이전 버전의 남은 팝업을 끝냄. 재개가 먼저 와도 이전 배정을 되살리지 않음. billing이 하루 한 번 대조해 해제한 배정은 EV-BIL-03으로 받는다. 해제로 계정 상태를 추정하지 않는다. notification은 API-ACC-64를 부르지 않음 |
 | [EV-POL-04 공지 요청](../policy/Policy_API명세서.md#ev-pol-04) | policy | `central.policy.notice-requested` | `reservationId`, `versionId`, `changeNo`, `noticeAction`, `documentType`, `tenantId`, `tenantName`, `previousVersionId`, `effectiveAt`, `changeKind`, `summary`, `documentRef`, `removeReason` | `policy_receipt`의 PK(`reservationId`·`versionId`·`changeNo`·`noticeAction`)와 `uq_policy_receipt_step`. 예약마다 더 큰 `changeNo`만 반영. 과거 요청은 `IGNORED` | F-NTF-06 약관·정책 변경 공지 자동 게시·내림. 끝나면 EV-NTF-01로 회신. 회신이 없으면 policy가 같은 업무 키에 새 `eventId`로 다시 보냄 |
@@ -1199,14 +1205,14 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 
 | 예외 흐름 | 결과 |
 |---|---|
-| F-NTF-03 알림 저장 및 전송 E1(필요한 정보 없음) | 저장하지 않고 이벤트 처리를 실패로 둬 공통 규격 4.3의 재시도와 실패 토픽으로 보냄. 수신자를 추정하지 않음. 청구 상태 변경과 해제에는 수신자·기한을 요구하지 않음 |
+| F-NTF-03 알림 저장 및 전송 E1(필요한 정보 없음) | 수신자를 추정하지 않음. 해석할 수 없는 요청은 공통 규격 4.3에 따라 바로 실패 토픽으로 보냄. 청구 배정 정보의 일부 누락은 5.3대로 보류하고 배정·상태보다 앞서 도착한 차액 환불 안내는 재시도함. 청구 상태 변경과 해제에는 수신자·기한을 요구하지 않음 |
 | F-NTF-03 알림 저장 및 전송 E2(알림함 저장 실패) | 그 대상의 `delivery`를 만들지 않음. 이벤트를 다시 처리할 때 중복과 기한을 다시 확인 |
 | F-NTF-03 알림 저장 및 전송 E3(일시 실패·결과 불명) | 미전달이 확인된 것만 `TEMP_FAILED`와 `next_attempt_at`. 결과 불명은 `UNKNOWN`으로 끝내고 다시 보내지 않음. 웹 접속이 끊기거나 팝업을 끄면 `SKIPPED`(`CONNECTION_CLOSED`, `POPUP_OFF`) |
 | F-NTF-03 알림 저장 및 전송 E4(토큰 영구 무효) | `PERM_FAILED`(`TOKEN_INVALID`). 발송 때의 계정·세션·기기·토큰과 같은 현재 등록만 해제(`delivery.token_key`, `registration_revision` 비교) |
 | F-NTF-03 알림 저장 및 전송 E5(유효 시각 도달·공지 게시 종료) | 저장 전이면 저장하지 않음. 저장 뒤면 남은 전달을 `SKIPPED`(`EXPIRED`, `NOTICE_REMOVED`). 저장한 알림은 14일까지 둠 |
 | F-NTF-03 알림 저장 및 전송 E6(등록 정보 누락·만료·종료·교체) | 알림함은 두고 그 기기의 푸시만 `SKIPPED`(`SESSION_INFO_MISSING`, `SESSION_EXPIRED`, `SESSION_ENDED`, `REGISTRATION_REPLACED`, `WITHDRAWN`). 나중에 등록을 고쳐도 이전 푸시를 보내지 않음 |
 | 그 밖의 생략 | 수신 선택 꺼짐 `CHOICE_OFF`, OS 권한 차단 `OS_PERMISSION_DENIED`, 등록 없음 `NOT_REGISTERED`, 웹 미접속 `NOT_CONNECTED`, 청구 버전 불일치 `VERSION_MISMATCH`, 배정 변경 `ASSIGNMENT_CHANGED`, 팝업 수신 범위 불일치 `SCOPE_MISMATCH`, 중요 공지 팝업 제외 `IMPORTANT_NOTICE` |
-| F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E1(계정 또는 종료된 세션을 알 수 없음) | 해제하지 않고 이벤트 처리를 실패로 둠(재시도 뒤 실패 토픽). 탈퇴 확정은 세션 정보 없이 처리 |
+| F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E1(계정 또는 종료된 세션을 알 수 없음) | 해제하지 않고 해석할 수 없는 요청은 바로 실패 토픽으로 보냄. 탈퇴 확정은 세션 정보 없이 처리 |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E2(해제 일시 실패) | 차단 표식(`session_block`·`account_block`)은 이미 커밋돼 있어 그 세션·계정의 새 발송과 재시도를 시작하지 않음. 등록 삭제만 이벤트를 다시 처리해 같은 범위에 다시 함(D-NTF-53) |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 E1(정보 부족·순서 불명·게시 실패) | 기존 게시 상태를 두고 `policy_receipt`를 `PENDING`으로 남김. 회신하지 않음. policy가 같은 업무 키로 다시 보내면 남은 작업만 함 |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 E2(처리 완료·과거 요청) | 기존 결과를 두고 EV-NTF-01만 다시 보냄. 취소됐거나 운영자가 삭제한 글은 다시 올리지 않음 |
@@ -1247,5 +1253,5 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | [제안] 4.2의 제공 서비스별 대상 범위와 5.5의 묶음 회신 번호·항목·누락 복구를 정한다 | EV-NTF-02 | Rental·Billing·FieldOps·Account | 중요 공지 구현 전 |
 | 발송 유효 시각의 값. 운영 중지·종료 안내는 rental·billing 모두 72시간(안), 그 밖의 24시간(안), field-ops 30분(안), mileage 예산 알림의 다음 달 1일(안) | EV-RNT-07, EV-BIL-03, EV-MIL-02, EV-RPT-01~04, EV-FOP-03 | 기획·운영, 각 발행 담당 | 발송 시험 전 |
 | 전달 수준이 (안)인 알림: 뒤늦은 대여 확정, 결제·환불 결과 4종, 도난 보류 재알림의 팝업, EV-ACC-09 기사 계정 중지의 뒤늦은 거절 | 5.3 | 한일, 각 발행 담당 | 기능명세서 5.2 확정 때 |
-| [제안] Bike 포함 긴급 운영 경보의 보조 채널 전환(D-NTF-44). prediction 복구와 settlement의 7일 지난 보류만 `NORMAL`이고 나머지는 `URGENT`라 대부분의 경보에 걸림. ROOT 기본·보조 채널의 매체와 수신처 | EV-COM-01 | 한일, 운영·인프라, 각 발행 담당 | 장애 시험 전 |
+| [제안] Bike 포함 긴급 운영 경보의 보조 채널 전환(D-NTF-44). prediction 복구·자료 내보내기 실패와 settlement의 7일 지난 보류만 `NORMAL`이고 나머지는 `URGENT`라 대부분의 경보에 걸림. ROOT 기본·보조 채널의 매체와 수신처 | EV-COM-01 | 한일, 운영·인프라, 각 발행 담당 | 장애 시험 전 |
 | 만료 정리의 주기와 보존 기간(ERD 6장) | 1.1 | 한일, 개인정보 검토 | 운영 전 |

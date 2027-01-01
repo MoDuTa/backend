@@ -34,6 +34,13 @@ public class ManageWebPreference {
         }
 
         // 끄기와 모든 접속의 대기·재시도 종료는 trg_pref가 같은 트랜잭션에서 처리한다.
+        // 첫 설정 전에도 최초 전달 대상을 잡은 거래(FOR SHARE)가 끝나야 방금 생긴 팝업까지 취소할 수 있다.
+        if (!enabled) {
+            jdbc.sql("""
+                SELECT connection_id FROM web_connection WHERE account_id=? AND closed_at IS NULL
+                ORDER BY connection_id FOR UPDATE
+                """).param(command.getAccountId()).query(String.class).list();
+        }
         jdbc.sql("""
                 INSERT INTO web_preference (account_id, is_popup_enabled) VALUES (?, ?)
                 ON CONFLICT (account_id) DO UPDATE SET is_popup_enabled = EXCLUDED.is_popup_enabled
