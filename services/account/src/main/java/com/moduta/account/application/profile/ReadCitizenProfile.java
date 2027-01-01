@@ -8,6 +8,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.dao.DataAccessException;
@@ -23,6 +24,7 @@ public class ReadCitizenProfile {
     private final JdbcClient jdbc;
     private final PersonalData data;
     private final MigrationAgencies agencies;
+    private final Optional<ApprovedMigrationNotices> notices;
 
     public record LoginMethods(boolean hasPassword, boolean isKakaoLinked, boolean isNaverLinked) {}
 
@@ -68,7 +70,14 @@ public class ReadCitizenProfile {
                 .orElseThrow(ACC_TEMPORARY_UNAVAILABLE::failure);
 
         var migration = migration(userId);
-        // F-ACC-23 개인 안내 승인 범위와 최신 명단의 본인 대조가 확인되기 전에는 종료 안내를 보내지 않는다.
+        List<Notice> approved = List.of();
+        if (migration.available() && notices.isPresent()) {
+            try {
+                approved = notices.get().forCitizen(userId);
+            } catch (DataAccessException e) {
+                migration = Migration.UNAVAILABLE;
+            }
+        }
         return new Result(
                 userId,
                 profile.loginId(),
@@ -77,7 +86,7 @@ public class ReadCitizenProfile {
                 profile.joinedAt(),
                 profile.methods(),
                 migration.sources(),
-                List.of(),
+                approved,
                 migration.available());
     }
 

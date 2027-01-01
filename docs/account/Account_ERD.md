@@ -1241,13 +1241,26 @@ D-ACC-44 · D-ACC-49
 | `expires_at` | timestamptz | N | 없음 | 안내 승인 기한 | 08·23·24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
+| `notice_no` | bigint | Y | 없음 | 개인 안내 승인 순번. 종전 미승인 행은 NULL | 08·23 |
+| `notice_list_version` | bigint | Y | 없음 | 승인 대상 명단 버전 | 08·23 |
+| `notice_end_no` | bigint | Y | 없음 | 승인한 실제 종료 적용 번호 | 08·23 |
+| `org_approval_ref` | varchar(40) | Y | 없음 | 기관 승인권자의 승인 근거 번호 | 08·23 |
+| `privacy_check_ref` | varchar(40) | Y | 없음 | 개인정보 담당의 대상·기한 확인 근거 번호 | 08·23 |
+| `starts_at` | timestamptz | Y | 없음 | 개인 안내 승인 시작 시각 | 08·23 |
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
 | PK | `pk_migration_guidance` | `PRIMARY KEY (request_id)` | 행 식별 | 공통 규격 5장 · 식별 설계안 |
+| CK | `ck_migration_guidance_notice` | 승인 근거 6개는 전부 비우거나 함께 기록. 양수 순번·버전·적용 번호, 서로 다른 두 근거 번호와 시작 시각 < 종료 시각 | 종전 안내의 승인 추정 금지 | F-ACC-08·23 |
 | CHECK | `ck_migration_guidance_tenant_id` | `CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')` | 지자체 001~999 | 공통 규격 1·7.1 |
 | FK | `fk_migration_guidance_migration_request` | `FOREIGN KEY (tenant_id,request_id) REFERENCES migration_request (tenant_id,request_id) ON DELETE RESTRICT` | 종료안내 · 삭제 제한 | D 44 · 관계 제안 |
 | INDEX | `ix_migration_guidance_expiry` | `(expires_at)` | 기한 경과 안내 정리 | D 44 · 색인 제안 |
+
+**개인 안내의 내부 판정** · 운영 중인 API-ACC-21은 빈 목록을 반환한다. 3.30의 `visible_migration_notice`는 명단에서 후보를 찾는 용도다. 시민에게 제공할 수 있는 항목은 별도 `approved_migration_notice`에서 로그인한 회원 번호로 조회한다. 종전 안내 행의 승인 근거는 모두 NULL로 유지한다.
+
+- 명단과 같은 `migration_scope` 행을 잠그고 실제 종료 적용 번호·기관·이관 번호와 검증된 최신 버전을 확인한다. 승인 범위에 없는 번호는 빼고, 승인본의 제출 번호 중 하나라도 대응하지 않으면 전체를 보류한다. 원 등록 하나에 제출 번호가 여러 개여도 안내는 한 건이다.
+- 기관 승인과 개인정보 확인을 함께 반영한 순번이 최신 대조를 통과해야 한다. 승인 시작부터 승인 종료·회원별 보관 만료·최신 확인 기한 중 가장 이른 시각 전까지 유효하다. 개시 시각·보관 연수가 없으면 숨긴다. 등록 원천과 현재 회원이 같고 보류·탈퇴가 없어야 하며 완료 통지가 없으면 현재 프로필과 해당 검사 판을 대조한다.
+- 철회나 순번 충돌·누락 시 해당 범위의 안내 행을 지우고 명단 증빙은 유지한다. 같은 변경의 재전송으로 확인 기한을 늘리지 않는다. 확인 기한 경과는 정리 작업을 기다리지 않고 조회 조건에서 제외한다.
 
 ### 3.18 cleanup_run
 
@@ -1626,10 +1639,15 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 | `verified_at` | timestamptz | Y | 없음 | 최신 검증 완료 시각 | 08·23·24·29 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 5장 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 5장 |
+| `notice_no` | bigint | N | 0 | 순서대로 처리한 개인 안내 변경 순번. 최초 0 | 08·23 |
+| `notice_seen_no` | bigint | N | 0 | 확인한 최대 변경 순번. 누락 중에는 안내 차단 | 08·23 |
+| `notice_hash` | varchar(64) | Y | 없음 | 마지막 변경 내용 대조값. 미수신·차단 시 NULL | 08·23 |
+| `notice_checked_until` | timestamptz | Y | 없음 | 최신 순번 대조의 유효 기한. 미확인·차단 시 NULL | 08·23 |
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 동작 및 조회 | 근거² |
 |---|---|---|---|---|
 | PK | `pk_migration_scope` | `PRIMARY KEY (tenant_id,migration_id)` | 지역 내 이관 범위 식별 | D 56 · 구현 제안 |
+| CK | `ck_migration_scope_notice` | 처리 순번은 수신한 최대 순번 이하. 누락 중에는 대조값을 둘 수 없고 최신 확인 기한에는 대조값 필수 | 순번 누락 시 안내 차단 | F-ACC-08·23 |
 | FK | `fk_migration_scope_migration_agency` | `FOREIGN KEY (tenant_id,legacy_org_id) REFERENCES migration_agency (tenant_id,legacy_org_id) ON DELETE RESTRICT` | 기관 승인 기한 연결 | D 56 · 구현 제안 |
 | CK | `ck_migration_scope_list` | `CHECK (list_status IN ('MISSING','PENDING','VERIFIED','CONFLICT','PURGED') AND (list_status='VERIFIED')=(verified_at IS NOT NULL) AND ((list_status='MISSING' AND num_nonnulls(end_applied_no,list_version,total_count,list_hash)=0) OR (list_status<>'MISSING' AND num_nonnulls(end_applied_no,list_version,total_count)=3 AND end_applied_no BETWEEN 1 AND 9007199254740991 AND list_version BETWEEN 1 AND 9007199254740991 AND total_count>=0 AND ((list_status='PURGED' AND list_hash IS NULL) OR (list_status<>'PURGED' AND list_hash IS NOT NULL AND list_hash ~ '^[0-9a-f]{64}$')))))` | 미수신과 0건 구별. 파기 후 대조값 제거 | D 56 · 구현 제안 |
 | CK | `ck_migration_scope_ids` | `CHECK (btrim(migration_id)<>'' AND btrim(legacy_org_id)<>'')` | 빈 범위 금지 | D 56 · 구현 제안 |
@@ -1664,6 +1682,7 @@ D-ACC-44 · D-ACC-49 · D-ACC-56
 - API-ACC-61 최초 검사 때 기관과 이관 번호를 고정한다. API-ACC-77은 실제 종료 번호를 먼저 확인하고 같은 스냅숏에서 `handover_scope`와 `handover_proof`를 읽는다. 범위 누락을 0건으로 대체하지 않는다.
 - API-ACC-78은 `accept_guidance`로 범위를 잠그고 최신 명단을 전량 교체한다. 운영 종료로 닫힌 건은 확정 연결 이력(`final_result`가 CREATED 또는 LINKED)이 있을 때만 이후 명단에서도 인정한다. 중복 접수는 지자체·기관·이관·원천·검사 판·자료 참조로 유일한 원 등록의 현재 연결이나 운영 종료 근거를 검증한다. 대조값 파기 뒤에는 같은 판·자료 참조를 확인할 양쪽 접수 기록이 필요하다. 자료 참조 오류 접수는 기대값이 일치해도 제외한다. 원 등록당 한 행으로 안내하며 제출 번호와 명단 건수는 별도로 보존한다. 철회·탈퇴·근거 부족, 계정 없이 닫힌 대기·보류 건과 보관 기한에 도달한 첫 로그인 전 건은 제외한다. 만료 처리가 아직 실행되지 않았어도 같은 기준을 적용한다. 연결 미확인은 PENDING, 같은 버전 충돌은 CONFLICT로 커밋한 뒤 응답한다. 이전 버전으로 되돌리지 않는다. 파기 때 대상 행과 대조값을 지우고 PURGED를 남긴다.
 - API-ACC-21은 `visible_migration_notice`에서 로그인한 본인의 안내만 읽는다. 최신 검증 완료·실제 종료·본인 연결·미탈퇴·기관 승인 기한을 모두 확인한다. 승인 철회 시 안내 행을 즉시 삭제한다.
+  - 이 후보만으로 개인 안내를 허용하지 않는다. 운영 공개 전까지의 제한과 두 승인 근거·최신 순번을 추가로 검증하는 조회는 3.17을 따른다.
 
 ### 3.31 phone_key_epoch
 
