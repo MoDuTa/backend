@@ -65,14 +65,19 @@ public class ReportSignatureMismatch {
     public ReportSignatureMismatchResult execute(ReportSignatureMismatchCommand command) {
         List<SignedValue> responses = decode(command.getCandidates());
         withdrawals.lockUser(command.getUserId());
-        RentTicket ticket = tickets.find(command.getRentRequestId())
+        // 시도권은 보고보다 먼저 지워지므로 이미 받은 보고인지부터 본다(E7)
+        Optional<ReportSignatureMismatchResult> first = reports.find(
+                        command.getRentRequestId(), command.getUserId(), command.getBikeNo())
+                .map(stored -> new ReportSignatureMismatchResult(
+                        stored.reportId(), stored.recheckResult(), stored.isCounted()));
+        return first.orElseGet(() -> receive(findTicket(command), command.getCandidates(), responses));
+    }
+
+    private RentTicket findTicket(ReportSignatureMismatchCommand command) {
+        return tickets.find(command.getRentRequestId())
                 .filter(found -> found.userId().equals(command.getUserId())
                         && found.bikeNo().equals(command.getBikeNo()))
                 .orElseThrow(() -> new BusinessException(RentalErrorCode.RNT_NOT_OWNER));
-        Optional<ReportSignatureMismatchResult> first = reports.find(ticket.rentRequestId())
-                .map(stored -> new ReportSignatureMismatchResult(
-                        stored.reportId(), stored.recheckResult(), stored.isCounted()));
-        return first.orElseGet(() -> receive(ticket, command.getCandidates(), responses));
     }
 
     private ReportSignatureMismatchResult receive(

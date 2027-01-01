@@ -24,6 +24,7 @@ import com.moduta.rental.regional.application.field.FieldSetup;
 import com.moduta.rental.regional.application.field.dto.ApplyRepairCompletionCommand;
 import com.moduta.rental.regional.application.rent.RentScenario;
 import com.moduta.rental.regional.application.rent.RentTest;
+import com.moduta.rental.regional.application.withdrawal.CleanWithdrawnUser;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.copy.BikeSnapshot;
 import com.moduta.rental.regional.domain.device.RecheckResult;
@@ -56,6 +57,9 @@ class ReportSignatureMismatchTest {
 
     @Autowired
     ApplyBikeChange applyBikeChange;
+
+    @Autowired
+    CleanWithdrawnUser cleanWithdrawnUser;
 
     @Autowired
     RentTicketRepository tickets;
@@ -139,6 +143,19 @@ class ReportSignatureMismatchTest {
         assertThat(reportBy(USER).isCounted()).isTrue();
 
         assertThat(fixture.count("usage_restriction")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-RNT-17 3단계, F-RNT-27 탈퇴해 회원 번호를 지운 보고는 세지 않는다")
+    void ignoresWithdrawnUser() {
+        reportBy(USER);
+        cleanWithdrawnUser.execute(USER, "W1", now());
+
+        reportBy(OTHER_USER);
+        assertThat(fixture.count("usage_restriction")).isZero();
+
+        reportBy(THIRD_USER);
+        assertThat(fixture.count("usage_restriction")).isOne();
     }
 
     @ParameterizedTest
@@ -265,6 +282,23 @@ class ReportSignatureMismatchTest {
     }
 
     @Test
+    @DisplayName("F-RNT-17 E4 확인할 수 없거나(E5) 늦게 도착한(E6) 반복 보고도 이상 건을 남긴다")
+    void leavesRepeatedWhenNotCountable() {
+        String old = reports.ticket(USER, BIKE, now().minusDays(1));
+        reportOn(BIKE_2, BIKE_3);
+        String silent = reports.ticket(USER, BIKE, now());
+
+        reportSignatureMismatch.execute(report(USER, BIKE, old, wrong));
+        reportSignatureMismatch.execute(report(USER, BIKE, silent, wrong, null));
+
+        assertThat(fixture.jdbc()
+                        .sql("SELECT related_id FROM anomaly WHERE anomaly_type = 'SIGNATURE_REPEAT'")
+                        .query(String.class)
+                        .list())
+                .containsExactlyInAnyOrder(old, silent);
+    }
+
+    @Test
     @DisplayName("F-RNT-17 E4 이미 보고한 2대를 다시 보고한 것은 반복 보고가 아니고, 하루가 지나면 다시 센다")
     void countsSameBikesAgain() {
         reportOn(BIKE, BIKE_2);
@@ -360,6 +394,19 @@ class ReportSignatureMismatchTest {
         assertThat(reportSignatureMismatch.execute(report(USER, BIKE, id, signedBy(device))))
                 .isEqualTo(first);
         assertThat(fixture.count("signature_mismatch_report")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-RNT-17 E7·E2 시도권이 지워진 뒤에도 본인의 같은 보고에는 처음 결과를 돌려주고, 다른 이용자나 다른 자전거는 거절한다")
+    void returnsFirstResultWithoutTicket() {
+        String id = reports.ticket(USER, BIKE, now());
+        ReportSignatureMismatchResult first = reportSignatureMismatch.execute(report(USER, BIKE, id, wrong));
+        fixture.jdbc().sql("DELETE FROM rent_ticket").update();
+
+        assertThat(reportSignatureMismatch.execute(report(USER, BIKE, id, wrong)))
+                .isEqualTo(first);
+        assertRejected(() -> reportSignatureMismatch.execute(report(OTHER_USER, BIKE, id, wrong)));
+        assertRejected(() -> reportSignatureMismatch.execute(report(USER, BIKE_2, id, wrong)));
     }
 
     @ParameterizedTest

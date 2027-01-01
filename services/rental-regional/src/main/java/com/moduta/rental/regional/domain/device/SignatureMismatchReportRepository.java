@@ -19,12 +19,15 @@ public class SignatureMismatchReportRepository {
     /** 이미 받은 보고의 결과 */
     public record Stored(long reportId, RecheckResult recheckResult, boolean isCounted) {}
 
-    public Optional<Stored> find(String rentRequestId) {
+    /** 그 이용자가 그 자전거를 그 대여 요청으로 이미 보고한 것 */
+    public Optional<Stored> find(String rentRequestId, String userId, String bikeNo) {
         return jdbc.sql("""
                 SELECT report_id, recheck_result, is_counted FROM signature_mismatch_report
-                WHERE rent_request_id = :rentRequestId
+                WHERE rent_request_id = :rentRequestId AND user_id = :userId AND bike_no = :bikeNo
                 """)
                 .param("rentRequestId", rentRequestId)
+                .param("userId", userId)
+                .param("bikeNo", bikeNo)
                 .query((rs, row) -> new Stored(
                         rs.getLong("report_id"),
                         RecheckResult.valueOf(rs.getString("recheck_result")),
