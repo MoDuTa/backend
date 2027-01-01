@@ -10,11 +10,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.tenant.TenantStatus;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.policy.application.consent.BlockWithdrawnConsent;
 import com.moduta.policy.application.consent.ClearSignupConsent;
 import com.moduta.policy.application.consent.ReadConsentHistory;
 import com.moduta.policy.application.consent.RecordConsent;
 import com.moduta.policy.application.operating.ApplyTenantStatus;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -419,6 +421,25 @@ class ConsentHistoryIntegrationTest {
         read("b")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].signupRequestId").value("b-1"));
+    }
+
+    @Test
+    @DisplayName("F-POL-03·15 종료 대조 중인 문서가 있어도 탈퇴 차단 뒤에는 회원 이력 전체를 숨긴다")
+    void hidesCheckingDocumentsAfterWithdrawal(@Autowired BlockWithdrawnConsent block) throws Exception {
+        signup("a", "a-1");
+        jdbc.sql("UPDATE tenant_snapshot SET is_end_pending=true WHERE tenant_id='001'")
+                .update();
+        read("a")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].documents[1].versionCheckStatus").value("CHECKING"));
+
+        block.execute("a", "withdrawal-a", OffsetDateTime.now(ZoneOffset.UTC));
+
+        read("a").andExpect(status().isOk()).andExpect(jsonPath("$.data").isEmpty());
+        assertThat(jdbc.sql("SELECT count(*) FROM consent_choice WHERE signup_request_id='a-1'")
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
     }
 
     @Test

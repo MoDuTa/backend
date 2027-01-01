@@ -26,7 +26,7 @@ public class ReadConsentHistory {
                                  ORDER BY c.item_code) AS items
                 FROM consent_request r JOIN consent_choice c USING (signup_request_id)
                 WHERE r.account_id = :account AND r.status = 'RECORDED'
-                  AND NOT EXISTS (SELECT FROM withdrawal_cleanup WHERE block_key = member_guard_key(:account))
+                  AND NOT consent_blocked(:account)
                 GROUP BY r.signup_request_id, r.agreed_at, c.tenant_id, c.version_id
             ), tenant_state AS (
                 SELECT tenant_id, tenant_name,
