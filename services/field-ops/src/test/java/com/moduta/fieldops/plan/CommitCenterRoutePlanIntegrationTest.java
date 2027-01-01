@@ -402,6 +402,249 @@ class CommitCenterRoutePlanIntegrationTest {
         assertThat(blocked.planVersion()).isEqualTo(3L);
     }
 
+    @Test
+    @DisplayName(
+            "F-FOP-09, ERD 3.9·3.17, D-FOP-37: 보존 방문 순서 유지, 기사 간 task_id 유지·동일 assign_seq, 재사용 방문 자전거 이동·RELEASED 재활성화, recalc_done_seq를 검증한다")
+    void verifiesPreservedOrderTaskIdTransferBikeReactivationAndRecalcDoneSeq() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        OffsetDateTime scheduledDep = now.plusMinutes(20);
+        jdbc.sql("update driver_session set scheduled_departure_at = :dep where session_id = :sid")
+                .param("dep", scheduledDep, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("sid", SESSION_1)
+                .update();
+        jdbc.sql("insert into center_state(center_id, recalc_requested_seq) values (:center, 10)")
+                .param("center", CENTER_A)
+                .update();
+
+        // 1) 초기 배치: DRIVER_1 [S2(1), S3(2), S1(3, 고장 Z)], DRIVER_2 [S2(1, 고장 X·Y), S1(2, 수거 5)]
+        var r1 = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                0L,
+                5L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(),
+                Map.of(S1, "AI_TARGET", S2, "AI_TARGET", S3, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S2,
+                                                scheduledDep.plusMinutes(5),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "d1-s2", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S3,
+                                                scheduledDep.plusMinutes(10),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "d1-s3", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S1,
+                                                scheduledDep.plusMinutes(15),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "d1-s1",
+                                                        TaskWorkType.BROKEN_RECOVER,
+                                                        1,
+                                                        2,
+                                                        List.of("001-000403"))))),
+                                scheduledDep),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S2,
+                                                now.plusMinutes(5),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "d2-s2",
+                                                        TaskWorkType.BROKEN_RECOVER,
+                                                        2,
+                                                        2,
+                                                        List.of("001-000401", "001-000402")))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S1,
+                                                now.plusMinutes(12),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "d2-s1", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of())))))),
+                List.of()));
+        assertThat(r1.status()).isEqualTo(CommitStatus.COMMITTED);
+        assertThat(jdbc.sql("select recalc_done_seq from center_state where center_id = ?")
+                        .param(CENTER_A)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(5L);
+        assertThat(jdbc.sql("select last_plan_departure_at from driver_session where session_id = ?")
+                        .param(SESSION_1)
+                        .query(OffsetDateTime.class)
+                        .single()
+                        .toInstant())
+                .isEqualTo(scheduledDep.toInstant());
+
+        String originalS1CollectTaskId = jdbc.sql(
+                        "select task_id from visit_task where station_id = ? and work_type = 'NORMAL_COLLECT' and status = 'OPEN'")
+                .param(S1)
+                .query(String.class)
+                .single();
+
+        // 2) 보존 방문 순서 검증: S3만 잔량 P 불일치로 보존되어도 DRIVER_1 순서는 S2(1), S3(2), S1(3) 유지
+        //    + 재사용 방문 간 자전거 이동: DRIVER_2 [401, 402] -> [402], DRIVER_1 S1 [403] -> [403, 401]
+        //    + 기사 간 작업 이동: S1 수거 5대를 DRIVER_2 -> DRIVER_1로 옮기면 동일 task_id·동일 assign_seq로 RELEASE+ASSIGN
+        var r2 = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                1L,
+                8L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(
+                        new StationWorkKey(S2, TaskWorkType.NORMAL_COLLECT), 5,
+                        new StationWorkKey(S3, TaskWorkType.NORMAL_COLLECT), 99, // P 불일치 -> S3 보존
+                        new StationWorkKey(S1, TaskWorkType.BROKEN_RECOVER), 1,
+                        new StationWorkKey(S2, TaskWorkType.BROKEN_RECOVER), 2,
+                        new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 5),
+                Map.of(S1, "AI_TARGET", S2, "AI_TARGET", S3, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S2,
+                                                now.plusMinutes(5),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "d1-s2", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S3,
+                                                now.plusMinutes(10),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "d1-s3", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S1,
+                                                now.plusMinutes(15),
+                                                false,
+                                                List.of(
+                                                        new ValidatedTask(
+                                                                "d1-s1-b",
+                                                                TaskWorkType.BROKEN_RECOVER,
+                                                                2,
+                                                                2,
+                                                                List.of("001-000403", "001-000401")),
+                                                        new ValidatedTask(
+                                                                "d1-s1-c",
+                                                                TaskWorkType.NORMAL_COLLECT,
+                                                                5,
+                                                                3,
+                                                                List.of()))))),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S2,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "d2-s2", TaskWorkType.BROKEN_RECOVER, 1, 2, List.of("001-000402"))))))),
+                List.of()));
+        assertThat(r2.status()).isEqualTo(CommitStatus.COMMITTED);
+        assertThat(r2.preservedStations()).contains(S3);
+
+        // DRIVER_1 방문 순서가 S2(1) -> S3(2) -> S1(3)으로 유지됨
+        List<String> d1Order = jdbc.sql(
+                        "select station_id from visit where driver_id = ? and status = 'PLANNED' order by visit_seq")
+                .param(DRIVER_1)
+                .query(String.class)
+                .list();
+        assertThat(d1Order).containsExactly(S2, S3, S1);
+
+        // 001-000401이 DRIVER_1의 S1 작업에 PENDING으로 정상 인계됨
+        assertThat(jdbc.sql("select count(*) from task_bike where bike_no = '001-000401' and status = 'PENDING'")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(1L);
+
+        // 기사 간 재배정: S1 수거 task_id가 그대로 유지되고 동일 assign_seq=1로 DRIVER_2(RELEASE) + DRIVER_1(ASSIGN) 기록
+        String movedTaskId = jdbc.sql(
+                        "select task_id from visit_task where station_id = ? and work_type = 'NORMAL_COLLECT' and status = 'OPEN'")
+                .param(S1)
+                .query(String.class)
+                .single();
+        assertThat(movedTaskId).isEqualTo(originalS1CollectTaskId);
+        List<String> transferChanges = jdbc.sql(
+                        "select driver_id || ':' || change_type || ':' || assign_seq from task_assignment_change where task_id = ? order by driver_id")
+                .param(originalS1CollectTaskId)
+                .query(String.class)
+                .list();
+        assertThat(transferChanges).containsExactlyInAnyOrder(DRIVER_2 + ":RELEASE:1", DRIVER_1 + ":ASSIGN:1");
+
+        // 3) RELEASED 재활성화 검증: DRIVER_2 S2 [402] -> [401, 402]로 복귀(DRIVER_1에서 401 제거) 시 401이 다시 PENDING으로 복원
+        var r3 = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                2L,
+                9L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(
+                        new StationWorkKey(S2, TaskWorkType.NORMAL_COLLECT), 5,
+                        new StationWorkKey(S3, TaskWorkType.NORMAL_COLLECT), 5,
+                        new StationWorkKey(S1, TaskWorkType.BROKEN_RECOVER), 2,
+                        new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 5,
+                        new StationWorkKey(S2, TaskWorkType.BROKEN_RECOVER), 1),
+                Map.of(S1, "AI_TARGET", S2, "AI_TARGET", S3, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S1,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "d1-s1-b",
+                                                TaskWorkType.BROKEN_RECOVER,
+                                                1,
+                                                2,
+                                                List.of("001-000403")))))),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S2,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "d2-s2",
+                                                TaskWorkType.BROKEN_RECOVER,
+                                                2,
+                                                2,
+                                                List.of("001-000401", "001-000402"))))))),
+                List.of()));
+        assertThat(r3.status()).isEqualTo(CommitStatus.COMMITTED);
+        long d2PendingBikes =
+                jdbc.sql("""
+                select count(*)
+                  from task_bike tb
+                  join visit_task vt on vt.task_id = tb.task_id
+                  join visit v on v.visit_id = vt.visit_id
+                 where v.driver_id = ?
+                   and v.station_id = ?
+                   and tb.status = 'PENDING'
+                """).param(DRIVER_2).param(S2).query(Long.class).single();
+        assertThat(d2PendingBikes).isEqualTo(2L);
+    }
+
     private void insertStation(String stationId, double lat, double lon) {
         jdbc.sql("""
                 insert into station_copy(
