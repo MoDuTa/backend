@@ -115,14 +115,22 @@ class RegionalRentalClientAdapter implements RegionalRentalPort {
                     return FetchResult.failed();
                 }
                 String rentalId = textOrNull(item, "rentalId");
-                String userId = textOrNull(item, "userId");
+                JsonNode userIdNode = item.path("userId");
+                String userId;
+                if (userIdNode.isNull()) {
+                    // 탈퇴 확정 회원의 대여는 API-RNT-41 계약상 userId가 null로 온다(Rent D-RNT-222, D-STT-22).
+                    userId = null;
+                } else if (userIdNode.isString() && !userIdNode.asString().isBlank()) {
+                    userId = userIdNode.asString();
+                } else {
+                    return FetchResult.failed();
+                }
                 Instant startedAt = parseInstant(item.path("startedAt"));
                 JsonNode noChargeNode = item.path("isNoCharge");
                 JsonNode corrNode = item.path("isCorrection");
                 if (rentalId == null
                         || !rentalId.startsWith(expectedPrefix)
                         || rentalId.length() > 40
-                        || userId == null
                         || startedAt == null
                         || !noChargeNode.isBoolean()
                         || !corrNode.isBoolean()) {
