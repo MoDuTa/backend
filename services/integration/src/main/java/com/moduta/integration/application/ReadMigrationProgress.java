@@ -95,11 +95,12 @@ public class ReadMigrationProgress {
     public PageResponse<Item> execute(String user, String region, @Nullable String cursor, int size) {
         if (!permission.region().equals(region)) throw ITG_FORBIDDEN.failure();
         long now = clock.millis();
-        long limit = now + CURSOR_LIFETIME;
+        long latestExpiry = now + CURSOR_LIFETIME;
         var position = cursors.decode(cursor, Position.class, API, user, region, size);
         String after = position == null ? null : position.key();
-        long expiresAt = position == null ? limit : position.expiresAtMillis();
-        if (position != null && (expiresAt <= now || expiresAt > limit || after == null || !after.contains("\u0001")))
+        long expiresAt = position == null ? latestExpiry : position.expiresAtMillis();
+        if (position != null
+                && (expiresAt <= now || expiresAt > latestExpiry || after == null || !after.contains("\u0001")))
             throw ITG_INVALID_CURSOR.failure();
         String state = db.sql(
                         "select case when scheduled_status='ENDED' and scheduled_at<=now() then 'ENDED' else status end from tenant_state where singleton_id=1")
