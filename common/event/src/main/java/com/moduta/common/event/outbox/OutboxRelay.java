@@ -1,6 +1,7 @@
 package com.moduta.common.event.outbox;
 
 import com.moduta.common.event.RetrySchedule;
+import com.moduta.common.event.outbox.OutboxStore.EventTypes;
 import com.moduta.common.event.outbox.OutboxStore.Row;
 import com.moduta.common.event.topic.TopicProperties;
 import io.micrometer.core.instrument.Counter;
@@ -35,6 +36,8 @@ import tools.jackson.databind.util.RawValue;
 /**
  * 아웃박스에 쌓인 이벤트를 Kafka로 보낸다(디렉터리 설계 4.12).
  *
+ * <p>{@code moduta.outbox.separate-types}에 적은 종류는 전용 스레드가 맡는다. 나머지가 아무리 쌓여도 기다리지 않고, 한쪽이 Kafka에서 막혀도 다른 쪽은 계속 보낸다.
+ *
  * <p>pod마다 돌고, 줄을 잠근 채 보내므로 같은 줄을 두 pod가 함께 보내지 않는다. 보낸 뒤 커밋하기 전에 죽으면 다시 보낼 수 있다. 중복은 받는 쪽이 거른다.
  */
 final class OutboxRelay implements SmartLifecycle {
@@ -43,6 +46,9 @@ final class OutboxRelay implements SmartLifecycle {
 
     /** 토픽이 실패한 뒤 나머지를 이어 보내는 시간(안). 회차를 시작한 때부터 세면 막힌 토픽을 기다리다 다 써 정상 토픽을 보내지 못한다. */
     private static final Duration AFTER_FAILURE = Duration.ofSeconds(10);
+
+    /** 멈출 때 하던 회차를 기다리는 시간(안). 스레드가 둘이어도 합쳐서 이만큼만 기다린다(디렉터리 설계 7.8). */
+    private static final Duration STOP_TIMEOUT = Duration.ofSeconds(10);
 
     private final OutboxStore store;
     private final KafkaTemplate<String, String> kafka;
@@ -54,7 +60,7 @@ final class OutboxRelay implements SmartLifecycle {
     private final boolean autoStartup;
     private final Counter failures;
 
-    private volatile @Nullable ScheduledExecutorService worker;
+    private volatile List<ScheduledExecutorService> workers = List.of();
     private volatile boolean isStopping;
 
     OutboxRelay(
@@ -79,18 +85,28 @@ final class OutboxRelay implements SmartLifecycle {
                 .register(meters);
     }
 
+    /** 따로 보낼 종류를 뺀 나머지를 보낸다. */
+    void relay() {
+        relay(new EventTypes(properties.separateTypes(), true));
+    }
+
+    /** 따로 보낼 종류만 보낸다. */
+    void relaySeparateTypes() {
+        relay(new EventTypes(properties.separateTypes(), false));
+    }
+
     /**
      * 지금 보낼 수 있는 것을 모두 보낸다. 실패한 토픽은 다음 회차로 넘겨 다른 토픽의 이벤트가 밀리지 않게 한다.
      *
      * <p>실패한 토픽이 있으면 보낼 것이 남아도 회차를 끝낸다. 다른 토픽의 이벤트가 끊이지 않아도 실패한 토픽을 다시 해 보기 위해서다.
      */
-    void relay() {
+    private void relay(EventTypes types) {
         Set<String> failedTopics = new HashSet<>();
         Instant lastFailedAt = clock.instant();
         boolean hasMore = true;
         while (hasMore && !isStopping) {
             int failedBefore = failedTopics.size();
-            hasMore = Boolean.TRUE.equals(transaction.execute(status -> relayBatch(failedTopics)));
+            hasMore = Boolean.TRUE.equals(transaction.execute(status -> relayBatch(types, failedTopics)));
             if (failedTopics.size() > failedBefore) {
                 lastFailedAt = clock.instant();
             } else if (!failedTopics.isEmpty() && !clock.instant().isBefore(lastFailedAt.plus(AFTER_FAILURE))) {
@@ -105,8 +121,8 @@ final class OutboxRelay implements SmartLifecycle {
      * @param failedTopics 이번 회차에 실패한 토픽. 새로 실패한 토픽을 더한다
      * @return 이어서 더 볼 것이 있는지
      */
-    private boolean relayBatch(Set<String> failedTopics) {
-        List<Row> rows = store.lockDue(clock.instant(), failedTopics, properties.batchSize());
+    private boolean relayBatch(EventTypes types, Set<String> failedTopics) {
+        List<Row> rows = store.lockDue(clock.instant(), types, failedTopics, properties.batchSize());
         Map<Row, CompletableFuture<?>> sending = new LinkedHashMap<>();
         for (Row row : rows) {
             try {
@@ -118,7 +134,10 @@ final class OutboxRelay implements SmartLifecycle {
                 break;
             }
         }
-        kafka.flush();
+        // flush는 다른 스레드가 보내던 것까지 기다린다. 스레드가 둘이면 한쪽이 막혀도 다른 쪽이 멈추지 않게, 각자 보낸 것만 아래에서 기다린다
+        if (properties.separateTypes().isEmpty()) {
+            kafka.flush();
+        }
         List<UUID> sent = new ArrayList<>();
         for (Map.Entry<Row, CompletableFuture<?>> entry : sending.entrySet()) {
             try {
@@ -181,17 +200,26 @@ final class OutboxRelay implements SmartLifecycle {
     @Override
     public void start() {
         isStopping = false;
-        ScheduledExecutorService started = Executors.newSingleThreadScheduledExecutor(
-                Thread.ofPlatform().name("outbox-relay").daemon().factory());
+        List<ScheduledExecutorService> started = new ArrayList<>();
+        started.add(startWorker("outbox-relay", this::relay));
+        if (!properties.separateTypes().isEmpty()) {
+            started.add(startWorker("outbox-relay-separate", this::relaySeparateTypes));
+        }
+        workers = List.copyOf(started);
+    }
+
+    private ScheduledExecutorService startWorker(String threadName, Runnable round) {
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().name(threadName).daemon().factory());
         long interval = properties.pollInterval().toMillis();
-        var unused = started.scheduleWithFixedDelay(this::relaySafely, interval, interval, TimeUnit.MILLISECONDS);
-        worker = started;
+        var unused = worker.scheduleWithFixedDelay(() -> relaySafely(round), interval, interval, TimeUnit.MILLISECONDS);
+        return worker;
     }
 
     /** 예외가 새면 예약이 끊긴다. DB가 잠깐 안 되는 때에도 다음 회차는 돈다. */
-    private void relaySafely() {
+    private static void relaySafely(Runnable round) {
         try {
-            relay();
+            round.run();
         } catch (Throwable e) {
             log.error("아웃박스를 읽거나 고치지 못했습니다. 다음 회차에 다시 합니다", e);
         }
@@ -200,25 +228,25 @@ final class OutboxRelay implements SmartLifecycle {
     @Override
     public void stop() {
         isStopping = true;
-        ScheduledExecutorService running = worker;
-        worker = null;
-        if (running == null) {
-            return;
-        }
-        running.shutdown();
+        List<ScheduledExecutorService> running = workers;
+        workers = List.of();
+        running.forEach(ScheduledExecutorService::shutdown);
+        long deadline = System.nanoTime() + STOP_TIMEOUT.toNanos();
         try {
-            if (!running.awaitTermination(10, TimeUnit.SECONDS)) {
-                running.shutdownNow();
+            for (ScheduledExecutorService worker : running) {
+                if (!worker.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    worker.shutdownNow();
+                }
             }
         } catch (InterruptedException e) {
-            running.shutdownNow();
+            running.forEach(ScheduledExecutorService::shutdownNow);
             Thread.currentThread().interrupt();
         }
     }
 
     @Override
     public boolean isRunning() {
-        return worker != null;
+        return !workers.isEmpty();
     }
 
     @Override

@@ -674,7 +674,7 @@ COMMENT ON COLUMN user_report.reported_at IS 'report가 저장한 신고 시각.
 COMMENT ON COLUMN user_report.content IS '신고 내용 [F-RNT-07]';
 COMMENT ON COLUMN user_report.latitude IS '신고 위치(위도). 반납 확인 실패는 필수 [F-RNT-06·07]';
 COMMENT ON COLUMN user_report.longitude IS '신고 위치(경도) [F-RNT-06·07]';
-COMMENT ON COLUMN user_report.locked_station_id IS '이용자가 잠갔다고 알린 대여소 [F-RNT-06·07]';
+COMMENT ON COLUMN user_report.locked_station_id IS '이용자가 잠갔다고 알린 대여소. 받은 번호 그대로라 대여소 사본에 없는 번호일 수 있음(D-RNT-106) [F-RNT-06·07]';
 COMMENT ON COLUMN user_report.is_theft_hold IS '이 신고로 도난 보류를 걸었는지 [F-RNT-05·06·18]';
 COMMENT ON COLUMN user_report.is_slot_released IS '이 신고로 이용자 선점 자리를 비웠는지. 24시간 3회 제한의 집계 대상 [F-RNT-05]';
 COMMENT ON COLUMN user_report.status IS '상태 [F-RNT-05·06·07·29]';
@@ -815,7 +815,7 @@ CREATE TABLE station_copy (
     CONSTRAINT pk_station_copy PRIMARY KEY (station_id)
 );
 COMMENT ON TABLE station_copy IS '대여소 사본. station이 원본';
-COMMENT ON COLUMN station_copy.station_id IS '대여소 번호 [F-RNT-03·24·26]';
+COMMENT ON COLUMN station_copy.station_id IS '대여소 번호 [F-RNT-03·06·07·24·25·26]';
 COMMENT ON COLUMN station_copy.station_version IS '대여소 버전. 더 큰 값만 반영 [F-RNT-26]';
 COMMENT ON COLUMN station_copy.latitude IS '등록 위도. 반납 GPS와 비교 [F-RNT-03]';
 COMMENT ON COLUMN station_copy.longitude IS '등록 경도 [F-RNT-03]';
@@ -917,7 +917,7 @@ COMMENT ON COLUMN tenant_snapshot.cleanup_completed_at IS '정리 완료 시각.
 COMMENT ON COLUMN tenant_snapshot.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_snapshot.updated_at IS '최종 변경 시각';
 
--- 3.31  거절한 사본 한 건을 원본에 물은 시각
+-- 3.31  판정을 막았거나 신고받은 사본 한 건을 원본에 물은 시각
 CREATE TABLE copy_sync_request (
     target_type                         varchar(10) NOT NULL,
     target_id                           varchar(40) NOT NULL,
@@ -926,10 +926,10 @@ CREATE TABLE copy_sync_request (
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_copy_sync_request PRIMARY KEY (target_type, target_id)
 );
-COMMENT ON TABLE copy_sync_request IS '거절한 사본 한 건을 원본에 물은 시각';
-COMMENT ON COLUMN copy_sync_request.target_type IS '대상 종류 [F-RNT-01·03·24·26]';
-COMMENT ON COLUMN copy_sync_request.target_id IS '대상 번호. 자전거 식별번호, 대여소 번호. 정책은 ''POLICY'' [F-RNT-01·03·24·26]';
-COMMENT ON COLUMN copy_sync_request.requested_at IS '마지막으로 원본에 물은 시각 [F-RNT-01·03·24·26]';
+COMMENT ON TABLE copy_sync_request IS '판정을 막았거나 신고받은 사본 한 건을 원본에 물은 시각';
+COMMENT ON COLUMN copy_sync_request.target_type IS '대상 종류 [F-RNT-01·03·06·07·24·25·26]';
+COMMENT ON COLUMN copy_sync_request.target_id IS '대상 번호. 자전거 식별번호, 대여소 번호. 정책은 ''POLICY'' [F-RNT-01·03·06·07·24·25·26]';
+COMMENT ON COLUMN copy_sync_request.requested_at IS '마지막으로 원본에 물은 시각 [F-RNT-01·03·06·07·24·25·26]';
 COMMENT ON COLUMN copy_sync_request.created_at IS '생성 시각';
 COMMENT ON COLUMN copy_sync_request.updated_at IS '최종 변경 시각';
 

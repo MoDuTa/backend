@@ -33,14 +33,52 @@ public class ApplyMigrationRetention {
             String sourceVersion,
             String finalId,
             String previousId,
-            List<Member> members) {}
+            List<Member> members,
+            @Nullable EmptyRosterEvidence emptyRosterEvidence) {
+        public Command(
+                String legacyOrgId,
+                String migrationRef,
+                String sourceVersion,
+                String finalId,
+                String previousId,
+                List<Member> members) {
+            this(legacyOrgId, migrationRef, sourceVersion, finalId, previousId, members, null);
+        }
+    }
 
     public record Member(
             String accountRequestId,
             String sourceSystemId,
             String legacyMemberId,
             @Nullable String issueSeq,
-            Integer retentionYears) {}
+            Integer retentionYears,
+            @Nullable List<@Nullable Correction> correctionHistory) {
+        public Member(
+                String accountRequestId,
+                String sourceSystemId,
+                String legacyMemberId,
+                @Nullable String issueSeq,
+                Integer retentionYears) {
+            this(accountRequestId, sourceSystemId, legacyMemberId, issueSeq, retentionYears, null);
+        }
+    }
+
+    // 정수 0, 참, 정정 참조를 문자열·숫자·불리언 사이의 자동 변환 없이 검사한다.
+    public record EmptyRosterEvidence(
+            String tenantId,
+            String legacyOrgId,
+            String rosterId,
+            String sourceVersion,
+            @Nullable Object eligibleCount,
+            @Nullable String verifiedAt,
+            String finalId) {}
+
+    public record Correction(
+            String migrationId,
+            @Nullable String previousId,
+            @Nullable String sourceVersion,
+            @Nullable Object checkCompleted,
+            @Nullable Object correctionRef) {}
 
     public record Result(List<Reply> members) {}
 
@@ -67,7 +105,8 @@ public class ApplyMigrationRetention {
             @Nullable String previous,
             @Nullable Integer years,
             boolean linked,
-            boolean verified) {}
+            boolean verified,
+            InitialRetentionEvidence.@Nullable Decision initial) {}
 
     @Transactional
     public Result execute(String tenant, Command c) {
@@ -124,6 +163,7 @@ public class ApplyMigrationRetention {
         var origins = new HashSet<Origin>();
         for (var m : c.members()) {
             if (m == null
+                    || (c.emptyRosterEvidence() != null && m.correctionHistory() != null)
                     || !valid(m.accountRequestId())
                     || !valid(m.sourceSystemId())
                     || !valid(m.legacyMemberId())
@@ -170,6 +210,7 @@ public class ApplyMigrationRetention {
     }
 
     private Map<String, Period> periods(String tenant, Command c, List<String> ids) {
+        var evidence = InitialRetentionEvidence.check(jdbc, tenant, c);
         var result = new HashMap<String, Period>();
         jdbc.sql("""
             WITH registered AS (
@@ -221,7 +262,8 @@ public class ApplyMigrationRetention {
                                 r.getString(5),
                                 r.getObject(6, Integer.class),
                                 r.getBoolean(7),
-                                r.getBoolean(8))))
+                                r.getBoolean(8),
+                                evidence.get(r.getString(1)))))
                 .list()
                 .forEach(entry -> result.put(entry.getKey(), entry.getValue()));
         return result;
@@ -237,12 +279,24 @@ public class ApplyMigrationRetention {
         if (c.finalId().equals(p.current())
                 || c.finalId().equals(p.previous())
                 || c.sourceVersion().equals(p.version())) return reject(m, "VERSION_CONFLICT");
-        boolean follows = p.current() == null
-                ? c.migrationRef().equals(c.previousId()) || c.migrationRef().equals(c.finalId())
-                : c.previousId().equals(p.current());
-        if (!follows) return held(m, "PREVIOUS_MISMATCH");
-        if (p.linked()) return afterFirstLogin(tenant, c, m, s, p);
-        if (!p.verified()) return held(m, "VERSION_NOT_READY");
+        if (p.current() == null && p.initial() != null) {
+            if (p.initial() != InitialRetentionEvidence.Decision.READY)
+                return held(m, p.initial().name());
+            if (p.linked()) {
+                InitialRetentionEvidence.bind(jdbc, tenant, s.id(), p.registration(), c, m);
+                var reply = afterFirstLogin(tenant, c, m, s, p);
+                InitialRetentionEvidence.clear(jdbc);
+                return reply;
+            }
+        } else {
+            boolean follows = p.current() == null
+                    ? c.migrationRef().equals(c.previousId())
+                            || c.migrationRef().equals(c.finalId())
+                    : c.previousId().equals(p.current());
+            if (!follows) return held(m, "PREVIOUS_MISMATCH");
+            if (p.linked()) return afterFirstLogin(tenant, c, m, s, p);
+            if (!p.verified()) return held(m, "VERSION_NOT_READY");
+        }
         jdbc.sql("""
             UPDATE migration_source SET retention_years=?,retention_final_id=?,retention_previous_id=?,retention_source_version=?
             WHERE tenant_id=? AND source_id=?
@@ -269,7 +323,8 @@ public class ApplyMigrationRetention {
                 .toInstant();
         var late = decision(tenant, c, m, s, period, at);
         if (late == null) return reject(m, "ALREADY_LINKED");
-        if (!period.verified()) return held(m, "VERSION_NOT_READY");
+        if (!period.verified() && period.initial() != InitialRetentionEvidence.Decision.READY)
+            return held(m, "VERSION_NOT_READY");
         if (late.decision().equals("EXPIRED")) return save(tenant, c, m, s, owner, at, late);
         Runnable restore = null;
         try {

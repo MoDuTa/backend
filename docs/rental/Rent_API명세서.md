@@ -1868,9 +1868,10 @@ Content-Type: application/json
 
 ### 3.2 API-RNT-29 반납 확인 실패 신고 반영
 
-- POST `/internal/rental/user-reports/return-failures` · F-RNT-06 반납 확인 실패 신고 반영 · R-RNT-11, D-RNT-11·12·22·114
+- POST `/internal/rental/user-reports/return-failures` · F-RNT-06 반납 확인 실패 신고 반영 · R-RNT-11, D-RNT-11·12·22·106·114
 - 호출: 같은 지역 report(Report F-RPT-01 시민 신고 등록 · 접수). 무응답: report가 같은 신고 번호로 다시 보냄.
 - 이용 중·연체 대여면 도난 보류를 겁니다. 세션 종료 증거가 있으면 S2(API-RNT-04)와 같이 남깁니다. 저장하는 순서는 ERD 3.21에 있습니다.
+- `lockedStationId`가 대여소 사본에 없어도 거절하지 않습니다. 받은 번호를 그대로 저장하고 `result`, `isTheftHold`, `isRidingAtReport`도 사본에 있을 때와 같습니다. 접수했으면(`THEFT_HOLD`, `RECEIVED_ONLY`) 응답과 따로 그 대여소 하나를 station(API-STN-16)에 물어 사본을 맞춥니다(F-RNT-06 6단계).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1878,7 +1879,7 @@ Content-Type: application/json
 | body | reporterId | string | Y | 신고자 회원 번호 | 대여의 이용자 |
 | body | reportedAt | string | Y | report가 신고를 저장한 시각. 늦게 도착해도 이 시각을 씀 | ISO 8601 |
 | body | rentalId | string | Y | 대여 번호 | 그 지자체의 대여 |
-| body | lockedStationId | string | N | 잠근 대여소 | 그 지자체의 대여소 |
+| body | lockedStationId | string | N | 잠근 대여소 | 번호의 앞 3자리가 그 지자체. 대여소 사본에 있는지는 보지 않음(D-RNT-106) |
 | body | latitude | number | Y | 신고 위치(위도) | −90~90 |
 | body | longitude | number | Y | 신고 위치(경도) | −180~180 |
 | body | sessionEndEvidence | object | N | 세션 종료 증거. `signedPayload`, `signature`(1.3). 푼 항목에 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없음(D-RNT-165) | 서명·소속이 틀리면 증거만 버리고 신고는 접수 |
@@ -1904,7 +1905,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | RNT_INVALID_REQUEST | 형식 오류, 신고 위치 없음 | 입력 검증 |
+| 400 | RNT_INVALID_REQUEST | 형식 오류, 신고 위치 없음, `lockedStationId`의 앞 3자리가 다른 지자체 | 입력 검증 |
 | 409 | RNT_REQUEST_CONFLICT | 같은 신고 번호인데 내용이 다름. `reporterId`는 대조하지 않음(D-RNT-234) | 1.2 |
 
 ```http
@@ -1927,7 +1928,7 @@ Content-Type: application/json
 
 ### 3.3 API-RNT-30 신고 처리 반영
 
-- POST `/internal/rental/user-reports/{reportId}/resolutions` · F-RNT-07 신고 처리 반영 · R-RNT-11·13, D-RNT-31·58·84·91·101·119·175~178
+- POST `/internal/rental/user-reports/{reportId}/resolutions` · F-RNT-07 신고 처리 반영 · R-RNT-11·13, D-RNT-31·58·84·91·101·106·119·175~178
 - 호출: 같은 지역 report(Report F-RPT-03 신고 확인 · 처리 결정 · 답변). 관리자 권한(지자체 관리자, 운영 종료 지자체는 중앙 MASTER)은 report가 확인하고 처리자를 넘깁니다. 무응답: report가 같은 결정 이력 번호로 다시 보냄.
 - 제출된 순간의 대여·자전거 상태를 rental의 DB로 확인해 거절할지 정합니다(F-RNT-07 E2, E4~E7). 수락과 거절의 처음 응답은 `external_request`에 저장해 같은 결정 이력 번호에는 그대로 돌려줍니다(D-RNT-178, Rent ERD 3.21). 저장한 응답은 대상 신고가 남아 있는 동안 지우지 않으므로 결정 이력 번호에 따로 만료가 없습니다. 신고가 보존 기간이 지나 지워진 뒤에는 다시 판정하지 않고 404 `RNT_REPORT_NOT_FOUND`로 답합니다.
 - 처리 방식에 따라 대여 종료(S3)나 요금 정정(S4)을 실행하고 EV-RNT-02·03·10을 보냅니다. 시민 알림은 report가 보냅니다.
@@ -1965,9 +1966,9 @@ Content-Type: application/json
 | RENTAL_IN_USE | 지금 대여 중인 대여의 보정 가운데 F-RNT-07 E5에 드는 것. `RETURN_FIX`는 필요한 `checkedAt`이 없거나, 마지막으로 풀린 시각이나 신고 시각보다 뒤가 아닐 때. `NO_FIX`는 받음 | F-RNT-07 E5 |
 | REQUEST_PENDING | 대여 요청이 아직 해제 대기. `NO_FIX`도 거절 | F-RNT-07 E6 |
 | REQUEST_FAILED | 실패로 끝난 대여 요청의 보정. `NO_FIX`는 받음 | F-RNT-07 E7 |
-| STATION_NOT_FOUND | 반납 대여소가 대여소 사본에 없거나 다른 지자체 | 입력 검증 |
+| STATION_NOT_FOUND | 반납 대여소가 대여소 사본에 없거나 다른 지자체 | F-RNT-07 E8 |
 
-사유가 겹치면 F-RNT-07 예외 흐름의 순서로 하나만 답하고, `STATION_NOT_FOUND`는 마지막에 봅니다.
+사유가 겹치면 F-RNT-07 예외 흐름의 순서로 하나만 답하고, `STATION_NOT_FOUND`는 마지막에 봅니다. `STATION_NOT_FOUND`로 거절했고 번호의 앞 3자리가 자기 지자체면, 응답과 따로 그 대여소 하나를 station(API-STN-16)에 물어 사본을 맞춥니다. 이번 거절은 바꾸지 않습니다. 새 결정 이력 번호로 다시 결정하면 그때의 사본으로 판정하므로, station에도 없거나 station이 응답하지 않았으면 다시 `STATION_NOT_FOUND`입니다(D-RNT-106). report는 관리자에게 대여소 정보를 확인하는 중일 수 있으니 잠시 뒤 다시 시도하고, 그래도 거절되면 10분(안) 뒤 다시 시도하라고 안내합니다.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -2162,7 +2163,7 @@ Content-Type: application/json
 
 ### 3.6 API-RNT-33 미발견·위치 정정 반영
 
-- POST `/internal/rental/bikes/{bikeNo}/site-checks` · F-RNT-25 고장 신고·미발견·위치 정정 반영(미발견, 위치 정정) · R-RNT-14, D-RNT-36·94·119·122·154
+- POST `/internal/rental/bikes/{bikeNo}/site-checks` · F-RNT-25 고장 신고·미발견·위치 정정 반영(미발견, 위치 정정) · R-RNT-14, D-RNT-36·94·106·119·122·154
 - 호출: 같은 지역 report(Report F-RPT-03 신고 확인 · 처리 결정 · 답변). 무응답: report가 같은 결정 이력 번호로 다시 보냄.
 - 미발견: 대기 → 미회수(분실, 분실 원인 `NOT_FOUND`), 현재 대여소 비움. 점검 지정(사유 `UNRECOVERED`, 근거 번호 = 결정 이력 번호)을 요청합니다(EV-RNT-10). 위치 정정: 대기일 때만 현재 대여소를 바꿉니다. 이미 그 대여소에 있으면 아무것도 바꾸지 않고 `RELOCATED`로 답합니다(D-RNT-240). 대기 자전거 수가 바뀌면 EV-RNT-05를 보냅니다.
 
@@ -2188,7 +2189,9 @@ Content-Type: application/json
 | STATE_MISMATCH | 대기가 아니거나, 현장 확인 시각 뒤에 이용 상태나 현재 대여소가 바뀜(바뀐 시각은 rental이 저장한 시각) | F-RNT-25 E1 |
 | OTHER_TENANT | 다른 지자체의 자전거·대여소 | F-RNT-25 E2 |
 | BIKE_NOT_REGISTERED | 사본에 없는 자전거 | 입력 검증 |
-| STATION_NOT_FOUND | 대여소 사본에 없는 대여소 | 입력 검증 |
+| STATION_NOT_FOUND | 대여소 사본에 없는 대여소 | F-RNT-25 E4 |
+
+`STATION_NOT_FOUND`로 거절했으면 응답과 따로 그 대여소 하나를 station(API-STN-16)에 물어 사본을 맞춥니다. 이번 거절은 바꾸지 않고, 새 결정 이력 번호로 다시 결정하면 그때의 사본으로 판정합니다(D-RNT-106). 관리자에게 하는 안내는 API-RNT-30과 같습니다.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -3452,7 +3455,7 @@ rental이 부르는 다른 서비스의 API입니다. 계약은 제공자 문서
 | bike | F-BIK-08 사본 대조용 조회 | [API-BIK-16](../bike/Bike_API명세서.md#api-bik-16) `GET /internal/bike/bikes/versions` | 자전거 번호·버전 목록 대조(F-RNT-26, 하루 1회) | 1시간(안) 뒤 재시도 |
 | bike | F-BIK-08 사본 대조용 조회 | [API-BIK-17](../bike/Bike_API명세서.md#api-bik-17) `GET /internal/bike/bikes/snapshots` | 다른 행의 내용. 사전 조회에서 찾지 못했거나 공개키가 없던 자전거 하나(F-RNT-01 E2), 단말 미연결로 거치를 거절한 자전거 하나(F-RNT-24 E9) | 사본 유지. 다음 거절이나 정기 대조에서 확인 |
 | station | F-STN-11 사본 대조용 조회 | [API-STN-15](../station/Station_API명세서.md#api-stn-15) `GET /internal/station/station-versions` | 대여소 번호·버전 목록 대조(F-RNT-26, 하루 1회) | 1시간(안) 뒤 재시도 |
-| station | F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) `POST /internal/station/snapshot-queries` | 다른 행의 내용. 거치를 거절한 대여소 하나(F-RNT-24 E3), 반납이 막힌 대여소 하나(F-RNT-03 A1). 철거 전 보존에 넣을 대여소 이름 `stationName`(F-RNT-34, D-RNT-230) | 사본 유지. 다음 거절이나 정기 대조에서 확인. 철거 전 보존이면 운영 작업을 실패로 끝냄 |
+| station | F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) `POST /internal/station/snapshot-queries` | 다른 행의 내용. 거치를 거절한 대여소 하나(F-RNT-24 E3), 반납이 막힌 대여소 하나(F-RNT-03 A1). 사본에 없는 신고의 잠근 대여소 하나(F-RNT-06 6단계), 반납 보정의 반납 대여소 하나(F-RNT-07 E8), 위치 정정의 대여소 하나(F-RNT-25 E4). 철거 전 보존에 넣을 대여소 이름 `stationName`(F-RNT-34, D-RNT-230) | 사본 유지. 다음 거절이나 정기 대조에서 확인. 철거 전 보존이면 운영 작업을 실패로 끝냄 |
 | station | F-STN-11 사본 대조용 조회 | [API-STN-17](../station/Station_API명세서.md#api-stn-17) `GET /internal/station/beacons/stations?beaconId={beaconId}` | 반납 판정에서 사본에 없던 비콘 하나의 대여소(F-RNT-03 A1). EV-STN-01로 다른 대여소에서 옮겨진 비콘의 지금 대여소(F-RNT-26 1단계) | 이번 판정은 바꾸지 않음. 다음 대조에서 확인. 옮겨진 비콘은 이벤트대로 둠 |
 
 policy와 tenant의 응답을 사본으로 옮기는 대응입니다. 이벤트(EV-POL-01·03, EV-TNT-02)로 받을 때도 같습니다. 두 문서는 고치지 않고 rental이 받아서 옮겨 저장합니다. 부를 때 `X-Internal-Service`는 `rental`이고 `X-Tenant-ID`에 자기 지자체 번호를 넣습니다.
@@ -4055,7 +4058,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 |---|---|---|---|---|
 | EV-BIL-01 요금 처리 결과 · [Billing API 명세서 4.1](../billing/Billing_API명세서.md) `central.billing.charge-processed` | billing(중앙) | `rentalId`, `revision`(rental의 `feeRevision`), `result`(`APPLIED`, `REJECTED`. `rental_fee.billing_result`에 그대로 저장하고 `SUPERSEDED`는 rental이 붙임), `rejectReason`(`TENANT_MISMATCH`, `NOT_THEFT_CHARGE`, `AMOUNT_INCREASED`, `REFUND_OVER_PAID`. 이상 건 근거에 그대로 남김), `processedAt`. 봉투의 `tenantId`가 자기 지자체인 것만 처리 | `rental_fee`의 대여 번호 + 차수에 처리 결과가 비어 있을 때만 기록. 같은 결과가 다시 오면 표시를 되돌리거나 이상 건을 다시 만들지 않음(E2). 모르는 대여 번호이거나 그 대여에 없는 차수면 이상 건 `UNKNOWN_RENTAL`만 남김(E1, D-RNT-233) | F-RNT-22 요금 처리 결과 반영. 반영 완료면 받은 차수 이하의 다시 보내기를 멈추고, 최종 거절이면 그 차수만 멈추고 이상 건 `FEE_REJECTED`. 누락: 10분 뒤부터 EV-RNT-02를 다시 보냄(E3), 막힌 이용자가 다시 시도하면 바로(F-RNT-01 E1) |
 | EV-BIK-01 자전거 자산 변경 · [Bike API 명세서](../bike/Bike_API명세서.md) `{tenantId}.bike.asset-changed`, `-bulk` | 같은 지역 bike | `bikeNo`, `tenantId`, `bikeVersion`, `operationStatus`, `currentPublicKey`(비어 오면 사본의 현재 키를 지움, D-RNT-105), `previousPublicKey`, `previousKeyExpiresAt`(D-RNT-146), `reasons[].reasonType`·`basisId`·`appliedSeq`·`active` | `bikeVersion`이 사본보다 클 때만 반영(D-RNT-103). 두 토픽의 순서도 버전으로 가림 | F-RNT-26 사본 갱신·대조. 이용 정보가 없는 자전거면 미배치로 만듦. `appliedSeq` 이하의 요청한 사용 제한을 지움(미회수 전환은 근거 번호별). 대여 가능 수가 바뀌면 EV-RNT-05. 누락: 하루 1회 대조(API-BIK-16·17), 막힌 한 건은 바로 |
-| EV-STN-01 대여소 변경 · [Station API 명세서](../station/Station_API명세서.md) `{tenantId}.station.station-changed`, `-bulk` | 같은 지역 station | `stationId`, `tenantId`, `stationVersion`, `latitude`, `longitude`, `status`, `beaconIds[]` | `stationVersion`이 사본보다 클 때만 반영. 같은 버전의 좌표와 비콘 목록을 함께 바꿈 | F-RNT-26 사본 갱신·대조. 비콘이 다른 대여소에서 옮겨지면 반영한 뒤 API-STN-17로 확인(D-RNT-180). 누락: 하루 1회 대조(API-STN-15·16), 거치를 거절했거나 반납이 막힌 대여소 하나는 바로 |
+| EV-STN-01 대여소 변경 · [Station API 명세서](../station/Station_API명세서.md) `{tenantId}.station.station-changed`, `-bulk` | 같은 지역 station | `stationId`, `tenantId`, `stationVersion`, `latitude`, `longitude`, `status`, `beaconIds[]` | `stationVersion`이 사본보다 클 때만 반영. 같은 버전의 좌표와 비콘 목록을 함께 바꿈 | F-RNT-26 사본 갱신·대조. 비콘이 다른 대여소에서 옮겨지면 반영한 뒤 API-STN-17로 확인(D-RNT-180). 누락: 하루 1회 대조(API-STN-15·16), 거치를 거절했거나 반납이 막힌 대여소, 사본에 없는 신고의 잠근 대여소, 반납 보정의 반납 대여소, 위치 정정의 대여소 하나는 바로 |
 | [EV-POL-01 지자체 운영 정책 버전 전달](../policy/Policy_API명세서.md#ev-pol-01) · `central.policy.local-policy-changed` | policy(중앙) | `tenantId`, `changeNo`, `changeAction`(`REGISTER`, `RECALCULATE`, `REPLACE`), `versionId`, `effectiveAt`, `chargeUnitMinutes`·`unitFee`·`graceMinutes`(함께 null일 수 있음), `feeCap`, `theftHours`, `lossHours`. 봉투의 `tenantId`가 자기 지자체인 것만 | `changeNo`가 `policy_sync.last_change_seq` + 1일 때 반영. 같거나 작으면 버림. 건너뛰었으면 API-POL-19로 통째로 바꿈. 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 그 버전의 행을 받은 값으로 바꿈 | F-RNT-26 사본 갱신·대조. 시행 예정 버전도 미리 저장. 누락: 1시간마다(안) [API-POL-18](../policy/Policy_API명세서.md#api-pol-18)로 대조하고 [API-POL-19](../policy/Policy_API명세서.md#api-pol-19)로 복구, 현재 버전이 없어 대여를 거절했으면 바로 |
 | [EV-POL-03 지자체 정책 예약 취소](../policy/Policy_API명세서.md#ev-pol-03) · `central.policy.local-policy-changed` | policy(중앙) | `tenantId`, `changeNo`, `changeAction`(`CANCEL`, `REPLACE`, `TERMINATE`), `versionId`. 봉투의 `tenantId`가 자기 지자체인 것만 | 위와 같음 | F-RNT-26 사본 갱신·대조. `versionId`의 버전만 사본에서 뺌. `TERMINATE`(운영 종료)는 시행 시각이 이미 지난 버전이어도 시행 여부와 무관하게 뺌. 이미 확정한 요금은 다시 계산하지 않음. 진행 중인 대여의 요금 확정에도 지장이 없음(요금 항목은 대여 시작 때 `rental` 행에 복사해 고정하고 확정 때 사본을 다시 읽지 않음. R-RNT-10, D-RNT-93, Rent ERD 3.28·6장). 누락 복구도 같음 |
 | [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · `central.tenant.status-changed` | tenant(중앙) | `tenantId`, `changeType`(`SCHEDULE`, `REPLACE`, `CANCEL`, `APPLY`), `changeNo`, `appliedNo`, `appliedAt`, `operationStatus`(`REGISTERED`, `READY`, `ACTIVE`, `PAUSED`, `ENDED`), `flags.isRentalAllowed`, `reservation`(`reservationNo`, `targetStatus`, `effectiveAt`, `flags.isRentalAllowed`. 없으면 null), `closedReservationNo`(확인·기록용. 반영 조건이 아님). 봉투의 `tenantId`가 자기 지자체인 것만 | 예정은 `changeNo`가 사본의 `latest_change_no`보다 클 때만, 현재 상태는 `APPLY`의 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 반영. 다음 예정보다 늦게 온 `APPLY`는 현재 상태만 바꾸고 예정은 둠(E6). 둘 다 아니면 사본을 두고 저장 회신만 다시 보냄(E1). `APPLY`가 예정보다 먼저 와도 그대로 반영(E4) | F-RNT-28 지자체 상태 변경 반영. 저장한 트랜잭션에서 EV-RNT-13. 현재 상태와 판정값은 `APPLY`일 때만 바꾸고 나머지는 예정만 `reservation`으로 통째로 바꿈(null이면 지움). `APPLY`로 운영 중지·종료가 되면 EV-RNT-07 `TENANT_STOPPED`. 누락: tenant가 회신이 없는 번호를 다시 보냄, 하루 1회 [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)로 대조, 적용 시각 5분(안) 뒤 한 번 물음 |
@@ -4149,7 +4152,7 @@ payload는 발행 서비스의 문서가 원본입니다. 여기에는 rental이
 | TARGET_NOT_FOUND | 그 지자체에 없는 대여 요청·대여 | API-RNT-28·29·31 · 입력 검증 | 예 |
 | ALREADY_RESOLVED | 다른 결정 이력 번호로 이미 처리된 신고 | API-RNT-30 · F-RNT-07 E1 | 예 |
 | RESOLUTION_NOT_ALLOWED | 처리 방식이 신고 종류나 지금의 대여 상태와 맞지 않음(신고 뒤에 다시 탄 대여의 요금 없이 종료 포함) | API-RNT-30 · F-RNT-07 E2 | 예 |
-| STATION_NOT_FOUND | 대여소 사본에 없는 대여소 | API-RNT-30·33 · 입력 검증 | 예 |
+| STATION_NOT_FOUND | 대여소 사본에 없는 대여소 | API-RNT-30 · F-RNT-07 E8 / API-RNT-33 · F-RNT-25 E4 | 예 |
 | BIKE_NOT_REGISTERED | 사본에 없는 자전거 | API-RNT-32 · F-RNT-25 E3 / API-RNT-33~37 · 입력 검증 / API-RNT-38 · F-RNT-24 E10 | 예 |
 | STATE_MISMATCH | 이용 상태가 조건에 맞지 않거나 기준 시각 뒤에 바뀜 | API-RNT-33 · F-RNT-25 E1 / API-RNT-34·35 · F-RNT-24 E2 / API-RNT-36 · F-RNT-24 E6 | 예 |
 | OTHER_TENANT | 다른 지자체의 자전거·대여소 | API-RNT-33 · F-RNT-25 E2 | 예 |

@@ -39,7 +39,7 @@ final class PayloadReader {
         return convert(() -> convert.apply(tenantId));
     }
 
-    /** 회원 단위 이벤트를 읽는다. 회원은 지자체에 속하지 않아 봉투의 지자체를 보지 않는다. */
+    /** 회원이나 중앙 계정 단위 이벤트를 읽는다. 지자체에 속하지 않아 봉투의 지자체를 보지 않는다. */
     static <T> T readMember(Supplier<T> convert) {
         return convert(convert);
     }

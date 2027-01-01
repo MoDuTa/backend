@@ -44,6 +44,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -1011,6 +1012,197 @@ class ReconcileDailyUsageTest {
                 .query(Integer.class)
                 .single();
         assertThat(aug01Count).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName(
+            "F-STT-04 D-STT-22(#609): 탈퇴 회원(userId=null)이 섞인 RECOUNT·CORRECTED를 처리하고 요금 없이 종료 회원의 키를 지우며 ck_usage_count를 지킨다")
+    void reconcilesWithdrawnUserRentalsFollowingDStt22AndCompletesScope() {
+        // 001: A·B·C가 1회씩 이용 -> B 탈퇴(userId=null), C 미이용 정정(isNoCharge=true)
+        // 결과: 대여 2건(A, B), 실이용자 2명(hash(A), hash(B)), hash(C) 삭제
+        insertActiveTenant("001", TenantStatus.ENDED);
+        LocalDate targetDate = LocalDate.of(2026, 12, 18);
+        ride("001", "001-rA", "UA", "2026-12-18T01:00:00Z");
+        ride("001", "001-rB", "UB", "2026-12-18T02:00:00Z");
+        ride("001", "001-rC", "UC", "2026-12-18T03:00:00Z");
+
+        // CORRECTED 목록에도 userId=null 대여가 포함됨(원래 시작일 2026-11-10)
+        LocalDate oldCorrectedDate = LocalDate.of(2026, 11, 10);
+        when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("CORRECTED"), eq(targetDate), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "001",
+                        1,
+                        true,
+                        targetDate,
+                        List.of(new DailyRentalItem(
+                                "001-oldW", null, Instant.parse("2026-11-10T01:00:00Z"), false, true)),
+                        null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("001"), eq(targetDate), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new UnusedFixesPage(
+                        "001", 1, true, targetDate, List.of(new UnusedFixItem("001-rC", targetDate)), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("001"), any(), any())).thenAnswer(inv -> {
+            LocalDate from = inv.getArgument(1);
+            LocalDate to = inv.getArgument(2);
+            Map<LocalDate, Integer> counts = new java.util.HashMap<>();
+            if (!targetDate.isBefore(from) && !targetDate.isAfter(to)) {
+                counts.put(targetDate, 2);
+            }
+            if (!oldCorrectedDate.isBefore(from) && !oldCorrectedDate.isAfter(to)) {
+                counts.put(oldCorrectedDate, 1);
+            }
+            return FetchResult.ok(new DailyRentalCountsPage("001", counts, true, targetDate));
+        });
+        when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("RECOUNT"), eq(targetDate), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "001",
+                        3,
+                        true,
+                        targetDate,
+                        List.of(
+                                new DailyRentalItem(
+                                        "001-rA", "UA", Instant.parse("2026-12-18T01:00:00Z"), false, false),
+                                new DailyRentalItem(
+                                        "001-rB", null, Instant.parse("2026-12-18T02:00:00Z"), false, false),
+                                new DailyRentalItem(
+                                        "001-rC", "UC", Instant.parse("2026-12-18T03:00:00Z"), true, false)),
+                        null)));
+        // 기존 daily_user가 비어 있는 2026-11-10에 userId=null 유효 대여 1건 -> 1건/0명(오차 ① 수용)
+        when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("RECOUNT"), eq(oldCorrectedDate), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "001",
+                        1,
+                        true,
+                        targetDate,
+                        List.of(new DailyRentalItem(
+                                "001-oldW", null, Instant.parse("2026-11-10T01:00:00Z"), false, false)),
+                        null)));
+
+        // 002: 탈퇴 회원 2명(UB, UD) 중 1명만 유효, 1명은 미이용 정정 -> 기존 키 중 anon_key 순 1개만 남아 ck_usage_count 준수
+        insertActiveTenant("002", TenantStatus.ACTIVE);
+        ride("002", "002-rA", "UA", "2026-12-18T01:00:00Z");
+        ride("002", "002-rB", "UB", "2026-12-18T02:00:00Z");
+        ride("002", "002-rD", "UD", "2026-12-18T03:00:00Z");
+        when(regionalRentalPort.fetchDailyRentals(eq("002"), eq("CORRECTED"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("002", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("002"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new UnusedFixesPage("002", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("002"), any(), any()))
+                .thenReturn(FetchResult.ok(new DailyRentalCountsPage("002", Map.of(targetDate, 2), false, null)));
+        when(regionalRentalPort.fetchDailyRentals(eq("002"), eq("RECOUNT"), eq(targetDate), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "002",
+                        3,
+                        false,
+                        null,
+                        List.of(
+                                new DailyRentalItem(
+                                        "002-rA", "UA", Instant.parse("2026-12-18T01:00:00Z"), false, false),
+                                new DailyRentalItem(
+                                        "002-rB", null, Instant.parse("2026-12-18T02:00:00Z"), false, false),
+                                new DailyRentalItem(
+                                        "002-rD", null, Instant.parse("2026-12-18T03:00:00Z"), true, false)),
+                        null)));
+
+        reconcileDailyUsage.execute();
+
+        // 001: 12-18은 2건/2명(hash(A), hash(B) 유지, hash(C) 삭제), 11-10은 1건/0명, API-STT-03 COMPLETED
+        var dec18 = jdbc.sql(
+                        "SELECT rental_count, unique_users FROM usage_daily WHERE tenant_id = '001' AND use_date = '2026-12-18'")
+                .query()
+                .singleRow();
+        assertThat(dec18.get("rental_count")).isEqualTo(2);
+        assertThat(dec18.get("unique_users")).isEqualTo(2);
+        List<byte[]> keys001 = jdbc.sql(
+                        "SELECT anon_key FROM daily_user WHERE tenant_id = '001' AND use_date = '2026-12-18'")
+                .query((rs, rowNum) -> rs.getBytes("anon_key"))
+                .list();
+        assertThat(keys001).containsExactlyInAnyOrder(anonKeyHasher.hash("UA"), anonKeyHasher.hash("UB"));
+
+        var nov10 = jdbc.sql(
+                        "SELECT rental_count, unique_users FROM usage_daily WHERE tenant_id = '001' AND use_date = '2026-11-10'")
+                .query()
+                .singleRow();
+        assertThat(nov10.get("rental_count")).isEqualTo(1);
+        assertThat(nov10.get("unique_users")).isEqualTo(0);
+
+        ReconScopeResult scope001 = getReconScope.execute("001");
+        assertThat(scope001.isAllCompleted()).isTrue();
+        assertThat(scope001.getSources().get(0).getScopeStatus()).isEqualTo("COMPLETED");
+
+        // 002: 대여 2건, 실이용자 2명(hash(UA) + hash(UB)/hash(UD) 중 작은 키 1개)
+        var dec18Tenant002 = jdbc.sql(
+                        "SELECT rental_count, unique_users FROM usage_daily WHERE tenant_id = '002' AND use_date = '2026-12-18'")
+                .query()
+                .singleRow();
+        assertThat(dec18Tenant002.get("rental_count")).isEqualTo(2);
+        assertThat(dec18Tenant002.get("unique_users")).isEqualTo(2);
+        List<byte[]> keysBeforeRerun = jdbc.sql(
+                        "SELECT anon_key FROM daily_user WHERE tenant_id = '002' AND use_date = '2026-12-18' ORDER BY anon_key ASC")
+                .query((rs, rowNum) -> rs.getBytes("anon_key"))
+                .list();
+
+        // 다음 날 같은 목록으로 다시 대조(강제 재구성)해도 동일한 키 집합과 수치가 유지된다
+        clock.moveTo(OffsetDateTime.parse("2026-12-20T02:00:00+09:00").toZonedDateTime());
+        jdbc.sql("""
+                INSERT INTO recon_pending (tenant_id, recon_kind, target_date, pending_reason)
+                VALUES ('002', 'RENTAL', '2026-12-18', 'UNUSED_CORRECTION')
+                """).update();
+        reconcileDailyUsage.execute();
+
+        List<byte[]> keysAfterRerun = jdbc.sql(
+                        "SELECT anon_key FROM daily_user WHERE tenant_id = '002' AND use_date = '2026-12-18' ORDER BY anon_key ASC")
+                .query((rs, rowNum) -> rs.getBytes("anon_key"))
+                .list();
+        assertThat(keysAfterRerun).containsExactlyElementsOf(keysBeforeRerun);
+    }
+
+    @Test
+    @DisplayName("F-STT-04 D-STT-22 동시성(#609): 두 pod가 탈퇴 회원 포함 날짜를 동시에 대조해도 결과는 2건·2명으로 같다")
+    void producesSameResultWhenTwoPodsReconcileWithdrawnUserConcurrently() throws Exception {
+        insertActiveTenant("001", TenantStatus.ACTIVE);
+        LocalDate targetDate = LocalDate.of(2026, 12, 18);
+        ride("001", "001-pA", "UA", "2026-12-18T01:00:00Z");
+        ride("001", "001-pB", "UB", "2026-12-18T02:00:00Z");
+        ride("001", "001-pC", "UC", "2026-12-18T03:00:00Z");
+
+        when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("CORRECTED"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage("001", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchUnusedFixes(eq("001"), any(), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new UnusedFixesPage("001", 0, false, null, List.of(), null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("001"), any(), any()))
+                .thenReturn(FetchResult.ok(new DailyRentalCountsPage("001", Map.of(targetDate, 2), false, null)));
+        when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("RECOUNT"), eq(targetDate), isNull(), anyInt()))
+                .thenReturn(FetchResult.ok(new DailyRentalsPage(
+                        "001",
+                        3,
+                        false,
+                        null,
+                        List.of(
+                                new DailyRentalItem(
+                                        "001-pA", "UA", Instant.parse("2026-12-18T01:00:00Z"), false, false),
+                                new DailyRentalItem(
+                                        "001-pB", null, Instant.parse("2026-12-18T02:00:00Z"), false, false),
+                                new DailyRentalItem(
+                                        "001-pC", "UC", Instant.parse("2026-12-18T03:00:00Z"), true, false)),
+                        null)));
+
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var f1 = pool.submit(() -> reconcileDailyUsage.execute());
+            var f2 = pool.submit(() -> reconcileDailyUsage.execute());
+            f1.get();
+            f2.get();
+        }
+
+        var dec18 = jdbc.sql(
+                        "SELECT rental_count, unique_users FROM usage_daily WHERE tenant_id = '001' AND use_date = '2026-12-18'")
+                .query()
+                .singleRow();
+        assertThat(dec18.get("rental_count")).isEqualTo(2);
+        assertThat(dec18.get("unique_users")).isEqualTo(2);
+        Integer rebuildingLeft = jdbc.sql("SELECT COUNT(*) FROM recon_run WHERE status = 'REBUILDING'")
+                .query(Integer.class)
+                .single();
+        assertThat(rebuildingLeft).isZero();
     }
 
     private void insertActiveTenant(String tenantId, TenantStatus status) {
