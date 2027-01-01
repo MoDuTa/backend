@@ -10,6 +10,8 @@ moduta:
     # F-TNT-20 연동 시험 기준
     delivery-retry-interval: 1m
     delivery-alert-delay: 5m
+    # F-TNT-12 최초 실측 후 운영값을 정한다.
+    teardown-result-wait: 30m
   client:
     groups:
       account--drivers:
@@ -23,7 +25,7 @@ moduta:
   idempotency:
     enabled: true
   outbox:
-    topics: [created, deployment-requested, deployment-cancel-requested, info-changed, ops-alert-requested, status-changed, alert-requested, master-issuable]
+    topics: [created, deployment-requested, deployment-cancel-requested, deployment-result-resend-requested, info-changed, ops-alert-requested, status-changed, alert-requested, master-issuable]
     enabled: true
   processed-event:
     enabled: true
