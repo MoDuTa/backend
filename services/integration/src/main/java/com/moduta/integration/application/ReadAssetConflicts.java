@@ -24,7 +24,7 @@ public class ReadAssetConflicts {
             String submissionId,
             String exceptionId,
             @Nullable String fileKind,
-            @Nullable Integer lineNo,
+            @Nullable Integer rowNo,
             String actionStatus,
             boolean blockedByClosed) {}
 

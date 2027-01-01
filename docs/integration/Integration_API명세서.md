@@ -828,7 +828,7 @@ X-Tenant-ID: 001
 |---|---|
 | 쿼리 | size는 1~100(기본 20), cursor는 직전 응답의 nextCursor. 동일 호출자·지역·크기에서만 재사용한다. 첫 페이지 조회 시각부터 15분이 지나면 모든 후속 커서도 함께 만료되며 400 ITG_INVALID_CURSOR를 반환한다. |
 | 200 | data 배열을 예외 번호 오름차순으로 반환한다. 마지막 쪽의 page.nextCursor는 null이다. 결과가 없으면 빈 배열이다. 캐시하지 않는다. |
-| 응답 항목 | tenantId, submissionId, exceptionId, fileKind, lineNo, actionStatus, blockedByClosed만 제공한다. fileKind는 모순이 발생한 자산 파일 종류, lineNo는 해당 파일의 행 번호다. 기록이 없는 항목은 null이며 단계 전체의 모순에는 행 번호가 없다. 원문·근거·회원 자료는 반환하지 않는다. |
+| 응답 항목 | tenantId, submissionId, exceptionId, fileKind, rowNo, actionStatus, blockedByClosed만 제공한다. fileKind는 모순이 발생한 자산 파일 종류(STATION·BIKE·BEACON·MAPPING)다. rowNo는 파일별 논리 레코드 번호로 헤더가 1번, 첫 데이터가 2번이다. 인용부호 안의 줄바꿈은 같은 행에 포함한다. 기록이 없는 항목은 null이며 단계 전체의 모순에는 행 번호가 없다. 원문·근거·회원 자료는 반환하지 않는다. |
 | 범위 | HELD 제출의 F-ITG-14 미해결 ITG_ASSET_RESULT_CONFLICT만 조회한다. RESOLVED와 CLOSED는 제외하며 같은 제출에 CLOSED가 있으면 blockedByClosed가 true다. |
 | 오류 | 400 입력·커서 오류, 403 권한·지역 불일치, 409 ITG_STATE_BLOCKED 종료 전, 503 ITG_UNAVAILABLE 상태 확인 불가 |
 

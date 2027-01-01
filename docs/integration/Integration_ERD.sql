@@ -932,7 +932,7 @@ COMMENT ON COLUMN exception_case.target_ref IS '업무 번호 또는 최초 통�
 COMMENT ON COLUMN exception_case.stage_code IS '실패 단계 [F-ITG-01·02·03·04·06~15]';
 COMMENT ON COLUMN exception_case.occurrence_key IS '판·파일 번호·행·열·오류 원인을 구분한 확인값 [F-ITG-01·03·04·06~11·13·14·15]';
 COMMENT ON COLUMN exception_case.error_class IS '오류 분류 [F-ITG-01·02·03·04·06~15]';
-COMMENT ON COLUMN exception_case.file_kind IS '원본 파일 종류. 파일 무관 예외이면 생략 [F-ITG-01·02·03·04·06~13·15]';
+COMMENT ON COLUMN exception_case.file_kind IS '원본 파일 종류. 파일 무관 예외이면 생략 [F-ITG-01·02·03·04·06~15]';
 COMMENT ON COLUMN exception_case.file_id IS '확인된 회원 이관 오류 파일의 비식별 번호. 원천 시스템은 파일의 승인 설정에서 확인 [F-ITG-07~12·15]';
 COMMENT ON COLUMN exception_case.action_status IS '이 예외의 현재 조치 상태 [F-ITG-02·12·15]';
 COMMENT ON COLUMN exception_case.required_evidence IS '현재 새로 받을 수 있는 근거의 종류 [F-ITG-02·12·15]';
