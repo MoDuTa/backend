@@ -50,6 +50,111 @@ class IntegrationApplicationTest {
     @Autowired
     com.moduta.integration.application.ResumeAssets resumeAssets;
 
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder conflicts(
+            com.moduta.common.core.user.UserRole role) {
+        return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                        "/ops/integration/ended/asset-conflicts")
+                .with(com.moduta.common.web.testing.TrustedRequests.fromGateway()
+                        .tenant(SEOUL)
+                        .user(role, "operator"));
+    }
+
+    @Test
+    @DisplayName("F-ITG-14 운영 종료 지역 ROOT만 미해결 결과 모순 번호를 반복 조회하고 CLOSED 차단과 해결을 구분한다")
+    void conflictList() throws Exception {
+        var root = com.moduta.common.core.user.UserRole.ROOT;
+        var id = prepareBeacon();
+        mvc.perform(conflicts(root)).andExpect(status().isConflict());
+        permission.apply(state("ENDED", 4, 4));
+        mvc.perform(conflicts(root))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        insertConflicts(id);
+        jdbc.sql(
+                        "update exception_case set action_status='CLOSED',resolved_at=clock_timestamp(),required_evidence=null where exception_id='c'")
+                .update();
+        for (var role : List.of(
+                com.moduta.common.core.user.UserRole.TENANT_MASTER,
+                com.moduta.common.core.user.UserRole.CENTRAL_MASTER,
+                com.moduta.common.core.user.UserRole.CITIZEN))
+            mvc.perform(conflicts(role)).andExpect(status().isForbidden());
+        mvc.perform(conflicts(root).param("tenantId", "002")).andExpect(status().isBadRequest());
+        var first = mvc.perform(conflicts(root).param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].tenantId").value("001"))
+                .andExpect(jsonPath("$.data[0].submissionId").value(id))
+                .andExpect(jsonPath("$.data[0].exceptionId").value("a"))
+                .andExpect(jsonPath("$.data[0].blockedByClosed").value(true))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertThat(first).doesNotContain("secret");
+        var next = json.readTree(first).path("page").path("nextCursor").asString();
+        mvc.perform(conflicts(root).param("size", "1").param("cursor", next))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].exceptionId").value("b"));
+        mvc.perform(conflicts(root)).andExpect(jsonPath("$.data.length()").value(2));
+        jdbc.sql(
+                        "update exception_case set action_status='RESOLVED',resolved_at=clock_timestamp(),required_evidence=null where exception_id='a'")
+                .update();
+        mvc.perform(conflicts(root))
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].exceptionId").value("b"));
+        assertThat(count("asset_submission where next_attempt_at is not null")).isZero();
+    }
+
+    @Autowired
+    com.moduta.integration.application.ReadAssetConflicts conflictReader;
+
+    @Test
+    @DisplayName("F-ITG-14 ROOT도 배포 지역과 다른 지자체의 결과 모순은 조회할 수 없다")
+    void conflictListRegion() {
+        assertThatThrownBy(() -> conflictReader.execute("operator", "002", null, 20))
+                .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+    }
+
+    private void insertConflicts(String id) {
+        jdbc.sql("update asset_submission set status='HELD' where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,action_status,required_evidence,is_correction,opened_at,bundle_ref)
+select x,'SUBMISSION',?,'F-ITG-14',repeat(x,64),case when x='d' then 'ITG_JOB_CONTENT_CONFLICT' else 'ITG_ASSET_RESULT_CONFLICT' end,'NEEDED','SERVICE_RECORD',false,now(),'secret'
+from (values('a'),('b'),('c'),('d')) v(x)
+""").param(id).update();
+    }
+
+    @Autowired
+    com.moduta.common.web.page.CursorCodec cursorCodec;
+
+    @Test
+    @DisplayName("F-ITG-14 다음 페이지를 조회해도 첫 페이지 조회 15분 뒤 모든 커서가 만료된다")
+    void conflictListExpiry() {
+        var id = prepareBeacon();
+        permission.apply(state("ENDED", 4, 4));
+        insertConflicts(id);
+        var clock = com.moduta.common.core.testing.MovableClock.at("2027-01-01T00:00:00");
+        var reader = new com.moduta.integration.application.ReadAssetConflicts(jdbc, permission, cursorCodec, clock);
+        var first = reader.execute("operator", "001", null, 1).page().nextCursor();
+        clock.advance(java.time.Duration.ofMinutes(15).minusMillis(1));
+        var second = reader.execute("operator", "001", first, 1).page().nextCursor();
+        assertThat(reader.execute("operator", "001", second, 1)
+                        .data()
+                        .getFirst()
+                        .exceptionId())
+                .isEqualTo("c");
+        clock.advance(java.time.Duration.ofMillis(1));
+        for (var cursor : List.of(first, second)) {
+            assertThatThrownBy(() -> reader.execute("operator", "001", cursor, 1))
+                    .isInstanceOfSatisfying(
+                            com.moduta.common.core.error.BusinessException.class,
+                            ex -> assertThat(ex.getErrorCode())
+                                    .isEqualTo(com.moduta.integration.domain.ProgressError.ITG_INVALID_CURSOR));
+        }
+        assertThat(reader.execute("operator", "001", null, 1).page().nextCursor())
+                .isNotEqualTo(first);
+    }
+
     private String prepareBeacon() {
         prepare();
         String id = assets.execute(manifest, prefix);
