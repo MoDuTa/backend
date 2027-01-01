@@ -2,7 +2,7 @@
 
 > [공통 규격](../공통_API·DB규격.md) 1~6장과 8·9장을 적용합니다. Gateway는 DB를 두지 않습니다. [관리자 웹 본인 세션 확인](#api-gwy-01)은 Gateway가 직접 답합니다. 이 API와 업무 서비스 17개의 외부 API를 **경로 목록**(1.5)에 넣고 부록 A에서 대조합니다.
 >
-> 라우트 규칙 89개 · 대조한 외부 API 303개(경로 314개) · Gateway 오류 코드 20개
+> 라우트 규칙 90개 · 대조한 외부 API 305개(경로 316개) · Gateway 오류 코드 20개
 
 - 담당 · 한일
 - 작성일 · 2026-12-19
@@ -181,6 +181,7 @@ moduta:
 | [RT-GWY-42](#rt-gwy-42) | `/ops/prediction/**` | 지역 prediction | `ROOT` | 예측 현황, 갱신 기록, 예측 오차 |
 | [RT-GWY-47](#rt-gwy-47) | `/central/field-ops/handovers` | 지역 field-ops | `CENTRAL_MASTER` | 운영 종료 뒤 잔여 자전거 인계 확인 |
 | [RT-GWY-53](#rt-gwy-53) | `/central/bike/bikes/**` | 지역 bike | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 자전거 운영 상태·사유 조회(읽기 전용) |
+| [RT-GWY-90](#rt-gwy-90) | GET `/ops/integration/ended/asset-conflicts`<br>POST `/ops/integration/ended/asset-conflicts/*/resolution` | 지역 integration | `ROOT` | 운영 종료 후 정리 중인 지역의 미해결 자산 결과 모순 조회와 해결 |
 
 중앙 서비스로 가는 `/central` 경로는 RT-GWY-16(`/central/rental-history`), 27(`/central/settlement`), 31·32(`/central/mileage`), 33(`/central/statistics`)이고, 중앙 서비스로 가는 `/ops` 경로는 RT-GWY-20·21(`/ops/billing`), 48·49(`/ops/simulator`)입니다.
 
@@ -260,7 +261,7 @@ moduta:
 | <a id="rt-gwy-39" name="rt-gwy-39"></a>RT-GWY-39 | POST `/prediction/saturation-queries` | prediction(지역) | 헤더 | 공개 | 없음 | 조회 전용 POST. IP 한도는 WAF(D-GWY-13) | [API-PRD-01](../prediction/Prediction_API명세서.md#api-prd-01) |
 | <a id="rt-gwy-40" name="rt-gwy-40"></a>RT-GWY-40 | GET `/admin/prediction/**` | prediction(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-PRD-02](../prediction/Prediction_API명세서.md#api-prd-02) |
 | <a id="rt-gwy-41" name="rt-gwy-41"></a>RT-GWY-41 | GET `/central/prediction/**` | prediction(지역) | 헤더 | 세션(일반) | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 화면에서 고른 한 지자체의 지역 prediction으로 보냄 | [API-PRD-03](../prediction/Prediction_API명세서.md#api-prd-03) |
-| <a id="rt-gwy-42" name="rt-gwy-42"></a>RT-GWY-42 | GET `/ops/prediction/**` | prediction(지역) | 헤더 | 세션(일반) | `ROOT` | `/ops` 가운데 지역으로 가는 경로는 이것뿐 | [API-PRD-04](../prediction/Prediction_API명세서.md#api-prd-04)~[06](../prediction/Prediction_API명세서.md#api-prd-06) |
+| <a id="rt-gwy-42" name="rt-gwy-42"></a>RT-GWY-42 | GET `/ops/prediction/**` | prediction(지역) | 헤더 | 세션(일반) | `ROOT` | 선택한 지역의 예측 정보 조회 | [API-PRD-04](../prediction/Prediction_API명세서.md#api-prd-04)~[06](../prediction/Prediction_API명세서.md#api-prd-06) |
 | <a id="rt-gwy-43" name="rt-gwy-43"></a>RT-GWY-43 | GET·POST·PUT·PATCH `/admin/field-ops/**` | field-ops(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-FOP-01](../field-ops/FieldOps_API명세서.md#api-fop-01)~[13](../field-ops/FieldOps_API명세서.md#api-fop-13), [API-FOP-17](../field-ops/FieldOps_API명세서.md#api-fop-17)·[18](../field-ops/FieldOps_API명세서.md#api-fop-18), [API-FOP-41](../field-ops/FieldOps_API명세서.md#api-fop-41)·[42](../field-ops/FieldOps_API명세서.md#api-fop-42) |
 | <a id="rt-gwy-44" name="rt-gwy-44"></a>RT-GWY-44 | POST `/driver/field-ops/sessions/end`<br>GET `/driver/field-ops/route`<br>POST `/driver/field-ops/scans/dock`<br>POST `/driver/field-ops/visits/*/complete`<br>POST `/driver/field-ops/scans/center-intake` | field-ops(지역) | 헤더 = 소속 | 세션(일반, 중지 처리 중) | `DRIVER` | 맡은 작업을 마무리하는 요청이라 중지 처리 중에도 통과(D-GWY-10) | [API-FOP-21](../field-ops/FieldOps_API명세서.md#api-fop-21)·[22](../field-ops/FieldOps_API명세서.md#api-fop-22), [API-FOP-27](../field-ops/FieldOps_API명세서.md#api-fop-27), [API-FOP-29](../field-ops/FieldOps_API명세서.md#api-fop-29), [API-FOP-31](../field-ops/FieldOps_API명세서.md#api-fop-31) |
 | <a id="rt-gwy-45" name="rt-gwy-45"></a>RT-GWY-45 | POST `/driver/field-ops/sessions/start`<br>POST `/driver/field-ops/visits/*/skip`<br>POST `/driver/field-ops/scans/pickup`<br>POST `/driver/field-ops/scans/recover` | field-ops(지역) | 헤더 = 소속 | 세션(일반) | `DRIVER` | 업무 시작, 건너뛰기, 새 자전거를 싣는 스캔은 중지 처리 중에 막음(D-GWY-10) | [API-FOP-20](../field-ops/FieldOps_API명세서.md#api-fop-20), [API-FOP-24](../field-ops/FieldOps_API명세서.md#api-fop-24), [API-FOP-26](../field-ops/FieldOps_API명세서.md#api-fop-26), [API-FOP-30](../field-ops/FieldOps_API명세서.md#api-fop-30) |
@@ -308,6 +309,7 @@ moduta:
 | <a id="rt-gwy-84" name="rt-gwy-84"></a>RT-GWY-84 | POST `/account/signups/phone-verifications`<br>POST `/account/first-logins/verifications`<br>POST `/account/phone-verifications/checks` | account(중앙) | 없음 | 공개 | 없음 | 문자 확인·가입 증표·첫 로그인 확인값 발급. 결과 확인 한도만 적용(1.4) | [API-ACC-03](../account/Account_API명세서.md#api-acc-03), [API-ACC-17](../account/Account_API명세서.md#api-acc-17), [API-ACC-81](../account/Account_API명세서.md#api-acc-81) |
 | <a id="rt-gwy-85" name="rt-gwy-85"></a>RT-GWY-85 | POST `/account/signups/phone-checks`<br>POST `/account/password-resets`<br>POST `/account/recoveries`<br>POST `/account/login-id-lookups`<br>POST `/account/phone-registrations` | account(중앙) | 없음 | 공개 | 없음 | 가입 가능 확인·재설정 완료·계정 복구·아이디 찾기·번호가 떼인 계정의 새 번호 등록. 업무별 한도 적용(1.4). 새 번호 등록은 세션이 없는 계정의 요청이라 공개로 두고 번호 재인증 확인값은 account가 확인(D-GWY-27) | [API-ACC-01](../account/Account_API명세서.md#api-acc-01), [API-ACC-14](../account/Account_API명세서.md#api-acc-14), [API-ACC-83](../account/Account_API명세서.md#api-acc-83), [API-ACC-90](../account/Account_API명세서.md#api-acc-90), [API-ACC-91](../account/Account_API명세서.md#api-acc-91) |
 | <a id="rt-gwy-89" name="rt-gwy-89"></a>RT-GWY-89 | GET `/me/gateway/sessions/current` | gateway(중앙) | 없음 | 세션(일반) | `ROOT`, `ACCOUNT_OPERATOR`, `BILLING_OPERATOR`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL` | 관리자 웹 본인 세션 확인. 서비스 전달 없이 직접 응답(D-GWY-29) | [API-GWY-01](#api-gwy-01) |
+| <a id="rt-gwy-90" name="rt-gwy-90"></a>RT-GWY-90 | GET `/ops/integration/ended/asset-conflicts`<br>POST `/ops/integration/ended/asset-conflicts/*/resolution` | integration(지역) | 헤더 | 세션(일반) | `ROOT` | 조회 시 `size`와 `cursor`를 원문 그대로 전달. 운영 종료 여부와 해당 예외의 해결 가능 여부는 integration이 확인 | [API-ITG-13](../integration/Integration_API명세서.md#api-itg-13)·[14](../integration/Integration_API명세서.md#api-itg-14) |
 
 ### 1.6 제한된 세션이 통과하는 규칙
 
@@ -524,7 +526,7 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 
 Gateway를 포함한 18개 API 명세서 1장의 외부 API(`/internal` 제외)를 스크립트로 모두 뽑아 1.5의 규칙에 대 보았습니다. 한 API가 경로 두 개를 가지면 두 줄입니다.
 
-12/21부터는 경로뿐 아니라 역할도 대조합니다(D-GWY-26). 저장소 맨 위에서 `python3 scripts/check-gateway-roles.py`로 돌리고, 어긋나거나 알아보지 못한 호출자 표현이 있으면 실패로 끝납니다. API 명세서 1장의 '호출자'를 역할 코드로 바꾼 것과 걸린 규칙의 '허용 역할'이 같아야 합니다. `/admin`·`/central`처럼 경로가 둘인 API는 그 구역의 역할만 비교하고, 공개·단말·'모든 역할' 경로는 비교하지 않습니다. 12/28 대조에서 경로 314개 중 비교 대상 273개가 모두 같습니다.
+12/21부터는 경로뿐 아니라 역할도 대조합니다(D-GWY-26). 저장소 맨 위에서 `python3 scripts/check-gateway-roles.py`로 돌리고, 어긋나거나 알아보지 못한 호출자 표현이 있으면 실패로 끝납니다. API 명세서 1장의 '호출자'를 역할 코드로 바꾼 것과 걸린 규칙의 '허용 역할'이 같아야 합니다. `/admin`·`/central`처럼 경로가 둘인 API는 그 구역의 역할만 비교하고, 공개·단말·'모든 역할' 경로는 비교하지 않습니다. 1/1 대조에서 경로 316개 중 비교 대상 275개가 모두 같습니다.
 
 | 서비스 | 외부 API 수 | 경로 수 | 걸린 규칙 수 |
 |---|---|---|---|
@@ -540,13 +542,13 @@ Gateway를 포함한 18개 API 명세서 1장의 외부 API(`/internal` 제외)�
 | simulator | 15 | 15 | 4 |
 | bike | 14 | 14 | 2 |
 | station | 10 | 10 | 2 |
-| integration | 8 | 8 | 2 |
+| integration | 10 | 10 | 3 |
 | tenant | 28 | 28 | 5 |
 | account | 77 | 77 | 15 |
 | policy | 17 | 17 | 5 |
 | notification | 14 | 14 | 5 |
 | gateway | 1 | 1 | 1 |
-| 합계 | 303 | 314 | 89 |
+| 합계 | 305 | 316 | 90 |
 
 검사 결과: 어느 규칙에도 걸리지 않는 경로 0, 두 규칙에 걸리는 경로 0, 서로 겹치는 규칙 쌍 0, API가 하나도 걸리지 않는 규칙·패턴 0, 두 문서가 같은 메서드·경로를 쓰는 경우 0.
 
@@ -729,6 +731,8 @@ Gateway를 포함한 18개 API 명세서 1장의 외부 API(`/internal` 제외)�
 | [API-ITG-06](../integration/Integration_API명세서.md#api-itg-06) | POST | `/admin/integration/exceptions/{exceptionId}/actions` | [RT-GWY-56](#rt-gwy-56) |
 | [API-ITG-07](../integration/Integration_API명세서.md#api-itg-07) | GET | `/me/integration/migrations` | [RT-GWY-57](#rt-gwy-57) |
 | [API-ITG-09](../integration/Integration_API명세서.md#api-itg-09) | GET | `/admin/integration/import-records` | [RT-GWY-56](#rt-gwy-56) |
+| [API-ITG-13](../integration/Integration_API명세서.md#api-itg-13) | POST | `/ops/integration/ended/asset-conflicts/{id}/resolution` | [RT-GWY-90](#rt-gwy-90) |
+| [API-ITG-14](../integration/Integration_API명세서.md#api-itg-14) | GET | `/ops/integration/ended/asset-conflicts` | [RT-GWY-90](#rt-gwy-90) |
 | [API-TNT-01](../tenant/Tenant_API명세서.md#api-tnt-01) | GET | `/tenant/tenants` | [RT-GWY-58](#rt-gwy-58) |
 | [API-TNT-02](../tenant/Tenant_API명세서.md#api-tnt-02) | GET | `/admin/tenant/tenants/{tenantId}` | [RT-GWY-59](#rt-gwy-59) |
 | [API-TNT-03](../tenant/Tenant_API명세서.md#api-tnt-03) | GET | `/admin/tenant/tenants/{tenantId}/operation-histories` | [RT-GWY-59](#rt-gwy-59) |
