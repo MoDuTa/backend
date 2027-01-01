@@ -1137,9 +1137,9 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | `bike_no` | varchar(10) | N | 없음 | 자전거 식별번호 | F-RNT-17 |
 | `user_id` | varchar(40) | Y | 없음 | 보고한 회원 번호. 탈퇴 확정 때 NULL | F-RNT-17·27 |
 | `rent_request_id` | varchar(40) | Y | 없음 | 보고 때의 대여 요청 번호 | F-RNT-17 |
-| `candidate_results` | jsonb | N | 없음 | 후보(현재 키·이전 키)별 실패 응답 | F-RNT-17 |
+| `candidate_results` | jsonb | N | 없음 | 후보별 신호 세기와 마지막 실패 응답. 응답이 없던 후보는 응답이 비어 있음 | F-RNT-17 |
 | `recheck_result` | varchar(10) | N | 없음 | 서버가 다시 확인한 결과 | F-RNT-17 |
-| `is_counted` | boolean | N | 없음 | 집계에 세는 보고인지. 한 이용자의 24시간 3대째부터는 세지 않음(D-RNT-86) | F-RNT-17 |
+| `is_counted` | boolean | N | 없음 | 집계에 세는 보고인지. 한 이용자의 24시간 3대째부터(D-RNT-86), 확인할 수 없거나 늦게 도착한 보고(D-RNT-248)는 세지 않음 | F-RNT-17 |
 | `reported_at` | timestamptz | N | 없음 | 보고 시각 | F-RNT-17 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
@@ -1148,10 +1148,13 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 |---|---|---|---|---|
 | PK | `pk_signature_mismatch_report` | `report_id` | 보고 한 건 | D-RNT-05 |
 | CHECK | `ck_sigrep_recheck` | `recheck_result IN ('MISMATCH','MATCH')` | 허용된 결과 | D-RNT-05 |
+| UNIQUE | `uq_sigrep_request` | `(rent_request_id)` | 같은 대여 요청의 보고는 한 번. 다시 오면 처음 결과를 답함 | F-RNT-17 E7 |
 | INDEX | `ix_sigrep_bike` | `(bike_no, reported_at) WHERE is_counted` | 24시간에 서로 다른 이용자 2명인지 집계 | D-RNT-05 |
 | INDEX | `ix_sigrep_user` | `(user_id, reported_at)` | 한 이용자가 24시간에 보고한 자전거 수 | D-RNT-86 |
 
-집계는 보고를 넣는 트랜잭션에서 `ix_sigrep_bike`로 셉니다. 기준을 넘으면 `usage_restriction`에 서명 불일치 지정을 넣는데, 두 보고가 동시에 와도 `uq_restr_active`가 한 건만 남깁니다.
+집계는 보고를 넣는 트랜잭션에서 `ix_sigrep_bike`로 셉니다. 회원 번호로 트랜잭션 advisory 잠금을 먼저 잡고(탈퇴 확정과 같은 잠금, 3.35) 자전거 행을 잡은 뒤에 셉니다. 회원 잠금은 한 이용자가 여러 자전거를 함께 보고할 때 3대째를 세지 않게 하고, 탈퇴 확정이 회원 번호를 지운 뒤에 보고가 들어가지 않게 합니다. 자전거 행을 잡으므로 두 이용자의 보고가 동시에 와도 뒤의 보고가 앞의 보고를 보고 지정은 한 번만 합니다. 활성 지정이 이미 있으면 순번을 올리지 않습니다.
+
+셀 때는 24시간 전과 이 자전거의 서명 불일치 지정이 마지막으로 풀린 시각(`usage_restriction.cleared_at`) 가운데 늦은 쪽보다 뒤에 온 보고만 봅니다. 탈퇴 확정으로 회원 번호가 지워진 보고는 서로 다른 이용자인지 알 수 없어 세지 않습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -1300,7 +1303,7 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | `bike_no` | varchar(10) | Y | 없음 | 자전거 식별번호 | F-RNT-15 |
 | `station_id` | varchar(40) | Y | 없음 | 대여소 | F-RNT-15 |
 | `related_id` | varchar(80) | Y | 없음 | 관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 | F-RNT-15 |
-| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152), 센서 오류는 '종류:요청 번호'(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 '종류:대여 번호:차수'(D-RNT-231·233), 다른 지자체 대여소에서 발견은 '종류:자전거:미회수가 된 시각:발견된 지자체'(D-RNT-239) | F-RNT-09·15·16·22·30 |
+| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152), 센서 오류는 '종류:요청 번호'(D-RNT-193), 서명 불일치 반복 보고는 '종류:대여 요청 번호'(F-RNT-17 E4), 요금 반영 지연과 모르는 대여 번호는 '종류:대여 번호:차수'(D-RNT-231·233), 다른 지자체 대여소에서 발견은 '종류:자전거:미회수가 된 시각:발견된 지자체'(D-RNT-239) | F-RNT-09·15·16·17·22·30 |
 | `evidence` | jsonb | N | 없음 | 근거 | F-RNT-15 |
 | `status` | varchar(10) | N | 'OPEN' | 처리 상태 | F-RNT-15 |
 | `closed_by` | varchar(40) | Y | 없음 | 처리한 관리자 계정 번호. 시스템이 닫았으면 'SYSTEM' | F-RNT-15·22 |
@@ -1313,7 +1316,7 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
 | PK | `pk_anomaly` | `anomaly_id` | 이상 건 하나 | F-RNT-15 |
-| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당 | D-RNT-74·98·152·187·193·239 |
+| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 서명 불일치 반복 보고는 대여 요청당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당 | D-RNT-74·98·152·187·193·239 |
 | CHECK | `ck_anomaly_type` | `anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')` | 0.3의 23가지 | 0.3 |
 | CHECK | `ck_anomaly_status` | `status IN ('OPEN','CLOSED') AND (status = 'CLOSED') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL)` | 닫은 건에 처리자와 시각이 있음 | F-RNT-15 |
 | INDEX | `ix_anomaly_open` | `(anomaly_type, occurred_at DESC) WHERE status = 'OPEN'` | 관리자 예외 목록 | F-RNT-15 |
