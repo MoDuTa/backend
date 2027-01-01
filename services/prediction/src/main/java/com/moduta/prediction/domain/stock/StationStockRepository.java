@@ -1,6 +1,7 @@
 package com.moduta.prediction.domain.stock;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -55,5 +56,19 @@ public class StationStockRepository {
             }
         });
         return counts;
+    }
+
+    /** 대여소의 최신 재고. 재고 기록이 없는 대여소는 들어 있지 않다. */
+    public Map<String, StationStock> findLatest(Collection<String> stationIds) {
+        Map<String, StationStock> stocks = new HashMap<>();
+        jdbc.sql("""
+                SELECT station_id, stock_count, changed_at FROM station_stock
+                WHERE station_id = ANY (CAST(:stationIds AS varchar[]))
+                """).param("stationIds", stationIds.toArray(String[]::new)).query(rs -> {
+            stocks.put(
+                    rs.getString("station_id"),
+                    new StationStock(rs.getInt("stock_count"), rs.getObject("changed_at", OffsetDateTime.class)));
+        });
+        return stocks;
     }
 }

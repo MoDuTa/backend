@@ -2,6 +2,7 @@ package com.moduta.prediction.domain.relocation;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -124,5 +125,61 @@ public class RelocationPlanRepository {
                     WHERE p.valid_from <= :at AND p.valid_until > :at
                       AND (t.center_id <> p.center_id OR t.rack_count < s.max_stock))
                 """).param("at", at).query(Boolean.class).single();
+    }
+
+    /** 계획에 든 대여소 전부를 번호순으로 */
+    public List<PlannedStation> findStations(CenterPlan plan) {
+        return readStations(List.of(plan), null);
+    }
+
+    /** 고른 대여소 가운데 계획에 든 것 */
+    public List<PlannedStation> findStations(List<CenterPlan> plans, Collection<String> stationIds) {
+        return readStations(plans, stationIds.toArray(String[]::new));
+    }
+
+    private List<PlannedStation> readStations(List<CenterPlan> plans, String @Nullable [] stationIds) {
+        return jdbc.sql("""
+                SELECT s.center_id, s.station_id, s.min_stock, s.optimal_stock, s.max_stock,
+                       CASE WHEN p.has_target THEN t.direction ELSE s.direction END AS direction,
+                       CASE WHEN p.has_target THEN t.truck_target_stock ELSE s.truck_target_stock END
+                           AS truck_target_stock,
+                       CASE WHEN p.has_target THEN t.policy_reason ELSE s.policy_reason END AS policy_reason
+                FROM unnest(CAST(:centerIds AS varchar[]), CAST(:planIds AS varchar[]),
+                            CAST(:hasTargets AS boolean[]), CAST(:targetBaseAts AS timestamptz[]))
+                    AS p(center_id, plan_id, has_target, target_base_at)
+                JOIN relocation_plan_station s ON s.center_id = p.center_id AND s.plan_id = p.plan_id
+                LEFT JOIN truck_target_station t
+                    ON p.has_target AND t.center_id = p.center_id AND t.base_at = p.target_base_at
+                       AND t.station_id = s.station_id
+                WHERE CAST(:stationIds AS varchar[]) IS NULL OR s.station_id = ANY (CAST(:stationIds AS varchar[]))
+                ORDER BY s.station_id
+                """)
+                .param("centerIds", plans.stream().map(CenterPlan::centerId).toArray(String[]::new))
+                .param("planIds", plans.stream().map(CenterPlan::planId).toArray(String[]::new))
+                .param(
+                        "hasTargets",
+                        plans.stream()
+                                .map(plan -> plan.targetSource() == TargetSource.TARGET)
+                                .toArray(Boolean[]::new))
+                .param(
+                        "targetBaseAts",
+                        plans.stream()
+                                .map(plan -> plan.targetBaseAt().toString())
+                                .toArray(String[]::new))
+                .param("stationIds", stationIds)
+                .query((rs, row) -> {
+                    String direction = rs.getString("direction");
+                    return new PlannedStation(
+                            rs.getString("center_id"),
+                            new StockStandard(
+                                    rs.getString("station_id"),
+                                    rs.getInt("min_stock"),
+                                    rs.getInt("optimal_stock"),
+                                    rs.getInt("max_stock")),
+                            direction == null ? null : Direction.valueOf(direction),
+                            rs.getObject("truck_target_stock", Integer.class),
+                            rs.getString("policy_reason"));
+                })
+                .list();
     }
 }
