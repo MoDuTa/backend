@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1186,22 +1187,28 @@ class ReconcileDailyUsageTest {
         ride("001", "001-pB", "UB", "2026-12-18T02:00:00Z");
         ride("001", "001-pC", "UC", "2026-12-18T03:00:00Z");
 
-        CountDownLatch firstEnteredRecount = new CountDownLatch(1);
-        CountDownLatch secondFinished = new CountDownLatch(1);
+        CyclicBarrier bothAtCounts = new CyclicBarrier(2);
+        CountDownLatch otherFinished = new CountDownLatch(1);
+        AtomicInteger countsCalls = new AtomicInteger();
         AtomicInteger recountCalls = new AtomicInteger();
 
         when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("CORRECTED"), any(), isNull(), anyInt()))
                 .thenReturn(FetchResult.ok(new DailyRentalsPage("001", 0, false, null, List.of(), null)));
         when(regionalRentalPort.fetchUnusedFixes(eq("001"), any(), isNull(), anyInt()))
                 .thenReturn(FetchResult.ok(new UnusedFixesPage("001", 0, false, null, List.of(), null)));
-        when(regionalRentalPort.fetchDailyRentalCounts(eq("001"), any(), any()))
-                .thenReturn(FetchResult.ok(new DailyRentalCountsPage("001", Map.of(targetDate, 2), false, null)));
+        when(regionalRentalPort.fetchDailyRentalCounts(eq("001"), any(), any())).thenAnswer(inv -> {
+            countsCalls.incrementAndGet();
+            bothAtCounts.await(10, TimeUnit.SECONDS);
+            return FetchResult.ok(new DailyRentalCountsPage("001", Map.of(targetDate, 2), false, null));
+        });
         when(regionalRentalPort.fetchDailyRentals(eq("001"), eq("RECOUNT"), eq(targetDate), isNull(), anyInt()))
                 .thenAnswer(inv -> {
-                    recountCalls.incrementAndGet();
-                    firstEnteredRecount.countDown();
-                    boolean released = secondFinished.await(10, TimeUnit.SECONDS);
-                    assertThat(released).isTrue();
+                    if (recountCalls.incrementAndGet() > 1) {
+                        otherFinished.countDown();
+                    } else {
+                        boolean released = otherFinished.await(10, TimeUnit.SECONDS);
+                        assertThat(released).isTrue();
+                    }
                     return FetchResult.ok(new DailyRentalsPage(
                             "001",
                             3,
@@ -1218,17 +1225,25 @@ class ReconcileDailyUsageTest {
                 });
 
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var f1 = pool.submit(() -> reconcileDailyUsage.execute());
-            assertThat(firstEnteredRecount.await(10, TimeUnit.SECONDS)).isTrue();
-            var f2 = pool.submit(() -> reconcileDailyUsage.execute());
-            try {
-                f2.get(15, TimeUnit.SECONDS);
-            } finally {
-                secondFinished.countDown();
-            }
+            var f1 = pool.submit(() -> {
+                try {
+                    reconcileDailyUsage.execute();
+                } finally {
+                    otherFinished.countDown();
+                }
+            });
+            var f2 = pool.submit(() -> {
+                try {
+                    reconcileDailyUsage.execute();
+                } finally {
+                    otherFinished.countDown();
+                }
+            });
             f1.get(15, TimeUnit.SECONDS);
+            f2.get(15, TimeUnit.SECONDS);
         }
 
+        assertThat(countsCalls.get()).isEqualTo(2);
         assertThat(recountCalls.get()).isEqualTo(1);
         var dec18 = jdbc.sql(
                         "SELECT rental_count, unique_users FROM usage_daily WHERE tenant_id = '001' AND use_date = '2026-12-18'")
