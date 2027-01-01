@@ -1,6 +1,7 @@
 package com.moduta.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -14,9 +15,14 @@ import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -43,6 +49,9 @@ class DriverStopIntegrationTest extends StaffIntegrationSupport {
 
     @MockitoBean
     DriverLockClient field;
+
+    @MockitoBean
+    KafkaTemplate<String, String> kafka;
 
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     com.moduta.account.application.port.SessionReplica replica;
@@ -410,13 +419,75 @@ class DriverStopIntegrationTest extends StaffIntegrationSupport {
                         value(
                                 "SELECT count(*) FROM manual_check WHERE kind='DRIVER_STOP_UNRESOLVED' AND status='OPEN' AND assignee_id IS NULL"))
                 .isEqualTo("1");
-        assertThat(value("SELECT status FROM account WHERE role_code='DRIVER'")).isEqualTo("STOPPING");
+        assertThat(
+                        value(
+                                "SELECT a.status FROM account a JOIN driver_stop_request r ON r.driver_id=a.account_id WHERE a.role_code='DRIVER'"))
+                .isEqualTo("STOPPING");
         assertThat(events("EV-COM-01")).isOne();
         assertThat(value("""
             SELECT payload->'params'->>'checkCount' FROM outbox_event e JOIN driver_stop_request r ON r.alert_event_id=e.event_id
+            JOIN manual_check m ON m.stop_id=r.stop_id AND m.tenant_id=r.tenant_id
             WHERE e.message_key=r.stop_id AND payload->>'target'='ROOT' AND payload->>'alertType'='ACC_DRIVER_STOP_UNRESOLVED'
+              AND e.tenant_id=r.tenant_id AND payload #>> '{params,tenantId}'=r.tenant_id
               AND r.manual_at IS NOT NULL AND r.next_check_at IS NULL AND r.claim_id IS NULL
             """)).isEqualTo("" + count);
+    }
+
+    @Test
+    @DisplayName("F-ACC-25 E1 기사 중지 ROOT 경보의 릴레이 봉투와 본문은 원 요청의 관할과 번호를 유지한다")
+    void relayHandoff(@Autowired ApplicationContext context) {
+        var otherMaster = staff("TENANT_MASTER", "002", "담당자");
+        var otherDriver = staff("DRIVER", "002", "배송기사").id();
+        doThrow(com.moduta.common.core.error.RemoteCallException.error("field-ops", 409, "FOP_STOP_REQUEST_CONFLICT"))
+                .when(field)
+                .check(any(), any(), any(), any());
+        var command = new StopDriver.Command(otherDriver, submission, REASON);
+        var first = stop.execute(otherMaster, command);
+        assertThat(stop.execute(otherMaster, command)).isEqualTo(first);
+        manual(0);
+        String event = value("SELECT alert_event_id FROM driver_stop_request WHERE tenant_id='002'");
+        var payload = json.readTree(value("SELECT payload::text FROM outbox_event WHERE event_type='EV-COM-01'"));
+        assertThat(payload.path("causeId").asString()).isEqualTo(first.stopRequestId());
+        assertThat(payload.path("businessId").asString()).isEqualTo(first.stopRequestId());
+        assertThat(payload.path("params"))
+                .isEqualTo(json.valueToTree(Map.of("tenantId", "002", "driverId", otherDriver, "checkCount", 0)));
+
+        // DB와 JVM 시계 차이와 무관하게 이번 경보를 발송 대상으로 만든다.
+        jdbc.sql("UPDATE outbox_event SET next_attempt_at='epoch' WHERE event_id=?::uuid")
+                .param(event)
+                .update();
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(CompletableFuture.completedFuture(null));
+        var relay = context.getBean("outboxRelay");
+        ReflectionTestUtils.invokeMethod(relay, "relay");
+        ReflectionTestUtils.invokeMethod(relay, "relay");
+        var sent = ArgumentCaptor.forClass(String.class);
+        verify(kafka).send(eq("central.account.ops-alert-requested"), eq(first.stopRequestId()), sent.capture());
+        var envelope = json.readTree(sent.getValue());
+        assertThat(envelope.path("eventId").asString()).isEqualTo(event);
+        assertThat(envelope.path("eventType").asString()).isEqualTo("EV-COM-01");
+        assertThat(envelope.path("schemaVersion").asInt()).isOne();
+        assertThat(envelope.path("tenantId").asString()).isEqualTo("002");
+        assertThat(envelope.path("payload")).isEqualTo(payload);
+    }
+
+    @Test
+    @DisplayName("F-ACC-25 E1 수동 확인 건 저장 실패 시 이관과 앞서 기록한 ROOT 경보도 롤백한다")
+    void failedHandoff() {
+        unavailable();
+        var first = request(submission);
+        assertThatThrownBy(() -> jdbc.sql(
+                                "SELECT handoff_driver_stop(?,?,'central.account.ops-alert-requested','{}'::jsonb,NULL)")
+                        .params(first.stopRequestId(), numbers.nextUuid())
+                        .query(Boolean.class)
+                        .single())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("manual_check_id");
+        assertThat(value("""
+            SELECT stop_id FROM driver_stop_request WHERE status='PENDING' AND manual_at IS NULL
+              AND alert_event_id IS NULL AND next_check_at IS NOT NULL
+            """)).isEqualTo(first.stopRequestId());
+        assertThat(events("EV-COM-01")).isZero();
+        assertThat(value("SELECT count(*) FROM manual_check")).isEqualTo("0");
     }
 
     @ParameterizedTest
