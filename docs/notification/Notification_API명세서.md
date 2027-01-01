@@ -476,6 +476,7 @@ Authorization: Bearer <access-token>
 | 404 | NTF_NOTIFICATION_NOT_FOUND | 요청한 계정이 볼 수 있는 범위에 그 알림이 없음(없는 번호, 다른 계정·관할·역할의 알림). 본문을 주지 않고 읽음과 건수를 바꾸지 않음 | F-NTF-02 E1 |
 | 404 | NTF_NOTIFICATION_EXPIRED | 볼 수 있는 알림이지만 처음 저장한 뒤 14일이 됨. 본문을 주지 않고 읽음과 건수를 바꾸지 않음. 미처리 업무는 해당 서비스의 업무 목록에서 확인 | F-NTF-02 E1 |
 
+- 반납 완료는 `params.returnStationId`, 기사 목적지 변경·긴급 회수는 발행자가 제공한 `params.newStationId`로 앱에서 대여소 이름을 표시할 수 있다. 알림 본문은 대여소 내부 번호를 넣지 않는다. notification은 이름을 얻으려고 다른 서비스를 호출하지 않는다.
 - F-NTF-02 E2(업무 화면을 열 수 없음, 업무 서비스 무응답, 공지 게시 종료)는 이 API의 오류가 아니다. 앱·웹이 연결 대상 서비스의 응답으로 안내한다. 공지는 API-NTF-12의 오류(F-NTF-05 E1·E3)로 안내한다.
 
 ```http
@@ -1068,7 +1069,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | 이벤트·원본 링크 | 발행 서비스 | 토픽 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|---|
 | [EV-RNT-07 알림 요청](../rental/Rent_API명세서.md#ev-rnt-07) | 지역 rental | `{tenantId}.rental.notification-requested` | 공통 항목, `targetUserId` 또는 `targetRoles`+`targetTenantId`, `params`(종류별. `RETURN_DONE`은 `params.lockReceivedAt`) | `causeId`(`{대여 번호}:{알림 종류}:{차수}`, 통신 장애는 `{지자체 번호}:{장애 시작 시각}`)와 대상. 순서 없음 | 시민 9종과 관리자 1종, 뒤늦은 대여 확정. `LATE_CONFIRMED`는 `validUntil`(반납 예정 시각)로만 끊고 rental에 다시 묻지 않음(D-RNT-150) |
-| [EV-BIL-03 알림 요청](../billing/Billing_API명세서.md#ev-bil-03) | billing | `central.billing.alert-requested` | 공통 항목, `target`, `targetUserId`, `assigneeId`, `assigneeVersion`, `assignSeq`, `assignAction`, `previousAssigneeId`, `params` | 시민은 `alertType`·`causeId`·대상별 한 번. 청구 담당자는 `alertType`·`businessId`·`assignSeq`·`assigneeId`별 한 번(`uq_send_request_operator`). 배정 순서가 같아도 배정 알림과 미확정 안내를 구분 | 시민 9종(전달 수준 협의 4종 포함)과 청구 업무 배정·재배정·해제, 차액 환불 미확정 안내. 해제는 새 알림 없이 기존 알림 표시와 팝업 중단만. 담당 계정이나 배정 당시 버전이 빠진 배정은 보류(`billing_assignment.is_pending`) |
+| [EV-BIL-03 알림 요청](../billing/Billing_API명세서.md#ev-bil-03) | billing | `central.billing.alert-requested` | 공통 항목, `target`, `targetUserId`, `assigneeId`, `assigneeVersion`, `assignSeq`, `assignAction`, `previousAssigneeId`, `params` | 시민은 `alertType`·`causeId`·대상별 한 번. 청구 담당자는 `alertType`·`businessId`·`assignSeq`·`assigneeId`별 한 번(`uq_send_request_operator`). 배정 순서가 같아도 배정 알림과 미확정 안내를 구분 | 시민 9종(결제·일반 환불 결과 4종 포함)과 청구 업무 배정·재배정·해제, 차액 환불 미확정 안내. 해제는 새 알림 없이 기존 알림 표시와 팝업 중단만. 담당 계정이나 배정 당시 버전이 빠진 배정은 보류(`billing_assignment.is_pending`) |
 | [EV-MIL-02 마일리지 적립·예산 알림 요청](../mileage/Mileage_API명세서.md#ev-mil-02) | mileage | `central.mileage.alert-requested` | 공통 항목, `targetUserId` 또는 `targetRoles`, `params.rentPaid`·`returnPaid`·`totalPaid`, `params.targetMonth`·`tenantId`·`exhaustSeq` | `causeId`(적립은 대여 번호, 배정 실패는 `ALLOCATION_FAILED:{연월}`, 소진은 `{연월}:{지자체 번호}:{소진 횟수}`)와 대상 | 시민 적립 1종(알림함만), 중앙 MASTER 예산 2종(웹 알림함만). 0P는 오지 않음 |
 | [EV-RPT-01 지자체 관리자 신규 신고 알림 요청](../report/Report_API명세서.md#ev-rpt-01) | 지역 report | `{tenantId}.report.new-report-alert-requested` | 공통 항목, `targetRoles`, `params.reportType`·`subType`·`isRidingAtReport`·`isLossInUse` | `causeId`(신고 번호)와 역할·지자체 | 관리자 2종. 팝업 여부는 `params`로 판정(아래 표). 대여 상태를 다시 묻지 않음 |
 | [EV-RPT-02 신고 답변 알림 요청](../report/Report_API명세서.md#ev-rpt-02) | 지역 report | `{tenantId}.report.reply-alert-requested` | 공통 항목, `targetUserId`, `params.changeKind`·`replySeq` | `causeId`(`{신고 번호}:{답변 차수}`)와 대상 | 시민 2종. `NEW`는 알림함과 푸시, `EDIT`는 알림함만 |
@@ -1095,7 +1096,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | rental | THEFT_CONVERTED | 시민 07 도난 전환 | `APP` | 알림함 + 푸시 | NORMAL · 보낸 뒤 24시간 |
 | rental | ADMIN_CHECKING | 시민 08 관리자 확인 중 | `APP` | 알림함만 | NORMAL · 보낸 뒤 24시간 |
 | rental | TENANT_STOPPED | 시민 09 운영 중지·종료 시 반납 안내 | `APP` | 알림함 + 푸시 | BULK · 72시간(안) |
-| rental | LATE_CONFIRMED | 뒤늦은 대여 확정(5.2 협의) | `APP` | 알림함 + 조건부 푸시(안) | URGENT · 반납 예정 시각 |
+| rental | LATE_CONFIRMED | 뒤늦은 대여 확정. 자전거 번호와 대여 시작·반납 예정 시각(한국 시간)을 표시(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | URGENT · 반납 예정 시각 |
 | rental | COMM_OUTAGE | 관리자 05 지자체 통신 장애 | `WEB_ROLE` | 알림함 + 팝업 | NORMAL · 보낸 뒤 24시간 |
 | billing | BIL_CHARGE_CORRECTED | 시민 10 요금 정정. `causeId`는 `{rentalId}:{revision}`. 청구가 취소·감액을 반영하면 `params.beforeAmount`와 `params.afterAmount`를 안내한다. | `APP` | 알림함 + 푸시 | NORMAL · 24시간(안) |
 | billing | BIL_DIFF_REFUND_COMPLETED | 시민 11 차액 환불 완료. `causeId`는 환불 사유 번호. 청구가 환불 완료를 확인해 보낸 `params.refundAmount`를 안내한다. | `APP` | 알림함만 | NORMAL · 24시간(안) |
@@ -1103,10 +1104,10 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | billing | BIL_TENANT_ENDED | 시민 13 운영 종료 시 이용권 안내 | `APP` | 알림함 + 푸시 | BULK · 72시간(안) |
 | billing | BIL_SUCCESSION_PASS_ISSUED | 시민 18 승계 대기 이용권 발급 | `APP` | 알림함. `params.isPeriodRunning`이 true면 푸시도 | NORMAL · 24시간(안) |
 | account | ACCOUNT_SECURITY | 시민 19 계정 보안 변경 | `APP` | 알림함 + 유효 기기 푸시. `params.action`이 `PHONE_DETACHED`·`MIGRATION_LINKED`면 알림함만(안) | NORMAL · 최초 요청 후 24시간 미만 |
-| billing | BIL_PAYMENT_SUCCEEDED | 확인 중이던 결제 성공(5.2 협의) | `APP` | 알림함 + 푸시(안) | NORMAL · 24시간(안) |
-| billing | BIL_PAYMENT_FAILED | 확인 중이던 결제 실패(5.2 협의) | `APP` | 알림함 + 푸시(안) | NORMAL · 24시간(안) |
-| billing | BIL_PASS_REFUND_COMPLETED | 일반 이용권 환불 완료(5.2 협의) | `APP` | 알림함만(안) | NORMAL · 24시간(안) |
-| billing | BIL_PASS_REFUND_FAILED | 일반 이용권 환불 최종 거절·실패(5.2 협의) | `APP` | 알림함 + 푸시(안) | NORMAL · 24시간(안) |
+| billing | BIL_PAYMENT_SUCCEEDED | 확인 중이던 결제 성공(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | NORMAL · 24시간(안) |
+| billing | BIL_PAYMENT_FAILED | 확인 중이던 결제 실패(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | NORMAL · 24시간(안) |
+| billing | BIL_PASS_REFUND_COMPLETED | 일반 이용권 환불 완료(D-NTF-55) | `APP` | 알림함만 | NORMAL · 24시간(안) |
+| billing | BIL_PASS_REFUND_FAILED | 일반 이용권 환불 최종 거절·실패(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | NORMAL · 24시간(안) |
 | billing | BIL_MANUAL_CHECK | 청구 수동 확인(배정·재배정·해제) | `WEB_OPERATOR` | 지정 계정의 알림함 + 조건부 팝업. 해제는 새 알림 없음 | NORMAL · 24시간(안) |
 | billing | BIL_DIFF_REFUND_UNCONFIRMED | 차액 환불 확인 10회 초과 후에도 미확정. 현재 활성 담당 계정의 배정 순서(`assignSeq`)를 쓰며 `assignAction`은 null. 해제·재배정된 이전 순서의 안내는 제외 | `WEB_OPERATOR` | 지정 계정의 알림함 + 조건부 팝업 | NORMAL · 24시간(안) |
 | mileage | MIL_EARNED | 시민 16 마일리지 적립 | `APP` | 알림함만 | NORMAL · 24시간(안) |
@@ -1141,10 +1142,11 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | `LOSS` | — | `isLossInUse` true | false(일반 제보) |
 | `BREAKDOWN`, `INQUIRY` | — | 없음 | 항상(관리자 02) |
 
-**F-NTF-03 알림 저장 및 전송의 최초 전달 근거(연동안)**
+**F-NTF-03 알림 저장 및 전송의 최초 전달 근거**
 
-- PUSH는 최초 등록의 계정·세션·등록 순서·토큰 대조값과 기기 ID(UTF-8)의 SHA-256 소문자 16진수(`destination_key`)를 남긴다. POPUP은 접속 번호와 최초 세션·계정·로그인 버전을 남긴다. 최초 전달이 가능할 때만 `PENDING`과 최초 처리 가능 시각(`next_attempt_at`)을 넣는다. 재수신으로 대상을 늘리지 않는다.
-- 기능명세서 5.2에서 전달 방식만 협의 중인 뒤늦은 대여 확정, 결제·일반 환불 결과, 기사 중지 뒤늦은 거절, 도난 보류 재알림은 기본적으로 지정된 알림함에만 저장한다. 추가 전달은 합의 뒤 `moduta.notification.intake.enable-proposed-delivery`를 켠 경우에만 위 표를 적용한다(안). 일반 환불 완료와 중앙 집계는 계속 알림함만 쓴다.
+- (연동안) PUSH는 최초 등록의 계정·세션·등록 순서·토큰 대조값과 기기 ID(UTF-8)의 SHA-256 소문자 16진수(`destination_key`)를 남긴다. POPUP은 접속 번호와 최초 세션·계정·로그인 버전을 남긴다. 최초 전달이 가능할 때만 `PENDING`과 최초 처리 가능 시각(`next_attempt_at`)을 넣는다. 재수신으로 대상을 늘리지 않는다.
+- 뒤늦은 대여 확정, 확인 중이던 결제의 성공·실패, 일반 이용권 환불 최종 거절·실패는 별도 설정 없이 최초 저장 때 동의·등록·세션·기한을 확인해 푸시 대상을 정한다. 일반 이용권 환불 완료는 알림함에만 저장한다(D-NTF-55).
+- `moduta.notification.intake.enable-proposed-delivery`는 기사 중지의 뒤늦은 거절과 도난 보류 재알림의 팝업에만 적용한다. 기본값은 꺼짐이며 합의 후 켜더라도 도난 보류 중앙 집계에는 팝업을 보내지 않는다.
 - ROOT는 기본 채널의 논리 키 `ROOT`로 OPS 전달만 저장한다(안). 실제 매체·수신처와 장애 전환은 7장 협의 전까지 연결하지 않는다.
 
 ### 5.4 운영 경보 요청(EV-COM-01)
@@ -1252,6 +1254,6 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | 알림을 열 때의 연결 화면. 화면 경로를 주지 않고 발신 서비스·종류·업무 번호만 줌. 종류별 화면은 앱·웹이 정함(기능명세서 5.2 업무별 연결 화면) | API-NTF-06·08 | 앱·웹, 각 업무 담당 | 화면 설계 때 |
 | [제안] 4.2의 제공 서비스별 대상 범위와 5.5의 묶음 회신 번호·항목·누락 복구를 정한다 | EV-NTF-02 | Rental·Billing·FieldOps·Account | 중요 공지 구현 전 |
 | 발송 유효 시각의 값. 운영 중지·종료 안내는 rental·billing 모두 72시간(안), 그 밖의 24시간(안), field-ops 30분(안), mileage 예산 알림의 다음 달 1일(안) | EV-RNT-07, EV-BIL-03, EV-MIL-02, EV-RPT-01~04, EV-FOP-03 | 기획·운영, 각 발행 담당 | 발송 시험 전 |
-| 전달 수준이 (안)인 알림: 뒤늦은 대여 확정, 결제·환불 결과 4종, 도난 보류 재알림의 팝업, EV-ACC-09 기사 계정 중지의 뒤늦은 거절 | 5.3 | 한일, 각 발행 담당 | 기능명세서 5.2 확정 때 |
+| 팝업 전달 협의 대상인 도난 보류 재알림과 EV-ACC-09 기사 계정 중지의 뒤늦은 거절 | 5.3 | 한일, 각 발행 담당 | 기능명세서 5.2 확정 때 |
 | [제안] Bike 포함 긴급 운영 경보의 보조 채널 전환(D-NTF-44). prediction 복구·자료 내보내기 실패와 settlement의 7일 지난 보류만 `NORMAL`이고 나머지는 `URGENT`라 대부분의 경보에 걸림. ROOT 기본·보조 채널의 매체와 수신처 | EV-COM-01 | 한일, 운영·인프라, 각 발행 담당 | 장애 시험 전 |
 | 만료 정리의 주기와 보존 기간(ERD 6장) | 1.1 | 한일, 개인정보 검토 | 운영 전 |

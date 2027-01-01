@@ -260,16 +260,13 @@ enum PersonalAlert {
                 };
             case RPT_THEFT_HOLD_REALERT ->
                 proposed && (!CENTRAL.contains(target) || m.text("realertScope").equals("CENTRAL_ONLY"));
-            case LATE_CONFIRMED,
-                    BIL_PAYMENT_SUCCEEDED,
-                    BIL_PAYMENT_FAILED,
-                    BIL_PASS_REFUND_FAILED,
-                    ACC_DRIVER_STOP_REJECTED_LATE -> proposed;
+            case ACC_DRIVER_STOP_REJECTED_LATE -> proposed;
             case STN_BEACON_INSPECTION_RECEIVED -> !m.flag("hadOpenInspection");
             case BIL_SUCCESSION_PASS_ISSUED -> m.flag("isPeriodRunning");
             case RETURN_DONE,
                     RETURN_DENIED,
                     LOCK_INCOMPLETE,
+                    LATE_CONFIRMED,
                     DUE_SOON,
                     OVERDUE_STARTED,
                     THEFT_SOON,
@@ -277,6 +274,9 @@ enum PersonalAlert {
                     TENANT_STOPPED,
                     COMM_OUTAGE,
                     BIL_CHARGE_CORRECTED,
+                    BIL_PAYMENT_SUCCEEDED,
+                    BIL_PAYMENT_FAILED,
+                    BIL_PASS_REFUND_FAILED,
                     BIL_TENANT_PAUSED,
                     BIL_TENANT_ENDED,
                     BIL_MANUAL_CHECK,

@@ -7,6 +7,9 @@ import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.notification.application.inbox.CheckInbox;
+import com.moduta.notification.application.inbox.dto.InboxCommand;
+import com.moduta.notification.application.inbox.dto.InboxResult;
 import com.moduta.notification.application.popup.ManageWebConnection;
 import com.moduta.notification.application.popup.dto.WebConnectionCommand;
 import com.moduta.notification.application.preference.ManageWebPreference;
@@ -72,6 +75,9 @@ class IntakeIntegrationTest {
 
     @Autowired
     AlertHandler alerts;
+
+    @Autowired
+    CheckInbox inbox;
 
     @Autowired
     AccountCleanupHandler cleanup;
@@ -810,7 +816,9 @@ class IntakeIntegrationTest {
                 .put("bikeNo", "test-bike")
                 .put("newStationId", "test-station");
         alerts.handle(event("EV-FOP-03", "001", p), "001.field-ops.work-alert-requested");
-        assertThat(value("select body from inbox_item")).contains("test-bike", "test-station");
+        var detail = openApp(UserRole.DRIVER);
+        assertThat(detail.getItem().body()).contains("test-bike", "작업 내역에서 방문지").doesNotContain("test-station");
+        assertThat(detail.getParams().path("newStationId").asString()).isEqualTo("test-station");
         assertThat(
                         count(
                                 "delivery d join send_request r using(request_id) where d.expires_at=r.occurred_at+interval '10 minutes'"))
@@ -1023,9 +1031,12 @@ class IntakeIntegrationTest {
     }
 
     @Test
-    @DisplayName("F-NTF-03 EV-BIL-03 전달 수준 협의 중인 결제·환불 결과는 기본값에서 알림함에만 저장한다")
-    void proposedBillingDelivery() {
+    @DisplayName("F-NTF-03 D-NTF-55 확인 중 결제 결과와 일반 환불 실패만 최초 푸시 대상으로 저장한다")
+    void billingDelivery() {
         register("a", "device", "session", 1);
+        register("a", "ended", "old", 1);
+        db.sql("insert into session_block(account_id,session_id,ended_at) values ('a','old',now())")
+                .update();
         var samples = Map.of(
                 "BIL_PAYMENT_SUCCEEDED", """
                     {"sourceType":"ARREARS_PAYMENT","paidArrearsCount":2}
@@ -1049,7 +1060,16 @@ class IntakeIntegrationTest {
         assertThat(count("send_request where target_type='APP' and target_id='a'"))
                 .isEqualTo(4);
         assertThat(count("inbox_item")).isEqualTo(4);
-        assertThat(count("delivery")).isZero();
+        assertThat(db.sql("""
+            select kind from delivery join send_request using(request_id)
+            where channel='PUSH' and status='PENDING' and session_id='session'
+            """).query(String.class).list())
+                .containsExactlyInAnyOrder("BIL_PAYMENT_SUCCEEDED", "BIL_PAYMENT_FAILED", "BIL_PASS_REFUND_FAILED");
+        assertThat(count("delivery join send_request using(request_id) where kind='BIL_PASS_REFUND_COMPLETED'"))
+                .isZero();
+        assertThat(count("delivery where session_id='old' and status='SKIPPED'"))
+                .isEqualTo(3);
+        assertThat(count("delivery")).isEqualTo(6);
     }
 
     @Test
@@ -1217,5 +1237,109 @@ class IntakeIntegrationTest {
                             .getPopups())
                     .isEmpty();
         }
+    }
+
+    private InboxResult openApp(UserRole role) {
+        return inbox.execute(InboxCommand.builder()
+                .accountId("a")
+                .role(role)
+                .action(InboxCommand.Action.OPEN)
+                .notificationId(value("select notification_id from inbox_item"))
+                .build());
+    }
+
+    @Test
+    @DisplayName("F-NTF-02·03 반납 완료 본문은 대여소 번호를 숨기고 상세 응답은 번호와 요금 상태를 유지한다")
+    void returnStationDetails() {
+        alerts.handle(returned("001"), RENT);
+        var detail = openApp(UserRole.CITIZEN);
+        assertThat(detail.getItem().body()).contains("반납했습니다", "요금 확인 중", "미납").doesNotContain("station");
+        assertThat(detail.getParams().path("returnStationId").asString()).isEqualTo("station");
+        assertThat(detail.getParams().path("feeAmount").isNull()).isTrue();
+        assertThat(detail.getParams().has("lockReceivedAt")).isFalse();
+    }
+
+    @Test
+    @DisplayName("F-NTF-02·03 기사 목적지 변경은 작업 내역으로 안내하고 새 대여소 번호는 상세에만 표시한다")
+    void destinationDetails() {
+        var p = request("FOP_DESTINATION_CHANGED", "task:2", "NORMAL", "{}")
+                .put("targetTenantId", "001")
+                .put("businessId", "task")
+                .put("targetUserId", "a");
+        p.putObject("params")
+                .put("changeType", "DESTINATION")
+                .put("cause", "AUTO")
+                .put("planVersion", 1)
+                .put("assignSeq", 2)
+                .put("taskId", "task")
+                .put("oldStationId", "old-station")
+                .put("newStationId", "next-station");
+        alerts.handle(event("EV-FOP-03", "001", p), "001.field-ops.work-alert-requested");
+        var detail = openApp(UserRole.DRIVER);
+        assertThat(detail.getItem().body())
+                .contains("목적지", "작업 내역에서 방문지")
+                .doesNotContain("old-station", "next-station");
+        assertThat(detail.getParams().path("newStationId").asString()).isEqualTo("next-station");
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 D-NTF-55 뒤늦은 확정은 자전거와 시작·예정 시각을 한국 시각으로 표시하고 단순 예고와 구별한다")
+    void lateConfirmedAndDueSoon() {
+        register("a", "phone", "session", 1);
+        db.sql(
+                        "insert into app_preference(account_id,device_id,choice,os_permission,revision) values ('a','off','OFF','GRANTED',1)")
+                .update();
+        var start = at.toLocalDate().atTime(14, 20).atOffset(ZoneOffset.UTC);
+        var due = start.plusHours(1);
+        if (!due.isAfter(at.plusMinutes(1))) {
+            start = start.plusDays(1);
+            due = due.plusDays(1);
+        }
+        var late = request("LATE_CONFIRMED", "late", "URGENT", "{}")
+                .put("validUntil", due.toString())
+                .put("targetUserId", "a");
+        late.putObject("params")
+                .put("bikeNo", "001-000123")
+                .put("startedAt", start.toString())
+                .put("dueAt", due.toString());
+        alerts.handle(event("EV-RNT-07", "001", late), RENT);
+        alerts.handle(event("EV-RNT-07", "001", late), RENT);
+        var kstDay = start.toLocalDate();
+        String started = kstDay.getMonthValue() + "월 " + kstDay.getDayOfMonth() + "일 23:20";
+        String expected =
+                kstDay.plusDays(1).getMonthValue() + "월 " + kstDay.plusDays(1).getDayOfMonth() + "일 00:20";
+        assertThat(value("select body from inbox_item")).contains("001-000123", started, expected);
+        assertThat(
+                        count(
+                                "delivery d join send_request r using(request_id) where d.status='PENDING' and d.channel='PUSH' and d.session_id='session' and d.expires_at=r.expires_at"))
+                .isOne();
+        assertThat(count("delivery_attempt where reason='CHOICE_OFF'")).isOne();
+        var soon = request("DUE_SOON", "soon", "NORMAL", "{}")
+                .put("validUntil", due.toString())
+                .put("targetUserId", "a");
+        soon.putObject("params").put("dueAt", due.toString());
+        alerts.handle(event("EV-RNT-07", "001", soon), RENT);
+        assertThat(value("select body from inbox_item join send_request using(request_id) where kind='DUE_SOON'"))
+                .isEqualTo("반납 예정 시각은 " + expected + "입니다.");
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 기사 중지 뒤늦은 거절과 도난 보류 재알림의 미합의 팝업은 기본값에서 꺼져 있다")
+    void proposedPopupsRemainOff() {
+        connect("one", "TENANT_MASTER", "001", null);
+        var stop = request("ACC_DRIVER_STOP_REJECTED_LATE", "stop", "NORMAL", "{}")
+                .put("targetTenantId", "001")
+                .put("requesterId", "one");
+        stop.putArray("targetRoles").add("TENANT_MASTER");
+        stop.putObject("params").put("driverId", "driver").put("rejectReason", "ON_DUTY");
+        alerts.handle(event("EV-ACC-09", "001", stop), "central.account.alert-requested");
+        var theft = request("RPT_THEFT_HOLD_REALERT", "report", "NORMAL", "{}").put("targetTenantId", "001");
+        theft.putArray("targetRoles").add("TENANT_MASTER").add("TENANT_GENERAL").add("CENTRAL_MASTER");
+        theft.putObject("params")
+                .put("realertScope", "TENANT_AND_CENTRAL")
+                .put("receivedAt", at.minusDays(2).toString());
+        alerts.handle(event("EV-RPT-03", "001", theft), "001.report.theft-hold-realert-requested");
+        assertThat(count("inbox_item")).isEqualTo(4);
+        assertThat(count("delivery")).isZero();
     }
 }

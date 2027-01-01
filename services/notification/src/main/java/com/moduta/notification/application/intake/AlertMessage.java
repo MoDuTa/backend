@@ -5,6 +5,7 @@ import java.time.format.DateTimeFormatter;
 
 /** F-NTF-03 알림 저장 및 전송. 표시 문구는 허용된 값만 사용하고 미확정 금액이나 시각을 추측하지 않는다. */
 final class AlertMessage {
+    private static final String DESTINATION = "작업 내역에서 방문지를 확인해 주세요.";
     private static final DateTimeFormatter TIME =
             DateTimeFormatter.ofPattern("M월 d일 HH:mm").withZone(ZoneOffset.ofHours(9));
 
@@ -12,12 +13,13 @@ final class AlertMessage {
 
     static String body(PersonalAlert alert, Fields m, String target, String business) {
         return switch (alert) {
-            case RETURN_DONE ->
-                "%s 대여소에 %s 반납했습니다. %s 미납 요금은 앱에서 결제해 주세요."
-                        .formatted(m.text("returnStationId"), TIME.format(m.time("endedAt")), fee(m));
+            case RETURN_DONE -> "%s에 반납했습니다. %s 미납 요금은 앱에서 결제해 주세요.".formatted(TIME.format(m.time("endedAt")), fee(m));
             case RETURN_DENIED -> denied(m);
             case LOCK_INCOMPLETE -> "자전거 잠금 레버를 끝까지 내려 주세요.";
-            case DUE_SOON, LATE_CONFIRMED -> "반납 예정 시각은 " + TIME.format(m.time("dueAt")) + "입니다.";
+            case DUE_SOON -> "반납 예정 시각은 " + TIME.format(m.time("dueAt")) + "입니다.";
+            case LATE_CONFIRMED ->
+                "%s번 자전거를 %s부터 대여 중입니다. 반납 예정 시각은 %s입니다."
+                        .formatted(m.text("bikeNo"), TIME.format(m.time("startedAt")), TIME.format(m.time("dueAt")));
             case OVERDUE_STARTED ->
                 "초과 요금 계산이 시작되었습니다. "
                         + (m.has("theftConvertAt")
@@ -62,9 +64,9 @@ final class AlertMessage {
                 };
             case FOP_MANUAL_REASSIGNED ->
                 m.text("changeType").equals("RELEASE") ? "작업 배정이 해제되었습니다." : "작업이 새로 배정되었습니다.";
-            case FOP_DESTINATION_CHANGED -> "이동 중인 작업의 목적지가 변경되었습니다. " + destination(m);
+            case FOP_DESTINATION_CHANGED -> "이동 중인 작업의 목적지가 변경되었습니다. " + DESTINATION;
             case FOP_URGENT_RECOVERY_ASSIGNED ->
-                (m.has("bikeNo") ? "자전거 " + m.text("bikeNo") + " " : "") + "긴급 회수 작업이 배정되었습니다. " + destination(m);
+                (m.has("bikeNo") ? "자전거 " + m.text("bikeNo") + " " : "") + "긴급 회수 작업이 배정되었습니다. " + DESTINATION;
             case FOP_QUANTITY_CHANGED -> "권장 수량이 " + m.number("oldQty") + "대에서 " + m.number("newQty") + "대로 변경되었습니다.";
             case FOP_BIKE_NOT_FOUND -> "기사가 회수 대상 자전거를 찾지 못했습니다.";
             case ITG_SOURCE_CORRECTION -> "이관 원본의 정정이 필요합니다. 예외 번호 " + business + ", 오류 분류 " + m.text("errorClass");
@@ -86,10 +88,6 @@ final class AlertMessage {
                     default -> "기존 계정이 연결되었습니다.";
                 };
         };
-    }
-
-    private static String destination(Fields m) {
-        return m.has("newStationId") ? "방문할 대여소는 " + m.text("newStationId") + "입니다." : "작업 내역에서 방문지를 확인해 주세요.";
     }
 
     private static String earned(Fields m) {
