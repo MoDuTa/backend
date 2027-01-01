@@ -4,20 +4,22 @@ import java.time.OffsetDateTime;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+/** F-STN-06·07 재고 반영과 보류 복구, 운영 준비 현황 조회. */
 @Repository
 @RequiredArgsConstructor
 public class StationStockRepository {
     private final JdbcClient jdbc;
 
-    public <T> Optional<T> lockStock(String site, RowMapper<T> mapper) {
+    public record Stock(long version, int count, boolean confirmed) {}
+
+    public Optional<Stock> lockStock(String site) {
         return jdbc.sql(
                         "select coalesce(stock_revision,0),available_count,is_recounted from station_inventory where station_id=? for update")
                 .param(site)
-                .query(mapper)
+                .query((r, i) -> new Stock(r.getLong(1), r.getInt(2), r.getBoolean(3)))
                 .optional();
     }
 
@@ -105,12 +107,16 @@ public class StationStockRepository {
 """).param("site", site).query(String.class).list();
     }
 
-    public <T> T readiness(RowMapper<T> mapper) {
+    public record Readiness(int operating, int available, int delayed) {}
+
+    public Readiness readiness() {
         return jdbc.sql("""
  select count(*),count(*) filter(where not delayed and available_count>0), count(*) filter(where delayed)
  from (select i.available_count, i.station_id is null or i.conflict_revision is not null or i.required_revision is not null as delayed
  from station s left join station_inventory i using(station_id)
  where s.status='OPERATING' and exists(select 1 from beacon b where b.station_id=s.station_id and b.installed_at is not null and b.removed_at is null)) eligible
- """).query(mapper).single();
+ """)
+                .query((r, i) -> new Readiness(r.getInt(1), r.getInt(2), r.getInt(3)))
+                .single();
     }
 }

@@ -1,9 +1,9 @@
 package com.moduta.station.infra.scheduler;
 
 import com.moduta.station.application.station.ProcessStationImports;
+import com.moduta.station.domain.station.StationImportProcessingRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -12,7 +12,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @Slf4j
 public class StationImportSchedule {
-    private final JdbcClient db;
+    private final StationImportProcessingRepository repository;
     private final com.moduta.station.application.copy.ApplyTenantSnapshot snapshots;
     private final com.moduta.station.application.copy.ReconcileTenantSnapshot reconcile;
     private final ProcessStationImports process;
@@ -24,10 +24,7 @@ public class StationImportSchedule {
             reconcile.execute(false);
             if (!snapshots.hasReconciledStatus()) return;
         }
-        var jobs = db.sql(
-                        "select job_id from import_attempt where status in ('READY','RUNNING','HELD') order by updated_at limit 20")
-                .query(String.class)
-                .list();
+        var jobs = repository.pendingJobs();
         if (jobs.isEmpty()) return;
         for (String id : jobs) {
             try {

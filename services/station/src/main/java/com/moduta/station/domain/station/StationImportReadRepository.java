@@ -2,23 +2,27 @@ package com.moduta.station.domain.station;
 
 import java.util.*;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.RowMapper;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+/** F-STN-05·10 일괄 등록 시도와 최신 행별 결과 조회. */
 @Repository
 @RequiredArgsConstructor
 public class StationImportReadRepository {
     private final JdbcClient jdbc;
+
+    public record Job(String stage, int total, long seq, String status) {}
+
     private static final String LATEST = """
  from import_row r join lateral (select * from import_result where job_id=r.job_id and row_no=r.row_no order by resume_seq desc limit 1) t on true where r.job_id=?
  """;
 
-    public <T> Optional<T> latestJob(String job, RowMapper<T> mapper) {
+    public Optional<Job> latestJob(String job) {
         return jdbc.sql(
                         "select stage,batch_count,resume_seq,status from import_job join import_attempt using(job_id) where job_id=? order by resume_seq desc limit 1")
                 .param(job)
-                .query(mapper)
+                .query((r, i) -> new Job(r.getString(1), r.getInt(2), r.getLong(3), r.getString(4)))
                 .optional();
     }
 
@@ -37,12 +41,28 @@ public class StationImportReadRepository {
                 .single();
     }
 
-    public <T> List<T> latestRows(String job, int after, RowMapper<T> mapper) {
+    public record ResultRow(
+            int rowNo,
+            String sourceKey,
+            long resumeSeq,
+            String status,
+            @Nullable String stationId,
+            @Nullable String beaconStatus,
+            @Nullable String failureReason) {}
+
+    public List<ResultRow> latestRows(String job, int after) {
         return jdbc.sql(
                         "select r.row_no,r.source_key,t.resume_seq,t.status,t.issued_station_id,t.beacon_status,t.failure_reason "
                                 + LATEST + " and r.row_no>? order by r.row_no limit 5001")
                 .params(job, after)
-                .query(mapper)
+                .query((r, i) -> new ResultRow(
+                        r.getInt(1),
+                        r.getString(2),
+                        r.getLong(3),
+                        r.getString(4),
+                        r.getString(5),
+                        r.getString(6),
+                        r.getString(7)))
                 .list();
     }
 

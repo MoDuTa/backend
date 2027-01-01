@@ -7,6 +7,7 @@ import com.moduta.station.domain.StationErrorCode;
 import com.moduta.station.domain.copy.TenantSnapshotRepository;
 import com.moduta.station.domain.station.*;
 import com.moduta.station.domain.station.StationImportProcessingRepository;
+import com.moduta.station.domain.station.StationImportProcessingRepository.Target;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -29,8 +30,6 @@ public class ProcessStationImports {
     private final StationWriteRepository writes;
     private final ApplyBeaconMapping beacons;
     private final JsonMapper json;
-
-    private record Target(int line, String source, String site, String action, String data) {}
 
     public void execute(String job) {
         var snapshot = tx.execute(t -> tenant.lockStatus().snapshot());
@@ -55,60 +54,56 @@ public class ProcessStationImports {
                 var current = repository.lockAttempt(job);
                 if (current.isEmpty()) return false;
                 long seq = current.get();
-                var rows = repository.lockTargets(
-                        job,
-                        seq,
-                        (r, n) -> new Target(
-                                r.getInt(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)));
+                var rows = repository.lockTargets(job, seq);
                 if (rows.isEmpty()) return false;
                 var first = rows.getFirst();
-                if (!first.data.isEmpty()) station(job, seq, first);
+                if (!first.data().isEmpty()) station(job, seq, first);
                 else {
                     var outcomes = beacons.execute(
                             job,
-                            first.site.isEmpty() ? null : first.site,
+                            first.site().isEmpty() ? null : first.site(),
                             rows.stream()
                                     .map(r -> new ApplyBeaconMapping.Row(
-                                            r.source, ApplyBeaconMapping.Action.valueOf(r.action)))
+                                            r.source(), ApplyBeaconMapping.Action.valueOf(r.action())))
                                     .toList());
                     for (var row : rows) {
-                        String result =
-                                Objects.requireNonNull(outcomes.get(row.source)).name();
-                        if (result.startsWith("STN_")) save(job, seq, row.line, null, null, result);
-                        else save(job, seq, row.line, null, result, null);
+                        String result = Objects.requireNonNull(outcomes.get(row.source()))
+                                .name();
+                        if (result.startsWith("STN_")) save(job, seq, row.line(), null, null, result);
+                        else save(job, seq, row.line(), null, result, null);
                     }
                 }
                 var status = repository.resultStatus(job, seq);
                 repository.updateAttempt(status, job, seq);
                 return status.equals("RUNNING")
-                        || (status.equals("HELD") && repository.isResolved(job, first.line, seq));
+                        || (status.equals("HELD") && repository.isResolved(job, first.line(), seq));
             });
             if (!Boolean.TRUE.equals(more)) break;
         }
     }
 
     private void station(String job, long seq, Target row) {
-        var info = ReceiveStationImport.info(json.readTree(row.data));
+        var info = ReceiveStationImport.info(json.readTree(row.data()));
         try {
             writes.checkArea(info);
         } catch (BusinessException e) {
             if (e.getErrorCode() == StationErrorCode.STN_INVALID_AREA) {
-                save(job, seq, row.line, null, null, "STN_AREA_MISMATCH");
+                save(job, seq, row.line(), null, null, "STN_AREA_MISMATCH");
                 return;
             }
             if (e.getErrorCode() == StationErrorCode.STN_AREA_UNAVAILABLE) {
-                save(job, seq, row.line, null, null, "STN_ROW_HELD");
+                save(job, seq, row.line(), null, null, "STN_ROW_HELD");
                 return;
             }
             throw e;
         }
         if (repository.stationExists(info.stationName(), info.latitude(), info.longitude())) {
-            save(job, seq, row.line, null, null, "STN_STATION_DUPLICATE");
+            save(job, seq, row.line(), null, null, "STN_STATION_DUPLICATE");
             return;
         }
         var station = Station.register(numbers.next(names.tenantId().orElseThrow()), info);
         history.imported(station, job);
-        save(job, seq, row.line, station.getStationId(), null, null);
+        save(job, seq, row.line(), station.getStationId(), null, null);
     }
 
     private void save(

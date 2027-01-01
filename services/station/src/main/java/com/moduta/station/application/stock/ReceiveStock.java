@@ -3,6 +3,7 @@ package com.moduta.station.application.stock;
 import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.station.domain.station.StationIds;
 import com.moduta.station.domain.station.StationStockRepository;
+import com.moduta.station.domain.station.StationStockRepository.Stock;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -51,7 +52,7 @@ public class ReceiveStock {
         long v = seq.asLong();
         int n = count.asInt();
         boolean resend = p.path("isResend").asBoolean();
-        var row = repository.lockStock(site, (r, i) -> new Stock(r.getLong(1), r.getInt(2), r.getBoolean(3)));
+        var row = repository.lockStock(site);
         var old = row.orElse(new Stock(0, 0, false));
         if (v < old.version() || (v == old.version() && !resend && (old.count() == n || old.confirmed()))) {
             repository.supersede(UUID.fromString(id));
@@ -100,6 +101,4 @@ public class ReceiveStock {
                 terminal ? "UNPROCESSABLE" : "PENDING",
                 terminal);
     }
-
-    private record Stock(long version, int count, boolean confirmed) {}
 }

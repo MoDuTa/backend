@@ -4,14 +4,23 @@ import java.math.BigDecimal;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+/** F-STN-05·10 일괄 등록 작업 선점과 행별 처리 결과 저장. */
 @Repository
 @RequiredArgsConstructor
 public class StationImportProcessingRepository {
     private final JdbcClient jdbc;
+
+    public record Target(int line, String source, String site, String action, String data) {}
+
+    public List<String> pendingJobs() {
+        return jdbc.sql(
+                        "select job_id from import_attempt where status in ('READY','RUNNING','HELD') order by updated_at limit 20")
+                .query(String.class)
+                .list();
+    }
 
     public void blockRows(String job) {
         jdbc.sql(
@@ -35,14 +44,18 @@ public class StationImportProcessingRepository {
                 .optional();
     }
 
-    public <T> List<T> lockTargets(String job, long seq, RowMapper<T> mapper) {
+    public List<Target> lockTargets(String job, long seq) {
         return jdbc.sql("""
  with candidates as (select r.*,a.status from import_row r join import_result a using(job_id,row_no)
  where r.job_id=? and a.resume_seq=? and a.status in ('PENDING','HELD')),
  first_row as (select * from candidates order by (status='HELD'),row_no limit 1)
  select c.row_no,c.source_key,coalesce(c.target_station_id,''),coalesce(c.action,'REGISTER'),coalesce(c.source_fields::text,'')
  from candidates c join first_row f on c.row_no=f.row_no or c.target_station_id=f.target_station_id order by c.row_no
- """).params(job, seq).query(mapper).list();
+ """)
+                .params(job, seq)
+                .query((r, n) ->
+                        new Target(r.getInt(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)))
+                .list();
     }
 
     public String resultStatus(String job, long seq) {

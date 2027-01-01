@@ -23,8 +23,10 @@ public class CheckReadiness {
         if (!names.tenantId().orElseThrow().value().equals(tenant))
             throw new BusinessException(StationErrorCode.STN_FORBIDDEN);
         try {
-            return repository.readiness((r, i) ->
-                    new Counts(r.getInt(1), r.getInt(2) == 0 && r.getInt(3) > 0 ? null : Integer.valueOf(r.getInt(2))));
+            var counts = repository.readiness();
+            return new Counts(
+                    counts.operating(),
+                    counts.available() == 0 && counts.delayed() > 0 ? null : Integer.valueOf(counts.available()));
         } catch (DataAccessException ex) {
             return new Counts(null, null);
         }

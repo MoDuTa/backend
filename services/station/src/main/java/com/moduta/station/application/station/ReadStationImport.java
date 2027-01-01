@@ -50,15 +50,12 @@ public class ReadStationImport {
             boolean stageNotRegistered,
             List<Row> rows) {}
 
-    private record Job(String stage, int total, long seq, String status) {}
-
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Response execute(String job, String stage, @Nullable String cursor) {
         ReceiveStationImport.validate(job, stage);
         var state = tenant.lockStatus().snapshot().current();
         boolean blocked = state != null && state.status().equals("ENDED");
-        var jobInfo =
-                repository.latestJob(job, (r, i) -> new Job(r.getString(1), r.getInt(2), r.getLong(3), r.getString(4)));
+        var jobInfo = repository.latestJob(job);
         if (jobInfo.isEmpty()) {
             ReceiveStationImport.check(cursor == null);
             return new Response(
@@ -76,43 +73,43 @@ public class ReadStationImport {
                     new Page(null, 5000));
         }
         var info = jobInfo.get();
-        if (!stage.equals(info.stage)) throw new BusinessException(STN_IMPORT_CONFLICT);
+        if (!stage.equals(info.stage())) throw new BusinessException(STN_IMPORT_CONFLICT);
         Object[] filter = {"API-STN-13", deployment.tenantId().orElseThrow().value(), job, stage};
         var after = cursors.decode(cursor, Position.class, filter);
-        if (after != null && after.seq != info.seq) throw new BusinessException(STN_RESULT_CURSOR_CHANGED);
-        if (info.total < 1 || info.total > ReceiveStationImport.MAX_BATCHES)
+        if (after != null && after.seq != info.seq()) throw new BusinessException(STN_RESULT_CURSOR_CHANGED);
+        if (info.total() < 1 || info.total() > ReceiveStationImport.MAX_BATCHES)
             throw new BusinessException(STN_IMPORT_CONFLICT);
-        var missing = repository.missingBatches(info.total, job);
-        String status = switch (info.status) {
+        var missing = repository.missingBatches(info.total(), job);
+        String status = switch (info.status()) {
             case "FINISHED" -> "COMPLETED";
-            case "RECEIVING" -> blocked ? "BLOCKED" : info.status;
-            case "BLOCKED" -> info.status;
+            case "RECEIVING" -> blocked ? "BLOCKED" : info.status();
+            case "BLOCKED" -> info.status();
             default -> "PROCESSING";
         };
         long count = repository.finishedCount(job);
         List<Row> rows = List.of();
-        if (Set.of("FINISHED", "HELD", "BLOCKED").contains(info.status)) {
-            rows = repository.latestRows(
-                    job,
-                    after == null ? 1 : after.row,
-                    (r, i) -> new Row(
-                            r.getInt(1),
-                            r.getString(2),
-                            r.getLong(3),
-                            r.getString(4),
-                            r.getString(5),
-                            r.getString(6),
-                            r.getString(7),
-                            blocked && Set.of("FAILED", "NOT_REGISTERED").contains(r.getString(4))));
+        if (Set.of("FINISHED", "HELD", "BLOCKED").contains(info.status())) {
+            rows = repository.latestRows(job, after == null ? 1 : after.row).stream()
+                    .map(r -> new Row(
+                            r.rowNo(),
+                            r.sourceKey(),
+                            r.resumeSeq(),
+                            r.status(),
+                            r.stationId(),
+                            r.beaconStatus(),
+                            r.failureReason(),
+                            blocked && Set.of("FAILED", "NOT_REGISTERED").contains(r.status())))
+                    .toList();
         }
-        String next = rows.size() > 5000 ? cursors.encode(new Position(info.seq, rows.get(4999).rowNo), filter) : null;
+        String next =
+                rows.size() > 5000 ? cursors.encode(new Position(info.seq(), rows.get(4999).rowNo), filter) : null;
         boolean none = blocked && repository.noSuccess(job);
         return new Response(
                 new Result(
                         job,
                         stage,
                         status,
-                        info.seq,
+                        info.seq(),
                         missing,
                         count,
                         blocked,

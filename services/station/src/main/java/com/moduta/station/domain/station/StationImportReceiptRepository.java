@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+/** F-STN-05·10 일괄 등록 접수와 재개 요청 저장. */
 @Repository
 @RequiredArgsConstructor
 public class StationImportReceiptRepository {
