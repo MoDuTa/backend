@@ -22,10 +22,13 @@ import com.moduta.common.testsupport.IntegrationTest;
 import java.nio.file.*;
 import java.time.*;
 import java.util.*;
+import java.util.concurrent.Callable;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.*;
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -36,6 +39,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.*;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.*;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-ACC-30 이관 회원 첫 로그인 */
@@ -53,6 +57,9 @@ class FirstLoginIntegrationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @MockitoSpyBean
+    DataSource source;
 
     @Autowired
     JsonMapper json;
@@ -102,6 +109,13 @@ class FirstLoginIntegrationTest {
     @DynamicPropertySource
     static void keys(DynamicPropertyRegistry registry) {
         CitizenSignupIntegrationTest.keys(registry);
+        for (String purpose : List.of("identity", "birth-date")) {
+            byte[] key = new byte[32];
+            new java.security.SecureRandom().nextBytes(key);
+            registry.add(
+                    "moduta.account.protection." + purpose + ".keys.2",
+                    () -> Base64.getEncoder().encodeToString(key));
+        }
     }
 
     @BeforeEach
@@ -110,6 +124,10 @@ class FirstLoginIntegrationTest {
         when(policy.record(any())).thenAnswer(i -> recorded(i.getArgument(0)));
         for (String tenant : List.of("001", "002"))
             doReturn("c".repeat(64)).when(data).digest("migration", 1, "SOURCE", tenant, "SYS", "0001");
+        prepareIdentity();
+    }
+
+    private void prepareIdentity() {
         var phone = data.digest("phone", 1, PHONE);
         var name = data.digest("identity", 1, "PHONE_NAME", PHONE, NAME);
         jdbc.sql("UPDATE citizen_profile SET phone_key=?,phone_cipher=?,identity_key=?")
@@ -728,32 +746,529 @@ class FirstLoginIntegrationTest {
                 .isZero();
     }
 
+    private ApplyMigrationRetention.Command prepareDaejeonRetention() {
+        prepareIdentity();
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=?")
+                .param(com.moduta.account.domain.AccountInputs.digest("fixture"))
+                .update();
+        jdbc.sql("""
+            UPDATE migration_source SET retention_years=1,retention_final_id='f1',
+                retention_previous_id='batch',retention_source_version='v1' WHERE tenant_id='001'
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version,migration_id)
+            VALUES ('final','002','ORG','legacy','final','DONE','v1','f1')
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_match(check_id,source_id,tenant_id,phone_key,phone_key_version,
+                identity_key,identity_key_version,result,input_hash)
+            SELECT 'final',source_id,tenant_id,phone_key,phone_key_version,identity_key,identity_key_version,result,input_hash
+            FROM migration_match WHERE tenant_id='002'
+            """).update();
+        return new ApplyMigrationRetention.Command(
+                "ORG",
+                "batch",
+                "v1",
+                "f1",
+                "batch",
+                List.of(new ApplyMigrationRetention.Member("002", "SYS", "0001", null, 1)));
+    }
+
+    @ParameterizedTest(name = "대전 기간 먼저 확정 = {0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-30·F-ACC-29 P5 첫 로그인과 대전 최초 기간 수신이 겹치면 확정 순서에 따라 건별 완료를 확인한다")
+    void retentionRace(
+            boolean retentionFirst,
+            @Value("${spring.flyway.url}") String url,
+            @Value("${spring.flyway.password}") String flywayPassword,
+            @Autowired RegisterMigration register,
+            @Autowired ApplyMigrationRetention retention,
+            @Autowired TransactionTemplate tx)
+            throws Exception {
+        FirstLoginUpgradeTest.withRegistrations(url, flywayPassword, config -> {
+            config.target("latest");
+            if (!retentionFirst) {
+                // 같은 서비스의 다른 선행 변경도 포함해 이번 예외를 열기 직전까지 올린다.
+                var evidence = org.flywaydb.core.api.MigrationVersion.fromVersion("202612312244");
+                var previous = java.util.Arrays.stream(config.load().info().all())
+                        .map(org.flywaydb.core.api.MigrationInfo::getVersion)
+                        .filter(version -> version != null && version.compareTo(evidence) < 0)
+                        .max(java.util.Comparator.naturalOrder())
+                        .orElseThrow();
+                config.target(previous);
+            }
+            config.load().migrate();
+            // 서비스와 경합하는 스레드 모두 기간 열 추가 전 등록을 복원한 시험 DB만 사용한다.
+            doAnswer(call -> config.getDataSource().getConnection())
+                    .when(source)
+                    .getConnection();
+            try {
+                var period = prepareDaejeonRetention();
+                var before = recheck(register, "002");
+                assertThat(before.result()).isEqualTo("LINKED");
+                assertThat(before.isFirstLoginPending()).isTrue();
+                assertThat(before.firstLoginCompletedAt()).isNull();
+                var cmd = approved();
+                if (retentionFirst) {
+                    var completed = afterLock(
+                            tx,
+                            () -> assertThat(retention
+                                            .execute("002", period)
+                                            .members()
+                                            .getFirst()
+                                            .result())
+                                    .isEqualTo("APPLIED"),
+                            () -> complete.execute(cmd));
+                    assertThat(completed.result()).isEqualTo("COMPLETED");
+                    assertThat(retention
+                                    .execute("002", period)
+                                    .members()
+                                    .getFirst()
+                                    .result())
+                            .isEqualTo("UNCHANGED");
+                    var daejeon = recheck(register, "002");
+                    assertThat(daejeon.isFirstLoginPending()).isFalse();
+                    assertThat(daejeon.firstLoginCompletedAt())
+                            .isNotNull()
+                            .isEqualTo(recheck(register, "001").firstLoginCompletedAt());
+                    assertThat(count("""
+                        outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'
+                          AND payload->'accountRequestIds'=jsonb_build_array('002'::text)
+                        """)).isOne();
+                    return;
+                }
+                // #542. 이전 DB에서 ALREADY_LINKED로 끝났던 건은 API-ACC-62로 조회해도 기간이 비어 있다.
+                var pending = afterLock(tx, () -> complete.execute(cmd), () -> recheck(register, "002"));
+                assertThat(pending).isEqualTo(before);
+                assertThatThrownBy(() -> jdbc.sql("""
+                    UPDATE migration_source SET retention_years=1,retention_final_id='f1',
+                        retention_previous_id='batch',retention_source_version='v1' WHERE tenant_id='002'
+                    """).update())
+                        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                        .hasStackTraceContaining("invalid retention predecessor");
+                assertThat(recheck(register, "002")).isEqualTo(before);
+                assertThat(recheck(register, "001").firstLoginCompletedAt()).isNotNull();
+                assertThat(count("""
+                    migration_source s JOIN migration_request r USING(tenant_id,source_id)
+                    WHERE s.tenant_id='002' AND s.retention_years IS NULL AND NOT s.is_closed
+                      AND r.account_id=s.account_id AND r.status='REGISTERED' AND r.hold_reason IS NULL
+                      AND r.first_login_event_id IS NULL AND r.first_login_completed_at IS NULL
+                    """)).isOne();
+                assertThat(count("outbox_event WHERE tenant_id='002' AND event_type IN ('EV-ACC-12','EV-ACC-13')"))
+                        .isZero();
+                assertThat(count("""
+                    outbox_event WHERE tenant_id='001' AND event_type='EV-ACC-12'
+                      AND payload->'accountRequestIds'=jsonb_build_array('001'::text)
+                    """)).isOne();
+
+                // #777. API-ACC-62만으로는 복구되지 않는다. 기존 번호·판·기간으로 96 재전송 뒤 62에서 확인한다.
+                config.target("latest").load().migrate();
+                assertThatThrownBy(() -> jdbc.sql("""
+                    UPDATE migration_source SET retention_years=1,retention_final_id='f1',
+                        retention_previous_id='batch',retention_source_version='v1',
+                        retention_rechecked_at=clock_timestamp() WHERE tenant_id='002'
+                    """).update())
+                        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class)
+                        .hasStackTraceContaining("missing late retention outcome");
+                assertThat(recheck(register, "002")).isEqualTo(before);
+                var seoul = recheck(register, "001");
+                assertThat(retention.execute("002", period).members().getFirst().result())
+                        .isEqualTo("APPLIED");
+                assertThat(retention.execute("002", period).members().getFirst().result())
+                        .isEqualTo("UNCHANGED");
+                var recovered = recheck(register, "002");
+                assertThat(recovered.isFirstLoginPending()).isFalse();
+                assertThat(recovered.firstLoginCompletedAt()).isAfter(seoul.firstLoginCompletedAt());
+                assertThat(recheck(register, "001")).isEqualTo(seoul);
+                assertThat(count("""
+                    migration_request r JOIN outbox_event o ON o.event_id=r.first_login_event_id
+                    WHERE r.tenant_id='002' AND o.tenant_id='002' AND o.event_type='EV-ACC-12'
+                    AND r.first_login_completed_at=(o.payload->>'completedAt')::timestamptz
+                    AND o.payload->'accountRequestIds'=jsonb_build_array(r.request_id)
+                    """)).isOne();
+            } finally {
+                doCallRealMethod().when(source).getConnection();
+            }
+        });
+    }
+
+    private ApplyMigrationRetention.Command duplicate(String id) {
+        return new ApplyMigrationRetention.Command(
+                "ORG",
+                "batch",
+                "v1",
+                "f1",
+                "batch",
+                List.of(new ApplyMigrationRetention.Member(id, "SYS", "0001", null, 1)));
+    }
+
+    private void verifyDuplicate(
+            ApplyMigrationRetention retention, ApplyMigrationRetention.Command original, TransactionTemplate tx)
+            throws Exception {
+        jdbc.sql("""
+            INSERT INTO migration_receipt(request_id,tenant_id,migration_id,source_id,check_id,member_ref_hash,
+              first_result,first_reason,rejected_ref_hash)
+            VALUES ('dup','002','batch','002','002',?,'LINKED',NULL,NULL),
+                   ('wrong','002','batch','002','002',?,'HELD','DATA_REF_MISMATCH',repeat('f',64)),
+                   ('ref','002','batch','002','002',repeat('e',64),'LINKED',NULL,NULL),
+                   ('other','002','batch','002','final',?,'LINKED',NULL,NULL)
+            """)
+                .params(
+                        AccountInputs.digest("fixture"),
+                        AccountInputs.digest("fixture"),
+                        AccountInputs.digest("fixture"))
+                .update();
+        for (String bad : List.of("wrong", "ref", "other")) {
+            assertThat(retention
+                            .execute("002", duplicate(bad))
+                            .members()
+                            .getFirst()
+                            .result())
+                    .isNotIn("APPLIED", "UNCHANGED");
+            assertThat(count("migration_source WHERE tenant_id='002' AND retention_years IS NULL"))
+                    .isOne();
+        }
+        var second = afterLock(
+                tx,
+                () -> {
+                    var first =
+                            retention.execute("002", duplicate("dup")).members().getFirst();
+                    assertThat(first.accountRequestId()).isEqualTo("dup");
+                    assertThat(first.result()).isEqualTo("APPLIED");
+                },
+                () -> retention.execute("002", original));
+        assertThat(second.members().getFirst().result()).isEqualTo("UNCHANGED");
+        assertThat(retention
+                        .execute("002", duplicate("dup"))
+                        .members()
+                        .getFirst()
+                        .result())
+                .isEqualTo("UNCHANGED");
+        assertThat(count("migration_request WHERE request_id='dup'")).isZero();
+        assertThat(count("migration_receipt WHERE request_id='dup' AND first_result='LINKED'"))
+                .isOne();
+        assertThat(count("""
+            outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'
+              AND payload->'accountRequestIds'=jsonb_build_array('002'::text)
+            """)).isOne();
+    }
+
+    private void verifyExpiredSource(ExpireMigrations expiry, RegisterMigration register) {
+        expiry.execute();
+        var command = new CloseMigration.Command(
+                "ORG", "batch", List.of(new CloseMigration.Member("002", "SYS", "0001", null, "RETENTION_EXPIRED")));
+        var replay = close.execute("002", command).members().getFirst();
+        assertThat(replay.closeType()).isEqualTo("LINK_CLOSED");
+        assertThat(replay.closedAt()).isNotNull();
+        expiry.execute();
+        assertThat(close.execute("002", command).members().getFirst()).isEqualTo(replay);
+        assertThat(recheck(register, "002").reason()).isEqualTo("MIGRATION_CLOSED");
+        assertThat(count("migration_match WHERE tenant_id='002'")).isZero();
+        assertThat(count("migration_check WHERE tenant_id='002' AND is_replay_purged"))
+                .isEqualTo(2);
+        assertThat(count("migration_source WHERE tenant_id='002' AND is_closed AND legacy_member_cipher IS NULL"))
+                .isOne();
+        assertThat(count("""
+            migration_request WHERE tenant_id='002' AND status='CLOSED' AND first_result='LINKED'
+              AND check_id IS NULL AND input_hash IS NULL AND first_login_event_id IS NULL
+            """)).isOne();
+        assertThat(
+                        count(
+                                "migration_receipt WHERE tenant_id='002' AND first_result='LINKED' AND close_reason='RETENTION_EXPIRED'"))
+                .isGreaterThanOrEqualTo(1);
+        assertThat(count("account WHERE account_id='pending' AND status='ACTIVE'"))
+                .isOne();
+        assertThat(count("migration_match WHERE tenant_id='001'")).isOne();
+        assertThat(
+                        count(
+                                "migration_request WHERE tenant_id='001' AND first_login_event_id IS NOT NULL AND status='REGISTERED'"))
+                .isOne();
+        assertThat(count("outbox_event WHERE tenant_id='002' AND event_type IN ('EV-ACC-12','EV-ACC-13')"))
+                .isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "PRE_OPEN",
+                "OPEN",
+                "NAME_MISMATCH",
+                "BIRTH_DATE_MISMATCH",
+                "EXPIRED",
+                "KEY",
+                "MISSING",
+                "RACE",
+                "DUPLICATE",
+                "ROTATED",
+                "ROTATED_HOLD",
+                "MISSING_KEY",
+                "HELD_EXPIRY",
+                "HELD_API",
+                "PHONE_ROTATED"
+            })
+    @DisplayName("F-ACC-29 P5·F-ACC-30 서울 전환 뒤 대전의 최초 기간은 미완료 원천만 잠금 뒤 재대조한다")
+    void lateRetention(
+            String scenario,
+            @Value("${spring.flyway.url}") String url,
+            @Value("${spring.flyway.password}") String flywayPassword,
+            @Autowired RegisterMigration register,
+            @Autowired ApplyMigrationRetention retention,
+            @Autowired ExpireMigrations expiry,
+            @Autowired TransactionTemplate tx)
+            throws Exception {
+        FirstLoginUpgradeTest.withRegistrations(url, flywayPassword, config -> {
+            config.target("latest").load().migrate();
+            doAnswer(call -> config.getDataSource().getConnection())
+                    .when(source)
+                    .getConnection();
+            try {
+                var period = prepareDaejeonRetention();
+                if (scenario.startsWith("ROTATED") || scenario.equals("MISSING_KEY")) {
+                    doReturn(2L).when(data).version("identity");
+                    doReturn(2L).when(data).version("birth-date");
+                    jdbc.sql("""
+                    UPDATE migration_match SET birth_date_key=?,birth_date_key_version=1 WHERE check_id='002'
+                    """)
+                            .param(data.digest("birth-date", 1, "PHONE_BIRTH_DATE", PHONE, BIRTH))
+                            .update();
+                }
+                var cmd = approved();
+                if (scenario.equals("RACE")) {
+                    var reply = afterLock(tx, () -> complete.execute(cmd), () -> retention.execute("002", period));
+                    assertThat(reply.members().getFirst().result()).isEqualTo("APPLIED");
+                    assertThat(recheck(register, "002").firstLoginCompletedAt())
+                            .isAfter(recheck(register, "001").firstLoginCompletedAt());
+                    assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'"))
+                            .isOne();
+                    return;
+                }
+                complete.execute(cmd);
+                var seoul = recheck(register, "001");
+                var pending = recheck(register, "002");
+                assertThat(pending.isFirstLoginPending()).isTrue();
+                var wrong = new ApplyMigrationRetention.Command("ORG", "batch", "v2", "f2", "f1", period.members());
+                assertThat(retention.execute("002", wrong).members().getFirst().reason())
+                        .isEqualTo("PREVIOUS_MISMATCH");
+                if (scenario.equals("EXPIRED") || scenario.startsWith("HELD_")) {
+                    jdbc.sql("UPDATE migration_source SET legacy_member_cipher=? WHERE tenant_id='002'")
+                            .param(data.seal("migration_source", "002", "legacy_member_cipher", "0001"))
+                            .update();
+                    jdbc.sql("""
+                    INSERT INTO migration_receipt(request_id,tenant_id,migration_id,source_id,check_id,member_ref_hash,first_result)
+                    VALUES ('dup','002','batch','002','002',?,'LINKED')
+                    """).param(AccountInputs.digest("fixture")).update();
+                }
+                switch (scenario) {
+                    case "DUPLICATE" -> {
+                        verifyDuplicate(retention, period, tx);
+                        assertThat(recheck(register, "002").firstLoginCompletedAt())
+                                .isAfter(seoul.firstLoginCompletedAt());
+                        return;
+                    }
+                    case "PHONE_ROTATED" ->
+                        jdbc.sql("UPDATE migration_match SET phone_key=?,phone_key_version=2 WHERE check_id='002'")
+                                .param(data.digest("phone", 2, PHONE))
+                                .update();
+                    case "ROTATED", "ROTATED_HOLD", "MISSING_KEY" -> {
+                        assertThat(count("citizen_profile WHERE identity_key_version=2 AND birth_date_key_version=2"))
+                                .isOne();
+                        if (scenario.equals("ROTATED_HOLD"))
+                            jdbc.sql("UPDATE migration_match SET birth_date_key=repeat('e',64) WHERE check_id='002'")
+                                    .update();
+                        if (scenario.equals("MISSING_KEY")) {
+                            doThrow(ACC_TEMPORARY_UNAVAILABLE.failure())
+                                    .doCallRealMethod()
+                                    .when(data)
+                                    .digest("identity", 1, "PHONE_NAME", PHONE, NAME);
+                            assertThat(retention
+                                            .execute("002", period)
+                                            .members()
+                                            .getFirst()
+                                            .reason())
+                                    .isEqualTo("SOURCE_UNAVAILABLE");
+                            assertThat(count("migration_source WHERE tenant_id='002' AND retention_years IS NULL"))
+                                    .isOne();
+                            assertThat(
+                                            count(
+                                                    "citizen_profile WHERE identity_key_version=2 AND birth_date_key_version=2"))
+                                    .isOne();
+                        }
+                    }
+                    case "HELD_EXPIRY", "HELD_API" -> {
+                        jdbc.sql("UPDATE migration_match SET identity_key=repeat('e',64) WHERE check_id='002'")
+                                .update();
+                        assertThat(retention
+                                        .execute("002", period)
+                                        .members()
+                                        .getFirst()
+                                        .result())
+                                .isEqualTo("APPLIED");
+                        expiry.execute();
+                        assertThat(recheck(register, "002").reason()).isEqualTo("NAME_MISMATCH");
+                        jdbc.sql(
+                                        "UPDATE tenant_followup SET service_opened_at=clock_timestamp()-interval '1 year' WHERE tenant_id='002'")
+                                .update();
+                        if (scenario.equals("HELD_API")) {
+                            var command = new CloseMigration.Command(
+                                    "ORG",
+                                    "batch",
+                                    List.of(new CloseMigration.Member(
+                                            "002", "SYS", "0001", null, "RETENTION_EXPIRED")));
+                            assertThat(close.execute("002", command)
+                                            .members()
+                                            .getFirst()
+                                            .closeType())
+                                    .isEqualTo("LINK_CLOSED");
+                        }
+                        verifyExpiredSource(expiry, register);
+                        assertThat(recheck(register, "001")).isEqualTo(seoul);
+                        return;
+                    }
+                    case "EXPIRED" -> {
+                        jdbc.sql(
+                                        "UPDATE tenant_followup SET service_opened_at=clock_timestamp()-interval '1 year' WHERE tenant_id='002'")
+                                .update();
+                        assertThat(jdbc.sql("""
+                            SELECT d.decision FROM tenant_followup f
+                            CROSS JOIN (VALUES (-1),(0),(1)) AS delta(us)
+                            CROSS JOIN LATERAL late_retention_decision(
+                              '002','002','f1','batch','v1',1,
+                              migration_deadline(f.service_opened_at,1) + delta.us * interval '1 microsecond') d
+                            WHERE f.tenant_id='002' ORDER BY delta.us
+                            """).query(String.class).list())
+                                .containsExactly("MATCH", "EXPIRED", "EXPIRED");
+                        jdbc.sql("UPDATE migration_match SET identity_key_version=9 WHERE check_id='002'")
+                                .update();
+                        assertThat(jdbc.sql("""
+                            SELECT d.decision FROM tenant_followup f CROSS JOIN LATERAL late_retention_decision(
+                              '002','002','f1','batch','v1',1,migration_deadline(f.service_opened_at,1)) d
+                            WHERE f.tenant_id='002'
+                            """).query(String.class).single()).isEqualTo("EXPIRED");
+                    }
+                    case "NAME_MISMATCH" ->
+                        jdbc.sql("UPDATE migration_match SET identity_key=repeat('e',64) WHERE check_id='002'")
+                                .update();
+                    case "BIRTH_DATE_MISMATCH" ->
+                        jdbc.sql(
+                                        "UPDATE migration_match SET birth_date_key=repeat('f',64),birth_date_key_version=1 WHERE check_id='002'")
+                                .update();
+                    case "KEY" ->
+                        doThrow(ACC_TEMPORARY_UNAVAILABLE.failure())
+                                .doCallRealMethod()
+                                .when(data)
+                                .requireMigrationKeys(1L, 1L, null);
+                    case "MISSING" ->
+                        jdbc.sql("UPDATE first_login_application SET status='APPROVED' WHERE account_id='pending'")
+                                .update();
+                    case "PRE_OPEN" -> {
+                        var replay = afterLock(
+                                tx,
+                                () -> assertThat(retention
+                                                .execute("002", period)
+                                                .members()
+                                                .getFirst()
+                                                .result())
+                                        .isEqualTo("APPLIED"),
+                                () -> retention.execute("002", period));
+                        assertThat(replay.members().getFirst().result()).isEqualTo("UNCHANGED");
+                        assertThat(recheck(register, "002").firstLoginCompletedAt())
+                                .isAfter(seoul.firstLoginCompletedAt());
+                        assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'"))
+                                .isOne();
+                        assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-13'"))
+                                .isZero();
+                        return;
+                    }
+                    case "OPEN" ->
+                        jdbc.sql(
+                                        "UPDATE tenant_followup SET service_opened_at=now()-interval '1 day' WHERE tenant_id='002'")
+                                .update();
+                    default -> throw new AssertionError(scenario);
+                }
+                if (scenario.equals("KEY") || scenario.equals("MISSING")) {
+                    var held = retention.execute("002", period).members().getFirst();
+                    assertThat(held.result()).isEqualTo("HELD");
+                    assertThat(held.reason()).isEqualTo("SOURCE_UNAVAILABLE");
+                    assertThat(
+                                    count(
+                                            "migration_source WHERE tenant_id='002' AND retention_years IS NULL AND retention_rechecked_at IS NULL"))
+                            .isOne();
+                    assertThat(count("outbox_event WHERE tenant_id='002' AND event_type IN ('EV-ACC-12','EV-ACC-13')"))
+                            .isZero();
+                    assertThat(recheck(register, "002")).isEqualTo(pending);
+                    if (scenario.equals("MISSING"))
+                        jdbc.sql("UPDATE first_login_application SET status='COMPLETED' WHERE account_id='pending'")
+                                .update();
+                    assertThat(recheck(register, "002")).isEqualTo(pending);
+                }
+                assertThat(retention.execute("002", period).members().getFirst().result())
+                        .isEqualTo("APPLIED");
+                assertThat(retention.execute("002", period).members().getFirst().result())
+                        .isEqualTo("UNCHANGED");
+                assertThat(recheck(register, "001")).isEqualTo(seoul);
+                var result = recheck(register, "002");
+                assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-13'"))
+                        .isZero();
+                if (scenario.startsWith("ROTATED") || scenario.equals("MISSING_KEY")) {
+                    assertThat(count("citizen_profile WHERE identity_key_version=2 AND birth_date_key_version=2"))
+                            .isOne();
+                    assertThat(
+                                    count(
+                                            "migration_match WHERE check_id='002' AND identity_key_version=1 AND birth_date_key_version=1"))
+                            .isOne();
+                }
+                if (scenario.equals("ROTATED_HOLD")) {
+                    assertThat(result.reason()).isEqualTo("BIRTH_DATE_MISMATCH");
+                    assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'"))
+                            .isZero();
+                    return;
+                }
+                if (scenario.equals("EXPIRED")) verifyExpiredSource(expiry, register);
+                if (scenario.equals("EXPIRED") || scenario.endsWith("_MISMATCH")) {
+                    assertThat(result.result()).isEqualTo(scenario.equals("EXPIRED") ? "CLOSED" : "HELD");
+                    assertThat(result.reason()).isEqualTo(scenario.equals("EXPIRED") ? "MIGRATION_CLOSED" : scenario);
+                    assertThat(result.firstLoginCompletedAt()).isNull();
+                    assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'"))
+                            .isZero();
+                } else {
+                    assertThat(result.firstLoginCompletedAt()).isAfter(seoul.firstLoginCompletedAt());
+                    assertThat(result.isFirstLoginPending()).isFalse();
+                    assertThat(count("outbox_event WHERE tenant_id='002' AND event_type='EV-ACC-12'"))
+                            .isOne();
+                }
+            } finally {
+                doCallRealMethod().when(source).getConnection();
+            }
+        });
+    }
+
     @Test
     @DisplayName("F-ACC-30 D-ACC-78 완료 커밋과 겹친 API-ACC-62는 계정 잠금 뒤 완료 시각을 다시 읽는다")
-    void overlappingLookup(
-            @Autowired RegisterMigration register,
-            @Autowired org.springframework.transaction.support.TransactionTemplate tx)
-            throws Exception {
+    void overlappingLookup(@Autowired RegisterMigration register, @Autowired TransactionTemplate tx) throws Exception {
         jdbc.sql("UPDATE migration_match SET member_ref_hash=?")
                 .param(com.moduta.account.domain.AccountInputs.digest("fixture"))
                 .update();
         var cmd = approved();
+        var outcome = afterLock(tx, () -> complete.execute(cmd), () -> recheck(register, "001"));
+        assertThat(outcome.isFirstLoginPending()).isFalse();
+        assertThat(outcome.firstLoginCompletedAt()).isNotNull();
+    }
+
+    private <T> T afterLock(TransactionTemplate tx, Runnable first, Callable<T> call) throws Exception {
         try (var thread = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var pending = tx.execute(s -> {
-                complete.execute(cmd);
-                var lookup = thread.submit(() -> recheck(register, "001"));
+                first.run();
+                var lookup = thread.submit(call);
                 org.awaitility.Awaitility.await()
                         .pollInSameThread()
                         .atMost(Duration.ofSeconds(15))
                         .until(() -> jdbc.sql("""
-                            SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname=current_database()
+                            SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted
                               AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))
                             """).query(Boolean.class).single());
                 return lookup;
             });
-            var outcome = pending.get(15, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(outcome.isFirstLoginPending()).isFalse();
-            assertThat(outcome.firstLoginCompletedAt()).isNotNull();
+            return pending.get(15, java.util.concurrent.TimeUnit.SECONDS);
         }
     }
 
@@ -767,7 +1282,13 @@ class FirstLoginIntegrationTest {
         return register.execute(
                         key,
                         new RegisterMigration.Command(
-                                "ORG", "legacy", tenant, Instant.now(), "1", "batch", List.of(member)))
+                                "ORG",
+                                "legacy",
+                                tenant,
+                                Instant.parse("2026-12-27T00:00:00Z"),
+                                "1",
+                                "batch",
+                                List.of(member)))
                 .outcomes()
                 .getFirst();
     }
