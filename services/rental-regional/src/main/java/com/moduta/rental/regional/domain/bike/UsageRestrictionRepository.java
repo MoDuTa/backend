@@ -15,6 +15,20 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class UsageRestrictionRepository {
 
+    /** LTE 이상 지정 r이 지자체 통신 장애와 겹치지 않는다. 끊기기 시작한 때부터 풀릴 때까지를 본다(D-RNT-242). */
+    private static final String IS_OUTSIDE_OUTAGE = """
+            NOT EXISTS (SELECT 1 FROM comm_outage o
+                        WHERE o.started_at < COALESCE(r.cleared_at, :now)
+                          AND COALESCE(o.ended_at, :now) > r.requested_at - make_interval(secs => :silentSeconds))
+            """;
+
+    /** p를 푼 뒤에 같은 사유·근거로 다시 지정하지 않았다. bike는 더 큰 순번만 반영하므로 앞의 해제는 보낼 필요가 없다. */
+    private static final String IS_LATEST = """
+            NOT EXISTS (SELECT 1 FROM usage_restriction n
+                        WHERE n.bike_no = p.bike_no AND n.reason_type = p.reason_type
+                          AND n.basis_id IS NOT DISTINCT FROM p.basis_id AND n.set_seq > p.set_seq)
+            """;
+
     private final JdbcClient jdbc;
 
     /** bike가 아직 반영하지 않은 지정이 있는지. 있으면 자전거의 운영 상태와 상관없이 빌려주지 않는다. */
@@ -154,11 +168,8 @@ public class UsageRestrictionRepository {
                   AND NOT EXISTS (SELECT 1 FROM usage_restriction c
                                   WHERE c.bike_no = r.bike_no AND c.reason_type = 'COMM_FAULT'
                                     AND c.cleared_at >= r.requested_at)
-                  AND NOT EXISTS (SELECT 1 FROM comm_outage o
-                                  WHERE o.started_at < COALESCE(r.cleared_at, :now)
-                                    AND COALESCE(o.ended_at, :now)
-                                        > r.requested_at - make_interval(secs => :silentSeconds))
-                """)
+                  AND %s
+                """.formatted(IS_OUTSIDE_OUTAGE))
                 .param("bikeNo", bikeNo)
                 .param("setSeq", setSeq)
                 .param("repeatCount", repeatCount)
@@ -181,19 +192,30 @@ public class UsageRestrictionRepository {
                 .update();
     }
 
-    /** {@code countedFrom} 뒤에 서로 다른 자전거 {@code bikeCount}대 이상이 LTE 반복 끊김이 된 대여소 */
-    public List<LteShadow> findLteShadows(int bikeCount, OffsetDateTime countedFrom) {
+    /**
+     * {@code countedFrom} 뒤에 서로 다른 자전거 {@code bikeCount}대 이상이 LTE 반복 끊김이 된 대여소.
+     *
+     * <p>반복 끊김이 된 뒤에 그때가 지자체 통신 장애였던 것으로 판정될 수 있어, 장애와 겹친 지정을 여기서도 뺀다.
+     *
+     * @param silentFor LTE 이상을 지정할 때까지 끊겨 있던 시간
+     */
+    public List<LteShadow> findLteShadows(
+            int bikeCount, OffsetDateTime countedFrom, Duration silentFor, OffsetDateTime now) {
         return jdbc.sql("""
-                SELECT repeat_station_id, string_agg(DISTINCT bike_no, ',' ORDER BY bike_no) AS bike_nos,
-                       max(requested_at) AS last_repeated_at
-                FROM usage_restriction
-                WHERE reason_type = 'LTE_FAULT' AND repeat_station_id IS NOT NULL AND requested_at > :countedFrom
-                GROUP BY repeat_station_id
-                HAVING count(DISTINCT bike_no) >= :bikeCount
-                ORDER BY repeat_station_id
-                """)
+                SELECT r.repeat_station_id, string_agg(DISTINCT r.bike_no, ',' ORDER BY r.bike_no) AS bike_nos,
+                       max(r.requested_at) AS last_repeated_at
+                FROM usage_restriction r
+                WHERE r.reason_type = 'LTE_FAULT' AND r.repeat_station_id IS NOT NULL
+                  AND r.requested_at > :countedFrom
+                  AND %s
+                GROUP BY r.repeat_station_id
+                HAVING count(DISTINCT r.bike_no) >= :bikeCount
+                ORDER BY r.repeat_station_id
+                """.formatted(IS_OUTSIDE_OUTAGE))
                 .param("bikeCount", bikeCount)
                 .param("countedFrom", countedFrom)
+                .param("silentSeconds", silentFor.toSeconds())
+                .param("now", now)
                 .query((rs, row) -> new LteShadow(
                         rs.getString("repeat_station_id"),
                         List.of(rs.getString("bike_nos").split(",")),
@@ -204,14 +226,14 @@ public class UsageRestrictionRepository {
     /**
      * bike가 반영하지 않아 다시 보낼 때가 됐거나 운영 경보를 요청할 때가 된 것. 오래 기다린 것부터 준다.
      *
-     * <p>풀린 뒤에 같은 사유로 다시 지정했으면 앞의 해제는 뺀다. bike는 더 큰 순번만 반영한다.
+     * <p>풀린 뒤에 같은 사유로 다시 지정했으면 앞의 해제는 뺀다.
      *
      * @param alertBefore 요청한 때가 이때거나 더 앞이면 운영 경보를 요청한다
      */
     public List<PendingRestriction> findUnapplied(OffsetDateTime now, OffsetDateTime alertBefore, int limit) {
         return jdbc.sql("""
                 SELECT p.* FROM (
-                    SELECT restriction_id, bike_no, reason_type, basis_id, next_send_at, applied_seq,
+                    SELECT restriction_id, bike_no, reason_type, basis_id, set_seq, next_send_at, applied_seq,
                            status = 'CLEARED' AS is_clear, COALESCE(clear_seq, set_seq) AS sent_seq,
                            COALESCE(cleared_at, occurred_at) AS sent_occurred_at,
                            COALESCE(cleared_at, requested_at) AS sent_at,
@@ -220,12 +242,10 @@ public class UsageRestrictionRepository {
                     WHERE next_send_at IS NOT NULL
                 ) p
                 WHERE p.applied_seq < p.sent_seq AND (p.next_send_at <= :now OR p.is_alert_due)
-                  AND NOT EXISTS (SELECT 1 FROM usage_restriction n
-                                  WHERE n.bike_no = p.bike_no AND n.reason_type = p.reason_type
-                                    AND n.basis_id IS NOT DISTINCT FROM p.basis_id AND n.set_seq > p.sent_seq)
+                  AND %s
                 ORDER BY p.next_send_at, p.restriction_id
                 LIMIT :limit
-                """)
+                """.formatted(IS_LATEST))
                 .param("now", now)
                 .param("alertBefore", alertBefore)
                 .param("limit", limit)
@@ -246,15 +266,16 @@ public class UsageRestrictionRepository {
     /**
      * 다시 보낼 시각을 옮기고, 운영 경보를 요청할 것이면 그 시각을 남긴다.
      *
-     * @return 0이면 다른 pod가 먼저 보냈거나, 그사이 bike가 반영했거나, 새로 지정·해제했다
+     * @return 0이면 다른 pod가 먼저 보냈거나, 그사이 bike가 반영했거나, 해제하거나 다시 지정했다
      */
     public int moveResendIfUnchanged(PendingRestriction due, OffsetDateTime next, OffsetDateTime now) {
         return jdbc.sql("""
-                UPDATE usage_restriction
-                SET next_send_at = :next, ops_alerted_at = CASE WHEN :isAlertDue THEN :now ELSE ops_alerted_at END
-                WHERE restriction_id = :restrictionId AND next_send_at = :nextSendAt
-                  AND COALESCE(clear_seq, set_seq) = :setSeq AND applied_seq < :setSeq
-                """)
+                UPDATE usage_restriction p
+                SET next_send_at = :next, ops_alerted_at = CASE WHEN :isAlertDue THEN :now ELSE p.ops_alerted_at END
+                WHERE p.restriction_id = :restrictionId AND p.next_send_at = :nextSendAt
+                  AND COALESCE(p.clear_seq, p.set_seq) = :setSeq AND p.applied_seq < :setSeq
+                  AND %s
+                """.formatted(IS_LATEST))
                 .param("restrictionId", due.restrictionId())
                 .param("nextSendAt", due.nextSendAt())
                 .param("setSeq", due.setSeq())

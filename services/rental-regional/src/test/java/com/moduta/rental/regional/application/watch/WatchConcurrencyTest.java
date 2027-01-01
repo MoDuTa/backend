@@ -196,16 +196,28 @@ class WatchConcurrencyTest {
     }
 
     @RepeatedTest(20)
-    @DisplayName("F-RNT-20 자동 분실과 LTE 이상 지정이 함께 돌아도 서로 막지 않고 둘 다 남으며 재고는 한 번만 줄어든다")
+    @DisplayName("F-RNT-20 2·3단계 자동 분실과 LTE 이상 지정이 함께 돌아도 서로 막지 않고 재고는 한 번만 줄어든다")
     void losesAndAssigns() {
         assertNoErrors(ConcurrentCalls.together(this::convert, this::assign));
 
-        assertLost();
-        assertThat(fixture.texts("SELECT reason_type FROM usage_restriction ORDER BY reason_type"))
-                .first()
-                .isEqualTo("COMM_FAULT");
-        assertThat(availableCount()).isZero();
-        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-05")).hasSize(1);
+        boolean isLteFaultFirst = FieldSetup.usage(fixture.jdbc()).get("lte_fault_at") != null;
+        assertLostWith(isLteFaultFirst ? List.of("COMM_FAULT", "LTE_FAULT") : List.of("COMM_FAULT"));
+    }
+
+    @Test
+    @DisplayName("F-RNT-20 2·3단계 자동 분실이 자전거를 기다리는 사이 LTE 이상이 지정되면 분실로 바꾸고 두 지정이 모두 남는다")
+    void losesAfterLteFault() {
+        runWhileLocked(this::convert, this::assign);
+
+        assertLostWith(List.of("COMM_FAULT", "LTE_FAULT"));
+    }
+
+    @Test
+    @DisplayName("F-RNT-20 2·3단계, D-RNT-241 LTE 이상 지정이 자전거를 기다리는 사이 자동 분실되면 바뀐 때부터 25분을 다시 세므로 지정하지 않는다")
+    void skipsLteFaultAfterLoss() {
+        runWhileLocked(this::assign, this::convert);
+
+        assertLostWith(List.of("COMM_FAULT"));
     }
 
     private boolean convert() {
@@ -265,6 +277,13 @@ class WatchConcurrencyTest {
                 .containsEntry("usage_status", "UNRECOVERED")
                 .containsEntry("lost_cause", "AUTO");
         assertThat(availableCount()).isZero();
+    }
+
+    private void assertLostWith(List<String> reasonTypes) {
+        assertLost();
+        assertThat(fixture.texts("SELECT reason_type FROM usage_restriction ORDER BY reason_type"))
+                .isEqualTo(reasonTypes);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-05")).hasSize(1);
     }
 
     private int availableCount() {

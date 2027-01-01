@@ -157,34 +157,47 @@ class ResendRestrictionsTest {
                 .param(BIKE)
                 .update();
         clock.moveTo(START.plusMinutes(10).toZonedDateTime());
-        CountDownLatch isChanged = new CountDownLatch(1);
 
-        var outcomes = ConcurrentCalls.together(
-                () -> transaction.execute(status -> {
+        resendWhileLocked(
+                () -> {
                     if (isApplied) {
                         applyBikeChange.execute(
                                 bike(OTHER_BIKE, 2, "DEVICE_CHECK", reason("LTE_FAULT", null, 1, true)));
                     } else {
                         clearLteFault(OTHER_BIKE, START.plusMinutes(10));
                     }
-                    isChanged.countDown();
-                    await().pollInSameThread()
-                            .atMost(Duration.ofSeconds(5))
-                            .until(() -> fixture.count(
-                                            "pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))")
-                                    > 0);
-                    return true;
-                }),
-                () -> {
-                    isChanged.await();
-                    resendRestrictions.execute();
-                    return true;
-                });
+                },
+                () -> {});
 
-        assertThat(outcomes).extracting(outcome -> outcome.error()).containsOnlyNulls();
         assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10"))
                 .extracting(event -> event.payload().get("action").asString())
                 .isEqualTo(isApplied ? List.of() : List.of("CLEAR"));
+    }
+
+    @Test
+    @DisplayName("F-RNT-20, D-RNT-118 보낼 것을 고른 뒤에 다시 지정되면 앞의 해제는 다시 보내지 않고 경보도 요청하지 않는다")
+    void rechecksReplacedClear() {
+        request(OTHER_BIKE, "LTE_FAULT");
+        clearLteFault(OTHER_BIKE, START.plusMinutes(5));
+        fixture.jdbc().sql("DELETE FROM outbox_event").update();
+        OffsetDateTime now = START.plusMinutes(65);
+        clock.moveTo(now.toZonedDateTime());
+
+        // 먼저 보낼 BIKE의 지정을 잠가, 앞의 해제까지 고른 뒤 보내기 전에 멈추게 한다
+        resendWhileLocked(
+                () -> fixture.row("SELECT * FROM usage_restriction WHERE bike_no = '%s' FOR UPDATE".formatted(BIKE)),
+                () -> inspections.requestIfAbsent(OTHER_BIKE, "LTE_FAULT", now));
+
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10"))
+                .extracting(event -> event.messageKey() + " "
+                        + event.payload().get("action").asString() + " "
+                        + event.payload().get("setSeq").asLong())
+                .containsExactlyInAnyOrder(BIKE + " SET 1", OTHER_BIKE + " SET 3");
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-COM-01"))
+                .extracting(event -> event.payload().get("businessId").asString())
+                .containsExactly(BIKE);
+        assertThat(fixture.row("SELECT * FROM usage_restriction WHERE clear_seq = 2"))
+                .containsEntry("ops_alerted_at", null);
     }
 
     @Test
@@ -267,6 +280,29 @@ class ResendRestrictionsTest {
         clock.moveTo(START.plus(sinceRequest).toZonedDateTime());
         resendRestrictions.execute();
         assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-10")).hasSize(expectedTotal);
+    }
+
+    /** 다른 처리가 {@code lock}으로 행을 잠근 동안 다시 보내기가 그 행을 기다리게 하고, 그때 {@code change}를 하고 커밋한다. */
+    private void resendWhileLocked(Runnable lock, Runnable change) {
+        CountDownLatch isLocked = new CountDownLatch(1);
+        var outcomes = ConcurrentCalls.together(
+                () -> transaction.execute(status -> {
+                    lock.run();
+                    isLocked.countDown();
+                    await().pollInSameThread()
+                            .atMost(Duration.ofSeconds(5))
+                            .until(() -> fixture.count(
+                                            "pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))")
+                                    > 0);
+                    change.run();
+                    return true;
+                }),
+                () -> {
+                    isLocked.await();
+                    resendRestrictions.execute();
+                    return true;
+                });
+        assertThat(outcomes).extracting(outcome -> outcome.error()).containsOnlyNulls();
     }
 
     private void clearLteFault(String bikeNo, OffsetDateTime now) {

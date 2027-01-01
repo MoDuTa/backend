@@ -306,6 +306,25 @@ class AssignLteFaultsTest {
     }
 
     @Test
+    @DisplayName("F-RNT-20 1·4단계, D-RNT-242 반복 끊김이 된 뒤에 그때가 통신 장애였던 것으로 판정되면 LTE 음영 의심에서 뺀다")
+    void excludesOutageFromShadow() {
+        WatchSetup.addFleet(fixture.jdbc(), 2, 2, START);
+        OffsetDateTime first = FAULT_AT.minusDays(1);
+        addRepeated("001-000002", 1, first);
+        WatchSetup.addOutage(fixture.jdbc(), first.minusMinutes(24), first.plusHours(1));
+        addRepeated("001-000003", 1, FAULT_AT.minusHours(5));
+        addRepeated(BIKE, 1, FAULT_AT.minusHours(4));
+
+        runAt(START);
+        assertThat(fixture.count("anomaly")).isZero();
+
+        // 장애가 끝난 뒤에 다시 반복 끊김이 되면 센다
+        addRepeated("001-000002", 3, FAULT_AT.minusHours(3));
+        runAt(START);
+        assertThat(fixture.row("SELECT * FROM anomaly")).containsEntry("anomaly_type", "LTE_SHADOW");
+    }
+
+    @Test
     @DisplayName("F-RNT-20 한 대가 실패해도 나머지는 LTE 이상을 지정하고, 실패는 주기 작업의 실패로 남긴다")
     void continuesAfterFailure() {
         // 번호가 앞서 먼저 처리되고, 지정 순번이 겹쳐 지정하지 못한다

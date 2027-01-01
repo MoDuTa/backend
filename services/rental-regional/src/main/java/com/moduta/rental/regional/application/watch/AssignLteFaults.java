@@ -59,7 +59,8 @@ public class AssignLteFaults {
             failures.run("LTE 이상 " + bikeNo, () -> transaction.executeWithoutResult(status -> assign(bikeNo)));
         }
         // 이번 회차에 반복 끊김이 된 자전거까지 세도록 모두 지정한 뒤에 본다
-        for (LteShadow shadow : restrictions.findLteShadows(SHADOW_BIKE_COUNT, now.minus(COUNTED_FOR))) {
+        for (LteShadow shadow : restrictions.findLteShadows(
+                SHADOW_BIKE_COUNT, now.minus(COUNTED_FOR), CommOutages.LTE_SILENT_AFTER, now)) {
             failures.run(
                     "LTE 음영 의심 " + shadow.stationId(),
                     () -> transaction.executeWithoutResult(status -> report(shadow, now)));
