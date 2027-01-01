@@ -11,6 +11,9 @@ moduta:
     delivery-retry-interval: 1m
     delivery-alert-delay: 5m
     # F-TNT-12 최초 실측 후 운영값을 정한다.
+    cleanup-check-cron: "0 0 2 * * *"
+    # 증빙 조회 시각은 격리 시험용 제안값이다. 제공자 미연결 시 두 작업 모두 실행하지 않는다.
+    cutoff-verification-cron: "0 0 5 * * *"
     teardown-result-wait: 30m
   client:
     groups:
