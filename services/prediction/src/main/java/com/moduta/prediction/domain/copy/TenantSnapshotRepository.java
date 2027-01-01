@@ -96,4 +96,11 @@ public class TenantSnapshotRepository {
     private static OffsetDateTime timestamp(Instant time) {
         return time.atOffset(ZoneOffset.UTC);
     }
+
+    /** 예측 갱신을 하는 상태인지(R-PRD-01). 상태를 아직 모르면 거짓이다. */
+    public boolean isRefreshTarget() {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM tenant_snapshot WHERE is_refresh_target)")
+                .query(Boolean.class)
+                .single();
+    }
 }

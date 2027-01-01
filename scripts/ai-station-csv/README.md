@@ -36,19 +36,45 @@ AI 서버와의 통합 검증 전에 로컬 prediction의 대여소 사본과 �
 docker compose -f local/compose.yaml up -d
 ./gradlew :services:prediction:bootRun                                    # 테이블이 없을 때 한 번. 뜨면 테이블이 생긴다
 ./gradlew :services:prediction:bootRun --args='--moduta.tenant-id=002'
-python3 -B scripts/ai-station-csv/fill_station_copy.py <결과 폴더>/001.csv <결과 폴더>/002.csv
+python3 -B scripts/ai-station-csv/fill_station_copy.py --prepare-refresh <결과 폴더>/001.csv <결과 폴더>/002.csv
 ```
 
-- 로컬에만 쓴다. DB 주소를 받지 않고 `local/compose.yaml`의 PostgreSQL 컨테이너 안에서 넣는다. 지자체는 파일의 대여소 번호로 정하고, 시험용 번호가 아니거나 담당 센터 번호가 없으면 넣기 전에 멈춘다.
+- 로컬에만 쓴다. 주소를 받지 않고 `local/compose.yaml`의 PostgreSQL과 Kafka 컨테이너 안에서 넣는다. 지자체는 파일의 대여소 번호로 정하고, 시험용 번호가 아니거나 담당 센터 번호가 없으면 넣기 전에 멈춘다.
 - 다시 돌리면 시험용 대여소를 모두 지우고 파일의 값으로 되돌린다. 다른 대여소는 그대로 둔다.
 - 대여소 버전은 1이고, `changedAt`은 재고가 바뀐 시각으로도 쓴다.
-- **재고는 가정한 값이다.** 번호로 정하므로 같은 대여소는 늘 같다. 대부분 0~거치대 수 사이이고, 스무 곳에 한 곳쯤은 초과 거치를 보려고 거치대 수의 2·3·4배로 둔다. 4배는 field-ops의 포화 긴급 기준(400%)이다. 재고가 없으면 AI 서버가 모든 대여소를 보류하고(`INVENTORY_UNAVAILABLE`), 부족한 곳과 남는 곳이 섞여야 마일리지와 재고 기준을 여러 경우로 볼 수 있다. 트럭 목표까지 보려면 field-ops의 운행 현황도 있어야 한다. 없으면 AI 서버가 트럭 목표를 보류한다(`OPERATIONS_UNAVAILABLE`).
-- 지자체 상태가 `없음`이나 활성·운영 중지가 아닌 값으로 나오면 예측 갱신이 돌지 않는다. 로컬 tenant의 상태가 prediction에 들어왔는지 확인한다. 지자체 상태는 이 스크립트가 채우지 않는다.
-- 예측 갱신은 field-ops의 응답으로 담당 센터를 다시 맞춘다. 로컬 field-ops에 시험용 대여소를 등록했으면 센터 번호가 파일의 `centerId`와 같은지 확인한다(D-PRD-33).
+- **재고는 가정한 값이다.** 번호로 정하므로 같은 대여소는 늘 같다. 대부분 0~거치대 수 사이이고, 스무 곳에 한 곳쯤은 초과 거치를 보려고 거치대 수의 2·3·4배로 둔다. 4배는 field-ops의 포화 긴급 기준(400%)이다. 재고가 없으면 AI 서버가 모든 대여소를 보류하고(`INVENTORY_UNAVAILABLE`), 부족한 곳과 남는 곳이 섞여야 마일리지와 재고 기준을 여러 경우로 볼 수 있다. 트럭 목표까지 보려면 아래의 운행 현황도 있어야 한다.
+- `--prepare-refresh`는 예측 갱신이 AI 서버를 부르는 데 필요한 두 가지를 **없을 때만** 채운다. 빼면 대여소와 재고만 채우고 지자체 상태는 보여 주기만 한다.
+  - 지자체 상태: 사본이 없으면 활성으로 넣는다. 없으면 예측 갱신이 회차를 건너뛴다(R-PRD-01).
+  - rental의 재고·이용 토픽 셋: 로컬 지역 rental을 띄운 적이 없으면 없다. 재고 토픽이 없으면 예측 갱신이 재고가 밀린 것으로 보고 AI 서버를 부르지 않는다(`STOCK_LAGGED`, D-PRD-43). 이용 토픽이 없으면 부르되 대여·반납 건수를 비워 보낸다(D-PRD-27). 로컬 Kafka에는 볼륨이 없어 컨테이너를 새로 만들면 토픽이 사라진다. 그때는 다시 돌린다.
+- 채운 지자체 상태의 번호는 0이라 실제 상태(1부터)를 막지 않는다. 로컬 tenant를 함께 띄우면 적용 확정 이벤트나 사본 대조가 실제 상태로 바꾸고, 그 상태가 활성이나 운영 중지가 아니면 예측 갱신은 다시 멈춘다. 예정 등록·교체·취소 이벤트만 오면 현재 상태는 그대로이고 다음 사본 대조가 맞춘다.
+
+## 트럭 목표까지 볼 때: 운행 현황
+
+AI 서버는 field-ops의 운행 현황(API-FOP-40)이 없는 센터의 트럭 목표를 보류한다(`OPERATIONS_UNAVAILABLE`). 수요 예측, 마일리지, 재고 기준만 볼 때는 필요 없다. 로컬 field-ops에는 시험용 센터와 대여소가 없으므로, 같은 포트에서 대신 답하는 서버를 띄워 둔다.
+
+```bash
+python3 -B scripts/ai-station-csv/serve_operation_status.py <결과 폴더>/001.csv <결과 폴더>/002.csv
+```
+
+- 지자체마다 `local/local.yaml`의 field-ops 포트를 쓴다. 로컬 field-ops와 함께 띄울 수 없다. 이 PC 안에서만 받는다.
+- **값은 가정한 것이다.** 센터마다 업무 중 차량 3대, 실은 정상 자전거 6대, 남은 공간 39대이고, 확정된 계획과 남은 작업은 없다. 다른 경우를 보려면 스크립트의 `TRUCKS`와 `NORMAL_LOAD`를 바꾼다.
+- 예측 갱신은 이 응답의 센터별 대여소 목록으로 담당 센터를 다시 맞춘다(D-PRD-33). `fill_station_copy.py`에 넣은 것과 같은 파일을 준다.
+- 로컬 field-ops를 쓰려면 시험용 대여소를 등록하고 센터 번호가 파일의 `centerId`와 같은지 확인한다.
+
+## 예측 갱신 확인하기
+
+prediction에 AI 서버의 주소와 토큰을 주고 다시 띄운다. 10분 경계 2분 30초 전마다 회차를 시작한다.
+
+```bash
+MODUTA_AI_BASE_URL=<AI 서버 주소> MODUTA_AI_TOKEN=<AI 전용 토큰> ./gradlew :services:prediction:bootRun
+MODUTA_AI_BASE_URL=<AI 서버 주소> MODUTA_AI_TOKEN=<AI 전용 토큰> ./gradlew :services:prediction:bootRun --args='--moduta.tenant-id=002'
+```
+
+호출마다의 결과는 그 지자체 스키마의 `refresh_call`에, 보류한 대여소와 사유는 `refresh_hold`에 남는다.
 
 ## 테스트
 
-`fill_station_copy.py`의 테스트는 PostgreSQL 컨테이너를 하나 띄우므로 Docker가 켜져 있어야 한다.
+`fill_station_copy.py`의 테스트는 PostgreSQL과 Kafka 컨테이너를 띄우므로 Docker가 켜져 있어야 한다.
 
 ```bash
 python3 -B -m unittest discover -s scripts/ai-station-csv -p 'test_*.py'

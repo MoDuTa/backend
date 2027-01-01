@@ -107,7 +107,14 @@ public record GatewayEvidence(
                 || !Objects.equals(key.verifyRound(), basis.verifyRound())
                 || !Objects.equals(completion.deploymentEvidenceId(), basis.deploymentEvidenceId())) return false;
         if (basis.type() == Type.NEVER_DEPLOYED && basis.deploymentEvidenceId() == null) return false;
-        return key.equals(observed.key())
+        return matchesObservation(observed);
+    }
+
+    /** 관측 대조만 저장한다. 승인 직전의 Rental 재조회와 유형 판정은 별도다. */
+    public boolean matchesObservation(Observation observed) {
+        return completion != null
+                && invalidation == null
+                && key.equals(observed.key())
                 && completion.observationId().equals(observed.observationId())
                 && completion.verifiedAt().equals(observed.verifiedAt())
                 && observed.results().size() == 2

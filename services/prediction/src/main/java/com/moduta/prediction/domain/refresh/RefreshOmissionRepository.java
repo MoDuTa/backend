@@ -2,6 +2,8 @@ package com.moduta.prediction.domain.refresh;
 
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -75,5 +77,34 @@ public class RefreshOmissionRepository {
                 .param("centerIds", omissions.stream().map(Omission::centerId).toArray(String[]::new))
                 .param("stationIds", omissions.stream().map(Omission::stationId).toArray(String[]::new))
                 .update();
+    }
+
+    /** 한 호출에서 뺀 대여소의 사유. 담당 센터를 몰라 세 요청에서 모두 뺀 것도 들어 있다. */
+    public Map<String, String> findStationReasons(OffsetDateTime baseAt, ApiType api, Collection<String> stationIds) {
+        Map<String, String> reasons = new HashMap<>();
+        jdbc.sql("""
+                SELECT station_id, reason FROM refresh_omission
+                WHERE base_at = :baseAt AND (api_type = :api OR (api_type IS NULL AND reason = 'NO_CENTER'))
+                  AND station_id = ANY (CAST(:stationIds AS varchar[]))
+                """)
+                .param("baseAt", baseAt)
+                .param("api", api.name())
+                .param("stationIds", stationIds.toArray(String[]::new))
+                .query(rs -> {
+                    reasons.put(rs.getString("station_id"), rs.getString("reason"));
+                });
+        return reasons;
+    }
+
+    /** 한 호출에서 통째로 버린 센터의 사유. 운행 현황이 없었던 것(NO_OPS·STALE_OPS)은 버린 것이 아니라 들어 있지 않다. */
+    public Map<String, String> findCenterReasons(OffsetDateTime baseAt, ApiType api) {
+        Map<String, String> reasons = new HashMap<>();
+        jdbc.sql("""
+                SELECT center_id, reason FROM refresh_omission
+                WHERE base_at = :baseAt AND api_type = :api AND station_id IS NULL
+                """).param("baseAt", baseAt).param("api", api.name()).query(rs -> {
+            reasons.put(rs.getString("center_id"), rs.getString("reason"));
+        });
+        return reasons;
     }
 }

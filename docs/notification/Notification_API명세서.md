@@ -62,7 +62,7 @@
 | 기능 | 시작 | 주기 | 복수 pod에서 한 번만 되게 하는 방법 |
 |---|---|---|---|
 | F-NTF-03 알림 저장 및 전송 · 저장 | 5.3·5.4의 이벤트 수신, F-NTF-05 공지 게시·열람·삭제 P1 | 없음(이벤트) | 컨슈머 그룹 `notification-central`. `processed_event`와 `send_request`의 유일 색인 네 개(`uq_send_request_app`·`role`·`operator`·`ops`), `uq_inbox_item_once` |
-| F-NTF-03 알림 저장 및 전송 · 전달과 재시도 | `delivery`의 `PENDING`·`TEMP_FAILED` 중 `next_attempt_at`이 지난 줄 | 계속 실행(재시도 간격은 상세 설계) | `ix_delivery_retry`를 `FOR UPDATE SKIP LOCKED`로 집고, `uq_delivery_channel`(요청·수단·수신지)로 같은 전달을 한 줄로 둠 |
+| F-NTF-03 알림 저장 및 전송 · 전달과 재시도 | `delivery`의 `PENDING`·`TEMP_FAILED` 중 `next_attempt_at`이 도래한 줄 | 푸시는 1초 간격(안), 잠금 F-NTF-03:push 최대 0.9초·최소 0.5초(안). 재시도는 7장 | 중요 공지는 공지부터 잠근 뒤 전달을 `FOR UPDATE SKIP LOCKED`로 집고, `uq_delivery_channel`(요청·수단·수신지)로 같은 전달을 한 줄로 둠 |
 | F-NTF-03 알림 저장 및 전송 · 청구 담당자 상태·배정 반영 | EV-ACC-08 청구 운영 담당자 계정 상태 변경, EV-BIL-03의 배정·재배정·해제 | 없음(이벤트) | `billing_operator.state_version`과 `billing_assignment.assignment_no`를 더 큰 값으로만 바꾸는 조건부 갱신 |
 | F-NTF-03 시민 보안 변경 | EV-ACC-11 시민 계정 보안 변경 | 없음(이벤트) | 원인 번호·본인·종류·발행자로 중복 제거 |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 | EV-ACC-02, EV-ACC-04 | 없음(이벤트) | `session_block`·`account_block`을 먼저 저장해 커밋하고(PK), 등록 삭제는 다음 트랜잭션에서 함. `processed_event`는 표식이 아니라 등록 삭제와 같은 트랜잭션에 기록함. 삭제가 실패하면 이벤트를 다시 처리하며 표식은 그대로 둠. 두 번 받아도 결과가 같음 |
@@ -953,7 +953,7 @@ notification은 `/internal` API를 제공하지 않는다. 알림 요청은 모�
 **대상 제공 협의안** · 게시 시각 기준으로 지역 Rental이 대여 중 시민, Billing이 해당 이용권 보유자, Account가 소속 기사, FieldOps가 지정 작업 배정 기사를 회신한다. 대상이 없으면 빈 묶음을 명시하고 같은 계정은 한 번만 저장한다. 발행 서비스별 회신 번호와 범위를 협의한다.
 
 - (안) 첫 요청은 중복 지역·역할·서비스를 한 번만 센다. 시민은 지정한 서비스별로 `RENTAL`의 `RIDING`과 `BILLING`의 `PASS_HOLDER`, 기사는 `ACCOUNT`의 `AFFILIATED`로 요청한다. 지정 작업 번호가 없는 API-NTF-13에서 FieldOps에 전체 작업을 요청하지 않는다.
-- (안) 지역 배열을 생략하면 중요 공지를 거절하고, 빈 배열은 전국으로 보아 `scopeKey`의 지역 부분을 `ALL`로 둔다. 전국 Rental 요청을 지역별로 나누는 주체는 협의가 필요하다. 지역 서비스가 다른 지역이나 전국 요청을 직접 처리하지 않는다.
+- (안) 지역 배열을 생략하면 중요 공지를 거절하고, 빈 배열은 전국으로 보아 `scopeKey`의 지역 부분을 `ALL`로 둔다. 전국 Rental은 지역마다 0명과 누락을 확인하도록 notification이 나누는 안이다(#796). 게시 당시 지역 목록의 출처를 합의하기 전에는 이 범위만 저장하고 최초·복구 요청과 회신 처리를 보류한다. `isPersonalSendStarted`는 대상 수집 절차를 시작했다는 뜻이며 모든 제공처에 요청을 보냈다는 뜻은 아니다. 중앙 Billing·Account의 전국 범위는 유지한다.
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -1184,6 +1184,14 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | [EV-POL-04 공지 요청](../policy/Policy_API명세서.md#ev-pol-04) | policy | `central.policy.notice-requested` | `reservationId`, `versionId`, `changeNo`, `noticeAction`, `documentType`, `tenantId`, `tenantName`, `previousVersionId`, `effectiveAt`, `changeKind`, `summary`, `documentRef`, `removeReason` | `policy_receipt`의 PK(`reservationId`·`versionId`·`changeNo`·`noticeAction`)와 `uq_policy_receipt_step`. 예약마다 더 큰 `changeNo`만 반영. 과거 요청은 `IGNORED` | F-NTF-06 약관·정책 변경 공지 자동 게시·내림. 끝나면 EV-NTF-01로 회신. 회신이 없으면 policy가 같은 업무 키에 새 `eventId`로 다시 보냄 |
 | 중요 공지 대상 묶음(EV-NTF-02의 회신. 번호 미정, 안) | 대상을 가진 서비스(rental, billing 등) | (미정) | 공지 번호, 제공 범위 키, 묶음 번호, 전체 묶음 수, 대상 계정 번호 목록, 0명 회신 여부 | `audience_batch`의 PK(공지·제공 서비스·범위·묶음 번호)와 `payload_hash`. 계정은 `audience_member`의 PK(공지·계정)로 한 번만 | F-NTF-05 공지 게시·열람·삭제 P1. 확인한 묶음부터 F-NTF-03으로 보냄. 빠진 묶음은 EV-NTF-02 `RECOVERY`로 다시 요청 |
 
+**중요 공지 대상 묶음 수신 시험안** · F-NTF-05 공지 게시·열람·삭제 P1, F-NTF-03 알림 저장 및 전송. 제공자 계약과 운영 구독은 미정이다. 아래 번호는 합성 시험용 제안이며 [Rental 7장](../rental/Rent_API명세서.md)·[Billing 7장](../billing/Billing_API명세서.md)과 Account에서 각각 확정해야 한다. 작업을 지정할 수 없는 게시 요청에는 FieldOps를 포함하지 않는다.
+
+- `local` 또는 `test` 프로필과 `moduta.notification.audience.synthetic-enabled=true`를 함께 쓰는 격리 환경에서만 회신 구독과 복구를 켠다. Rental은 `moduta.tenants`로 지역 토픽을 지정한다. 실제 연동 전에는 제공자별 발행 권한과 대상 보관·재현 기간도 맞춘다.
+- 제안 번호와 토픽은 `EV-RNT-14` / `{지자체 번호}.rental.notice-audience-replied`, `EV-BIL-04` / `central.billing.notice-audience-replied`, `EV-ACC-15` / `central.account.notice-audience-replied`다. 키는 `noticeId`, 판은 1이다. 봉투와 본문의 `tenantId`(전국은 명시적 null), `sourceService`, `noticeId`, `postedAt`, `scopeKey`, `role`을 4.2의 요청과 대조한다. 지역 토픽의 번호도 같아야 한다.
+- 게시 당시 대상은 제공자가 판정한다. 과거 이용자·게시 후 가입자를 제외하고 시작 전 이용권 포함 여부는 #796에서 정한다. `accountIds`는 계정 UUIDv7 배열이다. 한 트랜잭션의 처리량과 복구 요청 크기를 제한하려고 묶음당 1~500명, 전체 `batchTotal`은 1~10,000, `batchNo`는 1부터 전체 수까지로 제안한다. `empty`는 필수다. 일반 묶음은 `empty=false`, 0명만 `empty=true`, 두 수 모두 0, 빈 배열로 답한다.
+- 계정 목록은 순서와 중복을 빼고 비교한다. 같은 번호의 대상 또는 전체 수가 달라지면 최초 기록을 유지하고 충돌 회신을 실패 처리한다. 확인한 계정부터 공지별로 한 번만 저장한다. 같은 계정이 여러 지역에 속하면 첫 회신의 지역을 남긴다.
+- 순서가 뒤바뀐 정상 회신을 기다리기 위해 게시·새 묶음 커밋 후 공지별로 한 번, 재기동 시에도 미완료 공지를 점검한다(안). 대기는 1분과 남은 시간 절반 중 짧은 쪽으로 하고, DB 오류로 요청을 저장하지 못하면 1초·5초·30초 간격으로 기한과 상태를 다시 확인한다. 무응답은 `CHECK`, 일부 수신은 빠진 번호만 `RECOVERY`로 보낸다. 같은 범위·같은 누락 목록은 아웃박스에 이미 있으면 다시 넣지 않는다. 제공자는 게시 당시 명단으로 답한다. 응답 지연과 재요청 횟수는 협의가 필요하다.
+
 **EV-POL-04의 필드를 두는 곳**
 
 | EV-POL-04의 필드 | notification의 컬럼 | 처리 |
@@ -1198,6 +1206,8 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | `removeReason` | 컬럼 없음 | 저장하지 않음. `CANCELLED`·`TENANT_ENDED` 모두 같은 내림 |
 
 - `PUBLISH`·`REPLACE`에 `effectiveAt`·`changeKind`·`summary`·`documentRef` 가운데 하나라도 없으면 정보 부족으로 보류한다(F-NTF-06 E1).
+- 원본과 notification의 재시도 토픽만 받는다. 메시지 키는 약관이면 `TERMS`, 지역 정책이면 봉투·본문과 같은 지자체 번호다. 업무 키나 관할을 식별할 수 없는 형식 오류는 공통 규격 4.3에 따라 실패 토픽으로 보낸다. 같은 예약의 관할이 바뀌거나 같은 순서에 버전·작업이 다르면 기존 기록을 덮지 않고 회신을 보류한다.
+- 예약별로 보류 중인 변경까지 포함해 순서를 비교한다. 교체 중 게시에 실패하면 이전 글 내림도 되돌린다. 완료 결과와 회신 아웃박스는 함께 저장하고, 회신 저장에 실패하면 거래 전체를 되돌린다. 같은 `eventId`는 중복 처리하지 않는다. 새 `eventId`로 온 같은 업무의 재요청은 4.1에 따른다.
 - tenant의 EV-TNT-01·02·03은 수신 서비스에 notification이 없어 받지 않는다. 공지 제목의 지자체 이름은 EV-POL-04의 `tenantName`으로 받는다.
 - 운영 중지·종료는 실제 적용 후 EV-RNT-07·EV-BIL-03으로 안내한다. 지역 APP(RENTAL·REPORT·FIELD_OPS)은 관할이 필수이며 중복 키에 포함한다. 중앙 APP은 지자체 표기와 무관하게 전역에서 대조한다. causeId는 원문 그대로 저장한다.
 
@@ -1242,6 +1252,14 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 ## 7. 미정
 이 절의 외부 협의 항목은 제안이다. 이미 확정한 경로·이벤트 번호와 내부 처리 기준은 유지하고, 상대 서비스의 변경이나 운영 승인이 필요한 범위만 협의한다.
 
+**F-NTF-03 알림 저장 및 전송 · 앱 푸시 연동(안)**
+
+- 최초 수신 가능 기기마다 PUSH 한 건을 PENDING으로 두고 최초 처리 가능 시각을 지정한다. 기기 ID(UTF-8)의 SHA-256 소문자 64자리와 당시 계정·세션·등록 버전·토큰 대조값, 업무 기한을 사용한다. 재처리 때 대상을 다시 만들지 않는다.
+- 선점할 때 전달과 시도에 UNKNOWN을 먼저 커밋한다. FCM HTTP v1 호출 직전에도 게시 상태와 기한, 차단 표식과 등록을 다시 확인한다. 호출 뒤 결과 저장에 실패하면 같은 시도의 결과 저장만 한 번 더 한다. 복구하지 못하면 UNKNOWN으로 남겨 중복 발송을 막는다.
+- 신규와 재시도 모두 시각이 도래한 전달을 긴급(URGENT)·보통(NORMAL)·대량(BULK) 순으로 고른다. 같은 우선순위에서는 다음 시도 시각, 전달 번호 오름차순으로 한 회차에 최대 32건을 고른다.
+- 요청 전 연결 수립 실패(`ConnectException`·`HttpConnectTimeoutException`)와 [FCM이 명시적으로 거부한 할당량 초과(429)·서비스 불가(503)](https://firebase.google.com/docs/cloud-messaging/error-codes)만 최초 포함 최대 3회, 1분·2분 이상 간격으로 시도한다. 동시 재요청을 줄이기 위해 0~10초를 분산해 더하고 Retry-After가 더 길면 따른다. 다음 시각이 업무·공지·세션 기한에 닿거나 횟수를 소진하면 예약하지 않는다. 접수 여부가 모호한 500·응답 시간 초과·응답 파손은 UNKNOWN이다. 404 중 FCM의 UNREGISTERED만 등록을 해제한다.
+- 잠금 화면 노출을 줄이기 위해 공통 안내와 알림함의 `notificationId`만 보낸다. 본문은 앱에서 본인 권한으로 연다. 운영 전 앱과 문구·이동 방식을, 인프라와 프로젝트·자격 증명 교체·발송량·재시도 기준을 확인한다. `moduta.notification.push.enabled` 기본값은 false다. 켜려면 같은 접두사의 `project-id`, `access-token-file`(외부에서 갱신하는 단기 OAuth 2.0 토큰 파일 경로), 기존 등록용 암호화·검색 키가 필요하다. 파일은 매 발송 준비 때 다시 읽는다.
+
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
@@ -1253,6 +1271,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | 미정의 쿼리를 무시할지, `tenantId`를 유지하면서 `tenantIds`를 항상 주고 앱·웹의 지역 표시를 배열 기준으로 전환할지(2.11·2.12 안) | API-NTF-11·12 | 한일, 앱·웹, 기획·운영 | 공지 화면 설계 전 |
 | 알림을 열 때의 연결 화면. 화면 경로를 주지 않고 발신 서비스·종류·업무 번호만 줌. 종류별 화면은 앱·웹이 정함(기능명세서 5.2 업무별 연결 화면) | API-NTF-06·08 | 앱·웹, 각 업무 담당 | 화면 설계 때 |
 | [제안] 4.2의 제공 서비스별 대상 범위와 5.5의 묶음 회신 번호·항목·누락 복구를 정한다 | EV-NTF-02 | Rental·Billing·FieldOps·Account | 중요 공지 구현 전 |
+| [제안] 불리한 변경은 요약 앞에 표시해 구별한다. 장기 미회신 적체를 줄이기 위해 수신·회신 경로를 먼저 확인한 뒤 재요청을 가동한다. 경보 기준(#237)과 재요청 간격·배포 순서(#256)는 별도 협의한다 | EV-POL-04·EV-NTF-01 | Policy·기획·운영·인프라 | 운영 적용 전 |
 | 발송 유효 시각의 값. 운영 중지·종료 안내는 rental·billing 모두 72시간(안), 그 밖의 24시간(안), field-ops 30분(안), mileage 예산 알림의 다음 달 1일(안) | EV-RNT-07, EV-BIL-03, EV-MIL-02, EV-RPT-01~04, EV-FOP-03 | 기획·운영, 각 발행 담당 | 발송 시험 전 |
 | 팝업 전달 협의 대상인 도난 보류 재알림과 EV-ACC-09 기사 계정 중지의 뒤늦은 거절 | 5.3 | 한일, 각 발행 담당 | 기능명세서 5.2 확정 때 |
 | [제안] Bike 포함 긴급 운영 경보의 보조 채널 전환(D-NTF-44). prediction 복구·자료 내보내기 실패와 settlement의 7일 지난 보류만 `NORMAL`이고 나머지는 `URGENT`라 대부분의 경보에 걸림. ROOT 기본·보조 채널의 매체와 수신처 | EV-COM-01 | 한일, 운영·인프라, 각 발행 담당 | 장애 시험 전 |

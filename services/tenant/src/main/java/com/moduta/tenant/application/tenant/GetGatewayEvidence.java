@@ -3,6 +3,7 @@ package com.moduta.tenant.application.tenant;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.tenant.domain.tenant.GatewayEvidence;
 import com.moduta.tenant.domain.tenant.GatewayEvidence.*;
+import com.moduta.tenant.domain.tenant.RentalHandoverCheck;
 import java.time.OffsetDateTime;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -83,7 +84,12 @@ public class GetGatewayEvidence {
         if (check == null) return false;
         // 갱신 실패 뒤에도 직전 차수의 확인 시각은 남는다. 미배포와 모순되는 기록이다.
         if (completion.type() == Type.NEVER_DEPLOYED) return check.rentalCheckedAt() == null;
-        if (!check.usableAt(time.now())) return false;
+        return check.freshAt(time.now()) && matchesVerification(key, completion, check);
+    }
+
+    // API-TNT-34는 나머지 조건을 모두 확인한 뒤에만 단순 만료를 구별한다.
+    static boolean matchesVerification(Key key, Completion completion, RentalHandoverCheck check) {
+        if (check.rentalCheckedAt() == null || !check.usableAt(check.rentalCheckedAt())) return false;
         var v = check.verification();
         if (v == null
                 || v.switchedAt() == null

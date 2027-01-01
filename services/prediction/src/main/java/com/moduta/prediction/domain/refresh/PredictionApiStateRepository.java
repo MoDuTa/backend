@@ -1,6 +1,10 @@
 package com.moduta.prediction.domain.refresh;
 
 import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -77,12 +81,17 @@ public class PredictionApiStateRepository {
     }
 
     private StateChange change(ApiType api, @Nullable RefreshStatus before, @Nullable CallAlert alert) {
-        RefreshStatus after = findStatus(api, "").orElse(null);
+        RefreshStatus after = findStatus(api).orElse(null);
         return new StateChange(after, after != before, alert);
     }
 
     private @Nullable RefreshStatus lockStatus(ApiType api) {
         return findStatus(api, " FOR UPDATE").orElse(null);
+    }
+
+    /** 첫 성공 전이면 비어 있다. */
+    public Optional<RefreshStatus> findStatus(ApiType api) {
+        return findStatus(api, "");
     }
 
     private Optional<RefreshStatus> findStatus(ApiType api, String lock) {
@@ -91,5 +100,25 @@ public class PredictionApiStateRepository {
                 .query(String.class)
                 .optional()
                 .map(RefreshStatus::valueOf);
+    }
+
+    /** 세 API의 상태. 첫 회차 전이라 행이 없어도 셋을 모두 준다. */
+    public List<ApiState> findAll() {
+        Map<ApiType, ApiState> states = new EnumMap<>(ApiType.class);
+        jdbc.sql("SELECT api_type, refresh_status, last_success_base_at, status_changed_at FROM prediction_api_state")
+                .query(rs -> {
+                    ApiType api = ApiType.valueOf(rs.getString("api_type"));
+                    String status = rs.getString("refresh_status");
+                    states.put(
+                            api,
+                            new ApiState(
+                                    api,
+                                    status == null ? null : RefreshStatus.valueOf(status),
+                                    rs.getObject("last_success_base_at", OffsetDateTime.class),
+                                    rs.getObject("status_changed_at", OffsetDateTime.class)));
+                });
+        return Arrays.stream(ApiType.values())
+                .map(api -> states.getOrDefault(api, new ApiState(api, null, null, null)))
+                .toList();
     }
 }

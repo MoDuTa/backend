@@ -1,10 +1,14 @@
 package com.moduta.prediction.domain.copy;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -46,10 +50,7 @@ public class StationCopyRepository {
     public List<TargetStation> findTargets() {
         return jdbc.sql("""
                 SELECT station_id, center_id, rack_count FROM station_copy WHERE status = 'OPERATING' ORDER BY station_id
-                """)
-                .query((rs, row) -> new TargetStation(
-                        rs.getString("station_id"), rs.getString("center_id"), rs.getInt("rack_count")))
-                .list();
+                """).query(StationCopyRepository::target).list();
     }
 
     /** 담당 센터를 받은 값으로 맞춘다. 바뀐 대여소만 고친다(D-PRD-33). */
@@ -82,5 +83,37 @@ public class StationCopyRepository {
             versions.put(rs.getString("station_id"), rs.getLong("station_version"));
         });
         return versions;
+    }
+
+    /** 고른 대여소 가운데 예측 대상인 운영 대여소 */
+    public List<TargetStation> findTargets(Collection<String> stationIds) {
+        return jdbc.sql("""
+                SELECT station_id, center_id, rack_count FROM station_copy
+                WHERE status = 'OPERATING' AND station_id = ANY (CAST(:stationIds AS varchar[]))
+                """)
+                .param("stationIds", stationIds.toArray(String[]::new))
+                .query(StationCopyRepository::target)
+                .list();
+    }
+
+    /**
+     * 예측 대상인 운영 대여소를 번호순으로 나눠 읽는다.
+     *
+     * @param after 앞쪽 마지막 대여소 번호. 첫 쪽이면 null
+     */
+    public List<TargetStation> findTargetsAfter(@Nullable String after, int limit) {
+        return jdbc.sql("""
+                SELECT station_id, center_id, rack_count FROM station_copy
+                WHERE status = 'OPERATING' AND station_id > :after
+                ORDER BY station_id LIMIT :limit
+                """)
+                .param("after", after == null ? "" : after)
+                .param("limit", limit)
+                .query(StationCopyRepository::target)
+                .list();
+    }
+
+    private static TargetStation target(ResultSet rs, int row) throws SQLException {
+        return new TargetStation(rs.getString("station_id"), rs.getString("center_id"), rs.getInt("rack_count"));
     }
 }

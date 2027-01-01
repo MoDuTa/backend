@@ -68,7 +68,7 @@ public class DeploymentCancellationHandler {
         return value.asString();
     }
 
-    private static OffsetDateTime checkedAt(JsonNode payload) {
+    static OffsetDateTime checkedAt(JsonNode payload) {
         String value = text(payload, "checkedAt");
         if (value.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?\\+09:00")) {
             try {
@@ -77,6 +77,6 @@ public class DeploymentCancellationHandler {
                 // 다음 오류에 수신 원문을 포함하지 않는다.
             }
         }
-        throw new UnreadableEventException("EV-INF-03 확인 시각 오류");
+        throw new UnreadableEventException("인프라 결과 확인 시각 오류");
     }
 }

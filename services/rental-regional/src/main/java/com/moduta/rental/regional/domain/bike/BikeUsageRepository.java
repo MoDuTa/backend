@@ -133,6 +133,7 @@ public class BikeUsageRepository {
                 SET usage_status = :to, current_station_id = :toStationId, state_changed_at = :now,
                     unrecovered_reason = NULL, lost_cause = NULL, pre_lost_station_id = NULL,
                     recovery_failed_at = NULL, is_long_unrecovered = false, long_resend_at = NULL,
+                    is_signal_lost = false,
                     long_change_seq = long_change_seq + CASE WHEN is_long_unrecovered THEN 1 ELSE 0 END
                 WHERE bike_no = :bikeNo
                 RETURNING long_change_seq
@@ -261,26 +262,39 @@ public class BikeUsageRepository {
 
     /** 잠근 대기 자전거를 회수 실패로 분실 처리한다. 놓여 있던 대여소를 남긴다. */
     public void loseByRecoveryFailure(BikeUsage before, String causeId, OffsetDateTime now) {
-        loseIdle(before, "RECOVERY_FAIL", UsageCause.RECOVERY_FAIL, causeId, now);
+        loseIdle(before, "RECOVERY_FAIL", false, UsageCause.RECOVERY_FAIL, causeId, now);
     }
 
     /** 관리자가 현장에서 찾지 못한 대기 자전거를 분실 처리한다. 놓여 있던 대여소를 남긴다. */
     public void loseByNotFound(BikeUsage before, String decisionId, OffsetDateTime now) {
-        loseIdle(before, "NOT_FOUND", UsageCause.NOT_FOUND, decisionId, now);
+        loseIdle(before, "NOT_FOUND", false, UsageCause.NOT_FOUND, decisionId, now);
     }
 
-    private void loseIdle(BikeUsage before, String lostCause, UsageCause cause, String causeId, OffsetDateTime now) {
+    /** 신호가 끊긴 대기 자전거를 자동 분실 처리한다. 위치를 아는 회수 대상으로 보이지 않게 신호 끊김 표시도 함께 켠다(D-RNT-243). */
+    public void loseBySignal(BikeUsage before, OffsetDateTime now) {
+        loseIdle(before, "AUTO", true, UsageCause.AUTO_LOST, null, now);
+    }
+
+    private void loseIdle(
+            BikeUsage before,
+            String lostCause,
+            boolean isSignalLost,
+            UsageCause cause,
+            @Nullable String causeId,
+            OffsetDateTime now) {
         jdbc.sql("""
                 UPDATE bike_usage
                 SET usage_status = 'UNRECOVERED', unrecovered_reason = 'LOST', lost_cause = :lostCause,
-                    pre_lost_station_id = current_station_id, current_station_id = NULL, state_changed_at = :now
+                    pre_lost_station_id = current_station_id, current_station_id = NULL, state_changed_at = :now,
+                    is_signal_lost = is_signal_lost OR :isSignalLost
                 WHERE bike_no = :bikeNo
                 """)
                 .param("bikeNo", before.bikeNo())
                 .param("lostCause", lostCause)
+                .param("isSignalLost", isSignalLost)
                 .param("now", now)
                 .update();
-        addHistory(before, UsageStatus.UNRECOVERED, "LOST", null, cause, causeId, now);
+        addHistory(before, UsageStatus.UNRECOVERED, "LOST", null, cause, causeId, null, now);
     }
 
     /** 잠근 대기 자전거의 현재 대여소를 바로잡는다. 이용 상태는 그대로다. */
@@ -377,6 +391,14 @@ public class BikeUsageRepository {
                 .param("time", time)
                 .query(Boolean.class)
                 .single();
+    }
+
+    /** LTE 이상을 지정한 시각을 남긴다. */
+    public void markLteFault(String bikeNo, OffsetDateTime now) {
+        jdbc.sql("UPDATE bike_usage SET lte_fault_at = :now WHERE bike_no = :bikeNo")
+                .param("bikeNo", bikeNo)
+                .param("now", now)
+                .update();
     }
 
     /** LTE 이상을 지정한 시각을 지운다. */

@@ -9,10 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.testsupport.RedisTestConfiguration;
-import com.moduta.common.web.auth.AllowedCallers;
 import com.moduta.common.web.auth.TrustedRequest;
 import com.moduta.common.web.testing.TrustedRequests;
-import jakarta.servlet.http.HttpServletRequest;
 import java.util.Objects;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,18 +47,9 @@ class InfraCallerIntegrationTest {
     @Autowired
     JdbcClient jdbc;
 
-    // 철거 승인 조회는 #262 구현 전까지 호출 권한만 확인한다.
     @TestConfiguration(proxyBeanMethods = false)
     @RestController
     static class Probe {
-        @AllowedCallers(INFRA)
-        @GetMapping("/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval")
-        String caller(HttpServletRequest request) {
-            return Objects.requireNonNull(TrustedRequest.find(request))
-                    .callerNames()
-                    .address();
-        }
-
         @GetMapping("/tenant/probe")
         String external() {
             return "external";
@@ -93,9 +82,20 @@ class InfraCallerIntegrationTest {
     @Test
     @DisplayName("F-TNT-12 철거 조회는 infra.central의 토큰과 요청 번호로 인증한다")
     void authenticatesInfra() throws Exception {
-        mvc.perform(get(TEARDOWN).with(infra()))
+        jdbc.sql("""
+                INSERT INTO tenant(tenant_id,tenant_name,official_code,south_latitude,west_longitude,north_latitude,east_longitude,
+                    operation_status,deployment_status,master_issuance_status)
+                VALUES ('001','A','100',35,125,36,126,'REGISTERED','WAITING','NOT_ISSUED')
+                """).update();
+        var result = mvc.perform(get(TEARDOWN).with(infra()))
                 .andExpect(status().isOk())
-                .andExpect(content().string("infra.central"));
+                .andExpect(jsonPath("$.data.isApproved").value(false))
+                .andExpect(jsonPath("$.data.reasonCode").value("JOB_MISMATCH"))
+                .andReturn();
+        assertThat(Objects.requireNonNull(TrustedRequest.find(result.getRequest()))
+                        .callerNames()
+                        .address())
+                .isEqualTo("infra.central");
     }
 
     @ParameterizedTest

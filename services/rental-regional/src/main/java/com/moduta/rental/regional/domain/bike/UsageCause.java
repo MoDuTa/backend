@@ -36,6 +36,8 @@ public enum UsageCause {
     AUTO_FOUND,
     /** 신호 복구 */
     SIGNAL_RESTORED,
+    /** 자동 분실 */
+    AUTO_LOST,
     /** 미발견 */
     NOT_FOUND,
     /** 위치 정정 */

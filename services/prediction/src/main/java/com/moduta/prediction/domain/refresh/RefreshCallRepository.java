@@ -152,4 +152,48 @@ public class RefreshCallRepository {
                 .sorted((a, b) -> a.api().compareTo(b.api()))
                 .toList();
     }
+
+    /** 그 회차의 호출이 끝났는지. 회차를 아직 시작하지 못해 기록이 없어도 끝나지 않은 것이다. */
+    public boolean isFinished(OffsetDateTime baseAt, ApiType api) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM refresh_call
+                               WHERE base_at = :baseAt AND api_type = :api AND status <> 'RUNNING')
+                """)
+                .param("baseAt", baseAt)
+                .param("api", api.name())
+                .query(Boolean.class)
+                .single();
+    }
+
+    /** 가장 최근에 끝난 호출의 회차. 성공과 실패를 가리지 않는다. */
+    public Optional<OffsetDateTime> findLastFinished(ApiType api) {
+        return jdbc.sql("""
+                SELECT base_at FROM refresh_call WHERE api_type = :api AND status <> 'RUNNING'
+                ORDER BY base_at DESC LIMIT 1
+                """)
+                .param("api", api.name())
+                .query(OffsetDateTime.class)
+                .optional();
+    }
+
+    /**
+     * {@code now}에 유효한 마일리지 정책을 저장한 회차.
+     *
+     * @param since 이 회차까지는 유효 구간이 끝났다
+     */
+    public Optional<PolicyPeriod> findMileagePeriod(OffsetDateTime now, OffsetDateTime since) {
+        return jdbc.sql("""
+                SELECT base_at, policy_seq, policy_valid_from, policy_valid_until FROM refresh_call
+                WHERE base_at > :since AND api_type = 'MILEAGE'
+                  AND policy_valid_from <= :now AND policy_valid_until > :now
+                """)
+                .param("since", since)
+                .param("now", now)
+                .query((rs, row) -> new PolicyPeriod(
+                        rs.getObject("base_at", OffsetDateTime.class),
+                        rs.getLong("policy_seq"),
+                        rs.getObject("policy_valid_from", OffsetDateTime.class),
+                        rs.getObject("policy_valid_until", OffsetDateTime.class)))
+                .optional();
+    }
 }

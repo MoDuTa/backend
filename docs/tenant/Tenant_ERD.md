@@ -743,7 +743,11 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 
 `uq_teardown_once`는 번호를 재사용하지 않는 지자체에 철거 작업 하나만 허용한다. `uq_teardown_approval_evidence`로 한 증빙의 중복 승인을 막는다. 지자체 행 잠금 후 같은 작업에 새 승인 행을 추가한다. `ix_teardown_approval_latest`로 가장 큰 승인 순번 한 건을 먼저 찾고, 그 뒤에 무효화 여부를 검사한다. 무효화 시 과거 승인으로 돌아가지 않는다. 현재 검증 유형·차수(미배포는 별도 증빙)와 설정, 업무별 선행 조건은 승인·재승인·실행 직전 조회마다 다시 확인한다.
 
-**연동 이력 보호** · `guard_infra_record`는 중단 요청의 대상 작업과 최초 결과, 종료 이력과 증빙의 무효화, 승인과 현재 철거 작업의 관할을 검사한다. `trg_guard_cancel`은 미회신 건만 갱신하고, `trg_guard_evidence`는 기존 검증 결과를 보존한 최초 무효화만 허용한다. `trg_guard_approval`은 같은 지자체의 정리 완료·최신 종료 이력과 유효한 증빙이 연결된 대기 작업에만 이력을 추가한다. 승인 시 서비스가 지자체와 작업·증빙을 같은 순서로 잠그고 [API-TNT-34](Tenant_API명세서.md#api-tnt-34)의 나머지 조건을 검사한다. 승인과 실제 삭제 사이에 바뀐 상태는 삭제 직전에 다시 대조한다.
+**연동 이력 보호** · `guard_infra_record`는 중단 요청의 대상 작업과 최초 결과, 종료 이력과 증빙의 무효화를 검사한다. `trg_guard_cancel`은 미회신 건만 갱신하고, `trg_guard_evidence`는 기존 검증 결과를 보존한 최초 무효화만 허용한다. `trg_guard_approval`은 별도 함수 `guard_teardown_approval`로 FINAL 이력의 작업·증빙을 대조하고 같은 지자체의 정리 완료·최신 종료 이력과 유효한 증빙이 연결된 대기 작업에만 이력을 추가한다. 승인 시 서비스가 지자체와 작업·증빙을 같은 순서로 잠그고 [API-TNT-34](Tenant_API명세서.md#api-tnt-34)의 나머지 조건을 검사한다. 승인과 실제 삭제 사이에 바뀐 상태는 삭제 직전에 다시 대조한다.
+
+**선행 조건 대조(안)** · HANDOVER·PRESERVE는 전체 확인(ALL)을 포함해 대상별 최신 시도가 모두 통과해야 한다. HANDOVER의 SCOPES는 두 제공자의 전체 범위를 대조한 참조로, `[종료 적용 번호, [[기관, 이관], …]]`을 기관·이관순으로 정렬한 PostgreSQL `jsonb::text`다. 계정 증빙과 집합이 같아야 하며 양쪽 모두 범위가 없을 때만 빈 배열을 쓴다. 각 범위의 READBACK 키는 같은 형식의 `["MIGRATION", 종료 적용 번호, 기관, 이관, 서비스, 업무]`다. BILLING·RENTAL·PAYMENT·MILEAGE의 MIGRATION과 MILEAGE의 ADJUSTMENT를 각각 확인한다. 누락은 0건으로 간주하지 않는다. 마감·인계·보존·계정·이관 증빙은 정리 완료 이후부터 인프라 최종 확인까지의 자료를 사용한다.
+
+독립 관측을 EV-INF-04와 대조한 GATEWAY 시도는 대상 키 `OBS:<gateway_check_id>`와 관측 참조를 남긴다. FINAL의 대상은 INFRA이며 작업 번호와 증빙 번호를 연결한다. `uq_teardown_resend`는 EV-TNT-08을 지자체·철거 작업당 하나로 제한하고 `trg_retain_teardown_resend`가 결과 대기 중 발송 원본의 정리를 막는다.
 
 ### 3.15 rental_handover_check
 
