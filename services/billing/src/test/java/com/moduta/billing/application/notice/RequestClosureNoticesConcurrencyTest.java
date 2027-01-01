@@ -6,14 +6,17 @@ import static org.awaitility.Awaitility.await;
 
 import com.moduta.billing.BillingTest;
 import com.moduta.billing.BillingTestConfig.BillingFixture;
+import com.moduta.billing.application.copy.ApplyTenantName;
 import com.moduta.billing.application.copy.ApplyTenantStatus;
 import com.moduta.billing.application.pass.ApplyPaymentResult;
 import com.moduta.billing.application.pass.PurchasePass;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.application.pass.dto.PurchasePassCommand;
 import com.moduta.billing.domain.BillingErrorCode;
+import com.moduta.billing.domain.copy.TenantName;
 import com.moduta.billing.domain.copy.TenantStatusUpdate;
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.event.testing.OutboxEvents;
 import com.moduta.common.event.testing.OutboxEvents.Saved;
 import com.moduta.common.persistence.testing.ConcurrentCalls;
@@ -44,6 +47,12 @@ class RequestClosureNoticesConcurrencyTest {
 
     @Autowired
     PurchasePass purchasePass;
+
+    @Autowired
+    ApplyTenantName applyTenantName;
+
+    @Autowired
+    MovableClock clock;
 
     @Autowired
     TransactionTemplate transaction;
@@ -139,14 +148,28 @@ class RequestClosureNoticesConcurrencyTest {
                     return true;
                 });
 
-        assertThat(outcomes.getFirst().error()).isNull();
-        assertThat(outcomes.getLast().error())
-                .isInstanceOfSatisfying(
-                        BusinessException.class,
-                        error -> assertThat(error.getErrorCode())
-                                .isEqualTo(BillingErrorCode.BIL_TENANT_NOT_PURCHASABLE));
-        assertThat(fixture.count("pass")).isZero();
-        assertThat(fixture.count("purchase_order")).isZero();
+        assertFreePassRejected(outcomes);
+    }
+
+    @Test
+    @DisplayName("F-BIL-02 2단계·A2·E4 무료 구매가 지자체 사본을 기다리는 사이 중지 예정의 적용 시각이 되면 거절하고 발급하지 않는다")
+    void rejectsFreePassWhenReservationComesDueWhileWaiting() {
+        sellFreePass();
+        fixture.schedule("001", "PAUSED", START.plusMinutes(1));
+        CountDownLatch isRenaming = new CountDownLatch(1);
+
+        List<Outcome<Boolean>> outcomes = ConcurrentCalls.together(
+                inTransaction(
+                        () -> applyTenantName.execute(new TenantName("001", "새가람시", 9)),
+                        isRenaming,
+                        () -> clock.advance(Duration.ofMinutes(1))),
+                () -> {
+                    isRenaming.await();
+                    purchasePass.execute(free());
+                    return true;
+                });
+
+        assertFreePassRejected(outcomes);
     }
 
     @Test
@@ -165,6 +188,17 @@ class RequestClosureNoticesConcurrencyTest {
 
         assertThat(OutboxEvents.all(jdbc)).isEmpty();
         assertThat(fixture.texts("SELECT job_status FROM closure_notice_job")).containsExactly("STOPPED");
+    }
+
+    private void assertFreePassRejected(List<Outcome<Boolean>> outcomes) {
+        assertThat(outcomes.getFirst().error()).isNull();
+        assertThat(outcomes.getLast().error())
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        error -> assertThat(error.getErrorCode())
+                                .isEqualTo(BillingErrorCode.BIL_TENANT_NOT_PURCHASABLE));
+        assertThat(fixture.count("pass")).isZero();
+        assertThat(fixture.count("purchase_order")).isZero();
     }
 
     private void sellFreePass() {
@@ -204,6 +238,11 @@ class RequestClosureNoticesConcurrencyTest {
 
     /** 한 일을 커밋하지 않고 알린 뒤, 다른 연결이 이 트랜잭션의 잠금을 기다릴 때 커밋한다. */
     private Callable<Boolean> inTransaction(Runnable work, CountDownLatch isDone) {
+        return inTransaction(work, isDone, () -> {});
+    }
+
+    /** @param whileWaiting 다른 연결이 기다리기 시작한 뒤, 커밋하기 전에 할 일 */
+    private Callable<Boolean> inTransaction(Runnable work, CountDownLatch isDone, Runnable whileWaiting) {
         return () -> transaction.execute(tx -> {
             work.run();
             isDone.countDown();
@@ -211,6 +250,7 @@ class RequestClosureNoticesConcurrencyTest {
                     .atMost(Duration.ofSeconds(5))
                     .until(() ->
                             fixture.count("pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))") > 0);
+            whileWaiting.run();
             return true;
         });
     }

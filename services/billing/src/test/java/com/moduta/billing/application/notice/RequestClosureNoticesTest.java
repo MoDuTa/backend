@@ -239,6 +239,28 @@ class RequestClosureNoticesTest {
     }
 
     @Test
+    @DisplayName("F-BIL-22 2단계·E2 먼저 저장한 작업이 회차의 시간을 다 쓰며 계속 실패해도 나중에 저장한 작업이 차례를 받는다")
+    void givesTurnBehindFailingJobs() {
+        // 001과 002는 사본이 없어 늘 실패한다
+        addJob("001", "PAUSED", START);
+        addJob("002", "PAUSED", START);
+        fixture.addTenant("003", "PAUSED");
+        addJob("003", "PAUSED", START.plusSeconds(1));
+        fixture.addPass("P3", "U3", "003");
+        // 시각을 읽을 때마다 16초가 지나 한 회차에 작업 하나만 시작한다
+        AtomicInteger reads = new AtomicInteger();
+        RequestClosureNotices slow =
+                withAlerts(alerts, () -> START.toInstant().plusSeconds(16L * reads.getAndIncrement()));
+
+        // 순서를 섞으므로 60회차 안에 한 번도 차례가 오지 않을 확률은 약 400억분의 1이다
+        for (int round = 0; round < 60 && fixture.count("outbox_event") == 0; round++) {
+            slow.execute();
+        }
+
+        assertThat(fixture.texts(JOBS)).containsExactly("001 3 RUNNING -", "002 3 RUNNING -", "003 3 DONE U3");
+    }
+
+    @Test
     @DisplayName("F-BIL-22 E2·D-BIL-69 다시 활성이 됐으면 남은 회원에게 보내지 않고 끝낸다")
     void stopsWhenResumed() {
         fixture.addTenant("001", "PAUSED");

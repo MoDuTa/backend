@@ -27,11 +27,11 @@ public class ClosureNoticeJobRepository {
                 .update();
     }
 
-    /** 먼저 저장한 작업부터 */
+    /** 부를 때마다 순서를 섞는다. 오래 걸리거나 계속 실패하는 작업이 늘 앞에 서서 나머지를 막지 않게 한다. */
     public List<ClosureNoticeJob> findRunning() {
         return jdbc.sql("""
                 SELECT tenant_id, applied_no, last_user_id, created_at FROM closure_notice_job
-                WHERE job_status = 'RUNNING' ORDER BY created_at, tenant_id, applied_no
+                WHERE job_status = 'RUNNING' ORDER BY random()
                 """)
                 .query((rs, row) -> new ClosureNoticeJob(
                         rs.getString("tenant_id"),
