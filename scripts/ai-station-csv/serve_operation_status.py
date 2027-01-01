@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import re
+import socket
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +17,8 @@ KOREA = timezone(timedelta(hours=9))
 # 가정한 값. 차량마다 15대를 싣는다(API-FOP-40의 freeCapacity). 확정된 계획과 남은 작업은 없다
 TRUCKS = 3
 NORMAL_LOAD = 6
+# prediction은 받은 시각을 DB 시계로 적고, 현황 시각이 그보다 늦으면 버린다. DB 시계가 PC보다 늦어도 쓰도록 앞당긴다
+STATUS_AGE = timedelta(minutes=1)
 
 
 def local_port(tenant):
@@ -26,10 +29,19 @@ def local_port(tenant):
     return int(found[1])
 
 
-def operation_status(tenant, stations_by_center, now):
+def require_unused(port):
+    """맥은 모든 주소로 연 field-ops와 127.0.0.1로 여는 이 서버를 함께 허용할 수 있어, 포트를 열기 전에 연결해 본다."""
+    try:
+        socket.create_connection(("localhost", port), timeout=1).close()
+    except OSError:
+        return
+    raise ValueError(f"localhost:{port}에 이미 서버가 떠 있음. 로컬 field-ops나 먼저 띄운 이 서버를 끄고 다시 실행")
+
+
+def operation_status(tenant, stations_by_center, status_at):
     return {"data": {"tenantId": tenant, "centers": [{
         "centerId": center,
-        "statusAt": now.isoformat(timespec="seconds"),
+        "statusAt": status_at.isoformat(timespec="seconds"),
         "planVersion": 0,
         "workingTruckCount": TRUCKS,
         "manualRecoveryTruckCount": 0,
@@ -54,14 +66,16 @@ def server(path):
                 self.send_error(404)
                 return
             # 현황 시각은 부를 때마다 새로 만든다. 10분(안)이 지난 현황은 prediction이 쓰지 않는다(R-PRD-05)
-            body = json.dumps(operation_status(tenant, stations_by_center, datetime.now(KOREA))).encode()
+            body = json.dumps(operation_status(tenant, stations_by_center, datetime.now(KOREA) - STATUS_AGE)).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-    return tenant, ThreadingHTTPServer(("127.0.0.1", local_port(tenant)), Handler)
+    port = local_port(tenant)
+    require_unused(port)
+    return tenant, ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
 def main(argv=None):
