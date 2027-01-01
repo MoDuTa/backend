@@ -436,6 +436,73 @@ class PassRejectionTest {
     }
 
     @Test
+    @DisplayName("F-ITG-10 E2·E3 내용이 바뀌어 보류된 이용권이 다음 정정본에서 되살아나도 응답이 유실된 이용권과 서로 기다리지 않는다")
+    void revivedPassAndLostPassDoNotWaitForEachOther() {
+        pass("B", 3);
+        replies.add(withdrawing("101"));
+        replies.add(data -> {
+            throw new IllegalStateException("응답 유실");
+        });
+        transfer.execute("user");
+
+        reviseWithShorterPass("first", "final");
+        elapse("1 day");
+        cancel("user", "101");
+        transfer.execute("user");
+        transfer.execute("user");
+        assertThat(revisedItem("A-first")).isEqualTo("HELD ITG_TRANSFER_CONFLICT");
+        assertThat(text("select status from transfer_request where item_id='B'"))
+                .isEqualTo("UNKNOWN");
+
+        reviseWithShorterPass("second", "first");
+        db.sql("update transfer_request set updated_at=now()-interval '1 day' where item_id='B'")
+                .update();
+        assertThat(revisedItem("A-second")).isEqualTo("WAITING");
+        assertThat(transfer.pendingUsers()).containsExactly("user");
+        transfer.execute("user");
+        transfer.execute("user");
+
+        assertThat(requests).containsExactly(requests.get(0), requests.get(1), requests.get(1));
+        assertThat(revisedItem("B-second")).startsWith("CONFIRMED");
+        assertThat(revisedItem("A-second")).isEqualTo("HELD ITG_TRANSFER_CONFLICT");
+    }
+
+    /** A의 유효기간만 7일로 줄이고 B는 그대로 둔 정정본을 넣는다. */
+    private void reviseWithShorterPass(String id, String previous) {
+        db.sql("update migration set is_current=false where migration_id=?")
+                .param(previous)
+                .update();
+        var fixtures = new MigrationFixtures(db);
+        fixtures.batch(id, previous, "FINAL");
+        fixtures.member("member-" + id, id, "user");
+        db.sql(
+                        "insert into migration_file(file_id,migration_id,legacy_org_id,config_id,kind,object_ref,content_hash,expected_rows) values(?,?,'ORG','config','PASS',?,repeat('a',64),2)")
+                .params(id, id, id)
+                .update();
+        revisedPass(id, "A", 2, PASS.replace("\"validDays\":\"30\"", "\"validDays\":\"7\""));
+        revisedPass(id, "B", 3, PASS);
+    }
+
+    private void revisedPass(String revision, String item, int line, String values) {
+        String importId = item + "-" + revision;
+        db.sql(
+                        "insert into migration_item(import_item_id,file_id,line_no,member_id,item_id,status) values(?,?,?,?,?,'WAITING')")
+                .params(importId, revision, line, "member-" + revision, item)
+                .update();
+        db.sql(
+                        "insert into temporary_record(record_id,file_id,line_no,member_id,import_item_id,normalized_data) values(?,?,?,?,?,cast(? as jsonb))")
+                .params(importId, revision, line, "member-" + revision, importId, values)
+                .update();
+    }
+
+    private String revisedItem(String importId) {
+        return db.sql("select concat_ws(' ',status,reason_code) from migration_item where import_item_id=?")
+                .param(importId)
+                .query(String.class)
+                .single();
+    }
+
+    @Test
     @DisplayName("F-ITG-10 P2 탈퇴가 확정되면 늦은 취소로 다시 열지 않는다")
     void confirmedBeforeCancel() {
         replies.add(withdrawing("102"));
