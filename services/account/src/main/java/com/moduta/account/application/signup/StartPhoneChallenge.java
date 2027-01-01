@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class StartPhoneChallenge {
     private static final Duration CHALLENGE_LIFETIME = Duration.ofMinutes(5);
     private final JdbcClient jdbc;
+    private final SmsInstallation installation;
     private final SignupPhones phones;
     private final Clock clock;
     private final BusinessNumbers numbers;
@@ -103,6 +104,7 @@ public class StartPhoneChallenge {
                     : AccountInputs.digest(purpose.name() + "/" + request.id() + "/" + phone.key());
             return store(
                     request,
+                    request.id(),
                     binding,
                     subject == null ? null : subject.accountId(),
                     subject == null ? null : subject.version());
@@ -155,12 +157,12 @@ public class StartPhoneChallenge {
         return new Issuance(numbers.next(), normal, phone, purpose, now, keys, resendAt);
     }
 
-    Challenge store(Issuance request, String binding, @Nullable String accountId, @Nullable Long version) {
+    Challenge store(Issuance request, String flow, String binding, @Nullable String accountId, @Nullable Long version) {
         var id = request.id();
         var message = "MoDuTa " + data.randomToken(18);
         var end = request.now().plus(CHALLENGE_LIFETIME);
         jdbc.sql(
-                        "INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,account_id,credential_version,binding_hash,message_cipher,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+                        "INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,account_id,credential_version,binding_hash,message_cipher,expires_at,created_at,installation_cipher) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
                 .param(id)
                 .param(request.phone().key())
                 .param(request.phone().version())
@@ -175,6 +177,7 @@ public class StartPhoneChallenge {
                         !request.purpose().equals("SIGNUP") ? request.normal() + "\n" + message : message))
                 .param(Timestamp.from(end))
                 .param(Timestamp.from(request.now()))
+                .param(installation.bind(id, request.purpose(), flow))
                 .update();
         return new Challenge(id, "1666-3538", message, end, request.resendAt());
     }

@@ -303,4 +303,55 @@ class TenantFollowupIntegrationTest {
         assertThat(count("recovery_history")).isZero();
         assertThat(count("tenant_followup where completed_at is not null")).isZero();
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"STOP_REGISTRATION", "CHECK_SENT_ASSETS"})
+    @DisplayName("F-ITG-15 두 실행자가 미구현 이력 하나만 재예약하고 실패하면 다음 주기에 복구한다")
+    void requeue(String step) throws Exception {
+        permission.apply(state("ENDED", 6));
+        tx.executeWithoutResult(s -> queue.transfer());
+        db.sql("update recovery_task set next_attempt_at=now()+interval '1 hour' where step_code<>?")
+                .param(step)
+                .update();
+        var old = queue.claim().orElseThrow();
+        tx.executeWithoutResult(s -> queue.finish(old, TenantRecoveryQueue.Outcome.UNSUPPORTED));
+        tx.executeWithoutResult(t -> {
+            db.sql(
+                            "insert into recovery_history(history_id,task_id,action_ref,occurred_at,result_code) select 'late',task_id,'late',clock_timestamp()+interval '1 second','RETRY' from recovery_task where step_code=?")
+                    .param(step)
+                    .update();
+            assertThat(queue.requeueImplemented()).isZero();
+            t.setRollbackOnly();
+        });
+        tx.executeWithoutResult(t -> {
+            db.sql("update tenant_followup set completed_at=now() where task=?")
+                    .param(step)
+                    .update();
+            assertThat(queue.requeueImplemented()).isZero();
+            t.setRollbackOnly();
+        });
+        tx.executeWithoutResult(t -> {
+            db.sql("update tenant_state set applied_no=7,change_no=7 where singleton_id=1")
+                    .update();
+            assertThat(queue.requeueImplemented()).isZero();
+            t.setRollbackOnly();
+        });
+        assertThatThrownBy(() -> tx.executeWithoutResult(s -> {
+                    assertThat(queue.requeueImplemented()).isOne();
+                    throw new IllegalStateException();
+                }))
+                .isInstanceOf(IllegalStateException.class);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<Integer> work = () -> tx.execute(s -> queue.requeueImplemented());
+            var a = pool.submit(work);
+            var b = pool.submit(work);
+            assertThat(a.get() + b.get()).isOne();
+        }
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+        assertThat(queue.owns(old)).isFalse();
+        runner.execute();
+        runner.execute();
+        assertThat(count("recovery_history")).isEqualTo(2);
+        assertThat(count("tenant_followup where completed_at is not null")).isOne();
+    }
 }

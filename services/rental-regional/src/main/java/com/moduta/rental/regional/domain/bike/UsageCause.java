@@ -28,6 +28,20 @@ public enum UsageCause {
     CENTER_UNLOAD,
     /** 정비센터 입고 */
     CENTER_INTAKE,
+    /** 도난 전환 */
+    THEFT_CONVERTED,
+    /** 발견 처리 */
+    FOUND,
+    /** 자동 발견 */
+    AUTO_FOUND,
+    /** 신호 복구 */
+    SIGNAL_RESTORED,
+    /** 자동 분실 */
+    AUTO_LOST,
+    /** 미발견 */
+    NOT_FOUND,
+    /** 위치 정정 */
+    LOCATION_FIX,
     /** 회수 실패 신고 */
     RECOVERY_FAIL,
     /** 센터 정비 완료 */

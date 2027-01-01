@@ -10,7 +10,7 @@ public final class EventRetention {
     private static final Duration RETENTION = Duration.ofDays(90);
 
     /** 도난 전환 뒤 반납 확인 실패를 신고할 수 있는 기간. 이 동안은 단말 기록을 지우지 않는다 */
-    private static final Duration REPORT_PERIOD_AFTER_THEFT = Duration.ofDays(7);
+    public static final Duration REPORT_PERIOD_AFTER_THEFT = Duration.ofDays(7);
 
     private EventRetention() {}
 

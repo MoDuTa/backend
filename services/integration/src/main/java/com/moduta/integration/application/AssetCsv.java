@@ -26,6 +26,11 @@ public final class AssetCsv {
     public record Report(List<Row> rows, List<Problem> problems) {}
 
     public static Report validate(byte[] input, String kind, String region, Set<String> areas, int expected) {
+        return validate(input, kind, region, areas, expected, false);
+    }
+
+    static Report validate(
+            byte[] input, String kind, String region, Set<String> areas, int expected, boolean correction) {
         List<Problem> errors = new ArrayList<>();
         List<Row> result = new ArrayList<>();
         List<List<String>> records;
@@ -64,7 +69,10 @@ public final class AssetCsv {
                                                 .matches(
                                                         ".*(privatekey|secret|password|phone|email|birth|member|username|realname|개인키|전화|이메일|성명|생년|회원|주민).*")))
             return failure("HEADER");
-        if (records.size() - 1 != expected || expected < 1) return failure("COUNT");
+        if (records.size() - 1 != expected
+                || expected < 0
+                || (expected == 0 && !(correction && Set.of("STATION", "BIKE").contains(kind))))
+            return failure("COUNT");
         Set<String> ids = new HashSet<>(), keys = new HashSet<>();
         for (int i = 1; i < records.size(); i++) {
             int line = i + 1;

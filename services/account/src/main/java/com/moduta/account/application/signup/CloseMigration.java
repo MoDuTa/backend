@@ -221,7 +221,7 @@ public class CloseMigration {
         boolean expiry = "RETENTION_EXPIRED".equals(member.closeReason());
         if (expiry || "POST_OPEN_REVOKED".equals(member.closeReason())) {
             if (!scope.opened()) return reject(member, "SERVICE_NOT_STARTED");
-            if ((owner != null && !pending)
+            if ((owner != null && !pending && !expiry)
                     || (owner == null
                             && "REJECTED"
                                     .equals(Objects.requireNonNull(requests.get(member.accountRequestId()))
@@ -250,14 +250,14 @@ public class CloseMigration {
     }
 
     private @Nullable String expire(String tenant, String source, Map<String, Request> requests) {
-        record Deadline(@Nullable String owner, boolean known, boolean due, Instant now) {}
+        record Deadline(@Nullable String owner, boolean known, boolean due, Instant now, boolean pending) {}
         var state = jdbc.sql("""
             SELECT s.account_id,s.retention_years IS NOT NULL,
-                clock_timestamp()>=migration_deadline(f.service_opened_at,s.retention_years),clock_timestamp()
+                clock_timestamp()>=migration_deadline(f.service_opened_at,s.retention_years),clock_timestamp(),a.status='FIRST_LOGIN'
             FROM migration_source s JOIN tenant_followup f USING(tenant_id)
             LEFT JOIN account a ON s.account_id=a.account_id
             WHERE s.tenant_id=? AND s.source_id=? AND NOT s.is_closed AND f.service_opened_at IS NOT NULL
-                AND (s.account_id IS NULL OR a.status='FIRST_LOGIN')
+                AND (s.account_id IS NULL OR a.status='FIRST_LOGIN' OR late_retention_held(s))
             FOR UPDATE OF s FOR SHARE OF f
             """)
                 .params(tenant, source)
@@ -265,20 +265,26 @@ public class CloseMigration {
                         rs.getString(1),
                         rs.getBoolean(2),
                         rs.getBoolean(3),
-                        rs.getTimestamp(4).toInstant()))
+                        rs.getTimestamp(4).toInstant(),
+                        rs.getBoolean(5)))
                 .optional();
         if (state.isEmpty()) return "NOT_FIRST_LOGIN_PENDING";
         var row = state.get();
         if (!row.known()) return "RETENTION_UNKNOWN";
         if (!row.due()) return "RETENTION_NOT_EXPIRED";
         if (row.owner() == null && withdrawalSources.withdrawalPending(tenant, source)) return "WITHDRAWING";
-        finish(tenant, source, row.owner(), row.owner() != null, "RETENTION_EXPIRED", row.now(), requests);
+        finish(tenant, source, row.owner(), row.pending(), "RETENTION_EXPIRED", row.now(), requests);
         return null;
     }
 
     // F-ACC-30 계정과 원천 잠금 뒤 가입 판정에 사용한 시각으로만 만료를 확정한다.
     void expireAtFirstLogin(String tenant, String source, String owner, Instant time) {
         finish(tenant, source, owner, true, "RETENTION_EXPIRED", time, new HashMap<>());
+    }
+
+    // F-ACC-29 P5. 정상 전환한 계정은 유지하고 기한이 지난 종전 원천만 닫는다.
+    void expireAfterFirstLogin(String tenant, String source, String owner, Instant at) {
+        finish(tenant, source, owner, false, "RETENTION_EXPIRED", at, new HashMap<>());
     }
 
     // F-ACC-32 A3은 만료 건을 닫은 뒤 소유자 이전까지 마치고 계정을 한 번만 정리한다.

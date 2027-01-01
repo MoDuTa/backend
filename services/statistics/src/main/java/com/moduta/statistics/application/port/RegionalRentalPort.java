@@ -52,7 +52,8 @@ public interface RegionalRentalPort {
             boolean reconClosed,
             @Nullable LocalDate reconClosedDate) {}
 
-    record DailyRentalItem(String rentalId, String userId, Instant startedAt, boolean noCharge, boolean correction) {}
+    record DailyRentalItem(
+            String rentalId, @Nullable String userId, Instant startedAt, boolean noCharge, boolean correction) {}
 
     record DailyRentalsPage(
             String tenantId,

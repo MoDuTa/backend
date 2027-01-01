@@ -132,7 +132,7 @@ class ApplyPaymentResultTest {
     }
 
     @Test
-    @DisplayName("F-BIL-18 5단계 확인 중으로 안내한 결제의 실패는 알리고, 시민이 취소했거나 만료된 것은 알리지 않는다")
+    @DisplayName("F-BIL-18 5단계·D-BIL-47 확인 중으로 안내한 결제의 실패와 만료는 알리고, 시민이 직접 취소한 것은 알리지 않는다")
     void alertsGuidedFailure() {
         fixture.addPendingOrder("O1", "U1", "001", "PAY-1", true);
         fixture.addPendingOrder("O2", "U2", "001", "PAY-2", true);
@@ -143,11 +143,15 @@ class ApplyPaymentResultTest {
         applyPaymentResult.execute(result("PAY-3", "O3", "U3", "001", "EXPIRED", item("PASS", "O3", 30_000)));
 
         List<OutboxEvents.Saved> alerts = OutboxEvents.all(jdbc);
-        assertThat(alerts).hasSize(1);
-        assertThat(alerts.getFirst().payload().get("alertType").asString()).isEqualTo("BIL_PAYMENT_FAILED");
-        assertThat(alerts.getFirst().payload().get("causeId").asString()).isEqualTo("PAY-1");
-        assertThat(alerts.getFirst().payload().get("params").toString())
-                .isEqualTo("{\"sourceType\":\"PASS_PURCHASE\"}");
+        assertThat(alerts)
+                .extracting(alert -> alert.payload().get("alertType").asString())
+                .containsOnly("BIL_PAYMENT_FAILED");
+        assertThat(alerts)
+                .extracting(alert -> alert.payload().get("causeId").asString())
+                .containsExactly("PAY-1", "PAY-3");
+        assertThat(alerts)
+                .extracting(alert -> alert.payload().get("params").toString())
+                .containsOnly("{\"sourceType\":\"PASS_PURCHASE\"}");
         assertThat(fixture.texts("SELECT DISTINCT status FROM purchase_order")).containsExactly("CANCELED");
     }
 

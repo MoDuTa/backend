@@ -33,6 +33,7 @@
 | [API-ITG-10](#api-itg-10) | GET | `/internal/integration/migrations/handover-proofs` | 중앙 tenant | F-ITG-11 종료 확정본과 회원별 승계 결과 대조<br>철거 전 계정 인수 증빙·업무별 미확정 번호 조회 | 없음 |
 | [API-ITG-11](#api-itg-11) | GET | `/internal/integration/station-numbers` | 같은 지역 prediction | F-ITG-04 검증된 자산 반영과 결과 확정<br>대여소 공개 자료 번호 조회 | 없음 |
 | [API-ITG-12](#api-itg-12) | POST | `/internal/integration/asset-submissions` | 같은 지역 integration 자료 준비 작업 | F-ITG-01 자산 완료 목록 통지·재통지 | 기관·종류·묶음·판 |
+| [API-ITG-13](#api-itg-13) | POST | `/ops/integration/ended/asset-conflicts/{id}/resolution` | ROOT | F-ITG-14 종료 후 결과 모순 해결 | 처리자·예외·근거 |
 
 ### 1.1 HTTP 호출과 별도로 실행하는 작업
 
@@ -895,6 +896,21 @@ X-Tenant-ID: 001
 }
 ```
 
+<a id="api-itg-13"></a>
+### API-ITG-13 종료 후 결과 모순 해결
+
+ROOT가 운영 종료 지역의 결과 모순을 해결한다. Gateway 지역 경로 등록 후 사용한다. API-ITG-06의 종료 후 차단은 유지한다.
+
+| 구분 | 항목 | 조건 |
+|---|---|---|
+| 요청 | X-Tenant-ID, id | 대상 지역과 예외 번호 |
+| 본문 | serviceRecordId | 서비스 기록 번호. 영문·숫자·밑줄·하이픈 1~40자 |
+| 성공 | 204 | 같은 처리자·예외·근거 반복 포함. 마지막 RESOLVED만 결과 재조회를 예약한다. |
+| 오류 | 400 ITG_INVALID_INPUT | 근거 형식 오류 |
+| 오류 | 403 ITG_FORBIDDEN | 권한 또는 대상 지역 불일치 |
+| 오류 | 404 ITG_NOT_FOUND | 해당 결과 모순 없음 |
+| 오류 | 409 ITG_ACTION_BLOCKED | 종료 전이거나 해결 불가. 같은 제출에 CLOSED가 남으면 다른 예외의 해결도 거절하고 NEEDED를 유지한다. |
+
 ## 3. 내부 API
 
 <a id="api-itg-08" name="api-itg-08"></a>
@@ -1093,7 +1109,7 @@ X-Tenant-ID: 001
 
 #### 자산 완료 목록의 정정과 재통지 (F-ITG-01)
 
-정정본은 새 판의 완료 목록에 이전 제출 번호 `previousId`와 정정 근거 참조 `correctionRef`를 함께 넣는다. 최초 제출은 둘 다 생략한다. 이전 제출의 기관·자산 종류·원천 시스템이 같아야 한다. 같은 판의 재통지에서 파일이나 정정 근거가 바뀌면 기존 제출을 덮어쓰지 않는다.
+한 종류만 남은 정정본은 직전 제출이 INVALID라도 해당 번호를 가리킨다. 이전 제출 이력에 등록 성공이 있어야 하며 처리 중인 판이 있으면 거절한다. 정정본은 새 판의 완료 목록에 이전 제출 번호 `previousId`와 정정 근거 참조 `correctionRef`를 함께 넣는다. 최초 제출은 둘 다 생략한다. 이전 제출의 기관·자산 종류·원천 시스템이 같아야 한다. 같은 판의 재통지에서 파일이나 정정 근거가 바뀌면 기존 제출을 덮어쓰지 않는다.
 
 **재통지([#92](https://github.com/MoDuTa/backend/issues/92))** · 최초 통지와 재통지 모두 [API-ITG-12](#api-itg-12)를 사용한다. 자료 준비 작업은 게시 기록으로 동일한 목록을 다시 알린다. 별도 허용 회복 통지나 S3 목록 검색, 원본 재게시가 필요하지 않다.
 
@@ -1331,7 +1347,7 @@ Integration은 마감 명단과 종료 확정본에서 입력 검사를 통과�
 
 | 대상 | 입력 및 처리 기준 |
 |---|---|
-| 이용권 | `HELD` 중 `INVALID_TERMS`·`UNSUPPORTED_CONDITION`은 `ITG_TERMS_UNSUPPORTED`, `OWNED_BY_OTHER`는 `ITG_PASS_OWNED_BY_OTHER`로 분리합니다. 409는 저장 여부를 단정하지 않는 `ITG_TRANSFER_CONFLICT`입니다. `HELD`·`WITHDRAWING`에 `successionId`나 `initialState`가 함께 오면 `ITG_TRANSFER_RESULT_INVALID`로 보류합니다. 같은 요청의 보류 결과가 고정되므로 자동 재시도하지 않습니다. `WITHDRAWING`만 `ITG_PASS_WITHDRAWAL_PENDING`으로 두고 같은 탈퇴가 취소되고 현재 확정본의 내용이 최초 본문과 같을 때 최초 요청 번호와 본문으로 재요청합니다. 내용이 달라졌으면 정정된 내용을 새 `successionRequestId`로 보냅니다(D-ITG-65). 구현 전까지는 `ITG_TRANSFER_CONFLICT`로 보류합니다. `REJECTED`와 `WITHDRAWAL_CONFIRMED`는 최종 거절입니다. |
+| 이용권 | `HELD` 중 `INVALID_TERMS`·`UNSUPPORTED_CONDITION`은 `ITG_TERMS_UNSUPPORTED`, `OWNED_BY_OTHER`는 `ITG_PASS_OWNED_BY_OTHER`로 분리합니다. 409는 저장 여부를 단정하지 않는 `ITG_TRANSFER_CONFLICT`입니다. `HELD`·`WITHDRAWING`에 `successionId`나 `initialState`가 함께 오면 `ITG_TRANSFER_RESULT_INVALID`로 보류합니다. 같은 요청의 보류 결과가 고정되므로 자동 재시도하지 않습니다. `WITHDRAWING`만 `ITG_PASS_WITHDRAWAL_PENDING`으로 두고 같은 탈퇴가 취소되고 현재 확정본의 내용이 최초 본문과 같을 때 최초 요청 번호와 본문으로 재요청합니다. 내용이 달라졌으면 정정된 내용을 새 `successionRequestId`로 보냅니다(D-ITG-66). 구현 전까지는 `ITG_TRANSFER_CONFLICT`로 보류합니다. `REJECTED`와 `WITHDRAWAL_CONFIRMED`는 최종 거절입니다. |
 | 과거 대여 범위 | 거래 마감과 전체 대조를 확인한 뒤 반납 완료 건만 보냅니다. 원본에서 실제 반납 없이 종결된 사실을 확인하면 `EXCLUDED`로 분류합니다. 저장·재시도·정정 알림은 없습니다. 종료 사유나 대여소 번호 누락만으로 반납 여부를 추정하지 않습니다. |
 | 반납 완료 건의 변환 | 승인한 대응표에 따라 `RETURNED`(정상 반납), `ADMIN_RETURN`(관리자 반납 보정), `THEFT_CONVERTED`(도난 전환), `THEFT_REPORTED`(대여자 도난 신고), `ADMIN_CLOSED`(관리자 종료 보정)로 바꿉니다. 사유 코드는 반납 증빙을 대신할 수 없습니다. 승인된 원화는 0 이상 정수와 `KRW`를 함께 보내고 요금이 없으면 이관하지 않습니다. 개시일과 반납일을 한국 날짜로 비교해 5년 초과는 제외하고 1년 초과 5년 이하는 저장 요금이 1원 이상인 건만 보냅니다. |
 | 원본 확인이 필요한 대여 | 종결됐지만 반납 여부가 불분명하거나 반납처를 특정할 수 없는 경우, 번호·종료 사유·금액·단위에 문제가 있는 경우에는 `ITG_RENTAL_MAPPING_UNKNOWN`으로 해당 건만 보류합니다. 반납처를 출발지·현재 위치로 대체하지 않습니다. 전송 후 Rental 사본 누락으로 보류된 경우에만 `ITG_RENTAL_COPY_PENDING`으로 재시도합니다. |

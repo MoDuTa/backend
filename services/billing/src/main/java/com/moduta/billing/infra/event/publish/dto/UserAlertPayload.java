@@ -7,7 +7,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 
-/** EV-BIL-03 알림 요청. 시민 알림의 필드다. 청구 운영 담당자 알림의 배정 필드는 없다. */
+/** EV-BIL-03 알림 요청. 시민 알림의 필드다. 청구 운영 담당자 알림은 {@link OperatorAlertPayload}다. */
 @Getter
 @Builder
 @AllArgsConstructor(access = AccessLevel.PRIVATE)

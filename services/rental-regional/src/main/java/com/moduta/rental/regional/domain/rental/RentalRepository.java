@@ -79,7 +79,7 @@ public class RentalRepository {
     }
 
     /**
-     * 이용 중이거나 연체인 대여를 끝낸다. 도난 보류도 푼다.
+     * 이용 중이거나 연체인 대여를 끝낸다. 도난 보류도 풀고, 도난 전환이면 전환한 시각을 남긴다.
      *
      * @param isFeeConfirmed 요금을 함께 확정하는지. 아니면 요금 미확정으로 남긴다(S3 E1)
      * @return 0이면 이미 끝난 대여다
@@ -88,7 +88,10 @@ public class RentalRepository {
         return bind("""
                 UPDATE rental
                 SET status = 'ENDED', end_reason = :endReason, ended_at = :endedAt, return_station_id = :stationId,
-                    is_late_return = :isLate, is_theft_hold = false, fee_revision = CASE WHEN :isFeeConfirmed THEN 1
+                    is_late_return = :isLate, is_theft_hold = false,
+                    theft_converted_at = CASE WHEN :endReason = 'THEFT_CONVERTED'
+                                              THEN CAST(:endedAt AS timestamptz) END,
+                    fee_revision = CASE WHEN :isFeeConfirmed THEN 1
                     ELSE 0 END, is_fee_pending = NOT :isFeeConfirmed
                 WHERE rental_id = :rentalId AND status <> 'ENDED'
                 """, rentalId, end).param("isFeeConfirmed", isFeeConfirmed).update();

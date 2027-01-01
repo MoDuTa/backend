@@ -61,12 +61,27 @@ public class AcceptGuidance {
         try {
             response = idem.execute(API, key, c, () -> accept(key, region.value(), c));
         } catch (BusinessException error) {
-            if (error.getErrorCode().name().equals("ACC_KEY_CONFLICT"))
-                tx.executeWithoutResult(ignored -> holdConflictingVersion(region.value(), c, false));
+            tx.executeWithoutResult(ignored -> {
+                if (error.getErrorCode().name().equals("ACC_KEY_CONFLICT"))
+                    holdConflictingVersion(region.value(), c, false);
+                suspendOldNotice(region.value(), c);
+            });
             throw error;
         }
+        // 저장한 성공 응답은 JSON으로 재생한다. 최초 접수는 잠금 안에서만 비교한다.
+        if (response.body() instanceof tools.jackson.databind.JsonNode) suspendOldNotice(region.value(), c);
         if (response.body() instanceof AccountError error) throw error.failure();
         return json.convertValue(response.body(), Result.class);
+    }
+
+    private void suspendOldNotice(String tenant, Command c) {
+        jdbc.sql("""
+            UPDATE migration_scope SET notice_hash=NULL,notice_checked_until=NULL
+            WHERE tenant_id=? AND migration_id=? AND legacy_org_id=? AND end_applied_no=?
+              AND list_version>? AND notice_hash IS NOT NULL
+            """)
+                .params(tenant, c.migrationRef(), c.legacyOrgId(), c.endAppliedNo(), c.listVersion())
+                .update();
     }
 
     private static Command normalize(Command c) {
@@ -124,7 +139,11 @@ public class AcceptGuidance {
             case "END_MISMATCH", "SCOPE_MISMATCH" -> {
                 return reject(key, ACC_MIGRATION_SCOPE_MISMATCH);
             }
-            case "STALE", "CONFLICT" -> {
+            case "STALE" -> {
+                suspendOldNotice(tenant, c);
+                return reject(key, ACC_GUIDANCE_CONFLICT);
+            }
+            case "CONFLICT" -> {
                 return reject(key, ACC_GUIDANCE_CONFLICT);
             }
             case "VERIFIED" -> closePending(tenant, c.migrationRef());
@@ -134,7 +153,8 @@ public class AcceptGuidance {
             default -> throw ACC_TEMPORARY_UNAVAILABLE.failure();
         }
         var members = jdbc.sql("""
-                SELECT request_id FROM guidance_member WHERE tenant_id=? AND migration_id=? ORDER BY request_id
+                SELECT jsonb_array_elements_text(coalesce(submitted_ids,jsonb_build_array(request_id))) AS submitted
+                FROM guidance_member WHERE tenant_id=? AND migration_id=? ORDER BY submitted
                 """)
                 .params(tenant, c.migrationRef())
                 .query(String.class)

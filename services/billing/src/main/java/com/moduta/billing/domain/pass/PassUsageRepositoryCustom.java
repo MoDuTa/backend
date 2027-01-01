@@ -1,6 +1,7 @@
 package com.moduta.billing.domain.pass;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -26,6 +27,12 @@ public interface PassUsageRepositoryCustom {
     int keepRideIfNotRecorded(
             String rentRequestId, String rentalId, OffsetDateTime rideStartedAt, boolean isConfirmHeld);
 
+    /** 이용권이 환불 중일 때 보관한 대여를 모두 유효 사용으로 확정한다. 그사이 무효가 된 대여는 보관이 지워져 있어 바꾸지 않는다. */
+    int useHeldRides(String passId, OffsetDateTime closedAt);
+
+    /** 이용권이 환불 중일 때 보관한 대여의 보관 표시를 지운다. 사용으로 확정하지는 않는다. */
+    List<HeldRide> discardHeldRides(String passId);
+
     /** 요금 없이 끝난 대여로 사용에서 뺀다. 확정된 사용도 뺀다. 이미 뺐으면 0 */
     int invalidateIfValid(String rentRequestId, String rentalId, OffsetDateTime rideStartedAt, OffsetDateTime closedAt);
 
@@ -38,4 +45,7 @@ public interface PassUsageRepositoryCustom {
 
     /** 이 시각보다 먼저 표시했는데 해제도 대여 확정도 오지 않은 사용 표시를 지자체별로 센다. */
     Map<String, Integer> countStaleByTenant(OffsetDateTime markedBefore);
+
+    /** 이용권이 환불 중일 때 확정돼 보관한 대여 */
+    record HeldRide(String rentRequestId, String rentalId, OffsetDateTime startedAt) {}
 }

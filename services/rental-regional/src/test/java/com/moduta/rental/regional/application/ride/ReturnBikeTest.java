@@ -482,6 +482,66 @@ class ReturnBikeTest {
     }
 
     @Test
+    @DisplayName("F-RNT-09 A1, F-RNT-03 A3-1 도난 전환된 자전거를 자동 발견한 뒤에 전환 전의 잠금 기록이 늦게 와도 대여를 정정하고 재고는 한 번만 늘린다")
+    void correctsTheftAfterAutoFound() {
+        clock.advance(Duration.ofHours(4));
+        TestEvent locked = rides.locked(2, id);
+        clock.advance(Duration.ofHours(2));
+        rides.convertToTheft(id, START.plusHours(5), 9_600);
+
+        reportLockedAtBeacon();
+        assertThat(rides.usage())
+                .containsEntry("usage_status", "IDLE")
+                .containsEntry("current_station_id", RETURN_STATION);
+        assertThat(rides.anomalies()).containsExactly("AUTO_FOUND");
+        assertThat(rides.payloads("EV-RNT-05")).isEmpty();
+
+        rides.send(device, locked);
+
+        assertEnded("RETURNED", START.plusHours(4), 2);
+        assertThat(rides.usage())
+                .containsEntry("usage_status", "IDLE")
+                .containsEntry("current_station_id", RETURN_STATION);
+        assertThat(fixture.restriction(BIKE, 1)).containsEntry("status", "CLEARED");
+        assertThat(stock(RETURN_STATION)).isEqualTo(1);
+        assertThat(rides.payloads("EV-RNT-05")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("F-RNT-09 A1 도난 전환된 대여의 잠금 결과를 함께 담은 상태 보고면 반납으로 처리하고 자동 발견으로 남기지 않는다")
+    void prefersLockResultToAutoFound() {
+        clock.advance(Duration.ofHours(6));
+        rides.convertToTheft(id, START.plusHours(5), 9_600);
+
+        reportLockedAtBeacon(rides.locked(2, id));
+
+        assertThat(rides.usage())
+                .containsEntry("usage_status", "IDLE")
+                .containsEntry("current_station_id", RETURN_STATION);
+        assertThat(rides.anomalies()).isEmpty();
+        assertThat(fixture.count("bike_usage_history WHERE cause_type = 'AUTO_FOUND'"))
+                .isZero();
+    }
+
+    private void reportLockedAtBeacon(TestEvent... events) {
+        Map<String, Object> body = device.statusBody(BOOT, rents.elapsed(), "LOCKED", events);
+        body.put(
+                "beacon",
+                Map.of(
+                        "tenantId",
+                        "001",
+                        "beaconId",
+                        BEACON,
+                        "rssi",
+                        -55,
+                        "bootNo",
+                        BOOT,
+                        "elapsedMs",
+                        rents.elapsed()));
+        receiveStatusReport.execute(device.message(body, events));
+    }
+
+    @Test
     @DisplayName("F-RNT-03 A3-2, D-RNT-84 도난 전환 뒤에 잠갔으면 요금과 점검은 두고 자전거만 대기로 바꾼다")
     void findsStolenBike() {
         clock.advance(Duration.ofHours(6));

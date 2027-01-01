@@ -20,10 +20,13 @@ import java.time.*;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -343,6 +346,86 @@ class CitizenPasswordResetIntegrationTest {
         rejected(reset(signupId, next));
         assertThat(count("SELECT count(*) FROM phone_challenge WHERE used_at IS NOT NULL"))
                 .isZero();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-ACC-06 현행 재설정의 로그와 감사·보안 알림에 제안 헤더로 보낸 합성 값이 남지 않는다")
+    void proofHeadersStayPrivate(CapturedOutput output) throws Exception {
+        member();
+        // 기본 설정에서는 설치 헤더를 보내도 수집하지 않는다.
+        var key = UUID.randomUUID().toString();
+        var nonce = UUID.randomUUID().toString();
+        var signature = UUID.randomUUID().toString();
+        var response = mvc.perform(post(START)
+                        .with(fromGateway())
+                        .header("X-Installation-Key", key)
+                        .contentType("application/json")
+                        .content(json.writeValueAsBytes(Map.of("phone", PHONE))))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse();
+        var id = json.readTree(response.getContentAsByteArray())
+                .path("data")
+                .path("verificationId")
+                .asString();
+        assertThat(check.execute(id, null).result()).isEqualTo("VERIFIED");
+        mvc.perform(post(RESET)
+                        .with(fromGateway())
+                        .header("X-Installation-Nonce", nonce)
+                        .header("X-Installation-Signature", signature)
+                        .contentType("application/json")
+                        .content(
+                                json.writeValueAsBytes(new ResetCitizenPassword.Command(PHONE, id, NAME, BIRTH, next))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("RESET"));
+        assertThat(
+                        count(
+                                "SELECT count(*) FROM phone_challenge WHERE installation_cipher IS NOT NULL OR installation_nonces IS NOT NULL"))
+                .isZero();
+        var events = jdbc.sql("SELECT payload::text FROM outbox_event WHERE event_type IN ('EV-ACC-06','EV-ACC-11')")
+                .query(String.class)
+                .list();
+        assertThat(events).hasSize(2);
+        assertThat(String.join("\n", events)).doesNotContain(key, nonce, signature);
+        assertThat(output.getAll()).doesNotContain(key, nonce, signature);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-06·36 API-ACC-81 확인 뒤 다른 절차에는 결과를 숨기고 원래 절차의 재시도와 소비를 보장한다")
+    void verifiedChallengesRemainSeparate(boolean registered) throws Exception {
+        if (registered) member();
+        var resetId = verified();
+        var lookupId = lookup.execute(PHONE).verificationId();
+        var lookupCheck = Map.of("verificationId", lookupId, "flowId", lookupId);
+        when(octomo.arrived(eq(PHONE), anyString())).thenReturn(false, true);
+        send(CHECK, lookupCheck).andExpect(jsonPath("$.data.result").value("PENDING"));
+        send(CHECK, lookupCheck).andExpect(jsonPath("$.data.result").value("VERIFIED"));
+
+        for (int i = 0; i < 5; i++) {
+            rejected(send(CHECK, Map.of("verificationId", resetId, "flowId", lookupId))
+                    .andExpect(jsonPath("$.data.result").doesNotExist()));
+            rejected(send(CHECK, Map.of("verificationId", lookupId, "flowId", resetId))
+                    .andExpect(jsonPath("$.data.result").doesNotExist()));
+        }
+        assertThat(count("""
+                SELECT count(*) FROM phone_challenge WHERE verified_at IS NOT NULL AND attempt_count=0
+                AND invalidated_at IS NULL AND used_at IS NULL
+                """)).isEqualTo(2);
+        send(CHECK, lookupCheck).andExpect(jsonPath("$.data.result").value("VERIFIED"));
+        verify(octomo, times(3)).arrived(eq(PHONE), anyString());
+        var identity = new FindLoginId.Command(PHONE, lookupId, NAME, BIRTH);
+        if (registered) {
+            send(LOOKUP, identity).andExpect(jsonPath("$.data.result").value("FOUND"));
+            reset(resetId, next).andExpect(jsonPath("$.data.result").value("RESET"));
+        } else {
+            rejected(send(LOOKUP, identity).andExpect(jsonPath("$.data.loginId").doesNotExist()));
+            rejected(reset(resetId, next));
+            assertThat(count("SELECT count(*) FROM outbox_event")).isZero();
+        }
+        rejected(send(LOOKUP, identity).andExpect(jsonPath("$.data.loginId").doesNotExist()));
+        send(CHECK, lookupCheck).andExpect(jsonPath("$.data.result").value("CODE_UNUSABLE"));
     }
 
     @Test

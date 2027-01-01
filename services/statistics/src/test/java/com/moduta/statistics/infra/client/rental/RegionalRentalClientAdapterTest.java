@@ -17,11 +17,15 @@ import com.moduta.statistics.application.port.RegionalRentalPort.UnusedFixesPage
 import java.net.http.HttpClient;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
@@ -218,5 +222,90 @@ class RegionalRentalClientAdapterTest {
         assertThat(ok.body().items()).hasSize(1);
         assertThat(ok.body().items().get(0).rentalId()).isEqualTo("001-r9");
         assertThat(ok.body().items().get(0).originalStartDate()).isEqualTo(LocalDate.of(2026, 12, 15));
+    }
+
+    @ParameterizedTest(name = "{0} / {1} -> {2}")
+    @MethodSource("userIdInputCases")
+    @DisplayName("API-RNT-41(D-STT-22, #819): RECOUNT·CORRECTED 양쪽에서 userId null은 허용하고 빈 문자열·숫자·필드 누락은 FAILED로 거절한다")
+    void validatesUserIdVariantsAcrossRecountAndCorrected(
+            String usage, String caseName, String userIdJsonField, FetchStatus expectedStatus) {
+        boolean isCorrection = "CORRECTED".equals(usage);
+        String body = """
+                {
+                  "data": {
+                    "tenantId": "001",
+                    "totalCount": 1,
+                    "isReconClosed": false,
+                    "reconClosedDate": null,
+                    "items": [
+                      {
+                        "rentalId": "001-w1",
+                        %s
+                        "startedAt": "2026-12-18T14:00:00+09:00",
+                        "isNoCharge": false,
+                        "isCorrection": %s
+                      }
+                    ]
+                  },
+                  "page": { "nextCursor": null, "size": 1000 }
+                }
+                """.formatted(userIdJsonField, isCorrection);
+
+        wireMock.stubFor(get(urlEqualTo("/internal/rental/daily-rentals?usage=" + usage + "&date=2026-12-18&size=1000"))
+                .withHeader("X-Tenant-ID", equalTo("001"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody(body)));
+
+        FetchResult<DailyRentalsPage> result =
+                adapter.fetchDailyRentals("001", usage, LocalDate.of(2026, 12, 18), null, 1000);
+        assertThat(result.status()).as("usage=%s case=%s", usage, caseName).isEqualTo(expectedStatus);
+        if (expectedStatus == FetchStatus.OK) {
+            assertThat(result.body().items()).hasSize(1);
+            assertThat(result.body().items().get(0).userId()).isNull();
+        }
+    }
+
+    static Stream<Arguments> userIdInputCases() {
+        return Stream.of("RECOUNT", "CORRECTED")
+                .flatMap(usage -> Stream.of(
+                        Arguments.of(usage, "json-null", "\"userId\": null,", FetchStatus.OK),
+                        Arguments.of(usage, "blank-string", "\"userId\": \"\",", FetchStatus.FAILED),
+                        Arguments.of(usage, "number-type", "\"userId\": 12345,", FetchStatus.FAILED),
+                        Arguments.of(usage, "missing-field", "", FetchStatus.FAILED)));
+    }
+
+    @Test
+    @DisplayName("API-RNT-41(D-STT-22, #819): userId가 null이어도 startedAt 등 필수 필드가 누락되면 FAILED로 거절한다")
+    void rejectsMissingStartedAtEvenWhenUserIdIsNull() {
+        wireMock.stubFor(get(urlEqualTo("/internal/rental/daily-rentals?usage=RECOUNT&date=2026-12-18&size=1000"))
+                .withHeader("X-Tenant-ID", equalTo("003"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": {
+                                    "tenantId": "003",
+                                    "totalCount": 1,
+                                    "isReconClosed": false,
+                                    "reconClosedDate": null,
+                                    "items": [
+                                      {
+                                        "rentalId": "003-w1",
+                                        "userId": null,
+                                        "startedAt": null,
+                                        "isNoCharge": false,
+                                        "isCorrection": false
+                                      }
+                                    ]
+                                  },
+                                  "page": { "nextCursor": null, "size": 1000 }
+                                }
+                                """)));
+        assertThat(adapter.fetchDailyRentals("003", "RECOUNT", LocalDate.of(2026, 12, 18), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.FAILED);
     }
 }

@@ -183,26 +183,28 @@ class FirstLoginRegistrations {
     }
 
     void complete(String user, Decision decision, Instant at) {
-        decision.matched().forEach((tenant, ids) -> {
-            var event = outbox.add(OutboxEvent.of(
-                            new EventType<>("EV-ACC-12", 1, MigrationLinks.Completion.class),
-                            "first-login-completed-region-" + tenant,
-                            tenant + ":" + user,
-                            new MigrationLinks.Completion(user, at, ids, null))
-                    .withTenant(new TenantId(tenant))
-                    .withOccurredAt(at));
-            int count = jdbc.sql("""
+        decision.matched().forEach((tenant, ids) -> completeRegion(user, tenant, ids, at));
+    }
+
+    void completeRegion(String user, String tenant, List<String> ids, Instant at) {
+        var event = outbox.add(OutboxEvent.of(
+                        new EventType<>("EV-ACC-12", 1, MigrationLinks.Completion.class),
+                        "first-login-completed-region-" + tenant,
+                        tenant + ":" + user,
+                        new MigrationLinks.Completion(user, at, ids, null))
+                .withTenant(new TenantId(tenant))
+                .withOccurredAt(at));
+        int count = jdbc.sql("""
                 UPDATE migration_request SET first_login_event_id=:event,first_login_completed_at=:at
                 WHERE tenant_id=:tenant AND account_id=:user AND request_id IN (:ids) AND status='REGISTERED'
                   AND hold_reason IS NULL AND first_login_event_id IS NULL
                 """)
-                    .param("event", event)
-                    .param("at", Timestamp.from(at))
-                    .param("tenant", tenant)
-                    .param("user", user)
-                    .param("ids", ids)
-                    .update();
-            if (count != ids.size()) throw ACC_TEMPORARY_UNAVAILABLE.failure();
-        });
+                .param("event", event)
+                .param("at", Timestamp.from(at))
+                .param("tenant", tenant)
+                .param("user", user)
+                .param("ids", ids)
+                .update();
+        if (count != ids.size()) throw ACC_TEMPORARY_UNAVAILABLE.failure();
     }
 }

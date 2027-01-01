@@ -339,6 +339,13 @@ CREATE TABLE phone_challenge (
   invalidated_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  installation_cipher bytea,
+  installation_nonces jsonb,
+  CONSTRAINT ck_phone_challenge_installation CHECK (
+    (installation_cipher IS NULL AND installation_nonces IS NULL) OR
+    (installation_cipher IS NOT NULL AND purpose IN ('RESET','FIND_ID','RECOVERY')
+      AND octet_length(installation_cipher)>37 AND substring(installation_cipher from 1 for 1)=decode('01','hex')
+      AND (installation_nonces IS NULL OR jsonb_typeof(installation_nonces)='array'))),
   CONSTRAINT ck_phone_challenge_cipher CHECK ((message_cipher IS NULL OR (octet_length(message_cipher) > 37 AND substring(message_cipher from 1 for 1)=decode('01','hex')))),
   CONSTRAINT ck_phone_challenge_phone_key_version CHECK (phone_key ~ '^[0-9a-f]{64}$' AND phone_key_version BETWEEN 1 AND 9007199254740991),
   CONSTRAINT pk_phone_challenge PRIMARY KEY (challenge_id),
@@ -364,6 +371,8 @@ COMMENT ON COLUMN phone_challenge.used_at IS '개별 업무에서 소비';
 COMMENT ON COLUMN phone_challenge.invalidated_at IS '교체 또는 취소';
 COMMENT ON COLUMN phone_challenge.created_at IS '생성 시각';
 COMMENT ON COLUMN phone_challenge.updated_at IS '최종 변경 시각';
+COMMENT ON COLUMN phone_challenge.installation_cipher IS '발급한 설치 공개키와 절차 식별값의 암호문. 설치 검증을 켠 RESET·FIND_ID·RECOVERY만 사용';
+COMMENT ON COLUMN phone_challenge.installation_nonces IS '접수한 설치 서명 nonce의 요청별 SHA-256 대조값 배열. 만료 정리·계정 분리 시 암호문과 함께 파기';
 CREATE INDEX ix_phone_challenge_quota ON phone_challenge (phone_key_version,phone_key,purpose,created_at);
 COMMENT ON INDEX ix_phone_challenge_quota IS '시도 제한';
 
@@ -388,11 +397,31 @@ BEGIN
     NEW.account_id:=NULL;
     NEW.credential_version:=NULL;
     NEW.binding_hash:='';
+    NEW.installation_cipher:=NULL;
+    NEW.installation_nonces:=NULL;
     NEW.message_cipher:=NULL;
     NEW.attempt_count:=0;
     NEW.verified_at:=NULL;
     NEW.used_at:=NULL;
     NEW.invalidated_at:=clock_timestamp();
+  ELSIF NEW.installation_cipher IS DISTINCT FROM OLD.installation_cipher
+     OR NEW.installation_nonces IS DISTINCT FROM OLD.installation_nonces THEN
+    -- R-ACC-04. 인증 상태와 별개로 접수한 nonce만 추가하거나 만료한 설치 자료만 파기한다.
+    IF OLD.installation_cipher IS NULL
+       OR (to_jsonb(NEW) - ARRAY['installation_cipher','installation_nonces'])
+          IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['installation_cipher','installation_nonces'])
+    THEN RAISE EXCEPTION 'invalid installation transition' USING ERRCODE='23514'; END IF;
+    IF NEW.installation_cipher IS NULL AND NEW.installation_nonces IS NULL AND clock_timestamp()>=OLD.expires_at THEN
+      IF OLD.message_cipher IS NOT NULL THEN
+        NEW.message_cipher:=NULL;
+        NEW.invalidated_at:=clock_timestamp();
+      END IF;
+    ELSIF NEW.installation_cipher IS DISTINCT FROM OLD.installation_cipher OR NEW.installation_nonces IS NULL
+       OR NOT NEW.installation_nonces @> coalesce(OLD.installation_nonces,'[]'::jsonb)
+    THEN RAISE EXCEPTION 'invalid installation proof' USING ERRCODE='23514';
+    -- 행이 바뀌지 않은 채 잠금 대기 중 기한을 넘긴 경우에도 서명을 접수하지 않는다.
+    ELSIF clock_timestamp()>=OLD.expires_at THEN RETURN NULL;
+    END IF;
   ELSE
     IF (NEW.challenge_id,NEW.phone_key,NEW.phone_key_version,NEW.purpose,NEW.account_id,NEW.credential_version,NEW.binding_hash,NEW.expires_at)
        IS DISTINCT FROM (OLD.challenge_id,OLD.phone_key,OLD.phone_key_version,OLD.purpose,OLD.account_id,OLD.credential_version,OLD.binding_hash,OLD.expires_at)
@@ -721,6 +750,7 @@ CREATE TABLE migration_source (
   retention_final_id varchar(40),
   retention_previous_id varchar(40),
   retention_source_version varchar(40),
+  retention_rechecked_at timestamptz,
   CONSTRAINT ck_migration_source_retention CHECK (
     num_nonnulls(retention_years,retention_final_id,retention_previous_id,retention_source_version) IN (0,4)
     AND retention_years IN (1,3) AND retention_final_id<>retention_previous_id
@@ -750,10 +780,11 @@ COMMENT ON COLUMN migration_source.source_id IS '내부 원천 참조';
 COMMENT ON COLUMN migration_source.tenant_id IS '원래 지역';
 COMMENT ON COLUMN migration_source.source_system_id IS 'Integration 원천 시스템 코드';
 COMMENT ON COLUMN migration_source.legacy_member_key IS '기존 회원번호의 대조값';
-COMMENT ON COLUMN migration_source.legacy_member_cipher IS '원천 반환에 필요한 회원번호 암호문. 번호 인계로 첫 로그인 전 계정을 파기할 때 종료한 원천은 NULL로 비움';
+COMMENT ON COLUMN migration_source.legacy_member_cipher IS '원천 반환에 필요한 회원번호 암호문. 종료한 원천은 파기 때 NULL';
 COMMENT ON COLUMN migration_source.account_id IS '가입 완료 또는 기관 등록 시 대조를 통과한 회원. 대기·미연결 보류는 NULL';
 COMMENT ON COLUMN migration_source.issue_round IS 'Integration issue_seq 원문, 미재사용 보장 시 생략';
 COMMENT ON COLUMN migration_source.is_closed IS '원천 회원의 재반영 금지 표식';
+COMMENT ON COLUMN migration_source.retention_rechecked_at IS '종전 첫 로그인 뒤 최초 기간을 반영한 원천의 재대조 시각. 그 밖에는 NULL';
 COMMENT ON COLUMN migration_source.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_source.updated_at IS '최종 변경 시각';
 COMMENT ON CONSTRAINT uq_migration_source_scope ON migration_source IS 'D 39 · 구현 제안 · 원천 지역 일치';
@@ -836,7 +867,9 @@ CREATE TABLE migration_request (
   CONSTRAINT ck_migration_request_waiting CHECK (
     (status<>'WAITING' OR (check_id IS NOT NULL AND source_id IS NOT NULL AND first_result='WAITING' AND hold_reason IS NULL))
     AND (status NOT IN ('HELD','WAITING') OR (account_id IS NULL AND final_result IS NULL))
-    AND (pass_receipt_id IS NULL OR (btrim(pass_receipt_id)<>'' AND first_reason IS NOT DISTINCT FROM 'PASS_REQUIRED' AND final_result IS NOT DISTINCT FROM 'LINKED'))),
+    AND (pass_receipt_id IS NULL OR (btrim(pass_receipt_id)<>'' AND final_result IS NOT DISTINCT FROM 'LINKED'
+      AND (first_reason IS NOT DISTINCT FROM 'PASS_REQUIRED' OR
+        (first_result='WAITING' AND previous_request_id IS NOT NULL AND first_login_completed_at IS NOT NULL))))),
   CONSTRAINT pk_migration_request PRIMARY KEY (request_id),
   CONSTRAINT ck_migration_request_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000'),
   CONSTRAINT ck_migration_request_first_result CHECK (first_result IN ('WAITING','LINKED','CREATED','HELD','REJECTED','UNKNOWN')),
@@ -866,7 +899,7 @@ CREATE TABLE migration_request (
 );
 CREATE TRIGGER trg_stamp BEFORE UPDATE ON migration_request FOR EACH ROW EXECUTE FUNCTION stamp_update();
 COMMENT ON TABLE migration_request IS '회원별 반영·인수 기록 · F-ACC-08, F-ACC-09, F-ACC-23, F-ACC-24, F-ACC-26, F-ACC-29, F-ACC-30 · D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49';
-COMMENT ON COLUMN migration_request.pass_receipt_id IS '고객센터 PASS 확인 후 연결한 건의 일회성 증빙 참조. CI·원문은 저장하지 않음';
+COMMENT ON COLUMN migration_request.pass_receipt_id IS '고객센터 PASS와 원천 권리를 확인한 일회성 증빙 번호. 전화번호 단독 보류 또는 가입 대기 뒤 불일치 정정에 사용';
 COMMENT ON COLUMN migration_request.request_id IS 'Integration 계정 반영 요청 번호';
 COMMENT ON COLUMN migration_request.tenant_id IS '원래 지역';
 COMMENT ON COLUMN migration_request.migration_id IS 'Integration 이관 번호';
@@ -911,6 +944,15 @@ CREATE TABLE migration_guidance (
   expires_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  notice_no bigint,
+  notice_list_version bigint,
+  notice_end_no bigint,
+  org_approval_ref varchar(40),
+  privacy_check_ref varchar(40),
+  starts_at timestamptz,
+  CONSTRAINT ck_migration_guidance_notice CHECK (num_nonnulls(notice_no,notice_list_version,notice_end_no,org_approval_ref,privacy_check_ref,starts_at) IN (0,6)
+    AND notice_no>0 AND notice_list_version>0 AND notice_end_no>0 AND starts_at<expires_at
+    AND btrim(org_approval_ref)<>'' AND btrim(privacy_check_ref)<>'' AND org_approval_ref<>privacy_check_ref),
   CONSTRAINT pk_migration_guidance PRIMARY KEY (request_id),
   CONSTRAINT ck_migration_guidance_tenant_id CHECK (tenant_id ~ '^[0-9]{3}$' AND tenant_id <> '000')
 );
@@ -927,6 +969,12 @@ COMMENT ON COLUMN migration_guidance.contact IS '공식 문의처';
 COMMENT ON COLUMN migration_guidance.expires_at IS '안내 승인 기한';
 COMMENT ON COLUMN migration_guidance.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_guidance.updated_at IS '최종 변경 시각';
+COMMENT ON COLUMN migration_guidance.notice_no IS '개인 안내 승인 순번. 종전 미승인 행은 NULL';
+COMMENT ON COLUMN migration_guidance.notice_list_version IS '승인 대상 명단 버전';
+COMMENT ON COLUMN migration_guidance.notice_end_no IS '승인한 실제 종료 적용 번호';
+COMMENT ON COLUMN migration_guidance.org_approval_ref IS '기관 승인권자의 승인 근거 번호';
+COMMENT ON COLUMN migration_guidance.privacy_check_ref IS '개인정보 담당의 대상·기한 확인 근거 번호';
+COMMENT ON COLUMN migration_guidance.starts_at IS '개인 안내 승인 시작 시각';
 
 CREATE TABLE cleanup_run (
   run_id varchar(40) NOT NULL,
@@ -1205,6 +1253,13 @@ CREATE TABLE migration_scope (
   verified_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  notice_no bigint NOT NULL DEFAULT 0,
+  notice_seen_no bigint NOT NULL DEFAULT 0,
+  notice_hash varchar(64),
+  notice_checked_until timestamptz,
+  CONSTRAINT ck_migration_scope_notice CHECK (notice_no BETWEEN 0 AND notice_seen_no AND notice_seen_no<=9007199254740991
+    AND (notice_hash IS NULL OR (notice_no>0 AND notice_no=notice_seen_no AND notice_hash ~ '^[0-9a-f]{64}$'))
+    AND (notice_checked_until IS NULL OR notice_hash IS NOT NULL)),
   CONSTRAINT pk_migration_scope PRIMARY KEY (tenant_id,migration_id),
   CONSTRAINT fk_migration_scope_migration_agency FOREIGN KEY (tenant_id,legacy_org_id) REFERENCES migration_agency (tenant_id,legacy_org_id) ON DELETE RESTRICT,
   CONSTRAINT ck_migration_scope_list CHECK (list_status IN ('MISSING','PENDING','VERIFIED','CONFLICT','PURGED') AND (list_status='VERIFIED')=(verified_at IS NOT NULL) AND ((list_status='MISSING' AND num_nonnulls(end_applied_no,list_version,total_count,list_hash)=0) OR (list_status<>'MISSING' AND num_nonnulls(end_applied_no,list_version,total_count)=3 AND end_applied_no BETWEEN 1 AND 9007199254740991 AND list_version BETWEEN 1 AND 9007199254740991 AND total_count>=0 AND ((list_status='PURGED' AND list_hash IS NULL) OR (list_status<>'PURGED' AND list_hash IS NOT NULL AND list_hash ~ '^[0-9a-f]{64}$'))))),
@@ -1223,6 +1278,10 @@ COMMENT ON COLUMN migration_scope.list_status IS '명단 검증 단계';
 COMMENT ON COLUMN migration_scope.verified_at IS '최신 검증 완료 시각';
 COMMENT ON COLUMN migration_scope.created_at IS '생성 시각';
 COMMENT ON COLUMN migration_scope.updated_at IS '최종 변경 시각';
+COMMENT ON COLUMN migration_scope.notice_no IS '순서대로 처리한 개인 안내 변경 순번. 최초 0';
+COMMENT ON COLUMN migration_scope.notice_seen_no IS '확인한 최대 변경 순번. 누락 중에는 안내 차단';
+COMMENT ON COLUMN migration_scope.notice_hash IS '마지막 변경 내용 대조값. 미수신·차단 시 NULL';
+COMMENT ON COLUMN migration_scope.notice_checked_until IS '최신 순번 대조의 유효 기한. 미확인·차단 시 NULL';
 
 CREATE TABLE guidance_member (
   tenant_id varchar(3) NOT NULL,
@@ -1230,6 +1289,7 @@ CREATE TABLE guidance_member (
   request_id varchar(40) NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  submitted_ids jsonb,
   CONSTRAINT pk_guidance_member PRIMARY KEY (tenant_id,migration_id,request_id),
   CONSTRAINT fk_guidance_member_migration_request FOREIGN KEY (tenant_id,migration_id,request_id) REFERENCES migration_request (tenant_id,migration_id,request_id) ON DELETE RESTRICT
 );
@@ -1238,6 +1298,7 @@ COMMENT ON TABLE guidance_member IS '최신 안내 명단에서 연결을 확인
 COMMENT ON COLUMN guidance_member.tenant_id IS '원래 지자체';
 COMMENT ON COLUMN guidance_member.migration_id IS '지역 이관 번호';
 COMMENT ON COLUMN guidance_member.request_id IS '본인 연결을 확인한 계정 요청 번호. 운영 종료로 닫힌 건은 CREATED·LINKED 이력이 있을 때만 인정';
+COMMENT ON COLUMN guidance_member.submitted_ids IS '이 등록으로 확인한 제출 번호 배열. 이전 명단의 NULL은 request_id 한 건';
 COMMENT ON COLUMN guidance_member.created_at IS '생성 시각';
 COMMENT ON COLUMN guidance_member.updated_at IS '최종 변경 시각';
 ALTER TABLE migration_request ADD CONSTRAINT fk_migration_request_migration_scope FOREIGN KEY (tenant_id,migration_id) REFERENCES migration_scope (tenant_id,migration_id) ON DELETE RESTRICT;
@@ -1254,7 +1315,12 @@ CREATE TABLE migration_receipt (
   close_reason varchar(24),
   close_type varchar(16),
   closed_at timestamptz,
+  rejected_ref_hash varchar(64),
   CONSTRAINT pk_migration_receipt PRIMARY KEY (request_id),
+  CONSTRAINT ck_migration_receipt_ref_error CHECK (
+    (rejected_ref_hash IS NULL AND first_reason IS DISTINCT FROM 'DATA_REF_MISMATCH') OR
+    (rejected_ref_hash IS NOT NULL AND first_reason IS NOT DISTINCT FROM 'DATA_REF_MISMATCH'
+     AND first_result='HELD' AND rejected_ref_hash<>member_ref_hash)),
   CONSTRAINT fk_migration_receipt_scope FOREIGN KEY (tenant_id,migration_id) REFERENCES migration_scope (tenant_id,migration_id) ON DELETE RESTRICT,
   CONSTRAINT fk_migration_receipt_source FOREIGN KEY (tenant_id,source_id) REFERENCES migration_source (tenant_id,source_id) ON DELETE RESTRICT,
   CONSTRAINT fk_migration_receipt_check FOREIGN KEY (tenant_id,check_id) REFERENCES migration_check (tenant_id,check_id) ON DELETE RESTRICT,
@@ -1270,6 +1336,7 @@ COMMENT ON COLUMN migration_receipt.migration_id IS '등록 당시 이관 번호
 COMMENT ON COLUMN migration_receipt.source_id IS '비식별 원천 회원 참조';
 COMMENT ON COLUMN migration_receipt.check_id IS '최초 요청의 사전 검사 번호';
 COMMENT ON COLUMN migration_receipt.member_ref_hash IS '회원 자료 참조의 SHA-256. 원문 파기 뒤 재확인에 사용';
+COMMENT ON COLUMN migration_receipt.rejected_ref_hash IS '잘못 보낸 객체 참조의 SHA-256. 경로를 열지 않고 직전 오류 대조에만 사용';
 COMMENT ON COLUMN migration_receipt.first_result IS '최초 응답 결과. 일시 보류는 재판정 가능';
 COMMENT ON COLUMN migration_receipt.first_reason IS '최초 보류·거절 사유';
 COMMENT ON COLUMN migration_receipt.close_reason IS 'API-ACC-93과 자체 만료의 최초 종료 사유';
@@ -1693,10 +1760,100 @@ RETURNS text LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $
  WHERE s.tenant_id=p_tenant AND s.migration_id=p_migration
 $$;
 
+-- F-ACC-29 P5. 서비스와 DB가 같은 근거로 종전 미완료 건 하나만 찾는다.
+CREATE FUNCTION late_retention_decision(p_tenant text,p_source text,p_final text,p_previous text,
+  p_version text,p_years integer,p_at timestamptz)
+RETURNS TABLE(request_id varchar,decision text) LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $$
+ SELECT r.request_id,CASE
+   WHEN NOT EXISTS (SELECT FROM first_login_application app WHERE app.account_id=a.account_id
+                      AND app.status='COMPLETED' AND app.approved_at<=a.joined_at)
+     OR NOT EXISTS (SELECT FROM migration_check c JOIN migration_match m USING(tenant_id,check_id)
+                     WHERE c.tenant_id=r.tenant_id AND c.legacy_org_id=g.legacy_org_id AND c.status='DONE'
+                       AND c.snapshot_version=p_version AND c.migration_id=p_final
+                       AND (EXISTS (SELECT FROM migration_scope b WHERE b.tenant_id=c.tenant_id
+                             AND b.legacy_org_id=c.legacy_org_id AND b.migration_id=p_previous)
+                         OR (proof.verified AND r.migration_id=p_final AND c.check_id=r.check_id
+                             AND NOT EXISTS (SELECT FROM migration_scope b WHERE b.tenant_id=c.tenant_id
+                                  AND b.migration_id=p_previous)))
+                       AND m.source_id=r.source_id AND m.result='CLEAR')
+     OR reg.status IS DISTINCT FROM 'DONE' OR reg.legacy_org_id IS DISTINCT FROM g.legacy_org_id
+     OR (reg.migration_id IS NOT NULL AND reg.migration_id<>r.migration_id)
+     OR mm.input_hash IS DISTINCT FROM r.input_hash OR mm.result IS DISTINCT FROM 'CLEAR'
+     THEN 'UNVERIFIABLE'
+   WHEN p_at>=migration_deadline(f.service_opened_at,p_years) THEN 'EXPIRED'
+   WHEN p.identity_key_source='PHONE_NAME' AND p.verified_at IS NOT NULL AND (
+     p.phone_key_version<>mm.phone_key_version OR p.identity_key_version<>mm.identity_key_version
+     OR p.birth_date_key_version<>mm.birth_date_key_version) THEN 'RECHECK_KEYS'
+   ELSE migration_identity_result(p,mm) END
+ FROM migration_request r JOIN migration_source s USING(tenant_id,source_id,account_id)
+ JOIN migration_scope g USING(tenant_id,migration_id)
+ JOIN account a USING(account_id) JOIN tenant_followup f ON f.tenant_id=r.tenant_id
+ LEFT JOIN citizen_profile p ON p.account_id=r.account_id
+ LEFT JOIN migration_check reg ON reg.tenant_id=r.tenant_id AND reg.check_id=r.check_id
+ LEFT JOIN migration_match mm ON mm.tenant_id=r.tenant_id AND mm.check_id=r.check_id AND mm.source_id=r.source_id
+ -- API-ACC-96이 같은 거래에서 검증한 원 등록·원천·판·연수에만 최초 판 예외를 적용한다.
+ CROSS JOIN LATERAL (SELECT current_setting('moduta.retention_evidence',true)=
+   jsonb_build_array(r.tenant_id,r.source_id,r.request_id,r.migration_id,p_final,p_previous,p_version,p_years)::text
+   AS verified) proof
+ WHERE r.tenant_id=p_tenant AND r.source_id=p_source AND r.status='REGISTERED'
+   AND r.original_request_id IS NULL AND r.previous_request_id IS NULL AND r.first_result IN ('CREATED','LINKED')
+   AND (r.migration_id IN (p_previous,p_final)
+     OR (proof.verified AND reg.migration_id=r.migration_id AND EXISTS (
+       SELECT FROM migration_check prior JOIN migration_match member USING(tenant_id,check_id)
+       WHERE prior.tenant_id=r.tenant_id AND prior.legacy_org_id=g.legacy_org_id AND prior.status='DONE'
+         AND prior.migration_id=p_previous AND member.source_id=r.source_id)))
+   AND r.created_at<=a.joined_at AND s.created_at<=a.joined_at
+   AND a.role_code='CITIZEN' AND a.status='ACTIVE' AND a.joined_at<p_at AND f.ended_at IS NULL
+   AND NOT s.is_closed AND s.retention_years IS NULL AND s.phone_cipher IS NULL
+   AND r.first_login_event_id IS NULL AND r.first_login_completed_at IS NULL AND r.hold_reason IS NULL
+   AND r.withdrawal_id IS NULL AND r.pass_receipt_id IS NULL
+   AND NOT EXISTS (SELECT FROM migration_request other WHERE other.tenant_id=r.tenant_id
+       AND other.source_id=r.source_id AND other.request_id<>r.request_id AND other.status='REGISTERED')
+$$;
+
+-- API-ACC-93과 F-ACC-24는 기간 지연으로 보류된 원 등록만 다시 만료 대상으로 삼는다.
+CREATE FUNCTION late_retention_held(s migration_source) RETURNS boolean
+LANGUAGE sql STABLE SET search_path=central_account,pg_catalog AS $$
+ SELECT s.retention_rechecked_at IS NOT NULL AND NOT s.is_closed AND EXISTS (
+   SELECT FROM migration_request r JOIN account a USING(account_id)
+   WHERE r.tenant_id=s.tenant_id AND r.source_id=s.source_id AND r.account_id=s.account_id
+     AND a.status='ACTIVE' AND r.status='REGISTERED' AND r.original_request_id IS NULL
+     AND r.held_at=s.retention_rechecked_at AND r.hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH')
+     AND r.first_login_event_id IS NULL AND r.first_login_completed_at IS NULL
+     AND NOT EXISTS (SELECT FROM migration_request x WHERE x.tenant_id=r.tenant_id
+       AND x.source_id=r.source_id AND x.request_id<>r.request_id AND x.status<>'CLOSED'))
+$$;
+
+-- 최초 기간만 단독으로 저장하면 API-ACC-62가 대기를 잘못 해제한다. 같은 거래의 판정 결과까지 확인한다.
+CREATE FUNCTION check_late_retention() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
+BEGIN
+ IF NOT EXISTS (
+   SELECT FROM migration_request r
+   WHERE r.tenant_id=NEW.tenant_id AND r.source_id=NEW.source_id AND r.account_id=NEW.account_id
+     AND r.original_request_id IS NULL AND (
+       (r.status='REGISTERED' AND r.first_login_completed_at=NEW.retention_rechecked_at AND r.first_login_event_id IS NOT NULL)
+       OR (r.status='REGISTERED' AND r.held_at=NEW.retention_rechecked_at AND r.hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH'))
+       OR (r.status='CLOSED' AND r.closed_at=NEW.retention_rechecked_at AND r.close_reason='RETENTION_EXPIRED')))
+ THEN RAISE EXCEPTION 'missing late retention outcome' USING ERRCODE='23514'; END IF;
+ RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER trg_late_retention AFTER UPDATE ON migration_source
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ WHEN (OLD.retention_rechecked_at IS NULL AND NEW.retention_rechecked_at IS NOT NULL)
+ EXECUTE FUNCTION check_late_retention();
+
 CREATE FUNCTION guard_migration() RETURNS trigger LANGUAGE plpgsql SET search_path=central_account,pg_catalog AS $$
 DECLARE src migration_source%ROWTYPE; moved boolean := false; prev_owner varchar(40);
 BEGIN
  IF TG_TABLE_NAME='migration_source' THEN
+   IF NEW.retention_rechecked_at IS DISTINCT FROM OLD.retention_rechecked_at AND (
+        OLD.retention_rechecked_at IS NOT NULL OR NEW.retention_rechecked_at<transaction_timestamp()
+        OR NEW.retention_rechecked_at>clock_timestamp() OR NEW.retention_years IS NULL
+        OR NOT EXISTS (SELECT FROM late_retention_decision(OLD.tenant_id,OLD.source_id,
+          NEW.retention_final_id,NEW.retention_previous_id,NEW.retention_source_version,
+          NEW.retention_years,NEW.retention_rechecked_at)
+          WHERE decision IN ('MATCH','EXPIRED','NAME_MISMATCH','BIRTH_DATE_MISMATCH')))
+   THEN RAISE EXCEPTION 'invalid late retention' USING ERRCODE='23514'; END IF;
    -- API-ACC-96: 동일 입력은 그대로 두고 새 판만 반영한다. 종료 뒤에도 마지막 판을 보존한다.
    IF (OLD.retention_final_id,OLD.retention_previous_id,OLD.retention_source_version,OLD.retention_years) IS DISTINCT FROM
       (NEW.retention_final_id,NEW.retention_previous_id,NEW.retention_source_version,NEW.retention_years) THEN
@@ -1704,7 +1861,8 @@ BEGIN
         OR (OLD.retention_final_id IS NOT NULL AND NEW.retention_previous_id IS DISTINCT FROM OLD.retention_final_id)
         OR NEW.retention_final_id IN (OLD.retention_final_id,OLD.retention_previous_id)
         OR NEW.retention_source_version=OLD.retention_source_version
-        OR (OLD.account_id IS NOT NULL AND NOT EXISTS (
+        OR (OLD.account_id IS NOT NULL AND NEW.retention_rechecked_at IS NOT DISTINCT FROM OLD.retention_rechecked_at
+            AND NOT EXISTS (
           SELECT FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN'))
      THEN RAISE EXCEPTION 'invalid retention predecessor' USING ERRCODE='23514'; END IF;
    END IF;
@@ -1786,7 +1944,12 @@ BEGIN
  -- D-ACC-84. 회원이 입력한 값으로 프로필을 채운 뒤, 정상 전환 전에 불일치 건만 보류한다.
  IF NEW.status='REGISTERED' AND NEW.hold_reason IS NOT NULL AND (TG_OP='INSERT' OR OLD.hold_reason IS DISTINCT FROM NEW.hold_reason) THEN
    PERFORM 1 FROM account WHERE account_id=NEW.account_id AND role_code='CITIZEN' AND status='FIRST_LOGIN' FOR UPDATE;
-   IF NOT FOUND THEN RAISE EXCEPTION 'hold requires first login pending' USING ERRCODE='23514'; END IF;
+   IF NOT FOUND AND NOT (TG_OP='UPDATE' AND NEW.hold_reason IN ('NAME_MISMATCH','BIRTH_DATE_MISMATCH')
+       AND EXISTS (SELECT FROM migration_source s JOIN tenant_followup f USING(tenant_id)
+         WHERE s.tenant_id=NEW.tenant_id AND s.source_id=NEW.source_id AND s.account_id=NEW.account_id
+           AND s.retention_rechecked_at=NEW.held_at AND s.retention_rechecked_at>=transaction_timestamp()
+           AND f.ended_at IS NULL AND migration_link_allowed(f.service_opened_at,s.retention_years,NEW.held_at)))
+   THEN RAISE EXCEPTION 'hold requires first login pending' USING ERRCODE='23514'; END IF;
    IF NEW.hold_reason<>'PHONE_INVALID' AND (TG_OP<>'UPDATE' OR OLD.hold_reason IS NOT NULL OR NOT EXISTS (
      SELECT FROM citizen_profile p JOIN LATERAL registration_match(NEW) m ON true
      WHERE p.account_id=NEW.account_id AND migration_identity_result(p,m)=NEW.hold_reason))
@@ -1962,6 +2125,9 @@ BEGIN
      IF OLD.held_at IS DISTINCT FROM owner_joined_at OR NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
      THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514'; END IF;
    ELSIF NOT handoff AND NEW.pass_receipt_id IS NULL AND NEW.first_login_completed_at IS DISTINCT FROM owner_joined_at
+     AND NOT EXISTS (SELECT FROM migration_source s WHERE s.tenant_id=NEW.tenant_id AND s.source_id=NEW.source_id
+        AND s.account_id=NEW.account_id AND s.retention_rechecked_at=NEW.first_login_completed_at
+        AND s.retention_rechecked_at>=transaction_timestamp())
    THEN RAISE EXCEPTION 'first login time mismatch' USING ERRCODE='23514';
    END IF;
    -- 계정 활성화와 별개로 원천 회원의 기간 수신과 기한을 확인한다.
@@ -1981,7 +2147,12 @@ BEGIN
    THEN RAISE EXCEPTION 'expected pending registration' USING ERRCODE='23514'; END IF;
    IF OLD.account_id IS NOT NULL THEN
      PERFORM 1 FROM account WHERE account_id=OLD.account_id AND status='FIRST_LOGIN' FOR UPDATE;
-     IF NOT FOUND THEN RAISE EXCEPTION 'not pending first login' USING ERRCODE='23514'; END IF;
+     IF NOT FOUND AND NOT (NEW.close_reason='RETENTION_EXPIRED' AND EXISTS (
+        SELECT FROM migration_source s WHERE s.tenant_id=OLD.tenant_id AND s.source_id=OLD.source_id
+          AND s.account_id=OLD.account_id AND (
+            (s.retention_rechecked_at=NEW.closed_at AND s.retention_rechecked_at>=transaction_timestamp())
+            OR (OLD.held_at=s.retention_rechecked_at AND late_retention_held(s) AND NEW.closed_at>=OLD.held_at))))
+     THEN RAISE EXCEPTION 'not pending first login' USING ERRCODE='23514'; END IF;
    END IF;
    IF NEW.close_reason='POST_OPEN_REVOKED' THEN
      PERFORM 1 FROM tenant_followup WHERE tenant_id=OLD.tenant_id
@@ -2021,7 +2192,8 @@ BEGIN
   PERFORM 1 FROM migration_source s
     WHERE s.tenant_id=NEW.tenant_id AND s.source_id=NEW.source_id AND s.is_closed
       AND (s.account_id IS NULL OR EXISTS (
-        SELECT FROM account a WHERE a.account_id=s.account_id AND a.status='FIRST_LOGIN'))
+        SELECT FROM account a WHERE a.account_id=s.account_id AND (a.status='FIRST_LOGIN'
+          OR (a.status='ACTIVE' AND NEW.close_reason='RETENTION_EXPIRED' AND s.retention_rechecked_at IS NOT NULL))))
     FOR UPDATE OF s;
   IF NOT FOUND OR EXISTS (
     SELECT FROM migration_request r WHERE r.tenant_id=NEW.tenant_id AND r.source_id=NEW.source_id
@@ -2165,8 +2337,8 @@ BEGIN
  SELECT tenant_id INTO tn FROM driver_stop_request WHERE stop_id=stop AND status='PENDING' AND manual_at IS NULL FOR UPDATE;
  IF NOT FOUND THEN RETURN false; END IF;
  at_time:=clock_timestamp();
- INSERT INTO outbox_event(event_id,event_type,schema_version,topic,message_key,payload,occurred_at,status,attempt_count,next_attempt_at)
- VALUES(ev,'EV-COM-01',1,route,stop,body,at_time,'PENDING',0,at_time);
+ INSERT INTO outbox_event(event_id,event_type,schema_version,topic,message_key,tenant_id,payload,occurred_at,status,attempt_count,next_attempt_at)
+ VALUES(ev,'EV-COM-01',1,route,stop,tn,body,at_time,'PENDING',0,at_time);
  UPDATE driver_stop_request SET manual_at=at_time,alert_event_id=ev,next_check_at=NULL,claim_id=NULL,claim_until=NULL WHERE stop_id=stop;
  INSERT INTO manual_check(manual_check_id,kind,stop_id,tenant_id,opened_at) VALUES(chk,'DRIVER_STOP_UNRESOLVED',stop,tn,at_time);
  RETURN true;
@@ -2295,18 +2467,55 @@ BEGIN
  END IF;
  IF s.list_version=p_version AND s.list_status='VERIFIED' THEN RETURN 'VERIFIED'; END IF;
  DELETE FROM guidance_member WHERE tenant_id=p_tenant AND migration_id=p_migration;
- INSERT INTO guidance_member(tenant_id,migration_id,request_id)
- -- 운영 종료 때 닫은 첫 로그인 전 계정의 건(TENANT_ENDED)은 계정을 파기한 뒤에도 연결이 확인된 번호로 인정한다(D-ACC-73).
- SELECT r.tenant_id,r.migration_id,r.request_id FROM migration_request r LEFT JOIN account a USING(account_id)
- WHERE r.tenant_id=p_tenant AND r.migration_id=p_migration AND r.request_id=ANY(p_ids)
-   AND (r.original_request_id IS NULL OR r.previous_request_id IS NOT NULL)
-   AND ((r.status='REGISTERED' AND a.status<>'WITHDRAWN'
-         AND (a.status<>'FIRST_LOGIN' OR NOT EXISTS (
-           SELECT FROM migration_source src JOIN tenant_followup f USING(tenant_id)
-           WHERE src.tenant_id=r.tenant_id AND src.source_id=r.source_id
-             AND clock_timestamp()>=migration_deadline(f.service_opened_at,src.retention_years))))
-     OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED' AND r.final_result IN ('CREATED','LINKED')));
- GET DIAGNOSTICS matched=ROW_COUNT;
+ -- 명단에는 연결을 확인한 등록을 한 번만 둔다. 회신·철거 증빙 건수는 제출 번호 기준이다.
+ WITH candidates AS (
+   SELECT r.request_id AS submitted,r.request_id AS registration
+   FROM migration_request r
+   WHERE r.tenant_id=p_tenant AND r.migration_id=p_migration AND r.request_id=ANY(p_ids)
+     AND (r.original_request_id IS NULL OR r.previous_request_id IS NOT NULL)
+     AND r.status IN ('REGISTERED','CLOSED')
+   UNION ALL
+   SELECT h.request_id,r.request_id
+   FROM migration_receipt h
+   JOIN migration_check c USING(tenant_id,check_id)
+   -- uq_migration_request_primary_result가 같은 원천의 원 등록을 하나로 한정한다.
+   JOIN migration_request r ON r.tenant_id=h.tenant_id AND r.migration_id=h.migration_id
+     AND r.source_id=h.source_id AND r.original_request_id IS NULL AND r.final_result IS NOT NULL
+   LEFT JOIN migration_match m ON m.tenant_id=h.tenant_id AND m.source_id=h.source_id AND m.check_id=h.check_id
+   WHERE h.tenant_id=p_tenant AND h.migration_id=p_migration AND h.request_id=ANY(p_ids)
+     AND h.closed_at IS NULL AND h.first_result<>'REJECTED'
+     -- 참조 오류의 member_ref_hash는 제출한 값이 아니라 검사에서 기대한 값이다.
+     AND h.first_reason IS DISTINCT FROM 'DATA_REF_MISMATCH'
+     AND c.legacy_org_id=p_org AND c.status='DONE' AND (c.migration_id IS NULL OR c.migration_id=p_migration)
+     AND NOT EXISTS (SELECT FROM migration_request b WHERE b.request_id=h.request_id
+         AND (b.status<>'RECEIVED' OR b.tenant_id<>p_tenant OR b.migration_id<>p_migration))
+     AND ((r.check_id=h.check_id AND r.input_hash=m.input_hash AND m.result='CLEAR'
+           AND m.member_ref_hash=h.member_ref_hash)
+       OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED' AND r.check_id IS NULL
+           AND c.is_replay_purged AND m.source_id IS NULL AND EXISTS (
+             SELECT FROM migration_receipt proof WHERE proof.tenant_id=h.tenant_id
+               AND proof.migration_id=h.migration_id AND proof.request_id=r.request_id
+               AND proof.source_id=h.source_id AND proof.check_id=h.check_id
+               AND proof.member_ref_hash=h.member_ref_hash AND proof.closed_at IS NULL)))
+ ), saved AS (
+   INSERT INTO guidance_member(tenant_id,migration_id,request_id,submitted_ids)
+   SELECT p_tenant,p_migration,r.request_id,jsonb_agg(x.submitted ORDER BY x.submitted)
+   FROM candidates x JOIN migration_request r ON r.request_id=x.registration
+   JOIN migration_source src USING(tenant_id,source_id)
+   JOIN tenant_followup f USING(tenant_id)
+   LEFT JOIN account a ON a.account_id=r.account_id
+   WHERE r.tenant_id=p_tenant AND r.migration_id=p_migration AND r.withdrawal_id IS NULL
+     AND r.final_result IN ('CREATED','LINKED')
+     AND ((r.status='REGISTERED' AND NOT src.is_closed AND src.account_id=r.account_id
+           AND a.status<>'WITHDRAWN' AND (x.submitted=r.request_id OR r.hold_reason IS NULL)
+           AND (a.status<>'FIRST_LOGIN' OR clock_timestamp()<migration_deadline(f.service_opened_at,src.retention_years)
+                OR f.service_opened_at IS NULL))
+       OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED' AND src.is_closed
+           AND a.status IS DISTINCT FROM 'WITHDRAWN'))
+   GROUP BY r.request_id
+   RETURNING submitted_ids
+ )
+ SELECT coalesce(sum(jsonb_array_length(submitted_ids)),0) INTO matched FROM saved;
  UPDATE migration_scope SET end_applied_no=p_end,list_version=p_version,total_count=p_count,
    list_hash=fingerprint,list_status=CASE WHEN matched=p_count THEN 'VERIFIED' ELSE 'PENDING' END,
    verified_at=CASE WHEN matched=p_count THEN clock_timestamp() END
@@ -2331,5 +2540,32 @@ WHERE s.list_status='VERIFIED' AND r.hold_reason IS NULL AND (r.status='REGISTER
     WHERE p.account_id=r.account_id AND migration_identity_result(p,mm)='MATCH'))
   AND statement_timestamp()<g.expires_at
   AND migration_link_allowed(f.service_opened_at,src.retention_years,statement_timestamp());
+
+-- API-ACC-21. visible_migration_notice는 명단 대조용 후보이며 시민 응답에 직접 쓰지 않는다.
+CREATE VIEW approved_migration_notice AS
+SELECT r.account_id,g.org_name,g.reason,g.ended_at,g.contact,
+       least(g.expires_at,migration_deadline(f.service_opened_at,src.retention_years),s.notice_checked_until) AS expires_at
+FROM migration_scope s JOIN guidance_member m USING(tenant_id,migration_id)
+JOIN migration_request r USING(tenant_id,migration_id,request_id)
+JOIN migration_guidance g ON g.request_id=r.request_id AND g.tenant_id=s.tenant_id AND g.legacy_org_id=s.legacy_org_id
+JOIN migration_source src ON src.tenant_id=r.tenant_id AND src.source_id=r.source_id AND src.account_id=r.account_id
+JOIN tenant_followup f ON f.tenant_id=s.tenant_id AND f.applied_no=s.end_applied_no AND f.ended_at=g.ended_at
+JOIN account c ON c.account_id=r.account_id AND c.role_code='CITIZEN' AND c.status='ACTIVE'
+JOIN citizen_profile p ON p.account_id=c.account_id
+WHERE s.list_status='VERIFIED' AND s.list_version=g.notice_list_version AND s.end_applied_no=g.notice_end_no
+  AND s.notice_no=g.notice_no AND s.notice_no=s.notice_seen_no AND s.notice_hash IS NOT NULL
+  AND g.org_approval_ref IS NOT NULL AND g.privacy_check_ref IS NOT NULL
+  AND g.starts_at<=statement_timestamp() AND statement_timestamp()<g.expires_at
+  AND statement_timestamp()<s.notice_checked_until
+  AND statement_timestamp()<migration_deadline(f.service_opened_at,src.retention_years)
+  AND r.hold_reason IS NULL AND r.withdrawal_id IS NULL AND r.final_result IN ('CREATED','LINKED')
+  AND ((r.status='REGISTERED' AND NOT src.is_closed)
+       OR (r.status='CLOSED' AND r.close_reason='TENANT_ENDED' AND src.is_closed))
+  AND (r.first_login_event_id IS NOT NULL
+    OR (r.status='REGISTERED' AND EXISTS (
+      SELECT FROM registration_match(r) mm WHERE migration_identity_result(p,mm)='MATCH'))
+    OR (r.status='CLOSED' AND EXISTS (
+      SELECT FROM migration_match mm WHERE mm.tenant_id=r.tenant_id AND mm.check_id=r.check_id
+        AND mm.source_id=r.source_id AND migration_identity_result(p,mm)='MATCH')));
 
 RESET search_path;

@@ -6,7 +6,7 @@ import org.jspecify.annotations.Nullable;
 
 public interface PassRepositoryCustom {
 
-    /** 주문 하나에 이용권 한 장(유일 제약). 회원 행을 잡고, 주문을 완료로 바꾼 쪽만 넣는다. */
+    /** 주문이나 승계 요청 하나에 이용권 한 장(유일 제약). 회원 행을 잡고, 주문이나 승계 대기를 발급으로 바꾼 쪽만 넣는다. */
     void insert(Pass pass);
 
     /**
@@ -24,6 +24,15 @@ public interface PassRepositoryCustom {
      * @param confirmedAt 탈퇴 확정 시각. 만료 전인지를 이 시각으로 보고 소멸 시각으로 남긴다(D-BIL-64)
      */
     void voidUnexpired(String userId, OffsetDateTime confirmedAt);
+
+    /** 환불을 접수해 쓰지 못하게 한다. 발급 상태가 아니면 0. 회원 행을 먼저 잡는다. */
+    int startRefundIfIssued(String passId);
+
+    /** 환불이 끝난 이용권의 효력을 끝낸다. 환불 중이 아니면 0 */
+    int refundIfRefunding(String passId, OffsetDateTime refundedAt);
+
+    /** 환불하지 못한 이용권을 발급 상태로 되돌린다. 환불 중이 아니면 0 */
+    int restoreIfRefunding(String passId);
 
     /**
      * 만료·환불·소멸된 지난 이용권을 최근 발급순으로 읽는다.

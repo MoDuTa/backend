@@ -26,6 +26,9 @@ import com.moduta.rental.regional.application.port.CentralSlotPort;
 import com.moduta.rental.regional.application.rent.ReissuePermitToken;
 import com.moduta.rental.regional.application.rent.RentScenario;
 import com.moduta.rental.regional.application.rent.RentTest;
+import com.moduta.rental.regional.application.report.ApplySiteCheck;
+import com.moduta.rental.regional.application.report.dto.ApplySiteCheckCommand;
+import com.moduta.rental.regional.application.report.dto.ApplySiteCheckCommand.SiteResult;
 import com.moduta.rental.regional.application.ride.RideScenario;
 import com.moduta.rental.regional.domain.rent.SlotAnswer;
 import com.moduta.rental.regional.domain.rent.SlotHolder;
@@ -59,6 +62,9 @@ class RentEvidenceTest {
 
     @Autowired
     ApplyBikeChange applyBikeChange;
+
+    @Autowired
+    ApplySiteCheck applySiteCheck;
 
     @Autowired
     RentScenario scenario;
@@ -406,6 +412,32 @@ class RentEvidenceTest {
 
         assertOnlyAnomaly(id, "REQUEST_FAILED");
         verify(slots, never()).reoccupy(any(), any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("F-RNT-25, D-RNT-152 실패한 뒤 미발견으로 분실된 자전거는 늦은 열림 기록이 와도 분실을 유지하고 이상 건만 남긴다")
+    void keepsLostBikeWithLateOpen() {
+        String id = scenario.approve(device, USER);
+        scenario.failByAdmin(id);
+        clock.advance(Duration.ofMinutes(1));
+        assertThat(applySiteCheck
+                        .execute(ApplySiteCheckCommand.builder()
+                                .bikeNo(BIKE)
+                                .reportId("P1")
+                                .decisionId("D1")
+                                .siteResult(SiteResult.NOT_FOUND)
+                                .checkedAt(START.plusSeconds(30))
+                                .build())
+                        .rejectCode())
+                .isNull();
+
+        send(scenario.opened(1, id, nonce(1)));
+
+        assertOnlyAnomaly(id, "REQUEST_FAILED");
+        assertThat(fixture.row("SELECT * FROM bike_usage"))
+                .containsEntry("usage_status", "UNRECOVERED")
+                .containsEntry("lost_cause", "NOT_FOUND")
+                .containsEntry("rental_id", null);
     }
 
     @Test

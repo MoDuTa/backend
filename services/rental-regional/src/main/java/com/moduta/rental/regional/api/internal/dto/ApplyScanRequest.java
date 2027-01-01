@@ -25,18 +25,18 @@ public class ApplyScanRequest implements TenantScopedRequest {
     @NotNull
     private @Nullable ScanType scanType;
 
-    @Pattern(regexp = "(?s).*\\S.*")
+    @Pattern(regexp = "(?sU).*\\S.*")
     @Size(max = 40)
     private @Nullable String taskId;
 
     @NotBlank
     private @Nullable String taskTenantId;
 
-    @Pattern(regexp = "(?s).*\\S.*")
+    @Pattern(regexp = "(?sU).*\\S.*")
     @Size(max = 40)
     private @Nullable String stationId;
 
-    @Pattern(regexp = "(?s).*\\S.*")
+    @Pattern(regexp = "(?sU).*\\S.*")
     @Size(max = 40)
     private @Nullable String centerId;
 

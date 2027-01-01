@@ -41,6 +41,8 @@ public interface UsageAggregateRepository {
 
     int countCountedReflectedRentals(String tenantId, LocalDate startDate);
 
+    List<byte[]> findDailyUsersOrdered(String tenantId, LocalDate useDate);
+
     void deleteDailyUsersForDate(String tenantId, LocalDate useDate);
 
     void overwriteUsageDaily(

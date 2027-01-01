@@ -1,5 +1,6 @@
 package com.moduta.rental.regional.application.rent;
 
+import static com.moduta.rental.regional.application.copy.CopyTestConfig.BIKE;
 import static com.moduta.rental.regional.application.copy.CopyTestConfig.START;
 import static com.moduta.rental.regional.application.rent.RentScenario.BOOT;
 import static com.moduta.rental.regional.application.rent.RentScenario.OTHER_USER;
@@ -15,8 +16,13 @@ import com.moduta.rental.regional.application.device.ReceiveDeviceEvents;
 import com.moduta.rental.regional.application.device.TestDevice;
 import com.moduta.rental.regional.application.device.dto.ReceiveDeviceMessageCommand;
 import com.moduta.rental.regional.application.rent.dto.ApproveRentResult;
+import com.moduta.rental.regional.application.report.ApplySiteCheck;
+import com.moduta.rental.regional.application.report.dto.ApplySiteCheckCommand;
+import com.moduta.rental.regional.application.report.dto.ApplySiteCheckCommand.SiteResult;
+import com.moduta.rental.regional.application.report.dto.ApplySiteCheckResult;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.permit.SignedText;
+import com.moduta.rental.regional.domain.request.RejectCode;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -36,6 +42,9 @@ class RentConcurrencyTest {
 
     @Autowired
     ReissuePermitToken reissuePermitToken;
+
+    @Autowired
+    ApplySiteCheck applySiteCheck;
 
     @Autowired
     RentScenario scenario;
@@ -72,6 +81,33 @@ class RentConcurrencyTest {
                                 e -> assertThat(e.getErrorCode()).isEqualTo(RentalErrorCode.RNT_BIKE_TAKEN)));
         assertThat(fixture.count("rent_request")).isOne();
         assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 0);
+    }
+
+    @RepeatedTest(10)
+    @DisplayName("F-RNT-25 E1 대여 승인과 미발견 반영이 함께 오면 하나만 되고 재고는 한 번만 줄어든다")
+    void takesOrLosesBike() {
+        String id = scenario.issueTicket(USER);
+        SignedText response = scenario.response(device, id, 1, nonce(1));
+
+        var outcomes = ConcurrentCalls.<Object>together(
+                () -> scenario.approve(USER, id, response),
+                () -> applySiteCheck.execute(ApplySiteCheckCommand.builder()
+                        .bikeNo(BIKE)
+                        .reportId("P1")
+                        .decisionId("D1")
+                        .siteResult(SiteResult.NOT_FOUND)
+                        .checkedAt(START)
+                        .build()));
+
+        boolean isRented = outcomes.getFirst().error() == null;
+        ApplySiteCheckResult siteCheck =
+                (ApplySiteCheckResult) Objects.requireNonNull(outcomes.getLast().value());
+        assertThat(siteCheck.rejectCode()).isEqualTo(isRented ? RejectCode.STATE_MISMATCH : null);
+        assertThat(fixture.row("SELECT * FROM bike_usage"))
+                .containsEntry("usage_status", isRented ? "RENT_PENDING" : "UNRECOVERED");
+        assertThat(fixture.count("rent_request")).isEqualTo(isRented ? 1 : 0);
+        assertThat(fixture.row("SELECT * FROM station_stock")).containsEntry("available_count", 0);
+        assertThat(OutboxEvents.ofType(fixture.jdbc(), "EV-RNT-05")).hasSize(1);
     }
 
     @RepeatedTest(10)

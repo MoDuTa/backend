@@ -39,14 +39,23 @@ public class ValidateAssets {
                         r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getString(5), r.getInt(6)))
                 .list();
         if (stages.isEmpty()) throw new IllegalStateException("제출 파일 누락");
+        boolean correction = stages.size() == 2
+                && stages.stream().anyMatch(stage -> stage.rows > 0)
+                && db.sql(
+                                "select kind='DATASET' and previous_id is not null and correction_ref is not null from asset_submission where submission_id=?")
+                        .param(id)
+                        .query(Boolean.class)
+                        .single();
         Map<String, AssetCsv.Report> reports = new LinkedHashMap<>();
         try {
             for (var s : stages) {
                 byte[] bytes = source.read(s.ref, s.length);
                 if (bytes.length != s.length || !ReceiveAssets.digest(bytes).equals(s.hash))
                     throw new IOException("게시 기록 불일치");
-                if (s.kind.equals("STATION") && areas.isEmpty()) throw new IOException("승인된 행정구역 대응표 미설정");
-                reports.put(s.id, AssetCsv.validate(bytes, s.kind, permission.region(), areas, s.rows));
+                if (s.kind.equals("STATION") && s.rows > 0 && areas.isEmpty())
+                    throw new IOException("승인된 행정구역 대응표 미설정");
+                var report = AssetCsv.validate(bytes, s.kind, permission.region(), areas, s.rows, correction);
+                reports.put(s.id, report);
             }
         } catch (IOException e) {
             failed(id, lease.get(), true);
@@ -62,6 +71,10 @@ public class ValidateAssets {
                         != 1) return;
                 reports.forEach((stage, report) -> {
                     if (valid) {
+                        if (report.rows().isEmpty())
+                            db.sql("update asset_stage set status='SKIPPED' where stage_id=? and row_count=0")
+                                    .param(stage)
+                                    .update();
                         for (var row : report.rows()) {
                             String key = row.values().get("devicePublicKey");
                             db.sql(

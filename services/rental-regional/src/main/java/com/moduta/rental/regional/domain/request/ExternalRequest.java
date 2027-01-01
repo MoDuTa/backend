@@ -5,10 +5,10 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 
 /**
- * field-ops와 bike가 번호를 붙여 보낸 요청.
+ * report, field-ops, bike가 번호를 붙여 보낸 요청.
  *
- * @param observedAt 스캔하거나 신고한 시각
- * @param contentHash 같은 번호로 다른 내용이 왔는지 대조할 해시(D-RNT-195)
+ * @param observedAt 스캔하거나 신고한 시각. 미발견과 위치 정정은 관리자가 현장을 확인한 시각
+ * @param contentHash 같은 번호로 다른 내용이 왔는지 대조할 해시(D-RNT-195·234)
  */
 public record ExternalRequest(
         ExternalRequestType type,

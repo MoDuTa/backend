@@ -1,5 +1,8 @@
 moduta:
   service-name: account
+  account:
+    sms-installation:
+      enabled: false
   scope: CENTRAL
   idempotency:
     enabled: true

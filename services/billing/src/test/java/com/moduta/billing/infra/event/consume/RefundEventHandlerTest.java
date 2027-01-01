@@ -8,13 +8,14 @@ import com.moduta.billing.BillingTest;
 import com.moduta.billing.BillingTestConfig.BillingFixture;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.event.testing.EventEnvelopes;
+import com.moduta.common.event.testing.OutboxEvents;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
-/** 받은 내용은 Payment API 명세서의 EV-PAY-02·03 예시를 차액 환불로 옮긴 것이다. */
+/** 받은 내용은 Payment API 명세서의 EV-PAY-02·03 예시를 차액 환불과 이용권 환불로 옮긴 것이다. */
 @BillingTest
 class RefundEventHandlerTest {
 
@@ -25,6 +26,13 @@ class RefundEventHandlerTest {
     private static final String FAILED = """
             {"refundId":"REF-1","refundReasonId":"A1:2:1","paymentId":"PAY-A1","paymentItemId":"ITEM-A1",
              "failReason":"CANCEL_DECLINED","declineReason":"ANOMALY"}""";
+    private static final String PASS_COMPLETED = """
+            {"refundId":"REF-2","refundReasonId":"0193d4e7-1da0-7fa4-a501-f4c7b1632004","paymentId":"PAY-P1",
+             "paymentItemId":"ITEM-P1","userId":"U1","tenantId":"001","itemType":"PASS","amount":30000,
+             "cardCancelAmount":27000,"mileageRestoreAmount":3000,"completedAt":"2026-12-24T09:00:03+09:00"}""";
+    private static final String PASS_FAILED = """
+            {"refundId":"REF-2","refundReasonId":"0193d4e7-1da0-7fa4-a501-f4c7b1632004","paymentId":"PAY-P1",
+             "paymentItemId":"ITEM-P1","failReason":"CANCEL_DECLINED","declineReason":"ANOMALY"}""";
 
     @Autowired
     RefundCompletedHandler refundCompleted;
@@ -77,10 +85,49 @@ class RefundEventHandlerTest {
     }
 
     @Test
-    @DisplayName("EV-PAY-02·03 요청한 적이 없는 이용권 환불이나 계약과 다른 내용은 처리한 것으로 끝내지 않고 실패 토픽으로 보낸다")
+    @DisplayName("EV-PAY-02 이용권 환불의 완료를 받아 반영하고, 같은 이벤트가 다시 와도 한 번이다")
+    void completesPassRefund() {
+        addPassRefund();
+
+        refundCompleted.handle(EventEnvelopes.of("EV-PAY-02", "001", PASS_COMPLETED));
+        refundCompleted.handle(EventEnvelopes.of("EV-PAY-02", "001", PASS_COMPLETED));
+
+        assertThat(fixture.row("SELECT * FROM pass_refund"))
+                .containsEntry("status", "COMPLETED")
+                .containsEntry("payment_refund_id", "REF-2")
+                .containsEntry("card_cancel_amount", 27_000)
+                .containsEntry("mileage_restore_amount", 3_000);
+        assertThat(fixture.row("SELECT * FROM pass")).containsEntry("status", "REFUNDED");
+        assertThat(fixture.count("ops_case")).isZero();
+        assertThat(fixture.count("outbox_event")).isOne();
+    }
+
+    @Test
+    @DisplayName("EV-PAY-03·D-BIL-67 이용권 환불의 실패를 받아 이용권을 발급 상태로 돌리고, 안내한 적이 없어도 한 번 알린다")
+    void rejectsPassRefund() {
+        addPassRefund();
+
+        refundFailed.handle(EventEnvelopes.of("EV-PAY-03", "001", PASS_FAILED));
+        refundFailed.handle(EventEnvelopes.of("EV-PAY-03", "001", PASS_FAILED));
+
+        assertThat(OutboxEvents.all(fixture.jdbc()))
+                .singleElement()
+                .satisfies(alert ->
+                        assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_PASS_REFUND_FAILED"));
+        assertThat(fixture.row("SELECT * FROM pass_refund"))
+                .containsEntry("status", "REJECTED")
+                .containsEntry("fail_reason", "CANCEL_DECLINED");
+        assertThat(fixture.row("SELECT * FROM pass")).containsEntry("status", "ISSUED");
+        assertThat(fixture.count("ops_case")).isZero();
+    }
+
+    @Test
+    @DisplayName("EV-PAY-02·03 모르는 종류의 환불이나 계약과 다른 내용은 처리한 것으로 끝내지 않고 실패 토픽으로 보낸다")
     void refusesUnreadable() {
         for (String payload : List.of(
-                COMPLETED.replace("ARREARS", "PASS"),
+                COMPLETED.replace("ARREARS", "DEPOSIT"),
+                COMPLETED.replace("\"ARREARS\"", "null"),
+                PASS_COMPLETED.replace("\"amount\":30000", "\"amount\":null"),
                 COMPLETED.replace("\"REF-1\"", "null"),
                 COMPLETED.replace("\"U1\"", "null"),
                 COMPLETED.replace("\"tenantId\":\"001\"", "\"tenantId\":\"002\""),
@@ -91,7 +138,7 @@ class RefundEventHandlerTest {
                     .isThrownBy(() -> refundCompleted.handle(EventEnvelopes.of("EV-PAY-02", "001", payload)));
         }
         for (String payload : List.of(
-                FAILED.replace("A1:2:1", "0193d4e7-1da0-7fa4-a501-f4c7b1632020"),
+                PASS_FAILED.replace("\"CANCEL_DECLINED\"", "null"),
                 FAILED.replace("\"A1:2:1\"", "null"),
                 FAILED.replace("\"CANCEL_DECLINED\"", "null"))) {
             assertThatExceptionOfType(UnreadableEventException.class)
@@ -100,5 +147,10 @@ class RefundEventHandlerTest {
         }
         assertThat(fixture.row("SELECT * FROM diff_refund")).containsEntry("status", "REQUESTED");
         assertThat(fixture.count("ops_case")).isZero();
+    }
+
+    private void addPassRefund() {
+        fixture.addPaidPass("P1", "U1", "001", null);
+        fixture.addCheckingRefund("0193d4e7-1da0-7fa4-a501-f4c7b1632004", "P1", 0, START.plusMinutes(1));
     }
 }

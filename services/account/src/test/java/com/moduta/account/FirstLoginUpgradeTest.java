@@ -24,36 +24,48 @@ class FirstLoginUpgradeTest {
     @Test
     @DisplayName("F-ACC-30 D-ACC-80 기간 미수신 지역의 불일치와 다른 키 버전은 유효한 지역의 정상 전환을 막지 않는다")
     void upgrade() throws Exception {
+        withRegistrations(url, password, config -> {
+            var db = JdbcClient.create(config.getDataSource());
+            db.sql(
+                            "UPDATE migration_match SET identity_key=repeat('e',64),identity_key_version=2 WHERE tenant_id='002'")
+                    .update();
+            config.target("202612292211").load().migrate();
+            verify(db);
+        });
+    }
+
+    interface Scenario {
+        void verify(org.flywaydb.core.api.configuration.FluentConfiguration config) throws Exception;
+    }
+
+    static void withRegistrations(String url, String password, Scenario test) throws Exception {
         String target = url.replaceFirst("/moduta(?=[?]|$)", "/account_first_login_test");
         assertThat(target).isNotEqualTo(url);
         try (var connection = DriverManager.getConnection(url, "test", "test");
                 var statement = connection.createStatement()) {
             statement.execute("CREATE DATABASE account_first_login_test OWNER central_account_flyway");
             try {
-                verify(target);
+                var config = Flyway.configure()
+                        .dataSource(target, "central_account_flyway", password)
+                        .defaultSchema("central_account")
+                        .schemas("central_account")
+                        .locations("classpath:db/common", "classpath:db/migration");
+                config.target("202612291117").load().migrate();
+                var fixture = new org.springframework.core.io.ClassPathResource("sql/migration/registrations.sql")
+                        .getContentAsString(java.nio.charset.StandardCharsets.UTF_8)
+                        .replace(
+                                ",retention_years,retention_final_id,retention_previous_id,retention_source_version",
+                                "")
+                        .replace(",3,'f1','roster','v1'", "");
+                JdbcClient.create(config.getDataSource()).sql(fixture).update();
+                test.verify(config);
             } finally {
                 statement.execute("DROP DATABASE account_first_login_test");
             }
         }
     }
 
-    private void verify(String target) throws Exception {
-        var config = Flyway.configure()
-                .dataSource(target, "central_account_flyway", password)
-                .defaultSchema("central_account")
-                .schemas("central_account")
-                .locations("classpath:db/common", "classpath:db/migration");
-        var previous = config.target("202612291117").load();
-        previous.migrate();
-        var db = JdbcClient.create(previous.getConfiguration().getDataSource());
-        var fixture = new org.springframework.core.io.ClassPathResource("sql/migration/registrations.sql")
-                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8)
-                .replace(",retention_years,retention_final_id,retention_previous_id,retention_source_version", "")
-                .replace(",3,'f1','roster','v1'", "");
-        db.sql(fixture).update();
-        db.sql("UPDATE migration_match SET identity_key=repeat('e',64),identity_key_version=2 WHERE tenant_id='002'")
-                .update();
-        config.target("202612292211").load().migrate();
+    private void verify(JdbcClient db) {
         db.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 day' WHERE tenant_id='001'")
                 .update();
         db.sql(

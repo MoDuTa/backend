@@ -9,10 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.testsupport.RedisTestConfiguration;
-import com.moduta.common.web.auth.AllowedCallers;
 import com.moduta.common.web.auth.TrustedRequest;
 import com.moduta.common.web.testing.TrustedRequests;
-import jakarta.servlet.http.HttpServletRequest;
 import java.util.Objects;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,6 +39,7 @@ class InfraCallerIntegrationTest {
 
     private static final String DEPLOY = "/internal/tenant/tenants/001/deployment-jobs/job-a/eligibility";
     private static final String TEARDOWN = "/internal/tenant/tenants/001/teardown-jobs/job-b/approval";
+    private static final String VERIFICATION = "/internal/tenant/tenants/001/gateway-verification";
 
     @Autowired
     MockMvc mvc;
@@ -48,18 +47,9 @@ class InfraCallerIntegrationTest {
     @Autowired
     JdbcClient jdbc;
 
-    // 철거 승인 조회는 #262 구현 전까지 호출 권한만 확인한다.
     @TestConfiguration(proxyBeanMethods = false)
     @RestController
     static class Probe {
-        @AllowedCallers(INFRA)
-        @GetMapping("/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval")
-        String caller(HttpServletRequest request) {
-            return Objects.requireNonNull(TrustedRequest.find(request))
-                    .callerNames()
-                    .address();
-        }
-
         @GetMapping("/tenant/probe")
         String external() {
             return "external";
@@ -92,13 +82,24 @@ class InfraCallerIntegrationTest {
     @Test
     @DisplayName("F-TNT-12 철거 조회는 infra.central의 토큰과 요청 번호로 인증한다")
     void authenticatesInfra() throws Exception {
-        mvc.perform(get(TEARDOWN).with(infra()))
+        jdbc.sql("""
+                INSERT INTO tenant(tenant_id,tenant_name,official_code,south_latitude,west_longitude,north_latitude,east_longitude,
+                    operation_status,deployment_status,master_issuance_status)
+                VALUES ('001','A','100',35,125,36,126,'REGISTERED','WAITING','NOT_ISSUED')
+                """).update();
+        var result = mvc.perform(get(TEARDOWN).with(infra()))
                 .andExpect(status().isOk())
-                .andExpect(content().string("infra.central"));
+                .andExpect(jsonPath("$.data.isApproved").value(false))
+                .andExpect(jsonPath("$.data.reasonCode").value("JOB_MISMATCH"))
+                .andReturn();
+        assertThat(Objects.requireNonNull(TrustedRequest.find(result.getRequest()))
+                        .callerNames()
+                        .address())
+                .isEqualTo("infra.central");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {DEPLOY, TEARDOWN})
+    @ValueSource(strings = {DEPLOY, TEARDOWN, VERIFICATION})
     @DisplayName("F-TNT-17·12 내부 인증 헤더 누락·오류와 양방향 호출자 사칭을 거절한다")
     void checksCredentials(String path) throws Exception {
         denied(get(path).with(infra()).with(request -> {
@@ -113,14 +114,15 @@ class InfraCallerIntegrationTest {
         denied(get(path).with(fromService(POLICY).header(REQUEST_ID, "req-1")));
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {DEPLOY, TEARDOWN, VERIFICATION})
     @DisplayName("공통 규격 3.2 infra는 유효한 요청 번호가 필수이고 지자체 헤더를 보내지 않는다")
     @ExtendWith(OutputCaptureExtension.class)
-    void checksInfraHeaders(CapturedOutput output) throws Exception {
-        denied(get(DEPLOY).with(fromService(INFRA)));
-        denied(get(DEPLOY).with(infra().header(REQUEST_ID, "bad id")));
-        denied(get(DEPLOY).with(infra().header(TENANT_ID, "001")));
-        denied(get(DEPLOY).with(infra().header(TENANT_ID, "bad")));
+    void checksInfraHeaders(String path, CapturedOutput output) throws Exception {
+        denied(get(path).with(fromService(INFRA)));
+        denied(get(path).with(infra().header(REQUEST_ID, "bad id")));
+        denied(get(path).with(infra().header(TENANT_ID, "001")));
+        denied(get(path).with(infra().header(TENANT_ID, "bad")));
         assertThat(output.getAll())
                 .contains("reason=REQUEST_ID_MISSING", "reason=REQUEST_ID_INVALID", "reason=TENANT_HEADER_PRESENT")
                 .doesNotContain("bad id");
@@ -141,6 +143,8 @@ class InfraCallerIntegrationTest {
         }));
         denied(post(DEPLOY).with(infra()));
         denied(head(TEARDOWN).with(infra()));
+        denied(post(VERIFICATION).with(infra()));
+        denied(head(VERIFICATION).with(infra()));
         assertThat(output.getAll()).contains("reason=PATH_NOT_ALLOWED", "reason=METHOD_NOT_ALLOWED");
     }
 }

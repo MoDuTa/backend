@@ -17,7 +17,6 @@ import com.moduta.rental.regional.domain.device.DeviceCursorRepository;
 import com.moduta.rental.regional.domain.device.DeviceKey;
 import com.moduta.rental.regional.domain.device.Position;
 import com.moduta.rental.regional.domain.device.StatusReport;
-import com.moduta.rental.regional.domain.device.StatusReport.BeaconId;
 import com.moduta.rental.regional.domain.device.StatusReport.SeenBeacon;
 import com.moduta.rental.regional.domain.device.TimeRange;
 import com.moduta.rental.regional.domain.device.UnlockRecord;
@@ -32,7 +31,7 @@ import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
-/** F-RNT-16 단말 메시지 수신(1~4·6·7단계, 상태 보고). 자전거의 마지막 위치와 상태를 바꾸고, 함께 온 사건을 처리한다. */
+/** F-RNT-16 단말 메시지 수신(상태 보고). 자전거의 마지막 위치와 상태를 바꾸고, 함께 온 사건을 처리한다. */
 @Service
 @RequiredArgsConstructor
 public class ReceiveStatusReport {
@@ -46,6 +45,7 @@ public class ReceiveStatusReport {
     private final BikeUsageRepository usages;
     private final StationCopyRepository stations;
     private final LteFaultRelease lteFaults;
+    private final AutoFinding autoFinding;
     private final DeviceAnomalies anomalies;
     private final DeploymentNames names;
     private final RentRequestRepository rentRequests;
@@ -121,19 +121,23 @@ public class ReceiveStatusReport {
         if (sentAt != null && lastSeen.touchIfNewer(bikeNo, sentAt.to()) == 1) {
             lteFaults.releaseIfFaulty(bikeNo, sentAt.to(), message.receivedAt());
         }
-        if (lastSeen.updateStatusIfNewer(toSeen(message, report)) == 0) {
+        BikeSeen seen = toSeen(message, report);
+        if (lastSeen.updateStatusIfNewer(seen) == 0) {
             return;
         }
         // 대여가 끝나기 전에 보낸 보고가 늦게 왔을 수 있어, 확실히 이용 상태가 바뀐 뒤일 때만 본다
         if (sentAt != null && report.isOpen() && !hasDeferred && usages.hadNoRental(bikeNo, sentAt.from())) {
             anomalies.leaveUnauthorizedOpen(message.source(), sentAt);
         }
+        if (sentAt != null) {
+            autoFinding.judge(seen, otherSeenAt(message.key(), report));
+        }
     }
 
     private BikeSeen toSeen(DeviceMessage message, StatusReport report) {
         @Nullable SeenBeacon beacon = ownBeacon(report);
         @Nullable OffsetDateTime beaconSeenAt = beacon == null ? null : seenAt(message.key(), beacon);
-        @Nullable BeaconId other = report.otherBeacon();
+        @Nullable SeenBeacon other = report.otherBeacon();
         return new BikeSeen(
                 message.bikeNo(),
                 message.key(),
@@ -141,8 +145,8 @@ public class ReceiveStatusReport {
                 position(report, beacon),
                 beacon == null || beaconSeenAt == null ? null : beacon.id().beaconId(),
                 beaconSeenAt,
-                other == null ? null : other.tenantId(),
-                other == null ? null : other.beaconId(),
+                other == null ? null : other.id().tenantId(),
+                other == null ? null : other.id().beaconId(),
                 !report.isOpen(),
                 report.batteryPercent());
     }
@@ -161,6 +165,11 @@ public class ReceiveStatusReport {
         @Nullable SeenBeacon beacon = report.beacon();
         String tenantId = names.tenantId().orElseThrow().value();
         return beacon != null && beacon.id().tenantId().equals(tenantId) ? beacon : null;
+    }
+
+    private @Nullable OffsetDateTime otherSeenAt(DeviceKey key, StatusReport report) {
+        @Nullable SeenBeacon other = report.otherBeacon();
+        return other == null ? null : seenAt(key, other);
     }
 
     /** 미회수가 된 뒤의 인식만 자동 발견에 쓰므로(D-RNT-63) 이른 쪽으로 적는다. */

@@ -31,7 +31,7 @@ public class ExpireMigrations {
                     LIMIT 1
                 ) r
                 WHERE (s.tenant_id,s.source_id)>(?,?) AND NOT s.is_closed AND f.service_opened_at IS NOT NULL
-                  AND (s.account_id IS NULL OR a.status='FIRST_LOGIN')
+                  AND (s.account_id IS NULL OR a.status='FIRST_LOGIN' OR late_retention_held(s))
                   AND statement_timestamp()>=migration_deadline(f.service_opened_at,s.retention_years)
                 ORDER BY s.tenant_id,s.source_id LIMIT 100
                 """)

@@ -258,8 +258,8 @@ class InternalSlotControllerTest {
         String reoccupation = """
                 {"tenantId":"002","rentRequestId":"%s","slotSeq":1}""".formatted(OTHER_RENT);
 
-        expectDenied(send(post(SLOT + "/occupations"), occupation));
-        expectDenied(send(post(SLOT + "/reoccupations"), reoccupation));
+        expectForbidden(send(post(SLOT + "/occupations"), occupation), "RNT_TENANT_MISMATCH");
+        expectForbidden(send(post(SLOT + "/reoccupations"), reoccupation), "RNT_TENANT_MISMATCH");
         verifyNoInteractions(occupySlot, reoccupySlot);
     }
 
@@ -268,11 +268,13 @@ class InternalSlotControllerTest {
     void rejectsOtherCallers() throws Exception {
         TrustedRequests account = TrustedRequests.fromService(ServiceModule.ACCOUNT);
 
-        expectDenied(mvc.perform(get(SLOT).with(account)));
-        expectDenied(mvc.perform(post(RECOVERY)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(RECOVERY_BODY)
-                .with(account)));
+        expectForbidden(mvc.perform(get(SLOT).with(account)), "RNT_ACCESS_DENIED");
+        expectForbidden(
+                mvc.perform(post(RECOVERY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(RECOVERY_BODY)
+                        .with(account)),
+                "RNT_ACCESS_DENIED");
         verifyNoInteractions(getSlot, acceptRecovery);
     }
 
@@ -288,7 +290,7 @@ class InternalSlotControllerTest {
         actions.andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("RNT_INVALID_REQUEST"));
     }
 
-    private static void expectDenied(ResultActions actions) throws Exception {
-        actions.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("RNT_ACCESS_DENIED"));
+    private static void expectForbidden(ResultActions actions, String code) throws Exception {
+        actions.andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value(code));
     }
 }

@@ -5,5 +5,6 @@ moduta:
     enabled: true
   outbox:
     enabled: true
+    topics: [notice-audience-requested, policy-notice-processed]
   processed-event:
     enabled: true

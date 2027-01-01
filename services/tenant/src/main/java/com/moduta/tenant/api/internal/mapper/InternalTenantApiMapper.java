@@ -32,4 +32,8 @@ public interface InternalTenantApiMapper {
     SelectableListResponse toResponse(SelectableListResult result);
 
     DeploymentEligibilityResponse toResponse(DeploymentEligibilityResult result);
+
+    GatewayVerificationResponse toResponse(GatewayVerificationResult result);
+
+    TeardownApprovalResponse toResponse(TeardownApprovalResult result);
 }

@@ -11,6 +11,7 @@ import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.List;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +19,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.jdbc.Sql;
@@ -90,7 +92,7 @@ class CitizenProfileIntegrationTest {
     }
 
     private void activate() {
-        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 year'")
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 year' WHERE service_opened_at IS NULL")
                 .update();
         jdbc.sql("UPDATE migration_agency SET retention_until=now()+interval '2 years' WHERE retention_until IS NULL")
                 .update();
@@ -181,15 +183,19 @@ class CitizenProfileIntegrationTest {
     @Test
     @DisplayName("F-ACC-08 D-ACC-84 · 첫 로그인에서 이름이 불일치한 보류 건만 제외한다")
     void held() throws Exception {
-        jdbc.sql("UPDATE migration_match SET identity_key=repeat('f',64) WHERE tenant_id='001'")
-                .update();
-        jdbc.sql("UPDATE migration_request SET hold_reason='NAME_MISMATCH',held_at=now() WHERE tenant_id='001'")
-                .update();
+        holdFirstRegistration();
         activate();
         profile("pending")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.migrationSources.length()").value(1))
                 .andExpect(jsonPath("$.data.migrationSources[0].tenantId").value("002"));
+    }
+
+    private void holdFirstRegistration() {
+        jdbc.sql("UPDATE migration_match SET identity_key=repeat('f',64) WHERE tenant_id='001'")
+                .update();
+        jdbc.sql("UPDATE migration_request SET hold_reason='NAME_MISMATCH',held_at=now() WHERE tenant_id='001'")
+                .update();
     }
 
     @Test
@@ -201,13 +207,8 @@ class CitizenProfileIntegrationTest {
                 .update();
         profile("pending")
                 .andExpect(jsonPath("$.data.migrationSources.length()").value(2));
-        jdbc.sql("UPDATE tenant_followup SET applied_no=3,latest_no=3,ended_at=now() WHERE tenant_id='001'")
-                .update();
-        jdbc.sql("""
-            INSERT INTO migration_guidance(request_id,tenant_id,legacy_org_id,org_name,service_name,ended_at,reason,contact,expires_at)
-            SELECT '001',tenant_id,'ORG','가람공단','legacy',ended_at,'운영 종료','가상 문의처',now()+interval '1 month'
-            FROM tenant_followup WHERE tenant_id='001'
-            """).update();
+        endWithNotice();
+        assertThat(candidates()).isEmpty();
         profile("pending")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.migrationSources.length()").value(1))
@@ -219,10 +220,133 @@ class CitizenProfileIntegrationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("VERIFIED");
+        assertThat(candidates()).containsExactly("pending");
         profile("pending")
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.migrationSources[0].tenantId").value("002"))
                 .andExpect(jsonPath("$.data.migrationNotices").isEmpty())
                 .andExpect(jsonPath("$.data.isMigrationInfoAvailable").value(true));
+        profile("regular").andExpect(jsonPath("$.data.migrationNotices").isEmpty());
+    }
+
+    private void endWithNotice() {
+        jdbc.sql("UPDATE tenant_followup SET applied_no=3,latest_no=4,ended_at=now() WHERE tenant_id='001'")
+                .update();
+        jdbc.sql("""
+            INSERT INTO migration_guidance(request_id,tenant_id,legacy_org_id,org_name,service_name,ended_at,reason,contact,expires_at)
+            SELECT '001',tenant_id,'ORG','가람공단','legacy',ended_at,'운영 종료','가상 문의처',now()+interval '1 month'
+            FROM tenant_followup WHERE tenant_id='001'
+            """).update();
+    }
+
+    private List<String> candidates() {
+        return jdbc.sql("SELECT account_id FROM visible_migration_notice")
+                .query(String.class)
+                .list();
+    }
+
+    private String accept(int version, String... ids) {
+        return jdbc.sql("SELECT accept_guidance('001','ORG','batch',3,?,?,?)")
+                .params(version, ids.length, new SqlArrayValue("text", (Object[]) ids))
+                .query(String.class)
+                .single();
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1·E4 최신 명단이 대기·충돌하거나 대상이 빠지면 직전 검증 건도 숨긴다")
+    void latestListOnly() {
+        activate();
+        endWithNotice();
+        assertThat(accept(1, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).containsExactly("pending");
+        assertThat(accept(2, "001", "missing")).isEqualTo("PENDING");
+        assertThat(candidates()).isEmpty();
+        assertThat(accept(1, "001")).isEqualTo("STALE");
+        assertThat(candidates()).isEmpty();
+        assertThat(accept(3, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).containsExactly("pending");
+        assertThat(accept(3)).isEqualTo("CONFLICT");
+        assertThat(candidates()).isEmpty();
+        assertThat(accept(4, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).containsExactly("pending");
+        assertThat(accept(5)).isEqualTo("VERIFIED");
+        assertThat(candidates()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1 안내의 기관과 실제 종료 적용 번호가 검증 범위와 같아야 한다")
+    void scope() {
+        activate();
+        endWithNotice();
+        assertThat(accept(1, "001")).isEqualTo("VERIFIED");
+        jdbc.sql("UPDATE migration_guidance SET legacy_org_id='OTHER'").update();
+        assertThat(candidates()).isEmpty();
+        jdbc.sql("UPDATE migration_guidance SET legacy_org_id='ORG'").update();
+        assertThat(candidates()).containsExactly("pending");
+        jdbc.sql("UPDATE tenant_followup SET applied_no=4 WHERE tenant_id='001'")
+                .update();
+        assertThat(candidates()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("F-ACC-08 D-ACC-84 검증된 명단에 남은 등록 후 보류 건은 안내 후보에서도 제외한다")
+    void heldNotice() {
+        holdFirstRegistration();
+        activate();
+        endWithNotice();
+        assertThat(accept(1, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("F-ACC-08 D-ACC-67 안내 승인 기한이 남아도 회원별 보관 기한이 지나면 제외한다")
+    void memberDeadline() {
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '3 years' WHERE tenant_id='001'")
+                .update();
+        activate();
+        endWithNotice();
+        assertThat(accept(1, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("F-ACC-08 안내 행을 철회하면 같은 명단을 다시 확인해도 안내가 되살아나지 않는다")
+    void removedNotice() {
+        activate();
+        endWithNotice();
+        assertThat(accept(1, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).containsExactly("pending");
+        jdbc.sql("DELETE FROM migration_guidance WHERE request_id='001'").update();
+        assertThat(accept(1, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("F-ACC-08 정리 전에도 안내 승인 기한이 지나면 제외한다")
+    void expiredNotice() {
+        activate();
+        endWithNotice();
+        assertThat(accept(1, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).containsExactly("pending");
+        jdbc.sql("UPDATE migration_guidance SET expires_at=now()").update();
+        assertThat(candidates()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("F-ACC-08 탈퇴가 확정되면 검증된 명단과 안내 행이 남아도 이전 응답을 제공하지 않는다")
+    void withdrawnNotice() throws Exception {
+        activate();
+        endWithNotice();
+        assertThat(accept(1, "001")).isEqualTo("VERIFIED");
+        assertThat(candidates()).containsExactly("pending");
+        jdbc.sql("""
+            UPDATE account SET status='WITHDRAWN',withdrawn_at=now(),login_id=NULL,password_hash=NULL
+            WHERE account_id='pending'
+            """).update();
+        assertThat(candidates()).isEmpty();
+        profile("pending")
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.data").doesNotExist());
     }
 
     @Test

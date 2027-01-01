@@ -400,8 +400,8 @@ COMMENT ON COLUMN bike_usage.current_station_id IS '현재 대여소. 대기와 
 COMMENT ON COLUMN bike_usage.rent_request_id IS '자전거를 선점한 대여 요청 번호 [F-RNT-01·08]';
 COMMENT ON COLUMN bike_usage.rental_id IS '진행 중인 대여 번호 [F-RNT-01·03·16]';
 COMMENT ON COLUMN bike_usage.lost_cause IS '분실 원인 [F-RNT-09·14·20·25]';
-COMMENT ON COLUMN bike_usage.pre_lost_station_id IS '분실 전 대여소. 신호 복구와 한 번의 회수에 씀(D-RNT-96·99) [F-RNT-09·20·31]';
-COMMENT ON COLUMN bike_usage.is_signal_lost IS '신호 끊김 표시 [F-RNT-13·20·31]';
+COMMENT ON COLUMN bike_usage.pre_lost_station_id IS '분실 전 대여소. 대기 자전거가 미회수가 될 때 넣음. 신호 복구와 한 번의 회수에는 자동 분실(AUTO)일 때만 씀(D-RNT-96·99) [F-RNT-09·14·20·24·25·31]';
+COMMENT ON COLUMN bike_usage.is_signal_lost IS '신호 끊김 표시. 1분마다 계산해 달라진 것만 바꿈. 자동 분실은 이용 상태와 함께 켜고, 현장 작업과 발견은 끔(D-RNT-243) [F-RNT-13·20·31]';
 COMMENT ON COLUMN bike_usage.lte_fault_at IS 'LTE 이상을 지정한 시각 [F-RNT-20]';
 COMMENT ON COLUMN bike_usage.is_long_unrecovered IS '장기 미회수 표시(D-RNT-99) [F-RNT-09·14·24·31]';
 COMMENT ON COLUMN bike_usage.recovery_failed_at IS '회수 실패 신고 시각 [F-RNT-14·24]';
@@ -463,6 +463,7 @@ CREATE TABLE bike_usage_history (
     cause_type                          varchar(30) NOT NULL,
     cause_id                            varchar(80),
     actor_id                            varchar(40),
+    memo                                varchar(500),
     changed_at                          timestamptz NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
@@ -479,6 +480,7 @@ COMMENT ON COLUMN bike_usage_history.to_station_id IS '바뀐 뒤 대여소 [F-R
 COMMENT ON COLUMN bike_usage_history.cause_type IS '바뀐 계기. 대여, 반납, 현장 작업 종류, 스케줄, 관리자 처리 등 [F-RNT-13]';
 COMMENT ON COLUMN bike_usage_history.cause_id IS '계기의 번호. 대여 번호, 스캔 고유값, 결정 이력 번호 등 [F-RNT-13]';
 COMMENT ON COLUMN bike_usage_history.actor_id IS '사람이 한 처리면 그 계정 번호 [F-RNT-13]';
+COMMENT ON COLUMN bike_usage_history.memo IS '관리자가 발견 처리할 때 적은 메모. 적지 않았거나 다른 계기면 NULL [F-RNT-09]';
 COMMENT ON COLUMN bike_usage_history.changed_at IS '바뀐 시각 [F-RNT-13]';
 COMMENT ON COLUMN bike_usage_history.created_at IS '생성 시각';
 COMMENT ON COLUMN bike_usage_history.updated_at IS '최종 변경 시각';
@@ -496,6 +498,7 @@ CREATE TABLE usage_restriction (
     clear_seq                           bigint,
     cleared_at                          timestamptz,
     applied_seq                         bigint DEFAULT 0 NOT NULL,
+    repeat_station_id                   varchar(40),
     next_send_at                        timestamptz,
     ops_alerted_at                      timestamptz,
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -514,6 +517,7 @@ COMMENT ON COLUMN usage_restriction.requested_at IS '지정을 요청한 시각 
 COMMENT ON COLUMN usage_restriction.clear_seq IS 'rental이 해제를 보냈으면 그 해제에 담은 새 순번(지정 때의 순번보다 큼). bike의 정비 완료로 풀린 것은 NULL [F-RNT-03·20·24]';
 COMMENT ON COLUMN usage_restriction.cleared_at IS '풀린 시각 [F-RNT-03·20·24]';
 COMMENT ON COLUMN usage_restriction.applied_seq IS 'bike가 이 사유(미회수 전환은 이 근거)에 반영했다고 알린 마지막 순번(EV-BIK-01) [F-RNT-20·26]';
+COMMENT ON COLUMN usage_restriction.repeat_station_id IS 'LTE 반복 끊김이 된 LTE 이상 지정이면 그때의 현재 대여소. 반복 끊김이 아니거나 현재 대여소가 없었으면 NULL(D-RNT-244) [F-RNT-20]';
 COMMENT ON COLUMN usage_restriction.next_send_at IS '반영되지 않아 다음에 다시 보낼 시각. 10분마다(안) [F-RNT-20]';
 COMMENT ON COLUMN usage_restriction.ops_alerted_at IS '1시간(안) 넘게 반영되지 않아 운영 경보를 요청한 시각. 해제를 새로 요청하면 비움 [F-RNT-16·20]';
 COMMENT ON COLUMN usage_restriction.created_at IS '생성 시각';
@@ -670,7 +674,7 @@ COMMENT ON COLUMN user_report.reported_at IS 'report가 저장한 신고 시각.
 COMMENT ON COLUMN user_report.content IS '신고 내용 [F-RNT-07]';
 COMMENT ON COLUMN user_report.latitude IS '신고 위치(위도). 반납 확인 실패는 필수 [F-RNT-06·07]';
 COMMENT ON COLUMN user_report.longitude IS '신고 위치(경도) [F-RNT-06·07]';
-COMMENT ON COLUMN user_report.locked_station_id IS '이용자가 잠갔다고 알린 대여소 [F-RNT-06·07]';
+COMMENT ON COLUMN user_report.locked_station_id IS '이용자가 잠갔다고 알린 대여소. 받은 번호 그대로라 대여소 사본에 없는 번호일 수 있음(D-RNT-106) [F-RNT-06·07]';
 COMMENT ON COLUMN user_report.is_theft_hold IS '이 신고로 도난 보류를 걸었는지 [F-RNT-05·06·18]';
 COMMENT ON COLUMN user_report.is_slot_released IS '이 신고로 이용자 선점 자리를 비웠는지. 24시간 3회 제한의 집계 대상 [F-RNT-05]';
 COMMENT ON COLUMN user_report.status IS '상태 [F-RNT-05·06·07·29]';
@@ -696,14 +700,14 @@ CREATE TABLE external_request (
     CONSTRAINT pk_external_request PRIMARY KEY (request_type, request_id)
 );
 COMMENT ON TABLE external_request IS 'report·field-ops·bike가 번호를 붙여 보낸 요청의 처리 결과';
-COMMENT ON COLUMN external_request.request_type IS '요청 종류 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.request_id IS '요청의 번호. 종류마다 다름 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.bike_no IS '대상 자전거 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.observed_at IS '현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) [F-RNT-07·24·25]';
-COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업에도 넣음(D-RNT-195) [F-RNT-07·24]';
-COMMENT ON COLUMN external_request.result_code IS '확정한 결과 코드. 거절이면 거절 사유 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.result IS '처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 [F-RNT-07·21·24·25]';
-COMMENT ON COLUMN external_request.processed_at IS '처리 시각 [F-RNT-07·21·24·25]';
+COMMENT ON COLUMN external_request.request_type IS '요청 종류 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.request_id IS '요청의 번호. 종류마다 다름 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.bike_no IS '대상 자전거 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.observed_at IS '현장에서 확인하거나 신고한 시각. 그 뒤 이용 상태가 바뀌었으면 거절하는 기준(D-RNT-122). 신고 처리 결정이면 관리자의 현장 확인 시각(D-RNT-177) [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.content_hash IS '받은 내용의 해시. 같은 번호가 다른 내용으로 오면 거절. 신고 처리 결정에는 반드시 있고(D-RNT-178) 현장 작업(D-RNT-195)과 report의 다른 요청(D-RNT-234)에도 넣음 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.result_code IS '확정한 결과 코드. 거절이면 거절 사유 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.result IS '처음 돌려준 응답. 같은 번호로 다시 오면 그대로 돌려줌 [F-RNT-05·06·07·21·24·25]';
+COMMENT ON COLUMN external_request.processed_at IS '처리 시각 [F-RNT-05·06·07·21·24·25]';
 COMMENT ON COLUMN external_request.created_at IS '생성 시각';
 COMMENT ON COLUMN external_request.updated_at IS '최종 변경 시각';
 
@@ -731,7 +735,7 @@ COMMENT ON COLUMN anomaly.anomaly_type IS '종류 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.bike_no IS '자전거 식별번호 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.station_id IS '대여소 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.related_id IS '관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 [F-RNT-15]';
-COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 ''종류:대여 번호:차수''(D-RNT-231·233) [F-RNT-15·16·22·30]';
+COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 ''종류:대여 번호:차수''(D-RNT-231·233), 다른 지자체 대여소에서 발견은 ''종류:자전거:미회수가 된 시각:발견된 지자체''(D-RNT-239) [F-RNT-09·15·16·22·30]';
 COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
@@ -753,7 +757,7 @@ CREATE TABLE comm_outage (
 );
 COMMENT ON TABLE comm_outage IS '지자체 통신 장애 기간';
 COMMENT ON COLUMN comm_outage.outage_id IS '장애 번호 [F-RNT-20]';
-COMMENT ON COLUMN comm_outage.started_at IS '시작 시각. 알림 원인 번호에 씀 [F-RNT-20]';
+COMMENT ON COLUMN comm_outage.started_at IS '시작 시각. 그때 끊긴 자전거들의 마지막 LTE 수신(그 뒤에 이용 상태나 현재 대여소가 바뀌었으면 바뀐 때) 가운데 가장 늦은 시각이고, 직전 장애의 ended_at보다 앞서지 않음(D-RNT-242). 알림 원인 번호에 씀 [F-RNT-20]';
 COMMENT ON COLUMN comm_outage.ended_at IS '끝 시각. 진행 중이면 NULL [F-RNT-20]';
 COMMENT ON COLUMN comm_outage.lost_bike_count IS '시작 때 함께 끊긴 자전거 수 [F-RNT-20]';
 COMMENT ON COLUMN comm_outage.created_at IS '생성 시각';
@@ -811,7 +815,7 @@ CREATE TABLE station_copy (
     CONSTRAINT pk_station_copy PRIMARY KEY (station_id)
 );
 COMMENT ON TABLE station_copy IS '대여소 사본. station이 원본';
-COMMENT ON COLUMN station_copy.station_id IS '대여소 번호 [F-RNT-03·24·26]';
+COMMENT ON COLUMN station_copy.station_id IS '대여소 번호 [F-RNT-03·06·07·24·25·26]';
 COMMENT ON COLUMN station_copy.station_version IS '대여소 버전. 더 큰 값만 반영 [F-RNT-26]';
 COMMENT ON COLUMN station_copy.latitude IS '등록 위도. 반납 GPS와 비교 [F-RNT-03]';
 COMMENT ON COLUMN station_copy.longitude IS '등록 경도 [F-RNT-03]';
@@ -913,7 +917,7 @@ COMMENT ON COLUMN tenant_snapshot.cleanup_completed_at IS '정리 완료 시각.
 COMMENT ON COLUMN tenant_snapshot.created_at IS '생성 시각';
 COMMENT ON COLUMN tenant_snapshot.updated_at IS '최종 변경 시각';
 
--- 3.31  거절한 사본 한 건을 원본에 물은 시각
+-- 3.31  판정을 막았거나 신고받은 사본 한 건을 원본에 물은 시각
 CREATE TABLE copy_sync_request (
     target_type                         varchar(10) NOT NULL,
     target_id                           varchar(40) NOT NULL,
@@ -922,10 +926,10 @@ CREATE TABLE copy_sync_request (
     updated_at                          timestamptz DEFAULT now() NOT NULL,
     CONSTRAINT pk_copy_sync_request PRIMARY KEY (target_type, target_id)
 );
-COMMENT ON TABLE copy_sync_request IS '거절한 사본 한 건을 원본에 물은 시각';
-COMMENT ON COLUMN copy_sync_request.target_type IS '대상 종류 [F-RNT-01·03·24·26]';
-COMMENT ON COLUMN copy_sync_request.target_id IS '대상 번호. 자전거 식별번호, 대여소 번호. 정책은 ''POLICY'' [F-RNT-01·03·24·26]';
-COMMENT ON COLUMN copy_sync_request.requested_at IS '마지막으로 원본에 물은 시각 [F-RNT-01·03·24·26]';
+COMMENT ON TABLE copy_sync_request IS '판정을 막았거나 신고받은 사본 한 건을 원본에 물은 시각';
+COMMENT ON COLUMN copy_sync_request.target_type IS '대상 종류 [F-RNT-01·03·06·07·24·25·26]';
+COMMENT ON COLUMN copy_sync_request.target_id IS '대상 번호. 자전거 식별번호, 대여소 번호. 정책은 ''POLICY'' [F-RNT-01·03·06·07·24·25·26]';
+COMMENT ON COLUMN copy_sync_request.requested_at IS '마지막으로 원본에 물은 시각 [F-RNT-01·03·06·07·24·25·26]';
 COMMENT ON COLUMN copy_sync_request.created_at IS '생성 시각';
 COMMENT ON COLUMN copy_sync_request.updated_at IS '최종 변경 시각';
 
@@ -1250,6 +1254,10 @@ ALTER TABLE usage_restriction
     ADD CONSTRAINT ck_restr_status CHECK (
         status IN ('ACTIVE','CLEARED') AND (status = 'CLEARED') = (cleared_at IS NOT NULL) AND (clear_seq IS NULL OR (status = 'CLEARED' AND clear_seq > set_seq)) AND set_seq > 0 AND applied_seq >= 0
     );  -- 풀린 지정에 시각이 있고 해제 순번은 지정 순번보다 큼
+ALTER TABLE usage_restriction
+    ADD CONSTRAINT ck_restr_repeat CHECK (
+        repeat_station_id IS NULL OR reason_type = 'LTE_FAULT'
+    );  -- 반복 끊김의 대여소는 LTE 이상에만
 
 -- restriction_seq
 ALTER TABLE restriction_seq
@@ -1306,7 +1314,7 @@ ALTER TABLE user_report
 -- external_request
 ALTER TABLE external_request
     ADD CONSTRAINT ck_extreq_type CHECK (
-        request_type IN ('THEFT_REPORT','BREAKDOWN','NOT_FOUND','LOCATION_FIX','SCAN','INBOUND','RECOVERY_FAIL','FIELD_FAULT','REPAIR_DONE','REPORT_DECISION')
+        request_type IN ('UNLOCK_FAIL','RETURN_FAIL','THEFT_REPORT','BREAKDOWN','NOT_FOUND','LOCATION_FIX','SCAN','INBOUND','RECOVERY_FAIL','FIELD_FAULT','REPAIR_DONE','REPORT_DECISION')
     );  -- 허용된 요청 종류
 ALTER TABLE external_request
     ADD CONSTRAINT ck_extreq_decision CHECK (
@@ -1315,7 +1323,7 @@ ALTER TABLE external_request
 
 -- anomaly
 CREATE UNIQUE INDEX uq_anomaly_dedupe ON anomaly (dedupe_key)
-    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당
+    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_type CHECK (
         anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')

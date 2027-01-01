@@ -30,6 +30,7 @@ public class RecoverCitizenAccount {
     private final SessionTermination termination;
     private final RecoveryCodes codes;
     private final JdbcClient jdbc;
+    private final SmsInstallation installation;
     private final RecoveryOwner owner;
     private final Passwords passwords;
     private final TransactionTemplate tx;
@@ -80,6 +81,7 @@ public class RecoverCitizenAccount {
         if (input.previousPhone().equals(input.newPhone())) throw ACC_INVALID_REQUEST.failure();
         // 공개 경로에서는 로그인 헤더를 쓰지 않는다. 번호가 바뀐 뒤에도 같은 Gateway 요청을 찾는다.
         var request = IdempotencyKey.of(key, RequestActor.service(ServiceModule.GATEWAY.central()), null, Map.of());
+        installation.accept(input.verificationId(), SmsInstallation.Step.RECOVERY, key);
         var stored = idem.find(API, request, command);
         if (stored.isPresent()) return result(stored.get(), null);
         try {

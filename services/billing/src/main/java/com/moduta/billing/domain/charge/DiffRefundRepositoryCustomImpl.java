@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.charge;
 
+import com.moduta.billing.domain.CheckPlan;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
@@ -15,9 +16,9 @@ class DiffRefundRepositoryCustomImpl implements DiffRefundRepositoryCustom {
         jdbc.sql("""
                 INSERT INTO diff_refund
                     (refund_reason_id, rental_id, revision, attempt_seq, tenant_id, payment_id, payment_item_id, amount,
-                     status, next_check_at)
+                     status, next_check_at, restarted_by)
                 VALUES (:refundReasonId, :rentalId, :revision, :attemptSeq, :tenantId, :paymentId, :paymentItemId,
-                        :amount, :status, :nextCheckAt)
+                        :amount, :status, :nextCheckAt, :restartedBy)
                 """)
                 .param("refundReasonId", refund.getRefundReasonId())
                 .param("rentalId", refund.getRentalId())
@@ -29,11 +30,12 @@ class DiffRefundRepositoryCustomImpl implements DiffRefundRepositoryCustom {
                 .param("amount", refund.getAmount())
                 .param("status", refund.getStatus().name())
                 .param("nextCheckAt", refund.getNextCheckAt())
+                .param("restartedBy", refund.getRestartedBy(), Types.VARCHAR)
                 .update();
     }
 
     @Override
-    public int requestIfUnchanged(DiffRefund refund, OffsetDateTime requestedAt, OffsetDateTime nextCheckAt) {
+    public int requestIfUnchanged(DiffRefund refund, OffsetDateTime requestedAt, CheckPlan plan) {
         return jdbc.sql("""
                 UPDATE diff_refund
                 SET status = 'REQUESTED', requested_at = COALESCE(requested_at, :requestedAt),
@@ -43,8 +45,8 @@ class DiffRefundRepositoryCustomImpl implements DiffRefundRepositoryCustom {
                 """)
                 .param("refundReasonId", refund.getRefundReasonId())
                 .param("requestedAt", requestedAt)
-                .param("checkCount", refund.countNextCheck())
-                .param("nextCheckAt", nextCheckAt)
+                .param("checkCount", plan.checkCount())
+                .param("nextCheckAt", plan.nextCheckAt())
                 .param("readNextCheckAt", refund.getNextCheckAt())
                 .update();
     }
@@ -82,11 +84,24 @@ class DiffRefundRepositoryCustomImpl implements DiffRefundRepositoryCustom {
     }
 
     @Override
-    public int markOpsAlertedIfOpen(String refundReasonId, OffsetDateTime alertedAt) {
+    public int markOpsAlertedIfUnchanged(String refundReasonId, CheckPlan plan, OffsetDateTime alertedAt) {
         return jdbc.sql("""
                 UPDATE diff_refund SET ops_alerted_at = :alertedAt
                 WHERE refund_reason_id = :refundReasonId AND status IN ('WAITING', 'REQUESTED')
-                  AND ops_alerted_at IS NULL
+                  AND check_count = :checkCount AND ops_alerted_at IS NULL
+                """)
+                .param("refundReasonId", refundReasonId)
+                .param("checkCount", plan.checkCount())
+                .param("alertedAt", alertedAt)
+                .update();
+    }
+
+    @Override
+    public int markOperatorAlertedIfOpen(String refundReasonId, OffsetDateTime alertedAt) {
+        return jdbc.sql("""
+                UPDATE diff_refund SET operator_alerted_at = :alertedAt
+                WHERE refund_reason_id = :refundReasonId AND status IN ('WAITING', 'REQUESTED')
+                  AND operator_alerted_at IS NULL
                 """)
                 .param("refundReasonId", refundReasonId)
                 .param("alertedAt", alertedAt)

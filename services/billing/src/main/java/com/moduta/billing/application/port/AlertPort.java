@@ -3,6 +3,7 @@ package com.moduta.billing.application.port;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Map;
+import lombok.Builder;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -12,6 +13,9 @@ public interface AlertPort {
 
     /** 시민 알림(EV-BIL-03) */
     void requestUserAlert(UserAlert alert);
+
+    /** 청구 운영 담당자 알림(EV-BIL-03). 배정된 담당 계정 하나에만 간다 */
+    void requestOperatorAlert(OperatorAlert alert);
 
     /** ROOT 운영 경보(EV-COM-01) */
     void requestOpsAlert(OpsAlert alert);
@@ -24,6 +28,9 @@ public interface AlertPort {
         BIL_DIFF_REFUND_COMPLETED(Duration.ofHours(24), "NORMAL"),
         BIL_PAYMENT_SUCCEEDED(Duration.ofHours(24), "NORMAL"),
         BIL_PAYMENT_FAILED(Duration.ofHours(24), "NORMAL"),
+        BIL_PASS_REFUND_COMPLETED(Duration.ofHours(24), "NORMAL"),
+        BIL_PASS_REFUND_FAILED(Duration.ofHours(24), "NORMAL"),
+        BIL_SUCCESSION_PASS_ISSUED(Duration.ofHours(24), "NORMAL"),
         BIL_TENANT_PAUSED(Duration.ofDays(3), "BULK"),
         BIL_TENANT_ENDED(Duration.ofDays(3), "BULK");
 
@@ -31,6 +38,21 @@ public interface AlertPort {
         private final Duration validity;
 
         private final String priority;
+    }
+
+    /** 청구 운영 담당자 알림의 종류(API 명세서 4.2) */
+    enum OperatorAlertType {
+        /** 확인할 건의 배정, 재배정, 해제 */
+        BIL_MANUAL_CHECK,
+        /** 차액 환불의 결과를 오래 모름 */
+        BIL_DIFF_REFUND_UNCONFIRMED
+    }
+
+    /** 배정이 어떻게 바뀌었는지. 받는 쪽은 해제면 남은 팝업만 거두고 새 알림을 만들지 않는다 */
+    enum AssignAction {
+        ASSIGNED,
+        REASSIGNED,
+        RELEASED
     }
 
     /** 운영 경보의 종류(API 명세서 4.3) */
@@ -57,6 +79,29 @@ public interface AlertPort {
             String tenantId,
             String causeId,
             String businessId,
+            OffsetDateTime occurredAt,
+            Map<String, ?> params) {}
+
+    /**
+     * 청구 운영 담당자 알림 하나. 받는 쪽은 종류, 건 번호, 배정 변경 순서, 담당 계정이 같으면 한 번만 처리한다.
+     *
+     * @param tenantId 지자체를 모르는 건이면 null
+     * @param assigneeId 알릴 담당 계정. 해제면 null
+     * @param assigneeVersion 배정 당시의 계정 상태 버전. 해제면 null
+     * @param action 배정이 바뀐 알림이 아니면 null
+     * @param previousAssigneeId 재배정과 해제에만 있다
+     * @param params 문구에 필요한 값. 회원 번호와 금액은 넣지 않는다
+     */
+    @Builder
+    record OperatorAlert(
+            OperatorAlertType type,
+            String caseId,
+            @Nullable String tenantId,
+            @Nullable String assigneeId,
+            @Nullable Long assigneeVersion,
+            long assignSeq,
+            @Nullable AssignAction action,
+            @Nullable String previousAssigneeId,
             OffsetDateTime occurredAt,
             Map<String, ?> params) {}
 

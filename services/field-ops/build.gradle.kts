@@ -9,6 +9,7 @@ dependencies {
     implementation(projects.common.persistence)
     implementation(projects.common.tenant)
     implementation(projects.common.scheduler)
+    implementation(libs.ortools.java)
 
     testImplementation(projects.common.testSupport)
 }

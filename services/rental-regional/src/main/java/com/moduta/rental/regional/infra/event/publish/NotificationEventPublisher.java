@@ -1,17 +1,20 @@
 package com.moduta.rental.regional.infra.event.publish;
 
+import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.common.tenant.AppliedTenantStatus;
 import com.moduta.rental.regional.application.port.NotificationEventPort;
 import com.moduta.rental.regional.domain.lock.DenyReason;
+import com.moduta.rental.regional.domain.outage.CommOutage;
 import com.moduta.rental.regional.domain.rental.OpenRental;
 import com.moduta.rental.regional.domain.rental.RideEnd;
 import com.moduta.rental.regional.domain.rental.StartedRental;
 import com.moduta.rental.regional.infra.event.publish.dto.NotificationRequestedPayload;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -25,6 +28,7 @@ class NotificationEventPublisher implements NotificationEventPort {
             new EventType<>("EV-RNT-07", 1, NotificationRequestedPayload.class);
 
     private final Outbox outbox;
+    private final DeploymentNames names;
 
     @Override
     public void requestTenantStopped(
@@ -89,14 +93,89 @@ class NotificationEventPublisher implements NotificationEventPort {
         requestUrgent("LOCK_INCOMPLETE", notice, Map.of("bikeNo", bikeNo), now);
     }
 
+    @Override
+    public void requestDueSoon(Notice notice, OffsetDateTime dueAt, OffsetDateTime now) {
+        requestNormal("DUE_SOON", notice, Map.of("dueAt", KoreanTime.of(dueAt.toInstant())), now);
+    }
+
+    @Override
+    public void requestOverdueStarted(
+            Notice notice, OffsetDateTime dueAt, @Nullable OffsetDateTime theftConvertAt, OffsetDateTime now) {
+        // 값이 null인 항목도 담으므로 Map.of를 쓰지 않는다
+        Map<String, @Nullable Object> params = new LinkedHashMap<>();
+        params.put("dueAt", KoreanTime.of(dueAt.toInstant()));
+        params.put("theftConvertAt", theftConvertAt == null ? null : KoreanTime.of(theftConvertAt.toInstant()));
+        requestNormal("OVERDUE_STARTED", notice, params, now);
+    }
+
+    @Override
+    public void requestTheftSoon(Notice notice, OffsetDateTime theftConvertAt, OffsetDateTime now) {
+        requestNormal("THEFT_SOON", notice, Map.of("theftConvertAt", KoreanTime.of(theftConvertAt.toInstant())), now);
+    }
+
+    @Override
+    public void requestTheftConverted(
+            Notice notice,
+            RideEnd end,
+            @Nullable Integer feeAmount,
+            OffsetDateTime reportableUntil,
+            OffsetDateTime now) {
+        // 값이 null인 항목도 담으므로 Map.of를 쓰지 않는다
+        Map<String, @Nullable Object> params = new LinkedHashMap<>();
+        params.put("endedAt", KoreanTime.of(end.endedAt().toInstant()));
+        params.put("feeAmount", feeAmount);
+        params.put("reportableUntil", KoreanTime.of(reportableUntil.toInstant()));
+        requestNormal("THEFT_CONVERTED", notice, params, now);
+    }
+
+    @Override
+    public void requestAdminChecking(Notice notice, String bikeNo, OffsetDateTime now) {
+        requestNormal("ADMIN_CHECKING", notice, Map.of("rentRequestId", notice.rentalId(), "bikeNo", bikeNo), now);
+    }
+
+    @Override
+    public void requestCommOutage(String causeId, CommOutage outage, OffsetDateTime validUntil, OffsetDateTime now) {
+        String tenantId = names.tenantId().orElseThrow().value();
+        NotificationRequestedPayload payload = NotificationRequestedPayload.builder()
+                .alertType("COMM_OUTAGE")
+                .targetTenantId(tenantId)
+                .targetRoles(List.of("TENANT_MASTER", "TENANT_GENERAL"))
+                .occurredAt(KoreanTime.of(now.toInstant()))
+                .validUntil(KoreanTime.of(validUntil.toInstant()))
+                .priority("NORMAL")
+                .causeId(causeId)
+                .businessId(String.valueOf(outage.outageId()))
+                .params(Map.of(
+                        "startedAt",
+                        KoreanTime.of(outage.startedAt().toInstant()),
+                        "lostBikeCount",
+                        outage.lostBikeCount()))
+                .build();
+        outbox.add(OutboxEvent.of(TYPE, "notification-requested", tenantId, payload));
+    }
+
     private void requestUrgent(
             String alertType, Notice notice, Map<String, @Nullable Object> params, OffsetDateTime occurredAt) {
+        request("URGENT", alertType, notice, params, occurredAt);
+    }
+
+    private void requestNormal(
+            String alertType, Notice notice, Map<String, @Nullable Object> params, OffsetDateTime occurredAt) {
+        request("NORMAL", alertType, notice, params, occurredAt);
+    }
+
+    private void request(
+            String priority,
+            String alertType,
+            Notice notice,
+            Map<String, @Nullable Object> params,
+            OffsetDateTime occurredAt) {
         NotificationRequestedPayload payload = NotificationRequestedPayload.builder()
                 .alertType(alertType)
                 .targetUserId(notice.userId())
                 .occurredAt(KoreanTime.of(occurredAt.toInstant()))
                 .validUntil(KoreanTime.of(notice.validUntil().toInstant()))
-                .priority("URGENT")
+                .priority(priority)
                 .causeId(notice.causeId())
                 .businessId(notice.rentalId())
                 .params(params)

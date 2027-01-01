@@ -9,6 +9,7 @@ import com.moduta.rental.regional.domain.copy.BikeCopy;
 import com.moduta.rental.regional.domain.copy.BikeCopyRepository;
 import com.moduta.rental.regional.domain.station.StationStockRepository;
 import java.time.OffsetDateTime;
+import java.util.Objects;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -60,6 +61,20 @@ public class BikeLocks {
         String stationId = after.usage().currentStationId();
         if (!before.isRentable() && after.isRentable() && stationId != null) {
             addToStock(stationId, now);
+        }
+    }
+
+    /** 대기 자전거를 다른 대여소로 옮기면 재고도 옮긴다. 서로 자리를 바꾸는 두 요청이 기다리지 않게 대여소 번호 순으로 바꾼다. */
+    public void moveStock(LockedBike before, String toStationId, OffsetDateTime now) {
+        if (!before.isRentable()) {
+            return;
+        }
+        if (toStationId.compareTo(Objects.requireNonNull(before.usage().currentStationId())) < 0) {
+            addToStock(toStationId, now);
+            removeFromStock(before, now);
+        } else {
+            removeFromStock(before, now);
+            addToStock(toStationId, now);
         }
     }
 

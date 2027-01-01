@@ -282,6 +282,9 @@ class AcceptGuidanceIntegrationTest {
         var command = new TakeOverMigration.Command("ORG", "batch", items);
         var initial = handover.execute("001", command);
         var before = proofs.execute("001", 17).scopes().getFirst().items();
+        // 접수와 등록의 자료 참조가 달라졌다면 인수 증빙만으로는 확인할 수 없다.
+        jdbc.sql("UPDATE migration_receipt SET member_ref_hash=repeat('b',64) WHERE request_id='dup'")
+                .update();
         submit("dup", body(1, "dup", "001"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("001")))
@@ -295,6 +298,167 @@ class AcceptGuidanceIntegrationTest {
                 .andExpect(jsonPath("$.data.listVersion").value(2))
                 .andExpect(jsonPath("$.data.isVerified").value(true));
         assertThat(proofs.execute("001", 17).scopes().getFirst().items()).isEqualTo(before);
+        assertThat(handover.execute("001", command)).isEqualTo(initial);
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1·F-ACC-29 P2 중복 접수의 최초 LINKED는 명단에 제출한 번호의 현재 연결을 증명하지 않는다")
+    void linkedReceiptAndOriginalRegistration() throws Exception {
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=repeat('a',64) WHERE tenant_id='002'")
+                .update();
+        jdbc.sql("""
+            INSERT INTO migration_receipt(request_id,tenant_id,migration_id,source_id,check_id,member_ref_hash,first_result)
+            VALUES ('dup','002','batch','002','002',repeat('a',64),'WAITING')
+            """).update();
+        var item = new TakeOverMigration.Item("dup", "2026-12-28T09:00:00+09:00", "NO_RESPONSE");
+        var command = new TakeOverMigration.Command("ORG", "batch", List.of(item));
+        var initial = handover.execute("002", command);
+        assertThat(initial.items().getFirst().storedResult()).isEqualTo("LINKED");
+        assertThat(count("migration_request WHERE request_id='dup' AND status='RECEIVED' AND account_id IS NULL"))
+                .isOne();
+        var evidence = proofs.execute("002", 17).scopes().getFirst().items();
+
+        // 자료 참조가 파기되면 과거 인수 결과로 연결을 대신할 수 없다.
+        jdbc.sql("DELETE FROM migration_receipt WHERE request_id='dup'").update();
+        mvc.perform(request("002", "receipt", body(1, "dup")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receivedCount").value("1"))
+                .andExpect(jsonPath("$.data.accountRequestIds").isEmpty())
+                .andExpect(jsonPath("$.data.isVerified").value(false));
+        assertThat(count("migration_request WHERE request_id='002' AND status='REGISTERED'"))
+                .isOne();
+        mvc.perform(request("002", "original", body(2, "002")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("002")))
+                .andExpect(jsonPath("$.data.isVerified").value(true));
+        assertThat(count("migration_request WHERE request_id='002' AND close_reason='TENANT_ENDED'"))
+                .isOne();
+        mvc.perform(request("002", "replace", body(3, "002", "dup", "001")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.receivedCount").value("3"))
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("002")))
+                .andExpect(jsonPath("$.data.isVerified").value(false));
+        var latest = proofs.execute("002", 17).scopes().getFirst();
+        assertThat(latest.guidance()).isEqualTo(new ReadHandoverProofs.Guidance(3, "3", false));
+        assertThat(latest.items()).isEqualTo(evidence);
+        assertThat(handover.execute("002", command)).isEqualTo(initial);
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1 자료 참조 오류 접수에 남은 기대값으로 제출 번호를 검증하지 않는다")
+    void rejectedReferenceIsNotEvidence() throws Exception {
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=repeat('a',64) WHERE tenant_id='001'")
+                .update();
+        // 참조 오류 기록 도입 전후의 스키마에 같은 접수 증빙을 넣는다.
+        jdbc.sql("""
+            INSERT INTO migration_receipt
+            SELECT * FROM jsonb_populate_record(NULL::migration_receipt, jsonb_build_object(
+                'request_id','wrong','tenant_id','001','migration_id','batch','source_id','001','check_id','001',
+                'member_ref_hash',repeat('a',64),'rejected_ref_hash',repeat('f',64),
+                'first_result','HELD','first_reason','DATA_REF_MISMATCH'))
+            """).update();
+        submit("wrong", body(1, "wrong", "001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("001")))
+                .andExpect(jsonPath("$.data.isVerified").value(false));
+        assertThat(count("migration_request WHERE request_id='001' AND status='REGISTERED'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1 원 등록 LINKED의 중복 번호만 확인해도 운영 종료 뒤 인수 증빙과 제출 번호를 유지한다")
+    void linkedReceiptOnly() throws Exception {
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=repeat('a',64) WHERE tenant_id='002'")
+                .update();
+        jdbc.sql("""
+            INSERT INTO migration_receipt(request_id,tenant_id,migration_id,source_id,check_id,member_ref_hash,first_result)
+            VALUES ('dup','002','batch','002','002',repeat('a',64),'WAITING')
+            """).update();
+        var command = new TakeOverMigration.Command(
+                "ORG", "batch", List.of(new TakeOverMigration.Item("dup", "2026-12-28T09:00:00+09:00", "NO_RESPONSE")));
+        var proof = handover.execute("002", command);
+        assertThat(proof.items().getFirst().storedResult()).isEqualTo("LINKED");
+        for (int version : List.of(1, 2)) {
+            mvc.perform(request("002", "only-" + version, body(version, "dup")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.receivedCount").value("1"))
+                    .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("dup")))
+                    .andExpect(jsonPath("$.data.isVerified").value(true));
+            assertThat(count("migration_request WHERE request_id='002' AND close_reason='TENANT_ENDED'"))
+                    .isOne();
+            assertThat(handover.execute("002", command)).isEqualTo(proof);
+        }
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1 접수 번호만 회신하고 원 등록과 함께 제출해도 안내는 한 번만 한다")
+    void receiptOnlyAndCombinedList() throws Exception {
+        activateCitizen();
+        end();
+        jdbc.sql("UPDATE migration_match SET member_ref_hash=repeat('a',64) WHERE tenant_id='001'")
+                .update();
+        jdbc.sql("""
+            INSERT INTO migration_receipt(request_id,tenant_id,migration_id,source_id,check_id,member_ref_hash,first_result)
+            VALUES ('dup','001','batch','001','001',repeat('a',64),'LINKED')
+            """).update();
+        jdbc.sql("""
+            INSERT INTO migration_guidance(request_id,tenant_id,legacy_org_id,org_name,service_name,ended_at,reason,contact,expires_at)
+            SELECT '001','001','ORG','기관','서비스',ended_at,'미완료','문의',now()+interval '1 day'
+            FROM tenant_followup WHERE tenant_id='001'
+            """).update();
+        submit("only", body(1, "dup"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("dup")))
+                .andExpect(jsonPath("$.data.isVerified").value(true));
+        assertThat(count("visible_migration_notice WHERE account_id='pending'")).isOne();
+        var command = new TakeOverMigration.Command(
+                "ORG", "batch", List.of(new TakeOverMigration.Item("dup", "2026-12-28T09:00:00+09:00", "NO_RESPONSE")));
+        var proof = handover.execute("001", command);
+        assertThat(proof.items().getFirst().storedResult()).isEqualTo("CREATED");
+        submit("after-handover", body(2, "dup"))
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("dup")))
+                .andExpect(jsonPath("$.data.isVerified").value(true));
+        submit("both", body(3, "dup", "001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("001", "dup")))
+                .andExpect(jsonPath("$.data.receivedCount").value("2"))
+                .andExpect(jsonPath("$.data.isVerified").value(true));
+        assertThat(latest()).isEqualTo(new ReadHandoverProofs.Guidance(3, "2", true));
+        assertThat(count("guidance_member")).isOne();
+        assertThat(count("visible_migration_notice WHERE account_id='pending'")).isOne();
+        reject(submit("conflict", body(4, "dup", "dup")), CONFLICT);
+        jdbc.sql("""
+            UPDATE account SET status='WITHDRAWN',withdrawn_at=now(),login_id=NULL,password_hash=NULL
+            WHERE account_id='pending'
+            """).update();
+        submit("withdrawn", body(5, "dup"))
+                .andExpect(jsonPath("$.data.accountRequestIds").isEmpty())
+                .andExpect(jsonPath("$.data.isVerified").value(false));
+        assertThat(count("visible_migration_notice")).isZero();
+        assertThat(handover.execute("001", command)).isEqualTo(proof);
+    }
+
+    @Test
+    @DisplayName("F-ACC-23 P1 탈퇴 뒤 새 명단은 과거의 연결 인수 결과로 검증하지 않는다")
+    void withdrawnAfterHandover() throws Exception {
+        activateCitizen();
+        end();
+        var item = new TakeOverMigration.Item("001", "2026-12-28T09:00:00+09:00", "NO_RESPONSE");
+        var command = new TakeOverMigration.Command("ORG", "batch", List.of(item));
+        var initial = handover.execute("001", command);
+        assertThat(initial.items().getFirst().storedResult()).isEqualTo("CREATED");
+        submit("before", body(1, "001")).andExpect(jsonPath("$.data.isVerified").value(true));
+
+        // 탈퇴 정리와 독립적으로 명단 자체의 소유자 검사를 확인한다.
+        jdbc.sql("""
+            UPDATE account SET status='WITHDRAWN',withdrawn_at=now(),login_id=NULL,password_hash=NULL
+            WHERE account_id='pending'
+            """).update();
+        submit("after", body(2, "001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accountRequestIds").isEmpty())
+                .andExpect(jsonPath("$.data.isVerified").value(false));
+        assertThat(count("guidance_member")).isZero();
         assertThat(handover.execute("001", command)).isEqualTo(initial);
     }
 
@@ -542,6 +706,13 @@ class AcceptGuidanceIntegrationTest {
         assertThat(initial.items())
                 .extracting(TakeOverMigration.Reply::storedResult)
                 .containsExactly("CLOSED", "CLOSED", "HELD", "HELD");
+        assertThat(handover.execute("001", command)).isEqualTo(initial);
+        submit("closed", body(2, "dup"))
+                .andExpect(jsonPath("$.data.accountRequestIds").value(org.hamcrest.Matchers.contains("dup")))
+                .andExpect(jsonPath("$.data.isVerified").value(true));
+        submit("unproven", body(3, "badRef", "otherCheck"))
+                .andExpect(jsonPath("$.data.accountRequestIds").isEmpty())
+                .andExpect(jsonPath("$.data.isVerified").value(false));
         assertThat(handover.execute("001", command)).isEqualTo(initial);
         assertThat(count("migration_request WHERE status='RECEIVED' AND account_id IS NULL AND source_id IS NULL"))
                 .isEqualTo(3);

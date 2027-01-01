@@ -111,10 +111,12 @@ public class ReceiveAssets {
                     || !seen.add(f.kind())
                     || f.bytes() < 1
                     || f.bytes() > 10000000
-                    || f.rows() < 1
+                    || f.rows() < 0
+                    || (f.rows() == 0 && (m.previousId() == null || !m.kind().equals("DATASET")))
                     || !f.sha256().matches("[a-f0-9]{64}")) throw new IllegalArgumentException("파일 조건");
         }
-        if (!seen.equals(needed)) throw new IllegalArgumentException("파일 묶음");
+        if (!seen.equals(needed) || m.files().stream().noneMatch(f -> f.rows() > 0))
+            throw new IllegalArgumentException("파일 묶음");
     }
 
     public String execute(Manifest m, String location) {
@@ -163,6 +165,21 @@ public class ReceiveAssets {
                             .params(m.previousId(), m.legacyOrgId(), m.kind(), m.sourceSystemId(), m.sourceVersion())
                             .query(Boolean.class)
                             .single()) throw new IllegalArgumentException("정정 대상 불일치");
+            if (m.files().stream().anyMatch(f -> f.rows() == 0)
+                    && !jdbc.sql("""
+ with recursive chain as (
+ select submission_id,previous_id,status from asset_submission where submission_id=?
+ union
+ select a.submission_id,a.previous_id,a.status from asset_submission a join chain c on c.previous_id=a.submission_id
+ )
+ select exists(select from chain c join asset_stage s using(submission_id) join asset_row r using(stage_id) where r.status='SUCCESS')
+ and not exists(select from chain c where c.status not in ('INVALID','COMPLETE','HELD')
+ or (c.status<>'INVALID' and (
+ not exists(select from asset_stage s where s.submission_id=c.submission_id)
+ or exists(select from asset_stage s where s.submission_id=c.submission_id and s.status not in ('FINISHED','SKIPPED'))
+ or exists(select from asset_stage s join asset_row r using(stage_id) where s.submission_id=c.submission_id and r.status not in ('SUCCESS','FAILED','NOT_REGISTERED')))))
+ """).param(m.previousId()).query(Boolean.class).single())
+                throw new IllegalArgumentException("이전 등록 결과 미확정");
             String id = numbers.nextUuid().toString();
             int created = jdbc.sql("""
  insert into asset_submission(submission_id,config_id,legacy_org_id,kind,bundle_id,source_version,content_hash,accepted_at,accepted_change_no,previous_id,correction_ref,notice_hash)

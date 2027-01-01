@@ -8,10 +8,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.common.core.testing.TestNumbers;
 import com.moduta.common.core.user.UserRole;
@@ -21,10 +23,13 @@ import com.moduta.rental.regional.api.central.CentralBikeController;
 import com.moduta.rental.regional.application.bike.ListBikes;
 import com.moduta.rental.regional.application.bike.ListUnrecoveredBikes;
 import com.moduta.rental.regional.application.bike.ListUsageHistories;
+import com.moduta.rental.regional.application.bike.RestoreFoundBike;
 import com.moduta.rental.regional.application.bike.dto.ListBikesResult;
 import com.moduta.rental.regional.application.bike.dto.ListUnrecoveredBikesCommand;
 import com.moduta.rental.regional.application.bike.dto.ListUnrecoveredBikesResult;
 import com.moduta.rental.regional.application.bike.dto.ListUsageHistoriesResult;
+import com.moduta.rental.regional.application.bike.dto.RestoreFoundBikeCommand;
+import com.moduta.rental.regional.application.bike.dto.RestoreFoundBikeResult;
 import com.moduta.rental.regional.config.RentalConfig;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.bike.BikeFilter;
@@ -39,11 +44,13 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.json.JsonCompareMode;
@@ -69,6 +76,9 @@ class AdminBikeControllerTest {
 
     @MockitoBean
     ListUnrecoveredBikes listUnrecoveredBikes;
+
+    @MockitoBean
+    RestoreFoundBike restoreFoundBike;
 
     @ParameterizedTest
     @ValueSource(strings = {"admin", "central"})
@@ -224,6 +234,97 @@ class AdminBikeControllerTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("RNT_ACCESS_DENIED"));
         verifyNoInteractions(listBikes, listUsageHistories, listUnrecoveredBikes);
+    }
+
+    @Test
+    @DisplayName("API-RNT-22 처리하는 관리자와 함께 발견 처리를 넘기고 명세의 예시대로 답한다")
+    void restoresFoundBike() throws Exception {
+        when(restoreFoundBike.execute(any()))
+                .thenReturn(new RestoreFoundBikeResult("001-000124", UsageStatus.IDLE, STATION, false));
+
+        find("""
+                {"stationId":"%s","memo":"대여소 뒤편에서 발견"}""".formatted(STATION), TestNumbers.SEOUL)
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"data":{"bikeNo":"001-000124","usageStatus":"IDLE",
+                         "currentStationId":"001-0193d4e7-1da0-7fa4-a501-f4c7b1632102","isLongUnrecovered":false}}
+                        """, JsonCompareMode.STRICT));
+
+        ArgumentCaptor<RestoreFoundBikeCommand> command = ArgumentCaptor.captor();
+        verify(restoreFoundBike).execute(command.capture());
+        assertThat(command.getValue())
+                .usingRecursiveComparison()
+                .isEqualTo(RestoreFoundBikeCommand.builder()
+                        .bikeNo("001-000124")
+                        .stationId(STATION)
+                        .memo("대여소 뒤편에서 발견")
+                        .adminId(ADMIN)
+                        .build());
+    }
+
+    @Test
+    @DisplayName("API-RNT-22 발견 대여소가 없거나 비었거나 메모가 500자를 넘으면 400이다")
+    void rejectsInvalidFinding() throws Exception {
+        for (String body : new String[] {
+            "{}",
+            "{\"stationId\":\" \"}",
+            "{\"stationId\":\"%s\"}".formatted("가".repeat(41)),
+            "{\"stationId\":\"%s\",\"memo\":\"%s\"}".formatted(STATION, "가".repeat(501))
+        }) {
+            find(body, TestNumbers.SEOUL)
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("RNT_INVALID_REQUEST"));
+        }
+        verifyNoInteractions(restoreFoundBike);
+    }
+
+    @Test
+    @DisplayName("R-RNT-13 다른 지자체의 관리자가 발견 처리를 하면 403으로 거절한다")
+    void rejectsFindingOfOtherTenantAdmin() throws Exception {
+        find("{\"stationId\":\"%s\"}".formatted(STATION), TestNumbers.DAEJEON)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("RNT_ACCESS_DENIED"));
+        verifyNoInteractions(restoreFoundBike);
+    }
+
+    @Test
+    @DisplayName("API-RNT-22 중앙 관리자가 발견 처리를 하면 403으로 거절한다")
+    void rejectsFindingOfCentralAdmin() throws Exception {
+        mvc.perform(post("/admin/rental/bikes/001-000124/findings")
+                        .with(TrustedRequests.fromGateway()
+                                .tenant(TestNumbers.SEOUL)
+                                .user(UserRole.CENTRAL_GENERAL, ADMIN))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stationId\":\"%s\"}".formatted(STATION)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("RNT_ACCESS_DENIED"));
+        verifyNoInteractions(restoreFoundBike);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "RNT_BIKE_NOT_FOUND,404",
+        "RNT_STATION_NOT_FOUND,404",
+        "RNT_BIKE_NOT_UNRECOVERED,409",
+        "RNT_TENANT_ENDED,409"
+    })
+    @DisplayName("API-RNT-22 발견 처리를 거절하면 명세의 오류 코드로 답한다")
+    void answersFindingErrors(RentalErrorCode code, int httpStatus) throws Exception {
+        when(restoreFoundBike.execute(any())).thenThrow(new BusinessException(code));
+
+        find("{\"stationId\":\"%s\"}".formatted(STATION), TestNumbers.SEOUL)
+                .andExpect(status().is(httpStatus))
+                .andExpect(jsonPath("$.code").value(code.name()));
+    }
+
+    private ResultActions find(String body, TenantId adminTenant) throws Exception {
+        return mvc.perform(post("/admin/rental/bikes/001-000124/findings")
+                .with(TrustedRequests.fromGateway()
+                        .tenant(TestNumbers.SEOUL)
+                        .user(UserRole.TENANT_GENERAL, ADMIN)
+                        .userTenant(adminTenant))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
     }
 
     private ResultActions send(String zone, String path) throws Exception {

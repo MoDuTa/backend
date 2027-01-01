@@ -20,6 +20,6 @@ public class RentalConfig {
                         CommonError.INVALID_REQUEST, RentalErrorCode.RNT_INVALID_REQUEST,
                         CommonError.INVALID_CURSOR, RentalErrorCode.RNT_INVALID_REQUEST,
                         CommonError.CALLER_NOT_ALLOWED, RentalErrorCode.RNT_ACCESS_DENIED,
-                        CommonError.TENANT_MISMATCH, RentalErrorCode.RNT_ACCESS_DENIED));
+                        CommonError.TENANT_MISMATCH, RentalErrorCode.RNT_TENANT_MISMATCH));
     }
 }

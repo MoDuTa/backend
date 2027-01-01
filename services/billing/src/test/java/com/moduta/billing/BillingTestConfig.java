@@ -263,6 +263,48 @@ public class BillingTestConfig {
             }
         }
 
+        /**
+         * 하루 전에 결제한 30일권 3만 원. 결제 뒤 7일 안에 쓰지 않았으면 전액을, 쓰기 시작했으면 남은 일수만큼 돌려받는다. 결제와 항목 번호는
+         * {@code PAY-이용권 번호}와 {@code ITEM-이용권 번호}다.
+         *
+         * @param expiresAt 있으면 한 번 쓴 이용권이다
+         */
+        public void addPaidPass(String passId, String userId, String tenantId, @Nullable OffsetDateTime expiresAt) {
+            addPass(passId, userId, tenantId, "ISSUED", expiresAt, START.minusDays(1));
+            jdbc.sql("""
+                    UPDATE pass
+                    SET product_name = '30일권', price = 30000, valid_days = 30, refund_window_days = 7,
+                        partial_refund = 'PRORATED', payment_id = 'PAY-' || pass_id, payment_item_id = 'ITEM-' || pass_id,
+                        paid_at = issued_at, started_at = expires_at - interval '30 days'
+                    WHERE pass_id = ?
+                    """).param(passId).update();
+            jdbc.sql("INSERT INTO member (user_id) VALUES (?) ON CONFLICT DO NOTHING")
+                    .param(userId)
+                    .update();
+        }
+
+        /** 결제한 이용권을 환불 중으로 바꾸고, {@code START}에 신청해 결과를 모르는 전액 환불을 만든다. */
+        public void addCheckingRefund(
+                String refundAttemptId, String passId, int checkCount, @Nullable OffsetDateTime nextCheckAt) {
+            jdbc.sql("UPDATE pass SET status = 'REFUNDING' WHERE pass_id = ?")
+                    .param(passId)
+                    .update();
+            jdbc.sql("""
+                    INSERT INTO pass_refund
+                        (refund_attempt_id, pass_id, user_id, tenant_id, request_key, payment_id, payment_item_id, amount,
+                         refund_rule, status, requested_at, check_count, next_check_at)
+                    SELECT :id, pass_id, user_id, tenant_id, 'K-' || :id, payment_id, payment_item_id, price, 'FULL',
+                           'CHECKING', :now, :checkCount, :nextCheckAt
+                    FROM pass WHERE pass_id = :passId
+                    """)
+                    .param("id", refundAttemptId)
+                    .param("passId", passId)
+                    .param("now", START)
+                    .param("checkCount", checkCount)
+                    .param("nextCheckAt", nextCheckAt)
+                    .update();
+        }
+
         /** 이용권이 이미 있는 회원의 전액 환불 요청 */
         public void addPassRefund(String refundAttemptId, String passId, String status) {
             jdbc.sql("""
@@ -332,6 +374,46 @@ public class BillingTestConfig {
                     .param("status", status)
                     .param("checkCount", checkCount)
                     .param("nextCheckAt", nextCheckAt)
+                    .update();
+        }
+
+        /** 청구 담당 계정의 사본 */
+        public void addOperator(String accountId, String status, long stateVersion) {
+            jdbc.sql("INSERT INTO billing_operator (account_id, status, state_version, synced_at) VALUES (?, ?, ?, ?)")
+                    .param(accountId)
+                    .param(status)
+                    .param(stateVersion)
+                    .param(START)
+                    .update();
+        }
+
+        /** 지자체 001의 회원 U1에게 {@code START}에 생긴, 담당자를 기다리는 확인 건 */
+        public void addCase(String caseId, String caseType, String targetType, String targetId) {
+            jdbc.sql("""
+                    INSERT INTO ops_case
+                        (case_id, case_type, handling, target_type, target_id, tenant_id, user_id, opened_at)
+                    VALUES (:caseId, :caseType, 'ASSIGN', :targetType, :targetId, '001', 'U1', :now)
+                    """)
+                    .param("caseId", caseId)
+                    .param("caseType", caseType)
+                    .param("targetType", targetType)
+                    .param("targetId", targetId)
+                    .param("now", START)
+                    .update();
+        }
+
+        /** 중앙 MASTER M1이 {@code START}에 배정한 것으로 바꾼다. 배정 변경 순서도 하나 오른다. */
+        public void assignCase(String caseId, String accountId, long stateVersion) {
+            jdbc.sql("""
+                    UPDATE ops_case
+                    SET assignee_id = :accountId, assignee_version = :stateVersion, assigned_by = 'M1',
+                        assigned_at = :now, assign_seq = assign_seq + 1
+                    WHERE case_id = :caseId
+                    """)
+                    .param("caseId", caseId)
+                    .param("accountId", accountId)
+                    .param("stateVersion", stateVersion)
+                    .param("now", START)
                     .update();
         }
 

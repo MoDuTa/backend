@@ -536,18 +536,29 @@ public class ReconcileDailyUsage {
         LocalDate oldestRetainedDate = batchDate.minusMonths(properties.uniqueUserRetentionMonths());
         boolean retentionExpired = targetDate.isBefore(oldestRetainedDate);
         int validCount = 0;
-        Map<ByteBuffer, byte[]> uniqueAnonKeys = new LinkedHashMap<>();
+        int withdrawnValidCount = 0;
+        Set<ByteBuffer> allPresentAnonKeys = new HashSet<>();
+        Map<ByteBuffer, byte[]> validAnonKeys = new LinkedHashMap<>();
         for (DailyRentalItem item : dedupedByRentalId.values()) {
+            String userId = item.userId();
+            byte[] hashedKey = null;
+            if (!retentionExpired && userId != null) {
+                // D-STT-22 1단계: isNoCharge가 참인 대여까지 포함해 비교용 익명 키를 계산한다.
+                hashedKey = anonKeyHasher.hash(userId);
+                allPresentAnonKeys.add(ByteBuffer.wrap(hashedKey));
+            }
             if (!item.noCharge()) {
                 validCount++;
-                if (!retentionExpired) {
-                    byte[] key = anonKeyHasher.hash(item.userId());
-                    uniqueAnonKeys.putIfAbsent(ByteBuffer.wrap(key), key);
+                if (userId == null) {
+                    withdrawnValidCount++;
+                } else if (hashedKey != null) {
+                    validAnonKeys.putIfAbsent(ByteBuffer.wrap(hashedKey), hashedKey);
                 }
             }
         }
 
         int finalValidCount = validCount;
+        int finalWithdrawnValidCount = withdrawnValidCount;
         Instant now = clock.instant();
         Boolean committed = transactionTemplate.execute(status -> {
             DailyLockRow locked = usageAggregateRepository.lockOrCreateDaily(tenantId, targetDate, now);
@@ -572,13 +583,31 @@ public class ReconcileDailyUsage {
             usageAggregateRepository.markUnconfirmedRentalsUncounted(tenantId, targetDate, reconId);
             int afterCount = usageAggregateRepository.countCountedReflectedRentals(tenantId, targetDate);
 
-            usageAggregateRepository.deleteDailyUsersForDate(tenantId, targetDate);
             Integer newUniqueUsers = null;
-            if (!retentionExpired) {
-                for (byte[] anonKey : uniqueAnonKeys.values()) {
+            if (retentionExpired) {
+                usageAggregateRepository.deleteDailyUsersForDate(tenantId, targetDate);
+            } else {
+                // D-STT-22 3~4단계: 목록에 나오지 않는 기존 키를 anon_key 순서로 탈퇴 유효 대여 수까지만 남기고 유효 대여 키를 반영한다.
+                List<byte[]> keptWithdrawnKeys = new ArrayList<>();
+                if (finalWithdrawnValidCount > 0) {
+                    List<byte[]> existingKeys = usageAggregateRepository.findDailyUsersOrdered(tenantId, targetDate);
+                    for (byte[] existingKey : existingKeys) {
+                        if (!allPresentAnonKeys.contains(ByteBuffer.wrap(existingKey))) {
+                            keptWithdrawnKeys.add(existingKey);
+                            if (keptWithdrawnKeys.size() == finalWithdrawnValidCount) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                usageAggregateRepository.deleteDailyUsersForDate(tenantId, targetDate);
+                for (byte[] keptKey : keptWithdrawnKeys) {
+                    usageAggregateRepository.insertDailyUserIfAbsent(tenantId, targetDate, keptKey);
+                }
+                for (byte[] anonKey : validAnonKeys.values()) {
                     usageAggregateRepository.insertDailyUserIfAbsent(tenantId, targetDate, anonKey);
                 }
-                newUniqueUsers = uniqueAnonKeys.size();
+                newUniqueUsers = keptWithdrawnKeys.size() + validAnonKeys.size();
             }
             usageAggregateRepository.overwriteUsageDaily(tenantId, targetDate, afterCount, newUniqueUsers, now);
             reconRepository.deletePending(tenantId, ReconRepository.KIND_RENTAL, targetDate);

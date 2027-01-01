@@ -64,6 +64,33 @@ class ExpireLookupChallengesIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-24 만료한 미확인·확인·소비·무효 요청의 설치 자료를 지우고 소비 기록과 한도를 유지한다")
+    void installationCleanup() {
+        db.sql("""
+                INSERT INTO phone_challenge(challenge_id,phone_key,phone_key_version,purpose,binding_hash,
+                  message_cipher,created_at,expires_at,verified_at,used_at,invalidated_at,installation_cipher,installation_nonces)
+                SELECT state,repeat('c',64),1,'RESET',repeat('d',64),
+                       CASE WHEN state='waiting' THEN decode('01'||repeat('ab',50),'hex') END,
+                       now()-interval '6 minutes',now()-interval '1 minute',
+                       CASE WHEN state IN ('verified','used') THEN now()-interval '5 minutes' END,
+                       CASE WHEN state='used' THEN now()-interval '4 minutes' END,
+                       CASE WHEN state='invalid' THEN now()-interval '4 minutes' END,
+                       decode('01'||repeat('dd',50),'hex'), '["synthetic"]'::jsonb
+                  FROM unnest(ARRAY['waiting','verified','used','invalid']) state
+                """).update();
+        expire.execute();
+        expire.execute();
+        assertThat(count("phone_challenge WHERE installation_cipher IS NOT NULL OR installation_nonces IS NOT NULL"))
+                .isZero();
+        assertThat(count("phone_challenge WHERE phone_key=repeat('c',64) AND message_cipher IS NULL"))
+                .isEqualTo(4);
+        assertThat(count("phone_challenge WHERE used_at IS NOT NULL")).isOne();
+        assertThat(count("phone_challenge WHERE challenge_id='waiting' AND invalidated_at IS NOT NULL"))
+                .isOne();
+        assertThat(count("cleanup_run WHERE completed_at IS NULL")).isZero();
+    }
+
+    @Test
     @DisplayName("F-ACC-24 E2 재처리 기록이 0건이어도 실제 파기 대상이 남으면 완료하지 않는다")
     void missingRetryRecords() {
         failProofs();

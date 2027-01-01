@@ -1,7 +1,9 @@
 package com.moduta.account;
 
 import static com.moduta.account.domain.AccountError.*;
+import static com.moduta.common.core.service.ServiceModule.INTEGRATION;
 import static com.moduta.common.web.testing.TrustedRequests.fromGateway;
+import static com.moduta.common.web.testing.TrustedRequests.fromService;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,6 +14,7 @@ import com.moduta.account.application.session.*;
 import com.moduta.account.application.signup.*;
 import com.moduta.account.domain.*;
 import com.moduta.account.infra.client.*;
+import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.core.user.UserRole;
 import com.moduta.common.web.user.CurrentUser;
@@ -103,6 +106,31 @@ abstract class CitizenPhoneSupport {
         jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 day' WHERE tenant_id='001'")
                 .update();
         citizen("alice", OLD);
+    }
+
+    void storeLegacyNumbers() {
+        for (var source : List.of("001", "002")) {
+            jdbc.sql("UPDATE migration_source SET legacy_member_cipher=? WHERE source_id=?")
+                    .params(data.seal("migration_source", source, "legacy_member_cipher", "member"), source)
+                    .update();
+        }
+    }
+
+    void endSeoul() {
+        storeLegacyNumbers();
+        jdbc.sql("UPDATE tenant_followup SET applied_no=17,latest_no=17,ended_at=now() WHERE tenant_id='001'")
+                .update();
+    }
+
+    void verifyGuidance(int version) throws Exception {
+        var body = new AcceptGuidance.Command(17, "ORG", "batch", version, "1", List.of("001"));
+        mvc.perform(post("/internal/account/migrations/guidance-lists")
+                        .with(fromService(INTEGRATION, new TenantId("001")).idempotencyKey("list-" + version))
+                        .header("X-Request-ID", "0193d4e7-1da0-7fa4-a501-f4c7b1632976")
+                        .contentType("application/json")
+                        .content(json.writeValueAsBytes(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isVerified").value(true));
     }
 
     String phone(String number) {

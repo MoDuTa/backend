@@ -19,6 +19,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 public class EventTestApplication {
 
     public static final EventType<Probe> PROBED = new EventType<>("EV-PRB-01", 1, Probe.class);
+    public static final EventType<Probe> URGENT = new EventType<>("EV-PRB-02", 1, Probe.class);
     public static final ErrorCode REJECTED = new FixedErrorCode("PRB_REJECTED", 409, "거절", false);
 
     public record Probe(String name, BigDecimal amount) {}

@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.pass;
 
+import com.moduta.billing.domain.CheckPlan;
 import com.moduta.billing.domain.copy.CurrentPolicy;
 import com.moduta.billing.domain.copy.PassProduct;
 import com.moduta.billing.domain.copy.PolicyVersion.PartialRefund;
@@ -59,8 +60,14 @@ public class PurchaseOrder {
     @Enumerated(EnumType.STRING)
     private @Nullable OrderCancelReason cancelReason;
 
+    /** 결과를 payment에 다시 확인한 횟수. 결제 번호를 받으면 0부터 다시 센다. */
+    private int checkCount;
+
     /** F-BIL-21이 payment에 다시 확인할 시각. 결제 대기일 때만 있다. */
     private @Nullable OffsetDateTime nextCheckAt;
+
+    /** 확인이 오래 걸린다고 ROOT에 알린 시각. 한 번만 알린다 */
+    private @Nullable OffsetDateTime opsAlertedAt;
 
     /**
      * 지금 시행 중인 조건으로 주문을 만든다. 0원이면 결제할 것이 없어 바로 완료다(D-BIL-03).
@@ -115,5 +122,17 @@ public class PurchaseOrder {
     /** 결제 번호를 아직 모르면 처음 온 번호를 이 주문의 결제로 본다. */
     public boolean canBePaidBy(String otherPaymentId) {
         return paymentId == null || paymentId.equals(otherPaymentId);
+    }
+
+    /** 지금 확인하면 그 뒤를 어떻게 할지. 결제 번호를 받을 때까지는 간격을 늘리지 않는다(D-BIL-24). */
+    public CheckPlan planCheck(OffsetDateTime checkedAt) {
+        return paymentId == null
+                ? CheckPlan.everyRound(checkCount + 1, requestedAt, checkedAt)
+                : CheckPlan.widening(checkCount + 1, requestedAt, checkedAt);
+    }
+
+    /** 알릴 때가 됐는데 아직 ROOT에 알리지 않았는지(F-BIL-21 E2) */
+    public boolean isAlertDue(OffsetDateTime checkedAt) {
+        return opsAlertedAt == null && planCheck(checkedAt).needsAlert();
     }
 }
