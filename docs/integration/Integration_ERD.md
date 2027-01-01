@@ -341,6 +341,8 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 
 전환 대상이 없으면 정책·회원 준비와 계정·권리 재개를 생략한다. 대상 미확인 시 예약은 실행 허가를 뜻하지 않는다. 실행자는 해당 작업의 선행 조건, 최신 상태와 기처리 결과를 다시 확인한다.
 
+준비·활성 시 자산 대조는 현재 지역의 유효한 자산 설정별로 완료 목록 접수 결과와 정정 이력의 마지막 제출을 확인한다. 설정이나 접수 근거가 없거나 유효한 미접수 거절 기록이 남아 있으면 완료로 보지 않는다. 게시 기록에 따른 재통지는 자료 준비 작업이 맡는다. 활성 시에는 아직 반영되지 않은 제출 중 실행 시각이 된 건만 기존 작업 번호로 결과를 조회하고 빠진 묶음을 보충한다. 수동 보류와 기존 재시도 간격은 유지하며, 최종 반영 결과가 확인된 뒤에만 예약 완료 시각을 기록한다.
+
 ### 3.2 source_config
 
 | 컬럼 | 타입 | NULL | 기본값 | 뜻 | 쓰는 기능 |
@@ -1504,7 +1506,7 @@ Station·Bike의 발급 번호와 최초 저장 결과는 이관 건에 대한 �
 
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
-| 새 업무를 도입할 때 `requeueImplemented()`에 해당 단계와 지자체 상태 조건을 추가한다. F-ITG-15 정기 실행에서 Integration이 완전히 구현된 단계만 재개한다(현재 종료 후 STOP_REGISTRATION과 CHECK_SENT_ASSETS). TENANT 작업 중 PAUSED이고 마지막 `recovery_history.result_code`가 UNSUPPORTED인 건만 대상으로 현재 적용 번호·실행 조건·미완료 여부를 재검증한 뒤 재예약한다. 충돌·전송 자격 소멸을 뜻하는 ITG_RECOVERY_STOPPED만으로 판단하지 않는다. | recovery_task, recovery_history, tenant_followup | Integration·운영 | 각 업무 도입 전 |
+| 새 업무를 도입할 때 `requeueImplemented()`에 해당 단계와 지자체 상태 조건을 추가한다. F-ITG-15 정기 실행에서 Integration이 완전히 구현된 단계만 재개한다(준비 시 CHECK_ASSETS, 활성 시 FILL_MISSING, 종료 후 STOP_REGISTRATION과 CHECK_SENT_ASSETS). TENANT 작업 중 PAUSED이고 마지막 `recovery_history.result_code`가 UNSUPPORTED인 건만 대상으로 현재 적용 번호·실행 조건·미완료 여부를 재검증한 뒤 재예약한다. 충돌·전송 자격 소멸을 뜻하는 ITG_RECOVERY_STOPPED만으로 판단하지 않는다. | recovery_task, recovery_history, tenant_followup | Integration·운영 | 각 업무 도입 전 |
 | 철회 정정본 제공 기한과 기존 기관 접수 종료 뒤 철회 접수 창구·본인 확인·전달 절차는? REVOKED 정정본·반영분 유지·미전송분 파기·처리 종료는 확정이다. | `migration_member` · D-ITG-47 | 기존 기관·Account·승계 서비스 | 회원 자료 수집 전 |
 | 종료 확정본의 빠진 회원 사유 목록(`DROPPED`)을 어떤 형식으로 받을까? 등록 응답을 잃은 회원이 빠졌을 때 종료 요청의 `NOT_FOUND`는 어떻게 닫을까? | `migration_file`, `transfer_request` · API-ACC-93 | 기존 기관·Account | 회원 자료 수집 전 |
 | Account 최신 EV-ACC-12·13·14 및 API-ACC-62·93·94의 통합 시험은? 필드·경로는 제공자 원본을 따른다. | `member_origin`·`migration_member` · EV-ACC-12·13·14, API-ACC-62 | Account·인프라 | 실자료 연동 전 |

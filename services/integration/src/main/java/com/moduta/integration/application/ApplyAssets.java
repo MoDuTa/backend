@@ -22,6 +22,7 @@ public class ApplyAssets {
     private final TenantRecoveryAlerts alerts;
     private final TransactionTemplate tx;
     private final AssetPermission permission;
+    private final com.moduta.integration.domain.AssetReconciliationRepository reconciliation;
     private final BusinessNumbers numbers;
     private final JsonMapper json;
     private final StationAssetGateway station;
@@ -35,7 +36,8 @@ public class ApplyAssets {
             int count,
             long seq,
             boolean readOnly,
-            OffsetDateTime lease) {}
+            OffsetDateTime lease,
+            long followupApplied) {}
 
     private record Input(String id, int line, String key, JsonNode values, String status, long seq, String issued) {}
 
@@ -44,7 +46,19 @@ public class ApplyAssets {
     }
 
     public void execute(String id) {
-        var claim = Objects.requireNonNull(tx.execute(t -> claim(id)));
+        processClaim(id, 0);
+    }
+
+    void fillMissing(String id, long applied) {
+        processClaim(id, applied);
+    }
+
+    private void processClaim(String id, long applied) {
+        var claim = Objects.requireNonNull(tx.execute(t -> {
+            if (applied > 0 && !reconciliation.lockEligible(permission.region(), id, applied))
+                return Optional.<Work>empty();
+            return claim(id, applied);
+        }));
         if (claim.isEmpty()) return;
         var w = claim.get();
         try {
@@ -183,7 +197,7 @@ where submission_id=? and exists(select from tenant_state where singleton_id=1 a
                 .single()) return;
         long change = permission.refresh();
         tx.executeWithoutResult(t -> {
-            permission.lock(change);
+            lockPermission(w, change);
             lock(w);
             if (db.sql("""
 select exists(select from asset_batch where stage_id=:stage and batch_no in (:missing) and accepted_at is not null)
@@ -226,7 +240,7 @@ where stage_id=? returning progress_at<=clock_timestamp()-interval '1 hour'
         });
     }
 
-    private Optional<Work> claim(String id) {
+    private Optional<Work> claim(String id, long applied) {
         var lease = db.sql("""
  update asset_submission set status=case when status='HELD' then 'HELD' else 'APPLYING' end,job_id=coalesce(job_id,?),next_attempt_at=clock_timestamp()+interval '5 minutes'
  where submission_id=? and (status in ('READY','APPLYING') or (status='HELD' and next_attempt_at is not null)) and (next_attempt_at is null or next_attempt_at<=now()) returning next_attempt_at
@@ -248,10 +262,17 @@ where stage_id=? returning progress_at<=clock_timestamp()-interval '1 hour'
                         r.getInt(4),
                         r.getLong(5),
                         r.getBoolean(6),
-                        lease.get()))
+                        lease.get(),
+                        applied))
                 .single();
         require(work.count > 0);
         return Optional.of(work);
+    }
+
+    private void lockPermission(Work w, long change) {
+        permission.lock(change);
+        if (w.followupApplied > 0 && !reconciliation.lockEligible(permission.region(), w.id, w.followupApplied))
+            throw new IllegalStateException("활성 전환 자산 보충 조건 변경");
     }
 
     private void lock(Work w) {
@@ -537,7 +558,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
                 var body = batch(w, chunk, n, total);
                 String hash = ReceiveAssets.digest(json.writeValueAsBytes(body));
                 boolean prepared = Boolean.TRUE.equals(tx.execute(t -> {
-                    permission.lock(change);
+                    lockPermission(w, change);
                     lock(w);
                     var batchId = db.sql("""
  insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) values(?,?,?,?,?,clock_timestamp())
@@ -732,7 +753,7 @@ update asset_submission a set status=case when exists(select from asset_stage s 
         if (!resumePending(w, true)) return;
         long change = permission.refresh();
         tx.executeWithoutResult(t -> {
-            permission.lock(change);
+            lockPermission(w, change);
             lock(w);
             if (!resumePending(w, true)) return;
             require(db.sql(
@@ -774,7 +795,7 @@ select exists(select from asset_resume x join asset_stage s using(stage_id)
         body.set("sourceKeys", json.valueToTree(keys));
         long change = permission.refresh();
         tx.executeWithoutResult(t -> {
-            permission.lock(change);
+            lockPermission(w, change);
             lock(w);
             require(resumePending(w, false));
             db.sql(

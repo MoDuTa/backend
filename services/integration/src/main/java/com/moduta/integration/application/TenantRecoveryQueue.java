@@ -55,8 +55,13 @@ select r.task_id from recovery_task r
 join tenant_followup f on r.target_ref=f.applied_no::text and r.step_code=f.task
 join tenant_state t on t.singleton_id=1 and t.applied_no=f.applied_no
 where r.target_kind='TENANT' and r.status='PAUSED' and r.reason_code='ITG_RECOVERY_STOPPED'
-and f.completed_at is null and t.status='ENDED'
-and (f.task='CHECK_SENT_ASSETS' or (f.task='STOP_REGISTRATION' and t.decision_flags->>'isAssetRegistrationAllowed'='false'))
+and f.completed_at is null and (
+ (t.status='ENDED' and (f.task='CHECK_SENT_ASSETS' or
+    (f.task='STOP_REGISTRATION' and t.decision_flags->>'isAssetRegistrationAllowed'='false')))
+ or (((t.status='READY' and f.task='CHECK_ASSETS') or (t.status='ACTIVE' and f.task='FILL_MISSING'))
+    and t.decision_flags->>'isAssetRegistrationAllowed'='true'
+    and not coalesce(t.scheduled_status='ENDED' and t.scheduled_at<=clock_timestamp(),false))
+)
 and (select h.result_code from recovery_history h where h.task_id=r.task_id
 order by h.occurred_at desc,h.history_id desc limit 1)='UNSUPPORTED'
 order by r.task_id for update of r,f skip locked for share of t skip locked
