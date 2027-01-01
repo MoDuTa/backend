@@ -631,6 +631,9 @@ Authorization: Bearer <access-token>
 - 나머지 여덟 역할의 열람 범위(안, 기획·운영 협의 전)는 다음과 같다. `audience.roles`가 비어 있거나 본인 역할을 포함해야 한다. 지자체 관리자·배송기사는 전국 공지와 소속 지역이 대상인 공지만 본다. 시민·중앙 관리자·ROOT·청구 운영 담당자는 소속으로 거르지 않는다. 중요 공지의 개인 발송 대상 여부는 열람 조건이 아니다.
 - 운영 공지는 `audience.tenantIds` 전체, 지자체 정책은 저장한 지자체 번호로 지역을 확인한다. 지역 필터를 주면 해당 지역을 명시한 공지만 남기고 전국·플랫폼 약관은 제외한다. 여러 지역에 걸친 공지도 한 번만 주고, 중복된 지역 번호를 제외한 뒤 단일·복수 지역을 구분한다(안).
 - 게시 시각 내림차순, 같은 시각은 공지 번호 오름차순이다. 다음 쪽에서도 종류·지역 필터와 요청자의 역할·소속이 같아야 한다.
+- 커서의 게시 시각은 UTC 기준 `-4713-11-24T00:00:00Z`부터 `+294276-12-31T23:59:59.999999Z`까지 양 끝을 포함한다. PostgreSQL `timestamptz` 범위를 벗어나면 조회 전에 거절한다.
+- 알림 목록(API-NTF-06)처럼 정의하지 않은 쿼리(예: `?_=1`)는 무시하고 커서 조건에도 넣지 않는다(안). 아래 네 쿼리는 각각 한 번만 보낼 수 있고 빈 값과 공백만 있는 값은 거절한다.
+- 목록과 본문 모두 기존 `tenantId`를 유지하고 `tenantIds`를 항상 포함한다(안). 앱·웹은 배열이 비어 있을 때만 전국으로 표시한다. `tenantId`만으로는 전국과 복수 지역을 구분할 수 없다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -648,7 +651,7 @@ Authorization: Bearer <access-token>
 | 200 | data[].noticeType | string | N | `GENERAL` 일반 운영, `IMPORTANT` 중요 운영, `TERMS` 플랫폼 약관, `POLICY` 지자체 운영 정책 |
 | 200 | data[].title | string | N | 제목 |
 | 200 | data[].tenantId | string | Y | 단일 지역 번호. 전국·플랫폼 약관·복수 지역은 null(안) |
-| 200 | data[].tenantIds | string[] | N | 복수 지역일 때만 포함. 대상 지자체 번호 전체(안) |
+| 200 | data[].tenantIds | string[] | N | 전국·플랫폼 약관은 `[]`, 단일 지역은 한 개, 복수 지역은 중복 없는 대상 지자체 번호 전체(안) |
 | 200 | data[].postedAt | string | N | 게시 시각 |
 | 200 | data[].effectiveAt | string | Y | 약관·정책의 시행 시각. 운영 공지는 null |
 | 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
@@ -656,7 +659,7 @@ Authorization: Bearer <access-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | NTF_INVALID_REQUEST | 커서·크기·종류·지자체 번호 오류, account 운영 담당자의 지역 필터 지정(D-NTF-54), 지자체 관리자·배송기사의 지역 필터 지정(안) | — |
+| 400 | NTF_INVALID_REQUEST | 정의된 쿼리의 중복·빈 값·형식 오류, 커서의 게시 시각 범위 초과 또는 조회 조건 불일치, 크기·종류·지자체 번호 오류, account 운영 담당자의 지역 필터 지정(D-NTF-54), 지자체 관리자·배송기사의 지역 필터 지정(안) | — |
 
 - 로그인 전과 세션 만료 뒤에는 Gateway가 401로 막아 목록·제목·본문이 나가지 않는다(F-NTF-05 E3, NF-NTF-40). 권한이 없는 공지는 오류 없이 목록에서 빠진다(F-NTF-05 E3).
 
@@ -673,7 +676,26 @@ Authorization: Bearer <access-token>
       "noticeType": "IMPORTANT",
       "title": "12월 20일 02시~04시 대여·반납 중단 안내",
       "tenantId": "001",
+      "tenantIds": ["001"],
       "postedAt": "2026-12-19T10:00:00+09:00",
+      "effectiveAt": null
+    },
+    {
+      "noticeId": "0193d4e7-1da0-7fa4-a501-f4c7b1637202",
+      "noticeType": "GENERAL",
+      "title": "두 지역의 대여소 정비 안내",
+      "tenantId": null,
+      "tenantIds": ["001", "002"],
+      "postedAt": "2026-12-19T09:00:00+09:00",
+      "effectiveAt": null
+    },
+    {
+      "noticeId": "0193d4e7-1da0-7fa4-a501-f4c7b1637203",
+      "noticeType": "GENERAL",
+      "title": "전국 고객센터 운영 시간 안내",
+      "tenantId": null,
+      "tenantIds": [],
+      "postedAt": "2026-12-19T08:00:00+09:00",
       "effectiveAt": null
     }
   ],
@@ -702,7 +724,7 @@ Authorization: Bearer <access-token>
 | 200 | data.title | string | N | 제목 |
 | 200 | data.body | string | N | 본문. 약관·정책 공지는 변경 요약 |
 | 200 | data.tenantId | string | Y | 단일 지역 번호. 전국·플랫폼 약관·복수 지역은 null(안) |
-| 200 | data.tenantIds | string[] | N | 복수 지역일 때만 포함. 대상 지자체 번호 전체(안) |
+| 200 | data.tenantIds | string[] | N | 목록과 같은 배열을 항상 포함(안) |
 | 200 | data.postedAt | string | N | 게시 시각 |
 | 200 | data.effectiveAt | string | Y | 약관·정책의 시행 시각 |
 | 200 | data.documentRef | string | Y | 약관·정책 원문 참조. policy의 공개 열람에서 그 버전을 찾는 값 |
@@ -727,6 +749,7 @@ Authorization: Bearer <access-token>
     "title": "12월 20일 02시~04시 대여·반납 중단 안내",
     "body": "시스템 점검으로 해당 시간에 대여와 반납이 중단됩니다.",
     "tenantId": "001",
+    "tenantIds": ["001"],
     "postedAt": "2026-12-19T10:00:00+09:00",
     "effectiveAt": null,
     "documentRef": null,
@@ -734,6 +757,14 @@ Authorization: Bearer <access-token>
   }
 }
 ```
+
+위 목록에서 각 공지를 열었을 때 본문 `data`의 지역 필드 예시(안)
+
+| 공지 | `tenantId` | `tenantIds` |
+|---|---|---|
+| 대여·반납 중단(단일) | `"001"` | `["001"]` |
+| 대여소 정비(복수) | `null` | `["001", "002"]` |
+| 고객센터 운영 시간(전국) | `null` | `[]` |
 
 <a id="api-ntf-13" name="api-ntf-13"></a>
 
@@ -1201,7 +1232,8 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | 지자체 MASTER나 ROOT까지 일반·중요 공지 작성 권한을 확대할지 검토한다. 현재 RT-GWY-81은 중앙 MASTER만 허용 | API-NTF-13·14 | 기획·운영 | 권한 확대 검토 시 |
 | [제안] 웹 접속 등록 후 5초 폴링과 30초 무응답 종료 기준을 부하 시험으로 검토한다 | API-NTF-09·10 | 프론트 | 웹 구현 전 |
 | 앱에서 계정 전환 시에도 `revision`을 유지하는 방법과 `deviceId`의 형식 | API-NTF-01~03 | 한일, 앱 | 앱 구현 전 |
-| account 운영 담당자를 제외한 여덟 역할의 열람 범위와 지역 필터, 복수 지역의 `tenantIds` 응답(2.11·2.12 안), 발송 범위의 '영향받는 서비스'를 `sources`로 받는 형식 | API-NTF-11~13 | 한일, 기획·운영 | 공지 화면 설계 전 |
+| account 운영 담당자를 제외한 여덟 역할의 열람 범위와 지역 필터, 발송 범위의 '영향받는 서비스'를 `sources`로 받는 형식 | API-NTF-11~13 | 한일, 기획·운영 | 공지 화면 설계 전 |
+| 미정의 쿼리를 무시할지, `tenantId`를 유지하면서 `tenantIds`를 항상 주고 앱·웹의 지역 표시를 배열 기준으로 전환할지(2.11·2.12 안) | API-NTF-11·12 | 한일, 앱·웹, 기획·운영 | 공지 화면 설계 전 |
 | 알림을 열 때의 연결 화면. 화면 경로를 주지 않고 발신 서비스·종류·업무 번호만 줌. 종류별 화면은 앱·웹이 정함(기능명세서 5.2 업무별 연결 화면) | API-NTF-06·08 | 앱·웹, 각 업무 담당 | 화면 설계 때 |
 | [제안] 4.2의 제공 서비스별 대상 범위와 5.5의 묶음 회신 번호·항목·누락 복구를 정한다 | EV-NTF-02 | Rental·Billing·FieldOps·Account | 중요 공지 구현 전 |
 | 발송 유효 시각의 값. 운영 중지·종료 안내는 rental·billing 모두 72시간(안), 그 밖의 24시간(안), field-ops 30분(안), mileage 예산 알림의 다음 달 1일(안) | EV-RNT-07, EV-BIL-03, EV-MIL-02, EV-RPT-01~04, EV-FOP-03 | 기획·운영, 각 발행 담당 | 발송 시험 전 |
