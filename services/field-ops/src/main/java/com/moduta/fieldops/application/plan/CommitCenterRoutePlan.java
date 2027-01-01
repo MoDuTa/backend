@@ -153,7 +153,7 @@ public class CommitCenterRoutePlan {
             String driverId,
             String sessionId,
             @Nullable OffsetDateTime appliedScheduledDepartureAt,
-            int workingCount,
+            int maxWorkingSeq,
             List<OrderedSlot> orderedSlots,
             List<OpenVisitRow> obsoleteVisits,
             @Nullable String oldFirstPlannedVisitId,
@@ -306,13 +306,55 @@ public class CommitCenterRoutePlan {
         int assignedVisitCount = 0;
         int alertCount = 0;
 
-        // 3. 기사별 반영 계획 준비 (종료 세션 및 잔량 변동 신규 대여소로 영향받는 경로는 제외해 기존 계획 보존)
+        // 3. 기사별 반영 계획 준비: 종료 세션·잔량 변동 신규 정차 기사 제외 시 관련 대여소를 preservedStations에 고정점 전파
+        Set<String> skippedDrivers = new HashSet<>();
+        boolean propagated = true;
+        while (propagated) {
+            propagated = false;
+            for (ValidatedDriverRoute route : command.routes()) {
+                String driverId = route.driverId();
+                if (skippedDrivers.contains(driverId)) {
+                    continue;
+                }
+                String expectedSession = command.sessionIdByDriver().get(driverId);
+                String liveSession = activeSessionByDriver.get(driverId);
+                List<OpenVisitRow> driverVisits = visitsByDriver.getOrDefault(driverId, List.of());
+                Set<String> existingDriverStations = new HashSet<>();
+                for (OpenVisitRow v : driverVisits) {
+                    if (v.stationId() != null) {
+                        existingDriverStations.add(v.stationId());
+                    }
+                }
+                boolean sessionInvalid =
+                        expectedSession == null || liveSession == null || !expectedSession.equals(liveSession);
+                boolean hasAffectedNewStation = route.visits().stream()
+                        .anyMatch(v -> v.placeType() == PlaceType.STATION
+                                && v.stationId() != null
+                                && preservedStations.contains(v.stationId())
+                                && !existingDriverStations.contains(v.stationId()));
+                if (sessionInvalid || hasAffectedNewStation) {
+                    skippedDrivers.add(driverId);
+                    propagated = true;
+                    if (!sessionInvalid) {
+                        preservedStations.addAll(existingDriverStations);
+                        for (ValidatedVisit v : route.visits()) {
+                            if (v.placeType() == PlaceType.STATION && v.stationId() != null) {
+                                preservedStations.add(v.stationId());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         List<DriverPlanContext> contexts = new ArrayList<>();
         for (ValidatedDriverRoute route : command.routes()) {
             String driverId = route.driverId();
-            String expectedSession = command.sessionIdByDriver().get(driverId);
+            if (skippedDrivers.contains(driverId)) {
+                continue;
+            }
             String liveSession = activeSessionByDriver.get(driverId);
-            if (expectedSession == null || liveSession == null || !expectedSession.equals(liveSession)) {
+            if (liveSession == null) {
                 continue;
             }
 
@@ -320,12 +362,8 @@ public class CommitCenterRoutePlan {
             List<OpenVisitRow> workingVisits = new ArrayList<>();
             List<OpenVisitRow> fixedPlannedVisits = new ArrayList<>();
             List<OpenVisitRow> replaceablePlanned = new ArrayList<>();
-            Set<String> existingDriverStations = new HashSet<>();
 
             for (OpenVisitRow v : driverVisits) {
-                if (v.stationId() != null) {
-                    existingDriverStations.add(v.stationId());
-                }
                 if ("WORKING".equals(v.status())) {
                     workingVisits.add(v);
                 } else if ("MANUAL".equals(v.origin())
@@ -338,20 +376,13 @@ public class CommitCenterRoutePlan {
                 }
             }
 
-            // 새 노선에 포함되었으나 기존에 이 기사가 맡지 않던 대여소의 잔량 P가 바뀌었다면,
-            // 중간 정차 누락으로 후속 적재 제약이 깨질 수 있으므로 이 기사 노선은 이번 회차에 덮어쓰지 않는다(T08 7.2절).
-            boolean hasAffectedNewStation = route.visits().stream()
-                    .anyMatch(v -> v.placeType() == PlaceType.STATION
-                            && v.stationId() != null
-                            && preservedStations.contains(v.stationId())
-                            && !existingDriverStations.contains(v.stationId()));
-            if (hasAffectedNewStation) {
-                continue;
-            }
-
             workingVisits.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
             fixedPlannedVisits.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
             replaceablePlanned.sort(Comparator.comparingInt(OpenVisitRow::visitSeq));
+            int maxWorkingSeq = workingVisits.stream()
+                    .mapToInt(OpenVisitRow::visitSeq)
+                    .max()
+                    .orElse(0);
 
             Set<String> workingStations = new HashSet<>();
             for (OpenVisitRow w : workingVisits) {
@@ -406,14 +437,20 @@ public class CommitCenterRoutePlan {
                 orderedSlots.add(new PlannedVisitSlot(v, reused));
             }
 
-            // 새 노선에 등장하지 않은 보존 방문(예: 수동 방문, 처리 중 스캔 방문)은 원래 visit_seq 위치에 삽입
+            // 새 노선에 등장하지 않은 보존 방문(수동·처리 중 스캔 등)은 남아 있는 기존 방문끼리의 상대 visit_seq 순서에 맞춰 삽입
             for (OpenVisitRow fixed : fixedPlannedVisits) {
                 if (placedFixedVisitIds.contains(fixed.visitId())) {
                     continue;
                 }
-                int targetIndex =
-                        Math.max(0, Math.min(fixed.visitSeq() - workingVisits.size() - 1, orderedSlots.size()));
-                orderedSlots.add(targetIndex, new FixedVisitSlot(fixed));
+                int insertAt = orderedSlots.size();
+                for (int i = 0; i < orderedSlots.size(); i++) {
+                    Integer existingSeq = existingSeqOf(orderedSlots.get(i));
+                    if (existingSeq != null && existingSeq > fixed.visitSeq()) {
+                        insertAt = i;
+                        break;
+                    }
+                }
+                orderedSlots.add(insertAt, new FixedVisitSlot(fixed));
                 placedFixedVisitIds.add(fixed.visitId());
             }
 
@@ -437,15 +474,16 @@ public class CommitCenterRoutePlan {
                     driverId,
                     liveSession,
                     route.appliedScheduledDepartureAt(),
-                    workingVisits.size(),
+                    maxWorkingSeq,
                     orderedSlots,
                     obsoleteVisits,
                     oldFirstPlannedVisitId,
                     newFirstStationId));
         }
 
-        // 4-0. 기사 간 재배정 시 기존 task_id 유지를 위해 폐기 방문의 AUTO 작업을 인계 후보 풀에 등록
+        // 4-0. 기사 간 재배정 시 기존 task_id 유지를 위해 폐기 방문과 재사용 방문에서 빠지는 AUTO 작업을 인계 후보 풀에 등록
         Map<StationWorkKey, Deque<TransferCandidate>> transferPoolByKey = new HashMap<>();
+        Set<String> removedReusedTaskIds = new HashSet<>();
         for (DriverPlanContext ctx : contexts) {
             for (OpenVisitRow obsolete : ctx.obsoleteVisits()) {
                 boolean isFirstObsolete = obsolete.visitId().equals(ctx.oldFirstPlannedVisitId());
@@ -460,6 +498,26 @@ public class CommitCenterRoutePlan {
                                         k -> new ArrayDeque<>())
                                 .addLast(new TransferCandidate(
                                         ot, ctx.driverId(), isDestChange, ctx.newFirstStationId()));
+                    }
+                }
+            }
+            for (OrderedSlot slot : ctx.orderedSlots()) {
+                if (!(slot instanceof PlannedVisitSlot pslot) || pslot.reusedVisit() == null) {
+                    continue;
+                }
+                Set<String> nextTypes = new HashSet<>();
+                for (ValidatedTask vt : pslot.visit().tasks()) {
+                    nextTypes.add(vt.workType().name());
+                }
+                for (OpenTaskRow et :
+                        tasksByVisit.getOrDefault(pslot.reusedVisit().visitId(), List.of())) {
+                    if ("AUTO".equals(et.origin()) && et.stationId() != null && !nextTypes.contains(et.workType())) {
+                        removedReusedTaskIds.add(et.taskId());
+                        transferPoolByKey
+                                .computeIfAbsent(
+                                        new StationWorkKey(et.stationId(), TaskWorkType.valueOf(et.workType())),
+                                        k -> new ArrayDeque<>())
+                                .addLast(new TransferCandidate(et, ctx.driverId(), false, null));
                     }
                 }
             }
@@ -514,9 +572,12 @@ public class CommitCenterRoutePlan {
         }
 
         // 4-1. 1단계(전체 기사 공통): 모든 제거 대상 PENDING task_bike 일괄 해제 + 폐기 방문·미인계 작업 취소
-        // (1) 재사용 BROKEN_RECOVER 작업에서 빠질 자전거 선해제
+        // (1) 재사용 BROKEN_RECOVER 작업에서 빠질 자전거 및 재사용 방문에서 제거되는 작업의 자전거 선해제
         for (Map.Entry<String, List<String>> entry : reusedBrokenTargetBikes.entrySet()) {
             releaseRemovedBikes(entry.getKey(), entry.getValue(), now);
+        }
+        for (String removedTaskId : removedReusedTaskIds) {
+            releasePendingBikes(removedTaskId, now);
         }
         // (2) 미배정 AUTO 작업이 잡고 있던 자전거 중 이번 회차에 배정될 자전거 선해제
         if (!allPhase2BikeNos.isEmpty()) {
@@ -596,7 +657,7 @@ public class CommitCenterRoutePlan {
 
         // 4-2. 2단계(전체 기사 공통): 상대 순서에 맞춰 visit_seq 갱신, 방문 삽입/재사용, 작업 인계·갱신·신규 및 task_bike 동기화
         for (DriverPlanContext ctx : contexts) {
-            int nextSeq = ctx.workingCount();
+            int nextSeq = ctx.maxWorkingSeq();
             for (int slotIdx = 0; slotIdx < ctx.orderedSlots().size(); slotIdx++) {
                 nextSeq++;
                 OrderedSlot slot = ctx.orderedSlots().get(slotIdx);
@@ -734,8 +795,11 @@ public class CommitCenterRoutePlan {
                     TransferCandidate transfer =
                             matchedTransferBySlotTaskKey.get(slotTaskKey(ctx.driverId(), slotIdx, workType));
                     if (transfer != null
-                            && transfer.task().visitId() != null
-                            && canceledObsoleteVisitIds.contains(transfer.task().visitId())) {
+                            && ((transfer.task().visitId() != null
+                                            && canceledObsoleteVisitIds.contains(
+                                                    transfer.task().visitId()))
+                                    || removedReusedTaskIds.contains(
+                                            transfer.task().taskId()))) {
                         OpenTaskRow ot = transfer.task();
                         int newAssignedQty = ot.doneQty() + task.quantity();
                         long nextAssignSeq = ot.assignSeq() + 1L;
@@ -865,10 +929,12 @@ public class CommitCenterRoutePlan {
                     }
                 }
 
-                // 기존 방문에 남아 있던 불필요 AUTO 작업 유형 취소 + 해제 알림
+                // 기존 방문에 남아 있던 불필요 AUTO 작업 유형 취소 + 해제 알림(타 기사로 인계된 작업은 제외)
                 if (existing != null) {
                     for (OpenTaskRow et : tasksByVisit.getOrDefault(existing.visitId(), List.of())) {
-                        if (!keptTaskTypes.contains(et.workType()) && "AUTO".equals(et.origin())) {
+                        if (!keptTaskTypes.contains(et.workType())
+                                && "AUTO".equals(et.origin())
+                                && !transferredTaskIds.contains(et.taskId())) {
                             long taskAssignSeq = et.assignSeq() + 1L;
                             jdbc.sql("""
                                     update visit_task
@@ -1214,6 +1280,14 @@ public class CommitCenterRoutePlan {
 
     private static String visitMatchKey(String placeType, @Nullable String stationId) {
         return placeType + ":" + (stationId != null ? stationId : "");
+    }
+
+    private static @Nullable Integer existingSeqOf(OrderedSlot slot) {
+        if (slot instanceof FixedVisitSlot f) {
+            return f.existingVisit().visitSeq();
+        }
+        OpenVisitRow reused = ((PlannedVisitSlot) slot).reusedVisit();
+        return reused != null ? reused.visitSeq() : null;
     }
 
     private static String slotTaskKey(String driverId, int slotIdx, String workType) {

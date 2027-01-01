@@ -645,6 +645,224 @@ class CommitCenterRoutePlanIntegrationTest {
         assertThat(d2PendingBikes).isEqualTo(2L);
     }
 
+    @Test
+    @DisplayName("F-FOP-09: 재사용 방문에서 빠진 작업의 task_id·자전거 인계, 완료/작업 중 방문 뒤 visit_seq 순서 유지, 건너뛴 기사 고정점 전파를 검증한다")
+    void verifiesReusedVisitTaskTransferCompletedVisitOrderAndFixedPointSkipPropagation() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+
+        // 1) 재사용 방문에서 작업 유형 하나(BROKEN_RECOVER)만 타 기사로 이동할 때 task_id·assign_seq·PENDING 자전거 유지
+        var init = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                0L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(),
+                Map.of(S2, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(DRIVER_1, List.of()),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S2,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(
+                                                new ValidatedTask("d2-c", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()),
+                                                new ValidatedTask(
+                                                        "d2-b",
+                                                        TaskWorkType.BROKEN_RECOVER,
+                                                        1,
+                                                        2,
+                                                        List.of("001-000501"))))))),
+                List.of()));
+        assertThat(init.status()).isEqualTo(CommitStatus.COMMITTED);
+        String originalBrokenTaskId = jdbc.sql(
+                        "select task_id from visit_task where station_id = ? and work_type = 'BROKEN_RECOVER' and status = 'OPEN'")
+                .param(S2)
+                .query(String.class)
+                .single();
+
+        var handoff = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                1L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(
+                        new StationWorkKey(S2, TaskWorkType.NORMAL_COLLECT), 5,
+                        new StationWorkKey(S2, TaskWorkType.BROKEN_RECOVER), 1),
+                Map.of(S2, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S2,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "d1-b", TaskWorkType.BROKEN_RECOVER, 1, 2, List.of("001-000501")))))),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S2,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "d2-c", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of())))))),
+                List.of()));
+        assertThat(handoff.status()).isEqualTo(CommitStatus.COMMITTED);
+        String movedBrokenTaskId = jdbc.sql(
+                        "select task_id from visit_task where station_id = ? and work_type = 'BROKEN_RECOVER' and status = 'OPEN'")
+                .param(S2)
+                .query(String.class)
+                .single();
+        assertThat(movedBrokenTaskId).isEqualTo(originalBrokenTaskId);
+        assertThat(jdbc.sql(
+                                "select count(*) from task_bike where task_id = ? and bike_no = '001-000501' and status = 'PENDING'")
+                        .param(originalBrokenTaskId)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(1L);
+        List<String> changes = jdbc.sql(
+                        "select driver_id || ':' || change_type || ':' || assign_seq from task_assignment_change where task_id = ?")
+                .param(originalBrokenTaskId)
+                .query(String.class)
+                .list();
+        assertThat(changes).containsExactlyInAnyOrder(DRIVER_2 + ":RELEASE:1", DRIVER_1 + ":ASSIGN:1");
+
+        // 2) 완료 방문이 있을 때 보존 방문 상대 순서 유지 + WORKING(seq=3) 뒤 다음 방문 seq=4
+        jdbc.sql("delete from task_assignment_change").update();
+        jdbc.sql("delete from task_bike").update();
+        jdbc.sql("delete from visit_task").update();
+        jdbc.sql("delete from visit").update();
+
+        // DRIVER_1: S2(1, DONE), S3(2, MANUAL PLANNED), S1(3, AUTO PLANNED)
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version, closed_at)
+                values ('v-done', :d1, :s1, :c, 'STATION', :st2, 1, 'DONE', 'AUTO', false, :now, 2, :now)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('v-manual', :d1, :s1, :c, 'STATION', :st3, 2, 'PLANNED', 'MANUAL', false, :now, 2)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st3", S3)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('v-auto', :d1, :s1, :c, 'STATION', :st1, 3, 'PLANNED', 'AUTO', false, :now, 2)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        // DRIVER_2: WORKING at S2 with visit_seq = 3 (앞 2곳 완료 가정)
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version, started_at)
+                values ('v-work-3', :d2, :s2, :c, 'STATION', :st2, 3, 'WORKING', 'AUTO', true, :now, 2, :now)
+                """)
+                .param("d2", DRIVER_2)
+                .param("s2", SESSION_2)
+                .param("c", CENTER_A)
+                .param("st2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+
+        var orderCheck = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                2L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(),
+                Map.of(S1, "AI_TARGET", S3, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S1,
+                                        now.plusMinutes(10),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "d1-s1", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))))),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S3,
+                                        now.plusMinutes(10),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "d2-s3", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of())))))),
+                List.of()));
+        assertThat(orderCheck.status()).isEqualTo(CommitStatus.COMMITTED);
+        List<String> d1AfterDone = jdbc.sql(
+                        "select station_id from visit where driver_id = ? and status = 'PLANNED' order by visit_seq")
+                .param(DRIVER_1)
+                .query(String.class)
+                .list();
+        assertThat(d1AfterDone).containsExactly(S3, S1);
+        int d2NextSeq = jdbc.sql("select visit_seq from visit where driver_id = ? and status = 'PLANNED'")
+                .param(DRIVER_2)
+                .query(Integer.class)
+                .single();
+        assertThat(d2NextSeq).isEqualTo(4);
+
+        // 3) 건너뛴 기사의 기존 대여소를 preservedStations로 고정점 전파해 타 기사 중복 배정 방지
+        //    DRIVER_1의 수동 방문(S3)을 정리해 D1은 S1(5대)만, D2는 S3(5대)만 가진 상태에서 스왑(D1->S3, D2->S1) + S3 P 불일치
+        jdbc.sql("delete from visit where visit_id = 'v-manual'").update();
+        var swapBlocked = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                3L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(
+                        new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 5,
+                        new StationWorkKey(S3, TaskWorkType.NORMAL_COLLECT), 99), // S3 P 불일치
+                Map.of(S1, "AI_TARGET", S3, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S3,
+                                        now.plusMinutes(10),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "swap-d1", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))))),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S1,
+                                        now.plusMinutes(10),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "swap-d2", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of())))))),
+                List.of()));
+        assertThat(swapBlocked.status()).isEqualTo(CommitStatus.COMMITTED);
+        assertThat(swapBlocked.preservedStations()).contains(S1, S3);
+        long openS1Tasks = jdbc.sql(
+                        "select count(*) from visit_task where station_id = ? and status = 'OPEN' and visit_id is not null")
+                .param(S1)
+                .query(Long.class)
+                .single();
+        assertThat(openS1Tasks).isEqualTo(1L); // D1과 D2에 중복 배정되지 않음
+    }
+
     private void insertStation(String stationId, double lat, double lon) {
         jdbc.sql("""
                 insert into station_copy(
