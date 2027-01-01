@@ -72,6 +72,22 @@ class SnapshotReaderTest {
         assertThat(getSaturationLevels.execute(List.of(S1)).stations()).hasSize(1);
     }
 
+    @Test
+    @DisplayName("API-PRD-06 제한 시간을 따로 준 집계는 기본 제한을 넘겨도 답하고, 준 시간을 넘기면 503이다")
+    void usesGivenTimeout() {
+        int answer = snapshot.read(
+                6,
+                now -> jdbc.sql("SELECT 1 FROM pg_sleep(2.5)")
+                        .query(Integer.class)
+                        .single());
+        assertThat(answer).isEqualTo(1);
+        assertUnavailable(() -> snapshot.read(
+                1,
+                now -> jdbc.sql("SELECT 1 FROM pg_sleep(5)")
+                        .query(Integer.class)
+                        .single()));
+    }
+
     private static void assertUnavailable(Runnable query) {
         assertThatThrownBy(query::run)
                 .isInstanceOfSatisfying(

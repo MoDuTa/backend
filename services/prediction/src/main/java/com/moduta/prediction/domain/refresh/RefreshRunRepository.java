@@ -1,8 +1,12 @@
 package com.moduta.prediction.domain.refresh;
 
+import com.moduta.prediction.domain.QueryPeriod;
 import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
@@ -92,6 +96,46 @@ public class RefreshRunRepository {
                   AND NOT EXISTS (SELECT 1 FROM center_plan_state s WHERE s.target_base_at = r.base_at)
                 ORDER BY r.base_at
                 """).param("time", time).query(OffsetDateTime.class).list();
+    }
+
+    /**
+     * 조회 기간의 회차를 최근 것부터 나눠 읽는다.
+     *
+     * @param bundleVersion 있으면 이 묶음 버전으로 부른 호출이 있는 회차만(D-PRD-29)
+     * @param before 앞쪽 마지막 회차. 첫 쪽이면 null
+     */
+    public List<RefreshRun> findPage(
+            QueryPeriod period, @Nullable String bundleVersion, @Nullable OffsetDateTime before, int limit) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("from", period.from());
+        params.put("until", before == null ? period.to() : before);
+        params.put("limit", limit);
+        String byBundle = "";
+        if (bundleVersion != null) {
+            params.put("bundleVersion", bundleVersion);
+            byBundle = """
+                    AND EXISTS (SELECT 1 FROM refresh_call c
+                                WHERE c.base_at = r.base_at AND c.bundle_version = :bundleVersion)
+                    """;
+        }
+        return jdbc.sql("""
+                SELECT r.base_at, r.status, r.reason, r.input_station_count, r.omitted_station_count,
+                       r.no_ops_center_count, r.is_usage_lagged, r.started_at, r.finished_at
+                FROM refresh_run r
+                WHERE r.base_at >= :from AND r.base_at < :until
+                """ + byBundle + " ORDER BY r.base_at DESC LIMIT :limit")
+                .params(params)
+                .query((rs, row) -> new RefreshRun(
+                        rs.getObject("base_at", OffsetDateTime.class),
+                        rs.getString("status"),
+                        rs.getString("reason"),
+                        rs.getInt("input_station_count"),
+                        rs.getInt("omitted_station_count"),
+                        rs.getInt("no_ops_center_count"),
+                        rs.getBoolean("is_usage_lagged"),
+                        rs.getObject("started_at", OffsetDateTime.class),
+                        rs.getObject("finished_at", OffsetDateTime.class)))
+                .list();
     }
 
     public int delete(OffsetDateTime baseAt) {
