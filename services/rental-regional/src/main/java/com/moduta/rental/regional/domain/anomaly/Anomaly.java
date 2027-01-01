@@ -1,5 +1,6 @@
 package com.moduta.rental.regional.domain.anomaly;
 
+import com.moduta.rental.regional.domain.station.StationStock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.Map;
@@ -94,6 +95,22 @@ public record Anomaly(
                 .formatted(
                         type, stationId, lastRepeatedAt.atZoneSameInstant(KOREA).toLocalDate());
         return new Anomaly(type, null, stationId, null, dedupeKey, evidence, occurredAt);
+    }
+
+    /**
+     * 재고 수량 어긋남. 대여소와 바로잡은 차수마다 한 건이다(D-RNT-107).
+     *
+     * @param savedCount 저장돼 있던 수량
+     * @param corrected 다시 센 값으로 바로잡은 재고
+     */
+    public static Anomaly stockMismatch(int savedCount, StationStock corrected) {
+        AnomalyType type = AnomalyType.STOCK_MISMATCH;
+        String dedupeKey = "%s:%s:%d".formatted(type, corrected.stationId(), corrected.stockSeq());
+        Map<String, Object> evidence = Map.of(
+                "savedCount", savedCount,
+                "recountedCount", corrected.availableCount(),
+                "stockSeq", corrected.stockSeq());
+        return new Anomaly(type, null, corrected.stationId(), null, dedupeKey, evidence, corrected.changedAt());
     }
 
     /** 미회수가 된 한 번에 발견된 지자체마다 한 건만 남는 이상 건(D-RNT-239) */

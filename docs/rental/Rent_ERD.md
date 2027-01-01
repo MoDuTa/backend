@@ -1300,7 +1300,7 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | `bike_no` | varchar(10) | Y | 없음 | 자전거 식별번호 | F-RNT-15 |
 | `station_id` | varchar(40) | Y | 없음 | 대여소 | F-RNT-15 |
 | `related_id` | varchar(80) | Y | 없음 | 관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 | F-RNT-15 |
-| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152), 센서 오류는 '종류:요청 번호'(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 '종류:대여 번호:차수'(D-RNT-231·233), 다른 지자체 대여소에서 발견은 '종류:자전거:미회수가 된 시각:발견된 지자체'(D-RNT-239) | F-RNT-09·15·16·22·30 |
+| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152), 센서 오류는 '종류:요청 번호'(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 '종류:대여 번호:차수'(D-RNT-231·233), 다른 지자체 대여소에서 발견은 '종류:자전거:미회수가 된 시각:발견된 지자체'(D-RNT-239), 재고 수량 어긋남은 '종류:대여소:바로잡은 차수'(D-RNT-107) | F-RNT-09·15·16·22·30 |
 | `evidence` | jsonb | N | 없음 | 근거 | F-RNT-15 |
 | `status` | varchar(10) | N | 'OPEN' | 처리 상태 | F-RNT-15 |
 | `closed_by` | varchar(40) | Y | 없음 | 처리한 관리자 계정 번호. 시스템이 닫았으면 'SYSTEM' | F-RNT-15·22 |
@@ -1313,7 +1313,7 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
 | PK | `pk_anomaly` | `anomaly_id` | 이상 건 하나 | F-RNT-15 |
-| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당 | D-RNT-74·98·152·187·193·239 |
+| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당, 재고 수량 어긋남은 대여소·바로잡은 차수당 | D-RNT-74·98·107·152·187·193·239 |
 | CHECK | `ck_anomaly_type` | `anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')` | 0.3의 23가지 | 0.3 |
 | CHECK | `ck_anomaly_status` | `status IN ('OPEN','CLOSED') AND (status = 'CLOSED') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL)` | 닫은 건에 처리자와 시각이 있음 | F-RNT-15 |
 | INDEX | `ix_anomaly_open` | `(anomaly_type, occurred_at DESC) WHERE status = 'OPEN'` | 관리자 예외 목록 | F-RNT-15 |
@@ -1378,7 +1378,7 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | `available_count` | integer | N | 0 | 대여 가능 자전거 수. 대기 + 운영 + 요청한 사용 제한 없음 + 단말 공개키 있음(D-RNT-70) | F-RNT-03·24·30 |
 | `stock_seq` | bigint | N | 0 | 재고 차수. 수량이 바뀔 때마다 1씩 올림. EV-RNT-05의 순서 기준 | F-RNT-03·24·30 |
 | `changed_at` | timestamptz | N | 없음 | 수량이 마지막으로 바뀐 시각 | F-RNT-30 |
-| `recounted_at` | timestamptz | Y | 없음 | 마지막으로 다시 세어 보낸 시각 | F-RNT-30 |
+| `recounted_at` | timestamptz | Y | 없음 | 마지막으로 다시 센 시각. 보낼 것이 없던 대여소도 남김 | F-RNT-30 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -1387,9 +1387,9 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | PK | `pk_station_stock` | `station_id` | 대여소당 한 행. 수량과 차수는 이 행을 잠근 상태에서만 바꿈 | D-RNT-107 |
 | CHECK | `ck_stock_count` | `available_count >= 0 AND stock_seq >= 0` | 음수 금지 | D-RNT-70 |
 
-수량을 바꾸는 트랜잭션은 `SELECT … FOR UPDATE`로 이 행을 잡고 수량과 차수를 함께 바꾼 뒤 재고 변경(EV-RNT-05)을 아웃박스에 넣습니다. 같은 차수에 다른 수량이 나가지 않습니다.
+수량을 바꾸는 트랜잭션은 `SELECT … FOR UPDATE`로 이 행을 잡고 수량과 차수를 함께 바꾼 뒤 재고 변경(EV-RNT-05)을 아웃박스에 넣습니다. 같은 차수에 다른 수량이 나가지 않습니다. 수량이 0이라 줄이지 못할 때도 행을 먼저 잡고 봅니다. 잡지 않으면 다시 세기가 0대를 바로잡는 중에 나간 자전거가 재고에 남습니다.
 
-1시간(안)마다 다시 세는 작업은 `UPDATE station_stock SET recounted_at = now() WHERE station_id = ? AND (recounted_at IS NULL OR recounted_at < now() - interval '50 minutes')`가 1건인 pod만 그 대여소를 셉니다. 센 값이 같으면 같은 차수에 '다시 보내기' 표시를 달아 새 이벤트 번호로 보내고, 다르면 차수를 올려 새 값을 보내고 재고 수량 어긋남 이상 건을 남깁니다(D-RNT-107·155). 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다.
+1시간(안)마다 다시 세는 작업은 먼저 재고 행이 없는 대여소(폐쇄 제외)에 수량 0, 차수 0인 행을 만듭니다. 행이 없으면 실제로 빌릴 수 있는 자전거가 있어도 세지 못하기 때문입니다. 그다음 대여소마다 트랜잭션을 나눠 행을 잡고, `UPDATE station_stock SET recounted_at = now() WHERE station_id = ? AND (recounted_at IS NULL OR recounted_at < now() - interval '50 minutes')`가 1건인 pod만 그 대여소를 셉니다. 수량은 행을 잡은 뒤 별도 문장으로 세고 자전거 행은 잠그지 않습니다. 자전거를 바꾸는 기능은 자전거를 먼저 잡고 재고 행을 나중에 잡으므로, 여기서 자전거를 잡으면 서로 기다립니다. 센 값이 같으면 같은 차수에 '다시 보내기' 표시를 달아 새 이벤트 번호로 보내고, 다르면 차수를 올려 새 값을 보내고 재고 수량 어긋남 이상 건을 남깁니다(D-RNT-107·155). 차수가 0이고 센 값도 0이면 보내지 않습니다. 스케줄은 ShedLock으로 한 pod만 실행하고, 이 조건은 잠금이 풀린 뒤 다시 돌 때를 위해 둡니다.
 
 대여소 사본에 FK를 걸지 않았습니다. 대여소 사본이 늦게 와도 거치 스캔이 재고 행을 먼저 만들 수 있어야 합니다.
 
