@@ -1,6 +1,5 @@
 package com.moduta.notification.api.me.notice.dto;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.*;
@@ -18,10 +17,7 @@ public final class NoticeResponse {
         private final String noticeType;
         private final String title;
         private final @Nullable String tenantId;
-
-        @JsonInclude(JsonInclude.Include.NON_NULL)
-        private final @Nullable List<String> tenantIds;
-
+        private final List<String> tenantIds;
         private final OffsetDateTime postedAt;
         private final @Nullable OffsetDateTime effectiveAt;
     }
@@ -34,10 +30,7 @@ public final class NoticeResponse {
         private final String noticeType;
         private final String title;
         private final @Nullable String tenantId;
-
-        @JsonInclude(JsonInclude.Include.NON_NULL)
-        private final @Nullable List<String> tenantIds;
-
+        private final List<String> tenantIds;
         private final OffsetDateTime postedAt;
         private final @Nullable OffsetDateTime effectiveAt;
         private final String body;
