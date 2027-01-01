@@ -17,8 +17,11 @@ import com.moduta.rental.regional.api.me.dto.IssueTempUnlockTicketRequest;
 import com.moduta.rental.regional.api.me.dto.IssueTempUnlockTicketResponse;
 import com.moduta.rental.regional.api.me.dto.ReadRentRequestResponse;
 import com.moduta.rental.regional.api.me.dto.ReissuePermitTokenResponse;
+import com.moduta.rental.regional.api.me.dto.ReportSignatureMismatchRequest;
+import com.moduta.rental.regional.api.me.dto.ReportSignatureMismatchResponse;
 import com.moduta.rental.regional.api.me.mapper.MeRentApiMapper;
 import com.moduta.rental.regional.application.device.DeliverDeviceEvidence;
+import com.moduta.rental.regional.application.device.ReportSignatureMismatch;
 import com.moduta.rental.regional.application.rent.ApproveRent;
 import com.moduta.rental.regional.application.rent.IssueRentTicket;
 import com.moduta.rental.regional.application.rent.ReadRentRequest;
@@ -39,7 +42,10 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** F-RNT-01 자전거 대여, F-RNT-02 대여 결과 확인, F-RNT-04 임시잠금 해제, F-RNT-10 진행 중 대여 조회. 시민 본인의 대여만 다룬다. */
+/**
+ * F-RNT-01 자전거 대여, F-RNT-02 대여 결과 확인, F-RNT-04 임시잠금 해제, F-RNT-10 진행 중 대여 조회, F-RNT-17 서명 불일치 보고 집계. 시민 본인의 대여만
+ * 다룬다.
+ */
 @RestController
 @RequestMapping("/me/rental")
 @RequiredArgsConstructor
@@ -54,6 +60,7 @@ public class MeRentController {
     private final ReissuePermitToken reissuePermitToken;
     private final ApproveRent approveRent;
     private final DeliverDeviceEvidence deliverDeviceEvidence;
+    private final ReportSignatureMismatch reportSignatureMismatch;
     private final ReadRentRequest readRentRequest;
     private final IssueTempUnlockTicket issueTempUnlockTicket;
     private final ApproveTempUnlock approveTempUnlock;
@@ -94,6 +101,20 @@ public class MeRentController {
         requireDistinctRefs(request);
         return ApiResponse.of(
                 mapper.toResponse(deliverDeviceEvidence.execute(mapper.toCommand(user.userId(), bikeNo, request))));
+    }
+
+    /** API-RNT-05 서명 불일치 보고 */
+    @PostMapping("/bikes/{bikeNo}/signature-mismatch-reports")
+    public ApiResponse<ReportSignatureMismatchResponse> reportSignatureMismatch(
+            @PathVariable @Pattern(regexp = BIKE_NO) String bikeNo,
+            @Valid @RequestBody ReportSignatureMismatchRequest request,
+            CurrentUser user) {
+        if (Objects.requireNonNull(request.getCandidateCount())
+                != request.getCandidates().size()) {
+            throw new BusinessException(RentalErrorCode.RNT_INVALID_REQUEST);
+        }
+        return ApiResponse.of(
+                mapper.toResponse(reportSignatureMismatch.execute(mapper.toCommand(user.userId(), bikeNo, request))));
     }
 
     /** API-RNT-06 대여 결과 확인. 본인의 대여 요청이 없으면 {@code data}가 null이다. */

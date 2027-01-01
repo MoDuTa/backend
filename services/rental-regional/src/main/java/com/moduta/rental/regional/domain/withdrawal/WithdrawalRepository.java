@@ -17,7 +17,7 @@ public class WithdrawalRepository {
 
     private final JdbcClient jdbc;
 
-    /** 같은 회원의 탈퇴 확정과 이관 대여 저장을 차례로 처리하게 한다. 지역에는 회원마다 하나인 행이 없어 번호로 잠근다. 트랜잭션이 끝나면 풀린다. */
+    /** 같은 회원의 탈퇴 확정, 이관 대여 저장, 서명 불일치 보고를 차례로 처리하게 한다. 지역에는 회원마다 하나인 행이 없어 번호로 잠근다. 트랜잭션이 끝나면 풀린다. */
     public void lockUser(String userId) {
         jdbc.sql("""
                 SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':withdrawal:' || :userId, 0))
