@@ -62,7 +62,7 @@
 | 기능 | 시작 | 주기 | 복수 pod에서 한 번만 되게 하는 방법 |
 |---|---|---|---|
 | F-NTF-03 알림 저장 및 전송 · 저장 | 5.3·5.4의 이벤트 수신, F-NTF-05 공지 게시·열람·삭제 P1 | 없음(이벤트) | 컨슈머 그룹 `notification-central`. `processed_event`와 `send_request`의 유일 색인 네 개(`uq_send_request_app`·`role`·`operator`·`ops`), `uq_inbox_item_once` |
-| F-NTF-03 알림 저장 및 전송 · 전달과 재시도 | `delivery`의 `PENDING`·`TEMP_FAILED` 중 `next_attempt_at`이 지난 줄 | 계속 실행(재시도 간격은 상세 설계) | `ix_delivery_retry`를 `FOR UPDATE SKIP LOCKED`로 집고, `uq_delivery_channel`(요청·수단·수신지)로 같은 전달을 한 줄로 둠 |
+| F-NTF-03 알림 저장 및 전송 · 전달과 재시도 | `delivery`의 `PENDING`·`TEMP_FAILED` 중 `next_attempt_at`이 도래한 줄 | 푸시는 1초 간격(안), 잠금 F-NTF-03:push 최대 0.9초·최소 0.5초(안). 재시도는 7장 | 중요 공지는 공지부터 잠근 뒤 전달을 `FOR UPDATE SKIP LOCKED`로 집고, `uq_delivery_channel`(요청·수단·수신지)로 같은 전달을 한 줄로 둠 |
 | F-NTF-03 알림 저장 및 전송 · 청구 담당자 상태·배정 반영 | EV-ACC-08 청구 운영 담당자 계정 상태 변경, EV-BIL-03의 배정·재배정·해제 | 없음(이벤트) | `billing_operator.state_version`과 `billing_assignment.assignment_no`를 더 큰 값으로만 바꾸는 조건부 갱신 |
 | F-NTF-03 시민 보안 변경 | EV-ACC-11 시민 계정 보안 변경 | 없음(이벤트) | 원인 번호·본인·종류·발행자로 중복 제거 |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 | EV-ACC-02, EV-ACC-04 | 없음(이벤트) | `session_block`·`account_block`을 먼저 저장해 커밋하고(PK), 등록 삭제는 다음 트랜잭션에서 함. `processed_event`는 표식이 아니라 등록 삭제와 같은 트랜잭션에 기록함. 삭제가 실패하면 이벤트를 다시 처리하며 표식은 그대로 둠. 두 번 받아도 결과가 같음 |
@@ -1233,6 +1233,13 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 
 ## 7. 미정
 이 절의 외부 협의 항목은 제안이다. 이미 확정한 경로·이벤트 번호와 내부 처리 기준은 유지하고, 상대 서비스의 변경이나 운영 승인이 필요한 범위만 협의한다.
+
+**F-NTF-03 알림 저장 및 전송 · 앱 푸시 연동(안)**
+
+- 최초 수신 가능 기기마다 PUSH 한 건을 PENDING으로 두고 최초 처리 가능 시각을 지정한다. 기기 ID(UTF-8)의 SHA-256 소문자 64자리와 당시 계정·세션·등록 버전·토큰 대조값, 업무 기한을 사용한다. 재처리 때 대상을 다시 만들지 않는다.
+- 선점할 때 전달과 시도에 UNKNOWN을 먼저 커밋한다. FCM HTTP v1 호출 직전에도 게시 상태와 기한, 차단 표식과 등록을 다시 확인한다. 호출 뒤 결과 저장에 실패하면 같은 시도의 결과 저장만 한 번 더 한다. 복구하지 못하면 UNKNOWN으로 남겨 중복 발송을 막는다.
+- [FCM 오류 기준](https://firebase.google.com/docs/cloud-messaging/error-codes)에 따라 명시적인 할당량 초과(429)와 서비스 불가(503)만 최초 포함 최대 3회, 1분·2분 이상 간격으로 시도한다. 동시 재요청을 줄이기 위해 0~10초를 분산해 더하고 Retry-After가 더 길면 따른다. 다음 시각이 업무·공지·세션 기한에 닿거나 횟수를 소진하면 예약하지 않는다. 접수 여부가 모호한 500·시간 초과·응답 파손은 UNKNOWN이다. 404 중 FCM의 UNREGISTERED만 등록을 해제한다.
+- 잠금 화면 노출을 줄이기 위해 공통 안내와 알림함의 `notificationId`만 보낸다. 본문은 앱에서 본인 권한으로 연다. 운영 전 앱과 문구·이동 방식을, 인프라와 프로젝트·자격 증명 교체·발송량·재시도 기준을 확인한다. `moduta.notification.push.enabled` 기본값은 false다. 켜려면 같은 접두사의 `project-id`, `access-token-file`(외부에서 갱신하는 단기 OAuth 2.0 토큰 파일 경로), 기존 등록용 암호화·검색 키가 필요하다. 파일은 매 발송 준비 때 다시 읽는다.
 
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
