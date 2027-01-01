@@ -18,6 +18,12 @@ public class AssetReconciliationRepository {
                  location_ref = ? || '/assets/' || lower(data_kind) || '/' || legacy_org_id as local_path,
                  valid_from<=statement_timestamp() and (valid_until is null or valid_until>statement_timestamp()) as current_config
           from source_config where data_kind in ('DATASET','BEACON','MAPPING')
+        ), installations as (
+          select r.stage_id,r.validated_data->>'stationId' as station,bool_and(r.status='SUCCESS') as succeeded
+          from asset_row r join asset_stage s using(stage_id)
+          where s.kind='MAPPING' and r.validated_data->>'action'='설치'
+            and nullif(trim(r.validated_data->>'stationId'),'') is not null
+          group by r.stage_id,r.validated_data->>'stationId' having count(*)=1
         ), corrections(original, successor) as (
           select previous_id,submission_id from asset_submission where previous_id is not null
           union
@@ -46,7 +52,14 @@ public class AssetReconciliationRepository {
                       select from corrections x join asset_stage t on t.submission_id=x.successor
                       join asset_row fixed on fixed.stage_id=t.stage_id
                       where x.original=a.submission_id and t.kind=s.kind
-                        and fixed.source_key=r.source_key and fixed.status='SUCCESS'))))))
+                        and fixed.status='SUCCESS' and fixed.source_key=r.source_key
+                      union all
+                      select from corrections x join asset_stage t on t.submission_id=x.successor
+                      join installations replacement on replacement.stage_id=t.stage_id
+                      join installations original on original.stage_id=s.stage_id and original.station=replacement.station
+                      where x.original=a.submission_id and s.kind='MAPPING'
+                        and r.validated_data->>'action'='설치' and original.station=r.validated_data->>'stationId'
+                        and replacement.succeeded))))))
         """).param(region).query(Boolean.class).single();
     }
 }
