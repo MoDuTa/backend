@@ -346,7 +346,7 @@ erDiagram
 | [F-ACC-22](Account_기능명세서.md#f-acc-22--사용-중인-배송기사-수-제공) | 사용 중인 배송기사 수 제공 | account |
 | [F-ACC-23](Account_기능명세서.md#f-acc-23--지자체-상태-변경-반영) | 지자체 상태 변경 반영 | account, staff_contact, login_session, driver_stop_request, tenant_followup, migration_source, migration_request, migration_guidance, audit_receipt, session_sync, migration_scope, guidance_member |
 | [F-ACC-24](Account_기능명세서.md#f-acc-24--미완료-가입만료-자료-정리) | 미완료 가입·만료 자료 정리 | account, citizen_profile, social_link, phone_challenge, signup_proof, withdrawal_request, migration_check, migration_source, migration_match, migration_request, migration_guidance, cleanup_run, auth_cleanup_retry, recovery_code, used_refresh, migration_agency, first_login_application, migration_scope, guidance_member |
-| [F-ACC-25](Account_기능명세서.md#f-acc-25--배송기사-계정-중지-결과-재확인) | 배송기사 계정 중지 결과 재확인 | account, driver_stop_request, cleanup_run, driver_stop_submission, manual_check |
+| [F-ACC-25](Account_기능명세서.md#f-acc-25--배송기사-계정-중지-결과-재확인) | 배송기사 계정 중지 결과 재확인 | account, driver_stop_request, cleanup_run, driver_stop_submission, manual_check, outbox_event |
 | [F-ACC-26](Account_기능명세서.md#f-acc-26--시민-탈퇴-결과-재확인) | 시민 탈퇴 결과 재확인 | account, citizen_profile, social_link, social_ticket, security_ticket, recovery_code, used_refresh, signup_proof, first_login_application, login_session, withdrawal_request, withdrawal_replay, migration_source, migration_request, migration_receipt, phone_challenge, cleanup_run, audit_receipt, session_sync, withdrawal_attempt, manual_check |
 | [F-ACC-27](Account_기능명세서.md#f-acc-27--시민-소셜-계정-연결) | 시민 소셜 계정 연결 | account, social_link, social_ticket, login_session, audit_receipt, outbox_event |
 | [F-ACC-28](Account_기능명세서.md#f-acc-28--배송기사-사본-대조용-조회) | 배송기사 사본 대조용 조회 | account, staff_contact, driver_stop_request, session_sync |
@@ -1617,7 +1617,7 @@ D-ACC-47 · D-ACC-50 · D-ACC-52 · D-ACC-53 · D-ACC-54
 | 이름 | 하는 일 | 근거 |
 |---|---|---|
 | `handoff_withdrawal(req, ev, route, body, chk)` | 탈퇴 요청의 수동 대상 전환, ROOT 경보 outbox, 탈퇴 미확정 건 생성을 한 트랜잭션으로 묶음 | F-ACC-26 E1 · D 52 |
-| `handoff_driver_stop(stop, ev, route, body, chk)` | 기사 중지 요청의 수동 대상 전환, ROOT 경보 outbox, 기사 중지 미확정 건 생성을 한 트랜잭션으로 묶음(탈퇴와 같음) | F-ACC-25 E1 · D 52 |
+| `handoff_driver_stop(stop, ev, route, body, chk)` | 기사 중지 요청의 수동 대상 전환, ROOT 경보 저장, 기사 중지 미확정 건 생성을 한 트랜잭션으로 묶음. 잠근 원 요청의 `tenant_id`를 `manual_check`와 `outbox_event`에 함께 기록해 [EV-COM-01](Account_API명세서.md#ev-com-01) 봉투의 `tenantId`와 본문의 `params.tenantId`가 일치함 | F-ACC-25 E1 · D-ACC-52 |
 | `guard_stop_handoff()` | 기사 중지 요청을 수동 대상으로 바꿀 때 같은 요청 번호의 대기 중 ROOT 경보가 outbox에 있어야 함. 전환 시각과 경보 ID는 바꾸지 못함 | F-ACC-25 E1 · D 52 |
 | `guard_manual_check()` | 생성: 미배정·순서 0으로만 열고 원 요청 상태를 확인(미확정 건은 수동 대상으로 넘어간 처리 중 요청, 충돌 건은 확정된 탈퇴 요청). 갱신: 닫힌 건과 원 요청 컬럼은 바꾸지 못함. 배정을 바꾸면 순서가 정확히 1 커야 하고 새 담당자는 사용 상태의 `ACCOUNT_OPERATOR`(계정 행을 FOR SHARE로 잡음). 닫기: 미확정 건은 원 요청 결과와 같은 사유, 충돌 건은 담당자의 재전송 기록(`withdrawal_replay`)이 있어야 함 | D 52·53·54 |
 | `close_manual_check()` | `withdrawal_request`·`driver_stop_request`의 상태가 처리 중에서 확정·거절로 바뀌면 열린 미확정 건을 같은 트랜잭션에서 닫음. 자동·수동·운영 종료 어느 경로든 같음 | D 53 |
