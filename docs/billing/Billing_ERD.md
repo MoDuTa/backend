@@ -1184,7 +1184,7 @@ billing이 다른 서비스에 주는 번호는 받는 쪽 ERD가 같은 길이�
 
 | 테이블 | 사용 여부 | 적용 업무 또는 대체 제약 |
 |---|---|---|
-| `outbox_event` | 사용 | EV-BIL-01·03과 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. EV-BIL-01과 EV-BIL-03을 따로 발행하려고 `ix_outbox_pending_type (event_type, next_attempt_at) WHERE status = 'PENDING'`을 billing 스키마에 하나 더 둠(D-BIL-27, NF-BIL-05). 공통 정의의 컬럼은 그대로 |
+| `outbox_event` | 사용 | EV-BIL-01·03과 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. EV-BIL-01과 EV-BIL-03을 따로 발행하려고 `ix_outbox_pending_type (event_type, next_attempt_at) WHERE status = 'PENDING'`을 billing 스키마에 하나 더 둠(D-BIL-27, NF-BIL-05). 대량 알림이 쌓여도 같은 토픽·같은 키의 앞 줄을 빨리 찾으려고 `ix_outbox_pending_key (topic, message_key, event_id) WHERE status = 'PENDING'`도 둠(D-BIL-27, 백엔드 디렉터리 설계 4.12). 공통 정의의 컬럼은 그대로 |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호와 차수·버전·상태로 중복과 순서를 가림. EV-RNT-02는 `pk_charge_revision`, EV-RNT-01·08은 `pk_pass_usage`와 이전 상태 조건, EV-PAY-01은 주문·미납 결제 요청의 `status` 조건, EV-PAY-02·03은 환불 시도의 `status` 조건, EV-ACC-03·04는 `pk_withdrawal_lock`과 `status` 조건, EV-TNT-02·03과 EV-POL-01·03과 담당 계정 상태는 번호 비교 |
 | `idempotency_key` | 사용하지 않음 | 시민의 요청 고유값은 업무 테이블에 저장(`uq_order_request`, `uq_apay_request`와 `pk_arrears_payment_key`, `uq_prefund_request`). 24시간 뒤에도 같은 키가 새 거래를 만들지 않음. 내부 호출은 업무 번호로 막음: 사용 표시는 `pk_pass_usage`, 탈퇴 잠금은 `pk_withdrawal_lock`, 승계는 `pk_succession_request`와 `uq_succ_origin`. 배정과 재시작은 `assign_seq` 조건과 `uq_drefund_open` |
 
