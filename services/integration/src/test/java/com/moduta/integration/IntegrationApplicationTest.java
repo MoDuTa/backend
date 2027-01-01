@@ -70,6 +70,8 @@ class IntegrationApplicationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isEmpty());
         insertConflicts(id);
+        jdbc.sql("update exception_case set file_kind='BIKE',line_no=17 where exception_id='a'")
+                .update();
         jdbc.sql(
                         "update exception_case set action_status='CLOSED',resolved_at=clock_timestamp(),required_evidence=null where exception_id='c'")
                 .update();
@@ -84,6 +86,8 @@ class IntegrationApplicationTest {
                 .andExpect(jsonPath("$.data[0].tenantId").value("001"))
                 .andExpect(jsonPath("$.data[0].submissionId").value(id))
                 .andExpect(jsonPath("$.data[0].exceptionId").value("a"))
+                .andExpect(jsonPath("$.data[0].fileKind").value("BIKE"))
+                .andExpect(jsonPath("$.data[0].rowNo").value(17))
                 .andExpect(jsonPath("$.data[0].blockedByClosed").value(true))
                 .andReturn()
                 .getResponse()
@@ -92,7 +96,11 @@ class IntegrationApplicationTest {
         var next = json.readTree(first).path("page").path("nextCursor").asString();
         mvc.perform(conflicts(root).param("size", "1").param("cursor", next))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data[0].exceptionId").value("b"));
+                .andExpect(jsonPath("$.data[0].exceptionId").value("b"))
+                .andExpect(jsonPath("$.data[0].fileKind").hasJsonPath())
+                .andExpect(jsonPath("$.data[0].fileKind").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data[0].rowNo").hasJsonPath())
+                .andExpect(jsonPath("$.data[0].rowNo").value(org.hamcrest.Matchers.nullValue()));
         mvc.perform(conflicts(root)).andExpect(jsonPath("$.data.length()").value(2));
         jdbc.sql(
                         "update exception_case set action_status='RESOLVED',resolved_at=clock_timestamp(),required_evidence=null where exception_id='a'")
