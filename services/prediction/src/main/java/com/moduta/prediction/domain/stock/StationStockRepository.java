@@ -1,5 +1,8 @@
 package com.moduta.prediction.domain.stock;
 
+import java.time.OffsetDateTime;
+import java.util.HashMap;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -29,5 +32,28 @@ public class StationStockRepository {
                 .param("changedAt", change.changedAt())
                 .param("isResend", change.isResend())
                 .update();
+    }
+
+    /**
+     * 대여소마다 {@code time} 전까지 마지막으로 바뀐 재고. 그런 기록이 없는 대여소는 들어 있지 않다.
+     *
+     * <p>최신 값이 {@code time} 뒤에 바뀐 대여소만 재고 기록에서 찾는다.
+     */
+    public Map<String, Integer> findCountsBefore(OffsetDateTime time) {
+        Map<String, Integer> counts = new HashMap<>();
+        jdbc.sql("""
+                SELECT s.station_id,
+                       CASE WHEN s.changed_at < :time THEN s.stock_count
+                            ELSE (SELECT h.stock_count FROM stock_history h
+                                  WHERE h.station_id = s.station_id AND h.changed_at < :time
+                                  ORDER BY h.stock_seq DESC LIMIT 1) END AS stock_count
+                FROM station_stock s
+                """).param("time", time).query(rs -> {
+            Integer count = rs.getObject("stock_count", Integer.class);
+            if (count != null) {
+                counts.put(rs.getString("station_id"), count);
+            }
+        });
+        return counts;
     }
 }

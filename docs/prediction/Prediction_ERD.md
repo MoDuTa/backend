@@ -1,7 +1,7 @@
 # 예측(prediction) 서비스 ERD
 
 - 서비스와 담당 · prediction(예측) / 규성
-- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) F-PRD-01~08, D-PRD-01~44
+- 기준 · [예측 기능명세서](./Prediction_기능명세서.md) F-PRD-01~08, D-PRD-01~45
 - 배포와 소유 범위 · 지역(지자체마다 따로 배포) / 스키마 `r{지자체 번호}_prediction`, 예시 `r001_prediction` / DB 계정 `r001_prediction_app`
 - 실행용 정의 · [Prediction_ERD.sql](./Prediction_ERD.sql). 이 문서의 3장과 같은 정의에서 함께 만든 파일입니다. 지자체 001용 예시이고, 다른 지역에는 스키마 이름의 세 자리 번호만 바꿔 똑같이 적용합니다
 
@@ -425,7 +425,7 @@ prediction이 발급하는 번호는 요청 번호(UUIDv7 36자)와 정책 순�
 
 최신·지연·중단과 정책 순번은 API마다 따로라 `prediction_api_state`(3.22)에 둡니다(D-PRD-39). 이 행이 없으면 회차를 시작할 때 `INSERT … ON CONFLICT DO NOTHING`으로 만듭니다.
 
-**전체 계획을 요청할지 정하는 법(D-PRD-34).** `is_full_plan_needed`는 트럭 호출을 끝내는 트랜잭션에서 바꿉니다. 전체 계획을 요청한 호출이 계획을 하나도 저장하지 못하고 끝나거나(`ABANDONED` 포함, F-PRD-05 E5), 전체 목표를 요청한 호출의 응답에 계획 번호가 어긋난 센터가 있으면(E6) 참으로 바꿉니다. 계획을 하나라도 저장하면 거짓으로 바꿉니다. 아래에 하나라도 맞으면 전체 계획입니다. `is_full_plan_needed`가 참이거나, 예측 기준 시각이 2시간 경계이거나, 요청에 넣을 센터 가운데 예측 기준 시각에 유효한 계획(`center_plan_state` → `relocation_plan`)이 없는 센터가 있거나, 유효한 계획의 대여소 가운데 `station_copy.center_id`가 다른 센터이거나 `rack_count`가 `max_stock`보다 작은 것이 있을 때입니다. 계획을 저장하면 이번에 계획을 받지 못한 센터의 `center_plan_state` 행을 지우므로(3.17) 옛 계획은 이 조건에 걸리지 않습니다. '직전 전체 계획 회차'는 `api_type = 'TRUCK' AND request_type = 'FULL_PLAN' AND standard_station_count > 0`인 가장 최근 `refresh_call`입니다. 유효한 계획이 없는 센터라도 그 회차의 `refresh_omission`에 `NO_STANDARD`나 `BAD_PLAN`으로 남아 있으면 세지 않고, 전체 목표 요청에 `currentPlan`만 빼고 넣습니다. 유효한 계획이 있는 센터가 하나도 없으면 전체 계획을 요청합니다.
+**전체 계획을 요청할지 정하는 법(D-PRD-34).** `is_full_plan_needed`는 트럭 호출을 끝내는 트랜잭션에서 바꿉니다. 전체 계획을 요청한 호출이 계획을 하나도 저장하지 못하고 끝나거나(`ABANDONED` 포함, F-PRD-05 E5), 전체 목표를 요청한 호출의 응답에 계획 번호가 어긋난 센터가 있으면(E6) 참으로 바꿉니다. 계획을 하나라도 저장하면 거짓으로 바꿉니다. 아래에 하나라도 맞으면 전체 계획입니다. `is_full_plan_needed`가 참이거나, 예측 기준 시각이 2시간 경계이거나, 요청에 넣을 센터 가운데 예측 기준 시각에 유효한 계획(`center_plan_state` → `relocation_plan`)이 없는 센터가 있거나, 유효한 계획의 대여소 가운데 `station_copy.center_id`가 다른 센터이거나 `rack_count`가 `max_stock`보다 작은 것이 있거나, 유효한 계획이 있는 센터의 요청 대여소 가운데 재고를 아는데 `relocation_plan_station`에 없는 것이 있을 때입니다. 계획을 저장하면 이번에 계획을 받지 못한 센터의 `center_plan_state` 행을 지우므로(3.17) 옛 계획은 이 조건에 걸리지 않습니다. '직전 전체 계획 회차'는 `api_type = 'TRUCK' AND request_type = 'FULL_PLAN' AND standard_station_count > 0`인 가장 최근 `refresh_call`입니다. 유효한 계획이 없는 센터라도 그 회차의 `refresh_omission`에 `NO_STANDARD`나 `BAD_PLAN`으로 남아 있으면 세지 않고, 전체 목표 요청에 `currentPlan`만 빼고 넣습니다. 계획에 없는 대여소도 그 회차의 트럭 `refresh_hold`나 `refresh_omission`에 남아 있으면 이미 요청했던 것이라 세지 않습니다. 유효한 계획이 있는 센터가 하나도 없으면 전체 계획을 요청합니다.
 
 **시민 지도의 마지막 갱신 시각(D-PRD-42).** 재고 기준이나 트럭 목표를 하나라도 저장하는 트랜잭션에서 `UPDATE prediction_state SET last_truck_saved_base_at = :기준 시각 WHERE last_truck_saved_base_at IS NULL OR last_truck_saved_base_at < :기준 시각`을 실행합니다. 트럭 목표가 모두 보류돼 호출이 실패로 끝나도 재고 기준을 저장했으면 바꿉니다. 그래서 `prediction_api_state`의 트럭 `last_success_base_at`보다 뒤일 수 있습니다.
 
@@ -510,7 +510,7 @@ prediction이 빼거나 버린 것만 남깁니다. AI가 보류한 대여소는
 | `reason` | BAD_STANDARD | 재고 기준이 `0 ≤ 최소 ≤ 적정 ≤ 최대 ≤ 거치대 수`를 벗어남 | F-PRD-05 5단계 |
 | `reason` | BAD_TARGET | 트럭 목표를 쓸 수 없음. 목표 재고가 음수이거나, 방향 '없음'인데 목표가 있거나 그 반대이거나, 방향 코드를 모르거나, 적용 가능하다고 왔는데 값·정책·버전이 비어 있거나, 그 계획에 이 대여소의 재고 기준이 없거나, 전체 계획 응답에서 목표의 계획 번호가 재고 기준의 계획 번호와 다름 | F-PRD-05 5단계 |
 | `reason` | NO_STANDARD | 전체 계획 응답에서 그 센터에 저장할 재고 기준이 하나도 없음. 다음 2시간 경계까지 전체 목표 요청에 그 센터의 `currentPlan`을 넣지 않음(3.8) | F-PRD-05 E7, D-PRD-34 |
-| `reason` | BAD_PLAN | 전체 계획 응답에서 한 센터의 대여소끼리 계획 번호나 적용 구간이 다르거나, 적용 구간이 이번 10분을 덮지 않아 그 센터의 계획을 버림. 뒤는 NO_STANDARD와 같음 | F-PRD-05 E7, D-PRD-42 |
+| `reason` | BAD_PLAN | 전체 계획 응답에서 한 센터의 대여소끼리 계획 번호나 적용 구간이 다르거나, 적용 구간이 예측 기준 시각부터 다음 2시간 경계까지가 아니라서 그 센터의 계획을 버림. 뒤는 NO_STANDARD와 같음 | F-PRD-05 E7, D-PRD-42 |
 | `reason` | PLAN_MISMATCH | 전체 목표의 계획 번호가 지금 유효한 계획과 달라 그 센터의 목표를 버림 | F-PRD-05 E6 |
 
 ### 3.11 ops_snapshot
@@ -521,7 +521,7 @@ prediction이 빼거나 버린 것만 남깁니다. AI가 보류한 대여소는
 | `base_at` | timestamptz | N | 없음 | 이 현황을 쓴 회차의 예측 기준 시각 | F-PRD-05 |
 | `snapshot_at` | timestamptz | N | 없음 | field-ops가 답한 현황 시각 | F-PRD-05 |
 | `received_at` | timestamptz | N | 없음 | prediction이 그 응답을 받은 시각. AI 요청의 `receivedAt` | F-PRD-05 |
-| `is_stale` | boolean | N | false | 유효 시간 밖이라 '현황 없음'으로 보냈는지. 입력을 모으는 시각보다 10분(안) 이상 앞선 현황이거나, 현황 시각이나 받은 시각이 입력을 모으는 시각과 같거나 그보다 늦으면 참 | F-PRD-05 |
+| `is_stale` | boolean | N | false | 유효 시간 밖이라 '현황 없음'으로 보냈는지. 입력을 모으는 시각보다 10분(안) 이상 앞선 현황이거나, 현황 시각이나 받은 시각이 입력을 모으는 시각과 같거나 그보다 늦거나, 현황 시각이 받은 시각보다 늦으면 참 | F-PRD-05 |
 | `fieldops_plan_version` | bigint | N | 없음 | field-ops의 계획 버전 | F-PRD-05 |
 | `active_vehicle_count` | integer | N | 없음 | 업무 중 차량 수 | F-PRD-05 |
 | `normal_load` | integer | N | 없음 | 정상 적재량 합계 | F-PRD-05 |
@@ -582,7 +582,7 @@ prediction이 빼거나 버린 것만 남깁니다. AI가 보류한 대여소는
 | FK | `fk_plan_refresh_run` | `base_at → refresh_run(base_at) ON DELETE CASCADE` | 회차와 함께 지움. 계획 최신 상태가 가리키는 계획은 지워지지 않음 | D-PRD-18 |
 | CHECK | `ck_plan_valid` | `valid_from < valid_until AND initial_target_until > valid_from AND initial_target_until <= valid_until` | 적용 구간과 초기 목표 유효 시각의 앞뒤 | D-PRD-15 |
 
-계획 번호와 적용 구간은 대여소마다 오고(`truckPlan`), 담당 센터가 같은 대여소끼리 묶어 센터의 계획 하나로 저장합니다. 센터 번호는 응답이 아니라 요청에 담은 값을 씁니다. 다른 센터와 같은 계획 번호가 와도 받을 수 있게 PK에 센터 번호를 넣었습니다. 저장하기 전에 한 센터의 대여소끼리 번호와 적용 구간이 같은지, 적용 구간이 예측 기준 시각부터 다음 10분 경계까지를 덮는지 확인하고, 어긋나면 그 센터의 계획만 버리고 `refresh_omission`에 `BAD_PLAN`으로 남깁니다(D-PRD-42). 적용 구간은 `planFrom`·`planUntil`이고, 10분짜리인 목표의 `validFrom`·`validUntil`이 아닙니다.
+계획 번호와 적용 구간은 대여소마다 오고(`truckPlan`), 담당 센터가 같은 대여소끼리 묶어 센터의 계획 하나로 저장합니다. 센터 번호는 응답이 아니라 요청에 담은 값을 씁니다. 다른 센터와 같은 계획 번호가 와도 받을 수 있게 PK에 센터 번호를 넣었습니다. 저장하기 전에 한 센터의 대여소끼리 번호와 적용 구간이 같은지, 적용 구간이 예측 기준 시각부터 다음 2시간 경계까지인지 확인하고, 어긋나면 그 센터의 계획만 버리고 `refresh_omission`에 `BAD_PLAN`으로 남깁니다(D-PRD-42). 적용 구간은 `planFrom`·`planUntil`이고, 10분짜리인 목표의 `validFrom`·`validUntil`이 아닙니다.
 
 복구 계획은 적용 구간이 2시간보다 짧습니다(F-PRD-05 E5).
 
@@ -790,7 +790,7 @@ EV-PRD-01은 그 회차의 마일리지 호출 행과 이 표의 행으로 만�
 
 `INSERT … ON CONFLICT DO NOTHING`. 대상은 `forecast`에서 `horizon_end_at <= :회차의 예측 기준 시각 - 10분(안)`이고 이 표에 행이 없는 것입니다. `now()`와 비교하지 않는 것은 늦게 실행된 회차가 입력을 모으는 시각(`refresh_run.snapshot_at`)보다 뒤에 끝난 구간까지 고르지 않게 하려는 것입니다. 기준 시각이 `prediction_state.collect_started_at`보다 앞선 예측값은 실제 건수를 셀 수 없어 오차를 남기지 않고, 확보율에서 빠진 표본으로 셉니다(R-PRD-07).
 
-입력을 모으는 시각까지 보낸 재고·이용 이벤트를 다 처리하지 못했거나 소비 위치를 확인하지 못한 회차에는 넣지 않습니다(F-PRD-05 E14, D-PRD-44). 그 판단은 회차를 잡은 pod가 실행 중에만 들고 있고 컬럼으로 남기지 않습니다. 건너뛴 예측값은 이 표에 행이 없는 채로 남으므로 따라잡은 뒤의 첫 회차가 위 조건으로 함께 고릅니다. 오래 밀렸다가 따라잡으면 대상이 많으므로 예측 기준 시각이 이른 것부터 회차(`base_at`)마다 나눠 커밋합니다. 하나가 실패해도 로그를 남기고 나머지를 계속합니다. 넣지 못한 것은 다음에 계산하는 회차가 다시 고릅니다.
+입력을 모으는 시각까지 보낸 재고·이용 이벤트를 다 처리하지 못했거나 소비 위치를 확인하지 못한 회차에는 넣지 않습니다(F-PRD-05 E14, D-PRD-44). 그 판단은 회차를 잡은 pod가 실행 중에만 들고 있고 컬럼으로 남기지 않습니다. 건너뛴 예측값은 이 표에 행이 없는 채로 남으므로 따라잡은 뒤의 첫 회차가 위 조건으로 함께 고릅니다. 오래 밀렸다가 따라잡으면 대상이 많으므로 예측 기준 시각이 이른 것부터 회차(`base_at`)마다 나눠 커밋하고, 다음 회차를 시작하기 1분(안) 전이 되면 멈춥니다(D-PRD-45). 하나가 실패해도 로그를 남기고 나머지를 계속합니다. 넣지 못한 것은 다음에 계산하는 회차가 다시 고릅니다.
 
 평균 절대 오차는 저장하지 않고 조회할 때 `avg(abs(rent_error))`처럼 계산합니다(R-PRD-07). 오차를 `forecast`의 컬럼으로 두지 않은 것은 큰 표의 행을 나중에 고치지 않고 넣기만 하려는 것이고, '한 번만'을 PK로 막으려는 것입니다.
 
