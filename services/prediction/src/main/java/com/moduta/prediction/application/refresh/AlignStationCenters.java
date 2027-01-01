@@ -18,12 +18,12 @@ import org.springframework.stereotype.Component;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-class AlignStationCenters {
+public class AlignStationCenters {
 
     private final StationCopyRepository stations;
 
     /** 값을 바꿀 대여소만 고친다. 트랜잭션 안에서 부른다. */
-    void align(OpsReport report) {
+    public void align(OpsReport report) {
         Map<String, String> centerIdByStation = new HashMap<>();
         for (OpsCenter center : report.centers()) {
             center.stations().forEach(station -> centerIdByStation.put(station.stationId(), center.centerId()));

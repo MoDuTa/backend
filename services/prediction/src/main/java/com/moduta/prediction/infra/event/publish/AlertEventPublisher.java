@@ -6,11 +6,13 @@ import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
 import com.moduta.prediction.application.port.OpsAlertPort;
+import com.moduta.prediction.domain.export.ExportType;
 import com.moduta.prediction.domain.refresh.AlertedCall;
 import com.moduta.prediction.domain.refresh.CallAlert;
 import com.moduta.prediction.infra.KoreanTime;
 import com.moduta.prediction.infra.event.publish.dto.OpsAlertPayload;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -33,23 +35,51 @@ class AlertEventPublisher implements OpsAlertPort {
     @Override
     public void requestRefreshAlert(
             CallAlert alert, OffsetDateTime baseAt, OffsetDateTime closedAt, List<AlertedCall> calls) {
-        OffsetDateTime occurredAt = KoreanTime.of(closedAt);
+        request(
+                alertType(alert),
+                alert == CallAlert.RECOVERED ? "NORMAL" : "URGENT",
+                KoreanTime.of(baseAt).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+                closedAt,
+                OpsAlertPayload.Params.builder()
+                        .tenantId(tenantId())
+                        .apis(calls.stream().map(AlertEventPublisher::api).toList())
+                        .build());
+    }
+
+    @Override
+    public void requestExportAlert(ExportType type, LocalDate targetDate, OffsetDateTime failedAt) {
+        request(
+                "PRD_EXPORT_FAILED",
+                "NORMAL",
+                type.name() + ":" + targetDate,
+                failedAt,
+                OpsAlertPayload.Params.builder()
+                        .tenantId(tenantId())
+                        .exportType(type.name())
+                        .targetDate(targetDate)
+                        .build());
+    }
+
+    private void request(
+            String alertType, String priority, String businessId, OffsetDateTime time, OpsAlertPayload.Params params) {
+        OffsetDateTime occurredAt = KoreanTime.of(time);
         String causeId = numbers.next();
         OpsAlertPayload payload = OpsAlertPayload.builder()
-                .alertType(alertType(alert))
+                .alertType(alertType)
                 .target("ROOT")
                 .occurredAt(occurredAt)
                 .validUntil(occurredAt.plus(VALIDITY))
-                .priority(alert == CallAlert.RECOVERED ? "NORMAL" : "URGENT")
+                .priority(priority)
                 .causeId(causeId)
-                .businessId(KoreanTime.of(baseAt).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))
-                .params(OpsAlertPayload.Params.builder()
-                        .tenantId(names.tenantId().orElseThrow().value())
-                        .apis(calls.stream().map(AlertEventPublisher::api).toList())
-                        .build())
+                .businessId(businessId)
+                .params(params)
                 .build();
         outbox.add(OutboxEvent.of(OPS_ALERT, "ops-alert-requested", causeId, payload)
                 .withOccurredAt(occurredAt.toInstant()));
+    }
+
+    private String tenantId() {
+        return names.tenantId().orElseThrow().value();
     }
 
     private static String alertType(CallAlert alert) {

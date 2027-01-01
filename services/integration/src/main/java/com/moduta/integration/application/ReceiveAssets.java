@@ -126,6 +126,30 @@ public class ReceiveAssets {
     public record Receipt(String submissionId, boolean created) {}
 
     Receipt execute(Manifest m, String location, @org.jspecify.annotations.Nullable String noticeHash) {
+        return accept(m, location, noticeHash, null);
+    }
+
+    public boolean pendingDataset(Manifest m) {
+        return jdbc.sql("""
+select exists(select from asset_submission a join source_config c using(config_id)
+where a.legacy_org_id=? and c.source_system_id=? and a.kind='DATASET'
+and a.status not in ('COMPLETE','INVALID') and not (a.status='HELD' and exists(select from asset_stage where submission_id=a.submission_id)
+and not exists(select from asset_stage where submission_id=a.submission_id and status not in ('FINISHED','SKIPPED'))))
+""")
+                .params(m.legacyOrgId(), m.sourceSystemId())
+                .query(Boolean.class)
+                .single();
+    }
+
+    public void acceptPublic(Manifest m, String location, ConvertStations.Result result) {
+        accept(m, location, null, result);
+    }
+
+    private Receipt accept(
+            Manifest m,
+            String location,
+            @org.jspecify.annotations.Nullable String noticeHash,
+            ConvertStations.@org.jspecify.annotations.Nullable Result conversion) {
         validate(m, permission.region());
         String hash = digest(json.writeValueAsBytes(
                 m.files().stream().sorted(Comparator.comparing(FileEntry::kind)).toList()));
@@ -140,6 +164,21 @@ public class ReceiveAssets {
         long change = refusals.check(m, fingerprint);
         return Objects.requireNonNull(tx.execute(s -> {
             permission.lock(change);
+            if (conversion != null) {
+                if (pendingDataset(m)) throw new IllegalStateException("이전 결과 미확정");
+                var keys = conversion.output().decisions().stream()
+                        .filter(row -> "READY".equals(row.state()))
+                        .map(row -> row.values().get("sourceStationId"))
+                        .toList();
+                if (jdbc.sql("""
+select exists(select from asset_identity where source_system_id=? and asset_kind='STATION'
+and valid_from<=clock_timestamp() and (valid_until is null or valid_until>clock_timestamp())
+and legacy_asset_id in(select jsonb_array_elements_text(cast(? as jsonb))))
+""")
+                        .params(m.sourceSystemId(), json.writeValueAsString(keys))
+                        .query(Boolean.class)
+                        .single()) throw new IllegalStateException("대여소 등록 변경");
+            }
             var config = jdbc.sql("""
  select config_id from source_config where config_id=? and legacy_org_id=? and source_system_id=? and data_kind=? and format_version=? and mapping_version=? and location_ref=?
  and valid_from<=clock_timestamp() and (valid_until is null or valid_until>clock_timestamp()) and clock_timestamp()<? for share
@@ -217,6 +256,11 @@ public class ReceiveAssets {
                                 file.sha256(),
                                 file.rows())
                         .update();
+            if (conversion != null
+                    && jdbc.sql("update conversion set submission_id=? where conversion_id=? and submission_id is null")
+                                    .params(id, conversion.conversionId())
+                                    .update()
+                            != 1) throw new IllegalStateException("변환 연결 충돌");
             return new Receipt(id, true);
         }));
     }

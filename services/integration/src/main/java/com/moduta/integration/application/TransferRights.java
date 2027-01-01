@@ -68,6 +68,42 @@ public class TransferRights {
         return text;
     }
 
+    // B.1 재시도 간격. 앞의 값은 지금까지 답을 받지 못했거나 같은 사유로 거절된 횟수다.
+    private static String retryDelay(String count) {
+        return "(select case when n>10 then interval '1 hour' when n>3 then interval '5 minutes' when n=3 then interval '30 seconds'"
+                + " when n=2 then interval '5 seconds' else interval '1 second' end from (select " + count
+                + " as n) counted)";
+    }
+
+    // 탈퇴 취소를 확인했고 아직 다시 보내지 않은 마지막 거절
+    private static String canceledRejection(String request) {
+        return "select from pass_rejection r join withdrawal_notice n on n.notice_id=r.notice_id and n.kind='CANCELED' where r.request_id=%1$s.request_id and r.attempt_no=%1$s.attempt_no and r.retried_at is null"
+                .formatted(request);
+    }
+
+    // 같은 회원의 앞선 이용권을 기다려야 하는지 본다. 탈퇴가 취소됐고 현재 판에서 보내지 않을 미저장 건은 기다리지 않는다.
+    // 이미 보낸 건이 겹치면 미확정 전송을 먼저 해소하고, 탈퇴 보류 건끼리는 최초 전송 순서를 지킨다.
+    private static String earlierPass(String user, String item) {
+        return """
+ select from transfer_request p join member_origin po using(origin_id)
+ where po.user_id=%s and p.purpose='PASS' and p.item_id<>%s and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')
+ and not (p.status='HELD' and p.reason_code='ITG_PASS_WITHDRAWAL_PENDING' and exists(
+ select from transfer_request sent where sent.item_id=%s and sent.purpose='PASS'
+ and (sent.status in ('PROCESSING','UNKNOWN') or (sent.status='HELD' and sent.reason_code='ITG_PASS_WITHDRAWAL_PENDING'
+ and (sent.first_sent_at,sent.request_id collate "C")<(p.first_sent_at,p.request_id collate "C")))))
+ and not exists(select from migration_item held join migration_member m using(member_id) join migration b using(migration_id)
+ where held.item_id=p.item_id and held.status='HELD' and held.reason_code='ITG_COMPARISON_PENDING'
+ and b.is_current and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null)
+ and not (p.status='HELD' and exists(%s) and not exists(select from migration_item live join migration_member m using(member_id) join migration b using(migration_id)
+ where live.item_id=p.item_id and live.status in ('WAITING','RETRY','PROCESSING')
+ and b.is_current and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null))
+ """.formatted(user, item, item, canceledRejection("p"));
+    }
+
+    private static String lastRejectionAttempt(String requestId) {
+        return "coalesce((select max(attempt_no) from pass_rejection where request_id=" + requestId + "),0)";
+    }
+
     private static final String SOURCE = """
  from migration_item i join migration_member m using(member_id) join migration b using(migration_id)
  join member_origin o using(origin_id) join item_origin a on a.item_id=i.item_id and a.origin_id=o.origin_id
@@ -79,12 +115,22 @@ public class TransferRights {
  and not exists(select 1 from transfer_request prior where prior.item_id=i.item_id and prior.first_sent_at is not null and prior.status<>'STORED' and
  (clock_timestamp()>=coalesce(case when a.kind<>'PASS' then t.expires_at end,member_deadline(o.origin_id,s.service_opened_at)) or
  (prior.status='RETRY' and prior.reason_code='ITG_RENTAL_COPY_PENDING' and prior.responded_at+interval '5 minutes'>clock_timestamp()) or
- (prior.status='UNKNOWN' and prior.updated_at+case prior.attempt_no when 1 then interval '1 second' when 2 then interval '5 seconds' when 3 then interval '30 seconds' else case when prior.attempt_no>10 then interval '1 hour' else interval '5 minutes' end end>clock_timestamp())))
- and (a.kind<>'PASS' or not exists(select from transfer_request p join member_origin po using(origin_id)
- where po.user_id=o.user_id and p.purpose='PASS' and p.item_id<>i.item_id and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')
- and not exists(select from migration_item held join migration_member m using(member_id) join migration b using(migration_id)
- where held.item_id=p.item_id and held.status='HELD' and held.reason_code='ITG_COMPARISON_PENDING'
- and b.is_current and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null)))
+ (prior.status='HELD' and prior.reason_code='ITG_PASS_WITHDRAWAL_PENDING' and exists(
+ """
+            + canceledRejection("prior") + " and r.rejected_at+"
+            + retryDelay(
+                    "(select count(*) from pass_rejection x where x.request_id=r.request_id and x.withdrawal_id=r.withdrawal_id)")
+            + """
+>clock_timestamp())) or
+ (prior.status='UNKNOWN' and prior.updated_at+
+ """
+            + retryDelay("prior.attempt_no-" + lastRejectionAttempt("prior.request_id"))
+            + """
+>clock_timestamp())))
+ and (a.kind<>'PASS' or not exists(
+ """
+            + earlierPass("o.user_id", "i.item_id") + """
+ ))
  and (a.kind<>'PAYMENT' or (? and not exists(select from payment_check c join transfer_request r using(request_id) where r.item_id=i.item_id and c.expires_at<=now() and r.status in ('UNKNOWN','PROCESSING','RETRY')))) and s.status='ACTIVE' and s.service_opened_at<=clock_timestamp()
  and clock_timestamp()<member_deadline(o.origin_id,s.service_opened_at)+interval '30 days'
  and (clock_timestamp()<member_deadline(o.origin_id,s.service_opened_at) or o.first_login_completed_at<member_deadline(o.origin_id,s.service_opened_at)
@@ -105,7 +151,7 @@ public class TransferRights {
  ((q.purpose='MEMBER_CLOSE' and q.status<>'REJECTED') or (q.status in ('PROCESSING','UNKNOWN','WAITING','HELD','RETRY')
  and not exists(select from migration_item dropped where dropped.member_id=m.member_id and dropped.item_id=q.item_id
  and dropped.status='EXCLUDED' and (
- (q.purpose='PASS' and q.status='HELD' and q.reason_code='ITG_TERMS_UNSUPPORTED')
+ (q.purpose='PASS' and q.status='HELD' and q.reason_code in ('ITG_TERMS_UNSUPPORTED','ITG_PASS_OWNED_BY_OTHER','ITG_PASS_WITHDRAWAL_PENDING'))
  or (q.purpose='RENTAL' and q.status='RETRY' and q.reason_code='ITG_RENTAL_COPY_PENDING'))))))
  and not exists(select from migration_item i where i.member_id=m.member_id and i.status not in ('CONFIRMED','EXCLUDED'))
  """;
@@ -167,7 +213,7 @@ public class TransferRights {
                                     .params(w.id, w.attempt)
                                     .update()
                             == 1) {
-                        if (w.attempt == 11) alerts.exhausted(w.id, w.item.kind, "ITG_TRANSFER_TIMEOUT");
+                        if (unanswered(w) == 11) alerts.exhausted(w.id, w.item.kind, "ITG_TRANSFER_TIMEOUT");
                         db.sql("update migration_item set status='RETRY' where import_item_id=?")
                                 .param(id)
                                 .update();
@@ -196,6 +242,15 @@ public class TransferRights {
                 lockOrigins(user);
                 complete(user);
             });
+    }
+
+    // 탈퇴 처리 중 거절 응답을 받으면 연속 무응답 횟수를 초기화한다.
+    private int unanswered(Transfer w) {
+        return w.attempt
+                - db.sql("select " + lastRejectionAttempt("?"))
+                        .param(w.id)
+                        .query(Integer.class)
+                        .single();
     }
 
     // 탈퇴 확정과 같은 순서로 원천을 먼저 잠근다. 외부 전송 중에는 잠금을 유지하지 않는다.
@@ -247,13 +302,10 @@ public class TransferRights {
                     .param(permission.region() + ":" + user)
                     .query((r, i) -> true)
                     .single();
-            if (db.sql("""
- select exists(select from transfer_request p join member_origin o using(origin_id)
- where o.user_id=? and p.purpose='PASS' and p.item_id<>? and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')
- and not exists(select from migration_item held join migration_member m using(member_id) join migration b using(migration_id)
- where held.item_id=p.item_id and held.status='HELD' and held.reason_code='ITG_COMPARISON_PENDING'
- and b.is_current and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null))
- """).params(user, item.item).query(Boolean.class).single()) return Optional.empty();
+            if (db.sql("select exists(" + earlierPass("?", "?") + ")")
+                    .params(user, item.item, item.item)
+                    .query(Boolean.class)
+                    .single()) return Optional.empty();
         }
         db.sql("select pg_advisory_xact_lock(hashtext(?))")
                 .param(item.item)
@@ -337,7 +389,8 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
                     .param(request)
                     .query(String.class)
                     .single();
-            if (prior.equals("HELD")) {
+            boolean canceled = prior.equals("HELD") && isWithdrawalCanceled(request);
+            if (prior.equals("HELD") && !canceled) {
                 db.sql(
                                 "update migration_item set status='HELD',reason_code=coalesce((select reason_code from transfer_request where request_id=?),'ITG_TRANSFER_BLOCKED') where import_item_id=?")
                         .params(request, id)
@@ -368,10 +421,23 @@ from (select (cast(? as timestamptz) at time zone 'Asia/Seoul')::date as returne
             if (item.kind.equals("PAYMENT")
                     && (!java.time.Instant.now().isBefore(expires(body))
                             || !item.org.equals(body.path("legacyOrgId").asString("")))) return Optional.empty();
-            var retry = db.sql("""
+            if (canceled && !isSameContent(item, request, body)) {
+                db.sql(
+                                "update migration_item set status='HELD',reason_code='ITG_TRANSFER_CONFLICT' where import_item_id=?")
+                        .param(id)
+                        .update();
+                return Optional.empty();
+            }
+            if (canceled)
+                db.sql(
+                                "update pass_rejection set retried_at=clock_timestamp() where request_id=? and notice_id is not null and retried_at is null")
+                        .param(request)
+                        .update();
+            var retry =
+                    db.sql("""
 update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_code=null where request_id=?
- and (status in ('UNKNOWN','RETRY') or (status='PROCESSING' and updated_at<now()-interval '5 minutes')) returning attempt_no
- """).param(request).query(Integer.class).optional();
+ and (status in ('UNKNOWN','RETRY') or (status='HELD' and ?) or (status='PROCESSING' and updated_at<now()-interval '5 minutes')) returning attempt_no
+ """).params(request, canceled).query(Integer.class).optional();
             if (retry.isEmpty()) return Optional.empty();
             attempt = retry.get();
         }
@@ -382,6 +448,24 @@ update transfer_request set attempt_no=attempt_no+1,status='PROCESSING',reason_c
                 .param(item.member)
                 .update();
         return Optional.of(new Transfer(request, item, body, attempt));
+    }
+
+    private boolean isWithdrawalCanceled(String request) {
+        return db.sql(
+                        "select exists(select from transfer_request q where q.request_id=? and q.reason_code='ITG_PASS_WITHDRAWAL_PENDING' and exists("
+                                + canceledRejection("q") + "))")
+                .param(request)
+                .query(Boolean.class)
+                .single();
+    }
+
+    // 저장되지 않은 것을 아는 건이므로 정정으로 달라진 이용권을 옛 내용으로 발급하지 않는다.
+    private boolean isSameContent(Item item, String request, JsonNode sent) {
+        try {
+            return json.readTree(payload(item, request).toString()).equals(sent);
+        } catch (IllegalArgumentException | java.time.DateTimeException e) {
+            return false;
+        }
     }
 
     private static java.time.Instant expires(JsonNode body) {
@@ -775,7 +859,17 @@ returning i.member_id,i.import_item_id,i.status
         db.sql("update migration_item set status='HELD',reason_code=? where import_item_id=?")
                 .params(reason, w.item.id)
                 .update();
+        closeRejection(w, reason);
         return true;
+    }
+
+    // 다시 보낸 거절에 다음 응답의 결과를 한 번만 남긴다.
+    private void closeRejection(Transfer w, String result) {
+        if (!w.item.kind.equals("PASS")) return;
+        db.sql(
+                        "update pass_rejection set retry_result=? where request_id=? and retried_at is not null and retry_result is null")
+                .params(result, w.id)
+                .update();
     }
 
     private void hold(Transfer w, JsonNode data) {
@@ -818,10 +912,14 @@ returning i.member_id,i.import_item_id,i.status
                         .update();
             return;
         }
+        if (w.item.kind.equals("PASS") && (data.hasNonNull("successionId") || data.hasNonNull("initialState"))) {
+            stop(w, "ITG_TRANSFER_RESULT_INVALID", false);
+            return;
+        }
         if (w.item.kind.equals("PASS")
-                && (outcome.equals("WITHDRAWING") || reason.equals("WITHDRAWING"))
+                && outcome.equals("WITHDRAWING")
                 && !data.path("withdrawalRequestId").asString("").isBlank()) {
-            if (stop(w, "ITG_PASS_WITHDRAWAL_PENDING", false))
+            if (stop(w, "ITG_PASS_WITHDRAWAL_PENDING", false)) {
                 db.sql(
                                 "insert into pass_rejection(rejection_id,request_id,attempt_no,user_id,withdrawal_id,rejected_at) values(?,?,?,?,?,clock_timestamp())")
                         .params(
@@ -831,13 +929,19 @@ returning i.member_id,i.import_item_id,i.status
                                 w.item.user,
                                 value(data, "withdrawalRequestId"))
                         .update();
+                CancelWithdrawal.reserve(db, w.item.user, value(data, "withdrawalRequestId"));
+            }
             return;
         }
         stop(
                 w,
                 switch (reason) {
                     case "INVALID_TERMS", "UNSUPPORTED_CONDITION" -> "ITG_TERMS_UNSUPPORTED";
-                    case "OWNED_BY_OTHER", "ORIGIN_CONFLICT" -> "ITG_TRANSFER_CONFLICT";
+                    case "OWNED_BY_OTHER" ->
+                        w.item.kind.equals("PASS") && outcome.equals("HELD")
+                                ? "ITG_PASS_OWNED_BY_OTHER"
+                                : "ITG_TRANSFER_CONFLICT";
+                    case "ORIGIN_CONFLICT" -> "ITG_TRANSFER_CONFLICT";
                     default -> "ITG_TRANSFER_RESULT_INVALID";
                 },
                 outcome.equals("REJECTED"));
@@ -859,6 +963,7 @@ returning i.member_id,i.import_item_id,i.status
                                 w.attempt)
                         .update()
                 == 0) return;
+        closeRejection(w, "STORED");
         if (w.item.kind.equals("PAYMENT")
                 && !result.first.isEmpty()
                 && value(w.body, "tenantId").equals(value(data.path("saved"), "tenantId"))) {

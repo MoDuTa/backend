@@ -1,5 +1,6 @@
 package com.moduta.prediction.domain.forecast;
 
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +42,39 @@ public class ForecastErrorRepository {
                 .param("collectStartedAt", collectStartedAt)
                 .param("dueAt", dueAt)
                 .query(OffsetDateTime.class)
+                .list();
+    }
+
+    /**
+     * 날짜·구간·버전·산출 범위마다 오차의 절댓값을 더한다.
+     *
+     * @param excludeIntervened 구간에 마일리지 지급, 미완료 배치·수거, 재배치가 있던 것을 합에서 뺀다
+     */
+    public List<ForecastErrorTotal> sum(ForecastFilter filter, boolean excludeIntervened) {
+        String used = excludeIntervened ? "NOT (is_mileage_on OR is_truck_pending OR truck_net_change <> 0)" : "true";
+        return jdbc.sql("""
+                SELECT CAST(base_at AT TIME ZONE 'Asia/Seoul' AS date) AS base_date, horizon_min,
+                       forecast_model_version, calc_scope, count(*) AS stored_count,
+                       count(*) FILTER (WHERE %1$s) AS used_count,
+                       coalesce(sum(abs(rent_error)) FILTER (WHERE %1$s), 0) AS rent_sum,
+                       coalesce(sum(abs(return_error)) FILTER (WHERE %1$s), 0) AS return_sum,
+                       count(stock_error) FILTER (WHERE %1$s) AS stock_count,
+                       coalesce(sum(abs(stock_error)) FILTER (WHERE %1$s), 0) AS stock_sum
+                FROM forecast_error
+                """.formatted(used) + filter.where() + " GROUP BY 1, 2, 3, 4")
+                .params(filter.params())
+                .query((rs, row) -> new ForecastErrorTotal(
+                        rs.getObject("base_date", LocalDate.class),
+                        rs.getInt("horizon_min"),
+                        rs.getString("forecast_model_version"),
+                        rs.getString("calc_scope"),
+                        rs.getLong("stored_count"),
+                        new ErrorSum(
+                                rs.getLong("used_count"),
+                                rs.getBigDecimal("rent_sum"),
+                                rs.getBigDecimal("return_sum"),
+                                rs.getLong("stock_count"),
+                                rs.getBigDecimal("stock_sum"))))
                 .list();
     }
 

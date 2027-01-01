@@ -1,5 +1,7 @@
 package com.moduta.prediction.domain.refresh;
 
+import com.moduta.prediction.domain.export.ExportType;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -46,6 +48,18 @@ public class PredictionStateRepository {
                 UPDATE prediction_state SET last_truck_saved_base_at = :baseAt
                 WHERE last_truck_saved_base_at IS NULL OR last_truck_saved_base_at < :baseAt
                 """).param("baseAt", baseAt).update();
+    }
+
+    /** 내보내기 실패 경보를 보낸 날을 남긴다. 0이면 그 자료의 경보를 오늘 이미 보냈다(D-PRD-36). */
+    public int saveExportAlertDateIfOlder(ExportType type, LocalDate today) {
+        String column = switch (type) {
+            case STATION_MASTER -> "station_master_alert_date";
+            case FORECAST_ERROR -> "forecast_error_alert_date";
+        };
+        return jdbc.sql("UPDATE prediction_state SET %1$s = :today WHERE %1$s IS NULL OR %1$s < :today"
+                        .formatted(column))
+                .param("today", today)
+                .update();
     }
 
     /** 재고 기준이나 트럭 목표를 마지막으로 저장한 회차. 시민 지도의 마지막 갱신 시각이다(D-PRD-42). */

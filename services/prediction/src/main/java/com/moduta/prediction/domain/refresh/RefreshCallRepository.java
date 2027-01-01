@@ -1,7 +1,11 @@
 package com.moduta.prediction.domain.refresh;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -120,6 +124,41 @@ public class RefreshCallRepository {
                 .param("baseAt", baseAt)
                 .param("api", api.name())
                 .update();
+    }
+
+    /** 두 회차 사이(둘 다 포함)의 호출. 회차마다 API 순서대로 */
+    public Map<OffsetDateTime, List<RefreshCall>> findBetween(OffsetDateTime first, OffsetDateTime last) {
+        Map<OffsetDateTime, List<RefreshCall>> calls = new HashMap<>();
+        jdbc
+                .sql("SELECT * FROM refresh_call WHERE base_at BETWEEN :first AND :last")
+                .param("first", first)
+                .param("last", last)
+                .query((rs, row) -> new RefreshCall(
+                        rs.getObject("base_at", OffsetDateTime.class),
+                        ApiType.valueOf(rs.getString("api_type")),
+                        rs.getString("status"),
+                        rs.getString("reason"),
+                        rs.getString("request_id"),
+                        rs.getObject("policy_seq", Long.class),
+                        rs.getString("request_type"),
+                        rs.getString("bundle_version"),
+                        rs.getInt("attempt_count"),
+                        rs.getObject("response_ms", Integer.class),
+                        rs.getBoolean("is_partial"),
+                        rs.getInt("result_station_count"),
+                        rs.getInt("held_station_count"),
+                        rs.getInt("standard_station_count"),
+                        rs.getInt("plan_station_count"),
+                        rs.getInt("pay_station_count"),
+                        rs.getString("state_after"),
+                        rs.getBoolean("is_state_changed"),
+                        rs.getObject("finished_at", OffsetDateTime.class)))
+                .list()
+                .stream()
+                .sorted(Comparator.comparing(RefreshCall::apiType))
+                .forEach(call -> calls.computeIfAbsent(call.baseAt(), key -> new ArrayList<>())
+                        .add(call));
+        return calls;
     }
 
     public Optional<RequestType> findRequestType(OffsetDateTime baseAt) {

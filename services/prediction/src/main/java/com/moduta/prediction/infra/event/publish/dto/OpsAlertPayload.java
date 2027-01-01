@@ -1,6 +1,7 @@
 package com.moduta.prediction.infra.event.publish.dto;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 import lombok.AccessLevel;
@@ -23,13 +24,16 @@ public class OpsAlertPayload {
     private final String businessId;
     private final Params params;
 
-    /** 문구에 필요한 값 */
+    /** 문구에 필요한 값. 경보 종류에 없는 항목은 뺀다. */
     @Getter
     @Builder
     @AllArgsConstructor(access = AccessLevel.PRIVATE)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class Params {
         private final String tenantId;
-        private final List<Api> apis;
+        private final @Nullable List<Api> apis;
+        private final @Nullable String exportType;
+        private final @Nullable LocalDate targetDate;
     }
 
     /** 이번 회차에 그 일이 생긴 API. 종류에 없는 항목은 뺀다. */

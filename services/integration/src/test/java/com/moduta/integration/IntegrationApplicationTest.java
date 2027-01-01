@@ -50,6 +50,111 @@ class IntegrationApplicationTest {
     @Autowired
     com.moduta.integration.application.ResumeAssets resumeAssets;
 
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder conflicts(
+            com.moduta.common.core.user.UserRole role) {
+        return org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                        "/ops/integration/ended/asset-conflicts")
+                .with(com.moduta.common.web.testing.TrustedRequests.fromGateway()
+                        .tenant(SEOUL)
+                        .user(role, "operator"));
+    }
+
+    @Test
+    @DisplayName("F-ITG-14 운영 종료 지역 ROOT만 미해결 결과 모순 번호를 반복 조회하고 CLOSED 차단과 해결을 구분한다")
+    void conflictList() throws Exception {
+        var root = com.moduta.common.core.user.UserRole.ROOT;
+        var id = prepareBeacon();
+        mvc.perform(conflicts(root)).andExpect(status().isConflict());
+        permission.apply(state("ENDED", 4, 4));
+        mvc.perform(conflicts(root))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isEmpty());
+        insertConflicts(id);
+        jdbc.sql(
+                        "update exception_case set action_status='CLOSED',resolved_at=clock_timestamp(),required_evidence=null where exception_id='c'")
+                .update();
+        for (var role : List.of(
+                com.moduta.common.core.user.UserRole.TENANT_MASTER,
+                com.moduta.common.core.user.UserRole.CENTRAL_MASTER,
+                com.moduta.common.core.user.UserRole.CITIZEN))
+            mvc.perform(conflicts(role)).andExpect(status().isForbidden());
+        mvc.perform(conflicts(root).param("tenantId", "002")).andExpect(status().isBadRequest());
+        var first = mvc.perform(conflicts(root).param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].tenantId").value("001"))
+                .andExpect(jsonPath("$.data[0].submissionId").value(id))
+                .andExpect(jsonPath("$.data[0].exceptionId").value("a"))
+                .andExpect(jsonPath("$.data[0].blockedByClosed").value(true))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        assertThat(first).doesNotContain("secret");
+        var next = json.readTree(first).path("page").path("nextCursor").asString();
+        mvc.perform(conflicts(root).param("size", "1").param("cursor", next))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].exceptionId").value("b"));
+        mvc.perform(conflicts(root)).andExpect(jsonPath("$.data.length()").value(2));
+        jdbc.sql(
+                        "update exception_case set action_status='RESOLVED',resolved_at=clock_timestamp(),required_evidence=null where exception_id='a'")
+                .update();
+        mvc.perform(conflicts(root))
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].exceptionId").value("b"));
+        assertThat(count("asset_submission where next_attempt_at is not null")).isZero();
+    }
+
+    @Autowired
+    com.moduta.integration.application.ReadAssetConflicts conflictReader;
+
+    @Test
+    @DisplayName("F-ITG-14 ROOT도 배포 지역과 다른 지자체의 결과 모순은 조회할 수 없다")
+    void conflictListRegion() {
+        assertThatThrownBy(() -> conflictReader.execute("operator", "002", null, 20))
+                .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+    }
+
+    private void insertConflicts(String id) {
+        jdbc.sql("update asset_submission set status='HELD' where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,action_status,required_evidence,is_correction,opened_at,bundle_ref)
+select x,'SUBMISSION',?,'F-ITG-14',repeat(x,64),case when x='d' then 'ITG_JOB_CONTENT_CONFLICT' else 'ITG_ASSET_RESULT_CONFLICT' end,'NEEDED','SERVICE_RECORD',false,now(),'secret'
+from (values('a'),('b'),('c'),('d')) v(x)
+""").param(id).update();
+    }
+
+    @Autowired
+    com.moduta.common.web.page.CursorCodec cursorCodec;
+
+    @Test
+    @DisplayName("F-ITG-14 다음 페이지를 조회해도 첫 페이지 조회 15분 뒤 모든 커서가 만료된다")
+    void conflictListExpiry() {
+        var id = prepareBeacon();
+        permission.apply(state("ENDED", 4, 4));
+        insertConflicts(id);
+        var clock = com.moduta.common.core.testing.MovableClock.at("2027-01-01T00:00:00");
+        var reader = new com.moduta.integration.application.ReadAssetConflicts(jdbc, permission, cursorCodec, clock);
+        var first = reader.execute("operator", "001", null, 1).page().nextCursor();
+        clock.advance(java.time.Duration.ofMinutes(15).minusMillis(1));
+        var second = reader.execute("operator", "001", first, 1).page().nextCursor();
+        assertThat(reader.execute("operator", "001", second, 1)
+                        .data()
+                        .getFirst()
+                        .exceptionId())
+                .isEqualTo("c");
+        clock.advance(java.time.Duration.ofMillis(1));
+        for (var cursor : List.of(first, second)) {
+            assertThatThrownBy(() -> reader.execute("operator", "001", cursor, 1))
+                    .isInstanceOfSatisfying(
+                            com.moduta.common.core.error.BusinessException.class,
+                            ex -> assertThat(ex.getErrorCode())
+                                    .isEqualTo(com.moduta.integration.domain.ProgressError.ITG_INVALID_CURSOR));
+        }
+        assertThat(reader.execute("operator", "001", null, 1).page().nextCursor())
+                .isNotEqualTo(first);
+    }
+
     private String prepareBeacon() {
         prepare();
         String id = assets.execute(manifest, prefix);
@@ -2177,5 +2282,134 @@ from exception_case where exception_id=?
                 .isOne();
         assertThat(count("asset_row where status='PENDING'")).isOne();
         assertThat(state(id)).isEqualTo("HELD");
+    }
+
+    @Autowired
+    com.moduta.integration.application.ConvertStations conversion;
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {"ok", "missing", "private", "other", "late", "pending", "both"})
+    @DisplayName("F-ITG-06·13·15 지정 자료를 두 번 읽어도 완전한 신규 묶음만 한 번 접수한다")
+    void publicInbox(String mode, @org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        prepare();
+        jdbc.sql("""
+insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused)
+select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interval '1 day',false from (values ('PUBLIC'),('DATASET')) as kinds(kind)
+""").update();
+        var dir = java.nio.file.Files.createDirectories(root.resolve("001/assets/dataset/SEOUL/V1/B1"));
+        var src = new com.moduta.integration.application.ConvertStations.Source(
+                "PUBLIC", "file", "V1", "B1", java.time.OffsetDateTime.parse("2026-01-01T00:00:00Z"), "proof", "V1");
+        var raw = java.util.Map.of(
+                "stationId",
+                "0012",
+                "stationName",
+                "대전전화국 앞",
+                "stationLatitude",
+                "37",
+                "stationLongitude",
+                "127.3016789012345",
+                "address",
+                "서울");
+        var complete = new com.moduta.integration.application.PublicStations.Input(
+                "1100000000",
+                "SEOUL",
+                raw,
+                java.util.Map.of("districtCode", "11110", "adminDongCode", "1111010100", "rackCount", "20"),
+                false);
+        var rows = new java.util.ArrayList<>(List.of(complete));
+        if (List.of("missing", "private", "other").contains(mode))
+            rows.add(new com.moduta.integration.application.PublicStations.Input(
+                    mode.equals("other") ? "3000000000" : "1100000000",
+                    "SEOUL",
+                    java.util.Map.of(
+                            "stationId", "0022", "stationName", mode.equals("private") ? "010-1111-2222" : "2. 역"),
+                    java.util.Map.of(),
+                    false));
+        var dataset = new ReceiveAssets.Manifest(
+                "001", "DATASET", "SEOUL", "SYS", "V1", "V1", "DATASET", "V1", "B1", manifest.expiresAt(), List.of());
+        var notice = new com.moduta.integration.infra.PublicStationInbox.Notice(src, rows, dataset);
+        java.nio.file.Files.writeString(
+                dir.resolve("bike.csv"),
+                "\uFEFFsourceBikeId,bikeType,devicePublicKey\nB1,일반,"
+                        + java.util.Base64.getEncoder().encodeToString(new byte[32]));
+        java.nio.file.Files.write(dir.resolve("public.json"), json.writeValueAsBytes(notice));
+        var inbox = new com.moduta.integration.infra.PublicStationInbox(
+                root.toString(), "001:11110:1111010100", conversion, assets, permission, json, jdbc);
+        var empty = new com.moduta.integration.infra.PublicStationInbox(
+                root.toString(), "", conversion, assets, permission, json, jdbc);
+        empty.poll();
+        assertThat(count("conversion")).isZero();
+        if (mode.equals("late")) {
+            var bikePath = dir.resolve("bike.csv");
+            var contents = java.nio.file.Files.readAllBytes(bikePath);
+            java.nio.file.Files.delete(bikePath);
+            inbox.poll();
+            assertThat(count("conversion")).isOne();
+            jdbc.sql(
+                            "insert into asset_identity(identity_id,source_system_id,asset_kind,legacy_asset_id,moduta_asset_id,valid_from,mapping_version,evidence_ref) values('registered','SYS','STATION','0012','station',now(),'V1','proof')")
+                    .update();
+            java.nio.file.Files.write(bikePath, contents);
+            inbox.poll();
+            assertThat(count("asset_submission")).isZero();
+            return;
+        }
+        if (mode.equals("pending") || mode.equals("both")) {
+            if (mode.equals("pending")) inbox.poll();
+            var next = java.nio.file.Files.createDirectories(root.resolve("001/assets/dataset/SEOUL/V2/B2"));
+            java.nio.file.Files.copy(dir.resolve("bike.csv"), next.resolve("bike.csv"));
+            var updated = json.createObjectNode();
+            updated.set(
+                    "source",
+                    json.valueToTree(new com.moduta.integration.application.ConvertStations.Source(
+                            "PUBLIC", "file-v2", "V2", "B2", src.observed().plusDays(1), "proof", "V1")));
+            updated.set(
+                    "dataset",
+                    json.valueToTree(new ReceiveAssets.Manifest(
+                            "001",
+                            "DATASET",
+                            "SEOUL",
+                            "SYS",
+                            "V1",
+                            "V1",
+                            "DATASET",
+                            "V2",
+                            "B2",
+                            manifest.expiresAt(),
+                            List.of())));
+            updated.set("rows", json.valueToTree(rows));
+            java.nio.file.Files.writeString(
+                    next.resolve("public.json"),
+                    json.writeValueAsString(updated).replace("대전전화국 앞", "변경명"));
+            inbox.poll();
+            assertThat(count("asset_submission")).isOne();
+            assertThat(count("conversion where submission_id is not null")).isOne();
+            assertThat(jdbc.sql("select bundle_id from asset_submission")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo(mode.equals("both") ? "B2" : "B1");
+            return;
+        }
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.concurrent.Callable<Boolean> work = () -> {
+                inbox.poll();
+                return true;
+            };
+            var first = pool.submit(work);
+            var second = pool.submit(work);
+            first.get();
+            second.get();
+        }
+        inbox.poll();
+        assertThat(count("asset_submission")).isEqualTo(mode.equals("ok") ? 1 : 0);
+        assertThat(java.nio.file.Files.exists(dir.resolve("station.csv"))).isEqualTo(mode.equals("ok"));
+        assertThat(count("conversion")).isEqualTo(mode.equals("private") ? 0 : 1);
+        if (!mode.equals("private"))
+            assertThat(conversion
+                            .find(jdbc.sql("select conversion_id from conversion")
+                                    .query(String.class)
+                                    .single())
+                            .bundle())
+                    .isEqualTo("B1");
     }
 }

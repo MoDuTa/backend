@@ -244,3 +244,11 @@
 3. `출력 폴더의 reconciliation.csv`의 서울과 대전을 비교하고 `출력 폴더의 holds.csv`에서 단계별 보류 사유를 확인한다. `출력 폴더의 totals.json`의 마지막 단계(`expire`)는 회원 완료 4,345명, 기한 파기 2,200명이다.
 
 `출력 폴더의 input`의 회원·계정·거래·빠진 회원 파일은 이 시연에서만 사용하는 축약 형식이다. 이름이 있는 사례만 모의하며 생년월일과 선택 열 조합은 위의 별도 연동 시험 대상이다. 단계 폴더는 `prep`(준비본), `roster`(마감 명단), `final`(종료 확정본), `v2`(정정판)다. 원본 번호는 텍스트로 읽는다. 코드의 `Account` 클래스는 Account의 판정을 흉내 낸 모의이고 전화번호와 이름은 이 클래스만 읽는다. `출력 폴더의 post_transfer.csv`는 이관 완료 후 회원이 철회를 요청할 때 탈퇴 신청으로 안내하는지 보여 준다.
+
+### F-ITG-06·13·15 공개 자료 확인과 재검사
+
+- 파일 어댑터는 `moduta.assets.public-root`를 지정한 경우에만 작동한다. 검증용 `moduta.assets.validation-root`도 같은 위치에 둔다. 지역별 승인 행정구역은 `moduta.assets.approved-areas`에 등록한다.
+- PUBLIC과 DATASET 설정은 같은 기관·시스템과 `{지역}/assets/dataset/{기관}` 경로를 사용한다. 그 아래 `{판}/{묶음}`에 외부 bike.csv를 먼저 두고 public.json을 마지막에 게시한다. 일반 manifest.json과 중복 게시하지 않는다.
+- public.json은 source(ConvertStations.Source), rows(PublicStations.Input 배열), dataset(ReceiveAssets.Manifest, files는 빈 배열)으로 구성한다. source.reference는 원본 참조, regionRef는 보완 근거다. 개인정보를 제거한 승인 열만 사용한다. 입력 사례는 DaejeonInboxTest를 참고한다.
+- 기동과 정기 확인(기본 5분) 때 같은 판을 다시 확인한다. 보완 시 source.reference에 불변 판 번호를 포함하고 원천이 바뀐 경우에만 기준 시각을 변경한다. 기관·시스템별 가장 늦은 기준 시각만 처리하며 동률이면 게시자가 옛 판을 내려야 한다. 이전 결과 미확정이나 변환 후 기등록이 확인되면 제출을 보류한다. 자전거만 남은 정정본도 NO_NEW 변환에 제출 번호를 연결한다. 제출 전에도 ConvertStations.find로 변환 번호에 해당하는 묶음과 결과를 확인한다.
+- 보완 필요 시 묶음 전체를 보류한다. 신규 대상이 모두 없으면 제출하지 않는다. 한쪽만 0건이면 #717의 이전 제출·정정 근거 검증을 거친다. 실제 S3 수집은 이 파일 어댑터에 포함하지 않는다.

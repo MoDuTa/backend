@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.notice;
 
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -23,5 +24,26 @@ public class ClosureNoticeSentRepository {
                 .param("appliedNo", appliedNo)
                 .param("userId", userId)
                 .update();
+    }
+
+    /**
+     * 알림 작업이 찾은 보유자를 넣고, 새로 넣은 회원만 돌려준다. 발급하며 이미 알린 회원은 빠진다.
+     *
+     * @param userIds 겹쳐 도는 쪽과 서로 기다리지 않게 회원 번호 순서로 넘긴다
+     */
+    public List<String> insertHoldersIfAbsent(String tenantId, long appliedNo, List<String> userIds) {
+        return jdbc.sql("""
+                INSERT INTO closure_notice_sent (tenant_id, applied_no, user_id, requested_by)
+                SELECT :tenantId, :appliedNo, holder.user_id, 'JOB'
+                FROM unnest(CAST(:userIds AS varchar[])) WITH ORDINALITY AS holder(user_id, seq)
+                ORDER BY holder.seq
+                ON CONFLICT (tenant_id, applied_no, user_id) DO NOTHING
+                RETURNING user_id
+                """)
+                .param("tenantId", tenantId)
+                .param("appliedNo", appliedNo)
+                .param("userIds", userIds.toArray(String[]::new))
+                .query(String.class)
+                .list();
     }
 }

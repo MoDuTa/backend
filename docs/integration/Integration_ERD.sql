@@ -1358,7 +1358,7 @@ ALTER TABLE conversion
     ADD CONSTRAINT fk_conversion_asset_submission FOREIGN KEY (submission_id)
         REFERENCES asset_submission (submission_id) ON DELETE RESTRICT,
     ADD CONSTRAINT ck_conversion_status CHECK (status IN ('READY', 'INCOMPLETE', 'REFERENCE', 'NO_NEW')),
-    ADD CONSTRAINT ck_conversion_link CHECK (status = 'READY' OR submission_id IS NULL),
+    ADD CONSTRAINT ck_conversion_link CHECK (status in ('READY','NO_NEW') OR submission_id IS NULL),
     ADD CONSTRAINT ck_conversion_source CHECK (bundle_id ~ '[^[:space:]]' AND source_version ~ '[^[:space:]]');
 CREATE INDEX ix_conversion_bundle ON conversion (bundle_id, source_version);
 CREATE INDEX ix_conversion_submission ON conversion (submission_id);
@@ -1574,7 +1574,7 @@ ALTER TABLE migration_item
     ADD CONSTRAINT ck_mitem_line CHECK (line_no > 0),
     ADD CONSTRAINT ck_mitem_hold_reason CHECK (status <> 'HELD' OR (reason_code IS NOT NULL AND reason_code IN (
         'ITG_TRANSFER_BLOCKED', 'ITG_TRANSFER_CONFLICT', 'ITG_TRANSFER_TIMEOUT',
-        'ITG_TERMS_UNSUPPORTED', 'ITG_RENTAL_COPY_PENDING', 'ITG_PASS_WITHDRAWAL_PENDING',
+        'ITG_TERMS_UNSUPPORTED', 'ITG_RENTAL_COPY_PENDING', 'ITG_PASS_WITHDRAWAL_PENDING', 'ITG_PASS_OWNED_BY_OTHER',
         'ITG_TRANSFER_RESULT_INVALID', 'ITG_COUNT_MISMATCH', 'ITG_RESULT_MISMATCH',
         'ITG_COMPARISON_PENDING', 'ITG_HANDOVER_PENDING', 'ITG_REQUEST_UNRECOVERABLE',
         'ITG_RECOVERY_STOPPED', 'ITG_RETRY_EXHAUSTED', 'ITG_WALLET_HELD',
@@ -1606,7 +1606,7 @@ ALTER TABLE transfer_request
     ADD CONSTRAINT uq_tr_item_ref UNIQUE (request_id, item_id),
     ADD CONSTRAINT ck_tr_hold_reason CHECK ((reason_code IS DISTINCT FROM 'ITG_PASS_REQUIRED' OR purpose = 'ACCOUNT') AND (status <> 'HELD' OR (reason_code IS NOT NULL AND reason_code IN (
         'ITG_TRANSFER_BLOCKED', 'ITG_TRANSFER_CONFLICT', 'ITG_TRANSFER_TIMEOUT',
-        'ITG_TERMS_UNSUPPORTED', 'ITG_RENTAL_COPY_PENDING', 'ITG_PASS_WITHDRAWAL_PENDING',
+        'ITG_TERMS_UNSUPPORTED', 'ITG_RENTAL_COPY_PENDING', 'ITG_PASS_WITHDRAWAL_PENDING', 'ITG_PASS_OWNED_BY_OTHER',
         'ITG_TRANSFER_RESULT_INVALID', 'ITG_COUNT_MISMATCH', 'ITG_RESULT_MISMATCH',
         'ITG_COMPARISON_PENDING', 'ITG_HANDOVER_PENDING', 'ITG_REQUEST_UNRECOVERABLE',
         'ITG_RECOVERY_STOPPED', 'ITG_RETRY_EXHAUSTED', 'ITG_WALLET_HELD',

@@ -14,6 +14,7 @@ public enum RentalErrorCode implements ErrorCode {
     RNT_DEVICE_SIGNATURE_INVALID(401, "단말 서명이 맞지 않습니다"),
     RNT_ACCESS_DENIED(403, "권한이 없습니다"),
     RNT_TENANT_MISMATCH(403, "이 지역의 자전거·대여가 아닙니다"),
+    RNT_NOT_OWNER(403, "본인의 대여 요청이 아닙니다"),
     RNT_BIKE_NOT_FOUND(404, "자전거 번호를 다시 확인해 주세요"),
     RNT_STATION_NOT_FOUND(404, "대여소를 찾을 수 없습니다"),
     RNT_RENTAL_NOT_FOUND(404, "대여를 찾을 수 없습니다"),

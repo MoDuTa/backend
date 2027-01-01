@@ -27,6 +27,20 @@ public class ConvertStations {
             String regionRef,
             String mapping) {}
 
+    public record Snapshot(String bundle, Result result) {}
+
+    public Snapshot find(String id) {
+        return db.sql("""
+select c.bundle_id,c.status,f.converted_value from conversion c join converted_field f using(conversion_id)
+where c.conversion_id=? and f.field_name='conversionSnapshot'
+""")
+                .param(id)
+                .query((r, i) -> new Snapshot(
+                        r.getString(1),
+                        new Result(id, r.getString(2), json.readValue(r.getString(3), PublicStations.Output.class))))
+                .single();
+    }
+
     public record Result(String conversionId, String status, PublicStations.Output output) {}
 
     @Transactional
@@ -49,13 +63,27 @@ public class ConvertStations {
                 .param(src.reference)
                 .query((r, i) -> true)
                 .single();
+        String inputHash = ReceiveAssets.digest(json.writeValueAsBytes(inputs.stream()
+                .map(row -> new PublicStations.Input(
+                        row.agency(),
+                        row.source(),
+                        new TreeMap<>(row.original()),
+                        new TreeMap<>(row.confirmed()),
+                        row.referenceOnly()))
+                .toList()));
         var previous = db.sql("""
-select c.conversion_id,c.status,f.converted_value from conversion c join converted_field f using(conversion_id)
+select c.conversion_id,c.status,f.converted_value,f.explanation::jsonb->>'inputHash' from conversion c join converted_field f using(conversion_id)
 where c.config_id=? and c.source_ref=? and c.as_of=? and c.mapping_version=? and c.bundle_id=? and c.source_version=? and c.region_ref=? and f.field_name='conversionSnapshot'
 """)
                 .params(src.config, src.reference, src.observed, src.mapping, src.bundle, src.version, src.regionRef)
-                .query((r, i) -> new Result(
-                        r.getString(1), r.getString(2), json.readValue(r.getString(3), PublicStations.Output.class)))
+                .query((r, i) -> {
+                    if (r.getString(4) != null && !inputHash.equals(r.getString(4)))
+                        throw new IllegalArgumentException("원본 판 불일치");
+                    return new Result(
+                            r.getString(1),
+                            r.getString(2),
+                            json.readValue(r.getString(3), PublicStations.Output.class));
+                })
                 .optional();
         if (previous.isPresent()) return previous.get();
         Map<String, String> registered = new HashMap<>();
@@ -147,8 +175,8 @@ values(?,?,?,?,?,?,?,?,?)
                         .param(original)
                         .param(value)
                         .param(disposition)
-                        .param(json.writeValueAsString(
-                                Map.of("mappingVersion", src.mapping, "issues", decision.issues())))
+                        .param(json.writeValueAsString(Map.of(
+                                "mappingVersion", src.mapping, "issues", decision.issues(), "inputHash", inputHash)))
                         .update();
             }
         }

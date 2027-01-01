@@ -1,5 +1,6 @@
 package com.moduta.prediction.application.copy;
 
+import com.moduta.prediction.domain.RecordRetention;
 import com.moduta.prediction.domain.copy.CopySyncRunRepository;
 import com.moduta.prediction.domain.export.ExportRunRepository;
 import com.moduta.prediction.domain.refresh.RefreshRunRepository;
@@ -25,9 +26,6 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class DeleteExpiredRecords {
 
-    /** 90일(안). 예측값과 예측 오차의 90일은 AI팀과 합의한 값이다(D-PRD-10). */
-    private static final int RETENTION_DAYS = 90;
-
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
 
     private final StockHistoryRepository stockHistories;
@@ -39,8 +37,8 @@ public class DeleteExpiredRecords {
     private final Clock clock;
 
     public void execute() {
-        OffsetDateTime time = OffsetDateTime.now(clock).minusDays(RETENTION_DAYS);
-        LocalDate date = LocalDate.now(clock.withZone(KOREA)).minusDays(RETENTION_DAYS);
+        OffsetDateTime time = RecordRetention.oldest(OffsetDateTime.now(clock));
+        LocalDate date = LocalDate.now(clock.withZone(KOREA)).minusDays(RecordRetention.DAYS);
         delete("재고 기록", () -> stockHistories.deleteBefore(time));
         delete("이용 기록", () -> usages.deleteBefore(time));
         delete("재배치 완료 기록", () -> relocations.deleteBefore(time));
