@@ -21,6 +21,11 @@ public class ReadMigrationProgress {
     private final AssetPermission permission;
     private final Environment env;
     private final CursorCodec cursors;
+    private final java.time.Clock clock;
+    private static final String API = "API-ITG-07";
+    private static final long CURSOR_LIFETIME = java.time.Duration.ofMinutes(15).toMillis();
+
+    public record Position(@Nullable String key, long expiresAtMillis) {}
 
     public record Item(
             String organizationName,
@@ -89,8 +94,13 @@ public class ReadMigrationProgress {
 
     public PageResponse<Item> execute(String user, String region, @Nullable String cursor, int size) {
         if (!permission.region().equals(region)) throw ITG_FORBIDDEN.failure();
-        String after = cursors.decode(cursor, String.class, user, region, size);
-        if (after != null && !after.contains("\u0001")) throw ITG_INVALID_CURSOR.failure();
+        long now = clock.millis();
+        long limit = now + CURSOR_LIFETIME;
+        var position = cursors.decode(cursor, Position.class, API, user, region, size);
+        String after = position == null ? null : position.key();
+        long expiresAt = position == null ? limit : position.expiresAtMillis();
+        if (position != null && (expiresAt <= now || expiresAt > limit || after == null || !after.contains("\u0001")))
+            throw ITG_INVALID_CURSOR.failure();
         String state = db.sql(
                         "select case when scheduled_status='ENDED' and scheduled_at<=now() then 'ENDED' else status end from tenant_state where singleton_id=1")
                 .query(String.class)
@@ -183,7 +193,9 @@ public class ReadMigrationProgress {
         for (var line : lines) sorted.put(line.key(), line.item);
         var remaining = after == null ? sorted : sorted.tailMap(after, false);
         var page = remaining.entrySet().stream().limit(size).toList();
-        String next = remaining.size() > size ? cursors.encode(page.getLast().getKey(), user, region, size) : null;
+        String next = remaining.size() > size
+                ? cursors.encode(new Position(page.getLast().getKey(), expiresAt), API, user, region, size)
+                : null;
         return PageResponse.of(page.stream().map(Map.Entry::getValue).toList(), next, size);
     }
 }

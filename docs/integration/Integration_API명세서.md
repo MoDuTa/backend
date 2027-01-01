@@ -701,6 +701,8 @@ Content-Type: application/json
 
 ### 2.7 API-ITG-07 본인 이관 진행 조회
 
+커서는 첫 페이지 조회 시각부터 15분 미만 동안 유효합니다. 다음 페이지를 조회해도 기한은 늘어나지 않습니다. 만료되거나 사용자·지역·페이지 크기가 달라진 커서는 400 `ITG_INVALID_CURSOR`로 거절합니다. 커서를 빼고 첫 페이지부터 다시 조회합니다.
+
 - GET `/me/integration/migrations` · F-ITG-09 이관 대상 회원 계정 등록·연결 · D-ITG-23·27·28·34·42·47·50·51·54·56·58·59·60
 - 앱은 [API-ACC-21](../account/Account_API명세서.md#api-acc-21) `GET /me/account`의 `data.isMigrationInfoAvailable`을 먼저 확인합니다. `false`이면 지역 조회를 멈추고 내 정보 중 이관 영역에만 “이관 정보를 불러오지 못했습니다. 다시 조회해 주세요.”를 표시합니다. 재시도할 때는 Account에서 안내를 다시 읽고 이관 영역만 갱신합니다. 이때 이전에 저장한 종료 안내도 숨깁니다.
 - `true`일 때만 `migrationSources[].tenantId`를 중복 제거하고 `migrationNotices[]`를 별도로 확인합니다. 조회 가능한 지역(운영 중지 포함)이 1곳이면 바로, 여러 곳은 선택 지역만 조회합니다. 종료 안내만 있으면 지역 호출 없이 기관명·사유·종료 시각·문의처·안내 기한(`orgName`, `reason`, `endedAt`, `contact`, `expiresAt`)을 표시합니다. 둘 다 비었을 때만 “현재 조회할 이관 지역이 없습니다.”를 표시합니다. 최신 명단 미검증·충돌, 안내 기한 도달·조기 종료·기관 승인 철회·완료 전 이관 철회·탈퇴 확정 시 기존 안내도 즉시 숨깁니다.

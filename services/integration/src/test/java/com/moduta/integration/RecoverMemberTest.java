@@ -1030,6 +1030,53 @@ class RecoverMemberTest {
     @Autowired
     com.moduta.integration.application.ReadMigrationProgress progressReader;
 
+    @Test
+    @DisplayName("F-ITG-09 API-ITG-07 다음 쪽도 첫 조회 15분 정각에 만료되고 새 조회는 가능하다")
+    void progressCursorExpiry(
+            @Autowired AssetPermission permission,
+            @Autowired org.springframework.core.env.Environment env,
+            @Autowired com.moduta.common.web.page.CursorCodec codec) {
+        linkForProgress("user");
+        linkForProgress("second");
+        linkForProgress("third");
+        var clock = com.moduta.common.core.testing.MovableClock.at("2027-01-01T00:00:00");
+        var reader = new ReadMigrationProgress(recover, db, permission, env, codec, clock);
+        var first = reader.execute("user", "001", null, 1).page().nextCursor();
+        for (var invalid : java.util.List.of(
+                codec.encode("old\u0001key", "user", "001", 1),
+                codec.encode(
+                        new ReadMigrationProgress.Position("bad", clock.millis() + 1000),
+                        "API-ITG-07",
+                        "user",
+                        "001",
+                        1),
+                codec.encode(
+                        new ReadMigrationProgress.Position("a\u0001b", clock.millis() + 900001),
+                        "API-ITG-07",
+                        "user",
+                        "001",
+                        1))) {
+            assertThatThrownBy(() -> reader.execute("user", "001", invalid, 1))
+                    .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+        }
+        assertThatThrownBy(() -> reader.execute("other", "001", first, 1))
+                .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+        assertThatThrownBy(() -> reader.execute("user", "001", first, 2))
+                .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+        clock.advance(java.time.Duration.ofMinutes(15).minusMillis(1));
+        var second = reader.execute("user", "001", first, 1).page().nextCursor();
+        assertThat(reader.execute("user", "001", second, 1).data()).hasSize(1);
+        clock.advance(java.time.Duration.ofMillis(1));
+        for (var token : java.util.List.of(first, second)) {
+            assertThatThrownBy(() -> reader.execute("user", "001", token, 1))
+                    .isInstanceOfSatisfying(
+                            com.moduta.common.core.error.BusinessException.class,
+                            ex -> assertThat(ex.getErrorCode())
+                                    .isEqualTo(com.moduta.integration.domain.ProgressError.ITG_INVALID_CURSOR));
+        }
+        assertThat(reader.execute("user", "001", null, 1).page().nextCursor()).isNotNull();
+    }
+
     private void linkForProgress(String origin) {
         var f = new MigrationFixtures(db);
         db.sql(
