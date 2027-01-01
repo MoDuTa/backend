@@ -1,8 +1,8 @@
 package com.moduta.station.application.beacon;
 
+import com.moduta.station.domain.beacon.BeaconWriteRepository;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionalEventListener;
 
@@ -12,7 +12,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 public class RecoverInspections {
     public record Registered(String stationId) {}
 
-    private final JdbcClient jdbc;
+    private final BeaconWriteRepository beacons;
     private final ReceiveInspection receive;
 
     @TransactionalEventListener
@@ -21,13 +21,7 @@ public class RecoverInspections {
     }
 
     public void execute(@Nullable String site) {
-        var pending = jdbc.sql("""
- select d.event_body::text from deferred_event d where d.event_type='EV-RNT-09' and d.status='PENDING'
- and (cast(:site as varchar) is null or d.reported_station_id=:site)
- and (exists(select 1 from station s where s.station_id=d.reported_station_id)
- or exists(select 1 from tenant_snapshot where current_status='ENDED'))
- order by d.created_at,d.event_id
- """).param("site", site).query(String.class).list();
+        var pending = beacons.pending(site);
         pending.forEach(receive::execute);
     }
 }
