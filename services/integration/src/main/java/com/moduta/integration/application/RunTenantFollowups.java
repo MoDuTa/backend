@@ -23,7 +23,6 @@ public class RunTenantFollowups {
     private final AssetPermission permission;
     private final AssetRefusals refusals;
     private final com.moduta.integration.domain.AssetReconciliationRepository reconciliation;
-    private final ApplyAssets applyAssets;
     private final EndPendingMembers pending;
 
     public void execute() {
@@ -53,7 +52,6 @@ public class RunTenantFollowups {
                     .query(Boolean.class)
                     .single();
             var source = ended ? null : permission.fetch();
-            var due = new java.util.ArrayList<String>();
             tx.executeWithoutResult(s -> {
                 if (!queue.owns(claim)) return;
                 if (source != null) {
@@ -65,19 +63,9 @@ public class RunTenantFollowups {
                         throw new IllegalStateException("지자체 상태 재확인 필요");
                 }
                 var state = stateForUpdate();
-                queue.finish(claim, perform(claim, state, due));
+                queue.finish(claim, perform(claim, state));
             });
-            // 대기 저장을 커밋한 뒤에만 외부 조회·전송. 결과 확정 여부는 다음 대조에서 확인한다.
-            for (String id : due) {
-                try {
-                    applyAssets.fillMissing(id, claim.applied());
-                } catch (RuntimeException failure) {
-                    log.warn(
-                            "자산 보충 재확인 제출 번호={} 원인 유형={}",
-                            id,
-                            failure.getClass().getSimpleName());
-                }
-            }
+
         } catch (RuntimeException failure) {
             log.warn(
                     "지자체 후속 처리 재확인 task={} claim={} error={}",
@@ -107,7 +95,7 @@ public class RunTenantFollowups {
                 .single();
     }
 
-    private Outcome perform(Claim claim, State state, java.util.List<String> due) {
+    private Outcome perform(Claim claim, State state) {
         if (state.applied < claim.applied()) return WAIT_CONDITION;
         if ("ENDED".equals(state.status)) {
             if (claim.applied() != state.applied) return SUPERSEDED;
@@ -127,7 +115,6 @@ public class RunTenantFollowups {
                 if (!state.allowed || !(active ? "ACTIVE" : "READY").equals(state.status)) yield WAIT_CONDITION;
                 refusals.recordRecovery(state.change);
                 if (reconciliation.complete(permission.region())) yield DONE;
-                if (active) due.addAll(reconciliation.due(permission.region()));
                 yield WAIT_CONDITION;
             }
             case "PREPARE_POLICY", "PREPARE_MEMBERS", "RESUME_ACCOUNTS", "TRANSFER_RIGHTS" -> {

@@ -2414,7 +2414,7 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
     }
 
     @Test
-    @DisplayName("F-ITG-05 활성 전환은 미반영 건만 보내고 무응답 뒤 기존 작업 결과로 보충을 마친다")
+    @DisplayName("F-ITG-05 활성 전환 시 일반 반영만 미반영 건을 보내고 무응답 뒤 기존 작업 결과로 보충을 마친다")
     void assetScheduleRecovery() {
         var id = prepareBeacon();
         var active = state("ACTIVE", 4, 4);
@@ -2425,15 +2425,20 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
         var step = new java.util.concurrent.atomic.AtomicInteger();
         replies(step);
         when(station.send(anyString(), anyString(), anyString(), any())).thenThrow(new ResourceAccessException("lost"));
+        var schedule = new com.moduta.integration.infra.AssetApplySchedule(jdbc, applyAssets);
         followups.execute();
+        org.mockito.Mockito.verifyNoInteractions(station);
+        schedule.execute();
         assertThat(state(id)).isEqualTo("APPLYING");
         assertThat(count("asset_submission where next_attempt_at>now()")).isOne();
         assertThat(count("tenant_followup where completed_at is not null")).isZero();
         step.set(1);
         dueFill();
+        schedule.execute();
         assertThat(state(id)).isEqualTo("APPLYING");
         jdbc.sql("update asset_submission set next_attempt_at=now()").update();
         dueFill();
+        schedule.execute();
         assertThat(state(id)).isEqualTo("COMPLETE");
         dueFill();
         assertThat(count("tenant_followup where task='FILL_MISSING' and completed_at is not null"))
@@ -2492,7 +2497,7 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
     }
 
     @Test
-    @DisplayName("F-ITG-05 결과 조회 중 적용 번호가 바뀌면 이전 활성 예약에서 등록을 보내지 않는다")
+    @DisplayName("F-ITG-05 대조 직전 적용 번호가 바뀌면 이전 활성 예약에서 등록을 보내지 않는다")
     void assetActivationChanged() {
         prepareBeacon();
         var active = state("ACTIVE", 4, 4);
@@ -2500,22 +2505,11 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
                 .when(tenant)
                 .status("001");
         permission.apply(active);
-        when(station.results(
-                        anyString(), org.mockito.ArgumentMatchers.eq("BEACON"), org.mockito.ArgumentMatchers.isNull()))
-                .thenAnswer(call -> {
-                    org.mockito.Mockito.doReturn(json.createObjectNode().set("data", state("PAUSED", 5, 5)))
-                            .when(tenant)
-                            .status("001");
-                    var root = json.createObjectNode();
-                    root.putObject("page").putNull("nextCursor");
-                    root.putObject("data")
-                            .put("jobId", (String) call.getArgument(0))
-                            .put("stage", "BEACON")
-                            .put("status", "NOT_RECEIVED")
-                            .put("writesBlocked", false);
-                    return root;
-                });
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", state("PAUSED", 5, 5)))
+                .when(tenant)
+                .status("001");
         followups.execute();
+        org.mockito.Mockito.verifyNoInteractions(station);
         assertThat(count("tenant_state where applied_no=5")).isOne();
         assertThat(count("asset_batch")).isZero();
         org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
@@ -2546,5 +2540,50 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
         dueFill();
         org.mockito.Mockito.verifyNoInteractions(station, bike);
         assertThat(count("tenant_followup where completed_at is not null")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ITG-05·04 설정 만료 뒤에도 이전 판의 처리 중인 제출과 정정되지 않은 실패 행을 대조한다")
+    void assetCorrectionCoverage() {
+        String first = prepareBeacon();
+        String second = assets.execute(correction(first, "R1"), prefix);
+        jdbc.sql("update asset_submission set status='APPLYING',job_id='job1' where submission_id=?")
+                .param(first)
+                .update();
+        jdbc.sql("update asset_submission set status='COMPLETE',job_id='job2' where submission_id=?")
+                .param(second)
+                .update();
+        jdbc.sql("update asset_stage set status='FINISHED',confirmed_rows=row_count")
+                .update();
+        jdbc.sql(
+                        "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select submission_id,stage_id,1,1,repeat('a',64),now() from asset_stage")
+                .update();
+        jdbc.sql(
+                        "update asset_row set status='FAILED',reason_code='STN_BEACON_UNAVAILABLE',result_seq=0,checked_at=now(),batch_id=?")
+                .param(first)
+                .update();
+        jdbc.sql("""
+          insert into asset_row(row_id,stage_id,batch_id,line_no,source_key,validated_data,status,assigned_id,result_seq,checked_at)
+          select 'fixed',stage_id,submission_id,2,'001-B2','{}','SUCCESS','001-B2',0,now() from asset_stage where submission_id=?
+        """).param(second).update();
+        jdbc.sql("update source_config set valid_until=now()").update();
+        var active = state("ACTIVE", 4, 4);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", active))
+                .when(tenant)
+                .status("001");
+        permission.apply(active);
+        followups.execute();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+        jdbc.sql("update asset_submission set status='HELD' where submission_id=?")
+                .param(first)
+                .update();
+        dueFill();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+        jdbc.sql("update asset_row set source_key='001-B1',assigned_id='001-B1' where row_id='fixed'")
+                .update();
+        dueFill();
+        assertThat(count("tenant_followup where task='FILL_MISSING' and completed_at is not null"))
+                .isOne();
+        org.mockito.Mockito.verifyNoInteractions(station, bike);
     }
 }
