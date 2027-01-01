@@ -442,10 +442,13 @@ class InboxIntegrationTest {
     void removedNotice() throws Exception {
         String notice = next();
         jdbc.sql("""
-                INSERT INTO notice(notice_id,notice_type,title,body,audience,posted_at,status,removed_at)
-                VALUES (?,'IMPORTANT','공지','내용','{}',?,'REMOVED',?)
-                """).params(notice, RECENT.minusMinutes(1), NOW).update();
+                INSERT INTO notice(notice_id,notice_type,title,body,audience,posted_at,status)
+                VALUES (?,'IMPORTANT','공지','내용','{}',?,'POSTED')
+                """).params(notice, RECENT.minusMinutes(1)).update();
         String id = save("APP", "citizen", null, RECENT, null, notice);
+        jdbc.sql("UPDATE notice SET status='REMOVED', removed_at=? WHERE notice_id=?")
+                .params(NOW, notice)
+                .update();
         jdbc.sql("INSERT INTO read_receipt(notification_id,account_id,read_at) VALUES (?,'citizen',?)")
                 .params(id, RECENT)
                 .update();
