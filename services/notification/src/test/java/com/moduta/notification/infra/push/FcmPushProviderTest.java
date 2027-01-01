@@ -8,6 +8,8 @@ import com.moduta.notification.application.port.PushProvider.*;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.*;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.nio.file.*;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -79,6 +81,26 @@ class FcmPushProviderTest {
     }
 
     @Test
+    @DisplayName("F-NTF-03 E3 · 연결 수립 시간 초과만 재시도하고 응답 시간 초과·단절은 결과 불명이다")
+    void connectionTimeout() {
+        assertThat(FcmPushProvider.transportFailure(new HttpConnectTimeoutException("connect")))
+                .isEqualTo(UNAVAILABLE);
+        assertThat(FcmPushProvider.transportFailure(new HttpTimeoutException("response")))
+                .isEqualTo(UNKNOWN);
+        assertThat(FcmPushProvider.transportFailure(new SocketException("reset")))
+                .isEqualTo(UNKNOWN);
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 E3 · 연결 거절은 전송 전 미전달로 구분한다")
+    void refusedBeforeSend() throws IOException {
+        setup(200, "{}");
+        close();
+        assertThat(provider.prepare().send("test-device", "n1").outcome()).isEqualTo(UNAVAILABLE);
+        assertThat(calls).hasValue(0);
+    }
+
+    @Test
     @DisplayName("F-NTF-03 E3 · 제공사가 요청 수신 후 응답하지 않아도 자동 재요청하지 않는다")
     void timeout() throws IOException {
         timeout = Duration.ofMillis(500);
@@ -89,7 +111,10 @@ class FcmPushProviderTest {
 
     @AfterEach
     void close() {
-        server.stop(0);
+        if (server != null) {
+            server.stop(0);
+            server = null;
+        }
     }
 
     @Test

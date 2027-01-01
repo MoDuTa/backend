@@ -35,7 +35,8 @@ class PushStore {
             FROM delivery d JOIN send_request r USING(request_id)
             WHERE d.channel='PUSH' AND d.status IN ('PENDING','TEMP_FAILED')
               AND d.next_attempt_at<=statement_timestamp() AND r.tenant_id IS NOT DISTINCT FROM d.tenant_id
-            ORDER BY d.next_attempt_at,d.delivery_id LIMIT 32
+            ORDER BY CASE r.priority WHEN 'URGENT' THEN 0 WHEN 'NORMAL' THEN 1 ELSE 2 END,
+                     d.next_attempt_at,d.delivery_id LIMIT 32
             """)
                 .query((rs, n) -> new Candidate(rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4)))
                 .list();

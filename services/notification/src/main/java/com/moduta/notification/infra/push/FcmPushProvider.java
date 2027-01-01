@@ -4,6 +4,7 @@ import static com.moduta.notification.application.port.PushProvider.Outcome.*;
 
 import com.moduta.notification.application.port.PushProvider;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.file.*;
@@ -79,10 +80,19 @@ public class FcmPushProvider implements PushProvider {
             return classify(response.statusCode(), json.readTree(response.body()), response.headers());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-        } catch (IOException | RuntimeException ignored) {
-            // 전송 여부를 예외만으로 판단하거나 응답 원문을 기록하지 않는다.
+        } catch (IOException failure) {
+            return new Result(transportFailure(failure));
+        } catch (RuntimeException ignored) {
+            // 응답 원문을 기록하지 않는다.
         }
         return new Result(UNKNOWN);
+    }
+
+    // 연결을 수립하지 못한 경우만 미전달이 확실하다. 전송 뒤 응답 지연·단절은 재시도하지 않는다.
+    static Outcome transportFailure(IOException failure) {
+        return failure instanceof ConnectException || failure instanceof HttpConnectTimeoutException
+                ? UNAVAILABLE
+                : UNKNOWN;
     }
 
     private Result classify(int status, JsonNode body, HttpHeaders headers) {

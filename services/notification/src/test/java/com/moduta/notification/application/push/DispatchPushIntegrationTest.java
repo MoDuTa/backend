@@ -319,6 +319,63 @@ class DispatchPushIntegrationTest {
         assertThat(value("SELECT reason FROM delivery_attempt")).isEqualTo("ASSIGNMENT_CHANGED");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("F-NTF-03 · 대량 3천 건 뒤의 긴급·보통을 신규와 재시도 모두 우선하고 동순위는 시각·전달 번호로 정렬한다")
+    void priorityBeforeBatchLimit(boolean retry) {
+        registration("기기", 1);
+        sql("""
+            INSERT INTO send_request(request_id,source_service,kind,cause_id,tenant_id,target_type,target_id,
+                occurred_at,requested_at,priority,payload,expires_at)
+            SELECT 'bulk-'||i,'RENTAL','TENANT_STOPPED','bulk-'||i,'001','APP','owner',
+                now(),now(),'BULK','{}',now()+interval '1 hour' FROM generate_series(1,3000) i
+            """);
+        sql("""
+            INSERT INTO send_request(request_id,source_service,kind,cause_id,tenant_id,target_type,target_id,
+                occurred_at,requested_at,priority,payload,expires_at)
+            SELECT id,'RENTAL',kind,id,'001','APP','owner',now(),now(),priority,'{}',now()+interval '5 minutes'
+            FROM (VALUES ('normal','OVERDUE_STARTED','NORMAL'),('urgent-c','RETURN_DENIED','URGENT'),
+                         ('urgent-b','RETURN_DENIED','URGENT'),('urgent-a','RETURN_DENIED','URGENT'),
+                         ('future','RETURN_DENIED','URGENT')) AS requests(id,kind,priority)
+            """);
+        sql("""
+            INSERT INTO inbox_item(notification_id,tenant_id,request_id,title,body,received_at)
+            SELECT request_id,tenant_id,request_id,'제목','본문',now() FROM send_request
+            """);
+        jdbc.sql("""
+            INSERT INTO delivery(delivery_id,request_id,tenant_id,channel,destination_key,recipient_id,session_id,
+                registration_revision,token_key,expires_at,status,next_attempt_at)
+            SELECT r.request_id,r.request_id,r.tenant_id,'PUSH',encode(sha256(convert_to(g.device_id,'UTF8')),'hex'),
+                g.account_id,g.session_id,g.revision,g.token_key,r.expires_at,?,
+                now()+CASE WHEN r.priority='BULK' THEN interval '-3 minutes'
+                           WHEN r.priority='NORMAL' THEN interval '-2 minutes'
+                           WHEN r.request_id='urgent-c' THEN interval '-1 minute'
+                           WHEN r.request_id='future' THEN interval '3 minutes' ELSE interval '0' END
+            FROM send_request r JOIN push_registration g ON g.account_id=r.target_id
+            """).param(retry ? "TEMP_FAILED" : "PENDING").update();
+        if (retry) sql("""
+            INSERT INTO delivery_attempt(delivery_id,tenant_id,attempt_no,attempted_at,finished_at,result)
+            SELECT delivery_id,tenant_id,1,next_attempt_at-interval '4 minutes',next_attempt_at-interval '4 minutes',
+                'TEMP_FAILED' FROM delivery
+            """);
+        var sent = new ArrayList<String>();
+        new DispatchPush(
+                        store,
+                        tx,
+                        () -> (token, id) -> {
+                            sent.add(id);
+                            return new Result(ACCEPTED);
+                        },
+                        protection,
+                        time)
+                .execute();
+        assertThat(sent)
+                .hasSize(32)
+                .startsWith("urgent-c", "urgent-a", "urgent-b", "normal")
+                .doesNotContain("future");
+        assertThat(sent.subList(4, 32)).allMatch(id -> id.startsWith("bulk-"));
+    }
+
     private void delivery() {
         sql("""
             INSERT INTO delivery(delivery_id,request_id,tenant_id,channel,destination_key,recipient_id,session_id,
