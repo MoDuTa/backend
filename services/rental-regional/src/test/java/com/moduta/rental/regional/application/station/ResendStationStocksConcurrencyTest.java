@@ -148,6 +148,45 @@ class ResendStationStocksConcurrencyTest {
                 .containsExactly(1, 0);
     }
 
+    @Test
+    @DisplayName("F-RNT-30 E1, D-RNT-107 재고 행이 없는 대여소에서 자전거가 나가는 중이면 끝나기를 기다렸다가 센다")
+    void waitsForDecreaseWithoutRow() {
+        CountDownLatch isChanged = new CountDownLatch(1);
+        CountDownLatch isResent = new CountDownLatch(1);
+
+        assertNoErrors(ConcurrentCalls.together(
+                () -> transaction.execute(tx -> {
+                    boolean isApplied = inspect();
+                    isChanged.countDown();
+                    await().pollInSameThread()
+                            .atMost(Duration.ofSeconds(5))
+                            .until(() -> isResent.getCount() == 0 || isSomeoneBlocked());
+                    return isApplied;
+                }),
+                () -> {
+                    isChanged.await();
+                    boolean isDone = resend();
+                    isResent.countDown();
+                    return isDone;
+                }));
+
+        assertStock(0, 0);
+        assertThat(stockEvents()).isEmpty();
+        assertThat(fixture.count("anomaly")).isZero();
+    }
+
+    @RepeatedTest(20)
+    @DisplayName("F-RNT-30 E1, D-RNT-107 재고 행이 없는 대여소에서 다시 세기와 점검 전환이 함께 와도 나간 자전거를 재고에 남기지 않는다")
+    void decreasesWithoutRow() {
+        assertNoErrors(ConcurrentCalls.together(this::resend, this::inspect));
+
+        // 점검 전환이 앞이면 셀 자전거가 없어 차수 0, 다시 세기가 앞이면 1대로 바로잡은 뒤 줄여 차수 2다
+        assertThat(fixture.row("SELECT * FROM station_stock"))
+                .containsEntry("available_count", 0)
+                .extractingByKey("stock_seq")
+                .isIn(0L, 2L);
+    }
+
     private boolean resend() {
         resendStationStocks.execute();
         return true;
@@ -159,9 +198,11 @@ class ResendStationStocksConcurrencyTest {
 
     /** 다른 연결이 이 트랜잭션의 잠금을 기다릴 때까지 기다린다. */
     private void waitUntilSomeoneIsBlocked() {
-        await().pollInSameThread()
-                .atMost(Duration.ofSeconds(5))
-                .until(() -> fixture.count("pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))") > 0);
+        await().pollInSameThread().atMost(Duration.ofSeconds(5)).until(this::isSomeoneBlocked);
+    }
+
+    private boolean isSomeoneBlocked() {
+        return fixture.count("pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))") > 0;
     }
 
     private List<OutboxEvents.Saved> stockEvents() {

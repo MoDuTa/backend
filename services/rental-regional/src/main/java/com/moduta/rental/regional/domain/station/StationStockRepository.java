@@ -33,10 +33,15 @@ public class StationStockRepository {
     /**
      * 뺄 자전거가 없으면 바꾸지 않고 비워 돌려준다. 어긋난 수량은 다시 세기(F-RNT-30)가 맞춘다.
      *
-     * <p>먼저 잠그지 않으면, 다시 세기가 0대를 바로잡는 중일 때 기다리지 않고 0대로 보고 지나가 나간 자전거가 재고에 남는다.
+     * <p>먼저 잠그지 않으면, 다시 세기가 0대를 바로잡는 중일 때 기다리지 않고 0대로 보고 지나가 나간 자전거가 재고에 남는다. 잠글 행이 없으면
+     * 0대로 만들어 잠근다.
      */
     public Optional<StationStock> decreaseIfAvailable(String stationId, OffsetDateTime now) {
-        lock(stationId);
+        if (!lock(stationId)) {
+            createIfMissing(stationId, now);
+            // 그사이 다시 세기가 먼저 만들었으면 아직 잠그지 못했다
+            lock(stationId);
+        }
         return jdbc.sql("""
                 UPDATE station_stock
                 SET available_count = available_count - 1, stock_seq = stock_seq + 1, changed_at = :now
@@ -50,12 +55,25 @@ public class StationStockRepository {
                 .optional();
     }
 
-    /** 다른 트랜잭션이 이 대여소의 수량과 차수를 바꾸지 못하게 한다. */
-    public void lock(String stationId) {
-        jdbc.sql("SELECT station_id FROM station_stock WHERE station_id = :stationId FOR UPDATE")
+    /**
+     * 다른 트랜잭션이 이 대여소의 수량과 차수를 바꾸지 못하게 한다.
+     *
+     * @return 재고 행이 없어 잠그지 못했으면 {@code false}
+     */
+    public boolean lock(String stationId) {
+        return jdbc.sql("SELECT station_id FROM station_stock WHERE station_id = :stationId FOR UPDATE")
                 .param("stationId", stationId)
                 .query(String.class)
-                .optional();
+                .optional()
+                .isPresent();
+    }
+
+    private void createIfMissing(String stationId, OffsetDateTime now) {
+        jdbc.sql("""
+                INSERT INTO station_stock (station_id, available_count, stock_seq, changed_at)
+                VALUES (:stationId, 0, 0, :now)
+                ON CONFLICT (station_id) DO NOTHING
+                """).param("stationId", stationId).param("now", now).update();
     }
 
     /** 재고 행이 없는 대여소를 0대, 차수 0으로 만든다. 두 pod가 함께 넣어도 서로 기다리지 않게 번호 순으로 넣는다. */
