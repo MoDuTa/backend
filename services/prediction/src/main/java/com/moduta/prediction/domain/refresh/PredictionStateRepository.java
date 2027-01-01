@@ -1,6 +1,7 @@
 package com.moduta.prediction.domain.refresh;
 
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -45,5 +46,13 @@ public class PredictionStateRepository {
                 UPDATE prediction_state SET last_truck_saved_base_at = :baseAt
                 WHERE last_truck_saved_base_at IS NULL OR last_truck_saved_base_at < :baseAt
                 """).param("baseAt", baseAt).update();
+    }
+
+    /** 재고 기준이나 트럭 목표를 마지막으로 저장한 회차. 시민 지도의 마지막 갱신 시각이다(D-PRD-42). */
+    public Optional<OffsetDateTime> findLastTruckSavedBaseAt() {
+        return jdbc.sql(
+                        "SELECT last_truck_saved_base_at FROM prediction_state WHERE last_truck_saved_base_at IS NOT NULL")
+                .query(OffsetDateTime.class)
+                .optional();
     }
 }

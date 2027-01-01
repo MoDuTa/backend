@@ -963,6 +963,7 @@ CREATE INDEX ix_plst_station ON relocation_plan_station (station_id);  -- 대여
 CREATE INDEX ix_ttst_plan_station ON truck_target_station (center_id, plan_id, station_id);  -- 보존 기간이 지난 계획을 지울 때 함께 지울 목표 찾기(ERD 6장)
 CREATE INDEX ix_mpol_station ON mileage_policy (station_id, base_at DESC);  -- 대여소의 지금 유효한 정책 조회, 예측 오차의 구간에 지급이 켜져 있었는지 확인(R-PRD-07)
 CREATE INDEX ix_fc_due ON forecast (horizon_end_at);  -- 구간이 끝난 예측값 고르기(F-PRD-05 7단계)
+CREATE INDEX ix_fc_station ON forecast (station_id, base_at DESC);  -- 대여소의 가장 최근 예측값 찾기(F-PRD-01 관리자 조회)
 CREATE INDEX ix_fcerr_station ON forecast_error (station_id, base_at);  -- 한 대여소의 오차 조회
 CREATE INDEX ix_exp_retry ON export_run (target_date)
     WHERE status = 'FAILED';  -- 다시 만들 날짜 찾기(F-PRD-08 1단계)
