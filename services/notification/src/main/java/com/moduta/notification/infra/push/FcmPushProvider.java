@@ -2,6 +2,7 @@ package com.moduta.notification.infra.push;
 
 import static com.moduta.notification.application.port.PushProvider.Outcome.*;
 
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.notification.application.port.PushProvider;
 import java.io.IOException;
 import java.net.ConnectException;
@@ -21,6 +22,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 @ConditionalOnProperty(name = "moduta.notification.push.enabled", havingValue = "true")
 public class FcmPushProvider implements PushProvider {
+    private static final long MAX_ANDROID_TTL_SECONDS = Duration.ofDays(28).toSeconds();
+    private final DatabaseTime time;
     private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
             .version(HttpClient.Version.HTTP_1_1)
@@ -33,13 +36,15 @@ public class FcmPushProvider implements PushProvider {
     @Autowired
     FcmPushProvider(
             JsonMapper json,
+            DatabaseTime time,
             @Value("${moduta.notification.push.project-id}") String project,
             @Value("${moduta.notification.push.access-token-file}") Path tokenFile) {
-        this(json, endpoint(project), tokenFile, Duration.ofSeconds(10));
+        this(json, time, endpoint(project), tokenFile, Duration.ofSeconds(10));
     }
 
-    FcmPushProvider(JsonMapper json, URI endpoint, Path tokenFile, Duration timeout) {
+    FcmPushProvider(JsonMapper json, DatabaseTime time, URI endpoint, Path tokenFile, Duration timeout) {
         this.json = json;
+        this.time = time;
         this.endpoint = endpoint;
         this.tokenFile = tokenFile;
         this.timeout = timeout;
@@ -54,18 +59,28 @@ public class FcmPushProvider implements PushProvider {
     public Sender prepare() {
         try {
             String access = Files.readString(tokenFile).strip();
-            if (access.matches("[A-Za-z0-9._~+/-]+=*")) return (token, id) -> send(access, token, id);
+            if (access.matches("[A-Za-z0-9._~+/-]+=*"))
+                return (token, id, deadline) -> send(access, token, id, deadline);
         } catch (IOException ignored) {
             // 경로와 파일 내용을 오류에 포함하지 않는다.
         }
         throw new IllegalStateException("FCM credential unavailable");
     }
 
-    private Result send(String access, String token, String id) {
+    private Result send(String access, String token, String id, Instant deadline) {
         try {
+            var now = time.now();
+            if (!now.isBefore(deadline)) return new Result(EXPIRED);
+            long seconds = Duration.between(now, deadline).toSeconds();
+            long ttl = Math.min(seconds, MAX_ANDROID_TTL_SECONDS);
+            String expiration = seconds == 0 ? "0" : Long.toString(deadline.getEpochSecond());
             var message = Map.of(
                     "token",
                     token,
+                    "android",
+                    Map.of("ttl", ttl + "s"),
+                    "apns",
+                    Map.of("headers", Map.of("apns-expiration", expiration)),
                     "notification",
                     Map.of("title", "모두타", "body", "새 알림이 있습니다."),
                     "data",

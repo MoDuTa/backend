@@ -13,6 +13,7 @@ import com.moduta.notification.domain.PushTokenProtection;
 import com.moduta.notification.infra.scheduler.PushScheduler;
 import java.security.SecureRandom;
 import java.time.Duration;
+import java.time.ZoneOffset;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -88,7 +89,7 @@ class DispatchPushIntegrationTest {
             }
         };
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var dispatch = worker(pause, (token, id) -> new Result(ACCEPTED));
+            var dispatch = worker(pause, (token, id, deadline) -> new Result(ACCEPTED));
             var sending = pool.submit(dispatch::execute);
             await(claimed);
             try {
@@ -264,7 +265,7 @@ class DispatchPushIntegrationTest {
     @DisplayName("F-NTF-03 EV-FOP-03 · UNKNOWN 전송 중 해제가 적용되면 늦은 일시 실패를 재예약하지 않는다")
     void fieldChangedDuringSend() {
         field("FOP_MANUAL_REASSIGNED", "ASSIGN");
-        worker(tx, (token, id) -> {
+        worker(tx, (token, id, deadline) -> {
                     assertThat(value("SELECT status FROM delivery")).isEqualTo("UNKNOWN");
                     reassign();
                     return new Result(UNAVAILABLE);
@@ -294,7 +295,7 @@ class DispatchPushIntegrationTest {
         field("FOP_MANUAL_REASSIGNED", action);
         var started = new CountDownLatch(1);
         var updated = new CountDownLatch(1);
-        var dispatch = worker(tx, (token, id) -> {
+        var dispatch = worker(tx, (token, id, deadline) -> {
             started.countDown();
             await(updated);
             return new Result(UNAVAILABLE);
@@ -362,7 +363,7 @@ class DispatchPushIntegrationTest {
         new DispatchPush(
                         store,
                         tx,
-                        () -> (token, id) -> {
+                        () -> (token, id, deadline) -> {
                             sent.add(id);
                             return new Result(ACCEPTED);
                         },
@@ -391,20 +392,20 @@ class DispatchPushIntegrationTest {
         return new DispatchPush(
                 store,
                 transaction,
-                () -> (token, id) -> {
+                () -> (token, id, deadline) -> {
                     assertThat(TransactionSynchronizationManager.isActualTransactionActive())
                             .isFalse();
                     assertThat(id).isEqualTo("n");
                     assertThat(token).startsWith("fake-");
                     calls.incrementAndGet();
-                    return sender.send(token, id);
+                    return sender.send(token, id, deadline);
                 },
                 protection,
                 time);
     }
 
     private void run(Outcome outcome) {
-        worker(tx, (token, id) -> new Result(outcome)).execute();
+        worker(tx, (token, id, deadline) -> new Result(outcome)).execute();
     }
 
     private void verify(String state, String... history) {
@@ -427,7 +428,7 @@ class DispatchPushIntegrationTest {
         registration("second", 1);
         delivery();
         var targets = new ArrayList<String>();
-        var push = worker(tx, (token, id) -> {
+        var push = worker(tx, (token, id, deadline) -> {
             targets.add(token);
             return new Result(ACCEPTED);
         });
@@ -495,7 +496,7 @@ class DispatchPushIntegrationTest {
     @DisplayName("F-NTF-03 E4 · 영구 무효는 같은 등록만 지우며 같은 토큰의 새 버전과 수신 선택은 유지한다")
     void invalid(boolean replace) {
         seed(false, false);
-        worker(tx, (token, id) -> {
+        worker(tx, (token, id, deadline) -> {
                     if (replace) {
                         sql("DELETE FROM push_registration");
                         registration("기기", 2);
@@ -513,7 +514,7 @@ class DispatchPushIntegrationTest {
     @DisplayName("F-NTF-03 E3 · 재시도 시각과 횟수를 지키며 미전달을 확인한 경우만 재개한다")
     void retry() {
         seed(false, false);
-        worker(tx, (token, id) -> new Result(QUOTA_EXCEEDED, Duration.ofMinutes(5)))
+        worker(tx, (token, id, deadline) -> new Result(QUOTA_EXCEEDED, Duration.ofMinutes(5)))
                 .execute();
         assertThat(value("SELECT next_attempt_at>=updated_at+interval '299 seconds' FROM delivery"))
                 .isEqualTo("t");
@@ -528,6 +529,77 @@ class DispatchPushIntegrationTest {
         run(ACCEPTED);
         assertThat(calls).hasValue(3);
         verify("TEMP_FAILED", "TEMP_FAILED", "TEMP_FAILED", "TEMP_FAILED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"request", "delivery", "notice", "session"})
+    @DisplayName("F-NTF-03 E3·E5·E6 · 최초와 재시도에 업무·개별 전달·공지·세션 중 가장 이른 종료 시각을 넘긴다")
+    void earliestDeadline(String source) {
+        seed(true, false);
+        var until = time.now().plusSeconds(300).atOffset(ZoneOffset.UTC);
+        switch (source) {
+            case "request" ->
+                jdbc.sql("UPDATE send_request SET expires_at=?").param(until).update();
+            case "delivery" ->
+                jdbc.sql("UPDATE delivery SET expires_at=?").param(until).update();
+            case "notice" ->
+                jdbc.sql("UPDATE notice SET audience=jsonb_build_object('sendValidUntil',?::timestamptz)")
+                        .param(until)
+                        .update();
+            case "session" -> {
+                sql("UPDATE app_preference SET revision=2");
+                jdbc.sql("UPDATE push_registration SET revision=2,absolute_expires_at=?")
+                        .param(until)
+                        .update();
+                sql("UPDATE delivery SET registration_revision=2");
+            }
+            default -> throw new AssertionError();
+        }
+        var dispatch = worker(tx, (token, id, deadline) -> {
+            assertThat(deadline).isEqualTo(until.toInstant());
+            return new Result(calls.get() == 1 ? UNAVAILABLE : ACCEPTED);
+        });
+        dispatch.execute();
+        assertThat(value("SELECT next_attempt_at IS NOT NULL FROM delivery")).isEqualTo("t");
+        sql("UPDATE delivery SET next_attempt_at=now()");
+        dispatch.execute();
+        verify("ACCEPTED", "TEMP_FAILED", "ACCEPTED");
+        assertThat(calls).hasValue(2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("F-NTF-03 E5 · 선점 뒤 호출 직전에 만료되면 전달만 생략하고 재예약하지 않는다")
+    void expiredBeforePost(boolean retry) {
+        seed(false, retry);
+        run(EXPIRED);
+        run(ACCEPTED);
+        verify("SKIPPED", retry ? new String[] {"TEMP_FAILED", "SKIPPED"} : new String[] {"SKIPPED"});
+        assertThat(value("SELECT reason FROM delivery_attempt ORDER BY attempt_no DESC LIMIT 1"))
+                .isEqualTo("EXPIRED");
+        assertThat(calls).hasValue(1);
+        assertThat(value("SELECT count(*) FROM push_registration")).isEqualTo("1");
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 E6 · 재시도 선점 뒤 세션이 만료되면 세션 만료 사유로 생략한다")
+    void sessionExpiresBeforePost() {
+        seed(false, true);
+        sql("UPDATE app_preference SET revision=2");
+        sql("UPDATE push_registration SET revision=2,absolute_expires_at=now()+interval '2 seconds'");
+        sql("UPDATE delivery SET registration_revision=2");
+        worker(tx, (token, id, deadline) -> {
+                    jdbc.sql("SELECT pg_sleep_until(absolute_expires_at) FROM push_registration")
+                            .query()
+                            .singleRow();
+                    assertThat(time.now()).isAfterOrEqualTo(deadline);
+                    return new Result(EXPIRED);
+                })
+                .execute();
+        verify("SKIPPED", "TEMP_FAILED", "SKIPPED");
+        assertThat(calls).hasValue(1);
+        assertThat(value("SELECT reason FROM delivery_attempt WHERE attempt_no=2"))
+                .isEqualTo("SESSION_EXPIRED");
     }
 
     @Test
@@ -580,7 +652,7 @@ class DispatchPushIntegrationTest {
                 });
             }
         };
-        var dispatch = worker(failing, (token, id) -> new Result(ACCEPTED));
+        var dispatch = worker(failing, (token, id, deadline) -> new Result(ACCEPTED));
         if (failures == 1) dispatch.execute();
         else assertThatThrownBy(dispatch::execute).isInstanceOf(DataAccessResourceFailureException.class);
         run(ACCEPTED);
@@ -607,7 +679,7 @@ class DispatchPushIntegrationTest {
         PushProvider provider = () -> {
             ready.countDown();
             await(ready);
-            return (token, id) -> {
+            return (token, id, deadline) -> {
                 calls.incrementAndGet();
                 return new Result(ACCEPTED);
             };
@@ -704,7 +776,7 @@ class DispatchPushIntegrationTest {
         sql("INSERT INTO read_receipt(notification_id,account_id,tenant_id,read_at) VALUES('n','owner','001',now())");
         var started = new CountDownLatch(1);
         var deleted = new CountDownLatch(1);
-        var dispatch = worker(tx, (token, id) -> {
+        var dispatch = worker(tx, (token, id, deadline) -> {
             started.countDown();
             await(deleted);
             return new Result(late);

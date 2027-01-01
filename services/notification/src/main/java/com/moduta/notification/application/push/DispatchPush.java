@@ -55,7 +55,10 @@ public class DispatchPush {
             }
             Result result;
             try {
-                result = sender.send(token, requireNonNull(target.notificationId));
+                result = sender.send(
+                        token,
+                        requireNonNull(target.notificationId),
+                        requireNonNull(target.deadline).toInstant());
             } catch (RuntimeException failure) {
                 result = new Result(UNKNOWN);
             }
@@ -78,6 +81,11 @@ public class DispatchPush {
             return;
         }
         switch (result.outcome()) {
+            case EXPIRED -> {
+                // 선점 후 호출 직전에 기한이 지난 경우에도 세션 만료와 업무 기한을 구분한다.
+                var reason = store.target(attempt.candidate()).reason;
+                store.finish(attempt, "SKIPPED", reason == null ? "EXPIRED" : reason, null);
+            }
             case ACCEPTED -> store.finish(attempt, "ACCEPTED", null, null);
             case UNKNOWN -> store.finish(attempt, "UNKNOWN", "PROVIDER_UNKNOWN", null);
             case TOKEN_INVALID -> {
