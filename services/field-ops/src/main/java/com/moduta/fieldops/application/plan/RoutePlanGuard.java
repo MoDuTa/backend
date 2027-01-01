@@ -270,13 +270,14 @@ public final class RoutePlanGuard {
                 break;
             }
 
-            // 비연속 재방문(A→B→A) 및 WORKING 대여소 이탈 후 재방문 차단(uq_visit_open_station, T08 7.1절)
-            // 단, 진행 중인 WORKING 대여소의 첫 잠금/선두 노드는 허용해 뒤의 정상 정차가 함께 탈락하지 않게 한다.
-            boolean isLeadingWorking = workingStationId != null
+            // 비연속 재방문(A→B→A) 및 WORKING 대여소에 신규 노드 추가/재방문 차단(uq_visit_open_station, T08 7.1절)
+            // 단, 진행 중인 WORKING 대여소의 첫 잠금 노드(lockedNodeId)만 허용해 뒤의 정상 정차가 함께 탈락하지 않게 한다.
+            boolean isLeadingWorkingLock = workingStationId != null
                     && workingStationId.equals(stationId)
-                    && (visits.isEmpty() || workingStationId.equals(lastStationId));
-            boolean isConsecutiveSameStation = stationId.equals(lastStationId);
-            if (!isLeadingWorking
+                    && visits.isEmpty()
+                    && node.nodeId().equals(driver.lockedNodeId());
+            boolean isConsecutiveSameStation = stationId.equals(lastStationId) && !stationId.equals(workingStationId);
+            if (!isLeadingWorkingLock
                     && !isConsecutiveSameStation
                     && (visitedStations.contains(stationId) || stationId.equals(workingStationId))) {
                 dropRemaining(steps, idx, "CAPACITY", droppedOut);

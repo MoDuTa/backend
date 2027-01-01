@@ -195,6 +195,48 @@ class RoutePlanGuardTest {
         assertThat(workingValidated.droppedTasks())
                 .extracting(RoutePlanGuard.DroppedTask::nodeId)
                 .containsExactly("a3");
+
+        // 진행 중(WORKING) 대여소의 잠금 노드(a1) 뒤에 같은 대여소 신규 노드(a2)가 붙으면 a2부터 차단된다
+        var headWorkingWithNew = new DriverRoute(
+                "d1",
+                List.of(a1, a2, tailB),
+                List.of(
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0101",
+                                NOW,
+                                List.of(
+                                        new PlannedTask("a1", TaskWorkType.NORMAL_COLLECT, 3, 3),
+                                        new PlannedTask("a2", TaskWorkType.NORMAL_COLLECT, 2, 3))),
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0102",
+                                NOW.plusSeconds(327),
+                                List.of(new PlannedTask("tb", TaskWorkType.NORMAL_COLLECT, 5, 3)))),
+                0L,
+                0L);
+        var blockedNew = RoutePlanGuard.validateAndMergeRoutes(
+                List.of(workingDriver),
+                List.of(headWorkingWithNew),
+                Map.of(),
+                Map.of("d1", "0101"),
+                Map.of(),
+                CENTER,
+                NOW,
+                PARAMS);
+        assertThat(blockedNew.routes().getFirst().visits()).hasSize(1);
+        assertThat(blockedNew
+                        .routes()
+                        .getFirst()
+                        .visits()
+                        .getFirst()
+                        .tasks()
+                        .getFirst()
+                        .quantity())
+                .isEqualTo(3);
+        assertThat(blockedNew.droppedTasks())
+                .extracting(RoutePlanGuard.DroppedTask::nodeId)
+                .containsExactly("a2", "tb");
     }
 
     @Test
