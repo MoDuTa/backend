@@ -55,31 +55,6 @@ public class ValidateAssets {
                 if (s.kind.equals("STATION") && s.rows > 0 && areas.isEmpty())
                     throw new IOException("승인된 행정구역 대응표 미설정");
                 var report = AssetCsv.validate(bytes, s.kind, permission.region(), areas, s.rows, correction);
-                if (correction && !report.rows().isEmpty()) {
-                    var registered = new HashSet<>(db.sql("""
-                 select distinct r.source_key from asset_submission a join source_config cfg using(config_id)
-                 join source_config prior on prior.source_system_id=cfg.source_system_id and prior.legacy_org_id=a.legacy_org_id
-                 join asset_submission b on b.config_id=prior.config_id join asset_stage st on st.submission_id=b.submission_id
-                 join asset_row r on r.stage_id=st.stage_id
-                 where a.submission_id=:id and st.kind=:kind and r.status='SUCCESS' and r.source_key in (select jsonb_array_elements_text(cast(:keys as jsonb)))
-                 """)
-                            .param("id", id)
-                            .param("kind", s.kind)
-                            .param(
-                                    "keys",
-                                    json.writeValueAsString(report.rows().stream()
-                                            .map(AssetCsv.Row::key)
-                                            .toList()))
-                            .query(String.class)
-                            .list());
-                    if (!registered.isEmpty())
-                        report = new AssetCsv.Report(
-                                List.of(),
-                                report.rows().stream()
-                                        .filter(row -> registered.contains(row.key()))
-                                        .map(row -> new AssetCsv.Problem(row.line(), "sourceKey", "ALREADY_REGISTERED"))
-                                        .toList());
-                }
                 reports.put(s.id, report);
             }
         } catch (IOException e) {

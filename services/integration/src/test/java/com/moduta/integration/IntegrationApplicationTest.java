@@ -1327,7 +1327,7 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                 ("sourceBikeId,bikeType,devicePublicKey\n"
                                 + (empty.equals("BIKE")
                                         ? ""
-                                        : "newBIKE,일반,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=\n"))
+                                        : "BIKE,일반,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=\n"))
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         var entries = files.entrySet().stream()
                 .map(e -> new ReceiveAssets.FileEntry(
@@ -1407,6 +1407,54 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                                 "proof"),
                         path))
                 .isInstanceOf(IllegalArgumentException.class);
+        transactions.executeWithoutResult(t -> {
+            String second = assets.execute(req, path);
+            var third = new ReceiveAssets.Manifest(
+                    "001",
+                    "S",
+                    "SEOUL",
+                    "SYS",
+                    "V1",
+                    "V1",
+                    "DATASET",
+                    "V3",
+                    "DATA",
+                    manifest.expiresAt(),
+                    entries,
+                    second,
+                    "proof3");
+            assertThatThrownBy(() -> assets.execute(third, path)).isInstanceOf(IllegalArgumentException.class);
+            t.setRollbackOnly();
+        });
+        for (String outcome : List.of("INVALID", "HELD")) {
+            transactions.executeWithoutResult(t -> {
+                String second = assets.execute(req, path);
+                jdbc.sql("update asset_submission set status=? where submission_id=?")
+                        .params(outcome, second)
+                        .update();
+                if (outcome.equals("HELD"))
+                    jdbc.sql(
+                                    "update asset_stage set status=case when row_count=0 then 'SKIPPED' else 'FINISHED' end,confirmed_rows=row_count where submission_id=?")
+                            .param(second)
+                            .update();
+                var third = new ReceiveAssets.Manifest(
+                        "001",
+                        "S",
+                        "SEOUL",
+                        "SYS",
+                        "V1",
+                        "V1",
+                        "DATASET",
+                        "V3",
+                        "DATA",
+                        manifest.expiresAt(),
+                        entries,
+                        second,
+                        "proof3");
+                assertThat(assets.execute(third, path)).isNotBlank();
+                t.setRollbackOnly();
+            });
+        }
         var id = assets.execute(req, path);
         validator.execute(
                 id,
@@ -1414,7 +1462,7 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                 java.util.Set.of("001:11110:1111051500"));
         assertThat(state(id)).isEqualTo("READY");
         org.mockito.Mockito.reset(station, bike);
-        datasetReplies("new");
+        datasetReplies(empty.equals("STATION") ? "" : "new");
         tick(id);
         tick(id);
         assertThat(state(id)).isEqualTo("COMPLETE");

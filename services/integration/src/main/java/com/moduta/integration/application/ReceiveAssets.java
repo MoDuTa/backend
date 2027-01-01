@@ -167,10 +167,17 @@ public class ReceiveAssets {
                             .single()) throw new IllegalArgumentException("정정 대상 불일치");
             if (m.files().stream().anyMatch(f -> f.rows() == 0)
                     && !jdbc.sql("""
- select exists(select from asset_submission a where a.submission_id=? and a.status in ('COMPLETE','HELD')
- and exists(select from asset_stage s join asset_row r using(stage_id) where s.submission_id=a.submission_id and r.status='SUCCESS')
- and not exists(select from asset_stage s where s.submission_id=a.submission_id and s.status not in ('FINISHED','SKIPPED'))
- and not exists(select from asset_stage s join asset_row r using(stage_id) where s.submission_id=a.submission_id and r.status not in ('SUCCESS','FAILED','NOT_REGISTERED')))
+ with recursive chain as (
+ select submission_id,previous_id,status from asset_submission where submission_id=?
+ union
+ select a.submission_id,a.previous_id,a.status from asset_submission a join chain c on c.previous_id=a.submission_id
+ )
+ select exists(select from chain c join asset_stage s using(submission_id) join asset_row r using(stage_id) where r.status='SUCCESS')
+ and not exists(select from chain c where c.status not in ('INVALID','COMPLETE','HELD')
+ or (c.status<>'INVALID' and (
+ not exists(select from asset_stage s where s.submission_id=c.submission_id)
+ or exists(select from asset_stage s where s.submission_id=c.submission_id and s.status not in ('FINISHED','SKIPPED'))
+ or exists(select from asset_stage s join asset_row r using(stage_id) where s.submission_id=c.submission_id and r.status not in ('SUCCESS','FAILED','NOT_REGISTERED')))))
  """).param(m.previousId()).query(Boolean.class).single())
                 throw new IllegalArgumentException("이전 등록 결과 미확정");
             String id = numbers.nextUuid().toString();
