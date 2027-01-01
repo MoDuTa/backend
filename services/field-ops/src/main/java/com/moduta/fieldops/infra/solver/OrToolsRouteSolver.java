@@ -210,7 +210,7 @@ public class OrToolsRouteSolver implements RouteSolver {
             points[i] = v.location();
             normalDelta[i] = normalDelta(v);
             totalDelta[i] = totalDelta(v);
-            workSec[i] = v.serviceSeconds();
+            workSec[i] = serviceSecondsFor(v);
         }
         for (int i = 0; i < unloadCount; i++) {
             int node = unloadStart + i;
@@ -412,6 +412,11 @@ public class OrToolsRouteSolver implements RouteSolver {
         int deploy = v.workType() == TaskWorkType.NORMAL_DEPLOY ? v.quantity() : 0;
         return d.normalLoad() >= deploy
                 && d.normalLoad() + d.brokenLoad() + totalDelta(v) <= RouteSolverProperties.MAX_TRUCK_CAPACITY;
+    }
+
+    private long serviceSecondsFor(TaskNode task) {
+        Integer explicit = task.serviceSeconds();
+        return explicit != null ? explicit : task.quantity() * properties.serviceSecondsPerBike();
     }
 
     private static int normalDelta(TaskNode v) {

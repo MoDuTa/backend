@@ -54,6 +54,13 @@ public interface RouteSolver {
         }
     }
 
+    /**
+     * 기사별 현재 상태.
+     *
+     * <p>{@code remainingShiftSeconds}는 실제 출발 가능 시각({@code effectiveStartAt}:
+     * 현 세션 착수 전이고 {@code now < scheduledDepartureAt}이면 {@code scheduledDepartureAt},
+     * 그 외에는 {@code now})부터 근무 종료까지 남은 초다.
+     */
     record DriverState(
             String driverId,
             Coordinate startLocation,
@@ -75,6 +82,11 @@ public interface RouteSolver {
         }
     }
 
+    /**
+     * 분할된 작업 노드. {@code serviceSeconds}가 {@code null}이면 계산기의
+     * {@code serviceSecondsPerBike * quantity} 설정값을 사용하고,
+     * 진행 중인 첫 작업의 잔여 상하차 시간을 반영할 때만 명시적으로 지정한다.
+     */
     record TaskNode(
             String nodeId,
             String stationId,
@@ -83,7 +95,7 @@ public interface RouteSolver {
             int quantity,
             int priority,
             boolean previous,
-            int serviceSeconds) {
+            @Nullable Integer serviceSeconds) {
         public TaskNode {
             if (quantity <= 0) {
                 throw new IllegalArgumentException("quantity must be > 0");
@@ -91,7 +103,7 @@ public interface RouteSolver {
             if (priority < 1 || priority > 3) {
                 throw new IllegalArgumentException("priority must be between 1 and 3");
             }
-            if (serviceSeconds < 0) {
+            if (serviceSeconds != null && serviceSeconds < 0) {
                 throw new IllegalArgumentException("serviceSeconds must be >= 0");
             }
             if (workType == TaskWorkType.CENTER_UNLOAD) {
@@ -107,7 +119,7 @@ public interface RouteSolver {
                 int quantity,
                 int priority,
                 boolean previous) {
-            return new TaskNode(nodeId, stationId, location, workType, quantity, priority, previous, quantity * 60);
+            return new TaskNode(nodeId, stationId, location, workType, quantity, priority, previous, null);
         }
     }
 
@@ -121,6 +133,18 @@ public interface RouteSolver {
         public RouteSolveRequest {
             drivers = List.copyOf(drivers);
             tasks = List.copyOf(tasks);
+            java.util.Set<String> seenDriverIds = new java.util.HashSet<>(drivers.size());
+            for (DriverState d : drivers) {
+                if (!seenDriverIds.add(d.driverId())) {
+                    throw new IllegalArgumentException("duplicate driverId: " + d.driverId());
+                }
+            }
+            java.util.Set<String> seenNodeIds = new java.util.HashSet<>(tasks.size());
+            for (TaskNode t : tasks) {
+                if (!seenNodeIds.add(t.nodeId())) {
+                    throw new IllegalArgumentException("duplicate nodeId: " + t.nodeId());
+                }
+            }
         }
     }
 

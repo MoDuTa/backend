@@ -11,7 +11,6 @@ public record RouteSolverProperties(
         @DefaultValue("seoul-t08-review-v1") String profile,
         @DefaultValue("PARALLEL_CHEAPEST_INSERTION") String firstSolutionStrategy,
         @DefaultValue("GREEDY_DESCENT") String localSearchMetaheuristic,
-        @DefaultValue("5") int splitSize,
         @DefaultValue("432") int fullCandidateLimit,
         @DefaultValue("108") int partialCandidateLimit,
         @DefaultValue("3") int partialHeadSize,
@@ -27,7 +26,7 @@ public record RouteSolverProperties(
         @DefaultValue("100000") long normalPenaltyPerBike,
         @DefaultValue("500") long previousNodeBonusPenalty,
         @DefaultValue("100") long legsSpanCostCoefficient,
-        @DefaultValue("false") boolean enableIntermediateCenterUnload) {
+        @DefaultValue("true") boolean enableIntermediateCenterUnload) {
 
     public static final int MAX_TRUCK_CAPACITY = 15;
 
@@ -37,7 +36,6 @@ public record RouteSolverProperties(
         }
         validateFirstSolutionStrategy(firstSolutionStrategy);
         validateLocalSearchMetaheuristic(localSearchMetaheuristic);
-        requirePositive(splitSize, "splitSize");
         requirePositive(fullCandidateLimit, "fullCandidateLimit");
         requirePositive(partialCandidateLimit, "partialCandidateLimit");
         requirePositive(partialHeadSize, "partialHeadSize");
@@ -55,13 +53,12 @@ public record RouteSolverProperties(
         requireNonNegative(legsSpanCostCoefficient, "legsSpanCostCoefficient");
     }
 
-    /** 서울 T08 v1.1 기본 설정. */
+    /** 운영 기본 설정(T08 v1.1 + D-FOP-03 선택적 중간 센터 하차 활성). */
     public static RouteSolverProperties defaults() {
         return new RouteSolverProperties(
                 "seoul-t08-review-v1",
                 "PARALLEL_CHEAPEST_INSERTION",
                 "GREEDY_DESCENT",
-                5,
                 432,
                 108,
                 3,
@@ -77,7 +74,7 @@ public record RouteSolverProperties(
                 100_000L,
                 500L,
                 100L,
-                false);
+                true);
     }
 
     private static void validateFirstSolutionStrategy(String name) {

@@ -34,8 +34,32 @@ class OrToolsRouteSolverTest {
     private static final Coordinate DEPOT = new Coordinate(37.5, 127.0);
     private static final Coordinate STATION_A = new Coordinate(37.501, 127.0);
 
-    private static OrToolsRouteSolver t08Solver() {
+    private static OrToolsRouteSolver opsSolver() {
         return new OrToolsRouteSolver(RouteSolverProperties.defaults());
+    }
+
+    private static OrToolsRouteSolver t08Solver() {
+        RouteSolverProperties d = RouteSolverProperties.defaults();
+        return new OrToolsRouteSolver(new RouteSolverProperties(
+                d.profile(),
+                d.firstSolutionStrategy(),
+                d.localSearchMetaheuristic(),
+                d.fullCandidateLimit(),
+                d.partialCandidateLimit(),
+                d.partialHeadSize(),
+                d.fullSearchTimeLimitMs(),
+                d.partialSearchTimeLimitMs(),
+                d.solutionLimit(),
+                d.roadDetourFactor(),
+                d.truckSpeedKmh(),
+                d.serviceSecondsPerBike(),
+                d.maxHorizonSeconds(),
+                d.urgentPenaltyPerBike(),
+                d.brokenPenaltyPerBike(),
+                d.normalPenaltyPerBike(),
+                d.previousNodeBonusPenalty(),
+                d.legsSpanCostCoefficient(),
+                false));
     }
 
     private static DriverState truck(int normal, int broken) {
@@ -255,40 +279,20 @@ class OrToolsRouteSolverTest {
                         .toSeconds())
                 .isEqualTo(300L);
 
-        // 운영 옵션(enableIntermediateCenterUnload=true) 활성 시 고장 10대 적재 차량의 8대 수거를 위해 중간 센터 하차 삽입
-        var withUnloadProps = new RouteSolverProperties(
-                "ops-intermediate-unload",
-                "PARALLEL_CHEAPEST_INSERTION",
-                "GREEDY_DESCENT",
-                5,
-                432,
-                108,
-                3,
-                1000L,
-                1000L,
-                5L,
-                1.3,
-                20.0,
-                60L,
-                7200L,
-                10_000_000L,
-                1_000_000L,
-                100_000L,
-                500L,
-                100L,
-                true);
-        var unloadSolver = new OrToolsRouteSolver(withUnloadProps);
-        var loadedBroken = new DriverState("d-broken", STATION_A, 0, 10, 7200, null, false, Set.of(), null);
-        var collect8 = TaskNode.of("c8", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 8, 3, false);
+        // 운영 기본 설정(enableIntermediateCenterUnload=true)에서 고장 15대 적재 기사도 센터 하차 후 수거 2곳 방문(D-FOP-03)
+        var opsSolver = opsSolver();
+        var fullBroken = new DriverState("d-broken", STATION_A, 0, 15, 7200, null, false, Set.of(), null);
+        var c1 = TaskNode.of("c1", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 3, false);
+        var c2 = TaskNode.of("c2", "0102", new Coordinate(37.502, 127.0), TaskWorkType.NORMAL_COLLECT, 5, 3, false);
 
-        var unloadResult = unloadSolver.solve(
-                new RouteSolveRequest("001", DEPOT, NOW, SolveMode.FULL, List.of(loadedBroken), List.of(collect8)));
+        var unloadResult = opsSolver.solve(
+                new RouteSolveRequest("001", DEPOT, NOW, SolveMode.FULL, List.of(fullBroken), List.of(c1, c2)));
         assertThat(unloadResult.status()).isEqualTo(SolveStatus.OK);
         List<PlannedVisit> unloadVisits = unloadResult.routes().getFirst().visits();
-        assertThat(unloadVisits).hasSize(2);
+        assertThat(unloadVisits).hasSize(3);
         assertThat(unloadVisits.get(0).placeType()).isEqualTo(PlaceType.CENTER);
         assertThat(unloadVisits.get(0).tasks().getFirst().workType()).isEqualTo(TaskWorkType.CENTER_UNLOAD);
-        assertThat(unloadVisits.get(1).stationId()).isEqualTo("0101");
+        assertThat(unloadVisits.get(0).tasks().getFirst().quantity()).isEqualTo(15);
 
         // 왕복 거리·이동시간에 센터 복귀 구간 포함(DEPOT -> STATION_A 145m + STATION_A -> DEPOT 145m = 290m, 27 + 27 = 54초)
         assertThat(r1.totalDistanceMeters()).isEqualTo(290L);
@@ -296,22 +300,22 @@ class OrToolsRouteSolverTest {
     }
 
     @Test
-    @DisplayName("T08 1.2·6절: Spring 설정 기본값 바인딩, 잘못된 전략/좌표 검증, 잠금-쿨다운 충돌 NO_SOLUTION과 중복 노드 예외를 검증한다")
+    @DisplayName("T08 1.2·6절: Spring 설정 기본값 바인딩, 잘못된 전략/좌표 검증, 잠금-쿨다운 충돌 NO_SOLUTION과 중복 driverId/nodeId 예외를 검증한다")
     void verifiesConfigBindingValidationAndFailureStatuses() {
-        // 빈 설정으로 Spring Binder 바인딩 시 T08 v1.1 기본값이 0으로 덮어쓰이지 않고 유지됨
+        // 빈 설정으로 Spring Binder 바인딩 시 운영 기본값(T08 v1.1 + D-FOP-03 중간 하차 활성)이 유지됨
         RouteSolverProperties bound = new Binder(new MapConfigurationPropertySource(Map.of()))
                 .bindOrCreate("moduta.field-ops.solver", RouteSolverProperties.class);
         assertThat(bound).isEqualTo(RouteSolverProperties.defaults());
         assertThat(bound.solutionLimit()).isEqualTo(5L);
         assertThat(bound.previousNodeBonusPenalty()).isEqualTo(500L);
         assertThat(bound.legsSpanCostCoefficient()).isEqualTo(100L);
+        assertThat(bound.enableIntermediateCenterUnload()).isTrue();
 
         // 잘못된 전략명 또는 비양수 설정은 기동 시 즉시 실패
         assertThatThrownBy(() -> new RouteSolverProperties(
                         "bad",
                         "UNKNOWN_STRATEGY",
                         "GREEDY_DESCENT",
-                        5,
                         432,
                         108,
                         3,
@@ -327,13 +331,12 @@ class OrToolsRouteSolverTest {
                         100_000L,
                         500L,
                         100L,
-                        false))
+                        true))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new RouteSolverProperties(
                         "bad",
                         "PARALLEL_CHEAPEST_INSERTION",
                         "GREEDY_DESCENT",
-                        5,
                         0,
                         108,
                         3,
@@ -349,7 +352,7 @@ class OrToolsRouteSolverTest {
                         100_000L,
                         500L,
                         100L,
-                        false))
+                        true))
                 .isInstanceOf(IllegalArgumentException.class);
 
         // 비유한·범위 밖 좌표 방어
@@ -364,14 +367,166 @@ class OrToolsRouteSolverTest {
         assertThat(conflict.status()).isEqualTo(SolveStatus.NO_SOLUTION);
         assertThat(conflict.unassigned()).allMatch(u -> u.reason() == UnassignedReason.NO_SOLUTION);
 
-        // 중복 nodeId 입력 -> 예외
-        assertThatThrownBy(() -> solver.solve(new RouteSolveRequest(
+        // 중복 driverId 입력 -> 예외
+        assertThatThrownBy(() -> new RouteSolveRequest(
+                        "001",
+                        DEPOT,
+                        NOW,
+                        SolveMode.FULL,
+                        List.of(truck(10, 0), truck(10, 0)),
+                        List.of(collect("a", 5, false), collect("b", 5, false))))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("duplicate driverId");
+
+        // 중복 nodeId가 후보 상한(108) 안팎으로 나뉘어도 전체 입력 단계에서 즉시 예외
+        List<TaskNode> splitDup = new ArrayList<>();
+        splitDup.add(TaskNode.of("dup", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 1, false));
+        for (int i = 0; i < 107; i++) {
+            splitDup.add(TaskNode.of("mid-" + i, "0102", STATION_A, TaskWorkType.BROKEN_RECOVER, 1, 2, false));
+        }
+        splitDup.add(TaskNode.of("dup", "0103", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 3, false));
+        assertThatThrownBy(() ->
+                        new RouteSolveRequest("001", DEPOT, NOW, SolveMode.PARTIAL, List.of(truck(0, 0)), splitDup))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("duplicate nodeId");
+    }
+
+    @Test
+    @DisplayName("F-FOP-09, D-FOP-33: serviceSecondsPerBike 설정 반영, 전략·해 개수 설정 전환, S1~S4 배차 시나리오를 검증한다")
+    void verifiesServiceSecondsConfigAlgorithmSwitchingAndS1ToS4Scenarios() {
+        // serviceSecondsPerBike 60초 vs 120초 설정 변경 시 다음 방문지 ETA가 정확히 300초 차이
+        RouteSolverProperties d = RouteSolverProperties.defaults();
+        var slowServiceSolver = new OrToolsRouteSolver(new RouteSolverProperties(
+                "slow-service",
+                d.firstSolutionStrategy(),
+                d.localSearchMetaheuristic(),
+                d.fullCandidateLimit(),
+                d.partialCandidateLimit(),
+                d.partialHeadSize(),
+                d.fullSearchTimeLimitMs(),
+                d.partialSearchTimeLimitMs(),
+                d.solutionLimit(),
+                d.roadDetourFactor(),
+                d.truckSpeedKmh(),
+                120L,
+                d.maxHorizonSeconds(),
+                d.urgentPenaltyPerBike(),
+                d.brokenPenaltyPerBike(),
+                d.normalPenaltyPerBike(),
+                d.previousNodeBonusPenalty(),
+                d.legsSpanCostCoefficient(),
+                true));
+        var twoTasks = List.of(
+                TaskNode.of("t1", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 3, false),
+                TaskNode.of("t2", "0102", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 3, false));
+        var fastVisits = opsSolver()
+                .solve(new RouteSolveRequest("001", DEPOT, NOW, SolveMode.FULL, List.of(truck(0, 0)), twoTasks))
+                .routes()
+                .getFirst()
+                .visits();
+        var slowVisits = slowServiceSolver
+                .solve(new RouteSolveRequest("001", DEPOT, NOW, SolveMode.FULL, List.of(truck(0, 0)), twoTasks))
+                .routes()
+                .getFirst()
+                .visits();
+        assertThat(Duration.between(fastVisits.get(0).etaAt(), fastVisits.get(1).etaAt())
+                        .toSeconds())
+                .isEqualTo(300L);
+        assertThat(Duration.between(slowVisits.get(0).etaAt(), slowVisits.get(1).etaAt())
+                        .toSeconds())
+                .isEqualTo(600L);
+
+        // 전략 전환(PATH_CHEAPEST_ARC + GUIDED_LOCAL_SEARCH + solutionLimit=0 무제한) 동작 확인
+        var glsSolver = new OrToolsRouteSolver(new RouteSolverProperties(
+                "gls-switch",
+                "PATH_CHEAPEST_ARC",
+                "GUIDED_LOCAL_SEARCH",
+                d.fullCandidateLimit(),
+                d.partialCandidateLimit(),
+                d.partialHeadSize(),
+                300L,
+                200L,
+                0L,
+                d.roadDetourFactor(),
+                d.truckSpeedKmh(),
+                d.serviceSecondsPerBike(),
+                d.maxHorizonSeconds(),
+                d.urgentPenaltyPerBike(),
+                d.brokenPenaltyPerBike(),
+                d.normalPenaltyPerBike(),
+                d.previousNodeBonusPenalty(),
+                d.legsSpanCostCoefficient(),
+                true));
+        var glsResult = glsSolver.solve(
+                new RouteSolveRequest("001", DEPOT, NOW, SolveMode.FULL, List.of(truck(5, 0)), twoTasks));
+        assertThat(glsResult.status()).isEqualTo(SolveStatus.OK);
+        assertThat(glsResult.routes().getFirst().selectedNodes()).hasSize(2);
+
+        // S1(수거→배치 연쇄): 빈 트럭이 수거 5대 후 긴급 배치 5대를 연쇄 수행
+        var s1 = opsSolver()
+                .solve(new RouteSolveRequest(
                         "001",
                         DEPOT,
                         NOW,
                         SolveMode.FULL,
                         List.of(truck(0, 0)),
-                        List.of(collect("dup", 5, false), collect("dup", 5, false)))))
-                .isInstanceOf(IllegalArgumentException.class);
+                        List.of(
+                                TaskNode.of("s1-c", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 3, false),
+                                TaskNode.of(
+                                        "s1-d",
+                                        "0102",
+                                        new Coordinate(37.502, 127.0),
+                                        TaskWorkType.NORMAL_DEPLOY,
+                                        5,
+                                        1,
+                                        false))));
+        assertThat(s1.routes().getFirst().selectedNodes())
+                .extracting(TaskNode::nodeId)
+                .containsExactly("s1-c", "s1-d");
+
+        // S2(긴급 우선): 1건만 수행 가능한 잔여 시간일 때 일반 수거보다 긴급 배치를 우선 선택
+        var s2Driver = new DriverState("t1", DEPOT, 5, 0, 400, null, false, Set.of(), null);
+        var s2 = opsSolver()
+                .solve(new RouteSolveRequest(
+                        "001",
+                        DEPOT,
+                        NOW,
+                        SolveMode.FULL,
+                        List.of(s2Driver),
+                        List.of(
+                                TaskNode.of("s2-normal", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 3, false),
+                                TaskNode.of("s2-urgent", "0102", STATION_A, TaskWorkType.NORMAL_DEPLOY, 5, 1, false))));
+        assertThat(s2.routes().getFirst().selectedNodes())
+                .extracting(TaskNode::nodeId)
+                .containsExactly("s2-urgent");
+
+        // S3(고장 회수 + 중간 센터 하차): 고장 12대 적재 기사가 센터 하차 후 정상 수거 5대 수행
+        var s3Driver = new DriverState("t1", STATION_A, 0, 12, 7200, null, false, Set.of(), null);
+        var s3 = opsSolver()
+                .solve(new RouteSolveRequest(
+                        "001",
+                        DEPOT,
+                        NOW,
+                        SolveMode.FULL,
+                        List.of(s3Driver),
+                        List.of(TaskNode.of("s3-c", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 5, 3, false))));
+        assertThat(s3.routes().getFirst().visits())
+                .extracting(PlannedVisit::placeType)
+                .containsExactly(PlaceType.CENTER, PlaceType.STATION);
+
+        // S4(다중 기사 분산): 북쪽 2곳·남쪽 2곳 작업을 기사 2명에게 2건씩 균형 분산 배정
+        var s4Drivers = List.of(
+                new DriverState("d1", DEPOT, 0, 0, 7200, null, false, Set.of(), null),
+                new DriverState("d2", DEPOT, 0, 0, 7200, null, false, Set.of(), null));
+        var s4Tasks = List.of(
+                TaskNode.of("n1", "0101", new Coordinate(37.501, 127.0), TaskWorkType.NORMAL_COLLECT, 5, 3, false),
+                TaskNode.of("n2", "0102", new Coordinate(37.502, 127.0), TaskWorkType.NORMAL_COLLECT, 5, 3, false),
+                TaskNode.of("n3", "0103", new Coordinate(37.499, 127.0), TaskWorkType.NORMAL_COLLECT, 5, 3, false),
+                TaskNode.of("n4", "0104", new Coordinate(37.498, 127.0), TaskWorkType.NORMAL_COLLECT, 5, 3, false));
+        var s4 = opsSolver().solve(new RouteSolveRequest("001", DEPOT, NOW, SolveMode.FULL, s4Drivers, s4Tasks));
+        assertThat(s4.status()).isEqualTo(SolveStatus.OK);
+        assertThat(s4.routes().stream().mapToInt(r -> r.selectedNodes().size()).sum())
+                .isEqualTo(4);
+        assertThat(s4.routes()).allSatisfy(r -> assertThat(r.selectedNodes()).hasSize(2));
     }
 }
