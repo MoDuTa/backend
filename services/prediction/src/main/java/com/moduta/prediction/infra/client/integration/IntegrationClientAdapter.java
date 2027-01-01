@@ -33,7 +33,7 @@ class IntegrationClientAdapter implements StationNumberPort {
             if (station == null) {
                 throw new IllegalStateException("integration이 준 대여소 번호 목록에 빈 줄이 있습니다");
             }
-            String stationId = LocalIds.requireStation(tenantId, station.stationId());
+            String stationId = LocalIds.requireIssuedStation(tenantId, station.stationId());
             if (!stationIds.add(stationId)) {
                 throw new IllegalStateException("integration이 같은 대여소를 두 번 줬습니다: " + stationId);
             }

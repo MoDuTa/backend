@@ -47,8 +47,10 @@ public class ListRefreshRuns {
             throw new BusinessException(PredictionErrorCode.PRD_INVALID_INPUT);
         }
         PageSlice<RefreshRunResult, OffsetDateTime> page = snapshot.read(now -> {
-            PageSlice<RefreshRun, OffsetDateTime> slice =
-                    PageSlice.of(runs.findPage(period, bundleVersion, before, size + 1), size, RefreshRun::baseAt);
+            List<RefreshRun> rows = period.retainedAt(now)
+                    .map(retained -> runs.findPage(retained, bundleVersion, before, size + 1))
+                    .orElseGet(List::of);
+            PageSlice<RefreshRun, OffsetDateTime> slice = PageSlice.of(rows, size, RefreshRun::baseAt);
             Map<OffsetDateTime, List<RefreshCall>> callsByRun = findCalls(slice.items());
             return slice.map(run -> new RefreshRunResult(run, callsByRun.getOrDefault(run.baseAt(), List.of())));
         });

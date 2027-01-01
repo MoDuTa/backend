@@ -98,6 +98,23 @@ class ListRefreshRunsTest {
     }
 
     @Test
+    @DisplayName("F-PRD-02 입력 보존 기간 90일이 지난 회차는 아직 지우지 않았어도 주지 않고, 90일이 된 회차는 준다")
+    void hidesExpired() {
+        OffsetDateTime oldest = OffsetDateTime.parse("2026-09-30T09:00:00+09:00");
+        for (OffsetDateTime baseAt : List.of(oldest.minusHours(1), oldest.minusMinutes(10), oldest)) {
+            scenario.run("INSERT INTO refresh_run (base_at, started_at) VALUES ('" + baseAt + "', '" + baseAt + "')");
+        }
+
+        assertThat(listRefreshRuns
+                        .execute(new QueryPeriod(oldest.minusDays(1), oldest), null, null, 144)
+                        .runs())
+                .isEmpty();
+        assertThat(baseAts(listRefreshRuns.execute(
+                        new QueryPeriod(oldest.minusDays(1), oldest.plusDays(1)), null, null, 144)))
+                .containsExactly(oldest);
+    }
+
+    @Test
     @DisplayName("PRD_INVALID_INPUT 조건을 바꾼 커서와 기간 밖을 가리키게 고친 커서는 거절한다")
     void rejectsCursor() {
         scenario.refresh("08:00");

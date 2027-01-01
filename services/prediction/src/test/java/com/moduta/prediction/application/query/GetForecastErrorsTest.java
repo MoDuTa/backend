@@ -157,4 +157,28 @@ class GetForecastErrorsTest {
         assertThat(getForecastErrors.execute(new ForecastFilter(old, null, null), false))
                 .isEqualTo(new GetForecastErrorsResult(List.of(), List.of(), List.of()));
     }
+
+    @Test
+    @DisplayName("F-PRD-02 입력 보존 기간 90일이 지난 예측값과 오차는 아직 지우지 않았어도 집계하지 않고, 90일이 된 것은 집계한다")
+    void hidesExpired() {
+        forecast("2026-09-30T08:00:00+09:00", "001-S1", 30, "fc-1");
+        error("2026-09-30T08:00:00+09:00", "001-S1", 30, "fc-1", "5", "5", "5", "false, false, 0");
+        forecast("2026-09-30T08:50:00+09:00", "001-S1", 30, "fc-1");
+        error("2026-09-30T08:50:00+09:00", "001-S1", 30, "fc-1", "5", "5", "5", "false, false, 0");
+        forecast("2026-09-30T09:00:00+09:00", "001-S1", 30, "fc-1");
+        error("2026-09-30T09:00:00+09:00", "001-S1", 30, "fc-1", "1", "2", "3", "false, false, 0");
+        OffsetDateTime oldest = OffsetDateTime.parse("2026-09-30T09:00:00+09:00");
+
+        QueryPeriod expired = new QueryPeriod(oldest.minusDays(1), oldest);
+        assertThat(getForecastErrors.execute(new ForecastFilter(expired, null, null), false))
+                .isEqualTo(new GetForecastErrorsResult(List.of(), List.of(), List.of()));
+
+        QueryPeriod crossing = new QueryPeriod(oldest.minusDays(1), oldest.plusDays(1));
+        GetForecastErrorsResult result = getForecastErrors.execute(new ForecastFilter(crossing, null, null), false);
+        assertThat(result.summaries())
+                .containsExactly(
+                        new Summary(30, "fc-1", "ALL", 1, number("1.0000"), number("2.0000"), number("3.0000")));
+        assertThat(result.coverages()).containsExactly(new Coverage(30, "fc-1", 1, 1, 0, number("1.0000")));
+        assertThat(result.daily()).extracting(Daily::errorCount).containsExactly(1L);
+    }
 }

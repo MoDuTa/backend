@@ -12,6 +12,7 @@ import com.moduta.prediction.domain.forecast.ForecastRepository;
 import com.moduta.prediction.domain.forecast.ForecastTotal;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -39,11 +40,17 @@ public class GetForecastErrors {
      * @param excludeIntervened 마일리지나 재배치의 영향이 있던 예측값을 평균에서 뺀다. 확보율에서는 빼지 않는다
      */
     public GetForecastErrorsResult execute(ForecastFilter filter, boolean excludeIntervened) {
-        return snapshot.read(TIMEOUT_SECONDS, now -> {
-            List<ForecastErrorTotal> errorTotals = errors.sum(filter, excludeIntervened);
-            return new GetForecastErrorsResult(
-                    summaries(errorTotals), coverages(forecasts.count(filter, now), errorTotals), daily(errorTotals));
-        });
+        return snapshot.read(
+                TIMEOUT_SECONDS,
+                now -> filter.retainedAt(now)
+                        .map(retained -> summarize(retained, excludeIntervened, now))
+                        .orElseGet(() -> new GetForecastErrorsResult(List.of(), List.of(), List.of())));
+    }
+
+    private GetForecastErrorsResult summarize(ForecastFilter filter, boolean excludeIntervened, OffsetDateTime now) {
+        List<ForecastErrorTotal> errorTotals = errors.sum(filter, excludeIntervened);
+        return new GetForecastErrorsResult(
+                summaries(errorTotals), coverages(forecasts.count(filter, now), errorTotals), daily(errorTotals));
     }
 
     private record SummaryKey(int horizonMin, String modelVersion, String calcScope) {

@@ -384,7 +384,7 @@ X-Tenant-ID: 001
 ### 2.5 API-PRD-05 갱신 기록 목록 조회
 
 - GET `/ops/prediction/refresh-runs` · F-PRD-02 갱신 기록·예측 오차 조회 · D-PRD-18, D-PRD-29, D-PRD-39
-- ROOT만 봅니다. 예측 기준 시각이 조회 기간 안인 회차를 최신순으로 나눠 줍니다. 회차마다 예측 API별 호출 셋을 함께 줍니다. 보존 기간(90일, 안) 밖은 빈 목록입니다
+- ROOT만 봅니다. 예측 기준 시각이 조회 기간 안인 회차를 최신순으로 나눠 줍니다. 회차마다 예측 API별 호출 셋을 함께 줍니다. 보존 기간(조회한 때부터 90일 전까지, 안) 밖의 회차는 아직 지우지 않았어도 주지 않습니다
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -488,7 +488,7 @@ X-Tenant-ID: 001
 ### 2.6 API-PRD-06 예측 오차 집계 조회
 
 - GET `/ops/prediction/forecast-errors` · F-PRD-02 갱신 기록·예측 오차 조회 · D-PRD-10, D-PRD-44, R-PRD-07
-- ROOT만 봅니다. 예측 기준 시각이 조회 기간 안인 예측값의 오차로 평균 절대 오차를 계산해 줍니다. 평균은 저장하지 않고 조회할 때 계산합니다. 보존 기간(90일, 안) 밖은 빈 결과입니다
+- ROOT만 봅니다. 예측 기준 시각이 조회 기간 안인 예측값의 오차로 평균 절대 오차를 계산해 줍니다. 평균은 저장하지 않고 조회할 때 계산합니다. 보존 기간(조회한 때부터 90일 전까지, 안) 밖의 예측값은 아직 지우지 않았어도 계산에 넣지 않습니다
 - 모델의 정확도는 대여량·반납량 오차로 봅니다. 재고 오차는 트럭 재배치와 마일리지의 영향이 섞인 참고값입니다
 - 평균 절대 오차와 확보율은 소수 다섯째 자리에서 반올림해 넷째 자리까지 줍니다(안)
 - 계산은 8초(안) 안에 끝냅니다. Gateway가 10초까지만 기다리기 때문입니다. 지자체 전체는 하루에 예측값이 100만 건을 넘으므로(대여소 2,700곳 기준) 기간이 길면 503이 날 수 있습니다. 긴 기간을 보는 방법은 7장
@@ -647,7 +647,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632201
 | 제공 서비스 | 기능 번호와 이름 | 상대 문서 | 쓰는 목적 | 무응답 처리 |
 |---|---|---|---|---|
 | field-ops(같은 지역) | F-FOP-13 운행 현황 제공 · [API-FOP-40](../field-ops/FieldOps_API명세서.md#api-fop-40) GET `/internal/field-ops/operation-status` | [FieldOps API 명세서](../field-ops/FieldOps_API명세서.md) | F-PRD-05 예측 갱신 2단계. 회차마다 한 번 `centerId`를 비워 지자체의 모든 센터를 받아 `ops_snapshot`·`ops_snapshot_station`에 저장(필드 대응은 아래 표). 센터별 `stations[]`의 대여소 번호로 `station_copy.center_id`도 맞춤(D-PRD-33). 확정된 계획이 없는 센터는 오류가 아니라 대여소별 잔량은 0, 다음 도착 예정 시각은 null로 옴. 차량 수·적재량·남은 적재 공간은 계획과 관계없이 실제 값이고 업무 중 기사가 0명이면 0임(F-FOP-13 E2). 받은 대로 저장하고 '현황 있음'으로 AI에 보냄(D-PRD-21). F-PRD-08 AI팀 자료 내보내기 3단계도 하루 한 번 불러 `station_copy.center_id`만 맞춤 | 무응답과 오류 응답(`FOP_TENANT_MISMATCH` 등) 모두 그 회차의 모든 센터를, 응답에 없는 센터, `statusAt`이 비어 있거나 입력을 모으는 시각(예측 기준 시각 2분 전)보다 10분(안) 이상 앞섰거나, `statusAt`이나 응답을 받은 시각이 입력을 모으는 시각과 같거나 그보다 늦은 센터, `statusAt`이 받은 시각보다 늦은 센터, 값이 규칙에 어긋난 센터(음수, `manualRecoveryTruckCount`가 `workingTruckCount`보다 큼, 같은 대여소가 두 번 있거나 다른 센터의 목록에도 있음. `freeCapacity`의 음수는 해당하지 않음)는 그 센터만 0대로 바꾸지 않고 '현황 없음'으로 표시해 예측 API를 부름(R-PRD-05). AI가 그 센터의 트럭 목표를 보류함(F-PRD-05 E8). 응답을 받지 못했거나 값이 어긋난 센터의 담당 센터는 마지막 값을 씀. 다시 부르지 않고 다음 회차에 새로 받음 |
-| integration(같은 지역) | F-ITG-04 대여소 공개 자료 번호 조회 · [API-ITG-11](../integration/Integration_API명세서.md#api-itg-11) GET `/internal/integration/station-numbers` | [Integration API 명세서](../integration/Integration_API명세서.md) | F-PRD-08 AI팀 자료 내보내기 3단계(하루 한 번). 지역의 모든 대여소를 한 번에 받아 `stationNo`만 `station_copy.station_no`에 저장. 값이 바뀐 대여소만 고치고, `stationNo`가 null이거나 응답에 없는 대여소는 비움. 빈 목록은 정상 응답. `sourceSystemId`·`sourceStationId`는 쓰지 않음 | 무응답, 오류 응답, 잘못된 응답(다른 지역의 대여소 번호, 같은 대여소가 두 번, 필수 항목 누락)이면 저장한 번호를 하나도 고치지 않고 마지막 값으로 파일을 만듦(F-PRD-08 E3). 다음 날 다시 |
+| integration(같은 지역) | F-ITG-04 대여소 공개 자료 번호 조회 · [API-ITG-11](../integration/Integration_API명세서.md#api-itg-11) GET `/internal/integration/station-numbers` | [Integration API 명세서](../integration/Integration_API명세서.md) | F-PRD-08 AI팀 자료 내보내기 3단계(하루 한 번). 지역의 모든 대여소를 한 번에 받아 `stationNo`만 `station_copy.station_no`에 저장. 값이 바뀐 대여소만 고치고, `stationNo`가 null이거나 응답에 없는 대여소는 비움. 빈 목록은 정상 응답. `sourceSystemId`·`sourceStationId`는 쓰지 않음 | 무응답, 오류 응답, 잘못된 응답(다른 지역이거나 형식이 틀린 대여소 번호, 같은 대여소가 두 번, 필수 항목 누락)이면 저장한 번호를 하나도 고치지 않고 마지막 값으로 파일을 만듦(F-PRD-08 E3). 다음 날 다시 |
 | station(같은 지역) | F-STN-11 사본 대조용 조회 · [API-STN-15](../station/Station_API명세서.md#api-stn-15) 대여소 번호와 버전 목록 | [Station API 명세서](../station/Station_API명세서.md) | F-PRD-07 대여소 사본 대조 1단계. 번호·버전 목록을 커서로 나눠 받아 사본과 비교 | F-PRD-07 E1. 지금 사본을 그대로 쓰고 1시간(안) 뒤 다시 |
 | station(같은 지역) | F-STN-11 사본 대조용 조회 · [API-STN-16](../station/Station_API명세서.md#api-stn-16) 대여소 사본 상세 일괄 조회 | [Station API 명세서](../station/Station_API명세서.md) | F-PRD-07 대여소 사본 대조 3단계. 없거나 버전이 낮은 대여소만 500개 이하로 나눠 받음. `stationId`, `stationVersion`, `stationName`(→ `station_name`), `changedAt`(→ `changed_at`), `latitude`, `longitude`, `rackCount`, `status`를 씀. 이름과 변경 적용 시각은 EV-STN-01과 같은 원본에서 온 값이라 이벤트로 받았을 때와 같음(Station D-STN-34) | F-PRD-07 E1. 위와 같음 |
 | tenant(중앙) | F-TNT-14 지자체 최신 상태 확인 · [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) GET `/internal/tenant/tenants/{tenantId}/status` | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-PRD-07 대여소 사본 대조 4단계(하루 한 번). F-PRD-04 예측 대상 사본 반영 2단계(지자체 사본이 없는데 대여소 변경을 받았을 때 바로 한 번). 경로의 `tenantId`는 이 배포의 지자체 번호(`X-Tenant-ID`와 같은 값)이고 `reservationNo`는 보내지 않음. `operationStatus`, `appliedNo`, `appliedAt`, `latestChangeNo`, `reservation`을 씀(저장 컬럼은 아래 표) | 무응답과 503 `TNT_SOURCE_UNAVAILABLE`, 403·404 모두 지금 사본을 그대로 쓰고 다음 대조에서 다시. 사본이 없는 채면 예측 갱신은 대상 아님으로 건너뛰므로, F-PRD-04는 10분(안) 뒤 받는 대여소 변경에서, F-PRD-07은 1시간(안) 뒤 다시 물음(F-PRD-07 E4) |

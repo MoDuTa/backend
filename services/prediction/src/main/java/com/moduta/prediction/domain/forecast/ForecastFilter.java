@@ -1,8 +1,10 @@
 package com.moduta.prediction.domain.forecast;
 
 import com.moduta.prediction.domain.QueryPeriod;
+import java.time.OffsetDateTime;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -15,6 +17,11 @@ public record ForecastFilter(
         QueryPeriod period,
         @Nullable String modelVersion,
         @Nullable String stationId) {
+
+    /** 보존 기간 안의 예측값만 고른다. 모두 지난 기간이면 비어 있다. */
+    public Optional<ForecastFilter> retainedAt(OffsetDateTime now) {
+        return period.retainedAt(now).map(retained -> new ForecastFilter(retained, modelVersion, stationId));
+    }
 
     /** 없는 조건은 문장에서 뺀다. 넣어 두면 대여소 하나를 볼 때 색인을 타지 못할 수 있다. */
     String where() {
