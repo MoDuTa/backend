@@ -1,5 +1,6 @@
 package com.moduta.billing.application.pass;
 
+import com.moduta.billing.application.notice.ClosureAlertRequester;
 import com.moduta.billing.application.opscase.PaymentCaseRecorder;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.application.pass.dto.PaymentOutcome;
@@ -21,7 +22,6 @@ import com.moduta.common.core.log.LogContext;
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.tenant.AppliedTenantStatus;
-import com.moduta.common.tenant.TenantStatus;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -50,6 +50,7 @@ public class ApplyPaymentResult {
     private final PassRepository passes;
     private final TenantSnapshotRepository snapshots;
     private final ClosureNoticeSentRepository closureNotices;
+    private final ClosureAlertRequester closureAlerts;
     private final PaymentCaseRecorder cases;
     private final AlertPort alerts;
     private final BusinessNumbers numbers;
@@ -153,19 +154,7 @@ public class ApplyPaymentResult {
                         == 0) {
             return;
         }
-        Map<String, Object> params = new LinkedHashMap<>();
-        params.put("tenantName", tenant.name());
-        params.put("passId", pass.getPassId());
-        alerts.requestUserAlert(new UserAlert(
-                stopped.status() == TenantStatus.PAUSED
-                        ? UserAlertType.BIL_TENANT_PAUSED
-                        : UserAlertType.BIL_TENANT_ENDED,
-                pass.getUserId(),
-                pass.getTenantId(),
-                "%s:%d:%s".formatted(pass.getTenantId(), stopped.appliedNo(), pass.getUserId()),
-                pass.getPassId(),
-                now,
-                params));
+        closureAlerts.request(tenant, stopped, pass.getUserId(), pass.getPassId(), now);
     }
 
     private void alertPayment(

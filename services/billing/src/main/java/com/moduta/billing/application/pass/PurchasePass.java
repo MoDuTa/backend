@@ -8,6 +8,7 @@ import com.moduta.billing.domain.BillingErrorCode;
 import com.moduta.billing.domain.copy.CurrentPolicy;
 import com.moduta.billing.domain.copy.PassProduct;
 import com.moduta.billing.domain.copy.PolicyCopyRepository;
+import com.moduta.billing.domain.copy.TenantSnapshot;
 import com.moduta.billing.domain.member.MemberRepository;
 import com.moduta.billing.domain.pass.BlockReason;
 import com.moduta.billing.domain.pass.OrderWithPass;
@@ -104,7 +105,11 @@ public class PurchasePass {
         if (product == null || !product.isOnSale()) {
             throw new BusinessException(BillingErrorCode.BIL_PRODUCT_NOT_AVAILABLE);
         }
-        if (!tenants.require(command.getTenantId()).isPurchaseAllowed(now)) {
+        // 무료면 이 트랜잭션에서 발급한다. 그사이 중지·종료가 적용되면 보유자 알림(F-BIL-22)이 이 이용권을 보지 못한다
+        TenantSnapshot tenant = product.price() == 0
+                ? tenants.requireForShare(command.getTenantId())
+                : tenants.require(command.getTenantId());
+        if (!tenant.isPurchaseAllowed(now)) {
             throw new BusinessException(BillingErrorCode.BIL_TENANT_NOT_PURCHASABLE);
         }
         return new Accepted(createOrder(command, policy, now.atOffset(ZoneOffset.UTC)), true, null);

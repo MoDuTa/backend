@@ -19,7 +19,16 @@ public class TenantCopyReader {
 
     /** 사본에 없는 지자체면 거절하고, 응답과 따로 사본을 채우게 한다(D-BIL-61). */
     public TenantSnapshot require(String tenantId) {
-        Optional<TenantSnapshot> snapshot = snapshots.find(tenantId).filter(TenantSnapshot::hasStatus);
+        return requireStatus(tenantId, snapshots.find(tenantId));
+    }
+
+    /** {@link #require}와 같고, 커밋할 때까지 다음 상태가 적용되지 못하게 잡는다. 판정한 트랜잭션에서 이용권을 발급할 때 쓴다. */
+    public TenantSnapshot requireForShare(String tenantId) {
+        return requireStatus(tenantId, snapshots.findForShare(tenantId));
+    }
+
+    private TenantSnapshot requireStatus(String tenantId, Optional<TenantSnapshot> found) {
+        Optional<TenantSnapshot> snapshot = found.filter(TenantSnapshot::hasStatus);
         if (snapshot.isEmpty()) {
             events.publishEvent(new FillMissingTenantCopy.Requested(tenantId));
             throw new BusinessException(BillingErrorCode.BIL_TENANT_COPY_MISSING);

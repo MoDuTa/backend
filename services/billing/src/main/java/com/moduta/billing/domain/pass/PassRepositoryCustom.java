@@ -43,6 +43,13 @@ public interface PassRepositoryCustom {
     List<Pass> findPast(
             String userId, @Nullable String tenantId, OffsetDateTime now, @Nullable IssuedPosition after, int limit);
 
+    /**
+     * 그 지자체의 만료 전 발급이나 환불 중 이용권을 가진 회원을 회원 번호 순서로 읽는다(F-BIL-22 2단계). 한 회원은 한 번만 나온다.
+     *
+     * @param afterUserId 이 회원 다음부터. 처음부터 읽으면 null
+     */
+    List<TenantPassHolder> findHolders(String tenantId, @Nullable String afterUserId, OffsetDateTime now, int limit);
+
     /** 발급순 목록에서의 자리 */
     record IssuedPosition(OffsetDateTime issuedAt, String passId) {}
 }
