@@ -14,6 +14,7 @@ springdoc = "3.3.0"
 wiremock = "3.13.3"
 shedlock = "7.13.0"
 aws-sdk = "2.61.10"
+ortools = "9.15.6755"
 # 시험과 local/compose.yaml이 쓰는 이미지. compose.yaml의 판과 같게 둔다
 image-postgres = "16.16-alpine"
 image-kafka = "4.4.0"
@@ -65,6 +66,7 @@ wiremock-standalone = { module = "org.wiremock:wiremock-standalone", version.ref
 shedlock-spring = { module = "net.javacrumbs.shedlock:shedlock-spring", version.ref = "shedlock" }
 shedlock-provider-jdbc-template = { module = "net.javacrumbs.shedlock:shedlock-provider-jdbc-template", version.ref = "shedlock" }
 springdoc-webmvc-ui = { module = "org.springdoc:springdoc-openapi-starter-webmvc-ui", version.ref = "springdoc" }
+ortools-java = { module = "com.google.ortools:ortools-java", version.ref = "ortools" }
 
 # build-logic이 쓰는 Gradle 플러그인
 plugin-spring-boot = { module = "org.springframework.boot:spring-boot-gradle-plugin", version.ref = "spring-boot" }
