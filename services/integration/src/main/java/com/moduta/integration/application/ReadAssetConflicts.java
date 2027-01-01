@@ -20,7 +20,13 @@ public class ReadAssetConflicts {
     public record Position(@Nullable String exceptionId, long expiresAtMillis) {}
 
     public record Item(
-            String tenantId, String submissionId, String exceptionId, String actionStatus, boolean blockedByClosed) {}
+            String tenantId,
+            String submissionId,
+            String exceptionId,
+            @Nullable String fileKind,
+            @Nullable Integer lineNo,
+            String actionStatus,
+            boolean blockedByClosed) {}
 
     public PageResponse<Item> execute(String user, String tenant, @Nullable String cursor, int size) {
         if (!permission.region().equals(tenant)) throw ConflictReadError.ITG_FORBIDDEN.failure();
@@ -38,7 +44,7 @@ public class ReadAssetConflicts {
                 .orElseThrow(ConflictReadError.ITG_UNAVAILABLE::failure);
         if (!state.equals("ENDED")) throw ConflictReadError.ITG_STATE_BLOCKED.failure();
         var rows = db.sql("""
-select e.target_ref,e.exception_id,e.action_status,
+select e.target_ref,e.exception_id,e.file_kind,e.line_no,e.action_status,
 exists(select from exception_case c where c.target_kind='SUBMISSION'
 and c.target_ref=e.target_ref and c.error_class=e.error_class and c.action_status='CLOSED')
 from exception_case e join asset_submission s on s.submission_id=e.target_ref
@@ -48,7 +54,14 @@ and s.status='HELD' and e.exception_id>?
 order by e.exception_id limit ?
 """)
                 .params(after == null ? "" : after, size + 1)
-                .query((rs, i) -> new Item(tenant, rs.getString(1), rs.getString(2), rs.getString(3), rs.getBoolean(4)))
+                .query((rs, i) -> new Item(
+                        tenant,
+                        rs.getString(1),
+                        rs.getString(2),
+                        rs.getString(3),
+                        rs.getObject(4, Integer.class),
+                        rs.getString(5),
+                        rs.getBoolean(6)))
                 .list();
         var page = rows.subList(0, Math.min(size, rows.size()));
         return PageResponse.of(
