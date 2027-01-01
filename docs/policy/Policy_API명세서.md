@@ -75,7 +75,9 @@
 - 번호는 문자열이다. 버전·예약·목록·변경 번호는 policy가 발급한 소문자 UUIDv7 36자, 회원 번호와 가입 요청 번호·가입 절차 식별값은 account가 발급한 40자 이하 문자열, 지자체 번호는 `001`~`999`다. 상품 코드는 40자 이하, 상품 이름은 100자 이하다.
 - 시각은 ISO 8601 한국 시간대 표기, 금액은 원 단위 JSON 정수, 변경 순서는 JSON 정수다(공통 규격 1장). 응답 표의 NULL Y는 값이 없을 때 null을 보낸다는 뜻이다.
 - 모든 API에 6장의 공통 오류(400 `POL_INVALID_INPUT`, 403 `POL_FORBIDDEN`)가 더해진다. 외부 API의 401과 역할 불일치의 403은 Gateway가 답한다. 내부 API의 인증 실패는 공통 내부 인증 필터가 401로 답한다. 실패 응답은 `code`, `message`, `requestId`뿐이다(공통 규격 6장).
-- 지자체 상태가 필요한 공개 조회(API-POL-01~03)는 Redis의 상태·판정값을 참고하고, 값이 없거나 모순되거나 읽지 못할 때 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다(R-POL-05). API-POL-01·02는 종료 대조를 마치지 않은 지자체에서 Redis가 종료를 가리키거나 종료 예정 시각이 지났거나 종료 확인이 보류된 때도 한 번 확인한다. F-POL-16 지자체 변경 반영과 정기 대조로 해당 예약을 정정한 뒤 목록과 원문을 읽는다. 원본 응답의 상태·판정값·최신 변경 번호·현재 적용 번호·적용 시각이 빠지거나 종료 상태에서 실제 종료 시각이 빠지면 503 `POL_TENANT_STATUS_UNAVAILABLE`로 답한다. 공개 여부는 `operationStatus`(`REGISTERED`·`READY`면 숨김), 구매 가능은 `flags.isPurchaseAllowed`로 본다. 내부 API(API-POL-16~20)는 policy의 기록만으로 답하고 다른 서비스를 부르지 않는다(NF-POL-04).
+- 지자체 상태가 필요한 공개 조회(API-POL-01~03)는 Redis의 상태·판정값을 참고하고, 값이 없거나 모순되거나 읽지 못할 때 tenant의 F-TNT-14 지자체 최신 상태 확인([API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29))을 한 번 부른다(R-POL-05). API-POL-01·02는 종료 대조를 마치지 않은 지자체에서 Redis가 종료를 가리키거나 종료 예정 시각이 지났거나 종료 확인이 보류된 때도 한 번 확인한다. F-POL-16 지자체 변경 반영과 정기 대조로 해당 예약을 정정한 뒤 목록과 원문을 읽는다. 원본 응답의 상태·판정값·최신 변경 번호·현재 적용 번호·적용 시각이 빠지거나 종료 상태에서 실제 종료 시각이 빠지면 503 `POL_TENANT_STATUS_UNAVAILABLE`로 답한다.
+- API-POL-01·02는 `operationStatus`가 등록 대기(`REGISTERED`)·준비(`READY`)이면 지자체 정책의 버전 목록과 원문을 공개하지 않는다(404 `POL_DOCUMENT_NOT_PUBLIC`). [API-POL-03](#api-pol-03)은 `flags.isPurchaseAllowed`로 구매 가능 여부를 판단한다. 두 상태 모두 구매를 차단하고 상품 목록을 비우되, 현재 버전 번호와 환불 기준은 값이 있으면 그대로 준다.
+- 내부 API(API-POL-16~20)는 policy의 기록만으로 답하고 다른 서비스를 부르지 않는다(NF-POL-04).
 
 **상태·코드 값**
 
@@ -278,6 +280,7 @@ GET /policy/documents/0193d4e7-1da0-7fa4-a501-f4c7b1632011 HTTP/1.1
 - GET `/policy/pass-products` · F-POL-02 판매 중 이용권 확인 · D-POL-04·08·15
 - 로그인 없이 부른다. 이용권 구매 가능 판정값을 확인하고(1.2) 현재 버전의 `SELLING` 상품만 준다. 시행 예정 버전의 상품은 주지 않는다.
 - 구매할 수 없는 지자체(F-POL-02 E1)와 판매 상품 없음(F-POL-02 A1)은 오류가 아니라 200의 값으로 답한다. 유효기간이 첫 유효 대여부터 시작한다는 안내는 모든 상품에 공통이라 필드로 주지 않는다.
+- 등록 대기·준비 지자체의 정책 원문은 비공개지만 판매 목록은 200으로 답한다. `tenantStatus`는 각각 `REGISTERED`, `READY`이고 판매 중인 상품이 있어도 `isPurchasable=false`, `products=[]`다. 현재 정책의 `versionId`, `refundDays`, `refundType`은 그대로 준다. 첫 기본 정책만 있으면 해당 `versionId`를 주고 환불 기준 두 필드는 모두 null이다. 같은 상태와 정책이면 Redis에서 상태를 읽을 때와 tenant에 재확인할 때 응답이 같다.
 - 회원별 구매 가능 여부(미납, 보유 이용권)는 billing의 [API-BIL-01](../billing/Billing_API명세서.md#api-bil-01)이 자기 사본으로 답한다. 이 API는 원본의 상품 표시용이다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
