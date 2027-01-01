@@ -735,7 +735,7 @@ COMMENT ON COLUMN anomaly.anomaly_type IS '종류 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.bike_no IS '자전거 식별번호 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.station_id IS '대여소 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.related_id IS '관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 [F-RNT-15]';
-COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193), 서명 불일치 반복 보고는 ''종류:대여 요청 번호''(F-RNT-17 E4), 요금 반영 지연과 모르는 대여 번호는 ''종류:대여 번호:차수''(D-RNT-231·233), 다른 지자체 대여소에서 발견은 ''종류:자전거:미회수가 된 시각:발견된 지자체''(D-RNT-239) [F-RNT-09·15·16·17·22·30]';
+COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193), 서명 불일치 반복 보고는 ''종류:대여 요청 번호''(F-RNT-17 E4), 요금 반영 지연과 모르는 대여 번호는 ''종류:대여 번호:차수''(D-RNT-231·233), 다른 지자체 대여소에서 발견은 ''종류:자전거:미회수가 된 시각:발견된 지자체''(D-RNT-239), 재고 수량 어긋남은 ''종류:대여소:바로잡은 차수''(D-RNT-107) [F-RNT-09·15·16·17·22·30]';
 COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
@@ -779,7 +779,7 @@ COMMENT ON COLUMN station_stock.station_id IS '대여소 번호 [F-RNT-03·24·3
 COMMENT ON COLUMN station_stock.available_count IS '대여 가능 자전거 수. 대기 + 운영 + 요청한 사용 제한 없음 + 단말 공개키 있음(D-RNT-70) [F-RNT-03·24·30]';
 COMMENT ON COLUMN station_stock.stock_seq IS '재고 차수. 수량이 바뀔 때마다 1씩 올림. EV-RNT-05의 순서 기준 [F-RNT-03·24·30]';
 COMMENT ON COLUMN station_stock.changed_at IS '수량이 마지막으로 바뀐 시각 [F-RNT-30]';
-COMMENT ON COLUMN station_stock.recounted_at IS '마지막으로 다시 세어 보낸 시각 [F-RNT-30]';
+COMMENT ON COLUMN station_stock.recounted_at IS '마지막으로 다시 센 시각. 보낼 것이 없던 대여소도 남김 [F-RNT-30]';
 COMMENT ON COLUMN station_stock.created_at IS '생성 시각';
 COMMENT ON COLUMN station_stock.updated_at IS '최종 변경 시각';
 
@@ -1323,7 +1323,7 @@ ALTER TABLE external_request
 
 -- anomaly
 CREATE UNIQUE INDEX uq_anomaly_dedupe ON anomaly (dedupe_key)
-    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당
+    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 서명 불일치 반복 보고는 대여 요청당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당, 재고 수량 어긋남은 대여소·바로잡은 차수당
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_type CHECK (
         anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')
