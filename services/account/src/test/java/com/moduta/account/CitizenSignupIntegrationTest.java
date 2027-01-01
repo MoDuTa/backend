@@ -435,6 +435,78 @@ class CitizenSignupIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 원문 파기 뒤 연결·가입 대기 원등록의 참조를 맞바꿔도 최초 접수는 유지한다")
+    void recheckSwappedOriginalReferences() throws Exception {
+        var id = signup.execute(request()).userId();
+        var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var linked = c.members().getFirst();
+        var waiting = c.members().getLast();
+        var original = submitBatch("001", c);
+        assertThat(original).extracting(RegisterMigration.Outcome::result).containsExactly("LINKED", "WAITING");
+        assertThat(original.getFirst().userId()).isEqualTo(id);
+        assertThat(original.getLast().userId()).isNull();
+        assertThat(original.getLast().firstAcceptedAt()).isNotNull();
+        for (var member : c.members()) Files.delete(memberFile(batch(c, member)));
+
+        var swapped = batch(
+                c,
+                new RegisterMigration.Member(
+                        linked.accountRequestId(), "SYS", linked.legacyMemberId(), null, waiting.memberDataRef(), null),
+                new RegisterMigration.Member(
+                        waiting.accountRequestId(),
+                        "SYS",
+                        waiting.legacyMemberId(),
+                        null,
+                        linked.memberDataRef(),
+                        null));
+        var key = registrationKey("001");
+        var errors = register.execute(key, swapped);
+        assertThat(errors.outcomes())
+                .extracting(RegisterMigration.Outcome::result)
+                .containsExactly("HELD", "HELD");
+        assertThat(errors.outcomes())
+                .extracting(RegisterMigration.Outcome::reason)
+                .containsExactly("DATA_REF_MISMATCH", "DATA_REF_MISMATCH");
+        assertThat(register.execute(key, swapped)).isEqualTo(errors);
+        var rechecks = ConcurrentCalls.together(() -> submitBatch("001", swapped), () -> submitBatch("001", c));
+        assertThat(rechecks.getFirst().value()).isEqualTo(errors.outcomes());
+        assertThat(rechecks.getLast().value()).isEqualTo(original);
+        assertThat(jdbc.sql("SELECT first_result FROM migration_request ORDER BY request_id")
+                        .query(String.class)
+                        .list())
+                .containsExactly("LINKED", "WAITING");
+        assertThat(jdbc.sql("SELECT first_result FROM migration_receipt ORDER BY request_id")
+                        .query(String.class)
+                        .list())
+                .containsExactly("LINKED", "WAITING");
+        assertThat(jdbc.sql("SELECT account_id FROM migration_source WHERE account_id IS NOT NULL")
+                        .query(String.class)
+                        .list())
+                .containsExactly(id);
+        assertThat(jdbc.sql(
+                                "SELECT event_type FROM outbox_event WHERE event_type IN ('EV-ACC-11','EV-ACC-12','EV-ACC-13','EV-ACC-14')")
+                        .query(String.class)
+                        .list())
+                .containsExactly("EV-ACC-11");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 자료 참조와 함께 원천이나 직전 번호가 달라지면 요청 충돌이다")
+    void conflictingRequestWithWrongReference() throws Exception {
+        var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
+        var a = c.members().getFirst();
+        var b = c.members().getLast();
+        assertThat(submit("001", batch(c, a)).result()).isEqualTo("WAITING");
+        var conflict = new RegisterMigration.Member(
+                a.accountRequestId(), "SYS", b.legacyMemberId(), null, a.memberDataRef(), null);
+        assertThat(submit("001", batch(c, conflict)).reason()).isEqualTo("REQUEST_CHANGED");
+        var changedPrior = new RegisterMigration.Member(
+                a.accountRequestId(), "SYS", a.legacyMemberId(), null, b.memberDataRef(), b.accountRequestId());
+        assertThat(submit("001", batch(c, changedPrior)).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(submit("001", batch(c, b)).result()).isEqualTo("WAITING");
+    }
+
+    @Test
     @DisplayName("F-ACC-29 E2 API-ACC-62 K3 본인의 직전 참조 오류만 정정하고 파기 뒤 재시도해도 한 번만 접수한다")
     void correctSwappedReferences() throws Exception {
         var c = migrationBatch("001", List.of(PHONE, "01000000002"), "테스트");
