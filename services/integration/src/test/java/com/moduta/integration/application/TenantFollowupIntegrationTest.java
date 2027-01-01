@@ -304,24 +304,28 @@ class TenantFollowupIntegrationTest {
         assertThat(count("tenant_followup where completed_at is not null")).isZero();
     }
 
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"STOP_REGISTRATION", "CHECK_SENT_ASSETS"})
     @DisplayName("F-ITG-15 두 실행자가 미구현 이력 하나만 재예약하고 실패하면 다음 주기에 복구한다")
-    void requeue() throws Exception {
+    void requeue(String step) throws Exception {
         permission.apply(state("ENDED", 6));
         tx.executeWithoutResult(s -> queue.transfer());
-        db.sql("update recovery_task set next_attempt_at=now()+interval '1 hour' where step_code<>'STOP_REGISTRATION'")
+        db.sql("update recovery_task set next_attempt_at=now()+interval '1 hour' where step_code<>?")
+                .param(step)
                 .update();
         var old = queue.claim().orElseThrow();
         tx.executeWithoutResult(s -> queue.finish(old, TenantRecoveryQueue.Outcome.UNSUPPORTED));
         tx.executeWithoutResult(t -> {
             db.sql(
-                            "insert into recovery_history(history_id,task_id,action_ref,occurred_at,result_code) select 'late',task_id,'late',clock_timestamp()+interval '1 second','RETRY' from recovery_task where step_code='STOP_REGISTRATION'")
+                            "insert into recovery_history(history_id,task_id,action_ref,occurred_at,result_code) select 'late',task_id,'late',clock_timestamp()+interval '1 second','RETRY' from recovery_task where step_code=?")
+                    .param(step)
                     .update();
             assertThat(queue.requeueImplemented()).isZero();
             t.setRollbackOnly();
         });
         tx.executeWithoutResult(t -> {
-            db.sql("update tenant_followup set completed_at=now() where task='STOP_REGISTRATION'")
+            db.sql("update tenant_followup set completed_at=now() where task=?")
+                    .param(step)
                     .update();
             assertThat(queue.requeueImplemented()).isZero();
             t.setRollbackOnly();
