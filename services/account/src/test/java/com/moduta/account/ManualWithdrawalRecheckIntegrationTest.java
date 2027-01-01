@@ -34,14 +34,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-ACC-26 시민 탈퇴 결과 재확인 A2. PostgreSQL의 수동 이관부터 API-ACC-75의 확정 응답까지 확인한다. */
-class ManualWithdrawalRecheckIntegrationTest extends StaffIntegrationSupport {
+class ManualWithdrawalRecheckIntegrationTest extends ManualRecheckSupport {
     private static final String REASON = "서비스 복구 뒤 잠금 확인";
 
     @Autowired
     AssignManualCheck assign;
-
-    @Autowired
-    RecheckManualCheck recheck;
 
     @Autowired
     JsonMapper json;
@@ -348,6 +345,59 @@ class ManualWithdrawalRecheckIntegrationTest extends StaffIntegrationSupport {
     }
 
     @Test
+    @DisplayName("F-ACC-26 A2 외부 호출 전 연속 중단된 Rental·Billing 선점은 회수한 회차마다 한 번 센다")
+    void interruptedBeforeCall() throws Exception {
+        doThrow(RemoteCallException.noResponse("rental", new IOException()))
+                .when(rental)
+                .lock(anyString(), any());
+        runCheck()
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("UNKNOWN"));
+        interruptTwice(operator, check, REASON, () -> now = now.plusSeconds(8));
+        verify(rental, times(1)).lock(anyString(), any());
+        verifyNoInteractions(billing);
+        doAnswer(i -> {
+                    assertCount(operator, check, "OPEN", 3);
+                    return approveRental();
+                })
+                .when(rental)
+                .lock(anyString(), any());
+        runCheck()
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.recheckCount").value(4));
+        assertCount(operator, check, "CLOSED", 4);
+        assertThat(value("SELECT count(*) FROM withdrawal_attempt WHERE attempt_no IN (12,13) AND result='EXPIRED'"))
+                .isEqualTo("4");
+        audit("SUCCESS");
+        calls(2, 1);
+    }
+
+    @Test
+    @DisplayName("F-ACC-26 A2·E3 동시에 두 선점 행을 회수해도 한 회차만 세고 늦은 Rental 승인은 무시한다")
+    void concurrentRecovery() throws Exception {
+        doAnswer(i -> {
+                    firstStarted.countDown();
+                    await(returnLate);
+                    return approveRental();
+                })
+                .doAnswer(i -> {
+                    recovered.countDown();
+                    await(finishRecovery);
+                    return approveRental();
+                })
+                .when(rental)
+                .lock(anyString(), any());
+        raceRecovery(this::runCheck, () -> postCheck(operator, id(), REASON), () -> now = now.plusSeconds(8));
+        assertCount(operator, check, "CLOSED", 2);
+        assertThat(value("SELECT count(*) FROM withdrawal_attempt WHERE attempt_no=11 AND result='EXPIRED'"))
+                .isEqualTo("2");
+        assertThat(events("EV-ACC-04")).isOne();
+        assertThat(events("EV-ACC-03")).isZero();
+        audit("SUCCESS");
+        calls(2, 1);
+    }
+
+    @Test
     @DisplayName("F-ACC-26 A2 감사 저장 실패 시 계정·원 요청·종결·이벤트·응답을 롤백하고 만료된 Billing 선점을 회수한다")
     void rollback() throws Exception {
         doThrow(new IllegalStateException("audit failed"))
@@ -370,14 +420,28 @@ class ManualWithdrawalRecheckIntegrationTest extends StaffIntegrationSupport {
         assertThat(events("EV-ACC-04") + events("EV-ACC-02")).isZero();
         reset(outbox);
         runCheck().andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ACC_MANUAL_CHECK_IN_PROGRESS"));
+        assertCount(operator, check, "OPEN", 0);
         now = now.plusSeconds(8);
-        runCheck()
+        rollbackRecovery(operator, check, REASON);
+        assertThat(value("SELECT attempt_no FROM withdrawal_attempt WHERE result='CLAIMED'"))
+                .isEqualTo("11");
+        doAnswer(i -> {
+                    assertCount(operator, check, "OPEN", 1);
+                    return approveRental();
+                })
+                .when(rental)
+                .lock(anyString(), any());
+        var confirmed = data(runCheck()
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.result").value("CONFIRMED"))
-                .andExpect(jsonPath("$.data.recheckCount").value(2));
+                .andExpect(jsonPath("$.data.recheckCount").value(2)));
+        assertThat(data(runCheck().andExpect(status().isOk()))).isEqualTo(confirmed);
+        assertCount(operator, check, "CLOSED", 2);
         assertThat(value("SELECT result FROM withdrawal_attempt WHERE service='BILLING' AND attempt_no=11"))
                 .isEqualTo("EXPIRED");
         assertThat(events("EV-ACC-04")).isOne();
+        assertThat(events("EV-ACC-02")).isOne();
+        audit("SUCCESS");
         calls(2, 2);
     }
 }

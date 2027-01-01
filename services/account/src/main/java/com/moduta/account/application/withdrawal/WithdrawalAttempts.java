@@ -140,18 +140,26 @@ class WithdrawalAttempts {
                 .query((r, n) -> new Active(
                         r.getInt(1), r.getString(2), r.getTimestamp(3).toInstant(), r.getBoolean(4)))
                 .list();
-        int round = 10 + count + 1;
+        int counted = count;
         for (var previous : claimed) {
             if (now.isBefore(previous.deadline())) throw ACC_MANUAL_CHECK_IN_PROGRESS.failure();
-            round = Math.max(round, previous.round() + 1);
+            // Rental과 Billing의 선점은 같은 회차다. 이전 버전에서 누적된 중단분도 회차로 복원한다.
+            counted = Math.max(counted, previous.round() - 10);
             if (previous.called()) lockResult(id, previous.service(), "UNKNOWN");
         }
-        if (!claimed.isEmpty())
+        if (!claimed.isEmpty()) {
             jdbc.sql("""
             UPDATE withdrawal_attempt SET result='EXPIRED',finished_at=?
             WHERE withdrawal_id=? AND result='CLAIMED' AND deadline<=?
             """).params(Timestamp.from(now), id, Timestamp.from(now)).update();
+            int rows = jdbc.sql("""
+                UPDATE manual_check SET recheck_count=?
+                WHERE manual_check_id=? AND withdrawal_id=? AND status='OPEN'
+                """).params(counted, checkId, id).update();
+            if (rows != 1) throw ACC_MANUAL_CHECK_CLOSED.failure();
+        }
 
+        int round = 10 + counted + 1;
         var deadline = now.plusSeconds(8);
         var rental = new Attempt(id, request.getKey(), request.getValue(), round, "RENTAL", numbers.next(), deadline);
         var billing = new Attempt(id, request.getKey(), request.getValue(), round, "BILLING", numbers.next(), deadline);

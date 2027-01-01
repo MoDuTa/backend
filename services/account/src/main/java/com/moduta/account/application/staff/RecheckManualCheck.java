@@ -45,6 +45,8 @@ public class RecheckManualCheck {
     private record Assigned(
             String status, String kind, @Nullable String tenant, String origin) {}
 
+    private record DriverClaim(Attempt attempt, boolean recovered) {}
+
     public Object execute(StaffActor actor, IdempotencyKey key, String manualCheckId, String reason) {
         String id = StaffContacts.requestId(manualCheckId);
         if (reason.codePointCount(0, reason.length()) > 200) throw ACC_INVALID_REQUEST.failure();
@@ -96,19 +98,33 @@ public class RecheckManualCheck {
         if ("WITHDRAWAL_UNRESOLVED".equals(item.kind())) return withdrawal.claim(item.origin(), id, actor.id());
         if (item.tenant() == null) throw ACC_TEMPORARY_UNAVAILABLE.failure();
         String claimId = numbers.next();
-        var attempt = jdbc.sql("""
-            UPDATE driver_stop_request SET claim_id=?, claim_until=clock_timestamp()+? * interval '1 second'
-            WHERE tenant_id=? AND stop_id=? AND status='PENDING' AND manual_at IS NOT NULL
-              AND (claim_until IS NULL OR claim_until<=clock_timestamp())
-            RETURNING tenant_id,driver_id,stop_id,claim_id,check_count
+        // 선점을 덮어쓰기 전에 같은 행을 잠가 최초 실행과 만료 회수를 구분한다.
+        var claimed = jdbc.sql("""
+            WITH due AS (
+                SELECT tenant_id,stop_id,claim_id IS NOT NULL AS recovered FROM driver_stop_request
+                WHERE tenant_id=? AND stop_id=? AND status='PENDING' AND manual_at IS NOT NULL
+                  AND (claim_until IS NULL OR claim_until<=clock_timestamp()) FOR UPDATE
+            )
+            UPDATE driver_stop_request r SET claim_id=?, claim_until=clock_timestamp()+? * interval '1 second'
+            FROM due WHERE r.tenant_id=due.tenant_id AND r.stop_id=due.stop_id
+            RETURNING r.tenant_id,r.driver_id,r.stop_id,r.claim_id,r.check_count,due.recovered
             """)
-                .params(claimId, DriverStopCheck.CLAIM_DURATION.toSeconds(), item.tenant(), item.origin())
-                .query((r, n) ->
-                        new Attempt(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getInt(5)))
+                .params(item.tenant(), item.origin(), claimId, DriverStopCheck.CLAIM_DURATION.toSeconds())
+                .query((r, n) -> new DriverClaim(
+                        new Attempt(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getInt(5)),
+                        r.getBoolean(6)))
                 .optional();
         // 배정도 원 요청을 먼저 잠근다. 대기 중 담당자가 바뀌면 선점까지 되돌린다.
         if (!"OPEN".equals(assigned(actor, id).status())) throw ACC_MANUAL_CHECK_CLOSED.failure();
-        return attempt.orElseThrow(ACC_MANUAL_CHECK_IN_PROGRESS::failure);
+        var claim = claimed.orElseThrow(ACC_MANUAL_CHECK_IN_PROGRESS::failure);
+        if (claim.recovered()) {
+            int rows = jdbc.sql("""
+                UPDATE manual_check SET recheck_count=recheck_count+1
+                WHERE manual_check_id=? AND tenant_id=? AND stop_id=? AND status='OPEN'
+                """).params(id, item.tenant(), item.origin()).update();
+            if (rows != 1) throw ACC_MANUAL_CHECK_CLOSED.failure();
+        }
+        return claim.attempt();
     }
 
     private IdempotentResponse apply(ManualRecheck request, Attempt a, DriverLockResult decision, SessionState before) {

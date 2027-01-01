@@ -29,7 +29,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-ACC-25 배송기사 계정 중지 결과 재확인 A1. 실제 S5의 수동 이관부터 API-ACC-75까지 검증한다. */
-class ManualRecheckIntegrationTest extends StaffIntegrationSupport {
+class ManualRecheckIntegrationTest extends ManualRecheckSupport {
     static final String REASON = "현장 응답 복구 확인";
 
     @Autowired
@@ -40,9 +40,6 @@ class ManualRecheckIntegrationTest extends StaffIntegrationSupport {
 
     @Autowired
     FinishTenantChange finish;
-
-    @Autowired
-    RecheckManualCheck recheck;
 
     @Autowired
     JsonMapper json;
@@ -318,6 +315,63 @@ class ManualRecheckIntegrationTest extends StaffIntegrationSupport {
     }
 
     @Test
+    @DisplayName("F-ACC-25 A1 외부 호출 전 연속 중단된 회차는 회수 커밋 때마다 한 번 세고 이전 결과를 유지한다")
+    void interruptedBeforeCall() throws Exception {
+        assigned();
+        doThrow(RemoteCallException.error("field-ops", 503, null)).when(field).check(any(), any(), any(), any());
+        runCheck()
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("UNKNOWN"));
+        interruptTwice(
+                operator,
+                check,
+                REASON,
+                () -> jdbc.sql("UPDATE driver_stop_request SET claim_until=now()-interval '1 second'")
+                        .update());
+        called(1);
+        doAnswer(inv -> {
+                    assertCount(operator, check, "OPEN", 3);
+                    return decision(true);
+                })
+                .when(field)
+                .check(any(), any(), any(), any());
+        runCheck()
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.recheckCount").value(4));
+        assertCount(operator, check, "CLOSED", 4);
+        audit("SUCCESS");
+        called(2);
+    }
+
+    @Test
+    @DisplayName("F-ACC-25 A1·E3 동시에 만료 선점을 회수하면 하나만 실행하고 이전 거절은 반영하지 않는다")
+    void concurrentRecovery() throws Exception {
+        assigned();
+        doAnswer(inv -> {
+                    firstStarted.countDown();
+                    await(returnLate);
+                    return decision(false);
+                })
+                .doAnswer(inv -> {
+                    recovered.countDown();
+                    await(finishRecovery);
+                    return decision(true);
+                })
+                .when(field)
+                .check(any(), any(), any(), any());
+        raceRecovery(
+                this::runCheck,
+                () -> request(operator, check, id(), REASON),
+                () -> jdbc.sql("UPDATE driver_stop_request SET claim_until=now()-interval '1 second'")
+                        .update());
+        assertCount(operator, check, "CLOSED", 2);
+        assertThat(events("EV-ACC-05")).isEqualTo(2);
+        assertThat(events("EV-ACC-09")).isZero();
+        audit("SUCCESS");
+        called(2);
+    }
+
+    @Test
     @DisplayName("F-ACC-25 A1 감사 저장 실패 시 원 요청·계정·종결·이벤트·확정 응답을 롤백하고 선점 만료 뒤 다시 실행한다")
     void rollback() throws Exception {
         assigned();
@@ -339,11 +393,28 @@ class ManualRecheckIntegrationTest extends StaffIntegrationSupport {
         assertThat(events("EV-ACC-05")).isOne();
         assertThat(events("EV-ACC-09")).isZero();
         reset(outbox);
+        assertCount(operator, check, "OPEN", 0);
         jdbc.sql("UPDATE driver_stop_request SET claim_until=now()-interval '1 second'")
                 .update();
-        runCheck()
+        String expired = value("SELECT claim_id FROM driver_stop_request");
+        rollbackRecovery(operator, check, REASON);
+        assertThat(value("SELECT claim_id FROM driver_stop_request")).isEqualTo(expired);
+        doAnswer(inv -> {
+                    assertCount(operator, check, "OPEN", 1);
+                    return decision(false);
+                })
+                .when(field)
+                .check(any(), any(), any(), any());
+        var restored = data(runCheck()
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.result").value("RESTORED"));
+                .andExpect(jsonPath("$.data.result").value("RESTORED"))
+                .andExpect(jsonPath("$.data.recheckCount").value(2)));
+        assertThat(data(runCheck().andExpect(status().isOk()))).isEqualTo(restored);
+        assertCount(operator, check, "CLOSED", 2);
+        assertThat(value("SELECT check_count FROM driver_stop_request")).isEqualTo("0");
+        assertThat(events("EV-ACC-05")).isEqualTo(2);
+        assertThat(events("EV-ACC-09")).isOne();
+        audit("REJECTED");
         called(2);
     }
 }

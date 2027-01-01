@@ -3358,7 +3358,7 @@ Content-Type: application/json
 | 200 | data[].assignSeq | integer | N | 배정 변경 순서. 한 번도 배정하지 않았으면 0 |
 | 200 | data[].lastResult | string | Y | 마지막 확인 결과. `UNKNOWN`, `HELD`, `CONFIRMED`, `RESTORED`, `REPLAYED` |
 | 200 | data[].lastCheckedAt | string | Y | 마지막 확인 시각 |
-| 200 | data[].recheckCount | integer | N | 담당자의 재확인 실행·재전송 시도 횟수 |
+| 200 | data[].recheckCount | integer | N | 담당자의 재확인 실행·재전송 시도 횟수. 미확정 건은 [API-ACC-75](#api-acc-75)의 집계 시점을 따른다 |
 | 200 | data[].openedAt | string | N | 건을 연 시각 |
 | 200 | data[].closedAt | string | Y | 건을 닫은 시각 |
 | 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
@@ -3431,7 +3431,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632971
 | 200 | data.rentalLock | string | Y | 중앙 rental 잠금의 마지막 판정. `WAITING`, `APPROVED`, `REJECTED`, `UNKNOWN`. 탈퇴 건만 |
 | 200 | data.billingLock | string | Y | billing 잠금의 마지막 판정. 값은 위와 같음. 탈퇴 건만 |
 | 200 | data.autoCheckCount | integer | N | 자동 확인 횟수. 미확정 건은 10, 충돌 건은 0 |
-| 200 | data.recheckCount | integer | N | 담당자의 재확인 실행·재전송 시도 횟수 |
+| 200 | data.recheckCount | integer | N | 담당자의 재확인 실행·재전송 시도 횟수. 미확정 건은 [API-ACC-75](#api-acc-75)의 집계 시점을 따른다 |
 | 200 | data.lastResult | string | Y | 마지막 확인 결과 |
 | 200 | data.lastCheckedAt | string | Y | 마지막 확인 시각 |
 | 200 | data.note | string | Y | 충돌 건을 등록한 ROOT가 적은 경보 참조·사유. 충돌 건만 |
@@ -3613,6 +3613,7 @@ Content-Type: application/json
 - 응답은 동기로 준다. 상대 호출은 탈퇴가 두 번, 기사 중지가 한 번이고 각 3초라 최대 6초이며 Gateway의 기본 응답 대기 10초 안이다(D-ACC-53).
 - 결과가 확정이나 최종 거절이면 자동 흐름과 똑같이 반영한다(탈퇴는 F-ACC-26 3·4단계와 [EV-ACC-04](#ev-acc-04) 또는 [EV-ACC-03](#ev-acc-03), 기사 중지는 S5 2·3단계와 [EV-ACC-05](#ev-acc-05), 뒤늦은 거절이면 [EV-ACC-09](#ev-acc-09) 한 번). 건은 같은 트랜잭션에서 닫는다. 상대가 응답하지 않거나 결과가 여전히 미확정이면 200의 `result = UNKNOWN`으로 답하고 원 요청은 처리 중, 건은 열린 채로 둔다. 횟수 제한은 없고 자동 확인 횟수는 올리지 않는다.
 - 한 건의 실행은 한 번에 하나다. 원 요청의 선점(탈퇴는 `withdrawal_attempt`의 선점 유일 제약, 기사 중지는 `driver_stop_request`의 조건부 갱신)으로 pod 2개에서도 하나만 상대를 부르고 다른 요청은 409 `ACC_MANUAL_CHECK_IN_PROGRESS`다.
+- `recheckCount`는 선점을 커밋한 실행마다 결과와 감사 기록을 저장할 때 1회 올린다(D-ACC-94). 탈퇴의 중앙 rental·billing 확인은 합쳐 1회다. 외부 호출 전 중단이나 감사 저장 실패로 결과가 남지 않으면 다음 실행이 만료된 선점을 회수해 커밋할 때 이전 시도만 1회 올리고 마지막 결과와 시각은 유지한다. 첫 시도에서 감사 저장이 실패하면 기한이 지나도 0회, 회수 직후 1회, 새 결과와 감사 기록을 저장하면 2회다. 선점 커밋 실패·중복 거절·확정 응답 재조회는 세지 않는다.
 - `Idempotency-Key`는 확정된 결과(`CONFIRMED`, `RESTORED`)만 고정한다(공통 규격 3장). 같은 키로 다시 오면 처음 응답을 그대로 주고, `UNKNOWN`은 저장하지 않아 같은 키로도 다시 실행한다. 상대 API가 같은 요청 번호의 저장된 결과를 돌려주므로 여러 번 불러도 결과는 같다.
 - 확정 통지 충돌 건에는 쓰지 못한다. 그 건은 [API-ACC-54](#api-acc-54)로 처리한다. 수행자·사유·결과를 감사 기록([EV-ACC-06](#ev-acc-06))으로 남긴다.
 
