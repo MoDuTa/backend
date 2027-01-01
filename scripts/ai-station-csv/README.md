@@ -56,7 +56,9 @@ AI 서버는 field-ops의 운행 현황(API-FOP-40)이 없는 센터의 트럭 �
 python3 -B scripts/ai-station-csv/serve_operation_status.py <결과 폴더>/001.csv <결과 폴더>/002.csv
 ```
 
-- 지자체마다 `local/local.yaml`의 field-ops 포트를 쓴다. 로컬 field-ops와 함께 띄울 수 없다. 이 PC 안에서만 받는다.
+- 지자체마다 `local/local.yaml`의 field-ops 포트를 쓴다. 이 PC 안에서만 받는다. 그 포트에 로컬 field-ops가 이미 떠 있으면 오류를 보여 주고 멈춘다.
+- **로컬 field-ops를 띄우기 전에 이 서버를 끈다.** 이 서버가 먼저 떠 있으면 리눅스와 WSL에서는 field-ops가 포트가 겹쳐 뜨지 않는다. 맥에서는 오류 없이 함께 뜰 수 있고, 그러면 prediction이 실제 field-ops 대신 이 서버의 가정한 값을 받는다.
+- 현황 시각(`statusAt`)은 부를 때마다 PC 시계의 1분 전으로 답한다. prediction은 받은 시각을 DB 시계로 적고 현황 시각이 그보다 늦으면 쓰지 않기 때문이다. 그래도 `refresh_omission`에 `STALE_OPS`가 남으면 DB 시계가 PC보다 1분 넘게 늦거나 30초쯤 넘게 빠른지 확인한다.
 - **값은 가정한 것이다.** 센터마다 업무 중 차량 3대, 실은 정상 자전거 6대, 남은 공간 39대이고, 확정된 계획과 남은 작업은 없다. 다른 경우를 보려면 스크립트의 `TRUCKS`와 `NORMAL_LOAD`를 바꾼다.
 - 예측 갱신은 이 응답의 센터별 대여소 목록으로 담당 센터를 다시 맞춘다(D-PRD-33). `fill_station_copy.py`에 넣은 것과 같은 파일을 준다.
 - 로컬 field-ops를 쓰려면 시험용 대여소를 등록하고 센터 번호가 파일의 `centerId`와 같은지 확인한다.

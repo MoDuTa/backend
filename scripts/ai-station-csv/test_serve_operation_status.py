@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import socket
 import tempfile
 import threading
 import unittest
@@ -56,10 +57,13 @@ class ServeOperationStatusTest(unittest.TestCase):
                            "isWorking": False, "isArrivalProtected": False, "nextEtaAt": None} for row in self.rows], stations)
 
     def test_status_time_is_made_for_each_call(self):
-        """띄운 시각으로 굳으면 10분(안) 뒤부터 '현황 없음'이 되고, 받은 시각보다 늦어도 쓰지 않는다(R-PRD-05)."""
+        """띄운 시각으로 굳으면 10분(안) 뒤부터 '현황 없음'이 되고, 받은 시각보다 늦어도 쓰지 않는다(R-PRD-05).
+
+        받은 시각은 DB 시계라 PC보다 몇 초 늦을 수 있으므로 부른 시각보다 1분 앞선다.
+        """
         http = self.serve()
         start = datetime(2027, 1, 7, 9, 7, 30, 900_000, tzinfo=timezone(timedelta(hours=9)))
-        for minutes, expected in ((0, "2027-01-07T09:07:30+09:00"), (10, "2027-01-07T09:17:30+09:00")):
+        for minutes, expected in ((0, "2027-01-07T09:06:30+09:00"), (10, "2027-01-07T09:16:30+09:00")):
             with mock.patch.object(serve_operation_status, "datetime") as clock:
                 clock.now.return_value = start + timedelta(minutes=minutes)
                 self.assertEqual(expected, self.get(http)["centers"][0]["statusAt"])
@@ -85,6 +89,20 @@ class ServeOperationStatusTest(unittest.TestCase):
             serve_operation_status.main([str(self.file)])
         self.assertEqual(1, stopped.exception.code)
         self.assertIn("운행 현황을 띄우지 못함", errors.getvalue())
+
+    def test_stops_when_all_addresses_are_used(self):
+        """field-ops처럼 모든 주소로 연 서버가 있으면, 맥처럼 포트를 함께 열 수 있어도 멈춘다."""
+        field_ops = socket.create_server(("", 0))
+        self.addCleanup(field_ops.close)
+        port = field_ops.getsockname()[1]
+        errors = io.StringIO()
+        with mock.patch.object(serve_operation_status, "local_port", return_value=port), \
+                mock.patch.object(serve_operation_status, "ThreadingHTTPServer") as opened, \
+                contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as stopped:
+            serve_operation_status.main([str(self.file)])
+        self.assertEqual(1, stopped.exception.code)
+        self.assertIn(f"localhost:{port}에 이미 서버가 떠 있음", errors.getvalue())
+        opened.assert_not_called()
 
     def test_rejects_other_files(self):
         self.file.write_text(self.file.read_text(encoding="utf-8").replace("-00000000-0000-7", "-0193d4e7-1da0-7"), encoding="utf-8")
