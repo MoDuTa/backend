@@ -6,6 +6,8 @@ import lombok.*;
 @Getter
 @RequiredArgsConstructor
 public enum ProgressError implements ErrorCode {
+    ITG_NOT_FOUND(404, "대상 예외가 없습니다."),
+    ITG_ACTION_BLOCKED(409, "현재 상태에서는 해결할 수 없습니다."),
     ITG_INVALID_INPUT(400, "요청 항목을 확인해 주세요."),
     ITG_INVALID_CURSOR(400, "조회 위치를 확인해 주세요."),
     ITG_FORBIDDEN(403, "선택한 지역의 본인 정보만 조회할 수 있습니다."),
