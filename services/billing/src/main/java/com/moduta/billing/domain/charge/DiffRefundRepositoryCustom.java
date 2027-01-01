@@ -26,6 +26,9 @@ public interface DiffRefundRepositoryCustom {
     /** 확인이 오래 걸린다고 ROOT에 알린 것으로 표시한다. 이미 알렸거나, 결과가 확정됐거나, 다른 쪽이 다시 집었으면 0 */
     int markOpsAlertedIfUnchanged(String refundReasonId, CheckPlan plan, OffsetDateTime alertedAt);
 
+    /** 확인이 오래 걸린다고 담당자에게 알린 것으로 표시한다. 이미 알렸거나 결과가 확정됐으면 0 */
+    int markOperatorAlertedIfOpen(String refundReasonId, OffsetDateTime alertedAt);
+
     /** 완료된 환불. 카드 취소액과 마일리지 복구액의 합이 환불 금액이다. */
     record Completion(
             String paymentRefundId, int cardCancelAmount, int mileageRestoreAmount, OffsetDateTime completedAt) {}

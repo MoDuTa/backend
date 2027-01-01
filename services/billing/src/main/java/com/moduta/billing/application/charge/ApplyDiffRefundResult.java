@@ -3,6 +3,7 @@ package com.moduta.billing.application.charge;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Completed;
 import com.moduta.billing.application.charge.dto.ApplyRefundResultCommand.Failed;
+import com.moduta.billing.application.opscase.DiffRefundCaseRecorder;
 import com.moduta.billing.application.opscase.RefundCaseRecorder;
 import com.moduta.billing.application.opscase.RefundCaseRecorder.Saved;
 import com.moduta.billing.application.port.AlertPort;
@@ -17,12 +18,9 @@ import com.moduta.billing.domain.charge.DiffRefundRepositoryCustom.Failure;
 import com.moduta.billing.domain.charge.DiffRefundStatus;
 import com.moduta.billing.domain.charge.RentalChargeRepository;
 import com.moduta.billing.domain.member.MemberRepository;
-import com.moduta.billing.domain.opscase.OpsCase;
 import com.moduta.billing.domain.opscase.OpsCaseRepository;
 import com.moduta.billing.domain.opscase.OpsCaseTarget;
-import com.moduta.billing.domain.opscase.OpsCaseType;
 import com.moduta.common.core.log.LogContext;
-import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.persistence.DatabaseTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -52,7 +50,7 @@ public class ApplyDiffRefundResult {
     private final OpsCaseRepository opsCases;
     private final RefundCaseRecorder cases;
     private final AlertPort alerts;
-    private final BusinessNumbers numbers;
+    private final DiffRefundCaseRecorder diffRefundCases;
     private final DatabaseTime databaseTime;
 
     /** 저장한 시도와 맞지 않는 결과는 반영하지 않고 사람이 확인할 건으로 남긴다. */
@@ -145,16 +143,7 @@ public class ApplyDiffRefundResult {
                         refund.getRefundReasonId(),
                         new Failure(failed.paymentRefundId(), failed.failReason(), failed.declineReason(), now)),
                 refund);
-        // 실패 사유는 시도에 저장했으므로 건에 다시 담지 않는다
-        opsCases.insertIfAbsent(new OpsCase(
-                numbers.next(),
-                OpsCaseType.DIFF_REFUND_FAILED,
-                OpsCaseTarget.DIFF_REFUND,
-                refund.getRefundReasonId(),
-                refund.getTenantId(),
-                userId,
-                null,
-                now));
+        diffRefundCases.recordFailure(refund, userId, now);
         log.error("차액 환불이 실패해 사람이 확인해야 합니다. 환불 사유 {}, 사유 {}", refund.getRefundReasonId(), failed.failReason());
         return true;
     }

@@ -60,6 +60,9 @@ public class CheckRound {
 
         /** ROOT에 알린 것으로 표시한다. 이미 알렸거나, 결과가 확정됐거나, 부르는 사이 결제 번호를 받아 횟수를 새로 세면 0 */
         int markOpsAlertedIfUnchanged(CheckPlan plan, OffsetDateTime alertedAt);
+
+        /** 알릴 때가 된 시도를 배정된 담당자에게도 알린다. 담당자가 없는 시도는 아무것도 하지 않는다. */
+        default void alertOperator(OffsetDateTime alertedAt) {}
     }
 
     /**
@@ -107,6 +110,8 @@ public class CheckRound {
         }
         if (plan.needsAlert()) {
             transaction.executeWithoutResult(status -> alertOverdue(attempt, plan));
+            // ROOT에 이미 알렸어도 담당자는 나중에 배정될 수 있어 확인할 때마다 따로 본다
+            transaction.executeWithoutResult(status -> attempt.alertOperator(now()));
         }
     }
 
