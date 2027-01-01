@@ -4,11 +4,11 @@ import static com.moduta.station.domain.StationErrorCode.*;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.station.domain.beacon.BeaconReadRepository.Result;
+import com.moduta.station.domain.beacon.BeaconWriteRepository;
 import com.moduta.station.domain.station.StationIds;
 import com.moduta.station.domain.station.StationRepository;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,33 +17,20 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class CloseInspection {
     private final StationRepository stations;
-    private final JdbcClient jdbc;
+    private final BeaconWriteRepository beacons;
 
     @Transactional
     public Result execute(String inspectionId, @Nullable String resolution, @Nullable String memo, String actor) {
         if (!StationIds.isRequestKey(inspectionId)
+                || resolution == null
                 || !("NO_ISSUE".equals(resolution) || "OTHER".equals(resolution))
                 || memo == null
                 || memo.codePoints().allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c)))
             throw new BusinessException(STN_INVALID_INPUT);
-        String site = jdbc.sql("select station_id from beacon_inspection where inspection_id=:id")
-                .param("id", inspectionId)
-                .query(String.class)
-                .optional()
-                .orElseThrow(() -> new BusinessException(STN_INSPECTION_NOT_FOUND));
+        String site =
+                beacons.stationOf(inspectionId).orElseThrow(() -> new BusinessException(STN_INSPECTION_NOT_FOUND));
         if (stations.lock(site).isEmpty()) throw new BusinessException(STN_INSPECTION_NOT_FOUND);
-        return jdbc.sql("""
- update beacon_inspection set status='CLOSED',resolution=:resolution,memo=:memo,closed_by=:actor,
- closed_at=greatest(received_at,clock_timestamp()) where station_id=:site and inspection_id=:id and status='OPEN'
- returning inspection_id,status,resolution,closed_at
- """)
-                .param("id", inspectionId)
-                .param("site", site)
-                .param("resolution", resolution)
-                .param("memo", memo.strip())
-                .param("actor", actor)
-                .query(Result.class)
-                .optional()
+        return beacons.close(site, inspectionId, resolution, memo.strip(), actor)
                 .orElseThrow(() -> new BusinessException(STN_INSPECTION_CLOSED));
     }
 }
