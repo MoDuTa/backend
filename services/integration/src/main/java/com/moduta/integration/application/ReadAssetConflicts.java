@@ -15,7 +15,7 @@ public class ReadAssetConflicts {
     private final JdbcClient db;
     private final AssetPermission permission;
     private final CursorCodec cursors;
-    private final java.time.Clock clock;
+    private final com.moduta.common.persistence.DatabaseTime databaseTime;
 
     public record Position(@Nullable String exceptionId, long expiresAtMillis) {}
 
@@ -24,7 +24,7 @@ public class ReadAssetConflicts {
 
     public PageResponse<Item> execute(String user, String tenant, @Nullable String cursor, int size) {
         if (!permission.region().equals(tenant)) throw ConflictReadError.ITG_FORBIDDEN.failure();
-        long now = clock.millis();
+        long now = databaseTime.now().toEpochMilli();
         long limit = now + java.time.Duration.ofMinutes(15).toMillis();
         var position = cursors.decode(cursor, Position.class, "API-ITG-14", user, tenant, size);
         String after = position == null ? null : position.exceptionId();

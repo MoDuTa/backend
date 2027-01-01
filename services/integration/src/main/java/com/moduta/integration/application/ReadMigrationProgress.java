@@ -21,7 +21,7 @@ public class ReadMigrationProgress {
     private final AssetPermission permission;
     private final Environment env;
     private final CursorCodec cursors;
-    private final java.time.Clock clock;
+    private final com.moduta.common.persistence.DatabaseTime databaseTime;
     private static final String API = "API-ITG-07";
     private static final long CURSOR_LIFETIME = java.time.Duration.ofMinutes(15).toMillis();
 
@@ -94,7 +94,7 @@ public class ReadMigrationProgress {
 
     public PageResponse<Item> execute(String user, String region, @Nullable String cursor, int size) {
         if (!permission.region().equals(region)) throw ITG_FORBIDDEN.failure();
-        long now = clock.millis();
+        long now = databaseTime.now().toEpochMilli();
         long latestExpiry = now + CURSOR_LIFETIME;
         var position = cursors.decode(cursor, Position.class, API, user, region, size);
         String after = position == null ? null : position.key();

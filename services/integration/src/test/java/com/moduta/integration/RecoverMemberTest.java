@@ -1040,7 +1040,9 @@ class RecoverMemberTest {
         linkForProgress("second");
         linkForProgress("third");
         var clock = com.moduta.common.core.testing.MovableClock.at("2027-01-01T00:00:00");
-        var reader = new ReadMigrationProgress(recover, db, permission, env, codec, clock);
+        com.moduta.common.persistence.DatabaseTime databaseTime = clock::instant;
+        var reader = new ReadMigrationProgress(recover, db, permission, env, codec, databaseTime);
+        var otherPod = new ReadMigrationProgress(recover, db, permission, env, codec, databaseTime);
         var first = reader.execute("user", "001", null, 1).page().nextCursor();
         for (var invalid : java.util.List.of(
                 codec.encode("old\u0001key", "user", "001", 1),
@@ -1063,12 +1065,16 @@ class RecoverMemberTest {
                 .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
         assertThatThrownBy(() -> reader.execute("user", "001", first, 2))
                 .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
-        clock.advance(java.time.Duration.ofMinutes(15).minusMillis(1));
-        var second = reader.execute("user", "001", first, 1).page().nextCursor();
+        clock.advance(java.time.Duration.ofMillis(200));
+        assertThat(otherPod.execute("user", "001", first, 1).page().nextCursor())
+                .isNotNull();
+        clock.advance(java.time.Duration.ofMinutes(15).minusMillis(201));
+        var second = otherPod.execute("user", "001", first, 1).page().nextCursor();
         assertThat(reader.execute("user", "001", second, 1).data()).hasSize(1);
         clock.advance(java.time.Duration.ofMillis(1));
         for (var token : java.util.List.of(first, second)) {
             assertThatThrownBy(() -> reader.execute("user", "001", token, 1))
+                    .hasMessage("목록을 처음부터 다시 조회해 주세요.")
                     .isInstanceOfSatisfying(
                             com.moduta.common.core.error.BusinessException.class,
                             ex -> assertThat(ex.getErrorCode())

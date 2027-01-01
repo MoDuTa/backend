@@ -134,10 +134,17 @@ from (values('a'),('b'),('c'),('d')) v(x)
         permission.apply(state("ENDED", 4, 4));
         insertConflicts(id);
         var clock = com.moduta.common.core.testing.MovableClock.at("2027-01-01T00:00:00");
-        var reader = new com.moduta.integration.application.ReadAssetConflicts(jdbc, permission, cursorCodec, clock);
+        com.moduta.common.persistence.DatabaseTime databaseTime = clock::instant;
+        var reader =
+                new com.moduta.integration.application.ReadAssetConflicts(jdbc, permission, cursorCodec, databaseTime);
+        var otherPod =
+                new com.moduta.integration.application.ReadAssetConflicts(jdbc, permission, cursorCodec, databaseTime);
         var first = reader.execute("operator", "001", null, 1).page().nextCursor();
-        clock.advance(java.time.Duration.ofMinutes(15).minusMillis(1));
-        var second = reader.execute("operator", "001", first, 1).page().nextCursor();
+        clock.advance(java.time.Duration.ofMillis(200));
+        assertThat(otherPod.execute("operator", "001", first, 1).page().nextCursor())
+                .isNotNull();
+        clock.advance(java.time.Duration.ofMinutes(15).minusMillis(201));
+        var second = otherPod.execute("operator", "001", first, 1).page().nextCursor();
         assertThat(reader.execute("operator", "001", second, 1)
                         .data()
                         .getFirst()
@@ -146,6 +153,7 @@ from (values('a'),('b'),('c'),('d')) v(x)
         clock.advance(java.time.Duration.ofMillis(1));
         for (var cursor : List.of(first, second)) {
             assertThatThrownBy(() -> reader.execute("operator", "001", cursor, 1))
+                    .hasMessage("목록을 처음부터 다시 조회해 주세요.")
                     .isInstanceOfSatisfying(
                             com.moduta.common.core.error.BusinessException.class,
                             ex -> assertThat(ex.getErrorCode())
