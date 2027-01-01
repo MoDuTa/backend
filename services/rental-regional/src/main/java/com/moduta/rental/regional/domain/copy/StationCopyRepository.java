@@ -92,6 +92,15 @@ public class StationCopyRepository {
                 .optional();
     }
 
+    public OperatingStations findOperating() {
+        return new OperatingStations(jdbc.sql(
+                        "SELECT station_id, latitude, longitude FROM station_copy WHERE status = 'OPERATING'")
+                .query((rs, row) -> new OperatingStations.Station(
+                        rs.getString("station_id"),
+                        new Position(rs.getBigDecimal("latitude"), rs.getBigDecimal("longitude"))))
+                .list());
+    }
+
     /** 사본에 있는 모든 대여소의 버전 */
     public Map<String, Long> findVersions() {
         Map<String, Long> versions = new HashMap<>();

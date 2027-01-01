@@ -20,7 +20,7 @@ rental은 두 곳에 나뉘어 배포됩니다(D-RNT-123). 지자체 안에서 �
 | 자전거 | `bike_copy`, `bike_usage`, `bike_last_seen`, `bike_usage_history`, `usage_restriction`, `restriction_seq` | 이용 상태(F-RNT-09·13·14·24), 단말 상태 감시(F-RNT-20), 점검 요청(F-RNT-25) |
 | 단말 | `device_cursor`, `device_boot_anchor`, `device_event`, `signature_mismatch_report` | 단말 메시지 수신(F-RNT-16), 서명 불일치 집계(F-RNT-17) |
 | 신고·현장 요청·이상 건 | `user_report`, `external_request`, `anomaly`, `comm_outage` | 신고 반영과 처리(F-RNT-05·06·07), 현장 작업(F-RNT-21·24·25), 예외 목록(F-RNT-15) |
-| 재고 | `station_stock`, `beacon_check_notice` | 재고 변경과 다시 보내기(F-RNT-30), 비콘 점검 필요 |
+| 재고 | `station_stock`, `beacon_check_notice` | 재고 변경과 다시 보내기(F-RNT-30), 비콘 점검 필요(F-RNT-20) |
 | 사본 | `station_copy`, `station_beacon_copy`, `policy_copy`, `policy_sync`, `tenant_snapshot`, `copy_sync_request`, `copy_reconcile_log` | 사본 갱신·대조(F-RNT-26), 지자체 상태(F-RNT-28) |
 | 이관·탈퇴 | `migrated_rental`, `migration_request`, `withdrawal_done` | 이관된 과거 대여(F-RNT-35), 탈퇴 확정 정리(F-RNT-27) |
 
@@ -755,8 +755,7 @@ erDiagram
 | CHECK | `ck_judge_gps` | `gps_usable_count >= 0 AND (center_latitude IS NULL) = (center_longitude IS NULL) AND (distance_m IS NULL OR (center_latitude IS NOT NULL AND station_id IS NOT NULL AND distance_m >= 0))` | 거리는 가운데 위치와 대여소가 있을 때만 | D-RNT-09·51 |
 | CHECK | `ck_judge_returned` | `result <> 'RETURNED' OR (station_id IS NOT NULL AND rental_id IS NOT NULL)` | 반납에는 대여와 대여소가 있음 | F-RNT-03 |
 | INDEX | `ix_judge_rental` | `(rental_id, locked_at)` | 대여의 반납 판정 근거와 신고 처리 화면 | F-RNT-07·12 |
-| INDEX | `ix_judge_station` | `(station_id, judged_at) WHERE result = 'TEMP_LOCKED'` | 비콘 이상 의심 집계(최근 1시간) | D-RNT-16 |
-| INDEX | `ix_judge_bike` | `(bike_no, judged_at) WHERE deny_reason = 'NO_BEACON'` | 단말 비콘 인식 이상 집계(하루 3번) | D-RNT-61 |
+| INDEX | `ix_judge_beacon` | `(judged_at) WHERE deny_reason IN ('NO_BEACON','BEACON_UNKNOWN')` | 비콘 이상 의심(최근 1시간)과 단말 비콘 인식 이상(하루)을 셀 잠금 찾기. 이 잠금에는 `station_id`가 없어 가운데 위치로 대여소를 정함 | D-RNT-16·61·249 |
 
 사건 기록은 90일(예외는 6장) 뒤 지우지만 판정은 대여와 함께 남기므로 `device_event`에 FK를 걸지 않습니다.
 
@@ -1305,7 +1304,7 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | `bike_no` | varchar(10) | Y | 없음 | 자전거 식별번호 | F-RNT-15 |
 | `station_id` | varchar(40) | Y | 없음 | 대여소 | F-RNT-15 |
 | `related_id` | varchar(80) | Y | 없음 | 관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 | F-RNT-15 |
-| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152), 센서 오류는 '종류:요청 번호'(D-RNT-193), 서명 불일치 반복 보고는 '종류:대여 요청 번호'(F-RNT-17 E4), 요금 반영 지연과 모르는 대여 번호는 '종류:대여 번호:차수'(D-RNT-231·233), 다른 지자체 대여소에서 발견은 '종류:자전거:미회수가 된 시각:발견된 지자체'(D-RNT-239), 재고 수량 어긋남은 '종류:대여소:바로잡은 차수'(D-RNT-107) | F-RNT-09·15·16·17·22·30 |
+| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152), 센서 오류는 '종류:요청 번호'(D-RNT-193), 서명 불일치 반복 보고는 '종류:대여 요청 번호'(F-RNT-17 E4), 요금 반영 지연과 모르는 대여 번호는 '종류:대여 번호:차수'(D-RNT-231·233), 다른 지자체 대여소에서 발견은 '종류:자전거:미회수가 된 시각:발견된 지자체'(D-RNT-239), 재고 수량 어긋남은 '종류:대여소:바로잡은 차수'(D-RNT-107), 비콘 이상 의심은 '종류:대여소:이상 종류:날짜'(D-RNT-250), 단말 비콘 인식 이상은 '종류:자전거:날짜'(D-RNT-251) | F-RNT-09·15·16·17·20·22·30 |
 | `evidence` | jsonb | N | 없음 | 근거 | F-RNT-15 |
 | `status` | varchar(10) | N | 'OPEN' | 처리 상태 | F-RNT-15 |
 | `closed_by` | varchar(40) | Y | 없음 | 처리한 관리자 계정 번호. 시스템이 닫았으면 'SYSTEM' | F-RNT-15·22 |
@@ -1318,7 +1317,7 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
 | PK | `pk_anomaly` | `anomaly_id` | 이상 건 하나 | F-RNT-15 |
-| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 서명 불일치 반복 보고는 대여 요청당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당, 재고 수량 어긋남은 대여소·바로잡은 차수당 | D-RNT-74·98·107·152·187·193·239 |
+| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 서명 불일치 반복 보고는 대여 요청당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당, 재고 수량 어긋남은 대여소·바로잡은 차수당, 비콘 이상 의심은 대여소·이상 종류·날짜당, 단말 비콘 인식 이상은 자전거·날짜당 | D-RNT-74·98·107·152·187·193·239·250·251 |
 | CHECK | `ck_anomaly_type` | `anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')` | 0.3의 23가지 | 0.3 |
 | CHECK | `ck_anomaly_status` | `status IN ('OPEN','CLOSED') AND (status = 'CLOSED') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL)` | 닫은 건에 처리자와 시각이 있음 | F-RNT-15 |
 | INDEX | `ix_anomaly_open` | `(anomaly_type, occurred_at DESC) WHERE status = 'OPEN'` | 관리자 예외 목록 | F-RNT-15 |
@@ -1402,17 +1401,17 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `station_id` | varchar(40) | N | 없음 | 대여소 번호 | F-RNT-03 |
-| `check_date` | date | N | 없음 | 점검 기준일(KST) | F-RNT-03 |
-| `fault_kind` | varchar(20) | N | 없음 | 먼저 충족된 이상 종류 하나(D-RNT-156) | F-RNT-03 |
-| `case_count` | integer | N | 없음 | 그 종류의 건수 | F-RNT-03 |
-| `evidence` | jsonb | N | 없음 | 근거가 된 판정 번호 목록 | F-RNT-03 |
+| `station_id` | varchar(40) | N | 없음 | 대여소 번호 | F-RNT-20 |
+| `check_date` | date | N | 없음 | 점검 기준일(KST). 근거가 된 잠금 가운데 가장 늦게 판정한 날짜(D-RNT-250) | F-RNT-20 |
+| `fault_kind` | varchar(20) | N | 없음 | 먼저 충족된 이상 종류 하나(D-RNT-156) | F-RNT-20 |
+| `case_count` | integer | N | 없음 | 그 종류의 건수 | F-RNT-20 |
+| `evidence` | jsonb | N | 없음 | 근거가 된 판정 번호 목록. 글자의 배열 | F-RNT-20 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
-| PK | `pk_beacon_check_notice` | `station_id, check_date` | 같은 대여소는 하루 1회 | D-RNT-16·156 |
+| PK | `pk_beacon_check_notice` | `station_id, check_date` | 같은 대여소는 하루 1회 | D-RNT-16·156·250 |
 | CHECK | `ck_bcheck_kind` | `fault_kind IN ('NO_BEACON','BEACON_UNKNOWN') AND case_count > 0` | 허용된 이상 종류 | D-RNT-16 |
 
 `INSERT … ON CONFLICT DO NOTHING`이 1건일 때만 비콘 점검 필요(EV-RNT-09)를 아웃박스에 넣습니다. 같은 날 다른 종류가 충족되면 `anomaly`의 비콘 이상 의심으로만 남깁니다.

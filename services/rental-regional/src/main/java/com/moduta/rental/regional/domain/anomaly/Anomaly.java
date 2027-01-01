@@ -1,5 +1,7 @@
 package com.moduta.rental.regional.domain.anomaly;
 
+import com.moduta.rental.regional.domain.beacon.BeaconScanFault;
+import com.moduta.rental.regional.domain.beacon.BeaconSuspicion;
 import com.moduta.rental.regional.domain.station.StationStock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -111,6 +113,36 @@ public record Anomaly(
                 "recountedCount", corrected.availableCount(),
                 "stockSeq", corrected.stockSeq());
         return new Anomaly(type, null, corrected.stationId(), null, dedupeKey, evidence, corrected.changedAt());
+    }
+
+    /** 비콘 이상 의심. 대여소·이상 종류·점검 기준일마다 한 건이다(D-RNT-250). */
+    public static Anomaly beaconSuspect(BeaconSuspicion suspicion, OffsetDateTime occurredAt) {
+        AnomalyType type = AnomalyType.BEACON_SUSPECT;
+        String dedupeKey =
+                "%s:%s:%s:%s".formatted(type, suspicion.stationId(), suspicion.faultKind(), suspicion.checkDate());
+        Map<String, Object> evidence = Map.of(
+                "faultKind", suspicion.faultKind(),
+                "judgementIds", suspicion.judgementIds(),
+                "bikeNos", suspicion.bikeNos(),
+                "lastJudgedAt", suspicion.lastJudgedAt());
+        return new Anomaly(type, null, suspicion.stationId(), null, dedupeKey, evidence, occurredAt);
+    }
+
+    /** 단말 비콘 인식 이상. 자전거와 잠근 날짜마다 한 건이다(D-RNT-251). */
+    public static Anomaly beaconScanFault(BeaconScanFault fault, OffsetDateTime occurredAt) {
+        AnomalyType type = AnomalyType.BEACON_SCAN_FAULT;
+        String dedupeKey = "%s:%s:%s".formatted(type, fault.bikeNo(), fault.date());
+        Map<String, Object> evidence = Map.of(
+                "date", fault.date(),
+                "stationIds",
+                        fault.locks().stream()
+                                .map(BeaconScanFault.StationLock::stationId)
+                                .toList(),
+                "judgementIds",
+                        fault.locks().stream()
+                                .map(lock -> String.valueOf(lock.judgementId()))
+                                .toList());
+        return new Anomaly(type, fault.bikeNo(), null, null, dedupeKey, evidence, occurredAt);
     }
 
     /** 미회수가 된 한 번에 발견된 지자체마다 한 건만 남는 이상 건(D-RNT-239) */

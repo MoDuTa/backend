@@ -3,8 +3,11 @@ package com.moduta.rental.regional.application.watch;
 import static com.moduta.rental.regional.application.copy.CopyTestConfig.KEY;
 import static com.moduta.rental.regional.application.copy.CopyTestConfig.START;
 import static com.moduta.rental.regional.application.copy.CopyTestConfig.STATION;
+import static com.moduta.rental.regional.application.copy.CopyTestConfig.TENANT;
 
+import com.moduta.rental.regional.domain.copy.StationSnapshot;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -81,6 +84,42 @@ final class WatchSetup {
                 .param("reasonType", reasonType)
                 .param("at", START.minusDays(30))
                 .update();
+    }
+
+    /** 위도만 다른 대여소. 0.01도는 약 1.1km다. */
+    static StationSnapshot stationAt(String stationId, long version, String status, double latitude) {
+        return StationSnapshot.of(TENANT, stationId, version, latitude, 126.978, status, List.of());
+    }
+
+    /** 비콘 때문에 반납하지 못한 잠금. 단말은 모두 같고 순번만 다르다. 번호를 돌려준다. */
+    static String addDenial(JdbcClient jdbc, String bikeNo, String reason, double latitude, OffsetDateTime judgedAt) {
+        return addDenial(jdbc, bikeNo, reason, latitude, judgedAt, judgedAt);
+    }
+
+    static String addDenial(
+            JdbcClient jdbc,
+            String bikeNo,
+            String reason,
+            double latitude,
+            OffsetDateTime lockedAt,
+            OffsetDateTime judgedAt) {
+        return jdbc.sql("""
+                INSERT INTO lock_judgement
+                    (device_key, event_seq, bike_no, rental_id, result, deny_reason, gps_usable_count,
+                     center_latitude, center_longitude, locked_at, judged_at)
+                SELECT decode(:key, 'base64'), count(*) + 1, :bikeNo, 'R', 'TEMP_LOCKED', :reason, 5,
+                       :latitude, 126.978, :lockedAt, :judgedAt
+                FROM lock_judgement
+                RETURNING judgement_id::text
+                """)
+                .param("key", KEY)
+                .param("bikeNo", bikeNo)
+                .param("reason", reason)
+                .param("latitude", latitude)
+                .param("lockedAt", lockedAt)
+                .param("judgedAt", judgedAt)
+                .query(String.class)
+                .single();
     }
 
     static void addOutage(JdbcClient jdbc, OffsetDateTime startedAt, OffsetDateTime endedAt) {

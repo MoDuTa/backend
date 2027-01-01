@@ -102,7 +102,7 @@
 |---|---|---|---|
 | F-RNT-18 연체·도난 전환 | 지역 | 스케줄 1분 | `rental.status` 조건부 갱신, 알림은 `notice_sent`의 원인 번호 유일 제약 |
 | F-RNT-19 결과 확인 중 관리자 이관 | 지역 | 스케줄 1분 | `rent_request`의 이관 시각이 비어 있을 때만 갱신, 마감 실패는 `status = 'PENDING_UNLOCK'` 조건부 갱신 |
-| F-RNT-20 단말 상태 감시 | 지역 | 스케줄(신호 끊김 1분, 지자체 통신 장애·LTE 이상 5분, 반영되지 않은 요청 1분, 비콘 이상 의심 10분, 단말 비콘 인식 이상 하루 1회) | 이용 상태 조건부 갱신, 활성 지정 유일 제약(`uq_restr_active`), 진행 중 장애 한 건(`uq_outage_open`), LTE 음영 의심은 `dedupe_key`(대여소 + 날짜), 다시 보내기와 운영 경보는 `next_send_at`을 조건에 넣은 갱신, 비콘 점검은 대여소 + 기준일 |
+| F-RNT-20 단말 상태 감시 | 지역 | 스케줄(신호 끊김 1분, 지자체 통신 장애·LTE 이상 5분, 반영되지 않은 요청 1분, 비콘 이상 의심 10분, 단말 비콘 인식 이상 하루 1회 03:00(안, 설정 키 `moduta.rental.beacon-scan-fault-cron`)) | 이용 상태 조건부 갱신, 활성 지정 유일 제약(`uq_restr_active`), 진행 중 장애 한 건(`uq_outage_open`), LTE 음영 의심은 `dedupe_key`(대여소 + 날짜), 다시 보내기와 운영 경보는 `next_send_at`을 조건에 넣은 갱신, 비콘 점검은 대여소 + 기준일(`pk_beacon_check_notice`), 비콘 이상 의심은 `dedupe_key`(대여소 + 이상 종류 + 기준일), 단말 비콘 인식 이상은 `dedupe_key`(자전거 + 날짜) |
 | F-RNT-22 요금 처리 결과 반영 | 지역 | EV-BIL-01 수신. E3은 스케줄 1분 두 개(다시 보내기, 반영 지연 확인) | `rental_fee`의 처리 결과 조건부 갱신, 다시 보내기는 `next_send_at`을 조건에 넣은 갱신, 이상 건은 `dedupe_key`, ROOT 운영 알림은 확인을 한 번에 하나씩 하게 하는 잠금과 `delay_alerted_at`(D-RNT-231) |
 | F-RNT-26 사본 갱신·대조 | 지역 | EV-BIK-01·EV-STN-01·EV-POL-01·EV-POL-03 수신. 대조는 하루 1회(운영 정책은 1시간마다(안)) | 버전·변경 순서가 클 때만 반영, 대조 실행은 `uq_recon_slot`(대상 + 기준일 + 회차) |
 | F-RNT-27 탈퇴 잠금(해제·확정) | 중앙·지역 | EV-ACC-03·EV-ACC-04 수신 | 중앙은 `withdrawal_lock` 상태 조건, 지역은 `pk_withdrawal_done` |
@@ -3823,10 +3823,10 @@ EV-RNT-06은 없는 번호입니다.
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
 | stationId | string | Y | 대여소 번호 |
-| checkDate | string | Y | 점검 기준일(KST, `YYYY-MM-DD`) |
+| checkDate | string | Y | 점검 기준일(KST, `YYYY-MM-DD`). 근거가 된 잠금 가운데 가장 늦게 판정한 날짜(D-RNT-250) |
 | faultKind | string | Y | 이상 종류 하나. `NO_BEACON` 비콘 없는 임시잠금(반경 50m 안 3건), `BEACON_UNKNOWN` 비콘 확인 불가(2건). 먼저 충족된 것 |
 | caseCount | integer | Y | 건수. 1 이상 |
-| evidence | string[] | Y | 근거가 된 반납 판정 번호 목록 |
+| evidence | string[] | Y | 근거가 된 반납 판정 번호 목록. 정수인 판정 번호를 글자로 담음 |
 
 ```json
 {
@@ -3840,7 +3840,7 @@ EV-RNT-06은 없는 번호입니다.
     "checkDate": "2026-12-19",
     "faultKind": "BEACON_UNKNOWN",
     "caseCount": 2,
-    "evidence": ["0193d4e7-1da0-7fa4-a501-f4c7b1632801", "0193d4e7-1da0-7fa4-a501-f4c7b1632802"]
+    "evidence": ["48213", "48219"]
   }
 }
 ```
