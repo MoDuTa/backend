@@ -97,8 +97,10 @@ class IntegrationApplicationTest {
         mvc.perform(conflicts(root).param("size", "1").param("cursor", next))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].exceptionId").value("b"))
-                .andExpect(jsonPath("$.data[0].fileKind").doesNotExist())
-                .andExpect(jsonPath("$.data[0].rowNo").doesNotExist());
+                .andExpect(jsonPath("$.data[0].fileKind").hasJsonPath())
+                .andExpect(jsonPath("$.data[0].fileKind").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data[0].rowNo").hasJsonPath())
+                .andExpect(jsonPath("$.data[0].rowNo").value(org.hamcrest.Matchers.nullValue()));
         mvc.perform(conflicts(root)).andExpect(jsonPath("$.data.length()").value(2));
         jdbc.sql(
                         "update exception_case set action_status='RESOLVED',resolved_at=clock_timestamp(),required_evidence=null where exception_id='a'")
