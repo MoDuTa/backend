@@ -141,6 +141,31 @@ class OutboxSeparateTypesTest {
     }
 
     @Test
+    @DirtiesContext
+    @DisplayName("설계 4.12 따로 보낼 종류가 보내는 중에 막혀도, 나머지 이벤트는 기다리지 않고 나간다")
+    void doesNotHoldTheRest() {
+        CompletableFuture<SendResult<String, String>> stuck = new CompletableFuture<>();
+        reply = key -> key.startsWith("urgent") ? stuck : CompletableFuture.completedFuture(null);
+        add(URGENT, "urgent", "urgent");
+
+        relay.start();
+        try {
+            await().until(() -> sent.contains("urgent"));
+            add(BULK, "probed", keys("bulk", 250));
+
+            await().untilAsserted(() -> assertThat(statuses(BULK)).hasSize(250).containsOnly("SENT"));
+            assertThat(statuses(URGENT)).containsExactly("PENDING");
+
+            stuck.complete(null);
+            await().untilAsserted(() -> assertThat(statuses(URGENT)).containsExactly("SENT"));
+        } finally {
+            stuck.complete(null);
+            relay.stop();
+        }
+        assertThat(sent).hasSize(251).doesNotHaveDuplicates();
+    }
+
+    @Test
     @DisplayName("설계 4.12 이벤트 종류마다 맡는 스레드가 하나다. 따로 보낼 종류가 아니면 기본 스레드가 모두 보낸다")
     void splitsByType() {
         add(URGENT, "urgent", "urgent");

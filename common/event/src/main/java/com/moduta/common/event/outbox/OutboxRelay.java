@@ -36,7 +36,7 @@ import tools.jackson.databind.util.RawValue;
 /**
  * 아웃박스에 쌓인 이벤트를 Kafka로 보낸다(디렉터리 설계 4.12).
  *
- * <p>{@code moduta.outbox.separate-types}에 적은 종류는 전용 스레드가 맡는다. 나머지가 아무리 쌓이거나 막혀도 기다리지 않는다.
+ * <p>{@code moduta.outbox.separate-types}에 적은 종류는 전용 스레드가 맡는다. 나머지가 아무리 쌓여도 기다리지 않고, 한쪽이 Kafka에서 막혀도 다른 쪽은 계속 보낸다.
  *
  * <p>pod마다 돌고, 줄을 잠근 채 보내므로 같은 줄을 두 pod가 함께 보내지 않는다. 보낸 뒤 커밋하기 전에 죽으면 다시 보낼 수 있다. 중복은 받는 쪽이 거른다.
  */
@@ -134,8 +134,8 @@ final class OutboxRelay implements SmartLifecycle {
                 break;
             }
         }
-        // flush는 다른 스레드가 보내던 것까지 기다린다. 나머지가 막혀도 전용 스레드가 멈추지 않게, 전용 스레드는 자기가 보낸 것만 기다린다
-        if (types.isExcluded()) {
+        // flush는 다른 스레드가 보내던 것까지 기다린다. 스레드가 둘이면 한쪽이 막혀도 다른 쪽이 멈추지 않게, 각자 보낸 것만 아래에서 기다린다
+        if (properties.separateTypes().isEmpty()) {
             kafka.flush();
         }
         List<UUID> sent = new ArrayList<>();
