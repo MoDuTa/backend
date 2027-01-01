@@ -60,7 +60,7 @@ public class ReportSignatureMismatch {
     private final AnomalyRepository anomalies;
     private final DatabaseTime databaseTime;
 
-    /** @throws BusinessException 응답이 Base64가 아니거나, 본인의 대여 요청이 아니거나, 자전거가 다를 때 */
+    /** @throws BusinessException 응답의 형식이 틀리거나, 본인의 대여 요청이 아니거나, 자전거가 다를 때 */
     @Transactional
     public ReportSignatureMismatchResult execute(ReportSignatureMismatchCommand command) {
         List<SignedValue> responses = decode(command.getCandidates());
@@ -129,8 +129,9 @@ public class ReportSignatureMismatch {
     }
 
     private static List<SignedValue> decode(List<CandidateResult> candidates) {
+        List<SignedValue> responses;
         try {
-            return candidates.stream()
+            responses = candidates.stream()
                     .map(CandidateResult::lastResponse)
                     .filter(Objects::nonNull)
                     .map(response -> SignedValue.of(response.signedPayload(), response.signature()))
@@ -138,5 +139,10 @@ public class ReportSignatureMismatch {
         } catch (IllegalArgumentException e) {
             throw new BusinessException(RentalErrorCode.RNT_INVALID_REQUEST);
         }
+        // 길이가 틀린 서명은 단말이 틀린 것인지 알 수 없어 불일치로 세지 않는다
+        if (!responses.stream().allMatch(SignedValue::hasSignatureLength)) {
+            throw new BusinessException(RentalErrorCode.RNT_INVALID_REQUEST);
+        }
+        return responses;
     }
 }

@@ -1158,7 +1158,7 @@ LTE 반복 끊김은 최근 7일의 `LTE_FAULT` 지정 가운데 `COMM_FAULT`가
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
-| `recheck_result` | MISMATCH | 다시 확인해도 틀림. 집계 대상 | D-RNT-05 |
+| `recheck_result` | MISMATCH | 다시 확인해도 틀렸거나 확인할 수 없음(F-RNT-17 E5). 집계에 셌는지는 `is_counted`로 판단 | D-RNT-05·248 |
 | `recheck_result` | MATCH | 다시 확인하니 맞음 | D-RNT-05 |
 
 ### 3.20 user_report

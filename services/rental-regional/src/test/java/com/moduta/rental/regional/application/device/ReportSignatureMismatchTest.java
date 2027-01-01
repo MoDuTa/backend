@@ -32,6 +32,8 @@ import com.moduta.rental.regional.domain.permit.SignedText;
 import com.moduta.rental.regional.domain.rent.RentTicketRepository;
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -420,6 +422,27 @@ class ReportSignatureMismatchTest {
                 .isInstanceOfSatisfying(
                         BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(RentalErrorCode.RNT_INVALID_REQUEST));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {3, 63, 65})
+    @DisplayName("API-RNT-05 서명이 64바이트가 아니면 입력 오류로 거절하고, 두 이용자가 보내도 저장하거나 지정하지 않는다")
+    void rejectsWrongSignatureLength(int length) {
+        byte[] signature = Arrays.copyOf(Base64.getDecoder().decode(wrong.signature()), length);
+        SignedText malformed =
+                new SignedText(wrong.signedPayload(), Base64.getEncoder().encodeToString(signature));
+
+        for (String userId : List.of(USER, OTHER_USER)) {
+            String id = reports.ticket(userId, BIKE, now());
+            assertThatThrownBy(() -> reportSignatureMismatch.execute(report(userId, BIKE, id, wrong, malformed)))
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(RentalErrorCode.RNT_INVALID_REQUEST));
+        }
+
+        assertThat(fixture.count("signature_mismatch_report")).isZero();
+        assertThat(fixture.count("usage_restriction")).isZero();
+        assertThat(availableCount()).isOne();
     }
 
     /** 지금 시작한 시도에서 서명이 틀린 보고 */

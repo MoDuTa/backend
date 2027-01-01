@@ -493,7 +493,7 @@ Content-Type: application/json
 | body | candidateCount | integer | Y | 본 후보 수 | 1~20 |
 | body | candidates | object[] | Y | 후보별 결과 | 후보 수와 같음 |
 | body | candidates[].rssi | integer | Y | 신호 세기(dBm). 가상 단말은 모의 값 | −127~20 |
-| body | candidates[].lastResponse | object | N | 마지막 실패 응답. `signedPayload`, `signature` | 응답이 없었으면 생략. 둘 다 Base64 |
+| body | candidates[].lastResponse | object | N | 마지막 실패 응답. `signedPayload`, `signature` | 응답이 없었으면 생략. 둘 다 Base64이고, 서명은 푼 값이 64바이트(1.3). 하나라도 다르면 보고 전체를 거절 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
