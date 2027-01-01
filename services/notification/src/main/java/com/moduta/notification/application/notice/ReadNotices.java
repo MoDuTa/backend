@@ -9,6 +9,10 @@ import com.moduta.notification.application.notice.dto.NoticeCommand.NoticeKey;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.SignStyle;
+import java.time.temporal.ChronoField;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -21,6 +25,14 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ReadNotices {
     private final JdbcClient jdbc;
+
+    // pgJDBC는 기원전 4713년보다 이른 OffsetDateTime을 -infinity로 보낸다.
+    // PostgreSQL의 첫 유한 시각(기원전 4714년 11월 24일)도 비교할 수 있게 연대와 함께 전달한다.
+    private static final DateTimeFormatter CURSOR_TIME = new DateTimeFormatterBuilder()
+            .appendValue(ChronoField.YEAR_OF_ERA, 4, 6, SignStyle.NOT_NEGATIVE)
+            .appendPattern("-MM-dd HH:mm:ss.SSSSSSxxx G")
+            .toFormatter(Locale.ENGLISH)
+            .withZone(ZoneOffset.UTC);
 
     // 정책 공지의 지역은 tenant_id에, 여러 지역을 지정한 운영 공지의 지역은 audience에 있다.
     private static final String VISIBLE = """
@@ -81,8 +93,11 @@ public class ReadNotices {
             }
             var after = command.getAfter();
             if (after != null) {
-                sql.append(" AND (posted_at < :time OR (posted_at = :time AND notice_id > :lastId))");
-                params.put("time", after.postedAt());
+                sql.append("""
+                         AND (posted_at < CAST(:time AS timestamptz)
+                              OR (posted_at = CAST(:time AS timestamptz) AND notice_id > :lastId))
+                        """);
+                params.put("time", CURSOR_TIME.format(after.postedAt()));
                 params.put("lastId", after.noticeId());
             }
             sql.append(" ORDER BY posted_at DESC, notice_id ASC LIMIT :limit");
@@ -111,7 +126,7 @@ public class ReadNotices {
                 .postedAt(rs.getObject("posted_at", OffsetDateTime.class).withOffsetSameInstant(ZoneOffset.ofHours(9)))
                 .effectiveAt(koreanTime(rs.getObject("effective_at", OffsetDateTime.class)))
                 .tenantId(regions.size() == 1 ? regions.getFirst() : null)
-                .tenantIds(regions.size() > 1 ? regions : null);
+                .tenantIds(regions);
         if (detail)
             result.body(rs.getString("body"))
                     .versionId(rs.getString("version_id"))
