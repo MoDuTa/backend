@@ -9,6 +9,7 @@ import com.moduta.rental.regional.domain.device.DeviceResponse;
 import com.moduta.rental.regional.domain.device.ReceivedVia;
 import com.moduta.rental.regional.domain.device.SignedValue;
 import com.moduta.rental.regional.domain.permit.SealedRecordOpener;
+import com.moduta.rental.regional.domain.permit.SignedText;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,6 +30,15 @@ class AppEvidenceReader {
     private final DeviceMessageReader reader;
     private final SealedRecordOpener sealedRecords;
     private final DeviceAnomalies anomalies;
+
+    /** 다른 요청에 실려 온 증거의 Base64를 푼다. Base64가 아니면 비어 있다. */
+    static Optional<SignedValue> decode(SignedText text) {
+        try {
+            return Optional.of(SignedValue.of(text.signedPayload(), text.signature()));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
+    }
 
     /** 그 자전거의 단말 가운데 서명한 단말 */
     Optional<DeviceKey> findSigner(String bikeNo, SignedValue value, OffsetDateTime receivedAt) {

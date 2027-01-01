@@ -63,9 +63,9 @@ class CorrectionEndTest {
     @Test
     @DisplayName("R-RNT-06 마지막으로 풀린 시각을 계산할 수 없으면 앞선 사건의 늦은 쪽을 쓰고, 그것도 모르면 현장 확인 시각이 필요하다")
     void usesPreviousEventTime() {
-        UnlockRecord knownBefore = new UnlockRecord(new EventOrder(2, 7), true, null, at("15:20"));
-        UnlockRecord knownAfter = new UnlockRecord(new EventOrder(2, 7), true, null, at("15:26"));
-        UnlockRecord unknown = new UnlockRecord(new EventOrder(2, 7), true, null, null);
+        UnlockRecord knownBefore = new UnlockRecord(new EventOrder(2, 7), true, null, null, at("15:20"));
+        UnlockRecord knownAfter = new UnlockRecord(new EventOrder(2, 7), true, null, null, at("15:26"));
+        UnlockRecord unknown = new UnlockRecord(new EventOrder(2, 7), true, null, null, null);
 
         assertThat(CorrectionEnd.of(returnFail("15:25"), RIDING, null, List.of(knownBefore)))
                 .contains(end(Basis.REPORTED_AT, "15:25"));
@@ -104,7 +104,7 @@ class CorrectionEndTest {
     @DisplayName("F-RNT-07 E5 임시잠금 신고 뒤에 풀고 지금 타고 있으면 종료 후 점검이 거절되므로 반납 보정의 현장 확인 시각이 필요하다")
     void needsSiteCheckWhenTemporaryLockReopened() {
         UserReport report = report(ReportType.UNLOCK_FAIL, TargetType.RENTAL, "14:30");
-        UnlockRecord unknownTime = new UnlockRecord(new EventOrder(2, 7), true, null, at("14:25"));
+        UnlockRecord unknownTime = new UnlockRecord(new EventOrder(2, 7), true, null, null, at("14:25"));
 
         assertThat(CorrectionEnd.of(report, RIDING, lock(5, "14:20"), List.of(tempOpen(7, "14:50"))))
                 .contains(new CorrectionEnd(Basis.SITE_CHECK, null, at("14:50")));
@@ -117,7 +117,7 @@ class CorrectionEndTest {
     @DisplayName("F-RNT-07 E5 임시잠금을 푼 기록이 없거나 신고 전이면 다시 탄 것이 아니라서 신고 시각에 끝난다")
     void endsAtReportWhenNotReopened() {
         UserReport report = report(ReportType.UNLOCK_FAIL, TargetType.RENTAL, "14:30");
-        UnlockRecord rentOpenWithoutTime = new UnlockRecord(new EventOrder(2, 1), false, null, null);
+        UnlockRecord rentOpenWithoutTime = new UnlockRecord(new EventOrder(2, 1), false, null, null, null);
 
         assertThat(CorrectionEnd.of(report, RIDING, null, List.of(rentOpenWithoutTime)))
                 .contains(end(Basis.REPORTED_AT, "14:30"));
@@ -192,7 +192,8 @@ class CorrectionEndTest {
     void ordersNewDeviceLast() {
         LastLock lockOnNewDevice =
                 new LastLock(new EventOrder(2, 3), at("14:50"), "TEMP_LOCKED", "NO_BEACON", null, null);
-        UnlockRecord openOnOldDevice = new UnlockRecord(new EventOrder(0, 40), true, at("14:40"), at("14:40"));
+        UnlockRecord openOnOldDevice =
+                new UnlockRecord(new EventOrder(0, 40), true, at("14:40"), at("14:40"), at("14:40"));
 
         assertThat(CorrectionEnd.of(returnFail("15:25"), TEMP_LOCKED, lockOnNewDevice, List.of(openOnOldDevice)))
                 .contains(end(Basis.LAST_LOCK, "14:50"));
@@ -221,11 +222,11 @@ class CorrectionEndTest {
     }
 
     private static UnlockRecord rentOpen(String time) {
-        return new UnlockRecord(new EventOrder(2, 1), false, at(time), at(time));
+        return new UnlockRecord(new EventOrder(2, 1), false, at(time), at(time), at(time));
     }
 
     private static UnlockRecord tempOpen(long eventSeq, String time) {
-        return new UnlockRecord(new EventOrder(2, eventSeq), true, at(time), at(time));
+        return new UnlockRecord(new EventOrder(2, eventSeq), true, at(time), at(time), at(time));
     }
 
     private static CorrectionEnd end(Basis basis, String endedAt) {

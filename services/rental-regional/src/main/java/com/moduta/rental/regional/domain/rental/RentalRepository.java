@@ -88,7 +88,7 @@ public class RentalRepository {
         return bind("""
                 UPDATE rental
                 SET status = 'ENDED', end_reason = :endReason, ended_at = :endedAt, return_station_id = :stationId,
-                    is_late_return = :isLate, is_theft_hold = false,
+                    is_late_return = :isLate, is_no_charge = :isNoCharge, is_theft_hold = false,
                     theft_converted_at = CASE WHEN :endReason = 'THEFT_CONVERTED'
                                               THEN CAST(:endedAt AS timestamptz) END,
                     fee_revision = CASE WHEN :isFeeConfirmed THEN 1
@@ -107,7 +107,7 @@ public class RentalRepository {
         return bind("""
                 UPDATE rental
                 SET end_reason = :endReason, ended_at = :endedAt, return_station_id = :stationId,
-                    is_late_return = :isLate, fee_revision = CASE WHEN fee_revision = 0 THEN 0
+                    is_late_return = :isLate, is_no_charge = :isNoCharge, fee_revision = CASE WHEN fee_revision = 0 THEN 0
                     ELSE fee_revision + 1 END
                 WHERE rental_id = :rentalId AND end_reason = :beforeReason AND ended_at = :beforeEndedAt
                   AND fee_revision = :beforeRevision
@@ -117,6 +117,20 @@ public class RentalRepository {
                         Objects.requireNonNull(before.endReason()).name())
                 .param("beforeEndedAt", before.endedAt())
                 .param("beforeRevision", before.feeRevision())
+                .update();
+    }
+
+    /** 처리 전 신고가 있는 대여의 도난 전환을 미룬다(R-RNT-11). 0이면 이미 끝난 대여다. */
+    public int holdTheftIfOpen(String rentalId) {
+        return jdbc.sql("UPDATE rental SET is_theft_hold = true WHERE rental_id = :rentalId AND status <> 'ENDED'")
+                .param("rentalId", rentalId)
+                .update();
+    }
+
+    /** 신고를 보정 없이 닫은 대여의 도난 보류를 푼다. 끝난 대여는 끝날 때 이미 풀었다. */
+    public void releaseTheftHold(String rentalId) {
+        jdbc.sql("UPDATE rental SET is_theft_hold = false WHERE rental_id = :rentalId AND is_theft_hold")
+                .param("rentalId", rentalId)
                 .update();
     }
 
@@ -238,7 +252,8 @@ public class RentalRepository {
                 .param("endReason", end.reason().name())
                 .param("endedAt", end.endedAt())
                 .param("stationId", end.returnStationId())
-                .param("isLate", end.isLateReturn());
+                .param("isLate", end.isLateReturn())
+                .param("isNoCharge", end.isNoCharge());
     }
 
     private static Rental toRental(ResultSet rs) throws SQLException {

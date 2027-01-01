@@ -62,7 +62,7 @@ class RentEventPublisher implements RentEventPort {
                 .returnStationId(end.returnStationId())
                 .endReason(end.reason().name())
                 .lateReturn(end.isLateReturn())
-                .noCharge(rental.isNoCharge())
+                .noCharge(end.isNoCharge())
                 .correction(isCorrection)
                 .build();
         outbox.add(OutboxEvent.of(RIDE_ENDED, "ride-ended", rental.rentalId(), payload)

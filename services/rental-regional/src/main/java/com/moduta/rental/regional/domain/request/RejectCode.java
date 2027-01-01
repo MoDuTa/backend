@@ -1,7 +1,25 @@
 package com.moduta.rental.regional.domain.request;
 
-/** 신고와 현장 작업을 반영하지 않은 이유(API-RNT-32~38의 rejectCode). */
+/** 신고와 현장 작업을 반영하지 않은 이유(API-RNT-28~38의 rejectCode). */
 public enum RejectCode {
+    /** 신고할 수 있는 기간이 지남 */
+    REPORT_PERIOD_EXPIRED,
+    /** 이미 끝난 대여 */
+    RENTAL_ENDED,
+    /** 신고자가 그 대여의 이용자가 아님 */
+    NOT_OWNER,
+    /** 이 지자체에 없는 대여 요청이나 대여 */
+    TARGET_NOT_FOUND,
+    /** 다른 결정으로 이미 처리된 신고 */
+    ALREADY_RESOLVED,
+    /** 처리 방식이 신고 종류나 대여 상태와 맞지 않음 */
+    RESOLUTION_NOT_ALLOWED,
+    /** 신고한 뒤 다시 타고 있거나 현장 확인 시각이 필요한 대여 */
+    RENTAL_IN_USE,
+    /** 아직 해제 대기인 대여 요청 */
+    REQUEST_PENDING,
+    /** 실패로 끝난 대여 요청 */
+    REQUEST_FAILED,
     /** 이 작업의 자전거가 아님 */
     NOT_TASK_BIKE,
     /** 이용 상태가 맞지 않음 */

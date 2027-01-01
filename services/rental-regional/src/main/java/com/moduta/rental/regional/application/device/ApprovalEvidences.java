@@ -3,7 +3,6 @@ package com.moduta.rental.regional.application.device;
 import com.moduta.rental.regional.application.device.dto.EvidenceKind;
 import com.moduta.rental.regional.domain.device.DeviceKey;
 import com.moduta.rental.regional.domain.device.DeviceResponse;
-import com.moduta.rental.regional.domain.device.SignedValue;
 import com.moduta.rental.regional.domain.permit.SignedText;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -50,13 +49,13 @@ public class ApprovalEvidences {
 
     /** 증거를 반영하고, 승인에 쓸 단말 응답을 돌려준다. 서명이 틀리거나 계약과 다른 응답이면 비어 있다. */
     public Optional<SignedResponse> receive(Carried carried) {
-        Optional<ReadEvidence> response = decode(carried.deviceResponse())
+        Optional<ReadEvidence> response = AppEvidenceReader.decode(carried.deviceResponse())
                 .flatMap(value -> reader.findSigner(carried.bikeNo(), value, carried.receivedAt())
                         .flatMap(signer -> reader.readResponse(RESPONSE, value, signer)));
         List<ReadEvidence> evidences = new ArrayList<>();
         response.ifPresent(evidences::add);
         if (carried.sealedRecords() != null) {
-            decode(carried.sealedRecords())
+            AppEvidenceReader.decode(carried.sealedRecords())
                     .map(value -> new AppEvidence(SEALED, EvidenceKind.SEALED_RECORDS, value))
                     .flatMap(evidence -> reader.read(carried.bikeNo(), evidence, carried.receivedAt()))
                     .ifPresent(evidences::add);
@@ -66,13 +65,5 @@ public class ApprovalEvidences {
         judge.judge(carried.bikeNo(), carried.receivedAt(), evidences, approval);
         return response.flatMap(
                 read -> Optional.ofNullable(read.response()).map(answered -> new SignedResponse(read.key(), answered)));
-    }
-
-    private static Optional<SignedValue> decode(SignedText text) {
-        try {
-            return Optional.of(SignedValue.of(text.signedPayload(), text.signature()));
-        } catch (IllegalArgumentException e) {
-            return Optional.empty();
-        }
     }
 }

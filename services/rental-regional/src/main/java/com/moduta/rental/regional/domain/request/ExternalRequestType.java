@@ -1,7 +1,15 @@
 package com.moduta.rental.regional.domain.request;
 
-/** 번호를 붙여 온 요청의 종류(ERD 3.21). 구현한 요청부터 둔다. */
+/** 번호를 붙여 온 요청의 종류(ERD 3.21) */
 public enum ExternalRequestType {
+    /** 잠금 해제 실패 신고 */
+    UNLOCK_FAIL,
+    /** 반납 확인 실패 신고 */
+    RETURN_FAIL,
+    /** 대여자 도난 신고 */
+    THEFT_REPORT,
+    /** 신고 처리 결정 */
+    REPORT_DECISION,
     /** 고장 신고 */
     BREAKDOWN,
     /** 미발견 */

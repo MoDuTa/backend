@@ -73,15 +73,17 @@ public class RentalEvidenceRepository {
         return jdbc.sql("SELECT e.event_seq, e.occurred_to, " + DEVICE_ORDER + """
                     AS device_order,
                     e.event_type = 'TEMP_UNLOCK' OR e.content ->> 'purpose' = 'TEMP_UNLOCK' AS is_temporary,
-                    COALESCE(e.occurred_to, (
-                        SELECT p.occurred_to FROM device_event p
-                        WHERE p.device_key = e.device_key AND p.event_seq < e.event_seq AND p.occurred_to IS NOT NULL
-                        ORDER BY p.event_seq DESC
-                        LIMIT 1)) AS latest_known_at
+                    COALESCE(e.occurred_from, p.occurred_from) AS earliest_known_at,
+                    COALESCE(e.occurred_to, p.occurred_to) AS latest_known_at
                 FROM device_event e
                 JOIN rental r ON r.rental_id = e.rental_id
                 JOIN rent_request q ON q.rent_request_id = r.rental_id
                 LEFT JOIN bike_copy b ON b.bike_no = r.bike_no
+                LEFT JOIN LATERAL (
+                    SELECT occurred_from, occurred_to FROM device_event
+                    WHERE device_key = e.device_key AND event_seq < e.event_seq AND occurred_to IS NOT NULL
+                    ORDER BY event_seq DESC
+                    LIMIT 1) p ON e.occurred_to IS NULL
                 WHERE e.rental_id = :rentalId AND e.handling <> 'NOT_OWNED'
                   AND (e.event_type IN ('UNLOCK_RESULT', 'TEMP_UNLOCK') AND e.content ->> 'result' = 'OPEN_CONFIRMED'
                        OR e.event_type = 'UNLOCK_EXEC' AND e.handling = 'APPLIED')
@@ -91,6 +93,7 @@ public class RentalEvidenceRepository {
                         new EventOrder(rs.getInt("device_order"), rs.getLong("event_seq")),
                         rs.getBoolean("is_temporary"),
                         rs.getObject("occurred_to", OffsetDateTime.class),
+                        rs.getObject("earliest_known_at", OffsetDateTime.class),
                         rs.getObject("latest_known_at", OffsetDateTime.class)))
                 .list();
     }

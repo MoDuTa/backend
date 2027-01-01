@@ -248,6 +248,13 @@ public class RentRequestRepository {
                 """).param("id", rentRequestId).query(Integer.class).single();
     }
 
+    /** 신고로 이용자 자리를 비웠다고 남긴다. 이 요청으로는 허가값을 더 주지 않는다(R-RNT-02). */
+    public void markReleasedByReport(String rentRequestId) {
+        jdbc.sql("UPDATE rent_request SET is_released_by_report = true WHERE rent_request_id = :id")
+                .param("id", rentRequestId)
+                .update();
+    }
+
     /**
      * 막힌 이용자의 재시도로 자리 해제를 다시 보낼 차례를 맡는다(D-RNT-134).
      *

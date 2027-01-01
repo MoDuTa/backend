@@ -36,7 +36,7 @@ public class RentalEndRecordRepository {
                 .param("endReason", end.reason().name())
                 .param("stationId", end.returnStationId())
                 .param("isLate", end.isLateReturn())
-                .param("isNoCharge", rental.isNoCharge())
+                .param("isNoCharge", end.isNoCharge())
                 .update();
     }
 
@@ -47,6 +47,17 @@ public class RentalEndRecordRepository {
                 """)
                 .param("rentalId", rentalId)
                 .param("resentOn", toKoreanDate(now))
+                .update();
+    }
+
+    /** 이미 끝난 대여를 요금 없이 종료로 바꾼 날을 남긴다. 통계가 이날 대여 건수에서 뺀다(F-RNT-32). 0이면 이미 남겼다. */
+    public int markUnusedFixedIfFirst(String rentalId, OffsetDateTime now) {
+        return jdbc.sql("""
+                UPDATE rental_end_record SET unused_fixed_on = :fixedOn
+                WHERE rental_id = :rentalId AND unused_fixed_on IS NULL AND NOT is_first_no_charge
+                """)
+                .param("rentalId", rentalId)
+                .param("fixedOn", toKoreanDate(now))
                 .update();
     }
 

@@ -2,10 +2,7 @@ package com.moduta.rental.regional.domain.report;
 
 import com.moduta.rental.regional.domain.rental.EndReason;
 import com.moduta.rental.regional.domain.rental.RentalRecord;
-import com.moduta.rental.regional.domain.report.UserReport.ReportType;
-import com.moduta.rental.regional.domain.report.UserReport.TargetType;
 import java.time.OffsetDateTime;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
@@ -44,39 +41,15 @@ public record CorrectionEnd(
             return Optional.empty();
         }
         OffsetDateTime reportedAt = report.reportedAt();
-        @Nullable UnlockRecord lastUnlock = last(unlocks);
-        @Nullable LastLock keptLock = lastLock == null || isUnlockedAfter(lastLock, lastUnlock) ? null : lastLock;
-
-        boolean isTemporaryLockReport =
-                report.reportType() == ReportType.UNLOCK_FAIL && report.targetType() == TargetType.RENTAL;
-        if (isTemporaryLockReport && !(rental.isRidingNow() && isReopened(unlocks, reportedAt))) {
-            // 종료 후 점검. 신고 뒤에 다시 잠갔을 때만 마지막 잠금 시각을 쓴다
-            boolean isRelocked = keptLock != null && keptLock.lockedAt().isAfter(reportedAt);
-            return Optional.of(end(rental, isRelocked ? keptLock : null, reportedAt));
+        CorrectionEvidence evidence = new CorrectionEvidence(lastLock, unlocks);
+        if (CorrectionEvidence.isTemporaryLockReport(report)
+                && !(rental.isRidingNow() && evidence.isReopenedAfter(reportedAt))) {
+            return Optional.of(end(rental, evidence.findRelock(reportedAt), reportedAt));
         }
-        if (rental.isRidingNow() && needsSiteCheck(report, lastUnlock)) {
-            return Optional.of(
-                    new CorrectionEnd(Basis.SITE_CHECK, null, lastUnlock == null ? null : lastUnlock.latestKnownAt()));
+        if (rental.isRidingNow() && evidence.needsSiteCheck(report)) {
+            return Optional.of(new CorrectionEnd(Basis.SITE_CHECK, null, evidence.lastUnlockedAt()));
         }
-        return Optional.of(end(rental, keptLock, reportedAt));
-    }
-
-    private static boolean isUnlockedAfter(LastLock lock, @Nullable UnlockRecord lastUnlock) {
-        return lastUnlock != null && lastUnlock.order().compareTo(lock.order()) > 0;
-    }
-
-    /** 마지막으로 임시잠금을 푼 것이 신고 뒤이거나 언제인지 알 수 없는지. 그러면 종료 후 점검은 거절된다(F-RNT-07 E5). */
-    private static boolean isReopened(List<UnlockRecord> unlocks, OffsetDateTime reportedAt) {
-        @Nullable
-        UnlockRecord last =
-                last(unlocks.stream().filter(UnlockRecord::isTemporary).toList());
-        return last != null && isAfterOrUnknown(last.occurredTo(), reportedAt);
-    }
-
-    /** 지금 대여 중인 대여의 반납 보정에 현장 확인 시각이 필요한지. 잠금 해제 실패 신고는 풀린 시각과 상관없이 필요하다(F-RNT-07 E5). */
-    private static boolean needsSiteCheck(UserReport report, @Nullable UnlockRecord lastUnlock) {
-        return report.reportType() == ReportType.UNLOCK_FAIL
-                || (lastUnlock != null && isAfterOrUnknown(lastUnlock.latestKnownAt(), report.reportedAt()));
+        return Optional.of(end(rental, evidence.findKeptLock(), reportedAt));
     }
 
     private static CorrectionEnd end(RentalRecord rental, @Nullable LastLock lock, OffsetDateTime reportedAt) {
@@ -89,13 +62,5 @@ public record CorrectionEnd(
             return new CorrectionEnd(Basis.THEFT_CONVERTED_AT, convertedAt, null);
         }
         return new CorrectionEnd(lock == null ? Basis.REPORTED_AT : Basis.LAST_LOCK, endedAt, null);
-    }
-
-    private static boolean isAfterOrUnknown(@Nullable OffsetDateTime time, OffsetDateTime reportedAt) {
-        return time == null || time.isAfter(reportedAt);
-    }
-
-    private static @Nullable UnlockRecord last(List<UnlockRecord> unlocks) {
-        return unlocks.stream().max(Comparator.comparing(UnlockRecord::order)).orElse(null);
     }
 }

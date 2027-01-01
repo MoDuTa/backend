@@ -236,6 +236,21 @@ public class BikeUsageRepository {
         addHistory(before, UsageStatus.IDLE, null, stationId, UsageCause.RETURNED, rentalId, now);
     }
 
+    /** 신고 처리로 끝낸 대여의 자전거를 대기로 바꾸고 그 대여소에 둔다. 단말 사건이 아니므로 이용 상태 반영 순번은 그대로 둔다. */
+    public void finishRideByAdmin(
+            BikeUsage before, String stationId, String decisionId, AdminNote note, OffsetDateTime now) {
+        jdbc.sql("""
+                UPDATE bike_usage
+                SET usage_status = 'IDLE', rental_id = NULL, current_station_id = :stationId, state_changed_at = :now
+                WHERE bike_no = :bikeNo
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("stationId", stationId)
+                .param("now", now)
+                .update();
+        addHistory(before, UsageStatus.IDLE, null, stationId, UsageCause.ADMIN_FIX, decisionId, note, now);
+    }
+
     /**
      * 실패로 정한 대여 요청의 자전거를 대기로 되돌린다.
      *
@@ -310,14 +325,39 @@ public class BikeUsageRepository {
         addHistory(before, before.status(), null, stationId, UsageCause.LOCATION_FIX, decisionId, now);
     }
 
-    /** 도난 전환한 대여의 자전거를 미회수(도난)로 바꾼다. 대여 중과 임시잠금에는 현재 대여소가 없다. */
+    /** 도난 전환한 대여의 자전거를 미회수(도난)로 바꾼다. */
     public void loseByTheft(BikeUsage before, String rentalId, OffsetDateTime now) {
+        loseRiding(before, "THEFT", UsageCause.THEFT_CONVERTED, rentalId, null, now);
+    }
+
+    /** 대여자가 도난을 신고한 자전거를 미회수(도난)로 바꾼다. */
+    public void loseByTheftReport(BikeUsage before, String reportId, OffsetDateTime now) {
+        loseRiding(before, "THEFT", UsageCause.THEFT_REPORTED, reportId, null, now);
+    }
+
+    /** 임시잠금이 풀리지 않아 종료 후 점검으로 끝낸 자전거를 미회수(해제 실패)로 바꾼다. */
+    public void loseByUnlockFailure(BikeUsage before, String decisionId, AdminNote note, OffsetDateTime now) {
+        loseRiding(before, "UNLOCK_FAIL", UsageCause.ADMIN_FIX, decisionId, note, now);
+    }
+
+    /** 대여 중과 임시잠금에는 현재 대여소가 없어 남길 분실 전 대여소도 없다. */
+    private void loseRiding(
+            BikeUsage before,
+            String reason,
+            UsageCause cause,
+            String causeId,
+            @Nullable AdminNote note,
+            OffsetDateTime now) {
         jdbc.sql("""
                 UPDATE bike_usage
-                SET usage_status = 'UNRECOVERED', unrecovered_reason = 'THEFT', rental_id = NULL, state_changed_at = :now
+                SET usage_status = 'UNRECOVERED', unrecovered_reason = :reason, rental_id = NULL, state_changed_at = :now
                 WHERE bike_no = :bikeNo
-                """).param("bikeNo", before.bikeNo()).param("now", now).update();
-        addHistory(before, UsageStatus.UNRECOVERED, "THEFT", null, UsageCause.THEFT_CONVERTED, rentalId, now);
+                """)
+                .param("bikeNo", before.bikeNo())
+                .param("reason", reason)
+                .param("now", now)
+                .update();
+        addHistory(before, UsageStatus.UNRECOVERED, reason, null, cause, causeId, note, now);
     }
 
     /** 미회수 자전거를 장기 미회수로 표시하고 변경 차수를 올린다. 신고가 늦게 와도 신고 시각은 앞으로 돌아가지 않는다. */
