@@ -742,7 +742,9 @@ Authorization: Bearer <access-token>
 - POST `/central/notification/notices` · F-NTF-05 공지 게시·열람·삭제(기본 흐름 1·2, P1) · D-NTF-18, R-NTF-06·08
 - 운영자가 일반·중요 운영 공지를 게시한다. Gateway와 notification 모두 일반 세션의 중앙 MASTER만 허용한다(D-NTF-50). 약관·정책 공지는 이 API로 만들지 않는다(F-NTF-06 약관·정책 변경 공지 자동 게시·내림).
 - 게시 결과만 동기로 답한다. 중요 공지의 개인 발송(P1)은 게시 뒤 따로 이어지고 응답은 그 결과를 기다리지 않는다. P1은 EV-NTF-02로 대상 묶음을 요청한다. 묶음 회신은 미정이다(7장).
-- 같은 `Idempotency-Key`가 다시 오면 처음 게시한 공지를 그대로 답한다.
+- 같은 게시 계정이 멱등 키 보관 기간 안에 같은 `Idempotency-Key`와 내용으로 재시도하면 삭제 후에도 최초 게시 결과를 그대로 답한다.
+- RT-GWY-81에서 일반 세션을 확인한다. 게시·삭제 모두 Gateway가 보낸 세션 번호와 중앙 MASTER 역할을 확인한다. `X-Session-Type`은 신고 전용이라 없어도 되며, 전달되면 `NORMAL`만 허용한다.
+- (안) `ACCOUNT_OPERATOR`는 전체 공지만 볼 수 있어(D-NTF-54) 다른 역할과 함께라도 명시하면 400 `NTF_INVALID_REQUEST`로 거절한다. 지역·역할을 모두 비운 일반 공지는 그대로 열람할 수 있다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -801,6 +803,7 @@ Content-Type: application/json
 - DELETE `/central/notification/notices/{noticeId}` · F-NTF-05 공지 게시·열람·삭제(A2) · R-NTF-06
 - 게시 중인 공지의 게시를 끝낸다. 행은 지우지 않고 `REMOVED`로 바꾼다. 중요 운영 공지면 남은 개인 알림의 저장·전송·재시도를 멈추고 이미 저장한 알림은 둔다(F-NTF-03 E5). 삭제할 수 있는 것은 일반·중요 운영 공지뿐이다. 약관·정책 공지는 policy의 EV-POL-04로만 내리고(F-NTF-06), 이 API로 요청하면 거절한다(D-NTF-50).
 - 이미 게시가 끝난 공지에 다시 오면 처음 종료한 시각을 그대로 답한다.
+- (안) 운영 화면은 게시 성공 시 받은 공지 번호·게시 시각을 삭제 선택에 쓴다. 게시 응답을 놓쳤을 때만 같은 계정이 키 보관 기간 안에 같은 키와 내용으로 재시도한다. 다른 계정이거나 기간이 지나면 새 글이 생길 수 있어 조회 목적으로 게시를 호출하지 않는다. 삭제를 위해 별도 목록이나 대상 계정을 제공하거나 API-NTF-11·12의 열람 권한을 넓히지 않는다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -816,6 +819,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | NTF_INVALID_REQUEST | 공지 번호가 UUIDv7 형식이 아님 | — |
 | 403 | NTF_ROLE_NOT_ALLOWED | 삭제 권한이 없는 역할 | F-NTF-05 사전 조건 |
 | 409 | NTF_NOTICE_NOT_DELETABLE | 약관·정책 공지(`TERMS`·`POLICY`) | F-NTF-05 사전 조건, D-NTF-50 |
 | 404 | NTF_NOTICE_NOT_FOUND | 없는 공지 | — |
@@ -913,6 +917,9 @@ notification은 `/internal` API를 제공하지 않는다. 알림 요청은 모�
 | `central.notification.notice-audience-requested` | noticeId | 1 | F-NTF-05 공지 게시·열람·삭제 P1. 중요 공지를 게시했을 때 제공 서비스·범위(`audience_source`)마다 한 번, 빠진 묶음을 다시 요청할 때(P1-3) | 대상을 가진 서비스(지역 rental, billing 등. 확인 필요) |
 
 **대상 제공 협의안** · 게시 시각 기준으로 지역 Rental이 대여 중 시민, Billing이 해당 이용권 보유자, Account가 소속 기사, FieldOps가 지정 작업 배정 기사를 회신한다. 대상이 없으면 빈 묶음을 명시하고 같은 계정은 한 번만 저장한다. 발행 서비스별 회신 번호와 범위를 협의한다.
+
+- (안) 첫 요청은 중복 지역·역할·서비스를 한 번만 센다. 시민은 지정한 서비스별로 `RENTAL`의 `RIDING`과 `BILLING`의 `PASS_HOLDER`, 기사는 `ACCOUNT`의 `AFFILIATED`로 요청한다. 지정 작업 번호가 없는 API-NTF-13에서 FieldOps에 전체 작업을 요청하지 않는다.
+- (안) 지역 배열을 생략하면 중요 공지를 거절하고, 빈 배열은 전국으로 보아 `scopeKey`의 지역 부분을 `ALL`로 둔다. 전국 Rental 요청을 지역별로 나누는 주체는 협의가 필요하다. 지역 서비스가 다른 지역이나 전국 요청을 직접 처리하지 않는다.
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -1175,7 +1182,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·11·12·13 | 값 수정 뒤 |
+| NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·09·11·12·13·14 | 값 수정 뒤 |
 | NTF_NOTICE_SCOPE_REQUIRED | 400 | 중요 공지는 영향받는 지역·역할·대상을 지정해야 합니다. | API-NTF-13 · F-NTF-05 E2 | 범위 지정 뒤 |
 | NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-06(지자체 필터)·13·14 · R-NTF-01 | 안 함 |
 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 403 | 다시 로그인해 주세요. | API-NTF-04~10 · 0.6 청구 담당자 웹 | 다시 로그인 뒤 |

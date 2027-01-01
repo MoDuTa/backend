@@ -16,7 +16,12 @@ public class NotificationConfiguration {
     @Bean
     CommonErrorCodes notificationErrorCodes() {
         return CommonErrorCodes.of(
-                ServiceModule.NOTIFICATION, Map.of(CommonError.INVALID_REQUEST, NotificationError.NTF_INVALID_REQUEST));
+                ServiceModule.NOTIFICATION,
+                Map.of(
+                        CommonError.INVALID_REQUEST,
+                        NotificationError.NTF_INVALID_REQUEST,
+                        CommonError.KEY_CONFLICT,
+                        NotificationError.NTF_IDEMPOTENCY_KEY_CONFLICT));
     }
 
     @Bean

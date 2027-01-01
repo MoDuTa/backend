@@ -368,7 +368,7 @@ D-NTF-18 · D-NTF-19 · D-NTF-20 · D-NTF-21 · D-NTF-41
 | `notice_type` | varchar(32) | N | 없음 | 글 분류 | 02·03·05·06 |
 | `title` | text | N | 없음 | 제목 | 02·03·05·06 |
 | `body` | text | N | 없음 | 공지 본문 | 02·03·05·06 |
-| `audience` | jsonb | N | 없음 | 게시 당시 지정 범위 | 02·03·05·06 |
+| `audience` | jsonb | N | 없음 | 게시 당시 범위·중요 공지 발송 기한 | 02·03·05·06 |
 | `posted_at` | timestamptz | N | 없음 | 실제 게시 | 02·03·05·06 |
 | `posted_by` | varchar(40) | Y | 없음 | 수동 게시 운영자 | 02·05 |
 | `status` | varchar(32) | N | 없음 | 게시 상태 | 02·03·05·06 |
@@ -795,6 +795,8 @@ R-NTF-04
 | send_request · delivery | Bike EV-COM-01 | ROOT 운영 채널 | `expires_at`은 validUntil, `requested_at`은 그 24시간 전. `occurred_at`은 경보 조건 발생 시각 | guard_destination은 기한 변경과 다른 만료 시각의 전달을 차단. 기한 도달 시 발송 중단. 긴급 보조 채널 전환은 제안 |
 | send_request | Tenant EV-COM-01 | TNT_NAME_CONFLICT_REPEATED | 원인은 지자체·정정 정보 변경 번호 | 정정 후 재발만 한 번 처리. 이전 번호의 지연·중복은 tenant가 제외 |
 | send_request | Integration EV-ITG-01 | 지자체 MASTER 웹 알림함 | 예외별 한 번 | CHECK_MISMATCH는 원본 정정 필요 확인 전까지 발신 측에서 제외 |
+
+**F-NTF-05 공지 게시·열람·삭제** · 운영 공지의 지역·역할은 `notice.audience`의 `tenantIds`·`roles`에, 중요 공지의 시민 대상 서비스와 발송 기한은 `sources`·`sendValidUntil`에 둔다. 첫 대상 요청은 `audience_source`와 아웃박스에 함께 넣는다. 삭제는 공지 행을 잠그고 남은 전달을 생략하며 `delivery_attempt`에 `NOTICE_REMOVED`를 남긴다. `guard_notice_send`는 공지를 참조하는 발송 요청·알림함 저장·전달 및 새 발송 시도에서 게시 상태를 다시 확인한다. 개인 발송도 공지부터 잠그고 전송 직전에 상태와 기한을 다시 확인한다.
 
 ## 5. 공통 테이블
 
