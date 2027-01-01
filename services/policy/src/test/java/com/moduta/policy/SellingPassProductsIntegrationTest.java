@@ -159,6 +159,14 @@ class SellingPassProductsIntegrationTest {
                 {"data":{"tenantId":"001","tenantStatus":"ACTIVE","isPurchasable":true,
                   "versionId":null,"refundDays":null,"refundType":null,"products":[]}}
                 """, JsonCompareMode.STRICT));
+        initialPolicy();
+        list().andExpect(status().isOk()).andExpect(content().json("""
+                {"data":{"tenantId":"001","tenantStatus":"ACTIVE","isPurchasable":true,
+                  "versionId":"initial","refundDays":null,"refundType":null,"products":[]}}
+                """, JsonCompareMode.STRICT));
+    }
+
+    private void initialPolicy() {
         jdbc.sql("""
                 INSERT INTO document_version(version_id,tenant_id,document_type,change_kind,body,summary,
                   effective_at,recorded_status,change_no)
@@ -166,10 +174,64 @@ class SellingPassProductsIntegrationTest {
                 """).update();
         jdbc.sql("INSERT INTO operating_rule(tenant_id,version_id) VALUES ('001','initial')")
                 .update();
-        list().andExpect(status().isOk()).andExpect(content().json("""
-                {"data":{"tenantId":"001","tenantStatus":"ACTIVE","isPurchasable":true,
+    }
+
+    @Test
+    @DisplayName("API-POL-03 F-POL-02 E1 등록 대기는 기본 정책 번호와 null인 환불 기준을 주고 구매를 차단한다")
+    void registered() throws Exception {
+        initialPolicy();
+        assertBeforeActivation("REGISTERED", "initial", """
+                {"data":{"tenantId":"001","tenantStatus":"REGISTERED","isPurchasable":false,
                   "versionId":"initial","refundDays":null,"refundType":null,"products":[]}}
-                """, JsonCompareMode.STRICT));
+                """);
+    }
+
+    @Test
+    @DisplayName("API-POL-03 F-POL-02 E1 준비는 현재 버전과 환불 기준을 유지하고 판매 중인 상품도 숨긴다")
+    void ready() throws Exception {
+        products();
+        assertBeforeActivation("READY", "current", """
+                {"data":{"tenantId":"001","tenantStatus":"READY","isPurchasable":false,
+                  "versionId":"current","refundDays":7,"refundType":"NONE","products":[]}}
+                """);
+    }
+
+    private void assertBeforeActivation(String state, String versionId, String expected) throws Exception {
+        var source = TenantStatusFixture.current(json, "001", state);
+        var cached = json.createObjectNode()
+                .put("tenantId", source.tenantId())
+                .put("operationStatus", source.operationStatus())
+                .put("appliedNo", source.appliedNo())
+                .put("latestChangeNo", source.latestChangeNo())
+                .putNull("firstActivatedAt")
+                .putNull("endedAt")
+                .putNull("cleanupCompletedAt");
+        cached.set("flags", source.flags());
+        redis.opsForValue().set(KEY, cached.toString());
+        var before = snapshot();
+        list().andExpect(status().isOk()).andExpect(content().json(expected, JsonCompareMode.STRICT));
+        assertDocumentsHidden(versionId);
+        verifyNoInteractions(tenant);
+
+        redis.delete(KEY);
+        when(tenant.status("001")).thenReturn(ApiResponse.of(source));
+        list().andExpect(status().isOk()).andExpect(content().json(expected, JsonCompareMode.STRICT));
+        verify(tenant).status("001");
+        assertThat(snapshot()).isEqualTo(before);
+        assertDocumentsHidden(versionId);
+        verify(tenant, times(3)).status("001");
+    }
+
+    // API-POL-01·02 F-POL-01 E1. 판매 목록에서 받은 버전 번호로도 원문을 읽을 수 없다.
+    private void assertDocumentsHidden(String versionId) throws Exception {
+        for (var request : List.of(
+                get("/policy/documents").param("documentType", "LOCAL").param("tenantId", "001"),
+                get("/policy/documents/{versionId}", versionId))) {
+            mvc.perform(request.with(fromGateway()))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("POL_DOCUMENT_NOT_PUBLIC"))
+                    .andExpect(jsonPath("$.data").doesNotExist());
+        }
     }
 
     @Test
