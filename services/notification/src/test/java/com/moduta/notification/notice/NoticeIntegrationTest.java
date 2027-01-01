@@ -15,6 +15,7 @@ import java.util.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -89,7 +90,7 @@ class NoticeIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(role == DRIVER ? 3 : 2))
                 .andExpect(jsonPath("$.data[0].tenantId").value(nullValue()))
-                .andExpect(jsonPath("$.data[0].tenantIds").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data[0].tenantIds", empty()))
                 .andExpect(jsonPath("$.data[1].noticeId").value(id(2)))
                 .andExpect(jsonPath("$.data[1].body").doesNotHaveJsonPath());
         detail(user, 2)
@@ -162,13 +163,17 @@ class NoticeIntegrationTest {
         list(user, "")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].tenantId").value("001"))
-                .andExpect(jsonPath("$.data[0].tenantIds").doesNotHaveJsonPath())
+                .andExpect(jsonPath("$.data[0].tenantIds", contains("001")))
+                .andExpect(jsonPath("$.data[1].tenantId").value(nullValue()))
                 .andExpect(jsonPath("$.data[1].tenantIds", contains("001", "002")));
         detail(user, 1)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.tenantId").value("001"))
-                .andExpect(jsonPath("$.data.tenantIds").doesNotHaveJsonPath());
-        detail(user, 2).andExpect(status().isOk()).andExpect(jsonPath("$.data.tenantIds", contains("001", "002")));
+                .andExpect(jsonPath("$.data.tenantIds", contains("001")));
+        detail(user, 2)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantId").value(nullValue()))
+                .andExpect(jsonPath("$.data.tenantIds", contains("001", "002")));
         jdbc.sql("UPDATE notice SET tenant_id='001' WHERE notice_id=?")
                 .param(id(1))
                 .update();
@@ -218,6 +223,8 @@ class NoticeIntegrationTest {
         list(user, "").andExpect(status().isOk()).andExpect(jsonPath("$.data[*].noticeId", contains(id(1))));
         detail(user, 1)
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantId").value(nullValue()))
+                .andExpect(jsonPath("$.data.tenantIds", empty()))
                 .andExpect(jsonPath("$.data.body").value("본문"));
         for (int no = 2; no <= 5; no++) hidden(user, no, "NTF_NOTICE_NOT_FOUND");
         list(user, "?tenantId=001")
@@ -267,6 +274,52 @@ class NoticeIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.noticeType").value("TERMS"));
         hidden(user, 6, "NTF_NOTICE_NOT_FOUND");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"4714-11-24 00:00:00+00 BC", "294276-12-31 23:59:59.999999+00"})
+    @DisplayName("API-NTF-11 PostgreSQL 양 끝 시각의 커서로 같은 시각의 다음 공지를 조회한다")
+    void cursorBoundary(String postedAt) throws Exception {
+        post(1, "GENERAL", "{}");
+        post(2, "GENERAL", "{}");
+        jdbc.sql("UPDATE notice SET posted_at = CAST(? AS timestamptz)")
+                .param(postedAt)
+                .update();
+        var user = viewer(CITIZEN, "001");
+        var first = list(user, "?size=1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].noticeId", contains(id(1))))
+                .andReturn();
+        var cursor = json.readTree(first.getResponse().getContentAsByteArray())
+                .path("page")
+                .path("nextCursor")
+                .asString();
+        list(user, "?size=1&cursor=" + cursor)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].noticeId", contains(id(2))));
+    }
+
+    @Test
+    @DisplayName("API-NTF-11 미정의 쿼리는 목록과 다음 쪽의 조건에서 제외하고 소속 변경은 거절한다")
+    void extraQuery() throws Exception {
+        var user = viewer(DRIVER, "001");
+        post(1, "GENERAL", LOCAL);
+        post(2, "GENERAL", LOCAL);
+        post(3, "GENERAL", "{\"tenantIds\":[\"003\"]}");
+        list(user, "?_=1").andExpect(status().isOk()).andExpect(jsonPath("$.data[*].noticeId", contains(id(1), id(2))));
+        var first = list(user, "?size=1&noticeType=GENERAL&_=1&extra=&extra=2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[*].noticeId", contains(id(1))))
+                .andReturn();
+        var cursor = json.readTree(first.getResponse().getContentAsByteArray())
+                .path("page")
+                .path("nextCursor")
+                .asString();
+        var next = "?size=1&noticeType=GENERAL&cursor=" + cursor;
+        list(user, next).andExpect(status().isOk()).andExpect(jsonPath("$.data[*].noticeId", contains(id(2))));
+        list(viewer(DRIVER, "002"), next)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("NTF_INVALID_REQUEST"));
     }
 
     @Test
@@ -377,12 +430,18 @@ class NoticeIntegrationTest {
         publish(2, 1, false);
         var local = viewer(DRIVER, "001");
         var outside = viewer(DRIVER, "002");
-        list(local, "").andExpect(jsonPath("$.data[*].noticeType", contains("TERMS", "POLICY")));
+        list(local, "")
+                .andExpect(jsonPath("$.data[*].noticeType", contains("TERMS", "POLICY")))
+                .andExpect(jsonPath("$.data[0].tenantId").value(nullValue()))
+                .andExpect(jsonPath("$.data[0].tenantIds", empty()))
+                .andExpect(jsonPath("$.data[1].tenantId").value("001"))
+                .andExpect(jsonPath("$.data[1].tenantIds", contains("001")));
         list(outside, "").andExpect(jsonPath("$.data[*].noticeType", contains("TERMS")));
         list(viewer(ROOT, "001"), "?tenantId=001").andExpect(jsonPath("$.data[*].noticeType", contains("POLICY")));
         detail(local, 2)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.tenantId").value("001"))
+                .andExpect(jsonPath("$.data.tenantIds", contains("001")))
                 .andExpect(jsonPath("$.data.body").value("변경 요약"))
                 .andExpect(jsonPath("$.data.effectiveAt").value("2099-01-01T00:00:00+09:00"))
                 .andExpect(jsonPath("$.data.versionId").value(id(102)))
@@ -401,6 +460,8 @@ class NoticeIntegrationTest {
         list(local, "").andExpect(jsonPath("$.data[*].noticeId", contains(id(1))));
         detail(outside, 1)
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.tenantId").value(nullValue()))
+                .andExpect(jsonPath("$.data.tenantIds", empty()))
                 .andExpect(jsonPath("$.data.versionId").value(id(101)));
     }
 }

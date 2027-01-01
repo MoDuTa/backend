@@ -263,7 +263,7 @@ COMMENT ON COLUMN notice.tenant_id IS '지역 범위';
 COMMENT ON COLUMN notice.notice_type IS '글 분류';
 COMMENT ON COLUMN notice.title IS '제목';
 COMMENT ON COLUMN notice.body IS '공지 본문';
-COMMENT ON COLUMN notice.audience IS '게시 당시 지정 범위';
+COMMENT ON COLUMN notice.audience IS '게시 당시 범위·중요 공지 발송 기한';
 COMMENT ON COLUMN notice.posted_at IS '실제 게시';
 COMMENT ON COLUMN notice.posted_by IS '수동 게시 운영자';
 COMMENT ON COLUMN notice.status IS '게시 상태';
@@ -775,9 +775,16 @@ BEGIN
         AND OLD.tenant_id IS NOT DISTINCT FROM NEW.tenant_id AND NEW.operator_id IS NOT NULL))
  THEN RAISE EXCEPTION 'stale or repeated assignment' USING ERRCODE='23514'; END IF;
  IF NEW.assignment_no>OLD.assignment_no THEN
-    UPDATE delivery d SET status='SKIPPED',next_attempt_at=NULL FROM send_request r
-    WHERE d.request_id=r.request_id AND r.business_ref=OLD.task_id AND r.target_type='WEB_OPERATOR'
-      AND r.assignment_no<NEW.assignment_no AND d.channel='POPUP' AND d.status IN ('PENDING','TEMP_FAILED');
+    WITH skipped AS (
+      UPDATE delivery d SET status='SKIPPED',next_attempt_at=NULL FROM send_request r
+      WHERE d.request_id=r.request_id AND r.business_ref=OLD.task_id AND r.target_type='WEB_OPERATOR'
+        AND r.assignment_no<NEW.assignment_no AND d.channel='POPUP' AND d.status IN ('PENDING','TEMP_FAILED')
+      RETURNING d.delivery_id,d.tenant_id
+    )
+    INSERT INTO delivery_attempt(delivery_id,attempt_no,tenant_id,attempted_at,finished_at,result,reason)
+    SELECT s.delivery_id,coalesce((SELECT max(attempt_no) FROM delivery_attempt WHERE delivery_id=s.delivery_id),0)+1,
+           s.tenant_id,statement_timestamp(),clock_timestamp(),'SKIPPED','ASSIGNMENT_CHANGED'
+    FROM skipped s;
     UPDATE inbox_item i SET marked_at=clock_timestamp(),
      mark_reason=CASE WHEN NEW.operator_id IS NULL THEN 'RELEASED' ELSE 'REASSIGNED' END
      FROM send_request r WHERE i.request_id=r.request_id AND r.business_ref=OLD.task_id
@@ -795,8 +802,16 @@ BEGIN
  ELSE
    IF NEW.status='ACTIVE' AND (TG_OP='INSERT' OR NEW.state_version=OLD.state_version) THEN RETURN NEW; END IF;
  END IF;
- UPDATE delivery SET status='SKIPPED',next_attempt_at=NULL
- WHERE channel='POPUP' AND recipient_id=NEW.account_id AND status IN ('PENDING','TEMP_FAILED');
+ WITH skipped AS (
+   UPDATE delivery SET status='SKIPPED',next_attempt_at=NULL
+   WHERE channel='POPUP' AND recipient_id=NEW.account_id AND status IN ('PENDING','TEMP_FAILED')
+   RETURNING delivery_id,tenant_id
+ )
+ INSERT INTO delivery_attempt(delivery_id,attempt_no,tenant_id,attempted_at,finished_at,result,reason)
+ SELECT s.delivery_id,coalesce((SELECT max(attempt_no) FROM delivery_attempt WHERE delivery_id=s.delivery_id),0)+1,
+        s.tenant_id,statement_timestamp(),clock_timestamp(),'SKIPPED',
+        CASE WHEN TG_TABLE_NAME='web_preference' THEN 'POPUP_OFF' ELSE 'VERSION_MISMATCH' END
+ FROM skipped s;
  RETURN NEW;
 END;
 $$;
@@ -895,5 +910,48 @@ $$;
 CREATE TRIGGER trg_device BEFORE INSERT OR UPDATE OR DELETE ON push_registration FOR EACH ROW EXECUTE FUNCTION guard_device();
 CREATE TRIGGER trg_unlink BEFORE UPDATE ON app_preference FOR EACH ROW EXECUTE FUNCTION guard_device();
 CREATE TRIGGER trg_session BEFORE INSERT ON session_block FOR EACH ROW EXECUTE FUNCTION guard_device();
+
+-- F-NTF-05 A2 · R-NTF-06. 공지 삭제와 개인 알림 저장·전송 시작을 같은 공지 행에서 직렬화한다.
+CREATE FUNCTION guard_notice_send() RETURNS trigger LANGUAGE plpgsql SET search_path=central_notification,pg_catalog AS $$
+DECLARE nid varchar(40);
+BEGIN
+  IF TG_TABLE_NAME='send_request' THEN
+    nid := NEW.notice_id;
+    IF TG_OP='UPDATE' AND OLD.notice_id IS DISTINCT FROM nid THEN
+      RAISE EXCEPTION 'immutable notice reference' USING ERRCODE='23514';
+    END IF;
+  ELSIF TG_TABLE_NAME='delivery_attempt' THEN
+    SELECT r.notice_id INTO nid FROM delivery d JOIN send_request r USING(request_id)
+      WHERE d.delivery_id=NEW.delivery_id AND d.tenant_id IS NOT DISTINCT FROM NEW.tenant_id;
+  ELSE
+    SELECT notice_id INTO nid FROM send_request
+      WHERE request_id=NEW.request_id AND tenant_id IS NOT DISTINCT FROM NEW.tenant_id;
+  END IF;
+  IF nid IS NULL THEN RETURN NEW; END IF;
+
+  -- 전달 행을 먼저 잡은 재시도는 삭제가 그 행을 기다리는 동안 공지 잠금을 기다리지 않는다.
+  IF TG_OP='UPDATE' THEN
+    PERFORM 1 FROM notice WHERE notice_id=nid AND status='POSTED' FOR SHARE NOWAIT;
+  ELSE
+    PERFORM 1 FROM notice WHERE notice_id=nid AND status='POSTED' FOR SHARE;
+  END IF;
+  IF NOT FOUND THEN RAISE EXCEPTION 'notice removed' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER trg_notice_request BEFORE INSERT OR UPDATE OF notice_id ON send_request
+  FOR EACH ROW EXECUTE FUNCTION guard_notice_send();
+CREATE TRIGGER trg_notice_inbox BEFORE INSERT ON inbox_item
+  FOR EACH ROW EXECUTE FUNCTION guard_notice_send();
+CREATE TRIGGER trg_notice_delivery BEFORE INSERT ON delivery
+  FOR EACH ROW WHEN (NEW.status IN ('PENDING','TEMP_FAILED','ACCEPTED','UNKNOWN'))
+  EXECUTE FUNCTION guard_notice_send();
+-- 삭제 전 시작한 전송의 접수 결과(UNKNOWN → ACCEPTED)는 기록할 수 있다.
+CREATE TRIGGER trg_notice_retry BEFORE UPDATE ON delivery
+  FOR EACH ROW WHEN (NEW.status IN ('PENDING','TEMP_FAILED') OR
+    (OLD.status IN ('PENDING','TEMP_FAILED','SKIPPED') AND NEW.status IN ('UNKNOWN','ACCEPTED')))
+  EXECUTE FUNCTION guard_notice_send();
+CREATE TRIGGER trg_active_notice_attempt BEFORE INSERT ON delivery_attempt
+  FOR EACH ROW WHEN (NEW.result<>'SKIPPED') EXECUTE FUNCTION guard_notice_send();
 
 RESET search_path;

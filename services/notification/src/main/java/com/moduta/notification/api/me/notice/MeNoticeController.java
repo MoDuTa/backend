@@ -11,6 +11,7 @@ import com.moduta.notification.api.me.notice.mapper.MeNoticeApiMapper;
 import com.moduta.notification.application.notice.ReadNotices;
 import com.moduta.notification.application.notice.dto.NoticeCommand;
 import com.moduta.notification.application.notice.dto.NoticeCommand.NoticeKey;
+import java.time.OffsetDateTime;
 import java.util.Set;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,9 @@ public class MeNoticeController {
             Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     private static final Set<String> TYPES = Set.of("GENERAL", "IMPORTANT", "TERMS", "POLICY");
     private static final Set<String> FILTERS = Set.of("size", "cursor", "noticeType", "tenantId");
+    // PostgreSQL timestamptz의 유한한 최솟값과 마지막 마이크로초를 포함한다.
+    private static final OffsetDateTime MIN_POSTED_AT = OffsetDateTime.parse("-4713-11-24T00:00:00Z");
+    private static final OffsetDateTime MAX_POSTED_AT = OffsetDateTime.parse("+294276-12-31T23:59:59.999999Z");
     private final ReadNotices notices;
     private final MeNoticeApiMapper mapper;
     private final CursorCodec cursors;
@@ -36,9 +40,8 @@ public class MeNoticeController {
     public PageResponse<NoticeResponse.Summary> list(
             CurrentUser user, @RequestParam MultiValueMap<String, String> params) {
         params.forEach((name, values) -> {
-            if (!FILTERS.contains(name)
-                    || values.size() != 1
-                    || values.getFirst().isBlank()) throw NTF_INVALID_REQUEST.failure();
+            if (!FILTERS.contains(name)) return;
+            if (values.size() != 1 || values.getFirst().isBlank()) throw NTF_INVALID_REQUEST.failure();
         });
         String type = params.getFirst("noticeType");
         String tenant = params.getFirst("tenantId");
@@ -82,6 +85,8 @@ public class MeNoticeController {
         }
         if (key == null
                 || key.postedAt() == null
+                || key.postedAt().isBefore(MIN_POSTED_AT)
+                || key.postedAt().isAfter(MAX_POSTED_AT)
                 || key.noticeId() == null
                 || !ID.matcher(key.noticeId()).matches()
                 || !cursor.equals(cursors.encode(key, scope))) throw NTF_INVALID_REQUEST.failure();

@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.moduta.common.core.deployment.TenantId;
+import com.moduta.common.core.user.UserRole;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.common.web.user.CurrentUser;
@@ -19,6 +20,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -120,6 +123,18 @@ SELECT :id,:id,'001','POPUP',connection_id,account_id,session_id,login_state_ver
 """).param("id", id).param("connection", connection).update();
     }
 
+    private void temporarilyFailed(String connection, String kind) {
+        pending(connection, "retry", kind);
+        jdbc.sql("""
+UPDATE delivery SET status='TEMP_FAILED',next_attempt_at=now()+interval '1 minute'
+WHERE delivery_id='retry'
+""").update();
+        jdbc.sql("""
+INSERT INTO delivery_attempt(delivery_id,attempt_no,tenant_id,attempted_at,finished_at,result)
+VALUES ('retry',1,'001',now(),now(),'TEMP_FAILED')
+""").update();
+    }
+
     private String billing() throws Exception {
         jdbc.sql(
                         "INSERT INTO billing_operator(account_id,status,state_version,checked_at) VALUES ('op','ACTIVE',7,now())")
@@ -187,6 +202,18 @@ AND expires_at-last_seen_at=interval '30 seconds'
                 .isOne();
         assertThat(count("SELECT count(*) FROM delivery WHERE status='PENDING'"))
                 .isOne();
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = UserRole.class,
+            names = {"TENANT_MASTER", "TENANT_GENERAL"})
+    @DisplayName("API-NTF-09 지자체 관리자 소속이 없으면 400으로 거절하고 접속을 만들지 않는다")
+    void missingTenant(UserRole role) throws Exception {
+        mvc.perform(post(PATH).with(fromGateway().user(role, "admin").header(SESSION_ID, "s1")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("NTF_INVALID_REQUEST"));
+        assertThat(count("SELECT count(*) FROM web_connection")).isZero();
     }
 
     @Test
@@ -267,21 +294,50 @@ VALUES ('expired','admin','TENANT_MASTER','001','s1',now()-interval '30 seconds'
                 .andExpect(jsonPath("$.data.popups[0].notificationId").value("n-normal"));
         assertThat(count("SELECT count(*) FROM delivery_attempt WHERE reason='EXPIRED'"))
                 .isEqualTo(2);
+        assertThat(
+                        count(
+                                "SELECT count(*) FROM delivery_attempt WHERE delivery_id='notice' AND result='SKIPPED' AND reason='IMPORTANT_NOTICE'"))
+                .isOne();
         assertThat(count("SELECT count(*) FROM delivery WHERE status='SKIPPED'"))
                 .isEqualTo(3);
         assertThat(count("SELECT count(*) FROM inbox_item")).isEqualTo(4);
     }
 
     @Test
+    @DisplayName("API-NTF-09·10 NF-NTF-07 5분간 조회하지 않은 뒤에는 재등록하고 통신 장애를 알림함에서만 확인한다")
+    void idleTab() throws Exception {
+        jdbc.sql("""
+INSERT INTO web_connection(connection_id,account_id,role_code,tenant_id,session_id,last_seen_at,expires_at,created_at)
+VALUES ('idle','admin','TENANT_MASTER','001','s1',now()-interval '5 minutes',
+        now()-interval '270 seconds',now()-interval '5 minutes')
+""").update();
+        jdbc.sql("""
+INSERT INTO send_request(request_id,source_service,kind,cause_id,tenant_id,target_type,target_id,
+                         occurred_at,requested_at,priority,expires_at,payload)
+VALUES ('alarm','RENTAL','COMM_OUTAGE','alarm','001','WEB_ROLE','TENANT_MASTER',
+        now()-interval '2 minutes',now()-interval '2 minutes','NORMAL',now()+interval '1 hour','{}')
+""").update();
+        jdbc.sql("""
+INSERT INTO inbox_item(notification_id,tenant_id,request_id,title,body,received_at)
+VALUES ('n-alarm','001','alarm','지자체 통신 장애','본문',now()-interval '2 minutes')
+""").update();
+        missing("idle", admin());
+        assertThat(count("SELECT count(*) FROM web_connection WHERE expires_at<=now() AND last_seen_at=created_at"))
+                .isOne();
+        String fresh = register(admin(), true);
+        poll(fresh, admin()).andExpect(jsonPath("$.data.popups").isEmpty());
+        mvc.perform(get("/me/notification/notifications").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].notificationId").value("n-alarm"))
+                .andExpect(jsonPath("$.data[0].kind").value("COMM_OUTAGE"))
+                .andExpect(jsonPath("$.data[0].isRead").value(false));
+    }
+
+    @Test
     @DisplayName("API-NTF-10 F-NTF-03 E3 미전달이 확인된 일시 실패는 재시도 시각부터 한 번만 전달한다")
     void retry() throws Exception {
         String id = register(admin(), true);
-        pending(id, "retry", "COMM_OUTAGE");
-        jdbc.sql("UPDATE delivery SET status='TEMP_FAILED',next_attempt_at=now()+interval '1 minute'")
-                .update();
-        jdbc.sql(
-                        "INSERT INTO delivery_attempt(delivery_id,attempt_no,tenant_id,attempted_at,finished_at,result) VALUES ('retry',1,'001',now(),now(),'TEMP_FAILED')")
-                .update();
+        temporarilyFailed(id, "COMM_OUTAGE");
         poll(id, admin()).andExpect(jsonPath("$.data.popups").isEmpty());
         jdbc.sql("UPDATE delivery SET next_attempt_at=now()").update();
         poll(id, admin()).andExpect(jsonPath("$.data.popups.length()").value(1));
@@ -337,6 +393,41 @@ VALUES ('expired','admin','TENANT_MASTER','001','s1',now()-interval '30 seconds'
                 .isOne();
     }
 
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "POPUP_OFF | INSERT INTO web_preference(account_id,is_popup_enabled) VALUES ('op',false)",
+                "ASSIGNMENT_CHANGED | UPDATE billing_assignment SET assignment_no=4,operator_id=NULL,assigned_state_version=NULL",
+                "ASSIGNMENT_CHANGED | UPDATE billing_assignment SET assignment_no=4,operator_id='other'",
+                "VERSION_MISMATCH | UPDATE billing_operator SET status='STOPPED',state_version=8",
+                "VERSION_MISMATCH | UPDATE billing_operator SET state_version=9"
+            })
+    @DisplayName("API-NTF-10 F-NTF-03 4단계. 조회 전 생략된 대기·일시 실패 건마다 이전 이력 다음에 사유를 한 번만 남긴다")
+    void skippedBeforePoll(String reason, String change) throws Exception {
+        String id = billing();
+        temporarilyFailed(id, "BIL_DIFF_REFUND_UNCONFIRMED");
+
+        jdbc.sql(change).update();
+        assertThat(count("SELECT count(*) FROM delivery WHERE status='SKIPPED' AND next_attempt_at IS NULL"))
+                .isEqualTo(2);
+        assertThat(jdbc.sql("""
+SELECT delivery_id FROM delivery_attempt WHERE result='SKIPPED' AND reason=? AND tenant_id='001'
+ AND finished_at>=attempted_at AND attempt_no=CASE WHEN delivery_id='retry' THEN 2 ELSE 1 END
+""").param(reason).query(String.class).list()).containsExactlyInAnyOrder("bill", "retry");
+
+        jdbc.sql("UPDATE billing_operator SET status='ACTIVE',state_version=10").update();
+        jdbc.sql("UPDATE web_preference SET is_popup_enabled=true").update();
+        jdbc.sql("UPDATE billing_assignment SET assignment_no=5,operator_id='op',assigned_state_version=10")
+                .update();
+        poll(id, operator()).andExpect(jsonPath("$.data.popups").isEmpty());
+        assertThat(
+                        count(
+                                "SELECT count(*) FROM delivery_attempt WHERE delivery_id='retry' AND attempt_no=1 AND result='TEMP_FAILED'"))
+                .isOne();
+        assertThat(count("SELECT count(*) FROM delivery_attempt")).isEqualTo(3);
+    }
+
     @Test
     @DisplayName("API-NTF-09·10 NF-NTF-07 재접속 때 만료된 이전 접속만 정리하고 열려 있는 다른 탭은 유지한다")
     void reconnect() throws Exception {
@@ -344,6 +435,7 @@ VALUES ('expired','admin','TENANT_MASTER','001','s1',now()-interval '30 seconds'
         var active = register(admin(), true);
         pending(old, "old", "COMM_OUTAGE");
         pending(active, "active", "COMM_OUTAGE");
+        temporarilyFailed(old, "COMM_OUTAGE");
         jdbc.sql("UPDATE web_connection SET expires_at=clock_timestamp() WHERE connection_id=?")
                 .param(old)
                 .update();
@@ -356,6 +448,12 @@ VALUES ('expired','admin','TENANT_MASTER','001','s1',now()-interval '30 seconds'
                 .andExpect(jsonPath("$.data.popups[0].notificationId").value("n-active"));
         missing(old, admin());
         assertThat(count("SELECT count(*) FROM delivery_attempt WHERE delivery_id='old'"))
+                .isOne();
+        assertThat(
+                        count(
+                                "SELECT count(*) FROM delivery_attempt WHERE delivery_id='retry' AND attempt_no=2 AND reason='CONNECTION_CLOSED'"))
+                .isOne();
+        assertThat(count("SELECT count(*) FROM inbox_item WHERE request_id='retry'"))
                 .isOne();
     }
 
@@ -432,6 +530,14 @@ VALUES ('task','001',3,'op',6,now())
         }
         assertThat(count("SELECT count(*) FROM delivery WHERE status='SKIPPED'"))
                 .isEqualTo(2);
+        jdbc.sql("UPDATE web_preference SET is_popup_enabled=false").update();
+        jdbc.sql("UPDATE web_preference SET is_popup_enabled=true").update();
+        poll(id, admin()).andExpect(jsonPath("$.data.popups").isEmpty());
+        assertThat(
+                        count(
+                                "SELECT count(*) FROM delivery_attempt WHERE result='SKIPPED' AND reason='POPUP_OFF' AND attempt_no=1"))
+                .isEqualTo(2);
+        assertThat(count("SELECT count(*) FROM delivery_attempt")).isEqualTo(2);
     }
 
     @Test
