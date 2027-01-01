@@ -15,14 +15,23 @@ public class ReadAssetConflicts {
     private final JdbcClient db;
     private final AssetPermission permission;
     private final CursorCodec cursors;
+    private final java.time.Clock clock;
+
+    public record Position(@Nullable String exceptionId, long expiresAtMillis) {}
 
     public record Item(
             String tenantId, String submissionId, String exceptionId, String actionStatus, boolean blockedByClosed) {}
 
     public PageResponse<Item> execute(String user, String tenant, @Nullable String cursor, int size) {
         if (!permission.region().equals(tenant)) throw ConflictReadError.ITG_FORBIDDEN.failure();
-        String after = cursors.decode(cursor, String.class, "API-ITG-14", user, tenant, size);
-        if (after != null && !after.matches("[A-Za-z0-9_-]{1,40}")) throw ProgressError.ITG_INVALID_CURSOR.failure();
+        long now = clock.millis();
+        long limit = now + java.time.Duration.ofMinutes(15).toMillis();
+        var position = cursors.decode(cursor, Position.class, "API-ITG-14", user, tenant, size);
+        String after = position == null ? null : position.exceptionId();
+        long expiresAt = position == null ? limit : position.expiresAtMillis();
+        if (position != null
+                && (expiresAt <= now || expiresAt > limit || after == null || !after.matches("[A-Za-z0-9_-]{1,40}")))
+            throw ProgressError.ITG_INVALID_CURSOR.failure();
         String state = db.sql("select status from tenant_state where singleton_id=1")
                 .query(String.class)
                 .optional()
@@ -45,7 +54,8 @@ order by e.exception_id limit ?
         return PageResponse.of(
                 page,
                 rows.size() > size
-                        ? cursors.encode(page.getLast().exceptionId(), "API-ITG-14", user, tenant, size)
+                        ? cursors.encode(
+                                new Position(page.getLast().exceptionId(), expiresAt), "API-ITG-14", user, tenant, size)
                         : null,
                 size);
     }

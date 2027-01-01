@@ -825,7 +825,7 @@ X-Tenant-ID: 001
 
 | 항목 | 규칙 |
 |---|---|
-| 쿼리 | size는 1~100(기본 20), cursor는 직전 응답의 nextCursor. 동일 호출자·지역·크기에서만 재사용한다. |
+| 쿼리 | size는 1~100(기본 20), cursor는 직전 응답의 nextCursor. 동일 호출자·지역·크기에서만 재사용한다. 첫 페이지 조회 시각부터 15분이 지나면 모든 후속 커서도 함께 만료되며 400 ITG_INVALID_CURSOR를 반환한다. |
 | 200 | data 배열을 예외 번호 오름차순으로 반환한다. 마지막 쪽의 page.nextCursor는 null이다. 결과가 없으면 빈 배열이다. 캐시하지 않는다. |
 | 응답 항목 | tenantId, submissionId, exceptionId, actionStatus, blockedByClosed만 제공한다. 원문·근거·회원 자료는 반환하지 않는다. |
 | 범위 | HELD 제출의 F-ITG-14 미해결 ITG_ASSET_RESULT_CONFLICT만 조회한다. RESOLVED와 CLOSED는 제외하며 같은 제출에 CLOSED가 있으면 blockedByClosed가 true다. |

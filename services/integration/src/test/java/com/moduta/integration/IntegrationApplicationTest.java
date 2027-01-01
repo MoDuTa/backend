@@ -67,14 +67,7 @@ class IntegrationApplicationTest {
         mvc.perform(conflicts(root))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").isEmpty());
-        jdbc.sql("update asset_submission set status='HELD' where submission_id=?")
-                .param(id)
-                .update();
-        jdbc.sql("""
-insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,action_status,required_evidence,is_correction,opened_at,bundle_ref)
-select x,'SUBMISSION',?,'F-ITG-14',repeat(x,64),case when x='d' then 'ITG_JOB_CONTENT_CONFLICT' else 'ITG_ASSET_RESULT_CONFLICT' end,'NEEDED','SERVICE_RECORD',false,now(),'secret'
-from (values('a'),('b'),('c'),('d')) v(x)
-""").param(id).update();
+        insertConflicts(id);
         jdbc.sql(
                         "update exception_case set action_status='CLOSED',resolved_at=clock_timestamp(),required_evidence=null where exception_id='c'")
                 .update();
@@ -116,6 +109,48 @@ from (values('a'),('b'),('c'),('d')) v(x)
     void conflictListRegion() {
         assertThatThrownBy(() -> conflictReader.execute("operator", "002", null, 20))
                 .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+    }
+
+    private void insertConflicts(String id) {
+        jdbc.sql("update asset_submission set status='HELD' where submission_id=?")
+                .param(id)
+                .update();
+        jdbc.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,action_status,required_evidence,is_correction,opened_at,bundle_ref)
+select x,'SUBMISSION',?,'F-ITG-14',repeat(x,64),case when x='d' then 'ITG_JOB_CONTENT_CONFLICT' else 'ITG_ASSET_RESULT_CONFLICT' end,'NEEDED','SERVICE_RECORD',false,now(),'secret'
+from (values('a'),('b'),('c'),('d')) v(x)
+""").param(id).update();
+    }
+
+    @Autowired
+    com.moduta.common.web.page.CursorCodec cursorCodec;
+
+    @Test
+    @DisplayName("F-ITG-14 다음 페이지를 조회해도 첫 페이지 조회 15분 뒤 모든 커서가 만료된다")
+    void conflictListExpiry() {
+        var id = prepareBeacon();
+        permission.apply(state("ENDED", 4, 4));
+        insertConflicts(id);
+        var clock = com.moduta.common.core.testing.MovableClock.at("2027-01-01T00:00:00");
+        var reader = new com.moduta.integration.application.ReadAssetConflicts(jdbc, permission, cursorCodec, clock);
+        var first = reader.execute("operator", "001", null, 1).page().nextCursor();
+        clock.advance(java.time.Duration.ofMinutes(15).minusMillis(1));
+        var second = reader.execute("operator", "001", first, 1).page().nextCursor();
+        assertThat(reader.execute("operator", "001", second, 1)
+                        .data()
+                        .getFirst()
+                        .exceptionId())
+                .isEqualTo("c");
+        clock.advance(java.time.Duration.ofMillis(1));
+        for (var cursor : List.of(first, second)) {
+            assertThatThrownBy(() -> reader.execute("operator", "001", cursor, 1))
+                    .isInstanceOfSatisfying(
+                            com.moduta.common.core.error.BusinessException.class,
+                            ex -> assertThat(ex.getErrorCode())
+                                    .isEqualTo(com.moduta.integration.domain.ProgressError.ITG_INVALID_CURSOR));
+        }
+        assertThat(reader.execute("operator", "001", null, 1).page().nextCursor())
+                .isNotEqualTo(first);
     }
 
     private String prepareBeacon() {
