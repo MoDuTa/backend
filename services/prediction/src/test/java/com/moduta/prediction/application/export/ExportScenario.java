@@ -44,7 +44,7 @@ class ExportScenario {
         this.rows = rows;
     }
 
-    /** 가짜 상대를 정상으로 두고 시각을 12월 29일 03:00으로 옮긴다. */
+    /** 가짜 상대를 정상으로 두고 시각을 12월 29일 03:00으로 옮긴다. 예측 오차 자료는 12월 27일 치까지 날마다 올린 상태다. */
     void reset(ExportStoragePort storage, FieldOpsPort fieldOps, StationNumberPort numbers) {
         uploads.clear();
         attempts.clear();
@@ -64,6 +64,9 @@ class ExportScenario {
         when(fieldOps.getCenters()).thenReturn(List.of());
         when(numbers.getNumbers()).thenReturn(Map.of());
         at("2026-12-29T03:00:00+09:00");
+        for (int day = 22; day <= 27; day++) {
+            run("FORECAST_ERROR", "2026-12-" + day, "SUCCEEDED");
+        }
     }
 
     void at(String time) {
@@ -78,7 +81,13 @@ class ExportScenario {
                 + "', 1, '2026-12-01T00:00:00+09:00')");
     }
 
+    /** 그날 실행하지 못한 것으로 만든다. */
+    void forget(String type, String date) {
+        rows.run("DELETE FROM export_run WHERE export_type = '" + type + "' AND target_date = '" + date + "'");
+    }
+
     void run(String type, String date, String status) {
+        forget(type, date);
         boolean isUploaded = status.equals("SUCCEEDED");
         rows.run("INSERT INTO export_run (export_type, target_date, status, started_at, finished_at, row_count,"
                 + " object_key) VALUES ('" + type + "', '" + date + "', '" + status + "', '" + date
@@ -86,11 +95,12 @@ class ExportScenario {
                 + (isUploaded ? "1, 'k'" : "NULL, NULL") + ")");
     }
 
+    /** 미리 넣어 둔 성공 기록은 뺀다. */
     List<String> runs() {
         return rows.texts("""
                 SELECT export_type || ' ' || to_char(target_date, 'MM-DD') || ' ' || status || ' ' || attempt_count
                        || coalesce(' ' || row_count || ' ' || object_key, '')
-                FROM export_run ORDER BY export_type, target_date
+                FROM export_run WHERE object_key IS DISTINCT FROM 'k' ORDER BY export_type, target_date
                 """);
     }
 

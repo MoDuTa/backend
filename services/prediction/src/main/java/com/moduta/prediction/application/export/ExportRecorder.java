@@ -38,14 +38,16 @@ class ExportRecorder {
         }));
     }
 
-    /** 실패로 남은 날짜를 다시 잡는다. */
-    boolean claimFailed(ExportType type, LocalDate targetDate) {
-        return Objects.requireNonNull(
-                transaction.execute(status -> runs.restartIfFailed(type, targetDate, now()) == 1));
+    /** 실패했거나 기록이 없는 지난 날짜를 잡는다. 거짓이면 그사이 다른 실행이 잡았거나 끝냈다. */
+    boolean claimPast(ExportType type, LocalDate targetDate) {
+        return Objects.requireNonNull(transaction.execute(status -> {
+            OffsetDateTime now = now();
+            return runs.restartIfFailed(type, targetDate, now) == 1 || runs.insertIfAbsent(type, targetDate, now) == 1;
+        }));
     }
 
-    List<LocalDate> findFailed(ExportType type, LocalDate from, LocalDate until) {
-        return runs.findFailed(type, from, until);
+    List<LocalDate> findFailedOrMissing(ExportType type, LocalDate from, LocalDate until) {
+        return runs.findFailedOrMissing(type, from, until);
     }
 
     /** 실행이 죽어 끝나지 않은 지난 날짜를 실패로 닫는다(E1). */
@@ -56,8 +58,8 @@ class ExportRecorder {
         }
     }
 
-    /** 결과만 남긴다. 다시 만들다 또 실패한 지난 날짜에는 경보를 보내지 않는다. */
-    void finishRetry(ExportType type, LocalDate targetDate, ExportOutcome outcome) {
+    /** 결과만 남긴다. 지난 날짜를 만들다 실패한 것만으로는 경보를 보내지 않는다. */
+    void finishPast(ExportType type, LocalDate targetDate, ExportOutcome outcome) {
         transaction.executeWithoutResult(status -> finishIfRunning(type, targetDate, outcome, now()));
     }
 

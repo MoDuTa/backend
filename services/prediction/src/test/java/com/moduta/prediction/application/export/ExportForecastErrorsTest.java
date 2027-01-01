@@ -130,6 +130,68 @@ class ExportForecastErrorsTest {
     }
 
     @Test
+    @DisplayName("F-PRD-08 E5 실행하지 못해 기록이 없는 날짜도 실패한 날짜와 함께 오래된 것부터 만들고, 만든 뒤에는 다시 만들지 않는다")
+    void makesMissingDates() {
+        scenario.forget("FORECAST_ERROR", "2026-12-25");
+        scenario.run("FORECAST_ERROR", "2026-12-26", "FAILED");
+        scenario.forget("FORECAST_ERROR", "2026-12-27");
+        forecast("2026-12-25T09:00:00+09:00", "001-S1", 30, "1", "2", "3");
+
+        exportAiFiles.execute();
+
+        assertThat(scenario.keys())
+                .containsExactly(key("2026-12-25"), key("2026-12-26"), key("2026-12-27"), key("2026-12-28"));
+        assertThat(scenario.content(key("2026-12-25")))
+                .isEqualTo(HEADER + "001,001-S1,2026-12-25T09:00:00+09:00,30,fc-1,1,,2,,3,,,,false\n");
+        assertThat(scenario.runs())
+                .contains(
+                        "FORECAST_ERROR 12-25 SUCCEEDED 1 1 " + key("2026-12-25"),
+                        "FORECAST_ERROR 12-26 SUCCEEDED 2 0 " + key("2026-12-26"),
+                        "FORECAST_ERROR 12-27 SUCCEEDED 1 0 " + key("2026-12-27"));
+
+        scenario.uploads.clear();
+        scenario.at("2026-12-30T03:00:00+09:00");
+        exportAiFiles.execute();
+        assertThat(scenario.keys()).containsExactly(key("2026-12-29"));
+    }
+
+    @Test
+    @DisplayName("F-PRD-08 E5 처음 켠 날에는 지난 7일 치를 만들고, 대여소 기준정보는 지난 날짜를 만들지 않는다")
+    void makesPastWeekAtFirst() {
+        rows.run("DELETE FROM export_run");
+        scenario.station("001-S1", "가", "OPERATING");
+
+        exportAiFiles.execute();
+
+        assertThat(scenario.keys())
+                .containsExactly(
+                        "stations/001/2026-12-29.csv",
+                        key("2026-12-22"),
+                        key("2026-12-23"),
+                        key("2026-12-24"),
+                        key("2026-12-25"),
+                        key("2026-12-26"),
+                        key("2026-12-27"),
+                        key("2026-12-28"));
+    }
+
+    @Test
+    @DisplayName("F-PRD-08 E5 D-PRD-36 실행하지 못한 전날 치와 이번 치가 모두 실패하면 경보를 보내고, 전날 치만 실패하면 보내지 않는다")
+    void alertsWhenMissingDateFailsToo() {
+        scenario.forget("FORECAST_ERROR", "2026-12-27");
+        scenario.isBroken = key -> key.equals(key("2026-12-27"));
+        exportAiFiles.execute();
+        assertThat(scenario.runs()).contains("FORECAST_ERROR 12-27 FAILED 1");
+        assertThat(scenario.alerts()).isEmpty();
+
+        scenario.forget("FORECAST_ERROR", "2026-12-27");
+        scenario.forget("FORECAST_ERROR", "2026-12-28");
+        scenario.isBroken = key -> true;
+        exportAiFiles.execute();
+        assertThat(scenario.alertIds()).containsExactly("FORECAST_ERROR:2026-12-28");
+    }
+
+    @Test
     @DisplayName("F-PRD-08 1단계 이번 날짜가 이미 잡혀 있으면 그 자료는 지난 날짜까지 건너뛴다")
     void skipsTakenDates() {
         scenario.station("001-S1", "가", "OPERATING");
@@ -216,6 +278,7 @@ class ExportForecastErrorsTest {
     void exportsOnceTogether() {
         scenario.station("001-S1", "가", "OPERATING");
         scenario.run("STATION_MASTER", "2026-12-28", "FAILED");
+        scenario.forget("FORECAST_ERROR", "2026-12-25");
         scenario.run("FORECAST_ERROR", "2026-12-26", "FAILED");
         scenario.run("FORECAST_ERROR", "2026-12-27", "FAILED");
         scenario.isBroken = key -> !key.equals(key("2026-12-26"));
@@ -229,9 +292,14 @@ class ExportForecastErrorsTest {
 
         assertThat(scenario.attempts)
                 .containsExactlyInAnyOrder(
-                        "stations/001/2026-12-29.csv", key("2026-12-26"), key("2026-12-27"), key("2026-12-28"));
+                        "stations/001/2026-12-29.csv",
+                        key("2026-12-25"),
+                        key("2026-12-26"),
+                        key("2026-12-27"),
+                        key("2026-12-28"));
         assertThat(scenario.runs())
                 .containsExactly(
+                        "FORECAST_ERROR 12-25 FAILED 1",
                         "FORECAST_ERROR 12-26 SUCCEEDED 2 0 " + key("2026-12-26"),
                         "FORECAST_ERROR 12-27 FAILED 2",
                         "FORECAST_ERROR 12-28 FAILED 1",

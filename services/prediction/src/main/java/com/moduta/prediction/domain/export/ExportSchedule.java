@@ -14,7 +14,7 @@ import java.time.ZoneId;
 public record ExportSchedule(LocalTime uploadDeadline) {
 
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
-    private static final int RETRY_DAYS = 7;
+    private static final int PAST_DAYS = 7;
     private static final Duration CHANGE_MARGIN = Duration.ofMinutes(10);
 
     public LocalDate dateOf(OffsetDateTime time) {
@@ -25,9 +25,9 @@ public record ExportSchedule(LocalTime uploadDeadline) {
         return date.atStartOfDay(KOREA).toOffsetDateTime();
     }
 
-    /** 실패한 예측 오차 자료를 다시 만드는 가장 이른 대상 날짜 */
-    public LocalDate retryFrom(LocalDate today) {
-        return today.minusDays(RETRY_DAYS);
+    /** 실패했거나 실행하지 못한 예측 오차 자료를 나중에 만드는 가장 이른 대상 날짜 */
+    public LocalDate pastFrom(LocalDate today) {
+        return today.minusDays(PAST_DAYS);
     }
 
     public boolean isUploadClosed(LocalDate today, OffsetDateTime now) {

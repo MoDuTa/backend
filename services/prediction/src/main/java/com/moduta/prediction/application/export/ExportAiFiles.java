@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 /**
  * F-PRD-08 AI팀 자료 내보내기
  *
- * <p>이번 대상 날짜를 먼저 잡은 pod만 그 자료를 만든다. 지난 날짜를 닫거나 다시 만드는 것도 그 pod만 한다. 마감이 있는 대여소 기준정보를 먼저 만들고, 한 자료가 실패해도
+ * <p>이번 대상 날짜를 먼저 잡은 pod만 그 자료를 만든다. 지난 날짜를 닫거나 만드는 것도 그 pod만 한다. 마감이 있는 대여소 기준정보를 먼저 만들고, 한 자료가 실패해도
  * 다른 자료는 계속한다.
  */
 @Slf4j
@@ -52,15 +52,16 @@ public class ExportAiFiles {
             return;
         }
         attempt("지난 예측 오차 자료 닫기", () -> recorder.closeBefore(type, yesterday, today));
-        attempt("실패한 예측 오차 자료 다시 만들기", () -> retryForecastErrors(today, yesterday));
+        attempt("빠진 예측 오차 자료 만들기", () -> exportPastForecastErrors(today, yesterday));
         recorder.finish(type, yesterday, make(type, yesterday, forecastErrors::export), today);
     }
 
-    private void retryForecastErrors(LocalDate today, LocalDate yesterday) {
+    /** 실패한 날짜와, 그날 실행하지 못해 기록이 없는 날짜(E5)를 이른 것부터 만든다. */
+    private void exportPastForecastErrors(LocalDate today, LocalDate yesterday) {
         ExportType type = ExportType.FORECAST_ERROR;
-        for (LocalDate failed : recorder.findFailed(type, schedule.retryFrom(today), yesterday)) {
-            if (recorder.claimFailed(type, failed)) {
-                recorder.finishRetry(type, failed, make(type, failed, forecastErrors::export));
+        for (LocalDate past : recorder.findFailedOrMissing(type, schedule.pastFrom(today), yesterday)) {
+            if (recorder.claimPast(type, past)) {
+                recorder.finishPast(type, past, make(type, past, forecastErrors::export));
             }
         }
     }

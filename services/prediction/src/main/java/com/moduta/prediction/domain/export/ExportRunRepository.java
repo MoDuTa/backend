@@ -53,12 +53,15 @@ public class ExportRunRepository {
                 .list();
     }
 
-    /** 실패한 날짜. {@code from}은 포함하고 {@code until}은 뺀다. 이른 것부터 */
-    public List<LocalDate> findFailed(ExportType type, LocalDate from, LocalDate until) {
+    /** 실패했거나 기록이 없는 날짜. {@code from}은 포함하고 {@code until}은 뺀다. 이른 것부터 */
+    public List<LocalDate> findFailedOrMissing(ExportType type, LocalDate from, LocalDate until) {
         return jdbc.sql("""
-                SELECT target_date FROM export_run
-                WHERE export_type = :type AND target_date >= :from AND target_date < :until AND status = 'FAILED'
-                ORDER BY target_date
+                SELECT d.target_date
+                FROM (SELECT CAST(:from AS date) + i AS target_date
+                      FROM generate_series(0, CAST(:until AS date) - CAST(:from AS date) - 1) AS i) d
+                LEFT JOIN export_run r ON r.export_type = :type AND r.target_date = d.target_date
+                WHERE r.target_date IS NULL OR r.status = 'FAILED'
+                ORDER BY d.target_date
                 """)
                 .param("type", type.name())
                 .param("from", from)
