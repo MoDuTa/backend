@@ -578,7 +578,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **FK**: `config_id → source_config.config_id`, `submission_id → asset_submission.submission_id`
 - **유일 제약**: `uq_conversion_source (config_id, source_ref, as_of, mapping_version)`. 같은 판·같은 기준의 재시작 시 기존 결과를 찾는다. 참조는 불변 원본 버전을 포함한다(D-ITG-30·31).
 - `as_of`는 원천 자료의 기준 시각이다. 대여소 번호 정정의 승인과 적용은 [항목별 근거](#310-converted_field)에 기록한다. 변환 상태만으로 승인 여부를 판단하지 않는다.
-- **색인**: `ix_conversion_bundle (bundle_id, source_version)`으로 제출 전에도 결과를 찾는다. 제출과 연결할 수 있는 상태는 READY뿐이다. `ix_conversion_submission (submission_id)`. 접수 자료의 출처를 역추적한다(D-ITG-18).
+- **색인**: `ix_conversion_bundle (bundle_id, source_version)`으로 제출 전에도 결과를 찾는다. READY와 자전거만 남은 정정본의 NO_NEW는 접수 시 제출 번호를 연결한다. `ix_conversion_submission (submission_id)`. 접수 자료의 출처를 역추적한다(D-ITG-18).
 
 **값 목록**
 

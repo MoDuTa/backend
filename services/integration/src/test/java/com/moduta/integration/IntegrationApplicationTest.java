@@ -1957,7 +1957,8 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
     com.moduta.integration.application.ConvertStations conversion;
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"ok", "missing", "private", "other"})
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {"ok", "missing", "private", "other", "late", "pending", "both"})
     @DisplayName("F-ITG-06·13·15 지정 자료를 두 번 읽어도 완전한 신규 묶음만 한 번 접수한다")
     void publicInbox(String mode, @org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
         prepare();
@@ -1972,11 +1973,11 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
                 "stationId",
                 "0012",
                 "stationName",
-                "1. 역",
+                "대전전화국 앞",
                 "stationLatitude",
                 "37",
                 "stationLongitude",
-                "127",
+                "127.3016789012345",
                 "address",
                 "서울");
         var complete = new com.moduta.integration.application.PublicStations.Input(
@@ -1986,7 +1987,7 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
                 java.util.Map.of("districtCode", "11110", "adminDongCode", "1111010100", "rackCount", "20"),
                 false);
         var rows = new java.util.ArrayList<>(List.of(complete));
-        if (!"ok".equals(mode))
+        if (List.of("missing", "private", "other").contains(mode))
             rows.add(new com.moduta.integration.application.PublicStations.Input(
                     mode.equals("other") ? "3000000000" : "1100000000",
                     "SEOUL",
@@ -1999,11 +2000,65 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
         var notice = new com.moduta.integration.infra.PublicStationInbox.Notice(src, rows, dataset);
         java.nio.file.Files.writeString(
                 dir.resolve("bike.csv"),
-                "sourceBikeId,bikeType,devicePublicKey\nB1,일반,"
+                "\uFEFFsourceBikeId,bikeType,devicePublicKey\nB1,일반,"
                         + java.util.Base64.getEncoder().encodeToString(new byte[32]));
         java.nio.file.Files.write(dir.resolve("public.json"), json.writeValueAsBytes(notice));
         var inbox = new com.moduta.integration.infra.PublicStationInbox(
                 root.toString(), "001:11110:1111010100", conversion, assets, permission, json, jdbc);
+        var empty = new com.moduta.integration.infra.PublicStationInbox(
+                root.toString(), "", conversion, assets, permission, json, jdbc);
+        empty.poll();
+        assertThat(count("conversion")).isZero();
+        if (mode.equals("late")) {
+            var bikePath = dir.resolve("bike.csv");
+            var contents = java.nio.file.Files.readAllBytes(bikePath);
+            java.nio.file.Files.delete(bikePath);
+            inbox.poll();
+            assertThat(count("conversion")).isOne();
+            jdbc.sql(
+                            "insert into asset_identity(identity_id,source_system_id,asset_kind,legacy_asset_id,moduta_asset_id,valid_from,mapping_version,evidence_ref) values('registered','SYS','STATION','0012','station',now(),'V1','proof')")
+                    .update();
+            java.nio.file.Files.write(bikePath, contents);
+            inbox.poll();
+            assertThat(count("asset_submission")).isZero();
+            return;
+        }
+        if (mode.equals("pending") || mode.equals("both")) {
+            if (mode.equals("pending")) inbox.poll();
+            var next = java.nio.file.Files.createDirectories(root.resolve("001/assets/dataset/SEOUL/V2/B2"));
+            java.nio.file.Files.copy(dir.resolve("bike.csv"), next.resolve("bike.csv"));
+            var updated = json.createObjectNode();
+            updated.set(
+                    "source",
+                    json.valueToTree(new com.moduta.integration.application.ConvertStations.Source(
+                            "PUBLIC", "file-v2", "V2", "B2", src.observed().plusDays(1), "proof", "V1")));
+            updated.set(
+                    "dataset",
+                    json.valueToTree(new ReceiveAssets.Manifest(
+                            "001",
+                            "DATASET",
+                            "SEOUL",
+                            "SYS",
+                            "V1",
+                            "V1",
+                            "DATASET",
+                            "V2",
+                            "B2",
+                            manifest.expiresAt(),
+                            List.of())));
+            updated.set("rows", json.valueToTree(rows));
+            java.nio.file.Files.writeString(
+                    next.resolve("public.json"),
+                    json.writeValueAsString(updated).replace("대전전화국 앞", "변경명"));
+            inbox.poll();
+            assertThat(count("asset_submission")).isOne();
+            assertThat(count("conversion where submission_id is not null")).isOne();
+            assertThat(jdbc.sql("select bundle_id from asset_submission")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo(mode.equals("both") ? "B2" : "B1");
+            return;
+        }
         try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
             java.util.concurrent.Callable<Boolean> work = () -> {
                 inbox.poll();

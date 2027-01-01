@@ -1358,7 +1358,7 @@ ALTER TABLE conversion
     ADD CONSTRAINT fk_conversion_asset_submission FOREIGN KEY (submission_id)
         REFERENCES asset_submission (submission_id) ON DELETE RESTRICT,
     ADD CONSTRAINT ck_conversion_status CHECK (status IN ('READY', 'INCOMPLETE', 'REFERENCE', 'NO_NEW')),
-    ADD CONSTRAINT ck_conversion_link CHECK (status = 'READY' OR submission_id IS NULL),
+    ADD CONSTRAINT ck_conversion_link CHECK (status in ('READY','NO_NEW') OR submission_id IS NULL),
     ADD CONSTRAINT ck_conversion_source CHECK (bundle_id ~ '[^[:space:]]' AND source_version ~ '[^[:space:]]');
 CREATE INDEX ix_conversion_bundle ON conversion (bundle_id, source_version);
 CREATE INDEX ix_conversion_submission ON conversion (submission_id);

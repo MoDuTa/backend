@@ -40,7 +40,7 @@ public class PublicStationInbox {
             JsonMapper json,
             JdbcClient db) {
         this.root = Path.of(root).toAbsolutePath().normalize();
-        this.areas = Set.copyOf(Arrays.asList(areas.split(",")));
+        this.areas = areas.isBlank() ? Set.of() : Set.copyOf(Arrays.asList(areas.split(",")));
         this.convert = convert;
         this.receive = receive;
         this.permission = permission;
@@ -49,7 +49,7 @@ public class PublicStationInbox {
     }
 
     private static final Pattern PRIVATE =
-            Pattern.compile("(?i)@|01[016789][ .-]?[0-9]{3,4}[ .-]?[0-9]{4}|[0-9]{6}-[1-8][0-9]{6}|전화|연락처|성명|담당자");
+            Pattern.compile("(?i)@|01[016789][ .-]?[0-9]{3,4}[ .-]?[0-9]{4}|[0-9]{6}-[1-8][0-9]{6}");
     private static final Set<String> RAW = Set.of(
             "lcgvmnInstCd",
             "rntstnId",
@@ -76,19 +76,53 @@ public class PublicStationInbox {
         if (!Files.isDirectory(scope, LinkOption.NOFOLLOW_LINKS)
                 || !scope.toRealPath().startsWith(root.toRealPath())) return;
         try (var files = Files.find(scope, 4, (p, a) -> a.isRegularFile() && p.endsWith("public.json"))) {
-            files.forEach(p -> {
+            Map<List<String>, Map.Entry<Path, Notice>> latest = new HashMap<>();
+            Set<List<String>> ambiguous = new HashSet<>();
+            for (Path file : files.toList()) {
                 try {
-                    accept(p);
+                    if (Files.size(file) > 10000000) throw new IOException();
+                    var notice = json.readValue(Files.readAllBytes(file), Notice.class);
+                    var m = notice.dataset();
+                    var key = List.of(m.legacyOrgId(), m.sourceSystemId());
+                    var current = latest.get(key);
+                    var at = Objects.requireNonNull(notice.source().observed()).toInstant();
+                    if (current == null
+                            || at.isAfter(current.getValue().source().observed().toInstant())) {
+                        latest.put(key, Map.entry(file, notice));
+                        ambiguous.remove(key);
+                    } else if (at.equals(current.getValue().source().observed().toInstant())) ambiguous.add(key);
                 } catch (IOException | RuntimeException ex) {
-                    log.warn("공개 자료 확인 보류");
+                    warn(file, "목록 오류");
+                    return;
+                }
+            }
+            latest.forEach((key, item) -> {
+                if (ambiguous.contains(key)) {
+                    warn(item.getKey(), "기준 시각 중복");
+                    return;
+                }
+                try {
+                    accept(item.getKey(), item.getValue());
+                } catch (IOException | RuntimeException ex) {
+                    warn(item.getKey(), "자료 검증 또는 접수 실패");
                 }
             });
         }
     }
 
-    private void accept(Path file) throws IOException {
-        if (Files.size(file) > 10000000) throw new IOException();
-        Notice notice = json.readValue(Files.readAllBytes(file), Notice.class);
+    private void warn(Path file, String reason) {
+        String bundle =
+                file.getNameCount() > 1 ? file.getName(file.getNameCount() - 2).toString() : "";
+        log.warn(
+                "공개 자료 확인 보류 묶음={} 사유={}",
+                bundle.matches("[A-Za-z0-9_-]{1,40}")
+                                && !PRIVATE.matcher(bundle).find()
+                        ? bundle
+                        : "형식 오류",
+                reason);
+    }
+
+    private void accept(Path file, Notice notice) throws IOException {
         var m = notice.dataset();
         var src = notice.source();
         String region = permission.region();
@@ -116,41 +150,60 @@ public class PublicStationInbox {
             if (!RAW.containsAll(row.original().keySet())
                     || !allowed().containsAll(row.confirmed().keySet())) throw new IOException();
             for (var fields : List.of(row.original(), row.confirmed()))
-                for (String value : fields.values()) if (PRIVATE.matcher(value).find()) throw new IOException();
+                for (var entry : fields.entrySet()) {
+                    if (Set.of(
+                                            "latitude",
+                                            "longitude",
+                                            "lat",
+                                            "lot",
+                                            "stationLatitude",
+                                            "stationLongitude",
+                                            "x_pos",
+                                            "y_pos")
+                                    .contains(entry.getKey())
+                            && entry.getValue().matches("-?[0-9]+[.][0-9]+")) continue;
+                    if (PRIVATE.matcher(entry.getValue()).find()) throw new IOException();
+                }
         }
         if (db.sql(
                         "select exists(select from asset_submission where legacy_org_id=? and kind='DATASET' and bundle_id=? and source_version=?)")
                 .params(m.legacyOrgId(), m.bundleId(), m.sourceVersion())
                 .query(Boolean.class)
                 .single()) return;
-        if (permission.refresh() < 0) return;
+        if (areas.isEmpty()) {
+            warn(file, "행정구역 미설정");
+            return;
+        }
+        if (permission.refresh() < 0 || receive.pendingDataset(m)) {
+            warn(file, "등록 조건 미충족");
+            return;
+        }
         var result = convert.execute(src, notice.rows(), areas);
-        if (result.status().equals("INCOMPLETE")) return;
+        if (result.status().equals("INCOMPLETE")) {
+            warn(file, "보완 필요");
+            return;
+        }
         int stations = (int) result.output().decisions().stream()
                 .filter(d -> d.state().equals("READY"))
                 .count();
         Path bike = file.resolveSibling("bike.csv");
-        if (!Files.isRegularFile(bike, LinkOption.NOFOLLOW_LINKS) || Files.size(bike) > 10000000) return;
+        if (!Files.isRegularFile(bike, LinkOption.NOFOLLOW_LINKS) || Files.size(bike) > 10000000) {
+            warn(file, "자전거 파일 없음 또는 크기 초과");
+            return;
+        }
         byte[] bikes = Files.readAllBytes(bike);
         String bikeText = new String(bikes, StandardCharsets.UTF_8);
+        int count = Math.toIntExact(bikeText.lines().count() - 1);
         if (PRIVATE.matcher(bikeText).find()
-                || !bikeText.lines().findFirst().orElse("").equals("sourceBikeId,bikeType,devicePublicKey")) return;
-        int count = Math.toIntExact(
-                new String(bikes, StandardCharsets.UTF_8).lines().count() - 1);
-        if (count == 0) {
-            if (!new String(bikes, StandardCharsets.UTF_8).strip().equals("sourceBikeId,bikeType,devicePublicKey"))
-                return;
-            if (stations == 0) return;
-        } else {
-            var report = AssetCsv.validate(bikes, "BIKE", region, areas, count);
-            if (!report.problems().isEmpty()) return;
-            var known = db.sql(
-                            "select legacy_asset_id from asset_identity where source_system_id=? and asset_kind='BIKE' and valid_from<=now() and (valid_until is null or valid_until>now())")
-                    .param(m.sourceSystemId())
-                    .query(String.class)
-                    .set();
-            if (report.rows().stream().anyMatch(r -> known.contains(r.key()))) return;
+                || !(count == 0
+                        ? emptyBikeHeader(bikeText)
+                        : AssetCsv.validate(bikes, "BIKE", region, areas, count)
+                                .problems()
+                                .isEmpty())) {
+            warn(file, "자전거 파일 오류");
+            return;
         }
+        if (count == 0 && stations == 0) return;
         String header = String.join(",", AssetCsv.STATION) + ",operatingHours,closedDays\r\n";
         byte[] csv = (stations == 0 ? header : result.output().csv()).getBytes(StandardCharsets.UTF_8);
         var manifest = new ReceiveAssets.Manifest(
@@ -184,7 +237,15 @@ public class PublicStationInbox {
                     || Files.size(target) != csv.length
                     || !Arrays.equals(csv, Files.readAllBytes(target))) throw new IOException();
         }
-        if (!receive.waiting(manifest)) receive.execute(manifest, prefix);
+        if (!receive.waiting(manifest)) receive.acceptPublic(manifest, prefix, result);
+    }
+
+    private static boolean emptyBikeHeader(String text) {
+        var names =
+                Arrays.asList(text.replaceFirst("^\uFEFF", "").stripTrailing().split(",", -1));
+        return names.containsAll(List.of("sourceBikeId", "bikeType", "devicePublicKey"))
+                && new HashSet<>(names).size() == names.size()
+                && names.stream().noneMatch(String::isBlank);
     }
 
     private static Set<String> allowed() {
