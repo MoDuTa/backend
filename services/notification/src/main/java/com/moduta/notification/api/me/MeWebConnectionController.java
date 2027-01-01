@@ -36,9 +36,12 @@ public class MeWebConnectionController {
     public void poll(CurrentUser user, @PathVariable String connectionId, HttpServletResponse response)
             throws IOException {
         var result = connections.execute(mapper.toCommand(user, connectionId));
+        byte[] body = json.writeValueAsBytes(ApiResponse.of(mapper.polled(result)));
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.getOutputStream().write(json.writeValueAsBytes(ApiResponse.of(mapper.polled(result))));
+        // 접수 기록이 늦어져도 클라이언트가 응답 끝을 알 수 있게 한다.
+        response.setContentLength(body.length);
+        response.getOutputStream().write(body);
         response.flushBuffer();
         if (result.getPopups().isEmpty()) return;
         try {
