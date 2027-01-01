@@ -952,7 +952,7 @@ notification은 `/internal` API를 제공하지 않는다. 알림 요청은 모�
 **대상 제공 협의안** · 게시 시각 기준으로 지역 Rental이 대여 중 시민, Billing이 해당 이용권 보유자, Account가 소속 기사, FieldOps가 지정 작업 배정 기사를 회신한다. 대상이 없으면 빈 묶음을 명시하고 같은 계정은 한 번만 저장한다. 발행 서비스별 회신 번호와 범위를 협의한다.
 
 - (안) 첫 요청은 중복 지역·역할·서비스를 한 번만 센다. 시민은 지정한 서비스별로 `RENTAL`의 `RIDING`과 `BILLING`의 `PASS_HOLDER`, 기사는 `ACCOUNT`의 `AFFILIATED`로 요청한다. 지정 작업 번호가 없는 API-NTF-13에서 FieldOps에 전체 작업을 요청하지 않는다.
-- (안) 지역 배열을 생략하면 중요 공지를 거절하고, 빈 배열은 전국으로 보아 `scopeKey`의 지역 부분을 `ALL`로 둔다. 전국 Rental 요청을 지역별로 나누는 주체는 협의가 필요하다. 지역 서비스가 다른 지역이나 전국 요청을 직접 처리하지 않는다.
+- (안) 지역 배열을 생략하면 중요 공지를 거절하고, 빈 배열은 전국으로 보아 `scopeKey`의 지역 부분을 `ALL`로 둔다. 전국 Rental은 지역마다 0명과 누락을 확인하도록 notification이 나누는 안이다(#796). 게시 당시 지역 목록의 출처를 합의하기 전에는 이 범위만 저장하고 최초·복구 요청과 회신 처리를 보류한다. `isPersonalSendStarted`는 대상 수집 절차를 시작했다는 뜻이며 모든 제공처에 요청을 보냈다는 뜻은 아니다. 중앙 Billing·Account의 전국 범위는 유지한다.
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
@@ -1175,6 +1175,14 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | [EV-ACC-08 청구 운영 담당자 계정 상태 변경](../account/Account_API명세서.md#ev-acc-08) | account | `central.account.billing-operator-status-changed` | `accountId`, `status`(`ACTIVE`·`STOPPED`), `stateVersion`. `changedAt`은 기록에만 | `billing_operator.state_version`. 계정마다 더 큰 `stateVersion`만 반영. 같은 버전에 다른 `status`가 오면 `is_conflicted`로 두고 팝업을 막음 | F-NTF-03 알림 저장 및 전송 1단계. 개인 알림을 만들지 않음. `STOPPED`이거나 더 큰 버전이면 이전 버전의 남은 팝업을 끝냄. 재개가 먼저 와도 이전 배정을 되살리지 않음. billing이 하루 한 번 대조해 해제한 배정은 EV-BIL-03으로 받는다. 해제로 계정 상태를 추정하지 않는다. notification은 API-ACC-64를 부르지 않음 |
 | [EV-POL-04 공지 요청](../policy/Policy_API명세서.md#ev-pol-04) | policy | `central.policy.notice-requested` | `reservationId`, `versionId`, `changeNo`, `noticeAction`, `documentType`, `tenantId`, `tenantName`, `previousVersionId`, `effectiveAt`, `changeKind`, `summary`, `documentRef`, `removeReason` | `policy_receipt`의 PK(`reservationId`·`versionId`·`changeNo`·`noticeAction`)와 `uq_policy_receipt_step`. 예약마다 더 큰 `changeNo`만 반영. 과거 요청은 `IGNORED` | F-NTF-06 약관·정책 변경 공지 자동 게시·내림. 끝나면 EV-NTF-01로 회신. 회신이 없으면 policy가 같은 업무 키에 새 `eventId`로 다시 보냄 |
 | 중요 공지 대상 묶음(EV-NTF-02의 회신. 번호 미정, 안) | 대상을 가진 서비스(rental, billing 등) | (미정) | 공지 번호, 제공 범위 키, 묶음 번호, 전체 묶음 수, 대상 계정 번호 목록, 0명 회신 여부 | `audience_batch`의 PK(공지·제공 서비스·범위·묶음 번호)와 `payload_hash`. 계정은 `audience_member`의 PK(공지·계정)로 한 번만 | F-NTF-05 공지 게시·열람·삭제 P1. 확인한 묶음부터 F-NTF-03으로 보냄. 빠진 묶음은 EV-NTF-02 `RECOVERY`로 다시 요청 |
+
+**중요 공지 대상 묶음 수신 시험안** · F-NTF-05 공지 게시·열람·삭제 P1, F-NTF-03 알림 저장 및 전송. 제공자 계약과 운영 구독은 미정이다. 아래 번호는 합성 시험용 제안이며 [Rental 7장](../rental/Rent_API명세서.md)·[Billing 7장](../billing/Billing_API명세서.md)과 Account에서 각각 확정해야 한다. 작업을 지정할 수 없는 게시 요청에는 FieldOps를 포함하지 않는다.
+
+- `local` 또는 `test` 프로필과 `moduta.notification.audience.synthetic-enabled=true`를 함께 쓰는 격리 환경에서만 회신 구독과 복구를 켠다. Rental은 `moduta.tenants`로 지역 토픽을 지정한다. 실제 연동 전에는 제공자별 발행 권한과 대상 보관·재현 기간도 맞춘다.
+- 제안 번호와 토픽은 `EV-RNT-14` / `{지자체 번호}.rental.notice-audience-replied`, `EV-BIL-04` / `central.billing.notice-audience-replied`, `EV-ACC-15` / `central.account.notice-audience-replied`다. 키는 `noticeId`, 판은 1이다. 봉투와 본문의 `tenantId`(전국은 명시적 null), `sourceService`, `noticeId`, `postedAt`, `scopeKey`, `role`을 4.2의 요청과 대조한다. 지역 토픽의 번호도 같아야 한다.
+- 게시 당시 대상은 제공자가 판정한다. 과거 이용자·게시 후 가입자를 제외하고 시작 전 이용권 포함 여부는 #796에서 정한다. `accountIds`는 계정 UUIDv7 배열이다. 한 트랜잭션의 처리량과 복구 요청 크기를 제한하려고 묶음당 1~500명, 전체 `batchTotal`은 1~10,000, `batchNo`는 1부터 전체 수까지로 제안한다. `empty`는 필수다. 일반 묶음은 `empty=false`, 0명만 `empty=true`, 두 수 모두 0, 빈 배열로 답한다.
+- 계정 목록은 순서와 중복을 빼고 비교한다. 같은 번호의 대상 또는 전체 수가 달라지면 최초 기록을 유지하고 충돌 회신을 실패 처리한다. 확인한 계정부터 공지별로 한 번만 저장한다. 같은 계정이 여러 지역에 속하면 첫 회신의 지역을 남긴다.
+- 순서가 뒤바뀐 정상 회신을 기다리기 위해 게시·새 묶음 커밋 후 공지별로 한 번, 재기동 시에도 미완료 공지를 점검한다(안). 대기는 1분과 남은 시간 절반 중 짧은 쪽으로 하고, DB 오류로 요청을 저장하지 못하면 1초·5초·30초 간격으로 기한과 상태를 다시 확인한다. 무응답은 `CHECK`, 일부 수신은 빠진 번호만 `RECOVERY`로 보낸다. 같은 범위·같은 누락 목록은 아웃박스에 이미 있으면 다시 넣지 않는다. 제공자는 게시 당시 명단으로 답한다. 응답 지연과 재요청 횟수는 협의가 필요하다.
 
 **EV-POL-04의 필드를 두는 곳**
 
