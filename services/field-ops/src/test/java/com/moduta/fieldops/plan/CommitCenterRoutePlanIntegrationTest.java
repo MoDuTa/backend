@@ -1,0 +1,443 @@
+package com.moduta.fieldops.plan;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.common.testsupport.IntegrationTest;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.BikeReportInfo;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.CommitCommand;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.CommitStatus;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.StationWorkKey;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.DroppedTask;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.ValidatedDriverRoute;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.ValidatedTask;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.ValidatedVisit;
+import com.moduta.fieldops.application.port.RouteSolver.PlaceType;
+import com.moduta.fieldops.application.port.RouteSolver.TaskWorkType;
+import java.sql.Types;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/** F-FOP-09 흐름 5, D-FOP-35, EV-FOP-03: 센터 노선 확정 저장·동시성 보호·변경 알림 아웃박스 통합 테스트. */
+@IntegrationTest
+@SpringBootTest
+class CommitCenterRoutePlanIntegrationTest {
+    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
+    private static final String CENTER_A = "0193d4e7-1da0-7fa4-a501-f4c7b1632051";
+    private static final String S1 = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632001";
+    private static final String S2 = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632002";
+    private static final String S3 = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632003";
+    private static final String DRIVER_1 = "0193d4e7-1da0-7fa4-a501-f4c7b1632061";
+    private static final String DRIVER_2 = "0193d4e7-1da0-7fa4-a501-f4c7b1632062";
+    private static final String SESSION_1 = "0193d4e7-1da0-7fa4-a501-f4c7b1632071";
+    private static final String SESSION_2 = "0193d4e7-1da0-7fa4-a501-f4c7b1632072";
+
+    @Autowired
+    CommitCenterRoutePlan commitCenterRoutePlan;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    DatabaseTime dbTime;
+
+    @BeforeEach
+    void setUp() {
+        for (String table : List.of(
+                "outbox_event",
+                "tenant_snapshot",
+                "task_assignment_change",
+                "not_found_report",
+                "scan",
+                "skip_cooldown",
+                "task_bike",
+                "visit_task",
+                "visit",
+                "driver_session",
+                "driver",
+                "center_state",
+                "station_copy",
+                "center_copy")) {
+            jdbc.sql("delete from " + table).update();
+        }
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        jdbc.sql("""
+                insert into center_copy(center_id, center_name, address, latitude, longitude, use_status, center_version)
+                values (:id, 'A센터', '서울시 중구', 37.5000000, 127.0000000, 'ENABLED', 1)
+                """).param("id", CENTER_A).update();
+        insertStation(S1, 37.501, 127.0);
+        insertStation(S2, 37.502, 127.0);
+        insertStation(S3, 37.503, 127.0);
+        insertDriver(DRIVER_1, SESSION_1, now);
+        insertDriver(DRIVER_2, SESSION_2, now);
+    }
+
+    @Test
+    @DisplayName("F-FOP-09 흐름 5: 첫 배정(assign_seq=0, 알림 없음) 후 수량·목적지 변경 시 task_assignment_change와 EV-FOP-03 아웃박스를 기록한다")
+    void commitsFirstPlanThenRecordsQuantityAndDestinationAlerts() {
+        OffsetDateTime eta = dbTime.now().atOffset(KST).plusMinutes(10);
+
+        // 1) 첫 배정: S1 정상 수거 5대 + 고장 회수 1대, S3 미배정(CAPACITY)
+        var first = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                0L,
+                Map.of(DRIVER_1, SESSION_1),
+                Map.of(),
+                Map.of(S1, "AI_TARGET", S3, "LEGACY_RULE"),
+                Map.of("001-000101", new BikeReportInfo("rpt-1", "브레이크 고장")),
+                List.of(new ValidatedDriverRoute(
+                        DRIVER_1,
+                        List.of(new ValidatedVisit(
+                                PlaceType.STATION,
+                                S1,
+                                eta,
+                                false,
+                                List.of(
+                                        new ValidatedTask("n1", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()),
+                                        new ValidatedTask(
+                                                "n2", TaskWorkType.BROKEN_RECOVER, 1, 2, List.of("001-000101"))))))),
+                List.of(new DroppedTask("d1", S3, TaskWorkType.NORMAL_DEPLOY, 5, 3, "CAPACITY"))));
+
+        assertThat(first.status()).isEqualTo(CommitStatus.COMMITTED);
+        assertThat(first.planVersion()).isEqualTo(1L);
+        assertThat(first.assignedVisitCount()).isEqualTo(1);
+        assertThat(first.unassignedQty()).isEqualTo(5);
+        assertThat(first.alertCount()).isZero();
+        assertThat(count("outbox_event")).isZero();
+        assertThat(count("task_bike")).isEqualTo(1);
+
+        // 미배정 작업은 ERD 허용 코드(CAPACITY)로 저장됨
+        String storedReason = jdbc.sql(
+                        "select unassigned_reason from visit_task where station_id = ? and visit_id is null")
+                .param(S3)
+                .query(String.class)
+                .single();
+        assertThat(storedReason).isEqualTo("CAPACITY");
+
+        // 2) 수량 변경: S1 정상 수거 5대 -> 8대 (QUANTITY, FOP_QUANTITY_CHANGED 발행), 1회차 S3 미배정은 필요 해소로 CANCELED 정리
+        var qtyChanged = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                1L,
+                Map.of(DRIVER_1, SESSION_1),
+                Map.of(
+                        new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 5,
+                        new StationWorkKey(S1, TaskWorkType.BROKEN_RECOVER), 1),
+                Map.of(S1, "AI_TARGET"),
+                Map.of(),
+                List.of(new ValidatedDriverRoute(
+                        DRIVER_1,
+                        List.of(new ValidatedVisit(
+                                PlaceType.STATION,
+                                S1,
+                                eta.plusMinutes(2),
+                                false,
+                                List.of(
+                                        new ValidatedTask("n1", TaskWorkType.NORMAL_COLLECT, 8, 3, List.of()),
+                                        new ValidatedTask(
+                                                "n2", TaskWorkType.BROKEN_RECOVER, 1, 2, List.of("001-000101"))))))),
+                List.of()));
+
+        assertThat(qtyChanged.status()).isEqualTo(CommitStatus.COMMITTED);
+        assertThat(qtyChanged.planVersion()).isEqualTo(2L);
+        assertThat(qtyChanged.alertCount()).isEqualTo(1);
+        assertThat(count("task_assignment_change")).isEqualTo(1);
+        assertThat(count("outbox_event")).isEqualTo(1);
+        String qtyAlertType = jdbc.sql("select payload->>'alertType' from outbox_event")
+                .query(String.class)
+                .single();
+        assertThat(qtyAlertType).isEqualTo("FOP_QUANTITY_CHANGED");
+        String staleS3Status = jdbc.sql("select status from visit_task where station_id = ? and visit_id is null")
+                .param(S3)
+                .query(String.class)
+                .single();
+        assertThat(staleS3Status).isEqualTo("CANCELED");
+
+        // 3) 목적지 변경: S1 -> S2 (DESTINATION, FOP_DESTINATION_CHANGED 발행, 기존 task_bike RELEASED)
+        var destChanged = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                2L,
+                Map.of(DRIVER_1, SESSION_1),
+                Map.of(
+                        new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 8,
+                        new StationWorkKey(S1, TaskWorkType.BROKEN_RECOVER), 1),
+                Map.of(S2, "AI_TARGET"),
+                Map.of(),
+                List.of(new ValidatedDriverRoute(
+                        DRIVER_1,
+                        List.of(new ValidatedVisit(
+                                PlaceType.STATION,
+                                S2,
+                                eta.plusMinutes(5),
+                                false,
+                                List.of(new ValidatedTask("n3", TaskWorkType.NORMAL_COLLECT, 5, 1, List.of())))))),
+                List.of()));
+
+        assertThat(destChanged.status()).isEqualTo(CommitStatus.COMMITTED);
+        assertThat(destChanged.planVersion()).isEqualTo(3L);
+        assertThat(destChanged.alertCount()).isEqualTo(2); // S1 정상 + S1 고장 2건 목적지 변경
+        String bikeStatus = jdbc.sql("select status from task_bike where bike_no = '001-000101'")
+                .query(String.class)
+                .single();
+        assertThat(bikeStatus).isEqualTo("RELEASED");
+        long destAlertCount = jdbc.sql(
+                        "select count(*) from outbox_event where payload->>'alertType' = 'FOP_DESTINATION_CHANGED'")
+                .query(Long.class)
+                .single();
+        assertThat(destAlertCount).isEqualTo(2L);
+    }
+
+    @Test
+    @DisplayName("F-FOP-09 E3, D-FOP-35: 계획 버전 충돌, WORKING 방문, PROCESSING 스캔, 잔량 P 변동 대여소를 보호한다")
+    void protectsVersionConflictWorkingProcessingScanAndChangedPending() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+
+        // 1) 건너뛰기로 풀린 미배정 작업(COOLDOWN)을 DRIVER_2에게 재배정 시 cause='SKIP' 기록
+        jdbc.sql("""
+                insert into visit_task(
+                    task_id, center_id, station_id, work_type, visit_id, status,
+                    assigned_qty, done_qty, priority, applied_rule, origin, assign_seq, unassigned_reason
+                )
+                values ('t-skip', :center, :station, 'NORMAL_COLLECT', null, 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 1, 'COOLDOWN')
+                """).param("center", CENTER_A).param("station", S3).update();
+
+        // DRIVER_1에게 WORKING 방문(S1)과 PROCESSING 스캔이 걸린 PLANNED 방문(S2) 배치
+        jdbc.sql("""
+                insert into visit(
+                    visit_id, driver_id, session_id, center_id, place_type, station_id,
+                    visit_seq, status, origin, is_arrival_protected, eta_at, plan_version, started_at
+                )
+                values ('v-working', :driver, :session, :center, 'STATION', :station, 1, 'WORKING', 'AUTO', true, :now, 0, :now)
+                """)
+                .param("driver", DRIVER_1)
+                .param("session", SESSION_1)
+                .param("center", CENTER_A)
+                .param("station", S1)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+
+        jdbc.sql("""
+                insert into visit(
+                    visit_id, driver_id, session_id, center_id, place_type, station_id,
+                    visit_seq, status, origin, is_arrival_protected, eta_at, plan_version
+                )
+                values ('v-scan-lock', :driver, :session, :center, 'STATION', :station, 2, 'PLANNED', 'AUTO', false, :now, 0)
+                """)
+                .param("driver", DRIVER_1)
+                .param("session", SESSION_1)
+                .param("center", CENTER_A)
+                .param("station", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+
+        jdbc.sql("""
+                insert into scan(
+                    scan_id, driver_id, session_id, bike_no, scan_type, status, visit_id, station_id, scanned_at
+                )
+                values ('scan-1', :driver, :session, '001-000201', 'NORMAL_COLLECT', 'PROCESSING', 'v-scan-lock', :station, :now)
+                """)
+                .param("driver", DRIVER_1)
+                .param("session", SESSION_1)
+                .param("station", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+
+        // 잘못된 plan_version(99) -> VERSION_CONFLICT, DB 변경 없음
+        var conflict = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                99L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(),
+                Map.of(),
+                Map.of(),
+                List.of(),
+                List.of()));
+        assertThat(conflict.status()).isEqualTo(CommitStatus.VERSION_CONFLICT);
+        assertThat(conflict.planVersion()).isZero();
+
+        // 정상 버전(0) 커밋: S1(WORKING), S2(PROCESSING 스캔)은 그대로 유지되고, DRIVER_2에게 S3(SKIP 재배정) 배정
+        var committed = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                0L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 99), // P 불일치 -> S1 보존 목록 포함
+                Map.of(S3, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(DRIVER_1, List.of()),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S3,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "n-skip", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of())))))),
+                List.of()));
+
+        assertThat(committed.status()).isEqualTo(CommitStatus.COMMITTED);
+        assertThat(committed.preservedStations()).contains(S1);
+        assertThat(jdbc.sql("select status from visit where visit_id = 'v-working'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("WORKING");
+        assertThat(jdbc.sql("select status from visit where visit_id = 'v-scan-lock'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PLANNED");
+        String skipCause = jdbc.sql("select cause from task_assignment_change where task_id = 't-skip'")
+                .query(String.class)
+                .single();
+        assertThat(skipCause).isEqualTo("SKIP");
+    }
+
+    @Test
+    @DisplayName("F-FOP-09 흐름 5: 기사 간 고장 자전거 인계, 자전거 목록 축소 RELEASED, 세션 종료·지자체 비활성 차단을 검증한다")
+    void handlesBrokenBikeHandoffShrinkageEndedSessionAndTenantStatus() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+
+        // 1) DRIVER_2가 S1 고장 회수 2대(001-000301, 001-000302) 배정
+        var round1 = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                0L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(),
+                Map.of(),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(DRIVER_1, List.of()),
+                        new ValidatedDriverRoute(
+                                DRIVER_2,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S1,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "b-init",
+                                                TaskWorkType.BROKEN_RECOVER,
+                                                2,
+                                                2,
+                                                List.of("001-000301", "001-000302"))))))),
+                List.of()));
+        assertThat(round1.status()).isEqualTo(CommitStatus.COMMITTED);
+
+        // 2) 루프 순서 역전(DRIVER_1 먼저, DRIVER_2 뒤): 001-000301을 DRIVER_1로 인계하고 001-000302는 축소 제거
+        var round2 = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                1L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(new StationWorkKey(S1, TaskWorkType.BROKEN_RECOVER), 2),
+                Map.of(),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S1,
+                                        now.plusMinutes(10),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "b-handoff",
+                                                TaskWorkType.BROKEN_RECOVER,
+                                                1,
+                                                2,
+                                                List.of("001-000301")))))),
+                        new ValidatedDriverRoute(DRIVER_2, List.of())),
+                List.of()));
+        assertThat(round2.status()).isEqualTo(CommitStatus.COMMITTED);
+        long pending301 = jdbc.sql("select count(*) from task_bike where bike_no = '001-000301' and status = 'PENDING'")
+                .query(Long.class)
+                .single();
+        long pending302 = jdbc.sql("select count(*) from task_bike where bike_no = '001-000302' and status = 'PENDING'")
+                .query(Long.class)
+                .single();
+        assertThat(pending301).isEqualTo(1L);
+        assertThat(pending302).isZero();
+
+        // 3) 계산 중 DRIVER_2 세션 종료 -> DRIVER_2에게 고아 PLANNED 방문을 생성하지 않음
+        jdbc.sql("update driver set active_session_id = null where driver_id = ?")
+                .param(DRIVER_2)
+                .update();
+        var round3 = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                2L,
+                Map.of(DRIVER_2, SESSION_2),
+                Map.of(new StationWorkKey(S1, TaskWorkType.BROKEN_RECOVER), 1),
+                Map.of(),
+                Map.of(),
+                List.of(new ValidatedDriverRoute(
+                        DRIVER_2,
+                        List.of(new ValidatedVisit(
+                                PlaceType.STATION,
+                                S2,
+                                now.plusMinutes(15),
+                                false,
+                                List.of(new ValidatedTask("n-ended", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of())))))),
+                List.of()));
+        assertThat(round3.status()).isEqualTo(CommitStatus.COMMITTED);
+        assertThat(round3.assignedVisitCount()).isZero();
+
+        // 4) 지자체 운영 종료(ENDED) 상태 -> TENANT_NOT_OPERATING 반환, plan_version 미변경
+        jdbc.sql("""
+                insert into tenant_snapshot(
+                    singleton_id, current_status, applied_no, applied_at, latest_change_no, history_checked_no
+                )
+                values (1, 'ENDED', 1, :now, 1, 1)
+                on conflict (singleton_id) do update set current_status = 'ENDED'
+                """).param("now", now, Types.TIMESTAMP_WITH_TIMEZONE).update();
+        var blocked = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A, 3L, Map.of(DRIVER_1, SESSION_1), Map.of(), Map.of(), Map.of(), List.of(), List.of()));
+        assertThat(blocked.status()).isEqualTo(CommitStatus.TENANT_NOT_OPERATING);
+        assertThat(blocked.planVersion()).isEqualTo(3L);
+    }
+
+    private void insertStation(String stationId, double lat, double lon) {
+        jdbc.sql("""
+                insert into station_copy(
+                    station_id, district_code, admin_dong_code, latitude, longitude,
+                    rack_count, status, station_version, center_id
+                )
+                values (:id, '11140', '1114055000', :lat, :lon, 20, 'OPERATING', 1, :center)
+                """)
+                .param("id", stationId)
+                .param("lat", lat)
+                .param("lon", lon)
+                .param("center", CENTER_A)
+                .update();
+    }
+
+    private void insertDriver(String driverId, String sessionId, OffsetDateTime now) {
+        jdbc.sql("""
+                insert into driver(driver_id, driver_name, account_status, account_version, center_id, active_session_id)
+                values (:id, '테스트기사', 'ACTIVE', 1, :center, :session)
+                """)
+                .param("id", driverId)
+                .param("center", CENTER_A)
+                .param("session", sessionId)
+                .update();
+        jdbc.sql("""
+                insert into driver_session(session_id, driver_id, center_id, status, started_at)
+                values (:session, :driver, :center, 'ACTIVE', :now)
+                """)
+                .param("session", sessionId)
+                .param("driver", driverId)
+                .param("center", CENTER_A)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+    }
+
+    private long count(String table) {
+        return jdbc.sql("select count(*) from " + table).query(Long.class).single();
+    }
+}
