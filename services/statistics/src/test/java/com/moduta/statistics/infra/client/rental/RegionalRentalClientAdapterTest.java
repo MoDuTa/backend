@@ -219,4 +219,100 @@ class RegionalRentalClientAdapterTest {
         assertThat(ok.body().items().get(0).rentalId()).isEqualTo("001-r9");
         assertThat(ok.body().items().get(0).originalStartDate()).isEqualTo(LocalDate.of(2026, 12, 15));
     }
+
+    @Test
+    @DisplayName("API-RNT-41(D-STT-22): 탈퇴 회원의 userId=null은 RECOUNT·CORRECTED에서 허용하고, 빈 문자열·숫자·필수값 누락은 FAILED로 거절한다")
+    void allowsNullUserIdAndRejectsInvalidUserIdOrMissingRequiredFields() {
+        wireMock.stubFor(get(urlEqualTo("/internal/rental/daily-rentals?usage=RECOUNT&date=2026-12-18&size=1000"))
+                .withHeader("X-Tenant-ID", equalTo("001"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": {
+                                    "tenantId": "001",
+                                    "totalCount": 1,
+                                    "isReconClosed": false,
+                                    "reconClosedDate": null,
+                                    "items": [
+                                      {
+                                        "rentalId": "001-w1",
+                                        "userId": null,
+                                        "startedAt": "2026-12-18T14:00:00+09:00",
+                                        "isNoCharge": false,
+                                        "isCorrection": false
+                                      }
+                                    ]
+                                  },
+                                  "page": { "nextCursor": null, "size": 1000 }
+                                }
+                                """)));
+
+        FetchResult<DailyRentalsPage> nullUserOk =
+                adapter.fetchDailyRentals("001", "RECOUNT", LocalDate.of(2026, 12, 18), null, 1000);
+        assertThat(nullUserOk.isOk()).isTrue();
+        assertThat(nullUserOk.body().items()).hasSize(1);
+        assertThat(nullUserOk.body().items().get(0).userId()).isNull();
+
+        // userId가 빈 문자열이면 FAILED
+        wireMock.stubFor(get(urlEqualTo("/internal/rental/daily-rentals?usage=CORRECTED&date=2026-12-18&size=1000"))
+                .withHeader("X-Tenant-ID", equalTo("002"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": {
+                                    "tenantId": "002",
+                                    "totalCount": 1,
+                                    "isReconClosed": false,
+                                    "reconClosedDate": null,
+                                    "items": [
+                                      {
+                                        "rentalId": "002-w1",
+                                        "userId": "",
+                                        "startedAt": "2026-12-18T14:00:00+09:00",
+                                        "isNoCharge": false,
+                                        "isCorrection": true
+                                      }
+                                    ]
+                                  },
+                                  "page": { "nextCursor": null, "size": 1000 }
+                                }
+                                """)));
+        assertThat(adapter.fetchDailyRentals("002", "CORRECTED", LocalDate.of(2026, 12, 18), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.FAILED);
+
+        // rentalId 또는 startedAt 누락이면 FAILED
+        wireMock.stubFor(get(urlEqualTo("/internal/rental/daily-rentals?usage=RECOUNT&date=2026-12-18&size=1000"))
+                .withHeader("X-Tenant-ID", equalTo("003"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("""
+                                {
+                                  "data": {
+                                    "tenantId": "003",
+                                    "totalCount": 1,
+                                    "isReconClosed": false,
+                                    "reconClosedDate": null,
+                                    "items": [
+                                      {
+                                        "rentalId": "003-w1",
+                                        "userId": null,
+                                        "startedAt": null,
+                                        "isNoCharge": false,
+                                        "isCorrection": false
+                                      }
+                                    ]
+                                  },
+                                  "page": { "nextCursor": null, "size": 1000 }
+                                }
+                                """)));
+        assertThat(adapter.fetchDailyRentals("003", "RECOUNT", LocalDate.of(2026, 12, 18), null, 1000)
+                        .status())
+                .isEqualTo(FetchStatus.FAILED);
+    }
 }

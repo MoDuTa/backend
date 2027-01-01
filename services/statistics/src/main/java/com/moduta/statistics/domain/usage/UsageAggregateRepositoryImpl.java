@@ -309,6 +309,21 @@ class UsageAggregateRepositoryImpl implements UsageAggregateRepository {
     }
 
     @Override
+    public List<byte[]> findDailyUsersOrdered(String tenantId, LocalDate useDate) {
+        return jdbc.sql("""
+                SELECT anon_key
+                  FROM daily_user
+                 WHERE tenant_id = :tenantId
+                   AND use_date = :useDate
+                 ORDER BY anon_key ASC
+                """)
+                .param("tenantId", tenantId)
+                .param("useDate", Date.valueOf(useDate))
+                .query((rs, rowNum) -> rs.getBytes("anon_key"))
+                .list();
+    }
+
+    @Override
     public void deleteDailyUsersForDate(String tenantId, LocalDate useDate) {
         jdbc.sql("""
                 DELETE FROM daily_user
