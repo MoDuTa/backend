@@ -2,9 +2,12 @@ package com.moduta.rental.regional.application.field;
 
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.bike.BikeLocks;
+import com.moduta.rental.regional.application.bike.InspectionRequests;
 import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.field.dto.ApplyFieldFaultCommand;
 import com.moduta.rental.regional.application.field.dto.ApplyFieldFaultResult;
+import com.moduta.rental.regional.application.request.FirstResults;
+import com.moduta.rental.regional.application.request.ResultCodes;
 import com.moduta.rental.regional.domain.request.ExternalRequest;
 import com.moduta.rental.regional.domain.request.ExternalRequestType;
 import com.moduta.rental.regional.domain.request.RejectCode;

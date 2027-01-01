@@ -6,6 +6,8 @@ public enum OpsCaseTarget {
     ORDER,
     /** 미납 결제 요청 */
     ARREARS_PAYMENT,
+    /** 이용권 환불 시도. 대상 번호는 환불 시도 번호다 */
+    PASS_REFUND,
     /** 차액 환불 시도. 대상 번호는 환불 사유 번호다 */
     DIFF_REFUND,
     /** 받은 확정 차수. 대상 번호는 {@code 대여 번호:차수}다 */

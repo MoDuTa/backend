@@ -2,6 +2,7 @@ package com.moduta.rental.regional.application.fee;
 
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.port.FeeEventPort;
+import com.moduta.rental.regional.application.schedule.StepFailures;
 import com.moduta.rental.regional.domain.rental.DueFee;
 import com.moduta.rental.regional.domain.rental.RentalFeeRepository;
 import com.moduta.rental.regional.domain.rental.UnsettledFeeRepository;

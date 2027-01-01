@@ -9,5 +9,9 @@ public enum ConsoleActionType {
     MOVE,
     LOCK,
     MOVE_LOCK,
-    STOP
+    STOP,
+    ANOMALY_ON,
+    ANOMALY_OFF,
+    FORCE_OPEN,
+    REBOOT
 }

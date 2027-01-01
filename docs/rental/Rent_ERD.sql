@@ -400,7 +400,7 @@ COMMENT ON COLUMN bike_usage.current_station_id IS '현재 대여소. 대기와 
 COMMENT ON COLUMN bike_usage.rent_request_id IS '자전거를 선점한 대여 요청 번호 [F-RNT-01·08]';
 COMMENT ON COLUMN bike_usage.rental_id IS '진행 중인 대여 번호 [F-RNT-01·03·16]';
 COMMENT ON COLUMN bike_usage.lost_cause IS '분실 원인 [F-RNT-09·14·20·25]';
-COMMENT ON COLUMN bike_usage.pre_lost_station_id IS '분실 전 대여소. 신호 복구와 한 번의 회수에 씀(D-RNT-96·99) [F-RNT-09·20·31]';
+COMMENT ON COLUMN bike_usage.pre_lost_station_id IS '분실 전 대여소. 대기 자전거가 미회수가 될 때 넣음. 신호 복구와 한 번의 회수에는 자동 분실(AUTO)일 때만 씀(D-RNT-96·99) [F-RNT-09·14·20·24·25·31]';
 COMMENT ON COLUMN bike_usage.is_signal_lost IS '신호 끊김 표시 [F-RNT-13·20·31]';
 COMMENT ON COLUMN bike_usage.lte_fault_at IS 'LTE 이상을 지정한 시각 [F-RNT-20]';
 COMMENT ON COLUMN bike_usage.is_long_unrecovered IS '장기 미회수 표시(D-RNT-99) [F-RNT-09·14·24·31]';
@@ -463,6 +463,7 @@ CREATE TABLE bike_usage_history (
     cause_type                          varchar(30) NOT NULL,
     cause_id                            varchar(80),
     actor_id                            varchar(40),
+    memo                                varchar(500),
     changed_at                          timestamptz NOT NULL,
     created_at                          timestamptz DEFAULT now() NOT NULL,
     updated_at                          timestamptz DEFAULT now() NOT NULL,
@@ -479,6 +480,7 @@ COMMENT ON COLUMN bike_usage_history.to_station_id IS '바뀐 뒤 대여소 [F-R
 COMMENT ON COLUMN bike_usage_history.cause_type IS '바뀐 계기. 대여, 반납, 현장 작업 종류, 스케줄, 관리자 처리 등 [F-RNT-13]';
 COMMENT ON COLUMN bike_usage_history.cause_id IS '계기의 번호. 대여 번호, 스캔 고유값, 결정 이력 번호 등 [F-RNT-13]';
 COMMENT ON COLUMN bike_usage_history.actor_id IS '사람이 한 처리면 그 계정 번호 [F-RNT-13]';
+COMMENT ON COLUMN bike_usage_history.memo IS '관리자가 발견 처리할 때 적은 메모. 적지 않았거나 다른 계기면 NULL [F-RNT-09]';
 COMMENT ON COLUMN bike_usage_history.changed_at IS '바뀐 시각 [F-RNT-13]';
 COMMENT ON COLUMN bike_usage_history.created_at IS '생성 시각';
 COMMENT ON COLUMN bike_usage_history.updated_at IS '최종 변경 시각';
@@ -731,7 +733,7 @@ COMMENT ON COLUMN anomaly.anomaly_type IS '종류 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.bike_no IS '자전거 식별번호 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.station_id IS '대여소 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.related_id IS '관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 [F-RNT-15]';
-COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 ''종류:대여 번호:차수''(D-RNT-231·233) [F-RNT-15·16·22·30]';
+COMMENT ON COLUMN anomaly.dedupe_key IS '한 번만 남겨야 하는 이상 건의 키. 예: ''대여 번호:차수'', ''대여소:날짜''. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 ''종류:자전거:날짜''(D-RNT-187), 실패 후 열림 증거는 ''종류:대여 요청 번호''(D-RNT-152), 센서 오류는 ''종류:요청 번호''(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 ''종류:대여 번호:차수''(D-RNT-231·233), 다른 지자체 대여소에서 발견은 ''종류:자전거:미회수가 된 시각:발견된 지자체''(D-RNT-239) [F-RNT-09·15·16·22·30]';
 COMMENT ON COLUMN anomaly.evidence IS '근거 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.status IS '처리 상태 [F-RNT-15]';
 COMMENT ON COLUMN anomaly.closed_by IS '처리한 관리자 계정 번호. 시스템이 닫았으면 ''SYSTEM'' [F-RNT-15·22]';
@@ -1315,7 +1317,7 @@ ALTER TABLE external_request
 
 -- anomaly
 CREATE UNIQUE INDEX uq_anomaly_dedupe ON anomaly (dedupe_key)
-    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당
+    WHERE dedupe_key IS NOT NULL;  -- 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당
 ALTER TABLE anomaly
     ADD CONSTRAINT ck_anomaly_type CHECK (
         anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')

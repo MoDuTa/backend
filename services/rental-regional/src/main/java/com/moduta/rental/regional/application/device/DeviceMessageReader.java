@@ -74,7 +74,7 @@ class DeviceMessageReader {
                     (int) fields.number("batteryPercent", 0, 100),
                     readLatestPosition(fields.objects("gps")),
                     readBeacon(fields.objectOrNull("beacon")),
-                    readBeaconId(fields.objectOrNull("otherBeacon")),
+                    readBeacon(fields.objectOrNull("otherBeacon")),
                     fields.objects("unlockRecords").stream()
                             .map(DeviceMessageReader::readUnlockRecord)
                             .toList(),

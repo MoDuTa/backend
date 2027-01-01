@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.charge;
 
+import com.moduta.billing.domain.CheckPlan;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
@@ -33,7 +34,7 @@ class DiffRefundRepositoryCustomImpl implements DiffRefundRepositoryCustom {
     }
 
     @Override
-    public int requestIfUnchanged(DiffRefund refund, OffsetDateTime requestedAt, OffsetDateTime nextCheckAt) {
+    public int requestIfUnchanged(DiffRefund refund, OffsetDateTime requestedAt, CheckPlan plan) {
         return jdbc.sql("""
                 UPDATE diff_refund
                 SET status = 'REQUESTED', requested_at = COALESCE(requested_at, :requestedAt),
@@ -43,8 +44,8 @@ class DiffRefundRepositoryCustomImpl implements DiffRefundRepositoryCustom {
                 """)
                 .param("refundReasonId", refund.getRefundReasonId())
                 .param("requestedAt", requestedAt)
-                .param("checkCount", refund.countNextCheck())
-                .param("nextCheckAt", nextCheckAt)
+                .param("checkCount", plan.checkCount())
+                .param("nextCheckAt", plan.nextCheckAt())
                 .param("readNextCheckAt", refund.getNextCheckAt())
                 .update();
     }
@@ -82,13 +83,14 @@ class DiffRefundRepositoryCustomImpl implements DiffRefundRepositoryCustom {
     }
 
     @Override
-    public int markOpsAlertedIfOpen(String refundReasonId, OffsetDateTime alertedAt) {
+    public int markOpsAlertedIfUnchanged(String refundReasonId, CheckPlan plan, OffsetDateTime alertedAt) {
         return jdbc.sql("""
                 UPDATE diff_refund SET ops_alerted_at = :alertedAt
                 WHERE refund_reason_id = :refundReasonId AND status IN ('WAITING', 'REQUESTED')
-                  AND ops_alerted_at IS NULL
+                  AND check_count = :checkCount AND ops_alerted_at IS NULL
                 """)
                 .param("refundReasonId", refundReasonId)
+                .param("checkCount", plan.checkCount())
                 .param("alertedAt", alertedAt)
                 .update();
     }

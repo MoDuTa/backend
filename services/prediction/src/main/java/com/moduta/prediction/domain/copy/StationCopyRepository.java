@@ -1,7 +1,9 @@
 package com.moduta.prediction.domain.copy;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -37,6 +39,39 @@ public class StationCopyRepository {
                 .param("longitude", station.longitude())
                 .param("rackCount", station.rackCount())
                 .param("status", station.status())
+                .update();
+    }
+
+    /** 예측 대상인 운영 대여소(R-PRD-01). 담당 센터를 모르는 대여소도 들어 있다. */
+    public List<TargetStation> findTargets() {
+        return jdbc.sql("""
+                SELECT station_id, center_id, rack_count FROM station_copy WHERE status = 'OPERATING' ORDER BY station_id
+                """)
+                .query((rs, row) -> new TargetStation(
+                        rs.getString("station_id"), rs.getString("center_id"), rs.getInt("rack_count")))
+                .list();
+    }
+
+    /** 담당 센터를 받은 값으로 맞춘다. 바뀐 대여소만 고친다(D-PRD-33). */
+    public int updateCenters(Map<String, String> centerIdByStation) {
+        return jdbc.sql("""
+                UPDATE station_copy s SET center_id = v.center_id
+                FROM unnest(CAST(:stationIds AS varchar[]), CAST(:centerIds AS varchar[])) AS v(station_id, center_id)
+                WHERE s.station_id = v.station_id AND s.center_id IS DISTINCT FROM v.center_id
+                """)
+                .param("stationIds", centerIdByStation.keySet().toArray(String[]::new))
+                .param("centerIds", centerIdByStation.values().toArray(String[]::new))
+                .update();
+    }
+
+    /** 어느 센터의 목록에도 없는 운영 대여소의 담당 센터를 비운다. */
+    public int clearCentersExcept(Set<String> stationIds) {
+        return jdbc.sql("""
+                UPDATE station_copy SET center_id = NULL
+                WHERE status = 'OPERATING' AND center_id IS NOT NULL
+                  AND station_id <> ALL (CAST(:stationIds AS varchar[]))
+                """)
+                .param("stationIds", stationIds.toArray(String[]::new))
                 .update();
     }
 

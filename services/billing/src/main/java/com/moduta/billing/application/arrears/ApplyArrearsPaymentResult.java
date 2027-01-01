@@ -127,7 +127,11 @@ public class ApplyArrearsPaymentResult {
         }
     }
 
-    /** 3단계. 보관한 정정이 없으면 미납의 금액과 상태는 그대로다. 시민이 직접 취소했거나 결제 화면이 만료된 것은 알리지 않는다(5단계). */
+    /**
+     * 3단계. 보관한 정정이 없으면 미납의 금액과 상태는 그대로다.
+     *
+     * <p>확인 중으로 안내한 시민은 결제 화면을 떠났을 수 있어 만료도 알린다. 시민이 직접 취소한 것은 알리지 않는다(5단계, D-BIL-47).
+     */
     private void end(ArrearsPayment payment, ApplyPaymentResultCommand result) {
         OffsetDateTime now = now();
         if (payments.endIfChecking(payment.getRequestId(), result.getPaymentId(), now) == 0) {
@@ -135,7 +139,7 @@ public class ApplyArrearsPaymentResult {
         }
         arrears.releaseClaimed(payment.getRequestId());
         applyHeldCorrections.execute(payment.getRequestId());
-        if (payment.isDelayGuided() && result.getOutcome() == PaymentOutcome.FAILED) {
+        if (payment.isDelayGuided() && result.getOutcome() != PaymentOutcome.CANCELED) {
             alert(UserAlertType.BIL_PAYMENT_FAILED, payment, result, now, Map.of("sourceType", ARREARS_PAYMENT));
         }
     }

@@ -139,6 +139,15 @@ public class UnlockAttemptRepository {
                 .update();
     }
 
+    /** 쓰지 않은 난수와 임시 키를 버린다. 해제를 실행한 기록은 그대로 둔다(D-SIM-31). */
+    public void discardIssued(String deviceId) {
+        jdbc.sql("""
+                UPDATE unlock_attempt
+                SET status = 'DISCARDED', nonce = NULL, ephemeral_private_key_enc = NULL
+                WHERE device_id = :deviceId AND status = 'ISSUED'
+                """).param("deviceId", deviceId).update();
+    }
+
     /**
      * 보존 기간이 지난 행을 지운다(ERD 6장). 남은 난수는 모두 기한이 지났으므로 지워도 이전 허가값으로 열리지 않는다.
      *

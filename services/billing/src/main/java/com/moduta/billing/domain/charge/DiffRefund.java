@@ -1,5 +1,6 @@
 package com.moduta.billing.domain.charge;
 
+import com.moduta.billing.domain.CheckPlan;
 import com.moduta.billing.domain.arrears.Arrears;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -41,11 +42,17 @@ public class DiffRefund {
     @Enumerated(EnumType.STRING)
     private DiffRefundStatus status;
 
+    /** payment에 처음 요청한 시각. 요청한 적이 없으면 null */
+    private @Nullable OffsetDateTime requestedAt;
+
     /** payment에 같은 요청을 다시 불러 확인한 횟수. 첫 요청은 세지 않는다 */
     private int checkCount;
 
     /** 다음에 요청하거나 확인할 시각. 결과가 확정되면 null */
     private @Nullable OffsetDateTime nextCheckAt;
+
+    /** 확인이 오래 걸린다고 ROOT에 알린 시각. 한 번만 알린다 */
+    private @Nullable OffsetDateTime opsAlertedAt;
 
     /** 납부한 미납의 첫 환불 시도를 만든다. 바로 다음 주기에 요청한다. */
     public static DiffRefund create(ChargeCorrection correction, Arrears paid, OffsetDateTime now) {
@@ -63,8 +70,16 @@ public class DiffRefund {
         return refund;
     }
 
-    /** 지금 요청하면 몇 번째 확인인지. 첫 요청이면 0 */
-    public int countNextCheck() {
-        return status == DiffRefundStatus.WAITING ? checkCount : checkCount + 1;
+    /** 지금 요청하면 그 뒤를 어떻게 할지. 첫 요청은 확인으로 세지 않는다. */
+    public CheckPlan planCheck(OffsetDateTime checkedAt) {
+        return CheckPlan.widening(
+                status == DiffRefundStatus.WAITING ? checkCount : checkCount + 1,
+                requestedAt == null ? checkedAt : requestedAt,
+                checkedAt);
+    }
+
+    /** 알릴 때가 됐는데 아직 ROOT에 알리지 않았는지(F-BIL-21 E2) */
+    public boolean isAlertDue(OffsetDateTime checkedAt) {
+        return opsAlertedAt == null && planCheck(checkedAt).needsAlert();
     }
 }

@@ -2,6 +2,7 @@ package com.moduta.rental.regional.application.fee;
 
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.rental.regional.application.port.OpsAlertEventPort;
+import com.moduta.rental.regional.application.schedule.StepFailures;
 import com.moduta.rental.regional.domain.anomaly.Anomaly;
 import com.moduta.rental.regional.domain.anomaly.AnomalyRepository;
 import com.moduta.rental.regional.domain.anomaly.AnomalyType;

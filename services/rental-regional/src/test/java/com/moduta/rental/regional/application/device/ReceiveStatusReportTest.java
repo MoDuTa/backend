@@ -73,7 +73,7 @@ class ReceiveStatusReportTest {
         Map<String, Object> body = device.statusBody(3, HOUR, "LOCKED");
         body.put("gps", List.of(gps("37.5668", "126.9785", HOUR), gps("37.5665", "126.978", HOUR - MINUTE)));
         body.put("beacon", beacon("001", "001-B017", 3, HOUR - MINUTE));
-        body.put("otherBeacon", Map.of("tenantId", "002", "beaconId", "002-B001", "rssi", -70));
+        body.put("otherBeacon", beacon("002", "002-B001", 3, HOUR));
 
         ReceiveDeviceMessageResult result = receiveStatusReport.execute(device.message(body));
 
@@ -100,7 +100,7 @@ class ReceiveStatusReportTest {
         String longest = "002-" + "나".repeat(36);
         Map<String, Object> body = device.statusBody(3, HOUR, "LOCKED");
         body.put("beacon", beacon("001", "001-가1", 3, HOUR));
-        body.put("otherBeacon", Map.of("tenantId", "002", "beaconId", longest, "rssi", -70));
+        body.put("otherBeacon", beacon("002", longest, 3, HOUR));
 
         receiveStatusReport.execute(device.message(body));
 
@@ -126,7 +126,8 @@ class ReceiveStatusReportTest {
         RawValue raw = new RawValue("\"" + beaconId + "\"");
         assertInvalid(
                 "beacon", Map.of("tenantId", "001", "beaconId", raw, "rssi", -55, "bootNo", 3, "elapsedMs", HOUR));
-        assertInvalid("otherBeacon", Map.of("tenantId", "002", "beaconId", raw, "rssi", -70));
+        assertInvalid(
+                "otherBeacon", Map.of("tenantId", "002", "beaconId", raw, "rssi", -70, "bootNo", 3, "elapsedMs", HOUR));
     }
 
     @Test
@@ -530,6 +531,7 @@ class ReceiveStatusReportTest {
         assertInvalid("beacon", Map.of("tenantId", "001", "beaconId", "001-B017", "rssi", -50));
         assertInvalid("beacon", Map.of("tenantId", "001", "beaconId", "001-B017", "bootNo", 3, "elapsedMs", HOUR));
         assertInvalid("otherBeacon", Map.of("tenantId", "002", "beaconId", "002-B001"));
+        assertInvalid("otherBeacon", Map.of("tenantId", "002", "beaconId", "002-B001", "rssi", -70));
         assertInvalid("unlockRecords", List.of(Map.of("requestId", "001-R1", "isExecuted", true, "result", "?")));
         assertInvalid("eventSeqs", List.of(1));
     }

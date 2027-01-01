@@ -42,8 +42,38 @@ public interface NotificationEventPort {
     /** 레버가 덜 잠겼다고 알린다. */
     void requestLockIncomplete(Notice notice, String bikeNo, OffsetDateTime now);
 
+    /** 반납 예정 시각이 다가왔다고 알린다. */
+    void requestDueSoon(Notice notice, OffsetDateTime dueAt, OffsetDateTime now);
+
     /**
-     * 대여 한 건의 알림.
+     * 연체가 시작됐다고 알린다.
+     *
+     * @param theftConvertAt 도난 전환 예정 시각. 도난 보류 중이면 null
+     */
+    void requestOverdueStarted(
+            Notice notice, OffsetDateTime dueAt, @Nullable OffsetDateTime theftConvertAt, OffsetDateTime now);
+
+    /** 곧 도난 전환된다고 알린다. */
+    void requestTheftSoon(Notice notice, OffsetDateTime theftConvertAt, OffsetDateTime now);
+
+    /**
+     * 도난 전환으로 대여가 끝났다고 알린다.
+     *
+     * @param feeAmount 확정 요금. 요금 미확정이면 null
+     * @param reportableUntil 이 대여를 신고할 수 있는 마지막 시각
+     */
+    void requestTheftConverted(
+            Notice notice,
+            RideEnd end,
+            @Nullable Integer feeAmount,
+            OffsetDateTime reportableUntil,
+            OffsetDateTime now);
+
+    /** 결과를 모르는 대여 요청을 관리자가 확인하고 있다고 알린다. 알림의 대여 번호는 대여 요청 번호다. */
+    void requestAdminChecking(Notice notice, String bikeNo, OffsetDateTime now);
+
+    /**
+     * 대여나 대여 요청 한 건의 알림.
      *
      * @param causeId 원인 번호. 받는 쪽은 같은 번호의 알림을 한 번만 보낸다
      */

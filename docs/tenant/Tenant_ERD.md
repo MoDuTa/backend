@@ -83,6 +83,12 @@ erDiagram
         varchar job_id FK
     }
     infrastructure_job ||..o{ deployment_cancel_request : "대상 배포 작업"
+    rental_handover_check {
+        bigint history_id PK, FK
+        varchar tenant_id UK
+        bigint end_applied_no UK
+    }
+    status_history ||--o| rental_handover_check : "중앙 인수 검증 확인"
     gateway_evidence {
         bigint gateway_check_id PK
         bigint history_id FK
@@ -121,6 +127,7 @@ erDiagram
 | status_history | decommission_check_history | 0..N | 0..1 | 비식별 | `tenant_id,end_applied_no` → `tenant_id,applied_no` | 계정 검증 시 실제 종료 건 필수 |
 | tenant | pending_preparation | 0..1 | 1 | 식별 | `tenant_id` → `tenant_id` | 보류 |
 | infrastructure_job | deployment_cancel_request | 0..N | 1 | 비식별 | job_id → job_id | 대상 배포 작업 |
+| status_history | rental_handover_check | 0..1 | 1 | 식별 | history_id → history_id | 실제 종료 건별 최신 확인 |
 | status_history | gateway_evidence | 0..N | 1 | 비식별 | history_id → history_id | 실제 종료 적용 이력 |
 | infrastructure_job | teardown_approval | 0..N | 1 | 비식별 | job_id → job_id | 동일 종료 건의 철거 작업 |
 | gateway_evidence | teardown_approval | 0..1 | 1 | 비식별 | gateway_check_id → gateway_check_id | 승인한 검증 증빙 |
@@ -141,6 +148,7 @@ erDiagram
 | `pending_preparation` | 배포 완료보다 먼저 온 EV-ACC-07 보류 | 대표계정발급 | central_tenant | 선도착 지역 수 |
 | `tenant_counter` | 번호를 발급하는 잠금 행 | 지자체번호 | central_tenant | 고정 1행 |
 | `deployment_cancel_request` | 배포 중단 요청과 최초 결과 | F-TNT-19 운영 중지·종료 예정 적용 | central_tenant | 중단 요청 번호당 한 행 |
+| `rental_handover_check` | 중앙 rental 인수 검증 확인 | F-TNT-12 정리 확인 | central_tenant | 실제 종료 이력당 한 행 |
 | `gateway_evidence` | Gateway 검증과 무효화 | F-TNT-12 정리 확인 | central_tenant | 종료 건별 증빙 번호당 한 행 |
 | `teardown_approval` | 철거 승인 이력 | F-TNT-12 정리 확인 | central_tenant | 최초 승인 + 재승인 |
 
@@ -158,7 +166,7 @@ erDiagram
 | [F-TNT-09](Tenant_기능명세서.md#f-tnt-09--활성화재개-요청-목록상세) | 활성화·재개 요청 목록·상세 | activation_request |
 | [F-TNT-10](Tenant_기능명세서.md#f-tnt-10--지자체-선택-목록지도용-목록) | 지자체 선택 목록·지도용 목록 | tenant |
 | [F-TNT-11](Tenant_기능명세서.md#f-tnt-11--준비-전환) | 준비 전환 | tenant, operation_history, status_history, pending_preparation |
-| [F-TNT-12](Tenant_기능명세서.md#f-tnt-12--정리-확인) | 정리 확인 | tenant, infrastructure_job, operation_history, status_history, decommission_check_history, gateway_evidence, teardown_approval |
+| [F-TNT-12](Tenant_기능명세서.md#f-tnt-12--정리-확인) | 정리 확인 | tenant, infrastructure_job, operation_history, status_history, decommission_check_history, rental_handover_check, gateway_evidence, teardown_approval |
 | [F-TNT-13](Tenant_기능명세서.md#f-tnt-13--redis-지자체-상태-갱신복구) | Redis 지자체 상태 갱신·복구 | tenant |
 | [F-TNT-14](Tenant_기능명세서.md#f-tnt-14--지자체-최신-상태-확인) | 지자체 최신 상태 확인 | tenant, status_reservation, status_history |
 | [F-TNT-15](Tenant_기능명세서.md#f-tnt-15--지자체-기본-정보-목록-조회) | 지자체 기본 정보 목록 조회 | tenant, infrastructure_job, operation_history, decommission_check_history |
@@ -171,7 +179,7 @@ erDiagram
 ## 3. 테이블 정의
 
 ¹ 숫자는 F-TNT- 접미사로 해당 데이터의 생성·조회·검증 범위다. ² D는 D-TNT- 접미사다. 결정은 업무 근거이며 물리 제약과 인덱스는 설계안이다. 생성·갱신 시각은 공통 규격 5장, 타입은 7.1을 따른다. 내부 이력 순번은 IDENTITY가 발급한다. 업데이트 시 공통 트리거가 updated_at을 기록한다.
-등록은 allocate_tenant_id()와 첫 작업·이력·발행 기록을 함께 커밋한다. 899 경보는 제안이다. F-TNT-16은 기준 버전과 현재 배포 성공을 대조한다. F-TNT-19는 지자체 잠금 후 유효 예약을 APPLIED로 갱신하고 APPLY·적용 이력·현재 상태·발행 기록을 함께 확정한다. F-TNT-12는 지도 변화가 있을 때만 CLEANUP 번호를 부여한다. cutoffs_verified는 적립·대여 통계·재배치 통계의 최신 증빙만 확인한다. 전체 철거 승인은 별도다.
+등록은 allocate_tenant_id()와 첫 작업·이력·발행 기록을 함께 커밋한다. 899 경보는 제안이다. F-TNT-16은 기준 버전과 현재 배포 성공을 대조한다. F-TNT-19는 지자체 잠금 후 유효 예약을 APPLIED로 갱신하고 APPLY·적용 이력·현재 상태·발행 기록을 함께 확정한다. F-TNT-12는 지도 변화가 있을 때만 CLEANUP 번호를 부여한다. `cutoffs_verified(area)`는 운영 종료·정리 완료된 지자체의 `MILEAGE / MILEAGE`와 `STATISTICS / RENTAL`에서 각각 가장 큰 `check_id`의 행을 확인한다. 두 행이 모두 `PASS`이고 각 `deadline_on`이 실제 정리 완료일(KST)과 일치할 때만 참이다(D-TNT-51). 전체 철거 승인은 별도다.
 
 ### 3.1 tenant
 
@@ -597,7 +605,7 @@ D-TNT-35 · D-TNT-49
 | `tenant_id` FK | varchar(3) | N | 없음 | 원래 지역 | 12·15 |
 | `job_id` FK | varchar(40) | Y | 없음 | 철거 작업 생성 후 같은 트랜잭션에서 연결 | 12·15 |
 | `check_type` | varchar(32) | N | 없음 | 검증 영역 | 12·15 |
-| `target_key` | text | N | 없음 | 마감 업무 MILEAGE·RENTAL·FIELD_OPS, 이관 결과는 종료 건·기관·이관·서비스·업무별 키, 그 외 서비스 또는 인스턴스 | 12·15 |
+| `target_key` | text | N | 없음 | 필수 마감 대조 대상은 MILEAGE·RENTAL, FIELD_OPS는 과거 증빙 이력에만 남음. 이관 결과는 종료 건·기관·이관·서비스·업무별 키, 그 외 서비스 또는 인스턴스 | 12·15 |
 | `end_applied_no` FK | bigint | Y | 없음 | 실제 종료 적용 번호 | 12 |
 | `legacy_org_id` | varchar(40) | Y | 없음 | 기존 기관 | 12 |
 | `migration_id` | varchar(40) | Y | 없음 | 이관 번호 | 12 |
@@ -706,14 +714,21 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 |---|---|---|---|---|---|
 | `gateway_check_id` PK | bigint | N | IDENTITY | 증빙 행 번호 | 12 |
 | `history_id` FK | bigint | N | 없음 | 실제 종료 적용 이력 | 12 |
-| `verify_round` | bigint | N | 없음 | 중앙 인수 검증 차수 | 12 |
+| `verification_type` | varchar(32) | Y | 없음 | 검증 유형, 실제 차수의 무효화 선도착 시 미상 | 12 |
+| `verify_round` | bigint | Y | 없음 | 중앙 인수 검증 차수, NEVER_DEPLOYED만 NULL | 12 |
+| `observation_id` | text | Y | 없음 | 독립 관측 참조, 완료 시 필수 | 12 |
+| `deployment_evidence_id` | text | Y | 없음 | 미배포 증빙 참조, 미배포 완료 증빙에만 필수 | 12 |
 | `evidence_id` | text | N | 없음 | 인프라 증빙 번호 | 12 |
-| `gateway_results` | jsonb | Y | 없음 | 두 Pod의 검증 결과 | 12 |
+| `gateway_results` | jsonb | Y | 없음 | 두 Pod별 지역 차단·유형별 중앙 응답·타 지역 검증 | 12 |
 | `verified_at` | timestamptz | Y | 없음 | 인프라 최종 확인 시각 | 12 |
-| `invalidation_reason` | varchar(32) | Y | 없음 | 증빙 무효화 사유 | 12 |
+| `invalidation_reason` | varchar(32) | Y | 없음 | 증빙 무효화 사유, HISTORY_ACCESS_CHANGED 포함 | 12 |
 | `invalidated_at` | timestamptz | Y | 없음 | 증빙 무효화 시각 | 12 |
 
-지역·종료 적용 번호로 `status_history`의 실제 종료 행을 찾는다. `uq_gateway_evidence`로 같은 종료 건과 증빙 번호를 한 번만 저장한다. 차수가 다른 동일 번호를 덮어쓰지 않는다. `ck_gateway_scope`는 검증 차수·증빙 번호, `ck_gateway_invalidation`은 무효화 사유와 시각, `ck_gateway_results`는 확인 시각, 서로 다른 두 UID와 동일 설정 버전을 검사한다. `valid_gateway_result`는 각 Pod의 필드 7개와 통과 값(410·0·200·true)을 검사한다. EV-INF-05만 먼저 도착해도 한 행을 남긴다. EV-INF-04 수신 시 차수·승인 설정·실제 결과와 시각 형식을 대조한다. 대조할 원본이 없으면 승인하지 않는다.
+지자체·종료 적용 번호로 `status_history`의 실제 종료 행을 찾는다. `uq_gateway_evidence`로 같은 종료 건과 증빙 번호를 한 번만 저장한다. 같은 차수에서 증빙을 교체해도 이전 번호의 이력을 유지한다.
+
+- `ck_gateway_scope`는 [EV-INF-04](Tenant_API명세서.md#gateway-evidence)의 검증 유형과 차수·독립 관측·미배포 참조를 검사한다. `NEVER_DEPLOYED`만 차수가 없고 완료 시 미배포 증빙이 필요하다. 나머지는 1 이상 9007199254740991 이하의 실제 차수다.
+- `ck_gateway_results`는 완료 시각과 함께 서로 다른 두 UID와 동일 설정 버전을 요구한다. `valid_gateway_result`는 Pod마다 9개 필드로 지역 410·전달 0건, 중앙 실제 처리, 타 지역 성공을 확인한다. 중앙 상태와 업무 코드는 `WITH_HISTORY` 200·null, `ZERO_HISTORY`·`WITHDRAWN_ONLY`·`EXPIRED_ONLY` 404·`RNT_RIDE_NOT_FOUND`, `NEVER_DEPLOYED` 409·`RNT_DETAIL_NOT_SWITCHED`만 허용한다. 수신 시 시각 형식·순서와 [유형별 근거](Tenant_API명세서.md#api-tnt-35)를 확인한다. 관측 번호만 있거나 승인 설정·대상 Pod·처리 기록을 독립적으로 확인할 수 없으면 승인하지 않는다.
+- `ck_gateway_invalidation`은 무효화 시각과 사유(`CONFIG_CHANGED`, `ROLLBACK`, `POD_REPLACED`, `HISTORY_ACCESS_CHANGED`)를 함께 요구한다. EV-INF-05가 먼저 오면 완료 시각·결과·두 참조는 비운다. 명시적 null 차수는 미배포 유형으로만 구분하고 실제 차수면 유형을 비운다. 이 행은 미배포 판정이나 승인 근거가 될 수 없다. `trg_guard_evidence`는 완료 내용 변경과 무효화 후 갱신을 막는다. 지연·중복 완료로 복원하지 않는다.
 
 ### 3.14 teardown_approval
 
@@ -726,21 +741,55 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 | `gateway_check_id` FK | bigint | N | 없음 | 승인한 검증 증빙 | 12 |
 | `approved_at` | timestamptz | N | 없음 | Tenant 승인 시각 | 12 |
 
-`uq_teardown_once`는 번호를 재사용하지 않는 지자체에 철거 작업 하나만 허용한다. `uq_teardown_approval_evidence`로 한 증빙의 중복 승인을 막는다. 지자체 행 잠금 후 같은 작업에 새 승인 행을 추가한다. `ix_teardown_approval_latest`로 가장 큰 승인 순번 한 건을 먼저 찾고, 그 뒤에 무효화 여부를 검사한다. 무효화 시 과거 승인으로 돌아가지 않는다. 현재 검증 차수와 설정, 업무별 선행 조건은 승인·재승인·실행 직전 조회마다 다시 확인한다.
+`uq_teardown_once`는 번호를 재사용하지 않는 지자체에 철거 작업 하나만 허용한다. `uq_teardown_approval_evidence`로 한 증빙의 중복 승인을 막는다. 지자체 행 잠금 후 같은 작업에 새 승인 행을 추가한다. `ix_teardown_approval_latest`로 가장 큰 승인 순번 한 건을 먼저 찾고, 그 뒤에 무효화 여부를 검사한다. 무효화 시 과거 승인으로 돌아가지 않는다. 현재 검증 유형·차수(미배포는 별도 증빙)와 설정, 업무별 선행 조건은 승인·재승인·실행 직전 조회마다 다시 확인한다.
 
 **연동 이력 보호** · `guard_infra_record`는 중단 요청의 대상 작업과 최초 결과, 종료 이력과 증빙의 무효화, 승인과 현재 철거 작업의 관할을 검사한다. `trg_guard_cancel`은 미회신 건만 갱신하고, `trg_guard_evidence`는 기존 검증 결과를 보존한 최초 무효화만 허용한다. `trg_guard_approval`은 같은 지자체의 정리 완료·최신 종료 이력과 유효한 증빙이 연결된 대기 작업에만 이력을 추가한다. 승인 시 서비스가 지자체와 작업·증빙을 같은 순서로 잠그고 [API-TNT-34](Tenant_API명세서.md#api-tnt-34)의 나머지 조건을 검사한다. 승인과 실제 삭제 사이에 바뀐 상태는 삭제 직전에 다시 대조한다.
+
+### 3.15 rental_handover_check
+
+| 열 | 타입 | NULL | 기본값 | 설명 | 기능 |
+|---|---|---|---|---|---|
+| `history_id` PK·FK | bigint | N | 없음 | 실제 종료 적용 이력 | 12 |
+| `attempt_no` | bigint | N | 없음 | 종료 건별 갱신 시도 번호 | 12 |
+| `attempt_started_at` | timestamptz | N | 없음 | 최근 갱신 시작 시각 | 12 |
+| `status` | varchar(32) | N | 없음 | 최근 갱신 결과 또는 진행 상태 | 12 |
+| `rental_checked_at` | timestamptz | Y | 없음 | Tenant 마지막 정상 확인 시각 | 12 |
+| `verify_round` | integer | Y | 없음 | 중앙 인수 검증 차수 | 12 |
+| `is_passed` | boolean | Y | 없음 | 검증 당시 통과 여부 | 12 |
+| `verified_at` | timestamptz | Y | 없음 | 중앙 인수 검증 시각 | 12 |
+| `source_count` | integer | Y | 없음 | 원본 건수 | 12 |
+| `received_count` | integer | Y | 없음 | 중앙 인수 건수 | 12 |
+| `missing_count` | integer | Y | 없음 | 누락 건수 | 12 |
+| `mismatch_count` | integer | Y | 없음 | 불일치 건수 | 12 |
+| `query_results` | jsonb | Y | 없음 | 시민·지자체 관리자·중앙 관리자별 검증 건수와 성공 여부 | 12 |
+| `is_switched` | boolean | Y | 없음 | 조회 전환 여부 | 12 |
+| `switched_at` | timestamptz | Y | 없음 | 조회 전환 시각 | 12 |
+| `invalidated_at` | timestamptz | Y | 없음 | 검증 무효화 시각 | 12 |
+| `has_linked_rides` | boolean | Y | 없음 | 확인 당시 회원 연결 대여 존재 여부 | 12 |
+| `has_viewable_rides` | boolean | Y | 없음 | 확인 당시 시민 상세 조회 가능 대여 존재 여부 | 12 |
+| `tenant_id` UK | varchar(3) | N | 없음 | 이전 지자체 번호 | 12 |
+| `end_applied_no` UK | bigint | N | 없음 | 실제 종료 적용 번호 | 12 |
+| `created_at` | timestamptz | N | now() | 생성 시각 | 12 |
+| `updated_at` | timestamptz | N | now() | 갱신 시각 | 12 |
+
+`uq_rental_handover_check_end`는 지자체·종료 적용 번호 쌍의 중복을 막는다. `trg_rental_check_scope`는 두 값이 같은 종료 이력을 가리키는지 확인하고 다른 이력으로 바꾸지 못하게 한다.
+
+실제 종료 건은 `status_history`의 유일한 지자체 번호·적용 번호 쌍으로 찾는다. `history_id`를 PK와 FK로 함께 쓴다. 갱신 전과 저장 직전에 현재 종료 이력·정리 완료를 대조한다. 시도 번호가 다른 응답과 과거 차수는 반영하지 않는다.
+
+`CHECKING`은 확인 중, `CHECKED`는 정상 확인, `NO_RECORD`는 기록 없음, `MISMATCH`는 대상 불일치, `INVALID`는 응답 모순·누락, `FAILED`는 호출 실패다. 정상 확인 이외에는 이전 정상 자료와 확인 시각을 그대로 두고 판정에서 제외한다. 정상 확인도 [유효성 조건](Tenant_API명세서.md#tnt-rental-check)을 따로 확인한다.
 
 ## 4. 다른 서비스의 사본
 
 | 저장 위치 | 원본·ID | 수신·초기 조회 | 비교 기준 | 복구 |
 |---|---|---|---|---|
+| rental_handover_check | 중앙 rental | API-RNT-55 | 실제 종료 건·검증 차수·갱신 시도와 확인 시각 | 다음 요청에서 별도 갱신, 이전 성공으로 승인하지 않음 |
 | pending_preparation | Account 지자체 MASTER | EV-ACC-07 | 지자체 번호·이벤트 ID | F-TNT-11·17에서 재검사 |
 | activation_request | Policy 원본 차수·확정 버전, Integration 전환 판정 | API-POL-17·API-ITG-08 | 제출·수락 각각 검증. 전환 지역은 제출 때 계정 사전 등록 완료, 수락 때 이관 준비 완료(`READY`)를 요구하고(D-TNT-54) 제출 때의 사유는 `migration_reason`에 남김. 같은 차수의 버전 변경이나 차수 역행은 확인 불가 | 수락 실패 시 대기 유지 후 다시 조회. trg_activation_evidence로 제출·수락 근거 고정 |
 | status_delivery_ack | 지역 Rental | EV-RNT-13 | 지역·변경 번호 | F-TNT-20 재전송 |
 | infrastructure_job | 인프라 작업 | EV-INF-01 배포·철거 결과 | 지자체·현재 작업 일치 | F-TNT-17 또는 동일 작업 결과 재확인 |
 | decommission_check_history | Rental·Report·FieldOps 종료 반영과 인프라 증빙 | F-TNT-12, 실제 종료 확정 번호 | 검증 대상·시도 번호·마감일 | 최신 시도 대기·무응답 시 철거 차단, 인계·재조회 및 경로 확인(방식 제안) |
 | operation_history | Station EV-STN-03 | F-TNT-15 E3 | 지자체·정정 번호·작업 종류 | 최초 EV-TNT-03, 정정 후 재발 EV-COM-01 한 번. 이전 번호·중복 무시 |
-| decommission_check_history | 지역 integration·중앙 account → tenant | F-TNT-12, API-ACC-77과 지역 증빙 조회(제안) | ACCOUNT_PROOF는 종료 적용 번호·기관·이관별 최신 check_id와 evidence_ref 사용 | 양쪽 전체 범위를 먼저 대조한다. `account_proof_matches`로 건수·번호 집합·인수 참조·시각·고정 결과를 확인한다. NONE도 인수 가능하다. 인수 0건도 `guidance_matches`로 두 명단 요약을 검증한다. 계정 요청 번호·회원 원문은 저장하지 않는다 |
+| decommission_check_history | 지역 integration·중앙 account → tenant | F-TNT-12, API-ACC-77과 지역 증빙 조회(제안) | ACCOUNT_PROOF는 종료 적용 번호·기관·이관별 최신 check_id와 evidence_ref 사용 | 양쪽 전체 범위를 먼저 대조한다. `account_proof_matches`로 건수·번호 집합·인수 참조·시각과 인수 당시 저장 결과 7종을 확인한다. `WAITING`과 `NONE`도 증빙이 맞으면 인수 건수에 포함하되 계정 등록·회원 이관 성공으로 세지 않는다. 인수 0건도 `guidance_matches`로 두 명단 요약을 검증한다. 계정 요청 번호·회원 원문은 저장하지 않는다 |
 | decommission_check_history | tenant → billing·mileage·지역 rental·payment | [F-TNT-12 이관 결과 검증](Tenant_API명세서.md#tnt-migration-readback) | READBACK의 target_key는 이관 검증 전용 접두어와 실제 종료 적용 번호·기관·이관·서비스·업무의 조합. 마일리지 이관과 정정 분리 | 계정 전용 열은 NULL이다. 같은 대상의 가장 큰 check_id가 PASS이고 evidence_ref의 목록 버전·건수와 요청별 결과가 검증돼야 한다. 0건도 증빙 필수. 검증 통과와 이관 성공을 구분한다. 지역 rental은 철거 전만 조회한다 |
 
 ## 5. 공통 테이블
@@ -780,10 +829,9 @@ Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60
 
 | 검토 사항 | 영향 범위 | 협의 대상 | 시점 |
 |---|---|---|---|
-| 지역 증빙 조회 규격과 분할 방식, 인프라 증빙 원본 보존 기간·권한 | decommission_check_history, gateway_evidence | 인프라·지역 서비스 | 실연동 전 |
+| 지역 증빙 조회 규격과 분할 방식, 독립 관측·미배포 증빙 전달과 원본 보존 기간·권한 | decommission_check_history, gateway_evidence | 인프라·지역 서비스 | 실연동 전 |
 | [제안] 정정본 도착 전 지역 준비 완료 보류와 동시 변경 검증 | activation_request | Integration·공통 설계 | 전환 시험 전 |
 | 제출 직전은 계정 사전 등록 완료, 수락 직전은 이관 준비 완료를 요구(D-TNT-54, 12/22 확정). `migration_check`의 `PASS`를 제출 수준과 개시 수준으로 나눌지 검토 | activation_request | 규성·Integration | 전환 시험 전 |
 | [제안] 30초 하한, 1분 갱신, 경보·재전송 기한, 이름 정정 재발행 | 예약·사본 확인·이력 | Rental·Station·인프라 | 연동 시험 전 |
 | [제안] 적용 이력 보존 기간·지역 정리 검증 보관 | status_history 등 | 운영·감사 | 파기 정책 확정 전 |
 | [제안] 899 경보와 공통 설계의 EV-TNT-05 표기 | 경보 기준·공통 계약 상태 | 인프라·공통 설계 | 발행 시험 전 |
-| [제안] 실제 마감일의 전달 형식. 대조 완료 증빙은 API-STT-03·API-MIL-15로 받음(D-TNT-51) | decommission_check_history | FieldOps | 철거 연동 전 |

@@ -25,17 +25,19 @@ class PassRepositoryCustomImpl implements PassRepositoryCustom {
         @Nullable PartialRefund partialRefund = pass.getPartialRefund();
         jdbc.sql("""
                 INSERT INTO pass
-                    (pass_id, user_id, tenant_id, issue_type, order_id, payment_id, payment_item_id, product_name,
-                     price, ride_minutes, valid_days, refund_window_days, partial_refund, paid_at, issued_at, status)
-                VALUES (:passId, :userId, :tenantId, :issueType, :orderId, :paymentId, :paymentItemId, :productName,
-                        :price, :rideMinutes, :validDays, :refundWindowDays, :partialRefund, :paidAt, :issuedAt,
-                        :status)
+                    (pass_id, user_id, tenant_id, issue_type, order_id, succession_request_id, payment_id,
+                     payment_item_id, product_name, price, ride_minutes, valid_days, refund_window_days,
+                     partial_refund, paid_at, issued_at, started_at, expires_at, is_expiry_fixed, status)
+                VALUES (:passId, :userId, :tenantId, :issueType, :orderId, :successionRequestId, :paymentId,
+                        :paymentItemId, :productName, :price, :rideMinutes, :validDays, :refundWindowDays,
+                        :partialRefund, :paidAt, :issuedAt, :startedAt, :expiresAt, :isExpiryFixed, :status)
                 """)
                 .param("passId", pass.getPassId())
                 .param("userId", pass.getUserId())
                 .param("tenantId", pass.getTenantId())
                 .param("issueType", pass.getIssueType().name())
                 .param("orderId", pass.getOrderId())
+                .param("successionRequestId", pass.getSuccessionRequestId())
                 .param("paymentId", pass.getPaymentId())
                 .param("paymentItemId", pass.getPaymentItemId())
                 .param("productName", pass.getProductName())
@@ -46,6 +48,9 @@ class PassRepositoryCustomImpl implements PassRepositoryCustom {
                 .param("partialRefund", partialRefund == null ? null : partialRefund.name())
                 .param("paidAt", pass.getPaidAt())
                 .param("issuedAt", pass.getIssuedAt())
+                .param("startedAt", pass.getStartedAt())
+                .param("expiresAt", pass.getExpiresAt())
+                .param("isExpiryFixed", pass.isExpiryFixed())
                 .param("status", pass.getStatus().name())
                 .update();
     }
@@ -70,6 +75,31 @@ class PassRepositoryCustomImpl implements PassRepositoryCustom {
                 UPDATE pass SET status = 'VOID', ended_at = :confirmedAt
                 WHERE user_id = :userId AND status = 'ISSUED' AND (expires_at IS NULL OR expires_at > :confirmedAt)
                 """).param("userId", userId).param("confirmedAt", confirmedAt).update();
+    }
+
+    @Override
+    public int startRefundIfIssued(String passId) {
+        return jdbc.sql("UPDATE pass SET status = 'REFUNDING' WHERE pass_id = :passId AND status = 'ISSUED'")
+                .param("passId", passId)
+                .update();
+    }
+
+    @Override
+    public int refundIfRefunding(String passId, OffsetDateTime refundedAt) {
+        return jdbc.sql("""
+                UPDATE pass SET status = 'REFUNDED', ended_at = :refundedAt
+                WHERE pass_id = :passId AND status = 'REFUNDING'
+                """)
+                .param("passId", passId)
+                .param("refundedAt", refundedAt)
+                .update();
+    }
+
+    @Override
+    public int restoreIfRefunding(String passId) {
+        return jdbc.sql("UPDATE pass SET status = 'ISSUED' WHERE pass_id = :passId AND status = 'REFUNDING'")
+                .param("passId", passId)
+                .update();
     }
 
     @Override

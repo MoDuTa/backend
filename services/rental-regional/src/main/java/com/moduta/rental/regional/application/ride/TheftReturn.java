@@ -1,12 +1,10 @@
 package com.moduta.rental.regional.application.ride;
 
 import com.moduta.rental.regional.application.bike.BikeLocks;
+import com.moduta.rental.regional.application.bike.FoundBikes;
 import com.moduta.rental.regional.application.bike.LockedBike;
 import com.moduta.rental.regional.application.port.BikeRestrictionEventPort;
-import com.moduta.rental.regional.application.port.LongUnrecoveredEventPort;
 import com.moduta.rental.regional.domain.bike.BikeUsage;
-import com.moduta.rental.regional.domain.bike.BikeUsageRepository;
-import com.moduta.rental.regional.domain.bike.LongUnrecovered;
 import com.moduta.rental.regional.domain.bike.UsageCause;
 import com.moduta.rental.regional.domain.bike.UsageRestrictionRepository;
 import com.moduta.rental.regional.domain.bike.UsageStatus;
@@ -31,11 +29,10 @@ class TheftReturn {
 
     private final RentalRepository rentals;
     private final BikeLocks bikes;
-    private final BikeUsageRepository usages;
+    private final FoundBikes foundBikes;
     private final UsageRestrictionRepository restrictions;
     private final RideEnding endings;
     private final BikeRestrictionEventPort restrictionEvents;
-    private final LongUnrecoveredEventPort longUnrecoveredEvents;
 
     /**
      * 전환 전에 잠갔으면 반납으로 정정하고 도난 때문에 건 점검을 푼다. 전환 뒤에 잠갔으면 자전거만 찾은 것으로 본다.
@@ -56,7 +53,7 @@ class TheftReturn {
         // 지정을 푼 뒤의 값으로 빌릴 수 있는지 보도록 다시 읽는다
         LockedBike bike = bikes.lock(rental.bikeNo()).orElseThrow();
         if (isLostByThisRental(rental, bike.usage())) {
-            settleBike(rental, bike, stationId, now);
+            foundBikes.restore(bike, stationId, UsageCause.RETURNED, rental.rentalId(), null, now);
         } else {
             bikes.addToStockIfReleased(before, bike, now);
         }
@@ -67,17 +64,5 @@ class TheftReturn {
         return usage.status() == UsageStatus.UNRECOVERED
                 && "THEFT".equals(usage.unrecoveredReason())
                 && !rentals.hasLaterRental(rental);
-    }
-
-    private void settleBike(Rental rental, LockedBike bike, String stationId, OffsetDateTime now) {
-        BikeUsage before = bike.usage();
-        long longChangeSeq =
-                usages.move(before, UsageStatus.IDLE, stationId, UsageCause.RETURNED, rental.rentalId(), now);
-        if (before.isLongUnrecovered()) {
-            longUnrecoveredEvents.publishChanged(new LongUnrecovered(before.bikeNo(), false, longChangeSeq, now), now);
-        }
-        if (bike.canBeRentedWhenIdle()) {
-            bikes.addToStock(stationId, now);
-        }
     }
 }

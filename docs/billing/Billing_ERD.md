@@ -298,9 +298,9 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `paid_at` | timestamptz | Y | 없음 | 결제 성공 시각(payment의 결제 종료 시각). 환불 신청 기한의 기준 | F-BIL-18 |
 | `closed_at` | timestamptz | Y | 없음 | 완료 또는 취소로 끝난 시각 | F-BIL-02·18·21 |
 | `cancel_reason` | varchar(30) | Y | 없음 | 취소 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 취소된 주문만 있음 | F-BIL-02·18·21 |
-| `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
+| `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수. 결제 번호를 받으면 0부터 다시 셈(D-BIL-24) | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -321,6 +321,8 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_order_check` | `(next_check_at) WHERE status = 'PENDING'` | 미결 결제 확인 대상 | D-BIL-04·24 |
 
 **상태를 바꾸는 방법.** `UPDATE … WHERE order_id = ? AND status = 'PENDING'`. 결제 종료 이벤트(F-BIL-18)와 1분 주기 확인(F-BIL-21)이 같은 주문을 동시에 끝내려 해도 바뀐 행이 1인 쪽만 이용권을 발급합니다. 바뀐 행이 0이면 저장된 상태와 결제 번호를 봅니다. 이미 같은 결제 번호의 성공으로 `COMPLETED`이면 같은 결과가 두 경로로 온 것이라 아무것도 하지 않습니다. 취소된 주문에 성공이 왔거나 결제 번호·금액이 다르면 `ops_case`에 남깁니다(F-BIL-18 E1).
+
+**payment에 다시 확인하는 방법.** `diff_refund`(3.15)처럼 부르기 전에 `check_count`와 `next_check_at`을 바꾸고, 바뀐 행이 1인 쪽만 부릅니다. 조건은 `status = 'PENDING'`이고 `next_check_at`, `check_count`, `payment_id`가 모두 읽은 값 그대로인 것입니다. 목록을 읽은 뒤 결제 번호를 받으면 `next_check_at`은 그대로이고 횟수만 0이 될 수 있어, 시각만 비교하면 새로 센 횟수를 옛 값으로 덮기 때문입니다. 결제 번호를 저장할 때는 `check_count`를 0으로 되돌리고 `next_check_at`을 요청 5분 뒤로 잡습니다. 이미 잡아 둔 시각이 더 늦으면 그대로 둡니다. 앞당기면 같은 회차에 다른 pod가 다시 집기 때문입니다. `ops_alerted_at`은 부르기 전에 저장한 `check_count`가 그대로일 때만 남깁니다. 부르는 사이 결제 번호를 받았으면 0으로 돌아가 있으므로, 다음 회차가 다시 판정합니다.
 
 무료 이용권은 같은 트랜잭션에서 주문을 `COMPLETED`로 넣고 이용권을 발급합니다. `payment_id`와 `paid_at`은 NULL입니다(D-BIL-03).
 
@@ -456,12 +458,12 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `card_cancel_amount` | integer | Y | 없음 | 카드 취소액(원). 환불 완료에서 받음 | F-BIL-04·19 |
 | `mileage_restore_amount` | integer | Y | 없음 | 마일리지 복구액(P). 환불 완료에서 받음 | F-BIL-04·19 |
 | `fail_reason` | varchar(30) | Y | 없음 | 거절·실패 사유. payment가 준 값 | F-BIL-04·19 |
-| `is_processing_guided` | boolean | N | false | 시민에게 '처리 중'으로 안내했는지. 최종 거절·실패를 푸시로 알릴지 정함(D-BIL-47) | F-BIL-04·19 |
+| `is_processing_guided` | boolean | N | false | 시민에게 '처리 중'으로 안내했는지. 환불 요청의 응답으로 확정된 거절·실패를 푸시로 알릴지 정함(D-BIL-47). 1분 주기 확인까지 넘어가면 안내한 것으로 봄. EV-PAY-03으로 온 거절·실패는 이 값과 관계없이 알림(D-BIL-67) | F-BIL-04·19·21 |
 | `requested_at` | timestamptz | N | 없음 | 신청을 받은 시각. 신청 기한과 남은 일수의 기준(D-BIL-09) | F-BIL-04·21 |
 | `closed_at` | timestamptz | Y | 없음 | 완료 또는 거절로 끝난 시각 | F-BIL-19·21 |
 | `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -478,7 +480,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | CHECK | `ck_prefund_split` | `status <> 'COMPLETED' OR (card_cancel_amount IS NOT NULL AND mileage_restore_amount IS NOT NULL AND card_cancel_amount >= 0 AND mileage_restore_amount >= 0 AND card_cancel_amount + mileage_restore_amount = amount)` | 완료된 환불의 두 몫을 더하면 요청액과 같음. 다르면 반영하지 않고 운영 확인으로 넘김(F-BIL-19 E1) | D-BIL-03 |
 | INDEX | `ix_prefund_check` | `(next_check_at) WHERE status = 'CHECKING'` | 미결 환불 확인 대상 | D-BIL-25 |
 
-**상태를 바꾸는 방법.** `UPDATE … WHERE refund_attempt_id = ? AND status = 'CHECKING'`. payment의 즉시 완료 응답과 EV-PAY-02가 둘 다 와도 바뀐 행이 1인 쪽만 이용권을 환불로 바꾸고 알림을 요청합니다(D-BIL-45). 거절이 확정된 뒤의 새 신청은 새 환불 시도 번호로 새 행을 만듭니다.
+**상태를 바꾸는 방법.** `UPDATE … WHERE refund_attempt_id = ? AND status = 'CHECKING'`. payment의 즉시 완료 응답과 EV-PAY-02가 둘 다 와도 바뀐 행이 1인 쪽만 이용권을 환불로 바꾸고 알림을 요청합니다(D-BIL-45). `next_check_at`은 신청 1분 뒤로 넣고, 1분 주기 확인이 행을 집을 때 `is_processing_guided`를 참으로 바꿉니다(D-BIL-67). 거절이 확정된 뒤의 새 신청은 새 환불 시도 번호로 새 행을 만듭니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -531,11 +533,15 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_succ_waiting` | `(user_id, tenant_id, received_at) WHERE current_state = 'WAITING'` | 승계 대기를 받은 순서대로 찾기. 1분 주기 발급과 내 이용권 목록 | D-BIL-33 |
 | INDEX | `ix_succ_withdrawing` | `(user_id) WHERE outcome = 'WITHDRAWING'` | 탈퇴 확정 때 미저장 건을 최종 거절로 바꾸기 | D-BIL-35 |
 
-**같은 요청을 다시 받았을 때.** `request_id`로 찾고, 없으면 `succession_alias`에서 찾고, 그래도 없으면 `uq_succ_origin`의 세 값으로 찾습니다. 원본이 같고 `content_hash`와 회원이 같으면 새 번호를 `succession_alias`에 넣고 처음 건의 결과를 답합니다. 내용이 다르면 거절합니다(E1). 회원이 다르면 보류입니다(E3). 두 pod가 같은 원본을 서로 다른 번호로 동시에 받으면 한쪽의 INSERT가 `uq_succ_origin`에 걸리고, 걸린 쪽은 다시 읽어 위 순서로 답합니다.
+**같은 요청을 다시 받았을 때.** `request_id`로 찾고, 없으면 `succession_alias`에서 찾고, 그래도 없으면 `uq_succ_origin`의 세 값으로 찾습니다. 원본이 같고 `content_hash`와 회원이 같으면 새 번호를 `succession_alias`에 넣고 처음 건의 결과를 답합니다. 내용이 다르면 거절합니다(E1). 회원이 다르면 보류입니다(E3). 두 pod가 같은 원본을 서로 다른 번호로 동시에 받으면 한쪽의 INSERT가 `uq_succ_origin`에 걸리고, 걸린 쪽은 다시 읽어 위 순서로 답합니다. 같은 번호는 찾기 전에 `pg_advisory_xact_lock`으로 잠가 커밋할 때까지 하나씩 처리합니다. 처음 건의 번호와 연결한 번호는 테이블이 달라, 한 회원의 연결 번호와 다른 회원의 새 요청 번호가 같을 때 두 PK만으로는 겹침을 막지 못하기 때문입니다.
 
-'탈퇴 처리 중' 행의 재요청은 `UPDATE … WHERE request_id = ? AND outcome = 'WITHDRAWING'`으로 같은 행을 `STORED`나 새 탈퇴 요청 번호로 바꿉니다. 탈퇴 확정(F-BIL-20 2단계)은 `ix_succ_withdrawing`으로 그 회원의 미저장 건을 `REJECTED`로 바꾸고 승계 대기를 `VOID`로 끝냅니다. 미저장 건은 어느 탈퇴 요청 때 거절했는지 가리지 않습니다. 둘 다 `closed_at`에 확정 시각을 넣습니다(D-BIL-64).
+`content_hash`는 회원 번호, 지자체 번호, 원천 시스템 식별값, 원 이용권 번호, 상품 이름, 사용 여부(`true`·`false`), 1회 이용 시간, 유효기간, 원래 시작 시각, 원래 만료 시각, 기존 이용권의 상태, 지원하지 않는 조건을 이 순서로 이어 만든 SHA-256의 16진 소문자 64자입니다. 값마다 앞에 UTF-8 바이트 수와 `:`을 붙이고(예: `2:U1`) 구분 문자 없이 이어, 값 안에 어떤 글자가 있어도 항목의 경계가 섞이지 않게 합니다. 없는 값은 `-`이고, 시각은 UTC로 바꿔 마이크로초로 반올림합니다. 지원하지 않는 조건은 사전순으로 정렬해 하나씩 넣고, 없으면 넣지 않습니다. 반영 요청 번호는 넣지 않습니다. 번호가 달라도 같은 원본인지 비교해야 하기 때문입니다.
+
+'탈퇴 처리 중' 행의 재요청은 `UPDATE … WHERE request_id = ? AND outcome = 'WITHDRAWING'`으로 같은 행을 다시 판정한 결과로 바꿉니다. `received_at`은 처음 받은 시각 그대로 둡니다. 같은 원본이 두 번호로 와 모두 `WITHDRAWING`이었다가 한쪽이 먼저 저장되면, 나중에 다시 온 쪽은 자기 행을 지우고 `succession_alias`로 처음 건에 연결합니다. 탈퇴 확정(F-BIL-20 2단계)은 `ix_succ_withdrawing`으로 그 회원의 미저장 건을 `REJECTED`로 바꾸고 승계 대기를 `VOID`로 끝냅니다. 미저장 건은 어느 탈퇴 요청 때 거절했는지 가리지 않습니다. 둘 다 `closed_at`에 확정 시각을 넣습니다(D-BIL-64).
 
 조건 오류로 보류한 요청(E3)은 `HELD` 행으로 남겨, 같은 번호의 재요청과 저장 결과 조회에 같은 보류 사유를 답합니다. 보류 행은 `uq_succ_origin`에 들지 않으므로 관리자가 원본을 바로잡은 뒤 integration이 새 반영 요청 번호로 보내면 새로 판정합니다(D-BIL-50). 내용이 달라 거절한 요청(E1)은 남기지 않습니다. 이미 있는 행을 바꾸지 않는 거절이고 같은 요청이 다시 오면 같은 판정이 나옵니다.
+
+승계 대기 발급(P1)은 `ix_succ_waiting`으로 탈퇴 잠금이 없고, 막는 이용권·주문이 없거나 `source_expires_at`이 지난 승계 대기가 있는 회원·지자체를 찾습니다. 하나씩 회원 행을 잡아 `source_expires_at`이 지난 것을 `LAPSED`로 끝내고, 막는 이용권·주문이 없는지 다시 읽은 뒤 `UPDATE … WHERE request_id = ? AND current_state = 'WAITING'`이 한 행일 때만 `pass`를 넣습니다. 잡은 뒤 구매 주문이나 탈퇴 잠금이 생겼으면 그대로 둡니다(F-BIL-23 E4, D-BIL-65).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -543,7 +549,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `outcome` | WITHDRAWING | '탈퇴 처리 중'으로 거절해 저장하지 않음. 탈퇴 요청 번호를 답함 | F-BIL-23 E2 |
 | `outcome` | REJECTED | 최종 거절 | F-BIL-23 E2, D-BIL-48 |
 | `outcome` | HELD | 조건 오류로 보류. 저장 번호와 발급 상태 없이 보류 사유만 답함 | F-BIL-23 E3, D-BIL-50 |
-| `hold_reason` | INVALID_TERMS | 1회 이용 시간이나 유효기간이 없거나 0 이하 | F-BIL-23 E3 |
+| `hold_reason` | INVALID_TERMS | 1회 이용 시간이나 유효기간이 없거나 0 이하, 또는 유효기간이 36,500일을 넘음 | F-BIL-23 E3, D-BIL-66 |
 | `hold_reason` | OWNED_BY_OTHER | 같은 원 이용권 번호가 다른 회원에게 이미 승계됨 | F-BIL-23 E3, D-BIL-41 |
 | `hold_reason` | UNSUPPORTED_CONDITION | 횟수 제한처럼 billing에 없는 조건이 붙음 | D-BIL-34 |
 | `initial_state / current_state` | ISSUED | 발급 | R-BIL-08 |
@@ -707,9 +713,9 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `requested_at` | timestamptz | N | 없음 | 요청 시각 | F-BIL-06·21 |
 | `closed_at` | timestamptz | Y | 없음 | 반영 완료 또는 결제 종료로 끝난 시각 | F-BIL-18·21 |
 | `end_reason` | varchar(30) | Y | 없음 | 결제 종료 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 결제 종료로 끝난 요청만 있음 | F-BIL-06·18·21 |
-| `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
+| `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수. 결제 번호를 받으면 0부터 다시 셈(D-BIL-24) | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -725,7 +731,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_apay_user` | `(user_id, requested_at DESC)` | 회원의 납부 시도 조회 | F-BIL-08 |
 | INDEX | `ix_apay_check` | `(next_check_at) WHERE status = 'CHECKING'` | 미결 결제 확인 대상 | D-BIL-04·24 |
 
-상태는 `UPDATE … WHERE request_id = ? AND status = 'CHECKING'`으로 바꿉니다. 바뀐 행이 1일 때만 대상 미납을 납부 완료로 바꾸고 `member.unpaid_count`를 내립니다.
+상태는 `UPDATE … WHERE request_id = ? AND status = 'CHECKING'`으로 바꿉니다. 바뀐 행이 1일 때만 대상 미납을 납부 완료로 바꾸고 `member.unpaid_count`를 내립니다. payment에 다시 확인하는 방법은 `purchase_order`(3.3)와 같습니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -814,10 +820,10 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `restarted_by` | varchar(40) | Y | 없음 | 이 시도를 연 청구 운영 담당자의 계정 번호. 첫 시도는 NULL | F-BIL-21 |
 | `requested_at` | timestamptz | Y | 없음 | payment에 처음 요청한 시각 | F-BIL-21 |
 | `closed_at` | timestamptz | Y | 없음 | 완료 또는 실패가 확정된 시각 | F-BIL-19 |
-| `operator_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 배정된 담당자에게 알린 시각. 한 번만. 배정 알림과 종류 코드를 달리해 보냄(notification은 같은 업무·배정 순서·종류를 한 건으로 봄) | F-BIL-21 |
+| `operator_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 배정된 담당자에게 알린 시각. 한 번만. 배정 알림과 종류 코드를 달리해 보냄(notification은 같은 업무·배정 순서·종류를 한 건으로 봄) | F-BIL-21 |
 | `check_count` | integer | N | 0 | payment에 같은 요청을 다시 불러 확인한 횟수 | F-BIL-21 |
 | `next_check_at` | timestamptz | Y | 없음 | 다음 확인 시각. 결과가 확정되면 NULL | F-BIL-21 |
-| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
+| `ops_alerted_at` | timestamptz | Y | 없음 | 확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 | F-BIL-21 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -881,7 +887,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | INDEX | `ix_case_waiting` | `(opened_at) WHERE handling = 'ASSIGN' AND status = 'OPEN' AND assignee_id IS NULL` | 중앙 MASTER의 배정 대기 목록 | D-BIL-42 |
 | INDEX | `ix_case_assignee` | `(assignee_id) WHERE status = 'OPEN'` | 담당자의 배정 건 조회, 담당 계정이 중지됐을 때 해제할 건 찾기 | D-BIL-46 |
 
-**배정을 바꾸는 방법.** 배정·재배정·해제는 `UPDATE … SET assignee_id = ?, assign_seq = assign_seq + 1 WHERE case_id = ? AND assign_seq = :읽은 값 AND status = 'OPEN'`. 바뀐 행이 1일 때만 같은 트랜잭션에서 `ops_case_history` 한 줄과 EV-BIL-03을 넣습니다. 담당 계정이 중지되거나 버전이 올라가면 `ix_case_assignee`로 그 계정의 열린 건을 찾아 같은 방식으로 해제합니다(D-BIL-46).
+**배정을 바꾸는 방법.** 배정·재배정·해제는 `UPDATE … SET assignee_id = ?, assign_seq = assign_seq + 1 WHERE case_id = ? AND assign_seq = :읽은 값 AND status = 'OPEN'`. 바뀐 행이 1일 때만 같은 트랜잭션에서 `ops_case_history` 한 줄과 EV-BIL-03을 넣습니다. 담당 계정이 중지되거나 버전이 올라가면 `ix_case_assignee`로 그 계정의 열린 건을 찾아 같은 방식으로 해제합니다(D-BIL-46). 배정과 재배정은 같은 트랜잭션에서 새 담당 계정의 `billing_operator` 행을 `FOR SHARE`로 먼저 잡고, 사용 중이고 차단되지 않았는지와 버전을 읽은 뒤 건을 바꿉니다. 중지와 버전 반영은 `billing_operator` 행을 먼저 바꾸고 그다음 문장에서 열린 건을 찾습니다. 이 순서가 아니면 배정과 중지가 겹쳤을 때 중지된 계정에 배정이 남고 배정 대기 목록에도 나오지 않습니다.
 
 **건을 닫는 방법.** 종료된 시도의 성공과 결과 불일치 건은 배정받은 담당자가 `UPDATE … SET status = 'CLOSED', closed_at = now() WHERE case_id = ? AND status = 'OPEN' AND assignee_id = :본인`으로 닫고, 바뀐 행이 1일 때만 같은 트랜잭션에서 `ops_case_history`에 `CHECKED`(대조 결과)와 `CLOSED`(조치 사유)를 넣습니다. 차액 환불 실패 건은 환불 완료를 반영하는 트랜잭션이 닫습니다(D-BIL-51).
 
@@ -961,7 +967,9 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | PK | `pk_billing_operator` | `account_id` | 계정당 한 행 | D-BIL-46 |
 | CHECK | `ck_operator_status` | `status IN ('ACTIVE','STOPPED') AND state_version >= 0` | 허용된 상태만 저장 | D-BIL-46 |
 
-`UPDATE … WHERE account_id = ? AND state_version < :받은 버전`으로 늦은 통지를 버립니다(F-BIL-21 담당자 상태 확인).
+`INSERT … ON CONFLICT (account_id) DO UPDATE SET …, is_blocked = false WHERE billing_operator.state_version < EXCLUDED.state_version`으로 사본에 없는 계정은 넣고, 늦은 통지는 버리고, 더 큰 버전을 받으면 차단을 풉니다(F-BIL-21 담당자 상태 확인). 통지의 버전이 사본과 같은데 상태가 다르면 `status`는 두고 `is_blocked`만 참으로 바꿉니다.
+
+**하루 한 번 대조.** 첫 쪽을 부르기 전에 `account_id`와 `state_version`을 모두 읽어 둡니다. 받은 계정은 하나씩 따로 위와 같이 반영해, 하나가 실패해도 나머지를 계속합니다. 버전이 사본과 같으면 `UPDATE … SET status = :받은 상태, is_blocked = false, synced_at = now() WHERE account_id = ? AND state_version = :받은 버전`으로 원본 상태에 맞춥니다. account는 상태를 바꿀 때마다 버전을 올리므로 같은 버전의 상태는 원본이 맞습니다. 마지막 쪽까지 받은 뒤에는 읽어 둔 계정 가운데 받은 목록에 없는 계정을 `UPDATE … SET status = 'STOPPED', synced_at = now() WHERE account_id = ? AND state_version = :읽어 둔 버전 AND status = 'ACTIVE'`로 중지로 바꿉니다. `state_version`은 올리지 않습니다. 바뀐 행이 1일 때만 같은 트랜잭션에서 그 계정의 열린 건을 해제하므로(3.16) 두 pod가 함께 대조해도 해제와 EV-BIL-03은 한 번입니다. 읽어 둔 계정에 없던 행과 마지막 쪽까지 받지 못한 대조에서는 이 갱신을 하지 않습니다. `created_at`과 대조 시작 시각을 비교해 가리지 않습니다. DB 시각이 뒤로 가면 대조하는 사이에 발급된 계정이 앞선 것으로 보일 수 있습니다([디렉터리 설계](../백엔드_디렉터리_설계.md) 4.7, D-BIL-46).
 
 중앙 MASTER의 배정할 수 있는 담당 계정 목록은 이 테이블에서 `status = 'ACTIVE' AND NOT is_blocked`인 행을 계정 번호 순서로 읽습니다. account를 부르지 않고, 수십 행이라 색인을 따로 두지 않습니다(D-BIL-52).
 
@@ -1152,7 +1160,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 |---|---|---|---|---|
 | `tenant_snapshot` | tenant · 지자체 번호 | EV-TNT-02 지자체 상태 변경, EV-TNT-03 지자체 정보 변경. 사본에 없는 지자체의 구매 가능 여부 확인·구매 요청·선택 지자체 안내를 받으면 그 지자체만 Tenant F-TNT-14로 한 번 조회 | 상태는 `latest_change_no`(예정 포함)와 `applied_no`(적용 확정), 이름은 `info_change_no`. 지자체마다 더 큰 값만 반영 | F-BIL-22 4단계. 하루 한 번 Tenant F-TNT-14·15 |
 | `policy_copy`, `pass_product`, `policy_sync` | policy · 지자체 정책 버전, 상품 번호 | EV-POL-01 지자체 운영 정책 새 버전, EV-POL-03 예약 취소 | `policy_sync.last_change_seq`. 지자체마다 더 큰 변경 순서만 반영 | F-BIL-14 3·4단계. 하루 한 번 Policy F-POL-14로 마지막 변경 순서를 비교하고 다른 지자체만 통째로 교체 |
-| `billing_operator` | account · 계정 번호 | EV-ACC-08 청구 운영 담당자 계정 상태 변경 | `state_version`. 계정마다 더 큰 값만 반영 | F-BIL-21. 하루 한 번 account의 담당 계정 목록과 대조 |
+| `billing_operator` | account · 계정 번호 | EV-ACC-08 청구 운영 담당자 계정 상태 변경 | `state_version`. 계정마다 더 큰 값만 반영. 대조에서 값이 같으면 원본 상태로 맞춤(3.18) | F-BIL-21. 하루 한 번 account의 담당 계정 목록과 대조 |
 
 아래 값은 사본 테이블 없이 받은 값을 그대로 저장합니다. 원본이 바뀌어도 맞추지 않습니다.
 
@@ -1189,7 +1197,7 @@ billing이 다른 서비스에 주는 번호는 받는 쪽 ERD가 같은 길이�
 | `succession_request`, `succession_alias` | 받은 시각부터 5년(안) | integration과 tenant가 철거 전 저장 결과 조회로 대조하므로(D-BIL-56) 그 지역의 철거 확인이 끝나기 전에는 지우지 않음. 발급한 이용권이 남아 있으면 그 이용권의 보존이 끝날 때까지 둠 | D-BIL-43·48 |
 | `member`, `withdrawal_lock` | 그 회원의 다른 청구 기록이 모두 지워질 때까지 | 탈퇴 확정 뒤에도 승계 거절 판정에 `withdrawal_lock`의 확정 기록을 씀 | D-BIL-35 |
 | `ops_case`, `ops_case_history` | 닫은 시각부터 5년(안) | 대상 기록과 함께 삭제 | D-BIL-36 |
-| `billing_operator`, `tenant_snapshot`, `policy_sync` | 계속 둠 | 원본에서 없어진 계정은 하루 한 번 대조에서 중지로 맞춤. 지자체 사본은 지우지 않음(운영 종료 뒤에도 이름을 표시) | D-BIL-46, F-BIL-22 |
+| `billing_operator`, `tenant_snapshot`, `policy_sync` | 계속 둠 | 원본에서 없어진 계정은 하루 한 번 대조에서 중지로 맞춤. 목록을 마지막 쪽까지 받았고, 대조를 시작하기 전에 사본에 있었고, 그사이 버전이 바뀌지 않은 계정만 바꿈(3.18). 지자체 사본은 지우지 않음(운영 종료 뒤에도 이름을 표시) | D-BIL-46, F-BIL-22 |
 | `policy_copy`, `pass_product` | 시행이 끝난 버전은 다음 버전의 시행 시각부터 30일(안). 사본을 통째로 바꾸면(F-BIL-14 4단계) 그 전에도 지움 | 주문과 이용권이 조건을 복사해 두므로 지워도 거래에 영향 없음 | R-BIL-04, D-BIL-44 |
 | `closure_notice_job`, `closure_notice_sent` | 작업이 끝난 시각부터 90일(안) | 그 적용 번호로 다시 알림을 만들 일이 없어진 뒤 삭제 | D-BIL-13 |
 | `outbox_event` | 공통 규격 10장 | 공통 규격 10장 | 규격 10장 |

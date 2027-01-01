@@ -85,7 +85,7 @@ class GetMyActiveRentalTest {
     }
 
     @Test
-    @DisplayName("F-RNT-10 고정한 요금 항목이 없으면 예상 요금과 도난 전환 예정 시각을 비운다")
+    @DisplayName("F-RNT-10, D-RNT-237 고정한 요금 항목이 없으면 예상 요금은 비우고 도난 전환 예정 시각은 지금 정책의 도난 기준으로 준다")
     void hidesUnknownFee() {
         fixture.jdbc().sql("""
                         UPDATE rental SET status = 'OVERDUE', policy_version = NULL, charge_unit_minutes = NULL,
@@ -93,6 +93,9 @@ class GetMyActiveRentalTest {
                         """).update();
 
         assertThat(get().estimatedOverFee()).isNull();
+        assertThat(get().theftConvertAt()).isEqualTo(START.plusHours(5));
+
+        fixture.jdbc().sql("DELETE FROM policy_copy").update();
         assertThat(get().theftConvertAt()).isNull();
     }
 

@@ -537,7 +537,7 @@ erDiagram
 | INDEX | `ix_rental_bike` | `(bike_no, started_at DESC)` | 자전거별 대여 내역과 소속 확인 | F-RNT-12·16 |
 | INDEX | `ix_rental_remaining` | `(rental_id) WHERE status <> 'ENDED' OR fee_revision = 0 OR end_reason = 'THEFT_CONVERTED'` | 정리 전 남은 대여 수. 없으면 운영을 마친 지자체의 대여 전체를 읽어 tenant의 응답 제한 3초를 넘길 수 있음 | F-RNT-29 |
 
-연체 전환은 `UPDATE rental SET status = 'OVERDUE' WHERE rental_id = ? AND status = 'RIDING' AND due_at <= now()`, 도난 전환은 `… SET status = 'ENDED', end_reason = 'THEFT_CONVERTED', … WHERE rental_id = ? AND status = 'OVERDUE' AND NOT is_theft_hold`입니다. 1건이 바뀐 pod만 같은 트랜잭션에서 요금 차수, 자전거 이용 상태, 사용 제한, 이벤트와 알림을 넣습니다(D-RNT-140).
+연체 전환은 `UPDATE rental SET status = 'OVERDUE' WHERE rental_id = ? AND status = 'RIDING' AND due_at <= now()`, 도난 전환은 `… SET status = 'ENDED', end_reason = 'THEFT_CONVERTED', … WHERE rental_id = ? AND status = 'OVERDUE' AND NOT is_theft_hold`입니다. 1건이 바뀐 pod만 같은 트랜잭션에서 요금 차수, 자전거 이용 상태, 사용 제한, 이벤트와 알림을 넣습니다(D-RNT-140). 도난 전환은 대여 행을 `SELECT … FOR UPDATE`로 잡은 뒤 DB 시각을 읽어 상태, 보류, 기한을 다시 보고, 그 시각을 `ended_at`과 `theft_converted_at`에 같이 저장합니다. 잡기 전의 시각을 쓰면 기다리는 동안 잠근 기록이 전환 뒤의 잠금으로 판정될 수 있습니다. `theft_hours`가 NULL이면 `policy_copy`에서 지금 시행 중인 버전의 값을 씁니다(D-RNT-237).
 
 반납도 같은 방식입니다. 잠금 결과 하나는 `lock_judgement`에 한 번만 들어가고, 반납으로 판정한 pod가 `status <> 'ENDED'` 조건으로 대여를 끝냅니다.
 
@@ -815,7 +815,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `rent_request_id` | varchar(40) | Y | 없음 | 자전거를 선점한 대여 요청 번호 | F-RNT-01·08 |
 | `rental_id` | varchar(40) | Y | 없음 | 진행 중인 대여 번호 | F-RNT-01·03·16 |
 | `lost_cause` | varchar(16) | Y | 없음 | 분실 원인 | F-RNT-09·14·20·25 |
-| `pre_lost_station_id` | varchar(40) | Y | 없음 | 분실 전 대여소. 신호 복구와 한 번의 회수에 씀(D-RNT-96·99) | F-RNT-09·20·31 |
+| `pre_lost_station_id` | varchar(40) | Y | 없음 | 분실 전 대여소. 대기 자전거가 미회수가 될 때 넣음. 신호 복구와 한 번의 회수에는 자동 분실(`AUTO`)일 때만 씀(D-RNT-96·99) | F-RNT-09·14·20·24·25·31 |
 | `is_signal_lost` | boolean | N | false | 신호 끊김 표시 | F-RNT-13·20·31 |
 | `lte_fault_at` | timestamptz | Y | 없음 | LTE 이상을 지정한 시각 | F-RNT-20 |
 | `is_long_unrecovered` | boolean | N | false | 장기 미회수 표시(D-RNT-99) | F-RNT-09·14·24·31 |
@@ -940,6 +940,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `cause_type` | varchar(30) | N | 없음 | 바뀐 계기. 대여, 반납, 현장 작업 종류, 스케줄, 관리자 처리 등 | F-RNT-13 |
 | `cause_id` | varchar(80) | Y | 없음 | 계기의 번호. 대여 번호, 스캔 고유값, 결정 이력 번호 등 | F-RNT-13 |
 | `actor_id` | varchar(40) | Y | 없음 | 사람이 한 처리면 그 계정 번호 | F-RNT-13 |
+| `memo` | varchar(500) | Y | 없음 | 관리자가 발견 처리할 때 적은 메모. 적지 않았거나 다른 계기면 NULL | F-RNT-09 |
 | `changed_at` | timestamptz | N | 없음 | 바뀐 시각 | F-RNT-13 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
@@ -1293,7 +1294,7 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | `bike_no` | varchar(10) | Y | 없음 | 자전거 식별번호 | F-RNT-15 |
 | `station_id` | varchar(40) | Y | 없음 | 대여소 | F-RNT-15 |
 | `related_id` | varchar(80) | Y | 없음 | 관련 번호. 대여 번호, 대여 요청 번호, 신고 번호 등 | F-RNT-15 |
-| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152), 센서 오류는 '종류:요청 번호'(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 '종류:대여 번호:차수'(D-RNT-231·233) | F-RNT-15·16·22·30 |
+| `dedupe_key` | varchar(120) | Y | 없음 | 한 번만 남겨야 하는 이상 건의 키. 예: '대여 번호:차수', '대여소:날짜'. 단말 메시지의 서명 불일치·소속 오류·무단 열림은 '종류:자전거:날짜'(D-RNT-187), 실패 후 열림 증거는 '종류:대여 요청 번호'(D-RNT-152), 센서 오류는 '종류:요청 번호'(D-RNT-193), 요금 반영 지연과 모르는 대여 번호는 '종류:대여 번호:차수'(D-RNT-231·233), 다른 지자체 대여소에서 발견은 '종류:자전거:미회수가 된 시각:발견된 지자체'(D-RNT-239) | F-RNT-09·15·16·22·30 |
 | `evidence` | jsonb | N | 없음 | 근거 | F-RNT-15 |
 | `status` | varchar(10) | N | 'OPEN' | 처리 상태 | F-RNT-15 |
 | `closed_by` | varchar(40) | Y | 없음 | 처리한 관리자 계정 번호. 시스템이 닫았으면 'SYSTEM' | F-RNT-15·22 |
@@ -1306,14 +1307,14 @@ bike의 사유별 반영 순번은 사본에 두지 않고, 받은 이벤트로 
 | 구분 | 이름 | 컬럼·조건·참조 대상 | 보장할 동작 또는 조회 | 근거 결정 |
 |---|---|---|---|---|
 | PK | `pk_anomaly` | `anomaly_id` | 이상 건 하나 | F-RNT-15 |
-| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당 | D-RNT-74·98·152·187·193 |
+| UNIQUE | `uq_anomaly_dedupe` | `(dedupe_key) WHERE dedupe_key IS NOT NULL` | 같은 원인의 이상 건은 한 번. 요금 정정 최종 거절은 대여·차수당, LTE 음영 의심은 대여소·날짜당, 서명 불일치·소속 오류·무단 열림은 자전거·날짜당, 실패 후 열림 증거는 대여 요청당, 센서 오류는 요청 번호당, 다른 지자체 대여소에서 발견은 자전거가 미회수가 된 한 번에 지자체당 | D-RNT-74·98·152·187·193·239 |
 | CHECK | `ck_anomaly_type` | `anomaly_type IN ('UNAUTHORIZED_OPEN','BAD_SIGNATURE','NOT_OWNED','OPEN_AFTER_FAIL','SENSOR_ERROR','GPS_TOO_FAR','GPS_SHORT','BEACON_NOT_INSTALLED','BEACON_SCAN_FAULT','UNLOCK_AFTER_END','LOCK_AFTER_END','AUTO_FOUND','TIME_GAP','FEE_DELAY','FEE_REJECTED','STOCK_MISMATCH','SIGNATURE_REPEAT','LTE_SHADOW','BEACON_SUSPECT','FOUND_OTHER_TENANT','NO_FEE_ITEMS','UNKNOWN_RENTAL','RECOVERY_FAIL')` | 0.3의 23가지 | 0.3 |
 | CHECK | `ck_anomaly_status` | `status IN ('OPEN','CLOSED') AND (status = 'CLOSED') = (closed_at IS NOT NULL) AND (closed_at IS NULL) = (closed_by IS NULL)` | 닫은 건에 처리자와 시각이 있음 | F-RNT-15 |
 | INDEX | `ix_anomaly_open` | `(anomaly_type, occurred_at DESC) WHERE status = 'OPEN'` | 관리자 예외 목록 | F-RNT-15 |
 | INDEX | `ix_anomaly_bike` | `(bike_no, occurred_at DESC)` | 자전거의 이상 건 | F-RNT-13·15 |
 | INDEX | `ix_anomaly_closed` | `(closed_at) WHERE status = 'CLOSED'` | 처리 후 1년 지난 건 정리 | 부록 B.3 |
 
-`dedupe_key`가 있는 건은 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 스케줄이 두 pod에서 돌아도 한 건입니다. 센서 오류의 요청 번호는 대여 요청 번호나 예비 경로의 임시잠금 해제 요청 번호이고, 닫힌 건이 있어도 다시 넣지 않습니다. 세션 키로 한 임시잠금 해제의 센서 오류는 요청 번호가 없고 `pk_device_event`로 한 번만 처리하므로 키를 비웁니다(D-RNT-193). 잠금 결과에서 남기는 GPS 거리 초과·GPS 부족·설치되지 않은 비콘·종료된 대여의 잠금·시각 추정 차이와 세션 키로 푼 종료된 대여의 임시잠금 해제도 같은 이유로 키를 비웁니다. 요금 반영 지연은 반영 전인 차수가 더 없으면 시스템이 닫습니다(D-RNT-85).
+`dedupe_key`가 있는 건은 `INSERT … ON CONFLICT DO NOTHING`으로 넣습니다. 스케줄이 두 pod에서 돌아도 한 건입니다. 센서 오류의 요청 번호는 대여 요청 번호나 예비 경로의 임시잠금 해제 요청 번호이고, 닫힌 건이 있어도 다시 넣지 않습니다. 세션 키로 한 임시잠금 해제의 센서 오류는 요청 번호가 없고 `pk_device_event`로 한 번만 처리하므로 키를 비웁니다(D-RNT-193). 잠금 결과에서 남기는 GPS 거리 초과·GPS 부족·설치되지 않은 비콘·종료된 대여의 잠금·시각 추정 차이와 세션 키로 푼 종료된 대여의 임시잠금 해제도 같은 이유로 키를 비웁니다. 자동 발견은 미회수에서 대기로 바꾼 트랜잭션에서 한 번만 남기므로 키를 비웁니다. 요금 반영 지연은 반영 전인 차수가 더 없으면 시스템이 닫습니다(D-RNT-85).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

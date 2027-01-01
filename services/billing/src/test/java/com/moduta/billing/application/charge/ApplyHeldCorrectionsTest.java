@@ -13,6 +13,7 @@ import com.moduta.billing.application.arrears.ApplyArrearsPaymentResult;
 import com.moduta.billing.application.arrears.RequestArrearsPayment;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand;
 import com.moduta.billing.application.pass.dto.ApplyPaymentResultCommand.Item;
+import com.moduta.billing.application.payment.CheckPayments;
 import com.moduta.billing.application.port.PaymentPort;
 import com.moduta.common.core.testing.MovableClock;
 import com.moduta.common.event.testing.OutboxEvents;
@@ -40,6 +41,9 @@ class ApplyHeldCorrectionsTest {
 
     @Autowired
     RequestArrearsPayment requestArrearsPayment;
+
+    @Autowired
+    CheckPayments checkPayments;
 
     @Autowired
     PaymentPort payments;
@@ -94,6 +98,25 @@ class ApplyHeldCorrectionsTest {
                 .satisfies(answer ->
                         assertThat(answer.payload().get("revision").asInt()).isEqualTo(2));
         assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-03")).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SUCCEEDED, PAID, 1", "EXPIRED, UNPAID, 0"})
+    @DisplayName("F-BIL-21 1단계·F-BIL-18 4단계 이벤트 없이 주기 확인으로 끝난 납부에서도 보관한 정정을 반영한다")
+    void correctsAfterCheck(String outcome, String arrearsStatus, int refunds) {
+        startPayment("PAY-1");
+        applyCharge.execute(correction(2, 2_000).build());
+        when(payments.createForArrears(any(), any(), any(), any())).thenReturn(new PaymentPort.Closed(closed(outcome)));
+
+        checkPayments.execute();
+
+        assertThat(fixture.row("SELECT * FROM arrears"))
+                .containsEntry("status", arrearsStatus)
+                .containsEntry("amount", 2_000);
+        assertThat(fixture.row("SELECT * FROM charge_revision WHERE revision = 2"))
+                .containsEntry("result", "APPLIED");
+        assertThat(fixture.count("diff_refund")).isEqualTo(refunds);
+        assertThat(OutboxEvents.ofType(jdbc, "EV-BIL-01")).hasSize(1);
     }
 
     @ParameterizedTest

@@ -421,7 +421,7 @@ COMMENT ON COLUMN decommission_check_history.check_id IS '검증 착수 시 발�
 COMMENT ON COLUMN decommission_check_history.tenant_id IS '원래 지역';
 COMMENT ON COLUMN decommission_check_history.job_id IS '철거 작업 생성 후 연결';
 COMMENT ON COLUMN decommission_check_history.check_type IS '검증 영역';
-COMMENT ON COLUMN decommission_check_history.target_key IS '마감 업무 MILEAGE·RENTAL·FIELD_OPS, 그 외 검증 대상 서비스 또는 인스턴스';
+COMMENT ON COLUMN decommission_check_history.target_key IS '필수 마감 대조 대상은 MILEAGE·RENTAL, FIELD_OPS는 과거 증빙 이력에만 남음. 이관 결과는 종료 건·기관·이관·서비스·업무별 키, 그 외 서비스 또는 인스턴스';
 COMMENT ON COLUMN decommission_check_history.deadline_on IS '대조 마감일';
 COMMENT ON COLUMN decommission_check_history.status IS '검증 결과';
 COMMENT ON COLUMN decommission_check_history.evidence_ref IS '증빙 참조';
@@ -451,49 +451,155 @@ COMMENT ON COLUMN deployment_cancel_request.result IS '최초 중단 결과';
 COMMENT ON COLUMN deployment_cancel_request.failure_reason IS '최초 중단 결과의 사유';
 COMMENT ON COLUMN deployment_cancel_request.checked_at IS '최초 결과 확인 시각';
 
--- 검증 완료 이벤트에는 공개된 결과 7개만 허용한다. 시각 형식과 실제 관측은 수신 단계에서 대조한다.
-CREATE FUNCTION valid_gateway_result(r jsonb) RETURNS boolean
+-- F-TNT-12 정리 확인 · D-TNT-60. 종료 이력 하나에 갱신을 한 번만 선점한다.
+CREATE TABLE rental_handover_check (
+  history_id bigint NOT NULL,
+  attempt_no bigint NOT NULL,
+  attempt_started_at timestamptz NOT NULL,
+  status varchar(32) NOT NULL,
+  rental_checked_at timestamptz,
+  verify_round integer,
+  is_passed boolean,
+  verified_at timestamptz,
+  source_count integer,
+  received_count integer,
+  missing_count integer,
+  mismatch_count integer,
+  query_results jsonb,
+  is_switched boolean,
+  switched_at timestamptz,
+  invalidated_at timestamptz,
+  has_linked_rides boolean,
+  has_viewable_rides boolean,
+  tenant_id varchar(3) NOT NULL,
+  end_applied_no bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pk_rental_handover_check PRIMARY KEY (history_id),
+  CONSTRAINT uq_rental_handover_check_end UNIQUE (tenant_id,end_applied_no),
+  CONSTRAINT fk_rental_handover_check_history FOREIGN KEY (history_id) REFERENCES status_history (history_id) ON DELETE RESTRICT,
+  CONSTRAINT ck_rental_check_attempt CHECK (attempt_no > 0 AND status IN ('CHECKING','CHECKED','NO_RECORD','MISMATCH','INVALID','FAILED')
+    AND (status <> 'CHECKED' OR rental_checked_at IS NOT NULL)),
+  CONSTRAINT ck_rental_check_snapshot CHECK (
+    (rental_checked_at IS NULL AND num_nonnulls(verify_round,is_passed,verified_at,source_count,received_count,missing_count,
+      mismatch_count,query_results,is_switched,switched_at,invalidated_at,has_linked_rides,has_viewable_rides)=0)
+    OR (rental_checked_at IS NOT NULL AND num_nulls(verify_round,is_passed,verified_at,source_count,received_count,missing_count,
+      mismatch_count,query_results,is_switched,has_linked_rides,has_viewable_rides)=0
+      AND verify_round>0 AND verified_at<=rental_checked_at AND least(source_count,received_count,missing_count,mismatch_count)>=0
+      AND (NOT is_passed OR (source_count=received_count AND missing_count=0 AND mismatch_count=0))
+      AND (NOT has_viewable_rides OR has_linked_rides)
+      AND jsonb_typeof(query_results)='object' AND query_results ?& ARRAY['citizen','tenantAdmin','centralAdmin']
+      AND is_switched=(switched_at IS NOT NULL)
+      AND (switched_at IS NULL OR (is_passed AND invalidated_at IS NULL AND switched_at BETWEEN verified_at AND rental_checked_at))
+      AND (invalidated_at IS NULL OR (is_passed AND invalidated_at BETWEEN verified_at AND rental_checked_at))))
+);
+CREATE TRIGGER trg_stamp BEFORE UPDATE ON rental_handover_check FOR EACH ROW EXECUTE FUNCTION stamp_update();
+
+CREATE FUNCTION guard_rental_check_scope() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM status_history h WHERE h.history_id=NEW.history_id
+                 AND h.tenant_id=NEW.tenant_id AND h.applied_no=NEW.end_applied_no AND h.operation_status='ENDED')
+     OR (TG_OP='UPDATE' AND NEW.history_id<>OLD.history_id) THEN
+    RAISE EXCEPTION 'invalid rental handover scope' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_rental_check_scope BEFORE INSERT OR UPDATE OF history_id,tenant_id,end_applied_no
+  ON rental_handover_check FOR EACH ROW EXECUTE FUNCTION guard_rental_check_scope();
+
+COMMENT ON TABLE rental_handover_check IS '중앙 Rental 인수 검증 확인 · F-TNT-12 정리 확인';
+COMMENT ON COLUMN rental_handover_check.tenant_id IS '이전 지자체 번호';
+COMMENT ON COLUMN rental_handover_check.end_applied_no IS '실제 종료 적용 번호';
+COMMENT ON COLUMN rental_handover_check.created_at IS '생성 시각';
+COMMENT ON COLUMN rental_handover_check.updated_at IS '갱신 시각';
+COMMENT ON COLUMN rental_handover_check.history_id IS '실제 종료 적용 이력';
+COMMENT ON COLUMN rental_handover_check.attempt_no IS '종료 건별 갱신 시도 번호';
+COMMENT ON COLUMN rental_handover_check.attempt_started_at IS '최근 갱신 시작 시각';
+COMMENT ON COLUMN rental_handover_check.status IS '최근 갱신 결과 또는 진행 상태';
+COMMENT ON COLUMN rental_handover_check.rental_checked_at IS 'Tenant 마지막 정상 확인 시각';
+COMMENT ON COLUMN rental_handover_check.verify_round IS '중앙 인수 검증 차수';
+COMMENT ON COLUMN rental_handover_check.is_passed IS '검증 당시 통과 여부';
+COMMENT ON COLUMN rental_handover_check.verified_at IS '중앙 인수 검증 시각';
+COMMENT ON COLUMN rental_handover_check.source_count IS '원본 건수';
+COMMENT ON COLUMN rental_handover_check.received_count IS '중앙 인수 건수';
+COMMENT ON COLUMN rental_handover_check.missing_count IS '누락 건수';
+COMMENT ON COLUMN rental_handover_check.mismatch_count IS '불일치 건수';
+COMMENT ON COLUMN rental_handover_check.query_results IS '시민·지자체 관리자·중앙 관리자별 검증 건수와 성공 여부';
+COMMENT ON COLUMN rental_handover_check.is_switched IS '조회 전환 여부';
+COMMENT ON COLUMN rental_handover_check.switched_at IS '조회 전환 시각';
+COMMENT ON COLUMN rental_handover_check.invalidated_at IS '검증 무효화 시각';
+COMMENT ON COLUMN rental_handover_check.has_linked_rides IS '확인 당시 회원 연결 대여 존재 여부';
+COMMENT ON COLUMN rental_handover_check.has_viewable_rides IS '확인 당시 시민 상세 조회 가능 대여 존재 여부';
+
+-- 검증 완료 이벤트는 Pod별로 명세의 9개 필드만 허용한다. 시각 형식과 실제 관측은 수신 단계에서 대조한다.
+CREATE FUNCTION valid_gateway_result(r jsonb, verification_type varchar) RETURNS boolean
 LANGUAGE sql IMMUTABLE STRICT AS $$
   SELECT jsonb_typeof(r)='object'
     AND jsonb_typeof(r->'podUid')='string' AND r->>'podUid' ~ '^[^[:space:]]+$'
     AND jsonb_typeof(r->'configVersion')='string' AND r->>'configVersion' ~ '^[^[:space:]]+$'
     AND jsonb_typeof(r->'checkedAt')='string' AND btrim(r->>'checkedAt')<>''
     AND r - ARRAY['podUid','configVersion','checkedAt']::text[] =
-      '{"regionalDetailStatus":410,"regionalForwardCount":0,"centralDetailStatus":200,"otherTenantsPassed":true}'::jsonb
+      '{"regionalDetailStatus":410,"regionalForwardCount":0,"centralRouteVerified":true,"otherTenantsPassed":true}'::jsonb
+      || CASE
+           WHEN verification_type='WITH_HISTORY'
+             THEN '{"centralDetailStatus":200,"centralResponseCode":null}'::jsonb
+           WHEN verification_type IN ('ZERO_HISTORY','WITHDRAWN_ONLY','EXPIRED_ONLY')
+             THEN '{"centralDetailStatus":404,"centralResponseCode":"RNT_RIDE_NOT_FOUND"}'::jsonb
+           WHEN verification_type='NEVER_DEPLOYED'
+             THEN '{"centralDetailStatus":409,"centralResponseCode":"RNT_DETAIL_NOT_SWITCHED"}'::jsonb
+         END
 $$;
 
 CREATE TABLE gateway_evidence (
   gateway_check_id bigint GENERATED ALWAYS AS IDENTITY NOT NULL CONSTRAINT pk_gateway_evidence PRIMARY KEY,
   history_id bigint NOT NULL REFERENCES status_history (history_id) ON DELETE RESTRICT,
-  verify_round bigint NOT NULL,
+  verification_type varchar(32),
+  verify_round bigint,
+  observation_id text,
+  deployment_evidence_id text,
   evidence_id text NOT NULL,
   gateway_results jsonb,
   verified_at timestamptz,
   invalidation_reason varchar(32),
   invalidated_at timestamptz,
   CONSTRAINT uq_gateway_evidence UNIQUE (history_id,evidence_id),
-  CONSTRAINT ck_gateway_scope CHECK (verify_round BETWEEN 1 AND 9007199254740991 AND btrim(evidence_id)<>''),
+  CONSTRAINT ck_gateway_scope CHECK (
+    evidence_id ~ '[^[:space:]]'
+    AND (verify_round IS NULL OR verify_round BETWEEN 1 AND 9007199254740991)
+    AND (verify_round IS NULL)=(verification_type IS NOT DISTINCT FROM 'NEVER_DEPLOYED')
+    AND CASE WHEN verified_at IS NULL THEN
+      -- EV-INF-05에는 유형과 대조 번호가 없다. 차수가 null일 때만 미배포로 구분한다.
+      (verification_type IS NULL OR verification_type='NEVER_DEPLOYED')
+      AND observation_id IS NULL AND deployment_evidence_id IS NULL
+    ELSE
+      verification_type IS NOT NULL AND observation_id IS NOT NULL AND observation_id ~ '[^[:space:]]'
+      AND (deployment_evidence_id IS NOT NULL)=(verification_type='NEVER_DEPLOYED')
+      AND (deployment_evidence_id IS NULL OR deployment_evidence_id ~ '[^[:space:]]')
+    END),
   CONSTRAINT ck_gateway_invalidation CHECK (
     (invalidated_at IS NULL)=(invalidation_reason IS NULL)
-    AND (invalidation_reason IS NULL OR invalidation_reason IN ('CONFIG_CHANGED','ROLLBACK','POD_REPLACED'))),
+    AND (invalidation_reason IS NULL OR invalidation_reason IN ('CONFIG_CHANGED','ROLLBACK','POD_REPLACED','HISTORY_ACCESS_CHANGED'))),
   CONSTRAINT ck_gateway_results CHECK (
     (verified_at IS NOT NULL OR invalidated_at IS NOT NULL)
     AND (verified_at IS NULL)=(gateway_results IS NULL)
     AND (gateway_results IS NULL OR (
       jsonb_typeof(gateway_results)='array' AND jsonb_array_length(gateway_results)=2
-      AND valid_gateway_result(gateway_results->0) IS TRUE
-      AND valid_gateway_result(gateway_results->1) IS TRUE
+      AND valid_gateway_result(gateway_results->0, verification_type) IS TRUE
+      AND valid_gateway_result(gateway_results->1, verification_type) IS TRUE
       AND gateway_results #>> '{0,configVersion}' = gateway_results #>> '{1,configVersion}'
       AND gateway_results #>> '{0,podUid}' <> gateway_results #>> '{1,podUid}')))
 );
 COMMENT ON TABLE gateway_evidence IS 'Gateway 검증과 무효화 · F-TNT-12 정리 확인 · D-TNT-60';
 COMMENT ON COLUMN gateway_evidence.gateway_check_id IS '증빙 행 번호';
 COMMENT ON COLUMN gateway_evidence.history_id IS '실제 종료 적용 이력';
-COMMENT ON COLUMN gateway_evidence.verify_round IS '중앙 인수 검증 차수';
+COMMENT ON COLUMN gateway_evidence.verification_type IS '검증 유형, 실제 차수의 무효화 선도착 시 미상';
+COMMENT ON COLUMN gateway_evidence.verify_round IS '중앙 인수 검증 차수, NEVER_DEPLOYED만 NULL';
+COMMENT ON COLUMN gateway_evidence.observation_id IS '독립 관측 참조, 완료 시 필수';
+COMMENT ON COLUMN gateway_evidence.deployment_evidence_id IS '미배포 증빙 참조, 미배포 완료 증빙에만 필수';
 COMMENT ON COLUMN gateway_evidence.evidence_id IS '인프라 증빙 번호';
-COMMENT ON COLUMN gateway_evidence.gateway_results IS '두 Pod의 검증 결과';
+COMMENT ON COLUMN gateway_evidence.gateway_results IS '두 Pod별 지역 차단·유형별 중앙 응답·타 지역 검증';
 COMMENT ON COLUMN gateway_evidence.verified_at IS '인프라 최종 확인 시각';
-COMMENT ON COLUMN gateway_evidence.invalidation_reason IS '증빙 무효화 사유';
+COMMENT ON COLUMN gateway_evidence.invalidation_reason IS '증빙 무효화 사유, HISTORY_ACCESS_CHANGED 포함';
 COMMENT ON COLUMN gateway_evidence.invalidated_at IS '증빙 무효화 시각';
 
 CREATE TABLE teardown_approval (
@@ -525,9 +631,11 @@ BEGIN
     THEN RAISE EXCEPTION 'expected deployment' USING ERRCODE='23514'; END IF;
   ELSIF TG_TABLE_NAME='gateway_evidence' THEN
     IF TG_OP='UPDATE' AND (OLD.invalidated_at IS NOT NULL OR NEW.invalidated_at IS NULL OR
-        (NEW.gateway_check_id,NEW.history_id,NEW.verify_round,NEW.evidence_id,NEW.gateway_results,NEW.verified_at)
+        (NEW.gateway_check_id,NEW.history_id,NEW.verification_type,NEW.verify_round,
+         NEW.observation_id,NEW.deployment_evidence_id,NEW.evidence_id,NEW.gateway_results,NEW.verified_at)
         IS DISTINCT FROM
-        (OLD.gateway_check_id,OLD.history_id,OLD.verify_round,OLD.evidence_id,OLD.gateway_results,OLD.verified_at))
+        (OLD.gateway_check_id,OLD.history_id,OLD.verification_type,OLD.verify_round,
+         OLD.observation_id,OLD.deployment_evidence_id,OLD.evidence_id,OLD.gateway_results,OLD.verified_at))
     THEN RAISE EXCEPTION 'immutable evidence' USING ERRCODE='23514'; END IF;
     IF NOT EXISTS (SELECT FROM status_history WHERE history_id=NEW.history_id AND operation_status='ENDED')
     THEN RAISE EXCEPTION 'expected termination' USING ERRCODE='23514'; END IF;
@@ -917,24 +1025,25 @@ $$;
 CREATE CONSTRAINT TRIGGER trg_bundle AFTER UPDATE ON status_reservation DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION verify_applied_bundle();
 
--- 세 마감 대조만 판정한다. 인계와 경로 전환 등 다른 철거 조건은 별도 확인한다.
-CREATE FUNCTION cutoffs_verified(area varchar,field_zero_on date) RETURNS boolean LANGUAGE sql
+-- F-TNT-12 정리 확인 · D-TNT-51. 인계와 경로 전환 등 다른 철거 조건은 별도 확인한다.
+CREATE FUNCTION cutoffs_verified(area varchar) RETURNS boolean LANGUAGE sql
 SET search_path=central_tenant,pg_catalog AS $$
- WITH expected AS (
- SELECT t.tenant_id,(t.cleanup_completed_at AT TIME ZONE 'Asia/Seoul')::date AS cleanup_day FROM tenant t
- WHERE t.tenant_id=area AND t.operation_status='ENDED' AND t.cleanup_completed_at IS NOT NULL
- ), needs AS (
- SELECT tenant_id,'MILEAGE' AS kind,'MILEAGE' AS target,cleanup_day AS cutoff FROM expected
- UNION ALL SELECT tenant_id,'STATISTICS','RENTAL',cleanup_day FROM expected
- UNION ALL SELECT tenant_id,'STATISTICS','FIELD_OPS',field_zero_on FROM expected)
- SELECT count(*) FILTER (WHERE h.status='PASS' AND h.deadline_on=n.cutoff)=3
- FROM needs n LEFT JOIN LATERAL (
-   SELECT * FROM decommission_check_history WHERE tenant_id=n.tenant_id AND check_type=n.kind AND target_key=n.target
-   ORDER BY check_id DESC LIMIT 1) h ON true;
+ SELECT count(*) FILTER (
+   WHERE h.status='PASS' AND h.deadline_on=(t.cleanup_completed_at AT TIME ZONE 'Asia/Seoul')::date
+ )=2
+ FROM tenant t
+ CROSS JOIN (VALUES ('MILEAGE','MILEAGE'), ('STATISTICS','RENTAL')) AS n(kind,target)
+ CROSS JOIN LATERAL (
+   SELECT status,deadline_on FROM decommission_check_history
+   WHERE tenant_id=t.tenant_id AND check_type=n.kind AND target_key=n.target
+   ORDER BY check_id DESC LIMIT 1
+ ) h
+ WHERE t.tenant_id=area AND t.operation_status='ENDED' AND t.cleanup_completed_at IS NOT NULL;
 $$;
 
 -- F-TNT-12. 호출자가 양쪽의 지역·종료 번호와 전체 범위 집합을 먼저 확인한다.
 -- 한 범위의 응답은 대조 후 폐기하고 검증 이력에는 요약과 증빙 참조만 남긴다.
+-- 인수 당시 저장 결과 7종을 인정한다. WAITING과 NONE은 계정 등록·회원 이관 성공으로 세지 않는다.
 CREATE FUNCTION account_proof_matches(regional jsonb,central jsonb) RETURNS boolean
 LANGUAGE plpgsql SET search_path=central_tenant,pg_catalog AS $$
 DECLARE n bigint;
@@ -956,7 +1065,7 @@ BEGIN
    WHERE (jsonb_typeof(l->'accountRequestId')='string' AND btrim(l->>'accountRequestId')<>''
      AND c->'isTakenOver'='true'::jsonb AND jsonb_typeof(c->'handoverRef')='string'
      AND btrim(c->>'handoverRef')<>'' AND l->'handoverRef'=c->'handoverRef'
-     AND c->>'storedResult' IN ('CREATED','LINKED','HELD','REJECTED','CLOSED','NONE')
+     AND c->>'storedResult' IN ('WAITING','CREATED','LINKED','HELD','REJECTED','CLOSED','NONE')
      AND isfinite((l->>'receivedAt')::timestamptz) AND isfinite((l->>'lookupVerifiedAt')::timestamptz)
      AND (l->>'receivedAt')::timestamptz=(c->>'receivedAt')::timestamptz
      AND (l->>'lookupVerifiedAt')::timestamptz>=(l->>'receivedAt')::timestamptz) IS NOT TRUE);

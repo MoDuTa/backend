@@ -24,17 +24,17 @@ public class ClearSignupConsent {
         var request = command.signupRequestId();
         LogContext.businessId(request);
         ConsentLocks.lock(jdbc, account, request);
+        // 탈퇴 확정 뒤에는 기존 선택을 지우지도, 정리 표식을 새로 만들지도 않는다.
+        if (ConsentLocks.blocked(jdbc, account)) return;
         var saved = jdbc.sql("SELECT account_id,status FROM consent_request WHERE signup_request_id=? FOR UPDATE")
                 .param(request)
                 .query((rs, n) -> new Request(rs.getString("account_id"), rs.getString("status")))
                 .optional();
         if (saved.isEmpty()) {
-            // 이미 탈퇴 정리가 끝난 회원의 식별값을 늦은 신청 정리로 다시 만들지 않는다.
             jdbc.sql("""
                     INSERT INTO consent_request(signup_request_id, account_id, status, cleared_at)
-                    SELECT ?, ?, 'CLEARED', clock_timestamp()
-                    WHERE NOT EXISTS (SELECT FROM withdrawal_cleanup WHERE block_key=member_guard_key(?))
-                    """).params(request, account, account).update();
+                    VALUES (?, ?, 'CLEARED', clock_timestamp())
+                    """).params(request, account).update();
         } else {
             var existing = saved.get();
             if (!account.equals(existing.accountId())) {
