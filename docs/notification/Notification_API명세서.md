@@ -1256,6 +1256,9 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 
 - 최초 수신 가능 기기마다 PUSH 한 건을 PENDING으로 두고 최초 처리 가능 시각을 지정한다. 기기 ID(UTF-8)의 SHA-256 소문자 64자리와 당시 계정·세션·등록 버전·토큰 대조값, 업무 기한을 사용한다. 재처리 때 대상을 다시 만들지 않는다.
 - 선점할 때 전달과 시도에 UNKNOWN을 먼저 커밋한다. FCM HTTP v1 호출 직전에도 게시 상태와 기한, 차단 표식과 등록을 다시 확인한다. 호출 뒤 결과 저장에 실패하면 같은 시도의 결과 저장만 한 번 더 한다. 복구하지 못하면 UNKNOWN으로 남겨 중복 발송을 막는다.
+- 제공사 보관 기한(안, 앱·인프라와 확인)은 발송 요청과 개별 전달의 `expires_at`, 중요 공지의 `sendValidUntil`, 세션의 `absolute_expires_at` 중 가장 이른 시각이다. 최초 전송과 재시도 모두 같은 기한을 쓰며, 호출 직전 DB 시각이 기한에 닿으면 요청하지 않는다(D-NTF-36).
+  - [Android](https://firebase.google.com/docs/cloud-messaging/customize-messages/setting-message-lifespan)의 `message.android.ttl`은 남은 시간을 초 단위로 내림한 문자열(예: `"299s"`, 최대 `"2419200s"`)이다. [APNs](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)의 `message.apns.headers.apns-expiration`은 종료 시각을 UTC 기준 Unix 초로 내림한 문자열이다. 남은 시간이 0초 초과 1초 미만이면 각각 `"0s"`와 `"0"`으로 즉시 전달만 요청한다.
+  - 오프라인 기기에 보낼 푸시의 보관 시간을 줄여도 제공사 접수까지의 지연이나 단말 처리로 기한 뒤에 표시될 수 있다. 푸시 만료와 관계없이 기존 알림은 최초 저장부터 14일 미만 동안 조회할 수 있고 읽음 상태도 유지한다.
 - 신규와 재시도 모두 시각이 도래한 전달을 긴급(URGENT)·보통(NORMAL)·대량(BULK) 순으로 고른다. 같은 우선순위에서는 다음 시도 시각, 전달 번호 오름차순으로 한 회차에 최대 32건을 고른다.
 - 요청 전 연결 수립 실패(`ConnectException`·`HttpConnectTimeoutException`)와 [FCM이 명시적으로 거부한 할당량 초과(429)·서비스 불가(503)](https://firebase.google.com/docs/cloud-messaging/error-codes)만 최초 포함 최대 3회, 1분·2분 이상 간격으로 시도한다. 동시 재요청을 줄이기 위해 0~10초를 분산해 더하고 Retry-After가 더 길면 따른다. 다음 시각이 업무·공지·세션 기한에 닿거나 횟수를 소진하면 예약하지 않는다. 접수 여부가 모호한 500·응답 시간 초과·응답 파손은 UNKNOWN이다. 404 중 FCM의 UNREGISTERED만 등록을 해제한다.
 - 잠금 화면 노출을 줄이기 위해 공통 안내와 알림함의 `notificationId`만 보낸다. 본문은 앱에서 본인 권한으로 연다. 운영 전 앱과 문구·이동 방식을, 인프라와 프로젝트·자격 증명 교체·발송량·재시도 기준을 확인한다. `moduta.notification.push.enabled` 기본값은 false다. 켜려면 같은 접두사의 `project-id`, `access-token-file`(외부에서 갱신하는 단기 OAuth 2.0 토큰 파일 경로), 기존 등록용 암호화·검색 키가 필요하다. 파일은 매 발송 준비 때 다시 읽는다.
