@@ -68,7 +68,6 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
             boolean validRequestId =
                     requestId != null && REQUEST_ID.matcher(requestId).matches();
             LogContext.put(LogContext.REQUEST_ID, validRequestId ? requestId : numbers.next());
-            LogContext.put(LogContext.SERVICE, self.serviceName());
             self.tenantId().ifPresent(id -> LogContext.put(LogContext.TENANT_ID, id.value()));
 
             CommonError rejection = authenticate(request, validRequestId);

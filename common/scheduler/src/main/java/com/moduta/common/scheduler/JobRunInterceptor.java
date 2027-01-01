@@ -33,7 +33,6 @@ final class JobRunInterceptor implements MethodInterceptor {
         SchedulerLock lock = AnnotatedElementUtils.findMergedAnnotation(call.getMethod(), SchedulerLock.class);
         String job = lock == null ? call.getMethod().getName() : lock.name();
         LogContext.put(LogContext.REQUEST_ID, numbers.next());
-        LogContext.put(LogContext.SERVICE, names.serviceName());
         LogContext.put(
                 LogContext.TENANT_ID, names.tenantId().map(id -> id.value()).orElse(null));
         LogContext.put(LogContext.JOB, job);

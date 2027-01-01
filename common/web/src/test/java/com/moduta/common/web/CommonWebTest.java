@@ -311,12 +311,12 @@ class CommonWebTest {
     class LogFields {
 
         @Test
-        @DisplayName("설계 7.9 받은 요청 번호를 그대로 쓰고 서비스·지자체·계정을 함께 남긴 뒤 지운다")
+        @DisplayName("설계 7.9 받은 요청 번호를 그대로 쓰고 지자체·계정을 함께 남긴 뒤 지운다. 서비스 이름은 로그 형식이 남긴다")
         void fillsLogContext() throws Exception {
             mvc.perform(get("/station/log")
                             .with(gateway().user(UserRole.CITIZEN, USER_ID).header(ModutaHeaders.REQUEST_ID, "req-2")))
                     .andExpect(jsonPath("$.data.requestId").value("req-2"))
-                    .andExpect(jsonPath("$.data.service").value("station"))
+                    .andExpect(jsonPath("$.data.service").doesNotExist())
                     .andExpect(jsonPath("$.data.tenantId").value("001"))
                     .andExpect(jsonPath("$.data.userId").value(USER_ID));
 

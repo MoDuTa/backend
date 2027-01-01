@@ -13,4 +13,7 @@ dependencies {
     testFixturesImplementation(libs.spring.boot.starter.jackson)
 
     testImplementation(projects.common.testSupport)
+    testImplementation(libs.spring.boot.starter.actuator)
+    testImplementation(libs.spring.boot.starter.zipkin)
+    testImplementation(libs.micrometer.tracing.bridge.brave)
 }

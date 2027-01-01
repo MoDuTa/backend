@@ -38,6 +38,9 @@ public final class EventEnvironmentPostProcessor implements EnvironmentPostProce
         defaults.put("spring.kafka.producer.properties.request.timeout.ms", "3000");
         defaults.put("spring.kafka.producer.properties.delivery.timeout.ms", "5000");
         defaults.put("spring.kafka.admin.operation-timeout", "10s");
+        // HTTP와 Kafka의 추적을 변수 하나로 함께 켜고 끈다(디렉터리 설계 7.9)
+        defaults.put("spring.kafka.template.observation-enabled", "${management.tracing.export.enabled:false}");
+        defaults.put("spring.kafka.listener.observation-enabled", "${management.tracing.export.enabled:false}");
         environment.getPropertySources().addLast(new MapPropertySource("modutaEventDefaults", defaults));
     }
 

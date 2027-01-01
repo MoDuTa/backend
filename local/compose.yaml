@@ -1,4 +1,5 @@
 # docker compose -f local/compose.yaml up -d
+# 추적까지 보려면 --profile tracing을 더하고 서비스를 MANAGEMENT_TRACING_EXPORT_ENABLED=true로 띄운다(디렉터리 설계 7.2)
 # init-schemas.sql은 빈 DB에서만 돈다. 다시 만들려면 docker compose -f local/compose.yaml down -v
 name: moduta-local
 
@@ -28,6 +29,12 @@ services:
     image: apache/kafka:4.4.0
     ports:
       - "127.0.0.1:9092:9092"
+
+  zipkin:
+    image: openzipkin/zipkin:3.6.1
+    profiles: ["tracing"]
+    ports:
+      - "127.0.0.1:9411:9411"
 
 volumes:
   postgres:

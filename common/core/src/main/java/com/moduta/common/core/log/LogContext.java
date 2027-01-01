@@ -4,11 +4,14 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
 
-/** 모든 로그 줄에 붙는 값(디렉터리 설계 7.9). 개인정보와 토큰은 넣지 않는다. */
+/**
+ * 모든 로그 줄에 붙는 값(디렉터리 설계 7.9). 개인정보와 토큰은 넣지 않는다.
+ *
+ * <p>서비스 이름은 넣지 않는다. {@code ecs} 형식이 {@code service.name}으로 남기며, 여기에도 {@code service}가 있으면 이름이 겹쳐 그 로그 줄이 출력되지 않는다.
+ */
 public final class LogContext {
 
     public static final String REQUEST_ID = "requestId";
-    public static final String SERVICE = "service";
     public static final String TENANT_ID = "tenantId";
     public static final String USER_ID = "userId";
     public static final String BUSINESS_ID = "businessId";
@@ -20,7 +23,7 @@ public final class LogContext {
     public static final String JOB = "job";
 
     private static final List<String> KEYS =
-            List.of(REQUEST_ID, SERVICE, TENANT_ID, USER_ID, BUSINESS_ID, EVENT_ID, EVENT_TYPE, JOB);
+            List.of(REQUEST_ID, TENANT_ID, USER_ID, BUSINESS_ID, EVENT_ID, EVENT_TYPE, JOB);
 
     private LogContext() {}
 

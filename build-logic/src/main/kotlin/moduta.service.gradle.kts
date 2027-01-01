@@ -6,6 +6,8 @@ plugins {
 dependencies {
     implementation(lib("spring-boot-starter-actuator"))
     runtimeOnly(lib("micrometer-registry-prometheus"))
+    // 분산 추적. 기본은 꺼져 있고 배포 설정이 켠다(디렉터리 설계 7.9)
+    runtimeOnly(lib("spring-boot-starter-zipkin"))
     // gateway는 WebFlux이고 DB가 없어 넣지 않는다
     if (project.path != ":gateway") {
         implementation(lib("springdoc-webmvc-ui"))
