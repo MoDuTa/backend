@@ -9,7 +9,9 @@ import com.moduta.common.core.error.CommonError;
 import com.moduta.common.core.error.CommonErrorCodes;
 import com.moduta.common.core.service.ServiceModule;
 import com.moduta.fieldops.infra.client.*;
+import com.moduta.fieldops.infra.solver.RouteSolverProperties;
 import java.util.Map;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,6 +21,7 @@ import tools.jackson.databind.cfg.CoercionInputShape;
 
 /** F-FOP-01·02·05·06·07·11·13 지역 내부 호출과 공통 오류 매핑. */
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(RouteSolverProperties.class)
 @ImportHttpServices(group = "station", types = StationHttpClient.class)
 @ImportHttpServices(group = "bike", types = BikeHttpClient.class)
 @ImportHttpServices(group = "account", types = AccountHttpClient.class)

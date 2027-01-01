@@ -26,6 +26,11 @@ class PreferenceStore {
             @Nullable OffsetDateTime registeredUntil) {}
 
     void lock(AppPreferenceCommand c) {
+        // F-NTF-04 탈퇴 차단과 최초 등록이 서로를 못 본 채 커밋하는 것을 막는다.
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?,4001))")
+                .param(c.getAccountId())
+                .query()
+                .singleRow();
         if (c.getSessionId() != null) {
             jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(?,4002))")
                     .param(c.getSessionId())
