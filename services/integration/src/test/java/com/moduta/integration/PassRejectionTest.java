@@ -287,10 +287,12 @@ class PassRejectionTest {
         transfer.execute("user");
         assertThat(requests).hasSize(2);
 
-        elapse("3 seconds");
+        db.sql("update pass_rejection set rejected_at=clock_timestamp()+interval '1 day' where retried_at is null")
+                .update();
         transfer.execute("user");
         assertThat(requests).hasSize(2);
-        elapse("3 seconds");
+        db.sql("update pass_rejection set rejected_at=clock_timestamp()-interval '1 day' where retried_at is null")
+                .update();
         transfer.execute("user");
 
         assertThat(requests).hasSize(3).containsOnly(requests.getFirst());
@@ -299,6 +301,30 @@ class PassRejectionTest {
                         .query(String.class)
                         .list())
                 .containsExactly("ITG_PASS_WITHDRAWAL_PENDING", "STORED");
+    }
+
+    @Test
+    @DisplayName("F-ITG-10 P1 복원된 이용권과 후속 이용권이 모두 탈퇴 보류 중이면 먼저 보낸 것부터 재전송한다")
+    void resendTwoCanceledPassesInFirstSendOrder() {
+        replies.add(withdrawing("101"));
+        transfer.execute("user");
+        exclude("A");
+        cancel("user", "101");
+
+        pass("0", 3);
+        replies.add(withdrawing("101"));
+        transfer.execute("user");
+        assertThat(requests).hasSize(2);
+
+        db.sql("update migration_item set status='WAITING',reason_code=null where item_id='A'")
+                .update();
+        elapse("2 seconds");
+        assertThat(transfer.pendingUsers()).contains("user");
+        transfer.execute("user");
+        transfer.execute("user");
+
+        assertThat(requests).containsExactly(requests.get(0), requests.get(1), requests.get(0), requests.get(1));
+        assertThat(member()).isEqualTo("COMPLETED");
     }
 
     @Test
@@ -464,22 +490,32 @@ class PassRejectionTest {
     }
 
     @Test
-    @DisplayName("F-ITG-10 E3 다시 보낸 요청의 응답이 유실되면 같은 번호로 복구한다")
+    @DisplayName("F-ITG-10 E3 거절 응답 이후 무응답 횟수를 다시 세고 같은 번호로 복구한다")
     void lostResend() {
-        replies.add(withdrawing("101"));
-        replies.add(data -> {
+        Consumer<ObjectNode> lost = data -> {
             throw new IllegalStateException("응답 유실");
-        });
+        };
+        for (int attempt = 1; attempt <= 10; attempt++) {
+            replies.add(lost);
+            transfer.execute("user");
+            db.sql("update transfer_request set updated_at=now()-interval '6 minutes' where item_id='A'")
+                    .update();
+        }
+        replies.add(withdrawing("101"));
+        replies.add(lost);
         transfer.execute("user");
+        assertThat(count("select attempt_no from pass_rejection")).isEqualTo(11);
         elapse("2 seconds");
         cancel("user", "101");
         transfer.execute("user");
         assertThat(request()).startsWith("UNKNOWN");
+        assertThat(count("select count(*) from alert_request where error_class='ITG_TRANSFER_TIMEOUT'"))
+                .isZero();
 
         db.sql("update transfer_request set updated_at=now()-interval '2 seconds' where item_id='A'")
                 .update();
         transfer.execute("user");
-        assertThat(requests).hasSize(3).containsOnly(requests.getFirst());
+        assertThat(requests).hasSize(13).containsOnly(requests.getFirst());
         assertThat(item("A")).startsWith("CONFIRMED");
         assertThat(text("select retry_result from pass_rejection")).isEqualTo("STORED");
     }

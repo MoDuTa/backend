@@ -82,17 +82,26 @@ public class TransferRights {
     }
 
     // 같은 회원의 앞선 이용권을 기다려야 하는지 본다. 탈퇴가 취소됐고 현재 판에서 보내지 않을 미저장 건은 기다리지 않는다.
+    // 이미 보낸 건이 겹치면 미확정 전송을 먼저 해소하고, 탈퇴 보류 건끼리는 최초 전송 순서를 지킨다.
     private static String earlierPass(String user, String item) {
         return """
  select from transfer_request p join member_origin po using(origin_id)
  where po.user_id=%s and p.purpose='PASS' and p.item_id<>%s and (p.status in ('PROCESSING','UNKNOWN','RETRY') or p.reason_code='ITG_PASS_WITHDRAWAL_PENDING')
+ and not (p.status='HELD' and p.reason_code='ITG_PASS_WITHDRAWAL_PENDING' and exists(
+ select from transfer_request sent where sent.item_id=%s and sent.purpose='PASS'
+ and (sent.status in ('PROCESSING','UNKNOWN') or (sent.status='HELD' and sent.reason_code='ITG_PASS_WITHDRAWAL_PENDING'
+ and (sent.first_sent_at,sent.request_id collate "C")<(p.first_sent_at,p.request_id collate "C")))))
  and not exists(select from migration_item held join migration_member m using(member_id) join migration b using(migration_id)
  where held.item_id=p.item_id and held.status='HELD' and held.reason_code='ITG_COMPARISON_PENDING'
  and b.is_current and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null)
  and not (p.status='HELD' and exists(%s) and not exists(select from migration_item live join migration_member m using(member_id) join migration b using(migration_id)
  where live.item_id=p.item_id and live.status in ('WAITING','RETRY','PROCESSING')
  and b.is_current and b.phase='FINAL' and b.status='VERIFIED' and b.revoked_at is null))
- """.formatted(user, item, canceledRejection("p"));
+ """.formatted(user, item, item, canceledRejection("p"));
+    }
+
+    private static String lastRejectionAttempt(String requestId) {
+        return "coalesce((select max(attempt_no) from pass_rejection where request_id=" + requestId + "),0)";
     }
 
     private static final String SOURCE = """
@@ -115,7 +124,7 @@ public class TransferRights {
 >clock_timestamp())) or
  (prior.status='UNKNOWN' and prior.updated_at+
  """
-            + retryDelay("prior.attempt_no-(select count(*) from pass_rejection x where x.request_id=prior.request_id)")
+            + retryDelay("prior.attempt_no-" + lastRejectionAttempt("prior.request_id"))
             + """
 >clock_timestamp())))
  and (a.kind<>'PASS' or not exists(
@@ -235,10 +244,10 @@ public class TransferRights {
             });
     }
 
-    // 응답이 있는 탈퇴 처리 중 거절은 무응답 횟수에 넣지 않는다.
+    // 탈퇴 처리 중 거절 응답을 받으면 연속 무응답 횟수를 초기화한다.
     private int unanswered(Transfer w) {
         return w.attempt
-                - db.sql("select count(*) from pass_rejection where request_id=?")
+                - db.sql("select " + lastRejectionAttempt("?"))
                         .param(w.id)
                         .query(Integer.class)
                         .single();
@@ -294,7 +303,7 @@ public class TransferRights {
                     .query((r, i) -> true)
                     .single();
             if (db.sql("select exists(" + earlierPass("?", "?") + ")")
-                    .params(user, item.item)
+                    .params(user, item.item, item.item)
                     .query(Boolean.class)
                     .single()) return Optional.empty();
         }
