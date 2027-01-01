@@ -688,6 +688,8 @@ D-NTF-06 · D-NTF-08 · D-NTF-09 · D-NTF-35 · D-NTF-36 · D-NTF-38 · D-NTF-39
 F-NTF-03<br>
 D-NTF-08 · D-NTF-09 · D-NTF-39 · D-NTF-44
 
+웹 팝업은 조회 전에 `cancel_popups`나 `guard_assignment`가 대기·일시 실패 건을 생략할 때도 같은 트랜잭션에서 다음 순번에 한 건을 추가한다. 설정 해제는 `POPUP_OFF`, 배정 변경·해제는 `ASSIGNMENT_CHANGED`, 청구 담당자 중지·버전 변경은 `VERSION_MISMATCH`로 기록한다. 기존 시도는 그대로 둔다.
+
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 뜻·단위·원본 | 사용 기능¹ |
 |---|---|---|---|---|---|
 | `delivery_id` PK·FK | varchar(40) | N | 없음 | 대상별 전송 | 03 |

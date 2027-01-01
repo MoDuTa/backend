@@ -775,9 +775,16 @@ BEGIN
         AND OLD.tenant_id IS NOT DISTINCT FROM NEW.tenant_id AND NEW.operator_id IS NOT NULL))
  THEN RAISE EXCEPTION 'stale or repeated assignment' USING ERRCODE='23514'; END IF;
  IF NEW.assignment_no>OLD.assignment_no THEN
-    UPDATE delivery d SET status='SKIPPED',next_attempt_at=NULL FROM send_request r
-    WHERE d.request_id=r.request_id AND r.business_ref=OLD.task_id AND r.target_type='WEB_OPERATOR'
-      AND r.assignment_no<NEW.assignment_no AND d.channel='POPUP' AND d.status IN ('PENDING','TEMP_FAILED');
+    WITH skipped AS (
+      UPDATE delivery d SET status='SKIPPED',next_attempt_at=NULL FROM send_request r
+      WHERE d.request_id=r.request_id AND r.business_ref=OLD.task_id AND r.target_type='WEB_OPERATOR'
+        AND r.assignment_no<NEW.assignment_no AND d.channel='POPUP' AND d.status IN ('PENDING','TEMP_FAILED')
+      RETURNING d.delivery_id,d.tenant_id
+    )
+    INSERT INTO delivery_attempt(delivery_id,attempt_no,tenant_id,attempted_at,finished_at,result,reason)
+    SELECT s.delivery_id,coalesce((SELECT max(attempt_no) FROM delivery_attempt WHERE delivery_id=s.delivery_id),0)+1,
+           s.tenant_id,statement_timestamp(),clock_timestamp(),'SKIPPED','ASSIGNMENT_CHANGED'
+    FROM skipped s;
     UPDATE inbox_item i SET marked_at=clock_timestamp(),
      mark_reason=CASE WHEN NEW.operator_id IS NULL THEN 'RELEASED' ELSE 'REASSIGNED' END
      FROM send_request r WHERE i.request_id=r.request_id AND r.business_ref=OLD.task_id
@@ -795,8 +802,16 @@ BEGIN
  ELSE
    IF NEW.status='ACTIVE' AND (TG_OP='INSERT' OR NEW.state_version=OLD.state_version) THEN RETURN NEW; END IF;
  END IF;
- UPDATE delivery SET status='SKIPPED',next_attempt_at=NULL
- WHERE channel='POPUP' AND recipient_id=NEW.account_id AND status IN ('PENDING','TEMP_FAILED');
+ WITH skipped AS (
+   UPDATE delivery SET status='SKIPPED',next_attempt_at=NULL
+   WHERE channel='POPUP' AND recipient_id=NEW.account_id AND status IN ('PENDING','TEMP_FAILED')
+   RETURNING delivery_id,tenant_id
+ )
+ INSERT INTO delivery_attempt(delivery_id,attempt_no,tenant_id,attempted_at,finished_at,result,reason)
+ SELECT s.delivery_id,coalesce((SELECT max(attempt_no) FROM delivery_attempt WHERE delivery_id=s.delivery_id),0)+1,
+        s.tenant_id,statement_timestamp(),clock_timestamp(),'SKIPPED',
+        CASE WHEN TG_TABLE_NAME='web_preference' THEN 'POPUP_OFF' ELSE 'VERSION_MISMATCH' END
+ FROM skipped s;
  RETURN NEW;
 END;
 $$;
