@@ -12,6 +12,8 @@ import com.moduta.account.application.port.SessionReplica;
 import com.moduta.account.application.session.*;
 import com.moduta.account.application.session.dto.LoginAdminCommand;
 import com.moduta.account.application.signup.*;
+import com.moduta.account.application.signup.ApplyMigrationRetention.Correction;
+import com.moduta.account.application.signup.ApplyMigrationRetention.EmptyRosterEvidence;
 import com.moduta.account.application.staff.IssueTenantMaster;
 import com.moduta.account.application.withdrawal.*;
 import com.moduta.account.domain.AccountInputs;
@@ -1200,7 +1202,19 @@ class CitizenSignupIntegrationTest {
     private RegisterMigration.Command migrationBatch(
             String tenant, List<String> numbers, @org.jspecify.annotations.Nullable String name) throws Exception {
         roster(tenant, null, null);
-        String folder = tenant + "/account/members/ORG/v2/B1/";
+        var c = checkedBatch(tenant, numbers, name, "v2", "batch");
+        seedKnownRetention(tenant);
+        return c;
+    }
+
+    private RegisterMigration.Command checkedBatch(
+            String tenant,
+            List<String> numbers,
+            @org.jspecify.annotations.Nullable String name,
+            String version,
+            String migration)
+            throws Exception {
+        String folder = tenant + "/account/members/ORG/" + version + "/B1/";
         Path dir = bucket.resolve(folder);
         Files.createDirectories(dir.resolve("records"));
         var entries = new ArrayList<MigrationFiles.Entry>();
@@ -1217,10 +1231,9 @@ class CitizenSignupIntegrationTest {
         }
         Files.writeString(
                 dir.resolve("manifest.json"),
-                migrationJson.writeValueAsString(new MigrationFiles.Manifest("ORG", "v2", List.of("SYS"), entries)));
-        var c = new RegisterMigration.Command("ORG", "legacy", "close", Instant.now(), "v2", "batch", members);
+                migrationJson.writeValueAsString(new MigrationFiles.Manifest("ORG", version, List.of("SYS"), entries)));
+        var c = new RegisterMigration.Command("ORG", "legacy", "close", Instant.now(), version, migration, members);
         precheck.execute(tenant, precheckRequest(c));
-        seedKnownRetention(tenant);
         return c;
     }
 
@@ -2084,6 +2097,302 @@ class CitizenSignupIntegrationTest {
                 .andExpect(jsonPath("$.data.members[0].finalId").value("f1"))
                 .andExpect(jsonPath("$.data.members[0].previousId").value("batch"))
                 .andExpect(jsonPath("$.data.members[0].retentionYears").value(1));
+    }
+
+    private static final String VERIFIED_AT = "2026-12-15T09:00:00+09:00";
+
+    private EmptyRosterEvidence emptyRoster() {
+        return new EmptyRosterEvidence("001", "ORG", "R", "v0", 0, VERIFIED_AT, "batch");
+    }
+
+    private ApplyMigrationRetention.Command added(EmptyRosterEvidence evidence) {
+        return new ApplyMigrationRetention.Command(
+                "ORG", "batch", "v1", "batch", "R", period("batch", "R", 1).members(), evidence);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions postPeriod(
+            MockMvc mvc, ApplyMigrationRetention.Command c) throws Exception {
+        return mvc.perform(post("/internal/account/migrations/member-retentions")
+                .with(fromService(com.moduta.common.core.service.ServiceModule.INTEGRATION, new TenantId("001")))
+                .contentType("application/json")
+                .content(migrationJson.writeValueAsBytes(c)));
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 API-ACC-96 빈 마감 명단은 최초 0명 근거가 모두 맞아야 추가 등록한 회원에게 반영한다")
+    void retentionEmptyRoster(@Autowired MockMvc mvc) throws Exception {
+        var registration = roster("001", "테스트", BIRTH_DATE, false);
+        submit("001", registration);
+        for (var e : Arrays.asList(
+                null,
+                new EmptyRosterEvidence("002", "ORG", "R", "v0", 0, VERIFIED_AT, "batch"),
+                new EmptyRosterEvidence("001", "OTHER", "R", "v0", 0, VERIFIED_AT, "batch"),
+                new EmptyRosterEvidence("001", "ORG", "X", "v0", 0, VERIFIED_AT, "batch"),
+                new EmptyRosterEvidence("001", "ORG", "R", "v1", 0, VERIFIED_AT, "batch"),
+                new EmptyRosterEvidence("001", "ORG", "R", "v0", 0, VERIFIED_AT, "other"),
+                new EmptyRosterEvidence("001", "ORG", "R", "v0", 1, VERIFIED_AT, "batch"),
+                new EmptyRosterEvidence("001", "ORG", "R", "v0", 0.1, VERIFIED_AT, "batch"),
+                new EmptyRosterEvidence("001", "ORG", "R", "v0", "0", VERIFIED_AT, "batch"),
+                new EmptyRosterEvidence("001", "ORG", "R", "v0", 0, null, "batch"),
+                new EmptyRosterEvidence("001", "ORG", "R", "v0", 0, "invalid", "batch"))) {
+            postPeriod(mvc, added(e))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.members[0].result").value("HELD"))
+                    .andExpect(jsonPath("$.data.members[0].reason").value("VERSION_NOT_READY"))
+                    .andExpect(jsonPath("$.data.members[0].finalId").doesNotExist());
+        }
+        var both = new ApplyMigrationRetention.Command(
+                "ORG", "batch", "v1", "batch", "R", List.of(historyMember(List.of())), emptyRoster());
+        postPeriod(mvc, both)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ACC_INVALID_REQUEST"));
+        assertNoPeriod();
+        postPeriod(mvc, added(emptyRoster()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members[0].result").value("APPLIED"))
+                .andExpect(jsonPath("$.data.members[0].previousId").value("R"))
+                .andExpect(jsonPath("$.data.members[0].sourceVersion").value("v1"));
+        postPeriod(mvc, added(null))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members[0].result").value("UNCHANGED"));
+        verifyFinal("next");
+        assertThat(periodResult("next", "R", 3).reason()).isEqualTo("PREVIOUS_MISMATCH");
+        assertThat(periodResult("next", "batch", 3).result()).isEqualTo("APPLIED");
+    }
+
+    private void assertNoPeriod() {
+        assertThat(jdbc.sql(
+                                "SELECT count(*) FROM migration_source WHERE retention_years IS NOT NULL OR account_id IS NOT NULL OR is_closed")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 P5 실제 검사한 명단은 빈 명단으로 대체하지 않고 기존 추가 등록 경로를 유지한다")
+    void retentionExistingRoster() throws Exception {
+        var registration = roster("001", "테스트", BIRTH_DATE, false);
+        submit("001", registration);
+        verifyFinal("R");
+        assertThat(retention
+                        .execute("001", added(emptyRoster()))
+                        .members()
+                        .getFirst()
+                        .reason())
+                .isEqualTo("VERSION_NOT_READY");
+        assertNoPeriod();
+        assertThat(retention.execute("001", added(null)).members().getFirst().result())
+                .isEqualTo("APPLIED");
+    }
+
+    private ApplyMigrationRetention.Member historyMember(List<Correction> history) {
+        return new ApplyMigrationRetention.Member("request-001", "SYS", "0001", null, 1, history);
+    }
+
+    private ApplyMigrationRetention.Command correctedPeriod(List<Correction> history) {
+        return new ApplyMigrationRetention.Command(
+                "ORG", "batch", "version-D", "D", "C", List.of(historyMember(history)));
+    }
+
+    private static final Correction A = new Correction("batch", null, "v1", true, null);
+    private static final Correction B = new Correction("B", "batch", "version-B", true, "ref-B");
+    private static final Correction C = new Correction("C", "B", "version-C", true, "ref-C");
+
+    @Test
+    @DisplayName("F-ACC-29 API-ACC-96 마감 정정 이력의 판 단절과 증빙 부족을 구별하고 같은 요청으로 보완한다")
+    void retentionCorrectionHistory(@Autowired MockMvc mvc) throws Exception {
+        submit("001", roster("001", "테스트", BIRTH_DATE, false));
+        verifyFinal("B");
+        verifyFinal("C");
+        var c = correctedPeriod(List.of(A, B, C));
+        postPeriod(mvc, c)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members[0].reason").value("VERSION_NOT_READY"));
+        verifyFinal("D");
+        for (var history : List.of(
+                List.of(A, C),
+                List.of(B, C),
+                List.of(A, C, B),
+                List.of(A, B, B, C),
+                List.of(A, new Correction("B", "X", null, true, "ref-B"), C),
+                List.of(new Correction("batch", null, null, true, null), C),
+                List.of(A, B),
+                List.of(new Correction("batch", "C", "v1", true, "ref-A"), B, C),
+                List.of(A, new Correction("B", "batch", "v1", true, "ref-B"), C),
+                List.of(A, new Correction("D", "batch", "version-B", true, "ref-B"), C),
+                List.of(new Correction("batch", null, "v1", true, "ref-A"), B, C))) {
+            postPeriod(mvc, correctedPeriod(history))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.members[0].reason").value("PREVIOUS_MISMATCH"));
+        }
+        for (var step : List.of(
+                new Correction("B", "batch", "unknown", true, "ref-B"),
+                new Correction("B", "batch", "version-B", false, "ref-B"),
+                new Correction("B", "batch", "version-B", "true", "ref-B"),
+                new Correction("B", "batch", "version-B", true, false),
+                new Correction("B", "batch", null, true, "ref-B"),
+                new Correction("B", "batch", "version-B", true, " "),
+                new Correction("B", "batch", "version-B", true, null))) {
+            postPeriod(mvc, correctedPeriod(List.of(A, step, C)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.members[0].reason").value("VERSION_NOT_READY"));
+        }
+        assertNoPeriod();
+        postPeriod(mvc, c)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members[0].result").value("APPLIED"))
+                .andExpect(jsonPath("$.data.members[0].previousId").value("C"))
+                .andExpect(jsonPath("$.data.members[0].finalId").value("D"));
+        assertThat(periodResult("D", "C", 1).result()).isEqualTo("UNCHANGED");
+        assertThat(periodResult("D", "C", 3).reason()).isEqualTo("VERSION_CONFLICT");
+        verifyFinal("E");
+        var skipped = new ApplyMigrationRetention.Command("ORG", "batch", "version-E", "E", "C", c.members());
+        assertThat(retention.execute("001", skipped).members().getFirst().reason())
+                .isEqualTo("PREVIOUS_MISMATCH");
+        assertThat(periodResult("E", "D", 3).result()).isEqualTo("APPLIED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 P5 같은 판의 다른 회원 검사로 보완할 수 없고 묶음에서 해당 원천만 보류한다")
+    void retentionMixedHistory(@Autowired MockMvc mvc) throws Exception {
+        roster("001", null, null, false);
+        var numbers = List.of(PHONE, "01000000002");
+        var registrations = checkedBatch("001", numbers, "테스트", "version-A", "A");
+        assertThat(submitBatch("001", registrations))
+                .extracting(RegisterMigration.Outcome::result)
+                .containsExactly("WAITING", "WAITING");
+        checkedBatch("001", numbers.subList(0, 1), "테스트", "version-B", "B");
+        checkedBatch("001", numbers, "테스트", "version-D", "D");
+        var history = List.of(
+                new Correction("A", "preliminary", "version-A", true, null),
+                new Correction("B", "A", "version-B", true, "ref-B"));
+        var c = new ApplyMigrationRetention.Command(
+                "ORG",
+                "A",
+                "version-D",
+                "D",
+                "B",
+                List.of(
+                        new ApplyMigrationRetention.Member("001-0", "SYS", "member-0", null, 3, history),
+                        new ApplyMigrationRetention.Member("001-1", "SYS", "member-1", null, 1, history),
+                        new ApplyMigrationRetention.Member("unknown", "SYS", "missing", null, 1, history)));
+        postPeriod(mvc, c)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members[0].result").value("APPLIED"))
+                .andExpect(jsonPath("$.data.members[1].result").value("HELD"))
+                .andExpect(jsonPath("$.data.members[1].reason").value("VERSION_NOT_READY"))
+                .andExpect(jsonPath("$.data.members[2].reason").value("NOT_FOUND"));
+        assertThat(jdbc.sql("""
+                SELECT request_id FROM migration_request JOIN migration_source USING(tenant_id,source_id)
+                WHERE retention_years IS NOT NULL
+                """).query(String.class).list()).containsExactly("001-0");
+        var wrong = new ApplyMigrationRetention.Member("001-1", "SYS", "member-1", "2", 1, history);
+        postPeriod(mvc, new ApplyMigrationRetention.Command("ORG", "A", "version-D", "D", "B", List.of(wrong)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.members[0].reason").value("REF_MISMATCH"));
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 P5 이관 번호가 같아도 등록 당시의 검사 판이 다르면 최초 근거로 쓰지 않는다")
+    void retentionWrongRegistrationVersion() throws Exception {
+        submit("001", roster("001", "테스트", BIRTH_DATE, false));
+        rosterVersion("001", "테스트", BIRTH_DATE, "other", "request-001", null, "batch", false);
+        verifyFinal("B");
+        verifyFinal("C");
+        verifyFinal("D");
+        var other = new Correction("batch", null, "other", true, null);
+        var wrong = correctedPeriod(List.of(other, B, C));
+        assertThat(retention.execute("001", wrong).members().getFirst().reason())
+                .isEqualTo("VERSION_NOT_READY");
+        var wrongFinal = new ApplyMigrationRetention.Command(
+                "ORG", "batch", "other", "batch", "R", added(null).members(), emptyRoster());
+        assertThat(retention.execute("001", wrongFinal).members().getFirst().reason())
+                .isEqualTo("VERSION_NOT_READY");
+        assertNoPeriod();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-29 P5 최초 근거 반영과 연결·통지는 함께 롤백되며 동시 재전송은 한 번만 연결한다")
+    void retentionEvidenceRollbackAndReplay(boolean empty) throws Exception {
+        var registration = roster("001", "테스트", BIRTH_DATE, false);
+        submit("001", registration);
+        signup.execute(request());
+        if (!empty) {
+            verifyFinal("B");
+            verifyFinal("C");
+            verifyFinal("D");
+        }
+        var c = empty
+                ? added(emptyRoster())
+                : correctedPeriod(List.of(new Correction("batch", "prior", "v1", true, "ref-A"), B, C));
+        doThrow(new IllegalStateException("completion unavailable"))
+                .doCallRealMethod()
+                .when(outbox)
+                .add(argThat(e -> "EV-ACC-12".equals(e.type().code())));
+        assertThatThrownBy(() -> retention.execute("001", c))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("completion unavailable");
+        assertNoPeriod();
+        assertThat(submit("001", registration).result()).isEqualTo("WAITING");
+        var calls = ConcurrentCalls.twice(
+                () -> retention.execute("001", c).members().getFirst().result());
+        assertThat(calls).allSatisfy(call -> assertThat(call.error()).isNull());
+        assertThat(calls).extracting(ConcurrentCalls.Outcome::value).containsExactlyInAnyOrder("APPLIED", "UNCHANGED");
+        assertThat(submit("001", registration).result()).isEqualTo("LINKED");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        var next = new ApplyMigrationRetention.Command(
+                "ORG", "batch", "version-E", "E", c.finalId(), c.members(), c.emptyRosterEvidence());
+        assertThat(retention.execute("001", next).members().getFirst().reason()).isEqualTo("ALREADY_LINKED");
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 P5 빈 명단 증빙으로도 만료된 원천은 연결하거나 다시 열 수 없다")
+    void retentionEmptyRosterExpired() throws Exception {
+        var registration = roster("001", "테스트", BIRTH_DATE, false);
+        submit("001", registration);
+        signup.execute(request());
+        jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '1 year'")
+                .update();
+        var c = added(emptyRoster());
+        assertThat(retention.execute("001", c).members().getFirst().result()).isEqualTo("APPLIED");
+        assertThat(submit("001", registration).reason()).isEqualTo("MIGRATION_CLOSED");
+        assertThat(retention.execute("001", c).members().getFirst().result()).isEqualTo("UNCHANGED");
+        var changed = new ApplyMigrationRetention.Command(
+                "ORG", "batch", "v1", "batch", "R", period("batch", "R", 3).members(), emptyRoster());
+        assertThat(retention.execute("001", changed).members().getFirst().reason())
+                .isEqualTo("ALREADY_CLOSED");
+        assertThat(jdbc.sql("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'")
+                        .query(Integer.class)
+                        .single())
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 API-ACC-96 최초 증빙이 있어도 100건 한도와 운영 종료를 먼저 확인한다")
+    void retentionEvidenceBatchErrors(@Autowired MockMvc mvc) throws Exception {
+        submit("001", roster("001", "테스트", BIRTH_DATE, false));
+        var members = java.util.stream.IntStream.range(0, 101)
+                .mapToObj(i -> new ApplyMigrationRetention.Member("id-" + i, "SYS", "member-" + i, null, 1))
+                .toList();
+        postPeriod(mvc, new ApplyMigrationRetention.Command("ORG", "batch", "v1", "batch", "R", members, emptyRoster()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ACC_BATCH_LIMIT_EXCEEDED"));
+        jdbc.sql("""
+            UPDATE tenant_followup SET service_opened_at=now()-interval '2 years',
+                ended_at=now()-interval '18 months' WHERE tenant_id='001'
+            """).update();
+        postPeriod(mvc, added(emptyRoster()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACC_TENANT_ENDED"));
+        assertNoPeriod();
     }
 
     private CloseMigration.Member closure(String id, String reason) {
