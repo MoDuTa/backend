@@ -822,7 +822,9 @@ class CommitCenterRoutePlanIntegrationTest {
         assertThat(d2NextSeq).isEqualTo(4);
 
         // 3) 건너뛴 기사의 기존 대여소를 preservedStations로 고정점 전파해 타 기사 중복 배정 방지
-        //    DRIVER_1의 수동 방문(S3)을 정리해 D1은 S1(5대)만, D2는 S3(5대)만 가진 상태에서 스왑(D1->S3, D2->S1) + S3 P 불일치
+        //    DRIVER_1의 수동 방문(S3)을 정리하고, 기존 배정이 전혀 없는 신규 대여소 S4의 droppedTasks는 정상 저장됨을 검증
+        String s4 = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632004";
+        insertStation(s4, 37.504, 127.0);
         jdbc.sql("delete from visit where visit_id = 'v-manual'").update();
         var swapBlocked = commitCenterRoutePlan.execute(new CommitCommand(
                 CENTER_A,
@@ -831,18 +833,26 @@ class CommitCenterRoutePlanIntegrationTest {
                 Map.of(
                         new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 5,
                         new StationWorkKey(S3, TaskWorkType.NORMAL_COLLECT), 99), // S3 P 불일치
-                Map.of(S1, "AI_TARGET", S3, "AI_TARGET"),
+                Map.of(S1, "AI_TARGET", S3, "AI_TARGET", s4, "AI_TARGET"),
                 Map.of(),
                 List.of(
                         new ValidatedDriverRoute(
                                 DRIVER_1,
-                                List.of(new ValidatedVisit(
-                                        PlaceType.STATION,
-                                        S3,
-                                        now.plusMinutes(10),
-                                        false,
-                                        List.of(new ValidatedTask(
-                                                "swap-d1", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))))),
+                                List.of(
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S3,
+                                                now.plusMinutes(10),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "swap-d1", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                s4,
+                                                now.plusMinutes(15),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "new-s4", TaskWorkType.NORMAL_DEPLOY, 5, 3, List.of()))))),
                         new ValidatedDriverRoute(
                                 DRIVER_2,
                                 List.of(new ValidatedVisit(
@@ -852,15 +862,22 @@ class CommitCenterRoutePlanIntegrationTest {
                                         false,
                                         List.of(new ValidatedTask(
                                                 "swap-d2", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of())))))),
-                List.of()));
+                List.of(new DroppedTask("drop-s4", s4, TaskWorkType.NORMAL_DEPLOY, 5, 3, "CAPACITY"))));
         assertThat(swapBlocked.status()).isEqualTo(CommitStatus.COMMITTED);
-        assertThat(swapBlocked.preservedStations()).contains(S1, S3);
+        assertThat(swapBlocked.preservedStations()).contains(S1, S3).doesNotContain(s4);
+        assertThat(swapBlocked.unassignedQty()).isEqualTo(5);
         long openS1Tasks = jdbc.sql(
                         "select count(*) from visit_task where station_id = ? and status = 'OPEN' and visit_id is not null")
                 .param(S1)
                 .query(Long.class)
                 .single();
         assertThat(openS1Tasks).isEqualTo(1L); // D1과 D2에 중복 배정되지 않음
+        assertThat(jdbc.sql(
+                                "select unassigned_reason from visit_task where station_id = ? and visit_id is null and status = 'OPEN'")
+                        .param(s4)
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CAPACITY"); // 기존 배정이 없던 S4의 미배정은 정상 저장됨
     }
 
     private void insertStation(String stationId, double lat, double lon) {

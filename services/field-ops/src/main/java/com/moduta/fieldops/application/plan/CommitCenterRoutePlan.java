@@ -306,7 +306,10 @@ public class CommitCenterRoutePlan {
         int assignedVisitCount = 0;
         int alertCount = 0;
 
-        // 3. 기사별 반영 계획 준비: 종료 세션·잔량 변동 신규 정차 기사 제외 시 관련 대여소를 preservedStations에 고정점 전파
+        // 3. 기사별 반영 계획 준비: 종료 세션·잔량 변동 신규 정차 기사 제외 시
+        //    - routeConflictStations: 기존·신규 대여소를 모두 고정점 전파해 타 기사 중복/소실 차단
+        //    - preservedStations: 실제 P 변동 대여소와 건너뛴 기사의 기존 담당 대여소만 유지해, 기존 배정이 없던 신규 대여소의 미배정(droppedTasks)은 정상 저장
+        Set<String> routeConflictStations = new HashSet<>(preservedStations);
         Set<String> skippedDrivers = new HashSet<>();
         boolean propagated = true;
         while (propagated) {
@@ -330,16 +333,17 @@ public class CommitCenterRoutePlan {
                 boolean hasAffectedNewStation = route.visits().stream()
                         .anyMatch(v -> v.placeType() == PlaceType.STATION
                                 && v.stationId() != null
-                                && preservedStations.contains(v.stationId())
+                                && routeConflictStations.contains(v.stationId())
                                 && !existingDriverStations.contains(v.stationId()));
                 if (sessionInvalid || hasAffectedNewStation) {
                     skippedDrivers.add(driverId);
                     propagated = true;
                     if (!sessionInvalid) {
                         preservedStations.addAll(existingDriverStations);
+                        routeConflictStations.addAll(existingDriverStations);
                         for (ValidatedVisit v : route.visits()) {
                             if (v.placeType() == PlaceType.STATION && v.stationId() != null) {
-                                preservedStations.add(v.stationId());
+                                routeConflictStations.add(v.stationId());
                             }
                         }
                     }
@@ -369,7 +373,7 @@ public class CommitCenterRoutePlan {
                 } else if ("MANUAL".equals(v.origin())
                         || manualTaskVisitIds.contains(v.visitId())
                         || lockedPlannedVisitIds.contains(v.visitId())
-                        || (v.stationId() != null && preservedStations.contains(v.stationId()))) {
+                        || (v.stationId() != null && routeConflictStations.contains(v.stationId()))) {
                     fixedPlannedVisits.add(v);
                 } else if ("PLANNED".equals(v.status()) && "AUTO".equals(v.origin())) {
                     replaceablePlanned.add(v);
