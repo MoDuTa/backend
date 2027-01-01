@@ -33,6 +33,7 @@
 | [API-ITG-10](#api-itg-10) | GET | `/internal/integration/migrations/handover-proofs` | 중앙 tenant | F-ITG-11 종료 확정본과 회원별 승계 결과 대조<br>철거 전 계정 인수 증빙·업무별 미확정 번호 조회 | 없음 |
 | [API-ITG-11](#api-itg-11) | GET | `/internal/integration/station-numbers` | 같은 지역 prediction | F-ITG-04 검증된 자산 반영과 결과 확정<br>대여소 공개 자료 번호 조회 | 없음 |
 | [API-ITG-12](#api-itg-12) | POST | `/internal/integration/asset-submissions` | 같은 지역 integration 자료 준비 작업 | F-ITG-01 자산 완료 목록 통지·재통지 | 기관·종류·묶음·판 |
+| [API-ITG-13](#api-itg-13) | POST | `/ops/integration/ended/asset-conflicts/{id}/resolution` | ROOT | F-ITG-14 종료 후 결과 모순 해결 | 처리자·예외·근거 |
 
 ### 1.1 HTTP 호출과 별도로 실행하는 작업
 
@@ -894,6 +895,21 @@ X-Tenant-ID: 001
   "page": { "nextCursor": null, "size": 20 }
 }
 ```
+
+<a id="api-itg-13"></a>
+### API-ITG-13 종료 후 결과 모순 해결
+
+ROOT가 운영 종료 지역의 결과 모순을 해결한다. Gateway 지역 경로 등록 후 사용한다. API-ITG-06의 종료 후 차단은 유지한다.
+
+| 구분 | 항목 | 조건 |
+|---|---|---|
+| 요청 | X-Tenant-ID, id | 대상 지역과 예외 번호 |
+| 본문 | serviceRecordId | 서비스 기록 번호. 영문·숫자·밑줄·하이픈 1~40자 |
+| 성공 | 204 | 같은 처리자·예외·근거 반복 포함. 마지막 RESOLVED만 결과 재조회를 예약한다. |
+| 오류 | 400 ITG_INVALID_INPUT | 근거 형식 오류 |
+| 오류 | 403 ITG_FORBIDDEN | 권한 또는 대상 지역 불일치 |
+| 오류 | 404 ITG_NOT_FOUND | 해당 결과 모순 없음 |
+| 오류 | 409 ITG_ACTION_BLOCKED | 종료 전이거나 해결 불가. 같은 제출에 CLOSED가 남으면 다른 예외의 해결도 거절하고 NEEDED를 유지한다. |
 
 ## 3. 내부 API
 
@@ -1796,7 +1812,3 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 | F-ITG-01·06·07·11·14 자료 접근과 인계 | 인프라와 운영 담당은 실자료 접근 전 지역별 S3 위치·접근 주체·파기 절차를 점검합니다. 자산 작업 증빙과 회원 인계 자료의 보존 기간과 확인 담당을 나눠 기록합니다. |
 | [API-ITG-11](#api-itg-11) 대여소 공개 자료 번호 조회 | Prediction과 함께 번호만 바뀐 날, 등록 원천과 과거 대여용 원천이 함께 있는 경우, 기등록·신규 혼합 자료, 번호 중복, 유효한 연결 0건, 전체 조회 실패를 구분해 사본과 CSV를 검증합니다. 다른 지역 호출과 잘못된 응답이 사본을 바꾸지 않는지 확인합니다. |
 | API-ITG-01~10 및 EV-ITG-01 | 기획·기존 기관은 전환 공고, 거래 마감과 최종 자료, 직접 등록 자산의 증빙, 회원 자료 범위·보관 상한과 문의처·복구 기한을 확인합니다. Mileage와 지갑 단위·소멸 조건·정정판 순서를 검증합니다. 요구 ID는 기획 문서가 갱신될 때 연결합니다. 실자료 승인 전에는 가상 자료로 시험합니다. |
-
-### F-ITG-14 운영 종료 후 결과 모순 해결
-
-ROOT만 대상 지역 X-Tenant-ID를 지정해 POST `/admin/integration/ended/asset-conflicts/{id}/resolution`에 serviceRecordId(영문·숫자·밑줄·하이픈 1~40자)를 제출한다. 동일 처리자·예외·근거 반복은 204로 유지한다. 권한 오류는 403, 대상·근거 오류는 400이다. API-ITG-06 차단은 유지한다. CLOSED가 없는 마지막 RESOLVED만 결과 조회를 예약한다.

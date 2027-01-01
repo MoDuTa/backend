@@ -15,7 +15,7 @@ public class AssetConflictController {
 
     public record Evidence(String serviceRecordId) {}
 
-    @PostMapping("/admin/integration/ended/asset-conflicts/{id}/resolution")
+    @PostMapping("/ops/integration/ended/asset-conflicts/{id}/resolution")
     @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
     public void resolve(
             CurrentUser user,

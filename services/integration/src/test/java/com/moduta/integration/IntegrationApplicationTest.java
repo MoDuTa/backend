@@ -1887,6 +1887,24 @@ insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurr
 select 'another',target_kind,target_ref,stage_code,repeat('f',64),error_class,file_kind,'NEEDED','SERVICE_RECORD',false,now()
 from exception_case where exception_id=?
 """).param(conflict).update();
+            jdbc.sql(
+                            "update exception_case set action_status='CLOSED',required_evidence=null,resolved_at=now() where exception_id=?")
+                    .param(conflict)
+                    .update();
+            assertThatThrownBy(() -> resolution.resolve(root, "001", "another", evidence))
+                    .isInstanceOf(com.moduta.common.core.error.BusinessException.class);
+            assertThat(count("exception_case where exception_id='another' and action_status='NEEDED'"))
+                    .isOne();
+            assertThat(count("asset_submission where next_attempt_at is not null"))
+                    .isZero();
+            t.setRollbackOnly();
+        });
+        transactions.executeWithoutResult(t -> {
+            jdbc.sql("""
+insert into exception_case(exception_id,target_kind,target_ref,stage_code,occurrence_key,error_class,file_kind,action_status,required_evidence,is_correction,opened_at)
+select 'another',target_kind,target_ref,stage_code,repeat('f',64),error_class,file_kind,'NEEDED','SERVICE_RECORD',false,now()
+from exception_case where exception_id=?
+""").param(conflict).update();
             resolution.resolve(root, "001", "another", evidence);
             assertThat(count("asset_submission where next_attempt_at is not null"))
                     .isZero();
