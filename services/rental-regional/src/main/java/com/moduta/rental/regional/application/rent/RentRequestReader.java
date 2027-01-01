@@ -24,9 +24,6 @@ public class RentRequestReader {
     /** 허가값을 준 뒤 이만큼 지나면 결과 확인 중으로 보여 준다. */
     private static final Duration CHECKING_AFTER = Duration.ofSeconds(15);
 
-    /** 잠금 해제 실패를 신고할 수 있는 시간(R-RNT-11) */
-    private static final Duration REPORTABLE = Duration.ofHours(24);
-
     private final RentRequestRepository requests;
     private final RentalRepository rentals;
     private final DatabaseTime databaseTime;
@@ -60,10 +57,9 @@ public class RentRequestReader {
 
     /** 대여로 확정됐으면 이용 중일 때, 아니면 마지막 허가값에서 하루 안에 신고할 수 있다. 처리 전인 신고가 있으면 다시 받지 않는다. */
     private boolean canReport(RentRequest request, OffsetDateTime now) {
-        OffsetDateTime lastPermitAt = request.lastPermitAt();
         boolean isReportable = request.status() == RentRequestStatus.CONFIRMED
                 ? rentals.isOpen(request.rentRequestId())
-                : lastPermitAt != null && now.isBefore(lastPermitAt.plus(REPORTABLE));
+                : request.canReportAt(now);
         return isReportable && !requests.hasOpenUnlockReport(request.rentRequestId());
     }
 }

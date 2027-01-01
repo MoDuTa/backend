@@ -1,6 +1,7 @@
 package com.moduta.rental.regional.domain.rent;
 
 import com.moduta.rental.regional.domain.device.DeviceKey;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
@@ -38,6 +39,8 @@ public record RentRequest(
         boolean isReleasedByReport,
         int slotSeq) {
 
+    private static final Duration REPORTABLE = Duration.ofHours(24);
+
     public boolean isPending() {
         return status == RentRequestStatus.PENDING_UNLOCK;
     }
@@ -50,6 +53,11 @@ public record RentRequest(
     /** 시도 마감. 앱이 승인한 요청에는 반드시 있다. */
     public OffsetDateTime deadline() {
         return Objects.requireNonNull(attemptDeadlineAt);
+    }
+
+    /** 그때 잠금 해제 실패를 신고할 수 있는지. 대여로 확정되지 않은 요청은 마지막 허가값 발급 뒤 24시간까지다(D-RNT-78). */
+    public boolean canReportAt(OffsetDateTime time) {
+        return lastPermitAt != null && time.isBefore(lastPermitAt.plus(REPORTABLE));
     }
 
     public boolean isOwnedBy(String user) {

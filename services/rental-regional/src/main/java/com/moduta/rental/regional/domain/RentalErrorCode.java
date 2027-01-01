@@ -21,6 +21,7 @@ public enum RentalErrorCode implements ErrorCode {
     RNT_RENT_REQUEST_NOT_FOUND(404, "대여 요청을 찾을 수 없습니다. QR부터 다시 해 주세요"),
     RNT_UNLOCK_REQUEST_NOT_FOUND(404, "임시잠금 해제 요청을 찾을 수 없습니다"),
     RNT_ANOMALY_NOT_FOUND(404, "이상 건을 찾을 수 없습니다"),
+    RNT_REPORT_NOT_FOUND(404, "신고를 찾을 수 없습니다"),
     RNT_SLOT_REQUEST_IN_PROGRESS(409, "결과 확인 중인 대여 요청이 있습니다. 안 풀렸으면 신고해 주세요"),
     RNT_SLOT_RENTAL_IN_PROGRESS(409, "이용 중인 대여가 있습니다. 먼저 반납해 주세요"),
     RNT_SLOT_OCCUPIED_OTHER_TENANT(409, "다른 지역에서 진행 중인 대여가 있습니다"),

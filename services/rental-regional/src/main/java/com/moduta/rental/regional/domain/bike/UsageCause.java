@@ -16,6 +16,8 @@ public enum UsageCause {
     TEMP_UNLOCKED,
     /** 반납 */
     RETURNED,
+    /** 관리자 보정 */
+    ADMIN_FIX,
     /** 수거 */
     COLLECT,
     /** 회수 */
@@ -30,6 +32,8 @@ public enum UsageCause {
     CENTER_INTAKE,
     /** 도난 전환 */
     THEFT_CONVERTED,
+    /** 대여자 도난 신고 */
+    THEFT_REPORTED,
     /** 발견 처리 */
     FOUND,
     /** 자동 발견 */

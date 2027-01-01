@@ -29,6 +29,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -82,6 +84,32 @@ class AppEvidenceJudge {
         return passes.run(pass -> judge(pass, devices, approval));
     }
 
+    /**
+     * 신고를 접수하고, 접수했으면 함께 온 세션 종료 증거를 같은 트랜잭션에서 판정한다(F-RNT-06 5단계, ERD 3.21).
+     *
+     * <p>증거에 담긴 잠금으로 대여가 반납되면 신고할 대여가 없어지므로 신고부터 접수한다.
+     *
+     * @param intake 단말, 대여 요청, 대여를 잠근 뒤에 부른다. 다시 훑으면 여러 번 부른다
+     * @param isAccepted 신고를 접수했는지
+     */
+    <T> T judgeAfterIntake(
+            String bikeNo,
+            OffsetDateTime receivedAt,
+            ReadEvidence evidence,
+            Supplier<T> intake,
+            Predicate<T> isAccepted) {
+        List<DeviceEvidences> devices = groupByDevice(bikeNo, receivedAt, List.of(evidence));
+        return passes.run(pass -> {
+            Map<DeviceKey, DeviceCursor> locked = lockCursors(devices);
+            lockRentals(devices);
+            T result = intake.get();
+            if (isAccepted.test(result)) {
+                judgeLocked(pass, devices, locked, null);
+            }
+            return result;
+        });
+    }
+
     /** 단말이 바뀌었으면 새 단말의 사건이 뒤다(부록 B.1). */
     private List<DeviceEvidences> groupByDevice(
             String bikeNo, OffsetDateTime receivedAt, List<ReadEvidence> evidences) {
@@ -101,11 +129,16 @@ class AppEvidenceJudge {
             devices.forEach(device -> device.evidences()
                     .forEach(evidence -> refineAnchor(device.source(), evidence.response(), approval)));
         }
-        locks.lock(devices.stream()
-                .flatMap(device -> device.evidences().stream())
-                .flatMap(ReadEvidence::requestIds)
-                .collect(Collectors.toSet()));
+        lockRentals(devices);
+        return judgeLocked(pass, devices, locked, approval);
+    }
 
+    /** 단말, 대여 요청, 대여를 잠근 뒤에 부른다. */
+    private Map<String, EvidenceResult> judgeLocked(
+            EvidencePass pass,
+            List<DeviceEvidences> devices,
+            Map<DeviceKey, DeviceCursor> locked,
+            @Nullable Approval approval) {
         Map<String, EvidenceResult> results = new LinkedHashMap<>();
         for (DeviceEvidences device : devices) {
             DeviceCursor cursor =
@@ -116,6 +149,13 @@ class AppEvidenceJudge {
             devices.forEach(this::touchLocated);
         }
         return results;
+    }
+
+    private void lockRentals(List<DeviceEvidences> devices) {
+        locks.lock(devices.stream()
+                .flatMap(device -> device.evidences().stream())
+                .flatMap(ReadEvidence::requestIds)
+                .collect(Collectors.toSet()));
     }
 
     /** 두 단말의 증거를 함께 보낸 요청끼리 서로 막히지 않게 키 순으로 잠근다. */

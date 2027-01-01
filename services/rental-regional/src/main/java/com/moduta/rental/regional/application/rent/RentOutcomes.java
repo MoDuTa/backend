@@ -15,6 +15,7 @@ import com.moduta.rental.regional.domain.rent.RentRequest;
 import com.moduta.rental.regional.domain.rent.RentRequestRepository;
 import com.moduta.rental.regional.domain.rental.RentalRepository;
 import com.moduta.rental.regional.domain.rental.StartedRental;
+import com.moduta.rental.regional.domain.report.UserReportRepository;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -34,6 +35,7 @@ public class RentOutcomes {
     private final RentalRepository rentals;
     private final PolicyCopyRepository policies;
     private final BikeUsageRepository usages;
+    private final UserReportRepository reports;
     private final RentEventPort events;
 
     /**
@@ -61,12 +63,20 @@ public class RentOutcomes {
                 startedAt.plusMinutes(request.rideMinutes()));
         requests.confirm(request.rentRequestId(), basis, admin, now);
         rentals.insert(rental, policies.find(request.policyVersion()).orElse(null));
+        holdTheftIfReported(rental.rentalId());
         UsageCause cause = request.isPending() ? UsageCause.RENT_CONFIRMED : UsageCause.LATE_OPEN;
         usages.startRide(bike.usage(), rental.rentalId(), cause, now);
         // 실패로 정하면서 대기로 되돌린 자전거는 재고에 다시 세어져 있다
         bikes.removeFromStock(bike, now);
         events.publishConfirmed(rental, userId);
         return rental;
+    }
+
+    /** 확정하기 전에 잠금 해제 실패를 신고한 대여 요청이면 신고가 나중에 온 것과 같게 도난 보류를 건다(D-RNT-247). */
+    private void holdTheftIfReported(String rentalId) {
+        if (reports.holdTheftIfReceived(rentalId) > 0) {
+            rentals.holdTheftIfOpen(rentalId);
+        }
     }
 
     /** 해제 대기 대여 요청을 실패로 정하고 자전거, 이용권 사용 표시, 이용자 자리를 놓아준다. */

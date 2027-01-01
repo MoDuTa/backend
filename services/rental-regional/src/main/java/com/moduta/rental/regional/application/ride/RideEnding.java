@@ -103,7 +103,7 @@ public class RideEnding {
             int revision,
             @Nullable CorrectionCause cause,
             OffsetDateTime now) {
-        int amount = rental.isNoCharge() ? 0 : items.calculate(rental.dueAt(), end.endedAt());
+        int amount = end.isNoCharge() ? 0 : items.calculate(rental.dueAt(), end.endedAt());
         FeeConfirmation fee = new FeeConfirmation(
                 rental.rentalId(),
                 rental.userId(),
@@ -114,7 +114,7 @@ public class RideEnding {
                 rental.startedAt(),
                 end.endedAt(),
                 end.returnStationId(),
-                rental.isNoCharge(),
+                end.isNoCharge(),
                 cause == null ? null : cause.name(),
                 items.policyVersion(),
                 now);

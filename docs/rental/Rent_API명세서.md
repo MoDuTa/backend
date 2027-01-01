@@ -1806,9 +1806,9 @@ X-Tenant-ID: 001
 
 ### 3.1 API-RNT-28 잠금 해제 실패 신고 반영
 
-- POST `/internal/rental/user-reports/unlock-failures` · F-RNT-05 잠금 해제 실패 신고 반영 · R-RNT-02·04·11, D-RNT-22·78·101·114
+- POST `/internal/rental/user-reports/unlock-failures` · F-RNT-05 잠금 해제 실패 신고 반영 · R-RNT-02·04·11, D-RNT-22·78·101·114·247
 - 호출: 같은 지역 report(Report F-RPT-01 시민 신고 등록 · 접수). 무응답: report가 같은 신고 번호로 다시 보냄.
-- 해제 대기 대여 요청이면 이용자 선점 자리 해제(EV-RNT-11)를 보내고, 대여 확정된 대여 요청이나 임시잠금이면 도난 보류를 겁니다.
+- 해제 대기 대여 요청이면 이용자 선점 자리 해제(EV-RNT-11)를 보내고, 대여 확정된 대여 요청이나 임시잠금이면 도난 보류를 겁니다. 해제 대기이거나 실패한 대여 요청의 신고가 처리되기 전에 대여가 확정되면 그때 도난 보류를 겁니다(D-RNT-247). 이미 돌려준 답은 바꾸지 않습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1882,7 +1882,7 @@ Content-Type: application/json
 | body | lockedStationId | string | N | 잠근 대여소 | 번호의 앞 3자리가 그 지자체. 대여소 사본에 있는지는 보지 않음(D-RNT-106) |
 | body | latitude | number | Y | 신고 위치(위도) | −90~90 |
 | body | longitude | number | Y | 신고 위치(경도) | −180~180 |
-| body | sessionEndEvidence | object | N | 세션 종료 증거. `signedPayload`, `signature`(1.3). 푼 항목에 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없음(D-RNT-165) | 서명·소속이 틀리면 증거만 버리고 신고는 접수 |
+| body | sessionEndEvidence | object | N | 세션 종료 증거. `signedPayload`, `signature`(1.3). 푼 항목에 `issueNo`, `deviceNonce`, `ephemeralPublicKey`가 없음(D-RNT-165) | 형식(Base64, 푼 항목)이나 서명이 틀렸거나 이 대여의 세션 종료 증거가 아니면 증거만 버리고 신고는 접수 |
 | body | content | string | N | 신고 내용 | 500자 이하(Report D-RPT-22) |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |

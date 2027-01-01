@@ -75,6 +75,14 @@ public class RentalFeeRepository {
                 .optional();
     }
 
+    /** 가장 큰 차수의 요금. 요금 미확정이면 비어 있다. */
+    public Optional<FeeConfirmation> findLatest(String rentalId) {
+        return jdbc.sql(SELECT + "WHERE f.rental_id = :rentalId ORDER BY f.revision DESC LIMIT 1")
+                .param("rentalId", rentalId)
+                .query((rs, row) -> toConfirmation(rs))
+                .optional();
+    }
+
     /** 다시 보낼 내용. 확정한 때와 같고, 그사이 탈퇴를 확정했으면 회원 번호만 비어 있다(D-RNT-184). */
     public FeeConfirmation get(String rentalId, int revision) {
         return jdbc.sql(SELECT + "WHERE f.rental_id = :rentalId AND f.revision = :revision")
