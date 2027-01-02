@@ -22,6 +22,7 @@ public class RunTenantFollowups {
     private final TenantRecoveryQueue queue;
     private final AssetPermission permission;
     private final AssetRefusals refusals;
+    private final com.moduta.integration.domain.AssetReconciliationRepository reconciliation;
     private final EndPendingMembers pending;
 
     public void execute() {
@@ -64,6 +65,7 @@ public class RunTenantFollowups {
                 var state = stateForUpdate();
                 queue.finish(claim, perform(claim, state));
             });
+
         } catch (RuntimeException failure) {
             log.warn(
                     "지자체 후속 처리 재확인 task={} claim={} error={}",
@@ -108,10 +110,12 @@ public class RunTenantFollowups {
         if (state.ending) return WAIT_CONDITION;
         return switch (claim.step()) {
             case "CHECK_ASSETS", "FILL_MISSING" -> {
-                if (!state.allowed) yield WAIT_CONDITION;
-                // 거절된 자산의 허용 복구만 기록한다. 실제 목록 대조·보충은 별도 업무다.
+                if (claim.applied() != state.applied) yield SUPERSEDED;
+                boolean active = "FILL_MISSING".equals(claim.step());
+                if (!state.allowed || !(active ? "ACTIVE" : "READY").equals(state.status)) yield WAIT_CONDITION;
                 refusals.recordRecovery(state.change);
-                yield UNSUPPORTED;
+                if (reconciliation.complete(permission.region())) yield DONE;
+                yield WAIT_CONDITION;
             }
             case "PREPARE_POLICY", "PREPARE_MEMBERS", "RESUME_ACCOUNTS", "TRANSFER_RIGHTS" -> {
                 if (!"REQUIRED".equals(state.scope) || "PAUSED".equals(state.status)) yield WAIT_CONDITION;

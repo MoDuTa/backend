@@ -41,7 +41,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** F-STN-01 시민 지도에서 대여소 찾기. 공개 API 응답을 PostgreSQL의 화면 경계·재고·설치 정보와 대조한다. */
 @IntegrationTest
-@SpringBootTest
+@SpringBootTest(properties = "moduta.station.import-start-delay=PT1H")
 @AutoConfigureMockMvc
 class OpenStationIntegrationTest {
     private static final String MAP = "/station/maps";

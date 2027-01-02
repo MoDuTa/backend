@@ -270,9 +270,16 @@ class WithdrawalReplayIntegrationTest extends StaffIntegrationSupport {
                 body(member, " ", REASON),
                 body(member, "x".repeat(81), REASON),
                 body(member, REF, "가".repeat(4)),
+                body(member, REF, "  가가가가  "),
                 body(member, REF, "가".repeat(201)),
+                body(member, REF, "확정\\t대조 완료"),
                 body(member, REF, "이름: 예시회원"),
+                body(member, REF, "연락처 010-0000-0000"),
                 body(member, REF, "회원 생년월일은 2000-01-01"),
+                body(member, REF, "예시 test@example.invalid"),
+                body(member, REF, "비밀번호: EXAMPLE"),
+                body(member, REF, "토큰: EXAMPLE"),
+                body(member, REF, "증표: EXAMPLE"),
                 body(member, REF, REASON).replace("\"" + REF + "\"", "123"),
                 body(member, REF, REASON).replace("\"" + REASON + "\"", "null"))) {
             send(operator, request, input)
@@ -285,6 +292,16 @@ class WithdrawalReplayIntegrationTest extends StaffIntegrationSupport {
         assertThat(events("EV-ACC-06")).isZero();
         send(operator, request, body(id(), "x".repeat(80), "가".repeat(5))).andExpect(status().isOk());
         send(operator, request, body(member, "x", "가".repeat(200))).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("F-ACC-26 A1 API-ACC-54 업무 사유의 앞뒤 공백을 제거한 뒤 감사 기록에 남긴다")
+    void trimmedReason() throws Exception {
+        assigned();
+        send(operator, request, body(member, REF, "  " + REASON + "  "))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.result").value("REPLAYED"));
+        audit("SUCCESS");
     }
 
     @Test
