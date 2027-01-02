@@ -337,7 +337,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 | READY | 자산 확인, 정책 초안 준비, 회원 자료 준비 |
 | ACTIVE | 누락 보충, 계정 등록 재개, 권리 전송 조건 확인 |
 | PAUSED | 정책·회원 처리 중지. 자산 접수는 유지 |
-| ENDED | 등록 차단, 기발송 자산 결과 확인, 회원 임시 본문 파기(PASS 보류는 D-ITG-55 대조 후) |
+| ENDED | 등록 차단, 기발송 자산 결과 확인, 회원 임시 본문 파기(회원번호 없는 대기·보류는 D-ITG-55 대조 후) |
 
 전환 대상이 없으면 정책·회원 준비와 계정·권리 재개를 생략한다. 대상 미확인 시 예약은 실행 허가를 뜻하지 않는다. 실행자는 해당 작업의 선행 조건, 최신 상태와 기처리 결과를 다시 확인한다.
 
@@ -834,8 +834,9 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
 - **운영 종료 때의 미전송 종료(D-ITG-55)** · 종료 적용 확정 시 원천을 잠그고 현재 검증 판에서 아직 닫히지 않았으며 권리 요청(`PASS`·`RENTAL`·`WALLET`)을 보낸 적이 없는 건만 다시 확인한다. 다음 세 조건 중 하나를 만족해야 한다.
   1. `member_origin.is_first_login_pending IS TRUE`. 회원번호 없는 가입 대기와 종전 번호 오류 보류도 포함한다.
   2. `user_id IS NULL`, `is_first_login_pending IS NULL`이고 같은 원천에 최초 `ACCOUNT` 요청의 `status=STORED`·`account_result=WAITING` 이력이 있으며 현재 `migration_member.status=HELD`, `hold_reason`이 `ITG_NAME_MISMATCH` 또는 `ITG_BIRTH_DATE_MISMATCH`다. 최초 등록 때부터 불일치한 건은 제외한다.
-  3. `member_origin.user_id IS NULL`이고 현재 유효한 `ACCOUNT` 요청이 `status=HELD`, `reason_code=ITG_PASS_REQUIRED`다. 가입 대기 이력은 요구하지 않는다. 지역 보류 기록과 빈 명단 검증만으로 미연결을 확정하지 않는다. F-ITG-15의 Account 요청별 미연결 종료 근거가 없으면 파기·종료를 보류한다. 종료 전 연결이 확인되면 안내 대상을 다시 산출한다. 해당 요청의 미연결 종료와 최신 안내 명단 검증을 모두 확인한 뒤 원천을 다시 잠그고 미연결·미전송 상태와 보류 사유를 재확인한다.
-- 위 대상 중 연결이 확인된 회원만 파기 전에 `guidance_list`·`guidance_member`에 계정 요청 번호를 남긴다. 회원번호 없는 가입 대기·불일치 보류·PASS 보류는 안내 명단에 넣지 않는다. 세 조건 중 하나에 해당하면 임시 자료를 파기하고 `status=ENDED`, `end_reason=TENANT_ENDED`, `ended_at`을 기록하며 `hold_reason`은 NULL로 비운다(`ck_member_hold`). `pending_list`와 계정 인수에는 넣지 않는다.
+  3. `member_origin.user_id IS NULL`이고 현재 유효한 `ACCOUNT` 요청이 `status=HELD`, `reason_code=ITG_PASS_REQUIRED`다. 가입 대기 이력은 요구하지 않는다.
+- 회원번호 없는 1~3번 후보는 최신 안내 명단 검증 뒤 Integration 전용 Account 조회에서 해당 요청의 `CLOSED_UNLINKED`를 확인해야 한다. `LINKED_BEFORE_END`는 안내 대상을 재계산하고 명단 교체 시 새 판 검증 후 다시 조회한다. `UNCONFIRMED`나 대조 미완료는 파기·종료를 보류하고 API-ITG-10에서 409로 답한다. F-ITG-15에 따라 파기 직전 원천을 잠그고 최신 판·요청·대기 또는 보류 사유·미연결·미전송·미종료를 재확인한다.
+- 위 대상 중 연결이 확인된 회원만 파기 전에 `guidance_list`·`guidance_member`에 계정 요청 번호를 남긴다. 회원번호 없는 가입 대기·불일치 보류·PASS 보류는 안내 명단에 넣지 않는다. 위 대조와 재확인까지 마친 종료 대상만 임시 자료를 파기하고 `status=ENDED`, `end_reason=TENANT_ENDED`, `ended_at`을 기록하며 `hold_reason`은 NULL로 비운다(`ck_member_hold`). `pending_list`와 계정 인수에는 넣지 않는다.
 - 미전송 종료 수는 해당 지역·기관·이관 범위에서 `status=ENDED`이고 `end_reason=TENANT_ENDED`인 원천을 `origin_id`별 한 번만 센다. 종료 뒤 대기 값이나 지운 보류 사유로 다시 거르지 않는다. 재실행 시 닫힌 건은 바꾸지 않는다.
 
 **값 목록**
