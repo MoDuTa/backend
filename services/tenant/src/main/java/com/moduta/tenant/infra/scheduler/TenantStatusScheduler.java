@@ -25,8 +25,11 @@ public class TenantStatusScheduler {
         executor.execute(() -> refresh.execute(change.tenantId()));
     }
 
-    @Scheduled(fixedDelayString = "${moduta.tenant.status-refresh-interval}")
-    @SchedulerLock(name = "F-TNT-13", lockAtMostFor = "PT54S", lockAtLeastFor = "PT30S")
+    @Scheduled(fixedDelayString = "#{@statusRefreshTiming.interval()}")
+    @SchedulerLock(
+            name = "F-TNT-13",
+            lockAtMostFor = "#{@statusRefreshTiming.lockAtMostFor()}",
+            lockAtLeastFor = "#{@statusRefreshTiming.lockAtLeastFor()}")
     public void run() {
         refresh.execute(null);
     }

@@ -27,7 +27,7 @@
 | 발급 결과 불명의 응답 | F-TNT-16 지자체 MASTER 계정 발급 E3은 200의 `result = UNKNOWN`으로 답한다 |
 | 과거 기록 대조 | 정리 완료 기록만 겹치면 409 `TNT_PAST_RECORD_CONFIRM_REQUIRED`로 답하고, 화면이 API-TNT-12로 비교표를 받아 확인한 번호를 `confirmedPastTenantIds`에 담아 다시 보낸다 |
 | 멱등 | 지자체 등록과 요청 제출만 `Idempotency-Key`. 예정·정보 수정·발급은 기준 버전(`expectedVersion`) 대조, 수락·반려·취소는 요청 상태 조건으로 중복을 막는다 |
-| 실패 응답의 `details` | `TNT_EFFECTIVE_AT_TOO_EARLY`만 `details.earliestEffectiveAt`을 더한다(가능한 첫 시각 안내). 나머지는 공통 규격 6장 그대로 |
+| 실패 응답의 `details` | `TNT_EFFECTIVE_AT_TOO_EARLY`만 [가능한 첫 시각](#tnt-earliest-effective-at)을 `details.earliestEffectiveAt`으로 안내한다(API-TNT-09·10·23·24·26·27). 나머지는 공통 규격 6장 그대로 |
 | 목록 | 관리자 목록은 커서 방식(`cursor`, `size` 기본 20·최대 100). 공개 목록과 내부 목록은 나누지 않고 전체를 한 번에 준다(지자체는 최대 999건) |
 | 작업 이력 | 상세 응답에 넣지 않고 따로 조회한다(API-TNT-03·16) |
 | 이벤트 토픽 | `central.tenant.created`, `central.tenant.status-changed`, `central.tenant.info-changed`, `central.tenant.alert-requested`, `central.tenant.master-issuable`, `central.tenant.ops-alert-requested` |
@@ -87,12 +87,15 @@
 | F-TNT-11 준비 전환 | EV-ACC-07 수신 | `processed_event`와 지자체 행의 조건부 갱신(`operation_status = 'REGISTERED'`이고 배포 완료일 때만). 보류는 `pk_pending_preparation`, `uq_pending_preparation_event` | E1 배포 완료를 확인할 수 없으면 `pending_preparation`에 두고 F-TNT-17 지역 서비스 배포 결과 반영에서 다시 검사(안). E2 등록 대기가 아니면 반영하지 않음. E3 없는 번호는 반영하지 않고 EV-COM-01 `TNT_UNKNOWN_TENANT_EVENT` |
 | F-TNT-12 정리 확인 | F-TNT-19 운영 중지·종료 예정 적용의 등록 취소 확정 때 즉시, 그 밖은 기본 매일 02:00(KST). 마감 증빙은 완료된 건을 별도 시각에 재조회 | `operation_status = 'ENDED'`이고 `cleanup_completed_at IS NULL`인 행만 조건부 갱신. 두 pod가 함께 물어도 세 서비스의 조회는 읽기 전용이고 완료 기록은 한 번만 됨 | E1 남은 업무가 있으면 보류하고 다음 날 다시. E2 종료 미반영(0건 포함)이면 보류. 해당 서비스가 API-TNT-29로 사본을 맞춤. E3 무응답·오류·필수 값 누락이면 그 번호만 보류 |
 | F-TNT-12 철거 검증 | 정리 완료 뒤 경로 전환 전, 증빙 변경·실패 복구 시 재검증 | 3.5에서 계정 인수·안내 명단을 각각 대조하고 이용권·마일리지·과거 대여·기존 서비스 결제의 미확정 이관 결과를 직접 조회해 증빙 저장. 기존 정리 완료 시각 유지 | 검증이 하나라도 불완전하면 해당 지역 경로 전환·철거 보류 |
-| F-TNT-13 Redis 지자체 상태 갱신·복구 | 등록·상태 변경·지도 노출 변경 직후 그 지자체, 1분(안)마다 전체 | Redis 값에 `latestChangeNo`와 `appliedNo`를 함께 쓰고 더 큰 번호일 때만 덮음. 전체 갱신은 일괄 삭제 없이 누락·불일치를 복구. 원본과 같은 값은 만료 시간만 갱신(7장 제안) | E1 실패하면 제한된 횟수만 다시 하고 다음 전체 갱신에서 복구. E2 일부 지역만 실패하면 나머지는 계속. E3 오래된 변경의 재시도는 적용하지 않음. 이벤트와 알림을 다시 내지 않음 |
+| F-TNT-13 Redis 지자체 상태 갱신·복구 | 등록·상태 변경·지도 노출 변경 직후 그 지자체, 주기적으로 전체(`moduta.tenant.status-refresh-interval`, 기본 1분, 안) | Redis 값에 `latestChangeNo`와 `appliedNo`를 함께 쓰고 더 큰 번호일 때만 덮음. 전체 갱신은 일괄 삭제 없이 누락·불일치를 복구. 원본과 같은 값은 만료 시간만 갱신(7장 제안) | E1 실패하면 제한된 횟수만 다시 하고 다음 전체 갱신에서 복구. E2 일부 지역만 실패하면 나머지는 계속. E3 오래된 변경의 재시도는 적용하지 않음. 이벤트와 알림을 다시 내지 않음 |
 | F-TNT-17 지역 서비스 배포 결과 반영 | [EV-INF-01](#ev-inf-01)의 배포 결과(`DEPLOY`) 수신. 철거 결과(`TEARDOWN`)는 F-TNT-12 정리 확인의 철거 기록에 [EV-INF-01](#ev-inf-01)의 대조 기준으로 반영. [장애 해소 통지](#deployment-recovered)도 같은 작업에 따로 기록. 실제 재배포는 Tenant가 새 `jobId`로 [EV-TNT-06](#ev-tnt-06)을 요청 | `infrastructure_job`의 `status = 'WAITING'` 조건부 갱신과 `tenant.current_deployment_job_id` 대조. 발급 가능 알림은 원인 번호 `{tenantId}:{jobId}`로 한 번 | E1 없는 번호·다른 번호·과거 작업은 반영하지 않음. E2 운영 종료 뒤의 성공 통지는 발급과 알림을 막음. E3 하나라도 실패하면 실패 사유를 남기고 발급 보류. E4 알림만 실패하면 완료 기록 유지 |
-| F-TNT-19 운영 중지·종료 예정 적용 | 적용 시각 도래, 재시작 뒤 기한이 지난 미처리 예약 발견. 도래한 예약 확인 간격 1초(구현·시험 기준) | `ix_status_reservation_due`에서 집은 뒤 지자체 행을 잠그고 `status = 'RESERVED'` 조건부 갱신. `uq_operation_history_once_apply`가 예약 한 건의 두 번 적용을 막음 | E1 교체·취소·이미 적용된 예약은 0행이라 통지를 반복하지 않음. E2 동시 변경이면 다시 읽고 유효한 것만. E3 발행 실패는 아웃박스가 같은 번호로 다시 발행. E4 등록 취소의 배포 중단 실패는 종료·정리 완료를 유지 |
-| F-TNT-20 지역 대여 사본 저장 확인 | EV-TNT-02 발행 때 추적 행 생성, EV-RNT-13 수신, 5초마다 미확인 건의 재전송 시각과 경보 기한 점검(잠금 최소 2.5초·최대 4.5초). 늦은 회신을 받을 때도 기한 확인 | `pk_status_delivery_ack`. 회신은 `ack_at IS NULL` 조건부 갱신. 미확인 건은 `FOR UPDATE SKIP LOCKED`로 집어 `attempt_count`를 올리고 다시 발행 | E1 다른 번호·과거 회신은 그 번호 밖의 확인 상태를 바꾸지 않음. E2 기한까지 회신이 없으면 `alerted_at IS NULL` 조건으로 EV-COM-01 `TNT_COPY_ACK_MISSING` 한 번(안) |
+| F-TNT-19 운영 중지·종료 예정 적용 | 적용 시각 도래, 재시작 뒤 기한이 지난 미처리 예약 발견. 도래한 예약 확인 간격은 `moduta.tenant.reservation-poll-interval`(구현·시험 기본값 `1s`). 기술상 설정 범위는 `2ms`~`1h`이며 운영 간격은 아래 NF-TNT-09 목표(안)를 고려해 정한다 | `ix_status_reservation_due`에서 집은 뒤 지자체 행을 잠그고 `status = 'RESERVED'` 조건부 갱신. `uq_operation_history_once_apply`가 예약 한 건의 두 번 적용을 막음 | E1 교체·취소·이미 적용된 예약은 0행이라 통지를 반복하지 않음. E2 동시 변경이면 다시 읽고 유효한 것만. E3 발행 실패는 아웃박스가 같은 번호로 다시 발행. E4 등록 취소의 배포 중단 실패는 종료·정리 완료를 유지 |
+| F-TNT-20 지역 대여 사본 저장 확인 | EV-TNT-02 발행 때 추적 행 생성, EV-RNT-13 수신, 미확인 건의 재전송 시각과 경보 기한 점검(`moduta.tenant.delivery-poll-interval`, 기본 5초). 늦은 회신을 받을 때도 기한 확인 | `pk_status_delivery_ack`. 회신은 `ack_at IS NULL` 조건부 갱신. 미확인 건은 `FOR UPDATE SKIP LOCKED`로 집어 `attempt_count`를 올리고 다시 발행 | E1 다른 번호·과거 회신은 그 번호 밖의 확인 상태를 바꾸지 않음. E2 기한까지 회신이 없으면 `alerted_at IS NULL` 조건으로 EV-COM-01 `TNT_COPY_ACK_MISSING` 한 번(안) |
 | F-TNT-15 지자체 기본 정보 목록 조회 E3 이름 충돌 정정 | EV-STN-03 수신 | `info_change_no = 충돌 당시 번호` 조건부 갱신으로 한 번만 올림. 작업 이력 `CORRECT` | 다른 지역·철거한 번호·현재 번호와 다른 통지·이미 처리한 통지는 정정본을 내지 않음. 정정 뒤 재발하면 EV-COM-01 `TNT_NAME_CONFLICT_REPEATED` 한 번 |
 | 아웃박스 발행 | 상시 | `FOR UPDATE SKIP LOCKED`(공통 규격 10장) | 실패하면 공통 규격 4.3의 간격으로 다시 |
+
+- F-TNT-19 운영 중지·종료 예정 적용의 발행 목표는 정상 환경에서 유효한 예정 시각부터 EV-TNT-02의 Kafka 최초 발행 성공 확인까지 p99 5초 이내다(NF-TNT-09, 안). 예약 확인 대기와 적용 처리, 발행 시간이 모두 포함된다. 확인 간격만 5초 이상이면 처리·발행 시간을 확보하기 어렵다.
+- F-TNT-13·19·20은 `2ms`~`1h`에서 공통 규격 10장에 따라 최소 잠금 시간은 주기의 절반과 1분 중 짧은 값으로, 최대 잠금 시간은 주기의 90%로 둔다. F-TNT-13·20의 기존 설정 중 주기가 `2ms` 미만이면 PostgreSQL에 전달할 최소 잠금이 1ms에 못 미치고, `1h`를 넘으면 이 계산 기준을 적용할 수 없다. 두 경우에는 설정한 주기와 기존 잠금 시간(최소·최대 각각 F-TNT-13은 30초·54초, F-TNT-20은 2.5초·4.5초)을 유지한다. 특히 1시간 초과 시 기존 최대 잠금이 1분보다 짧아 공통 규격의 최소 잠금 1분을 충족하지 못한다. 이 구간의 최대 잠금 기준은 협의가 필요하다.
 
 **F-TNT-13 Redis 지자체 상태 갱신·복구**
 
@@ -277,7 +280,7 @@
 | 403 | TNT_TENANT_SCOPE_DENIED | 소속 지자체가 아님 |
 | 404 | TNT_TENANT_NOT_FOUND | 대상 지자체가 없음(R-TNT-06) |
 | 409 | TNT_STATUS_NOT_ALLOWED | 운영 중지는 활성이 아님, 운영 종료는 이미 운영 종료 |
-| 409 | TNT_EFFECTIVE_AT_TOO_EARLY | 적용 시각이 접수 시각 + 30초(안)보다 이름. `details.earliestEffectiveAt`에 가능한 첫 시각 |
+| 409 | TNT_EFFECTIVE_AT_TOO_EARLY | 적용 시각이 접수 시각 + 최소 대기 시간보다 이른 경우. [가능한 첫 시각과 재요청 방법](#tnt-earliest-effective-at) |
 | 409 | TNT_VERSION_CONFLICT | 기준 버전이 지금 버전과 다름 |
 | 409 | TNT_RESERVATION_CONFLICT | 등록인데 유효한 예정이 이미 있음. 교체·취소인데 대상 예약 번호가 유효한 예정과 다르거나 종류가 다름 |
 | 409 | TNT_RESERVATION_ALREADY_DUE | 대상 예정의 적용 시각이 이미 됨 |
@@ -771,7 +774,7 @@ Authorization: Bearer <access-token>
 
 - POST `/admin/tenant/tenants/{tenantId}/pause-reservations` · F-TNT-05 운영 중지 예정 관리 · R-TNT-08 · D-TNT-11·16·20·31·45·46
 - 소속 지자체 MASTER만. 활성 지자체에만 등록한다. 지자체 MASTER는 사유만 넣고 공문은 넣지 않는다(D-TNT-31).
-- `effectiveAt`을 비우면 '즉시'이고 서버 접수 시각 + 30초(안)가 적용 시각이다. 시각을 지정해도 접수부터 최소 30초(안)를 둔다.
+- `effectiveAt`을 생략하거나 null로 보내면 '즉시'이고 서버 접수 시각 + 30초(안)가 적용 시각이다. 시각을 지정해도 접수부터 최소 30초(안)를 둔다.
 - 새 예약과 작업 이력을 저장하고 EV-TNT-02 `SCHEDULE`을 남긴다. 현재 상태와 현재 적용 번호는 바꾸지 않는다. 적용은 F-TNT-19 운영 중지·종료 예정 적용이 한다(P1).
 - 같은 요청을 다시 보내면 기준 버전이 이미 올라 409 `TNT_VERSION_CONFLICT`다. 화면은 API-TNT-02로 최신 결과를 확인한다.
 
@@ -780,7 +783,7 @@ Authorization: Bearer <access-token>
 | path | tenantId | string | Y | 지자체 번호 | 숫자 3자리, 소속 지자체 |
 | body | expectedVersion | integer | Y | 기준 버전 | API-TNT-02의 `version` |
 | body | reason | string | Y | 사유 | 공백만 입력 금지 |
-| body | effectiveAt | string | N | 적용 시각. 비우면 즉시 | 접수 시각 + 30초(안) 이후 |
+| body | effectiveAt | string | N | 적용 시각. [즉시는 생략 또는 null](#tnt-earliest-effective-at) | 접수 시각 + 30초(안) 이상 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -851,7 +854,7 @@ Content-Type: application/json
 | path | reservationNo | integer | Y | 대체할 예약 번호 | 유효한 중지 예정의 번호 |
 | body | expectedVersion | integer | Y | 기준 버전 | API-TNT-02의 `version` |
 | body | reason | string | Y | 사유 | 공백만 입력 금지 |
-| body | effectiveAt | string | N | 새 적용 시각. 비우면 즉시 | 접수 시각 + 30초(안) 이후 |
+| body | effectiveAt | string | N | 새 적용 시각. [즉시는 생략 또는 null](#tnt-earliest-effective-at) | 접수 시각 + 30초(안) 이상 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -1675,7 +1678,7 @@ Content-Type: application/json
 | path | tenantId | string | Y | 지자체 번호 | 숫자 3자리 |
 | body | expectedVersion | integer | Y | 기준 버전 | API-TNT-15의 `version` |
 | body | reason | string | Y | 사유 | 공백만 입력 금지 |
-| body | effectiveAt | string | N | 적용 시각. 비우면 즉시 | 접수 시각 + 30초(안) 이후 |
+| body | effectiveAt | string | N | 적용 시각. [즉시는 생략 또는 null](#tnt-earliest-effective-at) | 접수 시각 + 30초(안) 이상 |
 | body | documentNo | string | Y | 공문 문서번호 | 공백만 입력 금지 |
 | body | receivedOn | string | Y | 공문 접수일 | 날짜 |
 
@@ -1747,7 +1750,7 @@ Content-Type: application/json
 | path | reservationNo | integer | Y | 대체할 예약 번호 | 유효한 중지 예정의 번호 |
 | body | expectedVersion | integer | Y | 기준 버전 | API-TNT-15의 `version` |
 | body | reason | string | Y | 사유 | 공백만 입력 금지 |
-| body | effectiveAt | string | N | 새 적용 시각. 비우면 즉시 | 접수 시각 + 30초(안) 이후 |
+| body | effectiveAt | string | N | 새 적용 시각. [즉시는 생략 또는 null](#tnt-earliest-effective-at) | 접수 시각 + 30초(안) 이상 |
 | body | documentNo | string | Y | 공문 문서번호 | 공백만 입력 금지 |
 | body | receivedOn | string | Y | 공문 접수일 | 날짜 |
 
@@ -1892,7 +1895,7 @@ Content-Type: application/json
 | path | tenantId | string | Y | 지자체 번호 | 숫자 3자리 |
 | body | expectedVersion | integer | Y | 기준 버전 | API-TNT-15의 `version` |
 | body | reason | string | Y | 사유 | 공백만 입력 금지 |
-| body | effectiveAt | string | N | 적용 시각. 비우면 즉시 | 접수 시각 + 30초(안) 이후 |
+| body | effectiveAt | string | N | 적용 시각. [즉시는 생략 또는 null](#tnt-earliest-effective-at) | 접수 시각 + 30초(안) 이상 |
 | body | documentNo | string | Y | 공문 문서번호 | 공백만 입력 금지 |
 | body | receivedOn | string | Y | 공문 접수일 | 날짜 |
 | body | confirmText | string | Y | 확인 문구 | 경로의 지자체 번호와 같아야 함 |
@@ -1966,7 +1969,7 @@ Content-Type: application/json
 | path | reservationNo | integer | Y | 대체할 예약 번호 | 유효한 종료 예정의 번호 |
 | body | expectedVersion | integer | Y | 기준 버전 | API-TNT-15의 `version` |
 | body | reason | string | Y | 사유 | 공백만 입력 금지 |
-| body | effectiveAt | string | N | 새 적용 시각. 비우면 즉시 | 접수 시각 + 30초(안) 이후 |
+| body | effectiveAt | string | N | 새 적용 시각. [즉시는 생략 또는 null](#tnt-earliest-effective-at) | 접수 시각 + 30초(안) 이상 |
 | body | documentNo | string | Y | 공문 문서번호 | 공백만 입력 금지 |
 | body | receivedOn | string | Y | 공문 접수일 | 날짜 |
 | body | confirmText | string | Y | 확인 문구 | 경로의 지자체 번호와 같아야 함 |
@@ -3111,7 +3114,15 @@ EV-INF-05에는 유형·관측·미배포 참조가 없다. 완료나 독립 관
 
 ## 6. 오류 코드 전체
 
-실패 응답은 공통 규격 6장의 `code`, `message`, `requestId`다. `TNT_EFFECTIVE_AT_TOO_EARLY`만 `details.earliestEffectiveAt`을 더한다.
+실패 응답은 공통 규격 6장의 `code`, `message`, `requestId`다.
+
+<a id="tnt-earliest-effective-at"></a>
+
+**최소 대기 미달과 관리자 웹 재요청 안내**
+
+- 중지·종료 예정 등록·교체(API-TNT-09·10·23·24·26·27)의 409 `TNT_EFFECTIVE_AT_TOO_EARLY`에만 `details.earliestEffectiveAt`을 더한다([합의](https://github.com/MoDuTa/backend/pull/361#pullrequestreview-6538688065)). 취소와 다른 오류에는 `details`를 주지 않는다.
+- 이 값은 해당 요청의 서버 접수 시각에 최소 대기 시간을 더한 시각(시차를 포함한 문자열)이다. 관리자 웹은 안내용으로만 표시한다. 재요청하면 새 접수 시각부터 다시 계산하므로 이전 값을 `effectiveAt`에 그대로 보내면 다시 거절된다.
+- ‘즉시’는 `effectiveAt`을 생략하거나 JSON `null`로 보낸다. 서버가 새 요청에서 가능한 첫 시각을 정한다. 빈 문자열은 입력 오류다. 직접 지정할 때는 전송 시간을 감안해 최소 대기를 충족하는 새 시각을 선택한다.
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
@@ -3128,7 +3139,7 @@ EV-INF-05에는 유형·관측·미배포 참조가 없다. 완료나 독립 관
 | TNT_PENDING_REQUEST_EXISTS | 409 | 처리를 기다리는 요청이 이미 있습니다. | API-TNT-04·05 · F-TNT-03 E2 | 기존 요청 처리 뒤 |
 | TNT_STATUS_CHANGED | 409 | 처리하는 사이 상태가 바뀌었습니다. 새로 고쳐 확인해 주세요. | API-TNT-05 · F-TNT-03 E5 / API-TNT-21 · F-TNT-04 E3 | 새로 고친 뒤 |
 | TNT_REQUEST_ALREADY_HANDLED | 409 | 이미 처리된 요청입니다. | API-TNT-06 · F-TNT-03 E4 / API-TNT-21·22 · F-TNT-04 E1 | 불가. 상세에서 결과 확인 |
-| TNT_EFFECTIVE_AT_TOO_EARLY | 409 | 적용 시각이 너무 이릅니다. 가능한 첫 시각 이후로 지정해 주세요. | API-TNT-09·10·23·24 · F-TNT-05 E2 / API-TNT-26·27 · F-TNT-06 E2 | 시각을 고쳐 다시 |
+| TNT_EFFECTIVE_AT_TOO_EARLY | 409 | 적용 시각이 너무 이릅니다. 가능한 첫 시각 이후로 지정해 주세요. | API-TNT-09·10·23·24 · F-TNT-05 E2 / API-TNT-26·27 · F-TNT-06 E2 | [새 시각 지정 또는 즉시](#tnt-earliest-effective-at) |
 | TNT_VERSION_CONFLICT | 409 | 다른 사람이 먼저 바꿨습니다. 새로 고쳐 확인해 주세요. | API-TNT-09~11·23~25 · F-TNT-05 E3 / API-TNT-26~28 · F-TNT-06 E3 / API-TNT-17 · F-TNT-07 E3 / API-TNT-18 · F-TNT-16 E1 | 새로 고친 뒤 |
 | TNT_RESERVATION_CONFLICT | 409 | 예정이 이미 있거나 대상 예정이 바뀌었습니다. | API-TNT-09~11·23~25 · F-TNT-05 E3 / API-TNT-26~28 · F-TNT-06 E3 | 새로 고친 뒤 |
 | TNT_RESERVATION_ALREADY_DUE | 409 | 적용 시각이 이미 되어 바꿀 수 없습니다. | API-TNT-10·11·24·25 · F-TNT-05 E3 / API-TNT-27·28 · F-TNT-06 E3 | 불가 |
@@ -3167,7 +3178,7 @@ F-TNT-12 정리 확인은 격리 시험에서만 모의 제공자(`CleanupPort`)
 
 격리 시험에서 수집 중 전환을 확인하면 미완료 시도를 실패로 닫고 이전 성공을 재사용하지 않는다. 응답 전에 전환과 원복이 모두 끝난 경우에도 수집 시작 때와 중앙 인수 검증 차수·무효화 여부가 달라졌으면 늦은 응답을 버린다. 같은 지자체의 새 수집이 먼저 시작됐으면 이전 실행은 자기 미완료 시도만 실패로 닫는다. 전환 원복과 무효화를 확인한 뒤 새 회차에서 재수집한다. 전환 뒤 재대조의 승인 기준은 [#835](https://github.com/MoDuTa/backend/issues/835)에서 협의한다.
 
-중지·종료 예정의 구현·시험에는 R-TNT-08의 등록 주체별 권한과 최소 대기 30초(`moduta.tenant.reservation-minimum-delay`), 최소 대기 미달 시 `details.earliestEffectiveAt` 응답을 적용한다. 이 절의 외부 협의 항목은 제안이다. 이미 확정한 경로·이벤트 번호와 내부 처리 기준은 유지하고, 상대 서비스의 변경이나 운영 승인이 필요한 범위만 협의한다.
+중지·종료 예정의 구현·시험에는 R-TNT-08의 등록 주체별 권한과 최소 대기 30초(`moduta.tenant.reservation-minimum-delay`)를 적용한다. [최소 대기 미달 응답](#tnt-earliest-effective-at)은 합의했으며 운영 대기 시간과 변경 권한은 별도 협의한다. 이 절의 외부 협의 항목은 제안이다. 이미 확정한 경로·이벤트 번호와 내부 처리 기준은 유지하고, 상대 서비스의 변경이나 운영 승인이 필요한 범위만 협의한다.
 
 
 | 질문 | 영향받는 API·이벤트 | 협의 대상 | 확정 시점 |
@@ -3189,7 +3200,6 @@ F-TNT-12 정리 확인은 격리 시험에서만 모의 제공자(`CleanupPort`)
 | EV-INF-03의 `failureReason` 키는 유지한다. 인프라 모의 기준은 CANCELLED·ALREADY_COMPLETED면 null, CANCEL_FAILED면 사유 필수, ALREADY_FAILED면 이전 사유 또는 null이다. 운영 전 대조한다. | 4.8·5장 | 한일, 인프라팀 | #246 |
 | 갱신 대기 등 별도 재조회 간격·횟수, 서버 시계 오차와 철거 결과 재요청 대기 시간. 증빙 원본의 전용 비공개 S3는 제안이며 저장 주체·접근 권한·보존 기간 및 통신 범위 협의가 남았다. | 3.6~3.8·4.9·5장 | 한일, 인프라팀 | 실연동 및 철거 시간 측정 후 |
 | [제안] `tenant:status:{지자체 번호}`는 마지막 저장 또는 만료 시간 갱신부터 180초 후 만료한다. 쓰기는 tenant만 한다. 새 값을 쓸 때 만료 시간도 함께 설정한다. 정기 대조 때는 두 번호와 값이 원본과 여전히 일치하는지 확인하고 만료 시간만 갱신하는 과정을 한 번에 처리한다. 누락 시 이전 재시도 값으로 채우지 않고 원본의 최신 상태를 읽어 복구한다. | F-TNT-13 Redis 지자체 상태 갱신·복구, [API-TNT-29 지자체 최신 상태 확인](#api-tnt-29) | 환우 님(station·integration), 한일 님(tenant·policy), 인프라팀 | Redis 연동 시험 전 |
-| 최소 대기 미달의 '가능한 첫 시각'을 `details.earliestEffectiveAt`으로 주는 것. 공통 규격 6장의 실패 응답에 없는 항목이다 | API-TNT-09·10·23·24·26·27 | 규성 | 이 문서 검토 때 |
 | [제안] 중앙 MASTER는 공문 근거를 남겨 양쪽 중지 예정을 교체·취소하고 지자체 MASTER는 소속 지역의 지자체 등록 건에 한정한다. 예약 번호와 기준 버전을 대조한다 | API-TNT-10·11·24·25 | 기획·운영 | 권한 확정 전 |
 | API-TNT-30이 중앙 호출자에게 종료 지역을 어디까지 담는지(안), station의 철거 번호를 가리는 기준(인프라 철거 완료 회신, 안) | API-TNT-30 | 한일, 인프라팀 | 기능명세서 5.2 확정 때 |
 | EV-TNT-05는 내부에서 유지한다. 공통 설계 10장의 제안 표시 해제를 협의한다 | EV-TNT-05 | 공통 설계 | 계약 확정 전 |

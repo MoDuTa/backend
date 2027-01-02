@@ -367,8 +367,16 @@ class StatusReservationIntegrationTest {
         change(path, 3, FUTURE).andExpect(status().isCreated());
         error(change(path, 3, ""), 409, "TNT_VERSION_CONFLICT");
         error(change(path, 4, ""), 409, "TNT_RESERVATION_CONFLICT");
-        error(change(path + "/4/replacements", 4, EARLY), 409, "TNT_EFFECTIVE_AT_TOO_EARLY");
-        error(change(path + "/6/cancellations", 4, ""), 409, "TNT_RESERVATION_CONFLICT");
+        error(
+                change(path + "/4/replacements", 4, EARLY)
+                        .andExpect(jsonPath("$.details.earliestEffectiveAt").isString()),
+                409,
+                "TNT_EFFECTIVE_AT_TOO_EARLY");
+        error(
+                change(path + "/6/cancellations", 4, "")
+                        .andExpect(jsonPath("$.details").doesNotHaveJsonPath()),
+                409,
+                "TNT_RESERVATION_CONFLICT");
         error(change((path.equals(END) ? CENTRAL : END) + "/4/cancellations", 4, ""), 409, "TNT_RESERVATION_CONFLICT");
         due();
         error(change(path + "/4/replacements", 4, ""), 409, "TNT_RESERVATION_ALREADY_DUE");
@@ -377,6 +385,27 @@ class StatusReservationIntegrationTest {
         assertThat(value("SELECT status FROM status_reservation")).isEqualTo("RESERVED");
         assertThat(count("operation_history WHERE operation_type IN ('CANCEL','REPLACE')"))
                 .isZero();
+    }
+
+    @Test
+    @DisplayName("F-TNT-05 E2 안내 시각은 재요청 때 이미 이르다. 즉시는 빈 문자열 대신 생략하거나 null로 보낸다")
+    void retryEarliest() throws Exception {
+        active();
+        var response = change(LOCAL, 3, EARLY)
+                .andExpect(status().isConflict())
+                .andReturn()
+                .getResponse();
+        var earliest = json.readTree(response.getContentAsByteArray())
+                .at("/details/earliestEffectiveAt")
+                .asString();
+        error(change(LOCAL, 3, ",\"effectiveAt\":\"" + earliest + "\""), 409, "TNT_EFFECTIVE_AT_TOO_EARLY");
+        error(
+                change(LOCAL, 3, ",\"effectiveAt\":\"\"")
+                        .andExpect(jsonPath("$.details").doesNotHaveJsonPath()),
+                400,
+                "TNT_INVALID_INPUT");
+        change(LOCAL, 3, "").andExpect(status().isCreated());
+        change(LOCAL + "/4/replacements", 4, ",\"effectiveAt\":null").andExpect(status().isCreated());
     }
 
     @Test
@@ -608,6 +637,48 @@ class StatusReservationIntegrationTest {
                         .param("to", "2027-01-01T00:00:00Z")
                         .param("afterAppliedNo", "0")))
             error(mvc.perform(query.with(fromService(STATISTICS))), 400, "TNT_INVALID_INPUT");
+    }
+
+    @Test
+    @DisplayName("F-TNT-18 E2 기간은 시작 포함·끝 제외이며 마지막 실제 전이가 빠지면 그 직전 적용 번호를 알린다")
+    void incompletePeriod() throws Exception {
+        active();
+        change(END, 3, "").andExpect(status().isCreated());
+        due();
+        apply.execute();
+        jdbc.sql("""
+            UPDATE status_history SET applied_at = timestamptz '2026-12-28 00:00:00+00' + applied_no * interval '1 second'
+            WHERE tenant_id='001'
+            """).update();
+        String readyAt = "2026-12-28T00:00:02Z";
+        String activeAt = "2026-12-28T00:00:03Z";
+        String afterEnd = "2026-12-28T00:00:06Z";
+        period(activeAt, afterEnd)
+                .andExpect(jsonPath("$.data.isComplete").value(true))
+                .andExpect(jsonPath("$.data.incompleteAfterAppliedNo").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.histories.length()").value(2))
+                .andExpect(jsonPath("$.data.histories[0].appliedNo").value(3))
+                .andExpect(jsonPath("$.data.histories[1].appliedNo").value(5));
+
+        assertThat(jdbc.sql("DELETE FROM status_history WHERE tenant_id='001' AND applied_no=5")
+                        .update())
+                .isOne();
+        period(activeAt, afterEnd)
+                .andExpect(jsonPath("$.data.appliedNo").value(5))
+                .andExpect(jsonPath("$.data.isComplete").value(false))
+                .andExpect(jsonPath("$.data.incompleteAfterAppliedNo").value(3))
+                .andExpect(jsonPath("$.data.histories.length()").value(1))
+                .andExpect(jsonPath("$.data.histories[0].appliedNo").value(3));
+        period(readyAt, activeAt)
+                .andExpect(jsonPath("$.data.isComplete").value(true))
+                .andExpect(jsonPath("$.data.incompleteAfterAppliedNo").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.data.histories.length()").value(1))
+                .andExpect(jsonPath("$.data.histories[0].appliedNo").value(2));
+    }
+
+    private ResultActions period(String from, String to) throws Exception {
+        return mvc.perform(get(HISTORY).param("from", from).param("to", to).with(fromService(STATISTICS)))
+                .andExpect(status().isOk());
     }
 
     @Test

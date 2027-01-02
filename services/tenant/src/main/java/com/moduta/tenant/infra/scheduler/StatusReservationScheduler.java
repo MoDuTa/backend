@@ -12,8 +12,11 @@ import org.springframework.stereotype.Component;
 public class StatusReservationScheduler {
     private final ApplyStatusReservations reservations;
 
-    @Scheduled(fixedDelay = 1000)
-    @SchedulerLock(name = "F-TNT-19", lockAtMostFor = "PT0.9S", lockAtLeastFor = "PT0.5S")
+    @Scheduled(fixedDelayString = "#{@reservationPollTiming.interval()}")
+    @SchedulerLock(
+            name = "F-TNT-19",
+            lockAtMostFor = "#{@reservationPollTiming.lockAtMostFor()}",
+            lockAtLeastFor = "#{@reservationPollTiming.lockAtLeastFor()}")
     public void run() {
         reservations.execute();
     }

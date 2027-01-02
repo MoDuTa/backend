@@ -14,8 +14,11 @@ public class StatusDeliveryScheduler {
     private final RetryStatusDelivery retry;
     private final RequestTeardownResult teardown;
 
-    @Scheduled(fixedDelayString = "${moduta.tenant.delivery-poll-interval:5s}")
-    @SchedulerLock(name = "F-TNT-20", lockAtMostFor = "PT4.5S", lockAtLeastFor = "PT2.5S")
+    @Scheduled(fixedDelayString = "#{@deliveryPollTiming.interval()}")
+    @SchedulerLock(
+            name = "F-TNT-20",
+            lockAtMostFor = "#{@deliveryPollTiming.lockAtMostFor()}",
+            lockAtLeastFor = "#{@deliveryPollTiming.lockAtLeastFor()}")
     public void run() {
         retry.execute();
         teardown.execute();
