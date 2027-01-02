@@ -1170,7 +1170,7 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | [Policy 4.5](../policy/Policy_API명세서.md#ev-com-01) | policy | `central.policy.ops-alert-requested` | POL_NOTICE_UNCONFIRMED, POL_TERMINATION_STALLED, POL_RECOVERY_IMPOSSIBLE | 공지 요청의 변경 번호(`change_id`), `termination:{지자체 번호}:{현재 적용 번호}`, `recovery:{지자체 번호}:{현재 적용 번호}` | URGENT · 24시간(안) |
 
 - 경보 종류는 11개 문서에 총 44종이다. notification은 발행자별 종류와 필수값을 확인하고 `alertType`, `businessId`, 허용된 `params` 항목만 운영 경보에 남긴다. 개인정보는 발행자가 넣지 않는다.
-- [Account 4.10](../account/Account_API명세서.md#ev-com-01)에서 `ACC_DRIVER_STOP_UNRESOLVED`는 원 중지 요청의 지자체 번호를, `ACC_TENANT_FOLLOWUP_FAILED`는 후속 처리를 하는 지자체 번호를 봉투 `tenantId`와 본문 `params.tenantId`에 똑같이 넣는다. `ACC_WITHDRAWAL_UNRESOLVED`만 봉투 `tenantId`가 `null`이고 본문에서 `params.tenantId`를 생략한다.
+- account의 경보 종류별 지자체 번호는 [Account 4.10](../account/Account_API명세서.md#ev-com-01)을 따른다. [5.2의 대응 표](#52-발행자마다-다른-필드와-값의-대응)에 따라 기사 중지 미확정과 지자체 후속 처리 실패 경보는 지자체별로, 시민 탈퇴 미확정 경보는 지자체 구분 없이 중복을 판단한다.
 - Bike 4종은 `validUntil`을 `expires_at`에 그대로 기록한다. 최초 요청 시각은 `validUntil`에서 24시간을 뺀 값이다. 경보 조건 발생 시각인 `occurredAt`과 수신 시각을 기산점으로 쓰지 않는다. 모든 채널에서 발송 직전 `현재 시각 < validUntil`을 확인하며 재전송은 기한을 연장하지 않는다.
 - `TNT_NAME_CONFLICT_REPEATED`는 tenant가 정정본 반영 뒤 재발한 경우에만 요청한다. 이전 번호의 지연·중복은 발행 대상에서 제외하고 같은 지자체·정정 번호 경보는 한 번만 처리한다.
 - 기본 운영 채널 장애로 전달되지 않은 것이 확인되면 `priority`가 `URGENT`인 것만 보조 채널로 보낸다(안, D-NTF-44). prediction의 복구·자료 내보내기 실패 경보와 settlement의 7일 지난 보류 경보(`SET_UNCLOSED_OVERDUE`)만 `NORMAL`로 오고 나머지는 `URGENT`라서 그 셋을 뺀 경보가 보조 채널 대상이다(7장).
