@@ -366,6 +366,15 @@ class CitizenWithdrawalIntegrationTest {
                 .content(json.writeValueAsString(command(receipt))));
     }
 
+    private org.springframework.test.web.servlet.ResultActions withdrawalResult(String receipt) throws Exception {
+        return mvc.perform(post("/account/withdrawal-results")
+                        .with(fromGateway())
+                        .contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("receipt", receipt))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.canResubmit").value(false));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @DisplayName("API-ACC-26 F-ACC-09 E2 접수 대조 전 세션 조회 장애는 503이고 새로 접수하지 않는다")
@@ -518,8 +527,93 @@ class CitizenWithdrawalIntegrationTest {
                 .isEqualTo("REQUEST_IN_PROGRESS");
         assertThatThrownBy(() -> jdbc.sql("UPDATE withdrawal_request SET reject_reason='ALREADY_RELEASED'")
                         .update())
-                .isInstanceOf(DataIntegrityViolationException.class);
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("ck_withdrawal_request_category");
+        assertThatThrownBy(() -> jdbc.sql("UPDATE withdrawal_request SET reject_reason=NULL")
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("ck_withdrawal_request_reason");
         verify(rental).lock(anyString(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"RENTAL_IN_PROGRESS", "FEE_PENDING"})
+    @DisplayName("API-ACC-26·15 F-ACC-09 A1·A2, F-ACC-10 E3 신규 사유와 기존 사유를 증표별로 접수 후 24시간 미만만 반환한다")
+    void legacyReasonByReceipt(String code) throws Exception {
+        String oldReceipt = token();
+        now = now.plusSeconds(60);
+        reject("RENTAL_IN_PROGRESS");
+        var old = apply.execute(user, command(oldReceipt));
+        assertThat(jdbc.sql("UPDATE withdrawal_request SET reject_reason='REQUEST_IN_PROGRESS' WHERE withdrawal_id=?")
+                        .param(old.withdrawalRequestId())
+                        .update())
+                .isOne();
+
+        now = now.plusSeconds(60);
+        reject(code);
+        String fresh = token();
+        submitWithdrawal(fresh)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("RESTORED"))
+                .andExpect(jsonPath("$.data.rejectCategory").value(code));
+
+        now = old.acceptedAt().plusSeconds(86399);
+        withdrawalResult(oldReceipt)
+                .andExpect(jsonPath("$.data.status").value("RESTORED"))
+                .andExpect(jsonPath("$.data.rejectCategory").value("REQUEST_IN_PROGRESS"));
+        submitWithdrawal(oldReceipt)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.withdrawalRequestId").value(old.withdrawalRequestId()))
+                .andExpect(jsonPath("$.data.status").value("RESTORED"))
+                .andExpect(jsonPath("$.data.rejectCategory").value("REQUEST_IN_PROGRESS"));
+
+        now = now.plusSeconds(1);
+        withdrawalResult(oldReceipt)
+                .andExpect(jsonPath("$.data.status").value("EXPIRED"))
+                .andExpect(jsonPath("$.data.rejectCategory").doesNotExist());
+        submitWithdrawal(oldReceipt)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACC_WITHDRAWAL_RECEIPT_EXPIRED"))
+                .andExpect(jsonPath("$.data.rejectCategory").doesNotExist());
+        withdrawalResult(fresh)
+                .andExpect(jsonPath("$.data.status").value("RESTORED"))
+                .andExpect(jsonPath("$.data.rejectCategory").value(code));
+        assertThat(count("withdrawal_request")).isEqualTo(2);
+        verify(rental, times(2)).lock(anyString(), any());
+        verifyNoInteractions(billing);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"RENTAL_IN_PROGRESS", "FEE_PENDING"})
+    @DisplayName("F-ACC-09·26 S3 E2 신규·재확인 잠금 응답의 REQUEST_IN_PROGRESS는 원복 사유로 쓰지 않는다")
+    void legacyReasonInLockReply(String code) throws Exception {
+        reject("REQUEST_IN_PROGRESS");
+        String receipt = token();
+        submitWithdrawal(receipt)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.rejectCategory").doesNotExist());
+        advance();
+        recheck.execute();
+        withdrawalResult(receipt)
+                .andExpect(jsonPath("$.data.status").value("PENDING"))
+                .andExpect(jsonPath("$.data.rejectCategory").doesNotExist());
+        assertThat(count("withdrawal_request WHERE check_count=1 AND reject_reason IS NULL"))
+                .isOne();
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-03'")).isZero();
+        assertThatThrownBy(() -> jdbc.sql("UPDATE withdrawal_request SET reject_reason='REQUEST_IN_PROGRESS'")
+                        .update())
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasStackTraceContaining("ck_withdrawal_request_reason");
+
+        reject(code);
+        advance();
+        recheck.execute();
+        withdrawalResult(receipt)
+                .andExpect(jsonPath("$.data.status").value("RESTORED"))
+                .andExpect(jsonPath("$.data.rejectCategory").value(code));
+        assertThat(count("outbox_event WHERE event_type='EV-ACC-03'")).isOne();
+        verifyNoInteractions(billing);
     }
 
     @Test
