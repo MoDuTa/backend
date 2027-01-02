@@ -54,6 +54,7 @@ class PredictionPlanIntakeIntegrationTest {
     @BeforeEach
     void setUp() {
         for (String table : List.of(
+                "judgment_round",
                 "truck_target",
                 "station_stock_basis",
                 "center_state",

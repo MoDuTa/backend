@@ -1,0 +1,1447 @@
+package com.moduta.fieldops.application.plan;
+
+import com.moduta.common.persistence.DatabaseTime;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.BikeReportInfo;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.CommitCommand;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.CommitResult;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.CommitStatus;
+import com.moduta.fieldops.application.plan.CommitCenterRoutePlan.StationWorkKey;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.DriverPreFilterResult;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.DroppedTask;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.PostValidationResult;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.RoutingParameters;
+import com.moduta.fieldops.application.port.PredictionPlanSource;
+import com.moduta.fieldops.application.port.PredictionPlanSource.CenterPlanState;
+import com.moduta.fieldops.application.port.PredictionPlanSource.StationPlanState;
+import com.moduta.fieldops.application.port.RouteSolver;
+import com.moduta.fieldops.application.port.RouteSolver.Coordinate;
+import com.moduta.fieldops.application.port.RouteSolver.DriverState;
+import com.moduta.fieldops.application.port.RouteSolver.RouteSolveRequest;
+import com.moduta.fieldops.application.port.RouteSolver.RouteSolveResult;
+import com.moduta.fieldops.application.port.RouteSolver.SolveMode;
+import com.moduta.fieldops.application.port.RouteSolver.SolveStatus;
+import com.moduta.fieldops.application.port.RouteSolver.TaskNode;
+import com.moduta.fieldops.application.port.RouteSolver.TaskWorkType;
+import com.moduta.fieldops.application.status.RefreshFieldStatus;
+import com.moduta.fieldops.application.status.RefreshFieldStatus.RefreshResult;
+import com.moduta.fieldops.domain.judgment.StockJudgmentInput;
+import com.moduta.fieldops.domain.judgment.StockJudgmentInput.StockBasis;
+import com.moduta.fieldops.domain.judgment.StockJudgmentInput.TruckTargetSnapshot;
+import com.moduta.fieldops.domain.judgment.StockJudgmentPolicy;
+import com.moduta.fieldops.domain.judgment.StockJudgmentResult;
+import com.moduta.fieldops.domain.judgment.StockJudgmentResult.AppliedRule;
+import com.moduta.fieldops.domain.judgment.StockJudgmentResult.Direction;
+import com.moduta.fieldops.domain.judgment.StockJudgmentResult.RuleReason;
+import com.moduta.fieldops.infra.solver.RouteSolverProperties;
+import java.sql.Types;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** F-FOP-09 센터별 정기(2시간·10분) 및 수시(RECALC) 재배치 판단·노선 최적화·확정 저장 오케스트레이션. */
+@Service
+@RequiredArgsConstructor
+public class RunCenterJudgment {
+    private static final Logger log = LoggerFactory.getLogger(RunCenterJudgment.class);
+    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
+    private static final double EARTH_DIAMETER_METERS = 12_742_000.0;
+    private static final double ARRIVAL_PROTECTION_METERS = 500.0;
+    private static final int BROKEN_PRIORITY = 2;
+
+    private final JdbcClient jdbc;
+    private final TransactionTemplate tx;
+    private final DatabaseTime dbTime;
+    private final PredictionPlanSource predictionPlanSource;
+    private final RefreshFieldStatus refreshFieldStatus;
+    private final RouteSolver routeSolver;
+    private final CommitCenterRoutePlan commitCenterRoutePlan;
+    private final RouteSolverProperties solverProperties;
+
+    public enum JudgmentTrigger {
+        PLAN_EVENT,
+        TARGET_EVENT,
+        DEADLINE,
+        RECALC
+    }
+
+    public enum JudgmentOutcome {
+        COMPLETED,
+        ALREADY_CLAIMED,
+        TENANT_NOT_OPERATING,
+        CENTER_NOT_FOUND,
+        DEPARTURE_TIME_MISSING,
+        FIELD_STATUS_FAILED,
+        SOLVER_FAILED,
+        VERSION_CONFLICT
+    }
+
+    public record JudgmentRequest(
+            String centerId,
+            JudgmentTrigger trigger,
+            @Nullable OffsetDateTime roundAt,
+            boolean refreshFieldStatus,
+            @Nullable Long targetRecalcSeq) {
+        public static JudgmentRequest forEvent(String centerId, JudgmentTrigger trigger, OffsetDateTime baseAt) {
+            return new JudgmentRequest(centerId, trigger, truncateTo10Min(baseAt), true, null);
+        }
+
+        public static JudgmentRequest forDeadline(String centerId, OffsetDateTime roundAt) {
+            return new JudgmentRequest(centerId, JudgmentTrigger.DEADLINE, truncateTo10Min(roundAt), false, null);
+        }
+
+        public static JudgmentRequest forRecalc(String centerId, long targetRecalcSeq) {
+            return new JudgmentRequest(centerId, JudgmentTrigger.RECALC, null, false, targetRecalcSeq);
+        }
+    }
+
+    public record JudgmentResult(
+            JudgmentOutcome outcome,
+            @Nullable OffsetDateTime roundAt,
+            @Nullable String roundResult,
+            @Nullable String reason,
+            @Nullable Long planVersion,
+            int assignedVisitCount,
+            int unassignedQty) {}
+
+    private record CenterRow(String centerId, double latitude, double longitude, String useStatus) {}
+
+    private record ClaimOutcome(
+            @Nullable JudgmentOutcome stopOutcome,
+            @Nullable Coordinate centerLocation,
+            boolean needsPredictionRecovery) {}
+
+    private record CenterStateRow(
+            @Nullable String currentAiPlanId, long lastPolicySeq, long planVersion, long recalcRequestedSeq) {}
+
+    private record AiPlanRow(
+            String aiPlanId, String policyId, long policySeq, OffsetDateTime windowStart, OffsetDateTime windowEnd) {}
+
+    private record StationRow(String stationId, double latitude, double longitude, int rackCount) {}
+
+    private record BasisRow(String stationId, int minQty, int targetQty, int maxQty, boolean policyApplied) {}
+
+    private record TargetRow(
+            String stationId,
+            String aiPlanId,
+            long policySeq,
+            String direction,
+            @Nullable Integer targetStock,
+            OffsetDateTime validFrom,
+            OffsetDateTime validUntil) {}
+
+    private record RecoveryRow(
+            String bikeNo,
+            String stationId,
+            @Nullable String reportId,
+            @Nullable String reportSummary) {}
+
+    private record ActiveDriverRow(
+            String driverId,
+            String sessionId,
+            int normalLoad,
+            int brokenLoad,
+            @Nullable Double lastLatitude,
+            @Nullable Double lastLongitude,
+            @Nullable OffsetDateTime scheduledDepartureAt,
+            boolean hasStartedWork) {}
+
+    private record OpenVisitRow(
+            String visitId,
+            String driverId,
+            String placeType,
+            @Nullable String stationId,
+            int visitSeq,
+            String status,
+            String origin) {}
+
+    private record OpenTaskRow(
+            String taskId,
+            @Nullable String stationId,
+            String workType,
+            @Nullable String visitId,
+            int assignedQty,
+            int doneQty,
+            int priority,
+            String origin) {}
+
+    private record PendingTaskBikeRow(String taskId, String bikeNo) {}
+
+    private record PlanningSnapshot(
+            OffsetDateTime now,
+            long planVersion,
+            @Nullable Long handledRecalcSeq,
+            @Nullable String aiPlanId,
+            @Nullable String policyId,
+            @Nullable Long policySeq,
+            int aiStationCount,
+            int legacyStationCount,
+            int holdStationCount,
+            @Nullable String dominantLegacyReason,
+            @Nullable String dominantHoldReason,
+            Map<String, String> sessionIdByDriver,
+            Map<StationWorkKey, Integer> expectedPendingByStationWorkType,
+            Map<String, String> appliedRuleByStation,
+            Map<String, BikeReportInfo> reportByBikeNo,
+            List<DriverState> drivers,
+            List<TaskNode> tasks,
+            Map<String, List<TaskNode>> tailNodesByDriver,
+            Map<String, String> workingStationByDriver,
+            Map<String, Set<String>> workingNodeIdsByDriver,
+            Map<String, List<String>> bikeNosByNodeId,
+            Map<String, Integer> priorityByNodeId) {}
+
+    /**
+     * 외부 HTTP 호출(API-PRD-07, API-RNT-39, API-RPT-13)과 OR-Tools 계산은 트랜잭션 밖에서 실행하고,
+     * 회차 선점·복구 저장·판단 스냅샷·노선 확정은 각각 짧은 트랜잭션으로 분리한다.
+     */
+    public JudgmentResult execute(JudgmentRequest request) {
+        String centerId = request.centerId();
+        JudgmentTrigger trigger = request.trigger();
+        OffsetDateTime effectiveRoundAt = resolveRoundAt(trigger, request.roundAt());
+        SolveMode solveMode = resolveSolveMode(trigger, effectiveRoundAt);
+
+        // 1. 지자체 운영 상태 확인, 회차 선점(E6), 출발 시간 설정 확인(E8), 예측 복구 필요 여부 판단
+        ClaimOutcome claim =
+                Objects.requireNonNull(tx.execute(status -> claimAndCheck(centerId, trigger, effectiveRoundAt)));
+        if (claim.stopOutcome() != null) {
+            String roundResult = claim.stopOutcome() == JudgmentOutcome.DEPARTURE_TIME_MISSING ? "HOLD" : null;
+            String reason =
+                    claim.stopOutcome() == JudgmentOutcome.DEPARTURE_TIME_MISSING ? "DEPARTURE_TIME_MISSING" : null;
+            return new JudgmentResult(claim.stopOutcome(), effectiveRoundAt, roundResult, reason, null, 0, 0);
+        }
+        Coordinate centerLocation = Objects.requireNonNull(claim.centerLocation());
+
+        try {
+            return runAfterClaim(request, centerId, trigger, effectiveRoundAt, solveMode, centerLocation, claim);
+        } catch (RuntimeException ex) {
+            if (effectiveRoundAt != null) {
+                try {
+                    tx.executeWithoutResult(
+                            status -> finalizeRoundFailure(centerId, effectiveRoundAt, "INTERNAL_ERROR"));
+                } catch (RuntimeException suppressed) {
+                    ex.addSuppressed(suppressed);
+                }
+            }
+            throw ex;
+        }
+    }
+
+    private JudgmentResult runAfterClaim(
+            JudgmentRequest request,
+            String centerId,
+            JudgmentTrigger trigger,
+            @Nullable OffsetDateTime effectiveRoundAt,
+            SolveMode solveMode,
+            Coordinate centerLocation,
+            ClaimOutcome claim) {
+        // 2-1. E5: 재고 기준 미수신·만료 시 API-PRD-07 1회 복구 조회(트랜잭션 밖, 재시도 없음)
+        if (claim.needsPredictionRecovery()) {
+            Optional<CenterPlanState> recovered = predictionPlanSource.readPlanState(centerId);
+            recovered.ifPresent(state -> tx.executeWithoutResult(status -> saveRecoveredPlan(state)));
+        }
+
+        // 2-2. 필요 시 현장 현황(API-RNT-39·API-RPT-13) 갱신(트랜잭션 밖, 실패 시 E3로 기존 계획 유지)
+        if (request.refreshFieldStatus()) {
+            RefreshResult refreshed = refreshFieldStatus.execute();
+            if (!refreshed.succeeded()) {
+                String failReason = refreshed.failReason() != null ? refreshed.failReason() : "FIELD_STATUS_FAILED";
+                if (effectiveRoundAt != null) {
+                    tx.executeWithoutResult(status -> finalizeRoundFailure(centerId, effectiveRoundAt, failReason));
+                }
+                return new JudgmentResult(
+                        JudgmentOutcome.FIELD_STATUS_FAILED, effectiveRoundAt, "FAILED", failReason, null, 0, 0);
+            }
+        }
+
+        // 3. 센터 스냅샷 조회, R-FOP-04 판단표 평가, station_status 판단 결과 기록, 후보 노드 구성
+        PlanningSnapshot snapshot = Objects.requireNonNull(tx.execute(status -> buildPlanningSnapshot(
+                centerId, centerLocation, trigger, effectiveRoundAt, solveMode, request.targetRecalcSeq())));
+
+        // 4. OR-Tools 노선 계산과 전·후처리(트랜잭션 밖)
+        RoutingParameters routingParams = new RoutingParameters(
+                solverProperties.roadDetourFactor(),
+                solverProperties.truckSpeedKmh(),
+                solverProperties.serviceSecondsPerBike(),
+                solverProperties.maxHorizonSeconds());
+
+        DriverPreFilterResult preFilter = RoutePlanGuard.filterFeasibleDrivers(
+                snapshot.drivers(), snapshot.tasks(), centerLocation, routingParams);
+        Set<String> excludedLockedNodeIds = new HashSet<>();
+        for (RoutePlanGuard.ExcludedDriver exDriver : preFilter.excludedDrivers()) {
+            if (exDriver.driver().lockedNodeId() != null) {
+                excludedLockedNodeIds.add(exDriver.driver().lockedNodeId());
+            }
+        }
+        List<TaskNode> solverTasks = excludedLockedNodeIds.isEmpty()
+                ? snapshot.tasks()
+                : snapshot.tasks().stream()
+                        .filter(t -> !excludedLockedNodeIds.contains(t.nodeId()))
+                        .toList();
+
+        RouteSolveResult solveResult = routeSolver.solve(new RouteSolveRequest(
+                centerId, centerLocation, snapshot.now(), solveMode, preFilter.feasibleDrivers(), solverTasks));
+
+        if (solveResult.status() == SolveStatus.TIMEOUT || solveResult.status() == SolveStatus.NO_SOLUTION) {
+            String reason = solveResult.status().name();
+            log.warn("노선 계산 실패로 기존 계획 유지 centerId={} status={}", centerId, reason);
+            if (effectiveRoundAt != null) {
+                tx.executeWithoutResult(status -> finalizeRoundFailure(centerId, effectiveRoundAt, reason));
+            }
+            return new JudgmentResult(JudgmentOutcome.SOLVER_FAILED, effectiveRoundAt, "FAILED", reason, null, 0, 0);
+        }
+
+        PostValidationResult post = RoutePlanGuard.validateAndMergeRoutes(
+                preFilter.feasibleDrivers(),
+                solveResult.routes(),
+                snapshot.tailNodesByDriver(),
+                snapshot.workingStationByDriver(),
+                snapshot.workingNodeIdsByDriver(),
+                snapshot.bikeNosByNodeId(),
+                centerLocation,
+                snapshot.now(),
+                routingParams);
+
+        Set<String> allWorkingNodeIds = new HashSet<>();
+        for (Set<String> ids : snapshot.workingNodeIdsByDriver().values()) {
+            allWorkingNodeIds.addAll(ids);
+        }
+        List<RouteSolver.UnassignedTask> filteredUnassigned = solveResult.unassigned().stream()
+                .filter(u -> !allWorkingNodeIds.contains(u.nodeId()))
+                .toList();
+
+        List<DroppedTask> allDropped = new ArrayList<>();
+        allDropped.addAll(RoutePlanGuard.mapSolverUnassigned(filteredUnassigned, snapshot.priorityByNodeId()));
+        allDropped.addAll(post.droppedTasks());
+
+        // 5. 노선 확정 저장 및 배정 변경 알림 기록
+        CommitResult commit = commitCenterRoutePlan.execute(new CommitCommand(
+                centerId,
+                snapshot.planVersion(),
+                snapshot.handledRecalcSeq(),
+                snapshot.sessionIdByDriver(),
+                snapshot.expectedPendingByStationWorkType(),
+                snapshot.appliedRuleByStation(),
+                snapshot.reportByBikeNo(),
+                post.routes(),
+                allDropped));
+
+        if (commit.status() == CommitStatus.VERSION_CONFLICT) {
+            if (effectiveRoundAt != null) {
+                tx.executeWithoutResult(status -> finalizeRoundFailure(centerId, effectiveRoundAt, "VERSION_CONFLICT"));
+            }
+            return new JudgmentResult(
+                    JudgmentOutcome.VERSION_CONFLICT,
+                    effectiveRoundAt,
+                    "FAILED",
+                    "VERSION_CONFLICT",
+                    commit.planVersion(),
+                    0,
+                    0);
+        }
+        if (commit.status() == CommitStatus.TENANT_NOT_OPERATING) {
+            if (effectiveRoundAt != null) {
+                tx.executeWithoutResult(
+                        status -> finalizeRoundFailure(centerId, effectiveRoundAt, "TENANT_NOT_OPERATING"));
+            }
+            return new JudgmentResult(
+                    JudgmentOutcome.TENANT_NOT_OPERATING,
+                    effectiveRoundAt,
+                    "FAILED",
+                    "TENANT_NOT_OPERATING",
+                    commit.planVersion(),
+                    0,
+                    0);
+        }
+
+        // 6. judgment_round 최종 결과 저장
+        String roundResult = determineRoundResult(snapshot);
+        String roundReason = determineRoundReason(roundResult, snapshot);
+        if (effectiveRoundAt != null) {
+            tx.executeWithoutResult(status ->
+                    finalizeRoundSuccess(centerId, effectiveRoundAt, snapshot, commit, roundResult, roundReason));
+        }
+
+        return new JudgmentResult(
+                JudgmentOutcome.COMPLETED,
+                effectiveRoundAt,
+                roundResult,
+                roundReason,
+                commit.planVersion(),
+                commit.assignedVisitCount(),
+                commit.unassignedQty());
+    }
+
+    public static OffsetDateTime truncateTo10Min(OffsetDateTime timestamp) {
+        OffsetDateTime kst = timestamp.withOffsetSameInstant(KST);
+        int truncatedMinute = (kst.getMinute() / 10) * 10;
+        return kst.withMinute(truncatedMinute).withSecond(0).withNano(0);
+    }
+
+    private @Nullable OffsetDateTime resolveRoundAt(JudgmentTrigger trigger, @Nullable OffsetDateTime requested) {
+        if (trigger == JudgmentTrigger.RECALC) {
+            return null;
+        }
+        OffsetDateTime base = requested != null ? requested : dbTime.now().atOffset(KST);
+        return truncateTo10Min(base);
+    }
+
+    private static SolveMode resolveSolveMode(JudgmentTrigger trigger, @Nullable OffsetDateTime roundAt) {
+        if (trigger == JudgmentTrigger.PLAN_EVENT) {
+            return SolveMode.FULL;
+        }
+        if (trigger == JudgmentTrigger.DEADLINE
+                && roundAt != null
+                && roundAt.getHour() % 2 == 0
+                && roundAt.getMinute() == 0) {
+            return SolveMode.FULL;
+        }
+        return SolveMode.PARTIAL;
+    }
+
+    private ClaimOutcome claimAndCheck(
+            String centerId, JudgmentTrigger trigger, @Nullable OffsetDateTime effectiveRoundAt) {
+        String tenantStatus = jdbc.sql("select current_status from tenant_snapshot where singleton_id = 1")
+                .query(String.class)
+                .optional()
+                .orElse(null);
+        if (tenantStatus != null && !"ACTIVE".equals(tenantStatus)) {
+            return new ClaimOutcome(JudgmentOutcome.TENANT_NOT_OPERATING, null, false);
+        }
+
+        CenterRow center = jdbc.sql("""
+                select center_id, latitude, longitude, use_status
+                  from center_copy
+                 where center_id = :centerId
+                """)
+                .param("centerId", centerId)
+                .query((rs, i) -> new CenterRow(
+                        rs.getString("center_id"),
+                        rs.getDouble("latitude"),
+                        rs.getDouble("longitude"),
+                        rs.getString("use_status")))
+                .optional()
+                .orElse(null);
+        if (center == null || !"ENABLED".equals(center.useStatus())) {
+            return new ClaimOutcome(JudgmentOutcome.CENTER_NOT_FOUND, null, false);
+        }
+
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        if (effectiveRoundAt != null) {
+            int inserted = jdbc.sql("""
+                    insert into judgment_round(center_id, round_at, trigger_type, started_at)
+                    values (:centerId, :roundAt, :triggerType, :startedAt)
+                    on conflict (center_id, round_at) do nothing
+                    """)
+                    .param("centerId", centerId)
+                    .param("roundAt", effectiveRoundAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                    .param("triggerType", trigger.name())
+                    .param("startedAt", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                    .update();
+            if (inserted == 0) {
+                return new ClaimOutcome(JudgmentOutcome.ALREADY_CLAIMED, null, false);
+            }
+        }
+
+        boolean hasDepartureTime = jdbc.sql("select exists (select 1 from relocation_departure_time)")
+                .query(Boolean.class)
+                .single();
+        if (!hasDepartureTime) {
+            if (effectiveRoundAt != null) {
+                jdbc.sql("""
+                        update judgment_round
+                           set result = 'HOLD',
+                               reason = 'DEPARTURE_TIME_MISSING',
+                               finished_at = :now
+                         where center_id = :centerId
+                           and round_at = :roundAt
+                        """)
+                        .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .param("centerId", centerId)
+                        .param("roundAt", effectiveRoundAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .update();
+            }
+            return new ClaimOutcome(JudgmentOutcome.DEPARTURE_TIME_MISSING, null, false);
+        }
+
+        boolean needsPredictionRecovery = trigger != JudgmentTrigger.RECALC && needsPredictionRecovery(centerId, now);
+        return new ClaimOutcome(null, new Coordinate(center.latitude(), center.longitude()), needsPredictionRecovery);
+    }
+
+    private boolean needsPredictionRecovery(String centerId, OffsetDateTime now) {
+        String currentPlanId = jdbc.sql("select current_ai_plan_id from center_state where center_id = :centerId")
+                .param("centerId", centerId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
+        if (currentPlanId == null) {
+            return true;
+        }
+        AiPlanRow plan = loadAiPlan(centerId, currentPlanId);
+        if (plan == null) {
+            return true;
+        }
+        return now.isBefore(plan.windowStart()) || !now.isBefore(plan.windowEnd());
+    }
+
+    private void saveRecoveredPlan(CenterPlanState state) {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        if (!now.isBefore(state.validUntil())) {
+            return;
+        }
+        String centerId = state.centerId();
+        jdbc.sql("insert into center_state(center_id) values (:centerId) on conflict do nothing")
+                .param("centerId", centerId)
+                .update();
+
+        long lastPolicySeq = jdbc.sql("select last_policy_seq from center_state where center_id = :centerId for update")
+                .param("centerId", centerId)
+                .query(Long.class)
+                .single();
+        if (lastPolicySeq >= state.lastPolicySeq()) {
+            return;
+        }
+
+        Map<String, Integer> rackCountByStation = new HashMap<>();
+        jdbc.sql("select station_id, rack_count from station_copy where center_id = :centerId")
+                .param("centerId", centerId)
+                .query(rs -> {
+                    rackCountByStation.put(rs.getString("station_id"), rs.getInt("rack_count"));
+                });
+
+        // D-FOP-31: 조회 복구(QUERY)는 initial_target_until=NULL, recommended_qty=NULL로 저장한다.
+        jdbc.sql("""
+                insert into ai_plan (
+                    center_id, ai_plan_id, policy_seq, policy_id, policy_version,
+                    window_start, window_end, initial_target_until, source, received_at
+                ) values (
+                    :centerId, :planId, :policySeq, :policyId, null,
+                    :windowStart, :windowEnd, null, 'QUERY', :receivedAt
+                )
+                on conflict (center_id, ai_plan_id) do update set
+                    policy_seq = excluded.policy_seq,
+                    policy_id = excluded.policy_id,
+                    policy_version = excluded.policy_version,
+                    window_start = excluded.window_start,
+                    window_end = excluded.window_end,
+                    initial_target_until = excluded.initial_target_until,
+                    source = excluded.source,
+                    received_at = excluded.received_at,
+                    updated_at = now()
+                """)
+                .param("centerId", centerId)
+                .param("planId", state.planId())
+                .param("policySeq", state.lastPolicySeq())
+                .param("policyId", state.planId())
+                .param("windowStart", state.validFrom(), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("windowEnd", state.validUntil(), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("receivedAt", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+
+        int updated = jdbc.sql("""
+                update center_state
+                   set current_ai_plan_id = :planId,
+                       last_policy_seq = :policySeq,
+                       updated_at = now()
+                 where center_id = :centerId
+                   and last_policy_seq < :policySeq
+                """)
+                .param("planId", state.planId())
+                .param("policySeq", state.lastPolicySeq())
+                .param("centerId", centerId)
+                .update();
+        if (updated != 1) {
+            return;
+        }
+
+        jdbc.sql("delete from station_stock_basis where center_id = :centerId and ai_plan_id = :planId")
+                .param("centerId", centerId)
+                .param("planId", state.planId())
+                .update();
+
+        OffsetDateTime targetValidFrom = state.targetValidFrom();
+        OffsetDateTime targetValidUntil = state.targetValidUntil();
+        boolean targetWindowActive = targetValidFrom != null
+                && targetValidUntil != null
+                && targetValidFrom.isBefore(targetValidUntil)
+                && now.isBefore(targetValidUntil);
+
+        Map<String, Integer> stationCounts = new HashMap<>();
+        for (StationPlanState s : state.stations()) {
+            stationCounts.merge(s.stationId(), 1, Integer::sum);
+        }
+        for (StationPlanState s : state.stations()) {
+            if (stationCounts.getOrDefault(s.stationId(), 0) != 1) {
+                continue;
+            }
+            Integer rackCount = rackCountByStation.get(s.stationId());
+            if (rackCount == null) {
+                continue;
+            }
+            if (s.minStock() < 0
+                    || s.minStock() > s.optimalStock()
+                    || s.optimalStock() > s.maxStock()
+                    || s.maxStock() > rackCount) {
+                continue;
+            }
+            // API-PRD-07에서 direction == null은 보류/누락일 수 있으므로 is_policy_applied = true로 저장해
+            // 다음 10분 EV-PRD-03 수신 시 정상 복귀하도록 한다(실제 FORECAST_ONLY는 EV-PRD-03에 오지 않음).
+            jdbc.sql("""
+                    insert into station_stock_basis (
+                        center_id, ai_plan_id, station_id,
+                        min_qty, target_qty, max_qty, is_policy_applied, recommended_qty
+                    ) values (
+                        :centerId, :planId, :stationId,
+                        :minQty, :targetQty, :maxQty, true, null
+                    )
+                    """)
+                    .param("centerId", centerId)
+                    .param("planId", state.planId())
+                    .param("stationId", s.stationId())
+                    .param("minQty", s.minStock())
+                    .param("targetQty", s.optimalStock())
+                    .param("maxQty", s.maxStock())
+                    .update();
+
+            if (targetWindowActive && s.direction() != null && isValidTarget(s)) {
+                jdbc.sql("""
+                        insert into truck_target (
+                            station_id, center_id, ai_plan_id, policy_seq, policy_id,
+                            direction, target_stock, valid_from, valid_until, source
+                        ) values (
+                            :stationId, :centerId, :planId, :policySeq, :policyId,
+                            :direction, :targetStock, :validFrom, :validUntil, 'QUERY'
+                        )
+                        on conflict (station_id) do update set
+                            center_id = excluded.center_id,
+                            ai_plan_id = excluded.ai_plan_id,
+                            policy_seq = excluded.policy_seq,
+                            policy_id = excluded.policy_id,
+                            direction = excluded.direction,
+                            target_stock = excluded.target_stock,
+                            valid_from = excluded.valid_from,
+                            valid_until = excluded.valid_until,
+                            source = excluded.source,
+                            updated_at = now()
+                        where truck_target.policy_seq < excluded.policy_seq
+                        """)
+                        .param("stationId", s.stationId())
+                        .param("centerId", centerId)
+                        .param("planId", state.planId())
+                        .param("policySeq", state.lastPolicySeq())
+                        .param("policyId", state.planId())
+                        .param("direction", s.direction())
+                        .param("targetStock", s.truckTargetStock(), Types.INTEGER)
+                        .param("validFrom", targetValidFrom, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .param("validUntil", targetValidUntil, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .update();
+            }
+        }
+    }
+
+    private static boolean isValidTarget(StationPlanState s) {
+        String dir = s.direction();
+        Integer stock = s.truckTargetStock();
+        if ("DEPLOY".equals(dir)) {
+            return stock != null && stock >= s.minStock() && stock <= s.optimalStock();
+        }
+        if ("COLLECT".equals(dir)) {
+            return stock != null && stock >= s.optimalStock() && stock <= s.maxStock();
+        }
+        if ("NONE".equals(dir)) {
+            return stock == null;
+        }
+        return false;
+    }
+
+    private PlanningSnapshot buildPlanningSnapshot(
+            String centerId,
+            Coordinate centerLocation,
+            JudgmentTrigger trigger,
+            @Nullable OffsetDateTime effectiveRoundAt,
+            SolveMode solveMode,
+            @Nullable Long targetRecalcSeq) {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+
+        jdbc.sql("insert into center_state(center_id) values (:centerId) on conflict do nothing")
+                .param("centerId", centerId)
+                .update();
+
+        CenterStateRow centerState = jdbc.sql("""
+                select current_ai_plan_id, last_policy_seq, plan_version, recalc_requested_seq
+                  from center_state
+                 where center_id = :centerId
+                """)
+                .param("centerId", centerId)
+                .query(CenterStateRow.class)
+                .single();
+
+        AiPlanRow aiPlan =
+                centerState.currentAiPlanId() != null ? loadAiPlan(centerId, centerState.currentAiPlanId()) : null;
+
+        List<StationRow> stations = jdbc.sql("""
+                select station_id, latitude, longitude, rack_count
+                  from station_copy
+                 where center_id = :centerId
+                   and status = 'OPERATING'
+                   and is_transfer_pending = false
+                 order by station_id
+                """)
+                .param("centerId", centerId)
+                .query((rs, i) -> new StationRow(
+                        rs.getString("station_id"),
+                        rs.getDouble("latitude"),
+                        rs.getDouble("longitude"),
+                        rs.getInt("rack_count")))
+                .list();
+
+        Map<String, StationRow> stationById = new LinkedHashMap<>();
+        for (StationRow s : stations) {
+            stationById.put(s.stationId(), s);
+        }
+
+        Map<String, BasisRow> basisByStation = new HashMap<>();
+        if (aiPlan != null) {
+            List<BasisRow> basisRows = jdbc.sql("""
+                    select station_id, min_qty, target_qty, max_qty, is_policy_applied
+                      from station_stock_basis
+                     where center_id = :centerId
+                       and ai_plan_id = :planId
+                    """)
+                    .param("centerId", centerId)
+                    .param("planId", aiPlan.aiPlanId())
+                    .query((rs, i) -> new BasisRow(
+                            rs.getString("station_id"),
+                            rs.getInt("min_qty"),
+                            rs.getInt("target_qty"),
+                            rs.getInt("max_qty"),
+                            rs.getBoolean("is_policy_applied")))
+                    .list();
+            for (BasisRow b : basisRows) {
+                basisByStation.put(b.stationId(), b);
+            }
+        }
+
+        Map<String, TargetRow> targetByStation = new HashMap<>();
+        List<TargetRow> targetRows =
+                jdbc.sql("""
+                select station_id, ai_plan_id, policy_seq, direction, target_stock, valid_from, valid_until
+                  from truck_target
+                 where center_id = :centerId
+                """).param("centerId", centerId).query(TargetRow.class).list();
+        for (TargetRow t : targetRows) {
+            targetByStation.put(t.stationId(), t);
+        }
+
+        Map<String, Integer> availableByStation = new HashMap<>();
+        jdbc.sql("""
+                select ss.station_id, ss.available_count
+                  from station_status ss
+                  join station_copy sc on sc.station_id = ss.station_id
+                 where sc.center_id = :centerId
+                """).param("centerId", centerId).query(rs -> {
+            availableByStation.put(rs.getString("station_id"), rs.getInt("available_count"));
+        });
+
+        List<RecoveryRow> recoveryRows = jdbc.sql("""
+                select rt.bike_no, rt.station_id, rt.report_id, rt.report_summary
+                  from recovery_target rt
+                  join station_copy sc on sc.station_id = rt.station_id
+                 where rt.location_type = 'STATION'
+                   and sc.center_id = :centerId
+                   and sc.status = 'OPERATING'
+                   and sc.is_transfer_pending = false
+                 order by rt.station_id, rt.bike_no
+                """)
+                .param("centerId", centerId)
+                .query(RecoveryRow.class)
+                .list();
+
+        Map<String, BikeReportInfo> reportByBikeNo = new HashMap<>();
+        Map<String, List<String>> recoveryBikesByStation = new LinkedHashMap<>();
+        for (RecoveryRow r : recoveryRows) {
+            if (r.reportId() != null || r.reportSummary() != null) {
+                reportByBikeNo.put(r.bikeNo(), new BikeReportInfo(r.reportId(), r.reportSummary()));
+            }
+            recoveryBikesByStation
+                    .computeIfAbsent(r.stationId(), k -> new ArrayList<>())
+                    .add(r.bikeNo());
+        }
+
+        List<ActiveDriverRow> driverRows = jdbc.sql("""
+                select d.driver_id,
+                       ds.session_id,
+                       d.normal_load,
+                       d.broken_load,
+                       d.last_latitude,
+                       d.last_longitude,
+                       ds.scheduled_departure_at,
+                       exists (
+                           select 1 from visit v
+                            where v.session_id = ds.session_id
+                              and v.status in ('WORKING', 'DONE')
+                       ) as has_started_work
+                  from driver d
+                  join driver_session ds on ds.session_id = d.active_session_id
+                 where d.center_id = :centerId
+                   and d.lock_status = 'NORMAL'
+                   and ds.status = 'ACTIVE'
+                 order by d.driver_id
+                """)
+                .param("centerId", centerId)
+                .query((rs, i) -> new ActiveDriverRow(
+                        rs.getString("driver_id"),
+                        rs.getString("session_id"),
+                        rs.getInt("normal_load"),
+                        rs.getInt("broken_load"),
+                        rs.getObject("last_latitude") != null ? rs.getDouble("last_latitude") : null,
+                        rs.getObject("last_longitude") != null ? rs.getDouble("last_longitude") : null,
+                        rs.getObject("scheduled_departure_at", OffsetDateTime.class),
+                        rs.getBoolean("has_started_work")))
+                .list();
+
+        Map<String, Set<String>> cooldownsByDriver = new HashMap<>();
+        if (!driverRows.isEmpty()) {
+            List<String> driverIds =
+                    driverRows.stream().map(ActiveDriverRow::driverId).toList();
+            jdbc.sql("""
+                    select driver_id, station_id
+                      from skip_cooldown
+                     where driver_id in (:driverIds)
+                       and expires_at > :now
+                    """)
+                    .param("driverIds", driverIds)
+                    .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                    .query(rs -> {
+                        cooldownsByDriver
+                                .computeIfAbsent(rs.getString("driver_id"), k -> new HashSet<>())
+                                .add(rs.getString("station_id"));
+                    });
+        }
+
+        List<OpenVisitRow> openVisits = jdbc.sql("""
+                select visit_id, driver_id, place_type, station_id, visit_seq, status, origin
+                  from visit
+                 where center_id = :centerId
+                   and status in ('PLANNED', 'WORKING')
+                 order by driver_id, visit_seq
+                """)
+                .param("centerId", centerId)
+                .query(OpenVisitRow.class)
+                .list();
+
+        List<OpenTaskRow> openTasks = jdbc.sql("""
+                select task_id, station_id, work_type, visit_id, assigned_qty, done_qty, priority, origin
+                  from visit_task
+                 where center_id = :centerId
+                   and status = 'OPEN'
+                 order by task_id
+                """)
+                .param("centerId", centerId)
+                .query(OpenTaskRow.class)
+                .list();
+
+        Map<String, List<String>> pendingBikesByTaskId = new HashMap<>();
+        List<PendingTaskBikeRow> pendingBikeRows = jdbc.sql("""
+                select tb.task_id, tb.bike_no
+                  from task_bike tb
+                  join visit_task vt on vt.task_id = tb.task_id
+                 where vt.center_id = :centerId
+                   and vt.status = 'OPEN'
+                   and tb.status = 'PENDING'
+                 order by tb.task_id, tb.bike_no
+                """)
+                .param("centerId", centerId)
+                .query(PendingTaskBikeRow.class)
+                .list();
+        for (PendingTaskBikeRow row : pendingBikeRows) {
+            pendingBikesByTaskId
+                    .computeIfAbsent(row.taskId(), k -> new ArrayList<>())
+                    .add(row.bikeNo());
+        }
+
+        // 미완료 배정량 P 집계 및 방문/작업 인덱싱
+        Map<StationWorkKey, Integer> expectedPending = new HashMap<>();
+        Map<String, List<OpenTaskRow>> tasksByVisit = new HashMap<>();
+        Set<StationWorkKey> existingAutoKeys = new HashSet<>();
+        for (OpenTaskRow t : openTasks) {
+            if (t.visitId() != null) {
+                tasksByVisit
+                        .computeIfAbsent(t.visitId(), k -> new ArrayList<>())
+                        .add(t);
+                if (t.stationId() != null) {
+                    TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+                    int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                    expectedPending.merge(new StationWorkKey(t.stationId(), wt), rem, Integer::sum);
+                    if ("AUTO".equals(t.origin())) {
+                        existingAutoKeys.add(new StationWorkKey(t.stationId(), wt));
+                    }
+                }
+            }
+        }
+
+        // 대여소별 R-FOP-04 판단표 평가
+        Map<String, StockJudgmentResult> judgmentByStation = new LinkedHashMap<>();
+        Map<String, String> appliedRuleByStation = new HashMap<>();
+        int aiCount = 0;
+        int legacyCount = 0;
+        int holdCount = 0;
+        Map<RuleReason, Integer> legacyReasons = new HashMap<>();
+        Map<RuleReason, Integer> holdReasons = new HashMap<>();
+
+        for (StationRow station : stations) {
+            Integer available = availableByStation.get(station.stationId());
+            if (available == null) {
+                continue;
+            }
+            BasisRow basisRow = basisByStation.get(station.stationId());
+            StockBasis basis = basisRow != null && aiPlan != null
+                    ? new StockBasis(
+                            aiPlan.aiPlanId(),
+                            basisRow.minQty(),
+                            basisRow.targetQty(),
+                            basisRow.maxQty(),
+                            basisRow.policyApplied(),
+                            aiPlan.windowStart(),
+                            aiPlan.windowEnd())
+                    : null;
+            TargetRow targetRow = targetByStation.get(station.stationId());
+            TruckTargetSnapshot target = targetRow != null
+                    ? new TruckTargetSnapshot(
+                            targetRow.aiPlanId(),
+                            targetRow.policySeq(),
+                            targetRow.direction(),
+                            targetRow.targetStock(),
+                            targetRow.validFrom(),
+                            targetRow.validUntil())
+                    : null;
+
+            int pendingDeploy = expectedPending.getOrDefault(
+                    new StationWorkKey(station.stationId(), TaskWorkType.NORMAL_DEPLOY), 0);
+            int pendingCollect = expectedPending.getOrDefault(
+                    new StationWorkKey(station.stationId(), TaskWorkType.NORMAL_COLLECT), 0);
+
+            StockJudgmentResult judgment = StockJudgmentPolicy.judge(new StockJudgmentInput(
+                    available,
+                    station.rackCount(),
+                    centerState.lastPolicySeq(),
+                    basis,
+                    target,
+                    pendingDeploy,
+                    pendingCollect,
+                    now));
+            judgmentByStation.put(station.stationId(), judgment);
+
+            if (judgment.appliedRule() == AppliedRule.AI_TARGET) {
+                aiCount++;
+                appliedRuleByStation.put(station.stationId(), "AI_TARGET");
+            } else if (judgment.appliedRule() == AppliedRule.LEGACY_RULE) {
+                legacyCount++;
+                appliedRuleByStation.put(station.stationId(), "LEGACY_RULE");
+                if (judgment.ruleReason() != null) {
+                    legacyReasons.merge(judgment.ruleReason(), 1, Integer::sum);
+                }
+            } else {
+                holdCount++;
+                if (judgment.ruleReason() != null) {
+                    holdReasons.merge(judgment.ruleReason(), 1, Integer::sum);
+                }
+            }
+
+            if (effectiveRoundAt != null) {
+                jdbc.sql("""
+                        update station_status
+                           set applied_rule = :appliedRule,
+                               rule_reason = :ruleReason,
+                               judged_round_at = :roundAt,
+                               updated_at = now()
+                         where station_id = :stationId
+                        """)
+                        .param("appliedRule", judgment.appliedRule().name())
+                        .param(
+                                "ruleReason",
+                                judgment.ruleReason() != null
+                                        ? judgment.ruleReason().name()
+                                        : null,
+                                Types.VARCHAR)
+                        .param("roundAt", effectiveRoundAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                        .param("stationId", station.stationId())
+                        .update();
+            }
+        }
+
+        // 기사별 WORKING·MANUAL·PARTIAL 꼬리(tail) 고정분 추출 및 TaskNode 구성
+        Map<String, List<OpenVisitRow>> visitsByDriver = new HashMap<>();
+        for (OpenVisitRow v : openVisits) {
+            visitsByDriver.computeIfAbsent(v.driverId(), k -> new ArrayList<>()).add(v);
+        }
+
+        List<TaskNode> taskNodes = new ArrayList<>();
+        Map<String, List<String>> bikeNosByNodeId = new HashMap<>();
+        Map<String, Integer> priorityByNodeId = new HashMap<>();
+        Map<String, List<TaskNode>> tailNodesByDriver = new HashMap<>();
+        Map<String, String> workingStationByDriver = new HashMap<>();
+        Map<String, Set<String>> workingNodeIdsByDriver = new HashMap<>();
+        Map<StationWorkKey, Integer> coveredNormalQty = new HashMap<>();
+        Set<String> coveredBrokenBikes = new HashSet<>();
+
+        // MANUAL 방문 또는 AUTO 방문 안의 MANUAL 작업은 자동 노선에서 덮지 않으므로 이미 확보된 수량/자전거로 집계
+        for (OpenVisitRow v : openVisits) {
+            boolean visitIsManual = "MANUAL".equals(v.origin());
+            for (OpenTaskRow t : tasksByVisit.getOrDefault(v.visitId(), List.of())) {
+                if (!visitIsManual && !"MANUAL".equals(t.origin())) {
+                    continue;
+                }
+                int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                if (rem <= 0 || t.stationId() == null) {
+                    continue;
+                }
+                TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+                if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
+                    coveredNormalQty.merge(new StationWorkKey(t.stationId(), wt), rem, Integer::sum);
+                } else if (wt == TaskWorkType.BROKEN_RECOVER) {
+                    coveredBrokenBikes.addAll(pendingBikesByTaskId.getOrDefault(t.taskId(), List.of()));
+                }
+            }
+        }
+
+        Map<String, String> sessionIdByDriver = new LinkedHashMap<>();
+        List<DriverState> drivers = new ArrayList<>(driverRows.size());
+        int partialHeadSize = solverProperties.partialHeadSize();
+
+        for (ActiveDriverRow dr : driverRows) {
+            sessionIdByDriver.put(dr.driverId(), dr.sessionId());
+            Coordinate startLoc = dr.lastLatitude() != null && dr.lastLongitude() != null
+                    ? new Coordinate(dr.lastLatitude(), dr.lastLongitude())
+                    : centerLocation;
+
+            List<OpenVisitRow> dVisits = visitsByDriver.getOrDefault(dr.driverId(), List.of());
+            String lockedNodeId = null;
+
+            // 1) WORKING 방문 처리: 첫 작업만 잠금 노드(lockedNodeId)로 계산기에 전달하고, 나머지 WORKING 작업은 DB 보존분으로만 집계
+            for (OpenVisitRow v : dVisits) {
+                if (!"WORKING".equals(v.status()) || !"STATION".equals(v.placeType()) || v.stationId() == null) {
+                    continue;
+                }
+                StationRow st = stationById.get(v.stationId());
+                if (st == null) {
+                    continue;
+                }
+                workingStationByDriver.put(dr.driverId(), v.stationId());
+                Set<String> ownNodeIds = workingNodeIdsByDriver.computeIfAbsent(dr.driverId(), k -> new HashSet<>());
+                Coordinate loc = new Coordinate(st.latitude(), st.longitude());
+                for (OpenTaskRow t : tasksByVisit.getOrDefault(v.visitId(), List.of())) {
+                    int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                    if (rem <= 0) {
+                        continue;
+                    }
+                    TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+                    if (wt == TaskWorkType.CENTER_UNLOAD) {
+                        continue;
+                    }
+                    if (lockedNodeId == null) {
+                        String nodeId = "W:" + t.taskId();
+                        TaskNode node = TaskNode.of(nodeId, v.stationId(), loc, wt, rem, t.priority(), true);
+                        taskNodes.add(node);
+                        priorityByNodeId.put(nodeId, t.priority());
+                        ownNodeIds.add(nodeId);
+                        lockedNodeId = nodeId;
+                        if (wt == TaskWorkType.BROKEN_RECOVER) {
+                            List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
+                            bikeNosByNodeId.put(nodeId, bikes);
+                        }
+                    }
+                    if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
+                        coveredNormalQty.merge(new StationWorkKey(v.stationId(), wt), rem, Integer::sum);
+                    } else if (wt == TaskWorkType.BROKEN_RECOVER) {
+                        coveredBrokenBikes.addAll(pendingBikesByTaskId.getOrDefault(t.taskId(), List.of()));
+                    }
+                }
+            }
+
+            // 2) PLANNED AUTO 방문 처리: PARTIAL 꼬리(tail) 분리 및 도착 임박 보호(500m) 확인
+            List<OpenVisitRow> plannedAutoStations = dVisits.stream()
+                    .filter(v -> "PLANNED".equals(v.status())
+                            && "AUTO".equals(v.origin())
+                            && "STATION".equals(v.placeType())
+                            && v.stationId() != null)
+                    .sorted(Comparator.comparingInt(OpenVisitRow::visitSeq))
+                    .toList();
+
+            if (lockedNodeId == null && !plannedAutoStations.isEmpty()) {
+                OpenVisitRow firstPlanned = plannedAutoStations.getFirst();
+                StationRow firstStation =
+                        firstPlanned.stationId() != null ? stationById.get(firstPlanned.stationId()) : null;
+                if (firstStation != null
+                        && straightMeters(startLoc, new Coordinate(firstStation.latitude(), firstStation.longitude()))
+                                <= ARRIVAL_PROTECTION_METERS) {
+                    StockJudgmentResult firstJudgment = judgmentByStation.get(firstStation.stationId());
+                    for (OpenTaskRow t : tasksByVisit.getOrDefault(firstPlanned.visitId(), List.of())) {
+                        int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                        if (rem <= 0) {
+                            continue;
+                        }
+                        TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+                        if (wt == TaskWorkType.CENTER_UNLOAD) {
+                            continue;
+                        }
+                        if (wt == TaskWorkType.NORMAL_DEPLOY
+                                && firstJudgment != null
+                                && firstJudgment.cancelUnstartedDeploy()) {
+                            continue;
+                        }
+                        if (wt == TaskWorkType.NORMAL_COLLECT
+                                && firstJudgment != null
+                                && firstJudgment.cancelUnstartedCollect()) {
+                            continue;
+                        }
+                        int lockedQty = rem;
+                        if ((wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT)
+                                && firstJudgment != null
+                                && firstJudgment.appliedRule() != AppliedRule.HOLD
+                                && firstJudgment.requiredQty() > 0) {
+                            lockedQty = Math.min(rem, firstJudgment.requiredQty());
+                        }
+                        String nodeId = "L:" + t.taskId();
+                        TaskNode node = TaskNode.of(
+                                nodeId,
+                                firstStation.stationId(),
+                                new Coordinate(firstStation.latitude(), firstStation.longitude()),
+                                wt,
+                                lockedQty,
+                                t.priority(),
+                                true);
+                        taskNodes.add(node);
+                        priorityByNodeId.put(nodeId, t.priority());
+                        lockedNodeId = nodeId;
+                        if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
+                            coveredNormalQty.merge(
+                                    new StationWorkKey(firstStation.stationId(), wt), lockedQty, Integer::sum);
+                        } else if (wt == TaskWorkType.BROKEN_RECOVER) {
+                            List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
+                            bikeNosByNodeId.put(nodeId, bikes);
+                            coveredBrokenBikes.addAll(bikes);
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (solveMode == SolveMode.PARTIAL && plannedAutoStations.size() > partialHeadSize) {
+                List<TaskNode> tailNodes = new ArrayList<>();
+                for (int i = partialHeadSize; i < plannedAutoStations.size(); i++) {
+                    OpenVisitRow tailVisit = plannedAutoStations.get(i);
+                    StationRow st = tailVisit.stationId() != null ? stationById.get(tailVisit.stationId()) : null;
+                    if (st == null) {
+                        continue;
+                    }
+                    StockJudgmentResult stJudgment = judgmentByStation.get(st.stationId());
+                    Coordinate loc = new Coordinate(st.latitude(), st.longitude());
+                    for (OpenTaskRow t : tasksByVisit.getOrDefault(tailVisit.visitId(), List.of())) {
+                        int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                        if (rem <= 0) {
+                            continue;
+                        }
+                        TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+                        if (wt == TaskWorkType.CENTER_UNLOAD) {
+                            continue;
+                        }
+                        if (wt == TaskWorkType.NORMAL_DEPLOY
+                                && stJudgment != null
+                                && stJudgment.cancelUnstartedDeploy()) {
+                            continue;
+                        }
+                        if (wt == TaskWorkType.NORMAL_COLLECT
+                                && stJudgment != null
+                                && stJudgment.cancelUnstartedCollect()) {
+                            continue;
+                        }
+                        String nodeId = "T:" + t.taskId();
+                        TaskNode node = TaskNode.of(nodeId, st.stationId(), loc, wt, rem, t.priority(), true);
+                        tailNodes.add(node);
+                        priorityByNodeId.put(nodeId, t.priority());
+                        if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
+                            coveredNormalQty.merge(new StationWorkKey(st.stationId(), wt), rem, Integer::sum);
+                        } else if (wt == TaskWorkType.BROKEN_RECOVER) {
+                            List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
+                            bikeNosByNodeId.put(nodeId, bikes);
+                            coveredBrokenBikes.addAll(bikes);
+                        }
+                    }
+                }
+                if (!tailNodes.isEmpty()) {
+                    tailNodesByDriver.put(dr.driverId(), tailNodes);
+                }
+            }
+
+            Set<String> cooldowns = cooldownsByDriver.getOrDefault(dr.driverId(), Set.of());
+            drivers.add(new DriverState(
+                    dr.driverId(),
+                    startLoc,
+                    dr.normalLoad(),
+                    dr.brokenLoad(),
+                    (int) solverProperties.maxHorizonSeconds(),
+                    dr.scheduledDepartureAt(),
+                    dr.hasStartedWork(),
+                    cooldowns,
+                    lockedNodeId));
+        }
+
+        // 3) 일반 재배치 후보 노드 생성(5대 분할)
+        //    E5 보류(HOLD) 또는 현장 현황 미수신 대여소는 기존 미착수 AUTO 일반 작업을 취소하지 않고 그대로 유지한다.
+        Map<StationWorkKey, Integer> holdPreservedNormalQty = new HashMap<>();
+        Map<StationWorkKey, Integer> holdPreservedPriority = new HashMap<>();
+        for (OpenTaskRow t : openTasks) {
+            if (!"AUTO".equals(t.origin()) || t.stationId() == null) {
+                continue;
+            }
+            TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+            if (wt != TaskWorkType.NORMAL_DEPLOY && wt != TaskWorkType.NORMAL_COLLECT) {
+                continue;
+            }
+            StockJudgmentResult stJudgment = judgmentByStation.get(t.stationId());
+            if (stJudgment != null && stJudgment.appliedRule() != AppliedRule.HOLD) {
+                continue;
+            }
+            int rem = Math.max(0, t.assignedQty() - t.doneQty());
+            if (rem <= 0) {
+                continue;
+            }
+            StationWorkKey key = new StationWorkKey(t.stationId(), wt);
+            holdPreservedNormalQty.merge(key, rem, Integer::sum);
+            holdPreservedPriority.merge(key, t.priority(), Math::min);
+        }
+
+        for (StationRow station : stations) {
+            StockJudgmentResult judgment = judgmentByStation.get(station.stationId());
+            Coordinate loc = new Coordinate(station.latitude(), station.longitude());
+
+            if (judgment == null || judgment.appliedRule() == AppliedRule.HOLD) {
+                for (TaskWorkType wt : List.of(TaskWorkType.NORMAL_DEPLOY, TaskWorkType.NORMAL_COLLECT)) {
+                    StationWorkKey key = new StationWorkKey(station.stationId(), wt);
+                    int existingQty = holdPreservedNormalQty.getOrDefault(key, 0);
+                    int alreadyCovered = coveredNormalQty.getOrDefault(key, 0);
+                    int remainingNeeded = Math.max(0, existingQty - alreadyCovered);
+                    if (remainingNeeded <= 0) {
+                        continue;
+                    }
+                    int priority = holdPreservedPriority.getOrDefault(key, StockJudgmentPolicy.PRIORITY_NORMAL);
+                    List<Integer> chunks = StockJudgmentPolicy.split(remainingNeeded);
+                    for (int idx = 0; idx < chunks.size(); idx++) {
+                        String nodeId = "H:" + station.stationId() + ":" + wt.name() + ":" + idx;
+                        TaskNode node =
+                                TaskNode.of(nodeId, station.stationId(), loc, wt, chunks.get(idx), priority, true);
+                        taskNodes.add(node);
+                        priorityByNodeId.put(nodeId, priority);
+                    }
+                }
+                continue;
+            }
+
+            if (judgment.direction() == Direction.NONE || judgment.requiredQty() <= 0) {
+                continue;
+            }
+            TaskWorkType wt =
+                    judgment.direction() == Direction.DEPLOY ? TaskWorkType.NORMAL_DEPLOY : TaskWorkType.NORMAL_COLLECT;
+            int alreadyCovered = coveredNormalQty.getOrDefault(new StationWorkKey(station.stationId(), wt), 0);
+            int remainingNeeded = Math.max(0, judgment.requiredQty() - alreadyCovered);
+            if (remainingNeeded <= 0) {
+                continue;
+            }
+            int priority = judgment.priority() != null ? judgment.priority() : StockJudgmentPolicy.PRIORITY_NORMAL;
+            boolean isPrevious = existingAutoKeys.contains(new StationWorkKey(station.stationId(), wt));
+
+            List<Integer> chunks = StockJudgmentPolicy.split(remainingNeeded);
+            for (int idx = 0; idx < chunks.size(); idx++) {
+                String nodeId = "N:" + station.stationId() + ":" + wt.name() + ":" + idx;
+                TaskNode node =
+                        TaskNode.of(nodeId, station.stationId(), loc, wt, chunks.get(idx), priority, isPrevious);
+                taskNodes.add(node);
+                priorityByNodeId.put(nodeId, priority);
+            }
+        }
+
+        // 4) 고장·신고 회수(BROKEN_RECOVER) 후보 노드 생성(보류 시에도 정상 생성, E5)
+        for (Map.Entry<String, List<String>> entry : recoveryBikesByStation.entrySet()) {
+            String stationId = entry.getKey();
+            StationRow station = stationById.get(stationId);
+            if (station == null) {
+                continue;
+            }
+            List<String> remainingBikes = entry.getValue().stream()
+                    .filter(bike -> !coveredBrokenBikes.contains(bike))
+                    .toList();
+            if (remainingBikes.isEmpty()) {
+                continue;
+            }
+            boolean isPrevious = existingAutoKeys.contains(new StationWorkKey(stationId, TaskWorkType.BROKEN_RECOVER));
+            Coordinate loc = new Coordinate(station.latitude(), station.longitude());
+
+            int chunkIdx = 0;
+            for (int start = 0; start < remainingBikes.size(); start += StockJudgmentPolicy.SPLIT_UNIT) {
+                int end = Math.min(remainingBikes.size(), start + StockJudgmentPolicy.SPLIT_UNIT);
+                List<String> slice = List.copyOf(remainingBikes.subList(start, end));
+                String nodeId = "B:" + stationId + ":" + chunkIdx++;
+                TaskNode node = TaskNode.of(
+                        nodeId, stationId, loc, TaskWorkType.BROKEN_RECOVER, slice.size(), BROKEN_PRIORITY, isPrevious);
+                taskNodes.add(node);
+                bikeNosByNodeId.put(nodeId, slice);
+                priorityByNodeId.put(nodeId, BROKEN_PRIORITY);
+            }
+        }
+
+        Long handledRecalcSeq = trigger == JudgmentTrigger.RECALC
+                ? (targetRecalcSeq != null ? targetRecalcSeq : centerState.recalcRequestedSeq())
+                : null;
+
+        return new PlanningSnapshot(
+                now,
+                centerState.planVersion(),
+                handledRecalcSeq,
+                aiPlan != null ? aiPlan.aiPlanId() : null,
+                aiPlan != null ? aiPlan.policyId() : null,
+                aiPlan != null ? aiPlan.policySeq() : null,
+                aiCount,
+                legacyCount,
+                holdCount,
+                dominantReason(legacyReasons),
+                dominantReason(holdReasons),
+                sessionIdByDriver,
+                expectedPending,
+                appliedRuleByStation,
+                reportByBikeNo,
+                drivers,
+                taskNodes,
+                tailNodesByDriver,
+                workingStationByDriver,
+                workingNodeIdsByDriver,
+                bikeNosByNodeId,
+                priorityByNodeId);
+    }
+
+    private @Nullable AiPlanRow loadAiPlan(String centerId, String aiPlanId) {
+        return jdbc.sql("""
+                select ai_plan_id, policy_id, policy_seq, window_start, window_end
+                  from ai_plan
+                 where center_id = :centerId
+                   and ai_plan_id = :planId
+                """)
+                .param("centerId", centerId)
+                .param("planId", aiPlanId)
+                .query(AiPlanRow.class)
+                .optional()
+                .orElse(null);
+    }
+
+    private void finalizeRoundFailure(String centerId, OffsetDateTime roundAt, String reason) {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        jdbc.sql("""
+                update judgment_round
+                   set result = 'FAILED',
+                       reason = :reason,
+                       finished_at = :now
+                 where center_id = :centerId
+                   and round_at = :roundAt
+                """)
+                .param("reason", reason)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("centerId", centerId)
+                .param("roundAt", roundAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+    }
+
+    private void finalizeRoundSuccess(
+            String centerId,
+            OffsetDateTime roundAt,
+            PlanningSnapshot snapshot,
+            CommitResult commit,
+            String roundResult,
+            @Nullable String roundReason) {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        jdbc.sql("""
+                update judgment_round
+                   set ai_plan_id = :aiPlanId,
+                       policy_id = :policyId,
+                       policy_seq = :policySeq,
+                       result = :result,
+                       reason = :reason,
+                       ai_station_count = :aiCount,
+                       legacy_station_count = :legacyCount,
+                       hold_station_count = :holdCount,
+                       unassigned_qty = :unassignedQty,
+                       plan_version = :planVersion,
+                       finished_at = :now
+                 where center_id = :centerId
+                   and round_at = :roundAt
+                """)
+                .param("aiPlanId", snapshot.aiPlanId(), Types.VARCHAR)
+                .param("policyId", snapshot.policyId(), Types.VARCHAR)
+                .param("policySeq", snapshot.policySeq(), Types.BIGINT)
+                .param("result", roundResult)
+                .param("reason", roundReason, Types.VARCHAR)
+                .param("aiCount", snapshot.aiStationCount())
+                .param("legacyCount", snapshot.legacyStationCount())
+                .param("holdCount", snapshot.holdStationCount())
+                .param("unassignedQty", commit.unassignedQty())
+                .param("planVersion", commit.planVersion())
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("centerId", centerId)
+                .param("roundAt", roundAt, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+    }
+
+    private static String determineRoundResult(PlanningSnapshot snapshot) {
+        if (snapshot.aiStationCount() > 0 && snapshot.legacyStationCount() == 0 && snapshot.holdStationCount() == 0) {
+            return "AI_TARGET";
+        }
+        if (snapshot.holdStationCount() > 0 && snapshot.aiStationCount() == 0 && snapshot.legacyStationCount() == 0) {
+            return "HOLD";
+        }
+        if (snapshot.legacyStationCount() > 0) {
+            return "LEGACY_RULE";
+        }
+        return "AI_TARGET";
+    }
+
+    private static @Nullable String determineRoundReason(String roundResult, PlanningSnapshot snapshot) {
+        if ("AI_TARGET".equals(roundResult)) {
+            return null;
+        }
+        if ("HOLD".equals(roundResult)) {
+            return snapshot.dominantHoldReason() != null ? snapshot.dominantHoldReason() : "BASIS_MISSING";
+        }
+        return snapshot.dominantLegacyReason() != null ? snapshot.dominantLegacyReason() : "TARGET_MISSING";
+    }
+
+    private static @Nullable String dominantReason(Map<RuleReason, Integer> counts) {
+        return counts.entrySet().stream()
+                .max(Map.Entry.<RuleReason, Integer>comparingByValue()
+                        .thenComparing(e -> e.getKey().name()))
+                .map(e -> e.getKey().name())
+                .orElse(null);
+    }
+
+    private static double straightMeters(Coordinate a, Coordinate b) {
+        double lat1 = Math.toRadians(a.latitude());
+        double lat2 = Math.toRadians(b.latitude());
+        double dLat = Math.sin((lat1 - lat2) / 2.0);
+        double dLon = Math.sin((Math.toRadians(a.longitude()) - Math.toRadians(b.longitude())) / 2.0);
+        double h = dLat * dLat + Math.cos(lat1) * Math.cos(lat2) * dLon * dLon;
+        return EARTH_DIAMETER_METERS * Math.asin(Math.min(1.0, Math.sqrt(h)));
+    }
+}
