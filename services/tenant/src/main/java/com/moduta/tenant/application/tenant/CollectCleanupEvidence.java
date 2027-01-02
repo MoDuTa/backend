@@ -31,7 +31,7 @@ public class CollectCleanupEvidence {
     private final DatabaseTime clock;
     private final JsonMapper json;
 
-    /** 정기 작업은 실패·변경 목록만 다시 읽는다. 번호를 지정하면 그 지역의 근거를 모두 재검증한다. */
+    /** 전환 전 지정 실행은 전량을 재검증한다. 전환 뒤에는 미완료 마감 대조만 재개한다. */
     public void execute(@Nullable String tenantId) {
         if (provider.isEmpty()) return;
         if (TransactionSynchronizationManager.isActualTransactionActive())
@@ -51,8 +51,6 @@ public class CollectCleanupEvidence {
         String tenant = end.tenantId();
         var mileage = attempt(() -> cutoff(a.area(), read(() -> port.mileage(tenant)), false));
         var statistics = attempt(() -> cutoff(a.area(), read(() -> port.statistics(tenant)), true));
-        var handover = attempt(() -> manual(end, read(() -> port.handover(end))));
-        var preserve = attempt(() -> manual(end, read(() -> port.preservation(end))));
         boolean active = transaction.execute(s -> {
             if (!history.current(a)) return false;
             history.finish(
@@ -62,14 +60,15 @@ public class CollectCleanupEvidence {
                     a.statistics(),
                     statistics,
                     statistics == null ? null : a.area().deadline());
-            history.finish(a, a.handover(), handover, null);
-            history.finish(a, a.preservation(), preserve, null);
-            return true;
+            return a.preservation().isPresent();
         });
         if (!active) return;
+        // 보존 확인을 끝까지 대기 상태로 두어 동일성 대조 중에는 승인할 수 없게 한다.
+        var handover = attempt(() -> manual(end, read(() -> port.handover(end))));
+        var preserve = attempt(() -> manual(end, read(() -> port.preservation(end))));
         try {
             var data = MigrationEvidence.load(port, end);
-            var plan = transaction.execute(s -> history.prepare(a, data, force));
+            var plan = transaction.execute(s -> history.prepare(a, data, force, handover));
             if (plan.isEmpty()) return;
             Batch batch = plan.get();
             Map<Target, String> results = new HashMap<>();
@@ -86,7 +85,10 @@ public class CollectCleanupEvidence {
             var latest = attempt(() -> MigrationEvidence.load(port, end));
             transaction.executeWithoutResult(s -> {
                 if (!history.current(a, batch)) return;
-                batch.accounts().forEach((scope, id) -> {
+                history.finish(a, a.preservation().orElseThrow(), preserve, null);
+                if (batch.unchanged() && data.equals(latest)) return;
+                var accounts = batch.unchanged() ? history.accounts(end, data) : batch.accounts();
+                accounts.forEach((scope, id) -> {
                     if (latest != null
                             && Objects.equals(
                                     data.accounts().get(scope),
@@ -109,12 +111,14 @@ public class CollectCleanupEvidence {
                                         ? results.get(target)
                                         : null,
                                 null));
-                if (latest != null && !data.equals(latest)) history.changed(a, batch, data, latest);
-                history.finish(a, a.scopes(), data.equals(latest) ? history.scopes(a, batch) : null, null);
+                if (latest != null && !data.equals(latest)) history.changed(a, accounts, data, latest);
+                history.handover(a, handover, data.equals(latest) ? history.scopes(a, data) : null);
             });
         } catch (RuntimeException invalid) {
             transaction.executeWithoutResult(s -> {
-                if (history.current(a)) history.finish(a, a.scopes(), null, null);
+                if (!history.current(a)) return;
+                history.finish(a, a.preservation().orElseThrow(), preserve, null);
+                history.handover(a, handover, null);
             });
             log.warn("F-TNT-12 지자체 {} 인수·이관 대조 보류", tenant);
         }

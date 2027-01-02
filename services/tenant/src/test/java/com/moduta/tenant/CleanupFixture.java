@@ -74,11 +74,13 @@ class CleanupFixture implements CleanupPort {
 
     @Override
     public Proof handover(End end) {
-        return new Proof(invalidProof ? new End(end.tenantId(), 4) : end, true, "transfer-1");
+        calls.add("handover");
+        return new Proof(invalidProof ? new End(end.tenantId(), 4) : end, true, change.apply("transfer-1"));
     }
 
     @Override
     public Proof preservation(End end) {
+        calls.add("preservation");
         return new Proof(end, !invalidProof, "preserve-1");
     }
 
