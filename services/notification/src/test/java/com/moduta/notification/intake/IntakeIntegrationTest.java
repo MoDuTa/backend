@@ -11,8 +11,12 @@ import com.moduta.notification.application.inbox.CheckInbox;
 import com.moduta.notification.application.inbox.dto.InboxCommand;
 import com.moduta.notification.application.inbox.dto.InboxResult;
 import com.moduta.notification.application.intake.ReceiveAlert;
+import com.moduta.notification.application.ops.DispatchRootAlerts;
 import com.moduta.notification.application.popup.ManageWebConnection;
 import com.moduta.notification.application.popup.dto.WebConnectionCommand;
+import com.moduta.notification.application.port.RootAlertChannel;
+import com.moduta.notification.application.port.RootAlertChannel.Outcome;
+import com.moduta.notification.application.port.RootAlertChannel.Result;
 import com.moduta.notification.application.preference.ManageWebPreference;
 import com.moduta.notification.application.preference.dto.WebPreferenceCommand;
 import com.moduta.notification.config.intake.IntakeTopics;
@@ -21,6 +25,7 @@ import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,8 +35,11 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -51,6 +59,7 @@ class IntakeIntegrationTest {
     static class TestTime implements DatabaseTime {
         private final JdbcClient db;
         private Instant fixed;
+        private Runnable onRead = () -> {};
 
         TestTime(JdbcClient db) {
             this.db = db;
@@ -58,6 +67,7 @@ class IntakeIntegrationTest {
 
         @Override
         public Instant now() {
+            onRead.run();
             return fixed == null
                     ? db.sql("select clock_timestamp()")
                             .query(OffsetDateTime.class)
@@ -73,6 +83,7 @@ class IntakeIntegrationTest {
     @AfterEach
     void reset() {
         time.fixed = null;
+        time.onRead = () -> {};
     }
 
     @Autowired
@@ -752,6 +763,377 @@ class IntakeIntegrationTest {
         assertThat(count("send_request where target_id='next'")).isOne();
     }
 
+    private static final String TENANT_OPS = "central.tenant.ops-alert-requested";
+    private static final String SETTLEMENT_OPS = "central.settlement.ops-alert-requested";
+    private static final String SET_CAUSE = "0193d4e7-1da0-7fa4-a501-f4c7b1632701";
+
+    @Autowired
+    DispatchRootAlerts dispatchRoot;
+
+    private ObjectNode nameConflict(String tenant, int change) {
+        return request(
+                        "TNT_NAME_CONFLICT_REPEATED",
+                        tenant + ":" + change,
+                        "URGENT",
+                        "{\"tenantId\":\"" + tenant + "\",\"infoChangeNo\":" + change + "}")
+                .put("businessId", tenant)
+                .put("target", "ROOT");
+    }
+
+    private ObjectNode overdue(String status) {
+        String hold = status.equals("HOLD")
+                ? ",\"holdReason\":\"MISMATCH\",\"holdStartedAt\":\"2027-01-01T02:00:00+09:00\""
+                : "";
+        return request(
+                        "SET_UNCLOSED_OVERDUE",
+                        SET_CAUSE,
+                        "NORMAL",
+                        "{\"tenantId\":\"001\",\"settlementMonth\":\"2026-12\",\"status\":\"" + status + "\"" + hold
+                                + "}")
+                .put("businessId", "001:2026-12")
+                .put("target", "ROOT");
+    }
+
+    private void acceptRoot(String tenant, ObjectNode p) {
+        String topic = p.path("alertType").asString().startsWith("TNT_") ? TENANT_OPS : SETTLEMENT_OPS;
+        alerts.handle(event("EV-COM-01", tenant, p), topic);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OPEN", "HOLD"})
+    @DisplayName("F-NTF-03 월 정산 미확정과 이름 충돌을 동시에 중복 접수해도 ROOT만 한 번씩 받는다")
+    void concurrentRoots(String status) throws Exception {
+        var sent = new ConcurrentLinkedQueue<RootAlertChannel.Alert>();
+        RootAlertChannel channel = alert -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive())
+                    .isFalse();
+            sent.add(alert);
+            return new Result(Outcome.ACCEPTED, null);
+        };
+        Runnable receiveMonth = () -> acceptRoot("001", overdue(status));
+        Runnable receiveConflict = () -> acceptRoot("001", nameConflict("001", 10));
+        together(receiveMonth, receiveMonth);
+        together(receiveConflict, receiveConflict);
+        acceptRoot("001", nameConflict("001", 11));
+        acceptRoot("002", nameConflict("002", 10));
+        acceptRoot(
+                "899",
+                request(
+                                "TNT_NUMBER_SHORTAGE",
+                                "number-shortage",
+                                "URGENT",
+                                "{\"issuedTenantId\":\"899\",\"remainingCount\":100}")
+                        .put("target", "ROOT")
+                        .put("businessId", "899"));
+        assertThat(count("delivery where status='PENDING'")).isEqualTo(5);
+        assertThat(count("delivery_attempt")).isZero();
+        Runnable send = () -> dispatchRoot.execute(channel);
+        together(send, send);
+        receiveConflict.run();
+        receiveMonth.run();
+        dispatchRoot.execute(channel);
+        assertThat(sent).hasSize(4);
+        assertThat(sent.stream().filter(a -> a.source().equals("TENANT")))
+                .allSatisfy(a -> {
+                    assertThat(a.priority()).isEqualTo("URGENT");
+                    assertThat(a.kind()).isEqualTo("TNT_NAME_CONFLICT_REPEATED");
+                    assertThat(a.businessId()).isEqualTo(a.tenant());
+                    assertThat(a.causeId())
+                            .isEqualTo(a.tenant() + ":"
+                                    + json.readTree(a.params())
+                                            .path("infoChangeNo")
+                                            .asInt());
+                })
+                .extracting(RootAlertChannel.Alert::causeId)
+                .containsExactlyInAnyOrder("001:10", "001:11", "002:10");
+        var month = sent.stream()
+                .filter(a -> a.source().equals("SETTLEMENT"))
+                .findFirst()
+                .orElseThrow();
+        assertThat(month.tenant()).isEqualTo("001");
+        assertThat(month.kind()).isEqualTo("SET_UNCLOSED_OVERDUE");
+        assertThat(month.causeId()).isEqualTo(SET_CAUSE);
+        assertThat(month.priority()).isEqualTo("NORMAL");
+        assertThat(month.businessId()).isEqualTo("001:2026-12");
+        assertThat(json.readTree(month.params())).isEqualTo(overdue(status).path("params"));
+        assertThat(count("delivery where status='ACCEPTED' and channel='OPS'")).isEqualTo(4);
+        assertThat(
+                        count(
+                                "delivery d join send_request r using(request_id) where d.status='PENDING' and d.channel='OPS' and r.kind='TNT_NUMBER_SHORTAGE' and r.tenant_id='899'"))
+                .isOne();
+        assertThat(count("delivery_attempt")).isEqualTo(4);
+        assertThat(count("inbox_item")).isZero();
+        assertThat(count("delivery where channel<>'OPS'")).isZero();
+        for (var role : List.of(UserRole.CITIZEN, UserRole.CENTRAL_MASTER)) {
+            assertThat(inbox.execute(InboxCommand.builder()
+                                    .accountId("a")
+                                    .role(role)
+                                    .action(InboxCommand.Action.COUNT)
+                                    .build())
+                            .getUnreadCount())
+                    .isZero();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"OPEN", "TNT"})
+    @DisplayName("F-NTF-03 ROOT 저장과 재시도 직전 최초 기한 정각부터 전달을 중단한다")
+    void deadlineRoot(String kind) {
+        var p = kind.equals("OPEN") ? overdue("OPEN") : nameConflict("001", 10);
+        var end = at.plusHours(24);
+        for (var instant : List.of(end, end.plusSeconds(1))) {
+            time.fixed = instant.toInstant();
+            acceptRoot("001", p);
+        }
+        assertThat(count("send_request")).isZero();
+        assertThat(count("delivery")).isZero();
+        time.fixed = at.toInstant();
+        acceptRoot("001", p);
+        dispatchRoot.execute(a -> new Result(Outcome.TEMP_FAILED, end.minusHours(1)));
+        assertThat(count("delivery where status='TEMP_FAILED' and next_attempt_at is not null"))
+                .isOne();
+        acceptRoot("001", p.put("validUntil", end.plusDays(1).toString()));
+        dispatchRoot.execute(a -> {
+            throw new AssertionError("early");
+        });
+        time.fixed = end.toInstant();
+        dispatchRoot.execute(a -> {
+            throw new AssertionError("expired");
+        });
+        assertThat(count("delivery where status='SKIPPED' and next_attempt_at is null"))
+                .isOne();
+        assertThat(count("delivery_attempt where reason='EXPIRED'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 ROOT 일시 미접수만 재시도하고 영구 거절과 결과 불명은 다시 보내지 않는다")
+    void failedRoot() throws Exception {
+        time.fixed = at.toInstant();
+        acceptRoot("001", overdue("HOLD"));
+        acceptRoot("001", nameConflict("001", 10));
+        acceptRoot("001", nameConflict("001", 11));
+        acceptRoot("001", nameConflict("001", 12));
+        dispatchRoot.execute(a -> {
+            if (a.causeId().equals("001:10")) throw new IllegalStateException();
+            if (a.causeId().equals("001:11")) return new Result(Outcome.PERM_FAILED, null);
+            if (a.causeId().equals("001:12")) return new Result(Outcome.UNKNOWN, at.plusMinutes(1));
+            return new Result(Outcome.TEMP_FAILED, at.plusHours(1));
+        });
+        time.fixed = at.plusHours(1).toInstant();
+        Runnable retry = () -> dispatchRoot.execute(a -> {
+            assertThat(a.kind()).isEqualTo("SET_UNCLOSED_OVERDUE");
+            assertThat(a.validUntil()).isEqualTo(at.plusHours(24));
+            return new Result(Outcome.ACCEPTED, null);
+        });
+        together(retry, retry);
+        dispatchRoot.execute(a -> {
+            throw new AssertionError("duplicate");
+        });
+        assertThat(count("delivery_attempt")).isEqualTo(5);
+        assertThat(count("delivery_attempt where result='TEMP_FAILED' and attempt_no=1"))
+                .isOne();
+        assertThat(count("delivery_attempt where result='ACCEPTED' and attempt_no=2"))
+                .isOne();
+        assertThat(count(
+                        "delivery_attempt where result='UNKNOWN' and reason='OPS_UNKNOWN' and finished_at is not null"))
+                .isEqualTo(2);
+        assertThat(count("delivery where next_attempt_at is not null")).isZero();
+        for (String state : List.of("PERM_FAILED", "ACCEPTED"))
+            assertThat(count("delivery where status='" + state + "'")).isOne();
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 E1 ROOT 발신 토픽·대상·지자체·우선순위와 원인·업무 번호를 대조한다")
+    void invalidRoot() {
+        for (var p : List.of(nameConflict("001", 10), overdue("OPEN"))) {
+            boolean urgent = p.path("priority").asString().equals("URGENT");
+            var other = urgent ? SETTLEMENT_OPS : TENANT_OPS;
+            assertThatThrownBy(() -> alerts.handle(event("EV-COM-01", "001", p), other))
+                    .isInstanceOf(UnreadableEventException.class);
+            assertThatThrownBy(() -> acceptRoot("002", p)).isInstanceOf(UnreadableEventException.class);
+            for (var invalid : List.of(
+                    p.deepCopy().put("priority", urgent ? "NORMAL" : "URGENT"),
+                    p.deepCopy().put("target", "CENTRAL_MASTER"),
+                    p.deepCopy().put("causeId", urgent ? "001:9" : "ref"),
+                    p.deepCopy().put("businessId", urgent ? "002" : "001:2026-11"))) {
+                assertThatThrownBy(() -> acceptRoot("001", invalid)).isInstanceOf(UnreadableEventException.class);
+            }
+        }
+        assertThatThrownBy(() -> acceptRoot("001", nameConflict("001", 0)))
+                .isInstanceOf(UnreadableEventException.class);
+        assertThat(count("send_request")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 E1 월 정산의 정산월·상태와 HOLD 사유·시작 시각을 확인한다")
+    void invalidMonth() {
+        for (var key : List.of("tenantId", "status", "holdReason", "holdStartedAt", "settlementMonth")) {
+            var p = overdue("HOLD");
+            ((ObjectNode) p.path("params")).remove(key);
+            assertThatThrownBy(() -> acceptRoot("001", p)).isInstanceOf(UnreadableEventException.class);
+        }
+        for (var entry : Map.of(
+                        "settlementMonth",
+                        "2026-13",
+                        "holdReason",
+                        "DATA_MISMATCH",
+                        "holdStartedAt",
+                        "2027-01-01",
+                        "status",
+                        "CLOSED")
+                .entrySet()) {
+            var p = overdue("HOLD");
+            ((ObjectNode) p.path("params")).put(entry.getKey(), entry.getValue());
+            if (entry.getKey().equals("settlementMonth")) p.put("businessId", "001:2026-13");
+            assertThatThrownBy(() -> acceptRoot("001", p)).isInstanceOf(UnreadableEventException.class);
+        }
+        var open = overdue("OPEN");
+        ((ObjectNode) open.path("params")).put("holdReason", "MISMATCH");
+        assertThatThrownBy(() -> acceptRoot("001", open)).isInstanceOf(UnreadableEventException.class);
+        assertThat(count("delivery")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 같은 토픽의 다른 업무 필드를 제외하고 긴급 경보부터 모의 채널에 전달한다")
+    void rootPayload() {
+        var open = overdue("OPEN");
+        ((ObjectNode) open.path("params")).put("source", "RECON").put("holdDetail", "discard");
+        var conflict = nameConflict("001", 10);
+        ((ObjectNode) conflict.path("params")).put("remainingCount", 100);
+        acceptRoot("001", open);
+        var envelope = event("EV-COM-01", "001", conflict);
+        alerts.handle(envelope, TENANT_OPS);
+        alerts.handle(envelope, TENANT_OPS + ".notification-central.retry-1000");
+        var sent = new ArrayList<RootAlertChannel.Alert>();
+        dispatchRoot.execute(a -> {
+            sent.add(a);
+            return new Result(Outcome.ACCEPTED, null);
+        });
+        assertThat(sent).extracting(RootAlertChannel.Alert::source).containsExactly("TENANT", "SETTLEMENT");
+        assertThat(json.readTree(sent.getFirst().params()))
+                .isEqualTo(nameConflict("001", 10).path("params"));
+        assertThat(json.readTree(sent.getLast().params()))
+                .isEqualTo(overdue("OPEN").path("params"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"send_request", "delivery"})
+    @DisplayName("F-NTF-03 E5 요청과 전달 중 이른 기한에 도달한 최초 시도와 재시도를 생략한다")
+    void shorterRootDeadline(String table) {
+        time.fixed = at.toInstant();
+        acceptRoot("001", overdue("HOLD"));
+        dispatchRoot.execute(a -> new Result(Outcome.TEMP_FAILED, at.plusMinutes(1)));
+        acceptRoot("001", nameConflict("001", 10));
+        db.sql("update " + table + " set expires_at=?").param(at.plusHours(1)).update();
+        time.fixed = at.plusHours(1).toInstant();
+        dispatchRoot.execute(a -> {
+            throw new AssertionError("expired");
+        });
+        time.fixed = at.plusHours(2).toInstant();
+        dispatchRoot.execute(a -> {
+            throw new AssertionError("late");
+        });
+        assertThat(count("delivery where status='SKIPPED' and next_attempt_at is null"))
+                .isEqualTo(2);
+        assertThat(count("delivery_attempt where result='SKIPPED' and reason='EXPIRED'"))
+                .isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 기존 대기 건도 종류별 허용 필드만 전달하고 잘못된 업무 번호는 생략한다")
+    void legacyRoot() {
+        acceptRoot("001", nameConflict("001", 10));
+        acceptRoot("001", overdue("HOLD"));
+        var second = overdue("OPEN")
+                .put("causeId", "0193d4e7-1da0-7fa4-a501-f4c7b1632702")
+                .put("businessId", "001:2026-11");
+        ((ObjectNode) second.path("params")).put("settlementMonth", "2026-11");
+        acceptRoot("001", second);
+        db.sql("""
+            UPDATE send_request SET payload=payload || CASE WHEN business_ref='001:2026-11'
+                       THEN '{"settlementMonth":"2026-10"}'::jsonb
+                       ELSE '{"remainingCount":100,"reason":"discard"}'::jsonb END
+            """).update();
+        var sent = new ArrayList<RootAlertChannel.Alert>();
+        dispatchRoot.execute(a -> {
+            sent.add(a);
+            return new Result(Outcome.ACCEPTED, null);
+        });
+        assertThat(sent).extracting(RootAlertChannel.Alert::causeId).containsExactly("001:10", SET_CAUSE);
+        assertThat(json.readTree(sent.getFirst().params()))
+                .isEqualTo(nameConflict("001", 10).path("params"));
+        assertThat(json.readTree(sent.getLast().params()))
+                .isEqualTo(overdue("HOLD").path("params"));
+        assertThat(count("delivery_attempt where result='SKIPPED' and reason='INVALID_ALERT'"))
+                .isOne();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    @DisplayName("F-NTF-03 E3 미접수 결과 저장만 한 번 복구하고 반복 실패 시 UNKNOWN을 유지한다")
+    void rootResultRollback(int failures) {
+        time.fixed = at.toInstant();
+        acceptRoot("001", overdue("OPEN"));
+        var writes = new AtomicInteger();
+        var calls = new AtomicInteger();
+        RootAlertChannel channel = a -> {
+            calls.incrementAndGet();
+            time.onRead = () -> {
+                if (!TransactionSynchronizationManager.isActualTransactionActive()) return;
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void beforeCommit(boolean readOnly) {
+                        if (writes.incrementAndGet() <= failures)
+                            throw new DataAccessResourceFailureException("simulated");
+                    }
+                });
+            };
+            return new Result(Outcome.TEMP_FAILED, at.plusHours(1));
+        };
+        if (failures == 1) dispatchRoot.execute(channel);
+        else
+            assertThatThrownBy(() -> dispatchRoot.execute(channel))
+                    .isInstanceOf(DataAccessResourceFailureException.class);
+        time.onRead = () -> {};
+        dispatchRoot.execute(channel);
+        assertThat(calls).hasValue(1);
+        assertThat(writes).hasValue(2);
+        assertThat(count("delivery_attempt")).isOne();
+        if (failures == 1) {
+            assertThat(count("delivery where status='TEMP_FAILED' and next_attempt_at is not null"))
+                    .isOne();
+            assertThat(count("delivery_attempt where result='TEMP_FAILED' and finished_at is not null"))
+                    .isOne();
+        } else {
+            assertThat(count("delivery where status='UNKNOWN' and next_attempt_at is null"))
+                    .isOne();
+            assertThat(count("delivery_attempt where result='UNKNOWN' and finished_at is null"))
+                    .isOne();
+        }
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 E3 PostgreSQL 정밀도로 올린 재시도 시각도 만료 전이어야 한다")
+    void rootRetryPrecision() {
+        time.fixed = at.toInstant();
+        var end = at.plusHours(24);
+        var retryTimes = List.of(at, end, end.plusSeconds(1), end.minusNanos(1), end.minusNanos(1500));
+        for (int i = 0; i < retryTimes.size(); i++) acceptRoot("001", nameConflict("001", 10 + i));
+        dispatchRoot.execute(a -> new Result(
+                Outcome.TEMP_FAILED, retryTimes.get(Integer.parseInt(a.causeId().substring(4)) - 10)));
+        assertThat(count("delivery where status='TEMP_FAILED' and next_attempt_at is null"))
+                .isEqualTo(4);
+        assertThat(count("delivery where next_attempt_at=expires_at-interval '1 microsecond'"))
+                .isOne();
+        time.fixed = end.minusNanos(1000).toInstant();
+        dispatchRoot.execute(a -> {
+            assertThat(a.causeId()).isEqualTo("001:14");
+            time.fixed = end.toInstant();
+            return new Result(Outcome.TEMP_FAILED, end.plusSeconds(1));
+        });
+        assertThat(count("delivery_attempt where reason='EXPIRED'")).isOne();
+    }
+
     @Test
     @DisplayName("F-NTF-03 EV-COM-01 최초 기한을 고정하고 ROOT 운영 채널 외에는 아무것도 만들지 않는다")
     void ops() {
@@ -1061,8 +1443,14 @@ class IntakeIntegrationTest {
                             .contains(kind)
                     ? null
                     : "001";
-            String cause = kind.equals("TNT_NAME_CONFLICT_REPEATED") ? "001:11" : "ref";
+            String cause = switch (kind) {
+                case "TNT_NAME_CONFLICT_REPEATED" -> "001:11";
+                case "SET_UNCLOSED_OVERDUE" -> SET_CAUSE;
+                default -> "ref";
+            };
             var p = request(kind, cause, priority, parts[2]).put("target", "ROOT");
+            if (kind.equals("TNT_NAME_CONFLICT_REPEATED")) p.put("businessId", "001");
+            if (kind.equals("SET_UNCLOSED_OVERDUE")) p.put("businessId", "001:2026-12");
             for (int i = 0; i < 2; i++) alerts.handle(event("EV-COM-01", tenant, p), parts[0] + ".ops-alert-requested");
         }
         assertThat(count("send_request where target_type='OPS' and target_id='ROOT'"))

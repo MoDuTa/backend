@@ -4,9 +4,11 @@ import static com.moduta.notification.application.intake.Fields.require;
 
 import java.util.*;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 /** F-NTF-03 알림 저장 및 전송. EV-COM-01은 여러 발행자가 같은 번호를 사용한다. */
-final class OpsAlert {
+public final class OpsAlert {
     private OpsAlert() {}
 
     private static final Map<String, Set<String>> KINDS = Map.ofEntries(
@@ -117,8 +119,9 @@ final class OpsAlert {
                 m.text("exportType");
                 m.text("targetDate");
             }
-            case "TNT_NAME_CONFLICT_REPEATED" ->
-                require(p.text("causeId").equals(m.text("tenantId") + ":" + m.number("infoChangeNo")), "causeId");
+            case "TNT_NAME_CONFLICT_REPEATED", "SET_UNCLOSED_OVERDUE" -> {
+                return rootParams(kind, tenant, p.text("businessId"), p.text("causeId"), m.json());
+            }
             case "TNT_UNKNOWN_TENANT_EVENT" -> {
                 m.text("tenantId");
                 m.text("sourceEvent");
@@ -147,14 +150,6 @@ final class OpsAlert {
                 m.text("rentalLock");
                 m.text("billingLock");
                 m.number("checkCount");
-            }
-            case "SET_UNCLOSED_OVERDUE" -> {
-                m.text("tenantId");
-                m.text("settlementMonth");
-                if (m.one("status", "OPEN", "HOLD").equals("HOLD")) {
-                    m.text("holdReason");
-                    m.time("holdStartedAt");
-                }
             }
             case "SET_ANOMALY_ISOLATED" -> {
                 m.one("targetType", "COLLECTION", "REFUND");
@@ -211,6 +206,36 @@ final class OpsAlert {
             default -> {}
         }
         return project(source, m);
+    }
+
+    /** 이전 판에서 저장한 대기 건도 수신할 때와 같은 기준으로 검증한다. */
+    public static JsonNode rootParams(
+            String kind, @Nullable String tenant, String business, String cause, JsonNode params) {
+        var m = new Fields(params);
+        String id = m.text("tenantId");
+        require(id.equals(tenant), "tenantId");
+        var result = ((ObjectNode) params).objectNode().put("tenantId", id);
+        if (kind.equals("TNT_NAME_CONFLICT_REPEATED")) {
+            long change = m.number("infoChangeNo");
+            require(change > 0, "infoChangeNo");
+            require(id.equals(business), "businessId");
+            require(cause.equals(id + ":" + change), "causeId");
+            return result.set("infoChangeNo", params.path("infoChangeNo"));
+        }
+        require(kind.equals("SET_UNCLOSED_OVERDUE"), "alertType");
+        String month = m.text("settlementMonth");
+        require(month.matches("[0-9]{4}-(0[1-9]|1[0-2])"), "settlementMonth");
+        require((id + ":" + month).equals(business), "businessId");
+        require(cause.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"), "causeId");
+        String status = m.one("status", "OPEN", "HOLD");
+        result.put("settlementMonth", month).put("status", status);
+        if (status.equals("HOLD")) {
+            result.put(
+                    "holdReason", m.one("holdReason", "MISMATCH", "PENDING_REFUND", "NO_RESPONSE", "NO_TENANT_LIST"));
+            m.time("holdStartedAt");
+            result.set("holdStartedAt", params.path("holdStartedAt"));
+        } else m.absent("holdReason", "holdStartedAt");
+        return result;
     }
 
     // 새 필드가 추가되어도 운영 경보에 다른 대상의 식별 정보나 중첩 원문이 섞이지 않게 한다.
