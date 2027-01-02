@@ -75,7 +75,6 @@ public class EventProcessor {
             return;
         }
         LogContext.put(LogContext.REQUEST_ID, numbers.next());
-        LogContext.put(LogContext.SERVICE, names.serviceName());
         LogContext.put(LogContext.TENANT_ID, own == null ? event.tenantId() : own.value());
         LogContext.put(LogContext.EVENT_ID, event.eventId().toString());
         LogContext.put(LogContext.EVENT_TYPE, event.eventType());

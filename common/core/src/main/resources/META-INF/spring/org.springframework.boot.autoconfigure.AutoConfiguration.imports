@@ -1,1 +1,2 @@
 com.moduta.common.core.deployment.DeploymentAutoConfiguration
+com.moduta.common.core.tracing.TracingAutoConfiguration

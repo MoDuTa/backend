@@ -1,6 +1,5 @@
 package com.moduta.statistics.infra.event.consume;
 
-import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.core.log.LogContext;
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.event.EventEnvelope;
@@ -27,13 +26,11 @@ public class StatisticsEventReader {
 
     private static final Logger log = LoggerFactory.getLogger(StatisticsEventReader.class);
 
-    private final DeploymentNames names;
     private final BusinessNumbers numbers;
     private final JsonMapper json;
 
     public <T> void dispatch(EventEnvelope event, EventType<T> type, Consumer<T> action) {
         LogContext.put(LogContext.REQUEST_ID, numbers.next());
-        LogContext.put(LogContext.SERVICE, names.serviceName());
         LogContext.put(LogContext.TENANT_ID, event.tenantId());
         LogContext.put(LogContext.EVENT_ID, event.eventId().toString());
         LogContext.put(LogContext.EVENT_TYPE, event.eventType());

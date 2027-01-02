@@ -4,6 +4,7 @@ import com.moduta.common.core.deployment.DeploymentAutoConfiguration;
 import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.persistence.cleanup.ExpiredRows;
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -34,8 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
 public class EventAutoConfiguration {
 
     @Bean
-    EventEnvelopeConverter eventEnvelopeConverter(JsonMapper json) {
-        return new EventEnvelopeConverter(exact(json));
+    EventEnvelopeConverter eventEnvelopeConverter(JsonMapper json, ObjectProvider<ObservationRegistry> observations) {
+        return new EventEnvelopeConverter(exact(json), observations.getIfAvailable(() -> ObservationRegistry.NOOP));
     }
 
     @Bean

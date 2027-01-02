@@ -15,15 +15,20 @@ import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.testsupport.WithKafka;
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.admin.TopicDescription;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -132,6 +137,36 @@ class EventKafkaTest {
             assertThat(OutboxEvents.all(jdbc)).allMatch(event -> event.status().equals("SENT"));
         });
         assertThat(handler.received.getFirst().amount()).isEqualByComparingTo("1.10");
+    }
+
+    @Test
+    @DisplayName("설계 7.9 추적을 켜지 않으면 이벤트에 추적 헤더를 붙이지 않는다")
+    void addsNoTraceHeaderByDefault() {
+        publish("헤더");
+
+        ConsumerRecord<String, String> sent = find("헤더");
+
+        assertThat(sent.headers().lastHeader("traceparent")).isNull();
+    }
+
+    private ConsumerRecord<String, String> find(String key) {
+        Map<String, Object> settings = Map.of("bootstrap.servers", bootstrapServers);
+        try (KafkaConsumer<String, String> consumer =
+                new KafkaConsumer<>(settings, new StringDeserializer(), new StringDeserializer())) {
+            List<TopicPartition> partitions = IntStream.range(0, 3)
+                    .mapToObj(partition -> new TopicPartition(TOPIC, partition))
+                    .toList();
+            consumer.assign(partitions);
+            consumer.seekToBeginning(partitions);
+            List<ConsumerRecord<String, String>> found = new ArrayList<>();
+            await().atMost(Duration.ofSeconds(20)).until(() -> {
+                consumer.poll(Duration.ofMillis(200)).records(TOPIC).forEach(record -> {
+                    if (key.equals(record.key())) found.add(record);
+                });
+                return !found.isEmpty();
+            });
+            return found.getFirst();
+        }
     }
 
     @Test

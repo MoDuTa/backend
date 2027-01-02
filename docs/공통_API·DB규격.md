@@ -96,12 +96,12 @@ rental은 중앙과 지역에 모두 있어 경로로 구분해야 합니다. �
 | 확인할 것 | 경로 |
 |---|---|
 | F-TNT-17 지역 서비스 배포 결과 반영 · 배포와 재시도 가능 여부([#245](https://github.com/MoDuTa/backend/issues/245)) | GET `/internal/tenant/tenants/{tenantId}/deployment-jobs/{jobId}/eligibility` |
-| F-TNT-12 정리 확인 · Gateway 검증 상태([#474](https://github.com/MoDuTa/backend/issues/474)) | GET `/internal/tenant/tenants/{tenantId}/gateway-verification` |
+| F-TNT-12 정리 확인 · Gateway 검증 상태(API-TNT-35, [#474](https://github.com/MoDuTa/backend/issues/474)) | GET `/internal/tenant/tenants/{tenantId}/gateway-verification` |
 | F-TNT-12 정리 확인 · 철거 승인 여부([#262](https://github.com/MoDuTa/backend/issues/262)) | GET `/internal/tenant/tenants/{tenantId}/teardown-jobs/{jobId}/approval` |
 
 - `X-Internal-Service: infra`, `X-Internal-Token`(전용 토큰), `X-Request-ID`(영문 대소문자·숫자·점·밑줄·콜론·하이픈 1~80자)가 필수입니다. 중앙 호출이므로 지자체 번호는 경로에만 넣습니다. 요청 번호가 없거나 형식이 틀리거나 `X-Tenant-ID`를 보내면 거절합니다. Tenant는 인증 실패와 허용되지 않은 호출에 403 `TNT_CALLER_DENIED`로 답합니다.
 - 세 조회 모두 응답 제한 시간은 3초, 같은 요청 안의 자동 재시도는 0회입니다. 403·5xx·통신 오류·시간 초과나 불완전한 응답이면 작업을 보류합니다. 이전 응답을 재사용하지 않고 별도 요청으로 최신 상태를 확인합니다.
-- 인프라는 배포 실행·재시도 직전에 배포 유효성(API-TNT-33)을 확인합니다. Gateway 검증·재검증 전에는 Gateway 검증 상태를 확인하고, 실제 삭제 직전에는 Gateway 검증 상태와 철거 승인(API-TNT-34)을 이 순서로 다시 확인합니다.
+- 인프라는 배포 실행·재시도 직전에 배포 유효성(API-TNT-33)을 확인합니다. Gateway 검증·재검증 전에는 Gateway 검증 상태(API-TNT-35)를 확인하고, 실제 삭제 직전에는 Gateway 검증 상태와 철거 승인(API-TNT-34)을 이 순서로 다시 확인합니다.
 - 철거 관련 두 조회에서 Tenant는 자기 DB에 저장한 값만 읽습니다. Rental 확인 기록이 필요한 경우 기록이 없거나 오래됐으면 작업을 보류합니다. 유효한 별도 미배포 증빙을 확인한 `NEVER_DEPLOYED`는 Rental 확인 기록을 요구하지 않습니다. 갱신이 필요하면 Tenant는 응답을 마친 뒤 별도 작업으로 중앙 Rental을 조회해 기록을 갱신합니다([#471](https://github.com/MoDuTa/backend/issues/471)).
 - Rental 확인 기록의 갱신을 기다릴 때만 인프라는 별도 요청으로 다시 확인합니다. 초기 기준은 최초 호출 제외 5초 간격 최대 3회(안)입니다. 세 번째 재조회까지 갱신되지 않으면 담당자가 확인할 때까지 보류합니다. 이 기준은 배포 유효성 조회에 적용하지 않습니다.
 - 첫 실연동 시험 뒤 갱신 대기 재조회 간격·횟수를 확정하고, 그 밖의 재조회 간격·횟수와 서버 간 시계 오차 허용 범위를 정합니다. Kafka 재시도(4.3)와 철거 결과 재전송 요청의 대기 시간([#262](https://github.com/MoDuTa/backend/issues/262))은 별개입니다.

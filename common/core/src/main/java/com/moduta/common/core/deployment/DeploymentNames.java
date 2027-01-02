@@ -57,7 +57,12 @@ public final class DeploymentNames {
 
     /** {@code billing.central}, {@code rental.region-001} */
     public String address() {
-        return serviceName + (tenantId == null ? ".central" : ".region-" + tenantId);
+        return serviceName + "." + namespace();
+    }
+
+    /** 배포된 곳. {@code central}, {@code region-001} */
+    public String namespace() {
+        return tenantId == null ? "central" : "region-" + tenantId;
     }
 
     /** {@code central_billing}, {@code r001_field_ops} */

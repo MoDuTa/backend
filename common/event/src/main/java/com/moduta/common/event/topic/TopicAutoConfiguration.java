@@ -95,6 +95,8 @@ public class TopicAutoConfiguration {
             OutboxProperties outbox,
             DeploymentNames names,
             TopicProperties properties) {
+        // 추적 기록에 적을 Kafka 이름이다. 비워 두면 첫 발행 때 Kafka에 물어, 닿지 않으면 아웃박스가 줄을 잠근 채 1분쯤 멈춘다
+        admin.setClusterId("moduta");
         List<String> published = outbox.topics().stream().map(names::topic).toList();
         return new TopicCreator(admin, listeners, published, names.consumerGroup(), properties);
     }
