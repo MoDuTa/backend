@@ -37,12 +37,18 @@ public class LoginAdmin {
             boolean autoLogin,
             @org.jspecify.annotations.Nullable Long expectedSession,
             Runnable checkUnderLock) {
+        var candidate = sessions.candidate(verified, false);
         for (int attempt = 0; attempt < 3; attempt++) {
-            var before = sessions.state(verified, false);
+            var before = candidate.state();
             if (expectedSession != null && expectedSession != before.sessionVersion())
                 throw ACC_SESSION_NOT_ISSUED.failure();
-            var issued = tokens.issue(before, autoLogin);
-            if (!sessions.replace(verified, before, issued.session(), autoLogin, checkUnderLock)) continue;
+            var replacement = sessions.replace(verified, candidate, autoLogin, checkUnderLock);
+            if (replacement.isEmpty()) {
+                // 마지막 준비 거절도 만료·자격 변경과 동기화 실패를 구분한다.
+                candidate = sessions.candidate(verified, false);
+                continue;
+            }
+            var issued = replacement.get();
             var sid = issued.session().sessionId();
             long version = before.sessionVersion() + 1;
             var result = confirm(verified, sid, version);

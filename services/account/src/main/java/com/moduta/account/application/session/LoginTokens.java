@@ -14,7 +14,6 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class LoginTokens {
-    private final Clock clock;
     private final BusinessNumbers numbers;
     private final SigningKeys keys;
     private final SecureRandom random = new SecureRandom();
@@ -26,8 +25,7 @@ public class LoginTokens {
         }
     }
 
-    Issued issue(SessionState before, boolean autoLogin) {
-        Instant started = clock.instant();
+    Issued issue(SessionState before, boolean autoLogin, Instant started) {
         Instant now = started.truncatedTo(ChronoUnit.SECONDS);
         Instant accessExpiry = now.plus(Duration.ofMinutes(30));
         String sid = numbers.next(), refresh = "rt_" + randomToken();
@@ -37,7 +35,7 @@ public class LoginTokens {
                         sid,
                         com.moduta.account.domain.AccountInputs.digest(refresh),
                         started,
-                        now.plus(Duration.ofHours(autoLogin ? 336 : 24))),
+                        started.plus(Duration.ofDays(autoLogin ? 14 : 1))),
                 access,
                 refresh,
                 accessExpiry);
@@ -55,11 +53,12 @@ public class LoginTokens {
         }
     }
 
-    Refreshed refresh(SessionState state) {
-        Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
+    Refreshed refresh(SessionState state, Instant at) {
+        Instant now = at.truncatedTo(ChronoUnit.SECONDS);
         Instant absolute = Objects.requireNonNull(state.login().expiresAt());
         Instant expires = now.plus(Duration.ofMinutes(30));
         if (absolute.isBefore(expires)) expires = absolute.truncatedTo(ChronoUnit.SECONDS);
+        if (!at.isBefore(expires)) throw com.moduta.account.domain.AccountError.ACC_TOKEN_INVALID.failure();
         return new Refreshed(
                 keys.sign(
                         state.accountId(),

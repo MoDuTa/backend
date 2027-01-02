@@ -107,9 +107,13 @@ public final class SigningKeys {
                 .build();
     }
 
-    record Access(String accountId, String sessionId, long version) {}
+    record Access(
+            String accountId,
+            String sessionId,
+            long version,
+            @Nullable Instant accessExpiresAt) {}
 
-    Optional<Access> verify(String token) {
+    Optional<Access> verify(String token, Instant checkedAt) {
         if (token.length() > 8192) return Optional.empty();
         try {
             var jwt = SignedJWT.parse(token);
@@ -131,14 +135,17 @@ public final class SigningKeys {
             if (!"account".equals(claims.getIssuer())
                     || !claims.getAudience().contains("gateway")
                     || claims.getIssueTime() == null
-                    || claims.getIssueTime().toInstant().isAfter(now)
+                    || claims.getIssueTime().toInstant().isAfter(checkedAt)
                     || claims.getExpirationTime() == null
-                    || !now.isBefore(claims.getExpirationTime().toInstant())
+                    || !checkedAt.isBefore(claims.getExpirationTime().toInstant())
                     || claims.getSubject() == null
                     || claims.getStringClaim("sessionId") == null
                     || claims.getLongClaim("sessionVersion") == null) return Optional.empty();
             return Optional.of(new Access(
-                    claims.getSubject(), claims.getStringClaim("sessionId"), claims.getLongClaim("sessionVersion")));
+                    claims.getSubject(),
+                    claims.getStringClaim("sessionId"),
+                    claims.getLongClaim("sessionVersion"),
+                    claims.getExpirationTime().toInstant()));
         } catch (java.text.ParseException | GeneralSecurityException | JOSEException | IllegalArgumentException e) {
             return Optional.empty();
         }

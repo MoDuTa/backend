@@ -5,7 +5,9 @@ import static com.moduta.account.domain.AccountError.*;
 import com.moduta.account.application.port.LoginAudit;
 import com.moduta.account.application.port.SessionReplica;
 import com.moduta.account.domain.*;
-import java.time.Clock;
+import com.moduta.common.persistence.DatabaseTime;
+import java.time.Instant;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
@@ -15,14 +17,24 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 @RequiredArgsConstructor
 public class ReplaceSession {
-    private final Clock clock;
+    private final DatabaseTime time;
+    private final LoginTokens tokens;
     private final SessionStore store;
     private final SessionReplica cache;
     private final TransactionTemplate tx;
     private final LoginAudit audit;
     private final SessionTermination termination;
 
-    SessionState state(SessionStore.Credential credential, boolean lock) {
+    record Candidate(SessionState state, Instant started) {}
+
+    Candidate candidate(SessionStore.Credential credential, boolean lock) {
+        var state = credentialState(credential, lock);
+        var started = time.now();
+        state.requireLogin(started);
+        return new Candidate(state, started);
+    }
+
+    private SessionState credentialState(SessionStore.Credential credential, boolean lock) {
         var state = store.find(credential.accountId(), lock).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
         if (credential.version() != state.credentialVersion()) throw ACC_CREDENTIAL_CHANGED.failure();
         if (credential.driverTenantId() != null
@@ -30,37 +42,39 @@ public class ReplaceSession {
                         || !credential.driverTenantId().equals(state.tenantId())))
             throw ACC_CREDENTIAL_CHANGED.failure();
         if (state.status().equals("WITHDRAWING")) throw ACC_WITHDRAWAL_IN_PROGRESS.failure();
-        state.requireLogin(clock.instant());
         return state;
     }
 
-    boolean replace(
-            SessionStore.Credential credential,
-            SessionState before,
-            SessionStore.Replacement replacement,
-            boolean autoLogin,
-            Runnable checkUnderLock) {
+    Optional<LoginTokens.Issued> replace(
+            SessionStore.Credential credential, Candidate candidate, boolean autoLogin, Runnable checkUnderLock) {
+        var before = candidate.state();
         try {
-            if (!cache.prepare(before.accountId(), before.recordNo() + 1)) return false;
+            if (!cache.prepare(before.accountId(), before.recordNo() + 1)) return Optional.empty();
         } catch (DataAccessException ex) {
             throw ACC_SESSION_SYNC_FAILED.failure();
         }
-        return Boolean.TRUE.equals(tx.execute(status -> {
-            var locked = state(credential, true);
+        return tx.execute(status -> {
+            var locked = credentialState(credential, true);
+            store.checkRevocation(candidate.started());
+            var now = time.now();
+            locked.requireLogin(now);
             if (locked.recordNo() != before.recordNo() || locked.sessionVersion() != before.sessionVersion())
-                return false;
+                return Optional.empty();
             checkUnderLock.run();
-            termination.ended(locked, clock.instant(), "NEW_LOGIN");
-            if (autoLogin) store.replace(locked, replacement, true);
-            else store.replace(locked, replacement);
-            audit.record(locked, clock.instant());
-            return true;
-        }));
+            var issued = tokens.issue(locked, autoLogin, now);
+            termination.ended(locked, now, "NEW_LOGIN");
+            if (autoLogin) store.replace(locked, issued.session(), true);
+            else store.replace(locked, issued.session());
+            audit.record(locked, now);
+            return Optional.of(issued);
+        });
     }
 
     SessionState.Snapshot confirm(SessionStore.Credential credential, String sid, long version) {
-        var current = state(credential, false);
-        var result = current.check(sid, version, clock.instant());
+        // 임시 비밀번호는 교체 확정 시점에 판정했다. 반환 직전에는 현재 세션과 계정 상태를 확인한다.
+        var current = credentialState(credential, false);
+        current.requireLoginStatus();
+        var result = current.check(sid, version, time.now());
         if (!"VALID".equals(result.result())) throw ACC_SESSION_NOT_ISSUED.failure();
         return result;
     }

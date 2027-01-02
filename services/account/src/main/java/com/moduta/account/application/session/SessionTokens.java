@@ -4,7 +4,6 @@ import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.domain.*;
 import java.sql.Timestamp;
-import java.time.Clock;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -17,7 +16,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class SessionTokens {
     private final JdbcClient jdbc;
     private final SessionTermination termination;
-    private final Clock clock;
     private final LoginTokens tokens;
     private final TransactionTemplate tx;
 
@@ -28,15 +26,16 @@ public class SessionTokens {
         String hash = AccountInputs.digest(refresh);
         var access = lookup.byRefreshHash(hash, true).orElseThrow(ACC_TOKEN_INVALID::failure);
         var result = tx.execute(s -> {
-            var state = lookup.current(access, true).orElseThrow(ACC_TOKEN_INVALID::failure);
+            var checked = lookup.checked(access, true).orElseThrow(ACC_TOKEN_INVALID::failure);
+            var state = checked.state();
             if (state.logoutOnly()) throw ACC_LOGOUT_ONLY.failure();
-            var now = clock.instant();
+            var now = checked.at();
             if (lookup.byRefreshHash(hash, false).filter(access::equals).isEmpty()) {
                 if (lookup.byRefreshHash(hash, true).filter(access::equals).isEmpty())
                     throw ACC_TOKEN_INVALID.failure();
                 return Optional.<LoginTokens.Refreshed>empty();
             }
-            var issued = tokens.refresh(state);
+            var issued = tokens.refresh(state, now);
             jdbc.sql(
                             "INSERT INTO used_refresh(token_hash,account_id,session_id,session_version,used_at,expires_at) SELECT refresh_hash,account_id,session_id,session_version,?,absolute_expires_at FROM login_session WHERE account_id=? AND refresh_hash=?")
                     .params(Timestamp.from(now), state.accountId(), hash)

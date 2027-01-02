@@ -2,6 +2,7 @@ package com.moduta.account.application.session;
 
 import com.moduta.account.application.port.SessionReplica;
 import com.moduta.account.domain.SessionStore;
+import com.moduta.common.persistence.DatabaseTime;
 import java.time.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -14,11 +15,11 @@ public class RevokeSigningSessions {
     private final SessionStore sessions;
     private final TransactionTemplate tx;
     private final SessionReplica cache;
-    private final Clock clock;
+    private final DatabaseTime time;
     private final SessionTermination termination;
 
     public void execute(Instant requested) {
-        if (requested.isAfter(clock.instant())) throw new IllegalArgumentException("폐기 시각은 현재보다 늦을 수 없습니다.");
+        if (requested.isAfter(time.now())) throw new IllegalArgumentException("폐기 시각은 현재보다 늦을 수 없습니다.");
         var cutoff = tx.execute(status -> sessions.beginRevocation(requested));
         while (true) {
             var ids = sessions.before(cutoff);
@@ -34,14 +35,16 @@ public class RevokeSigningSessions {
                     throw new IllegalStateException("세션 종료 준비 실패");
                 }
                 boolean revoked = Boolean.TRUE.equals(tx.execute(status -> {
-                    var endedAt = clock.instant();
-                    if (!sessions.revoke(previous, cutoff, endedAt)) return false;
-                    termination.ended(previous, endedAt, "SIGNING_KEY_REVOKED");
+                    var locked = sessions.find(id, true).orElseThrow();
+                    if (locked.recordNo() != previous.recordNo()) return false;
+                    var endedAt = time.now();
+                    if (!sessions.revoke(locked, cutoff, endedAt)) return false;
+                    termination.ended(locked, endedAt, "SIGNING_KEY_REVOKED");
                     return true;
                 }));
                 if (revoked) {
                     var now = sessions.find(id, false).orElseThrow();
-                    cache.publish(now.current(clock.instant()));
+                    cache.publish(now.current(time.now()));
                 }
             }
         }

@@ -5,6 +5,7 @@ import static com.moduta.account.domain.AccountError.*;
 import com.moduta.account.application.port.*;
 import com.moduta.account.domain.PersonalData;
 import com.moduta.common.core.number.BusinessNumbers;
+import com.moduta.common.persistence.DatabaseTime;
 import java.time.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -20,7 +21,7 @@ public class IssueTenantMaster {
     private final BusinessNumbers numbers;
     private final PersonalData data;
     private final Passwords passwords;
-    private final Clock clock;
+    private final DatabaseTime time;
     private final LoginAudit audit;
 
     public record Command(String tenantId, String managerName, String requesterId) {}
@@ -64,7 +65,7 @@ public class IssueTenantMaster {
         if (prior.isPresent()) return new Result("ALREADY_EXISTS", prior.get(), login, null, null);
         if (c.managerName() == null || !c.managerName().strip().matches("[^\\p{Cntrl}]{2,30}"))
             throw ACC_MANAGER_NAME_INVALID.failure();
-        var now = clock.instant();
+        var now = time.now();
         var end = now.plus(Duration.ofDays(7));
         String password = "Tq4!" + data.randomToken(15), id = numbers.next();
         jdbc.sql(

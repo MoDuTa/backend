@@ -534,7 +534,10 @@ class AdminLoginIntegrationTest {
     @DisplayName("F-ACC-19 서명 공개키 제공은 긴급 폐기 기준 이전 세션을 한 번만 종료한다")
     void revoked() throws Exception {
         var sid = loginSession();
-        var cutoff = java.time.Instant.now();
+        var cutoff = jdbc.sql("SELECT clock_timestamp()")
+                .query(Timestamp.class)
+                .single()
+                .toInstant();
         revoke.execute(cutoff);
         revoke.execute(cutoff);
         check(sid, 1).andExpect(jsonPath("$.data.result").value("BLOCKED"));
@@ -572,7 +575,10 @@ class AdminLoginIntegrationTest {
                     FROM account WHERE account_id=?
                     """).param(account).update();
         }
-        var cutoff = java.time.Instant.now();
+        var cutoff = jdbc.sql("SELECT clock_timestamp()")
+                .query(Timestamp.class)
+                .single()
+                .toInstant();
         revoke.execute(cutoff);
         revoke.execute(cutoff);
         assertThat(jdbc.sql("SELECT count(*) FROM login_session")
