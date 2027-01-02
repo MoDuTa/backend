@@ -936,7 +936,7 @@ Content-Type: application/json
 결제 시뮬레이터입니다. payment만 부릅니다. payment는 상대가 실물 결제 대행사인지 구분하지 않습니다(0.1).
 
 - **답하지 않음.** 응답 없음 카드, 도달 실패 카드, 늦은 승인 카드, 취소 응답 없음 재현, 전체 응답 없음 재현에서는 결과를 보내지 않습니다. payment의 응답 대기(10초)보다 긴 15초 동안 연결을 잡았다가 본문 없는 503으로 닫습니다(D-SIM-35). payment는 10초에 먼저 끊으며, 503을 받아도 무응답과 같게 다룹니다. payment는 승인 중·처리 중으로 두고 거래 조회로 확정합니다(Payment F-PAY-07 미결 결제·환불 확인).
-- **멱등 키는 업무 번호입니다.** 승인은 결제 번호, 취소는 환불 번호이고 `Idempotency-Key` 헤더를 받지 않습니다(ERD 5장). 같은 번호가 다시 오면 새 거래를 만들지 않고 처음 결과를 답합니다. 취소 누계(`canceledTotal`)만 답하는 때의 값입니다(D-SIM-34). 내용이 처음과 다르면 처음에 답했는지와 관계없이 409로 거절합니다(취소는 (안), ERD 3.16). 이미 거래가 있는 결제 번호에 도달 실패 카드가 와도 같습니다. 기록하고 답하지 않은 요청은 같은 내용으로 다시 와도 답하지 않고, 기록하지 않은 요청(도달 실패 카드, 전체 응답 없음 재현)이 다시 오면 새 요청으로 처리합니다. 취소 응답 없음 재현은 새 취소에만 적용합니다. 전체 응답 없음 재현이 켜져 있는 동안에는 이 규칙보다 무응답이 먼저라서, 이미 답한 요청이나 내용이 다른 요청이 다시 와도 답하지 않습니다(D-SIM-36).
+- **멱등 키는 업무 번호입니다.** 승인은 결제 번호, 취소는 환불 번호이고 `Idempotency-Key` 헤더를 받지 않습니다(ERD 5장). 같은 번호가 다시 오면 새 거래를 만들지 않고 처음 결과를 답합니다. 취소 누계(`canceledTotal`)만 답하는 때의 값입니다(D-SIM-34). 내용이 처음과 다르면 처음에 답했는지와 관계없이 409로 거절합니다(F-SIM-12 E3·E4). 이미 거래가 있는 결제 번호에 도달 실패 카드가 와도 같습니다. 기록하고 답하지 않은 요청은 같은 내용으로 다시 와도 답하지 않고, 기록하지 않은 요청(도달 실패 카드, 전체 응답 없음 재현)이 다시 오면 새 요청으로 처리합니다. 취소 응답 없음 재현은 새 취소에만 적용합니다. 전체 응답 없음 재현이 켜져 있는 동안에는 이 규칙보다 무응답이 먼저라서, 이미 답한 요청이나 내용이 다른 요청이 다시 와도 답하지 않습니다(D-SIM-36).
 - 거절은 결제 대행사의 정상 응답이므로 200의 `result`로 답합니다. 응답 시간 목표는 1초 안(안)입니다(NF-SIM-03).
 
 ### 3.1 API-SIM-16 승인
@@ -1018,7 +1018,7 @@ Content-Type: application/json
 ### 3.2 API-SIM-17 부분·전체 취소
 <a id="api-sim-17" name="api-sim-17"></a>
 
-- POST `/internal/simulator/pg/cancellations` · F-SIM-12 결제 승인·취소 응답 · D-SIM-08, D-SIM-33~36, R-SIM-04, R-SIM-06
+- POST `/internal/simulator/pg/cancellations` · F-SIM-12 결제 승인·취소 응답 · D-SIM-08, D-SIM-33~36, D-SIM-46, R-SIM-04, R-SIM-06
 - 부르는 서비스 · payment(Payment F-PAY-06 4단계, F-PAY-07 3·4단계와 E2의 이상 취소). 무응답이면 payment가 환불을 처리 중으로 두고 API-SIM-19로 확정합니다.
 - 승인된 결제이고 취소 누계가 승인액 이하면 취소됨입니다. 거절한 취소도 기록으로 남기고 거래 조회에서 같은 결과를 답합니다. 서로 다른 환불 번호의 취소가 동시에 와도 누계가 승인액을 넘지 않습니다.
 
@@ -1044,7 +1044,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 409 | SIM_CANCEL_MISMATCH | 같은 환불 번호에 처음과 다른 결제 번호나 취소액. 처음 기록은 그대로 둠(안, ERD 3.16). 전체 응답 없음 재현 중에는 답하지 않음(D-SIM-36) | R-SIM-04 |
+| 409 | SIM_CANCEL_MISMATCH | 같은 환불 번호에 처음과 다른 결제 번호나 취소액. 처음 기록은 그대로 둠(D-SIM-46). 전체 응답 없음 재현 중에는 답하지 않음(D-SIM-36) | F-SIM-12 E4 |
 | 400 | SIM_INVALID_REQUEST | 필수값 누락, 취소액이 0 이하 | F-SIM-12 제공 범위 |
 | 401 | SIM_INTERNAL_AUTH_REQUIRED | 내부 인증 정보가 없거나 payment가 아님 | R-SIM-05 |
 
@@ -1231,7 +1231,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632504
 | 지역 station | Station F-STN-11 사본 대조용 조회 | [API-STN-16](../station/Station_API명세서.md#api-stn-16) 대여소 사본 상세 일괄 조회 | 없거나 버전이 낮은 대여소만 200건씩 받아 EV-STN-01과 같게 반영 | 위와 같음 |
 
 - **단말 메시지의 경로.** 가상 단말은 CloudFront와 ALB를 거치지 않고 Gateway의 내부 주소로 `/device` 구역을 부릅니다. 위 표의 경로는 `/api`를 뗀 표기이고, 내부 주소로 부를 때도 외부 요청처럼 `/api`를 붙입니다. 실제로 부르는 경로는 `/api/device/rental/bikes/{bikeNo}/events`와 `/api/device/rental/bikes/{bikeNo}/status-reports`입니다. `/api`가 없으면 Gateway가 404로 답하고 rental에 보내지 않습니다. Gateway는 `/api`를 떼고(Gateway D-GWY-13) 자전거 식별번호 앞자리로 지역 rental을 고르며, 내용은 바꾸지 않습니다. 서명은 지역 rental이 확인합니다(Gateway D-GWY-15, Simulator D-SIM-16). 이 호출에는 로그인 정보와 `X-Internal-*`를 붙이지 않습니다. 실물 단말과 같은 요청이어야 하기 때문입니다.
-- **중앙에서 지역을 부르는 방법.** bike·station 호출은 한 번에 한 지역씩 `X-Tenant-ID`로 지정하고 `X-Internal-Service: simulator`를 넣습니다. 대조할 지자체는 이벤트를 한 번이라도 받은 지자체입니다(`copy_sync`).
+- **중앙에서 지역을 부르는 방법.** bike·station 호출은 한 번에 한 지역씩 `X-Tenant-ID`로 지정하고 `X-Internal-Service: simulator`를 넣습니다. 대조할 지자체는 배포 설정의 지자체(`moduta.tenants`) 전부입니다(D-SIM-45).
 - **단말 메시지에 싣는 값.** 필드 이름과 푼 뒤의 항목은 Rent API 명세서 1.3과 API-RNT-11·12가 원본입니다. simulator가 채우는 값과 simulator ERD의 대응은 아래와 같습니다. ERD와 이름이나 값이 다른 것은 보낼 때 rental의 이름과 값으로 바꿉니다.
 
 | rental의 값 | simulator가 채우는 방법 | 근거 |
@@ -1271,7 +1271,7 @@ payload는 보내는 서비스의 명세서가 원본입니다. simulator는 중
 | [EV-BIK-01 자전거 자산 변경](../bike/Bike_API명세서.md#ev-bik-01)<br>`{tenantId}.bike.asset-changed`, `{tenantId}.bike.asset-changed-bulk` | 지역 bike | `bikeNo`, `tenantId`, `bikeVersion`, `currentPublicKey`. `previousPublicKey`, `previousKeyExpiresAt`, `operationStatus`, `reasons`는 쓰지 않음(D-SIM-20) | `bikeNo`별 `bikeVersion`이 사본(`bike_copy.bike_version`)보다 클 때만 반영. 같거나 낮으면 버림(F-SIM-11 E2). 두 토픽의 순서가 섞여도 큰 버전만 남음 | F-SIM-11 자산 사본 반영 1~2단계. `currentPublicKey`를 Base64로 풀어 SHA-256 지문을 만들고 같은 지문의 가상 단말에 식별번호를 연결. 키가 바뀌었으면 이전 단말에서 떼고 새 단말에 연결. null이면 떼기만 함(D-SIM-19). 뗀 단말과 같은 공개키의 자전거 사본이 따로 있으면 그 자전거에 연결(D-SIM-38). 맞는 가상 단말이 없으면 사본만 남김(E1). 누락은 하루 한 번 API-BIK-16·17로 대조 |
 | [EV-STN-01 대여소 변경](../station/Station_API명세서.md#ev-stn-01)<br>`{tenantId}.station.station-changed`, `{tenantId}.station.station-changed-bulk` | 지역 station | `tenantId`, `stationId`, `stationVersion`, `latitude`, `longitude`, `rackCount`, `status`, `beaconIds`. `districtCode`, `adminDongCode`는 쓰지 않음 | `stationId`별 `stationVersion`이 사본(`station_copy.station_version`)보다 클 때만 반영. 비콘 목록도 그 버전으로 통째로 바꿈 | F-SIM-11 자산 사본 반영 3~4단계. 대여소 사본을 갱신하고(`rackCount`는 `capacity`에 저장), `beaconIds`에 있는 번호는 가상 비콘을 만들거나 설치로, 그 대여소의 설치 비콘 중 목록에 없는 번호는 철거로 바꿈. 빈 배열이면 모두 철거. 누락은 하루 한 번 API-STN-15·16으로 대조 |
 
-- 그 지자체의 이벤트를 처음 받으면 사본 대조 기록(`copy_sync`) 두 행을 만듭니다. 지자체 목록을 따로 받지 않습니다.
+- 사본 대조 기록(`copy_sync`)은 이벤트와 상관없이 배포 설정의 지자체마다 만듭니다(D-SIM-45, ERD 3.12).
 - 처리에 실패하면 공통 규격 4.3의 간격으로 다시 하고, 그래도 안 되면 실패 토픽으로 보냅니다. 재시도 토픽으로 옮겨 같은 파티션의 다른 지자체를 막지 않습니다(부록 B.2).
 - 지자체 상태 변경(EV-TNT-02)은 받지 않습니다. simulator는 지자체 상태로 막는 일이 없고, 대여와 이용권 구매는 rental과 billing이 자기 사본으로 막습니다(공통 설계 8장).
 
@@ -1291,7 +1291,7 @@ payload는 보내는 서비스의 명세서가 원본입니다. simulator는 중
 | SIM_TARGET_NOT_FOUND | 404 | 없는 가상 단말 또는 가상 비콘입니다. | API-SIM-06 · F-SIM-04 2단계 | 대상 번호 확인 |
 | SIM_DEVICE_MOVING | 409 | 이동 중인 가상 자전거입니다. 멈춘 뒤나 도착한 뒤 다시 해 주세요. | API-SIM-05 · F-SIM-03 E4 | `STOP`으로 멈춘 뒤, 또는 도착 시각 뒤 다시 |
 | SIM_PAYMENT_MISMATCH | 409 | 같은 결제 번호의 처음 요청과 내용이 다릅니다. | API-SIM-16 · F-SIM-12 E3 | 하지 않음. 처음 거래 확인 |
-| SIM_CANCEL_MISMATCH | 409 | 같은 환불 번호의 처음 요청과 내용이 다릅니다.(안) | API-SIM-17 · R-SIM-04 | 하지 않음. 처음 기록 확인 |
+| SIM_CANCEL_MISMATCH | 409 | 같은 환불 번호의 처음 요청과 내용이 다릅니다. | API-SIM-17 · F-SIM-12 E4 | 하지 않음. 처음 기록 확인 |
 
 ## 7. 미정
 
@@ -1299,5 +1299,5 @@ payload는 보내는 서비스의 명세서가 원본입니다. simulator는 중
 |---|---|---|---|
 | 단말 동작의 결과를 200의 `result`로 답하는 것과 `candidateId`를 불투명 문자열로 두는 것. 앱의 BLE 계층을 simulator API로 바꾼 빌드가 이 값들을 BLE 결과에 대응시키고, 1.2 표대로 rental에 전달해야 함(기능명세서 5.2) | API-SIM-12~15 | 프론트엔드 | 앱 BLE 대체 빌드 전 |
 | 단말 키 파일 형식(안): `publicKey,privateKey` 두 열의 CSV, Base64 표기. 자전거 CSV의 단말 공개키 열과 같은 표기여야 지문이 맞음 | API-SIM-01 | 데이터셋을 만드는 쪽, 환우(bike·integration) | 가상 도시 데이터셋을 만들기 전 |
-| 한 번에 받는 대상 수(놓기 500, 이상 재현 500), 목록 상한 200, 이동 시간 상한 하루, 서버 서명 공개키 목록 5개. 모두 (안) | API-SIM-02·03·05·06·07·08·11 | 규성 | 가상 도시 데이터셋의 크기가 정해질 때 |
+| 한 번에 받는 대상 수(놓기 500, 이상 재현 100), 목록 상한 200, 이동 시간 상한 하루, 서버 서명 공개키 목록 5개. 모두 (안) | API-SIM-02·03·05·06·07·08·11 | 규성 | 가상 도시 데이터셋의 크기가 정해질 때 |
 | RQ-101 '모의 여부 표시'. simulator API는 모의 표시를 따로 주지 않음. 결제는 payment가 모의 거래로 표시(기능명세서 5.2) | API-SIM-16~19 | 요구사항명세서 | 요구사항명세서 갱신 때 |

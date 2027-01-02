@@ -203,7 +203,9 @@ class SendEventsBeforeUnlinkTest {
     @Test
     @DisplayName("F-SIM-11 E3 5단계 사본 대조로 식별번호를 뗄 때도 남은 사건을 먼저 보낸다")
     void sendsWhenReconciling() {
+        reconcileCopies.execute();
         when(rental.sendEvents(any(), any(), any(), any())).thenReturn(1L);
+        when(bikePort.listVersions(any(), any())).thenReturn(new VersionPage(Map.of(), null));
         when(bikePort.listVersions(eq("001"), any())).thenReturn(new VersionPage(Map.of(BIKE, 2L), null));
         when(bikePort.getSnapshots("001", List.of(BIKE))).thenReturn(List.of(DeviceFixture.bike(BIKE, 2, null)));
         when(stationPort.listVersions(any(), any())).thenReturn(new VersionPage(Map.of(), null));
@@ -219,9 +221,11 @@ class SendEventsBeforeUnlinkTest {
     @Test
     @DisplayName("F-SIM-11 E3 5단계 사본 대조에서 예약한 잠금을 하지 못한 자전거는 남기고 나머지를 반영한 뒤, 1시간 뒤 다시 한다")
     void reconcilesOthersWhenLockFails() {
+        reconcileCopies.execute();
         app.devices().jdbc().sql("DELETE FROM pending_event").update();
         reserveLock();
         String encKeyId = breakSigning();
+        when(bikePort.listVersions(any(), any())).thenReturn(new VersionPage(Map.of(), null));
         when(bikePort.listVersions(eq("001"), any()))
                 .thenReturn(new VersionPage(Map.of(BIKE, 2L, "001-000999", 1L), null));
         when(bikePort.getSnapshots(eq("001"), any()))
@@ -236,8 +240,9 @@ class SendEventsBeforeUnlinkTest {
         assertThat(app.devices().count("bike_copy WHERE bike_no = '001-000999'"))
                 .isOne();
         assertThat(app.devices()
-                        .count("copy_sync WHERE source = 'BIKE' AND fail_count = 1 AND next_sync_at = '"
-                                + reconciledAt.plusHours(1) + "'"))
+                        .count(
+                                "copy_sync WHERE tenant_id = '001' AND source = 'BIKE' AND fail_count = 1 AND next_sync_at = '"
+                                        + reconciledAt.plusHours(1) + "'"))
                 .isOne();
 
         useEncKey(encKeyId);
@@ -246,7 +251,7 @@ class SendEventsBeforeUnlinkTest {
         reconcileCopies.execute();
 
         assertLockResultSentAndUnlinked(1);
-        assertThat(app.devices().count("copy_sync WHERE source = 'BIKE' AND fail_count = 0"))
+        assertThat(app.devices().count("copy_sync WHERE tenant_id = '001' AND source = 'BIKE' AND fail_count = 0"))
                 .isOne();
     }
 

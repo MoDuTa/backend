@@ -37,7 +37,7 @@ class GetMockTransactionsTest {
     MovableClock clock;
 
     @Test
-    @DisplayName("F-SIM-05 4단계 결제 번호로 승인과 그 결제의 취소를 모두 답한다. 아직 조회되지 않는 늦은 승인도 저장된 대로 보인다")
+    @DisplayName("F-SIM-05 1단계 2단계 결제 번호로 승인과 그 결제의 취소를 모두 답한다. 아직 조회되지 않는 늦은 승인도 저장된 대로 보인다")
     void findsByPayment() {
         clock.moveTo(PgTestConfig.START.toZonedDateTime());
         fixture.pay("P1", 1000, MockCard.LATE_APPROVE);
@@ -57,7 +57,7 @@ class GetMockTransactionsTest {
     }
 
     @Test
-    @DisplayName("F-SIM-05 4단계 환불 번호로 그 취소와 원 결제만 답한다")
+    @DisplayName("F-SIM-05 1단계 2단계 환불 번호로 그 취소와 원 결제만 답한다")
     void findsByRefund() {
         fixture.approve("P1", 1000);
         cancelPayment.execute(cancel("R1", "P1", 300));

@@ -3,8 +3,6 @@ package com.moduta.simulator.application.device;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.simulator.domain.copy.BikeCopyRepository;
 import com.moduta.simulator.domain.copy.BikeSnapshot;
-import com.moduta.simulator.domain.copy.CopySyncRepository;
-import com.moduta.simulator.domain.copy.SyncSchedule;
 import com.moduta.simulator.domain.device.VirtualDeviceRepository;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -23,8 +21,6 @@ public class ApplyBikeChange {
 
     private final BikeCopyRepository bikes;
     private final VirtualDeviceRepository devices;
-    private final CopySyncRepository syncs;
-    private final SyncSchedule schedule;
     private final Clock clock;
     private final DatabaseTime databaseTime;
 
@@ -37,7 +33,6 @@ public class ApplyBikeChange {
     @Transactional
     public void execute(BikeSnapshot bike) {
         OffsetDateTime now = OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS);
-        syncs.createIfAbsent(bike.tenantId(), schedule.nextAfter(now, bike.tenantId()));
         Set<String> changedPrints = bikes.applyIfNewer(bike);
         if (changedPrints.isEmpty()) {
             return;

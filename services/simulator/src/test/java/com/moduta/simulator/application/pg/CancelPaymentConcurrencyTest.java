@@ -57,7 +57,7 @@ class CancelPaymentConcurrencyTest {
     }
 
     @RepeatedTest(20)
-    @DisplayName("F-SIM-12 같은 환불 번호가 서로 다른 결제로 동시에 오면 한쪽만 취소하고 다른 쪽 누계는 되돌린다")
+    @DisplayName("F-SIM-12 E4 같은 환불 번호가 서로 다른 결제로 동시에 오면 한쪽만 취소하고 다른 쪽 누계는 되돌린다")
     void rollsBackLoser() {
         fixture.approve("P1", 1000);
         fixture.approve("P2", 1000);

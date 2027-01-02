@@ -272,7 +272,7 @@ billing이 발급하는 번호(구매 주문, 이용권, 환불 시도, 미납, 
 | `status` | PROCESSING | 탈퇴 처리 중 | 0.3 |
 | `status` | CANCELED | 탈퇴 취소. 취소가 먼저 온 경우도 이 값으로 먼저 넣어 늦은 잠금을 막음 | 0.3, F-BIL-20 1단계 |
 | `status` | CONFIRMED | 탈퇴 확정. 새 구매와 대여를 계속 막음 | 0.3, R-BIL-05 |
-| `status` | REPLACED | 접수 시각이 더 늦은 새 요청이 와서 끝남. 새 요청이 거절돼도 이 값으로 닫음. 화면에는 탈퇴 취소와 같게 보임 | F-BIL-13 E2, D-BIL-63 |
+| `status` | REPLACED | 접수 시각이 더 늦은 새 요청이 와서 끝남. 새 요청이 거절돼도 이 값으로 닫음. 화면에는 탈퇴 취소와 같게 보임 | 0.3, F-BIL-13 E2, D-BIL-63 |
 
 ### 3.3 purchase_order
 

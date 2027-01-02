@@ -501,7 +501,7 @@ Authorization: Bearer <access-token>
 - 부르는 서비스는 `X-Internal-Service`와 `X-Internal-Token`을 넣습니다(공통 규격 3장). 인증이 없거나 틀리면 401 `PAY_INTERNAL_AUTH_REQUIRED`, 그 API에 허용되지 않은 서비스면 403 `PAY_INTERNAL_FORBIDDEN`으로 거절합니다. 아래 표에는 이 두 오류를 다시 적지 않습니다.
 - payment는 이 요청들 안에서 다른 서비스를 부르지 않습니다. 환불의 카드 취소도 응답한 뒤 별도 작업에서 합니다(부록 B.5).
 - 변경 API(API-PAY-07·08)는 `Idempotency-Key` 헤더를 쓰지 않고 본문의 업무 번호로 중복을 막습니다. 유일 제약 `uq_payment_source`, `uq_refund_reason`이 지키므로 키 보관 기간이 지난 재요청에도 한 건만 남습니다(ERD 5장, 공통 규격 3장 4번의 예외). 같은 번호의 재요청에는 처음 결과가 아니라 **그 건의 현재 상태**를 돌려줍니다. billing은 응답을 잃었거나 결과를 확인할 때 같은 번호와 같은 입력으로 다시 부릅니다(Billing D-BIL-04·24).
-- 기존 서비스 결제 저장(API-PAY-15)은 공통 규격 3.2대로 `Idempotency-Key` 헤더를 받습니다. 값은 본문의 반영 요청 번호와 같아야 합니다. 저장한 건은 바뀌지 않으므로 재요청에는 처음 결과를 답합니다. 지역 서비스가 부르므로 `X-Tenant-ID`도 받습니다.
+- 기존 서비스 결제 저장(API-PAY-15)은 공통 규격 3.2대로 `Idempotency-Key` 헤더를 받습니다. 값은 본문의 반영 요청 번호와 같아야 합니다. 저장한 건은 바뀌지 않으므로 재요청에는 처음 결과를 답합니다. 지역 서비스가 부르므로 `X-Tenant-ID`도 받습니다. 지역 서비스의 내부 토큰은 이 지자체 번호로 찾으므로, integration이 API-PAY-15·16을 부르면서 번호를 빠뜨리거나 형식을 틀리면 401 `PAY_INTERNAL_AUTH_REQUIRED`입니다.
 - 조회 API(API-PAY-09~14)는 지자체 하나씩 묻습니다. 한 지자체의 응답이 늦거나 실패해도 다른 지자체의 대사는 진행됩니다(D-PAY-15).
 
 <a id="api-pay-07" name="api-pay-07"></a>
@@ -1071,7 +1071,7 @@ mileage는 거절을 409의 오류 코드로 답합니다. payment는 어느 경
 |---|---|---|---|---|---|
 | header | X-Internal-Service | string | Y | 호출자 | `integration` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
-| header | X-Tenant-ID | string | Y | 호출한 지역의 지자체 번호 | 숫자 3자리 |
+| header | X-Tenant-ID | string | Y | 호출한 지역의 지자체 번호 | 숫자 3자리. 빠뜨리면 401 |
 | header | Idempotency-Key | string | Y | 반영 요청 번호 | 본문의 `reflectRequestId`와 같음 |
 | body | reflectRequestId | string | Y | 반영 요청 번호 | integration이 발급, UUIDv7 |
 | body | userId | string | Y | 모두타 회원 번호 | 40자 이하 |
@@ -1197,7 +1197,7 @@ Content-Type: application/json
 |---|---|---|---|---|---|
 | header | X-Internal-Service | string | Y | 호출자 | `integration`, `tenant` |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
-| header | X-Tenant-ID | string | Y | 확인할 지자체 번호. integration은 자기 지역, tenant는 원래 지자체 번호(철거 뒤에도 같음) | 숫자 3자리. tenant가 빠뜨리면 400 |
+| header | X-Tenant-ID | string | Y | 확인할 지자체 번호. integration은 자기 지역, tenant는 원래 지자체 번호(철거 뒤에도 같음) | 숫자 3자리. integration이 빠뜨리면 401, tenant가 빠뜨리면 400 |
 | body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음 |
 | body | reflectRequestIds | string[] | Y | 반영 요청 번호 목록 | 1~100개(안), 중복 없음 |
 

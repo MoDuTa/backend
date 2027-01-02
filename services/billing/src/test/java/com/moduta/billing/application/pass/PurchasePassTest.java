@@ -317,6 +317,33 @@ class PurchasePassTest {
     }
 
     @Test
+    @DisplayName(
+            "F-BIL-02 E1·E4 D-BIL-71 막는 사유가 여럿이면 탈퇴, 미납, 보유 이용권, 결제 대기 주문, 없는 상품, 변경 순서, 판매 중지, 지자체 순서로 처음 걸린 하나만 답한다")
+    void answersFirstBlockReason() {
+        fixture.addTenant("002", "PAUSED");
+        fixture.addPolicy("002", 13, 30_000, true);
+        rejected(command("K1", 13).tenantId("002"), BillingErrorCode.BIL_TENANT_NOT_PURCHASABLE);
+
+        fixture.addPolicy("002", 14, 30_000, false);
+        rejected(command("K1", 14).tenantId("002"), BillingErrorCode.BIL_PRODUCT_NOT_AVAILABLE);
+        PurchasePassCommand staleTerms = command("K1", 13).tenantId("002").build();
+        assertThat(purchasePass.execute(staleTerms).getResult()).isEqualTo("TERMS_CHANGED");
+        rejected(command("K1", 13).tenantId("002").productId("NONE"), BillingErrorCode.BIL_PRODUCT_NOT_AVAILABLE);
+
+        fixture.addPendingOrder("O1", "U1", "002", "PAY-1", false);
+        rejected(command("K1", 13).tenantId("002"), BillingErrorCode.BIL_ORDER_PENDING);
+
+        fixture.addPass("P1", "U1", "002");
+        rejected(command("K1", 13).tenantId("002"), BillingErrorCode.BIL_PASS_ALREADY_OWNED);
+
+        fixture.addArrears("A1", "U1", "001", 1_500);
+        rejected(command("K1", 13).tenantId("002"), BillingErrorCode.BIL_ARREARS_RESTRICTED);
+
+        fixture.addWithdrawalLock("U1", "W1", "PROCESSING");
+        rejected(command("K1", 13).tenantId("002"), BillingErrorCode.BIL_WITHDRAWAL_IN_PROGRESS);
+    }
+
+    @Test
     @DisplayName("F-BIL-02 E2 결제 생성이 거절되면 주문을 취소해 사유를 답하고, 새 요청으로 다시 살 수 있다")
     void cancelsRejectedOrder() {
         answer(call -> new PaymentPort.Rejected());

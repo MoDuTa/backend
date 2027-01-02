@@ -586,7 +586,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_beacon_value` | `status IN ('INSTALLED','REMOVED') AND (status = 'REMOVED') = (removed_at IS NOT NULL) AND station_version >= 1 AND left(beacon_id, 4) = tenant_id \|\| '-' AND left(station_id, 3) = tenant_id` | 설치 상태와 철거 시각이 맞음. 비콘 번호와 설치 대여소가 같은 지자체 | D-SIM-07, Station ERD 3.5 |
 | INDEX | `ix_beacon_station` | `(station_id, beacon_id) WHERE status = 'INSTALLED'` | 대여소에 설치된 비콘 읽기(S2 2단계). 식별번호가 작은 순 | S2 |
 
-대여소 버전이 오를 때 목록에 있는 번호는 `INSERT … ON CONFLICT (beacon_id) DO UPDATE … WHERE virtual_beacon.station_version < EXCLUDED.station_version`으로 넣고, 그 대여소의 설치 행 중 목록에 없는 번호는 `REMOVED`로 바꿉니다. station은 철거한 번호를 다시 쓰지 않으므로 철거된 행이 다시 설치로 돌아오지 않습니다(Station ERD 3.5).
+대여소 버전이 오를 때 목록에 있는 번호는 `INSERT … ON CONFLICT (beacon_id) DO UPDATE … WHERE virtual_beacon.station_version < EXCLUDED.station_version`으로 넣고, 그 대여소의 설치 행 중 목록에 없는 번호는 `REMOVED`로 바꿉니다. station은 철거한 번호를 다시 쓰지 않으므로 보통은 철거된 행이 다시 설치로 돌아오지 않습니다(Station ERD 3.5). 그래도 철거된 번호가 저장된 것보다 높은 대여소 버전의 목록에 오면 원본인 station을 따라 설치로 되돌립니다.
 
 모의 수신 세기는 저장하지 않습니다. 모든 가상 비콘이 같은 세기와 같은 인식 시각이라, 대표 비콘은 식별번호가 가장 작은 것이 됩니다(S2 3단계). 꺼짐 재현이 켜진 비콘은 `anomaly_setting`에서 걸러 냅니다.
 
@@ -614,13 +614,13 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 | CHECK | `ck_sync_source` | `source IN ('BIKE','STATION') AND fail_count >= 0` | 원본 두 가지만 | F-SIM-11 5단계 |
 | INDEX | `ix_sync_due` | `(next_sync_at)` | 대조할 때가 된 지자체 찾기 | F-SIM-11 5단계 |
 
-그 지자체의 이벤트를 처음 받을 때 `INSERT … ON CONFLICT DO NOTHING`으로 두 행을 만듭니다. 지자체 목록을 따로 받지 않습니다.
+1분마다 대조할 때가 된 행을 찾기 전에, 배포 설정의 지자체마다 `INSERT … ON CONFLICT DO NOTHING`으로 두 행을 만듭니다. 이미 있는 행은 바꾸지 않습니다. 처음 `next_sync_at`은 만드는 때 뒤의 첫 대조 시각입니다. 이벤트를 한 번도 받지 못한 지자체도 대조하기 위해서입니다(D-SIM-45).
 
 **pod 2개.** `UPDATE … SET next_sync_at = 다음 날 시각 WHERE tenant_id = ? AND source = ? AND next_sync_at = 읽은 값`이 1행인 pod만 대조합니다. 응답이 없거나 받은 값을 반영하지 못하면 `next_sync_at`을 1시간 뒤로, `fail_count`를 1 올립니다(F-SIM-11 E4). 대조가 두 번 돌아도 버전 비교라 결과가 같습니다.
 
 **시각(안).** 시작 시각에 지자체 번호를 60으로 나눈 나머지만큼 분을 더합니다(`001`은 02:01). 시작 시각은 한국 시각이고 설정 `moduta.simulator.copy-sync.start-time`(기본 `02:00`)으로 바꿉니다. 바꾼 값은 다음 시각을 새로 정할 때부터 쓰므로, 이미 정해진 `next_sync_at`은 한 번 그대로 지나갑니다. 1분마다 `ix_sync_due`로 때가 된 행을 찾으므로, 시작 시각에 꺼져 있던 환경은 켜진 뒤 바로 대조합니다. 받은 상세는 자전거나 대여소 한 건마다 한 트랜잭션으로 반영합니다.
 
-**대상.** 배포 설정 `moduta.tenants`에 있는 지자체의 행만 찾습니다. 지자체를 철거해 목록에서 빼면 행은 그대로 남고 bike와 station을 더 부르지 않습니다. 다시 넣으면 `next_sync_at`이 이미 지났으므로 바로 대조합니다.
+**대상.** 배포 설정 `moduta.tenants`에 있는 지자체의 행만 만들고 찾습니다. 지자체를 철거해 목록에서 빼면 행은 그대로 남고 bike와 station을 더 부르지 않습니다. 다시 넣으면 `next_sync_at`이 이미 지났으므로 바로 대조합니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -760,7 +760,7 @@ Redis를 쓰지 않습니다. 10초짜리 단말 난수도 두 pod가 함께 봐
 
 `visible_at`과 비교하는 시각은 이 트랜잭션에서 같은 환불 번호의 행이 있는지 찾은 다음에 한 번 읽고, `processed_at`에도 같은 값을 씁니다(3.15 판정하는 시각). 먼저 읽으면 그 사이에 다른 pod가 취소한 늦은 승인을 아직 보이지 않는 것으로 보아, 취소됨으로 답하면서 취소 누계를 비울 수 있습니다.
 
-이 행은 `INSERT … ON CONFLICT (refund_id) DO NOTHING`으로 넣습니다. 같은 환불 번호가 동시에 오면 늦은 쪽은 0행이므로 트랜잭션 전체(누계 갱신 포함)를 되돌리고, 새 트랜잭션에서 처음 결과와 시각을 다시 읽어 답합니다(처음과 내용이 같고 `is_responded = false`면 다시 답하지 않음, D-SIM-36). 취소 누계는 이 테이블에 저장하지 않고 `mock_payment.canceled_total`의 지금 값으로 답합니다. 원 결제 행이 없거나 늦은 승인 카드의 `visible_at`이 아직 지나지 않았으면 비웁니다(D-SIM-34). 취소액이나 결제 번호가 처음과 다르면 거절하고 처음 기록을 그대로 둡니다(안, 승인의 F-SIM-12 E3과 같게).
+이 행은 `INSERT … ON CONFLICT (refund_id) DO NOTHING`으로 넣습니다. 같은 환불 번호가 동시에 오면 늦은 쪽은 0행이므로 트랜잭션 전체(누계 갱신 포함)를 되돌리고, 새 트랜잭션에서 처음 결과와 시각을 다시 읽어 답합니다(처음과 내용이 같고 `is_responded = false`면 다시 답하지 않음, D-SIM-36). 취소 누계는 이 테이블에 저장하지 않고 `mock_payment.canceled_total`의 지금 값으로 답합니다. 원 결제 행이 없거나 늦은 승인 카드의 `visible_at`이 아직 지나지 않았으면 비웁니다(D-SIM-34). 취소액이나 결제 번호가 처음과 다르면 거절하고 처음 기록을 그대로 둡니다(F-SIM-12 E4, D-SIM-46).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|

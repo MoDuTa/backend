@@ -57,11 +57,17 @@ public class ReconcileCopies {
     /**
      * 배포 설정에 있고 대조할 때가 된 지자체를 모두 대조한다. 한 지자체가 실패해도 나머지를 계속한다. 철거해 설정에서 뺀 지자체는 부르지 않는다.
      *
+     * <p>대조 기록을 이벤트와 상관없이 여기서 만든다. 첫 이벤트부터 놓친 지자체도 대조로 복구하기 위해서다(D-SIM-45).
+     *
      * @return 이번에 맡은 대조의 수
      */
     public int execute() {
+        OffsetDateTime checkedAt = now();
+        deployment
+                .tenants()
+                .forEach(tenantId -> syncs.createIfAbsent(tenantId, schedule.nextAfter(checkedAt, tenantId)));
         int claimed = 0;
-        for (CopySync sync : syncs.findDue(deployment.tenants(), now())) {
+        for (CopySync sync : syncs.findDue(deployment.tenants(), checkedAt)) {
             if (syncs.claimIfDue(sync, schedule.nextAfter(now(), sync.tenantId())) == 0) {
                 continue;
             }
