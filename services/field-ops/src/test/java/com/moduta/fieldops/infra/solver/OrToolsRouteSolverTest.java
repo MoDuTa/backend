@@ -565,4 +565,48 @@ class OrToolsRouteSolverTest {
                 .isEqualTo(4);
         assertThat(s4.routes()).allSatisfy(r -> assertThat(r.selectedNodes()).hasSize(2));
     }
+
+    @Test
+    @DisplayName("F-FOP-09 명세 배차 예시(S1~S4): 기사 2명(정상4·고장7 / 빈 트럭)이 S1(+13 분할)·S2(0대 긴급 -4)·S3(-5)·S4(고장2)를 분담한다")
+    void verifiesSpecDispatchExampleS1ToS4WithTwoDrivers() {
+        // A센터(37.5, 127.0): 기사1(정상 4·고장 7, S2 인근), 기사2(빈 트럭 0, S1 인근)
+        var s2Loc = new Coordinate(37.501, 127.0); // A센터 바로 옆 S2(0대 완전 고갈 -4대, 1순위)
+        var s1Loc = new Coordinate(37.495, 127.0); // S1(+13대 -> [5,5,3], 3순위)
+        var s3Loc = new Coordinate(37.493, 127.0); // S3(-5대 부족, 3순위)
+        var s4Loc = new Coordinate(37.491, 127.0); // S4(고장 2대 회수, 2순위)
+
+        var driver1 = new DriverState("driver-1", DEPOT, 4, 7, 7200, null, false, Set.of(), null);
+        var driver2 = new DriverState("driver-2", s1Loc, 0, 0, 7200, null, false, Set.of(), null);
+
+        var tasks = List.of(
+                TaskNode.of("s1-1", "S1", s1Loc, TaskWorkType.NORMAL_COLLECT, 5, 3, false),
+                TaskNode.of("s1-2", "S1", s1Loc, TaskWorkType.NORMAL_COLLECT, 5, 3, false),
+                TaskNode.of("s1-3", "S1", s1Loc, TaskWorkType.NORMAL_COLLECT, 3, 3, false),
+                TaskNode.of("s2-1", "S2", s2Loc, TaskWorkType.NORMAL_DEPLOY, 4, 1, false),
+                TaskNode.of("s3-1", "S3", s3Loc, TaskWorkType.NORMAL_DEPLOY, 5, 3, false),
+                TaskNode.of("s4-1", "S4", s4Loc, TaskWorkType.BROKEN_RECOVER, 2, 2, false));
+
+        var result = opsSolver()
+                .solve(new RouteSolveRequest("A", DEPOT, NOW, SolveMode.FULL, List.of(driver1, driver2), tasks));
+        assertThat(result.status()).isEqualTo(SolveStatus.OK);
+        assertThat(result.unassigned()).isEmpty();
+
+        DriverRoute r1 = result.routes().get(0);
+        DriverRoute r2 = result.routes().get(1);
+        // 기사1은 정상 4대를 실고 있어 바로 옆 S2(1순위 긴급 배치 4대)를 최우선 해소
+        assertThat(r1.selectedNodes()).extracting(TaskNode::stationId).contains("S2");
+        assertThat(r1.selectedNodes().getFirst().stationId()).isEqualTo("S2");
+        // 기사2는 S1(5+5+3=13대)을 1개 방문지로 묶어 수거하고 S3·S4를 처리
+        assertThat(
+                        r2.visits().stream()
+                                .filter(v -> "S1".equals(v.stationId()))
+                                .findFirst()
+                                .orElseThrow()
+                                .tasks()
+                                .stream()
+                                .mapToInt(PlannedTask::quantity)
+                                .sum())
+                .isEqualTo(13);
+        assertThat(r2.selectedNodes()).extracting(TaskNode::stationId).contains("S1", "S3", "S4");
+    }
 }
