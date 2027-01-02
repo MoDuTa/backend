@@ -16,6 +16,8 @@ import com.moduta.account.domain.AccountError;
 import com.moduta.account.domain.SessionState;
 import com.moduta.account.domain.SessionStore;
 import com.nimbusds.jwt.SignedJWT;
+import java.sql.Timestamp;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -267,9 +269,9 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
 
     @Test
     @DisplayName("F-ACC-03 로그인 E4 만료된 임시 비밀번호로 세션을 발급하지 않는다")
-    void expired() throws Exception {
-        jdbc.sql("UPDATE account SET is_change_required=true,temporary_expires_at=now() WHERE account_id=?")
-                .param(driver)
+    void expired(@Autowired Clock clock) throws Exception {
+        jdbc.sql("UPDATE account SET is_change_required=true,temporary_expires_at=? WHERE account_id=?")
+                .params(Timestamp.from(clock.instant().minusSeconds(60)), driver)
                 .update();
         login(LOGIN, password)
                 .andExpect(status().isForbidden())
@@ -366,7 +368,7 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
 
     @Test
     @DisplayName("F-ACC-07 비밀번호 변경 E1·E2·E3 현재 비밀번호 오류, 같은 값, 로그인 후 만료 시 제한 세션을 유지한다")
-    void rejectChange() throws Exception {
+    void rejectChange(@Autowired Clock clock) throws Exception {
         temporaryPassword();
         var limited = actor(data(login(LOGIN, password)));
         String next = "New1!" + password;
@@ -378,8 +380,8 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value("ACC_PASSWORD_SAME"));
         }
-        jdbc.sql("UPDATE account SET temporary_expires_at=now() WHERE account_id=?")
-                .param(driver)
+        jdbc.sql("UPDATE account SET temporary_expires_at=? WHERE account_id=?")
+                .params(Timestamp.from(clock.instant().minusSeconds(60)), driver)
                 .update();
         change(limited, password, next)
                 .andExpect(status().isForbidden())
@@ -474,19 +476,23 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
     @ParameterizedTest(name = "임시 비밀번호 만료={0}")
     @ValueSource(booleans = {true, false})
     @DisplayName("F-ACC-07 E3·E5 준비 거절 뒤 임시 비밀번호가 만료되거나 자격이 바뀌면 다시 준비하지 않는다")
-    void rejectInvalidFirstChange(boolean expired) throws Exception {
+    void rejectInvalidFirstChange(boolean expired, @Autowired Clock clock) throws Exception {
         temporaryPassword();
         var limited = actor(data(login(LOGIN, password)));
         var original = passwordHash();
         clearInvocations(replica);
         doAnswer(invocation -> {
                     recoverMarker(limited, invocation.getArgument(1, Long.class));
-                    jdbc.sql(
-                                    expired
-                                            ? "UPDATE account SET temporary_expires_at=now() WHERE account_id=?"
-                                            : "UPDATE account SET credential_version=credential_version+1 WHERE account_id=?")
-                            .param(driver)
-                            .update();
+                    if (expired) {
+                        // DB와 JVM의 시각 차이에 관계없이 재조회 시 이미 만료되도록 한다.
+                        jdbc.sql("UPDATE account SET temporary_expires_at=? WHERE account_id=?")
+                                .params(Timestamp.from(clock.instant().minusSeconds(60)), driver)
+                                .update();
+                    } else {
+                        jdbc.sql("UPDATE account SET credential_version=credential_version+1 WHERE account_id=?")
+                                .param(driver)
+                                .update();
+                    }
                     return invocation.callRealMethod();
                 })
                 .when(replica)
