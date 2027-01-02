@@ -433,7 +433,7 @@ station은 비콘이 설치된 운영 대여소 수와 그중 [대여 가능 자
 | 인프라 → F-TNT-17 | [Kafka](#tnt-kafka)로 배포 결과(EV-INF-01)와 장애 해소 통지를 따로 받음 | 어느 쪽이 먼저 와도 같은 작업의 실패·해소가 모두 확인되면 한 번만 재배포한다. 결과 전달만 실패하면 기존 작업 결과만 재전송한다 | ☑ |
 | F-TNT-17 → notification | [중앙 MASTER](#tnt-central-roles)에게 발급 가능 [알림](#tnt-events-notifications) 요청(EV-TNT-05) | 배포 결과 유지, 상세에서 발급 가능 | ☑ |
 | F-TNT-19·12 → 인프라 | EV-TNT-07 중단 요청별 최초 결과 확인. 철거는 EV-TNT-06으로 요청하고 미회신 시 EV-TNT-08로 결과만 요청 | 중단과 철거를 구분하고 실제 결과만 기록 | 철거는 Tenant 모의 검증, 실연동 전 |
-| 인프라 → F-TNT-17·12 | 실행·재시도 전 [API-TNT-33 배포 유효성 확인](Tenant_API명세서.md#api-tnt-33), Gateway 검증·재검증 전 [API-TNT-35 Gateway 검증 상태 조회](Tenant_API명세서.md#api-tnt-35), 삭제 전 API-TNT-35와 [API-TNT-34 철거 승인 확인](Tenant_API명세서.md#api-tnt-34) 순서 | 불일치·무응답·오류·자체 차단 시 보류하고 매번 새로 조회 | Tenant 조회 구현, 실연동 전 |
+| 인프라 → F-TNT-17·12 | 실행·재시도 전 [API-TNT-33 배포 유효성 확인](Tenant_API명세서.md#api-tnt-33), Gateway 검증·재검증 전 [API-TNT-35 Gateway 검증 상태 조회](Tenant_API명세서.md#api-tnt-35), 삭제 전 API-TNT-35와 [API-TNT-34 철거 승인 확인](Tenant_API명세서.md#api-tnt-34) 순서 | 불일치·무응답·오류·자체 차단 시 보류하고 매번 새로 조회 | Tenant에서 세 조회 모두 구현 완료. 인프라 실연동 전(배포 유효성 확인 [#245](https://github.com/MoDuTa/backend/issues/245), 철거 승인 확인 [#262](https://github.com/MoDuTa/backend/issues/262), Gateway 검증 상태 조회 [#474](https://github.com/MoDuTa/backend/issues/474)) |
 
 ---
 
