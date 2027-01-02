@@ -74,6 +74,71 @@ MODUTA_AI_BASE_URL=<AI 서버 주소> MODUTA_AI_TOKEN=<AI 전용 토큰> ./gradl
 
 호출마다의 결과는 그 지자체 스키마의 `refresh_call`에, 보류한 대여소와 사유는 `refresh_hold`에 남는다.
 
+## AI 서버 없이 시험할 때: 대역 서버
+
+AI 서버의 준비 상태 조회와 예측 API 셋을 정해 둔 값으로 대신 답한다. 503, 응답 지연, 보류처럼 실제 AI 서버로는 원하는 때에 만들 수 없는 응답을 케이스마다 만든다. 로컬에서만 쓰고 이 PC 안에서만 받는다.
+
+```bash
+python3 -B scripts/ai-station-csv/serve_ai_predictions.py
+```
+
+대여소 사본과 재고, 운행 현황은 위와 같이 준비하고, 다른 터미널에서 prediction을 이 서버로 띄운다. 토큰은 확인하지 않으므로 비워도 된다. 지자체 둘을 함께 띄워도 설정과 받은 요청은 지자체마다 따로다. 포트 8000을 쓰고 있으면 `--port`로 바꾸고 주소도 맞춘다.
+
+```bash
+MODUTA_AI_BASE_URL=http://127.0.0.1:8000 ./gradlew :services:prediction:bootRun
+```
+
+설정하지 않으면 공통 양식의 시험 데이터 '예측-AI정상응답'과 같은 값으로 답한다.
+
+- 재고 기준은 최소 5, 적정 10, 최대 18이고, 거치대가 그보다 적은 대여소는 거치대 수까지만 준다. 전체 목표는 요청에 담긴 지금 계획의 기준을 쓴다.
+- 트럭 목표는 재고가 최소보다 적은 대여소만 배치 8대(적정이 그보다 적으면 적정까지)이고 나머지는 작업 없음이다. 대여소-서울A(3대)와 대여소-서울B(12대)의 값이 여기서 나온다.
+- 전체 계획의 번호는 `plan-20270108-1000`처럼 날짜와 예측 기준 시각이다. prediction은 같은 센터의 같은 계획 번호를 두 번 저장하지 못한다. 한 번 저장한 번호를 설정으로 다시 주면 트럭 저장이 실패한다.
+- 요청의 재고가 비어 있는 대여소는 `INVENTORY_UNAVAILABLE`로 보류하고 재고 기준도 주지 않는다. 지금 계획에 없는 대여소의 전체 목표는 `PLAN_UNAVAILABLE`로 보류한다. 그 밖의 보류는 스스로 하지 않는다. 운행 현황이 없는 센터의 보류(`OPERATIONS_UNAVAILABLE`)도 설정으로 만든다.
+
+### 응답 바꾸기
+
+서버를 켜 둔 채 `/settings/{지자체 번호}`에 보낸다. 보낸 것이 설정의 전부라, 적지 않은 API는 정상으로 답하고 `{}`를 보내면 모두 정상으로 돌아간다. 모르는 항목은 400으로 거절하고 앞 설정을 그대로 둔다. `GET`으로 지금 설정을 본다.
+
+```bash
+curl -X PUT http://127.0.0.1:8000/settings/001 -d '{"mileage": {"status": 500}, "truck": {"delay": 40}}'
+```
+
+API는 `ready`(준비 상태 조회), `forecast`, `mileage`, `truck`이다. 값이 객체면 바꿀 때까지 계속 그렇게 답한다. 배열이면 요청마다 하나씩 차례로 쓰고, 다 쓰면 정상으로 답한다. prediction이 다시 시도한 요청도 하나로 센다.
+
+| 항목 | 뜻 |
+|---|---|
+| `status` | HTTP 상태. 없으면 200 |
+| `code` | 오류 코드. 없으면 상태에 맞는 값(500은 `INFERENCE_ERROR`, 503은 `BUNDLE_UNAVAILABLE`, 409는 `OUT_OF_ORDER` 등) |
+| `delay` | 답하기 전에 기다리는 초 |
+| `hold` | 보류할 대여소와 사유. `*`는 모든 대여소. 사유가 `""`이면 사유 없이 보류한다. 전체 계획의 재고 기준은 남는다 |
+| `stations` | 대여소의 행에서 바꿀 부분. `*`는 모든 대여소. 대여소에 `null`을 적으면 행을 빼고, 배열을 적으면 그 수만큼 행을 담는다 |
+| `body` | 본문에서 바꿀 부분. 형식이 틀린 응답을 만들 때 쓴다 |
+
+`stations`와 `body` 안에서 `null`을 적은 항목은 뺀다. `hold`와 `stations`는 `ready`와 오류 응답에는 쓰지 못한다. 요청에 없는 대여소를 적었으면 서버 화면에 알린다.
+
+| 만들 상황 | 설정 |
+|---|---|
+| 첫 시도만 500(TC-PRD-05-B06) | `{"mileage": [{"status": 500}]}` |
+| 한 회차는 두 번 모두 500, 다음 회차는 정상(E05) | `{"truck": [{"status": 500}, {"status": 500}]}` |
+| 08:30은 29초 뒤, 08:40은 두 번 모두 31초 뒤(B05) | `{"mileage": [{"delay": 29}, {"delay": 31}, {"delay": 31}]}` |
+| 묶음 버전 없음(E11) | `{"ready": {"status": 503}}` |
+| 준비 안 됨이지만 묶음 버전은 있음 | `{"ready": {"status": 503, "body": {"reason": null, "missing": ["mileage"], "bundleVersion": "bundle-001-01"}}}` |
+| 묶음 버전이 달라 거절 | `{"truck": {"status": 409, "code": "BUNDLE_MISMATCH"}}` |
+| 형식이 틀린 응답 | `{"forecast": {"body": {"bundleVersion": "other"}}}` |
+| 행 없음, 같은 행 두 번, 음수 금액(E07) | `{"mileage": {"stations": {"<B>": null, "<D>": [{}, {}], "<신규>": {"mileage": {"value": {"rentalMileage": -1}}}}}}` |
+| 목표는 모두 보류하고 재고 기준만(E12). 거치대가 15대 이상인 대여소에서 | `{"truck": [{"hold": {"*": "OPERATIONS_UNAVAILABLE"}, "stations": {"*": {"truckPlan": {"minInventory": 2, "targetInventory": 6, "maxInventory": 15}}}}]}` |
+
+### 받은 요청 보기
+
+`/requests/{지자체 번호}`가 API와 예측 기준 시각마다 받은 횟수(`counts`)와, 받은 순서대로의 시각과 본문(`requests`)을 준다. 형식이 틀려 거절한 요청도 남는다. 케이스를 시작하기 전에 `DELETE`로 비운다. 인증 토큰은 남기지 않는다.
+
+```bash
+curl 'http://127.0.0.1:8000/requests/001?api=truck'
+curl -X DELETE http://127.0.0.1:8000/requests/001
+```
+
+F-PRD-08 AI팀 자료 내보내기는 이 서버로 시험하지 않는다. 객체 보관처(S3)가 필요한데 로컬에는 두지 않는다. 1/8 로컬 통합 시험에서는 자동 테스트로 확인하고, 1/15 AWS 통합 시험에서 실제 버킷으로 실행한다.
+
 ## 테스트
 
 `fill_station_copy.py`의 테스트는 PostgreSQL과 Kafka 컨테이너를 띄우므로 Docker가 켜져 있어야 한다.
