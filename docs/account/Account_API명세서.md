@@ -5924,13 +5924,15 @@ field-ops는 `lastResumedStopRequestId`가 저장한 잠금 번호와 같을 때
 | businessId | string | Y | 업무 번호 |
 | params | object | Y | 문구에 필요한 값. 전화번호·이름·생년월일은 넣지 않음 |
 
-| alertType | 발행 시점·기능 | causeId | params |
-|---|---|---|---|
-| ACC_DRIVER_STOP_UNRESOLVED | F-ACC-25 배송기사 계정 중지 결과 재확인 E1(자동 확인 10회 뒤에도 미확정 또는 기사 미발견·요청 충돌) | 중지 요청 번호 | `tenantId`, `driverId`, `checkCount` |
-| ACC_WITHDRAWAL_UNRESOLVED | F-ACC-26 시민 탈퇴 결과 재확인 E1(자동 확인을 마쳐도 미확정) | 탈퇴 요청 번호 | `rentalLock`, `billingLock`, `checkCount` |
-| ACC_TENANT_FOLLOWUP_FAILED | F-ACC-23 지자체 상태 변경 반영 E2(운영 종료의 계정 처리를 자동으로 끝내지 못함) | `{지자체 번호}:{상태 변경 번호}` | `tenantId`, `changeNo`, `pendingCount` |
+| alertType | 발행 시점·기능 | causeId | 봉투 `tenantId` | params |
+|---|---|---|---|---|
+| ACC_DRIVER_STOP_UNRESOLVED | F-ACC-25 배송기사 계정 중지 결과 재확인 E1(자동 확인 10회 뒤에도 미확정 또는 기사 미발견·요청 충돌) | 중지 요청 번호 | 원 중지 요청의 지자체 번호 | `tenantId`(봉투와 같음), `driverId`, `checkCount` |
+| ACC_WITHDRAWAL_UNRESOLVED | F-ACC-26 시민 탈퇴 결과 재확인 E1(자동 확인을 마쳐도 미확정) | 탈퇴 요청 번호 | `null` | `rentalLock`, `billingLock`, `checkCount`. `tenantId` 필드 없음 |
+| ACC_TENANT_FOLLOWUP_FAILED | F-ACC-23 지자체 상태 변경 반영 E2(운영 종료의 계정 처리를 자동으로 끝내지 못함) | `{지자체 번호}:{상태 변경 번호}` | 후속 처리를 하는 지자체 번호 | `tenantId`(봉투와 같음), `changeNo`, `pendingCount` |
 
 ROOT 경보로 수동 확인 권한이 생기지 않는다. 수동 확인은 배정받은 account 운영 담당자가 한다(R-ACC-09).
+
+예를 들어 지자체 `002`의 기사 중지 미확정 경보와 종료 후속 처리 실패 경보는 봉투 `tenantId`와 본문 `params.tenantId`에 모두 `"002"`를 넣는다. 아래는 지자체와 무관한 시민 탈퇴 미확정 경보다.
 
 ```json
 {

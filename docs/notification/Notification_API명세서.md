@@ -1057,7 +1057,9 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 
 | 차이 | 어디 | notification의 처리 | 맞출 곳 |
 |---|---|---|---|
-| 지자체와 무관한 이벤트의 봉투 `tenantId`가 null | account EV-ACC-02(시민)·04·08, EV-COM-01 | `send_request.tenant_id`를 비움. 운영 경보의 중복 색인은 `coalesce(tenant_id, '000')`로 봄 | 없음 |
+| 지자체와 무관한 이벤트의 봉투 `tenantId`가 `null` | account EV-ACC-02(시민)·04·08 | `send_request.tenant_id`를 비움 | 없음 |
+| EV-COM-01 운영 경보의 봉투 `tenantId`가 `null` | [Account 4.10](../account/Account_API명세서.md#ev-com-01)에서 보내는 경보 중에는 `ACC_WITHDRAWAL_UNRESOLVED`만 해당(`params.tenantId` 필드 없음)<br>[Billing 4장](../billing/Billing_API명세서.md#4-보내는-이벤트)·[4.3](../billing/Billing_API명세서.md#ev-com-01)의 `BIL_USAGE_MARK_STALE`·`BIL_WITHDRAWAL_CONFLICT`<br>[Mileage 4.2](../mileage/Mileage_API명세서.md#ev-com-01)의 `MIL_NO_ANNUAL_BUDGET` | `send_request.tenant_id`를 비움. 운영 경보의 중복 색인은 `coalesce(tenant_id, '000')`로 봄 | 없음 |
+| 봉투 `tenantId`와 `params.tenantId`가 같음 | account EV-COM-01 중 `ACC_DRIVER_STOP_UNRESOLVED`·`ACC_TENANT_FOLLOWUP_FAILED` | 봉투의 지자체 번호를 `send_request.tenant_id`에 저장 | 없음 |
 | `alertType`에 서비스 접두어가 없음(`RETURN_DONE` 등 11개) | rental EV-RNT-07 | 발신 서비스와 함께 보므로 그대로 받음 | 없음(이름만 다름) |
 | 원인 번호가 UUIDv7이 아니라 업무값을 이은 문자열 | rental, billing, mileage, payment, field-ops, report(EV-RPT-02) | `cause_id`가 `text`라 그대로 받음. 길이는 200자 이하로 받음(안) | 없음 |
 | 전달 수단을 발행자가 지정(`params.channel` `INBOX`·`INBOX_PUSH`) | EV-RPT-04 | 그 값대로 전달(D-RPT-15) | 없음 |
@@ -1170,6 +1172,7 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | [Policy 4.5](../policy/Policy_API명세서.md#ev-com-01) | policy | `central.policy.ops-alert-requested` | POL_NOTICE_UNCONFIRMED, POL_TERMINATION_STALLED, POL_RECOVERY_IMPOSSIBLE | 공지 요청의 변경 번호(`change_id`), `termination:{지자체 번호}:{현재 적용 번호}`, `recovery:{지자체 번호}:{현재 적용 번호}` | URGENT · 24시간(안) |
 
 - 경보 종류는 11개 문서에 총 44종이다. notification은 발행자별 종류와 필수값을 확인하고 `alertType`, `businessId`, 허용된 `params` 항목만 운영 경보에 남긴다. 개인정보는 발행자가 넣지 않는다.
+- account의 경보 종류별 지자체 번호는 [Account 4.10](../account/Account_API명세서.md#ev-com-01)을 따른다. [5.2의 대응 표](#52-발행자마다-다른-필드와-값의-대응)에 따라 기사 중지 미확정과 지자체 후속 처리 실패 경보는 지자체별로, 시민 탈퇴 미확정 경보는 지자체 구분 없이 중복을 판단한다.
 - Bike 4종은 `validUntil`을 `expires_at`에 그대로 기록한다. 최초 요청 시각은 `validUntil`에서 24시간을 뺀 값이다. 경보 조건 발생 시각인 `occurredAt`과 수신 시각을 기산점으로 쓰지 않는다. 모든 채널에서 발송 직전 `현재 시각 < validUntil`을 확인하며 재전송은 기한을 연장하지 않는다.
 - `TNT_NAME_CONFLICT_REPEATED`는 tenant가 정정본 반영 뒤 재발한 경우에만 요청한다. 이전 번호의 지연·중복은 발행 대상에서 제외하고 같은 지자체·정정 번호 경보는 한 번만 처리한다.
 - 기본 운영 채널 장애로 전달되지 않은 것이 확인되면 `priority`가 `URGENT`인 것만 보조 채널로 보낸다(안, D-NTF-44). prediction의 복구·자료 내보내기 실패 경보와 settlement의 7일 지난 보류 경보(`SET_UNCLOSED_OVERDUE`)만 `NORMAL`로 오고 나머지는 `URGENT`라서 그 셋을 뺀 경보가 보조 채널 대상이다(7장).
