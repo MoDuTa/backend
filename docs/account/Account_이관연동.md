@@ -40,8 +40,15 @@
 | 헤더 | `X-Internal-Service: integration`, 지역 `X-Internal-Token`, `X-Tenant-ID`, `X-Request-ID`, `Content-Type: application/json`. `Idempotency-Key` 없음 |
 | 묶음 | 등록 때의 `legacyOrgId`·`migrationRef`, 기간을 산정한 확정본의 `sourceVersion`·`finalId`, 직전 판의 `previousId`. 최초 종료 확정본은 마감 명단을, 이후에는 직전 검증 완료 확정본을 가리킨다 |
 | `members[]` | 기존 `accountRequestId`, `sourceSystemId`, `legacyMemberId`, 등록 때 보낸 경우만 `issueSeq`, 숫자 `retentionYears` |
+| [최초 판 근거](Account_API명세서.md#acc-retention-evidence)(안) | 일반 요청은 두 근거를 생략한다. `emptyRosterEvidence`와 `members[].correctionHistory`를 한 묶음에 함께 보내면 묶음 전체를 HTTP 400 `ACC_INVALID_REQUEST`로 거절한다 |
+| 빈 마감 명단 | 처음부터 검사 대상이 0명이라 사전 검사를 요청하지 않았고 첫 종료 확정본에서 새로 등록한 경우에만 묶음에 `emptyRosterEvidence`를 보낸다. 전원 종료·검사 실패·기록 누락은 해당하지 않는다 |
+| 마감 명단 정정 | 회원별 `correctionHistory`에 등록 판부터 직전 마감 정정판까지 순서대로 보낸다. 원본은 보존하고 검사 전에 교체한 중간 판만 전송 이력에서 제외하는 방안은 [협의 중](https://github.com/MoDuTa/backend/issues/571#issuecomment-8273419375)이다 |
 | `data.members[]` | 요청 번호·원천 참조와 `sourceVersion`·`finalId`·`previousId`·`retentionYears`가 일치하고 `result`가 `APPLIED` 또는 `UNCHANGED`면 수신 확인 완료 |
-| 실패 | 무응답·누락·`HELD`는 같은 내용으로 재확인한다. `REJECTED`는 `reason`을 확인한다. `PREVIOUS_MISMATCH`이면 누락된 판부터 순서대로 다시 보낸다. 이전 판으로 되돌리지 않는다. 수신 확인만으로 권리 자료를 전송하지 않는다 |
+| 무응답·회원별 응답 누락 | 해당 요청을 같은 내용으로 재확인한다. 직전 성공과 같은 판·값이면 `UNCHANGED`다 |
+| 검사 미완료 | 어느 판이든 `HELD / VERSION_NOT_READY`이면 해당 회원의 검사 기록을 확인한다. 검사가 끝나지 않았으면 완료 후 같은 판으로 재시도한다 |
+| 최초 판 근거 보완 | 첫 종료 확정본에서 `HELD / VERSION_NOT_READY`이면 빈 명단 또는 정정 이력의 증빙을, `HELD / PREVIOUS_MISMATCH`이면 등록 판과 이력의 직전 번호 연결을 확인한다. 근거를 보완한 뒤 같은 요청 번호·판·연수로 재시도한다 |
+| 선행 확정본 누락 | 이후 정정본에서 `HELD / PREVIOUS_MISMATCH`이면 검증 이력과 수신 확인 내역을 대조한다. 늦게 온 과거 판은 버리고 누락된 확정본부터 순서대로 다시 보낸다. 첫 확정본 D가 빠진 채 E가 먼저 도착했다면 D부터 보낸다 |
+| 그 밖의 결과 | `HELD / SOURCE_UNAVAILABLE`은 대조 근거나 키를 확인한 뒤 같은 판으로 재시도한다. `REJECTED`는 `reason`을 확인한다. 수신 확인만으로 권리 자료를 전송하지 않는다 |
 
 **정정 예시** · 마감 명단 `M1`에 등록한 건은 `migrationRef=M1`을 유지한다. 최초 종료 확정본은 `finalId=M2`·`previousId=M1`, 다음 정정은 `finalId=M3`·`previousId=M2`다. `M2`에서 추가 등록한 건은 `migrationRef=M2`다. 기간이 바뀌지 않은 대기·보류 건도 판마다 전달한다.
 
