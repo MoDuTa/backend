@@ -323,7 +323,7 @@ class NoticeIntegrationTest {
     }
 
     @Test
-    @DisplayName("API-NTF-11 F-NTF-05 A1 동시각 게시와 중간 삭제에도 누락·중복 없이 이동하고 조건 변경을 거절한다")
+    @DisplayName("API-NTF-11 F-NTF-05 A1 동시각 게시와 중간 삭제에도 누락·중복 없이 이동하고 커서 중복과 조건 변경을 거절한다")
     void cursor() throws Exception {
         var user = viewer(CITIZEN, "001");
         post(1, "GENERAL", "{\"roles\":[\"DRIVER\"]}");
@@ -350,6 +350,9 @@ class NoticeIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[*].noticeId", contains(id(22), id(21))))
                 .andExpect(jsonPath("$.page.nextCursor").value(nullValue()));
+        list(user, "?tenantId=001&cursor=" + cursor + "&cursor=" + cursor)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("NTF_INVALID_REQUEST"));
         for (String changed : List.of("tenantId=002", "tenantId=001&noticeType=GENERAL")) {
             list(user, "?" + changed + "&cursor=" + cursor)
                     .andExpect(status().isBadRequest())
