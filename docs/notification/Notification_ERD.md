@@ -561,6 +561,7 @@ D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-39
 | FK | `fk_send_request_notice` | `FOREIGN KEY (notice_id) REFERENCES notice (notice_id) ON DELETE RESTRICT` | 공지원인 · 삭제 제한 | D 18 · 관계 제안 |
 | CHECK | `ck_send_request_bike_ops` | `CHECK (source_service<>'BIKE' OR (target_type='OPS' AND tenant_id IS NOT NULL AND kind IN ('BIK_REPAIR_DELAY','BIK_INVALID_RELEASE','BIK_UNKNOWN_BIKE','BIK_BAD_INTAKE') AND priority='URGENT' AND expires_at IS NOT NULL AND expires_at=requested_at+interval '24 hours'))` | Bike 경보 4종의 운영 채널·긴급도·최초 기한 고정 | D 44 |
 | UNIQUE INDEX | `uq_send_request_notice` | `(notice_id,target_id) WHERE notice_id IS NOT NULL AND target_type='APP'` | 중요 공지 계정별 한 건 | R-NTF-03 · D 18 |
+| INDEX | `ix_send_request_notice_stop` | `(notice_id) WHERE notice_id IS NOT NULL` | 중요 공지 게시 종료 시 수신 형태와 관계없이 연결된 발송 요청 조회 | R-NTF-06 · F-NTF-05 A2 |
 | INDEX | `ix_send_request_target` | `(target_type,target_id,tenant_id,requested_at DESC)` | 역할·관할 또는 개인별 후보 | D 02 · 색인 제안 |
 | UNIQUE INDEX | `uq_send_request_app` | `(source_service,kind,cause_id,target_id,(CASE WHEN source_service IN ('RENTAL','REPORT','FIELD_OPS') THEN tenant_id ELSE '000' END)) WHERE target_type='APP'` | 앱 개인의 동일 원인 중복 제거 | R-NTF-03 · D 02 |
 | CHECK | `ck_send_request_app_scope` | `CHECK (target_type<>'APP' OR NOT (source_service IN ('RENTAL','REPORT','FIELD_OPS')) OR tenant_id IS NOT NULL)` | 지역 발신에 관할 필수. 중앙 원인 번호는 전역 대조 | D-NTF-49 |
@@ -579,6 +580,30 @@ D-NTF-01 · D-NTF-02 · D-NTF-18 · D-NTF-29 · D-NTF-31 · D-NTF-36 · D-NTF-39
 | priority | URGENT | 즉시 | F 03·05 · 저장 코드 제안 |
 | priority | NORMAL | 보통 | F 03·05 · 저장 코드 제안 |
 | priority | BULK | 대량 | F 03·05 · 저장 코드 제안 |
+
+#### 중요 공지 발송 중단 색인 생성 실패 시 확인
+
+`V202701021645`는 트랜잭션 밖에서 색인을 만든다. [동시 생성](https://www.postgresql.org/docs/16/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY)이 실패하면 무효 색인이 남을 수 있어 `IF NOT EXISTS` 뒤에 정의·상태·설명을 검사한다. 실패하면 배포를 멈추고 Job 로그와 아래 두 조회 결과를 함께 확인한다.
+
+```sql
+SELECT version, script, success
+FROM central_notification.flyway_schema_history
+WHERE version = '202701021645' OR NOT success
+ORDER BY installed_rank;
+
+SELECT c.oid, c.relkind, c.reloptions, c.reltablespace, pg_get_userbyid(c.relowner) AS owner,
+       i.indrelid::regclass AS target, i.indisvalid, i.indisready, i.indislive,
+       pg_get_indexdef(i.indexrelid) AS definition, obj_description(c.oid, 'pg_class') AS description
+FROM pg_class c
+LEFT JOIN pg_index i ON i.indexrelid = c.oid
+WHERE c.oid = to_regclass('central_notification.ix_send_request_notice_stop');
+```
+
+1. 5초 잠금 대기의 원인을 확인하고 먼저 해소한다. `send_request`에 쓰는 트랜잭션과 함께 같은 데이터베이스에서 다른 스키마의 테이블만 읽은 장기 트랜잭션도 확인한다. 동시 색인 생성은 두 번째 스캔을 마친 뒤 그 스캔 시작 전의 스냅샷을 아직 유지하는 트랜잭션을 기다린다(`pg_stat_progress_create_index.phase`가 `waiting for old snapshots`인 단계). 다른 Job이나 색인 생성이 진행 중이면 기다린다. 생성 중에도 `indisvalid=false`일 수 있다.
+2. 이 판이 이미 성공했거나 다른 실패 이력이 있거나 스크립트가 배포본과 다르면 멈춘다. 대상은 `central_notification.send_request`의 기본 옵션·기본 테이블스페이스를 쓰는 비유일 B-tree `(notice_id) WHERE notice_id IS NOT NULL`이다. 동명 객체의 소유자·종류·대상·정의가 다르거나 기존 설명이 [설계 SQL](Notification_ERD.sql)과 다르면 보존하고 담당자에게 알린다.
+3. 객체가 없으면 재시도 때 새로 만든다. 정의가 맞고 `indisvalid`·`indisready`·`indislive`가 모두 참이면 재사용하며 설명이 없을 때만 채운다. 이번 실패로 남은 동일 정의의 무효 색인만 별도 승인 후 OID·정의·상태를 다시 대조하고 트랜잭션 밖에서 `REINDEX INDEX CONCURRENTLY central_notification.ix_send_request_notice_stop`로 복구한다. 출처가 불분명하거나 복구 후 세 상태 중 하나라도 거짓이면 중단한다. 마이그레이션은 삭제나 재색인을 하지 않는다.
+4. 이 판의 실패 이력이 있으면 같은 배포본·스키마·마이그레이션 경로(`db/common`, `db/migration`)로 다른 실패나 누락, 체크섬 차이가 없는지 확인한다. 다른 불일치가 없을 때만 별도 승인 후 [Flyway repair](https://documentation.red-gate.com/flyway/reference/commands/repair)로 이력을 복구하고 해당 실패 이력만 제거됐는지 확인한다. 이 작업은 남은 색인을 정리하지 않는다.
+5. 실패 이력이 없고 이 판이 미적용이며 색인이 없거나 정상일 때만 Notification Flyway Job을 다시 실행한다. 위 조회로 해당 판의 성공, 색인 정의·설명, 세 상태 값이 모두 참인지 확인한다.
 
 ### 3.14 inbox_item
 

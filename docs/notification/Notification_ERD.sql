@@ -663,12 +663,14 @@ COMMENT ON INDEX ix_notice_board IS 'D 19 · 색인 제안 · 공지 목록, 14�
 CREATE INDEX ix_policy_receipt_latest ON policy_receipt (reservation_id,change_no DESC);
 COMMENT ON INDEX ix_policy_receipt_latest IS 'D 41 · 색인 제안 · 예약별 역순 차단';
 CREATE UNIQUE INDEX uq_send_request_notice ON send_request (notice_id,target_id) WHERE notice_id IS NOT NULL AND target_type='APP';
+CREATE INDEX ix_send_request_notice_stop ON send_request (notice_id) WHERE notice_id IS NOT NULL;
 CREATE INDEX ix_send_request_target ON send_request (target_type,target_id,tenant_id,requested_at DESC);
 CREATE UNIQUE INDEX uq_send_request_app ON send_request (source_service,kind,cause_id,target_id,(CASE WHEN source_service IN ('RENTAL','REPORT','FIELD_OPS') THEN tenant_id ELSE '000' END)) WHERE target_type='APP';
 CREATE UNIQUE INDEX uq_send_request_role ON send_request (source_service,kind,cause_id,target_id,coalesce(tenant_id,'000')) WHERE target_type='WEB_ROLE';
 CREATE UNIQUE INDEX uq_send_request_operator ON send_request (source_service,kind,business_ref,assignment_no,target_id) WHERE target_type='WEB_OPERATOR';
 CREATE UNIQUE INDEX uq_send_request_ops ON send_request (source_service,kind,cause_id,target_id,coalesce(tenant_id,'000')) WHERE target_type='OPS';
 COMMENT ON INDEX uq_send_request_notice IS 'R-NTF-03 · D 18 · 중요 공지 계정별 한 건';
+COMMENT ON INDEX ix_send_request_notice_stop IS 'R-NTF-06 · F-NTF-05 A2 · 중요 공지 게시 종료 시 수신 형태와 관계없이 연결된 발송 요청 조회';
 COMMENT ON INDEX ix_send_request_target IS 'D 02 · 색인 제안 · 역할·관할 또는 개인별 후보';
 COMMENT ON INDEX uq_send_request_app IS 'R-NTF-03 · D 02 · D-NTF-49 · 지역별 동일 원인 중복 제거';
 COMMENT ON INDEX uq_send_request_role IS 'R-NTF-03 · D 02 · 관할별 역할 알림 한 건';
