@@ -12,6 +12,7 @@ import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.common.web.testing.TrustedRequests;
 import com.moduta.policy.infra.client.TenantClient;
+import java.time.OffsetDateTime;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -68,8 +69,13 @@ class PolicyImportIntegrationTest {
     @MockitoBean
     TenantClient tenant;
 
+    private OffsetDateTime firstEffectiveAt;
+
     @BeforeEach
     void prepare() {
+        firstEffectiveAt = jdbc.sql("SELECT now()-interval '1 day'")
+                .query(OffsetDateTime.class)
+                .single();
         jdbc.sql("""
                 INSERT INTO tenant_snapshot(tenant_id,applied_no,latest_no,is_import_open)
                 VALUES ('001',2,5,true),('002',2,2,true)
@@ -151,7 +157,7 @@ class PolicyImportIntegrationTest {
     @Test
     @DisplayName("F-POL-18 기본 흐름 전체 초안만 보관하고 기존 정책·판매·배포·공지·동의는 유지한다")
     void draftOnly() throws Exception {
-        publish(FIRST, 1, null);
+        publish(FIRST, 1, null, firstEffectiveAt);
         var day = SOURCE.replace("ORG1", "ORG3")
                 .replace("[{\"month\":12,\"isClosed\":true}]", "[]")
                 .replace("\"issues\":[]", "\"issues\":[{\"issueKey\":\"DEC\",\"reason\":\"12월 휴무 상이\"}]");
@@ -376,19 +382,20 @@ class PolicyImportIntegrationTest {
     @Test
     @DisplayName("F-POL-18 확정 뒤 재전송에는 최초 PENDING을 반환하고 새 차수가 와도 확정 근거와 시행본은 남긴다")
     void replayAfterConfirmation() throws Exception {
-        publish(FIRST, 1, null);
+        publish(FIRST, 1, null, firstEffectiveAt);
         var request = body(3, SOURCE);
         accepted("a", request);
         new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-            publish(CONFIRMED, 2, FIRST);
+            var confirmedAt = firstEffectiveAt.plusHours(1);
+            publish(CONFIRMED, 2, FIRST, confirmedAt);
             jdbc.sql("""
                     UPDATE policy_import SET base_version_id=?,base_change_no=1,confirmed_by='admin',
-                        confirmed_at=now(),confirmed_version_id=?,reviews='[
+                        confirmed_at=?,confirmed_version_id=?,reviews='[
                             {"key":"REFUND","action":"CONFIRM","reason":"확인"},
                             {"key":"THEFT","action":"CONFIRM","reason":"확인"},
                             {"key":"LOSS","action":"CONFIRM","reason":"확인"}]'
                     WHERE tenant_id='001' AND source_revision=3
-                    """).params(FIRST, CONFIRMED).update();
+                    """).params(FIRST, confirmedAt, CONFIRMED).update();
         });
         accepted("a", request);
         accepted("b", request);
@@ -436,13 +443,13 @@ class PolicyImportIntegrationTest {
                 .andExpect(jsonPath("$.data.importStatus").value(state));
     }
 
-    private void publish(String version, int order, String previous) {
+    private void publish(String version, int order, String previous, OffsetDateTime effectiveAt) {
         jdbc.sql("""
                 INSERT INTO document_version(version_id,tenant_id,document_type,change_kind,body,summary,
                     effective_at,recorded_status,change_no,previous_version_id,registered_by)
-                VALUES (?,'001','LOCAL',?,'정책','시행',now(),'ACTIVE',?,?,'admin')
+                VALUES (?,'001','LOCAL',?,'정책','시행',?,'ACTIVE',?,?,'admin')
                 """)
-                .params(version, previous == null ? "INITIAL" : "GENERAL", order, previous)
+                .params(version, previous == null ? "INITIAL" : "GENERAL", effectiveAt, order, previous)
                 .update();
         jdbc.sql("""
                 INSERT INTO operating_rule(tenant_id,version_id,charge_unit_minutes,unit_fee,grace_minutes,refund_days,refund_type)

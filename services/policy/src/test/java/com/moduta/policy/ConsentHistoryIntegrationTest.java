@@ -80,7 +80,7 @@ class ConsentHistoryIntegrationTest {
                     effective_at,recorded_status,change_no)
                 VALUES (?,null,'TERMS','INITIAL','가입 약관','최초',now()-interval '2 days','ACTIVE',1),
                        (?,'001','LOCAL','INITIAL','가입 정책','최초',now()-interval '2 days','ACTIVE',1),
-                       ('other','002','LOCAL','INITIAL','재등록','최초',now(),'ACTIVE',1)
+                       ('other','002','LOCAL','INITIAL','재등록','최초',now()-interval '2 days','ACTIVE',1)
                 """).params(TERMS, LOCAL).update();
     }
 
@@ -89,6 +89,21 @@ class ConsentHistoryIntegrationTest {
                 INSERT INTO presentation(presentation_id,flow_type,flow_id,presented_at,expires_at)
                 VALUES (?,'PHONE',?,now(),now()+interval '30 minutes')
                 """).params(request, request).update();
+        return recordSignup(account, request);
+    }
+
+    // 제시 → 동의 → 새 정책 시행을 5분 간격으로 둔다. 동의 기록의 시각 조회 한 번만 대체한다.
+    private void presentBeforePolicyChange(String request) {
+        jdbc.sql("""
+                INSERT INTO presentation(presentation_id,flow_type,flow_id,presented_at,expires_at)
+                VALUES (?,'PHONE',?,now()-interval '15 minutes',now()+interval '15 minutes')
+                """).params(request, request).update();
+        var agreedAt = jdbc.sql("SELECT presented_at + interval '5 minutes' FROM presentation WHERE presentation_id=?")
+                .param(request);
+        doReturn(agreedAt).doCallRealMethod().when(jdbc).sql("SELECT clock_timestamp()");
+    }
+
+    private RecordConsent.Result recordSignup(String account, String request) {
         jdbc.sql("""
                 INSERT INTO presentation_item(presentation_id,version_id,tenant_id,item_code,is_required)
                 VALUES (?,?,null,'TERMS',true),(?,?,null,'OPTIONAL',false),(?,?,'001','LOCAL_POLICY',true)
@@ -112,10 +127,7 @@ class ConsentHistoryIntegrationTest {
     private RecordConsent.Result signupWithBothTenants() {
         jdbc.sql("UPDATE tenant_snapshot SET tenant_name='다른시' WHERE tenant_id='002'")
                 .update();
-        jdbc.sql("""
-                INSERT INTO presentation(presentation_id,flow_type,flow_id,presented_at,expires_at)
-                VALUES ('both','PHONE','both',now(),now()+interval '30 minutes')
-                """).update();
+        presentBeforePolicyChange("both");
         // 두 지역의 필수 항목이 같아도 선택이 섞이면 알 수 있도록 002에만 선택 항목을 둔다.
         jdbc.sql("""
                 INSERT INTO presentation_item(presentation_id,version_id,tenant_id,item_code,is_required)
@@ -139,14 +151,15 @@ class ConsentHistoryIntegrationTest {
                 INSERT INTO reservation_scope(reservation_id,tenant_id)
                 VALUES ('r1','001'),('r2','001'),('r3','002'),('r4','002')
                 """).update();
+        var effectiveAt = saved.agreedAt().atOffset(ZoneOffset.UTC).plusMinutes(5);
         jdbc.sql("""
                 INSERT INTO document_version(version_id,tenant_id,document_type,change_kind,body,summary,
                     effective_at,recorded_status,change_no,reservation_id)
-                VALUES (?,'001','LOCAL','GENERAL','현재 001','시행',now(),'ACTIVE',2,'r1'),
+                VALUES (?,'001','LOCAL','GENERAL','현재 001','시행',?,'ACTIVE',2,'r1'),
                        (?,'001','LOCAL','GENERAL','예정 001','예약',now()+interval '10 days','PLANNED',3,'r2'),
-                       ('current-002','002','LOCAL','GENERAL','현재 002','시행',now(),'ACTIVE',2,'r3'),
+                       ('current-002','002','LOCAL','GENERAL','현재 002','시행',?,'ACTIVE',2,'r3'),
                        ('plan-002','002','LOCAL','GENERAL','예정 002','예약',now()+interval '20 days','PLANNED',3,'r4')
-                """).params(CURRENT, FIRST).update();
+                """).params(CURRENT, effectiveAt, FIRST, effectiveAt).update();
         return saved;
     }
 
@@ -337,7 +350,9 @@ class ConsentHistoryIntegrationTest {
     @Test
     @DisplayName("F-POL-03 동의 후 시행된 버전과 유효한 예약 전체를 구분하고 취소와 동명 지자체 예약은 뺀다")
     void separatesPlansByTenantAndEffectiveTime() throws Exception {
-        signup("a", "a-1");
+        presentBeforePolicyChange("a-1");
+        var saved = recordSignup("a", "a-1");
+        var effectiveAt = saved.agreedAt().atOffset(ZoneOffset.UTC).plusMinutes(5);
         jdbc.sql("""
                 INSERT INTO reservation_scope(reservation_id,tenant_id)
                 VALUES ('r1','001'),('r2','001'),('r3','001'),('r4','001'),('r5','002')
@@ -345,12 +360,12 @@ class ConsentHistoryIntegrationTest {
         jdbc.sql("""
                 INSERT INTO document_version(version_id,tenant_id,document_type,change_kind,body,summary,
                     effective_at,recorded_status,change_no,reservation_id)
-                VALUES (?,'001','LOCAL','GENERAL','현재','시행',now(),'PLANNED',2,'r1'),
+                VALUES (?,'001','LOCAL','GENERAL','현재','시행',?,'PLANNED',2,'r1'),
                        (?,'001','LOCAL','GENERAL','나중','예약',now()+interval '30 days','PLANNED',3,'r2'),
                        (?,'001','LOCAL','GENERAL','먼저','예약',now()+interval '10 days','PLANNED',4,'r3'),
                        ('cancel','001','LOCAL','GENERAL','취소','예약',now()+interval '20 days','PLANNED',5,'r4'),
                        ('another','002','LOCAL','GENERAL','타 지역','예약',now()+interval '40 days','PLANNED',2,'r5')
-                """).params(CURRENT, LAST, FIRST).update();
+                """).params(CURRENT, effectiveAt, LAST, FIRST).update();
         jdbc.sql("""
                 UPDATE document_version SET recorded_status='CANCELLED',cancelled_at=now(),cancel_reason='철회'
                 WHERE version_id='cancel'
