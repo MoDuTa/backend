@@ -773,7 +773,7 @@ Content-Type: application/json
 ### 3.2 API-MIL-12 기존 서비스 마일리지 이관 저장
 
 - POST `/internal/mileage/migrations` · F-MIL-13 기존 서비스 마일리지 이관 저장 · 금액 정정(흐름 1·2) · D-MIL-26·27·36·42
-- 부르는 서비스는 원 지자체의 integration입니다(`X-Internal-Service: integration`, 지역은 `X-Tenant-ID`). 호출자의 지역과 `tenantId`가 다르면 거절합니다. 호출은 지자체 서비스 개시 뒤 회원 단위로 옵니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 개시 뒤 3년(보관 기한)에 걸쳐 흩어져 옵니다. 보관 기한 전에 첫 로그인을 마친 회원과 처음부터 정상 계정에 연결된 회원 것은 기한 뒤 30일(안) 안에도 올 수 있습니다(Integration D-ITG-50·51·58).
+- 부르는 서비스는 원 지자체의 integration입니다(`X-Internal-Service: integration`, 지역은 `X-Tenant-ID`). 호출자의 지역과 `tenantId`가 다르면 거절합니다. 호출은 account에서 회원 연결이 확정되고 지자체 서비스 개시·활성 조건을 충족하면 별도 첫 로그인 완료를 기다리지 않고 확정된 회원번호 단위로 오며, 개시 뒤 3년(보관 기한)에 걸쳐 흩어져 올 수 있습니다. 보관 기한 전에 회원 연결이 완료된 건은 기한 뒤 30일(안) 안에도 올 수 있습니다(Account F-ACC-29·30, Integration F-ITG-09·10, D-ITG-51·58·63).
 - 중복은 두 가지로 막습니다. 같은 반영 요청 번호(`requestId`), 그리고 다른 번호로 온 같은 기존 서비스 포인트 기록 `(legacyOrgId, sourceSystemId, walletId, walletSeq, walletUnit)`입니다. 지자체 번호는 중복 판단에 쓰지 않습니다(Integration R-ITG-05).
 - 환산은 1점 = 1P, 1P 미만 버림, 무기한(탈퇴 시에만 소멸)이고 `conversionRule`은 `V1`입니다. 1인 적립 한도와 지자체 월 예산은 적용하지 않습니다.
 - `walletUnit`은 mileage의 환산 기준표에 등록된 단위만 받습니다. 처음에는 `POINT`(1포인트 = 1P) 하나입니다. 대문자 코드 그대로 비교하고, 목록에 없으면 `MIL_MIGRATION_INPUT_INVALID`로 거절합니다. 다른 단위는 integration이 실자료에서 확인한 뒤 환산 비율과 함께 더합니다(D-MIL-46).
@@ -973,7 +973,7 @@ Content-Type: application/json
 - 읽기만 합니다. 아무것도 저장하지 않고 잔액을 바꾸지 않으며 저장·재심사를 시작하지 않습니다. 번호 목록을 본문으로 받으려고 POST를 씁니다. 회원 자료는 받지 않습니다.
 - 요청 종류 하나에 번호를 100개(안)까지 받습니다. 넘으면 호출자가 나눠 요청합니다. 최초 이관(반영 요청 번호)과 정정(정정 요청 번호)은 따로 묻습니다.
 - 응답은 요청한 번호마다 한 줄, 요청 순서입니다. 원 지자체가 다른 번호는 NOT_FOUND로 답합니다.
-- NOT_FOUND는 조회한 때에 저장된 것이 없다는 뜻입니다. 먼저 보낸 요청이 늦게 저장될 수 있으므로 integration은 그 건을 미이관으로 끝내지 않고 미확정으로 인계합니다(D-MIL-37). 첫 로그인 대기로 integration이 아직 보내지 않은 건도 mileage에는 기록이 없어 NOT_FOUND입니다. 보낸 건과 보내지 않은 건의 구분은 integration이 자기 기록으로 합니다(Integration D-ITG-50). 지자체 운영 종료로 integration이 ‘미전송 종료’로 닫고 파기한 건은 이관 요청 자체가 오지 않으며, 미확정 인계와 tenant의 철거 전 재조회 대상이 아니라 이 API로 묻지 않습니다(D-MIL-37·47).
+- NOT_FOUND는 조회한 때에 저장된 것이 없다는 뜻입니다. 먼저 보낸 요청이 늦게 저장될 수 있으므로 integration은 그 건을 미이관으로 끝내지 않고 미확정으로 인계합니다(D-MIL-37). 회원 연결 대기(`WAITING`·보류 등)로 integration이 아직 보내지 않은 건도 mileage에는 기록이 없어 NOT_FOUND입니다. 보낸 건과 보내지 않은 건의 구분은 integration이 자기 기록으로 합니다(Integration D-ITG-63). 지자체 운영 종료로 integration이 ‘미전송 종료’로 닫고 파기한 건은 이관 요청 자체가 오지 않으며, 미확정 인계와 tenant의 철거 전 재조회 대상이 아니라 이 API로 묻지 않습니다(D-MIL-37·47).
 - 무응답일 때: integration이 같은 조회를 다시 합니다. 답을 받지 못한 번호는 미확정으로 둡니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
