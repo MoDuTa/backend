@@ -172,7 +172,11 @@ from (values('a'),('b'),('c'),('d')) v(x)
     }
 
     private String prepareBeacon() {
-        prepare();
+        return prepareAsset("BEACON");
+    }
+
+    private String prepareAsset(String kind) {
+        prepare(kind);
         String id = assets.execute(manifest, prefix);
         jdbc.sql("update asset_submission set status='READY' where submission_id=?")
                 .param(id)
@@ -1108,16 +1112,20 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
     }
 
     private void prepare() {
+        prepare("BEACON");
+    }
+
+    private void prepare(String kind) {
+        prefix = "001/assets/" + kind.toLowerCase(java.util.Locale.ROOT) + "/SEOUL";
         jdbc.sql("""
  insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused)
- values('CFG','SEOUL','SYS','BEACON','V1','V1','001/assets/beacon/SEOUL',now()-interval '1 day',false)
- """).update();
+ values('CFG','SEOUL','SYS',?,'V1','V1',?,now()-interval '1 day',false)
+ """).params(kind, prefix).update();
         source = """
  {"data":{"tenantId":"001","operationStatus":"PAUSED","appliedNo":3,"latestChangeNo":3,"appliedAt":"2026-12-28T00:00:00Z","checkedAt":"2026-12-28T00:01:00Z","flags":{"isAssetRegistrationAllowed":true}}}
  """;
         org.mockito.Mockito.when(tenant.status("001")).thenReturn(json.readTree(source));
-        var file = new com.moduta.integration.application.ReceiveAssets.FileEntry(
-                "BEACON", "a.csv", 12, 1, "a".repeat(64));
+        var file = new com.moduta.integration.application.ReceiveAssets.FileEntry(kind, "a.csv", 12, 1, "a".repeat(64));
         manifest = new com.moduta.integration.application.ReceiveAssets.Manifest(
                 "001",
                 "CFG",
@@ -1125,12 +1133,11 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                 "SYS",
                 "V1",
                 "V1",
-                "BEACON",
+                kind,
                 "V1",
                 "B1",
                 java.time.OffsetDateTime.parse("2099-01-01T00:00:00Z"),
                 List.of(file));
-        prefix = "001/assets/beacon/SEOUL";
     }
 
     @Test
@@ -1606,7 +1613,7 @@ union all select 'x',stage_id,4,'revoked','{}'::jsonb,'FAILED',batch_id,0,now(),
                 "SYS",
                 "V1",
                 "V1",
-                "BEACON",
+                manifest.kind(),
                 "V2",
                 "B1",
                 manifest.expiresAt(),
@@ -2427,5 +2434,227 @@ select kind,'SEOUL','SYS',kind,'V1','V1','001/assets/dataset/SEOUL',now()-interv
                                     .single())
                             .bundle())
                     .isEqualTo("B1");
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 활성 전환 시 일반 반영만 미반영 건을 보내고 무응답 뒤 기존 작업 결과로 보충을 마친다")
+    void assetScheduleRecovery() {
+        var id = prepareBeacon();
+        var active = state("ACTIVE", 4, 4);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", active))
+                .when(tenant)
+                .status("001");
+        permission.apply(active);
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        when(station.send(anyString(), anyString(), anyString(), any())).thenThrow(new ResourceAccessException("lost"));
+        var schedule = new com.moduta.integration.infra.AssetApplySchedule(jdbc, applyAssets);
+        followups.execute();
+        org.mockito.Mockito.verifyNoInteractions(station);
+        schedule.execute();
+        assertThat(state(id)).isEqualTo("APPLYING");
+        assertThat(count("asset_submission where next_attempt_at>now()")).isOne();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+        step.set(1);
+        dueFill();
+        schedule.execute();
+        assertThat(state(id)).isEqualTo("APPLYING");
+        jdbc.sql("update asset_submission set next_attempt_at=now()").update();
+        dueFill();
+        schedule.execute();
+        assertThat(state(id)).isEqualTo("COMPLETE");
+        dueFill();
+        assertThat(count("tenant_followup where task='FILL_MISSING' and completed_at is not null"))
+                .isOne();
+        org.mockito.Mockito.verify(station).send(anyString(), anyString(), anyString(), any());
+    }
+
+    private void dueFill() {
+        jdbc.sql("update recovery_task set next_attempt_at=now() where step_code='FILL_MISSING' and status='WAITING'")
+                .update();
+        followups.execute();
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 준비 대조는 누락 자료를 기다리고 활성 보충은 완료 건을 다시 보내지 않는다")
+    void assetScopeReconciliation() {
+        var id = prepareBeacon();
+        var ready = state("READY", 4, 4);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", ready))
+                .when(tenant)
+                .status("001");
+        permission.apply(ready);
+        followups.execute();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+        var step = new java.util.concurrent.atomic.AtomicInteger();
+        replies(step);
+        when(station.send(anyString(), anyString(), anyString(), any())).thenThrow(new ResourceAccessException("lost"));
+        assertThatThrownBy(() -> tick(id)).isInstanceOf(ResourceAccessException.class);
+        step.set(1);
+        tick(id);
+        assertThat(state(id)).isEqualTo("COMPLETE");
+        jdbc.sql(
+                        "insert into source_config(config_id,legacy_org_id,source_system_id,data_kind,format_version,mapping_version,location_ref,valid_from,is_number_reused) values('M','SEOUL','SYS','MAPPING','V1','V1','001/assets/mapping/SEOUL',now()-interval '1 day',false)")
+                .update();
+        jdbc.sql("update recovery_task set next_attempt_at=now() where step_code='CHECK_ASSETS'")
+                .update();
+        followups.execute();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+        jdbc.sql("update source_config set valid_until=now() where config_id='M'")
+                .update();
+        jdbc.sql("update recovery_task set next_attempt_at=now() where step_code='CHECK_ASSETS'")
+                .update();
+        followups.execute();
+        assertThat(count("tenant_followup where task='CHECK_ASSETS' and completed_at is not null"))
+                .isOne();
+        var active = state("ACTIVE", 5, 5);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", active))
+                .when(tenant)
+                .status("001");
+        permission.apply(active);
+        followups.execute();
+        followups.execute();
+        assertThat(count("tenant_followup where task='FILL_MISSING' and completed_at is not null"))
+                .isOne();
+        org.mockito.Mockito.verify(station).send(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("F-ITG-05 대조 직전 적용 번호가 바뀌면 이전 활성 예약에서 등록을 보내지 않는다")
+    void assetActivationChanged() {
+        prepareBeacon();
+        var active = state("ACTIVE", 4, 4);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", active))
+                .when(tenant)
+                .status("001");
+        permission.apply(active);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", state("PAUSED", 5, 5)))
+                .when(tenant)
+                .status("001");
+        followups.execute();
+        org.mockito.Mockito.verifyNoInteractions(station);
+        assertThat(count("tenant_state where applied_no=5")).isOne();
+        assertThat(count("asset_batch")).isZero();
+        org.mockito.Mockito.verify(station, org.mockito.Mockito.never())
+                .send(anyString(), anyString(), anyString(), any());
+        dueFill();
+        assertThat(count("recovery_task where step_code='FILL_MISSING' and status='CLOSED'"))
+                .isOne();
+        assertThat(count("tenant_followup where task='FILL_MISSING' and completed_at is not null"))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ITG-06 타 지역 설정과 수동 보류는 활성 보충에서 제외한다")
+    void assetIneligible() {
+        prepareBeacon();
+        var active = state("ACTIVE", 4, 4);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", active))
+                .when(tenant)
+                .status("001");
+        permission.apply(active);
+        jdbc.sql("update source_config set location_ref='002/assets/beacon/SEOUL'")
+                .update();
+        followups.execute();
+        jdbc.sql("update source_config set location_ref='001/assets/beacon/SEOUL'")
+                .update();
+        jdbc.sql("update asset_submission set status='HELD',next_attempt_at=null")
+                .update();
+        dueFill();
+        org.mockito.Mockito.verifyNoInteractions(station, bike);
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+    }
+
+    @Test
+    @DisplayName("F-ITG-05·04 설정 만료 뒤에도 이전 판의 처리 중인 제출과 정정되지 않은 실패 행을 대조한다")
+    void assetCorrectionCoverage() {
+        String first = seedCorrection("BEACON");
+        var active = state("ACTIVE", 4, 4);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", active))
+                .when(tenant)
+                .status("001");
+        permission.apply(active);
+        followups.execute();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+        jdbc.sql("update asset_submission set status='HELD' where submission_id=?")
+                .param(first)
+                .update();
+        dueFill();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
+        jdbc.sql("update asset_row set source_key='001-B1',assigned_id='001-B1' where row_id='fixed'")
+                .update();
+        dueFill();
+        assertThat(count("tenant_followup where task='FILL_MISSING' and completed_at is not null"))
+                .isOne();
+        org.mockito.Mockito.verifyNoInteractions(station, bike);
+    }
+
+    private String seedCorrection(String kind) {
+        String first = prepareAsset(kind);
+        String second = assets.execute(correction(first, "R1"), prefix);
+        jdbc.sql("update asset_submission set status='APPLYING',job_id='job1' where submission_id=?")
+                .param(first)
+                .update();
+        jdbc.sql("update asset_submission set status='COMPLETE',job_id='job2' where submission_id=?")
+                .param(second)
+                .update();
+        jdbc.sql("update asset_stage set status='FINISHED',confirmed_rows=row_count")
+                .update();
+        jdbc.sql(
+                        "insert into asset_batch(batch_id,stage_id,batch_no,row_count,payload_hash,sent_at) select submission_id,stage_id,1,1,repeat('a',64),now() from asset_stage")
+                .update();
+        jdbc.sql(
+                        "update asset_row set status='FAILED',reason_code='STN_BEACON_UNAVAILABLE',result_seq=0,checked_at=now(),batch_id=?")
+                .param(first)
+                .update();
+        jdbc.sql("""
+          insert into asset_row(row_id,stage_id,batch_id,line_no,source_key,validated_data,status,assigned_id,result_seq,checked_at)
+          select 'fixed',stage_id,submission_id,2,'001-B2','{}','SUCCESS','001-B2',0,now() from asset_stage where submission_id=?
+        """).param(second).update();
+        jdbc.sql("update source_config set valid_until=now()").update();
+
+        return first;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "001-A,설치,false,1",
+        "001-B,설치,false,0",
+        "001-A,철거,false,0",
+        "001-A,설치,true,0"
+    })
+    @DisplayName("F-ITG-05 비콘 번호 변경은 같은 대여소의 단일 설치 정정에만 인정한다")
+    void assetMappingCorrection(String stationId, String action, boolean ambiguous, int completed) {
+        String first = seedCorrection("MAPPING");
+        jdbc.sql("update asset_submission set status='HELD' where submission_id=?")
+                .param(first)
+                .update();
+        jdbc.sql(
+                        "update asset_row set validated_data=jsonb_build_object('stationId','001-A','action','설치') where row_id='r'")
+                .update();
+        jdbc.sql(
+                        "update asset_row set validated_data=jsonb_build_object('stationId',?::text,'action',?::text) where row_id='fixed'")
+                .params(stationId, action)
+                .update();
+        if (ambiguous) {
+            jdbc.sql("update asset_stage set row_count=2,confirmed_rows=2 where submission_id=?")
+                    .param(first)
+                    .update();
+            jdbc.sql("update asset_batch set row_count=2 where batch_id=?")
+                    .param(first)
+                    .update();
+            jdbc.sql("""
+              insert into asset_row(row_id,stage_id,batch_id,line_no,source_key,validated_data,status,reason_code,result_seq,checked_at)
+              select 'other',stage_id,batch_id,3,'001-B3',validated_data,status,reason_code,result_seq,checked_at from asset_row where row_id='r'
+            """).update();
+        }
+        var active = state("ACTIVE", 4, 4);
+        org.mockito.Mockito.doReturn(json.createObjectNode().set("data", active))
+                .when(tenant)
+                .status("001");
+        permission.apply(active);
+        followups.execute();
+        assertThat(count("tenant_followup where task='FILL_MISSING' and completed_at is not null"))
+                .isEqualTo(completed);
     }
 }

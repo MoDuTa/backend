@@ -126,7 +126,7 @@ class TenantFollowupIntegrationTest {
         db.sql("update recovery_task set next_attempt_at=now() where step_code='CHECK_ASSETS'")
                 .update();
         runner.retryDue();
-        assertThat(count("recovery_task where status='PAUSED' and timeout_count=0"))
+        assertThat(count("recovery_task where step_code='CHECK_ASSETS' and status='WAITING' and timeout_count=0"))
                 .isOne();
     }
 
@@ -156,22 +156,23 @@ class TenantFollowupIntegrationTest {
                         "update tenant_state set migration_scope='NONE', scope_org_ids='[]', scope_ref='scope', scope_confirmed_at=now()")
                 .update();
         runner.execute();
-        assertThat(count("recovery_task where status='WAITING' and attempts=0")).isEqualTo(2);
+        assertThat(count("recovery_task where status='WAITING' and attempts=0 and step_code<>'CHECK_ASSETS'"))
+                .isEqualTo(2);
         db.sql(
                         "update tenant_state set migration_scope='UNKNOWN', scope_org_ids=null, scope_ref=null, scope_confirmed_at=null")
                 .update();
         db.sql("update recovery_task set next_attempt_at=now() where status='WAITING'")
                 .update();
         runner.execute();
-        assertThat(count("recovery_history")).isOne();
-        assertThat(count("recovery_task where status='WAITING' and claim_no=2")).isEqualTo(2);
+        assertThat(count("recovery_history")).isZero();
+        assertThat(count("recovery_task where status='WAITING' and claim_no=2")).isEqualTo(3);
         db.sql(
                         "update tenant_state set migration_scope='REQUIRED', scope_org_ids='[\"001\"]', scope_ref='scope', scope_confirmed_at=now()")
                 .update();
         db.sql("update recovery_task set next_attempt_at=now() where status='WAITING'")
                 .update();
         runner.execute();
-        assertThat(count("recovery_history where result_code='UNSUPPORTED'")).isEqualTo(3);
+        assertThat(count("recovery_history where result_code='UNSUPPORTED'")).isEqualTo(2);
     }
 
     @Test
@@ -238,8 +239,8 @@ class TenantFollowupIntegrationTest {
         db.sql("update recovery_task set next_attempt_at=clock_timestamp()").update();
         runner.execute();
         assertThat(count("recovery_task where claim_no=2 and attempts=1")).isEqualTo(3);
-        assertThat(count("recovery_task where status='WAITING'")).isEqualTo(2);
-        assertThat(count("recovery_task where status='PAUSED' and step_code='CHECK_ASSETS'"))
+        assertThat(count("recovery_task where status='WAITING'")).isEqualTo(3);
+        assertThat(count("recovery_task where status='WAITING' and step_code='CHECK_ASSETS' and timeout_count=0"))
                 .isOne();
         assertThat(count("tenant_followup where completed_at is not null")).isZero();
     }
@@ -353,5 +354,40 @@ class TenantFollowupIntegrationTest {
         runner.execute();
         assertThat(count("recovery_history")).isEqualTo(2);
         assertThat(count("tenant_followup where completed_at is not null")).isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"READY,CHECK_ASSETS", "ACTIVE,FILL_MISSING"})
+    @DisplayName("F-ITG-05·15 자산 미구현 보류만 두 실행기 중 하나가 재개하고 설정 누락은 완료하지 않는다")
+    void assetRequeue(String status, String step) throws Exception {
+        var source = state(status, 8);
+        permission.apply(source);
+        doReturn(json.createObjectNode().set("data", source)).when(tenant).status("001");
+        tx.executeWithoutResult(s -> queue.transfer());
+        db.sql("update recovery_task set next_attempt_at=now()+interval '1 hour' where step_code<>?")
+                .param(step)
+                .update();
+        var claim = queue.claim().orElseThrow();
+        tx.executeWithoutResult(s -> queue.finish(claim, TenantRecoveryQueue.Outcome.UNSUPPORTED));
+        tx.executeWithoutResult(s -> {
+            db.sql("update tenant_state set applied_no=9,change_no=9").update();
+            assertThat(queue.requeueImplemented()).isZero();
+            s.setRollbackOnly();
+        });
+        tx.executeWithoutResult(s -> {
+            db.sql("update recovery_history set result_code='RETRY'").update();
+            assertThat(queue.requeueImplemented()).isZero();
+            s.setRollbackOnly();
+        });
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            Callable<Integer> action = () -> tx.execute(s -> queue.requeueImplemented());
+            var a = pool.submit(action);
+            var b = pool.submit(action);
+            assertThat(a.get() + b.get()).isOne();
+        }
+        runner.execute();
+        runner.execute();
+        assertThat(count("recovery_task where status='WAITING' and claim_no=2")).isOne();
+        assertThat(count("tenant_followup where completed_at is not null")).isZero();
     }
 }
