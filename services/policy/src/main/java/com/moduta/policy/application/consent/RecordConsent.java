@@ -57,8 +57,7 @@ public class RecordConsent {
         for (var x : c.choices()) {
             if (x == null || x.versionId() == null || x.itemCode() == null || x.isAgreed() == null)
                 throw POL_INVALID_INPUT.failure();
-            if (choices.put(new Key(x.versionId(), x.itemCode()), x.isAgreed()) != null)
-                throw POL_PRESENTATION_MISMATCH.failure();
+            choices.put(new Key(x.versionId(), x.itemCode()), x.isAgreed());
         }
         var sorted = c.choices().stream()
                 .sorted(Comparator.comparing(Choice::versionId).thenComparing(Choice::itemCode))
@@ -69,10 +68,8 @@ public class RecordConsent {
                 .query(String.class)
                 .single();
         ConsentLocks.lock(jdbc, c.accountId(), c.signupRequestId());
-        if (jdbc.sql("SELECT EXISTS(SELECT FROM withdrawal_cleanup WHERE block_key=member_guard_key(?))")
-                .param(c.accountId())
-                .query(Boolean.class)
-                .single()) throw POL_MEMBER_WITHDRAWN.failure();
+        if (ConsentLocks.blocked(jdbc, c.accountId())) throw POL_MEMBER_WITHDRAWN.failure();
+        if (choices.size() != c.choices().size()) throw POL_PRESENTATION_MISMATCH.failure();
         var saved = jdbc.sql("SELECT * FROM consent_request WHERE signup_request_id=? FOR UPDATE")
                 .param(c.signupRequestId())
                 .query((r, n) -> {

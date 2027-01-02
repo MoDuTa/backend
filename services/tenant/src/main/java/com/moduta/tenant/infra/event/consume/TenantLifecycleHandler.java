@@ -15,13 +15,14 @@ import org.springframework.messaging.handler.annotation.*;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
-/** F-TNT-11 준비 전환, F-TNT-17 배포 결과 반영, F-TNT-20 지역 대여 사본 저장 확인 */
+/** F-TNT-11 준비 전환, F-TNT-12 정리 확인, F-TNT-17 배포 결과 반영, F-TNT-20 지역 대여 사본 저장 확인 */
 @Component
 @RequiredArgsConstructor
 public class TenantLifecycleHandler {
     private final EventProcessor events;
     private final PrepareTenant prepare;
     private final RecordDeployment deployment;
+    private final RecordTeardownResult teardown;
     private final RetryDeployment retryDeployment;
 
     private final ConfirmStatusDelivery confirmation;
@@ -31,7 +32,7 @@ public class TenantLifecycleHandler {
     public void deploy(
             @Payload EventEnvelope event,
             @Header(value = KafkaHeaders.RECEIVED_KEY, required = false) @Nullable String key) {
-        if (key == null || !matches(event, key) || !"DEPLOY".equals(text(event.payload(), "jobType"))) return;
+        if (key == null || !matches(event, key)) return;
         events.process(event, new EventType<>("EV-INF-01", 1, JsonNode.class), p -> {
             String result = text(p, "result");
             String job = text(p, "jobId");
@@ -44,7 +45,17 @@ public class TenantLifecycleHandler {
                             ? failure == null || failure.isBlank()
                             : !p.path("failureReason").isNull()))
                 throw new UnreadableEventException("EV-INF-01 배포 결과 오류");
-            deployment.execute(key, job, result, failure, at(p, "checkedAt"));
+            String type = text(p, "jobType");
+            if ("DEPLOY".equals(type)) {
+                deployment.execute(key, job, result, failure, at(p, "checkedAt"));
+            } else if ("TEARDOWN".equals(type) && job.matches("[a-zA-Z0-9_-]{1,40}")) {
+                teardown.execute(
+                        key,
+                        job,
+                        result,
+                        failure,
+                        DeploymentCancellationHandler.checkedAt(p).toInstant());
+            } else throw new UnreadableEventException("EV-INF-01 작업 종류 또는 번호 오류");
         });
     }
 

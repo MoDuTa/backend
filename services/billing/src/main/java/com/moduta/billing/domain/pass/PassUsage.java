@@ -52,4 +52,9 @@ public class PassUsage {
     public boolean isReleased() {
         return status == PassUsageStatus.RELEASED;
     }
+
+    /** 대여가 확정됐거나 요금 없이 끝났는지. 해제는 늦게 온 확정이 되돌릴 수 있어 끝난 것이 아니다(D-BIL-29). */
+    public boolean isRideRecorded() {
+        return status == PassUsageStatus.USED || status == PassUsageStatus.INVALID;
+    }
 }

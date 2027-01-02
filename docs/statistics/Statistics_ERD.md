@@ -111,7 +111,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 2. 조건을 건 갱신. `UPDATE … WHERE 번호 = ? AND 읽은 값`처럼 읽은 값을 조건에 넣고, 바뀐 행이 1일 때만 다음 일(활성 구간 열기·닫기, 재구성)을 합니다. 일일 대조 스케줄은 ShedLock으로 한 pod만 실행하지만 이 조건은 그대로 둡니다(공통 규격 10장 `shedlock`).
 3. 하루 행 잠금. 한 날짜의 건수·실이용자 수·익명 키 집합은 여러 테이블에 걸친 값이라, 그날의 `usage_daily` 행을 잡고 바꿉니다(3.4).
 
-**재계산해도 같은 값.** 저장한 수치는 모두 다른 행에서 다시 셀 수 있습니다. `usage_daily.rental_count`는 `reflected_rental`의 셈에 넣는 행 수, `unique_users`는 `daily_user`의 행 수, `tenant_active_period`는 `tenant_status_history`에서 나옵니다. 더하기로 쌓는 값이 원본과 어긋나도 재구성 한 번으로 맞고, 같은 재구성을 두 번 해도 결과가 같습니다.
+**재계산해도 같은 값.** 저장한 수치는 모두 다른 행에서 다시 셀 수 있습니다. `usage_daily.rental_count`는 `reflected_rental`의 셈에 넣는 행 수, `unique_users`는 `daily_user`의 행 수, `tenant_active_period`는 `tenant_status_history`에서 나옵니다. 더하기로 쌓는 값이 원본과 어긋나도 재구성 한 번으로 맞고(탈퇴한 회원의 실이용자 수는 D-STT-22의 오차를 받아들임), 같은 재구성을 두 번 해도 결과가 같습니다.
 
 ### 3.1 tenant_snapshot
 
@@ -248,7 +248,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 |---|---|---|---|---|---|
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-STT-01·03·04 |
 | `use_date` | date | N | 없음 | 대여 시작 날짜(KST) | F-STT-01·03·04 |
-| `anon_key` | bytea | N | 없음 | 단방향 해시 익명 키 32바이트. 전국 공통 고정 솔트로 만든 HMAC-SHA-256(안). 이용자 번호는 저장하지 않음 | F-STT-01·03·04 |
+| `anon_key` | bytea | N | 없음 | 단방향 해시 익명 키 32바이트. 전국 공통 고정 솔트로 만든 HMAC-SHA-256. 이용자 번호는 저장하지 않음 | F-STT-01·03·04 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -259,9 +259,18 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | CHECK | `ck_duser_key` | `octet_length(anon_key) = 32` | 해시 길이 | R-STT-02 |
 | INDEX | `ix_duser_date` | `(use_date, anon_key)` | 전국 중복 제거와 2년 지난 날짜의 파기 | D-STT-07, R-STT-02 |
 
-대여 번호를 두지 않습니다. 어느 대여가 누구의 것인지 이 스키마에서 이을 수 없습니다(R-STT-02). 그래서 미이용 정정으로 대여 한 건이 빠질 때 키 하나만 지울 수 없고, 그날 종료 목록을 끝까지 받은 뒤 `DELETE … WHERE tenant_id = ? AND use_date = ?`와 다시 넣기를 한 트랜잭션으로 합니다(F-STT-04 2단계). 일부만 받았으면 이 트랜잭션을 시작하지 않습니다(E2).
+대여 번호를 두지 않습니다. 어느 대여가 누구의 것인지 이 스키마에서 이을 수 없습니다(R-STT-02). 그래서 미이용 정정으로 대여 한 건이 빠질 때 키 하나만 지울 수 없고, 그날 종료 목록을 끝까지 받은 뒤 `DELETE … WHERE tenant_id = ? AND use_date = ?`와 다시 넣기를 한 트랜잭션으로 합니다(F-STT-04 2단계). 일부만 받았으면 이 트랜잭션을 시작하지 않습니다(E2). 목록에 이용자 번호가 비어 있는 유효 대여가 있으면 아래처럼 일부 키를 남깁니다.
 
-전국 실이용자는 지자체를 빼고 `count(DISTINCT anon_key)`로 셉니다. 두 지자체를 이용한 사람은 전국에서 1명입니다(R-STT-03).
+**탈퇴한 회원의 키.** 탈퇴가 확정된 회원의 대여는 목록(API-RNT-41 `RECOUNT`)에 `userId`가 null로 와서 키를 다시 만들 수 없습니다(Rent D-RNT-222). 재구성 트랜잭션에서 그날 집계 행을 잡은 뒤 아래 순서로 합니다(D-STT-22).
+
+1. 목록에 `userId`가 있는 대여는 `isNoCharge`가 참인 것까지 모두 익명 키로 바꿔 둡니다. 대조하는 동안만 쓰고 저장하지 않습니다.
+2. `userId`가 null이고 `isNoCharge`가 거짓인 대여 수를 셉니다.
+3. 그날의 기존 키 가운데 1번에 없는 키를 `anon_key` 순서로 2번의 수까지만 남기고, 나머지 키는 모두 지웁니다. 2번이 0이면 그날의 키를 모두 지웁니다.
+4. `isNoCharge`가 거짓인 대여의 키를 `ON CONFLICT DO NOTHING`으로 넣고, 그날의 행 수를 `usage_daily.unique_users`에 씁니다.
+
+남긴 키의 수가 이용자 번호 없는 유효 대여 수를 넘지 않으므로 `ck_usage_count`(실이용자 수는 대여 건수 이하)를 어기지 않습니다. 순서를 정해 고르므로 같은 목록으로 다시 해도 결과가 같습니다. 보관 기간 24개월이 지난 날짜는 키를 다시 만들지 않습니다.
+
+전국 실이용자는 지자체를 빼고 `count(DISTINCT anon_key)`로 셉니다. 두 지자체를 이용한 사람은 전국에서 1명입니다(R-STT-03). 익명 키 솔트(`MODUTA_STATISTICS_ANON_KEY_SALT`, Base64 32바이트)는 Vault에 두고 교체하지 않으며(디렉터리 설계 7.5), 기동 시 솔트가 없거나 형식이 틀리면 서비스가 뜨지 않습니다.
 
 ### 3.6 reflected_rental
 
@@ -374,7 +383,7 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | CHECK | `ck_pending_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_pending_kind` | `recon_kind IN ('RENTAL','RESEND_LIST','UNUSED_LIST') AND pending_reason IN ('RETRY','CORRECTION_RESEND','UNUSED_CORRECTION','LATE_EVENT')` | 허용된 값만 저장 | D-STT-09 |
 
-`INSERT … ON CONFLICT DO NOTHING`으로 넣고, 그 대상의 대조가 `DONE`이 되는 트랜잭션에서 지웁니다. 일일 대조의 대상은 '전날과 최근 14일(안)'에 이 표의 행을 더한 것입니다. 두 정정 목록에서 찾은 원래 시작일은 기간 밖이어도 여기에 넣어 재구성합니다(F-STT-04 1단계). 주기 스케줄을 새로 만들지 않습니다.
+`INSERT … ON CONFLICT DO NOTHING`으로 넣고, 그 대상의 대조가 `DONE`이 되는 트랜잭션에서 지웁니다. 일일 대조의 대상은 '전날과 최근 14일(안)'에 이 표의 행을 더한 것입니다. 두 정정 목록에서 찾은 원래 시작일은 기간 밖이어도 여기에 넣어 재구성합니다(F-STT-04 1단계). `NO_RESPONSE`로 대조 대상에서 뺄 때는 그 지자체의 남은 `recon_pending` 행도 함께 지워 `API-STT-03`의 `pendingCount`가 0이 됩니다(6장). 주기 스케줄을 새로 만들지 않습니다.
 
 ### 3.9 recon_scope
 
@@ -399,9 +408,11 @@ statistics가 발급하는 번호는 이력 번호(`period_id`)와 대조 번호
 | CHECK | `ck_scope_evidence` | `(scope_status <> 'COMPLETED' OR (closing_date IS NOT NULL AND last_done_date IS NOT NULL AND last_done_date >= closing_date)) AND (scope_status <> 'NO_RESPONSE' OR (closing_date IS NULL AND fail_streak > 0))` | 대조 완료는 마감 날짜를 받고 그 날짜까지 대조를 마친 경우뿐. 무응답 제외는 마감 날짜를 받지 못한 경우뿐 | D-STT-10, Rent D-RNT-144 |
 | INDEX | `ix_scope_active` | `(source_service) WHERE scope_status = 'ACTIVE'` | 오늘 대조할 지자체 찾기 | D-STT-10 |
 
+대조 대상(`recon_scope`)은 `tenant_snapshot`에서 목록 포함(`is_listed = true`) 또는 `ACTIVE`·`PAUSED`·`ENDED` 상태이거나 `usage_daily`·`recon_pending`이 존재하는 지자체를 자동 등록합니다(지역 서비스 배포 전 `REGISTERED` 지자체 제외).
+
 응답 여부는 일일 대조 하루에 한 번만 셉니다. 무응답은 `UPDATE … SET fail_streak = fail_streak + 1, last_batch_date = :오늘 WHERE … AND scope_status = 'ACTIVE' AND (last_batch_date IS NULL OR last_batch_date < :오늘)`, 응답은 같은 조건에 `fail_streak = 0`입니다. 두 pod가 같은 날 돌아도 한 번만 바뀝니다.
 
-마감 날짜를 받으면 `closing_date`에 저장하고 그 날짜까지의 대조를 계속합니다. `UPDATE … SET scope_status = 'COMPLETED', closed_at = now() WHERE … AND scope_status = 'ACTIVE' AND last_done_date >= closing_date AND NOT EXISTS (그 지자체·원천의 recon_pending)`가 성공하면 대상에서 빠집니다. `tenant_snapshot.current_status = 'ENDED'`인 지자체가 마감 날짜 없이 `fail_streak`이 7(안)에 이르면 `NO_RESPONSE`로 뺍니다. 지난 기간의 집계는 그대로 둡니다(F-STT-04 E3).
+마감 날짜를 받으면 `closing_date`에 저장하고 그 날짜까지의 대조를 계속합니다. `UPDATE … SET scope_status = 'COMPLETED', closed_at = now() WHERE … AND scope_status = 'ACTIVE' AND last_done_date >= closing_date AND NOT EXISTS (그 지자체·원천의 recon_pending)`가 성공하면 대상에서 빠집니다. `COMPLETED` 뒤에 90일 초과 지연 이벤트 등으로 `recon_pending`에 다시 볼 날짜가 생기면 `scope_status`를 `ACTIVE`로 되돌리고 `closed_at`을 비워 다음 일일 대조에서 그 날짜를 처리한 뒤 다시 `COMPLETED`로 전환합니다. `tenant_snapshot.current_status = 'ENDED'`인 지자체가 마감 날짜 없이 `fail_streak`이 7(안)에 이르면 `NO_RESPONSE`로 뺍니다. 지난 기간의 집계는 그대로 둡니다(F-STT-04 E3).
 
 철거 전 확인(Tenant F-TNT-12)은 `COMPLETED` 행만 증빙으로 봅니다. statistics는 이벤트를 보내지 않으므로 운영 경보는 같은 조건에서 mileage가 요청합니다(D-STT-10, Mileage D-MIL-34).
 
@@ -453,7 +464,7 @@ EV-RNT-03에서 쓰는 항목은 대여 번호, 지자체 번호, 이용자 번�
 
 | 테이블 | 보존 시작점·기간 | 만료·탈퇴·철거 처리 | 근거 |
 |---|---|---|---|
-| `daily_user` | 대여 시작 날짜부터 24개월 | 일일 대조(F-STT-04) 끝에 `use_date`가 24개월을 넘은 행을 지우고 같은 트랜잭션에서 그 날짜의 `usage_daily.unique_users`를 NULL로 바꿈. 탈퇴한 회원의 키를 따로 지우지 않음(이용자 번호가 없어 찾을 수 없고, 솔트 없이는 되돌릴 수 없음) | R-STT-02, 0.5 |
+| `daily_user` | 대여 시작 날짜부터 24개월 | 일일 대조(F-STT-04) 끝에 `use_date`가 24개월을 넘은 행을 지우고 같은 트랜잭션에서 그 날짜의 `usage_daily.unique_users`를 NULL로 바꿈. 탈퇴한 회원의 키를 따로 지우지 않음(이용자 번호가 없어 찾을 수 없고, 솔트 없이는 되돌릴 수 없음). 그날을 다시 구성할 때도 3.5의 기준으로 남김 | R-STT-02, 0.5, D-STT-22 |
 | `usage_daily` | 계속 둠 | 대여 건수는 2년 이전도 조회함. 중앙 스키마라 지자체 철거와 무관하고 운영 종료 뒤에도 지난 기간 집계를 유지 | R-STT-03, D-STT-10 |
 | `reflected_rental` | 대여 시작 날짜부터 90일(안) | 일일 대조 끝에 지움. 그보다 오래된 날짜의 이벤트는 더하지 않고 `recon_pending`에 넣어 목록으로 다시 구성 | D-STT-17 |
 | `tenant_snapshot`, `tenant_status_history`, `tenant_active_period` | 계속 둠 | 지자체 사본은 지우지 않음. 운영 종료 뒤에도 이름·상태·활성 기간으로 지난 기간을 조회 | R-STT-05, D-STT-14 |
@@ -468,7 +479,6 @@ EV-RNT-03에서 쓰는 항목은 대여 번호, 지자체 번호, 이용자 번�
 | 질문 | 영향받는 테이블·계약 | 협의 대상 | 확정 시점 |
 |---|---|---|---|
 | EV-TNT-01 지자체 생성에 등록의 적용 번호·등록 시각·이름·정보 변경 번호가 담기는지. 담기지 않으면 등록 이력을 Tenant F-TNT-18로 받음 | `tenant_snapshot`, `tenant_status_history` | 한일(tenant) | tenant API 명세서 작성 때 |
-| 익명 키의 해시 방식(HMAC-SHA-256(안))과 솔트의 보관 위치·교체 금지. 솔트를 바꾸면 그 전후로 같은 사람을 2명으로 셈 | `daily_user.anon_key` | 규성, 인프라팀 | 구현 전 |
 | 1년·전국 실이용자 수를 조회할 때 `daily_user`를 세는 비용. 측정해서 p95 2초(안)를 넘으면 월 단위 파티션이나 닫힌 달의 결과 보관을 검토(튜닝 과제) | `daily_user`, F-STT-01 | 규성 | 부하 측정 뒤 |
 | 재구성 중 표시의 만료 10분(안), 업무 번호 보관 90일(안), 대조 이력 보관 1년(안), 무응답 제외 7일(안), 대조 기간 14일(안) | `recon_run`, `reflected_rental`, `recon_scope` | 규성 | 구현 전 |
 | 예상 건수의 실제 숫자 | 2장, 색인 | 기획·운영 | 이용 규모 가정이 정해질 때 |

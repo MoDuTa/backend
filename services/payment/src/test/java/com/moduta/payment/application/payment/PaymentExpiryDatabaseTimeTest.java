@@ -15,6 +15,7 @@ import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.payment.PaymentTest;
 import com.moduta.payment.PaymentTestConfig.PaymentFixture;
 import com.moduta.payment.application.payment.dto.MyPaymentResult;
+import com.moduta.payment.application.port.ApprovalLookupResult;
 import com.moduta.payment.application.port.CardApprovalResult;
 import com.moduta.payment.application.port.SimulatorPort;
 import com.moduta.payment.domain.PaymentErrorCode;
@@ -45,6 +46,12 @@ class PaymentExpiryDatabaseTimeTest {
     RequestPaymentApproval requestPaymentApproval;
 
     @Autowired
+    ExpirePayments expirePayments;
+
+    @Autowired
+    CheckApprovals checkApprovals;
+
+    @Autowired
     SimulatorPort simulator;
 
     @Autowired
@@ -70,6 +77,32 @@ class PaymentExpiryDatabaseTimeTest {
         MyPaymentResult result = requestPaymentApproval.execute(approval(paymentId, 0, MockCard.APPROVE));
         assertThat(result.getExpiresAt()).isEqualTo(START.plusMinutes(3));
         assertThat(result.getClosedAt()).isEqualTo(START.plusSeconds(179));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PT10M", "PT-10M"})
+    @DisplayName("F-PAY-07 1·2단계 pod의 시계가 어긋나도 만료와 거래 없음은 DB 시각으로 판정한다")
+    void checksByDatabase(Duration podSkew) {
+        when(simulator.requestApproval(anyString(), anyInt(), any())).thenReturn(CardApprovalResult.UNKNOWN);
+        when(simulator.findApproval(anyString())).thenReturn(ApprovalLookupResult.NOT_FOUND);
+        moveTo(Duration.ZERO, podSkew);
+        String pending = fixture.addPending("S1", "001", 3000);
+        String approving = fixture.addPending("S2", "001", 3000);
+        requestPaymentApproval.execute(approval(approving, 0, MockCard.APPROVE));
+
+        moveTo(Duration.ofSeconds(59), podSkew);
+        checkApprovals.execute();
+        assertThat(fixture.payment(approving)).containsEntry("status", "APPROVING");
+        moveTo(Duration.ofSeconds(60), podSkew);
+        checkApprovals.execute();
+        assertThat(fixture.payment(approving)).containsEntry("status", "FAILED");
+
+        moveTo(Duration.ofSeconds(189), podSkew);
+        expirePayments.execute();
+        assertThat(fixture.payment(pending)).containsEntry("status", "PENDING");
+        moveTo(Duration.ofSeconds(190), podSkew);
+        expirePayments.execute();
+        assertThat(fixture.payment(pending)).containsEntry("status", "EXPIRED");
     }
 
     private void moveTo(Duration elapsed, Duration podSkew) {

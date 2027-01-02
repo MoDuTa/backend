@@ -22,6 +22,12 @@ class OutboxBikeAssetEvents implements BikeAssetEvents {
     private final BikeSnapshots snapshots;
 
     @Override
+    public void imported(String bikeNo, OffsetDateTime now) {
+        var snapshot = snapshots.assets(List.of(bikeNo), now).getFirst();
+        outbox.add(OutboxEvent.of(ASSET_CHANGED, "asset-changed-bulk", bikeNo, json.valueToTree(snapshot)));
+    }
+
+    @Override
     public void changed(String bikeNo, OffsetDateTime now) {
         var snapshot = snapshots.assets(List.of(bikeNo), now).getFirst();
         outbox.add(OutboxEvent.of(ASSET_CHANGED, "asset-changed", bikeNo, json.valueToTree(snapshot)));

@@ -82,8 +82,11 @@ public class PrecheckMigration {
 
     // 새 상태를 처리할 수 있는 판의 배포를 먼저 확인한다. 접수를 꺼도 완료 결과와 기존 요청은 처리한다.
     void requireIntake() {
-        if (!environment.getProperty("moduta.account.migration.intake-enabled", Boolean.class, false))
-            throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+        if (!intakeEnabled()) throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+    }
+
+    boolean intakeEnabled() {
+        return environment.getProperty("moduta.account.migration.intake-enabled", Boolean.class, false);
     }
 
     public Result execute(String tenant, Command c) {
@@ -99,10 +102,19 @@ public class PrecheckMigration {
                 && c.sourceSystemIds() != null
                 && !c.sourceSystemIds().isEmpty()
                 && c.sourceSystemIds().stream().allMatch(x -> valid(x) && x.matches("[A-Z0-9_]+")));
-        if (!topics.topics().contains("first-login-completed-region-" + tenant))
+        if (!topics.topics().contains("first-login-completed-region-" + tenant)
+                || !topics.topics().contains("withdrawal-confirmed-region-" + tenant))
             throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
         require(c.memberDataRef() != null && !c.memberDataRef().isBlank());
-        String hash = data.digest(
+        String hash = requestHash(tenant, c);
+        var completed = completed(tenant, c, hash);
+        if (completed.isPresent()) return completed.get();
+        requireIntake();
+        return inspect(tenant, c, hash);
+    }
+
+    private String requestHash(String tenant, Command c) {
+        return data.digest(
                 "migration",
                 1,
                 "PRECHECK",
@@ -115,9 +127,42 @@ public class PrecheckMigration {
                 c.migrationRef(),
                 String.join(",", c.sourceSystemIds().stream().sorted().toList()),
                 c.memberDataRef());
-        var completed = completed(tenant, c, hash);
-        if (completed.isPresent()) return completed.get();
-        requireIntake();
+    }
+
+    // E2. 새 등록을 시작하므로 결과 재조회와 달리 목록을 생략할 수 없다.
+    boolean unchanged(String tenant, RegisterMigration.Command batch, String check, String ref) {
+        int records = ref.lastIndexOf("/records/");
+        if (records < 0) return false;
+        String location = ref.substring(0, records) + "/manifest.json";
+        var manifest = files.manifest(tenant, location);
+        if (manifest.sourceSystemIds() == null
+                || manifest.sourceSystemIds().stream().anyMatch(Objects::isNull)) return false;
+        var c = new Command(
+                batch.legacyOrgId(),
+                batch.serviceName(),
+                batch.closureRef(),
+                batch.closureConfirmedAt(),
+                batch.sourceVersion(),
+                batch.migrationRef(),
+                manifest.sourceSystemIds(),
+                location);
+        validateManifest(c, manifest);
+        if (!jdbc.sql("""
+                SELECT EXISTS(SELECT FROM migration_check WHERE tenant_id=? AND check_id=? AND status='DONE'
+                    AND migration_id=? AND request_hash=? AND NOT is_replay_purged)
+                """)
+                .params(tenant, check, c.migrationRef(), requestHash(tenant, c))
+                .query(Boolean.class)
+                .single()) return false;
+        // 목록과 대조가 끝난 경로만 연다. 목록은 그대로 두고 다른 회원의 객체만 교체한 경우도 제외한다.
+        if (!matches(tenant, check, manifest)) return false;
+        for (var e : manifest.members()) {
+            if (!files.member(tenant, e.memberDataRef()).checksum().equals(e.sha256())) return false;
+        }
+        return true;
+    }
+
+    private Result inspect(String tenant, Command c, String hash) {
         var manifest = files.manifest(tenant, c.memberDataRef());
         var systems = validateManifest(c, manifest);
         var directory = c.memberDataRef().substring(0, c.memberDataRef().lastIndexOf('/') + 1);
@@ -152,50 +197,69 @@ public class PrecheckMigration {
         return tx.execute(s -> save(tenant, c, rows, counts, hash));
     }
 
+    private record CompletedCheck(String id, boolean purged, boolean needsFiles, boolean missingId) {}
+
     // 검사 결과는 저장한 판에만 재사용한다. 목록이 남아 있으면 회원·객체·내용의 교체도 검사한다.
     private Optional<Result> completed(String tenant, Command c, String hash) {
-        var id = jdbc.sql("""
-                SELECT c.check_id,c.request_hash,f.is_ready_confirmed AND f.ended_at IS NULL
+        var prior = jdbc.sql("""
+                SELECT c.check_id,c.request_hash,f.is_ready_confirmed,f.ended_at,c.is_replay_purged,
+                       EXISTS (SELECT FROM migration_match m WHERE m.tenant_id=c.tenant_id
+                           AND m.check_id=c.check_id AND m.member_ref_hash IS NULL),c.migration_id
                 FROM migration_check c JOIN tenant_followup f USING(tenant_id)
-                WHERE c.tenant_id=? AND c.legacy_org_id=? AND c.snapshot_version=?
-                  AND c.status='DONE' AND c.request_hash IS NOT NULL
+                WHERE c.tenant_id=? AND c.legacy_org_id=? AND c.snapshot_version=? AND c.status='DONE'
                 """)
                 .params(tenant, c.legacyOrgId(), c.sourceVersion())
                 .query((rs, n) -> {
-                    require(hash.equals(rs.getString(2)));
-                    if (!rs.getBoolean(3)) throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
-                    return rs.getString(1);
+                    String stored = rs.getString(2);
+                    if (stored != null) require(hash.equals(stored));
+                    if (rs.getTimestamp(4) != null) throw ACC_TENANT_ENDED.failure();
+                    boolean purged = rs.getBoolean(5);
+                    if (!purged && !rs.getBoolean(3)) throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
+                    return new CompletedCheck(
+                            rs.getString(1),
+                            purged,
+                            stored == null || rs.getBoolean(6),
+                            stored != null && rs.getString(7) == null);
                 })
                 .optional();
-        if (id.isEmpty()) return Optional.empty();
-        String check = id.get();
-        // 판의 요청 대조값만 채워진 종전 검사도 전체 목록과 회원 파일을 다시 검증한다.
-        if (jdbc.sql("""
-                SELECT EXISTS (SELECT FROM migration_match
-                    WHERE tenant_id=? AND check_id=? AND member_ref_hash IS NULL)
-                """).params(tenant, check).query(Boolean.class).single()) return Optional.empty();
+        if (prior.isEmpty()) return Optional.empty();
+        var check = prior.get();
+        // 대조 행이 일부 파기된 판에서도 요청 해시가 증명하는 번호만 보충해 다른 원천의 기간 반영 근거를 유지한다.
+        if (check.missingId()) {
+            jdbc.sql("""
+                UPDATE migration_check SET migration_id=? WHERE tenant_id=? AND check_id=?
+                  AND request_hash=? AND migration_id IS NULL
+                """).params(c.migrationRef(), tenant, check.id(), hash).update();
+        }
+        if (check.purged()) throw ACC_MIGRATION_REPLAY_PURGED.failure();
+        if (check.needsFiles()) return Optional.empty();
         MigrationFiles.Manifest manifest = null;
         try {
             manifest = files.manifest(tenant, c.memberDataRef());
         } catch (BusinessException ex) {
             if (ex.getErrorCode() != ACC_MIGRATION_SOURCE_UNAVAILABLE) throw ex;
         }
+        var available = manifest;
+        return Optional.of(tx.execute(ignored -> replay(tenant, c, hash, check.id(), available)));
+    }
+
+    private Result replay(
+            String tenant, Command c, String hash, String check, MigrationFiles.@Nullable Manifest manifest) {
+        // 목록 읽기 중에 파기가 끝날 수 있다. 검사 행을 잠가 대조 행 삭제와 파기 표시가 함께 보이게 한다.
+        var purged = jdbc.sql("""
+            SELECT c.is_replay_purged FROM migration_check c JOIN tenant_followup f USING(tenant_id)
+            WHERE c.tenant_id=? AND c.check_id=? AND c.status='DONE' AND c.request_hash=?
+              AND f.is_ready_confirmed AND f.ended_at IS NULL
+            FOR UPDATE OF c FOR SHARE OF f
+            """)
+                .params(tenant, check, hash)
+                .query(Boolean.class)
+                .optional()
+                .orElseThrow(ACC_MIGRATION_SOURCE_UNAVAILABLE::failure);
+        if (purged) throw ACC_MIGRATION_REPLAY_PURGED.failure();
         if (manifest != null) {
             validateManifest(c, manifest);
-            var previous = fingerprints(tenant, check);
-            require(previous.size() == manifest.members().size());
-            for (var e : manifest.members()) {
-                require(e != null
-                        && valid(e.sourceSystemId())
-                        && valid(e.legacyMemberId())
-                        && e.memberDataRef() != null
-                        && e.sha256() != null
-                        && previous.remove(new Fingerprint(
-                                e.sourceSystemId(),
-                                sourceKey(tenant, e.sourceSystemId(), e.legacyMemberId()),
-                                e.issueSeq(),
-                                input(tenant, e.memberDataRef(), e.sha256()))));
-            }
+            require(matches(tenant, check, manifest));
         }
         var problems = jdbc.sql("""
                 SELECT s.source_system_id,s.source_id,s.legacy_member_cipher,s.issue_round,m.result
@@ -214,7 +278,7 @@ public class PrecheckMigration {
                             rs.getString(5));
                 })
                 .list();
-        return Optional.of(new Result(check, "DONE", c.sourceVersion(), problems));
+        return new Result(check, "DONE", c.sourceVersion(), problems);
     }
 
     private static Set<String> validateManifest(Command c, MigrationFiles.Manifest manifest) {
@@ -228,6 +292,24 @@ public class PrecheckMigration {
                 && manifest.members() != null
                 && !manifest.members().isEmpty());
         return systems;
+    }
+
+    private boolean matches(String tenant, String check, MigrationFiles.Manifest manifest) {
+        var previous = fingerprints(tenant, check);
+        if (previous.size() != manifest.members().size()) return false;
+        for (var e : manifest.members()) {
+            if (e == null
+                    || !valid(e.sourceSystemId())
+                    || !valid(e.legacyMemberId())
+                    || e.memberDataRef() == null
+                    || e.sha256() == null
+                    || !previous.remove(new Fingerprint(
+                            e.sourceSystemId(),
+                            sourceKey(tenant, e.sourceSystemId(), e.legacyMemberId()),
+                            e.issueSeq(),
+                            input(tenant, e.memberDataRef(), e.sha256())))) return false;
+        }
+        return true;
     }
 
     private Set<Fingerprint> fingerprints(String tenant, String check) {
@@ -248,7 +330,7 @@ public class PrecheckMigration {
         if (v != data.version("phone")) throw ACC_MIGRATION_SOURCE_UNAVAILABLE.failure();
         if (jdbc.sql("""
             INSERT INTO migration_agency(tenant_id,legacy_org_id,retention_until)
-            SELECT tenant_id,?,service_opened_at+interval '3 years' FROM tenant_followup
+            SELECT tenant_id,?,migration_deadline(service_opened_at,3) FROM tenant_followup
             WHERE tenant_id=? AND is_ready_confirmed AND ended_at IS NULL FOR SHARE
             ON CONFLICT (tenant_id,legacy_org_id) DO UPDATE
             SET retention_until=coalesce(migration_agency.retention_until,excluded.retention_until)
@@ -260,11 +342,12 @@ public class PrecheckMigration {
             WHERE migration_scope.legacy_org_id=excluded.legacy_org_id
             """).params(tenant, c.migrationRef(), c.legacyOrgId()).update() == 1);
         var check = jdbc.sql("""
-            INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version,request_hash)
-            VALUES (?,?,?,?,?,'DONE',?,?) ON CONFLICT (tenant_id,legacy_org_id,snapshot_version)
-            DO UPDATE SET request_hash=excluded.request_hash WHERE migration_check.closure_ref=excluded.closure_ref
+            INSERT INTO migration_check(check_id,tenant_id,legacy_org_id,service_name,closure_ref,status,snapshot_version,request_hash,migration_id)
+            VALUES (?,?,?,?,?,'DONE',?,?,?) ON CONFLICT (tenant_id,legacy_org_id,snapshot_version)
+            DO UPDATE SET request_hash=excluded.request_hash,migration_id=excluded.migration_id WHERE migration_check.closure_ref=excluded.closure_ref
+            AND (migration_check.migration_id IS NULL OR migration_check.migration_id=excluded.migration_id)
             AND (migration_check.request_hash IS NULL OR migration_check.request_hash=excluded.request_hash)
-            AND migration_check.service_name=excluded.service_name AND migration_check.status='DONE' RETURNING check_id
+            AND migration_check.service_name=excluded.service_name AND migration_check.status='DONE' RETURNING check_id,is_replay_purged
             """)
                 .params(
                         numbers.next(),
@@ -273,8 +356,12 @@ public class PrecheckMigration {
                         c.serviceName(),
                         c.closureRef(),
                         c.sourceVersion(),
-                        hash)
-                .query(String.class)
+                        hash,
+                        c.migrationRef())
+                .query((r, n) -> {
+                    if (r.getBoolean(2)) throw ACC_MIGRATION_REPLAY_PURGED.failure();
+                    return r.getString(1);
+                })
                 .optional()
                 .orElseThrow(ACC_MIGRATION_SCOPE_MISMATCH::failure);
         var problems = new ArrayList<Problem>();
@@ -290,6 +377,7 @@ public class PrecheckMigration {
                         input(tenant, e.memberDataRef(), e.sha256()))));
             }
         }
+        record Source(String id, boolean closed) {}
         for (Row row : rows) {
             var e = row.entry();
             String verdict = row.problem() != null
@@ -297,15 +385,15 @@ public class PrecheckMigration {
                     : counts.getOrDefault(row.phone(), 0) > 1 ? "DUPLICATE" : "CLEAR";
             if (!"CLEAR".equals(verdict))
                 problems.add(new Problem(e.sourceSystemId(), e.legacyMemberId(), e.issueSeq(), verdict));
-            var source = jdbc.sql("""
-                SELECT source_id FROM migration_source WHERE tenant_id=? AND source_system_id=?
+            var registration = jdbc.sql("""
+                SELECT source_id,is_closed FROM migration_source WHERE tenant_id=? AND source_system_id=?
                 AND legacy_member_key=? AND issue_round IS NOT DISTINCT FROM ? FOR UPDATE
                 """)
                     .param(tenant)
                     .param(e.sourceSystemId())
                     .param(row.sourceKey())
                     .param(e.issueSeq())
-                    .query(String.class)
+                    .query((r, n) -> new Source(r.getString(1), r.getBoolean(2)))
                     .optional()
                     .orElseGet(() -> {
                         String id = numbers.next();
@@ -320,8 +408,16 @@ public class PrecheckMigration {
                                 .param(e.issueSeq())
                                 .param(data.seal("migration_source", id, "legacy_member_cipher", e.legacyMemberId()))
                                 .update();
-                        return id;
+                        return new Source(id, false);
                     });
+            // 종료한 원천은 후속 판에 다시 들어와도 파기한 대조값을 복원하지 않는다.
+            if (registration.closed()) {
+                jdbc.sql("""
+                    UPDATE migration_check SET is_replay_purged=true WHERE tenant_id=? AND check_id=? AND NOT is_replay_purged
+                    """).params(tenant, check).update();
+                continue;
+            }
+            var source = registration.id();
             String name = optional(row.member().name()),
                     birth = optional(row.member().birthDate()),
                     phone = row.phone();

@@ -5,6 +5,9 @@ import java.util.Base64;
 /** 단말이 서명한 값(API 명세서 1.3). 서명은 JSON을 다시 만들지 않고 푼 바이트 그대로 확인한다. */
 public final class SignedValue {
 
+    /** Ed25519 서명의 길이 */
+    private static final int SIGNATURE_BYTES = 64;
+
     private final byte[] payload;
     private final byte[] signature;
 
@@ -25,6 +28,11 @@ public final class SignedValue {
 
     public byte[] payload() {
         return payload.clone();
+    }
+
+    /** 서명이 계약의 길이인지. 길이가 다르면 확인할 것도 없이 형식이 틀린 값이다. */
+    public boolean hasSignatureLength() {
+        return signature.length == SIGNATURE_BYTES;
     }
 
     byte[] signature() {

@@ -69,15 +69,26 @@ public class StationCopyRepository {
         return movedBeaconIds;
     }
 
-    /** 비콘이 붙어 있는 대여소의 좌표. 모르는 비콘이면 비어 있다. */
-    public Optional<Position> findPositionByBeacon(String beaconId) {
+    /** 비콘이 설치된 대여소. 모르는 비콘이면 비어 있다. */
+    public Optional<BeaconStation> findByBeacon(String beaconId) {
         return jdbc.sql("""
-                SELECT s.latitude, s.longitude
+                SELECT s.station_id, s.status, s.latitude, s.longitude
                 FROM station_beacon_copy b JOIN station_copy s ON s.station_id = b.station_id
                 WHERE b.beacon_id = :beaconId
                 """)
                 .param("beaconId", beaconId)
-                .query((rs, row) -> new Position(rs.getBigDecimal("latitude"), rs.getBigDecimal("longitude")))
+                .query((rs, row) -> new BeaconStation(
+                        rs.getString("station_id"),
+                        rs.getString("status"),
+                        new Position(rs.getBigDecimal("latitude"), rs.getBigDecimal("longitude"))))
+                .optional();
+    }
+
+    /** 대여소의 운영 상태. 사본에 없는 대여소면 비어 있다. */
+    public Optional<String> findStatus(String stationId) {
+        return jdbc.sql("SELECT status FROM station_copy WHERE station_id = :stationId")
+                .param("stationId", stationId)
+                .query(String.class)
                 .optional();
     }
 

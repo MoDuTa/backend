@@ -2,7 +2,7 @@
 
 > [공통 규격](../공통_API·DB규격.md) 1~6장과 8·9장을 적용합니다. Gateway는 DB를 두지 않습니다. [관리자 웹 본인 세션 확인](#api-gwy-01)은 Gateway가 직접 답합니다. 이 API와 업무 서비스 17개의 외부 API를 **경로 목록**(1.5)에 넣고 부록 A에서 대조합니다.
 >
-> 라우트 규칙 89개 · 대조한 외부 API 303개(경로 314개) · Gateway 오류 코드 20개
+> 라우트 규칙 90개 · 대조한 외부 API 305개(경로 316개) · Gateway 오류 코드 20개
 
 - 담당 · 한일
 - 작성일 · 2026-12-19
@@ -18,7 +18,7 @@
 | 규칙의 단위 | 메서드와 경로 패턴의 묶음. `*`는 경로 한 마디, `**`는 그 아래 전부. 한 요청은 규칙 하나에만 걸림(규칙끼리 겹치지 않게 나눔) |
 | 규칙을 나누는 기준 | 대상 서비스, 허용 역할, 통과하는 세션 종류, 응답 대기·본문 크기·요청 한도가 다르면 따로 나눔. 같으면 접두어 하나로 묶음 |
 | 접두어 규칙 안의 없는 경로 | Gateway는 통과시키고 서비스가 404로 답함. 구역·역할·세션 확인은 이미 끝난 뒤임 |
-| 이용 내역 상세의 전환 | Gateway는 경로를 바꿔 보내지 않음. 전환한 지자체의 지역 경로(RT-GWY-06)는 410으로 답하고 앱이 중앙 경로(RT-GWY-14)를 부름. 전환은 중앙 rental 기록(API-RNT-54) 먼저, Gateway 설정 나중(D-GWY-19, Rent D-RNT-163) |
+| 이용 내역 상세의 전환 | Gateway는 경로를 바꿔 보내지 않음. 전환한 지자체의 지역 경로(RT-GWY-06)는 410으로 답하고 앱이 중앙 경로(RT-GWY-14)를 부름. 미배포는 전환 없이 차단. 배포한 지역의 전환은 중앙 rental 기록(API-RNT-54) 먼저, Gateway 설정 나중(D-GWY-19, Rent D-RNT-163) |
 | 오류 코드 | 6장의 `GWY_...` 20개. `GWY_TENANT_NOT_FOUND`, `GWY_TENANT_REMOVED`는 D-GWY-14의 이름 그대로 |
 | 제한된 세션의 거절 | 사유마다 오류 코드를 따로 둠(F-GWY-01 E5의 "이유를 함께 알림"). 응답 형식은 공통 규격 6장 그대로 |
 | 한도 초과의 남은 시간 | `Retry-After` 헤더(초) |
@@ -93,7 +93,7 @@ Gateway가 직접 제공하는 외부 API는 다음과 같습니다.
 
 ### 1.3 지역 선택
 
-지역 서비스 7개(rental, bike, station, integration, field-ops, report, prediction)로 가는 요청은 대상 지자체 번호로 그 지역의 서비스 하나를 고릅니다. 주소는 배포 설정의 지역 경로 설정(지자체 번호별 지역 서비스 주소, 이용 내역 중앙 전환 여부, 철거 여부)에서 찾습니다(D-GWY-16). tenant에 묻지 않고 Redis의 지자체 상태도 읽지 않습니다.
+지역 서비스 7개(rental, bike, station, integration, field-ops, report, prediction)로 가는 요청은 대상 지자체 번호로 그 지역의 서비스 하나를 고릅니다. 인프라는 [지역 경로 설정](#gateway-checks)에 지자체 번호별 상태만 배포합니다. Gateway는 `ACTIVE`인 지역의 서비스 주소를 서비스 이름과 지자체 번호로 만듭니다(D-GWY-16·30). tenant에 묻지 않고 Redis의 지자체 상태도 읽지 않습니다.
 
 1.5 표의 '지역 선택' 열은 아래 값을 씁니다.
 
@@ -110,13 +110,64 @@ Gateway가 직접 제공하는 외부 API는 다음과 같습니다.
 |---|---|---|
 | `X-Tenant-ID` 누락 또는 형식 오류 | 400 `GWY_TENANT_ID_INVALID` | D-GWY-14 |
 | 지역 경로 설정에 없는 번호 | 404 `GWY_TENANT_NOT_FOUND` | D-GWY-14 |
-| 철거한 지역, 또는 이용 내역 중앙 전환과 지역 차단을 배포한 지역 | 410 `GWY_TENANT_REMOVED`. 지역에 보내지 않음 | D-GWY-14·19 |
+| 철거한 지역 또는 지역 차단을 배포한 지역(미배포 증빙을 확인한 번호 포함) | 410 `GWY_TENANT_REMOVED`. 지역에 보내지 않음 | D-GWY-14·19 |
 | 소속이나 경로의 번호와 다름 | 403 `GWY_TENANT_MISMATCH` | R-GWY-01 지역 선택 |
 
 - 어느 경우에도 다른 지역으로 대신 보내지 않고, 재등록한 지자체 번호로 바꾸지 않습니다(D-GWY-11·14).
 - 여러 지자체를 함께 보는 조회는 화면이 지자체마다 요청합니다. Gateway는 응답을 합치지 않고 조합 경로를 두지 않습니다(Rent D-RNT-145, Report D-RPT-14).
-- 운영 중지·종료 예정과 종료 확정은 Gateway가 보지 않습니다. 지역 서비스가 자기 사본으로 판정합니다(공통 설계 8장). 종료 뒤에도 철거 전까지는 지역 경로가 살아 있습니다.
-- 새 지자체의 경로는 최초 활성화 전에 Gateway 2개에 차례로 넣고 검증합니다. 철거 전에는 중앙 전환과 지역 차단을 같은 설정으로 배포하고 두 인스턴스에서 중앙 조회 성공과 410을 확인합니다(D-GWY-19).
+- 운영 중지·종료 예정과 종료 확정은 Gateway가 보지 않습니다. 지역 서비스가 자기 사본으로 판정합니다(공통 설계 8장). 배포한 지역은 종료 뒤에도 지역 차단 설정을 적용하기 전까지 전달합니다.
+<a id="gateway-checks"></a>
+
+**지역 경로 설정과 인프라 검증** (F-GWY-01 로그인이 필요한 요청 처리, D-GWY-19·30)
+
+인프라가 ConfigMap을 `/etc/moduta/routes/routes.yaml`에 마운트합니다. Gateway는 기존 경로·권한 규칙과 함께 읽고 서비스 주소는 기존 규칙으로 생성합니다. 운영 배포에서 파일 누락·잘못된 지자체 번호·허용하지 않는 상태는 기동을 차단합니다. 로컬 개발의 포트 설정은 유지합니다.
+
+```yaml
+moduta:
+  gateway:
+    regions:
+      "001": BLOCKED
+      "002": ACTIVE
+```
+
+| 설정 | 지역 업무 경로(예: RT-GWY-06) | RT-GWY-14 중앙 상세 |
+|---|---|---|
+| `ACTIVE` | 지역 전달. 운영 종료 후 정리 중에도 유지 | 중앙 rental에 전달 |
+| `BLOCKED` | 중앙 전환 또는 미배포 증빙 확인 후 410, 지역 전달 0건 | 중앙 rental에 전달 |
+| `REMOVED` | 철거 후에도 410, 지역 전달 0건 | 중앙 rental에 전달 |
+| 미등록 번호 | 404 | 404 |
+
+중앙 상세 조회 가능 여부는 중앙 rental의 전환 기록으로 판단합니다. Gateway는 지역 요청을 중앙으로 다시 보내지 않습니다. 최초 배포 때는 두 Pod의 지역 전달을 확인해 인프라가 EV-INF-01로 결과를 보냅니다. 철거 전에는 배포한 지역의 [API-RNT-54](../rental/Rent_API명세서.md#api-rnt-54) 전환 기록 또는 등록 취소·미배포 증빙을 확인하고 설정을 순차 배포합니다.
+
+검증·재검증 전에 `infra-deployer`가 [API-TNT-35 Gateway 검증 상태 조회](../tenant/Tenant_API명세서.md#api-tnt-35)의 11개 키와 현재 종료 건·유형별 근거를 대조합니다. 미확인·만료·불일치·장애 시 보류합니다. 미배포만 Rental 기록과 차수가 없고 별도 미배포 증빙이 필요합니다. Gateway는 이 API를 호출하지 않습니다.
+
+1. `infra-ops`의 `infra-gateway-verifier`가 Service를 통하지 않고 `central`의 서로 다른 Gateway Pod 두 대를 TCP 8080으로 각각 호출합니다. Pod UID와 승인된 설정 버전을 대조합니다. 인프라가 승인된 로그인으로 받은 시민 Access Token만 검증 Job에 전달합니다. 비밀번호·Refresh Token은 전달하지 않습니다. 검증 중 추가 로그인 없이 같은 시민 세션을 유지합니다. [공통 규격 9장](../공통_API·DB규격.md)에 따라 데모 환경의 Pod 직접 호출은 평문 HTTP입니다. 사설 서브넷·보안 그룹·NetworkPolicy로 접근을 제한해도 토큰은 전송 중 암호화되지 않습니다. 데모 외 환경의 전송 보호 방식은 미정입니다.
+2. 격리 시험 예시에서 각 Pod의 서울(001) RT-GWY-06은 410·서울 rental 전달 0건, 별도 요청인 RT-GWY-14는 아래 유형별 응답·중앙 rental 실제 처리를 확인합니다. 대전(002) RT-GWY-06의 200·대전 rental 실제 처리·다른 지역 자료 혼입 없음을 모두 확인해야 해당 Pod의 `otherTenantsPassed=true`입니다. 서울 4건과 대전 2건을 구분해 기록합니다.
+3. 검증 Job은 요청별 익명 참조값과 결과만 남깁니다. 실제 계정·대여 번호와 인증정보는 로그·이벤트·증빙에서 제외합니다. 인프라가 별도 수집한 요청·전달 기록과 대조한 뒤 담당자가 최종 확인합니다. 검증 Job에는 Kafka 접근 권한이 없습니다. `infra-deployer`가 읽기 전용 결과와 승인 근거를 대조하고 [EV-INF-04·05](../tenant/Tenant_API명세서.md#gateway-evidence)를 발행합니다.
+4. 한쪽 실패·증빙 누락·무효화 통지 실패·실제 상태 확인 불가 시 철거를 보류합니다. 설정 변경·원복 전 또는 Pod 교체 감지 즉시 해당 증빙을 무효화합니다. 경로 검증 실패 시 원본과 서비스를 유지하고 실패한 설정을 복구합니다. 중앙 전환 기록을 유지한 채 두 Pod의 지역·중앙 응답과 실제 전달을 다시 확인합니다. 일시 장애로 중앙 전환을 취소하지 않습니다.
+5. 철거 재개 시 API-TNT-35부터 다시 확인하고 두 Pod의 전체 검증을 거칩니다. 증빙이 바뀌면 삭제 전 보류된 `WAITING` 작업에 새 증빙으로 [Tenant 재승인](../tenant/Tenant_API명세서.md#api-tnt-34)이 필요합니다. 삭제 직전에 검증 상태 → 승인 → 최신 증빙·실제 두 Pod 순서로 다시 대조합니다.
+
+**유형별 검증과 원복** · 같은 시민 세션과 같은 대상 번호를 두 Pod에서 씁니다. 운영 중인 다른 지역은 본인 이력을 준비하고, 대상 지역은 `WITH_HISTORY`일 때만 실제 본인 이력을 준비합니다. 그 외에는 해당 지역 형식에 맞는 미존재 대여 번호로 확인합니다. 예상 오류는 요청별 처리 기록과 함께 경로 전달만 입증합니다. Gateway 자체 404·인증 실패·미실행은 통과가 아닙니다.
+
+| 유형 | RT-GWY-14 중앙 rental | 전환을 되돌리기 전 두 Pod 각각의 RT-GWY-06 |
+|---|---|---|
+| `WITH_HISTORY` | 같은 시민의 동일 이력 200 | `ACTIVE` 복구 후 지역 rental 본인 상세 200 |
+| `ZERO_HISTORY`·`WITHDRAWN_ONLY`·`EXPIRED_ONLY` | 404 `RNT_RIDE_NOT_FOUND` | `ACTIVE` 복구 후 지역 rental이 처리한 404 `RNT_RIDE_NOT_FOUND` |
+| `NEVER_DEPLOYED` | 409 `RNT_DETAIL_NOT_SWITCHED` | `BLOCKED` 유지, 미배포와 지역 전달 0건 재확인. API-RNT-54 호출 없음 |
+
+두 Pod의 지역 전달 복구를 확인한 뒤에만 기존 차수를 무효화합니다. 마지막 회원 연결이 끊겼다면 지역 rental의 예상 404를 양쪽에서 확인한 뒤 새 차수로 인수 검증·전환하고 `WITHDRAWN_ONLY`로 다시 검증합니다. 확인할 수 없으면 전환 기록을 유지하고 원복 완료와 철거를 보류합니다.
+
+**최종 승인 전 동일 건 재조회** · `WITH_HISTORY`이면 검증 Job이 기존 시민의 동일 건을 Gateway를 통해 [API-RNT-25](../rental/Rent_API명세서.md#api-rnt-25)로 다시 조회합니다. 지역 전체의 조회 가능 여부로 그 건의 결과를 대신하지 않습니다.
+
+| 재조회 결과 | 조치 |
+|---|---|
+| 중앙 rental 실제 처리와 200 | 기존 증빙 유지 |
+| 중앙 rental의 404 `RNT_RIDE_NOT_FOUND` | 보류하고 해당 증빙만 `HISTORY_ACCESS_CHANGED`로 무효화한 뒤 유형 재판정 |
+| 409 `RNT_DETAIL_NOT_SWITCHED` | 보류하고 중앙 전환 기록 확인 |
+| 401·403 | 보류하고 담당자 확인. 그 시민으로 더 조회할 수 없다고 확인되면 해당 증빙을 무효화하고 유형 재판정 |
+| 5xx·시간 초과·실제 처리 불명 | 보류 후 별도 재조회. 상태 변경으로 단정하지 않음 |
+
+회원 탈퇴·1년 경과로 조회 가능 상태가 바뀌면 먼저 확인한 쪽이 즉시 철거를 보류합니다. 인프라는 해당 증빙을 무효화하고 EV-INF-05를 보냅니다. 회원과 연결된 건이 남아 있으면 기존 유효 차수·전환과 `BLOCKED`를 유지하고 두 Pod를 재검증해 새 증빙을 발급합니다. 조회 가능한 다른 시민이 있으면 그 시민으로 200을 확인합니다. 검증 시민의 탈퇴 후 남은 연결이 모두 1년을 넘겼거나 기간 경과로 볼 이력이 없어졌으면 `EXPIRED_ONLY`로 예상 404를 확인합니다.
 
 **중앙 관리자와 ROOT가 지역으로 가는 경로**(모두 `X-Tenant-ID` 필수. 중앙 서비스로 가는 `/central`·`/ops` 경로와 구분)
 
@@ -130,6 +181,7 @@ Gateway가 직접 제공하는 외부 API는 다음과 같습니다.
 | [RT-GWY-42](#rt-gwy-42) | `/ops/prediction/**` | 지역 prediction | `ROOT` | 예측 현황, 갱신 기록, 예측 오차 |
 | [RT-GWY-47](#rt-gwy-47) | `/central/field-ops/handovers` | 지역 field-ops | `CENTRAL_MASTER` | 운영 종료 뒤 잔여 자전거 인계 확인 |
 | [RT-GWY-53](#rt-gwy-53) | `/central/bike/bikes/**` | 지역 bike | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 자전거 운영 상태·사유 조회(읽기 전용) |
+| [RT-GWY-90](#rt-gwy-90) | GET `/ops/integration/ended/asset-conflicts`<br>POST `/ops/integration/ended/asset-conflicts/*/resolution` | 지역 integration | `ROOT` | 운영 종료 후 정리 중인 지역의 미해결 자산 결과 모순 조회와 해결 |
 
 중앙 서비스로 가는 `/central` 경로는 RT-GWY-16(`/central/rental-history`), 27(`/central/settlement`), 31·32(`/central/mileage`), 33(`/central/statistics`)이고, 중앙 서비스로 가는 `/ops` 경로는 RT-GWY-20·21(`/ops/billing`), 48·49(`/ops/simulator`)입니다.
 
@@ -173,7 +225,7 @@ Gateway가 직접 제공하는 외부 API는 다음과 같습니다.
 | <a id="rt-gwy-03" name="rt-gwy-03"></a>RT-GWY-03 | POST `/me/rental/bikes/*/device-evidences` | rental(지역) | 헤더 + 경로 번호 | 세션(일반, 탈퇴 처리 중, 중지 처리 중) | `CITIZEN`, `DRIVER` | 시민은 탈퇴 처리 중에도 반납 증거를 전달할 수 있음. 일반·중지 처리 중 배송기사는 소속 지자체의 자전거만 허용하며 다른 지자체면 403 `GWY_TENANT_MISMATCH`(R-GWY-01·03, D-GWY-10) | [API-RNT-04](../rental/Rent_API명세서.md#api-rnt-04) |
 | <a id="rt-gwy-04" name="rt-gwy-04"></a>RT-GWY-04 | POST `/me/rental/bikes/*/signature-mismatch-reports` | rental(지역) | 헤더 + 경로 번호 | 세션(일반) | `CITIZEN` | 없음 | [API-RNT-05](../rental/Rent_API명세서.md#api-rnt-05) |
 | <a id="rt-gwy-05" name="rt-gwy-05"></a>RT-GWY-05 | GET `/me/rental/rentals/*`<br>POST `/me/rental/rentals/*/temp-unlock-tickets`<br>POST `/me/rental/temp-unlock-requests/*/approvals` | rental(지역) | 헤더 + 경로 번호 | 세션(일반, 탈퇴 처리 중) | `CITIZEN` | 진행 중 대여 조회와 반납에 필요한 임시잠금 해제(R-GWY-03) | [API-RNT-07](../rental/Rent_API명세서.md#api-rnt-07)~[09](../rental/Rent_API명세서.md#api-rnt-09) |
-| <a id="rt-gwy-06" name="rt-gwy-06"></a>RT-GWY-06 | GET `/me/rental/rides/*` | rental(지역) | 헤더 | 세션(일반) | `CITIZEN` | 이용 내역을 중앙 조회로 전환한 지자체면 410으로 답하고 지역에 보내지 않음. 앱은 RT-GWY-14로 다시 조회(D-GWY-11·14). `rideId` 앞자리는 대조하지 않음. 지자체 일치와 본인 소유는 rental이 확인(D-GWY-22, Rent D-RNT-164) | [API-RNT-10](../rental/Rent_API명세서.md#api-rnt-10) |
+| <a id="rt-gwy-06" name="rt-gwy-06"></a>RT-GWY-06 | GET `/me/rental/rides/*` | rental(지역) | 헤더 | 세션(일반) | `CITIZEN` | `BLOCKED`·`REMOVED`이면 410으로 답하고 지역에 보내지 않음. 앱은 RT-GWY-14로 다시 조회(D-GWY-11·14). `rideId` 앞자리는 대조하지 않음. 지자체 일치와 본인 소유는 rental이 확인(D-GWY-22, Rent D-RNT-164) | [API-RNT-10](../rental/Rent_API명세서.md#api-rnt-10) |
 | <a id="rt-gwy-07" name="rt-gwy-07"></a>RT-GWY-07 | POST `/device/rental/bikes/**` | rental(지역) | 경로(자전거 식별번호 앞 3자리) | 단말(로그인을 보지 않음) | 없음 | 본문을 바꾸지 않고 사용자 항목을 붙이지 않음. 서명은 rental이 확인. 가상 단말은 Gateway 내부 주소로 부르고, 바깥의 `/api/device/*`는 WAF에서 막아 둠(D-GWY-15) | [API-RNT-11](../rental/Rent_API명세서.md#api-rnt-11)·[12](../rental/Rent_API명세서.md#api-rnt-12) |
 | <a id="rt-gwy-08" name="rt-gwy-08"></a>RT-GWY-08 | GET `/admin/rental/rentals/**`<br>GET·POST `/admin/rental/bikes/**`<br>GET `/admin/rental/unrecovered-bikes`<br>GET `/admin/rental/exceptions`<br>POST `/admin/rental/anomalies/*/closures`<br>POST `/admin/rental/rent-requests/*/decisions` | rental(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-RNT-13](../rental/Rent_API명세서.md#api-rnt-13)~[19](../rental/Rent_API명세서.md#api-rnt-19), [API-RNT-21](../rental/Rent_API명세서.md#api-rnt-21)·[22](../rental/Rent_API명세서.md#api-rnt-22) |
 | <a id="rt-gwy-09" name="rt-gwy-09"></a>RT-GWY-09 | POST `/admin/rental/anomalies/*/fee-confirmations` | rental(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER` | 요금 항목 없음 건의 확정은 MASTER만(Rent D-RNT-141) | [API-RNT-20](../rental/Rent_API명세서.md#api-rnt-20) |
@@ -209,7 +261,7 @@ Gateway가 직접 제공하는 외부 API는 다음과 같습니다.
 | <a id="rt-gwy-39" name="rt-gwy-39"></a>RT-GWY-39 | POST `/prediction/saturation-queries` | prediction(지역) | 헤더 | 공개 | 없음 | 조회 전용 POST. IP 한도는 WAF(D-GWY-13) | [API-PRD-01](../prediction/Prediction_API명세서.md#api-prd-01) |
 | <a id="rt-gwy-40" name="rt-gwy-40"></a>RT-GWY-40 | GET `/admin/prediction/**` | prediction(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-PRD-02](../prediction/Prediction_API명세서.md#api-prd-02) |
 | <a id="rt-gwy-41" name="rt-gwy-41"></a>RT-GWY-41 | GET `/central/prediction/**` | prediction(지역) | 헤더 | 세션(일반) | `CENTRAL_MASTER`, `CENTRAL_GENERAL` | 화면에서 고른 한 지자체의 지역 prediction으로 보냄 | [API-PRD-03](../prediction/Prediction_API명세서.md#api-prd-03) |
-| <a id="rt-gwy-42" name="rt-gwy-42"></a>RT-GWY-42 | GET `/ops/prediction/**` | prediction(지역) | 헤더 | 세션(일반) | `ROOT` | `/ops` 가운데 지역으로 가는 경로는 이것뿐 | [API-PRD-04](../prediction/Prediction_API명세서.md#api-prd-04)~[06](../prediction/Prediction_API명세서.md#api-prd-06) |
+| <a id="rt-gwy-42" name="rt-gwy-42"></a>RT-GWY-42 | GET `/ops/prediction/**` | prediction(지역) | 헤더 | 세션(일반) | `ROOT` | 선택한 지역의 예측 정보 조회 | [API-PRD-04](../prediction/Prediction_API명세서.md#api-prd-04)~[06](../prediction/Prediction_API명세서.md#api-prd-06) |
 | <a id="rt-gwy-43" name="rt-gwy-43"></a>RT-GWY-43 | GET·POST·PUT·PATCH `/admin/field-ops/**` | field-ops(지역) | 헤더 = 소속 | 세션(일반) | `TENANT_MASTER`, `TENANT_GENERAL` | 없음 | [API-FOP-01](../field-ops/FieldOps_API명세서.md#api-fop-01)~[13](../field-ops/FieldOps_API명세서.md#api-fop-13), [API-FOP-17](../field-ops/FieldOps_API명세서.md#api-fop-17)·[18](../field-ops/FieldOps_API명세서.md#api-fop-18), [API-FOP-41](../field-ops/FieldOps_API명세서.md#api-fop-41)·[42](../field-ops/FieldOps_API명세서.md#api-fop-42) |
 | <a id="rt-gwy-44" name="rt-gwy-44"></a>RT-GWY-44 | POST `/driver/field-ops/sessions/end`<br>GET `/driver/field-ops/route`<br>POST `/driver/field-ops/scans/dock`<br>POST `/driver/field-ops/visits/*/complete`<br>POST `/driver/field-ops/scans/center-intake` | field-ops(지역) | 헤더 = 소속 | 세션(일반, 중지 처리 중) | `DRIVER` | 맡은 작업을 마무리하는 요청이라 중지 처리 중에도 통과(D-GWY-10) | [API-FOP-21](../field-ops/FieldOps_API명세서.md#api-fop-21)·[22](../field-ops/FieldOps_API명세서.md#api-fop-22), [API-FOP-27](../field-ops/FieldOps_API명세서.md#api-fop-27), [API-FOP-29](../field-ops/FieldOps_API명세서.md#api-fop-29), [API-FOP-31](../field-ops/FieldOps_API명세서.md#api-fop-31) |
 | <a id="rt-gwy-45" name="rt-gwy-45"></a>RT-GWY-45 | POST `/driver/field-ops/sessions/start`<br>POST `/driver/field-ops/visits/*/skip`<br>POST `/driver/field-ops/scans/pickup`<br>POST `/driver/field-ops/scans/recover` | field-ops(지역) | 헤더 = 소속 | 세션(일반) | `DRIVER` | 업무 시작, 건너뛰기, 새 자전거를 싣는 스캔은 중지 처리 중에 막음(D-GWY-10) | [API-FOP-20](../field-ops/FieldOps_API명세서.md#api-fop-20), [API-FOP-24](../field-ops/FieldOps_API명세서.md#api-fop-24), [API-FOP-26](../field-ops/FieldOps_API명세서.md#api-fop-26), [API-FOP-30](../field-ops/FieldOps_API명세서.md#api-fop-30) |
@@ -257,6 +309,7 @@ Gateway가 직접 제공하는 외부 API는 다음과 같습니다.
 | <a id="rt-gwy-84" name="rt-gwy-84"></a>RT-GWY-84 | POST `/account/signups/phone-verifications`<br>POST `/account/first-logins/verifications`<br>POST `/account/phone-verifications/checks` | account(중앙) | 없음 | 공개 | 없음 | 문자 확인·가입 증표·첫 로그인 확인값 발급. 결과 확인 한도만 적용(1.4) | [API-ACC-03](../account/Account_API명세서.md#api-acc-03), [API-ACC-17](../account/Account_API명세서.md#api-acc-17), [API-ACC-81](../account/Account_API명세서.md#api-acc-81) |
 | <a id="rt-gwy-85" name="rt-gwy-85"></a>RT-GWY-85 | POST `/account/signups/phone-checks`<br>POST `/account/password-resets`<br>POST `/account/recoveries`<br>POST `/account/login-id-lookups`<br>POST `/account/phone-registrations` | account(중앙) | 없음 | 공개 | 없음 | 가입 가능 확인·재설정 완료·계정 복구·아이디 찾기·번호가 떼인 계정의 새 번호 등록. 업무별 한도 적용(1.4). 새 번호 등록은 세션이 없는 계정의 요청이라 공개로 두고 번호 재인증 확인값은 account가 확인(D-GWY-27) | [API-ACC-01](../account/Account_API명세서.md#api-acc-01), [API-ACC-14](../account/Account_API명세서.md#api-acc-14), [API-ACC-83](../account/Account_API명세서.md#api-acc-83), [API-ACC-90](../account/Account_API명세서.md#api-acc-90), [API-ACC-91](../account/Account_API명세서.md#api-acc-91) |
 | <a id="rt-gwy-89" name="rt-gwy-89"></a>RT-GWY-89 | GET `/me/gateway/sessions/current` | gateway(중앙) | 없음 | 세션(일반) | `ROOT`, `ACCOUNT_OPERATOR`, `BILLING_OPERATOR`, `CENTRAL_MASTER`, `CENTRAL_GENERAL`, `TENANT_MASTER`, `TENANT_GENERAL` | 관리자 웹 본인 세션 확인. 서비스 전달 없이 직접 응답(D-GWY-29) | [API-GWY-01](#api-gwy-01) |
+| <a id="rt-gwy-90" name="rt-gwy-90"></a>RT-GWY-90 | GET `/ops/integration/ended/asset-conflicts`<br>POST `/ops/integration/ended/asset-conflicts/*/resolution` | integration(지역) | 헤더 | 세션(일반) | `ROOT` | 조회 시 `size`와 `cursor`를 원문 그대로 전달. 운영 종료 여부와 해당 예외의 해결 가능 여부는 integration이 확인 | [API-ITG-13](../integration/Integration_API명세서.md#api-itg-13)·[14](../integration/Integration_API명세서.md#api-itg-14) |
 
 ### 1.6 제한된 세션이 통과하는 규칙
 
@@ -467,13 +520,13 @@ Gateway는 `/internal` API를 제공하지 않습니다. 서비스는 서로를 
 | 지자체 MASTER·ROOT까지 공지 작성 권한을 확대할지. 현재 RT-GWY-81은 중앙 MASTER만 허용 | RT-GWY-81 | 기획·운영 | 권한 확대 검토 시 |
 | WAF 요청 수 기반 규칙의 차단 임계치와 세부 탐지 조건, 공개 POST 두 개(`/mileage/station-target-queries`, `/prediction/saturation-queries`)를 포함해 `/api/*` 전체에 걸리는지 | RT-GWY-29·39·54·58·75 | 인프라팀 | 추후 협의 |
 | 관리자 웹의 다른 도메인 호출 허용(CORS) 목록 | 전체 | 프론트·인프라 | 운영 도메인 확정 전 |
-| 두 Gateway의 경로 검증 결과를 tenant의 활성화·철거 확인 절차에 넘기는 방법(기능명세서 5.2) | 1.3 | 한일(tenant), 인프라팀 | 철거 절차 확정 전 |
+| 별도 관측 주체의 Pod 조회 권한, 검증 결과 JSON 전달 및 원본 보관 방식 | [지역 경로 설정과 인프라 검증](#gateway-checks) | 한일, 인프라팀 | 실연동 전 |
 
 ## 부록 A. 전수 대조
 
 Gateway를 포함한 18개 API 명세서 1장의 외부 API(`/internal` 제외)를 스크립트로 모두 뽑아 1.5의 규칙에 대 보았습니다. 한 API가 경로 두 개를 가지면 두 줄입니다.
 
-12/21부터는 경로뿐 아니라 역할도 대조합니다(D-GWY-26). 저장소 맨 위에서 `python3 scripts/check-gateway-roles.py`로 돌리고, 어긋나거나 알아보지 못한 호출자 표현이 있으면 실패로 끝납니다. API 명세서 1장의 '호출자'를 역할 코드로 바꾼 것과 걸린 규칙의 '허용 역할'이 같아야 합니다. `/admin`·`/central`처럼 경로가 둘인 API는 그 구역의 역할만 비교하고, 공개·단말·'모든 역할' 경로는 비교하지 않습니다. 12/28 대조에서 경로 314개 중 비교 대상 273개가 모두 같습니다.
+12/21부터는 경로뿐 아니라 역할도 대조합니다(D-GWY-26). 저장소 맨 위에서 `python3 scripts/check-gateway-roles.py`로 돌리고, 어긋나거나 알아보지 못한 호출자 표현이 있으면 실패로 끝납니다. API 명세서 1장의 '호출자'를 역할 코드로 바꾼 것과 걸린 규칙의 '허용 역할'이 같아야 합니다. `/admin`·`/central`처럼 경로가 둘인 API는 그 구역의 역할만 비교하고, 공개·단말·'모든 역할' 경로는 비교하지 않습니다. 1/1 대조에서 경로 316개 중 비교 대상 275개가 모두 같습니다.
 
 | 서비스 | 외부 API 수 | 경로 수 | 걸린 규칙 수 |
 |---|---|---|---|
@@ -489,13 +542,13 @@ Gateway를 포함한 18개 API 명세서 1장의 외부 API(`/internal` 제외)�
 | simulator | 15 | 15 | 4 |
 | bike | 14 | 14 | 2 |
 | station | 10 | 10 | 2 |
-| integration | 8 | 8 | 2 |
+| integration | 10 | 10 | 3 |
 | tenant | 28 | 28 | 5 |
 | account | 77 | 77 | 15 |
 | policy | 17 | 17 | 5 |
 | notification | 14 | 14 | 5 |
 | gateway | 1 | 1 | 1 |
-| 합계 | 303 | 314 | 89 |
+| 합계 | 305 | 316 | 90 |
 
 검사 결과: 어느 규칙에도 걸리지 않는 경로 0, 두 규칙에 걸리는 경로 0, 서로 겹치는 규칙 쌍 0, API가 하나도 걸리지 않는 규칙·패턴 0, 두 문서가 같은 메서드·경로를 쓰는 경우 0.
 
@@ -678,6 +731,8 @@ Gateway를 포함한 18개 API 명세서 1장의 외부 API(`/internal` 제외)�
 | [API-ITG-06](../integration/Integration_API명세서.md#api-itg-06) | POST | `/admin/integration/exceptions/{exceptionId}/actions` | [RT-GWY-56](#rt-gwy-56) |
 | [API-ITG-07](../integration/Integration_API명세서.md#api-itg-07) | GET | `/me/integration/migrations` | [RT-GWY-57](#rt-gwy-57) |
 | [API-ITG-09](../integration/Integration_API명세서.md#api-itg-09) | GET | `/admin/integration/import-records` | [RT-GWY-56](#rt-gwy-56) |
+| [API-ITG-13](../integration/Integration_API명세서.md#api-itg-13) | POST | `/ops/integration/ended/asset-conflicts/{id}/resolution` | [RT-GWY-90](#rt-gwy-90) |
+| [API-ITG-14](../integration/Integration_API명세서.md#api-itg-14) | GET | `/ops/integration/ended/asset-conflicts` | [RT-GWY-90](#rt-gwy-90) |
 | [API-TNT-01](../tenant/Tenant_API명세서.md#api-tnt-01) | GET | `/tenant/tenants` | [RT-GWY-58](#rt-gwy-58) |
 | [API-TNT-02](../tenant/Tenant_API명세서.md#api-tnt-02) | GET | `/admin/tenant/tenants/{tenantId}` | [RT-GWY-59](#rt-gwy-59) |
 | [API-TNT-03](../tenant/Tenant_API명세서.md#api-tnt-03) | GET | `/admin/tenant/tenants/{tenantId}/operation-histories` | [RT-GWY-59](#rt-gwy-59) |

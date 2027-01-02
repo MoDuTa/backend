@@ -24,7 +24,15 @@ public enum PolicyError implements ErrorCode {
     POL_RESERVATION_INVALID(409, "대상 예약이 이미 시행됐거나 취소됐습니다."),
     POL_SCHEDULE_INVALID(409, "시행 시각을 확인해 주세요."),
     POL_REVIEW_INCOMPLETE(409, "영향받는 예약의 검토가 끝나지 않았습니다."),
+    POL_IMPORT_NOT_FOUND(404, "검토할 이관 자료가 없습니다."),
+    POL_IMPORT_INCOMPLETE(409, "확인이 필요한 정책 항목이 남았습니다."),
     POL_KEY_CONFLICT(409, "이전 요청과 내용이 다릅니다."),
+    POL_IMPORT_CONFLICT(409, "최신 원본 차수와 확정 여부를 확인해 주세요.") {
+        @Override
+        public boolean isFinal() {
+            return true;
+        }
+    },
     POL_CONSENT_CLEARED(409, "정리된 가입 요청입니다."),
     POL_MEMBER_WITHDRAWN(409, "탈퇴한 회원입니다."),
     POL_CONSENT_INPUT_CONFLICT(409, "처음 제출한 내용과 다릅니다."),
@@ -33,6 +41,7 @@ public enum PolicyError implements ErrorCode {
     POL_REQUIRED_NOT_AGREED(409, "필수 항목에 동의해야 합니다."),
     POL_TENANT_STATUS_UNAVAILABLE(503, "지자체 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요."),
     POL_PRESENTATION_UNAVAILABLE(503, "동의 목록을 만들지 못했습니다. 다시 조회해 주세요."),
+    POL_CONSENT_HISTORY_UNAVAILABLE(503, "동의 이력을 불러오지 못했습니다."),
     POL_CONSENT_UNCONFIRMED(503, "동의 기록 결과를 확인하지 못했습니다."),
     POL_TEMPORARY_UNAVAILABLE(503, "잠시 후 다시 시도해 주세요.");
     private final int status;

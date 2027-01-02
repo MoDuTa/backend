@@ -14,7 +14,15 @@ import org.springframework.stereotype.Repository;
 public class SessionStore {
     private final JdbcClient jdbc;
 
-    public record Credential(String accountId, String hash, long version) {
+    public record Credential(
+            String accountId,
+            String hash,
+            long version,
+            @Nullable String driverTenantId) {
+        public Credential(String accountId, String hash, long version) {
+            this(accountId, hash, version, null);
+        }
+
         @Override
         public String toString() {
             return "Credential[redacted]";
@@ -26,6 +34,17 @@ public class SessionStore {
                         "SELECT account_id,password_hash,credential_version FROM account WHERE login_id=? AND role_code='CITIZEN' AND status IN ('ACTIVE','WITHDRAWING') AND password_hash IS NOT NULL")
                 .param(loginId)
                 .query((rs, n) -> new Credential(rs.getString(1), rs.getString(2), rs.getLong(3)))
+                .optional();
+    }
+
+    public Optional<Credential> driver(String loginId) {
+        return jdbc.sql("""
+                SELECT account_id, password_hash, credential_version, tenant_id FROM account
+                WHERE login_id=? AND role_code='DRIVER' AND password_hash IS NOT NULL
+                  AND login_id ~ ('^drv_' || tenant_id || '_[0-9]{4,}$')
+                """)
+                .param(loginId)
+                .query((rs, n) -> new Credential(rs.getString(1), rs.getString(2), rs.getLong(3), rs.getString(4)))
                 .optional();
     }
 
@@ -45,18 +64,27 @@ public class SessionStore {
     }
 
     public Optional<SessionState> find(String id, boolean lock) {
-        return jdbc.sql("""
-                SELECT a.*, s.session_id, s.absolute_expires_at, s.login_state_version, t.is_ready_confirmed
+        return find(id, null, lock);
+    }
+
+    public Optional<SessionState> findDriver(String tenant, String id, boolean lock) {
+        return find(id, tenant, lock);
+    }
+
+    private Optional<SessionState> find(String id, @Nullable String driverTenant, boolean lock) {
+        String scope = driverTenant == null ? "" : " AND a.tenant_id=:tenant AND a.role_code='DRIVER'";
+        var query = jdbc.sql("""
+                SELECT a.*, s.session_id, s.absolute_expires_at, s.login_state_version, t.is_ready_confirmed,t.ended_at AS tenant_ended
                 FROM account a LEFT JOIN login_session s ON s.account_id=a.account_id AND s.session_version=a.session_version
-                LEFT JOIN tenant_followup t ON t.tenant_id=a.tenant_id WHERE a.account_id=?
-                """ + (lock ? " FOR UPDATE OF a" : ""))
-                .param(id)
-                .query((r, n) -> SessionState.builder()
+                LEFT JOIN tenant_followup t ON t.tenant_id=a.tenant_id WHERE a.account_id=:id
+                """ + scope + (lock ? " FOR UPDATE OF a" : "")).param("id", id);
+        if (driverTenant != null) query.param("tenant", driverTenant);
+        return query.query((r, n) -> SessionState.builder()
                         .accountId(r.getString("account_id"))
                         .roleCode(r.getString("role_code"))
                         .tenantId(r.getString("tenant_id"))
-                        .status(r.getString("status"))
-                        .stopReason(r.getString("stop_reason"))
+                        .status(r.getTimestamp("tenant_ended") == null ? r.getString("status") : "STOPPED")
+                        .stopReason(r.getTimestamp("tenant_ended") == null ? r.getString("stop_reason") : "TERMINATED")
                         .changeRequired(r.getBoolean("is_change_required"))
                         .temporaryExpiresAt(time(r, "temporary_expires_at"))
                         .ready(r.getBoolean("is_ready_confirmed"))

@@ -18,11 +18,14 @@ import com.moduta.common.web.testing.TrustedRequests;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -38,12 +41,14 @@ class CommonWebTest {
 
     @Test
     @DisplayName("공통 규격 3.2 infra는 tenant 외의 서비스에서 호출자로 허용되지 않는다")
-    void rejectsInfraOutsideTenant() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    void rejectsInfraOutsideTenant(CapturedOutput output) throws Exception {
         mvc.perform(get("/internal/station/caller")
                         .with(TrustedRequests.fromService(ServiceModule.INFRA)
                                 .header(ModutaHeaders.REQUEST_ID, "infra-243")))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("STN_CALLER_NOT_ALLOWED"));
+        assertThat(output.getAll()).contains("reason=TARGET_NOT_ALLOWED");
     }
 
     private static TrustedRequests gateway() {

@@ -111,10 +111,12 @@ public class ReceiveAssets {
                     || !seen.add(f.kind())
                     || f.bytes() < 1
                     || f.bytes() > 10000000
-                    || f.rows() < 1
+                    || f.rows() < 0
+                    || (f.rows() == 0 && (m.previousId() == null || !m.kind().equals("DATASET")))
                     || !f.sha256().matches("[a-f0-9]{64}")) throw new IllegalArgumentException("파일 조건");
         }
-        if (!seen.equals(needed)) throw new IllegalArgumentException("파일 묶음");
+        if (!seen.equals(needed) || m.files().stream().noneMatch(f -> f.rows() > 0))
+            throw new IllegalArgumentException("파일 묶음");
     }
 
     public String execute(Manifest m, String location) {
@@ -124,6 +126,30 @@ public class ReceiveAssets {
     public record Receipt(String submissionId, boolean created) {}
 
     Receipt execute(Manifest m, String location, @org.jspecify.annotations.Nullable String noticeHash) {
+        return accept(m, location, noticeHash, null);
+    }
+
+    public boolean pendingDataset(Manifest m) {
+        return jdbc.sql("""
+select exists(select from asset_submission a join source_config c using(config_id)
+where a.legacy_org_id=? and c.source_system_id=? and a.kind='DATASET'
+and a.status not in ('COMPLETE','INVALID') and not (a.status='HELD' and exists(select from asset_stage where submission_id=a.submission_id)
+and not exists(select from asset_stage where submission_id=a.submission_id and status not in ('FINISHED','SKIPPED'))))
+""")
+                .params(m.legacyOrgId(), m.sourceSystemId())
+                .query(Boolean.class)
+                .single();
+    }
+
+    public void acceptPublic(Manifest m, String location, ConvertStations.Result result) {
+        accept(m, location, null, result);
+    }
+
+    private Receipt accept(
+            Manifest m,
+            String location,
+            @org.jspecify.annotations.Nullable String noticeHash,
+            ConvertStations.@org.jspecify.annotations.Nullable Result conversion) {
         validate(m, permission.region());
         String hash = digest(json.writeValueAsBytes(
                 m.files().stream().sorted(Comparator.comparing(FileEntry::kind)).toList()));
@@ -138,6 +164,21 @@ public class ReceiveAssets {
         long change = refusals.check(m, fingerprint);
         return Objects.requireNonNull(tx.execute(s -> {
             permission.lock(change);
+            if (conversion != null) {
+                if (pendingDataset(m)) throw new IllegalStateException("이전 결과 미확정");
+                var keys = conversion.output().decisions().stream()
+                        .filter(row -> "READY".equals(row.state()))
+                        .map(row -> row.values().get("sourceStationId"))
+                        .toList();
+                if (jdbc.sql("""
+select exists(select from asset_identity where source_system_id=? and asset_kind='STATION'
+and valid_from<=clock_timestamp() and (valid_until is null or valid_until>clock_timestamp())
+and legacy_asset_id in(select jsonb_array_elements_text(cast(? as jsonb))))
+""")
+                        .params(m.sourceSystemId(), json.writeValueAsString(keys))
+                        .query(Boolean.class)
+                        .single()) throw new IllegalStateException("대여소 등록 변경");
+            }
             var config = jdbc.sql("""
  select config_id from source_config where config_id=? and legacy_org_id=? and source_system_id=? and data_kind=? and format_version=? and mapping_version=? and location_ref=?
  and valid_from<=clock_timestamp() and (valid_until is null or valid_until>clock_timestamp()) and clock_timestamp()<? for share
@@ -163,6 +204,21 @@ public class ReceiveAssets {
                             .params(m.previousId(), m.legacyOrgId(), m.kind(), m.sourceSystemId(), m.sourceVersion())
                             .query(Boolean.class)
                             .single()) throw new IllegalArgumentException("정정 대상 불일치");
+            if (m.files().stream().anyMatch(f -> f.rows() == 0)
+                    && !jdbc.sql("""
+ with recursive chain as (
+ select submission_id,previous_id,status from asset_submission where submission_id=?
+ union
+ select a.submission_id,a.previous_id,a.status from asset_submission a join chain c on c.previous_id=a.submission_id
+ )
+ select exists(select from chain c join asset_stage s using(submission_id) join asset_row r using(stage_id) where r.status='SUCCESS')
+ and not exists(select from chain c where c.status not in ('INVALID','COMPLETE','HELD')
+ or (c.status<>'INVALID' and (
+ not exists(select from asset_stage s where s.submission_id=c.submission_id)
+ or exists(select from asset_stage s where s.submission_id=c.submission_id and s.status not in ('FINISHED','SKIPPED'))
+ or exists(select from asset_stage s join asset_row r using(stage_id) where s.submission_id=c.submission_id and r.status not in ('SUCCESS','FAILED','NOT_REGISTERED')))))
+ """).param(m.previousId()).query(Boolean.class).single())
+                throw new IllegalArgumentException("이전 등록 결과 미확정");
             String id = numbers.nextUuid().toString();
             int created = jdbc.sql("""
  insert into asset_submission(submission_id,config_id,legacy_org_id,kind,bundle_id,source_version,content_hash,accepted_at,accepted_change_no,previous_id,correction_ref,notice_hash)
@@ -200,6 +256,11 @@ public class ReceiveAssets {
                                 file.sha256(),
                                 file.rows())
                         .update();
+            if (conversion != null
+                    && jdbc.sql("update conversion set submission_id=? where conversion_id=? and submission_id is null")
+                                    .params(id, conversion.conversionId())
+                                    .update()
+                            != 1) throw new IllegalStateException("변환 연결 충돌");
             return new Receipt(id, true);
         }));
     }

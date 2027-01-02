@@ -43,7 +43,7 @@
 | F-MIL-08 미종결 결제 보류 자동 대사 | 1분마다. 보류 뒤 5분이 지나고 다음 확인 시각이 된 건을 지자체별로 번갈아 최대 100건(안) | 끝내기는 `payment_mileage.is_closed` 조건 갱신. 미루기는 `check_count = 읽은 값` 조건 갱신 |
 | F-MIL-09 회원 탈퇴 마일리지 소멸 | EV-ACC-04 수신 | 회원 계정 행 잠금 뒤 `NOT is_withdrawn` 조건 갱신, `uq_ledger_withdrawal` |
 | F-MIL-10 지자체 월 예산 자동 배정 | 매월 1일 00:00 KST, 빠진 곳 채우기 1분마다, 총예산 등록(API-MIL-05) | 계획은 `pk_month_plan`에 `ON CONFLICT DO NOTHING`. 지자체별 저장은 `NOT is_saved` 조건 갱신과 `pk_tenant_month_budget` |
-| F-MIL-11 환불 복구 대조 | 매일 03:00 KST(안). 실패한 지자체는 5분(안) 뒤 다시 | `pk_refund_reconcile`, 빠진 환불은 `uq_ledger_refund`, 경보는 `status = 'PENDING'` 조건 갱신이 1행일 때만 |
+| F-MIL-11 환불 복구 대조 | 매일 03:00 KST(안). 실패한 지자체는 5분(안) 뒤 다시 | `pk_refund_reconcile`, 빠진 환불은 `uq_ledger_refund`, 불일치 경보는 `status = 'PENDING'` 조건 갱신이 1행일 때만(E2), 지연 경보는 `delay_alerted_at IS NULL` 조건 갱신이 1행일 때만(E1) |
 | F-MIL-12 적립 대조 | 매일 03:30 KST(안). 지자체마다 시각을 나눔 | `pk_earn_reconcile_day`, 빠진 대여 종료는 `pk_rental_earn`, 보완은 `pk_earn_recheck`, 마감·제외는 `status = 'ACTIVE'` 조건 갱신 |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -220,6 +220,7 @@ Content-Type: application/json
 | 200 | data.migrationTotals[].tenantId | string | N | 옮겨 온 지자체 번호 |
 | 200 | data.migrationTotals[].migratedTotal | string | N | 이관 가용 누적액(P) |
 | 200 | data.migrationTotals[].expiredTotal | string | N | 이관 소멸 총액(P) |
+| 200 | data.migratedUnusedTotal | string | N | 전국 이관 미사용 잔액 합계(P, 결제 보류 중인 이관분 포함). 조회 조건의 `tenantId`와 무관한 전국 참고 지표(D-MIL-49) |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
@@ -270,7 +271,8 @@ Authorization: Bearer <access-token>
     ],
     "migrationTotals": [
       { "tenantId": "001", "migratedTotal": "5400000", "expiredTotal": "12000" }
-    ]
+    ],
+    "migratedUnusedTotal": "4120000"
   }
 }
 ```
@@ -1133,7 +1135,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 | payment | F-PAY-08 결제 상태 조회 | [API-PAY-09](../payment/Payment_API명세서.md#api-pay-09) `POST /internal/payment/payment-status-queries` | F-MIL-08 미종결 결제 보류 자동 대사. 보류 뒤 5분이 지난 결제 번호를 `paymentIds`에 최대 100건(안) 담아 묻고 `isFound`, `status`, `closedAt`, `mileageLastSeq`를 받음. `isFound = false`면 보류 해제 | 보류 상태를 그대로 두고 다음 확인 시각(1분 → 5분 → 10분, 그 뒤 10분마다(안))에 다시 물음(F-MIL-08 E1) |
 | payment | F-PAY-09 월 대사·환불 대조 자료 제공(하루 환불 합계) | [API-PAY-13](../payment/Payment_API명세서.md#api-pay-13) `GET /internal/payment/daily-refund-summaries` | F-MIL-11 환불 복구 대조. `tenantId`, `date`로 지자체·날짜마다 묻고 `refundCount`, `mileageRestoreAmountTotal`을 자기 환불 복구 건수·합계와 비교 | 그 지자체만 5분(안) 뒤 다시. 그날 끝내지 못하면 다음 날 그 날짜도 함께(F-MIL-11 E1) |
 | payment | F-PAY-09 월 대사·환불 대조 자료 제공(하루 환불 목록) | [API-PAY-14](../payment/Payment_API명세서.md#api-pay-14) `GET /internal/payment/daily-refunds` | F-MIL-11 환불 복구 대조. 합계가 다를 때만 `size` 1,000(안)씩 `page.nextCursor`로 이어 받아 `refundReasonId`로 빠진 환불을 찾고 `paymentId`, `userId`, `tenantId`, `mileageRestoreAmount`, `completedAt`으로 복구를 채움 | 위와 같음 |
-| 지역 rental | F-RNT-32 날짜별 대여 집계 조회(적립 대조, 정정 재전송 대조) | [API-RNT-41](../rental/Rent_API명세서.md#api-rnt-41) `GET /internal/rental/daily-rentals` | F-MIL-12 적립 대조. 지자체마다 `X-Tenant-ID`를 붙여 따로 부름. `usage=FIRST_END`로 전날 최초 종료를, `usage=CORRECTED`로 전날 정정 재전송을 `size` 1,000(안)씩 받음. `totalCount`를 자기 기록 건수와 비교하고 `items[]`(EV-RNT-03과 같은 필드)로 빠진 대여 종료를 채움. `isReconClosed`, `reconClosedDate`로 대조 마감을 확인 | 다음 날 그 날짜도 함께 대조. 다른 지자체는 계속(F-MIL-12 E1). 운영 종료가 적용 확정된 지자체가 대조 마감 표시 없이 7일(안) 연속 무응답이면 대상에서 빼고 EV-COM-01(F-MIL-12 E2) |
+| 지역 rental | F-RNT-32 날짜별 대여 집계 조회(적립 대조, 정정 재전송 대조) | [API-RNT-41](../rental/Rent_API명세서.md#api-rnt-41) `GET /internal/rental/daily-rentals` | F-MIL-12 적립 대조. 지자체마다 `X-Tenant-ID`를 붙여 따로 부름. `usage=FIRST_END`로 전날 최초 종료를, `usage=CORRECTED`로 전날 정정 재전송을 `size` 1,000(안)씩 받음. `totalCount`를 자기 기록 건수와 비교하고 `items[]`(EV-RNT-03과 같은 필드)로 빠진 대여 종료를 채움. `items[].userId`는 탈퇴가 확정된 회원의 대여면 null이고(Rent D-RNT-222), 이런 건은 적립하지 않고 대조용 기록만 남김(D-MIL-50). 필수 값이 빠진 응답으로 보지 않음. `isReconClosed`, `reconClosedDate`로 대조 마감을 확인 | 다음 날 그 날짜도 함께 대조. 다른 지자체는 계속(F-MIL-12 E1). 운영 종료가 적용 확정된 지자체가 대조 마감 표시 없이 7일(안) 연속 무응답이면 대상에서 빼고 EV-COM-01(F-MIL-12 E2) |
 | tenant | F-TNT-14 지자체 최신 상태 확인 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` | F-MIL-05 마일리지 대상 대여소 판정의 하루 한 번 사본 대조. `appliedNo`, `latestChangeNo`를 사본과 각각 비교해 더 클 때만 `operationStatus`, `flags.isRentalAllowed`, `appliedAt`, `reservation`(`reservationNo`, `targetStatus`, `effectiveAt`, `flags.isRentalAllowed`)을 반영. `reservation`이 null이면 예정을 지움. `reservationNo` 쿼리는 쓰지 않음. 사본에 없는 지자체의 EV-PRD-01을 받으면 그 지자체만 한 번 | 무응답과 503 `TNT_SOURCE_UNAVAILABLE`은 지금 사본을 그대로 쓰고 다음 날 다시. 404 `TNT_TENANT_NOT_FOUND`면 사본을 만들지 않고 그 지자체의 정책을 반영하지 않음 |
 | tenant | F-TNT-18 실제 상태 변경 이력 제공 | [API-TNT-31](../tenant/Tenant_API명세서.md#api-tnt-31) `GET /internal/tenant/tenants/{tenantId}/status-histories` | F-MIL-05 마일리지 대상 대여소 판정의 누락 감지 뒤와 F-MIL-12 적립 대조에서 `afterAppliedNo`에 마지막 연속 확인 번호(`verified_applied_no`)를 넣어 그 뒤의 실제 전이 `histories[]`(`previousAppliedNo`, `appliedNo`, `operationStatus`, `appliedAt`)를 받음. 한 번도 맞추지 못했으면 쿼리 없이 등록부터 받음. 기간(`from`·`to`)은 쓰지 않음. `previousAppliedNo`가 이어지는 데까지만 연속 확인 번호를 올림. 판정 트랜잭션 밖에서 부름 | 무응답, 503, 200의 `isComplete = false`(`incompleteAfterAppliedNo` 뒤 구간)는 연속 확인 지점을 그대로 두고, 미확인 구간에 걸린 적립은 대기로 둔 뒤 다음 대조에서 다시 확인. 이력을 확인하기 전에는 그날 대조를 마감하지 않음 |
 
@@ -1146,6 +1148,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 | `isFound = false` | API-PAY-09 | `pay_result` NOT_FOUND |
 | `status` PENDING · APPROVING | API-PAY-09 | 저장하지 않음. 아직 끝나지 않은 결제라 다음 확인 시각으로 미룸 |
 | `endReason` 다섯 값, `usage` FIRST_END · CORRECTED | API-RNT-41, EV-RNT-03 | `endReason`은 같은 이름. `usage`는 최초 종료 기록과 정정 기록으로 나눠 저장 |
+| `items[].userId` null | API-RNT-41 | 새 대여면 `rental_earn.user_id` NULL, `skip_reason` WITHDRAWN. 이미 있는 대여의 `user_id`와 판정 결과는 바꾸지 않음(D-MIL-50) |
 | `operationStatus` REGISTERED · READY · ACTIVE · PAUSED · ENDED | API-TNT-29, EV-TNT-02 | `tenant_snapshot.current_status`. 같은 코드 |
 | `flags.isRentalAllowed` | API-TNT-29, EV-TNT-02 | `tenant_snapshot.is_earn_allowed`. 판정값 7개 가운데 이것만 저장 |
 | `appliedNo`, `appliedAt`, `latestChangeNo`(이벤트는 `changeNo`) | API-TNT-29, EV-TNT-02 | `applied_no`, `applied_at`, `latest_change_no` |
@@ -1229,17 +1232,18 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.mileage.ops-alert-requested` | `causeId` | 1 | 아래 세 가지 | notification(ROOT 운영 채널) |
+| `central.mileage.ops-alert-requested` | `causeId` | 1 | 아래 네 가지 | notification(ROOT 운영 채널) |
 
 | alertType | 발행 시점 | 한 번만 보내는 기준 | causeId |
 |---|---|---|---|
 | MIL_NO_ANNUAL_BUDGET | 그 회계연도 총예산이 없어 그달을 배정하지 않음(F-MIL-10 지자체 월 예산 자동 배정 E1). EV-MIL-02의 배정 실패와 따로 보냄 | `month_plan`의 NO_BUDGET 행을 넣은 때 | `NO_ANNUAL_BUDGET:{대상 연월}` |
+| MIL_REFUND_RECONCILE_DELAYED | 환불 대조가 payment 무응답 등으로 시작 시각(`refund_reconcile.created_at`)부터 1시간이 지나도 끝나지 않음(F-MIL-11 환불 복구 대조 E1, D-MIL-48). 5분 재시도는 계속 | `refund_reconcile.delay_alerted_at`을 NULL에서 채운 때 | `REFUND_RECONCILE_DELAYED:{지자체 번호}:{날짜}` |
 | MIL_REFUND_MISMATCH | 환불 대조에서 채운 뒤에도 건수·합계가 다르거나 같은 환불 사유 번호인데 금액이 다름(F-MIL-11 환불 복구 대조 E2). 잔액은 바꾸지 않음 | `refund_reconcile.status`를 MISMATCH로 바꾼 때 | `REFUND_MISMATCH:{지자체 번호}:{날짜}` |
 | MIL_EARN_RECONCILE_EXCLUDED | 운영 종료가 적용 확정된 지자체가 대조 마감 표시 없이 7일(안) 연속 응답하지 않아 적립 대조 대상에서 뺌(F-MIL-12 적립 대조 E2) | `earn_reconcile_tenant.status`를 EXCLUDED로 바꾼 때 | `EARN_RECONCILE_EXCLUDED:{지자체 번호}` |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
 |---|---|---|---|
-| alertType | string | Y | 위 세 값 |
+| alertType | string | Y | 위 네 값 |
 | target | string | Y | ROOT 고정 |
 | priority | string | Y | URGENT 즉시 |
 | occurredAt | string | Y | 경보 조건을 확인한 시각 |
@@ -1249,7 +1253,8 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 | params | object | Y | 경보 문구에 필요한 값. 회원 번호와 개별 내역은 넣지 않음 |
 | params.tenantId | string | 조건부 | 환불 대조와 적립 대조 경보의 지자체 번호 |
 | params.targetMonth | string | 조건부 | MIL_NO_ANNUAL_BUDGET. 대상 연월 |
-| params.targetDate | string | 조건부 | MIL_REFUND_MISMATCH. 환불 완료 날짜 |
+| params.targetDate | string | 조건부 | MIL_REFUND_MISMATCH·MIL_REFUND_RECONCILE_DELAYED. 환불 완료 날짜 |
+| params.delayedMinutes | integer | 조건부 | MIL_REFUND_RECONCILE_DELAYED. 대조 시작 시각부터 경과한 분 |
 | params.paymentCount | integer | 조건부 | MIL_REFUND_MISMATCH. payment가 답한 환불 건수 |
 | params.paymentSum | string | 조건부 | MIL_REFUND_MISMATCH. payment가 답한 마일리지 복구액 합계(P) |
 | params.localCount | integer | 조건부 | MIL_REFUND_MISMATCH. mileage의 환불 복구 건수 |
@@ -1295,7 +1300,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 |---|---|---|---|---|
 | [EV-PRD-01 마일리지 정책](../prediction/Prediction_API명세서.md#ev-prd-01)<br>`{tenantId}.prediction.mileage-policy` | 지역 prediction | `tenantId`, `baseAt`, `policySeq`(지자체 단위로 한 값), `policyId`, `policyModelVersion`(정책을 적용하는 대여소가 없는 회차는 `NONE`(안)), `validFrom`(포함. 예측 기준 시각. AI 응답이 늦었으면 prediction이 결과를 저장한 시각), `validUntil`(제외. 다음 10분 경계. `station_target.valid_to`로 저장), `stations[].stationId`, `stations[].isRentPaid`, `stations[].rentAmount`, `stations[].isReturnPaid`, `stations[].returnAmount` | 지자체마다 `tenant_policy.last_policy_seq`보다 큰 순번만 반영. 같거나 작으면 버림. 대여소별 판정은 `uq_target_decision` | F-MIL-05 마일리지 대상 대여소 판정. 빠진 회차는 채우지 않음. 유효 구간이 지나면 그 대여소는 '없음'이고 `validFrom` 전의 대여·반납에는 소급하지 않음(D-MIL-25). 금액은 제안 금액이고 1인 한도는 mileage가 적용(D-MIL-45). 운행 현황이 없어 AI가 정책을 보류한 대여소는 `false`·0으로 옴. 사본에 없는 지자체면 Tenant F-TNT-14 지자체 최신 상태 확인(API-TNT-29)을 한 번 부름 |
 | [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02)<br>`central.tenant.status-changed` | tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `previousAppliedNo`, `operationStatus`, `flags.isRentalAllowed`, `appliedAt`, `reservation.reservationNo`, `reservation.targetStatus`, `reservation.effectiveAt`, `reservation.flags.isRentalAllowed`, `closedReservationNo`(확인·기록용. 반영 조건이 아님). `flags`의 나머지 여섯 값, `terminationType`, `endedAt`은 쓰지 않음. 저장하는 컬럼은 3.6의 대응표 | 예정은 `changeNo`가 사본의 `latest_change_no`보다 클 때만 `reservation`으로 통째로 바꾸고 null이면 지움. 현재 상태·판정값·`applied_no`는 `APPLY`이고 `appliedNo`가 사본의 `applied_no`보다 클 때만 따로 바꿈. `appliedNo`가 더 크지 않은 늦은 `APPLY`는 이력(`pk_tenant_status_history`)만 채우고 현재 상태를 되돌리지 않음. `APPLY`의 `previousAppliedNo`가 연속 확인 번호(`verified_applied_no`)와 이어지지 않으면 누락으로 표시(`is_history_gap`) | F-MIL-05 마일리지 대상 대여소 판정(`APPLY` 때만 대상 재판정, 판정 시각은 `appliedAt`), F-MIL-10 지자체 월 예산 자동 배정(배정 대상). 놓친 변경은 하루 한 번 Tenant F-TNT-14 지자체 최신 상태 확인(API-TNT-29)으로, 빠진 적용 이력은 Tenant F-TNT-18 실제 상태 변경 이력 제공(API-TNT-31)으로 채움 |
-| [EV-RNT-03 대여 종료](../rental/Rent_API명세서.md#ev-rnt-03)<br>`{tenantId}.rental.ride-ended` | 지역 rental | 봉투의 `tenantId`·`occurredAt`, `rentalId`, `userId`, `startedAt`, `rentStationId`, `dueAt`, `endedAt`, `returnStationId`, `endReason`(`RETURNED`만 적립 대상), `isLateReturn`, `isCorrection` | 대여 번호당 한 행(`pk_rental_earn`). 최초 종료와 정정을 따로 기록. 정정은 적립하지 않았던 대여만 한 번 다시 판정. 정정이 먼저 오면 정정 값으로 한 번 판정하고 늦은 최초 종료는 대조용 기록만 채움. 적립은 `uq_ledger_earn` | F-MIL-06 반납 완료 마일리지 적립. 빠진 이벤트는 F-MIL-12 적립 대조가 다음 날 Rent F-RNT-32 날짜별 대여 집계 조회(API-RNT-41)로 채움 |
+| [EV-RNT-03 대여 종료](../rental/Rent_API명세서.md#ev-rnt-03)<br>`{tenantId}.rental.ride-ended` | 지역 rental | 봉투의 `tenantId`·`occurredAt`, `rentalId`, `userId`, `startedAt`, `rentStationId`, `dueAt`, `endedAt`, `returnStationId`, `endReason`(`RETURNED`만 적립 대상), `isLateReturn`, `isCorrection` | 대여 번호당 한 행(`pk_rental_earn`). 최초 종료와 정정을 따로 기록. 정정은 적립하지 않았던 대여만 한 번 다시 판정. 정정이 먼저 오면 정정 값으로 한 번 판정하고 늦은 최초 종료는 대조용 기록만 채움. 적립 대조가 회원 번호 없이 먼저 남긴 대여(D-MIL-50)도 대조용 기록만 채움. 적립은 `uq_ledger_earn` | F-MIL-06 반납 완료 마일리지 적립. 빠진 이벤트는 F-MIL-12 적립 대조가 다음 날 Rent F-RNT-32 날짜별 대여 집계 조회(API-RNT-41)로 채움 |
 | [EV-PAY-01 결제 종료](../payment/Payment_API명세서.md#ev-pay-01)<br>`central.payment.payment-closed` | payment | `paymentId`, `userId`, `tenantId`, `status`(3.6의 대응표대로 저장), `closedAt`, `items[].mileageAmount`(합계가 사용 확정액), `mileageLastSeq` | `payment_mileage.is_closed`가 거짓일 때만 끝냄. 사용은 `uq_ledger_use`. 보류 호출보다 먼저 오면 끝난 결제로 기록해 늦은 보류를 거절. 마일리지 마지막 차수가 없는 결제는 보류를 요청한 적이 없어 넘김 | F-MIL-07 결제 마일리지 보류 · 확정 · 복구 1·2단계. 성공이면 마지막 차수의 보류를 사용 확정하고 앞 차수 보류를 풂. 아니면 해제(탈퇴 뒤면 소멸). 빠진 이벤트는 F-MIL-08 미종결 결제 보류 자동 대사가 보류 5분 뒤부터 Payment F-PAY-08 결제 상태 조회(API-PAY-09)로 채움 |
 | [EV-PAY-02 환불 완료](../payment/Payment_API명세서.md#ev-pay-02)<br>`central.payment.refund-completed` | payment | `paymentId`, `refundReasonId`, `userId`, `tenantId`, `mileageRestoreAmount`, `completedAt` | 환불 사유 번호(`uq_ledger_refund`). 환불끼리는 순서와 무관. 복구액 0P는 넘김. 탈퇴 확정과의 앞뒤는 회원 계정 행 잠금과 탈퇴 표시 | F-MIL-07 결제 마일리지 보류 · 확정 · 복구 3단계. 탈퇴한 이용자면 복구하지 않고 소멸로 기록(E3). 빠진 이벤트는 F-MIL-11 환불 복구 대조가 다음 날 Payment F-PAY-09 월 대사·환불 대조 자료 제공(API-PAY-13·14)으로 채움(E4) |
 | [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04)<br>`central.account.withdrawal-confirmed` | account | `userId`, `confirmedAt`(다시 와도 처음 값). `withdrawalRequestId`는 저장하지 않음. 지역 토픽 `central.account.withdrawal-confirmed-region`(안)은 구독하지 않음 | `mileage_account.is_withdrawn`이 거짓일 때만 처리. `uq_ledger_withdrawal`. 이관 저장·정정과는 회원 계정 행 잠금으로 차례대로(D-MIL-36) | F-MIL-09 회원 탈퇴 마일리지 소멸. 잔액 소멸, 잔액 부족 보류 정정의 거절 확정, 이관분의 지자체 배분(D-MIL-43). 이후 API-MIL-11·12·13은 거절. 누락 복구는 따로 없고 공통 재시도와 실패 토픽을 따름 |
@@ -1347,6 +1352,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632095
 | F-MIL-10 지자체 월 예산 자동 배정 E1(총예산 없음) | EV-MIL-02 MIL_ALLOCATION_FAILED와 EV-COM-01 MIL_NO_ANNUAL_BUDGET. API-MIL-03의 `planStatus` NO_BUDGET |
 | F-MIL-10 지자체 월 예산 자동 배정 E2(이미 배정함) | 다시 배정하지 않음. 응답 없음 |
 | F-MIL-11 환불 복구 대조 E1 | 3.6의 무응답 처리 |
+| F-MIL-11 환불 복구 대조 E1(1시간 경과) | EV-COM-01 MIL_REFUND_RECONCILE_DELAYED |
 | F-MIL-11 환불 복구 대조 E2 | EV-COM-01 MIL_REFUND_MISMATCH |
 | F-MIL-12 적립 대조 E1 | 3.6의 무응답 처리 |
 | F-MIL-12 적립 대조 E2 | EV-COM-01 MIL_EARN_RECONCILE_EXCLUDED. API-MIL-15의 `scopeStatus` NO_RESPONSE |

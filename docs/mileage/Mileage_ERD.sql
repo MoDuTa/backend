@@ -332,7 +332,7 @@ COMMENT ON COLUMN tenant_status_history.updated_at IS '최종 변경 시각';
 CREATE TABLE rental_earn (
     rental_id                           varchar(40) NOT NULL,
     tenant_id                           varchar(3) NOT NULL,
-    user_id                             varchar(40) NOT NULL,
+    user_id                             varchar(40),
     status                              varchar(10) NOT NULL,
     is_waiting_budget                   boolean DEFAULT false NOT NULL,
     is_waiting_history                  boolean DEFAULT false NOT NULL,
@@ -373,7 +373,7 @@ CREATE TABLE rental_earn (
 COMMENT ON TABLE rental_earn IS '대여 하나의 대여 종료를 받아 판정한 기록. 적립 대기 포함';
 COMMENT ON COLUMN rental_earn.rental_id IS '대여 번호. rental이 발급 [F-MIL-03·04·06·12]';
 COMMENT ON COLUMN rental_earn.tenant_id IS '지자체 번호 [F-MIL-06·12]';
-COMMENT ON COLUMN rental_earn.user_id IS '회원 번호 [F-MIL-04·06]';
+COMMENT ON COLUMN rental_earn.user_id IS '회원 번호. 적립 대조에서 비어서 온 대여(탈퇴 확정)만 NULL(D-MIL-50) [F-MIL-04·06·12]';
 COMMENT ON COLUMN rental_earn.status IS '처리 상태 [F-MIL-06·10·12]';
 COMMENT ON COLUMN rental_earn.is_waiting_budget IS '그달 배정이 저장되기를 기다리는지(E3) [F-MIL-06·10]';
 COMMENT ON COLUMN rental_earn.is_waiting_history IS '지자체 적용 이력의 복구를 기다리는지(E4) [F-MIL-06·12]';
@@ -526,9 +526,9 @@ CREATE TABLE mileage_ledger (
     user_id                             varchar(40) NOT NULL,
     entry_type                          varchar(16) NOT NULL,
     tenant_id                           varchar(3),
-    amount                              integer NOT NULL,
-    earned_delta                        integer NOT NULL,
-    migrated_delta                      integer NOT NULL,
+    amount                              bigint NOT NULL,
+    earned_delta                        bigint NOT NULL,
+    migrated_delta                      bigint NOT NULL,
     occurred_at                         timestamptz NOT NULL,
     rental_id                           varchar(40),
     earn_side                           varchar(8),
@@ -645,6 +645,7 @@ CREATE TABLE refund_reconcile (
     local_sum                           bigint,
     filled_count                        integer DEFAULT 0 NOT NULL,
     retry_at                            timestamptz,
+    delay_alerted_at                    timestamptz,
     alerted_at                          timestamptz,
     completed_at                        timestamptz,
     created_at                          timestamptz DEFAULT now() NOT NULL,
@@ -661,6 +662,7 @@ COMMENT ON COLUMN refund_reconcile.local_count IS 'mileage의 환불 복구 건�
 COMMENT ON COLUMN refund_reconcile.local_sum IS 'mileage의 복구액 합계(P) [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.filled_count IS '대조로 채운 건수 [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.retry_at IS 'payment가 응답하지 않아 다시 물을 시각 [F-MIL-11]';
+COMMENT ON COLUMN refund_reconcile.delay_alerted_at IS '대조가 1시간 넘게 끝나지 않아 지연 운영 경보를 요청한 시각 [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.alerted_at IS '풀리지 않는 차이로 운영 경보를 요청한 시각 [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.completed_at IS '대조를 끝낸 시각 [F-MIL-11]';
 COMMENT ON COLUMN refund_reconcile.created_at IS '생성 시각';
@@ -979,6 +981,10 @@ ALTER TABLE rental_earn
     ADD CONSTRAINT ck_earn_status CHECK (
         (status = 'WAITING' AND (is_waiting_budget OR is_waiting_history) AND processed_at IS NULL AND rent_paid IS NULL AND return_paid IS NULL AND potential_amount IS NULL AND NOT is_notified) OR (status = 'DONE' AND NOT is_waiting_budget AND NOT is_waiting_history AND processed_at IS NOT NULL AND rent_paid IS NOT NULL AND return_paid IS NOT NULL)
     );  -- 적립 대기에는 결과가 없고, 처리한 건에는 양쪽 지급액이 있음(0P 포함)
+ALTER TABLE rental_earn
+    ADD CONSTRAINT ck_earn_user CHECK (
+        user_id IS NOT NULL OR (status = 'DONE' AND skip_reason IS NOT NULL AND skip_reason = 'WITHDRAWN')
+    );  -- 회원 번호는 탈퇴한 이용자로 처리를 끝낸 대여에서만 비움(D-MIL-50)
 ALTER TABLE rental_earn
     ADD CONSTRAINT ck_earn_received CHECK (
         source IN ('EVENT','RECONCILE') AND (first_received_at IS NOT NULL OR correction_received_at IS NOT NULL) AND (first_received_at IS NULL) = (first_record_date IS NULL) AND (first_received_at IS NULL) = (first_end_reason IS NULL) AND (correction_received_at IS NULL) = (correction_record_date IS NULL) AND (NOT is_correction_applied OR correction_received_at IS NOT NULL)

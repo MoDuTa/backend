@@ -74,7 +74,7 @@ public class ReconcileCopies {
     public void execute() {
         for (CopyTarget target : CopyTarget.values()) {
             OffsetDateTime now = now();
-            ReconcileSlot slot = schedule.current(target, now);
+            ReconcileSlot slot = logs.findLatest(schedule.current(target, now));
             logs.claimIfOpen(slot, now, RETRY_AFTER).ifPresent(firstStartedAt -> reconcile(slot, firstStartedAt));
         }
     }

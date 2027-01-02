@@ -3,6 +3,7 @@ package com.moduta.rental.regional.domain.copy;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -33,14 +34,30 @@ public class BikeCopyRepository {
      * <p>{@code FOR UPDATE}로 잠그면 이용 정보를 먼저 잠근 기능이 이 자전거를 외래 키로 가리키는 행을 넣을 때 서로 기다린다.
      */
     public BikeCopy getForUpdate(String bikeNo) {
+        return findForUpdate(bikeNo).orElseThrow();
+    }
+
+    /** 사본을 잠그고 읽는다. 사본에 없는 자전거면 비어 있다. 잠그는 방식은 {@link #getForUpdate}와 같다. */
+    public Optional<BikeCopy> findForUpdate(String bikeNo) {
+        return find(bikeNo, "FOR NO KEY UPDATE");
+    }
+
+    /** 사본을 잠그지 않고 읽는다. 사본에 없는 자전거면 비어 있다. */
+    public Optional<BikeCopy> find(String bikeNo) {
+        return find(bikeNo, "");
+    }
+
+    private Optional<BikeCopy> find(String bikeNo, String lock) {
         return jdbc.sql("""
-                SELECT bike_version, operation_status = 'ACTIVE' AND current_public_key IS NOT NULL AS is_operable
+                SELECT bike_version, operation_status, current_public_key IS NOT NULL AS has_public_key
                 FROM bike_copy WHERE bike_no = :bikeNo
-                FOR NO KEY UPDATE
-                """)
+                """ + lock)
                 .param("bikeNo", bikeNo)
-                .query((rs, row) -> new BikeCopy(rs.getLong("bike_version"), rs.getBoolean("is_operable")))
-                .single();
+                .query((rs, row) -> new BikeCopy(
+                        rs.getLong("bike_version"),
+                        OperationStatus.valueOf(rs.getString("operation_status")),
+                        rs.getBoolean("has_public_key")))
+                .optional();
     }
 
     /** 키를 비워 보냈으면 사본의 키도 지운다(D-RNT-105). */
@@ -74,6 +91,17 @@ public class BikeCopyRepository {
                 .optional();
     }
 
+    /** 지금 이 자전거에 달린 단말의 키인지. 잠그지 않으므로 사건의 앞뒤를 정할 때만 쓴다. */
+    public boolean isCurrentKey(String bikeNo, byte[] deviceKey) {
+        return jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM bike_copy WHERE bike_no = :bikeNo AND current_public_key = :deviceKey)
+                """)
+                .param("bikeNo", bikeNo)
+                .param("deviceKey", deviceKey)
+                .query(Boolean.class)
+                .single();
+    }
+
     /**
      * 지금 이 자전거에 달린 단말의 키면 사본을 잠그고 참을 돌려준다.
      *
@@ -89,6 +117,35 @@ public class BikeCopyRepository {
                 .query(String.class)
                 .optional()
                 .isPresent();
+    }
+
+    /**
+     * 앱이 단말 서명을 확인할 공개키(Base64). 현재 키를 앞에 두고, 단말을 교체하는 중이면 만료 전인 이전 키를 더한다.
+     *
+     * @return 등록된 단말이 없으면 비어 있다
+     */
+    public List<String> findPublicKeys(String bikeNo, OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT encode(k.public_key, 'base64')
+                FROM bike_copy c
+                CROSS JOIN LATERAL (VALUES
+                    (1, c.current_public_key),
+                    (2, CASE WHEN c.previous_key_expires_at > :now THEN c.previous_public_key END)) k (rank, public_key)
+                WHERE c.bike_no = :bikeNo AND k.public_key IS NOT NULL
+                ORDER BY k.rank
+                """)
+                .param("bikeNo", bikeNo)
+                .param("now", now)
+                .query(String.class)
+                .list();
+    }
+
+    /** 사본에 있는 자전거인지. 운영 상태는 보지 않는다. */
+    public boolean exists(String bikeNo) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM bike_copy WHERE bike_no = :bikeNo)")
+                .param("bikeNo", bikeNo)
+                .query(Boolean.class)
+                .single();
     }
 
     /** 사본에 있는 모든 자전거의 버전 */

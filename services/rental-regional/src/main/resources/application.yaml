@@ -9,11 +9,28 @@ spring:
 moduta:
   service-name: rental
   scope: REGION
+  # 앱이 단말 난수를 받은 뒤 8초 안에 허가값을 전달해야 해서 첫 승인의 호출은 길게 기다리지 않는다(기능명세서 0.5)
+  client:
+    groups:
+      rental-central--quick:
+        timeout: 1s
+      billing:
+        timeout: 1s
+      # 마지막 묶음에서 그 지자체의 이용 내역을 모두 대조한다(D-RNT-209)
+      rental-central--verification:
+        timeout: 30s
   outbox:
     enabled: true
     topics:
+      - long-unrecovered-changed
+      - migrated-ride-saved
       - station-stock-changed
       - tenant-status-saved
       - notification-requested
       - ops-alert-requested
       - bike-restriction-requested
+      - rent-confirmed
+      - fee-confirmed
+      - pass-mark-released
+      - user-slot-released
+      - ride-ended

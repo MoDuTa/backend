@@ -8,6 +8,9 @@ import com.moduta.account.infra.client.PolicyClient;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.number.BusinessNumbers;
 import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +33,7 @@ public class SignupCitizen {
     private final Passwords passwords;
     private final PolicyClient policy;
     private final JsonMapper json;
+    private final FirstLoginProofs firstLogin;
 
     public record Consent(String flowType, String flowId, String presentationId, List<PolicyClient.Choice> choices) {}
 
@@ -51,14 +55,30 @@ public class SignupCitizen {
             String result,
             @Nullable String userId,
             @Nullable String recoveryCode,
-            String signupRequestId) {
+            @Nullable String signupRequestId,
+            @Nullable String firstLoginProof,
+            @Nullable Instant firstLoginProofExpiresAt,
+            @Nullable String flowId,
+            @Nullable String nextStep) {
+        Result(String result, @Nullable String userId, @Nullable String code, String request) {
+            this(result, userId, code, request, null, null, null, null);
+        }
+
         @Override
         public String toString() {
             return result;
         }
     }
 
-    record Pending(String id, String request, boolean done) {
+    record Pending(
+            String id,
+            String request,
+            boolean done,
+            @Nullable Result redirect) {
+        Pending(String id, String request, boolean done) {
+            this(id, request, done, null);
+        }
+
         Result completed(@Nullable String recovery) {
             return new Result("COMPLETED", id, recovery, request);
         }
@@ -72,10 +92,17 @@ public class SignupCitizen {
         }
     }
 
+    static String signupBirthDate(@Nullable String value, Instant now) {
+        String birthDate = AccountInputs.birthDate(value);
+        LocalDate today = now.atZone(ZoneId.of("Asia/Seoul")).toLocalDate();
+        if (LocalDate.parse(birthDate).isAfter(today)) throw ACC_INVALID_REQUEST.failure();
+        return birthDate;
+    }
+
     private Input validate(Command c) {
         String phone = AccountInputs.phone(c.phone()), login = AccountInputs.login(c.loginId());
         AccountInputs.password(c.password());
-        String birthDate = AccountInputs.birthDate(c.birthDate());
+        String birthDate = signupBirthDate(c.birthDate(), clock.instant());
         var consent = c.consent();
         if (c.signupProof() == null
                 || c.signupProof().isBlank()
@@ -105,6 +132,7 @@ public class SignupCitizen {
     public Result execute(Command command) {
         var input = validate(command);
         var app = reserveOrReject(input, command.password());
+        if (app.redirect() != null) return app.redirect();
         if (app.done()) return app.completed(null);
         var c = input.consent();
         var request =
@@ -140,7 +168,7 @@ public class SignupCitizen {
                 if (!completed(app.id(), app.request())) throw ACC_SIGNUP_PROOF_INVALID.failure();
                 return app.completed(null);
             }
-            return app.completed(accounts.complete(app.id(), input.phone(), clock.instant()));
+            return app.completed(accounts.complete(app.id(), input.phone()));
         });
     }
 
@@ -208,6 +236,25 @@ public class SignupCitizen {
                         .param(i.proof())
                         .update();
                 if (changed != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
+                if ("FIRST_LOGIN".equals(owner.get().status())) {
+                    var user = owner.get().accountId();
+                    var issued =
+                            firstLogin.issue(user, new FirstLoginProofs.Identity(i.phone(), i.name(), i.birthDate()));
+                    if (issued.failure() == null)
+                        return Optional.of(new Pending(
+                                user,
+                                "",
+                                false,
+                                new Result(
+                                        "FIRST_LOGIN_REQUIRED",
+                                        null,
+                                        null,
+                                        null,
+                                        issued.token(),
+                                        issued.expires(),
+                                        issued.flow(),
+                                        issued.next())));
+                }
                 return Optional.empty();
             }
         }

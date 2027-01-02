@@ -1,3 +1,19 @@
+spring:
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+
 moduta:
   service-name: statistics
   scope: CENTRAL
+  statistics:
+    reflected-rental-retention-days: 90
+    unique-user-retention-months: 24
+    recon-window-days: 14
+    recon-hold-minutes: 10
+    recon-run-retention-days: 365
+    recon-no-response-days: 7
+    rental-page-size: 1000
+    reconcile-cron: "0 0 2 * * *"

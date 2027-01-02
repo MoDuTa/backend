@@ -21,7 +21,7 @@ public class StaffEvents {
     private final Outbox outbox;
     private final JdbcClient jdbc;
     private final BusinessNumbers numbers;
-    private final StaffContacts contacts;
+    private final com.moduta.account.domain.PersonalData data;
     private final Clock clock;
 
     record Audit(
@@ -29,7 +29,7 @@ public class StaffEvents {
             String action,
             String actorType,
             String actorId,
-            String actorRole,
+            @Nullable String actorRole,
             @Nullable String targetAccountId,
             @Nullable String tenantId,
             String result,
@@ -43,7 +43,7 @@ public class StaffEvents {
 
     record Billing(String accountId, String status, long stateVersion, java.time.OffsetDateTime changedAt) {}
 
-    record Driver(
+    public record Driver(
             String driverId,
             String tenantId,
             String name,
@@ -84,6 +84,63 @@ public class StaffEvents {
                 "SUCCESS",
                 reason,
                 LogContext.requestId());
+        publish(audit, tenant, now);
+    }
+
+    void userLookup(StaffActor actor, boolean success, Instant now) {
+        publish(
+                new Audit(
+                        numbers.next(),
+                        "USER_LOOKUP",
+                        "USER",
+                        actor.id(),
+                        actor.role(),
+                        null,
+                        actor.tenantId(),
+                        success ? "SUCCESS" : "REJECTED",
+                        null,
+                        LogContext.requestId()),
+                actor.tenantId(),
+                now);
+    }
+
+    void driverStopped(String actor, String id, String tenant, Instant now) {
+        publish(
+                new Audit(
+                        numbers.next(),
+                        "ACCOUNT_STOPPED",
+                        "USER",
+                        actor,
+                        "TENANT_MASTER",
+                        id,
+                        tenant,
+                        "SUCCESS",
+                        null,
+                        LogContext.requestId()),
+                tenant,
+                now);
+        driver(id, tenant, now);
+    }
+
+    void terminated(String id, String role, String tenant, Instant now) {
+        publish(
+                new Audit(
+                        numbers.next(),
+                        "TENANT_END_APPLIED",
+                        "SYSTEM",
+                        "central.account",
+                        null,
+                        id,
+                        tenant,
+                        "SUCCESS",
+                        null,
+                        LogContext.requestId()),
+                tenant,
+                now);
+        if ("DRIVER".equals(role)) driver(id, tenant, now);
+    }
+
+    private void publish(Audit audit, @Nullable String tenant, Instant now) {
         var event = OutboxEvent.of(
                         new EventType<>("EV-ACC-06", 1, Audit.class), "audit-recorded", audit.auditId(), audit)
                 .withOccurredAt(now);
@@ -111,28 +168,35 @@ public class StaffEvents {
         }
     }
 
-    private void driver(String id, String tenant, Instant now) {
-        var contact = contacts.current(id, tenant);
+    Driver snapshot(String id, String tenant) {
         // 재개 후 이어진 정보 변경에도 마지막으로 해제한 번호가 있어야 역순 도착 시 잠금이 남지 않는다.
-        var snapshot = jdbc.sql("""
+        return jdbc.sql("""
             SELECT a.status, a.state_version,
               (SELECT s.stop_id FROM driver_stop_request s WHERE s.driver_id=a.account_id AND s.tenant_id=a.tenant_id
                 AND s.resumed_at IS NULL AND (s.status='PENDING' OR (s.status='CONFIRMED' AND a.stop_reason='ADMIN'))),
               (SELECT s.stop_id FROM driver_stop_request s WHERE s.driver_id=a.account_id AND s.tenant_id=a.tenant_id
-                AND s.resume_version IS NOT NULL ORDER BY s.resume_version DESC LIMIT 1)
-            FROM account a WHERE a.account_id=? AND a.tenant_id=? AND a.role_code='DRIVER'
+                AND s.resume_version IS NOT NULL ORDER BY s.resume_version DESC LIMIT 1),
+              c.contact_id,c.name_cipher,c.phone_cipher
+            """ + StaffRow.FROM + """
+            WHERE a.account_id=? AND a.tenant_id=? AND a.role_code='DRIVER'
             """)
                 .params(id, tenant)
                 .query((r, n) -> new Driver(
                         id,
                         tenant,
-                        contact.name(),
-                        Objects.requireNonNull(contact.phone()),
+                        StaffRow.name(r, data),
+                        data.open(
+                                "staff_contact", r.getString("contact_id"), "phone_cipher", r.getBytes("phone_cipher")),
                         r.getString(1),
                         r.getString(3),
                         r.getString(4),
                         r.getLong(2)))
-                .single();
+                .optional()
+                .orElseThrow(com.moduta.account.domain.AccountError.ACC_DRIVER_NOT_FOUND::failure);
+    }
+
+    void driver(String id, String tenant, Instant now) {
+        var snapshot = snapshot(id, tenant);
         outbox.add(OutboxEvent.of(new EventType<>("EV-ACC-05", 1, Driver.class), "driver-status-changed", id, snapshot)
                 .withOccurredAt(now)
                 .withTenant(new TenantId(tenant)));

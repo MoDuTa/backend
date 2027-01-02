@@ -451,6 +451,14 @@ class BudgetAndAllocationIntegrationTest {
         jdbc.sql(
                         "INSERT INTO migration_tenant_total (tenant_id, migrated_total, expired_total) VALUES ('001', 5400000, 12000)")
                 .update();
+        // D-MIL-49: 전국 이관 미사용 잔액 합계(결제 보류 중인 이관분 포함, 적립 잔액 제외, tenantId 필터 무관)
+        jdbc.sql("""
+                        INSERT INTO mileage_account (user_id, earned_balance, migrated_balance, held_earned, held_migrated, is_withdrawn, withdrawn_at)
+                        VALUES
+                            ('u-mig-1', 900, 3000, 0, 1000, false, NULL),
+                            ('u-mig-2', 0, 1200, 0, 1200, true, now()),
+                            ('u-mig-3', 400, 0, 0, 0, false, NULL)
+                        """).update();
 
         mvc.perform(get(BUDGETS_URL)
                         .param("fromMonth", monthStr)
@@ -458,13 +466,15 @@ class BudgetAndAllocationIntegrationTest {
                         .param("tenantId", "001")
                         .with(centralGeneral()))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.annual.remainingBudget").value("11500000"))
                 .andExpect(jsonPath("$.data.months[0].allocated").value("700000"))
                 .andExpect(jsonPath("$.data.months[0].usedTotal").value("-5000"))
                 .andExpect(jsonPath("$.data.months[0].tenants.length()").value(1))
                 .andExpect(
                         jsonPath("$.data.months[0].tenants[0].exhaustionRate").value(71.4))
                 .andExpect(jsonPath("$.data.migrationTotals[0].migratedTotal").value("5400000"))
-                .andExpect(jsonPath("$.data.migrationTotals[0].expiredTotal").value("12000"));
+                .andExpect(jsonPath("$.data.migrationTotals[0].expiredTotal").value("12000"))
+                .andExpect(jsonPath("$.data.migratedUnusedTotal").value("4200"));
 
         mvc.perform(get(BUDGETS_URL)
                         .param("fromMonth", month.getYear() + "-12")

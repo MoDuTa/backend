@@ -4,12 +4,20 @@ import com.moduta.common.core.error.BusinessException;
 import com.moduta.rental.regional.domain.RentalErrorCode;
 import com.moduta.rental.regional.domain.device.DeviceEvent;
 import com.moduta.rental.regional.domain.device.DeviceEventType;
+import com.moduta.rental.regional.domain.device.DeviceResponse;
 import com.moduta.rental.regional.domain.device.DeviceTime;
+import com.moduta.rental.regional.domain.device.LockRecord;
+import com.moduta.rental.regional.domain.device.LockRecord.Fix;
+import com.moduta.rental.regional.domain.device.NotExecutedProof;
 import com.moduta.rental.regional.domain.device.Position;
+import com.moduta.rental.regional.domain.device.ReceivedVia;
 import com.moduta.rental.regional.domain.device.SignedValue;
 import com.moduta.rental.regional.domain.device.StatusReport;
 import com.moduta.rental.regional.domain.device.StatusReport.BeaconId;
 import com.moduta.rental.regional.domain.device.StatusReport.SeenBeacon;
+import com.moduta.rental.regional.domain.device.UnlockRecord;
+import com.moduta.rental.regional.domain.device.UnlockResult;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -36,6 +44,9 @@ class DeviceMessageReader {
             Pattern.compile("(?!000)[0-9]{3}-[\\S&&[^\\x00\\p{Cs}]]{1,36}", Pattern.UNICODE_CHARACTER_CLASS);
 
     private static final Pattern CODE = Pattern.compile("[A-Z_]{1,30}");
+    /** 형식을 다른 곳에서 확인하는 값. 저장하지 않고 비교하거나 푸는 데만 쓴다. */
+    private static final Pattern ANY = Pattern.compile("[\\x20-\\x7e]{1,8192}");
+
     private static final Pattern TENANT_ID = Pattern.compile("[0-9]{3}");
     /** 한 번 켜진 단말이 넘을 수 없는 시간. 시각 계산이 DB가 담을 수 있는 범위를 벗어나지 않게 한다. */
     private static final long MAX_ELAPSED_MS = Duration.ofDays(3650).toMillis();
@@ -55,16 +66,18 @@ class DeviceMessageReader {
     StatusReport readStatusReport(DeviceMessage message) {
         return read(message.body(), fields -> {
             requireBike(fields, message.bikeNo());
-            // 세션 보유 여부와 해제 실행 기록은 대여 확정·실패 확정(R-RNT-04·05)에 쓴다. 지금은 형식만 본다
+            // 세션 보유 여부는 판정에 쓰지 않아 형식만 본다
             fields.flag("hasSession");
-            fields.objects("unlockRecords").forEach(DeviceMessageReader::requireUnlockRecord);
             return new StatusReport(
                     readTime(fields),
                     LockState.valueOf(fields.text("lockState", CODE)) == LockState.OPEN,
                     (int) fields.number("batteryPercent", 0, 100),
                     readLatestPosition(fields.objects("gps")),
                     readBeacon(fields.objectOrNull("beacon")),
-                    readBeaconId(fields.objectOrNull("otherBeacon")),
+                    readBeacon(fields.objectOrNull("otherBeacon")),
+                    fields.objects("unlockRecords").stream()
+                            .map(DeviceMessageReader::readUnlockRecord)
+                            .toList(),
                     readEventSeqs(fields));
         });
     }
@@ -83,11 +96,68 @@ class DeviceMessageReader {
         for (int i = 0; i < events.size(); i++) {
             long eventSeq = eventSeqs.get(i);
             SignedValue value = events.get(i);
-            received.add(
-                    new ReceivedEvent(eventSeq, message.key().hasSigned(value) ? readEvent(value, eventSeq) : null));
+            @Nullable DeviceEvent event = message.key().hasSigned(value) ? readEvent(value, eventSeq) : null;
+            received.add(new ReceivedEvent(eventSeq, event, ReceivedVia.LTE));
         }
         received.sort(Comparator.comparingLong(ReceivedEvent::eventSeq));
         return received;
+    }
+
+    /** 앱이 전달한 사건을 푼다. */
+    DeviceEvent readEvent(SignedValue value) {
+        return read(value, fields -> readEvent(fields, readTime(fields)));
+    }
+
+    /**
+     * 단말 응답을 푼다(API 명세서 1.3 {@code deviceResponse}).
+     *
+     * <p>rental이 확인해 단말이 원문을 지운 해제 사건은 난수가 없고, 그 뒤 재부팅했으면 경과 시간도 없다. 이미 처리한 사건이라 실행했다는 사실만 읽는다.
+     */
+    DeviceResponse readResponse(SignedValue value) {
+        return read(value, fields -> {
+            DeviceResponse.Purpose purpose = DeviceResponse.Purpose.valueOf(fields.text("purpose", CODE));
+            String requestId = fields.text("requestId", ID);
+            fields.flag("hasSession");
+            List<SignedFields> recent = fields.objects("recentEvents");
+            List<DeviceEvent> events = new ArrayList<>();
+            for (SignedFields event : recent) {
+                if (!isErased(event)) {
+                    events.add(readEvent(event, readTime(event)));
+                }
+            }
+            return new DeviceResponse(
+                    purpose,
+                    fields.text("bikeNo", ID),
+                    requestId,
+                    fields.isAbsent("issueNo") ? null : (int) fields.number("issueNo", 1, Integer.MAX_VALUE),
+                    fields.optionalText("deviceNonce", ANY),
+                    fields.optionalText("ephemeralPublicKey", ANY),
+                    LockState.valueOf(fields.text("lockState", CODE)) == LockState.OPEN,
+                    summarize(requestId, recent),
+                    events,
+                    readTime(fields));
+        });
+    }
+
+    /** 단말이 서명한 거절을 푼다(R-RNT-05 1번). */
+    NotExecutedProof readProof(SignedValue value) {
+        return read(value, fields -> {
+            fields.requireBase64("deviceNonce", 16, 64);
+            return new NotExecutedProof(
+                    fields.text("requestId", ID),
+                    fields.text("deviceNonce", ANY),
+                    fields.text("permitRef", ANY),
+                    readTime(fields));
+        });
+    }
+
+    /** 봉인을 연 묶음에서 단말이 따로 서명한 사건을 꺼낸다. */
+    List<SignedValue> readSealedEvents(byte[] opened) {
+        return read(
+                opened,
+                fields -> fields.objects("events").stream()
+                        .map(event -> SignedValue.of(event.text("signedPayload", ANY), event.text("signature", ANY)))
+                        .toList());
     }
 
     private DeviceEvent readEvent(SignedValue value, long eventSeq) {
@@ -95,23 +165,81 @@ class DeviceMessageReader {
             if (fields.number("eventSeq", 1, Long.MAX_VALUE) != eventSeq) {
                 throw new IllegalArgumentException("메시지에 적힌 사건 순번과 다릅니다");
             }
-            DeviceEventType type = DeviceEventType.valueOf(fields.text("eventType", CODE));
-            SignedFields content = fields.object("content");
-            requireContent(type, content);
-            content.requireStorable();
-            return new DeviceEvent(
-                    eventSeq,
-                    type,
-                    fields.textOrNull("rentalId", ID),
-                    fields.textOrNull("requestId", ID),
-                    readTime(fields),
-                    content.node().toString());
+            return readEvent(fields, readTime(fields));
         });
     }
 
+    private static DeviceEvent readEvent(SignedFields fields, DeviceTime time) {
+        DeviceEventType type = DeviceEventType.valueOf(fields.text("eventType", CODE));
+        SignedFields content = fields.object("content");
+        requireContent(type, content);
+        content.requireStorable();
+        @Nullable String requestId = fields.textOrNull("requestId", ID);
+        return new DeviceEvent(
+                fields.number("eventSeq", 1, Long.MAX_VALUE),
+                type,
+                fields.textOrNull("rentalId", ID),
+                requestId,
+                time,
+                content.node().toString(),
+                requestId == null || !type.hasRequestId() ? null : readUnlock(type, requestId, content),
+                type == DeviceEventType.TEMP_UNLOCK ? UnlockResult.valueOf(content.text("result", CODE)) : null,
+                type == DeviceEventType.LOCK_RESULT ? readLock(content) : null);
+    }
+
+    private static LockRecord readLock(SignedFields content) {
+        List<SignedFields> gps = content.objects("gps");
+        if (gps.size() > MAX_LOCK_GPS) {
+            throw new IllegalArgumentException("잠금 결과의 GPS가 너무 많습니다");
+        }
+        return new LockRecord(
+                content.flag("isLeverLocked"),
+                content.flag("isSessionDiscarded"),
+                readBeaconId(content.objectOrNull("beacon")),
+                readBeaconId(content.objectOrNull("otherBeacon")),
+                gps.stream()
+                        .map(fix -> new Fix(readPosition(fix), readHorizontalError(fix)))
+                        .toList());
+    }
+
+    private static UnlockRecord readUnlock(DeviceEventType type, String requestId, SignedFields content) {
+        UnlockResult result = type == DeviceEventType.UNLOCK_RESULT
+                ? UnlockResult.valueOf(content.text("result", CODE))
+                : UnlockResult.NONE;
+        return new UnlockRecord(requestId, true, result, content.text("deviceNonce", ANY));
+    }
+
+    private static boolean isErased(SignedFields event) {
+        DeviceEventType type = DeviceEventType.valueOf(event.text("eventType", CODE));
+        return type.hasRequestId()
+                && event.object("content").node().path("deviceNonce").isNull();
+    }
+
+    /** 이 요청의 해제 사건을 하나로 모은다. 원문을 지운 사건도 실행한 것으로 센다. */
+    private static UnlockRecord summarize(String requestId, List<SignedFields> recent) {
+        UnlockRecord summary = new UnlockRecord(requestId, false, UnlockResult.NONE, null);
+        for (SignedFields event : recent) {
+            DeviceEventType type = DeviceEventType.valueOf(event.text("eventType", CODE));
+            if (!type.hasRequestId() || !requestId.equals(event.textOrNull("requestId", ID))) {
+                continue;
+            }
+            SignedFields content = event.object("content");
+            @Nullable String nonce = content.textOrNull("deviceNonce", ANY);
+            UnlockResult result = type == DeviceEventType.UNLOCK_RESULT
+                    ? UnlockResult.valueOf(content.text("result", CODE))
+                    : summary.result();
+            summary = new UnlockRecord(requestId, true, result, nonce == null ? summary.deviceNonce() : nonce);
+        }
+        return summary;
+    }
+
     private <T> T read(SignedValue value, Function<SignedFields, T> convert) {
+        return read(value.payload(), convert);
+    }
+
+    private <T> T read(byte[] payload, Function<SignedFields, T> convert) {
         try {
-            return convert.apply(new SignedFields(json.readTree(value.payload())));
+            return convert.apply(new SignedFields(json.readTree(payload)));
         } catch (JacksonException e) {
             throw invalid("JSON이 아닙니다");
         } catch (IllegalArgumentException e) {
@@ -139,17 +267,7 @@ class DeviceMessageReader {
                 requireSensorResult(content);
             }
             case TEMP_UNLOCK -> requireSensorResult(content);
-            case LOCK_RESULT -> {
-                content.flag("isLeverLocked");
-                content.flag("isSessionDiscarded");
-                readBeaconId(content.objectOrNull("beacon"));
-                readBeaconId(content.objectOrNull("otherBeacon"));
-                List<SignedFields> gps = content.objects("gps");
-                if (gps.size() > MAX_LOCK_GPS) {
-                    throw new IllegalArgumentException("잠금 결과의 GPS가 너무 많습니다");
-                }
-                gps.forEach(DeviceMessageReader::readPosition);
-            }
+            case LOCK_RESULT -> readLock(content);
             case SESSION_END -> SessionEndReason.valueOf(content.text("reason", CODE));
         }
     }
@@ -163,10 +281,12 @@ class DeviceMessageReader {
         SensorResult.valueOf(content.text("result", CODE));
     }
 
-    private static void requireUnlockRecord(SignedFields unlockRecord) {
-        unlockRecord.text("requestId", ID);
-        unlockRecord.flag("isExecuted");
-        UnlockResult.valueOf(unlockRecord.text("result", CODE));
+    private static UnlockRecord readUnlockRecord(SignedFields unlockRecord) {
+        return new UnlockRecord(
+                unlockRecord.text("requestId", ID),
+                unlockRecord.flag("isExecuted"),
+                UnlockResult.valueOf(unlockRecord.text("result", CODE)),
+                null);
     }
 
     private static DeviceTime readTime(SignedFields fields) {
@@ -193,8 +313,12 @@ class DeviceMessageReader {
     }
 
     private static Position readPosition(SignedFields measurement) {
-        measurement.decimal("horizontalErrorM", 0, Long.MAX_VALUE);
+        readHorizontalError(measurement);
         return new Position(measurement.decimal("latitude", -90, 90), measurement.decimal("longitude", -180, 180));
+    }
+
+    private static BigDecimal readHorizontalError(SignedFields measurement) {
+        return measurement.decimal("horizontalErrorM", 0, Long.MAX_VALUE);
     }
 
     private static @Nullable SeenBeacon readBeacon(@Nullable SignedFields beacon) {
@@ -213,12 +337,6 @@ class DeviceMessageReader {
     private enum LockState {
         LOCKED,
         OPEN
-    }
-
-    private enum UnlockResult {
-        OPEN_CONFIRMED,
-        SENSOR_ERROR,
-        NONE
     }
 
     private enum UnlockPurpose {

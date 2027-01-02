@@ -8,7 +8,7 @@ BEGIN;
 
 -- 모두타   /   Billing · 청구   /   central_billing
 -- 기준  Billing_ERD.md · 공통 API·DB 규격 5·7·10장
--- 업무 24개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
+-- 업무 25개, 공통 1개(outbox_event). 다른 서비스의 번호는 참조값으로만 저장한다.
 -- 같은 이름의 테이블이 이미 있으면 실패한다.
 
 CREATE SCHEMA IF NOT EXISTS central_billing;
@@ -102,9 +102,9 @@ COMMENT ON COLUMN purchase_order.requested_at IS '요청 시각. 확인을 시�
 COMMENT ON COLUMN purchase_order.paid_at IS '결제 성공 시각(payment의 결제 종료 시각). 환불 신청 기한의 기준 [F-BIL-18]';
 COMMENT ON COLUMN purchase_order.closed_at IS '완료 또는 취소로 끝난 시각 [F-BIL-02·18·21]';
 COMMENT ON COLUMN purchase_order.cancel_reason IS '취소 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 취소된 주문만 있음 [F-BIL-02·18·21]';
-COMMENT ON COLUMN purchase_order.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
+COMMENT ON COLUMN purchase_order.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수. 결제 번호를 받으면 0부터 다시 셈(D-BIL-24) [F-BIL-21]';
 COMMENT ON COLUMN purchase_order.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
-COMMENT ON COLUMN purchase_order.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
+COMMENT ON COLUMN purchase_order.ops_alerted_at IS '확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
 COMMENT ON COLUMN purchase_order.created_at IS '생성 시각';
 COMMENT ON COLUMN purchase_order.updated_at IS '최종 변경 시각';
 
@@ -233,12 +233,12 @@ COMMENT ON COLUMN pass_refund.payment_refund_id IS 'payment의 환불 번호 [F-
 COMMENT ON COLUMN pass_refund.card_cancel_amount IS '카드 취소액(원). 환불 완료에서 받음 [F-BIL-04·19]';
 COMMENT ON COLUMN pass_refund.mileage_restore_amount IS '마일리지 복구액(P). 환불 완료에서 받음 [F-BIL-04·19]';
 COMMENT ON COLUMN pass_refund.fail_reason IS '거절·실패 사유. payment가 준 값 [F-BIL-04·19]';
-COMMENT ON COLUMN pass_refund.is_processing_guided IS '시민에게 ''처리 중''으로 안내했는지. 최종 거절·실패를 푸시로 알릴지 정함(D-BIL-47) [F-BIL-04·19]';
+COMMENT ON COLUMN pass_refund.is_processing_guided IS '시민에게 ''처리 중''으로 안내했는지. 환불 요청의 응답으로 확정된 거절·실패를 푸시로 알릴지 정함(D-BIL-47). 1분 주기 확인까지 넘어가면 안내한 것으로 봄. EV-PAY-03으로 온 거절·실패는 이 값과 관계없이 알림(D-BIL-67) [F-BIL-04·19·21]';
 COMMENT ON COLUMN pass_refund.requested_at IS '신청을 받은 시각. 신청 기한과 남은 일수의 기준(D-BIL-09) [F-BIL-04·21]';
 COMMENT ON COLUMN pass_refund.closed_at IS '완료 또는 거절로 끝난 시각 [F-BIL-19·21]';
 COMMENT ON COLUMN pass_refund.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
 COMMENT ON COLUMN pass_refund.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
-COMMENT ON COLUMN pass_refund.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
+COMMENT ON COLUMN pass_refund.ops_alerted_at IS '확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
 COMMENT ON COLUMN pass_refund.created_at IS '생성 시각';
 COMMENT ON COLUMN pass_refund.updated_at IS '최종 변경 시각';
 
@@ -448,9 +448,9 @@ COMMENT ON COLUMN arrears_payment.is_delay_guided IS '시민에게 ''확인 중'
 COMMENT ON COLUMN arrears_payment.requested_at IS '요청 시각 [F-BIL-06·21]';
 COMMENT ON COLUMN arrears_payment.closed_at IS '반영 완료 또는 결제 종료로 끝난 시각 [F-BIL-18·21]';
 COMMENT ON COLUMN arrears_payment.end_reason IS '결제 종료 사유. 같은 요청 고유값의 재요청에도 같은 사유를 답함(D-BIL-57). 결제 종료로 끝난 요청만 있음 [F-BIL-06·18·21]';
-COMMENT ON COLUMN arrears_payment.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
+COMMENT ON COLUMN arrears_payment.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수. 결제 번호를 받으면 0부터 다시 셈(D-BIL-24) [F-BIL-21]';
 COMMENT ON COLUMN arrears_payment.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
-COMMENT ON COLUMN arrears_payment.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
+COMMENT ON COLUMN arrears_payment.ops_alerted_at IS '확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
 COMMENT ON COLUMN arrears_payment.created_at IS '생성 시각';
 COMMENT ON COLUMN arrears_payment.updated_at IS '최종 변경 시각';
 
@@ -551,10 +551,10 @@ COMMENT ON COLUMN diff_refund.decline_reason IS '취소 거절 사유. payment�
 COMMENT ON COLUMN diff_refund.restarted_by IS '이 시도를 연 청구 운영 담당자의 계정 번호. 첫 시도는 NULL [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.requested_at IS 'payment에 처음 요청한 시각 [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.closed_at IS '완료 또는 실패가 확정된 시각 [F-BIL-19]';
-COMMENT ON COLUMN diff_refund.operator_alerted_at IS '확인 10회를 넘겨 배정된 담당자에게 알린 시각. 한 번만. 배정 알림과 종류 코드를 달리해 보냄(notification은 같은 업무·배정 순서·종류를 한 건으로 봄) [F-BIL-21]';
+COMMENT ON COLUMN diff_refund.operator_alerted_at IS '확인 10회나 20분을 넘겨 배정된 담당자에게 알린 시각. 한 번만. 배정 알림과 종류 코드를 달리해 보냄(notification은 같은 업무·배정 순서·종류를 한 건으로 봄) [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.check_count IS 'payment에 같은 요청을 다시 불러 확인한 횟수 [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.next_check_at IS '다음 확인 시각. 결과가 확정되면 NULL [F-BIL-21]';
-COMMENT ON COLUMN diff_refund.ops_alerted_at IS '확인 10회를 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
+COMMENT ON COLUMN diff_refund.ops_alerted_at IS '확인 10회나 20분을 넘겨 ROOT 운영 경보 요청을 보낸 시각. 한 번만 보내는 표시 [F-BIL-21]';
 COMMENT ON COLUMN diff_refund.created_at IS '생성 시각';
 COMMENT ON COLUMN diff_refund.updated_at IS '최종 변경 시각';
 
@@ -791,6 +791,22 @@ COMMENT ON COLUMN policy_sync.synced_at IS '전체 대조를 마지막으로 마
 COMMENT ON COLUMN policy_sync.retry_at IS 'policy가 응답하지 않아 복구를 다시 시도할 시각 [F-BIL-14]';
 COMMENT ON COLUMN policy_sync.created_at IS '생성 시각';
 COMMENT ON COLUMN policy_sync.updated_at IS '최종 변경 시각';
+
+-- 3.25  진행 중인 미납 결제 요청을 안내받은 다른 요청의 고유값
+CREATE TABLE arrears_payment_key (
+    user_id                             varchar(40) NOT NULL,
+    request_key                         varchar(80) NOT NULL,
+    request_id                          varchar(40) NOT NULL,
+    created_at                          timestamptz DEFAULT now() NOT NULL,
+    updated_at                          timestamptz DEFAULT now() NOT NULL,
+    CONSTRAINT pk_arrears_payment_key PRIMARY KEY (user_id, request_key)
+);
+COMMENT ON TABLE arrears_payment_key IS '진행 중인 미납 결제 요청을 안내받은 다른 요청의 고유값';
+COMMENT ON COLUMN arrears_payment_key.user_id IS '회원 번호 [F-BIL-06]';
+COMMENT ON COLUMN arrears_payment_key.request_key IS '진행 중인 시도를 안내받은 요청의 고유값 [F-BIL-06]';
+COMMENT ON COLUMN arrears_payment_key.request_id IS '안내한 미납 결제 요청 번호 [F-BIL-06]';
+COMMENT ON COLUMN arrears_payment_key.created_at IS '생성 시각';
+COMMENT ON COLUMN arrears_payment_key.updated_at IS '최종 변경 시각';
 
 -- 02  유일 제약과 검사 제약
 
@@ -1230,6 +1246,9 @@ ALTER TABLE arrears_payment_item
 ALTER TABLE arrears_payment_item
     ADD CONSTRAINT fk_arrears_payment_item_arrears FOREIGN KEY (arrears_id)
     REFERENCES arrears (arrears_id);  -- 없는 미납을 결제하지 않음
+ALTER TABLE arrears_payment_key
+    ADD CONSTRAINT fk_arrears_payment_key_arrears_payment FOREIGN KEY (request_id)
+    REFERENCES arrears_payment (request_id);  -- 요청 없이 고유값만 남지 않음
 ALTER TABLE charge_correction
     ADD CONSTRAINT fk_charge_correction_charge_revision FOREIGN KEY (rental_id, revision)
     REFERENCES charge_revision (rental_id, revision);  -- 받은 차수의 정정만 기록
@@ -1277,6 +1296,7 @@ CREATE INDEX ix_apay_user ON arrears_payment (user_id, requested_at DESC);  -- �
 CREATE INDEX ix_apay_check ON arrears_payment (next_check_at)
     WHERE status = 'CHECKING';  -- 미결 결제 확인 대상
 CREATE INDEX ix_apitem_arrears ON arrears_payment_item (arrears_id);  -- 미납의 납부 시도 이력
+CREATE INDEX ix_apkey_request ON arrears_payment_key (request_id);  -- 요청에 연결된 고유값 찾기
 CREATE INDEX ix_corr_open ON charge_correction (user_id)
     WHERE status IN ('REFUND_WAIT','MANUAL');  -- 탈퇴 전 진행 중 차액 환불 확인(F-BIL-13 E1)
 CREATE INDEX ix_corr_arrears ON charge_correction (arrears_id);  -- 미납의 정정 이력
@@ -1321,6 +1341,10 @@ CREATE INDEX ix_outbox_pending ON outbox_event (next_attempt_at)
 
 -- billing 추가 색인. 요금 처리 결과(EV-BIL-01)와 알림 요청(EV-BIL-03)을 따로 발행한다(D-BIL-27).
 CREATE INDEX ix_outbox_pending_type ON outbox_event (event_type, next_attempt_at)
+    WHERE status = 'PENDING';
+
+-- billing 추가 색인. 대량 알림이 쌓여도 같은 토픽·같은 키의 앞 줄을 빨리 찾는다(D-BIL-27).
+CREATE INDEX ix_outbox_pending_key ON outbox_event (topic, message_key, event_id)
     WHERE status = 'PENDING';
 
 -- 06  updated_at 보완 트리거. 애플리케이션이 updated_at을 바꾸지 않고 다른 값만 바꿨을 때 채운다.
@@ -1384,6 +1408,8 @@ CREATE TRIGGER trg_updated_at BEFORE UPDATE ON policy_copy
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON pass_product
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON policy_sync
+    FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
+CREATE TRIGGER trg_updated_at BEFORE UPDATE ON arrears_payment_key
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();
 CREATE TRIGGER trg_updated_at BEFORE UPDATE ON outbox_event
     FOR EACH ROW EXECUTE FUNCTION touch_updated_at();

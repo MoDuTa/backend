@@ -11,3 +11,8 @@ moduta:
   scope: REGION
   outbox:
     enabled: true
+    topics:
+      - mileage-policy
+      - relocation-plan
+      - truck-targets
+      - ops-alert-requested

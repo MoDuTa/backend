@@ -106,13 +106,12 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
         }
         // 인프라 작업은 요청 번호를 직접 보내야 하며 중앙 tenant의 내부 조회만 부를 수 있다.
         // 개별 조회 권한은 InternalCallInterceptor가 @AllowedCallers로 확인한다.
-        if (caller.module() == ServiceModule.INFRA
-                && (!ServiceModule.TENANT.serviceName().equals(self.serviceName())
-                        || !"GET".equals(request.getMethod())
-                        || !path(request).startsWith("/internal/")
-                        || request.getHeader(ModutaHeaders.TENANT_ID) != null
-                        || !validRequestId)) {
-            return CommonError.CALLER_NOT_ALLOWED;
+        if (caller.module() == ServiceModule.INFRA) {
+            String reason = infraRejection(request, validRequestId);
+            if (reason != null) {
+                log.warn("인프라 호출을 거절했습니다. reason={}", reason);
+                return CommonError.CALLER_NOT_ALLOWED;
+            }
         }
         if (isTenantIdMalformed) {
             log.warn("지자체 번호의 형식이 틀린 요청을 거절했습니다: caller={}", caller.names().address());
@@ -139,6 +138,17 @@ final class TrustedRequestFilter extends OncePerRequestFilter {
             LogContext.put(LogContext.USER_ID, user.userId());
         }
         new TrustedRequest(caller.module(), caller.names(), tenantId, user).bindTo(request);
+        return null;
+    }
+
+    private @Nullable String infraRejection(HttpServletRequest request, boolean validRequestId) {
+        if (!ServiceModule.TENANT.serviceName().equals(self.serviceName())) return "TARGET_NOT_ALLOWED";
+        if (!"GET".equals(request.getMethod())) return "METHOD_NOT_ALLOWED";
+        if (!path(request).startsWith("/internal/")) return "PATH_NOT_ALLOWED";
+        if (request.getHeader(ModutaHeaders.TENANT_ID) != null) return "TENANT_HEADER_PRESENT";
+        if (!validRequestId) {
+            return request.getHeader(ModutaHeaders.REQUEST_ID) == null ? "REQUEST_ID_MISSING" : "REQUEST_ID_INVALID";
+        }
         return null;
     }
 

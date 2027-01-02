@@ -13,6 +13,9 @@ public class StationSnapshotClientResponse {
     private @Nullable String tenantId;
     private @Nullable String stationId;
     private @Nullable Long stationVersion;
+    /** 철거 전 보존에만 쓴다(D-RNT-230) */
+    private @Nullable String stationName;
+
     private @Nullable Double latitude;
     private @Nullable Double longitude;
     private @Nullable String status;

@@ -3,11 +3,13 @@ package com.moduta.tenant;
 import static com.moduta.common.core.user.UserRole.*;
 import static com.moduta.common.web.testing.TrustedRequests.fromGateway;
 import static org.assertj.core.api.Assertions.*;
+import static org.hamcrest.Matchers.contains;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.moduta.common.core.deployment.TenantId;
+import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.core.response.ApiResponse;
 import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.testsupport.*;
@@ -21,6 +23,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,7 +40,7 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(properties = {"spring.data.redis.connect-timeout=3s", "spring.data.redis.timeout=3s"})
 @IntegrationTest
 @AutoConfigureMockMvc
-@Import(RedisTestConfiguration.class)
+@Import(TenantStatusRefreshTestConfiguration.class)
 class TenantActivationIntegrationTest {
     @Autowired
     MockMvc mvc;
@@ -111,24 +114,27 @@ class TenantActivationIntegrationTest {
     }
 
     void policy(int count, int revision, String version) {
-        when(policy.current("001"))
-                .thenReturn(reply(Map.of(
-                        "tenantId",
-                        "001",
-                        "hasCurrentPolicy",
-                        true,
-                        "currentVersionId",
-                        "0193d4e7-1da0-7fa4-a501-f4c7b1632013",
-                        "sellingProductCount",
-                        count,
-                        "importStatus",
-                        "CONFIRMED",
-                        "sourceRevision",
-                        revision,
-                        "confirmedVersionId",
-                        version,
-                        "checkedAt",
-                        WHEN)));
+        when(policy.current("001")).thenReturn(policyReply(count, revision, version));
+    }
+
+    private ApiResponse<JsonNode> policyReply(int count, int revision, String version) {
+        return reply(Map.of(
+                "tenantId",
+                "001",
+                "hasCurrentPolicy",
+                true,
+                "currentVersionId",
+                "0193d4e7-1da0-7fa4-a501-f4c7b1632013",
+                "sellingProductCount",
+                count,
+                "importStatus",
+                "CONFIRMED",
+                "sourceRevision",
+                revision,
+                "confirmedVersionId",
+                version,
+                "checkedAt",
+                WHEN));
     }
 
     void migration(String status, String reason) {
@@ -461,6 +467,75 @@ class TenantActivationIntegrationTest {
         assertThat(count("outbox_event WHERE event_type='EV-TNT-05'")).isOne();
         assertThat(value("SELECT failure_reason FROM infrastructure_job WHERE status='FAILED'"))
                 .isEqualTo("장애");
+    }
+
+    private ResultActions checkPolicy(String operation, String product, boolean passed) throws Exception {
+        return mvc.perform(post(HOME + "readiness-checks").with(local()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.requestType").value("ACTIVATE"))
+                .andExpect(jsonPath("$.data.items[?(@.itemCode == 'OPERATION_POLICY')].result")
+                        .value(contains(operation)))
+                .andExpect(jsonPath("$.data.items[?(@.itemCode == 'PASS_PRODUCT')].result")
+                        .value(contains(product)))
+                .andExpect(jsonPath("$.data.isPassed").value(passed));
+    }
+
+    @Test
+    @DisplayName("F-TNT-03 A1 Policy가 5초 동안 응답하지 않으면 운영 정책과 이용권 상품 모두 확인 불가다")
+    void policyTimeout() throws Exception {
+        ready();
+        var release = new CountDownLatch(1);
+        var valid = policyReply(1, 1, VERSION_1);
+        when(policy.current("001")).thenAnswer(call -> {
+            // 점검이 응답을 끝까지 기다리면 정상 자료가 도착해 잘못 통과한다.
+            release.await(8, TimeUnit.SECONDS);
+            return valid;
+        });
+        long start = System.nanoTime();
+        try {
+            checkPolicy("UNKNOWN", "UNKNOWN", false);
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThanOrEqualTo(Duration.ofSeconds(5));
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"404, POL_TENANT_NOT_FOUND", "503, POL_SNAPSHOT_UNAVAILABLE"})
+    @DisplayName("F-TNT-03 A1 API-POL-17의 404·503은 운영 정책과 이용권 상품 모두 확인 불가다")
+    void policyLookupFailure(int status, String code) throws Exception {
+        ready();
+        when(policy.current("001")).thenThrow(RemoteCallException.error("policy", status, code));
+        checkPolicy("UNKNOWN", "UNKNOWN", false);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"READY, ALL_VERIFIED, NOT_MET", "UNKNOWN, TARGET_UNKNOWN, UNKNOWN"})
+    @DisplayName("F-TNT-03 A1 시행 정책이 없으면 미충족이지만 최초 활성화 전환 대상이 불명이면 확인 불가다")
+    void noCurrentPolicy(String status, String reason, String expected) throws Exception {
+        ready();
+        migration(status, reason);
+        var absent = json.createObjectNode()
+                .put("tenantId", "001")
+                .put("hasCurrentPolicy", false)
+                .putNull("currentVersionId")
+                .put("sellingProductCount", 0)
+                .put("importStatus", "MISSING")
+                .putNull("sourceRevision")
+                .putNull("confirmedVersionId")
+                .put("checkedAt", WHEN);
+        when(policy.current("001")).thenReturn(ApiResponse.of(absent));
+        checkPolicy(expected, "NOT_MET", false)
+                .andExpect(jsonPath("$.data.isMigrationTarget").value(status.equals("READY") ? Boolean.TRUE : null));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, NOT_MET, false", "1, MET, true", "20, MET, true", "21, NOT_MET, false"})
+    @DisplayName("F-TNT-03 A1·D-TNT-09 나머지 조건이 충족되면 판매 상품이 1~20개일 때만 통과한다")
+    void sellingProductBoundaries(int count, String expected, boolean passed) throws Exception {
+        ready();
+        policy(count, 1, VERSION_1);
+        checkPolicy("MET", expected, passed);
     }
 
     @Test

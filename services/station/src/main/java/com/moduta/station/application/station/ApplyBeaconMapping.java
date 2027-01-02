@@ -3,6 +3,7 @@ package com.moduta.station.application.station;
 import com.moduta.common.core.deployment.DeploymentNames;
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.station.domain.StationErrorCode;
+import com.moduta.station.domain.beacon.BeaconWriteRepository;
 import com.moduta.station.domain.copy.TenantSnapshotRepository;
 import com.moduta.station.domain.station.StationIds;
 import com.moduta.station.domain.station.StationRepository;
@@ -12,7 +13,6 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,7 +26,7 @@ public class ApplyBeaconMapping {
     private final StationChangeLog changes;
     private final DeploymentNames names;
     private final Clock clock;
-    private final JdbcClient jdbc;
+    private final BeaconWriteRepository beacons;
 
     public enum Action {
         REGISTER,
@@ -35,8 +35,6 @@ public class ApplyBeaconMapping {
     }
 
     public record Row(String beaconId, Action action) {}
-
-    private record Device(String beaconId, @Nullable String stationId, boolean removed) {}
 
     public enum Outcome {
         UNINSTALLED,
@@ -74,7 +72,7 @@ public class ApplyBeaconMapping {
         List<Row> edits = new ArrayList<>();
         for (Row row : rows.stream().sorted(Comparator.comparing(Row::beaconId)).toList()) {
             String id = row.beaconId();
-            var device = device(id);
+            var device = beacons.lockDevice(id);
             if (row.action() == Action.INSTALL && "CLOSED".equals(station.getStatus())) {
                 results.put(id, Outcome.STN_MAPPING_TARGET_INVALID);
             } else if (device == null
@@ -100,48 +98,20 @@ public class ApplyBeaconMapping {
         }
         var now = clock.instant().truncatedTo(ChronoUnit.MICROS).atOffset(ZoneOffset.ofHours(9));
         for (Row row : edits) {
-            if (row.action() == Action.INSTALL)
-                jdbc.sql("update beacon set station_id=:site,installed_at=:now where beacon_id=:id")
-                        .param("site", site)
-                        .param("now", now)
-                        .param("id", row.beaconId())
-                        .update();
-            else
-                jdbc.sql("update beacon set removed_at=greatest(installed_at,:now) where beacon_id=:id")
-                        .param("now", now)
-                        .param("id", row.beaconId())
-                        .update();
+            if (row.action() == Action.INSTALL) beacons.install(site, row.beaconId(), now);
+            else beacons.remove(row.beaconId(), now);
         }
-        if (added > 0)
-            jdbc.sql("""
- update beacon_inspection set status='CLOSED',resolution='REPLACED',closed_by=:job,closed_at=greatest(received_at,:now)
- where station_id=:site and status='OPEN'
- """)
-                    .param("job", jobId)
-                    .param("now", now)
-                    .param("site", site)
-                    .update();
+        if (added > 0) beacons.closeReplaced(site, jobId, now);
         station.changeBeacons(added > 0);
         changes.beacons(station, jobId, before, now);
         return results;
     }
 
-    private @Nullable Device device(String id) {
-        return jdbc.sql(
-                        "select beacon_id, station_id, removed_at is not null as removed from beacon where beacon_id=:id for update")
-                .param("id", id)
-                .query(Device.class)
-                .optional()
-                .orElse(null);
-    }
-
     private Map<String, Outcome> register(String id, String local) {
-        if (!id.startsWith(local + "-") || id.length() > 40 || !id.matches("[0-9]{3}-\\S+"))
+        if (!id.startsWith(local + "-") || !ReceiveStationImport.validBeacon(id))
             return Map.of(id, Outcome.STN_BEACON_REGION_MISMATCH);
-        jdbc.sql("insert into beacon(beacon_id) values(:id) on conflict do nothing")
-                .param("id", id)
-                .update();
-        var d = Objects.requireNonNull(device(id));
+        beacons.register(id);
+        var d = Objects.requireNonNull(beacons.lockDevice(id));
         return Map.of(
                 id, d.removed() ? Outcome.REMOVED : d.stationId() == null ? Outcome.UNINSTALLED : Outcome.INSTALLED);
     }

@@ -730,3 +730,11 @@ moduta:
         roles: [ROOT, ACCOUNT_OPERATOR, BILLING_OPERATOR, CENTRAL_MASTER, CENTRAL_GENERAL, TENANT_MASTER, TENANT_GENERAL]
         paths:
           - "GET /me/gateway/sessions/current"
+      - id: RT-GWY-90
+        service: integration
+        scope: REGION
+        access: SESSION
+        roles: [ROOT]
+        paths:
+          - "GET /ops/integration/ended/asset-conflicts"
+          - "POST /ops/integration/ended/asset-conflicts/*/resolution"

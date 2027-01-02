@@ -9,13 +9,9 @@ import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import com.moduta.gateway.limit.RequestLimits;
 import com.moduta.gateway.route.GatewayRules;
 import com.moduta.gateway.session.VerifiedSession;
-import com.nimbusds.jose.*;
-import com.nimbusds.jose.crypto.RSASSASigner;
-import com.nimbusds.jwt.*;
 import java.io.IOException;
 import java.net.*;
 import java.net.http.*;
-import java.security.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.atomic.*;
@@ -37,16 +33,19 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 @Tag("integration")
+@ActiveProfiles("local")
 @org.springframework.context.annotation.Import(com.moduta.common.testsupport.RedisTestConfiguration.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GatewayRoutingIntegrationTest {
     static final String USER = UUID.randomUUID().toString(),
             SID = UUID.randomUUID().toString();
     static final HttpClient CLIENT = HttpClient.newHttpClient();
-    static KeyPair pair;
+    static GatewayTestTokens tokens;
     static WireMockServer upstream;
 
     private static final String DEPARTURE_TIMES = "/admin/field-ops/departure-times";
+    private static final String CONFLICTS = "/ops/integration/ended/asset-conflicts";
+    private static final String RESOLUTION = CONFLICTS + "/E-17/resolution";
     private static final String TIMES = "{\"departureTimes\":[\"09:00\",\"13:00\",\"17:00\"]}";
     private static final Socket unavailable = new Socket();
     private static final AtomicInteger attempts = new AtomicInteger();
@@ -83,19 +82,15 @@ class GatewayRoutingIntegrationTest {
 
     @DynamicPropertySource
     static void config(DynamicPropertyRegistry props) throws Exception {
-        var generator = KeyPairGenerator.getInstance("RSA");
-        generator.initialize(2048);
-        pair = generator.generateKeyPair();
+        tokens = new GatewayTestTokens();
         upstream = new WireMockServer(wireMockConfig().dynamicPort().bindAddress("127.0.0.1"));
         upstream.start();
-        upstream.stubFor(get(urlEqualTo("/internal/account/signing-keys")).willReturn(okJson("""
-            {"data":{"keys":[{"keyId":"fixture","algorithm":"RS256","use":"CURRENT","validFrom":"2020-01-01T00:00:00Z","publicKey":"%s"}],"issuedAt":"%s"}}
-            """.formatted(
-                        Base64.getEncoder().encodeToString(pair.getPublic().getEncoded()), Instant.now()))));
+        upstream.stubFor(tokens.signingKeys());
         upstream.stubFor(
                 post(urlEqualTo("/internal/account/session-checks")).willReturn(okJson("{\"data\":" + SESSION + "}")));
         upstream.stubFor(any(urlMatching("/(?!internal/).*"))
                 .willReturn(ok("{{{request.url}}}").withTransformers("response-template")));
+        upstream.stubFor(post(urlEqualTo(RESOLUTION)).willReturn(noContent()));
         props.add("moduta.local.ports[gateway.central]", () -> 0);
         props.add("moduta.local.ports[account.central]", upstream::port);
         props.add("moduta.local.ports[tenant.central]", upstream::port);
@@ -104,6 +99,8 @@ class GatewayRoutingIntegrationTest {
         props.add("moduta.local.ports[station.region-001]", upstream::port);
         props.add("moduta.local.ports[rental.region-001]", upstream::port);
         props.add("moduta.gateway.regions[003]", () -> "ACTIVE");
+        props.add("moduta.gateway.regions[004]", () -> "BLOCKED");
+        props.add("moduta.local.ports[integration.region-001]", upstream::port);
         props.add("moduta.local.ports[field-ops.region-001]", upstream::port);
         props.add("moduta.local.ports[field-ops.region-003]", unavailable::getLocalPort);
         props.add("moduta.local.ports[rental.region-003]", upstream::port);
@@ -154,20 +151,11 @@ class GatewayRoutingIntegrationTest {
     }
 
     private String token(String user, int seconds) throws Exception {
-        Instant now = Instant.now();
-        var jwt = new SignedJWT(
-                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("fixture").build(),
-                new JWTClaimsSet.Builder()
-                        .issuer("account")
-                        .audience("gateway")
-                        .subject(user)
-                        .claim("sessionId", SID)
-                        .claim("sessionVersion", 3L)
-                        .issueTime(Date.from(now.minusSeconds(30)))
-                        .expirationTime(Date.from(now.plusSeconds(seconds)))
-                        .build());
-        jwt.sign(new RSASSASigner(pair.getPrivate()));
-        return "Bearer " + jwt.serialize();
+        return token(user, SID, 3L, seconds);
+    }
+
+    private String token(String user, String session, long version, int seconds) throws Exception {
+        return tokens.issue(user, session, version, seconds);
     }
 
     @Test
@@ -198,7 +186,7 @@ class GatewayRoutingIntegrationTest {
     void publicPaths() throws Exception {
         assertThat(rules.rules())
                 .filteredOn(rule -> !rule.service().equals("gateway"))
-                .hasSize(88);
+                .hasSize(89);
         assertThat(rules.rules())
                 .filteredOn(rule -> rule.service().equals("gateway"))
                 .extracting(GatewayRules.Rule::id)
@@ -248,6 +236,223 @@ class GatewayRoutingIntegrationTest {
                 .set(key, SESSION.replace(SID, UUID.randomUUID().toString()))
                 .block();
         assertThat(send(request(url).header("Authorization", access)).body()).contains("GWY_SESSION_ENDED");
+    }
+
+    @Test
+    @DisplayName("RT-GWY-68 F-ACC-08 내 정보 조회는 일반 시민 세션의 회원 번호만 전달한다")
+    void citizenProfile() throws Exception {
+        String path = "/me/account";
+        String access = token(300);
+        assertThat(send(request(path)).statusCode()).isEqualTo(401);
+        redis.opsForValue().set(SESSION_KEY, SESSION).block();
+        assertThat(send(request(path).header("Authorization", access)).statusCode())
+                .isEqualTo(403);
+        String citizen = SESSION.replace("CENTRAL_MASTER", "CITIZEN");
+        redis.opsForValue()
+                .set(
+                        SESSION_KEY,
+                        citizen.replace("NORMAL", "PROCESSING_RESTRICTED").replace("ACTIVE", "WITHDRAWING"))
+                .block();
+        assertThat(send(request(path).header("Authorization", access)).statusCode())
+                .isEqualTo(403);
+        upstream.verify(0, getRequestedFor(urlEqualTo(path)));
+
+        redis.opsForValue().set(SESSION_KEY, citizen).block();
+        var response = send(request(path)
+                .header("Authorization", access)
+                .header("X-User-ID", UUID.randomUUID().toString()));
+        assertThat(response.statusCode()).isEqualTo(200);
+        upstream.verify(1, getRequestedFor(urlEqualTo(path)));
+        assertThat(forwarded().getHeaders().getHeader("X-User-ID").values()).containsExactly(USER);
+    }
+
+    @Test
+    @DisplayName("RT-GWY-68 API-ACC-82 번호 변경 재전송은 종료된 세션을 거절하고 새 세션으로 같은 키와 본문을 전달한다")
+    void phoneChangeReplay() throws Exception {
+        String path = "/me/account/phone-changes";
+        String key = UUID.randomUUID().toString();
+        String body = """
+                {"newPhone":"01000000002","verificationId":"%s","reauthProof":"fixture"}
+                """.formatted(UUID.randomUUID());
+        var retry = request(path)
+                .header("Idempotency-Key", key)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        String user = UUID.randomUUID().toString();
+        String sessionKey = "account:session:" + user;
+        String previous = token(user, 300);
+        var ended = Map.of("accountId", user, "result", "BLOCKED", "blockReason", "SESSION_MISMATCH");
+        redis.opsForValue().set(sessionKey, json.writeValueAsString(ended)).block();
+
+        var denied = send(retry.copy().header("Authorization", previous));
+        assertThat(denied.statusCode()).isEqualTo(401);
+        assertThat(denied.body()).contains("GWY_SESSION_ENDED");
+        upstream.verify(0, postRequestedFor(urlEqualTo(path)));
+
+        String session = UUID.randomUUID().toString();
+        var current = sessionFor("CITIZEN")
+                .put("accountId", user)
+                .put("sessionId", session)
+                .put("sessionVersion", 5L);
+        redis.opsForValue().set(sessionKey, current.toString()).block();
+        var accepted = send(retry.copy().header("Authorization", token(user, session, 5L, 300)));
+        assertThat(accepted.statusCode()).isEqualTo(200);
+        upstream.verify(
+                1,
+                postRequestedFor(urlEqualTo(path))
+                        .withHeader("X-User-ID", equalTo(user))
+                        .withHeader("X-Session-ID", equalTo(session))
+                        .withHeader("X-Session-Version", equalTo("5"))
+                        .withHeader("Idempotency-Key", equalTo(key))
+                        .withRequestBody(equalTo(body)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?size=20&cursor=a%2Bb%2Fc%3D", "?cursor=c%2Fd%2Be%3D&size=5"})
+    @DisplayName("F-GWY-01 RT-GWY-90 일반 ROOT가 선택한 ACTIVE 지역에 미해결 목록 조회의 쿼리 순서와 인코딩을 그대로 전달한다")
+    void readAssetConflicts(String query) throws Exception {
+        redis.opsForValue().set(SESSION_KEY, sessionFor("ROOT").toString()).block();
+        String path = CONFLICTS + query;
+        var response = send(request(path).header("Authorization", token(300)).setHeader("X-Tenant-ID", "001"));
+        assertThat(response.statusCode()).isEqualTo(200);
+        upstream.verify(
+                1,
+                getRequestedFor(urlEqualTo(path))
+                        .withHeader("X-User-ID", equalTo(USER))
+                        .withHeader("X-User-Role", equalTo("ROOT"))
+                        .withHeader("X-Tenant-ID", equalTo("001")));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 RT-GWY-90 일반 ROOT의 자산 모순 해결 요청을 정리 중인 ACTIVE 지역에 한 번 전달한다")
+    void resolveAssetConflict() throws Exception {
+        redis.opsForValue().set(SESSION_KEY, sessionFor("ROOT").toString()).block();
+        String evidence = "{\"serviceRecordId\":\"record-17\"}";
+        client(USER)
+                .post()
+                .uri(RESOLUTION)
+                .header("X-Tenant-ID", "001")
+                .header("X-User-Role", "TENANT_MASTER")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(evidence)
+                .exchange()
+                .expectStatus()
+                .isNoContent();
+        upstream.verify(
+                1,
+                postRequestedFor(urlEqualTo(RESOLUTION))
+                        .withHeader("X-User-ID", equalTo(USER))
+                        .withHeader("X-User-Role", equalTo("ROOT"))
+                        .withHeader("X-Tenant-ID", equalTo("001"))
+                        .withRequestBody(equalToJson(evidence)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {CONFLICTS, RESOLUTION})
+    @DisplayName("F-GWY-01 E2·E5 RT-GWY-90 조회와 해결 모두 미인증과 제한 세션, ROOT 이외의 역할을 거절한다")
+    void rejectConflictCaller(String path) throws Exception {
+        var call = request(path).setHeader("X-Tenant-ID", "001");
+        if (path.equals(RESOLUTION)) call.POST(HttpRequest.BodyPublishers.noBody());
+        assertIntegrationDenied(call, 401, "GWY_AUTH_REQUIRED");
+        call.header("Authorization", token(300)).header("X-User-Role", "ROOT");
+        for (String role : List.of(
+                "TENANT_MASTER",
+                "CENTRAL_MASTER",
+                "TENANT_GENERAL",
+                "CENTRAL_GENERAL",
+                "ACCOUNT_OPERATOR",
+                "BILLING_OPERATOR",
+                "CITIZEN",
+                "DRIVER")) {
+            redis.opsForValue().set(SESSION_KEY, sessionFor(role).toString()).block();
+            assertIntegrationDenied(call, 403, "GWY_FORBIDDEN");
+        }
+        var restricted = sessionFor("ROOT").put("sessionType", "FIRST_CHANGE_RESTRICTED");
+        redis.opsForValue().set(SESSION_KEY, restricted.toString()).block();
+        assertIntegrationDenied(call, 403, "GWY_PASSWORD_CHANGE_REQUIRED");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        ", 400, GWY_TENANT_ID_INVALID",
+        "01, 400, GWY_TENANT_ID_INVALID",
+        "000, 400, GWY_TENANT_ID_INVALID",
+        "999, 404, GWY_TENANT_NOT_FOUND",
+        "004, 410, GWY_TENANT_REMOVED",
+        "002, 410, GWY_TENANT_REMOVED"
+    })
+    @DisplayName("F-GWY-01 E8 RT-GWY-90 지역 누락·형식 오류·미등록·차단·철거 시 조회와 해결을 전달하지 않는다")
+    void rejectConflictTenant(String tenant, int status, String code) throws Exception {
+        redis.opsForValue().set(SESSION_KEY, sessionFor("ROOT").toString()).block();
+        var client = client(USER);
+        for (var call : List.of(client.get().uri(CONFLICTS), client.post().uri(RESOLUTION))) {
+            if (tenant != null) call.header("X-Tenant-ID", tenant);
+            call.exchange()
+                    .expectStatus()
+                    .isEqualTo(status)
+                    .expectBody()
+                    .jsonPath("$.code")
+                    .isEqualTo(code);
+        }
+        upstream.verify(0, anyRequestedFor(urlMatching("/(?!internal/).*")));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E1 RT-GWY-90 목록 GET과 예외 번호 한 조각을 받는 해결 POST만 허용한다")
+    void rejectOtherConflictPaths() throws Exception {
+        redis.opsForValue().set(SESSION_KEY, sessionFor("ROOT").toString()).block();
+        String access = token(300);
+        for (String path : List.of(CONFLICTS, RESOLUTION)) {
+            for (String method : List.of("GET", "POST", "PUT", "PATCH", "DELETE")) {
+                if (method.equals(path.equals(CONFLICTS) ? "GET" : "POST")) continue;
+                assertConflictRouteMissing(access, method, path);
+            }
+        }
+        for (String path : List.of(
+                CONFLICTS + "/",
+                CONFLICTS + "/E-17",
+                CONFLICTS + "/resend",
+                RESOLUTION + "/retry",
+                RESOLUTION.replace("E-17/", ""),
+                RESOLUTION.replace("E-17", "E/17"),
+                RESOLUTION.replace("E-17", "E%2F17"),
+                RESOLUTION.replace("resolution", "resend"))) {
+            assertConflictRouteMissing(access, "GET", path);
+            assertConflictRouteMissing(access, "POST", path);
+        }
+    }
+
+    private void assertConflictRouteMissing(String access, String method, String path) throws Exception {
+        var call = request(path)
+                .header("Authorization", access)
+                .setHeader("X-Tenant-ID", "001")
+                .method(method, HttpRequest.BodyPublishers.noBody());
+        assertIntegrationDenied(call, 404, "GWY_ROUTE_NOT_FOUND");
+    }
+
+    private void assertIntegrationDenied(HttpRequest.Builder request, int status, String code) throws Exception {
+        var response = send(request);
+        assertThat(response.statusCode()).isEqualTo(status);
+        assertThat(response.body()).contains(code);
+        upstream.verify(0, anyRequestedFor(urlMatching("/(?!internal/).*")));
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 E5·E8 RT-GWY-56 일반 조치는 소속 지자체 MASTER만 허용하고 ROOT와 타 지역은 거절한다")
+    void integrationActionsRemainTenantOnly() throws Exception {
+        String path = "/admin/integration/exceptions/E-17/actions";
+        var post = request(path)
+                .header("Authorization", token(300))
+                .setHeader("X-Tenant-ID", "001")
+                .POST(HttpRequest.BodyPublishers.noBody());
+        redis.opsForValue().set(SESSION_KEY, sessionFor("ROOT").toString()).block();
+        assertIntegrationDenied(post, 403, "GWY_FORBIDDEN");
+        redis.opsForValue()
+                .set(SESSION_KEY, sessionFor("TENANT_MASTER").toString())
+                .block();
+        assertIntegrationDenied(post.setHeader("X-Tenant-ID", "003"), 403, "GWY_TENANT_MISMATCH");
+        assertThat(send(post.setHeader("X-Tenant-ID", "001")).statusCode()).isEqualTo(200);
+        upstream.verify(1, postRequestedFor(urlEqualTo(path)).withHeader("X-User-Role", equalTo("TENANT_MASTER")));
     }
 
     private static final String CURRENT = "/me/gateway/sessions/current";
@@ -943,5 +1148,22 @@ class GatewayRoutingIntegrationTest {
         assertThat(send(request("/central/tenant/tenants?keyword=sample")).statusCode())
                 .isEqualTo(401);
         org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(3)).until(() -> timer.count() > before);
+    }
+
+    @Test
+    @DisplayName("F-GWY-01 F-ACC-23 API-TNT-02 준비 확인 전 403에서 같은 토큰으로 확인 후 200으로 전환한다")
+    void sameMasterSessionAfterReady() throws Exception {
+        var detail = request("/admin/tenant/tenants/001").header("Authorization", token(300));
+        var master = sessionFor("TENANT_MASTER").put("sessionType", "READY_CHECK_PENDING");
+        redis.opsForValue().set(SESSION_KEY, master.toString()).block();
+        var waiting = send(detail);
+        assertThat(waiting.statusCode()).isEqualTo(403);
+        assertThat(waiting.body()).contains("GWY_READY_CHECK_PENDING");
+        redis.opsForValue()
+                .set(SESSION_KEY, master.put("sessionType", "NORMAL").toString())
+                .block();
+        assertThat(send(detail).statusCode()).isEqualTo(200);
+        upstream.verify(1, getRequestedFor(urlEqualTo("/admin/tenant/tenants/001")));
+        assertThat(checks()).isZero();
     }
 }

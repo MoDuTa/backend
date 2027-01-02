@@ -22,6 +22,11 @@ public class StaffAccess {
 
     public StaffActor require(StaffActor actor, String... allowedRoles) {
         if (!Arrays.asList(allowedRoles).contains(actor.role())) throw ACC_REQUESTER_INVALID.failure();
+        if (!isCurrent(actor)) throw ACC_REQUESTER_INVALID.failure();
+        return actor;
+    }
+
+    boolean isCurrent(StaffActor actor) {
         String area = actor.tenantId();
         if (area != null
                 && !jdbc.sql("""
@@ -31,8 +36,8 @@ public class StaffAccess {
                         .params(actor.role(), area)
                         .query(Boolean.class)
                         .optional()
-                        .orElse(false)) throw ACC_REQUESTER_INVALID.failure();
-        if (jdbc.sql("""
+                        .orElse(false)) return false;
+        return jdbc.sql("""
                 SELECT a.account_id FROM account a
                   JOIN login_session s ON s.account_id=a.account_id AND s.session_version=a.session_version
                 WHERE a.account_id=? AND a.role_code=? AND a.tenant_id IS NOT DISTINCT FROM ?
@@ -45,8 +50,7 @@ public class StaffAccess {
                 .params(actor.sessionId(), actor.sessionVersion(), Timestamp.from(time.now()))
                 .query(String.class)
                 .optional()
-                .isEmpty()) throw ACC_REQUESTER_INVALID.failure();
-        return actor;
+                .isPresent();
     }
 
     // R-ACC-02. 예정의 여부와 신청 시각은 이 판정에 쓰지 않는다.

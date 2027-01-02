@@ -54,15 +54,15 @@
 | F-BIL-02 이용권 구매 및 발급 · F-BIL-06 미납 요금 납부의 결제 생성 다시 부르기 | 결제 생성 응답이 없을 때 1초 → 2초 → 4초(안) 간격으로 같은 번호로 | payment가 같은 원 업무 번호에 같은 결제를 답함. billing은 `payment_id`가 빈 행에만 저장 | F-BIL-02 E3, F-BIL-06 E4. 그래도 받지 못하면 F-BIL-21로 이어짐 |
 | F-BIL-12 도난 요금 정정과 차액 환불 요청 | EV-RNT-02의 다음 확정 차수 수신, 보관한 정정이 있는 미납 결제의 종료 | `pk_charge_revision`, `rental_charge.applied_revision` 조건 갱신 | F-BIL-12 E1 보관(EV-BIL-01 미발행). F-BIL-12 E2·E3 최종 거절을 EV-BIL-01 `REJECTED`로 발행하고 `CORRECTION_REJECTED` 확인 건과 EV-COM-01 한 번 |
 | F-BIL-14 이용권 상품 사본 갱신 | EV-POL-01·03 수신, 하루 한 번 대조, policy 무응답이면 1시간(안) 뒤 재시도. 10분(안)마다 `policy_sync`를 보고 행이 없거나, `retry_at`이 됐거나, `retry_at` 없이 `synced_at`(마지막 전체 대조)에서 하루가 지난 지자체가 있으면 전체를 대조. `retry_at`이 아직 되지 않은 지자체는 이때도, 이벤트를 받아도 복구하지 않음. 행이 하나도 없을 때 API-POL-18이 답하지 않으면 다음 10분(안)에 다시 | 지자체의 `policy_sync` 행 잠금과 `last_change_seq` 비교 | F-BIL-14 E1 미반영 상품은 API-BIL-01·02에서 `PRODUCT_NOT_SYNCED`. F-BIL-14 E2 기존 사본 유지 |
-| F-BIL-15 이용권 사용 표시 해제 | EV-RNT-08 수신, 하루 한 번 오래 남은 사용 표시 확인 | `pk_pass_usage`와 이전 상태 조건. 하루 한 번 경보는 기준일을 원인 번호로 써서 notification이 한 건으로 봄 | F-BIL-15 E1 확정 뒤에 온 해제는 무시 |
+| F-BIL-15 이용권 사용 표시 해제 | EV-RNT-08 수신, 하루 한 번 오래 남은 사용 표시 확인 | `pk_pass_usage`와 이전 상태 조건. 하루 한 번 경보는 설정 `moduta.billing.stale-usage-cron`의 시각(기본 오전 9시(안))에 보내고, 기준일을 원인 번호로 써서 notification이 한 건으로 봄 | F-BIL-15 E1 확정 뒤에 온 해제는 무시 |
 | F-BIL-16 대여 확정과 이용권 유효기간 시작 | EV-RNT-01 수신 | `pk_pass_usage`, `uq_usage_rental`, 이전 상태 조건 | F-BIL-16 E1 해제된 요청도 유효 사용으로 기록. F-BIL-16 E2 환불 중이면 확정 보관, 환불됨이면 `REFUNDED_PASS_RIDE` 기록 |
 | F-BIL-17 대여 요금 확정과 미납 등록 | EV-RNT-02 수신 | `pk_charge_revision`, `uq_arrears_rental`, `applied_revision` 조건 갱신 | F-BIL-17 E1 저장한 결과의 EV-BIL-01만 다시 발행(보관 중이면 미발행), 같은 차수의 내용 불일치는 `CHARGE_CONFLICT` 확인 건과 EV-COM-01. F-BIL-17 E2 EV-BIL-01 지연 중에는 rental의 반영 대기 유지 |
 | F-BIL-18 결제 종료와 청구 반영 | EV-PAY-01 수신 또는 F-BIL-21의 최종 응답 확인 | 주문·미납 결제 요청의 `status` 조건 갱신, `uq_pass_order` | F-BIL-18 E1 종료된 시도의 성공·대상 금액 불일치는 `LATE_SUCCESS`·`RESULT_MISMATCH` 확인 건(배정 대상)과 EV-COM-01 한 번 |
 | F-BIL-19 환불 결과 반영 | EV-PAY-02·03 수신, API-BIL-05의 즉시 완료 응답, F-BIL-21의 최종 결과 확인 | 환불 시도의 `status` 조건 갱신(D-BIL-45) | F-BIL-19 E1 다른 시도·금액 불일치는 상태 유지, `RESULT_MISMATCH` 확인 건(배정 대상)과 EV-COM-01 한 번 |
 | F-BIL-20 회원 탈퇴 취소와 확정 | EV-ACC-03·04 수신 | `pk_withdrawal_lock`과 `status = 'PROCESSING'` 조건 갱신 | F-BIL-20 E1 이용권을 소멸시키지 않고 `WITHDRAWAL_CONFLICT` 확인 건과 EV-COM-01 한 번 |
-| F-BIL-21 미결 결제·환불 상태 확인 | 1분 주기. 확인 간격은 기능명세서 0.5. 청구 담당 계정 상태 통지 수신, 하루 한 번 account 대조 | `next_check_at`이 된 행을 지자체별로 나눠 집고 `status` 조건 갱신. 배정 해제는 `assign_seq` 조건 갱신 | F-BIL-21 E1 상태 유지. F-BIL-21 E2 10회 초과 시 EV-COM-01 한 번(`ops_alerted_at`), 차액 환불은 배정된 활성 계정에 EV-BIL-03 한 번(`operator_alerted_at`). F-BIL-21 E3은 API-BIL-17~19의 403 |
-| F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림 | EV-TNT-02·03 수신, 알림 작업 묶음 처리(회원 1,000명(안)씩), 하루 한 번 사본 대조, 사본에 없는 지자체의 구매 요청 뒤 한 번 | 지자체의 `tenant_snapshot` 행 잠금과 번호 비교, `pk_closure_notice_job`, `last_user_id` 조건 갱신, `pk_closure_notice_sent`. 하루 한 번 대조는 설정 `moduta.billing.tenant-copy-cron`(기본 새벽 3시 30분(안))에 시작 | F-BIL-22 E1 사본·알림 변화 없음. F-BIL-22 E2 작업을 `STOPPED`로 끝냄 |
-| F-BIL-23 이용권 승계 · 승계 대기 발급(P1) | 1분(안) 주기 | 회원 행 잠금 뒤 `current_state = 'WAITING'` 조건 갱신, `uq_pass_succession` | F-BIL-23 E4 대기 유지. F-BIL-23 E5 `VOID`로 끝냄 |
+| F-BIL-21 미결 결제·환불 상태 확인 | 1분 주기. 확인 간격은 기능명세서 0.5. 청구 담당 계정 상태 통지 수신, 하루 한 번 account 대조 | `next_check_at`이 된 행을 지자체별로 나눠 집고 `status` 조건 갱신. 배정 해제는 담당 계정 사본을 바꾼 트랜잭션에서 그 계정의 열린 건만 배정 당시 버전 조건으로 갱신. 하루 한 번 account 대조는 설정 `moduta.billing.operator-copy-cron`(기본 새벽 4시(안))에 시작 | F-BIL-21 E1 상태 유지. F-BIL-21 E2 확인 10회나 20분을 넘으면 EV-COM-01 한 번(`ops_alerted_at`), 차액 환불은 배정된 활성 계정에 EV-BIL-03 한 번(`operator_alerted_at`). 활성 계정이 없으면 다음 확인 때 다시 봄. F-BIL-21 E3은 API-BIL-17~19의 403 |
+| F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림 | EV-TNT-02·03 수신, 1분(안)마다 남은 알림 작업의 묶음 처리(회원 1,000명(안)씩), 하루 한 번 사본 대조, 사본에 없는 지자체의 API-BIL-01·02·04 요청 뒤 한 번(같은 지자체는 1분(안)에 한 번) | 지자체의 `tenant_snapshot` 행 잠금과 번호 비교, `pk_closure_notice_job`, `last_user_id` 조건 갱신, `pk_closure_notice_sent`. 하루 한 번 대조는 설정 `moduta.billing.tenant-copy-cron`(기본 새벽 3시 30분(안))에 시작 | F-BIL-22 E1 사본·알림 변화 없음. F-BIL-22 E2 더 큰 적용 번호가 반영됐거나 작업을 저장한 때부터 72시간(안)이 지나면 작업을 `STOPPED`로 끝냄. 실패한 작업은 다음 1분(안)에 `last_user_id` 다음부터 이어서 함 |
+| F-BIL-23 이용권 승계 · 승계 대기 발급(P1) | 1분(안) 주기. 탈퇴 처리 중이 아니고, 막는 이용권·주문이 없거나 원래 만료 시각이 지난 승계 대기가 있는 회원·지자체마다 따로 처리해, 한 건이 실패해도 나머지를 계속함 | 회원 행 잠금 뒤 이용권·주문·탈퇴 잠금을 다시 읽고 `current_state = 'WAITING'` 조건 갱신, `uq_pass_succession` | F-BIL-23 E4와 탈퇴 처리 중은 대기 유지. 원래 만료 시각이 지났으면 막는 이용권·주문이 있어도 `LAPSED`로 끝내고 알림 없음. F-BIL-23 E5는 탈퇴 확정(F-BIL-20)이 `VOID`로 끝냄 |
 | 아웃박스 발행 | EV-BIL-01과 EV-BIL-03·EV-COM-01을 나눠 발행(D-BIL-27) | `FOR UPDATE SKIP LOCKED`(공통 규격 10장) | 실패하면 공통 규격 4.3의 간격으로 재시도 |
 
 ### 1.2 요청과 응답의 공통 기준
@@ -90,7 +90,7 @@
 | | EXPIRED | 만료 |
 | | REFUNDING · REFUNDED · VOID | 환불 중 · 환불 · 소멸(저장 상태와 같음) |
 | | SUCCESSION_WAITING | 승계 대기(발급 전) |
-| 구매·대여 불가 사유 `blockReasons[]` | WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 |
+| 구매·대여 불가 사유 `blockReasons[]` | WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중이거나 탈퇴가 확정됨 |
 | | ARREARS | 전국 미납으로 대여 제한 중 |
 | | TENANT_RESTRICTED | 지자체 상태 사본의 판정값으로 제한(적용 시각이 지난 예정 포함) |
 | | PASS_OWNED | 만료 전 발급 이용권 보유 |
@@ -107,7 +107,7 @@
 
 ### 2.1 API-BIL-01 이용권 구매 가능 여부 확인
 
-- GET `/me/billing/purchase-eligibility` · F-BIL-01 이용권 구매 가능 여부 확인 · D-BIL-01·02·19·22
+- GET `/me/billing/purchase-eligibility` · F-BIL-01 이용권 구매 가능 여부 확인 · D-BIL-01·02·19·22·61
 - 시민 본인, 일반 세션. 구매를 예약하지 않습니다. 지자체 상태는 자기 사본으로만 보고 tenant에 묻지 않습니다. 불가 사유(F-BIL-01 E1)는 오류가 아니라 200 응답의 `isPurchasable = false`와 `blockReasons`로 답합니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -133,7 +133,7 @@
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 200 | — | 탈퇴 처리 중, 전국 미납, 구매가 제한된 지자체, 보유·대기 이용권, 판매 중지·미반영 상품. `blockReasons`로 답함 | F-BIL-01 E1 · F-BIL-14 E1 |
-| 503 | BIL_TENANT_COPY_MISSING | 지자체 상태 사본에 그 지자체가 없음 | F-BIL-01 E2 |
+| 503 | BIL_TENANT_COPY_MISSING | 지자체 상태 사본에 그 지자체가 없음. 응답과 따로 tenant에 한 번 물어 사본을 채움 | F-BIL-01 E2 |
 
 ```http
 GET /me/billing/purchase-eligibility?tenantId=001&productId=PASS_30D HTTP/1.1
@@ -163,7 +163,7 @@ Authorization: Bearer <access-token>
 
 ### 2.2 API-BIL-02 이용권 구매 요청
 
-- POST `/me/billing/orders` · F-BIL-02 이용권 구매 및 발급 · D-BIL-01·03·04·19·22·24·38·57
+- POST `/me/billing/orders` · F-BIL-02 이용권 구매 및 발급 · D-BIL-01·03·04·19·22·24·38·47·57·61
 - 시민 본인, 일반 세션. 회원 행을 잡고 자격을 다시 확인한 뒤 구매 주문을 결제 대기로 먼저 저장하고, 구매 주문 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다. 앱은 받은 `paymentId`로 payment에 승인을 요청합니다. 최종 결과는 EV-PAY-01로 반영되고 API-BIL-10에서 확인합니다.
 - 같은 `Idempotency-Key`와 같은 입력이면 원 주문의 지금 상태를 200으로 답합니다(F-BIL-02 A1). 결제 번호를 아직 받지 못한 주문이면 같은 주문 번호로 결제 생성을 다시 부릅니다. 취소된 주문 뒤에 다시 사려면 새 키를 씁니다.
 - 조건 변경(F-BIL-02 E1의 뒷부분)은 새 조건을 돌려줘야 하므로 오류가 아니라 200 응답의 `result = TERMS_CHANGED`로 답합니다. `confirmedChangeSeq`가 지금 시행 중인 정책 버전의 `changeSeq`와 다르면 그 상품의 조건이 그대로여도 이렇게 답합니다. 앱은 `currentTerms`를 보여 주고 확인받은 뒤 새 `changeSeq`로 다시 요청합니다(D-BIL-19). 주문이 남지 않으므로 같은 `Idempotency-Key`를 써도 됩니다.
@@ -192,7 +192,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 200 | — | 시민이 확인한 뒤 시행 중인 정책 버전의 변경 순서가 달라짐. `result = TERMS_CHANGED` | F-BIL-02 E1 |
-| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 | F-BIL-02 E1 |
+| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중이거나 탈퇴가 확정됨 | F-BIL-02 E1 |
 | 409 | BIL_ARREARS_RESTRICTED | 전국 미납으로 제한 중 | F-BIL-02 E1 |
 | 409 | BIL_PASS_ALREADY_OWNED | 같은 지자체에 만료 전 발급 이용권이나 환불 중 이용권이 있음 | F-BIL-02 E1 |
 | 409 | BIL_ORDER_PENDING | 같은 지자체에 다른 요청의 결제 대기 주문이 있음 | F-BIL-02 E1 |
@@ -234,7 +234,7 @@ Content-Type: application/json
 ### 2.3 API-BIL-03 내 이용권 목록
 
 - GET `/me/billing/passes` · F-BIL-03 내 이용권 목록 및 선택 지자체 상태 조회 · D-BIL-02·11
-- 시민 본인, 일반 세션. 보유 중(유효·사용 전·사용 불가·환불 중)을 먼저, 각 상태 안에서 최근 발급순으로 줍니다. 승계 대기는 보유 중 아래에 `entryType = SUCCESSION_WAITING`으로 함께 줍니다. 화면 상태와 환불 가능 여부·예상액은 조회 시각으로 계산합니다.
+- 시민 본인, 일반 세션. 보유 중(유효·사용 전·사용 불가·환불 중)을 먼저, 각 상태 안에서 최근 발급순으로 줍니다. 승계 대기는 보유 중 아래에 `entryType = SUCCESSION_WAITING`으로 함께 줍니다. 화면 상태와 환불 가능 여부·예상액은 조회 시각으로 계산합니다. 다만 커서로 이어 받는 쪽의 화면 상태는 첫 쪽을 조회한 시각으로 계산합니다. 쪽을 넘기는 사이 만료된 이용권이 보유 중과 지난 이용권에 두 번 나오지 않게 하기 위해서입니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -264,7 +264,7 @@ Content-Type: application/json
 | 200 | data[].isRefundable | boolean | N | 지금 환불을 신청할 수 있는지 |
 | 200 | data[].expectedRefundAmount | integer | Y | 예상 환불액(원). 환불 불가면 null |
 | 200 | data[].refundRule | string | Y | 적용될 환불 기준. `FULL` 전액, `PRORATED` 남은 일수 비례 |
-| 200 | data[].refundBlockReason | string | Y | 환불 불가 사유. `SUCCESSION_PASS`(기존 운영기관 문의), `EXPIRED`, `WINDOW_PASSED`, `NO_PARTIAL_REFUND`, `FREE_PASS`, `IN_USE`, `NOT_ISSUED`, `WITHDRAWAL_IN_PROGRESS`, `ZERO_AMOUNT` |
+| 200 | data[].refundBlockReason | string | Y | 환불 불가 사유. `SUCCESSION_PASS`(기존 운영기관 문의), `EXPIRED`, `WINDOW_PASSED`, `NO_PARTIAL_REFUND`, `FREE_PASS`, `IN_USE`(사용 표시가 남아 있거나 사용이 확정된 대여의 요금 확정을 아직 받지 못함), `NOT_ISSUED`, `WITHDRAWAL_IN_PROGRESS`, `ZERO_AMOUNT` |
 | 200 | data[].lastRefund | object | Y | 가장 최근 환불 시도. `refundAttemptId`, `status`, `amount`, `refundRule`, `cardCancelAmount`, `mileageRestoreAmount`(API-BIL-05 응답과 같은 뜻) |
 | 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
 | 200 | page.size | integer | N | 적용한 쪽 크기 |
@@ -311,7 +311,7 @@ Authorization: Bearer <access-token>
 
 ### 2.4 API-BIL-04 선택 지자체의 구매·대여 안내
 
-- GET `/me/billing/pass-guide` · F-BIL-03 내 이용권 목록 및 선택 지자체 상태 조회(A1) · D-BIL-10·11·22
+- GET `/me/billing/pass-guide` · F-BIL-03 내 이용권 목록 및 선택 지자체 상태 조회(A1) · D-BIL-10·11·22·61
 - 시민 본인, 일반 세션. 로그인 직후, 새로고침, 지자체 변경 때 앱이 부릅니다. 실제 구매는 API-BIL-02, 실제 대여는 rental의 지자체 확인과 API-BIL-21에서 다시 확인합니다. 앱은 선택이 바뀌면 이전 지자체의 늦은 응답을 버립니다(응답의 `tenantId`로 구분).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -324,7 +324,7 @@ Authorization: Bearer <access-token>
 | 200 | data.canPurchase | boolean | N | 이용권 구매 진입 가능 여부 |
 | 200 | data.canRide | boolean | N | 이용권 사용(대여 진입) 가능 여부 |
 | 200 | data.blockReasons | string[] | N | 제한 사유 코드(1.2). 없으면 빈 배열 |
-| 200 | data.passId | string | Y | 그 지자체의 지금 이용권 번호 |
+| 200 | data.passId | string | Y | 그 지자체의 지금 이용권 번호. 유효한 이용권이 여러 장이면 대여에 먼저 쓸 것(D-BIL-59) |
 | 200 | data.displayStatus | string | Y | 그 이용권의 화면 상태. 이용권이 없으면 null |
 | 200 | data.expiresAt | string | Y | 만료 시각 |
 | 200 | data.pendingOrderId | string | Y | 결제 대기 구매 주문 번호 |
@@ -333,7 +333,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 400 | BIL_TENANT_REQUIRED | 지자체를 고르지 않음 | F-BIL-03 E1 |
-| 503 | BIL_TENANT_COPY_MISSING | 지자체 상태 사본에 그 지자체가 없어 가능 여부를 확정할 수 없음 | F-BIL-03 E1 |
+| 503 | BIL_TENANT_COPY_MISSING | 지자체 상태 사본에 그 지자체가 없어 가능 여부를 확정할 수 없음. 응답과 따로 tenant에 한 번 물어 사본을 채움 | F-BIL-03 E1 |
 
 ```http
 GET /me/billing/pass-guide?tenantId=001 HTTP/1.1
@@ -360,9 +360,9 @@ Authorization: Bearer <access-token>
 
 ### 2.5 API-BIL-05 이용권 환불 요청
 
-- POST `/me/billing/passes/{passId}/refunds` · F-BIL-04 이용권 환불 · D-BIL-02·03·05·09·25·39·45
+- POST `/me/billing/passes/{passId}/refunds` · F-BIL-04 이용권 환불 · D-BIL-02·03·05·09·25·39·45·67
 - 시민 본인, 일반 세션. 신청을 받은 시각으로 기한과 금액을 정해 환불 시도를 먼저 저장하고 이용권을 환불 중으로 바꾼 뒤, 환불 시도 번호를 환불 사유 번호로 payment에 환불([API-PAY-08](../payment/Payment_API명세서.md#api-pay-08))을 요청합니다. payment가 카드 취소액 0원으로 바로 완료를 답하면 그 응답으로 `COMPLETED`를 반영하고, 그 밖의 최종 결과는 EV-PAY-02·03으로 반영됩니다. 지자체 상태는 보지 않습니다.
-- 같은 `Idempotency-Key`와 같은 입력이면 기존 시도의 지금 상태를 200으로 답합니다(F-BIL-04 A1). 거절이 확정된 뒤 다시 신청하려면 새 키를 씁니다.
+- 같은 `Idempotency-Key`와 같은 입력이면 기존 시도의 지금 상태를 200으로 답하고 payment를 다시 부르지 않습니다(F-BIL-04 A1). 거절이 확정된 뒤 다시 신청하려면 새 키를 씁니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -386,7 +386,7 @@ Authorization: Bearer <access-token>
 | 404 | BIL_PASS_NOT_FOUND | 본인 이용권이 아니거나 없음 | F-BIL-04 E1 |
 | 409 | BIL_PASS_NOT_REFUNDABLE | 발급 상태가 아님, 만료, 신청 기한 경과, 부분환불 안 함, 0원 이용권, 산정액 0원. 사유는 API-BIL-03의 `refundBlockReason` | F-BIL-04 E1 |
 | 409 | BIL_SUCCESSION_PASS_NOT_REFUNDABLE | 승계 이용권. 기존 운영기관 문의 안내 | F-BIL-04 E1 |
-| 409 | BIL_PASS_IN_USE | 진행 중 대여나 해제 대기 중인 사용 표시가 있음 | F-BIL-04 E1 |
+| 409 | BIL_PASS_IN_USE | 해제 대기 중인 사용 표시가 남아 있거나, 사용이 확정된 대여의 요금 확정을 아직 받지 못함(진행 중 대여) | F-BIL-04 E1 |
 | 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 | F-BIL-04 E1 |
 | 201 | — | payment가 환불 요청을 받지 않음(API-PAY-08의 404·409·400). `status = REJECTED`로 답하고 이용권은 발급 상태로 돌림 | F-BIL-04 E2 |
 | 201 | — | 환불 요청 응답을 확인할 수 없음. `status = CHECKING`으로 답하고 F-BIL-21이 확인 | F-BIL-04 E3 |
@@ -493,9 +493,12 @@ Authorization: Bearer <access-token>
 
 ### 2.7 API-BIL-07 미납 요금 납부 요청
 
-- POST `/me/billing/arrears-payments` · F-BIL-06 미납 요금 납부 · D-BIL-03·04·24·57
+- POST `/me/billing/arrears-payments` · F-BIL-06 미납 요금 납부 · D-BIL-03·04·24·47·57
 - 시민 본인. 일반 세션과 처리 중 제한 세션에서 씁니다. 지자체 상태를 보지 않으므로 운영 중지·종료·정리 완료 뒤에도 받습니다. 대상과 건별 금액을 확정해 미납 결제 요청을 먼저 저장하고, 그 번호를 원 업무 번호로, 미납 번호를 원 업무 항목 번호로 payment에 결제 생성([API-PAY-07](../payment/Payment_API명세서.md#api-pay-07))을 요청합니다.
 - 같은 `Idempotency-Key`와 같은 입력이거나, 진행 중 시도의 전체 대상과 일치하면 기존 시도를 200으로 답합니다(F-BIL-06 A1). 결제 번호를 아직 받지 못한 시도면 같은 번호로 결제 생성을 다시 부릅니다.
+- 같은 고유값으로 `arrearsIds`를 생략하면 지자체만 같아도 같은 입력으로 봅니다. 그사이 미납이 달라져도 처음 시도를 답하기 위해서입니다.
+- 다른 고유값으로 진행 중 시도를 안내받은 요청은 그 고유값도 그 시도에 연결해 둡니다(`arrears_payment_key`). 그 시도가 끝난 뒤 같은 고유값과 같은 입력으로 다시 오면 그 시도의 지금 상태를 200으로 답하고, 다른 입력이면 409 `BIL_KEY_CONFLICT`입니다. 결제가 끝나 다시 내려면 앱이 새 고유값을 보냅니다.
+- 오류로 거절한 요청의 고유값은 저장하지 않습니다. 같은 고유값으로 다시 오면 그때의 상태로 다시 확인합니다.
 - 겹친 항목(F-BIL-06 E2)은 오류 응답에 담지 않습니다. 앱이 API-BIL-06을 다시 조회해 `activeArrearsPaymentId`가 있는 건으로 보여 줍니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -667,7 +670,7 @@ Content-Type: application/json
 | 200 | data.paymentId | string | Y | 결제 번호. 아직 받지 못했으면 null |
 | 200 | data.productName | string | Y | 주문 때 저장한 상품 이름. 구매 주문이면 발급 전이거나 취소됐어도 답함(D-BIL-58). 미납 결제 요청이면 null |
 | 200 | data.passId | string | Y | 발급된 이용권 번호. 구매 주문의 반영 완료만 |
-| 200 | data.paidArrearsCount | integer | Y | 그 시도에서 납부 반영된 건수. 미납 결제 요청만 |
+| 200 | data.paidArrearsCount | integer | Y | 그 시도에서 납부 반영된 건수. 반영 전이거나 종료했으면 0. 구매 주문이면 null |
 | 200 | data.isRentalRestricted | boolean | N | 지금 대여 제한 중인지 |
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -699,7 +702,8 @@ Authorization: Bearer <access-token>
 ### 2.11 API-BIL-11 지자체 이용자별 미납 조회
 
 - GET `/admin/billing/arrears-users` · F-BIL-09 지자체 이용자 미납 현황과 미수금 조회 · D-BIL-08
-- 지자체 MASTER·GENERAL. `X-User-Tenant-ID`의 소속 지자체만 집계합니다. 응답에 이용자 확인값을 붙이고, 화면은 이용자 표시 정보를 받을 때 이 값을 account(Account F-ACC-21 지자체 이용자 최소 정보 제공)에 그대로 넘깁니다. 확인값은 지자체 번호, 응답한 회원 번호 목록, 만료 시각(5분)을 billing이 서명한 값입니다. F-BIL-09에는 예외 흐름이 없습니다.
+- 지자체 MASTER·GENERAL. `X-User-Tenant-ID`의 소속 지자체만 집계합니다. 응답에 이용자 확인값을 붙이고, 화면은 이용자 표시 정보를 받을 때 이 값을 account(Account F-ACC-21 지자체 이용자 최소 정보 제공)에 그대로 넘깁니다. 확인값은 지자체 번호, 응답한 회원 번호 목록, 만료 시각을 billing이 서명한 값이고 요청한 관리자 계정은 담지 않습니다(D-BIL-62). F-BIL-09에는 예외 흐름이 없습니다.
+- 확인값의 형식은 [API-ACC-42](../account/Account_API명세서.md#api-acc-42)를 따릅니다. billing은 발급 시각에 5분을 더해 만료 시각을 정하고 여유를 더하지 않습니다. account는 두 서비스의 시계 차이를 고려해 만료까지 330초(5분 + 여유 30초) 남은 값까지 받습니다. 서명 키는 `moduta.billing.user-verify-key`로 받고, 값이 없으면 API-BIL-11·12만 500으로 실패합니다. 확인할 수 없는 값을 답하지 않기 위해서입니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -721,7 +725,7 @@ Authorization: Bearer <access-token>
 | 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
 | 200 | page.size | integer | N | 적용한 쪽 크기 |
 
-이 API에는 고유 오류가 없습니다. `userId`로 찾은 회원이 그 지자체 이용 이력이 없으면 `data.users`가 빈 배열입니다.
+이용자는 회원 번호 순서로 줍니다. 쪽을 넘기는 동안 미납이 바뀌어도 순서가 그대로라 빠지는 이용자가 없습니다. 이 API에는 고유 오류가 없습니다. `userId`로 찾은 회원이 그 지자체 이용 이력이 없으면 `data.users`가 빈 배열입니다.
 
 ```http
 GET /admin/billing/arrears-users?status=UNPAID&size=20 HTTP/1.1
@@ -752,7 +756,7 @@ Authorization: Bearer <access-token>
 ### 2.12 API-BIL-12 회원의 미납 건별 상세(지자체 관리자)
 
 - GET `/admin/billing/arrears-users/{userId}` · F-BIL-09 지자체 이용자 미납 현황과 미수금 조회 · D-BIL-08
-- 지자체 MASTER·GENERAL. 선택한 회원의 소속 지자체 미납만 건별로 줍니다. 다른 지자체의 미납과 전국 합계는 주지 않습니다. 이 응답에도 그 회원 한 명의 이용자 확인값을 붙입니다.
+- 지자체 MASTER·GENERAL. 선택한 회원의 소속 지자체 미납만 건별로 줍니다. 다른 지자체의 미납과 전국 합계는 주지 않습니다. 이 응답에도 그 회원 한 명의 이용자 확인값을 붙입니다. 형식과 만료 시각은 API-BIL-11과 같습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -771,7 +775,7 @@ Authorization: Bearer <access-token>
 | 200 | data.items[].amount | integer | N | 현재 확정액(원) |
 | 200 | data.items[].status | string | N | `UNPAID`, `PAID`, `CANCELED` |
 | 200 | data.userVerifyToken | string | N | 이용자 확인값 |
-| 200 | data.userVerifyExpiresAt | string | N | 확인값 만료 시각 |
+| 200 | data.userVerifyExpiresAt | string | N | 확인값 만료 시각(발급 뒤 5분) |
 | 200 | page.nextCursor | string | Y | 다음 쪽 커서 |
 | 200 | page.size | integer | N | 적용한 쪽 크기 |
 
@@ -884,8 +888,10 @@ Authorization: Bearer <access-token>
 ### 2.15 API-BIL-15 수동 확인 건 배정·재배정
 
 - POST `/ops/billing/cases/{caseId}/assignments` · F-BIL-21 미결 결제·환불 상태 확인 · D-BIL-36·42·46
-- 중앙 MASTER. 활성(`ACTIVE`)이고 차단되지 않은 담당 계정 하나를 지정합니다. `assign_seq`가 읽은 값과 같을 때만 순서를 1 올려 배정하고, 같은 트랜잭션에서 이력과 EV-BIL-03(새 담당 계정에만, 재배정이면 이전 담당자 표시)을 기록합니다. 배정 당시의 계정 상태 버전은 billing의 담당 계정 사본에서 읽어 저장합니다. account를 부르지 않습니다. 배정할 계정은 [API-BIL-26](#api-bil-26)의 목록에서 고릅니다(D-BIL-52).
-- 같은 `expectedAssignSeq`와 같은 `assigneeId`로 다시 오면 이미 반영된 배정을 200으로 답합니다.
+- 중앙 MASTER. 활성(`ACTIVE`)이고 차단되지 않은 담당 계정 하나를 지정합니다. `assign_seq`가 읽은 값과 같을 때만 순서를 1 올려 배정하고, 같은 트랜잭션에서 이력과 EV-BIL-03(새 담당 계정에만, 재배정이면 이전 담당자 표시)을 기록합니다. 배정 당시의 계정 상태 버전은 billing의 담당 계정 사본에서 읽어 저장합니다. 사본 행을 잡고 확인하므로 계정 중지와 겹쳐도 중지된 계정에 배정이 남지 않습니다(ERD 3.16). account를 부르지 않습니다. 배정할 계정은 [API-BIL-26](#api-bil-26)의 목록에서 고릅니다(D-BIL-52).
+- 같은 `expectedAssignSeq`와 같은 `assigneeId`로 다시 오면 이미 반영된 배정을 200으로 답합니다. 그 뒤 배정 변경 순서가 더 올랐으면 `BIL_ASSIGN_SEQ_CONFLICT`입니다.
+- 다시 시작한 차액 환불이 또 실패하면 담당자가 그대로여도 `assign_seq`가 오릅니다(D-BIL-68). 목록을 읽은 뒤 이런 일이 있었으면 다른 담당자로 바꾸는 요청은 `BIL_ASSIGN_SEQ_CONFLICT`를 받고 다시 읽습니다.
+- 지금 담당자를 다시 지정할 수도 있습니다. 순서가 1 오르고 같은 담당자에게 `ASSIGNED`로 다시 알립니다. 목록을 읽은 뒤 차액 환불이 또 실패해 시스템이 이미 순서를 1 올리고 그 담당자에게 알렸으면, 그 재알림으로 갈음합니다. 지금 배정을 200으로 답하고 순서, 이력, 알림을 더하지 않습니다. `assignedAt`은 중앙 MASTER가 앞서 배정한 시각입니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -933,7 +939,7 @@ Content-Type: application/json
 ### 2.16 API-BIL-16 본인 배정 건 목록
 
 - GET `/ops/billing/my-cases` · F-BIL-21 미결 결제·환불 상태 확인 · D-BIL-36·46
-- 청구 운영 담당자. `assignee_id`가 `X-User-ID`인 열린 건만 줍니다. 요청마다 담당 계정이 사용 중인지와 `X-Account-Status-Version`이 담당 계정 사본의 버전과 같은지 확인합니다. 다른 회원의 청구를 찾아보는 기능은 없습니다.
+- 청구 운영 담당자. `assignee_id`가 `X-User-ID`이고 배정 당시의 계정 상태 버전이 `X-Account-Status-Version`과 같은 열린 건만 연 시각 순서로 줍니다. 요청마다 담당 계정이 사용 중인지와 `X-Account-Status-Version`이 담당 계정 사본의 버전과 같은지 확인합니다. 확인한 직후 계정이 재개되고 새로 배정돼도 이전 로그인의 목록에는 그 건이 나오지 않습니다. 다른 회원의 청구를 찾아보는 기능은 없습니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -954,7 +960,7 @@ Content-Type: application/json
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 403 | BIL_OPERATOR_NOT_ALLOWED | 담당 계정이 중지·차단됐거나 사본에 없음, 로그인 당시 버전이 사본의 버전과 다름 | F-BIL-21 E3 |
+| 403 | BIL_OPERATOR_NOT_ALLOWED | 담당 계정이 중지·차단됐거나 사본에 없음, 로그인 당시 버전이 없거나 사본의 버전과 다름 | F-BIL-21 E3 |
 
 ```http
 GET /ops/billing/my-cases HTTP/1.1
@@ -994,15 +1000,15 @@ Authorization: Bearer <access-token>
 | 200 | data.caseId | string | N | 원인 번호 |
 | 200 | data.caseType | string | N | 확인할 일의 종류 |
 | 200 | data.targetType | string | N | 대상 종류. `ORDER`, `ARREARS_PAYMENT`, `PASS_REFUND`, `DIFF_REFUND` |
-| 200 | data.targetId | string | N | 대상 번호(구매 주문 번호, 미납 결제 요청 번호, 환불 시도 번호, 환불 사유 번호) |
+| 200 | data.targetId | string | N | 대상 번호(구매 주문 번호, 미납 결제 요청 번호, 환불 시도 번호, 환불 사유 번호). 차액 환불 실패 건은 처음 실패한 시도의 환불 사유 번호이고 재시작해도 바뀌지 않음(D-BIL-68) |
 | 200 | data.tenantId | string | Y | 지자체 번호 |
 | 200 | data.userId | string | Y | 관련 회원 번호 |
 | 200 | data.status | string | N | `OPEN` 열림, `CLOSED` 닫힘 |
 | 200 | data.assignSeq | integer | N | 배정 변경 순서 |
 | 200 | data.detail | object | Y | 받은 값과 저장한 값의 차이 등 확인에 필요한 내용 |
-| 200 | data.paymentId | string | Y | 원 결제 번호 |
-| 200 | data.paymentItemId | string | Y | 원 결제 항목 번호 |
-| 200 | data.diffRefund | object | Y | 차액 환불 건일 때. `rentalId`, `revision`, `attemptSeq`, `refundReasonId`, `amount`, `status`(`WAITING`·`REQUESTED`·`COMPLETED`·`FAILED`), `failReason`, `declineReason`(취소 거절 사유 `NOT_APPROVED`·`OVER_AMOUNT`·`ANOMALY`. payment가 주지 않았으면 null, D-BIL-54) |
+| 200 | data.paymentId | string | Y | 원 결제 번호. 저장한 업무를 찾지 못했거나 결제 번호를 받지 못했으면 null |
+| 200 | data.paymentItemId | string | Y | 원 결제 항목 번호. 환불 건(`PASS_REFUND`, `DIFF_REFUND`)에만 있음. 결제 건은 결제 하나에 항목이 여럿일 수 있어 null |
+| 200 | data.diffRefund | object | Y | 차액 환불 건일 때. 차액 환불 실패 건은 그 정정의 지금 시도이고 `attemptSeq`를 API-BIL-19의 `expectedAttemptSeq`에 넣음. 결과 불일치 건은 대상 시도이고, 저장한 시도를 찾지 못했으면 null. `rentalId`, `revision`, `attemptSeq`, `refundReasonId`, `amount`, `status`(`WAITING`·`REQUESTED`·`COMPLETED`·`FAILED`), `failReason`, `declineReason`(취소 거절 사유 `NOT_APPROVED`·`OVER_AMOUNT`·`ANOMALY`. payment가 주지 않았으면 null, D-BIL-54) |
 | 200 | data.history[].action | string | N | `OPENED`, `ASSIGNED`, `RELEASED`, `CHECKED`, `RESTARTED`, `CLOSED` |
 | 200 | data.history[].actorType | string | N | `SYSTEM`, `MASTER`, `OPERATOR` |
 | 200 | data.history[].actorId | string | Y | 처리한 계정 번호. 시스템이면 null |
@@ -1013,7 +1019,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 403 | BIL_OPERATOR_NOT_ALLOWED | 본인 배정이 아님(해제·재배정 포함), 담당 계정 중지·차단, 세 버전이 다름 | F-BIL-21 E3 |
-| 404 | BIL_CASE_NOT_FOUND | 없는 건 | F-BIL-21 E3 |
+| 404 | BIL_CASE_NOT_FOUND | 없는 건이거나 배정 대상이 아닌 건 | F-BIL-21 E3 |
 
 ```http
 GET /ops/billing/my-cases/0193d4e7-1da0-7fa4-a501-f4c7b1632020 HTTP/1.1
@@ -1082,7 +1088,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 403 | BIL_OPERATOR_NOT_ALLOWED | 본인 배정이 아님, 담당 계정 중지·차단, 세 버전이 다름 | F-BIL-21 E3 |
-| 404 | BIL_CASE_NOT_FOUND | 없는 건 | F-BIL-21 E3 |
+| 404 | BIL_CASE_NOT_FOUND | 없는 건이거나 배정 대상이 아닌 건 | F-BIL-21 E3 |
 | 409 | BIL_CASE_TYPE_MISMATCH | 차액 환불 실패 건처럼 이 API로 닫을 수 없는 종류 | F-BIL-21 수동 확인 종료 |
 
 ```http
@@ -1103,7 +1109,8 @@ Content-Type: application/json
 
 - POST `/ops/billing/my-cases/{caseId}/diff-refund-restarts` · F-BIL-21 미결 결제·환불 상태 확인(3단계) · D-BIL-05·21·36·49
 - 청구 운영 담당자. 실패가 확정된(`FAILED`) 차액 환불만 다시 시작합니다. 시도 순번을 1 올린 새 환불 사유 번호로 시도 한 건을 `WAITING`으로 저장하고 정정을 환불 대기로 되돌립니다. payment 호출은 다음 1분 주기 확인이 합니다. 금액과 원 결제 항목은 바꾸지 않습니다.
-- `expectedAttemptSeq`가 현재 시도 순번과 같고 그 시도가 실패 확정일 때만 엽니다. 이미 같은 순번에서 다음 시도가 열려 있으면 그 시도를 200으로 답합니다(`uq_drefund_open`).
+- `expectedAttemptSeq`가 현재 시도 순번과 같고 그 시도가 실패 확정일 때만 엽니다. 이미 같은 순번에서 다음 시도가 열려 있으면 그 시도를 200으로 답합니다(`uq_drefund_open`). 그 다음 시도까지 실패로 확정됐으면 `BIL_ATTEMPT_SEQ_CONFLICT`이고, 상세를 다시 읽은 뒤 새 순번으로 시작합니다.
+- 새 시도를 연 트랜잭션에서만 이력에 `CHECKED`(원거래 대조 결과)와 `RESTARTED`(조치 사유)를 남깁니다. 건은 열린 채로 두고 담당자도 바꾸지 않습니다. 새 시도가 완료되면 billing이 건을 닫고, 또 실패하면 같은 담당자에게 다시 알립니다(D-BIL-68).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1124,7 +1131,7 @@ Content-Type: application/json
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 403 | BIL_OPERATOR_NOT_ALLOWED | 본인 배정이 아님, 담당 계정 중지·차단, 세 버전이 다름 | F-BIL-21 E3 |
-| 404 | BIL_CASE_NOT_FOUND | 없는 건 | F-BIL-21 E3 |
+| 404 | BIL_CASE_NOT_FOUND | 없는 건이거나 배정 대상이 아닌 건 | F-BIL-21 E3 |
 | 409 | BIL_CASE_TYPE_MISMATCH | 차액 환불 실패 건이 아님 | F-BIL-21 3단계 |
 | 409 | BIL_DIFF_REFUND_NOT_FAILED | 앞 시도가 아직 미확정이거나 이미 완료됨. 미확정 중에는 새 시도 번호를 만들지 않음 | F-BIL-21 E2 |
 | 409 | BIL_ATTEMPT_SEQ_CONFLICT | `expectedAttemptSeq`가 현재 시도 순번과 다름 | F-BIL-21 3단계 |
@@ -1215,9 +1222,9 @@ Authorization: Bearer <access-token>
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
 | 200 | data.isEligible | boolean | N | 대여 자격이 있는지 |
-| 200 | data.rejectReason | string | Y | 불가 사유. `ARREARS` 전국 미납, `WITHDRAWAL_IN_PROGRESS` 탈퇴 처리 중, `PASS_NOT_FOUND` 이용권 없음, `PASS_EXPIRED` 이용권 만료, `PASS_REFUNDING` 환불 중 |
+| 200 | data.rejectReason | string | Y | 불가 사유. `ARREARS` 전국 미납, `WITHDRAWAL_IN_PROGRESS` 탈퇴 처리 중이거나 탈퇴가 확정됨, `PASS_NOT_FOUND` 이용권 없음, `PASS_EXPIRED` 이용권 만료, `PASS_REFUNDING` 환불 중 |
 | 200 | data.unpaidTotal | string | Y | 전국 미납 합계(원). `ARREARS`일 때만 |
-| 200 | data.passId | string | Y | 쓸 이용권 번호. 자격이 있을 때만. rental은 이 값을 API-BIL-21과 EV-RNT-01·02·08의 `passId`에 그대로 씀 |
+| 200 | data.passId | string | Y | 쓸 이용권 번호. 자격이 있을 때만. 유효한 이용권이 여러 장이면 먼저 쓸 것 하나(D-BIL-59). rental은 이 값을 API-BIL-21과 EV-RNT-01·02·08의 `passId`에 그대로 씀 |
 | 200 | data.rideMinutes | integer | Y | 1회 이용 시간(분) |
 | 200 | data.displayStatus | string | Y | `UNUSED` 사용 전, `VALID` 유효 |
 | 200 | data.expiresAt | string | Y | 만료 시각. 사용 전이면 null |
@@ -1281,7 +1288,7 @@ X-Internal-Token: <internal-token>
 |---|---|---|---|
 | 409 | BIL_USAGE_RELEASED | 이미 해제된 요청(해제가 먼저 온 경우 포함) | F-BIL-11 E1 · F-BIL-11 E2 |
 | 409 | BIL_ARREARS_RESTRICTED | 전국 미납으로 제한 중 | F-BIL-11 E1 |
-| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중 | F-BIL-11 E1 |
+| 409 | BIL_WITHDRAWAL_IN_PROGRESS | 탈퇴 처리 중이거나 탈퇴가 확정됨 | F-BIL-11 E1 |
 | 409 | BIL_PASS_NOT_USABLE | 그 회원·지자체의 이용권이 아니거나 없음, 환불·소멸됨 | F-BIL-11 E1 |
 | 409 | BIL_PASS_EXPIRED | 이용권 만료 | F-BIL-11 E1 |
 | 409 | BIL_PASS_REFUNDING | 이용권이 환불 중 | F-BIL-11 E1 |
@@ -1362,11 +1369,12 @@ X-Internal-Token: <internal-token>
 
 ### 3.4 API-BIL-23 탈퇴 잠금
 
-- POST `/internal/billing/withdrawal-locks` · F-BIL-13 회원 탈퇴 전 청구 확인 · D-BIL-07·14
+- POST `/internal/billing/withdrawal-locks` · F-BIL-13 회원 탈퇴 전 청구 확인 · D-BIL-07·14·63
 - 부르는 서비스: account. 원 탈퇴 시도를 먼저 기록한 뒤 부릅니다([API-ACC-26](../account/Account_API명세서.md#api-acc-26), Account F-ACC-09 시민 회원 탈퇴). 중앙 rental의 잠금(API-RNT-51) 다음에 부릅니다. billing은 회원 행을 잡고 전국 미납, 결제 대기 구매 주문, 진행 중인 미납 결제·이용권 환불·차액 환불(수동 확인 필요 포함)을 확인합니다. 없으면 탈퇴 처리 중으로 잠그고 남은 이용권 수만 돌려줍니다. 남은 이용권이 있어도 거절하지 않습니다.
-- 멱등 키는 회원 번호 + 탈퇴 요청 번호입니다(`pk_withdrawal_lock`). 같은 요청이 다시 오면 그 요청의 지금 상태를 답합니다. 잠금 거절(`BLOCKED`)은 기록하지 않으므로 다시 오면 그때의 상태로 다시 판정합니다.
+- 멱등 키는 회원 번호 + 탈퇴 요청 번호입니다(`pk_withdrawal_lock`). 같은 요청이 다시 오면 다시 판정하지 않고 그 요청의 지금 상태를 답합니다. 이때 `remainingPassCount`는 잠글 때 답한 값입니다. 잠금 거절(`BLOCKED`)은 기록하지 않으므로 다시 오면 그때의 상태로 다시 판정합니다.
 - 탈퇴 불가(F-BIL-13 E1)와 기존 잠금 유지(E2)는 사유와 건수를 돌려줘야 하므로 오류가 아니라 200 응답의 `result`로 답합니다. account는 `result = LOCKED`일 때만 탈퇴를 진행합니다.
-- `BLOCKED`면 account가 `blocks[].reason`을 탈퇴 거절 사유 범주로 옮겨 탈퇴를 원복합니다. `NOT_LOCKED`는 account가 자기 원본과 다르면 미확정·수동 확인으로 둡니다(Account API 명세서 3.11, 안). billing은 `NOT_LOCKED`로 기존 잠금과 기록을 바꾸지 않습니다.
+- `BLOCKED`면 account가 `blocks[].reason`을 탈퇴 거절 사유 범주로 옮겨 탈퇴를 원복합니다. `NOT_LOCKED`는 account가 자기 원본과 다르면 미확정·수동 확인으로 둡니다(Account API 명세서 3.16, 안). billing은 `NOT_LOCKED`로 기존 잠금과 기록을 바꾸지 않습니다.
+- 접수 시각이 앞 잠금보다 늦은 새 요청이면 `LOCKED`든 `BLOCKED`든 앞 잠금을 `REPLACED`로 끝냅니다. 앞 요청은 account에서 이미 끝났으므로, 남겨 두면 새 요청이 거절된 뒤에도 구매와 대여가 막힙니다(D-BIL-63).
 - 무응답: billing은 잠갔을 수 있습니다. account는 같은 회원 번호·탈퇴 요청 번호로 다시 요청해 결과를 확인하고, 탈퇴를 원복하면 EV-ACC-03으로 해제를 알립니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1380,8 +1388,8 @@ X-Internal-Token: <internal-token>
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | `LOCKED` 탈퇴 처리 중으로 잠금(같은 요청의 재확인 포함), `BLOCKED` 청구 거래가 남아 시작하지 않음, `NOT_LOCKED` 이미 취소·확정된 요청이거나 다른 요청이 진행 중이라 기존 상태 유지 |
-| 200 | data.lockStatus | string | Y | 이 탈퇴 요청의 기록 상태. `PROCESSING` 탈퇴 처리 중, `CANCELED` 탈퇴 취소, `CONFIRMED` 탈퇴 확정, `REPLACED` 더 늦은 요청의 잠금으로 바뀜. 기록이 없으면 null |
+| 200 | data.result | string | N | `LOCKED` 탈퇴 처리 중으로 잠금(같은 요청의 재확인 포함), `BLOCKED` 청구 거래가 남아 시작하지 않음, `NOT_LOCKED` 이미 끝난(취소·확정·교체) 요청이거나, 접수 시각이 같거나 더 늦은 다른 요청이 기록돼 있거나, 이미 탈퇴가 확정된 회원이라 기존 상태 유지 |
+| 200 | data.lockStatus | string | Y | 이 탈퇴 요청의 기록 상태. `PROCESSING` 탈퇴 처리 중, `CANCELED` 탈퇴 취소, `CONFIRMED` 탈퇴 확정, `REPLACED` 더 늦은 요청이 와서 끝남. 기록이 없으면 null |
 | 200 | data.remainingPassCount | integer | Y | 남은 이용권 수(만료 전 발급 이용권). `LOCKED`일 때만 |
 | 200 | data.blocks[].reason | string | N | `ARREARS` 미납, `ORDER_PENDING` 결제 대기 구매 주문, `ARREARS_PAYMENT_CHECKING` 진행 중 미납 결제, `PASS_REFUND_CHECKING` 진행 중 이용권 환불, `DIFF_REFUND_OPEN` 진행 중 차액 환불(수동 확인 필요 포함) |
 | 200 | data.blocks[].count | integer | N | 그 사유의 건수 |
@@ -1390,8 +1398,8 @@ X-Internal-Token: <internal-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 200 | — | 미납·결제·환불이 남음. `result = BLOCKED`, `blocks`, `unpaidTotal` | F-BIL-13 E1 |
-| 200 | — | 이미 취소된 요청이거나, 접수 시각이 더 이른(같은) 다른 요청이 진행 중. `result = NOT_LOCKED`. 접수 시각이 더 늦은 새 요청이면 앞 잠금을 `REPLACED`로 바꾸고 `LOCKED` | F-BIL-13 E2 |
+| 200 | — | 미납·결제·환불이 남음. `result = BLOCKED`, `blocks`, `unpaidTotal`. 접수 시각이 더 이른 앞 잠금이 있으면 `REPLACED`로 끝냄 | F-BIL-13 E1 · E2 |
+| 200 | — | 이미 끝난 요청이거나, 접수 시각이 같거나 더 늦은 다른 요청이 기록돼 있거나, 이미 탈퇴가 확정된 회원. `result = NOT_LOCKED`. 접수 시각이 앞 잠금보다 늦은 새 요청이고 남은 거래가 없으면 앞 잠금을 `REPLACED`로 바꾸고 `LOCKED` | F-BIL-13 E2 |
 | 409 | BIL_KEY_CONFLICT | 같은 회원 번호·탈퇴 요청 번호에 다른 접수 시각 | D-BIL-07 |
 
 ```http
@@ -1421,11 +1429,11 @@ Content-Type: application/json
 
 ### 3.5 API-BIL-24 이용권 승계 요청
 
-- POST `/internal/billing/successions` · F-BIL-23 이용권 승계 · D-BIL-31~35·41·48·50
+- POST `/internal/billing/successions` · F-BIL-23 이용권 승계 · D-BIL-31~35·41·48·50·65·66
 - 부르는 서비스: 지역 integration. 지자체 서비스 개시 뒤에 회원 단위로 기존 이용권을 한 장씩 보냅니다. 기존 모두타 계정에 연결된 회원 것은 개시 뒤 바로, 새 계정의 회원 것은 첫 로그인을 마친 뒤라서 호출은 개시 뒤 3년(보관 기한)에 걸쳐 흩어져 옵니다. 보관 기한 전에 첫 로그인을 마친 회원과 처음부터 정상 계정에 연결된 회원 것은 기한 뒤 30일(안) 안에도 올 수 있습니다(Integration D-ITG-50·51·58). EV-ACC-03을 받은 뒤 '탈퇴 처리 중'으로 거절됐던 미저장 건을 같은 번호·같은 내용으로 다시 보낼 때도 이 API를 씁니다. billing은 구매 주문과 결제 없이 처리하고 payment·settlement에 알리지 않습니다.
 - 멱등 키는 반영 요청 번호입니다(`pk_succession_request`). 원본(지자체·`sourceSystemId`·원 이용권 번호)으로도 중복을 막습니다(`uq_succ_origin`). 반영 요청 번호가 달라도 같은 회원의 같은 원본이고 내용이 같으면 새 번호를 처음 건에 연결해 남기고 처음 건의 결과를 답합니다.
 - 결과는 200 응답의 `outcome`으로 답합니다. 정상 저장 응답은 `STORED`뿐이고 저장 번호와 최초 발급 상태만 담습니다. 승계 대기에서 나중에 발급되거나 소멸해도 `initialState`는 바뀌지 않습니다. `REJECTED`(최종 거절)와 `HELD`(조건 오류 보류)도 같은 번호·내용이면 같은 값을 답합니다. `WITHDRAWING`(탈퇴 처리 중 미저장)만 다시 올 때마다 다시 판정합니다(공통 규격 3.2의 4번). 첫 로그인이 늦어 `initialState = EXPIRED`(만료 미발급)로 저장해도 billing은 알림(EV-BIL-03)을 요청하지 않습니다. 시민은 integration의 본인 이관 진행 조회([API-ITG-07](../integration/Integration_API명세서.md#api-itg-07))에서 결과와 원래 만료일을 봅니다(D-BIL-32).
-- 지자체 상태 사본에서 그 지자체의 현재 상태가 운영 종료(`ENDED`)면 새 승계를 받지 않고 API-BIL-25의 조회만 허용합니다.
+- 지자체 상태 사본에서 그 지자체의 현재 상태가 운영 종료(`ENDED`)면 새로 판정하지 않고 409 `BIL_SUCCESSION_CLOSED`로 답하며 API-BIL-25의 조회만 허용합니다. `WITHDRAWING`이던 건의 재요청도 새로 판정하는 것이라 같습니다. 이미 `STORED`·`REJECTED`·`HELD`로 끝낸 건과 원본이 같은 저장 건은 종료 뒤에 다시 와도 처음 결과를 답합니다. 사본이 아직 없는 지자체는 운영 종료로 보지 않고 받습니다. 승계는 개시된 지자체에서만 오고, 받지 않으면 회원이 이용권을 받지 못하기 때문입니다.
 - 무응답: integration은 같은 번호와 같은 내용으로 다시 요청합니다. 운영 종료 뒤에는 다시 보내지 않고 API-BIL-25로만 대조합니다(D-BIL-43).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -1441,11 +1449,11 @@ Content-Type: application/json
 | body | productName | string | Y | 상품 이름 | 100자 이하 |
 | body | isUsed | boolean | Y | 기존 서비스에서 이미 쓰기 시작했는지 | — |
 | body | rideMinutes | integer | N | 1회 이용 시간(분) | 없거나 0 이하면 보류(`INVALID_TERMS`) |
-| body | validDays | integer | N | 유효기간(일) | 없거나 0 이하면 보류(`INVALID_TERMS`) |
+| body | validDays | integer | N | 유효기간(일) | 없거나 0 이하이거나 36,500을 넘으면 보류(`INVALID_TERMS`) |
 | body | sourceStartedAt | string | 조건부 | 원래 시작 시각 | `isUsed`가 true면 필수, false면 보내지 않음 |
 | body | sourceExpiresAt | string | 조건부 | 원래 만료 시각 | `isUsed`가 true면 필수, false면 보내지 않음. 요청을 받은 때 이미 지났으면 `sourceStatus`가 `ACTIVE`여도 `initialState = EXPIRED` |
 | body | sourceStatus | string | Y | 기존 이용권의 상태. `ACTIVE` 사용 가능, `EXPIRED` 만료, `CANCELED` 취소, `REFUNDED` 환불 | 네 값. 취소·환불 여부는 이 값으로 받음 |
-| body | unsupportedConditions | string[] | N | 횟수 제한·시간대 제한처럼 billing에 없는 조건의 이름 | 한 건이라도 있으면 보류(`UNSUPPORTED_CONDITION`) |
+| body | unsupportedConditions | string[] | N | 횟수 제한·시간대 제한처럼 billing에 없는 조건의 이름 | 한 건이라도 있으면 보류(`UNSUPPORTED_CONDITION`). 이미 만료·취소·환불된 이용권이면 보류하지 않고 `initialState = EXPIRED`(R-BIL-08). 순서는 비교하지 않음 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -1463,7 +1471,7 @@ Content-Type: application/json
 | 409 | BIL_SUCCESSION_CONTENT_MISMATCH | 같은 반영 요청 번호이거나 같은 원본인데 내용이 다름. 기록을 바꾸지 않음 | F-BIL-23 E1 |
 | 200 | — | 탈퇴 접수 중. `outcome = WITHDRAWING`과 탈퇴 요청 번호. 탈퇴 확정 뒤에는 `outcome = REJECTED`, `rejectReason = WITHDRAWAL_CONFIRMED` | F-BIL-23 E2 |
 | 200 | — | 1회 이용 시간·유효기간 오류, 다른 회원에게 이미 승계됨, 지원하지 않는 조건. `outcome = HELD`와 보류 사유. 저장 번호와 발급 상태를 만들지 않음 | F-BIL-23 E3 |
-| 409 | BIL_SUCCESSION_CLOSED | 그 지자체가 운영 종료됨. 저장 결과 조회만 허용 | F-BIL-23 제공 범위(운영 종료 후) |
+| 409 | BIL_SUCCESSION_CLOSED | 그 지자체가 운영 종료됐는데 새로 판정해야 하는 건. 기록을 바꾸지 않음. 저장 결과 조회만 허용 | F-BIL-23 제공 범위(운영 종료 후) |
 
 F-BIL-23 E4(발급하려는 순간 새 구매 주문이 먼저 생김)와 E5(탈퇴 확정으로 승계 대기 소멸)는 승계 대기 발급 스케줄의 예외라 이 API의 응답에 나타나지 않습니다(1.1).
 
@@ -1521,7 +1529,7 @@ Content-Type: application/json
 | header | X-Internal-Service | string | Y | 호출자 | `integration` 또는 `tenant`. 지자체는 `X-Tenant-ID`(integration은 자기 지역, tenant는 확인 대상 지자체) |
 | header | X-Internal-Token | string | Y | 내부 인증 | 공통 규격 3장 |
 | body | tenantId | string | Y | 지자체 번호 | `X-Tenant-ID`와 같음 |
-| body | successionRequestIds | string[] | Y | 반영 요청 번호 목록 | 1~100개(안), 중복 없음 |
+| body | successionRequestIds | string[] | Y | 반영 요청 번호 목록 | 번호마다 UUIDv7. 1~100개(안), 중복 없음 |
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
@@ -1584,11 +1592,11 @@ Content-Type: application/json
 |---|---|---|---|---|
 | payment | [API-PAY-07](../payment/Payment_API명세서.md#api-pay-07) `POST /internal/payment/payments` · F-PAY-05 결제 생성 | [Payment API 명세서](../payment/Payment_API명세서.md) | API-BIL-02·07과 F-BIL-21 미결 결제·환불 상태 확인(S1)에서 결제 생성·같은 요청 재호출. `sourceType`은 `PASS_PURCHASE`(구매 주문) 또는 `ARREARS_PAYMENT`(미납 결제 요청), `sourceId`는 구매 주문 번호 또는 미납 결제 요청 번호, `items[].itemType`은 `PASS` 또는 `ARREARS`, `items[].sourceItemId`는 구매 주문 번호 또는 미납 번호(D-BIL-49). `Idempotency-Key` 헤더 없이 `sourceType` + `sourceId`가 멱등 키. 201은 새 결제, 200은 기존 결제의 현재 상태 | 제한 시간 3초. 확인 중으로 답하고 1초 → 2초 → 4초(안) 간격으로 같은 번호·같은 입력으로 다시 부름. 그래도 없으면 1분 주기 확인에서 이어서 부름. 결과가 확정될 때까지 원 시도를 유지 |
 | payment | [API-PAY-08](../payment/Payment_API명세서.md#api-pay-08) `POST /internal/payment/refunds` · F-PAY-06 결제 환불 | [Payment API 명세서](../payment/Payment_API명세서.md) | API-BIL-05와 F-BIL-21에서 원 결제 항목 환불 접수·같은 요청 재호출. `refundReasonId`는 환불 시도 번호 또는 `{대여 번호}:{확정 차수}:{시도 순번}`, `paymentId`·`paymentItemId`는 결제 종료 때 저장한 값, `amount`는 환불 금액. `Idempotency-Key` 헤더 없이 `refundReasonId`가 멱등 키. 201은 새 환불, 200은 기존 환불의 현재 상태 | 제한 시간 3초. 환불 확인 중으로 두고 같은 사유 번호와 입력으로 1분 주기 확인에서 다시 요청. 완료나 최종 거절을 확인할 때 반영 |
-| tenant | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` · F-TNT-14 지자체 최신 상태 확인 | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림의 하루 한 번 대조(API-TNT-30의 목록에 있는 지자체마다), 사본에 없는 지자체의 구매 요청을 받았을 때 응답과 따로 한 번. `latestChangeNo`와 `appliedNo`를 사본과 각각 비교해 더 클 때만 반영 | 지금 사본을 그대로 쓰고 다음 대조에서 다시. 503 `TNT_SOURCE_UNAVAILABLE`도 같음. 구매 판정에는 영향 없음. 404 `TNT_TENANT_NOT_FOUND`면 사본을 만들지 않고 구매를 받지 않음 |
+| tenant | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` · F-TNT-14 지자체 최신 상태 확인 | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림의 하루 한 번 대조(API-TNT-30의 목록에 있는 지자체마다), 사본에 없는 지자체의 API-BIL-01·02·04 요청을 받았을 때 응답과 따로 한 번(같은 지자체는 1분(안)에 한 번). `latestChangeNo`와 `appliedNo`를 사본과 각각 비교해 더 클 때만 반영 | 지금 사본을 그대로 쓰고 다음 대조에서 다시. 503 `TNT_SOURCE_UNAVAILABLE`도 같음. 구매 판정에는 영향 없음. 404 `TNT_TENANT_NOT_FOUND`면 사본을 만들지 않고 구매를 받지 않음 |
 | tenant | [API-TNT-30](../tenant/Tenant_API명세서.md#api-tnt-30) `GET /internal/tenant/tenants` · F-TNT-15 지자체 기본 정보 목록 조회 | [Tenant API 명세서](../tenant/Tenant_API명세서.md) | F-BIL-22의 하루 한 번 대조에서 `tenants[].tenantId`·`tenantName`·`infoChangeNo` 전체. `tenantId` 없이 부름. `totalCount`가 받은 건수와 다르면 전체로 보지 않고 버림. 한 지자체의 이름이 계약과 다르면 이름은 지금 사본을 두고 상태는 대조 | 위와 같음 |
 | policy | [API-POL-18](../policy/Policy_API명세서.md#api-pol-18) `GET /internal/policy/change-orders` · F-POL-14 운영 정책 사본 대조·복구(변경 순서 대조) | [Policy API 명세서](../policy/Policy_API명세서.md) | F-BIL-14 이용권 상품 사본 갱신의 하루 한 번 대조. `tenantId` 없이 불러 모든 지자체의 `data[].lastChangeNo`를 받고, `policy_sync.last_change_seq`와 다른 지자체만 API-POL-19로 복구 | 기존 사본을 두고 1시간(안) 뒤 다시 시도. 503 `POL_SNAPSHOT_UNAVAILABLE`도 같음 |
 | policy | [API-POL-19](../policy/Policy_API명세서.md#api-pol-19) `GET /internal/policy/tenants/{tenantId}/policy-snapshot` · F-POL-14 운영 정책 사본 대조·복구(사본 복구) | [Policy API 명세서](../policy/Policy_API명세서.md) | 대조에서 뒤처진 지자체, 이벤트의 변경 순서가 건너뛴 지자체, 사본에 현재 버전이 없는 지자체의 사본 복구. `lastChangeNo`, `currentVersion`, `plannedVersions[]`를 받아 그 지자체의 현재·예정 사본을 함께 바꾸고 응답에 없는 버전을 모두 지움. 그사이 `lastChangeNo`보다 큰 순서를 반영했으면 응답을 버림 | 기존 사본을 두고 1시간(안) 뒤 다시 시도(`policy_sync.retry_at`). 그 전에는 이벤트를 받아도 부르지 않음. 채워질 때까지 미반영 상품은 구매 불가. 404 `POL_TENANT_NOT_FOUND`면 사본을 바꾸지 않음 |
-| account | [API-ACC-64](../account/Account_API명세서.md#api-acc-64) `GET /internal/account/billing-operators` · 청구 담당자 상태 목록 제공 | [Account API 명세서](../account/Account_API명세서.md) | F-BIL-21의 하루 한 번 대조에서 모든 청구 담당 계정의 `accountId`·`status`(`ACTIVE`·`STOPPED`)·`stateVersion`. `page.nextCursor`가 null일 때까지 이어 받고(`size` 기본 100), 계정마다 더 큰 버전만 `billing_operator`에 반영 | 사본을 지우지 않고, 확인하지 못한 계정의 수동 처리를 막고 다음 대조에서 다시 확인 |
+| account | [API-ACC-64](../account/Account_API명세서.md#api-acc-64) `GET /internal/account/billing-operators` · 청구 담당자 상태 목록 제공 | [Account API 명세서](../account/Account_API명세서.md) | F-BIL-21의 하루 한 번 대조에서 모든 청구 담당 계정의 `accountId`·`status`(`ACTIVE`·`STOPPED`)·`stateVersion`. 첫 쪽은 `cursor` 없이 부르고 `page.nextCursor`가 null일 때까지 이어 받음(`size` 기본 100). 계정마다 더 큰 버전만 `billing_operator`에 반영하고, 같은 버전이면 사본의 상태가 첫 쪽을 부르기 전과 같을 때만 받은 상태로 맞춰 차단을 풂. 마지막 쪽까지 받았을 때만 목록에 없는 계정을 중지로 바꿈. 첫 쪽을 부르기 전에 사본에 있었고 그사이 버전이 바뀌지 않은 계정만 해당(D-BIL-46) | 받은 계정까지만 반영하고, 목록에 없는 계정을 지우거나 중지로 바꾸지 않음. 이미 차단된 계정의 수동 처리는 계속 막고 다음 대조에서 다시 확인 |
 
 tenant·policy·account를 부를 때 `X-Internal-Service`는 `billing`이고 `X-Tenant-ID`는 넣지 않습니다. 세 서비스의 응답과 이벤트(EV-TNT-02·03, EV-POL-01·03, EV-ACC-08)는 아래처럼 사본으로 옮겨 저장합니다.
 
@@ -1609,19 +1617,19 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 
 | payment가 답하는 값 | billing이 저장·응답하는 값 |
 |---|---|
-| API-PAY-07 `status = PENDING` | 구매 주문 `PENDING`, 미납 결제 요청 `CHECKING`. `paymentId`와 `items[].paymentItemId`를 저장 |
+| API-PAY-07 `status = PENDING`·`APPROVING` | 구매 주문 `PENDING`, 미납 결제 요청 `CHECKING`. `paymentId`만 저장. `items[].paymentItemId`는 결제가 성공해 이용권을 발급하거나 미납을 납부 완료로 바꿀 때 이용권과 미납에 저장 |
 | API-PAY-07 `status = SUCCEEDED`(재호출 응답) | EV-PAY-01의 성공과 같게 F-BIL-18 결제 종료와 청구 반영으로 처리. 구매 주문 `COMPLETED`, 미납 결제 요청 `APPLIED` |
 | API-PAY-07 `status = FAILED`·`CANCELED`·`EXPIRED`(재호출 응답) | 구매 주문 `CANCELED`(`cancelReason = PAYMENT_NOT_COMPLETED`), 미납 결제 요청 `ENDED`(`endReason = PAYMENT_NOT_COMPLETED`) |
 | API-PAY-07 409 `PAY_SOURCE_CONFLICT`, 400 `PAY_AMOUNT_NOT_POSITIVE`·`PAY_INVALID_INPUT` | 결제 생성의 명시적 거절(F-BIL-02 E2, F-BIL-06 E3). 구매 주문 `CANCELED`, 미납 결제 요청 `ENDED`, 사유 `PAYMENT_CREATE_REJECTED` |
 | API-PAY-08 `status = PROCESSING` | 이용권 환불 `CHECKING`, 차액 환불 `REQUESTED` |
 | API-PAY-08 `status = COMPLETED`(카드 취소액 0원의 즉시 완료, 재호출 응답) | EV-PAY-02와 같은 환불 사유 번호로 한 번만 반영(D-BIL-25·45). 이용권 환불 `COMPLETED`, 차액 환불 `COMPLETED` |
-| API-PAY-08 `status = FAILED`, `failReason = CANCEL_DECLINED`(재호출 응답) | EV-PAY-03과 같게 처리. 이용권 환불 `REJECTED`, 차액 환불 `FAILED`. `failReason`을 그대로 저장하고 차액 환불은 `declineReason`도 저장(D-BIL-54) |
+| API-PAY-08 `status = FAILED`, `failReason = CANCEL_DECLINED`(재호출 응답) | EV-PAY-03과 같게 처리. 이용권 환불 `REJECTED`, 차액 환불 `FAILED`. `failReason`을 그대로 저장하고 차액 환불은 `declineReason`도 저장(D-BIL-54). `amount`가 요청한 금액과 다르면 상태를 두고 확인을 요청(F-BIL-19 E1). EV-PAY-03에는 금액이 없어 이 응답에서만 대조 |
 | API-PAY-08 404 `PAY_PAYMENT_NOT_FOUND`·`PAY_PAYMENT_ITEM_NOT_FOUND`, 409 `PAY_PAYMENT_NOT_SUCCEEDED`·`PAY_REFUND_EXCEEDS_BALANCE`·`PAY_REFUND_REASON_CONFLICT`, 400 `PAY_INVALID_INPUT` | 환불을 만들지 않은 최종 거절(F-BIL-04 E2). 이벤트가 오지 않으므로 이 응답으로 이용권 환불 `REJECTED`, 차액 환불 `FAILED`로 확정하고 `failReason`에 payment의 오류 코드를 저장 |
 | 401·403·5xx, 응답 없음 | 결과 미확인. 확인 중으로 두고 같은 번호로 다시 부름(F-BIL-02 E3, F-BIL-04 E3, F-BIL-06 E4) |
 
 ## 4. 보내는 이벤트
 
-봉투는 공통 규격 4.2를 따릅니다. 업무 기록과 같은 트랜잭션에서 아웃박스에 남기고, EV-BIL-01과 알림(EV-BIL-03·EV-COM-01)은 발행을 나눠 돌립니다(D-BIL-27). 봉투의 `eventType`은 이벤트 번호(`EV-BIL-01`, `EV-BIL-03`, `EV-COM-01`)이고 `tenantId`는 업무 자원이 속한 지자체 번호입니다.
+봉투는 공통 규격 4.2를 따릅니다. 업무 기록과 같은 트랜잭션에서 아웃박스에 남기고, EV-BIL-01과 알림(EV-BIL-03·EV-COM-01)은 발행을 나눠 돌립니다(D-BIL-27). 봉투의 `eventType`은 이벤트 번호(`EV-BIL-01`, `EV-BIL-03`, `EV-COM-01`)이고 `tenantId`는 업무 자원이 속한 지자체 번호입니다. 운영 경보 가운데 여러 지자체의 건을 하나로 묶은 것(`BIL_USAGE_MARK_STALE`)과 지자체에 속하지 않는 회원 단위 건은 null입니다.
 
 <a id="ev-bil-01"></a>
 
@@ -1637,7 +1645,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | revision | integer | Y | 확정 차수. 1부터 |
 | userId | string | Y | 회원 번호. EV-RNT-02의 `userId`가 null이었어도 billing이 찾은 회원 번호를 담음(D-BIL-60) |
 | result | string | Y | `APPLIED` 반영 완료, `REJECTED` 최종 거절. 받는 쪽은 둘 다 그 차수의 재전송을 멈추고, `REJECTED`는 이상 건으로 남김. 새 대여 막기는 `APPLIED`만 풂 |
-| rejectReason | string | N | `REJECTED`일 때만. `TENANT_MISMATCH` 지자체 불일치, `NOT_THEFT_CHARGE` 정정할 수 있는 요금이 아님(앞 차수의 종료 사유가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`이 아님), `AMOUNT_INCREASED` 증액 정정, `REFUND_OVER_PAID` 환불 예정 총액이 납부액을 넘음 |
+| rejectReason | string | N | `REJECTED`일 때만. `TENANT_MISMATCH` 지자체 불일치, `NOT_THEFT_CHARGE` 정정할 수 있는 요금이 아님(앞 차수의 종료 사유가 `THEFT_CONVERTED`, `THEFT_REPORTED`, `ADMIN_RETURN`이 아님), `AMOUNT_INCREASED` 증액 정정(보관한 정정이 있으면 그 금액과 비교. F-BIL-12 1단계), `REFUND_OVER_PAID` 환불 예정 총액이 납부액을 넘음 |
 | amount | integer | Y | 그 차수로 billing이 받은 확정 요금(원) |
 | processedAt | string | Y | 처리 시각 |
 
@@ -1684,7 +1692,7 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | assignAction | string | 조건 | `BIL_MANUAL_CHECK`이면 필수. `ASSIGNED` 배정, `REASSIGNED` 재배정, `RELEASED` 해제(남은 팝업 취소만, 새 알림 없음). `BIL_DIFF_REFUND_UNCONFIRMED`는 null |
 | previousAssigneeId | string | 조건 | `REASSIGNED`·`RELEASED`이면 필수. 이전 담당 계정 번호 |
 | occurredAt | string | Y | 업무 발생 시각 |
-| validUntil | string | Y | 발송 유효 시각. 업무 발생 시각 + 24시간(안), 운영 중지·종료 안내는 + 72시간(안) |
+| validUntil | string | Y | 발송 유효 시각. 업무 발생 시각 + 24시간(안), 운영 중지·종료 안내는 + 72시간(안). 운영 중지·종료 안내의 업무 발생 시각은 F-BIL-22이면 알림 작업을 저장한 때, F-BIL-18이면 이용권을 발급한 때(D-BIL-69) |
 | priority | string | Y | `NORMAL` 보통, `BULK` 대량(운영 중지·종료 안내) |
 | causeId | string | Y | 원인 번호. 종류 표의 값 |
 | businessId | string | Y | 업무 번호. 운영 알림은 원인 번호(`case_id`)와 같은 값 |
@@ -1695,14 +1703,14 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | BIL_CHARGE_CORRECTED | F-BIL-12 도난 요금 정정과 차액 환불 요청에서 정정 취소·감액을 반영했을 때. 금액이 그대로인 정정과 탈퇴가 확정된 회원의 정정(`rental_charge.is_user_withdrawn`이 참이거나 탈퇴 요청이 `CONFIRMED`)은 보내지 않음(D-BIL-60) | `{rentalId}:{revision}` | 알림함과 푸시 | rentalId, beforeAmount, afterAmount, refundAmount |
 | BIL_DIFF_REFUND_COMPLETED | F-BIL-19 환불 결과 반영에서 차액 환불 완료. 탈퇴가 확정된 회원에게는 보내지 않음(판단은 위와 같음, D-BIL-60) | 환불 사유 번호 | 알림함만 | rentalId, refundAmount, cardCancelAmount, mileageRestoreAmount |
 | BIL_PAYMENT_SUCCEEDED | F-BIL-18 결제 종료와 청구 반영에서 확인 중으로 안내했던 결제의 최종 성공. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType, passId 또는 paidArrearsCount |
-| BIL_PAYMENT_FAILED | F-BIL-18에서 확인 중으로 안내했던 결제의 최종 실패. 결제 번호당 한 번 | 결제 번호 | 알림함과 푸시 | sourceType |
+| BIL_PAYMENT_FAILED | F-BIL-18에서 확인 중으로 안내했던 결제의 최종 실패나 만료, F-BIL-02 E2·F-BIL-06 E3에서 확인 중으로 안내한 뒤 결제 생성이 거절됨. 시도마다 한 번 | 결제 번호. 결제 생성이 거절됐으면 구매 주문 번호 또는 미납 결제 요청 번호 | 알림함과 푸시 | sourceType |
 | BIL_PASS_REFUND_COMPLETED | F-BIL-19에서 일반 이용권 환불 완료. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함만 | passId, amount, cardCancelAmount, mileageRestoreAmount |
-| BIL_PASS_REFUND_FAILED | F-BIL-19에서 처리 중으로 안내한 뒤의 최종 거절·실패. 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함과 푸시 | passId, failReason |
-| BIL_TENANT_PAUSED | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림에서 운영 중지 적용 확정, F-BIL-18에서 운영 중지 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName, passId |
-| BIL_TENANT_ENDED | F-BIL-22에서 운영 종료 적용 확정, F-BIL-18에서 운영 종료 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName, passId |
-| BIL_SUCCESSION_PASS_ISSUED | F-BIL-23 이용권 승계의 승계 대기 발급(P1) | 승계 저장 번호 | 유효기간 진행 중이면 알림함과 푸시, 아니면 알림함만 | passId, isPeriodRunning, expiresAt |
-| BIL_MANUAL_CHECK | F-BIL-21 미결 결제·환불 상태 확인에서 배정·재배정·해제(API-BIL-15, 담당 계정 중지에 따른 해제) | 원인 번호 | 배정 계정의 웹 알림함과 팝업 | caseType |
-| BIL_DIFF_REFUND_UNCONFIRMED | F-BIL-21 E2에서 차액 환불 미확정이 10회를 넘었을 때 활성 배정 계정에 한 번 | 원인 번호 | 배정 계정의 웹 알림함과 팝업 | caseType, refundReasonId |
+| BIL_PASS_REFUND_FAILED | F-BIL-19에서 처리 중으로 안내한 뒤의 최종 거절·실패. 1분 주기 확인까지 넘어갔거나 결과가 EV-PAY-03으로 온 환불도 안내한 것으로 봄(D-BIL-67). 환불 시도 번호당 한 번 | 환불 시도 번호 | 알림함과 푸시 | passId, failReason |
+| BIL_TENANT_PAUSED | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림에서 운영 중지 적용 확정, F-BIL-18에서 운영 중지 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId(F-BIL-22는 여러 장이면 D-BIL-59의 순서로 고른 한 장, F-BIL-18은 새로 발급한 이용권) |
+| BIL_TENANT_ENDED | F-BIL-22에서 운영 종료 적용 확정, F-BIL-18에서 운영 종료 뒤 발급 | `{tenantId}:{appliedNo}:{userId}` | 대량 | tenantName(이름을 아직 받지 못했으면 null), passId(F-BIL-22는 여러 장이면 D-BIL-59의 순서로 고른 한 장, F-BIL-18은 새로 발급한 이용권) |
+| BIL_SUCCESSION_PASS_ISSUED | F-BIL-23 이용권 승계의 승계 대기 발급(P1). 운영 종료된 지자체의 이용권은 보내지 않음(D-BIL-65) | 승계 저장 번호 | 유효기간 진행 중이면 알림함과 푸시, 아니면 알림함만 | passId, isPeriodRunning, expiresAt |
+| BIL_MANUAL_CHECK | F-BIL-21 미결 결제·환불 상태 확인에서 배정·재배정·해제(API-BIL-15, 담당 계정 중지에 따른 해제). F-BIL-19에서 다시 시작한 차액 환불이 또 실패하면 같은 담당 계정에 `ASSIGNED`로 순서를 올려 다시 보냄(D-BIL-68) | 원인 번호 | 배정 계정의 웹 알림함과 팝업 | caseType |
+| BIL_DIFF_REFUND_UNCONFIRMED | F-BIL-21 E2에서 차액 환불의 결과를 모른 채 확인 10회나 20분을 넘었을 때 활성 배정 계정에 환불 시도마다 한 번 | 원인 번호 | 배정 계정의 웹 알림함과 팝업 | caseType, refundReasonId |
 
 ```json
 {
@@ -1757,8 +1765,10 @@ payment를 부를 때 `X-Internal-Service`는 `billing`입니다. payment의 응
 | BIL_PAYMENT_RESULT_MISMATCH | F-BIL-18 결제 종료와 청구 반영 E1, S1 E2 | 확인 건의 원인 번호 |
 | BIL_REFUND_RESULT_MISMATCH | F-BIL-19 환불 결과 반영 E1 | 확인 건의 원인 번호 |
 | BIL_WITHDRAWAL_CONFLICT | F-BIL-20 회원 탈퇴 취소와 확정 E1 | 확인 건의 원인 번호 |
-| BIL_CHECK_OVERDUE | F-BIL-21 미결 결제·환불 상태 확인 E2(확인 10회 초과) | 대상 번호(구매 주문 번호, 미납 결제 요청 번호, 환불 시도 번호, 환불 사유 번호) |
+| BIL_CHECK_OVERDUE | F-BIL-21 미결 결제·환불 상태 확인 E2(확인 10회를 넘거나 결과를 모른 채 20분이 지남, D-BIL-25) | 대상 번호(구매 주문 번호, 미납 결제 요청 번호, 환불 시도 번호, 환불 사유 번호) |
 | BIL_USAGE_MARK_STALE | F-BIL-15 이용권 사용 표시 해제의 하루 한 번 확인에서 24시간(안) 넘게 남은 사용 표시가 있을 때 | `usage-stale:{기준일}` |
+
+`BIL_PAYMENT_RESULT_MISMATCH`의 `params`는 `caseType`(확인 건의 종류)과 `targetType`(확인 건의 대상 종류. 구매 주문이면 `ORDER`, 미납 결제 요청이면 `ARREARS_PAYMENT`)입니다. `BIL_CHARGE_CONFLICT`의 `businessId`는 대여 번호이고 `params`는 `rentalId`와 `revision`입니다. `BIL_CORRECTION_REJECTED`의 `businessId`는 대여 번호이고 `params`는 `rentalId`, `revision`, `rejectReason`(4.1의 거절 사유)입니다. `BIL_REFUND_RESULT_MISMATCH`의 `businessId`는 환불 사유 번호이고 `params`는 `BIL_PAYMENT_RESULT_MISMATCH`와 같습니다(차액 환불이면 `targetType`이 `DIFF_REFUND`). `BIL_CHECK_OVERDUE`의 `businessId`는 `causeId`와 같고 `params`는 `targetType`과 `checkCount`(확인 횟수)입니다. `BIL_WITHDRAWAL_CONFLICT`의 `businessId`는 확정으로 온 EV-ACC-04의 `withdrawalRequestId`입니다. `params`는 `lockedWithdrawalRequestId`이고, 그 회원의 진행 중(`PROCESSING`) 잠금의 탈퇴 요청 번호입니다. 진행 중인 잠금이 없으면 null입니다. ROOT는 두 번호 가운데 account에서 탈퇴가 확정된 번호로 [API-ACC-73](../account/Account_API명세서.md#api-acc-73)에 충돌 건을 등록합니다. 보통은 `businessId`이고, 통지의 번호만 틀렸으면 `lockedWithdrawalRequestId`입니다. `BIL_USAGE_MARK_STALE`의 `businessId`는 `causeId`와 같고 `params`는 `usageCount`(남은 사용 표시 수)와 `tenantIds`(그 사용 표시가 있는 지자체 번호)입니다.
 
 ROOT 경보로 청구 처리 권한이 생기지 않습니다. 배정 대상 건은 EV-BIL-03으로 따로 알립니다.
 
@@ -1790,15 +1800,15 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 |---|---|---|---|---|
 | [EV-POL-01 지자체 운영 정책 버전 전달](../policy/Policy_API명세서.md#ev-pol-01) · `central.policy.local-policy-changed` | policy | `tenantId`, `changeNo`, `changeAction`(`REGISTER`·`RECALCULATE`·`REPLACE`), `versionId`, `effectiveAt`, `refundDays`, `refundType`(`NONE`·`PRORATED`. `refundDays`와 함께 null일 수 있음), `products[].productCode`·`productName`·`price`·`rideMinutes`·`validityDays`·`saleStatus`(`SELLING`·`STOPPED`) | 지자체별 `changeNo`. `policy_sync.last_change_seq`보다 크지 않으면 버림. 건너뛰었으면 API-POL-19로 그 지자체를 통째로 맞춤. `retry_at`이 아직 되지 않았으면 부르지 않고 그 시각의 대조로 맞춤. 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 그 버전의 행과 상품을 받은 값으로 바꿈 | F-BIL-14 이용권 상품 사본 갱신. 누락은 하루 한 번 [API-POL-18](../policy/Policy_API명세서.md#api-pol-18)로 대조하고 [API-POL-19](../policy/Policy_API명세서.md#api-pol-19)로 채움 |
 | [EV-POL-03 지자체 정책 예약 취소](../policy/Policy_API명세서.md#ev-pol-03) · `central.policy.local-policy-changed` | policy | `tenantId`, `changeNo`, `changeAction`(`CANCEL`·`REPLACE`·`TERMINATE`), `versionId` | 위와 같은 변경 순서 | F-BIL-14. `versionId`의 버전과 그 상품만 사본에서 뺌. `CANCEL`·`REPLACE`는 시행 전 버전에 옴. `TERMINATE`(운영 종료)는 시행 시각이 이미 지난 버전이어도 시행 여부와 무관하게 뺌. 이미 발급한 이용권과 저장한 환불 기준은 바꾸지 않음. 누락 복구는 위와 같음 |
-| [EV-RNT-08 이용권 사용 표시 해제](../rental/Rent_API명세서.md#ev-rnt-08) · `{tenantId}.rental.pass-mark-released` | 지역 rental | `rentRequestId`, `passId`, `userId`. 지자체는 봉투의 `tenantId` | `rentRequestId`. 이미 해제·확정된 요청이면 버림. 사용 표시보다 먼저 와도 해제로 기록 | F-BIL-15 이용권 사용 표시 해제. 누락은 하루 한 번 오래 남은 사용 표시 확인에서 EV-COM-01로 알림(자동 해제하지 않음) |
+| [EV-RNT-08 이용권 사용 표시 해제](../rental/Rent_API명세서.md#ev-rnt-08) · `{tenantId}.rental.pass-mark-released` | 지역 rental | `rentRequestId`, `passId`, `userId`(탈퇴 확정으로 회원 번호를 지운 대여 요청은 null. billing이 `passId`로 찾은 이용권의 회원 번호를 씀). 지자체는 봉투의 `tenantId` | `rentRequestId`. 이미 해제·확정된 요청이면 버림. 사용 표시보다 먼저 와도 해제로 기록 | F-BIL-15 이용권 사용 표시 해제. 누락은 하루 한 번 오래 남은 사용 표시 확인에서 EV-COM-01로 알림(자동 해제하지 않음) |
 | [EV-RNT-01 대여 확정](../rental/Rent_API명세서.md#ev-rnt-01) · `{tenantId}.rental.rent-confirmed` | 지역 rental | `rentalId`, `rentRequestId`, `userId`, `passId`, `startedAt` | `rentRequestId`와 `rentalId`. 이미 확정된 요청이면 버림 | F-BIL-16 대여 확정과 이용권 유효기간 시작. 누락되면 EV-RNT-02의 `rentRequestId`·`passId`·`startedAt`으로 같은 처리를 함 |
 | [EV-RNT-02 요금 확정·정정](../rental/Rent_API명세서.md#ev-rnt-02) · `{tenantId}.rental.fee-confirmed` | 지역 rental | `rentalId`, `rentRequestId`, `userId`(탈퇴가 확정된 회원의 대여면 null), `passId`, `feeRevision`(billing의 `revision`), `amount`, `endReason`, `startedAt`, `endedAt`, `isNoCharge`, `correctionCause`. 지자체는 봉투의 `tenantId` | `rentalId` + `feeRevision`. 반영한 차수보다 큰 값만 처리하고 빠진 앞 차수는 기다리지 않음(금액이 그 차수의 전체 확정액. F-BIL-17 1단계). 그 미납의 결제가 진행 중일 때만 끝날 때까지 보관(금액이 같은 정정 포함, F-BIL-12 E1). 같거나 낮은 차수는 저장한 결과만 다시 발행 | 그 대여에서 처음 받은 확정은 차수와 관계없이 F-BIL-17 대여 요금 확정과 미납 등록, 이미 반영한 대여의 더 큰 차수는 F-BIL-12 도난 요금 정정과 차액 환불 요청. `userId`가 null이면 이미 받은 대여는 `rental_charge.user_id`를, 처음 받은 확정은 `passId`로 찾은 `pass.user_id`를 쓰고, `rental_charge.is_user_withdrawn`을 참으로 저장함(D-BIL-60). 누락은 rental이 EV-BIL-01을 받을 때까지 다시 보냄(Rent D-RNT-134) |
 | [EV-PAY-01 결제 종료](../payment/Payment_API명세서.md#ev-pay-01) · `central.payment.payment-closed` | payment | `paymentId`, `sourceType`(`PASS_PURCHASE`·`ARREARS_PAYMENT`), `sourceId`, `userId`, `tenantId`, `status`(`SUCCEEDED`·`FAILED`·`CANCELED`·`EXPIRED`), `closedAt`, `items[].paymentItemId`·`sourceItemId`·`amount` | `paymentId`와 원 시도의 `status` 조건. 이미 반영·종료한 시도면 버림 | F-BIL-18 결제 종료와 청구 반영. `SUCCEEDED`만 성공으로 반영하고 나머지는 불성립. 누락은 F-BIL-21 미결 결제·환불 상태 확인이 같은 번호로 API-PAY-07을 다시 불러 그 응답으로 반영 |
-| [EV-PAY-02 환불 완료](../payment/Payment_API명세서.md#ev-pay-02) · `central.payment.refund-completed` | payment | `refundId`, `refundReasonId`, `paymentId`, `paymentItemId`, `amount`, `cardCancelAmount`, `mileageRestoreAmount`, `completedAt` | `refundReasonId`와 시도의 `status` 조건(D-BIL-45). API-PAY-08의 즉시 완료 응답과 겹쳐도 한 번만 반영 | F-BIL-19 환불 결과 반영. 누락은 F-BIL-21이 같은 사유 번호로 API-PAY-08을 다시 불러 확인 |
+| [EV-PAY-02 환불 완료](../payment/Payment_API명세서.md#ev-pay-02) · `central.payment.refund-completed` | payment | `refundId`, `refundReasonId`, `paymentId`, `paymentItemId`, `userId`, `tenantId`, `itemType`, `amount`, `cardCancelAmount`, `mileageRestoreAmount`, `completedAt` | `refundReasonId`와 시도의 `status` 조건(D-BIL-45). API-PAY-08의 즉시 완료 응답과 겹쳐도 한 번만 반영 | F-BIL-19 환불 결과 반영. 누락은 F-BIL-21이 같은 사유 번호로 API-PAY-08을 다시 불러 확인 |
 | [EV-PAY-03 환불 실패](../payment/Payment_API명세서.md#ev-pay-03) · `central.payment.refund-failed` | payment | `refundId`, `refundReasonId`, `paymentId`, `paymentItemId`, `failReason`(`CANCEL_DECLINED`), `declineReason`(`NOT_APPROVED`·`OVER_AMOUNT`·`ANOMALY`. 없을 수 있음) | 위와 같음 | F-BIL-19. 차액 환불이면 `declineReason`을 시도에 저장해 수동 확인 상세(API-BIL-17)에 보여 줌(D-BIL-54). 누락 복구는 위와 같음 |
-| [EV-ACC-03 탈퇴 취소](../account/Account_API명세서.md#ev-acc-03) · `central.account.withdrawal-canceled` | account | `userId`, `withdrawalRequestId` | 회원 번호 + 탈퇴 요청 번호. `PROCESSING`일 때만 `CANCELED`로 | F-BIL-20 회원 탈퇴 취소와 확정. 누락은 account가 재발행(Account F-ACC-26 시민 탈퇴 결과 재확인) |
-| [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account | `userId`, `withdrawalRequestId`, `confirmedAt` | 위와 같음. 다른 요청 번호의 확정은 충돌로 기록(F-BIL-20 E1) | F-BIL-20. 누락 복구는 위와 같음 |
-| [EV-ACC-08 청구 운영 담당자 계정 상태 변경](../account/Account_API명세서.md#ev-acc-08) · `central.account.billing-operator-status-changed` | account | `accountId`, `status`(`ACTIVE`·`STOPPED`), `stateVersion`, `changedAt` | 계정별 버전. 낮은 버전은 버리고, 같은 버전에 상태가 다르면 확인 전까지 차단 | F-BIL-21 미결 결제·환불 상태 확인의 담당자 상태 확인. 누락은 하루 한 번 [API-ACC-64](../account/Account_API명세서.md#api-acc-64)로 채움 |
+| [EV-ACC-03 탈퇴 취소](../account/Account_API명세서.md#ev-acc-03) · `central.account.withdrawal-canceled` | account | `userId`, `withdrawalRequestId` | 회원 번호 + 탈퇴 요청 번호. `PROCESSING`일 때만 `CANCELED`로. 기록이 없으면 `CANCELED`로 넣어 늦게 온 잠금을 막고, 이미 끝난 요청이면 버림 | F-BIL-20 회원 탈퇴 취소와 확정. 누락은 account가 재발행(Account F-ACC-26 시민 탈퇴 결과 재확인) |
+| [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) · `central.account.withdrawal-confirmed` | account | `userId`, `withdrawalRequestId`, `confirmedAt`(만료 전 이용권을 가르는 기준이고 소멸 시각. D-BIL-64) | 회원 번호 + 탈퇴 요청 번호. `PROCESSING`일 때만 `CONFIRMED`로. 이미 `CONFIRMED`면 버림. 기록이 없거나 `CANCELED`·`REPLACED`면 충돌로 기록(F-BIL-20 E1) | F-BIL-20. 누락 복구는 위와 같음 |
+| [EV-ACC-08 청구 운영 담당자 계정 상태 변경](../account/Account_API명세서.md#ev-acc-08) · `central.account.billing-operator-status-changed` | account | `accountId`, `status`(`ACTIVE`·`STOPPED`), `stateVersion`, `changedAt` | 계정별 버전. 낮은 버전은 버리고, 같은 버전에 상태가 다르면 확인 전까지 차단. 더 큰 버전을 받거나 하루 한 번 대조에서 원본 상태로 맞추면 풂 | F-BIL-21 미결 결제·환불 상태 확인의 담당자 상태 확인. 누락은 하루 한 번 [API-ACC-64](../account/Account_API명세서.md#api-acc-64)로 채움 |
 | [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · `central.tenant.status-changed` | tenant | `tenantId`, `changeType`(`SCHEDULE`·`REPLACE`·`CANCEL`·`APPLY`), `changeNo`, `appliedNo`, `appliedAt`, `operationStatus`(`REGISTERED`·`READY`·`ACTIVE`·`PAUSED`·`ENDED`), `flags.isPurchaseAllowed`, `reservation`(`reservationNo`, `targetStatus`, `effectiveAt`, `flags.isPurchaseAllowed`. 없으면 null), `closedReservationNo`(확인·기록용. 반영 조건이 아님) | 지자체별로 예정은 `changeNo`가 `latest_change_no`보다 클 때만, 현재 상태는 `APPLY`의 `appliedNo`가 `applied_no`보다 클 때만 따로 반영. 둘 다 아니면 버림 | F-BIL-22 지자체 상태 사본 갱신과 운영 중지·종료 시 이용권 보유자 알림. 현재 상태·판정값·보유자 알림은 `APPLY`일 때만 바꾸고 나머지는 예정만 `reservation`으로 통째로 바꿈(null이면 지움). 누락은 하루 한 번 [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29)로 채움 |
 | [EV-TNT-03 지자체 이름 등 기본 정보 변경](../tenant/Tenant_API명세서.md#ev-tnt-03) · `central.tenant.info-changed` | tenant | `tenantId`, `tenantName`, `infoChangeNo` | 지자체별 `infoChangeNo`. `info_change_no`보다 크지 않으면 버림 | F-BIL-22. 누락은 하루 한 번 [API-TNT-30](../tenant/Tenant_API명세서.md#api-tnt-30)으로 채움 |
 
@@ -1820,7 +1830,7 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 | BIL_CASE_NOT_FOUND | 404 | 확인 업무를 찾을 수 없습니다 | API-BIL-15·17·18·19 | 안 함 |
 | BIL_USAGE_NOT_FOUND | 404 | 사용 기록 없음 | API-BIL-22 | 안 함 |
 | BIL_KEY_CONFLICT | 409 | 같은 요청 번호에 다른 내용 | API-BIL-02·05·07·21·23 | 안 함(새 키) |
-| BIL_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴 처리 중에는 이용할 수 없습니다 | API-BIL-02·05·21 · F-BIL-02 E1, F-BIL-04 E1, F-BIL-11 E1 | 탈퇴 취소 뒤 |
+| BIL_WITHDRAWAL_IN_PROGRESS | 409 | 탈퇴 처리 중에는 이용할 수 없습니다 | API-BIL-02·05·21 · F-BIL-02 E1, F-BIL-04 E1, F-BIL-11 E1 | 탈퇴 취소 뒤. 탈퇴가 확정됐으면 다시 하지 않음 |
 | BIL_ARREARS_RESTRICTED | 409 | 미납 요금을 납부한 뒤 이용할 수 있습니다 | API-BIL-02·21 · F-BIL-02 E1, F-BIL-11 E1 | 납부 뒤 |
 | BIL_PASS_ALREADY_OWNED | 409 | 이미 이용권이 있습니다 | API-BIL-02 · F-BIL-02 E1 | 만료·환불 뒤 |
 | BIL_ORDER_PENDING | 409 | 진행 중인 구매가 있습니다 | API-BIL-02 · F-BIL-02 E1 | 앞 주문이 끝난 뒤 |
@@ -1877,7 +1887,6 @@ payload는 보내는 서비스의 문서가 정의합니다. 토픽과 필드 �
 |---|---|---|---|
 | 전달 수준이 (안)인 알림 네 가지(`BIL_PAYMENT_SUCCEEDED`·`BIL_PAYMENT_FAILED`·`BIL_PASS_REFUND_COMPLETED`·`BIL_PASS_REFUND_FAILED`). 알림함·푸시 구분은 notification이 `alertType`으로 정하고 이 문서의 '전달' 열은 요청하는 수준 | EV-BIL-03 | 한일 님(notification) | 수신 구현 전 |
 | 알림 발송 유효 시각. 보통 24시간(안), 운영 중지·종료 안내 72시간(안), 운영 경보 24시간(안) | EV-BIL-03, EV-COM-01 | 한일 님(notification), 기획·운영 | 발송 시험 전 |
-| 이용자 확인값의 형식. [API-ACC-42](../account/Account_API명세서.md#api-acc-42)의 안(`base64url(payload).base64url(HMAC-SHA256 서명)`, payload는 `tenantId`·`userIds`·`expiresAt`)을 따름. 서명 키는 billing과 account의 비밀값 경로에 같은 값으로 둠(12/24, [디렉터리 설계](../백엔드_디렉터리_설계.md) 7.5). 확인값 5분은 기능명세서 5.2에도 남아 있음 | API-BIL-11·12 | 한일 님(account) | 배포 설계 때 |
 | 승계 요청의 필드 이름과 `sourceStatus` 네 값. 기능명세서는 '상태, 취소·환불 여부'를 따로 적고 ERD는 `source_status` 하나로 받음. 지원하지 않는 조건을 받는 `unsupportedConditions`는 ERD에 저장 컬럼이 없음 | API-BIL-24 | 환우 님(integration) | Integration API 명세서 다음 개정 |
 | 승계 응답의 `HELD`(보류)와 `firstSuccessionRequestId`를 integration `closure_review`가 그대로 받는지(기능명세서 5.2) | API-BIL-24·25 | 환우 님(integration) | Integration API 명세서 다음 개정 |
 | 배정할 담당 계정 목록(API-BIL-26)에 표시할 이름. billing의 담당 계정 사본에는 계정 번호·상태·버전만 있어 계정 번호만 답함. 이름을 보이려면 EV-ACC-08과 API-ACC-64에 표시 이름을 더해야 함 | API-BIL-26 | 한일 님(account) | 운영 도구 화면 설계 때 |

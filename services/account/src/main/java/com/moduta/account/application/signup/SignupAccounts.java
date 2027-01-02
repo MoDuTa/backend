@@ -4,7 +4,6 @@ import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.port.*;
 import com.moduta.account.domain.*;
-import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
@@ -23,7 +22,7 @@ class SignupAccounts {
     private final LoginAudit audit;
     private final MigrationLinks migrations;
     private final Outbox outbox;
-    private final BusinessNumbers numbers;
+    private final RecoveryCodes recovery;
 
     record Cleanup(String userId, String signupRequestId, String flowType, String reason) {}
 
@@ -42,11 +41,12 @@ class SignupAccounts {
     }
 
     void discard(String id, String request, String reason, boolean notify) {
-        if (jdbc.sql(
-                                "UPDATE signup_proof SET status='INVALID',account_id=NULL,input_hash=NULL,selection=NULL,pending_cipher=NULL WHERE signup_request_id=? AND account_id=? AND status='IN_USE'")
-                        .params(request, id)
-                        .update()
-                != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
+        if (jdbc.sql("""
+                                UPDATE signup_proof
+                                SET status='INVALID',account_id=NULL,subject_key='',identity_cipher=NULL,
+                                    input_hash=NULL,selection=NULL,pending_cipher=NULL
+                                WHERE signup_request_id=? AND account_id=? AND proof_type='PHONE' AND status='IN_USE'
+                                """).params(request, id).update() != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
         jdbc.sql("DELETE FROM citizen_profile WHERE account_id=?").param(id).update();
         if (jdbc.sql("DELETE FROM account WHERE account_id=? AND status='JOINING'")
                         .param(id)
@@ -108,19 +108,23 @@ class SignupAccounts {
                 != 1) throw new PhoneConflict();
     }
 
-    String complete(String id, String phone, Instant now) {
-        if (jdbc.sql(
-                                "UPDATE account SET status='ACTIVE',state_version=state_version+1,joined_at=? WHERE account_id=? AND status='JOINING'")
-                        .params(Timestamp.from(now), id)
-                        .update()
-                != 1) throw ACC_SIGNUP_PROOF_INVALID.failure();
+    String complete(String id, String phone) {
+        // 가입과 같은 거래에서 연결하는 대기 건은 DB의 기한 판정과 동일한 시계를 쓴다.
+        var now = jdbc.sql("""
+                UPDATE account SET status='ACTIVE',state_version=state_version+1,joined_at=clock_timestamp()
+                WHERE account_id=? AND status='JOINING' RETURNING joined_at
+                """)
+                .param(id)
+                .query((row, n) -> row.getTimestamp(1).toInstant())
+                .optional()
+                .orElseThrow(ACC_SIGNUP_PROOF_INVALID::failure);
         migrations.onSignup(id, phone, now);
-        String code = data.randomToken(24), codeId = numbers.next();
-        long version = data.version("recovery");
-        jdbc.sql("INSERT INTO recovery_code(code_id,account_id,code_hash,code_hash_version) VALUES (?,?,?,?)")
-                .params(codeId, id, data.digest("recovery", version, id, codeId, code), version)
-                .update();
-        audit.changed("SIGNUP_COMPLETED", id, "CITIZEN", id, null, now);
+        return issueRecoveryCode(id, now, "SIGNUP_COMPLETED");
+    }
+
+    String issueRecoveryCode(String id, Instant now, String action) {
+        String code = recovery.issue(id);
+        audit.changed(action, id, "CITIZEN", id, null, now);
         return code;
     }
 }

@@ -1,5 +1,6 @@
 package com.moduta.tenant.infra.scheduler;
 
+import com.moduta.tenant.application.tenant.RequestTeardownResult;
 import com.moduta.tenant.application.tenant.RetryStatusDelivery;
 import lombok.RequiredArgsConstructor;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
@@ -11,10 +12,12 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class StatusDeliveryScheduler {
     private final RetryStatusDelivery retry;
+    private final RequestTeardownResult teardown;
 
     @Scheduled(fixedDelayString = "${moduta.tenant.delivery-poll-interval:5s}")
     @SchedulerLock(name = "F-TNT-20", lockAtMostFor = "PT4.5S", lockAtLeastFor = "PT2.5S")
     public void run() {
         retry.execute();
+        teardown.execute();
     }
 }

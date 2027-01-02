@@ -6,5 +6,7 @@ import java.time.OffsetDateTime;
 public interface BikeAssetEvents {
     void registered(String tenantId, String bikeNo);
 
+    void imported(String bikeNo, OffsetDateTime now);
+
     void changed(String bikeNo, OffsetDateTime now);
 }

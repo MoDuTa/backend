@@ -32,7 +32,10 @@ import com.moduta.simulator.application.device.OperateBike;
 import com.moduta.simulator.application.device.PlaceBikes;
 import com.moduta.simulator.application.device.PlaceTenantBikes;
 import com.moduta.simulator.application.device.ReplaceServerKeys;
+import com.moduta.simulator.application.device.SwitchAnomaly;
+import com.moduta.simulator.application.device.dto.ActiveAnomalyResult;
 import com.moduta.simulator.application.device.dto.AnomalyResult;
+import com.moduta.simulator.application.device.dto.AnomalyTargetResult;
 import com.moduta.simulator.application.device.dto.BeaconResult;
 import com.moduta.simulator.application.device.dto.ConsoleActionResult;
 import com.moduta.simulator.application.device.dto.CopySyncResult;
@@ -48,12 +51,17 @@ import com.moduta.simulator.application.device.dto.PlaceBikesResult;
 import com.moduta.simulator.application.device.dto.PlaceTenantBikesResult;
 import com.moduta.simulator.application.device.dto.ReplaceServerKeysCommand;
 import com.moduta.simulator.application.device.dto.ServerKeyResult;
+import com.moduta.simulator.application.device.dto.SwitchAnomalyCommand;
+import com.moduta.simulator.application.device.dto.SwitchAnomalyResult;
 import com.moduta.simulator.application.pg.GetMockTransactions;
 import com.moduta.simulator.application.pg.dto.GetMockTransactionsResult;
 import com.moduta.simulator.application.pg.dto.MockCancelRecordResult;
 import com.moduta.simulator.application.pg.dto.MockPaymentRecordResult;
 import com.moduta.simulator.config.SimulatorConfig;
 import com.moduta.simulator.domain.SimulatorErrorCode;
+import com.moduta.simulator.domain.anomaly.AnomalyOutcome;
+import com.moduta.simulator.domain.anomaly.AnomalyTargetType;
+import com.moduta.simulator.domain.anomaly.RequestedAnomaly;
 import com.moduta.simulator.domain.device.BikeOperation;
 import com.moduta.simulator.domain.device.Destination;
 import com.moduta.simulator.domain.device.DestinationType;
@@ -66,6 +74,7 @@ import com.moduta.simulator.domain.device.PlaceType;
 import com.moduta.simulator.domain.device.PlacementFailure;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -90,6 +99,7 @@ import tools.jackson.databind.json.JsonMapper;
     OpsDeviceKeyController.class,
     OpsPlacementController.class,
     OpsBikeOperationController.class,
+    OpsAnomalyController.class,
     OpsStatusController.class
 })
 @Import({SimulatorConfig.class, OpsDeviceApiMapperImpl.class, OpsMockTransactionApiMapperImpl.class})
@@ -118,6 +128,9 @@ class OpsControllerTest {
 
     @MockitoBean
     OperateBike operateBike;
+
+    @MockitoBean
+    SwitchAnomaly switchAnomaly;
 
     @MockitoBean
     ListDevices listDevices;
@@ -276,6 +289,7 @@ class OpsControllerTest {
                 "{\"bikeNos\":[\"001-000001\"]}",
                 "{\"bikeNos\":[\"001-000001\"],\"placeType\":\"MOVING\"}",
                 "{\"bikeNos\":[\"001-000001\"],\"placeType\":0}",
+                "{\"bikeNos\":[\"001-000001\"],\"placeType\":\"STATION\",\"stationId\":1}",
                 "{\"bikeNos\":[\"001-000001\"],\"placeType\":\"CENTER\",\"latitude\":90.1,\"longitude\":127}"
             })
     @DisplayName("API-SIM-03 형식이 틀린 요청은 거절한다")
@@ -390,6 +404,109 @@ class OpsControllerTest {
         when(operateBike.execute(any())).thenThrow(new BusinessException(code));
 
         mvc.perform(json(post(OPERATIONS), "{\"operation\":\"LOCK\"}"))
+                .andExpect(status().is(status))
+                .andExpect(jsonPath("$.code").value(code.name()));
+    }
+
+    @Test
+    @DisplayName("API-SIM-06 켤 재현을 넘기고 대상별 결과와 켜진 재현을 한국 시각으로 답하며, 켠 시각이 없어도 필드를 남긴다")
+    void switchesAnomaly() throws Exception {
+        when(switchAnomaly.execute(any()))
+                .thenReturn(SwitchAnomalyResult.builder()
+                        .results(List.of(
+                                AnomalyTargetResult.builder()
+                                        .targetId("D1")
+                                        .outcome(AnomalyOutcome.ALREADY_ON)
+                                        .turnedOnAt(UTC_TIME)
+                                        .build(),
+                                AnomalyTargetResult.builder()
+                                        .targetId("D2")
+                                        .outcome(AnomalyOutcome.NOT_ON)
+                                        .build()))
+                        .activeAnomalies(List.of(ActiveAnomalyResult.builder()
+                                .targetType("DEVICE")
+                                .targetId("D1")
+                                .anomalyType("LTE_DOWN")
+                                .turnedOnAt(UTC_TIME)
+                                .build()))
+                        .build());
+
+        mvc.perform(json(post(OPS + "/anomalies"), """
+                        {"targetType":"DEVICE","targetIds":["D1","D2"],"anomalyType":"LTE_DOWN","enabled":true}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").value(aMapWithSize(2)))
+                .andExpect(jsonPath("$.data.results[0]").value(aMapWithSize(3)))
+                .andExpect(jsonPath("$.data.results[0].targetId").value("D1"))
+                .andExpect(jsonPath("$.data.results[0].outcome").value("ALREADY_ON"))
+                .andExpect(jsonPath("$.data.results[0].turnedOnAt").value(KOREAN_TIME))
+                .andExpect(jsonPath("$.data.results[1]").value(aMapWithSize(3)))
+                .andExpect(jsonPath("$.data.results[1].turnedOnAt").value(nullValue()))
+                .andExpect(jsonPath("$.data.activeAnomalies[0]").value(aMapWithSize(4)))
+                .andExpect(jsonPath("$.data.activeAnomalies[0].targetType").value("DEVICE"))
+                .andExpect(jsonPath("$.data.activeAnomalies[0].targetId").value("D1"))
+                .andExpect(jsonPath("$.data.activeAnomalies[0].anomalyType").value("LTE_DOWN"))
+                .andExpect(jsonPath("$.data.activeAnomalies[0].turnedOnAt").value(KOREAN_TIME));
+        mvc.perform(json(post(OPS + "/anomalies"), """
+                        {"targetType":"PG","anomalyType":"CANCEL_DECLINE","enabled":false}""")).andExpect(status().isOk());
+
+        ArgumentCaptor<SwitchAnomalyCommand> command = ArgumentCaptor.captor();
+        verify(switchAnomaly, times(2)).execute(command.capture());
+        SwitchAnomalyCommand on = command.getAllValues().getFirst();
+        assertThat(on.getOperatorId()).isEqualTo(ROOT);
+        assertThat(on.getTargetType()).isEqualTo(AnomalyTargetType.DEVICE);
+        assertThat(on.getTargetIds()).containsExactly("D1", "D2");
+        assertThat(on.getAnomalyType()).isEqualTo(RequestedAnomaly.LTE_DOWN);
+        assertThat(on.isEnabled()).isTrue();
+        SwitchAnomalyCommand off = command.getAllValues().getLast();
+        assertThat(off.getTargetIds()).as("보내지 않은 것을 빈 목록과 구별한다").isNull();
+        assertThat(off.isEnabled()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{}",
+                "{\"targetType\":\"DEVICE\",\"targetIds\":[\"D1\"],\"anomalyType\":\"LTE_DOWN\"}",
+                "{\"targetType\":\"DEVICE\",\"targetIds\":[\"D1\"],\"enabled\":true}",
+                "{\"targetIds\":[\"D1\"],\"anomalyType\":\"LTE_DOWN\",\"enabled\":true}",
+                "{\"targetType\":\"BIKE\",\"targetIds\":[\"D1\"],\"anomalyType\":\"LTE_DOWN\",\"enabled\":true}",
+                "{\"targetType\":\"DEVICE\",\"targetIds\":[\"D1\"],\"anomalyType\":\"LTE\",\"enabled\":true}",
+                "{\"targetType\":\"DEVICE\",\"targetIds\":[],\"anomalyType\":\"LTE_DOWN\",\"enabled\":true}",
+                "{\"targetType\":\"DEVICE\",\"targetIds\":[null],\"anomalyType\":\"LTE_DOWN\",\"enabled\":true}",
+                "{\"targetType\":\"DEVICE\",\"targetIds\":[\"\"],\"anomalyType\":\"LTE_DOWN\",\"enabled\":true}",
+                "{\"targetType\":\"DEVICE\",\"targetIds\":[\"01234567890123456789012345678901234567890\"],"
+                        + "\"anomalyType\":\"LTE_DOWN\",\"enabled\":true}"
+            })
+    @DisplayName("API-SIM-06 값이 빠졌거나 형식이 틀린 요청은 거절한다")
+    void rejectsWrongAnomalyRequest(String body) throws Exception {
+        mvc.perform(json(post(OPS + "/anomalies"), body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("SIM_INVALID_REQUEST"));
+
+        verifyNoInteractions(switchAnomaly);
+    }
+
+    @Test
+    @DisplayName("API-SIM-06 대상은 100개까지 받는다")
+    void limitsAnomalyTargets() throws Exception {
+        String body = """
+                {"targetType":"DEVICE","targetIds":["%s"],"anomalyType":"LTE_DOWN","enabled":true}""";
+
+        mvc.perform(json(post(OPS + "/anomalies"), body.formatted(String.join("\",\"", Collections.nCopies(100, "D")))))
+                .andExpect(status().isOk());
+        mvc.perform(json(post(OPS + "/anomalies"), body.formatted(String.join("\",\"", Collections.nCopies(101, "D")))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("SIM_INVALID_REQUEST"));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SIM_ANOMALY_TARGET_MISMATCH,400", "SIM_TARGET_NOT_FOUND,404"})
+    @DisplayName("API-SIM-06 거절한 까닭을 명세의 상태와 오류 코드로 답한다")
+    void answersRejectedAnomaly(SimulatorErrorCode code, int status) throws Exception {
+        when(switchAnomaly.execute(any())).thenThrow(new BusinessException(code));
+
+        mvc.perform(json(post(OPS + "/anomalies"), """
+                        {"targetType":"BEACON","targetIds":["B1"],"anomalyType":"BEACON_OFF","enabled":true}"""))
                 .andExpect(status().is(status))
                 .andExpect(jsonPath("$.code").value(code.name()));
     }

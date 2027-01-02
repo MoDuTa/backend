@@ -40,8 +40,13 @@ public record StaffRow(
             """;
 
     static final String FROM = """
-            FROM account a JOIN staff_contact c ON c.account_id=a.account_id AND c.ended_at IS NULL
-              AND c.tenant_id IS NOT DISTINCT FROM a.tenant_id
+            FROM account a JOIN LATERAL (
+             SELECT * FROM staff_contact sc WHERE sc.account_id=a.account_id
+             AND sc.tenant_id IS NOT DISTINCT FROM a.tenant_id
+             ORDER BY sc.contact_id DESC LIMIT 1
+            ) c ON c.name_cipher IS NOT NULL AND (c.ended_at IS NULL OR
+             (a.stop_reason='TERMINATED' AND a.role_code IN ('TENANT_MASTER','DRIVER')
+              AND EXISTS (SELECT 1 FROM tenant_followup f WHERE f.tenant_id=a.tenant_id AND f.ended_at=c.ended_at)))
             """;
 
     static String name(ResultSet r, PersonalData data) throws SQLException {
@@ -57,7 +62,7 @@ public record StaffRow(
         if (id == null) return null;
         String status = r.getString("stop_status");
         String reason = "CONFIRMED".equals(status)
-                ? r.getTimestamp("resumed_at") == null ? r.getString("stop_reason") : "ADMIN"
+                ? java.util.Objects.requireNonNullElse(r.getString("confirmed_reason"), "ADMIN")
                 : null;
         return new Stop(
                 id,

@@ -10,6 +10,7 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
+import org.jspecify.annotations.Nullable;
 
 /** 단말 공개키(Ed25519 32바이트). 단말을 교체하면 사건 순번이 다시 시작하므로 사건을 자전거가 아니라 이 키로 묶는다. */
 public final class DeviceKey {
@@ -42,6 +43,11 @@ public final class DeviceKey {
         return bytes.clone();
     }
 
+    /** 한 대여의 단말끼리 구분할 짧은 값. 키 앞 4바이트의 16진수 8자다(D-RNT-227). */
+    public String shortId() {
+        return HexFormat.of().formatHex(bytes, 0, 4);
+    }
+
     /** 이 키의 단말이 서명했는지. 키나 서명의 형식이 틀려도 서명하지 않은 것으로 본다. */
     public boolean hasSigned(SignedValue value) {
         try {
@@ -54,6 +60,16 @@ public final class DeviceKey {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Override
+    public boolean equals(@Nullable Object other) {
+        return other instanceof DeviceKey key && Arrays.equals(bytes, key.bytes);
+    }
+
+    @Override
+    public int hashCode() {
+        return Arrays.hashCode(bytes);
     }
 
     /** 계약의 표기(Base64 44자) */

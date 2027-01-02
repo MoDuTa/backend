@@ -337,7 +337,10 @@ public class RegisterReport {
                             || command.getLocationLng() == null) {
                         throw new BusinessException(RPT_INVALID_INPUT);
                     }
-                    requireRentalOrRequestPrefix(command.getRentalId(), prefix);
+                    requireTenantScopedIdPrefix(command.getRentalId(), prefix);
+                    if (command.getLockedStationId() != null) {
+                        requireTenantScopedIdPrefix(command.getLockedStationId(), prefix);
+                    }
                 } else {
                     if (command.getLockedStationId() != null || command.getSessionEndEvidence() != null) {
                         throw new BusinessException(RPT_INVALID_INPUT);
@@ -346,10 +349,10 @@ public class RegisterReport {
                         throw new BusinessException(RPT_INVALID_INPUT);
                     }
                     if (command.getRentalId() != null) {
-                        requireRentalOrRequestPrefix(command.getRentalId(), prefix);
+                        requireTenantScopedIdPrefix(command.getRentalId(), prefix);
                     }
                     if (command.getRentRequestId() != null) {
-                        requireRentalOrRequestPrefix(command.getRentRequestId(), prefix);
+                        requireTenantScopedIdPrefix(command.getRentRequestId(), prefix);
                     }
                 }
             }
@@ -386,7 +389,7 @@ public class RegisterReport {
                     throw new BusinessException(RPT_INVALID_INPUT);
                 }
                 if (command.getRentalId() != null) {
-                    requireRentalOrRequestPrefix(command.getRentalId(), prefix);
+                    requireTenantScopedIdPrefix(command.getRentalId(), prefix);
                 }
                 if (command.getBikeNo() != null) {
                     requireBikeNoPrefix(command.getBikeNo(), prefix);
@@ -418,7 +421,7 @@ public class RegisterReport {
         }
     }
 
-    private static void requireRentalOrRequestPrefix(String value, String prefix) {
+    private static void requireTenantScopedIdPrefix(String value, String prefix) {
         if (!value.matches("^[0-9]{3}-.+")) {
             throw new BusinessException(RPT_INVALID_INPUT);
         }

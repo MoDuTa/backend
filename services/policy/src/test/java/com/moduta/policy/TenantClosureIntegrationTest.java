@@ -313,8 +313,8 @@ class TenantClosureIntegrationTest {
                 .isOne();
         assertThat(count("SELECT count(*) FROM outbox_event")).isZero();
         when(tenant.directory())
-                .thenReturn(ApiResponse.of(
-                        new TenantClient.Directory(2, List.of(new TenantClient.Entry("002", "가람시", 1)))));
+                .thenReturn(ApiResponse.of(new TenantClient.Directory(
+                        2, List.of(new TenantClient.Entry("002", "가람시", 1)), end.toInstant())));
         when(tenant.status("002")).thenThrow(RemoteCallException.noResponse("tenant", null));
         daily.execute(ReconcileTenantClosures.Scope.DAILY);
         assertClosed();
@@ -325,8 +325,8 @@ class TenantClosureIntegrationTest {
     @DisplayName("F-POL-16 E2 일일 대조는 실패한 지자체를 유지하고 목록에만 있는 번호와 기존 번호를 각각 확인한다")
     void dailyRecovery() {
         when(tenant.directory())
-                .thenReturn(ApiResponse.of(
-                        new TenantClient.Directory(1, List.of(new TenantClient.Entry("003", "가람시", 1)))));
+                .thenReturn(ApiResponse.of(new TenantClient.Directory(
+                        1, List.of(new TenantClient.Entry("003", "가람시", 1)), end.toInstant())));
         when(tenant.status("001")).thenThrow(RemoteCallException.noResponse("tenant", null));
         when(tenant.status("002")).thenReturn(ended("002"));
         when(tenant.status("003")).thenReturn(ended("003"));
@@ -340,6 +340,39 @@ class TenantClosureIntegrationTest {
                 .isOne();
         assertThat(count("SELECT count(*) FROM document_version WHERE cancelled_at IS NOT NULL AND tenant_id='001'"))
                 .isZero();
+    }
+
+    @Test
+    @DisplayName("F-POL-16·11 최초 버전 없이 일반 이력만 있어도 이름만 갱신하고 기존 정책·상품·공지와 변경 순서를 유지한다")
+    void preserveExistingHistory() {
+        jdbc.sql("""
+                INSERT INTO notice_dispatch(change_id,tenant_id,reservation_id,version_id,change_no,action,first_requested_at,next_attempt_at)
+                VALUES ('c-future','001','r4','future',4,'PUBLISH',now(),now()+interval '1 minute')
+                """).update();
+        when(tenant.directory())
+                .thenReturn(ApiResponse.of(new TenantClient.Directory(
+                        1, List.of(new TenantClient.Entry("001", "새가람시", 4)), end.toInstant())));
+        for (String id : List.of("001", "002")) {
+            when(tenant.status(id))
+                    .thenReturn(ApiResponse.of(new TenantClient.Status(
+                            id, "READY", flags("READY"), null, end.toInstant(), 4L, 4L, end.toInstant(), null)));
+        }
+        daily.execute(ReconcileTenantClosures.Scope.DAILY);
+        assertThat(
+                        count(
+                                "SELECT count(*) FROM tenant_snapshot WHERE tenant_id='001' AND tenant_name='새가람시' AND info_change_no=4"))
+                .isOne();
+        assertThat(count("SELECT count(*) FROM document_version WHERE cancelled_at IS NULL"))
+                .isEqualTo(6);
+        assertThat(count("SELECT count(*) FROM policy_change WHERE tenant_id='001' AND change_no BETWEEN 1 AND 4"))
+                .isEqualTo(4);
+        assertThat(count("SELECT count(*) FROM pass_product WHERE version_id='equal' AND price=1000"))
+                .isOne();
+        assertThat(
+                        count(
+                                "SELECT count(*) FROM notice_dispatch WHERE version_id='future' AND action='PUBLISH' AND change_no=4"))
+                .isOne();
+        assertThat(count("SELECT count(*) FROM outbox_event")).isZero();
     }
 
     @Test

@@ -59,7 +59,8 @@ public interface TenantSnapshotRepository {
             @Nullable Instant appliedAt,
             @Nullable Long latestChangeNo,
             @Nullable Long verifiedAppliedNo,
-            boolean historyGap) {}
+            boolean historyGap,
+            @Nullable Instant checkedAt) {}
 
     record HistoryVerification(@Nullable Long verifiedAppliedNo, boolean historyGap) {}
 

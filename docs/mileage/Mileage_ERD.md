@@ -378,7 +378,7 @@ mileage가 발급하는 번호(기준 번호, 내역 번호, 이관 내역 번�
 
 | 컬럼 | PostgreSQL 타입 | NULL | 기본값 | 의미·단위·원본 | 쓰는 기능 |
 |---|---|---|---|---|---|
-| `target_month` | date | N | 없음 | 대상 연월. 사용은 사용 확정 시각, 환불은 환불 완료 시각의 달(KST) | F-MIL-02·04·07·11 |
+| `target_month` | date | N | 없음 | 대상 연월. 사용은 payment의 결제 종료 시각, 환불은 환불 완료 시각의 달(KST) | F-MIL-02·04·07·11 |
 | `tenant_id` | varchar(3) | N | 없음 | 결제 지자체 번호 | F-MIL-02·04·07·11 |
 | `used_total` | bigint | N | 0 | 사용 총액(P). 사용 확정에서 더하고 환불 완료에서 뺌. 지난달 결제의 환불이 몰리면 음수가 될 수 있음 | F-MIL-02·04·07·11 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -549,7 +549,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 |---|---|---|---|---|---|
 | `rental_id` | varchar(40) | N | 없음 | 대여 번호. rental이 발급 | F-MIL-03·04·06·12 |
 | `tenant_id` | varchar(3) | N | 없음 | 지자체 번호 | F-MIL-06·12 |
-| `user_id` | varchar(40) | N | 없음 | 회원 번호 | F-MIL-04·06 |
+| `user_id` | varchar(40) | Y | 없음 | 회원 번호. 적립 대조에서 비어서 온 대여(탈퇴 확정)만 NULL(D-MIL-50) | F-MIL-04·06·12 |
 | `status` | varchar(10) | N | 없음 | 처리 상태 | F-MIL-06·10·12 |
 | `is_waiting_budget` | boolean | N | false | 그달 배정이 저장되기를 기다리는지(E3) | F-MIL-06·10 |
 | `is_waiting_history` | boolean | N | false | 지자체 적용 이력의 복구를 기다리는지(E4) | F-MIL-06·12 |
@@ -591,6 +591,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | PK | `pk_rental_earn` | `rental_id` | 대여 번호당 한 행. 같은 이벤트, 최초와 정정, 이벤트와 대조가 겹쳐도 한 행으로 모임 | D-MIL-24·32, NF-MIL-02 |
 | CHECK | `ck_earn_tenant` | `tenant_id ~ '^[0-9]{3}$'` | 지자체 번호 형식 | 규격 7.1 |
 | CHECK | `ck_earn_status` | `(status = 'WAITING' AND (is_waiting_budget OR is_waiting_history) AND processed_at IS NULL AND rent_paid IS NULL AND return_paid IS NULL AND potential_amount IS NULL AND NOT is_notified) OR (status = 'DONE' AND NOT is_waiting_budget AND NOT is_waiting_history AND processed_at IS NOT NULL AND rent_paid IS NOT NULL AND return_paid IS NOT NULL)` | 적립 대기에는 결과가 없고, 처리한 건에는 양쪽 지급액이 있음(0P 포함) | D-MIL-20, F-MIL-06 E3·E4 |
+| CHECK | `ck_earn_user` | `user_id IS NOT NULL OR (status = 'DONE' AND skip_reason IS NOT NULL AND skip_reason = 'WITHDRAWN')` | 회원 번호는 탈퇴한 이용자로 처리를 끝낸 대여에서만 비움. 적립했거나 적립 대기인 대여에는 반드시 있음 | D-MIL-50 |
 | CHECK | `ck_earn_received` | `source IN ('EVENT','RECONCILE') AND (first_received_at IS NOT NULL OR correction_received_at IS NOT NULL) AND (first_received_at IS NULL) = (first_record_date IS NULL) AND (first_received_at IS NULL) = (first_end_reason IS NULL) AND (correction_received_at IS NULL) = (correction_record_date IS NULL) AND (NOT is_correction_applied OR correction_received_at IS NOT NULL)` | 최초와 정정 가운데 하나는 받았고, 받은 쪽의 기록 날짜가 있음 | D-MIL-32 |
 | CHECK | `ck_earn_paid` | `(rent_paid IS NULL OR rent_paid = 0 OR (rent_paid > 0 AND rent_ai_amount IS NOT NULL AND rent_paid <= rent_ai_amount)) AND (return_paid IS NULL OR return_paid = 0 OR (return_paid > 0 AND returned_at IS NOT NULL AND return_station_id IS NOT NULL AND return_ai_amount IS NOT NULL AND return_paid <= return_ai_amount)) AND (rent_ai_amount IS NULL OR rent_ai_amount >= 0) AND (return_ai_amount IS NULL OR return_ai_amount >= 0)` | 지급액은 AI 산정 지급액을 넘지 않음. 반납 건은 반납한 대여에만 | D-MIL-02·33 |
 | CHECK | `ck_earn_reason` | `(skip_reason IS NULL OR (skip_reason IN ('NOT_RETURN','LATE_RETURN','SHORT_RIDE','WITHDRAWN') AND COALESCE(rent_paid, 0) = 0 AND COALESCE(return_paid, 0) = 0)) AND (rent_zero_reason IS NULL OR (rent_zero_reason IN ('NO_TARGET','TENANT_STOPPED','NO_BUDGET','BUDGET_SHORT','LIMIT') AND COALESCE(rent_paid, 0) = 0)) AND (return_zero_reason IS NULL OR (return_zero_reason IN ('NO_TARGET','TENANT_STOPPED','NO_BUDGET','BUDGET_SHORT','LIMIT') AND COALESCE(return_paid, 0) = 0))` | 허용된 사유만 저장. 사유가 있는 쪽은 0P | R-MIL-02 |
@@ -610,7 +611,9 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 
 **적립 대기.** 배정 저장 전(E3)과 적용 이력 미확인(E4)은 `WAITING`으로 두고 받은 값을 이 행에 그대로 둡니다. `UPDATE … SET status = 'DONE', … WHERE rental_id = ? AND status = 'WAITING'`이 1행인 쪽만 적립합니다. F-MIL-10의 배정 저장과 F-MIL-12의 이력 복구가 같은 건을 함께 집어도 한 번만 처리됩니다. 기다리는 이유가 둘이면 둘 다 풀려야 처리합니다.
 
-날짜별 대조(F-MIL-12)의 최초 종료 건수는 `first_record_date`로, 정정 재전송 건수는 `correction_record_date`로 셉니다. 적립 대기도 받은 건수에 들어갑니다.
+**회원 번호가 없는 대여.** 적립 대조의 목록(API-RNT-41)에 `userId`가 null인 대여가 오면(탈퇴 확정, Rent D-RNT-222) 회원 계정 행과 예산 행을 잡지 않습니다. 새 대여면 `WAITING`을 거치지 않고 처음부터 `DONE`, `WITHDRAWN`, 양쪽 지급액 0으로 `INSERT … ON CONFLICT (rental_id) DO NOTHING` 합니다. `WAITING`으로 넣으면 `ck_earn_user`에 걸립니다. 이미 있는 대여면 비어 있던 `first_*`나 `correction_*`를 채우고, 기록 날짜가 rental에 물은 날짜와 다르면 그 날짜로 맞춥니다. `user_id`와 판정에 쓰는 값은 바꾸지 않습니다. `user_id`가 NULL인 행에 나중에 정정이 회원 번호와 함께 와도 위의 정정 갱신을 하지 않고 `correction_*`만 채웁니다. 다시 판정하려면 회원 계정이 필요한데 탈퇴한 회원이라 결과가 바뀌지 않기 때문입니다. `ck_earn_user`에 `skip_reason IS NOT NULL`을 따로 둔 것은, 없으면 사유가 NULL일 때 검사 결과도 NULL이 되어 통과하기 때문입니다(D-MIL-50).
+
+날짜별 대조(F-MIL-12)의 최초 종료 건수는 `first_record_date`로, 정정 재전송 건수는 `correction_record_date`로 셉니다. 적립 대기와 회원 번호가 없는 대여도 받은 건수에 들어갑니다.
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -621,7 +624,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `skip_reason` | NOT_RETURN | 종료 사유가 반납이 아님 | F-MIL-06 E2 |
 | `skip_reason` | LATE_RETURN | 늦은 반납 | D-MIL-32 |
 | `skip_reason` | SHORT_RIDE | 이용 5분 미만 | F-MIL-06 E2 |
-| `skip_reason` | WITHDRAWN | 탈퇴한 이용자 | D-MIL-08 |
+| `skip_reason` | WITHDRAWN | 탈퇴한 이용자. 적립 대조에서 회원 번호가 비어서 온 대여 포함 | D-MIL-08·50 |
 | `rent_zero_reason / return_zero_reason` | NO_TARGET | 그 시각의 판정 이력이 없거나 AI 산정 지급액이 0 | D-MIL-17 |
 | `rent_zero_reason / return_zero_reason` | TENANT_STOPPED | 그 시점에 운영 중지·운영 종료 | F-MIL-06 3단계 |
 | `rent_zero_reason / return_zero_reason` | NO_BUDGET | 계획에 없거나 0원이고 조정한 예산도 없음, 총예산 없음 | D-MIL-20 |
@@ -747,7 +750,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | CHECK | `ck_acct_balance` | `earned_balance >= 0 AND migrated_balance >= 0 AND held_earned >= 0 AND held_migrated >= 0 AND held_earned <= earned_balance AND held_migrated <= migrated_balance` | 잔액이 음수가 되지 않고 보류액이 잔액을 넘지 않음. 사용 가능 잔액이 음수가 되지 않음 | NF-MIL-04, D-MIL-30 |
 | CHECK | `ck_acct_withdrawn` | `is_withdrawn = (withdrawn_at IS NOT NULL) AND (NOT is_withdrawn OR (earned_balance = held_earned AND migrated_balance = held_migrated))` | 탈퇴한 회원에게는 결제 보류분 말고 남은 잔액이 없음 | D-MIL-08 |
 
-총 잔액은 `earned_balance + migrated_balance`, 결제 보류액은 `held_earned + held_migrated`, 사용 가능 잔액은 둘의 차로 계산합니다. 차감할 수 있는 이관 가용 잔액은 `migrated_balance − held_migrated`입니다(F-MIL-13 3단계).
+총 잔액은 `earned_balance + migrated_balance`, 결제 보류액은 `held_earned + held_migrated`, 사용 가능 잔액은 둘의 차로 계산합니다. 차감할 수 있는 이관 가용 잔액은 `migrated_balance − held_migrated`입니다(F-MIL-13 3단계). `F-MIL-02` 예산 조회의 전국 이관 미사용 잔액 합계(`migratedUnusedTotal`)는 별도 누계 테이블을 두지 않고 조회 시 `SUM(migrated_balance)`로 합산합니다(D-MIL-49).
 
 **회원 단위로 줄 세우는 방법.** 잔액을 바꾸는 처리(적립, 결제 보류·확정·해제, 환불 복구, 이관 저장·정정, 탈퇴 소멸)는 먼저 이 행을 `SELECT … FOR UPDATE`로 잡고 조건을 다시 읽은 뒤 같은 트랜잭션에서 원장과 함께 저장합니다(부록 B.1). 행이 없으면 `INSERT … ON CONFLICT DO NOTHING`으로 만든 뒤 잡습니다. 이관 저장과 탈퇴 확정이 동시에 와도 한 줄로 처리돼, 확정 전에 저장된 이관은 함께 소멸하고 뒤에 온 이관은 거절됩니다(D-MIL-36).
 
@@ -761,9 +764,9 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `user_id` | varchar(40) | N | 없음 | 회원 번호 | F-MIL-03·04·06·07·09·13 |
 | `entry_type` | varchar(16) | N | 없음 | 구분 | F-MIL-03·04·06·07·09·13 |
 | `tenant_id` | varchar(3) | Y | 없음 | 지자체 번호. 적립은 대여 지자체, 사용·환불은 결제 지자체, 이관은 옮겨 온 지자체. 탈퇴 소멸은 NULL | F-MIL-02·03·04·06·07·13 |
-| `amount` | integer | N | 없음 | 변동 포인트(P). 더하면 양수, 빼면 음수 | F-MIL-03·04·06·07·09·13 |
-| `earned_delta` | integer | N | 없음 | 그 가운데 적립분(P) | F-MIL-06·07·09 |
-| `migrated_delta` | integer | N | 없음 | 그 가운데 이관분(P) | F-MIL-07·09·13 |
+| `amount` | bigint | N | 없음 | 변동 포인트(P). 더하면 양수, 빼면 음수 | F-MIL-03·04·06·07·09·13 |
+| `earned_delta` | bigint | N | 없음 | 그 가운데 적립분(P) | F-MIL-06·07·09 |
+| `migrated_delta` | bigint | N | 없음 | 그 가운데 이관분(P) | F-MIL-07·09·13 |
 | `occurred_at` | timestamptz | N | 없음 | 발생 시각 | F-MIL-03·04·06·07·09·13 |
 | `rental_id` | varchar(40) | Y | 없음 | 대여 번호. 적립에만 | F-MIL-03·04·06 |
 | `earn_side` | varchar(8) | Y | 없음 | 대여 건인지 반납 건인지. 적립에만 | F-MIL-04·06 |
@@ -832,7 +835,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `pay_result` | varchar(10) | Y | 없음 | 결제 결과 | F-MIL-07·08 |
 | `final_seq` | bigint | Y | 없음 | 결제 성공에 담긴 마일리지 마지막 차수 | F-MIL-07·08 |
 | `closed_by` | varchar(10) | Y | 없음 | 무엇으로 끝났는지 | F-MIL-07·08 |
-| `closed_at` | timestamptz | Y | 없음 | 끝난 것을 반영한 시각 | F-MIL-07·08 |
+| `closed_at` | timestamptz | Y | 없음 | payment의 결제 종료 시각(응답에 없으면 반영 시각) | F-MIL-07·08 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
 | `updated_at` | timestamptz | N | now() | 최종 변경 시각 | 공통 |
 
@@ -919,6 +922,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | `local_sum` | bigint | Y | 없음 | mileage의 복구액 합계(P) | F-MIL-11 |
 | `filled_count` | integer | N | 0 | 대조로 채운 건수 | F-MIL-11 |
 | `retry_at` | timestamptz | Y | 없음 | payment가 응답하지 않아 다시 물을 시각 | F-MIL-11 |
+| `delay_alerted_at` | timestamptz | Y | 없음 | 대조가 1시간 넘게 끝나지 않아 지연 운영 경보를 요청한 시각 | F-MIL-11 |
 | `alerted_at` | timestamptz | Y | 없음 | 풀리지 않는 차이로 운영 경보를 요청한 시각 | F-MIL-11 |
 | `completed_at` | timestamptz | Y | 없음 | 대조를 끝낸 시각 | F-MIL-11 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
@@ -931,7 +935,7 @@ EV-PRD-01의 중복과 순서 역전을 여기서 가립니다. `INSERT … ON C
 | CHECK | `ck_rrec_status` | `filled_count >= 0 AND ((status = 'PENDING' AND completed_at IS NULL AND alerted_at IS NULL) OR (status = 'DONE' AND completed_at IS NOT NULL AND alerted_at IS NULL AND payment_count IS NOT NULL AND local_count IS NOT NULL AND payment_count = local_count AND payment_sum IS NOT NULL AND local_sum IS NOT NULL AND payment_sum = local_sum) OR (status = 'MISMATCH' AND completed_at IS NULL AND alerted_at IS NOT NULL))` | 건수와 합계가 모두 맞아야 끝남. 풀리지 않는 차이에는 경보 시각이 있음 | D-MIL-22 |
 | INDEX | `ix_rrec_open` | `(target_date) WHERE status = 'PENDING'` | 끝내지 못한 지자체·날짜를 다시 대조 | F-MIL-11 E1 |
 
-빠진 환불은 `uq_ledger_refund` 때문에 한 번만 들어가므로 두 pod가 같은 지자체·날짜를 함께 처리해도 결과가 같습니다. `UPDATE … SET status = 'MISMATCH', alerted_at = now() WHERE … AND status = 'PENDING'`이 1행일 때만 EV-COM-01을 아웃박스에 넣습니다.
+빠진 환불은 `uq_ledger_refund` 때문에 한 번만 들어가므로 두 pod가 같은 지자체·날짜를 함께 처리해도 결과가 같습니다. `UPDATE … SET status = 'MISMATCH', alerted_at = now() WHERE … AND status = 'PENDING'`이 1행일 때만 불일치 EV-COM-01을, `UPDATE … SET delay_alerted_at = now() WHERE … AND status = 'PENDING' AND delay_alerted_at IS NULL AND created_at <= :cutoff`가 1행일 때만 지연 EV-COM-01을 아웃박스에 넣습니다(D-MIL-48).
 
 | 컬럼 | 저장 코드 | 한글 상태·뜻 | 관련 규칙 |
 |---|---|---|---|
@@ -1143,7 +1147,7 @@ mileage가 다른 서비스에 주는 번호는 이관 내역 번호와 정정 �
 
 | 테이블 | 사용 여부 | 적용 업무 또는 대체 제약 |
 |---|---|---|
-| `outbox_event` | 사용 | EV-MIL-02(적립, 배정 실패, 소진)와 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. 한 번만 넣는 기준은 적립이 `rental_earn.is_notified`, 배정 실패가 `month_plan`의 `NO_BUDGET` 행 삽입, 소진이 `tenant_month_budget.exhaust_seq`, 운영 경보가 `refund_reconcile`과 `earn_reconcile_tenant`의 상태 전환 |
+| `outbox_event` | 사용 | EV-MIL-02(적립, 배정 실패, 소진)와 EV-COM-01. 업무 변경과 같은 트랜잭션에서 넣음. 한 번만 넣는 기준은 적립이 `rental_earn.is_notified`, 배정 실패가 `month_plan`의 `NO_BUDGET` 행 삽입, 소진이 `tenant_month_budget.exhaust_seq`, 운영 경보가 `refund_reconcile`·`earn_reconcile_tenant`의 상태 전환과 `refund_reconcile.delay_alerted_at` 갱신 |
 | `processed_event` | 사용하지 않음 | 받는 이벤트 모두 업무 번호와 순번·상태로 중복과 순서를 가림(아래 표) |
 | `idempotency_key` | 사용하지 않음 | 내부 호출은 업무 번호로 막음. 결제 보류는 `pk_payment_hold`(결제 번호 + 요청 차수), 이관 저장은 `pk_migration_request`와 `uq_mig_origin`, 정정은 `pk_migration_adjustment`와 `uq_madj_version`. 잔액 부족 보류처럼 다시 판정할 결과는 업무 테이블의 상태(`HELD`)로 둠(규격 3장 4번, 10장). 관리자의 기준·예산 저장은 읽은 값을 조건에 넣은 갱신으로 겹침을 막음 |
 
@@ -1153,9 +1157,9 @@ mileage가 다른 서비스에 주는 번호는 이관 내역 번호와 정정 �
 |---|---|---|
 | EV-PRD-01 마일리지 정책 | `tenant_policy.last_policy_seq`보다 큰 순번만 반영. `uq_target_decision` | 같은 조건. 작은 순번은 버림 |
 | EV-TNT-02 지자체 상태 변경 | 예정은 `latest_change_no`, 적용 확정은 `applied_no` 비교. 이력은 `pk_tenant_status_history` | 늦은 적용 확정은 이력만 채우고 현재 상태를 되돌리지 않음. 빠진 구간은 `verified_applied_no`로 감지 |
-| EV-RNT-03 대여 종료 | `pk_rental_earn`과 `first_received_at`·`is_correction_applied` 조건. 적립은 `uq_ledger_earn` | 정정이 최초보다 먼저 와도 정정 값으로 한 번만 판정(F-MIL-06 1단계) |
+| EV-RNT-03 대여 종료 | `pk_rental_earn`과 `first_received_at`·`is_correction_applied` 조건. 적립은 `uq_ledger_earn` | 정정이 최초보다 먼저 와도 정정 값으로 한 번만 판정(F-MIL-06 1단계). `user_id`가 NULL인 행은 정정이 와도 다시 판정하지 않음(3.12, D-MIL-50) |
 | EV-PAY-01 결제 종료 | `payment_mileage.is_closed` 조건을 건 갱신. 사용은 `uq_ledger_use` | 보류 호출보다 먼저 오면 끝난 결제로 먼저 기록해 늦은 보류를 거절. 보류의 앞뒤는 `latest_seq`와 마지막 차수 |
-| EV-PAY-02 환불 완료 | `uq_ledger_refund`(환불 사유 번호) | 환불끼리는 순서와 무관. 탈퇴 확정과의 앞뒤는 회원 계정 행 잠금과 `is_withdrawn` |
+| EV-PAY-02 환불 완료 | `uq_ledger_refund`(환불 사유 번호) | 환불끼리는 순서와 무관. 탈퇴 확정과의 앞뒤는 회원 계정 행 잠금과 `is_withdrawn`. 원 결제의 `USE` 원장이 아직 없으면 확정하지 않고 예외로 재시도에 넘겨 `EV-PAY-01` 확정 뒤 분담을 계산 |
 | EV-ACC-04 탈퇴 확정 | `mileage_account.is_withdrawn` 조건을 건 갱신. `uq_ledger_withdrawal` | 이관 저장·정정과는 회원 계정 행 잠금으로 줄 세움(D-MIL-36) |
 
 ## 6. 보존과 삭제

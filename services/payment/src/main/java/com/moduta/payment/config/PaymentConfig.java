@@ -21,7 +21,9 @@ public class PaymentConfig {
                 ServiceModule.PAYMENT,
                 Map.of(
                         CommonError.INVALID_REQUEST, PaymentErrorCode.PAY_INVALID_INPUT,
-                        CommonError.CALLER_NOT_ALLOWED, PaymentErrorCode.PAY_INTERNAL_FORBIDDEN));
+                        CommonError.INVALID_CURSOR, PaymentErrorCode.PAY_CURSOR_INVALID,
+                        CommonError.CALLER_NOT_ALLOWED, PaymentErrorCode.PAY_INTERNAL_FORBIDDEN,
+                        CommonError.TENANT_MISMATCH, PaymentErrorCode.PAY_TENANT_MISMATCH));
     }
 
     /** 번호 자리에 숫자나 참·거짓이 오면 문자열로 바꿔 받지 않고 거절한다. */

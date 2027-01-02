@@ -115,4 +115,44 @@ class StationNumberRevisionTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(number("10:00")).contains("old");
     }
+
+    @Autowired
+    com.moduta.integration.application.ConvertStations convert;
+
+    @Test
+    @DisplayName("F-ITG-13 같은 원본을 두 번 확인해도 변환 번호와 기등록 제외 근거가 한 번만 저장된다")
+    void conversion() {
+        var source = new com.moduta.integration.application.ConvertStations.Source(
+                "config",
+                "file",
+                "v2",
+                "bundle2",
+                java.time.OffsetDateTime.parse("2026-01-01T00:00:00Z"),
+                "approved",
+                "1");
+        var rows = java.util.List.of(new com.moduta.integration.application.PublicStations.Input(
+                "1100000000", "SEOUL", java.util.Map.of("stationId", "one"), java.util.Map.of(), false));
+        db.sql("update asset_identity set valid_from=now()-interval '1 day' where legacy_asset_id='one'")
+                .update();
+        assertThatThrownBy(() -> convert.execute(source, rows, java.util.Set.of()))
+                .isInstanceOf(IllegalStateException.class);
+        db.sql(
+                        "insert into tenant_state(status,decision_flags,applied_no,applied_at,change_no,checked_at) values('PAUSED',jsonb_build_object('isAssetRegistrationAllowed',true),1,now(),1,now())")
+                .update();
+        var result = convert.execute(source, rows, java.util.Set.of());
+        assertThat(result.status()).isEqualTo("NO_NEW");
+        db.sql("update asset_identity set valid_until=now() where legacy_asset_id='one'")
+                .update();
+        db.sql(
+                        "update tenant_state set status='ACTIVE',scheduled_status='PAUSED',scheduled_at=now()-interval '1 hour',reservation_no=2,change_no=2,scheduled_flags=decision_flags")
+                .update();
+        assertThat(convert.execute(source, rows, java.util.Set.of()).conversionId())
+                .isEqualTo(result.conversionId());
+        assertThat(db.sql(
+                                "select disposition from converted_field where conversion_id=? and field_name='sourceStationId' and source_value='one' and converted_value is not null")
+                        .param(result.conversionId())
+                        .query(String.class)
+                        .single())
+                .isEqualTo("EXISTING");
+    }
 }
