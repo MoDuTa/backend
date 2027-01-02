@@ -7,6 +7,10 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.core.number.BusinessNumbers;
 import com.moduta.common.event.EventEnvelope;
@@ -23,6 +27,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -58,6 +63,34 @@ class PolicyNoticeRequestedHandlerTest {
 
     @MockitoSpyBean
     Outbox outbox;
+
+    private final Logger logger = (Logger) LoggerFactory.getLogger(ApplyPolicyNotice.class);
+    private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+
+    @BeforeEach
+    void captureLogs() {
+        logs.start();
+        logger.addAppender(logs);
+    }
+
+    @AfterEach
+    void detachLogs() {
+        logger.detachAppender(logs);
+        logs.stop();
+    }
+
+    private void assertHolds(String... expected) {
+        assertThat(logs.list).allSatisfy(entry -> {
+            assertThat(entry.getLevel()).isEqualTo(Level.WARN);
+            assertThat(entry.getThrowableProxy()).isNull();
+            assertThat(entry.getKeyValuePairs()).isNullOrEmpty();
+        });
+        assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage).containsExactly(expected);
+    }
+
+    private String hold(long change, String reason) {
+        return "EV-POL-04 공지 반영 보류: 예약 " + RESERVATION + ", 순서 " + change + ", 사유 " + reason;
+    }
 
     private ObjectNode request(String action, long change, String version) {
         ObjectNode data =
@@ -183,6 +216,7 @@ class PolicyNoticeRequestedHandlerTest {
         assertThat(replies.get(1).payload().path("noticeId").asString(null)).isNull();
         assertThat(results()).containsExactly("DONE", "DONE");
         assertThat(active()).isEmpty();
+        assertHolds();
     }
 
     @Test
@@ -202,6 +236,14 @@ class PolicyNoticeRequestedHandlerTest {
         assertThat(replies.getLast().payload()).isEqualTo(replies.get(2).payload());
         assertThat(replies.getLast().payload().get("result").asString()).isEqualTo("IGNORED");
         assertThat(replies.getLast().payload().path("noticeId").asString(null)).isNull();
+        send(request("REPLACE", 5, VERSION).putNull("summary"));
+        send(request("REPLACE", 8, LATEST).putNull("summary"));
+        assertThat(results()).containsExactly("DONE", "IGNORED", "IGNORED", "DONE");
+        assertThat(active()).containsExactly(LATEST);
+        replies = OutboxEvents.all(jdbc);
+        assertThat(replies.get(4).payload().get("result").asString()).isEqualTo("IGNORED");
+        assertThat(replies.getLast().payload()).isEqualTo(replies.get(1).payload());
+        assertHolds();
     }
 
     @Test
@@ -239,6 +281,39 @@ class PolicyNoticeRequestedHandlerTest {
         send(replacement);
         assertThat(active()).containsExactly(NEXT);
         assertThat(results()).containsExactly("DONE", "DONE");
+        assertThat(OutboxEvents.all(jdbc)).hasSize(2);
+        assertHolds(hold(6, "게시 정보 부족"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PUBLISH", "REPLACE"})
+    @DisplayName("F-NTF-06 E1 원문 경로가 다르면 새 이벤트마다 보류 사유만 남기고 경로 보완 후 한 번만 게시한다")
+    void mismatchedDocumentRef(String action) {
+        boolean replace = "REPLACE".equals(action);
+        if (replace) send(publish());
+        var valid = request(action, 6, NEXT);
+        var mismatch = valid.deepCopy().put("documentRef", "/policy/documents/" + VERSION);
+        var first = event(mismatch);
+        handler.handle(first, TOPIC, "001");
+        handler.handle(first, TOPIC, "001");
+        send(mismatch);
+        assertThat(active()).isEqualTo(replace ? List.of(VERSION) : List.of());
+        assertThat(results()).isEqualTo(replace ? List.of("DONE", "PENDING") : List.of("PENDING"));
+        assertThat(OutboxEvents.all(jdbc)).hasSize(replace ? 1 : 0);
+        send(valid);
+        send(valid);
+        assertThat(active()).containsExactly(NEXT);
+        assertThat(results()).isEqualTo(replace ? List.of("DONE", "DONE") : List.of("DONE"));
+        assertThat(jdbc.sql("SELECT document_ref FROM notice WHERE change_no=6")
+                        .query(String.class)
+                        .list())
+                .containsExactly("/policy/documents/" + NEXT);
+        var replies = OutboxEvents.all(jdbc);
+        assertThat(replies).hasSize(replace ? 3 : 2);
+        assertThat(replies.getLast().payload())
+                .isEqualTo(replies.get(replies.size() - 2).payload());
+        assertThat(replies.getLast().payload().get("result").asString()).isEqualTo("DONE");
+        assertHolds(hold(6, "게시 정보 부족"), hold(6, "게시 정보 부족"));
     }
 
     @Test
@@ -251,6 +326,7 @@ class PolicyNoticeRequestedHandlerTest {
         send(request("REPLACE", 6, NEXT));
         assertThat(results()).containsExactly("IGNORED", "IGNORED", "DONE");
         assertThat(active()).isEmpty();
+        assertHolds(hold(6, "게시 정보 부족"));
     }
 
     @Test
@@ -264,6 +340,48 @@ class PolicyNoticeRequestedHandlerTest {
         assertThat(active()).containsExactly(VERSION);
         assertThat(results()).containsExactly("DONE");
         assertThat(OutboxEvents.all(jdbc)).hasSize(1);
+        assertHolds(hold(4, "동일 순서의 버전·작업 충돌"), hold(4, "동일 순서의 버전·작업 충돌"), hold(7, "예약 관할 충돌"), hold(6, "예약 관할 충돌"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"생략", "null", "CANCELLED", "TENANT_ENDED"})
+    @DisplayName("F-NTF-06 지역 정책은 사유 생략·null·취소·운영 종료 모두 정상 내림으로 회신한다")
+    void acceptedRemoval(String reason) {
+        send(publish());
+        var removal = request("REMOVE", 5, VERSION);
+        switch (reason) {
+            case "생략" -> removal.remove("removeReason");
+            case "null" -> removal.putNull("removeReason");
+            default -> removal.put("removeReason", reason);
+        }
+        send(removal);
+        assertThat(active()).isEmpty();
+        assertThat(results()).containsExactly("DONE", "DONE");
+        assertThat(OutboxEvents.all(jdbc)).hasSize(2);
+        assertHolds();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UNDEFINED", "TENANT_ENDED"})
+    @DisplayName("F-NTF-06 약관의 미정의 사유와 운영 종료는 형식 오류로 기존 글과 기록을 유지하고 취소 재요청만 반영한다")
+    void invalidTermsRemoval(String reason) {
+        send(terms());
+        var removal = terms().put("noticeAction", "REMOVE").put("changeNo", 2).put("removeReason", reason);
+        assertThatThrownBy(() -> send(removal))
+                .isInstanceOf(UnreadableEventException.class)
+                .hasMessage("EV-POL-04의 내림 사유가 올바르지 않습니다");
+        assertThat(active()).containsExactly(LATEST);
+        assertThat(results()).containsExactly("DONE");
+        assertThat(jdbc.sql("SELECT count(*) FROM processed_event")
+                        .query(Integer.class)
+                        .single())
+                .isOne();
+        assertThat(OutboxEvents.all(jdbc)).hasSize(1);
+        send(removal.put("removeReason", "CANCELLED"));
+        assertThat(active()).isEmpty();
+        assertThat(results()).containsExactly("DONE", "DONE");
+        assertThat(OutboxEvents.all(jdbc)).hasSize(2);
+        assertHolds();
     }
 
     @Test

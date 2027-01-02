@@ -1211,11 +1211,15 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | `tenantName`, `summary`, `changeKind` | `notice.title`, `notice.body` | 제목과 본문은 notification이 이 값으로 만듦. `tenantName`이 null이면 이름 없이 만듦. `changeKind` `ADVERSE`는 본문에 불리한 변경임을 적음(안) |
 | `effectiveAt`, `documentRef` | `notice.effective_at`, `notice.document_ref` | 그대로. `documentRef`는 API-POL-02의 경로이고 API-NTF-12가 그대로 돌려줌 |
 | `previousVersionId` | 컬럼 없음 | 기록용으로만 씀. `REPLACE`는 이 값과 관계없이 같은 `reservationId`에서 더 작은 `changeNo`로 게시 중인 글(`uq_notice_active`)을 내리고 새 글을 게시함. 교체가 두 번 이어질 때 뒤의 요청이 먼저 오면 게시 중인 글은 이 값보다 앞선 버전이고, 늦게 온 앞의 요청은 `IGNORED`로 끝나므로 값이 다르다고 보류하면 새 글이 올라가지 않음(D-NTF-52) |
-| `removeReason` | 컬럼 없음 | 저장하지 않음. `CANCELLED`·`TENANT_ENDED` 모두 같은 내림 |
+| `removeReason` | 컬럼 없음 | `REMOVE`에서만 확인하고 저장하지 않음. 생략·null·`CANCELLED`는 약관과 지역 정책 모두 허용하고 `TENANT_ENDED`는 지역 정책만 허용함 |
 
-- `PUBLISH`·`REPLACE`에 `effectiveAt`·`changeKind`·`summary`·`documentRef` 가운데 하나라도 없으면 정보 부족으로 보류한다(F-NTF-06 E1).
-- 원본과 notification의 재시도 토픽만 받는다. 메시지 키는 약관이면 `TERMS`, 지역 정책이면 봉투·본문과 같은 지자체 번호다. 업무 키나 관할을 식별할 수 없는 형식 오류는 공통 규격 4.3에 따라 실패 토픽으로 보낸다. 같은 예약의 관할이 바뀌거나 같은 순서에 버전·작업이 다르면 기존 기록을 덮지 않고 회신을 보류한다.
-- 예약별로 보류 중인 변경까지 포함해 순서를 비교한다. 교체 중 게시에 실패하면 이전 글 내림도 되돌린다. 완료 결과와 회신 아웃박스는 함께 저장하고, 회신 저장에 실패하면 거래 전체를 되돌린다. 같은 `eventId`는 중복 처리하지 않는다. 새 `eventId`로 온 같은 업무의 재요청은 4.1에 따른다.
+**EV-POL-04 수신과 재요청** ([Policy API 4.4 공지 요청](../policy/Policy_API명세서.md#ev-pol-04))
+
+- 원본과 notification의 재시도 토픽만 받는다. 메시지 키는 약관이면 `TERMS`, 지역 정책이면 봉투·본문과 같은 지자체 번호다. 업무 키나 관할을 식별할 수 없거나 `REMOVE`에 미정의 사유 또는 약관의 `TENANT_ENDED`가 오면 형식 오류다. 기존 글과 처리 기록을 유지하고 회신 없이 바로 실패 토픽(`central.policy.notice-requested.notification-central.dlt`)으로 보낸다(공통 규격 4.3). 새 내림 사유는 policy와 의미를 확인하고 notification이 지원한 뒤 발행한다.
+- 같은 예약의 관할이 바뀌거나 같은 변경 순서에 버전·작업이 다르면 기존 글과 기록을 덮지 않고 회신을 보류한다. 예약별로 보류 중인 변경까지 포함해 순서를 비교한다. 이미 완료한 요청은 최초 결과를 다시 회신하고 처음 보는 과거 요청은 `IGNORED`로 회신한다(4.1).
+- 최신 `PUBLISH`·`REPLACE`에는 읽을 수 있는 시행 시각(`effectiveAt`), `GENERAL` 또는 `ADVERSE`인 `changeKind`, 공백이 아닌 `summary`와 해당 버전의 `documentRef`가 필요하다. 원문 경로는 요청의 `versionId`를 넣은 `/policy/documents/{versionId}`와 정확히 일치해야 한다. 경로가 다르거나 필수 정보가 부족하면 기존 글을 유지하고 `policy_receipt`에 `PENDING`으로 남긴다. 회신과 실패 토픽 전송은 하지 않는다(F-NTF-06 E1).
+- 보류할 때는 예약 번호·변경 순서·사유만 경고에 남긴다. 보류된 요청은 Kafka에서 재시도하지 않는다. policy가 게시 정보를 보완해 같은 업무 키(`reservationId`·`versionId`·`changeNo`·`noticeAction`)와 새 `eventId`로 다시 보내면 순서를 재확인한다. 여전히 최신이면 한 번만 반영하고 더 큰 순서가 있으면 `IGNORED`로 마쳐 EV-NTF-01로 회신한다. 같은 `eventId`는 중복 처리하지 않는다.
+- 교체 중 게시에 실패하면 이전 글 내림도 되돌린다. 완료 결과와 회신 아웃박스는 함께 저장하고, 회신 저장에 실패하면 거래 전체를 되돌린다.
 - tenant의 EV-TNT-01·02·03은 수신 서비스에 notification이 없어 받지 않는다. 공지 제목의 지자체 이름은 EV-POL-04의 `tenantName`으로 받는다.
 - 운영 중지·종료는 실제 적용 후 EV-RNT-07·EV-BIL-03으로 안내한다. 지역 APP(RENTAL·REPORT·FIELD_OPS)은 관할이 필수이며 중복 키에 포함한다. 중앙 APP은 지자체 표기와 무관하게 전역에서 대조한다. causeId는 원문 그대로 저장한다.
 
@@ -1235,7 +1239,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | 그 밖의 생략 | 수신 선택 꺼짐 `CHOICE_OFF`, OS 권한 차단 `OS_PERMISSION_DENIED`, 등록 없음 `NOT_REGISTERED`, 웹 미접속 `NOT_CONNECTED`, 청구 버전 불일치 `VERSION_MISMATCH`, 배정 변경 `ASSIGNMENT_CHANGED`, 팝업 수신 범위 불일치 `SCOPE_MISMATCH`, 중요 공지 팝업 제외 `IMPORTANT_NOTICE` |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E1(계정 또는 종료된 세션을 알 수 없음) | 해제하지 않고 해석할 수 없는 요청은 바로 실패 토픽으로 보냄. 탈퇴 확정은 세션 정보 없이 처리 |
 | F-NTF-04 계정 이벤트에 따른 푸시 등록 정리 E2(해제 일시 실패) | 차단 표식(`session_block`·`account_block`)은 이미 커밋돼 있어 그 세션·계정의 새 발송과 재시도를 시작하지 않음. 등록 삭제만 이벤트를 다시 처리해 같은 범위에 다시 함(D-NTF-53) |
-| F-NTF-06 약관·정책 변경 공지 자동 게시·내림 E1(정보 부족·순서 불명·게시 실패) | 기존 게시 상태를 두고 `policy_receipt`를 `PENDING`으로 남김. 회신하지 않음. policy가 같은 업무 키로 다시 보내면 남은 작업만 함 |
+| F-NTF-06 약관·정책 변경 공지 자동 게시·내림 E1(정보 부족·순서 불명·게시 실패) | 기존 글을 유지하고 회신하지 않음. 형식 오류는 바로 실패 토픽으로 보내고, 관할이나 같은 순서의 버전·작업이 충돌하면 기존 처리 기록을 유지함. 최신 게시 정보 부족이나 게시·내림 실패는 `policy_receipt`에 `PENDING`으로 남기고 policy의 재요청 때 남은 작업만 함(5.5) |
 | F-NTF-06 약관·정책 변경 공지 자동 게시·내림 E2(처리 완료·과거 요청) | 기존 결과를 두고 EV-NTF-01만 다시 보냄. 취소됐거나 운영자가 삭제한 글은 다시 올리지 않음 |
 
 ## 6. 오류 코드 전체

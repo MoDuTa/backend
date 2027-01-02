@@ -67,7 +67,10 @@ public class ApplyPolicyNotice {
                 .param(request.reservationId())
                 .param(request.tenantId())
                 .query(Boolean.class)
-                .single()) return;
+                .single()) {
+            warnHold(request, "예약 관할 충돌");
+            return;
+        }
         var step = jdbc.sql("""
             SELECT version_id,action,result FROM policy_receipt
             WHERE reservation_id=? AND change_no=? AND tenant_id IS NOT DISTINCT FROM ?
@@ -79,7 +82,10 @@ public class ApplyPolicyNotice {
         if (step.isPresent()) {
             var existing = step.get();
             if (!existing.version().equals(request.versionId())
-                    || !existing.action().equals(request.action())) return;
+                    || !existing.action().equals(request.action())) {
+                warnHold(request, "동일 순서의 버전·작업 충돌");
+                return;
+            }
             if (!"PENDING".equals(existing.result())) {
                 reply(request);
                 return;
@@ -109,10 +115,17 @@ public class ApplyPolicyNotice {
         if (stale) {
             if (step.isPresent()) finish(request, "IGNORED", null, now);
         } else {
-            if (!"REMOVE".equals(request.action()) && request.publication() == null) return;
+            if (!"REMOVE".equals(request.action()) && request.publication() == null) {
+                warnHold(request, "게시 정보 부족");
+                return;
+            }
             if (!publish(request, now)) return;
         }
         reply(request);
+    }
+
+    private static void warnHold(Command request, String reason) {
+        log.warn("EV-POL-04 공지 반영 보류: 예약 {}, 순서 {}, 사유 {}", request.reservationId(), request.changeNo(), reason);
     }
 
     private boolean publish(Command request, OffsetDateTime now) {
