@@ -368,6 +368,7 @@ Content-Type: application/json
 |---|---|---|---|
 | 400 | NTF_INVALID_REQUEST | 커서·크기·지자체 번호 형식 오류 | — |
 | 403 | GWY_FORBIDDEN | ROOT 등 허용하지 않은 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-87 |
+| 403 | NTF_ROLE_NOT_ALLOWED | 지자체 관리자(`TENANT_MASTER`·`TENANT_GENERAL`)의 소속 지자체 번호(`X-User-Tenant-ID`)가 없어 notification이 수신 범위를 정할 수 없음 | R-NTF-01 |
 | 403 | NTF_ROLE_NOT_ALLOWED | 중앙 관리자가 아닌데 `tenantId`를 줌 | R-NTF-01 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 
@@ -423,6 +424,7 @@ Authorization: Bearer <access-token>
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
 | 403 | GWY_FORBIDDEN | ROOT 등 허용하지 않은 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-87 |
+| 403 | NTF_ROLE_NOT_ALLOWED | 지자체 관리자(`TENANT_MASTER`·`TENANT_GENERAL`)의 소속 지자체 번호(`X-User-Tenant-ID`)가 없어 notification이 수신 범위를 정할 수 없음 | R-NTF-01 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 
 ```http
@@ -473,6 +475,7 @@ Authorization: Bearer <access-token>
 |---|---|---|---|
 | 400 | NTF_INVALID_REQUEST | 알림 번호가 UUIDv7 형식이 아님 | — |
 | 403 | GWY_FORBIDDEN | ROOT 등 허용하지 않은 역할은 Gateway가 거절 | R-NTF-01, RT-GWY-87 |
+| 403 | NTF_ROLE_NOT_ALLOWED | 지자체 관리자(`TENANT_MASTER`·`TENANT_GENERAL`)의 소속 지자체 번호(`X-User-Tenant-ID`)가 없어 notification이 수신 범위를 정할 수 없음 | R-NTF-01 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
 | 404 | NTF_NOTIFICATION_NOT_FOUND | 요청한 계정이 볼 수 있는 범위에 그 알림이 없음(없는 번호, 다른 계정·관할·역할의 알림). 본문을 주지 않고 읽음과 건수를 바꾸지 않음 | F-NTF-02 E1 |
 | 404 | NTF_NOTIFICATION_EXPIRED | 볼 수 있는 알림이지만 처음 저장한 뒤 14일이 됨. 본문을 주지 않고 읽음과 건수를 바꾸지 않음. 미처리 업무는 해당 서비스의 업무 목록에서 확인 | F-NTF-02 E1 |
@@ -1068,6 +1071,8 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 
 ### 5.3 알림 요청 이벤트
 
+발행자가 `params`에 문구용 필드를 추가하면 notification의 `InboxMessageFields`에서 해당 알림 종류의 필드 목록도 함께 갱신한다. 목록에 없는 값은 [API-NTF-08 개별 열기·읽음 처리](#api-ntf-08)의 `data.params`에 나오지 않는다. 측정·전달·순서 판정에만 쓰는 필드는 목록에 넣지 않는다.
+
 모두 F-NTF-03 알림 저장 및 전송이 처리한다. 발신 서비스·알림 종류·원인 번호·대상으로 중복을 거르고 지역 발신 APP은 관할도 포함한다(`uq_send_request_app`·`uq_send_request_role`). 청구 담당자 알림은 아래 EV-BIL-03의 업무 번호와 배정 변경 순서를 쓴다. 누락은 notification이 찾지 않는다. 발행자가 아웃박스로 같은 원인 번호를 다시 보내고, 유효 시각이 지나면 버린다.
 
 | 이벤트·원본 링크 | 발행 서비스 | 토픽 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
@@ -1249,7 +1254,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 |---|---|---|---|---|
 | NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·09·11·12·13·14 | 값 수정 뒤 |
 | NTF_NOTICE_SCOPE_REQUIRED | 400 | 중요 공지는 영향받는 지역·역할·대상을 지정해야 합니다. | API-NTF-13 · F-NTF-05 E2 | 범위 지정 뒤 |
-| NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-06(지자체 필터)·13·14 · R-NTF-01 | 안 함 |
+| NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-06(지자체 필터), API-NTF-06~08(지자체 관리자 소속 누락), API-NTF-13·14 · R-NTF-01 | 안 함 |
 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 403 | 다시 로그인해 주세요. | API-NTF-04~10 · 0.6 청구 담당자 웹 | 다시 로그인 뒤 |
 | NTF_NOTIFICATION_NOT_FOUND | 404 | 확인할 수 없는 알림입니다. | API-NTF-08 · F-NTF-02 E1 | 안 함 |
 | NTF_NOTIFICATION_EXPIRED | 404 | 조회 기간이 지난 알림입니다. 처리할 업무는 해당 메뉴에서 확인해 주세요. | API-NTF-08 · F-NTF-02 E1 | 안 함 |
