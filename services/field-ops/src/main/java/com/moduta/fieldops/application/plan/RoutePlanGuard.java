@@ -288,7 +288,7 @@ public final class RoutePlanGuard {
                 long travelSec = travelSeconds(distToCenter, params.truckSpeedKmh());
                 long serviceSec = brokenLoad * params.serviceSecondsPerBike();
                 if (elapsedSec + travelSec + serviceSec > maxShift) {
-                    dropRemaining(steps, idx + 1, "TIME_LIMIT", droppedOut);
+                    dropRemaining(steps, idx + 1, "TIME_LIMIT", workingNodeIds, droppedOut);
                     break;
                 }
                 OffsetDateTime etaAt = startAt.plusSeconds(elapsedSec + travelSec);
@@ -310,7 +310,7 @@ public final class RoutePlanGuard {
 
             // 건너뛰기 쿨다운(30분) 대여소는 꼬리(tail) 재검증에서도 차단
             if (driver.cooldownStationIds().contains(stationId)) {
-                dropRemaining(steps, idx, "COOLDOWN", droppedOut);
+                dropRemaining(steps, idx, "COOLDOWN", workingNodeIds, droppedOut);
                 break;
             }
 
@@ -324,14 +324,14 @@ public final class RoutePlanGuard {
             if (!isLeadingWorkingOwnNode
                     && !isConsecutiveSameStation
                     && (visitedStations.contains(stationId) || stationId.equals(workingStationId))) {
-                dropRemaining(steps, idx, "CAPACITY", droppedOut);
+                dropRemaining(steps, idx, "CAPACITY", workingNodeIds, droppedOut);
                 break;
             }
 
             int nextNormal = normalLoad + normalDelta(node);
             int nextBroken = brokenLoad + brokenDelta(node);
             if (nextNormal < 0 || nextNormal + nextBroken > MAX_TRUCK_CAPACITY) {
-                dropRemaining(steps, idx, "CAPACITY", droppedOut);
+                dropRemaining(steps, idx, "CAPACITY", workingNodeIds, droppedOut);
                 break;
             }
 
@@ -341,7 +341,7 @@ public final class RoutePlanGuard {
             long returnDist = correctedMeters(node.location(), centerLocation, params.roadDetourFactor());
             long returnSec = travelSeconds(returnDist, params.truckSpeedKmh());
             if (elapsedSec + travelSec + serviceSec + returnSec > maxShift) {
-                dropRemaining(steps, idx, "TIME_LIMIT", droppedOut);
+                dropRemaining(steps, idx, "TIME_LIMIT", workingNodeIds, droppedOut);
                 break;
             }
 
@@ -420,10 +420,14 @@ public final class RoutePlanGuard {
     }
 
     private static void dropRemaining(
-            List<Object> steps, int fromIndex, String erdReason, List<DroppedTask> droppedOut) {
+            List<Object> steps,
+            int fromIndex,
+            String erdReason,
+            Set<String> workingNodeIds,
+            List<DroppedTask> droppedOut) {
         for (int i = fromIndex; i < steps.size(); i++) {
             Object step = steps.get(i);
-            if (step instanceof TaskNode node) {
+            if (step instanceof TaskNode node && !workingNodeIds.contains(node.nodeId())) {
                 droppedOut.add(new DroppedTask(
                         node.nodeId(), node.stationId(), node.workType(), node.quantity(), node.priority(), erdReason));
             }

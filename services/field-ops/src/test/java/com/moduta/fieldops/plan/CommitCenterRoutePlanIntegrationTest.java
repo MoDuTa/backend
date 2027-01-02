@@ -522,7 +522,7 @@ class CommitCenterRoutePlanIntegrationTest {
                                                 now.plusMinutes(5),
                                                 false,
                                                 List.of(new ValidatedTask(
-                                                        "d1-s2", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))),
+                                                        "d1-s2", TaskWorkType.NORMAL_COLLECT, 3, 3, List.of()))),
                                         new ValidatedVisit(
                                                 PlaceType.STATION,
                                                 S3,
@@ -596,7 +596,7 @@ class CommitCenterRoutePlanIntegrationTest {
                 9L,
                 Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
                 Map.of(
-                        new StationWorkKey(S2, TaskWorkType.NORMAL_COLLECT), 5,
+                        new StationWorkKey(S2, TaskWorkType.NORMAL_COLLECT), 3,
                         new StationWorkKey(S3, TaskWorkType.NORMAL_COLLECT), 5,
                         new StationWorkKey(S1, TaskWorkType.BROKEN_RECOVER), 2,
                         new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 5,
@@ -865,7 +865,8 @@ class CommitCenterRoutePlanIntegrationTest {
                 List.of(new DroppedTask("drop-s4", s4, TaskWorkType.NORMAL_DEPLOY, 5, 3, "CAPACITY"))));
         assertThat(swapBlocked.status()).isEqualTo(CommitStatus.COMMITTED);
         assertThat(swapBlocked.preservedStations()).contains(S1, S3).doesNotContain(s4);
-        assertThat(swapBlocked.unassignedQty()).isEqualTo(5);
+        // 기존 droppedTasks(5) + 건너뛴 DRIVER_1의 신규 대여소 s4 작업(5)이 CAPACITY 미배정으로 전환되어 총 10대
+        assertThat(swapBlocked.unassignedQty()).isEqualTo(10);
         long openS1Tasks = jdbc.sql(
                         "select count(*) from visit_task where station_id = ? and status = 'OPEN' and visit_id is not null")
                 .param(S1)
@@ -1036,6 +1037,145 @@ class CommitCenterRoutePlanIntegrationTest {
                         .query(String.class)
                         .single())
                 .isEqualTo("OPEN");
+    }
+
+    @Test
+    @DisplayName("F-FOP-09: 보존 방문 적재 초과 시 기사 덮어쓰기를 건너뛰고, 건너뛴 기사의 신규 작업은 CAPACITY 미배정으로 전환하며 충돌 대여소 잔여량은 차감한다")
+    void verifiesPreservedLoadRevalidationSkippedNewTaskConversionAndConflictPendingDeduction() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+
+        // 1) DRIVER_1: 현재 적재 12대 + WORKING 방문(S1, 수거 3대 -> 완료 후 15대 만차) 상태에서
+        //    새 노선이 S2 수거 2대를 추가하면 총 17대로 15대 초과 -> DRIVER_1 덮어쓰기 건너뜀
+        //    건너뛴 DRIVER_1의 신규 대여소 S2(기존 배정 없음)는 CAPACITY 미배정으로 전환되어 유실되지 않음
+        jdbc.sql("update driver set normal_load = 12 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version, started_at)
+                values ('v-load-w1', :d1, :s1, :c, 'STATION', :st1, 1, 'WORKING', 'AUTO', true, :now, 0, :now)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('t-load-w1', :c, :st1, 'NORMAL_COLLECT', 'v-load-w1', 'OPEN', 3, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """).param("c", CENTER_A).param("st1", S1).update();
+
+        // DRIVER_2는 S3(기존 배정 3대 유지 중)에 대해 routeConflictStations 전파를 유발하고 droppedTasks에 5대가 함께 들어온 상황 시뮬레이션
+        // -> DRIVER_2가 S2(충돌 대여소)를 신규 정차하려 해서 건너뛰면 S3는 preservedStations에 들어가지만,
+        //    S3가 아닌 신규 충돌 대여소 S2의 경우 기존 배정 0대이므로 CAPACITY 2대로 전환됨.
+        var res = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                0L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 3),
+                Map.of(S1, "AI_TARGET", S2, "AI_TARGET", S3, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S1,
+                                                now,
+                                                true,
+                                                List.of(new ValidatedTask(
+                                                        "w1", TaskWorkType.NORMAL_COLLECT, 3, 3, List.of()))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S2,
+                                                now.plusMinutes(5),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "new-s2", TaskWorkType.NORMAL_COLLECT, 2, 3, List.of()))))),
+                        new ValidatedDriverRoute(DRIVER_2, List.of())),
+                List.of()));
+
+        assertThat(res.status()).isEqualTo(CommitStatus.COMMITTED);
+        // DRIVER_1에게 S2 방문이 추가되지 않았음
+        assertThat(jdbc.sql("select count(*) from visit where driver_id = ? and station_id = ? and status = 'PLANNED'")
+                        .params(DRIVER_1, S2)
+                        .query(Long.class)
+                        .single())
+                .isZero();
+        // 건너뛴 DRIVER_1의 신규 S2 수거 2대는 CAPACITY 미배정으로 보존됨
+        var unassignedS2 = jdbc.sql("""
+                select assigned_qty, unassigned_reason
+                  from visit_task
+                 where station_id = ?
+                   and work_type = 'NORMAL_COLLECT'
+                   and visit_id is null
+                   and status = 'OPEN'
+                """)
+                .param(S2)
+                .query((rs, i) -> rs.getInt("assigned_qty") + ":" + rs.getString("unassigned_reason"))
+                .single();
+        assertThat(unassignedS2).isEqualTo("2:CAPACITY");
+
+        // 2) routeConflictStations(종료 세션 기사의 신규 노선 경유)에 기존 배정 잔여량(3대)이 남아 있고
+        //    droppedTasks에 같은 대여소·작업 5대가 들어오면 잔여 3대를 차감해 2대만 미배정 저장
+        jdbc.sql("update driver set active_session_id = null where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        jdbc.sql(
+                        "update driver_session set status = 'ENDED', ended_at = :now, end_reason = 'DRIVER' where session_id = :s1")
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("s1", SESSION_1)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('v-d2-s3', :d2, :s2, :c, 'STATION', :st3, 1, 'PLANNED', 'MANUAL', false, :now, 1)
+                """)
+                .param("d2", DRIVER_2)
+                .param("s2", SESSION_2)
+                .param("c", CENTER_A)
+                .param("st3", S3)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('t-d2-s3', :c, :st3, 'NORMAL_DEPLOY', 'v-d2-s3', 'OPEN', 3, 0, 3, 'AI_TARGET', 'MANUAL', 0)
+                """).param("c", CENTER_A).param("st3", S3).update();
+
+        var dedRes = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                1L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(
+                        new StationWorkKey(S1, TaskWorkType.NORMAL_COLLECT), 3,
+                        new StationWorkKey(S3, TaskWorkType.NORMAL_DEPLOY), 3),
+                Map.of(S3, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        // 종료된 DRIVER_1 노선에 S3가 포함 -> S3는 routeConflictStations(preservedStations에는 없음)
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(new ValidatedVisit(
+                                        PlaceType.STATION,
+                                        S3,
+                                        now.plusMinutes(5),
+                                        false,
+                                        List.of(new ValidatedTask(
+                                                "d1-s3", TaskWorkType.NORMAL_DEPLOY, 2, 3, List.of()))))),
+                        new ValidatedDriverRoute(DRIVER_2, List.of())),
+                List.of(new DroppedTask("drop-s3", S3, TaskWorkType.NORMAL_DEPLOY, 5, 3, "CAPACITY"))));
+        assertThat(dedRes.status()).isEqualTo(CommitStatus.COMMITTED);
+        Integer deductedUnassigned =
+                jdbc.sql("""
+                select assigned_qty
+                  from visit_task
+                 where station_id = ?
+                   and work_type = 'NORMAL_DEPLOY'
+                   and visit_id is null
+                   and status = 'OPEN'
+                """).param(S3).query(Integer.class).single();
+        // droppedTasks(5) - 기존 배정 잔여량(3) = 2대만 미배정으로 저장됨
+        assertThat(deductedUnassigned).isEqualTo(2);
     }
 
     private void insertStation(String stationId, double lat, double lon) {
