@@ -1269,6 +1269,108 @@ class RunCenterJudgmentIntegrationTest {
                 """).param(S2).query(Long.class).single()).isEqualTo(1L);
     }
 
+    @Test
+    @DisplayName("F-FOP-09 PARTIAL 우선순위 선점: 새 긴급(우선순위 1) 작업이 생기면 기존 일반(우선순위 3) 헤드 1건을 밀어내고 긴급 작업이 배정된다")
+    void partialAllowsUrgentTaskToDisplaceExistingNormalHeadVisit() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        insertDepartureTime(LocalTime.of(9, 0));
+        jdbc.sql("update driver set normal_load = 12 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+
+        String sN1 = "st-p1-n1";
+        String sN2 = "st-p1-n2";
+        String sN3 = "st-p1-n3";
+        String sUrg = "st-p1-urg";
+        insertStation(sN1, 37.5750, 126.9850, 20);
+        insertStation(sN2, 37.5780, 126.9880, 20);
+        insertStation(sN3, 37.5810, 126.9910, 20);
+        insertStation(sUrg, 37.5760, 126.9860, 20);
+        insertPlanForStations("plan-urg-preempt", 10L, now, List.of(sN1, sN2, sN3, sUrg), "DEPLOY", 5);
+
+        // 기존 일반 배치 3건(각 2대, 우선순위 3, 각 1노드) + 새 긴급 배치 1건(재고 0 -> 5대, 우선순위 1, 1노드)
+        jdbc.sql("""
+                insert into station_status(station_id, available_count, stock_as_of)
+                values (:n1, 3, :now), (:n2, 3, :now), (:n3, 3, :now), (:urg, 0, :now)
+                """)
+                .param("n1", sN1)
+                .param("n2", sN2)
+                .param("n3", sN3)
+                .param("urg", sUrg)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+
+        List<String> existingStations = List.of(sN1, sN2, sN3);
+        for (int i = 0; i < existingStations.size(); i++) {
+            int seq = i + 1;
+            String st = existingStations.get(i);
+            jdbc.sql("""
+                    insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                    values (:vid, :d1, :s1, :c, 'STATION', :st, :seq, 'PLANNED', 'AUTO', false, :eta, 0)
+                    """)
+                    .param("vid", "vup-" + seq)
+                    .param("d1", DRIVER_1)
+                    .param("s1", SESSION_1)
+                    .param("c", CENTER_A)
+                    .param("st", st)
+                    .param("seq", seq)
+                    .param("eta", now.plusMinutes(10L * seq), Types.TIMESTAMP_WITH_TIMEZONE)
+                    .update();
+            jdbc.sql("""
+                    insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                    values (:tid, :c, :st, 'NORMAL_DEPLOY', :vid, 'OPEN', 2, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                    """)
+                    .param("tid", "tup-" + seq)
+                    .param("c", CENTER_A)
+                    .param("st", st)
+                    .param("vid", "vup-" + seq)
+                    .update();
+        }
+
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialRoundBase(now)));
+        assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        // 새 긴급 작업(5대)은 반드시 배정된다.
+        assertThat(jdbc.sql("""
+                select coalesce(sum(assigned_qty), 0)
+                  from visit_task
+                 where station_id = ?
+                   and work_type = 'NORMAL_DEPLOY'
+                   and visit_id is not null
+                   and status = 'OPEN'
+                """).param(sUrg).query(Integer.class).single()).isEqualTo(5);
+        // 기존 일반 3건 중 2건만 유지되고 밀려난 1건(2대)만 미배정(CAPACITY)으로 남는다.
+        assertThat(jdbc.sql("""
+                select count(*)
+                  from visit_task
+                 where station_id in (:n1, :n2, :n3)
+                   and work_type = 'NORMAL_DEPLOY'
+                   and visit_id is not null
+                   and status = 'OPEN'
+                """)
+                        .param("n1", sN1)
+                        .param("n2", sN2)
+                        .param("n3", sN3)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(2L);
+        assertThat(jdbc.sql("""
+                select count(*)
+                  from visit_task
+                 where station_id in (:n1, :n2, :n3)
+                   and work_type = 'NORMAL_DEPLOY'
+                   and visit_id is null
+                   and status = 'OPEN'
+                   and unassigned_reason = 'CAPACITY'
+                """)
+                        .param("n1", sN1)
+                        .param("n2", sN2)
+                        .param("n3", sN3)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(1L);
+        assertThat(result.unassignedQty()).isEqualTo(2);
+    }
+
     private static OffsetDateTime partialRoundBase(OffsetDateTime now) {
         // 홀수 시 11:10 KST 기준(+0~+40분 = 11:10~11:50)으로 고정해 짝수 시 정각 FULL 경계에 걸리지 않도록 한다.
         return now.withHour(11).withMinute(10).withSecond(0).withNano(0);

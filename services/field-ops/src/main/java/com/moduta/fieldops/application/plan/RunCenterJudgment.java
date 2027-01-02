@@ -362,6 +362,7 @@ public class RunCenterJudgment {
 
         // PARTIAL 계산에서 기존에 배정돼 있고 아직 필요한 유효 작업이 미배정으로 밀려나면
         // 제외 기사의 보존량을 먼저 반영한 뒤 정상 기사의 기존 유효 노선(RoutePlanGuard 검증·ETA 재계산·취소·축소 반영)을 유지한다(F-FOP-09 0.5).
+        // 단, 더 높은 우선순위 작업(긴급 1 > 고장 회수 2 > 일반 3)이 새로 배정되면서 하위 우선순위 작업이 밀린 경우는 정상 선점으로 허용한다.
         if (solveMode == SolveMode.PARTIAL
                 && !snapshot.existingRouteCandidates().isEmpty()) {
             Map<String, List<String>> preservedBikesByNodeId = new HashMap<>(snapshot.bikeNosByNodeId());
@@ -381,14 +382,7 @@ public class RunCenterJudgment {
                     computeNewAssignedQuantities(validatedPreserved.routes(), snapshot, preFilter.excludedDrivers());
             Map<StationWorkKey, Integer> newAssigned =
                     computeNewAssignedQuantities(post.routes(), snapshot, preFilter.excludedDrivers());
-            boolean regressed = false;
-            for (Map.Entry<StationWorkKey, Integer> entry : preservedAssigned.entrySet()) {
-                if (newAssigned.getOrDefault(entry.getKey(), 0) < entry.getValue()) {
-                    regressed = true;
-                    break;
-                }
-            }
-            if (regressed) {
+            if (isPartialRegressed(preservedAssigned, newAssigned, snapshot.demandPriorityByKey())) {
                 routesToCommit = validatedPreserved.routes();
                 droppedToCommit = buildIncrementalDroppedTasks(snapshot, preservedAssigned);
             }
@@ -1987,6 +1981,37 @@ public class RunCenterJudgment {
             }
         }
         return assigned;
+    }
+
+    private static boolean isPartialRegressed(
+            Map<StationWorkKey, Integer> preservedAssigned,
+            Map<StationWorkKey, Integer> newAssigned,
+            Map<StationWorkKey, Integer> demandPriorityByKey) {
+        int[] gainByPriority = new int[4];
+        int[] lossByPriority = new int[4];
+        Set<StationWorkKey> allKeys = new HashSet<>(preservedAssigned.keySet());
+        allKeys.addAll(newAssigned.keySet());
+        for (StationWorkKey key : allKeys) {
+            int preserved = preservedAssigned.getOrDefault(key, 0);
+            int assigned = newAssigned.getOrDefault(key, 0);
+            if (assigned == preserved) {
+                continue;
+            }
+            int priority = demandPriorityByKey.getOrDefault(key, StockJudgmentPolicy.PRIORITY_NORMAL);
+            int bucket = Math.clamp(priority, 1, 3);
+            if (assigned > preserved) {
+                gainByPriority[bucket] += assigned - preserved;
+            } else {
+                lossByPriority[bucket] += preserved - assigned;
+            }
+        }
+        if (lossByPriority[1] > 0) {
+            return true;
+        }
+        if (lossByPriority[2] > 0 && gainByPriority[1] == 0) {
+            return true;
+        }
+        return lossByPriority[3] > 0 && gainByPriority[1] + gainByPriority[2] == 0;
     }
 
     private static List<DroppedTask> buildIncrementalDroppedTasks(
