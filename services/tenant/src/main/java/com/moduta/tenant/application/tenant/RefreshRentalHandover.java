@@ -66,19 +66,36 @@ public class RefreshRentalHandover {
             return RentalHandoverResponse.parse(observed.tenantId(), observed.endAppliedNo(), response.data());
         } catch (RemoteCallException ex) {
             if (ex.isNoResponse()) {
-                log.warn("API-RNT-55 reason=NO_RESPONSE");
+                log.warn(
+                        "API-RNT-55 reason=NO_RESPONSE tenantId={} endAppliedNo={}",
+                        observed.tenantId(),
+                        observed.endAppliedNo());
             } else {
                 // 오류 코드도 상대가 보낸 문자열이므로 계약에 있는 값만 기록한다.
                 String code = switch (ex.getCode()) {
-                    case "RNT_ACCESS_DENIED", "RNT_INVALID_REQUEST", "RNT_TEMPORARILY_UNAVAILABLE" -> ex.getCode();
+                    case "RNT_INTERNAL_AUTH_REQUIRED",
+                            "RNT_ACCESS_DENIED",
+                            "RNT_INVALID_REQUEST",
+                            "RNT_TEMPORARILY_UNAVAILABLE" -> ex.getCode();
                     case null, default -> "UNKNOWN";
                 };
-                log.warn("API-RNT-55 status={} code={}", ex.getStatus(), code);
+                log.warn(
+                        "API-RNT-55 status={} code={} tenantId={} endAppliedNo={}",
+                        ex.getStatus(),
+                        code,
+                        observed.tenantId(),
+                        observed.endAppliedNo());
             }
         } catch (RestClientException | HttpMessageConversionException ex) {
-            log.warn("API-RNT-55 reason=UNREADABLE_RESPONSE");
+            log.warn(
+                    "API-RNT-55 reason=UNREADABLE_RESPONSE tenantId={} endAppliedNo={}",
+                    observed.tenantId(),
+                    observed.endAppliedNo());
         } catch (RuntimeException ex) {
-            log.warn("API-RNT-55 reason=CLIENT_FAILURE");
+            log.warn(
+                    "API-RNT-55 reason=CLIENT_FAILURE tenantId={} endAppliedNo={}",
+                    observed.tenantId(),
+                    observed.endAppliedNo());
         }
         return new RentalHandoverResponse(Status.FAILED, null);
     }

@@ -8,6 +8,8 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.moduta.common.core.deployment.ServiceAddresses;
+import com.moduta.common.core.error.RemoteCallException;
+import com.moduta.common.core.log.LogContext;
 import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.tenant.api.internal.RentalRefreshAfterResponse;
@@ -27,7 +29,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -73,6 +77,9 @@ class RentalHandoverIntegrationTest {
     @Autowired
     TransactionTemplate transaction;
 
+    @Autowired
+    DatabaseTime clock;
+
     @MockitoBean
     ServiceAddresses addresses;
 
@@ -91,7 +98,7 @@ class RentalHandoverIntegrationTest {
         server = HttpServer.create(
                 new InetSocketAddress(java.net.InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0), 0);
         server.setExecutor(threads);
-        server.createContext("/internal/rental-history/handovers/001", exchange -> {
+        var route = server.createContext("/internal/rental-history/handovers/001", exchange -> {
             try (exchange) {
                 int index = calls.incrementAndGet();
                 var request = exchange.getRequestHeaders();
@@ -115,25 +122,43 @@ class RentalHandoverIntegrationTest {
                 exchange.getResponseBody().write(body);
             }
         });
+        server.createContext("/internal/rental-history/handovers/002", route.getHandler());
         server.start();
         when(addresses.baseUrl(argThat(d -> d.address().equals("rental.central"))))
                 .thenReturn("http://127.0.0.1:" + server.getAddress().getPort());
+        registerAndEnd("001", "시험시", "0123456789", false);
+    }
+
+    private void registerAndEnd(String id, String name, String officialCode, boolean replace) {
         var bounds = new TenantRegistration.Bounds(
                 BigDecimal.valueOf(35), BigDecimal.valueOf(125), BigDecimal.valueOf(36), BigDecimal.valueOf(126));
         register.execute(
                 new TenantRegistration.Form(
-                        "시험시", "0123456789", bounds, "DOC", LocalDate.of(2026, 12, 23), List.of(), null, null),
+                        name, officialCode, bounds, "DOC", LocalDate.of(2026, 12, 23), List.of(), null, null),
                 "central");
-        assertThat(get.execute("001", 1)).isEmpty();
-        end.execute(new StatusReservations.Command(
-                "001",
+        assertThat(get.execute(id, 1)).isEmpty();
+        var scheduled = end.execute(new StatusReservations.Command(
+                id,
                 "central",
                 CENTRAL_MASTER,
                 null,
                 StatusReservations.Action.SCHEDULE,
                 null,
-                new StatusReservations.Form(1L, "종료", null, "END", LocalDate.of(2026, 12, 27), "001")));
-        jdbc.sql("UPDATE status_reservation SET effective_at=clock_timestamp()-interval '1 second'")
+                new StatusReservations.Form(1L, "종료", null, "END", LocalDate.of(2026, 12, 27), id)));
+        if (replace) {
+            end.execute(new StatusReservations.Command(
+                    id,
+                    "central",
+                    CENTRAL_MASTER,
+                    null,
+                    StatusReservations.Action.REPLACE,
+                    scheduled.reservation().reservationNo(),
+                    new StatusReservations.Form(
+                            scheduled.version(), "종료 변경", null, "END2", LocalDate.of(2026, 12, 28), id)));
+        }
+        jdbc.sql(
+                        "UPDATE status_reservation SET effective_at=clock_timestamp()-interval '1 second' WHERE tenant_id=? AND status='RESERVED'")
+                .param(id)
                 .update();
         apply.execute();
     }
@@ -346,28 +371,76 @@ class RentalHandoverIntegrationTest {
         assertThat(next.verification().hasViewableRides()).isFalse();
     }
 
-    @Test
+    @ParameterizedTest
+    @CsvSource({"001,3", "002,4"})
     @ExtendWith(OutputCaptureExtension.class)
-    @DisplayName("F-TNT-12 API-RNT-55 거절과 응답 해석 실패를 구분하고 원문·미등록 오류 코드는 로그에서 제외한다")
-    void safeFailureLog(CapturedOutput output) {
+    @DisplayName("F-TNT-12 요청 문맥 없이 API-RNT-55 실패 원인과 종료 건을 구분하고 원문을 남기지 않는다")
+    void safeFailureLog(String id, long endNo, CapturedOutput output) throws Exception {
+        if (id.equals("002")) {
+            registerAndEnd(id, "두번째시", "0123456790", true);
+            data = DATA.replace("001", id).replace("No\":3", "No\":4");
+        }
+        var first = refresh.execute(get.execute(id, endNo).orElseThrow(), GATEWAY_PREPARATION)
+                .orElseThrow();
+        assertThat(first.status()).isEqualTo(CHECKED);
+        code = 401;
+        data = "{\"code\":\"RNT_INTERNAL_AUTH_REQUIRED\",\"message\":\"PRIVATE_DETAIL\"}";
+        assertFailedRefresh(refresh, first, BEFORE_APPROVAL);
         code = 403;
         data = "{\"code\":\"RNT_ACCESS_DENIED\",\"message\":\"PRIVATE_DETAIL\"}";
-        assertThat(refresh.execute(read(), GATEWAY_PREPARATION).orElseThrow().status())
-                .isEqualTo(FAILED);
+        assertFailedRefresh(refresh, first, GATEWAY_PREPARATION);
+        code = 400;
+        data = "{\"code\":\"RNT_INVALID_REQUEST\"}";
+        assertFailedRefresh(refresh, first, AFTER_RESPONSE);
         code = 503;
+        data = "{\"code\":\"RNT_TEMPORARILY_UNAVAILABLE\"}";
+        assertFailedRefresh(refresh, first, AFTER_RESPONSE);
         data = "{\"code\":\"RNT_PRIVATE_DETAIL\"}";
-        assertThat(refresh.execute(read(), AFTER_RESPONSE).orElseThrow().status())
-                .isEqualTo(FAILED);
+        assertFailedRefresh(refresh, first, AFTER_RESPONSE);
         code = 200;
         data = "PRIVATE_DETAIL";
-        assertThat(refresh.execute(read(), AFTER_RESPONSE).orElseThrow().status())
-                .isEqualTo(FAILED);
+        assertFailedRefresh(refresh, first, AFTER_RESPONSE);
+
+        var client = mock(RentalHandoverClient.class);
+        when(client.current(id))
+                .thenThrow(RemoteCallException.noResponse("rental.central", new TimeoutException("PRIVATE_DETAIL")))
+                .thenThrow(new IllegalStateException("X-Internal-Token: PRIVATE_TOKEN"));
+        var failing = new RefreshRentalHandover(checks, client, clock, transaction);
+        assertFailedRefresh(failing, first, AFTER_RESPONSE);
+        assertFailedRefresh(failing, first, AFTER_RESPONSE);
+
+        String scope = " tenantId=" + id + " endAppliedNo=" + endNo;
         assertThat(output.getAll())
                 .contains(
-                        "API-RNT-55 status=403 code=RNT_ACCESS_DENIED",
-                        "API-RNT-55 status=503 code=UNKNOWN",
-                        "API-RNT-55 reason=UNREADABLE_RESPONSE")
-                .doesNotContain("PRIVATE_DETAIL");
+                        "API-RNT-55 status=401 code=RNT_INTERNAL_AUTH_REQUIRED" + scope,
+                        "API-RNT-55 status=403 code=RNT_ACCESS_DENIED" + scope,
+                        "API-RNT-55 status=400 code=RNT_INVALID_REQUEST" + scope,
+                        "API-RNT-55 status=503 code=RNT_TEMPORARILY_UNAVAILABLE" + scope,
+                        "API-RNT-55 status=503 code=UNKNOWN" + scope,
+                        "API-RNT-55 reason=UNREADABLE_RESPONSE" + scope,
+                        "API-RNT-55 reason=NO_RESPONSE" + scope,
+                        "API-RNT-55 reason=CLIENT_FAILURE" + scope)
+                .doesNotContain(
+                        "PRIVATE_DETAIL", "PRIVATE_TOKEN", "X-Internal-Token", "/internal/rental-history/handovers/");
+    }
+
+    private void assertFailedRefresh(
+            RefreshRentalHandover service, RentalHandoverCheck first, RefreshRentalHandover.Purpose purpose)
+            throws Exception {
+        var observed = get.execute(first.tenantId(), first.endAppliedNo()).orElseThrow();
+        var failed = threads.submit(() -> {
+                    assertThat(LogContext.requestId()).isNull();
+                    assertThat(MDC.get(LogContext.TENANT_ID)).isNull();
+                    return service.execute(observed, purpose).orElseThrow();
+                })
+                .get(6, TimeUnit.SECONDS);
+        assertThat(failed.status()).isEqualTo(FAILED);
+        assertThat(failed.usableAt(first.rentalCheckedAt())).isFalse();
+        var saved =
+                checks.current(first.tenantId(), first.endAppliedNo(), false).orElseThrow();
+        assertThat(saved.check()).isEqualTo(failed);
+        assertThat(saved.check().rentalCheckedAt()).isEqualTo(first.rentalCheckedAt());
+        assertThat(saved.last()).isEqualTo(first.verification());
     }
 
     @Test
