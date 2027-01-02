@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 import com.moduta.tenant.application.tenant.ApplyStatusReservations;
+import com.moduta.tenant.application.tenant.RefreshTenantStatus;
+import com.moduta.tenant.application.tenant.RequestTeardownResult;
+import com.moduta.tenant.application.tenant.RetryStatusDelivery;
 import java.time.Duration;
 import net.javacrumbs.shedlock.core.LockConfiguration;
 import net.javacrumbs.shedlock.core.LockProvider;
@@ -14,14 +17,16 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.config.FixedDelayTask;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 
-/** F-TNT-19 운영 중지·종료 예정 적용. 실제 시계 대기 없이 등록된 작업과 잠금 요청을 확인한다. */
+/** F-TNT-13·19·20 지자체 상태 갱신·예약 적용·사본 저장 확인. 등록된 작업과 잠금 요청을 확인한다. */
 class StatusReservationSchedulerTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
             .withInitializer(context ->
@@ -29,7 +34,7 @@ class StatusReservationSchedulerTest {
             .withBean(ApplyStatusReservations.class, () -> mock())
             .withBean(TaskScheduler.class, () -> mock())
             .withBean(LockProvider.class, () -> mock())
-            .withUserConfiguration(Scheduling.class, ReservationPollTiming.class, StatusReservationScheduler.class);
+            .withUserConfiguration(Scheduling.class, TenantScheduleConfiguration.class);
 
     @TestConfiguration
     @EnableScheduling
@@ -43,17 +48,74 @@ class StatusReservationSchedulerTest {
         var configured = setting.isEmpty()
                 ? runner
                 : runner.withPropertyValues("moduta.tenant.reservation-poll-interval=" + setting);
+        verifyTiming(
+                configured.withUserConfiguration(StatusReservationScheduler.class),
+                "F-TNT-19",
+                Duration.ofMillis(delay),
+                Duration.ofMillis(maximum),
+                Duration.ofMillis(minimum));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "'', PT1M, PT54S, PT30S, PT5S, PT4.5S, PT2.5S",
+        "2500, PT2.5S, PT2.25S, PT1.25S, PT2.5S, PT2.25S, PT1.25S",
+        "1m30s, PT90S, PT81S, PT45S, PT90S, PT81S, PT45S",
+        "2m, PT2M, PT108S, PT1M, PT2M, PT108S, PT1M",
+        "PT3M, PT3M, PT162S, PT1M, PT3M, PT162S, PT1M",
+        "2ms, PT0.002S, PT0.0018S, PT0.001S, PT0.002S, PT0.0018S, PT0.001S",
+        "1h, PT1H, PT54M, PT1M, PT1H, PT54M, PT1M",
+        "1ms, PT0.001S, PT54S, PT30S, PT0.001S, PT4.5S, PT2.5S",
+        "61m, PT61M, PT54S, PT30S, PT61M, PT4.5S, PT2.5S"
+    })
+    @DisplayName("F-TNT-13·20 전체 갱신과 저장 확인은 각각의 기본 주기와 기존 설정 형식을 유지하고 잠금 시간을 함께 바꾼다")
+    void statusIntervals(
+            String setting,
+            Duration refresh,
+            Duration refreshMax,
+            Duration refreshMin,
+            Duration delivery,
+            Duration deliveryMax,
+            Duration deliveryMin) {
+        var base = runner.withInitializer(new ConfigDataApplicationContextInitializer());
+        var refreshRunner = base.withBean(RefreshTenantStatus.class, () -> mock())
+                .withBean("applicationTaskExecutor", TaskExecutor.class, () -> mock())
+                .withUserConfiguration(TenantStatusScheduler.class);
+        var deliveryRunner = base.withBean(RetryStatusDelivery.class, () -> mock())
+                .withBean(RequestTeardownResult.class, () -> mock())
+                .withUserConfiguration(StatusDeliveryScheduler.class);
+        org.junit.jupiter.api.Assertions.assertAll(
+                () -> verifyTiming(
+                        setting.isEmpty()
+                                ? refreshRunner
+                                : refreshRunner.withPropertyValues("moduta.tenant.status-refresh-interval=" + setting),
+                        "F-TNT-13",
+                        refresh,
+                        refreshMax,
+                        refreshMin),
+                () -> verifyTiming(
+                        setting.isEmpty()
+                                ? deliveryRunner
+                                : deliveryRunner.withPropertyValues("moduta.tenant.delivery-poll-interval=" + setting),
+                        "F-TNT-20",
+                        delivery,
+                        deliveryMax,
+                        deliveryMin));
+    }
+
+    private void verifyTiming(
+            ApplicationContextRunner configured, String name, Duration delay, Duration maximum, Duration minimum) {
         configured.run(context -> {
             var tasks = context.getBean(ScheduledTaskHolder.class).getScheduledTasks();
             assertThat(tasks).hasSize(1);
             var task = (FixedDelayTask) tasks.iterator().next().getTask();
-            assertThat(task.getIntervalDuration()).isEqualTo(Duration.ofMillis(delay));
+            assertThat(task.getIntervalDuration()).isEqualTo(delay);
             task.getRunnable().run();
             var lock = ArgumentCaptor.forClass(LockConfiguration.class);
             verify(context.getBean(LockProvider.class)).lock(lock.capture());
-            assertThat(lock.getValue().getName()).isEqualTo("F-TNT-19");
-            assertThat(lock.getValue().getLockAtMostFor()).isEqualTo(Duration.ofMillis(maximum));
-            assertThat(lock.getValue().getLockAtLeastFor()).isEqualTo(Duration.ofMillis(minimum));
+            assertThat(lock.getValue().getName()).isEqualTo(name);
+            assertThat(lock.getValue().getLockAtMostFor()).isEqualTo(maximum);
+            assertThat(lock.getValue().getLockAtLeastFor()).isEqualTo(minimum);
         });
     }
 
