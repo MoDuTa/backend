@@ -3,6 +3,7 @@ package com.moduta.account.application.withdrawal;
 import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.session.SessionTermination;
+import com.moduta.account.application.signup.RecheckRestoredMigrations;
 import com.moduta.account.application.withdrawal.ApplyWithdrawal.Result;
 import com.moduta.account.application.withdrawal.WithdrawalAttempts.Attempt;
 import com.moduta.account.application.withdrawal.WithdrawalLocks.Verdict;
@@ -28,6 +29,7 @@ class WithdrawalCheck {
     private final SessionStore sessions;
     private final SessionTermination termination;
     private final WithdrawCitizen citizen;
+    private final RecheckRestoredMigrations restored;
     private final DatabaseTime time;
 
     Result first(Result accepted) {
@@ -115,7 +117,10 @@ class WithdrawalCheck {
                         return Optional.of(decide(state, a, v, now));
                     }))
                     .orElse(null);
-            if (result != null) return result;
+            if (result != null) {
+                if ("RESTORED".equals(result.status())) restored.execute(a.owner());
+                return result;
+            }
         }
         return null;
     }

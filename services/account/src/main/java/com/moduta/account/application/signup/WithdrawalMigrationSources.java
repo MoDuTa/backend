@@ -3,16 +3,19 @@ package com.moduta.account.application.signup;
 import static com.moduta.account.domain.AccountError.ACC_TEMPORARY_UNAVAILABLE;
 
 import com.moduta.account.domain.PersonalData;
+import com.moduta.common.core.error.BusinessException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
 /** F-ACC-09 시민 회원 탈퇴, F-ACC-29 이관 회원 일괄 등록. 탈퇴 확정과 기관 철회가 같은 대기·보류 원천을 판정한다. */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class WithdrawalMigrationSources {
     private final JdbcClient jdbc;
     private final PersonalData data;
@@ -98,7 +101,7 @@ public class WithdrawalMigrationSources {
                         SELECT DISTINCT m.phone_key_version FROM unlinked h JOIN migration_match m USING(tenant_id,source_id,check_id)
                         JOIN migration_source s ON s.tenant_id=h.tenant_id AND s.source_id=h.source_id
                         WHERE s.account_id IS NULL AND NOT s.is_closed AND m.result='CLEAR'
-                          AND (NOT ? OR (h.waiting AND s.retention_years IS NOT NULL))
+                          AND (NOT ? OR h.waiting)
                           AND (m.identity_key IS NOT NULL OR m.birth_date_key IS NOT NULL) AND m.phone_key_version<>?
                         """)
                     .params(restoring, version)
@@ -109,7 +112,15 @@ public class WithdrawalMigrationSources {
             if (!data.digest("phone", version, phone).equals(current)) throw ACC_TEMPORARY_UNAVAILABLE.failure();
             var values = new ArrayList<String>();
             values.add(current);
-            for (long old : previous) values.add(data.digest("phone", old, phone));
+            for (long old : previous) {
+                try {
+                    values.add(data.digest("phone", old, phone));
+                } catch (BusinessException unavailable) {
+                    // 탈퇴 확정은 하나라도 빠지면 안 된다. 원복 뒤에는 읽을 수 있는 판부터 처리한다.
+                    if (!restoring) throw unavailable;
+                    log.warn("이전 번호 키를 읽지 못한 이관 대기는 만료 정리 때 다시 대조합니다.");
+                }
+            }
             return values;
         });
     }

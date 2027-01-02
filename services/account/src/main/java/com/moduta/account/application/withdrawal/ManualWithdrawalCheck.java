@@ -5,6 +5,7 @@ import static com.moduta.account.domain.AccountError.*;
 import com.moduta.account.application.manualcheck.ManualCheckAudit;
 import com.moduta.account.application.manualcheck.ManualRecheck;
 import com.moduta.account.application.session.SessionTermination;
+import com.moduta.account.application.signup.RecheckRestoredMigrations;
 import com.moduta.account.application.withdrawal.WithdrawalCheck.Assessment;
 import com.moduta.account.domain.SessionState;
 import com.moduta.account.domain.SessionStore;
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class ManualWithdrawalCheck {
     private final WithdrawalCheck check;
+    private final RecheckRestoredMigrations restored;
     private final WithdrawalAttempts attempts;
     private final SessionStore sessions;
     private final SessionTermination termination;
@@ -46,6 +48,8 @@ public class ManualWithdrawalCheck {
                     && before.sessionId() != null
                     && !termination.prepare(before)) continue;
             var response = request.save(idem, () -> apply(request, run, result, before));
+            if (response.body() instanceof ManualRecheck.Result saved && "RESTORED".equals(saved.result()))
+                restored.execute(result.attempt().owner());
             if (response.body() != null) return response.body();
         }
         throw ACC_SESSION_SYNC_FAILED.failure();

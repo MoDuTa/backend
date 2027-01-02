@@ -24,7 +24,6 @@ public class MigrationLinks {
     private final MigrationMatchKeys keys;
     private final Clock clock;
     private final CloseMigration close;
-    private final WithdrawalMigrationSources withdrawalSources;
 
     record SignupHold(String accountRequestId, String holdReason, Instant heldAt) {}
 
@@ -84,28 +83,6 @@ public class MigrationLinks {
             }
         }
         matched.forEach((tenant, requests) -> complete(tenant, user, requests, now, null));
-    }
-
-    // F-ACC-09 A2. 처리 중에 기간만 받은 건은 같은 판을 다시 받아도 UNCHANGED이므로 원복과 함께 재대조한다.
-    public void onWithdrawalRestore(String owner) {
-        // 이미 만료된 기간은 API-ACC-96이 번호 잠금 없이 반영할 수 있다. 원천 잠금 뒤에 수신 여부를 읽는다.
-        var sources = jdbc.sql("""
-                WITH locked AS (
-                SELECT s.tenant_id,s.source_id,s.retention_years FROM migration_source s
-                JOIN migration_request r USING(tenant_id,source_id)
-                JOIN migration_match m USING(tenant_id,source_id,check_id)
-                WHERE r.status='WAITING' AND s.account_id IS NULL AND NOT s.is_closed
-                  AND m.result='CLEAR' AND m.phone_key IN (:phones)
-                ORDER BY s.tenant_id,s.source_id FOR UPDATE OF s
-                )
-                SELECT tenant_id,source_id FROM locked WHERE retention_years IS NOT NULL
-                """)
-                .param("phones", withdrawalSources.searchKeys(owner, true))
-                .query((r, n) -> new WithdrawalMigrationSources.Source(r.getString(1), r.getString(2)))
-                .list();
-        for (var source : sources) {
-            if (!close.expire(source.tenant(), source.id())) afterRetention(source.tenant(), source.id());
-        }
     }
 
     void afterRetention(String tenant, String source) {

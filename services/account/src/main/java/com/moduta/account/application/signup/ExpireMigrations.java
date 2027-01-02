@@ -12,11 +12,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ExpireMigrations {
     private final JdbcClient jdbc;
     private final CloseMigration close;
+    private final RecheckRestoredMigrations restored;
     private final TransactionTemplate tx;
 
     private record Cursor(String tenant, String source, String request) {}
 
     public void execute() {
+        try {
+            expireDue();
+        } finally {
+            // 별개 원천의 만료 처리에 실패해도 원복 직후 중단됐던 건의 복구를 시도한다.
+            restored.recover();
+        }
+    }
+
+    private void expireDue() {
         var cursor = new Cursor("", "", "");
         while (true) {
             var page = jdbc.sql("""
