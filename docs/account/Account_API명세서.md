@@ -2960,7 +2960,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632934
 - **호출 전 보류** · 같은 회원이라도 잠금 번호가 `originRequestId`와 다르거나 null(진행 중인 잠금 없음)이거나 누락됐거나 근거가 불명확하면 호출하지 않는다. 배정 담당자가 별도 운영 기록에 수동 확인 건 번호와 개인을 식별할 수 없는 사유만 남긴다. 건은 `OPEN`을 유지한다. 이때는 응답이 없고 account에 새 시도·감사 기록·재전송 이력이 생기지 않으며 이 API를 통한 통지도 없다.
 - **서버 대조 범위** · account는 경로의 확정 원본과 제출한 `userId`를 대조한다. 잠금 번호를 별도로 받지 않고 billing을 호출하거나 `note`·`evidenceRef`에서 번호를 추출하지 않는다. 따라서 다른 잠금이거나 근거가 불명확해도 담당자가 원본과 같은 회원 번호로 잘못 호출하면 `REPLAYED`로 건이 닫힐 수 있다.
 - 호출 후 회원 번호가 다르면 시도 횟수를 올리고 확인 시각과 `HELD`를 기록한다. [EV-ACC-04](#ev-acc-04)와 재전송 이력은 만들지 않는다. 호출 전 보류와 `HELD` 모두 근거를 보완한 뒤 같은 건에서 다시 대조한다.
-- 회원 번호가 일치하면 원본의 회원 번호·탈퇴 요청 번호·최초 확정 시각 그대로 EV-ACC-04를 다시 보낸다. 재전송 이력(`withdrawal_replay`)과 같은 트랜잭션에서 건을 닫는다. account의 종결은 billing의 이용권 소멸 여부를 보장하지 않는다(Billing F-BIL-20 회원 탈퇴 취소와 확정 2단계·E1). 두 처리 결과 모두 [EV-ACC-06](#ev-acc-06)에 수행자와 사유를 남긴다(재전송은 `SUCCESS`, 회원 불일치는 `HELD`).
+- 회원 번호가 일치하면 [EV-ACC-04](#ev-acc-04)를 다시 보낸다. payload의 회원 번호·탈퇴 요청 번호·최초 확정 시각(`confirmedAt`)은 원본 그대로 두고, 봉투의 `occurredAt`에는 담당자가 재전송한 시각을 담는다. 재전송 이력(`withdrawal_replay`)과 같은 트랜잭션에서 건을 닫는다. account의 종결은 billing의 이용권 소멸 여부를 보장하지 않는다(Billing F-BIL-20 회원 탈퇴 취소와 확정 2단계·E1). 두 처리 결과 모두 [EV-ACC-06](#ev-acc-06)에 수행자와 사유를 남긴다(재전송은 `SUCCESS`, 회원 불일치는 `HELD`).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -5666,7 +5666,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 
 | 토픽 | 메시지 키 | schemaVersion | 발행 시점·기능 | 수신 서비스 |
 |---|---|---|---|---|
-| `central.account.withdrawal-confirmed` | userId | 1 | 두 잠금이 승인돼 계정을 `WITHDRAWN`으로 바꿨을 때(F-ACC-09 5단계, F-ACC-26 3단계). F-ACC-26 4단계와 API-ACC-54가 같은 값으로 다시 보냄 | 중앙 rental·지역 rental(F-RNT-27 탈퇴 잠금, F-RNT-34), billing(F-BIL-20), mileage(F-MIL-09 회원 탈퇴 마일리지 소멸), notification(F-NTF-04), policy(F-POL-15 탈퇴 회원 이력 정리와 만료 파기) |
+| `central.account.withdrawal-confirmed` | userId | 1 | 두 잠금이 승인돼 계정을 `WITHDRAWN`으로 바꿨을 때(F-ACC-09 5단계, F-ACC-26 3단계). F-ACC-26 4단계와 API-ACC-54가 같은 확정 내용으로 다시 보냄 | 중앙 rental·지역 rental(F-RNT-27 탈퇴 잠금, F-RNT-34), billing(F-BIL-20), mileage(F-MIL-09 회원 탈퇴 마일리지 소멸), notification(F-NTF-04), policy(F-POL-15 탈퇴 회원 이력 정리와 만료 파기) |
 | `central.account.withdrawal-confirmed-region-{tenantId}` | userId | 1 | 위와 같은 때. 그 회원의 이관 기록이 있는 지자체마다 한 건. 봉투의 `tenantId`가 그 지자체 | 그 지자체의 지역 integration(미처리 이관 건 종료와 임시 자료 파기) |
 
 | payload 필드 | 타입 | 필수 | 뜻·단위·값 범위 |
@@ -5676,7 +5676,8 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 | confirmedAt | string | Y | 탈퇴 확정 시각. 계정이 `WITHDRAWN`이 된 시각이고 다시 보내도 처음 값 |
 | accountRequestIds[] | array | N | 지역 토픽에서는 필수. 공통 토픽에서는 제외. 그 지자체의 계정 요청 번호 목록. 등록 응답을 받지 못한 건도 포함. 다른 지자체의 번호는 넣지 않음 |
 
-- F-ACC-26 시민 탈퇴 결과 재확인 4단계의 누락 복구는 최초 발행한 토픽마다 같은 메시지 키·`tenantId`·payload와 새 `eventId`를 쓴다. 충돌 건을 만들거나 닫지 않는다. 배정된 충돌 건의 재전송은 [API-ACC-54](#api-acc-54)에서 따로 처리한다.
+- F-ACC-26 시민 탈퇴 결과 재확인 4단계의 **자동 재전송**은 최초 발행한 토픽마다 같은 메시지 키·`tenantId`·payload와 새 `eventId`를 쓴다. 봉투의 `occurredAt`은 최초 확정 때의 값을 유지한다. 충돌 건을 만들거나 닫지 않는다.
+- 배정된 충돌 건의 **담당자 재전송**([API-ACC-54 탈퇴 확정 통지 재전송](#api-acc-54))은 공통·지역 토픽 모두 봉투의 `occurredAt`에 재전송 시각을 담는다. 자동 재전송과 마찬가지로 payload의 `confirmedAt`은 최초 확정 시각을 유지한다.
 - 공통 토픽에는 이관 정보를 넣지 않는다. 지역 integration은 지역 토픽만 읽고, 회원 번호를 받기 전이어도 계정 요청 번호로 미처리 건을 닫는다. 중복 통지는 같은 탈퇴 요청으로 한 번만 처리하고, 늦게 온 등록 응답으로 닫힌 건을 다시 열지 않는다(D-ACC-51, 공통 설계 10.4). 지역 integration은 자기 지자체의 통지만 읽을 수 있다. [지역별 발행·구독 검증](#acc-region-topics)은 integration·인프라팀과 진행한다.
 - account는 개인정보를 파기하기 전에 지역별 계정 요청 번호를 탈퇴 요청에 묶어 둔다. 연결 건과 확정 시점의 본인 일치 보류·가입 대기 건을 포함한다. 인증 전화번호와 원천에 있는 이름·생년월일 중 하나 이상을 대조해 있는 항목이 모두 일치해야 미연결 건을 포함한다. 기간 수신 여부는 따지지 않는다. 번호만 일치·불일치·정보 부족은 제외하고, 필요한 키·암호문 확인 장애 시 확정과 파기를 보류한다. 해당 원천의 중복 접수 번호도 지역별 목록에 한 번씩 담는다(D-ACC-95). 이관 기록이 없는 회원은 지역 토픽에 보내지 않는다.
 - mileage는 이 이벤트를 반영할 때 그때까지 저장한 이관분까지 소멸시킨다. account는 이관 보류를 묻지 않는다(D-ACC-45, Mileage D-MIL-36).
