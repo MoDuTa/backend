@@ -598,7 +598,7 @@ LEFT JOIN pg_index i ON i.indexrelid = c.oid
 WHERE c.oid = to_regclass('central_notification.ix_send_request_notice_stop');
 ```
 
-1. 5초 잠금 대기의 원인이 된 쓰기·장기 트랜잭션을 확인하고 원인을 먼저 해소한다. 다른 Job이나 색인 생성이 진행 중이면 기다린다. 생성 중에도 `indisvalid=false`일 수 있다.
+1. 5초 잠금 대기의 원인을 확인하고 먼저 해소한다. `send_request`에 쓰는 트랜잭션과 함께 같은 데이터베이스에서 다른 스키마의 테이블만 읽은 장기 트랜잭션도 확인한다. 동시 색인 생성은 두 번째 스캔을 마친 뒤 그 스캔 시작 전의 스냅샷을 아직 유지하는 트랜잭션을 기다린다(`pg_stat_progress_create_index.phase`가 `waiting for old snapshots`인 단계). 다른 Job이나 색인 생성이 진행 중이면 기다린다. 생성 중에도 `indisvalid=false`일 수 있다.
 2. 이 판이 이미 성공했거나 다른 실패 이력이 있거나 스크립트가 배포본과 다르면 멈춘다. 대상은 `central_notification.send_request`의 기본 옵션·기본 테이블스페이스를 쓰는 비유일 B-tree `(notice_id) WHERE notice_id IS NOT NULL`이다. 동명 객체의 소유자·종류·대상·정의가 다르거나 기존 설명이 [설계 SQL](Notification_ERD.sql)과 다르면 보존하고 담당자에게 알린다.
 3. 객체가 없으면 재시도 때 새로 만든다. 정의가 맞고 `indisvalid`·`indisready`·`indislive`가 모두 참이면 재사용하며 설명이 없을 때만 채운다. 이번 실패로 남은 동일 정의의 무효 색인만 별도 승인 후 OID·정의·상태를 다시 대조하고 트랜잭션 밖에서 `REINDEX INDEX CONCURRENTLY central_notification.ix_send_request_notice_stop`로 복구한다. 출처가 불분명하거나 복구 후 세 상태 중 하나라도 거짓이면 중단한다. 마이그레이션은 삭제나 재색인을 하지 않는다.
 4. 이 판의 실패 이력이 있으면 같은 배포본·스키마·마이그레이션 경로(`db/common`, `db/migration`)로 다른 실패나 누락, 체크섬 차이가 없는지 확인한다. 다른 불일치가 없을 때만 별도 승인 후 [Flyway repair](https://documentation.red-gate.com/flyway/reference/commands/repair)로 이력을 복구하고 해당 실패 이력만 제거됐는지 확인한다. 이 작업은 남은 색인을 정리하지 않는다.
