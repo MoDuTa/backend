@@ -170,7 +170,7 @@ class SellingPassProductsIntegrationTest {
         jdbc.sql("""
                 INSERT INTO document_version(version_id,tenant_id,document_type,change_kind,body,summary,
                   effective_at,recorded_status,change_no)
-                VALUES ('initial','001','LOCAL','INITIAL','기본','최초',now(),'ACTIVE',1)
+                VALUES ('initial','001','LOCAL','INITIAL','기본','최초',now()-interval '1 day','ACTIVE',1)
                 """).update();
         jdbc.sql("INSERT INTO operating_rule(tenant_id,version_id) VALUES ('001','initial')")
                 .update();

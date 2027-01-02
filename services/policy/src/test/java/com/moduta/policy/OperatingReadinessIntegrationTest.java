@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.policy.application.operatingquery.ReadOperatingReadiness;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.*;
@@ -49,8 +50,13 @@ class OperatingReadinessIntegrationTest {
     @Autowired
     PlatformTransactionManager transactions;
 
+    private OffsetDateTime firstEffectiveAt;
+
     @BeforeEach
     void prepare() {
+        firstEffectiveAt = jdbc.sql("SELECT now()-interval '1 day'")
+                .query(OffsetDateTime.class)
+                .single();
         jdbc.sql("""
                 INSERT INTO tenant_snapshot(tenant_id,applied_no,latest_no,is_import_open)
                 VALUES ('001',1,1,true),('002',1,1,true)
@@ -119,15 +125,15 @@ class OperatingReadinessIntegrationTest {
     @ValueSource(ints = {0, 1, 20, 21})
     @DisplayName("F-POL-10 E1 현재 버전의 판매 수를 범위 밖도 그대로 반환하고 타 지역·예약·판매 중지는 제외한다")
     void sellingCount(int count) throws Exception {
-        publish(FIRST, 1, null, count);
+        publish(FIRST, 1, null, count, firstEffectiveAt);
         jdbc.sql("INSERT INTO reservation_scope(reservation_id,tenant_id) VALUES ('r1','001')")
                 .update();
         jdbc.sql("""
                 INSERT INTO document_version(version_id,tenant_id,document_type,change_kind,body,summary,
                     effective_at,recorded_status,change_no,reservation_id)
                 VALUES (?,'001','LOCAL','GENERAL','예약','예정',now()+interval '1 day','PLANNED',2,'r1'),
-                       (?,'002','LOCAL','INITIAL','타 지역','최초',now(),'ACTIVE',1,null)
-                """).params(IMPORTED, NEXT).update();
+                       (?,'002','LOCAL','INITIAL','타 지역','최초',?,'ACTIVE',1,null)
+                """).params(IMPORTED, NEXT, firstEffectiveAt).update();
         products("001", IMPORTED, 2);
         products("002", NEXT, 3);
         check("001")
@@ -141,9 +147,9 @@ class OperatingReadinessIntegrationTest {
     @DisplayName("F-POL-10 R-POL-03 시행 시각이 같으면 변경 순서가 큰 유효 버전을 사용한다")
     void sameEffectiveTime() throws Exception {
         new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-            publish(FIRST, 1, null, 1);
-            publish(IMPORTED, 2, FIRST, 2);
-            publish(NEXT, 3, IMPORTED, 3);
+            publish(FIRST, 1, null, 1, firstEffectiveAt);
+            publish(IMPORTED, 2, FIRST, 2, firstEffectiveAt);
+            publish(NEXT, 3, IMPORTED, 3, firstEffectiveAt);
             jdbc.sql("""
                     UPDATE document_version SET cancelled_at=now(),cancel_reason='취소',recorded_status='CANCELLED'
                     WHERE tenant_id='001' AND version_id=?
@@ -158,20 +164,21 @@ class OperatingReadinessIntegrationTest {
     @Test
     @DisplayName("F-POL-10 일반 변경 뒤에도 확정 근거는 남고 새 차수 검토 중에는 이전 확정을 반환하지 않는다")
     void latestRevision() throws Exception {
-        publish(FIRST, 1, null, 1);
+        publish(FIRST, 1, null, 1, firstEffectiveAt);
         receive(2);
         new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-            publish(IMPORTED, 2, FIRST, 2);
+            var confirmedAt = firstEffectiveAt.plusHours(1);
+            publish(IMPORTED, 2, FIRST, 2, confirmedAt);
             jdbc.sql("""
                     UPDATE policy_import SET base_version_id=?,base_change_no=1,confirmed_by='admin',
-                        confirmed_at=now(),confirmed_version_id=?,reviews='[
+                        confirmed_at=?,confirmed_version_id=?,reviews='[
                             {"key":"REFUND","action":"CONFIRM","reason":"확인"},
                             {"key":"THEFT","action":"CONFIRM","reason":"확인"},
                             {"key":"LOSS","action":"CONFIRM","reason":"확인"}]'
                     WHERE tenant_id='001' AND source_revision=2
-                    """).params(FIRST, IMPORTED).update();
+                    """).params(FIRST, confirmedAt, IMPORTED).update();
         });
-        publish(NEXT, 3, IMPORTED, 3);
+        publish(NEXT, 3, IMPORTED, 3, firstEffectiveAt.plusHours(2));
         check("001")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.currentVersionId").value(NEXT))
@@ -203,9 +210,9 @@ class OperatingReadinessIntegrationTest {
     @Test
     @DisplayName("F-POL-10 변경 커밋 전후의 정책과 판매 수, 최신 차수를 한 시점으로 읽는다")
     void concurrentChange() {
-        publish(FIRST, 1, null, 1);
+        publish(FIRST, 1, null, 1, firstEffectiveAt);
         new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-            publish(NEXT, 2, FIRST, 20);
+            publish(NEXT, 2, FIRST, 20, firstEffectiveAt.plusHours(1));
             receive(3);
             var before = CompletableFuture.supplyAsync(() -> readiness.execute("001"))
                     .orTimeout(10, TimeUnit.SECONDS)
@@ -230,13 +237,13 @@ class OperatingReadinessIntegrationTest {
                 """).param(revision).update();
     }
 
-    private void publish(String version, int order, String previous, int count) {
+    private void publish(String version, int order, String previous, int count, OffsetDateTime effectiveAt) {
         jdbc.sql("""
                 INSERT INTO document_version(version_id,tenant_id,document_type,change_kind,body,summary,
                     effective_at,recorded_status,change_no,previous_version_id,registered_by)
-                VALUES (?,'001','LOCAL',?,'정책','시행',now(),'ACTIVE',?,?,'admin')
+                VALUES (?,'001','LOCAL',?,'정책','시행',?,'ACTIVE',?,?,'admin')
                 """)
-                .params(version, previous == null ? "INITIAL" : "GENERAL", order, previous)
+                .params(version, previous == null ? "INITIAL" : "GENERAL", effectiveAt, order, previous)
                 .update();
         products("001", version, count);
         jdbc.sql("""

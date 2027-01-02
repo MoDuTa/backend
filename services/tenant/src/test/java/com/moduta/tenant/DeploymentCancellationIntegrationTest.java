@@ -35,7 +35,7 @@ import tools.jackson.databind.node.ObjectNode;
 /** F-TNT-19 운영 중지·종료 예정 적용. 등록 취소의 요청·회신과 F-TNT-17 배포 결과를 따로 대조한다. */
 @SpringBootTest
 @IntegrationTest
-@Import(RedisTestConfiguration.class)
+@Import(TenantStatusRefreshTestConfiguration.class)
 class DeploymentCancellationIntegrationTest {
     private static final String REPLY = "central.infra.deployment-cancel-result";
     private static final String REQUEST = "central.tenant.deployment-cancel-requested";
