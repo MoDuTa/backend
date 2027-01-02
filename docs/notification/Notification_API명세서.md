@@ -1109,11 +1109,11 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | billing | BIL_SUCCESSION_PASS_ISSUED | 시민 18 승계 대기 이용권 발급 | `APP` | 알림함. `params.isPeriodRunning`이 true면 푸시도 | NORMAL · 24시간(안) |
 | account | ACCOUNT_SECURITY | 시민 19 계정 보안 변경 | `APP` | 알림함 + 유효 기기 푸시. `params.action`이 `PHONE_DETACHED`·`MIGRATION_LINKED`면 알림함만(안) | NORMAL · 최초 요청 후 24시간 미만 |
 | billing | BIL_PAYMENT_SUCCEEDED | 확인 중이던 결제 성공(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | NORMAL · 24시간(안) |
-| billing | BIL_PAYMENT_FAILED | 확인 중이던 결제 실패(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | NORMAL · 24시간(안) |
+| billing | BIL_PAYMENT_FAILED | 확인 중으로 안내한 뒤의 결제 실패·만료·생성 거절(D-NTF-55). `params.sourceType`은 결제 용도만 나타내므로 결제가 완료되지 않았다고 공통으로 안내한다. | `APP` | 알림함 + 조건부 푸시 | NORMAL · 24시간(안) |
 | billing | BIL_PASS_REFUND_COMPLETED | 일반 이용권 환불 완료(D-NTF-55) | `APP` | 알림함만 | NORMAL · 24시간(안) |
 | billing | BIL_PASS_REFUND_FAILED | 일반 이용권 환불 최종 거절·실패(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | NORMAL · 24시간(안) |
 | billing | BIL_MANUAL_CHECK | 청구 수동 확인(배정·재배정·해제) | `WEB_OPERATOR` | 지정 계정의 알림함 + 조건부 팝업. 해제는 새 알림 없음 | NORMAL · 24시간(안) |
-| billing | BIL_DIFF_REFUND_UNCONFIRMED | 차액 환불 확인 10회 초과 후에도 미확정. 현재 활성 담당 계정의 배정 순서(`assignSeq`)를 쓰며 `assignAction`은 null. 해제·재배정된 이전 순서의 안내는 제외 | `WEB_OPERATOR` | 지정 계정의 알림함 + 조건부 팝업 | NORMAL · 24시간(안) |
+| billing | BIL_DIFF_REFUND_UNCONFIRMED | 차액 환불 미확정(확인 10회 초과 또는 20분 경과). 청구가 환불 시도별로 한 번 요청한다. 현재 배정된 활성 담당 계정의 배정 순서(`assignSeq`)를 쓰며 `assignAction`은 null. 해제·재배정된 이전 순서의 안내는 제외 | `WEB_OPERATOR` | 지정 계정의 알림함 + 조건부 팝업 | NORMAL · 24시간(안) |
 | mileage | MIL_EARNED | 시민 16 마일리지 적립 | `APP` | 알림함만 | NORMAL · 24시간(안) |
 | mileage | MIL_ALLOCATION_FAILED | 월 배정 실패(D-NTF-45) | `WEB_ROLE`(중앙 MASTER) | 알림함만 | NORMAL · 다음 달 1일 0시(안) |
 | mileage | MIL_BUDGET_EXHAUSTED | 월 예산 소진(D-NTF-45) | `WEB_ROLE`(중앙 MASTER) | 알림함만 | NORMAL · 다음 달 1일 0시(안) |
@@ -1149,7 +1149,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 **F-NTF-03 알림 저장 및 전송의 최초 전달 근거**
 
 - (연동안) PUSH는 최초 등록의 계정·세션·등록 순서·토큰 대조값과 기기 ID(UTF-8)의 SHA-256 소문자 16진수(`destination_key`)를 남긴다. POPUP은 접속 번호와 최초 세션·계정·로그인 버전을 남긴다. 최초 전달이 가능할 때만 `PENDING`과 최초 처리 가능 시각(`next_attempt_at`)을 넣는다. 재수신으로 대상을 늘리지 않는다.
-- 뒤늦은 대여 확정, 확인 중이던 결제의 성공·실패, 일반 이용권 환불 최종 거절·실패는 별도 설정 없이 최초 저장 때 동의·등록·세션·기한을 확인해 푸시 대상을 정한다. 일반 이용권 환불 완료는 알림함에만 저장한다(D-NTF-55).
+- 뒤늦은 대여 확정, 확인 중으로 안내한 결제의 성공·실패·만료·생성 거절, 일반 이용권 환불 최종 거절·실패는 별도 설정 없이 최초 저장 때 동의·등록·세션·기한을 확인해 푸시 대상을 정한다. 일반 이용권 환불 완료는 알림함에만 저장한다(D-NTF-55).
 - `moduta.notification.intake.enable-proposed-delivery`는 기사 중지의 뒤늦은 거절과 도난 보류 재알림의 팝업에만 적용한다. 기본값은 꺼짐이며 합의 후 켜더라도 도난 보류 중앙 집계에는 팝업을 보내지 않는다.
 - ROOT는 기본 채널의 논리 키 `ROOT`로 OPS 전달만 저장한다(안). 실제 매체·수신처와 장애 전환은 7장 협의 전까지 연결하지 않는다.
 
@@ -1172,6 +1172,7 @@ F-NTF-03 알림 저장 및 전송이 ROOT 운영 채널로만 보낸다. 개인 
 | [Policy 4.5](../policy/Policy_API명세서.md#ev-com-01) | policy | `central.policy.ops-alert-requested` | POL_NOTICE_UNCONFIRMED, POL_TERMINATION_STALLED, POL_RECOVERY_IMPOSSIBLE | 공지 요청의 변경 번호(`change_id`), `termination:{지자체 번호}:{현재 적용 번호}`, `recovery:{지자체 번호}:{현재 적용 번호}` | URGENT · 24시간(안) |
 
 - 경보 종류는 11개 문서에 총 44종이다. notification은 발행자별 종류와 필수값을 확인하고 `alertType`, `businessId`, 허용된 `params` 항목만 운영 경보에 남긴다. 개인정보는 발행자가 넣지 않는다.
+- `BIL_CHECK_OVERDUE`는 미결 결제·환불 확인 10회 초과 또는 20분 경과 시 청구가 담당자 배정과 관계없이 대상 번호별로 한 번 요청한다. 20분이 지나면 `params.checkCount`가 10 이하일 수도 있다. notification은 횟수로 경보를 거르지 않으며, 담당자 안내는 별도의 [EV-BIL-03](../billing/Billing_API명세서.md#ev-bil-03)으로만 처리한다.
 - `BIL_WITHDRAWAL_CONFLICT` 재경보의 `causeId`에 붙는 시각은 담당자가 다시 보낸 [EV-ACC-04 탈퇴 확정](../account/Account_API명세서.md#ev-acc-04) 봉투의 `occurredAt`이다. notification은 billing이 보낸 `causeId` 전체로 중복을 판단한다. 같은 탈퇴 요청이라도 최초 경보와 재경보는 따로 저장하고, 같은 재경보를 다시 받으면 한 번만 저장한다.
 - account의 경보 종류별 지자체 번호는 [Account 4.10](../account/Account_API명세서.md#ev-com-01)을 따른다. [5.2의 대응 표](#52-발행자마다-다른-필드와-값의-대응)에 따라 기사 중지 미확정과 지자체 후속 처리 실패 경보는 지자체별로, 시민 탈퇴 미확정 경보는 지자체 구분 없이 중복을 판단한다.
 - Bike 4종은 `validUntil`을 `expires_at`에 그대로 기록한다. 최초 요청 시각은 `validUntil`에서 24시간을 뺀 값이다. 경보 조건 발생 시각인 `occurredAt`과 수신 시각을 기산점으로 쓰지 않는다. 모든 채널에서 발송 직전 `현재 시각 < validUntil`을 확인하며 재전송은 기한을 연장하지 않는다.
