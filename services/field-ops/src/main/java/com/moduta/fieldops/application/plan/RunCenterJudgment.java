@@ -192,6 +192,25 @@ public class RunCenterJudgment {
     private record ExcludedDriverTaskSpec(
             String stationId, TaskWorkType workType, int remainingQty, List<String> bikeNos) {}
 
+    private record ExistingPlannedTaskCandidate(
+            String taskId,
+            String nodeId,
+            TaskWorkType workType,
+            int remainingQty,
+            int priority,
+            boolean holdRule,
+            @Nullable Integer requiredQty,
+            List<String> validStationBikes) {}
+
+    private record ExistingPlannedVisitCandidate(
+            PlaceType placeType,
+            @Nullable String stationId,
+            @Nullable Coordinate location,
+            List<ExistingPlannedTaskCandidate> tasks) {}
+
+    private record ExistingDriverRouteCandidate(
+            String driverId, @Nullable TaskNode workingLockedNode, List<ExistingPlannedVisitCandidate> plannedVisits) {}
+
     private record PlanningSnapshot(
             OffsetDateTime now,
             long planVersion,
@@ -213,11 +232,11 @@ public class RunCenterJudgment {
             Map<String, List<TaskNode>> tailNodesByDriver,
             Map<String, String> workingStationByDriver,
             Map<String, Set<String>> workingNodeIdsByDriver,
+            Set<String> manualWorkingLockedNodeIds,
             Map<String, List<String>> bikeNosByNodeId,
             Map<String, Integer> priorityByNodeId,
             Map<String, List<ExcludedDriverTaskSpec>> uncoveredHeadTasksByDriver,
-            List<DriverRoute> preservedExistingDriverRoutes,
-            Map<String, List<String>> preservedBikeNosByNodeId,
+            List<ExistingDriverRouteCandidate> existingRouteCandidates,
             Map<StationWorkKey, Integer> nonRoutePreservedAssignedByKey,
             Map<StationWorkKey, Integer> totalDemandByKey,
             Map<StationWorkKey, Integer> demandPriorityByKey) {}
@@ -342,16 +361,19 @@ public class RunCenterJudgment {
         List<DroppedTask> droppedToCommit = allDropped;
 
         // PARTIAL 계산에서 기존에 배정돼 있고 아직 필요한 유효 작업이 미배정으로 밀려나면
-        // 기존 유효 노선(RoutePlanGuard 검증·ETA 재계산·취소·축소 반영)을 유지하고 늘어난 필요량만 미배정으로 둔다(F-FOP-09 0.5).
+        // 제외 기사의 보존량을 먼저 반영한 뒤 정상 기사의 기존 유효 노선(RoutePlanGuard 검증·ETA 재계산·취소·축소 반영)을 유지한다(F-FOP-09 0.5).
         if (solveMode == SolveMode.PARTIAL
-                && !snapshot.preservedExistingDriverRoutes().isEmpty()) {
+                && !snapshot.existingRouteCandidates().isEmpty()) {
+            Map<String, List<String>> preservedBikesByNodeId = new HashMap<>(snapshot.bikeNosByNodeId());
+            List<DriverRoute> preservedDriverRoutes = buildPreservedDriverRoutesAfterFilter(
+                    snapshot, preFilter.feasibleDrivers(), preFilter.excludedDrivers(), preservedBikesByNodeId);
             PostValidationResult validatedPreserved = RoutePlanGuard.validateAndMergeRoutes(
                     preFilter.feasibleDrivers(),
-                    snapshot.preservedExistingDriverRoutes(),
+                    preservedDriverRoutes,
                     Map.of(),
                     snapshot.workingStationByDriver(),
                     snapshot.workingNodeIdsByDriver(),
-                    snapshot.preservedBikeNosByNodeId(),
+                    preservedBikesByNodeId,
                     centerLocation,
                     snapshot.now(),
                     routingParams);
@@ -788,26 +810,27 @@ public class RunCenterJudgment {
             targetByStation.put(t.stationId(), t);
         }
 
-        // 사본 기준 시각(stock_as_of) 이후 확정된 정상 배치·수거 스캔(점검 자전거 제외)을 단일 SQL로 합산해
-        // 동일 스냅샷에서 보정 재고를 읽고 RECALC 중복 배정을 방지한다.
+        // 사본 기준 시각(stock_as_of) 이후 확정된 정상 배치·수거 스캔(점검 자전거 제외)을 LEFT JOIN 단일 SQL로 집계해
+        // 동일 스냅샷을 보장하고 대여소별 반복 스캔 조회를 피한다.
         Map<String, Integer> availableByStation = new HashMap<>();
         jdbc.sql("""
                 select ss.station_id,
                        greatest(
                            0,
                            ss.available_count + coalesce(
-                               (select sum(case when s.scan_type in ('NORMAL_DEPLOY', 'FIRST_DOCK') then 1
-                                                when s.scan_type = 'NORMAL_COLLECT' and not s.is_inspection then -1
-                                                else 0 end)
-                                  from scan s
-                                 where s.station_id = ss.station_id
-                                   and s.status = 'CONFIRMED'
-                                   and s.settled_at > ss.stock_as_of
-                                   and s.scan_type in ('NORMAL_DEPLOY', 'FIRST_DOCK', 'NORMAL_COLLECT')),
+                               sum(case when s.scan_type in ('NORMAL_DEPLOY', 'FIRST_DOCK') then 1
+                                        when s.scan_type = 'NORMAL_COLLECT' and not s.is_inspection then -1
+                                        else 0 end),
                                0)) as effective_available
                   from station_status ss
                   join station_copy sc on sc.station_id = ss.station_id
+                  left join scan s
+                    on s.station_id = ss.station_id
+                   and s.status = 'CONFIRMED'
+                   and s.settled_at > ss.stock_as_of
+                   and s.scan_type in ('NORMAL_DEPLOY', 'FIRST_DOCK', 'NORMAL_COLLECT')
                  where sc.center_id = :centerId
+                 group by ss.station_id, ss.available_count
                 """).param("centerId", centerId).query(rs -> {
             availableByStation.put(rs.getString("station_id"), rs.getInt("effective_available"));
         });
@@ -1064,8 +1087,10 @@ public class RunCenterJudgment {
         Map<String, List<TaskNode>> tailNodesByDriver = new HashMap<>();
         Map<String, String> workingStationByDriver = new HashMap<>();
         Map<String, Set<String>> workingNodeIdsByDriver = new HashMap<>();
+        Set<String> manualWorkingLockedNodeIds = new HashSet<>();
         Map<StationWorkKey, Integer> coveredNormalQty = new HashMap<>();
         Map<StationWorkKey, Integer> coveredAutoNormalQty = new HashMap<>();
+        Map<StationWorkKey, Integer> manualNormalQty = new HashMap<>();
         Set<String> coveredBrokenBikes = new HashSet<>();
         Set<String> coveredTaskIds = new HashSet<>();
         Map<String, List<ExcludedDriverTaskSpec>> uncoveredHeadTasksByDriver = new HashMap<>();
@@ -1092,6 +1117,8 @@ public class RunCenterJudgment {
                     nonRoutePreservedAssignedByKey.merge(swKey, rem, Integer::sum);
                     if ("AUTO".equals(t.origin())) {
                         coveredAutoNormalQty.merge(swKey, rem, Integer::sum);
+                    } else {
+                        manualNormalQty.merge(swKey, rem, Integer::sum);
                     }
                 } else if (wt == TaskWorkType.BROKEN_RECOVER) {
                     List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
@@ -1170,6 +1197,9 @@ public class RunCenterJudgment {
                         ownNodeIds.add(nodeId);
                         lockedNodeId = nodeId;
                         workingLockedNodeCount = 1;
+                        if ("MANUAL".equals(v.origin()) || "MANUAL".equals(t.origin())) {
+                            manualWorkingLockedNodeIds.add(nodeId);
+                        }
                         if (wt == TaskWorkType.BROKEN_RECOVER) {
                             List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
                             bikeNosByNodeId.put(nodeId, bikes);
@@ -1245,6 +1275,18 @@ public class RunCenterJudgment {
                                 continue;
                             }
                         }
+                        List<String> validLockedBikes = List.of();
+                        if (wt == TaskWorkType.BROKEN_RECOVER) {
+                            Set<String> stationRecoverySet = new HashSet<>(
+                                    recoveryBikesByStation.getOrDefault(firstStation.stationId(), List.of()));
+                            validLockedBikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of()).stream()
+                                    .filter(stationRecoverySet::contains)
+                                    .toList();
+                            if (validLockedBikes.isEmpty()) {
+                                continue;
+                            }
+                            lockedQty = validLockedBikes.size();
+                        }
                         String nodeId = "L:" + t.taskId();
                         TaskNode node = TaskNode.of(
                                 nodeId,
@@ -1265,9 +1307,8 @@ public class RunCenterJudgment {
                                 coveredAutoNormalQty.merge(swKey, lockedQty, Integer::sum);
                             }
                         } else if (wt == TaskWorkType.BROKEN_RECOVER) {
-                            List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
-                            bikeNosByNodeId.put(nodeId, bikes);
-                            coveredBrokenBikes.addAll(bikes);
+                            bikeNosByNodeId.put(nodeId, validLockedBikes);
+                            coveredBrokenBikes.addAll(validLockedBikes);
                         }
                         break;
                     }
@@ -1335,6 +1376,18 @@ public class RunCenterJudgment {
                                 continue;
                             }
                         }
+                        List<String> validTailBikes = List.of();
+                        if (wt == TaskWorkType.BROKEN_RECOVER) {
+                            Set<String> stationRecoverySet =
+                                    new HashSet<>(recoveryBikesByStation.getOrDefault(st.stationId(), List.of()));
+                            validTailBikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of()).stream()
+                                    .filter(stationRecoverySet::contains)
+                                    .toList();
+                            if (validTailBikes.isEmpty()) {
+                                continue;
+                            }
+                            tailQty = validTailBikes.size();
+                        }
                         String nodeId = "T:" + t.taskId();
                         TaskNode node = TaskNode.of(nodeId, st.stationId(), loc, wt, tailQty, t.priority(), true);
                         tailNodes.add(node);
@@ -1347,9 +1400,8 @@ public class RunCenterJudgment {
                                 coveredAutoNormalQty.merge(swKey, tailQty, Integer::sum);
                             }
                         } else if (wt == TaskWorkType.BROKEN_RECOVER) {
-                            List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
-                            bikeNosByNodeId.put(nodeId, bikes);
-                            coveredBrokenBikes.addAll(bikes);
+                            bikeNosByNodeId.put(nodeId, validTailBikes);
+                            coveredBrokenBikes.addAll(validTailBikes);
                         }
                     }
                 }
@@ -1513,7 +1565,8 @@ public class RunCenterJudgment {
             if (judgment == null || judgment.appliedRule() == AppliedRule.HOLD) {
                 for (TaskWorkType wt : List.of(TaskWorkType.NORMAL_DEPLOY, TaskWorkType.NORMAL_COLLECT)) {
                     StationWorkKey key = new StationWorkKey(station.stationId(), wt);
-                    int qty = holdPreservedNormalQty.getOrDefault(key, 0);
+                    // HOLD 수요와 preservedAssigned 범위를 일치시키기 위해 AUTO + MANUAL 보존 수량을 합산한다.
+                    int qty = holdPreservedNormalQty.getOrDefault(key, 0) + manualNormalQty.getOrDefault(key, 0);
                     if (qty > 0) {
                         totalDemandByKey.put(key, qty);
                         demandPriorityByKey.put(
@@ -1538,8 +1591,7 @@ public class RunCenterJudgment {
             }
         }
 
-        List<DriverRoute> preservedExistingDriverRoutes = List.of();
-        Map<String, List<String>> preservedBikeNosByNodeId = new HashMap<>(bikeNosByNodeId);
+        List<ExistingDriverRouteCandidate> existingRouteCandidates = List.of();
         if (solveMode == SolveMode.PARTIAL) {
             Map<String, TaskNode> taskNodeById = new HashMap<>(taskNodes.size());
             for (TaskNode tn : taskNodes) {
@@ -1549,70 +1601,39 @@ public class RunCenterJudgment {
             for (DriverState ds : drivers) {
                 driverStateById.put(ds.driverId(), ds);
             }
-            Map<StationWorkKey, Integer> existingAssigned = new HashMap<>(nonRoutePreservedAssignedByKey);
-            for (OpenVisitRow v : openVisits) {
-                if ("WORKING".equals(v.status()) && "STATION".equals(v.placeType()) && v.stationId() != null) {
-                    for (OpenTaskRow t : tasksByVisit.getOrDefault(v.visitId(), List.of())) {
-                        if ("MANUAL".equals(v.origin()) || "MANUAL".equals(t.origin())) {
-                            continue;
-                        }
-                        int rem = Math.max(0, t.assignedQty() - t.doneQty());
-                        if (rem <= 0) {
-                            continue;
-                        }
-                        TaskWorkType wt = TaskWorkType.valueOf(t.workType());
-                        if (wt != TaskWorkType.CENTER_UNLOAD) {
-                            String wNodeId = "W:" + t.taskId();
-                            if (workingNodeIdsByDriver
-                                    .getOrDefault(v.driverId(), Set.of())
-                                    .contains(wNodeId)) {
-                                existingAssigned.merge(new StationWorkKey(v.stationId(), wt), rem, Integer::sum);
-                            }
-                        }
-                    }
-                }
-            }
-            Set<String> validRecoveryBikes = new HashSet<>();
-            for (List<String> bikes : recoveryBikesByStation.values()) {
-                validRecoveryBikes.addAll(bikes);
-            }
-            List<DriverRoute> fallbackDriverRoutes = new ArrayList<>(driverRows.size());
+            List<ExistingDriverRouteCandidate> candidates = new ArrayList<>(driverRows.size());
             for (ActiveDriverRow dr : driverRows) {
                 DriverState ds = driverStateById.get(dr.driverId());
                 String driverLockedId = ds != null ? ds.lockedNodeId() : null;
+                TaskNode workingLockedNode = driverLockedId != null && driverLockedId.startsWith("W:")
+                        ? taskNodeById.get(driverLockedId)
+                        : null;
                 Set<String> cooldowns = cooldownsByDriver.getOrDefault(dr.driverId(), Set.of());
-                List<TaskNode> selectedNodes = new ArrayList<>();
-                List<PlannedVisit> plannedVisits = new ArrayList<>();
-
-                // WORKING 잠금 노드가 있으면 선두에 포함해 RoutePlanGuard가 적재·소요시간·ETA를 연속 계산하도록 한다.
-                if (driverLockedId != null && driverLockedId.startsWith("W:")) {
-                    TaskNode wNode = taskNodeById.get(driverLockedId);
-                    if (wNode != null) {
-                        selectedNodes.add(wNode);
-                        plannedVisits.add(new PlannedVisit(
-                                PlaceType.STATION,
-                                wNode.stationId(),
-                                now,
-                                List.of(new PlannedTask(
-                                        wNode.nodeId(), wNode.workType(), wNode.quantity(), wNode.priority()))));
-                    }
-                }
-
                 List<OpenVisitRow> dPlannedAuto = visitsByDriver.getOrDefault(dr.driverId(), List.of()).stream()
                         .filter(v -> "PLANNED".equals(v.status()) && "AUTO".equals(v.origin()))
                         .sorted(Comparator.comparingInt(OpenVisitRow::visitSeq))
                         .toList();
+                List<ExistingPlannedVisitCandidate> visitCandidates = new ArrayList<>();
                 for (OpenVisitRow pv : dPlannedAuto) {
                     if ("CENTER".equals(pv.placeType())) {
-                        List<PlannedTask> centerTasks = new ArrayList<>();
+                        List<ExistingPlannedTaskCandidate> centerTasks = new ArrayList<>();
                         for (OpenTaskRow t : tasksByVisit.getOrDefault(pv.visitId(), List.of())) {
                             int rem = Math.max(0, t.assignedQty() - t.doneQty());
                             if (rem > 0 && "CENTER_UNLOAD".equals(t.workType())) {
-                                centerTasks.add(new PlannedTask(null, TaskWorkType.CENTER_UNLOAD, rem, t.priority()));
+                                centerTasks.add(new ExistingPlannedTaskCandidate(
+                                        t.taskId(),
+                                        "C:" + t.taskId(),
+                                        TaskWorkType.CENTER_UNLOAD,
+                                        rem,
+                                        t.priority(),
+                                        false,
+                                        null,
+                                        List.of()));
                             }
                         }
                         if (!centerTasks.isEmpty()) {
-                            plannedVisits.add(new PlannedVisit(PlaceType.CENTER, null, now, centerTasks));
+                            visitCandidates.add(
+                                    new ExistingPlannedVisitCandidate(PlaceType.CENTER, null, null, centerTasks));
                         }
                         continue;
                     }
@@ -1628,7 +1649,9 @@ public class RunCenterJudgment {
                     }
                     Coordinate loc = new Coordinate(st.latitude(), st.longitude());
                     StockJudgmentResult stJudgment = judgmentByStation.get(pv.stationId());
-                    List<PlannedTask> visitTasks = new ArrayList<>();
+                    Set<String> stationRecoverySet =
+                            new HashSet<>(recoveryBikesByStation.getOrDefault(pv.stationId(), List.of()));
+                    List<ExistingPlannedTaskCandidate> taskCandidates = new ArrayList<>();
                     for (OpenTaskRow t : tasksByVisit.getOrDefault(pv.visitId(), List.of())) {
                         if (!"AUTO".equals(t.origin())) {
                             continue;
@@ -1651,45 +1674,42 @@ public class RunCenterJudgment {
                                 && stJudgment.cancelUnstartedCollect()) {
                             continue;
                         }
-                        StationWorkKey key = new StationWorkKey(pv.stationId(), wt);
                         String lockCandidate = "L:" + t.taskId();
                         String nodeId = lockCandidate.equals(driverLockedId) ? lockCandidate : "P:" + t.taskId();
                         if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
-                            int keepQty = rem;
-                            if (stJudgment != null && stJudgment.appliedRule() != AppliedRule.HOLD) {
-                                int allowed =
-                                        Math.max(0, stJudgment.requiredQty() - existingAssigned.getOrDefault(key, 0));
-                                keepQty = Math.min(rem, allowed);
-                            }
-                            if (keepQty <= 0) {
-                                continue;
-                            }
-                            selectedNodes.add(
-                                    TaskNode.of(nodeId, pv.stationId(), loc, wt, keepQty, t.priority(), true));
-                            visitTasks.add(new PlannedTask(nodeId, wt, keepQty, t.priority()));
-                            existingAssigned.merge(key, keepQty, Integer::sum);
+                            boolean isHold = stJudgment == null || stJudgment.appliedRule() == AppliedRule.HOLD;
+                            Integer reqQty = stJudgment != null && stJudgment.appliedRule() != AppliedRule.HOLD
+                                    ? stJudgment.requiredQty()
+                                    : null;
+                            taskCandidates.add(new ExistingPlannedTaskCandidate(
+                                    t.taskId(), nodeId, wt, rem, t.priority(), isHold, reqQty, List.of()));
                         } else if (wt == TaskWorkType.BROKEN_RECOVER) {
-                            List<String> stillValidBikes =
+                            // 현재 이 대여소(pv.stationId)에 실제로 남아 있는 회수 자전거만 유지한다.
+                            List<String> stillAtStation =
                                     pendingBikesByTaskId.getOrDefault(t.taskId(), List.of()).stream()
-                                            .filter(validRecoveryBikes::contains)
+                                            .filter(stationRecoverySet::contains)
                                             .toList();
-                            if (stillValidBikes.isEmpty()) {
-                                continue;
+                            if (!stillAtStation.isEmpty()) {
+                                taskCandidates.add(new ExistingPlannedTaskCandidate(
+                                        t.taskId(),
+                                        nodeId,
+                                        wt,
+                                        stillAtStation.size(),
+                                        t.priority(),
+                                        false,
+                                        null,
+                                        stillAtStation));
                             }
-                            selectedNodes.add(TaskNode.of(
-                                    nodeId, pv.stationId(), loc, wt, stillValidBikes.size(), t.priority(), true));
-                            preservedBikeNosByNodeId.put(nodeId, stillValidBikes);
-                            visitTasks.add(new PlannedTask(nodeId, wt, stillValidBikes.size(), t.priority()));
-                            existingAssigned.merge(key, stillValidBikes.size(), Integer::sum);
                         }
                     }
-                    if (!visitTasks.isEmpty()) {
-                        plannedVisits.add(new PlannedVisit(PlaceType.STATION, pv.stationId(), now, visitTasks));
+                    if (!taskCandidates.isEmpty()) {
+                        visitCandidates.add(new ExistingPlannedVisitCandidate(
+                                PlaceType.STATION, pv.stationId(), loc, taskCandidates));
                     }
                 }
-                fallbackDriverRoutes.add(new DriverRoute(dr.driverId(), selectedNodes, plannedVisits, 0L, 0L));
+                candidates.add(new ExistingDriverRouteCandidate(dr.driverId(), workingLockedNode, visitCandidates));
             }
-            preservedExistingDriverRoutes = List.copyOf(fallbackDriverRoutes);
+            existingRouteCandidates = List.copyOf(candidates);
         }
 
         return new PlanningSnapshot(
@@ -1713,11 +1733,11 @@ public class RunCenterJudgment {
                 tailNodesByDriver,
                 workingStationByDriver,
                 workingNodeIdsByDriver,
+                Set.copyOf(manualWorkingLockedNodeIds),
                 bikeNosByNodeId,
                 priorityByNodeId,
                 uncoveredHeadTasksByDriver,
-                preservedExistingDriverRoutes,
-                Map.copyOf(preservedBikeNosByNodeId),
+                existingRouteCandidates,
                 Map.copyOf(nonRoutePreservedAssignedByKey),
                 Map.copyOf(totalDemandByKey),
                 Map.copyOf(demandPriorityByKey));
@@ -1805,6 +1825,125 @@ public class RunCenterJudgment {
         }
     }
 
+    private static List<DriverRoute> buildPreservedDriverRoutesAfterFilter(
+            PlanningSnapshot snapshot,
+            List<DriverState> feasibleDrivers,
+            List<RoutePlanGuard.ExcludedDriver> excludedDrivers,
+            Map<String, List<String>> preservedBikesByNodeId) {
+        Map<String, TaskNode> taskById = new HashMap<>(snapshot.tasks().size());
+        for (TaskNode tn : snapshot.tasks()) {
+            taskById.put(tn.nodeId(), tn);
+        }
+        Set<String> feasibleIds = new HashSet<>(feasibleDrivers.size());
+        for (DriverState d : feasibleDrivers) {
+            feasibleIds.add(d.driverId());
+        }
+
+        // 1) MANUAL·비잠금 WORKING + 제외 기사의 실제 보존 배정량 + 정상 기사의 WORKING AUTO 잠금량을 먼저 고정 반영
+        Map<StationWorkKey, Integer> allocated = new HashMap<>(snapshot.nonRoutePreservedAssignedByKey());
+        for (RoutePlanGuard.ExcludedDriver ex : excludedDrivers) {
+            String driverId = ex.driver().driverId();
+            String lockedId = ex.driver().lockedNodeId();
+            if (lockedId != null && !snapshot.manualWorkingLockedNodeIds().contains(lockedId)) {
+                TaskNode locked = taskById.get(lockedId);
+                if (locked != null) {
+                    allocated.merge(
+                            new StationWorkKey(locked.stationId(), locked.workType()), locked.quantity(), Integer::sum);
+                }
+            }
+            for (ExcludedDriverTaskSpec spec :
+                    snapshot.uncoveredHeadTasksByDriver().getOrDefault(driverId, List.of())) {
+                allocated.merge(
+                        new StationWorkKey(spec.stationId(), spec.workType()), spec.remainingQty(), Integer::sum);
+            }
+            for (TaskNode tn : snapshot.tailNodesByDriver().getOrDefault(driverId, List.of())) {
+                allocated.merge(new StationWorkKey(tn.stationId(), tn.workType()), tn.quantity(), Integer::sum);
+            }
+        }
+        for (ExistingDriverRouteCandidate cand : snapshot.existingRouteCandidates()) {
+            if (!feasibleIds.contains(cand.driverId())) {
+                continue;
+            }
+            TaskNode wNode = cand.workingLockedNode();
+            if (wNode != null && !snapshot.manualWorkingLockedNodeIds().contains(wNode.nodeId())) {
+                allocated.merge(
+                        new StationWorkKey(wNode.stationId(), wNode.workType()), wNode.quantity(), Integer::sum);
+            }
+        }
+
+        // 2) 남은 필요량만 정상 기사의 기존 PLANNED AUTO 노선에 배분
+        OffsetDateTime now = snapshot.now();
+        List<DriverRoute> routes = new ArrayList<>(feasibleDrivers.size());
+        for (ExistingDriverRouteCandidate cand : snapshot.existingRouteCandidates()) {
+            if (!feasibleIds.contains(cand.driverId())) {
+                continue;
+            }
+            List<TaskNode> selectedNodes = new ArrayList<>();
+            List<PlannedVisit> plannedVisits = new ArrayList<>();
+            TaskNode wNode = cand.workingLockedNode();
+            if (wNode != null) {
+                selectedNodes.add(wNode);
+                plannedVisits.add(new PlannedVisit(
+                        PlaceType.STATION,
+                        wNode.stationId(),
+                        now,
+                        List.of(new PlannedTask(
+                                wNode.nodeId(), wNode.workType(), wNode.quantity(), wNode.priority()))));
+            }
+            for (ExistingPlannedVisitCandidate vc : cand.plannedVisits()) {
+                if (vc.placeType() == PlaceType.CENTER) {
+                    List<PlannedTask> centerTasks = vc.tasks().stream()
+                            .map(t -> new PlannedTask(null, t.workType(), t.remainingQty(), t.priority()))
+                            .toList();
+                    if (!centerTasks.isEmpty()) {
+                        plannedVisits.add(new PlannedVisit(PlaceType.CENTER, null, now, centerTasks));
+                    }
+                    continue;
+                }
+                if (vc.stationId() == null || vc.location() == null) {
+                    continue;
+                }
+                List<PlannedTask> visitTasks = new ArrayList<>();
+                for (ExistingPlannedTaskCandidate tc : vc.tasks()) {
+                    StationWorkKey key = new StationWorkKey(vc.stationId(), tc.workType());
+                    if (tc.workType() == TaskWorkType.NORMAL_DEPLOY || tc.workType() == TaskWorkType.NORMAL_COLLECT) {
+                        int keepQty = tc.remainingQty();
+                        if (!tc.holdRule() && tc.requiredQty() != null) {
+                            int allowed = Math.max(0, tc.requiredQty() - allocated.getOrDefault(key, 0));
+                            keepQty = Math.min(tc.remainingQty(), allowed);
+                        }
+                        if (keepQty <= 0) {
+                            continue;
+                        }
+                        selectedNodes.add(TaskNode.of(
+                                tc.nodeId(),
+                                vc.stationId(),
+                                vc.location(),
+                                tc.workType(),
+                                keepQty,
+                                tc.priority(),
+                                true));
+                        visitTasks.add(new PlannedTask(tc.nodeId(), tc.workType(), keepQty, tc.priority()));
+                        allocated.merge(key, keepQty, Integer::sum);
+                    } else if (tc.workType() == TaskWorkType.BROKEN_RECOVER
+                            && !tc.validStationBikes().isEmpty()) {
+                        int qty = tc.validStationBikes().size();
+                        selectedNodes.add(TaskNode.of(
+                                tc.nodeId(), vc.stationId(), vc.location(), tc.workType(), qty, tc.priority(), true));
+                        preservedBikesByNodeId.put(tc.nodeId(), tc.validStationBikes());
+                        visitTasks.add(new PlannedTask(tc.nodeId(), tc.workType(), qty, tc.priority()));
+                        allocated.merge(key, qty, Integer::sum);
+                    }
+                }
+                if (!visitTasks.isEmpty()) {
+                    plannedVisits.add(new PlannedVisit(PlaceType.STATION, vc.stationId(), now, visitTasks));
+                }
+            }
+            routes.add(new DriverRoute(cand.driverId(), selectedNodes, plannedVisits, 0L, 0L));
+        }
+        return routes;
+    }
+
     private static Map<StationWorkKey, Integer> computeNewAssignedQuantities(
             List<ValidatedDriverRoute> newRoutes,
             PlanningSnapshot snapshot,
@@ -1816,7 +1955,9 @@ public class RunCenterJudgment {
                     continue;
                 }
                 for (ValidatedTask t : v.tasks()) {
-                    if (t.workType() != TaskWorkType.CENTER_UNLOAD) {
+                    if (t.workType() != TaskWorkType.CENTER_UNLOAD
+                            && (t.nodeId() == null
+                                    || !snapshot.manualWorkingLockedNodeIds().contains(t.nodeId()))) {
                         assigned.merge(new StationWorkKey(v.stationId(), t.workType()), t.quantity(), Integer::sum);
                     }
                 }
@@ -1829,7 +1970,7 @@ public class RunCenterJudgment {
         for (RoutePlanGuard.ExcludedDriver ex : excludedDrivers) {
             String driverId = ex.driver().driverId();
             String lockedId = ex.driver().lockedNodeId();
-            if (lockedId != null) {
+            if (lockedId != null && !snapshot.manualWorkingLockedNodeIds().contains(lockedId)) {
                 TaskNode locked = taskById.get(lockedId);
                 if (locked != null) {
                     assigned.merge(

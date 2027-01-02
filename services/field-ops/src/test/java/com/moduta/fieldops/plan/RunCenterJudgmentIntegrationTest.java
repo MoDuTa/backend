@@ -196,7 +196,7 @@ class RunCenterJudgmentIntegrationTest {
     void holdsWhenDepartureTimeIsMissing() {
         OffsetDateTime now = dbTime.now().atOffset(KST);
         // relocation_departure_time 미삽입
-        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now));
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialRoundBase(now)));
 
         assertThat(result.outcome()).isEqualTo(JudgmentOutcome.DEPARTURE_TIME_MISSING);
         assertThat(result.roundResult()).isEqualTo("HOLD");
@@ -442,7 +442,7 @@ class RunCenterJudgmentIntegrationTest {
                 values ('t-ex-p', :c, :st2, 'NORMAL_COLLECT', 'v-ex-p', 'OPEN', 6, 0, 3, 'AI_TARGET', 'AUTO', 0)
                 """).param("c", CENTER_A).param("st2", S2).update();
 
-        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now));
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialRoundBase(now)));
         assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
 
         // DRIVER_2에게 S2 수거가 중복 배정되지 않아야 함(총 OPEN 수거 수량 = 6대)
@@ -523,8 +523,9 @@ class RunCenterJudgmentIntegrationTest {
         }
 
         // 두 번 연속 PARTIAL 판단에도 예정 4곳 모두 유지되고 미배정 0대
-        var run1 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(10)));
-        var run2 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(20)));
+        OffsetDateTime partialBase = partialRoundBase(now);
+        var run1 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialBase));
+        var run2 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialBase.plusMinutes(10)));
         assertThat(run1.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         assertThat(run2.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         assertThat(run2.unassignedQty()).isZero();
@@ -617,7 +618,7 @@ class RunCenterJudgmentIntegrationTest {
                 .param("st3", s3)
                 .update();
 
-        var runB = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(30)));
+        var runB = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialBase.plusMinutes(20)));
         assertThat(runB.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         assertThat(runB.unassignedQty()).isZero();
         assertThat(jdbc.sql("select assigned_qty from visit_task where station_id = ? and status = 'OPEN'")
@@ -707,7 +708,7 @@ class RunCenterJudgmentIntegrationTest {
                 values ('tp-next', :c, :st2, 'NORMAL_DEPLOY', 'vp-next', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
                 """).param("c", CENTER_A).param("st2", S2).update();
 
-        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now));
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialRoundBase(now)));
         assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         // S2 배치 5대 방문이 취소되지 않고 PLANNED로 유지됨
         assertThat(jdbc.sql("select status from visit where driver_id = ? and station_id = ? and status = 'PLANNED'")
@@ -818,8 +819,9 @@ class RunCenterJudgmentIntegrationTest {
                 .param("st4", s4)
                 .update();
 
-        var c1Run1 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(10)));
-        var c1Run2 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(20)));
+        OffsetDateTime partialBase = partialRoundBase(now);
+        var c1Run1 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialBase));
+        var c1Run2 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialBase.plusMinutes(10)));
         assertThat(c1Run1.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         assertThat(c1Run2.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         assertThat(c1Run2.unassignedQty()).isZero();
@@ -887,7 +889,7 @@ class RunCenterJudgmentIntegrationTest {
                 .param("st3", s3)
                 .update();
 
-        var c2 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(30)));
+        var c2 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialBase.plusMinutes(20)));
         assertThat(c2.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         assertThat(c2.unassignedQty()).isZero();
         assertThat(jdbc.sql(
@@ -948,7 +950,7 @@ class RunCenterJudgmentIntegrationTest {
                 .param("st3", s3)
                 .update();
 
-        var c3 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(40)));
+        var c3 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialBase.plusMinutes(30)));
         assertThat(c3.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         assertThat(jdbc.sql(
                                 "select count(*) from visit where driver_id = ? and status = 'PLANNED' and place_type = 'STATION'")
@@ -1024,7 +1026,7 @@ class RunCenterJudgmentIntegrationTest {
                        ('tc-2', :c, :st2, 'NORMAL_DEPLOY', 'vc-2', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
                 """).param("c", CENTER_A).param("st1", S1).param("st2", S2).update();
 
-        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(10)));
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialRoundBase(now)));
         assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         // S1 수거 방문·작업은 CANCELED
         assertThat(jdbc.sql("select status from visit where visit_id = 'vc-1'")
@@ -1083,7 +1085,7 @@ class RunCenterJudgmentIntegrationTest {
                 values ('tew-1', :c, :st1, 'NORMAL_DEPLOY', 'vew-1', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
                 """).param("c", CENTER_A).param("st1", S1).update();
 
-        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(10)));
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialRoundBase(now)));
         assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
         assertThat(result.unassignedQty()).isZero();
         assertThat(jdbc.sql("""
@@ -1096,6 +1098,180 @@ class RunCenterJudgmentIntegrationTest {
                    and vt.status = 'OPEN'
                 """).params(driver2, S2).query(Integer.class).single())
                 .isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName(
+            "F-FOP-09 PARTIAL 제외 기사 우선 반영: 정상 기사와 제외 기사가 같은 대여소(S3) 수거 5대씩 보유 중 필요량이 5대로 줄면 정상 기사 배정이 취소돼 총 5대만 유지된다")
+    void partialDeductsExcludedDriverBeforePreservingFeasibleDriverRoute() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        insertDepartureTime(LocalTime.of(9, 0));
+        insertValidPlanAndTargets("plan-excl-shrink", 10L, now);
+
+        // S3는 센터에서 500m 밖(도착 임박 보호 대상 아님)에 배치
+        String s3 = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632003";
+        insertStation(s3, 37.5800, 126.9900, 20);
+        jdbc.sql("""
+                insert into station_stock_basis(center_id, ai_plan_id, station_id, min_qty, target_qty, max_qty, is_policy_applied, recommended_qty)
+                values (:c, 'plan-excl-shrink', :s3, 3, 8, 14, true, 5)
+                """).param("c", CENTER_A).param("s3", s3).update();
+        jdbc.sql("""
+                insert into truck_target(station_id, center_id, ai_plan_id, policy_seq, policy_id, direction, target_stock, valid_from, valid_until, source)
+                values (:s3, :c, 'plan-excl-shrink', 10, 'pol-1', 'COLLECT', 10, :vf, :vu, 'PLAN')
+                """)
+                .param("s3", s3)
+                .param("c", CENTER_A)
+                .param("vf", now.minusMinutes(5), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("vu", now.plusMinutes(10), Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+
+        String driver2 = "drv-j-002";
+        String session2 = "sess-j-002";
+        insertDriver(driver2, session2, 4, 1, now);
+        jdbc.sql("update driver set normal_load = 0, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+
+        // S1: 배치 5대(DRIVER_2가 normal=4로 WORKING -> 사전 필터 제외)
+        // S3: 최신 수거 필요량 5대(재고 15, 목표 10) -> DRIVER_1과 제외된 DRIVER_2가 각 5대 보유 중
+        jdbc.sql("""
+                insert into station_status(station_id, available_count, stock_as_of)
+                values (:s1, 1, :now), (:s3, 15, :now)
+                """)
+                .param("s1", S1)
+                .param("s3", s3)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        // DRIVER_1: S3 수거 5대 PLANNED
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('ves-d1', :d1, :s1, :c, 'STATION', :st3, 1, 'PLANNED', 'AUTO', false, :now, 0)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st3", s3)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tes-d1', :c, :st3, 'NORMAL_COLLECT', 'ves-d1', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """).param("c", CENTER_A).param("st3", s3).update();
+        // DRIVER_2: S1 배치 5대 WORKING(제외) + S3 수거 5대 PLANNED(보존)
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version, started_at)
+                values ('ves-d2-w', :d2, :s2, :c, 'STATION', :st1, 1, 'WORKING', 'AUTO', true, :now, 0, :now)
+                """)
+                .param("d2", driver2)
+                .param("s2", session2)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tes-d2-w', :c, :st1, 'NORMAL_DEPLOY', 'ves-d2-w', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """).param("c", CENTER_A).param("st1", S1).update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('ves-d2-p', :d2, :s2, :c, 'STATION', :st3, 2, 'PLANNED', 'AUTO', false, :now, 0)
+                """)
+                .param("d2", driver2)
+                .param("s2", session2)
+                .param("c", CENTER_A)
+                .param("st3", s3)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tes-d2-p', :c, :st3, 'NORMAL_COLLECT', 'ves-d2-p', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """).param("c", CENTER_A).param("st3", s3).update();
+
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialRoundBase(now)));
+        assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        // DRIVER_1의 S3 수거는 취소되고 제외된 DRIVER_2의 5대만 남아 총 5대 유지
+        assertThat(jdbc.sql("select status from visit_task where task_id = 'tes-d1'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
+        assertThat(jdbc.sql(
+                                "select coalesce(sum(assigned_qty - done_qty), 0) from visit_task where station_id = ? and work_type = 'NORMAL_COLLECT' and status = 'OPEN'")
+                        .param(s3)
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(5);
+    }
+
+    @Test
+    @DisplayName("F-FOP-09 PARTIAL 회수 자전거 위치 이동: 자전거가 S1에서 S2로 옮겨지면 기존 S1 회수 방문이 취소되고 S2 회수가 정상 배정된다")
+    void partialRelocatesBrokenRecoveryWhenBikeMovesToAnotherStation() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        insertDepartureTime(LocalTime.of(9, 0));
+        insertValidPlanAndTargets("plan-bike-move", 10L, now);
+
+        jdbc.sql("update truck_target set direction = 'NONE', target_stock = null where station_id in (:s1, :s2)")
+                .param("s1", S1)
+                .param("s2", S2)
+                .update();
+        jdbc.sql("""
+                insert into station_status(station_id, available_count, stock_as_of)
+                values (:s1, 8, :now), (:s2, 8, :now)
+                """)
+                .param("s1", S1)
+                .param("s2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        // 기존에는 S1 회수 예정이었으나 최신 현장 현황에서는 자전거가 S2로 이동
+        jdbc.sql("""
+                insert into recovery_target(bike_no, location_type, station_id, reason, snapshot_at)
+                values ('001-990001', 'STATION', :s2, 'INSPECTION', :now)
+                """)
+                .param("s2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('vbm-1', :d1, :s1, :c, 'STATION', :st1, 1, 'PLANNED', 'AUTO', false, :now, 0)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tbm-1', :c, :st1, 'BROKEN_RECOVER', 'vbm-1', 'OPEN', 1, 0, 2, null, 'AUTO', 0)
+                """).param("c", CENTER_A).param("st1", S1).update();
+        jdbc.sql("""
+                insert into task_bike(task_id, bike_no, status)
+                values ('tbm-1', '001-990001', 'PENDING')
+                """).update();
+
+        var result = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, partialRoundBase(now)));
+        assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        assertThat(result.unassignedQty()).isZero();
+        // S1 기존 회수는 취소되고 S2에 새로 배정됨
+        assertThat(jdbc.sql("select status from visit where visit_id = 'vbm-1'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("CANCELED");
+        assertThat(jdbc.sql("""
+                select count(*)
+                  from visit_task vt
+                  join task_bike tb on tb.task_id = vt.task_id
+                 where vt.station_id = ?
+                   and vt.work_type = 'BROKEN_RECOVER'
+                   and vt.visit_id is not null
+                   and vt.status = 'OPEN'
+                   and tb.bike_no = '001-990001'
+                   and tb.status = 'PENDING'
+                """).param(S2).query(Long.class).single()).isEqualTo(1L);
+    }
+
+    private static OffsetDateTime partialRoundBase(OffsetDateTime now) {
+        // 홀수 시 11:10 KST 기준(+0~+40분 = 11:10~11:50)으로 고정해 짝수 시 정각 FULL 경계에 걸리지 않도록 한다.
+        return now.withHour(11).withMinute(10).withSecond(0).withNano(0);
     }
 
     @Test
