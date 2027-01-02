@@ -81,7 +81,7 @@ class CleanupFixture implements CleanupPort {
     @Override
     public Proof preservation(End end) {
         calls.add("preservation");
-        return new Proof(end, !invalidProof, "preserve-1");
+        return new Proof(end, !invalidProof, change.apply("preserve-1"));
     }
 
     private static final String SCOPE = """
