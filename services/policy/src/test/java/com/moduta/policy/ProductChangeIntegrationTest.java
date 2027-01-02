@@ -14,12 +14,14 @@ import com.moduta.common.persistence.testing.ConcurrentCalls;
 import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.policy.application.notice.RetryNotices;
 import com.moduta.policy.application.operating.CreateInitialPolicy;
+import com.moduta.policy.application.operatingquery.ReadOperatingReadiness;
 import com.moduta.policy.application.operatingquery.ReadOperatingSnapshot;
 import com.moduta.policy.infra.client.TenantClient;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -49,6 +51,9 @@ class ProductChangeIntegrationTest {
 
     @Autowired
     ReadOperatingSnapshot snapshot;
+
+    @Autowired
+    ReadOperatingReadiness readiness;
 
     @Autowired
     CreateInitialPolicy initial;
@@ -177,13 +182,19 @@ class ProductChangeIntegrationTest {
         return ok(SAVE, key, request);
     }
 
-    private void reject(ObjectNode request, String conflict, String code) throws Exception {
+    private JsonNode reject(ObjectNode request, String conflict, String code) throws Exception {
         var before = snapshot.execute("001");
         int count = count("outbox_event");
-        submit(REVIEW, "", request)
+        var notices = jdbc.sql("SELECT * FROM notice_dispatch ORDER BY change_no")
+                .query()
+                .listOfRows();
+        var preview = submit(REVIEW, "", request)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.isSavable").value(false))
-                .andExpect(jsonPath("$.data.conflicts[0].conflictType").value(conflict));
+                .andExpect(jsonPath("$.data.conflicts[0].conflictType").value(conflict))
+                .andReturn()
+                .getResponse()
+                .getContentAsByteArray();
         submit(SAVE, java.util.UUID.randomUUID().toString(), request)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value(code));
@@ -195,6 +206,11 @@ class ProductChangeIntegrationTest {
         assertThat(after.path("plannedVersions")).isEqualTo(before.path("plannedVersions"));
         assertThat(after.path("lastChangeNo")).isEqualTo(before.path("lastChangeNo"));
         assertThat(count("outbox_event")).isEqualTo(count);
+        assertThat(jdbc.sql("SELECT * FROM notice_dispatch ORDER BY change_no")
+                        .query()
+                        .listOfRows())
+                .isEqualTo(notices);
+        return json.readTree(preview).path("data");
     }
 
     private int count(String table) {
@@ -252,6 +268,7 @@ class ProductChangeIntegrationTest {
         assertThat(result.path("isImmediate").asBoolean()).isTrue();
         assertThat(result.at("/results/0/products/0/saleStatus").asString()).isEqualTo("STOPPED");
         assertThat(count("pass_product")).isEqualTo(3);
+        assertThat(json.readTree(events("01", "products").getFirst())).isEqualTo(result.at("/results/0/products"));
         assertThat(events("04", "noticeAction")).isEmpty();
         assertThat(jdbc.sql("SELECT sale_status FROM pass_product WHERE tenant_id='001' AND version_id=?")
                         .param(BASE)
@@ -476,10 +493,8 @@ class ProductChangeIntegrationTest {
         assertThat(count("outbox_event")).isEqualTo(3);
     }
 
-    @Test
-    @DisplayName("F-POL-08 A1 운영시간 예약에 상품을 추가하고 상품만 철회해도 같은 시각의 휴무는 유지한다")
-    void sharedReservation() throws Exception {
-        var policy = planned(1, 10, day(1000));
+    private JsonNode planClosure(int last, int days) throws Exception {
+        var policy = planned(last, days);
         policy.remove("products");
         policy.putArray("directChangeItems").add("MONTHLY_OPERATING_HOURS");
         policy.putArray("directChangeMonths").add(7);
@@ -495,9 +510,13 @@ class ProductChangeIntegrationTest {
                 .addObject()
                 .put("month", 7)
                 .put("isClosed", true);
-        var id = ok("/admin/policy/policy-changes", "shared", policy)
-                .at("/results/0/reservationId")
-                .asString();
+        return ok("/admin/policy/policy-changes", "shared", policy).at("/results/0");
+    }
+
+    @Test
+    @DisplayName("F-POL-08 A1 운영시간 예약에 상품을 추가하고 상품만 철회해도 같은 시각의 휴무는 유지한다")
+    void sharedReservation() throws Exception {
+        var id = planClosure(1, 10).path("reservationId").asString();
         var add = planned(2, 10, day(1400)).put("action", "ADD").put("targetReservationId", id);
         var added = save("shared", add).at("/results/0");
         assertThat(added.at("/rule/monthlyOperatingHours/0/isClosed").asBoolean())
@@ -513,6 +532,132 @@ class ProductChangeIntegrationTest {
         assertThat(kept.at("/rule/monthlyOperatingHours/0/month").asInt()).isEqualTo(7);
         assertThat(kept.at("/products/0/price").asInt()).isEqualTo(1000);
         assertThat(events("04", "noticeAction")).containsExactly("PUBLISH", "REPLACE", "REPLACE");
+    }
+
+    @Test
+    @DisplayName("F-POL-08 S1 앞 예약을 취소하면 EV-POL-01은 뒤 버전에서 이어받은 주간권을 빼고 전체 구성을 다시 보낸다")
+    void cancelInheritedProduct() throws Exception {
+        var first = save("first", planned(1, 10, day(1200), week())).at("/results/0");
+        var later = planClosure(2, 30);
+        var cancel = cancellation(3, first.path("reservationId").asString());
+        cancel.putArray("followUps")
+                .addObject()
+                .put("reservationId", later.path("reservationId").asString());
+        save("cancel", cancel);
+
+        assertThat(events("03", "changeAction")).containsExactly("CANCEL");
+        assertThat(events("03", "changeNo")).containsExactly("4");
+        assertThat(events("03", "versionId"))
+                .containsExactly(first.path("versionId").asString());
+        assertThat(events("01", "changeAction")).containsExactly("REGISTER", "REGISTER", "RECALCULATE");
+        assertThat(events("01", "changeNo")).containsExactly("2", "3", "5");
+        String id = later.path("versionId").asString();
+        assertThat(events("01", "versionId"))
+                .containsExactly(first.path("versionId").asString(), id, id);
+        var lists = events("01", "products");
+        assertThat(json.readTree(lists.get(1)))
+                .isEqualTo(json.createArrayNode().add(day(1200)).add(week()));
+        var recalculated = json.readTree(lists.getLast());
+        assertThat(recalculated).isEqualTo(json.createArrayNode().add(day(1000)));
+        assertThat(snapshot.execute("001").at("/plannedVersions/0/products")).isEqualTo(recalculated);
+        assertThat(events("04", "noticeAction")).containsExactly("PUBLISH", "PUBLISH", "REMOVE");
+    }
+
+    private ObjectNode withWeeklyPasses(ObjectNode request, int count) {
+        var products = request.withArrayProperty("products");
+        for (int i = 0; i < count; i++) products.add(week().put("productCode", "W" + i));
+        return request;
+    }
+
+    private long selling(JsonNode products) {
+        return products.valueStream()
+                .filter(p -> "SELLING".equals(p.path("saleStatus").asString()))
+                .count();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,false", "0,true", "21,false", "21,true"})
+    @DisplayName("F-POL-08 E1·F-POL-10 현행 재개 후 판매 수가 범위를 벗어나면 즉시 복구도 거절하고 후속 예약 위반을 구분한다")
+    void countAfterResumption(int currentCount, boolean hasLaterPlan) throws Exception {
+        statusOf("PAUSED", true);
+        var closure = planClosure(1, 10);
+        boolean empty = currentCount == 0;
+        var products = empty
+                ? planned(2, 10, day(1000).put("saleStatus", "STOPPED"))
+                : withWeeklyPasses(planned(2, 10, day(1000)), 20);
+        var added = save(
+                        "add",
+                        products.put("action", "ADD")
+                                .put(
+                                        "targetReservationId",
+                                        closure.path("reservationId").asString()))
+                .at("/results/0");
+        String version = added.path("versionId").asString();
+        var repair = empty
+                ? form(4, day(1000).put("saleStatus", "STOPPED"), week())
+                : withWeeklyPasses(form(4, day(1000)), 20);
+        if (!empty) ((ObjectNode) repair.at("/products/1")).put("saleStatus", "STOPPED");
+        repair.put("baseVersionId", version);
+        if (hasLaterPlan) {
+            // 0개이면 하루권 재개와 19개 추가, 21개이면 하루권 가격 변경과 주간권 추가를 예약한다.
+            var later = empty
+                    ? withWeeklyPasses(planned(4, 30, day(1000)), 19)
+                    : withWeeklyPasses(planned(4, 30, day(1200), week()), 20);
+            var saved = save("later", later);
+            repair.put("baseChangeNo", saved.path("lastChangeNo").asLong());
+            repair.putArray("followUps")
+                    .addObject()
+                    .put("reservationId", saved.at("/results/0/reservationId").asString());
+        }
+
+        assertThat(readiness.execute("001").path("sellingProductCount").asInt()).isOne();
+        var scheduled = snapshot.execute("001").at("/plannedVersions/0");
+        assertThat(scheduled.path("versionId").asString()).isEqualTo(version);
+        assertThat(selling(scheduled.path("products"))).isEqualTo(currentCount);
+        statusOf("ACTIVE", true);
+        // 저장된 시행 시각은 불변이다. 상품 검토·저장의 기준 시각을 첫 예약의 시행 시각으로 옮긴다.
+        when(db.now()).thenReturn(now.plusDays(10).toInstant());
+
+        var review = reject(repair, "PRODUCT_COUNT_OUT_OF_RANGE", "POL_PRODUCT_CONFLICT");
+        assertThat(review.path("isImmediate").asBoolean()).isTrue();
+        assertThat(review.at("/results/0/previousVersionId").asString()).isEqualTo(version);
+        assertThat(selling(review.at("/results/0/products"))).isEqualTo(empty ? 1 : 20);
+        assertThat(review.at("/conflicts/0/reservationId")).isEqualTo(added.path("reservationId"));
+        assertThat(review.path("conflicts").size()).isEqualTo(hasLaterPlan ? 2 : 1);
+        if (hasLaterPlan) {
+            assertThat(selling(review.at("/results/1/products"))).isEqualTo(21);
+            assertThat(review.at("/conflicts/1/conflictType").asString()).isEqualTo("PRODUCT_COUNT_OUT_OF_RANGE");
+            assertThat(review.at("/conflicts/1/reservationId")).isEqualTo(repair.at("/followUps/0/reservationId"));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1000,60", "1200,60", "1000,90"})
+    @DisplayName("F-POL-08 A1·E1 현행 ACTIVE 판매 재개는 단독 또는 가격·이용시간 변경 모두 예약해야 공지를 요청한다")
+    void resumeSale(int price, int minutes) throws Exception {
+        var stopped = save("stop", form(1, day(1000).put("saleStatus", "STOPPED"), week()));
+        String base = stopped.at("/results/0/versionId").asString();
+        var resumed = day(price).put("rideMinutes", minutes);
+        var immediate = form(2, resumed, week()).put("baseVersionId", base);
+        var refused = reject(immediate, "EFFECTIVE_AT_OUT_OF_RANGE", "POL_SCHEDULE_INVALID");
+        assertThat(refused.path("isImmediate").asBoolean()).isFalse();
+        assertThat(events("04", "noticeAction")).isEmpty();
+
+        var plan = planned(2, 10, resumed, week()).put("baseVersionId", base);
+        var review = ok(REVIEW, "", plan);
+        assertThat(review.path("isSavable").asBoolean()).isTrue();
+        assertThat(events("04", "noticeAction")).isEmpty();
+        var saved = save("resume", plan);
+        for (var result : java.util.List.of(review, saved)) {
+            assertThat(result.path("isImmediate").asBoolean()).isFalse();
+            assertThat(result.at("/results/0/status").asString()).isEqualTo("PLANNED");
+            assertThat(result.at("/results/0/products/0")).isEqualTo(resumed);
+        }
+        assertThat(snapshot.execute("001")
+                        .at("/currentVersion/products/0/saleStatus")
+                        .asString())
+                .isEqualTo("STOPPED");
+        assertThat(events("04", "noticeAction")).containsExactly("PUBLISH");
     }
 
     @Test

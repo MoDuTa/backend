@@ -1191,6 +1191,7 @@ Content-Type: application/json
 - POST `/admin/policy/product-change-reviews` · F-POL-08 이용권 상품 일괄 변경(2단계 S1) · D-POL-04·08·17·19
 - 지자체 MASTER·GENERAL, 자기 지자체만. 저장하지 않는다. [2.8](#pol-change-common)의 공통 형식에서 `body`, `summary`는 예약하는 변경에만 필수이고, 아래 필드가 더해진다.
 - 바로 시행할지 예약할지는 서버가 R-POL-04로 정해 `isImmediate`로 답한다. 준비 상태이거나, 기존 예약을 바꾸지 않고 상품 추가·판매 중지만 하면 바로 시행한다. 준비 외 상태에서 판매 중 상품의 가격·조건을 바꾸면 제출한 전체 구성을 예약 대상으로 본다(F-POL-08 A1).
+- 현재 API-POL-14·15는 준비 외 상태에서 판매 재개만 요청해도 예약으로 처리한다. 활성 지자체에서는 즉시 시행할 때도 변경 전·직후와 이후 각 예약의 판매 수를 검사한다. 변경 전부터 1~20개를 벗어나면 `PRODUCT_COUNT_OUT_OF_RANGE`로 저장할 수 없다. [판매 재개와 판매 수 복구 기준은 협의 중이다](Policy_기능명세서.md#pol-open).
 - 바로 시행할 때 원문과 요약을 생략하면 현재 값을 유지한다. 상품 구성에 변경이 없는 `REGISTER`는 `PRODUCT_CHANGE_CONFLICT`로 거절한다. 예약할 때는 시행 직전 구성과 비교해 각 상품에서 직접 바꾼 필드만 기록한다. 앞 예약이 바뀌어도 뒤 예약에서 직접 정한 값은 유지한다.
 - 같은 시각의 정책 변경을 유지하면서 상품 변경만 철회하려면 `REPLACE`로 시행 직전의 상품 구성을 보낸다. 남은 변경이 없으면 예약을 취소한다. `CANCEL`은 정책 변경까지 포함한 예약 전체를 취소한다.
 
@@ -1296,6 +1297,7 @@ Content-Type: application/json
 
 - POST `/admin/policy/product-changes` · F-POL-08 이용권 상품 일괄 변경(3~4단계) · D-POL-04·05·08·11·14·15·17
 - 지자체 MASTER·GENERAL, 자기 지자체만. 요청은 API-POL-14와 같고 `Idempotency-Key`가 더해진다. 응답은 [2.8](#pol-change-common)의 공통 형식이다.
+- 판매 수와 판매 재개는 [API-POL-14](#api-pol-14)와 같은 기준으로 다시 검사한다. 판매 수 위반이면 `POL_PRODUCT_CONFLICT`로 전체를 거절하고 기존 버전·예약과 공지를 유지한다.
 - 저장 직전에 tenant의 F-TNT-14 지자체 최신 상태 확인(API-TNT-29)을 한 번 부른다. 바로 시행이면 같은 시점의 정책 조건을 유지한 새 버전을 시행 중으로 저장하고, 이후 모든 예약에도 상품 변경을 반영해 함께 저장한다. 바뀐 버전마다 EV-POL-01을 변경 순서대로 보낸다. 취소·교체는 EV-POL-03, 공지 변경은 EV-POL-04, 감사 기록은 EV-POL-02다.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -2014,9 +2016,9 @@ Content-Type: application/json
 | effectiveAt | string | Y | 시행 시각. 바로 시행이면 저장 시각 |
 | chargeUnitMinutes ~ products | — | — | [1.3](#pol-version-fields)의 항목 전부. 그 버전의 조건 전체를 담는다(바뀐 항목만 담지 않음) |
 
-- 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 받는 쪽은 그 버전의 행을 받은 값으로 바꾼다.
+- 같은 `versionId`가 더 큰 `changeNo`로 다시 오면(`RECALCULATE`) 받는 쪽은 그 버전의 행을 받은 값으로 바꾼다. billing은 해당 지자체·버전의 상품 목록 전체를 `products`로 교체한다. 빈 배열이면 그 버전의 상품을 모두 비운다.
 - 요금 항목 세 개와 환불 기준 두 개는 [1.3](#pol-version-fields)의 규칙대로 함께 null일 수 있다. 첫 기본 정책은 `changeNo = 1`, 요금 항목·환불 기준 null, `monthlyOperatingHours`와 `products` 모두 빈 배열이다.
-- billing은 `products[].saleStatus = SELLING`을 판매 여부 참으로 저장한다. 구성에서 빠진 상품은 없다(판매 중지는 `STOPPED`로 온다).
+- 앞 예약을 취소하면 그 예약에서 추가해 뒤 예약이 이어받기만 한 상품은 재계산한 목록에서 빠진다. 기존 상품의 판매를 중지하면 해당 코드를 목록에 남기고 `saleStatus = STOPPED`로 보낸다. billing은 `SELLING`인 상품만 판매 중으로 저장한다.
 
 ```json
 {
