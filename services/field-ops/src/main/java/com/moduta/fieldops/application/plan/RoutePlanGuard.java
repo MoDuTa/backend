@@ -145,6 +145,35 @@ public final class RoutePlanGuard {
             Coordinate centerLocation,
             OffsetDateTime now,
             RoutingParameters params) {
+        return validateAndMergeRoutes(
+                drivers,
+                solvedRoutes,
+                tailNodesByDriver,
+                workingStationByDriver,
+                Map.of(),
+                bikeNosByNodeId,
+                centerLocation,
+                now,
+                params);
+    }
+
+    /**
+     * OR-Tools 해와 부분 갱신 꼬리(`tail`)를 합쳐 적재·복귀 시한·비연속 재방문(`A→B→A`)·작업 중 방문 중복을 검증한다.
+     *
+     * <p>{@code workingNodeIdsByDriver}는 각 기사의 {@code WORKING} 방문에 이미 배정된 본인 작업 노드 ID 집합이다.
+     * 진행 중 대여소에서는 {@code lockedNodeId}와 이 집합에 포함된 본인 작업만 허용하고,
+     * 신규 노드나 타 기사의 기존 작업({@code previous=true})이 합쳐지는 것을 차단한다.
+     */
+    public static PostValidationResult validateAndMergeRoutes(
+            List<DriverState> drivers,
+            List<DriverRoute> solvedRoutes,
+            Map<String, List<TaskNode>> tailNodesByDriver,
+            Map<String, String> workingStationByDriver,
+            Map<String, Set<String>> workingNodeIdsByDriver,
+            Map<String, List<String>> bikeNosByNodeId,
+            Coordinate centerLocation,
+            OffsetDateTime now,
+            RoutingParameters params) {
         Map<String, DriverRoute> routeByDriver = new HashMap<>(solvedRoutes.size());
         for (DriverRoute r : solvedRoutes) {
             routeByDriver.put(r.driverId(), r);
@@ -157,9 +186,19 @@ public final class RoutePlanGuard {
             DriverRoute solved = routeByDriver.get(driver.driverId());
             List<TaskNode> tail = tailNodesByDriver.getOrDefault(driver.driverId(), List.of());
             String workingStation = workingStationByDriver.get(driver.driverId());
+            Set<String> workingNodeIds = workingNodeIdsByDriver.getOrDefault(driver.driverId(), Set.of());
 
             ValidatedDriverRoute validated = validateSingleDriver(
-                    driver, solved, tail, workingStation, bikeNosByNodeId, centerLocation, now, params, dropped);
+                    driver,
+                    solved,
+                    tail,
+                    workingStation,
+                    workingNodeIds,
+                    bikeNosByNodeId,
+                    centerLocation,
+                    now,
+                    params,
+                    dropped);
             validatedRoutes.add(validated);
         }
 
@@ -192,6 +231,7 @@ public final class RoutePlanGuard {
             @Nullable DriverRoute solved,
             List<TaskNode> tail,
             @Nullable String workingStationId,
+            Set<String> workingNodeIds,
             Map<String, List<String>> bikeNosByNodeId,
             Coordinate centerLocation,
             OffsetDateTime now,
@@ -232,6 +272,10 @@ public final class RoutePlanGuard {
 
         List<ValidatedVisit> visits = new ArrayList<>();
         Set<String> visitedStations = new HashSet<>();
+        Set<String> allowedWorkingNodeIds = new HashSet<>(workingNodeIds);
+        if (driver.lockedNodeId() != null) {
+            allowedWorkingNodeIds.add(driver.lockedNodeId());
+        }
         String lastStationId = null;
 
         for (int idx = 0; idx < steps.size(); idx++) {
@@ -270,15 +314,14 @@ public final class RoutePlanGuard {
                 break;
             }
 
-            // 비연속 재방문(A→B→A) 및 WORKING 대여소에 신규 노드 추가/재방문 차단(uq_visit_open_station, T08 7.1절)
-            // 단, 진행 중인 WORKING 대여소의 선두 잠금 노드(lockedNodeId)와 기존 배정(previous=true) 작업은 허용하고 신규(previous=false) 노드만 차단한다.
-            boolean isLeadingWorkingExisting = workingStationId != null
+            // 비연속 재방문(A→B→A) 및 WORKING 대여소에 신규·타 기사 작업 추가/재방문 차단(uq_visit_open_station, T08 7.1절)
+            // 단, 진행 중인 WORKING 대여소에서는 이 기사의 잠금 노드(lockedNodeId)와 본인 기존 배정 노드(workingNodeIds)만 선두 허용한다.
+            boolean isLeadingWorkingOwnNode = workingStationId != null
                     && workingStationId.equals(stationId)
-                    && (visits.isEmpty()
-                            ? (node.nodeId().equals(driver.lockedNodeId()) || node.previous())
-                            : (workingStationId.equals(lastStationId) && node.previous()));
+                    && (visits.isEmpty() || workingStationId.equals(lastStationId))
+                    && allowedWorkingNodeIds.contains(node.nodeId());
             boolean isConsecutiveSameStation = stationId.equals(lastStationId) && !stationId.equals(workingStationId);
-            if (!isLeadingWorkingExisting
+            if (!isLeadingWorkingOwnNode
                     && !isConsecutiveSameStation
                     && (visitedStations.contains(stationId) || stationId.equals(workingStationId))) {
                 dropRemaining(steps, idx, "CAPACITY", droppedOut);

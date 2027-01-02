@@ -237,6 +237,77 @@ class RoutePlanGuardTest {
         assertThat(blockedNew.droppedTasks())
                 .extracting(RoutePlanGuard.DroppedTask::nodeId)
                 .containsExactly("a2", "tb");
+
+        // 본인 WORKING 방문에 이미 배정된 두 번째 작업(workingNodeIds 포함)은 허용하고, 타 기사의 previous=true 작업은 차단한다
+        var ownWorkingBroken = TaskNode.of("w-broken", "0101", STATION_A, TaskWorkType.BROKEN_RECOVER, 1, 2, true);
+        var headOwnMulti = new DriverRoute(
+                "d1",
+                List.of(a1, ownWorkingBroken, tailB),
+                List.of(
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0101",
+                                NOW,
+                                List.of(
+                                        new PlannedTask("a1", TaskWorkType.NORMAL_COLLECT, 3, 3),
+                                        new PlannedTask("w-broken", TaskWorkType.BROKEN_RECOVER, 1, 2))),
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0102",
+                                NOW.plusSeconds(267),
+                                List.of(new PlannedTask("tb", TaskWorkType.NORMAL_COLLECT, 5, 3)))),
+                0L,
+                0L);
+        var ownAllowed = RoutePlanGuard.validateAndMergeRoutes(
+                List.of(workingDriver),
+                List.of(headOwnMulti),
+                Map.of(),
+                Map.of("d1", "0101"),
+                Map.of("d1", Set.of("a1", "w-broken")),
+                Map.of(),
+                CENTER,
+                NOW,
+                PARAMS);
+        assertThat(ownAllowed.routes().getFirst().visits())
+                .extracting(RoutePlanGuard.ValidatedVisit::stationId)
+                .containsExactly("0101", "0102");
+        assertThat(ownAllowed.droppedTasks()).isEmpty();
+
+        var otherDriverPrev = TaskNode.of("other-prev", "0101", STATION_A, TaskWorkType.NORMAL_COLLECT, 2, 3, true);
+        var deployB = TaskNode.of("dep-b", "0102", STATION_B, TaskWorkType.NORMAL_DEPLOY, 5, 3, false);
+        var d1Carry1 = new DriverState("d1", STATION_A, 1, 0, 7200, null, true, Set.of(), "a1");
+        var headOtherPrev = new DriverRoute(
+                "d1",
+                List.of(a1, otherDriverPrev, deployB),
+                List.of(
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0101",
+                                NOW,
+                                List.of(
+                                        new PlannedTask("a1", TaskWorkType.NORMAL_COLLECT, 3, 3),
+                                        new PlannedTask("other-prev", TaskWorkType.NORMAL_COLLECT, 2, 3))),
+                        new PlannedVisit(
+                                PlaceType.STATION,
+                                "0102",
+                                NOW.plusSeconds(327),
+                                List.of(new PlannedTask("dep-b", TaskWorkType.NORMAL_DEPLOY, 5, 3)))),
+                0L,
+                0L);
+        var otherBlocked = RoutePlanGuard.validateAndMergeRoutes(
+                List.of(d1Carry1),
+                List.of(headOtherPrev),
+                Map.of(),
+                Map.of("d1", "0101"),
+                Map.of("d1", Set.of("a1")),
+                Map.of(),
+                CENTER,
+                NOW,
+                PARAMS);
+        assertThat(otherBlocked.routes().getFirst().visits()).hasSize(1);
+        assertThat(otherBlocked.droppedTasks())
+                .extracting(RoutePlanGuard.DroppedTask::nodeId)
+                .containsExactly("other-prev", "dep-b");
     }
 
     @Test
