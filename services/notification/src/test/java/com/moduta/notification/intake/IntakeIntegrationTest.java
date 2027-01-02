@@ -10,6 +10,7 @@ import com.moduta.common.testsupport.IntegrationTest;
 import com.moduta.notification.application.inbox.CheckInbox;
 import com.moduta.notification.application.inbox.dto.InboxCommand;
 import com.moduta.notification.application.inbox.dto.InboxResult;
+import com.moduta.notification.application.intake.ReceiveAlert;
 import com.moduta.notification.application.popup.ManageWebConnection;
 import com.moduta.notification.application.popup.dto.WebConnectionCommand;
 import com.moduta.notification.application.preference.ManageWebPreference;
@@ -31,6 +32,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -579,6 +581,160 @@ class IntakeIntegrationTest {
         assertThat(count("delivery where status='SKIPPED'")).isOne();
         bill(assignment(2, 7, "ASSIGNED"));
         assertThat(count("inbox_item")).isOne();
+    }
+
+    private enum PopupChange {
+        OFF("POPUP_OFF", "web_preference where account_id='op' and not is_popup_enabled"),
+        STOP("VERSION_MISMATCH", "billing_operator where status='STOPPED' and state_version=8"),
+        VERSION("VERSION_MISMATCH", "billing_operator where status='ACTIVE' and state_version=9"),
+        CONFLICT("VERSION_MISMATCH", "billing_operator where status='ACTIVE' and state_version=7 and is_conflicted"),
+        RELEASE("ASSIGNMENT_CHANGED", "billing_assignment where assignment_no=4 and operator_id is null"),
+        REASSIGN("ASSIGNMENT_CHANGED", "billing_assignment where assignment_no=4 and operator_id='other'");
+
+        final String reason;
+        final String changed;
+
+        PopupChange(String reason, String changed) {
+            this.reason = reason;
+            this.changed = changed;
+        }
+    }
+
+    private void changePopup(PopupChange change, ReceiveAlert receive) {
+        switch (change) {
+            // 접속을 미리 잠그지 않고 trg_pref가 전달 행을 직접 기다리게 한다.
+            case OFF -> db.sql("""
+                INSERT INTO web_preference(account_id,is_popup_enabled) VALUES ('op',false)
+                ON CONFLICT (account_id) DO UPDATE SET is_popup_enabled=false
+                """).update();
+            case STOP, VERSION, CONFLICT ->
+                receive.execute(
+                        "ACCOUNT",
+                        "EV-ACC-08",
+                        null,
+                        at,
+                        json.createObjectNode()
+                                .put("accountId", "op")
+                                .put("changedAt", at.toString())
+                                .put("status", change == PopupChange.VERSION ? "ACTIVE" : "STOPPED")
+                                .put(
+                                        "stateVersion",
+                                        change == PopupChange.VERSION ? 9 : change == PopupChange.STOP ? 8 : 7));
+            case RELEASE -> receive.execute("BILLING", "EV-BIL-03", "001", at, assignment(4, 7, "RELEASED"));
+            case REASSIGN ->
+                receive.execute(
+                        "BILLING",
+                        "EV-BIL-03",
+                        "001",
+                        at,
+                        assignment(4, 7, "REASSIGNED").put("assigneeId", "other"));
+        }
+    }
+
+    // 팝업 일시 실패를 쓰는 경로는 아직 없다. 대기 건을 선점한 경우에만 실패를 기록한다.
+    private int failPopup() {
+        return db.sql("""
+            WITH failed AS (
+                UPDATE delivery SET status='TEMP_FAILED',next_attempt_at=now()+interval '1 minute'
+                WHERE channel='POPUP' AND recipient_id='op' AND status='PENDING' RETURNING delivery_id,tenant_id
+            )
+            INSERT INTO delivery_attempt(delivery_id,attempt_no,tenant_id,attempted_at,finished_at,result,reason)
+            SELECT delivery_id,1,tenant_id,now(),now(),'TEMP_FAILED','TIMEOUT' FROM failed
+            """).update();
+    }
+
+    @ParameterizedTest
+    @EnumSource(PopupChange.class)
+    @DisplayName("F-NTF-03 4단계·E3 일시 실패 커밋을 기다린 변경은 실패 이력 다음에 생략 사유를 한 번 남긴다")
+    void failureBeforeSkip(
+            PopupChange change,
+            @Autowired ReceiveAlert receive,
+            @Autowired TransactionTemplate tx,
+            @Autowired ManageWebConnection connections)
+            throws Exception {
+        preparePopup();
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var waiting = tx.execute(state -> {
+                assertThat(failPopup()).isOne();
+                var future = pool.submit(() -> changePopup(change, receive));
+                awaitPopupLock(future);
+                return future;
+            });
+            Objects.requireNonNull(waiting).get(10, TimeUnit.SECONDS);
+        }
+        assertThat(
+                        count(
+                                "delivery_attempt where attempt_no=1 and result='TEMP_FAILED' and reason='TIMEOUT' and tenant_id='001'"))
+                .isOne();
+        assertSkipped(change, 2, receive, connections);
+    }
+
+    @ParameterizedTest
+    @EnumSource(PopupChange.class)
+    @DisplayName("F-NTF-03 E3 API-NTF-10 먼저 생략한 팝업은 동시 조회와 뒤늦은 일시 실패가 가져가지 못한다")
+    void skipBeforeFailure(
+            PopupChange change,
+            @Autowired ReceiveAlert receive,
+            @Autowired TransactionTemplate tx,
+            @Autowired ManageWebConnection connections)
+            throws Exception {
+        preparePopup();
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var waiting = tx.execute(state -> {
+                changePopup(change, receive);
+                var future = pool.submit(this::failPopup);
+                awaitPopupLock(future);
+                CompletableFuture.runAsync(() -> assertNoPopup(connections), pool)
+                        .orTimeout(10, TimeUnit.SECONDS)
+                        .join();
+                return future;
+            });
+            assertThat(Objects.requireNonNull(waiting).get(10, TimeUnit.SECONDS))
+                    .isZero();
+        }
+        assertSkipped(change, 1, receive, connections);
+    }
+
+    private void preparePopup() {
+        connect("op", "BILLING_OPERATOR", null, 7L);
+        status(7, "ACTIVE");
+        bill(assignment(3, 7, "ASSIGNED"));
+        assertThat(count("delivery where status='PENDING' and channel='POPUP'")).isOne();
+    }
+
+    private void awaitPopupLock(Future<?> future) {
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!db.sql("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))")
+                .query(Boolean.class)
+                .single()) {
+            if (future.isDone() || System.nanoTime() > limit) throw new AssertionError("팝업 전달 행 잠금 대기 없음");
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+        }
+    }
+
+    private void assertNoPopup(ManageWebConnection connections) {
+        assertThat(connections
+                        .execute(WebConnectionCommand.builder()
+                                .accountId("op")
+                                .role(UserRole.BILLING_OPERATOR)
+                                .sessionId("session-op")
+                                .connectionId("op")
+                                .loginStateVersion(7L)
+                                .build())
+                        .getPopups())
+                .isEmpty();
+    }
+
+    private void assertSkipped(PopupChange change, int attempt, ReceiveAlert receive, ManageWebConnection connections) {
+        assertThat(count(change.changed)).isOne();
+        assertThat(count("delivery where status='SKIPPED' and next_attempt_at is null"))
+                .isOne();
+        assertThat(db.sql("""
+            SELECT reason FROM delivery_attempt WHERE tenant_id='001' AND attempt_no=? AND result='SKIPPED'
+            """).param(attempt).query(String.class).single()).isEqualTo(change.reason);
+        changePopup(change, receive);
+        assertNoPopup(connections);
+        assertThat(count("delivery_attempt")).isEqualTo(attempt);
     }
 
     @Test

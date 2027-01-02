@@ -33,7 +33,7 @@ class AssignmentStore {
                 RETURNING d.delivery_id,d.tenant_id
             )
             INSERT INTO delivery_attempt(delivery_id,attempt_no,tenant_id,attempted_at,finished_at,result,reason)
-            SELECT s.delivery_id,coalesce((SELECT max(attempt_no) FROM delivery_attempt WHERE delivery_id=s.delivery_id),0)+1,
+            SELECT s.delivery_id,next_popup_attempt_no(s.delivery_id),
                    s.tenant_id,statement_timestamp(),clock_timestamp(),'SKIPPED','VERSION_MISMATCH'
             FROM skipped s
             """).param(account).update();
