@@ -175,6 +175,7 @@ class ApplyPassRefundResultTest {
                 .containsEntry("started_at", null);
         assertThat(fixture.texts("SELECT case_type || '=' || target_id FROM ops_case ORDER BY target_id"))
                 .containsExactly("REFUNDED_PASS_RIDE=001-RQ1", "REFUNDED_PASS_RIDE=001-RQ2");
+        assertThat(fixture.cases()).allMatch(saved -> saved.endsWith(" OPENED:SYSTEM,CLOSED:SYSTEM"));
         assertThat(JSON.readTree(fixture.texts("SELECT detail FROM ops_case ORDER BY target_id")
                         .getFirst()))
                 .isEqualTo(JSON.readTree("""

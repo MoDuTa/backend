@@ -26,14 +26,17 @@ public class WithdrawalConfirmedHandler {
     @KafkaListener(topics = "central.account.withdrawal-confirmed")
     public void handle(EventEnvelope event) {
         events.process(
-                event, TYPE, payload -> confirmWithdrawal.execute(PayloadReader.readMember(() -> toCommand(payload))));
+                event,
+                TYPE,
+                payload -> confirmWithdrawal.execute(PayloadReader.readMember(() -> toCommand(event, payload))));
     }
 
-    private static ConfirmWithdrawalCommand toCommand(WithdrawalConfirmedPayload payload) {
+    private static ConfirmWithdrawalCommand toCommand(EventEnvelope event, WithdrawalConfirmedPayload payload) {
         return ConfirmWithdrawalCommand.builder()
                 .userId(require(payload.getUserId(), "userId"))
                 .withdrawalRequestId(require(payload.getWithdrawalRequestId(), "withdrawalRequestId"))
                 .confirmedAt(require(payload.getConfirmedAt(), "confirmedAt"))
+                .occurredAt(event.occurredAt())
                 .build();
     }
 }

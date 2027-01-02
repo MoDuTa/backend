@@ -25,6 +25,13 @@ public interface PassRepositoryCustom {
      */
     void voidUnexpired(String userId, OffsetDateTime confirmedAt);
 
+    /**
+     * 탈퇴가 확정된 회원의 이용권이 다시 유효해졌으면 탈퇴 확정 시각으로 소멸시킨다(D-BIL-64). 탈퇴가 확정되지 않은 회원이면 바꾸지 않는다.
+     *
+     * <p>요금 없이 종료가 탈퇴 확정보다 늦게 와도 먼저 온 때와 결과가 같다. 회원 행을 먼저 잡는다.
+     */
+    void voidIfUnexpiredAtWithdrawal(String passId);
+
     /** 환불을 접수해 쓰지 못하게 한다. 발급 상태가 아니면 0. 회원 행을 먼저 잡는다. */
     int startRefundIfIssued(String passId);
 

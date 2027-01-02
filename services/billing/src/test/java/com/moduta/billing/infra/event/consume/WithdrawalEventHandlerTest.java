@@ -1,5 +1,6 @@
 package com.moduta.billing.infra.event.consume;
 
+import static com.moduta.billing.BillingTestConfig.START;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
@@ -8,6 +9,7 @@ import com.moduta.billing.BillingTestConfig.BillingFixture;
 import com.moduta.common.event.EventEnvelope;
 import com.moduta.common.event.consume.UnreadableEventException;
 import com.moduta.common.event.testing.EventEnvelopes;
+import com.moduta.common.event.testing.OutboxEvents;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 
 /** 받은 내용은 Account API 명세서의 EV-ACC-03·04 예시에서 번호만 바꾼 것이다. 회원 단위 이벤트라 봉투에 지자체가 없다. */
@@ -40,6 +43,9 @@ class WithdrawalEventHandlerTest {
 
     @Autowired
     BillingFixture fixture;
+
+    @Autowired
+    JdbcClient jdbc;
 
     @Test
     @DisplayName("EV-ACC-03·04 account의 탈퇴 취소와 확정 토픽을 받는다")
@@ -82,6 +88,25 @@ class WithdrawalEventHandlerTest {
                         Timestamp.from(OffsetDateTime.parse("2026-12-19T18:00:04+09:00")
                                 .toInstant()));
         assertThat(fixture.count("ops_case")).isZero();
+    }
+
+    @Test
+    @DisplayName("EV-ACC-04·F-BIL-20 E1 봉투의 발생 시각으로 account 담당자가 다시 보낸 확정인지 가려 다시 알린다")
+    void passesOccurredAt() {
+        confirmedHandler.handle(event("EV-ACC-04", CONFIRMED));
+        confirmedHandler.handle(event("EV-ACC-04", CONFIRMED));
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(1);
+
+        EventEnvelope first = event("EV-ACC-04", CONFIRMED);
+        confirmedHandler.handle(new EventEnvelope(
+                first.eventId(),
+                first.eventType(),
+                first.schemaVersion(),
+                START.plusHours(1),
+                first.tenantId(),
+                first.payload()));
+
+        assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).hasSize(2);
     }
 
     @ParameterizedTest

@@ -239,7 +239,7 @@ class ApplyChargeTest {
 
     @ParameterizedTest
     @CsvSource({"4000, RETURNED", "3000, ADMIN_RETURN"})
-    @DisplayName("F-BIL-17 E1 같은 차수의 금액이나 종료 사유가 다르면 바꾸지 않고 ROOT에 한 번 알리며, 반영했다고 답하지 않는다")
+    @DisplayName("F-BIL-17 E1·D-BIL-70 같은 차수의 금액이나 종료 사유가 다르면 바꾸지 않고 ROOT에 한 번 알리며, 반영했다고 답하지 않는다")
     void reportsConflict(int amount, String endReason) {
         applyCharge.execute(charge("R1", 1, 3_000).build());
 
@@ -252,6 +252,7 @@ class ApplyChargeTest {
                 .containsEntry("handling", "ROOT")
                 .containsEntry("target_type", "CHARGE_REVISION")
                 .containsEntry("target_id", "001-R1:1");
+        assertThat(fixture.cases()).containsExactly("001-R1:1=CLOSED/09:00 OPENED:SYSTEM,CLOSED:SYSTEM");
         assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).singleElement().satisfies(alert -> {
             assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_CHARGE_CONFLICT");
             assertThat(alert.payload().get("businessId").asString()).isEqualTo("001-R1");

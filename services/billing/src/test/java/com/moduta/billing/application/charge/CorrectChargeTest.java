@@ -230,7 +230,7 @@ class CorrectChargeTest {
         "RETURNED, 001, 2000, NOT_THEFT_CHARGE",
         "THEFT_CONVERTED, 001, 30001, AMOUNT_INCREASED"
     })
-    @DisplayName("F-BIL-12 E2 반영할 수 없는 정정은 최종 거절해 답하고 ROOT에 한 번 알리며, 다시 오면 거절만 다시 답한다")
+    @DisplayName("F-BIL-12 E2·D-BIL-70 반영할 수 없는 정정은 최종 거절해 답하고 ROOT에 한 번 알리며, 다시 오면 거절만 다시 답한다")
     void rejects(String savedEndReason, String tenantId, int amount, String rejectReason) {
         jdbc.sql("UPDATE rental_charge SET end_reason = ?")
                 .param(savedEndReason)
@@ -261,6 +261,7 @@ class CorrectChargeTest {
                 .containsEntry("target_type", "CHARGE_REVISION")
                 .containsEntry("target_id", "001-R1:2")
                 .containsEntry("tenant_id", "001");
+        assertThat(fixture.cases()).containsExactly("001-R1:2=CLOSED/09:00 OPENED:SYSTEM,CLOSED:SYSTEM");
         assertThat(OutboxEvents.ofType(jdbc, "EV-COM-01")).singleElement().satisfies(alert -> {
             assertThat(alert.payload().get("alertType").asString()).isEqualTo("BIL_CORRECTION_REJECTED");
             assertThat(alert.payload().get("businessId").asString()).isEqualTo("001-R1");
