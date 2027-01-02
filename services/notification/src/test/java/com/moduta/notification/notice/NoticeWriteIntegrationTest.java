@@ -197,6 +197,27 @@ class NoticeWriteIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-NTF-13 F-NTF-05 P1 전국 Rental만 지정하면 대상 수집을 시작하되 요청은 보류한다")
+    void nationalRentalOnly() throws Exception {
+        var result = publish("national", """
+            {"noticeType":"IMPORTANT","title":"점검","body":"안내",
+             "audience":{"tenantIds":[],"roles":["CITIZEN"],"sources":["RENTAL"]}}
+            """);
+        assertThat(result.get("isPersonalSendStarted").asBoolean()).isTrue();
+        assertThat(jdbc.sql("""
+            SELECT source_service,scope_key,tenant_id,batch_total FROM audience_source WHERE notice_id=?
+            """)
+                        .param(result.get("noticeId").asString())
+                        .query()
+                        .singleRow())
+                .containsEntry("source_service", "RENTAL")
+                .containsEntry("scope_key", "ALL:CITIZEN:RIDING")
+                .containsEntry("tenant_id", null)
+                .containsEntry("batch_total", null);
+        assertThat(OutboxEvents.all(jdbc)).isEmpty();
+    }
+
+    @Test
     @DisplayName("API-NTF-13 EV-NTF-02 기사만 전국 지정하면 시민 제공처 없이 소속 기사와 명시한 기한만 요청한다")
     void nationwide() throws Exception {
         publish("driver", """
