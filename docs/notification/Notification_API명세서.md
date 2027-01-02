@@ -545,7 +545,7 @@ Authorization: Bearer <access-token>
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
-| 400 | NTF_INVALID_REQUEST | 지자체 관리자(`TENANT_MASTER`·`TENANT_GENERAL`)의 소속 지자체 번호(`X-User-Tenant-ID`)가 없음 | — |
+| 400 | NTF_INVALID_REQUEST | 지자체 관리자(`TENANT_MASTER`·`TENANT_GENERAL`)의 소속 지자체 번호(`X-User-Tenant-ID`)가 없어 접속을 등록하지 못함. 같은 누락으로 알림함(API-NTF-06~08)의 수신 범위를 정할 수 없을 때는 403 `NTF_ROLE_NOT_ALLOWED` | — |
 | 403 | GWY_FORBIDDEN | RT-GWY-86의 허용 역할 밖이면 Gateway에서 거절 | D-GWY-26 |
 | 403 | GWY_ACCOUNT_STATUS_VERSION_MISSING | 청구 운영 담당자의 로그인 당시 계정 상태 버전이 없으면 Gateway에서 거절 | RT-GWY-86 |
 | 403 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 청구 운영 담당자 요청에 `X-Account-Status-Version`이 없음 | 0.6 계정·Gateway → 청구 담당자 웹 |
@@ -576,6 +576,7 @@ Authorization: Bearer <access-token>
 - 만료 전에 기존 접속과 검증된 계정·역할·소속·세션·로그인 버전이 일치할 때만 `last_seen_at`과 `expires_at`을 갱신한다. 만료와 종료를 먼저 검사한다. 접속 변경으로 기존 팝업을 복원하지 않는다.
 - 같은 접속의 동시 조회가 한 건을 두 번 가져가지 않도록 응답 전에 전달과 시도 결과를 `UNKNOWN`으로 기록한다. 직렬화한 JSON의 바이트 수를 `Content-Length`에 넣어 웹이 접수 기록을 기다리지 않고 응답 전체를 읽을 수 있게 한다. 응답 쓰기와 flush가 성공한 뒤 접수 기록까지 마친 건만 `ACCEPTED`로 바꾼다. 결과를 확정하지 못하면 `UNKNOWN`을 유지한다. 두 경우 모두 다시 보내지 않는다. 브라우저 표시 여부는 확인하지 않는다.
 - 숨긴 탭으로 돌아오면 즉시 조회한다(프론트 제안). 만료 전이면 같은 접속을 갱신한다. 404 `NTF_CONNECTION_NOT_FOUND`이면 API-NTF-09로 다시 등록하고 새 응답의 조회 간격을 쓴다. 이전 접속의 팝업은 넘기지 않으므로 놓친 지자체 통신 장애 등은 알림함(API-NTF-06 알림 목록)에서 확인하도록 안내한다.
+- 예를 들어 무응답 종료가 30초(안)이고 마지막 유효 조회가 10시 정각이면 10시 00분 30초부터 만료다. 그 뒤 처음 저장한 통신 장애 알림은 해당 접속에 팝업을 만들지 않는다. 10시 05분에 복귀해 재등록한 관리자는 알림 목록에서 해당 건을 확인할 수 있다. 목록과 안 읽은 건수(API-NTF-07)를 조회해도 읽음으로 바뀌지 않으며 개별 알림을 열 때(API-NTF-08) 읽음이 된다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
@@ -1255,7 +1256,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 
 | 코드 | HTTP | 시민·호출자 안내 | API·예외 | 재시도 |
 |---|---|---|---|---|
-| NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·09·11·12·13·14 | 값 수정 뒤 |
+| NTF_INVALID_REQUEST | 400 | 요청 값을 확인해 주세요. | API-NTF-01·02·03·05·06·08·11·12·13·14, API-NTF-09(지자체 관리자 소속 누락) | 값 수정 뒤 |
 | NTF_NOTICE_SCOPE_REQUIRED | 400 | 중요 공지는 영향받는 지역·역할·대상을 지정해야 합니다. | API-NTF-13 · F-NTF-05 E2 | 범위 지정 뒤 |
 | NTF_ROLE_NOT_ALLOWED | 403 | 이 기능을 쓸 수 없는 계정입니다. | API-NTF-06(지자체 필터), API-NTF-06~08(지자체 관리자 소속 누락), API-NTF-13·14 · R-NTF-01 | 안 함 |
 | NTF_ACCOUNT_STATUS_VERSION_REQUIRED | 403 | 다시 로그인해 주세요. | API-NTF-04~10 · 0.6 청구 담당자 웹 | 다시 로그인 뒤 |

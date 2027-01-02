@@ -1,6 +1,7 @@
 package com.moduta.notification;
 
 import static com.moduta.common.core.http.ModutaHeaders.*;
+import static com.moduta.common.core.testing.TestNumbers.next;
 import static com.moduta.common.core.user.UserRole.*;
 import static com.moduta.common.web.testing.TrustedRequests.fromGateway;
 import static org.assertj.core.api.Assertions.*;
@@ -209,12 +210,21 @@ AND expires_at-last_seen_at=interval '30 seconds'
     @EnumSource(
             value = UserRole.class,
             names = {"TENANT_MASTER", "TENANT_GENERAL"})
-    @DisplayName("API-NTF-09 지자체 관리자 소속이 없으면 400으로 거절하고 접속을 만들지 않는다")
+    @DisplayName("API-NTF-09 지자체 관리자 소속 누락은 접속 등록에서 400, API-NTF-06~08 알림함에서 403이다")
     void missingTenant(UserRole role) throws Exception {
-        mvc.perform(post(PATH).with(fromGateway().user(role, "admin").header(SESSION_ID, "s1")))
+        var user = fromGateway().user(role, "admin").header(SESSION_ID, "s1");
+        mvc.perform(post(PATH).with(user))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("NTF_INVALID_REQUEST"));
         assertThat(count("SELECT count(*) FROM web_connection")).isZero();
+
+        String inbox = "/me/notification/notifications";
+        for (var request : List.of(get(inbox), get(inbox + "/unread-count"), post(inbox + "/{id}/reads", next()))) {
+            mvc.perform(request.with(user))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("NTF_ROLE_NOT_ALLOWED"));
+        }
+        assertThat(count("SELECT count(*) FROM read_receipt")).isZero();
     }
 
     @Test
