@@ -746,7 +746,7 @@ Rental이 이용 상태 불일치를 확정하면 기존 사유와 상태를 유
 | 202 | data.repairNo | string | N | 미확정 제출을 다시 확인할 때 사용하는 최초 정비 번호 |
 | 200 | data.status | string | N | COMPLETED 완료, PARTIAL 부분 해결, REJECTED 거절 |
 | 202 | data.status | string | N | PROCESSING 처리 중, VERIFYING 결과 확인 대기 |
-| 202 | data.retryReason | string | Y | NO_REPLY 응답 유실·일시 오류·동시 요청 충돌(CONFLICT), KEY_PENDING 키 미반영, LIMIT_PENDING 제한 미반영. 첫 처리 중은 null |
+| 202 | data.retryReason | string | Y | NO_REPLY 응답 유실·일시 오류·순서 판정 불가(CONFLICT), KEY_PENDING 키 미반영, LIMIT_PENDING 제한 미반영. 첫 처리 중은 null |
 | 200 | data.resolvedAt | string | N | 최초 결과 확정 시각 (KST) |
 | 200 | data.operationStatus | string | N | 결과 확정 당시 운영 상태 |
 | 200 | data.remainingReasons | object[] | N | 미해결 사유. 없으면 빈 배열 |
@@ -1807,7 +1807,7 @@ X-Tenant-ID: 001
 | --- | --- | --- |
 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` · 중앙 Tenant F-TNT-14 지자체 최신 상태 확인 | API-BIK-01 식별번호 발급 전 등록 허용 판정. 경로의 번호는 자기 지역이다. `data.flags.isAssetRegistrationAllowed`가 참일 때만 발급한다. 이 값은 적용 시각이 된 유효한 종료 예정까지 반영한 값이다. | 무응답과 503 `TNT_SOURCE_UNAVAILABLE`은 번호를 발급하지 않고 503 `BIK_TENANT_UNAVAILABLE`. 자동 재시도 없이 같은 키로 관리자 재요청을 받는다. 404 `TNT_TENANT_NOT_FOUND`도 등록 허용 근거로 쓰지 않는다. |
 | [API-TNT-29](../tenant/Tenant_API명세서.md#api-tnt-29) `GET /internal/tenant/tenants/{tenantId}/status` · 중앙 Tenant F-TNT-14 지자체 최신 상태 확인 | F-BIK-10 지자체 상태 변경 반영의 원본 대조. `data.operationStatus`, `data.flags`, `data.appliedNo`, `data.appliedAt`, `data.latestChangeNo`, `data.reservation`(`reservationNo`·`targetStatus`·`effectiveAt`·`flags`, 없으면 null), `data.terminationType`, `data.endedAt`을 쓴다. 사본의 예약이 어떻게 끝났는지 확인할 때만 쿼리 `reservationNo`를 주고 `data.reservationResult.status`·`closedChangeNo`를 읽는다. `latestChangeNo`와 `appliedNo`를 사본과 각각 비교해 더 클 때만 반영한다. | 사본·차단 이력을 유지하고 판정이 필요한 작업만 보류한 채 원본을 다시 대조한다. 503 `TNT_SOURCE_UNAVAILABLE`도 같다. |
-| [API-RNT-38](../rental/Rent_API명세서.md#api-rnt-38) `POST /internal/rental/bikes/{bikeNo}/repair-completions` · 지역 Rental F-RNT-24 현장 작업 반영(센터 정비 완료) | API-BIK-09에서 정비 완료로 미배치 전환을 요청한다. 본문은 `repairNo`(최초 정비 번호)와 `bikeVersion`(최초 자전거 버전) 둘이고 `Idempotency-Key`에도 같은 정비 번호를 넣는다. 재시도에도 두 값을 고정한다. 결과는 200의 `data.result`·`rejectCode`·`isFinal`로 받고 아래 표로 옮긴다. | VERIFYING으로 유지하고 1.2의 간격으로 같은 `repairNo`·`bikeVersion`으로 API-RNT-38을 다시 불러 실제 결과를 확인한다. `rejectCode = CONFLICT`(`isFinal = false`)도 같다. 별도 결과 조회 API는 없다. 단순 상태 조회로 성공을 판단하지 않는다. |
+| [API-RNT-38](../rental/Rent_API명세서.md#api-rnt-38) `POST /internal/rental/bikes/{bikeNo}/repair-completions` · 지역 Rental F-RNT-24 현장 작업 반영(센터 정비 완료) | API-BIK-09에서 정비 완료로 미배치 전환을 요청한다. 본문은 `repairNo`(최초 정비 번호)와 `bikeVersion`(최초 자전거 버전) 둘이고 `Idempotency-Key`에도 같은 정비 번호를 넣는다. 재시도에도 두 값을 고정한다. 결과는 200의 `data.result`·`rejectCode`·`isFinal`로 받고 아래 표로 옮긴다. | VERIFYING으로 유지하고 1.2의 간격으로 같은 `repairNo`·`bikeVersion`으로 API-RNT-38을 다시 불러 실제 결과를 확인한다. 순서대로 판정하지 못한 `CONFLICT`도 이렇게 처리한다. 다른 요청으로 이미 미배치가 된 경우는 E4로 끝낸다. 별도 결과 조회 API는 없다. 단순 상태 조회로 성공을 판단하지 않는다. |
 
 **API-RNT-38 응답과 API-BIK-09 결과의 대응**
 
@@ -1818,8 +1818,8 @@ Rental은 거절도 HTTP 200의 `data.result = REJECTED`와 `data.rejectCode`로
 | `result = APPLIED` | true | 선택 순번이 일치하는 점검 사유를 풀고 `status = COMPLETED`. F-BIK-04 기본 흐름 |
 | `REJECTED` · `KEY_PENDING` | false | 202 `status = PROCESSING`, `retryReason = KEY_PENDING`. EV-BIK-01을 재통지하고 같은 정비 번호로 다시 요청(F-BIK-04 E3). `data.copyBikeVersion`으로 Rental 사본의 버전을 확인 |
 | `REJECTED` · `LIMIT_PENDING` | false | 202 `status = PROCESSING`, `retryReason = LIMIT_PENDING`. 같은 정비 번호로 다시 요청(F-BIK-04 E3) |
-| `REJECTED` · `NOT_IN_MAINTENANCE` | true | 200 `status = REJECTED`, `rejectionReason = NOT_IN_MAINTENANCE`. 사유를 유지하고 `data.usageStatus`를 기록(F-BIK-04 E4) |
-| `REJECTED` · `CONFLICT` | false | 202 `status = VERIFYING`, `retryReason = NO_REPLY`. 확정 결과가 아니므로 응답 유실과 같이 같은 정비 번호로 다시 요청(F-BIK-04 E2, D-BIK-43) |
+| `REJECTED` · `NOT_IN_MAINTENANCE` | true | 200 `status = REJECTED`, `rejectionReason = NOT_IN_MAINTENANCE`. 다른 요청이 먼저 처리돼 미배치가 된 경우도 포함한다. 점검 사유를 유지하고 `data.usageStatus`를 기록한다. 같은 정비 번호로 재요청하지 않는다(F-BIK-04 E4) |
+| `REJECTED` · `CONFLICT` | false | 202 `status = VERIFYING`, `retryReason = NO_REPLY`. 순서대로 판정하지 못한 때를 위해 남겨 둔 값이다. 응답 유실과 같이 같은 정비 번호로 다시 요청(F-BIK-04 E2, D-BIK-43) |
 | `REJECTED` · `BIKE_NOT_REGISTERED` | true | 200 `status = REJECTED`, `rejectionReason = BIKE_NOT_REGISTERED`. 다시 요청하지 않고 EV-COM-01 `BIK_UNKNOWN_BIKE`를 정비 번호당 한 번 요청한다. 사유를 유지하고 작업은 정비 대기로 되돌린다(F-BIK-04 E7) |
 | 400 `RNT_INVALID_REQUEST`, 409 `RNT_REQUEST_CONFLICT` | — | 정비 번호와 버전을 고정해 보내므로 정상 흐름에서는 나오지 않는다. 나오면 다시 요청하지 않고 200 `status = REJECTED`, `rejectionReason = RENTAL_REQUEST_ERROR`. 전용 경보 종류는 두지 않고 EV-COM-01 `BIK_REPAIR_DELAY`를 정비 번호당 한 번 요청해 ROOT가 직접 확인한다. 작업은 정비 대기로 되돌린다(F-BIK-04 E7) |
 | 무응답 | — | 202 `status = VERIFYING`, `retryReason = NO_REPLY`(F-BIK-04 E2) |
@@ -2074,9 +2074,9 @@ F-BIK-07만 대량 토픽을 사용한다. 두 토픽에서 식별번호별 큰 
 | --- | --- | --- | --- | --- |
 | 최초 확정 결과 | 201 또는 최초 거절 | 기존 번호 또는 최초 거절을 유지한다. | API-BIK-01 · F-BIK-01 E1 | 추가 등록 없음 |
 | SAVED | 200 | 발행 실패 시 단말 가동을 보류한다. | API-BIK-07 · F-BIK-03 E3 | 아웃박스만 재전송 |
-| VERIFYING · NO_REPLY | 202 | 응답이 없거나 Rental이 일시 충돌(CONFLICT)을 반환하면 결과 확인을 계속한다. 새 점검 사유가 생겨도 부분 해결로 끝내지 않는다. | API-BIK-09 · F-BIK-04 E2 | 같은 정비 번호의 결과부터 확인 |
+| VERIFYING · NO_REPLY | 202 | 응답 유실·일시 오류 또는 순서 판정 불가로 `CONFLICT`를 받으면 결과 확인을 계속한다. 새 점검 사유가 생겨도 부분 해결로 끝내지 않는다. | API-BIK-09 · F-BIK-04 E2 | 같은 정비 번호의 결과부터 확인 |
 | PROCESSING · KEY_PENDING / LIMIT_PENDING | 202 | 키 미반영이면 EV-BIK-01 재통지. 두 경우 모두 재요청 직전 해제 범위를 다시 검사한다. | API-BIK-09 · F-BIK-04 E3 | 다른 점검이 남으면 PARTIAL로 끝내고, 아니면 같은 번호로 재요청 |
-| REJECTED · NOT_IN_MAINTENANCE | 200 | Rental에서 정비 중이 아님을 확인했다. 사유는 유지한다. | API-BIK-09 · F-BIK-04 E4 | 마감 전 작업만 새 제출 |
+| REJECTED · NOT_IN_MAINTENANCE | 200 | 앞선 요청으로 이미 미배치가 된 경우도 포함한다. 점검 사유를 유지하고 같은 정비 번호로 재요청하지 않는다. | API-BIK-09 · F-BIK-04 E4 | 마감 전 작업만 새 제출 |
 | REJECTED · BIKE_NOT_REGISTERED / RENTAL_REQUEST_ERROR | 200 | Rental 사본에 없는 자전거이거나 Rental이 요청을 400·409로 거절했다. 사유는 유지하고 ROOT 운영 경보를 요청한다. | API-BIK-09 · F-BIK-04 E7 | 자동 재요청 없음. 사본 반영 또는 ROOT 조치 확인 후 직전 거절 번호를 붙여 마감 전 작업만 새 제출 |
 | BLOCKED | 200 | 대기 행은 중지하고 이미 시작한 쓰기는 결과를 보존한다. | API-BIK-15 · F-BIK-07 E1 | 결과만 확인 |
 | FAILED · BIK_PUBLIC_KEY_CONFLICT | 200 | 단말 공개키 중복·재사용 보류로 해당 행만 실패했다. | API-BIK-15 · F-BIK-07 E2 | 충돌 해소 후 해당 행 재개 |
