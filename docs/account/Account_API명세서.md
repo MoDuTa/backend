@@ -2953,22 +2953,29 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632934
 ### 2.54 API-ACC-54 탈퇴 확정 통지 재전송
 
 - POST `/ops/account/withdrawals/{withdrawalRequestId}/confirm-replays` · F-ACC-26 시민 탈퇴 결과 재확인(A1 확정 통지 충돌 복구) · R-ACC-09 · D-ACC-47
-- billing이 받은 확정 통지와 billing의 잠금이 다를 때(Billing F-BIL-20 E1) ROOT가 등록한 확정 통지 충돌 건([API-ACC-73](#api-acc-73))을 배정받은 account 운영 담당자가 account의 확정 원본([API-ACC-72](#api-acc-72))과 billing의 잠금 근거를 대조한 뒤 부른다. 회원과 요청이 맞으면 원본의 회원 번호·탈퇴 요청 번호·최초 확정 시각 그대로 [EV-ACC-04](#ev-acc-04)만 다시 보낸다. 잠금 확인(S3)은 다시 실행하지 않고 탈퇴 확정 자체도 바꾸지 않는다. 수행자·사유·결과를 감사 기록으로 남긴다.
+- [API-ACC-73](#api-acc-73)으로 등록한 확정 통지 충돌 건의 현재 담당자가 [billing 충돌 경보](../billing/Billing_API명세서.md#ev-com-01)의 `params.lockedWithdrawalRequestId` 또는 ROOT가 등록 메모(`note`)에 옮겨 적은 그 번호를 [API-ACC-72](#api-acc-72)의 `originRequestId`와 대조한다. 경보 당시의 잠금 번호를 근거로 쓰며 현재 잠금을 따로 조회하지 않는다(Billing D-BIL-40).
+- **번호 일치** · 같은 상세의 `originRequestId`를 경로의 `withdrawalRequestId`로, `subjectAccountId`를 본문의 `userId`로 넣어 호출한다. 경보의 `businessId`는 billing이 받은 통지의 번호여서 잠금 번호와 다를 수 있다. 잠금 확인(S3)을 다시 실행하거나 탈퇴 확정 자체를 바꾸지 않는다.
 - 이 역할의 코드는 `ACCOUNT_OPERATOR`다(D-ACC-50). 계정은 ROOT가 [API-ACC-65](#api-acc-65)로 발급하고 [API-ACC-66](#api-acc-66)~[70](#api-acc-70)으로 관리한다. Gateway RT-GWY-74가 이 역할을 확인하고, account는 그 탈퇴 요청의 열린 확정 통지 충돌 건(`manual_check`)이 있고 `X-User-ID`가 그 건의 현재 담당자인지 확인한다. 열린 건이 없거나 다른 담당자의 건이면 탈퇴 요청이 있는지도 알리지 않고 404로 답한다.
-- 담당자는 billing 잠금 근거가 불명확하거나 잠금의 탈퇴 요청 번호가 원본과 다르면 호출을 보류한다. account는 billing을 호출하거나 `evidenceRef`에서 요청 번호를 추출하지 않는다. 필수 입력 누락·공백·형식 오류는 400 `ACC_INVALID_REQUEST`다. 제출한 `userId`가 경로의 탈퇴 요청에 기록된 회원과 다르면 `HELD`로 처리한다.
-- `REPLAYED`면 재전송 기록(`withdrawal_replay`)과 같은 트랜잭션에서 건을 닫는다(닫힌 사유 `REPLAYED`). `HELD`면 건을 열어 둔 채 마지막 확인 결과만 `HELD`로 남기고, 양쪽 기록을 복구한 뒤 같은 건으로 다시 부른다. 같은 확정 값을 다시 보내는 것이라 여러 번 불러도 받는 쪽 결과는 같다.
+- **호출 전 보류** · 같은 회원이라도 잠금 번호가 `originRequestId`와 다르거나 null(진행 중인 잠금 없음)이거나 누락됐거나 근거가 불명확하면 호출하지 않는다. 배정 담당자가 별도 운영 기록에 수동 확인 건 번호와 개인을 식별할 수 없는 사유만 남긴다. 건은 `OPEN`을 유지한다. 이때는 응답이 없고 account에 새 시도·감사 기록·재전송 이력이 생기지 않으며 이 API를 통한 통지도 없다.
+- **서버 대조 범위** · account는 경로의 확정 원본과 제출한 `userId`를 대조한다. 잠금 번호를 별도로 받지 않고 billing을 호출하거나 `note`·`evidenceRef`에서 번호를 추출하지 않는다. 따라서 다른 잠금이거나 근거가 불명확해도 담당자가 원본과 같은 회원 번호로 잘못 호출하면 `REPLAYED`로 건이 닫힐 수 있다.
+- 호출 후 회원 번호가 다르면 시도 횟수를 올리고 확인 시각과 `HELD`를 기록한다. [EV-ACC-04](#ev-acc-04)와 재전송 이력은 만들지 않는다. 호출 전 보류와 `HELD` 모두 근거를 보완한 뒤 같은 건에서 다시 대조한다.
+- 회원 번호가 일치하면 원본의 회원 번호·탈퇴 요청 번호·최초 확정 시각 그대로 EV-ACC-04를 다시 보낸다. 재전송 이력(`withdrawal_replay`)과 같은 트랜잭션에서 건을 닫는다. account의 종결은 billing의 이용권 소멸 여부를 보장하지 않는다(Billing F-BIL-20 회원 탈퇴 취소와 확정 2단계·E1). 두 처리 결과 모두 [EV-ACC-06](#ev-acc-06)에 수행자와 사유를 남긴다(재전송은 `SUCCESS`, 회원 불일치는 `HELD`).
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
 | header | X-User-ID | string | Y | 운영 담당자 계정 번호 | Gateway가 붙임. 그 탈퇴 요청의 열린 확정 통지 충돌 건의 현재 담당자여야 함 |
-| path | withdrawalRequestId | string | Y | 확정 원본의 탈퇴 요청 번호 | 36자 |
-| body | userId | string | Y | 대조한 회원 번호 | 원본과 같아야 함 |
-| body | evidenceRef | string | Y | billing 잠금 근거 참조 | 80자 이하 |
-| body | reason | string | Y | 사유 | 5~200자 |
+| path | withdrawalRequestId | string | Y | API-ACC-72의 `originRequestId` | 36자 |
+| body | userId | string | Y | 같은 상세의 `subjectAccountId` | 유효한 번호가 원본과 다르면 `HELD` |
+| body | evidenceRef | string | Y | billing 잠금 근거 참조 | 공백만 입력할 수 없음. ASCII 제어 문자 없이 1~80자 |
+| body | reason | string | Y | 개인을 식별할 수 없는 대조 사유 | 앞뒤 공백을 뺀 5~200자. 남은 내용에 ASCII 제어 문자가 있거나 이름·전화번호·생년월일·이메일 등 개인정보, 비밀번호·토큰·증표가 포함된 것으로 판정되면 거절 |
+
+`reason`에는 `청구 잠금 근거 대조`처럼 업무 사유만 적는다. `이름: 예시회원`, `연락처 010-0000-0000`, `회원 생년월일은 2000-01-01`, `예시 test@example.invalid`, `토큰: EXAMPLE`은 모두 400으로 거절한다.
+
+`evidenceRef`의 공백 검사와 `reason`의 앞뒤 공백 제거는 Java `Character.isWhitespace` 기준이다. 줄 바꿈 없는 공백(U+00A0)은 이 검사에서 공백으로 처리되지 않는다.
 
 | HTTP | 응답 필드 | 타입 | NULL | 뜻 |
 |---|---|---|---|---|
-| 200 | data.result | string | N | `REPLAYED` 다시 보냄, `HELD` 근거 불명·불일치로 재전송과 이용권 소멸을 보류하고 사유를 기록(F-ACC-26 E2) |
+| 200 | data.result | string | N | `REPLAYED` 원본 재전송, `HELD` 제출한 회원 번호가 원본과 달라 재전송 보류(F-ACC-26 E2) |
 | 200 | data.withdrawalRequestId | string | N | 탈퇴 요청 번호 |
 | 200 | data.confirmedAt | string | Y | 원본의 최초 확정 시각. `REPLAYED`일 때만 |
 | 200 | data.eventId | string | Y | 다시 보낸 공통 EV-ACC-04의 이벤트 번호. `HELD`면 null |
@@ -2977,7 +2984,10 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632934
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
+| 400 | ACC_INVALID_REQUEST | 필수 입력 누락·공백·형식 오류 또는 사유 검증 실패. 시도·감사 기록·통지 없음 | 입력 수정 |
 | 404 | ACC_MANUAL_CHECK_NOT_FOUND | 그 탈퇴 요청의 열린 확정 통지 충돌 건이 없거나 요청한 담당자에게 배정되지 않음. 없는 탈퇴 요청과 확정되지 않은 탈퇴 요청도 건이 없으므로 여기에 해당 | F-ACC-26 E3 |
+
+아래 예시에서 경보의 `businessId`는 `…2700`으로 끝난다. [API-ACC-73](#api-acc-73)으로 등록한 충돌 건(`…2752`)을 배정받아 API-ACC-72로 조회하면 등록 메모의 잠금 번호와 `originRequestId`가 모두 `0193d4e7-1da0-7fa4-a501-f4c7b1632701`이다. 이 번호로 경로를 만들고 같은 상세의 `subjectAccountId`(`0193d4e7-1da0-7fa4-a501-f4c7b1632001`)를 `userId`에 넣는다.
 
 ```http
 POST /ops/account/withdrawals/0193d4e7-1da0-7fa4-a501-f4c7b1632701/confirm-replays HTTP/1.1
@@ -2988,7 +2998,7 @@ X-Session-Version: 1
 X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632935
 Content-Type: application/json
 
-{"userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632001","evidenceRef":"BIL-CASE-0193d4e7","reason":"billing 잠금과 확정 원본 일치 확인"}
+{"userId":"0193d4e7-1da0-7fa4-a501-f4c7b1632001","evidenceRef":"BIL-CASE-0193d4e7","reason":"경보의 잠금 번호와 확정 요청 번호 일치 확인"}
 ```
 
 ```json
@@ -3407,7 +3417,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632971
 
 - GET `/ops/account/manual-checks/{manualCheckId}` · F-ACC-31 수동 확인 건 조회·배정 · R-ACC-01·09 · D-ACC-52
 - ROOT는 모든 건, account 운영 담당자는 `X-User-ID`에 배정된 건만 연다. 다른 담당자의 건과 미배정 건은 담당자에게 없는 건으로 답한다(404).
-- 처리에 필요한 최소 항목만 준다. 대상의 계정 번호와 원 요청의 상태·시각까지이고 이름·전화번호·연락처, 탈퇴 동의 내용, 중지 사유 글은 주지 않는다. 확정 통지 충돌 건의 `subjectAccountId`와 `originConfirmedAt`은 담당자가 billing의 잠금 근거와 대조해 [API-ACC-54](#api-acc-54)에 보낼 확정 원본이다.
+- 처리에 필요한 최소 항목만 준다. 대상의 계정 번호와 원 요청의 상태·시각까지이고 이름·전화번호·연락처, 탈퇴 동의 내용, 중지 사유 글은 주지 않는다. 확정 통지 충돌 건은 경보나 등록 메모의 잠금 번호와 `originRequestId`가 일치하면 같은 상세의 `originRequestId`와 `subjectAccountId`로 [API-ACC-54](#api-acc-54)를 호출한다. 최초 확정 시각(`originConfirmedAt`)은 account가 원본에서 읽는다.
 - 화면은 `assignSeq`를 받아 두었다가 배정 요청([API-ACC-74](#api-acc-74))에 그대로 보낸다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -3525,7 +3535,7 @@ X-Session-Version: 1
 X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632973
 Content-Type: application/json
 
-{"withdrawalRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632701","note":"billing의 탈퇴 확정 충돌 운영 경보 수신"}
+{"withdrawalRequestId":"0193d4e7-1da0-7fa4-a501-f4c7b1632701","note":"billing 탈퇴 확정 충돌 경보 BIL-CASE-0193d4e7 잠금 번호 0193d4e7-1da0-7fa4-a501-f4c7b1632701"}
 ```
 
 ```json
@@ -5422,13 +5432,23 @@ X-Tenant-ID: 001
 | emptyRosterEvidence | eligibleCount | integer | 최초 검사 대상 수. 정수 `0`만 허용 |
 | emptyRosterEvidence | verifiedAt | string | 최초 명단 검증 시각, 시차를 포함한 ISO 8601 |
 | members[].correctionHistory[] | migrationId, sourceVersion | string | 각 1~40자. 같은 원천의 해당 이관 번호·판 검사 완료 기록과 일치 |
-| members[].correctionHistory[] | previousId | string 또는 null | 선행 자료가 있으면 실제 번호 1~40자, 없으면 생략 또는 null. 두 번째부터 바로 앞 항목의 이관 번호 |
+| members[].correctionHistory[] | previousId | string 또는 null | 첫 항목은 선행 자료가 있으면 실제 번호 1~40자, 없으면 생략 또는 null. 두 번째부터는 전송 이력에서 바로 앞 항목의 `migrationId` |
 | members[].correctionHistory[] | checkCompleted | boolean | 모든 항목이 `true`. account의 검사 기록이 없으면 인정하지 않음 |
 | members[].correctionHistory[] | correctionRef | string 또는 null | 정정판은 비식별 정정 근거 참조 필수. 정정이 아니면 생략 또는 null |
 
 - **빈 명단 R → 첫 확정본 F** · integration은 최초 파일 건수·제외·오류와 검증 결과를 대조한다. 처음부터 검사 대상이 없어 API-ACC-61을 부르지 않은 경우에만 보낸다. 기존 회원 전원 종료, 검사 실패·누락, 기록 부재만으로 인정하지 않는다. account는 R의 검사 범위 또는 해당 명단 판의 검사 기록이 있으면 빈 명단 근거와 충돌하므로 보류한다. F의 검사로 새로 등록한 원천만 직전 범위 없이 반영한다.
-- **등록 A → 정정 B → 정정 C → 첫 확정본 D** · `migrationRef=A`, `previousId=C`, `finalId=D`에 A·B·C의 이력을 보낸다. A는 등록 요청의 실제 검사 판이어야 한다. 선행 자료가 없으면 두 참조가 모두 없고, 단순 준비본 전환은 선행 번호만, 정정판에서 처음 등록했다면 선행 번호와 정정 근거를 모두 보낸다. B·C는 직전 번호와 정정 근거가 모두 필요하다. 종료 확정본을 이력에 넣거나 번호·판을 재사용하지 않는다.
-- account는 전달받은 연결과 판별 원천 대조 기록을 확인한다. 최초 0명 산출, 검증 시각의 진위, 준비본·마감 명단·첫 확정본 구분, 정정 참조의 승인과 비식별성, 실제 선후 관계와 중간 판 누락 여부는 integration이 원본으로 검증한다. account에는 그 원본 이력이 없다.
+- **등록 A → 정정 B → 정정 C → 첫 확정본 D** · A·B·C를 모두 검사했다면 `migrationRef=A`, `previousId=C`, `finalId=D`로 세 판의 이력을 순서대로 보낸다. A는 등록 요청의 실제 검사 판이어야 한다. 선행 자료가 없으면 두 참조가 모두 없고, 단순 준비본 전환은 선행 번호만, 정정판에서 처음 등록했다면 선행 번호와 정정 근거를 모두 보낸다. B·C는 직전 번호와 정정 근거가 모두 필요하다. 종료 확정본을 이력에 넣거나 번호·판을 재사용하지 않는다.
+- **B를 사전 검사 전에 C로 교체한 경우(안)** · [지역 integration과 협의 중](https://github.com/MoDuTa/backend/issues/571#issuecomment-8273419375)이다. integration은 원본 A → B → C와 C의 `previous_id=B`를 보존한다. 검사 전에 교체됐음을 원본으로 확인한 B만 전송 이력에서 빼고, C의 `previousId`에는 직전 검사 완료 판 A를 쓴다. C의 정정 근거는 그대로 보낸다. 검사한 판을 임의로 빼거나 검사 기록이 없다는 이유만으로 생략하지 않는다. 종료 확정본의 검사 실패 판 처리와는 별개다.
+
+해당 회원의 검사 완료 기록이 A·C·D에만 있을 때 account의 현행 결과는 아래와 같다. 세 요청 모두 본문은 `migrationRef=A`·`previousId=C`·`finalId=D`로 같고, 나머지 반영 조건은 충족한 것으로 본다.
+
+| 전송한 `correctionHistory` | 이력 안의 `C.previousId` | 최초 반영 결과 | 근거 |
+|---|---|---|---|
+| A·B·C | B | `HELD / VERSION_NOT_READY` | B의 검사 기록이 없다 |
+| A·C | B | `HELD / PREVIOUS_MISMATCH` | C가 바로 앞 항목 A를 가리키지 않는다 |
+| A·C | A | `APPLIED` | A와 C의 검사 기록과 연결이 맞는다. 같은 성공 요청을 다시 보내면 `UNCHANGED`다 |
+
+account는 전달받은 연결과 판별 원천 대조 기록을 확인한다. 최초 0명 산출, 검증 시각의 진위, 준비본·마감 명단·첫 확정본 구분, 정정 참조의 승인과 비식별성, 실제 선후 관계와 중간 판 누락 여부는 integration이 원본으로 검증한다. account에는 그 원본 이력이 없다.
 
 **응답과 재전송**
 
@@ -5449,14 +5469,14 @@ X-Tenant-ID: 001
 - 지자체·기관·등록 이관 번호와 요청 번호·원천 참조를 대조한다. 요청을 확인할 수 없으면 `REJECTED / NOT_FOUND`, 원천 불일치는 `REJECTED / REF_MISMATCH`다. 계정과 연결되지 않은 대기·보류도 접수 근거가 있으면 반영한다. 검사가 완료되지 않았으면 `HELD / VERSION_NOT_READY`다.
 - `Idempotency-Key`는 받지 않는다. 계정(있는 경우) → 원천 → 요청 순서로 잠근다. 동일 원천의 중복 요청은 한 기간을 공유한다. 지연 수신 시 중복 접수 B는 같은 지자체·기관·이관·원천의 원 등록 A와 검사 판·자료 참조가 일치해야 한다. 자료 참조 오류 접수는 제외한다. B의 요청에는 B로 답하고 실제 완료 건 A만 EV-ACC-12에 담는다. 아래의 판 대조는 원천별로 수행하며 번호나 버전 문자열의 크기는 비교하지 않는다.
   1. `migrationRef`는 API-ACC-62 등록 당시 번호로 고정한다. `finalId`·`previousId`는 같은 지자체·기관의 이관 번호이고 `sourceVersion`은 `finalId`의 검사 완료 버전이어야 한다. `previousId`는 회원 정정용 `previousRequestId`와 다르다.
-  2. 최초 반영 시 마감 명단에서 등록한 회원은 `previousId = migrationRef`, 종료 확정본에서 추가 등록한 회원은 `finalId = migrationRef`로 시작한다. 실제 직전 판의 같은 기관 검사 범위를 확인한다. [최초 판 근거](#acc-retention-evidence)가 있으면 빈 명단의 직전 범위 또는 마감 정정판 연결을 위 기준으로 확인한다. 검증한 판마다 기간이 그대로인 미연결 회원도 보내야 다음 정정판이 이어진다.
+  2. [최초 판 근거](#acc-retention-evidence) 없이 처음 반영할 때 마감 명단에서 등록한 회원은 `previousId = migrationRef`, 종료 확정본에서 추가 등록한 회원은 `finalId = migrationRef`로 시작한다. 실제 직전 판의 같은 기관 검사 범위를 확인한다. 근거를 보낸 경우에는 빈 명단의 직전 범위 또는 마감 정정판 연결을 위 기준으로 확인한다. 검증한 판마다 기간이 그대로인 미연결 회원도 보내야 다음 정정판이 이어진다.
   3. 같은 `finalId`에 직전 번호·버전·연수가 모두 같으면 `UNCHANGED`, 하나라도 다르면 `REJECTED / VERSION_CONFLICT`다. 같은 판을 분할하거나 재전송해도 동일하다.
   4. 새 판은 `previousId`가 해당 원천에 마지막으로 저장한 `finalId`와 일치할 때만 반영한다. 직전 판이 누락되거나 순서가 맞지 않으면 `HELD / PREVIOUS_MISMATCH`로 기존 값을 유지한다. integration은 검증 이력을 대조해 늦게 도착한 과거 판은 버리고 누락 판부터 차례로 재전송한다. 저장한 직전 판으로의 역행이나 같은 버전을 다른 번호로 재사용하면 `REJECTED / VERSION_CONFLICT`다.
 - 열린 미연결 건에 새 판을 반영한다. 예외로 [종전 첫 로그인 뒤 최초 기간을 받는 미완료 등록](#acc-late-retention)은 현재 프로필로 재대조한다. 대조 근거나 키를 확인할 수 없으면 `HELD / SOURCE_UNAVAILABLE`로 답하고 기간과 기존 상태를 유지한다. 연결·종료 후에도 직전 성공과 동일한 재전송은 `UNCHANGED`로 확인할 수 있다. 그 밖의 변경은 `REJECTED / ALREADY_LINKED` 또는 `REJECTED / ALREADY_CLOSED`로 거절한다. 닫힌 원천을 복구하거나 최초 완료를 취소하지 않는다.
 - 회원별로 등록·원천 대조 후 동일 성공 → 종료 → 기간을 이미 받은 연결 건 → 판 충돌 → 직전 연결 순으로 판정한다. 최초 기간을 늦게 받는 경우에도 빈 명단 또는 정정 이력으로 판을 확인할 수 있다. 지연 재대조 대상과 기한·완료·통지 조건은 그대로 적용한다. 이후 판에는 최초 근거를 적용하지 않는다.
 - 등록 판·직전 번호의 연결 오류, 이력의 단절·순환·중복·역전은 `HELD / PREVIOUS_MISMATCH`다. 최종 검사 미완료, 빈 명단 근거 부족·충돌, 이력 항목의 검사·원천·정정 근거 부족은 `HELD / VERSION_NOT_READY`다. 보류한 회원의 기간·연결은 바꾸지 않는다. 같은 요청 번호·판·연수로 근거만 보완할 수 있다.
 - 최초 개시 시각에 한국 시각 기준 달력 연수를 더한다. 2월 29일에 개시해 만료 연도에 그 날짜가 없으면 2월 28일 같은 시각에 만료된다. 개시 전은 기한을 세지 않는다. 기간 수신 전에는 해당 건의 연결·PASS 완료·통지만 보류한다. 수신 후 저장된 가입 대기 자료를 재대조한다. 새로 연결하면 EV-ACC-11·12를 같은 거래에서 기록한다. PASS 보류는 기간 수신만으로 풀지 않는다. 정정으로 새 기한에 이미 도달했다면 연결하지 않고 같은 거래에서 만료로 닫는다. `APPLIED`는 기간 반영만 뜻한다. 연결·만료 여부는 기존 등록 재확인 또는 종료 응답으로 판단한다.
-- integration은 요청 번호와 원천 참조, 저장된 현재·직전 번호, 버전과 연수까지 일치하는 `APPLIED`·`UNCHANGED`만 수신 확인으로 기록한다. 무응답·누락·보류는 같은 판·같은 내용으로 재확인한다. 이전 판·충돌은 최신 검증 판을 대조한다. 묶음 전체 HTTP 200만으로 파기하거나 권리를 전송하지 않는다.
+- integration은 요청 번호와 원천 참조, 저장된 현재·직전 번호, 버전과 연수까지 일치하는 `APPLIED`·`UNCHANGED`만 수신 확인으로 기록한다. 무응답·회원별 응답 누락은 같은 내용으로 재확인한다. 어느 판이든 검사가 끝나지 않았으면 완료 후 같은 판으로 재시도한다. 첫 종료 확정본의 이력 연결 오류나 근거 부족은 근거를 보완해 같은 요청 번호·판·연수로 재시도한다. 선행 확정본이 빠졌다면 첫 종료 확정본이 아직 저장되지 않은 경우에도 누락 판부터 순서대로 다시 보낸다. 이전 판·충돌은 최신 검증 판을 대조한다. 묶음 전체 HTTP 200만으로 파기하거나 권리를 전송하지 않는다.
 - 기본 제한 시간은 3초다. 같은 호출 안에서 자동 재시도하지 않는다. 타임아웃 뒤에도 이미 커밋됐을 수 있으므로 원래 요청을 유지한다.
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
@@ -6101,7 +6121,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | ACC_CODE_NOT_VERIFIED | 400 | 인증 근거를 확인할 수 없습니다. API-ACC-90은 ‘일치하는 계정이 없습니다.’로 안내 | API-ACC-14·80~84·86~88·90·91 · 아이디 찾기 API-ACC-90은 F-ACC-36 E2 | 다시 확인 |
 | ACC_CONSENT_REQUIRED | 400 | 탈퇴 동의와 소멸 동의가 필요합니다. | API-ACC-26 · F-ACC-09 E1 | 고친 뒤 |
 | ACC_INVALID_CURSOR | 400 | 목록을 처음부터 다시 조회해 주세요. | API-ACC-64 · 커서 검증 | 처음부터 |
-| ACC_INVALID_REQUEST | 400 | 입력값을 확인해 주세요. | API-ACC-03·15·19·26·28·34·44·46·55·63·64·66·71·80~84·86~88·94·95 · 입력 검증, F-ACC-09·10 E4(안), F-ACC-30 E7, F-ACC-18 E1 | 고친 뒤 |
+| ACC_INVALID_REQUEST | 400 | 입력값을 확인해 주세요. | API-ACC-03·15·19·26·28·34·44·46·54·55·63·64·66·71·80~84·86~88·94·95 · 입력 검증, F-ACC-09·10 E4(안), F-ACC-30 E7, F-ACC-18 E1 | 고친 뒤 |
 | ACC_LOOKUP_LIMIT_EXCEEDED | 400 | 한 번에 조회할 수 있는 수를 넘었습니다. | API-ACC-42 · F-ACC-21 E1 | 나눠서 |
 | ACC_MANAGER_NAME_INVALID | 400 | 담당자 이름을 확인해 주세요. | API-ACC-55 · F-ACC-18 E1 | 고친 뒤 |
 | ACC_PASSWORD_MISMATCH | 400 | 현재 비밀번호가 맞지 않습니다. | API-ACC-20·26·95 · F-ACC-07 E1, F-ACC-09 E1, F-ACC-27 E7 | 가능 |
@@ -6208,7 +6228,7 @@ payload의 정의는 발행 서비스의 문서가 원본이다. 소비자 그�
 | F-ACC-13 A3·E5, F-ACC-16 A3·E4 | API-ACC-32·39·49·52·70 | `result = PROCESSING`, `isPasswordWithheld = true` |
 | F-ACC-17 A1·E3·P1, S5 E1 | API-ACC-40 | `status = RESTORED`·`PENDING` |
 | S4 결과 조회 표, S6 결과 표 | API-ACC-41·50·53 | `result = DONE`·`PROCESSING`·`NOT_RECEIVED` |
-| F-ACC-26 E2 | API-ACC-54 | `result = HELD` |
+| F-ACC-26 E2(제출한 회원 번호 불일치) | API-ACC-54 | `result = HELD` |
 | F-ACC-31 A1(이미 열린 충돌 건) | API-ACC-73 | `result = ALREADY_OPEN` |
 | F-ACC-31 A2(같은 배정 요청) | API-ACC-74 | `result = UNCHANGED` |
 | F-ACC-25 A1·F-ACC-26 A2(재확인해도 미확정), S3 E2, S5 E1 | API-ACC-75 | `result = UNKNOWN` |

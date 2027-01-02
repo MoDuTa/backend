@@ -115,7 +115,7 @@ class ConvertOverdueRentalsTest {
     }
 
     @Test
-    @DisplayName("F-RNT-18 4단계 도난 기준이 되면 대여 종료, 자전거 미회수, 점검 지정, 요금, 이벤트, 알림을 함께 남긴다")
+    @DisplayName("F-RNT-18 4단계, D-RNT-252 도난 기준이 되면 대여 종료, 자전거 미회수, 점검 지정, 요금, 이벤트, 신고 마감까지 유효한 알림을 함께 남긴다")
     void convertsToTheft() {
         runAt(DUE);
         rides.clearEvents();
@@ -160,7 +160,7 @@ class ConvertOverdueRentalsTest {
         assertThat(restriction.get("basisId").asString()).isEqualTo(id);
         // 대여 중이던 자전거는 어느 대여소의 재고에도 없다
         assertThat(rides.payloads("EV-RNT-05")).isEmpty();
-        JsonNode notice = onlyNotice("THEFT_CONVERTED", "2026-12-25T14:00:00+09:00");
+        JsonNode notice = onlyNotice("THEFT_CONVERTED", "2026-12-31T14:00:00+09:00");
         assertThat(notice.get("params").get("endedAt").asString()).isEqualTo("2026-12-24T14:00:00+09:00");
         assertThat(notice.get("params").get("feeAmount").asInt()).isEqualTo(FOUR_HOURS_FEE);
         assertThat(notice.get("params").get("reportableUntil").asString()).isEqualTo("2026-12-31T14:00:00+09:00");
@@ -203,7 +203,7 @@ class ConvertOverdueRentalsTest {
     // ---- 보류, 멈춤, 반납
 
     @Test
-    @DisplayName("F-RNT-18 3·4단계, D-RNT-182 도난 보류 중에는 알리지도 전환하지도 않고, 풀린 뒤 전환해도 요금은 도난 기준까지다")
+    @DisplayName("F-RNT-18 3·4단계, D-RNT-182·252 도난 보류 중에는 알리지도 전환하지도 않고, 풀린 뒤 전환해도 요금은 도난 기준까지다")
     void waitsForHold() {
         runAt(DUE);
         rides.clearEvents();
@@ -221,7 +221,9 @@ class ConvertOverdueRentalsTest {
                 .containsEntry("end_reason", "THEFT_CONVERTED")
                 .containsEntry("ended_at", timestamp(THEFT_AT.plusHours(2)));
         assertThat(only("EV-RNT-02").get("amount").asInt()).isEqualTo(FOUR_HOURS_FEE);
-        assertThat(rides.alerts()).containsExactly("THEFT_CONVERTED");
+        // 신고 기간은 도난 기준이 아니라 실제로 전환한 때부터 센다
+        JsonNode notice = onlyNotice("THEFT_CONVERTED", "2026-12-31T16:00:00+09:00");
+        assertThat(notice.get("params").get("reportableUntil").asString()).isEqualTo("2026-12-31T16:00:00+09:00");
     }
 
     @Test
@@ -276,7 +278,7 @@ class ConvertOverdueRentalsTest {
         assertThat(rides.payloads("EV-RNT-02")).isEmpty();
         assertThat(rides.anomalies()).containsExactly("NO_FEE_ITEMS");
         JsonNode params =
-                onlyNotice("THEFT_CONVERTED", "2026-12-25T14:00:00+09:00").get("params");
+                onlyNotice("THEFT_CONVERTED", "2026-12-31T14:00:00+09:00").get("params");
         assertThat(params.has("feeAmount")).isTrue();
         assertThat(params.get("feeAmount").isNull()).isTrue();
     }

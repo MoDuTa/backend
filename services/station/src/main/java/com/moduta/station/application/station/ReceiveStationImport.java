@@ -4,10 +4,10 @@ import static com.moduta.station.domain.StationErrorCode.*;
 
 import com.moduta.common.core.error.BusinessException;
 import com.moduta.station.domain.station.*;
+import com.moduta.station.domain.station.StationImportReceiptRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
@@ -22,7 +22,7 @@ public class ReceiveStationImport {
         return id.matches("(?!000)[0-9]{3}-(?U)\\S{1,36}");
     }
 
-    private final JdbcClient db;
+    private final StationImportReceiptRepository repository;
     private final com.moduta.station.application.copy.ApplyTenantSnapshot snapshotCheck;
     private final TransactionTemplate tx;
     private final com.moduta.station.domain.copy.TenantSnapshotRepository tenant;
@@ -132,10 +132,7 @@ public class ReceiveStationImport {
             }
             check(allowed.containsAll(r.propertyNames()));
         }
-        String hash = db.sql("select encode(sha256(convert_to(cast(? as jsonb)::text,'UTF8')),'hex')")
-                .param(body.toString())
-                .query(String.class)
-                .single();
+        String hash = repository.hashBody(body.toString());
         var previous = existing(job, stage, resume, seq, hash, keys);
         boolean accepted;
         if (previous.isPresent()) accepted = previous.get();
@@ -148,51 +145,21 @@ public class ReceiveStationImport {
                     throw new BusinessException(STN_IMPORT_UNAVAILABLE);
                 if (actual != null && actual.status().equals("ENDED"))
                     throw new BusinessException(STN_REGISTRATION_BLOCKED);
-                db.sql("select pg_advisory_xact_lock(hashtext(?))")
-                        .param(job)
-                        .query((r, i) -> true)
-                        .single();
+                repository.lockJob(job);
                 var replay = existing(job, stage, resume, seq, hash, keys);
                 if (replay.isPresent()) return replay.get();
                 if (resume) {
                     resume(job, seq, keys);
                     return true;
                 }
-                if (db.sql(
-                                        "insert into import_job(job_id,submission_id,stage,batch_count,received_at) values(?,?,?,?,now()) on conflict do nothing")
-                                .params(job, submission, stage, count)
-                                .update()
-                        == 1) {
-                    db.sql(
-                                    "insert into import_attempt(job_id,resume_seq,status,accepted_at) values(?,0,'RECEIVING',now())")
-                            .param(job)
-                            .update();
-                } else if (!db.sql(
-                                "select exists(select from import_job where job_id=? and stage=? and submission_id=? and batch_count=?)")
-                        .params(job, stage, submission, count)
-                        .query(Boolean.class)
-                        .single()) throw conflict();
-                db.sql("insert into import_batch(job_id,batch_no,body_hash,received_at) values(?,?,?,now())")
-                        .params(job, (int) seq, hash)
-                        .update();
-                if (db.sql("""
-insert into import_row(job_id,batch_no,row_no,source_key,target_station_id,action,source_fields)
-select ?,?,(item->>'rowNo')::int,item->>'sourceKey',item->>'stationId',item->>'action',case when ?='STATION' then item end
-from jsonb_array_elements(cast(? as jsonb)) item on conflict do nothing
-""").params(job, (int) seq, stage, rows.toString()).update() != rows.size())
-                    throw conflict();
-                if (db.sql("select count(*) from import_batch where job_id=?")
-                                .param(job)
-                                .query(Integer.class)
-                                .single()
-                        == count) {
-                    db.sql(
-                                    "insert into import_result(job_id,resume_seq,row_no) select job_id,0,row_no from import_row where job_id=?")
-                            .param(job)
-                            .update();
-                    db.sql("update import_attempt set status='READY' where job_id=? and resume_seq=0")
-                            .param(job)
-                            .update();
+                if (repository.insertJob(job, submission, stage, count) == 1) {
+                    repository.startReceiving(job);
+                } else if (!repository.matchesJob(job, stage, submission, count)) throw conflict();
+                repository.insertBatch(job, (int) seq, hash);
+                if (repository.insertRows(job, (int) seq, stage, rows.toString()) != rows.size()) throw conflict();
+                if (repository.countBatches(job) == count) {
+                    repository.initializeResults(job);
+                    repository.markReady(job);
                 }
                 return true;
             }));
@@ -202,66 +169,33 @@ from jsonb_array_elements(cast(? as jsonb)) item on conflict do nothing
 
     private Optional<Boolean> existing(
             String job, String stage, boolean resume, long seq, String hash, Set<String> keys) {
-        var known = db.sql("select stage from import_job where job_id=?")
-                .param(job)
-                .query(String.class)
-                .optional();
+        var known = repository.findStage(job);
         if (known.isPresent() && !known.get().equals(stage)) throw conflict();
         if (!resume)
-            return db.sql("select body_hash from import_batch where job_id=? and batch_no=?")
-                    .params(job, seq)
-                    .query(String.class)
-                    .optional()
-                    .map(v -> {
-                        if (!v.equals(hash)) throw conflict();
-                        return true;
-                    });
+            return repository.findBatchHash(job, seq).map(v -> {
+                if (!v.equals(hash)) throw conflict();
+                return true;
+            });
         if (known.isEmpty()) throw unavailable();
-        var old = db.sql(
-                        "select source_key from import_result join import_row using(job_id,row_no) where job_id=? and resume_seq=?")
-                .params(job, seq)
-                .query(String.class)
-                .list();
+        var old = repository.resumeKeys(job, seq);
         if (!old.isEmpty()) {
             if (!new HashSet<>(old).equals(keys)) throw conflict();
             return Optional.of(true);
         }
-        if (db.sql("select max(resume_seq) from import_attempt where job_id=?")
-                        .param(job)
-                        .query(Long.class)
-                        .single()
-                > seq) return Optional.of(false);
+        if (repository.latestSequence(job) > seq) return Optional.of(false);
         return Optional.empty();
     }
 
     private void resume(String job, long seq, Set<String> keys) {
-        if (!db.sql("select status from import_attempt where job_id=? order by resume_seq desc limit 1")
-                .param(job)
-                .query(String.class)
-                .single()
-                .equals("FINISHED")) throw unavailable();
-        var pending = db.sql("""
- select r.source_key,coalesce(r.target_station_id,r.source_key) from import_row r join lateral
- (select status from import_result where job_id=r.job_id and row_no=r.row_no order by resume_seq desc limit 1) t on true
- where job_id=? and t.status='FAILED'
- """)
-                .param(job)
-                .query((r, i) -> Map.entry(r.getString(1), r.getString(2)))
-                .list();
+        if (!repository.latestStatus(job).equals("FINISHED")) throw unavailable();
+        var pending = repository.latestFailures(job);
         var groups = new HashSet<String>();
         for (var row : pending) if (keys.contains(row.getKey())) groups.add(row.getValue());
         if (!keys.equals(pending.stream()
                 .filter(r -> groups.contains(r.getValue()))
                 .map(Map.Entry::getKey)
                 .collect(java.util.stream.Collectors.toSet()))) throw unavailable();
-        db.sql("insert into import_attempt(job_id,resume_seq,status,accepted_at) values(?,?,'READY',now())")
-                .params(job, seq)
-                .update();
-        db.sql(
-                        "insert into import_result(job_id,resume_seq,row_no) select job_id,:seq,row_no from import_row where job_id=:job and source_key in (:keys)")
-                .param("job", job)
-                .param("seq", seq)
-                .param("keys", keys)
-                .update();
+        repository.insertAttempt(job, seq);
+        repository.initializeResume(job, seq, keys);
     }
 }
