@@ -22,11 +22,14 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationContext;
 import org.springframework.dao.*;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -503,14 +506,16 @@ class DispatchPushIntegrationTest {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
     @DisplayName("F-NTF-03 E3 · 401 헤더 뒤 본문이 끊겨도 결과 불명으로 남기고 다음 기기를 선점하지 않는다")
-    void truncatedAuthenticationFailure(@TempDir Path directory) throws IOException {
+    void truncatedAuthenticationFailure(@TempDir Path directory, CapturedOutput output) throws IOException {
         twoDevices();
         try (var fcm = new MockFcm(directory, "{\"error\":", 100)) {
             var dispatch = new DispatchPush(store, tx, fcm.provider(time), protection, time);
             dispatch.execute();
             assertThat(fcm.calls()).isEqualTo(1);
             assertThat(value("SELECT result FROM delivery_attempt")).isEqualTo("UNKNOWN");
+            assertThat(output.getAll()).doesNotContain("PROVIDER_AUTH_FAILED");
             assertThat(value("SELECT status FROM delivery WHERE delivery_id='d-second'"))
                     .isEqualTo("PENDING");
             fcm.rotate();
@@ -522,8 +527,9 @@ class DispatchPushIntegrationTest {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
     @DisplayName("F-NTF-03 E3·E4 · 플랫폼 인증 실패는 등록을 해제하거나 다음 기기를 막지 않는다")
-    void thirdPartyFailure(@TempDir Path directory) throws IOException {
+    void thirdPartyFailure(@TempDir Path directory, CapturedOutput output) throws IOException {
         twoDevices();
         try (var fcm = new MockFcm(directory, """
                 {"error":{"code":401,"status":"UNAUTHENTICATED","details":[
@@ -532,6 +538,7 @@ class DispatchPushIntegrationTest {
             var dispatch = new DispatchPush(store, tx, fcm.provider(time), protection, time);
             dispatch.execute();
             assertThat(fcm.calls()).isEqualTo(2);
+            assertThat(output.getAll()).doesNotContain("PROVIDER_AUTH_FAILED");
             dispatch.execute();
             assertThat(fcm.calls()).isEqualTo(2);
             assertThat(
@@ -543,8 +550,9 @@ class DispatchPushIntegrationTest {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
     @DisplayName("F-NTF-03 E3 · 교체가 늦으면 다음 회차도 한 건에서 멈추고 읽을 수 없는 파일로는 선점하지 않는다")
-    void delayedRotation(@TempDir Path directory) throws IOException {
+    void delayedRotation(@TempDir Path directory, CapturedOutput output) throws IOException {
         twoDevices();
         registration("third", 1);
         delivery();
@@ -553,6 +561,14 @@ class DispatchPushIntegrationTest {
             dispatch.execute();
             dispatch.execute();
             assertThat(fcm.calls()).isEqualTo(2);
+            assertThat(output.getAll())
+                    .containsOnlyOnce("PROVIDER_AUTH_FAILED")
+                    .doesNotContain("mock-old", "private-response", "fake-기기", "fake-second", "fake-third");
+            assertThat(output.getAll().lines().filter(line -> line.contains("PROVIDER_AUTH_FAILED")))
+                    .singleElement()
+                    .asString()
+                    .contains("WARN")
+                    .endsWith("PROVIDER_AUTH_FAILED");
             assertThat(value("SELECT count(*) FROM delivery WHERE status='PENDING'"))
                     .isEqualTo("1");
             fcm.removeCredential();
@@ -566,6 +582,26 @@ class DispatchPushIntegrationTest {
             assertThat(value("SELECT count(*) FROM delivery WHERE status='ACCEPTED'"))
                     .isEqualTo("1");
         }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("F-NTF-03 E3 · 접수 확인 뒤 공통 인증 실패가 재발하면 다시 경고한다")
+    void warnAfterRecovery(CapturedOutput output) {
+        twoDevices();
+        registration("third", 1);
+        delivery();
+        var dispatch = worker(
+                tx,
+                (token, id, deadline) -> calls.get() == 2
+                        ? new Result(ACCEPTED)
+                        : new Result(REJECTED, Duration.ZERO, AuthFailure.COMMON));
+        dispatch.execute();
+        assertThat(output.getAll()).containsOnlyOnce("PROVIDER_AUTH_FAILED");
+        dispatch.execute();
+        assertThat(calls).hasValue(3);
+        assertThat(output.getAll().lines().filter(line -> line.contains("PROVIDER_AUTH_FAILED")))
+                .hasSize(2);
     }
 
     @Test
@@ -794,13 +830,14 @@ class DispatchPushIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"UNKNOWN,UNKNOWN", "REJECTED,PERM_FAILED"})
+    @CsvSource({"UNKNOWN,UNKNOWN,PROVIDER_UNKNOWN", "REJECTED,PERM_FAILED,PROVIDER_REJECTED"})
     @DisplayName("F-NTF-03 E3 · 결과 불명과 일반 영구 거부는 다시 보내거나 등록을 해제하지 않는다")
-    void terminal(Outcome result, String status) {
+    void terminal(Outcome result, String status, String reason) {
         seed(false, false);
         run(result);
         run(ACCEPTED);
         verify(status, status);
+        assertThat(value("SELECT reason FROM delivery_attempt")).isEqualTo(reason);
         assertThat(calls).hasValue(1);
         assertThat(value("SELECT count(*) FROM push_registration")).isEqualTo("1");
     }

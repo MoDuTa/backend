@@ -12,7 +12,9 @@ import com.moduta.notification.domain.PushTokenProtection;
 import java.time.*;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
@@ -24,12 +26,14 @@ import org.springframework.transaction.support.*;
 @Component
 @ConditionalOnProperty(name = "moduta.notification.push.enabled", havingValue = "true")
 @RequiredArgsConstructor
+@Slf4j
 public class DispatchPush {
     private final PushStore store;
     private final TransactionTemplate transaction;
     private final PushProvider provider;
     private final PushTokenProtection protection;
     private final DatabaseTime time;
+    private final AtomicBoolean authFailureReported = new AtomicBoolean();
 
     public void execute() {
         if (TransactionSynchronizationManager.isActualTransactionActive())
@@ -63,6 +67,10 @@ public class DispatchPush {
             } catch (RuntimeException failure) {
                 result = new Result(UNKNOWN);
             }
+            // 제공사 접수가 확인될 때까지 회차마다 같은 경고를 남기지 않는다.
+            if (result.outcome() == ACCEPTED) authFailureReported.set(false);
+            if (result.authFailure() == AuthFailure.COMMON && authFailureReported.compareAndSet(false, true))
+                log.warn("PROVIDER_AUTH_FAILED");
             save(attempt, result, null);
             if (result.authFailure() == AuthFailure.COMMON || result.authFailure() == AuthFailure.UNCLASSIFIED) return;
         }
