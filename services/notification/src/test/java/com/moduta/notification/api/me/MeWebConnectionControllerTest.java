@@ -15,6 +15,8 @@ import com.moduta.notification.config.NotificationConfiguration;
 import com.moduta.notification.config.WebConnectionProperties;
 import java.util.List;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -103,5 +105,27 @@ class MeWebConnectionControllerTest {
         mvc.perform(get(PATH + "/c/popups").header(USER_ID, "other").header(USER_ROLE, "CENTRAL_MASTER"))
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(connections, confirm);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HTTP/1.0", "HTTP/2.0", "HTTP/3.0"})
+    @DisplayName("API-NTF-10 HTTP/1.1 외에는 팝업이 있어도 Connection 헤더를 추가하지 않는다")
+    void otherProtocols(String protocol) throws Exception {
+        var popup = WebConnectionResult.Popup.builder().title("통신 장애").build();
+        var result = WebConnectionResult.builder()
+                .popupEnabled(true)
+                .popups(List.of(popup))
+                .build();
+        when(connections.execute(any())).thenReturn(result);
+        mvc.perform(get(PATH + "/c/popups")
+                        .with(fromGateway().user(CENTRAL_MASTER, "admin").header(SESSION_ID, "s"))
+                        .with(request -> {
+                            request.setProtocol(protocol);
+                            return request;
+                        }))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Connection"))
+                .andExpect(jsonPath("$.data.popups[0].title").value("통신 장애"));
+        verify(confirm).execute(result);
     }
 }
