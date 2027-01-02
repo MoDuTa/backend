@@ -28,6 +28,18 @@ IDE나 JAR로 직접 실행할 때는 작업 폴더를 `services/account`로 두
 
 `V202701011510`은 이후 이관부터 [EV-COM-01 운영 경보 요청](../../docs/account/Account_API명세서.md#ev-com-01)의 봉투에 지자체 번호를 기록합니다. 기존 행은 바꾸지 않습니다. 아래 조회는 Account에서만 실행하며, 본문이나 기사 정보는 출력하지 않습니다.
 
+먼저 대상 환경의 Account Flyway 이력에서 적용에 성공한 기록을 찾습니다.
+
+```sql
+SELECT script, installed_on
+FROM central_account.flyway_schema_history
+WHERE version = '202701011510' AND success;
+```
+
+배포 기록에서 해당 마이그레이션의 실제 적용 시각과 시간대를 대조합니다. 파일명의 버전 번호를 시각으로 읽거나 `installed_on`만으로 적용 완료 시각을 추정하지 않습니다. 확인한 시각을 UTC 오프셋까지 포함해 psql 변수 `applied_at`에 지정합니다. 시각을 확인할 수 없으면 점검을 보류합니다.
+
+발송한 아웃박스 행은 보존 기간(기본 7일)이 지나면 정리되므로 정상 발송 건도 봉투가 비어 보일 수 있습니다. 적용 전에 수동 확인으로 넘긴 요청만 조회합니다.
+
 ```sql
 SELECT r.stop_id, r.tenant_id, r.alert_event_id, r.manual_at, m.status AS check_status,
        e.status AS outbox_status, e.tenant_id AS envelope_tenant,
@@ -35,7 +47,7 @@ SELECT r.stop_id, r.tenant_id, r.alert_event_id, r.manual_at, m.status AS check_
 FROM central_account.driver_stop_request r
 LEFT JOIN central_account.manual_check m ON m.stop_id = r.stop_id AND m.kind = 'DRIVER_STOP_UNRESOLVED'
 LEFT JOIN central_account.outbox_event e ON e.event_id = r.alert_event_id
-WHERE r.manual_at IS NOT NULL
+WHERE r.manual_at < :'applied_at'::timestamptz
   AND (e.tenant_id IS DISTINCT FROM r.tenant_id OR m.tenant_id IS DISTINCT FROM r.tenant_id
        OR e.payload #>> '{params,tenantId}' IS DISTINCT FROM r.tenant_id)
 ORDER BY r.manual_at;
