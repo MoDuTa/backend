@@ -1095,7 +1095,7 @@ payload는 보내는 서비스의 명세서가 원본이다. 여기에는 notifi
 | rental | DUE_SOON | 시민 04 반납 예정 15분 전 | `APP` | 알림함 + 푸시 | NORMAL · 반납 예정 시각 |
 | rental | OVERDUE_STARTED | 시민 05 연체 시작 | `APP` | 알림함 + 푸시 | NORMAL · 도난 전환 예정 시각 |
 | rental | THEFT_SOON | 시민 06 도난 전환 30분 전 | `APP` | 알림함 + 푸시 | NORMAL · 도난 전환 시각 |
-| rental | THEFT_CONVERTED | 시민 07 도난 전환 | `APP` | 알림함 + 푸시 | NORMAL · 보낸 뒤 24시간 |
+| rental | THEFT_CONVERTED | 시민 07 도난 전환 | `APP` | 알림함 + 푸시 | NORMAL · `params.reportableUntil`과 같은 시각(실제 도난 전환 시각부터 7일, D-RNT-252) |
 | rental | ADMIN_CHECKING | 시민 08 관리자 확인 중 | `APP` | 알림함만 | NORMAL · 보낸 뒤 24시간 |
 | rental | TENANT_STOPPED | 시민 09 운영 중지·종료 시 반납 안내 | `APP` | 알림함 + 푸시 | BULK · 72시간(안) |
 | rental | LATE_CONFIRMED | 뒤늦은 대여 확정. 자전거 번호와 대여 시작·반납 예정 시각(한국 시간)을 표시(D-NTF-55) | `APP` | 알림함 + 조건부 푸시 | URGENT · 반납 예정 시각 |
@@ -1287,7 +1287,7 @@ HTTP 응답이 없는 기능의 예외는 오류 코드가 아니라 저장 상�
 | 알림을 열 때의 연결 화면. 화면 경로를 주지 않고 발신 서비스·종류·업무 번호만 줌. 종류별 화면은 앱·웹이 정함(기능명세서 5.2 업무별 연결 화면) | API-NTF-06·08 | 앱·웹, 각 업무 담당 | 화면 설계 때 |
 | [제안] 4.2의 제공 서비스별 대상 범위와 5.5의 묶음 회신 번호·항목·누락 복구를 정한다 | EV-NTF-02 | Rental·Billing·FieldOps·Account | 중요 공지 구현 전 |
 | [제안] 불리한 변경은 요약 앞에 표시해 구별한다. 장기 미회신 적체를 줄이기 위해 수신·회신 경로를 먼저 확인한 뒤 재요청을 가동한다. 경보 기준(#237)과 재요청 간격·배포 순서(#256)는 별도 협의한다 | EV-POL-04·EV-NTF-01 | Policy·기획·운영·인프라 | 운영 적용 전 |
-| 발송 유효 시각의 값. 운영 중지·종료 안내는 rental·billing 모두 72시간(안), 그 밖의 24시간(안), field-ops 30분(안), mileage 예산 알림의 다음 달 1일(안) | EV-RNT-07, EV-BIL-03, EV-MIL-02, EV-RPT-01~04, EV-FOP-03 | 기획·운영, 각 발행 담당 | 발송 시험 전 |
+| 발송 유효 시각의 값. 운영 중지·종료 안내는 rental·billing 모두 72시간(안), 그 밖의 24시간(안)에서 도난 전환(`THEFT_CONVERTED`)은 제외, field-ops 30분(안), mileage 예산 알림의 다음 달 1일(안) | EV-RNT-07, EV-BIL-03, EV-MIL-02, EV-RPT-01~04, EV-FOP-03 | 기획·운영, 각 발행 담당 | 발송 시험 전 |
 | 팝업 전달 협의 대상인 도난 보류 재알림과 EV-ACC-09 기사 계정 중지의 뒤늦은 거절 | 5.3 | 한일, 각 발행 담당 | 기능명세서 5.2 확정 때 |
 | [제안] Bike 포함 긴급 운영 경보의 보조 채널 전환(D-NTF-44). prediction 복구·자료 내보내기 실패와 settlement의 7일 지난 보류만 `NORMAL`이고 나머지는 `URGENT`라 대부분의 경보에 걸림. ROOT 기본·보조 채널의 매체와 수신처 | EV-COM-01 | 한일, 운영·인프라, 각 발행 담당 | 장애 시험 전 |
 | 만료 정리의 주기와 보존 기간(ERD 6장) | 1.1 | 한일, 개인정보 검토 | 운영 전 |
