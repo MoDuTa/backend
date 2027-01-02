@@ -30,12 +30,12 @@ def local_port(tenant):
 
 
 def require_unused(port):
-    """맥은 모든 주소로 연 field-ops와 127.0.0.1로 여는 이 서버를 함께 허용할 수 있어, 포트를 열기 전에 연결해 본다."""
+    """맥은 모든 주소로 연 서버와 127.0.0.1로 여는 대역 서버를 함께 허용할 수 있어, 포트를 열기 전에 연결해 본다."""
     try:
         socket.create_connection(("localhost", port), timeout=1).close()
     except OSError:
         return
-    raise ValueError(f"localhost:{port}에 이미 서버가 떠 있음. 로컬 field-ops나 먼저 띄운 이 서버를 끄고 다시 실행")
+    raise ValueError(f"localhost:{port}에 이미 서버가 떠 있음. 로컬에 띄운 진짜 서버나 먼저 띄운 이 서버를 끄고 다시 실행")
 
 
 def operation_status(tenant, stations_by_center, status_at):
