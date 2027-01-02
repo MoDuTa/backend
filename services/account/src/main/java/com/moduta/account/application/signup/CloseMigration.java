@@ -166,15 +166,23 @@ public class CloseMigration {
 
     // F-ACC-30·32와 같은 순서로 잠근다. 기다리는 동안 가입·넘겨받기가 끝나면 새 소유자로 다시 시작한다.
     Map<String, Source> lockSources(String tenant, List<String> ids) {
+        return lockSources(tenant, ids, List.of());
+    }
+
+    // 기간을 반영하는 동안 탈퇴가 원복되면 양쪽 모두 상대의 변경을 놓칠 수 있다.
+    // 아직 소유자가 없는 대기 건도 인증 번호의 계정을 기존 소유자와 함께 먼저 잠근다.
+    Map<String, Source> lockSources(String tenant, List<String> ids, List<String> waitingPhones) {
         while (true) {
             jdbc.sql("SAVEPOINT migration_owners").update();
             var owners = jdbc.sql("""
                     SELECT account_id FROM account WHERE account_id IN (
                       SELECT s.account_id FROM migration_source s WHERE s.tenant_id=:tenant AND s.source_id IN (
                         SELECT source_id FROM migration_request WHERE tenant_id=:tenant AND request_id IN (:ids)
-                        UNION SELECT source_id FROM migration_receipt WHERE tenant_id=:tenant AND request_id IN (:ids)))
+                        UNION SELECT source_id FROM migration_receipt WHERE tenant_id=:tenant AND request_id IN (:ids))
+                      UNION SELECT account_id FROM citizen_profile WHERE phone_key IN (:phones))
                     ORDER BY account_id FOR UPDATE
                     """)
+                    .param("phones", waitingPhones.isEmpty() ? List.of("") : waitingPhones)
                     .param("tenant", tenant)
                     .param("ids", ids)
                     .query(String.class)

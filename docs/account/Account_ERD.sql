@@ -911,7 +911,7 @@ COMMENT ON COLUMN migration_request.first_result IS '최초 접수 결과. WAITI
 COMMENT ON COLUMN migration_request.first_reason IS '최초 등록 판정 사유. 이름 불일치는 NAME_MISMATCH, 생년월일 불일치는 BIRTH_DATE_MISMATCH';
 COMMENT ON COLUMN migration_request.status IS 'WAITING 가입 대기, HELD 보류, REGISTERED 연결, CLOSED 종료, RECEIVED 인수';
 COMMENT ON COLUMN migration_request.account_id IS '등록 응답 회원. 종료 뒤 파기 때 비움(행은 남김). 첫 로그인 전 계정의 건을 같은 사람의 정상 계정이 넘겨받으면 그 회원으로 바꿈(F-ACC-32 A3, D-ACC-72)';
-COMMENT ON COLUMN migration_request.withdrawal_id IS '재반영 방지용 탈퇴 참조';
+COMMENT ON COLUMN migration_request.withdrawal_id IS '재반영 방지용 탈퇴 참조. 연결 건과 탈퇴 확정 시 본인 일치한 미연결 보류·가입 대기 건에 기록';
 COMMENT ON COLUMN migration_request.closed_at IS '종료 시각';
 COMMENT ON COLUMN migration_request.handover_ref IS '중앙 인수 근거';
 COMMENT ON COLUMN migration_request.received_at IS '인수 확인 시각';

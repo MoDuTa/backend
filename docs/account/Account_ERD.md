@@ -1085,7 +1085,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | `first_reason` | text | Y | 없음 | 최초 등록 판정 사유. 이름 불일치는 NAME_MISMATCH, 생년월일 불일치는 BIRTH_DATE_MISMATCH | 24·29 |
 | `status` | varchar(32) | N | 없음 | WAITING 가입 대기, HELD 보류, REGISTERED 연결, CLOSED 종료, RECEIVED 인수 | 08·09·23·24·26·29·30 |
 | `account_id` FK | varchar(40) | Y | 없음 | 등록 응답 회원. 종료 뒤 파기 때 비움(행은 남김). 첫 로그인 전 계정의 건을 같은 사람의 정상 계정이 넘겨받으면 그 회원으로 바꿈(F-ACC-32 A3, D-ACC-72) | 08·09·23·24·26·29·30·32 |
-| `withdrawal_id` FK | varchar(40) | Y | 없음 | 재반영 방지용 탈퇴 참조 | 09·23·24·26·29 |
+| `withdrawal_id` FK | varchar(40) | Y | 없음 | 재반영 방지용 탈퇴 참조. 연결 건과 탈퇴 확정 시 본인 일치한 미연결 보류·가입 대기 건에 기록 | 09·23·24·26·29 |
 | `closed_at` | timestamptz | Y | 없음 | 최초 종료 시각. 계정 파기·재요청 때도 유지 | 09·23·24·26·29 |
 | `handover_ref` | varchar(40) | Y | 없음 | 중앙 인수 근거 | 23·24·29 |
 | `received_at` | timestamptz | Y | 없음 | 인수 확인 시각 | 23·24·29 |
@@ -1181,7 +1181,7 @@ D-ACC-39 · D-ACC-40 · D-ACC-41 · D-ACC-42 · D-ACC-43 · D-ACC-44 · D-ACC-49
 | close_type | ACCOUNT_PURGED | 마지막 열린 건 종료와 함께 첫 로그인 전 계정 파기 | F 29 A1 · D-ACC-81 |
 | close_type | REQUEST_CLOSED | 계정 없이 해당 요청만 종료 | F 29 A1 · D-ACC-81 |
 
-`withdrawal_region_refs` 뷰는 `withdrawal_id`·`tenant_id`별 `account_request_ids` 배열을 만든다. 종료된 원천의 `migration_receipt`에만 있는 중복 요청도 원래 지자체와 원천을 함께 대조해 한 번씩 포함한다. 탈퇴 처리 중 보류된 미연결 원천은 해당 검사 판과 회원의 본인 대조가 일치할 때만 닫는다. 파기 전에 지자체마다 지역 통지 한 건을 저장하고 공통 통지에는 목록을 넣지 않는다(D-ACC-51).
+`withdrawal_region_refs` 뷰는 `withdrawal_id`·`tenant_id`별 `account_request_ids` 배열을 만든다. 종료된 원천의 `migration_receipt`에만 있는 중복 요청도 원래 지자체와 원천을 함께 대조해 한 번씩 포함한다. 미연결 보류·가입 대기 원천은 탈퇴 확정 시 해당 검사 판과 회원의 본인 대조가 일치할 때만 닫는다. 기간 수신 전에도 회원 번호를 연결하지 않고 `withdrawal_id`를 남긴다(D-ACC-95). 파기 전에 지자체마다 지역 통지 한 건을 저장하고 공통 통지에는 목록을 넣지 않는다(D-ACC-51).
 
 **등록과 재확인**(F-ACC-29 이관 회원 일괄 등록) · 보관 기간 미수신 또는 정상 회원이 없으면 `WAITING`, 전화번호만 있으면 `HELD / PASS_REQUIRED`로 남긴다. `account_id`와 `final_result`는 모두 NULL이다. 같은 번호의 등록과 가입은 같은 트랜잭션 잠금으로 직렬화한다. 지자체별 명단 등록과 F-ACC-01 시민 전화번호 회원가입 확정 시 같은 기준으로 대조한다. 가입 시 종료·만료·보류 건을 제외한다. 연결되면 원천과 요청 모두에 회원 번호를 저장하고 `REGISTERED / LINKED`로 확정한다. 최초 결과는 보존한다. 기관명이나 지자체에 따라 대조 항목을 바꾸지 않는다.
 

@@ -175,11 +175,13 @@ public class RegisterMigration {
                     .sorted(Comparator.comparing(Input::lockKey, Comparator.nullsFirst(Comparator.naturalOrder()))
                             .thenComparing(i -> i.checked().source()))
                     .forEach(i -> byId.put(i.member().accountRequestId(), register(tenant, c, i)));
+            // 원문을 읽은 뒤 확정된 탈퇴도 포함한다. 대조값 파기 뒤에도 원천별 최초 대기 시각과 탈퇴 근거는 남는다.
             var accepted = new HashMap<String, Instant>();
+            var withdrawn = new HashSet<String>();
             jdbc.sql("""
-                SELECT source_id,min(created_at) FROM migration_request
-                WHERE tenant_id=:tenant AND migration_id=:migration AND source_id IN (:sources)
-                  AND first_result='WAITING' AND original_request_id IS NULL GROUP BY source_id
+                SELECT source_id,min(created_at) FILTER (WHERE migration_id=:migration
+                    AND first_result='WAITING' AND original_request_id IS NULL),bool_or(withdrawal_id IS NOT NULL)
+                FROM migration_request WHERE tenant_id=:tenant AND source_id IN (:sources) GROUP BY source_id
                 """)
                     .param("tenant", tenant)
                     .param("migration", c.migrationRef())
@@ -189,12 +191,20 @@ public class RegisterMigration {
                                     .map(i -> i.checked().source())
                                     .distinct()
                                     .toList())
-                    .query((r, n) -> Map.entry(r.getString(1), r.getTimestamp(2).toInstant()))
-                    .list()
-                    .forEach(e -> accepted.put(e.getKey(), e.getValue()));
+                    .query(r -> {
+                        String source = r.getString(1);
+                        var first = r.getTimestamp(2);
+                        if (first != null) accepted.put(source, first.toInstant());
+                        if (r.getBoolean(3)) withdrawn.add(source);
+                    });
             var result = new Result(inputs.stream()
-                    .map(i -> Objects.requireNonNull(byId.get(i.member().accountRequestId()))
-                            .accepted(accepted.get(i.checked().source())))
+                    .map(i -> {
+                        String source = i.checked().source();
+                        var outcome = Objects.requireNonNull(byId.get(i.member().accountRequestId()));
+                        if ("MIGRATION_CLOSED".equals(outcome.reason()) && withdrawn.contains(source))
+                            outcome = new Outcome("CLOSED", null, null, null, "WITHDRAWN", null);
+                        return outcome.accepted(accepted.get(source));
+                    })
                     .toList());
             return result.outcomes().stream()
                             .anyMatch(o -> "HELD".equals(o.result())

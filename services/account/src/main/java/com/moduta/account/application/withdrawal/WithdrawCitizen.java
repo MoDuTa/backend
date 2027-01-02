@@ -3,6 +3,7 @@ package com.moduta.account.application.withdrawal;
 import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.application.port.LoginAudit;
+import com.moduta.account.application.signup.MigrationLinks;
 import com.moduta.account.application.signup.WithdrawalMigrationSources;
 import com.moduta.account.domain.*;
 import java.sql.Timestamp;
@@ -20,6 +21,7 @@ class WithdrawCitizen {
     private final WithdrawalEvents events;
     private final LoginAudit audit;
     private final WithdrawalMigrationSources sources;
+    private final MigrationLinks links;
 
     void finish(SessionState state, String request, Instant now, boolean approved, boolean automatic) {
         String owner = state.accountId();
@@ -56,6 +58,7 @@ class WithdrawCitizen {
                     .update();
         } else {
             changes.restore(state, now);
+            links.onWithdrawalRestore(owner);
             events.cancel(owner, request, now);
         }
         String action = approved ? "WITHDRAWAL_CONFIRMED" : "WITHDRAWAL_RESTORED";
