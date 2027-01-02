@@ -25,8 +25,6 @@ class RideNotices {
     /** 자전거 앞에 있을 때만 쓸모가 있는 안내라 짧게 둔다. */
     private static final Duration LOCK_VALID = Duration.ofMinutes(5);
 
-    private static final Duration THEFT_VALID = Duration.ofHours(24);
-
     /** 대여마다 한 번만 보내는 알림의 차수 */
     private static final String ONCE = "1";
 
@@ -106,18 +104,18 @@ class RideNotices {
     }
 
     /**
-     * 도난 전환
+     * 도난 전환. 신고할 수 있는 동안은 늦게라도 알아야 하므로 신고 마감 시각까지 보낸다(D-RNT-252).
      *
      * @param feeAmount 확정 요금. 요금 미확정이면 null
      */
     void sendTheftConverted(Rental rental, RideEnd end, @Nullable Integer feeAmount, OffsetDateTime now) {
+        OffsetDateTime reportableUntil = end.endedAt().plus(EventRetention.REPORT_PERIOD_AFTER_THEFT);
         send(
                 rental,
                 "THEFT_CONVERTED",
                 ONCE,
-                now.plus(THEFT_VALID),
-                notice -> notifications.requestTheftConverted(
-                        notice, end, feeAmount, end.endedAt().plus(EventRetention.REPORT_PERIOD_AFTER_THEFT), now));
+                reportableUntil,
+                notice -> notifications.requestTheftConverted(notice, end, feeAmount, reportableUntil, now));
     }
 
     /** 잠글 때마다 알리는 알림의 차수. 단말을 교체하면 순번이 다시 시작하므로 단말도 함께 적는다(D-RNT-227). */

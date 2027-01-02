@@ -3746,7 +3746,7 @@ EV-RNT-06은 없는 번호입니다.
 | DUE_SOON 종료 15분 전 | 반납 예정 15분 전 | NORMAL | 반납 예정 시각 | `dueAt` |
 | OVERDUE_STARTED 연체 시작 | 반납 예정 시각 지남 | NORMAL | 도난 전환 예정 시각 | `dueAt`, `theftConvertAt`(도난 보류 중이면 null, D-RNT-236) |
 | THEFT_SOON 도난 전환 30분 전 | 도난 전환 30분 전(도난 보류 중이면 안 보냄) | NORMAL | 도난 전환 시각 | `theftConvertAt` |
-| THEFT_CONVERTED 도난 전환 | 도난 전환 | NORMAL | 보낸 뒤 24시간 | `endedAt`, `feeAmount`(미확정이면 null), `reportableUntil`(7일 뒤) |
+| THEFT_CONVERTED 도난 전환 | 도난 전환 | NORMAL | `reportableUntil`과 같은 시각(D-RNT-252) | `endedAt`, `feeAmount`(미확정이면 null), `reportableUntil`(반납 확인 실패를 신고할 수 있는 마지막 시각. `endedAt` 7일 뒤) |
 | ADMIN_CHECKING 관리자 확인 중 | 결과 확인 중인 대여 요청이 관리자에게 이관됨. 탈퇴 확정으로 회원 번호를 지운 대여 요청이면 보내지 않음(D-RNT-199) | NORMAL | 보낸 뒤 24시간 | `rentRequestId`, `bikeNo` |
 | LATE_CONFIRMED 뒤늦은 대여 확정 | 뒤늦게 확정한 뒤 아직 이용 중 | URGENT | 반납 예정 시각 | `bikeNo`, `startedAt`, `dueAt` |
 | TENANT_STOPPED 지자체 운영 중지·종료 | 적용 확정을 반영한 뒤(F-RNT-28). 지자체 상태 사본의 `notified_applied_no`로 한 번 | BULK | 보낸 뒤 72시간(안) | `tenantStatus`(`PAUSED`, `ENDED`), `appliedNo` |
