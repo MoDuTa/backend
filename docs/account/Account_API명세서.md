@@ -120,6 +120,7 @@ account pod는 2개다. 행 단위 조건 갱신과 유일 제약으로 한 번�
 | F-ACC-24 미완료 가입·만료 자료 정리 | 스케줄 | 매시간 정각 | `cleanup_run`의 회차(정각 시각) 유일 제약으로 회차를 한 번만 열고, 대상 행은 상태 조건을 걸어 지움. 문자와 첫 로그인 확인값은 `AUTH` 회차의 첫 실행 시각을 기준으로 정리하고 [재처리 대상](Account_ERD.md#335-auth_cleanup_retry)과 실제 잔존을 대조 | F-ACC-24 E1 그사이 정상이 된 계정은 조건 불일치로 건너뜀. F-ACC-24 E2 실패 건은 회차의 재처리 대상으로 남기고 다음 실행이 미완료 회차를 다시 대조. F-ACC-24 E3 기한·근거·동의 결과가 불분명한 건은 파기를 보류하고 Policy F-POL-09 가입 필수 동의 기록의 저장 결과를 같은 가입 요청 번호로 확인 |
 | F-ACC-25 배송기사 계정 중지 결과 재확인 | 요청별 재확인 시각 도래, 재시작 뒤 기한이 지난 작업 회수 | 5초 → 1분 → 5분 → 15분 간격, 요청당 10회 | `driver_stop_request`의 `status = 'PENDING'`과 재확인 시각 조건 갱신으로 한 pod만 집음. [API-FOP-35](../field-ops/FieldOps_API명세서.md#api-fop-35)는 같은 중지 요청 번호라 다시 불러도 같은 결과 | F-ACC-25 E1 10회 뒤에도 미확정이거나 API-FOP-35의 기사 미발견·요청 충돌이면 처리 중 유지, 같은 트랜잭션에서 수동 확인 건(`manual_check`, 기사 중지 미확정) 생성, EV-COM-01 `ACC_DRIVER_STOP_UNRESOLVED` 한 번. 그 뒤의 확인은 담당자의 재확인 실행([API-ACC-75](#api-acc-75))뿐. F-ACC-25 E2 운영 종료로 이미 닫힌 요청은 부르지 않거나 늦은 응답을 버림. 뒤늦은 거절은 EV-ACC-09 한 번 |
 | F-ACC-26 시민 탈퇴 결과 재확인 | 1분 주기 점검에서 다음 확인 시각이 된 요청, 재시작 뒤 미완료 요청 회수 | 2분 → 5분 → 15분 간격, 요청당 자동 확인 10회 | `withdrawal_request`의 `status = 'PENDING'`과 `next_check_at` 조건 갱신, `withdrawal_attempt`의 시도 기록. 두 잠금 API는 같은 탈퇴 요청 번호와 최초 접수 시각을 사용한다. 잠기지 않은 요청은 상대가 다시 판정할 수 있다 | F-ACC-26 E1 자동 확인을 마쳐도 미확정이면 처리 중 유지, 같은 트랜잭션에서 수동 확인 건(`manual_check`, 탈퇴 미확정) 생성, EV-COM-01 `ACC_WITHDRAWAL_UNRESOLVED` 한 번. 그 뒤의 확인은 담당자의 재확인 실행([API-ACC-75](#api-acc-75))뿐. F-ACC-26 A1·E2는 [API-ACC-54](#api-acc-54) |
+| F-ACC-26 시민 탈퇴 결과 재확인 4단계 | 같은 1분 점검에서 재전송 시각이 된 완료 원본 조회 | 완료 후 10분, 1시간, 이후 24시간마다 7회. 밀린 회차는 마지막 한 번만 처리 | `withdrawal_result_replay`의 요청별 행 잠금과 회차 조건 갱신. 최초 발생 시각과 공통 본문, `withdrawal_replay_region`의 최초 지역별 참조로 새 이벤트를 같은 트랜잭션에 저장 | 실패 시 해당 요청의 회차와 통지를 함께 되돌려 다음 점검에서 재시도한다. 커밋 뒤 전송 실패는 공통 아웃박스가 같은 이벤트 번호로 재시도한다 |
 | F-ACC-29 이관 회원 일괄 등록 A2 | [고객센터 서명 증빙 수신함](Account_이관연동.md#고객센터-pass-확인) | 수신함·공개키 설정 시 실행 종료 10초 뒤 다시 확인(안). 여러 지역을 순회하므로 ShedLock `F-ACC-29`를 최소 9초, 최대 1분 유지(안) | 증빙별 트랜잭션에서 미연결 `HELD / PASS_REQUIRED` 조건 갱신과 증빙 참조 유일 제약으로 한 번만 연결하고 EV-ACC-11·12를 함께 기록 | 검증 실패 시 연결하지 않음. 일시 장애 시 다음 실행에서 기한 안에 다시 확인 |
 | 세션 기록(Redis) 쓰기 | 로그인, 토큰 재발급, 로그아웃, 제한 적용·해제, F-ACC-20 확인 | 변경마다 | 세션을 바꾸기 전에 '원본 확인' 표시를 남기고 변경을 확정할 때 `session_sync`에 작업(`UPSERT`·`END`·`RESTRICT`·`RESTORE`)을 남김. 순번 비교와 사본 복구는 [API-ACC-57](#api-acc-57)을 따름(D-ACC-36) | S2 E3 변경 준비에 실패하면 세션을 바꾸지 않음 |
 | 전화번호 소지 확인 | 앱 복귀·확인 요청 | 기한 내 제한 재조회 | phone_challenge의 목적·흐름·자격 버전과 소비 여부 확인 | R-ACC-04 |
@@ -3614,7 +3615,7 @@ Content-Type: application/json
 - 결과가 확정이나 최종 거절이면 자동 흐름과 똑같이 반영한다(탈퇴는 F-ACC-26 3·4단계와 [EV-ACC-04](#ev-acc-04) 또는 [EV-ACC-03](#ev-acc-03), 기사 중지는 S5 2·3단계와 [EV-ACC-05](#ev-acc-05), 뒤늦은 거절이면 [EV-ACC-09](#ev-acc-09) 한 번). 건은 같은 트랜잭션에서 닫는다. 상대가 응답하지 않거나 결과가 여전히 미확정이면 200의 `result = UNKNOWN`으로 답하고 원 요청은 처리 중, 건은 열린 채로 둔다. 횟수 제한은 없고 자동 확인 횟수는 올리지 않는다.
 - 한 건의 실행은 한 번에 하나다. 원 요청의 선점(탈퇴는 `withdrawal_attempt`의 선점 유일 제약, 기사 중지는 `driver_stop_request`의 조건부 갱신)으로 pod 2개에서도 하나만 상대를 부르고 다른 요청은 409 `ACC_MANUAL_CHECK_IN_PROGRESS`다.
 - `recheckCount`는 선점을 커밋한 실행마다 결과와 감사 기록을 저장할 때 1회 올린다(D-ACC-94). 탈퇴의 중앙 rental·billing 확인은 합쳐 1회다. 외부 호출 전 중단이나 감사 저장 실패로 결과가 남지 않으면 다음 실행이 만료된 선점을 회수해 커밋할 때 이전 시도만 1회 올리고 마지막 결과와 시각은 유지한다. 첫 시도에서 감사 저장이 실패하면 기한이 지나도 0회, 회수 직후 1회, 새 결과와 감사 기록을 저장하면 2회다. 선점 커밋 실패·중복 거절·확정 응답 재조회는 세지 않는다.
-- `Idempotency-Key`는 확정된 결과(`CONFIRMED`, `RESTORED`)만 고정한다(공통 규격 3장). 같은 키로 다시 오면 처음 응답을 그대로 주고, `UNKNOWN`은 저장하지 않아 같은 키로도 다시 실행한다. 상대 API가 같은 요청 번호의 저장된 결과를 돌려주므로 여러 번 불러도 결과는 같다.
+- `Idempotency-Key`는 확정된 결과(`CONFIRMED`, `RESTORED`)만 고정한다(공통 규격 3장). 같은 키와 내용으로 확정 응답을 재조회하면 처음 응답만 돌려준다. 이때 상대 API를 다시 부르거나 EV-ACC-03·04를 재전송하지 않는다. `UNKNOWN`은 저장하지 않아 같은 키로도 다시 실행한다.
 - 확정 통지 충돌 건에는 쓰지 못한다. 그 건은 [API-ACC-54](#api-acc-54)로 처리한다. 수행자·사유·결과를 감사 기록([EV-ACC-06](#ev-acc-06))으로 남긴다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
@@ -5615,7 +5616,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 | userId | string | Y | 회원 번호 |
 | withdrawalRequestId | string | Y | 탈퇴 요청 번호. 받는 쪽은 자기가 기록한 번호와 같을 때만 해제 |
 
-취소 시각은 봉투의 `occurredAt`이다. 다시 보낼 때는 새 `eventId`에 같은 payload를 쓰고, 받는 쪽은 회원 번호와 탈퇴 요청 번호로 한 번만 처리한다(D-ACC-38).
+취소 시각은 봉투의 `occurredAt`이다. F-ACC-26 시민 탈퇴 결과 재확인 4단계에서 누락을 복구할 때는 최초 `occurredAt`을 유지하고 새 `eventId`에 같은 payload를 쓰고, 받는 쪽은 회원 번호와 탈퇴 요청 번호로 한 번만 처리한다(D-ACC-38).
 
 ```json
 {
@@ -5647,6 +5648,7 @@ account가 부르는 API다. 응답 대기는 3초, 재시도는 각 기능의 �
 | confirmedAt | string | Y | 탈퇴 확정 시각. 계정이 `WITHDRAWN`이 된 시각이고 다시 보내도 처음 값 |
 | accountRequestIds[] | array | N | 지역 토픽에서는 필수. 공통 토픽에서는 제외. 그 지자체의 계정 요청 번호 목록. 등록 응답을 받지 못한 건도 포함. 다른 지자체의 번호는 넣지 않음 |
 
+- F-ACC-26 시민 탈퇴 결과 재확인 4단계의 누락 복구는 최초 발행한 토픽마다 같은 메시지 키·`tenantId`·payload와 새 `eventId`를 쓴다. 충돌 건을 만들거나 닫지 않는다. 배정된 충돌 건의 재전송은 [API-ACC-54](#api-acc-54)에서 따로 처리한다.
 - 공통 토픽에는 이관 정보를 넣지 않는다. 지역 integration은 지역 토픽만 읽고, 회원 번호를 받기 전이어도 계정 요청 번호로 미처리 건을 닫는다. 중복 통지는 같은 탈퇴 요청으로 한 번만 처리하고, 늦게 온 등록 응답으로 닫힌 건을 다시 열지 않는다(D-ACC-51, 공통 설계 10.4). 지역 integration은 자기 지자체의 통지만 읽을 수 있다. [지역별 발행·구독 검증](#acc-region-topics)은 integration·인프라팀과 진행한다.
 - account는 개인정보를 파기하기 전에 지역별 계정 요청 번호를 탈퇴 요청에 묶어 둔다. 이관 기록이 없는 회원은 지역 토픽에 보내지 않는다.
 - mileage는 이 이벤트를 반영할 때 그때까지 저장한 이관분까지 소멸시킨다. account는 이관 보류를 묻지 않는다(D-ACC-45, Mileage D-MIL-36).
@@ -6322,6 +6324,7 @@ Account 서버에 아래 검증을 구현했다. `moduta.account.sms-installatio
 | [연동 시험] 가입 대기 뒤 불일치한 지역만 회원 번호 없이 보류하고 중복·역순 수신과 원천 장애 복구 후 재확인을 검증한다 | API-ACC-04·62, EV-ACC-12·14 | account·integration | 이관 연동 시험 전 |
 | [연동 시험] 첫 로그인 부분 불일치 건에는 EV-ACC-13 `HELD`만 보낸다. 정정 후 조건을 충족하면 `RELEASED`를 한 번 보내고, 같은 정정 요청에 해제나 EV-ACC-12를 다시 발행하지 않는다 | API-ACC-19·62, EV-ACC-12·13 | account·integration | 이관 연동 시험 전 |
 | [연동 시험] [지역별 토픽](#acc-region-topics)의 두 Pod 발행과 서울·대전 양방향 구독·재전송, 타 지역·기존 공용 토픽 접근 차단을 확인한다(D-ACC-51) | EV-ACC-04·12·13·14 | 환우 님(integration), 한일 님, 인프라팀 | 운영 이관 대상의 계정 사전 검사 전 |
+| [확인 필요] [수신처별 중복 처리와 원본 보존·파기 기준](Account_기능명세서.md#acc-open)을 합의할 때까지 `moduta.account.withdrawal-replay`의 `capture-enabled`(원본 저장), `dispatch-enabled`(자동 재전송)를 모두 기본값 false로 둔다. 둘 다 켠 경우에만 재전송한다. 기존 완료 건은 소급 저장하지 않는다 | EV-ACC-03·04 | account·rental·billing·integration·mileage·notification·policy·개인정보 및 운영 담당 | 운영 저장·자동 재전송 전 |
 | [제안] 철거 뒤 탈퇴 통지 대상이 없고 미발행·재전송 건이 모두 해소됐음을 확인한 뒤 발행 목록과 쓰기 권한을 함께 제거한다. 대상·잔여 건의 확인 방법과 제거 시점을 협의한다 | EV-ACC-04·12·13·14 | integration·인프라팀 | 철거 전 |
 | [integration과 맞출 것] 회원 대조값 파기 뒤 `ACC_MIGRATION_REPLAY_PURGED` 처리와 기존 확정 결과 유지·미확정 건 보류 | API-ACC-61 | 환우 님(integration) | 이관 연동 시험 전 |
 | [integration과 맞출 것] [회원별 S3 원본 파기 기준](#acc-source-disposal)에 따른 파기 담당·승인 기한·결과 확인 방법을 [#92](https://github.com/MoDuTa/backend/issues/92)에서 협의한다 | API-ACC-61·62 | account·integration·인프라 | 실자료 수령 전 |

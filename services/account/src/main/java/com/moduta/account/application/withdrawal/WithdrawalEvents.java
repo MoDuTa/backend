@@ -21,6 +21,7 @@ class WithdrawalEvents {
     private final Outbox outbox;
     private final JdbcClient jdbc;
     private final BusinessNumbers numbers;
+    private final WithdrawalResultReplays replays;
 
     record Canceled(String userId, String withdrawalRequestId) {}
 
@@ -39,21 +40,23 @@ class WithdrawalEvents {
             Map<String, Object> params) {}
 
     void cancel(String owner, String id, Instant now) {
-        outbox.add(OutboxEvent.of(
+        UUID event = outbox.add(OutboxEvent.of(
                         new EventType<>("EV-ACC-03", 1, Canceled.class),
                         "withdrawal-canceled",
                         owner,
                         new Canceled(owner, id))
                 .withOccurredAt(now));
+        replays.capture(id, event);
     }
 
     void confirm(String owner, String id, Instant now) {
-        outbox.add(OutboxEvent.of(
+        UUID event = outbox.add(OutboxEvent.of(
                         new EventType<>("EV-ACC-04", 1, Confirmed.class),
                         "withdrawal-confirmed",
                         owner,
                         new Confirmed(owner, id, now))
                 .withOccurredAt(now));
+        replays.capture(id, event);
         var regions = jdbc.sql(
                         "SELECT tenant_id,account_request_ids FROM withdrawal_region_refs WHERE withdrawal_id=? ORDER BY tenant_id")
                 .param(id)
@@ -63,13 +66,14 @@ class WithdrawalEvents {
         for (var region : regions) {
             String tenant = region.getKey();
             var payload = new Regional(owner, id, now, region.getValue());
-            outbox.add(OutboxEvent.of(
+            UUID regional = outbox.add(OutboxEvent.of(
                             new EventType<>("EV-ACC-04", 1, Regional.class),
                             "withdrawal-confirmed-region-" + tenant,
                             owner,
                             payload)
                     .withTenant(new TenantId(tenant))
                     .withOccurredAt(now));
+            replays.captureRegion(id, tenant, regional);
         }
     }
 
