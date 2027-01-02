@@ -69,7 +69,7 @@
 
 ## 자료와 키
 
-- `moduta.account.migration.bucket`은 전용 버킷 이름, `moduta.account.migration.root`는 버킷을 읽기 전용으로 마운트한 경로다. HTTP 요청은 S3 참조만 전달한다. Account가 직접 네트워크로 객체를 내려받지 않는다. 경로와 원천 식별 규칙은 [Integration 원본 게시·조회안](../integration/Integration_API명세서.md#itg-s3-input)을 따른다.
+- `moduta.account.migration.bucket`은 전용 버킷 이름, `moduta.account.migration.root`는 버킷을 읽기 전용으로 마운트한 경로다. HTTP 요청은 S3 참조만 전달한다. Account가 직접 네트워크로 객체를 내려받지 않는다. 경로와 원천 식별 규칙은 [Integration 원본 게시·조회 기준](../integration/Integration_API명세서.md#itg-s3-input)을 따른다.
 - `manifest.json`의 `legacyOrgId`, `sourceVersion`, `sourceSystemIds`는 사전 검사 요청과 같아야 한다. `members[]`는 `sourceSystemId`, `legacyMemberId`, `issueSeq`(생략 가능), `memberDataRef`, `sha256`(회원 파일 전체 바이트의 소문자 16진수)을 담는다. 같은 묶음의 `records/{UUID}.json`은 같은 원천 식별 세 항목과 `phone`, 선택 항목 `name`·`birthDate`를 담는다. 전화번호 외 두 항목이 모두 비어 있으면 PASS 확인 대상으로 분리한다.
 - 기존 암호화·전화번호·이름·생년월일 키 외에 `moduta.account.protection.migration.keys.1`을 별도 32바이트 키의 Base64로 Vault에서 주입한다. 사전 검사 요청과 원천 회원·회원 파일 대조에 쓰므로 재기동·재배포 시 임의로 바꾸지 않는다. 검색 키 교체 시 [ERD의 교체 순서](Account_ERD.md#acc-storage-format)에 따라 열린 대기 건의 대조값도 함께 전환한다.
 - `citizen_profile.birth_date_cipher`와 두 생년월일 대조 열은 V202612280957에서 추가됐다. V202612281432는 원천과 검사·요청 자료를 확장한다. 종전 계정을 일괄 변환하거나 생년월일을 추정하지 않는다.

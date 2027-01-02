@@ -4606,7 +4606,7 @@ X-Request-ID: 0193d4e7-1da0-7fa4-a501-f4c7b1632945
 | body | sourceSystemIds[] | array | Y | 이 기관의 모든 원천 시스템 식별값 | 각 40자 이하. 1개 이상 |
 | body | memberDataRef | string | Y | account만 읽는 회원 자료 참조(확정본 전체) | 200자 이하 |
 
-`memberDataRef`는 API-ACC-61·62 모두 이관 원본 버킷 하나에서 지자체 번호 아래의 account 전용 자료를 가리킨다. integration은 참조와 처리 결과만 보관하고 전화번호·이름·생년월일 원문은 중앙 account만 읽는다. 자료 준비 작업은 S3 목록 조회 없이 게시 기록으로 완료 목록을 다시 알린다. integration은 세 항목의 원문을 읽거나 저장하거나 화면에 표시하지 않는다. 버킷 이름은 배포 설정으로 받는다. 아래 세 경로는 [Integration의 S3 입력안](../integration/Integration_API명세서.md#itg-s3-input)을 따른 예시다. 세부 경로는 [#92](https://github.com/MoDuTa/backend/issues/92)에서 협의한다.
+`memberDataRef`는 API-ACC-61·62 모두 이관 원본 버킷 하나에서 지자체 번호 아래의 account 전용 자료를 가리킨다. integration은 참조와 처리 결과만 보관하고 전화번호·이름·생년월일 원문은 중앙 account만 읽는다. 자료 준비 작업은 S3 목록 조회 없이 게시 기록으로 완료 목록을 다시 알린다. integration은 세 항목의 원문을 읽거나 저장하거나 화면에 표시하지 않는다. 버킷 이름은 배포 설정으로 받는다. 아래 세 경로는 [Integration의 이관 원본 게시와 조회](../integration/Integration_API명세서.md#itg-s3-input)을 따른 예시다.
 
 - **기관 전체 사전 검사** · 설정한 버킷, `X-Tenant-ID`에 해당하는 `{tenantId}/account/members/` 경로와 목록 형식을 확인한다. 경로의 `ORG01`에서 기관을 추정하지 않는다. 전용 목록의 `legacyOrgId`·`sourceVersion`·원천 시스템 목록을 요청과 대조한다.
 - **원천 회원 대조** · 목록의 (`sourceSystemId`, `legacyMemberId`, `issueSeq`)마다 같은 묶음의 회원별 객체 키와 내용 확인값을 하나씩 대조한다. 객체 안의 원천 회원도 일치해야 한다. 중복·누락이나 판 불일치가 있으면 검사를 완료하지 않는다.
