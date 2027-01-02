@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 /** F-ACC-01 시민 전화번호 회원가입 · F-ACC-29 이관 회원 일괄 등록. 번호 잠금 안에서 두 진입점을 같은 기준으로 판정한다. */
 @Component
 @RequiredArgsConstructor
-class MigrationLinks {
+public class MigrationLinks {
     private final JdbcClient jdbc;
     private final Outbox outbox;
     private final AccountSecurityNotice notices;

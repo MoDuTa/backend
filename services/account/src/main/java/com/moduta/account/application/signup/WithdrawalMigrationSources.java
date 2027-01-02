@@ -3,16 +3,19 @@ package com.moduta.account.application.signup;
 import static com.moduta.account.domain.AccountError.ACC_TEMPORARY_UNAVAILABLE;
 
 import com.moduta.account.domain.PersonalData;
+import com.moduta.common.core.error.BusinessException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/** F-ACC-09 시민 회원 탈퇴, F-ACC-29 이관 회원 일괄 등록. 탈퇴 확정과 기관 철회가 같은 보류 원천을 판정한다. */
+/** F-ACC-09 시민 회원 탈퇴, F-ACC-29 이관 회원 일괄 등록. 탈퇴 확정과 기관 철회가 같은 대기·보류 원천을 판정한다. */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class WithdrawalMigrationSources {
     private final JdbcClient jdbc;
     private final PersonalData data;
@@ -20,16 +23,18 @@ public class WithdrawalMigrationSources {
 
     public record Source(String tenant, String id) {}
 
-    // 등록 건은 현재 보류만 본다. 등록 전에는 재시도해도 접수의 최초 사유가 그대로이므로 검사 판으로 본인을 대조한다.
-    private static final String HELD = """
-            WITH held AS (
-                SELECT tenant_id,source_id,check_id FROM migration_request
-                WHERE status='HELD' AND hold_reason IS NOT NULL AND account_id IS NULL
+    // 탈퇴 처리 중에 기간을 받아도 연결 전이면 대기다. 등록 전 보류는 접수에 남은 검사 판으로 대조한다.
+    private static final String UNLINKED = """
+            WITH unlinked AS (
+                SELECT tenant_id,source_id,check_id,status='WAITING' AS waiting FROM migration_request
+                WHERE account_id IS NULL AND (status='WAITING' OR (status='HELD' AND hold_reason IS NOT NULL))
                 UNION ALL
-                SELECT r.tenant_id,r.source_id,r.check_id FROM migration_receipt r
+                -- 현재 대기·보류 요청이 있으면 정정 전의 중복 접수 번호는 통지에만 쓰고 귀속 판정에서 뺀다.
+                SELECT r.tenant_id,r.source_id,r.check_id,false FROM migration_receipt r
                 WHERE r.closed_at IS NULL AND r.first_result='HELD' AND NOT EXISTS (
                     SELECT FROM migration_request q WHERE q.tenant_id=r.tenant_id
-                      AND q.source_id=r.source_id AND q.request_id=r.request_id)
+                      AND q.source_id=r.source_id AND (q.request_id=r.request_id OR q.status='WAITING'
+                          OR (q.status='HELD' AND q.hold_reason IS NOT NULL)))
             )
             """;
 
@@ -44,10 +49,10 @@ public class WithdrawalMigrationSources {
             """;
 
     public List<Source> lockForWithdrawal(String owner) {
-        var phones = searchKeys(owner);
-        return jdbc.sql(HELD + "SELECT s.tenant_id,s.source_id,s.account_id IS NOT NULL AS linked," + PROOF + """
+        var phones = searchKeys(owner, false);
+        return jdbc.sql(UNLINKED + "SELECT s.tenant_id,s.source_id,s.account_id IS NOT NULL AS linked," + PROOF + """
                 FROM migration_source s
-                LEFT JOIN (held h JOIN migration_match m USING(tenant_id,source_id,check_id))
+                LEFT JOIN (unlinked h JOIN migration_match m USING(tenant_id,source_id,check_id))
                     ON s.account_id IS NULL AND NOT s.is_closed AND h.tenant_id=s.tenant_id AND h.source_id=s.source_id
                       AND m.phone_key IN (:phones)
                 LEFT JOIN citizen_profile p ON p.account_id=:owner
@@ -67,19 +72,21 @@ public class WithdrawalMigrationSources {
     }
 
     boolean withdrawalPending(String tenant, String source) {
-        return jdbc.sql(HELD + "SELECT " + PROOF + """
-                FROM held h JOIN migration_match m USING(tenant_id,source_id,check_id)
+        return jdbc.sql(UNLINKED + "SELECT " + PROOF + """
+                FROM unlinked h JOIN migration_match m USING(tenant_id,source_id,check_id)
                 JOIN citizen_profile p ON p.phone_key=m.phone_key OR p.phone_key_version<>m.phone_key_version
                 JOIN account a ON a.account_id=p.account_id AND a.status='WITHDRAWING'
                 WHERE h.tenant_id=? AND h.source_id=?
-                """).params(tenant, source).query(rs -> {
-            while (rs.next()) if (matches(rs)) return true;
-            return false;
-        });
+                """)
+                .params(tenant, source)
+                .query(rs -> {
+                    while (rs.next()) if (matches(rs)) return true;
+                    return false;
+                });
     }
 
     // D-ACC-77 주입된 키 목록만 순회하면 필요한 이전 키가 빠진 경우를 감지할 수 없다.
-    private List<String> searchKeys(String owner) {
+    List<String> searchKeys(String owner, boolean restoring) {
         return jdbc.sql("""
                 SELECT phone_key,phone_key_version,phone_cipher FROM citizen_profile
                 WHERE account_id=? AND phone_key IS NOT NULL AND verified_at IS NOT NULL
@@ -90,18 +97,30 @@ public class WithdrawalMigrationSources {
             var current = rs.getString("phone_key");
             long version = rs.getLong("phone_key_version");
             if (version == 1) return List.of(current);
-            var previous = jdbc.sql(HELD + """
-                        SELECT DISTINCT m.phone_key_version FROM held h JOIN migration_match m USING(tenant_id,source_id,check_id)
+            var previous = jdbc.sql(UNLINKED + """
+                        SELECT DISTINCT m.phone_key_version FROM unlinked h JOIN migration_match m USING(tenant_id,source_id,check_id)
                         JOIN migration_source s ON s.tenant_id=h.tenant_id AND s.source_id=h.source_id
                         WHERE s.account_id IS NULL AND NOT s.is_closed AND m.result='CLEAR'
+                          AND (NOT ? OR h.waiting)
                           AND (m.identity_key IS NOT NULL OR m.birth_date_key IS NOT NULL) AND m.phone_key_version<>?
-                        """).param(version).query(Long.class).list();
+                        """)
+                    .params(restoring, version)
+                    .query(Long.class)
+                    .list();
             if (previous.isEmpty()) return List.of(current);
             var phone = data.open("citizen_profile", owner, "phone_cipher", rs.getBytes("phone_cipher"));
             if (!data.digest("phone", version, phone).equals(current)) throw ACC_TEMPORARY_UNAVAILABLE.failure();
             var values = new ArrayList<String>();
             values.add(current);
-            for (long old : previous) values.add(data.digest("phone", old, phone));
+            for (long old : previous) {
+                try {
+                    values.add(data.digest("phone", old, phone));
+                } catch (BusinessException unavailable) {
+                    // 탈퇴 확정은 하나라도 빠지면 안 된다. 원복 뒤에는 읽을 수 있는 판부터 처리한다.
+                    if (!restoring) throw unavailable;
+                    log.warn("이전 번호 키를 읽지 못한 이관 대기는 만료 정리 때 다시 대조합니다.");
+                }
+            }
             return values;
         });
     }

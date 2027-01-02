@@ -113,8 +113,8 @@ public class ApplyMigrationRetention {
         validate(c);
         var ids = c.members().stream().map(Member::accountRequestId).toList();
         close.scope(tenant, c.legacyOrgId(), c.migrationRef(), ids);
-        lockWaitingPhones(tenant, ids, c);
-        var sources = close.lockSources(tenant, ids);
+        var waitingPhones = lockWaitingPhones(tenant, ids, c);
+        var sources = close.lockSources(tenant, ids, waitingPhones);
         if (!sources.isEmpty())
             jdbc.sql("""
             SELECT request_id FROM migration_request WHERE tenant_id=:tenant AND source_id IN (:sources)
@@ -177,7 +177,7 @@ public class ApplyMigrationRetention {
     }
 
     // 가입과 번호 잠금을 공유한다. 키 교체 시에도 현재 키 순으로 잠가 가입과 기간 수신 사이의 누락을 막는다.
-    private void lockWaitingPhones(String tenant, List<String> ids, Command command) {
+    private List<String> lockWaitingPhones(String tenant, List<String> ids, Command command) {
         var shortIds = new ArrayList<String>();
         for (var m : command.members()) if (m.retentionYears() == 1) shortIds.add(m.accountRequestId());
         if (shortIds.isEmpty()) shortIds.add(""); // 빈 IN 목록을 피한다. 빈 요청 번호는 허용하지 않는다.
@@ -201,12 +201,14 @@ public class ApplyMigrationRetention {
                 .param("shortIds", shortIds)
                 .query((r, n) -> data.open("migration_source", r.getString(1), "phone_cipher", r.getBytes(2)))
                 .list();
-        if (numbers.isEmpty()) return;
+        if (numbers.isEmpty()) return List.of();
         var version = data.version("phone");
-        numbers.stream()
+        return numbers.stream()
                 .distinct()
                 .sorted(Comparator.comparing(number -> data.digest("phone", version, number)))
-                .forEach(phones::lock);
+                .map(phones::lock)
+                .map(SignupPhones.Phone::key)
+                .toList();
     }
 
     private Map<String, Period> periods(String tenant, Command c, List<String> ids) {

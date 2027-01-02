@@ -617,7 +617,7 @@ class CitizenWithdrawalIntegrationTest {
                 Map.of());
         var repeated = register.execute(key, request).outcomes().getFirst();
         assertThat(repeated.result()).isEqualTo("CLOSED");
-        assertThat(repeated.reason()).isEqualTo("MIGRATION_CLOSED");
+        assertThat(repeated.reason()).isEqualTo("WITHDRAWN");
         assertThat(repeated.userId()).isNull();
         assertThat(
                         count(

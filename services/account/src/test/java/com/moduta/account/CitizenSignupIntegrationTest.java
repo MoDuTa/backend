@@ -1998,6 +1998,253 @@ class CitizenSignupIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-09·29 D-ACC-95 탈퇴 참조의 DB 설명에 미연결 보류와 가입 대기를 포함한다")
+    void withdrawalWaitingColumnComment() {
+        assertThat(jdbc.sql("""
+                SELECT col_description(attrelid,attnum) FROM pg_attribute
+                WHERE attrelid='migration_request'::regclass AND attname='withdrawal_id'
+                """).query(String.class).single())
+                .isEqualTo("재반영 방지용 탈퇴 참조. 연결 건과 탈퇴 확정 시 본인 일치한 미연결 보류·가입 대기 건에 기록");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ownerKey", "otherKey", "name"})
+    @DisplayName("F-ACC-09 R-ACC-07 이전 번호 키·원천 이름을 읽지 못해도 원복 통지와 로그인을 보장한다")
+    void withdrawalWaitingRestoreFailure(String failure, @Autowired ExpireMigrations sweep) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        boolean other = "otherKey".equals(failure);
+        String number = other ? "01000000002" : PHONE;
+        verifyFinal("f1");
+        if (other) {
+            assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+            new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+        }
+        String id = Objects.requireNonNull(
+                signup.execute(signupCommand(number, start.execute(number).verificationId(), "Demo001"))
+                        .userId());
+        pendingWithdrawal(id, true);
+        if (!other) assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+        if ("name".equals(failure)) {
+            doThrow(ACC_TEMPORARY_UNAVAILABLE.failure())
+                    .when(data)
+                    .open(eq("migration_source"), anyString(), eq("name_cipher"), any());
+        } else {
+            if (!other) new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+            doThrow(ACC_TEMPORARY_UNAVAILABLE.failure()).when(data).digest("phone", 1L, number);
+        }
+        clearInvocations(data);
+        withdrawalChecks.execute();
+        if ("name".equals(failure)) {
+            verify(data, atLeastOnce()).open(eq("migration_source"), anyString(), eq("name_cipher"), any());
+        } else {
+            verify(data, atLeastOnce()).digest("phone", 1L, number);
+        }
+        assertThat(migrationCount("SELECT count(*) FROM account WHERE status='ACTIVE'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM withdrawal_request WHERE status='RESTORED'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-03'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM migration_request WHERE status='WAITING'"))
+                .isOne();
+        assertThat(login.execute(new LoginCitizen.Command("demo001", password, false))
+                        .result())
+                .isEqualTo("LOGGED_IN");
+        sweep.execute();
+        assertThat(migrationCount("SELECT count(*) FROM migration_request WHERE status='WAITING'"))
+                .isOne();
+        assertThat(migrationCount(
+                        "SELECT count(*) FROM outbox_event WHERE event_type IN ('EV-ACC-04','EV-ACC-12','EV-ACC-14')"))
+                .isZero();
+
+        if ("name".equals(failure)) {
+            doCallRealMethod().when(data).open(eq("migration_source"), anyString(), eq("name_cipher"), any());
+        } else {
+            doCallRealMethod().when(data).digest("phone", 1L, number);
+        }
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("UNCHANGED");
+        var results = ConcurrentCalls.twice(() -> {
+            sweep.execute();
+            return true;
+        });
+        assertThat(results).allSatisfy(r -> assertThat(r.error()).isNull());
+        sweep.execute();
+        withdrawalChecks.execute();
+        var outcome = submit("001", c);
+        assertThat(outcome.result()).isEqualTo(other ? "WAITING" : "LINKED");
+        assertThat(outcome.userId()).isEqualTo(other ? null : id);
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-03'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'"))
+                .isEqualTo(other ? 0 : 1);
+        assertThat(migrationCount("""
+            SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-11' AND payload->'params'->>'action'='MIGRATION_LINKED'
+            """)).isEqualTo(other ? 0 : 1);
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type IN ('EV-ACC-04','EV-ACC-14')"))
+                .isZero();
+    }
+
+    @MockitoSpyBean
+    RecheckRestoredMigrations restoredMigrations;
+
+    @Test
+    @DisplayName("F-ACC-24·29 원복 대조 후보는 기간 수신 건과 프로필 판을 기준으로 여러 지역과 100명 경계에서 한 번씩 찾는다")
+    void restoredMigrationCandidates(@Autowired ExpireMigrations sweep) throws Exception {
+        for (String tenant : List.of("001", "002")) {
+            assertThat(submit(tenant, roster(tenant, "테스트", BIRTH_DATE, false)).result())
+                    .isEqualTo("WAITING");
+        }
+        var owners = new ArrayList<String>();
+        doAnswer(call -> {
+                    owners.add(call.getArgument(0, String.class));
+                    return null;
+                })
+                .when(restoredMigrations)
+                .execute(anyString());
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            tx.setRollbackOnly();
+            jdbc.sql("""
+                INSERT INTO account(account_id,role_code,status,login_id,password_hash)
+                SELECT id,'CITIZEN',CASE WHEN id='rec206' THEN 'WITHDRAWING' ELSE 'ACTIVE' END,id,'$argon2id$v=19$fixture'
+                FROM (SELECT 'rec'||lpad(i::text,3,'0') id FROM generate_series(1,207) i) members
+                """).update();
+            jdbc.sql("""
+                INSERT INTO citizen_profile(account_id,role_code,phone_key,phone_key_version,phone_cipher,verified_at)
+                SELECT account_id,'CITIZEN',CASE WHEN account_id='rec001' THEN ? ELSE lpad(right(account_id,3),64,'0') END,
+                    1,decode('01'||repeat('00',37),'hex'),now() FROM account WHERE account_id LIKE 'rec%'
+                """).param(data.digest("phone", 1L, PHONE)).update();
+            jdbc.sql("""
+                INSERT INTO withdrawal_request(withdrawal_id,account_id,receipt_hash,receipt_expires_at,accepted_at,
+                    is_forfeit_agreed,consent_scope,status,rental_lock,billing_lock,reject_reason,first_deadline,first_retry_at)
+                SELECT account_id,account_id,account_id,now()+interval '1 day',now(),true,'v1','RESTORED',
+                    'REJECTED','WAITING','FEE_PENDING',now(),now()+interval '2 minutes'
+                FROM citizen_profile WHERE account_id LIKE 'rec%' AND account_id<>'rec207'
+                """).update();
+            sweep.execute();
+            assertThat(owners).isEmpty();
+            seedKnownRetention("001");
+            seedKnownRetention("002");
+            sweep.execute();
+            assertThat(owners).containsExactly("rec001");
+
+            // 교체 도중 기준 판을 먼저 또는 나중에 바꿔도 대조 대상은 각 프로필에 저장한 판을 따른다.
+            jdbc.sql("SET CONSTRAINTS fk_citizen_profile_phone_key_epoch DEFERRED")
+                    .update();
+            jdbc.sql("UPDATE citizen_profile SET phone_key_version=2 WHERE account_id BETWEEN 'rec003' AND 'rec207'")
+                    .update();
+            var expected = jdbc.sql("""
+                SELECT account_id FROM account WHERE account_id BETWEEN 'rec001' AND 'rec205' AND account_id<>'rec002'
+                ORDER BY account_id
+                """).query(String.class).list();
+            owners.clear();
+            sweep.execute();
+            assertThat(owners).containsExactlyElementsOf(expected);
+            jdbc.sql("UPDATE phone_key_epoch SET key_version=2").update();
+            owners.clear();
+            sweep.execute();
+            assertThat(owners).containsExactlyElementsOf(expected);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"active", "expired", "withdrawing", "expiryFailure"})
+    @DisplayName("F-ACC-24·29 원복 확정 직후 중단돼도 남은 대기 건은 재기동 후 기한을 다시 확인한다")
+    void withdrawalWaitingRestoreInterrupted(
+            String state, @Autowired ExpireMigrations sweep, @Autowired CloseMigration close) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        verifyFinal("f1");
+        pendingWithdrawal(id, true);
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+        // 원복이 커밋된 뒤 즉시 대조 호출을 잃은 상태를 만든다. 복구에 메모리나 요청 재전송을 쓰지 않는다.
+        doNothing().when(restoredMigrations).execute(id);
+        withdrawalChecks.execute();
+        verify(restoredMigrations).execute(id);
+        assertThat(migrationCount("SELECT count(*) FROM withdrawal_request WHERE status='RESTORED'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM migration_request WHERE status='WAITING'"))
+                .isOne();
+        doCallRealMethod().when(restoredMigrations).execute(id);
+        if ("expired".equals(state))
+            jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '2 years'")
+                    .update();
+        if ("withdrawing".equals(state)) pendingWithdrawal(id, true);
+        if ("expiryFailure".equals(state)) {
+            assertThat(submit("002", roster("002", null, null)).reason()).isEqualTo("PASS_REQUIRED");
+            jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '4 years' WHERE tenant_id='002'")
+                    .update();
+            var failedTx = mock(TransactionTemplate.class);
+            doThrow(new IllegalStateException("expiry failed")).when(failedTx).executeWithoutResult(any());
+            var failedSweep = new ExpireMigrations(jdbc, close, restoredMigrations, failedTx);
+            assertThatThrownBy(failedSweep::execute)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("expiry failed");
+            assertThat(migrationCount(
+                            "SELECT count(*) FROM migration_request WHERE tenant_id='001' AND final_result='LINKED'"))
+                    .isOne();
+        }
+        sweep.execute();
+        sweep.execute();
+        boolean linked = "active".equals(state) || "expiryFailure".equals(state);
+        verify(restoredMigrations, times(linked ? 2 : 1)).execute(id);
+        var outcome = submit("001", c);
+        switch (state) {
+            case "expired" -> assertThat(outcome.reason()).isEqualTo("MIGRATION_CLOSED");
+            case "withdrawing" -> assertThat(outcome.result()).isEqualTo("WAITING");
+            default -> assertThat(outcome.userId()).isEqualTo(id);
+        }
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-03'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'"))
+                .isEqualTo(linked ? 1 : 0);
+    }
+
+    @Test
+    @DisplayName("F-ACC-09·29 원복 뒤 한 지역의 연결 통지가 실패해도 다른 지역은 즉시 연결하고 남은 건만 재대조한다")
+    void withdrawalWaitingRestorePartialFailure(@Autowired ExpireMigrations sweep) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        for (String tenant : List.of("001", "002")) {
+            var c = roster(tenant, "테스트", BIRTH_DATE, false);
+            assertThat(submit(tenant, c).result()).isEqualTo("WAITING");
+            rosterVersion(tenant, "테스트", BIRTH_DATE, "version-f1", "request-" + tenant, null, "f1", false);
+        }
+        pendingWithdrawal(id, true);
+        for (String tenant : List.of("001", "002")) {
+            var command = new ApplyMigrationRetention.Command(
+                    "ORG",
+                    "batch",
+                    "version-f1",
+                    "f1",
+                    "batch",
+                    List.of(new ApplyMigrationRetention.Member("request-" + tenant, "SYS", "0001", null, 1)));
+            assertThat(retention.execute(tenant, command).members().getFirst().result())
+                    .isEqualTo("APPLIED");
+        }
+        doThrow(new IllegalStateException("outbox unavailable"))
+                .doCallRealMethod()
+                .when(outbox)
+                .add(argThat(event -> "first-login-completed-region-001".equals(event.topic())));
+        withdrawalChecks.execute();
+        assertThat(migrationCount("SELECT count(*) FROM migration_request WHERE status='WAITING' AND tenant_id='001'"))
+                .isOne();
+        assertThat(migrationCount(
+                        "SELECT count(*) FROM migration_request WHERE final_result='LINKED' AND tenant_id='002'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'"))
+                .isOne();
+        sweep.execute();
+        sweep.execute();
+        assertThat(migrationCount("SELECT count(*) FROM migration_request WHERE final_result='LINKED'"))
+                .isEqualTo(2);
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'"))
+                .isEqualTo(2);
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-03'"))
+                .isOne();
+    }
+
+    @Test
     @DisplayName("F-ACC-29 A1·E4 등록 때부터 탈퇴 처리 중인 회원은 탈퇴 원복을 확인한 뒤 요청만 닫는다")
     void closeWithdrawalHold(@Autowired CloseMigration close) throws Exception {
         var id = signup.execute(request()).userId();
@@ -2013,6 +2260,334 @@ class CitizenSignupIntegrationTest {
                 .update();
         assertThat(close.execute("001", command).members().getFirst().closeType())
                 .isEqualTo("REQUEST_CLOSED");
+    }
+
+    @Autowired
+    IssueWithdrawalReceipt withdrawalReceipts;
+
+    @Autowired
+    ApplyWithdrawal withdrawals;
+
+    @Autowired
+    RecheckWithdrawals withdrawalChecks;
+
+    private ApplyWithdrawal.Result withdraw(String id) {
+        var user = loginForWithdrawal(id);
+        return withdrawals.execute(
+                user,
+                new ApplyWithdrawal.Command(
+                        withdrawalReceipts.execute(user).receipt(),
+                        new ApplyWithdrawal.Verification("PASSWORD", password, null),
+                        true,
+                        true));
+    }
+
+    private void approveWithdrawal() {
+        doReturn(ApiResponse.of(new RentalWithdrawalClient.Reply("LOCKED", null, false, Instant.now())))
+                .when(rentalWithdrawal)
+                .lock(anyString(), any());
+        when(billingWithdrawal.lock(anyString(), any()))
+                .thenReturn(ApiResponse.of(new BillingWithdrawalClient.Reply("LOCKED", "PROCESSING", 0, List.of())));
+    }
+
+    private void pendingWithdrawal(String id, boolean restore) {
+        when(rentalWithdrawal.lock(anyString(), any()))
+                .thenThrow(RemoteCallException.noResponse("rental", new java.io.IOException()));
+        var pending = withdraw(id);
+        assertThat(pending.status()).isEqualTo("PENDING");
+        jdbc.sql("UPDATE withdrawal_request SET next_check_at=now() WHERE withdrawal_id=?")
+                .param(pending.withdrawalRequestId())
+                .update();
+        if (restore) {
+            doReturn(ApiResponse.of(new RentalWithdrawalClient.Reply("REJECTED", "FEE_PENDING", false, null)))
+                    .when(rentalWithdrawal)
+                    .lock(anyString(), any());
+        } else approveWithdrawal();
+    }
+
+    private int migrationCount(String sql) {
+        return jdbc.sql(sql).query(Integer.class).single();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"both", "name", "birth"})
+    @DisplayName("F-ACC-09·29 D-ACC-95 기간 미수신 대기는 있는 항목이 모두 일치하면 종료하고 재가입·정정으로 다시 연결하지 않는다")
+    void withdrawalWaiting(String fields) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var c = roster("001", fields.equals("birth") ? null : "테스트", fields.equals("name") ? null : BIRTH_DATE, false);
+        var key = registrationKey("001");
+        var first = register.execute(key, c).outcomes().getFirst();
+        assertThat(first.result()).isEqualTo("WAITING");
+        assertThat(first.userId()).isNull();
+        var alias = batch(
+                c,
+                new RegisterMigration.Member(
+                        "alias", "SYS", "0001", null, c.members().getFirst().memberDataRef(), null));
+        assertThat(submit("001", alias).result()).isEqualTo("WAITING");
+        var other = switch (fields) {
+            case "birth" -> roster("002", null, null, false);
+            case "name" -> roster("002", "다른이름", BIRTH_DATE, false);
+            default -> roster("002", "테스트", "1991-09-21", false);
+        };
+        assertThat(submit("002", other).reason())
+                .isEqualTo(
+                        switch (fields) {
+                            case "birth" -> "PASS_REQUIRED";
+                            case "name" -> "NAME_MISMATCH";
+                            default -> "BIRTH_DATE_MISMATCH";
+                        });
+        verifyFinal("f1");
+        Files.delete(memberFile(c));
+        approveWithdrawal();
+        assertThat(withdraw(id).status()).isEqualTo("CONFIRMED");
+        assertThat(migrationCount("""
+            SELECT count(*) FROM migration_source WHERE tenant_id='001' AND is_closed AND account_id IS NULL
+            AND legacy_member_cipher IS NULL AND phone_cipher IS NULL AND name_cipher IS NULL AND birth_date_cipher IS NULL
+            """)).isOne();
+        assertThat(migrationCount("SELECT count(*) FROM migration_match WHERE tenant_id='001'"))
+                .isZero();
+        assertThat(migrationCount("SELECT count(*) FROM migration_source WHERE tenant_id='002' AND NOT is_closed"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04'"))
+                .isEqualTo(2);
+        assertThat(migrationCount("""
+            SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04' AND tenant_id IS NULL
+            AND NOT jsonb_exists(payload,'accountRequestIds')
+            """)).isOne();
+        assertThat(migrationCount("""
+            SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04' AND tenant_id='001'
+            AND payload->'accountRequestIds'=jsonb_build_array('alias','request-001')
+            """)).isOne();
+        assertThat(register.execute(key, c).outcomes().getFirst()).isEqualTo(first);
+        assertThat(periodResult("f1", "batch", 1).reason()).isEqualTo("ALREADY_CLOSED");
+        doReturn(Instant.now().plusSeconds(61)).when(clock).instant();
+        assertThat(signup.execute(request()).userId()).isNotNull().isNotEqualTo(id);
+        var correction = batch(
+                c,
+                new RegisterMigration.Member(
+                        "corrected", "SYS", "0001", null, c.members().getFirst().memberDataRef(), "request-001"));
+        for (var request : List.of(c, alias, correction)) {
+            var closed = submit("001", request);
+            assertThat(closed.result()).isEqualTo("CLOSED");
+            assertThat(closed.reason()).isEqualTo("WITHDRAWN");
+            assertThat(closed.userId()).isNull();
+            assertThat(closed.firstLoginCompletedAt()).isNull();
+            assertThat(closed.firstAcceptedAt()).isEqualTo(first.firstAcceptedAt());
+        }
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'"))
+                .isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "before",
+                "during",
+                "restoreDuring",
+                "restoreAfter",
+                "restoreExpired",
+                "raceConfirm",
+                "raceRestore"
+            })
+    @DisplayName("F-ACC-09·26·29 기간 수신과 탈퇴 확정·원복의 순서, 만료와 경합에도 지역 통지와 연결은 한 번만 남는다")
+    void withdrawalWaitingOrder(String order, @Autowired CloseMigration close) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        verifyFinal("f1");
+        boolean before = order.equals("before");
+        boolean restore = order.startsWith("restore") || order.equals("raceRestore");
+        boolean expired = order.equals("restoreExpired");
+        if (before) assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+        pendingWithdrawal(id, restore);
+        var refusal = new CloseMigration.Command("ORG", "batch", List.of(closure("request-001", "REFUSED")));
+        var reply = close.execute("001", refusal).members().getFirst();
+        assertThat(reply.result()).isEqualTo("HELD");
+        assertThat(reply.reason()).isEqualTo("WITHDRAWING");
+        if (expired)
+            jdbc.sql("UPDATE tenant_followup SET service_opened_at=now()-interval '2 years'")
+                    .update();
+        if (order.startsWith("race")) {
+            var results = ConcurrentCalls.together(
+                    () -> {
+                        withdrawalChecks.execute();
+                        return "checked";
+                    },
+                    () -> {
+                        var period = periodResult("f1", "batch", 1);
+                        return Objects.toString(period.reason(), period.result());
+                    });
+            assertThat(results).allSatisfy(r -> assertThat(r.error()).isNull());
+            assertThat(results.getLast().value()).isIn("APPLIED", "ALREADY_CLOSED");
+        } else {
+            if (!before && !order.equals("restoreAfter")) {
+                assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+                assertThat(submit("001", c).result()).isEqualTo("WAITING");
+            }
+            withdrawalChecks.execute();
+            if (order.equals("restoreAfter")) {
+                assertThat(submit("001", c).result()).isEqualTo("WAITING");
+                assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+            }
+        }
+        withdrawalChecks.execute();
+        assertThat(jdbc.sql("SELECT status FROM account WHERE account_id=?")
+                        .param(id)
+                        .query(String.class)
+                        .single())
+                .isEqualTo(restore ? "ACTIVE" : "WITHDRAWN");
+        var result = submit("001", c);
+        if (restore && !expired) {
+            assertThat(result.result()).isEqualTo("LINKED");
+            assertThat(result.userId()).isEqualTo(id);
+        } else {
+            assertThat(result.reason()).isEqualTo(expired ? "MIGRATION_CLOSED" : "WITHDRAWN");
+        }
+        var replay = periodResult("f1", "batch", 1);
+        if ("ALREADY_CLOSED".equals(replay.reason())) assertThat(order).isEqualTo("raceConfirm");
+        else assertThat(replay.result()).isEqualTo("UNCHANGED");
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-03'"))
+                .isEqualTo(restore ? 1 : 0);
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04'"))
+                .isEqualTo(restore ? 0 : 2);
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-12'"))
+                .isEqualTo(before || (restore && !expired) ? 1 : 0);
+        assertThat(migrationCount("""
+            SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-11' AND payload->'params'->>'action'='MIGRATION_LINKED'
+            """)).isEqualTo(before || (restore && !expired) ? 1 : 0);
+    }
+
+    @Test
+    @DisplayName("F-ACC-09·29 D-ACC-95 정정 전 중복 보류만 본인과 일치하면 현재 대기 원천을 파기하지 않는다")
+    void withdrawalWaitingCorrectedProof() throws Exception {
+        var command = request();
+        String old = Objects.requireNonNull(signup.execute(new SignupCitizen.Command(
+                        command.signupProof(), PHONE, "demo001", password, "이전회원", BIRTH_DATE, command.consent()))
+                .userId());
+        var first = roster("001", "테스트", BIRTH_DATE, false);
+        assertThat(submit("001", first).reason()).isEqualTo("NAME_MISMATCH");
+        var duplicate = batch(
+                first,
+                new RegisterMigration.Member(
+                        "alias", "SYS", "0001", null, first.members().getFirst().memberDataRef(), null));
+        assertThat(submit("001", duplicate).reason()).isEqualTo("NAME_MISMATCH");
+        assertThat(migrationCount("SELECT count(*) FROM migration_receipt WHERE request_id='alias'"))
+                .isOne();
+        approveWithdrawal();
+        assertThat(withdraw(old).status()).isEqualTo("CONFIRMED");
+        var corrected = rosterVersion("001", "이전회원", BIRTH_DATE, "v2", "corrected", "request-001", "batch", false);
+        assertThat(submit("001", corrected).result()).isEqualTo("WAITING");
+        doReturn(Instant.now().plusSeconds(61)).when(clock).instant();
+        String current = Objects.requireNonNull(signup.execute(request()).userId());
+        // 문자 재요청 간격만 넘긴다. 새 로그인 세션은 탈퇴 판정과 같은 실제 시각에 발급한다.
+        doCallRealMethod().when(clock).instant();
+        assertThat(withdraw(current).status()).isEqualTo("CONFIRMED");
+        assertThat(submit("001", corrected).result()).isEqualTo("WAITING");
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04' AND tenant_id='001'"))
+                .isZero();
+    }
+
+    @Test
+    @DisplayName("F-ACC-09 A2 기간 미수신 대기 건의 이전 키를 읽을 수 없어도 탈퇴 거절은 원복한다")
+    void withdrawalWaitingRestoreWithoutPeriod() throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        pendingWithdrawal(id, true);
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+        doThrow(ACC_TEMPORARY_UNAVAILABLE.failure()).when(data).digest("phone", 1L, PHONE);
+        withdrawalChecks.execute();
+        assertThat(migrationCount("SELECT count(*) FROM account WHERE status='ACTIVE'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM migration_request WHERE status='WAITING'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-03'"))
+                .isOne();
+    }
+
+    @Test
+    @DisplayName("F-ACC-29 E4·E8 처리 중 기간 수신 뒤 원복하면 가입 전 대기의 불일치를 한 번만 알린다")
+    void withdrawalWaitingRestoreMismatch() throws Exception {
+        var c = roster("001", "다른이름", BIRTH_DATE, false);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        verifyFinal("f1");
+        pendingWithdrawal(id, true);
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("APPLIED");
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        withdrawalChecks.execute();
+        assertThat(periodResult("f1", "batch", 1).result()).isEqualTo("UNCHANGED");
+        assertThat(submit("001", c).reason()).isEqualTo("NAME_MISMATCH");
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-14'"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type IN ('EV-ACC-04','EV-ACC-12')"))
+                .isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("F-ACC-09·29 D-ACC-95 가입 전 대기 건의 불일치·프로필 정보 부족은 탈퇴로 닫거나 지역에 알리지 않는다")
+    void withdrawalWaitingUnverified(boolean incomplete) throws Exception {
+        var c = roster("001", incomplete ? "테스트" : "다른이름", BIRTH_DATE, false);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        if (incomplete)
+            jdbc.sql(
+                            "UPDATE citizen_profile SET birth_date_cipher=NULL,birth_date_key=NULL,birth_date_key_version=NULL")
+                    .update();
+        approveWithdrawal();
+        assertThat(withdraw(id).status()).isEqualTo("CONFIRMED");
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        assertThat(migrationCount(
+                        "SELECT count(*) FROM migration_source WHERE NOT is_closed AND phone_cipher IS NOT NULL"))
+                .isOne();
+        assertThat(migrationCount(
+                        "SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04' AND tenant_id IS NOT NULL"))
+                .isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"key", "cipher", "outbox"})
+    @DisplayName("F-ACC-09 R-ACC-16 대기 건의 이전 키·암호문 확인 또는 지역 통지 저장 실패는 확정과 파기를 함께 취소한다")
+    void withdrawalWaitingRollback(String failure) throws Exception {
+        String id = Objects.requireNonNull(signup.execute(request()).userId());
+        var c = roster("001", "테스트", BIRTH_DATE, false);
+        assertThat(submit("001", c).result()).isEqualTo("WAITING");
+        approveWithdrawal();
+        var user = loginForWithdrawal(id);
+        var receipt = withdrawalReceipts.execute(user).receipt();
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> rotatePhoneKey());
+        switch (failure) {
+            case "key" ->
+                doThrow(ACC_TEMPORARY_UNAVAILABLE.failure()).when(data).digest("phone", 1L, PHONE);
+            case "cipher" ->
+                doThrow(ACC_TEMPORARY_UNAVAILABLE.failure())
+                        .when(data)
+                        .open(eq("citizen_profile"), eq(id), eq("name_cipher"), any());
+            default ->
+                doThrow(new IllegalStateException("outbox unavailable"))
+                        .when(outbox)
+                        .add(argThat(event -> "withdrawal-confirmed-region-001".equals(event.topic())));
+        }
+        var result = withdrawals.execute(
+                user,
+                new ApplyWithdrawal.Command(
+                        receipt, new ApplyWithdrawal.Verification("PASSWORD", password, null), true, true));
+        assertThat(result.status()).isEqualTo("PENDING");
+        verify(billingWithdrawal).lock(anyString(), any());
+        assertThat(
+                        migrationCount(
+                                "SELECT count(*) FROM account JOIN citizen_profile USING(account_id) WHERE status='WITHDRAWING'"))
+                .isOne();
+        assertThat(migrationCount(
+                        "SELECT count(*) FROM migration_request WHERE status='WAITING' AND withdrawal_id IS NULL"))
+                .isOne();
+        assertThat(migrationCount(
+                        "SELECT count(*) FROM migration_source WHERE NOT is_closed AND phone_cipher IS NOT NULL"))
+                .isOne();
+        assertThat(migrationCount("SELECT count(*) FROM migration_match")).isOne();
+        assertThat(migrationCount("SELECT count(*) FROM outbox_event WHERE event_type='EV-ACC-04'"))
+                .isZero();
     }
 
     private CurrentUser loginForWithdrawal(String id) {
