@@ -242,7 +242,7 @@ X-Tenant-ID: 001
 | 200 | data.memberResult.firstLoginCompletedCount | string | N | 첫 로그인을 마친 수. 첫 로그인 대기로 등록됐다가 완료를 확인한 회원 |
 | 200 | data.memberResult.memberClosedCount | string | N | API-ACC-93이 종료를 확인한 수. 정정본의 개시 뒤 철회도 포함하며 지역 처리 종료만으로는 세지 않음 |
 | 200 | data.memberResult.retentionExpiredCount | string | N | 보관 기한 만료(서비스 개시 뒤 1년 또는 3년)로 자료를 파기한 수 |
-| 200 | data.memberResult.tenantEndedUnsentCount | string | N | 운영 종료로 미전송 종료한 수(안). 지자체 운영 종료 적용 확정 때 첫 로그인 대기 또는 가입 대기 뒤 이름·생년월일 불일치로 보류된 미연결 상태에서 권리 자료를 한 번도 보내지 않은 채 보관 자료를 파기한 회원. 철거 전 미확정 목록(`pendingLists`)과 계정 인수에는 들어가지 않음(D-ITG-55) |
+| 200 | data.memberResult.tenantEndedUnsentCount | string | N | 운영 종료로 미전송 종료한 수(안). 지자체 운영 종료 적용 확정 때 첫 로그인 대기·가입 대기 뒤 불일치 보류·미연결 PASS 보류 상태에서 권리 자료를 한 번도 보내지 않은 채 보관 자료를 파기한 회원. 철거 전 미확정 목록(`pendingLists`)과 계정 인수에는 들어가지 않음(D-ITG-55) |
 | 200 | data.completedMemberCount | string | Y | F-ITG-11의 최초 대조를 완료한 원천 회원 수. 계정 등록이나 미확정 건 인수만 끝난 회원은 제외하며 집계 미확정은 null |
 | 200 | data.walletCorrections | object | Y | 선택한 판에서 지갑별 정정 한 건씩 별도 집계. 최초 이관 건수에 더하지 않음. 집계 미확정은 null |
 | 200 | data.walletCorrections.waiting | string | N | 전송 대기·처리 중·성공 응답 대조 중 |
@@ -1008,7 +1008,7 @@ X-Tenant-ID: 001
 - GET `/internal/integration/migrations/handover-proofs` · F-ITG-11 철거 전 결과 확인 5단계 · D-ITG-38·45·47·48
 - [Tenant F-TNT-12](../tenant/Tenant_기능명세서.md#f-tnt-12--정리-확인)가 지역 경로를 바꾸기 전에 이 API와 중앙 [API-ACC-77](../account/Account_API명세서.md#api-acc-77)을 각각 직접 호출합니다. 같은 원래 지역·실제 종료 건을 사용합니다. 두 제공자는 한 시점의 자체 기록만 읽습니다. 요청을 받은 뒤 상대를 호출하거나 인수·등록·명단 전송을 실행하지 않습니다.
 - 종료 전 Account에 사전 검사를 요청한 **모든 기관·이관 범위**를 확인합니다. 현재 판뿐 아니라 이전 판, 인수 대기 건과 인수 대상이 없는 범위도 포함합니다. 먼저 인계 대상을 모두 확정해야 합니다. 최초 사전 검사를 시도하고도 응답을 받지 못한 범위는 임의로 빼지 않습니다. 범위를 확정할 수 없으면 409, 조회가 불완전하면 503으로 보류합니다. 처음부터 이관 대상이 0명이고 이전 판에도 API-ACC-61 시도 기록이 없으면 지역에 0건 근거만 남깁니다. 그 기관·이관 번호로 빈 안내 명단을 보내지 않습니다. 양쪽에서 계정 이관 범위가 없다고 확인한 경우만 `scopes: []`입니다. 지역이 재참여해도 새 지역에서 옛 기록을 반환하지 않습니다.
-- **업무별 목록 확장안** · [Tenant의 직접 조회 기준](../tenant/Tenant_API명세서.md#tnt-migration-readback)에 맞춰 같은 종료 건에서 `scopes`와 별도인 `pendingLists`를 제안합니다. 인수 여부는 계정에만 적용합니다. 중앙 Account의 API-ACC-77은 업무별 목록을 반환하지 않습니다. 지역의 F-ITG-11 대조와 정리 완료 후, Gateway 전환 전에 Tenant가 한 번에 읽습니다. 운영 종료 때 첫 로그인 대기 또는 가입 대기 뒤 불일치 보류로 권리 자료를 보내지 않고 미전송 종료한 건은 보낸 요청이 없으므로 `pendingLists`와 계정 인수에 넣지 않습니다(D-ITG-55).
+- **업무별 목록 확장안** · [Tenant의 직접 조회 기준](../tenant/Tenant_API명세서.md#tnt-migration-readback)에 맞춰 같은 종료 건에서 `scopes`와 별도인 `pendingLists`를 제안합니다. 인수 여부는 계정에만 적용합니다. 중앙 Account의 API-ACC-77은 업무별 목록을 반환하지 않습니다. 지역의 F-ITG-11 대조와 정리 완료 후, Gateway 전환 전에 Tenant가 한 번에 읽습니다. 운영 종료 때 첫 로그인 대기 또는 가입 대기 뒤 불일치 보류·미연결 PASS 보류로 권리 자료를 보내지 않고 미전송 종료한 건은 보낸 요청이 없으므로 `pendingLists`와 계정 인수에 넣지 않습니다(D-ITG-55).
 
 **요청**
 
@@ -1039,7 +1039,7 @@ X-Tenant-ID: 001
 | 200 | data.scopes[].guidance.listVersion | integer | N | 최신 명단 버전. 1~9007199254740991 |
 | 200 | data.scopes[].guidance.totalCount | string | N | 안내 대상의 고유 계정 요청 수. 음수 없는 10진 문자열 |
 | 200 | data.scopes[].guidance.isVerified | boolean | N | 지역에서 최신 명단 전체를 대조했는지 여부. 대기·충돌·근거 만료 시 false |
-| 200 | data.scopes[].tenantEndedUnsentCount | string | N | 운영 종료로 닫은 미전송 종료 회원 수(안, D-ITG-55). 회원번호 없는 가입 대기와 가입 대기 뒤 불일치 보류도 포함해 API-ITG-02와 같은 기준으로 원천별 한 번만 집계. 음수 없는 10진 문자열. 회원·요청 번호는 담지 않고 `pendingLists`에도 넣지 않음. Tenant D-TNT-56의 증빙 건수 |
+| 200 | data.scopes[].tenantEndedUnsentCount | string | N | 운영 종료로 닫은 미전송 종료 회원 수(안, D-ITG-55). 회원번호 없는 가입 대기와 가입 대기 뒤 불일치 보류·미연결 PASS 보류도 포함해 API-ITG-02와 같은 기준으로 원천별 한 번만 집계. 음수 없는 10진 문자열. 회원·요청 번호는 담지 않고 `pendingLists`에도 넣지 않음. Tenant D-TNT-56의 증빙 건수 |
 | 200 | data.pendingLists[] | array | N | 지역 전용 제안. 기관·이관마다 다섯 업무가 한 번씩 포함된다. 이관 범위가 없다고 확인한 경우만 빈 배열 |
 | 200 | data.pendingLists[].legacyOrgId | string | N | 기존 기관 식별값. 동일 종료 건의 범위와 대조 |
 | 200 | data.pendingLists[].migrationRef | string | N | 원래 이관 번호. 정정판의 임의 번호로 대체 금지 |
@@ -1049,6 +1049,8 @@ X-Tenant-ID: 001
 | 200 | data.pendingLists[].requestIds[] | string[] | N | 정렬한 원 요청 번호 전량. 중복 없이 1~40자 문자열, 승계 번호는 UUIDv7. 0건은 빈 배열. 개인 정보·보류 사유·탈퇴 요청 번호 제외 |
 
 **Tenant의 통과 조건** · [두 조회 결과 대조](../tenant/Tenant_API명세서.md#35-호출하는-상대-api)
+
+**200 응답 전 확인** · 회원번호 없는 가입 대기·가입 대기 뒤 불일치 보류·PASS 보류의 [종료 대조](#itg-end-check)가 한 건이라도 남으면 409를 반환합니다. 인수·안내·미확정·미전송 종료 건수가 모두 0이고 빈 명단이 검증됐어도 같습니다. Tenant는 경로 전환과 철거를 보류하고 대조 완료 뒤 API-ITG-10과 API-ACC-77을 다시 읽습니다. 이미 닫힌 미전송 건수 자체는 차단 사유가 아닙니다.
 
 1. 양쪽 지역·종료 번호와 기관·이관 범위 집합이 같아야 합니다. 범위별로 각 `totalCount`가 배열 길이·고유 번호 수와 일치하고 양쪽 번호 집합이 같아야 합니다. 양쪽 모두 계정 이관 범위가 없다고 확인한 때만 빈 범위끼리 통과합니다. 한쪽에만 사전 검사 시도 기록이 남은 경우 철거를 보류합니다.
 2. 번호별 인수 참조와 인수 시각이 모두 존재하고 일치해야 합니다. 지역은 `lookupVerifiedAt >= receivedAt`, 중앙은 `isTakenOver=true`와 인수 당시 `storedResult` 6종 중 하나를 확인합니다. 중앙 전용 두 필드는 지역 응답에 없습니다. `NONE`도 증빙이 맞으면 인수는 통과하지만 계정 등록·이관 성공으로 집계하지 않습니다.
@@ -1079,6 +1081,7 @@ X-Tenant-ID: 001
 | 403 | ITG_CALLER_DENIED | tenant 외 서비스 또는 배포 지역 불일치 | F-ITG-11 입력 |
 | 409 | ITG_TENANT_NOT_ENDED | 운영 종료가 아직 적용되지 않음 | F-ITG-11 E6 |
 | 409 | ITG_MIGRATION_SCOPE_MISMATCH | 실제 종료 번호 불일치 또는 이관 범위 미확정 | F-ITG-11 E6 |
+| 409 | ITG_MEMBER_RECONCILIATION_PENDING | 회원별 종료 대조 또는 그에 따른 명단 갱신·종료 처리 미완료 | F-ITG-11 E6 |
 | 503 | ITG_UNAVAILABLE | 전량 조회 불가 또는 일시 장애 | F-ITG-11 E6 |
 
 **요청 예시**
@@ -1182,7 +1185,7 @@ X-Tenant-ID: 001
 
 - 자산은 지역·기관·제출 종류·묶음·버전을 기준으로 파일별 크기·확인값과 변환 번호를 대조합니다. 같은 자료의 통지에는 최초 번호를 유지하고 변경 입력은 이전 제출과 사유를 잇는 정정판으로만 받습니다. 제출이 검증 중일 때 검증한 전체 행과 반영 대기 전환을 한 번에 저장합니다. 일부만 등록하지 않습니다.
 - 회원 자료는 아래 [회원 이관 기준](#itg-migration-mode)을 적용합니다. 준비본으로 계정을 만들거나 이용권·마일리지를 지급하지 않습니다.
-- 회원은 원천 회원별로 분리·대조한 후 지역 일괄 파일 사본을 지웁니다. 회원별 대조가 끝나면 해당 임시 본문을 즉시 파기합니다. 기관 승인 철회·탈퇴 확정·참여 종료 시 수집·상세 조회·전송을 중단하고 임시 자료를 정리합니다. 보관 기한에는 아래 파기 전 확인(D-ITG-51)과 후속 처리(D-ITG-58)를 적용합니다. 파기한 원문은 복구하지 않습니다.
+- 회원은 원천 회원별로 분리·대조한 후 지역 일괄 파일 사본을 지웁니다. 회원별 대조가 끝나면 해당 임시 본문을 즉시 파기합니다. 기관 승인 철회·탈퇴 확정·참여 종료 시 수집·상세 조회·전송을 중단하고 임시 자료를 정리합니다. 운영 종료 시 회원번호 없는 대기·보류의 권리 미전송 자료는 D-ITG-55의 종료 대조와 재확인 전까지 파기하지 않습니다. 보관 기한에는 아래 파기 전 확인(D-ITG-51)과 후속 처리(D-ITG-58)를 적용합니다. 파기한 원문은 복구하지 않습니다.
 - 지역 스키마의 [ERD](Integration_ERD.md)에서 `source_config`와 `tenant_state`를 확인합니다. 자산은 `conversion`·`asset_submission`·단계·행·묶음·재개 기록, 회원은 `migration`·회원·항목·`transfer_request`·지갑별 버전으로 대조합니다. 관리자 조치는 `exception_case`와 `recovery_history`에 기록합니다. 두 Pod의 즉시 실행과 정기 점검은 같은 `recovery_task` 대상·단계를 조건부로 선점하고 같은 선점 차수만 결과를 반영합니다. 외부 통신 중 잠금을 유지하지 않습니다.
 
 <a id="itg-migration-mode" name="itg-migration-mode"></a>
@@ -1433,6 +1436,20 @@ Integration은 마감 명단과 종료 확정본에서 입력 검사를 통과�
 
 **재시도** · [부록 B.1](Integration_기능명세서.md#itg-handling-rules)에 따라 같은 호출 안에서 자동 재시도하지 않습니다. 일시 장애는 별도 작업으로 최초 시도 후 1초·5초·30초, 이후 5분 간격으로 총 10회 더 시도합니다. 저장 여부가 불명확해도 새 번호를 만들지 않습니다. 변경은 멱등 키를 가진 같은 요청만 다시 보냅니다. 읽기 실패·저장 실패·결과 조회 무응답을 각각 셉니다. 자산 처리 중 응답은 실패가 아니며 30초마다 조회합니다. 응답이 오면 연속 무응답 횟수를 초기화합니다. 단기 한도를 넘기면 F-ITG-15에서 ROOT에 장애별 한 번 알립니다. 자산은 진전 확인 전까지 쓰기를 멈추고 1시간마다 기존 결과만 확인합니다. 회원 권리는 활성·기한 등 전송 조건을 매번 확인하고 기한 안에는 응답이 없는 항목만 1시간 간격으로 같은 요청을 보냅니다. 기한 뒤에는 D-ITG-51·58의 파기 전 확인과 결과 조회 우선 규칙을 적용합니다. 운영 종료 후에는 미확정 결과 조회, 인계와 별도 안내 명단 전송만 허용하며 승인 기한을 확인합니다. 회원 등록·승계를 재개하지 않습니다.
 
+<a id="itg-end-check"></a>
+
+**API-ACC-97 운영 종료 후 이관 회원 연결·종료 상태 조회** · [Account #957 제안](https://github.com/MoDuTa/backend/issues/957) 기준입니다. 지역 Integration 전용 읽기 요청입니다. PASS 보류 외 가입 대기·가입 대기 뒤 불일치 보류는 Account에서 종료 전 이력을 구별할 수 있는지 확인한 뒤 적용합니다. 확인 전에는 해당 건을 닫지 않습니다.
+
+- `POST /internal/account/migrations/end-status-queries`에 `X-Internal-Service: integration`, `X-Internal-Token`, `X-Request-ID`(UUIDv7), 호출 지역과 일치하는 `X-Tenant-ID`를 사용합니다. `Idempotency-Key` 없이 매번 최신 상태를 조회합니다.
+- 기관·이관 번호와 각 계정 요청 번호는 각각 1~40자입니다. 실제 종료 적용 번호와 안내 명단 판은 각각 1~9007199254740991의 정수입니다. 같은 범위와 판에서 중복 없는 요청 번호를 1~100건씩 보냅니다. 이 상한은 신규 조회에만 적용합니다. 후보 0건이면 호출하지 않고 101건이면 100건과 1건으로 나눕니다.
+- 200 응답의 `data.tenantId`, `legacyOrgId`, `migrationRef`, `endAppliedNo`, `listVersion`과 `items[].accountRequestId` 집합·건수를 모든 묶음에서 대조한 뒤 번호별 `status`를 적용합니다. 응답 순서에 의존하지 않습니다. 같은 원천·검사 판의 원 등록 A와 중복 요청 B도 제출한 번호별로 한 번씩 확인합니다.
+- 400 `ACC_INVALID_REQUEST`는 형식·건수·중복을 수정합니다. 409 `ACC_TENANT_NOT_ENDED`는 종료 반영을 기다리고, `ACC_MIGRATION_SCOPE_MISMATCH`는 범위를 재확인합니다. `ACC_GUIDANCE_CONFLICT` 또는 판 교체 시 기존 묶음 결과를 모두 버리고 최신 명단 검증부터 다시 진행합니다. 상위 판이 미검증이면 구판으로 통과시키지 않습니다. 무응답·503 `ACC_TEMPORARY_UNAVAILABLE`은 같은 조건으로 재조회합니다.
+
+- 최신 API-ACC-78 검증 후 `X-Tenant-ID`와 `legacyOrgId`, `migrationRef`, `endAppliedNo`, 안내 명단의 `listVersion`, `accountRequestIds[]`를 전달합니다. 조회 번호는 안내 명단과 별도로 지역에 남은 미연결 후보에서 고릅니다. 빈 명단도 조회할 후보가 있을 수 있습니다. 회원번호·개인정보는 주고받지 않습니다.
+- `LINKED_BEFORE_END`이면 종료 전 연결을 인정하고 안내 대상을 다시 계산합니다. 지역 회원번호가 없어도 미완료 작업 등 기존 안내 조건을 충족하면 계정 요청 번호로 포함합니다. 회원번호는 추정하지 않습니다. 명단이 변경되면 새 키·상위 판으로 전량 제출하고 검증 후 새 판으로 다시 조회합니다. 권리를 새로 보내지 않습니다.
+- `CLOSED_UNLINKED`는 Account가 과거 연결 이력과 원 등록·중복 요청을 대조해 미연결 종료를 확인한 결과입니다. 단순 `CLOSED`로 대체할 수 없습니다. 파기 직전 원천 잠금과 조건 재확인은 F-ITG-15를 따릅니다.
+- `UNCONFIRMED`, 근거 부족, 응답 누락·중복, 요청 번호 집합·범위·판 불일치, 조회 실패 또는 양쪽 반영 전에는 파기·종료를 보류합니다. API-ITG-10은 409로 답합니다. API-ACC-77은 Tenant 전용이며 API-ACC-62·63·78도 기존 용도를 유지합니다.
+
 ### 3.5 작업 결과 분류
 
 API-ITG-01·03·04의 errorClass에는 아래 분류 중 해당하는 값만 표시합니다. 작업 중복 무시와 대기·보류까지 포함한 분류이며 HTTP 거절 코드는 6장에서 구분합니다.
@@ -1659,7 +1676,7 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 
 | 이벤트·원본 링크 | 발행 서비스 | 사용하는 필드 | 중복·순서 판정 | 처리 기능·누락 복구 |
 |---|---|---|---|---|
-| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · 토픽 `central.tenant.status-changed`, 키 `tenantId` | 중앙 tenant | `tenantId`, `changeType`(`SCHEDULE` 예정 등록·`REPLACE` 교체·`CANCEL` 취소·`APPLY` 적용 확정), `changeNo`, `previousAppliedNo`, `appliedNo`, `operationStatus`, `flags`, `appliedAt`, `endedAt`, `closedReservationNo`, `reservation.reservationNo`·`targetStatus`·`flags`·`effectiveAt` | 지역별로 예정은 더 큰 `changeNo`만, 현재 상태는 `APPLY`의 더 큰 `appliedNo`만 따로 수용합니다. 다음 예정보다 늦게 온 `APPLY`도 현재 상태와 후속 작업에는 반영합니다. `SCHEDULE`·`REPLACE`·`CANCEL` 모두 예약 한 건을 `reservation`으로 통째로 바꾸며(null이면 비움) 실제 전환과 후속 작업은 `APPLY`의 `appliedNo`별 한 번입니다. `closedReservationNo`가 사본의 예약 번호와 같은지는 반영 조건이 아니며 불일치는 기록만 합니다(D-ITG-44). | F-ITG-05 지자체 상태 변경 반영. 최초 누락·순서 모순(`APPLY`의 `previousAppliedNo`가 사본의 현재 적용 번호와 다름)과 하루 한 번 F-ITG-15 미처리 작업 점검과 자동 복구에서 API-TNT-29로 `latestChangeNo`·`appliedNo` 두 번호를 비교합니다. 실제 적용 시각(`appliedAt`)으로 복구하고 종료한 번호를 다시 열지 않습니다. 운영 종료(`ENDED`) 적용 확정이면 첫 로그인 대기와 가입 대기 뒤 불일치 보류 중 권리 미전송 건을 모두 닫습니다. 이 중 연결이 확인된 회원만 파기 전에 안내 명단에 넣습니다(D-ITG-55). |
+| [EV-TNT-02 지자체 상태 변경](../tenant/Tenant_API명세서.md#ev-tnt-02) · 토픽 `central.tenant.status-changed`, 키 `tenantId` | 중앙 tenant | `tenantId`, `changeType`(`SCHEDULE` 예정 등록·`REPLACE` 교체·`CANCEL` 취소·`APPLY` 적용 확정), `changeNo`, `previousAppliedNo`, `appliedNo`, `operationStatus`, `flags`, `appliedAt`, `endedAt`, `closedReservationNo`, `reservation.reservationNo`·`targetStatus`·`flags`·`effectiveAt` | 지역별로 예정은 더 큰 `changeNo`만, 현재 상태는 `APPLY`의 더 큰 `appliedNo`만 따로 수용합니다. 다음 예정보다 늦게 온 `APPLY`도 현재 상태와 후속 작업에는 반영합니다. `SCHEDULE`·`REPLACE`·`CANCEL` 모두 예약 한 건을 `reservation`으로 통째로 바꾸며(null이면 비움) 실제 전환과 후속 작업은 `APPLY`의 `appliedNo`별 한 번입니다. `closedReservationNo`가 사본의 예약 번호와 같은지는 반영 조건이 아니며 불일치는 기록만 합니다(D-ITG-44). | F-ITG-05 지자체 상태 변경 반영. 최초 누락·순서 모순(`APPLY`의 `previousAppliedNo`가 사본의 현재 적용 번호와 다름)과 하루 한 번 F-ITG-15 미처리 작업 점검과 자동 복구에서 API-TNT-29로 `latestChangeNo`·`appliedNo` 두 번호를 비교합니다. 실제 적용 시각(`appliedAt`)으로 복구하고 종료한 번호를 다시 열지 않습니다. 운영 종료(`ENDED`) 적용 확정이면 첫 로그인 대기와 가입 대기 뒤 불일치 보류·미연결 PASS 보류 중 권리 미전송 건을 닫습니다. 회원번호 없는 대기·보류는 Account의 요청별 미연결 종료 확인과 최신 명단 검증 후 원천을 잠그고 재확인할 때까지 파기와 종료를 보류합니다. 이 중 연결이 확인된 회원만 파기 전에 안내 명단에 넣습니다(D-ITG-55). |
 | [EV-ACC-03 탈퇴 취소](../account/Account_API명세서.md#ev-acc-03) · 토픽 `central.account.withdrawal-canceled`, 키 `userId` | 중앙 account | `userId`, `withdrawalRequestId`. 취소 시각은 이벤트 봉투의 `occurredAt`을 사용. 봉투의 `tenantId`는 null이라 회원번호로 자기 지역 건을 찾음 | 회원·탈퇴 번호·통지 종류별 한 번. 다시 올 때는 새 `eventId`에 같은 payload입니다. 취소가 먼저 오면 보관하고 전송 시도 순번으로 늦은 거절을 구분합니다. | F-ITG-10 이용권·마일리지 승계와 대여 이력 저장, F-ITG-15 미처리 작업 점검과 자동 복구. 같은 회원·현재 탈퇴 요청(API-BIL-24의 `withdrawalRequestId`)으로 거절된 미저장 이용권만 대조합니다. 통지 누락은 보류 후 원 이벤트를 복구합니다. |
 | [EV-ACC-12 이관 회원 첫 로그인 완료(안)](../account/Account_API명세서.md#ev-acc-12) · 지역 토픽 `central.account.first-login-completed-region-{tenantId}`(안), 키 `tenantId` + `userId` | 중앙 account | `userId`, `completedAt`(가입·PASS 확인 후 연결, 종전 정상 전환 또는 인수 확정 시각), `accountRequestIds[]`(자기 지역의 계정 요청 번호 목록), `previousUserId`(안, 선택. 번호 변경으로 넘겨받은 건에만 오는 닫힌 계정의 회원번호). 봉투의 `tenantId`가 자기 지역인 건만 처리합니다. | `eventId` 또는 회원번호와 계정 요청 번호로 거릅니다. 가입 대기·PASS 보류의 최초 연결은 자기 지역 요청과 원천을 대조해 `previousUserId`가 null이고 회원번호가 비어 있는 열린 가입 대기·PASS 보류 건에만 번호를 채웁니다. 가입 대기 뒤 불일치로 보류된 건은 제외합니다. 이미 확정한 다른 번호를 덮어쓰지 않습니다. 종전 계정은 `accountRequestIds[]`가 자기 지역의 계정 요청이고 그 원천의 `user_id`가 `userId`와 같을 때, 첫 로그인 대기인 행만 조건을 걸어 바꾸므로 한 번만 반영합니다. `previousUserId`가 있으면 `user_id`가 `previousUserId`와 같고 첫 로그인 대기인 행만 `user_id`를 `userId`로 바꾸고 대기를 풉니다(D-ITG-54). 이미 `userId`로 바뀐 행은 그대로 둡니다. 맞지 않으면 반영하지 않고 `ITG_FIRST_LOGIN_MISMATCH`로 남깁니다. 탈퇴 확정·종료 요청·보관 기한 만료·운영 종료로 닫힌 건에는 반영하지 않습니다. | F-ITG-09 이관 대상 회원 계정 등록·연결(P1). 완료 시각과 수신 시각을 구분합니다. 가입 당시 원천 확인 장애가 복구돼 연결된 경우 `completedAt`은 가입 확정 시각입니다. `ACTIVE`이며 기한 조건(D-ITG-58)을 충족할 때만 F-ITG-10으로 넘깁니다. 일반 누락은 [본인 이관 진행 조회](#api-itg-07) 때 API-ACC-94·62로 복구합니다. 미연결 가입 대기는 [분할 대조](#itg-signup-hold)에서도 확인합니다. |
 | [EV-ACC-13 이관 건 보류 변경(안)](../account/Account_API명세서.md#ev-acc-13) · 지역 토픽 `central.account.first-login-completed-region-{tenantId}`(안, EV-ACC-12와 같은 토픽), 키 `tenantId` + `userId` | 중앙 account | `userId`, `accountRequestIds[]`(자기 지역의 계정 요청 번호 목록), `changeType`(`HELD` 보류 전환·재전송·`RELEASED` 정정 후 해제), `holdReason`(`NAME_MISMATCH`·`BIRTH_DATE_MISMATCH` 또는 종전 `PHONE_INVALID`), `changedAt`. 이름·전화번호·생년월일은 없습니다. 봉투의 `eventType`으로 EV-ACC-12와 구분하고 `tenantId`가 자기 지역인 건만 처리합니다. | 첫 로그인 부분 불일치와 종전 번호 보류를 다룹니다. 중복 번호에 따른 가입·변경·복구 거절로는 발행하지 않습니다. `accountRequestIds[]`가 자기 지역의 계정 요청이고 그 원천의 `user_id`가 `userId`와 같으며 첫 로그인 대기인 행만 대상입니다. 재전송 때도 원래 `changedAt`을 유지합니다. `changedAt`이 `member_origin.account_hold_changed_at`보다 늦을 때만 조건을 걸어 반영하므로 같은 통지와 늦게 온 이전 통지는 버립니다. 맞지 않으면 반영하지 않고 `ITG_FIRST_LOGIN_MISMATCH`로 남깁니다. 닫힌 건과 첫 로그인을 마친 건에는 반영하지 않습니다. | F-ITG-09 이관 대상 회원 계정 등록·연결(P1-6, E2). `HELD`면 `holdReason`을 자기 사유로 대응시켜(앞에 `ITG_`를 붙임) 등록 결과가 `CREATED`이든 `LINKED`이든 권리 자료 전송을 막고 해당 회원을 현재 등록 수에서 빼 `memberResult.heldCount`에만 셉니다. `RELEASED`면 같은 사유의 보류만 풀고 새 묶음 키와 기존 요청 번호·내용으로 API-ACC-62를 재확인합니다. 원천과 현재 소유자가 같고 대기가 거짓이면 개시 뒤 전송합니다. 종전 번호 정정 건은 첫 로그인을 기다립니다. 누락은 같은 계정 요청의 API-ACC-62 재확인 응답(`HELD`)으로 복구하며 주기 작업은 두지 않습니다(D-ITG-57). |
@@ -1695,6 +1712,7 @@ Integration은 ROOT 경보의 긴급도를 `URGENT`로, validUntil을 최초 요
 | ITG_CALLER_DENIED | 403 | 호출 주체 또는 대상 지자체가 올바르지 않습니다. | API-ITG-08 (F-ITG-08 제공 범위)<br>API-ITG-10 (F-ITG-11 철거 전 확인)<br>API-ITG-11 (F-ITG-04 번호 조회)<br>API-ITG-12 (F-ITG-01) | 호출 권한·주소 점검 |
 | ITG_TENANT_NOT_ENDED | 409 | 운영 종료가 아직 적용되지 않았습니다. | API-ITG-10 (F-ITG-11 E6) | 종료 반영 확인 후 재조회 |
 | ITG_MIGRATION_SCOPE_MISMATCH | 409 | 종료 번호와 이관 범위를 확인해 주세요. | API-ITG-10 (F-ITG-11 E6) | 전환 보류 후 원래 범위 재확인 |
+| ITG_MEMBER_RECONCILIATION_PENDING | 409 | 회원별 종료 대조가 끝나지 않았습니다. | API-ITG-10 (F-ITG-11 E6) | 경로 전환·철거 보류 후 재조회 |
 
 ```json
 {
