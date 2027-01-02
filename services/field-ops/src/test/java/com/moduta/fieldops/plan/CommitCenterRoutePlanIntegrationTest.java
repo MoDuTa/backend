@@ -880,6 +880,164 @@ class CommitCenterRoutePlanIntegrationTest {
                 .isEqualTo("CAPACITY"); // 기존 배정이 없던 S4의 미배정은 정상 저장됨
     }
 
+    @Test
+    @DisplayName(
+            "F-FOP-09, ERD 3.17, D-FOP-35: 보류 기사 새 노선의 기존 미배정(COOLDOWN) 유지, 세션 종료 시 타 기사 작업 보존, 전부 신규 대여소일 때 보존 방문 선두 유지를 검증한다")
+    void preservesCooldownTaskOnSkippedDriverEndedSessionTransferAndFrontOrderForAllNewVisits() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        String s4 = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632004";
+        insertStation(s4, 37.504, 127.0);
+
+        // 1) S4에 건너뛰기 뒤 미배정(COOLDOWN) 작업, DRIVER_1에 S3(PROCESSING 스캔) + S1, DRIVER_2에 S2(5대)
+        jdbc.sql("""
+                insert into visit_task(
+                    task_id, center_id, station_id, work_type, visit_id, status,
+                    assigned_qty, done_qty, priority, applied_rule, origin, assign_seq, unassigned_reason
+                )
+                values ('t-skip-s4', :c, :s4, 'NORMAL_COLLECT', null, 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 1, 'COOLDOWN')
+                """).param("c", CENTER_A).param("s4", s4).update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('v-d1-s3', :d1, :s1, :c, 'STATION', :st3, 1, 'PLANNED', 'AUTO', false, :now, 0),
+                       ('v-d1-s1', :d1, :s1, :c, 'STATION', :st1, 2, 'PLANNED', 'AUTO', false, :now, 0),
+                       ('v-d2-s2', :d2, :s2, :c, 'STATION', :st2, 1, 'PLANNED', 'AUTO', false, :now, 0)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("d2", DRIVER_2)
+                .param("s2", SESSION_2)
+                .param("c", CENTER_A)
+                .param("st3", S3)
+                .param("st1", S1)
+                .param("st2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('t-d2-s2', :c, :st2, 'NORMAL_COLLECT', 'v-d2-s2', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """).param("c", CENTER_A).param("st2", S2).update();
+        jdbc.sql("""
+                insert into scan(scan_id, driver_id, session_id, bike_no, scan_type, status, visit_id, station_id, scanned_at)
+                values ('scan-proc-s3', :d1, :s1, '001-000601', 'NORMAL_COLLECT', 'PROCESSING', 'v-d1-s3', :st3, :now)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("st3", S3)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+
+        // Case A: 새 노선이 모두 신규 대여소([S2, S4])일 때 PROCESSING 스캔이 걸린 보존 방문 S3가 맨 앞([S3, S2, S4])에 유지됨
+        var allNew = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                0L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(new StationWorkKey(S2, TaskWorkType.NORMAL_COLLECT), 5),
+                Map.of(S2, "AI_TARGET", s4, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S2,
+                                                now.plusMinutes(5),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "n-s2", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                s4,
+                                                now.plusMinutes(10),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "n-s4", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))))),
+                        new ValidatedDriverRoute(DRIVER_2, List.of())),
+                List.of()));
+        assertThat(allNew.status()).isEqualTo(CommitStatus.COMMITTED);
+        List<String> d1Order = jdbc.sql(
+                        "select station_id from visit where driver_id = ? and status = 'PLANNED' order by visit_seq")
+                .param(DRIVER_1)
+                .query(String.class)
+                .list();
+        assertThat(d1Order).containsExactly(S3, S2, s4);
+
+        // Case B: S4를 다시 COOLDOWN 미배정으로 두고, DRIVER_2가 S2를 맡은 상태에서 DRIVER_1 세션 종료 + 새 계획이 S2·S4를 DRIVER_1에 배정
+        jdbc.sql("delete from scan").update();
+        jdbc.sql("delete from task_assignment_change").update();
+        jdbc.sql("delete from visit_task").update();
+        jdbc.sql("delete from visit").update();
+        jdbc.sql("""
+                insert into visit_task(
+                    task_id, center_id, station_id, work_type, visit_id, status,
+                    assigned_qty, done_qty, priority, applied_rule, origin, assign_seq, unassigned_reason
+                )
+                values ('t-skip-s4-2', :c, :s4, 'NORMAL_COLLECT', null, 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 1, 'COOLDOWN')
+                """).param("c", CENTER_A).param("s4", s4).update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('v-d2-s2-2', :d2, :s2, :c, 'STATION', :st2, 1, 'PLANNED', 'AUTO', false, :now, 1)
+                """)
+                .param("d2", DRIVER_2)
+                .param("s2", SESSION_2)
+                .param("c", CENTER_A)
+                .param("st2", S2)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('t-d2-s2-2', :c, :st2, 'NORMAL_COLLECT', 'v-d2-s2-2', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """).param("c", CENTER_A).param("st2", S2).update();
+        // 계산 중 DRIVER_1 세션 종료
+        jdbc.sql("update driver set active_session_id = null where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+
+        var endedTransfer = commitCenterRoutePlan.execute(new CommitCommand(
+                CENTER_A,
+                1L,
+                Map.of(DRIVER_1, SESSION_1, DRIVER_2, SESSION_2),
+                Map.of(new StationWorkKey(S2, TaskWorkType.NORMAL_COLLECT), 5),
+                Map.of(S2, "AI_TARGET", s4, "AI_TARGET"),
+                Map.of(),
+                List.of(
+                        new ValidatedDriverRoute(
+                                DRIVER_1,
+                                List.of(
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                S2,
+                                                now.plusMinutes(5),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "mv-s2", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))),
+                                        new ValidatedVisit(
+                                                PlaceType.STATION,
+                                                s4,
+                                                now.plusMinutes(10),
+                                                false,
+                                                List.of(new ValidatedTask(
+                                                        "mv-s4", TaskWorkType.NORMAL_COLLECT, 5, 3, List.of()))))),
+                        new ValidatedDriverRoute(DRIVER_2, List.of())),
+                List.of()));
+        assertThat(endedTransfer.status()).isEqualTo(CommitStatus.COMMITTED);
+        // DRIVER_1 세션 종료로 건너뛰었으므로:
+        // 1) S4의 COOLDOWN 미배정 작업은 취소되지 않고 OPEN으로 유지됨
+        assertThat(jdbc.sql("select status from visit_task where task_id = 't-skip-s4-2'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("OPEN");
+        // 2) DRIVER_2의 S2 작업도 취소되지 않고 그대로 유지됨
+        assertThat(jdbc.sql("select status from visit where visit_id = 'v-d2-s2-2'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("PLANNED");
+        assertThat(jdbc.sql("select status from visit_task where task_id = 't-d2-s2-2'")
+                        .query(String.class)
+                        .single())
+                .isEqualTo("OPEN");
+    }
+
     private void insertStation(String stationId, double lat, double lon) {
         jdbc.sql("""
                 insert into station_copy(

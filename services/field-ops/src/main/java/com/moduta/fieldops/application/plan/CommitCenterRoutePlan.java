@@ -341,10 +341,10 @@ public class CommitCenterRoutePlan {
                     if (!sessionInvalid) {
                         preservedStations.addAll(existingDriverStations);
                         routeConflictStations.addAll(existingDriverStations);
-                        for (ValidatedVisit v : route.visits()) {
-                            if (v.placeType() == PlaceType.STATION && v.stationId() != null) {
-                                routeConflictStations.add(v.stationId());
-                            }
+                    }
+                    for (ValidatedVisit v : route.visits()) {
+                        if (v.placeType() == PlaceType.STATION && v.stationId() != null) {
+                            routeConflictStations.add(v.stationId());
                         }
                     }
                 }
@@ -441,17 +441,17 @@ public class CommitCenterRoutePlan {
                 orderedSlots.add(new PlannedVisitSlot(v, reused));
             }
 
-            // 새 노선에 등장하지 않은 보존 방문(수동·처리 중 스캔 등)은 남아 있는 기존 방문끼리의 상대 visit_seq 순서에 맞춰 삽입
+            // 새 노선에 등장하지 않은 보존 방문(수동·처리 중 스캔 등)은 기본 맨 앞에 두고,
+            // 기존 순번이 더 앞선 방문이 있으면 그 바로 뒤에 삽입해 상대 순서를 유지한다.
             for (OpenVisitRow fixed : fixedPlannedVisits) {
                 if (placedFixedVisitIds.contains(fixed.visitId())) {
                     continue;
                 }
-                int insertAt = orderedSlots.size();
+                int insertAt = 0;
                 for (int i = 0; i < orderedSlots.size(); i++) {
                     Integer existingSeq = existingSeqOf(orderedSlots.get(i));
-                    if (existingSeq != null && existingSeq > fixed.visitSeq()) {
-                        insertAt = i;
-                        break;
+                    if (existingSeq != null && existingSeq < fixed.visitSeq()) {
+                        insertAt = i + 1;
                     }
                 }
                 orderedSlots.add(insertAt, new FixedVisitSlot(fixed));
@@ -1060,8 +1060,9 @@ public class CommitCenterRoutePlan {
         }
 
         // 5-2. 필요 해소로 더 이상 배정/미배정 목록에 없는 이전 회차 미배정 AUTO 작업 정리
+        // (보류된 기사의 새 노선에 포함된 대여소도 routeConflictStations로 보호해 건너뛴 미배정 작업이 취소되지 않게 한다)
         for (Map.Entry<StationWorkKey, Deque<OpenTaskRow>> entry : unassignedAutoByKey.entrySet()) {
-            if (preservedStations.contains(entry.getKey().stationId())) {
+            if (routeConflictStations.contains(entry.getKey().stationId())) {
                 continue;
             }
             for (OpenTaskRow stale : entry.getValue()) {
