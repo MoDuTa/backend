@@ -12,6 +12,7 @@ import java.nio.file.*;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.beans.factory.annotation.*;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -68,6 +69,7 @@ public class FcmPushProvider implements PushProvider {
     }
 
     private Result send(String access, String token, String id, Instant deadline) {
+        var unauthorized = new AtomicBoolean();
         try {
             var now = time.now();
             if (!now.isBefore(deadline)) return new Result(EXPIRED);
@@ -91,16 +93,20 @@ public class FcmPushProvider implements PushProvider {
                     .header("Content-Type", "application/json; charset=UTF-8")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(json.writeValueAsBytes(Map.of("message", message))))
                     .build();
-            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            // 헤더 뒤 본문 수신이 끊겨도 401을 받은 회차는 멈춘다.
+            HttpResponse<byte[]> response = client.send(request, info -> {
+                unauthorized.set(info.statusCode() == 401);
+                return HttpResponse.BodySubscribers.ofByteArray();
+            });
             return classify(response.statusCode(), json.readTree(response.body()), response.headers());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (IOException failure) {
-            return new Result(transportFailure(failure));
+            if (!unauthorized.get()) return new Result(transportFailure(failure));
         } catch (RuntimeException ignored) {
             // 응답 원문을 기록하지 않는다.
         }
-        return new Result(UNKNOWN);
+        return unknown(unauthorized.get());
     }
 
     // 연결을 수립하지 못한 경우만 미전달이 확실하다. 전송 뒤 응답 지연·단절은 재시도하지 않는다.
@@ -110,25 +116,36 @@ public class FcmPushProvider implements PushProvider {
                 : UNKNOWN;
     }
 
+    private static Result unknown(boolean unauthorized) {
+        return new Result(UNKNOWN, Duration.ZERO, unauthorized ? AuthFailure.UNCLASSIFIED : AuthFailure.NONE);
+    }
+
+    private static boolean hasFcmError(JsonNode error, String code) {
+        for (var detail : error.path("details")) {
+            if ("type.googleapis.com/google.firebase.fcm.v1.FcmError"
+                            .equals(detail.path("@type").asString(""))
+                    && code.equals(detail.path("errorCode").asString(""))) return true;
+        }
+        return false;
+    }
+
     private Result classify(int status, JsonNode body, HttpHeaders headers) {
         if (status == 200 && body.path("name").asString("").matches("projects/[^/]+/messages/[^/]+"))
             return new Result(ACCEPTED);
         var error = body.path("error");
-        if (error.path("code").asInt(-1) != status || body.has("name")) return new Result(UNKNOWN);
-        String reason = error.path("status").asString("");
-        if (status == 404 && reason.equals("NOT_FOUND")) {
-            for (var detail : error.path("details")) {
-                if ("type.googleapis.com/google.firebase.fcm.v1.FcmError"
-                                .equals(detail.path("@type").asString(""))
-                        && "UNREGISTERED".equals(detail.path("errorCode").asString("")))
-                    return new Result(TOKEN_INVALID);
-            }
+        if (error.path("code").asInt(-1) != status || body.has("name")) return unknown(status == 401);
+        if (status == 401) {
+            var failure = hasFcmError(error, "THIRD_PARTY_AUTH_ERROR") ? AuthFailure.THIRD_PARTY : AuthFailure.COMMON;
+            return new Result(REJECTED, Duration.ZERO, failure);
         }
+        String reason = error.path("status").asString("");
+        if (status == 404 && reason.equals("NOT_FOUND") && hasFcmError(error, "UNREGISTERED"))
+            return new Result(TOKEN_INVALID);
         if (status == 429 && (reason.equals("RESOURCE_EXHAUSTED") || reason.equals("QUOTA_EXCEEDED")))
             return new Result(QUOTA_EXCEEDED, retryAfter(headers));
         if (status == 503 && reason.equals("UNAVAILABLE")) return new Result(UNAVAILABLE, retryAfter(headers));
         return switch (status) {
-            case 400, 401, 403, 404 -> new Result(REJECTED);
+            case 400, 403, 404 -> new Result(REJECTED);
             default -> new Result(UNKNOWN);
         };
     }

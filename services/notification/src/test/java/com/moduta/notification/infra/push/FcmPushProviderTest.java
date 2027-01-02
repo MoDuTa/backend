@@ -19,6 +19,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 /** F-NTF-03 알림 저장 및 전송. 가짜 제공사만 사용한다. */
@@ -208,6 +209,29 @@ class FcmPushProviderTest {
         assertThat(result.outcome()).isEqualTo(expected);
         assertThat(result.retryAfter())
                 .isEqualTo(status == 429 || status == 503 ? Duration.ofMinutes(3) : Duration.ZERO);
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test
+    @DisplayName("F-NTF-03 E3 · FCM 상세 유형이 없는 플랫폼 오류 문구로 공통 인증 실패를 무시하지 않는다")
+    void untypedAuthError() throws IOException {
+        setup(401, """
+            {"error":{"code":401,"status":"UNAUTHENTICATED","message":"private-response",
+              "details":[{"errorCode":"THIRD_PARTY_AUTH_ERROR"}]}}
+            """);
+        var result = provider.prepare().send("test-device", "n1", DEADLINE);
+        assertThat(result.authFailure()).isEqualTo(AuthFailure.COMMON);
+        assertThat(result.toString()).doesNotContain("private-response", "fake.first", "test-device");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"broken", "{}", "{\"error\":{\"code\":404}}", ""})
+    @DisplayName("F-NTF-03 E3 · 본문을 신뢰할 수 없는 401은 결과 불명과 회차 중단을 함께 알린다")
+    void malformedAuthError(String body) throws IOException {
+        setup(401, body);
+        var result = provider.prepare().send("test-device", "n1", DEADLINE);
+        assertThat(result.outcome()).isEqualTo(UNKNOWN);
+        assertThat(result.authFailure()).isEqualTo(AuthFailure.UNCLASSIFIED);
         assertThat(calls).hasValue(1);
     }
 

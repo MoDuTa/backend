@@ -21,7 +21,18 @@ public interface PushProvider {
         UNKNOWN
     }
 
-    record Result(Outcome outcome, Duration retryAfter) {
+    enum AuthFailure {
+        NONE,
+        COMMON,
+        THIRD_PARTY,
+        UNCLASSIFIED
+    }
+
+    record Result(Outcome outcome, Duration retryAfter, AuthFailure authFailure) {
+        public Result(Outcome outcome, Duration retryAfter) {
+            this(outcome, retryAfter, AuthFailure.NONE);
+        }
+
         public Result(Outcome outcome) {
             this(outcome, Duration.ZERO);
         }
