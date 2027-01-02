@@ -204,6 +204,28 @@ class TenantStatusCacheIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-TNT-13 E2 변경 없는 지자체의 키가 만료되면 다음 전체 갱신에서 원본을 다시 읽고 만료 시간을 복구한다")
+    void restoreExpiredStatus() {
+        seed();
+        scheduler.run();
+        String original = redis.opsForValue().get(KEY);
+        assertThat(original).isNotNull();
+        assertThat(redis.getExpire(KEY)).isBetween(170L, 180L);
+
+        // 180초를 기다리지 않고 이 키의 만료 시각만 과거로 옮긴다.
+        assertThat(redis.expireAt(KEY, Instant.EPOCH.plusSeconds(1))).isTrue();
+        assertThat(redis.hasKey(KEY)).isFalse();
+        assertThat(redis.hasKey(OTHER)).isTrue();
+        clearInvocations(queries);
+        scheduler.run();
+
+        verify(queries, times(2)).status("001", null);
+        verify(queries).status("002", null);
+        assertThat(redis.opsForValue().get(KEY)).isEqualTo(original);
+        assertThat(redis.getExpire(KEY)).isBetween(170L, 180L);
+    }
+
+    @Test
     @DisplayName("F-TNT-13 E3 재개와 늦은 중지 쓰기가 겹쳐도 두 번호 중 하나라도 뒤진 값으로 덮거나 만료를 늘리지 않는다")
     void concurrentAndDelayed() throws Exception {
         var pause = snapshot("PAUSED", 7, 7);
