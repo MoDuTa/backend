@@ -1438,7 +1438,12 @@ Integration은 마감 명단과 종료 확정본에서 입력 검사를 통과�
 
 <a id="itg-end-check"></a>
 
-**운영 종료 시 요청별 연결 상태 조회** · Integration 전용 Account 읽기 API입니다. 번호·경로·상세 규격과 가입 대기·불일치 보류 지원 범위는 기능명세서 5.2에서 협의합니다.
+**API-ACC-97 운영 종료 후 이관 회원 연결·종료 상태 조회** · [Account #957 제안](https://github.com/MoDuTa/backend/issues/957) 기준입니다. 지역 Integration 전용 읽기 요청입니다. PASS 보류 외 가입 대기·가입 대기 뒤 불일치 보류는 Account에서 종료 전 이력을 구별할 수 있는지 확인한 뒤 적용합니다. 확인 전에는 해당 건을 닫지 않습니다.
+
+- `POST /internal/account/migrations/end-status-queries`에 `X-Internal-Service: integration`, `X-Internal-Token`, `X-Request-ID`(UUIDv7), 호출 지역과 일치하는 `X-Tenant-ID`를 사용합니다. `Idempotency-Key` 없이 매번 최신 상태를 조회합니다.
+- 기관·이관 번호와 각 계정 요청 번호는 각각 1~40자입니다. 실제 종료 적용 번호와 안내 명단 판은 각각 1~9007199254740991의 정수입니다. 같은 범위와 판에서 중복 없는 요청 번호를 1~100건씩 보냅니다. 이 상한은 신규 조회에만 적용합니다. 후보 0건이면 호출하지 않고 101건이면 100건과 1건으로 나눕니다.
+- 200 응답의 `data.tenantId`, `legacyOrgId`, `migrationRef`, `endAppliedNo`, `listVersion`과 `items[].accountRequestId` 집합·건수를 모든 묶음에서 대조한 뒤 번호별 `status`를 적용합니다. 응답 순서에 의존하지 않습니다. 같은 원천·검사 판의 원 등록 A와 중복 요청 B도 제출한 번호별로 한 번씩 확인합니다.
+- 400 `ACC_INVALID_REQUEST`는 형식·건수·중복을 수정합니다. 409 `ACC_TENANT_NOT_ENDED`는 종료 반영을 기다리고, `ACC_MIGRATION_SCOPE_MISMATCH`는 범위를 재확인합니다. `ACC_GUIDANCE_CONFLICT` 또는 판 교체 시 기존 묶음 결과를 모두 버리고 최신 명단 검증부터 다시 진행합니다. 상위 판이 미검증이면 구판으로 통과시키지 않습니다. 무응답·503 `ACC_TEMPORARY_UNAVAILABLE`은 같은 조건으로 재조회합니다.
 
 - 최신 API-ACC-78 검증 후 `X-Tenant-ID`와 `legacyOrgId`, `migrationRef`, `endAppliedNo`, 안내 명단의 `listVersion`, `accountRequestIds[]`를 전달합니다. 조회 번호는 안내 명단과 별도로 지역에 남은 미연결 후보에서 고릅니다. 빈 명단도 조회할 후보가 있을 수 있습니다. 회원번호·개인정보는 주고받지 않습니다.
 - `LINKED_BEFORE_END`이면 종료 전 연결을 인정하고 안내 대상을 다시 계산합니다. 변경되면 새 키·상위 판으로 전량 제출하고 검증 후 새 판으로 다시 조회합니다. 권리를 새로 보내지 않습니다.

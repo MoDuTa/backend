@@ -835,7 +835,7 @@ API-ITG-09 관할 자료 목록 조회는 기존 `asset_submission`, 미제출 `
   1. `member_origin.is_first_login_pending IS TRUE`. 회원번호 없는 가입 대기와 종전 번호 오류 보류도 포함한다.
   2. `user_id IS NULL`, `is_first_login_pending IS NULL`이고 같은 원천에 최초 `ACCOUNT` 요청의 `status=STORED`·`account_result=WAITING` 이력이 있으며 현재 `migration_member.status=HELD`, `hold_reason`이 `ITG_NAME_MISMATCH` 또는 `ITG_BIRTH_DATE_MISMATCH`다. 최초 등록 때부터 불일치한 건은 제외한다.
   3. `member_origin.user_id IS NULL`이고 현재 유효한 `ACCOUNT` 요청이 `status=HELD`, `reason_code=ITG_PASS_REQUIRED`다. 가입 대기 이력은 요구하지 않는다.
-- 회원번호 없는 1~3번 후보는 최신 안내 명단 검증 뒤 Integration 전용 Account 조회에서 해당 요청의 `CLOSED_UNLINKED`를 확인해야 한다. `LINKED_BEFORE_END`는 안내 대상을 재계산하고 명단 교체 시 새 판 검증 후 다시 조회한다. `UNCONFIRMED`나 대조 미완료는 파기·종료를 보류하고 API-ITG-10에서 409로 답한다. F-ITG-15에 따라 파기 직전 원천을 잠그고 최신 판·요청·대기 또는 보류 사유·미연결·미전송·미종료를 재확인한다.
+- 회원번호 없는 1~3번 후보는 최신 안내 명단 검증 뒤 Integration 전용 API-ACC-97(#957 제안)에서 해당 요청의 `CLOSED_UNLINKED`를 확인해야 한다. `LINKED_BEFORE_END`는 안내 대상을 재계산하고 명단 교체 시 새 판 검증 후 다시 조회한다. `UNCONFIRMED`나 대조 미완료는 파기·종료를 보류하고 API-ITG-10에서 409로 답한다. F-ITG-15에 따라 파기 직전 원천을 잠그고 최신 판·요청·대기 또는 보류 사유·미연결·미전송·미종료를 재확인한다.
 - 위 대상 중 연결이 확인된 회원만 파기 전에 `guidance_list`·`guidance_member`에 계정 요청 번호를 남긴다. 회원번호 없는 가입 대기·불일치 보류·PASS 보류는 안내 명단에 넣지 않는다. 위 대조와 재확인까지 마친 종료 대상만 임시 자료를 파기하고 `status=ENDED`, `end_reason=TENANT_ENDED`, `ended_at`을 기록하며 `hold_reason`은 NULL로 비운다(`ck_member_hold`). `pending_list`와 계정 인수에는 넣지 않는다.
 - 미전송 종료 수는 해당 지역·기관·이관 범위에서 `status=ENDED`이고 `end_reason=TENANT_ENDED`인 원천을 `origin_id`별 한 번만 센다. 종료 뒤 대기 값이나 지운 보류 사유로 다시 거르지 않는다. 재실행 시 닫힌 건은 바꾸지 않는다.
 
