@@ -232,7 +232,7 @@ public class ReissueStaffPassword {
                 .param(r.actor().id() + ":" + r.id())
                 .query()
                 .singleRow();
-        access.require(r.actor(), r.scope().manager);
+        var issuerExpiry = access.requireSession(r.actor(), r.scope().manager);
         var existing = prior(r, before);
         if (existing.isPresent()) return Optional.of(new Saved(existing.get(), 0));
         if (!jdbc.sql("SELECT pg_try_advisory_xact_lock(2116,hashtext(?))")
@@ -246,6 +246,7 @@ public class ReissueStaffPassword {
         String password = "Tq4!" + data.randomToken(15);
         String hash = passwords.hash(password);
         Instant now = time.now(), expiry = now.plus(Duration.ofDays(7));
+        if (!now.isBefore(issuerExpiry)) throw ACC_REQUESTER_INVALID.failure();
         sessions.end(locked, now);
         if (r.name() != null) contacts.replace(r.target(), locked.roleCode(), locked.tenantId(), r.name(), null, now);
         if (jdbc.sql("""

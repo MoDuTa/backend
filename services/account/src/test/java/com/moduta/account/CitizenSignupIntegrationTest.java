@@ -3697,10 +3697,12 @@ class CitizenSignupIntegrationTest {
     @DisplayName("F-ACC-19 서명 공개키 제공 긴급 폐기 직전 시작된 로그인이 마지막 조회 뒤 저장되지 않는다")
     void lateLoginAfterRevocation(@Autowired RevokeSigningSessions revoke) {
         String id = Objects.requireNonNull(signup.execute(request()).userId());
-        var cutoff = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
-        doReturn(cutoff.minusSeconds(1)).when(clock).instant();
         doAnswer(call -> {
-                    doReturn(cutoff).when(clock).instant();
+                    // 로그인 준비 뒤의 DB 시각을 폐기 경계로 잡는다.
+                    var cutoff = jdbc.sql("SELECT clock_timestamp()")
+                            .query(java.sql.Timestamp.class)
+                            .single()
+                            .toInstant();
                     revoke.execute(cutoff);
                     revoke.execute(cutoff.minusSeconds(2));
                     return call.callRealMethod();
@@ -3732,13 +3734,17 @@ class CitizenSignupIntegrationTest {
     @DisplayName("F-ACC-19 서명 공개키 제공 긴급 폐기는 저장 중인 로그인 커밋을 기다린 뒤 그 세션도 종료한다")
     void revokeWaitsForLoginCommit(@Autowired RevokeSigningSessions revoke) throws Exception {
         String id = Objects.requireNonNull(signup.execute(request()).userId());
-        var cutoff = Instant.now();
+        var cutoff = jdbc.sql("SELECT clock_timestamp()")
+                .query(java.sql.Timestamp.class)
+                .single()
+                .toInstant();
         var started = cutoff.minusSeconds(10);
         var session = new com.moduta.account.domain.SessionStore.Replacement(
                 UUID.randomUUID().toString(), "a".repeat(64), started, started.plusSeconds(3600));
         try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var pending = new TransactionTemplate(transactions).execute(status -> {
                 var current = sessionStore.find(id, true).orElseThrow();
+                sessionStore.checkRevocation(started);
                 sessionStore.replace(current, session);
                 var run = worker.submit(() -> revoke.execute(cutoff));
                 org.awaitility.Awaitility.await()

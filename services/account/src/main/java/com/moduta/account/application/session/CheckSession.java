@@ -6,6 +6,7 @@ import com.moduta.account.application.port.SessionReplica;
 import com.moduta.account.application.session.dto.*;
 import com.moduta.account.application.session.mapper.SessionResultMapper;
 import com.moduta.account.domain.*;
+import com.moduta.common.persistence.DatabaseTime;
 import java.time.Clock;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -19,6 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Slf4j
 public class CheckSession {
     private final Clock clock;
+    private final DatabaseTime time;
     private final SessionStore sessions;
     private final SessionReplica cache;
     private final SessionSyncStore jobs;
@@ -34,7 +36,7 @@ public class CheckSession {
             for (int retry = 0; retry < 3; retry++) {
                 var state = sessions.find(id, false).orElse(null);
                 if (state == null) return mapper.toResult(SessionState.blocked(id, "ACCOUNT_NOT_FOUND"));
-                var result = state.check(sessionId, version, clock.instant());
+                var result = state.check(sessionId, version, time.now());
                 if (!"VALID".equals(result.result())) return mapper.toResult(result);
                 long marker;
                 try {
@@ -55,7 +57,7 @@ public class CheckSession {
                 // 더 높은 확정 순번 또는 진행 중인 표시. 직전 판정을 재사용하지 않는다.
                 var current = sessions.find(id, false);
                 if (current.isPresent() && current.get().recordNo() != state.recordNo()) continue;
-                return mapper.toResult(current.map(row -> row.check(sessionId, version, clock.instant()))
+                return mapper.toResult(current.map(row -> row.check(sessionId, version, time.now()))
                         .orElseGet(() -> SessionState.blocked(id, "ACCOUNT_NOT_FOUND")));
             }
         } catch (DataAccessException ex) {

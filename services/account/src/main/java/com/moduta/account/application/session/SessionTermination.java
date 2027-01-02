@@ -8,7 +8,6 @@ import com.moduta.common.core.deployment.TenantId;
 import com.moduta.common.event.EventType;
 import com.moduta.common.event.outbox.Outbox;
 import com.moduta.common.event.outbox.OutboxEvent;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -26,7 +25,6 @@ public class SessionTermination {
     private final SessionLookup lookup;
     private final TransactionTemplate tx;
     private final LoginAudit audit;
-    private final Clock clock;
 
     record End(String accountId, String roleCode, String sessionId, Instant endedAt, String reason) {}
 
@@ -54,11 +52,11 @@ public class SessionTermination {
             if (before.isEmpty() || !stillApplies.test(before.get())) return false;
             if (!prepare(before.get())) continue;
             var outcome = tx.execute(s -> {
-                var locked = lookup.current(access, true);
-                if (locked.isEmpty() || !stillApplies.test(locked.get())) return Outcome.NOT_CURRENT;
-                var state = locked.get();
+                var locked = lookup.checked(access, true);
+                if (locked.isEmpty() || !stillApplies.test(locked.get().state())) return Outcome.NOT_CURRENT;
+                var state = locked.get().state();
                 if (state.recordNo() != before.get().recordNo()) return Outcome.RETRY;
-                var now = clock.instant();
+                var now = locked.get().at();
                 endPrepared(state, now, reason);
                 audit.changed(action, state.accountId(), state.roleCode(), state.accountId(), state.tenantId(), now);
                 return Outcome.ENDED;
@@ -83,7 +81,7 @@ public class SessionTermination {
     }
 
     public void endPrepared(SessionState state, Instant now, String reason) {
-        if (!store.revoke(state, now.plusSeconds(1), now)) throw ACC_SESSION_SYNC_FAILED.failure();
+        if (!store.revokeCurrent(state, now)) throw ACC_SESSION_SYNC_FAILED.failure();
         ended(state, now, reason);
     }
 }

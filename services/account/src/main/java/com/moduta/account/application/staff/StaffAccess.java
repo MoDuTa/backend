@@ -6,7 +6,9 @@ import com.moduta.account.infra.client.TenantStatusClient;
 import com.moduta.common.core.error.RemoteCallException;
 import com.moduta.common.persistence.DatabaseTime;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -21,12 +23,20 @@ public class StaffAccess {
     private final TenantStatusClient tenant;
 
     public StaffActor require(StaffActor actor, String... allowedRoles) {
-        if (!Arrays.asList(allowedRoles).contains(actor.role())) throw ACC_REQUESTER_INVALID.failure();
-        if (!isCurrent(actor)) throw ACC_REQUESTER_INVALID.failure();
+        requireSession(actor, allowedRoles);
         return actor;
     }
 
+    Instant requireSession(StaffActor actor, String... allowedRoles) {
+        if (!Arrays.asList(allowedRoles).contains(actor.role())) throw ACC_REQUESTER_INVALID.failure();
+        return currentExpiry(actor).orElseThrow(ACC_REQUESTER_INVALID::failure);
+    }
+
     boolean isCurrent(StaffActor actor) {
+        return currentExpiry(actor).isPresent();
+    }
+
+    private Optional<Instant> currentExpiry(StaffActor actor) {
         String area = actor.tenantId();
         if (area != null
                 && !jdbc.sql("""
@@ -36,21 +46,22 @@ public class StaffAccess {
                         .params(actor.role(), area)
                         .query(Boolean.class)
                         .optional()
-                        .orElse(false)) return false;
+                        .orElse(false)) return Optional.empty();
         return jdbc.sql("""
-                SELECT a.account_id FROM account a
+                SELECT s.absolute_expires_at FROM account a
                   JOIN login_session s ON s.account_id=a.account_id AND s.session_version=a.session_version
                 WHERE a.account_id=? AND a.role_code=? AND a.tenant_id IS NOT DISTINCT FROM ?
                   AND a.status='ACTIVE' AND NOT a.is_change_required
-                  AND s.session_id=? AND s.session_version=? AND s.absolute_expires_at>?
+                  AND s.session_id=? AND s.session_version=?
                 FOR SHARE OF a
                 """)
                 .params(actor.id(), actor.role())
                 .param(area)
-                .params(actor.sessionId(), actor.sessionVersion(), Timestamp.from(time.now()))
-                .query(String.class)
+                .params(actor.sessionId(), actor.sessionVersion())
+                .query(Timestamp.class)
                 .optional()
-                .isPresent();
+                .map(Timestamp::toInstant)
+                .filter(expiry -> time.now().isBefore(expiry));
     }
 
     // R-ACC-02. 예정의 여부와 신청 시각은 이 판정에 쓰지 않는다.

@@ -33,7 +33,7 @@ class LoginTokensTest {
         var props =
                 new SigningProperties(encoder.encodeToString(pair.getPrivate().getEncoded()), List.of(key));
         var signing = new SigningKeys(props, clock, mock(SessionResultMapper.class));
-        var tokens = new LoginTokens(clock, mock(BusinessNumbers.class), signing);
+        var tokens = new LoginTokens(mock(BusinessNumbers.class), signing);
         for (long remaining : List.of(300L, 1800L, 3600L)) {
             Instant absolute = now.plusSeconds(remaining);
             var state = SessionState.builder()
@@ -43,7 +43,7 @@ class LoginTokensTest {
                     .versions(new SessionState.Versions(1, 1, 1, 1))
                     .login(new SessionState.Login("sid", absolute, null))
                     .build();
-            var result = tokens.refresh(state);
+            var result = tokens.refresh(state, now);
             var expected = remaining < 1800 ? absolute : now.plusSeconds(1800);
             assertThat(result.sessionAbsoluteExpiresAt()).isEqualTo(absolute);
             assertThat(result.accessExpiresAt()).isEqualTo(expected);

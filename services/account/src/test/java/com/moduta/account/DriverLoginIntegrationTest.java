@@ -47,6 +47,35 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
     @MockitoSpyBean
     CheckSession sessionCheck;
 
+    @MockitoSpyBean
+    Clock pod;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("F-ACC-03 E4·07 E3 같은 느린 pod와 다른 pod 모두 PostgreSQL에서 만료된 임시 비밀번호를 거절한다")
+    void databaseExpiry(boolean samePod) throws Exception {
+        temporaryPassword();
+        var slow = Instant.now().minusSeconds(3);
+        if (samePod) doReturn(slow).when(pod).instant();
+        var first = data(login(LOGIN, password));
+        var limited = actor(first);
+        var original = passwordHash();
+        jdbc.sql("UPDATE account SET temporary_expires_at=clock_timestamp() WHERE account_id=?")
+                .param(driver)
+                .update();
+        doReturn(slow).when(pod).instant();
+        login(LOGIN, password)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACC_TEMP_PASSWORD_EXPIRED"));
+        change(limited, password, "Next!2x" + UUID.randomUUID())
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ACC_TEMP_PASSWORD_EXPIRED"));
+        assertThat(passwordHash()).isEqualTo(original);
+        assertThat(events("EV-ACC-02")).isZero();
+        check(limited).andExpect(jsonPath("$.data.result").value("VALID"));
+        refresh(first).andExpect(status().isOk());
+    }
+
     private static final String LOGIN = "drv_001_10000";
     private final String password = "Test1!" + UUID.randomUUID();
     private String driver;
@@ -336,7 +365,11 @@ class DriverLoginIntegrationTest extends StaffIntegrationSupport {
             JsonNode second = null;
             try {
                 assertThat(published.await(15, TimeUnit.SECONDS)).isTrue();
-                if (revoke) revocation.execute(Instant.now());
+                if (revoke)
+                    revocation.execute(jdbc.sql("SELECT clock_timestamp()")
+                            .query(Timestamp.class)
+                            .single()
+                            .toInstant());
                 else second = data(login(LOGIN, password));
             } finally {
                 resume.countDown();

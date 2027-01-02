@@ -114,7 +114,6 @@ public class SessionStore {
     }
 
     public void replace(SessionState old, Replacement value, boolean autoLogin) {
-        checkRevocation(value.now());
         var sessionId = value.sessionId();
         var now = value.now();
         long version = old.sessionVersion() + 1;
@@ -176,7 +175,7 @@ public class SessionStore {
     // F-ACC-19 두 pod가 같은 폐기 기준을 사용한다. 로그인끼리는 공유 잠금이라 서로 기다리지 않는다.
     private static final String SIGNING_REVOCATION = "signing-key-revocation";
 
-    private void checkRevocation(Instant started) {
+    public void checkRevocation(Instant started) {
         jdbc.sql("SELECT pg_advisory_xact_lock_shared(1901, 1)").query().singleRow();
         var cutoff = jdbc.sql("SELECT cutoff_at FROM cleanup_run WHERE scope_code='SESSION' AND run_id=?")
                 .param(SIGNING_REVOCATION)
@@ -225,6 +224,25 @@ public class SessionStore {
                         "UPDATE account SET session_version=session_version+1,record_no=record_no+1 WHERE account_id=? AND record_no=? AND EXISTS (SELECT 1 FROM login_session WHERE account_id=? AND login_at<?)")
                 .params(id, expected.recordNo(), id, Timestamp.from(cutoff))
                 .update();
+        return finishRevocation(id, updated, now);
+    }
+
+    // 일반 종료는 기존 pod가 저장한 login_at이 DB보다 앞서도 준비한 세션만 끝낸다.
+    public boolean revokeCurrent(SessionState expected, Instant now) {
+        var sessionId = expected.sessionId();
+        if (sessionId == null) return false;
+        int updated = jdbc.sql("""
+                UPDATE account a SET session_version=a.session_version+1, record_no=a.record_no+1
+                WHERE a.account_id=? AND a.record_no=? AND a.session_version=?
+                  AND EXISTS (SELECT 1 FROM login_session s WHERE s.account_id=a.account_id
+                              AND s.session_version=a.session_version AND s.session_id=?)
+                """)
+                .params(expected.accountId(), expected.recordNo(), expected.sessionVersion(), sessionId)
+                .update();
+        return finishRevocation(expected.accountId(), updated, now);
+    }
+
+    private boolean finishRevocation(String id, int updated, Instant now) {
         if (updated == 0) return false;
         jdbc.sql("""
                 INSERT INTO session_sync(account_id,record_no,session_id,session_version,operation,next_attempt_at)

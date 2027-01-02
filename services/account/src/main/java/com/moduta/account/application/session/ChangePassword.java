@@ -7,8 +7,8 @@ import com.moduta.account.application.session.dto.LoginAdminResult;
 import com.moduta.account.application.staff.MasterPasswordNotice;
 import com.moduta.account.domain.*;
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.persistence.DatabaseTime;
 import com.moduta.common.web.user.CurrentUser;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -25,7 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ChangePassword {
     private final JdbcClient jdbc;
     private final Passwords passwords;
-    private final Clock clock;
+    private final DatabaseTime time;
     private final SessionStore store;
     private final SessionTermination termination;
     private final LoginAdmin issuer;
@@ -76,7 +76,7 @@ public class ChangePassword {
 
     private void change(CurrentUser user, SessionState before, String hash) {
         var candidate = before;
-        if (before.changeRequired()) validate(user, before, before, clock.instant());
+        if (before.changeRequired()) validate(user, before, before, time.now());
         for (int attempt = 0; attempt < 3; attempt++) {
             long recordNo = candidate.recordNo();
             if (!before.changeRequired() || termination.prepare(candidate)) {
@@ -84,7 +84,7 @@ public class ChangePassword {
             }
             // B.1 세션 복구로 순번만 올랐다면 잠금을 풀고 새 순번으로 다시 준비한다.
             candidate = store.find(before.accountId(), false).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
-            validate(user, before, candidate, clock.instant());
+            validate(user, before, candidate, time.now());
             if (candidate.recordNo() <= recordNo) break;
         }
         throw ACC_SESSION_SYNC_FAILED.failure();
@@ -100,7 +100,7 @@ public class ChangePassword {
                     .single();
         }
         var state = store.find(id, true).orElseThrow(ACC_CREDENTIAL_CHANGED::failure);
-        var now = clock.instant();
+        var now = time.now();
         validate(user, before, state, now);
         if (state.changeRequired()) {
             if (state.recordNo() != recordNo) return false;

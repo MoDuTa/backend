@@ -10,6 +10,7 @@ import com.moduta.common.persistence.DatabaseTime;
 import java.math.BigInteger;
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
@@ -107,8 +108,8 @@ class StaffIssuance {
                             .orElse(false)) {
                 throw ACC_TENANT_NOT_MANAGEABLE.failure();
             }
-            access.require(actor, issuer);
-            return existing(input).orElseGet(() -> create(input));
+            var issuerExpiry = access.requireSession(actor, issuer);
+            return existing(input).orElseGet(() -> create(input, issuerExpiry));
         }));
     }
 
@@ -151,7 +152,7 @@ class StaffIssuance {
                 .optional();
     }
 
-    private IssueStaffResult create(Request input) {
+    private IssueStaffResult create(Request input, Instant issuerExpiry) {
         var actor = input.actor();
         var tenant = actor.tenantId();
         String role = input.role();
@@ -159,6 +160,7 @@ class StaffIssuance {
         String password = "Tq4!" + data.randomToken(15);
         String passwordHash = passwords.hash(password);
         var now = time.now();
+        if (!now.isBefore(issuerExpiry)) throw ACC_REQUESTER_INVALID.failure();
         var end = now.plus(Duration.ofDays(7));
         jdbc.sql("""
                 INSERT INTO account(account_id,tenant_id,role_code,status,login_id,password_hash,is_change_required,temporary_expires_at)

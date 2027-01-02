@@ -4,6 +4,7 @@ import static com.moduta.account.domain.AccountError.*;
 
 import com.moduta.account.domain.*;
 import com.moduta.common.core.error.BusinessException;
+import com.moduta.common.persistence.DatabaseTime;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataAccessException;
@@ -16,6 +17,7 @@ import org.springframework.transaction.TransactionException;
 public class LogoutSession {
     private final SessionTermination termination;
     private final SigningKeys keys;
+    private final DatabaseTime time;
     private final SessionLookup lookup;
 
     public record Logout(
@@ -40,7 +42,8 @@ public class LogoutSession {
 
     private String logout(Logout c) {
         var hash = c.refreshToken() == null ? "" : AccountInputs.digest(c.refreshToken());
-        var target = c.accessToken() == null ? lookup.byRefreshHash(hash, false) : keys.verify(c.accessToken());
+        var target =
+                c.accessToken() == null ? lookup.byRefreshHash(hash, false) : keys.verify(c.accessToken(), time.now());
         if (target.isEmpty()) return "NOT_CURRENT";
         var access = target.get();
         boolean ended = termination.endCurrent(

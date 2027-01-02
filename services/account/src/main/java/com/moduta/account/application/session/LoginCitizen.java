@@ -53,7 +53,7 @@ public class LoginCitizen {
     // F-ACC-02 시민 소셜 로그인도 번호 재인증 확인값과 S2를 공유한다.
     Result login(SessionStore.Credential verified, boolean autoLogin, Runnable checkUnderLock) {
         var pending = tx.execute(s -> {
-            var state = sessions.state(verified, true);
+            var state = sessions.candidate(verified, true).state();
             checkUnderLock.run();
             if (hasPhone(state.accountId())) return Optional.<Result>empty();
             var proof = data.randomToken(32);

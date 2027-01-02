@@ -26,10 +26,12 @@ class LoginAdminTest {
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
     private final Clock clock = Clock.systemUTC();
     private final CheckSession check = mock(CheckSession.class);
+    private final LoginTokens tokens = new LoginTokens(new BusinessNumbers(clock), mock(SigningKeys.class));
     private final LoginAdmin login = new LoginAdmin(
             new AdminCredentials(store, passwords),
-            new LoginTokens(clock, new BusinessNumbers(clock), mock(SigningKeys.class)),
-            new ReplaceSession(clock, store, cache, tx, mock(LoginAudit.class), mock(SessionTermination.class)),
+            tokens,
+            new ReplaceSession(
+                    clock::instant, tokens, store, cache, tx, mock(LoginAudit.class), mock(SessionTermination.class)),
             check);
     private final LoginAdminCommand command =
             LoginAdminCommand.builder().loginId("admin").password("fixture").build();
