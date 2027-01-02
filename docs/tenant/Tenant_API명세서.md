@@ -3179,7 +3179,7 @@ F-TNT-12 정리 확인은 격리 시험에서만 모의 제공자(`CleanupPort`)
 | API-TNT-13의 `isDeploymentRequested`와 F-TNT-01 E2 유지 여부 | API-TNT-13 | 한일, 인프라팀 | 실연동 전 |
 | [PR #300](https://github.com/MoDuTa/backend/pull/300)에서 호출자 등록과 공통 이벤트 목록을 반영했다. Tenant가 구현한 세 GET의 인프라 실연동 시험은 API-TNT-33 [#245](https://github.com/MoDuTa/backend/issues/245), API-TNT-34 [#262](https://github.com/MoDuTa/backend/issues/262), API-TNT-35 [#474](https://github.com/MoDuTa/backend/issues/474)에서 각각 추적한다. 전용 토큰·검증 해시 배포와 Kafka 권한 적용, 실제 재시도 그룹 이름은 별도다. | 3.6~3.8, 공통 설계 10장 | 한일, 규성, 인프라팀 | 배포 작업 활성화 전 |
 | 철거 실패 확정 후 실제 삭제 범위에 따른 복구 절차와 지연된 최초 결과의 구분 방법 | 3.7·5장 | 한일, 인프라팀 | 복구 절차 적용 전 |
-| [F-TNT-12 정리 확인](Tenant_기능명세서.md#tnt-open)에서 미배포와 각 업무의 대상 부재를 모두 입증한 경우에만 계정 인수·안내 명단, 미확정 이관 결과, 마감 대조에 대체 증빙을 허용한다(안). 합의 전에는 철거를 보류한다. | 3.5·3.7·3.8 | 한일, 관련 업무 담당자, 인프라팀 | #262 구현 전 |
+| [F-TNT-12 정리 확인](Tenant_기능명세서.md#tnt-open)에서 미배포와 각 업무의 대상 부재를 모두 입증한 경우에만 계정 인수·안내 명단, 미확정 이관 결과, 마감 대조에 대체 증빙을 허용한다(안). 합의 전에는 철거를 보류한다. | 3.5·3.7·3.8 | 한일, 관련 업무 담당자, 인프라팀 | 철거 시험 전 |
 | 첫 Gateway 검증 전 Rental 정상 확인과 유형 판정을 마치고 비교할 기존 증빙만 없으면 `historyAccessChanged=false`, `affectedEvidenceId=null`로 응답한다(안). 인프라와 응답, 비교할 증빙의 선택 순서 및 검증 시작 조건을 합의하기 전까지 미정이다. 미판정 시 변경 여부는 null을 유지한다. | 3.8 | 한일, 인프라팀 | 실연동 전 |
 | 독립 관측·미배포 증빙의 전달 경로와 권한, 부분 배포의 철거 근거, EV-INF-04·05 실제 필드 배치·null·버전 호환성 대조. [인프라 모의 기준](https://github.com/MoDuTa/infra/blob/develop/docs/tenant-topics.md)과 실연동을 구분한다. | 3.7·3.8·5장 | 한일, 인프라팀 | 철거 시험 전 |
 | EV-INF-03의 `failureReason` 키는 유지한다. 인프라 모의 기준은 CANCELLED·ALREADY_COMPLETED면 null, CANCEL_FAILED면 사유 필수, ALREADY_FAILED면 이전 사유 또는 null이다. 운영 전 대조한다. | 4.8·5장 | 한일, 인프라팀 | #246 |
