@@ -377,11 +377,8 @@ public class CommitCenterRoutePlan {
                         routeConflictStations);
 
                 ActiveDriverRow driverRow = driverRowById.get(driverId);
-                boolean hasPreservedVisit = driverVisits.stream().anyMatch(v -> "WORKING".equals(v.status()))
-                        || ctx.orderedSlots().stream().anyMatch(s -> s instanceof FixedVisitSlot);
                 boolean hasNewPlannedVisit = ctx.orderedSlots().stream().anyMatch(s -> s instanceof PlannedVisitSlot);
                 if (driverRow != null
-                        && hasPreservedVisit
                         && hasNewPlannedVisit
                         && !isFinalRouteLoadFeasible(driverRow, driverVisits, ctx.orderedSlots(), tasksByVisit)) {
                     skippedDrivers.add(driverId);
@@ -1266,6 +1263,7 @@ public class CommitCenterRoutePlan {
                    and vt.work_type = :workType
                    and vt.status = 'OPEN'
                    and vt.origin = 'AUTO'
+                   and v.origin = 'AUTO'
                    and v.status = 'PLANNED'
                 """)
                 .param("centerId", centerId)

@@ -10,12 +10,16 @@ import com.moduta.fieldops.application.plan.RoutePlanGuard.DriverPreFilterResult
 import com.moduta.fieldops.application.plan.RoutePlanGuard.DroppedTask;
 import com.moduta.fieldops.application.plan.RoutePlanGuard.PostValidationResult;
 import com.moduta.fieldops.application.plan.RoutePlanGuard.RoutingParameters;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.ValidatedDriverRoute;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.ValidatedTask;
+import com.moduta.fieldops.application.plan.RoutePlanGuard.ValidatedVisit;
 import com.moduta.fieldops.application.port.PredictionPlanSource;
 import com.moduta.fieldops.application.port.PredictionPlanSource.CenterPlanState;
 import com.moduta.fieldops.application.port.PredictionPlanSource.StationPlanState;
 import com.moduta.fieldops.application.port.RouteSolver;
 import com.moduta.fieldops.application.port.RouteSolver.Coordinate;
 import com.moduta.fieldops.application.port.RouteSolver.DriverState;
+import com.moduta.fieldops.application.port.RouteSolver.PlaceType;
 import com.moduta.fieldops.application.port.RouteSolver.RouteSolveRequest;
 import com.moduta.fieldops.application.port.RouteSolver.RouteSolveResult;
 import com.moduta.fieldops.application.port.RouteSolver.SolveMode;
@@ -208,7 +212,12 @@ public class RunCenterJudgment {
             Map<String, Set<String>> workingNodeIdsByDriver,
             Map<String, List<String>> bikeNosByNodeId,
             Map<String, Integer> priorityByNodeId,
-            Map<String, List<ExcludedDriverTaskSpec>> uncoveredHeadTasksByDriver) {}
+            Map<String, List<ExcludedDriverTaskSpec>> uncoveredHeadTasksByDriver,
+            List<ValidatedDriverRoute> preservedExistingRoutes,
+            Map<StationWorkKey, Integer> preservedExistingAssignedByKey,
+            Map<StationWorkKey, Integer> nonRoutePreservedAssignedByKey,
+            Map<StationWorkKey, Integer> totalDemandByKey,
+            Map<StationWorkKey, Integer> demandPriorityByKey) {}
 
     /**
      * 외부 HTTP 호출(API-PRD-07, API-RNT-39, API-RPT-13)과 OR-Tools 계산은 트랜잭션 밖에서 실행하고,
@@ -326,6 +335,35 @@ public class RunCenterJudgment {
         allDropped.addAll(RoutePlanGuard.mapSolverUnassigned(filteredUnassigned, snapshot.priorityByNodeId()));
         allDropped.addAll(post.droppedTasks());
 
+        List<ValidatedDriverRoute> routesToCommit = post.routes();
+        List<DroppedTask> droppedToCommit = allDropped;
+
+        // PARTIAL 계산에서 기존에 배정돼 있고 아직 필요한 유효 작업이 미배정으로 밀려나면
+        // 기존 유효 노선(취소·축소 반영)을 유지하고 늘어난 필요량만 미배정으로 둔다(F-FOP-09 0.5).
+        if (solveMode == SolveMode.PARTIAL
+                && !snapshot.preservedExistingAssignedByKey().isEmpty()) {
+            Set<String> feasibleIds = new HashSet<>();
+            for (DriverState d : preFilter.feasibleDrivers()) {
+                feasibleIds.add(d.driverId());
+            }
+            Map<StationWorkKey, Integer> newAssigned =
+                    computeNewAssignedQuantities(post.routes(), snapshot, preFilter.excludedDrivers());
+            boolean regressed = false;
+            for (Map.Entry<StationWorkKey, Integer> entry :
+                    snapshot.preservedExistingAssignedByKey().entrySet()) {
+                if (newAssigned.getOrDefault(entry.getKey(), 0) < entry.getValue()) {
+                    regressed = true;
+                    break;
+                }
+            }
+            if (regressed) {
+                routesToCommit = snapshot.preservedExistingRoutes().stream()
+                        .filter(r -> feasibleIds.contains(r.driverId()))
+                        .toList();
+                droppedToCommit = buildIncrementalDroppedTasks(snapshot);
+            }
+        }
+
         // 5. 노선 확정 저장 및 배정 변경 알림 기록
         CommitResult commit = commitCenterRoutePlan.execute(new CommitCommand(
                 centerId,
@@ -335,8 +373,8 @@ public class RunCenterJudgment {
                 snapshot.expectedPendingByStationWorkType(),
                 snapshot.appliedRuleByStation(),
                 snapshot.reportByBikeNo(),
-                post.routes(),
-                allDropped));
+                routesToCommit,
+                droppedToCommit));
 
         if (commit.status() == CommitStatus.VERSION_CONFLICT) {
             if (effectiveRoundAt != null) {
@@ -742,37 +780,28 @@ public class RunCenterJudgment {
             targetByStation.put(t.stationId(), t);
         }
 
-        // 사본 기준 시각(stock_as_of) 이후 확정된 정상 배치·수거 스캔 수량을 반영해
-        // 수시 재계산(RECALC)에서도 완료된 작업이 중복 배정되지 않도록 한다.
-        Map<String, Integer> scanDeltaByStation = new HashMap<>();
-        jdbc.sql("""
-                select s.station_id,
-                       coalesce(sum(case when s.scan_type in ('NORMAL_DEPLOY', 'FIRST_DOCK') then 1
-                                         when s.scan_type = 'NORMAL_COLLECT' then -1
-                                         else 0 end), 0) as delta
-                  from scan s
-                  join station_status ss on ss.station_id = s.station_id
-                  join station_copy sc on sc.station_id = s.station_id
-                 where sc.center_id = :centerId
-                   and s.status = 'CONFIRMED'
-                   and s.settled_at > ss.stock_as_of
-                   and s.scan_type in ('NORMAL_DEPLOY', 'FIRST_DOCK', 'NORMAL_COLLECT')
-                 group by s.station_id
-                """).param("centerId", centerId).query(rs -> {
-            scanDeltaByStation.put(rs.getString("station_id"), rs.getInt("delta"));
-        });
-
+        // 사본 기준 시각(stock_as_of) 이후 확정된 정상 배치·수거 스캔(점검 자전거 제외)을 단일 SQL로 합산해
+        // 동일 스냅샷에서 보정 재고를 읽고 RECALC 중복 배정을 방지한다.
         Map<String, Integer> availableByStation = new HashMap<>();
         jdbc.sql("""
-                select ss.station_id, ss.available_count
+                select ss.station_id,
+                       greatest(
+                           0,
+                           ss.available_count + coalesce(
+                               (select sum(case when s.scan_type in ('NORMAL_DEPLOY', 'FIRST_DOCK') then 1
+                                                when s.scan_type = 'NORMAL_COLLECT' and not s.is_inspection then -1
+                                                else 0 end)
+                                  from scan s
+                                 where s.station_id = ss.station_id
+                                   and s.status = 'CONFIRMED'
+                                   and s.settled_at > ss.stock_as_of
+                                   and s.scan_type in ('NORMAL_DEPLOY', 'FIRST_DOCK', 'NORMAL_COLLECT')),
+                               0)) as effective_available
                   from station_status ss
                   join station_copy sc on sc.station_id = ss.station_id
                  where sc.center_id = :centerId
                 """).param("centerId", centerId).query(rs -> {
-            String stId = rs.getString("station_id");
-            int baseCount = rs.getInt("available_count");
-            int delta = scanDeltaByStation.getOrDefault(stId, 0);
-            availableByStation.put(stId, Math.max(0, baseCount + delta));
+            availableByStation.put(rs.getString("station_id"), rs.getInt("effective_available"));
         });
 
         List<RecoveryRow> recoveryRows = jdbc.sql("""
@@ -1034,6 +1063,7 @@ public class RunCenterJudgment {
         Map<String, List<ExcludedDriverTaskSpec>> uncoveredHeadTasksByDriver = new HashMap<>();
 
         // MANUAL 방문 또는 AUTO 방문 안의 MANUAL 작업은 자동 노선에서 덮지 않으므로 이미 확보된 수량/자전거로 집계
+        Map<StationWorkKey, Integer> nonRoutePreservedAssignedByKey = new HashMap<>();
         for (OpenVisitRow v : openVisits) {
             boolean visitIsManual = "MANUAL".equals(v.origin());
             for (OpenTaskRow t : tasksByVisit.getOrDefault(v.visitId(), List.of())) {
@@ -1050,6 +1080,35 @@ public class RunCenterJudgment {
                 TaskWorkType wt = TaskWorkType.valueOf(t.workType());
                 if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
                     StationWorkKey swKey = new StationWorkKey(t.stationId(), wt);
+                    coveredNormalQty.merge(swKey, rem, Integer::sum);
+                    nonRoutePreservedAssignedByKey.merge(swKey, rem, Integer::sum);
+                    if ("AUTO".equals(t.origin())) {
+                        coveredAutoNormalQty.merge(swKey, rem, Integer::sum);
+                    }
+                } else if (wt == TaskWorkType.BROKEN_RECOVER) {
+                    List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
+                    coveredBrokenBikes.addAll(bikes);
+                    nonRoutePreservedAssignedByKey.merge(new StationWorkKey(t.stationId(), wt), rem, Integer::sum);
+                }
+            }
+        }
+
+        // 모든 기사의 WORKING 보존량을 기사 순회 전에 먼저 집계해, 앞 기사의 PARTIAL tail 계산 시 뒤 기사의 WORKING 잔량도 반영되도록 한다.
+        for (OpenVisitRow v : openVisits) {
+            if (!"WORKING".equals(v.status()) || !"STATION".equals(v.placeType()) || v.stationId() == null) {
+                continue;
+            }
+            for (OpenTaskRow t : tasksByVisit.getOrDefault(v.visitId(), List.of())) {
+                int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                if (rem <= 0) {
+                    continue;
+                }
+                if (!coveredTaskIds.add(t.taskId())) {
+                    continue;
+                }
+                TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+                if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
+                    StationWorkKey swKey = new StationWorkKey(v.stationId(), wt);
                     coveredNormalQty.merge(swKey, rem, Integer::sum);
                     if ("AUTO".equals(t.origin())) {
                         coveredAutoNormalQty.merge(swKey, rem, Integer::sum);
@@ -1107,6 +1166,8 @@ public class RunCenterJudgment {
                             List<String> bikes = pendingBikesByTaskId.getOrDefault(t.taskId(), List.of());
                             bikeNosByNodeId.put(nodeId, bikes);
                         }
+                    } else if (!"MANUAL".equals(v.origin()) && !"MANUAL".equals(t.origin())) {
+                        nonRoutePreservedAssignedByKey.merge(new StationWorkKey(v.stationId(), wt), rem, Integer::sum);
                     }
                     if (coveredTaskIds.add(t.taskId())) {
                         if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
@@ -1436,6 +1497,159 @@ public class RunCenterJudgment {
                 ? (targetRecalcSeq != null ? targetRecalcSeq : centerState.recalcRequestedSeq())
                 : null;
 
+        // PARTIAL 기존 유효 노선 보존용 스냅샷 및 센터 전체 필요량 집계
+        Map<StationWorkKey, Integer> totalDemandByKey = new HashMap<>();
+        Map<StationWorkKey, Integer> demandPriorityByKey = new HashMap<>();
+        for (StationRow station : stations) {
+            StockJudgmentResult judgment = judgmentByStation.get(station.stationId());
+            if (judgment == null || judgment.appliedRule() == AppliedRule.HOLD) {
+                for (TaskWorkType wt : List.of(TaskWorkType.NORMAL_DEPLOY, TaskWorkType.NORMAL_COLLECT)) {
+                    StationWorkKey key = new StationWorkKey(station.stationId(), wt);
+                    int qty = holdPreservedNormalQty.getOrDefault(key, 0);
+                    if (qty > 0) {
+                        totalDemandByKey.put(key, qty);
+                        demandPriorityByKey.put(
+                                key, holdPreservedPriority.getOrDefault(key, StockJudgmentPolicy.PRIORITY_NORMAL));
+                    }
+                }
+            } else if (judgment.direction() != Direction.NONE && judgment.requiredQty() > 0) {
+                TaskWorkType wt = judgment.direction() == Direction.DEPLOY
+                        ? TaskWorkType.NORMAL_DEPLOY
+                        : TaskWorkType.NORMAL_COLLECT;
+                StationWorkKey key = new StationWorkKey(station.stationId(), wt);
+                totalDemandByKey.put(key, judgment.requiredQty());
+                demandPriorityByKey.put(
+                        key, judgment.priority() != null ? judgment.priority() : StockJudgmentPolicy.PRIORITY_NORMAL);
+            }
+        }
+        for (Map.Entry<String, List<String>> entry : recoveryBikesByStation.entrySet()) {
+            if (!entry.getValue().isEmpty()) {
+                StationWorkKey key = new StationWorkKey(entry.getKey(), TaskWorkType.BROKEN_RECOVER);
+                totalDemandByKey.put(key, entry.getValue().size());
+                demandPriorityByKey.put(key, BROKEN_PRIORITY);
+            }
+        }
+
+        List<ValidatedDriverRoute> preservedExistingRoutes = List.of();
+        Map<StationWorkKey, Integer> preservedExistingAssignedByKey = Map.of();
+        if (solveMode == SolveMode.PARTIAL) {
+            Map<StationWorkKey, Integer> existingAssigned = new HashMap<>(nonRoutePreservedAssignedByKey);
+            for (OpenVisitRow v : openVisits) {
+                if ("WORKING".equals(v.status()) && "STATION".equals(v.placeType()) && v.stationId() != null) {
+                    for (OpenTaskRow t : tasksByVisit.getOrDefault(v.visitId(), List.of())) {
+                        if ("MANUAL".equals(v.origin()) || "MANUAL".equals(t.origin())) {
+                            continue;
+                        }
+                        int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                        if (rem <= 0) {
+                            continue;
+                        }
+                        TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+                        if (wt != TaskWorkType.CENTER_UNLOAD) {
+                            // 첫 WORKING 작업(lockedNodeId)만 아직 nonRoutePreservedAssignedByKey에 없으므로 추가
+                            String wNodeId = "W:" + t.taskId();
+                            if (workingNodeIdsByDriver
+                                    .getOrDefault(v.driverId(), Set.of())
+                                    .contains(wNodeId)) {
+                                existingAssigned.merge(new StationWorkKey(v.stationId(), wt), rem, Integer::sum);
+                            }
+                        }
+                    }
+                }
+            }
+            Set<String> validRecoveryBikes = new HashSet<>();
+            for (List<String> bikes : recoveryBikesByStation.values()) {
+                validRecoveryBikes.addAll(bikes);
+            }
+            List<ValidatedDriverRoute> fallbackRoutes = new ArrayList<>(driverRows.size());
+            for (ActiveDriverRow dr : driverRows) {
+                Set<String> cooldowns = cooldownsByDriver.getOrDefault(dr.driverId(), Set.of());
+                List<OpenVisitRow> dPlannedAuto = visitsByDriver.getOrDefault(dr.driverId(), List.of()).stream()
+                        .filter(v -> "PLANNED".equals(v.status()) && "AUTO".equals(v.origin()))
+                        .sorted(Comparator.comparingInt(OpenVisitRow::visitSeq))
+                        .toList();
+                List<ValidatedVisit> validVisits = new ArrayList<>();
+                for (OpenVisitRow pv : dPlannedAuto) {
+                    if ("CENTER".equals(pv.placeType())) {
+                        List<ValidatedTask> centerTasks = new ArrayList<>();
+                        for (OpenTaskRow t : tasksByVisit.getOrDefault(pv.visitId(), List.of())) {
+                            int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                            if (rem > 0 && "CENTER_UNLOAD".equals(t.workType())) {
+                                centerTasks.add(new ValidatedTask(
+                                        null, TaskWorkType.CENTER_UNLOAD, rem, t.priority(), List.of()));
+                            }
+                        }
+                        if (!centerTasks.isEmpty()) {
+                            validVisits.add(new ValidatedVisit(PlaceType.CENTER, null, now, false, centerTasks));
+                        }
+                        continue;
+                    }
+                    if (!"STATION".equals(pv.placeType())
+                            || pv.stationId() == null
+                            || !stationById.containsKey(pv.stationId())
+                            || cooldowns.contains(pv.stationId())) {
+                        continue;
+                    }
+                    StockJudgmentResult stJudgment = judgmentByStation.get(pv.stationId());
+                    List<ValidatedTask> visitTasks = new ArrayList<>();
+                    for (OpenTaskRow t : tasksByVisit.getOrDefault(pv.visitId(), List.of())) {
+                        if (!"AUTO".equals(t.origin())) {
+                            continue;
+                        }
+                        int rem = Math.max(0, t.assignedQty() - t.doneQty());
+                        if (rem <= 0) {
+                            continue;
+                        }
+                        TaskWorkType wt = TaskWorkType.valueOf(t.workType());
+                        if (wt == TaskWorkType.CENTER_UNLOAD) {
+                            continue;
+                        }
+                        if (wt == TaskWorkType.NORMAL_DEPLOY
+                                && stJudgment != null
+                                && stJudgment.cancelUnstartedDeploy()) {
+                            continue;
+                        }
+                        if (wt == TaskWorkType.NORMAL_COLLECT
+                                && stJudgment != null
+                                && stJudgment.cancelUnstartedCollect()) {
+                            continue;
+                        }
+                        StationWorkKey key = new StationWorkKey(pv.stationId(), wt);
+                        if (wt == TaskWorkType.NORMAL_DEPLOY || wt == TaskWorkType.NORMAL_COLLECT) {
+                            int keepQty = rem;
+                            if (stJudgment != null && stJudgment.appliedRule() != AppliedRule.HOLD) {
+                                int allowed =
+                                        Math.max(0, stJudgment.requiredQty() - existingAssigned.getOrDefault(key, 0));
+                                keepQty = Math.min(rem, allowed);
+                            }
+                            if (keepQty <= 0) {
+                                continue;
+                            }
+                            visitTasks.add(new ValidatedTask(t.taskId(), wt, keepQty, t.priority(), List.of()));
+                            existingAssigned.merge(key, keepQty, Integer::sum);
+                        } else if (wt == TaskWorkType.BROKEN_RECOVER) {
+                            List<String> stillValidBikes =
+                                    pendingBikesByTaskId.getOrDefault(t.taskId(), List.of()).stream()
+                                            .filter(validRecoveryBikes::contains)
+                                            .toList();
+                            if (stillValidBikes.isEmpty()) {
+                                continue;
+                            }
+                            visitTasks.add(new ValidatedTask(
+                                    t.taskId(), wt, stillValidBikes.size(), t.priority(), stillValidBikes));
+                            existingAssigned.merge(key, stillValidBikes.size(), Integer::sum);
+                        }
+                    }
+                    if (!visitTasks.isEmpty()) {
+                        validVisits.add(new ValidatedVisit(PlaceType.STATION, pv.stationId(), now, false, visitTasks));
+                    }
+                }
+                fallbackRoutes.add(new ValidatedDriverRoute(dr.driverId(), validVisits));
+            }
+            preservedExistingRoutes = List.copyOf(fallbackRoutes);
+            preservedExistingAssignedByKey = Map.copyOf(existingAssigned);
+        }
+
         return new PlanningSnapshot(
                 now,
                 centerState.planVersion(),
@@ -1459,7 +1673,12 @@ public class RunCenterJudgment {
                 workingNodeIdsByDriver,
                 bikeNosByNodeId,
                 priorityByNodeId,
-                uncoveredHeadTasksByDriver);
+                uncoveredHeadTasksByDriver,
+                preservedExistingRoutes,
+                preservedExistingAssignedByKey,
+                Map.copyOf(nonRoutePreservedAssignedByKey),
+                Map.copyOf(totalDemandByKey),
+                Map.copyOf(demandPriorityByKey));
     }
 
     private @Nullable AiPlanRow loadAiPlan(String centerId, String aiPlanId) {
@@ -1531,6 +1750,70 @@ public class RunCenterJudgment {
                 .param("centerId", centerId)
                 .param("roundAt", roundAt, Types.TIMESTAMP_WITH_TIMEZONE)
                 .update();
+        if (!"AI_TARGET".equals(roundResult)) {
+            String detail =
+                    "HOLD".equals(roundResult) ? snapshot.dominantHoldReason() : snapshot.dominantLegacyReason();
+            log.info(
+                    "판단 회차 완료 centerId={} roundAt={} result={} reason={} detail={}",
+                    centerId,
+                    roundAt,
+                    roundResult,
+                    roundReason,
+                    detail);
+        }
+    }
+
+    private static Map<StationWorkKey, Integer> computeNewAssignedQuantities(
+            List<ValidatedDriverRoute> newRoutes,
+            PlanningSnapshot snapshot,
+            List<RoutePlanGuard.ExcludedDriver> excludedDrivers) {
+        Map<StationWorkKey, Integer> assigned = new HashMap<>(snapshot.nonRoutePreservedAssignedByKey());
+        for (ValidatedDriverRoute route : newRoutes) {
+            for (ValidatedVisit v : route.visits()) {
+                if (v.placeType() != PlaceType.STATION || v.stationId() == null) {
+                    continue;
+                }
+                for (ValidatedTask t : v.tasks()) {
+                    if (t.workType() != TaskWorkType.CENTER_UNLOAD) {
+                        assigned.merge(new StationWorkKey(v.stationId(), t.workType()), t.quantity(), Integer::sum);
+                    }
+                }
+            }
+        }
+        for (RoutePlanGuard.ExcludedDriver ex : excludedDrivers) {
+            String driverId = ex.driver().driverId();
+            for (ExcludedDriverTaskSpec spec :
+                    snapshot.uncoveredHeadTasksByDriver().getOrDefault(driverId, List.of())) {
+                assigned.merge(
+                        new StationWorkKey(spec.stationId(), spec.workType()), spec.remainingQty(), Integer::sum);
+            }
+            for (TaskNode tn : snapshot.tailNodesByDriver().getOrDefault(driverId, List.of())) {
+                assigned.merge(new StationWorkKey(tn.stationId(), tn.workType()), tn.quantity(), Integer::sum);
+            }
+        }
+        return assigned;
+    }
+
+    private static List<DroppedTask> buildIncrementalDroppedTasks(PlanningSnapshot snapshot) {
+        List<DroppedTask> dropped = new ArrayList<>();
+        for (Map.Entry<StationWorkKey, Integer> entry :
+                snapshot.totalDemandByKey().entrySet()) {
+            StationWorkKey key = entry.getKey();
+            int demand = entry.getValue();
+            int existing = snapshot.preservedExistingAssignedByKey().getOrDefault(key, 0);
+            int extra = demand - existing;
+            if (extra > 0) {
+                int priority = snapshot.demandPriorityByKey().getOrDefault(key, StockJudgmentPolicy.PRIORITY_NORMAL);
+                dropped.add(new DroppedTask(
+                        "FB:" + key.stationId() + ":" + key.workType().name(),
+                        key.stationId(),
+                        key.workType(),
+                        extra,
+                        priority,
+                        "CAPACITY"));
+            }
+        }
+        return dropped;
     }
 
     private static String determineRoundResult(PlanningSnapshot snapshot) {

@@ -724,6 +724,284 @@ class RunCenterJudgmentIntegrationTest {
                 .isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("F-FOP-09 PARTIAL 기존 유효 노선 보존: 앞부분 타 기사 이관·중간 센터 하차·필요량 증가 시 기존 예정 방문이 미배정으로 밀려나지 않는다")
+    void partialPreservesExistingValidAssignmentsAcrossTransferCenterUnloadAndDemandGrowth() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        insertDepartureTime(LocalTime.of(9, 0));
+
+        String s3 = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632003";
+        String s4 = "001-0193d4e7-1da0-7fa4-a501-f4c7b1632004";
+        insertStation(s3, 37.5695, 126.9810, 20);
+        insertStation(s4, 37.5705, 126.9820, 20);
+
+        String driver2 = "drv-j-002";
+        String session2 = "sess-j-002";
+        insertDriver(driver2, session2, 0, 0, now);
+
+        // Case 1: 빈 트럭 DRIVER_2가 S1·S2 수거 5대씩, S3·S4 배치 5대씩 보유 + 빈 노선 DRIVER_1
+        jdbc.sql("update driver set normal_load = 0, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        jdbc.sql("""
+                insert into ai_plan(center_id, ai_plan_id, policy_seq, policy_id, policy_version, window_start, window_end, initial_target_until, source, received_at)
+                values (:c, 'plan-guard-1', 10, 'pol-g1', 'v1', :ws, :we, :itu, 'EVENT', :now)
+                """)
+                .param("c", CENTER_A)
+                .param("ws", now.minusMinutes(5), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("we", now.plusHours(2), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("itu", now.plusHours(1), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql(
+                        "update center_state set current_ai_plan_id = 'plan-guard-1', last_policy_seq = 10 where center_id = ?")
+                .param(CENTER_A)
+                .update();
+        for (String st : List.of(S1, S2, s3, s4)) {
+            jdbc.sql("""
+                    insert into station_stock_basis(center_id, ai_plan_id, station_id, min_qty, target_qty, max_qty, is_policy_applied, recommended_qty)
+                    values (:c, 'plan-guard-1', :s, 2, 8, 16, true, 5)
+                    """).param("c", CENTER_A).param("s", st).update();
+        }
+        jdbc.sql("""
+                insert into truck_target(station_id, center_id, ai_plan_id, policy_seq, policy_id, direction, target_stock, valid_from, valid_until, source)
+                values (:s1, :c, 'plan-guard-1', 10, 'pol-g1', 'COLLECT', 10, :vf, :vu, 'PLAN'),
+                       (:s2, :c, 'plan-guard-1', 10, 'pol-g1', 'COLLECT', 10, :vf, :vu, 'PLAN'),
+                       (:s3, :c, 'plan-guard-1', 10, 'pol-g1', 'DEPLOY', 7, :vf, :vu, 'PLAN'),
+                       (:s4, :c, 'plan-guard-1', 10, 'pol-g1', 'DEPLOY', 7, :vf, :vu, 'PLAN')
+                """)
+                .param("s1", S1)
+                .param("s2", S2)
+                .param("s3", s3)
+                .param("s4", s4)
+                .param("c", CENTER_A)
+                .param("vf", now.minusMinutes(5), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("vu", now.plusHours(1), Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into station_status(station_id, available_count, stock_as_of)
+                values (:s1, 15, :now), (:s2, 15, :now), (:s3, 2, :now), (:s4, 2, :now)
+                """)
+                .param("s1", S1)
+                .param("s2", S2)
+                .param("s3", s3)
+                .param("s4", s4)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('vg1-1', :d2, :s2, :c, 'STATION', :st1, 1, 'PLANNED', 'AUTO', false, :now, 0),
+                       ('vg1-2', :d2, :s2, :c, 'STATION', :st2, 2, 'PLANNED', 'AUTO', false, :now, 0),
+                       ('vg1-3', :d2, :s2, :c, 'STATION', :st3, 3, 'PLANNED', 'AUTO', false, :now, 0),
+                       ('vg1-4', :d2, :s2, :c, 'STATION', :st4, 4, 'PLANNED', 'AUTO', false, :now, 0)
+                """)
+                .param("d2", driver2)
+                .param("s2", session2)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("st2", S2)
+                .param("st3", s3)
+                .param("st4", s4)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tg1-1', :c, :st1, 'NORMAL_COLLECT', 'vg1-1', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0),
+                       ('tg1-2', :c, :st2, 'NORMAL_COLLECT', 'vg1-2', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0),
+                       ('tg1-3', :c, :st3, 'NORMAL_DEPLOY', 'vg1-3', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0),
+                       ('tg1-4', :c, :st4, 'NORMAL_DEPLOY', 'vg1-4', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("st2", S2)
+                .param("st3", s3)
+                .param("st4", s4)
+                .update();
+
+        var c1Run1 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(10)));
+        var c1Run2 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(20)));
+        assertThat(c1Run1.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        assertThat(c1Run2.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        assertThat(c1Run2.unassignedQty()).isZero();
+        assertThat(jdbc.sql("select count(*) from visit where status = 'PLANNED' and place_type = 'STATION'")
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(4L);
+
+        // Case 2: 고장 5대 적재 기사1 + CENTER 하차 + S1~S3 수거 5대씩 -> PARTIAL에서도 S3 유지
+        jdbc.sql("delete from task_assignment_change").update();
+        jdbc.sql("delete from visit_task").update();
+        jdbc.sql("delete from visit").update();
+        jdbc.sql("update driver set active_session_id = null where driver_id = ?")
+                .param(driver2)
+                .update();
+        jdbc.sql(
+                        "update driver_session set status = 'ENDED', ended_at = :now, end_reason = 'DRIVER' where session_id = :s2")
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("s2", session2)
+                .update();
+        jdbc.sql("update driver set normal_load = 0, broken_load = 5 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        jdbc.sql("update truck_target set direction = 'COLLECT', target_stock = 10 where station_id in (:s1, :s2, :s3)")
+                .param("s1", S1)
+                .param("s2", S2)
+                .param("s3", s3)
+                .update();
+        jdbc.sql("update truck_target set direction = 'NONE', target_stock = null where station_id = :s4")
+                .param("s4", s4)
+                .update();
+        jdbc.sql("update station_status set available_count = 15 where station_id in (:s1, :s2, :s3)")
+                .param("s1", S1)
+                .param("s2", S2)
+                .param("s3", s3)
+                .update();
+        jdbc.sql("update station_status set available_count = 8 where station_id = :s4")
+                .param("s4", s4)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('vg2-c', :d1, :s1, :c, 'CENTER', null, 1, 'PLANNED', 'AUTO', false, :now, 2),
+                       ('vg2-1', :d1, :s1, :c, 'STATION', :st1, 2, 'PLANNED', 'AUTO', false, :now, 2),
+                       ('vg2-2', :d1, :s1, :c, 'STATION', :st2, 3, 'PLANNED', 'AUTO', false, :now, 2),
+                       ('vg2-3', :d1, :s1, :c, 'STATION', :st3, 4, 'PLANNED', 'AUTO', false, :now, 2)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("st2", S2)
+                .param("st3", s3)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tg2-c', :c, null, 'CENTER_UNLOAD', 'vg2-c', 'OPEN', 5, 0, 2, null, 'AUTO', 0),
+                       ('tg2-1', :c, :st1, 'NORMAL_COLLECT', 'vg2-1', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0),
+                       ('tg2-2', :c, :st2, 'NORMAL_COLLECT', 'vg2-2', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0),
+                       ('tg2-3', :c, :st3, 'NORMAL_COLLECT', 'vg2-3', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("st2", S2)
+                .param("st3", s3)
+                .update();
+
+        var c2 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(30)));
+        assertThat(c2.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        assertThat(c2.unassignedQty()).isZero();
+        assertThat(jdbc.sql(
+                                "select count(*) from visit where driver_id = ? and status = 'PLANNED' and place_type = 'STATION'")
+                        .param(DRIVER_1)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(3L);
+
+        // Case 3: S1 수거 5->8 증가 시 기존 S1(5)·S2(배치 5)·S3(배치 2) 방문을 유지하고 증가분 3대만 미배정
+        jdbc.sql("delete from task_assignment_change").update();
+        jdbc.sql("delete from visit_task").update();
+        jdbc.sql("delete from visit").update();
+        jdbc.sql("update driver set normal_load = 5, broken_load = 0 where driver_id = ?")
+                .param(DRIVER_1)
+                .update();
+        jdbc.sql("update truck_target set direction = 'COLLECT', target_stock = 10 where station_id = :s1")
+                .param("s1", S1)
+                .update();
+        jdbc.sql("update truck_target set direction = 'DEPLOY', target_stock = 7 where station_id = :s2")
+                .param("s2", S2)
+                .update();
+        jdbc.sql("update truck_target set direction = 'DEPLOY', target_stock = 4 where station_id = :s3")
+                .param("s3", s3)
+                .update();
+        jdbc.sql("update station_status set available_count = 18 where station_id = :s1")
+                .param("s1", S1)
+                .update();
+        jdbc.sql("update station_status set available_count = 2 where station_id = :s2")
+                .param("s2", S2)
+                .update();
+        jdbc.sql("update station_status set available_count = 2 where station_id = :s3")
+                .param("s3", s3)
+                .update();
+        jdbc.sql("""
+                insert into visit(visit_id, driver_id, session_id, center_id, place_type, station_id, visit_seq, status, origin, is_arrival_protected, eta_at, plan_version)
+                values ('vg3-1', :d1, :s1, :c, 'STATION', :st1, 1, 'PLANNED', 'AUTO', false, :now, 3),
+                       ('vg3-2', :d1, :s1, :c, 'STATION', :st2, 2, 'PLANNED', 'AUTO', false, :now, 3),
+                       ('vg3-3', :d1, :s1, :c, 'STATION', :st3, 3, 'PLANNED', 'AUTO', false, :now, 3)
+                """)
+                .param("d1", DRIVER_1)
+                .param("s1", SESSION_1)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("st2", S2)
+                .param("st3", s3)
+                .param("now", now, Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into visit_task(task_id, center_id, station_id, work_type, visit_id, status, assigned_qty, done_qty, priority, applied_rule, origin, assign_seq)
+                values ('tg3-1', :c, :st1, 'NORMAL_COLLECT', 'vg3-1', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0),
+                       ('tg3-2', :c, :st2, 'NORMAL_DEPLOY', 'vg3-2', 'OPEN', 5, 0, 3, 'AI_TARGET', 'AUTO', 0),
+                       ('tg3-3', :c, :st3, 'NORMAL_DEPLOY', 'vg3-3', 'OPEN', 2, 0, 3, 'AI_TARGET', 'AUTO', 0)
+                """)
+                .param("c", CENTER_A)
+                .param("st1", S1)
+                .param("st2", S2)
+                .param("st3", s3)
+                .update();
+
+        var c3 = runCenterJudgment.execute(JudgmentRequest.forDeadline(CENTER_A, now.plusMinutes(40)));
+        assertThat(c3.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        assertThat(jdbc.sql(
+                                "select count(*) from visit where driver_id = ? and status = 'PLANNED' and place_type = 'STATION'")
+                        .param(DRIVER_1)
+                        .query(Long.class)
+                        .single())
+                .isEqualTo(3L);
+        assertThat(jdbc.sql(
+                                "select assigned_qty from visit_task where station_id = ? and visit_id is null and status = 'OPEN'")
+                        .param(S1)
+                        .query(Integer.class)
+                        .single())
+                .isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("F-FOP-09 RECALC: 점검 자전거 수거(is_inspection=true) 스캔은 가용 재고에서 차감하지 않아 불필요한 배치 작업이 생기지 않는다")
+    void recalcDoesNotDeductInspectionBikeCollectFromAvailableCount() {
+        OffsetDateTime now = dbTime.now().atOffset(KST);
+        insertDepartureTime(LocalTime.of(9, 0));
+        insertValidPlanAndTargets("plan-insp", 10L, now);
+        // S1: 배치 목표 6대, 사본 재고 6대 -> 점검 자전거 수거 1건(is_inspection=true) 확정 후에도 가용 재고 6대 유지
+        jdbc.sql("insert into station_status(station_id, available_count, stock_as_of) values (:s1, 6, :asOf)")
+                .param("s1", S1)
+                .param("asOf", now.minusMinutes(5), Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("""
+                insert into scan(
+                    scan_id, driver_id, session_id, bike_no, scan_type, status,
+                    station_id, load_type, is_inspection, scanned_at, settled_at
+                ) values (
+                    'scan-insp-1', :d, :sess, '001-880001', 'NORMAL_COLLECT', 'CONFIRMED',
+                    :s1, 'BROKEN', true, :ts, :ts
+                )
+                """)
+                .param("d", DRIVER_1)
+                .param("sess", SESSION_1)
+                .param("s1", S1)
+                .param("ts", now.minusMinutes(1), Types.TIMESTAMP_WITH_TIMEZONE)
+                .update();
+        jdbc.sql("update center_state set recalc_requested_seq = 1, recalc_done_seq = 0 where center_id = ?")
+                .param(CENTER_A)
+                .update();
+
+        var result = runCenterJudgment.execute(JudgmentRequest.forRecalc(CENTER_A, 1L));
+        assertThat(result.outcome()).isEqualTo(JudgmentOutcome.COMPLETED);
+        assertThat(jdbc.sql("select count(*) from visit_task where station_id = ? and status = 'OPEN'")
+                        .param(S1)
+                        .query(Long.class)
+                        .single())
+                .isZero();
+    }
+
     private void insertPlanForStations(
             String planId, long seq, OffsetDateTime now, List<String> stationIds, String direction, int targetStock) {
         jdbc.sql("""
