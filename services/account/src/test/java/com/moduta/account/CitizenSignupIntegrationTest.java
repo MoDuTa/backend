@@ -658,6 +658,62 @@ class CitizenSignupIntegrationTest {
     }
 
     @Test
+    @DisplayName("F-ACC-29 E2 API-ACC-62 전화번호 중복 정정판은 직전 번호와 참조 오류를 구분하고 등록하지 않는다")
+    void duplicateCorrectionReference() throws Exception {
+        signup.execute(request());
+        var first = migrationBatch("001", List.of(PHONE), "다른이름");
+        assertThat(submit("001", first).reason()).isEqualTo("NAME_MISMATCH");
+        String prior = first.members().getFirst().accountRequestId();
+        var c = checkedBatch("001", List.of(PHONE, PHONE), "테스트", "v3", "batch");
+        var member = c.members().getFirst();
+        String source = member.legacyMemberId();
+        String wrong = c.members().getLast().memberDataRef();
+        var before = migrationState();
+        var validRef = new RegisterMigration.Member("same-phone", "SYS", source, null, member.memberDataRef(), prior);
+        assertThat(submit("001", batch(c, validRef)).reason()).isEqualTo("PHONE_DUPLICATE");
+        var omitted = new RegisterMigration.Member("omitted", "SYS", source, null, wrong, null);
+        var changed = new RegisterMigration.Member("changed", "SYS", source, null, wrong, "other");
+        assertThat(submit("001", batch(c, omitted)).reason()).isEqualTo("REQUEST_CHANGED");
+        assertThat(submit("001", batch(c, changed)).reason()).isEqualTo("REQUEST_CHANGED");
+        var typo = new RegisterMigration.Member("typo", "SYS", source, null, wrong, prior);
+        var held = submit("001", batch(c, typo));
+        assertThat(migrationState()).isEqualTo(before);
+        assertThat(held.result()).isEqualTo("HELD");
+        assertThat(held.reason()).isEqualTo("DATA_REF_MISMATCH");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"R1", "R3"})
+    @DisplayName("F-ACC-29 E2 API-ACC-62 R3 정정도 참조가 틀리면 R4는 오류 근거가 남은 R1만 참조할 수 있다")
+    void repeatedReferenceError(String previous) throws Exception {
+        var c = roster("001", "테스트", BIRTH_DATE);
+        String ref = c.members().getFirst().memberDataRef();
+        var first = new RegisterMigration.Member("R1", "SYS", "0001", null, ref + "-wrong", null);
+        assertThat(submit("001", batch(c, first)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        var before = migrationState();
+        var retry = new RegisterMigration.Member("R3", "SYS", "0001", null, ref + "-again", "R1");
+        assertThat(submit("001", batch(c, retry)).reason()).isEqualTo("DATA_REF_MISMATCH");
+        assertThat(migrationState()).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT request_id FROM migration_receipt WHERE rejected_ref_hash IS NOT NULL")
+                        .query(String.class)
+                        .list())
+                .containsExactly("R1");
+        var corrected = new RegisterMigration.Member("R4", "SYS", "0001", null, ref, previous);
+        var outcome = submit("001", batch(c, corrected));
+        if ("R3".equals(previous)) {
+            assertThat(outcome.result()).isEqualTo("HELD");
+            assertThat(outcome.reason()).isEqualTo("REQUEST_CHANGED");
+            assertThat(migrationState()).isEqualTo(before);
+        } else {
+            assertThat(outcome.result()).isEqualTo("WAITING");
+            assertThat(jdbc.sql("SELECT previous_request_id FROM migration_request WHERE request_id='R4'")
+                            .query(String.class)
+                            .single())
+                    .isEqualTo("R1");
+        }
+    }
+
+    @Test
     @DisplayName("F-ACC-29 E2 API-ACC-62 미등록 참조 오류 번호는 본인만 정정에 쓰고 다른 원천에서 재사용하지 못한다")
     void wrongReferenceWithPriorEvidence() throws Exception {
         signup.execute(request());

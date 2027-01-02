@@ -86,7 +86,8 @@ class MigrationCorrections {
                 .query(Boolean.class)
                 .optional();
         if (duplicate.orElse(false)) return held;
-        if (x.previousRequestId() != null) return prior(tenant, c, x, match).isPresent() ? held : changed;
+        if (x.previousRequestId() != null)
+            return findPrior(tenant, c, x, match, true).isPresent() ? held : changed;
         if (duplicate.isPresent() || missingReference(tenant, x, match)) return changed;
         if (canRecord) recordReferenceError(tenant, c, x, match, hash);
         return held;
@@ -163,6 +164,10 @@ class MigrationCorrections {
     }
 
     Optional<Prior> prior(String tenant, Command c, Member x, Checked m) {
+        return findPrior(tenant, c, x, m, false);
+    }
+
+    private Optional<Prior> findPrior(String tenant, Command c, Member x, Checked m, boolean referenceOnly) {
         if (x.previousRequestId() == null || x.accountRequestId().equals(x.previousRequestId()))
             return Optional.empty();
         return jdbc.sql("""
@@ -175,7 +180,9 @@ class MigrationCorrections {
             LEFT JOIN migration_receipt h ON h.tenant_id=v.tenant_id AND h.source_id=v.source_id
                  AND h.migration_id=:migration AND h.request_id=:prior
             JOIN migration_check old ON old.tenant_id=v.tenant_id AND old.check_id=coalesce(r.check_id,h.check_id)
-            WHERE v.tenant_id=:tenant AND v.source_id=:source AND v.check_id=:check AND v.result='CLEAR'
+            WHERE v.tenant_id=:tenant AND v.source_id=:source AND v.check_id=:check
+              -- 전화번호 중복 정정판은 참조 오류를 분류할 때만 이전 판의 보류 번호를 대조한다.
+              AND (v.result='CLEAR' OR (:referenceOnly AND v.result='DUPLICATE' AND r.request_id IS NOT NULL))
               AND current_check.status='DONE' AND current_check.migration_id=:migration
               AND current_check.legacy_org_id=old.legacy_org_id AND old.status='DONE'
               AND (old.migration_id IS NULL OR old.migration_id=:migration)
@@ -198,6 +205,7 @@ class MigrationCorrections {
                 .param("source", m.source())
                 .param("check", m.checkId())
                 .param("prior", x.previousRequestId())
+                .param("referenceOnly", referenceOnly)
                 .param("id", x.accountRequestId())
                 .query((rs, n) -> new Prior(
                         Kind.valueOf(rs.getString(1)),
