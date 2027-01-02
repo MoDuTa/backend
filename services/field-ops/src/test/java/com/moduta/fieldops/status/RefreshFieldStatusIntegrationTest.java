@@ -96,13 +96,13 @@ class RefreshFieldStatusIntegrationTest {
             reportTxActive.set(TransactionSynchronizationManager.isActualTransactionActive());
             return reportPage("""
                     [
-                      {"reportId":"rpt-1","bikeNo":"001-000101","reportType":"FAULT","subType":"BRAKE","contentSummary":"브레이크 고장","receivedAt":"2026-12-30T09:40:00+09:00"}
+                      {"reportId":"rpt-1","bikeNo":"001-000101","reportType":"BREAKDOWN","subType":"BRAKE","contentSummary":"브레이크 고장","receivedAt":"2026-12-30T09:40:00+09:00"}
                     ]
                     """, "cursor-2");
         });
         when(reportClient.recoveryTargets(eq("cursor-2"), eq(500))).thenReturn(reportPage("""
                         [
-                          {"reportId":"rpt-2","bikeNo":"001-000201","reportType":"LOST","subType":null,"contentSummary":"공원 앞 방치","receivedAt":"2026-12-30T09:50:00+09:00"}
+                          {"reportId":"rpt-2","bikeNo":"001-000201","reportType":"LOSS","subType":null,"contentSummary":"공원 앞 방치","receivedAt":"2026-12-30T09:50:00+09:00"}
                         ]
                         """, null));
 
@@ -286,9 +286,9 @@ class RefreshFieldStatusIntegrationTest {
                         """.formatted(S1), "[]"));
         when(reportClient.recoveryTargets(isNull(), eq(500))).thenReturn(reportPage("""
                         [
-                          {"reportId":"rpt-old","bikeNo":"001-000101","reportType":"FAULT","subType":"TIRE","contentSummary":"이전 신고","receivedAt":"2026-12-30T09:10:00+09:00"},
-                          {"reportId":"rpt-new","bikeNo":"001-000101","reportType":"FAULT","subType":"CHAIN","contentSummary":"최신 신고","receivedAt":"2026-12-30T09:50:00+09:00"},
-                          {"reportId":"rpt-only","bikeNo":"001-000999","reportType":"LOST","subType":null,"contentSummary":"rental 목록에 없는 자전거","receivedAt":"2026-12-30T09:55:00+09:00"}
+                          {"reportId":"rpt-old","bikeNo":"001-000101","reportType":"BREAKDOWN","subType":"PEDAL","contentSummary":"이전 신고","receivedAt":"2026-12-30T09:10:00+09:00"},
+                          {"reportId":"rpt-new","bikeNo":"001-000101","reportType":"BREAKDOWN","subType":"LOCK","contentSummary":"최신 신고","receivedAt":"2026-12-30T09:50:00+09:00"},
+                          {"reportId":"rpt-only","bikeNo":"001-000999","reportType":"LOSS","subType":null,"contentSummary":"rental 목록에 없는 자전거","receivedAt":"2026-12-30T09:55:00+09:00"}
                         ]
                         """, null));
 
@@ -354,7 +354,7 @@ class RefreshFieldStatusIntegrationTest {
                         [{"stationId":"%s","availableCount":12}]
                         """.formatted(S1), "[]", "[]"));
         when(reportClient.recoveryTargets(isNull(), eq(500))).thenReturn(reportPage("""
-                        [{"reportId":"rpt-1","bikeNo":"001-000101","reportType":"FAULT","subType":"BRAKE","contentSummary":"고장","receivedAt":"2026-12-30T10:05:00+09:00"}]
+                        [{"reportId":"rpt-1","bikeNo":"001-000101","reportType":"BREAKDOWN","subType":"BRAKE","contentSummary":"고장","receivedAt":"2026-12-30T10:05:00+09:00"}]
                         """, "cursor-2"));
         when(reportClient.recoveryTargets(eq("cursor-2"), eq(500)))
                 .thenThrow(new IllegalStateException("report timeout"));
@@ -365,7 +365,7 @@ class RefreshFieldStatusIntegrationTest {
 
         // 커서 순환 응답도 실패로 처리
         when(reportClient.recoveryTargets(eq("cursor-2"), eq(500))).thenReturn(reportPage("""
-                        [{"reportId":"rpt-2","bikeNo":"001-000101","reportType":"FAULT","subType":"BRAKE","contentSummary":"고장","receivedAt":"2026-12-30T10:06:00+09:00"}]
+                        [{"reportId":"rpt-2","bikeNo":"001-000101","reportType":"BREAKDOWN","subType":"BRAKE","contentSummary":"고장","receivedAt":"2026-12-30T10:06:00+09:00"}]
                         """, "cursor-2"));
 
         var loopFail = refresh.execute();

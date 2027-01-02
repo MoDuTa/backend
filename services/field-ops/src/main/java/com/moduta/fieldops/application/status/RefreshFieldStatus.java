@@ -30,7 +30,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class RefreshFieldStatus {
     private static final Logger log = LoggerFactory.getLogger(RefreshFieldStatus.class);
     private static final int MAX_REPORT_SUMMARY_LENGTH = 300;
-    private static final String RECOVERY_LOCK_KEY = "field_ops_recovery_target";
 
     private final FieldStatusSource source;
     private final JdbcClient jdbc;
@@ -83,8 +82,7 @@ public class RefreshFieldStatus {
 
     private RefreshResult applySnapshot(FieldStatusSnapshot snapshot, Map<String, CombinedTarget> combinedTargets) {
         OffsetDateTime baseAt = snapshot.baseAt();
-        jdbc.sql("select pg_advisory_xact_lock(hashtext(?))")
-                .param(RECOVERY_LOCK_KEY)
+        jdbc.sql("select pg_advisory_xact_lock(hashtextextended(current_schema() || ':field_status', 0))")
                 .query(Object.class)
                 .optional();
 

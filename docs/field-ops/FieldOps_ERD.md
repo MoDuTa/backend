@@ -747,7 +747,7 @@ field-ops가 발급하는 번호(세션, 방문, 작업, 입고, 미발견, 오�
 | `last_latitude` | numeric(10,7) | Y | 없음 | 대여소 밖 대상의 마지막 위치 위도 | F-FOP-03·06 |
 | `last_longitude` | numeric(10,7) | Y | 없음 | 대여소 밖 대상의 마지막 위치 경도 | F-FOP-03·06 |
 | `location_checked_at` | timestamptz | Y | 없음 | 마지막 위치를 확인한 시각 | F-FOP-03·06 |
-| `report_id` | varchar(40) | Y | 없음 | Report F-RPT-06이 준 `회수 필요` 신고의 번호. 자전거 식별번호로 맞댄 한 건 | F-FOP-03·08·09 |
+| `report_id` | varchar(40) | Y | 없음 | Report F-RPT-06이 준 `회수 필요` 신고의 번호. 자전거 식별번호로 맞댄 한 건. 같은 자전거에 `회수 필요` 신고가 여러 건이면 `receivedAt`이 가장 늦은 신고 1건을 연결한다 | F-FOP-03·08·09 |
 | `report_summary` | varchar(300) | Y | 없음 | 신고 내용 요약 | F-FOP-03·06 |
 | `snapshot_at` | timestamptz | N | 없음 | 이 값을 받은 현장 현황의 기준 시각 | F-FOP-03·09 |
 | `created_at` | timestamptz | N | now() | 생성 시각 | 공통 |
