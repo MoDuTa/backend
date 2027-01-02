@@ -193,6 +193,7 @@ D-NTF-03 · D-NTF-04 · D-NTF-08
 | CHECK | `ck_app_preference_choice` | `CHECK (choice IN ('UNSET', 'ON', 'OFF'))` | 허용된 코드만 사용 | D 03 · 구현 제안 |
 | CHECK | `ck_app_preference_os_permission` | `CHECK (os_permission IN ('UNKNOWN', 'GRANTED', 'DENIED'))` | 허용된 코드만 사용 | D 03 · 구현 제안 |
 | CHECK | `ck_app_preference_revision_range` | `CHECK (revision BETWEEN 0 AND 9007199254740991)` | 음수 차단 및 JSON 안전 범위 | 공통 규격 1·7.1 |
+| INDEX | `ix_app_preference_device` | `(device_id)` | device_cursor가 없을 때 계정 전환을 포함해 기기별 최대 revision 조회 | D-NTF-03 · API-NTF-01~03 |
 
 | 컬럼 | 저장 코드 | 한글 의미 | 근거 |
 |---|---|---|---|
@@ -840,6 +841,16 @@ R-NTF-04
 | 공통 | 전송 후 7일 · 수신 후 30일 · 멱등 키 24시간 모두 제안 | 만료 배치. 미전송 또는 미해결 건 제외 | 공통 규격 10장 |
 
 ## 7. 미정 및 협의 제안
+
+**F-NTF-01 알림 수신 설정 · 기기별 조회 색인 생성 실패 시 복구(#662)**
+
+아래 절차는 `V202701021605`의 `central_notification.ix_app_preference_device`에만 적용한다. [Flyway 전용 Job](../백엔드_디렉터리_설계.md#44-flyway)은 실패 이력이나 무효 색인을 자동으로 정리하지 않는다.
+
+1. 배포를 멈추고 5초 잠금 대기의 원인이 된 쓰기·오래된 스냅샷과 진행 중인 색인 작업이 끝났는지 확인한다. 구조 변경 계정으로 `flyway_schema_history`와 실제 객체를 따로 확인한다.
+2. 동명 객체가 없으면 4단계로 간다. 있으면 `pg_get_indexdef`로 3.1의 대상·정의(기본 옵션의 비유일 B-tree, `app_preference (device_id)`)를 대조하고 기존 설명과 `pg_index` 상태를 확인한다. 다른 객체이거나 정의·기존 설명이 다르면 변경을 멈추고 담당자와 확인한다. 정상 색인은 유지하고 4단계로 간다.
+3. 이 작업이 남긴 동일 정의의 무효 색인(`indisvalid=false`)임을 확인한 경우에만 별도 승인 후 트랜잭션 밖에서 `REINDEX INDEX CONCURRENTLY central_notification.ix_app_preference_device`로 복구한다. 실패하거나 `indisvalid`·`indisready`·`indislive` 중 하나라도 거짓이면 다음 단계로 넘어가지 않는다.
+4. 해당 판의 실패 이력이 있을 때만 다른 실패·누락·체크섬 등 이력 불일치가 없는지 확인하고 별도 승인을 받는다. 같은 배포본·스키마·위치(`db/common`, `db/migration`)로 Flyway `repair`를 실행하고 해당 실패 이력만 제거됐는지 확인한다. `repair`는 색인을 복구하지 않는다.
+5. Job을 다시 실행하고 해당 판의 성공 이력, 색인 정의·설명과 세 상태가 모두 참인지 확인한 뒤 배포를 계속한다.
 
 - F-NTF-03 알림 저장 및 전송의 `LOGIN_ID_ADDED`는 DB 호환용이다. 구버전 쓰기와 미처리 통지가 끝나고 보존 중인 해당 행도 없음을 확인한 뒤에만 별도 마이그레이션으로 허용 목록을 줄인다. 현재 알림의 발행·발송 대상에는 추가하지 않는다.
 
