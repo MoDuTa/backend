@@ -1424,7 +1424,9 @@ Content-Type: application/json
 | PAYMENT_ARREARS | 결제·미납 정리 필요 | API-BIL-23 `blocks[].reason` `ARREARS`, `ORDER_PENDING`, `ARREARS_PAYMENT_CHECKING` | 결제 결과 확인·미납 납부 뒤 다시 신청 |
 | REFUND_IN_PROGRESS | 환불 처리 중 | API-BIL-23 `PASS_REFUND_CHECKING`, `DIFF_REFUND_OPEN` | 환불이 끝난 뒤 다시 신청 |
 
-`REQUEST_IN_PROGRESS`(대여 요청 진행 중)는 기존 기록에만 남겨 둔다. 같은 증표로 기존 접수를 확인하거나 [API-ACC-15](#api-acc-15)로 결과를 조회하면 저장된 값을 그대로 반환하고 “대여 요청 결과를 확인한 뒤 다시 신청해 주세요”로 안내한다. 새 신청과 미확정 건의 재확인에는 위 표를 적용한다.
+`REQUEST_IN_PROGRESS`(대여 요청 진행 중)는 기존 `RESTORED` 기록의 조회용 사유다. 접수 후 24시간 미만에 같은 증표로 기존 접수를 확인하거나 [API-ACC-15](#api-acc-15)로 결과를 조회하면 저장된 값을 그대로 반환한다. 앱은 “대여 요청 결과를 확인한 뒤 다시 신청해 주세요”로 안내한다. 접수 후 24시간이 되면 두 API 모두 사유를 반환하지 않는다. 이 API는 409 `ACC_WITHDRAWAL_RECEIPT_EXPIRED`, API-ACC-15는 200 `EXPIRED`로 답한다.
+
+새 신청과 미확정 건의 재확인에는 위 표를 적용한다. [DB 제약](Account_ERD.md#39-withdrawal_request)은 `REQUEST_IN_PROGRESS`를 허용하지만 [API-RNT-51](../rental/Rent_API명세서.md#api-rnt-51)의 거절 사유에는 이 값이 없다. 잠금 응답에 이 값이 오면 사유를 저장하거나 원복하지 않고 `PENDING`을 유지한다(S3 E2).
 
 | HTTP | 오류 코드 | 발생 조건 | 예외 흐름 |
 |---|---|---|---|
