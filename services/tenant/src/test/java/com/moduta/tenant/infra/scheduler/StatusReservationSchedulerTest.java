@@ -17,6 +17,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -62,7 +63,9 @@ class StatusReservationSchedulerTest {
         "2500, PT2.5S, PT2.25S, PT1.25S, PT2.5S, PT2.25S, PT1.25S",
         "1m30s, PT90S, PT81S, PT45S, PT90S, PT81S, PT45S",
         "2m, PT2M, PT108S, PT1M, PT2M, PT108S, PT1M",
+        "179999ms, PT179.999S, PT161.9991S, PT1M, PT179.999S, PT161.9991S, PT1M",
         "PT3M, PT3M, PT162S, PT1M, PT3M, PT162S, PT1M",
+        "180001ms, PT180.001S, PT162.0009S, PT1M, PT180.001S, PT162.0009S, PT1M",
         "2ms, PT0.002S, PT0.0018S, PT0.001S, PT0.002S, PT0.0018S, PT0.001S",
         "1h, PT1H, PT54M, PT1M, PT1H, PT54M, PT1M",
         "1ms, PT0.001S, PT54S, PT30S, PT0.001S, PT4.5S, PT2.5S",
@@ -116,7 +119,36 @@ class StatusReservationSchedulerTest {
             assertThat(lock.getValue().getName()).isEqualTo(name);
             assertThat(lock.getValue().getLockAtMostFor()).isEqualTo(maximum);
             assertThat(lock.getValue().getLockAtLeastFor()).isEqualTo(minimum);
+            assertThat(lock.getValue().getLockAtLeastFor().toMillis())
+                    .isBetween(1L, lock.getValue().getLockAtMostFor().toMillis());
         });
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "179999ms, 0, 1",
+        "179999ms, 2, -1",
+        "180s, 0, 0",
+        "180001ms, 0, -1",
+        "10m, 0, -420000",
+        "1h, 0, -3420000",
+        "61m, 0, -3480000"
+    })
+    @DisplayName("F-TNT-13 전체 갱신 주기와 처리 시간에 따른 만료 여유를 계산하고 F-TNT-20 기본 점검 주기는 유지한다")
+    void refreshMargin(String interval, long processingMillis, long marginMillis) {
+        runner.withInitializer(new ConfigDataApplicationContextInitializer())
+                .withPropertyValues("moduta.tenant.status-refresh-interval=" + interval)
+                .run(context -> {
+                    var refresh = context.getBean("statusRefreshTiming", TenantScheduleConfiguration.Timing.class);
+                    var delivery = context.getBean("deliveryPollTiming", TenantScheduleConfiguration.Timing.class);
+                    var ttl = DurationStyle.detectAndParse(
+                            context.getEnvironment().getRequiredProperty("moduta.tenant.status-ttl"));
+                    assertThat(ttl).isEqualTo(Duration.ofSeconds(180));
+                    assertThat(delivery.interval()).isEqualTo(Duration.ofSeconds(5));
+                    // 다른 쓰기가 없을 때 이전 저장부터 회차 종료까지와 다음 회차에서 저장하기까지 걸린 시간을 합친다.
+                    var elapsed = refresh.interval().plusMillis(processingMillis);
+                    assertThat(ttl.minus(elapsed)).isEqualTo(Duration.ofMillis(marginMillis));
+                });
     }
 
     @ParameterizedTest
