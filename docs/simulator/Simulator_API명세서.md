@@ -200,7 +200,7 @@ Content-Type: application/json
 <a id="api-sim-03" name="api-sim-03"></a>
 
 - POST `/ops/simulator/placements` · F-SIM-02 가상 자전거 놓기 · D-SIM-10, D-SIM-11
-- ROOT가 고른 자전거를 대여소·정비센터·창고에 놓습니다. 잠금 결과를 만들지 않고 rental 상태도 바뀌지 않습니다(F-SIM-02 P1의 첫 거치는 field-ops의 거치 스캔으로 하고 simulator에 기능을 두지 않습니다, D-SIM-13). 놓지 못한 자전거는 오류가 아니라 200의 `failures`로 답합니다.
+- ROOT가 고른 자전거를 대여소·정비센터·창고에 놓습니다. 잠금 결과를 만들지 않고 rental 상태도 바뀌지 않습니다(F-SIM-02 P1의 첫 거치는 배송기사 계정으로 업무를 시작한 뒤 field-ops의 거치 스캔으로 하고 simulator에 기능을 두지 않습니다, D-SIM-13). 놓지 못한 자전거는 오류가 아니라 200의 `failures`로 답합니다.
 
 | 위치 | 필드 | 타입 | 필수 | 뜻 | 검증 |
 |---|---|---|---|---|---|
