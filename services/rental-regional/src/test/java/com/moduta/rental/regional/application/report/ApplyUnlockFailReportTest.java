@@ -200,7 +200,7 @@ class ApplyUnlockFailReportTest {
     }
 
     @Test
-    @DisplayName("F-RNT-05 A3, R-RNT-11: 24시간에 세 번 자리를 비웠으면 신고만 접수하고 자리는 두며, 24시간이 지난 것은 세지 않는다")
+    @DisplayName("F-RNT-05 A3, D-RNT-78: 24시간에 세 번 자리를 비웠으면 신고만 접수하고 자리는 두며, 24시간이 지난 것은 세지 않는다")
     void limitsSlotReleases() {
         String id = rents.approve(device, USER);
         rides.clearEvents();
@@ -221,7 +221,7 @@ class ApplyUnlockFailReportTest {
     }
 
     @Test
-    @DisplayName("F-RNT-05 A3, R-RNT-11: 최근 24시간에 비운 것이 두 번이면 세 번째는 비운다")
+    @DisplayName("F-RNT-05 A3, D-RNT-78: 최근 24시간에 비운 것이 두 번이면 세 번째는 비운다")
     void releasesThirdSlot() {
         String id = rents.approve(device, USER);
         addRelease("OLD-1", USER, REPORTED_AT.minusHours(24));

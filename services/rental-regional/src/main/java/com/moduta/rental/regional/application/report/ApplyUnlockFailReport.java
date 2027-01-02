@@ -38,7 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ApplyUnlockFailReport {
 
-    /** 신고로 자리를 비울 수 있는 횟수와 그 횟수를 세는 기간(R-RNT-11) */
+    /** 신고로 자리를 비울 수 있는 횟수와 그 횟수를 세는 기간(D-RNT-78) */
     private static final int MAX_SLOT_RELEASES = 3;
 
     private static final Duration SLOT_RELEASE_WINDOW = Duration.ofHours(24);
